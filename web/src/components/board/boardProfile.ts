@@ -2,7 +2,7 @@ import type { BoardConfig } from "./Renderer";
 
 export interface Stm32Profile {
   boardName: string;
-  pins: Pick<BoardConfig, "leftPins" | "rightPins">;
+  pins?: Pick<BoardConfig, "leftPins" | "rightPins">;
   bonded(pin: number): boolean;
   adcChannelGpio: readonly (number | undefined)[];
   buttonGpio?: number;

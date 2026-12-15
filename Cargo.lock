@@ -1435,6 +1435,7 @@ dependencies = [
  "essiun-nucleo-f411re",
  "essiun-nucleo-f446re",
  "essiun-nucleo-g071rb",
+ "essiun-nucleo-h743zi2",
  "essiun-rp-common",
  "essiun-rp-pico",
  "essiun-rp-pico2",

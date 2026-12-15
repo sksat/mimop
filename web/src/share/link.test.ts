@@ -17,6 +17,12 @@ import { deflateRaw } from "./compression";
 import { toBase64Url } from "./base64url";
 
 describe("v2 state links", () => {
+  it("round trips H743 state with its built-in sample", async () => {
+    const board = "nucleo-h743zi2";
+    const state = stateEnvelope(board);
+    const link = await encodeShareFragment({ v: 2, board, state, sample: "h743-blink" });
+    expect(await decodeShareFragment(link)).toMatchObject({ board, state, sample: "h743-blink" });
+  });
   const randomBytes = (length: number) => {
     let seed = 1;
     return Uint8Array.from({ length }, () => { seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0; return seed >>> 24; });
@@ -76,7 +82,7 @@ describe("v3 boot settings links", () => {
     await expect(encodeShareFragment({ v: 3, board: "pico", state: stateEnvelope(), boot: "rom", rom })).rejects.toThrow();
     await expect(encodeShareFragment({ v: 2, board: "pico", state: stateEnvelope(), mmio: "lenient" })).rejects.toThrow();
   });
-  it.each(["arduino-uno", "nucleo-f411re", "nucleo-f446re", "nucleo-g071rb", "blue-pill"])("rejects a ROM link for %s", async (board) => {
+  it.each(["arduino-uno", "nucleo-f411re", "nucleo-f446re", "nucleo-g071rb", "nucleo-h743zi2", "blue-pill"])("rejects a ROM link for %s", async (board) => {
     await expect(decodeShareFragment(`#v=3&board=${board}&boot=rom&rom=${rom}`)).rejects.toThrow(/RP board/);
   });
 });

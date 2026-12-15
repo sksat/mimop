@@ -1,5 +1,5 @@
 import type { Board } from "./wasm";
-import { BOARDS } from "./boards";
+import { isKnownBoard } from "./boards";
 
 export interface Sample {
   id: string;
@@ -29,7 +29,7 @@ function valid(value: unknown): value is Sample {
     sample.boards.length > 0 &&
     sample.boards.every(
       (board: unknown) =>
-        text(board) && BOARDS.some((entry) => entry.id === board),
+        text(board) && isKnownBoard(board),
     ) &&
     text(sample.title) &&
     text(sample.description) &&

@@ -32,6 +32,7 @@ essiun-arduino-uno = { path = "../../board/arduino-uno", version = "0.1.0" }
 essiun-nucleo-f411re = { path = "../../board/nucleo-f411re", version = "0.1.0" }
 essiun-nucleo-f446re = { path = "../../board/nucleo-f446re", version = "0.1.0" }
 essiun-nucleo-g071rb = { path = "../../board/nucleo-g071rb", version = "0.1.0" }
+essiun-nucleo-h743zi2 = { path = "../../board/nucleo-h743zi2", version = "0.1.0" }
 essiun-blue-pill = { path = "../../board/blue-pill", version = "0.1.0" }
 essiun-circuit = { path = "../../circuit", version = "0.1.0" }
 ihex = "3.0"

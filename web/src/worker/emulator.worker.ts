@@ -46,6 +46,7 @@ export interface EmulatorBridgeLike {
   has_rtt(): boolean;
   has_defmt(): boolean;
   is_rp2040(): boolean;
+  led_mask?(): number | undefined;
   led_on(): boolean | undefined;
   led_red_on(): boolean | undefined;
   led_green_on(): boolean | undefined;
@@ -452,6 +453,7 @@ export function createHandler(
       tick: emu!.current_tick(),
       ledOn: emu!.led_on(),
       ledRgb: readLedRgb(),
+      ledMask: emu!.led_mask?.(),
       halted: emu!.is_halted(),
       haltReason: emu!.halt_reason(),
       gpio: readGpioSnapshot(),
@@ -551,6 +553,7 @@ export function createHandler(
     const sliceHalted = emu.is_halted();
     const sliceLedOn = emu.led_on();
     const sliceLedRgb = readLedRgb();
+    const sliceLedMask = emu.led_mask?.();
 
     const wallAfter = performance.now();
     const wallElapsed = wallAfter - wallBefore;
@@ -579,6 +582,7 @@ export function createHandler(
         tick: tickAfter,
         ledOn: sliceLedOn,
         ledRgb: sliceLedRgb,
+        ledMask: sliceLedMask,
         halted: false,
         haltReason: undefined,
         running: false,
@@ -602,6 +606,7 @@ export function createHandler(
         tick: tickAfter,
         ledOn: sliceLedOn,
         ledRgb: sliceLedRgb,
+        ledMask: sliceLedMask,
         halted: true,
         haltReason: emu.halt_reason(),
         running: false,
@@ -624,6 +629,7 @@ export function createHandler(
         tick: tickAfter,
         ledOn: sliceLedOn,
         ledRgb: sliceLedRgb,
+        ledMask: sliceLedMask,
         halted: false,
         haltReason: undefined,
         running: true,

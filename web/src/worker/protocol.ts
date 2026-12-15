@@ -155,6 +155,7 @@ export type WorkerEvent =
       tick: number;
       ledOn: boolean | undefined;
       ledRgb?: LedRgb;
+      ledMask?: number;
       halted: boolean;
       haltReason: string | undefined;
       running: boolean;
@@ -204,6 +205,7 @@ export type WorkerEvent =
       tick: number;
       ledOn: boolean | undefined;
       ledRgb?: LedRgb;
+      ledMask?: number;
       halted: boolean;
       haltReason: string | undefined;
       /** UI-6: GPIO output snapshot (addition-only; optional for backcompat). */

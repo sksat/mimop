@@ -81,6 +81,7 @@ for (const board of [
   "nucleo-f411re",
   "nucleo-f446re",
   "nucleo-g071rb",
+  "nucleo-h743zi2",
   "blue-pill",
 ]) {
   for (const sample of samples.filter((entry) =>
@@ -99,8 +100,10 @@ for (const board of [
 
       if (sample.id.endsWith("blink")) {
         if (board.startsWith("nucleo-")) {
-          await expect(page.getByRole("textbox", { name: "UART0 Output (output)" })).toHaveValue(sample.id === "g071-blink" ? /Hello from G071/ : /Hello, Nucleo!/, { timeout: 15000 });
-          const led = page.locator(".led-status-text");
+          const banner = sample.id === "h743-blink" ? /clock400/
+            : sample.id === "g071-blink" ? /Hello from G071/ : /Hello, Nucleo!/;
+          await expect(page.getByRole("textbox", { name: "UART0 Output (output)" })).toHaveValue(banner, { timeout: 15000 });
+          const led = page.locator(".led-status-text").first();
           await expect(led).toContainText(/\bON\b/, { timeout: 15000 });
           await expect(led).toContainText(/\bOFF\b/, { timeout: 15000 });
         } else if (board === "xiao-rp2040") {
@@ -144,6 +147,13 @@ for (const board of [
         await expect(a0).toHaveAttribute("aria-label", /driven high/);
         await a0.click();
         await expect(led).toContainText("PC13: OFF");
+      } else if (sample.id === "h743-hello") {
+        await expect(page.getByRole("textbox", { name: "UART0 Output (output)" })).toHaveValue(/hello\s+0/);
+      } else if (sample.id === "h743-uart-exti") {
+        await expect(page.getByText("0 ticks", { exact: true })).toHaveCount(0);
+        await page.getByRole("button", { name: "B1 (user button)" }).click();
+        await expect(page.getByRole("textbox", { name: "UART0 Output (output)" })).toHaveValue("B");
+        await expect(page.locator(".led-status-text").first()).toContainText("LD1: ON");
       } else if (sample.id === "g071-freertos") {
         await expect(page.getByRole("textbox", { name: "UART0 Output (output)" })).toHaveValue("A\nB\nA\nB\nT\nA\nB\n", { timeout: 15000 });
       } else if (sample.id === "g071-uart-exti") {

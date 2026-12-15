@@ -704,6 +704,8 @@ pub enum LedStates {
     Single { on: bool },
     /// RGB LED (XIAO RP2040: GPIO17/16/25, active-low)。
     Rgb { red: bool, green: bool, blue: bool },
+    /// 独立した 3 個の LED (Nucleo-H743ZI2: LD1、LD2、LD3 の順)。
+    Independent([bool; 3]),
 }
 ```
 
@@ -1679,7 +1681,7 @@ RNG は HAL の DMA テスト用に RNGEN、DRDY、DR のポーリングを扱�
 
 LPTIM / HRTIM、MDMA、DMA2D、SPI、I2C、SAI、FDCAN、USB OTG、Ethernet、SDMMC、QUADSPI、ADC、DAC、RTC、watchdog などは未モデルである。全窓は `soc/stm32h743/src/silicon_map.rs` に置く。strict では未モデルの周辺へのアクセスで停止し、lenient では対象の窓を SVD 由来の reset 値を持つ副作用のない register とする。ただし MDMA の channel の EN または SWRQ を立てる書き込みは lenient でも対象の種類と番号を示して停止する。system memory、OTP、option byte、未モデルの PPB や、実装済みの周辺で明示的に停止する操作 (flash の unlock、書き込み、消去など) は lenient の対象外である。
 
-**基板**: `essiun-nucleo-h743zi2` (`board/nucleo-h743zi2`) は MB1364 の既定配線 (UM2407 §§6〜7) を使う。LD1 (緑、PB0)、LD2 (黄、PE1)、LD3 (赤、PB14) はいずれも High で点灯する。共通の LED 表示は LD1、`leds()` は 3 個をこの順に返す。共通 GPIO API の 64 pin は PA〜PD である。B1 は押下時に PC13 を High にし、polling または EXTI13 (IRQ 40) で検出する。UART 0 は ST-LINK VCP (USART3、PD8 TX / PD9 RX、AF7) である。LPUART1 (PA9 / PA10 の AF3 または PB6 / PB7 の AF8) は SoC API で送受信する。HSE は ST-LINK の MCO 8 MHz を PH0 に入れる bypass (SB45 ON、SB3 / SB4 OFF)、LSE は 32.768 kHz 水晶とする。CLI は `--board nucleo-h743zi2` で選び、RTT は DTCM 128 KiB、AXI SRAM 512 KiB の順に走査する。ring buffer はどちらか 1 窓に収める。Web UI にはまだ載せない。
+**基板**: `essiun-nucleo-h743zi2` (`board/nucleo-h743zi2`) は MB1364 の既定配線 (UM2407 §§6〜7) を使う。LD1 (緑、PB0)、LD2 (黄、PE1)、LD3 (赤、PB14) はいずれも High で点灯する。`leds()` と `LedStates::Independent` は 3 個の点灯状態をこの順に返す。共通 GPIO API の 64 pin は PA〜PD である。B1 は押下時に PC13 を High にし、polling または EXTI13 (IRQ 40) で検出する。UART 0 は ST-LINK VCP (USART3、PD8 TX / PD9 RX、AF7) である。LPUART1 (PA9 / PA10 の AF3 または PB6 / PB7 の AF8) は SoC API で送受信する。HSE は ST-LINK の MCO 8 MHz を PH0 に入れる bypass (SB45 ON、SB3 / SB4 OFF)、LSE は 32.768 kHz 水晶とする。CLI は `--board nucleo-h743zi2` で選び、RTT は DTCM 128 KiB、AXI SRAM 512 KiB の順に走査する。ring buffer はどちらか 1 窓に収める。Web UI では「ST Nucleo-H743ZI2」を選択し、ELF を読み込める。Nucleo-144 の基板プロファイル (`nucleo144.ts`、UM2407 Rev 6 表 18〜22) に従って Zio と morpho の端子表示を切り替え、LD1〜LD3 を個別に表示する。外部から駆動できる GPIO は PA〜PD に限り、PC13 は B1 で操作する。
 
 **検証**: SoC の契約テストはメモリ窓、ELF、SCS、NVIC、SysTick、例外、各周辺、sleep と IRQ、早送り、一括実行と step の等価性、保存形式と復元を検査する。`soc/stm32h743/tests/svd_conformance.rs` は STM32H743.svd と周辺の base、IRQ の実装位置、優先度 bit 数、register の reset 値などを照合する。family SVD との差は同ファイルの `exception` 表に集めた。例えば SVD のコアは r0p1 で、ここでは r1p1 を使う。ほかに rev V の DBGMCU_IDC、PWR_CR3、安定後の RCC_CR、電源投入時の RSR、FLASH_CR1 と OPTCR / OPTSR、SYSCFG の package / boot と ODEN、GPIO の SWJ と端子の bias による差がある。基板の `pin_data_conformance.rs` は STM32_open_pin_data の STM32H743ZITx.xml と NUCLEO-H743ZI2 の .ioc で端子位置と配線を照合する。
 
@@ -1713,7 +1715,7 @@ FreeRTOS は ARM_CM7/r0p1 port、1 kHz SysTick、queue と浮動小数点を使�
 - TIM の DMA 要求、DMAMUX1 の同期と要求生成、DMA の burst と FIFO の詰め替え、FMC の外部メモリ、RNG の割り込みと異常検出。
 - TCM にも届く MDMA。
 - flash の書き込み・消去、option byte の書き換えと起動先への反映、RTC。
-- Web UI への対応、rev Y の別 silicon profile、性能の改善 (`fp64_loop` の倍精度演算の費用を下げること)。
+- rev Y の別 silicon profile、性能の改善 (`fp64_loop` の倍精度演算の費用を下げること)。
 
 ## 11. CLI ツール
 

@@ -110,7 +110,7 @@ impl EmulatorBridge {
     ///
     /// Accepted board names: `"pico"`, `"pico2"`, `"xiao-rp2040"`,
     /// `"xiao-rp2350"`, `"arduino-uno"`, `"nucleo-f411re"`, `"nucleo-f446re"`,
-    /// `"nucleo-g071rb"`, `"blue-pill"`.
+    /// `"nucleo-g071rb"`, `"nucleo-h743zi2"`, `"blue-pill"`.
     #[wasm_bindgen(constructor)]
     pub fn new(board: &str) -> Result<EmulatorBridge, JsValue> {
         console_error_panic_hook::set_once();
@@ -603,6 +603,11 @@ impl EmulatorBridge {
         self.system.led_on()
     }
 
+    /// Independent indicators in board order, starting at bit zero.
+    pub fn led_mask(&self) -> Option<u8> {
+        self.system.led_mask()
+    }
+
     /// Query red LED state (XIAO RP2040, active-low GPIO17).
     pub fn led_red_on(&self) -> Option<bool> {
         self.system.led_rgb().map(|(r, _, _)| r)
@@ -866,7 +871,12 @@ mod tests {
 
     #[test]
     fn drain_uart_tx_string_nucleo_port1_is_empty() {
-        for name in ["nucleo-f411re", "nucleo-f446re", "nucleo-g071rb"] {
+        for name in [
+            "nucleo-f411re",
+            "nucleo-f446re",
+            "nucleo-g071rb",
+            "nucleo-h743zi2",
+        ] {
             let mut bridge = EmulatorBridge::new(name).unwrap();
             assert_eq!(bridge.drain_uart_tx_string(0), "");
             assert_eq!(bridge.drain_uart_tx_string(1), "");

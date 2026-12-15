@@ -736,6 +736,8 @@ pub enum LedStates {
     Single { on: bool },
     /// RGB LED, each channel on/off (XIAO RP2040: GPIO17/16/25, active-low).
     Rgb { red: bool, green: bool, blue: bool },
+    /// Three independent indicators in board order (e.g. LD1, LD2, LD3).
+    Independent([bool; 3]),
 }
 
 #[cfg(test)]

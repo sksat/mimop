@@ -18,6 +18,7 @@ const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..")
 const output = path.join(root, "web/public/firmware");
 const rp0 = "soc/rp2040/tests/firmware/";
 const rp2 = "soc/rp2350/tests/firmware/";
+const h743 = "board/nucleo-h743zi2/tests/firmware/";
 const g071 = "board/nucleo-g071rb/tests/firmware/";
 const g071Freertos = "board/nucleo-g071rb/tests/firmware-freertos/";
 const f103 = "board/blue-pill/tests/firmware/";
@@ -143,6 +144,31 @@ const catalog = [
   },
   ...f4Samples("nucleo-f411re", "nucleo", "f411.ld"),
   ...f4Samples("nucleo-f446re", "f446", "f446.ld"),
+  {
+    id: "h743-hello",
+    boards: ["nucleo-h743zi2"],
+    title: "Hello on USART3",
+    description: "Prints hello and a single B1 reading (0 or 1) on UART0.",
+    source: ["hello.s", "h743.ld", "common.inc"].map(name => h743 + name),
+    recipe: "h743-asm",
+  },
+  {
+    id: "h743-blink",
+    boards: ["nucleo-h743zi2"],
+    title: "LD1 blink at 400 MHz",
+    description: "Toggles LD1 every 250 ms and prints 1 while B1 is held, 0 otherwise.",
+    source: ["clock400.s", "h743.ld", "clock.inc", "common.inc"].map(name => h743 + name),
+    recipe: "h743-asm",
+    assemblerArgs: ["--defsym", "BLINK_MS=250"],
+  },
+  {
+    id: "h743-uart-exti",
+    boards: ["nucleo-h743zi2"],
+    title: "B1 interrupt",
+    description: "Press B1 to toggle LD1 and send B on UART0 through the ST-LINK VCP.",
+    source: ["exti.s", "h743.ld", "common.inc"].map(name => h743 + name),
+    recipe: "h743-asm",
+  },
   {
     id: "g071-blink",
     boards: ["nucleo-g071rb"],
@@ -355,12 +381,13 @@ try {
       const cpu = {
         "rp2040-asm": "cortex-m0plus",
         "rp2350-asm": "cortex-m33",
+        "h743-asm": "cortex-m7",
         "f4-asm": "cortex-m4",
         "g071-asm": "cortex-m0plus",
         "f103-asm": "cortex-m3",
       }[recipe];
       const args = [`-mcpu=${cpu}`, "-mthumb", ...(item.assemblerArgs ?? [])];
-      if (recipe === "rp2350-asm" || recipe === "f103-asm") args.push("-I", path.dirname(src[0]));
+      if (recipe === "rp2350-asm" || recipe === "f103-asm" || recipe === "h743-asm") args.push("-I", path.dirname(src[0]));
       run("arm-none-eabi-as", [...args, src[0], "-o", obj]);
       run("arm-none-eabi-ld", ["-T", src[1], obj, "-o", elf]);
     }

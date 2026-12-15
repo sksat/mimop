@@ -3,6 +3,7 @@ import type { Stm32Profile } from "./boardProfile";
 import { NUCLEO_MB1136_PINS, NUCLEO_MB1360_PINS } from "./pinTables";
 
 export interface Nucleo64Profile extends Stm32Profile {
+  pins: NonNullable<Stm32Profile["pins"]>;
   silkscreen: string;
   mcuName: string;
   coreName: string;

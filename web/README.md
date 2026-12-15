@@ -13,7 +13,7 @@ is React + TypeScript built with Vite.
 ## Using the web UI
 
 Available boards include Raspberry Pi Pico and Pico 2, both Seeeduino XIAO variants,
-Arduino UNO, ST Nucleo-F411RE, Nucleo-F446RE, Nucleo-G071RB, and
+Arduino UNO, ST Nucleo-F411RE, Nucleo-F446RE, Nucleo-G071RB, Nucleo-H743ZI2, and
 Blue Pill (STM32F103C8).
 
 Choose a board, load an ELF file, or try a bundled sample. Use Run to execute
@@ -44,11 +44,20 @@ buttons. Click one, or focus it and press Enter or Space, to drive it high,
 then low, then release it. An H or L badge shows the level the emulator has
 applied. Boards with a reset contract show a reset button on the drawing:
 **RUN (reset)** on the Pico boards and **RESET** on the XIAO, Arduino UNO,
-Blue Pill, and all three Nucleo boards. This resets the chip without reloading the
+Blue Pill, and all four Nucleo boards. This resets the chip without reloading the
 firmware, and the tick keeps counting. On the Nucleo-F411RE, Nucleo-F446RE,
 and Nucleo-G071RB, hold **B1** to press the user button on PC13.
 UART0 uses the ST-LINK virtual COM port on PA2/PA3. On the G071RB,
 D0 and D1 connect to LPUART1 on PC5 and PC4.
+
+On **ST Nucleo-H743ZI2**, load an ELF with the vector table at
+`0x08000000`.
+UART0 uses the ST-LINK VCP on USART3 (PD8 TX and PD9 RX). Switch between
+Zio and morpho labels on the drawing. Only PA–PD can be driven. Use **B1**
+for PC13 (high while pressed). LD1 (green PB0), LD2 (yellow PE1) and LD3
+(red PB14) light independently. Try **LD1 blink at 400 MHz** to see the
+button level on UART0 every 250 ms, or **B1 interrupt** to toggle LD1 and
+print B on each press.
 
 On Blue Pill, **RESET** asserts NRST. There is no user button. The PC13
 LED lights when the pin drives low. UART0 is the USART1 console on PA9 TX
@@ -269,4 +278,4 @@ storage is available.
 
 The default `bindings/pkg/` package contains the emulator. `bindings/pkg-scenario/` is the same crate built with the `scenario` feature: it adds the Rust scenario executor (oxc + QuickJS-ng, the same code as the CLI) and is loaded only when scenarios are used. The browser's QuickJS stack limit is 64 KiB instead of the CLI's 1 MiB (on wasm the larger limit is not enforced and the host stack overflows first), so too-deep recursion fails with the same `ScriptError` at a smaller depth. `Math` transcendental functions use the pure-Rust `libm` crate in both builds; the `**` operator still uses QuickJS's C `pow` and can differ in the last bit. `pkg-node/` and `pkg-scenario-node/` are their Node builds. Building the scenario package requires clang with the wasm32 target (QuickJS is C).
 
-`pnpm test:scenario-equivalence` runs the example scenarios and a few failing ones through the CLI and through `pkg-scenario-node` with a fixed and a seeded pseudo-random sequence of slice budgets and requires identical outcome JSON and UART0 output (the CLI's stdout against the bridge's streamed UART), then compares compile diagnostics for rejected TypeScript. The cases include deep recursion, a sweep of `Math` functions, and smoke runs on Pico 2, both XIAO boards, Nucleo-F411RE, Nucleo-F446RE, Nucleo-G071RB, and Blue Pill. It builds the fixture firmware with the ARM/AVR toolchains and the CLI with `cargo run --release` (set `ESSIUN_BIN` to reuse a built `essiun`).
+`pnpm test:scenario-equivalence` runs the example scenarios and a few failing ones through the CLI and through `pkg-scenario-node` with a fixed and a seeded pseudo-random sequence of slice budgets and requires identical outcome JSON and UART0 output (the CLI's stdout against the bridge's streamed UART), then compares compile diagnostics for rejected TypeScript. The cases include deep recursion, a sweep of `Math` functions, and smoke runs on Pico 2, both XIAO boards, Nucleo-F411RE, Nucleo-F446RE, Nucleo-G071RB, Nucleo-H743ZI2, and Blue Pill. It builds the fixture firmware with the ARM/AVR toolchains and the CLI with `cargo run --release` (set `ESSIUN_BIN` to reuse a built `essiun`).

@@ -35,6 +35,7 @@ export interface ScenarioSessionContext {
   drainRtt(): void;
   readState(): {
     tick: number; ledOn: boolean | undefined;
+    ledMask?: number;
     ledRgb: { r: boolean; g: boolean; b: boolean } | undefined;
     halted: boolean; haltReason: string | undefined;
     gpio: import("./protocol").GpioSnapshot | undefined;

@@ -114,6 +114,7 @@ export function useEmulatorWorker(board: Board, bootSession?: BootSession) {
   const [hasDefmt, setHasDefmt] = useState(false);
   const [rttAvailable, setRttAvailable] = useState<boolean | null>(null);
   const [ledOn, setLedOn] = useState<boolean | undefined>(undefined);
+  const [ledMask, setLedMask] = useState<number>();
   const [ledRgb, setLedRgb] = useState<LedRgb | undefined>(undefined);
   /**
    * UI-6: latest GPIO output snapshot, updated on every `state` /
@@ -537,6 +538,7 @@ export function useEmulatorWorker(board: Board, bootSession?: BootSession) {
           setTick(event.tick);
           setLedOn(event.ledOn);
           setLedRgb(event.ledRgb);
+          setLedMask(event.ledMask);
           setHalted(event.halted);
           setHaltReason(event.haltReason);
           setRunning(event.running);
@@ -574,6 +576,7 @@ export function useEmulatorWorker(board: Board, bootSession?: BootSession) {
           setTick(event.tick);
           setLedOn(event.ledOn);
           setLedRgb(event.ledRgb);
+          setLedMask(event.ledMask);
           setHalted(event.halted);
           setHaltReason(event.haltReason);
           if (event.gpio !== undefined) setGpio(event.gpio);
@@ -906,6 +909,7 @@ export function useEmulatorWorker(board: Board, bootSession?: BootSession) {
     warning,
     ledOn,
     ledRgb,
+    ledMask,
     gpio,
     error,
     dismissError,

@@ -20,6 +20,7 @@ use essiun_core::state::{SaveState, StateCodec, firmware_fingerprint, peek_state
 use essiun_nucleo_f411re::NucleoF411reSystem;
 use essiun_nucleo_f446re::NucleoF446reSystem;
 use essiun_nucleo_g071rb::NucleoG071rbSystem;
+use essiun_nucleo_h743zi2::NucleoH743zi2System;
 use essiun_rp_common::errata::{ChipVariant, ErrataConfig};
 use essiun_rp_pico::PicoSystem;
 use essiun_rp_pico2::Pico2System;
@@ -54,6 +55,7 @@ web_fingerprint!(
     NucleoF411reSystem,
     NucleoF446reSystem,
     NucleoG071rbSystem,
+    NucleoH743zi2System,
     BluePillSystem
 );
 
@@ -94,6 +96,11 @@ impl WebBootState for NucleoF446reSystem {
     }
 }
 impl WebBootState for NucleoG071rbSystem {
+    fn web_boot_rom(&self) -> Option<WebBootRom> {
+        None
+    }
+}
+impl WebBootState for NucleoH743zi2System {
     fn web_boot_rom(&self) -> Option<WebBootRom> {
         None
     }
@@ -285,11 +292,12 @@ impl WebSystem {
             "arduino-uno" => Box::new(ArduinoUnoSystem::new()),
             "nucleo-f411re" => Box::new(NucleoF411reSystem::new()),
             "nucleo-f446re" => Box::new(NucleoF446reSystem::new()),
+            "nucleo-h743zi2" => Box::new(NucleoH743zi2System::new()),
             "nucleo-g071rb" => Box::new(NucleoG071rbSystem::new()),
             "blue-pill" => Box::new(BluePillSystem::new()),
             _ => {
                 return Err(format!(
-                    "unknown board: \"{name}\". supported boards: \"pico\", \"pico2\", \"xiao-rp2040\", \"xiao-rp2350\", \"arduino-uno\", \"nucleo-f411re\", \"nucleo-f446re\", \"nucleo-g071rb\", \"blue-pill\""
+                    "unknown board: \"{name}\". supported boards: \"pico\", \"pico2\", \"xiao-rp2040\", \"xiao-rp2350\", \"arduino-uno\", \"nucleo-f411re\", \"nucleo-f446re\", \"nucleo-g071rb\", \"nucleo-h743zi2\", \"blue-pill\""
                 ));
             }
         };
@@ -740,6 +748,15 @@ impl WebSystem {
     pub fn led_on(&self) -> Option<bool> {
         match self.board.led_states() {
             LedStates::Single { on } => Some(on),
+            _ => None,
+        }
+    }
+
+    pub fn led_mask(&self) -> Option<u8> {
+        match self.board.led_states() {
+            LedStates::Independent([first, second, third]) => {
+                Some(u8::from(first) | (u8::from(second) << 1) | (u8::from(third) << 2))
+            }
             _ => None,
         }
     }
@@ -1213,6 +1230,7 @@ mod tests {
             "nucleo-f411re",
             "nucleo-f446re",
             "nucleo-g071rb",
+            "nucleo-h743zi2",
             "blue-pill",
         ] {
             let mut source = WebSystem::new(name).unwrap();
@@ -1222,6 +1240,7 @@ mod tests {
                 "nucleo-f411re" => NUCLEO_HELLO_ELF.as_ref(),
                 "nucleo-f446re" => F446_HELLO_ELF.as_ref(),
                 "nucleo-g071rb" => G071_HELLO_ELF.as_ref(),
+                "nucleo-h743zi2" => H743_HELLO_ELF.as_ref(),
                 _ => None,
             };
             if let Some(image) = firmware {
@@ -1377,6 +1396,7 @@ mod tests {
             ("nucleo-f411re", u64::MAX, true),
             ("nucleo-f446re", u64::MAX, true),
             ("nucleo-g071rb", u64::MAX, true),
+            ("nucleo-h743zi2", u64::MAX, true),
             ("blue-pill", 0x0003_e000_ffff_ffff, true),
         ] {
             let sys = WebSystem::new(name).unwrap();
@@ -1428,6 +1448,7 @@ mod tests {
             ("nucleo-f411re", 0xffff, 3300),
             ("nucleo-f446re", 0xffff, 3300),
             ("nucleo-g071rb", 0x7_8fff, 3300),
+            ("nucleo-h743zi2", 0, 3300),
             ("blue-pill", 0x03ff, 3300),
         ] {
             let mut sys = WebSystem::new(name).unwrap();
@@ -1499,7 +1520,12 @@ mod tests {
             );
         }
         assert!(WebSystem::new("pico2").unwrap().board_reset().is_err());
-        for name in ["nucleo-f411re", "nucleo-f446re", "nucleo-g071rb"] {
+        for name in [
+            "nucleo-f411re",
+            "nucleo-f446re",
+            "nucleo-g071rb",
+            "nucleo-h743zi2",
+        ] {
             let mut sys = WebSystem::new(name).unwrap();
             assert_eq!(sys.board.pin_by_name("B1"), Some(32 + 13), "{name}");
             sys.set_button("B1", true).unwrap();
@@ -1874,6 +1900,7 @@ mod tests {
             "nucleo-f411re",
             "nucleo-f446re",
             "nucleo-g071rb",
+            "nucleo-h743zi2",
             "blue-pill",
         ] {
             let mut sys = WebSystem::new(board).unwrap();
@@ -1916,6 +1943,13 @@ mod tests {
     static G071_HELLO_ELF: LazyLock<Option<Vec<u8>>> = LazyLock::new(|| {
         firmware::build_m0plus_asm(
             concat!(env!("CARGO_MANIFEST_DIR"), "/../../board/nucleo-g071rb"),
+            "hello",
+        )
+    });
+
+    static H743_HELLO_ELF: LazyLock<Option<Vec<u8>>> = LazyLock::new(|| {
+        firmware::build_h743_asm(
+            concat!(env!("CARGO_MANIFEST_DIR"), "/../../board/nucleo-h743zi2"),
             "hello",
         )
     });
@@ -1987,6 +2021,34 @@ mod tests {
             require_elf!(G071_HELLO_ELF),
             b"Hello from G071\r\n",
         );
+    }
+
+    #[test]
+    fn lenient_mmio_warning_for_h743_lptim1() {
+        check_stm32_warning("nucleo-h743zi2", 0x4000_2400);
+    }
+
+    #[test]
+    fn h743_vcp_b1_and_independent_leds() {
+        let mut sys = WebSystem::new("nucleo-h743zi2").unwrap();
+        sys.load_elf(require_elf!(H743_HELLO_ELF)).unwrap();
+        sys.set_button("B1", true).unwrap();
+        assert_eq!(sys.led_mask(), Some(0));
+        assert_eq!(sys.led_rgb(), None);
+        let mut seen = false;
+        for _ in 0..500 {
+            sys.run_slice(100);
+            seen |= sys.led_mask() == Some(1);
+        }
+        assert!(seen);
+        sys.run_slice(50000);
+        assert_eq!(sys.led_mask(), Some(0));
+        assert_eq!(sys.drain_uart_tx(0), b"hello\r\n1\r\n");
+        // H743 reset requires programmed boot vectors.
+        sys.set_button("B1", false).unwrap();
+        sys.board_reset().unwrap();
+        sys.run_slice(100000);
+        assert_eq!(sys.drain_uart_tx(0), b"hello\r\n0\r\n");
     }
 
     #[test]
@@ -2198,7 +2260,12 @@ mod tests {
 
     #[test]
     fn gpio_snapshot_json_nucleo_has_hi_and_lo_keys() {
-        for name in ["nucleo-f411re", "nucleo-f446re", "nucleo-g071rb"] {
+        for name in [
+            "nucleo-f411re",
+            "nucleo-f446re",
+            "nucleo-g071rb",
+            "nucleo-h743zi2",
+        ] {
             let sys = WebSystem::new(name).unwrap();
             assert_eq!(
                 sys.gpio_snapshot_json(),
@@ -2232,6 +2299,7 @@ mod tests {
             "nucleo-f411re",
             "nucleo-f446re",
             "nucleo-g071rb",
+            "nucleo-h743zi2",
             "blue-pill",
         ] {
             let sys = WebSystem::new(board).unwrap();
@@ -2293,6 +2361,7 @@ mod tests {
             "nucleo-f411re",
             "nucleo-f446re",
             "nucleo-g071rb",
+            "nucleo-h743zi2",
             "blue-pill",
         ] {
             let mut sys = WebSystem::new(board).unwrap();
@@ -2404,6 +2473,7 @@ mod tests {
             "nucleo-f411re",
             "nucleo-f446re",
             "nucleo-g071rb",
+            "nucleo-h743zi2",
             "blue-pill",
         ] {
             let mut sys = WebSystem::new(board).unwrap();

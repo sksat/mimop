@@ -1,4 +1,4 @@
-use essiun_core::board::{BoardControl, BoardSystem};
+use essiun_core::board::{BoardControl, BoardSystem, LedStates};
 use essiun_core::board_io::{BoardInput, BoardSignals};
 use essiun_core::bus::BusAccessor;
 use essiun_nucleo_h743zi2::NucleoH743zi2System;
@@ -60,6 +60,7 @@ fn fixed_wiring() {
     ] {
         b.soc_mut().cpu_write32(addr, val).unwrap();
         assert_eq!(b.leds(), expected);
+        assert_eq!(b.led_states(), LedStates::Independent(expected));
     }
     for level in [false, true, false] {
         b.set_button("B1", level).unwrap();

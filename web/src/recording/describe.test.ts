@@ -9,6 +9,7 @@ it("describes recorded actions with board pin labels", () => {
   expect(describeAction({ kind: "adc", channel: 15, millivolts: 1650 }, "nucleo-g071rb")).toBe("A4 (PB11) 1.650 V");
   expect(describeAction({ kind: "adc", channel: 9, millivolts: 500 }, "blue-pill")).toBe("ADC1_IN9 (PB1) 0.500 V");
   expect(describeAction({ kind: "gpio", pin: 45, level: "low" }, "blue-pill")).toBe("C13 low");
+  expect(describeAction({ kind: "gpio", pin: 21, level: "low" }, "nucleo-h743zi2")).toBe("D11 low");
   expect(describeAction({ kind: "reset" }, "pico")).toBe("RESET");
   expect(describeAction({ kind: "button", name: "USER", pressed: true }, "pico")).toBe("button USER pressed");
   expect(describeAction({ kind: "uart", port: 1, bytes: [65, 10] }, "pico")).toBe('UART1 "A\\n"');

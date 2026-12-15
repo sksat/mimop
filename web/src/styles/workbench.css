@@ -191,6 +191,16 @@ body {
   filter: drop-shadow(0 4px 12px rgba(0, 0, 0, 0.4));
 }
 
+/* Keep dense double-row headers readable within the mobile sidebar. */
+.nucleo-zoom {
+  max-height: min(65vh, 540px);
+  overflow: auto;
+}
+.nucleo-zoom .pico-board-svg svg {
+  width: 700px;
+  max-height: none;
+}
+
 .pico-board-labels {
   position: absolute;
   inset: 0;

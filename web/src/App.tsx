@@ -23,6 +23,7 @@ import { PicoBoard } from "./components/board/Pico";
 import { Pico2Board } from "./components/board/Pico2";
 import { XiaoBoard } from "./components/board/Xiao";
 import { XiaoRp2350Board } from "./components/board/XiaoRp2350";
+import { Nucleo144Board } from "./components/board/Nucleo144Board";
 import { Nucleo64Board } from "./components/board/Nucleo64Board";
 import { BluePillBoard } from "./components/board/BluePillBoard";
 import { ArduinoUnoBoard } from "./components/board/ArduinoUno";
@@ -48,6 +49,7 @@ import { boardSoc } from "./boot/bootConfig";
 interface BoardArtProps {
   board: Board;
   ledOn: boolean | undefined;
+  ledMask?: number;
   ledRgb: LedRgb | undefined;
   gpio: GpioSnapshot | undefined;
   input?: BoardInputProps;
@@ -68,7 +70,7 @@ interface BoardArtProps {
  * with a green build. The `never` binding below makes that a type error
  * at the point the `Board` union gains a member.
  */
-function BoardArt({ board, ledOn, ledRgb, gpio, input }: BoardArtProps) {
+function BoardArt({ board, ledOn, ledRgb, ledMask, gpio, input }: BoardArtProps) {
   switch (board) {
     case "pico":
       return <PicoBoard ledOn={ledOn} gpio={gpio} input={input} />;
@@ -78,6 +80,8 @@ function BoardArt({ board, ledOn, ledRgb, gpio, input }: BoardArtProps) {
       return <XiaoBoard ledOn={ledOn} ledRgb={ledRgb} gpio={gpio} input={input} />;
     case "arduino-uno":
       return <ArduinoUnoBoard ledOn={ledOn} gpio={gpio} input={input} />;
+    case "nucleo-h743zi2":
+      return <Nucleo144Board ledMask={ledMask} gpio={gpio} input={input} />;
     case "blue-pill":
       return <BluePillBoard ledOn={ledOn} gpio={gpio} input={input} />;
     case "nucleo-f411re":
@@ -433,7 +437,7 @@ function Workbench({
           )}
           <BootMmioSettings board={board} config={emu.bootConfig} live={emu.liveBoot} storedRom={bootSession.rom?.info} running={emu.running} busy={loadBusy || scenarioBusy || !emu.bootConfigReady || emu.bootSettingBusy} disabledReason={emu.loaded && !emu.resetAvailable ? "Attach firmware before changing settings after a state restore" : undefined} warnings={emu.mmioWarnings} notice={emu.bootNotice} onMmio={emu.setMmioPolicy} onRom={emu.setBootRom} onDirect={emu.clearBootRom} />
           <div className="workbench-sidebar">
-            <BoardArt board={board} ledOn={emu.ledOn} ledRgb={emu.ledRgb} gpio={emu.gpio} input={emu.inputCaps ? boardInput : undefined} />
+            <BoardArt board={board} ledOn={emu.ledOn} ledRgb={emu.ledRgb} ledMask={emu.ledMask} gpio={emu.gpio} input={emu.inputCaps ? boardInput : undefined} />
             <PinInputList board={board} input={emu.inputCaps ? boardInput : undefined} />
             <AnalogInputPanel board={board} input={emu.inputCaps ? boardInput : undefined} />
           </div>

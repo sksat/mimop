@@ -98,6 +98,15 @@ systick:
     ldr r0, =0x20000000
     ldr r1, [r0]
     adds r1, #1
+.ifdef BLINK_MS
+    @ A visible half-period exceeds the 24-bit SysTick reload at 400 MHz.
+    cmp r1, #BLINK_MS
+    bhs blink_due
+    str r1, [r0]
+    bx lr
+blink_due:
+    movs r1, #0
+.endif
     str r1, [r0]
 .ifndef SYSTICK_ONLY
     ldr r0, =GPIOB

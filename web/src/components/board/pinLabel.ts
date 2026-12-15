@@ -14,7 +14,7 @@ export function pinLabel(board: Board, pin: number): string | undefined {
   }
   const profile = STM32_PROFILES[board];
   if (profile) {
-    const header = [...profile.pins.leftPins, ...profile.pins.rightPins].find((p) => p.gpio === pin);
+    const header = profile.pins && [...profile.pins.leftPins, ...profile.pins.rightPins].find((p) => p.gpio === pin);
     if (header) return header.label.split("/")[0];
     if (pin === profile.buttonGpio) return "B1";
     if (profile.bonded(pin)) return profile.padLabels?.[pin] ?? `P${"ABCD"[pin >>> 4]}${pin & 15}`;

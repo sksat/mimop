@@ -31,6 +31,15 @@ describe("samples", () => {
     expect(await getSamplesForBoard("arduino-uno")).toEqual([]);
     expect(fetch).toHaveBeenCalledTimes(1);
   });
+  it("offers H743 samples only on their registered board", async () => {
+    const blink = { ...sample, boards: ["nucleo-h743zi2"], id: "h743-blink", file: "h743-blink.elf" };
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue({
+      ok: true, json: async () => ({ version: 1, samples: [sample, blink] }),
+    }));
+    const { getSamplesForBoard } = await import("./samples");
+    expect(await getSamplesForBoard("nucleo-h743zi2")).toEqual([blink]);
+    expect(await getSamplesForBoard("nucleo-g071rb")).toEqual([]);
+  });
   it("exposes manifest failures and retries the next request", async () => {
     vi.stubGlobal("fetch", vi.fn()
       .mockRejectedValueOnce(Error("offline"))

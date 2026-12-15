@@ -1,4 +1,5 @@
 import { NUCLEO64_PROFILES } from "./components/board/nucleo64";
+import { NUCLEO144 } from "./components/board/nucleo144";
 import { BLUE_PILL } from "./components/board/bluePill";
 import type { Board } from "./wasm";
 
@@ -16,6 +17,7 @@ export const BOARDS: BoardInfo[] = [
   { id: "nucleo-f411re", displayName: NUCLEO64_PROFILES["nucleo-f411re"].boardName },
   { id: "nucleo-f446re", displayName: NUCLEO64_PROFILES["nucleo-f446re"].boardName },
   { id: "nucleo-g071rb", displayName: NUCLEO64_PROFILES["nucleo-g071rb"].boardName },
+  { id: "nucleo-h743zi2", displayName: NUCLEO144.boardName },
   { id: "blue-pill", displayName: BLUE_PILL.boardName },
 ];
 
@@ -37,13 +39,13 @@ export const MAX_UART_PORTS = 3;
 
 /**
  * Buttons the board drawing renders itself, with the GPIO each is wired to
- * (Nucleo B1: PC13, UM1724 and UM2324). RecordedInputs and the drive-pin list leave
+ * (Nucleo B1: PC13, UM1724, UM2324 and UM2407). RecordedInputs and the drive-pin list leave
  * these out so each button has a single control: a second, latched control
  * (a held panel button or a GPIO drive on the same pin) would keep the pin
  * asserted after the drawing's button is released.
  */
 export const BOARD_ART_BUTTONS: Partial<Record<Board, Readonly<Record<string, number>>>> = Object.fromEntries(
-  Object.entries(NUCLEO64_PROFILES).map(([board, profile]) => [board, { B1: profile.buttonGpio }]),
+  Object.entries({ ...NUCLEO64_PROFILES, "nucleo-h743zi2": NUCLEO144 }).map(([board, profile]) => [board, { B1: profile.buttonGpio }]),
 );
 
 /**
@@ -74,6 +76,7 @@ export const BOARD_UART_PORTS: Record<Board, readonly number[]> = {
   "nucleo-f411re": [0],
   "nucleo-f446re": [0],
   "nucleo-g071rb": [0],
+  "nucleo-h743zi2": [NUCLEO144.vcp.uart],
   "blue-pill": [0, 1, 2],
 };
 
@@ -103,7 +106,7 @@ const STORAGE_KEY = "essiun:board";
 /** First entry of BOARDS is the default / fallback board. */
 const DEFAULT_BOARD: Board = BOARDS[0].id;
 
-function isKnownBoard(value: string | null): value is Board {
+export function isKnownBoard(value: string | null): value is Board {
   return BOARDS.some((b) => b.id === value);
 }
 

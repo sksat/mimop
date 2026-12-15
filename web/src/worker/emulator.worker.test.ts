@@ -28,6 +28,7 @@ interface MockBridge {
   has_rtt: ReturnType<typeof vi.fn>;
   has_defmt: ReturnType<typeof vi.fn>;
   is_rp2040: ReturnType<typeof vi.fn>;
+  led_mask: ReturnType<typeof vi.fn>;
   led_on: ReturnType<typeof vi.fn>;
   led_red_on: ReturnType<typeof vi.fn>;
   led_green_on: ReturnType<typeof vi.fn>;
@@ -92,6 +93,7 @@ function createMockBridge(overrides: Partial<MockBridge> = {}): MockBridge {
     has_rtt: vi.fn(() => false),
     has_defmt: vi.fn(() => false),
     is_rp2040: vi.fn(() => false),
+    led_mask: vi.fn(),
     led_on: vi.fn(() => undefined as boolean | undefined),
     led_red_on: vi.fn(() => undefined as boolean | undefined),
     led_green_on: vi.fn(() => undefined as boolean | undefined),
@@ -913,6 +915,14 @@ describe("emulator worker message handler", () => {
   });
 
   describe("step command", () => {
+    it("reports independent LED bits on H743 steps", () => {
+      const handler = createTestHandler();
+      handler({ type: "init", board: "nucleo-h743zi2" });
+      mockBridge.led_mask.mockReturnValue(6);
+      handler({ type: "step" });
+      expect(posted).toContainEqual(expect.objectContaining({ type: "step_done", ledMask: 6 }));
+    });
+
     it("executes one step and posts step_done", () => {
       mockBridge.current_tick.mockReturnValue(42);
       mockBridge.led_on.mockReturnValue(true);

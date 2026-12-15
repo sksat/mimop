@@ -17,6 +17,7 @@ for (const [board, id] of [
   [firstBoard, firstSample?.id],
   ["nucleo-f446re", "f446-blink"],
   ["nucleo-g071rb", "g071-blink"],
+  ["nucleo-h743zi2", "h743-blink"],
   ["blue-pill", "bluepill-blink"],
 ] as const) {
   if (!board || !id) continue;

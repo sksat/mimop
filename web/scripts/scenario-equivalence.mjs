@@ -26,6 +26,7 @@ const cases = [
   ['irq_demo', { name: 'nucleo-f411re sleep', source: 'export default async function(s) { await s.sleep("1us"); }' }, 'nucleo-f411re', '42', undefined],
   ['f446_irq', { name: 'nucleo-f446re sleep', source: 'export default async function(s) { await s.sleep("1us"); }' }, 'nucleo-f446re', '42', undefined],
   ['g071_hello', { name: 'nucleo-g071rb sleep', source: 'export default async function(s) { await s.sleep("1us"); }' }, 'nucleo-g071rb', '42', undefined],
+  ['h743_hello', { name: 'nucleo-h743zi2 sleep', source: 'export default async function(s) { await s.sleep("1us"); }' }, 'nucleo-h743zi2', '42', undefined],
   ['f103_hello', { name: 'blue-pill sleep', source: 'export default async function(s) { await s.sleep("1us"); }' }, 'blue-pill', '42', undefined],
   // Failure paths carry source sites, pending waits and UART tails, which are
   // where a wasm-only divergence (stack format, source map) would show.
@@ -60,6 +61,7 @@ const stm32Firmware = new Map([
   ['irq_demo', ['nucleo-f411re', 'irq_demo.s', 'f411.ld', 'cortex-m4']],
   ['f446_irq', ['nucleo-f446re', 'irq_demo.s', 'f446.ld', 'cortex-m4']],
   ['g071_hello', ['nucleo-g071rb', 'hello.s', 'g071.ld', 'cortex-m0plus']],
+  ['h743_hello', ['nucleo-h743zi2', 'hello.s', 'h743.ld', 'cortex-m7']],
   ['f103_hello', ['blue-pill', 'hello.s', 'f103.ld', 'cortex-m3']],
 ]);
 
