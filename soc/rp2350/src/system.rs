@@ -45,7 +45,8 @@ use crate::cpu::fetch_window::{
     CachedFetchWindow, DirectFetch, FetchPolicy, FetchWindow, Memory, WindowFetch,
 };
 use crate::cpu::mainline::block::{
-    Block, BlockCache, BlockRun, BlockStop, MAX_BLOCK_BYTES, execute_block, execute_passes,
+    Block, BlockCache, BlockRun, BlockStop, MAX_BLOCK_BYTES, execute_block, execute_lowered_chain,
+    execute_passes,
 };
 use crate::cpu::rcp::{Rcp, RcpPort};
 use crate::cpu::{CpuState, Rp2350M33};
@@ -539,8 +540,11 @@ where
             hull.end = hull.end.max(range.end);
         }
 
+        // Reborrow the validated slot through the shared cache so the
+        // lowered executor can also read its stamped successors.
+        let block = cache.lookup(pc).unwrap();
         let remaining = budget - retired;
-        let (run, inner) = if block.self_loop() {
+        let (run, inner) = if block.self_loop() && !block.lowered() {
             let run = if !block.mixed() && block.linear() {
                 run_linear_alu_loop(state, inner, ports, block, 0, remaining, fused)
             } else {
@@ -556,15 +560,18 @@ where
                 )
             };
             (run, inner)
-        } else if block.mixed() {
+        } else if block.lowered() || block.mixed() {
             if let ChainBus::Plain(inner, code) = bus {
                 bus = ChainBus::Mixed(BlockBus::new(inner, code));
             }
             let ChainBus::Mixed(bus) = &mut bus else {
                 unreachable!()
             };
-            let run =
-                execute_block::<true, _, _, _>(state, bus, &(), ports, block, 0, remaining, fused);
+            let run = if block.lowered() {
+                execute_lowered_chain(state, bus, &(), cache, block, 0, remaining, fused)
+            } else {
+                execute_block::<true, _, _, _>(state, bus, &(), ports, block, 0, remaining, fused)
+            };
             (run, &mut *bus.inner)
         } else {
             let run = execute_block::<false, _, _, _>(

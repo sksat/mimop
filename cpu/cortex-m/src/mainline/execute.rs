@@ -1000,6 +1000,19 @@ pub(super) fn bx_write_pc<P: MainlineProfile>(
     Ok(())
 }
 
+/// BLX cannot return from an exception. Validate before committing LR.
+#[inline]
+pub(super) fn blx_write_pc<P: MainlineProfile>(
+    state: &mut CpuState<P>,
+    value: u32,
+    link: u32,
+) -> Result<(), CpuError<P>> {
+    let pc = interworking_pc(state, value, false)?;
+    state.set_lr(link);
+    state.set_pc(pc);
+    Ok(())
+}
+
 /// Validate an interworking branch target *before* the instruction commits
 /// any state: EXC_RETURN values are accepted in Handler mode (the system
 /// layer unstacks), otherwise bit 0 must be 1 (Thumb). Instructions that
@@ -2176,15 +2189,8 @@ pub(crate) fn execute_hot_body<const FUSED: bool, Ctx, B: BusAccessor<Ctx>, P: M
         }
 
         DecodedInsn::Blx { rm } => {
-            // BLXWritePC: validate the target before LR is written, so an
-            // INVSTATE fault does not retire the BLX (LR unchanged). As in
-            // check_interworking_target, fault before PC or T can change.
-            let addr = state.read_reg(rm);
-            let pc = interworking_pc(state, addr, false)?;
-            // LR = address of next instruction (+2 for this 16-bit insn) | 1
-            let value = state.pc().wrapping_add(2) | 1;
-            state.set_lr(value);
-            state.set_pc(pc);
+            let link = state.pc().wrapping_add(2) | 1;
+            blx_write_pc(state, state.read_reg(rm), link)?;
             Ok(false)
         }
         DecodedInsn::Bxns { .. } | DecodedInsn::Blxns { .. } | DecodedInsn::Sg => {

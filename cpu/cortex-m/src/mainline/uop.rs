@@ -42,6 +42,8 @@ pub(super) enum Uop {
     DualLiteral(u8, u8, u32),
     Dual(bool, u8, u8, u8, i16, DualMode),
     Multiple(MultipleTransfer),
+    Bx(u8),
+    Blx(u8, u32),
     Nop,
     Jump(u8),
     Cond(u8, u8),
@@ -164,18 +166,17 @@ pub(super) fn lower(insn: &DecodedInsn, addr: u32, width: u8, dest: u8) -> Optio
             };
             U::Dual(load, rt, rt2, rn, imm as i16, mode)
         }
-        Push { .. }
-        | Pop { pc: false, .. }
-        | Ldm { .. }
-        | Stm { .. }
-        | LdmW { .. }
-        | StmW { .. } => U::Multiple(MultipleTransfer::decode(insn)),
+        Push { .. } | Pop { .. } | Ldm { .. } | Stm { .. } | LdmW { .. } | StmW { .. } => {
+            U::Multiple(MultipleTransfer::decode(insn))
+        }
 
         Nop => U::Nop,
         BranchCond { cond, .. } | BranchCondWide { cond, .. } => U::Cond(cond, dest),
         BranchUncond { .. } | BranchUncondWide { .. } => U::Jump(dest),
         Cbz { rn, .. } => U::CompareZero(rn, true, dest),
         Cbnz { rn, .. } => U::CompareZero(rn, false, dest),
+        Bx { rm } => U::Bx(rm),
+        Blx { rm } => U::Blx(rm, addr.wrapping_add(width.into()) | 1),
         Bl { .. } => U::Link(addr.wrapping_add(width.into()) | 1, dest),
 
         MovsImm8 { rd, imm8 } => U::MovI(rd, LogicFlags::KeepCarry, imm8.into()),
@@ -481,9 +482,7 @@ impl Uop {
                 );
             }
             Multiple(transfer) => {
-                let advance = transfer_registers(state, bus, ctx, transfer)?;
-                debug_assert!(advance);
-                return Ok(());
+                return transfer_registers(state, bus, ctx, transfer).map(|_| ());
             }
             _ => unreachable!("expected memory operation"),
         };
@@ -496,7 +495,9 @@ impl Uop {
         let c = r.apsr.c;
         match self {
             Offset(..) | Immediate(..) | Register(..) | Literal(..) | DualLiteral(..)
-            | Dual(..) | Multiple(..) => unreachable!("expected register operation"),
+            | Dual(..) | Multiple(..) | Bx(..) | Blx(..) => {
+                unreachable!("expected register operation")
+            }
             Nop => {}
             Jump(dest) => return dest,
             Cond(cond, dest) => {
