@@ -442,9 +442,7 @@ impl Block {
             .fold(0, |flags, entry| flags | entry.flags);
         // Only the final prefix determines which jumps stay inside the block.
         block.fallthrough = pc.wrapping_add(block.len.into());
-        if block.runnable()
-            && !InsnFlags::from_bits(block.body_flags).has(InsnFlags::IT | InsnFlags::FAST_VFP)
-        {
+        if block.runnable() && !InsnFlags::from_bits(block.body_flags).has(InsnFlags::IT) {
             let end = if block.self_loop() { 0 } else { uop::EXIT };
             block.lowered = block.entries[..block.count as usize]
                 .iter()
@@ -695,9 +693,7 @@ pub fn execute_passes<
     debug_assert!(budget > 0 && block.runnable());
     debug_assert_eq!(block.linear(), LINEAR);
     if block.lowered {
-        debug_assert!(
-            !InsnFlags::from_bits(block.body_flags).has(InsnFlags::IT | InsnFlags::FAST_VFP)
-        );
+        debug_assert!(!InsnFlags::from_bits(block.body_flags).has(InsnFlags::IT));
         return execute_lowered::<MIXED, _, _, _>(
             state, bus, ctx, None, block, start, budget, fused,
         );
@@ -873,6 +869,10 @@ fn execute_lowered<'a, const MIXED: bool, Ctx, B: BlockMemory<Ctx, MIXED>, P: Ma
         while index < limit && retired < budget {
             let op = block.uops[index as usize & (MAX_BLOCK_INSNS - 1)];
             if MIXED && op.is_memory() {
+                let vfp = op.is_vfp();
+                if vfp && !fused.fp_ready {
+                    break 'blocks BlockStop::FpNotReady;
+                }
                 #[cfg(debug_assertions)]
                 let saved = IntRegisters::save(&state.reg);
                 #[cfg(debug_assertions)]
@@ -882,7 +882,9 @@ fn execute_lowered<'a, const MIXED: bool, Ctx, B: BlockMemory<Ctx, MIXED>, P: Ma
                 let result = op.execute_memory(state, bus, ctx);
                 #[cfg(debug_assertions)]
                 {
-                    debug_assert_eq!((state.s, state.fpscr), fp);
+                    if !vfp || result.is_err() {
+                        debug_assert_eq!((state.s, state.fpscr), fp);
+                    }
                     debug_assert!(result.is_err() || !bus.declined());
                     if result.is_err() {
                         debug_assert!(IntRegisters::save(&state.reg) == saved);
@@ -1168,7 +1170,7 @@ mod tests {
                         budget,
                         &mut fused,
                     );
-                    (state, result.retired, integer_stop(result.stop, &mut fused))
+                    (state, result.retired, test_stop(result.stop, &mut fused))
                 };
                 assert_eq!(
                     run(block),
@@ -1309,7 +1311,7 @@ mod tests {
     fn uop_fallback_is_whole_block() {
         for tail in [
             &[0xbf08, 0x2001][..],     // IT
-            &[0x6800, 0xee30, 0x0a00], // load and VFP
+            &[0xbf08, 0xee30, 0x0a00], // predicated VFP
             &[0xf851, 0x0e04],         // LDRT
             &[0xf841, 0x0e04],         // STRT
             &[0x6808, 0xfbb1, 0xf2f0], // load and UDIV
@@ -2049,11 +2051,12 @@ mod tests {
         Ended,
         Declined,
         CodeWritten,
+        FpNotReady,
         Exit { pc_before: u32 },
         Fault(CpuError<TestProfile>),
     }
 
-    fn integer_stop(stop: BlockStop, fused: &mut FusedState<TestProfile>) -> Stop {
+    fn test_stop(stop: BlockStop, fused: &mut FusedState<TestProfile>) -> Stop {
         match stop {
             BlockStop::Exit { pc_before } => Stop::Exit { pc_before },
             BlockStop::Budget => Stop::Budget,
@@ -2061,7 +2064,7 @@ mod tests {
             BlockStop::Declined => Stop::Declined,
             BlockStop::CodeWritten => Stop::CodeWritten,
             BlockStop::Fault(outcome) => Stop::Fault(fused.finish(outcome).unwrap_err()),
-            _ => panic!("unexpected integer block exit"),
+            BlockStop::FpNotReady => Stop::FpNotReady,
         }
     }
 
@@ -2174,7 +2177,7 @@ mod tests {
             (
                 state,
                 run.retired,
-                integer_stop(run.stop, &mut fused),
+                test_stop(run.stop, &mut fused),
                 bus.ram.peek(RAM, SIZE).to_vec(),
                 bus.ram.access_log().to_vec(),
             )
@@ -2272,6 +2275,7 @@ mod tests {
         start: usize,
         budget: u64,
         stack_pc: Option<(u32, u32)>,
+        fp_ready: bool,
     ) -> (CpuState<TestProfile>, u64, Stop, TestBlockBus) {
         let mut state = initial.clone();
         state.set_pc(block.pc.wrapping_add(block.entries[start].offset.into()));
@@ -2283,6 +2287,7 @@ mod tests {
             bus.ram.load(addr, &target.to_le_bytes());
         }
         let mut fused = FusedState::new();
+        fused.fp_ready = fp_ready;
         let run = execute_block::<true, _, _, _>(
             &mut state,
             &mut bus,
@@ -2293,7 +2298,8 @@ mod tests {
             budget,
             &mut fused,
         );
-        let stop = integer_stop(run.stop, &mut fused);
+        assert_eq!(fused.fp_ready, fp_ready);
+        let stop = test_stop(run.stop, &mut fused);
         (state, run.retired, stop, bus)
     }
 
@@ -2308,29 +2314,149 @@ mod tests {
         stack_pc: Option<(u32, u32)>,
     ) {
         assert!(block.lowered && block.mixed());
+        let vfp = InsnFlags::from_bits(block.body_flags).has(InsnFlags::FAST_VFP);
         let mut reference = block.clone();
         reference.lowered = false;
-        for start in 0..block.instructions().len() {
-            for budget in 1..=max_budget {
-                let snapshot = |b: &Block| {
-                    let (state, retired, stop, bus) =
-                        mixed_run(b, initial, start, budget, stack_pc);
-                    (
-                        state,
-                        retired,
-                        stop,
-                        bus.ram.peek(RAM, SIZE).to_vec(),
-                        bus.ram.access_log().to_vec(),
-                    )
-                };
-                assert_eq!(
-                    snapshot(block),
-                    snapshot(&reference),
-                    "start={start} budget={budget} {:?}",
-                    block.entries[start].insn
-                );
+        for &fp_ready in if vfp { &[false, true][..] } else { &[false] } {
+            for start in 0..block.instructions().len() {
+                for budget in 1..=max_budget {
+                    let snapshot = |b: &Block| {
+                        let (state, retired, stop, bus) =
+                            mixed_run(b, initial, start, budget, stack_pc, fp_ready);
+                        (
+                            state,
+                            retired,
+                            stop,
+                            bus.ram.peek(RAM, SIZE).to_vec(),
+                            bus.ram.access_log().to_vec(),
+                        )
+                    };
+                    assert_eq!(
+                        snapshot(block),
+                        snapshot(&reference),
+                        "start={start} budget={budget} fp_ready={fp_ready} {:?}",
+                        block.entries[start].insn
+                    );
+                }
             }
         }
+    }
+
+    const FP_REG_OPS: &[[u16; 2]] = &[
+        [0xee31, 0x0a02],
+        [0xee31, 0x0a42],
+        [0xee21, 0x0a02],
+        [0xee81, 0x0a02],
+        [0xee01, 0x0a02],
+        [0xee01, 0x0a42],
+        [0xee11, 0x0a02],
+        [0xee11, 0x0a42],
+        [0xee21, 0x0a42],
+        [0xeea1, 0x0a02],
+        [0xeea1, 0x0a42],
+        [0xee91, 0x0a02],
+        [0xee91, 0x0a42],
+        [0xeeb7, 0x0a00],
+        [0xeeb0, 0x0a41],
+        [0xeeb0, 0x0ac1],
+        [0xeeb1, 0x0a41],
+        [0xeeb1, 0x0ac1],
+        [0xeeb4, 0x0a41],
+        [0xeeb4, 0x0ac1],
+        [0xeeb5, 0x0ac0],
+        [0xeef1, 0xfa10],
+        [0xeef1, 0x2a10],
+        [0xeee1, 0x2a10],
+        [0xeee1, 0xfa10],
+        [0xee00, 0x2a10],
+        [0xee10, 0x2a10],
+        [0xec43, 0x2b10],
+        [0xec53, 0x2a10],
+        [0xeeb8, 0x0ac1],
+        [0xeebc, 0x0ac1],
+        [0xeebd, 0x0a41],
+        [0xfebc, 0x0ac1],
+        [0xeeba, 0x0a41],
+        [0xeebf, 0x0ac1],
+        [0xeeb2, 0x0a41],
+        [0xeeb3, 0x0ac1],
+        [0xeeb7, 0x0a41],
+        [0xfeba, 0x0a41],
+        [0xfe81, 0x0a02],
+        [0xfe81, 0x0a42],
+        [0xfe31, 0x0a02],
+    ];
+    const FP_MEM_OPS: &[[u16; 2]] = &[
+        [0xed94, 0x0a01],
+        [0xed84, 0x0a01],
+        [0xed94, 0xfb00],
+        [0xed84, 0xfb00],
+        [0xed9f, 0x0a10],
+        [0xed9f, 0x0b10],
+        [0xecb4, 0x0a01],
+        [0xeca4, 0x0a01],
+        [0xec94, 0x0b05],
+        [0xeca4, 0x0b05],
+        [0xec8d, 0x0a04],
+        [0xec9d, 0x0a04],
+        [0xed24, 0x0a04],
+        [0xed34, 0x0a04],
+    ];
+
+    proptest! {
+        #![proptest_config(ProptestConfig::with_cases(24))]
+        #[test]
+        fn uop_vfp(r in any::<[u32;16]>(), flags: u32, fpscr: u32,
+            regs in prop::array::uniform32(prop_oneof![any::<u32>(),prop::sample::select(vec![
+                0,0x80000000,1,0x807fffff,0x7f800000,0xff800000,0x7fc00001,0x7f800001])]),
+            ops in prop::collection::vec(prop_oneof![
+                4 => prop::sample::select(FP_REG_OPS).prop_map(Vec::from),
+                2 => prop::sample::select(FP_MEM_OPS).prop_map(Vec::from),
+                1 => prop::sample::select(vec![0x3001, 0x2801, 0x6022, 0x6823]).prop_map(|op| vec![op]),
+            ], 1..8)) {
+            let mut state = alu_state(r, flags);
+            state.s = regs;
+            state.fpscr = fpscr;
+            state.r[4] = RAM + 128;
+            state.set_sp_main(RAM + 256);
+            for op in FP_REG_OPS.iter().chain(FP_MEM_OPS) {
+                mixed_differential(&memory_block(RAM + 2, op), &state, 40);
+            }
+            let mut code = vec![0x3001, 0x6020, 0xecb4, 0x0a01];
+            code.extend(ops.into_iter().flatten());
+            code.extend([0xeeb4, 0x0ac1, 0xeef1, 0xfa10, 0xd001, 0xed84, 0x0a00, 0x6821]);
+            code.push(0xe800 - code.len() as u16 - 2);
+            mixed_differential(&memory_block(RAM, &code), &state, 40);
+        }
+    }
+
+    #[test]
+    fn uop_vfp_stops() {
+        assert_eq!(size_of::<Uop>(), 8);
+        let mut state = CpuState::default();
+        state.set_sp_main(RAM + 256);
+        for hi in [0xed2d, 0xecbd] {
+            assert!(!Block::build::<TestProfile>(RAM, &bytes(&[hi, 0x0a04])).runnable());
+        }
+        for addr in [RAM, RAM + 1, RAM + SIZE as u32 - 4, 0x4000_0000] {
+            state.r[4] = addr;
+            for &[hi, lo] in FP_MEM_OPS {
+                mixed_differential(&memory_block(RAM, &[0x3001, hi, lo, 0x3101]), &state, 40);
+            }
+        }
+        mixed_differential(
+            &memory_block(RAM, &[0x3001, 0xeee1, 0xfa10, 0xed9f, 0x1b10]),
+            &state,
+            40,
+        );
+        let cache = stamped(&[
+            (RAM, &[0x3001, 0x3101]),
+            (RAM + 4, &[0x3201, 0xee31, 0x0a02]),
+        ]);
+        assert_eq!(
+            compare_chain(&cache, &state),
+            (RAM + 6, 3, Stop::FpNotReady)
+        );
     }
 
     const INDIRECT_TARGETS: &[u32] = &[
@@ -2418,7 +2544,7 @@ mod tests {
             }
             for lowered in [true, false] {
                 block.lowered = lowered;
-                let (actual, retired, stop, actual_bus) = mixed_run(&block, &state, 0, 32, None);
+                let (actual, retired, stop, actual_bus) = mixed_run(&block, &state, 0, 32, None, false);
                 assert_eq!(stop, Stop::Ended);
                 assert_eq!(retired as usize, code.len());
                 assert_eq!(actual, expected);
@@ -2481,7 +2607,7 @@ mod tests {
     ) -> (CpuState<TestProfile>, u64, Stop, TestBlockBus) {
         let block = memory_block(RAM, code);
         mixed_differential(&block, state, 40);
-        mixed_run(&block, state, 0, 40, None)
+        mixed_run(&block, state, 0, 40, None, false)
     }
 
     #[test]
@@ -2605,7 +2731,7 @@ mod tests {
         for pc in [RAM, RAM + 2] {
             let block = memory_block(pc, &[0x3001, 0x4810, 0xf8df, 0x1040, 0xe9df, 0x2310]);
             mixed_differential(&block, &state, 40);
-            let (s, _, stop, bus) = mixed_run(&block, &state, 0, 40, None);
+            let (s, _, stop, bus) = mixed_run(&block, &state, 0, 40, None, false);
             assert_eq!(stop, Stop::Ended);
             for (reg, offset) in [(0, 2), (1, 4), (2, 8), (3, 12)] {
                 assert_eq!(s.r[reg], bus.ram.peek_u32(((pc + offset + 4) & !3) + 64));

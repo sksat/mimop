@@ -1,7 +1,6 @@
-//! Unpredicated integer blocks keep PC implicit until exit. Fold every PC
+//! Unpredicated blocks keep PC implicit until exit. Fold every PC
 //! source while lowering, including literal bases and register offsets.
 
-use super::MainlineProfile;
 use super::decode::{
     DataProcOp as D, DecodedInsn, ExtendOp, ImmShift, LoadStoreOp as M, LongMulOp, MulOp,
     ReverseOp, ShiftType, thumb_expand_imm_c,
@@ -13,6 +12,7 @@ use super::execute::{
 };
 use super::execute_int::{execute_dual, load_dual_at};
 use super::state::{CpuState, Registers};
+use super::{MainlineProfile, fp, softfp};
 use essiun_core::bus::BusAccessor;
 
 // A block has at most one external direct target. Zero is the back edge,
@@ -42,6 +42,11 @@ pub(super) enum Uop {
     DualLiteral(u8, u8, u32),
     Dual(bool, u8, u8, u8, i16, DualMode),
     Multiple(MultipleTransfer),
+    Fp(fp::FpReg),
+    FpImm(u8, u32),
+    FpscrImm(u32),
+    FpOffset(fp::Transfer, u8, u8, u32),
+    FpMultiple(fp::Multiple),
     Bx(u8),
     Blx(u8, u32),
     Nop,
@@ -108,7 +113,45 @@ pub(super) fn lower(insn: &DecodedInsn, addr: u32, width: u8, dest: u8) -> Optio
     use Uop as U;
 
     let literal = |offset| (addr.wrapping_add(4) & !3).wrapping_add(offset);
+    let fp_offset = |op, sd, rn, imm: i32| {
+        let offset = if rn == 15 {
+            literal(imm as u32)
+        } else {
+            imm as u32
+        };
+        U::FpOffset(op, sd, rn, offset)
+    };
     Some(match *insn {
+        VmovImmF32 { sd, imm32 } => U::FpImm(sd, imm32),
+        Vmsr { rt: 15 } => U::FpscrImm(addr & softfp::FPSCR_MASK),
+        Vldr { sd, rn, imm } => fp_offset(fp::Transfer::Vldr, sd, rn, imm),
+        Vstr { sd, rn, imm } => fp_offset(fp::Transfer::Vstr, sd, rn, imm),
+        Vldr64 { dd, rn, imm } => fp_offset(fp::Transfer::Vldr64, 2 * dd, rn, imm),
+        Vstr64 { dd, rn, imm } => fp_offset(fp::Transfer::Vstr64, 2 * dd, rn, imm),
+        Vldm {
+            rn,
+            sd,
+            count,
+            add,
+            wback,
+            fx,
+        }
+        | Vstm {
+            rn,
+            sd,
+            count,
+            add,
+            wback,
+            fx,
+        } => U::FpMultiple(fp::Multiple {
+            load: matches!(insn, Vldm { .. }),
+            rn,
+            sd,
+            count,
+            add,
+            wback,
+            fx,
+        }),
         LdrImm { rt, rn, imm5 } => U::Offset(M::Ldr, rt, rn, u32::from(imm5) * 4),
         StrImm { rt, rn, imm5 } => U::Offset(M::Str, rt, rn, u32::from(imm5) * 4),
         LdrbImm { rt, rn, imm5 } => U::Offset(M::Ldrb, rt, rn, imm5.into()),
@@ -367,7 +410,7 @@ pub(super) fn lower(insn: &DecodedInsn, addr: u32, width: u8, dest: u8) -> Optio
         Bfc { rd, lsb, width } => U::AndI(rd, rd, LogicFlags::None, !bitfield_mask(lsb, width)),
         Ubfx { rd, rn, lsb, width } if rn != 15 => U::Extract(rd, rn, lsb, bitfield_mask(0, width)),
         Sbfx { rd, rn, lsb, width } if rn != 15 => U::SignedExtract(rd, rn, lsb, 32 - width),
-        _ => return None,
+        _ => U::Fp(fp::FpReg::lower(insn)?),
     })
 }
 
@@ -466,6 +509,16 @@ fn acc<P: MainlineProfile>(r: &Registers<P>, lo: u8, hi: u8) -> u64 {
 
 impl Uop {
     #[inline(always)]
+    pub(super) fn is_vfp(self) -> bool {
+        use Uop::*;
+        matches!(
+            self,
+            Fp(..) | FpImm(..) | FpscrImm(..) | FpOffset(..) | FpMultiple(..)
+        )
+    }
+
+    // All VFP instructions carry MEM in the reference executor.
+    #[inline(always)]
     pub(super) fn is_memory(self) -> bool {
         use Uop::*;
         matches!(
@@ -477,7 +530,7 @@ impl Uop {
                 | DualLiteral(..)
                 | Dual(..)
                 | Multiple(..)
-        )
+        ) || self.is_vfp()
     }
 
     #[inline(always)]
@@ -489,6 +542,27 @@ impl Uop {
     ) -> Result<(), CpuError<P>> {
         use Uop::*;
         let (op, rt, addr) = match self {
+            Fp(op) => {
+                op.execute(state);
+                return Ok(());
+            }
+            FpImm(sd, value) => {
+                state.s[sd as usize] = value;
+                return Ok(());
+            }
+            FpscrImm(value) => {
+                state.fpscr = value;
+                return Ok(());
+            }
+            FpOffset(op, sd, rn, offset) => {
+                let addr = if rn == 15 {
+                    offset
+                } else {
+                    state.read_reg(rn).wrapping_add(offset)
+                };
+                return fp::transfer(state, bus, ctx, op, sd, addr);
+            }
+            FpMultiple(op) => return fp::transfer_multiple(state, bus, ctx, op),
             Offset(op, t, n, offset) => (op, t, state.read_reg(n).wrapping_add(offset)),
             Register(op, t, n, m, shift) => (
                 op,
@@ -535,7 +609,8 @@ impl Uop {
         let c = r.apsr.c;
         match self {
             Offset(..) | Immediate(..) | Register(..) | Literal(..) | DualLiteral(..)
-            | Dual(..) | Multiple(..) | Bx(..) | Blx(..) => {
+            | Dual(..) | Multiple(..) | Fp(..) | FpImm(..) | FpscrImm(..) | FpOffset(..)
+            | FpMultiple(..) | Bx(..) | Blx(..) => {
                 unreachable!("expected register operation")
             }
             Nop => {}

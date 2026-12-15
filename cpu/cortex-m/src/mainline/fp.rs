@@ -1,6 +1,4 @@
-//! FPv5-SP-D16 completeness layer (Phase R-4 FPU): decode + execute for
-//! the CP10/CP11 instructions beyond the F1-F5 single-precision core that
-//! lives in `decode.rs` / `execute.rs`.
+//! FPv5-SP-D16 execution and the CP10/CP11 decoders that extend `decode.rs`.
 //!
 //! Covered here (ARMv8-M ARM, "Floating-point instructions"):
 //!
@@ -422,19 +420,22 @@ pub(super) fn execute_memory<Ctx, B: BusAccessor<Ctx>, P: MainlineProfile>(
     insn: &DecodedInsn,
 ) -> Result<bool, CpuError<P>> {
     match *insn {
-        // Checked here, not left to the bus: `SystemBus` routes an unaligned
-        // word to an MMIO window without an alignment error.
-        DecodedInsn::Vldr { sd, rn, imm } => {
-            let addr = base(state, rn).wrapping_add(imm as u32);
-            preflight_words(bus, ctx, addr, 1, BusAccessKind::Read)?;
-            state.s[sd as usize] = bus.read32(ctx, addr)?;
-        }
-        DecodedInsn::Vstr { sd, rn, imm } => {
-            let addr = base(state, rn).wrapping_add(imm as u32);
-            let v = state.s[sd as usize];
-            preflight_words(bus, ctx, addr, 1, BusAccessKind::Write)?;
-            bus.write32(ctx, addr, v)?;
-        }
+        DecodedInsn::Vldr { sd, rn, imm } => transfer(
+            state,
+            bus,
+            ctx,
+            Transfer::Vldr,
+            sd,
+            base(state, rn).wrapping_add(imm as u32),
+        )?,
+        DecodedInsn::Vstr { sd, rn, imm } => transfer(
+            state,
+            bus,
+            ctx,
+            Transfer::Vstr,
+            sd,
+            base(state, rn).wrapping_add(imm as u32),
+        )?,
         DecodedInsn::Vldm {
             rn,
             sd,
@@ -452,44 +453,20 @@ pub(super) fn execute_memory<Ctx, B: BusAccessor<Ctx>, P: MainlineProfile>(
             fx,
         } => {
             let load = matches!(insn, DecodedInsn::Vldm { .. });
-            let span = 4 * (count as u32 + fx as u32);
-            let rn_val = state.read_reg(rn);
-            let start = if add {
-                rn_val
-            } else {
-                rn_val.wrapping_sub(span)
-            };
-            let new_base = if add {
-                rn_val.wrapping_add(span)
-            } else {
-                start
-            };
-            // VPUSH / VPOP / VLDM / VSTM with SP writeback: a new SP below
-            // the stack limit is a STKOF raised before any access (no store,
-            // no read side effect), whichever direction SP moves.
-            if wback && rn == 13 {
-                check_sp_limit(state, bus, ctx, state.sp_is_main(), new_base)?;
-            }
-            if load && count == 1 {
-                // The only fallible read precedes the register write.
-                let reg = &mut state.s[sd as usize];
-                if !try_load_words(bus, ctx, start, std::slice::from_mut(reg)) {
-                    preflight_words(bus, ctx, start, 1, BusAccessKind::Read)?;
-                    *reg = bus.read32(ctx, start)?;
-                }
-            } else {
-                let regs = &mut state.s[sd as usize..sd as usize + count as usize];
-                if load {
-                    if !try_load_words(bus, ctx, start, regs) {
-                        load_fp_words_slow(bus, ctx, start, regs)?;
-                    }
-                } else {
-                    store_words(bus, ctx, start, regs)?;
-                }
-            }
-            if wback {
-                state.write_reg(rn, new_base);
-            }
+            transfer_multiple(
+                state,
+                bus,
+                ctx,
+                Multiple {
+                    load,
+                    rn,
+                    sd,
+                    count,
+                    add,
+                    wback,
+                    fx,
+                },
+            )?;
         }
         _ => unreachable!("expected a common VFP memory instruction"),
     }
@@ -506,110 +483,139 @@ pub(super) fn execute<Ctx, B: BusAccessor<Ctx>, P: MainlineProfile>(
     insn: &DecodedInsn,
 ) -> Result<bool, CpuError<P>> {
     match *insn {
-        DecodedInsn::Vldr64 { dd, rn, imm } => {
-            let addr = base(state, rn).wrapping_add(imm as u32);
+        DecodedInsn::Vldr64 { dd, rn, imm } => transfer(
+            state,
+            bus,
+            ctx,
+            Transfer::Vldr64,
+            2 * dd,
+            base(state, rn).wrapping_add(imm as u32),
+        )?,
+        DecodedInsn::Vstr64 { dd, rn, imm } => transfer(
+            state,
+            bus,
+            ctx,
+            Transfer::Vstr64,
+            2 * dd,
+            base(state, rn).wrapping_add(imm as u32),
+        )?,
+        _ => return execute_register(state, insn),
+    }
+    Ok(true)
+}
+
+#[derive(Clone, Copy)]
+pub(super) enum Transfer {
+    Vldr,
+    Vstr,
+    Vldr64,
+    Vstr64,
+}
+
+#[inline(always)]
+pub(super) fn transfer<Ctx, B: BusAccessor<Ctx>, P: MainlineProfile>(
+    state: &mut CpuState<P>,
+    bus: &mut B,
+    ctx: &Ctx,
+    op: Transfer,
+    sd: u8,
+    addr: u32,
+) -> Result<(), CpuError<P>> {
+    match op {
+        // Checked here, not left to the bus: `SystemBus` routes an unaligned
+        // word to an MMIO window without an alignment error.
+        Transfer::Vldr => {
+            preflight_words(bus, ctx, addr, 1, BusAccessKind::Read)?;
+            state.s[sd as usize] = bus.read32(ctx, addr)?;
+        }
+        Transfer::Vstr => {
+            let v = state.s[sd as usize];
+            preflight_words(bus, ctx, addr, 1, BusAccessKind::Write)?;
+            bus.write32(ctx, addr, v)?;
+        }
+        Transfer::Vldr64 => {
             preflight_words(bus, ctx, addr, 2, BusAccessKind::Read)?;
             let lo = bus.read32(ctx, addr)?;
             let hi = bus.read32(ctx, addr.wrapping_add(4))?;
-            state.s[2 * dd as usize] = lo;
-            state.s[2 * dd as usize + 1] = hi;
+            state.s[sd as usize] = lo;
+            state.s[sd as usize + 1] = hi;
         }
-        DecodedInsn::Vstr64 { dd, rn, imm } => {
-            let addr = base(state, rn).wrapping_add(imm as u32);
+        Transfer::Vstr64 => {
             preflight_words(bus, ctx, addr, 2, BusAccessKind::Write)?;
-            bus.write32(ctx, addr, state.s[2 * dd as usize])?;
-            bus.write32(ctx, addr.wrapping_add(4), state.s[2 * dd as usize + 1])?;
+            bus.write32(ctx, addr, state.s[sd as usize])?;
+            bus.write32(ctx, addr.wrapping_add(4), state.s[sd as usize + 1])?;
         }
-        DecodedInsn::Vmov2 {
-            to_arm,
-            rt,
-            rt2,
-            sm,
-        } => {
-            let sm = sm as usize;
-            if to_arm {
-                let (lo, hi) = (state.s[sm], state.s[sm + 1]);
-                state.write_reg(rt, lo);
-                state.write_reg(rt2, hi);
-            } else {
-                state.s[sm] = state.read_reg(rt);
-                state.s[sm + 1] = state.read_reg(rt2);
-            }
-        }
-        DecodedInsn::VcvtFixed {
-            sd,
-            to_fixed,
-            unsigned,
-            size,
-            fbits,
-        } => {
-            // float → fixed rounds towards zero, fixed → float to nearest,
-            // whatever FPSCR.RMode says.
-            let v = state.s[sd as usize];
-            let fpscr = &mut state.fpscr;
-            state.s[sd as usize] = if to_fixed {
-                softfp::to_fixed(fpscr, v, fbits, size, unsigned, Rounding::Zero)
-            } else {
-                softfp::fixed_to_fp(fpscr, v, fbits, size, unsigned, Rounding::TiesEven)
-            };
-        }
-        DecodedInsn::VcvtF32ToIntRm {
-            sd,
-            sm,
-            signed,
-            rmode,
-        } => {
-            let rnd = resolve(rmode, state);
-            let v = state.s[sm as usize];
-            state.s[sd as usize] = softfp::to_fixed(&mut state.fpscr, v, 0, 32, !signed, rnd);
-        }
-        DecodedInsn::VrintF32 {
-            sd,
-            sm,
-            rmode,
-            exact,
-        } => {
-            // VRINTX (`exact`) is the only form that signals Inexact.
-            let rnd = resolve(rmode, state);
-            let v = state.s[sm as usize];
-            state.s[sd as usize] = softfp::round_int(&mut state.fpscr, v, rnd, exact);
-        }
-        DecodedInsn::VcvtHalf {
-            sd,
-            sm,
-            to_half,
-            top,
-        } => {
-            let shift = if top { 16 } else { 0 };
-            if to_half {
-                let v = state.s[sm as usize];
-                let h = softfp::f32_to_f16(&mut state.fpscr, v) as u32;
-                let keep = state.s[sd as usize] & !(0xFFFF << shift);
-                state.s[sd as usize] = keep | (h << shift);
-            } else {
-                let h = (state.s[sm as usize] >> shift) as u16;
-                state.s[sd as usize] = softfp::f16_to_f32(&mut state.fpscr, h);
-            }
-        }
-        DecodedInsn::VselF32 { sd, sn, sm, cond } => {
-            let src = if eval_condition(cond, &state.apsr) {
-                sn
-            } else {
-                sm
-            };
-            state.s[sd as usize] = state.s[src as usize];
-        }
-        DecodedInsn::VmaxnmF32 { sd, sn, sm } => {
-            let (a, b) = (state.s[sn as usize], state.s[sm as usize]);
-            state.s[sd as usize] = softfp::max_min_num(&mut state.fpscr, a, b, false);
-        }
-        DecodedInsn::VminnmF32 { sd, sn, sm } => {
-            let (a, b) = (state.s[sn as usize], state.s[sm as usize]);
-            state.s[sd as usize] = softfp::max_min_num(&mut state.fpscr, a, b, true);
-        }
-        _ => unreachable!("fp::execute called with {insn:?}"),
     }
-    Ok(true)
+    Ok(())
+}
+
+#[derive(Clone, Copy)]
+pub(super) struct Multiple {
+    pub load: bool,
+    pub rn: u8,
+    pub sd: u8,
+    pub count: u8,
+    pub add: bool,
+    pub wback: bool,
+    pub fx: bool,
+}
+
+#[inline(always)]
+pub(super) fn transfer_multiple<Ctx, B: BusAccessor<Ctx>, P: MainlineProfile>(
+    state: &mut CpuState<P>,
+    bus: &mut B,
+    ctx: &Ctx,
+    op: Multiple,
+) -> Result<(), CpuError<P>> {
+    let Multiple {
+        load,
+        rn,
+        sd,
+        count,
+        add,
+        wback,
+        fx,
+    } = op;
+    let span = 4 * (count as u32 + fx as u32);
+    let rn_val = state.read_reg(rn);
+    let start = if add {
+        rn_val
+    } else {
+        rn_val.wrapping_sub(span)
+    };
+    let new_base = if add {
+        rn_val.wrapping_add(span)
+    } else {
+        start
+    };
+    // VPUSH / VPOP / VLDM / VSTM with SP writeback: a new SP below
+    // the stack limit is a STKOF raised before any access (no store,
+    // no read side effect), whichever direction SP moves.
+    if wback && rn == 13 {
+        check_sp_limit(state, bus, ctx, state.sp_is_main(), new_base)?;
+    }
+    if load && count == 1 {
+        // The only fallible read precedes the register write.
+        let reg = &mut state.s[sd as usize];
+        if !try_load_words(bus, ctx, start, std::slice::from_mut(reg)) {
+            preflight_words(bus, ctx, start, 1, BusAccessKind::Read)?;
+            *reg = bus.read32(ctx, start)?;
+        }
+    } else {
+        let regs = &mut state.s[sd as usize..sd as usize + count as usize];
+        if load {
+            if !try_load_words(bus, ctx, start, regs) {
+                load_fp_words_slow(bus, ctx, start, regs)?;
+            }
+        } else {
+            store_words(bus, ctx, start, regs)?;
+        }
+    }
+    if wback {
+        state.write_reg(rn, new_base);
+    }
+
+    Ok(())
 }
 
 fn base<P: MainlineProfile>(state: &CpuState<P>, rn: u8) -> u32 {
@@ -633,4 +639,389 @@ fn load_fp_words_slow<Ctx, B: BusAccessor<Ctx>>(
     load_words_slow(bus, ctx, addr, &mut words[..regs.len()])?;
     regs.copy_from_slice(&words[..regs.len()]);
     Ok(())
+}
+
+// Keep register operands byte-sized so the block can store them inline.
+// Full-width constants have their own uops.
+macro_rules! fp_register_ops {
+    ($($op:ident { $($field:ident: $ty:ty),+ } => $helper:ident),+ $(,)?) => {
+        #[derive(Clone, Copy)]
+        pub(super) enum FpReg {
+            $($op { $($field: $ty),+ }),+
+        }
+
+        impl FpReg {
+            pub(super) fn lower(insn: &DecodedInsn) -> Option<Self> {
+                match *insn {
+                    $(DecodedInsn::$op { $($field),+ } => Some(Self::$op { $($field),+ }),)+
+                    _ => None,
+                }
+            }
+
+            pub(super) fn execute<P: MainlineProfile>(self, state: &mut CpuState<P>) {
+                match self {
+                    $(Self::$op { $($field),+ } => $helper(state, $($field),+),)+
+                }
+            }
+        }
+
+        // Keep bus helpers out of the arithmetic frame.
+        #[inline(never)]
+        pub(super) fn execute_register<P: MainlineProfile>(
+            state: &mut CpuState<P>, insn: &DecodedInsn,
+        ) -> Result<bool, CpuError<P>> {
+            match *insn {
+                DecodedInsn::VmovSingleReg { rt: 15, .. } => return Err(CpuError::Unimplemented(*insn)),
+                DecodedInsn::VmovImmF32 { sd, imm32 } => state.s[sd as usize] = imm32,
+                $(DecodedInsn::$op { $($field),+ } => $helper(state, $($field),+),)+
+                _ => unreachable!("expected a VFP register instruction"),
+            }
+            Ok(true)
+        }
+    };
+}
+
+fp_register_ops! {
+    VmovSingleReg { to_arm: bool, sn: u8, rt: u8 } => vmov_single_reg,
+    VaddF32 { sd: u8, sn: u8, sm: u8 } => vadd,
+    VsubF32 { sd: u8, sn: u8, sm: u8 } => vsub,
+    VmulF32 { sd: u8, sn: u8, sm: u8 } => vmul,
+    VdivF32 { sd: u8, sn: u8, sm: u8 } => vdiv,
+    Vmrs { rt: u8 } => vmrs,
+    Vmsr { rt: u8 } => vmsr,
+    VcmpF32 { sd: u8, sm: u8, with_zero: bool, signaling: bool } => vcmp,
+    VcvtF32ToInt { sd: u8, sm: u8, signed: bool } => vcvt_f32_to_int,
+    VcvtIntToF32 { sd: u8, sm: u8, signed: bool } => vcvt_int_to_f32,
+    VmovRegF32 { sd: u8, sm: u8 } => vmov_reg,
+    VabsF32 { sd: u8, sm: u8 } => vabs,
+    VnegF32 { sd: u8, sm: u8 } => vneg,
+    VsqrtF32 { sd: u8, sm: u8 } => vsqrt,
+    VmlaF32 { sd: u8, sn: u8, sm: u8 } => vmla,
+    VmlsF32 { sd: u8, sn: u8, sm: u8 } => vmls,
+    VnmulF32 { sd: u8, sn: u8, sm: u8 } => vnmul,
+    VnmlaF32 { sd: u8, sn: u8, sm: u8 } => vnmla,
+    VnmlsF32 { sd: u8, sn: u8, sm: u8 } => vnmls,
+    VfmaF32 { sd: u8, sn: u8, sm: u8 } => vfma,
+    VfmsF32 { sd: u8, sn: u8, sm: u8 } => vfms,
+    VfnmaF32 { sd: u8, sn: u8, sm: u8 } => vfnma,
+    VfnmsF32 { sd: u8, sn: u8, sm: u8 } => vfnms,
+    Vmov2 { to_arm: bool, rt: u8, rt2: u8, sm: u8 } => vmov2,
+    VcvtFixed { sd: u8, to_fixed: bool, unsigned: bool, size: u8, fbits: u8 } => vcvt_fixed,
+    VcvtF32ToIntRm { sd: u8, sm: u8, signed: bool, rmode: FpRounding } => vcvt_f32_to_int_rm,
+    VrintF32 { sd: u8, sm: u8, rmode: FpRounding, exact: bool } => vrint,
+    VcvtHalf { sd: u8, sm: u8, to_half: bool, top: bool } => vcvt_half,
+    VselF32 { sd: u8, sn: u8, sm: u8, cond: u8 } => vsel,
+    VmaxnmF32 { sd: u8, sn: u8, sm: u8 } => vmaxnm,
+    VminnmF32 { sd: u8, sn: u8, sm: u8 } => vminnm,
+}
+
+#[inline(always)]
+fn vmov_single_reg<P: MainlineProfile>(state: &mut CpuState<P>, to_arm: bool, sn: u8, rt: u8) {
+    if to_arm {
+        let v = state.s[sn as usize];
+        state.write_reg(rt, v);
+    } else {
+        let v = state.read_reg(rt);
+        state.s[sn as usize] = v;
+    }
+}
+
+#[inline(always)]
+fn vadd<P: MainlineProfile>(state: &mut CpuState<P>, sd: u8, sn: u8, sm: u8) {
+    let (a, b) = (state.s[sn as usize], state.s[sm as usize]);
+    state.s[sd as usize] = softfp::add(&mut state.fpscr, a, b);
+}
+
+#[inline(always)]
+fn vsub<P: MainlineProfile>(state: &mut CpuState<P>, sd: u8, sn: u8, sm: u8) {
+    let (a, b) = (state.s[sn as usize], state.s[sm as usize]);
+    state.s[sd as usize] = softfp::sub(&mut state.fpscr, a, b);
+}
+
+#[inline(always)]
+fn vmul<P: MainlineProfile>(state: &mut CpuState<P>, sd: u8, sn: u8, sm: u8) {
+    let (a, b) = (state.s[sn as usize], state.s[sm as usize]);
+    state.s[sd as usize] = softfp::mul(&mut state.fpscr, a, b);
+}
+
+#[inline(always)]
+fn vdiv<P: MainlineProfile>(state: &mut CpuState<P>, sd: u8, sn: u8, sm: u8) {
+    let (a, b) = (state.s[sn as usize], state.s[sm as usize]);
+    state.s[sd as usize] = softfp::div(&mut state.fpscr, a, b);
+}
+
+#[inline(always)]
+fn vmrs<P: MainlineProfile>(state: &mut CpuState<P>, rt: u8) {
+    if rt == 15 {
+        // VMRS APSR_nzcv, FPSCR: transfer FPSCR[31:28] (N/Z/C/V) into
+        // the APSR condition flags so a following Bcc can branch on a
+        // float comparison. Other APSR bits (Q, GE) are untouched.
+        let f = state.fpscr;
+        state.apsr.n = f & (1 << 31) != 0;
+        state.apsr.z = f & (1 << 30) != 0;
+        state.apsr.c = f & (1 << 29) != 0;
+        state.apsr.v = f & (1 << 28) != 0;
+        return;
+    }
+    let fpscr = state.fpscr;
+    state.write_reg(rt, fpscr);
+}
+
+#[inline(always)]
+fn vmsr<P: MainlineProfile>(state: &mut CpuState<P>, rt: u8) {
+    // Reserved FPSCR bits are RES0 on the M33 (RAZ/WI).
+    state.fpscr = state.read_reg(rt) & softfp::FPSCR_MASK;
+}
+
+#[inline(always)]
+fn vcmp<P: MainlineProfile>(
+    state: &mut CpuState<P>,
+    sd: u8,
+    sm: u8,
+    with_zero: bool,
+    signaling: bool,
+) {
+    // FPCompare → FPSCR.NZCV (LT 1000, EQ 0110, GT 0010, unordered
+    // 0011). IOC on a signalling NaN, and on any NaN for VCMPE.
+    let a = state.s[sd as usize];
+    let b = if with_zero { 0 } else { state.s[sm as usize] };
+    let nzcv = softfp::compare(&mut state.fpscr, a, b, signaling);
+    state.fpscr = (state.fpscr & 0x0FFF_FFFF) | (nzcv << 28);
+}
+
+#[inline(always)]
+fn vcvt_f32_to_int<P: MainlineProfile>(state: &mut CpuState<P>, sd: u8, sm: u8, signed: bool) {
+    // float → integer, round towards zero regardless of FPSCR.RMode
+    // (VCVTR is the FPSCR-rounded form): saturating, NaN → 0 (IOC).
+    let a = state.s[sm as usize];
+    state.s[sd as usize] =
+        softfp::to_fixed(&mut state.fpscr, a, 0, 32, !signed, softfp::Rounding::Zero);
+}
+
+#[inline(always)]
+fn vcvt_int_to_f32<P: MainlineProfile>(state: &mut CpuState<P>, sd: u8, sm: u8, signed: bool) {
+    // integer → float, rounded per FPSCR.RMode (IXC when > 24
+    // significant bits are lost).
+    let a = state.s[sm as usize];
+    let rnd = softfp::Rounding::from_fpscr(state.fpscr);
+    state.s[sd as usize] = softfp::fixed_to_fp(&mut state.fpscr, a, 0, 32, !signed, rnd);
+}
+
+#[inline(always)]
+fn vmov_reg<P: MainlineProfile>(state: &mut CpuState<P>, sd: u8, sm: u8) {
+    // Register copy: bit-exact (raw u32 move, never an f32 round-trip),
+    // so NaN payloads and -0.0 are preserved like VMOV Sn<->Rt.
+    state.s[sd as usize] = state.s[sm as usize];
+}
+
+#[inline(always)]
+fn vabs<P: MainlineProfile>(state: &mut CpuState<P>, sd: u8, sm: u8) {
+    // FPAbs = clear the sign bit: a pure bit operation (no FZ, no
+    // NaN processing, no flags), so NaN payloads survive exactly.
+    state.s[sd as usize] = state.s[sm as usize] & 0x7FFF_FFFF;
+}
+
+#[inline(always)]
+fn vneg<P: MainlineProfile>(state: &mut CpuState<P>, sd: u8, sm: u8) {
+    // FPNeg = flip the sign bit (pure bit operation, like VABS).
+    state.s[sd as usize] = state.s[sm as usize] ^ 0x8000_0000;
+}
+
+#[inline(always)]
+fn vsqrt<P: MainlineProfile>(state: &mut CpuState<P>, sd: u8, sm: u8) {
+    let a = state.s[sm as usize];
+    state.s[sd as usize] = softfp::sqrt(&mut state.fpscr, a);
+}
+
+// Transcribed from the Armv8-M pseudocode. Non-fused forms round the
+// product first (`FPMul`), then `FPAdd` with FPNeg applied to the
+// *operands* (never to the sum):
+//   VMLA  = FPAdd(D, P)          VMLS  = FPAdd(D, FPNeg(P))
+//   VNMLA = FPAdd(FPNeg(D), FPNeg(P))
+//   VNMLS = FPAdd(FPNeg(D), P)   VNMUL = FPNeg(P)
+// so an exactly cancelling VNMLA/VNMLS gives the rounding-mode zero
+// (+0.0 in RN), and FPNeg flips the sign of a NaN product.
+// Fused forms are one FPMulAdd(addend, op1, op2) (single rounding):
+//   VFMA  = FPMulAdd(D, N, M)          VFMS  = FPMulAdd(D, FPNeg(N), M)
+//   VFNMA = FPMulAdd(FPNeg(D), FPNeg(N), M)
+//   VFNMS = FPMulAdd(FPNeg(D), N, M)
+#[inline(always)]
+fn vmla<P: MainlineProfile>(state: &mut CpuState<P>, sd: u8, sn: u8, sm: u8) {
+    let (n, m) = (state.s[sn as usize], state.s[sm as usize]);
+    let p = softfp::mul(&mut state.fpscr, n, m);
+    let d = state.s[sd as usize];
+    state.s[sd as usize] = softfp::add(&mut state.fpscr, d, p);
+}
+
+#[inline(always)]
+fn vmls<P: MainlineProfile>(state: &mut CpuState<P>, sd: u8, sn: u8, sm: u8) {
+    let (n, m) = (state.s[sn as usize], state.s[sm as usize]);
+    let p = softfp::mul(&mut state.fpscr, n, m);
+    let d = state.s[sd as usize];
+    state.s[sd as usize] = softfp::add(&mut state.fpscr, d, p ^ 0x8000_0000);
+}
+
+#[inline(always)]
+fn vnmul<P: MainlineProfile>(state: &mut CpuState<P>, sd: u8, sn: u8, sm: u8) {
+    let (n, m) = (state.s[sn as usize], state.s[sm as usize]);
+    let p = softfp::mul(&mut state.fpscr, n, m);
+    state.s[sd as usize] = p ^ 0x8000_0000;
+}
+
+#[inline(always)]
+fn vnmla<P: MainlineProfile>(state: &mut CpuState<P>, sd: u8, sn: u8, sm: u8) {
+    let (n, m) = (state.s[sn as usize], state.s[sm as usize]);
+    let p = softfp::mul(&mut state.fpscr, n, m);
+    let d = state.s[sd as usize];
+    state.s[sd as usize] = softfp::add(&mut state.fpscr, d ^ 0x8000_0000, p ^ 0x8000_0000);
+}
+
+#[inline(always)]
+fn vnmls<P: MainlineProfile>(state: &mut CpuState<P>, sd: u8, sn: u8, sm: u8) {
+    let (n, m) = (state.s[sn as usize], state.s[sm as usize]);
+    let p = softfp::mul(&mut state.fpscr, n, m);
+    let d = state.s[sd as usize];
+    state.s[sd as usize] = softfp::add(&mut state.fpscr, d ^ 0x8000_0000, p);
+}
+
+#[inline(always)]
+fn vfma<P: MainlineProfile>(state: &mut CpuState<P>, sd: u8, sn: u8, sm: u8) {
+    let (d, n, m) = (
+        state.s[sd as usize],
+        state.s[sn as usize],
+        state.s[sm as usize],
+    );
+    state.s[sd as usize] = softfp::mul_add(&mut state.fpscr, d, n, m);
+}
+
+#[inline(always)]
+fn vfms<P: MainlineProfile>(state: &mut CpuState<P>, sd: u8, sn: u8, sm: u8) {
+    let (d, n, m) = (
+        state.s[sd as usize],
+        state.s[sn as usize],
+        state.s[sm as usize],
+    );
+    state.s[sd as usize] = softfp::mul_add(&mut state.fpscr, d, n ^ 0x8000_0000, m);
+}
+
+#[inline(always)]
+fn vfnma<P: MainlineProfile>(state: &mut CpuState<P>, sd: u8, sn: u8, sm: u8) {
+    let (d, n, m) = (
+        state.s[sd as usize],
+        state.s[sn as usize],
+        state.s[sm as usize],
+    );
+    state.s[sd as usize] = softfp::mul_add(&mut state.fpscr, d ^ 0x8000_0000, n ^ 0x8000_0000, m);
+}
+
+#[inline(always)]
+fn vfnms<P: MainlineProfile>(state: &mut CpuState<P>, sd: u8, sn: u8, sm: u8) {
+    let (d, n, m) = (
+        state.s[sd as usize],
+        state.s[sn as usize],
+        state.s[sm as usize],
+    );
+    state.s[sd as usize] = softfp::mul_add(&mut state.fpscr, d ^ 0x8000_0000, n, m);
+}
+
+#[inline(always)]
+fn vmov2<P: MainlineProfile>(state: &mut CpuState<P>, to_arm: bool, rt: u8, rt2: u8, sm: u8) {
+    let sm = sm as usize;
+    if to_arm {
+        let (lo, hi) = (state.s[sm], state.s[sm + 1]);
+        state.write_reg(rt, lo);
+        state.write_reg(rt2, hi);
+    } else {
+        state.s[sm] = state.read_reg(rt);
+        state.s[sm + 1] = state.read_reg(rt2);
+    }
+}
+
+#[inline(always)]
+fn vcvt_fixed<P: MainlineProfile>(
+    state: &mut CpuState<P>,
+    sd: u8,
+    to_fixed: bool,
+    unsigned: bool,
+    size: u8,
+    fbits: u8,
+) {
+    // float → fixed rounds towards zero, fixed → float to nearest,
+    // whatever FPSCR.RMode says.
+    let v = state.s[sd as usize];
+    let fpscr = &mut state.fpscr;
+    state.s[sd as usize] = if to_fixed {
+        softfp::to_fixed(fpscr, v, fbits, size, unsigned, Rounding::Zero)
+    } else {
+        softfp::fixed_to_fp(fpscr, v, fbits, size, unsigned, Rounding::TiesEven)
+    };
+}
+
+#[inline(always)]
+fn vcvt_f32_to_int_rm<P: MainlineProfile>(
+    state: &mut CpuState<P>,
+    sd: u8,
+    sm: u8,
+    signed: bool,
+    rmode: FpRounding,
+) {
+    let rnd = resolve(rmode, state);
+    let v = state.s[sm as usize];
+    state.s[sd as usize] = softfp::to_fixed(&mut state.fpscr, v, 0, 32, !signed, rnd);
+}
+
+#[inline(always)]
+fn vrint<P: MainlineProfile>(
+    state: &mut CpuState<P>,
+    sd: u8,
+    sm: u8,
+    rmode: FpRounding,
+    exact: bool,
+) {
+    // VRINTX (`exact`) is the only form that signals Inexact.
+    let rnd = resolve(rmode, state);
+    let v = state.s[sm as usize];
+    state.s[sd as usize] = softfp::round_int(&mut state.fpscr, v, rnd, exact);
+}
+
+#[inline(always)]
+fn vcvt_half<P: MainlineProfile>(
+    state: &mut CpuState<P>,
+    sd: u8,
+    sm: u8,
+    to_half: bool,
+    top: bool,
+) {
+    let shift = if top { 16 } else { 0 };
+    if to_half {
+        let v = state.s[sm as usize];
+        let h = softfp::f32_to_f16(&mut state.fpscr, v) as u32;
+        let keep = state.s[sd as usize] & !(0xFFFF << shift);
+        state.s[sd as usize] = keep | (h << shift);
+    } else {
+        let h = (state.s[sm as usize] >> shift) as u16;
+        state.s[sd as usize] = softfp::f16_to_f32(&mut state.fpscr, h);
+    }
+}
+
+#[inline(always)]
+fn vsel<P: MainlineProfile>(state: &mut CpuState<P>, sd: u8, sn: u8, sm: u8, cond: u8) {
+    let src = if eval_condition(cond, &state.apsr) {
+        sn
+    } else {
+        sm
+    };
+    state.s[sd as usize] = state.s[src as usize];
+}
+
+#[inline(always)]
+fn vmaxnm<P: MainlineProfile>(state: &mut CpuState<P>, sd: u8, sn: u8, sm: u8) {
+    let (a, b) = (state.s[sn as usize], state.s[sm as usize]);
+    state.s[sd as usize] = softfp::max_min_num(&mut state.fpscr, a, b, false);
+}
+
+#[inline(always)]
+fn vminnm<P: MainlineProfile>(state: &mut CpuState<P>, sd: u8, sn: u8, sm: u8) {
+    let (a, b) = (state.s[sn as usize], state.s[sm as usize]);
+    state.s[sd as usize] = softfp::max_min_num(&mut state.fpscr, a, b, true);
 }
