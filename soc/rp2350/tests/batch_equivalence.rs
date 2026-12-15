@@ -1394,6 +1394,30 @@ fn dma_overwrites_fused_code_and_cpu_memory_accesses() {
 }
 
 #[test]
+fn dma_pio1_sm2_dreq_wakes_idle_slot() {
+    for tx in [true, false] {
+        let make = || {
+            let mut s = if tx {
+                dma_case(0x2000_0100, PIO1_BASE + 0x18, 64, 2, 10)
+            } else {
+                dma_case(PIO1_BASE + 0x28, 0x2000_0200, 64, 2, 14)
+            };
+            let pio = &mut s.periph.pio1;
+            // Leave idle slots between successive PULLs or PUSHes.
+            pio.instr_mem[0] = if tx { 0x80a0 } else { 0x8020 };
+            pio.sm_config[2].wrap_top = 0;
+            pio.clkdiv[2].int = 3;
+            pio.set_ctrl(1 << 2, Tick(0));
+            s
+        };
+        compare_every_tick_n(make, 80);
+        let mut s = make();
+        s.run_until(Tick(80));
+        assert_eq!(s.dma.read_reg(8), if tx { 34 } else { 38 });
+    }
+}
+
+#[test]
 fn dma_pio_paced_and_rearmed_after_step() {
     let make_tx = || {
         let mut sys = dma_case(0x2000_0100, 0x5020_0010, 80, 2, 0);
@@ -8283,6 +8307,22 @@ fn blocks_cross_pio_delays_with_lazy_pwm() {
         );
         assert!(s.block_ticks() > 80, "frac {frac}: {}", s.block_ticks());
     }
+}
+
+#[test]
+fn blocks_cross_interleaved_pio1_pio2_delays() {
+    let s = block_case(
+        || {
+            single(&ALU_LOOP, |s| {
+                s.periph.pio1.clkdiv[0].frac = 192;
+                arm_pio(&mut s.periph.pio1, &[0xff01, 0xff00], 3, 1, Tick(0));
+                s.periph.pio2.clkdiv[0].frac = 85;
+                arm_pio(&mut s.periph.pio2, &[0xef01, 0xef00], 2, 2, Tick(0));
+            })
+        },
+        192,
+    );
+    assert!(s.block_ticks() > 80, "{}", s.block_ticks());
 }
 
 #[test]
