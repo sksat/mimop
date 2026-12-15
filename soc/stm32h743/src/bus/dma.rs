@@ -61,6 +61,7 @@ impl Stm32h743Bus {
         if self.rcc.dma_clocks() != 0 {
             dma::service(self);
         }
+        self.service_bdma();
     }
 
     pub(super) fn valid_dma(&self) -> bool {

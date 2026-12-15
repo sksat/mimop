@@ -399,10 +399,15 @@ impl Stm32h743System {
     }
 
     fn sample_irq_lines(&mut self, pc: u32) {
-        for id in UsartId::ALL {
+        for &id in &UsartId::ALL[..8] {
             self.scs.nvic.set_line(id.irq(), self.bus.usart_irq(id));
         }
         if self.bus.take_line_change() {
+            let lp = UsartId::Lpuart1;
+            self.scs.nvic.set_line(lp.irq(), self.bus.usart_irq(lp));
+            for i in 0..8 {
+                self.scs.nvic.set_line(129 + i, self.bus.bdma_line(i));
+            }
             for (i, irq) in crate::bus::dma::IRQS.into_iter().enumerate() {
                 self.scs.nvic.set_line(irq, self.bus.dma_line(i));
             }

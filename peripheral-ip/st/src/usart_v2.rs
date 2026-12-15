@@ -177,6 +177,12 @@ pub trait UsartV2Instance:
         false
     }
 
+    /// Preserve BRR fractions until the SoC clock conversion. Only scheduled
+    /// frames advance phase, queries operate on a copy of the instance.
+    fn frame_delay(&mut self, numerator: u64, denominator: u64, _rx: bool) -> u64 {
+        self.cpu_ticks(numerator / denominator)
+    }
+    fn end_burst(&mut self, _rx: bool) {}
     /// Independent kernel clocks may have a fractional ratio to the CPU.
     /// The default APB divider already yields CPU ticks.
     #[inline(always)]
@@ -301,7 +307,7 @@ impl<I: UsartV2Instance> UsartV2<I> {
         const DIV: [u64; 16] = [1, 2, 4, 6, 8, 10, 12, 16, 32, 64, 128, 256, 1, 1, 1, 1];
         DIV[(self.r(reg::PRESC) & 15) as usize]
     }
-    fn duration(&self) -> Option<u64> {
+    fn frame_ratio(&self) -> Option<(u64, u64)> {
         let brr = self.r(reg::BRR);
         let cr1 = self.r(reg::CR1);
         let stop = (self.r(reg::CR2) >> 12) & 3;
@@ -336,11 +342,17 @@ impl<I: UsartV2Instance> UsartV2<I> {
             u64::from(unit) * div * u64::from(bits)
         };
         let scale = if self.cap().lp { 256 } else { 1 };
-        Some(
-            self.id
-                .cpu_ticks(ticks / (scale * u64::from(kernel)))
-                .max(1),
-        )
+        Some((ticks, scale * u64::from(kernel)))
+    }
+    fn duration(&self) -> Option<u64> {
+        let (n, d) = self.frame_ratio()?;
+        let mut id = self.id;
+        id.end_burst(false);
+        Some(id.frame_delay(n, d, false).max(1))
+    }
+    fn next_delay(&mut self, rx: bool) -> Option<u64> {
+        let (n, d) = self.frame_ratio()?;
+        Some(self.id.frame_delay(n, d, rx).max(1))
     }
     pub fn frame_ticks(&self) -> Option<u64> {
         self.duration()
@@ -394,7 +406,13 @@ impl<I: UsartV2Instance> UsartV2<I> {
         if self.shift.is_some() || !self.clock_enabled || !self.enabled_tx() {
             return;
         }
-        let Some(d) = self.duration() else { return };
+        if !self.idle_pending && self.tx_fifo.is_empty() {
+            self.id.end_burst(false);
+            return;
+        }
+        let Some(d) = self.next_delay(false) else {
+            return;
+        };
         if self.idle_pending {
             self.idle_pending = false;
             self.regs[(reg::ISR / 4) as usize] &= !bit::ISR_TC;
@@ -466,7 +484,9 @@ impl<I: UsartV2Instance> UsartV2<I> {
         if self.rx_shift.is_some() {
             return;
         }
-        let Some(d) = self.duration() else { return };
+        let Some(d) = self.next_delay(true) else {
+            return;
+        };
         let r = self.rx.pop_front().unwrap();
         self.wake_on(bit::WUS_START);
         self.rx_shift = Some(RxShift {
@@ -529,6 +549,9 @@ impl<I: UsartV2Instance> UsartV2<I> {
                 }
             }
             self.start_rx(t);
+            if rx == Some(t) && self.rx_shift.is_none() {
+                self.id.end_burst(true);
+            }
             if self.idle_due == Some(t) {
                 self.idle_due = None;
                 if self.rx_shift.is_none() {
@@ -629,6 +652,7 @@ impl<I: UsartV2Instance> UsartV2<I> {
                     if self.shift.take().is_some() {
                         self.regs[(reg::ISR / 4) as usize] &= !bit::ISR_TC
                     }
+                    self.id.end_burst(false);
                     self.idle_pending = false
                 }
                 if old & (bit::CR1_UE | bit::CR1_TE) != bit::CR1_UE | bit::CR1_TE
@@ -893,6 +917,8 @@ impl<I: UsartV2Instance> UsartV2<I> {
         let ratio = self.kernel_ratio;
         let clock = self.clock_enabled;
         *self = Self::new(id);
+        self.id.end_burst(false);
+        self.id.end_burst(true);
         self.tx = tx;
         self.rx = rx;
         self.now = now;

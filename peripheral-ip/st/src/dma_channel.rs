@@ -15,11 +15,11 @@ pub enum DmaStart {
 }
 
 /// SoC integration bus. Channels are zero based; the SoC owns request routing.
-pub trait ChannelDmaPort<const N: usize> {
+pub trait ChannelDmaPort<const N: usize, const M: usize = 0> {
     /// Controller register bank.
-    fn dma(&self, controller: usize) -> &ChannelDma<N>;
+    fn dma(&self, controller: usize) -> &ChannelDma<N, M>;
     /// Mutable controller register bank.
-    fn dma_mut(&mut self, controller: usize) -> &mut ChannelDma<N>;
+    fn dma_mut(&mut self, controller: usize) -> &mut ChannelDma<N, M>;
     /// Clock gate state.
     fn controller_clocked(&self, controller: usize) -> bool;
     /// Routed peripheral request level.
@@ -77,6 +77,9 @@ pub mod bit {
     pub const MINC: u32 = 1 << 7;
     /// Memory to memory mode.
     pub const MEM2MEM: u32 = 1 << 14;
+    /// RM0433 §16 double-buffer mode and current target.
+    pub const DBM: u32 = 1 << 15;
+    pub const CT: u32 = 1 << 16;
     /// Global status flag within a channel nibble.
     pub const GIF: u32 = 1;
     /// Transfer complete status flag within a channel nibble.
@@ -127,8 +130,17 @@ impl Channel {
     fn paddr(&self) -> u32 {
         self.par.wrapping_add(self.poff)
     }
-    fn maddr(&self) -> u32 {
-        self.mar.wrapping_add(self.moff)
+    fn valid_cursor(&self) -> bool {
+        let Some(done) = self.programmed.checked_sub(self.ndtr) else {
+            return false;
+        };
+        let increment = |bit, width: usize| if self.ccr & bit != 0 { width as u32 } else { 0 };
+        self.programmed <= 0xffff
+            && self.poff == done * increment(PINC, self.pwidth())
+            && self.moff == done * increment(MINC, self.mwidth())
+    }
+    fn second_active(&self) -> bool {
+        self.ccr & (DBM | CT) == DBM | CT
     }
     fn advance_p(&mut self) {
         if self.ccr & PINC != 0 {
@@ -142,21 +154,31 @@ impl Channel {
     }
 }
 
-/// SoC integration: register bank and private deterministic channel cursors.
+/// M is the CM1AR bank length. Zero keeps the G0/L4 register and binary
+/// state layouts unchanged. BDMA supplies one second address per channel.
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
-pub struct ChannelDma<const N: usize> {
+#[serde(bound(
+    serialize = "[u32; M]: serde::Serialize",
+    deserialize = "[u32; M]: serde::Deserialize<'de>"
+))]
+pub struct ChannelDma<const N: usize, const M: usize = 0> {
+    second: [u32; M],
     channels: Vec<Channel>,
     flags: u32,
 }
-impl<const N: usize> Default for ChannelDma<N> {
+impl<const N: usize, const M: usize> Default for ChannelDma<N, M> {
     fn default() -> Self {
         Self::new()
     }
 }
-impl<const N: usize> ChannelDma<N> {
+impl<const N: usize, const M: usize> ChannelDma<N, M> {
     /// Reset controller.
     pub fn new() -> Self {
+        const {
+            assert!(M == 0 || M == N);
+        }
         Self {
+            second: [0; M],
             channels: vec![Channel::new(); N],
             flags: 0,
         }
@@ -178,6 +200,7 @@ impl<const N: usize> ChannelDma<N> {
             4 => c.ndtr,
             8 => c.par,
             12 => c.mar,
+            16 => self.second[i],
             _ => 0,
         }
     }
@@ -188,7 +211,7 @@ impl<const N: usize> ChannelDma<N> {
         let d = offset - CHANNEL_BASE;
         let i = (d / CHANNEL_STRIDE) as usize;
         let r = d % CHANNEL_STRIDE;
-        (i < N && matches!(r, 0 | 4 | 8 | 12)).then_some((i, r))
+        (i < N && (matches!(r, 0 | 4 | 8 | 12) || M != 0 && r == 16)).then_some((i, r))
     }
     /// Software writable register bits.
     pub fn writable_mask(offset: u32) -> u32 {
@@ -203,7 +226,8 @@ impl<const N: usize> ChannelDma<N> {
             return 0;
         }
         match (offset - CHANNEL_BASE) % CHANNEL_STRIDE {
-            0 => CCR_MASK,
+            0 => CCR_MASK | if M != 0 { DBM | CT } else { 0 },
+            16 if M != 0 => u32::MAX,
             4 => 0xffff,
             8 | 12 => u32::MAX,
             _ => 0,
@@ -232,7 +256,7 @@ impl<const N: usize> ChannelDma<N> {
                 let mask = if enabled {
                     EN | TCIE | HTIE | TEIE
                 } else {
-                    CCR_MASK
+                    Self::writable_mask(offset)
                 };
                 c.ccr = merge(
                     c.ccr,
@@ -247,7 +271,12 @@ impl<const N: usize> ChannelDma<N> {
             }
             4 if !enabled => c.ndtr = merge(c.ndtr, value, lanes, 0xffff),
             8 if !enabled => c.par = merge(c.par, value, lanes, u32::MAX),
-            12 if !enabled => c.mar = merge(c.mar, value, lanes, u32::MAX),
+            // RM0433 §16.3 permits changing only the inactive target on the fly.
+            12 if !enabled || c.second_active() => c.mar = merge(c.mar, value, lanes, u32::MAX),
+            16 if !enabled || c.ccr & (DBM | CT) == DBM => {
+                let a = &mut self.second[i];
+                *a = merge(*a, value, lanes, u32::MAX);
+            }
             _ => {}
         }
         None
@@ -270,15 +299,20 @@ impl<const N: usize> ChannelDma<N> {
     }
     /// Validate deserialized channel state before service.
     pub fn valid_saved_state(&self) -> bool {
-        N <= 8
+        (M == 0 || M == N)
+            && N <= 8
             && self.channels.len() == N
             && (N == 8 || self.flags >> (N * 4) == 0)
             && (0..N).all(|i| {
                 let flags = (self.flags >> (i * 4)) & 15;
+                let c = &self.channels[i];
+                if M != 0 && c.ccr & EN != 0 && (flags & TEIF != 0 || !c.valid_cursor()) {
+                    return false;
+                }
                 (flags & GIF != 0) == (flags & (TCIF | HTIF | TEIF) != 0)
             })
             && self.channels.iter().all(|c| {
-                c.ccr & !CCR_MASK == 0
+                c.ccr & !Self::writable_mask(CHANNEL_BASE) == 0
                     && c.ndtr <= 0xffff
                     && c.programmed <= 0xffff
                     && c.poff <= 0xffff * 4
@@ -288,7 +322,7 @@ impl<const N: usize> ChannelDma<N> {
     }
 }
 
-impl<const N: usize> essiun_core::state::RestoreState for ChannelDma<N> {
+impl<const N: usize, const M: usize> essiun_core::state::RestoreState for ChannelDma<N, M> {
     fn validate_restored(&self) -> Result<(), essiun_core::state::StateError> {
         if self.valid_saved_state() {
             Ok(())
@@ -302,8 +336,8 @@ impl<const N: usize> essiun_core::state::RestoreState for ChannelDma<N> {
 }
 
 /// SoC integration: check a newly enabled channel before accepting service.
-pub fn validate_start<const N: usize>(
-    port: &impl ChannelDmaPort<N>,
+pub fn validate_start<const N: usize, const M: usize>(
+    port: &impl ChannelDmaPort<N, M>,
     controller: usize,
     channel: usize,
 ) -> DmaStart {
@@ -312,7 +346,7 @@ pub fn validate_start<const N: usize>(
     if (c.ccr >> 8) & 3 == 3 || (c.ccr >> 10) & 3 == 3 {
         return DmaStart::Unsupported("DMA reserved data width");
     }
-    if c.ccr & (CIRC | MEM2MEM) == CIRC | MEM2MEM {
+    if c.ccr & (CIRC | DBM) != 0 && c.ccr & MEM2MEM != 0 {
         return DmaStart::Unsupported("DMA circular memory-to-memory");
     }
     DmaStart::Valid
@@ -320,7 +354,10 @@ pub fn validate_start<const N: usize>(
 
 /// SoC integration: one service call moves at most one peripheral item per eligible channel.
 /// MEM2MEM moves one item per call without a request; repeated calls provide deterministic pacing.
-pub fn service<const N: usize>(port: &mut impl ChannelDmaPort<N>, controller: usize) {
+pub fn service<const N: usize, const M: usize>(
+    port: &mut impl ChannelDmaPort<N, M>,
+    controller: usize,
+) {
     if !port.controller_clocked(controller) {
         return;
     }
@@ -347,10 +384,17 @@ pub fn service<const N: usize>(port: &mut impl ChannelDmaPort<N>, controller: us
             }
             let d = port.dma_mut(controller);
             let c = &mut d.channels[i];
+            // A D3 peripheral write can reset the controller itself.
+            if M != 0 && c.ccr & EN == 0 {
+                continue;
+            }
             c.ndtr -= 1;
             let half = c.programmed >= 2 && c.ndtr == c.programmed / 2;
             let complete = c.ndtr == 0;
-            if complete && c.ccr & CIRC != 0 && c.ccr & MEM2MEM == 0 {
+            if complete && c.ccr & (CIRC | DBM) != 0 && c.ccr & MEM2MEM == 0 {
+                if c.ccr & DBM != 0 {
+                    c.ccr ^= CT;
+                }
                 c.ndtr = c.programmed;
                 c.poff = 0;
                 c.moff = 0
@@ -372,13 +416,24 @@ pub fn service<const N: usize>(port: &mut impl ChannelDmaPort<N>, controller: us
     }
 }
 
-fn transfer_item<const N: usize>(
-    port: &mut impl ChannelDmaPort<N>,
+fn transfer_item<const N: usize, const M: usize>(
+    port: &mut impl ChannelDmaPort<N, M>,
     controller: usize,
     i: usize,
 ) -> Result<(), DmaPortError> {
     let c = &port.dma(controller).channels[i];
-    let (pwidth, mwidth, paddr, maddr, ccr) = (c.pwidth(), c.mwidth(), c.paddr(), c.maddr(), c.ccr);
+    let (pwidth, mwidth, paddr, maddr, ccr) = (
+        c.pwidth(),
+        c.mwidth(),
+        c.paddr(),
+        if c.second_active() {
+            port.dma(controller).second[i]
+        } else {
+            c.mar
+        }
+        .wrapping_add(c.moff),
+        c.ccr,
+    );
     // RM0444 DMA data-width conversion table: each request reads one source item;
     // a wider destination is zero extended and a narrower one keeps low bits.
     if ccr & DIR == 0 {

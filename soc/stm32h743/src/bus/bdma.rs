@@ -1,0 +1,167 @@
+//! RM0433 Rev 8 §§16–17. D3 request lines are levels, independent of DMAMUX1.
+use super::*;
+use essiun_st_ip::dma_channel::{
+    self as channel, ChannelDmaPort, DmaPortError, DmaStart, bit::*, reg::*,
+};
+use essiun_st_ip::dmamux::reg as mux;
+
+pub type Bdma = channel::ChannelDma<8, 8>;
+const EGE: u32 = 1 << 9;
+const SE: u32 = 1 << 16;
+const GE: u32 = 1 << 16;
+const LP: UsartId = UsartId::Lpuart1;
+const fn control(i: usize) -> u32 {
+    CHANNEL_BASE + CHANNEL_STRIDE * i as u32
+}
+
+impl Stm32h743Bus {
+    pub(crate) fn bdma_line(&self, i: usize) -> bool {
+        self.rcc.bdma_enabled() && self.bdma.irq(i)
+    }
+
+    // RM0433 Table 123, stm32h743v/dmamux2/ccr.rs DMAREQ_ID_A and
+    // stm32h7xx-hal/src/dma/bdma.rs peripheral mappings.
+    fn bdma_route(&self, i: usize) -> Result<(), &'static str> {
+        let cr = self.bdma.read(control(i));
+        if cr & EN == 0 || cr & MEM2MEM != 0 {
+            return Ok(());
+        }
+        Err(match self.mux2.selected_request(i) {
+            None | Some(9 | 10) => return Ok(()),
+            Some(1..=8) => "DMAMUX2 request generator",
+            Some(11 | 12) => "SPI6 BDMA request",
+            Some(13 | 14) => "I2C4 BDMA request",
+            Some(15 | 16) => "SAI4 BDMA request",
+            Some(17) => "ADC3 BDMA request",
+            _ => "reserved DMAMUX2 BDMA request",
+        })
+    }
+    pub(super) fn write_bdma(
+        &mut self,
+        offset: u32,
+        value: u32,
+        lanes: u32,
+    ) -> Result<(), &'static str> {
+        self.lines_dirty = true;
+        if let Some(i) = self.bdma.write(offset, value, lanes) {
+            let result = match channel::validate_start(self, 0, i) {
+                DmaStart::Valid => self.bdma_route(i),
+                DmaStart::Unsupported(reason) => Err(reason),
+            };
+            if result.is_err() {
+                self.bdma.write(offset, 0, EN);
+                return result;
+            }
+            self.service_bdma();
+        }
+        Ok(())
+    }
+    pub(super) fn write_mux2(
+        &mut self,
+        offset: u32,
+        value: u32,
+        lanes: u32,
+    ) -> Result<(), &'static str> {
+        let old = self.mux2.read(offset);
+        let result = match self.mux2.write(offset, value, lanes) {
+            Some(_) if offset >= mux::RG_BASE => Err("DMAMUX2 request generator (GE)"),
+            Some(_) => Err("DMAMUX2 synchronization (SE)"),
+            None if offset < 32 && self.mux2.read(offset) & EGE != 0 => {
+                Err("DMAMUX2 event generation (EGE)")
+            }
+            None if offset < 32 => self.bdma_route(offset as usize / 4),
+            None => Ok(()),
+        };
+        if result.is_err() {
+            self.mux2.write(offset, old, !0);
+        } else {
+            self.service_bdma();
+        }
+        result
+    }
+    pub(super) fn valid_bdma(&self) -> bool {
+        self.bdma.valid_saved_state()
+            && self.mux2.valid_saved_state()
+            && self.mux2.read(mux::CSR) == 0
+            && self.mux2.read(mux::RGSR) == 0
+            && (0..8).all(|i| {
+                self.mux2.read(4 * i as u32) & (SE | EGE) == 0
+                    && self.mux2.read(mux::RG_BASE + 4 * i as u32) & GE == 0
+                    && self.bdma_route(i).is_ok()
+                    && (self.bdma.read(control(i)) & EN == 0
+                        || channel::validate_start(self, 0, i) == DmaStart::Valid)
+            })
+    }
+    pub(super) fn service_bdma(&mut self) {
+        if !self.rcc.bdma_enabled() || self.servicing_bdma {
+            return;
+        }
+        // D3 MMIO writes may themselves change a request level.
+        self.servicing_bdma = true;
+        while self.rcc.bdma_enabled()
+            && (0..8).any(|i| self.bdma.serviceable(i, self.request(0, i)))
+        {
+            channel::service(self, 0);
+        }
+        self.servicing_bdma = false;
+    }
+}
+
+// RM0433 §2.1 Table 1. Full-width bounds and peripheral holes are checked by the bus.
+fn d3(a: u32, size: usize) -> Result<AccessWidth, DmaPortError> {
+    if !matches!(m::window(a, size as u32), Some((5 | 6, _)))
+        && !(0x58000000..0x58030000).contains(&a)
+    {
+        return Err(DmaPortError);
+    }
+    Ok(match size {
+        1 => AccessWidth::Byte,
+        2 => AccessWidth::HalfWord,
+        _ => AccessWidth::Word,
+    })
+}
+impl ChannelDmaPort<8, 8> for Stm32h743Bus {
+    fn dma(&self, _: usize) -> &Bdma {
+        &self.bdma
+    }
+    fn dma_mut(&mut self, _: usize) -> &mut Bdma {
+        &mut self.bdma
+    }
+    fn controller_clocked(&self, _: usize) -> bool {
+        self.rcc.bdma_enabled()
+    }
+    fn request(&self, _: usize, i: usize) -> bool {
+        let cr = self.bdma.read(control(i));
+        if cr & EN == 0 || !self.rcc.usart_enabled(LP) {
+            return false;
+        }
+        let uart = self.usart(LP);
+        let par = self.bdma.read(control(i) + 8);
+        // A mismatched D3 register cannot acknowledge the UART level.
+        // An off-domain CPAR must still attempt the transfer to raise TEIF.
+        let routed = |reg| par == LP.base() + reg || d3(par, 1).is_err();
+        match (self.mux2.selected_request(i), cr & DIR != 0) {
+            (Some(9), false) => {
+                routed(usart::reg::RDR) && uart.rx_enabled() && uart.rx_dma_request()
+            }
+            (Some(10), true) => {
+                routed(usart::reg::TDR) && uart.tx_enabled() && uart.tx_dma_request()
+            }
+            _ => false,
+        }
+    }
+    fn read(&mut self, a: u32, size: usize) -> Result<u32, DmaPortError> {
+        self.read(a, d3(a, size)?).map_err(|_| DmaPortError)
+    }
+    fn write(&mut self, a: u32, size: usize, v: u32) -> Result<(), DmaPortError> {
+        self.write(a, d3(a, size)?, v).map_err(|_| DmaPortError)
+    }
+    fn dma_irq_dirty(&mut self) {
+        self.lines_dirty = true;
+    }
+    fn transfer_complete(&mut self, _: usize, i: usize) {
+        if self.bdma.read(control(i)) & (DBM | CIRC) == 0 {
+            self.bdma.write(control(i), 0, EN);
+        }
+    }
+}

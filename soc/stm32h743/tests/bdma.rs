@@ -1,0 +1,186 @@
+mod common;
+use common::*;
+use essiun_core::{state::SaveState, time::Tick};
+use essiun_stm32h743::usart::UsartId::Lpuart1;
+const D: u32 = 0x58025400;
+const M: u32 = D + 1024;
+const L: u32 = 0x58000c00;
+const S: u32 = 0x38000000;
+const B: u32 = 0x38800000;
+fn enable(b: &mut Bus) {
+    w(b, R + 0xe0, 1 << 21);
+    w(b, R + 0xf4, 8);
+}
+fn start(b: &mut Bus, ch: u32, par: u32, mem: u32, count: u32, mode: u32) {
+    let c = D + 8 + 20 * ch;
+    w(b, c + 4, count);
+    w(b, c + 8, par);
+    w(b, c + 12, mem);
+    w(b, c, mode | 1);
+}
+#[test]
+fn gates_reset_and_copy() {
+    for ch in 0..8 {
+        let mut b = bus();
+        w(&mut b, D + 12, 42);
+        w(&mut b, M, 10);
+        w(&mut b, L + 12, 1024);
+        enable(&mut b);
+        for a in [D + 12, M, L + 12] {
+            assert_eq!(r(&mut b, a), 0);
+        }
+        w(&mut b, M, 10);
+        w(&mut b, L + 12, 1024);
+        w(&mut b, S, 0x12345678);
+        start(&mut b, ch, S, B, 4, 0x40c6);
+        assert_eq!(r(&mut b, B), 0x12345678);
+        assert_eq!(r(&mut b, D), 7 << (ch * 4));
+        assert_eq!(r(&mut b, D + 8 + 20 * ch) & 1, 0);
+        let irq = 129 + ch as usize;
+        assert!(b.irq_line(irq));
+        w(&mut b, D + 4, 2 << (ch * 4));
+        assert!(b.irq_line(irq));
+        w(&mut b, R + 0x88, 1 << 21);
+        w(&mut b, R + 0x88, 0);
+        w(&mut b, R + 0x9c, 8);
+        w(&mut b, R + 0x9c, 0);
+        assert!(!b.irq_line(irq));
+        for a in [D, M, L + 12] {
+            assert_eq!(r(&mut b, a), 0);
+        }
+        assert_eq!(b.take_unsupported(), None);
+    }
+}
+#[test]
+fn d3_only() {
+    for a in [
+        0,
+        0x8000000,
+        0x20000000,
+        0x24000000,
+        0x30000000,
+        U,
+        0x52002000,
+        S + 65536,
+        B + 4096,
+    ] {
+        for (src, dst) in [(a, S), (S, a)] {
+            let mut b = bus();
+            enable(&mut b);
+            start(&mut b, 0, src, dst, 1, 0x4008);
+            assert_eq!(r(&mut b, D), 9);
+            assert_eq!(r(&mut b, D + 8) & 1, 0);
+            assert!(b.irq_line(129));
+            assert_eq!(b.take_unsupported(), None);
+        }
+    }
+}
+#[test]
+fn mux_errors() {
+    for (id, name) in [
+        (1, "generator"),
+        (11, "SPI6"),
+        (14, "I2C4"),
+        (15, "SAI4"),
+        (17, "ADC3"),
+    ] {
+        let mut b = bus();
+        enable(&mut b);
+        w(&mut b, M, id);
+        assert_eq!(b.take_unsupported(), None);
+        start(&mut b, 0, L + 36, S, 1, 0);
+        halt(&mut b, name);
+    }
+    for (a, v, reason) in [
+        (M, 512, "event"),
+        (M + 28, 65536, "synchronization"),
+        (M + 0x11c, 65536, "generator"),
+    ] {
+        let mut b = bus();
+        enable(&mut b);
+        w(&mut b, a, v);
+        halt(&mut b, reason);
+    }
+}
+#[test]
+fn full_duplex_restore() {
+    let mut s = program(&[0xe7fe]);
+    let b = s.bus_mut();
+    enable(b);
+    w(b, L + 12, 1033);
+    w(b, L + 8, 192);
+    w(b, L, 77);
+    w(b, M, 9);
+    w(b, M + 4, 10);
+    w(b, D + 24, B);
+    w(b, S + 8, 0x44434241);
+    start(b, 0, L + 36, S, 2, 0x8082);
+    start(b, 1, L + 40, S + 8, 4, 0x92);
+    assert!(s.inject_rx(Lpuart1, 1));
+    for i in 2..=4 {
+        assert!(s.push_rx(Lpuart1, i, Tick(60 * (i as u64 - 1))));
+    }
+    s.run_until(Tick(110));
+    assert_eq!(s.cpu_read32(D + 8), Ok(0x18083));
+    let mut copy = program(&[0xe7fe]);
+    copy.restore_state(&s.save_state().unwrap()).unwrap();
+    s.run_until(Tick(300));
+    for _ in 110..300 {
+        assert!(copy.step_one());
+    }
+    assert_eq!(s.snapshot(), copy.snapshot());
+    assert_eq!(s.snapshot().scs.nvic_line[4], (1 << 14) | 6);
+    assert_eq!(s.save_state().unwrap(), copy.save_state().unwrap());
+    assert_eq!(s.peek(S, 2), Some(0x201));
+    assert_eq!(s.peek(B, 2), Some(0x403));
+    assert_eq!(s.cpu_read32(D + 8), Ok(0x8083));
+    assert_eq!(
+        s.take_tx(Lpuart1)
+            .iter()
+            .map(|f| f.data as u8)
+            .collect::<Vec<_>>(),
+        b"ABCD"
+    );
+}
+
+#[test]
+fn d3_registers_and_controller_reset() {
+    let mut b = bus();
+    enable(&mut b);
+    w(&mut b, S, 1024);
+    start(&mut b, 0, S, L + 12, 1, 0x4a00);
+    assert_eq!(r(&mut b, L + 12), 1024);
+    w(&mut b, S, 1 << 21);
+    start(&mut b, 1, S, R + 0x88, 1, 0x4a00);
+    w(&mut b, R + 0x88, 0);
+    assert_eq!(r(&mut b, D), 0);
+}
+
+#[test]
+fn peripheral_request_with_d2_address_faults() {
+    let mut b = bus();
+    enable(&mut b);
+    w(&mut b, L + 12, 1024);
+    w(&mut b, L + 8, 128);
+    w(&mut b, L, 9);
+    w(&mut b, M, 10);
+    start(&mut b, 0, U + 40, S, 1, 0x18);
+    assert_eq!(r(&mut b, D), 9);
+    assert!(b.irq_line(129));
+}
+
+#[test]
+fn unsupported_modes_halt_under_either_policy() {
+    use essiun_core::board::MmioPolicy;
+    for policy in [MmioPolicy::Strict, MmioPolicy::Lenient] {
+        for (addr, value) in [(M, 512), (M + 28, 1 << 16), (M + 0x11c, 1 << 16)] {
+            let mut s = program(&[0x6008]);
+            s.set_mmio_policy(policy);
+            enable(s.bus_mut());
+            s.cpu_mut().r[0] = value;
+            s.cpu_mut().r[1] = addr;
+            assert!(!s.step_one());
+            assert!(s.halt_reason().unwrap().contains("DMAMUX2"));
+        }
+    }
+}

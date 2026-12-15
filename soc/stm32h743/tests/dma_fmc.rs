@@ -159,6 +159,7 @@ fn staged_and_external() {
         s.set_mmio_policy(MmioPolicy::Lenient);
         s.cpu_mut().r[0] = 1 << 16;
         s.cpu_mut().r[1] = a;
+        s.cpu_write32(R + 0xe0, 1 << 21).unwrap();
         assert!(!s.step_one(), "{a:x}");
         assert!(
             s.halt_reason()

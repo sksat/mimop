@@ -67,3 +67,6 @@ pub(crate) fn fmc_external(address: u32) -> Option<u32> {
         _ => None,
     }
 }
+pub const LPUART1_BASE: u32 = 0x5800_0c00;
+pub const BDMA_BASE: u32 = 0x5802_5400;
+pub const DMAMUX2_BASE: u32 = 0x5802_5800;

@@ -1,5 +1,6 @@
 //! RM0433 §2.3. Raw transfers are naturally aligned. The Mainline CPU
 //! view can split unaligned accesses only inside one Normal window.
+mod bdma;
 pub(crate) mod dma;
 pub mod fmc;
 pub mod rng;
@@ -45,6 +46,8 @@ enum Target {
     Memory(usize, usize),
     Dma(usize),
     Mux,
+    Bdma,
+    Mux2,
     Fmc,
     Rng,
     Rcc,
@@ -63,6 +66,10 @@ pub struct Stm32h743Bus {
     #[serde(with = "memory_state")]
     memory: [Box<[u8]>; m::WINDOWS.len()],
     pub(crate) dma: [Dma; 2],
+    pub(crate) bdma: bdma::Bdma,
+    pub(crate) mux2: Dmamux<8, 8>,
+    #[serde(skip)]
+    servicing_bdma: bool,
     pub(crate) mux: Dmamux<16, 8>,
     pub(crate) fmc: fmc::Fmc,
     pub(crate) rng: rng::Rng,
@@ -81,7 +88,7 @@ pub struct Stm32h743Bus {
     flash_if: FlashInterface,
     dbg: Dbgmcu,
     gpio: [GpioPort; 11],
-    usart: [Usart; 8],
+    usart: [Usart; 9],
     pd8_tx: Option<Vec<usart::TxFrame>>,
     now: Tick,
     unsupported: Option<String>,
@@ -97,6 +104,9 @@ impl Stm32h743Bus {
                 vec![if base == m::FLASH_BASE { 255 } else { 0 }; n as usize].into_boxed_slice()
             }),
             dma: Default::default(),
+            bdma: Default::default(),
+            mux2: Default::default(),
+            servicing_bdma: false,
             mux: Default::default(),
             fmc: Default::default(),
             rng: Default::default(),
@@ -169,6 +179,7 @@ impl Stm32h743Bus {
 
     pub fn usart_mut(&mut self, id: UsartId) -> &mut Usart {
         self.deadline.set(None);
+        self.lines_dirty |= id == UsartId::Lpuart1;
         &mut self.usart[id as usize]
     }
 
@@ -184,11 +195,26 @@ impl Stm32h743Bus {
         self.pd8_tx.as_mut().map(std::mem::take).unwrap_or_default()
     }
     pub fn usart3_routed(&self, pin: usize) -> bool {
-        use crate::gpio::reg;
-        let d = self.gpio(PortId::D);
-        matches!(pin, 8 | 9)
-            && d.config(reg::MODER) >> (2 * pin) & 3 == 2
-            && d.config(reg::AFRH) >> (4 * (pin - 8)) & 15 == 7
+        matches!(pin, 8 | 9) && self.alternate(PortId::D, pin, 7)
+    }
+
+    /// DS12110 alternate functions, GPIO-STM32H747_gpio_v1_0_Modes.xml.
+    pub fn lpuart1_routed(&self, port: PortId, pin: usize) -> bool {
+        match (port, pin) {
+            (PortId::A, 9 | 10) => self.alternate(port, pin, 3),
+            (PortId::B, 6 | 7) => self.alternate(port, pin, 8),
+            _ => false,
+        }
+    }
+    fn alternate(&self, port: PortId, pin: usize, af: u32) -> bool {
+        let gpio = self.gpio(port);
+        let afr = if pin < 8 {
+            gpio_reg::AFRL
+        } else {
+            gpio_reg::AFRH
+        };
+        gpio.config(gpio_reg::MODER) >> (2 * pin) & 3 == 2
+            && gpio.config(afr) >> (4 * (pin % 8)) & 15 == af
     }
 
     pub fn sync(&mut self, now: Tick) {
@@ -196,7 +222,7 @@ impl Stm32h743Bus {
         self.deadline.set(None);
         // Bulk advances must retain intermediate PWM edges and drain RXNE/TXE
         // before the following frame. Without DMA the USART can batch its frames.
-        let dma = self.rcc.dma_clocks() != 0;
+        let dma = self.rcc.dma_clocks() != 0 || self.rcc.bdma_enabled();
         loop {
             let mut due = self.output_due().unwrap_or(now).min(now);
             if dma && let Some(t) = self.usart.iter().filter_map(Usart::next_event).min() {
@@ -228,6 +254,7 @@ impl Stm32h743Bus {
     pub fn irq_line(&self, irq: usize) -> bool {
         self.exti.irq(irq)
             || self.tim_irq(irq)
+            || ((129..=136).contains(&irq) && self.bdma_line(irq - 129))
             || dma::IRQS
                 .iter()
                 .position(|&i| i == irq)
@@ -256,6 +283,10 @@ impl Stm32h743Bus {
         let base = address & !0x3ff;
         let offset = address & 0x3fc;
         Ok(match base {
+            m::BDMA_BASE if offset <= 0xa4 => Target::Bdma,
+            m::DMAMUX2_BASE if matches!(offset,0..=0x1c|0x80|0x84|0x100..=0x11c|0x140|0x144) => {
+                Target::Mux2
+            }
             m::DMA1_BASE | m::DMA2_BASE if offset <= essiun_st_ip::dma::reg::STREAM_LAST => {
                 Target::Dma(usize::from(base == m::DMA2_BASE))
             }
@@ -307,6 +338,8 @@ impl Stm32h743Bus {
                 v
             }
             Target::Dma(i) if self.rcc.dma_clocks() & (1 << i) != 0 => self.dma[i].read(offset),
+            Target::Bdma if self.rcc.bdma_enabled() => self.bdma.read(offset),
+            Target::Mux2 if self.rcc.bdma_enabled() => self.mux2.read(offset),
             Target::Mux if self.rcc.mux_enabled(offset) => self.mux.read(offset),
             Target::Fmc if self.rcc.fmc_enabled() => self.fmc.read(offset).unwrap(),
             Target::Rng if self.rcc.rng_enabled() => self.rng.read(offset),
@@ -324,8 +357,8 @@ impl Stm32h743Bus {
             .unwrap(),
             Target::Gpio(i) if self.rcc.gpio_enabled(i) => self.gpio[i].read_lanes(offset, lanes),
             Target::Usart(id) if self.rcc.usart_enabled(id) => {
-                self.deadline.set(None);
-                self.usart[id as usize].read(offset, self.now)
+                let now = self.now;
+                self.usart_mut(id).read(offset, now)
             }
             _ => 0,
         };
@@ -356,6 +389,8 @@ impl Stm32h743Bus {
                 self.write_dma(i, offset, shifted, lanes);
                 Ok(())
             }
+            Target::Bdma if self.rcc.bdma_enabled() => self.write_bdma(offset, shifted, lanes),
+            Target::Mux2 if self.rcc.bdma_enabled() => self.write_mux2(offset, shifted, lanes),
             Target::Mux if self.rcc.mux_enabled(offset) => {
                 if let Some(msg) = self.mux.write(offset, shifted, lanes) {
                     Err(msg)
@@ -408,9 +443,9 @@ impl Stm32h743Bus {
                 Ok(())
             }
             Target::Usart(id) if self.rcc.usart_enabled(id) => {
-                self.deadline.set(None);
-                let u = &mut self.usart[id as usize];
-                u.write(offset, shifted, lanes, self.now);
+                let now = self.now;
+                let u = self.usart_mut(id);
+                u.write(offset, shifted, lanes, now);
                 if let Some(msg) = u.unsupported() {
                     Err(msg)
                 } else {
@@ -444,6 +479,10 @@ impl Stm32h743Bus {
                     self.mux.write(channel as u32 * 4, 0, u32::MAX);
                 }
             }
+        }
+        if self.rcc.bdma_reset() {
+            self.bdma = Default::default();
+            self.mux2 = Default::default();
         }
         if self.rcc.dma_reset(0) && self.rcc.dma_reset(1) {
             self.mux = Default::default();

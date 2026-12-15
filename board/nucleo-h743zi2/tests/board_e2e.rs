@@ -184,3 +184,23 @@ fn b1_interrupt() {
         assert_eq!(b.drain_uart_tx(0), b"B");
     }
 }
+
+#[test]
+fn bdma() {
+    let Some(mut b) = boot("bdma") else { return };
+    run(&mut b, 100000);
+    transcript(&mut b, b"BDMA", 5560);
+    assert!(
+        b.soc()
+            .bus()
+            .lpuart1_routed(essiun_stm32h743::gpio::PortId::B, 6)
+    );
+    let tx = b
+        .soc_mut()
+        .take_tx(essiun_stm32h743::usart::UsartId::Lpuart1);
+    assert_eq!(tx.iter().map(|f| f.data as u8).collect::<Vec<_>>(), b"BDMA");
+    let deadline = |n: u64| (n * 123450 * 32 * 3 * 8192).div_ceil(256 * (200 * 8192 + 1235));
+    for (i, f) in tx.iter().enumerate() {
+        assert_eq!(f.end.0 - tx[0].end.0, deadline(i as u64 + 2) - deadline(2));
+    }
+}

@@ -377,19 +377,25 @@ impl Rcc {
     }
 
     fn usart_source(&self, id: UsartId) -> u32 {
+        // RM0433 Table 59, stm32h743v RCC_D3CCIPR.LPUART1SEL.
+        if id == UsartId::Lpuart1 {
+            return self.reg(D3CCIPR) & 7;
+        }
         (self.reg(D2CCIP2R) >> if id.apb2() { 3 } else { 0 }) & 7
     }
 
     fn independent_kernel(&self, id: UsartId, source: u32) -> Result<(u64, u64), &'static str> {
         let hz = match source {
             1 | 2 => {
-                return self
-                    .pll_output(source as usize + 1, Output::Q)
-                    .ok_or(if id.apb2() {
+                return self.pll_output(source as usize + 1, Output::Q).ok_or(
+                    if id == UsartId::Lpuart1 {
+                        "LPUART1SEL unavailable PLL Q"
+                    } else if id.apb2() {
                         "USART16SEL unavailable PLL Q"
                     } else {
                         "USART234578SEL unavailable PLL Q"
-                    });
+                    },
+                );
             }
             3 => {
                 if self.reg(CR) & 3 != 0 {
@@ -412,6 +418,7 @@ impl Rcc {
                     0
                 }
             }
+            _ if id == UsartId::Lpuart1 => return Err("RCC_D3CCIPR.LPUART1SEL unsupported kernel"),
             _ if id.apb2() => return Err("RCC_D2CCIP2R.USART16SEL unsupported kernel"),
             _ => return Err("RCC_D2CCIP2R.USART234578SEL unsupported kernel"),
         };
@@ -421,7 +428,9 @@ impl Rcc {
     pub fn usart_hz(&self, id: UsartId) -> Result<u32, &'static str> {
         let source = self.usart_source(id);
         if source == 0 {
-            return Ok(if id.apb2() {
+            return Ok(if id == UsartId::Lpuart1 {
+                self.clocks.pclk4_hz
+            } else if id.apb2() {
                 self.clocks.pclk2_hz
             } else {
                 self.clocks.pclk1_hz
@@ -440,7 +449,12 @@ impl Rcc {
         let source = self.usart_source(id);
         if source == 0 {
             let ppre = if id.apb2() { 8 } else { 4 };
-            let divider = ahb(self.reg(D1CFGR)) * apb(self.reg(D2CFGR) >> ppre);
+            let cfg = if id == UsartId::Lpuart1 {
+                D3CFGR
+            } else {
+                D2CFGR
+            };
+            let divider = ahb(self.reg(D1CFGR)) * apb(self.reg(cfg) >> ppre);
             return Ok(Some((u64::from(divider), 1)));
         }
         let (kn, kd) = self.independent_kernel(id, source)?;
@@ -514,6 +528,13 @@ impl Rcc {
 }
 
 impl Rcc {
+    // RM0433 §8, stm32h743v AHB4ENR.BDMAEN gates BDMA and DMAMUX2 together.
+    pub(crate) fn bdma_enabled(&self) -> bool {
+        self.reg(AHB4ENR) & !self.reg(AHB4RSTR) & (1 << 21) != 0
+    }
+    pub(crate) fn bdma_reset(&self) -> bool {
+        self.reg(AHB4RSTR) & (1 << 21) != 0
+    }
     pub(crate) fn dma_clocks(&self) -> u32 {
         self.reg(AHB1ENR) & !self.reg(AHB1RSTR) & 3
     }

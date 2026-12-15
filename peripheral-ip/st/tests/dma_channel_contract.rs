@@ -1,8 +1,8 @@
 use essiun_st_ip::dma_channel::{self as dma, ChannelDma, ChannelDmaPort, DmaPortError};
 use proptest::prelude::*;
 
-struct Port {
-    dma: ChannelDma<7>,
+struct Port<const M: usize> {
+    dma: ChannelDma<7, M>,
     mem: [u8; 256],
     requests: [bool; 7],
     clock: bool,
@@ -11,7 +11,7 @@ struct Port {
     completed: Vec<usize>,
     order: Vec<usize>,
 }
-impl Port {
+impl<const M: usize> Port<M> {
     fn new() -> Self {
         Self {
             dma: ChannelDma::new(),
@@ -32,11 +32,11 @@ impl Port {
         self.dma.write(base, ccr | dma::bit::EN, u32::MAX);
     }
 }
-impl ChannelDmaPort<7> for Port {
-    fn dma(&self, _: usize) -> &ChannelDma<7> {
+impl<const M: usize> ChannelDmaPort<7, M> for Port<M> {
+    fn dma(&self, _: usize) -> &ChannelDma<7, M> {
         &self.dma
     }
-    fn dma_mut(&mut self, _: usize) -> &mut ChannelDma<7> {
+    fn dma_mut(&mut self, _: usize) -> &mut ChannelDma<7, M> {
         &mut self.dma
     }
     fn controller_clocked(&self, _: usize) -> bool {
@@ -77,7 +77,7 @@ impl ChannelDmaPort<7> for Port {
 
 #[test]
 fn directions_priority_and_bounded_service() {
-    let mut p = Port::new();
+    let mut p = Port::<0>::new();
     p.mem[16] = 0x41;
     p.mem[32] = 0x52;
     p.configure(0, 2, 16, 64, dma::bit::MINC);
@@ -92,7 +92,7 @@ fn directions_priority_and_bounded_service() {
 }
 #[test]
 fn circular_flags_irq_and_clear() {
-    let mut p = Port::new();
+    let mut p = Port::<0>::new();
     p.mem[16] = 9;
     p.requests[0] = true;
     p.configure(
@@ -117,7 +117,7 @@ fn circular_flags_irq_and_clear() {
 }
 #[test]
 fn error_write_protection_zero_count_and_mem2mem() {
-    let mut p = Port::new();
+    let mut p = Port::<0>::new();
     p.mem[16] = 0xaa;
     p.configure(0, 1, 16, 64, dma::bit::TEIE);
     p.dma.write(dma::reg::CHANNEL_BASE + 8, 20, u32::MAX);
@@ -148,7 +148,7 @@ fn error_write_protection_zero_count_and_mem2mem() {
 }
 #[test]
 fn packing_byte_to_word_and_word_to_halfword() {
-    let mut p = Port::new();
+    let mut p = Port::<0>::new();
     p.mem[16] = 0x12;
     p.requests[0] = true;
     p.configure(0, 4, 16, 64, dma::bit::MINC | 2 << 10);
@@ -170,7 +170,7 @@ fn packing_byte_to_word_and_word_to_halfword() {
 
 #[test]
 fn start_validation_and_equal_priority() {
-    let mut p = Port::new();
+    let mut p = Port::<0>::new();
     p.mem[16] = 3;
     p.configure(1, 1, 16, 72, 0);
     p.configure(0, 1, 16, 64, 0);
@@ -192,9 +192,40 @@ fn start_validation_and_equal_priority() {
 proptest! {
     #[test]
     fn service_boundary_equivalence(seq in proptest::collection::vec(any::<bool>(), 0..32), split in 0usize..32) {
-        let mut a=Port::new(); a.mem[16]=7; a.configure(0,5,16,64,dma::bit::CIRC|dma::bit::MINC); let mut b=Port::new(); b.mem[16]=7; b.configure(0,5,16,64,dma::bit::CIRC|dma::bit::MINC);
+        let mut a=Port::<0>::new(); a.mem[16]=7; a.configure(0,5,16,64,dma::bit::CIRC|dma::bit::MINC); let mut b=Port::<0>::new(); b.mem[16]=7; b.configure(0,5,16,64,dma::bit::CIRC|dma::bit::MINC);
         for &level in &seq { a.requests[0]=level; dma::service(&mut a,0); }
         for chunk in seq.chunks(split.max(1)) {for &level in chunk {b.requests[0]=level; dma::service(&mut b,0)}}
         prop_assert_eq!(a.mem,b.mem); prop_assert_eq!(a.dma.read(0),b.dma.read(0)); prop_assert_eq!(a.dma.read(12),b.dma.read(12));
     }
+}
+
+#[test]
+fn bdma_switches_targets_and_protects_active_registers() {
+    use dma::bit::*;
+    let mut p = Port::<7>::new();
+    p.dma.write(24, 80, !0);
+    p.configure(0, 2, 16, 64, DBM | MINC);
+    p.requests[0] = true;
+    for (a, v) in [(8, EN | CT), (12, 3), (16, 0), (20, 12), (24, 90)] {
+        p.dma.write(a, v, !0);
+    }
+    assert_eq!(p.dma.read(8), EN | DBM | MINC);
+    for i in 1..=4 {
+        p.mem[16] = i;
+        dma::service(&mut p, 0);
+        assert_eq!(p.dma.read(8) & CT != 0, (2..4).contains(&i));
+        if i == 2 {
+            p.dma.write(20, 100, !0);
+            p.dma.write(24, 120, !0);
+        }
+    }
+    assert_eq!(&p.mem[64..66], &[1, 2]);
+    assert_eq!(&p.mem[90..92], &[3, 4]);
+    assert_eq!(p.dma.read(12), 2);
+    assert_eq!(p.dma.read(20), 100);
+    assert!(p.dma.valid_saved_state());
+    let mut legacy = ChannelDma::<7>::new();
+    legacy.write(8, DBM | CT, !0);
+    legacy.write(24, 90, !0);
+    assert_eq!((legacy.read(8), legacy.read(24)), (0, 0));
 }

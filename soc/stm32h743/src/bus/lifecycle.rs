@@ -24,6 +24,8 @@ impl Stm32h743Bus {
         self.cccsr = 0;
         self.exticr = [0; 4];
         self.dma = Default::default();
+        self.bdma = Default::default();
+        self.mux2 = Default::default();
         self.mux = Default::default();
         self.fmc = Default::default();
         self.rng = Default::default();
@@ -88,6 +90,7 @@ impl Stm32h743Bus {
                 .zip(TimId::ALL)
                 .any(|(t, id)| !t.valid_saved_state(id))
             || !self.valid_dma()
+            || !self.valid_bdma()
             || !self.rcc.valid_saved_state()
             || (self.pwr.oden && self.pwr.read(24) != Some(0xe000))
             || !matches!(self.pwr.read(24), Some(0x4000 | 0x6000 | 0xa000 | 0xe000))
@@ -96,6 +99,16 @@ impl Stm32h743Bus {
                 .any(|id| !self.gpio(id).valid_saved_state(id))
             || UsartId::ALL.into_iter().any(|id| {
                 let u = self.usart(id);
+                if id == UsartId::Lpuart1 {
+                    let Ok(ratio) = self.rcc.usart_ratio(id) else {
+                        return true;
+                    };
+                    if !u.valid_kernel_state(tick, ratio.is_some())
+                        || ratio.is_some_and(|r| r != u.id().ratio())
+                    {
+                        return true;
+                    }
+                }
                 !u.valid_saved_state() || !u.id().valid(id)
             })
         {
