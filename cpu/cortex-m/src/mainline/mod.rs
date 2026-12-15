@@ -27,6 +27,7 @@ pub mod softfp;
 pub mod softfp64;
 pub mod state;
 pub mod unmodelled;
+mod uop;
 
 pub use cortex_m3::CortexM3;
 pub use cortex_m4f::CortexM4F;

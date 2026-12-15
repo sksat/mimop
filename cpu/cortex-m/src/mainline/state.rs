@@ -106,6 +106,7 @@ impl<P: MainlineProfile> Apsr<P> {
     }
 
     /// Update N and Z flags based on a 32-bit result. C and V unchanged.
+    #[inline(always)]
     pub fn update_nz(&mut self, result: u32) {
         self.n = result & 0x8000_0000 != 0;
         self.z = result == 0;

@@ -15,6 +15,7 @@ use super::execute::{
     in_it_block, it_advance,
 };
 use super::state::CpuState;
+use super::uop::{self, Uop};
 use essiun_core::bus::BusAccessor;
 use std::{fmt, marker::PhantomData};
 
@@ -63,12 +64,17 @@ pub struct Block {
     // The window ended before a terminator or a rejected encoding.
     window_cut: bool,
     body_flags: u8,
+    lowered: bool,
     saved: [u64; MAX_BLOCK_BYTES / 8],
+    uops: [Uop; MAX_BLOCK_INSNS],
+    fallthrough: u32,
     entries: [BlockInsn; MAX_BLOCK_INSNS],
 }
 
+const _: () = assert!(MAX_BLOCK_INSNS.is_power_of_two());
+const _: () = assert!(size_of::<Uop>() <= 8);
 const _: () = assert!(size_of::<BlockInsn>() <= 16);
-const _: () = assert!(size_of::<Block>() <= 344);
+const _: () = assert!(size_of::<Block>() <= 480);
 
 fn eligible(flags: InsnFlags) -> bool {
     flags.has(InsnFlags::FAST | InsnFlags::FAST_VFP) && !flags.has(InsnFlags::IT | InsnFlags::EXIT)
@@ -300,6 +306,9 @@ impl Block {
         mask_shift: 0,
         window_cut: false,
         body_flags: 0,
+        lowered: false,
+        fallthrough: 0,
+        uops: [Uop::Nop; MAX_BLOCK_INSNS],
         saved: [0; MAX_BLOCK_BYTES / 8],
         entries: [BlockInsn {
             insn: DecodedInsn::Nop,
@@ -404,6 +413,27 @@ impl Block {
             .instructions()
             .iter()
             .fold(0, |flags, entry| flags | entry.flags);
+        // Only the final prefix determines which jumps stay inside the block.
+        block.fallthrough = pc.wrapping_add(block.len.into());
+        if block.runnable() && !block.mixed() && block.target != INDIRECT {
+            let end = if block.self_loop() { 0 } else { uop::EXIT };
+            block.lowered = block.entries[..block.count as usize]
+                .iter()
+                .zip(&mut block.uops)
+                .all(|(entry, slot)| {
+                    let dest = if entry.target_index == 0 {
+                        end
+                    } else {
+                        entry.target_index
+                    };
+                    let addr = pc.wrapping_add(entry.offset.into());
+                    let Some(op) = uop::lower(&entry.insn, addr, entry.width, dest) else {
+                        return false;
+                    };
+                    *slot = op;
+                    true
+                });
+        }
         block.words = block.checked_len.div_ceil(8);
         block.mask_shift = (block.words * 8 - block.checked_len) * 8;
         for (word, bytes) in block
@@ -609,6 +639,14 @@ pub fn execute_passes<
     debug_assert!(state.epsr_t);
     debug_assert!(budget > 0 && block.runnable());
     debug_assert_eq!(block.linear(), LINEAR);
+    if block.lowered {
+        debug_assert!(!MIXED && !block.mixed());
+        debug_assert!(!InsnFlags::from_bits(block.body_flags).has(InsnFlags::IT));
+        debug_assert_ne!(block.end(), BlockEnd::Indirect);
+        let run = execute_lowered(&mut state.reg, block, start, budget);
+        debug_assert!(matches!(run.stop, BlockStop::Budget | BlockStop::Ended));
+        return run;
+    }
     let body = block.instructions();
     let mut pass = &body[start..];
     let mut retired = 0;
@@ -723,6 +761,40 @@ pub fn execute_passes<
             };
         }
         pass = body;
+    }
+}
+
+// Keep the bus and all fallible paths outside this loop. The index alone
+// identifies the next PC, even when a deadline lands on a taken jump.
+#[inline(never)]
+fn execute_lowered<P: MainlineProfile>(
+    regs: &mut super::state::Registers<P>,
+    block: &Block,
+    start: usize,
+    budget: u64,
+) -> BlockRun {
+    let mut index = start as u8;
+    let mut retired = 0;
+    while index < block.count && retired < budget {
+        let op = block.uops[index as usize & (MAX_BLOCK_INSNS - 1)];
+        index = op.execute(regs, index + 1);
+        retired += 1;
+    }
+    let pc = match index {
+        uop::EXIT => block.target,
+        i if i == block.count => block.fallthrough,
+        i => block
+            .pc
+            .wrapping_add(block.entries[i as usize].offset.into()),
+    };
+    regs.set_pc(pc);
+    BlockRun {
+        retired,
+        stop: if retired == budget {
+            BlockStop::Budget
+        } else {
+            BlockStop::Ended
+        },
     }
 }
 
@@ -857,6 +929,165 @@ mod tests {
     use super::*;
     use essiun_core::bus::{BusError, MockBus};
     use proptest::prelude::*;
+
+    fn differential(block: &Block, initial: &CpuState<TestProfile>, max_budget: u64) {
+        assert!(block.lowered && block.runnable());
+        let mut reference = block.clone();
+        reference.lowered = false;
+        let mut bus = MockBus::new(0, 4);
+        for entry in block.instructions() {
+            let pc = block.pc.wrapping_add(entry.offset.into());
+            let start = block.entry_index(pc).unwrap();
+            for budget in 1..=max_budget {
+                let mut run = |b: &Block| {
+                    let mut state = initial.clone();
+                    state.set_pc(pc);
+                    let result = execute_block::<false, _, _, _>(
+                        &mut state,
+                        &mut bus,
+                        &(),
+                        &mut (),
+                        b,
+                        start,
+                        budget,
+                        &mut FusedState::new(),
+                    );
+                    assert!(matches!(result.stop, BlockStop::Ended | BlockStop::Budget));
+                    (
+                        state,
+                        result.retired,
+                        matches!(result.stop, BlockStop::Budget),
+                    )
+                };
+                assert_eq!(
+                    run(block),
+                    run(&reference),
+                    "pc={pc:#x} budget={budget} {:?}",
+                    entry.insn
+                );
+            }
+        }
+    }
+
+    fn alu_state(r: [u32; 16], flags: u32) -> CpuState<TestProfile> {
+        let mut state = CpuState::default();
+        state.r = r;
+        state.apsr = super::super::state::Apsr::from_xpsr_bits(flags);
+        state
+    }
+
+    proptest! {
+        #[test]
+        fn uop_single(r in any::<[u32;16]>(), flags: u32, bits: u32, pc: u16) {
+            let state = alu_state(r, flags);
+            let pc = u32::from(pc) & !1;
+            // Bias towards rare opcodes while varying operands and immediate fields.
+            let check = |hw: u16, second: u16| {
+                let code = [hw, second];
+                let len = if is_32bit_prefix(hw) { 2 } else { 1 };
+                let block = Block::build::<TestProfile>(pc, &bytes(&code[..len]));
+                if block.lowered {
+                    differential(&block, &state, 3);
+                }
+            };
+            check(bits as u16, (bits >> 16) as u16);
+            for base in [0,0x800,0x1000,0x1800,0x1a00,0x1c00,0x1e00,0x2000,0x2800,0x3000,0x3800,
+                         0x4400,0x4500,0x4600,0xb100,0xb900,0xd000,0xe000] {
+                check(base | (bits as u16 & 0xff), 0);
+            }
+            for base in (0x4000..0x4400).step_by(64).chain([0xb200,0xb240,0xb280,0xb2c0,0xba00,0xba40,0xbac0]) {
+                check(base | (bits as u16 & 63), 0);
+            }
+            for (base, mask) in [
+                (0xea00_0000,0x01ff_7fff), (0xf000_0000,0x05ff_7fff),
+                (0xf000_8000,0x07ff_2fff), (0xf000_9000,0x07ff_2fff), (0xf000_d000,0x07ff_2fff),
+                (0xf200_0000,0x040f_7fff), (0xf2a0_0000,0x040f_7fff),
+                (0xf240_0000,0x040f_7fff), (0xf2c0_0000,0x040f_7fff),
+                (0xf360_0000,0x000f_7fdf), (0xf36f_0000,0x0000_7fdf),
+                (0xf340_0000,0x000f_7fdf), (0xf3c0_0000,0x000f_7fdf),
+                (0xfa00_f000,0x007f_0f0f), (0xfa0f_f080,0x0050_0f3f),
+                (0xfb00_0000,0x000f_ff1f), (0xfb80_0000,0x006f_ff0f),
+                (0xfbe0_0060,0x000f_ff0f), (0xfab0_f080,0x000f_0f0f),
+                (0xfa90_f080,0x000f_0f3f), (0xfa00_f080,0x005f_0f3f),
+            ] {
+                let word = base | (bits & mask);
+                check((word >> 16) as u16, word as u16);
+            }
+        }
+
+        #[test]
+        fn uop_passes(r in any::<[u32;16]>(), flags: u32,
+            mut code in prop::collection::vec(0u16..0x4400, 1..16), end in 0..5u8, jump: bool) {
+            if jump && code.len() >= 3 {
+                code[0] = 0xd000 | ((flags as u16 % 14) << 8);
+            }
+            let back = 0u16.wrapping_sub(code.len() as u16 + 2);
+            match end {
+                0 => code.push(0xe000 | (back & 0x7ff)),
+                1 => code.push(0xd100 | (back & 0xff)),
+                2 => code.extend([0xf000,0xf802]),
+                3 => code.push(0xe023),
+                _ => code.extend([0xf240,0x0123]),
+            }
+            let block = Block::build::<TestProfile>(0x1000, &bytes(&code));
+            differential(&block, &alu_state(r, flags), 40);
+        }
+    }
+
+    #[test]
+    fn uop_boundaries() {
+        let check = |code: &[u16], state: &CpuState<TestProfile>| {
+            let block = Block::build::<TestProfile>(0x1002, &bytes(code));
+            assert_eq!(block.byte_len(), code.len() * 2);
+            differential(&block, state, 40);
+        };
+        for flags in [0, u32::MAX] {
+            let mut state = alu_state([0x8000_0001; 16], flags);
+            for amount in [0, 1, 31, 32, 33, 255] {
+                state.r[1] = amount;
+                for hw in (0xfa00..=0xfa70).step_by(0x10) {
+                    check(&[hw, 0xf201], &state);
+                }
+                for hw in [0x4088, 0x40c8, 0x4108, 0x41c8] {
+                    check(&[hw], &state);
+                }
+            }
+            for imm in [0x0042, 0x3142, 0x4000, 0x5081] {
+                check(&[0xf05f, imm], &state);
+            }
+            check(&[0xbf00, 0xf20f, 0x0017, 0xf2af, 0x0112], &state);
+            check(&[0xf000, 0xb800, 0xf000, 0x8000, 0xe7fa], &state);
+            check(&[0xf7ff, 0xfffe], &state);
+            check(&[0x4680, 0x4488, 0x45c0, 0xf000, 0xf802], &state);
+            check(&[0x3001, 0xf240, 0x0123, 0xe7fb], &state);
+            for value in [0, 1] {
+                state.r[0] = value;
+                for cb in [0xb100, 0xb900] {
+                    check(&[cb], &state);
+                    check(&[cb, 0x3101, 0x3201, 0xe7fb], &state);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn uop_fallback_is_whole_block() {
+        for tail in [
+            &[0xbf08, 0x2001][..], // IT
+            &[0x6800],             // load
+            &[0x4770],             // BX LR
+            &[0x4678],             // MOV from PC
+            &[0xfbb1, 0xf2f0],     // UDIV
+            &[0xfb91, 0xf2f0],     // SDIV
+            &[0xea81, 0x020f],     // EOR with PC
+        ] {
+            let mut code = vec![0x3001];
+            code.extend(tail);
+            let block = Block::build::<TestProfile>(0x1000, &bytes(&code));
+            assert_eq!(block.byte_len(), 2 * code.len(), "{code:x?}");
+            assert!(!block.lowered, "{code:x?}");
+        }
+    }
 
     fn bytes(code: &[u16]) -> Vec<u8> {
         code.iter().flat_map(|hw| hw.to_le_bytes()).collect()

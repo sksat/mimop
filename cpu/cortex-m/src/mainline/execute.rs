@@ -624,7 +624,7 @@ fn is_fp_ext_insn(insn: &DecodedInsn) -> bool {
 
 /// ARM AddWithCarry: returns (result, carry_out, overflow).
 #[inline(always)]
-fn add_with_carry(x: u32, y: u32, carry_in: bool) -> (u32, bool, bool) {
+pub(super) fn add_with_carry(x: u32, y: u32, carry_in: bool) -> (u32, bool, bool) {
     let sum = (x as u64) + (y as u64) + (carry_in as u64);
     let result = sum as u32;
     let carry_out = sum > 0xFFFF_FFFF;
@@ -868,7 +868,8 @@ fn shift_writeback<P: MainlineProfile>(state: &mut CpuState<P>, rd: u8, result: 
 /// For 0 < shift < 32, C = bit (32-shift) of value.
 /// For shift == 32, C = bit 0; result = 0.
 /// For shift > 32, C = 0; result = 0.
-fn lsl_c(value: u32, shift: u32, carry_in: bool) -> (u32, bool) {
+#[inline(always)]
+pub(super) fn lsl_c(value: u32, shift: u32, carry_in: bool) -> (u32, bool) {
     if shift == 0 {
         (value, carry_in)
     } else if shift < 32 {
@@ -884,7 +885,8 @@ fn lsl_c(value: u32, shift: u32, carry_in: bool) -> (u32, bool) {
 /// LSR with carry-out.
 /// For shift == 0: C unchanged, result = value (matches register form with rs_low8 == 0).
 /// Immediate-form callers must pre-transform imm5 == 0 to shift = 32.
-fn lsr_c(value: u32, shift: u32, carry_in: bool) -> (u32, bool) {
+#[inline(always)]
+pub(super) fn lsr_c(value: u32, shift: u32, carry_in: bool) -> (u32, bool) {
     if shift == 0 {
         (value, carry_in)
     } else if shift < 32 {
@@ -900,7 +902,8 @@ fn lsr_c(value: u32, shift: u32, carry_in: bool) -> (u32, bool) {
 /// ASR with carry-out.
 /// For shift == 0: C unchanged, result = value (matches register form with rs_low8 == 0).
 /// Immediate-form callers must pre-transform imm5 == 0 to shift = 32.
-fn asr_c(value: u32, shift: u32, carry_in: bool) -> (u32, bool) {
+#[inline(always)]
+pub(super) fn asr_c(value: u32, shift: u32, carry_in: bool) -> (u32, bool) {
     let signed = value as i32;
     if shift == 0 {
         (value, carry_in)
@@ -934,7 +937,8 @@ pub(super) fn apply_shift_c(
 }
 
 /// Evaluate an immediate-shift operand after decode has resolved zero encodings.
-fn apply_imm_shift_c(shift: ImmShift, value: u32, carry_in: bool) -> (u32, bool) {
+#[inline(always)]
+pub(super) fn apply_imm_shift_c(shift: ImmShift, value: u32, carry_in: bool) -> (u32, bool) {
     match shift {
         ImmShift::None => (value, carry_in),
         ImmShift::Lsl(n) => (value << n, value >> (32 - n) & 1 != 0),
@@ -1044,7 +1048,7 @@ pub(super) fn eval_hint<P: MainlineProfile>(state: &mut CpuState<P>, op: HintOp)
 
 /// Return a mask of `width` contiguous 1-bits starting at bit `lsb`.
 /// `width` must be in 1..=32 and `lsb + width` must be ≤ 32.
-fn bitfield_mask(lsb: u8, width: u8) -> u32 {
+pub(super) fn bitfield_mask(lsb: u8, width: u8) -> u32 {
     if width == 0 {
         return 0;
     }
@@ -1057,6 +1061,7 @@ fn bitfield_mask(lsb: u8, width: u8) -> u32 {
 }
 
 /// ROR with carry-out. Shift of 0 means no rotation; effective shift is `shift & 31`.
+#[inline(always)]
 pub(super) fn ror_c(value: u32, shift: u32, carry_in: bool) -> (u32, bool) {
     if shift == 0 {
         (value, carry_in)
