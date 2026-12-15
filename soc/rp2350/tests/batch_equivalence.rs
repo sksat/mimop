@@ -1409,6 +1409,29 @@ fn dma_pio_paced_and_rearmed_after_step() {
     probe.run_until(Tick(120));
     assert!(probe.fused_ticks() > 80);
 
+    let make_autopull = || {
+        let mut sys = dma_case(0x2000_0100, 0x5020_0010, 80, 2, 0);
+        let pio = &mut sys.periph.pio0;
+        pio.clkdiv[0].frac = 0xc0;
+        pio.sm_config[0].autopull = true;
+        pio.sm_config[0].pull_threshold = 24;
+        arm_pio(pio, &[0x6028], 18, 25, Tick(0)); // OUT X, 8
+        sys
+    };
+    compare_every_tick_n(make_autopull, 140);
+    let mut probe = make_autopull();
+    for (tick, level, remaining) in [
+        (4, 4, 76),
+        (18, 3, 76),
+        (19, 4, 75),
+        (75, 3, 75),
+        (76, 4, 74),
+    ] {
+        probe.run_until(Tick(tick));
+        assert_eq!(probe.periph.pio0.fifo[0].tx_level(), level, "tick {tick}");
+        assert_eq!(probe.dma.read_reg(8), remaining, "tick {tick}");
+    }
+
     let make_rx = || {
         let mut sys = parked_loop();
         // IN PINS,1; PUSH block makes RX DREQ ready after its PIO step.
@@ -1430,6 +1453,15 @@ fn dma_pio_paced_and_rearmed_after_step() {
         sys
     };
     check(make_rx, 80);
+    compare_every_tick_n(make_rx, 80);
+    let mut probe = make_rx();
+    // Tick 3 drains the first word. The next idle DMA slot and PUSH coincide at tick 4.
+    probe.run_until(Tick(4));
+    assert_eq!(probe.periph.pio0.fifo[0].rx_level(), 1);
+    assert_eq!(probe.dma.read_reg(8), 31);
+    probe.run_until(Tick(5));
+    assert!(probe.periph.pio0.fifo[0].rx_empty());
+    assert_eq!(probe.dma.read_reg(8), 30);
 }
 
 #[test]

@@ -977,19 +977,22 @@ fn quiet_tick_tail<const INLINE_DMA: bool, const PWM: bool, L>(
                     inner.effects.gpio_dirty = false;
                 }
                 let pins = gpio_pin_level_lo_of(resolved_gpio);
-                if inner.periph.pio0.next_due_or_max() == tick.0 {
-                    inner.periph.pio0.step(tick, pins);
-                }
-                if inner.periph.pio1.next_due_or_max() == tick.0 {
-                    inner.periph.pio1.step(tick, pins);
-                }
-                if inner.periph.pio2.next_due_or_max() == tick.0 {
-                    inner.periph.pio2.step(tick, pins);
-                }
-                // A PIO step is the only in-window event that can assert a
-                // DREQ; DMA precedes PIO, so re-check on the next tick.
-                if inline_dma && *batch_dma_next == u64::MAX {
-                    *batch_dma_next = tick.0 + 1;
+                // DMA precedes PIO. Only a rising DREQ can wake an idle slot,
+                // even when the slot just went idle on this same tick.
+                for pio in [
+                    &mut inner.periph.pio0,
+                    &mut inner.periph.pio1,
+                    &mut inner.periph.pio2,
+                ] {
+                    if pio.next_due_or_max() != tick.0 {
+                        continue;
+                    }
+                    let idle = inline_dma && *batch_dma_next == u64::MAX;
+                    let before = if idle { pio.dreq_mask() } else { 0 };
+                    pio.step(tick, pins);
+                    if idle && pio.dreq_mask() & !before != 0 {
+                        *batch_dma_next = tick.0 + 1;
+                    }
                 }
                 *next_pio = pio_next_due(inner.periph);
                 #[cfg(feature = "profile")]

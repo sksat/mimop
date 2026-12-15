@@ -303,6 +303,16 @@ impl PioBlock {
         self.last_gpio_in
     }
 
+    /// DMA request order within a block is TX0..TX3 followed by RX0..RX3.
+    pub fn dreq_mask(&self) -> u8 {
+        let mut mask = 0;
+        for (i, fifo) in self.fifo.iter().enumerate() {
+            mask |= u8::from(!fifo.tx_full()) << i;
+            mask |= u8::from(!fifo.rx_empty()) << (4 + i);
+        }
+        mask
+    }
+
     /// Returns true if any PIO interrupt enable or force bits are set.
     /// When false, INTS registers are guaranteed to be 0, so the system
     /// can skip PIO IRQ settling entirely — avoiding expensive FIFO checks.
@@ -1096,6 +1106,23 @@ mod tests {
         block.irq_flags &= !1;
         block.step(Tick(2), 0);
         assert_eq!(block.sm[0].delay_remaining, 3);
+    }
+
+    #[test]
+    fn dreq_mask_tracks_fifo_boundaries_for_each_sm() {
+        for i in 0..4 {
+            let mut block = PioBlock::new();
+            assert_eq!(block.dreq_mask(), 0x0f);
+            for word in 0..4 {
+                assert!(block.fifo[i].tx_push(word));
+            }
+            assert_eq!(block.dreq_mask(), 0x0f ^ (1 << i));
+            assert!(block.fifo[i].rx_push(42));
+            assert_eq!(block.fifo[i].tx_pop(), Some(0));
+            assert_eq!(block.dreq_mask(), 0x0f | (1 << (4 + i)));
+            assert_eq!(block.fifo[i].rx_pop(), Some(42));
+            assert_eq!(block.dreq_mask(), 0x0f);
+        }
     }
 
     #[test]
