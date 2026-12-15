@@ -1,0 +1,121 @@
+mod common;
+
+use common::{R, U, program, serial};
+use essiun_core::{state::SaveState, time::Tick};
+use essiun_stm32h743::{
+    system::Stm32h743System,
+    usart::{
+        UsartId::{self, Lpuart1, Usart3},
+        bit::*,
+        reg,
+    },
+};
+
+fn sleeper(id: UsartId, interrupt: u32) -> Stm32h743System {
+    let mut s = program(&[0xbf30, 0xe7fe]);
+    let irq = id.irq() as u32;
+    // A non-returning handler keeps the accepted exception observable.
+    s.bus_mut()
+        .load_flash((16 + id.irq()) * 4, &0x0800_0201u32.to_le_bytes());
+    s.bus_mut().load_flash(0x200, &0xe7feu16.to_le_bytes());
+    let cr1 = CR1_UE | CR1_TE | CR1_RE | interrupt;
+    if id == Lpuart1 {
+        s.cpu_write32(R + 0xf4, 8).unwrap();
+        s.cpu_write32(id.base() + reg::BRR, 16 * 256).unwrap();
+    } else {
+        s.cpu_write32(R + 0xe8, 1 << 18).unwrap();
+        s.cpu_write32(id.base() + reg::BRR, 16).unwrap();
+    }
+    s.cpu_write32(id.base(), cr1).unwrap();
+    s.cpu_write32(0xe000_e100 + irq / 32 * 4, 1 << (irq % 32))
+        .unwrap();
+    s
+}
+
+#[test]
+fn serial_events_wake_wfi_identically_in_both_execution_modes() {
+    for id in [Usart3, Lpuart1] {
+        for interrupt in [CR1_RXNEIE, CR1_TCIE, CR1_IDLEIE] {
+            let mut single = sleeper(id, interrupt);
+            let mut batch = sleeper(id, interrupt);
+            for s in [&mut single, &mut batch] {
+                if interrupt == CR1_TCIE {
+                    s.cpu_write32(id.base() + reg::TDR, 42).unwrap();
+                } else {
+                    assert!(s.push_rx(id, 42, Tick(20)));
+                }
+            }
+            for end in [159, 181, 321, 350] {
+                while single.current_tick() < Tick(end) {
+                    assert!(single.step_one());
+                }
+                batch.run_until(Tick(end));
+                assert_eq!(
+                    batch.snapshot(),
+                    single.snapshot(),
+                    "{id:?} {interrupt} {end}"
+                );
+                if end == 159 {
+                    assert!(batch.is_sleeping());
+                }
+            }
+            assert_eq!(
+                batch.snapshot().scs.icsr & 0x1ff,
+                16 + id.irq() as u32,
+                "{id:?} {interrupt}"
+            );
+        }
+    }
+}
+
+#[test]
+fn host_rx_wakes_an_already_sleeping_cpu() {
+    for id in [Usart3, Lpuart1] {
+        let mut s = sleeper(id, CR1_RXNEIE);
+        s.run_until(Tick(10));
+        assert!(s.is_sleeping());
+        assert!(s.inject_rx(id, 42));
+        s.run_until(Tick(12));
+        assert_eq!(s.snapshot().scs.icsr & 0x1ff, 16 + id.irq() as u32);
+    }
+}
+
+#[test]
+fn pending_rx_survives_restore_and_clock_gating_until_rdr_read() {
+    let mut s = program(&[0xe7fe]);
+    serial(&mut s, CR1_UE | CR1_RE | CR1_RXNEIE);
+    assert!(s.inject_rx(Usart3, 42));
+    let mask = 1 << (Usart3.irq() % 32);
+    let pending = |s: &Stm32h743System| s.snapshot().scs.nvic_pending[1] & mask;
+    assert_eq!(pending(&s), mask);
+    let mut restored = Stm32h743System::new(None);
+    restored.restore_state(&s.save_state().unwrap()).unwrap();
+    assert_eq!(pending(&restored), mask);
+    for s in [&mut s, &mut restored] {
+        s.cpu_write32(R + 0xe8, 0).unwrap();
+        s.cpu_write32(0xe000_e284, mask).unwrap();
+        assert!(s.step_one());
+        assert_eq!(pending(s), 0);
+        s.cpu_write32(R + 0xe8, 1 << 18).unwrap();
+        assert!(s.step_one());
+        assert_eq!(pending(s), mask);
+        assert_eq!(s.cpu_read32(U + reg::RDR).unwrap(), 42);
+        s.cpu_write32(0xe000_e284, mask).unwrap();
+        assert!(s.step_one());
+        assert_eq!(pending(s), 0);
+    }
+}
+
+#[test]
+fn restore_samples_a_register_change_before_the_next_instruction() {
+    let mut s = program(&[0xe7fe]);
+    serial(&mut s, CR1_UE | CR1_RE);
+    assert!(s.inject_rx(Usart3, 42));
+    // RXNE is high, but the NVIC has not sampled the new enable yet.
+    s.cpu_write32(U, CR1_UE | CR1_RE | CR1_RXNEIE).unwrap();
+    let mut restored = Stm32h743System::new(None);
+    restored.restore_state(&s.save_state().unwrap()).unwrap();
+    assert!(restored.step_one());
+    let mask = 1 << (Usart3.irq() % 32);
+    assert_eq!(restored.snapshot().scs.nvic_pending[1] & mask, mask);
+}

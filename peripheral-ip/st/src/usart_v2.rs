@@ -510,9 +510,15 @@ impl<I: UsartV2Instance> UsartV2<I> {
         self.refresh();
     }
     pub fn sync(&mut self, now: Tick) {
+        self.sync_with_events(now);
+    }
+
+    /// Report scheduled activity without a second deadline scan on shared buses.
+    pub fn sync_with_events(&mut self, now: Tick) -> bool {
         if now < self.now {
-            return;
+            return false;
         }
+        let mut serviced = false;
         self.start_rx(self.now);
         loop {
             let tx = self.shift.map(|x| x.end);
@@ -530,6 +536,7 @@ impl<I: UsartV2Instance> UsartV2<I> {
             if t > now {
                 break;
             }
+            serviced = true;
             self.now = t;
             if tx == Some(t) {
                 let completed = self.shift.take().unwrap();
@@ -564,6 +571,7 @@ impl<I: UsartV2Instance> UsartV2<I> {
         self.start(now);
         self.start_rx(now);
         self.refresh();
+        serviced
     }
     pub fn next_event(&self) -> Option<Tick> {
         [

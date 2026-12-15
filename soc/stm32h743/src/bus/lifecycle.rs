@@ -45,6 +45,7 @@ impl Stm32h743Bus {
             self.gpio_mut(id).reset_registers(id);
         }
         self.sample_ports();
+        self.usart_lines_dirty = true;
         for u in &mut self.usart {
             u.reset();
             u.set_kernel_clock(1, 1, now);

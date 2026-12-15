@@ -120,7 +120,7 @@ impl Stm32h743System {
         &mut self.bus
     }
     pub fn take_tx(&mut self, id: UsartId) -> Vec<TxFrame> {
-        self.bus.usart_mut(id).take_tx()
+        self.bus.take_tx(id)
     }
     pub fn gpio_levels(&self, port: crate::gpio::PortId) -> u16 {
         self.bus.gpio(port).pad_levels()

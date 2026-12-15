@@ -88,6 +88,9 @@ pub struct Stm32h743Bus {
     dirty_ports: u16,
     #[serde(skip)]
     pub(crate) lines_dirty: bool,
+    // Timer-only syncs invalidate lines_dirty even when every serial port is idle.
+    #[serde(skip)]
+    pub(crate) usart_lines_dirty: bool,
     flash_if: FlashInterface,
     dbg: Dbgmcu,
     gpio: [GpioPort; 11],
@@ -123,6 +126,7 @@ impl Stm32h743Bus {
             routes: Default::default(),
             dirty_ports: 0x7ff,
             lines_dirty: true,
+            usart_lines_dirty: true,
             flash_if: FlashInterface::default(),
             dbg: Dbgmcu::default(),
             gpio: PortId::ALL.map(GpioPort::new),
@@ -183,8 +187,13 @@ impl Stm32h743Bus {
 
     pub fn usart_mut(&mut self, id: UsartId) -> &mut Usart {
         self.deadline.set(None);
-        self.lines_dirty |= id == UsartId::Lpuart1;
+        self.usart_lines_dirty = true;
         &mut self.usart[id as usize]
+    }
+
+    // Draining completed output cannot affect the shift register or IRQ level.
+    pub(crate) fn take_tx(&mut self, id: UsartId) -> Vec<usart::TxFrame> {
+        self.usart[id as usize].take_tx()
     }
 
     pub fn now(&self) -> Tick {
@@ -236,7 +245,7 @@ impl Stm32h743Bus {
             self.sync_timers(due);
             if dma || due == now {
                 for u in &mut self.usart {
-                    u.sync(due);
+                    self.usart_lines_dirty |= u.sync_with_events(due);
                 }
                 self.service_dma();
             }
@@ -246,7 +255,7 @@ impl Stm32h743Bus {
         }
         // Routing at frame completion makes the transcript independent of host drain cadence.
         if self.pd8_tx.is_some() {
-            let frames = self.usart[UsartId::Usart3 as usize].take_tx();
+            let frames = self.take_tx(UsartId::Usart3);
             if self.usart3_routed(8)
                 && let Some(tx) = &mut self.pd8_tx
             {
@@ -267,6 +276,10 @@ impl Stm32h743Bus {
             || UsartId::ALL
                 .into_iter()
                 .any(|id| id.irq() == irq && self.usart_irq(id))
+    }
+
+    pub(crate) fn take_usart_line_change(&mut self) -> bool {
+        std::mem::take(&mut self.usart_lines_dirty)
     }
 
     pub(crate) fn usart_irq(&self, id: UsartId) -> bool {
@@ -534,6 +547,7 @@ impl Stm32h743Bus {
         self.lines_dirty = true;
         self.rebuild_routes();
         self.sample_ports();
+        self.usart_lines_dirty = true;
         for (id, u) in UsartId::ALL.into_iter().zip(&mut self.usart) {
             if self.rcc.usart_reset(id) {
                 u.reset()
@@ -618,4 +632,35 @@ mod memory_state {
         let d2 = [sram1, sram2, sram3].concat().into_boxed_slice();
         Ok([flash, itcm, dtcm, axi, d2, d3, backup])
     }
+}
+
+#[test]
+fn usart_lines_stay_clean_between_accesses_and_events() {
+    let mut bus = Stm32h743Bus::new(None, false);
+    assert!(bus.take_usart_line_change());
+    bus.sync(Tick(1));
+    assert!(!bus.take_usart_line_change());
+    bus.write32(&(), m::RCC_BASE + 0xe8, 1 << 18).unwrap();
+    assert!(bus.take_usart_line_change());
+    let base = UsartId::Usart3.base();
+    bus.write32(&(), base + usart::reg::BRR, 16).unwrap();
+    bus.write32(&(), base, usart::bit::CR1_UE | usart::bit::CR1_RE)
+        .unwrap();
+    assert!(bus.usart_mut(UsartId::Usart3).push_rx(42, Tick(10)));
+    assert!(bus.take_usart_line_change());
+    bus.sync(Tick(9));
+    assert!(!bus.take_usart_line_change());
+    for at in [10, 170, 330] {
+        assert!(bus.advance_to(Tick(at)));
+        assert!(bus.take_usart_line_change());
+        assert!(!bus.take_usart_line_change());
+    }
+    for offset in [usart::reg::ISR, usart::reg::RDR] {
+        bus.read32(&(), base + offset).unwrap();
+        assert!(bus.take_usart_line_change());
+    }
+    bus.write32(&(), m::RCC_BASE + 0x90, 1 << 18).unwrap();
+    assert!(bus.take_usart_line_change());
+    bus.reset_at(Tick(330), false);
+    assert!(bus.take_usart_line_change());
 }

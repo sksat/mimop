@@ -34,5 +34,6 @@ impl essiun_core::state::RestoreState for Stm32h743State {
         }
         self.bus.rebuild_routes();
         self.bus.lines_dirty = true;
+        self.bus.usart_lines_dirty = true;
     }
 }
