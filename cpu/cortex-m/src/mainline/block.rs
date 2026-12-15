@@ -771,6 +771,9 @@ pub fn execute_passes<
                         debug_assert_eq!(block.entry_index(state.pc()), Some(dest));
                         retired += i as u64 + 1;
                         pass = &body[dest..];
+                        if predicated {
+                            it_advance(state);
+                        }
                         continue 'passes;
                     }
                 }
@@ -2982,6 +2985,43 @@ mod tests {
                 stop: BlockStop::CodeWritten
             }
         ));
+    }
+
+    #[test]
+    fn internal_branch_in_last_it_slot_matches_single_step() {
+        // The builder excludes branches from IT groups. Extending IT to ITT
+        // here isolates the executor while retaining the resolved forward jump.
+        let mut code = [0xbf08, 0x2001, 0xe000, 0x2102, 0x2203, 0xe7f9];
+        let mut block = Block::build::<TestProfile>(0x1000, &bytes(&code));
+        assert_eq!(block.instructions()[2].target_index, 4);
+        code[0] = 0xbf04;
+        block.entries[0].insn = decode_for::<TestProfile>(code[0], None).unwrap();
+        let mut bus = MockBus::new(0x1000, 16);
+        bus.load(0x1000, &bytes(&code));
+        for taken in [false, true] {
+            for budget in [3, 4] {
+                let mut state = CpuState::<TestProfile>::default();
+                state.set_pc(0x1000);
+                state.apsr.z = taken;
+                let mut reference = state.clone();
+                let run = execute_block::<false, _, _, _>(
+                    &mut state,
+                    &mut bus,
+                    &(),
+                    &mut (),
+                    &block,
+                    0,
+                    budget,
+                    &mut FusedState::new(),
+                );
+                assert_eq!(run.retired, budget);
+                for _ in 0..budget {
+                    super::super::execute::execute_one(&mut reference, &mut bus, &()).unwrap();
+                }
+                assert_eq!(state.it_state, 0, "taken={taken} budget={budget}");
+                assert_eq!(state, reference, "taken={taken} budget={budget}");
+            }
+        }
     }
 
     #[test]
