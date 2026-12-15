@@ -62,10 +62,18 @@ pub(super) fn execute_dual<Ctx, B: BusAccessor<Ctx>, P: MainlineProfile>(
     if wback && rn == 13 {
         check_sp_limit(state, bus, ctx, state.sp_is_main(), offset_addr)?;
     }
-    if load {
-        load_dual_at(state, bus, ctx, rt, rt2, addr)?;
+    let kind = if load {
+        BusAccessKind::Read
     } else {
-        preflight_words(bus, ctx, addr, 2, BusAccessKind::Write)?;
+        BusAccessKind::Write
+    };
+    preflight_words(bus, ctx, addr, 2, kind)?;
+    if load {
+        let v1 = bus.read32(ctx, addr)?;
+        let v2 = bus.read32(ctx, addr.wrapping_add(4))?;
+        state.write_reg(rt, v1);
+        state.write_reg(rt2, v2);
+    } else {
         bus.write32(ctx, addr, state.read_reg(rt))?;
         bus.write32(ctx, addr.wrapping_add(4), state.read_reg(rt2))?;
     }
