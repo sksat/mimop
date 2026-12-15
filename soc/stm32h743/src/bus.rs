@@ -403,7 +403,13 @@ impl Stm32h743Bus {
             Target::Bdma if self.rcc.bdma_enabled() => self.write_bdma(offset, shifted, lanes),
             Target::Mux2 if self.rcc.bdma_enabled() => self.write_mux2(offset, shifted, lanes),
             Target::Mux if self.rcc.mux_enabled(offset) => {
-                if let Some(msg) = self.mux.write(offset, shifted, lanes) {
+                // RM0433 Rev 9 §§17.6.1, 17.6.7 pp.708–712. DMAMUX1 has narrower IDs.
+                let mask = match offset {
+                    0..=0x3c => !(0x18 << 24 | 0x80),
+                    0x100..=0x11c => !0x18,
+                    _ => u32::MAX,
+                };
+                if let Some(msg) = self.mux.write(offset, shifted & mask, lanes) {
                     Err(msg)
                 } else {
                     self.service_dma();

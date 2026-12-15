@@ -11,13 +11,12 @@ impl MainlineChip for Stm32h743 {
     const MPU_RAZ_WI: bool = false;
     /// RM0433 §8. The reference is sys_d1cpre_ck divided by eight.
     const SYSTICK_REFERENCE_DIVIDER: u32 = 8;
-    /// 要確認 PM0253 SYST_CALIB is absent from the SVD. Assume ST’s 1 ms
-    /// calibration convention at the rev V maximum of 480 MHz, with SKEW=NOREF=0.
-    const SYSTICK_CALIB: u32 = 60_000;
+    /// RM0433 Rev 9 §19.1.1 p.752 fixes calibration at 1 ms at 1 MHz.
+    const SYSTICK_CALIB: u32 = 0x3e8;
 }
 
-/// STM32H743.svd interrupt positions through WKUP. Five 32-line groups imply
-/// ICTR.ITLINESNUM = 4 (要確認 on rev V). Reserved slots stay inert.
+/// RM0433 Rev 9 §19.1.2 Table 147 p.760 ends at WKUP (149).
+/// Five 32-line groups imply ICTR.ITLINESNUM = 4.
 impl NvicGeometry for Stm32h743 {
     type Words = [u32; 5];
     type Priorities = [u8; 150];

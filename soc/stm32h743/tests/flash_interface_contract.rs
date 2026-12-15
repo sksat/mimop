@@ -73,7 +73,10 @@ fn locked_factory_options() {
         for o in [0x1c, 0x20] {
             assert_eq!(r(&mut b, bank + o), 0x0006_aad0);
         }
-        for o in (0x24..=0x44).step_by(4) {
+        for o in [0x40, 0x44] {
+            assert_eq!(r(&mut b, bank + o), 0x1ff0_0800);
+        }
+        for o in (0x24..=0x3c).step_by(4) {
             assert_eq!(r(&mut b, bank + o), 0);
         }
     }

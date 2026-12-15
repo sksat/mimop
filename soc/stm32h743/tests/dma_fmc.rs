@@ -234,3 +234,13 @@ fn mux_pass_through_and_reset() {
     assert_eq!(r(&mut b, M), 0);
     assert_eq!(r(&mut b, M + 32), 0x100 + 49);
 }
+
+#[test]
+fn dmamux1_id_widths() {
+    let mut b = bus();
+    w(&mut b, R + 0xd8, 3);
+    w(&mut b, M, 0x1f00_00ff);
+    w(&mut b, M + 0x100, 0x1f);
+    assert_eq!(r(&mut b, M), 0x0700_007f);
+    assert_eq!(r(&mut b, M + 0x100), 7);
+}

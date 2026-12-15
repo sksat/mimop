@@ -10,7 +10,8 @@ pub struct Exti {
 struct Bank {
     rising: u32,
     falling: u32,
-    software: u32,
+    // Preserve the schema 4 slot for the former SWIER latch.
+    _reserved: u32,
     d3: [u32; 3],
     imr: u32,
     emr: u32,
@@ -22,7 +23,10 @@ pub const IRQS: [usize; 7] = [6, 7, 8, 9, 10, 23, 40];
 impl Default for Exti {
     fn default() -> Self {
         let mut banks = [Bank::default(), Bank::default(), Bank::default()];
+        // RM0433 Rev 9 §§20.6.19, 22, 25 pp.785–788, including reserved ones.
         banks[0].imr = 0xffc0_0000;
+        banks[1].imr = 0xfff5_ffff;
+        banks[2].imr = 0x018b_ffff;
         Self {
             banks,
             previous: [0; 11],
@@ -51,7 +55,7 @@ impl Exti {
         Some(match reg {
             0 => b.rising,
             1 => b.falling,
-            2 => b.software,
+            2 => 0,
             3..=5 => b.d3[reg - 3],
             6 => b.imr,
             7 => b.emr,
@@ -74,18 +78,14 @@ impl Exti {
             0 => b.rising = merge(b.rising, configurable),
             1 => b.falling = merge(b.falling, configurable),
             2 => {
-                let edge = bits & !b.software;
-                b.software |= bits;
-                b.pending |= edge & b.imr;
-                self.event |= edge & b.emr != 0;
+                // RM0433 Rev 9 §§20.6.3, 9, 15 pp.776, 779–780, 783. SWIER self-clears.
+                b.pending |= bits & b.imr;
+                self.event |= bits & b.emr != 0;
             }
             3..=5 => b.d3[reg - 3] = merge(b.d3[reg - 3], d3[i][reg - 3]),
             6 => b.imr = merge(b.imr, cpu),
             7 => b.emr = merge(b.emr, cpu),
-            _ => {
-                b.pending &= !bits;
-                b.software &= !bits;
-            }
+            _ => b.pending &= !bits,
         }
     }
     pub(crate) fn sample(&mut self, port: usize, levels: u16, mux: &[u32; 4]) {

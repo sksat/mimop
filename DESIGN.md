@@ -1614,9 +1614,9 @@ L476 を `essiun-icount` に link すると、F411 / F446 の busy_loop が `run
 
 ### 10.19 STM32H743 SoC 仕様と Nucleo-H743ZI2
 
-`essiun-stm32h743` (`soc/stm32h743`) は STM32H743ZI の rev V を対象とする。シリコンの改版は DBGMCU_IDC = 0x2003_6450、コアの改版は Cortex-M7 r1p1 (CPUID = 0x411F_C271、Arm Cortex-M7 TRM §1.7) である。§10.13 の `CortexM7` と `essiun-stm32-mainline` の `CortexM7r1p1Scs`、NVIC、例外配送、CPU bus を使う。NVIC は WKUP (IRQ 149) までの 150 slot、優先度 4 bit で、予約位置は無効とする。
+`essiun-stm32h743` (`soc/stm32h743`) は STM32H743ZI の rev V を対象とする。シリコンの改版は DBGMCU_IDC = 0x2003_6450、コアの改版は Cortex-M7 r1p1 (CPUID = 0x411F_C271、Arm Cortex-M7 TRM §1.7) である。§10.13 の `CortexM7` と `essiun-stm32-mainline` の `CortexM7r1p1Scs`、NVIC、例外配送、CPU bus を使う。NVIC は WKUP (IRQ 149) までの 150 slot、優先度 4 bit で、予約位置は無効とする。RM0433 Rev 9 §19.1 p.752、§19.1.2 Table 147 p.760 から 32 本単位で 5 組となり、ICTR.ITLINESNUM は 4 と算出した。
 
-**メモリ配置と起動** (DS12110、RM0433 §§2.3、2.6): BOOT_ADD0 が選ぶ起動 vector の取得先は 0x0800_0000 である。0 番地は読み書きできる ITCM で、flash の alias はない。SRAM、周辺とも bit-band はない。ELF の各 segment は次のいずれか 1 窓に収める。flash はロード後は読み出し専用で、RAM の segment のファイルに無い末尾は 0 で埋める。
+**メモリ配置と起動** (DS12110、RM0433 §§2.3、2.6): UM2407 Rev 6 Table 22 p.44 注 1 の既定配線 (BOOT0 = 0) で、RM0433 Rev 9 §2.6 Table 9 p.138 の BOOT_ADD0 が選ぶ起動 vector の取得先は 0x0800_0000 である。0 番地は読み書きできる ITCM で、flash の alias はない。SRAM、周辺とも bit-band はない。ELF の各 segment は次のいずれか 1 窓に収める。flash はロード後は読み出し専用で、RAM の segment のファイルに無い末尾は 0 で埋める。
 
 | 領域 | 先頭アドレス | 容量 |
 |---|---|---|
@@ -1632,17 +1632,17 @@ D2 では 0x3002_0000 と 0x3004_0000 の境界をまたぐ非整列アクセス
 
 ITCM、DTCM と AHB peripheral port は常時有効とし、ITCMCR / DTCMCR / AHBPCR の EN を落とす書き込みで停止する。電源投入時の RAM の不定値と ECC は再現せず、初期値を 0 とする。backup SRAM も通常の RAM として扱い、DBP による保護や電源断時の保持条件はモデル化しない。system reset では backup SRAM を保持し、それ以外の RAM を 0 で埋める (RM0433 §§2.4、6)。
 
-**時間と cache**: 1 命令を 1 tick とし、tick の基準は D1CPRE を通った CPU clock (`sys_d1cpre_ck`) とする。SysTick はこの clock またはその 1/8 で進む。HPRE を通った HCLK は CPU clock と分ける。flash の wait state、cache の hit / miss、dual issue は実行時間に反映しない。
+**時間と cache**: 1 命令を 1 tick とし、tick の基準は D1CPRE を通った CPU clock (`sys_d1cpre_ck`) とする。SysTick はこの clock またはその 1/8 で進む (RM0433 Rev 9 §8.5.6 Figure 49 p.351)。PM0253 Rev 6 §4.4.4 Table 75 p.215 は TENMS を 10 ms 用と定義するが、H743 の SYST_CALIB は RM0433 Rev 9 §19.1.1 p.752 に従い 0x3E8 固定 (1 MHz で 1 ms、NOREF = SKEW = 0)。HPRE を通った HCLK は CPU clock と分ける。flash の wait state、cache の hit / miss、dual issue は実行時間に反映しない。
 
-SCS は Arm Cortex-M7 TRM r1p1 の ID_PFR0〜1、ID_DFR0、ID_AFR0、ID_MMFR0〜3、ID_ISAR0〜4 (DDI0403E B4.1) を読み出し専用とし、書き込みを無視する。VTOR.TBLOFF は bit 31:7 (PM0253) である。FPv5-D16 の MVFR0〜2 (0x1011_0221、0x1200_0011、0x0000_0040) と L1 cache の構成を返す。I / D とも 16 KiB、line は 32 byte で、CSSELR に従い CCSIDR を D (4-way、0xF00F_E019) と I (2-way、0xF01F_E009) で切り替える。CCR.IC / DC は読み書きできるが cache 自体はモデル化せず、メモリは常に coherent とする。保守操作 (PM0253 §4.8) は引数を検査し、追加の tick を消費しない。DCISW / DCCSW / DCCISW では way (bit 31:30) と set (bit 11:5) のみを許し、level (bit 3:1) が L1 以外、または予約 bit が非 0 なら停止する。ICIALLU と BPIALL は書き込み値を無視し、MVA は任意のアドレスを許す。emulator の decode cache は毎回 fetch した halfword を照合するので、自己書き換え後の命令も直ちに見える。したがって自己書き換えコードや、DMA buffer で clean / invalidate を忘れた firmware が、実機では古い内容を読むのにここでは動くことがある。MPU 属性と CPU / DMA の書き込み、保守操作を追う整合性検査は将来の診断機能の候補とする。
+SCS は Arm Cortex-M7 TRM r1p1 の ID_PFR0〜1、ID_DFR0、ID_AFR0、ID_MMFR0〜3、ID_ISAR0〜4 (DDI0403E B4.1) を読み出し専用とし、書き込みを無視する。VTOR.TBLOFF は bit 31:7 (PM0253 Rev 6 §4.3.4 Table 54 p.197) である。FPv5-D16 の MVFR0〜2 (0x1011_0221、0x1200_0011、0x0000_0040) と L1 cache の構成を返す。CLIDR = 0x0900_0003、CTR = 0x8303_C003 (PM0253 Rev 6 §4.5 Table 77 p.217)。I / D とも 16 KiB、line は 32 byte で、CSSELR に従い CCSIDR を D (4-way、0xF00F_E019) と I (2-way、0xF01F_E009) で切り替える (DS12110 Rev 11 §3.1 p.25、PM0253 Rev 6 §4.5.3 Table 81 p.220)。CCR の初期値 0x200 に常時 1 の BP を含めた読み値は 0x0004_0200 (PM0253 Rev 6 §4.3 Table 50 p.192、§4.3.7 Table 58 p.201)。AHBSCR は INITCOUNT = 1 で 0x800、ABFSR は 0 (同 §4.9 Table 104 p.245、§4.9.4 Table 108 p.250)。CCR.IC / DC は読み書きできるが cache 自体はモデル化せず、メモリは常に coherent とする。保守操作 (PM0253 §4.8) は引数を検査し、追加の tick を消費しない。DCISW / DCCSW / DCCISW では way (bit 31:30) と set (bit 11:5) のみを許し、level (bit 3:1) が L1 以外、または予約 bit が非 0 なら停止する。ICIALLU と BPIALL は書き込み値を無視し、MVA は任意のアドレスを許す。emulator の decode cache は毎回 fetch した halfword を照合するので、自己書き換え後の命令も直ちに見える。したがって自己書き換えコードや、DMA buffer で clean / invalidate を忘れた firmware が、実機では古い内容を読むのにここでは動くことがある。MPU 属性と CPU / DMA の書き込み、保守操作を追う整合性検査は将来の診断機能の候補とする。
 
 PMSAv7 MPU (DDI 0403E B3.5、Table B3-1、PM0253 §4.6) は命令とデータで 16 領域を共有する。RBAR は VALID=1 なら REGION で RNR を更新してから基底アドレスを書き、VALID=0 なら現在の RNR を使う。RBAR / RASR の A1〜A3 は同じレジスタ対の別名で、RASR は上下の halfword も個別に読み書きできる。アクセス範囲全体について、有効な一致領域のうち番号が最大のものを優先する。256 B 以上の領域では SRD で 8 等分した各区画を一致判定から除外できる。AP の権限 (特権 / 非特権) は 000 が禁止 / 禁止、001 が RW / 禁止、010 が RW / RO、011 が RW / RW、101 が RO / 禁止、110 と 111 が RO / RO で、予約値 100 は停止する。命令取得には読み出し権限と XN=0 が必要で、System (0xE000_0000 以上) は常に XN とする。MPU が有効で一致領域がなければ、特権かつ PRIVDEFENA=1 の場合だけ背景の既定マップを使う。ENABLE=0 または実行優先度が負 (NMI、HardFault、FAULTMASK) で HFNMIENA=0 の場合も既定マップを使う。Peripheral と Device の既定の XN はこの既定マップを使う場合だけ適用する。PPB のデータアクセスと例外ベクタの読み出しは常に既定マップに従う。例外フレームの退避には割り込まれた側、復元には復帰先の特権を使う。MPU 違反は MemManage とし、命令取得は IACCVIOL、データは DACCVIOL + MMARVALID と MMFAR、退避は MSTKERR、復元は MUNSTKERR、遅延 FP 保存は MLSPERR を記録する。MemManage が無効または優先度により配送できなければ HFSR.FORCED を立てて HardFault に昇格し、これも配送できなければ lockup で停止する。RNR が 16 以上、または ENABLE=0 で HFNMIENA=1 なら停止する。UNPREDICTABLE な設定 (32 B 未満、予約 AP、領域サイズに対する基底の非整列) は RASR (別名を含む) と CTRL の書き込み時に MPU と領域がともに有効なら停止し、保存状態の復元時にも同じ検査を行う。STM で RBAR と RASR を順に更新できるよう、RBAR 単独では非整列でも停止せず、一致判定では現サイズ未満の基底の下位ビットを無視する。TEX / S / C / B は値だけを保持する。通常の `run_until` はバッチ開始時に ENABLE で経路を選び、無効時は FlashFetch、有効時は DirectFetch で各 halfword を検査し、poll の早送りと複数語の高速経路を使わない。MPU の状態は schema 4 に含める。
 
-**電源と flash** (RM0433 §§6.8.4、6.8.6、§4): PWR_CR3 の初期値は 0x46 で、POR 後に下位 byte を含む最初の書き込みで LDOEN / BYPASS を固定し SCUEN を落とす。上位 byte は何度でも書ける。SYSRESETREQ と NRST では CR3 とその書き込み済み状態を保持し、ほかの PWR register は初期値に戻す。外部電源の bypass と無効な組合せは停止する。LDO の設定を受け付けると CSR1.ACTVOSRDY が立つ。これと D3CR.VOS の書き込みで立つ D3CR.VOSRDY は別の待ち条件で、いずれも書き込み時に確定する。VOS0 には VOS1 にしてから RCC_APB4ENR.SYSCFGEN を立て、SYSCFG_PWRCR.ODEN を立てて入る。ODEN 中は D3CR.VOS を VOS1 に保ち、ODEN の解除や SYSCFG の reset で VOS1 の上限を再検査する。
+**電源と flash** (RM0433 §§6.8.4、6.8.6、§4): PWR_CR3 の初期値は 0x46 で、POR 後に下位 byte を含む最初の書き込みで LDOEN / BYPASS を固定し SCUEN を落とす。上位 byte は何度でも書ける。SYSRESETREQ と NRST では CR3 とその書き込み済み状態を保持し、ほかの PWR register は初期値に戻す。外部電源の bypass と無効な組合せは停止する。LDO の設定を受け付けると CSR1.ACTVOSRDY が立つ。これと D3CR.VOS の書き込みで立つ D3CR.VOSRDY は別の待ち条件で、いずれも書き込み時に確定する。VOS0 には VOS1 にしてから RCC_APB4ENR.SYSCFGEN を立て、SYSCFG_PWRCR.ODEN を立てて入る。ODEN は D3CR.VOS = 11 (VOS1) のまま使い、最後に適用した VOS を示す ACTVOS も 11 とする (RM0433 Rev 9 §6.6.2 Figure 31 p.281、§§6.8.2、6.8.6 pp.306、310)。ODEN の解除や SYSCFG の reset で VOS1 の上限を再検査する。
 
-FLASH_OPTCR は OPTLOCK = 1、OPTSR_CUR / PRG は未書き込み品を想定して 0x0006_AAD0 (RDP = 0xAA、Level 0) を返す。ほかの option register は BOOT_CURR / PRGR を含め SVD の reset 値 0 を返し、起動 vector は RM0433 §2.6 の既定値を使う。unlock と option byte の書き換えでは停止する。
+FLASH_CR1 は 0x31 (RM0433 Rev 9 §4.9.4 p.202)。FLASH_OPTCR は OPTLOCK = 1、OPTSR_CUR / PRG は未書き込み品を想定して 0x0006_AAD0 (RDP = 0xAA、Level 0) を返す。IWDG_FZ_STOP / SDBY、IWDG1_SW、NRST_STOP_D1 / STDY_D1 は各 1、BOR_LEV は 00。BOOT_CURR / PRGR は 0x1FF0_0800 (RM0433 Rev 9 §4.4.4 Table 21 p.177、§§4.9.8–9 pp.212–216、§§4.9.17–18 pp.221–222)。ほかの option register は SVD の初期値 0 を返す。unlock と option byte の書き換えでは停止する。
 
-CPU と HCLK の上限に加えて、FLASH_ACR.LATENCY に対する HCLK の上限を検査し、超過で停止する。下表はモデルの値 (MHz、DS12110、RM0433 Table 17)。右列は stm32h7xx-hal の RM0433 Rev 7 Table 17 実装と照合した。VOS0 の LATENCY = 2 は WRHIGHFREQ = 1、2 の両範囲を含む。右列は LATENCY = 0 から順に並べ、末尾以降は最後の値を使う。例えば VOS1 の CPU 400 MHz、HCLK 200 MHz には LATENCY が 2 以上要る。ACR の reset 値は 0x37 (LATENCY = 7) で、WRHIGHFREQ は読み戻しだけである。
+CPU と HCLK の上限に加えて、FLASH_ACR.LATENCY に対する HCLK の上限を検査し、超過で停止する。下表の単位は MHz。CPU / HCLK は DS12110 Rev 11 §7.3.1 Tables 112–113 p.210 (rev V、VOS0 は LDO 使用時、接合温度上限 105 °C)、待ち時間は RM0433 Rev 9 §4.3.8 Table 17 p.160 に従う。VOS0 / 1 の LATENCY = 2 は WRHIGHFREQ = 1、2 の両範囲を含む。右列は LATENCY = 0 から順に並べ、末尾以降は最後の値を使う。例えば VOS1 の CPU 400 MHz、HCLK 200 MHz には LATENCY が 2 以上要る。ACR の reset 値は 0x37 (LATENCY = 7) で、WRHIGHFREQ は読み戻しだけである。
 
 | scale | CPU 上限 | HCLK 上限 | LATENCY ごとの HCLK 上限 |
 |---|---|---|---|
@@ -1651,9 +1651,9 @@ CPU と HCLK の上限に加えて、FLASH_ACR.LATENCY に対する HCLK の上�
 | VOS2 | 300 | 150 | 55、110、165、225 |
 | VOS3 | 200 | 100 | 45、90、135、180、225 |
 
-**RCC** (RM0433 §8): reset 時は HSI 64 MHz で、HSIDIV、CSI、基板からの HSE、PLL1〜3 と D1 / D2 / D3 の分周器、周辺の clock gate と reset を扱う。発振と lock は即時とし、HSE が無いか HSEBYP が配線と違えば ready にならず、切替要求 SW に対して SWS は元のままとなる。各 PLL は入力源と DIVMx ≠ 0、PLLxRGE に対応する基準周波数 (1〜2、2〜4、4〜8、8〜16 MHz)、VCO (wide 192〜960 MHz、medium 150〜420 MHz) を検査する。PLL1 はさらに P = DIVP1 + 1 が 1 または偶数であることを検査する。基準周波数が両範囲に含まれる 2 MHz でも、PLLxVCOSEL = 1 (medium) には PLLxRGE = 0、0 (wide) には PLLxRGE = 1〜3 を要する。動作中の PLL が使う発振器は停止できない。いずれかの PLL が動作中に PLLSRC を変更した場合、または動作中の PLL の DIVM、DIVN、RGE、VCOSEL、出力分周比、出力 enable を変更した場合は停止する。
+**RCC** (RM0433 Rev 9 §8): reset 時は HSI 64 MHz で、HSIDIV、CSI、基板からの HSE、PLL1〜3 と D1 / D2 / D3 の分周器、周辺の clock gate と reset を扱う。発振と lock は即時とし、HSE が無いか HSEBYP が配線と違えば ready にならず、切替要求 SW に対して SWS は元のままとなる。rev V の CSICFGR は 0x2000_0000、CSITRIM は bit 29:24 (RM0433 Rev 9 §8.7.6 p.390、§8.8 Table 84 p.496)。各 PLL は入力源と DIVMx ≠ 0、PLLxRGE に対応する基準周波数 (1〜2、2〜4、4〜8、8〜16 MHz)、VCO (wide 192〜960 MHz、medium 150〜420 MHz) を検査する。VCO 範囲は RM0433 Rev 9 §8.5.5 Figure 47 p.346 と DS12110 Rev 11 §7.3.10 Tables 137–138 pp.234–235 による。PLL1 は P = DIVP1 + 1 が 1 または偶数であることを検査する。RM0433 Rev 9 §8.5.5 p.348 の奇数符号限定の注記には DIVP1 = 0 の例外があり、§8.7.13 p.404 の明示的な等倍を採用した。PLL2P / 3P は 3 分周も可能 (同 §§8.7.15、8.7.17 pp.407、410)。基準周波数が両範囲に含まれる 2 MHz でも、PLLxVCOSEL = 1 (medium) には PLLxRGE = 0、0 (wide) には PLLxRGE = 1〜3 を要する。動作中の PLL が使う発振器は停止できない。動作中の PLL の DIVN、RGE、VCOSEL、出力分周比、出力 enable を変更した場合は停止する。
 
-VCO は基準周波数の `DIVN + 1 + FRACN / 8192` 倍とする。FRACEN = 0 では整数部だけを使い、0 → 1 で FRACR の値を取り込む。動作中も FRACR には書けるが、次の立ち上がりまで反映しない。P / Q / R はそれぞれの DIVxEN が立った出力だけを供給し、無効な出力を使用すると停止する。SYSCLK には PLL1P を選べる。RCC_PLLCKSELR への書き込みでは、いずれかの PLL が有効なら共通の PLLSRC を保ち、DIVMx は有効な PLL の分だけ保つ。Embassy 0.6.0 が未使用の PLL2 / 3 を止める際に register 全体へ 0 を書いても、PLL1 の入力と分周比は変わらない。
+VCO は基準周波数の `DIVN + 1 + FRACN / 8192` 倍とする。FRACEN = 0 で起動すれば整数倍。動作中に 0 に戻しても変調器は SH_REG を保持し、次の 0 → 1 で FRACR を取り込む。基準 clock 3 周期の待ち時間と反映遅延は省く (RM0433 Rev 9 §8.5.5 pp.347–348、§8.7.12 pp.401–402)。P / Q / R はそれぞれの DIVxEN が立った出力だけを供給し、無効な出力を使用すると停止する。SYSCLK には PLL1P を選べる。RCC_PLLCKSELR への書き込みでは、いずれかの PLL が有効なら共通の PLLSRC を保ち、DIVMx は有効な PLL の分だけ保つ。Embassy 0.6.0 が未使用の PLL2 / 3 を止める際に register 全体へ 0 を書いても、PLL1 の入力と分周比は変わらない。
 
 USART の kernel clock は D2CCIP2R の USART16SEL (USART1 / 6) と USART234578SEL (残り 6 個) で選ぶ。前者は PCLK2、後者は PCLK1 が既定で、ほかに PLL2Q、PLL3Q、HSI、CSI、LSE を選べる。LPUART1 は D3CCIPR.LPUART1SEL[2:0] (RM0433 Table 59) の 0〜5 で PCLK4、PLL2Q、PLL3Q、HSI_KER、CSI_KER、LSE の順に選ぶ。PCLK4 は HCLK を D3CFGR.D3PPRE で分周する。未対応の選択で使用すると停止する。分周後の Hz を丸めてから割ると frame ごとの誤差が累積するため、CPU clock との比は有理数で渡す。LPUART1 では BRR の 1/256 単位と PLL の FRACN を保ち、連続する frame の終了時刻は先頭からの累計を tick に切り上げる。
 
@@ -1661,23 +1661,23 @@ LSI と HSI48 は enable に ready が追従する。RCC_BDCR (§8.7) の書き�
 
 **周辺**: GPIOA〜K (RM0433 §11.4)、共有の `usart_v2` を使う USART1 / 2 / 3 / 6、UART4 / 5 / 7 / 8、LPUART1 (0x5800_0C00、IRQ 142) とその割り込みを扱う。LPUART1 のクロックと reset は APB4ENR / APB4RSTR の bit 3 で制御する。DBGMCU は IDC と制御・freeze register の読み書きまでで、freeze の効果はない。SYSCFG は EXTICR1〜4、CCCSR (CSI と補償 cell の enable から ready を返す)、PWRCR、PKGR、UR2 に限る。
 
-**EXTI** (RM0433 §20、Table 147): SYSCFG_EXTICR で GPIO の各線 0〜15 のポートを選び、RTSR / FTSR で指定したエッジを同じ tick に配送する。CPUIMR を通った要求は CPUPR に保持し、EXTI0〜4、EXTI9_5、EXTI15_10 の各 IRQ は対応する未処理の線の論理和とする。CPUEMR は独立に CPU の event register を立て、WFE を起こす。SWIER は設定可能な線にソフトウェア要求を出し、CPUPR への 1 書き込みで pending と SWIER をクリアする。CPUIMR1 の初期値は 0xFFC0_0000。direct line はマスクを解除しても発火せず、D3PMR / D3PCR は読み書きのみとする。
+**EXTI** (RM0433 Rev 9 §20.5 Table 151 p.772): SYSCFG_EXTICR で GPIO の各線 0〜15 のポートを選び、RTSR / FTSR で指定したエッジを同じ tick に配送する。CPUIMR を通った要求は CPUPR に保持し、EXTI0〜4、EXTI9_5、EXTI15_10 の各 IRQ は対応する未処理の線の論理和とする。CPUEMR は独立に CPU の event register を立て、WFE を起こす。SWIER は 1 を書くたびに要求を出し、自動でクリアされ常に 0 が読める。CPUPR への 1 書き込みは pending を消す (RM0433 Rev 9 §§20.6.3、20.6.9、20.6.15 pp.776、779–780、783)。CPUIMR1 / 2 / 3 の初期値は 0xFFC0_0000、0xFFF5_FFFF、0x018B_FFFF (同 §§20.6.19、20.6.22、20.6.25 pp.785、786、788)。direct line はマスクを解除しても発火せず、D3PMR / D3PCR は読み書きのみとする。
 
-**TIM** (RM0433 §8 Table 52): APB1 は TIM2〜7、12〜14、APB2 は TIM1、8、15〜17 を駆動する。D2PPRE1 / 2 による各 PCLK に対して TIMPRE = 0 なら 2 倍、1 なら 4 倍を上限 HCLK で使う。CPU tick との比は分周比から直接求める。RCC の変更時に旧クロックで同期し、次の割り込みや出力変化の期限を再計算する。
+**TIM** (RM0433 Rev 9 §8.5.6 Table 57 pp.351–352): APB1 は TIM2〜7、12〜14、APB2 は TIM1、8、15〜17 を駆動する。D2PPRE1 / 2 による各 PCLK に対して TIMPRE = 0 なら 2 倍、1 なら 4 倍を上限 HCLK で使う。CPU tick との比は分周比から直接求める。RCC の変更時に旧クロックで同期し、次の割り込みや出力変化の期限を再計算する。
 
 共有の TIM エンジンで上向き計数、PSC / UG、更新・比較割り込み、GPIO AF の出力比較・PWM と入力キャプチャを扱う。TIM2 / 5 は 32 bit、ほかは 16 bit。TIM6 / 7 は基本タイマ、TIM12 / 15 は 2 ch、TIM13 / 14 / 16 / 17 は 1 ch、ほかは外部 4 ch とする。TIM1 / 8 / 15〜17 は反復カウンタと BDTR を持ち、TIM8 の BRK / UP / TRG_COM はそれぞれ TIM12 / 13 / 14 と IRQ を共有する。TIM1 / 8 の内部比較 ch 5 / 6 は対象外。外部 break の有効化、相補出力、DIER の DMA 要求 (UDE、CCxDE など) では停止する。
 
-**DMA1 / 2 と DMAMUX1** (RM0433 §§2.1、15、17、Table 121): F4 と共有する stream engine を各 8 本使う。SxCR[27:25] は予約で、書き込みを無視し 0 を返す。M2M は両 controller で可能とし、flash は読み出しのみ、AXI SRAM と SRAM1〜4 は読み書きを許す。ITCM / DTCM への読み書きでは TEIF を立て EN を落とし、TEIE があれば割り込みを出す。DMA1 の IRQ は 11〜17、47、DMA2 は 56〜60、68〜70。AHB1ENR と AHB1RSTR で個別に制御する。バス競合や転送時間は再現せず、要求が続く間は同一 tick で処理する。burst、FIFO の詰め替え、周辺側のフロー制御は対象外。
+**DMA1 / 2 と DMAMUX1** (RM0433 Rev 9 §2.1 Table 3 pp.104–105、§17.3.1 Table 123 p.696): F4 と共有する stream engine を各 8 本使う。SxCR[27:25] は予約で、書き込みを無視し 0 を返す。M2M は両 controller で可能とし、flash は読み出しのみ、AXI SRAM と SRAM1〜4 は読み書きを許す。ITCM / DTCM への読み書きでは TEIF を立て EN を落とし、TEIE があれば割り込みを出す。DMA1 の IRQ は 11〜17、47、DMA2 は 56〜60、68〜70。AHB1ENR と AHB1RSTR で個別に制御する。バス競合や転送時間は再現せず、要求が続く間は同一 tick で処理する。burst、FIFO の詰め替え、周辺側のフロー制御は対象外。
 
-DMAMUX1 は C0〜7 を DMA1、C8〜15 を DMA2 に直結する。通過モードのみで、同期と RG0〜7 の有効化では停止する。同期を使わないため SOF は立たず DMAMUX1_OVR (IRQ 102) は発生しない。USART1、2、3、UART4、5、USART6、UART7、8 の RX 要求番号は順に 41、43、45、63、65、71、79、81、TX はそれぞれ +1。CR3.DMAR / DMAT と RXNE / TXE に従い、RDR / TDR と方向を照合する。TIM の要求番号は識別するが転送しない。
+DMAMUX1 は C0〜7 を DMA1、C8〜15 を DMA2 に直結する。通過モードのみで、同期と RG0〜7 の有効化では停止する。同期を使わないため SOF は立たず DMAMUX1_OVR (IRQ 102) は発生しない。USART1、2、3、UART4、5、USART6、UART7、8 の RX 要求番号は順に 41、43、45、63、65、71、79、81、TX はそれぞれ +1。CR3.DMAR / DMAT と RXNE / TXE に従い、RDR / TDR と方向を照合する。TIM1〜4、8、5、6 / 7、15〜17 の要求番号は順に 11〜32、47〜53、55〜60、69 / 70、105〜112 と識別するが転送しない (RM0433 Rev 9 §17.3.2 Tables 124–125 pp.697–699)。DMAREQ_ID、SYNC_ID、SIG_ID はそれぞれ 7、3、3 bit (同 §§17.6.1、17.6.7 pp.708–709、712)。
 
-**MDMA** (RM0433 Rev 8 §§2.1、14、Table 99) は 0x5200_0000 に 16 channel を持ち、AHB3ENR.MDMAEN と AHB3RSTR.MDMARST で制御する。SWRM=1 で EN を立て、SWRQ で転送する。TRGM により 1 要求の範囲をバッファ (TLEN+1 byte)、ブロック、反復を含むブロック、連結リスト全体から選ぶ。BRC 回の反復では BRUR の値を転送元と転送先のアドレスに個別に加減する。CxLAR が 0 でなければ AXI 経由で次の CxTCR〜CxMDR を読み込む。データ幅は 1 / 2 / 4 / 8 byte で、アドレスの固定・増減と増減幅、詰め替え、拡張・切り捨て、byte / halfword / word の入れ替えを扱う。
+**MDMA** (RM0433 Rev 9 §14.2 p.611、§14.3.9 Table 106 pp.617–618、§§8.7.28、8.7.40 pp.431、453) は 0x5200_0000 に 16 channel を持ち、AHB3ENR.MDMAEN と AHB3RSTR.MDMARST で制御する。SWRM=1 で EN を立て、SWRQ で転送する。TRGM により 1 要求の範囲をバッファ (TLEN+1 byte)、ブロック、反復を含むブロック、連結リスト全体から選ぶ。BRC 回の反復では BRUR の値を転送元と転送先のアドレスに個別に加減する。CxLAR が 0 でなければ AXI 経由で次の CxTCR〜CxMDR を読み込む。データ幅は 1 / 2 / 4 / 8 byte で、アドレスの固定・増減と増減幅、詰め替え、拡張・切り捨て、byte / halfword / word の入れ替えを扱う。
 
 転送元は SBUS、転送先は DBUS でポートを選ぶ。1 は AHBS 経由の ITCM / DTCM (最大 4 byte)、0 は AXI SRAM、flash (読み出しのみ)、SRAM1〜4、backup SRAM と D1〜D3 の実装済み周辺に届く。ポート違い、到達不能、非整列などは CxESR に記録し、TEIF を立てて EN を落とす。TC / BT / BRT / CTC / TE の各フラグは CxIFCR で消去する。割り込みを許可したフラグの論理和を channel ごとに GISR0 に示し、全 channel の論理和を IRQ 122 に出す。要求が競合した場合は PL が高い順、同じなら channel 番号の小さい順とし、バッファ境界で再調停する。バス競合と burst 長による時間差は扱わず、要求を同一 tick 内で処理し、次の命令境界で割り込みを反映する。
 
 ハードウェア要求 (SWRM=0、TSEL)、CxMAR / CxMDR による転送後の書き込み、リスト全体の転送中の循環や TRGM の変更、65536 byte を超えるブロック、同一要求内の同じ channel の再起動、転送中の自 channel や RCC の AHB3ENR / AHB3RSTR への書き込みでは strict / lenient ともに channel 番号と対象フィールドを示して停止する。
 
-**BDMA と DMAMUX2** (RM0433 Rev 8 §§2.1、8、16、17、Table 1、Table 123) は AHB4ENR.BDMAEN と AHB4RSTR.BDMARST (bit 21) を共有する。DMAMUX2 (0x5802_5800) の C0〜7 は BDMA (0x5802_5400) の同番号の channel (IRQ 129〜136) に要求をそのまま渡す。LPUART1 RX / TX は要求 9 / 10。要求 1〜8 (要求生成器)、11 / 12 (SPI6)、13 / 14 (I2C4)、15 / 16 (SAI4)、17 (ADC3) を使う channel の有効化では停止する。番号は stm32h7 0.15.1 の `stm32h743v/dmamux2/ccr.rs`、周辺との対応は stm32h7xx-hal の `src/dma/bdma.rs` と照合した。同期 (SE)、イベント生成 (EGE)、要求生成 (GE) は strict / lenient ともに停止し、DMAMUX2_OVR (IRQ 128) は発生しない。
+**BDMA と DMAMUX2** (RM0433 Rev 9 §§8.7.31、8.7.43 pp.435、458、§16.3 Table 118 p.673、§17.3.3 Table 128 p.700) は AHB4ENR.BDMAEN と AHB4RSTR.BDMARST (bit 21) を共有する。DMAMUX2 (0x5802_5800) の C0〜7 は BDMA (0x5802_5400) の同番号の channel (IRQ 129〜136) に要求をそのまま渡す。LPUART1 RX / TX は要求 9 / 10。要求 1〜8 (要求生成器)、11 / 12 (SPI6)、13 / 14 (I2C4)、15 / 16 (SAI4)、17 (ADC3) を使う channel の有効化では停止する。番号は stm32h7 0.15.1 の `stm32h743v/dmamux2/ccr.rs`、周辺との対応は stm32h7xx-hal の `src/dma/bdma.rs` と照合した。同期 (SE)、イベント生成 (EGE)、要求生成 (GE) は strict / lenient ともに停止し、DMAMUX2_OVR (IRQ 128) は発生しない。
 
 BDMA の転送先と転送元は SRAM4、backup SRAM と D3 の周辺に限る。範囲外では TEIF を立てて EN を落とし、TEIE があれば割り込みを出す。バス競合は扱わず、要求が続く間と MEM2MEM の転送中は同一 tick で処理する。DBM では各バッファの完了時に CT を反転して転送数を再ロードする。EN が立っている間、CM0AR / CM1AR は DBM の非選択側だけ更新できる。MEM2MEM と CIRC または DBM の併用では停止する。
 
@@ -1687,7 +1687,7 @@ RNG は HAL の DMA テスト用に RNGEN、DRDY、DR のポーリングを扱�
 
 LPTIM / HRTIM、DMA2D、SPI、I2C、SAI、FDCAN、USB OTG、Ethernet、SDMMC、QUADSPI、ADC、DAC、RTC、watchdog などは未モデルである。全窓は `soc/stm32h743/src/silicon_map.rs` に置く。strict では未モデルの周辺へのアクセスで停止し、lenient では対象の窓を SVD 由来の reset 値を持つ副作用のない register とする。system memory、OTP、option byte、未モデルの PPB や、実装済みの周辺で明示的に停止する操作 (flash の unlock、書き込み、消去など) は lenient の対象外である。
 
-**基板**: `essiun-nucleo-h743zi2` (`board/nucleo-h743zi2`) は MB1364 の既定配線 (UM2407 §§6〜7) を使う。LD1 (緑、PB0)、LD2 (黄、PE1)、LD3 (赤、PB14) はいずれも High で点灯する。`leds()` と `LedStates::Independent` は 3 個の点灯状態をこの順に返す。共通 GPIO API の 64 pin は PA〜PD である。B1 は押下時に PC13 を High にし、polling または EXTI13 (IRQ 40) で検出する。UART 0 は ST-LINK VCP (USART3、PD8 TX / PD9 RX、AF7) である。LPUART1 (PA9 / PA10 の AF3 または PB6 / PB7 の AF8) は SoC API で送受信する。HSE は ST-LINK の MCO 8 MHz を PH0 に入れる bypass (SB45 ON、SB3 / SB4 OFF)、LSE は 32.768 kHz 水晶とする。CLI は `--board nucleo-h743zi2` で選び、RTT は DTCM 128 KiB、AXI SRAM 512 KiB の順に走査する。ring buffer はどちらか 1 窓に収める。Web UI では「ST Nucleo-H743ZI2」を選択し、ELF を読み込める。Nucleo-144 の基板プロファイル (`nucleo144.ts`、UM2407 Rev 6 表 18〜22) に従って Zio と morpho の端子表示を切り替え、LD1〜LD3 を個別に表示する。外部から駆動できる GPIO は PA〜PD に限り、PC13 は B1 で操作する。
+**基板**: UM2407 Rev 6 §§1–2 Table 1 pp.7–8 の STM32H743ZIT6 は LQFP144。SYSCFG_PKGR は 2 (RM0433 Rev 9 §12.3.11 pp.561–562 の表記は TQFP144、DS12110 Rev 11 §8.4 p.324)。 `essiun-nucleo-h743zi2` (`board/nucleo-h743zi2`) は MB1364 の既定配線 (UM2407 §§6〜7) を使う。LD1 (緑、PB0)、LD2 (黄、PE1)、LD3 (赤、PB14) はいずれも High で点灯する。`leds()` と `LedStates::Independent` は 3 個の点灯状態をこの順に返す。共通 GPIO API の 64 pin は PA〜PD である。B1 は押下時に PC13 を High にし、polling または EXTI13 (IRQ 40) で検出する。UART 0 は ST-LINK VCP (USART3、PD8 TX / PD9 RX、AF7) である。LPUART1 (PA9 / PA10 の AF3 または PB6 / PB7 の AF8) は SoC API で送受信する。HSE は ST-LINK の MCO 8 MHz を PH0 に入れる bypass (SB45 ON、SB3 / SB4 OFF)、LSE は 32.768 kHz 水晶とする。CLI は `--board nucleo-h743zi2` で選び、RTT は DTCM 128 KiB、AXI SRAM 512 KiB の順に走査する。ring buffer はどちらか 1 窓に収める。Web UI では「ST Nucleo-H743ZI2」を選択し、ELF を読み込める。Nucleo-144 の基板プロファイル (`nucleo144.ts`、UM2407 Rev 6 表 18〜22) に従って Zio と morpho の端子表示を切り替え、LD1〜LD3 を個別に表示する。外部から駆動できる GPIO は PA〜PD に限り、PC13 は B1 で操作する。
 
 **検証**: SoC の契約テストはメモリ窓、ELF、SCS、NVIC、SysTick、例外、各周辺、sleep と IRQ、早送り、一括実行と step の等価性、保存形式と復元を検査する。`soc/stm32h743/tests/svd_conformance.rs` は STM32H743.svd と周辺の base、IRQ の実装位置、優先度 bit 数、register の reset 値などを照合する。family SVD との差は同ファイルの `exception` 表に集めた。例えば SVD のコアは r0p1 で、ここでは r1p1 を使う。ほかに rev V の DBGMCU_IDC、PWR_CR3、安定後の RCC_CR、電源投入時の RSR、FLASH_CR1 と OPTCR / OPTSR、SYSCFG の package / boot と ODEN、GPIO の SWJ と端子の bias による差がある。基板の `pin_data_conformance.rs` は STM32_open_pin_data の STM32H743ZITx.xml と NUCLEO-H743ZI2 の .ioc で端子位置と配線を照合する。
 
@@ -1701,20 +1701,33 @@ FreeRTOS は ARM_CM7/r0p1 port、1 kHz SysTick、queue と浮動小数点を使�
 
 **性能** (2026-12-14、icount gate の container (yohanesu の Ryzen 7 3700X、ubuntu:24.04)、Callgrind): H743 の workload は busy_loop の `run_until` 91.27 Ir/tick、`step_one` 242.82 Ir/step、PLL1 400 MHz で SysTick が 1 ms ごとに WFI を起こす clock400_systick 0.055 Ir/tick、ARM_CM7 r0p1 の freertos 1.12 Ir/tick (task ごとに D9 の倍精度値を検査する版)、stm32h7xx-hal の blinky 0.041 Ir/tick、倍精度の `fp64_loop` 415.01 Ir/tick である。`fp64_loop` は正規化数で結果が厳密に表せる VADD、VMUL、VDIV、VSQRT、VFMA と F64 ↔ S32 の VCVT を `run_until` で 2,000,000 tick 実行し、§10.13 の `FAST_VFP` を通らない out of line の `fp64::execute` と `softfp64` の費用を測る。busy_loop の `run_until` は、EXTI / TIM / DMA を加える前の 114.84 から 91.27 (−20.5%) に減り、F446 (102.45) を下回った。fused loop が flash の命令を word 単位で取得するようにしたためで (flash は読み出しに副作用がなく、flash の末尾の halfword と RAM は従来どおり halfword 単位)、`step_one` は `DirectFetch` のままである。EXTI / TIM / DMA を加えたことで `step_one` は 238.82 → 242.82 (+1.7%)、freertos は 1.11 → 1.12 (+1.3%)、clock400_systick は 0.054 → 0.055、hal_blinky は 0.0410 → 0.0412 に増えた。周辺の IRQ 線の再評価と EXTI の line 変化の検査が tick の境界ごとに増えた分で、周辺は期限による event 駆動のまま命令ごとの処理には入れていない。ほかの workload (RP2040、RP2350、STM32F103 / F411 / F446 / G071、ATmega328P) は gate の許容範囲内で、F411 / G071 の Rust firmware は従来どおり build 環境で bytes が変わる (`FirmwareChanged`)。stm32h7xx-hal と embassy の ELF も同様で、embassy の例は CI の CARGO_HOME で作った fingerprint も記録した。
 
-**要確認** (以下は実装で仮定した値):
+**rev V エラッタ** (ES0392 Rev 16 §1 Table 3 pp.2–6 の V 欄と各節の発生条件による。今回のエラッタ動作の追加はない。)
 
-- MMFAR と BFAR は M3 / M4 と同じ物理レジスタを共有し、MMARVALID と BFARVALID は同時に立たないと仮定した。DDI 0403E B3.2.17〜18 では共有を許すが、M7 r1p1 での実装は PM0253 §4.4 と実機で要確認。独立なら保存領域の追加と schema の更新が必要になる。
+- §§2.1.1–5 の write-through 破損、MPU 違反先への PLD、MBIST、ECC、invalidate 後の不整合は、実 cache と投機的な読み込みがないため再現しない。
+- §2.1.6 の FPU IRQ 81 欠落は、FPU から割り込みを出さない現状と一致する。
+- §§2.2.1、2.2.17、2.2.23–24 のリセット停止、RDP 連続解除、低電圧時の WWDG、改ざん時の RAM 消去は watchdog、保護変更、tamper が対象外。
+- §2.2.21 本文の 400 MHz 制限は Y / W 用。V では VOS0 の 480 MHz を許す。§§2.2.20、2.2.25、2.2.30–33 の LSI / LSE、CSS、PC13 干渉、バックアップ電源の異常は発振と電源を理想化しており再現しない。
+- §§2.3.1、2.4.1 の MDMA 予約 ITCM 書き込み時のエラー欠落、BDMA のエラーとフラグ消去の競合は、範囲外をエラーとし転送を逐次処理するため再現しない。
+- §§2.5.1–4 の DMAMUX オーバーランフラグ欠落と誤配送は同期・要求生成が対象外。§2.5.5 の記載訂正には対応済み (RGCFR は書き込み専用、読み値 0)。
+- §§2.6.1–2、2.6.4–5 の FMC 同期読み出し、NAND、非整列読み出し、PSRAM クロックは外部メモリが対象外。
+- §§2.16.1–4 の TIM トリガ、連続比較の取りこぼし、OCREF_CLR と PWM の異常は、外部リセットや比較回路内部のタイミングを扱わないため再現しない。
+- §§2.20.4、2.21.1 の USART / LPUART と DMA の競合停止は同時要求を逐次処理するため再現しない。§§2.20.2–3、2.20.5–6、2.21.2 の同期通信、雑音、自動ボーレート、低 BRR のジッタもバイト単位の通信では対象外。
+- §§2.18.2、2.18.4 の共有 EXTI 線での割り込み消失とデバッグ停止中のアラーム再発は RTC が対象外。§§2.2.4、2.2.6–7 の SysTick 分周と flash ECC アドレス異常は V 非該当。PLL と EXTI 本体の固有項目は同表にない。
 
-- DMAMUX1 は DMA1 / 2 のいずれかにクロックがあればアクセスでき、各 reset が対応する 8 本を、同時 reset が共通部も初期化するとした。DMAREQ_ID、SYNC_ID、SIG_ID の幅は SVD の 7、3、3 bit に対し ST の stm32h743xx.h と PAC に従い 8、5、5 bit。SVD に要求番号の列挙が無いため、TIM1〜4、8、5、6 / 7、15〜17 の番号 (11〜32、47〜53、55〜60、69 / 70、105〜112) は stm32h743v PAC と照合した。実機での確認は未実施。
+**要確認** (以下は rev V 実機で要確認)
 
-- Arm Cortex-M7 TRM r1p1 / PM0253 の CLIDR = 0x0900_0003、CTR = 0x8303_C003、CCR = 0x0004_0200 (BP は RAO/WI)、ITCMCR = 0x39、DTCMCR = 0x41、AHBPCR = 0x0B (SZ を含む)、CACR / AHBSCR / ABFSR = 0。
-- rev V の ICTR.ITLINESNUM = 4、SVD に無い SYST_CALIB = 60000 (480 MHz / 8 の 1 ms 分、SKEW = NOREF = 0)、reset 時の VTOR が起動先の 0x0800_0000 に従うこと、LQFP144 の SYSCFG_PKGR = 2。
-- RCC_PLLCKSELR の一括書き込みで、動作中の PLL の保護対象だけが書き込みを無視し、停止中の PLL の DIVMx は更新できることを rev V 実機で確認する。
-- RCC_CSICFGR の reset 値 0x2000_0000 と trim 幅 6 bit、PLL1P の 1 分周の例外と rev V の wide VCO 範囲 (RM0433 Rev 8)。
-- FRACEN の解除で直ちに整数倍に戻ること、PLL2P / PLL3P は奇数分周を許すこと、TIMPRE や分周比の変更時にタイマ入力の分周位相を 0 に戻すこと。
-- EXTICR の切替自体はエッジを生じず、CPUEMR のみの要求でも SWIER は CPUPR への 1 書き込みまで保持されること。CPUIMR2 / 3 の初期値は SVD に従い 0 とした。
-- VOS0 で ACTVOS が VOS1 の符号を保つこと、上表の VOS 別 CPU / HCLK 上限 (DS12110 rev V) と RM0433 Rev 8 Table 17 での変更の有無、FLASH_CR1 の reset 値 0x31 (CR2 と同じとした)。
-- RM0433 §4.9 の出荷時の OPTSR_CUR / PRG を 0x0006_AAD0 とした。SVD はともに 0 のため、特に IWDG_FZ_STOP / SDBY = 1 と ST_RAM_SIZE = 0 を rev V の未書き込み品で確認する。
+- PM0253 Rev 6 §§4.3.12–13 Tables 68–69 pp.211–212 は MMFAR と BFAR の有効条件を個別に規定するが、物理レジスタの共有には言及しない。共有を許す DDI 0403E B3.2.17–18 に従い現状は共有のまま。異なる番地で両 fault を順に発生させ、両アドレスと VALID が同時に残るかを調べる。
+- PM0253 Rev 6 §2.4.4 p.42 の一般的なベクタ位置は 0、§4.3 Table 50 p.192 の VTOR 初期値は不明。RM0433 Rev 9 §2.6 Table 9 p.138 は起動先を指定するが、起動コード実行前の VTOR 読み値も 0x0800_0000 かは未確定。
+- PM0253 Rev 6 §§4.9、4.9.1–2 Tables 104–106 pp.245–248 は TCM / AHBP 制御の初期値を 0 とする一方、外部信号による起動時の有効化を許す。RM0433 Rev 9 §2.1.5 p.107 の接続と容量から ITCMCR = 0x39、DTCMCR = 0x41 を仮定。AHBPCR = 0x0B の SZ = 101 は Table 106 にないため、各 EN と AHBP サイズを確認する。
+- PM0253 Rev 6 §4.9 Table 104 p.245 注 1 の CACR 初期値は cache ECC 構成時 0、非構成時 2。ES0392 Rev 16 §2.1.4 は ECC 使用時の制約であり、対象品の初期値は 0 と仮定した。
+- RM0433 Rev 9 §§6.6.2、6.8.2 pp.281、306 は VOS0 への移行条件と ACTVOS の意味を示すが、ODEN = 1 での読み値は明記しない。VOS1 の符号 11 を保つか確認する。
+- RM0433 Rev 9 §4.4.4 Table 21 p.177 の ST_RAM_SIZE は XX、予約 bit 5 は表では 1、§§4.9.8–9 pp.214、216 では予約。未変更品で両者を 0 とした OPTSR_CUR / PRG の全ビットを確認する。
+- RM0433 Rev 9 §8.7.6 p.390 の CSICFGR 初期値 0x2000_00xx と CSITRIM 注記 0x10 は矛盾する。レジスタ全体の値から 0x20 を採用した。個体別の CSICAL は 0 固定で、同節のトリム加算は省略している。
+- RM0433 Rev 9 §8.7.11 pp.398–399 は PLLSRC を全 PLL 停止時だけ、DIVMx を各 PLL 停止時だけ変更可能とする。一括書き込みで保護された部分だけが無視され、停止中の分だけ更新できるかを確認する。
+- RM0433 Rev 9 §8.5.6 Table 57 pp.351–352 は TIMPRE と APB 分周比から周波数を定める。変更時にタイマ入力分周位相を 0 に戻す仮定は、変更後の最初の計数時刻で検証する。
+- RM0433 Rev 9 §§12.3.2–5 pp.552–555 は EXTICR のポート選択を規定する。異なるレベルのポート間で切り替えただけではエッジが生じないと仮定した。
+- RM0433 Rev 9 §20.5.5 p.774 は SWIER 操作前に RTSR / FTSR の設定を指示する。両方が 0 の場合もソフトウェア要求が通るかは明記されず、現状は CPUIMR / CPUEMR だけで判定する。
+- RM0433 Rev 9 §§8.7.29、8.7.41 pp.433、455 は DMA1 / 2 それぞれの reset と clock が DMAMUX1 にも及ぶとする。片方の clock だけで全体を使えるか、単独 reset が対応する 8 本だけ、同時 reset が共通部まで初期化するかを確認する。
 
 **stage 2 以降**:
 

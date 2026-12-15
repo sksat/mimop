@@ -26,7 +26,7 @@ fn reset_and_read_only_registers() {
         (0xf94, 0x41),
         (0xf98, 0xb),
         (0xf9c, 0),
-        (0xfa0, 0),
+        (0xfa0, 0x800),
     ] {
         assert_eq!(scs.read(BASE + offset), Ok(reset), "{offset:#x}");
     }

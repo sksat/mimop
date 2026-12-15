@@ -93,6 +93,7 @@ fn aliases_and_byte_lanes() {
     let mut b = bus();
     b.write8(&(), R + 7, 0xff).unwrap();
     assert_eq!(r(&mut b, R + 4), 0x7f000000);
+    assert_eq!(r(&mut b, R + 12), 0x2000_0000);
     b.write8(&(), R + 15, 0xff).unwrap();
     assert_eq!(r(&mut b, R + 12), 0x3f000000);
     for (i, bit) in [1, 1, 1, 1, 8, 1, 2, 1, 2].into_iter().enumerate() {
@@ -254,7 +255,7 @@ fn fractional_edge_and_pll_kernel_clocks() {
         w(&mut b, R + 52 + i * 8, 2048 << 3);
         assert_eq!(rate(&b), 200_500_000);
         w(&mut b, R + 44, cfg);
-        assert_eq!(rate(&b), 200_000_000);
+        assert_eq!(rate(&b), 200_500_000);
         w(&mut b, R + 44, cfg | en);
         assert_eq!(rate(&b), 200_250_000);
         w(&mut b, R, on | 0x40001);
@@ -378,6 +379,13 @@ fn saved_pll_distinguishes_latched_and_staged_fraction() {
     assert_eq!(
         restored.bus().rcc().pll_output(3, Output::P),
         Some((200250000, 1))
+    );
+    restored.cpu_write32(R, 1).unwrap();
+    restored.cpu_write32(R + 44, 0x1ff0400).unwrap();
+    restored.cpu_write32(R, 0x10000001).unwrap();
+    assert_eq!(
+        restored.bus().rcc().pll_output(3, Output::P),
+        Some((200000000, 1))
     );
 }
 

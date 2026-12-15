@@ -21,7 +21,7 @@ fn machine() -> Stm32h743System {
 fn register_contract_and_reference_clock() {
     let mut s = machine();
     assert_eq!(s.cpu_read32(CSR), Ok(0));
-    assert_eq!(s.cpu_read32(CALIB), Ok(60_000));
+    assert_eq!(s.cpu_read32(CALIB), Ok(0x3e8));
     s.cpu_write32(RVR, 0xff00_0002).unwrap();
     assert_eq!(s.cpu_read32(RVR), Ok(2));
     s.cpu_write32(CSR, 5).unwrap();

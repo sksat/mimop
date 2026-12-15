@@ -38,7 +38,7 @@ impl Pwr {
     }
 
     /// RM0433 §6.8.6. VOSRDY settles within the ODEN write.
-    /// 要確認 ACTVOS retains the VOS1 encoding because VOS0 has no distinct code.
+    /// RM0433 Rev 9 §§6.8.2, 6.8.6 pp.306, 310. ODEN leaves VOS at 11.
     pub fn vos(&self) -> usize {
         if self.oden {
             return 0;

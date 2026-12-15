@@ -6,10 +6,9 @@ use essiun_cortex_m::mainline::CortexM7;
 /// Stage 1 keeps memory coherent regardless of CCR.IC/DC, with no cache timing.
 /// ITCM, DTCM and the AHB peripheral port stay enabled.
 ///
-/// 要確認 against the Arm Cortex-M7 TRM r1p1 / PM0253: CLIDR 0x0900_0003,
-/// CTR 0x8303_c003, CCR 0x0004_0200 (BP assumed RAO/WI), ITCMCR 0x39,
-/// DTCMCR 0x41, AHBPCR 0x0b (including SZ), CACR/AHBSCR/ABFSR zero.
-#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+/// PM0253 Rev 6 Tables 50, 58 pp.192, 201 (BP reads high), Tables 77, 81
+/// pp.217, 220 (16 KiB caches), Tables 104–106 pp.245–248 (access control).
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct CortexM7r1p1Scs {
     fp: FpRegisters,
     actlr: u32,
@@ -19,6 +18,22 @@ pub struct CortexM7r1p1Scs {
     cacr: u32,
     ahbscr: u32,
     mpu: Pmsa<16>,
+}
+
+impl Default for CortexM7r1p1Scs {
+    fn default() -> Self {
+        Self {
+            fp: FpRegisters::default(),
+            actlr: 0,
+            csselr: 0,
+            itcm_options: 0,
+            dtcm_options: 0,
+            cacr: 0,
+            // PM0253 Rev 6 §4.9.4 Table 108 p.250. INITCOUNT resets to one.
+            ahbscr: 0x800,
+            mpu: Pmsa::default(),
+        }
+    }
 }
 
 impl FpCore for CortexM7r1p1Scs {

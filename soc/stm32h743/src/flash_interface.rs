@@ -1,9 +1,9 @@
 //! RM0433 §4. ACR is shared between banks. WRHIGHFREQ is retained for readback.
-//! 要確認 CR1 reset 0x31, matching the SVD CR2 lock and PSIZE defaults.
+//! RM0433 Rev 9 §4.9.4 p.202. CR1 resets locked with PSIZE=11.
 //! Programming and erase are outside the read-only flash model.
 use essiun_st_ip::merge;
 
-/// RM0433 Table 17. LATENCY=2 spans two ranges because WRHIGHFREQ is readback-only.
+/// RM0433 Rev 9 §4.3.8 Table 17 p.160. LATENCY=2 spans two ranges because WRHIGHFREQ is readback-only.
 pub fn limit_hz(vos: usize, latency: usize) -> u32 {
     const LIMITS: [&[u32]; 4] = [
         &[70, 140, 210, 225, 240],
@@ -34,11 +34,12 @@ impl FlashInterface {
         Some(match offset & 0xff {
             0 => self.acr,
             12 => 0x31,
-            // RM0433 §4.9. Locked options, RDP level 0, software IWDG,
-            // watchdog active and no D1 reset in Stop or Standby.
+            // RM0433 Rev 9 §4.4.4 Table 21 p.177. Use zero for ST_RAM_SIZE
+            // and reserved fields, including the conflicting bit 5 (§4.9 p.214).
             0x18 => 1,
             0x1c | 0x20 => 0x0006_aad0,
-            4..=0x14 | 0x24..=0x44 | 0x50..=0x60 => 0,
+            0x40 | 0x44 => 0x1ff0_0800,
+            4..=0x14 | 0x24..=0x3c | 0x50..=0x60 => 0,
             _ => return None,
         })
     }

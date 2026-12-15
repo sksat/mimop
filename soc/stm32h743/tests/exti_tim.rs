@@ -11,12 +11,14 @@ const B: u32 = 1 << 13;
 fn software_request_and_shared_pending() {
     let mut b = bus();
     assert_eq!(r(&mut b, X + 128), 0xffc00000);
+    assert_eq!(r(&mut b, X + 0x90), 0xfff5_ffff);
+    assert_eq!(r(&mut b, X + 0xa0), 0x018b_ffff);
     for (bank, bit) in [(0, 32), (1, 1 << 17), (2, 1 << 20)] {
         let sw = X + 32 * bank + 8;
         let im = X + 128 + 16 * bank;
         w(&mut b, im, u32::MAX);
         w(&mut b, sw, bit);
-        assert_eq!(r(&mut b, sw), bit);
+        assert_eq!(r(&mut b, sw), 0);
         assert_eq!(r(&mut b, im + 8), bit);
         if bank == 0 {
             w(&mut b, sw, 64);
@@ -69,6 +71,7 @@ fn event_only_wakes_wfe() {
     assert!(!s.is_sleeping());
     assert_eq!(s.cpu().reg.r[0], 1);
     assert_eq!(s.cpu_read32(X + 136), Ok(0));
+    assert_eq!(s.cpu_read32(X + 8), Ok(0));
     assert_eq!(s.snapshot().scs.nvic_pending[0], 0);
 }
 #[test]
@@ -276,6 +279,7 @@ fn gpio_event_without_irq_survives_until_wfe() {
     s.sample_gpio_inputs();
     assert!(s.event_register());
     assert_eq!(s.cpu_read32(X + 136), Ok(0));
+    assert_eq!(s.cpu_read32(X + 8), Ok(0));
     assert!(s.step_one());
     assert!(!s.is_sleeping());
     assert!(s.step_one());
@@ -347,4 +351,14 @@ fn timer_capture_route_starts_at_current_pad_level() {
     s.bus_mut().gpio_mut(PortId::A).set_external(0, Some(true));
     s.sample_gpio_inputs();
     assert!(s.bus().irq_line(28));
+}
+
+#[test]
+fn swier_retriggers_after_event_without_pending_clear() {
+    let mut b = bus();
+    w(&mut b, X + 132, 1);
+    w(&mut b, X + 8, 1);
+    w(&mut b, X + 128, 1);
+    w(&mut b, X + 8, 1);
+    assert_eq!(r(&mut b, X + 136), 1);
 }

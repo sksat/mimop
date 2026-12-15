@@ -14,7 +14,7 @@ fn number(node: Node<'_, '_>, key: &str) -> u32 {
     )
 }
 
-// RM0433 Rev 8 exceptions to the family SVD.
+// Device-specific exceptions to the family SVD.
 fn exception(block: &str, name: &str, reset: u32) -> u32 {
     match (block, name) {
         // §8.7 oscillator and domain status sampled after immediate stabilization.
@@ -28,6 +28,10 @@ fn exception(block: &str, name: &str, reset: u32) -> u32 {
         ("Flash", "CR1") => 0x31,
         // RM0433 §4.9. SVD zeros omit OPTLOCK and factory options loaded at POR.
         ("Flash", "OPTCR" | "OPTCR_") => 1,
+        // RM0433 Rev 9 Table 21 p.177 and §§20.6.22, 20.6.25 pp.786, 788.
+        ("Flash", "BOOT_CURR" | "BOOT_PRGR" | "BOOT_CURR_" | "BOOT_PRGR_") => 0x1ff0_0800,
+        ("EXTI", "CPUIMR2") => 0xfff5_ffff,
+        ("EXTI", "CPUIMR3") => 0x018b_ffff,
         ("Flash", "OPTSR_CUR" | "OPTSR_PRG" | "OPTSR_CUR_" | "OPTSR_PRG_") => 0x0006_aad0,
         // The SVD describes an earlier die.
         ("DBGMCU", "IDC") => 0x20036450,

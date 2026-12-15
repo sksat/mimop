@@ -83,8 +83,8 @@ fn apb(field: u32) -> u32 {
 }
 
 impl Rcc {
-    /// 要確認 Rev V CSICFGR reset and trim width. Calibration option bytes
-    /// are deterministic zero. Other register defaults use STM32H743.svd.
+    /// RM0433 Rev 9 §8.7.6 p.390, Table 84 p.496. Prefer the register reset
+    /// over the conflicting trim note. Device calibration reads as zero.
     pub fn new(hse: Option<u32>, bypass: bool) -> Self {
         let mut r = Self {
             regs: [0; 72],
@@ -153,6 +153,12 @@ impl Rcc {
         }
         let changed = self.reg(offset) ^ value;
         for (i, &div) in DIVR.iter().enumerate() {
+            if offset == CR
+                && changed & value & (PLL1ON << (2 * i)) != 0
+                && self.reg(PLLCFGR) & (1 << (4 * i)) == 0
+            {
+                self.frac[i] = 0;
+            }
             if self.reg(CR) & (PLL1ON << (2 * i)) != 0 {
                 let locked = match offset {
                     // RM0433 §8.7: PLLSRC is shared, but each DIVMx has its own write protection.
@@ -174,7 +180,7 @@ impl Rcc {
                 }
             }
         }
-        // RM0433 §8. FRACR is a staging register even while locked.
+        // RM0433 Rev 9 §8.5.5 pp.347–348. A live modulator holds SH_REG while FRACEN is low.
         if offset == PLLCFGR {
             for (i, &div) in DIVR.iter().enumerate() {
                 if changed & value & (1 << (4 * i)) != 0 {
@@ -242,8 +248,8 @@ impl Rcc {
         HSI >> ((self.reg(CR) >> 3) & 3)
     }
 
-    /// 要確認 RM0433 Rev 8 PLL1P divide-by-one exception and rev V wide
-    /// VCO limits. DIVP1 encodes P-1. Cross products avoid truncating ref.
+    /// RM0433 Rev 9 §8.7.13 p.404 explicitly permits P=1. DS12110 Rev 11
+    /// Tables 137–138 pp.234–235. Cross products avoid truncating ref.
     fn pll(&self, i: usize, src: [u32; 3]) -> Result<(u64, u64), &'static str> {
         let sel = self.reg(PLLCKSELR);
         let cfg = self.reg(PLLCFGR) >> (4 * i);
@@ -269,7 +275,7 @@ impl Rcc {
         if i == 0 && p > 1 && !p.is_multiple_of(2) {
             return Err("RCC_PLL1DIVR.DIVP1 requires P=1 or even");
         }
-        let frac = if cfg & 1 != 0 { self.frac[i] } else { 0 };
+        let frac = self.frac[i];
         let vco = input * (8192 * n + u64::from(frac));
         let m = m * 8192;
         let (lo, hi) = pll_vco_limits(cfg & 2 != 0, rge)
@@ -364,7 +370,7 @@ impl Rcc {
         Ok(())
     }
 
-    /// 要確認 DS12110 rev V voltage limits, in CPU MHz. HCLK is limited to half.
+    /// DS12110 Rev 11 §7.3.1 Table 112 p.210. HCLK limits are half the CPU limits.
     pub(crate) fn check(&self, vos: usize) -> Result<(), &'static str> {
         let max = [480, 400, 300, 200][vos] * 1_000_000;
         if self.clocks.cpu_hz > max {

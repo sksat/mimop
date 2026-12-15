@@ -533,7 +533,8 @@ impl Stm32h743System {
         }
     }
 }
-/// RM0433 §2.6 BOOT_ADD0 selects flash. 要確認 VTOR reset follows the boot address.
+/// RM0433 Rev 9 §2.6 p.138 selects flash. Assume VTOR follows BOOT_ADD0
+/// since PM0253 Rev 6 §4.3 Table 50 p.192 leaves reset unknown.
 fn reset_scs(tick: u64) -> Scs {
     let mut scs = Scs::new();
     scs.reset_at(tick);
