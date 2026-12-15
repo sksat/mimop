@@ -1,4 +1,4 @@
-//! RM0433 §8. Oscillators and PLLs stabilize on the enabling write. An
+//! RM0433 Rev 9 §8. Oscillators and PLLs stabilize on the enabling write. An
 //! absent HSE leaves a pending SW request with SWS at the running source.
 //! Trim and MCO selections are stored without analog drift or pad output.
 pub mod registers;
@@ -28,7 +28,7 @@ pub struct Rcc {
     cpu_rate: (u64, u64),
 }
 
-// RM0433 §8. At 2 MHz the range encoding still constrains VCO selection.
+// RM0433 Rev 9 §8. At 2 MHz the range encoding still constrains VCO selection.
 fn pll_vco_limits(medium: bool, rge: u32) -> Option<(u64, u64)> {
     match (medium, rge) {
         (true, 0) => Some((150, 420)),
@@ -161,7 +161,7 @@ impl Rcc {
             }
             if self.reg(CR) & (PLL1ON << (2 * i)) != 0 {
                 let locked = match offset {
-                    // RM0433 §8.7: PLLSRC is shared, but each DIVMx has its own write protection.
+                    // RM0433 Rev 9 §8.7: PLLSRC is shared, but each DIVMx has its own write protection.
                     PLLCKSELR => {
                         let protected = 3 | (63 << (4 + 8 * i));
                         value = (value & !protected) | (self.reg(offset) & protected);
@@ -207,7 +207,7 @@ impl Rcc {
         self.update()
     }
 
-    // RM0433 §8.7. RTCSEL locks on the first nonzero selection until VSWRST.
+    // RM0433 Rev 9 §8.7. RTCSEL locks on the first nonzero selection until VSWRST.
     fn backup_control(&self, mut value: u32) -> Result<u32, &'static str> {
         const LSEON: u32 = 1;
         const LSERDY: u32 = 1 << 1;
@@ -234,7 +234,7 @@ impl Rcc {
         Ok(value)
     }
 
-    // RM0433 §8.7. System resets accumulate flags and leave the backup domain powered.
+    // RM0433 Rev 9 §8.7. System resets accumulate flags and leave the backup domain powered.
     pub(crate) fn system_reset(&mut self, software: bool) {
         let mut next = Self::new(self.hse, self.bypass);
         next.lse_hz = self.lse_hz;
@@ -521,7 +521,7 @@ impl Rcc {
         (self.reg(enable) & bit != 0 && !held, held)
     }
 
-    /// RM0433 Table 52. The common SYSCLK and D1CPRE factors cancel exactly.
+    /// RM0433 Rev 9 §8.5.6 Table 57 pp.351–352. The common SYSCLK and D1CPRE factors cancel exactly.
     pub fn timer_divider(&self, apb2: bool) -> u64 {
         let ppre = apb(self.reg(D2CFGR) >> if apb2 { 8 } else { 4 });
         let multiplier = if self.reg(CFGR) & (1 << 15) != 0 {
@@ -540,7 +540,7 @@ impl Rcc {
     pub(crate) fn mdma_reset(&self) -> bool {
         self.reg(AHB3RSTR) & 1 != 0
     }
-    // RM0433 §8, stm32h743v AHB4ENR.BDMAEN gates BDMA and DMAMUX2 together.
+    // RM0433 Rev 9 §§8.7.31, 8.7.43 pp.435, 458. AHB4ENR.BDMAEN gates BDMA and DMAMUX2 together.
     pub(crate) fn bdma_enabled(&self) -> bool {
         self.reg(AHB4ENR) & !self.reg(AHB4RSTR) & (1 << 21) != 0
     }

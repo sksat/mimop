@@ -1,4 +1,4 @@
-//! RM0433 §8.7. C1 views share storage and side effects with the common view.
+//! RM0433 Rev 9 §8.7. C1 views share storage and side effects with the common view.
 pub const CR: u32 = 0x00;
 pub const HSICFGR: u32 = 0x04;
 pub const CSICFGR: u32 = 0x0c;

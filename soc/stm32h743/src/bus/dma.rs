@@ -1,4 +1,5 @@
-//! RM0433 §§2.1, 15, 17. DMAMUX1 routes levels, never pulses or queued credits.
+//! RM0433 Rev 9 §2.1 Table 3 pp.104–105, §17.3.1 Table 123 p.696.
+//! DMAMUX1 routes levels, never pulses or queued credits.
 use super::*;
 use essiun_st_ip::dma::{self, Dma, DmaPort, DmaPortError, DmaStart, bit, reg};
 
@@ -14,7 +15,7 @@ impl Stm32h743Bus {
 
     fn route(&self, c: usize, s: usize, dir: u32) -> Option<(UsartId, u32)> {
         let id = self.mux.selected_request(8 * c + s)?;
-        // RM0433 Table 121: RX immediately precedes TX on all eight instances.
+        // RM0433 Rev 9 §17.3.2 Tables 124–125 pp.697–699: RX immediately precedes TX on all eight instances.
         let rx = id.checked_sub(dir as u8)?;
         let i = [41, 43, 45, 63, 65, 71, 79, 81]
             .iter()
@@ -41,7 +42,7 @@ impl Stm32h743Bus {
                     self.dma[c].streams[s].cr &= !bit::CR_EN;
                     let channel = c * 8 + s;
                     let request = self.mux.selected_request(channel).unwrap_or(0);
-                    // RM0433 Table 121. TIM1–4, TIM8, TIM5, TIM6/7, TIM15–17.
+                    // RM0433 Rev 9 §17.3.2 Tables 124–125 pp.697–699. TIM1–4, TIM8, TIM5, TIM6/7, TIM15–17.
                     let timer =
                         matches!(request, 11..=32 | 47..=53 | 55..=60 | 69 | 70 | 105..=112);
                     let reason = if timer && self.dma[c].streams[s].direction() != 2 {

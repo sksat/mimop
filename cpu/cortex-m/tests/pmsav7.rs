@@ -18,7 +18,9 @@ fn registers() {
     m.write(36, 3).unwrap();
     assert_eq!(m.read(12), 11);
     m.write(40, u32::MAX).unwrap();
-    assert_eq!(m.read(24), 0x173fffff);
+    assert_eq!(m.read(24), 0x173fff3f);
+    m.write(16, 0x0300000f | 0xc0).unwrap();
+    assert_eq!(m.read(16), 0x0300000f);
     m.write(4, !0).unwrap();
     assert_eq!(m.read(4), 7);
     assert!(m.write(8, 16).is_err());
@@ -138,6 +140,7 @@ fn transient_rbar_uses_old_size_until_rasr() {
     assert!(m.permits(0x100, 4, Read, true, false));
     assert!(!m.permits(0x200, 4, Read, true, false));
     assert!(m.validate().is_err());
+    m.validate_restored().unwrap();
     assert!(m.write(4, 1).is_err());
     m.write(8, 3).unwrap();
     assert!(m.write(24, 0x0300000f).is_err());

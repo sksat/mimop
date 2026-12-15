@@ -35,7 +35,16 @@ fn gates_reset_and_copy() {
         start(&mut b, ch, S, B, 4, 0x40c6);
         assert_eq!(r(&mut b, B), 0x12345678);
         assert_eq!(r(&mut b, D), 7 << (ch * 4));
-        assert_eq!(r(&mut b, D + 8 + 20 * ch) & 1, 0);
+        let c = D + 8 + 20 * ch;
+        assert_eq!(r(&mut b, c) & 1, 1);
+        assert_eq!(r(&mut b, c + 4), 0);
+        w(&mut b, S, 0xdeadbeef);
+        w(&mut b, S + 4, 0xfeedface);
+        w(&mut b, c + 4, 4);
+        w(&mut b, M + 4 * ch, 10);
+        assert_eq!(r(&mut b, c + 4), 0);
+        assert_eq!(r(&mut b, B), 0x12345678);
+        assert_eq!(r(&mut b, B + 4), 0);
         let irq = 129 + ch as usize;
         assert!(b.irq_line(irq));
         w(&mut b, D + 4, 2 << (ch * 4));
@@ -51,6 +60,25 @@ fn gates_reset_and_copy() {
         assert_eq!(b.take_unsupported(), None);
     }
 }
+#[test]
+fn completed_rx_leaves_next_request_pending() {
+    let mut s = program(&[0xe7fe]);
+    let b = s.bus_mut();
+    enable(b);
+    w(b, L + 12, 1024);
+    w(b, L + 8, 64);
+    w(b, L, 5);
+    w(b, M, 9);
+    start(b, 0, L + 36, S, 1, 0);
+    assert!(s.inject_rx(Lpuart1, 0x41));
+    assert_eq!(s.cpu_read32(D + 8), Ok(1));
+    assert_eq!(s.cpu_read32(D + 12), Ok(0));
+    assert!(s.inject_rx(Lpuart1, 0x42));
+    assert_eq!(s.cpu_read32(D + 12), Ok(0));
+    assert_eq!(s.peek(S, 1), Some(0x41));
+    assert_eq!(s.cpu_read32(L + 36), Ok(0x42));
+}
+
 #[test]
 fn d3_only() {
     for a in [

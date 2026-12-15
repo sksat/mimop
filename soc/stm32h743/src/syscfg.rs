@@ -1,4 +1,4 @@
-//! RM0433 §2.6 BOOT pin low. Rev 9 §12.3.11 p.562 calls LQFP144 TQFP144 (PKG=2).
+//! RM0433 Rev 9 §2.6 Table 9 p.138. BOOT pin low. §12.3.11 p.562 calls LQFP144 TQFP144 (PKG=2).
 pub fn implemented(offset: u32) -> bool {
     matches!(offset, 8 | 12 | 16 | 20 | 0x20 | 0x2c | 0x124 | 0x308)
 }

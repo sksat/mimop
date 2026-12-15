@@ -9,7 +9,7 @@ impl MainlineChip for Stm32h743 {
     type Irqs = Self;
     const MPU_REGIONS: usize = 16;
     const MPU_RAZ_WI: bool = false;
-    /// RM0433 §8. The reference is sys_d1cpre_ck divided by eight.
+    /// RM0433 Rev 9 §8.5.6 Figure 49 p.351. The reference is sys_d1cpre_ck divided by eight.
     const SYSTICK_REFERENCE_DIVIDER: u32 = 8;
     /// RM0433 Rev 9 §19.1.1 p.752 fixes calibration at 1 ms at 1 MHz.
     const SYSTICK_CALIB: u32 = 0x3e8;

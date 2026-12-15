@@ -22,7 +22,7 @@ impl essiun_core::state::RestoreState for Stm32h743State {
         self.scs
             .mpu()
             .expect("H743 MPU")
-            .validate()
+            .validate_restored()
             .map_err(|reason| essiun_core::state::StateError::InvalidState(reason.into()))?;
         self.bus.validate(self.tick)?;
         essiun_stm32_mainline::system::validate_monitor(&self.cpu)

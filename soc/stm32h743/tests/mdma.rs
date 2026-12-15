@@ -52,6 +52,16 @@ fn buffer_flags_irq_and_reset() {
 }
 
 #[test]
+fn reserved_increment_modes_halt() {
+    for (mode, field) in [(0b1001, "CxTCR.SINC"), (0b0110, "CxTCR.DINC")] {
+        let mut b = bus();
+        setup(&mut b, C, (WORD & !15) | mode | BLOCK, 4, A, S, 0);
+        w(&mut b, C + 12, GO);
+        halt(&mut b, field);
+    }
+}
+
+#[test]
 fn exchange_offset_and_packing() {
     let mut b = bus();
     w(&mut b, A, 0xaabbccdd);

@@ -1,4 +1,6 @@
-//! RM0433 Rev 8 §14. Requests drain synchronously. Only the live registers
+//! RM0433 Rev 9 §14.2 p.611, §14.3.9 Table 106 pp.617–618,
+//! §§8.7.28, 8.7.40 pp.431, 453.
+//! Requests drain synchronously. Only the live registers
 //! and the block reload count survive an instruction boundary.
 use super::{AccessWidth, Stm32h743Bus, m};
 use serde::{Deserialize, Serialize};
@@ -99,12 +101,13 @@ fn fault(a: u32, write: bool) -> Error {
     Error::Fault((a & 127) | ((write as u32) << 7))
 }
 
-fn step(mode: u32, offset: u32) -> u32 {
+fn step(mode: u32, offset: u32, field: &'static str) -> Result<u32> {
     let n = 1u32 << (offset & 3);
     match mode & 3 {
-        2 => n,
-        3 => n.wrapping_neg(),
-        _ => 0,
+        0 => Ok(0),
+        2 => Ok(n),
+        3 => Ok(n.wrapping_neg()),
+        _ => Err(Error::Unsupported(field)),
     }
 }
 
@@ -215,7 +218,7 @@ impl Stm32h743Bus {
     }
 
     // Only TCM is on the AHBS port. The CPU MPU and lenient MMIO overlay
-    // do not participate in master transactions (RM0433 §2.1, §14.5).
+    // do not participate in master transactions (RM0433 Rev 9 §2.1, §14.5).
     fn mdma_access(&mut self, a: u32, size: u32, ahb: bool, data: Option<u64>) -> Result<u64> {
         let write = data.is_some();
         if !a.is_multiple_of(size) || (ahb && size == 8) {
@@ -329,7 +332,7 @@ impl Channel {
     }
 
     fn load(&mut self, bus: &mut Stm32h743Bus, a: u32) -> Result<()> {
-        // RM0433 §14.3.13. The reserved word between TBR and MAR occupies a slot.
+        // RM0433 Rev 9 §14.3.13. The reserved word between TBR and MAR occupies a slot.
         let mut regs = self.reg;
         for r in TCR..=MDR {
             let addr = a.wrapping_add(4 * (r - TCR) as u32);
@@ -351,10 +354,10 @@ impl Channel {
         let len = remaining.min(((t >> 18) & 127) + 1);
         let src = 1 << ((t >> 4) & 3);
         let dst = 1 << ((t >> 6) & 3);
-        let si = step(t, t >> 8);
-        let di = step(t >> 2, t >> 10);
+        let si = step(t, t >> 8, "CxTCR.SINC")?;
+        let di = step(t >> 2, t >> 10, "CxTCR.DINC")?;
         let packed = t & (1 << 25) != 0;
-        // RM0433 §14.5.6. TLEN counts source bytes for padding and truncation.
+        // RM0433 Rev 9 §14.5.6. TLEN counts source bytes for padding and truncation.
         let unit = if packed { src.max(dst) } else { src };
         if !len.is_multiple_of(unit) {
             let dest = packed && len.is_multiple_of(src);

@@ -1,4 +1,5 @@
-//! RM0433 Rev 8 §§16–17. D3 request lines are levels, independent of DMAMUX1.
+//! RM0433 Rev 9 §16.3 Table 118 p.673, §17.3.3 Table 128 p.700.
+//! D3 request lines are levels, independent of DMAMUX1.
 use super::*;
 use essiun_st_ip::dma_channel::{
     self as channel, ChannelDmaPort, DmaPortError, DmaStart, bit::*, reg::*,
@@ -19,7 +20,7 @@ impl Stm32h743Bus {
         self.rcc.bdma_enabled() && self.bdma.irq(i)
     }
 
-    // RM0433 Table 123, stm32h743v/dmamux2/ccr.rs DMAREQ_ID_A and
+    // RM0433 Rev 9 §17.3.3 Table 128 p.700, stm32h743v/dmamux2/ccr.rs DMAREQ_ID_A and
     // stm32h7xx-hal/src/dma/bdma.rs peripheral mappings.
     fn bdma_route(&self, i: usize) -> Result<(), &'static str> {
         let cr = self.bdma.read(control(i));
@@ -107,7 +108,7 @@ impl Stm32h743Bus {
     }
 }
 
-// RM0433 §2.1 Table 1. Full-width bounds and peripheral holes are checked by the bus.
+// RM0433 Rev 9 §2.1 Table 3 pp.104–105. Full-width bounds and peripheral holes are checked by the bus.
 fn d3(a: u32, size: usize) -> Result<AccessWidth, DmaPortError> {
     if !matches!(m::window(a, size as u32), Some((5 | 6, _)))
         && !(0x58000000..0x58030000).contains(&a)
@@ -159,9 +160,6 @@ impl ChannelDmaPort<8, 8> for Stm32h743Bus {
     fn dma_irq_dirty(&mut self) {
         self.lines_dirty = true;
     }
-    fn transfer_complete(&mut self, _: usize, i: usize) {
-        if self.bdma.read(control(i)) & (DBM | CIRC) == 0 {
-            self.bdma.write(control(i), 0, EN);
-        }
-    }
+    // RM0433 Rev 9 §16.3.5. Only transfer errors clear EN in hardware.
+    fn transfer_complete(&mut self, _: usize, _: usize) {}
 }

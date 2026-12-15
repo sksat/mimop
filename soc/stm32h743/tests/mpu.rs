@@ -97,6 +97,25 @@ fn next_fetch_and_restore() {
 }
 
 #[test]
+fn restore_between_rbar_and_rasr_stores() {
+    let mut s = setup(&[0x6001, 0x6042, 0x681c]);
+    region(&mut s, 1, RAM, 0x03000017);
+    s.cpu_mut().r[..4].copy_from_slice(&[CTRL + 8, RAM + 0x100, 15, RAM + 0x100]);
+    assert!(s.step_one());
+    assert_eq!(s.cpu_read32(CTRL + 8), Ok(RAM + 0x101));
+    let mut restored = System::new(None);
+    restored.restore_state(&s.save_state().unwrap()).unwrap();
+    for system in [&mut s, &mut restored] {
+        assert!(system.step_one());
+        assert_eq!(system.cpu_read32(CTRL + 12), Ok(15));
+        assert!(system.step_one());
+        assert_eq!(system.cpu().exception_number, 4);
+        assert_eq!(system.cpu_read32(CFSR + 12), Ok(RAM + 0x100));
+    }
+    assert!(s.save_state().unwrap() == restored.save_state().unwrap());
+}
+
+#[test]
 fn invalid_configuration_halts_at_store() {
     for (address, value, reason) in [
         (CTRL, 2, "HFNMIENA"),

@@ -15,12 +15,12 @@ struct Region {
     attr: u32,
 }
 
-const ATTR: u32 = 0x173f_ffff;
+const ATTR: u32 = 0x173f_ff3f;
 impl Region {
     fn size(self) -> u64 {
         2u64 << ((self.attr >> 1) & 31)
     }
-    fn validate(self) -> Result<(), &'static str> {
+    fn validate(self, check_alignment: bool) -> Result<(), &'static str> {
         if self.attr & 1 == 0 {
             return Ok(());
         }
@@ -30,7 +30,7 @@ impl Region {
         if self.attr >> 24 & 7 == 4 {
             return Err("unsupported MPU AP=100");
         }
-        if !u64::from(self.base).is_multiple_of(self.size()) {
+        if check_alignment && !u64::from(self.base).is_multiple_of(self.size()) {
             return Err("unsupported MPU base alignment");
         }
         Ok(())
@@ -157,6 +157,16 @@ impl<const N: usize> Pmsa<N> {
         Ok(())
     }
     pub fn validate(&self) -> Result<(), &'static str> {
+        self.validate_regions(true)
+    }
+
+    /// A snapshot can fall between CMSIS's RBAR and RASR stores, while
+    /// the new base is still paired with the old SIZE.
+    pub fn validate_restored(&self) -> Result<(), &'static str> {
+        self.validate_regions(false)
+    }
+
+    fn validate_regions(&self, check_alignment: bool) -> Result<(), &'static str> {
         if self.rnr as usize >= N {
             return Err("unsupported MPU RNR");
         }
@@ -168,7 +178,7 @@ impl<const N: usize> Pmsa<N> {
                 return Err("invalid MPU reserved bits");
             }
             if self.enabled() {
-                r.validate()?;
+                r.validate(check_alignment)?;
             }
         }
         Ok(())
