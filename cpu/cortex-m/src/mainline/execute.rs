@@ -249,55 +249,84 @@ fn store_words_slow<Ctx, B: BusAccessor<Ctx>>(
     Ok(())
 }
 
+#[derive(Clone, Copy)]
+pub(super) struct MultipleTransfer {
+    load: bool,
+    rn: u8,
+    list: u16,
+    wback: bool,
+    decrement_before: bool,
+}
+
+impl MultipleTransfer {
+    #[inline(always)]
+    pub(super) fn decode(insn: &DecodedInsn) -> Self {
+        let (load, rn, list, wback, decrement_before) = match *insn {
+            DecodedInsn::Ldm { rn, register_list } => {
+                // A loaded Rn wins over writeback in the narrow encoding.
+                (
+                    true,
+                    rn,
+                    u16::from(register_list),
+                    register_list & (1 << rn) == 0,
+                    false,
+                )
+            }
+            DecodedInsn::Stm { rn, register_list } => {
+                (false, rn, u16::from(register_list), true, false)
+            }
+            DecodedInsn::Push { register_list, lr } => (
+                false,
+                13,
+                u16::from(register_list) | (u16::from(lr) << 14),
+                true,
+                true,
+            ),
+            DecodedInsn::Pop { register_list, pc } => (
+                true,
+                13,
+                u16::from(register_list) | (u16::from(pc) << 15),
+                true,
+                false,
+            ),
+            DecodedInsn::LdmW {
+                rn,
+                register_list,
+                wback,
+                decrement_before,
+            } => (true, rn, register_list, wback, decrement_before),
+            DecodedInsn::StmW {
+                rn,
+                register_list,
+                wback,
+                decrement_before,
+            } => (false, rn, register_list, wback, decrement_before),
+            _ => unreachable!("expected a multiple register transfer"),
+        };
+        Self {
+            load,
+            rn,
+            list,
+            wback,
+            decrement_before,
+        }
+    }
+}
+
 #[inline(never)]
-fn transfer_registers<Ctx, B: BusAccessor<Ctx>, P: MainlineProfile>(
+pub(super) fn transfer_registers<Ctx, B: BusAccessor<Ctx>, P: MainlineProfile>(
     state: &mut CpuState<P>,
     bus: &mut B,
     ctx: &Ctx,
-    insn: &DecodedInsn,
+    transfer: MultipleTransfer,
 ) -> Result<bool, CpuError<P>> {
-    let (load, rn, list, wback, decrement_before) = match *insn {
-        DecodedInsn::Ldm { rn, register_list } => {
-            // A loaded Rn wins over writeback in the narrow encoding.
-            (
-                true,
-                rn,
-                u16::from(register_list),
-                register_list & (1 << rn) == 0,
-                false,
-            )
-        }
-        DecodedInsn::Stm { rn, register_list } => {
-            (false, rn, u16::from(register_list), true, false)
-        }
-        DecodedInsn::Push { register_list, lr } => (
-            false,
-            13,
-            u16::from(register_list) | (u16::from(lr) << 14),
-            true,
-            true,
-        ),
-        DecodedInsn::Pop { register_list, pc } => (
-            true,
-            13,
-            u16::from(register_list) | (u16::from(pc) << 15),
-            true,
-            false,
-        ),
-        DecodedInsn::LdmW {
-            rn,
-            register_list,
-            wback,
-            decrement_before,
-        } => (true, rn, register_list, wback, decrement_before),
-        DecodedInsn::StmW {
-            rn,
-            register_list,
-            wback,
-            decrement_before,
-        } => (false, rn, register_list, wback, decrement_before),
-        _ => unreachable!("expected a multiple register transfer"),
-    };
+    let MultipleTransfer {
+        load,
+        rn,
+        list,
+        wback,
+        decrement_before,
+    } = transfer;
     let mut list = u32::from(list);
     let count = list.count_ones();
     let base = state.read_reg(rn);
@@ -2357,7 +2386,9 @@ fn dispatch_non_hot<Ctx, B: BusAccessor<Ctx>, P: MainlineProfile>(
         | DecodedInsn::Push { .. }
         | DecodedInsn::Pop { .. }
         | DecodedInsn::LdmW { .. }
-        | DecodedInsn::StmW { .. } => transfer_registers(state, bus, ctx, insn),
+        | DecodedInsn::StmW { .. } => {
+            transfer_registers(state, bus, ctx, MultipleTransfer::decode(insn))
+        }
         vfp_memory_kinds!() | vfp_register_kinds!() => {
             execute_vfp_body(state, bus, ctx, ports, insn)
         }
@@ -2954,7 +2985,7 @@ fn execute_vfp_registers<P: MainlineProfile>(
 /// pre/post-index writeback.
 #[allow(clippy::too_many_arguments)]
 #[inline(always)]
-fn execute_load_store_imm<Ctx, B: BusAccessor<Ctx>, P: MainlineProfile>(
+pub(super) fn execute_load_store_imm<Ctx, B: BusAccessor<Ctx>, P: MainlineProfile>(
     state: &mut CpuState<P>,
     bus: &mut B,
     ctx: &Ctx,
@@ -3095,7 +3126,7 @@ fn write32_unaligned<Ctx, B: BusAccessor<Ctx>>(
 
 /// Perform the actual memory access for a Thumb-2 32-bit load/store single.
 #[inline(always)]
-fn execute_load_store_at<Ctx, B: BusAccessor<Ctx>, P: MainlineProfile>(
+pub(super) fn execute_load_store_at<Ctx, B: BusAccessor<Ctx>, P: MainlineProfile>(
     state: &mut CpuState<P>,
     bus: &mut B,
     ctx: &Ctx,

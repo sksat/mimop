@@ -415,7 +415,10 @@ impl Block {
             .fold(0, |flags, entry| flags | entry.flags);
         // Only the final prefix determines which jumps stay inside the block.
         block.fallthrough = pc.wrapping_add(block.len.into());
-        if block.runnable() && !block.mixed() && block.target != INDIRECT {
+        if block.runnable()
+            && !InsnFlags::from_bits(block.body_flags).has(InsnFlags::IT | InsnFlags::FAST_VFP)
+            && block.target != INDIRECT
+        {
             let end = if block.self_loop() { 0 } else { uop::EXIT };
             block.lowered = block.entries[..block.count as usize]
                 .iter()
@@ -640,12 +643,11 @@ pub fn execute_passes<
     debug_assert!(budget > 0 && block.runnable());
     debug_assert_eq!(block.linear(), LINEAR);
     if block.lowered {
-        debug_assert!(!MIXED && !block.mixed());
-        debug_assert!(!InsnFlags::from_bits(block.body_flags).has(InsnFlags::IT));
+        debug_assert!(
+            !InsnFlags::from_bits(block.body_flags).has(InsnFlags::IT | InsnFlags::FAST_VFP)
+        );
         debug_assert_ne!(block.end(), BlockEnd::Indirect);
-        let run = execute_lowered(&mut state.reg, block, start, budget);
-        debug_assert!(matches!(run.stop, BlockStop::Budget | BlockStop::Ended));
-        return run;
+        return execute_lowered::<MIXED, _, _, _>(state, bus, ctx, block, start, budget, fused);
     }
     let body = block.instructions();
     let mut pass = &body[start..];
@@ -764,20 +766,62 @@ pub fn execute_passes<
     }
 }
 
-// Keep the bus and all fallible paths outside this loop. The index alone
-// identifies the next PC, even when a deadline lands on a taken jump.
+// The index identifies the first unretired instruction even on a fault or
+// when a deadline lands on a taken jump.
 #[inline(never)]
-fn execute_lowered<P: MainlineProfile>(
-    regs: &mut super::state::Registers<P>,
+fn execute_lowered<const MIXED: bool, Ctx, B: BlockMemory<Ctx, MIXED>, P: MainlineProfile>(
+    state: &mut CpuState<P>,
+    bus: &mut B,
+    ctx: &Ctx,
     block: &Block,
     start: usize,
     budget: u64,
+    fused: &mut FusedState<P>,
 ) -> BlockRun {
+    let mut early_stop = None;
     let mut index = start as u8;
     let mut retired = 0;
     while index < block.count && retired < budget {
         let op = block.uops[index as usize & (MAX_BLOCK_INSNS - 1)];
-        index = op.execute(regs, index + 1);
+        if MIXED && op.is_memory() {
+            #[cfg(debug_assertions)]
+            let saved = IntRegisters::save(&state.reg);
+            #[cfg(debug_assertions)]
+            let monitor = state.local_monitor;
+            #[cfg(debug_assertions)]
+            let fp = (state.s, state.fpscr);
+            let result = op.execute_memory(state, bus, ctx);
+            #[cfg(debug_assertions)]
+            {
+                debug_assert_eq!((state.s, state.fpscr), fp);
+                debug_assert!(result.is_err() || !bus.declined());
+                if result.is_err() {
+                    debug_assert!(IntRegisters::save(&state.reg) == saved);
+                    debug_assert_eq!(state.local_monitor, monitor);
+                } else if !super::decode_cache::sp_checked_in_body(
+                    &block.entries[index as usize].insn,
+                ) {
+                    debug_assert_eq!(state.sp_main(), saved.sp_main());
+                    debug_assert_eq!(state.sp_process(), saved.sp_process());
+                }
+            }
+            if let Err(error) = result {
+                early_stop = Some(if bus.declined() {
+                    BlockStop::Declined
+                } else {
+                    BlockStop::Fault(fused.fault(error))
+                });
+                break;
+            }
+            index += 1;
+            if bus.code_written() {
+                retired += 1;
+                early_stop = Some(BlockStop::CodeWritten);
+                break;
+            }
+        } else {
+            index = op.execute(&mut state.reg, index + 1);
+        }
         retired += 1;
     }
     let pc = match index {
@@ -787,14 +831,14 @@ fn execute_lowered<P: MainlineProfile>(
             .pc
             .wrapping_add(block.entries[i as usize].offset.into()),
     };
-    regs.set_pc(pc);
+    state.set_pc(pc);
     BlockRun {
         retired,
-        stop: if retired == budget {
+        stop: early_stop.unwrap_or(if retired == budget {
             BlockStop::Budget
         } else {
             BlockStop::Ended
-        },
+        }),
     }
 }
 
@@ -925,9 +969,10 @@ impl<P: MainlineProfile> BlockCache<P> {
 
 #[cfg(test)]
 mod tests {
+    use super::super::execute::CpuError;
     use super::super::{CortexM3, CortexM4F, test_profile::TestProfile};
     use super::*;
-    use essiun_core::bus::{BusError, MockBus};
+    use essiun_core::bus::{AccessWidth, BusAccessKind, BusError, MockBus, width_bytes};
     use proptest::prelude::*;
 
     fn differential(block: &Block, initial: &CpuState<TestProfile>, max_budget: u64) {
@@ -986,7 +1031,9 @@ mod tests {
                 let code = [hw, second];
                 let len = if is_32bit_prefix(hw) { 2 } else { 1 };
                 let block = Block::build::<TestProfile>(pc, &bytes(&code[..len]));
-                if block.lowered {
+                if block.lowered && block.mixed() {
+                    mixed_differential(&block, &state, 3);
+                } else if block.lowered {
                     differential(&block, &state, 3);
                 }
             };
@@ -1073,13 +1120,16 @@ mod tests {
     #[test]
     fn uop_fallback_is_whole_block() {
         for tail in [
-            &[0xbf08, 0x2001][..], // IT
-            &[0x6800],             // load
-            &[0x4770],             // BX LR
-            &[0x4678],             // MOV from PC
-            &[0xfbb1, 0xf2f0],     // UDIV
-            &[0xfb91, 0xf2f0],     // SDIV
-            &[0xea81, 0x020f],     // EOR with PC
+            &[0xbf08, 0x2001][..],     // IT
+            &[0x6800, 0xee30, 0x0a00], // load and VFP
+            &[0xf851, 0x0e04],         // LDRT
+            &[0xf841, 0x0e04],         // STRT
+            &[0x6808, 0xfbb1, 0xf2f0], // load and UDIV
+            &[0x4770],                 // BX LR
+            &[0x4678],                 // MOV from PC
+            &[0xfbb1, 0xf2f0],         // UDIV
+            &[0xfb91, 0xf2f0],         // SDIV
+            &[0xea81, 0x020f],         // EOR with PC
         ] {
             let mut code = vec![0x3001];
             code.extend(tail);
@@ -1707,54 +1757,306 @@ mod tests {
         assert!(Block::build::<TestProfile>(0, &bytes(&[0x4770])).runnable());
     }
 
-    #[derive(Default)]
+    const RAM: u32 = 0x1000;
+    const SIZE: usize = 512;
+
     struct TestBlockBus {
-        declined: bool,
+        ram: MockBus,
+        code: std::ops::Range<u32>,
+        declined: std::cell::Cell<bool>,
         code_written: bool,
+        forbid_transfer: bool,
+    }
+
+    impl Default for TestBlockBus {
+        fn default() -> Self {
+            let mut ram = MockBus::new(RAM, SIZE);
+            ram.load(
+                RAM,
+                &std::array::from_fn::<_, SIZE, _>(|i| (i as u8).wrapping_mul(37)),
+            );
+            Self {
+                ram,
+                code: RAM..RAM + 2,
+                declined: false.into(),
+                code_written: false,
+                forbid_transfer: false,
+            }
+        }
+    }
+
+    impl TestBlockBus {
+        fn check(&self, address: u32, len: u32) -> Result<(), BusError> {
+            if address.wrapping_sub(RAM) <= SIZE as u32 - len {
+                return Ok(());
+            }
+            self.declined.set(true);
+            Err(BusError::Unmapped { address })
+        }
     }
 
     impl BlockMemory<()> for TestBlockBus {
         fn declined(&self) -> bool {
-            self.declined
+            self.declined.get()
         }
         fn code_written(&self) -> bool {
             self.code_written
         }
     }
 
+    macro_rules! scalar {
+        ($read:ident, $write:ident, $ty:ty) => {
+            fn $read(&mut self, ctx: &(), addr: u32) -> Result<$ty, BusError> {
+                self.check(addr, size_of::<$ty>() as u32)?;
+                self.ram.$read(ctx, addr)
+            }
+            fn $write(&mut self, ctx: &(), addr: u32, value: $ty) -> Result<(), BusError> {
+                let len = size_of::<$ty>() as u32;
+                self.check(addr, len)?;
+                self.ram.$write(ctx, addr, value)?;
+                self.code_written |= addr < self.code.end && self.code.start < addr + len;
+                Ok(())
+            }
+        };
+    }
+
     impl BusAccessor<()> for TestBlockBus {
+        scalar!(read8, write8, u8);
+        scalar!(read16, write16, u16);
+        scalar!(read32, write32, u32);
+
+        fn read_sysreg32(&mut self, _: &(), _: u32) -> Result<u32, BusError> {
+            Ok(0)
+        }
+        fn probe_unaligned(
+            &self,
+            _: &(),
+            addr: u32,
+            width: AccessWidth,
+            _: BusAccessKind,
+        ) -> Result<(), BusError> {
+            self.check(addr, width_bytes(width))
+        }
         fn write_words_fast(&mut self, _: &(), _: u32, _: &[u32]) -> bool {
-            panic!("stack limit must precede fast stores")
+            assert!(
+                !self.forbid_transfer,
+                "stack limit must precede fast stores"
+            );
+            false
         }
         fn probe_words(
             &self,
             _: &(),
-            _: u32,
-            _: u32,
-            _: essiun_core::bus::BusAccessKind,
+            addr: u32,
+            count: u32,
+            _: BusAccessKind,
         ) -> Result<(), BusError> {
-            panic!("stack limit must precede preflight")
+            assert!(!self.forbid_transfer, "stack limit must precede preflight");
+            self.check(addr, 4 * count)
         }
+    }
 
-        fn read32(&mut self, _: &(), address: u32) -> Result<u32, BusError> {
-            self.declined = true;
-            Err(BusError::Unmapped { address })
+    #[derive(Debug, PartialEq)]
+    enum Stop {
+        Budget,
+        Ended,
+        Declined,
+        CodeWritten,
+        Fault(CpuError<TestProfile>),
+    }
+
+    fn mixed_run(
+        block: &Block,
+        initial: &CpuState<TestProfile>,
+        start: usize,
+        budget: u64,
+    ) -> (CpuState<TestProfile>, u64, Stop, TestBlockBus) {
+        let mut state = initial.clone();
+        state.set_pc(block.pc.wrapping_add(block.entries[start].offset.into()));
+        let mut bus = TestBlockBus {
+            code: block.code_range(),
+            ..Default::default()
+        };
+        let mut fused = FusedState::new();
+        let run = execute_block::<true, _, _, _>(
+            &mut state,
+            &mut bus,
+            &(),
+            &mut (),
+            block,
+            start,
+            budget,
+            &mut fused,
+        );
+        let stop = match run.stop {
+            BlockStop::Budget => Stop::Budget,
+            BlockStop::Ended => Stop::Ended,
+            BlockStop::Declined => Stop::Declined,
+            BlockStop::CodeWritten => Stop::CodeWritten,
+            BlockStop::Fault(outcome) => Stop::Fault(fused.finish(outcome).unwrap_err()),
+            _ => panic!("unexpected integer block exit"),
+        };
+        (state, run.retired, stop, bus)
+    }
+
+    fn mixed_differential(block: &Block, initial: &CpuState<TestProfile>, max_budget: u64) {
+        assert!(block.lowered && block.mixed());
+        let mut reference = block.clone();
+        reference.lowered = false;
+        for start in 0..block.instructions().len() {
+            for budget in 1..=max_budget {
+                let snapshot = |b: &Block| {
+                    let (state, retired, stop, bus) = mixed_run(b, initial, start, budget);
+                    (
+                        state,
+                        retired,
+                        stop,
+                        bus.ram.peek(RAM, SIZE).to_vec(),
+                        bus.ram.access_log().to_vec(),
+                    )
+                };
+                assert_eq!(
+                    snapshot(block),
+                    snapshot(&reference),
+                    "start={start} budget={budget} {:?}",
+                    block.entries[start].insn
+                );
+            }
         }
-        fn write32(&mut self, _: &(), address: u32, _: u32) -> Result<(), BusError> {
-            self.code_written |= address == 0x1000;
-            Ok(())
+    }
+
+    fn memory_block(pc: u32, code: &[u16]) -> Block {
+        let block = Block::build::<TestProfile>(pc, &bytes(code));
+        assert_eq!(block.byte_len(), 2 * code.len(), "{code:x?}");
+        assert!(block.lowered && block.mixed(), "{code:x?}");
+        block
+    }
+
+    proptest! {
+        #[test]
+        fn uop_memory_passes(r in any::<[u32; 16]>(), flags: u32,
+            choices in prop::collection::vec(any::<u8>(), 1..14), back: bool, jump: bool) {
+            let mut state = alu_state(r, flags);
+            state.r[4] = 0x1100;
+            state.r[5] = [0x1140, 0x1141, 0x11fc, 0x1200, 0x4000_0000, RAM][r[5] as usize % 6];
+            state.r[6] &= 7;
+            state.set_sp_main(0x1180);
+            state.set_sp_process(0x11c0);
+            state.set_control(flags as u8 & 2);
+            state.local_monitor = Some(super::super::state::ExclusiveTag { addr: 0x1100, size: 4 });
+
+            // Keep data in low registers so most sequences retain usable bases.
+            let ops: &[&[u16]] = &[
+                &[0x3001], &[0x4051], &[0x1c53], &[0x6860], &[0x6061], &[0x7062], &[0x7863],
+                &[0x8060], &[0x8861], &[0x51a0], &[0x53a1], &[0x55a2], &[0x57a3], &[0x59a0],
+                &[0x5ba1], &[0x5da2], &[0x5fa3], &[0x9001], &[0x9901], &[0x4a18], &[0x6828],
+                &[0x6029], &[0xb503], &[0xbc03], &[0xcc03], &[0xc403], &[0xf854, 0x0b04],
+                &[0xf844, 0x1d04], &[0xf854, 0x2026], &[0xf934, 0x3016], &[0xf8df, 0x0050],
+                &[0xe9df, 0x0110], &[0xe9e4, 0x2302], &[0xe8f4, 0x0102], &[0xe92d, 0x4103],
+                &[0xe8bd, 0x4103], &[0xe8b4, 0x0003], &[0xe925, 0x0003], &[0xe9c5, 0x0100],
+            ];
+            let mut code = vec![if jump { 0xd100 } else { 0x3001 }, 0x6821];
+            for choice in choices {
+                code.extend_from_slice(ops[choice as usize % ops.len()]);
+            }
+            if back {
+                code.push(0xe000 | (0u16.wrapping_sub(code.len() as u16 + 2) & 0x7ff));
+            }
+            mixed_differential(&memory_block(RAM + (flags & 2), &code), &state, 40);
         }
-        fn read8(&mut self, _: &(), _: u32) -> Result<u8, BusError> {
-            unreachable!()
+    }
+
+    fn check_memory(
+        code: &[u16],
+        state: &CpuState<TestProfile>,
+    ) -> (CpuState<TestProfile>, u64, Stop, TestBlockBus) {
+        let block = memory_block(RAM, code);
+        mixed_differential(&block, state, 40);
+        mixed_run(&block, state, 0, 40)
+    }
+
+    #[test]
+    fn uop_writeback_and_alignment() {
+        for hw in [0xf854, 0xf844] {
+            for second in [0x4b04, 0x4f04] {
+                assert!(!Block::build::<TestProfile>(RAM, &bytes(&[hw, second])).runnable());
+            }
         }
-        fn read16(&mut self, _: &(), _: u32) -> Result<u16, BusError> {
-            unreachable!()
+        assert!(!Block::build::<TestProfile>(RAM, &bytes(&[0xe8bd, 0x2001])).runnable());
+        let mut state = CpuState::<TestProfile>::default();
+        state.set_sp_main(0x1180);
+        state.r[4] = 0x1100;
+        state.r[5] = 0x1101;
+
+        for code in [
+            &[0xf854, 0x0b04][..],
+            &[0xf844, 0x0f04],
+            &[0xe9e4, 0x0101],
+            &[0xe8f4, 0x0101],
+        ] {
+            let (s, _, stop, _) = check_memory(code, &state);
+            assert_eq!(stop, Stop::Ended);
+            assert_eq!(s.r[4], 0x1104);
         }
-        fn write8(&mut self, _: &(), _: u32, _: u8) -> Result<(), BusError> {
-            unreachable!()
+        let (s, _, _, bus) = check_memory(&[0xcc11], &state);
+        assert_eq!(s.r[4], bus.ram.peek_u32(0x1104));
+        let (s, _, _, bus) = check_memory(&[0x6828], &state);
+        assert_eq!(s.r[0], bus.ram.peek_u32(0x1101));
+        for code in [&[0xe9d5, 0x0100][..], &[0xcd03]] {
+            assert!(matches!(
+                check_memory(code, &state).2,
+                Stop::Fault(CpuError::BusError(BusError::Alignment { .. }))
+            ));
         }
-        fn write16(&mut self, _: &(), _: u32, _: u16) -> Result<(), BusError> {
-            unreachable!()
+    }
+
+    #[test]
+    fn uop_stack_limits() {
+        let mut state = CpuState::<TestProfile>::default();
+        state.set_sp_main(0x1180);
+        state.msplim = 0x1180;
+        assert!(matches!(
+            check_memory(&[0xb401], &state).2,
+            Stop::Fault(CpuError::StackLimit { .. })
+        ));
+        assert_eq!(check_memory(&[0xbc01], &state).0.sp_main(), 0x1184);
+        state.msplim = 0x1188;
+        assert!(matches!(
+            check_memory(&[0xbc01], &state).2,
+            Stop::Fault(CpuError::StackLimit { .. })
+        ));
+    }
+
+    #[test]
+    fn uop_code_write_and_decline() {
+        let mut state = CpuState::<TestProfile>::default();
+        state.r[4] = RAM;
+        let (s, n, stop, _) = check_memory(&[0x3001, 0x6020, 0x3001], &state);
+        assert_eq!((s.pc(), n, stop), (RAM + 4, 2, Stop::CodeWritten));
+        for addr in [0x11fc, 0x4000_0000] {
+            state.r[4] = addr;
+            let (s, n, stop, bus) = check_memory(&[0x3001, 0xe8e4, 0x0102, 0x3001], &state);
+            assert_eq!(
+                (s.pc(), s.r[4], n, stop),
+                (RAM + 2, addr, 1, Stop::Declined)
+            );
+            assert!(bus.ram.access_log().is_empty());
+        }
+    }
+
+    #[test]
+    fn uop_pc_relative_memory() {
+        let mut state = CpuState::<TestProfile>::default();
+        state.r[4] = 0x100;
+        check_memory(&[0x3001, 0xf854, 0x000f], &state);
+        for pc in [RAM, RAM + 2] {
+            let block = memory_block(pc, &[0x3001, 0x4810, 0xf8df, 0x1040, 0xe9df, 0x2310]);
+            mixed_differential(&block, &state, 40);
+            let (s, _, stop, bus) = mixed_run(&block, &state, 0, 40);
+            assert_eq!(stop, Stop::Ended);
+            for (reg, offset) in [(0, 2), (1, 4), (2, 8), (3, 12)] {
+                assert_eq!(s.r[reg], bus.ram.peek_u32(((pc + offset + 4) & !3) + 64));
+            }
         }
     }
 
@@ -1788,7 +2090,10 @@ mod tests {
         state.set_sp_main(0x1008);
         state.msplim = 0x1008;
         let block = Block::build::<TestProfile>(state.pc(), &bytes(&[0xb510]));
-        let mut bus = TestBlockBus::default();
+        let mut bus = TestBlockBus {
+            forbid_transfer: true,
+            ..Default::default()
+        };
         let mut fused = FusedState::new();
         let run = execute_block::<true, _, _, _>(
             &mut state,
@@ -1810,7 +2115,7 @@ mod tests {
         assert_eq!(run.retired, 0);
         assert_eq!(state.sp_main(), 0x1008);
         assert_eq!(state.pc(), 0x1000);
-        assert!(!bus.code_written && !bus.declined);
+        assert!(!bus.code_written && !bus.declined.get());
     }
 
     #[test]

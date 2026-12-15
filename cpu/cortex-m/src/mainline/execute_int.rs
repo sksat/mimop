@@ -24,6 +24,58 @@ use super::execute::{
 use super::state::{CpuState, ExclusiveTag};
 
 #[inline(always)]
+pub(super) fn load_dual_at<Ctx, B: BusAccessor<Ctx>, P: MainlineProfile>(
+    state: &mut CpuState<P>,
+    bus: &mut B,
+    ctx: &Ctx,
+    rt: u8,
+    rt2: u8,
+    addr: u32,
+) -> Result<(), CpuError<P>> {
+    preflight_words(bus, ctx, addr, 2, BusAccessKind::Read)?;
+    let v1 = bus.read32(ctx, addr)?;
+    let v2 = bus.read32(ctx, addr.wrapping_add(4))?;
+    state.write_reg(rt, v1);
+    state.write_reg(rt2, v2);
+    Ok(())
+}
+
+#[inline(always)]
+pub(super) fn execute_dual<Ctx, B: BusAccessor<Ctx>, P: MainlineProfile>(
+    state: &mut CpuState<P>,
+    bus: &mut B,
+    ctx: &Ctx,
+    load: bool,
+    rt: u8,
+    rt2: u8,
+    rn: u8,
+    imm: i32,
+    index: bool,
+    wback: bool,
+) -> Result<(), CpuError<P>> {
+    let base = state.read_reg(rn);
+    let offset_addr = base.wrapping_add(imm as u32);
+    let addr = if index { offset_addr } else { base };
+    // LDRD/STRD need word alignment even with CCR.UNALIGN_TRP = 0
+    // (UNALIGNED otherwise); both words are preflighted so a fault
+    // on the second leaves no partial store.
+    if wback && rn == 13 {
+        check_sp_limit(state, bus, ctx, state.sp_is_main(), offset_addr)?;
+    }
+    if load {
+        load_dual_at(state, bus, ctx, rt, rt2, addr)?;
+    } else {
+        preflight_words(bus, ctx, addr, 2, BusAccessKind::Write)?;
+        bus.write32(ctx, addr, state.read_reg(rt))?;
+        bus.write32(ctx, addr.wrapping_add(4), state.read_reg(rt2))?;
+    }
+    if wback {
+        state.write_reg(rn, offset_addr);
+    }
+    Ok(())
+}
+
+#[inline(always)]
 pub(super) fn execute_hot<Ctx, B: BusAccessor<Ctx>, P: MainlineProfile>(
     state: &mut CpuState<P>,
     bus: &mut B,
@@ -51,33 +103,7 @@ pub(super) fn execute_hot<Ctx, B: BusAccessor<Ctx>, P: MainlineProfile>(
             index,
             wback,
         } => {
-            let base = state.read_reg(rn);
-            let offset_addr = base.wrapping_add(imm as u32);
-            let addr = if index { offset_addr } else { base };
-            // LDRD/STRD need word alignment even with CCR.UNALIGN_TRP = 0
-            // (UNALIGNED otherwise); both words are preflighted so a fault
-            // on the second leaves no partial store.
-            if wback && rn == 13 {
-                check_sp_limit(state, bus, ctx, state.sp_is_main(), offset_addr)?;
-            }
-            let kind = if load {
-                BusAccessKind::Read
-            } else {
-                BusAccessKind::Write
-            };
-            preflight_words(bus, ctx, addr, 2, kind)?;
-            if load {
-                let v1 = bus.read32(ctx, addr)?;
-                let v2 = bus.read32(ctx, addr.wrapping_add(4))?;
-                state.write_reg(rt, v1);
-                state.write_reg(rt2, v2);
-            } else {
-                bus.write32(ctx, addr, state.read_reg(rt))?;
-                bus.write32(ctx, addr.wrapping_add(4), state.read_reg(rt2))?;
-            }
-            if wback {
-                state.write_reg(rn, offset_addr);
-            }
+            execute_dual(state, bus, ctx, load, rt, rt2, rn, imm, index, wback)?;
             Ok(true)
         }
 
@@ -177,11 +203,7 @@ pub(super) fn execute<Ctx, B: BusAccessor<Ctx>, P: MainlineProfile>(
 
         DecodedInsn::LdrdLiteral { rt, rt2, imm } => {
             let addr = state.literal_base_pc().wrapping_add(imm as u32);
-            preflight_words(bus, ctx, addr, 2, BusAccessKind::Read)?;
-            let v1 = bus.read32(ctx, addr)?;
-            let v2 = bus.read32(ctx, addr.wrapping_add(4))?;
-            state.write_reg(rt, v1);
-            state.write_reg(rt2, v2);
+            load_dual_at(state, bus, ctx, rt, rt2, addr)?;
             Ok(true)
         }
 

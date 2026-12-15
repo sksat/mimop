@@ -1,16 +1,19 @@
-//! Infallible operations for complete, unpredicated integer blocks.
-//! FAST admission excludes SP/PC destinations. SP sources read the active
-//! bank directly. PC sources must be folded here or stay on the ordinary path.
+//! Unpredicated integer blocks keep PC implicit until exit. Fold every PC
+//! source while lowering, including literal bases and register offsets.
 
 use super::MainlineProfile;
 use super::decode::{
-    DataProcOp as D, DecodedInsn, ExtendOp, ImmShift, LongMulOp, MulOp, ReverseOp, ShiftType,
-    thumb_expand_imm_c,
+    DataProcOp as D, DecodedInsn, ExtendOp, ImmShift, LoadStoreOp as M, LongMulOp, MulOp,
+    ReverseOp, ShiftType, thumb_expand_imm_c,
 };
 use super::execute::{
-    add_with_carry, apply_imm_shift_c, asr_c, bitfield_mask, eval_condition, lsl_c, lsr_c, ror_c,
+    CpuError, MultipleTransfer, add_with_carry, apply_imm_shift_c, asr_c, bitfield_mask,
+    eval_condition, execute_load_store_at, execute_load_store_imm, lsl_c, lsr_c, ror_c,
+    transfer_registers,
 };
-use super::state::Registers;
+use super::execute_int::{execute_dual, load_dual_at};
+use super::state::{CpuState, Registers};
+use essiun_core::bus::BusAccessor;
 
 // A block has at most one external direct target. Zero is the back edge,
 // and the index just past the body is the (distinct) fallthrough.
@@ -24,7 +27,21 @@ pub(super) enum LogicFlags {
 }
 
 #[derive(Clone, Copy)]
+pub(super) enum DualMode {
+    Offset,
+    Pre,
+    Post,
+}
+
+#[derive(Clone, Copy)]
 pub(super) enum Uop {
+    Offset(M, u8, u8, u32),
+    Immediate(M, u8, u8, i16, bool, bool),
+    Register(M, u8, u8, u8, u8),
+    Literal(M, u8, u32),
+    DualLiteral(u8, u8, u32),
+    Dual(bool, u8, u8, u8, i16, DualMode),
+    Multiple(MultipleTransfer),
     Nop,
     Jump(u8),
     Cond(u8, u8),
@@ -86,7 +103,74 @@ pub(super) fn lower(insn: &DecodedInsn, addr: u32, width: u8, dest: u8) -> Optio
     const PLAIN: ImmShift = ImmShift::None;
     use Uop as U;
 
+    let literal = |offset| (addr.wrapping_add(4) & !3).wrapping_add(offset);
     Some(match *insn {
+        LdrImm { rt, rn, imm5 } => U::Offset(M::Ldr, rt, rn, u32::from(imm5) * 4),
+        StrImm { rt, rn, imm5 } => U::Offset(M::Str, rt, rn, u32::from(imm5) * 4),
+        LdrbImm { rt, rn, imm5 } => U::Offset(M::Ldrb, rt, rn, imm5.into()),
+        StrbImm { rt, rn, imm5 } => U::Offset(M::Strb, rt, rn, imm5.into()),
+        LdrhImm { rt, rn, imm5 } => U::Offset(M::Ldrh, rt, rn, u32::from(imm5) * 2),
+        StrhImm { rt, rn, imm5 } => U::Offset(M::Strh, rt, rn, u32::from(imm5) * 2),
+        LdrSpImm { rt, imm8 } => U::Offset(M::Ldr, rt, 13, u32::from(imm8) * 4),
+        StrSpImm { rt, imm8 } => U::Offset(M::Str, rt, 13, u32::from(imm8) * 4),
+        LdrReg { rt, rn, rm } => U::Register(M::Ldr, rt, rn, rm, 0),
+        StrReg { rt, rn, rm } => U::Register(M::Str, rt, rn, rm, 0),
+        LdrbReg { rt, rn, rm } => U::Register(M::Ldrb, rt, rn, rm, 0),
+        StrbReg { rt, rn, rm } => U::Register(M::Strb, rt, rn, rm, 0),
+        LdrhReg { rt, rn, rm } => U::Register(M::Ldrh, rt, rn, rm, 0),
+        StrhReg { rt, rn, rm } => U::Register(M::Strh, rt, rn, rm, 0),
+        LdrsbReg { rt, rn, rm } => U::Register(M::Ldrsb, rt, rn, rm, 0),
+        LdrshReg { rt, rn, rm } => U::Register(M::Ldrsh, rt, rn, rm, 0),
+        LdrLiteral { rt, imm8 } => U::Literal(M::Ldr, rt, literal(u32::from(imm8) * 4)),
+        LoadStoreLiteral { op, rt, imm } if rt != 15 => U::Literal(op, rt, literal(imm as u32)),
+        LoadStoreImm {
+            op,
+            rt,
+            rn,
+            imm,
+            index,
+            wback,
+            unpriv: false,
+        } if rt != 15 => U::Immediate(op, rt, rn, imm as i16, index, wback),
+        LoadStoreReg {
+            op,
+            rt,
+            rn,
+            rm,
+            shift,
+        } if rt != 15 => {
+            // The ordinary register-offset path reads raw R15, unlike a literal.
+            if rm == 15 {
+                U::Offset(op, rt, rn, addr << shift)
+            } else {
+                U::Register(op, rt, rn, rm, shift)
+            }
+        }
+        LdrdLiteral { rt, rt2, imm } => U::DualLiteral(rt, rt2, literal(imm as u32)),
+        LoadStoreDual {
+            load,
+            rt,
+            rt2,
+            rn,
+            imm,
+            index,
+            wback,
+        } => {
+            let mode = match (index, wback) {
+                (true, false) => DualMode::Offset,
+                (true, true) => DualMode::Pre,
+                (false, true) => DualMode::Post,
+                _ => return None,
+            };
+            U::Dual(load, rt, rt2, rn, imm as i16, mode)
+        }
+        Push { .. }
+        | Pop { pc: false, .. }
+        | Ldm { .. }
+        | Stm { .. }
+        | LdmW { .. }
+        | StmW { .. } => U::Multiple(MultipleTransfer::decode(insn)),
+
         Nop => U::Nop,
         BranchCond { cond, .. } | BranchCondWide { cond, .. } => U::Cond(cond, dest),
         BranchUncond { .. } | BranchUncondWide { .. } => U::Jump(dest),
@@ -348,10 +432,71 @@ fn acc<P: MainlineProfile>(r: &Registers<P>, lo: u8, hi: u8) -> u64 {
 
 impl Uop {
     #[inline(always)]
+    pub(super) fn is_memory(self) -> bool {
+        use Uop::*;
+        matches!(
+            self,
+            Offset(..)
+                | Immediate(..)
+                | Register(..)
+                | Literal(..)
+                | DualLiteral(..)
+                | Dual(..)
+                | Multiple(..)
+        )
+    }
+
+    #[inline(always)]
+    pub(super) fn execute_memory<Ctx, B: BusAccessor<Ctx>, P: MainlineProfile>(
+        self,
+        state: &mut CpuState<P>,
+        bus: &mut B,
+        ctx: &Ctx,
+    ) -> Result<(), CpuError<P>> {
+        use Uop::*;
+        let (op, rt, addr) = match self {
+            Offset(op, t, n, offset) => (op, t, state.read_reg(n).wrapping_add(offset)),
+            Register(op, t, n, m, shift) => (
+                op,
+                t,
+                state.read_reg(n).wrapping_add(state.read_reg(m) << shift),
+            ),
+            Literal(op, t, addr) => (op, t, addr),
+            Immediate(op, t, n, imm, index, wback) => {
+                return execute_load_store_imm(state, bus, ctx, op, t, n, imm.into(), index, wback);
+            }
+            DualLiteral(t, t2, addr) => return load_dual_at(state, bus, ctx, t, t2, addr),
+            Dual(load, t, t2, n, imm, mode) => {
+                return execute_dual(
+                    state,
+                    bus,
+                    ctx,
+                    load,
+                    t,
+                    t2,
+                    n,
+                    imm.into(),
+                    !matches!(mode, DualMode::Post),
+                    !matches!(mode, DualMode::Offset),
+                );
+            }
+            Multiple(transfer) => {
+                let advance = transfer_registers(state, bus, ctx, transfer)?;
+                debug_assert!(advance);
+                return Ok(());
+            }
+            _ => unreachable!("expected memory operation"),
+        };
+        execute_load_store_at(state, bus, ctx, op, rt, addr)
+    }
+
+    #[inline(always)]
     pub(super) fn execute<P: MainlineProfile>(self, r: &mut Registers<P>, next: u8) -> u8 {
         use Uop::*;
         let c = r.apsr.c;
         match self {
+            Offset(..) | Immediate(..) | Register(..) | Literal(..) | DualLiteral(..)
+            | Dual(..) | Multiple(..) => unreachable!("expected register operation"),
             Nop => {}
             Jump(dest) => return dest,
             Cond(cond, dest) => {
