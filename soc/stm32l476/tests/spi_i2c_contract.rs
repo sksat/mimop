@@ -100,6 +100,8 @@ fn cs_and_mid_transfer_restore() {
     s.run_until(Tick(10));
     let mut b = common::program(&[0xe7fe]);
     b.restore_state(&s.save_state().unwrap()).unwrap();
+    assert!(s.bus().next_event().is_some());
+    assert_eq!(s.bus().next_event(), b.bus().next_event());
     for sys in [&mut s, &mut b] {
         sys.run_until(Tick(31));
         assert!(sys.spi_port(Spi1).devices()[0].selected);
@@ -185,5 +187,22 @@ fn poll_only_side_effect_free_status() {
         (I2C3_BASE + 36, false),
     ] {
         assert_eq!(s.bus().is_poll_register(addr, AccessWidth::Word), allowed);
+    }
+}
+
+#[test]
+fn serial_read_boundaries_include_bit_band_accesses() {
+    use essiun_stm32_mainline::bus::MainlineBus;
+    let mut sys = common::program(&[0xe7fe]);
+    sys.cpu_write32(RCC_BASE + 0x60, 4096).unwrap();
+    for (address, needs_boundary) in [
+        (RCC_BASE, false),
+        (0x4001300c, true),
+        (0x42260180, true),
+        (RCC_BASE, false),
+    ] {
+        let mark = sys.bus().read_mark();
+        sys.cpu_read32(address).unwrap();
+        assert_eq!(sys.bus().read_needs_boundary(mark, address), needs_boundary);
     }
 }

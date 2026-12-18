@@ -147,7 +147,7 @@ impl ChannelDmaPort<7> for Stm32f103Bus {
                 self.read(address, width(n)).map_err(|_| DmaPortError)
             }
             Some(
-                Target::Flash(_)
+                Target::Flash
                 | Target::Sram(_)
                 | Target::Adc(0, adc::reg::DR)
                 | Target::Usart(_, usart::reg::DR),

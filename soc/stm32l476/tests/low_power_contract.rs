@@ -355,3 +355,29 @@ fn stop2_freezes_in_flight_spi_and_i2c() {
     s.run_until(Tick(10019));
     assert_eq!(s.cpu_read32(I2C1_BASE + 24).unwrap() & 16, 16);
 }
+
+#[test]
+fn stop2_restore_preserves_remaining_spi_ticks() {
+    use essiun_stm32l476::spi::{SpiDeviceModel, SpiId};
+    let mut live = deep(0xbf30, 2);
+    live.attach_spi_device(SpiId::Spi1, SpiDeviceModel::Loopback, None);
+    live.cpu_write32(RCC_BASE + 0x60, 1 | (1 << 12)).unwrap();
+    live.cpu_write32(SPI1_BASE, 0x344).unwrap();
+    live.cpu_write32(SPI1_BASE + 12, 0xab03).unwrap();
+    assert_eq!(live.bus().next_event(), Some(Tick(16)));
+    assert!(live.step_one());
+    live.run_until(Tick(100));
+    assert!(live.is_sleeping());
+    let mut restored = Stm32l476System::new(false);
+    restored.restore_state(&live.save_state().unwrap()).unwrap();
+    for machine in [&mut live, &mut restored] {
+        edge(machine);
+        machine.run_until(Tick(102));
+        assert_eq!(machine.bus().next_event(), Some(Tick(115)));
+        machine.run_until(Tick(115));
+        assert_eq!(machine.bus().next_event(), Some(Tick(131)));
+        machine.run_until(Tick(131));
+        assert_eq!(machine.cpu_read32(SPI1_BASE + 12), Ok(0xab03));
+    }
+    assert_eq!(live.save_state().unwrap(), restored.save_state().unwrap());
+}

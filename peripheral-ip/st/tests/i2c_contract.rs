@@ -406,3 +406,13 @@ fn master_state_rejects_stopf_and_add10() {
         assert!(controller.validate_restored().is_err());
     }
 }
+
+#[test]
+fn dma_enabled_tracks_cr2_and_reset() {
+    let mut bus = Bus::new();
+    assert!(!bus.controller.dma_enabled());
+    bus.write(CR2, CR2_DMAEN);
+    assert!(bus.controller.dma_enabled());
+    bus.controller.reset();
+    assert!(!bus.controller.dma_enabled());
+}

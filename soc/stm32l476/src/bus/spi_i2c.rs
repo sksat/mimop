@@ -10,6 +10,10 @@ use crate::{
 pub(super) struct Links {
     pub(super) spi: [Spi; 3],
     pub(super) i2c: [I2c; 3],
+    #[serde(skip)]
+    deadline: Option<Tick>,
+    #[serde(skip)]
+    cs: essiun_st_ip::spi_cs::ChipSelects,
     spi_ports: [SpiPort; 3],
     i2c_ports: [I2cPort; 3],
     // The IP latches each phase deadline. Stop freezes HCLK even mid-phase.
@@ -20,6 +24,8 @@ impl Links {
         Self {
             spi: SpiId::ALL.map(Spi::new),
             i2c: Default::default(),
+            deadline: None,
+            cs: Default::default(),
             spi_ports: Default::default(),
             i2c_ports: Default::default(),
             stopped_ticks: 0,
@@ -28,16 +34,23 @@ impl Links {
     pub(super) fn inherit_ports(&mut self, old: &mut Self) {
         self.spi_ports = std::mem::take(&mut old.spi_ports);
         self.i2c_ports = std::mem::take(&mut old.i2c_ports);
+        self.rebuild_cs();
     }
-    pub(super) fn deadline(&self) -> Option<Tick> {
+    fn refresh_deadline(&mut self) {
+        self.deadline = self.earliest_phase();
+    }
+    fn earliest_phase(&self) -> Option<Tick> {
         self.spi
             .iter()
             .filter_map(Spi::next_event)
             .chain(self.i2c.iter().filter_map(I2c::next_event))
-            .min()?
-            .0
-            .checked_add(self.stopped_ticks)
-            .map(Tick)
+            .min()
+    }
+    pub(super) fn deadline(&self) -> Option<Tick> {
+        self.deadline?.0.checked_add(self.stopped_ticks).map(Tick)
+    }
+    pub(super) fn rebuild_cs(&mut self) {
+        self.cs.rebuild(&self.spi_ports);
     }
 }
 impl Stm32l476Bus {
@@ -64,26 +77,22 @@ impl Stm32l476Bus {
             (p.index() * 16 + pin) as u16
         });
         let i = self.links.spi_ports[id.index()].attach(model, key);
-        self.refresh_cs();
+        self.links.rebuild_cs();
+        if let Some((port, _)) = cs {
+            let i = port.index();
+            self.links
+                .cs
+                .publish(&mut self.links.spi_ports, i, self.gpio[i].pad_levels());
+        }
         i
     }
     pub fn attach_i2c_device(&mut self, id: I2cId, model: I2cDeviceModel) -> usize {
         self.links.i2c_ports[id.index()].attach(model)
     }
-    pub(super) fn refresh_cs(&mut self) {
-        for i in 0..3 {
-            for j in 0..self.links.spi_ports[i].devices().len() {
-                let d = &self.links.spi_ports[i].devices()[j];
-                if let Some(key) = d.cs {
-                    let high = self.gpio[key as usize / 16].pad_levels() & (1 << (key % 16)) != 0;
-                    if d.selected == high {
-                        // A frame ending on the edge belongs to the previous selection.
-                        self.sync_spi(i);
-                        self.links.spi_ports[i].set_cs_level(key, high);
-                    }
-                }
-            }
-        }
+    pub(super) fn refresh_cs(&mut self, levels: &[u16; 8]) {
+        self.links
+            .cs
+            .sample(&mut self.links.spi_ports, |i| levels[i]);
     }
     fn sync_spi(&mut self, i: usize) {
         let now = self.link_time();
@@ -94,17 +103,20 @@ impl Stm32l476Bus {
         self.links.i2c[i].sync(now, &mut self.links.i2c_ports[i]);
     }
     pub(super) fn sync_due_links(&mut self) {
+        if self.links.deadline.is_none_or(|t| t > self.link_time()) {
+            return;
+        }
         let now = self.link_time();
         for i in 0..3 {
-            if self.links.spi[i].next_event() == Some(now) {
+            if self.links.spi[i].next_event().is_some_and(|t| t <= now) {
                 self.sync_spi(i);
-                self.dirty.links = true;
             }
-            if self.links.i2c[i].next_event() == Some(now) {
+            if self.links.i2c[i].next_event().is_some_and(|t| t <= now) {
                 self.sync_i2c(i);
-                self.dirty.links = true;
             }
         }
+        self.dirty.links = true;
+        self.links.refresh_deadline();
     }
     pub(super) fn reset_links(&mut self, off: u32, reset: u32) {
         let held =
@@ -137,6 +149,7 @@ impl Stm32l476Bus {
             i2c.set_kernel_ratio(self.rcc.hclk_hz(), kernel);
             i2c.set_clock_enabled(enabled, now);
         }
+        self.links.refresh_deadline();
     }
     pub(super) fn sample_links(&self, nvic: &mut Nvic) {
         for id in SpiId::ALL {
@@ -164,7 +177,7 @@ impl Stm32l476Bus {
         self.dirty.links = true;
         self.deadline.set(None);
         let spi = &mut self.links.spi[id.index()];
-        if let Some(v) = value {
+        let result = if let Some(v) = value {
             spi.write(off, v, lanes, now);
             if let Some(reason) = spi.unsupported() {
                 self.unsupported = Some(format!("unsupported STM32L476 {} {reason}", id.name()));
@@ -172,7 +185,9 @@ impl Stm32l476Bus {
             0
         } else {
             spi.read_lanes(off, lanes, now)
-        }
+        };
+        self.links.refresh_deadline();
+        result
     }
     pub(super) fn access_i2c(
         &mut self,
@@ -188,7 +203,7 @@ impl Stm32l476Bus {
             self.deadline.set(None);
         }
         let i2c = &mut self.links.i2c[id.index()];
-        if let Some(v) = value {
+        let result = if let Some(v) = value {
             i2c.write(off, v, lanes, now);
             if let Some(reason) = i2c.unsupported() {
                 self.unsupported = Some(format!("unsupported STM32L476 {} {reason}", id.name()));
@@ -196,7 +211,9 @@ impl Stm32l476Bus {
             0
         } else {
             i2c.read(off, now)
-        }
+        };
+        self.links.refresh_deadline();
+        result
     }
     pub(super) fn validate_links(&self) -> Result<(), StateError> {
         for id in SpiId::ALL {
@@ -223,7 +240,11 @@ impl Stm32l476Bus {
             }
         }
         if self.links.stopped_ticks > self.now.0
-            || self.links.deadline().is_some_and(|t| t <= self.now)
+            || self
+                .links
+                .earliest_phase()
+                .and_then(|t| t.0.checked_add(self.links.stopped_ticks).map(Tick))
+                .is_some_and(|t| t <= self.now)
         {
             return Err(StateError::InvalidState("STM32L476 SPI/I2C clock".into()));
         }

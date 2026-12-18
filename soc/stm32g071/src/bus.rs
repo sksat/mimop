@@ -135,6 +135,7 @@ impl Stm32g071Bus {
             && self.flash_key_phase <= 1
     }
     pub(crate) fn restore_caches(&mut self) {
+        self.serial.rebuild_caches();
         for tim in &mut self.tim {
             essiun_core::state::RestoreState::rebuild_caches(tim);
         }
@@ -326,7 +327,7 @@ impl Stm32g071Bus {
         }
         fresh.tick = now;
         fresh.serial.inherit(&mut self.serial, now);
-        fresh.serial.select(&fresh.gpio, now);
+        fresh.serial.select(&fresh.gpio);
         for timer in &mut fresh.tim {
             timer.set_clock(false, 1, now);
         }
@@ -341,6 +342,7 @@ impl Stm32g071Bus {
         self.gpio[port.index()].set_external(pin, level);
         self.next_due.set(None);
         self.pad_dirty = true;
+        self.serial.select_port(&self.gpio, port.index());
         self.sample_pad_inputs();
         self.sample_exti_edges();
     }
@@ -423,13 +425,15 @@ impl Stm32g071Bus {
         for timer in &mut self.tim {
             timer.sync(now);
         }
+        // A frame ending on a PWM edge belongs to the old selection.
+        self.serial.sync(now);
         self.route_timer_outputs();
         self.pad_dirty = true;
+        self.serial.select(&self.gpio);
         self.sample_pad_inputs();
         for u in &mut self.usart {
             u.sync(now);
         }
-        self.serial.sync(now);
         if self.rcc.gate(rcc::reg::APBENR2, 20) {
             self.adc.sync(
                 now.0,
@@ -539,7 +543,6 @@ impl Stm32g071Bus {
         }
     }
     fn sample_pad_inputs(&mut self) {
-        self.serial.select(&self.gpio, self.tick);
         if !self.timer_pads_configured {
             return;
         }
@@ -590,7 +593,7 @@ impl Stm32g071Bus {
             .usart
             .iter()
             .filter_map(Usart::next_event)
-            .chain(self.serial.events())
+            .chain(self.serial.deadline)
             .chain(dma_due)
             .chain(
                 self.rcc
@@ -1053,7 +1056,7 @@ impl Stm32g071Bus {
                         Some("unsupported STM32G071 TIM1/TIM15 kernel clock selection".into());
                 }
                 self.serial.clocks(&self.rcc, self.tick);
-                self.serial.select(&self.gpio, self.tick);
+                self.serial.select(&self.gpio);
                 self.refresh_tim_clocks();
                 if self.rcc.hclk_hz() > 24_000_000 && self.flash_if[0] & 7 == 0
                     || self.rcc.hclk_hz() > 48_000_000 && self.flash_if[0] & 7 < 2
@@ -1079,6 +1082,7 @@ impl Stm32g071Bus {
                     self.gpio[i].write(o & !3, shifted, lanes);
                     self.update_timer_pads_configured();
                     self.route_timer_outputs();
+                    self.serial.select_port(&self.gpio, i);
                     self.sample_pad_inputs();
                 }
             }
@@ -1155,7 +1159,7 @@ impl Stm32g071Bus {
                     }
                 }
                 self.route_timer_outputs();
-                self.serial.select(&self.gpio, self.tick);
+                self.serial.select(&self.gpio);
             }
             Target::Dma(o) => {
                 if self.rcc.gate(rcc::reg::AHBENR, 0)

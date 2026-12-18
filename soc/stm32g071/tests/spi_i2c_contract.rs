@@ -108,6 +108,8 @@ fn frame_before_cs_edge_and_concurrent_restore() {
     s.run_until(Tick(10));
     let mut t = machine();
     t.restore_state(&s.save_state().unwrap()).unwrap();
+    assert!(s.bus().next_event().is_some());
+    assert_eq!(s.bus().next_event(), t.bus().next_event());
     for m in [&mut s, &mut t] {
         m.run_until(Tick(16));
         m.cpu_write32(PA + 24, 16).unwrap();
@@ -203,4 +205,47 @@ fn timer_output_can_change_cs_before_the_first_deadline() {
     assert!(!b.spi_port(id).devices()[0].selected);
     b.set_tick(Tick(2));
     assert!(b.spi_port(id).devices()[0].selected);
+}
+
+#[test]
+fn held_spi_irq_repends_until_disabled() {
+    let mut s = machine();
+    s.cpu_write32(RCC + 64, 4096).unwrap();
+    s.cpu_write32(SPI, 0x344).unwrap();
+    s.cpu_write32(SPI + 4, 0x780).unwrap();
+    for (tick, expected) in [(4, true), (8, true), (12, false)] {
+        if !expected {
+            s.cpu_write32(SPI + 4, 0x700).unwrap();
+        }
+        s.cpu_write32(0xe000_e280, 1 << 25).unwrap();
+        s.run_until(Tick(tick));
+        assert_eq!(s.scs().nvic.pending() & (1 << 25) != 0, expected);
+    }
+}
+
+#[test]
+fn polling_tim6_preserves_spi_then_timer_deadlines() {
+    let mut bus = Stm32g071Bus::new(None);
+    const TIM6: u32 = 0x4000_1000;
+    for (addr, value) in [
+        (RCC + 60, 1 << 4),
+        (RCC + 64, 1 << 12),
+        (TIM6 + 0x2c, 31),
+        (TIM6 + 0x0c, 1),
+        (TIM6, 1),
+        (SPI, 0x344),
+    ] {
+        bus.write32(&(), addr, value).unwrap();
+    }
+    bus.write8(&(), SPI + 12, 42).unwrap();
+    for tick in 1..32 {
+        bus.set_tick(Tick(tick));
+        assert_eq!(bus.read32(&(), TIM6 + 0x10).unwrap() & 1, 0);
+        assert_eq!(
+            bus.next_event(),
+            Some(Tick(if tick < 16 { 16 } else { 32 }))
+        );
+    }
+    bus.set_tick(Tick(32));
+    assert_eq!(bus.read32(&(), TIM6 + 0x10).unwrap() & 1, 1);
 }

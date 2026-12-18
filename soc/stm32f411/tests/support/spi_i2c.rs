@@ -189,6 +189,8 @@ fn restore_during_frame_and_address() {
     sys.run_until(Tick(40));
     let mut copy = System::new(None);
     copy.restore_state(&sys.save_state().unwrap()).unwrap();
+    assert!(sys.bus().next_event().is_some());
+    assert_eq!(sys.bus().next_event(), copy.bus().next_event());
     for machine in [&mut sys, &mut copy] {
         machine.run_until(Tick(80));
         assert_eq!(r(machine.bus_mut(), SPI + 12), 123);
@@ -286,4 +288,39 @@ fn gating_completes_only_the_active_spi_frame() {
     assert_eq!(bus.next_event(), Some(Tick(192)));
     bus.set_now(Tick(192));
     assert_eq!(r(&mut bus, SPI + 12), 2);
+}
+
+#[test]
+fn held_spi_irq_repends_until_disabled() {
+    let mut sys = System::new(None);
+    sys.bus_mut().load_flash(0, &[0, 0, 2, 32, 9, 0, 0, 8, 254, 231]);
+    sys.reset().unwrap();
+    w(sys.bus_mut(), RCC + 68, 1 << 12);
+    w(sys.bus_mut(), SPI, 0x354);
+    w(sys.bus_mut(), SPI + 4, 128);
+    for (tick, expected) in [(4,true),(8,true),(12,false)] {
+        if !expected {
+            w(sys.bus_mut(), SPI + 4, 0);
+        }
+        sys.cpu_write32(0xe000_e284, 1 << 3).unwrap();
+        sys.run_until(Tick(tick));
+        assert_eq!(sys.scs().nvic.is_pending(35),expected);
+    }
+}
+
+#[test]
+fn memory_access_preserves_in_flight_deadline() {
+    let mut bus = Bus::new(None);
+    bus.write32(&(), RCC + 68, 4096).unwrap();
+    bus.write32(&(), 0x40013000, 0x344).unwrap();
+    bus.write32(&(), 0x4001300c, 42).unwrap();
+    let deadline = bus.next_event().unwrap();
+    bus.load_flash(0, &[1,2,3,4]);
+    bus.load_sram(0, &[1,2,3,4]);
+    for base in [0,0x08000000,0x20000000] {
+        assert_eq!(bus.read32(&(),base),Ok(0x04030201));
+        assert_eq!(bus.read16(&(),base+2),Ok(0x0403));
+        assert!(bus.read32(&(),base+2).is_err());
+        assert_eq!(bus.next_event(),Some(deadline));
+    }
 }

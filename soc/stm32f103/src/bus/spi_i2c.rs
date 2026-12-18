@@ -61,6 +61,12 @@ impl Instance {
 pub(super) struct Devices {
     spi: [Spi; 2],
     i2c: [I2c; 2],
+    #[serde(skip)]
+    pub(super) deadline: Option<Tick>,
+    #[serde(skip)]
+    pub(super) irq_dirty: bool,
+    #[serde(skip)]
+    cs: essiun_st_ip::spi_cs::ChipSelects,
     spi_ports: [SpiPort; 2],
     i2c_ports: [I2cPort; 2],
 }
@@ -69,11 +75,23 @@ impl Devices {
         Self {
             spi: SpiId::ALL.map(SpiId::controller),
             i2c: I2cId::ALL.map(I2cId::controller),
+            deadline: None,
+            irq_dirty: true,
+            cs: Default::default(),
             spi_ports: Default::default(),
             i2c_ports: Default::default(),
         }
     }
+    pub(super) fn rebuild_caches(&mut self) {
+        self.refresh_deadline();
+        self.cs.rebuild(&self.spi_ports);
+    }
     pub(super) fn validate(&self) -> Result<(), StateError> {
+        if self.spi_ports.iter().flat_map(SpiPort::devices).any(|d| {
+            d.cs.is_some_and(|k| usize::from(k / 16) >= PortId::ALL.len())
+        }) {
+            return Err(StateError::InvalidState("SPI CS pin".into()));
+        }
         for s in &self.spi {
             s.validate_restored()?;
         }
@@ -85,12 +103,14 @@ impl Devices {
         }
         Ok(())
     }
-    pub(super) fn deadline(&self) -> Option<Tick> {
-        self.spi
+    fn refresh_deadline(&mut self) {
+        self.deadline = self
+            .spi
             .iter()
             .filter_map(Spi::next_event)
             .chain(self.i2c.iter().filter_map(I2c::next_event))
-            .min()
+            .min();
+        self.irq_dirty = true;
     }
 }
 
@@ -141,6 +161,7 @@ impl Stm32f103Bus {
         });
         let n = self.devices.spi_ports[id.index()].attach(model, key);
         if let Some((port, _)) = cs {
+            self.devices.cs.rebuild(&self.devices.spi_ports);
             self.refresh_cs(port.index());
         }
         n
@@ -158,35 +179,34 @@ impl Stm32f103Bus {
     pub(super) fn inherit_devices(&mut self, old: &mut Self) {
         self.devices.spi_ports = std::mem::take(&mut old.devices.spi_ports);
         self.devices.i2c_ports = std::mem::take(&mut old.devices.i2c_ports);
+        self.devices.cs.rebuild(&self.devices.spi_ports);
         for p in PortId::ALL {
             self.refresh_cs(p.index());
         }
     }
     pub(super) fn refresh_cs(&mut self, p: usize) {
-        for (s, port) in self.devices.spi.iter_mut().zip(&mut self.devices.spi_ports) {
-            for n in 0..port.devices().len() {
-                let d = &port.devices()[n];
-                if let Some(key) = d.cs
-                    && usize::from(key) / 16 == p
-                {
-                    let pin = usize::from(key) % 16;
-                    // A floating CS reads low but counts as released, like the
-                    // pull-up a chip select normally carries on the board.
-                    let released = self.gpio[p].drive()[pin] == PinDrive::Undriven
-                        && self.gpio[p].external_inputs()[pin].is_none();
-                    let high = released || self.gpio[p].pad_levels() & (1 << pin) != 0;
-                    if high == d.selected {
-                        // A frame ending on this edge belongs to the old selection.
-                        s.sync(self.now, port);
-                        port.set_cs_level(key, high);
-                    }
-                }
+        let mut pins = self.devices.cs.mask(p);
+        if pins == 0 {
+            return;
+        }
+        let gpio = &self.gpio[p];
+        let mut levels = gpio.pad_levels();
+        let drive = gpio.drive();
+        let external = gpio.external_inputs();
+        // A floating CS counts as released, like a board pull-up.
+        while pins != 0 {
+            let pin = pins.trailing_zeros() as usize;
+            pins &= pins - 1;
+            if drive[pin] == PinDrive::Undriven && external[pin].is_none() {
+                levels |= 1 << pin;
             }
         }
+        self.devices
+            .cs
+            .publish(&mut self.devices.spi_ports, p, levels);
     }
     fn sync_instance(&mut self, id: Instance) {
         self.events_dirty.set(true);
-        self.sample_serial = true;
         match id {
             Instance::Spi(id) => {
                 let n = id.index();
@@ -194,20 +214,23 @@ impl Stm32f103Bus {
             }
             Instance::I2c(id) => {
                 let n = id.index();
-                let count = self.i2c_dma_count(id);
+                if self.devices.i2c[n].dma_enabled() {
+                    let count = self.i2c_dma_count(id);
+                    self.devices.i2c[n].set_dma_remaining(count);
+                }
                 let i = &mut self.devices.i2c[n];
-                i.set_dma_remaining(count);
                 i.sync(self.now, &mut self.devices.i2c_ports[n]);
             }
         }
     }
     pub(super) fn service_serial(&mut self) -> bool {
-        if self.devices.deadline() != Some(self.now) {
+        if self.devices.deadline.is_none_or(|t| t > self.now) {
             return false;
         }
         for id in Instance::ALL {
             self.sync_instance(id);
         }
+        self.devices.refresh_deadline();
         true
     }
     pub(super) fn refresh_serial(&mut self) {
@@ -235,6 +258,7 @@ impl Stm32f103Bus {
                 }
             }
         }
+        self.devices.refresh_deadline();
     }
     pub(super) fn read_serial(&mut self, id: Instance, o: u32, lanes: u32) -> u32 {
         self.sync_instance(id);
@@ -242,6 +266,7 @@ impl Stm32f103Bus {
             Instance::Spi(id) => self.devices.spi[id.index()].read_lanes(o & !3, lanes, self.now),
             Instance::I2c(id) => self.devices.i2c[id.index()].read(o & !3, self.now),
         };
+        self.devices.refresh_deadline();
         // Clearing ADDR via SR2 can assert TXE.
         if matches!(id, Instance::I2c(_)) && o & !3 == i2c::reg::SR2 {
             self.service_dma(false);
@@ -262,6 +287,7 @@ impl Stm32f103Bus {
                 i.unsupported()
             }
         };
+        self.devices.refresh_deadline();
         if let Some(reason) = reason {
             self.unsupported = Some(format!("unsupported: {reason}"));
         }

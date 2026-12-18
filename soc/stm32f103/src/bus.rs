@@ -52,7 +52,7 @@ fn read_bytes(bytes: &[u8], offset: usize, count: usize) -> u32 {
 
 #[derive(Clone, Copy)]
 enum Target {
-    Flash(usize),
+    Flash,
     Sram(usize),
     Rcc(u32),
     FlashIf(u32),
@@ -123,6 +123,8 @@ pub struct Stm32f103Bus {
     exti: Exti,
     unsupported: Option<String>,
     now: Tick,
+    #[serde(skip)]
+    read_generation: u64,
     #[serde(skip)]
     next_event: Cell<Option<Tick>>,
     #[serde(skip, default = "default_events_dirty")]
@@ -225,6 +227,7 @@ impl Stm32f103Bus {
             pwr: Pwr::default(),
             exti: Exti::new(),
             now: Tick(0),
+            read_generation: 0,
             next_event: Cell::new(None),
             events_dirty: default_events_dirty(),
             pad_edges: None,
@@ -389,7 +392,7 @@ impl Stm32f103Bus {
             .usart
             .iter()
             .filter_map(Usart::next_event)
-            .chain(self.devices.deadline())
+            .chain(self.devices.deadline)
             .chain(self.timer_due.get())
             .chain(self.adc.iter().filter_map(Adc::next_event))
             .chain(self.dma_due)
@@ -438,6 +441,8 @@ impl Stm32f103Bus {
         while let Some(due) = self.next_event().filter(|&t| t <= now) {
             self.now = due;
             self.events_dirty.set(true);
+            // A frame ending on a PWM edge belongs to the old selection.
+            let spi_i2c = self.service_serial();
             if self.timer_due.get() == Some(due) {
                 self.service_timers();
             }
@@ -449,7 +454,6 @@ impl Stm32f103Bus {
                 }
                 self.route_completed_tx();
             }
-            let spi_i2c = self.service_serial();
             let dma = self.dma_due == Some(due);
             let adc_request = self.service_adc();
             if serial || spi_i2c || dma || adc_request {
@@ -684,6 +688,7 @@ impl Stm32f103Bus {
         self.adc_exti_events();
     }
     pub(crate) fn invalidate_irq_lines(&mut self) {
+        self.devices.irq_dirty = true;
         self.sample_flash = true;
         self.sample_exti_irq = true;
         self.sample_rcc = true;
@@ -709,9 +714,12 @@ impl Stm32f103Bus {
             self.sample_rcc = false;
             nvic.set_line(5, self.rcc.irq_line());
         }
+        if self.devices.irq_dirty {
+            self.devices.irq_dirty = false;
+            self.sample_devices(nvic);
+        }
         if self.sample_serial {
             self.sample_serial = false;
-            self.sample_devices(nvic);
             for (i, u) in self.usart.iter().enumerate() {
                 nvic.set_line(37 + i, u.irq_line());
             }
@@ -784,14 +792,18 @@ impl Stm32f103Bus {
 
     fn decode(address: u32) -> Option<Target> {
         if address < m::FLASH_SIZE {
-            return Some(Target::Flash(address as usize));
+            return Some(Target::Flash);
         }
         if (m::FLASH_BASE..m::FLASH_BASE + m::FLASH_SIZE).contains(&address) {
-            return Some(Target::Flash((address - m::FLASH_BASE) as usize));
+            return Some(Target::Flash);
         }
         if (m::SRAM_BASE..m::SRAM_BASE + m::SRAM_SIZE).contains(&address) {
             return Some(Target::Sram((address - m::SRAM_BASE) as usize));
         }
+        Self::decode_peripheral(address)
+    }
+
+    fn decode_peripheral(address: u32) -> Option<Target> {
         for id in TimId::ALL {
             if address.wrapping_sub(id.base()) < 0x400 {
                 return Some(Target::Tim(id.index(), address - id.base()));
@@ -939,12 +951,33 @@ impl Stm32f103Bus {
         }
     }
     fn read(&mut self, address: u32, width: AccessWidth) -> Result<u32, BusError> {
-        let target = self.check(address, width)?;
-        let (byte_count, lanes) = access_lanes(address, width);
-        let word = match target {
-            Target::Flash(index) => return Ok(read_bytes(&self.flash, index, byte_count)),
-            Target::Sram(index) => return Ok(read_bytes(&self.sram, index, byte_count)),
+        let (len, _) = access_lanes(address, width);
+        if !address.is_multiple_of(len as u32) {
+            return Err(BusError::Alignment { address, width });
+        }
+        if let Some(value) = self.peek(address, len) {
+            return Ok(value);
+        }
+        self.read_peripheral(address, width)
+    }
 
+    fn read_peripheral(&mut self, address: u32, width: AccessWidth) -> Result<u32, BusError> {
+        let target = Self::decode_peripheral(address).ok_or(BusError::Unmapped { address })?;
+        let (_, lanes) = access_lanes(address, width);
+        // The decoded target already resolves bit-band aliases. A second decode at
+        // every CPU boundary would charge unrelated reads for every serial window.
+        let side_effect = match target {
+            Target::Serial(..) => true,
+            Target::Adc(_, o) => o & !3 == adc::reg::DR,
+            Target::Usart(_, o) => o & !3 == usart::reg::DR,
+            Target::Tim(_, o) => (tim_reg::CCR1..=tim_reg::CCR4).contains(&(o & !3)),
+            _ => false,
+        };
+        if side_effect {
+            self.read_generation = self.read_generation.wrapping_add(1);
+        }
+        let word = match target {
+            Target::Flash | Target::Sram(_) => unreachable!(),
             _ if !self.enabled(target) => 0,
             Target::Rcc(o) => self.rcc.read(o & !3),
             Target::FlashIf(o) => self.flash_if.read(o & !3),
@@ -983,7 +1016,7 @@ impl Stm32f103Bus {
         let target = self.check(address, width)?;
         let (byte_count, lanes) = access_lanes(address, width);
         match target {
-            Target::Flash(_) => {
+            Target::Flash => {
                 self.sample_flash = true;
                 self.flash_if.set_pgerr();
                 return Ok(());
@@ -1088,7 +1121,7 @@ impl Stm32f103Bus {
                 self.adc_exti_events();
             }
             Target::Dbg(o) => self.dbg.write(o & !3, value, lanes),
-            Target::Flash(_) | Target::Sram(_) => unreachable!(),
+            Target::Flash | Target::Sram(_) => unreachable!(),
         }
         Ok(())
     }
@@ -1107,23 +1140,12 @@ impl essiun_stm32_mainline::bus::MainlineBus for Stm32f103Bus {
     fn set_now(&mut self, now: Tick) {
         self.set_now(now)
     }
-    type ReadMark = ();
-    fn read_mark(&self) {}
-    fn read_needs_boundary(&self, _: (), address: u32) -> bool {
-        // An ADC/USART DR or input capture CCR read can deassert an interrupt before BX LR. Aliases
-        // have the same register side effects (PM0056 §2.2.5).
-        let target = crate::cpu_bus::CpuBus::alias(address).map_or(address, |(target, _)| target);
-        Instance::decode(target).is_some()
-            || crate::usart::UsartId::ALL
-                .iter()
-                .any(|id| target & !3 == id.base() + crate::usart::reg::DR)
-            || [m::ADC1_BASE, m::ADC2_BASE]
-                .iter()
-                .any(|base| target & !3 == base + crate::adc::reg::DR)
-            || crate::tim::TimId::ALL.iter().any(|id| {
-                (crate::tim::reg::CCR1..=crate::tim::reg::CCR4)
-                    .contains(&(target & !3).wrapping_sub(id.base()))
-            })
+    type ReadMark = u64;
+    fn read_mark(&self) -> u64 {
+        self.read_generation
+    }
+    fn read_needs_boundary(&self, mark: u64, _: u32) -> bool {
+        self.read_generation != mark
     }
 }
 
@@ -1217,6 +1239,7 @@ impl essiun_core::state::RestoreState for Stm32f103Bus {
         Ok(())
     }
     fn rebuild_caches(&mut self) {
+        self.devices.rebuild_caches();
         self.invalidate_irq_lines();
         for timer in &mut self.tim {
             timer.rebuild_caches();

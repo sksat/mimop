@@ -205,6 +205,10 @@ impl I2c {
         self.enabled = enabled;
         self.schedule(now)
     }
+    pub fn dma_enabled(&self) -> bool {
+        self.cr2 & CR2_DMAEN != 0
+    }
+
     /// With DMAEN and LAST, supply RX NDTR before clearing ADDR and refresh
     /// it whenever NDTR changes. For each DMA service, read DR first, then
     /// pass the decremented NDTR before the next sync. ACK is decided at

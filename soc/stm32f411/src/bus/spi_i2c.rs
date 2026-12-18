@@ -11,6 +11,10 @@ use essiun_core::state::{RestoreState, StateError};
 pub(super) struct SerialPorts {
     pub(super) spi: [Spi; 5],
     pub(super) i2c: [I2c; 3],
+    #[serde(skip)]
+    pub(super) deadline: Option<Tick>,
+    #[serde(skip)]
+    dma_enabled: bool,
     spi_ports: [SpiPort; 5],
     i2c_ports: [I2cPort; 3],
     #[serde(skip)]
@@ -22,6 +26,8 @@ impl SerialPorts {
         Self {
             spi: SpiId::ALL.map(|id| Spi::with_instance(C::spi_capabilities(id))),
             i2c: I2cId::ALL.map(|_| I2c::new(true)),
+            deadline: None,
+            dma_enabled: false,
             spi_ports: Default::default(),
             i2c_ports: Default::default(),
             cs: [0; 6],
@@ -32,32 +38,36 @@ impl SerialPorts {
         self.i2c_ports = std::mem::take(&mut old.i2c_ports);
         self.cs = old.cs;
     }
-    pub(super) fn deadlines(&self) -> impl Iterator<Item = Tick> + '_ {
-        self.spi
+    fn refresh_deadline(&mut self) {
+        self.deadline = self
+            .spi
             .iter()
             .filter_map(Spi::next_event)
             .chain(self.i2c.iter().filter_map(I2c::next_event))
+            .min();
+        self.dma_enabled = self.i2c.iter().any(I2c::dma_enabled);
     }
-    pub(super) fn sync(&mut self, now: Tick) {
+    pub(super) fn sync(&mut self, now: Tick) -> bool {
+        if self.deadline.is_none_or(|d| d > now) {
+            return false;
+        }
         for (spi, port) in self.spi.iter_mut().zip(&mut self.spi_ports) {
             spi.sync(now, port);
         }
         for (i2c, port) in self.i2c.iter_mut().zip(&mut self.i2c_ports) {
             i2c.sync(now, port);
         }
+        self.refresh_deadline();
+        true
     }
-    pub(super) fn update_cs(&mut self, index: usize, changed: u16, levels: u16, now: Tick) {
+    pub(super) fn update_cs(&mut self, index: usize, changed: u16, levels: u16) {
         let mut pins = changed & self.cs[index];
         while pins != 0 {
             let pin = pins.trailing_zeros();
             pins &= pins - 1;
             let key = index as u16 * 16 + pin as u16;
-            for (spi, port) in self.spi.iter_mut().zip(&mut self.spi_ports) {
-                if port.devices().iter().any(|d| d.cs == Some(key)) {
-                    // A frame ending at the edge belongs to the old selection.
-                    spi.sync(now, port);
-                    port.set_cs_level(key, levels & (1 << pin) != 0);
-                }
+            for port in &mut self.spi_ports {
+                port.set_cs_level(key, levels & (1 << pin) != 0);
             }
         }
     }
@@ -99,6 +109,7 @@ impl RestoreState for SerialPorts {
         for p in &mut self.i2c_ports {
             p.rebuild_caches();
         }
+        self.refresh_deadline();
     }
 }
 impl<C: F4Chip> Stm32f4Bus<C> {
@@ -172,6 +183,7 @@ impl<C: F4Chip> Stm32f4Bus<C> {
             i.set_apb_divider(clocks.apb1_div, self.now);
             i.set_clock_enabled(enabled, self.now);
         }
+        self.ports.refresh_deadline();
     }
     pub(crate) fn port_irqs(&self) -> impl Iterator<Item = (usize, bool)> + '_ {
         C::SPI
@@ -220,6 +232,8 @@ impl<C: F4Chip> Stm32f4Bus<C> {
         if let Some(reason) = unsupported {
             self.unsupported = Some(format!("unsupported: {reason}"));
         }
+        self.ports.refresh_deadline();
+        self.irq_sample_mask &= !IRQ_PORTS_HELD;
         self.irq_sample_mask |= IRQ_PORTS;
         self.invalidate_serial_deadline();
         self.service_dma();
@@ -250,6 +264,9 @@ impl<C: F4Chip> Stm32f4Bus<C> {
     }
     // LAST affects the ACK at byte completion, before the DMA reads DR.
     pub(super) fn refresh_i2c_dma(&mut self) {
+        if !self.ports.dma_enabled {
+            return;
+        }
         let mut remaining = [0; 3];
         for (stream, s) in self.dma[0].streams.iter().enumerate() {
             if s.enabled()

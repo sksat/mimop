@@ -483,9 +483,14 @@ impl<C: F4Chip> Stm32f4System<C> {
                         for (irq, level) in self.bus.port_irqs() {
                             self.scs.nvic.set_line(irq, level);
                             if level {
-                                rearm |= source;
+                                rearm |= crate::bus::IRQ_PORTS_HELD;
                             }
                         }
+                    }
+                    crate::bus::IRQ_PORTS_HELD => {
+                        // ICPR clears pending, not the sampled peripheral level.
+                        self.scs.nvic.repend_held();
+                        rearm |= source;
                     }
                     crate::bus::IRQ_SERIAL if self.bus.serial_irq_sample_needed() => {
                         self.sample_serial_irq_lines();

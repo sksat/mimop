@@ -59,6 +59,8 @@ pub struct Stm32l476Bus {
     #[serde(skip, default = "Dirty::all")]
     dirty: Dirty,
     #[serde(skip)]
+    read_generation: u64,
+    #[serde(skip)]
     deadline: Cell<Option<Option<Tick>>>,
 }
 /// Each host mutation is a sampling boundary, even between CPU instructions.
@@ -132,6 +134,7 @@ impl Stm32l476Bus {
             pin_tx: Default::default(),
             unsupported: None,
             dirty: Dirty::all(),
+            read_generation: 0,
             deadline: Cell::new(None),
         };
         bus.adc.set_clock(false, bus.now);
@@ -216,9 +219,11 @@ impl Stm32l476Bus {
         self.now
     }
     pub fn next_event(&self) -> Option<Tick> {
-        if let Some(deadline) = self.deadline.get() {
-            return deadline;
-        }
+        self.deadline
+            .get()
+            .unwrap_or_else(|| self.refresh_event_cache())
+    }
+    fn refresh_event_cache(&self) -> Option<Tick> {
         if self.power.stopped() {
             return self.stop_deadline();
         }
@@ -246,9 +251,16 @@ impl Stm32l476Bus {
         if self.power.stopped() {
             return self.advance_stop(now);
         }
-        let mut serviced = false;
+        let due = self.next_event().is_some_and(|t| t <= now);
+        if due {
+            self.service_due_events(now);
+        }
+        self.now = now;
+        due
+    }
+
+    fn service_due_events(&mut self, now: Tick) {
         while let Some(t) = self.next_event().filter(|&t| t <= now) {
-            serviced = true;
             let dma_due = self.dma_deadline() == Some(t);
             if self.adc.next_event() == Some(t) {
                 self.adc.sync(t);
@@ -257,6 +269,8 @@ impl Stm32l476Bus {
             self.now = t;
             self.sync_timers();
             self.deadline.set(None);
+            // A frame ending on a PWM edge belongs to the old selection.
+            self.sync_due_links();
             if self.timer_cache.has_outputs {
                 self.route_timers();
             }
@@ -269,7 +283,6 @@ impl Stm32l476Bus {
                 u.sync(t);
             }
             self.route_tx();
-            self.sync_due_links();
             if dma_due || self.timer_requests != [0; TimId::ALL.len()] {
                 self.service_dma();
             }
@@ -281,8 +294,6 @@ impl Stm32l476Bus {
                 }
             }
         }
-        self.now = now;
-        serviced
     }
     pub fn sync(&mut self, now: Tick) {
         self.set_now(now);
@@ -298,13 +309,10 @@ impl Stm32l476Bus {
         self.deadline.set(None);
     }
     fn sample_exti(&mut self, rebase: bool) {
-        self.refresh_cs();
+        let levels = self.gpio.each_ref().map(GpioPort::pad_levels);
+        self.refresh_cs(&levels);
         let pending = self.exti.read(crate::exti::reg::PR1);
-        self.exti.sample(
-            self.syscfg
-                .levels(self.gpio.each_ref().map(GpioPort::pad_levels)),
-            rebase,
-        );
+        self.exti.sample(self.syscfg.levels(levels), rebase);
         self.dirty.exti |= pending != self.exti.read(crate::exti::reg::PR1);
     }
     fn refresh_serial(&mut self) {
@@ -449,6 +457,7 @@ impl RestoreState for Stm32l476Bus {
         for t in &mut self.tim {
             t.rebuild_caches();
         }
+        self.links.rebuild_cs();
         self.rebuild_timer_cache();
         self.bind_serial_clocks(false);
         self.bind_links();

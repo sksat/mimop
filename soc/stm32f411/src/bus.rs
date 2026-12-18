@@ -39,6 +39,7 @@ pub(crate) const IRQ_ADC: u8 = 1 << 1;
 pub(crate) const IRQ_SERIAL: u8 = 1 << 2;
 pub(crate) const IRQ_TIM: u8 = 1 << 3;
 pub(crate) const IRQ_DMA: u8 = 1 << 4;
+pub(crate) const IRQ_PORTS_HELD: u8 = 1 << 6;
 pub(crate) const IRQ_PORTS: u8 = 1 << 5;
 const IRQ_ALL: u8 = IRQ_PORTS | IRQ_EXTI | IRQ_ADC | IRQ_SERIAL | IRQ_TIM | IRQ_DMA;
 
@@ -305,9 +306,7 @@ impl<C: F4Chip> Drop for GpioMut<'_, C> {
         ];
         if let Some(before) = self.cs_levels_before {
             let after = self.bus.gpio[self.index].pad_levels();
-            self.bus
-                .ports
-                .update_cs(self.index, before ^ after, after, self.bus.now);
+            self.bus.ports.update_cs(self.index, before ^ after, after);
         }
         if routing_after != self.routing_before {
             for timer in &mut self.bus.tim {
@@ -607,7 +606,7 @@ impl<C: F4Chip> Stm32f4Bus<C> {
         }
         fresh.ports.inherit(&mut self.ports);
         for (i, gpio) in fresh.gpio.iter().enumerate() {
-            fresh.ports.update_cs(i, !0, gpio.pad_levels(), now);
+            fresh.ports.update_cs(i, !0, gpio.pad_levels());
         }
         fresh.invalidate_serial_deadline();
         fresh.set_now(now);
@@ -639,14 +638,10 @@ impl<C: F4Chip> Stm32f4Bus<C> {
 
     /// Inspect side-effect-free memory.
     pub fn peek(&self, address: u32, width: usize) -> Option<u32> {
-        let (bytes, offset) = if address < C::FLASH_SIZE {
-            (&self.flash, address as usize)
-        } else if (m::FLASH_BASE..m::FLASH_BASE + C::FLASH_SIZE).contains(&address) {
-            (&self.flash, (address - m::FLASH_BASE) as usize)
-        } else if (m::SRAM_BASE..m::SRAM_BASE + C::SRAM_SIZE).contains(&address) {
-            (&self.sram, (address - m::SRAM_BASE) as usize)
-        } else {
-            return None;
+        let (bytes, offset) = match Self::decode_memory(address)? {
+            Target::Flash(i) => (&self.flash, i),
+            Target::Sram(i) => (&self.sram, i),
+            _ => unreachable!(),
         };
         (width <= 4 && offset.checked_add(width)? <= bytes.len())
             .then(|| read_bytes(bytes, offset, width))
@@ -714,7 +709,7 @@ impl<C: F4Chip> Stm32f4Bus<C> {
                 self.usart
                     .iter()
                     .filter_map(Usart::next_event)
-                    .chain(self.ports.deadlines())
+                    .chain(self.ports.deadline)
                     .min(),
             );
         }
@@ -817,6 +812,11 @@ impl<C: F4Chip> Stm32f4Bus<C> {
             if due_mask != 0 {
                 timer_serviced = true;
             }
+            // Complete frames before same-tick PWM changes CS. DMA still observes settled pads.
+            if self.ports.sync(due) {
+                self.irq_sample_mask &= !IRQ_PORTS_HELD;
+                self.irq_sample_mask |= IRQ_PORTS;
+            }
             if due_mask & self.timer_routed_mask != 0 {
                 let full_sample_pending = self.exti_sample_dirty;
                 let changed_ports = self.refresh_timer_outputs(due, due_mask);
@@ -831,8 +831,6 @@ impl<C: F4Chip> Stm32f4Bus<C> {
                 for usart in &mut self.usart {
                     usart.sync(due);
                 }
-                self.ports.sync(due);
-                self.irq_sample_mask |= IRQ_PORTS;
                 self.route_completed_tx();
                 self.invalidate_serial_deadline();
                 self.service_dma();
@@ -1065,7 +1063,7 @@ impl<C: F4Chip> Stm32f4Bus<C> {
         };
         let new_levels = self.gpio[index].pad_levels();
         self.ports
-            .update_cs(index, old_levels ^ new_levels, new_levels, tick);
+            .update_cs(index, old_levels ^ new_levels, new_levels);
         let new_drive = self.gpio[index].drive();
         if let Some(edges) = &mut self.pad_edges {
             for pin in 0..16 {
@@ -1449,6 +1447,10 @@ impl<C: F4Chip> Stm32f4Bus<C> {
     }
 
     fn decode(address: u32) -> Option<Target> {
+        Self::decode_memory(address).or_else(|| Self::decode_peripheral(address))
+    }
+
+    fn decode_memory(address: u32) -> Option<Target> {
         if address < C::FLASH_SIZE {
             return Some(Target::Flash(address as usize));
         }
@@ -1458,6 +1460,10 @@ impl<C: F4Chip> Stm32f4Bus<C> {
         if (m::SRAM_BASE..m::SRAM_BASE + C::SRAM_SIZE).contains(&address) {
             return Some(Target::Sram((address - m::SRAM_BASE) as usize));
         }
+        None
+    }
+
+    fn decode_peripheral(address: u32) -> Option<Target> {
         for (index, port) in PortId::ALL.iter().enumerate() {
             let base = port.base();
             if address >= base && address < base + 0x400 {
@@ -1560,6 +1566,7 @@ impl<C: F4Chip> Stm32f4Bus<C> {
         self.irq_sample_mask |= IRQ_DMA;
         let clocks = self.rcc.clocks();
         self.ports.sync(self.now);
+        self.irq_sample_mask &= !IRQ_PORTS_HELD;
         self.irq_sample_mask |= IRQ_PORTS;
         for id in PeripheralId::ALL {
             let on = self.rcc.in_reset(id);
@@ -1687,11 +1694,21 @@ impl<C: F4Chip> Stm32f4Bus<C> {
     }
 
     fn read(&mut self, address: u32, width: AccessWidth) -> Result<u32, BusError> {
-        let target = self.check(address, width)?;
+        let (len, _) = access_lanes(address, width);
+        if !address.is_multiple_of(len as u32) {
+            return Err(BusError::Alignment { address, width });
+        }
+        if let Some(value) = self.peek(address, len) {
+            return Ok(value);
+        }
+        self.read_peripheral(address, width)
+    }
+
+    fn read_peripheral(&mut self, address: u32, width: AccessWidth) -> Result<u32, BusError> {
+        let target = Self::decode_peripheral(address).ok_or(BusError::Unmapped { address })?;
         let (byte_count, lanes) = access_lanes(address, width);
         let word = match target {
-            Target::Flash(index) => return Ok(read_bytes(&self.flash, index, byte_count)),
-            Target::Sram(index) => return Ok(read_bytes(&self.sram, index, byte_count)),
+            Target::Flash(_) | Target::Sram(_) => unreachable!(),
             Target::FactoryCalibration(index) => {
                 // DS10314 "Temperature sensor calibration values" and "Internal
                 // reference voltage calibration values"; RM0383 §11.10–11.11:

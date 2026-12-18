@@ -7,12 +7,30 @@ use crate::{
 use Serial::*;
 use essiun_core::state::RestoreState;
 
-#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, serde::Serialize, serde::Deserialize)]
 pub(super) struct SerialBuses {
     spi: [spi::Spi; 2],
     i2c: [i2c::I2c; 2],
+    #[serde(skip)]
+    pub(super) deadline: Option<Tick>,
+    #[serde(skip)]
+    irq_levels: Option<u32>,
+    #[serde(skip)]
+    cs: essiun_st_ip::spi_cs::ChipSelects,
     spi_ports: [SpiPort; 2],
     i2c_ports: [I2cPort; 2],
+}
+
+// Peripheral snapshots must be independent of cache warmth after restore.
+impl std::fmt::Debug for SerialBuses {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("SerialBuses")
+            .field("spi", &self.spi)
+            .field("i2c", &self.i2c)
+            .field("spi_ports", &self.spi_ports)
+            .field("i2c_ports", &self.i2c_ports)
+            .finish()
+    }
 }
 
 impl Serial {
@@ -35,6 +53,9 @@ impl SerialBuses {
         Self {
             spi: SpiId::ALL.map(spi::Spi::new),
             i2c: Default::default(),
+            deadline: None,
+            irq_levels: None,
+            cs: Default::default(),
             spi_ports: Default::default(),
             i2c_ports: Default::default(),
         }
@@ -59,19 +80,26 @@ impl SerialBuses {
             .map(Spi)
             .or_else(|| I2cId::ALL.into_iter().find(|id| id.base() == base).map(I2c))
     }
-    pub(super) fn events(&self) -> impl Iterator<Item = Tick> + '_ {
-        self.spi
+    fn refresh_deadline(&mut self) {
+        self.deadline = self
+            .spi
             .iter()
             .filter_map(spi::Spi::next_event)
             .chain(self.i2c.iter().filter_map(i2c::I2c::next_event))
+            .min();
+        self.irq_levels = None;
     }
     pub(super) fn sync(&mut self, now: Tick) {
+        if self.deadline.is_none_or(|t| t > now) {
+            return;
+        }
         for (s, p) in self.spi.iter_mut().zip(&mut self.spi_ports) {
             s.sync(now, p);
         }
         for (s, p) in self.i2c.iter_mut().zip(&mut self.i2c_ports) {
             s.sync(now, p);
         }
+        self.refresh_deadline();
     }
     pub(super) fn clocks(&mut self, rcc: &Rcc, now: Tick) {
         let div = rcc.hclk_hz() / rcc.pclk_hz();
@@ -96,26 +124,27 @@ impl SerialBuses {
             }
             s.set_clock_enabled(I2c(id).enabled(rcc), now);
         }
+        self.refresh_deadline();
     }
     pub(super) fn inherit(&mut self, old: &mut Self, now: Tick) {
         old.sync(now);
         self.spi_ports = std::mem::take(&mut old.spi_ports);
         self.i2c_ports = std::mem::take(&mut old.i2c_ports);
+        self.cs.rebuild(&self.spi_ports);
     }
-    pub(super) fn select(&mut self, gpio: &[GpioPort; 5], now: Tick) {
-        for (s, p) in self.spi.iter_mut().zip(&mut self.spi_ports) {
-            for i in 0..p.devices().len() {
-                let d = &p.devices()[i];
-                if let Some(key) = d.cs {
-                    let high = gpio[usize::from(key / 16)].pad_levels() & (1 << (key % 16)) != 0;
-                    if d.selected == high {
-                        // A frame ending on the edge belongs to the old selection.
-                        s.sync(now, p);
-                        p.set_cs_level(key, high);
-                    }
-                }
-            }
+    pub(super) fn rebuild_caches(&mut self) {
+        self.refresh_deadline();
+        self.cs.rebuild(&self.spi_ports);
+    }
+    pub(super) fn select_port(&mut self, gpio: &[GpioPort; 5], i: usize) {
+        if self.cs.mask(i) != 0 {
+            self.cs
+                .publish(&mut self.spi_ports, i, gpio[i].pad_levels());
         }
+    }
+    pub(super) fn select(&mut self, gpio: &[GpioPort; 5]) {
+        self.cs
+            .sample(&mut self.spi_ports, |i| gpio[i].pad_levels());
     }
     pub(super) fn peek(&self, id: Serial, o: u32, lanes: u32, now: Tick) -> u32 {
         match id {
@@ -138,7 +167,8 @@ impl Stm32g071Bus {
             (port.index() * 16 + pin) as u16
         });
         let i = self.serial.spi_ports[id.index()].attach(model, key);
-        self.serial.select(&self.gpio, self.tick);
+        self.serial.cs.rebuild(&self.serial.spi_ports);
+        self.serial.select(&self.gpio);
         i
     }
     pub fn spi_port(&self, id: SpiId) -> &SpiPort {
@@ -151,7 +181,18 @@ impl Stm32g071Bus {
     pub fn i2c_port(&self, id: I2cId) -> &I2cPort {
         &self.serial.i2c_ports[id.index()]
     }
-    pub(crate) fn serial_irqs(&self) -> impl Iterator<Item = (u8, bool)> + '_ {
+    // ARMv6-M NVIC stores pending bits but does not retain input levels.
+    pub(crate) fn serial_irq_levels(&mut self) -> u32 {
+        if let Some(levels) = self.serial.irq_levels {
+            return levels;
+        }
+        let levels = self
+            .serial_irqs()
+            .fold(0, |bits, (irq, high)| bits | (u32::from(high) << irq));
+        self.serial.irq_levels = Some(levels);
+        levels
+    }
+    fn serial_irqs(&self) -> impl Iterator<Item = (u8, bool)> + '_ {
         I2cId::ALL
             .into_iter()
             .map(|id| {
@@ -174,6 +215,11 @@ impl Stm32g071Bus {
         lanes: u32,
         value: Option<u32>,
     ) -> u32 {
+        let result = self.access_register(id, o, lanes, value);
+        self.serial.refresh_deadline();
+        result
+    }
+    fn access_register(&mut self, id: Serial, o: u32, lanes: u32, value: Option<u32>) -> u32 {
         let now = self.tick;
         let o = o & !3;
         let enabled = id.enabled(&self.rcc);

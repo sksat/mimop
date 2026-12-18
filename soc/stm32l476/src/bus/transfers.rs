@@ -132,6 +132,19 @@ impl Stm32l476Bus {
         }
         let off = address & 0x3fc;
         let (shift, lanes) = lane(address, width);
+        // The decoded target already resolves bit-band aliases. A second decode at
+        // every CPU boundary would charge unrelated reads for every serial window.
+        let side_effect = match target {
+            Target::Spi(_) => matches!(off, crate::spi::reg::SR | crate::spi::reg::DR),
+            Target::I2c(_) => off == crate::i2c::reg::RXDR,
+            Target::Adc => off & 255 == 0x40,
+            Target::Usart(_) => off == RDR,
+            Target::Tim(_) => (crate::tim::reg::CCR1..=crate::tim::reg::CCR4).contains(&off),
+            _ => false,
+        };
+        if side_effect {
+            self.read_generation = self.read_generation.wrapping_add(1);
+        }
         let word = match target {
             Target::Adc => {
                 if off & 255 == 0x40 {
@@ -315,19 +328,12 @@ impl MainlineBus for Stm32l476Bus {
     fn set_now(&mut self, now: Tick) {
         self.set_now(now);
     }
-    type ReadMark = ();
-    fn read_mark(&self) {}
-    fn read_needs_boundary(&self, _: (), a: u32) -> bool {
-        let target = crate::cpu_bus::CpuBus::alias(a).map_or(a, |(t, _)| t);
-        use crate::tim::reg::{CCR1, CCR4};
-        (target & 255 == 0x40 && matches!(Self::decode(target), Some(Target::Adc)))
-            || (matches!(target & 0x3fc, crate::spi::reg::SR | crate::spi::reg::DR)
-                && matches!(Self::decode(target), Some(Target::Spi(_))))
-            || (target & 0x3fc == crate::i2c::reg::RXDR
-                && matches!(Self::decode(target), Some(Target::I2c(_))))
-            || UsartId::ALL.iter().any(|id| target & !3 == id.base() + RDR)
-            || ((CCR1..=CCR4).contains(&(target & 0x3fc))
-                && matches!(Self::decode(target), Some(Target::Tim(_))))
+    type ReadMark = u64;
+    fn read_mark(&self) -> u64 {
+        self.read_generation
+    }
+    fn read_needs_boundary(&self, mark: u64, _: u32) -> bool {
+        self.read_generation != mark
     }
 }
 impl BusAccessor<()> for Stm32l476Bus {

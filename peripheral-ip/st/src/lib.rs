@@ -16,6 +16,7 @@ pub mod i2c;
 pub mod i2c_v2;
 pub mod serial;
 pub mod spi;
+pub mod spi_cs;
 pub mod spi_v2;
 pub mod tim;
 pub mod usart;

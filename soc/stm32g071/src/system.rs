@@ -747,8 +747,11 @@ impl Stm32g071System {
         Ok(())
     }
     fn sample_irqs(&mut self) {
-        for (irq, line) in self.bus.serial_irqs() {
-            if line && !self.scs.nvic.is_active(irq) {
+        let mut levels = self.bus.serial_irq_levels();
+        while levels != 0 {
+            let irq = levels.trailing_zeros() as u8;
+            levels &= levels - 1;
+            if !self.scs.nvic.is_active(irq) {
                 self.scs.nvic.set_pending(irq);
             }
         }

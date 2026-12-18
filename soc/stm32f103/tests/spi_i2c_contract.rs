@@ -109,6 +109,8 @@ fn restore_during_both_transfers_and_cs_at_frame_end() {
     s.run_until(Tick(10));
     let mut copy = common::program(&[0xe7fe]);
     copy.restore_state(&s.save_state().unwrap()).unwrap();
+    assert!(s.bus().next_event().is_some());
+    assert_eq!(s.bus().next_event(), copy.bus().next_event());
     for sys in [&mut s, &mut copy] {
         sys.run_until(Tick(63));
         assert!(sys.spi_port(SpiId::One).devices()[0].selected);
@@ -265,4 +267,38 @@ fn lenient_access_still_obeys_f1_register_masks() {
         assert_eq!(s.cpu_read32(address).unwrap(), 0);
     }
     assert!(s.lenient_mmio_warnings().is_empty());
+}
+
+#[test]
+fn memory_access_preserves_in_flight_deadline() {
+    let mut bus = Stm32f103Bus::new(None);
+    bus.write32(&(), RCC_BASE + 24, 4096).unwrap();
+    bus.write32(&(), 0x40013000, 0x344).unwrap();
+    bus.write32(&(), 0x4001300c, 42).unwrap();
+    let deadline = bus.next_event().unwrap();
+    bus.load_flash(0, &[1, 2, 3, 4]);
+    bus.load_sram(0, &[1, 2, 3, 4]);
+    for base in [0, 0x08000000, 0x20000000] {
+        assert_eq!(bus.read32(&(), base), Ok(0x04030201));
+        assert_eq!(bus.read16(&(), base + 2), Ok(0x0403));
+        assert!(bus.read32(&(), base + 2).is_err());
+        assert_eq!(bus.next_event(), Some(deadline));
+    }
+}
+
+#[test]
+fn serial_read_boundaries_include_bit_band_accesses() {
+    use essiun_stm32_mainline::bus::MainlineBus;
+    let mut sys = common::program(&[0xe7fe]);
+    sys.cpu_write32(RCC_BASE + 24, 4096).unwrap();
+    for (address, needs_boundary) in [
+        (RCC_BASE, false),
+        (0x4001300c, true),
+        (0x42260180, true),
+        (RCC_BASE, false),
+    ] {
+        let mark = sys.bus().read_mark();
+        sys.cpu_read32(address).unwrap();
+        assert_eq!(sys.bus().read_needs_boundary(mark, address), needs_boundary);
+    }
 }
