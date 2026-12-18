@@ -1,0 +1,161 @@
+mod spi_common;
+use essiun_core::time::Tick;
+use essiun_peripheral_ip::spi_device::{SpiDeviceModel, SpiPort};
+use essiun_st_ip::spi_v2::{SpiV2, SpiV2Capabilities as Caps, bit::*, reg::*};
+use spi_common::MASTER;
+#[test]
+fn frame_timing_and_irq_after_restore() {
+    spi_common::frame_timing_and_irq_after_restore(SpiV2::new(Caps::I2S))
+}
+
+#[test]
+fn gate_or_spe_clear_finishes_only_active_frame() {
+    spi_common::gate_or_spe_clear_finishes_only_active_frame(SpiV2::new(Caps::I2S))
+}
+
+#[test]
+fn mode_fault_clears_on_sr_then_cr1() {
+    spi_common::mode_fault_clears_on_sr_then_cr1(SpiV2::new(Caps::I2S))
+}
+
+#[test]
+fn overrun_preserves_oldest_until_dr_then_sr() {
+    spi_common::overrun_preserves_oldest_until_dr_then_sr(SpiV2::new(Caps::I2S))
+}
+
+#[test]
+fn unsupported_modes() {
+    spi_common::unsupported_modes(SpiV2::new(Caps::I2S))
+}
+
+#[test]
+fn fifo_levels_and_threshold() {
+    let mut spi = SpiV2::new(Caps::BASIC);
+    let mut port = SpiPort::default();
+    spi.write(I2SCFGR, !0, !0, Tick(0));
+    assert_eq!(spi.read(I2SCFGR, Tick(0)), 0);
+    spi.write(CR2, CR2_DS_8BIT, !0, Tick(0));
+    spi.write(DR, 1, 0xffff, Tick(0));
+    assert_eq!(
+        spi.read(SR, Tick(0)),
+        (2 << SR_FTLVL_SHIFT) | SR_BSY | SR_TXE
+    );
+    spi.write(DR, 2, 0xffff, Tick(0));
+    assert_eq!(spi.read(SR, Tick(0)), (3 << SR_FTLVL_SHIFT) | SR_BSY);
+    spi.write(CR1, MASTER, !0, Tick(0));
+    spi.sync(Tick(16), &mut port);
+    assert_eq!(
+        spi.read(SR, Tick(16)),
+        (2 << SR_FTLVL_SHIFT) | (1 << SR_FRLVL_SHIFT) | SR_BSY | SR_TXE
+    );
+    spi.sync(Tick(32), &mut port);
+    assert_eq!(
+        spi.read(SR, Tick(32)),
+        (1 << SR_FTLVL_SHIFT) | (2 << SR_FRLVL_SHIFT) | SR_BSY | SR_TXE | SR_RXNE
+    );
+    spi.sync(Tick(64), &mut port);
+    assert_eq!(
+        spi.read(SR, Tick(64)),
+        (3 << SR_FRLVL_SHIFT) | SR_TXE | SR_RXNE
+    );
+}
+
+proptest::proptest! {
+    #[test]
+    fn packing(bits in 4u32..=16, words in proptest::array::uniform2(proptest::num::u16::ANY),
+               byte in proptest::bool::ANY) {
+        check_packing(bits, words, byte);
+    }
+}
+
+fn check_packing(bits: u32, words: [u16; 2], byte: bool) {
+    let mut spi = SpiV2::new(Caps::BASIC);
+    let mut port = SpiPort::default();
+    port.attach(SpiDeviceModel::Loopback, None);
+    spi.write(CR2, (bits - 1) << CR2_DS_SHIFT, !0, Tick(0));
+    spi.write(CR1, MASTER, !0, Tick(0));
+    for word in words {
+        spi.write(DR, word as u32, 0xffff, Tick(0));
+    }
+    let end = Tick((if bits <= 8 { 8 } else { 4 }) * bits as u64);
+    spi.sync(end, &mut port);
+    let mask = (1 << bits) - 1;
+    for word in words {
+        let expected = word as u32 & if bits <= 8 { mask | (mask << 8) } else { mask };
+        if byte {
+            for byte_value in [expected & 0xff, expected >> 8] {
+                assert_eq!(spi.read_lanes(DR, 0xff, end), byte_value);
+            }
+        } else {
+            assert_eq!(spi.read(DR, end), expected);
+        }
+    }
+    assert_eq!(spi.read(SR, end), SR_TXE);
+}
+
+#[test]
+fn hal_register_transaction() {
+    spi_common::register_transaction(SpiV2::new(Caps::BASIC));
+}
+
+#[test]
+fn byte_lanes_and_dma() {
+    let mut spi = SpiV2::new(Caps::BASIC);
+    let mut port = SpiPort::default();
+    port.attach(SpiDeviceModel::Loopback, None);
+    spi.write(CR2, CR2_DS_8BIT | CR2_TXDMAEN | CR2_RXDMAEN, !0, Tick(0));
+    spi.write(DR, 0x4500, 0xff00, Tick(0));
+    spi.write(DR, 0x1234, 0xffff, Tick(0));
+    assert!(!spi.tx_dma_request());
+    spi.write(CR1, MASTER, !0, Tick(0));
+    assert!(spi.tx_dma_request());
+    spi.sync(Tick(16), &mut port);
+    assert!(!spi.rx_dma_request());
+    spi.sync(Tick(48), &mut port);
+    assert!(spi.rx_dma_request());
+    assert_eq!(spi.read_lanes(DR, 0xff00, Tick(48)), 0x4500);
+    assert_eq!(spi.read(DR, Tick(48)), 0x1234);
+    assert!(!spi.rx_dma_request());
+}
+
+#[test]
+fn reset_and_reserved_ds_select_eight_bits() {
+    let mut spi = SpiV2::new(Caps::BASIC);
+    let now = Tick(0);
+    assert_eq!(spi.read(CR2, now), 0x0700);
+    for ds in 0..=2 {
+        spi.write(CR2, (ds << CR2_DS_SHIFT) | CR2_TXDMAEN, !0, now);
+        assert_eq!(spi.read(CR2, now), CR2_DS_8BIT | CR2_TXDMAEN);
+    }
+    spi.write(CR2, 3 << CR2_DS_SHIFT, !0, now);
+    spi.reset();
+    assert_eq!(spi.read(CR2, now), CR2_DS_8BIT);
+}
+
+#[test]
+fn four_bit_frames_pack_low_first_and_ignore_dma_parity_hints() {
+    let mut spi = SpiV2::new(Caps::BASIC);
+    let mut port = spi_common::loopback();
+    let config = (3 << CR2_DS_SHIFT) | CR2_LDMATX | CR2_LDMARX | CR2_RXDMAEN | CR2_TXDMAEN;
+    spi.write(CR2, config, !0, Tick(0));
+    assert_eq!(spi.read(CR2, Tick(0)), config);
+    spi.write(CR1, MASTER, !0, Tick(0));
+    spi.write(DR, 0xfabc, 0xffff, Tick(0));
+    assert_eq!(spi.next_event(), Some(Tick(8)));
+    spi.sync(Tick(8), &mut port);
+    assert!(!spi.rx_dma_request());
+    assert_eq!(spi.next_event(), Some(Tick(16)));
+    spi.sync(Tick(16), &mut port);
+    assert!(spi.rx_dma_request());
+    assert_eq!(spi.read_lanes(DR, 0xffff, Tick(16)), 0x0a0c);
+    assert_eq!(spi.read(SR, Tick(16)), SR_TXE);
+}
+
+#[test]
+fn restored_cr2_must_have_a_valid_frame_size() {
+    use essiun_core::state::RestoreState;
+    let mut state = serde_json::to_value(SpiV2::new(Caps::BASIC)).unwrap();
+    state["cr2"] = CR2_FRXTH.into();
+    let spi: SpiV2 = serde_json::from_value(state).unwrap();
+    assert!(spi.validate_restored().is_err());
+}

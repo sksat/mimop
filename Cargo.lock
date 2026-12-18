@@ -1314,6 +1314,7 @@ name = "essiun-st-ip"
 version = "0.1.0"
 dependencies = [
  "essiun-core",
+ "essiun-peripheral-ip",
  "proptest",
  "roxmltree",
  "serde",

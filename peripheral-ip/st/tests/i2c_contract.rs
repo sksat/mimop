@@ -1,0 +1,408 @@
+#[path = "i2c_support/trace.rs"]
+mod trace;
+use essiun_core::{state::RestoreState, time::Tick};
+use essiun_peripheral_ip::i2c_device::*;
+use essiun_st_ip::i2c::{I2c, bit::*, reg::*};
+use trace::Trace;
+const TARGET: u32 = 0x50 << 1;
+struct Bus {
+    controller: I2c,
+    peer: Trace,
+    ticks: u64,
+}
+impl Bus {
+    fn new() -> Self {
+        let mut peer = I2cPort::default();
+        let mut device = I2cDeviceModel::eeprom24(80, 256, 8, 1);
+        device.start();
+        for byte in [0, 10, 11, 12, 13, 14] {
+            device.write(byte);
+        }
+        device.stop();
+        peer.attach(device);
+        let mut bus = Self {
+            controller: I2c::new(true),
+            peer: Trace {
+                port: peer,
+                ..Default::default()
+            },
+            ticks: 0,
+        };
+        bus.write(CCR, 1);
+        bus.write(CR2, CR2_ITERREN | CR2_ITEVTEN | CR2_ITBUFEN);
+        bus
+    }
+    fn write(&mut self, offset: u32, value: u32) {
+        self.controller.write(offset, value, !0, Tick(self.ticks))
+    }
+    fn read(&mut self, offset: u32) -> u32 {
+        self.controller.read(offset, Tick(self.ticks))
+    }
+    fn advance(&mut self, count: u64) {
+        self.ticks += count;
+        self.controller.sync(Tick(self.ticks), &mut self.peer)
+    }
+    fn address(&mut self, address: u32) {
+        assert_eq!(self.read(CR1) & CR1_STOP, 0);
+        self.write(SR1, 0);
+        self.write(
+            CR1,
+            CR1_PE | CR1_START | if address & 1 != 0 { CR1_ACK } else { 0 },
+        );
+        self.advance(1);
+        assert_eq!(self.read(SR1) & SR1_SB, 0);
+        self.advance(1);
+        assert!(self.controller.ev_irq_line());
+        assert_eq!(self.read(SR1), SR1_SB);
+        assert_eq!(self.read(SR2) & (SR2_MSL | SR2_BUSY), SR2_MSL | SR2_BUSY);
+        self.write(DR, address);
+        self.advance(17);
+        assert_eq!(self.read(SR1) & SR1_ADDR, 0);
+        self.advance(1);
+    }
+    fn random_read(&mut self) {
+        self.address(TARGET);
+        assert_eq!(self.read(SR1) & SR1_ADDR, SR1_ADDR);
+        assert_eq!(self.read(SR2), SR2_MSL | SR2_BUSY | SR2_TRA);
+        assert_eq!(self.read(SR1), SR1_TXE);
+        self.write(DR, 0);
+        self.advance(18);
+        assert_eq!(self.read(SR1), SR1_BTF | SR1_TXE);
+        self.address(TARGET | 1);
+        assert_eq!(self.read(SR2), SR2_MSL | SR2_BUSY);
+        assert_eq!(self.read(SR1), SR1_ADDR);
+    }
+    fn stopped(&mut self) {
+        if let Some((last, rest)) = self.peer.acks.split_last() {
+            assert!(!last);
+            assert!(rest.iter().all(|ack| *ack));
+        }
+        self.advance(2);
+        assert_eq!(self.read(CR1) & CR1_STOP, 0);
+        assert_eq!(self.read(SR2), 0);
+        assert_eq!(self.read(SR1), 0);
+        assert_eq!(self.controller.next_event(), None);
+    }
+}
+
+#[test]
+fn rm0383_single() {
+    let mut bus = Bus::new();
+    bus.random_read();
+    bus.write(CR1, CR1_PE);
+    bus.read(SR2);
+    bus.write(CR1, CR1_PE | CR1_STOP);
+    bus.advance(18);
+    assert_eq!(bus.read(SR1), SR1_RXNE);
+    assert_eq!(bus.read(DR), 10);
+    bus.stopped();
+}
+
+#[test]
+fn f1_pos_two() {
+    let mut bus = Bus::new();
+    bus.random_read();
+    bus.write(CR1, CR1_PE | CR1_ACK | CR1_POS);
+    bus.read(SR2);
+    bus.write(CR1, CR1_PE | CR1_POS);
+    bus.advance(36);
+    assert_eq!(bus.read(SR1), SR1_BTF | SR1_RXNE);
+    assert_eq!(bus.controller.next_event(), None);
+    bus.write(CR1, CR1_PE | CR1_POS | CR1_STOP);
+    assert_eq!(bus.read(DR), 10);
+    assert_eq!(bus.read(DR), 11);
+    bus.stopped();
+}
+
+#[test]
+fn last_three_btf() {
+    for f1 in [true, false] {
+        let mut bus = Bus::new();
+        bus.random_read();
+        bus.read(SR2);
+        bus.advance(18);
+        assert_eq!(bus.read(SR1), SR1_RXNE);
+        assert_eq!(bus.read(DR), 10);
+        bus.advance(36);
+        assert_eq!(bus.read(SR1), SR1_BTF | SR1_RXNE);
+        bus.write(CR1, CR1_PE);
+        assert_eq!(bus.read(DR), 11);
+        if !f1 {
+            bus.advance(18);
+            assert_eq!(bus.read(SR1), SR1_BTF | SR1_RXNE);
+        }
+        bus.write(CR1, CR1_PE | CR1_STOP);
+        assert_eq!(bus.read(DR), 12);
+        if f1 {
+            bus.advance(18);
+        }
+        assert_eq!(bus.read(SR1), SR1_RXNE);
+        assert_eq!(bus.read(DR), 13);
+        bus.stopped();
+    }
+}
+
+#[test]
+fn f4_poll_rxne() {
+    for count in 1..=4 {
+        let mut bus = Bus::new();
+        bus.random_read();
+        bus.read(SR2);
+        for i in 0..count {
+            if i + 1 == count {
+                bus.write(CR1, CR1_PE | CR1_STOP);
+            }
+            bus.advance(18);
+            assert_eq!(bus.read(SR1), SR1_RXNE);
+            assert_eq!(bus.read(DR), 10 + i);
+        }
+        bus.stopped();
+    }
+}
+
+#[test]
+fn dma_last() {
+    let mut bus = Bus::new();
+    bus.random_read();
+    bus.write(CR2, CR2_DMAEN | CR2_LAST);
+    bus.controller.set_dma_remaining(3);
+    bus.read(SR2);
+    for i in 0..3 {
+        bus.advance(18);
+        assert!(bus.controller.rx_dma_request());
+        assert_eq!(bus.read(DR), 10 + i);
+        bus.controller.set_dma_remaining(2 - i);
+        assert!(!bus.controller.rx_dma_request());
+    }
+    assert_eq!(bus.controller.next_event(), None);
+    bus.write(CR1, CR1_PE | CR1_STOP);
+    bus.stopped();
+}
+
+#[test]
+fn f1_pipeline_restore() {
+    let mut bus = Bus::new();
+    bus.address(TARGET);
+    bus.read(SR1);
+    bus.read(SR2);
+    bus.write(CR2, CR2_DMAEN);
+    bus.write(DR, 0);
+    assert!(bus.controller.tx_dma_request());
+    bus.write(DR, 99);
+    assert!(!bus.controller.tx_dma_request());
+    bus.advance(19);
+    let state = serde_json::to_string(&(&bus.controller, &bus.peer.port)).unwrap();
+    let (mut controller, mut peer): (I2c, I2cPort) = serde_json::from_str(&state).unwrap();
+    controller.validate_restored().unwrap();
+    controller.rebuild_caches();
+    bus.advance(17);
+    controller.sync(Tick(bus.ticks), &mut peer);
+    assert_eq!(
+        serde_json::to_string(&(controller, peer)).unwrap(),
+        serde_json::to_string(&(&bus.controller, &bus.peer.port)).unwrap()
+    );
+    assert_eq!(bus.read(SR1), SR1_BTF | SR1_TXE);
+}
+
+#[test]
+fn nack_and_unsupported() {
+    let mut bus = Bus::new();
+    bus.address(42);
+    assert!(bus.controller.er_irq_line());
+    assert_eq!(bus.read(SR1), SR1_AF);
+    bus.write(SR1, 0);
+    assert!(!bus.controller.irq_line());
+    bus.write(CR1, CR1_PE | CR1_STOP);
+    bus.stopped();
+    bus.address(u32::from(DR_TEN_BIT_PREFIX));
+    assert_eq!(bus.read(SR1) & (SR1_ADD10 | SR1_STOPF), 0);
+    assert!(bus.controller.unsupported().is_some());
+    for bit in [CR1_SMBUS, CR1_ENPEC, CR1_ENGC, CR1_PEC] {
+        bus.write(CR1, CR1_SWRST);
+        assert_eq!(bus.read(CCR), 0);
+        assert!(bus.controller.unsupported().is_none());
+        bus.write(CR1, bit | CR1_PE);
+        assert!(bus.controller.unsupported().is_some());
+    }
+}
+
+#[test]
+fn timing_gate_and_reset() {
+    for (ccr, ticks) in [(2, 8), (CCR_FS | 2, 12), (CCR_FS | CCR_DUTY | 2, 100)] {
+        let mut bus = Bus::new();
+        bus.controller.set_apb_divider(2, Tick(0));
+        bus.write(CCR, 0);
+        bus.write(CR1, CR1_PE | CR1_START);
+        assert_eq!(bus.controller.next_event(), None);
+        bus.write(CCR, ccr);
+        assert_eq!(bus.controller.next_event(), Some(Tick(ticks)));
+        bus.controller.set_clock_enabled(false, Tick(0));
+        bus.advance(ticks);
+        bus.controller.set_clock_enabled(true, Tick(ticks));
+        assert_eq!(bus.read(SR1), SR1_SB);
+        bus.write(DR, TARGET);
+        bus.write(CR1, 0);
+        bus.advance(ticks * 9);
+        assert_eq!(bus.read(SR2), 0);
+        bus.controller.write(FLTR, 0xff, 0xff, Tick(bus.ticks));
+        assert_eq!(bus.read(FLTR), FLTR_WRITABLE);
+        bus.controller.reset();
+        assert_eq!(bus.read(TRISE), 2);
+        assert_eq!(I2c::new(false).writable_mask(FLTR), 0);
+    }
+}
+
+#[test]
+fn data_nack_and_buffer_irq_mask() {
+    let mut bus = Bus::new();
+    bus.address(TARGET);
+    bus.read(SR1);
+    bus.read(SR2);
+    assert!(bus.controller.ev_irq_line());
+    bus.write(CR2, CR2_ITERREN | CR2_ITEVTEN);
+    assert!(!bus.controller.ev_irq_line());
+    bus.peer.reject_data = true;
+    bus.write(DR, 0);
+    bus.advance(18);
+    assert!(bus.controller.er_irq_line());
+    assert_eq!(bus.read(SR1), SR1_AF);
+    bus.controller.write(SR1, 0, 0xff, Tick(bus.ticks));
+    assert!(bus.controller.er_irq_line());
+}
+
+#[test]
+fn invalid_restore() {
+    let mut s = serde_json::to_value(I2c::new(false)).unwrap();
+    s["div"] = 0.into();
+    assert!(
+        serde_json::from_value::<I2c>(s)
+            .unwrap()
+            .validate_restored()
+            .is_err()
+    );
+}
+
+#[test]
+fn missing_sr1_read_cannot_advance_address() {
+    let mut bus = Bus::new();
+    bus.write(CR1, CR1_PE | CR1_START);
+    bus.advance(2);
+    bus.write(DR, TARGET);
+    assert_eq!(bus.controller.next_event(), None);
+    assert_eq!(bus.read(SR1), SR1_SB);
+    bus.write(DR, TARGET);
+    bus.advance(18);
+    bus.read(SR2);
+    assert_eq!(bus.read(SR1), SR1_ADDR);
+}
+
+#[test]
+fn dma_last_single_and_pos_before_addr_clear() {
+    for pos in [false, true] {
+        let mut bus = Bus::new();
+        bus.random_read();
+        if pos {
+            bus.write(CR1, CR1_PE | CR1_POS);
+        } else {
+            bus.write(CR2, CR2_DMAEN | CR2_LAST);
+            bus.controller.set_dma_remaining(1);
+        }
+        bus.read(SR2);
+        bus.advance(90);
+        assert_eq!(bus.controller.next_event(), None);
+        if pos {
+            assert_eq!(bus.peer.acks, [true, false]);
+        } else {
+            assert_eq!(bus.peer.acks, [false]);
+        }
+    }
+}
+
+#[test]
+fn port_rejects_malformed_saved_geometry() {
+    let mut bus = Bus::new();
+    bus.random_read();
+    bus.peer.port.validate_restored().unwrap();
+    let mut s = serde_json::to_value(&bus.peer.port).unwrap();
+    s["devices"][0]["Eeprom24"]["page_size"] = 0.into();
+    assert!(
+        serde_json::from_value::<I2cPort>(s)
+            .unwrap()
+            .validate_restored()
+            .is_err()
+    );
+}
+
+#[test]
+fn repeated_start_preserves_unread_final_byte() {
+    let mut bus = Bus::new();
+    bus.random_read();
+    bus.write(CR1, CR1_PE);
+    bus.read(SR2);
+    bus.write(CR1, CR1_PE | CR1_START);
+    bus.advance(20);
+    assert_eq!(bus.read(SR1), SR1_SB | SR1_RXNE);
+    assert_eq!(bus.read(DR), 10);
+    assert_eq!(bus.read(SR1), SR1_SB);
+}
+
+#[test]
+fn master_phases_follow_ccr_and_require_a_fresh_addr_observation() {
+    for (ccr, bit_ticks) in [(2, 8), (CCR_FS | 2, 12), (CCR_FS | CCR_DUTY | 2, 100)] {
+        let mut bus = Bus::new();
+        bus.controller.set_apb_divider(2, Tick(0));
+        bus.write(CCR, ccr);
+        bus.write(CR1, CR1_PE | CR1_START);
+        for (bits, status) in [
+            (1, SR1_SB),
+            (10, SR1_ADDR),
+            (19, SR1_TXE | SR1_BTF),
+            (20, 0),
+        ] {
+            let end = bits * bit_ticks;
+            assert_eq!(bus.controller.next_event(), Some(Tick(end)));
+            bus.advance(end - bus.ticks);
+            if status == SR1_ADDR {
+                assert_eq!(bus.read(SR2), SR2_BUSY | SR2_MSL | SR2_TRA);
+            }
+            assert_eq!(bus.read(SR1), status);
+            match status {
+                SR1_SB => bus.write(DR, TARGET),
+                SR1_ADDR => {
+                    bus.read(SR1);
+                    bus.write(DR, 0);
+                    bus.read(SR2);
+                    assert_eq!(bus.read(SR1), SR1_TXE);
+                    bus.write(DR, 0);
+                }
+                0 => assert_eq!(bus.read(SR2), 0),
+                _ => bus.write(CR1, CR1_PE | CR1_STOP),
+            }
+        }
+    }
+}
+
+#[test]
+fn dma_refresh_accounts_for_the_already_buffered_second_byte() {
+    let mut bus = Bus::new();
+    bus.random_read();
+    bus.write(CR2, CR2_DMAEN | CR2_LAST);
+    bus.controller.set_dma_remaining(3);
+    bus.read(SR2);
+    bus.advance(36);
+    assert_eq!(bus.read(DR), 10);
+    bus.controller.set_dma_remaining(2);
+    bus.advance(18);
+    assert_eq!(bus.peer.acks, [true, true, false]);
+    assert_eq!(bus.controller.next_event(), None);
+}
+
+#[test]
+fn master_state_rejects_stopf_and_add10() {
+    for flag in [SR1_STOPF, SR1_ADD10] {
+        let mut state = serde_json::to_value(I2c::new(true)).unwrap();
+        state["sr1"] = flag.into();
+        let controller: I2c = serde_json::from_value(state).unwrap();
+        assert!(controller.validate_restored().is_err());
+    }
+}

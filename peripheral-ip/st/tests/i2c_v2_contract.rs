@@ -1,0 +1,305 @@
+#[path = "i2c_support/trace.rs"]
+mod trace;
+use essiun_core::{state::RestoreState, time::Tick};
+use essiun_peripheral_ip::i2c_device::*;
+use essiun_st_ip::i2c_v2::{I2cV2, bit::*, reg::*};
+use trace::Trace;
+const TARGET: u32 = 0x50 << 1;
+const ONE_BYTE: u32 = 1 << CR2_NBYTES_SHIFT;
+struct Bus {
+    controller: I2cV2,
+    peer: Trace,
+    ticks: u64,
+}
+impl Bus {
+    fn new() -> Self {
+        let mut peer = I2cPort::default();
+        peer.attach(I2cDeviceModel::register_file(80));
+        let mut bus = Self {
+            controller: I2cV2::default(),
+            peer: Trace {
+                port: peer,
+                ..Default::default()
+            },
+            ticks: 0,
+        };
+        bus.write(
+            CR1,
+            CR1_PE
+                | CR1_TXIE
+                | CR1_RXIE
+                | CR1_ADDRIE
+                | CR1_NACKIE
+                | CR1_STOPIE
+                | CR1_TCIE
+                | CR1_ERRIE
+                | CR1_TXDMAEN
+                | CR1_RXDMAEN,
+        );
+        bus
+    }
+    fn write(&mut self, offset: u32, value: u32) {
+        self.controller.write(offset, value, !0, Tick(self.ticks))
+    }
+    fn read(&mut self, offset: u32) -> u32 {
+        self.controller.read(offset, Tick(self.ticks))
+    }
+    fn advance(&mut self, count: u64) {
+        self.ticks += count;
+        self.controller.sync(Tick(self.ticks), &mut self.peer)
+    }
+    fn start(&mut self, mode: u32, count: u32) {
+        assert_eq!(self.read(CR2) & CR2_START, 0);
+        self.write(CR2, CR2_START | TARGET | mode | (count << CR2_NBYTES_SHIFT));
+        self.advance(2);
+        assert_ne!(self.read(ISR) & ISR_BUSY, 0);
+        self.advance(18);
+        assert_eq!(self.read(CR2) & CR2_START, 0);
+    }
+    fn send(&mut self, value: u32) {
+        assert_eq!(self.read(ISR) & (ISR_TXIS | ISR_TXE), ISR_TXIS | ISR_TXE);
+        assert!(self.controller.ev_irq_line() && self.controller.tx_dma_request());
+        self.write(TXDR, value);
+        assert!(!self.controller.tx_dma_request());
+        self.advance(18);
+    }
+    fn stopped(&mut self) {
+        self.advance(2);
+        assert_eq!(self.read(ISR) & (ISR_BUSY | ISR_STOPF), ISR_STOPF);
+        assert!(self.controller.irq_line());
+        self.write(ICR, ICR_STOPCF);
+        assert!(!self.controller.irq_line());
+    }
+}
+
+#[test]
+fn l4_manual_stop_then_write_read() {
+    write_read(0);
+}
+
+#[test]
+fn g0_autoend_then_write_read() {
+    write_read(CR2_AUTOEND);
+}
+
+fn write_read(auto: u32) {
+    let mut bus = Bus::new();
+    bus.start(auto, 3);
+    for value in [5, 42, 43] {
+        bus.send(value);
+    }
+    if auto == 0 {
+        assert_ne!(bus.read(ISR) & ISR_TC, 0);
+        bus.write(CR2, CR2_STOP);
+    }
+    bus.stopped();
+    bus.write(ISR, ISR_TXE);
+    bus.start(0, 1);
+    bus.send(5);
+    assert_ne!(bus.read(ISR) & ISR_TC, 0);
+    assert!(bus.controller.ev_irq_line());
+    bus.start(CR2_RD_WRN | CR2_AUTOEND, 2);
+    for value in [42, 43] {
+        bus.advance(18);
+        assert_ne!(bus.read(ISR) & ISR_RXNE, 0);
+        assert!(bus.controller.rx_dma_request() && bus.controller.irq_line());
+        assert_eq!(bus.read(RXDR), value);
+        assert!(!bus.controller.rx_dma_request());
+    }
+    bus.stopped();
+}
+
+#[test]
+fn reload_and_restore() {
+    let mut bus = Bus::new();
+    bus.start(CR2_RELOAD, 1);
+    bus.send(0);
+    assert_ne!(bus.read(ISR) & ISR_TCR, 0);
+    assert!(bus.controller.irq_line());
+    bus.write(CR2, TARGET | CR2_AUTOEND | ONE_BYTE);
+    bus.write(TXDR, 77);
+    bus.advance(5);
+    let state = serde_json::to_string(&(&bus.controller, &bus.peer.port)).unwrap();
+    let (mut controller, mut peer): (I2cV2, I2cPort) = serde_json::from_str(&state).unwrap();
+    controller.validate_restored().unwrap();
+    controller.rebuild_caches();
+    bus.advance(15);
+    controller.sync(Tick(bus.ticks), &mut peer);
+    assert_eq!(
+        serde_json::to_string(&(controller, peer)).unwrap(),
+        serde_json::to_string(&(&bus.controller, &bus.peer.port)).unwrap()
+    );
+    assert_eq!(bus.read(ISR), ISR_STOPF | ISR_TXE);
+}
+
+#[test]
+fn nack_zero_length_and_unsupported() {
+    let mut bus = Bus::new();
+    bus.write(CR2, CR2_START | ONE_BYTE);
+    bus.advance(22);
+    assert_eq!(bus.read(ISR), ISR_STOPF | ISR_NACKF | ISR_TXE);
+    assert!(bus.controller.ev_irq_line() && !bus.controller.er_irq_line());
+    bus.write(ICR, ICR_STOPCF | ICR_NACKCF);
+    assert!(!bus.controller.irq_line());
+    bus.start(CR2_AUTOEND, 0);
+    bus.stopped();
+    for bit in [CR1_SBC, CR1_GCEN, CR1_SMBHEN, CR1_SMBDEN, CR1_PECEN] {
+        bus.controller.reset();
+        bus.write(CR1, bit);
+        assert!(bus.controller.unsupported().is_some());
+    }
+    for value in [CR2_START, CR2_ADD10] {
+        bus.controller.reset();
+        bus.write(CR2, value);
+        assert!(bus.controller.unsupported().is_some());
+    }
+}
+
+#[test]
+fn timing_lanes_gate_and_disable() {
+    let mut bus = Bus::new();
+    bus.controller.set_apb_divider(3, Tick(0));
+    bus.write(
+        TIMINGR,
+        (1 << TIMINGR_PRESC_SHIFT) | (1 << TIMINGR_SCLH_SHIFT) | 2,
+    );
+    bus.controller.write(TIMINGR, 0, 0xff, Tick(0));
+    assert_eq!(
+        bus.read(TIMINGR),
+        (1 << TIMINGR_PRESC_SHIFT) | (1 << TIMINGR_SCLH_SHIFT)
+    );
+    bus.write(CR2, CR2_START | TARGET | ONE_BYTE);
+    assert_eq!(bus.controller.next_event(), Some(Tick(18)));
+    bus.controller.set_clock_enabled(false, Tick(0));
+    bus.advance(18);
+    assert_eq!(bus.controller.next_event(), None);
+    bus.controller.set_kernel_ratio(5, 2);
+    bus.controller.set_clock_enabled(true, Tick(18));
+    assert_eq!(bus.controller.next_event(), Some(Tick(153)));
+    bus.write(CR1, 0);
+    bus.advance(135);
+    assert_eq!(bus.read(ISR), ISR_TXE);
+}
+
+#[test]
+fn data_nack_stops_even_in_softend() {
+    let mut bus = Bus::new();
+    bus.start(0, 2);
+    bus.peer.reject_data = true;
+    bus.send(1);
+    assert_eq!(bus.read(ISR), ISR_BUSY | ISR_NACKF | ISR_TXE);
+    bus.advance(2);
+    assert_eq!(bus.read(ISR), ISR_STOPF | ISR_NACKF | ISR_TXE);
+    bus.write(ICR, ICR_NACKCF);
+    assert_eq!(bus.read(ISR), ISR_STOPF | ISR_TXE);
+}
+
+#[test]
+fn unread_data_holds_bus_without_overrun() {
+    let mut bus = Bus::new();
+    bus.start(CR2_RD_WRN | CR2_AUTOEND, 2);
+    bus.advance(180);
+    assert_eq!(bus.read(ISR), ISR_BUSY | ISR_RXNE | ISR_TXE);
+    assert_eq!(bus.controller.next_event(), None);
+    bus.read(RXDR);
+    bus.advance(18);
+    bus.read(RXDR);
+    bus.stopped();
+    assert_eq!(bus.peer.acks, [true, false]);
+}
+
+#[test]
+fn invalid_restore() {
+    let mut s = serde_json::to_value(I2cV2::new()).unwrap();
+    s["ratio"] = serde_json::json!([1, 0]);
+    assert!(
+        serde_json::from_value::<I2cV2>(s)
+            .unwrap()
+            .validate_restored()
+            .is_err()
+    );
+}
+
+#[test]
+fn l4_can_request_next_start_before_stop_finishes() {
+    let mut bus = Bus::new();
+    bus.start(CR2_RD_WRN | CR2_AUTOEND | 1, 1);
+    bus.advance(18);
+    bus.read(RXDR);
+    bus.write(CR2, CR2_START | TARGET | ONE_BYTE);
+    bus.advance(22);
+    assert!(bus.controller.tx_dma_request());
+    assert_eq!(bus.read(ISR), ISR_BUSY | ISR_STOPF | ISR_TXIS | ISR_TXE);
+}
+
+#[test]
+fn early_stop_does_not_request_more_data() {
+    let mut bus = Bus::new();
+    bus.start(0, 2);
+    bus.write(TXDR, 3);
+    bus.write(CR2, CR2_STOP);
+    bus.advance(18);
+    assert_eq!(bus.read(ISR), ISR_BUSY | ISR_TXE);
+    assert!(!bus.controller.tx_dma_request());
+    bus.stopped();
+}
+
+#[test]
+fn txdr_preload_and_flush() {
+    let mut bus = Bus::new();
+    bus.write(TXDR, 2);
+    assert_eq!(bus.read(ISR), 0);
+    bus.write(ISR, ISR_TXE);
+    assert_eq!(bus.read(ISR), ISR_TXE);
+    bus.write(TXDR, 5);
+    bus.start(CR2_AUTOEND, 1);
+    assert_eq!(bus.read(ISR), ISR_BUSY | ISR_TXE);
+    bus.advance(18);
+    bus.stopped();
+}
+
+#[test]
+fn read_reload_keeps_ack_until_autoend() {
+    let mut bus = Bus::new();
+    bus.start(CR2_RD_WRN | CR2_RELOAD, 1);
+    bus.advance(18);
+    assert_ne!(bus.read(ISR) & ISR_TCR, 0);
+    bus.read(RXDR);
+    bus.write(CR2, CR2_RD_WRN | CR2_AUTOEND | TARGET | ONE_BYTE);
+    bus.advance(18);
+    bus.read(RXDR);
+    bus.stopped();
+    assert_eq!(bus.peer.acks, [true, false]);
+}
+
+#[test]
+fn prescaled_kernel_rounds_each_phase_and_latches_clock_at_phase_start() {
+    let mut bus = Bus::new();
+    bus.write(
+        TIMINGR,
+        (2 << TIMINGR_PRESC_SHIFT) | (1 << TIMINGR_SCLH_SHIFT) | 2,
+    );
+    // 15 kernel cycles per bit at HCLK/kernel = 3/2.
+    bus.controller.set_kernel_ratio(3, 2);
+    bus.write(CR2, CR2_START | TARGET | ONE_BYTE | CR2_AUTOEND);
+    for (end, flags) in [
+        (23, ISR_BUSY),
+        (226, ISR_BUSY | ISR_TXIS),
+        (429, ISR_BUSY),
+        (452, ISR_STOPF),
+    ] {
+        assert_eq!(bus.controller.next_event(), Some(Tick(end)));
+        bus.advance(end - bus.ticks);
+        assert_eq!(bus.read(ISR), flags | ISR_TXE);
+        if flags & ISR_TXIS != 0 {
+            bus.write(TXDR, 0);
+        }
+    }
+    bus.controller.set_kernel_ratio(0, 0);
+    bus.write(CR2, CR2_START | TARGET);
+    bus.controller.set_apb_divider(4, Tick(452));
+    assert_eq!(bus.controller.next_event(), Some(Tick(467)));
+    bus.advance(15);
+    bus.controller.set_kernel_ratio(1, 1);
+    assert_eq!(bus.controller.next_event(), Some(Tick(1007)));
+}

@@ -1,4 +1,6 @@
 //! ST peripheral IP register models and engines shared by STM32 SoC crates.
+//! SPI v1 serves F1/F4 and FIFO-based SPI v2 serves G0/L4.
+//! I2C v1 serves F1/F4 and I2C v2 serves G0/L4 in seven-bit master mode.
 //! USART v1 serves F1/F4; USART v2 serves G0 and L4 USART and LPUART instances.
 //! Stream DMA (`dma`) and channel DMA (`dma_channel`) have separate engines;
 //! `dma_cselr` and `dmamux` model request selection independently of both.
@@ -10,7 +12,11 @@ pub mod dma_cselr;
 pub mod dmamux;
 pub mod gpio;
 pub mod gpio_f1;
+pub mod i2c;
+pub mod i2c_v2;
 pub mod serial;
+pub mod spi;
+pub mod spi_v2;
 pub mod tim;
 pub mod usart;
 pub mod usart_v2;

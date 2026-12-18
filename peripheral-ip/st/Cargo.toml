@@ -18,6 +18,7 @@ categories = ["emulators", "embedded"]
 include = ["/src/**/*.rs", "/Cargo.toml", "/README.md", "/LICENSE"]
 
 [dependencies]
+essiun-peripheral-ip = { path = "../", version = "0.1.0" }
 essiun-core = { path = "../../core", version = "0.1.0" }
 serde = { workspace = true }
 
