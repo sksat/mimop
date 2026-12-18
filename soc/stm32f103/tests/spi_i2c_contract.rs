@@ -180,6 +180,30 @@ fn unsupported_and_side_effecting_status() {
     }
 }
 
+// RM0008 §9.1: an input with pull-down reads low, so an active-low CS selects.
+#[test]
+fn cs_follows_the_pad_level_of_a_pulled_input() {
+    let mut s = common::program(&[0xe7fe]);
+    s.cpu_write32(RCC_BASE + 24, 8).unwrap();
+    // PB15 CNF=10 MODE=00: input with pull-up/pull-down chosen by ODR15.
+    s.cpu_write32(GPIOB_BASE + 4, 0x84444444).unwrap();
+    s.attach_spi_device(SpiId::Two, SpiDeviceModel::Loopback, Some((PortId::B, 15)));
+    for odr in [0, 1 << 15, 0] {
+        s.cpu_write32(GPIOB_BASE + 12, odr).unwrap();
+        assert_eq!(s.spi_port(SpiId::Two).devices()[0].selected, odr == 0);
+    }
+    // A floating CS counts as released until something drives it low.
+    s.cpu_write32(GPIOB_BASE + 4, 0x44444444).unwrap();
+    assert!(!s.spi_port(SpiId::Two).devices()[0].selected);
+    for level in [Some(false), None] {
+        s.bus_mut().gpio_mut(PortId::B).set_external(15, level);
+        assert_eq!(
+            s.spi_port(SpiId::Two).devices()[0].selected,
+            level == Some(false)
+        );
+    }
+}
+
 #[test]
 fn cs_on_another_port_and_external_devices_survive_reset() {
     let mut s = common::program(&[0xe7fe]);

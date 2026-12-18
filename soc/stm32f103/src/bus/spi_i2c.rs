@@ -1,4 +1,4 @@
-//! Instance connections bypass AF routing. A released CS is inactive.
+//! Instance connections bypass AF routing. CS follows the pad level; a released CS is inactive.
 use super::*;
 use crate::{
     i2c::{self, I2c, I2cDeviceModel, I2cId, I2cPort},
@@ -169,7 +169,12 @@ impl Stm32f103Bus {
                 if let Some(key) = d.cs
                     && usize::from(key) / 16 == p
                 {
-                    let high = self.gpio[p].drive()[usize::from(key) % 16] != PinDrive::Low;
+                    let pin = usize::from(key) % 16;
+                    // A floating CS reads low but counts as released, like the
+                    // pull-up a chip select normally carries on the board.
+                    let released = self.gpio[p].drive()[pin] == PinDrive::Undriven
+                        && self.gpio[p].external_inputs()[pin].is_none();
+                    let high = released || self.gpio[p].pad_levels() & (1 << pin) != 0;
                     if high == d.selected {
                         // A frame ending on this edge belongs to the old selection.
                         s.sync(self.now, port);
