@@ -1,7 +1,12 @@
+use soc::{
+    i2c::{I2cDeviceModel, I2cId},
+    spi::{SpiDeviceModel, SpiId},
+};
 use std::sync::OnceLock;
 use std::time::Instant;
 
 use essiun_core::board::BoardSystem;
+use essiun_core::state::SaveState;
 use essiun_core::time::Tick;
 use essiun_nucleo_f411re::NucleoF411reSystem as Board;
 use essiun_stm32f411 as soc;
@@ -272,4 +277,69 @@ fn hal_delay_timer_full_low_phase() {
         "delay-timer-blinky full low phase: {:.2}s",
         start.elapsed().as_secs_f64()
     );
+}
+
+#[test]
+fn bus_spi_dma() {
+    let Some(f) = firmware() else { return };
+    let mut b = Board::new();
+    b.load_elf(&f.spi_dma).unwrap();
+    b.attach_spi_device(SpiId::Two, SpiDeviceModel::register_file(), None);
+    const DMA1_STREAM4: u32 = 16 + 15;
+    let mut irq = None;
+    while b.current_tick().0 < 200_000 {
+        assert!(b.step_one(), "{:?}", b.halt_reason());
+        if b.soc().cpu().xpsr() & 0x1ff == DMA1_STREAM4 && irq.is_none() {
+            irq = Some((b.current_tick().0, b.save_state().unwrap()));
+        }
+        let SpiDeviceModel::RegisterFile { command, regs } =
+            &b.spi_port(SpiId::Two).devices()[0].model
+        else {
+            panic!()
+        };
+        if *command == Some((199, false)) {
+            // The first buffer's zero is the register-file write command.
+            let data = regs.as_flattened();
+            assert!(data[..99].iter().copied().eq(1..=99));
+            assert!(data[99..199].iter().copied().eq(1..=100));
+            let (tick, saved) = irq.expect("DMA1_STREAM4 entry");
+            check_pin(
+                "spi-dma",
+                &f.spi_dma,
+                &[KnownBuild {
+                    fingerprint: "faf18d608418c7a1",
+                    toolchain: "rustc 1.90.0, local CARGO_HOME",
+                    values: &[("irq", 4219)],
+                }],
+                &[("irq", tick)],
+            );
+            let mut restored = Board::new();
+            restored.restore_state(&saved).unwrap();
+            restored.run_until(b.current_tick());
+            assert!(b.save_state().unwrap() == restored.save_state().unwrap());
+            return;
+        }
+    }
+    panic!("SPI2 did not finish the second DMA buffer")
+}
+
+#[test]
+fn bus_i2c_scanner() {
+    let Some(f) = firmware() else { return };
+    let mut b = Board::new();
+    b.load_elf(&f.i2c_scanner).unwrap();
+    b.attach_i2c_device(I2cId::One, I2cDeviceModel::eeprom24(0x50, 256, 8, 1));
+    b.attach_i2c_device(I2cId::One, I2cDeviceModel::register_file(0x3c));
+    let text = essiun_testkit::firmware::replay_rtt_text(&mut b, 500_000);
+    check_pin(
+        "scanner",
+        &f.i2c_scanner,
+        &[KnownBuild {
+            fingerprint: "6d784cd1af3a1479",
+            toolchain: "rustc 1.90.0, local CARGO_HOME",
+            values: &[("length", 414)],
+        }],
+        &[("length", text.len() as u64)],
+    );
+    essiun_testkit::firmware::assert_i2c_scan(&text, &[0x3c, 0x50]);
 }

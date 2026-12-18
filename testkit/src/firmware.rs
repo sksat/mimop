@@ -1704,6 +1704,9 @@ fn build_f103_bins(manifest_dir: &str, fixture: &str) -> Option<PathBuf> {
 
 /// Blue Pill HAL examples for Cortex-M3.
 pub struct F103HalElfs {
+    pub i2c_scanner: Vec<u8>,
+    pub spi_dma: Vec<u8>,
+    pub spi: Vec<u8>,
     pub blinky: Vec<u8>,
     pub blinky_timer_irq: Vec<u8>,
     pub pwm: Vec<u8>,
@@ -1717,6 +1720,9 @@ pub struct F103HalElfs {
 pub fn build_f103_hal(manifest_dir: &str) -> Option<F103HalElfs> {
     let dir = build_f103_bins(manifest_dir, "firmware-hal")?;
     Some(F103HalElfs {
+        i2c_scanner: read_elf(&dir.join("i2c_scanner")),
+        spi_dma: read_elf(&dir.join("spi-dma")),
+        spi: read_elf(&dir.join("spi")),
         blinky: read_elf(&dir.join("blinky")),
         blinky_timer_irq: read_elf(&dir.join("blinky_timer_irq")),
         pwm: read_elf(&dir.join("pwm")),
@@ -1801,6 +1807,8 @@ fn build_l476_bins(manifest_dir: &str, fixture: &str, pll: bool) -> Option<PathB
 
 /// ELF images for the Nucleo-L476RG stm32l4xx-hal examples.
 pub struct L476HalElfs {
+    pub spi_dma_rxtx: Vec<u8>,
+    pub spi_write: Vec<u8>,
     pub adc: Vec<u8>,
     /// External interrupt on the user button.
     pub irq_button: Vec<u8>,
@@ -1818,6 +1826,8 @@ pub struct L476HalElfs {
 pub fn build_l476_hal(manifest_dir: &str) -> Option<L476HalElfs> {
     let dir = build_l476_bins(manifest_dir, "firmware-hal", false)?;
     Some(L476HalElfs {
+        spi_dma_rxtx: read_elf(&dir.join("spi_dma_rxtx")),
+        spi_write: read_elf(&dir.join("spi_write")),
         adc: read_elf(&dir.join("adc")),
         irq_button: read_elf(&dir.join("irq_button")),
         serial: read_elf(&dir.join("serial")),
@@ -1918,6 +1928,8 @@ pub fn build_f446_embassy(manifest_dir: &str) -> Option<F446EmbassyElfs> {
 
 /// ELFs built from stm32f4xx-hal 0.23.0 examples for Nucleo-F411RE.
 pub struct F411HalElfs {
+    pub i2c_scanner: Vec<u8>,
+    pub spi_dma: Vec<u8>,
     pub blinky: Vec<u8>,
     pub delay_syst_blinky: Vec<u8>,
     pub delay_timer_blinky: Vec<u8>,
@@ -1930,6 +1942,8 @@ pub struct F411HalElfs {
 pub fn build_f411_hal(manifest_dir: &str) -> Option<F411HalElfs> {
     let elf_dir = build_f4_bins(manifest_dir, "nucleo-f411re", "firmware-hal")?;
     Some(F411HalElfs {
+        i2c_scanner: read_elf(&elf_dir.join("i2c_scanner")),
+        spi_dma: read_elf(&elf_dir.join("spi-dma")),
         blinky: read_elf(&elf_dir.join("blinky")),
         delay_syst_blinky: read_elf(&elf_dir.join("delay-syst-blinky")),
         delay_timer_blinky: read_elf(&elf_dir.join("delay-timer-blinky")),
@@ -2141,6 +2155,7 @@ pub fn build_h743_hal(manifest_dir: &str) -> Option<H743HalElfs> {
 
 /// ELFs built from stm32g0xx-hal 0.2.0 examples for Nucleo-G071RB.
 pub struct G071HalElfs {
+    pub i2c: Vec<u8>,
     pub blinky: Vec<u8>,
     pub blinky_timer: Vec<u8>,
     pub button: Vec<u8>,
@@ -2165,6 +2180,7 @@ pub fn build_g071_hal(manifest_dir: &str) -> Option<G071HalElfs> {
     build_g071_rust(&dir);
     let elves = dir.join("target/thumbv6m-none-eabi/release");
     Some(G071HalElfs {
+        i2c: read_elf(&elves.join("i2c")),
         blinky: read_elf(&elves.join("blinky")),
         blinky_timer: read_elf(&elves.join("blinky_timer")),
         button: read_elf(&elves.join("button")),
@@ -2279,6 +2295,63 @@ pub fn build_rs(manifest_dir: &str, bin_name: &str) -> Option<Vec<u8>> {
     let dir = firmware_rs_dir(manifest_dir);
     let elf = build_thumbv6m_firmware(&dir, bin_name)?;
     Some(read_elf(&elf))
+}
+
+pub fn assert_i2c_scan(text: &str, addresses: &[u8]) {
+    use std::fmt::Write;
+    let mut expected = String::from("Start i2c scanning...\n\n");
+    for addr in 0..128 {
+        if addresses.contains(&addr) {
+            write!(expected, "{addr:02x}").unwrap();
+        } else {
+            expected.push_str("..");
+        }
+        expected.push(if addr % 16 == 15 { '\n' } else { ' ' });
+    }
+    expected.push_str("\nDone!\n");
+    assert_eq!(text, expected);
+}
+
+pub fn replay_rtt_text<B: essiun_core::board::BoardSystem + essiun_core::state::SaveState>(
+    board: &mut B,
+    end: u64,
+) -> String {
+    let saved = board.save_state().unwrap();
+    let reference = run_rtt_text(board, end, true);
+    board.restore_state(&saved).unwrap();
+    let batched = run_rtt_text(board, end, false);
+    assert_eq!(reference, batched);
+    batched
+}
+
+fn run_rtt_text(board: &mut impl essiun_core::board::BoardSystem, end: u64, step: bool) -> String {
+    use essiun_core::{
+        rtt_poller::{RttPoller, RttPollerConfig},
+        time::Tick,
+    };
+    let range = board.rtt_capability().unwrap().scan_range;
+    let mut poller = RttPoller::with_config(RttPollerConfig {
+        symbol_addr: None,
+        sram_base: range.sram_base,
+        sram_size: range.sram_size,
+    });
+    let mut output = Vec::new();
+    while board.current_tick().0 < end {
+        let limit = Tick((board.current_tick().0 + 10_000).min(end));
+        if step {
+            while board.current_tick() < limit {
+                assert!(board.step_one(), "{:?}", board.halt_reason());
+            }
+        } else {
+            board.run_until(limit);
+        }
+        assert!(!board.is_halted(), "{:?}", board.halt_reason());
+        if let Some((bytes, defmt)) = poller.poll(board.rtt_capability().unwrap().memory) {
+            assert!(!defmt);
+            output.extend(bytes);
+        }
+    }
+    String::from_utf8(output).unwrap()
 }
 
 #[cfg(test)]

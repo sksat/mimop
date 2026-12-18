@@ -26,10 +26,22 @@ fn serial_firmware() {
         let mut n = 0;
         let mut phases = Vec::new();
         let mut due = None;
-        while b.current_tick().0 < 60000 {
+        let mut dma_checked = false;
+        let mut irq_saved = false;
+        while b.current_tick().0 < 80000 {
             let now = b.current_tick().0;
             if chunks.is_empty() {
                 assert!(b.step_one(), "{:?}", b.halt_reason());
+                if !dma_checked && b.soc_mut().bus_mut().read8(&(), 0x20000014).unwrap() == 99 {
+                    assert!(
+                        matches!(
+                            b.i2c_port(I2cId::One).devices()[0],
+                            I2cDeviceModel::Eeprom24 { pointer: 4, .. }
+                        ),
+                        "DMA LAST must NACK byte four"
+                    );
+                    dma_checked = true;
+                }
                 let next = b.soc().bus().next_event();
                 if let Some(end) = due
                     && next != due
@@ -65,11 +77,22 @@ fn serial_firmware() {
                     due = next;
                 }
             } else {
-                b.run_until(Tick((now + chunks[n % chunks.len()]).min(60000)));
+                b.run_until(Tick((now + chunks[n % chunks.len()]).min(80000)));
                 n += 1;
             }
             assert!(!b.is_halted(), "{:?}", b.halt_reason());
-            if restore && matches!(now, 40 | 3000) {
+            let mid_write = restore
+                && !irq_saved
+                && matches!(
+                    b.i2c_port(I2cId::One).devices()[0],
+                    I2cDeviceModel::Eeprom24 {
+                        pointer: 9,
+                        pending: Some(_),
+                        ..
+                    }
+                );
+            if mid_write || restore && matches!(now, 40 | 3000) {
+                irq_saved |= mid_write;
                 let saved = b.save_state().unwrap();
                 b = Board::new();
                 b.restore_state(&saved).unwrap();
@@ -92,13 +115,20 @@ fn serial_firmware() {
             panic!()
         };
         assert_eq!(&regs[0][..3], &[11, 22, 33]);
+        assert!(!restore || irq_saved);
+        assert!(!chunks.is_empty() || dma_checked);
+        assert_eq!(
+            b.soc_mut().bus_mut().read32(&(), 0x2000001c).unwrap(),
+            0x00665501
+        );
         let I2cDeviceModel::Eeprom24 {
             memory, pointer, ..
         } = &b.i2c_port(I2cId::One).devices()[0]
         else {
             panic!()
         };
-        assert_eq!(*pointer, 4, "DMA LAST must NACK byte four");
+        assert_eq!(*pointer, 10);
+        assert_eq!(&memory[8..10], &[85, 102]);
         assert_eq!(&memory[..4], &[1, 2, 3, 4]);
         if chunks.is_empty() {
             for (i, (start, end)) in phases.iter().take(16).enumerate() {
@@ -116,7 +146,7 @@ fn serial_firmware() {
     let reference = run(&[], false);
     for state in [
         run(&[], true),
-        run(&[60000], false),
+        run(&[80000], false),
         run(&[3, 71, 1001], false),
     ] {
         assert!(state == reference);

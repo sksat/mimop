@@ -53,6 +53,11 @@ fn pin(name: &str, elf: &[u8], values: &[(&str, u64)]) {
             toolchain: "rustc 1.90.0 (1159e78c4 2025-09-14), Arch Linux local CARGO_HOME",
             values: &[("arr", 1599), ("ccr1", 799), ("ccr2", 399)],
         },
+        KnownBuild {
+            fingerprint: "16fcb913288d1056",
+            toolchain: "rustc 1.90.0, local CARGO_HOME",
+            values: &[("pc", 0x0800_078e)],
+        },
     ];
     check(name, elf, KNOWN, values);
 }
@@ -153,4 +158,50 @@ fn hal_pwm_registers_before_breakpoint() {
         &fw.pwm,
         &[("arr", 1599), ("ccr1", 799), ("ccr2", 399)],
     );
+}
+
+#[test]
+fn bus_i2c() {
+    use essiun_core::state::SaveState;
+    use essiun_stm32g071::i2c::{I2cDeviceModel, I2cId::I2c1, bit::*, reg};
+    let Some(f) = firmware() else { return };
+    let mut b = board(&f.i2c);
+    b.attach_i2c_device(I2c1, I2cDeviceModel::register_file(0x3c));
+    let mut saved = None;
+    // The example reports each result with hprintln!. STM32 boards provide no
+    // semihosting service, so stop at the first BKPT 0xAB, after the write.
+    let at_semihosting = |b: &NucleoG071rbSystem| {
+        let pc = b.soc().cpu().pc;
+        b.soc().peek(pc, 2) == Some(0xbeab)
+    };
+    while !b.is_halted() && !at_semihosting(&b) && b.current_tick().0 < 50_000 {
+        b.step_one();
+        let cr = b.soc().bus().peek(I2c1.base() + reg::CR2, 4).unwrap();
+        if cr & CR2_START != 0 && saved.is_none() {
+            assert_eq!(
+                cr,
+                CR2_AUTOEND | (1 << CR2_NBYTES_SHIFT) | CR2_START | (0x3c << 1)
+            );
+            saved = Some(b.save_state().unwrap());
+        }
+    }
+    assert!(at_semihosting(&b), "{:?}", b.halt_reason());
+    let pc = b.soc().cpu().pc;
+    pin("i2c", &f.i2c, &[("pc", pc.into())]);
+    // The HAL clears STOPF itself, so only the absence of a NACK is visible.
+    let isr = b.soc().bus().peek(I2c1.base() + reg::ISR, 4).unwrap();
+    assert_eq!(isr & ISR_NACKF, 0);
+    assert!(matches!(
+        b.i2c_port(I2c1).devices()[0],
+        I2cDeviceModel::RegisterFile {
+            pointer: 0,
+            selecting: false,
+            ..
+        }
+    ));
+    let mut restored = NucleoG071rbSystem::new();
+    restored.restore_state(&saved.unwrap()).unwrap();
+    restored.run_until(b.current_tick());
+    assert_eq!(b.snapshot(), restored.snapshot());
+    assert!(b.save_state().unwrap() == restored.save_state().unwrap());
 }

@@ -26,12 +26,17 @@ path = "../../../../third_party/stm32g0xx-hal/examples/uart.rs"
 name = "pwm"
 path = "../../../../third_party/stm32g0xx-hal/examples/pwm.rs"
 
+[[bin]]
+name = "i2c"
+path = "../../../../third_party/stm32g0xx-hal/examples/i2c.rs"
+
 [dependencies]
 stm32g0xx-hal = { version = "=0.2.0", features = ["stm32g071", "rt"] }
 cortex-m = { version = "=0.7.7", features = ["critical-section-single-core"] }
 cortex-m-rt = "=0.7.5"
 panic-halt = "=0.2.0"
 nb = "1"
+cortex-m-semihosting = "=0.3.7"
 
 [profile.release]
 opt-level = "s"

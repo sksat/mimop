@@ -10,6 +10,8 @@
 .section .vectors, "a", %progbits
 .word 0x20009000
 .word reset + 1
+.org (16+23)*4
+.word i2c_irq + 1
 .org (16+25)*4
 .word spi_irq + 1
 
@@ -171,6 +173,14 @@ reset:
     stopf
     movs r0, #1
     str r0, [r7, #16]
+    ldr r0, =0xe000e100
+    ldr r1, =0x00800000
+    str r1, [r0]
+    movs r4, #0
+    movs r0, #0x77
+    str r0, [r5]
+    ldr r0, =0x020020a2
+    str r0, [r5, #4]
 1:  b 1b
 
 .thumb_func
@@ -191,4 +201,65 @@ spi_irq:
     str r0, [r4, #4]
     movs r0, #1
     strb r0, [r7, #3]
+    bx lr
+
+.thumb_func
+i2c_irq:
+    ldr r1, [r5, #24]
+    movs r2, #16
+    tst r1, r2
+    beq check_stop
+    str r2, [r5, #28]
+    strb r2, [r7, #28]
+check_stop:
+    movs r2, #32
+    tst r1, r2
+    beq check_tc
+    str r2, [r5, #28]
+    cmp r4, #0
+    beq page_write
+    cmp r4, #3
+    beq pointer_write
+    strb r2, [r7, #31]
+    bx lr
+page_write:
+    ldr r0, =0x020320a0
+    str r0, [r5, #4]
+    bx lr
+pointer_write:
+    /* A repeated START requires software end mode for the pointer byte. */
+    ldr r0, =0x000120a0
+    str r0, [r5, #4]
+    bx lr
+check_tc:
+    movs r2, #64
+    tst r1, r2
+    beq check_tx
+    ldr r0, =0x020224a0
+    str r0, [r5, #4]
+    bx lr
+check_tx:
+    movs r2, #2
+    tst r1, r2
+    beq check_rx
+    movs r0, #8
+    cmp r4, #1
+    bne 1f
+    movs r0, #85
+1:  cmp r4, #2
+    bne 2f
+    movs r0, #102
+2:  str r0, [r5, #40]
+    adds r4, #1
+    bx lr
+check_rx:
+    movs r2, #4
+    tst r1, r2
+    beq done
+    ldr r0, [r5, #36]
+    adds r1, r4, #0
+    adds r1, #25
+    strb r0, [r7, r1]
+    adds r4, #1
+done:
     bx lr

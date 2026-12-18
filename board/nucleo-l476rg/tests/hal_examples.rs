@@ -5,6 +5,7 @@ use essiun_core::{
     time::Tick,
 };
 use essiun_nucleo_l476rg::NucleoL476rgSystem as Board;
+use essiun_stm32l476::spi::{SpiDeviceModel, SpiId::Spi1};
 use essiun_stm32l476::{gpio::PortId, memory_map::*};
 use essiun_testkit::firmware::{L476HalElfs, build_l476_hal};
 use std::sync::OnceLock;
@@ -168,4 +169,39 @@ fn adc_pc0_reports_host_voltage() {
     let (bytes, _) = poller.poll(b.rtt_capability().unwrap().memory).unwrap();
     let log = String::from_utf8(bytes).unwrap();
     assert!(log.contains("Value: 2048"), "{log}");
+}
+
+#[test]
+fn bus_spi_write() {
+    let Some(mut b) = boot(|f| &f.spi_write) else {
+        return;
+    };
+    b.attach_spi_device(Spi1, SpiDeviceModel::register_file(), None);
+    let saved = b.save_state().unwrap();
+    breakpoint(&mut b, 50_000);
+    let mut reference = Board::new();
+    reference.restore_state(&saved).unwrap();
+    while reference.current_tick() < b.current_tick() && !reference.is_halted() {
+        reference.step_one();
+    }
+    assert_eq!(reference.snapshot(), b.snapshot());
+    let SpiDeviceModel::RegisterFile { command, regs } = &b.spi_port(Spi1).devices()[0].model
+    else {
+        panic!()
+    };
+    assert_eq!(*command, Some((0x3e, false)));
+    assert_eq!(&regs.as_flattened()[60..62], &[60, 60]);
+}
+
+#[test]
+fn bus_spi_dma_rxtx() {
+    let Some(mut b) = boot(|f| &f.spi_dma_rxtx) else {
+        return;
+    };
+    b.attach_spi_device(Spi1, SpiDeviceModel::Loopback, None);
+    let text = essiun_testkit::firmware::replay_rtt_text(&mut b, 100_000);
+    assert!(
+        text.contains("buf pre: 0x[f0, aa, 0, ff, f]\nbuf post: 0x[f0, aa, 0, ff, f]"),
+        "{text}"
+    );
 }

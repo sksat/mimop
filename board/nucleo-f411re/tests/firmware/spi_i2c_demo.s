@@ -4,6 +4,9 @@
 .section .vectors, "a", %progbits
 .word 0x20020000
 .word reset + 1
+.org (16 + 31) * 4
+.word i2c_ev + 1
+.word i2c_er + 1
 .org (16 + 36) * 4
 .word rx_irq + 1
 
@@ -159,10 +162,119 @@ reset:
     put r5, 0, 513
     stopped
     put r6, 20, 99
-1:  b 1b
+    b irq_transfer
 
 .thumb_func
 rx_irq:
     ldr r0, [r2, #12]
     strb r0, [r6, #10]
+    bx lr
+
+irq_transfer:
+    ldr r1, =0xe000e100
+    put r1, 0, 0x80000000
+    put r1, 4, 1
+    movs r4, #0
+    /* An absent target must take ER before EV can start the page write. */
+    put r5, 4, 0x710
+    put r5, 0, 0x101
+1:  cmp r4, #1
+    bne 1b
+    stopped
+    put r5, 0, 0x101
+1:  cmp r4, #5
+    bne 1b
+    stopped
+    put r5, 4, 0x710
+    put r5, 0, 0x101
+1:  b 1b
+
+.thumb_func
+i2c_er:
+    ldr r0, [r5, #20]
+    tst r0, #1024
+    beq done
+    put r5, 20, 0
+    put r5, 0, 513
+    movs r4, #1
+    strb r4, [r6, #28]
+done:
+    bx lr
+
+.thumb_func
+i2c_ev:
+    ldr r1, [r5, #20]
+    tst r1, #1
+    beq addr
+    movs r0, #160
+    cmp r4, #0
+    it eq
+    moveq r0, #162
+    cmp r4, #7
+    it eq
+    moveq r0, #161
+    str r0, [r5, #16]
+    bx lr
+addr:
+    tst r1, #2
+    beq data
+    cmp r4, #7
+    bne clear_addr
+    /* RM0383 §18.3.3: POS before clearing ADDR for two-byte reception. */
+    put r5, 0, 0xc01
+    ldr r0, [r5, #24]
+    put r5, 0, 0x801
+    bx lr
+clear_addr:
+    ldr r0, [r5, #24]
+    bx lr
+data:
+    cmp r4, #7
+    beq read_pair
+    cmp r4, #4
+    beq commit
+    cmp r4, #6
+    beq restart
+    tst r1, #128
+    beq done
+    movs r0, #8
+    cmp r4, #2
+    it eq
+    moveq r0, #85
+    cmp r4, #3
+    it eq
+    moveq r0, #102
+    str r0, [r5, #16]
+    adds r4, #1
+    cmp r4, #4
+    beq wait_btf
+    cmp r4, #6
+    bne done
+wait_btf:
+    /* TXE can precede the last ACK. Only BTF permits STOP or repeated START. */
+    put r5, 4, 0x310
+    bx lr
+commit:
+    tst r1, #4
+    beq done
+    put r5, 4, 16
+    put r5, 0, 513
+    movs r4, #5
+    bx lr
+restart:
+    tst r1, #4
+    beq done
+    movs r4, #7
+    put r5, 0, 0x101
+    bx lr
+read_pair:
+    /* BTF remains set until repeated START takes effect. */
+    tst r1, #64
+    beq done
+    tst r1, #4
+    beq done
+    put r5, 4, 16
+    put r5, 0, 513
+    receive 29
+    receive 30
     bx lr

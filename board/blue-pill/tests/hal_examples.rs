@@ -4,10 +4,16 @@ use essiun_blue_pill::BluePillSystem;
 use essiun_core::{
     board::{BoardControl, BoardSystem},
     board_io::BoardInput,
+    state::SaveState,
     time::Tick,
 };
 use essiun_stm32f103::gpio::PortId;
+use essiun_stm32f103::{
+    i2c::{I2cDeviceModel, I2cId},
+    spi::{SpiDeviceModel, SpiId},
+};
 use essiun_testkit::firmware::{F103HalElfs, build_f103_hal};
+use essiun_testkit::firmware_pins::{KnownBuild, check as check_pin};
 use std::sync::OnceLock;
 
 fn firmware() -> Option<&'static F103HalElfs> {
@@ -224,4 +230,105 @@ fn exti() {
         }],
         &[("high", led[0].0), ("low", led[1].0)],
     );
+}
+
+#[test]
+fn bus_spi_setup() {
+    use essiun_core::bus::BusAccessor;
+    use essiun_stm32f103::{memory_map::GPIOA_BASE, spi::bit::*};
+    let Some(f) = firmware() else { return };
+    let mut b = load(&f.spi);
+    run(&mut b, 5000);
+    let mut reference = load(&f.spi);
+    while reference.current_tick() < b.current_tick() {
+        assert!(reference.step_one());
+    }
+    assert!(reference.save_state().unwrap() == b.save_state().unwrap());
+    let cr = b
+        .soc_mut()
+        .bus_mut()
+        .read32(&(), SpiId::One.base())
+        .unwrap();
+    let pa4 = b.soc_mut().bus_mut().read32(&(), GPIOA_BASE).unwrap() >> 16 & 15;
+
+    check_pin(
+        "spi",
+        &f.spi,
+        &[KnownBuild {
+            fingerprint: "4cd8e34fece1ba4a",
+            toolchain: "rustc 1.90.0, local CARGO_HOME",
+            values: &[("cr1", 855)],
+        }],
+        &[("cr1", cr.into())],
+    );
+    let div8 = 2 << CR1_BR_SHIFT;
+    assert_eq!(
+        cr,
+        CR1_SSM | CR1_SSI | CR1_SPE | div8 | CR1_MSTR | CR1_CPOL | CR1_CPHA
+    );
+    assert!((1..=3).contains(&pa4));
+}
+
+#[test]
+fn bus_spi_dma() {
+    let Some(f) = firmware() else { return };
+    let mut b = load(&f.spi_dma);
+    b.attach_spi_device(SpiId::Two, SpiDeviceModel::register_file(), None);
+    let mut ticks = Vec::new();
+    let mut last = None;
+    let message = b"hello, world";
+    while b.current_tick().0 < 20_000 {
+        assert!(b.step_one(), "{:?}", b.halt_reason());
+        let SpiDeviceModel::RegisterFile { command, regs } =
+            &b.spi_port(SpiId::Two).devices()[0].model
+        else {
+            panic!()
+        };
+        if *command != last {
+            last = *command;
+            ticks.push(b.current_tick().0);
+            assert!(ticks.len() <= message.len());
+            assert_eq!(last, Some((message[0] + ticks.len() as u8 - 1, false)));
+            let payload = &message[1..ticks.len()];
+            let start = usize::from(message[0]);
+            assert_eq!(&regs.as_flattened()[start..start + payload.len()], payload);
+        }
+    }
+    // The HAL rounds the requested 100 kHz to BR=5 (8 MHz / 64).
+    assert_eq!(ticks.len(), message.len());
+    assert!(ticks.windows(2).all(|pair| pair[1] - pair[0] == 8 * 64));
+    check_pin(
+        "spi-dma",
+        &f.spi_dma,
+        &[KnownBuild {
+            fingerprint: "98f35f06fccb0c2b",
+            toolchain: "rustc 1.90.0, local CARGO_HOME",
+            values: &[("first", 792)],
+        }],
+        &[("first", ticks[0])],
+    );
+    let mut fast = load(&f.spi_dma);
+    fast.attach_spi_device(SpiId::Two, SpiDeviceModel::register_file(), None);
+    run(&mut fast, 20_000);
+    assert!(fast.save_state().unwrap() == b.save_state().unwrap());
+}
+
+#[test]
+fn bus_i2c_scanner() {
+    let Some(f) = firmware() else { return };
+    let mut b = load(&f.i2c_scanner);
+    b.attach_i2c_device(I2cId::One, I2cDeviceModel::eeprom24(0x50, 256, 8, 1));
+    b.attach_i2c_device(I2cId::One, I2cDeviceModel::register_file(0x3c));
+    let text = essiun_testkit::firmware::replay_rtt_text(&mut b, 500_000);
+    check_pin(
+        "scanner",
+        &f.i2c_scanner,
+        &[KnownBuild {
+            fingerprint: "ad242425c144ac99",
+            toolchain: "rustc 1.90.0, local CARGO_HOME",
+            values: &[("length", 414)],
+        }],
+        &[("length", text.len() as u64)],
+    );
+    essiun_testkit::firmware::assert_i2c_scan(&text, &[0x3c, 0x50]);
 }

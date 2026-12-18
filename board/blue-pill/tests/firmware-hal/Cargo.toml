@@ -34,12 +34,26 @@ path = "../../../../third_party/stm32f1xx-hal/examples/adc-dma-circ.rs"
 name = "exti"
 path = "../../../../third_party/stm32f1xx-hal/examples/exti.rs"
 
+[[bin]]
+name = "spi"
+path = "../../../../third_party/stm32f1xx-hal/examples/spi.rs"
+
+[[bin]]
+name = "spi-dma"
+path = "../../../../third_party/stm32f1xx-hal/examples/spi-dma.rs"
+
+[[bin]]
+name = "i2c_scanner"
+path = "../../../../third_party/stm32f1xx-hal/examples/i2c_scanner.rs"
+
 [dependencies]
 stm32f1xx-hal = { version = "=0.11.0", features = ["stm32f103", "medium"] }
 cortex-m = { version = "=0.7.7", features = ["critical-section-single-core"] }
 cortex-m-rt = "=0.7.7"
 panic-halt = "=1.0.0"
 nb = "1"
+panic-probe = "=1.0.0"
+rtt-target = "=0.6.2"
 
 [profile.release]
 opt-level = "s"
