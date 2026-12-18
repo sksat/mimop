@@ -189,12 +189,18 @@ impl<C: F4Chip> Stm32f4Bus<C> {
     pub(crate) fn port_irqs(&self) -> impl Iterator<Item = (usize, bool)> + '_ {
         C::SPI
             .iter()
-            .map(|id| (id.irq(), self.ports.spi[id.index()].irq_line()))
+            .map(|id| {
+                let idx = id.index();
+                let enabled = self.enabled(Target::Spi(idx, 0));
+                (id.irq(), enabled && self.ports.spi[idx].irq_line())
+            })
             .chain(I2cId::ALL.into_iter().flat_map(|id| {
-                let i = &self.ports.i2c[id.index()];
+                let idx = id.index();
+                let enabled = self.enabled(Target::I2c(idx, 0));
+                let i = &self.ports.i2c[idx];
                 [
-                    (id.ev_irq(), i.ev_irq_line()),
-                    (id.er_irq(), i.er_irq_line()),
+                    (id.ev_irq(), enabled && i.ev_irq_line()),
+                    (id.er_irq(), enabled && i.er_irq_line()),
                 ]
             }))
     }

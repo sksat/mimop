@@ -7,6 +7,16 @@ fn w(b: &mut Bus, a: u32, v: u32) {
 fn r(b: &mut Bus, a: u32) -> u32 {
     b.read32(&(), a).unwrap()
 }
+fn assert_clock_gates_irq(sys: &mut System, en: u32, bit: u32, irq: usize) {
+    assert!(sys.scs().nvic.is_pending(irq), "{irq}");
+    sys.scs_mut().nvic.clear_pending(irq);
+    w(sys.bus_mut(), RCC + en, 0);
+    sys.run_until(Tick(sys.current_tick().0 + 4));
+    assert!(!sys.scs().nvic.is_pending(irq), "{irq}");
+    w(sys.bus_mut(), RCC + en, 1 << bit);
+    sys.run_until(Tick(sys.current_tick().0 + 4));
+    assert!(sys.scs().nvic.is_pending(irq), "{irq}");
+}
 #[test]
 fn gates_reset_and_irq() {
     let mut sys = System::new(None);
@@ -48,12 +58,12 @@ fn gates_reset_and_irq() {
             w(b, a, 0x101);
         }
         sys.run_until(Tick(sys.current_tick().0 + 4));
-        assert!(sys.scs().nvic.is_pending(irq), "{irq}");
+        assert_clock_gates_irq(&mut sys, en, bit, irq);
         if i >= 5 {
             r(sys.bus_mut(), a + 20);
             w(sys.bus_mut(), a + 16, 0xa0);
             sys.run_until(Tick(sys.current_tick().0 + 21));
-            assert!(sys.scs().nvic.is_pending(irq + 1));
+            assert_clock_gates_irq(&mut sys, en, bit, irq + 1);
         }
         let b = sys.bus_mut();
         w(b, RCC + en - 32, 1 << bit);
