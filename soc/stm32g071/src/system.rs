@@ -1,6 +1,11 @@
 //! Single-core Cortex-M0+ machine. One instruction consumes one HCLK tick.
 use crate::elf::{ElfError, ElfLoadResult};
+use crate::gpio::PortId;
 use crate::{bus::Stm32g071Bus, snapshot::Snapshot};
+use crate::{
+    i2c::{I2cDeviceModel, I2cId, I2cPort},
+    spi::{SpiDeviceModel, SpiId, SpiPort},
+};
 use essiun_core::lenient_mmio::{LenientMmio, LenientPolicy, MmioPolicy};
 use essiun_core::{
     board::FaultPolicy,
@@ -523,6 +528,26 @@ impl Stm32g071System {
         self.boundary_dirty = true;
         &mut self.cpu
     }
+
+    /// Instance connection bypasses alternate-function pads. Optional GPIO CS is active low.
+    pub fn attach_spi_device(
+        &mut self,
+        id: SpiId,
+        model: SpiDeviceModel,
+        cs: Option<(PortId, usize)>,
+    ) -> usize {
+        self.bus.attach_spi_device(id, model, cs)
+    }
+    pub fn spi_port(&self, id: SpiId) -> &SpiPort {
+        self.bus.spi_port(id)
+    }
+    /// Instance connection bypasses SCL and SDA pads.
+    pub fn attach_i2c_device(&mut self, id: I2cId, model: I2cDeviceModel) -> usize {
+        self.bus.attach_i2c_device(id, model)
+    }
+    pub fn i2c_port(&self, id: I2cId) -> &I2cPort {
+        self.bus.i2c_port(id)
+    }
     pub fn bus(&self) -> &Stm32g071Bus {
         &self.bus
     }
@@ -722,6 +747,11 @@ impl Stm32g071System {
         Ok(())
     }
     fn sample_irqs(&mut self) {
+        for (irq, line) in self.bus.serial_irqs() {
+            if line && !self.scs.nvic.is_active(irq) {
+                self.scs.nvic.set_pending(irq);
+            }
+        }
         if self.bus.adc.irq() && !self.scs.nvic.is_active(12) {
             self.scs.nvic.set_pending(12);
         }

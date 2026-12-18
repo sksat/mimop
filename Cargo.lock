@@ -1379,6 +1379,7 @@ version = "0.1.0"
 dependencies = [
  "essiun-core",
  "essiun-cortex-m",
+ "essiun-peripheral-ip",
  "essiun-st-ip",
  "essiun-testkit",
  "object 0.38.1",

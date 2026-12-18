@@ -1,4 +1,5 @@
 //! STM32G071 memory and strict MMIO routing (RM0444 memory map).
+mod spi_i2c;
 use crate::{
     adc::Adc,
     exti::Exti,
@@ -17,6 +18,7 @@ use essiun_st_ip::{
     dma_channel::{self, ChannelDma, ChannelDmaPort, DmaPortError, DmaStart},
     dmamux::Dmamux,
 };
+use spi_i2c::SerialBuses;
 
 // Only the three factory halfwords are decoded; intervening system memory stays unmapped.
 const FACTORY_CAL_BYTES: [u8; 36] = {
@@ -50,6 +52,7 @@ enum Target {
     Sram(usize),
     Rcc(u32),
     Gpio(usize, u32),
+    Serial(crate::dma_map::Serial, u32),
     Usart(usize, u32),
     Tim(usize, u32),
     Dma(u32),
@@ -70,6 +73,7 @@ pub struct Stm32g071Bus {
     sram: Vec<u8>,
     pub rcc: Rcc,
     pub gpio: [GpioPort; 5],
+    serial: SerialBuses,
     pub usart: [Usart; 3],
     pub tim: [Tim; 9],
     tim_extra: [[u32; 7]; 9],
@@ -118,6 +122,7 @@ impl Stm32g071Bus {
                 .iter()
                 .zip(PortId::ALL)
                 .all(|(gpio, id)| gpio.valid_saved_state(id))
+            && self.serial.valid()
             && self.usart.iter().all(Usart::valid_saved_state)
             && self
                 .tim
@@ -246,6 +251,7 @@ impl Stm32g071Bus {
             sram: vec![0; m::SRAM_SIZE],
             rcc: Rcc::new(hse_hz),
             gpio: PortId::ALL.map(GpioPort::new),
+            serial: SerialBuses::new(),
             usart: UsartId::ALL.map(Usart::new),
             tim: TimId::ALL.map(Tim::new),
             tim_extra: {
@@ -319,6 +325,8 @@ impl Stm32g071Bus {
             fresh.usart[id.index()].inherit_wire_input(&mut self.usart[id.index()]);
         }
         fresh.tick = now;
+        fresh.serial.inherit(&mut self.serial, now);
+        fresh.serial.select(&fresh.gpio, now);
         for timer in &mut fresh.tim {
             timer.set_clock(false, 1, now);
         }
@@ -333,7 +341,7 @@ impl Stm32g071Bus {
         self.gpio[port.index()].set_external(pin, level);
         self.next_due.set(None);
         self.pad_dirty = true;
-        self.sample_timer_inputs();
+        self.sample_pad_inputs();
         self.sample_exti_edges();
     }
     pub fn set_analog_input(&mut self, channel: u8, millivolts: Option<u32>) {
@@ -417,10 +425,11 @@ impl Stm32g071Bus {
         }
         self.route_timer_outputs();
         self.pad_dirty = true;
-        self.sample_timer_inputs();
+        self.sample_pad_inputs();
         for u in &mut self.usart {
             u.sync(now);
         }
+        self.serial.sync(now);
         if self.rcc.gate(rcc::reg::APBENR2, 20) {
             self.adc.sync(
                 now.0,
@@ -529,7 +538,8 @@ impl Stm32g071Bus {
             }
         }
     }
-    fn sample_timer_inputs(&mut self) {
+    fn sample_pad_inputs(&mut self) {
+        self.serial.select(&self.gpio, self.tick);
         if !self.timer_pads_configured {
             return;
         }
@@ -580,6 +590,7 @@ impl Stm32g071Bus {
             .usart
             .iter()
             .filter_map(Usart::next_event)
+            .chain(self.serial.events())
             .chain(dma_due)
             .chain(
                 self.rcc
@@ -616,7 +627,8 @@ impl Stm32g071Bus {
     }
     pub fn snapshot_state(&self) -> String {
         format!(
-            "gpio={:?};usart={:?};tim={:?};tim_extra={:?};tim_g0_cr1={:?};tim_g0_ccmr={:?};dma={:?};dmamux={:?};adc={:?};exti={:?};flash_if={:?};pwr={:?};syscfg={};syscfg2={};dbgmcu={:?};pin_tx={:?};key_phase={};key_failed={};dma_last_tick={}",
+            "serial={:?};gpio={:?};usart={:?};tim={:?};tim_extra={:?};tim_g0_cr1={:?};tim_g0_ccmr={:?};dma={:?};dmamux={:?};adc={:?};exti={:?};flash_if={:?};pwr={:?};syscfg={};syscfg2={};dbgmcu={:?};pin_tx={:?};key_phase={};key_failed={};dma_last_tick={}",
+            self.serial,
             self.gpio,
             self.usart,
             self.tim,
@@ -730,6 +742,9 @@ impl Stm32g071Bus {
                 return Some(Target::Gpio(i, o));
             }
         }
+        if let Some(id) = SerialBuses::decode(address & !0x3ff) {
+            return Some(Target::Serial(id, address & 0x3ff));
+        }
         for (i, u) in UsartId::ALL.iter().copied().enumerate() {
             if let Some(o) = range(u.base(), 0x30) {
                 return Some(Target::Usart(i, o));
@@ -784,11 +799,15 @@ impl Stm32g071Bus {
         let target = Self::check(address, size, BusAccessKind::Read)?;
         if matches!(
             target,
-            Target::Usart(..) | Target::Tim(..) | Target::Adc(..)
+            Target::Serial(..) | Target::Usart(..) | Target::Tim(..) | Target::Adc(..)
         ) {
             self.next_due.set(None);
         }
         let (word, shift) = match target {
+            Target::Serial(id, o) => (
+                self.serial_access(id, o, lane_mask(o, size), None),
+                (o & 3) * 8,
+            ),
             Target::Flash(o) => return Ok(read_bytes(&self.flash, o, size)),
             Target::Sram(o) => return Ok(read_bytes(&self.sram, o, size)),
             Target::Factory(o) => return Ok(read_bytes(&FACTORY_CAL_BYTES, o as usize, size)),
@@ -904,6 +923,9 @@ impl Stm32g071Bus {
         let lanes = lane_mask(address, size);
         let shifted = value << ((address & 3) * 8);
         match target {
+            Target::Serial(id, o) => {
+                self.serial_access(id, o, lanes, Some(shifted));
+            }
             Target::Flash(_) => self.flash_if[4] |= 1 << 7,
             Target::Sram(o) => {
                 self.sram[o..o + size].copy_from_slice(&value.to_le_bytes()[..size]);
@@ -935,6 +957,7 @@ impl Stm32g071Bus {
                 }
             }
             Target::Rcc(o) => {
+                self.serial.sync(self.tick);
                 let old = self.rcc.read(o & !3);
                 self.rcc.write(o & !3, shifted, lanes);
                 if matches!(
@@ -1029,6 +1052,8 @@ impl Stm32g071Bus {
                     self.halt =
                         Some("unsupported STM32G071 TIM1/TIM15 kernel clock selection".into());
                 }
+                self.serial.clocks(&self.rcc, self.tick);
+                self.serial.select(&self.gpio, self.tick);
                 self.refresh_tim_clocks();
                 if self.rcc.hclk_hz() > 24_000_000 && self.flash_if[0] & 7 == 0
                     || self.rcc.hclk_hz() > 48_000_000 && self.flash_if[0] & 7 < 2
@@ -1054,7 +1079,7 @@ impl Stm32g071Bus {
                     self.gpio[i].write(o & !3, shifted, lanes);
                     self.update_timer_pads_configured();
                     self.route_timer_outputs();
-                    self.sample_timer_inputs();
+                    self.sample_pad_inputs();
                 }
             }
             Target::Usart(i, o) => {
@@ -1130,6 +1155,7 @@ impl Stm32g071Bus {
                     }
                 }
                 self.route_timer_outputs();
+                self.serial.select(&self.gpio, self.tick);
             }
             Target::Dma(o) => {
                 if self.rcc.gate(rcc::reg::AHBENR, 0)
@@ -1141,12 +1167,7 @@ impl Stm32g071Bus {
                             self.halt = Some(format!("unsupported STM32G071 {s}"))
                         }
                     };
-                    if let Some(id) = self.dmamux.selected_request(ch)
-                        && id != 5
-                        && crate::dma_map::usart_request(id).is_none()
-                    {
-                        self.halt = Some(format!("unsupported STM32G071 DMAMUX request {id}"))
-                    }
+                    self.validate_mux(ch);
                 }
             }
             Target::Dmamux(o) => {
@@ -1157,12 +1178,8 @@ impl Stm32g071Bus {
                 }
                 if self.rcc.gate(rcc::reg::AHBENR, 0) && o < 28 {
                     let ch = (o / 4) as usize;
-                    if self.dma.read(8 + ch as u32 * 20) & 1 != 0
-                        && let Some(id) = self.dmamux.selected_request(ch)
-                        && id != 5
-                        && crate::dma_map::usart_request(id).is_none()
-                    {
-                        self.halt = Some(format!("unsupported STM32G071 DMAMUX request {id}"))
+                    if self.dma.read(8 + ch as u32 * 20) & 1 != 0 {
+                        self.validate_mux(ch);
                     }
                 }
             }
@@ -1259,6 +1276,13 @@ impl Stm32g071Bus {
         }
         let target = Self::check(address, size, BusAccessKind::Read).ok()?;
         let word = match target {
+            Target::Serial(id, o) => {
+                if id.enabled(&self.rcc) {
+                    self.serial.peek(id, o, lane_mask(o, size), self.tick)
+                } else {
+                    0
+                }
+            }
             Target::Flash(o) => return Some(read_bytes(&self.flash, o, size)),
             Target::Sram(o) => return Some(read_bytes(&self.sram, o, size)),
             Target::Factory(o) => return Some(read_bytes(&FACTORY_CAL_BYTES, o as usize, size)),
@@ -1411,6 +1435,13 @@ impl ChannelDmaPort<7> for Stm32g071Bus {
         self.rcc.gate(rcc::reg::AHBENR, 0)
     }
     fn request(&self, _: usize, ch: usize) -> bool {
+        if let Some((id, tx)) = self
+            .dmamux
+            .selected_request(ch)
+            .and_then(crate::dma_map::serial_request)
+        {
+            return self.serial_dma(id, tx);
+        }
         if self.dmamux.selected_request(ch) == Some(5) {
             return self.adc.dma_request();
         }

@@ -33,10 +33,10 @@ fn state_round_trip_at_reset() {
 fn lenient_unimplemented_and_unmapped_are_distinct() {
     let mut system = Stm32g071System::new(None);
     system.set_mmio_policy(MmioPolicy::Lenient);
-    assert_eq!(system.cpu_read32(0x4000_5400).unwrap(), 0);
+    assert_eq!(system.cpu_read32(0x4000_4800).unwrap(), 0);
     assert_eq!(system.cpu_read32(0x4000_3008).unwrap(), 0x0fff);
-    system.cpu_write32(0x4000_5400, 0x1234_5678).unwrap();
-    assert_eq!(system.cpu_read32(0x4000_5400).unwrap(), 0x1234_5678);
+    system.cpu_write32(0x4000_4800, 0x1234_5678).unwrap();
+    assert_eq!(system.cpu_read32(0x4000_4800).unwrap(), 0x1234_5678);
     assert!(system.cpu_read32(0x4002_0400).is_err());
     assert!(Stm32g071System::new(None).cpu_read32(0x4002_0400).is_err());
     assert!(system.lenient_mmio_warnings().is_empty());
@@ -46,11 +46,11 @@ fn lenient_unimplemented_and_unmapped_are_distinct() {
     flash[0x40..0x42].copy_from_slice(&0x6808u16.to_le_bytes()); // LDR r0,[r1]
     system.bus_mut().load_flash(0, &flash);
     system.reset().unwrap();
-    system.cpu_mut().r[1] = 0x4000_5400;
+    system.cpu_mut().r[1] = 0x4000_4800;
     system.step_one();
     assert_eq!(system.cpu().r[0], 0x1234_5678);
     assert_eq!(system.lenient_mmio_warnings().len(), 1);
-    assert!(system.lenient_mmio_warnings()[0].contains("I2C1"));
+    assert!(system.lenient_mmio_warnings()[0].contains("USART3"));
     let state = system.save_state().unwrap();
     let mut restored = Stm32g071System::new(None);
     restored.restore_state(&state).unwrap();

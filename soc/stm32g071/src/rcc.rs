@@ -121,6 +121,9 @@ impl Rcc {
                 next = (next & !(7 << 3)) | source << 3;
             }
         }
+        if off == reg::CCIPR && (next >> 12) & 3 == 3 {
+            self.unsupported = Some("RCC CCIPR reserved I2C1 kernel clock source");
+        }
         if off == reg::CCIPR && next & 0xc0f != 0 {
             self.unsupported = Some("RCC CCIPR USART kernel clock source");
         }
@@ -167,6 +170,14 @@ impl Rcc {
         }
         let out = vco / (r + 1) as u64;
         (out <= 64_000_000).then_some(out as u32)
+    }
+    /// RM0444 CCIPR.I2C1SEL. Zero lets the controller follow PCLK.
+    pub(crate) fn i2c1_kernel_hz(&self) -> u32 {
+        match (self.read(reg::CCIPR) >> 12) & 3 {
+            1 => self.sysclk_hz(),
+            2 => 16_000_000,
+            _ => 0,
+        }
     }
     pub fn sysclk_hz(&self) -> u32 {
         match (self.regs[2] >> 3) & 7 {

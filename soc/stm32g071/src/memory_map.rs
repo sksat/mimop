@@ -32,7 +32,19 @@ pub const GPIOC_BASE: u32 = 0x5000_0800;
 pub const GPIOD_BASE: u32 = 0x5000_0c00;
 pub const GPIOF_BASE: u32 = 0x5000_1400;
 
+pub const SPI1_BASE: u32 = 0x4001_3000;
+pub const IRQ_SPI1: u8 = 25;
+pub const SPI2_BASE: u32 = 0x4000_3800;
+pub const IRQ_SPI2: u8 = 26;
+pub const I2C1_BASE: u32 = 0x4000_5400;
+pub const IRQ_I2C1: u8 = 23;
+pub const I2C2_BASE: u32 = 0x4000_5800;
+pub const IRQ_I2C2: u8 = 24;
 pub const MODELLED: &[(&str, u32)] = &[
+    ("SPI1", SPI1_BASE),
+    ("SPI2", SPI2_BASE),
+    ("I2C1", I2C1_BASE),
+    ("I2C2", I2C2_BASE),
     ("ADC", ADC_BASE),
     ("TIM1", TIM1_BASE),
     ("TIM2", TIM2_BASE),
@@ -67,8 +79,6 @@ pub const UNIMPLEMENTED: &[(&str, u32)] = &[
     ("CRC", 0x4002_3000),
     ("USART3", USART3_BASE),
     ("USART4", USART4_BASE),
-    ("SPI1", 0x4001_3000),
-    ("SPI2", 0x4000_3800),
     ("COMP", 0x4001_0200),
     ("TAMP", 0x4000_b000),
     ("UCPD1", 0x4000_a000),
@@ -77,8 +87,6 @@ pub const UNIMPLEMENTED: &[(&str, u32)] = &[
     ("LPTIM2", 0x4000_9400),
     ("HDMI_CEC", 0x4000_7800),
     ("DAC", 0x4000_7400),
-    ("I2C1", 0x4000_5400),
-    ("I2C2", 0x4000_5800),
     ("RTC", 0x4000_2800),
     ("VREFBUF", 0x4001_0030),
 ];

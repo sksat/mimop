@@ -19,7 +19,7 @@ fn host_inputs_and_failed_restore() {
         .unwrap();
     board
         .soc_mut()
-        .cpu_write32(0x4000_5400, 0x1234_5678)
+        .cpu_write32(0x4000_4800, 0x1234_5678)
         .unwrap();
     BoardControl::push_uart_rx_paced(&mut board, 0, b'A');
     board.set_firmware_fingerprint(Some([7; 32]));
@@ -34,7 +34,7 @@ fn host_inputs_and_failed_restore() {
         Some(essiun_core::board::MmioPolicy::Lenient)
     );
     assert_eq!(
-        restored.soc_mut().cpu_read32(0x4000_5400).unwrap(),
+        restored.soc_mut().cpu_read32(0x4000_4800).unwrap(),
         0x1234_5678
     );
     assert_eq!(restored.firmware_fingerprint(), Some([7; 32]));

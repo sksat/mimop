@@ -8,6 +8,10 @@ use essiun_core::board_io::{
 };
 use essiun_core::rtt_poller::{RttCapability, RttMemory, RttScanRange};
 use essiun_core::time::Tick;
+use essiun_stm32g071::{
+    i2c::{I2cDeviceModel, I2cId, I2cPort},
+    spi::{SpiDeviceModel, SpiId, SpiPort},
+};
 mod state;
 use essiun_stm32g071::gpio::{GpioPortInstance, PortId, reg as gpio_reg};
 use essiun_stm32g071::system::Stm32g071System;
@@ -93,6 +97,26 @@ impl NucleoG071rbSystem {
         };
         board.apply_inputs();
         board
+    }
+
+    /// Instance connection bypasses alternate-function pads. Optional GPIO CS is active low.
+    pub fn attach_spi_device(
+        &mut self,
+        id: SpiId,
+        model: SpiDeviceModel,
+        cs: Option<(PortId, usize)>,
+    ) -> usize {
+        self.system.attach_spi_device(id, model, cs)
+    }
+    pub fn spi_port(&self, id: SpiId) -> &SpiPort {
+        self.system.spi_port(id)
+    }
+    /// Instance connection bypasses SCL and SDA pads.
+    pub fn attach_i2c_device(&mut self, id: I2cId, model: I2cDeviceModel) -> usize {
+        self.system.attach_i2c_device(id, model)
+    }
+    pub fn i2c_port(&self, id: I2cId) -> &I2cPort {
+        self.system.i2c_port(id)
     }
     pub fn soc(&self) -> &Stm32g071System {
         &self.system
