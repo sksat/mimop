@@ -676,7 +676,12 @@ impl Stm32g071Bus {
         if off >= 0x50 {
             self.tim_extra[i][((off - 0x50) / 4) as usize]
         } else {
-            self.tim[i].read(off, self.tick) | self.tim_g0_bits(i, off)
+            // Counter polling preserves absolute deadlines until a phase or flag changes.
+            let (value, changed) = self.tim[i].read_with_change(off, self.tick);
+            if changed {
+                self.next_due.set(None);
+            }
+            value | self.tim_g0_bits(i, off)
         }
     }
     fn tim_peek(&self, i: usize, off: u32) -> u32 {
@@ -802,7 +807,7 @@ impl Stm32g071Bus {
         let target = Self::check(address, size, BusAccessKind::Read)?;
         if matches!(
             target,
-            Target::Serial(..) | Target::Usart(..) | Target::Tim(..) | Target::Adc(..)
+            Target::Serial(..) | Target::Usart(..) | Target::Adc(..)
         ) {
             self.next_due.set(None);
         }
