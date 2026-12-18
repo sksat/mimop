@@ -42,7 +42,7 @@ fn gpio_reset_and_ascr() {
 #[test]
 fn named_halts_and_lenient_storage() {
     for (addr, name) in [
-        (SPI1_BASE, "peripheral SPI1"),
+        (UART4_BASE, "peripheral UART4"),
         (TIM1_BASE + 0x54, "register TIM1"),
         (TIM8_BASE + 0x58, "register TIM8"),
         (TIM16_BASE + 0x60, "register TIM16"),
@@ -163,11 +163,11 @@ fn lenient_resets_warnings_and_bit_band_survive_restore() {
     s.cpu_mut().r[1] = FLASH_INTERFACE_BASE + 0x14;
     assert!(s.step_one());
     assert_eq!(s.cpu().r[0], 0xc0000000);
-    s.cpu_write32(0x4200_0000 + 32 * (SPI2_BASE - 0x4000_0000) + 4, 1)
+    s.cpu_write32(0x4200_0000 + 32 * (UART5_BASE - 0x4000_0000) + 4, 1)
         .unwrap();
     let mut b = common::program(&[0xe7fe]);
     b.restore_state(&s.save_state().unwrap()).unwrap();
-    assert_eq!(b.cpu_read32(SPI2_BASE), Ok(2));
+    assert_eq!(b.cpu_read32(UART5_BASE), Ok(2));
     assert_eq!(b.lenient_mmio_warnings().len(), 1);
     assert_eq!(b.lenient_mmio_warnings(), s.lenient_mmio_warnings());
 }

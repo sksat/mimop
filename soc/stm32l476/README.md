@@ -21,8 +21,16 @@ USART1–3 and LPUART1. Serial frames use the selected kernel clock and
 the alternate function on the physical pin. Use `push_rx_on_pin` to
 queue input and `bus_mut().take_tx_on_pin` to drain completed frames.
 
+SPI1–3 and I2C1–3 support master transfers. On the SoC or board, use
+`attach_spi_device` and `attach_i2c_device` to connect models directly to
+an instance. Alternate-function pads are unchecked. Optional active-low
+SPI chip select follows a GPIO pad. Inspect devices through `spi_port`
+and `i2c_port`. I2C uses PCLK1, SYSCLK or ready HSI16 as selected by
+CCIPR. Stop suspends both buses, including active transfers. I2C cannot
+wake the model from Stop.
+
 DMA1 and DMA2 each have seven channels and an independent CSELR. The
-request map connects USART1–3, LPUART1, TIM1–8 and TIM15–17. Each eligible channel
+request map connects SPI1–3, I2C1–3, USART1–3, LPUART1, TIM1–8 and TIM15–17. Each eligible channel
 can move one item per HCLK. Timer update and capture/compare requests are
 pulses, independent of sticky status flags. TIM2 and TIM5 count to 32 bits.
 TIM1–5, TIM8 and TIM15–17 support alternate-function outputs and input

@@ -1,0 +1,189 @@
+mod common;
+use essiun_core::{state::SaveState, time::Tick};
+use essiun_stm32l476::{
+    dma_map::{Request::*, request},
+    gpio::PortId,
+    i2c::{I2cDeviceModel, I2cId::*},
+    memory_map::*,
+    spi::{SpiDeviceModel, SpiId::*},
+};
+
+#[test]
+fn cselr_routes() {
+    // RM0351 Tables 41/42, stm32-metapac 21.0.0 metadata_0689.
+    // DMA2 reverses the DMA1 I2C1 TX/RX channel order.
+    for (d, c, sel, first, second) in [
+        (1, 2, 1, SpiRx(Spi1), SpiTx(Spi1)),
+        (1, 4, 1, SpiRx(Spi2), SpiTx(Spi2)),
+        (2, 1, 3, SpiRx(Spi3), SpiTx(Spi3)),
+        (2, 3, 4, SpiRx(Spi1), SpiTx(Spi1)),
+        (1, 2, 3, I2cTx(I2c3), I2cRx(I2c3)),
+        (1, 4, 3, I2cTx(I2c2), I2cRx(I2c2)),
+        (1, 6, 3, I2cTx(I2c1), I2cRx(I2c1)),
+        (2, 6, 5, I2cRx(I2c1), I2cTx(I2c1)),
+    ] {
+        assert_eq!(request(d - 1, c - 1, sel), Some(first));
+        assert_eq!(request(d - 1, c, sel), Some(second));
+    }
+}
+
+#[test]
+fn gates_resets_and_vectors() {
+    for (id, base, en, bit, irq) in [
+        (Spi1, SPI1_BASE, 0x60, 12, 35),
+        (Spi2, SPI2_BASE, 0x58, 14, 36),
+        (Spi3, SPI3_BASE, 0x58, 15, 51),
+    ] {
+        let mut s = common::program(&[0xe7fe]);
+        assert_eq!((id.base(), id.irq()), (base, irq));
+        assert_eq!(s.cpu_read32(base + 8), Ok(0));
+        s.cpu_write32(RCC_BASE + en, 1 << bit).unwrap();
+        assert_eq!(s.cpu_read32(base + 8), Ok(2));
+        s.cpu_write32(base + 0x1c, !0).unwrap();
+        assert_eq!(s.cpu_read32(base + 0x1c), Ok(0));
+        s.cpu_write32(base + 4, 0x780).unwrap();
+        s.run_until(Tick(5));
+        assert_ne!(s.cpu_read32(0xe000_e204).unwrap() & (1 << (irq - 32)), 0);
+        s.cpu_write32(RCC_BASE + en - 0x20, 1 << bit).unwrap();
+        assert_eq!(s.cpu_read32(base + 4), Ok(0));
+        s.cpu_write32(RCC_BASE + en - 0x20, 0).unwrap();
+        assert_eq!(s.cpu_read32(base + 4), Ok(0x700));
+    }
+    for (id, base, bit, ev, er) in [
+        (I2c1, I2C1_BASE, 21, 31, 32),
+        (I2c2, I2C2_BASE, 22, 33, 34),
+        (I2c3, I2C3_BASE, 23, 72, 73),
+    ] {
+        let mut s = common::program(&[0xe7fe]);
+        assert_eq!((id.base(), id.ev_irq(), id.er_irq()), (base, ev, er));
+        assert_eq!(s.cpu_read32(base + 24), Ok(0));
+        s.cpu_write32(RCC_BASE + 0x58, 1 << bit).unwrap();
+        s.cpu_write32(base, 0x91).unwrap();
+        s.cpu_write32(base + 4, 0x20a0).unwrap();
+        s.run_until(Tick(30));
+        for (irq, pending) in [(ev, true), (er, false)] {
+            assert_eq!(
+                s.cpu_read32(0xe000_e200 + 4 * (irq as u32 / 32)).unwrap() & (1 << (irq % 32)) != 0,
+                pending
+            );
+        }
+        // Single-master operation cannot provoke BERR or ARLO. Exercise
+        // the separate ER slot through the NVIC software pending register.
+        let ispr = 0xe000_e200 + 4 * (er as u32 / 32);
+        let mask = 1 << (er % 32);
+        s.cpu_write32(ispr, mask).unwrap();
+        assert_eq!(s.cpu_read32(ispr).unwrap() & mask, mask);
+        s.cpu_write32(RCC_BASE + 0x38, 1 << bit).unwrap();
+        s.cpu_write32(RCC_BASE + 0x38, 0).unwrap();
+        assert_eq!(s.cpu_read32(base), Ok(0));
+        assert_eq!(s.cpu_read32(base + 24), Ok(1));
+    }
+}
+
+#[test]
+fn cs_and_mid_transfer_restore() {
+    let mut s = common::program(&[0xe7fe]);
+    s.attach_spi_device(Spi1, SpiDeviceModel::register_file(), Some((PortId::A, 4)));
+    s.attach_i2c_device(I2c1, I2cDeviceModel::register_file(80));
+    for (a, v) in [
+        (RCC_BASE + 0x4c, 1),
+        (GPIOA_BASE, 1 << 8),
+        (RCC_BASE + 0x60, 4096),
+        (RCC_BASE + 0x58, 1 << 21),
+        (SPI1_BASE, 0x344),
+        (SPI1_BASE + 12, 0xab03),
+        (I2C1_BASE, 1),
+        (I2C1_BASE + 4, 0x20124a0),
+    ] {
+        s.cpu_write32(a, v).unwrap();
+    }
+    s.run_until(Tick(10));
+    let mut b = common::program(&[0xe7fe]);
+    b.restore_state(&s.save_state().unwrap()).unwrap();
+    for sys in [&mut s, &mut b] {
+        sys.run_until(Tick(31));
+        assert!(sys.spi_port(Spi1).devices()[0].selected);
+        sys.run_until(Tick(32));
+        sys.cpu_write32(GPIOA_BASE + 24, 16).unwrap();
+        let d = &sys.spi_port(Spi1).devices()[0];
+        assert!(!d.selected);
+        let SpiDeviceModel::RegisterFile { regs, .. } = &d.model else {
+            panic!()
+        };
+        assert_eq!(regs[0][3], 0xab);
+        sys.cpu_write32(GPIOA_BASE + 40, 16).unwrap();
+        assert!(sys.spi_port(Spi1).devices()[0].selected);
+        sys.run_until(Tick(40));
+        assert_eq!(sys.cpu_read32(I2C1_BASE + 24).unwrap() & 36, 36);
+    }
+    assert!(s.save_state().unwrap() == b.save_state().unwrap());
+}
+
+#[test]
+fn clock_mux_and_prescalers() {
+    for (sel, period) in [(0, 80), (1, 40), (2, 10)] {
+        let mut s = common::program(&[0xe7fe]);
+        s.cpu_write32(RCC_BASE, 0x163).unwrap();
+        s.run_until(Tick(100));
+        for (a, v) in [
+            (RCC_BASE + 8, 4 << 8),
+            (RCC_BASE + 0x88, sel << 16),
+            (RCC_BASE + 0x58, (1 << 23) | (1 << 15)),
+            (I2C3_BASE + 16, 0x1313),
+            (I2C3_BASE, 1),
+            (I2C3_BASE + 4, 0x20a0),
+        ] {
+            s.cpu_write32(a, v).unwrap();
+        }
+        assert_eq!(s.bus().next_event(), Some(Tick(100 + period)));
+        s.cpu_write32(SPI3_BASE, 0x344).unwrap();
+        s.cpu_write32(SPI3_BASE + 12, 0).unwrap();
+        assert_eq!(s.bus().next_event(), Some(Tick(100 + period.min(32))));
+    }
+}
+
+#[test]
+fn unsupported_modes_halt() {
+    for (en, bit, a, v, name) in [
+        (0x60, 12, SPI1_BASE, 64, "SPI1"),
+        (0x58, 21, I2C1_BASE + 4, 0x2000, "I2C1"),
+    ] {
+        let mut s = common::program(&[0xe7fe]);
+        s.cpu_write32(RCC_BASE + en, 1 << bit).unwrap();
+        s.cpu_write32(a, v).unwrap();
+        assert!(!s.step_one());
+        assert!(s.halt_reason().unwrap().contains(name));
+    }
+}
+
+#[test]
+fn cs_tracks_odr_mode_and_gpio_reset() {
+    let mut s = common::program(&[0xe7fe]);
+    s.attach_spi_device(Spi2, SpiDeviceModel::echo(), Some((PortId::B, 6)));
+    s.cpu_write32(RCC_BASE + 0x4c, 2).unwrap();
+    for (a, v, selected) in [
+        (GPIOB_BASE, 1 << 12, true),
+        (GPIOB_BASE + 20, 64, false),
+        (GPIOB_BASE, 0, true),
+        (GPIOB_BASE, 1 << 12, false),
+        (RCC_BASE + 0x2c, 2, true),
+    ] {
+        s.cpu_write32(a, v).unwrap();
+        assert_eq!(s.spi_port(Spi2).devices()[0].selected, selected);
+    }
+}
+
+#[test]
+fn poll_only_side_effect_free_status() {
+    use essiun_core::bus::AccessWidth;
+    use essiun_stm32_mainline::bus::PollBus;
+    let s = common::program(&[0xe7fe]);
+    for (addr, allowed) in [
+        (SPI1_BASE + 8, false),
+        (SPI2_BASE + 12, false),
+        (I2C2_BASE + 24, true),
+        (I2C3_BASE + 36, false),
+    ] {
+        assert_eq!(s.bus().is_poll_register(addr, AccessWidth::Word), allowed);
+    }
+}

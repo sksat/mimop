@@ -328,3 +328,30 @@ fn stop_during_adc_gating_counts_the_interval_once() {
     s.cpu_write32(gate, 4 | 1 << 13).unwrap();
     assert_eq!(s.bus().next_event(), Some(Tick(582)));
 }
+
+#[test]
+fn stop2_freezes_in_flight_spi_and_i2c() {
+    let mut s = deep(0xbf30, 2);
+    for (a, v) in [
+        (RCC_BASE + 0x60, 1 | 4096),
+        (RCC_BASE + 0x58, (1 << 28) | (1 << 21)),
+        (SPI1_BASE + 4, 0x1700),
+        (SPI1_BASE, 0x344),
+        (SPI1_BASE + 12, 0),
+        (I2C1_BASE, 1),
+        (I2C1_BASE + 4, 0x20a0),
+    ] {
+        s.cpu_write32(a, v).unwrap();
+    }
+    s.run_until(Tick(10000));
+    assert!(s.is_sleeping());
+    edge(&mut s);
+    s.run_until(Tick(10014));
+    assert_eq!(s.cpu_read32(SPI1_BASE + 8).unwrap() & 1, 0);
+    s.run_until(Tick(10015));
+    assert_eq!(s.cpu_read32(SPI1_BASE + 8).unwrap() & 1, 1);
+    s.run_until(Tick(10018));
+    assert_eq!(s.cpu_read32(I2C1_BASE + 24).unwrap() & 16, 0);
+    s.run_until(Tick(10019));
+    assert_eq!(s.cpu_read32(I2C1_BASE + 24).unwrap() & 16, 16);
+}

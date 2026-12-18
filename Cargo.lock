@@ -1406,6 +1406,7 @@ version = "0.1.0"
 dependencies = [
  "essiun-core",
  "essiun-cortex-m",
+ "essiun-peripheral-ip",
  "essiun-st-ip",
  "essiun-stm32-mainline",
  "roxmltree",

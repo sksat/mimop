@@ -8,6 +8,7 @@ pub(super) struct Dirty {
     pub(super) rcc: bool,
     pub(super) adc: bool,
     pub(super) dma: bool,
+    pub(super) links: bool,
     pub(super) serial: [bool; 4],
     pub(super) tim: TimerSet,
 }
@@ -18,6 +19,7 @@ impl Dirty {
             rcc: true,
             adc: true,
             dma: true,
+            links: true,
             serial: [true; 4],
             tim: TimerSet::ALL,
         }
@@ -90,6 +92,9 @@ impl Stm32l476Bus {
                 irq,
                 (!self.power.stopped() && u.irq_line()) || (unmasked && u.wake_irq()),
             );
+        }
+        if dirty.links {
+            self.sample_links(nvic);
         }
         if dirty.rcc {
             nvic.set_line(

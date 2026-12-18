@@ -191,3 +191,19 @@ fn mismatched_direction_or_data_register_halts() {
         assert!(s.halt_reason().unwrap().contains("DMA1"));
     }
 }
+
+#[test]
+fn spi_i2c_requests_require_matching_address_and_direction() {
+    for (ch, sel, par, flags) in [
+        (2, 1, SPI2_BASE + 12, EN),
+        (3, 1, SPI1_BASE + 12, EN),
+        (6, 3, I2C1_BASE + 36, EN | DIR),
+        (7, 3, I2C1_BASE + 36, EN | DIR),
+    ] {
+        let mut s = common::program(&[0xe7fe]);
+        let c = setup(&mut s, DMA1_BASE, ch, sel, par, 1);
+        s.cpu_write32(c, flags).unwrap();
+        assert!(!s.step_one());
+        assert!(s.halt_reason().unwrap().contains("request address"));
+    }
+}

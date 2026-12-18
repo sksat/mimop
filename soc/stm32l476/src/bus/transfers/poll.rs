@@ -15,6 +15,8 @@ impl Stm32l476Bus {
         let off = address & 0x3fc;
         let allowed = match t {
             Target::Adc => matches!(off, 0 | 8 | 0x100 | 0x108 | 0x200 | 0x208 | 0x300),
+            // SPI SR participates in the OVR and MODF clear sequences.
+            Target::I2c(_) => off == crate::i2c::reg::ISR,
             Target::Usart(_) => off == ISR,
             Target::Tim(_) => matches!(off, SR | CNT),
             Target::Rcc => matches!(off, CR | CFGR | CSR | BDCR),
@@ -72,6 +74,7 @@ impl PollBus for Stm32l476Bus {
             Target::Rcc => self.rcc.read(off),
             Target::Pwr => self.pwr.read(off),
             Target::Acr => self.acr,
+            Target::I2c(id) => self.links.i2c[id.index()].clone().read(off, now),
             Target::Usart(id) => self.usart(id).peek(off)?,
             Target::Gpio(id) if off == IDR => u32::from(self.gpio(id).pad_levels()),
             Target::Gpio(id) => self.gpio(id).config(off),

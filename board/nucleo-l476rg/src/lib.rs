@@ -431,3 +431,29 @@ impl BoardSignals for NucleoL476rgSystem {
         }
     }
 }
+
+use essiun_stm32l476::{
+    i2c::{I2cDeviceModel, I2cId, I2cPort},
+    spi::{SpiDeviceModel, SpiId, SpiPort},
+};
+impl NucleoL476rgSystem {
+    /// Instance connection bypasses the AF pads. Optional GPIO CS is active low.
+    pub fn attach_spi_device(
+        &mut self,
+        id: SpiId,
+        model: SpiDeviceModel,
+        cs: Option<(essiun_stm32l476::gpio::PortId, usize)>,
+    ) -> usize {
+        self.system.attach_spi_device(id, model, cs)
+    }
+    pub fn spi_port(&self, id: SpiId) -> &SpiPort {
+        self.system.spi_port(id)
+    }
+    /// Instance connection bypasses the SCL and SDA pads.
+    pub fn attach_i2c_device(&mut self, id: I2cId, model: I2cDeviceModel) -> usize {
+        self.system.attach_i2c_device(id, model)
+    }
+    pub fn i2c_port(&self, id: I2cId) -> &I2cPort {
+        self.system.i2c_port(id)
+    }
+}

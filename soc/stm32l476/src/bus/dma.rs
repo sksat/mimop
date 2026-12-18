@@ -66,6 +66,10 @@ impl Stm32l476Bus {
             Some(Adc1) => (m::ADC1_BASE + 64, 0),
             Some(Adc2) => (m::ADC2_BASE + 64, 0),
             Some(Adc3) => (m::ADC3_BASE + 64, 0),
+            Some(SpiTx(id)) => (id.base() + crate::spi::reg::DR, DIR),
+            Some(SpiRx(id)) => (id.base() + crate::spi::reg::DR, 0),
+            Some(I2cTx(id)) => (id.base() + crate::i2c::reg::TXDR, DIR),
+            Some(I2cRx(id)) => (id.base() + crate::i2c::reg::RXDR, 0),
             Some(Tx(id)) => (id.base() + TDR, DIR),
             Some(Rx(id)) => (id.base() + RDR, 0),
             _ => return,
@@ -115,6 +119,18 @@ impl ChannelDmaPort<7> for Stm32l476Bus {
     }
     fn request(&self, d: usize, ch: usize) -> bool {
         match self.selection(d, ch) {
+            Some(SpiTx(id)) => {
+                self.links.spi[id.index()].tx_dma_request() && self.clocked(id.gate())
+            }
+            Some(SpiRx(id)) => {
+                self.links.spi[id.index()].rx_dma_request() && self.clocked(id.gate())
+            }
+            Some(I2cTx(id)) => {
+                self.links.i2c[id.index()].tx_dma_request() && self.clocked(id.gate())
+            }
+            Some(I2cRx(id)) => {
+                self.links.i2c[id.index()].rx_dma_request() && self.clocked(id.gate())
+            }
             Some(Tx(id)) => self.usart(id).tx_enabled() && self.usart(id).tx_dma_request(),
             Some(Rx(id)) => self.usart(id).rx_enabled() && self.usart(id).rx_dma_request(),
             Some(Timer(id, mask)) => self.timer_requests[id.index()] & mask != 0,

@@ -328,6 +328,10 @@ def generate_stm32(repo, cmsis_root, soc="stm32f411"):
 
     # RM0351 GPIO: only PA13 defaults to very high speed.
     if soc == "stm32l476":
+        # SPI and I2C have live register models, including SPI CR2 reset.
+        for addr in list(values):
+            if addr & ~0x3FF in (0x40003800, 0x40003C00, 0x40005400, 0x40005800, 0x40005C00, 0x40013000):
+                del values[addr]
         if values.get(0x48000008, 0) or values.pop(0x48000408, None) != 0xC0:
             raise ValueError("unexpected STM32L476 OSPEEDR reset; review override")
         values[0x48000008] = 0x0C000000

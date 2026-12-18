@@ -24,6 +24,8 @@ enum Target {
     Gpio(PortId),
     Syscfg,
     Exti,
+    Spi(SpiId),
+    I2c(I2cId),
     Usart(UsartId),
     Tim(TimId),
     Dma(usize),
@@ -53,6 +55,12 @@ impl Stm32l476Bus {
             }
             m::SYSCFG_BASE if off <= 0x24 => Target::Syscfg,
             m::EXTI_BASE => Target::Exti,
+            m::SPI1_BASE => Target::Spi(SpiId::Spi1),
+            m::SPI2_BASE => Target::Spi(SpiId::Spi2),
+            m::SPI3_BASE => Target::Spi(SpiId::Spi3),
+            m::I2C1_BASE => Target::I2c(I2cId::I2c1),
+            m::I2C2_BASE => Target::I2c(I2cId::I2c2),
+            m::I2C3_BASE => Target::I2c(I2cId::I2c3),
             base => {
                 return TimId::decode(a).map(Target::Tim).or_else(|| {
                     UsartId::ALL
@@ -71,6 +79,8 @@ impl Stm32l476Bus {
     }
     fn enabled(&self, t: Target) -> bool {
         match t {
+            Target::Spi(id) => self.clocked(id.gate()),
+            Target::I2c(id) => self.clocked(id.gate()),
             Target::Adc => self.adc_enabled(),
             Target::Tim(id) => self.timer_enabled(id),
             Target::Dma(d) => self.rcc.gate(AHB1ENR, d as u8),
@@ -138,6 +148,8 @@ impl Stm32l476Bus {
                 }
                 value
             }
+            Target::Spi(id) => self.access_spi(id, off, lanes, None),
+            Target::I2c(id) => self.access_i2c(id, off, lanes, None),
             Target::Dma(d) => self.read_dma(d, off),
             Target::Rcc => self.rcc.read(off),
             Target::Acr => self.acr,
@@ -240,6 +252,12 @@ impl Stm32l476Bus {
             Target::Gpio(id) => {
                 self.gpio_mut(id).write(off, v, lanes);
             }
+            Target::Spi(id) => {
+                self.access_spi(id, off, lanes, Some(v));
+            }
+            Target::I2c(id) => {
+                self.access_i2c(id, off, lanes, Some(v));
+            }
             Target::Usart(id) => {
                 self.dirty.serial[id.index()] = true;
                 let u = &mut self.usart[id.index()];
@@ -303,6 +321,10 @@ impl MainlineBus for Stm32l476Bus {
         let target = crate::cpu_bus::CpuBus::alias(a).map_or(a, |(t, _)| t);
         use crate::tim::reg::{CCR1, CCR4};
         (target & 255 == 0x40 && matches!(Self::decode(target), Some(Target::Adc)))
+            || (matches!(target & 0x3fc, crate::spi::reg::SR | crate::spi::reg::DR)
+                && matches!(Self::decode(target), Some(Target::Spi(_))))
+            || (target & 0x3fc == crate::i2c::reg::RXDR
+                && matches!(Self::decode(target), Some(Target::I2c(_))))
             || UsartId::ALL.iter().any(|id| target & !3 == id.base() + RDR)
             || ((CCR1..=CCR4).contains(&(target & 0x3fc))
                 && matches!(Self::decode(target), Some(Target::Tim(_))))

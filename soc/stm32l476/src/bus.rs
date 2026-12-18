@@ -5,16 +5,19 @@ use irq::Dirty;
 use timers::{TimerCache, TimerSet};
 mod power;
 mod serial;
+mod spi_i2c;
 mod timers;
 mod transfers;
 use crate::{
     exti::{Exti, Syscfg},
     gpio::{GpioPort, PortId},
+    i2c::I2cId,
     memory_map as m,
     nvic::Nvic,
     pwr::Pwr,
     rcc::{Rcc, reg::*},
     sleep::PowerState,
+    spi::SpiId,
     tim::{Tim, TimId},
     usart::{TxFrame, Usart, UsartId},
 };
@@ -49,6 +52,7 @@ pub struct Stm32l476Bus {
     timer_requests: [u8; TimId::ALL.len()],
     dma: [ChannelDma<7>; 2],
     cselr: [DmaCselr; 2],
+    links: spi_i2c::Links,
     usart: [Usart; 4],
     pin_tx: [[Vec<TxFrame>; 16]; 8],
     unsupported: Option<String>,
@@ -123,6 +127,7 @@ impl Stm32l476Bus {
             timer_requests: [0; TimId::ALL.len()],
             dma: std::array::from_fn(|_| ChannelDma::new()),
             cselr: [DmaCselr::new(); 2],
+            links: spi_i2c::Links::new(),
             usart: UsartId::ALL.map(Usart::new),
             pin_tx: Default::default(),
             unsupported: None,
@@ -140,6 +145,7 @@ impl Stm32l476Bus {
         bus.adc.inputs = self.adc.inputs;
         bus.flash = std::mem::take(&mut self.flash);
         bus.sram = std::mem::take(&mut self.sram);
+        bus.links.inherit_ports(&mut self.links);
         bus.pin_tx = std::mem::take(&mut self.pin_tx);
         for (g, old) in bus.gpio.iter_mut().zip(&self.gpio) {
             for (pin, level) in old.external_inputs().into_iter().enumerate() {
@@ -225,6 +231,7 @@ impl Stm32l476Bus {
             .chain(self.dma_deadline())
             .chain(self.timer_deadline())
             .chain(self.usart.iter().filter_map(Usart::next_event))
+            .chain(self.links.deadline())
             .min();
         self.deadline.set(Some(deadline));
         deadline
@@ -262,6 +269,7 @@ impl Stm32l476Bus {
                 u.sync(t);
             }
             self.route_tx();
+            self.sync_due_links();
             if dma_due || self.timer_requests != [0; TimId::ALL.len()] {
                 self.service_dma();
             }
@@ -290,6 +298,7 @@ impl Stm32l476Bus {
         self.deadline.set(None);
     }
     fn sample_exti(&mut self, rebase: bool) {
+        self.refresh_cs();
         let pending = self.exti.read(crate::exti::reg::PR1);
         self.exti.sample(
             self.syscfg
@@ -301,6 +310,7 @@ impl Stm32l476Bus {
     fn refresh_serial(&mut self) {
         self.dirty.serial.fill(true);
         self.bind_serial_clocks(true);
+        self.bind_links();
     }
     fn clocks(&self) -> (u32, u32) {
         (self.rcc.sysclk_hz(), self.rcc.hclk_hz())
@@ -323,6 +333,7 @@ impl Stm32l476Bus {
             return;
         }
         let reset = self.rcc.read(off);
+        self.reset_links(off, reset);
         match off {
             AHB1RSTR => {
                 for d in 0..2 {
@@ -389,6 +400,7 @@ impl Stm32l476Bus {
 }
 impl RestoreState for Stm32l476Bus {
     fn validate_restored(&self) -> Result<(), StateError> {
+        self.validate_links()?;
         for c in &self.cselr {
             c.validate_restored()?;
         }
@@ -439,5 +451,6 @@ impl RestoreState for Stm32l476Bus {
         }
         self.rebuild_timer_cache();
         self.bind_serial_clocks(false);
+        self.bind_links();
     }
 }

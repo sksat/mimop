@@ -351,6 +351,18 @@ impl Rcc {
         *self.word(CFGR) = self.read(CFGR) & !(SW | SWS) | u32::from(hsi);
         self.update();
     }
+    pub(crate) fn apb_divider(&self, en: u32) -> u32 {
+        let mask = if en == APB2ENR { PPRE2 } else { PPRE1 };
+        1 << field(self.read(CFGR), mask).saturating_sub(3)
+    }
+    pub(crate) fn i2c_kernel_hz(&self, id: crate::i2c::I2cId) -> u32 {
+        match (self.read(CCIPR) >> (12 + 2 * id.index())) & 3 {
+            0 => self.pclk1_hz(),
+            1 => self.sysclk_hz(),
+            2 if self.read(CR) & HSIRDY != 0 => 16_000_000,
+            _ => 0,
+        }
+    }
     pub fn kernel_hz(&self, id: UsartId) -> u32 {
         let sel = field(self.read(CCIPR), USARTSEL[id.index()]);
         match sel {

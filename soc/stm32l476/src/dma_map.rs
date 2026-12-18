@@ -1,7 +1,11 @@
 //! RM0351 §11 DMA1 and DMA2 request mapping. CxS=0 is a real selection.
-use crate::{tim::TimId, usart::UsartId};
+use crate::{i2c::I2cId, spi::SpiId, tim::TimId, usart::UsartId};
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Request {
+    SpiTx(SpiId),
+    SpiRx(SpiId),
+    I2cTx(I2cId),
+    I2cRx(I2cId),
     Adc1,
     Adc2,
     Adc3,
@@ -27,8 +31,20 @@ const CC4: u8 = 1 << 4;
 pub const IRQ: [[usize; 7]; 2] = [[11, 12, 13, 14, 15, 16, 17], [56, 57, 58, 59, 60, 68, 69]];
 /// Engine indices are zero based. Table coordinates follow the manual.
 pub fn request(controller: usize, channel: usize, selection: u8) -> Option<Request> {
-    use {Request::*, TimId::*, UsartId::*};
+    use {I2cId::*, Request::*, SpiId::*, TimId::*, UsartId::*};
     Some(match (controller + 1, channel + 1, selection) {
+        (1, 2, 1) | (2, 3, 4) => SpiRx(Spi1),
+        (1, 3, 1) | (2, 4, 4) => SpiTx(Spi1),
+        (1, 4, 1) => SpiRx(Spi2),
+        (1, 5, 1) => SpiTx(Spi2),
+        (2, 1, 3) => SpiRx(Spi3),
+        (2, 2, 3) => SpiTx(Spi3),
+        (1, 2, 3) => I2cTx(I2c3),
+        (1, 3, 3) => I2cRx(I2c3),
+        (1, 4, 3) => I2cTx(I2c2),
+        (1, 5, 3) => I2cRx(I2c2),
+        (1, 6, 3) | (2, 7, 5) => I2cTx(I2c1),
+        (1, 7, 3) | (2, 6, 5) => I2cRx(I2c1),
         (1, 1, 0) | (2, 3, 0) => Adc1,
         (1, 2, 0) | (2, 4, 0) => Adc2,
         (1, 3, 0) | (2, 5, 0) => Adc3,
