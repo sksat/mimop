@@ -26,14 +26,6 @@ path = "../../../../third_party/stm32l4xx-hal/examples/pll_config.rs"
 name = "pwm"
 path = "../../../../third_party/stm32l4xx-hal/examples/pwm.rs"
 
-[[bin]]
-name = "spi_write"
-path = "../../../../third_party/stm32l4xx-hal/examples/spi_write.rs"
-
-[[bin]]
-name = "spi_dma_rxtx"
-path = "../../../../third_party/stm32l4xx-hal/examples/spi_dma_rxtx.rs"
-
 [dependencies]
 stm32l4xx-hal = { version = "=0.7.1", features = ["stm32l476", "rt"] }
 cortex-m = { version = "=0.7.7", features = ["critical-section-single-core"] }
@@ -41,8 +33,6 @@ cortex-m-rt = "=0.7.5"
 panic-halt = "=0.2.0"
 panic-semihosting = "=0.6.0"
 nb = "1"
-embedded-hal = "=0.2.7"
-rtic = { package = "cortex-m-rtic", version = "=0.5.9", default-features = false, features = ["cortex-m-7"] }
 
 [profile.release]
 opt-level = "s"

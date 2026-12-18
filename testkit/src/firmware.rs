@@ -1775,7 +1775,7 @@ fn build_l476_bins(manifest_dir: &str, fixture: &str, pll: bool) -> Option<PathB
         return None;
     }
     let dir = cm4f_firmware_dir(manifest_dir, "nucleo-l476rg", fixture);
-    if fixture == "firmware-hal"
+    if fixture.starts_with("firmware-hal")
         && !dir
             .join("../../../../third_party/stm32l4xx-hal/examples/serial.rs")
             .exists()
@@ -1825,9 +1825,12 @@ pub struct L476HalElfs {
 /// Build the Nucleo-L476RG stm32l4xx-hal examples.
 pub fn build_l476_hal(manifest_dir: &str) -> Option<L476HalElfs> {
     let dir = build_l476_bins(manifest_dir, "firmware-hal", false)?;
+    // A separate crate keeps the bus examples' dependencies from changing the
+    // other HAL ELFs, whose bytes the icount baseline fingerprints.
+    let bus = build_l476_bins(manifest_dir, "firmware-hal-bus", false)?;
     Some(L476HalElfs {
-        spi_dma_rxtx: read_elf(&dir.join("spi_dma_rxtx")),
-        spi_write: read_elf(&dir.join("spi_write")),
+        spi_dma_rxtx: read_elf(&bus.join("spi_dma_rxtx")),
+        spi_write: read_elf(&bus.join("spi_write")),
         adc: read_elf(&dir.join("adc")),
         irq_button: read_elf(&dir.join("irq_button")),
         serial: read_elf(&dir.join("serial")),
@@ -1867,7 +1870,7 @@ fn build_f4_bins(manifest_dir: &str, board: &str, fixture: &str) -> Option<PathB
         return None;
     }
     let dir = cm4f_firmware_dir(manifest_dir, board, fixture);
-    if fixture == "firmware-hal"
+    if fixture.starts_with("firmware-hal")
         && !dir
             .join("../../../../third_party/stm32f4xx-hal/examples/blinky-timer-irq.rs")
             .exists()
@@ -1941,9 +1944,12 @@ pub struct F411HalElfs {
 /// Build the standalone HAL workspace. Only an absent target may skip locally.
 pub fn build_f411_hal(manifest_dir: &str) -> Option<F411HalElfs> {
     let elf_dir = build_f4_bins(manifest_dir, "nucleo-f411re", "firmware-hal")?;
+    // A separate crate keeps the bus examples' dependencies from changing the
+    // other HAL ELFs, whose bytes the icount baseline fingerprints.
+    let bus = build_f4_bins(manifest_dir, "nucleo-f411re", "firmware-hal-bus")?;
     Some(F411HalElfs {
-        i2c_scanner: read_elf(&elf_dir.join("i2c_scanner")),
-        spi_dma: read_elf(&elf_dir.join("spi-dma")),
+        i2c_scanner: read_elf(&bus.join("i2c_scanner")),
+        spi_dma: read_elf(&bus.join("spi-dma")),
         blinky: read_elf(&elf_dir.join("blinky")),
         delay_syst_blinky: read_elf(&elf_dir.join("delay-syst-blinky")),
         delay_timer_blinky: read_elf(&elf_dir.join("delay-timer-blinky")),
