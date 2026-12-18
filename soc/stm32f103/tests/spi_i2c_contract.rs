@@ -302,3 +302,22 @@ fn serial_read_boundaries_include_bit_band_accesses() {
         assert_eq!(sys.bus().read_needs_boundary(mark, address), needs_boundary);
     }
 }
+
+#[test]
+fn invalid_nor_capacity_leaves_target_unchanged() {
+    let mut source = common::program(&[0xe7fe]);
+    let mut model = SpiDeviceModel::nor();
+    let SpiDeviceModel::Nor { flash, .. } = &mut model else {
+        unreachable!()
+    };
+    flash.capacity = 0;
+    source.attach_spi_device(SpiId::One, model, None);
+    let bytes = source.save_state().unwrap();
+    let mut target = common::program(&[0xe7fe]);
+    let before = target.save_state().unwrap();
+    assert!(matches!(
+        target.restore_state(&bytes),
+        Err(essiun_core::state::StateError::InvalidState(_))
+    ));
+    assert!(target.save_state().unwrap() == before);
+}

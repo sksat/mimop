@@ -249,3 +249,22 @@ fn polling_tim6_preserves_spi_then_timer_deadlines() {
     bus.set_tick(Tick(32));
     assert_eq!(bus.read32(&(), TIM6 + 0x10).unwrap() & 1, 1);
 }
+
+#[test]
+fn invalid_nor_capacity_leaves_target_unchanged() {
+    let mut source = machine();
+    let mut model = SpiDeviceModel::nor();
+    let SpiDeviceModel::Nor { flash, .. } = &mut model else {
+        unreachable!()
+    };
+    flash.capacity = 0;
+    source.attach_spi_device(SpiId::Spi1, model, None);
+    let bytes = source.save_state().unwrap();
+    let mut target = machine();
+    let before = target.save_state().unwrap();
+    assert!(matches!(
+        target.restore_state(&bytes),
+        Err(essiun_core::state::StateError::InvalidState(_))
+    ));
+    assert!(target.save_state().unwrap() == before);
+}

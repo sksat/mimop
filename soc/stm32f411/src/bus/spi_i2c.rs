@@ -78,6 +78,7 @@ impl RestoreState for SerialPorts {
             spi.validate_restored()?;
         }
         for p in &self.spi_ports {
+            p.validate_restored()?;
             if p.devices()
                 .iter()
                 .any(|d| d.cs.is_some_and(|k| usize::from(k) / 16 >= self.cs.len()))

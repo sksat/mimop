@@ -220,6 +220,7 @@ impl Stm32l476Bus {
             let i = id.index();
             self.links.spi[i].validate_restored()?;
             self.links.i2c[i].validate_restored()?;
+            self.links.spi_ports[i].validate_restored()?;
             self.links.i2c_ports[i].validate_restored()?;
             if self.links.spi[i].instance() != id
                 || self.links.spi_ports[i]

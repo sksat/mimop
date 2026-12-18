@@ -98,6 +98,9 @@ impl Devices {
         for i in &self.i2c {
             i.validate_restored()?;
         }
+        for port in &self.spi_ports {
+            port.validate_restored()?;
+        }
         for port in &self.i2c_ports {
             port.validate_restored()?;
         }

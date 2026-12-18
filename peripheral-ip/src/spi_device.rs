@@ -1,5 +1,6 @@
 //! Frame-level SPI peers. Values use wire order, most significant bit first.
 use crate::spi_nor::{LineLevels, SpiNor};
+use essiun_core::state::{RestoreState, StateError};
 use serde::{Deserialize, Serialize};
 
 pub trait SpiDevice {
@@ -177,6 +178,50 @@ impl SpiPort {
     }
 }
 
+impl RestoreState for SpiDeviceModel {
+    fn validate_restored(&self) -> Result<(), StateError> {
+        match self {
+            Self::Nor { flash, storage } => {
+                flash.validate_restored()?;
+                if storage.len() != flash.capacity {
+                    return Err(StateError::InvalidState("SPI NOR storage".into()));
+                }
+            }
+            Self::RegisterFile {
+                regs,
+                command: Some((addr, _)),
+            } if usize::from(*addr) >= regs.as_flattened().len() => {
+                return Err(StateError::InvalidState("SPI register address".into()));
+            }
+            _ => {}
+        }
+        Ok(())
+    }
+    fn rebuild_caches(&mut self) {}
+}
+
+impl RestoreState for SpiPort {
+    fn validate_restored(&self) -> Result<(), StateError> {
+        for d in &self.devices {
+            d.model.validate_restored()?;
+            if (d.cs.is_none() && !d.selected)
+                || match &d.model {
+                    SpiDeviceModel::Nor { flash, .. } => flash.selected() != d.selected,
+                    SpiDeviceModel::RegisterFile { command, .. } => {
+                        !d.selected && command.is_some()
+                    }
+                    SpiDeviceModel::Echo { previous } => !d.selected && *previous != 0,
+                    SpiDeviceModel::Loopback => false,
+                }
+            {
+                return Err(StateError::InvalidState("SPI selection".into()));
+            }
+        }
+        Ok(())
+    }
+    fn rebuild_caches(&mut self) {}
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -224,5 +269,64 @@ mod tests {
         p.attach(SpiDeviceModel::nor(), None);
         p.exchange(0x9f, 8);
         assert_eq!(p.exchange(0, 16), 0xef40);
+    }
+}
+
+#[cfg(test)]
+mod restore_tests {
+    use super::*;
+    use essiun_core::state::RestoreState;
+
+    #[test]
+    fn selection_and_storage_must_match() {
+        let mut p = SpiPort::default();
+        p.attach(SpiDeviceModel::Loopback, None);
+        p.devices[0].selected = false;
+        assert!(p.validate_restored().is_err());
+        p.devices[0].selected = true;
+        p.attach(SpiDeviceModel::nor(), Some(2));
+        p.validate_restored().unwrap();
+        p.devices[1].selected = true;
+        assert!(p.validate_restored().is_err());
+        p.devices[1].selected = false;
+        let SpiDeviceModel::Nor { storage, .. } = &mut p.devices[1].model else {
+            unreachable!()
+        };
+        storage.pop();
+        assert!(p.validate_restored().is_err());
+    }
+
+    #[test]
+    fn deselection_clears_frame_state() {
+        for model in [SpiDeviceModel::echo(), SpiDeviceModel::register_file()] {
+            let mut p = SpiPort::default();
+            p.attach(model, Some(0));
+            p.set_cs_level(0, false);
+            p.exchange(42, 8);
+            p.validate_restored().unwrap();
+            p.devices[0].selected = false;
+            assert!(p.validate_restored().is_err());
+            p.devices[0].selected = true;
+            p.set_cs_level(0, true);
+            p.validate_restored().unwrap();
+        }
+    }
+
+    #[test]
+    fn register_cursor_wraps_after_restore() {
+        let mut d = SpiDeviceModel::register_file();
+        d.exchange(127, 8);
+        for _ in 127..255 {
+            d.exchange(0, 8);
+        }
+        d.validate_restored().unwrap();
+        d.exchange(42, 8);
+        assert!(matches!(
+            d,
+            SpiDeviceModel::RegisterFile {
+                command: Some((0, false)),
+                ..
+            }
+        ));
     }
 }

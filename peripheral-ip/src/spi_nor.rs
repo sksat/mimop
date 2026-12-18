@@ -4,6 +4,8 @@
 //! nonvolatile status bits while clearing volatile protocol state.
 //! Storage belongs to the caller and should be initialized to FFh for erased flash.
 
+mod restore;
+
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 /// Electrical state of one pad while the controller supplies transfer bits.
 pub enum LineLevel {
@@ -256,9 +258,18 @@ impl SpiNor {
         self.output_bits -= 1;
         (self.output >> self.output_bits) & 1
     }
+    fn read_period(&self) -> usize {
+        match self.command {
+            0x03 | 0x0b | 0x3b | 0x6b | 0xbb | 0xeb => self.capacity,
+            0x9f => 3,
+            0x90 => 2,
+            0x4b => 8,
+            _ => 1,
+        }
+    }
     fn read_byte(&mut self, storage: &[u8]) -> u8 {
         let index = self.read_index;
-        self.read_index += 1;
+        self.read_index = (index + 1) % self.read_period();
         if matches!(self.command, 0x6b | 0xeb) && !self.quad_enabled() {
             return 0xff;
         }
@@ -295,6 +306,7 @@ impl SpiNor {
                     } else {
                         self.address = value;
                     }
+                    self.address = (self.address as usize % self.capacity) as u32;
                     self.phase = match self.command {
                         0x03 | 0xbb => Phase::Read,
                         0x0b | 0x3b | 0x6b | 0xeb => Phase::Dummy(match self.command {
@@ -420,7 +432,12 @@ impl SpiNor {
                 _ => {}
             }
         }
-        self.write_count += 1;
+        // Page programs wrap within the page. Status writes ignore bytes after SR2.
+        self.write_count = if self.command == 0x02 {
+            (self.write_count + 1) & 255
+        } else {
+            (self.write_count + 1).min(2)
+        };
     }
     pub fn xip_read(&mut self, mode: Option<u8>) {
         if let Some(mode) = mode {

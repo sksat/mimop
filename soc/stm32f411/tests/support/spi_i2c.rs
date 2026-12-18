@@ -324,3 +324,23 @@ fn memory_access_preserves_in_flight_deadline() {
         assert_eq!(bus.next_event(),Some(deadline));
     }
 }
+
+#[test]
+fn invalid_nor_capacity_leaves_target_unchanged() {
+    use essiun_core::state::SaveState;
+    let mut source = System::new(None);
+    let mut model = SpiDeviceModel::nor();
+    let SpiDeviceModel::Nor { flash, .. } = &mut model else {
+        unreachable!()
+    };
+    flash.capacity = 0;
+    source.attach_spi_device(SpiId::One, model, None);
+    let bytes = source.save_state().unwrap();
+    let mut target = System::new(None);
+    let before = target.save_state().unwrap();
+    assert!(matches!(
+        target.restore_state(&bytes),
+        Err(essiun_core::state::StateError::InvalidState(_))
+    ));
+    assert!(target.save_state().unwrap() == before);
+}

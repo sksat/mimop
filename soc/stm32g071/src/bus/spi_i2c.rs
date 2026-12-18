@@ -68,9 +68,10 @@ impl SerialBuses {
             && self.i2c.iter().all(|i| i.validate_restored().is_ok())
             && self.i2c_ports.iter().all(|p| p.validate_restored().is_ok())
             && self.spi_ports.iter().all(|p| {
-                p.devices()
-                    .iter()
-                    .all(|d| d.cs.is_none_or(|k| usize::from(k) < 16 * PortId::ALL.len()))
+                p.validate_restored().is_ok()
+                    && p.devices()
+                        .iter()
+                        .all(|d| d.cs.is_none_or(|k| usize::from(k) < 16 * PortId::ALL.len()))
             })
     }
     pub(super) fn decode(base: u32) -> Option<Serial> {
