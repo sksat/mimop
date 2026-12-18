@@ -1,0 +1,244 @@
+mod common;
+use essiun_core::{bus::BusAccessor, state::SaveState, time::Tick};
+use essiun_stm32f103::{
+    bus::Stm32f103Bus,
+    gpio::PortId,
+    i2c::{I2cDeviceModel, I2cId},
+    memory_map::*,
+    spi::{SpiDeviceModel, SpiId},
+};
+const S: u32 = 0x40013000;
+const I: u32 = 0x40005400;
+#[test]
+fn clocks_reset_and_capabilities() {
+    for (base, en, bit, absent) in [
+        (S, 24, 12, 28),
+        (0x40003800, 28, 14, 28),
+        (I, 28, 21, 36),
+        (I + 1024, 28, 22, 36),
+    ] {
+        let mut b = Stm32f103Bus::new(None);
+        b.write32(&(), base, 1).unwrap();
+        b.write32(&(), RCC_BASE + en, 1 << bit).unwrap();
+        assert_eq!(b.read32(&(), base).unwrap(), 0);
+        b.write32(&(), base + absent, 0xffff).unwrap();
+        assert_eq!(b.read32(&(), base + absent).unwrap(), 0);
+        b.write32(&(), base, 1).unwrap();
+        assert_eq!(b.read32(&(), base).unwrap(), 1);
+        b.write32(&(), RCC_BASE + en - 12, 1 << bit).unwrap();
+        b.write32(&(), RCC_BASE + en - 12, 0).unwrap();
+        assert_eq!(b.read32(&(), base).unwrap(), 0);
+    }
+}
+#[test]
+fn pending_vectors() {
+    let mut s = common::program(&[0xe7fe]);
+    for (a, v) in [
+        (RCC_BASE + 24, 4096),
+        (RCC_BASE + 28, 0x604000),
+        (S + 4, 128),
+        (0x40003804, 128),
+    ] {
+        s.cpu_write32(a, v).unwrap();
+    }
+    for i in [I, I + 1024] {
+        s.cpu_write32(i + 28, 4).unwrap();
+        s.cpu_write32(i + 4, 0x308).unwrap();
+        s.cpu_write32(i, 0x101).unwrap();
+    }
+    s.run_until(Tick(12));
+    assert_eq!(s.cpu_read32(0xe000e200).unwrap(), 1 << 31);
+    assert_eq!(s.cpu_read32(0xe000e204).unwrap(), 0b11010);
+    for i in [I, I + 1024] {
+        assert_eq!(s.cpu_read32(i + 20).unwrap() & 1, 1);
+        s.cpu_write32(i + 16, 0xa0).unwrap();
+    }
+    s.run_until(Tick(100));
+    assert_eq!(s.cpu_read32(0xe000e204).unwrap(), 31);
+}
+#[test]
+fn dma_table_78() {
+    // stm32-metapac 21.0.0 stm32f103c8 metadata_0107, one-based (RX, TX).
+    for (base, dr, rx, tx) in [
+        (S, 12, 2, 3),
+        (0x40003800, 12, 4, 5),
+        (I, 16, 7, 6),
+        (I + 1024, 16, 5, 4),
+    ] {
+        for (ch, dir, valid) in [
+            (rx, 0, true),
+            (tx, 16, true),
+            (rx, 16, false),
+            (tx, 0, false),
+        ] {
+            let mut b = Stm32f103Bus::new(None);
+            b.write32(&(), RCC_BASE + 20, 1).unwrap();
+            let c = DMA1_BASE + 8 + (ch - 1) * 20;
+            for (a, v) in [(8, base + dr), (12, SRAM_BASE), (4, 1), (0, 1 | dir)] {
+                b.write32(&(), c + a, v).unwrap();
+            }
+            assert_eq!(b.take_unsupported().is_none(), valid);
+        }
+    }
+}
+#[test]
+fn restore_during_both_transfers_and_cs_at_frame_end() {
+    let mut s = common::program(&[0xe7fe]);
+    s.attach_spi_device(
+        SpiId::One,
+        SpiDeviceModel::register_file(),
+        Some((PortId::A, 4)),
+    );
+    s.attach_i2c_device(I2cId::One, I2cDeviceModel::register_file(80));
+    for (a, v) in [
+        (RCC_BASE + 24, 4100),
+        (RCC_BASE + 28, 1 << 21),
+        (RCC_BASE + 4, 4 << 11),
+        (GPIOA_BASE, 0x44414444),
+        (I + 28, 2),
+        (I, 0x101),
+        (S, 0x344),
+        (S + 12, 0),
+        (S + 12, 42),
+    ] {
+        s.cpu_write32(a, v).unwrap();
+    }
+    s.run_until(Tick(5));
+    assert_eq!(s.cpu_read32(I + 20).unwrap(), 1);
+    s.cpu_write32(I + 16, 160).unwrap();
+    s.run_until(Tick(10));
+    let mut copy = common::program(&[0xe7fe]);
+    copy.restore_state(&s.save_state().unwrap()).unwrap();
+    for sys in [&mut s, &mut copy] {
+        sys.run_until(Tick(63));
+        assert!(sys.spi_port(SpiId::One).devices()[0].selected);
+        assert_eq!(sys.cpu_read32(I + 20).unwrap() & 2, 2);
+        sys.run_until(Tick(64));
+        sys.cpu_write32(GPIOA_BASE + 16, 16).unwrap();
+        let d = &sys.spi_port(SpiId::One).devices()[0];
+        assert!(!d.selected);
+        let SpiDeviceModel::RegisterFile { regs, .. } = &d.model else {
+            panic!()
+        };
+        assert_eq!(regs[0][0], 42);
+        sys.cpu_write32(GPIOA_BASE + 20, 16).unwrap();
+        assert!(sys.spi_port(SpiId::One).devices()[0].selected);
+        sys.cpu_write32(RCC_BASE + 12, 4).unwrap();
+        assert!(!sys.spi_port(SpiId::One).devices()[0].selected);
+    }
+    assert_eq!(s.save_state().unwrap(), copy.save_state().unwrap());
+}
+
+#[test]
+fn shared_channel_five_uses_cpar_and_ignores_gated_txe() {
+    let mut b = Stm32f103Bus::new(None);
+    b.attach_i2c_device(I2cId::Two, I2cDeviceModel::eeprom24(80, 256, 8, 1));
+    let c = DMA1_BASE + 8 + 4 * 20;
+    for (a, v) in [
+        (RCC_BASE + 20, 1),
+        (RCC_BASE + 28, 0x404000),
+        (RCC_BASE + 4, 4 << 8),
+        (I2C2_BASE + 28, 2),
+        (I2C2_BASE, 0x101),
+        (SPI2_BASE + 4, 2),
+        (RCC_BASE + 28, 0x400000),
+    ] {
+        b.write32(&(), a, v).unwrap();
+    }
+    assert_eq!(b.next_event(), Some(Tick(8)));
+    b.set_now(Tick(8));
+    b.read32(&(), I2C2_BASE + 20).unwrap();
+    b.write8(&(), I2C2_BASE + 16, 161).unwrap();
+    b.set_now(Tick(80));
+    b.read32(&(), I2C2_BASE + 20).unwrap();
+    b.read32(&(), I2C2_BASE + 24).unwrap();
+    b.set_now(Tick(152));
+    assert_ne!(b.read32(&(), I2C2_BASE + 20).unwrap() & 64, 0);
+    // Only SPI2 TXE drives channel 5. I2C2 has DMAEN clear.
+    for (off, v) in [(8, I2C2_BASE + 16), (12, SRAM_BASE), (4, 1), (0, 1)] {
+        b.write32(&(), c + off, v).unwrap();
+    }
+    assert_eq!(b.read32(&(), c + 4).unwrap(), 1);
+    b.write32(&(), RCC_BASE + 28, 0x404000).unwrap();
+    assert_eq!(b.read32(&(), c + 4).unwrap(), 0);
+    assert_eq!(b.read8(&(), SRAM_BASE).unwrap(), 255);
+    assert_eq!(b.read32(&(), I2C2_BASE + 20).unwrap() & 64, 0);
+}
+
+#[test]
+fn unsupported_and_side_effecting_status() {
+    use essiun_core::bus::AccessWidth;
+    use essiun_stm32_mainline::bus::PollBus;
+    let mut b = Stm32f103Bus::new(None);
+    for a in [S + 8, I + 20, I + 24] {
+        assert!(!b.is_poll_register(a, AccessWidth::Word));
+    }
+    for (en, bit, base, mode) in [(24, 12, S, 64), (28, 21, I, 3)] {
+        b.write32(&(), RCC_BASE + en, 1 << bit).unwrap();
+        b.write32(&(), base, mode).unwrap();
+        assert!(b.take_unsupported().unwrap().starts_with("unsupported:"));
+    }
+}
+
+#[test]
+fn cs_on_another_port_and_external_devices_survive_reset() {
+    let mut s = common::program(&[0xe7fe]);
+    s.cpu_write32(RCC_BASE + 24, 8).unwrap();
+    s.cpu_write32(GPIOB_BASE + 4, 0x14444444).unwrap();
+    s.attach_spi_device(SpiId::Two, SpiDeviceModel::Loopback, Some((PortId::B, 15)));
+    s.attach_i2c_device(I2cId::Two, I2cDeviceModel::register_file(42));
+    assert_eq!(s.spi_port(SpiId::Two).devices()[0].cs, Some(31));
+    for v in [0, 32768, 0] {
+        s.cpu_write32(GPIOB_BASE + 12, v).unwrap();
+        assert_eq!(s.spi_port(SpiId::Two).devices()[0].selected, v == 0);
+    }
+    s.reset().unwrap();
+    assert!(!s.spi_port(SpiId::Two).devices()[0].selected);
+    assert_eq!(s.i2c_port(I2cId::Two).devices().len(), 1);
+}
+
+#[test]
+fn shared_channel_four_accepts_i2c_txe_on_addr_clear() {
+    let mut b = Stm32f103Bus::new(None);
+    b.attach_spi_device(SpiId::Two, SpiDeviceModel::Loopback, None);
+    b.attach_i2c_device(I2cId::Two, I2cDeviceModel::register_file(80));
+    let c = DMA1_BASE + 8 + 3 * 20;
+    for (a, v) in [
+        (RCC_BASE + 20, 1),
+        (RCC_BASE + 28, 0x404000),
+        (SPI2_BASE, 0x344),
+        (SPI2_BASE + 12, 0x5a),
+        (I2C2_BASE + 28, 2),
+        (I2C2_BASE + 4, 0x808),
+        (I2C2_BASE, 0x101),
+        (c + 8, SPI2_BASE + 12),
+        (c + 12, SRAM_BASE),
+        (c + 4, 1),
+        (c, 1),
+    ] {
+        b.write32(&(), a, v).unwrap();
+    }
+    b.set_now(Tick(4));
+    b.read32(&(), I2C2_BASE + 20).unwrap();
+    b.write8(&(), I2C2_BASE + 16, 160).unwrap();
+    b.set_now(Tick(40));
+    assert_ne!(b.read32(&(), I2C2_BASE + 20).unwrap() & 2, 0);
+    assert_eq!(b.read32(&(), c + 4).unwrap(), 1);
+    b.read32(&(), I2C2_BASE + 24).unwrap();
+    assert_eq!(b.read8(&(), SRAM_BASE).unwrap(), 0x5a);
+    assert_eq!(b.read32(&(), c + 4).unwrap(), 0);
+}
+
+#[test]
+fn lenient_access_still_obeys_f1_register_masks() {
+    use essiun_core::board::MmioPolicy;
+    let mut s = common::program(&[0xe7fe]);
+    s.set_mmio_policy(MmioPolicy::Lenient);
+    s.cpu_write32(RCC_BASE + 24, 4096).unwrap();
+    s.cpu_write32(RCC_BASE + 28, 0x604000).unwrap();
+    for address in [SPI1_BASE + 4, SPI2_BASE + 4, I2C1_BASE + 36, I2C2_BASE + 36] {
+        s.cpu_write32(address, 16).unwrap();
+        assert_eq!(s.cpu_read32(address).unwrap(), 0);
+    }
+    assert!(s.lenient_mmio_warnings().is_empty());
+}

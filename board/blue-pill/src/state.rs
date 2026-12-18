@@ -7,7 +7,7 @@ use essiun_core::{
 use essiun_stm32f103::{state::Stm32f103State, system::Stm32f103System};
 
 const BOARD_ID: &str = "blue-pill";
-const SCHEMA_VERSION: u32 = 5;
+const SCHEMA_VERSION: u32 = 6;
 
 #[derive(serde::Serialize, serde::Deserialize)]
 struct BluePillState {
@@ -85,7 +85,7 @@ mod format_tests {
 
     #[test]
     fn default_payload_hash() {
-        assert_eq!(SCHEMA_VERSION, 5);
+        assert_eq!(SCHEMA_VERSION, 6);
         let bytes = BluePillSystem::new().save_state().unwrap();
         let payload = state_payload_bytes(&bytes).unwrap();
         let hash = firmware_fingerprint(&payload)
@@ -93,7 +93,7 @@ mod format_tests {
             .map(|b| format!("{b:02x}"))
             .collect::<String>();
         assert_eq!(
-            hash, "0377569c5aeac052e7e0d4711b9e945b358bb1d40ce645ded89172b4c88dfd2b",
+            hash, "5ff48d51c30a84d90b7724a35927dd3911ceb0e147babe2fdf6bdc50c427c353",
             "the saved-state payload changed. If the layout (fields, order, types) changed, bump SCHEMA_VERSION; then update this hash."
         );
     }

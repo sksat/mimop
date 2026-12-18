@@ -10,6 +10,10 @@ use crate::{
     scs::Scs,
     sleep::{SleepKind, SleepState},
 };
+use crate::{
+    i2c::{I2cDeviceModel, I2cId, I2cPort},
+    spi::{SpiDeviceModel, SpiId, SpiPort},
+};
 use essiun_core::lenient_mmio::{LenientBus, LenientMmio};
 use essiun_core::{
     board::{FaultPolicy, MmioPolicy},
@@ -45,6 +49,26 @@ pub struct Stm32f103System {
     poll_ff_backoff: Backoff,
 }
 impl Stm32f103System {
+    /// Instance connection bypasses AF checks. Optional GPIO CS is active low.
+    pub fn attach_spi_device(
+        &mut self,
+        id: SpiId,
+        model: SpiDeviceModel,
+        cs: Option<(crate::gpio::PortId, usize)>,
+    ) -> usize {
+        self.bus_mut().attach_spi_device(id, model, cs)
+    }
+    pub fn spi_port(&self, id: SpiId) -> &SpiPort {
+        self.bus().spi_port(id)
+    }
+    /// Instance connection bypasses SCL/SDA pad checks.
+    pub fn attach_i2c_device(&mut self, id: I2cId, model: I2cDeviceModel) -> usize {
+        self.bus_mut().attach_i2c_device(id, model)
+    }
+    pub fn i2c_port(&self, id: I2cId) -> &I2cPort {
+        self.bus().i2c_port(id)
+    }
+
     pub fn inject_reg_xor(
         &mut self,
         core: u8,

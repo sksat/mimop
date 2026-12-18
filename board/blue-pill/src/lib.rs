@@ -28,6 +28,10 @@ use essiun_stm32f103::gpio::{PinDrive, PinMode, PortId, reg as gpio_reg};
 use essiun_stm32f103::system::Stm32f103System;
 use essiun_stm32f103::usart::{UsartId, bit as usart_bit, reg as usart_reg};
 use essiun_stm32f103::{af, memory_map};
+use essiun_stm32f103::{
+    i2c::{I2cDeviceModel, I2cId, I2cPort},
+    spi::{SpiDeviceModel, SpiId, SpiPort},
+};
 
 /// LQFP48 positions of the LED, oscillators, reset, boot straps and serial
 /// headers in the wiring table (DS5319 Table 5). PB2 doubles as BOOT1.
@@ -101,6 +105,26 @@ pub struct BluePillSystem {
 }
 
 impl BluePillSystem {
+    /// Instance connection bypasses AF checks. Optional GPIO CS is active low.
+    pub fn attach_spi_device(
+        &mut self,
+        id: SpiId,
+        model: SpiDeviceModel,
+        cs: Option<(PortId, usize)>,
+    ) -> usize {
+        self.soc_mut().attach_spi_device(id, model, cs)
+    }
+    pub fn spi_port(&self, id: SpiId) -> &SpiPort {
+        self.soc().spi_port(id)
+    }
+    /// Instance connection bypasses SCL/SDA pad checks.
+    pub fn attach_i2c_device(&mut self, id: I2cId, model: I2cDeviceModel) -> usize {
+        self.soc_mut().attach_i2c_device(id, model)
+    }
+    pub fn i2c_port(&self, id: I2cId) -> &I2cPort {
+        self.soc().i2c_port(id)
+    }
+
     /// SHA-256 of the exact firmware image bytes passed to the loader.
     pub fn firmware_fingerprint(&self) -> Option<[u8; 32]> {
         self.firmware_fingerprint

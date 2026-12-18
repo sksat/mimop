@@ -46,3 +46,7 @@ pub const TIM2_BASE: u32 = 0x4000_0000;
 pub const TIM3_BASE: u32 = 0x4000_0400;
 pub const TIM4_BASE: u32 = 0x4000_0800;
 pub const DMA1_BASE: u32 = 0x4002_0000;
+pub const SPI1_BASE: u32 = 0x4001_3000;
+pub const SPI2_BASE: u32 = 0x4000_3800;
+pub const I2C1_BASE: u32 = 0x4000_5400;
+pub const I2C2_BASE: u32 = 0x4000_5800;

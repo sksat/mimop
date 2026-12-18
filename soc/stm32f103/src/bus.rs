@@ -4,7 +4,9 @@
 //! One tick is one HCLK cycle (§7.2). SCS and bit-band translation belong to the CPU.
 mod converters;
 mod dma;
+mod spi_i2c;
 use crate::adc::{self, Adc};
+use spi_i2c::{Devices, Instance};
 mod timers;
 use crate::{
     af::Signal,
@@ -58,6 +60,7 @@ enum Target {
     Tim(usize, u32),
     Adc(usize, u32),
     Dma(u32),
+    Serial(Instance, u32),
     Usart(usize, u32),
     Dbg(u32),
     Afio(u32),
@@ -100,7 +103,7 @@ pub struct Stm32f103Bus {
     #[serde(skip)]
     sample_rcc: bool,
     #[serde(skip)]
-    sample_usart: bool,
+    sample_serial: bool,
     #[serde(skip)]
     sample_tim: bool,
     #[serde(skip)]
@@ -111,6 +114,7 @@ pub struct Stm32f103Bus {
     analog: [Option<u32>; 10],
     #[serde(skip)]
     sample_adc: bool,
+    devices: Devices,
     usart: [Usart; 3],
     pin_tx: [[Vec<usart::TxFrame>; 16]; 5],
     dbg: Dbgmcu,
@@ -205,7 +209,7 @@ impl Stm32f103Bus {
             sample_exti_irq: true,
             sample_flash: true,
             sample_rcc: true,
-            sample_usart: true,
+            sample_serial: true,
             sample_tim: true,
             sample_dma: true,
             dma: ChannelDma::new(),
@@ -213,6 +217,7 @@ impl Stm32f103Bus {
             adc: [Adc::new(false), Adc::new(true)],
             analog: [None; 10],
             sample_adc: true,
+            devices: Devices::new(),
             usart: std::array::from_fn(|_| Usart::new()),
             pin_tx: Default::default(),
             dbg: Dbgmcu::new(),
@@ -248,6 +253,7 @@ impl Stm32f103Bus {
             fresh.usart[id.index()].inherit_wire_input(&mut self.usart[id.index()]);
         }
         fresh.set_now(now);
+        fresh.inherit_devices(self);
         fresh.sample_exti();
         fresh
     }
@@ -383,6 +389,7 @@ impl Stm32f103Bus {
             .usart
             .iter()
             .filter_map(Usart::next_event)
+            .chain(self.devices.deadline())
             .chain(self.timer_due.get())
             .chain(self.adc.iter().filter_map(Adc::next_event))
             .chain(self.dma_due)
@@ -436,15 +443,16 @@ impl Stm32f103Bus {
             }
             let serial = self.usart.iter().any(|u| u.next_event() == Some(due));
             if serial {
-                self.sample_usart = true;
+                self.sample_serial = true;
                 for u in &mut self.usart {
                     u.sync(due);
                 }
                 self.route_completed_tx();
             }
+            let spi_i2c = self.service_serial();
             let dma = self.dma_due == Some(due);
             let adc_request = self.service_adc();
-            if serial || dma || adc_request {
+            if serial || spi_i2c || dma || adc_request {
                 self.service_dma(dma);
             }
         }
@@ -529,7 +537,8 @@ impl Stm32f103Bus {
             .map(|_| (self.levels[index], self.gpio[index].drive()))
     }
 
-    fn record_pad_edges(&mut self, index: usize, before: PadState, tick: Tick) {
+    fn publish_pad_changes(&mut self, index: usize, before: PadState, tick: Tick) {
+        self.refresh_cs(index);
         let Some((old_levels, old_drive)) = before else {
             return;
         };
@@ -581,8 +590,8 @@ impl Stm32f103Bus {
         if mode_change || changed != 0 {
             self.capture_inputs(i, (!mode_change).then_some(changed), false);
         }
+        self.publish_pad_changes(i, before, self.now);
         if changed != 0 {
-            self.record_pad_edges(i, before, self.now);
             let pending = self.exti.read(crate::exti::reg::PR);
             self.exti.sample_port(i, levels);
             self.sample_exti_irq |= self.exti.read(crate::exti::reg::PR) != pending;
@@ -664,7 +673,7 @@ impl Stm32f103Bus {
         self.sample_exti();
         for (i, pad) in before.into_iter().enumerate() {
             self.capture_inputs(i, None, true);
-            self.record_pad_edges(i, pad, self.now);
+            self.publish_pad_changes(i, pad, self.now);
         }
     }
     fn sample_exti(&mut self) {
@@ -678,7 +687,7 @@ impl Stm32f103Bus {
         self.sample_flash = true;
         self.sample_exti_irq = true;
         self.sample_rcc = true;
-        self.sample_usart = true;
+        self.sample_serial = true;
         self.sample_adc = true;
         self.sample_dma = true;
         self.sample_tim = true;
@@ -700,8 +709,9 @@ impl Stm32f103Bus {
             self.sample_rcc = false;
             nvic.set_line(5, self.rcc.irq_line());
         }
-        if self.sample_usart {
-            self.sample_usart = false;
+        if self.sample_serial {
+            self.sample_serial = false;
+            self.sample_devices(nvic);
             for (i, u) in self.usart.iter().enumerate() {
                 nvic.set_line(37 + i, u.irq_line());
             }
@@ -753,7 +763,7 @@ impl Stm32f103Bus {
     /// Drain output or inject input on a USART.
     pub fn usart_mut(&mut self, id: UsartId) -> &mut Usart {
         self.events_dirty.set(true);
-        self.sample_usart = true;
+        self.sample_serial = true;
         &mut self.usart[id.index()]
     }
 
@@ -799,6 +809,9 @@ impl Stm32f103Bus {
             if address >= base && address < base + 0x400 {
                 return Some(Target::Gpio(index, address - base));
             }
+        }
+        if let Some(t) = Instance::decode(address) {
+            return Some(t);
         }
         for (index, usart) in UsartId::ALL.iter().enumerate() {
             let base = usart.base();
@@ -849,14 +862,16 @@ impl Stm32f103Bus {
             Target::Gpio(i, _) => self.clocked(PortId::ALL[i].peripheral_id()),
             Target::Pwr(_) => self.clocked(PeripheralId::Pwr),
             Target::Afio(_) => self.clocked(PeripheralId::Afio),
+            Target::Serial(id, _) => self.clocked(id.gate()),
             Target::Usart(i, _) => self.clocked(UsartId::ALL[i].peripheral_id()),
             _ => true,
         }
     }
     fn refresh_rcc(&mut self) {
         self.sample_rcc = true;
-        self.sample_usart = true;
+        self.sample_serial = true;
         self.refresh_adc();
+        self.refresh_serial();
         self.sample_dma = true;
         self.events_dirty.set(true);
         let before = self.snapshot();
@@ -950,9 +965,10 @@ impl Stm32f103Bus {
                 self.adc[i].read(o & !3)
             }
             Target::Gpio(i, o) => self.gpio[i].read_lanes(o & !3, lanes),
+            Target::Serial(id, o) => self.read_serial(id, o, lanes),
             Target::Usart(i, o) => {
                 self.events_dirty.set(true);
-                self.sample_usart = true;
+                self.sample_serial = true;
                 self.usart[i].read(o & !3, self.now)
             }
             Target::Dbg(o) => self.dbg.read(o & !3),
@@ -1034,13 +1050,17 @@ impl Stm32f103Bus {
                 self.sample_port(i, before, false);
             }
             Target::Gpio(i, o) => self.gpio_mut(PortId::ALL[i]).write(o & !3, value, lanes),
+            Target::Serial(id, o) => {
+                self.write_serial(id, o, value, lanes);
+                self.service_dma(false);
+            }
             Target::Usart(i, o) => {
                 let reg = o & !3;
                 // Only UE/TE and CLKEN can change TX/CK ownership.
                 let before =
                     matches!(reg, usart::reg::CR1 | usart::reg::CR2).then(|| self.snapshot());
                 self.events_dirty.set(true);
-                self.sample_usart = true;
+                self.sample_serial = true;
                 self.usart[i].write(reg, value & usart::writable_mask(reg), lanes, self.now);
                 self.route_completed_tx();
                 if let Some(before) = before {
@@ -1093,9 +1113,10 @@ impl essiun_stm32_mainline::bus::MainlineBus for Stm32f103Bus {
         // An ADC/USART DR or input capture CCR read can deassert an interrupt before BX LR. Aliases
         // have the same register side effects (PM0056 §2.2.5).
         let target = crate::cpu_bus::CpuBus::alias(address).map_or(address, |(target, _)| target);
-        crate::usart::UsartId::ALL
-            .iter()
-            .any(|id| target & !3 == id.base() + crate::usart::reg::DR)
+        Instance::decode(target).is_some()
+            || crate::usart::UsartId::ALL
+                .iter()
+                .any(|id| target & !3 == id.base() + crate::usart::reg::DR)
             || [m::ADC1_BASE, m::ADC2_BASE]
                 .iter()
                 .any(|base| target & !3 == base + crate::adc::reg::DR)
@@ -1189,6 +1210,7 @@ impl essiun_core::state::RestoreState for Stm32f103Bus {
                 "Stm32f103Bus state".into(),
             ));
         }
+        self.devices.validate()?;
         for u in &self.usart {
             u.validate_restored()?;
         }

@@ -2,7 +2,7 @@
 use crate::{bus::Stm32f103Bus, cpu::CpuState, scs::Scs, sleep::SleepState};
 use essiun_core::{board::FaultPolicy, time::Tick};
 
-pub const STM32F103_STATE_SCHEMA_VERSION: u32 = 5;
+pub const STM32F103_STATE_SCHEMA_VERSION: u32 = 6;
 
 #[derive(serde::Serialize, serde::Deserialize)]
 pub struct Stm32f103State {
@@ -42,10 +42,10 @@ mod lenient_state_tests {
         source.set_mmio_policy(MmioPolicy::Lenient);
         let mut state = source.to_state().unwrap();
         let valid = LenientMmioWarningState {
-            block_name: "I2C1".into(),
-            block_base: 0x4000_5400,
-            address: 0x4000_5400,
-            first_address: 0x4000_5400,
+            block_name: "BKP".into(),
+            block_base: 0x4000_6c00,
+            address: 0x4000_6c00,
+            first_address: 0x4000_6c00,
             direction: MmioAccessDirection::Read,
             width: 4,
             first_tick: 1,

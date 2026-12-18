@@ -12,6 +12,7 @@ pub(crate) mod exception;
 pub mod exti;
 pub mod flash_interface;
 pub mod gpio;
+pub mod i2c;
 pub mod lenient_policy;
 #[doc(hidden)]
 pub mod lenient_reset_values;
@@ -24,6 +25,7 @@ pub mod scs;
 pub mod silicon_map;
 pub mod sleep;
 pub mod snapshot;
+pub mod spi;
 pub mod state;
 pub mod system;
 pub mod tim;

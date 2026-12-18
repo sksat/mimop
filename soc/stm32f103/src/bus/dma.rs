@@ -22,6 +22,17 @@ fn usart_route(ch: usize) -> Option<(UsartId, Signal)> {
 }
 
 impl Stm32f103Bus {
+    pub(super) fn i2c_dma_count(&self, id: crate::i2c::I2cId) -> u32 {
+        let c = bank(id.dma_channels().0 - 1);
+        if self.controller_clocked(0)
+            && self.dma.read(c) & (MEM2MEM | DIR | EN) == EN
+            && self.dma.read(c + 8) == id.base() + crate::i2c::reg::DR
+        {
+            self.dma.read(c + 4)
+        } else {
+            0
+        }
+    }
     pub fn dma1(&self) -> &ChannelDma<7> {
         &self.dma
     }
@@ -52,6 +63,9 @@ impl Stm32f103Bus {
                                 && (ccr & DIR != 0) == (signal == Signal::Tx)
                                 && ccr & PINC == 0 =>
                         {
+                            None
+                        }
+                        _ if ccr & PINC == 0 && Instance::valid_dma(ch, par, ccr & DIR != 0) => {
                             None
                         }
                         None if par == ADC1_DR && ccr & (DIR | PINC) == 0 => None,
@@ -118,16 +132,20 @@ impl ChannelDmaPort<7> for Stm32f103Bus {
         if ch == 0 {
             return self.adc[0].dma_request();
         }
-        usart_route(ch).is_some_and(|(id, signal)| {
-            let u = self.usart(id);
-            match signal {
-                Signal::Tx => u.tx_enabled() && u.tx_dma_request(),
-                Signal::Rx => u.rx_enabled() && u.rx_dma_request(),
-            }
-        })
+        self.device_request(ch)
+            || usart_route(ch).is_some_and(|(id, signal)| {
+                let u = self.usart(id);
+                match signal {
+                    Signal::Tx => u.tx_enabled() && u.tx_dma_request(),
+                    Signal::Rx => u.rx_enabled() && u.rx_dma_request(),
+                }
+            })
     }
     fn read(&mut self, address: u32, n: usize) -> Result<u32, DmaPortError> {
         match Self::decode(address) {
+            Some(Target::Serial(id, o)) if o == id.dr() => {
+                self.read(address, width(n)).map_err(|_| DmaPortError)
+            }
             Some(
                 Target::Flash(_)
                 | Target::Sram(_)
@@ -142,12 +160,17 @@ impl ChannelDmaPort<7> for Stm32f103Bus {
             Some(Target::Sram(_)) => self
                 .write(address, width(n), value)
                 .map_err(|_| DmaPortError),
+            Some(Target::Serial(id, o)) if o == id.dr() && self.clocked(id.gate()) => {
+                let (_, lanes) = access_lanes(address, width(n));
+                self.write_serial(id, o, value, lanes);
+                Ok(())
+            }
             Some(Target::Usart(i, usart::reg::DR))
                 if self.clocked(UsartId::ALL[i].peripheral_id()) =>
             {
                 let (_, lanes) = access_lanes(address, width(n));
                 self.events_dirty.set(true);
-                self.sample_usart = true;
+                self.sample_serial = true;
                 self.usart[i].write(usart::reg::DR, value, lanes, self.now);
                 Ok(())
             }
