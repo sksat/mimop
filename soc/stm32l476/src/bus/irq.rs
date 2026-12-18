@@ -8,19 +8,30 @@ pub(super) struct Dirty {
     pub(super) rcc: bool,
     pub(super) adc: bool,
     pub(super) dma: bool,
-    pub(super) links: bool,
-    pub(super) serial: [bool; 4],
+    serial: u8,
     pub(super) tim: TimerSet,
 }
 impl Dirty {
+    const LINKS: u8 = 1 << UsartId::ALL.len();
+    const USARTS: u8 = Self::LINKS - 1;
+
+    pub(super) fn usart(&mut self, id: UsartId) {
+        self.serial |= 1 << id.index();
+    }
+    pub(super) fn all_usarts(&mut self) {
+        self.serial |= Self::USARTS;
+    }
+    pub(super) fn links(&mut self) {
+        self.serial |= Self::LINKS;
+    }
+
     pub(super) fn all() -> Self {
         Self {
             exti: true,
             rcc: true,
             adc: true,
             dma: true,
-            links: true,
-            serial: [true; 4],
+            serial: Self::USARTS | Self::LINKS,
             tim: TimerSet::ALL,
         }
     }
@@ -83,17 +94,19 @@ impl Stm32l476Bus {
         if dirty.dma {
             self.sample_dma(nvic);
         }
-        for (u, irq) in self.usart.iter().zip(crate::nvic::irq::USART) {
-            if !dirty.serial[u.id().index()] {
-                continue;
-            }
+        let mut usarts = dirty.serial & Dirty::USARTS;
+        while usarts != 0 {
+            let i = usarts.trailing_zeros() as usize;
+            usarts &= usarts - 1;
+            let u = &self.usart[i];
+            let irq = crate::nvic::irq::USART[i];
             let unmasked = self.exti.read(crate::exti::reg::IMR1) & u.id().exti_mask() != 0;
             nvic.set_line(
                 irq,
                 (!self.power.stopped() && u.irq_line()) || (unmasked && u.wake_irq()),
             );
         }
-        if dirty.links {
+        if dirty.serial & Dirty::LINKS != 0 {
             self.sample_links(nvic);
         }
         if dirty.rcc {

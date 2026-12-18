@@ -87,7 +87,7 @@ impl Stm32l476Bus {
     pub(super) fn advance_stop(&mut self, now: Tick) -> bool {
         let due = self.stop_deadline().is_some_and(|t| t <= now);
         if due {
-            self.dirty.serial.fill(true);
+            self.dirty.all_usarts();
             self.dirty.rcc = true;
         }
         let crystal_ready = self.rcc.stop_deadline().is_some_and(|t| t <= now);

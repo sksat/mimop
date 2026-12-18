@@ -207,7 +207,7 @@ impl Stm32l476Bus {
     }
     pub fn usart_mut(&mut self, id: UsartId) -> &mut Usart {
         self.deadline.set(None);
-        self.dirty.serial[id.index()] = true;
+        self.dirty.usart(id);
         let u = &mut self.usart[id.index()];
         u.sync(self.now);
         u
@@ -279,7 +279,9 @@ impl Stm32l476Bus {
             self.rcc.sync(t);
             self.pwr.sync(t);
             for u in &mut self.usart {
-                self.dirty.serial[u.id().index()] |= u.next_event().is_some_and(|due| due <= t);
+                if u.next_event().is_some_and(|due| due <= t) {
+                    self.dirty.usart(u.id());
+                }
                 u.sync(t);
             }
             self.route_tx();
@@ -316,7 +318,7 @@ impl Stm32l476Bus {
         self.dirty.exti |= pending != self.exti.read(crate::exti::reg::PR1);
     }
     fn refresh_serial(&mut self) {
-        self.dirty.serial.fill(true);
+        self.dirty.all_usarts();
         self.bind_serial_clocks(true);
         self.bind_links();
     }

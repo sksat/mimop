@@ -115,7 +115,7 @@ impl Stm32l476Bus {
                 self.sync_i2c(i);
             }
         }
-        self.dirty.links = true;
+        self.dirty.links();
         self.links.refresh_deadline();
     }
     pub(super) fn reset_links(&mut self, off: u32, reset: u32) {
@@ -133,7 +133,7 @@ impl Stm32l476Bus {
         }
     }
     pub(super) fn bind_links(&mut self) {
-        self.dirty.links = true;
+        self.dirty.links();
         let now = self.link_time();
         for id in SpiId::ALL {
             let enabled = self.clocked(id.gate());
@@ -174,7 +174,7 @@ impl Stm32l476Bus {
     ) -> u32 {
         let now = self.link_time();
         self.sync_spi(id.index());
-        self.dirty.links = true;
+        self.dirty.links();
         self.deadline.set(None);
         let spi = &mut self.links.spi[id.index()];
         let result = if let Some(v) = value {
@@ -199,7 +199,7 @@ impl Stm32l476Bus {
         let now = self.link_time();
         self.sync_i2c(id.index());
         if value.is_some() || off == crate::i2c::reg::RXDR {
-            self.dirty.links = true;
+            self.dirty.links();
             self.deadline.set(None);
         }
         let i2c = &mut self.links.i2c[id.index()];

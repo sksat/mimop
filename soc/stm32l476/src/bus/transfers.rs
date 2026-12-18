@@ -246,7 +246,7 @@ impl Stm32l476Bus {
                 self.exti.write(off, v, lanes);
                 self.dirty.exti |= matches!(off, IMR1 | SWIER1 | PR1);
                 if off == IMR1 {
-                    self.dirty.serial.fill(true);
+                    self.dirty.all_usarts();
                 }
             }
             Target::Syscfg => {
@@ -272,7 +272,7 @@ impl Stm32l476Bus {
                 self.access_i2c(id, off, lanes, Some(v));
             }
             Target::Usart(id) => {
-                self.dirty.serial[id.index()] = true;
+                self.dirty.usart(id);
                 let u = &mut self.usart[id.index()];
                 u.write(off, v, lanes, self.now);
                 if let Some(reason) = u.unsupported() {
