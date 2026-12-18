@@ -176,7 +176,10 @@ silicon yet (hardware-in-the-loop testing is planned).
   continuous, scan and discontinuous; EOC/OVR/AWD and IRQ18), and DMA1/DMA2
   (USART and ADC1 DMA2 stream 0/4 requests, and DMA2 memory-to-memory;
   transfers take zero time, so FIFO thresholds and FEIF/DMEIF are not
-  modelled). LD2 is PA5, B1 is PC13 on EXTI15_10, and
+  modelled). SPI1–5 and I2C1–3 run as seven-bit masters with DMA and
+  interrupts; test and host code attach SPI/I2C device models
+  (`attach_spi_device`, `attach_i2c_device`) directly to an instance, with
+  an optional GPIO chip select. LD2 is PA5, B1 is PC13 on EXTI15_10, and
   virtual COM is USART2 on PA2/PA3. WFI/WFE sleep fast-forwards to events;
   FreeRTOS ARM_CM4F runs in an E2E test. `run_until` fast-forwards
   status-register polling loops (TIM, ADC SR, SysTick, USART, RCC, PWR,
@@ -191,11 +194,15 @@ silicon yet (hardware-in-the-loop testing is planned).
   modes, complementary outputs, break enable, commutation preload, output
   compare clear, TI1S XOR, TRC capture, input remap/filter, reserved input
   polarity and indirect input without a neighbouring TI halt as unsupported.
+  SPI slave, I2S, CRC, half-duplex, receive-only and TI modes, and I2C
+  10-bit addressing, SMBus, PEC and general call halt as unsupported.
 - HAL E2E: stm32f4xx-hal 0.23.0 `delay-syst-blinky` and `blinky-timer-irq`
   run directly from upstream; `blinky`, `delay-timer-blinky`, and `serial`
   use Nucleo PA5/USART2 and HSI ports. Upstream `pwm` runs on PA8;
   upstream RTIC 2 `rtic2-timer-input-capture` runs unchanged, and RTIC 1
-  `rtic-adc-dma` uses an HSI PLL port. Tests compare clock rates, LED edge
+  `rtic-adc-dma` uses an HSI PLL port. Upstream `spi-dma` (SPI2 TX DMA
+  re-armed from the DMA1 stream 4 interrupt) and `i2c_scanner` run against
+  attached SPI/I2C device models. Tests compare clock rates, LED edge
   times, USART2 frames, PWM edges, capture values, ADC DMA samples and
   deterministic replay.
 - Embassy E2E: embassy-stm32 0.6.0 `blinky`, `button_exti`, `usart`,
@@ -211,8 +218,9 @@ silicon yet (hardware-in-the-loop testing is planned).
   PA2/PA3. Tests cover HAL and Embassy firmware, FreeRTOS, TIM4 wakeups,
   DMA and ADC1.
 - The peripherals are the F411 set (GPIO A–E/H, USART1/2/6, TIM1–5/9–11,
-  DMA1/2, ADC1, EXTI, SYSCFG). Blocks that only F446 has, such as USART3,
-  UART4/5, TIM6/7/8/12–14, ADC2/3, GPIOF/G, CAN, SAI, QSPI and FMC, are not
+  DMA1/2, ADC1, EXTI, SYSCFG), plus SPI1–4 and I2C1–3 with the same device
+  attach API as the F411. Blocks that only F446 has, such as USART3,
+  UART4/5, TIM6/7/8/12–14, ADC2/3, GPIOF/G, FMPI2C1, CAN, SAI, QSPI and FMC, are not
   modelled: an access halts in the default strict mode, and `--mmio lenient`
   turns them into plain registers with their SVD reset values.
 
@@ -275,10 +283,14 @@ silicon yet (hardware-in-the-loop testing is planned).
   fast-forwards to events.
 - Versioned state save/restore, `--mmio lenient` for unimplemented SVD blocks,
   and fault injection for CPU registers, flash, SRAM and VCP RX line errors
-  are available through the board and CLI APIs. G071 HAL and Embassy firmware
+  are available through the board and CLI APIs. G071 HAL (including the
+  upstream I2C example up to its first semihosting call) and Embassy firmware
   examples, and the FreeRTOS ARM_CM0 queue/timer demo, run in board E2E tests.
   RTT defmt logs are decoded from the 36 KiB SRAM window.
-- Limitations: no poll fast-forward yet. SPI, I2C, RTC, watchdogs, CRC, LPTIM, UCPD,
+- SPI1/2 (FIFO generation) and I2C1/2 (NBYTES/RELOAD/AUTOEND generation)
+  run as seven-bit masters with DMAMUX requests, interrupts and attachable
+  SPI/I2C device models.
+- Limitations: no poll fast-forward yet. RTC, watchdogs, CRC, LPTIM, UCPD,
   COMP, DAC, USART3/4 and the other blocks halt as unimplemented; MPU
   enable, SLEEPDEEP/SLEEPONEXIT, DMAMUX synchronization and request
   generators, timer DMA requests, non-PCLK USART/timer kernel clocks and the
@@ -294,8 +306,11 @@ silicon yet (hardware-in-the-loop testing is planned).
   The 32.768 kHz LSE can clock LPUART1 during Stop2. GPIO EXTI can wake
   Stop0, Stop1 and Stop2.
 - The [SoC model](soc/stm32l476/) includes USART1–3, LPUART1, TIM1–8,
-  TIM15–17, DMA1/2 with CSELR, PLLSAI1/2 and ADC1–3. Host voltages drive
+  TIM15–17, DMA1/2 with CSELR, PLLSAI1/2, ADC1–3, SPI1–3 and I2C1–3 (with
+  attachable SPI/I2C device models). Host voltages drive
   ADC channels 1–16. Watchdogs, Standby and Shutdown are unsupported.
+  Board tests run the stm32l4xx-hal 0.7.1 `spi_write` and RTIC `spi_dma_rxtx`
+  examples against attached SPI device models.
 
 **STM32F103C8 / Blue Pill**
 
@@ -336,13 +351,16 @@ silicon yet (hardware-in-the-loop testing is planned).
   an active sequence or ADC divider mid-conversion, changing the divider
   during calibration and overlapping or interrupting calibration also halt.
 - Blue Pill tests run stm32f1xx-hal 0.11.0 examples for SysTick and TIM2
-  blinking, PWM, USART loopback and DMA, circular ADC DMA and EXTI.
+  blinking, PWM, USART loopback and DMA, circular ADC DMA, EXTI, SPI setup,
+  SPI TX DMA and an I2C bus scan.
   Embassy 0.6.0 tests check blinky, hello, ADC and input capture through
   defmt over RTT with strict MMIO from reset.
 - The Blue Pill tests verify the FreeRTOS GCC ARM_CM3 port at 8 MHz HSI
   with a 1 kHz SysTick. They check task switching, queues, mutexes, timers,
   USART1 at 115200 baud, PC13 blinking and replay across UART interrupts.
-- Strict MMIO returns `Unmapped` for SPI1/2, I2C1/2,
+- SPI1/2 and I2C1/2 run as seven-bit masters with DMA1 requests, interrupts
+  and attachable SPI/I2C device models.
+- Strict MMIO returns `Unmapped` for
   USB and its packet buffer, CAN1, BKP, RTC, IWDG, WWDG and CRC.
   Lenient MMIO treats these as registers without side effects. System memory
   and option bytes remain unmapped in both modes.
@@ -702,8 +720,8 @@ name because `--profile` prints the separate emulator counters.
 | [`essiun-core`](https://crates.io/crates/essiun-core) | Architecture-agnostic emulation core (scheduler, bus fabric, board API) |
 | [`essiun-coverage`](https://crates.io/crates/essiun-coverage) | Firmware coverage and virtual-time profiling |
 | [`essiun-wave`](https://crates.io/crates/essiun-wave) | Waveform capture and export |
-| [`essiun-peripheral-ip`](https://crates.io/crates/essiun-peripheral-ip) | Reusable peripheral IP models (PL011 UART, PL022 SSP, DW_apb_i2c) |
-| [`essiun-st-ip`](https://crates.io/crates/essiun-st-ip) | Reusable STMicroelectronics peripheral IP models (USART v1/v2, GPIO, TIM, stream and channel DMA, DMAMUX) |
+| [`essiun-peripheral-ip`](https://crates.io/crates/essiun-peripheral-ip) | Reusable peripheral IP models (PL011 UART, PL022 SSP, DW_apb_i2c) and SPI/I2C device models (loopback, echo, register file, W25Q NOR, 24Cxx EEPROM) |
+| [`essiun-st-ip`](https://crates.io/crates/essiun-st-ip) | Reusable STMicroelectronics peripheral IP models (USART v1/v2, GPIO, TIM, stream and channel DMA, DMAMUX, SPI v1/v2, I2C v1/v2) |
 | [`essiun-circuit`](https://crates.io/crates/essiun-circuit) | External circuit / GPIO connection graph |
 | [`essiun-rp-common`](https://crates.io/crates/essiun-rp-common) | Shared RP2040/RP2350 support |
 | [`essiun-rp2040`](https://crates.io/crates/essiun-rp2040) / [`essiun-rp2350`](https://crates.io/crates/essiun-rp2350) / [`essiun-atmega328p`](https://crates.io/crates/essiun-atmega328p) | SoC emulators |
