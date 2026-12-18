@@ -274,3 +274,34 @@ fn h743_loop_paths() {
         }
     }
 }
+
+#[test]
+fn spi_i2c_workload_contract() {
+    use essiun_icount::workloads::{WARMUP, run};
+    use essiun_testkit::firmware::{build_m0plus_asm, build_m4_asm};
+    let out = essiun_testkit::scratch::ScratchDir::new("icount-spi-i2c");
+    for soc in ["stm32f411", "stm32g071"] {
+        let dir = out.path().join(soc);
+        std::fs::create_dir_all(&dir).unwrap();
+        let build = if soc == "stm32f411" {
+            build_m4_asm
+        } else {
+            build_m0plus_asm
+        };
+        for name in ["spi_loop", "i2c_loop"] {
+            let Some(elf) = build(env!("CARGO_MANIFEST_DIR"), name) else {
+                return;
+            };
+            std::fs::write(dir.join(format!("{name}.elf")), elf).unwrap();
+            let id = format!("{soc}/{name}/run_until");
+            let measure = || run(&id, out.path(), WARMUP, WARMUP).unwrap();
+            let first = measure();
+            let replay = measure();
+            assert_eq!(first.ticks, WARMUP);
+            assert_eq!(first.ticks, replay.ticks);
+            assert_eq!(first.path.count, replay.path.count);
+            eprintln!("{id}: {:?}", first.path);
+            assert!(first.path.violation().is_none(), "{id}: {:?}", first.path);
+        }
+    }
+}

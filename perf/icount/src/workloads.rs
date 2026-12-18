@@ -377,6 +377,20 @@ const SPECS: &[(&str, &str, &str, &str, Path)] = &[
         "m33_c_hardfp",
         Path::StepOne,
     ),
+    (
+        "stm32f411",
+        "spi_loop",
+        "run_until",
+        "m4_asm",
+        Path::PollFastForward(70.0),
+    ),
+    (
+        "stm32f411",
+        "i2c_loop",
+        "run_until",
+        "m4_asm",
+        Path::Batched(80.0),
+    ),
     // Flash ALU loop isolates the Cortex-M4 instruction path from RTOS activity.
     (
         "stm32f411",
@@ -461,6 +475,20 @@ const SPECS: &[(&str, &str, &str, &str, Path)] = &[
         "run_until",
         "l476_hal",
         Path::Any,
+    ),
+    (
+        "stm32g071",
+        "spi_loop",
+        "run_until",
+        "m0plus_asm",
+        Path::Batched(80.0),
+    ),
+    (
+        "stm32g071",
+        "i2c_loop",
+        "run_until",
+        "m0plus_asm",
+        Path::Batched(80.0),
     ),
     (
         "stm32g071",
@@ -1185,6 +1213,15 @@ pub fn run(id: &str, fw_dir: &FilePath, amount: u64, warmup: u64) -> Result<RunR
         "stm32g071" => {
             let mut s = Stm32g071System::new(None);
             s.load_elf(&elf).map_err(|e| format!("{e:?}"))?;
+            use essiun_stm32g071::{
+                i2c::{I2cDeviceModel, I2cId},
+                spi::{SpiDeviceModel, SpiId},
+            };
+            if name == "spi_loop" {
+                s.attach_spi_device(SpiId::Spi1, SpiDeviceModel::Loopback, None);
+            } else if name == "i2c_loop" {
+                s.attach_i2c_device(I2cId::I2c1, I2cDeviceModel::eeprom24(0x50, 256, 8, 1));
+            }
             System::Stm32g071(Box::new(s))
         }
         "stm32f103" => {
@@ -1195,6 +1232,15 @@ pub fn run(id: &str, fw_dir: &FilePath, amount: u64, warmup: u64) -> Result<RunR
         "stm32f411" => {
             let mut s = Stm32f411System::new(None);
             s.load_elf(&elf).map_err(|e| format!("{e:?}"))?;
+            use essiun_stm32f411::{
+                i2c::{I2cDeviceModel, I2cId},
+                spi::{SpiDeviceModel, SpiId},
+            };
+            if name == "spi_loop" {
+                s.attach_spi_device(SpiId::One, SpiDeviceModel::Loopback, None);
+            } else if name == "i2c_loop" {
+                s.attach_i2c_device(I2cId::One, I2cDeviceModel::eeprom24(0x50, 256, 8, 1));
+            }
             System::Stm32f411(Box::new(s))
         }
         "stm32f446" => {
@@ -1232,12 +1278,25 @@ pub fn run(id: &str, fw_dir: &FilePath, amount: u64, warmup: u64) -> Result<RunR
     if state.halted() {
         return Err(format!("{id}: halted during warmup"));
     }
+    // These fixtures increment R7 only after a verified round trip.
+    let rounds = |state: &WorkloadState| match (&state.system, name) {
+        (System::Stm32f411(s), "spi_loop" | "i2c_loop") => Some(s.cpu().r[7]),
+        (System::Stm32g071(s), "spi_loop" | "i2c_loop") => Some(s.cpu().r[7]),
+        _ => None,
+    };
+    let warmed = rounds(&state);
+    if warmup >= WARMUP && warmed == Some(0) {
+        return Err(format!("{id}: no completed round trip during warmup"));
+    }
     let start = state.tick();
     let before = state.path_count(path);
     essiun_icount_measured(&mut state);
     let elapsed = state.tick() - start;
     if state.halted() {
         return Err(format!("{id}: halted during measurement"));
+    }
+    if elapsed >= WARMUP && warmed.is_some() && warmed == rounds(&state) {
+        return Err(format!("{id}: no completed round trip during measurement"));
     }
     if elapsed == 0 {
         return Err(format!("{id}: no elapsed ticks"));
