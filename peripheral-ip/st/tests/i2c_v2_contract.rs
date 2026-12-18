@@ -51,6 +51,7 @@ impl Bus {
     fn start(&mut self, mode: u32, count: u32) {
         assert_eq!(self.read(CR2) & CR2_START, 0);
         self.write(CR2, CR2_START | TARGET | mode | (count << CR2_NBYTES_SHIFT));
+        // TIMINGR keeps its reset value 0, a valid two-kernel-cycle bit, not a stall.
         self.advance(2);
         assert_ne!(self.read(ISR) & ISR_BUSY, 0);
         self.advance(18);

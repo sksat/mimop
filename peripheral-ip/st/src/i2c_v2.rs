@@ -1,7 +1,8 @@
 //! G0/L4 seven-bit master (RM0444 §32, RM0351 §39).
 //! Sync before MMIO and at next_event. Timing omits filter and synchronization
 //! delays and rounds each bus phase up to whole HCLK ticks. Gating finishes
-//! the current phase. Clearing PE aborts without synthesizing address peer STOP.
+//! the current phase. Clearing PE aborts without synthesizing a peer STOP. TIMINGR=0
+//! is a valid setting (two kernel cycles per bit), not a stall.
 pub use crate::i2c::I2cPeer;
 use crate::{i2c::Phase, merge};
 use Phase::*;
