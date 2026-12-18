@@ -74,7 +74,7 @@ fn kernel_clocks() {
         let mut b = Stm32g071Bus::new(None);
         for (a, v) in [
             // HSIDIV divides SYSCLK but leaves the HSI16 kernel source intact.
-            (RCC, 1 | (1 << 11)),
+            (RCC, (1 << 8) | (1 << 11)),
             (RCC + 8, 4 << 12),
             (RCC + 60, 3 << 21),
             (RCC + 84, sel << 12),
@@ -267,4 +267,28 @@ fn invalid_nor_capacity_leaves_target_unchanged() {
         Err(essiun_core::state::StateError::InvalidState(_))
     ));
     assert!(target.save_state().unwrap() == before);
+}
+
+#[test]
+fn unavailable_i2c1_kernel_stalls_until_clock_returns() {
+    for sel in [2, 3] {
+        let mut b = Stm32g071Bus::new(None);
+        for (a, v) in [
+            (RCC, 0),
+            (RCC + 60, 1 << 21),
+            (RCC + 84, sel << 12),
+            (I2C, 1),
+            (I2C + 4, 0x2000),
+        ] {
+            b.write32(&(), a, v).unwrap();
+        }
+        assert_eq!(b.next_event(), None);
+        b.set_tick(Tick(10));
+        b.write32(&(), RCC, 1 << 8).unwrap();
+        if sel == 3 {
+            assert_eq!(b.next_event(), None);
+            b.write32(&(), RCC + 84, 0).unwrap();
+        }
+        assert_eq!(b.next_event(), Some(Tick(12)));
+    }
 }

@@ -171,11 +171,12 @@ impl Rcc {
         let out = vco / (r + 1) as u64;
         (out <= 64_000_000).then_some(out as u32)
     }
-    /// RM0444 CCIPR.I2C1SEL. Zero lets the controller follow PCLK.
+    /// RM0444 CCIPR.I2C1SEL. Zero denotes a stopped kernel clock.
     pub(crate) fn i2c1_kernel_hz(&self) -> u32 {
         match (self.read(reg::CCIPR) >> 12) & 3 {
+            0 => self.pclk_hz(),
             1 => self.sysclk_hz(),
-            2 => 16_000_000,
+            2 if self.read(reg::CR) & (1 << 10) != 0 => 16_000_000,
             _ => 0,
         }
     }

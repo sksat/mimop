@@ -229,6 +229,12 @@ fn tx_dma_waits_for_addr_clear_on_divided_apb1() {
     let I2cDeviceModel::Eeprom24 { memory, .. } = &bus.i2c_port(I2cId::One).devices()[0] else {
         panic!()
     };
+    assert_eq!(memory[2], 0xff);
+    w(&mut bus, i, 1 | (1 << 9));
+    bus.set_now(Tick(116));
+    let I2cDeviceModel::Eeprom24 { memory, .. } = &bus.i2c_port(I2cId::One).devices()[0] else {
+        panic!()
+    };
     assert_eq!(memory[2], 0x5a);
     w(&mut bus, i, 3);
     assert!(bus.take_unsupported().unwrap().contains("SMBus"));

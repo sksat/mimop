@@ -1,4 +1,7 @@
 //! G0/L4 seven-bit master (RM0444 §32, RM0351 §39).
+//! TXDR can preload during a send. An empty TXDR or an unread RXDR before
+//! the next ACK stretches SCL (RM0444 §32.4.9, RM0351 §39.4.9). Target
+//! stretching, arbitration and bus errors are omitted.
 //! Sync before MMIO and at next_event. Timing omits filter and synchronization
 //! delays and rounds each bus phase up to whole HCLK ticks. Gating finishes
 //! the current phase. Clearing PE aborts without synthesizing a peer STOP. TIMINGR=0
@@ -88,6 +91,15 @@ pub mod bit {
     pub const TXDR_WRITABLE: u32 = 255;
 }
 use bit::*;
+#[derive(Clone, Copy, Debug, Serialize, Deserialize)]
+enum Rx {
+    Byte,
+    Data,
+    Held(u8),
+    Ack,
+    AckDelivered,
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct I2cV2 {
     enabled: bool,
@@ -104,7 +116,7 @@ pub struct I2cV2 {
     tx: u8,
     remaining: u8,
     mode: u32,
-    phase: Option<Phase>,
+    phase: Option<Phase<Rx>>,
     due: Option<Tick>,
     invalid_start: bool,
 }
@@ -180,13 +192,18 @@ impl I2cV2 {
             return;
         }
         if let Some(phase) = self.phase {
+            let bits = match phase {
+                Receive(Rx::Data) => 8,
+                Receive(Rx::Held(_)) => return,
+                Receive(Rx::Ack | Rx::AckDelivered) => 1,
+                _ => phase.bits(),
+            };
             let (hclk, kernel) = self.ratio.unwrap_or((self.div, 1));
             let cycles = ((self.timing & TIMINGR_SCLL_MASK)
                 + ((self.timing & TIMINGR_SCLH_MASK) >> TIMINGR_SCLH_SHIFT)
                 + 2)
                 * ((self.timing >> TIMINGR_PRESC_SHIFT) + 1);
-            let ticks =
-                (u64::from(cycles) * phase.bits() * u64::from(hclk)).div_ceil(u64::from(kernel));
+            let ticks = (u64::from(cycles) * bits * u64::from(hclk)).div_ceil(u64::from(kernel));
             self.due = now.0.checked_add(ticks).map(Tick);
         }
     }
@@ -209,14 +226,18 @@ impl I2cV2 {
                 self.isr |= ISR_TC;
             }
         } else if self.mode & CR2_RD_WRN != 0 {
-            if self.isr & ISR_RXNE == 0 {
-                self.phase = Some(Receive);
-            }
+            self.phase = Some(Receive(if self.isr & ISR_RXNE == 0 {
+                Rx::Byte
+            } else {
+                Rx::Data
+            }));
         } else if self.isr & ISR_TXE != 0 {
             self.isr |= ISR_TXIS;
         } else {
             self.isr |= ISR_TXE;
-            self.isr &= !ISR_TXIS;
+            if self.remaining > 1 {
+                self.isr |= ISR_TXIS;
+            }
             self.phase = Some(Send(self.tx));
         }
     }
@@ -253,9 +274,23 @@ impl I2cV2 {
                         self.nack()
                     }
                 }
-                Receive => {
-                    self.rx = peer.read();
-                    self.isr |= ISR_RXNE;
+                Receive(Rx::Data) => {
+                    let byte = peer.read();
+                    self.phase = Some(Receive(if self.isr & ISR_RXNE != 0 {
+                        Rx::Held(byte)
+                    } else {
+                        self.rx = byte;
+                        Rx::Ack
+                    }));
+                }
+                Receive(Rx::Held(_)) => unreachable!("SCL stretched until RXDR read"),
+                Receive(rx @ (Rx::Byte | Rx::Ack | Rx::AckDelivered)) => {
+                    if matches!(rx, Rx::Byte) {
+                        self.rx = peer.read();
+                    }
+                    if !matches!(rx, Rx::AckDelivered) {
+                        self.isr |= ISR_RXNE;
+                    }
                     self.remaining -= 1;
                     peer.master_ack(self.remaining != 0 || self.mode & CR2_RELOAD != 0);
                     self.data_phase();
@@ -288,14 +323,15 @@ impl I2cV2 {
             TIMEOUTR => self.timeout,
             ISR => self.isr,
             RXDR => {
-                if self.isr & ISR_RXNE != 0 {
+                let byte = self.rx;
+                if let Some(Receive(Rx::Held(next))) = self.phase {
+                    self.rx = next;
+                    self.phase = Some(Receive(Rx::AckDelivered));
+                    self.schedule(now);
+                } else {
                     self.isr &= !ISR_RXNE;
-                    if self.remaining != 0 && self.phase.is_none() && self.mode & CR2_RD_WRN != 0 {
-                        self.data_phase();
-                        self.schedule(now);
-                    }
                 }
-                self.rx.into()
+                byte.into()
             }
             TXDR => self.tx.into(),
             _ => 0,
@@ -350,7 +386,9 @@ impl I2cV2 {
                 self.isr &= !ISR_TXE;
                 if self.isr & ISR_TXIS != 0 {
                     self.isr &= !ISR_TXIS;
-                    self.data_phase();
+                    if self.phase.is_none() {
+                        self.data_phase();
+                    }
                 }
             }
             _ => {}
@@ -390,7 +428,10 @@ impl RestoreState for I2cV2 {
         if self.div == 0
             || matches!(self.ratio, Some((0, _) | (_, 0)))
             || self.due.is_some() && self.phase.is_none()
-            || matches!(self.phase, Some(Send(_) | Receive)) && self.remaining == 0
+            || matches!(self.phase, Some(Send(_) | Receive(_))) && self.remaining == 0
+            || matches!(self.phase, Some(Receive(_))) && self.mode & CR2_RD_WRN == 0
+            || matches!(self.phase, Some(Receive(Rx::Held(_))))
+                && (self.due.is_some() || self.isr & ISR_RXNE == 0)
             || self.oar1 & !self.writable_mask(OAR1) != 0
             || self.oar2 & !self.writable_mask(OAR2) != 0
             || self.timing & !self.writable_mask(TIMINGR) != 0

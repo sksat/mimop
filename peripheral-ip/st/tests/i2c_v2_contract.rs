@@ -61,7 +61,6 @@ impl Bus {
         assert_eq!(self.read(ISR) & (ISR_TXIS | ISR_TXE), ISR_TXIS | ISR_TXE);
         assert!(self.controller.ev_irq_line() && self.controller.tx_dma_request());
         self.write(TXDR, value);
-        assert!(!self.controller.tx_dma_request());
         self.advance(18);
     }
     fn stopped(&mut self) {
@@ -187,7 +186,9 @@ fn data_nack_stops_even_in_softend() {
     let mut bus = Bus::new();
     bus.start(0, 2);
     bus.peer.reject_data = true;
-    bus.send(1);
+    bus.write(TXDR, 1);
+    bus.write(TXDR, 2);
+    bus.advance(18);
     assert_eq!(bus.read(ISR), ISR_BUSY | ISR_NACKF | ISR_TXE);
     bus.advance(2);
     assert_eq!(bus.read(ISR), ISR_STOPF | ISR_NACKF | ISR_TXE);
@@ -199,12 +200,23 @@ fn data_nack_stops_even_in_softend() {
 fn unread_data_holds_bus_without_overrun() {
     let mut bus = Bus::new();
     bus.start(CR2_RD_WRN | CR2_AUTOEND, 2);
-    bus.advance(180);
+    bus.advance(18);
+    assert_eq!(bus.controller.next_event(), Some(Tick(54)));
+    bus.advance(16);
     assert_eq!(bus.read(ISR), ISR_BUSY | ISR_RXNE | ISR_TXE);
     assert_eq!(bus.controller.next_event(), None);
+    bus.controller =
+        serde_json::from_value(serde_json::to_value(&bus.controller).unwrap()).unwrap();
+    bus.controller.validate_restored().unwrap();
+    bus.advance(10);
     bus.read(RXDR);
-    bus.advance(18);
+    assert!(bus.controller.rx_dma_request());
+    assert_eq!(bus.controller.next_event(), Some(Tick(66)));
+    bus.advance(1);
+    assert_eq!(bus.peer.acks, [true]);
+    bus.advance(1);
     bus.read(RXDR);
+    assert!(!bus.controller.rx_dma_request());
     bus.stopped();
     assert_eq!(bus.peer.acks, [true, false]);
 }
@@ -303,4 +315,49 @@ fn prescaled_kernel_rounds_each_phase_and_latches_clock_at_phase_start() {
     bus.advance(15);
     bus.controller.set_kernel_ratio(1, 1);
     assert_eq!(bus.controller.next_event(), Some(Tick(1007)));
+}
+
+#[test]
+fn tx_preload_during_send_and_stretch_on_empty() {
+    let mut bus = Bus::new();
+    bus.start(0, 3);
+    bus.write(TXDR, 5);
+    assert_eq!(bus.read(ISR), ISR_BUSY | ISR_TXE | ISR_TXIS);
+    assert!(bus.controller.tx_dma_request());
+    bus.advance(17);
+    bus.write(TXDR, 42);
+    assert_eq!(bus.read(ISR), ISR_BUSY);
+    assert!(!bus.controller.tx_dma_request());
+    assert_eq!(bus.controller.next_event(), Some(Tick(38)));
+    bus.advance(1);
+    assert!(bus.controller.tx_dma_request());
+    assert_eq!(bus.controller.next_event(), Some(Tick(56)));
+    bus.advance(18);
+    assert_eq!(bus.controller.next_event(), None);
+    bus.advance(4);
+    bus.write(TXDR, 43);
+    assert!(!bus.controller.tx_dma_request());
+    assert_eq!(bus.controller.next_event(), Some(Tick(78)));
+    bus.advance(18);
+    assert_eq!(bus.read(ISR), ISR_BUSY | ISR_TXE | ISR_TC);
+    let I2cDeviceModel::RegisterFile { regs, .. } = &bus.peer.port.devices()[0] else {
+        unreachable!()
+    };
+    assert_eq!(&regs[5..7], &[42, 43]);
+}
+
+#[test]
+fn drained_held_byte_is_not_reissued_at_ack() {
+    let mut bus = Bus::new();
+    let I2cDeviceModel::RegisterFile { regs, .. } = bus.peer.port.device_mut(0).unwrap() else {
+        unreachable!()
+    };
+    regs[..2].copy_from_slice(&[42, 43]);
+    bus.start(CR2_RD_WRN, 2);
+    bus.advance(34);
+    assert_eq!(bus.read(RXDR), 42);
+    assert_eq!(bus.read(RXDR), 43);
+    bus.advance(2);
+    assert_eq!(bus.read(ISR), ISR_BUSY | ISR_TXE | ISR_TC);
+    assert_eq!(bus.peer.acks, [true, false]);
 }

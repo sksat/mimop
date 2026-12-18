@@ -416,3 +416,18 @@ fn dma_enabled_tracks_cr2_and_reset() {
     bus.controller.reset();
     assert!(!bus.controller.dma_enabled());
 }
+
+#[test]
+fn software_reset_holds_until_cleared() {
+    let mut bus = Bus::new();
+    bus.write(CR1, CR1_SWRST | CR1_PE);
+    assert_eq!(bus.read(CR1), CR1_SWRST);
+    bus.controller.validate_restored().unwrap();
+    bus.write(CCR, 7);
+    assert_eq!(bus.read(CCR), 0);
+    bus.write(CR1, 0);
+    bus.write(CCR, 1);
+    bus.write(CR2, CR2_ITEVTEN);
+    bus.address(TARGET);
+    assert_eq!(bus.read(SR1), SR1_ADDR);
+}

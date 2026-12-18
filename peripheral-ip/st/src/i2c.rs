@@ -1,6 +1,9 @@
 //! Single-master, seven-bit operation cannot raise STOPF or ADD10.
 //! Bus errors (BERR) and arbitration loss (ARLO) are not modelled.
 //! F1/F4 seven-bit master (RM0383 §18, RM0008 §26).
+//! Byte timing omits filter and synchronization delays. The master waits for
+//! address service, TX data or space in the two-byte RX buffer. Target clock
+//! stretching is not modelled.
 //! Call sync before each MMIO access and at next_event. CCR zero stalls
 //! new bus phases. Gating lets the current phase finish, PE clear aborts.
 use crate::merge;
@@ -41,14 +44,14 @@ impl I2cPeer for I2cPort {
 }
 
 #[derive(Clone, Copy, Debug, Serialize, Deserialize)]
-pub(crate) enum Phase {
+pub(crate) enum Phase<R = ()> {
     Start,
     Address(u8),
     Send(u8),
-    Receive,
+    Receive(R),
     Stop,
 }
-impl Phase {
+impl<R> Phase<R> {
     pub(crate) fn bits(self) -> u64 {
         match self {
             Self::Start | Self::Stop => 1,
@@ -234,7 +237,7 @@ impl I2c {
             } else if self.cr1 & CR1_START != 0 {
                 Some(Start)
             } else if self.receiving && self.second.is_none() {
-                Some(Receive)
+                Some(Receive(()))
             } else {
                 None
             };
@@ -285,7 +288,7 @@ impl I2c {
                         self.sr1 |= SR1_BTF | SR1_TXE;
                     }
                 }
-                Receive => {
+                Receive(()) => {
                     let byte = peer.read();
                     let dma = self.cr2 & CR2_DMAEN != 0;
                     let last = dma && self.cr2 & CR2_LAST != 0 && self.dma_remaining == 1;
@@ -361,6 +364,9 @@ impl I2c {
         }
     }
     pub fn write(&mut self, offset: u32, value: u32, lanes: u32, now: Tick) {
+        if self.cr1 & CR1_SWRST != 0 && offset != CR1 {
+            return;
+        }
         let mask = self.writable_mask(offset);
         let update = |old| merge(old, value, lanes, mask);
         match offset {
@@ -368,6 +374,7 @@ impl I2c {
                 self.cr1 = update(self.cr1);
                 if self.cr1 & CR1_SWRST != 0 {
                     self.reset();
+                    self.cr1 = CR1_SWRST;
                     return;
                 }
                 if self.cr1 & CR1_PE == 0 {
@@ -450,7 +457,8 @@ impl RestoreState for I2c {
             || self.sr2 & !(SR2_MSL | SR2_BUSY | SR2_TRA) != 0
             || self.seen & !(SR1_SB | SR1_ADDR) != 0
             || self.ccr & !CCR_WRITABLE != 0
-            || self.cr1 & !(CR1_WRITABLE & !CR1_SWRST) != 0
+            || self.cr1 & !CR1_WRITABLE != 0
+            || self.cr1 & CR1_SWRST != 0 && self.cr1 != CR1_SWRST
             || self.cr2 & !CR2_WRITABLE != 0
         {
             return Err(StateError::InvalidState("I2C state".into()));

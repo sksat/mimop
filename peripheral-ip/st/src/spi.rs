@@ -224,7 +224,9 @@ impl<I: Generation> Controller<I> {
     }
 
     fn status(&self) -> u32 {
-        let busy = if self.active.is_some() || !self.tx.is_empty() {
+        // A queued frame needs SPE, but an active frame drains even after an invalid
+        // mid-frame disable (RM0383).
+        let busy = if self.active.is_some() || (self.cr1 & CR1_SPE != 0 && !self.tx.is_empty()) {
             SR_BSY
         } else {
             0
@@ -262,6 +264,8 @@ impl<I: Generation> Controller<I> {
             Some("SPI slave")
         } else if self.cr1 & (CR1_RXONLY | CR1_BIDIMODE) != 0 {
             Some("SPI half-duplex or receive-only")
+        } else if self.cr2 & CR2_FRF != 0 {
+            Some("SPI TI mode")
         } else if self.cr1 & CR1_CRCEN != 0 {
             Some("SPI CRC")
         } else {

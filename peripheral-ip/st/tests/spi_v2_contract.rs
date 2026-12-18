@@ -36,12 +36,9 @@ fn fifo_levels_and_threshold() {
     assert_eq!(spi.read(I2SCFGR, Tick(0)), 0);
     spi.write(CR2, CR2_DS_8BIT, !0, Tick(0));
     spi.write(DR, 1, 0xffff, Tick(0));
-    assert_eq!(
-        spi.read(SR, Tick(0)),
-        (2 << SR_FTLVL_SHIFT) | SR_BSY | SR_TXE
-    );
+    assert_eq!(spi.read(SR, Tick(0)), (2 << SR_FTLVL_SHIFT) | SR_TXE);
     spi.write(DR, 2, 0xffff, Tick(0));
-    assert_eq!(spi.read(SR, Tick(0)), (3 << SR_FTLVL_SHIFT) | SR_BSY);
+    assert_eq!(spi.read(SR, Tick(0)), (3 << SR_FTLVL_SHIFT));
     spi.write(CR1, MASTER, !0, Tick(0));
     spi.sync(Tick(16), &mut port);
     assert_eq!(
@@ -158,4 +155,13 @@ fn restored_cr2_must_have_a_valid_frame_size() {
     state["cr2"] = CR2_FRXTH.into();
     let spi: SpiV2 = serde_json::from_value(state).unwrap();
     assert!(spi.validate_restored().is_err());
+}
+
+#[test]
+fn ti_mode_requires_halt_when_enabled() {
+    let mut spi = SpiV2::new(Caps::BASIC);
+    spi.write(CR2, CR2_FRF, CR2_FRF, Tick(0));
+    assert_eq!(spi.unsupported(), None);
+    spi.write(CR1, MASTER, !0, Tick(0));
+    assert_eq!(spi.unsupported(), Some("SPI TI mode"));
 }

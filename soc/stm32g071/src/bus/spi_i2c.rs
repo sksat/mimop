@@ -120,10 +120,13 @@ impl SerialBuses {
                 s.reset();
             }
             s.set_apb_divider(div, now);
+            let mut enabled = I2c(id).enabled(rcc);
             if id == I2cId::I2c1 {
-                s.set_kernel_ratio(rcc.hclk_hz(), rcc.i2c1_kernel_hz());
+                let kernel = rcc.i2c1_kernel_hz();
+                s.set_kernel_ratio(rcc.hclk_hz(), kernel);
+                enabled &= kernel != 0;
             }
-            s.set_clock_enabled(I2c(id).enabled(rcc), now);
+            s.set_clock_enabled(enabled, now);
         }
         self.refresh_deadline();
     }

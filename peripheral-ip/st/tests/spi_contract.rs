@@ -100,3 +100,12 @@ fn dma_services_rx_before_refilling_tx_without_a_busy_gap() {
         }
     }
 }
+
+#[test]
+fn ti_mode_requires_halt_when_enabled() {
+    let mut spi = Spi::with_instance(SpiV1Capabilities::F446_SPI4);
+    spi.write(CR2, CR2_FRF, CR2_FRF, Tick(0));
+    assert_eq!(spi.unsupported(), None);
+    spi.write(CR1, MASTER, !0, Tick(0));
+    assert_eq!(spi.unsupported(), Some("SPI TI mode"));
+}

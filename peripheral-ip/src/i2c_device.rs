@@ -1,4 +1,6 @@
 //! Transaction-level I2C targets. Clock stretching and EEPROM write latency are omitted.
+//! EEPROM pages program on STOP. Block-select address bits (24C04/08/16)
+//! are unsupported, so a one-byte word address covers at most 256 bytes.
 use serde::{Deserialize, Serialize};
 
 pub trait I2cDevice {
@@ -20,6 +22,7 @@ pub enum I2cDeviceModel {
         address_bytes: u8,
         pointer: usize,
         remaining: u8,
+        pending: Option<(usize, Vec<u8>)>,
     },
     /// First write selects a register. Data accesses increment modulo 256.
     RegisterFile {
@@ -59,6 +62,7 @@ impl I2cDeviceModel {
             address_bytes,
             pointer: 0,
             remaining: address_bytes,
+            pending: None,
         }
     }
     pub fn register_file(address: u8) -> Self {
@@ -82,8 +86,12 @@ impl I2cDevice for I2cDeviceModel {
             Self::Eeprom24 {
                 address_bytes,
                 remaining,
+                pending,
                 ..
-            } => *remaining = *address_bytes,
+            } => {
+                *pending = None;
+                *remaining = *address_bytes;
+            }
             Self::RegisterFile { selecting, .. } => *selecting = true,
         }
     }
@@ -109,6 +117,7 @@ impl I2cDevice for I2cDeviceModel {
                 pointer,
                 address_bytes,
                 remaining,
+                pending,
                 ..
             } => {
                 if *remaining > 0 {
@@ -120,8 +129,10 @@ impl I2cDevice for I2cDeviceModel {
                     *pointer = (high | byte as usize) % memory.len();
                     *remaining -= 1;
                 } else {
-                    memory[*pointer] = byte;
                     let base = *pointer / *page_size * *page_size;
+                    let (_, page) = pending
+                        .get_or_insert_with(|| (base, memory[base..base + *page_size].to_vec()));
+                    page[*pointer - base] = byte;
                     *pointer = base + (*pointer + 1) % *page_size;
                 }
             }
@@ -144,7 +155,15 @@ impl I2cDevice for I2cDeviceModel {
             }
         }
     }
-    fn stop(&mut self) {}
+    fn stop(&mut self) {
+        if let Self::Eeprom24 {
+            memory, pending, ..
+        } = self
+            && let Some((base, page)) = pending.take()
+        {
+            memory[base..base + page.len()].copy_from_slice(&page);
+        }
+    }
 }
 
 /// Attachment order breaks ties for duplicate addresses.
@@ -171,6 +190,9 @@ impl I2cPort {
         self.devices.get_mut(self.active?)
     }
     pub fn start(&mut self) {
+        if let Some(d) = self.target() {
+            d.start();
+        }
         self.active = None;
     }
     pub fn address(&mut self, addr7: u8, _read: bool) -> bool {
@@ -212,11 +234,18 @@ impl essiun_core::state::RestoreState for I2cPort {
                         address_bytes,
                         pointer,
                         remaining,
+                        pending,
                         ..
                     } => {
                         valid_geometry(memory.len(), *page_size, *address_bytes)
                             && *pointer < memory.len()
                             && remaining <= address_bytes
+                            && pending.as_ref().is_none_or(|(base, page)| {
+                                *remaining == 0
+                                    && page.len() == *page_size
+                                    && *base < memory.len()
+                                    && base.is_multiple_of(*page_size)
+                            })
                     }
                     I2cDeviceModel::RegisterFile { .. } => true,
                 }
@@ -261,6 +290,40 @@ mod tests {
         p.stop();
         assert_eq!(p.read(), 255);
     }
+    #[test]
+    fn eeprom_programs_only_on_stop() {
+        let mut d = I2cDeviceModel::eeprom24(80, 256, 8, 1);
+        d.start();
+        d.write(7);
+        d.write(42);
+        let I2cDeviceModel::Eeprom24 { memory, .. } = &d else {
+            unreachable!()
+        };
+        assert_eq!(memory[7], 255);
+        d.stop();
+        d.start();
+        d.write(7);
+        d.start();
+        assert_eq!(d.read(), 42);
+    }
+
+    #[test]
+    fn eeprom_repeated_start_discards_page() {
+        let mut d = I2cDeviceModel::eeprom24(80, 256, 8, 1);
+        d.start();
+        for byte in [7, 42, 43] {
+            d.write(byte);
+        }
+        d.start();
+        d.stop();
+        for addr in [7, 0] {
+            d.start();
+            d.write(addr);
+            d.start();
+            assert_eq!(d.read(), 255);
+        }
+    }
+
     #[test]
     fn page_wrap_and_random_read() {
         let mut d = I2cDeviceModel::eeprom24(80, 512, 8, 2);

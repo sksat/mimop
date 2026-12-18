@@ -46,15 +46,17 @@ fn serial_firmware() {
                     };
                     assert_eq!(command.is_some(), b.current_tick().0 == start + FRAME);
                 }
-                // Eight SPI frames, START, address, pointer, and four EEPROM writes.
-                if phases.len() == 15 {
-                    let (start, _) = phases[14];
+                // EEPROM programming waits for STOP after eight SPI frames and seven I2C phases.
+                if matches!(phases.len(), 15 | 16) {
                     let I2cDeviceModel::Eeprom24 { memory, .. } =
                         &b.i2c_port(I2cId::One).devices()[0]
                     else {
                         panic!()
                     };
-                    assert_eq!(memory[3] == 4, b.current_tick().0 >= start + BYTE);
+                    let committed = phases
+                        .get(15)
+                        .is_some_and(|&(_, end)| b.current_tick().0 >= end);
+                    assert_eq!(memory[3], if committed { 4 } else { 0xff });
                 }
                 if next != due {
                     if let Some(t) = next {
