@@ -9,8 +9,10 @@
 
 pub mod dw_apb_i2c;
 pub mod dw_apb_ssi;
+pub mod i2c_device;
 pub mod pl011;
 pub mod pl022;
+pub mod spi_device;
 pub mod spi_nor;
 
 /// MMIO register block interface. All MMIO peripherals implement this.
