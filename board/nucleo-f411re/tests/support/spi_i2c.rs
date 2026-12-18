@@ -1,0 +1,122 @@
+use essiun_core::{board::BoardSystem, bus::BusAccessor, state::SaveState, time::Tick};
+
+// Reset HSI, APB dividers of one. Each I2C byte includes its ACK clock.
+const FRAME: u64 = 8 * 8;
+const SCL: u64 = 2 * 80;
+const BYTE: u64 = 9 * SCL;
+
+#[test]
+fn serial_firmware() {
+    let Some(elf) = essiun_testkit::firmware::build_m4_asm(
+        concat!(env!("CARGO_MANIFEST_DIR"), "/../nucleo-f411re"),
+        "spi_i2c_demo",
+    ) else {
+        return;
+    };
+    let run = |chunks: &[u64], restore: bool| {
+        let mut b = Board::new();
+        b.load_elf(&elf).unwrap();
+        b.attach_spi_device(
+            SpiId::One,
+            SpiDeviceModel::register_file(),
+            Some((PortId::A, 4)),
+        );
+        b.attach_spi_device(SpiId::Two, SpiDeviceModel::Loopback, None);
+        b.attach_i2c_device(I2cId::One, I2cDeviceModel::eeprom24(80, 256, 8, 1));
+        let mut n = 0;
+        let mut phases = Vec::new();
+        let mut due = None;
+        while b.current_tick().0 < 60000 {
+            let now = b.current_tick().0;
+            if chunks.is_empty() {
+                assert!(b.step_one(), "{:?}", b.halt_reason());
+                let next = b.soc().bus().next_event();
+                if let Some(end) = due
+                    && next != due
+                {
+                    assert_eq!(b.current_tick(), end);
+                }
+                if let Some(&(start, _)) = phases.first()
+                    && now < start + FRAME
+                {
+                    let SpiDeviceModel::RegisterFile { command, .. } =
+                        &b.spi_port(SpiId::One).devices()[0].model
+                    else {
+                        panic!()
+                    };
+                    assert_eq!(command.is_some(), b.current_tick().0 == start + FRAME);
+                }
+                // Eight SPI frames, START, address, pointer, and four EEPROM writes.
+                if phases.len() == 15 {
+                    let (start, _) = phases[14];
+                    let I2cDeviceModel::Eeprom24 { memory, .. } =
+                        &b.i2c_port(I2cId::One).devices()[0]
+                    else {
+                        panic!()
+                    };
+                    assert_eq!(memory[3] == 4, b.current_tick().0 >= start + BYTE);
+                }
+                if next != due {
+                    if let Some(t) = next {
+                        phases.push((now, t.0));
+                    }
+                    due = next;
+                }
+            } else {
+                b.run_until(Tick((now + chunks[n % chunks.len()]).min(60000)));
+                n += 1;
+            }
+            assert!(!b.is_halted(), "{:?}", b.halt_reason());
+            if restore && matches!(now, 40 | 3000) {
+                let saved = b.save_state().unwrap();
+                b = Board::new();
+                b.restore_state(&saved).unwrap();
+            }
+        }
+        let bytes: [u8; 21] = std::array::from_fn(|i| {
+            b.soc_mut()
+                .bus_mut()
+                .read8(&(), 0x20000000 + i as u32)
+                .unwrap()
+        });
+        assert_eq!(
+            bytes,
+            [
+                11, 22, 33, 1, 1, 2, 1, 2, 3, 4, 77, 0, 0, 11, 22, 33, 1, 2, 3, 4, 99
+            ]
+        );
+        let SpiDeviceModel::RegisterFile { regs, .. } = &b.spi_port(SpiId::One).devices()[0].model
+        else {
+            panic!()
+        };
+        assert_eq!(&regs[0][..3], &[11, 22, 33]);
+        let I2cDeviceModel::Eeprom24 {
+            memory, pointer, ..
+        } = &b.i2c_port(I2cId::One).devices()[0]
+        else {
+            panic!()
+        };
+        assert_eq!(*pointer, 4, "DMA LAST must NACK byte four");
+        assert_eq!(&memory[..4], &[1, 2, 3, 4]);
+        if chunks.is_empty() {
+            for (i, (start, end)) in phases.iter().take(16).enumerate() {
+                let ticks = match i {
+                    0..=7 => FRAME,
+                    8 | 15 => SCL,
+                    _ => BYTE,
+                };
+                assert_eq!(*end, start + ticks, "phase {i}");
+            }
+            assert!(phases.len() >= 16);
+        }
+        b.save_state().unwrap()
+    };
+    let reference = run(&[], false);
+    for state in [
+        run(&[], true),
+        run(&[60000], false),
+        run(&[3, 71, 1001], false),
+    ] {
+        assert!(state == reference);
+    }
+}

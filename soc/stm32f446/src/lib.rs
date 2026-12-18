@@ -6,7 +6,8 @@ pub mod rcc;
 pub mod silicon_map;
 
 pub use essiun_stm32f411::{
-    adc, cpu, dma, elf, exti, flash_interface, gpio, memory_map, sleep, syscfg, tim, usart,
+    adc, cpu, dma, elf, exti, flash_interface, gpio, i2c, memory_map, sleep, spi, syscfg, tim,
+    usart,
 };
 pub use {
     bus::Stm32f446Bus, chip::Stm32f446, snapshot::Stm32f446Snapshot, state::Stm32f446State,
@@ -34,7 +35,7 @@ pub mod scs {
 }
 /// Versioned STM32F446 saved state.
 pub mod state {
-    pub const STM32F446_STATE_SCHEMA_VERSION: u32 = 1;
+    pub const STM32F446_STATE_SCHEMA_VERSION: u32 = 2;
     pub type Stm32f446State = essiun_stm32f411::state::Stm32f4State<crate::Stm32f446>;
 }
 /// Debug identification and freeze registers.

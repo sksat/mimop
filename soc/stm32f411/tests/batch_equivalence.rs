@@ -662,3 +662,29 @@ proptest! {
         compare(poll(m::GPIOA_BASE + 0x10), poll(m::GPIOA_BASE + 0x10), &points);
     }
 }
+
+#[test]
+fn spi_poll_matches_steps_at_txe_rxne_and_overrun() {
+    let setup = || {
+        let mut sys = poll(0x4001_3008);
+        for (a, v) in [
+            (m::RCC_BASE + 68, 4096),
+            (0x4001_3000, 0x37c),
+            (0x4001_300c, 1),
+            (0x4001_300c, 2),
+        ] {
+            sys.cpu_write32(a, v).unwrap();
+        }
+        sys
+    };
+    let mut sys = compare(
+        setup(),
+        setup(),
+        &[1, 2047, 2048, 2049, 4095, 4096, 4097, 4100],
+    );
+    assert!(sys.poll_ff_ticks() > 3000);
+    assert_eq!(sys.cpu().r[0] & 0x43, 0x43);
+    sys.cpu_read32(0x4001_300c).unwrap();
+    sys.run_until(Tick(4200));
+    assert_eq!(sys.cpu().r[0] & 0x43, 2);
+}

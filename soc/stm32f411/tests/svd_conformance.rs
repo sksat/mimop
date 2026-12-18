@@ -1,3 +1,5 @@
+#[path = "support/spi_i2c_svd.rs"]
+mod spi_i2c_svd;
 use essiun_core::time::Tick;
 use essiun_stm32f411::{
     adc::Adc,
@@ -54,6 +56,19 @@ fn silicon_slave_table_matches_svd() {
             )
         })
         .collect();
+    use essiun_stm32f411::{
+        chip::{F4Chip, Stm32f411},
+        i2c::I2cId,
+    };
+    spi_i2c_svd::check(
+        &doc,
+        &mut expected,
+        &Stm32f411::SPI
+            .iter()
+            .map(|id| (id.base(), id.irq()))
+            .collect::<Vec<_>>(),
+        &I2cId::ALL.map(|id| (id.base(), id.ev_irq(), id.er_irq())),
+    );
     expected.sort();
     assert_eq!(silicon_map::PERIPHERAL_BASES, expected);
 }

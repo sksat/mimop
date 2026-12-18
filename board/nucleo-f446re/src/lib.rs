@@ -9,7 +9,7 @@ pub struct NucleoF446re;
 impl NucleoProfile for NucleoF446re {
     type Chip = essiun_stm32f446::Stm32f446;
     const ID: &'static str = "nucleo-f446re";
-    const SCHEMA_VERSION: u32 = 1;
+    const SCHEMA_VERSION: u32 = 2;
 }
 
 /// STM32F446RE machine with Nucleo-64 wiring.

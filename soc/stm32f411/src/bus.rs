@@ -31,6 +31,7 @@ use essiun_core::time::Tick;
 use std::collections::HashSet;
 use std::ops::{Deref, DerefMut};
 
+mod spi_i2c;
 pub type Stm32f411Bus = Stm32f4Bus<Stm32f411>;
 
 pub(crate) const IRQ_EXTI: u8 = 1 << 0;
@@ -38,7 +39,8 @@ pub(crate) const IRQ_ADC: u8 = 1 << 1;
 pub(crate) const IRQ_SERIAL: u8 = 1 << 2;
 pub(crate) const IRQ_TIM: u8 = 1 << 3;
 pub(crate) const IRQ_DMA: u8 = 1 << 4;
-const IRQ_ALL: u8 = IRQ_EXTI | IRQ_ADC | IRQ_SERIAL | IRQ_TIM | IRQ_DMA;
+pub(crate) const IRQ_PORTS: u8 = 1 << 5;
+const IRQ_ALL: u8 = IRQ_PORTS | IRQ_EXTI | IRQ_ADC | IRQ_SERIAL | IRQ_TIM | IRQ_DMA;
 
 fn default_tim_dirty() -> std::cell::Cell<u8> {
     std::cell::Cell::new(u8::MAX)
@@ -97,6 +99,8 @@ enum Target {
     Rcc(u32),
     FlashIf(u32),
     Gpio(usize, u32),
+    Spi(usize, u32),
+    I2c(usize, u32),
     Usart(usize, u32),
     Dbg(u32),
     Syscfg(u32),
@@ -113,6 +117,7 @@ enum PollRegister {
     TimSr(usize),
     TimCnt(usize),
     TimCr1(usize),
+    Spi(usize),
     Usart(usize),
     Dma,
     AdcSr,
@@ -133,6 +138,7 @@ fn poll_register(target: Target) -> Option<PollRegister> {
         Target::Tim(_, o) if o & !3 <= crate::tim::reg::OR && o & !3 != crate::tim::reg::EGR => {
             Some(PollRegister::Static)
         }
+        Target::Spi(i, o) if o & !3 == crate::spi::reg::SR => Some(PollRegister::Spi(i)),
         Target::Usart(i, o)
             if matches!(
                 o & !3,
@@ -202,6 +208,7 @@ pub struct Stm32f4Bus<C: F4Chip> {
     #[serde(skip)]
     capture_pin_masks: [u16; 6],
     usart: [Usart; 3],
+    ports: Box<spi_i2c::SerialPorts>,
     pin_tx: [[Vec<crate::usart::TxFrame>; 16]; 6],
     dbg: F4Dbgmcu<C>,
     syscfg: Syscfg,
@@ -274,6 +281,8 @@ pub struct GpioMut<'a, C: F4Chip = Stm32f411> {
     bus: &'a mut Stm32f4Bus<C>,
     index: usize,
     routing_before: [u32; 3],
+    // Only SPI chip selects observe host-side pad changes; pad-edge recording stays MMIO-driven.
+    cs_levels_before: Option<u16>,
 }
 impl<C: F4Chip> Deref for GpioMut<'_, C> {
     type Target = GpioPort;
@@ -294,6 +303,12 @@ impl<C: F4Chip> Drop for GpioMut<'_, C> {
             port.config(crate::gpio::reg::AFRL),
             port.config(crate::gpio::reg::AFRH),
         ];
+        if let Some(before) = self.cs_levels_before {
+            let after = self.bus.gpio[self.index].pad_levels();
+            self.bus
+                .ports
+                .update_cs(self.index, before ^ after, after, self.bus.now);
+        }
         if routing_after != self.routing_before {
             for timer in &mut self.bus.tim {
                 timer.sync(self.bus.now);
@@ -328,6 +343,7 @@ impl<C: F4Chip> Drop for DmaGuard<'_, C> {
         self.bus.dma_irq_dirty = true;
         self.bus.irq_sample_mask |= IRQ_DMA;
         self.bus.refresh_dma_active();
+        self.bus.refresh_i2c_dma();
     }
 }
 
@@ -425,7 +441,10 @@ impl<C: F4Chip> essiun_stm32_mainline::bus::PollBus for Stm32f4Bus<C> {
         self.check(address, width)
             .ok()
             .and_then(poll_register)
-            .is_some()
+            .is_some_and(|reg| match reg {
+                PollRegister::Spi(i) => self.ports.spi[i].poll_status().is_some(),
+                _ => true,
+            })
     }
 
     /// Return the CPU-visible value and exclusive validity deadline for idempotent MMIO (RM0383 §§8.4, 9.5, 13.4, 19.6).
@@ -437,6 +456,7 @@ impl<C: F4Chip> essiun_stm32_mainline::bus::PollBus for Stm32f4Bus<C> {
             PollRegister::TimSr(i) => self.tim[i].flag_deadline().ok()?,
             PollRegister::TimCnt(i) => self.tim[i].counter_deadline().ok()?,
             PollRegister::TimCr1(i) => self.tim[i].next_event(),
+            PollRegister::Spi(i) => self.ports.spi[i].next_event(),
             PollRegister::Usart(i) => self.usart[i].next_event(),
             PollRegister::Dma => self.next_event(),
             PollRegister::AdcSr => self.adc.next_event(),
@@ -454,6 +474,7 @@ impl<C: F4Chip> essiun_stm32_mainline::bus::PollBus for Stm32f4Bus<C> {
                     let mut timer = self.tim[i].clone();
                     timer.read(o & !3, now)
                 }
+                Target::Spi(i, _) => self.ports.spi[i].poll_status()?,
                 Target::Usart(i, o) => {
                     let mut serial = self.usart[i].clone();
                     serial.read(o & !3, now)
@@ -516,6 +537,7 @@ impl<C: F4Chip> Stm32f4Bus<C> {
             timer_channel_masks: [0; 8],
             timer_routed_mask: 0,
             capture_pin_masks: [0; 6],
+            ports: Box::new(spi_i2c::SerialPorts::new::<C>()),
             usart: std::array::from_fn(|_| Usart::new()),
             pin_tx: std::array::from_fn(|_| std::array::from_fn(|_| Vec::new())),
             dbg: F4Dbgmcu::new(),
@@ -582,6 +604,10 @@ impl<C: F4Chip> Stm32f4Bus<C> {
         }
         for id in UsartId::ALL {
             fresh.usart[id.index()].inherit_wire_input(&mut self.usart[id.index()]);
+        }
+        fresh.ports.inherit(&mut self.ports);
+        for (i, gpio) in fresh.gpio.iter().enumerate() {
+            fresh.ports.update_cs(i, !0, gpio.pad_levels(), now);
         }
         fresh.invalidate_serial_deadline();
         fresh.set_now(now);
@@ -684,8 +710,13 @@ impl<C: F4Chip> Stm32f4Bus<C> {
     #[cold]
     fn refresh_event_cache(&self) -> Option<Tick> {
         if self.serial_deadline_dirty.replace(false) {
-            self.next_serial_event
-                .set(self.usart.iter().filter_map(Usart::next_event).min());
+            self.next_serial_event.set(
+                self.usart
+                    .iter()
+                    .filter_map(Usart::next_event)
+                    .chain(self.ports.deadlines())
+                    .min(),
+            );
         }
         let dirty = self.tim_deadline_dirty.replace(0);
         if dirty != 0 {
@@ -772,8 +803,8 @@ impl<C: F4Chip> Stm32f4Bus<C> {
         let mut timer_serviced = false;
         while let Some(due) = self.next_event().filter(|due| *due <= now) {
             self.now = due;
-            // At one tick, timer outputs and EXTI settle first, USART/DMA
-            // follows, then ADC samples or completes. The ADC latches the pad
+            // At one tick, timer outputs and EXTI settle first, serial I/O and DMA
+            // follow, then ADC samples or completes. The ADC latches the pad
             // at the end of SMP, so a simultaneous timer edge is visible.
             let mut due_mask = 0u8;
             for index in 0..self.tim.len() {
@@ -800,6 +831,8 @@ impl<C: F4Chip> Stm32f4Bus<C> {
                 for usart in &mut self.usart {
                     usart.sync(due);
                 }
+                self.ports.sync(due);
+                self.irq_sample_mask |= IRQ_PORTS;
                 self.route_completed_tx();
                 self.invalidate_serial_deadline();
                 self.service_dma();
@@ -1017,9 +1050,8 @@ impl<C: F4Chip> Stm32f4Bus<C> {
     }
 
     fn pad_snapshot(&self, index: usize) -> Option<(u16, [PinDrive; 16])> {
-        self.pad_edges
-            .as_ref()
-            .map(|_| (self.gpio[index].pad_levels(), self.gpio[index].drive()))
+        (self.pad_edges.is_some() || self.ports.cs[index] != 0)
+            .then(|| (self.gpio[index].pad_levels(), self.gpio[index].drive()))
     }
 
     fn record_pad_edges(
@@ -1032,6 +1064,8 @@ impl<C: F4Chip> Stm32f4Bus<C> {
             return;
         };
         let new_levels = self.gpio[index].pad_levels();
+        self.ports
+            .update_cs(index, old_levels ^ new_levels, new_levels, tick);
         let new_drive = self.gpio[index].drive();
         if let Some(edges) = &mut self.pad_edges {
             for pin in 0..16 {
@@ -1178,8 +1212,7 @@ impl<C: F4Chip> Stm32f4Bus<C> {
     }
 
     /// Re-arm asserted lines after the cold sampling path refreshes dirty state.
-    pub(crate) fn finish_irq_sample(&mut self) {
-        let mut mask = 0;
+    pub(crate) fn finish_irq_sample(&mut self, mut mask: u8) {
         if self.exti_irq_dirty || self.exti.irq(0x7f_ffff) {
             mask |= IRQ_EXTI;
         }
@@ -1375,6 +1408,8 @@ impl<C: F4Chip> Stm32f4Bus<C> {
             port.config(crate::gpio::reg::AFRH),
         ];
         GpioMut {
+            cs_levels_before: (self.ports.cs[id.index()] != 0)
+                .then(|| self.gpio[id.index()].pad_levels()),
             bus: self,
             index: id.index(),
             routing_before,
@@ -1470,11 +1505,11 @@ impl<C: F4Chip> Stm32f4Bus<C> {
                 return Some(Target::Dma(index, address - base));
             }
         }
-        // Last, so memory and peripheral decodes do not pay for this rarely read block.
+        // Keep rare windows after the common memory and peripheral decodes.
         if (0x1fff_7a2a..0x1fff_7a30).contains(&address) {
             return Some(Target::FactoryCalibration((address - 0x1fff_7a2a) as usize));
         }
-        None
+        Self::decode_ports(address)
     }
 
     fn check(&self, address: u32, width: AccessWidth) -> Result<Target, BusError> {
@@ -1491,6 +1526,8 @@ impl<C: F4Chip> Stm32f4Bus<C> {
     fn id(target: Target) -> Option<PeripheralId> {
         match target {
             Target::Gpio(index, _) => Some(PortId::ALL[index].peripheral_id()),
+            Target::Spi(i, _) => Some(crate::spi::SpiId::ALL[i].peripheral_id()),
+            Target::I2c(i, _) => Some(crate::i2c::I2cId::ALL[i].peripheral_id()),
             Target::Usart(index, _) => Some(UsartId::ALL[index].peripheral_id()),
             Target::Syscfg(_) => Some(PeripheralId::Syscfg),
             Target::Pwr(_) => Some(PeripheralId::Pwr),
@@ -1522,14 +1559,20 @@ impl<C: F4Chip> Stm32f4Bus<C> {
         self.dma_irq_dirty = true;
         self.irq_sample_mask |= IRQ_DMA;
         let clocks = self.rcc.clocks();
+        self.ports.sync(self.now);
+        self.irq_sample_mask |= IRQ_PORTS;
         for id in PeripheralId::ALL {
             let on = self.rcc.in_reset(id);
             if on && !self.reset.contains(&id) {
                 match id.block() {
                     PeripheralBlock::Gpio(port) => {
+                        let before = self.pad_snapshot(port.index());
                         self.gpio[port.index()].reset_registers(port);
+                        self.record_pad_edges(port.index(), before, self.now);
                         self.rebuild_timer_routes();
                     }
+                    PeripheralBlock::Spi(id) => self.ports.spi[id.index()].reset(),
+                    PeripheralBlock::I2c(id) => self.ports.i2c[id.index()].reset(),
                     PeripheralBlock::Usart(usart) => self.usart[usart.index()].reset(),
                     PeripheralBlock::Syscfg => self.syscfg = Syscfg::new(),
                     PeripheralBlock::Pwr => self.pwr = F4Pwr::new(),
@@ -1597,6 +1640,8 @@ impl<C: F4Chip> Stm32f4Bus<C> {
         );
         self.invalidate_adc_deadline();
         self.invalidate_all_tim_deadlines();
+        self.refresh_ports();
+        self.refresh_i2c_dma();
         self.usart[0].set_apb_divider(clocks.apb2_div, self.now);
         self.usart[1].set_apb_divider(clocks.apb1_div, self.now);
         self.usart[2].set_apb_divider(clocks.apb2_div, self.now);
@@ -1637,6 +1682,7 @@ impl<C: F4Chip> Stm32f4Bus<C> {
         self.dma_servicing = true;
         dma::service(self);
         self.dma_servicing = false;
+        self.refresh_i2c_dma();
         self.refresh_dma_active();
     }
 
@@ -1657,6 +1703,7 @@ impl<C: F4Chip> Stm32f4Bus<C> {
             Target::Rcc(offset) => self.rcc.read(offset & !3),
             Target::FlashIf(offset) => self.flash_if.read(offset & !3),
             Target::Gpio(index, offset) => self.gpio[index].read_lanes(offset & !3, lanes),
+            Target::Spi(..) | Target::I2c(..) => self.port_access(target, lanes, None),
             Target::Usart(index, offset) => {
                 let before = (self.usart[index].next_event(), self.usart[index].irq_line());
                 let value = self.usart[index].read(offset & !3, self.now);
@@ -1781,6 +1828,9 @@ impl<C: F4Chip> Stm32f4Bus<C> {
                 self.record_pad_edges(index, old_output, self.now);
                 self.sample_capture_port(index);
             }
+            Target::Spi(..) | Target::I2c(..) => {
+                self.port_access(target, lanes, Some(value));
+            }
             Target::Usart(index, offset) => {
                 if offset & !3 == crate::usart::reg::CR1 {
                     self.sync_adc_before_pad_change();
@@ -1817,6 +1867,9 @@ impl<C: F4Chip> Stm32f4Bus<C> {
                     self.validate_dma_start(index, stream);
                 }
                 self.refresh_dma_active();
+                if index == 0 {
+                    self.refresh_i2c_dma();
+                }
                 self.service_dma();
             }
             Target::Dbg(offset) => self.dbg.write(offset & !3, value, lanes),
@@ -1896,6 +1949,9 @@ impl<C: F4Chip> DmaPort for Stm32f4Bus<C> {
         }
         C::dma_request_usart(controller, stream, channel, direction)
             .map(|u| UsartId::ALL[u].base() + crate::usart::reg::DR)
+            .or_else(|| {
+                C::dma_request_spi_i2c(controller, stream, channel, direction).map(|req| req.dr())
+            })
     }
 
     fn request(
@@ -1909,6 +1965,9 @@ impl<C: F4Chip> DmaPort for Stm32f4Bus<C> {
         // DMA's DR access, so a level request would never drop.
         if C::dma_request_adc(controller, stream, channel, direction) {
             return Some(self.enabled(Target::Adc(0)) && self.adc.dma_request());
+        }
+        if let Some(req) = C::dma_request_spi_i2c(controller, stream, channel, direction) {
+            return Some(self.port_request(req, direction));
         }
         C::dma_request_usart(controller, stream, channel, direction).map(|u| {
             if !self.enabled(Target::Usart(u, 0)) {
@@ -2045,6 +2104,7 @@ impl<C: F4Chip> essiun_core::state::RestoreState for Stm32f4Bus<C> {
             flash_if,
             gpio,
             usart,
+            ports,
             pin_tx: _,
             dbg,
             syscfg,
@@ -2087,7 +2147,7 @@ impl<C: F4Chip> essiun_core::state::RestoreState for Stm32f4Bus<C> {
             capture_pin_masks: _,
         } = self;
         macro_rules! check { ($($item:expr),+ $(,)?) => { $(essiun_core::state::RestoreState::validate_restored($item)?;)+ }; }
-        check!(rcc, flash_if, dbg, syscfg, exti, pwr);
+        check!(rcc, ports.as_ref(), flash_if, dbg, syscfg, exti, pwr);
         for component in gpio {
             essiun_core::state::RestoreState::validate_restored(component)?;
         }
@@ -2110,6 +2170,7 @@ impl<C: F4Chip> essiun_core::state::RestoreState for Stm32f4Bus<C> {
             flash_if,
             gpio,
             usart,
+            ports,
             pin_tx: _,
             dbg,
             syscfg,
@@ -2152,7 +2213,7 @@ impl<C: F4Chip> essiun_core::state::RestoreState for Stm32f4Bus<C> {
             capture_pin_masks: _,
         } = self;
         macro_rules! rebuild { ($($item:expr),+ $(,)?) => { $(essiun_core::state::RestoreState::rebuild_caches($item);)+ }; }
-        rebuild!(rcc, flash_if, dbg, syscfg, exti, pwr);
+        rebuild!(rcc, ports.as_mut(), flash_if, dbg, syscfg, exti, pwr);
         for component in gpio {
             essiun_core::state::RestoreState::rebuild_caches(component);
         }
@@ -2215,6 +2276,14 @@ mod poll_tests {
         bus.write32(&(), m::RCC_BASE + 0x44, (1 << 21) | (1 << 5) | (1 << 4) | 1)
             .unwrap();
         let mut registers = Vec::new();
+        for id in crate::spi::SpiId::ALL {
+            registers.push(id.base() + crate::spi::reg::SR);
+        }
+        for id in crate::i2c::I2cId::ALL {
+            for offset in [20, 24] {
+                assert!(!bus.is_poll_register(id.base() + offset, AccessWidth::Word));
+            }
+        }
         for tim in TimId::ALL {
             for offset in (0..=crate::tim::reg::OR).step_by(4) {
                 if offset != crate::tim::reg::EGR {
@@ -2312,10 +2381,10 @@ mod irq_cache_tests {
         bus.serial_irq_dirty = false;
         bus.exti_irq_dirty = false;
         bus.tim_irq_active = true;
-        bus.finish_irq_sample();
+        bus.finish_irq_sample(0);
         assert_eq!(bus.irq_sample_mask(), IRQ_TIM);
         bus.tim_irq_active = false;
-        bus.finish_irq_sample();
+        bus.finish_irq_sample(0);
         assert_eq!(bus.irq_sample_mask(), 0);
         bus.invalidate_adc_deadline();
         assert_eq!(bus.irq_sample_mask(), IRQ_ADC);

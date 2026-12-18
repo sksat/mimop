@@ -91,7 +91,27 @@ impl F4Chip for Stm32f446 {
     const DBGMCU_IDCODE: u32 = 0x1000_6421;
     const DBGMCU_WRITABLE: [u32; 3] = [0xe7, 0x07e0_1dff, 0x0007_0003];
 
-    // RM0390 Tables 28–29 agree with F411 except DMA1 S7 CH6 is vacant.
+    // RM0390 Tables 28–29. FMPI2C1 at 0x4000_6000 remains unmodelled.
+    const SPI: &'static [crate::spi::SpiId] = &[
+        crate::spi::SpiId::One,
+        crate::spi::SpiId::Two,
+        crate::spi::SpiId::Three,
+        crate::spi::SpiId::Four,
+    ];
+    fn spi_capabilities(id: crate::spi::SpiId) -> crate::spi::SpiV1Capabilities {
+        if id == crate::spi::SpiId::Four {
+            return crate::spi::SpiV1Capabilities::F446_SPI4;
+        }
+        crate::spi::SpiV1Capabilities::I2S
+    }
+    fn dma_request_spi_i2c(
+        controller: usize,
+        stream: usize,
+        channel: u32,
+        direction: u32,
+    ) -> Option<dma_map::SerialRequest> {
+        dma_map::dma_request_spi_i2c(controller, stream, channel, direction, false)
+    }
     fn dma_request_adc(controller: usize, stream: usize, channel: u32, direction: u32) -> bool {
         dma_map::dma_request_adc(controller, stream, channel, direction)
     }

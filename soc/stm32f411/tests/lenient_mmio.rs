@@ -12,13 +12,13 @@ use essiun_stm32f411::{
 
 const PC: u32 = m::FLASH_BASE + 0x40;
 /// A real APB1 peripheral with no register model in `Stm32f411Bus`.
-const I2C1: u32 = 0x4000_5400;
-const I2C1_TRISE: u32 = I2C1 + 0x20;
+const I2S2_EXT: u32 = 0x4000_3400;
+const I2S2_SR: u32 = I2S2_EXT + 8;
 /// Another unmodelled peripheral, to check warning order across blocks.
-const SPI2: u32 = 0x4000_3800;
-/// Gap between USART2 and I2C1: RM0383 Table 1 assigns no peripheral here.
+const I2S3_EXT: u32 = 0x4000_4000;
+/// Gap after USART2: RM0383 Table 1 assigns no peripheral here.
 const HOLE: u32 = 0x4000_4800;
-const I2C1_BIT5_ALIAS: u32 = 0x4200_0000 + (I2C1 - 0x4000_0000) * 32 + 5 * 4;
+const I2S2_EXT_BIT5_ALIAS: u32 = 0x4200_0000 + (I2S2_EXT - 0x4000_0000) * 32 + 5 * 4;
 const HOLE_BIT5_ALIAS: u32 = 0x4200_0000 + (HOLE - 0x4000_0000) * 32 + 5 * 4;
 const DMA_STREAM0: u32 = m::DMA2_BASE + 0x10;
 const SRAM_SCRATCH: u32 = m::SRAM_BASE + 0x1000;
@@ -90,10 +90,10 @@ fn read32(sys: &mut Stm32f411System, address: u32) -> u32 {
 #[test]
 fn host_cpu_view_accesses_values_without_recording_warnings() {
     let mut sys = system(MmioPolicy::Lenient);
-    assert_eq!(sys.cpu_write32(I2C1, 0x1234_5678), Ok(()));
-    assert_eq!(sys.cpu_read32(I2C1), Ok(0x1234_5678));
+    assert_eq!(sys.cpu_write32(I2S2_EXT, 0x1234_5678), Ok(()));
+    assert_eq!(sys.cpu_read32(I2S2_EXT), Ok(0x1234_5678));
     assert!(sys.lenient_mmio_warnings().is_empty());
-    write32(&mut sys, I2C1 + 4, 0xaabb_ccdd);
+    write32(&mut sys, I2S2_EXT + 4, 0xaabb_ccdd);
     assert_eq!(sys.lenient_mmio_warnings().len(), 1);
 }
 
@@ -135,13 +135,13 @@ fn strict_is_the_default_and_unmodelled_slave_access_halts_as_before() {
     assert_eq!(sys.mmio_policy(), MmioPolicy::Strict);
     assert!(sys.lenient_mmio_warnings().is_empty());
 
-    sys.cpu_mut().r[1] = I2C1;
+    sys.cpu_mut().r[1] = I2S2_EXT;
     load_instruction(&mut sys, LDR);
     assert!(!sys.step_one());
 
     assert_eq!(
         sys.halt_reason(),
-        Some("unmodelled silicon address 0x40005400 at PC 0x08000040")
+        Some("unmodelled silicon address 0x40003400 at PC 0x08000040")
     );
     assert!(sys.lenient_mmio_warnings().is_empty());
 }
@@ -151,15 +151,15 @@ fn lenient_registers_merge_byte_and_halfword_lanes() {
     let mut sys = system(MmioPolicy::Lenient);
     assert_eq!(sys.mmio_policy(), MmioPolicy::Lenient);
 
-    write32(&mut sys, I2C1, 0x1122_3344);
-    assert_eq!(read32(&mut sys, I2C1), 0x1122_3344);
+    write32(&mut sys, I2S2_EXT, 0x1122_3344);
+    assert_eq!(read32(&mut sys, I2S2_EXT), 0x1122_3344);
 
-    write8(&mut sys, I2C1 + 1, 0xaa);
-    assert_eq!(read32(&mut sys, I2C1), 0x1122_aa44);
-    write16(&mut sys, I2C1 + 2, 0xbbcc);
-    assert_eq!(read32(&mut sys, I2C1), 0xbbcc_aa44);
-    assert_eq!(read8(&mut sys, I2C1 + 1), 0xaa);
-    assert_eq!(read16(&mut sys, I2C1), 0xaa44);
+    write8(&mut sys, I2S2_EXT + 1, 0xaa);
+    assert_eq!(read32(&mut sys, I2S2_EXT), 0x1122_aa44);
+    write16(&mut sys, I2S2_EXT + 2, 0xbbcc);
+    assert_eq!(read32(&mut sys, I2S2_EXT), 0xbbcc_aa44);
+    assert_eq!(read8(&mut sys, I2S2_EXT + 1), 0xaa);
+    assert_eq!(read16(&mut sys, I2S2_EXT), 0xaa44);
 
     assert!(!sys.is_halted());
     assert_eq!(sys.lenient_mmio_warnings().len(), 1);
@@ -168,46 +168,46 @@ fn lenient_registers_merge_byte_and_halfword_lanes() {
 #[test]
 fn warnings_keep_the_first_access_and_are_recorded_once_per_register() {
     let mut sys = system(MmioPolicy::Lenient);
-    write8(&mut sys, I2C1 + 1, 0xa5);
-    assert_eq!(read32(&mut sys, I2C1), 0x0000_a500);
-    write16(&mut sys, I2C1 + 2, 0xbbcc);
-    write32(&mut sys, I2C1 + 4, 7);
-    write32(&mut sys, SPI2, 3);
-    read32(&mut sys, SPI2);
+    write8(&mut sys, I2S2_EXT + 1, 0xa5);
+    assert_eq!(read32(&mut sys, I2S2_EXT), 0x0000_a500);
+    write16(&mut sys, I2S2_EXT + 2, 0xbbcc);
+    write32(&mut sys, I2S2_EXT + 4, 7);
+    write32(&mut sys, I2S3_EXT, 3);
+    read32(&mut sys, I2S3_EXT);
 
     let warnings = sys.lenient_mmio_warnings();
     assert_eq!(warnings.len(), 3);
     assert_eq!(
         warnings[0],
-        "lenient MMIO: unmodelled register 0x40005400 in I2C1 (0x40005400) treated as a plain register; first access: write8 at 0x40005401, tick 0, pc 0x08000040"
+        "lenient MMIO: unmodelled register 0x40003400 in I2S2ext (0x40003400) treated as a plain register; first access: write8 at 0x40003401, tick 0, pc 0x08000040"
     );
     assert_eq!(
         warnings[1],
-        "lenient MMIO: unmodelled register 0x40005404 in I2C1 (0x40005400) treated as a plain register; first access: write32 at 0x40005404, tick 3, pc 0x08000040"
+        "lenient MMIO: unmodelled register 0x40003404 in I2S2ext (0x40003400) treated as a plain register; first access: write32 at 0x40003404, tick 3, pc 0x08000040"
     );
-    assert!(warnings[2].contains("register 0x40003800 in SPI2 (0x40003800)"));
-    assert!(warnings[2].ends_with("first access: write32 at 0x40003800, tick 4, pc 0x08000040"));
+    assert!(warnings[2].contains("register 0x40004000 in I2S3ext (0x40004000)"));
+    assert!(warnings[2].ends_with("first access: write32 at 0x40004000, tick 4, pc 0x08000040"));
 }
 
 #[test]
 fn peripheral_bit_band_alias_updates_one_bit_and_records_cpu_address() {
     let mut sys = system(MmioPolicy::Lenient);
-    assert!(silicon_map::unmodelled_slave(I2C1));
+    assert!(silicon_map::unmodelled_slave(I2S2_EXT));
 
-    write32(&mut sys, I2C1_BIT5_ALIAS, 1);
-    assert_eq!(read32(&mut sys, I2C1), 1 << 5);
-    assert_eq!(read32(&mut sys, I2C1_BIT5_ALIAS), 1);
+    write32(&mut sys, I2S2_EXT_BIT5_ALIAS, 1);
+    assert_eq!(read32(&mut sys, I2S2_EXT), 1 << 5);
+    assert_eq!(read32(&mut sys, I2S2_EXT_BIT5_ALIAS), 1);
     assert_eq!(
         sys.lenient_mmio_warnings(),
         [format!(
-            "lenient MMIO: unmodelled register 0x40005400 in I2C1 (0x40005400) treated as a plain register; first access: write32 at {I2C1_BIT5_ALIAS:#010x}, tick 0, pc 0x08000040"
+            "lenient MMIO: unmodelled register 0x40003400 in I2S2ext (0x40003400) treated as a plain register; first access: write32 at {I2S2_EXT_BIT5_ALIAS:#010x}, tick 0, pc 0x08000040"
         )]
     );
 
-    write32(&mut sys, I2C1, 0xa5a5_5a5a | (1 << 5));
-    write32(&mut sys, I2C1_BIT5_ALIAS, 0);
-    assert_eq!(read32(&mut sys, I2C1), 0xa5a5_5a5a & !(1 << 5));
-    assert_eq!(read32(&mut sys, I2C1_BIT5_ALIAS), 0);
+    write32(&mut sys, I2S2_EXT, 0xa5a5_5a5a | (1 << 5));
+    write32(&mut sys, I2S2_EXT_BIT5_ALIAS, 0);
+    assert_eq!(read32(&mut sys, I2S2_EXT), 0xa5a5_5a5a & !(1 << 5));
+    assert_eq!(read32(&mut sys, I2S2_EXT_BIT5_ALIAS), 0);
     assert_eq!(sys.lenient_mmio_warnings().len(), 1);
 
     use essiun_core::state::SaveState;
@@ -268,7 +268,7 @@ fn lenient_mode_leaves_unpopulated_holes_to_the_existing_fault_policy() {
 
 #[test]
 fn only_real_device_peripheral_windows_are_lenient_candidates() {
-    for address in [I2C1, SPI2, 0x4001_3000, 0x5000_1000, 0x5003_ffff] {
+    for address in [I2S2_EXT, I2S3_EXT, 0x4000_2800, 0x5000_1000, 0x5003_ffff] {
         assert!(silicon_map::unmodelled_slave(address), "{address:#010x}");
     }
     for address in [
@@ -291,19 +291,19 @@ fn multiword_access_uses_the_lenient_probe_path_and_alignment_still_faults() {
     let mut sys = system(MmioPolicy::Lenient);
     assert_eq!(
         sys.bus()
-            .probe(&(), I2C1, AccessWidth::Word, BusAccessKind::Write,),
-        Err(BusError::Unmapped { address: I2C1 })
+            .probe(&(), I2S2_EXT, AccessWidth::Word, BusAccessKind::Write,),
+        Err(BusError::Unmapped { address: I2S2_EXT })
     );
     assert!(sys.lenient_mmio_warnings().is_empty());
 
-    sys.cpu_mut().r[1] = I2C1;
+    sys.cpu_mut().r[1] = I2S2_EXT;
     sys.cpu_mut().r[2] = 0x1234_5678;
     sys.cpu_mut().r[3] = 0xaabb_ccdd;
     exec_thumb2(&mut sys, STM);
-    assert_eq!(read32(&mut sys, I2C1), 0x1234_5678);
-    assert_eq!(read32(&mut sys, I2C1 + 4), 0xaabb_ccdd);
+    assert_eq!(read32(&mut sys, I2S2_EXT), 0x1234_5678);
+    assert_eq!(read32(&mut sys, I2S2_EXT + 4), 0xaabb_ccdd);
 
-    sys.cpu_mut().r[1] = I2C1;
+    sys.cpu_mut().r[1] = I2S2_EXT;
     sys.cpu_mut().r[2] = 0;
     sys.cpu_mut().r[3] = 0;
     exec_thumb2(&mut sys, LDM);
@@ -311,13 +311,16 @@ fn multiword_access_uses_the_lenient_probe_path_and_alignment_still_faults() {
     assert_eq!(sys.cpu().r[3], 0xaabb_ccdd);
 
     let alignment = BusError::Alignment {
-        address: I2C1 + 2,
+        address: I2S2_EXT + 2,
         width: AccessWidth::Word,
     };
-    assert_eq!(sys.bus_mut().read32(&(), I2C1 + 2), Err(alignment.clone()));
+    assert_eq!(
+        sys.bus_mut().read32(&(), I2S2_EXT + 2),
+        Err(alignment.clone())
+    );
     assert_eq!(
         sys.bus()
-            .probe(&(), I2C1 + 2, AccessWidth::Word, BusAccessKind::Read,),
+            .probe(&(), I2S2_EXT + 2, AccessWidth::Word, BusAccessKind::Read,),
         Err(alignment)
     );
 }
@@ -326,13 +329,13 @@ fn multiword_access_uses_the_lenient_probe_path_and_alignment_still_faults() {
 fn dma_to_and_from_an_unmodelled_slave_stays_strict() {
     for unmodelled_source in [true, false] {
         let mut sys = system(MmioPolicy::Lenient);
-        write32(&mut sys, I2C1, 0xdead_beef);
+        write32(&mut sys, I2S2_EXT, 0xdead_beef);
         bus_write(&mut sys, m::RCC_BASE + rcc_reg::AHB1ENR, 1 << 22);
         bus_write(&mut sys, SRAM_SCRATCH, 0x1234_5678);
         let (peripheral, memory) = if unmodelled_source {
-            (I2C1, SRAM_SCRATCH)
+            (I2S2_EXT, SRAM_SCRATCH)
         } else {
-            (SRAM_SCRATCH, I2C1)
+            (SRAM_SCRATCH, I2S2_EXT)
         };
         bus_write(&mut sys, DMA_STREAM0 + 4, 1);
         bus_write(&mut sys, DMA_STREAM0 + 8, peripheral);
@@ -341,7 +344,7 @@ fn dma_to_and_from_an_unmodelled_slave_stays_strict() {
 
         assert_ne!(bus_read(&mut sys, m::DMA2_BASE) & (1 << 3), 0);
         assert_eq!(bus_read(&mut sys, DMA_STREAM0) & 1, 0);
-        assert_eq!(read32(&mut sys, I2C1), 0xdead_beef);
+        assert_eq!(read32(&mut sys, I2S2_EXT), 0xdead_beef);
         if unmodelled_source {
             assert_eq!(bus_read(&mut sys, SRAM_SCRATCH), 0x1234_5678);
         }
@@ -352,15 +355,15 @@ fn dma_to_and_from_an_unmodelled_slave_stays_strict() {
 #[test]
 fn system_reset_clears_values_but_keeps_policy_and_warnings() {
     let mut sys = system(MmioPolicy::Lenient);
-    write32(&mut sys, I2C1, 0xdead_beef);
+    write32(&mut sys, I2S2_EXT, 0xdead_beef);
     assert_eq!(sys.lenient_mmio_warnings().len(), 1);
 
     sys.reset().unwrap();
 
     assert_eq!(sys.mmio_policy(), MmioPolicy::Lenient);
-    assert_eq!(read32(&mut sys, I2C1), 0);
+    assert_eq!(read32(&mut sys, I2S2_EXT), 0);
     assert_eq!(sys.lenient_mmio_warnings().len(), 1);
-    assert!(sys.lenient_mmio_warnings()[0].contains("first access: write32 at 0x40005400"));
+    assert!(sys.lenient_mmio_warnings()[0].contains("first access: write32 at 0x40003400"));
     use essiun_core::state::SaveState;
     let bytes = sys.save_state().unwrap();
     let mut restored = system(MmioPolicy::Strict);
@@ -376,13 +379,13 @@ fn system_reset_clears_values_but_keeps_policy_and_warnings() {
 #[test]
 fn documented_reset_values_are_read_and_restored_by_system_reset() {
     let mut sys = system(MmioPolicy::Lenient);
-    assert_eq!(read32(&mut sys, I2C1_TRISE), 2);
-    write32(&mut sys, I2C1_TRISE, 0xdead_beef);
-    assert_eq!(read32(&mut sys, I2C1_TRISE), 0xdead_beef);
+    assert_eq!(read32(&mut sys, I2S2_SR), 2);
+    write32(&mut sys, I2S2_SR, 0xdead_beef);
+    assert_eq!(read32(&mut sys, I2S2_SR), 0xdead_beef);
 
     sys.reset().unwrap();
 
-    assert_eq!(read32(&mut sys, I2C1_TRISE), 2);
+    assert_eq!(read32(&mut sys, I2S2_SR), 2);
     assert_eq!(sys.lenient_mmio_warnings().len(), 1);
     assert!(sys.lenient_mmio_warnings()[0].ends_with("tick 0, pc 0x08000040"));
 }
@@ -403,9 +406,9 @@ fn lenient_equivalence_system() -> Stm32f411System {
     sys.bus_mut().load_flash(0x40, &bytes);
     sys.cpu_mut().r[..8].copy_from_slice(&[
         0x1122_3344,
-        I2C1,
-        I2C1 + 4,
-        SPI2,
+        I2S2_EXT,
+        I2S2_EXT + 4,
+        I2S3_EXT,
         0xaa,
         0,
         0,
@@ -429,9 +432,9 @@ fn lenient_step_one_and_run_until_agree() {
     assert_eq!(stepped.current_tick(), batched.current_tick());
     assert_eq!(stepped.snapshot(), batched.snapshot());
     let expected_warnings = [
-        "lenient MMIO: unmodelled register 0x40005400 in I2C1 (0x40005400) treated as a plain register; first access: write32 at 0x40005400, tick 2, pc 0x08000044",
-        "lenient MMIO: unmodelled register 0x40005404 in I2C1 (0x40005400) treated as a plain register; first access: write8 at 0x40005404, tick 3, pc 0x08000046",
-        "lenient MMIO: unmodelled register 0x40003800 in SPI2 (0x40003800) treated as a plain register; first access: write32 at 0x40003800, tick 5, pc 0x0800004a",
+        "lenient MMIO: unmodelled register 0x40003400 in I2S2ext (0x40003400) treated as a plain register; first access: write32 at 0x40003400, tick 2, pc 0x08000044",
+        "lenient MMIO: unmodelled register 0x40003404 in I2S2ext (0x40003400) treated as a plain register; first access: write8 at 0x40003404, tick 3, pc 0x08000046",
+        "lenient MMIO: unmodelled register 0x40004000 in I2S3ext (0x40004000) treated as a plain register; first access: write32 at 0x40004000, tick 5, pc 0x0800004a",
     ];
     assert_eq!(stepped.lenient_mmio_warnings(), expected_warnings);
     assert_eq!(batched.lenient_mmio_warnings(), expected_warnings);
@@ -458,18 +461,18 @@ fn strict_batches_while_lenient_steps_cpu_instructions() {
 #[test]
 fn switching_policy_back_to_strict_restores_the_original_halt() {
     let mut sys = system(MmioPolicy::Lenient);
-    write32(&mut sys, I2C1, 0xdead_beef);
+    write32(&mut sys, I2S2_EXT, 0xdead_beef);
     sys.set_mmio_policy(MmioPolicy::Strict);
     assert_eq!(sys.mmio_policy(), MmioPolicy::Strict);
     assert!(sys.lenient_mmio_warnings().is_empty());
 
-    sys.cpu_mut().r[1] = I2C1;
+    sys.cpu_mut().r[1] = I2S2_EXT;
     load_instruction(&mut sys, LDR);
     assert!(!sys.step_one());
     assert!(
         sys.halt_reason()
             .unwrap()
-            .contains("unmodelled silicon address 0x40005400")
+            .contains("unmodelled silicon address 0x40003400")
     );
 }
 
@@ -483,7 +486,7 @@ fn lenient_state_round_trips_and_forks() {
     assert_eq!(early_restored.mmio_policy(), MmioPolicy::Lenient);
     assert!(early_restored.lenient_mmio_warnings().is_empty());
     assert_eq!(early_restored.save_state().unwrap(), before_warning);
-    write32(&mut sys, I2C1, 0x1234_5678);
+    write32(&mut sys, I2S2_EXT, 0x1234_5678);
     let warnings = sys.lenient_mmio_warnings();
     let bytes = sys.save_state().unwrap();
     let mut restored = system(MmioPolicy::Strict);
@@ -492,8 +495,8 @@ fn lenient_state_round_trips_and_forks() {
     assert_eq!(restored.lenient_mmio_warnings(), warnings);
     assert_eq!(restored.save_state().unwrap(), bytes);
     let mut fork = restored.fork().unwrap();
-    write32(&mut fork, I2C1, 0xabcdef01);
-    assert_eq!(read32(&mut restored, I2C1), 0x1234_5678);
+    write32(&mut fork, I2S2_EXT, 0xabcdef01);
+    assert_eq!(read32(&mut restored, I2S2_EXT), 0x1234_5678);
 }
 
 #[test]
@@ -550,4 +553,15 @@ fn strict_and_lenient_match_busy_loop_and_svc_exception() {
     assert_eq!(strict.snapshot().cpu.xpsr & 0x1ff, 11);
     assert_eq!(strict.peek(m::SRAM_BASE, 4), lenient.peek(m::SRAM_BASE, 4));
     assert!(lenient.lenient_mmio_warnings().is_empty());
+}
+
+#[test]
+fn leniency_does_not_shadow_serial_controllers() {
+    let mut sys = system(MmioPolicy::Lenient);
+    for (en, bit, address, reset) in [(68, 12, 0x4001_3008, 2), (64, 21, 0x4000_5420, 2)] {
+        assert_eq!(read32(&mut sys, address), 0);
+        write32(&mut sys, m::RCC_BASE + en, 1 << bit);
+        assert_eq!(read32(&mut sys, address), reset);
+    }
+    assert!(sys.lenient_mmio_warnings().is_empty());
 }

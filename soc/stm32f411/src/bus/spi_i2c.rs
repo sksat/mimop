@@ -1,0 +1,267 @@
+//! Instance connections bypass AF routing. Only active-low GPIO CS uses pad levels.
+use super::*;
+use crate::{
+    dma_map::SerialRequest,
+    i2c::{I2c, I2cDeviceModel, I2cId, I2cPort},
+    spi::{Spi, SpiDeviceModel, SpiId, SpiPort},
+};
+use essiun_core::state::{RestoreState, StateError};
+
+#[derive(Clone, serde::Serialize, serde::Deserialize)]
+pub(super) struct SerialPorts {
+    pub(super) spi: [Spi; 5],
+    pub(super) i2c: [I2c; 3],
+    spi_ports: [SpiPort; 5],
+    i2c_ports: [I2cPort; 3],
+    #[serde(skip)]
+    pub(super) cs: [u16; 6],
+}
+
+impl SerialPorts {
+    pub(super) fn new<C: F4Chip>() -> Self {
+        Self {
+            spi: SpiId::ALL.map(|id| Spi::with_instance(C::spi_capabilities(id))),
+            i2c: I2cId::ALL.map(|_| I2c::new(true)),
+            spi_ports: Default::default(),
+            i2c_ports: Default::default(),
+            cs: [0; 6],
+        }
+    }
+    pub(super) fn inherit(&mut self, old: &mut Self) {
+        self.spi_ports = std::mem::take(&mut old.spi_ports);
+        self.i2c_ports = std::mem::take(&mut old.i2c_ports);
+        self.cs = old.cs;
+    }
+    pub(super) fn deadlines(&self) -> impl Iterator<Item = Tick> + '_ {
+        self.spi
+            .iter()
+            .filter_map(Spi::next_event)
+            .chain(self.i2c.iter().filter_map(I2c::next_event))
+    }
+    pub(super) fn sync(&mut self, now: Tick) {
+        for (spi, port) in self.spi.iter_mut().zip(&mut self.spi_ports) {
+            spi.sync(now, port);
+        }
+        for (i2c, port) in self.i2c.iter_mut().zip(&mut self.i2c_ports) {
+            i2c.sync(now, port);
+        }
+    }
+    pub(super) fn update_cs(&mut self, index: usize, changed: u16, levels: u16, now: Tick) {
+        let mut pins = changed & self.cs[index];
+        while pins != 0 {
+            let pin = pins.trailing_zeros();
+            pins &= pins - 1;
+            let key = index as u16 * 16 + pin as u16;
+            for (spi, port) in self.spi.iter_mut().zip(&mut self.spi_ports) {
+                if port.devices().iter().any(|d| d.cs == Some(key)) {
+                    // A frame ending at the edge belongs to the old selection.
+                    spi.sync(now, port);
+                    port.set_cs_level(key, levels & (1 << pin) != 0);
+                }
+            }
+        }
+    }
+}
+impl RestoreState for SerialPorts {
+    fn validate_restored(&self) -> Result<(), StateError> {
+        for spi in &self.spi {
+            spi.validate_restored()?;
+        }
+        for p in &self.spi_ports {
+            if p.devices()
+                .iter()
+                .any(|d| d.cs.is_some_and(|k| usize::from(k) / 16 >= self.cs.len()))
+            {
+                return Err(StateError::InvalidState("SPI CS pin".into()));
+            }
+        }
+        for i in &self.i2c {
+            i.validate_restored()?;
+        }
+        for p in &self.i2c_ports {
+            p.validate_restored()?;
+        }
+        Ok(())
+    }
+    fn rebuild_caches(&mut self) {
+        self.cs.fill(0);
+        for p in &self.spi_ports {
+            for key in p.devices().iter().filter_map(|d| d.cs) {
+                self.cs[usize::from(key) / 16] |= 1 << (key % 16);
+            }
+        }
+        for spi in &mut self.spi {
+            spi.rebuild_caches();
+        }
+        for i in &mut self.i2c {
+            i.rebuild_caches();
+        }
+        for p in &mut self.i2c_ports {
+            p.rebuild_caches();
+        }
+    }
+}
+impl<C: F4Chip> Stm32f4Bus<C> {
+    /// Instance connection without AF checks. None means permanently selected.
+    pub fn attach_spi_device(
+        &mut self,
+        id: SpiId,
+        model: SpiDeviceModel,
+        cs: Option<(PortId, usize)>,
+    ) -> usize {
+        assert!(C::SPI.contains(&id));
+        let key = cs.map(|(p, pin)| {
+            assert!(pin < 16);
+            self.ports.cs[p.index()] |= 1 << pin;
+            (p.index() * 16 + pin) as u16
+        });
+        let port = &mut self.ports.spi_ports[id.index()];
+        let n = port.attach(model, key);
+        if let Some(k) = key {
+            port.set_cs_level(
+                k,
+                self.gpio[usize::from(k) / 16].pad_levels() & (1 << (k % 16)) != 0,
+            );
+        }
+        n
+    }
+    pub fn spi_port(&self, id: SpiId) -> &SpiPort {
+        assert!(C::SPI.contains(&id));
+        &self.ports.spi_ports[id.index()]
+    }
+    /// Instance connection without AF checks.
+    pub fn attach_i2c_device(&mut self, id: I2cId, model: I2cDeviceModel) -> usize {
+        self.ports.i2c_ports[id.index()].attach(model)
+    }
+    pub fn i2c_port(&self, id: I2cId) -> &I2cPort {
+        &self.ports.i2c_ports[id.index()]
+    }
+
+    pub(super) fn decode_ports(address: u32) -> Option<Target> {
+        let base = address & !0x3ff;
+        let off = address & 0x3ff;
+        C::SPI
+            .iter()
+            .find(|id| id.base() == base)
+            .map(|id| Target::Spi(id.index(), off))
+            .or_else(|| {
+                I2cId::ALL
+                    .into_iter()
+                    .find(|id| id.base() == base)
+                    .map(|id| Target::I2c(id.index(), off))
+            })
+    }
+    pub(super) fn refresh_ports(&mut self) {
+        let clocks = self.rcc.clocks();
+        for &id in C::SPI {
+            let enabled = self.enabled(Target::Spi(id.index(), 0));
+            let spi = &mut self.ports.spi[id.index()];
+            spi.set_apb_divider(
+                if id.apb2() {
+                    clocks.apb2_div
+                } else {
+                    clocks.apb1_div
+                },
+                self.now,
+            );
+            spi.set_clock_enabled(enabled, self.now);
+        }
+        for id in I2cId::ALL {
+            let enabled = self.enabled(Target::I2c(id.index(), 0));
+            let i = &mut self.ports.i2c[id.index()];
+            i.set_apb_divider(clocks.apb1_div, self.now);
+            i.set_clock_enabled(enabled, self.now);
+        }
+    }
+    pub(crate) fn port_irqs(&self) -> impl Iterator<Item = (usize, bool)> + '_ {
+        C::SPI
+            .iter()
+            .map(|id| (id.irq(), self.ports.spi[id.index()].irq_line()))
+            .chain(I2cId::ALL.into_iter().flat_map(|id| {
+                let i = &self.ports.i2c[id.index()];
+                [
+                    (id.ev_irq(), i.ev_irq_line()),
+                    (id.er_irq(), i.er_irq_line()),
+                ]
+            }))
+    }
+    pub(super) fn port_access(&mut self, target: Target, lanes: u32, write: Option<u32>) -> u32 {
+        let now = self.now;
+        let (result, unsupported) = match target {
+            Target::Spi(i, o) => {
+                let spi = &mut self.ports.spi[i];
+                spi.sync(now, &mut self.ports.spi_ports[i]);
+                let offset = o & !3;
+                let value = if let Some(v) = write {
+                    spi.write(offset, v, lanes, now);
+                    0
+                } else if offset == crate::spi::reg::SR
+                    && let Some(sr) = spi.poll_status()
+                {
+                    return sr;
+                } else {
+                    spi.read_lanes(offset, lanes, now)
+                };
+                (value, spi.unsupported())
+            }
+            Target::I2c(i, o) => {
+                let ip = &mut self.ports.i2c[i];
+                ip.sync(now, &mut self.ports.i2c_ports[i]);
+                let value = if let Some(v) = write {
+                    ip.write(o & !3, v, lanes, now);
+                    0
+                } else {
+                    ip.read(o & !3, now)
+                };
+                (value, ip.unsupported())
+            }
+            _ => unreachable!(),
+        };
+        if let Some(reason) = unsupported {
+            self.unsupported = Some(format!("unsupported: {reason}"));
+        }
+        self.irq_sample_mask |= IRQ_PORTS;
+        self.invalidate_serial_deadline();
+        self.service_dma();
+        result
+    }
+
+    pub(super) fn port_request(&self, request: SerialRequest, dir: u32) -> bool {
+        match request {
+            SerialRequest::Spi(id) => {
+                let ip = &self.ports.spi[id.index()];
+                self.enabled(Target::Spi(id.index(), 0))
+                    && if dir == 0 {
+                        ip.rx_dma_request()
+                    } else {
+                        ip.tx_dma_request()
+                    }
+            }
+            SerialRequest::I2c(id) => {
+                let ip = &self.ports.i2c[id.index()];
+                self.enabled(Target::I2c(id.index(), 0))
+                    && if dir == 0 {
+                        ip.rx_dma_request()
+                    } else {
+                        ip.tx_dma_request()
+                    }
+            }
+        }
+    }
+    // LAST affects the ACK at byte completion, before the DMA reads DR.
+    pub(super) fn refresh_i2c_dma(&mut self) {
+        let mut remaining = [0; 3];
+        for (stream, s) in self.dma[0].streams.iter().enumerate() {
+            if s.enabled()
+                && s.direction() == 0
+                && let Some(SerialRequest::I2c(id)) =
+                    C::dma_request_spi_i2c(0, stream, s.channel(), 0)
+            {
+                remaining[id.index()] = s.ndtr;
+            }
+        }
+        for (ip, n) in self.ports.i2c.iter_mut().zip(remaining) {
+            ip.set_dma_remaining(n);
+        }
+    }
+}

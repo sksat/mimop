@@ -450,6 +450,7 @@ impl<C: F4Chip> Stm32f4System<C> {
         }
         let mut sources = self.bus.irq_sample_mask();
         if sources != 0 {
+            let mut rearm = 0;
             while sources != 0 {
                 let source = sources & sources.wrapping_neg();
                 sources &= !source;
@@ -478,6 +479,14 @@ impl<C: F4Chip> Stm32f4System<C> {
                     crate::bus::IRQ_ADC if self.bus.adc_irq_sample_needed() => {
                         self.scs.nvic.set_line(18, self.bus.adc().irq());
                     }
+                    crate::bus::IRQ_PORTS => {
+                        for (irq, level) in self.bus.port_irqs() {
+                            self.scs.nvic.set_line(irq, level);
+                            if level {
+                                rearm |= source;
+                            }
+                        }
+                    }
                     crate::bus::IRQ_SERIAL if self.bus.serial_irq_sample_needed() => {
                         self.sample_serial_irq_lines();
                     }
@@ -490,7 +499,7 @@ impl<C: F4Chip> Stm32f4System<C> {
                     _ => {}
                 }
             }
-            self.bus.finish_irq_sample();
+            self.bus.finish_irq_sample(rearm);
         }
         if let Some(reason) = self.bus.take_unsupported() {
             self.halt = Some(format!("{reason} at PC {:#010x}", self.cpu.pc()));
@@ -815,6 +824,30 @@ impl<C: F4Chip> Stm32f4System<C> {
         self.sample_irq_lines();
         self.sleep.observe_pending(&self.scs);
         accepted
+    }
+
+    /// Instance connection without AF checks. GPIO chip select is active low.
+    pub fn attach_spi_device(
+        &mut self,
+        id: crate::spi::SpiId,
+        model: crate::spi::SpiDeviceModel,
+        cs: Option<(crate::gpio::PortId, usize)>,
+    ) -> usize {
+        self.bus.attach_spi_device(id, model, cs)
+    }
+    pub fn spi_port(&self, id: crate::spi::SpiId) -> &crate::spi::SpiPort {
+        self.bus.spi_port(id)
+    }
+    /// Instance connection without AF checks.
+    pub fn attach_i2c_device(
+        &mut self,
+        id: crate::i2c::I2cId,
+        model: crate::i2c::I2cDeviceModel,
+    ) -> usize {
+        self.bus.attach_i2c_device(id, model)
+    }
+    pub fn i2c_port(&self, id: crate::i2c::I2cId) -> &crate::i2c::I2cPort {
+        self.bus.i2c_port(id)
     }
     /// Inspect system control state.
     pub fn scs(&self) -> &Scs<C> {

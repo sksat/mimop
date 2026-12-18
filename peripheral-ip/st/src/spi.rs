@@ -232,6 +232,12 @@ impl<I: Generation> Controller<I> {
         self.errors | busy | I::status(self.cr2, self.tx.len(), self.rx.len())
     }
 
+    /// An SR read can complete DR→SR overrun clearing or arm SR→CR1 mode-fault clearing.
+    pub fn poll_status(&self) -> Option<u32> {
+        (!self.ovr_dr_read && self.errors & SR_MODF == 0 && !self.modf_sr_read)
+            .then(|| self.status())
+    }
+
     pub fn irq_line(&self) -> bool {
         let sr = self.status();
         (self.cr2 & CR2_TXEIE != 0 && sr & SR_TXE != 0)

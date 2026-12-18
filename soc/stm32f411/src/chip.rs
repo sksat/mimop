@@ -52,6 +52,14 @@ pub trait F4Chip:
     /// CR, APB1FZ and APB2FZ write masks, in offset order.
     const DBGMCU_WRITABLE: [u32; 3];
 
+    const SPI: &'static [crate::spi::SpiId];
+    fn spi_capabilities(id: crate::spi::SpiId) -> crate::spi::SpiV1Capabilities;
+    fn dma_request_spi_i2c(
+        controller: usize,
+        stream: usize,
+        channel: u32,
+        direction: u32,
+    ) -> Option<dma_map::SerialRequest>;
     fn dma_request_adc(controller: usize, stream: usize, channel: u32, direction: u32) -> bool;
     fn dma_request_usart(
         controller: usize,
@@ -116,6 +124,18 @@ impl F4Chip for Stm32f411 {
     const DBGMCU_IDCODE: u32 = 0x1000_6431;
     const DBGMCU_WRITABLE: [u32; 3] = [0xe7, 0x00e0_1c0f, 0x0007_0001];
 
+    const SPI: &'static [crate::spi::SpiId] = &crate::spi::SpiId::ALL;
+    fn spi_capabilities(_: crate::spi::SpiId) -> crate::spi::SpiV1Capabilities {
+        crate::spi::SpiV1Capabilities::I2S
+    }
+    fn dma_request_spi_i2c(
+        controller: usize,
+        stream: usize,
+        channel: u32,
+        direction: u32,
+    ) -> Option<dma_map::SerialRequest> {
+        dma_map::dma_request_spi_i2c(controller, stream, channel, direction, true)
+    }
     fn dma_request_adc(controller: usize, stream: usize, channel: u32, direction: u32) -> bool {
         dma_map::dma_request_adc(controller, stream, channel, direction)
     }

@@ -21,8 +21,12 @@ use essiun_core::rtt_poller::{RttCapability, RttMemory, RttScanRange};
 use essiun_core::time::Tick;
 use essiun_stm32f411::chip::{F4Chip, Stm32f411};
 use essiun_stm32f411::gpio::{PortId, reg as gpio_reg};
-use essiun_stm32f411::system::Stm32f4System;
 use essiun_stm32f411::usart::{UsartId, bit as usart_bit, reg as usart_reg};
+use essiun_stm32f411::{
+    i2c::{I2cDeviceModel, I2cId, I2cPort},
+    spi::{SpiDeviceModel, SpiId, SpiPort},
+    system::Stm32f4System,
+};
 
 const LED_PIN: u8 = 5;
 const BUTTON_PIN: u8 = 32 + 13;
@@ -40,7 +44,7 @@ pub struct NucleoF411re;
 impl NucleoProfile for NucleoF411re {
     type Chip = Stm32f411;
     const ID: &'static str = "nucleo-f411re";
-    const SCHEMA_VERSION: u32 = 2;
+    const SCHEMA_VERSION: u32 = 3;
 }
 
 pub type NucleoF411reSystem = Nucleo64F4<NucleoF411re>;
@@ -58,6 +62,26 @@ pub struct Nucleo64F4<B: NucleoProfile> {
 }
 
 impl<B: NucleoProfile> Nucleo64F4<B> {
+    /// Instance connection without AF checks. GPIO chip select is active low.
+    pub fn attach_spi_device(
+        &mut self,
+        id: SpiId,
+        model: SpiDeviceModel,
+        cs: Option<(PortId, usize)>,
+    ) -> usize {
+        self.system.attach_spi_device(id, model, cs)
+    }
+    pub fn spi_port(&self, id: SpiId) -> &SpiPort {
+        self.system.spi_port(id)
+    }
+    /// Instance connection without AF checks.
+    pub fn attach_i2c_device(&mut self, id: I2cId, model: I2cDeviceModel) -> usize {
+        self.system.attach_i2c_device(id, model)
+    }
+    pub fn i2c_port(&self, id: I2cId) -> &I2cPort {
+        self.system.i2c_port(id)
+    }
+
     const RTT_RANGE: RttScanRange = RttScanRange {
         sram_base: essiun_stm32f411::memory_map::SRAM_BASE,
         sram_size: B::Chip::SRAM_SIZE,
@@ -611,9 +635,9 @@ mod mmio_tests {
 
         board
             .soc_mut()
-            .cpu_write32(0x4000_5400, 0xcafe_babe)
+            .cpu_write32(0x4000_2800, 0xcafe_babe)
             .unwrap();
-        assert_eq!(board.soc_mut().cpu_read32(0x4000_5400), Ok(0xcafe_babe));
+        assert_eq!(board.soc_mut().cpu_read32(0x4000_2800), Ok(0xcafe_babe));
         assert!(board.lenient_mmio_warnings().is_empty());
     }
 }

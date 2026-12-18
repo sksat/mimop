@@ -1,3 +1,5 @@
+#[path = "../../stm32f411/tests/support/spi_i2c_svd.rs"]
+mod spi_i2c_svd;
 use essiun_stm32f446::{
     dbgmcu::Dbgmcu, nvic, pwr::Pwr, rcc::Rcc, silicon_map::PERIPHERAL_BASES, tim::TimId,
 };
@@ -99,6 +101,19 @@ fn die_map_and_registers() {
             assert_eq!(mask, expected, "{block}.{name} writable");
         }
     }
+    use essiun_stm32f446::{
+        chip::{F4Chip, Stm32f446},
+        i2c::I2cId,
+    };
+    spi_i2c_svd::check(
+        &doc,
+        &mut bases,
+        &Stm32f446::SPI
+            .iter()
+            .map(|id| (id.base(), id.irq()))
+            .collect::<Vec<_>>(),
+        &I2cId::ALL.map(|id| (id.base(), id.ev_irq(), id.er_irq())),
+    );
     bases.sort_unstable();
     assert_eq!(bases, PERIPHERAL_BASES);
     // FPU IRQ 81 is present in RM0390 Table 38 only.

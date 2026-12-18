@@ -15,11 +15,11 @@ fn table_is_sorted_duplicate_free_and_nonzero() {
 
 #[test]
 fn documented_reset_value_spot_checks() {
+    assert_eq!(reset_value(0x4000_5420), None);
+    assert_eq!(reset_value(0x4001_3010), None);
     for (address, expected) in [
         (0x5000_0010, 0x8000_0000), // OTG_FS_GLOBAL.FS_GRSTCTL (RM0383)
         (0x4000_3008, 0x0000_0fff), // IWDG.RLR
-        (0x4000_5420, 0x0000_0002), // I2C1.TRISE, derived from I2C3
-        (0x4001_3010, 0x0000_0007), // SPI1.CRCPR, derived from I2S2ext
     ] {
         assert_eq!(reset_value(address), Some(expected), "{address:#010x}");
     }

@@ -1,0 +1,289 @@
+const RCC: u32 = 0x40023800;
+const SPI: u32 = 0x40013000;
+const PA: u32 = 0x40020000;
+fn w(b: &mut Bus, a: u32, v: u32) {
+    b.write32(&(), a, v).unwrap()
+}
+fn r(b: &mut Bus, a: u32) -> u32 {
+    b.read32(&(), a).unwrap()
+}
+#[test]
+fn gates_reset_and_irq() {
+    let mut sys = System::new(None);
+    sys.bus_mut()
+        .load_flash(0, &[0, 0, 2, 32, 9, 0, 0, 8, 254, 231]);
+    sys.reset().unwrap();
+    for (i, (a, en, bit, irq)) in [
+        (SPI, 68, 12, 35),
+        (0x40003800, 64, 14, 36),
+        (0x40003c00, 64, 15, 51),
+        (0x40013400, 68, 13, 84),
+        (0x40015000, 68, 20, 85),
+        (0x40005400, 64, 21, 31),
+        (0x40005800, 64, 22, 33),
+        (0x40005c00, 64, 23, 72),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        if i == SPI_COUNT && i == 4 {
+            continue;
+        }
+        let b = sys.bus_mut();
+        assert_eq!(r(b, a + 8), 0);
+        w(b, RCC + en, 1 << bit);
+        assert_eq!(r(b, a + 1020), 0);
+        if i < 5 {
+            assert_eq!(r(b, a + 8), 2);
+            w(b, a + 28, 1 << 11);
+            assert_eq!(b.take_unsupported().is_some(), i != 3 || SPI_COUNT == 5);
+            w(b, a + 28, 0);
+            w(b, a, 0x354);
+            w(b, a + 4, 128);
+        } else {
+            w(b, a + 36, 7);
+            assert_eq!(r(b, a + 36), 7);
+            w(b, a + 28, 1);
+            w(b, a + 4, 0x310);
+            w(b, a, 0x101);
+        }
+        sys.run_until(Tick(sys.current_tick().0 + 4));
+        assert!(sys.scs().nvic.is_pending(irq), "{irq}");
+        if i >= 5 {
+            r(sys.bus_mut(), a + 20);
+            w(sys.bus_mut(), a + 16, 0xa0);
+            sys.run_until(Tick(sys.current_tick().0 + 21));
+            assert!(sys.scs().nvic.is_pending(irq + 1));
+        }
+        let b = sys.bus_mut();
+        w(b, RCC + en - 32, 1 << bit);
+        w(b, a, 1);
+        w(b, RCC + en - 32, 0);
+        assert_eq!(r(b, a), 0);
+        w(b, RCC + en, 0);
+    }
+}
+#[test]
+fn chip_select_and_clock() {
+    let mut b = Bus::new(None);
+    b.attach_spi_device(SpiId::One, SpiDeviceModel::Loopback, Some((PortId::A, 4)));
+    w(&mut b, RCC + 48, 1);
+    w(&mut b, RCC + 68, 4096);
+    w(&mut b, RCC + 8, 4 << 13);
+    w(&mut b, PA + 20, 16);
+    w(&mut b, PA, 256);
+    assert!(!b.spi_port(SpiId::One).devices()[0].selected);
+    w(&mut b, PA + 24, 16 << 16);
+    w(&mut b, SPI, 0xb54);
+    b.write16(&(), SPI + 12, 0x4567).unwrap();
+    b.set_now(Tick(255));
+    assert_eq!(r(&mut b, SPI + 8) & 1, 0);
+    b.set_now(Tick(256));
+    w(&mut b, PA + 24, 16);
+    assert_eq!(b.read16(&(), SPI + 12).unwrap(), 0x4567);
+    w(&mut b, PA + 4, 16);
+    assert!(b.spi_port(SpiId::One).devices()[0].selected);
+    b.gpio_mut(PortId::A).set_external(4, Some(true));
+    assert!(!b.spi_port(SpiId::One).devices()[0].selected);
+    w(&mut b, PA + 4, 0);
+    b.gpio_mut(PortId::A).set_external(4, None);
+    w(&mut b, RCC + 16, 1);
+    assert!(b.spi_port(SpiId::One).devices()[0].selected);
+}
+#[test]
+fn dma_routes() {
+    let cases = [
+        (0, 0, 1, 0, I2cId::One.base() + 16),
+        (0, 1, 0, 1, I2cId::One.base() + 16),
+        (0, 5, 1, 0, I2cId::One.base() + 16),
+        (0, 6, 1, 1, I2cId::One.base() + 16),
+        (0, 7, 1, 1, I2cId::One.base() + 16),
+        (0, 2, 7, 0, I2cId::Two.base() + 16),
+        (0, 3, 7, 0, I2cId::Two.base() + 16),
+        (0, 7, 7, 1, I2cId::Two.base() + 16),
+        (0, 1, 1, 0, I2cId::Three.base() + 16),
+        (0, 2, 3, 0, I2cId::Three.base() + 16),
+        (0, 4, 3, 1, I2cId::Three.base() + 16),
+        (0, 5, 6, 1, I2cId::Three.base() + 16),
+        (1, 0, 3, 0, SpiId::One.base() + 12),
+        (1, 2, 2, 1, SpiId::One.base() + 12),
+        (1, 2, 3, 0, SpiId::One.base() + 12),
+        (1, 3, 3, 1, SpiId::One.base() + 12),
+        (1, 5, 3, 1, SpiId::One.base() + 12),
+        (0, 3, 0, 0, SpiId::Two.base() + 12),
+        (0, 4, 0, 1, SpiId::Two.base() + 12),
+        (0, 0, 0, 0, SpiId::Three.base() + 12),
+        (0, 2, 0, 0, SpiId::Three.base() + 12),
+        (0, 5, 0, 1, SpiId::Three.base() + 12),
+        (0, 7, 0, 1, SpiId::Three.base() + 12),
+        (1, 0, 4, 0, SpiId::Four.base() + 12),
+        (1, 1, 4, 1, SpiId::Four.base() + 12),
+        (1, 3, 5, 0, SpiId::Four.base() + 12),
+        (1, 4, 4, 0, SpiId::Four.base() + 12),
+        (1, 4, 5, 1, SpiId::Four.base() + 12),
+        (1, 3, 2, 0, SpiId::Five.base() + 12),
+        (1, 4, 2, 1, SpiId::Five.base() + 12),
+        (1, 5, 5, 1, SpiId::Five.base() + 12),
+        (1, 5, 7, 0, SpiId::Five.base() + 12),
+        (1, 6, 7, 1, SpiId::Five.base() + 12),
+    ];
+    for c in 0..2 {
+        for s in 0..8 {
+            for h in 0..8 {
+                for d in 0..3 {
+                    let expected = cases
+                        .iter()
+                        .find(|&&(a, b, e, f, _)| (a, b, e, f) == (c, s, h, d))
+                        .map(|x| x.4)
+                        .filter(|&dr| {
+                            SPI_COUNT == 5
+                                || !(dr == 0x4001500c
+                                    || matches!(
+                                        (c, s, h),
+                                        (0, 1, 0) | (0, 5, 6) | (1, 2, 2) | (1, 4, 4)
+                                    ))
+                        });
+                    assert_eq!(
+                        Chip::dma_request_spi_i2c(c, s, h, d).map(|x| x.dr()),
+                        expected
+                    );
+                }
+            }
+        }
+    }
+}
+#[test]
+fn dma_requires_the_matching_dr() {
+    for (base, ch, wrong) in [(0x40026410, 3, SPI + 8), (0x40026010, 1, 0x40005810)] {
+        let mut b = Bus::new(None);
+        w(&mut b, RCC + 48, 0x600000);
+        w(&mut b, base + 4, 4);
+        w(&mut b, base + 8, wrong);
+        w(&mut b, base + 12, 0x20000000);
+        w(&mut b, base, ch << 25 | 1);
+        assert!(b.take_unsupported().unwrap().contains("peripheral address"));
+    }
+}
+
+#[test]
+fn restore_during_frame_and_address() {
+    use essiun_core::state::SaveState;
+    let mut sys = System::new(None);
+    sys.bus_mut()
+        .load_flash(0, &[0, 0, 2, 32, 9, 0, 0, 8, 254, 231]);
+    sys.reset().unwrap();
+    sys.attach_spi_device(SpiId::One, SpiDeviceModel::Loopback, None);
+    sys.attach_i2c_device(I2cId::One, I2cDeviceModel::register_file(0x50));
+    let i = I2cId::One.base();
+    let b = sys.bus_mut();
+    w(b, RCC + 64, 1 << 21);
+    w(b, RCC + 68, 1 << 12);
+    w(b, i + 28, 8);
+    w(b, i, 257);
+    sys.run_until(Tick(16));
+    let b = sys.bus_mut();
+    assert_eq!(r(b, i + 20), 1);
+    w(b, i + 16, 160);
+    w(b, SPI, 0x354);
+    w(b, SPI + 12, 123);
+    sys.run_until(Tick(40));
+    let mut copy = System::new(None);
+    copy.restore_state(&sys.save_state().unwrap()).unwrap();
+    for machine in [&mut sys, &mut copy] {
+        machine.run_until(Tick(80));
+        assert_eq!(r(machine.bus_mut(), SPI + 12), 123);
+        machine.run_until(Tick(160));
+        assert_eq!(r(machine.bus_mut(), i + 20), 2);
+    }
+    assert!(sys.save_state().unwrap() == copy.save_state().unwrap());
+}
+
+#[test]
+fn tx_dma_waits_for_addr_clear_on_divided_apb1() {
+    let mut bus = Bus::new(None);
+    bus.attach_i2c_device(I2cId::One, I2cDeviceModel::eeprom24(0x50, 256, 8, 1));
+    let i = I2cId::One.base();
+    w(&mut bus, RCC + 48, 1 << 21);
+    w(&mut bus, RCC + 64, 1 << 21);
+    w(&mut bus, RCC + 8, 4 << 10);
+    w(&mut bus, 0x20000000, 0x5a02);
+    let s = 0x40026010 + 6 * 24;
+    w(&mut bus, s + 4, 2);
+    w(&mut bus, s + 8, i + 16);
+    w(&mut bus, s + 12, 0x20000000);
+    w(&mut bus, s, 0x2000441);
+    w(&mut bus, i + 28, 1);
+    w(&mut bus, i + 4, 0x808);
+    w(&mut bus, i, 257);
+    bus.set_now(Tick(4));
+    assert_eq!(r(&mut bus, i + 20), 1);
+    w(&mut bus, i + 16, 160);
+    bus.set_now(Tick(40));
+    assert_eq!(r(&mut bus, i + 20), 2);
+    assert_eq!(r(&mut bus, s + 4), 2);
+    r(&mut bus, i + 24);
+    assert_eq!(r(&mut bus, s + 4), 0);
+    bus.set_now(Tick(112));
+    let I2cDeviceModel::Eeprom24 { memory, .. } = &bus.i2c_port(I2cId::One).devices()[0] else {
+        panic!()
+    };
+    assert_eq!(memory[2], 0x5a);
+    w(&mut bus, i, 3);
+    assert!(bus.take_unsupported().unwrap().contains("SMBus"));
+}
+
+#[test]
+fn warm_reset_keeps_devices_and_resolves_cs_again() {
+    let mut sys = System::new(None);
+    sys.bus_mut()
+        .load_flash(0, &[0, 0, 2, 32, 9, 0, 0, 8, 254, 231]);
+    sys.reset().unwrap();
+    sys.attach_spi_device(
+        SpiId::One,
+        SpiDeviceModel::register_file(),
+        Some((PortId::B, 6)),
+    );
+    sys.attach_i2c_device(I2cId::Three, I2cDeviceModel::register_file(0x50));
+    let pb = PA + 0x400;
+    let b = sys.bus_mut();
+    w(b, RCC + 48, 2);
+    w(b, RCC + 68, 1 << 12);
+    w(b, pb, 1 << 12);
+    w(b, SPI, 0x354);
+    w(b, SPI + 12, 2);
+    w(b, SPI + 12, 0xab);
+    sys.run_until(Tick(128));
+    w(sys.bus_mut(), pb + 20, 64);
+    assert!(!sys.spi_port(SpiId::One).devices()[0].selected);
+    sys.reset().unwrap();
+    let device = &sys.spi_port(SpiId::One).devices()[0];
+    assert_eq!(device.cs, Some(22));
+    assert!(device.selected);
+    let SpiDeviceModel::RegisterFile { regs, command } = &device.model else {
+        panic!()
+    };
+    assert_eq!(regs[0][2], 0xab);
+    assert!(command.is_none());
+    assert_eq!(sys.i2c_port(I2cId::Three).devices().len(), 1);
+}
+
+#[test]
+fn gating_completes_only_the_active_spi_frame() {
+    let mut bus = Bus::new(None);
+    bus.attach_spi_device(SpiId::One, SpiDeviceModel::Loopback, None);
+    w(&mut bus, RCC + 68, 1 << 12);
+    w(&mut bus, SPI, 0x354);
+    w(&mut bus, SPI + 12, 1);
+    w(&mut bus, SPI + 12, 2);
+    bus.set_now(Tick(32));
+    w(&mut bus, RCC + 68, 0);
+    assert_eq!(bus.next_event(), Some(Tick(64)));
+    bus.set_now(Tick(128));
+    assert_eq!(bus.next_event(), None);
+    assert_eq!(r(&mut bus, SPI + 12), 0);
+    w(&mut bus, RCC + 68, 1 << 12);
+    assert_eq!(r(&mut bus, SPI + 12), 1);
+    assert_eq!(bus.next_event(), Some(Tick(192)));
+    bus.set_now(Tick(192));
+    assert_eq!(r(&mut bus, SPI + 12), 2);
+}

@@ -102,6 +102,7 @@ pub fn mode_fault_clears_on_sr_then_cr1<I: Generation>(mut spi: Controller<I>) {
     spi.write(CR1, MASTER & !CR1_SSI, !0, Tick(0));
     assert!(spi.irq_line());
     assert_eq!(spi.read(CR1, Tick(0)) & (CR1_MSTR | CR1_SPE), 0);
+    assert_eq!(spi.poll_status(), None);
     assert_eq!(spi.read(SR, Tick(0)) & SR_MODF, SR_MODF);
     spi.write(CR1, MASTER, !0, Tick(0));
     assert!(!spi.irq_line());
@@ -121,6 +122,7 @@ pub fn overrun_preserves_oldest_until_dr_then_sr<I: Generation>(mut spi: Control
     assert_eq!(spi.read(SR, now) & SR_OVR, SR_OVR);
     assert_eq!(spi.read_lanes(DR, 0xff, now), 1);
     assert!(spi.irq_line());
+    assert_eq!(spi.poll_status(), None);
     assert_eq!(spi.read(SR, now) & SR_OVR, 0);
     assert!(!spi.irq_line());
 }

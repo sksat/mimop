@@ -287,6 +287,8 @@ fn every_rcc_peripheral_id_targets_its_own_block() {
             essiun_stm32f411::rcc::PeripheralBlock::Gpio(port) => {
                 assert_eq!(port.peripheral_id(), id);
             }
+            essiun_stm32f411::rcc::PeripheralBlock::Spi(spi) => assert_eq!(spi.peripheral_id(), id),
+            essiun_stm32f411::rcc::PeripheralBlock::I2c(i2c) => assert_eq!(i2c.peripheral_id(), id),
             essiun_stm32f411::rcc::PeripheralBlock::Usart(usart) => {
                 assert_eq!(usart.peripheral_id(), id);
             }
@@ -315,7 +317,7 @@ fn every_rcc_peripheral_id_targets_its_own_block() {
         }
     }
     assert_eq!(
-        PortId::ALL.len() + UsartId::ALL.len() + 1 + 1 + 1 + 8 + 2,
+        PortId::ALL.len() + UsartId::ALL.len() + 5 + 3 + 1 + 1 + 1 + 8 + 2,
         PeripheralId::ALL.len()
     );
 }

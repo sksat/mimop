@@ -75,7 +75,7 @@ fn undefined_instruction_delivers_or_escalates_and_policy_halts() {
 fn unmapped_load_is_precise_busfault_and_real_unmodelled_peripheral_halts() {
     for (address, unmodelled) in [
         (0x6000_0000, false),
-        (0x4001_3000, true),
+        (0x4000_3400, true),
         (0x5000_1000, true),
         (0x4002_6800, false),
     ] {

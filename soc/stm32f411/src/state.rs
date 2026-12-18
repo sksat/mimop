@@ -9,7 +9,7 @@ use essiun_stm32_mainline::{scs::Scs, sleep::SleepState};
 
 pub type Stm32f411State = Stm32f4State<Stm32f411>;
 
-pub const STM32F411_STATE_SCHEMA_VERSION: u32 = 2;
+pub const STM32F411_STATE_SCHEMA_VERSION: u32 = 3;
 
 #[derive(serde::Serialize, serde::Deserialize)]
 #[serde(bound = "")]
@@ -39,10 +39,10 @@ mod lenient_state_tests {
         source.set_mmio_policy(MmioPolicy::Lenient);
         let mut state = source.to_state().unwrap();
         let valid = LenientMmioWarningState {
-            block_name: "I2C1".into(),
-            block_base: 0x4000_5400,
-            address: 0x4000_5400,
-            first_address: 0x4000_5400,
+            block_name: "RTC".into(),
+            block_base: 0x4000_2800,
+            address: 0x4000_2800,
+            first_address: 0x4000_2800,
             direction: MmioAccessDirection::Read,
             width: 4,
             first_tick: 1,

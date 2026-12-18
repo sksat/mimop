@@ -7,7 +7,7 @@ use essiun_stm32f446::{
 mod stm32_glue;
 
 fn check(system: &System, expected: &str) {
-    assert_eq!(STM32F446_STATE_SCHEMA_VERSION, 1);
+    assert_eq!(STM32F446_STATE_SCHEMA_VERSION, 2);
     let bytes = system.save_state().unwrap();
     let hash = firmware_fingerprint(&state_payload_bytes(&bytes).unwrap())
         .iter()
@@ -23,7 +23,7 @@ fn check(system: &System, expected: &str) {
 fn default_payload_hash() {
     check(
         &System::new(None),
-        "7942b8f0c25e9b05d456e036537e9ed78a22b47c7a01686cebf640c5970c2a02",
+        "7674d8e0a7e7211758e817563c3126d727eaabd5131345dfbcb643a747a0a61e",
     );
 }
 
@@ -39,7 +39,7 @@ fn exercised_payload_hash() {
     system.run_until(essiun_core::time::Tick(100));
     check(
         &system,
-        "20014051e0a169d01f3e6d12a318e4fbdd47c36004212c4acb452e0b652522bd",
+        "b81b0362ca645b396212ef0d5d12eae5d2dfb5dcecc8ee2002362c037f1f2071",
     );
 }
 
@@ -54,11 +54,11 @@ fn lenient_payload_hash() {
     system.reset().unwrap();
     system.set_mmio_policy(essiun_core::board::MmioPolicy::Lenient);
     system.cpu_mut().r[0] = 0x1234_5678;
-    system.cpu_mut().r[1] = 0x4000_5400;
+    system.cpu_mut().r[1] = 0x4000_2800;
     assert!(system.step_one());
     system.bus_mut().load_flash(0x40, &0x6808u16.to_le_bytes());
     system.cpu_mut().set_pc(0x0800_0040);
-    system.cpu_mut().r[1] = 0x4000_5404;
+    system.cpu_mut().r[1] = 0x4000_2804;
     assert!(system.step_one());
     let warnings = system.lenient_mmio_warnings();
     assert_eq!(warnings.len(), 2);
@@ -74,7 +74,7 @@ fn lenient_payload_hash() {
     );
     check(
         &system,
-        "29152da377bec3269570e66543f88ff3dc066bb21937cab8035aaf721a603317",
+        "32292d3eaf21d207bc21c1f2eebb4178347f0348e6382d68516fc934743567d9",
     );
 }
 
@@ -112,6 +112,6 @@ fn glue_payload_hash() {
     assert_eq!(scs.nvic_priority[71], 0xb0);
     check(
         &system,
-        "36a199569b774a6ee3e80db761af2bdf3134e2b6b810e4763a7abd7a286a2dc3",
+        "5ae85c6c3f97c307a8d9155826766c8e17550e999c8ac7837da472f720903601",
     );
 }

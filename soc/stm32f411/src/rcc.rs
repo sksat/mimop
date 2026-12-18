@@ -98,6 +98,14 @@ pub enum PeripheralId {
     Dma2,
     /// ADC1.
     Adc1,
+    Spi1,
+    Spi2,
+    Spi3,
+    Spi4,
+    Spi5,
+    I2c1,
+    I2c2,
+    I2c3,
     /// USART1.
     Usart1,
     /// USART2.
@@ -128,7 +136,7 @@ pub enum PeripheralId {
 
 impl PeripheralId {
     /// Bus order of modelled reset and gate lines.
-    pub const ALL: [Self; 22] = [
+    pub const ALL: [Self; 30] = [
         Self::GpioA,
         Self::GpioB,
         Self::GpioC,
@@ -138,6 +146,14 @@ impl PeripheralId {
         Self::Dma1,
         Self::Dma2,
         Self::Adc1,
+        Self::Spi1,
+        Self::Spi2,
+        Self::Spi3,
+        Self::Spi4,
+        Self::Spi5,
+        Self::I2c1,
+        Self::I2c2,
+        Self::I2c3,
         Self::Usart1,
         Self::Usart2,
         Self::Usart6,
@@ -166,6 +182,14 @@ impl PeripheralId {
             Self::Dma1 => PeripheralBlock::Dma(0),
             Self::Dma2 => PeripheralBlock::Dma(1),
             Self::Adc1 => PeripheralBlock::Adc1,
+            Self::Spi1 => PeripheralBlock::Spi(crate::spi::SpiId::One),
+            Self::Spi2 => PeripheralBlock::Spi(crate::spi::SpiId::Two),
+            Self::Spi3 => PeripheralBlock::Spi(crate::spi::SpiId::Three),
+            Self::Spi4 => PeripheralBlock::Spi(crate::spi::SpiId::Four),
+            Self::Spi5 => PeripheralBlock::Spi(crate::spi::SpiId::Five),
+            Self::I2c1 => PeripheralBlock::I2c(crate::i2c::I2cId::One),
+            Self::I2c2 => PeripheralBlock::I2c(crate::i2c::I2cId::Two),
+            Self::I2c3 => PeripheralBlock::I2c(crate::i2c::I2cId::Three),
             Self::Usart1 => PeripheralBlock::Usart(UsartId::One),
             Self::Usart2 => PeripheralBlock::Usart(UsartId::Two),
             Self::Usart6 => PeripheralBlock::Usart(UsartId::Six),
@@ -190,6 +214,8 @@ pub enum PeripheralBlock {
     Dma(usize),
     /// GPIO port.
     Gpio(crate::gpio::PortId),
+    Spi(crate::spi::SpiId),
+    I2c(crate::i2c::I2cId),
     /// USART instance.
     Usart(crate::usart::UsartId),
     /// System configuration controller.
@@ -601,6 +627,14 @@ impl<C: F4Chip> F4Rcc<C> {
             PeripheralId::Dma1 => (0x30 / 4, 21),
             PeripheralId::Dma2 => (0x30 / 4, 22),
             PeripheralId::Adc1 => (0x44 / 4, 8),
+            PeripheralId::Spi1 => (0x44 / 4, 12),
+            PeripheralId::Spi2 => (0x40 / 4, 14),
+            PeripheralId::Spi3 => (0x40 / 4, 15),
+            PeripheralId::Spi4 => (0x44 / 4, 13),
+            PeripheralId::Spi5 => (0x44 / 4, 20),
+            PeripheralId::I2c1 => (0x40 / 4, 21),
+            PeripheralId::I2c2 => (0x40 / 4, 22),
+            PeripheralId::I2c3 => (0x40 / 4, 23),
             PeripheralId::Usart2 => (0x40 / 4, 17),
             PeripheralId::Usart1 => (0x44 / 4, 4),
             PeripheralId::Usart6 => (0x44 / 4, 5),

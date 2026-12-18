@@ -9,7 +9,7 @@ const RP2350_TBMAN: u32 = 0x4016_0000;
 const I2C1: u32 = 0x4000_5400;
 const WARNING: &str = "warning: lenient MMIO: unmodelled register 0x4006c000 in TBMAN (0x4006c000) treated as a plain register; first access: read32 at 0x4006c000, tick 1, pc 0x20000042";
 const RP2350_WARNING: &str = "warning: lenient MMIO: unmodelled register 0x40160000 in TBMAN (0x40160000) treated as a plain register; first access: read32 at 0x40160000, tick 1, pc 0x20000042";
-const NUCLEO_WARNING: &str = "warning: lenient MMIO: unmodelled register 0x40005400 in I2C1 (0x40005400) treated as a plain register; first access: read32 at 0x40005400, tick 1, pc 0x08000042";
+const NUCLEO_WARNING: &str = "warning: lenient MMIO: unmodelled register 0x40002800 in RTC (0x40002800) treated as a plain register; first access: read32 at 0x40002800, tick 1, pc 0x08000042";
 
 #[derive(Clone, Copy)]
 enum Firmware {
@@ -44,7 +44,7 @@ fn nucleo_loop_elf() -> Vec<u8> {
         NUCLEO_LOAD_ADDR,
         0x2002_0000,
         &[0x4901, 0x6808, 0xe7fe, 0x0000],
-        &[I2C1],
+        &[0x4000_2800],
     )
 }
 
@@ -241,7 +241,7 @@ fn nucleo_strict_halts_and_lenient_runs_with_a_register_warning() {
     let strict = run(&["run", elf, "--board", "nucleo-f411re", "--steps", "2"]);
     assert_eq!(strict.status.code(), Some(1), "{}", stderr(&strict));
     assert!(
-        stderr(&strict).contains("unmodelled silicon address 0x40005400"),
+        stderr(&strict).contains("unmodelled silicon address 0x40002800"),
         "{}",
         stderr(&strict)
     );
