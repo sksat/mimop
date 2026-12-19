@@ -82,7 +82,7 @@ impl Stm32l476Bus {
         }
     }
     pub(super) fn dma_deadline(&self) -> Option<Tick> {
-        let ready = self.timer_requests != [0; TimId::ALL.len()]
+        let ready = self.timer_requests.pending()
             || (0..2).any(|d| {
                 self.controller_clocked(d)
                     && (0..7).any(|ch| self.dma[d].serviceable(ch, self.request(d, ch)))
@@ -97,7 +97,7 @@ impl Stm32l476Bus {
         for d in 0..2 {
             dma_channel::service(self, d);
         }
-        self.timer_requests = [0; TimId::ALL.len()];
+        self.timer_requests.clear();
     }
     pub(super) fn sample_dma(&self, nvic: &mut Nvic) {
         for (d, irqs) in dma_map::IRQ.into_iter().enumerate() {
@@ -133,7 +133,7 @@ impl ChannelDmaPort<7> for Stm32l476Bus {
             }
             Some(Tx(id)) => self.usart(id).tx_enabled() && self.usart(id).tx_dma_request(),
             Some(Rx(id)) => self.usart(id).rx_enabled() && self.usart(id).rx_dma_request(),
-            Some(Timer(id, mask)) => self.timer_requests[id.index()] & mask != 0,
+            Some(Timer(id, mask)) => self.timer_requests.is_requested(id.index(), mask),
             req => {
                 self.adc_enabled()
                     && req

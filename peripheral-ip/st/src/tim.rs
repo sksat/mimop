@@ -3,6 +3,8 @@
 use crate::merge;
 use essiun_core::time::Tick;
 mod capture;
+mod dma_request;
+pub use dma_request::TimDmaRequests;
 mod output;
 
 /// Poll deadline arithmetic exceeded the virtual tick range.

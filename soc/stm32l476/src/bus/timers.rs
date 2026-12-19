@@ -1,31 +1,5 @@
 use super::*;
 use crate::{af::TIMERS, tim::reg::*};
-const CCDS: u32 = 1 << 3;
-const UDE_SHIFT: u32 = 8;
-const UPDATE: u32 = 1;
-const COMPARE: u32 = 0x1e;
-
-fn requests(t: &Tim) -> u32 {
-    (t.peek(DIER) >> UDE_SHIFT) & (UPDATE | COMPARE)
-}
-fn events(t: &Tim) -> u32 {
-    let mask = requests(t);
-    if mask != 0 && t.peek(CR2) & CCDS != 0 {
-        UPDATE
-    } else {
-        mask
-    }
-}
-fn pulses(t: &Tim, flags: u32) -> u8 {
-    let mask = if t.peek(CR2) & CCDS != 0 && flags & UPDATE != 0 {
-        UPDATE | COMPARE
-    } else if t.peek(CR2) & CCDS != 0 {
-        0
-    } else {
-        flags
-    };
-    (mask & requests(t)) as u8
-}
 
 #[derive(Clone, Copy, Default)]
 pub(super) struct TimerSet(u16);
@@ -73,7 +47,7 @@ impl Stm32l476Bus {
             .flat_map(|id| {
                 let t = self.tim(id);
                 let route = &self.timer_cache.outputs[id.index()];
-                let mask = events(t);
+                let mask = t.dma_events();
                 let due = if mask == 0 {
                     t.next_event()
                 } else {
@@ -92,11 +66,11 @@ impl Stm32l476Bus {
         for id in self.timer_cache.enabled {
             let i = id.index();
             let t = &mut self.tim[i];
-            let changed = if events(t) == 0 {
+            let changed = if t.dma_events() == 0 {
                 t.sync(self.now)
             } else {
                 let flags = t.sync_events(self.now);
-                self.timer_requests[i] |= pulses(t, flags);
+                self.timer_requests.latch(i, t.dma_pulses(flags));
                 flags != 0
             };
             if changed && t.peek(DIER) & 0xff != 0 {
@@ -178,16 +152,7 @@ impl Stm32l476Bus {
             self.unsupported = Some(format!("STM32L476 TIM{} {reason}", id.number()));
         }
         if off == EGR {
-            const UDIS: u32 = 1 << 1;
-            const URS: u32 = 1 << 2;
-            let flags = v
-                & lanes
-                & if t.peek(CR1) & (UDIS | URS) == 0 {
-                    UPDATE | COMPARE
-                } else {
-                    COMPARE
-                };
-            self.timer_requests[i] |= pulses(t, flags);
+            self.timer_requests.latch(i, t.egr_dma_pulses(v & lanes));
         }
         if matches!(off, CCMR1 | CCMR2 | CCER | SMCR) {
             self.rebuild_timer_inputs();
@@ -224,7 +189,8 @@ impl Stm32l476Bus {
             let captured = t.capture_events(ch, high, self.now);
             if captured != 0 {
                 self.dirty.tim.insert(id);
-                self.timer_requests[i] |= pulses(t, u32::from(captured) << 1);
+                self.timer_requests
+                    .latch(i, t.dma_pulses(u32::from(captured) << 1));
             }
         }
     }

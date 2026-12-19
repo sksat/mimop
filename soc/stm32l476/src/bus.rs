@@ -25,7 +25,7 @@ use essiun_core::{
     state::{RestoreState, StateError},
     time::Tick,
 };
-use essiun_st_ip::{dma_channel::ChannelDma, dma_cselr::DmaCselr};
+use essiun_st_ip::{dma_channel::ChannelDma, dma_cselr::DmaCselr, tim::TimDmaRequests};
 use std::cell::Cell;
 
 // STM32L476.svd CR, APB1_FZR1/2, APB2_FZR. No debugger advances virtual time while halted.
@@ -49,7 +49,7 @@ pub struct Stm32l476Bus {
     tim: [Tim; TimId::ALL.len()],
     #[serde(skip)]
     timer_cache: TimerCache,
-    timer_requests: [u8; TimId::ALL.len()],
+    timer_requests: TimDmaRequests<{ TimId::ALL.len() }>,
     dma: [ChannelDma<7>; 2],
     cselr: [DmaCselr; 2],
     links: spi_i2c::Links,
@@ -126,7 +126,7 @@ impl Stm32l476Bus {
             adc: Default::default(),
             tim: TimId::ALL.map(Tim::new),
             timer_cache: TimerCache::default(),
-            timer_requests: [0; TimId::ALL.len()],
+            timer_requests: TimDmaRequests::default(),
             dma: std::array::from_fn(|_| ChannelDma::new()),
             cselr: [DmaCselr::new(); 2],
             links: spi_i2c::Links::new(),
@@ -285,7 +285,7 @@ impl Stm32l476Bus {
                 u.sync(t);
             }
             self.route_tx();
-            if dma_due || self.timer_requests != [0; TimId::ALL.len()] {
+            if dma_due || self.timer_requests.pending() {
                 self.service_dma();
             }
             if clock_event {
@@ -384,7 +384,7 @@ impl Stm32l476Bus {
                 let (en, bit) = id.gate();
                 if off + (AHB1ENR - AHB1RSTR) == en && reset & (1 << bit) != 0 {
                     self.tim[id.index()].reset(self.now);
-                    self.timer_requests[id.index()] = 0;
+                    self.timer_requests.reset(id.index());
                 }
             }
             self.rebuild_timer_inputs();
@@ -422,7 +422,7 @@ impl RestoreState for Stm32l476Bus {
             .iter()
             .zip(TimId::ALL)
             .any(|(t, id)| !t.valid_saved_state(id))
-            || self.timer_requests.iter().any(|r| r & !0x1f != 0)
+            || !self.timer_requests.is_valid()
             || self.flash.len() != m::FLASH_SIZE as usize
             || self.sram.len() != m::SRAM_SIZE as usize
             || !self.rcc.valid(self.now)
