@@ -37,12 +37,12 @@ fn pll_uses_undivided_hsi_and_encoded_r_divisor() {
     ] {
         r.write(
             reg::PLLCFGR,
-            1 | (8 << 8) | (1 << 28) | (encoding << 29),
+            2 | (8 << 8) | (1 << 28) | (encoding << 29),
             u32::MAX,
         );
         assert_eq!(r.pll_hz(), expected, "PLLR={encoding}");
     }
-    r.write(reg::PLLCFGR, 1 | (8 << 8) | (1 << 28), u32::MAX);
+    r.write(reg::PLLCFGR, 2 | (8 << 8) | (1 << 28), u32::MAX);
     r.write(reg::CR, 0x0100_0500, u32::MAX);
     assert_eq!(r.read(reg::CR) & (1 << 25), 0);
 }
@@ -51,12 +51,12 @@ fn pll_uses_undivided_hsi_and_encoded_r_divisor() {
 fn pll_n_and_input_ranges_reject_invalid_configurations() {
     let mut r = Rcc::new(None);
     for n in [0, 7, 87, 127] {
-        r.write(reg::PLLCFGR, 1 | (n << 8) | (1 << 28) | (1 << 29), u32::MAX);
+        r.write(reg::PLLCFGR, 2 | (n << 8) | (1 << 28) | (1 << 29), u32::MAX);
         assert_eq!(r.pll_hz(), None, "PLLN={n}");
     }
     r.write(
         reg::PLLCFGR,
-        1 | (6 << 4) | (24 << 8) | (1 << 28) | (7 << 29),
+        2 | (6 << 4) | (24 << 8) | (1 << 28) | (7 << 29),
         u32::MAX,
     );
     assert_eq!(r.pll_hz(), None);
@@ -65,7 +65,7 @@ fn pll_n_and_input_ranges_reject_invalid_configurations() {
 #[test]
 fn pll_p_and_q_fields_do_not_feed_sysclk() {
     let mut r = Rcc::new(None);
-    let base = 1 | (8 << 8) | (1 << 28) | (1 << 29);
+    let base = 2 | (8 << 8) | (1 << 28) | (1 << 29);
     r.write(reg::PLLCFGR, base, u32::MAX);
     assert_eq!(r.pll_hz(), Some(64_000_000));
     r.write(reg::PLLCFGR, base | (3 << 17) | (4 << 25), u32::MAX);
@@ -86,7 +86,7 @@ fn sixty_four_mhz_switch_updates_usart_and_systick_timebase() {
     let reset_period_ps = systick_ticks * 1_000_000_000_000 / s.bus_mut().hclk_hz() as u64;
     let b = s.bus_mut();
     b.write32(&(), 0x4002_2000, 0x602).unwrap();
-    b.write32(&(), 0x4002_100c, 0x3000_0801).unwrap();
+    b.write32(&(), 0x4002_100c, 0x3000_0802).unwrap();
     b.write32(&(), 0x4002_1000, 0x0100_0500).unwrap();
     b.write32(&(), 0x4002_1008, 2 | (5 << 12)).unwrap();
     assert_eq!(b.hclk_hz(), 64_000_000);
@@ -106,7 +106,7 @@ fn hsi_divider_pll_switch_and_apb_prescaler() {
     assert_eq!(b.hclk_hz(), 8_000_000);
     b.write32(&(), 0x4002_1000, 0x500).unwrap();
     b.write32(&(), 0x4002_2000, 0x602).unwrap();
-    b.write32(&(), 0x4002_100c, 0x3000_0801).unwrap();
+    b.write32(&(), 0x4002_100c, 0x3000_0802).unwrap();
     b.write32(&(), 0x4002_1000, 0x0100_0500).unwrap();
     assert_ne!(b.read32(&(), 0x4002_1000).unwrap() & (1 << 25), 0);
     b.write32(&(), 0x4002_1008, 2 | 4 << 12).unwrap();
@@ -118,7 +118,7 @@ fn hsi_divider_pll_switch_and_apb_prescaler() {
 #[test]
 fn invalid_pll_and_unsupported_clock_source() {
     let mut b = Stm32g071Bus::new(None);
-    b.write32(&(), 0x4002_100c, 0x1000_0101).unwrap();
+    b.write32(&(), 0x4002_100c, 0x1000_0102).unwrap();
     b.write32(&(), 0x4002_1000, 0x0100_0500).unwrap();
     assert_eq!(b.read32(&(), 0x4002_1000).unwrap() & (1 << 25), 0);
     b.write32(&(), 0x4002_1054, 1 << 2).unwrap();
@@ -128,7 +128,7 @@ fn invalid_pll_and_unsupported_clock_source() {
 #[test]
 fn latency_violation_halts() {
     let mut b = Stm32g071Bus::new(None);
-    b.write32(&(), 0x4002_100c, 0x3000_0801).unwrap();
+    b.write32(&(), 0x4002_100c, 0x3000_0802).unwrap();
     b.write32(&(), 0x4002_1000, 0x0100_0500).unwrap();
     b.write32(&(), 0x4002_1008, 2).unwrap();
     assert!(b.halt_reason().unwrap().contains("FLASH latency"));
@@ -140,8 +140,31 @@ fn range_two_rejects_hclk_above_sixteen_mhz() {
     b.write32(&(), 0x4002_103c, 1 << 28).unwrap();
     b.write32(&(), 0x4000_7000, 2 << 9).unwrap();
     b.write32(&(), 0x4002_2000, 0x602).unwrap();
-    b.write32(&(), 0x4002_100c, 0x3000_0801).unwrap();
+    b.write32(&(), 0x4002_100c, 0x3000_0802).unwrap();
     b.write32(&(), 0x4002_1000, 0x0100_0500).unwrap();
     b.write32(&(), 0x4002_1008, 2).unwrap();
     assert!(b.halt_reason().unwrap().contains("VOS range"));
+}
+
+#[test]
+fn pllsrc_requires_a_ready_input() {
+    for (source, hse, enables, expected) in [
+        (0, Some(8_000_000), 0x10100, None),
+        (1, Some(8_000_000), 0x10100, None),
+        (2, None, 0, None),
+        (2, None, 0x100, Some(64_000_000)),
+        (3, None, 0x10100, None),
+        (3, Some(8_000_000), 0x100, None),
+        (3, Some(8_000_000), 0x10100, Some(32_000_000)),
+    ] {
+        let mut r = Rcc::new(hse);
+        r.write(reg::PLLCFGR, 0x3303_0800 | source, !0);
+        r.write(reg::CR, (1 << 24) | enables, !0);
+        assert_eq!(
+            r.read(reg::CR) & (1 << 25) != 0,
+            expected.is_some(),
+            "PLLSRC={source}"
+        );
+        assert_eq!(r.pll_hz(), expected);
+    }
 }

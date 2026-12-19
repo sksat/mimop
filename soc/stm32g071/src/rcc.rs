@@ -95,6 +95,7 @@ impl Rcc {
             } else {
                 next &= !(1 << 17)
             }
+            self.regs[0] = next;
             if next & (1 << 24) != 0 && self.pll_hz().is_some() {
                 next |= 1 << 25
             } else {
@@ -149,8 +150,9 @@ impl Rcc {
     pub fn pll_hz(&self) -> Option<u32> {
         let cfg = self.regs[3];
         let input = match cfg & 3 {
-            1 => 16_000_000,
-            2 => self.hse_hz?,
+            // RM0444 RCC_PLLCFGR.PLLSRC reserves 01.
+            2 if self.regs[0] & (1 << 10) != 0 => 16_000_000,
+            3 if self.regs[0] & (1 << 17) != 0 => self.hse_hz?,
             _ => return None,
         };
         let m = ((cfg >> 4) & 7) + 1;
