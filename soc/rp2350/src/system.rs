@@ -234,7 +234,7 @@ impl ChainProbe {
     }
 
     fn short_chunk(&mut self, budget: u64) -> u64 {
-        // Continuous DMA or fast PIO must not trigger a probe on every tick.
+        // Short DMA windows must not trigger a probe on every tick.
         if self.slot_retries != 0 {
             self.slot_retries -= 1;
             budget
@@ -1973,6 +1973,39 @@ fn pio_next_due(periph: &Peripherals) -> u64 {
         .next_due_or_max()
         .min(periph.pio1.next_due_or_max())
         .min(periph.pio2.next_due_or_max())
+}
+
+// BlockBus declines MMIO and SIO before any effect. Without DMA or routed
+// PIO IRQs, only other SMs can observe the intervening pin changes. They
+// must all sample the same pads before each due tick's GPIO settle.
+#[inline(never)]
+fn catch_up_pio<const PWM: bool, L>(
+    inner: &mut SystemBus<'_, L>,
+    reached: Tick,
+    mut next_pio: u64,
+    mut quiet_gpio: Option<QuietGpioResolve>,
+    gpio: &mut GpioState,
+    gpio_hi: &mut GpioState,
+    profile: &mut ProfileCounters,
+) -> (u64, Option<QuietGpioResolve>) {
+    let mut dma_unused = u64::MAX;
+    while next_pio <= reached.0 {
+        let due = next_pio;
+        let escaped = quiet_tick_tail::<false, PWM, _>(
+            inner,
+            Tick(due),
+            true,
+            gpio,
+            gpio_hi,
+            profile,
+            &mut next_pio,
+            &mut quiet_gpio,
+            &mut dma_unused,
+        );
+        debug_assert!(!escaped);
+        debug_assert!(next_pio > due);
+    }
+    (next_pio, quiet_gpio)
 }
 
 /// The combined PIO/DMA bound is exact unless every due SM is delaying.
@@ -5177,7 +5210,8 @@ impl Rp2350System {
             let mut chunk_end = Tick(tick.0.saturating_add(probe.countdown));
             'chunks: while tick < end {
                 if tick >= chunk_end {
-                    let until = if INLINE_PIO {
+                    // A PIO instruction can wake DMA via DREQ and cause an SRAM write.
+                    let until = if inline_dma {
                         chain_deadline(cpu_bus.inner().periph, end.0, next_pio, batch_dma_next)
                     } else {
                         end.0
@@ -5202,7 +5236,7 @@ impl Rp2350System {
                         tick = Tick(tick.0 + retired);
                         fused_ticks += retired;
                         cpu_bus.inner_mut().tick = tick;
-                        if INLINE_PIO && next_pio <= tick.0 {
+                        if inline_dma && next_pio <= tick.0 {
                             // Keep the hot resolver register-promotable. A stack store to
                             // primed can stall overlapping mask loads on the next tick.
                             let mut catch_up = quiet_gpio.unwrap();
@@ -5217,6 +5251,17 @@ impl Rp2350System {
                                 )
                                 .min(batch_dma_next);
                             quiet_gpio = Some(catch_up);
+                        } else if INLINE_PIO && next_pio <= tick.0 {
+                            // finish_quiet_exit owns the faulting or exiting instruction's tick.
+                            (next_pio, quiet_gpio) = catch_up_pio::<PWM, _>(
+                                cpu_bus.inner_mut(),
+                                tick,
+                                next_pio,
+                                quiet_gpio,
+                                &mut self.resolved_gpio,
+                                &mut self.resolved_gpio_hi,
+                                &mut self.profile,
+                            );
                         }
                         chunk_end = match result {
                             Ok(chunk) => Tick(tick.0.saturating_add(chunk)),
@@ -8317,22 +8362,21 @@ mod tests {
                 };
                 state.set_pc(pc);
                 sys.gpio_dirty = false;
-                if pio {
+                let end = if pio {
                     sys.periph.pio0.clkdiv[0].int = budget as u16;
                     sys.periph.pio0.set_ctrl(1, Tick(0));
                     assert_eq!(pio_next_due(&sys.periph), budget);
                     let end = if spans == 1 { budget + 1 } else { budget * 2 };
                     assert!(sys.run_core0_quiet::<true, false, false, false>(Tick(end)));
                     assert_eq!(pio_next_due(&sys.periph), budget * (spans + 1));
+                    end
                 } else {
                     assert!(sys.run_core0_quiet::<false, false, false, false>(Tick(budget)));
-                }
-                let attempted = budget > MIN_CHAIN_BUDGET;
+                    budget
+                };
+                let attempted = end > MIN_CHAIN_BUDGET;
                 assert_eq!(sys.block_cache.lookup(pc).is_some(), attempted);
-                assert_eq!(
-                    sys.block_ticks(),
-                    if attempted { spans * (budget - 1) } else { 0 }
-                );
+                assert_eq!(sys.block_ticks(), if attempted { end - 1 } else { 0 });
             }
         }
     }

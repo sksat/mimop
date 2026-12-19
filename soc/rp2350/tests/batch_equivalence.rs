@@ -7959,13 +7959,12 @@ fn blocks_idle_windows() {
         assert_same(&reference, &s, "idle window");
         assert_eq!(s.block_ticks() - before, 4094);
     }
-    let s = non_block_case(
+    let s = block_case(
         || {
             let mut s = pio_loop();
             arm_pio(
                 &mut s.periph.pio0,
                 &[0xe081, 0xe001, 0xe000],
-                // Keep the divider at or below MIN_CHAIN_BUDGET to prevent block attempts.
                 2,
                 25,
                 Tick(0),
@@ -8279,6 +8278,131 @@ fn blocks_irq_deadlines_and_handler_bl() {
     }
 }
 
+fn pio_blink(s: &mut Rp2350System) {
+    s.periph.io_bank0.write(0x4002_8004 + 25 * 8, 6);
+    let pio = &mut s.periph.pio0;
+    arm_pio(pio, &[0xe001, 0xe000], 1, 25, Tick(0));
+    pio.write_reg(0xd8, 0xe081, WriteKind::Normal, Tick(0)); // SET PINDIRS, 1
+}
+
+#[test]
+fn blocks_cross_pio_instructions() {
+    for code in [&ALU_LOOP[..], &[0xe7fe]] {
+        let s = block_case(|| single(code, pio_blink), 96);
+        assert_eq!(s.block_ticks(), 94);
+    }
+}
+
+fn pio_feedback(s: &mut Rp2350System, cross_block: bool) {
+    pio_blink(s);
+    let (pio, sm) = if cross_block {
+        (&mut s.periph.pio1, 0)
+    } else {
+        (&mut s.periph.pio0, 1)
+    };
+    // WAIT low, sample high then low, JMP PIN back over SET X, 1.
+    pio.instr_mem[2..7].copy_from_slice(&[0x2020, 0x4001, 0x4001, 0x00c2, 0xe021]);
+    pio.sm[sm].pc = 2;
+    let cfg = &mut pio.sm_config[sm];
+    cfg.wrap_bottom = 2;
+    cfg.wrap_top = 6;
+    cfg.in_base = 25;
+    cfg.jmp_pin = 25;
+    cfg.in_shift_right = false;
+    cfg.autopush = true;
+    cfg.push_threshold = 8;
+    pio.clkdiv[sm].int = 1;
+    pio.set_ctrl(1 | (1 << sm), Tick(0));
+}
+
+#[test]
+fn blocks_cross_pio_feedback() {
+    for cross_block in [false, true] {
+        let s = block_case(|| single(&ALU_LOOP, |s| pio_feedback(s, cross_block)), 56);
+        let reader = if cross_block {
+            &s.periph.pio1.sm[0]
+        } else {
+            &s.periph.pio0.sm[1]
+        };
+        assert_eq!(reader.x, 0);
+        assert_eq!(reader.isr, 0xa);
+    }
+}
+
+#[test]
+fn blocks_cross_pio_before_mmio() {
+    for (address, value) in [
+        (0x5020_0004, None),         // FSTAT
+        (0x5020_000c, None),         // FLEVEL
+        (0x5020_0024, None),         // RXF1
+        (0xd000_0004, None),         // GPIO_IN
+        (0x5020_00cc, Some(0)),      // EXECCTRL
+        (0x5020_00d8, Some(0xe047)), // INSTR
+        (0x5020_0000, Some(0x333)),  // CTRL, restart both SMs and dividers
+    ] {
+        let mut code = vec![0x3401; 41];
+        code.extend([if value.is_some() { 0x6008 } else { 0x680d }, 0xe7fe]);
+        let mut s = block_case(
+            || {
+                single(&code, |s| {
+                    pio_feedback(s, false);
+                    cpu(s, 0).r[..2].copy_from_slice(&[value.unwrap_or_default(), address]);
+                })
+            },
+            48,
+        );
+        assert!(s.block_ticks() >= 41);
+        if address == 0x5020_0024 {
+            assert_eq!(reg(&mut s, 0, 5), 0xaa);
+        }
+    }
+}
+
+#[test]
+fn blocks_cross_pio_before_fault_or_code_write() {
+    for (op, address) in [(0xc960, 0x2001_0001), (0x8008, 0x2000_0030)] {
+        let mut code = vec![0x3401; 32];
+        code.extend([op, 0xe7fe]);
+        let s = block_case(
+            || {
+                single(&code, |s| {
+                    pio_blink(s);
+                    cpu(s, 0).r[..2].copy_from_slice(&[0x3402, address]);
+                    s.scs0.write(0xd24, 1 << 18);
+                    load(&[0xe7fe], 0x2000_0200, s);
+                    vector(s, 6, 0x2000_0200);
+                })
+            },
+            48,
+        );
+        assert!(s.block_ticks() >= 32);
+        assert_eq!(
+            s.scs0.cfsr() & essiun_rp2350::scs::cfsr::UNALIGNED != 0,
+            op == 0xc960
+        );
+    }
+}
+
+#[test]
+fn blocks_cross_pio_fractional_autopull_and_stall() {
+    let s = block_case(
+        || {
+            single(&ALU_LOOP, |s| {
+                let pio = &mut s.periph.pio0;
+                pio.clkdiv[0].frac = 128;
+                arm_pio(pio, &[0x6020], 2, 25, Tick(0)); // OUT X, 32
+                pio.sm_config[0].autopull = true;
+                for word in [1, 2, 3, 4] {
+                    pio.write_reg(0x10, word, WriteKind::Normal, Tick(0));
+                }
+            })
+        },
+        48,
+    );
+    assert_eq!(s.periph.pio0.sm[0].x, 4);
+    assert!(s.periph.pio0.sm[0].stall.is_some());
+}
+
 fn delayed_pio(s: &mut Rp2350System) {
     let pio = &mut s.periph.pio0;
     pio.clkdiv[0].frac = 192;
@@ -8444,9 +8568,8 @@ fn blocks_pio_and_host_input() {
             );
             s
         };
-        let s = checked_run(make, 48);
-        assert_eq!(s.block_ticks() > 0, divider == 64);
-        compare_block_host_action(make, |s| s.set_external_gpio_input(8), divider == 64);
+        block_case(make, 48);
+        compare_block_host_action(make, |s| s.set_external_gpio_input(8), true);
     }
 }
 
