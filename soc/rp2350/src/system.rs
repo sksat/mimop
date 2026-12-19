@@ -11,6 +11,7 @@
 //! in later R-steps; TIMER IRQ wiring lands in R-2-B alongside NVIC.
 
 mod block_bus;
+mod dual_quantum;
 mod observe;
 use essiun_core::board::UartRxAccept;
 use essiun_core::bus::{AccessWidth, BusAccessKind, BusAccessor, BusError};
@@ -285,6 +286,7 @@ impl ChainProbe {
             budget - 1,
             expected,
             admit,
+            (),
         );
         // A paced channel may leave room for ordinary mixed blocks before
         // the next possible slot. No DMA lag is needed for that prefix.
@@ -306,6 +308,7 @@ impl ChainProbe {
                 before_slot - 1,
                 expected,
                 |_| true,
+                (),
             );
         }
         let BlockRun { retired, stop } = run;
@@ -384,13 +387,14 @@ fn run_complex_loop<'a, 'm, L, P>(
     start: usize,
     budget: u64,
     fused: &mut FusedState,
+    mode: impl block_bus::Mode,
 ) -> BlockRun
 where
     L: CoreBusStorage<'a, ()>,
     P: crate::mpu::MpuPolicyStorage<'m, ()>,
 {
     if block.mixed() {
-        let mut bus = block_bus::BlockBus::new(cpu_bus, code);
+        let mut bus = block_bus::BlockBus::new(cpu_bus, code, mode);
         execute_block::<true, _, _, _>(state, &mut bus, &(), ports, block, start, budget, fused)
     } else {
         execute_passes::<false, false, _, _, _>(
@@ -433,6 +437,7 @@ fn run_block_chain<'a, 'm, const CORE: usize, L, P>(
     budget: u64,
     expected: &QuietExpected,
     admit: impl Fn(&Block) -> bool,
+    mode: impl block_bus::Mode,
 ) -> BlockRun
 where
     L: CoreBusStorage<'a, ()>,
@@ -475,16 +480,17 @@ where
         } else {
             return run_chain_body::<CORE, _, _>(
                 cache, window, state, cpu_bus, ports, fused, budget, expected, suffix, probe, 0,
-                admit,
+                admit, mode,
             );
         }
     };
 
-    // Linear ALU loops need no hull until they leave the loop for another block.
+    // Even a pure ALU loop must protect its instruction fetches from the peer.
     let hull = || {
         let code = block.code_range();
         code.start..code.end.max(suffix_end)
     };
+    mode.hull(hull());
     let (run, code) = if !block.mixed() && block.linear() {
         let run = run_linear_alu_loop(state, cpu_bus, ports, block, start, budget, fused);
         (run, None)
@@ -499,6 +505,7 @@ where
             start,
             budget,
             fused,
+            mode,
         );
         (run, Some(code))
     };
@@ -530,6 +537,7 @@ where
         probe,
         run.retired,
         admit,
+        mode,
     )
 }
 
@@ -547,17 +555,19 @@ fn run_chain_body<'a, 'm, const CORE: usize, L, P>(
     probe: u32,
     mut retired: u64,
     admit: impl Fn(&Block) -> bool,
+    mode: impl block_bus::Mode,
 ) -> BlockRun
 where
     L: CoreBusStorage<'a, ()>,
     P: crate::mpu::MpuPolicyStorage<'m, ()>,
 {
     use block_bus::BlockBus;
-    enum ChainBus<'b, B> {
+    enum ChainBus<'b, B, M> {
         Plain(&'b mut B, std::ops::Range<u32>),
-        Mixed(BlockBus<'b, B>),
+        Mixed(BlockBus<'b, B, M>),
     }
     // The hull starts at the probe unless a validated loop head preceded it.
+    mode.hull(hull.clone());
     cache.begin_chain_with_entry(probe, hull.start);
     let mut pc = state.pc();
     let mut bus = ChainBus::Plain(cpu_bus, hull);
@@ -583,6 +593,7 @@ where
             let range = block.code_range();
             hull.start = hull.start.min(range.start);
             hull.end = hull.end.max(range.end);
+            mode.hull(hull.clone());
         }
 
         // Reborrow the validated slot through the shared cache so the
@@ -602,12 +613,13 @@ where
                     0,
                     remaining,
                     fused,
+                    mode,
                 )
             };
             (run, inner)
         } else if block.lowered() || block.mixed() {
             if let ChainBus::Plain(inner, code) = bus {
-                bus = ChainBus::Mixed(BlockBus::new(inner, code));
+                bus = ChainBus::Mixed(BlockBus::new(inner, code, mode));
             }
             let ChainBus::Mixed(bus) = &mut bus else {
                 unreachable!()
@@ -1607,6 +1619,7 @@ pub struct Rp2350System {
     decode_cache: DecodeCache,
     block_cache: BlockCache<Rp2350M33>,
     chain_probes: [ChainProbe; 2],
+    quantum: dual_quantum::Scheduler,
     dma_blocked_write: Option<(usize, u32)>,
     /// GPIO0-31 state after FUNCSEL resolution (what the pads drive).
     pub resolved_gpio: GpioState,
@@ -2824,6 +2837,7 @@ impl Rp2350System {
             decode_cache: DecodeCache::new(),
             block_cache: BlockCache::default(),
             chain_probes: [ChainProbe::INITIAL; 2],
+            quantum: Default::default(),
             dma_blocked_write: None,
             resolved_gpio: GpioState::new(),
             resolved_gpio_hi: GpioState::new(),
@@ -3207,12 +3221,15 @@ impl Rp2350System {
     fn clear_block_cache(&mut self) {
         self.block_cache.clear();
         self.chain_probes = [ChainProbe::INITIAL; 2];
+        self.quantum = Default::default();
         self.dma_blocked_write = None;
     }
 
     pub fn debug_reset(&mut self) {
         if let bootrom::BootMode::RomFlash(rom) = self.boot_mode.clone() {
             self.reset_rom_cores(&rom);
+        } else {
+            self.clear_block_cache();
         }
     }
 
@@ -3433,7 +3450,7 @@ impl Rp2350System {
         self.fused_ticks
     }
 
-    /// Instructions retired from validated blocks in the single-core fused loop.
+    /// Ticks retired from validated blocks. A paired tick counts once.
     pub fn block_ticks(&self) -> u64 {
         self.block_ticks
     }
@@ -5035,8 +5052,8 @@ impl Rp2350System {
     /// settle and ends the window. Due PIO steps and GPIO resolution run
     /// inline when enabled.
     ///
-    /// ARM cores use a fused loop with one shared bus view per window.
-    /// With core 1 running the cores stay in lockstep: every tick runs
+    /// Independent block chains may run in either order. Other dual-core
+    /// work stays in lockstep. Every tick runs
     /// core 0's instruction, then core 1's, exactly as `step_one` does
     /// (SEV / WFE / FIFO events handled right after each instruction, so
     /// core 0's SEV wakes core 1 on the same tick and core 1's wakes core
@@ -5133,7 +5150,7 @@ impl Rp2350System {
                 } else if INLINE_DMA {
                     self.run_dual_quiet::<true, PWM>(end, INLINE_PIO)
                 } else {
-                    self.run_dual_quiet::<false, PWM>(end, INLINE_PIO)
+                    self.run_dual_quantum::<PWM>(end, INLINE_PIO)
                 };
                 if !alive {
                     return false;
@@ -7128,8 +7145,7 @@ impl<'a, const CORE: usize> CoreBusStorage<'a, CoreCtx<CORE>> for [CoreBusBindin
 /// `SystemBus` view back to `step_core`. Grouped behind a single `&mut`
 /// for the same per-instruction construction-cost reason as
 /// [`Peripherals`].
-#[cfg_attr(test, derive(Debug, PartialEq, Eq))]
-#[derive(Default)]
+#[derive(Debug, Default, PartialEq, Eq)]
 struct BusEffects {
     /// GPIO output / FUNCSEL may have changed (seeded from, and written
     /// back to, `Rp2350System::gpio_dirty`).
@@ -15457,6 +15473,7 @@ impl Rp2350System {
             rcp,
             global_monitor,
             dma_blocked_write: _,
+            quantum: _,      // transient scheduling hints, scratch and diagnostics
             chain_probes: _, // scheduling hint only, every block is validated against live bytes
             block_cache: _,  // cache: blocks are validated against live bytes
             decode_cache: _, // cache: decode memo is keyed by raw encoding

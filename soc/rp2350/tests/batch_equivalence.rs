@@ -3367,6 +3367,12 @@ fn assert_same(reference: &Rp2350System, candidate: &Rp2350System, what: &str) {
     assert_eq!(state(reference), state(candidate), "{what}");
     let a = reference.bus.sram();
     let b = candidate.bus.sram();
+    assert_eq!((a.base(), a.size()), (b.base(), b.size()), "{what}");
+    // Dense quantum boundaries compare the entire SRAM. Keep word-level
+    // diagnostics for mismatches without decoding every matching word.
+    if a.as_slice() == b.as_slice() {
+        return;
+    }
     for offset in (0..a.size()).step_by(4) {
         let addr = a.base() + offset as u32;
         assert_eq!(a.read32(addr), b.read32(addr), "{what}, addr {addr:#x}");
@@ -3628,6 +3634,7 @@ fn dual_core_compute_firmware(name: &str, pio: bool) {
     assert!(!candidate.is_halted());
     let before = candidate.batched_ticks();
     let fused_before = candidate.fused_dual_ticks();
+    let paired_before = candidate.dual_quantum_ticks();
     let hash = candidate.bus.sram().read32(result);
     candidate.run_until(Tick(2_200_000));
     assert!(!candidate.is_halted());
@@ -3638,6 +3645,15 @@ fn dual_core_compute_firmware(name: &str, pio: bool) {
     );
     let batched = candidate.batched_ticks() - before;
     assert!(candidate.fused_dual_ticks() - fused_before >= 1_800_000);
+    let paired = candidate.dual_quantum_ticks() - paired_before;
+    eprintln!(
+        "{name}: {paired} paired ticks, {} commits, {} rollbacks",
+        candidate.dual_quantum_commits(),
+        candidate.dual_quantum_rollbacks()
+    );
+    if !pio {
+        assert!(paired > 1_000_000);
+    }
     eprintln!(
         "{name}: batched {:.4}% after 200k warmup",
         100.0 * batched as f64 / 2_000_000.0
@@ -7272,7 +7288,8 @@ fn blocks_mixed_alu_delay_and_control_flow() {
     let mut dual = dual_core_loop();
     dual.run_until(Tick(64));
     assert!(dual.fused_dual_ticks() > 0);
-    assert_eq!(dual.block_ticks(), 0);
+    assert!(dual.dual_quantum_ticks() > 0);
+    assert_eq!(dual.block_ticks(), dual.dual_quantum_ticks());
 }
 
 fn assert_long_block_run(make: impl Fn() -> Rp2350System, ticks: u64) {
@@ -9193,4 +9210,518 @@ fn dual_one_awake_dma_lag_systick() {
     });
     assert_eq!(reg(&mut s, 1, 5), 2);
     assert!(s.is_wfe_sleeping(0));
+}
+
+#[test]
+fn dual_and_single_branch_to_self() {
+    let parked = || dual(&[0xe7fe], &[0xe7fe], |_| {});
+    check(parked, 160);
+    check(|| single(&[0xe7fe], |_| {}), 160);
+    let mut sys = parked();
+    sys.run_until(Tick(1_000_000));
+    assert!(sys.dual_quantum_ticks() > 990_000);
+    assert!(sys.dual_quantum_commits() < 64);
+}
+
+#[test]
+fn dual_quantum_compute_and_delayed_pio() {
+    for pio in [false, true] {
+        let s = checked_run(
+            || {
+                dual(&COUNTER, &COUNTER, |s| {
+                    if pio {
+                        delayed_pio(s)
+                    }
+                })
+            },
+            128,
+        );
+        assert!(s.dual_quantum_ticks() > 80);
+    }
+}
+
+#[test]
+fn dual_quantum_conflicts() {
+    // r2 points at the last word of r0's three-word range and PUSH's frame.
+    for (a, b, offset) in [
+        (0x6013, 0x6814, 0),
+        (0x6814, 0x6013, 0),
+        (0x6013, 0x6014, 0),
+        (0x7013, 0x7054, 0),
+        (0x6013, 0xc838, 0),
+        (0x6813, 0xc038, 0),
+        (0xc038, 0x6814, 0),
+        (0xc838, 0x6014, 0),
+        (0x6813, 0xb438, 0),
+        (0x6013, 0x6814, -3),
+        (0x8013, 0x7014, -1),
+    ] {
+        for early in [0, 1] {
+            let mut code = [vec![0x3501; 32], vec![0x3601; 32]];
+            code[0][12 + early * 8] = a;
+            code[1][20 - early * 8] = b;
+            let s = checked_run(
+                || {
+                    dual(&code[0], &code[1], |s| {
+                        for i in 0..2 {
+                            let c = cpu(s, i);
+                            c.reg.set_sp_main(0x2001_000c);
+                            c.r[0] = 0x2001_0000;
+                            c.r[2] =
+                                0x2001_0008u32.wrapping_add_signed(if i == 0 { offset } else { 0 });
+                            c.r[3] = 0x1234 + i as u32;
+                            c.r[4] = 0x55;
+                        }
+                    })
+                },
+                32,
+            );
+            assert!(s.dual_quantum_rollbacks() > 0, "{a:x} {b:x}");
+        }
+    }
+}
+
+// Enter at +12 so the branch back to the LDR puts the literal at +8
+// inside the hull even on the first trip through the loop.
+const LITERAL_LOOP: [u16; 8] = [0x4801, 0xe003, 0, 0, 0x1234, 0, 0x1824, 0xe7f7];
+
+#[test]
+fn dual_quantum_shared_literal() {
+    let mut s = checked_run(
+        || {
+            dual(&[], &LITERAL_LOOP, |s| {
+                // Only the leader runs the prefix. Its store starts exactly
+                // at the exclusive end of the trailer's hull.
+                let mut prefix = [0x3501; 16];
+                prefix[10] = 0x6013;
+                prefix[15] = 0xe005;
+                load(&prefix, CORE1_CODE - 32, s);
+                let c = cpu(s, 0);
+                c.set_pc(CORE1_CODE - 32);
+                c.r[2] = CORE1_CODE + 16;
+                c.r[3] = 42;
+                cpu(s, 1).set_pc(CORE1_CODE + 12);
+            })
+        },
+        96,
+    );
+    assert!(s.dual_quantum_ticks() > 80);
+    assert_eq!(s.dual_quantum_rollbacks(), 0);
+    assert_eq!(s.bus.sram().read32(CORE1_CODE + 16), Some(42));
+    for core in 0..2 {
+        assert_eq!(reg(&mut s, core, 0), 0x1234);
+    }
+}
+
+#[test]
+fn dual_quantum_leader_overwrites_trailer_literal() {
+    // Lockstep sees the original literal until tick 21. Speculation
+    // exposes the new value immediately and must discard those loads.
+    let mut leader = [0x3501; 32];
+    leader[20] = 0x6013;
+    let s = checked_run(
+        || {
+            dual(&leader, &LITERAL_LOOP, |s| {
+                cpu(s, 0).r[2] = CORE1_CODE + 8;
+                cpu(s, 0).r[3] = 0x5678;
+                cpu(s, 1).set_pc(CORE1_CODE + 12);
+            })
+        },
+        32,
+    );
+    assert!(s.dual_quantum_rollbacks() > 0);
+}
+
+#[test]
+fn dual_quantum_full_trailer_hull_conflict_is_not_retried() {
+    // The leader stops short of budget at WFE. Even a same-value store
+    // conflicts with the trailer's fetch for the entire retired prefix.
+    let mut leader = [0x3501; 13];
+    leader[8] = 0x6013;
+    leader[12] = 0xbf20;
+    let s = checked_run(
+        || {
+            dual(&leader, &[0xe7fe], |s| {
+                cpu(s, 0).r[2] = CORE1_CODE;
+                cpu(s, 0).r[3] = 0xe7fe;
+            })
+        },
+        32,
+    );
+    assert_eq!(s.dual_quantum_rollbacks(), 1);
+}
+
+#[test]
+fn dual_quantum_code_retry() {
+    for writer in 0..2 {
+        let mut code = [vec![0x3401; 48], vec![0x3501; 48]];
+        // A retry at the original PC must validate the restored second block.
+        code[writer][30] = 0x6013;
+        if writer == 0 {
+            // Force a shorter retry after the trailer ran modified bytes.
+            code[0][32] = 0x600b;
+            code[1][26] = 0x680c;
+        }
+        let s = checked_run(
+            || {
+                dual(&code[0], &code[1], |s| {
+                    cpu(s, 0).r[1] = 0x2001_0000;
+                    cpu(s, 1).r[1] = 0x2001_0000;
+                    let c = cpu(s, writer);
+                    c.r[2] = if writer == 0 { CORE1_CODE } else { 0x2000_0000 } + 40;
+                    c.r[3] = 0x3601_3601;
+                })
+            },
+            48,
+        );
+        assert!(s.dual_quantum_rollbacks() > 0);
+    }
+}
+
+#[test]
+fn dual_quantum_exits() {
+    for core in 0..2 {
+        for trap in [false, true] {
+            let mut code = vec![0x3401; 24];
+            if trap {
+                code.extend([0xfbb1, 0xf2f0]);
+            } else {
+                code.push(0xdf00);
+            }
+            code.push(0xe7fe);
+            let s = checked_run(
+                || {
+                    let (a, b) = if core == 0 {
+                        (&code[..], &COUNTER[..])
+                    } else {
+                        (&COUNTER[..], &code[..])
+                    };
+                    dual(a, b, |s| {
+                        s.scs0.write(0xd14, 1 << 4);
+                        s.scs1.write(0xd14, 1 << 4);
+                        let mut handler = vec![0x3501; 16];
+                        handler.push(if trap { 0xe7fe } else { 0x4770 });
+                        load(&handler, 0x2000_0300, s);
+                        vector(s, 11, 0x2000_0300);
+                        vector(s, 3, 0x2000_0300);
+                    })
+                },
+                56,
+            );
+            assert!(s.dual_quantum_ticks() > 10);
+        }
+    }
+}
+
+#[test]
+fn dual_quantum_reservation() {
+    for overlap in [false, true] {
+        let mut a = vec![0x3401; 40];
+        a[14] = 0x6013;
+        let mut b = vec![0xe852, 0x1f00];
+        b.extend([0x3101; 28]);
+        b.extend([0xe842, 0x1300, 0xe7fe]);
+        let mut s = checked_run(
+            || {
+                dual(&a, &b, |s| {
+                    cpu(s, 0).r[2] = if overlap { 0x2001_0000 } else { 0x2001_0100 };
+                    cpu(s, 1).r[2] = 0x2001_0000;
+                })
+            },
+            40,
+        );
+        assert!(s.dual_quantum_ticks() > 12);
+        assert_eq!(reg(&mut s, 1, 3), u32::from(overlap));
+    }
+}
+
+#[test]
+fn dual_quantum_random_shared_sram() {
+    let mut seed = 123456789u32;
+    for _ in 0..16 {
+        let mut program = || {
+            let mut code = vec![];
+            for _ in 0..15 {
+                seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
+                let op = [
+                    0x6000, 0x6800, 0x7000, 0x7800, 0x8000, 0x8800, 0x3401, 0x3503,
+                ][(seed >> 29) as usize];
+                code.push(if op < 0x6000 {
+                    op
+                } else {
+                    op | ((seed >> 12) as u16 & 0x3c0) | 4 | ((seed >> 20) as u16 & 3)
+                });
+            }
+            code.push(0xe7ef);
+            code
+        };
+        let (a, b) = (program(), program());
+        checked_run(
+            || {
+                dual(&a, &b, |s| {
+                    for i in 0..2 {
+                        cpu(s, i).r[0] = 0x2001_0000;
+                        cpu(s, i).r[4..8].fill(seed + i as u32);
+                    }
+                })
+            },
+            40,
+        );
+    }
+}
+
+#[test]
+fn dual_quantum_contention_backs_off() {
+    let make = || {
+        dual(&STORE_LOOP, &STORE_LOOP, |s| {
+            for core in 0..2 {
+                cpu(s, core).r[2] = 0x2001_0000;
+            }
+        })
+    };
+    let mut s = checked_run(make, 32);
+    s.run_until(Tick(100_000));
+    assert!((1..64).contains(&s.dual_quantum_rollbacks()));
+}
+
+#[test]
+fn dual_quantum_undo_both_chains() {
+    // Both cores overwrite their own word repeatedly before a late conflict.
+    // The retry must read the original words and replay the increments once.
+    let mut code = [
+        [0x6813, 0x3301, 0x6013].repeat(10),
+        [0x6813, 0x3301, 0x6013].repeat(10),
+    ];
+    code[0].extend([0x600b, 0xe7fe]);
+    code[1].extend([0x680c, 0xe7fe]);
+    let s = checked_run(
+        || {
+            dual(&code[0], &code[1], |s| {
+                for core in 0..2 {
+                    cpu(s, core).r[1] = 0x2001_0000;
+                    cpu(s, core).r[2] = 0x2001_0010 + 4 * core as u32;
+                }
+            })
+        },
+        40,
+    );
+    assert!(s.dual_quantum_rollbacks() > 0 && s.dual_quantum_ticks() >= 24);
+}
+
+#[test]
+fn dual_quantum_large_write_set() {
+    // STMIA r0!, {r1-r7} across more words than the recorder can hold.
+    let make = || {
+        dual(&[0xc0fe, 0xe7fd], &COUNTER, |s| {
+            cpu(s, 0).r[0] = 0x2001_0000;
+            cpu(s, 0).r[1..8].fill(0x1234_5678);
+        })
+    };
+    let mut reference = make();
+    let mut candidate = make();
+    for _ in 0..2400 {
+        reference.step_one();
+    }
+    candidate.run_until(Tick(2400));
+    assert_same(&reference, &candidate, "recorder overflow");
+    assert!(candidate.dual_quantum_rollbacks() > 0);
+}
+
+fn quantum_random(seed: &mut u32) -> u32 {
+    *seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
+    *seed
+}
+
+fn quantum_firmware(name: &str, horizon: u64) {
+    use essiun_testkit::firmware::{build_m33_asm, build_m33_c};
+    let dir = env!("CARGO_MANIFEST_DIR");
+    let elf = if name == "dualcore_idle" {
+        build_m33_asm(dir, name)
+    } else {
+        build_m33_c(dir, name)
+    };
+    let Some(elf) = elf else { return };
+    let make = || {
+        let mut s = Rp2350System::new();
+        s.load_elf(&elf).unwrap();
+        s
+    };
+    let (mut reference, mut candidate) = (make(), make());
+    let mut seed = 0x5262_3500;
+    while reference.current_tick().0 < horizon {
+        let chunk = 1 + u64::from(quantum_random(&mut seed) % 200_000);
+        let end = horizon.min(reference.current_tick().0 + chunk);
+        while reference.current_tick().0 < end {
+            reference.step_one();
+            assert!(
+                !reference.is_halted(),
+                "{name} {:?}",
+                reference.halt_reason()
+            );
+        }
+        candidate.run_until(Tick(end));
+        let context = format!("{name} at {end}");
+        assert_same(&reference, &candidate, &context);
+        for (a, b) in [
+            (&reference.periph.pio0, &candidate.periph.pio0),
+            (&reference.periph.pio1, &candidate.periph.pio1),
+            (&reference.periph.pio2, &candidate.periph.pio2),
+        ] {
+            assert_eq!(
+                postcard::to_allocvec(a).unwrap(),
+                postcard::to_allocvec(b).unwrap(),
+                "{context}"
+            );
+        }
+    }
+    assert!(candidate.core1_is_running());
+    // The PIO workload has an instruction due every tick.
+    if name != "dualcore_pio" {
+        assert!(candidate.dual_quantum_commits() > 0);
+    }
+    if name == "dualcore_idle" {
+        // Random chunks cap each attempt below 2^20. An uninterrupted
+        // candidate against the same reference also exercises the full cap.
+        let mut uninterrupted = make();
+        uninterrupted.run_until(Tick(horizon));
+        assert_same(&reference, &uninterrupted, name);
+        assert!(uninterrupted.dual_quantum_ticks() > horizon - 1000);
+        assert!(uninterrupted.dual_quantum_commits() < 24);
+    }
+}
+
+#[test]
+fn dual_quantum_compute_boundaries() {
+    quantum_firmware("dualcore_compute", 300_000);
+}
+
+#[test]
+#[ignore = "multi-million tick step_one references for release builds"]
+fn dual_quantum_long_firmware_boundaries() {
+    for name in ["dualcore_compute", "dualcore_idle", "dualcore_pio"] {
+        quantum_firmware(name, 4_000_000);
+    }
+}
+
+#[test]
+fn dual_quantum_random_programs() {
+    let mut commits = 0;
+    let mut rollbacks = 0;
+    for case in 0..96u32 {
+        let mut seed = case ^ 0x1f34_2289;
+        let mut programs = [[0u16; 32]; 2];
+        for (core, code) in programs.iter_mut().enumerate() {
+            for op in &mut code[..31] {
+                let bits = quantum_random(&mut seed);
+                let base = [
+                    0x6000, 0x6800, 0x7000, 0x7800, 0x8000, 0x8800, 0x3401, 0x3503,
+                ][(bits >> 29) as usize];
+                *op = if base < 0x6000 {
+                    base
+                } else {
+                    base | ((bits >> 12) as u16 & 0x1c0) | 4 | ((bits >> 20) as u16 & 3)
+                };
+            }
+            if case % 4 == 2 + core as u32 {
+                code[10] = 0x6013;
+            }
+            code[31] = if case & 4 == 0 { 0xe7df } else { 0xe7fe };
+        }
+        let make = || {
+            dual(&programs[0], &programs[1], |s| {
+                for core in 0..2 {
+                    let c = cpu(s, core);
+                    c.r[0] = 0x2001_0000 + if case % 4 == 1 { 0 } else { core as u32 * 64 };
+                    c.r[2] = if core == 0 { CORE1_CODE } else { 0x2000_0000 } + 4 * (seed % 15);
+                    c.r[3] = 0x3601_3702;
+                    c.r[4..8].fill(seed.wrapping_add(core as u32));
+                }
+            })
+        };
+        let (mut reference, mut candidate) = (make(), make());
+        while reference.current_tick().0 < 512 {
+            let end =
+                512.min(reference.current_tick().0 + 1 + u64::from(quantum_random(&mut seed) % 97));
+            // A pre-existing BusError halt-tick discrepancy for cross-core
+            // code writes limits the comparison to pre-halt boundaries.
+            while reference.current_tick().0 < end && !reference.is_halted() {
+                reference.step_one();
+            }
+            if reference.is_halted() {
+                break;
+            }
+            candidate.run_until(Tick(end));
+            assert_same(&reference, &candidate, &format!("case {case} tick {end}"));
+        }
+        commits += candidate.dual_quantum_commits();
+        rollbacks += candidate.dual_quantum_rollbacks();
+    }
+    assert!(commits > 0 && rollbacks > 0);
+}
+
+fn quantum_handshakes(fifo: bool) {
+    let compute = [0x6813, 0x3301, 0x6013].repeat(16);
+    // Same-tick FIFO delivery and lock arbitration depend on CPU0 going first.
+    let exchange = if fifo {
+        [[0x6543, 0x3501, 0x3501], [0x6d84, 0x3501, 0x3501]]
+    } else {
+        [[0x6801, 0x6001, 0x3501], [0x6801, 0x6804, 0x6004]]
+    };
+    let programs = exchange.map(|ops| {
+        let mut code = vec![];
+        for _ in 0..3 {
+            code.extend_from_slice(&compute);
+            code.extend(ops);
+        }
+        code.extend_from_slice(&compute);
+        code.push(0xe7fe);
+        code
+    });
+    let make = || {
+        dual(&programs[0], &programs[1], |s| {
+            for core in 0..2 {
+                let c = cpu(s, core);
+                c.r[0] = if fifo { 0xd000_0000 } else { 0xd000_0100 };
+                c.r[2] = 0x2001_0000 + core as u32 * 4;
+            }
+        })
+    };
+    let (mut reference, mut candidate) = (make(), make());
+    for round in 0..4 {
+        let before = candidate.dual_quantum_commits();
+        let start = round * 51;
+        for offset in [12, 24, 36, 48, 49, 50, 51] {
+            if round == 3 && offset > 48 {
+                break;
+            }
+            let end = start + offset;
+            while reference.current_tick().0 < end {
+                reference.step_one();
+            }
+            candidate.run_until(Tick(end));
+            assert_same(&reference, &candidate, &format!("fifo {fifo} tick {end}"));
+            if offset == 48 {
+                assert!(candidate.dual_quantum_commits() > before);
+            }
+            if offset == 51 {
+                if fifo {
+                    assert_eq!(reg(&mut candidate, 1, 4), 16 * (round as u32 + 1));
+                } else {
+                    assert_eq!(reg(&mut candidate, 0, 1), 1);
+                    assert_eq!(reg(&mut candidate, 1, 1), 0);
+                    assert_eq!(reg(&mut candidate, 1, 4), 1);
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn dual_quantum_spinlock_handshake() {
+    quantum_handshakes(false);
+}
+
+#[test]
+fn dual_quantum_fifo_handshake() {
+    quantum_handshakes(true);
 }
