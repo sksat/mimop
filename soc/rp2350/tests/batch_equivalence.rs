@@ -8746,6 +8746,32 @@ fn dma_windows(make: impl Fn() -> Rp2350System, ends: &[u64]) -> Rp2350System {
 const COPY_CTRL: u32 = 9 | (1 << 4) | (1 << 6) | (0x3f << 17);
 
 #[test]
+fn dma_lag_after_uart_destination_changes_to_sram() {
+    let make = || {
+        let mut s = dma_case(0x2000_0100, 0x4007_0000, 512, 0, 63);
+        load(&ALU_LOOP, 0x2000_0000, &mut s);
+        s
+    };
+    let mut reference = make();
+    for _ in 0..40 {
+        reference.step_one();
+    }
+    reference.dma.write_reg(4, 0x2000_0200, WriteKind::Normal);
+    for end in 41..=104 {
+        reference.step_one();
+        let mut s = make();
+        s.run_until(Tick(40));
+        assert_eq!(s.block_ticks(), 0);
+        s.dma.write_reg(4, 0x2000_0200, WriteKind::Normal);
+        s.run_until(Tick(end));
+        assert_dma_window(&reference, &s, end);
+        if end == 104 {
+            assert!(s.block_ticks() > 0);
+        }
+    }
+}
+
+#[test]
 fn dma_lag_memcpy_and_ctrl_poll() {
     let make = || {
         let mut s = dma_case(0x2000_408c, 0x2000_008c, 4096, 2, 63);

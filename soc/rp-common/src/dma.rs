@@ -560,18 +560,36 @@ impl<const N: usize> DmaControllerN<N> {
 
     /// A completion that can change scheduling or IRQ state leaves an inline window.
     pub fn completion_escapes_inline(&self, ch_idx: usize) -> bool {
-        self.channels[ch_idx].remaining == 1 && self.final_transfer_escapes(ch_idx)
+        let ch = &self.channels[ch_idx];
+        if ch.remaining != 1 {
+            return false;
+        }
+        let target = usize::from(ch.decoded.chain_to);
+        (target != ch_idx && target < N) || self.completion_would_raise_irq(ch_idx)
     }
 
     fn final_transfer_escapes(&self, ch_idx: usize) -> bool {
         let target = usize::from(self.channels[ch_idx].decoded.chain_to);
-        (target != ch_idx && target < N) || self.final_transfer_raises_irq(ch_idx)
+        if target != ch_idx && target < N {
+            return true;
+        }
+        if self.channels[ch_idx].irq_quiet() {
+            return false;
+        }
+        let enabled = self.inte0 | self.inte1 | self.inte2 | self.inte3;
+        self.ints0() | self.ints1() | self.ints2() | self.ints3() | (enabled & (1 << ch_idx)) != 0
     }
 
-    /// Current transfer, remaining count and eventual completion escape for
+    /// A fixed destination can rule out run-ahead even while the source advances.
+    pub fn busy_writes_to_fixed_addr(&self, index: usize, addr: u32) -> bool {
+        let ch = &self.channels[index];
+        self.busy_mask & (1 << index) != 0 && !ch.incr_write() && ch.write_addr == addr
+    }
+
+    /// Channel index, current transfer, remaining count and eventual completion escape for
     /// each busy channel, including those whose DREQ may rise during a window.
     /// Pending settle work must be excluded separately.
-    pub fn busy_transfers(&self) -> impl Iterator<Item = (DmaTransfer, u32, bool)> + '_ {
+    pub fn busy_transfers(&self) -> impl Iterator<Item = (usize, DmaTransfer, u32, bool)> + '_ {
         let mut mask = self.busy_mask;
         std::iter::from_fn(move || {
             if mask == 0 {
@@ -581,6 +599,7 @@ impl<const N: usize> DmaControllerN<N> {
             mask &= mask - 1;
             let ch = &self.channels[index];
             Some((
+                index,
                 ch.transfer(),
                 ch.remaining,
                 self.final_transfer_escapes(index),
@@ -744,7 +763,16 @@ impl<const N: usize> DmaControllerN<N> {
             if treq != TREQ_UNPACED && !dreq_asserted(treq) {
                 continue;
             }
-            return Some((ch_idx, ch.transfer()));
+            return Some((
+                ch_idx,
+                DmaTransfer {
+                    read_addr: ch.read_addr,
+                    write_addr: ch.write_addr,
+                    data_size: ch.data_size(),
+                    incr_read: ch.incr_read(),
+                    incr_write: ch.incr_write(),
+                },
+            ));
         }
         None
     }
@@ -813,11 +841,7 @@ impl<const N: usize> DmaControllerN<N> {
     /// Forced bits already contribute to INTS, but do not make a non-completing
     /// or quiet transfer a completion that raises an IRQ.
     pub fn completion_would_raise_irq(&self, ch_idx: usize) -> bool {
-        self.channels[ch_idx].remaining == 1 && self.final_transfer_raises_irq(ch_idx)
-    }
-
-    fn final_transfer_raises_irq(&self, ch_idx: usize) -> bool {
-        if self.channels[ch_idx].irq_quiet() {
+        if self.channels[ch_idx].remaining != 1 || self.channels[ch_idx].irq_quiet() {
             return false;
         }
         let bit = 1u32 << ch_idx;
@@ -1714,6 +1738,12 @@ mod tests {
                             WriteKind::Normal,
                         );
                         let predicted = dma.completion_would_raise_irq(0);
+                        let eventual = dma.final_transfer_escapes(0);
+                        let mut last = dma.clone();
+                        if count == 2 {
+                            last.commit_transfer(0);
+                        }
+                        assert_eq!(eventual, last.completion_escapes_inline(0));
                         dma.commit_transfer(0);
                         let asserted = (dma.ints0() | dma.ints1() | dma.ints2() | dma.ints3()) != 0;
                         assert_eq!(

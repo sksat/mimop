@@ -855,7 +855,11 @@ fn dma_endpoints_stay_local(bus: &SimpleBus, periph: &Peripherals, transfer: &Dm
 /// Each channel can issue at most once per tick. Arbitration and DREQ stalls
 /// can only shorten the prefix that actually runs. No completion in this
 /// prefix may change the set of possible writers or signal the CPU.
-fn dma_horizon<L>(inner: &SystemBus<'_, L>, mut ticks: u64) -> (u64, std::ops::Range<u32>) {
+fn dma_horizon<L>(
+    inner: &SystemBus<'_, L>,
+    mut ticks: u64,
+    blocked_write: &mut Option<(usize, u32)>,
+) -> (u64, std::ops::Range<u32>) {
     let mut writes = std::ops::Range {
         start: u32::MAX,
         end: 0,
@@ -863,7 +867,7 @@ fn dma_horizon<L>(inner: &SystemBus<'_, L>, mut ticks: u64) -> (u64, std::ops::R
     if inner.dma.has_pending_settle() {
         return (0, writes);
     }
-    for (t, remaining, escapes) in inner.dma.busy_transfers() {
+    for (channel, t, remaining, escapes) in inner.dma.busy_transfers() {
         if escapes {
             ticks = ticks.min(u64::from(remaining.saturating_sub(1)));
         }
@@ -871,6 +875,11 @@ fn dma_horizon<L>(inner: &SystemBus<'_, L>, mut ticks: u64) -> (u64, std::ops::R
         // Fixed endpoints retain the ordinary slot's FIFO and narrow-write
         // rules. Only MMIO could change PIO IRQ enables during this window.
         if !dma_endpoints_stay_local(inner.bus, inner.periph, &t) {
+            // A fixed APB destination rules out lag regardless of DREQ,
+            // source progress or other channels. PIO locality can change.
+            if !t.incr_write && (0x4000_0000..0x5000_0000).contains(&t.write_addr) {
+                *blocked_write = Some((channel, t.write_addr));
+            }
             return (0, writes);
         }
         for (addr, incr) in [(t.read_addr, t.incr_read), (t.write_addr, t.incr_write)] {
@@ -1595,6 +1604,7 @@ pub struct Rp2350System {
     decode_cache: DecodeCache,
     block_cache: BlockCache<Rp2350M33>,
     chain_probe: ChainProbe,
+    dma_blocked_write: Option<(usize, u32)>,
     /// GPIO0-31 state after FUNCSEL resolution (what the pads drive).
     pub resolved_gpio: GpioState,
     /// GPIO32-47 state after FUNCSEL resolution (hi bank pads).
@@ -2811,6 +2821,7 @@ impl Rp2350System {
             decode_cache: DecodeCache::new(),
             block_cache: BlockCache::default(),
             chain_probe: ChainProbe::INITIAL,
+            dma_blocked_write: None,
             resolved_gpio: GpioState::new(),
             resolved_gpio_hi: GpioState::new(),
             gpio_dirty: false,
@@ -3193,6 +3204,7 @@ impl Rp2350System {
     fn clear_block_cache(&mut self) {
         self.block_cache.clear();
         self.chain_probe = ChainProbe::INITIAL;
+        self.dma_blocked_write = None;
     }
 
     pub fn debug_reset(&mut self) {
@@ -5417,10 +5429,20 @@ impl Rp2350System {
                         let before_slot =
                             chain_deadline(cpu_bus.inner().periph, end.0, next_pio, batch_dma_next)
                                 - tick.0;
-                        let (ticks, writes) = dma_horizon(cpu_bus.inner(), budget);
-                        budget = before_slot.max(ticks);
-                        if ticks > before_slot {
-                            lag = Some((writes, before_slot));
+                        budget = before_slot;
+                        if !self.dma_blocked_write.is_some_and(|(channel, addr)| {
+                            cpu_bus.inner().dma.busy_writes_to_fixed_addr(channel, addr)
+                        }) {
+                            self.dma_blocked_write = None;
+                            let (ticks, writes) = dma_horizon(
+                                cpu_bus.inner(),
+                                end.0 - tick.0,
+                                &mut self.dma_blocked_write,
+                            );
+                            if ticks > before_slot {
+                                budget = ticks;
+                                lag = Some((writes, before_slot));
+                            }
                         }
                     }
                     if budget <= MIN_CHAIN_BUDGET {
@@ -15389,6 +15411,7 @@ impl Rp2350System {
             boot_target,
             rcp,
             global_monitor,
+            dma_blocked_write: _,
             chain_probe: _, // scheduling hint only, every block is validated against live bytes
             block_cache: _, // cache: blocks are validated against live bytes
             decode_cache: _, // cache: decode memo is keyed by raw encoding
