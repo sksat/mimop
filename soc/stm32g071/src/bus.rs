@@ -1093,7 +1093,7 @@ impl Stm32g071Bus {
                             let bit = i + usize::from(p == PortId::F);
                             if asserted & (1 << bit) != 0 {
                                 self.gpio[i].reset_registers(p);
-                                self.refresh_links();
+                                self.reroute_ports();
                             }
                         }
                     }

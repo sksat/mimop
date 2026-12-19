@@ -1640,7 +1640,7 @@ impl<C: F4Chip> Stm32f4Bus<C> {
                     PeripheralBlock::Gpio(port) => {
                         let before = self.pad_snapshot(port.index());
                         self.gpio[port.index()].reset_registers(port);
-                        self.refresh_links();
+                        self.reroute_ports();
                         self.record_pad_edges(port.index(), before, self.now);
                         self.rebuild_timer_routes();
                     }
