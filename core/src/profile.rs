@@ -162,8 +162,8 @@ impl ProfileCounters {
     }
 
     #[inline(always)]
+    #[cfg_attr(not(feature = "profile"), allow(unused_variables))]
     pub fn add_gpio_resolves(&mut self, n: u64) {
-        let _ = n;
         #[cfg(feature = "profile")]
         {
             self.gpio_resolves += n;
@@ -188,8 +188,8 @@ impl ProfileCounters {
     }
 
     #[inline]
+    #[cfg_attr(not(feature = "profile"), allow(unused_variables))]
     pub fn lazy_pwm_pio_post_resolves(&mut self, count: u64) {
-        let _ = count;
         #[cfg(feature = "profile")]
         if let Some((_, _, extra)) = &mut self.lazy_pwm_window {
             *extra += count;

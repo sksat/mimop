@@ -494,7 +494,8 @@ impl PioBlock {
 
     /// Requires constant pins and an exclusive bound at or before
     /// `next_non_delay_or_max`. Delay cycles have an empty GPIO commit.
-    pub fn catch_up_delays_before(&mut self, end: Tick, pins: u32) {
+    #[cfg(test)]
+    fn catch_up_delays_before(&mut self, end: Tick, pins: u32) {
         while self.next_due_cached < end.0 {
             let due = self.next_due_cached;
             self.last_gpio_in = pins;
@@ -1071,6 +1072,80 @@ mod tests {
     use proptest::prelude::*;
 
     proptest! {
+        #[test]
+        fn fast_span_matches_reference(
+            program in prop::array::uniform32((0u8..16, any::<u16>())),
+            i in 0usize..4,
+            (pc, top, bottom) in (0u8..32, 0u8..32, 0u8..32),
+            (base, count) in (0u8..32, 0u8..=5),
+            side in prop_oneof![Just(0u8), 1u8..=5],
+            (optional, pindirs, autopull, cached) in any::<(bool, bool, bool, bool)>(),
+            divider in (0u16..8, prop_oneof![Just(0u8), any::<u8>()]),
+            tx in prop::collection::vec(any::<u32>(), 0..=4),
+            warmup in 0usize..64,
+            span in 0u64..128,
+            (fixed, mask, input) in any::<(u32, u32, u32)>(),
+        ) {
+            let mut block = PioBlock::new();
+            let side_set = SideSetConfig { count: side, optional: optional && (1..5).contains(&side) };
+            for (addr, (kind, bits)) in program.into_iter().enumerate() {
+                let data = bits & 31;
+                let word = match kind {
+                    0..=7 => 0xe000 | [0, 0x20, 0x40, 0x80][kind as usize % 4] | data,
+                    8 => 0xe000 | (bits & 0x1f1f), // SET with delay/side-set
+                    9 => 0x80a0, // PULL block
+                    10 => 0x8080, // PULL noblock
+                    11 => bits & 0xff, // JMP
+                    12 => 0x2000 | (bits & 0x9f), // WAIT GPIO
+                    13 => 0x4000 | data, // IN PINS
+                    14 => 0x6020 | data, // OUT X
+                    _ => 0xa042, // NOP
+                };
+                block.instr_mem[addr] = word;
+                if cached {
+                    block.decode_at(addr, word, side_set);
+                }
+            }
+            block.sm[i].pc = pc;
+            let cfg = &mut block.sm_config[i];
+            cfg.wrap_top = top;
+            cfg.wrap_bottom = bottom;
+            cfg.set_base = base;
+            cfg.set_count = count;
+            cfg.side_set = side_set;
+            cfg.side_set_pindirs = pindirs;
+            cfg.autopull = autopull;
+            (block.clkdiv[i].int, block.clkdiv[i].frac) = divider;
+            for word in tx {
+                assert!(block.fifo[i].tx_push(word));
+            }
+            block.set_ctrl(1 << i, Tick(0));
+            let pins = |out: u32, oe: u32| (fixed & !mask) | (((out & oe) | (input & !oe)) & mask);
+            let step = |b: &mut PioBlock| {
+                b.step_reference(b.next_due().unwrap(), pins(b.gpio_out(), b.gpio_oe()));
+            };
+            for _ in 0..warmup {
+                step(&mut block);
+            }
+            let end = Tick(block.next_due_or_max() + span);
+            let mut reference = block.clone();
+            // The single-cycle path determines eligibility only. All expected
+            // state, including the pre-commit pad sample, comes from the interpreter.
+            while reference.next_due_or_max() <= end.0 {
+                let mut expected = 0;
+                while reference.next_due_or_max() <= end.0 && reference.clone().try_fast_op(i) {
+                    step(&mut reference);
+                    expected += 1;
+                }
+                prop_assert_eq!(block.run_fast_until(end, pins), expected);
+                prop_assert_eq!(format!("{block:?}"), format!("{reference:?}"));
+                if reference.next_due_or_max() <= end.0 {
+                    step(&mut reference);
+                    step(&mut block);
+                }
+            }
+        }
+
         #[test]
         fn delay_catch_up_matches_step(
             program in proptest::array::uniform8((0u8..32, 0u8..32)),
