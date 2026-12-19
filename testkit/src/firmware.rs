@@ -2039,6 +2039,7 @@ pub struct F411EmbassyElfs {
     pub usart_buffered: Vec<u8>,
     pub usart_dma: Vec<u8>,
     pub pwm: Vec<u8>,
+    pub ws2812_pwm: Vec<u8>,
     pub adc: Vec<u8>,
     pub input_capture: Vec<u8>,
 }
@@ -2053,6 +2054,7 @@ pub fn build_f411_embassy(manifest_dir: &str) -> Option<F411EmbassyElfs> {
         usart_buffered: read_elf(&elves.join("usart_buffered")),
         usart_dma: read_elf(&elves.join("usart_dma")),
         pwm: read_elf(&elves.join("pwm")),
+        ws2812_pwm: read_elf(&elves.join("ws2812_pwm")),
         adc: read_elf(&elves.join("adc")),
         input_capture: read_elf(&elves.join("input_capture")),
     })

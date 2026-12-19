@@ -84,7 +84,11 @@ pub fn validate_start<P: DmaPort>(port: &mut P, controller: usize, stream: usize
         Some("unsupported: DMA reserved direction")
     } else if cr & bit::CR_PFCTRL != 0 {
         Some("unsupported: DMA PFCTRL")
-    } else if cr & (bit::CR_PBURST | bit::CR_MBURST) != 0 {
+    } else if cr & bit::CR_PBURST != 0
+        // A memory burst only groups FIFO refills, which zero-latency items
+        // cannot observe; embassy's waveform_up pairs Incr8 with timer requests.
+        || (cr & bit::CR_MBURST != 0 && port.timer_request(controller, stream).is_none())
+    {
         Some("unsupported: DMA burst")
     } else if cr & bit::CR_PINCOS != 0 {
         Some("unsupported: DMA PINCOS")

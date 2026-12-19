@@ -577,3 +577,75 @@ fn embassy_blinky_full_step_one_equivalence() {
         start.elapsed().as_secs_f64()
     );
 }
+
+fn ws2812_trace(
+    elf: &[u8],
+    stepped_prefix: usize,
+) -> (
+    Vec<essiun_stm32f411::bus::PadEdge>,
+    essiun_stm32f411::snapshot::Stm32f411Snapshot,
+) {
+    let mut board = NucleoF411reSystem::new();
+    board.load_elf(elf).unwrap();
+    board.soc_mut().bus_mut().set_pad_edge_recording(true);
+    for _ in 0..stepped_prefix {
+        assert!(board.step_one(), "{:?}", board.halt_reason());
+    }
+    board.run_until(Tick(12_000_000));
+    assert!(!board.is_halted(), "{:?}", board.halt_reason());
+    let edges = board.soc_mut().bus_mut().take_pad_edges();
+    (edges, board.snapshot())
+}
+
+#[test]
+fn embassy_ws2812_pwm_encodes_grb_and_step_prefix_matches() {
+    let Some(fw) = firmware() else { return };
+    let (edges, snapshot) = ws2812_trace(&fw.ws2812_pwm, 0);
+    let pin: Vec<_> = edges
+        .iter()
+        .filter(|e| e.port == PortId::B && e.pin == 4)
+        .copied()
+        .collect();
+    let rising: Vec<_> = pin.iter().filter(|e| e.level).collect();
+    let falling: Vec<_> = pin.iter().filter(|e| !e.level).collect();
+    assert_eq!(rising.len(), 48);
+    assert_eq!(falling.len(), 48);
+    assert!(
+        rising[..24]
+            .windows(2)
+            .all(|w| w[1].tick.0 - w[0].tick.0 == 20)
+    );
+    assert!(
+        rising[24..]
+            .windows(2)
+            .all(|w| w[1].tick.0 - w[0].tick.0 == 20)
+    );
+    let widths: Vec<_> = pin
+        .windows(2)
+        .filter(|w| w[0].level && !w[1].level)
+        .map(|w| w[1].tick.0 - w[0].tick.0)
+        .collect();
+    assert_eq!(&widths[..24], &[6; 24]);
+    assert_eq!(
+        &widths[24..48],
+        &[
+            6, 6, 6, 6, 6, 6, 12, 6, 6, 6, 6, 6, 6, 6, 12, 6, 6, 6, 6, 6, 6, 6, 12, 6,
+        ]
+    );
+    let decode = |frame: &[u64]| -> [u8; 3] {
+        frame
+            .chunks_exact(8)
+            .map(|bits| {
+                bits.iter().enumerate().fold(0, |byte, (i, width)| {
+                    byte | u8::from(*width == 12) << (7 - i)
+                })
+            })
+            .collect::<Vec<_>>()
+            .try_into()
+            .unwrap()
+    };
+    assert_eq!(decode(&widths[..24]), [0, 0, 0]);
+    assert_eq!(decode(&widths[24..48]), [2, 2, 2]);
+    let (_, stepped) = ws2812_trace(&fw.ws2812_pwm, 37);
+    assert_eq!(snapshot, stepped);
+}
