@@ -1,3 +1,4 @@
+import type { BusDeviceInfo } from "../devices/busDevices";
 /** Target emulation speed: a multiplier (e.g. 1.0 = realtime) or "unlimited". */
 import type { InputCapabilities, RecordedAction, RecordedInput } from "../recording/types";
 import type { BootConfig, LiveBoot, MmioPolicy } from "../boot/bootConfig";
@@ -12,6 +13,7 @@ export type WorkerCommand =
   | { type: "restore_state"; data: Uint8Array; firmware?: { name: string; bytes: Uint8Array } }
   | { type: "set_boot_rom"; data: Uint8Array; forRestore?: boolean }
   | { type: "clear_boot_rom" }
+  | { type: "set_bus_devices"; specs: string[] }
   | { type: "set_mmio_policy"; policy: MmioPolicy }
   | { type: "reset" }
   | { type: "board_input"; action: BoardInputAction }
@@ -132,6 +134,7 @@ export type WorkerEvent =
   | { type: "scenario_error"; epoch: number; message: string }
   | { type: "scenario_fatal"; message: string }
   | { type: "init_done"; sysClkHz: number; inputs: InputCapabilities }
+  | { type: "bus_devices"; epoch: number; supported: boolean; devices: BusDeviceInfo[] }
   | { type: "boot_config"; epoch?: number; config: BootConfig; live: LiveBoot }
   | { type: "mmio_warnings"; epoch: number; start: number; warnings: string[] }
   | { type: "input_applied"; epoch: number; entry: RecordedInput }

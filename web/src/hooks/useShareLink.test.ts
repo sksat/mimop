@@ -216,12 +216,12 @@ const base = { board: "pico" as const, source: null, loaded: false, fileName: nu
 
 describe("useShareLink boot settings", () => {
   it("keeps default boot settings on v1", async () => {
-    const { result } = renderHook(() => useShareLink({ ...base, bootConfig: { mmio: "strict", bootRom: null } }));
+    const { result } = renderHook(() => useShareLink({ ...base, bootConfig: { mmio: "strict", devices: [], bootRom: null } }));
     await act(async () => { await result.current.shareWithoutFirmware(); });
     expect(result.current.status).toMatchObject({ url: expect.stringContaining("v=1") });
   });
   it("uses v1 defaults, v3 settings, and v2 for saved state", async () => {
-    const { result, rerender } = renderHook(({ loaded, withRom }) => useShareLink({ ...base, loaded, fileName: loaded ? "firmware.elf" : null, bootConfig: { mmio: "lenient", bootRom: withRom ? rom : null }, liveBoot: { mode: "rom-flash", mmio: "lenient", ...rom }, saveState: async () => ({ bytes: stateEnvelope(), tick: 1 }) }), { initialProps: { loaded: false, withRom: false } });
+    const { result, rerender } = renderHook(({ loaded, withRom }) => useShareLink({ ...base, loaded, fileName: loaded ? "firmware.elf" : null, bootConfig: { mmio: "lenient", devices: [], bootRom: withRom ? rom : null }, liveBoot: { mode: "rom-flash", mmio: "lenient", ...rom }, saveState: async () => ({ bytes: stateEnvelope(), tick: 1 }) }), { initialProps: { loaded: false, withRom: false } });
     await act(async () => { await result.current.shareWithoutFirmware(); });
     expect(result.current.status).toMatchObject({ url: expect.stringContaining("v=3") });
     expect(result.current.status).toMatchObject({ url: expect.stringContaining("mmio=lenient") });
@@ -235,7 +235,7 @@ describe("useShareLink boot settings", () => {
     expect(result.current.status).not.toMatchObject({ url: expect.stringContaining("mmio=") });
   });
   it("shares the live settings while firmware is loaded", async () => {
-    const opts = { ...base, loaded: true, fileName: "firmware.elf", bootConfig: { mmio: "lenient" as const, bootRom: rom }, liveBoot: { mode: "direct" as const, mmio: "strict" as const } };
+    const opts = { ...base, loaded: true, fileName: "firmware.elf", bootConfig: { mmio: "lenient" as const, devices: [], bootRom: rom }, liveBoot: { mode: "direct" as const, mmio: "strict" as const } };
     const { result } = renderHook(() => useShareLink(opts));
     await act(async () => { await result.current.shareWithoutFirmware(); });
     await waitFor(() => expect(result.current.status).toMatchObject({ url: expect.stringContaining("v=1") }));
@@ -243,4 +243,17 @@ describe("useShareLink boot settings", () => {
   });
 });
 
+it.each([{ kind: "file", name: sample.file, bytes: elf }, { kind: "sample", sample }] as const)("shares $kind wiring only outside state links", async source => {
+  const board = "nucleo-f411re";
+  const devices = ["24c02@0x50,scl=PB8,sda=PB9"];
+  const { result } = renderHook(() => useShareLink({ ...base, board, source, loaded: true, fileName: sample.file,
+    bootConfig: { mmio: "strict", bootRom: null, devices }, liveBoot: { mode: "direct", mmio: "strict" },
+    saveState: async () => ({ bytes: stateEnvelope(board), tick: 1 }) }));
+  await act(async () => result.current.share());
+  expect(await copiedState()).toMatchObject({ v: 3, devices });
+  act(() => result.current.setIncludeState(true));
+  await act(async () => result.current.share());
+  expect(await copiedState()).toMatchObject({ v: 2, ignored: [] });
+  expect(writeText.mock.lastCall?.[0]).not.toContain("dev=");
+});
 }

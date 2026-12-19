@@ -3,7 +3,7 @@ import type { SharedState } from "../share/link";
 import type { BootSession } from "./useBootSettings";
 import type { useEmulatorWorker } from "./useEmulatorWorker";
 
-type EmulatorBoot = Pick<ReturnType<typeof useEmulatorWorker>, "wasmReady" | "bootConfigReady" | "bootConfig" | "setMmioPolicy" | "setBootRom" | "clearBootRom">;
+type EmulatorBoot = Pick<ReturnType<typeof useEmulatorWorker>, "wasmReady" | "bootConfigReady" | "bootConfig" | "acceptedDeviceSpecs" | "setBusDevices" | "setMmioPolicy" | "setBootRom" | "clearBootRom">;
 
 /**
  * Bring the session to the settings a firmware link was made with before it
@@ -22,7 +22,10 @@ export function useSharedBootGate(incoming: SharedState | undefined, emu: Emulat
   const targetMmio = incoming?.v === 3 ? incoming.mmio ?? "strict" : "strict";
   const targetRom = requiredRom && !direct ? requiredRom : null;
   const { bootConfig } = emu;
-  if (!open && emu.wasmReady && emu.bootConfigReady && bootConfig.mmio === targetMmio && (bootConfig.bootRom?.sha256 ?? null) === targetRom) {
+  const targetDevices = incoming?.v === 3 ? incoming.devices : undefined;
+  const devicesMatch = [bootConfig.devices, emu.acceptedDeviceSpecs].some(specs =>
+    specs.length === (targetDevices?.length ?? 0) && specs.every((spec, i) => spec === targetDevices?.[i]));
+  if (!open && emu.wasmReady && emu.bootConfigReady && devicesMatch && bootConfig.mmio === targetMmio && (bootConfig.bootRom?.sha256 ?? null) === targetRom) {
     setOpenedFor(incoming);
   }
 
@@ -32,10 +35,11 @@ export function useSharedBootGate(incoming: SharedState | undefined, emu: Emulat
       if (sent.current !== key) { sent.current = key; command(); }
     };
     if (bootConfig.mmio !== targetMmio) return send(`mmio:${targetMmio}`, () => emu.setMmioPolicy(targetMmio));
+    if (!devicesMatch) return send(`devices:${JSON.stringify(targetDevices)}`, () => emu.setBusDevices(targetDevices ?? []));
     if (targetRom === null && bootConfig.bootRom !== null) return send("direct", () => emu.clearBootRom());
     const rom = session.rom;
     if (targetRom !== null && rom?.info.sha256 === targetRom) send(`rom:${targetRom}`, () => emu.setBootRom(rom.bytes));
-  }, [open, emu, bootConfig, session.rom, targetMmio, targetRom]);
+  }, [open, emu, bootConfig, session.rom, targetMmio, targetRom, devicesMatch, targetDevices]);
 
   return {
     incomingToApply: open ? incoming : undefined,

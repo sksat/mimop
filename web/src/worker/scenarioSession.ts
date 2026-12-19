@@ -1,3 +1,4 @@
+import { parseBootConfig } from "../boot/bootConfig";
 import { computeNextBatch } from "./speed-control";
 import type { Scheduler } from "./scheduler";
 import type { SpeedTarget, WorkerCommand, WorkerEvent } from "./protocol";
@@ -19,6 +20,7 @@ export interface ScenarioSessionContext {
   get lastGoodElf(): Uint8Array | null;
   get bootRomBytes(): Uint8Array | null;
   postBootConfig(): void;
+  postBusDevices(): void;
   resetWarningCursor(): void;
   pollMmioWarnings(): void;
   get running(): boolean;
@@ -89,6 +91,7 @@ export function createScenarioSession(ctx: ScenarioSessionContext) {
     ctx.drainRtt();
     ctx.pollMmioWarnings();
     postHostDrives();
+    ctx.postBusDevices();
     ctx.post({
       type: "scenario_done",
       epoch: ctx.uartEpoch,
@@ -134,6 +137,7 @@ export function createScenarioSession(ctx: ScenarioSessionContext) {
         ctx.drainUart();
         ctx.drainRtt();
         ctx.post({ type: "scenario_progress", epoch: ctx.uartEpoch, tick });
+        ctx.postBusDevices();
         ctx.post({
           type: "state",
           ...ctx.readState(),
@@ -195,8 +199,9 @@ export function createScenarioSession(ctx: ScenarioSessionContext) {
       if (!candidate) {
         candidate = module.create(ctx.board);
         try {
-          const config = ctx.emu.config_json ? JSON.parse(ctx.emu.config_json()) as { mmio: string; bootRom: unknown } : { mmio: "strict", bootRom: null };
+          const config = ctx.emu.config_json ? parseBootConfig(ctx.emu.config_json()) : { mmio: "strict", bootRom: null, devices: [] };
           candidate.set_mmio_policy?.(config.mmio);
+          if (config.devices.length) candidate.set_bus_devices!(config.devices.join("\n"));
           if (config.bootRom) {
             if (!ctx.bootRomBytes) throw new Error("Configured boot ROM bytes are unavailable for scenario reload.");
             candidate.set_boot_rom?.(ctx.bootRomBytes);
@@ -241,6 +246,7 @@ export function createScenarioSession(ctx: ScenarioSessionContext) {
         scenarioBatchSize = 10_000;
         ctx.lastStateWallTime = ctx.now();
         ctx.post({ type: "scenario_started", epoch: ctx.uartEpoch });
+        ctx.postBusDevices();
         ctx.post({
           type: "state",
           ...ctx.readState(),
@@ -272,8 +278,8 @@ export function createScenarioSession(ctx: ScenarioSessionContext) {
 
   function gate(cmd: WorkerCommand): boolean {
     if (fatal) return true;
-    if (scenarioRunning && (cmd.type === "set_boot_rom" || cmd.type === "clear_boot_rom" || cmd.type === "set_mmio_policy")) {
-      ctx.post({ type: "error", message: "Stop the scenario before changing Boot & MMIO settings." });
+    if (scenarioRunning && (cmd.type === "set_boot_rom" || cmd.type === "clear_boot_rom" || cmd.type === "set_mmio_policy" || cmd.type === "set_bus_devices")) {
+      ctx.post({ type: "error", message: cmd.type === "set_bus_devices" ? "Stop the scenario before changing SPI / I2C devices." : "Stop the scenario before changing Boot & MMIO settings." });
       return true;
     }
     if (scenarioRunning && (cmd.type === "save_state" || cmd.type === "restore_state")) {

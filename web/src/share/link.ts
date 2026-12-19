@@ -5,7 +5,7 @@ import { isAllowedSpeed, SPEED_VALUES } from "../speed";
 import { fromBase64Url, toBase64Url } from "./base64url";
 import { deflateRaw, inflateRaw } from "./compression";
 import { peekStateEnvelope } from "./stateEnvelope";
-import { decodeV3BootParams, encodeV3BootParams, validateV3BootSettings, type MmioPolicy } from "../boot/bootConfig";
+import { decodeV3BootParams, encodeV3BootParams, validateV3BootSettings, type BootLinkSettings } from "../boot/bootConfig";
 
 export const MAX_ELF_PARAM_CHARS = 32 * 1024;
 export const MAX_ELF_BYTES = 1024 * 1024;
@@ -15,11 +15,8 @@ export const MAX_SHARE_FRAGMENT_CHARS = 48 * 1024;
 export const MAX_STATE_PARAM_CHARS = 40 * 1024;
 export const MAX_STATE_BYTES = 8 * 1024 * 1024;
 
-export interface SharedState {
+export interface SharedState extends BootLinkSettings {
   v: 1 | 2 | 3;
-  mmio?: MmioPolicy;
-  boot?: "rom";
-  rom?: string;
   board: Board;
   state?: Uint8Array;
   sample?: string;
@@ -50,7 +47,7 @@ export class ShareTooLargeError extends ShareLinkError {
 export async function encodeShareFragment(state: SharedState): Promise<string> {
   if (state.v === 2 && !state.state) throw new ShareLinkError("A v2 link requires a saved state.");
   if (state.v !== 2 && state.state) throw new ShareLinkError("Only a v2 link can contain a saved state.");
-  if (state.v === 2 && (state.mmio || state.boot || state.rom)) throw new ShareLinkError("State links carry their own boot settings.");
+  if (state.v === 2 && (state.mmio || state.boot || state.rom || state.devices)) throw new ShareLinkError("State links carry their own boot settings.");
   if (state.v === 3) { try { validateV3BootSettings(state); } catch (error) { throw new ShareLinkError(error instanceof Error ? error.message : String(error)); } }
   if (state.sample && state.elf) {
     throw new ShareLinkError("A link cannot contain both a sample and firmware.");
@@ -111,9 +108,9 @@ export async function decodeShareFragment(hash: string): Promise<SharedState> {
   if (hash.length > MAX_SHARE_FRAGMENT_CHARS) throw new ShareLinkError("Share fragment is too large.");
   const params = new URLSearchParams(hash.replace(/^#/, ""));
   const version = params.get("v");
-  const known = new Set(["v", "board", "sample", "elf", "name", "speed", "scn", "adc", ...(version === "2" ? ["st"] : []), ...(version === "3" ? ["mmio", "boot", "rom"] : [])]);
+  const known = new Set(["v", "board", "sample", "elf", "name", "speed", "scn", "adc", ...(version === "2" ? ["st"] : []), ...(version === "3" ? ["mmio", "boot", "rom", "dev"] : [])]);
   for (const key of known) {
-    if (params.getAll(key).length > 1) throw new ShareLinkError(`Duplicate ${key} in shared link.`);
+    if (key !== "dev" && params.getAll(key).length > 1) throw new ShareLinkError(`Duplicate ${key} in shared link.`);
   }
   if (version !== "1" && version !== "2" && version !== "3") {
     if (version && /^\d+$/.test(version) && Number(version) > 3) {

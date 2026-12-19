@@ -366,6 +366,9 @@ export function useEmulatorWorker(board: Board, bootSession?: BootSession) {
           if (boot.acceptConfig(event, firmwareLoadedRef.current && !!lastGoodLoadRef.current)) beginReload();
           break;
         }
+        case "bus_devices":
+          if (event.epoch >= uartEpochRef.current) boot.acceptDevices(event);
+          break;
         case "mmio_warnings":
           if (event.epoch < uartEpochRef.current) break;
           boot.acceptWarnings(event);
@@ -520,7 +523,7 @@ export function useEmulatorWorker(board: Board, bootSession?: BootSession) {
           record({ type: "host_drives", driven: event.driven, analog: event.analog });
           break;
         case "error":
-          boot.acceptError();
+          boot.acceptError(event.message);
           clearPendingDrives();
           if (loadingRef.current) {
             firmwareLoadedRef.current = false;
@@ -881,6 +884,11 @@ export function useEmulatorWorker(board: Board, bootSession?: BootSession) {
     liveBoot,
     mmioWarnings,
     bootNotice,
+    busDevices: boot.busDevices,
+    acceptedDeviceSpecs: boot.acceptedDeviceSpecs,
+    setBusDevices: (specs: string[]) => {
+      if (!boot.change({ type: "set_bus_devices", specs }, undefined, bootChangeAllowed())) bootChangeRejected();
+    },
     setMmioPolicy,
     setBootRom,
     setBootRomForRestore,

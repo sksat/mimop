@@ -40,6 +40,7 @@ import { StateControls } from "./components/StateControls";
 import { SharedLinkNotice } from "./components/SharedLinkNotice";
 import type { SharedState } from "./share/link";
 import type { GpioSnapshot, LedRgb } from "./worker/protocol";
+import { BusDevices } from "./components/BusDevices";
 import { BootMmioSettings } from "./components/BootMmioSettings";
 import { useBootSettings, type BootSession } from "./hooks/useBootSettings";
 import { useSharedBootGate } from "./hooks/useSharedBootGate";
@@ -157,6 +158,11 @@ function Workbench({
     busy: scenarioBusy,
   } = useScenarioDraft(board, emu.scenario?.status);
   const loadBusy = emu.loadInProgress || readingFile;
+  const settingsControls = {
+    running: emu.running,
+    busy: loadBusy || scenarioBusy || !emu.bootConfigReady || emu.bootSettingBusy,
+    disabledReason: emu.loaded && !emu.resetAvailable ? "Attach firmware before changing settings after a state restore" : undefined,
+  };
   const recordingAnalog = emu.recording?.analog;
   const analog = useMemo(() => analogLevels({ analog: recordingAnalog ?? {} }), [recordingAnalog]);
   const appliedAnalogByPin = useMemo(() => analogByPin(board, emu.inputCaps, analog), [board, emu.inputCaps, analog]);
@@ -435,7 +441,8 @@ function Workbench({
               )}
             </section>
           )}
-          <BootMmioSettings board={board} config={emu.bootConfig} live={emu.liveBoot} storedRom={bootSession.rom?.info} running={emu.running} busy={loadBusy || scenarioBusy || !emu.bootConfigReady || emu.bootSettingBusy} disabledReason={emu.loaded && !emu.resetAvailable ? "Attach firmware before changing settings after a state restore" : undefined} warnings={emu.mmioWarnings} notice={emu.bootNotice} onMmio={emu.setMmioPolicy} onRom={emu.setBootRom} onDirect={emu.clearBootRom} />
+          <BootMmioSettings board={board} config={emu.bootConfig} live={emu.liveBoot} storedRom={bootSession.rom?.info} {...settingsControls} warnings={emu.mmioWarnings} notice={emu.bootNotice} onMmio={emu.setMmioPolicy} onRom={emu.setBootRom} onDirect={emu.clearBootRom} />
+          <BusDevices board={board} {...settingsControls} {...emu.busDevices} specs={emu.bootConfig.devices} onChange={emu.setBusDevices} />
           <div className="workbench-sidebar">
             <BoardArt board={board} ledOn={emu.ledOn} ledRgb={emu.ledRgb} ledMask={emu.ledMask} gpio={emu.gpio} input={emu.inputCaps ? boardInput : undefined} />
             <PinInputList board={board} input={emu.inputCaps ? boardInput : undefined} />
@@ -558,7 +565,7 @@ function licensesUrl(): string | undefined {
 
 export default function App() {
   const [board, setBoard] = useState<Board>(loadSavedBoard);
-  const bootSession = useBootSettings();
+  const bootSession = useBootSettings(board);
   const licenses = licensesUrl();
   const incoming = useIncomingShare(board, useCallback((linkedBoard: Board) => {
     setBoard(linkedBoard);

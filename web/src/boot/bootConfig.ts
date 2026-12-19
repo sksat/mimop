@@ -1,9 +1,10 @@
+import { deviceFlags, MAX_DEVICES } from "../devices/busDevices.ts";
 import type { Board } from "../wasm";
 
 export type MmioPolicy = "strict" | "lenient";
 export interface RomInfo { soc: "rp2040" | "rp2350"; sha256: string; known: string | null; version: number; stepping: string }
-export interface BootConfig { mmio: MmioPolicy; bootRom: RomInfo | null }
-export type LiveBoot = ({ mode: "direct" } | ({ mode: "rom-flash" } & RomInfo)) & { mmio: MmioPolicy };
+export interface BootConfig { mmio: MmioPolicy; bootRom: RomInfo | null; devices: string[] }
+export type LiveBoot = ({ mode: "direct" } | ({ mode: "rom-flash" } & RomInfo)) & { mmio: MmioPolicy; devices?: string[] };
 export interface StateRequirements { board: string; bootRomSha256: string | null; bootRomKnown: string | null; variant: string | null }
 
 export function firmwareLoadError(name: string, reason: string, bootRomConfigured: boolean): string {
@@ -29,7 +30,9 @@ export function parseBootConfig(json: string): BootConfig {
   if (!value || typeof value !== "object") throw new Error("Invalid boot configuration.");
   const v = value as Record<string, unknown>;
   if (v.mmio !== "strict" && v.mmio !== "lenient") throw new Error("Invalid MMIO policy.");
-  return { mmio: v.mmio, bootRom: v.bootRom === null ? null : parseRomInfo(v.bootRom) };
+  const { devices = [] } = v;
+  if (!Array.isArray(devices) || devices.length > MAX_DEVICES || devices.some(spec => typeof spec !== "string" || !spec.trim() || /[\r\n]/.test(spec))) throw new Error("Invalid configured devices.");
+  return { devices, mmio: v.mmio, bootRom: v.bootRom === null ? null : parseRomInfo(v.bootRom) };
 }
 export function parseLiveBoot(json: string, mmio: string): LiveBoot {
   const value: unknown = JSON.parse(json);
@@ -47,18 +50,21 @@ export function parseStateRequirements(json: string): StateRequirements {
   return v as unknown as StateRequirements;
 }
 export function replayFlags(live?: LiveBoot | null): string {
-  return `${live?.mmio === "lenient" ? " --mmio lenient" : ""}${live?.mode === "rom-flash" ? ` --boot rom-flash --bootrom <bootrom.bin> --stepping ${live.stepping}` : ""}`;
+  return `${live?.mmio === "lenient" ? " --mmio lenient" : ""}${live?.mode === "rom-flash" ? ` --boot rom-flash --bootrom <bootrom.bin> --stepping ${live.stepping}` : ""}${deviceFlags(live?.devices ?? [])}`;
 }
 
-export interface BootLinkSettings { mmio?: MmioPolicy; boot?: "rom"; rom?: string }
+export interface BootLinkSettings { devices?: string[]; mmio?: MmioPolicy; boot?: "rom"; rom?: string }
 export function validateV3BootSettings(settings: BootLinkSettings): void {
-  if (settings.mmio === undefined && settings.boot === undefined) throw new Error("A v3 link requires boot or MMIO settings.");
+  const devices = settings.devices ?? [];
+  if (devices.length > MAX_DEVICES || devices.some(spec => !spec.trim() || spec.length > 128 || /[\r\n]/.test(spec))) throw new Error("Invalid devices in shared link (up to 8 specs of 128 characters each).");
+  if (!devices.length && settings.mmio === undefined && settings.boot === undefined) throw new Error("A v3 link requires boot or MMIO settings or devices.");
   if (settings.mmio !== undefined && settings.mmio !== "strict" && settings.mmio !== "lenient") throw new Error("Invalid MMIO policy in shared link.");
   if (settings.boot !== undefined && settings.boot !== "rom") throw new Error("Invalid boot mode in shared link.");
   if ((settings.boot === "rom") !== (settings.rom !== undefined) || (settings.rom !== undefined && !/^[0-9a-f]{64}$/.test(settings.rom))) throw new Error("Invalid boot ROM SHA-256 in shared link.");
 }
 export function decodeV3BootParams(params: URLSearchParams, board: Board): BootLinkSettings {
   const settings: BootLinkSettings = {};
+  if (params.has("dev")) settings.devices = params.getAll("dev");
   const mmio = params.get("mmio");
   const boot = params.get("boot");
   const rom = params.get("rom");
@@ -71,6 +77,7 @@ export function decodeV3BootParams(params: URLSearchParams, board: Board): BootL
 }
 export function encodeV3BootParams(settings: BootLinkSettings, params: URLSearchParams): void {
   validateV3BootSettings(settings);
+  for (const spec of settings.devices ?? []) params.append("dev", spec);
   if (settings.mmio) params.set("mmio", settings.mmio);
   if (settings.boot) { params.set("boot", settings.boot); params.set("rom", settings.rom!); }
 }

@@ -1,3 +1,4 @@
+import { EmulatorBridge } from "../../bindings/pkg-node/essiun_wasm";
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import type { WorkerEvent } from "./protocol";
 
@@ -638,7 +639,7 @@ describe("scenario worker", () => {
     const events: WorkerEvent[] = [];
     const sha256 = "a".repeat(64);
     const info = { soc: "rp2040", sha256, known: null, version: 3, stepping: "B2" };
-    const config = { mmio: "strict", bootRom: null as typeof info | null };
+    const config = { mmio: "strict", devices: [], bootRom: null as typeof info | null };
     const ordinary = createMockBridge({
       set_mmio_policy: vi.fn((policy: string) => { config.mmio = policy; }),
       set_boot_rom: vi.fn(() => { config.bootRom = info; return JSON.stringify(info); }),
@@ -667,7 +668,7 @@ describe("scenario worker", () => {
     expect(calls.slice(0, 3)).toEqual(["mmio", "rom", "load"]);
     expect(candidate.set_mmio_policy).toHaveBeenCalledWith("lenient");
     expect(candidate.set_boot_rom).toHaveBeenCalledWith(rom);
-    expect(events).toContainEqual(expect.objectContaining({ type: "boot_config", config: { mmio: "lenient", bootRom: info } }));
+    expect(events).toContainEqual(expect.objectContaining({ type: "boot_config", config: { mmio: "lenient", devices: [], bootRom: info } }));
     handle({ type: "reset" });
     expect(candidate.load_elf).toHaveBeenCalledTimes(2);
     expect(candidate.config_json).toHaveBeenCalled();
@@ -1978,5 +1979,69 @@ describe("emulator worker message handler", () => {
         .sort();
       expect(ports).toEqual([0, 1]);
     });
+  });
+});
+
+describe("bus devices with the wasm bridge", () => {
+  // A flash vector table and a Thumb infinite loop keep the firmware independent of board peripherals.
+  function stm32Elf() {
+    const bytes = new Uint8Array(84 + 256);
+    bytes.set([127, 69, 76, 70, 1, 1, 1]);
+    const view = new DataView(bytes.buffer);
+    const flash = 0x08000000;
+    [2, 40].forEach((value, i) => view.setUint16(16 + i * 2, value, true));
+    [1, flash + 9, 52].forEach((value, i) => view.setUint32(20 + i * 4, value, true));
+    [52, 32, 1, 40].forEach((value, i) => view.setUint16(40 + i * 2, value, true));
+    [1, 84, flash, flash, 256, 256, 5, 4, 0x20005000, flash + 9, 0xe7fe].forEach((value, i) => view.setUint32(52 + i * 4, value, true));
+    return bytes;
+  }
+
+  it("attaches on load, replaces on reload, and restores saved devices", () => {
+    const events: WorkerEvent[] = [];
+    const bridge = new EmulatorBridge("nucleo-f411re");
+    const handle = createHandler(event => events.push(event), () => bridge);
+    const spec = "24c02@0x50,scl=PB8,sda=PB9";
+    const devices = [{ index: 0, spec, selected: null, instance: "I2C1", routed: false }];
+    try {
+      handle({ type: "init", board: "nucleo-f411re" });
+      handle({ type: "set_bus_devices", specs: [spec] });
+      handle({ type: "load_elf", data: stm32Elf() });
+      expect(events).toContainEqual({ type: "bus_devices", supported: true, devices, epoch: 1 });
+      const data = bridge.save_state(false);
+      handle({ type: "run" });
+      handle({ type: "set_bus_devices", specs: [] });
+      expect(events.at(-1)).toMatchObject({ type: "error", message: expect.stringMatching(/Pause/) });
+      handle({ type: "pause" });
+      handle({ type: "set_bus_devices", specs: ["bad"] });
+      expect(events.at(-1)).toMatchObject({ type: "error", message: expect.stringContaining("line 1:") });
+      handle({ type: "set_bus_devices", specs: [] });
+      expect(events).toContainEqual({ type: "bus_devices", supported: true, devices: [], epoch: 2 });
+      handle({ type: "restore_state", data });
+      expect(events).toContainEqual({ type: "bus_devices", supported: true, devices, epoch: 3 });
+      events.length = 0;
+      handle({ type: "pause" });
+      expect(events).toContainEqual({ type: "bus_devices", supported: true, devices, epoch: 3 });
+      handle({ type: "reset" });
+      expect(events).toContainEqual({ type: "bus_devices", supported: true, devices, epoch: 4 });
+    } finally { bridge.free(); }
+  });
+
+  it("requires attached firmware to change devices after restore", () => {
+    const events: WorkerEvent[] = [];
+    const bridge = createMockBridge();
+    const handle = createHandler(event => events.push(event), () => bridge as unknown as ScenarioBridgeLike);
+    handle({ type: "init", board: "nucleo-f411re" });
+    handle({ type: "restore_state", data: new Uint8Array([1]) });
+    handle({ type: "set_bus_devices", specs: [] });
+    expect(events.at(-1)).toMatchObject({ type: "error", message: expect.stringMatching(/Attach firmware/) });
+  });
+
+  it("reports unsupported boards at init", () => {
+    const events: WorkerEvent[] = [];
+    const bridge = new EmulatorBridge("pico");
+    try {
+      createHandler(event => events.push(event), () => bridge)({ type: "init", board: "pico" });
+      expect(events).toContainEqual({ type: "bus_devices", supported: false, devices: [], epoch: 0 });
+    } finally { bridge.free(); }
   });
 });

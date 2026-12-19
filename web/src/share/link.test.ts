@@ -276,3 +276,19 @@ describe("share fragment", () => {
     expect(isShareFragment("#v=2")).toBe(true);
   });
 });
+
+describe("device links", () => {
+  const link = { v: 3, board: "nucleo-f411re", sample: "blink", devices: ["24c02,scl=PB8,sda=PB9", "spi-echo,sck=PA5,mosi=PA7"] } as const;
+  it("round trips ordered repeated dev parameters without other settings", async () => {
+    const fragment = await encodeShareFragment({ ...link, devices: [...link.devices] });
+    expect(await decodeShareFragment(fragment)).toMatchObject({ ...link, ignored: [] });
+  });
+  it("bounds both encoding and decoding and prevents embedded extra lines", async () => {
+    for (const devices of [Array(9).fill("a"), ["a".repeat(129)], ["a\nb"], [""]]) {
+      await expect(encodeShareFragment({ ...link, devices })).rejects.toThrow(/device/i);
+      const params = new URLSearchParams({ v: "3", board: link.board, mmio: "strict" });
+      devices.forEach(spec => params.append("dev", spec));
+      await expect(decodeShareFragment(String(params))).rejects.toThrow(/device/i);
+    }
+  });
+});

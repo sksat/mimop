@@ -27,7 +27,7 @@ function fixture(start: object, resumes: object[] = [], compiled: object = { ok:
     get board() { return "pico"; },
     get uartEpoch() { return epoch; }, set uartEpoch(value) { epoch = value; },
     get lastGoodElf() { return new Uint8Array([1]); },
-    get bootRomBytes() { return null; }, postBootConfig: vi.fn(), resetWarningCursor: vi.fn(), pollMmioWarnings: vi.fn(),
+    get bootRomBytes() { return null; }, postBootConfig: vi.fn(), postBusDevices: vi.fn(), resetWarningCursor: vi.fn(), pollMmioWarnings: vi.fn(),
     get running() { return false; },
     get timerId() { return timerId; }, set timerId(value) { timerId = value; },
     get targetSpeed() { return "unlimited" as const; },
@@ -54,6 +54,18 @@ describe("scenario session", () => {
     f.scheduled.shift()?.();
     expect(f.events).toContainEqual(expect.objectContaining({ type: "scenario_done", tick: 2, passed: true }));
     expect(f.events).toContainEqual({ type: "host_drives", epoch: 1, driven: { 2: "high" }, analog: { 0: 1650 } });
+  });
+  it("replays wiring before loading and blocks edits during execution", async () => {
+    const f = fixture({ status: "running", tick: 0 });
+    const devices = ["24c02@0x50,scl=PB8,sda=PB9", "spi-echo,sck=PA5,mosi=PA7"];
+    f.ctx.emu!.config_json = () => JSON.stringify({ mmio: "strict", bootRom: null, devices });
+    f.bridge.set_bus_devices = vi.fn();
+    f.session.handle(run);
+    await vi.waitFor(() => expect(f.scheduled).toHaveLength(1));
+    expect(f.bridge.set_bus_devices).toHaveBeenCalledWith(devices.join("\n"));
+    expect(f.bridge.set_bus_devices).toHaveBeenCalledBefore(vi.mocked(f.bridge.load_elf));
+    expect(f.session.gate({ type: "set_bus_devices", specs: [] })).toBe(true);
+    expect(f.events.at(-1)).toMatchObject({ type: "error", message: expect.stringMatching(/Stop the scenario/) });
   });
   it("stops and gates ordinary commands while running", async () => {
     const f = fixture({ status: "running", tick: 0 });

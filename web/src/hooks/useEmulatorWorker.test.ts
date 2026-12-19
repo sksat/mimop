@@ -43,12 +43,12 @@ describe("useEmulatorWorker", () => {
   it("replays tab settings only to a matching SoC on init and reflects boot events", () => {
     const info = { soc: "rp2040" as const, sha256: "a".repeat(64), known: null, version: 3, stepping: "B2" };
     const bytes = new Uint8Array([7]);
-    const session = { mmio: "lenient" as const, rom: { bytes, info }, apply: vi.fn() };
+    const session = { devices: [], mmio: "lenient" as const, rom: { bytes, info }, apply: vi.fn() };
     const { result, rerender } = renderHook(({ board }: { board: Board }) => useEmulatorWorker(board, session), { initialProps: { board: "pico" as Board } });
     simulateEvent({ type: "init_done", sysClkHz: 125_000_000, inputs: emptyInputs });
     expect(mockWorker.postMessage).toHaveBeenCalledWith({ type: "set_mmio_policy", policy: "lenient" });
     expect(mockWorker.postMessage).toHaveBeenCalledWith({ type: "set_boot_rom", data: bytes });
-    simulateEvent({ type: "boot_config", epoch: 0, config: { mmio: "lenient", bootRom: info }, live: { mode: "direct", mmio: "strict" } });
+    simulateEvent({ type: "boot_config", epoch: 0, config: { mmio: "lenient", devices: [], bootRom: info }, live: { mode: "direct", mmio: "strict" } });
     expect(result.current.bootConfig.bootRom?.sha256).toBe(info.sha256);
     rerender({ board: "pico2" });
     simulateEvent({ type: "init_done", sysClkHz: 125_000_000, inputs: emptyInputs });
@@ -165,11 +165,11 @@ describe("useEmulatorWorker", () => {
   it("accepts initial and replay boot acknowledgments during scenario recovery", () => {
     const info = { soc: "rp2040" as const, sha256: "a".repeat(64), known: null, version: 3, stepping: "B2" };
     const bytes = new Uint8Array([7]);
-    const session = { mmio: "lenient" as const, rom: { bytes, info }, apply: vi.fn() };
+    const session = { devices: [], mmio: "lenient" as const, rom: { bytes, info }, apply: vi.fn() };
     const { result } = renderHook(() => useEmulatorWorker("pico", session));
-    const strict = { type: "boot_config" as const, epoch: 0, config: { mmio: "strict" as const, bootRom: null }, live: { mode: "direct" as const, mmio: "strict" as const } };
-    const lenient = { ...strict, config: { mmio: "lenient" as const, bootRom: null } };
-    const withRom = { ...strict, config: { mmio: "lenient" as const, bootRom: info } };
+    const strict = { type: "boot_config" as const, epoch: 0, config: { mmio: "strict" as const, devices: [], bootRom: null }, live: { mode: "direct" as const, mmio: "strict" as const } };
+    const lenient = { ...strict, config: { mmio: "lenient" as const, devices: [], bootRom: null } };
+    const withRom = { ...strict, config: { mmio: "lenient" as const, devices: [], bootRom: info } };
     simulateEvent({ type: "ready" });
     simulateEvent({ type: "init_done", sysClkHz: 125_000_000, inputs: emptyInputs });
     simulateEvent(strict);
@@ -194,16 +194,16 @@ describe("useEmulatorWorker", () => {
   });
 
   it("drops stale boot config after normal replay completes", () => {
-    const session = { mmio: "lenient" as const, rom: null, apply: vi.fn() };
+    const session = { devices: [], mmio: "lenient" as const, rom: null, apply: vi.fn() };
     const { result } = renderHook(() => useEmulatorWorker("pico", session));
     simulateEvent({ type: "ready" });
     simulateEvent({ type: "init_done", sysClkHz: 125_000_000, inputs: emptyInputs });
-    simulateEvent({ type: "boot_config", epoch: 0, config: { mmio: "strict", bootRom: null }, live: { mode: "direct", mmio: "strict" } });
-    simulateEvent({ type: "boot_config", epoch: 0, config: { mmio: "lenient", bootRom: null }, live: { mode: "direct", mmio: "strict" } });
+    simulateEvent({ type: "boot_config", epoch: 0, config: { mmio: "strict", devices: [], bootRom: null }, live: { mode: "direct", mmio: "strict" } });
+    simulateEvent({ type: "boot_config", epoch: 0, config: { mmio: "lenient", devices: [], bootRom: null }, live: { mode: "direct", mmio: "strict" } });
     expect(result.current.bootConfigReady).toBe(true);
     act(() => result.current.loadElf(new Uint8Array([1])));
-    simulateEvent({ type: "boot_config", epoch: 0, config: { mmio: "strict", bootRom: null }, live: { mode: "direct", mmio: "strict" } });
-    expect(result.current.bootConfig).toEqual({ mmio: "lenient", bootRom: null });
+    simulateEvent({ type: "boot_config", epoch: 0, config: { mmio: "strict", devices: [], bootRom: null }, live: { mode: "direct", mmio: "strict" } });
+    expect(result.current.bootConfig).toEqual({ mmio: "lenient", devices: [], bootRom: null });
   });
 
   it("recovers a fatal scenario with the firmware a restore attached", () => {
@@ -1273,4 +1273,22 @@ describe("useEmulatorWorker", () => {
 
     expect(result.current.debugSnapshotRaw).toBe(payload);
   });
+});
+
+it("replays devices, accepts live status and surfaces rejected edits", () => {
+  const devices = ["24c02@0x50,scl=PB6,sda=PB7"];
+  const { result } = renderHook(() => useEmulatorWorker("blue-pill", { mmio: "strict", rom: null, apply: vi.fn(), devices }));
+  simulateEvent({ type: "init_done", sysClkHz: 1, inputs: emptyInputs });
+  expect(mockWorker.postMessage).toHaveBeenCalledWith({ type: "set_bus_devices", specs: devices });
+  const live = { mode: "direct", mmio: "strict" } as const;
+  simulateEvent({ type: "boot_config", config: { mmio: "strict", bootRom: null, devices: [] }, live });
+  expect(result.current.bootConfigReady).toBe(false);
+  simulateEvent({ type: "boot_config", config: { mmio: "strict", bootRom: null, devices }, live });
+  expect(result.current.bootConfigReady).toBe(true);
+  simulateEvent({ type: "bus_devices", epoch: 0, supported: true, devices: [] });
+  expect(result.current.busDevices.supported).toBe(true);
+  act(() => result.current.setBusDevices(["bad"]));
+  simulateEvent({ type: "error", message: "line 1: unknown model" });
+  expect(result.current.busDevices.error).toBe("line 1: unknown model");
+  expect(result.current.bootSettingBusy).toBe(false);
 });

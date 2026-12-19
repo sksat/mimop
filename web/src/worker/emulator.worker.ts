@@ -1,3 +1,4 @@
+import { parseBusDevices } from "../devices/busDevices";
 import type { GpioSnapshot, WorkerCommand, WorkerEvent, SpeedTarget } from "./protocol";
 import { uartPortsForBoard } from "../boards";
 import { createScenarioSession } from "./scenarioSession";
@@ -11,6 +12,9 @@ import { parseBootConfig, parseLiveBoot, parseRomInfo, parseStateRequirements } 
 export interface EmulatorBridgeLike {
   set_boot_rom?(data: Uint8Array): string;
   clear_boot_rom?(): void;
+  bus_device_support?(): boolean;
+  set_bus_devices?(specs: string): void;
+  bus_devices_json?(): string;
   set_mmio_policy?(policy: string): void;
   boot_info_json?(): string;
   mmio_policy?(): string | undefined;
@@ -141,10 +145,19 @@ export function createHandler(
   let warningCursor = 0;
   let liveMmio = "strict";
   let bootRomBytes: Uint8Array | null = null;
+  let hasDevices = false;
+  function postBusDevices(force = false) {
+    if (!emu || (!force && !hasDevices)) return;
+    const supported = emu.bus_device_support?.() ?? false;
+    const devices = supported && hasDevices ? parseBusDevices(emu.bus_devices_json!()) : [];
+    post({ type: "bus_devices", epoch: uartEpoch, supported, devices });
+  }
   function postBootConfig() {
     if (!emu?.config_json || !emu.boot_info_json) return;
     liveMmio = emu.mmio_policy?.() ?? "strict";
-    post({ type: "boot_config", epoch: uartEpoch, config: parseBootConfig(emu.config_json()), live: parseLiveBoot(emu.boot_info_json(), liveMmio) });
+    const config = parseBootConfig(emu.config_json());
+    hasDevices = config.devices.length > 0;
+    post({ type: "boot_config", epoch: uartEpoch, config, live: parseLiveBoot(emu.boot_info_json(), liveMmio) });
   }
   function pollMmioWarnings() {
     if (liveMmio !== "lenient" || !emu?.lenient_mmio_warning_count || !emu.lenient_mmio_warnings_json) return;
@@ -208,7 +221,7 @@ export function createHandler(
     get uartEpoch() { return uartEpoch; }, set uartEpoch(value) { uartEpoch = value; },
     get lastGoodElf() { return lastGoodElf; },
     get bootRomBytes() { return bootRomBytes; },
-    postBootConfig, pollMmioWarnings, resetWarningCursor: () => { warningCursor = 0; },
+    postBootConfig, postBusDevices, pollMmioWarnings, resetWarningCursor: () => { warningCursor = 0; },
     get running() { return running; },
     get timerId() { return timerId; }, set timerId(value) { timerId = value; },
     get targetSpeed() { return targetSpeed; },
@@ -518,13 +531,14 @@ export function createHandler(
     zeroDelayScheduler.cancel();
   }
 
-  function postPausedState() {
+  function postPausedState(forceDevices = false) {
     if (!emu) {
       return;
     }
     drainUart();
     drainRtt();
     pollMmioWarnings();
+    postBusDevices(forceDevices);
     post({
       type: "state",
       ...readState(),
@@ -577,6 +591,7 @@ export function createHandler(
       running = false;
       drainUart();
       drainRtt();
+      postBusDevices();
       post({
         type: "state",
         tick: tickAfter,
@@ -601,6 +616,7 @@ export function createHandler(
       running = false;
       drainUart();
       drainRtt();
+      postBusDevices();
       post({
         type: "state",
         tick: tickAfter,
@@ -624,6 +640,7 @@ export function createHandler(
     if (wallSinceLastState >= STATE_INTERVAL_MS || speed !== undefined) {
       drainUart();
       drainRtt();
+      postBusDevices();
       post({
         type: "state",
         tick: tickAfter,
@@ -705,6 +722,7 @@ export function createHandler(
         rtt: emu.is_rp2040() ? emu.has_rtt() : null,
       });
       postBootConfig();
+      postBusDevices(true);
       // Send initial state so UI can show tick=0, LED=OFF etc.
       post({
         type: "state",
@@ -754,6 +772,7 @@ export function createHandler(
           inputCapabilities = inputs;
           post({ type: "init_done", sysClkHz: cachedSysClkHz, inputs });
           postBootConfig();
+          postBusDevices(true);
         } catch (e) {
           post({ type: "error", message: String(e) });
         }
@@ -766,14 +785,17 @@ export function createHandler(
       }
       case "set_boot_rom":
       case "clear_boot_rom":
+      case "set_bus_devices":
       case "set_mmio_policy": {
         if (!emu || running || (firmwareLoaded && !lastGoodElf && !(cmd.type === "set_boot_rom" && cmd.forRestore))) {
-          post({ type: "error", message: running ? "Pause before changing Boot & MMIO settings." : "Attach firmware before changing Boot & MMIO settings after restoring a state." });
+          const settings = cmd.type === "set_bus_devices" ? "SPI / I2C devices" : "Boot & MMIO settings";
+          post({ type: "error", message: running ? `Pause before changing ${settings}.` : `Attach firmware before changing ${settings} after restoring a state.` });
           break;
         }
         try {
           if (cmd.type === "set_boot_rom") { parseRomInfo(JSON.parse(emu.set_boot_rom!(cmd.data))); bootRomBytes = cmd.data.slice(); }
           if (cmd.type === "clear_boot_rom") { emu.clear_boot_rom?.(); bootRomBytes = null; }
+          if (cmd.type === "set_bus_devices") emu.set_bus_devices!(cmd.specs.join("\n"));
           if (cmd.type === "set_mmio_policy") emu.set_mmio_policy?.(cmd.policy);
           postBootConfig();
           // A ROM for a pending restore is applied by that restore; reloading
@@ -836,7 +858,7 @@ export function createHandler(
           post({ type: "host_drives", epoch: uartEpoch, driven: JSON.parse(emu.host_gpio_drives_json()), analog: JSON.parse(emu.host_adc_inputs_json?.() ?? "{}") });
           post({ type: "state_restored", epoch: uartEpoch, tick: emu.current_tick(), firmware: lastGoodElfName, rtt: emu.is_rp2040() ? emu.has_rtt() : null });
           postBootConfig();
-          postPausedState();
+          postPausedState(true);
         } catch (error) {
           post({ type: "state_error", message: String(error) });
         }
@@ -892,26 +914,8 @@ export function createHandler(
       }
 
       case "pause": {
-        running = false;
-        if (timerId !== null) {
-          clearTimeout(timerId);
-          timerId = null;
-        }
-        zeroDelayScheduler.cancel();
-        if (emu) {
-          drainUart();
-          drainRtt();
-          pollMmioWarnings();
-          post({
-            type: "state",
-            ...readState(),
-            running: false,
-            speed: undefined,
-            targetSpeed,
-          });
-          // UI-5: pause → deterministic idle state, ideal snapshot moment.
-          if (debugSnapshotSubscribed) emitDebugSnapshotNow();
-        }
+        stopScheduling();
+        postPausedState();
         break;
       }
 

@@ -1,5 +1,6 @@
 import { useCallback, useRef, useState } from "react";
 import { boardSoc, type BootConfig, type LiveBoot, type MmioPolicy } from "../boot/bootConfig";
+import type { BusDeviceInfo } from "../devices/busDevices";
 import type { Board } from "../wasm";
 import type { WorkerCommand, WorkerEvent } from "../worker/protocol";
 import type { BootSession } from "./useBootSettings";
@@ -8,7 +9,10 @@ type BootEvent = Extract<WorkerEvent, { type: "boot_config" }>;
 
 /** Worker boot settings, including the initial session replay and command acknowledgments. */
 export function useBootChannel(send: (command: WorkerCommand) => void, session: React.RefObject<BootSession | undefined>) {
-  const [bootConfig, setBootConfig] = useState<BootConfig>({ mmio: "strict", bootRom: null });
+  const [bootConfig, setBootConfig] = useState<BootConfig>({ mmio: "strict", bootRom: null, devices: [] });
+  const [bus, setBus] = useState<{ supported: boolean; devices: BusDeviceInfo[] }>({ supported: false, devices: [] });
+  const [deviceError, setDeviceError] = useState<string | null>(null);
+  const [acceptedDeviceSpecs, setAcceptedDeviceSpecs] = useState<string[]>([]);
   const [bootConfigReady, setBootConfigReady] = useState(false);
   const [bootSettingBusy, setBootSettingBusy] = useState(false);
   const [liveBoot, setLiveBoot] = useState<LiveBoot>({ mode: "direct", mmio: "strict" });
@@ -17,7 +21,7 @@ export function useBootChannel(send: (command: WorkerCommand) => void, session: 
   const awaitingInitial = useRef(true);
   const replayRemaining = useRef(0);
   const pendingBytes = useRef<Uint8Array | null | undefined>(undefined);
-  const pendingChange = useRef(false);
+  const pendingChange = useRef<WorkerCommand | null>(null);
   const pendingForRestore = useRef(false);
   const syncRestored = useRef(false);
 
@@ -29,6 +33,10 @@ export function useBootChannel(send: (command: WorkerCommand) => void, session: 
     setBootConfigReady(false);
     const saved = session.current;
     replayRemaining.current = (saved?.mmio === "lenient" ? 1 : 0) + (saved?.rom?.info.soc === boardSoc(board) ? 1 : 0);
+    if (saved?.devices.length) {
+      replayRemaining.current++;
+      send({ type: "set_bus_devices", specs: saved.devices });
+    }
     if (saved?.mmio === "lenient") send({ type: "set_mmio_policy", policy: "lenient" });
     if (saved?.rom) {
       if (saved.rom.info.soc === boardSoc(board)) send({ type: "set_boot_rom", data: saved.rom.bytes });
@@ -43,10 +51,14 @@ export function useBootChannel(send: (command: WorkerCommand) => void, session: 
     if (!initial && replayRemaining.current > 0) replayRemaining.current -= 1;
     if (replayRemaining.current === 0) setBootConfigReady(true);
     setBootConfig(event.config);
-    setLiveBoot(event.live);
+    setLiveBoot({ ...event.live, devices: event.config.devices });
+    // The bridge may expand default addresses or normalize pin names from a link.
+    setAcceptedDeviceSpecs(pendingChange.current?.type === "set_bus_devices" ? pendingChange.current.specs : event.config.devices);
+    setDeviceError(null);
     let reload = false;
     if (pendingChange.current && !initial && replayRemaining.current === 0) {
-      pendingChange.current = false;
+      if (pendingChange.current.type === "set_bus_devices") setBus(previous => ({ ...previous, devices: [] }));
+      pendingChange.current = null;
       setBootSettingBusy(false);
       if (pendingBytes.current !== undefined) setBootNotice(null);
       session.current?.apply(event.config, pendingBytes.current);
@@ -62,13 +74,14 @@ export function useBootChannel(send: (command: WorkerCommand) => void, session: 
     return reload;
   };
 
-  const acceptError = () => {
+  const acceptError = (message?: string) => {
+    if (pendingChange.current?.type === "set_bus_devices" && message) setDeviceError(message);
     if (replayRemaining.current > 0 && !pendingChange.current) {
       replayRemaining.current = 0;
       setBootConfigReady(true);
     }
     if (pendingChange.current) {
-      pendingChange.current = false;
+      pendingChange.current = null;
       setBootSettingBusy(false);
       pendingBytes.current = undefined;
     }
@@ -76,7 +89,8 @@ export function useBootChannel(send: (command: WorkerCommand) => void, session: 
 
   const change = useCallback((command: WorkerCommand, bytes: Uint8Array | null | undefined, allowed: boolean) => {
     if (!allowed || pendingChange.current) return false;
-    pendingChange.current = true;
+    pendingChange.current = command;
+    if (command.type === "set_bus_devices") setDeviceError(null);
     pendingForRestore.current = command.type === "set_boot_rom" && !!command.forRestore;
     setBootSettingBusy(true);
     pendingBytes.current = bytes;
@@ -85,6 +99,8 @@ export function useBootChannel(send: (command: WorkerCommand) => void, session: 
   }, [send]);
 
   return { bootConfig, bootConfigReady, bootSettingBusy, liveBoot, mmioWarnings, bootNotice,
+    busDevices: { ...bus, error: deviceError }, acceptedDeviceSpecs,
+    acceptDevices: ({ supported, devices }: Extract<WorkerEvent, { type: "bus_devices" }>) => setBus({ supported, devices }),
     init, acceptConfig, acceptError, change,
     expectsReplayAck: () => awaitingInitial.current || replayRemaining.current > 0,
     clearReady,
