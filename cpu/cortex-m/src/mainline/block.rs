@@ -65,8 +65,7 @@ pub struct Block {
     window_cut: bool,
     body_flags: u8,
     lowered: bool,
-    idle_spin: bool,
-    countdown: Option<Countdown>,
+    fast_loop: Option<FastLoop>,
     // Only generic lowered blocks can join a chain with the same IT mode.
     chain_it: Option<bool>,
     saved: [u64; MAX_BLOCK_BYTES / 8],
@@ -335,8 +334,7 @@ impl Block {
         window_cut: false,
         body_flags: 0,
         lowered: false,
-        idle_spin: false,
-        countdown: None,
+        fast_loop: None,
         chain_it: None,
         it_before: [0; MAX_BLOCK_INSNS],
         fallthrough: 0,
@@ -479,8 +477,7 @@ impl Block {
                 });
         }
         if block.lowered && block.self_loop() && !block.has_it() {
-            block.idle_spin = block.count == 1 && matches!(block.uops[0], Uop::Jump(0));
-            block.countdown = Countdown::classify(&block.uops[..block.count as usize]);
+            block.fast_loop = FastLoop::classify(&block.uops[..block.count as usize]);
         }
         block.refresh_chain_it();
         block.words = block.checked_len.div_ceil(8);
@@ -539,7 +536,7 @@ impl Block {
     }
 
     fn refresh_chain_it(&mut self) {
-        self.chain_it = (self.lowered && self.countdown.is_none()).then(|| self.has_it());
+        self.chain_it = (self.lowered && self.fast_loop.is_none()).then(|| self.has_it());
     }
 
     #[cfg(test)]
@@ -729,8 +726,8 @@ pub fn execute_passes<
     debug_assert!(budget > 0 && block.runnable());
     debug_assert_eq!(block.linear(), LINEAR);
     if block.lowered {
-        if let Some(countdown) = block.countdown {
-            return countdown.execute(state, block, start, budget);
+        if let Some(fast_loop) = block.fast_loop {
+            return fast_loop.execute(state, block, start, budget);
         }
         if LINEAR || !block.has_it() {
             return execute_lowered::<MIXED, false, _, _, _>(
@@ -895,8 +892,8 @@ pub fn execute_lowered_chain<Ctx, B: BlockMemory<Ctx>, P: MainlineProfile>(
     debug_assert!(block.lowered && budget > 0 && state.epsr_t);
     debug_assert_eq!(state.it_state, 0);
     debug_assert_eq!(block.entry_index(state.pc()), Some(start));
-    if let Some(countdown) = block.countdown {
-        return countdown.execute(state, block, start, budget);
+    if let Some(fast_loop) = block.fast_loop {
+        return fast_loop.execute(state, block, start, budget);
     }
     if block.has_it() {
         // RP2350 chains enter at zero, so their caller can omit both fallback bodies.
@@ -932,6 +929,38 @@ pub fn execute_lowered_chain<Ctx, B: BlockMemory<Ctx>, P: MainlineProfile>(
         budget,
         fused,
     )
+}
+
+#[derive(Clone, Copy)]
+enum FastLoop {
+    IdleSpin,
+    Countdown(Countdown),
+}
+
+impl FastLoop {
+    fn classify(ops: &[Uop]) -> Option<Self> {
+        match ops {
+            [Uop::Jump(0)] => Some(Self::IdleSpin),
+            _ => Countdown::classify(ops).map(Self::Countdown),
+        }
+    }
+
+    fn execute<P: MainlineProfile>(
+        self,
+        state: &mut CpuState<P>,
+        block: &Block,
+        start: usize,
+        budget: u64,
+    ) -> BlockRun {
+        match self {
+            // A validated unconditional B to itself leaves even the PC unchanged.
+            Self::IdleSpin => BlockRun {
+                retired: budget,
+                stop: BlockStop::Budget,
+            },
+            Self::Countdown(countdown) => countdown.execute(state, block, start, budget),
+        }
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -1021,12 +1050,6 @@ fn execute_lowered<
     let mut index = start as u8;
     let mut retired = 0;
     let stop = 'blocks: loop {
-        // A validated unconditional B to itself only retires instructions.
-        // A stamped successor may still have its PC implicit in the chain.
-        if block.idle_spin {
-            retired = budget;
-            break BlockStop::Budget;
-        }
         let indirect = block.target == INDIRECT;
         let limit = block.count - u8::from(indirect);
         // Keep calls off the common register path. On V8 even a rare call
@@ -1419,7 +1442,7 @@ mod tests {
                 };
                 assert!(block.lowered && block.self_loop());
                 assert_eq!(
-                    block.countdown.is_some(),
+                    block.fast_loop.is_some(),
                     matches!(cond, 1 | 2 | 5 | 8 | 10 | 12)
                 );
                 let mut reference = block.clone();
@@ -1428,7 +1451,7 @@ mod tests {
                     // register uops as the oracle for the synthetic immediate.
                     block.uops[0] = Uop::SubI(0, 0, true, k);
                     reference.uops[0] = block.uops[0];
-                    reference.countdown = None;
+                    reference.fast_loop = None;
                     reference.refresh_chain_it();
                 } else {
                     assert!(matches!(block.uops[0], Uop::SubI(0, 0, true, v) if v == k));
@@ -1452,7 +1475,7 @@ mod tests {
                 }
             }
         }
-        assert!(countdown_block(1, 0).countdown.is_none());
+        assert!(countdown_block(1, 0).fast_loop.is_none());
         for code in [
             &[0x1e48, 0xd1fd][..],
             &[0x3801, 0xd1fe],
@@ -1460,7 +1483,7 @@ mod tests {
         ] {
             assert!(
                 Block::build::<TestProfile>(RAM, &bytes(code))
-                    .countdown
+                    .fast_loop
                     .is_none()
             );
         }
@@ -1509,7 +1532,7 @@ mod tests {
             (RAM + 4, &[0x3a03, 0xd8fd]),
             (RAM + 8, &[0x3401, 0xe7f9]),
         ]);
-        assert!(cache.lookup(RAM + 4).unwrap().countdown.is_some());
+        assert!(cache.lookup(RAM + 4).unwrap().fast_loop.is_some());
         let mut state = CpuState::default();
         assert_eq!(compare_chain(&cache, &state), (RAM + 4, 2, Stop::Ended));
         state.r[2] = 30;
@@ -2300,7 +2323,7 @@ mod tests {
     fn idle_spin_retires_the_entire_budget() {
         for code in [&[0xe7fe][..], &[0xf7ff, 0xbffe]] {
             let block = Block::build::<TestProfile>(RAM, &bytes(code));
-            assert!(block.idle_spin);
+            assert!(matches!(block.fast_loop, Some(FastLoop::IdleSpin)));
             let mut state = CpuState::<TestProfile>::default();
             state.set_pc(RAM);
             state.set_lr(0x1235);
@@ -2322,7 +2345,11 @@ mod tests {
                 assert_eq!(state.reg, before.reg);
             }
             let cache = stamped(&[(RAM, &[0x3001, 0x3101]), (RAM + 4, code)]);
-            assert_eq!(compare_chain(&cache, &before).2, Stop::Budget);
+            assert_eq!(compare_chain(&cache, &before), (RAM + 4, 2, Stop::Ended));
+            assert_eq!(
+                compare_chain_from(&cache, &before, RAM + 4),
+                (RAM + 4, 80, Stop::Budget)
+            );
         }
         for code in [
             &[0xd1fe][..],
@@ -2330,7 +2357,10 @@ mod tests {
             &[0x3001, 0xe7fd],
             &[0xbf08, 0xe7fd],
         ] {
-            assert!(!Block::build::<TestProfile>(RAM, &bytes(code)).idle_spin);
+            assert!(!matches!(
+                Block::build::<TestProfile>(RAM, &bytes(code)).fast_loop,
+                Some(FastLoop::IdleSpin)
+            ));
         }
     }
 
@@ -2611,7 +2641,7 @@ mod tests {
                 )
             };
             retired += run.retired;
-            if block.countdown.is_some()
+            if block.fast_loop.is_some()
                 || block.it_before[start] != 0
                 || !matches!(run.stop, BlockStop::Ended)
                 || state.it_state != 0
@@ -2625,7 +2655,7 @@ mod tests {
             let Some(next) = cache.lookup(state.pc()).filter(|b| {
                 b.stamp == cache.epoch
                     && b.lowered
-                    && b.countdown.is_none()
+                    && b.fast_loop.is_none()
                     && b.has_it() == block.has_it()
             }) else {
                 return BlockRun {
