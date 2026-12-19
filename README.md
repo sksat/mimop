@@ -249,16 +249,27 @@ silicon yet (hardware-in-the-loop testing is planned).
   Use AXI SRAM or SRAM1–4 for buffers. ITCM and DTCM cause transfer errors.
   FMC registers support startup configuration. External memory accesses halt.
   The polling RNG returns deterministic test data.
-- BDMA supports MEM2MEM and LPUART1 RX/TX through DMAMUX2. Use SRAM4 or
-  backup SRAM for buffers. Other D3 requests halt.
+- BDMA supports MEM2MEM and LPUART1, SPI6 and I2C4 RX/TX through DMAMUX2.
+  Use SRAM4 or backup SRAM for buffers. Other D3 requests halt.
   Software-requested MDMA can reach ITCM and DTCM. Hardware requests and
   mask-data writes halt.
+- SPI1–6 (H7 SPI with TSIZE, FIFO packets and frames of up to 32 bits) and
+  I2C1–4 run as seven-bit masters with kernel clock selection, DMA and
+  interrupts. Test and host code attach SPI/I2C device models
+  (`attach_spi_device`, `attach_i2c_device`) to an instance, with an
+  optional GPIO chip select; with SSOE set, the SPI drives that pad as
+  hardware NSS. Unmodified stm32h7xx-hal `spi`, `spi-dma`,
+  `spi_hardware_cs`, `spi_send_frames` and `i2c` examples run in board
+  tests; `i2c4_bdma` stops at its SLEEPDEEP WFI because Stop is not
+  modelled. SPI slave, I2S, CRC, half-duplex, receive-only and TI modes,
+  and I2C 10-bit addressing, SMBus, PEC and general call halt as
+  unsupported.
 - FPv5-D16 executes single-precision instructions and bit-exact
   double-precision arithmetic. The 16-region PMSAv7 MPU raises MemManage
   faults on access violations. Memory is always coherent, so missing DMA
   buffer cache maintenance can go undetected.
 - Timer DMA, DMAMUX synchronization and request generators, DMA1/2 bursts
-  and FIFO packing, LPTIM, HRTIM, SPI, ADC and RTC remain unsupported.
+  and FIFO packing, LPTIM, HRTIM, ADC and RTC remain unsupported.
   So do RNG interrupts and error detection, flash writes and erases,
   option byte changes and rev Y silicon.
 
