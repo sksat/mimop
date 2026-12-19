@@ -49,4 +49,16 @@ describe("useBootChannel", () => {
     act(() => { expect(result.current.setMmioPolicy("lenient", true)).toBe(true); });
     act(() => { expect(result.current.acceptConfig({ type: "boot_config", config: { mmio: "lenient", devices: [], bootRom: info }, live: direct }, true)).toBe(true); });
   });
+  it("keeps the accepted device request through the reload that follows it", () => {
+    const send = vi.fn();
+    const { result } = renderHook(() => useBootChannel(send, { current: undefined }));
+    act(() => result.current.init("nucleo-f411re"));
+    act(() => { result.current.acceptConfig({ type: "boot_config", config: { mmio: "strict", devices: [], bootRom: null }, live: direct }, false); });
+    const requested = ["24c02,scl=pb8,sda=pb9"];
+    const canonical = ["24c02@0x50,scl=PB8,sda=PB9"];
+    act(() => { expect(result.current.change({ type: "set_bus_devices", specs: requested }, undefined, true)).toBe(true); });
+    act(() => { expect(result.current.acceptConfig({ type: "boot_config", config: { mmio: "strict", devices: canonical, bootRom: null }, live: direct }, true)).toBe(true); });
+    act(() => { result.current.acceptConfig({ type: "boot_config", config: { mmio: "strict", devices: canonical, bootRom: null }, live: direct }, true); });
+    expect(result.current.acceptedDeviceSpecs).toEqual({ requested, canonical });
+  });
 });

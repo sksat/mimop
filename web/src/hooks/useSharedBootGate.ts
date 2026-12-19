@@ -3,7 +3,7 @@ import type { SharedState } from "../share/link";
 import type { BootSession } from "./useBootSettings";
 import type { useEmulatorWorker } from "./useEmulatorWorker";
 
-type EmulatorBoot = Pick<ReturnType<typeof useEmulatorWorker>, "wasmReady" | "bootConfigReady" | "bootConfig" | "acceptedDeviceSpecs" | "setBusDevices" | "setMmioPolicy" | "setBootRom" | "clearBootRom">;
+type EmulatorBoot = Pick<ReturnType<typeof useEmulatorWorker>, "wasmReady" | "bootConfigReady" | "bootConfig" | "acceptedDeviceSpecs" | "busDevices" | "setBusDevices" | "setMmioPolicy" | "setBootRom" | "clearBootRom">;
 
 /**
  * Bring the session to the settings a firmware link was made with before it
@@ -23,8 +23,18 @@ export function useSharedBootGate(incoming: SharedState | undefined, emu: Emulat
   const targetRom = requiredRom && !direct ? requiredRom : null;
   const { bootConfig } = emu;
   const targetDevices = incoming?.v === 3 ? incoming.devices : undefined;
-  const devicesMatch = [bootConfig.devices, emu.acceptedDeviceSpecs].some(specs =>
-    specs.length === (targetDevices?.length ?? 0) && specs.every((spec, i) => spec === targetDevices?.[i]));
+  const [deviceFailure, setDeviceFailure] = useState<{ link: SharedState; message: string } | null>(null);
+  const devicesRejected = deviceFailure && deviceFailure.link === incoming ? deviceFailure.message : null;
+  const same = (specs: string[]) => specs.length === (targetDevices?.length ?? 0) && specs.every((spec, i) => spec === targetDevices?.[i]);
+  const accepted = emu.acceptedDeviceSpecs;
+  // A rejected list opens the link without devices instead of gating it forever.
+  const devicesMatch = devicesRejected !== null || same(bootConfig.devices) ||
+    (!!accepted && same(accepted.requested) && accepted.canonical.every((spec, i) => spec === bootConfig.devices[i]) && accepted.canonical.length === bootConfig.devices.length);
+  const deviceError = emu.busDevices.error;
+  // Before the link opens, only the gate changes devices, so an error is its rejection.
+  if (!open && incoming && targetDevices?.length && deviceError && !devicesRejected) {
+    setDeviceFailure({ link: incoming, message: deviceError });
+  }
   if (!open && emu.wasmReady && emu.bootConfigReady && devicesMatch && bootConfig.mmio === targetMmio && (bootConfig.bootRom?.sha256 ?? null) === targetRom) {
     setOpenedFor(incoming);
   }
@@ -47,5 +57,6 @@ export function useSharedBootGate(incoming: SharedState | undefined, emu: Emulat
     requiredRom,
     mismatch: !open && !!targetRom && !!session.rom && session.rom.info.sha256 !== targetRom ? session.rom.info.sha256 : null,
     bootDirect: () => setDirect(true),
+    devicesRejected,
   };
 }

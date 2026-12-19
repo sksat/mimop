@@ -12,7 +12,9 @@ export function useBootChannel(send: (command: WorkerCommand) => void, session: 
   const [bootConfig, setBootConfig] = useState<BootConfig>({ mmio: "strict", bootRom: null, devices: [] });
   const [bus, setBus] = useState<{ supported: boolean; devices: BusDeviceInfo[] }>({ supported: false, devices: [] });
   const [deviceError, setDeviceError] = useState<string | null>(null);
-  const [acceptedDeviceSpecs, setAcceptedDeviceSpecs] = useState<string[]>([]);
+  // Pairs a request with its canonical form; later config events (the reload
+  // that follows the change, a restore) must not erase what was asked for.
+  const [acceptedDeviceSpecs, setAcceptedDeviceSpecs] = useState<{ requested: string[]; canonical: string[] } | null>(null);
   const [bootConfigReady, setBootConfigReady] = useState(false);
   const [bootSettingBusy, setBootSettingBusy] = useState(false);
   const [liveBoot, setLiveBoot] = useState<LiveBoot>({ mode: "direct", mmio: "strict" });
@@ -53,7 +55,7 @@ export function useBootChannel(send: (command: WorkerCommand) => void, session: 
     setBootConfig(event.config);
     setLiveBoot({ ...event.live, devices: event.config.devices });
     // The bridge may expand default addresses or normalize pin names from a link.
-    setAcceptedDeviceSpecs(pendingChange.current?.type === "set_bus_devices" ? pendingChange.current.specs : event.config.devices);
+    if (pendingChange.current?.type === "set_bus_devices") setAcceptedDeviceSpecs({ requested: pendingChange.current.specs, canonical: event.config.devices });
     setDeviceError(null);
     let reload = false;
     if (pendingChange.current && !initial && replayRemaining.current === 0) {

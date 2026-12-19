@@ -7,7 +7,7 @@ import { useSharedBootGate } from "./useSharedBootGate";
 const info = { soc: "rp2040" as const, sha256: "a".repeat(64), known: null, version: 3, stepping: "B2" };
 const romLink = { v: 3, board: "pico", boot: "rom", rom: info.sha256 } as SharedState;
 function setup(link: SharedState, config: BootConfig = { mmio: "strict", devices: [], bootRom: null }, rom: { bytes: Uint8Array; info: typeof info } | null = null) {
-  const emu = { wasmReady: true, bootConfigReady: true, bootConfig: config, acceptedDeviceSpecs: config.devices, setBusDevices: vi.fn(), setMmioPolicy: vi.fn(), setBootRom: vi.fn(), clearBootRom: vi.fn() };
+  const emu = { wasmReady: true, bootConfigReady: true, bootConfig: config, acceptedDeviceSpecs: null as { requested: string[]; canonical: string[] } | null, busDevices: { supported: true, devices: [], error: null as string | null }, setBusDevices: vi.fn(), setMmioPolicy: vi.fn(), setBootRom: vi.fn(), clearBootRom: vi.fn() };
   const session = { devices: [], mmio: "strict" as const, rom, apply: vi.fn() };
   const hook = renderHook(() => useSharedBootGate(link, emu, session));
   return { ...hook, emu, session };
@@ -99,10 +99,22 @@ it("waits for the canonical device config before applying firmware", () => {
   const { emu, result, rerender } = setup(link);
   expect(emu.setBusDevices).toHaveBeenCalledWith(link.devices);
   expect(result.current.incomingToApply).toBeUndefined();
-  emu.acceptedDeviceSpecs = link.devices!;
-  emu.bootConfig = { ...emu.bootConfig, devices: ["24c02@0x50,scl=PB6,sda=PB7"] };
+  const canonical = ["24c02@0x50,scl=PB6,sda=PB7"];
+  emu.acceptedDeviceSpecs = { requested: link.devices!, canonical };
+  emu.bootConfig = { ...emu.bootConfig, devices: canonical };
   rerender();
   expect(result.current.incomingToApply).toBe(link);
+});
+
+it("opens a link whose devices the bridge rejects, without them, and reports why", () => {
+  const link: SharedState = { v: 3, board: "pico", devices: ["24c02,scl=PB8,sda=PB9"] };
+  const { emu, result, rerender } = setup(link);
+  expect(emu.setBusDevices).toHaveBeenCalledWith(link.devices);
+  expect(result.current.incomingToApply).toBeUndefined();
+  emu.busDevices = { ...emu.busDevices, supported: false, error: "pico does not support bus devices" };
+  rerender();
+  expect(result.current.incomingToApply).toBe(link);
+  expect(result.current.devicesRejected).toBe("pico does not support bus devices");
 });
 
 it("clears earlier wiring before a plain firmware link but leaves state links alone", () => {
