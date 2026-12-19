@@ -1291,13 +1291,26 @@ impl<P: MainlineProfile> BlockCache<P> {
         pc: u32,
         live: impl FnOnce() -> Option<&'b [u8]>,
     ) -> Option<(&Block, bool)> {
+        self.chain_block_if(pc, live, |_| true)
+    }
+
+    /// Apply a chain-wide admission rule before stamping a new successor.
+    /// A stamp also proves admission for direct jumps in `execute_lowered_chain`,
+    /// so the rule must stay fixed and cover any pre-stamped entry blocks.
+    #[inline(always)]
+    pub fn chain_block_if<'b>(
+        &mut self,
+        pc: u32,
+        live: impl FnOnce() -> Option<&'b [u8]>,
+        admit: impl FnOnce(&Block) -> bool,
+    ) -> Option<(&Block, bool)> {
         debug_assert_eq!(pc & 1, 0);
         let slot = &mut self.slots[Self::index(pc)];
         if slot.pc == pc && slot.stamp == self.epoch {
             return Some((slot, true));
         }
         Self::validate(slot, pc, live()?);
-        if !slot.runnable() {
+        if !slot.runnable() || !admit(slot) {
             return None;
         }
         slot.stamp = self.epoch;
@@ -2208,6 +2221,17 @@ mod tests {
         assert!(!cache.validated(head, &bytes(&[0xde00])).runnable());
         cache.begin_chain_with_entry(0x1002, head);
         assert!(cache.chain_block(head, || None).is_none());
+    }
+
+    #[test]
+    fn rejected_successor_never_receives_a_chain_stamp() {
+        let mut cache = BlockCache::<TestProfile>::default();
+        let live = bytes(&[0xe7fe]);
+        cache.begin_chain();
+        cache.chain_block(0, || Some(&live)).unwrap();
+        cache.begin_chain();
+        assert!(cache.chain_block_if(0, || Some(&live), |_| false).is_none());
+        assert!(cache.chain_block(0, || None).is_none());
     }
 
     #[test]

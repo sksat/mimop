@@ -241,6 +241,16 @@ impl DmaChannel {
         self.decoded.data_size
     }
 
+    fn transfer(&self) -> DmaTransfer {
+        DmaTransfer {
+            read_addr: self.read_addr,
+            write_addr: self.write_addr,
+            data_size: self.data_size(),
+            incr_read: self.incr_read(),
+            incr_write: self.incr_write(),
+        }
+    }
+
     fn incr_read(&self) -> bool {
         self.decoded.incr_read
     }
@@ -550,12 +560,32 @@ impl<const N: usize> DmaControllerN<N> {
 
     /// A completion that can change scheduling or IRQ state leaves an inline window.
     pub fn completion_escapes_inline(&self, ch_idx: usize) -> bool {
-        let ch = &self.channels[ch_idx];
-        if ch.remaining != 1 {
-            return false;
-        }
-        let target = usize::from(ch.decoded.chain_to);
-        (target != ch_idx && target < N) || self.completion_would_raise_irq(ch_idx)
+        self.channels[ch_idx].remaining == 1 && self.final_transfer_escapes(ch_idx)
+    }
+
+    fn final_transfer_escapes(&self, ch_idx: usize) -> bool {
+        let target = usize::from(self.channels[ch_idx].decoded.chain_to);
+        (target != ch_idx && target < N) || self.final_transfer_raises_irq(ch_idx)
+    }
+
+    /// Current transfer, remaining count and eventual completion escape for
+    /// each busy channel, including those whose DREQ may rise during a window.
+    /// Pending settle work must be excluded separately.
+    pub fn busy_transfers(&self) -> impl Iterator<Item = (DmaTransfer, u32, bool)> + '_ {
+        let mut mask = self.busy_mask;
+        std::iter::from_fn(move || {
+            if mask == 0 {
+                return None;
+            }
+            let index = mask.trailing_zeros() as usize;
+            mask &= mask - 1;
+            let ch = &self.channels[index];
+            Some((
+                ch.transfer(),
+                ch.remaining,
+                self.final_transfer_escapes(index),
+            ))
+        })
     }
 
     fn start_channel(&mut self, ch_idx: usize) {
@@ -714,16 +744,7 @@ impl<const N: usize> DmaControllerN<N> {
             if treq != TREQ_UNPACED && !dreq_asserted(treq) {
                 continue;
             }
-            return Some((
-                ch_idx,
-                DmaTransfer {
-                    read_addr: ch.read_addr,
-                    write_addr: ch.write_addr,
-                    data_size: ch.data_size(),
-                    incr_read: ch.incr_read(),
-                    incr_write: ch.incr_write(),
-                },
-            ));
+            return Some((ch_idx, ch.transfer()));
         }
         None
     }
@@ -776,7 +797,11 @@ impl<const N: usize> DmaControllerN<N> {
     /// Forced bits already contribute to INTS, but do not make a non-completing
     /// or quiet transfer a completion that raises an IRQ.
     pub fn completion_would_raise_irq(&self, ch_idx: usize) -> bool {
-        if self.channels[ch_idx].remaining != 1 || self.channels[ch_idx].irq_quiet() {
+        self.channels[ch_idx].remaining == 1 && self.final_transfer_raises_irq(ch_idx)
+    }
+
+    fn final_transfer_raises_irq(&self, ch_idx: usize) -> bool {
+        if self.channels[ch_idx].irq_quiet() {
             return false;
         }
         let bit = 1u32 << ch_idx;

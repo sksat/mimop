@@ -777,6 +777,7 @@ fn dma_chain_zero_and_abort_match_step_one() {
                 }
                 sys
             };
+            dma_windows(make, &[16, 64]);
             let (mut reference, mut candidate) = (make(), make());
             for target in [1, 2, 3, 4, 5, 8, 16] {
                 while reference.current_tick().0 < target {
@@ -833,6 +834,7 @@ fn dma_e5_retrigger_completion_matches_step_one() {
             sys
         };
         let (mut reference, mut candidate) = (make(), make());
+        dma_windows(make, &[9, 64]);
         for target in 3..=8 {
             while reference.current_tick().0 < target {
                 reference.step_one();
@@ -8705,4 +8707,226 @@ fn blocks_reload_and_restore() {
         |s| s.restore_state(&bytes).unwrap(),
         true,
     );
+}
+
+fn assert_dma_window(reference: &Rp2350System, s: &Rp2350System, end: u64) {
+    assert_same(reference, s, &format!("DMA window to {end}"));
+    assert_eq!(reference.global_monitor, s.global_monitor);
+    assert_eq!(reference.dma.settle_state(), s.dma.settle_state());
+    assert_eq!(reference.dma.last_writer(), s.dma.last_writer());
+    assert_eq!(format!("{:?}", reference.dma), format!("{:?}", s.dma));
+    for (a, b) in [
+        (&reference.periph.pio0, &s.periph.pio0),
+        (&reference.periph.pio1, &s.periph.pio1),
+        (&reference.periph.pio2, &s.periph.pio2),
+    ] {
+        assert_eq!(a.last_gpio_in(), b.last_gpio_in());
+        assert_eq!(
+            serde_json::to_vec(a).unwrap(),
+            serde_json::to_vec(b).unwrap()
+        );
+    }
+}
+
+fn dma_windows(make: impl Fn() -> Rp2350System, ends: &[u64]) -> Rp2350System {
+    let mut reference = make();
+    let mut last = None;
+    for &end in ends {
+        while reference.current_tick().0 < end {
+            reference.step_one();
+        }
+        let mut s = make();
+        s.run_until(Tick(end));
+        assert_dma_window(&reference, &s, end);
+        last = Some(s);
+    }
+    last.unwrap()
+}
+
+const COPY_CTRL: u32 = 9 | (1 << 4) | (1 << 6) | (0x3f << 17);
+
+#[test]
+fn dma_lag_memcpy_and_ctrl_poll() {
+    let make = || {
+        let mut s = dma_case(0x2000_408c, 0x2000_008c, 4096, 2, 63);
+        s.dma.write_reg(0x10, COPY_CTRL, WriteKind::Normal);
+        s.bus.sram_mut().load(0x2000_408c, &[0x55; 16384]);
+        assert!(s.global_monitor.exclusive_read(0, 0x2000_088c, 4));
+        assert!(s.global_monitor.exclusive_read(1, 0x2000_408c, 4));
+        // MLA, SUBS, EOR.W with LSR #13, BNE, LDR CTRL, B .
+        load(
+            &[
+                0xfb00, 0x2001, 0x3b01, 0xea80, 0x3050, 0xd1f9, 0x682c, 0xe7fe,
+            ],
+            0x2000_0000,
+            &mut s,
+        );
+        cpu(&mut s, 0).r[..6].copy_from_slice(&[1, 1664525, 1013904223, 200, 0, 0x5000_000c]);
+        s
+    };
+    let mut s = dma_windows(make, &[31, 799, 800, 801, 1024]);
+    assert_ne!(reg(&mut s, 0, 4) & (1 << 26), 0);
+    assert!(s.global_monitor.reservation(0).is_none());
+    assert!(s.global_monitor.reservation(1).is_some());
+    assert!(s.block_ticks() > 900);
+}
+
+#[test]
+fn dma_lag_completion_boundaries() {
+    for mode in 0..3 {
+        let make = || {
+            let mut s = dma_case(0x2000_0100, 0x2000_0200, 64, 2, 63);
+            if mode == 1 {
+                s.dma.write_reg(0x404, 1, WriteKind::Normal);
+            } else if mode == 2 {
+                for (addr, value) in [
+                    (0x40, 0x2000_0200),
+                    (0x44, 0x2000_0300),
+                    (0x48, 8),
+                    (0x50, COPY_CTRL | (1 << 13)),
+                    (0x10, COPY_CTRL | (1 << 13)),
+                ] {
+                    s.dma.write_reg(addr, value, WriteKind::Normal);
+                }
+            }
+            s
+        };
+        let s = dma_windows(make, &[31, 63, 64, 65, 66, 96]);
+        assert!(s.block_ticks() >= 60);
+        if mode == 0 {
+            assert!(s.block_ticks() >= 94);
+        }
+        if mode == 2 {
+            assert_eq!(s.dma.last_writer(), Some(1));
+        }
+    }
+}
+
+#[test]
+fn dma_lag_code_and_mixed_guards() {
+    for offset in [0, 8, 16] {
+        let make = || {
+            let mut s = dma_case(0x2000_0100, 0x2000_0000 + offset, 128, 1, 63);
+            // Three linked blocks, with back edges through already validated code.
+            load(
+                &[
+                    0x3001, 0x3101, 0xe000, 0, 0x3201, 0x3301, 0xe000, 0, 0x3401, 0x3501, 0xe7f4,
+                ],
+                0x2000_0000,
+                &mut s,
+            );
+            load(&[0x3601; 128], 0x2000_0100, &mut s);
+            s
+        };
+        let mut s = dma_windows(make, &[8, 17, 64, 96]);
+        assert!(reg(&mut s, 0, 6) > 0);
+    }
+    // A suffix can be safe on its own while its redirected head is not.
+    let make = || {
+        let mut s = dma_case(0x2000_0100, 0x2000_0000, 128, 1, 63);
+        load(&[0x3001, 0x3101, 0x3201, 0xe7fb], 0x2000_0000, &mut s);
+        load(&[0x3007], 0x2000_0100, &mut s);
+        cpu(&mut s, 0).reg.set_pc(0x2000_0002);
+        s
+    };
+    let mut s = dma_windows(make, &[9, 33, 96]);
+    assert_eq!(reg(&mut s, 0, 0), 24 * 7);
+    for address in [0x2000_0100, 0x2000_0200, 0x2000_0300] {
+        let make = || {
+            let mut s = dma_case(0x2000_0100, 0x2000_0200, 128, 2, 63);
+            load(&[0x6808, 0x3001, 0x6008, 0xe7fb], 0x2000_0000, &mut s);
+            cpu(&mut s, 0).r[1] = address;
+            s
+        };
+        assert_eq!(dma_windows(make, &[9, 33, 96]).block_ticks(), 0);
+        let with_prefix = || {
+            let mut s = make();
+            // The mixed successor must see the transfers during the prefix.
+            load(&[0x3201, 0x3301, 0xe000], 0x2000_0000, &mut s);
+            load(&[0x6808, 0x3001, 0x6008, 0xe7fb], 0x2000_0008, &mut s);
+            s
+        };
+        assert_eq!(dma_windows(with_prefix, &[9, 33, 96]).block_ticks(), 3);
+    }
+}
+
+#[test]
+fn dma_lag_rechecks_cached_successor_for_incrementing_writes() {
+    // A and B are stamped together before DMA starts. The fifth halfword
+    // changes B after its first visit in the next window.
+    let make = || {
+        let mut s = parked_loop();
+        load(&[0x3001, 0x3101, 0xe004], 0x2000_0000, &mut s);
+        load(&[0x3201, 0x3301, 0xe7f4], 0x2000_0010, &mut s);
+        load(&[0x3207], 0x2000_0100, &mut s);
+        s
+    };
+    for end in [65, 66, 77, 120] {
+        let mut reference = make();
+        let mut s = make();
+        for _ in 0..60 {
+            reference.step_one();
+        }
+        s.run_until(Tick(60));
+        assert!(s.block_ticks() > 50);
+        for sys in [&mut reference, &mut s] {
+            let ctrl = 5 | (1 << 6) | (63 << 17);
+            for (addr, value) in [(0, 0x2000_0100), (4, 0x2000_0008), (8, 5), (12, ctrl)] {
+                sys.dma.write_reg(addr, value, WriteKind::Normal);
+            }
+        }
+        while reference.current_tick().0 < end {
+            reference.step_one();
+        }
+        s.run_until(Tick(end));
+        assert_dma_window(&reference, &s, end);
+    }
+}
+
+#[test]
+fn dma_lag_pio_wakes_and_arbitrates() {
+    for second in [false, true] {
+        let make = || {
+            let mut s = dma_case(0x2000_0100, PIO1_BASE + 0x18, 64, 2, 10);
+            let pio = &mut s.periph.pio1;
+            pio.instr_mem[0] = 0x80a0;
+            pio.sm_config[2].wrap_top = 0;
+            pio.clkdiv[2].int = 3;
+            pio.set_ctrl(1 << 2, Tick(0));
+            if second {
+                for (addr, value) in [
+                    (0x40, 0x2000_0100),
+                    (0x44, 0x2000_0200),
+                    (0x48, 12),
+                    (0x4c, COPY_CTRL | (1 << 13)),
+                ] {
+                    s.dma.write_reg(addr, value, WriteKind::Normal);
+                }
+            }
+            s
+        };
+        let s = dma_windows(make, &[7, 19, 32, 80]);
+        assert_eq!(s.dma.read_reg(8), 34);
+        assert!(s.block_ticks() > 70);
+    }
+}
+
+#[test]
+fn dma_lag_sram_end() {
+    for read in [false, true] {
+        let make = || {
+            let edge = 0x2008_2000 - 32 * 4;
+            let mut s = dma_case(
+                if read { edge } else { 0x2000_0100 },
+                if read { 0x2000_0200 } else { edge },
+                64,
+                2,
+                63,
+            );
+            s.dma.write_reg(0x10, COPY_CTRL, WriteKind::Normal);
+            s
+        };
+        let s = dma_windows(make, &[31, 32, 33, 34, 48]);
+        assert!((28..=32).contains(&s.block_ticks()));
+    }
 }

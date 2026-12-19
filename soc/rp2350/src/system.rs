@@ -22,7 +22,7 @@ use essiun_peripheral_ip::dw_apb_i2c::{I2c, IC_DATA_CMD};
 use essiun_peripheral_ip::pl022::Spi;
 use essiun_rp_common::adc::{Adc, AdcLayout};
 use essiun_rp_common::bus::{MemoryMap, SimpleBus};
-use essiun_rp_common::dma::DmaControllerN;
+use essiun_rp_common::dma::{DmaControllerN, DmaTransfer};
 use essiun_rp_common::elf::{ElfError, ElfLoadResult};
 use essiun_rp_common::errata::Package;
 use essiun_rp_common::gpio::GpioState;
@@ -244,7 +244,7 @@ impl ChainProbe {
     }
 
     #[inline(never)]
-    fn run_chunk<'a, 'm, L, P>(
+    fn run_chunk<'a, 'm, const DMA: bool, L, P>(
         &mut self,
         cache: &mut BlockCache<Rp2350M33>,
         window: &mut CachedFetchWindow,
@@ -256,6 +256,7 @@ impl ChainProbe {
         profile: &mut ProfileCounters,
         block_ticks: &mut u64,
         budget: u64,
+        lag: Option<(std::ops::Range<u32>, u64)>,
     ) -> (u64, Result<u64, QuietExit>)
     where
         L: CoreBusStorage<'a, ()>,
@@ -266,7 +267,15 @@ impl ChainProbe {
             return (0, Ok(self.stride));
         }
         // Reserve the deadline tick for PIO/DMA or window end.
-        let BlockRun { retired, stop } = run_block_chain(
+        let admit = |block: &Block| {
+            if DMA && let Some((writes, _)) = &lag {
+                let code = block.code_range();
+                !block.mixed() && (code.end <= writes.start || writes.end <= code.start)
+            } else {
+                true
+            }
+        };
+        let mut run = run_block_chain(
             cache,
             window,
             state,
@@ -275,7 +284,31 @@ impl ChainProbe {
             fused,
             budget - 1,
             expected,
+            admit,
         );
+        // A paced channel may leave room for ordinary mixed blocks before
+        // the next possible slot. No DMA lag is needed for that prefix.
+        if DMA
+            && run.retired == 0
+            && matches!(run.stop, BlockStop::Declined)
+            && let Some((_, before_slot)) = lag
+        {
+            if before_slot <= MIN_CHAIN_BUDGET {
+                return (0, Ok(self.short_chunk(before_slot)));
+            }
+            run = run_block_chain(
+                cache,
+                window,
+                state,
+                cpu_bus,
+                ports,
+                fused,
+                before_slot - 1,
+                expected,
+                |_| true,
+            );
+        }
+        let BlockRun { retired, stop } = run;
         profile.add_total_steps(retired);
         profile.add_cpu_steps(retired);
         profile.add_timer_settles(retired);
@@ -396,6 +429,7 @@ fn run_block_chain<'a, 'm, L, P>(
     fused: &mut FusedState,
     budget: u64,
     expected: &QuietExpected,
+    admit: impl Fn(&Block) -> bool,
 ) -> BlockRun
 where
     L: CoreBusStorage<'a, ()>,
@@ -409,6 +443,14 @@ where
             stop: BlockStop::Ended,
         };
     };
+    // begin_chain_with_entry stamps both the probe and any redirected
+    // head. Every stamp must prove admission even for implicit successors.
+    if !admit(block) {
+        return BlockRun {
+            retired: 0,
+            stop: BlockStop::Declined,
+        };
+    }
     let (block, start, suffix_end) = if block.self_loop() {
         (block, 0, 0)
     } else {
@@ -420,10 +462,17 @@ where
             && candidate.self_loop()
             && let Some(start) = candidate.entry_index(probe)
         {
+            if !admit(candidate) {
+                return BlockRun {
+                    retired: 0,
+                    stop: BlockStop::Declined,
+                };
+            }
             (candidate, start, suffix.end)
         } else {
             return run_chain_body(
                 cache, window, state, cpu_bus, ports, fused, budget, expected, suffix, probe, 0,
+                admit,
             );
         }
     };
@@ -477,6 +526,7 @@ where
         hull,
         probe,
         run.retired,
+        admit,
     )
 }
 
@@ -493,6 +543,7 @@ fn run_chain_body<'a, 'm, L, P>(
     hull: std::ops::Range<u32>,
     probe: u32,
     mut retired: u64,
+    admit: impl Fn(&Block) -> bool,
 ) -> BlockRun
 where
     L: CoreBusStorage<'a, ()>,
@@ -512,9 +563,11 @@ where
             ChainBus::Plain(inner, code) => (&mut **inner, code),
             ChainBus::Mixed(bus) => (&mut *bus.inner, &mut bus.code),
         };
-        let Some((block, reused)) = cache.chain_block(pc, || {
-            window.code_bytes(&*inner, &(), pc, MAX_BLOCK_BYTES as u32)
-        }) else {
+        let Some((block, reused)) = cache.chain_block_if(
+            pc,
+            || window.code_bytes(&*inner, &(), pc, MAX_BLOCK_BYTES as u32),
+            &admit,
+        ) else {
             break BlockStop::Ended;
         };
         if reused {
@@ -764,8 +817,13 @@ fn dma_transfer_stays_local(
     periph: &Peripherals,
     dma: &DmaControllerN<16>,
     channel: usize,
-    transfer: &essiun_rp_common::dma::DmaTransfer,
+    transfer: &DmaTransfer,
 ) -> bool {
+    dma_endpoints_stay_local(bus, periph, transfer) && !dma.completion_escapes_inline(channel)
+}
+
+#[inline]
+fn dma_endpoints_stay_local(bus: &SimpleBus, periph: &Peripherals, transfer: &DmaTransfer) -> bool {
     let memory = |address: u32, width: u32, is_write| {
         (address.is_multiple_of(width) && address.wrapping_sub(0x2000_0000) <= 520 * 1024 - width)
             || bus.is_memory_access(address, width, is_write)
@@ -792,7 +850,55 @@ fn dma_transfer_stays_local(
             || write_memory
             || native
             || access(write & !3, 4, false) && access(write & !3, 4, true))
-        && !dma.completion_escapes_inline(channel)
+}
+
+/// Each channel can issue at most once per tick. Arbitration and DREQ stalls
+/// can only shorten the prefix that actually runs. No completion in this
+/// prefix may change the set of possible writers or signal the CPU.
+fn dma_horizon<L>(inner: &SystemBus<'_, L>, mut ticks: u64) -> (u64, std::ops::Range<u32>) {
+    let mut writes = std::ops::Range {
+        start: u32::MAX,
+        end: 0,
+    };
+    if inner.dma.has_pending_settle() {
+        return (0, writes);
+    }
+    for (t, remaining, escapes) in inner.dma.busy_transfers() {
+        if escapes {
+            ticks = ticks.min(u64::from(remaining.saturating_sub(1)));
+        }
+        let size = t.data_size;
+        // Fixed endpoints retain the ordinary slot's FIFO and narrow-write
+        // rules. Only MMIO could change PIO IRQ enables during this window.
+        if !dma_endpoints_stay_local(inner.bus, inner.periph, &t) {
+            return (0, writes);
+        }
+        for (addr, incr) in [(t.read_addr, t.incr_read), (t.write_addr, t.incr_write)] {
+            if incr {
+                let offset = addr.wrapping_sub(RP2350_MEMORY_MAP.sram_base);
+                let units = (RP2350_MEMORY_MAP.sram_size as u32).saturating_sub(offset) / size;
+                if !addr.is_multiple_of(size) {
+                    return (0, writes);
+                }
+                if units < remaining {
+                    ticks = ticks.min(u64::from(units));
+                }
+            }
+        }
+        // A later channel may shrink the horizon. Keeping the larger hull
+        // only rejects extra blocks.
+        let count = if t.incr_write {
+            ticks.min(u64::from(remaining)) as u32
+        } else {
+            1
+        };
+        let Some(end) = t.write_addr.checked_add(count * size) else {
+            return (0, writes);
+        };
+        writes.start = writes.start.min(t.write_addr);
+        writes.end = writes.end.max(end);
+    }
+    (ticks, writes)
 }
 
 /// Advance the DMA engine by one transfer unit at `tick` (the incremented
@@ -1871,40 +1977,6 @@ struct QuietGpioResolve {
 }
 
 impl QuietGpioResolve {
-    // A fault or early exit still owes the PIO tail of every retired tick.
-    fn catch_up_delays<const PWM: bool>(
-        &mut self,
-        p: &mut Peripherals,
-        mut due: u64,
-        reached: u64,
-        gpio: &mut GpioState,
-        gpio_hi: &mut GpioState,
-        profile: &mut ProfileCounters,
-    ) -> u64 {
-        while due <= reached {
-            let pins = gpio_pin_level_lo_of(gpio);
-            for pio in [&mut p.pio0, &mut p.pio1, &mut p.pio2] {
-                if pio.next_due_or_max() == due {
-                    pio.catch_up_delays_before(Tick(due + 1), pins);
-                }
-            }
-            // The first settle can pick up host pokes. Later settles
-            // still count once per distinct due tick for profiling.
-            #[cfg(feature = "profile")]
-            profile.lazy_pwm_pio_post_resolve();
-            self.settle::<PWM>(
-                p,
-                #[cfg(debug_assertions)]
-                due,
-                gpio,
-                gpio_hi,
-                profile,
-            );
-            due = pio_next_due(p);
-        }
-        due
-    }
-
     fn catch_up_single(
         &mut self,
         p: &mut Peripherals,
@@ -2016,17 +2088,18 @@ fn pio_next_due(periph: &Peripherals) -> u64 {
 // PIO IRQs, only other SMs can observe the intervening pin changes. They
 // must all sample the same pads before each due tick's GPIO settle.
 #[inline(never)]
-fn catch_up_pio<const PWM: bool, L>(
+fn catch_up_pio<const DMA: bool, const PWM: bool, L>(
     inner: &mut SystemBus<'_, L>,
     reached: Tick,
     mut next_pio: u64,
+    batch_dma_next: &mut u64,
     mut quiet_gpio: Option<QuietGpioResolve>,
     gpio: &mut GpioState,
     gpio_hi: &mut GpioState,
     profile: &mut ProfileCounters,
 ) -> (u64, Option<QuietGpioResolve>) {
-    let mut dma_unused = u64::MAX;
-    let mut try_single = !PWM;
+    // DMA must see every DREQ transition, including a wake on an idle slot.
+    let mut try_single = !DMA && !PWM;
     while next_pio <= reached.0 {
         if try_single && !inner.effects.gpio_dirty && quiet_gpio.as_ref().unwrap().primed {
             try_single = false;
@@ -2043,7 +2116,7 @@ fn catch_up_pio<const PWM: bool, L>(
             }
         }
         let due = next_pio;
-        let escaped = quiet_tick_tail::<false, PWM, _>(
+        let escaped = quiet_tick_tail::<DMA, PWM, _>(
             inner,
             Tick(due),
             true,
@@ -2052,7 +2125,7 @@ fn catch_up_pio<const PWM: bool, L>(
             profile,
             &mut next_pio,
             &mut quiet_gpio,
-            &mut dma_unused,
+            batch_dma_next,
         );
         debug_assert!(!escaped);
         debug_assert!(next_pio > due);
@@ -5262,18 +5335,22 @@ impl Rp2350System {
             let mut chunk_end = Tick(tick.0.saturating_add(probe.countdown));
             'chunks: while tick < end {
                 if tick >= chunk_end {
-                    // A PIO instruction can wake DMA via DREQ and cause an SRAM write.
-                    let until = if inline_dma {
-                        chain_deadline(cpu_bus.inner().periph, end.0, next_pio, batch_dma_next)
-                    } else {
-                        end.0
-                    };
-                    debug_assert!(until > tick.0);
-                    let budget = until - tick.0;
+                    let mut budget = end.0 - tick.0;
+                    let mut lag = None;
+                    if inline_dma && cpu_bus.inner().dma.has_active_channels() {
+                        let before_slot =
+                            chain_deadline(cpu_bus.inner().periph, end.0, next_pio, batch_dma_next)
+                                - tick.0;
+                        let (ticks, writes) = dma_horizon(cpu_bus.inner(), budget);
+                        budget = before_slot.max(ticks);
+                        if ticks > before_slot {
+                            lag = Some((writes, before_slot));
+                        }
+                    }
                     if budget <= MIN_CHAIN_BUDGET {
                         chunk_end = Tick(tick.0.saturating_add(probe.short_chunk(budget)));
                     } else {
-                        let (retired, result) = probe.run_chunk(
+                        let (retired, result) = probe.run_chunk::<INLINE_DMA, _, _>(
                             &mut self.block_cache,
                             &mut window,
                             state,
@@ -5284,31 +5361,18 @@ impl Rp2350System {
                             &mut self.profile,
                             &mut self.block_ticks,
                             budget,
+                            lag,
                         );
                         tick = Tick(tick.0 + retired);
                         fused_ticks += retired;
                         cpu_bus.inner_mut().tick = tick;
-                        if inline_dma && next_pio <= tick.0 {
-                            // Keep the hot resolver register-promotable. A stack store to
-                            // primed can stall overlapping mask loads on the next tick.
-                            let mut catch_up = quiet_gpio.unwrap();
-                            next_pio = catch_up
-                                .catch_up_delays::<PWM>(
-                                    cpu_bus.inner_mut().periph,
-                                    next_pio,
-                                    tick.0,
-                                    &mut self.resolved_gpio,
-                                    &mut self.resolved_gpio_hi,
-                                    &mut self.profile,
-                                )
-                                .min(batch_dma_next);
-                            quiet_gpio = Some(catch_up);
-                        } else if INLINE_PIO && next_pio <= tick.0 {
+                        if INLINE_PIO && next_pio <= tick.0 {
                             // finish_quiet_exit owns the faulting or exiting instruction's tick.
-                            (next_pio, quiet_gpio) = catch_up_pio::<PWM, _>(
+                            (next_pio, quiet_gpio) = catch_up_pio::<INLINE_DMA, PWM, _>(
                                 cpu_bus.inner_mut(),
                                 tick,
                                 next_pio,
+                                &mut batch_dma_next,
                                 quiet_gpio,
                                 &mut self.resolved_gpio,
                                 &mut self.resolved_gpio_hi,

@@ -16,7 +16,7 @@ struct SramWindow {
     direct_words: bool,
 }
 
-/// The quiet deadline excludes DMA, PIO, host and other-core writes. Privilege
+/// Mixed blocks run only before the next possible DMA write. Privilege
 /// and MPU/SAU permissions stay fixed (MMIO writes decline). Only mixed blocks
 /// can store, so checking every scalar, VFP and fast word store here against
 /// the entire chain's checked-byte hull protects every reused validation.
