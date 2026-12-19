@@ -296,7 +296,7 @@ firmware = "4d274e1ae1e618da"
 
 [workloads."stm32f411/embassy_blinky/run_until"]
 ticks = 2000000
-ir = 82446
+ir = 79210
 firmware = "719516c2a8815265"
 
 [workloads."stm32f411/freertos/run_until"]
@@ -311,12 +311,12 @@ firmware = "5d00ba49d171b6f0"
 
 [workloads."stm32f411/hal_tim_delay/run_until"]
 ticks = 2000000
-ir = 407796
+ir = 400949
 firmware = "37d35b9e668ce8bd"
 
 [workloads."stm32f411/i2c_loop/run_until"]
 ticks = 2000000
-ir = 1536802190
+ir = 1519387980
 firmware = "0532f0dc977dd546"
 
 [workloads."stm32f411/spi_loop/run_until"]
@@ -336,8 +336,8 @@ firmware = "4d274e1ae1e618da"
 
 [workloads."stm32f446/embassy_blinky/run_until"]
 ticks = 2000000
-ir = 82460
-firmware = "8feefaac6a04495d"
+ir = 82210
+firmware = "fdc0d9b17dab36a0"
 
 [workloads."stm32f446/freertos/run_until"]
 ticks = 2000000
@@ -361,8 +361,8 @@ firmware = "5d328b95c288f229"
 
 [workloads."stm32g071/embassy_blinky/run_until"]
 ticks = 2000000
-ir = 175434
-firmware = "6900426558644023"
+ir = 178585
+firmware = "c3f2974fa3b0223b"
 
 [workloads."stm32g071/freertos/run_until"]
 ticks = 2000000
@@ -371,8 +371,8 @@ firmware = "382647a3cdea52a7"
 
 [workloads."stm32g071/hal_blinky_timer/run_until"]
 ticks = 2000000
-ir = 557160296
-firmware = "785bcb3e8cea0490"
+ir = 460512846
+firmware = "7b76ce004f8d6ff1"
 
 [workloads."stm32g071/hello_sleep/run_until"]
 ticks = 2000000
@@ -416,8 +416,8 @@ firmware = "44a0b39a400747ee"
 
 [workloads."stm32h743/hal_blinky/run_until"]
 ticks = 2000000
-ir = 82366
-firmware = "85954a9e406c1b37"
+ir = 71074
+firmware = "14d353e67f1a618d"
 
 [workloads."stm32h743/i2c_loop/run_until"]
 ticks = 2000000
@@ -469,10 +469,20 @@ ticks = 2000000
 ir = 416228700
 firmware = "58a0968a9b691a81"
 
+[workloads."stm32l476/embassy_blinky/run_until"]
+ticks = 2000000
+ir = 383031
+firmware = "9ada4d0a70743135"
+
 [workloads."stm32l476/freertos/run_until"]
 ticks = 2000000
 ir = 19284897
 firmware = "b45316a9408d8f76"
+
+[workloads."stm32l476/hal_serial/run_until"]
+ticks = 2000000
+ir = 333140459
+firmware = "7274bef594f45f7f"
 
 [workloads."stm32l476/hello_sleep/run_until"]
 ticks = 2000000
