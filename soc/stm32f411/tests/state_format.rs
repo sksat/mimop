@@ -1,3 +1,4 @@
+use essiun_core::board::OpLimitPolicy;
 use essiun_core::state::{SaveState, firmware_fingerprint, state_payload_bytes};
 use essiun_stm32f411::system::Stm32f411System;
 
@@ -11,7 +12,7 @@ fn default_payload_hash() {
         .map(|b| format!("{b:02x}"))
         .collect::<String>();
     assert_eq!(
-        hash, "26e842c63cec9fda74196c04c9608d4aafacb4d65585f2e96770558c123d1ec9",
+        hash, "280cfca2455a6ce6fd46ee6bc70c00c951e483f148059cad7046992289a6e20e",
         "the saved-state payload changed. If the layout (fields, order, types) changed, bump STM32F411_STATE_SCHEMA_VERSION / SCHEMA_VERSION; then update this hash."
     );
 }
@@ -33,7 +34,7 @@ fn exercised_payload_hash() {
         .map(|b| format!("{b:02x}"))
         .collect::<String>();
     assert_eq!(
-        hash, "a158117aee28fd97d47e911b454e2388d290072ff49b415b15848ad101ed82f9",
+        hash, "805ca17099a44328f2a5d297d6729b58cf5f1b95cdc402cd60534e73aa6b1716",
         "the saved-state payload changed. If the layout (fields, order, types) changed, bump STM32F411_STATE_SCHEMA_VERSION / SCHEMA_VERSION; then update this hash."
     );
 }
@@ -74,7 +75,7 @@ fn lenient_payload_hash() {
         .map(|b| format!("{b:02x}"))
         .collect::<String>();
     assert_eq!(
-        hash, "74b142109eababc9dd2d7a2f9ccf13a6fb6c8c5946cb32b06db29e6a9b8bdcf9",
+        hash, "acf5400b589bfc529b18835557b92db9c7eb12c5499bfb633807d49014d72742",
         "the saved-state payload changed. If the layout (fields, order, types) changed, bump STM32F411_STATE_SCHEMA_VERSION / SCHEMA_VERSION; then update this hash."
     );
 }
@@ -115,7 +116,33 @@ fn glue_payload_hash() {
         .map(|b| format!("{b:02x}"))
         .collect::<String>();
     assert_eq!(
-        hash, "211dada36c3f2434ac425f36c1cb8eefdf05b54a5fd5f43b0c51dd7aa71fbd4a",
+        hash, "7dabb243a78635607ddcead160bb4b585f076f04285626560347345ef7f75e13",
         "the saved-state payload changed. If the layout (fields, order, types) changed, bump STM32F411_STATE_SCHEMA_VERSION / SCHEMA_VERSION; then update this hash."
     );
+}
+
+#[test]
+fn operating_limit_policy_and_warnings_round_trip() {
+    let mut system = Stm32f411System::new(None);
+    system
+        .bus_mut()
+        .load_flash(0, &0x2002_0000u32.to_le_bytes());
+    system
+        .bus_mut()
+        .load_flash(4, &0x0800_0041u32.to_le_bytes());
+    system.bus_mut().load_flash(0x40, &0xe7feu16.to_le_bytes());
+    system.reset().unwrap();
+    system.set_op_limit_policy(OpLimitPolicy::Warn);
+    system
+        .cpu_write32(0x4002_3804, 8 | (96 << 6) | (1 << 16))
+        .unwrap();
+    system.cpu_write32(0x4002_3800, 1 | (1 << 24)).unwrap();
+    system.cpu_write32(0x4002_3808, 2).unwrap();
+    assert!(system.step_one());
+    assert_eq!(system.op_limit_warnings().len(), 1);
+    let bytes = system.save_state().unwrap();
+    let mut restored = Stm32f411System::new(None);
+    restored.restore_state(&bytes).unwrap();
+    assert_eq!(restored.op_limit_policy(), OpLimitPolicy::Warn);
+    assert_eq!(restored.op_limit_warnings(), system.op_limit_warnings());
 }

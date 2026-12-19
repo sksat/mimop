@@ -11,7 +11,7 @@ use crate::{
 };
 use essiun_core::lenient_mmio::{LenientBus, LenientMmio};
 use essiun_core::{
-    board::{FaultPolicy, MmioPolicy},
+    board::{FaultPolicy, MmioPolicy, OpLimitPolicy},
     bus::{BusAccessor, BusError},
     time::Tick,
 };
@@ -48,6 +48,8 @@ pub struct Stm32f4System<C: F4Chip> {
     sleep: SleepState<C>,
     boundary_dirty: bool,
     poll_ff_backoff: Backoff,
+    op_limit_policy: OpLimitPolicy,
+    op_limit_warnings: essiun_core::op_limits::OpLimitRecorder,
 }
 impl<C: F4Chip> Stm32f4System<C> {
     pub fn inject_reg_xor(
@@ -162,15 +164,20 @@ impl<C: F4Chip> Stm32f4System<C> {
             sleep: SleepState::default(),
             boundary_dirty: true,
             poll_ff_backoff: Backoff::default(),
+            op_limit_policy: OpLimitPolicy::Strict,
+            op_limit_warnings: Default::default(),
         }
     }
     /// Load an ARM ELF into a fresh erased-flash machine at tick zero and boot its reset vector.
     pub fn load_elf(&mut self, bytes: &[u8]) -> Result<ElfLoadResult, ElfError> {
         let mmio_policy = self.mmio_policy();
+        let op_limit_policy = self.op_limit_policy;
         let mut staged = Stm32f4Bus::new(self.hse_hz);
         let result = crate::elf::load_elf(&mut staged, bytes)?;
         self.bus = staged;
         self.set_mmio_policy(mmio_policy);
+        self.op_limit_policy = op_limit_policy;
+        self.op_limit_warnings = Default::default();
         if let Some(store) = &mut self.lenient_mmio {
             store.clear_all();
         }
@@ -527,7 +534,25 @@ impl<C: F4Chip> Stm32f4System<C> {
             }
             self.bus.finish_irq_sample(rearm);
         }
-        if let Some(reason) = self.bus.take_unsupported() {
+        for (kind, details) in self.bus.take_op_limits() {
+            match self.op_limit_policy {
+                OpLimitPolicy::Strict => {
+                    if self.halt.is_none() {
+                        self.halt = Some(format!(
+                            "unsupported: {kind} at PC {:#010x} (run with --op-limits warn to continue)",
+                            self.cpu.pc()
+                        ))
+                    }
+                }
+                OpLimitPolicy::Warn => {
+                    self.op_limit_warnings
+                        .record(&kind, details, self.tick.0, self.cpu.pc());
+                }
+            }
+        }
+        if self.halt.is_none()
+            && let Some(reason) = self.bus.take_unsupported()
+        {
             self.halt = Some(format!("{reason} at PC {:#010x}", self.cpu.pc()));
         }
     }
@@ -788,6 +813,15 @@ impl<C: F4Chip> Stm32f4System<C> {
             MmioPolicy::Strict
         }
     }
+    pub fn set_op_limit_policy(&mut self, policy: OpLimitPolicy) {
+        self.op_limit_policy = policy;
+    }
+    pub fn op_limit_policy(&self) -> OpLimitPolicy {
+        self.op_limit_policy
+    }
+    pub fn op_limit_warnings(&self) -> Vec<String> {
+        self.op_limit_warnings.warning_lines()
+    }
     /// Number of distinct lenient MMIO accesses recorded.
     pub fn lenient_mmio_warning_count(&self) -> usize {
         self.lenient_mmio
@@ -987,6 +1021,8 @@ impl<C: F4Chip> Stm32f4System<C> {
             sleep,
             boundary_dirty: _,  // cache: true forces boundary resampling
             poll_ff_backoff: _, // performance-only polling hint
+            op_limit_policy,
+            op_limit_warnings,
         } = self;
         if scs.has_unsupported_state() {
             return Err(StateError::Unsupported(
@@ -1006,6 +1042,8 @@ impl<C: F4Chip> Stm32f4System<C> {
             hse_hz: *hse_hz,
             fault_policy: *fault_policy,
             sleep: sleep.clone(),
+            op_limit_policy: *op_limit_policy,
+            op_limit_warnings: op_limit_warnings.to_state(),
         })
     }
 
@@ -1041,6 +1079,9 @@ impl<C: F4Chip> Stm32f4System<C> {
         system.hse_hz = state.hse_hz;
         system.fault_policy = state.fault_policy;
         system.sleep = state.sleep;
+        system.op_limit_policy = state.op_limit_policy;
+        system.op_limit_warnings =
+            essiun_core::op_limits::OpLimitRecorder::from_state(state.op_limit_warnings);
         system.boundary_dirty = true;
         Ok(system)
     }

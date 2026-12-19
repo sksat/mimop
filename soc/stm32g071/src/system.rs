@@ -8,7 +8,7 @@ use crate::{
 };
 use essiun_core::lenient_mmio::{LenientMmio, LenientPolicy, MmioPolicy};
 use essiun_core::{
-    board::FaultPolicy,
+    board::{FaultPolicy, OpLimitPolicy},
     bus::{AccessWidth, BusAccessKind, BusAccessor, BusError},
     time::Tick,
 };
@@ -353,8 +353,37 @@ pub struct Stm32g071System {
     sleep_ff_ticks: u64,
     batch_exits: u64,
     boundary_dirty: bool,
+    op_limit_policy: OpLimitPolicy,
+    op_limit_warnings: essiun_core::op_limits::OpLimitRecorder,
 }
 impl Stm32g071System {
+    fn service_op_limit(&mut self) {
+        for (kind, details) in self.bus.take_op_limits() {
+            match self.op_limit_policy {
+                OpLimitPolicy::Strict => {
+                    if self.halt.is_none() {
+                        self.halt = Some(format!(
+                            "unsupported: {kind} at PC {:#010x} (run with --op-limits warn to continue)",
+                            self.cpu.pc
+                        ))
+                    }
+                }
+                OpLimitPolicy::Warn => {
+                    self.op_limit_warnings
+                        .record(&kind, details, self.tick.0, self.cpu.pc)
+                }
+            }
+        }
+    }
+    pub fn set_op_limit_policy(&mut self, policy: OpLimitPolicy) {
+        self.op_limit_policy = policy;
+    }
+    pub fn op_limit_policy(&self) -> OpLimitPolicy {
+        self.op_limit_policy
+    }
+    pub fn op_limit_warnings(&self) -> Vec<String> {
+        self.op_limit_warnings.warning_lines()
+    }
     pub fn to_state(&self) -> Result<crate::state::Stm32g071State, essiun_core::state::StateError> {
         let mut bus = self.bus.clone();
         bus.canonicalize_state();
@@ -373,6 +402,8 @@ impl Stm32g071System {
             event: self.event,
             observed_nvic_pending: self.observed_nvic_pending,
             observed_scb_pending: self.observed_scb_pending,
+            op_limit_policy: self.op_limit_policy,
+            op_limit_warnings: self.op_limit_warnings.to_state(),
         })
     }
     pub fn from_state(
@@ -417,6 +448,9 @@ impl Stm32g071System {
         system.event = state.event;
         system.observed_nvic_pending = state.observed_nvic_pending;
         system.observed_scb_pending = state.observed_scb_pending;
+        system.op_limit_policy = state.op_limit_policy;
+        system.op_limit_warnings =
+            essiun_core::op_limits::OpLimitRecorder::from_state(state.op_limit_warnings);
         system.cache_epoch = system.bus.code_epoch();
         system.boundary_dirty = false;
         Ok(system)
@@ -519,6 +553,8 @@ impl Stm32g071System {
             sleep_ff_ticks: 0,
             batch_exits: 0,
             boundary_dirty: true,
+            op_limit_policy: OpLimitPolicy::Strict,
+            op_limit_warnings: Default::default(),
         }
     }
     pub fn cpu(&self) -> &CpuState<CortexM0Plus> {
@@ -977,6 +1013,7 @@ impl Stm32g071System {
         if let Err(e) = result {
             self.fault(format!("CPU fault {e:?}"));
         }
+        self.service_op_limit();
         if let Some(s) = self.bus.take_halt_reason() {
             self.halt = Some(s);
         }
@@ -1073,6 +1110,7 @@ impl Stm32g071System {
             if let Err(e) = result {
                 self.fault(format!("CPU fault {e:?}"));
             }
+            self.service_op_limit();
             if let Some(s) = self.bus.take_halt_reason() {
                 self.halt = Some(s);
             }

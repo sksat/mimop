@@ -12,6 +12,7 @@ pub mod fault;
 pub mod hex;
 pub mod isa_spec;
 pub mod lenient_mmio;
+pub mod op_limits;
 pub mod profile;
 pub mod rtt;
 pub mod rtt_poller;

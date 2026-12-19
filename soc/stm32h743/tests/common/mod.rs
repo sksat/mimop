@@ -54,3 +54,8 @@ pub fn serial(s: &mut Stm32h743System, cr1: u32) {
     s.cpu_write32(U + 12, 100).unwrap();
     s.cpu_write32(U, cr1).unwrap();
 }
+/// Operating-condition violations are reported apart from unsupported halts.
+pub fn op_limit(b: &mut Bus, s: &str) {
+    let kinds: Vec<String> = b.take_op_limits().into_iter().map(|(k, _)| k).collect();
+    assert!(kinds.iter().any(|k| k.contains(s)), "{kinds:?} missing {s}")
+}

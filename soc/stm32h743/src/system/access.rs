@@ -134,6 +134,15 @@ impl Stm32h743System {
             MmioPolicy::Strict
         }
     }
+    pub fn set_op_limit_policy(&mut self, policy: OpLimitPolicy) {
+        self.op_limit_policy = policy;
+    }
+    pub fn op_limit_policy(&self) -> OpLimitPolicy {
+        self.op_limit_policy
+    }
+    pub fn op_limit_warnings(&self) -> Vec<String> {
+        self.op_limit_warnings.warning_lines()
+    }
     pub fn lenient_mmio_warning_count(&self) -> usize {
         self.lenient_mmio
             .as_deref()

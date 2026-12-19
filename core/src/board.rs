@@ -7,6 +7,7 @@
 use crate::assert_dsl::MemWidth;
 use crate::exec_observe::ExecObserver;
 pub use crate::lenient_mmio::MmioPolicy;
+pub use crate::op_limits::{OpLimitPolicy, OpLimitWarning};
 use crate::rtt_poller::RttCapability;
 use crate::time::Tick;
 
@@ -280,6 +281,22 @@ pub trait BoardSystem {
 
     /// First-access records from `start` onward.
     fn lenient_mmio_warnings_from(&self, _start: usize) -> Vec<String> {
+        Vec::new()
+    }
+
+    /// Select how documented operating-condition limits are handled.
+    /// Boards without such checks accept only the default strict policy.
+    fn set_op_limit_policy(&mut self, policy: OpLimitPolicy) -> Result<(), String> {
+        match policy {
+            OpLimitPolicy::Strict => Ok(()),
+            OpLimitPolicy::Warn => Err("this board does not provide operating-limit checks".into()),
+        }
+    }
+
+    fn op_limit_policy(&self) -> Option<OpLimitPolicy> {
+        None
+    }
+    fn op_limit_warnings(&self) -> Vec<String> {
         Vec::new()
     }
 

@@ -1,8 +1,13 @@
 use crate::bus::Stm32g071Bus;
-use essiun_core::{board::FaultPolicy, lenient_mmio::LenientMmioState, time::Tick};
+use essiun_core::{
+    board::{FaultPolicy, OpLimitPolicy},
+    lenient_mmio::LenientMmioState,
+    op_limits::OpLimitState,
+    time::Tick,
+};
 use essiun_cortex_m::v6m::{CortexM0Plus, CpuState, scs::Scs};
 
-pub const STM32G071_STATE_SCHEMA_VERSION: u32 = 4;
+pub const STM32G071_STATE_SCHEMA_VERSION: u32 = 5;
 
 #[derive(serde::Serialize, serde::Deserialize)]
 pub struct Stm32g071State {
@@ -20,4 +25,6 @@ pub struct Stm32g071State {
     pub(crate) event: bool,
     pub(crate) observed_nvic_pending: u32,
     pub(crate) observed_scb_pending: u32,
+    pub(crate) op_limit_policy: OpLimitPolicy,
+    pub(crate) op_limit_warnings: OpLimitState,
 }

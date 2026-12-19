@@ -4,7 +4,11 @@ use crate::{
     chip::{F4Chip, Stm32f411},
     cpu::CpuState,
 };
-use essiun_core::{board::FaultPolicy, time::Tick};
+use essiun_core::{
+    board::FaultPolicy,
+    op_limits::{OpLimitPolicy, OpLimitState},
+    time::Tick,
+};
 use essiun_stm32_mainline::{scs::Scs, sleep::SleepState};
 
 pub type Stm32f411State = Stm32f4State<Stm32f411>;
@@ -24,6 +28,8 @@ pub struct Stm32f4State<C: F4Chip> {
     pub(crate) hse_hz: Option<u32>,
     pub(crate) fault_policy: FaultPolicy,
     pub(crate) sleep: SleepState<C>,
+    pub(crate) op_limit_policy: OpLimitPolicy,
+    pub(crate) op_limit_warnings: OpLimitState,
 }
 
 #[cfg(test)]

@@ -45,14 +45,14 @@ fn overdrive_gate_and_limits() {
         w(&mut b, F, 0x20 | latency);
         w(&mut b, R + 16, 3);
         if latency == 3 {
-            halt(&mut b, "FLASH_ACR latency");
+            op_limit(&mut b, "FLASH_ACR latency");
             continue;
         }
         assert_eq!(b.take_unsupported(), None);
         let c = b.rcc().clocks();
         assert_eq!((c.cpu_hz, c.hclk_hz), (480000000, 240000000));
         w(&mut b, OD, 0);
-        halt(&mut b, "VOS");
+        op_limit(&mut b, "VOS");
     }
 }
 

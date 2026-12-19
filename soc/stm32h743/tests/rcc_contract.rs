@@ -39,7 +39,7 @@ fn four_domains() {
         (200000000, 100000000, 50000000)
     );
     w(&mut b, R + 24, 0);
-    halt(&mut b, "HCLK");
+    op_limit(&mut b, "HCLK");
 }
 #[test]
 fn illegal_pll() {
@@ -83,7 +83,7 @@ fn voltage_limits_at_switch() {
             if extra == 0 {
                 assert_eq!(b.take_unsupported(), None)
             } else {
-                halt(&mut b, "CPU")
+                op_limit(&mut b, "CPU")
             }
         }
     }

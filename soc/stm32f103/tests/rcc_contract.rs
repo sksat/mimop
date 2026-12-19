@@ -65,8 +65,10 @@ fn apb1_limit() {
         b.write32(&(), a, v).unwrap();
     }
     assert!(
-        b.take_unsupported()
+        b.take_op_limits()
+            .pop()
             .unwrap()
+            .0
             .contains("RCC: PCLK1 exceeds 36 MHz")
     );
 }
@@ -106,7 +108,7 @@ fn invalid_pll_reports_bus_halt_without_switching() {
         .unwrap();
     b.write32(&(), RCC_BASE + CR, CR_HSEON | CR_PLLON).unwrap();
     assert_eq!(b.rcc().clocks().sysclk_hz, 8000000);
-    assert!(b.take_unsupported().unwrap().contains("RCC: PLL"));
+    assert!(b.take_op_limits()[0].0.contains("RCC: PLL"));
 }
 
 #[test]

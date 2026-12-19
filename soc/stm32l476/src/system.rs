@@ -15,7 +15,7 @@ use crate::{
 };
 use essiun_core::lenient_mmio::{LenientBus, LenientMmio};
 use essiun_core::{
-    board::{FaultPolicy, MmioPolicy},
+    board::{FaultPolicy, MmioPolicy, OpLimitPolicy},
     bus::{BusAccessor, BusError},
     time::Tick,
 };
@@ -47,6 +47,8 @@ pub struct Stm32l476System {
     sleep: SleepState,
     boundary_dirty: bool,
     poll_ff_backoff: Backoff,
+    op_limit_policy: OpLimitPolicy,
+    op_limit_warnings: essiun_core::op_limits::OpLimitRecorder,
 }
 impl Stm32l476System {
     /// Create a machine with the board LSE presence flag.
@@ -69,6 +71,8 @@ impl Stm32l476System {
             sleep: SleepState::default(),
             boundary_dirty: true,
             poll_ff_backoff: Backoff::default(),
+            op_limit_policy: OpLimitPolicy::Strict,
+            op_limit_warnings: Default::default(),
         }
     }
     /// Load an ARM ELF into a fresh erased-flash machine at tick zero and boot its reset vector.
@@ -446,7 +450,25 @@ impl Stm32l476System {
         self.sleep.event |= self.bus.take_exti_event();
         self.bus.sample_io_lines(&mut self.scs.nvic);
         self.scs.nvic.repend_held();
-        if let Some(reason) = self.bus.take_unsupported() {
+        for (kind, details) in self.bus.take_op_limits() {
+            match self.op_limit_policy {
+                OpLimitPolicy::Strict => {
+                    if self.halt.is_none() {
+                        self.halt = Some(format!(
+                            "unsupported: {kind} at PC {:#010x} (run with --op-limits warn to continue)",
+                            self.cpu.pc()
+                        ))
+                    }
+                }
+                OpLimitPolicy::Warn => {
+                    self.op_limit_warnings
+                        .record(&kind, details, self.tick.0, self.cpu.pc());
+                }
+            }
+        }
+        if self.halt.is_none()
+            && let Some(reason) = self.bus.take_unsupported()
+        {
             self.halt = Some(format!("{reason} at PC {:#010x}", self.cpu.pc()));
         }
     }

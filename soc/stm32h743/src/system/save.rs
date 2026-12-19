@@ -15,6 +15,8 @@ impl Stm32h743System {
             path_counters: _, // diagnostic counters
             fault_policy,
             sleep,
+            op_limit_policy,
+            op_limit_warnings,
             boundary_dirty: _,  // Restore forces boundary resampling.
             poll_ff_backoff: _, // performance-only polling hint
         } = self;
@@ -35,6 +37,8 @@ impl Stm32h743System {
             executed: *executed,
             fault_policy: *fault_policy,
             sleep: sleep.clone(),
+            op_limit_policy: *op_limit_policy,
+            op_limit_warnings: op_limit_warnings.to_state(),
         })
     }
 
@@ -64,6 +68,9 @@ impl Stm32h743System {
         system.executed = state.executed;
         system.fault_policy = state.fault_policy;
         system.sleep = state.sleep;
+        system.op_limit_policy = state.op_limit_policy;
+        system.op_limit_warnings =
+            essiun_core::op_limits::OpLimitRecorder::from_state(state.op_limit_warnings);
         Ok(system)
     }
 

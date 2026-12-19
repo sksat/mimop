@@ -262,6 +262,8 @@ pub struct Stm32f4Bus<C: F4Chip> {
     #[serde(skip)]
     irq_sample_mask: u8,
     unsupported: Option<String>,
+    #[serde(skip)]
+    op_limits: Vec<(String, String)>,
     now: Tick,
     #[serde(skip)]
     next_serial_event: std::cell::Cell<Option<Tick>>,
@@ -527,14 +529,31 @@ impl<C: F4Chip> Stm32f4Bus<C> {
         let limits = C::FLASH_LIMITS_HZ;
         let flash_limit = limits[(latency as usize).min(limits.len() - 1)];
         if hclk > flash_limit {
-            self.unsupported = Some("unsupported: FLASH latency below HCLK requirement".into());
-            return;
+            self.op_limits.push((
+                "FLASH latency below HCLK requirement".into(),
+                format!(
+                    "HCLK {} Hz, limit {} Hz, latency {}",
+                    hclk, flash_limit, latency
+                ),
+            ));
         }
         let pll_on = self.rcc.read(crate::rcc::reg::CR) & crate::rcc::bit::CR_PLLON != 0;
         let scale_limit = C::voltage_limit_hz(self.pwr.read(0, pll_on), pll_on);
         if hclk > scale_limit {
-            self.unsupported = Some("unsupported: HCLK exceeds voltage scale limit".into());
+            self.op_limits.push((
+                "HCLK exceeds voltage scale limit".into(),
+                format!(
+                    "HCLK {} Hz, limit {} Hz, PWR_CR.VOS {:#04b}",
+                    hclk,
+                    scale_limit,
+                    self.pwr.read(0, pll_on) >> 14 & 3
+                ),
+            ));
         }
+    }
+
+    pub fn take_op_limits(&mut self) -> Vec<(String, String)> {
+        std::mem::take(&mut self.op_limits)
     }
     /// Construct an erased-flash, zero-SRAM machine with optional HSE.
     pub fn new(hse_hz: Option<u32>) -> Self {
@@ -589,6 +608,7 @@ impl<C: F4Chip> Stm32f4Bus<C> {
             exti_irq_dirty: true,
             irq_sample_mask: IRQ_ALL,
             unsupported: None,
+            op_limits: Vec::new(),
             now: Tick(0),
             next_serial_event: std::cell::Cell::new(None),
             serial_deadline_dirty: std::cell::Cell::new(false),
@@ -2265,6 +2285,7 @@ impl<C: F4Chip> essiun_core::state::RestoreState for Stm32f4Bus<C> {
             exti_irq_dirty: _,
             irq_sample_mask: _,
             unsupported: _,
+            op_limits: _,
             now: _,
             next_serial_event: _,
             serial_deadline_dirty: _,
@@ -2332,6 +2353,7 @@ impl<C: F4Chip> essiun_core::state::RestoreState for Stm32f4Bus<C> {
             exti_irq_dirty: _,
             irq_sample_mask: _,
             unsupported: _,
+            op_limits: _,
             now: _,
             next_serial_event: _,
             serial_deadline_dirty: _,

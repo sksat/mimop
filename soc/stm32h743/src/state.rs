@@ -1,8 +1,12 @@
 //! STM32H743 architectural state excludes execution hints and derived deadlines.
 use crate::{bus::Stm32h743Bus, cpu::CpuState, scs::Scs, sleep::SleepState};
-use essiun_core::{board::FaultPolicy, time::Tick};
+use essiun_core::{
+    board::FaultPolicy,
+    op_limits::{OpLimitPolicy, OpLimitState},
+    time::Tick,
+};
 
-pub const STM32H743_STATE_SCHEMA_VERSION: u32 = 7;
+pub const STM32H743_STATE_SCHEMA_VERSION: u32 = 8;
 
 #[derive(serde::Serialize, serde::Deserialize)]
 pub struct Stm32h743State {
@@ -15,6 +19,8 @@ pub struct Stm32h743State {
     pub(crate) executed: u64,
     pub(crate) fault_policy: FaultPolicy,
     pub(crate) sleep: SleepState,
+    pub(crate) op_limit_policy: OpLimitPolicy,
+    pub(crate) op_limit_warnings: OpLimitState,
 }
 
 impl essiun_core::state::RestoreState for Stm32h743State {

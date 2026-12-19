@@ -7,7 +7,7 @@ use std::{
 use crate::{
     errata_cmd::{self, VariantArgs},
     rtt_reader::RttReader,
-    run::{Board, CliBoard, FaultPolicyArg, MmioPolicyArg, RunArgs},
+    run::{Board, CliBoard, FaultPolicyArg, MmioPolicyArg, OpLimitPolicyArg, RunArgs},
 };
 use clap::Args;
 use essiun_core::{
@@ -45,6 +45,9 @@ pub struct TestRunnerArgs {
     /// Unmodelled peripheral MMIO handling (default: strict)
     #[arg(long, value_enum)]
     mmio: Option<MmioPolicyArg>,
+    /// Documented operating-condition checks (default strict).
+    #[arg(long, value_enum)]
+    op_limits: Option<OpLimitPolicyArg>,
     /// ELF firmware followed by raw arguments passed to SYS_GET_CMDLINE
     #[arg(trailing_var_arg = true, allow_hyphen_values = true, required = true)]
     firmware_and_args: Vec<String>,
@@ -92,6 +95,7 @@ fn drive<T: CliBoard + SemihostBoard + 'static>(
     verbose: bool,
     fault_policy: Option<FaultPolicyArg>,
     mmio: Option<MmioPolicyArg>,
+    op_limits: Option<OpLimitPolicyArg>,
     board_name: Board,
 ) -> Result<Outcome, String> {
     let loaded = board.load_elf(data)?;
@@ -114,6 +118,11 @@ fn drive<T: CliBoard + SemihostBoard + 'static>(
         board
             .set_mmio_policy(policy.into())
             .map_err(|e| format!("--mmio: {e}"))?;
+    }
+    if let Some(policy) = op_limits {
+        board
+            .set_op_limit_policy(policy.into())
+            .map_err(|e| format!("--op-limits: {e}"))?;
     }
     if verbose {
         eprintln!("ELF loaded: entry=0x{:08x}", loaded.entry_point);
@@ -219,6 +228,7 @@ fn execute(
     circuit: Option<&Path>,
     fault_policy: Option<FaultPolicyArg>,
     mmio: Option<MmioPolicyArg>,
+    op_limits: Option<OpLimitPolicyArg>,
 ) -> Result<Outcome, String> {
     let resolved = errata_cmd::resolve(board, variant)?;
     if verbose && let Some((config, set)) = &resolved {
@@ -262,6 +272,7 @@ fn execute(
                 verbose,
                 fault_policy,
                 mmio,
+                op_limits,
                 board_name,
             )
         }};
@@ -295,6 +306,7 @@ pub fn cmd_test_runner(args: &TestRunnerArgs) -> i32 {
         None,
         args.fault_policy,
         args.mmio,
+        args.op_limits,
     ) {
         Ok(out) => out.status,
         Err(e) => {
@@ -397,6 +409,7 @@ pub(crate) fn execute_run(args: &RunArgs) -> Result<Outcome, String> {
         args.circuit.as_deref(),
         args.fault_policy,
         args.mmio,
+        args.op_limits,
     )
 }
 

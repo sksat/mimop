@@ -56,6 +56,8 @@ pub struct Stm32l476Bus {
     usart: [Usart; 4],
     pin_tx: [[Vec<TxFrame>; 16]; 8],
     unsupported: Option<String>,
+    #[serde(skip)]
+    op_limits: Vec<(String, String)>,
     #[serde(skip, default = "Dirty::all")]
     dirty: Dirty,
     #[serde(skip)]
@@ -139,6 +141,7 @@ impl Stm32l476Bus {
             usart: UsartId::ALL.map(Usart::new),
             pin_tx: Default::default(),
             unsupported: None,
+            op_limits: Vec::new(),
             dirty: Dirty::all(),
             read_generation: 0,
             deadline: Cell::new(None),
@@ -347,8 +350,14 @@ impl Stm32l476Bus {
     fn check_limits(&mut self) {
         let (sys, hclk) = self.clocks();
         if let Some(reason) = self.pwr.check(sys, hclk, self.acr) {
-            self.unsupported.get_or_insert_with(|| reason.into());
+            self.op_limits.push((
+                reason.into(),
+                format!("SYSCLK {} Hz, HCLK {} Hz", sys, hclk),
+            ));
         }
+    }
+    pub fn take_op_limits(&mut self) -> Vec<(String, String)> {
+        std::mem::take(&mut self.op_limits)
     }
     fn write_rcc(&mut self, off: u32, v: u32, lanes: u32) {
         self.rcc.sync(self.now);

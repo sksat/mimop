@@ -112,6 +112,8 @@ pub struct Stm32h743Bus {
     now: Tick,
     unsupported: Option<String>,
     #[serde(skip)]
+    op_limits: Vec<(String, String)>,
+    #[serde(skip)]
     deadline: std::cell::Cell<Option<Option<Tick>>>,
 }
 
@@ -186,6 +188,7 @@ impl Stm32h743Bus {
             pd8_tx: None,
             now: Tick(0),
             unsupported: None,
+            op_limits: Vec::new(),
             deadline: Default::default(),
         };
         bus.bind_links();
@@ -431,6 +434,9 @@ impl Stm32h743Bus {
     pub fn take_unsupported(&mut self) -> Option<String> {
         self.unsupported.take()
     }
+    pub fn take_op_limits(&mut self) -> Vec<(String, String)> {
+        std::mem::take(&mut self.op_limits)
+    }
 
     fn check(&self, address: u32, width: AccessWidth) -> Result<Target, BusError> {
         let len = access_lanes(address, width).0 as u32;
@@ -673,10 +679,28 @@ impl Stm32h743Bus {
         Ok(())
     }
 
-    fn check_limits(&self) -> Result<(), &'static str> {
+    fn check_limits(&mut self) -> Result<(), &'static str> {
         let scale = self.pwr.vos();
-        self.rcc.check(scale)?;
-        self.flash_if.check(scale, self.rcc.clocks().hclk_hz)
+        if let Err(reason) = self.rcc.check(scale) {
+            let c = self.rcc.clocks();
+            self.op_limits.push((
+                reason.into(),
+                format!("CPU {} Hz, HCLK {} Hz, VOS {}", c.cpu_hz, c.hclk_hz, scale),
+            ));
+        }
+        if let Err(reason) = self.flash_if.check(scale, self.rcc.clocks().hclk_hz) {
+            let c = self.rcc.clocks();
+            self.op_limits.push((
+                reason.into(),
+                format!(
+                    "HCLK {} Hz, VOS {}, latency {}",
+                    c.hclk_hz,
+                    scale,
+                    self.flash_if.read(0).unwrap_or(0) & 0xf
+                ),
+            ));
+        }
+        Ok(())
     }
 
     fn refresh(&mut self) -> Result<(), &'static str> {

@@ -518,6 +518,33 @@ fn invalid_mmio_value_is_a_usage_error() {
 }
 
 #[test]
+fn invalid_op_limit_value_is_a_usage_error() {
+    let output = run(&["run", "--op-limits", "lenient"]);
+    assert_eq!(output.status.code(), Some(2), "{}", stderr(&output));
+    assert!(stderr(&output).contains("strict") && stderr(&output).contains("warn"));
+}
+
+#[test]
+fn op_limit_warn_is_rejected_on_rp2040() {
+    let dir = essiun_testkit::scratch::ScratchDir::new("cli-op-limits-rp2040");
+    let path = write_firmware(dir.path(), "loop.elf", Firmware::Loop);
+    let output = run(&[
+        "run",
+        path.to_str().unwrap(),
+        "--board",
+        "pico",
+        "--op-limits",
+        "warn",
+    ]);
+    assert_eq!(output.status.code(), Some(2), "{}", stderr(&output));
+    assert!(
+        stderr(&output).contains("does not provide operating-limit checks"),
+        "{}",
+        stderr(&output)
+    );
+}
+
+#[test]
 fn state_file_restores_mmio_policy_and_warning_history() {
     let dir = essiun_testkit::scratch::ScratchDir::new("cli-mmio-state");
     let elf = write_firmware(dir.path(), "loop.elf", Firmware::Loop);

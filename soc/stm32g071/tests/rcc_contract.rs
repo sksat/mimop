@@ -131,7 +131,8 @@ fn latency_violation_halts() {
     b.write32(&(), 0x4002_100c, 0x3000_0802).unwrap();
     b.write32(&(), 0x4002_1000, 0x0100_0500).unwrap();
     b.write32(&(), 0x4002_1008, 2).unwrap();
-    assert!(b.halt_reason().unwrap().contains("FLASH latency"));
+    assert_eq!(b.halt_reason(), None);
+    assert_eq!(b.take_op_limits()[0].0, "STM32G071 FLASH latency for HCLK");
 }
 
 #[test]
@@ -143,7 +144,11 @@ fn range_two_rejects_hclk_above_sixteen_mhz() {
     b.write32(&(), 0x4002_100c, 0x3000_0802).unwrap();
     b.write32(&(), 0x4002_1000, 0x0100_0500).unwrap();
     b.write32(&(), 0x4002_1008, 2).unwrap();
-    assert!(b.halt_reason().unwrap().contains("VOS range"));
+    assert!(
+        b.take_op_limits()
+            .iter()
+            .any(|(kind, _)| kind == "STM32G071 VOS range for HCLK")
+    );
 }
 
 #[test]

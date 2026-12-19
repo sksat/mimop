@@ -15,7 +15,7 @@ use crate::{
 };
 use essiun_core::lenient_mmio::{LenientBus, LenientMmio};
 use essiun_core::{
-    board::{FaultPolicy, MmioPolicy},
+    board::{FaultPolicy, MmioPolicy, OpLimitPolicy},
     bus::{BusAccessor, BusError},
     time::Tick,
 };
@@ -47,6 +47,8 @@ pub struct Stm32h743System {
     sleep: SleepState,
     boundary_dirty: bool,
     poll_ff_backoff: Backoff,
+    op_limit_policy: OpLimitPolicy,
+    op_limit_warnings: essiun_core::op_limits::OpLimitRecorder,
 }
 impl Stm32h743System {
     /// Create a machine with the optional HSE frequency.
@@ -75,14 +77,19 @@ impl Stm32h743System {
             sleep: SleepState::default(),
             boundary_dirty: true,
             poll_ff_backoff: Backoff::default(),
+            op_limit_policy: OpLimitPolicy::Strict,
+            op_limit_warnings: Default::default(),
         }
     }
     /// Load an ARM ELF into a fresh erased-flash machine at tick zero and boot its reset vector.
     pub fn load_elf(&mut self, bytes: &[u8]) -> Result<ElfLoadResult, ElfError> {
         let mut staged = self.bus.fresh();
+        let op_limit_policy = self.op_limit_policy;
         let result = crate::elf::load_elf(&mut staged, bytes)?;
         staged.inherit_ports(&mut self.bus);
         self.bus = staged;
+        self.op_limit_policy = op_limit_policy;
+        self.op_limit_warnings = Default::default();
         if let Some(store) = &mut self.lenient_mmio {
             store.clear_all();
         }
@@ -488,6 +495,21 @@ impl Stm32h743System {
         self.scs.nvic.repend_held();
         if let Some(reason) = self.bus.take_unsupported() {
             self.halt = Some(format!("{reason} at PC {pc:#010x}"));
+        }
+        for (kind, details) in self.bus.take_op_limits() {
+            match self.op_limit_policy {
+                OpLimitPolicy::Strict => {
+                    if self.halt.is_none() {
+                        self.halt = Some(format!(
+                            "unsupported: {kind} at PC {pc:#010x} (run with --op-limits warn to continue)"
+                        ))
+                    }
+                }
+                OpLimitPolicy::Warn => {
+                    self.op_limit_warnings
+                        .record(&kind, details, self.tick.0, pc)
+                }
+            }
         }
     }
 

@@ -50,10 +50,10 @@ fn latency_at_clock_switch_and_acr_write() {
         assert!(b.take_unsupported().is_none());
         if latency > 0 {
             b.write32(&(), FLASH_INTERFACE_BASE, latency - 1).unwrap();
-            assert!(b.take_unsupported().unwrap().contains("FLASH"));
+            assert!(b.take_op_limits()[0].0.contains("FLASH"));
             b.write32(&(), RCC_BASE + 4, 4 << 8).unwrap();
             b.write32(&(), RCC_BASE + 4, 4 << 8 | 2).unwrap();
-            assert!(b.take_unsupported().unwrap().contains("FLASH"));
+            assert!(b.take_op_limits()[0].0.contains("FLASH"));
         }
     }
 }

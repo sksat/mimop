@@ -19,6 +19,8 @@ impl Stm32l476System {
             sleep,
             boundary_dirty: _,  // cache: true forces boundary resampling
             poll_ff_backoff: _, // performance-only polling hint
+            op_limit_policy,
+            op_limit_warnings,
         } = self;
         if scs.has_unsupported_state() {
             return Err(StateError::Unsupported(
@@ -43,6 +45,8 @@ impl Stm32l476System {
             lse_present: *lse_present,
             fault_policy: *fault_policy,
             sleep: sleep.clone(),
+            op_limit_policy: *op_limit_policy,
+            op_limit_warnings: op_limit_warnings.to_state(),
         })
     }
 
@@ -74,6 +78,9 @@ impl Stm32l476System {
         system.lse_present = state.lse_present;
         system.fault_policy = state.fault_policy;
         system.sleep = state.sleep;
+        system.op_limit_policy = state.op_limit_policy;
+        system.op_limit_warnings =
+            essiun_core::op_limits::OpLimitRecorder::from_state(state.op_limit_warnings);
         system.boundary_dirty = true;
         Ok(system)
     }

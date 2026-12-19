@@ -1,8 +1,12 @@
 //! STM32F103 architectural state; the payload schema version is tracked separately.
 use crate::{bus::Stm32f103Bus, cpu::CpuState, scs::Scs, sleep::SleepState};
-use essiun_core::{board::FaultPolicy, time::Tick};
+use essiun_core::{
+    board::FaultPolicy,
+    op_limits::{OpLimitPolicy, OpLimitState},
+    time::Tick,
+};
 
-pub const STM32F103_STATE_SCHEMA_VERSION: u32 = 8;
+pub const STM32F103_STATE_SCHEMA_VERSION: u32 = 9;
 
 #[derive(serde::Serialize, serde::Deserialize)]
 pub struct Stm32f103State {
@@ -16,6 +20,8 @@ pub struct Stm32f103State {
     pub(crate) hse_hz: Option<u32>,
     pub(crate) fault_policy: FaultPolicy,
     pub(crate) sleep: SleepState,
+    pub(crate) op_limit_policy: OpLimitPolicy,
+    pub(crate) op_limit_warnings: OpLimitState,
 }
 
 impl essiun_core::state::RestoreState for Stm32f103State {

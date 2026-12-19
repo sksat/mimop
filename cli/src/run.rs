@@ -8,7 +8,7 @@ use essiun_circuit::runtime::ExternalCircuit;
 use essiun_core::board::BoardControl as BoardControlTrait;
 use essiun_core::board::BoardSystem as BoardSystemTrait;
 use essiun_core::board::Registers;
-use essiun_core::board::{FaultPolicy, LockupReport, MmioPolicy};
+use essiun_core::board::{FaultPolicy, LockupReport, MmioPolicy, OpLimitPolicy};
 use essiun_core::board_io::{BoardInput, BoardSignals};
 use essiun_core::hex as ihex_parser;
 use essiun_core::profile::ProfileCounters;
@@ -125,6 +125,20 @@ impl From<FaultPolicyArg> for FaultPolicy {
 pub enum MmioPolicyArg {
     Strict,
     Lenient,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, clap::ValueEnum)]
+pub enum OpLimitPolicyArg {
+    Strict,
+    Warn,
+}
+impl From<OpLimitPolicyArg> for OpLimitPolicy {
+    fn from(arg: OpLimitPolicyArg) -> Self {
+        match arg {
+            OpLimitPolicyArg::Strict => Self::Strict,
+            OpLimitPolicyArg::Warn => Self::Warn,
+        }
+    }
 }
 
 impl From<MmioPolicyArg> for MmioPolicy {
@@ -319,6 +333,9 @@ pub struct RunArgs {
     /// unmapped access; `lenient` treats real peripheral slaves as registers.
     #[arg(long, value_enum)]
     pub mmio: Option<MmioPolicyArg>,
+    /// Documented operating-condition checks: `strict` (default) halts, `warn` continues.
+    #[arg(long, value_enum)]
+    pub op_limits: Option<OpLimitPolicyArg>,
 }
 
 pub fn parse_hex_u32(s: &str) -> Result<u32, String> {
@@ -1322,6 +1339,9 @@ pub(crate) fn print_lenient_mmio_warnings(board: &dyn CliBoard) {
     for warning in board.lenient_mmio_warnings() {
         eprintln!("warning: {warning}");
     }
+    for warning in board.op_limit_warnings() {
+        eprintln!("warning: {warning}");
+    }
 }
 
 pub(crate) fn print_lenient_mmio_warnings_on_error<T>(
@@ -1431,6 +1451,10 @@ pub fn execute(args: &RunArgs) -> Result<Execution, String> {
     if let Some(policy) = args.mmio {
         BoardSystemTrait::set_mmio_policy(sys.as_mut(), policy.into())
             .map_err(|e| format!("--mmio: {e}"))?;
+    }
+    if let Some(policy) = args.op_limits {
+        BoardSystemTrait::set_op_limit_policy(sys.as_mut(), policy.into())
+            .map_err(|e| format!("--op-limits: {e}"))?;
     }
     let data = if let Some(bytes) = &state_bytes {
         let mut env_rom_error = None;
@@ -1619,6 +1643,19 @@ pub fn execute(args: &RunArgs) -> Result<Execution, String> {
             };
             return Err(format!(
                 "--mmio {requested} disagrees with state file MMIO policy '{in_file}'"
+            ));
+        }
+    }
+    if let Some(policy) = args.op_limits
+        && args.load_state.is_some()
+    {
+        let saved = sys
+            .op_limit_policy()
+            .ok_or("state board has no operating-limit policy")?;
+        let requested: OpLimitPolicy = policy.into();
+        if requested != saved {
+            return Err(format!(
+                "--op-limits {requested} disagrees with state file operating-limit policy '{saved}'"
             ));
         }
     }

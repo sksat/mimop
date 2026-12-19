@@ -96,6 +96,8 @@ pub struct Stm32g071Bus {
     syscfg2: u32,
     dbgmcu: [u32; 4],
     halt: Option<String>,
+    #[serde(skip)]
+    op_limits: Vec<(String, String)>,
     tick: Tick,
     dma_last_tick: u64,
     #[serde(skip)]
@@ -315,6 +317,7 @@ impl Stm32g071Bus {
             syscfg2: 0,
             dbgmcu: [0x460, 0, 0, 0],
             halt: None,
+            op_limits: Vec::new(),
             tick: Tick(0),
             dma_last_tick: 0,
             code_epoch: 0,
@@ -456,6 +459,9 @@ impl Stm32g071Bus {
     }
     pub fn take_halt_reason(&mut self) -> Option<String> {
         self.halt.take()
+    }
+    pub fn take_op_limits(&mut self) -> Vec<(String, String)> {
+        std::mem::take(&mut self.op_limits)
     }
     pub fn current_tick(&self) -> Tick {
         self.tick
@@ -1183,10 +1189,24 @@ impl Stm32g071Bus {
                 if self.rcc.hclk_hz() > 24_000_000 && self.flash_if[0] & 7 == 0
                     || self.rcc.hclk_hz() > 48_000_000 && self.flash_if[0] & 7 < 2
                 {
-                    self.halt = Some("unsupported STM32G071 FLASH latency for HCLK".into())
+                    self.op_limits.push((
+                        "STM32G071 FLASH latency for HCLK".into(),
+                        format!(
+                            "HCLK {} Hz, latency {}",
+                            self.rcc.hclk_hz(),
+                            self.flash_if[0] & 7
+                        ),
+                    ))
                 }
                 if (self.pwr[0] >> 9) & 3 == 2 && self.rcc.hclk_hz() > 16_000_000 {
-                    self.halt = Some("unsupported STM32G071 VOS range for HCLK".into())
+                    self.op_limits.push((
+                        "STM32G071 VOS range for HCLK".into(),
+                        format!(
+                            "HCLK {} Hz, VOS {}",
+                            self.rcc.hclk_hz(),
+                            (self.pwr[0] >> 9) & 3
+                        ),
+                    ))
                 }
                 for (i, u) in UsartId::ALL.iter().copied().enumerate() {
                     let (g, b) = u.gate();
@@ -1353,7 +1373,14 @@ impl Stm32g071Bus {
                     if self.rcc.hclk_hz() > 24_000_000 && self.flash_if[0] & 7 == 0
                         || self.rcc.hclk_hz() > 48_000_000 && self.flash_if[0] & 7 < 2
                     {
-                        self.halt = Some("unsupported STM32G071 FLASH latency for HCLK".into())
+                        self.op_limits.push((
+                            "STM32G071 FLASH latency for HCLK".into(),
+                            format!(
+                                "HCLK {} Hz, latency {}",
+                                self.rcc.hclk_hz(),
+                                self.flash_if[0] & 7
+                            ),
+                        ))
                     }
                 }
                 if o == 8 && lanes == u32::MAX && !self.flash_key_failed {
@@ -1391,7 +1418,14 @@ impl Stm32g071Bus {
                         Self::pwr_writable_mask(o & !3),
                     );
                     if o == 0 && (self.pwr[0] >> 9) & 3 == 2 && self.rcc.hclk_hz() > 16_000_000 {
-                        self.halt = Some("unsupported STM32G071 VOS range for HCLK".into())
+                        self.op_limits.push((
+                            "STM32G071 VOS range for HCLK".into(),
+                            format!(
+                                "HCLK {} Hz, VOS {}",
+                                self.rcc.hclk_hz(),
+                                (self.pwr[0] >> 9) & 3
+                            ),
+                        ))
                     }
                 }
             }

@@ -125,6 +125,8 @@ pub struct Stm32f103Bus {
     pwr: Pwr,
     exti: Exti,
     unsupported: Option<String>,
+    #[serde(skip)]
+    op_limits: Vec<(String, String)>,
     now: Tick,
     #[serde(skip)]
     read_generation: u64,
@@ -237,6 +239,7 @@ impl Stm32f103Bus {
             events_dirty: default_events_dirty(),
             pad_edges: None,
             unsupported: None,
+            op_limits: Vec::new(),
         };
         bus.refresh_rcc();
         bus
@@ -770,6 +773,9 @@ impl Stm32f103Bus {
     pub fn take_unsupported(&mut self) -> Option<String> {
         self.unsupported.take()
     }
+    pub fn take_op_limits(&mut self) -> Vec<(String, String)> {
+        std::mem::take(&mut self.op_limits)
+    }
     /// Inspect a USART.
     pub fn usart(&self, id: UsartId) -> &Usart {
         &self.usart[id.index()]
@@ -953,11 +959,22 @@ impl Stm32f103Bus {
         if self.rcc.read(rcc::reg::CR) & rcc::bit::CR_PLLON != 0
             && self.rcc.pll_config_error() == Some(rcc::PllConfigError::Sysclk)
         {
-            self.unsupported = Some("RCC: PLL output exceeds 72 MHz".into());
-        } else if clocks.pclk1_hz > 36_000_000 {
-            self.unsupported = Some("RCC: PCLK1 exceeds 36 MHz".into());
-        } else if clocks.sysclk_hz > 24_000_000 * (latency.min(2) + 1) {
-            self.unsupported = Some("FLASH latency below SYSCLK requirement".into());
+            self.op_limits.push((
+                "RCC: PLL output exceeds 72 MHz".into(),
+                format!("PLL output {} Hz, limit 72000000 Hz", clocks.sysclk_hz),
+            ));
+        }
+        if clocks.pclk1_hz > 36_000_000 {
+            self.op_limits.push((
+                "RCC: PCLK1 exceeds 36 MHz".into(),
+                format!("PCLK1 {} Hz, limit 36000000 Hz", clocks.pclk1_hz),
+            ));
+        }
+        if clocks.sysclk_hz > 24_000_000 * (latency.min(2) + 1) {
+            self.op_limits.push((
+                "FLASH latency below SYSCLK requirement".into(),
+                format!("SYSCLK {} Hz, latency {}", clocks.sysclk_hz, latency),
+            ));
         }
     }
     fn read(&mut self, address: u32, width: AccessWidth) -> Result<u32, BusError> {

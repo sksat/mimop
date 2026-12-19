@@ -247,6 +247,19 @@ impl BoardSystem for NucleoL476rgSystem {
     fn mmio_policy(&self) -> Option<essiun_core::board::MmioPolicy> {
         Some(self.system.mmio_policy())
     }
+    fn set_op_limit_policy(
+        &mut self,
+        policy: essiun_core::board::OpLimitPolicy,
+    ) -> Result<(), String> {
+        self.system.set_op_limit_policy(policy);
+        Ok(())
+    }
+    fn op_limit_policy(&self) -> Option<essiun_core::board::OpLimitPolicy> {
+        Some(self.system.op_limit_policy())
+    }
+    fn op_limit_warnings(&self) -> Vec<String> {
+        self.system.op_limit_warnings()
+    }
     fn lenient_mmio_warnings(&self) -> Vec<String> {
         self.system.lenient_mmio_warnings()
     }

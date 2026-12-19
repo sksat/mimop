@@ -239,10 +239,12 @@ impl BoardSystem for NucleoG071rbSystem {
     fn load_elf(&mut self, data: &[u8]) -> Result<LoadResult, String> {
         let policy = self.system.fault_policy();
         let mmio_policy = self.system.mmio_policy();
+        let op_limit_policy = self.system.op_limit_policy();
         self.system = Stm32g071System::new(None);
         self.devices.clear();
         self.system.set_fault_policy(policy);
         self.system.set_mmio_policy(mmio_policy);
+        self.system.set_op_limit_policy(op_limit_policy);
         self.next_rx_start = 0;
         let loaded = self.system.load_elf(data).map_err(|e| e.to_string())?;
         self.firmware_fingerprint = Some(essiun_core::state::firmware_fingerprint(data));
@@ -359,6 +361,19 @@ impl BoardSystem for NucleoG071rbSystem {
     }
     fn mmio_policy(&self) -> Option<essiun_core::board::MmioPolicy> {
         Some(self.system.mmio_policy())
+    }
+    fn set_op_limit_policy(
+        &mut self,
+        policy: essiun_core::board::OpLimitPolicy,
+    ) -> Result<(), String> {
+        self.system.set_op_limit_policy(policy);
+        Ok(())
+    }
+    fn op_limit_policy(&self) -> Option<essiun_core::board::OpLimitPolicy> {
+        Some(self.system.op_limit_policy())
+    }
+    fn op_limit_warnings(&self) -> Vec<String> {
+        self.system.op_limit_warnings()
     }
     fn lenient_mmio_warning_count(&self) -> usize {
         self.system.lenient_mmio_warning_count()

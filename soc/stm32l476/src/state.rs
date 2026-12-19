@@ -1,6 +1,10 @@
 //! STM32L476 architectural state; the payload schema version is tracked separately.
 use crate::{bus::Stm32l476Bus, cpu::CpuState, scs::Scs, sleep::SleepState};
-use essiun_core::{board::FaultPolicy, time::Tick};
+use essiun_core::{
+    board::FaultPolicy,
+    op_limits::{OpLimitPolicy, OpLimitState},
+    time::Tick,
+};
 
 pub const STM32L476_STATE_SCHEMA_VERSION: u32 = 4;
 
@@ -16,6 +20,8 @@ pub struct Stm32l476State {
     pub(crate) lse_present: bool,
     pub(crate) fault_policy: FaultPolicy,
     pub(crate) sleep: SleepState,
+    pub(crate) op_limit_policy: OpLimitPolicy,
+    pub(crate) op_limit_warnings: OpLimitState,
 }
 
 impl Stm32l476State {

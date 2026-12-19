@@ -14,7 +14,7 @@ fn clock_change_and_acr_write() {
             assert_eq!(b.take_unsupported(), None);
             w(&mut b, F, 1);
         }
-        halt(&mut b, "latency");
+        op_limit(&mut b, "latency");
     }
 }
 #[test]
@@ -59,7 +59,7 @@ fn inclusive_hclk_boundaries() {
             if extra == 0 {
                 assert_eq!(b.take_unsupported(), None)
             } else {
-                halt(&mut b, "latency")
+                op_limit(&mut b, "latency")
             }
         }
     }
