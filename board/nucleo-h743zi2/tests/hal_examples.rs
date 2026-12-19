@@ -1,7 +1,12 @@
-use essiun_core::{board::BoardSystem, time::Tick};
+use essiun_core::{board::BoardSystem, state::SaveState, time::Tick};
 use essiun_nucleo_h743zi2::NucleoH743zi2System as Board;
 use essiun_stm32h743::{
     gpio::{PortId, reg},
+    i2c::{I2cDeviceModel, I2cId::*},
+    spi::{
+        SpiDeviceModel,
+        SpiId::{self, *},
+    },
     usart::UsartId,
 };
 use essiun_testkit::firmware::{H743HalElfs, build_h743_hal};
@@ -319,4 +324,213 @@ fn mdma_bursts() {
             0x0800_35d2,
         )
     }
+}
+
+fn assert_af(b: &Board, port: PortId, pins: &[usize], af: u32) {
+    let gpio = b.soc().bus().gpio(port);
+    for &pin in pins {
+        let afr = if pin < 8 { reg::AFRL } else { reg::AFRH };
+        assert_eq!(gpio.config(reg::MODER) >> (2 * pin) & 3, 2);
+        assert_eq!(gpio.config(afr) >> (4 * (pin % 8)) & 15, af);
+    }
+}
+
+fn replay_from(b: &Board) -> Board {
+    let mut copy = Board::new();
+    copy.restore_state(&b.save_state().unwrap()).unwrap();
+    copy
+}
+
+fn same_run(b: &Board, mut copy: Board) {
+    copy.run_until(b.soc().current_tick());
+    assert!(
+        copy.save_state().unwrap() == b.save_state().unwrap(),
+        "{}",
+        copy.debug_summary()
+    );
+}
+
+fn spi_regs(b: &Board, id: SpiId) -> (&[u8], Option<(u8, bool)>) {
+    let SpiDeviceModel::RegisterFile { regs, command } = &b.spi_port(id).devices()[0].model else {
+        panic!()
+    };
+    (regs.as_flattened(), *command)
+}
+
+#[test]
+fn bus_spi() {
+    let Some(f) = firmware() else { return };
+    for (elf, id, frames) in [
+        (&f.spi, Spi3, false),
+        (&f.spi_hardware_cs, Spi1, false),
+        (&f.spi_send_frames, Spi1, true),
+    ] {
+        let mut b = boot(elf);
+        let cs = (id == Spi1).then_some((PortId::A, 4));
+        b.attach_spi_device(id, SpiDeviceModel::register_file(), cs);
+        let mut ends = Vec::new();
+        let mut copy = None;
+        let mut selections = 0;
+        let mut active = false;
+        while b.soc().current_tick().0 < 8000 {
+            let due = b.soc().bus().next_event();
+            assert!(b.step_one(), "{}", b.debug_summary());
+            let selected = b.spi_port(id).devices()[0].selected;
+            if selected && !active && b.soc().bus().next_event().is_some() {
+                selections += 1;
+            }
+            active = selected && (active || b.soc().bus().next_event().is_some());
+            if due == Some(b.soc().current_tick()) {
+                ends.push(b.soc().current_tick().0);
+            }
+            if copy.is_none() && active {
+                copy = Some(replay_from(&b));
+            }
+        }
+        same_run(&b, copy.unwrap());
+        let (regs, command) = spi_regs(&b, id);
+        // 96 MHz CPU, PLL1Q / 16 = 3 MHz. HAL rounds 1 us up to four SCK periods.
+        let ticks = if cs.is_some() { 384 } else { 256 };
+        if frames {
+            // end_transaction requests CSUSP while the first byte is shifting.
+            // The next setup disables SPE and discards the two queued bytes.
+            assert_eq!(ends.len(), 1 + 3 + 7);
+            for burst in [&ends[1..4], &ends[4..]] {
+                assert!(burst.windows(2).all(|w| w[1] - w[0] == ticks));
+            }
+            assert_eq!(&regs[..6], &[1, 2, 3, 4, 5, 6]);
+            assert_eq!(command, None);
+            assert!(!b.spi_port(id).devices()[0].selected);
+        } else {
+            assert!(ends.len() >= 6);
+            assert_eq!(&regs[17..19], &[0x22, 0x33]);
+            assert_eq!(ends[1] - ends[0], ticks);
+            assert_eq!(ends[2] - ends[1], ticks);
+            assert!(command.is_some());
+        }
+        if cs.is_some() {
+            assert_af(&b, PortId::A, &[4, 5, 6, 7], 5);
+            assert_eq!(selections, if frames { 3 } else { 2 });
+        } else {
+            assert_af(&b, PortId::C, &[10, 11, 12], 6);
+        }
+    }
+}
+
+#[test]
+fn bus_spi_dma() {
+    let Some(f) = firmware() else { return };
+    let mut b = boot(&f.spi_dma);
+    b.attach_spi_device(Spi2, SpiDeviceModel::register_file(), None);
+    let mut ends = Vec::new();
+    while ends.len() < 10 && b.soc().current_tick().0 < 300_000 {
+        let due = b.soc().bus().next_event();
+        assert!(b.step_one(), "{}", b.debug_summary());
+        if due == Some(b.soc().current_tick()) {
+            ends.push(b.soc().current_tick().0);
+        }
+    }
+    assert_af(&b, PortId::A, &[11, 12], 5);
+    assert_af(&b, PortId::C, &[2, 3], 5);
+    assert_eq!(ends.len(), 10);
+    // The 1 MHz request rounds down to PLL1Q / 256.
+    assert!(ends.windows(2).all(|w| w[1] - w[0] == 2048));
+    assert_eq!(
+        &spi_regs(&b, Spi2).0[96..105],
+        &[97, 98, 99, 100, 101, 102, 103, 104, 105]
+    );
+    let end = ends[9] + 0x20010 * 2048;
+    run(&mut b, end - 1024);
+    let copy = replay_from(&b);
+    run(&mut b, end + 5000);
+    same_run(&b, copy);
+    let (regs, command) = spi_regs(&b, Spi2);
+    assert_eq!(command, Some((121, false)));
+    // The final 64 little-endian words wrap around the 256-byte register file.
+    for i in 0x7fc4u32..0x8004 {
+        for (offset, byte) in i.to_le_bytes().into_iter().enumerate() {
+            assert_eq!(regs[(105 + 4 * i as usize + offset) % 256], byte);
+        }
+    }
+    let s = b.soc_mut();
+    assert_eq!(s.cpu_read32(0x40020014), Ok(0));
+    assert_eq!(s.cpu_read32(0x40020010).unwrap() & 1, 0);
+    assert_ne!(s.cpu_read32(Spi2.base() + 20).unwrap() & 0x1000, 0);
+}
+
+#[test]
+fn bus_i2c() {
+    let Some(f) = firmware() else { return };
+    let mut b = boot(&f.i2c);
+    let mut dev = I2cDeviceModel::register_file(0x76);
+    let I2cDeviceModel::RegisterFile { regs, .. } = &mut dev else {
+        panic!()
+    };
+    regs[0x11] = 0xbe;
+    b.attach_i2c_device(I2c1, dev);
+    run(&mut b, 20_000);
+    assert_af(&b, PortId::B, &[8, 9], 4);
+    let copy = replay_from(&b);
+    for _ in 0..40000 {
+        assert!(b.step_one(), "{}", b.debug_summary());
+        if matches!(
+            b.i2c_port(I2c1).devices()[0],
+            I2cDeviceModel::RegisterFile { pointer: 18, .. }
+        ) && b.soc().cpu().r[..13].contains(&0xbe)
+        {
+            same_run(&b, copy);
+            return;
+        }
+    }
+    panic!("{}", b.debug_summary());
+}
+
+#[test]
+fn bus_i2c4_bdma() {
+    let Some(f) = firmware() else { return };
+    let mut b = boot(&f.i2c4_bdma);
+    b.attach_i2c_device(I2c4, I2cDeviceModel::register_file(0x5d));
+    run(&mut b, 10_000);
+    assert_af(&b, PortId::D, &[12, 13], 4);
+    // STOPIE is already armed for the setup write. Its handler never returns.
+    let mut native = replay_from(&b);
+    run(&mut native, 80_000);
+    assert_eq!(native.soc().cpu().exception_number, 16 + 95);
+    assert_eq!(native.soc_mut().cpu_read32(0x5802540c), Ok(10));
+    assert_ne!(
+        native.soc_mut().cpu_read32(I2c4.base() + 24).unwrap() & 32,
+        0
+    );
+
+    // Mask only I2C4_EV to reach the autonomous read without altering the ELF.
+    // H743 Stop and wake from SLEEPDEEP are unsupported.
+    b.soc_mut().cpu_write32(0xe000e188, 1 << 31).unwrap();
+    let copy = replay_from(&b);
+    while !b.is_halted() && b.soc().current_tick().0 < 100_000 {
+        b.step_one();
+    }
+    assert!(
+        b.halt_reason()
+            .is_some_and(|s| s.contains("unsupported: SLEEPDEEP (Stop/Standby)")),
+        "{}",
+        b.debug_summary()
+    );
+    same_run(&b, copy);
+    let I2cDeviceModel::RegisterFile { regs, .. } = &b.i2c_port(I2c4).devices()[0] else {
+        panic!()
+    };
+    assert_eq!(regs[0x41], 0xe4);
+    let mut read = |a| b.soc_mut().cpu_read32(a).unwrap();
+    assert_eq!(read(0x580244a8) & 0x81, 0x81);
+    assert_ne!(read(0x58024508) & (1 << 21), 0);
+    assert_ne!(read(0x5802451c) & 128, 0);
+    assert_eq!(read(0x58025800) & 127, 13);
+    assert_eq!(read(0x58025408) & 1, 1);
+    assert_eq!(read(0x5802540c), 10);
+    assert_eq!(read(0x58025410), I2c4.base() + 36);
+    assert_eq!(read(0x58025414), 0x38000000);
+    assert_eq!(read(I2c4.base()) & 0x8001, 0x8001);
+    assert_eq!(read(I2c4.base() + 4) & 0xff07ff, 0x0a04ba);
+    assert_ne!(read(I2c4.base() + 4) & 0x2000, 0);
+    assert!(b.soc().bus().next_event().is_some());
 }

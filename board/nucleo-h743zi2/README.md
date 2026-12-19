@@ -27,7 +27,12 @@ visible at the peripheral but does not reach the virtual COM port.
 Use `attach_spi_device` on SPI1–6 or `attach_i2c_device` on I2C1–4.
 Both connect directly to a controller instance and survive MCU reset.
 SPI CS follows an active-low GPIO pad, or stays selected with `None`.
-Hardware NSS pulses are not simulated. SPI1–3 start with PLL1 Q selected,
+SPI1–6 drive hardware NSS on any configured NSS pad in the LQFP144 package
+(see `spi::NSS_PINS`). In master mode with SSOE set and SSM clear, NSS stays
+active while CSTART is set. SSIOP selects the active level. The model omits
+SSOM pulses between frames and MSSI/MIDI edge timing.
+
+SPI1–3 start with PLL1 Q selected,
 so transfers wait for an enabled kernel source. SPI4–6 support up to 16 bits
 per frame and SPI1–3 support up to 32.
 

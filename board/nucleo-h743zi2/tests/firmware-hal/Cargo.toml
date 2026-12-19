@@ -94,3 +94,27 @@ path = "../../../../third_party/stm32h7xx-hal/examples/mdma.rs"
 [[bin]]
 name = "mdma_bursts"
 path = "../../../../third_party/stm32h7xx-hal/examples/mdma_bursts.rs"
+
+[[bin]]
+name = "spi"
+path = "../../../../third_party/stm32h7xx-hal/examples/spi.rs"
+
+[[bin]]
+name = "spi-dma"
+path = "../../../../third_party/stm32h7xx-hal/examples/spi-dma.rs"
+
+[[bin]]
+name = "spi_hardware_cs"
+path = "../../../../third_party/stm32h7xx-hal/examples/spi_hardware_cs.rs"
+
+[[bin]]
+name = "spi_send_frames"
+path = "../../../../third_party/stm32h7xx-hal/examples/spi_send_frames.rs"
+
+[[bin]]
+name = "i2c"
+path = "../../../../third_party/stm32h7xx-hal/examples/i2c.rs"
+
+[[bin]]
+name = "i2c4_bdma"
+path = "../../../../third_party/stm32h7xx-hal/examples/i2c4_bdma.rs"

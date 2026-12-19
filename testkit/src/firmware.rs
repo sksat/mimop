@@ -2060,6 +2060,12 @@ pub fn build_f411_embassy(manifest_dir: &str) -> Option<F411EmbassyElfs> {
 
 /// Upstream stm32h7xx-hal 0.16.0 examples for Nucleo-H743ZI2.
 pub struct H743HalElfs {
+    pub i2c4_bdma: Vec<u8>,
+    pub i2c: Vec<u8>,
+    pub spi_send_frames: Vec<u8>,
+    pub spi_hardware_cs: Vec<u8>,
+    pub spi_dma: Vec<u8>,
+    pub spi: Vec<u8>,
     pub cache480: Vec<u8>,
     pub dma: Vec<u8>,
     pub mdma: Vec<u8>,
@@ -2141,6 +2147,12 @@ pub fn build_h743_embassy(manifest_dir: &str) -> Option<H743EmbassyElfs> {
 pub fn build_h743_hal(manifest_dir: &str) -> Option<H743HalElfs> {
     let bin = build_h743_bins(manifest_dir, "firmware-hal")?;
     Some(H743HalElfs {
+        i2c4_bdma: read_elf(&bin.join("i2c4_bdma")),
+        i2c: read_elf(&bin.join("i2c")),
+        spi_send_frames: read_elf(&bin.join("spi_send_frames")),
+        spi_hardware_cs: read_elf(&bin.join("spi_hardware_cs")),
+        spi_dma: read_elf(&bin.join("spi-dma")),
+        spi: read_elf(&bin.join("spi")),
         cache480: read_elf(&bin.join("cache480")),
         dma: read_elf(&bin.join("dma")),
         mdma: read_elf(&bin.join("mdma")),
