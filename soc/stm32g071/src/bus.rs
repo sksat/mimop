@@ -76,6 +76,7 @@ pub struct Stm32g071Bus {
     serial: SerialBuses,
     pub usart: [Usart; 3],
     pub tim: [Tim; 9],
+    timer_requests: essiun_st_ip::tim::TimDmaRequests<9>,
     tim_extra: [[u32; 7]; 9],
     tim_g0_cr1: [u32; 9],
     tim_g0_ccmr: [[u32; 2]; 9],
@@ -106,6 +107,36 @@ pub struct Stm32g071Bus {
     #[serde(skip)]
     pad_dirty: bool,
 }
+
+pub struct GpioMut<'a> {
+    bus: &'a mut Stm32g071Bus,
+    port: PortId,
+}
+
+impl std::ops::Deref for GpioMut<'_> {
+    type Target = GpioPort;
+    fn deref(&self) -> &Self::Target {
+        &self.bus.gpio[self.port.index()]
+    }
+}
+
+impl std::ops::DerefMut for GpioMut<'_> {
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        &mut self.bus.gpio[self.port.index()]
+    }
+}
+
+// Mirrors `set_external`: pad changes must reach timers, EXTI and SPI CS.
+impl Drop for GpioMut<'_> {
+    fn drop(&mut self) {
+        let bus = &mut *self.bus;
+        bus.next_due.set(None);
+        bus.pad_dirty = true;
+        bus.serial.select_port(&bus.gpio, self.port.index());
+        bus.sample_pad_inputs();
+        bus.sample_exti_edges();
+    }
+}
 impl Stm32g071Bus {
     pub(crate) fn canonicalize_state(&mut self) {
         for gpio in &mut self.gpio {
@@ -131,6 +162,8 @@ impl Stm32g071Bus {
                 .all(|(tim, id)| tim.valid_saved_state(id))
             && self.dma.valid_saved_state()
             && self.dmamux.valid_saved_state()
+            && self.timer_requests.valid_for(TimId::ALL)
+            && self.timer_requests.is_valid()
             && self.adc.valid_saved_state()
             && self.flash_key_phase <= 1
     }
@@ -256,6 +289,7 @@ impl Stm32g071Bus {
             serial: SerialBuses::new(),
             usart: UsartId::ALL.map(Usart::new),
             tim: TimId::ALL.map(Tim::new),
+            timer_requests: Default::default(),
             tim_extra: {
                 let mut extras = [[0; 7]; 9];
                 for i in [0, 6] {
@@ -346,6 +380,9 @@ impl Stm32g071Bus {
         self.serial.select_port(&self.gpio, port.index());
         self.sample_pad_inputs();
         self.sample_exti_edges();
+    }
+    pub fn gpio_mut(&mut self, port: PortId) -> GpioMut<'_> {
+        GpioMut { bus: self, port }
     }
     pub fn set_analog_input(&mut self, channel: u8, millivolts: Option<u32>) {
         self.adc.set_voltage(channel, millivolts);
@@ -469,8 +506,8 @@ impl Stm32g071Bus {
             let (_, edges) = self.tim[i].sync_edges(now);
             self.adc_edge(src.edges(i, edges));
         }
-        for timer in &mut self.tim {
-            timer.sync(now);
+        for (i, timer) in self.tim.iter_mut().enumerate() {
+            self.timer_requests.sync(i, timer, now);
         }
         // A frame ending on a PWM edge belongs to the old selection.
         self.serial.sync(now);
@@ -496,7 +533,8 @@ impl Stm32g071Bus {
         self.route_tx();
         if now.0 > self.dma_last_tick {
             self.dma_last_tick = now.0;
-            dma_channel::service(self, 0)
+            dma_channel::service(self, 0);
+            self.timer_requests.clear();
         }
         self.next_due.set(None);
     }
@@ -613,7 +651,13 @@ impl Stm32g071Bus {
                         let e = self.tim[timer].input_edges(source, high, self.tick);
                         self.adc_edge(src.edges(timer, e));
                     } else {
-                        self.tim[timer].sample_input(source, high, self.tick);
+                        self.timer_requests.capture(
+                            timer,
+                            &mut self.tim[timer],
+                            source,
+                            high,
+                            self.tick,
+                        );
                     }
                 }
             }
@@ -646,7 +690,7 @@ impl Stm32g071Bus {
         }
         let dma_due = self.rcc.gate(rcc::reg::AHBENR, 0)
             && (0..7).any(|i| self.dma.serviceable(i, self.request(0, i)));
-        let dma_due = dma_due.then_some(Tick(self.tick.0 + 1));
+        let dma_due = (dma_due || self.timer_requests.pending()).then_some(Tick(self.tick.0 + 1));
         let next = self
             .usart
             .iter()
@@ -665,7 +709,7 @@ impl Stm32g071Bus {
                     .map(Tick),
             )
             .chain(self.tim.iter().filter_map(|t| {
-                [t.next_event(), t.output_deadline(&[true; 4])]
+                [t.next_event_with_dma(), t.output_deadline(&[true; 4])]
                     .into_iter()
                     .flatten()
                     .min()
@@ -1064,6 +1108,7 @@ impl Stm32g071Bus {
                             let (g, b) = id.gate();
                             if g == rcc::reg::APBENR1 && asserted & (1 << b) != 0 {
                                 self.tim[i].reset(self.tick);
+                                self.timer_requests.reset(i);
                                 self.tim_extra[i] = [0; 7];
                                 self.tim_g0_cr1[i] = 0;
                                 self.tim_g0_ccmr[i] = [0; 2];
@@ -1089,6 +1134,7 @@ impl Stm32g071Bus {
                             let (g, b) = id.gate();
                             if g == rcc::reg::APBENR2 && asserted & (1 << b) != 0 {
                                 self.tim[i].reset(self.tick);
+                                self.timer_requests.reset(i);
                                 self.tim_extra[i] = [0; 7];
                                 self.tim_g0_cr1[i] = 0;
                                 self.tim_g0_ccmr[i] = [0; 2];
@@ -1231,10 +1277,17 @@ impl Stm32g071Bus {
                             .trigger()
                             .filter(|s| s.timer().is_some_and(|(t, _)| t == i));
                         let before = watch.map(|s| {
-                            self.tim[i].sync(self.tick);
+                            self.timer_requests.sync(i, &mut self.tim[i], self.tick);
                             (s, self.tim[i].trigger_levels())
                         });
-                        if let Some(reason) = self.tim[i].write(off, shifted, lanes, self.tick) {
+                        if let Some(reason) = self.timer_requests.write(
+                            i,
+                            &mut self.tim[i],
+                            off,
+                            shifted,
+                            lanes,
+                            self.tick,
+                        ) {
                             self.halt = Some(reason.into());
                         }
                         if let Some((s, levels)) = before {
@@ -1258,6 +1311,15 @@ impl Stm32g071Bus {
                         }
                     };
                     self.validate_mux(ch);
+                    if let Some((timer, _)) = self
+                        .dmamux
+                        .selected_request(ch)
+                        .and_then(crate::dma_map::timer_request)
+                        && self.dma.read(8 + ch as u32 * 20 + 8) & !3
+                            == TimId::ALL[timer].base() + essiun_st_ip::tim::reg::DMAR
+                    {
+                        self.halt = Some("unsupported STM32G071 TIM DMAR burst register".into());
+                    }
                 }
             }
             Target::Dmamux(o) => {
@@ -1524,7 +1586,35 @@ impl ChannelDmaPort<7> for Stm32g071Bus {
     fn controller_clocked(&self, _: usize) -> bool {
         self.rcc.gate(rcc::reg::AHBENR, 0)
     }
+    fn check_item(
+        &mut self,
+        _: usize,
+        ch: usize,
+        _: u32,
+        par: u32,
+        _: u32,
+    ) -> Result<(), DmaPortError> {
+        if self
+            .dmamux
+            .selected_request(ch)
+            .and_then(crate::dma_map::timer_request)
+            .is_some_and(|(timer, _)| {
+                par & !3 == TimId::ALL[timer].base() + essiun_st_ip::tim::reg::DMAR
+            })
+        {
+            self.halt = Some("unsupported STM32G071 TIM DMAR burst register".into());
+            return Err(DmaPortError);
+        }
+        Ok(())
+    }
     fn request(&self, _: usize, ch: usize) -> bool {
+        if let Some((timer, mask)) = self
+            .dmamux
+            .selected_request(ch)
+            .and_then(crate::dma_map::timer_request)
+        {
+            return self.timer_requests.is_requested(timer, mask);
+        }
         if let Some((id, tx)) = self
             .dmamux
             .selected_request(ch)

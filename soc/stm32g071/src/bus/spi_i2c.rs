@@ -274,6 +274,16 @@ impl Stm32g071Bus {
                     "unsupported STM32G071 DMA address or direction for request {req}"
                 ));
             }
+        } else if dma_map::timer_trigger_or_commutation(req) {
+            self.halt = Some("unsupported STM32G071 TIM DMA request".into());
+        } else if let Some((timer, _)) = dma_map::timer_request(req) {
+            use essiun_st_ip::dma_channel::reg::*;
+            let off = CHANNEL_BASE + CHANNEL_STRIDE * ch as u32;
+            if self.dma.read(off + 8) & !3
+                == crate::tim::TimId::ALL[timer].base() + essiun_st_ip::tim::reg::DMAR
+            {
+                self.halt = Some("unsupported STM32G071 TIM DMA burst register".into());
+            }
         } else if req != 5 && dma_map::usart_request(req).is_none() {
             self.halt = Some(format!("unsupported STM32G071 DMAMUX request {req}"));
         }

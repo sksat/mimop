@@ -27,6 +27,68 @@ pub const SPI1_TX: u8 = 17;
 pub const SPI2_RX: u8 = 18;
 pub const SPI2_TX: u8 = 19;
 
+// RM0444 Table 59. TRIG/COM inputs remain unsupported by the timer engine.
+pub const TIM1_CH1: u8 = 20;
+pub const TIM1_CH2: u8 = 21;
+pub const TIM1_CH3: u8 = 22;
+pub const TIM1_CH4: u8 = 23;
+pub const TIM1_UP: u8 = 25;
+pub const TIM2_CH1: u8 = 26;
+pub const TIM2_CH2: u8 = 27;
+pub const TIM2_CH3: u8 = 28;
+pub const TIM2_CH4: u8 = 29;
+pub const TIM2_UP: u8 = 31;
+pub const TIM3_CH1: u8 = 32;
+pub const TIM3_CH2: u8 = 33;
+pub const TIM3_CH3: u8 = 34;
+pub const TIM3_CH4: u8 = 35;
+pub const TIM3_UP: u8 = 37;
+pub const TIM6_UP: u8 = 38;
+pub const TIM7_UP: u8 = 39;
+pub const TIM15_CH1: u8 = 40;
+pub const TIM15_CH2: u8 = 41;
+pub const TIM15_UP: u8 = 43;
+pub const TIM16_CH1: u8 = 44;
+pub const TIM16_UP: u8 = 46;
+pub const TIM17_CH1: u8 = 47;
+pub const TIM17_UP: u8 = 49;
+
+pub fn timer_request(id: u8) -> Option<(usize, u8)> {
+    use essiun_st_ip::tim::dma_request::{CC1, CC2, CC3, CC4, UP};
+    let result = match id {
+        TIM1_CH1 => (0, CC1),
+        TIM1_CH2 => (0, CC2),
+        TIM1_CH3 => (0, CC3),
+        TIM1_CH4 => (0, CC4),
+        TIM1_UP => (0, UP),
+        TIM2_CH1 => (1, CC1),
+        TIM2_CH2 => (1, CC2),
+        TIM2_CH3 => (1, CC3),
+        TIM2_CH4 => (1, CC4),
+        TIM2_UP => (1, UP),
+        TIM3_CH1 => (2, CC1),
+        TIM3_CH2 => (2, CC2),
+        TIM3_CH3 => (2, CC3),
+        TIM3_CH4 => (2, CC4),
+        TIM3_UP => (2, UP),
+        TIM6_UP => (3, UP),
+        TIM7_UP => (4, UP),
+        TIM15_CH1 => (6, CC1),
+        TIM15_CH2 => (6, CC2),
+        TIM15_UP => (6, UP),
+        TIM16_CH1 => (7, CC1),
+        TIM16_UP => (7, UP),
+        TIM17_CH1 => (8, CC1),
+        TIM17_UP => (8, UP),
+        _ => return None,
+    };
+    Some(result)
+}
+
+pub fn timer_trigger_or_commutation(id: u8) -> bool {
+    matches!(id, 24 | 30 | 36 | 42 | 45 | 48)
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Serial {
     Spi(SpiId),

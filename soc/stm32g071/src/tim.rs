@@ -202,6 +202,9 @@ impl TimId {
     }
 }
 impl TimInstance for TimId {
+    fn dma_supported(self) -> bool {
+        !matches!(self, Self::Fourteen)
+    }
     fn capabilities(self) -> TimCapabilities {
         self.capabilities()
     }
