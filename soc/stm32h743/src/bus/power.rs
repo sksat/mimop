@@ -3,12 +3,8 @@ use super::*;
 use usart::bit::{CR1_UE, CR1_UESM};
 
 impl Stm32h743Bus {
-    pub(crate) fn enter_sleep(&mut self, deep: bool) -> Result<(), &'static str> {
-        let mode = if deep {
-            self.pwr.deep_mode()?
-        } else {
-            PowerState::Sleep
-        };
+    pub(crate) fn enter_cstop(&mut self) -> Result<(), &'static str> {
+        let mode = self.pwr.deep_mode()?;
         let armed = CR1_UE | CR1_UESM;
         if mode == PowerState::Stop
             && UsartId::ALL.into_iter().any(|id| {
@@ -19,9 +15,7 @@ impl Stm32h743Bus {
             return Err("Stop with USART/LPUART CR1.UESM");
         }
         self.power = mode;
-        if deep {
-            self.deadline.set(Some(None));
-        }
+        self.deadline.set(Some(None));
         Ok(())
     }
 

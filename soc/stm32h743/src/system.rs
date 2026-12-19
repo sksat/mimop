@@ -375,7 +375,8 @@ impl Stm32h743System {
         self.path_counters.batched_ticks += skipped;
     }
 
-    // Sample retirement-tick events before committing WFI, WFE or SLEEPONEXIT.
+    // Sample retirement-tick events before committing CStop through WFI, WFE
+    // or SLEEPONEXIT.
     #[cold]
     fn finish_sleep_entry(&mut self, pc: u32) {
         self.scs.consume_systick(self.tick.0);
@@ -390,12 +391,10 @@ impl Stm32h743System {
         if self.sleep.wake(&self.cpu, &self.scs) {
             return;
         }
-        const SLEEPDEEP: u32 = 1 << 2;
-        let deep = self.scs.scr() & SLEEPDEEP != 0;
-        if let Err(reason) = self.bus.enter_sleep(deep) {
+        if let Err(reason) = self.bus.enter_cstop() {
             self.sleep.kind = None;
             self.halt = Some(format!("unsupported: {reason} at PC {pc:#010x}"));
-        } else if deep {
+        } else {
             self.scs.pause_systick(self.tick.0);
         }
     }
@@ -589,7 +588,12 @@ impl Stm32h743System {
             }
         }
         match system::take_control(&mut self.cpu, &mut self.scs, &mut self.sleep, pc) {
-            None if self.sleep.kind.is_some() => self.finish_sleep_entry(pc),
+            // Plain sleep keeps the lazy entry: only CStop needs the bus
+            // brought to the retirement tick before clocks are frozen.
+            None if self.sleep.kind.is_some() && self.scs.scr() & (1 << 2) != 0 => {
+                self.finish_sleep_entry(pc)
+            }
+            None if self.sleep.kind.is_some() => self.bus.power = PowerState::Sleep,
             None => {}
             Some(Exit::Halt(reason)) => self.halt = Some(reason),
             Some(Exit::Reset) => {
