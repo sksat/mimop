@@ -262,10 +262,6 @@ impl Stm32l476Bus {
     fn service_due_events(&mut self, now: Tick) {
         while let Some(t) = self.next_event().filter(|&t| t <= now) {
             let dma_due = self.dma_deadline() == Some(t);
-            if self.adc.next_event() == Some(t) {
-                self.adc.sync(t);
-                self.dirty.adc = true;
-            }
             self.now = t;
             self.sync_timers();
             self.deadline.set(None);
@@ -273,6 +269,10 @@ impl Stm32l476Bus {
             self.sync_due_links();
             if self.timer_cache.has_outputs {
                 self.route_timers();
+            }
+            if self.adc.next_event() == Some(t) {
+                self.adc.sync(t);
+                self.dirty.adc = true;
             }
             let clocks = self.clocks();
             let clock_event = self.rcc.next_event() == Some(t);
@@ -314,7 +314,19 @@ impl Stm32l476Bus {
         let levels = self.gpio.each_ref().map(GpioPort::pad_levels);
         self.refresh_cs();
         let pending = self.exti.read(crate::exti::reg::PR1);
+        let old = self.exti.line11();
         self.exti.sample(self.syscfg.levels(levels), rebase);
+        if !rebase && !self.power.stopped() && old != self.exti.line11() {
+            use essiun_st_ip::tim::trgo::{Source, pad_edge};
+            self.adc.trigger(self.now, |s| {
+                if s == Source::Exti11 {
+                    pad_edge(old, !old)
+                } else {
+                    0
+                }
+            });
+            self.deadline.set(None);
+        }
         self.dirty.exti |= pending != self.exti.read(crate::exti::reg::PR1);
     }
     fn refresh_serial(&mut self) {
@@ -376,6 +388,10 @@ impl Stm32l476Bus {
             _ => {}
         }
         if self.adc_enabled() != adc_enabled {
+            // Discard timer events from the interval in which ADC was gated.
+            if self.adc_enabled() {
+                self.sync_timers();
+            }
             self.adc.set_clock(self.adc_enabled(), self.now);
             self.dirty.adc = true;
         }

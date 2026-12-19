@@ -7,6 +7,7 @@ mod capture;
 pub mod dma_request;
 pub use dma_request::TimDmaRequests;
 mod output;
+pub mod trgo;
 
 /// Poll deadline arithmetic exceeded the virtual tick range.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -612,9 +613,6 @@ impl<I: TimInstance> Tim<I> {
             && !(self.id.ti1_reset_mode() && self.get(reg::SMCR) & 0x77 == 0x54)
         {
             return Some("unsupported: TIM slave mode");
-        }
-        if self.get(reg::CR2) & 0x70 != 0 {
-            return Some("unsupported: TIM master mode");
         }
         const UDE_CCDE: u32 = 0x1f << 8;
         const COMDE_TDE: u32 = 3 << 13;

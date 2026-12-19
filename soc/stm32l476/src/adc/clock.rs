@@ -36,6 +36,9 @@ impl Clock {
             excess: 0,
         })
     }
+    pub fn restart(&mut self) {
+        self.excess = 0;
+    }
     pub fn after(&mut self, now: Tick, half_cycles: u64) -> Option<Tick> {
         let units = self.hclk * half_cycles;
         let ticks = units.saturating_sub(self.excess).div_ceil(self.twice_adc);

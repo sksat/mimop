@@ -86,6 +86,9 @@ impl Exti {
             _ => *self.word(off) = merge(self.read(off), value, lanes, mask),
         }
     }
+    pub(crate) fn line11(&self) -> bool {
+        self.previous & 2048 != 0
+    }
     pub(crate) fn sample(&mut self, levels: u16, rebase: bool) {
         if !rebase {
             let edges = u32::from(!self.previous & levels) & self.read(RTSR1)

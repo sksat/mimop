@@ -42,7 +42,7 @@ impl<I: TimInstance> Tim<I> {
     }
 
     /// Returns the channels that captured and whether TI1FP1 reset mode fired.
-    fn sample_edges(&mut self, source: usize, level: bool, now: Tick) -> (u8, bool) {
+    pub(super) fn sample_edges(&mut self, source: usize, level: bool, now: Tick) -> (u8, bool) {
         if self.input_mask == 0
             && !(source == 0 && self.id.ti1_reset_mode() && self.get(reg::SMCR) & 0x77 == 0x54)
         {

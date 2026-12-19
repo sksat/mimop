@@ -3,10 +3,35 @@
 //! Host inputs represent the analog node directly, independent of GPIO ASCR.
 //! An undriven node reads zero. VDDA and VBAT are both 3300 mV.
 mod clock;
+use crate::tim::{Tim, TimId};
 use crate::{gpio::PortId, rcc::Rcc};
 use clock::Clock;
 use essiun_core::time::Tick;
-use essiun_st_ip::merge;
+use essiun_st_ip::{
+    merge,
+    tim::trgo::{Edges, Source},
+};
+
+// RM0351 §18.4.18, regular ADC1..3 trigger mux.
+fn source(cfg: u32) -> Option<Source> {
+    use Source::*;
+    use TimId::*;
+    Some(match cfg >> 6 & 15 {
+        ch @ 0..=2 => Cc(One.index(), ch as usize),
+        3 => Cc(Two.index(), 1),
+        4 => Trgo(Three.index()),
+        5 => Cc(Four.index(), 3),
+        6 => Exti11,
+        7 => Trgo(Eight.index()),
+        9 => Trgo(One.index()),
+        11 => Trgo(Two.index()),
+        12 => Trgo(Four.index()),
+        13 => Trgo(Six.index()),
+        14 => Trgo(Fifteen.index()),
+        15 => Cc(Three.index(), 3),
+        _ => return None,
+    })
+}
 
 const ISR: usize = 0;
 const IER: usize = 1;
@@ -210,12 +235,48 @@ impl Adc {
         match index {
             ISR => u.regs[ISR] &= !(v & lanes),
             CR => u.control(value, now, r, self.ccr, i)?,
+            19 if value & (3 << 6) != 0 => return Err("unsupported: ADC injected JEXTEN"),
             CALFACT if u.regs[CR] & (ADEN | ADSTART) != ADEN => {}
             // The active regular sequence must remain the one validated at ADSTART.
             3..=6 | 12..=15 | 40 | 41 | 44 if u.regs[CR] & ADSTART != 0 => {}
             _ => u.regs[index] = value,
         }
         Ok(())
+    }
+    fn sources(&self) -> impl Iterator<Item = Source> + '_ {
+        self.units
+            .iter()
+            .filter(|u| self.suspended.is_none() && u.external())
+            .filter_map(|u| source(u.regs[CFGR]))
+    }
+    pub(crate) fn watches(&self, i: usize) -> bool {
+        self.sources()
+            .any(|s| s.timer().is_some_and(|(t, _)| t == i))
+    }
+    pub(crate) fn trigger_deadline(&self, timers: &[Tim]) -> Option<Tick> {
+        self.sources()
+            .filter_map(Source::timer)
+            .filter_map(|(i, ch)| timers[i].trigger_deadline(ch))
+            .min()
+    }
+    pub(crate) fn timer_edges(&mut self, i: usize, e: Edges, now: Tick) {
+        self.trigger(now, |s| s.edges(i, e));
+    }
+    pub(crate) fn trigger(&mut self, now: Tick, edges: impl Fn(Source) -> u32) {
+        if self.suspended.is_some() {
+            return;
+        }
+        for u in &mut self.units {
+            if u.phase == Phase::Idle
+                && u.external()
+                && let Some(s) = source(u.regs[CFGR])
+                && edges(s) & (u.regs[CFGR] >> 10) != 0
+            {
+                u.rank = 0;
+                u.clock.restart();
+                u.sample(now);
+            }
+        }
     }
     pub fn sync(&mut self, now: Tick) {
         for u in &mut self.units {
@@ -234,6 +295,9 @@ impl Adc {
     }
 }
 impl Unit {
+    fn external(&self) -> bool {
+        self.regs[CR] & ADSTART != 0 && self.regs[CFGR] & (3 << 10) != 0
+    }
     fn channel(&self, rank: u32) -> u32 {
         let slot = rank + 1;
         self.regs[SQR1 + (slot / 5) as usize] >> (slot % 5 * 6) & 31
@@ -243,8 +307,8 @@ impl Unit {
         if i != 2 && ccr & 31 != 0 {
             return Err("unsupported ADC dual mode");
         }
-        if cfg & (3 << 10) != 0 {
-            return Err("unsupported ADC external trigger");
+        if cfg & (3 << 10) != 0 && source(cfg).is_none() {
+            return Err("unsupported: ADC TRGO2 trigger");
         }
         if cfg & (1 << 14) != 0 {
             return Err("unsupported ADC AUTDLY");
@@ -339,7 +403,9 @@ impl Unit {
             self.clock = Clock::new(r, ccr)?;
             self.rank = 0;
             self.dma_armed = self.regs[CFGR] & DMAEN != 0;
-            self.sample(now);
+            if self.regs[CFGR] & (3 << 10) == 0 {
+                self.sample(now);
+            }
         } else if v & ADEN != 0 && old & ADEN == 0 {
             self.clock = Clock::new(r, ccr)?;
             // Nominal ADRDY latency of four ADC clocks.
@@ -412,7 +478,9 @@ impl Unit {
                 if self.rank == self.regs[SQR1] & 15 {
                     self.regs[ISR] |= EOS;
                     if cfg & CONT == 0 {
-                        self.regs[CR] &= !ADSTART;
+                        if !self.external() {
+                            self.regs[CR] &= !ADSTART;
+                        }
                         self.idle();
                         return;
                     }
@@ -440,12 +508,19 @@ impl Unit {
         }) && self.due.is_some() == (self.phase != Phase::Idle)
             && self.due.is_none_or(|t| t > now)
             && (cr & ADCAL != 0) == (self.phase == Phase::Calibration)
-            && (cr & ADSTART != 0) == matches!(self.phase, Phase::Sample | Phase::Convert(_))
+            && (cr & ADSTART != 0)
+                == (matches!(self.phase, Phase::Sample | Phase::Convert(_))
+                    || self.phase == Phase::Idle && self.external())
             && cr & !(ADCAL | ADCALDIF | DEEPPWD | ADVREGEN | ADEN | ADSTART) == 0
             && (cr & DEEPPWD == 0 || cr & ADVREGEN == 0)
             && ((self.phase == Phase::Idle && cr & ADEN == 0) || cr & ADVREGEN != 0)
             && self.rank < 16
             && match self.phase {
+                Phase::Idle if self.external() => {
+                    cr & ADEN != 0
+                        && self.clock.valid(0, 0)
+                        && self.validate_sequence(i, VREFEN | TSEN | VBATEN).is_ok()
+                }
                 Phase::Idle => true,
                 Phase::Regulator => remaining <= 1600 && cr & ADEN == 0,
                 Phase::Calibration => {

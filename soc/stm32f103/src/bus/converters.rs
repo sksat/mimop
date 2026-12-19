@@ -82,6 +82,16 @@ impl Stm32f103Bus {
         dma
     }
 
+    pub(super) fn watches(&self, i: usize) -> bool {
+        self.adc.iter().any(|adc| {
+            adc.armed()
+                && matches!(adc.trigger(false), Some(Trigger::Timer(src))
+                if src.timer().is_some_and(|(t, _)| t == i))
+        })
+    }
+    pub(super) fn timer_edges(&mut self, i: usize, e: essiun_st_ip::tim::trgo::Edges) {
+        self.trigger_adc(|src, _, _| matches!(src, Trigger::Timer(s) if s.edges(i, e) & 1 != 0));
+    }
     pub(super) fn adc_compare_deadline(&self) -> Option<Tick> {
         let mut next = None;
         for adc in &self.adc {
@@ -89,9 +99,14 @@ impl Stm32f103Bus {
                 continue;
             }
             for injected in [false, true] {
-                if let Some(Trigger::Compare(i, ch)) = adc.trigger(injected)
-                    && let Some(due) = self.tim[i].compare_deadline(ch)
-                {
+                let due = match adc.trigger(injected) {
+                    Some(Trigger::Compare(i, ch)) => self.tim[i].compare_deadline(ch),
+                    Some(Trigger::Timer(src)) => src
+                        .timer()
+                        .and_then(|(i, ch)| self.tim[i].trigger_deadline(ch)),
+                    _ => None,
+                };
+                if let Some(due) = due {
                     next = Some(next.map_or(due, |t: Tick| t.min(due)));
                 }
             }

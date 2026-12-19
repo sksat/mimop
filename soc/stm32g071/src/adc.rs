@@ -1,5 +1,22 @@
 //! STM32G0 ADC register and conversion engine (RM0444 §15).
-use essiun_st_ip::merge;
+use crate::tim::TimId;
+use essiun_st_ip::{merge, tim::trgo::Source};
+
+// RM0444 §15, CFGR1.EXTSEL (TIM4 is absent on G071).
+fn source(cfg: u32) -> Result<Source, &'static str> {
+    use Source::*;
+    use TimId::*;
+    Ok(match cfg >> 6 & 7 {
+        0 => return Err("unsupported: ADC TIM1 TRGO2"),
+        1 => Cc(One.index(), 3),
+        2 => Trgo(Two.index()),
+        3 => Trgo(Three.index()),
+        4 => Trgo(Fifteen.index()),
+        5 => Trgo(Six.index()),
+        6 => return Err("unsupported: ADC reserved TIM4 trigger"),
+        _ => Exti11,
+    })
+}
 
 const ISR: usize = 0;
 const IER: usize = 1;
@@ -10,6 +27,10 @@ const SMPR: usize = 5;
 const CHSELR: usize = 10;
 const DR: usize = 16;
 const CCR: usize = 0x308 / 4;
+const CONT: u32 = 1 << 13;
+const WAIT: u32 = 1 << 14;
+const AUTOFF: u32 = 1 << 15;
+const DISCEN: u32 = 1 << 16;
 const ADEN: u32 = 1;
 const ADSTART: u32 = 4;
 const ADVREGEN: u32 = 1 << 28;
@@ -119,13 +140,21 @@ impl Adc {
     ) -> u32 {
         let value = self.peek(off);
         if off == 0x40 {
+            // A WAIT pause within a sequence resumes on DR. Between external
+            // triggers the ADC remains armed but a read must not start it.
+            let resume = self.trigger().is_none()
+                || (self.regs[ISR] & EOC != 0
+                    && !self.tovs_waiting
+                    && self.regs[CFGR1] & DISCEN == 0
+                    && (self.position != 0 || self.regs[CFGR1] & CONT != 0));
             self.regs[ISR] &= !EOC;
             self.dma_pending = false;
             if self.dma_final_pending && self.regs[CFGR1] & 2 == 0 {
                 self.dma_armed = false;
             }
             self.dma_final_pending = false;
-            if self.regs[CFGR1] & (1 << 14) != 0
+            if resume
+                && self.regs[CFGR1] & WAIT != 0
                 && self.regs[CR] & ADSTART != 0
                 && self.due.is_none()
             {
@@ -222,8 +251,11 @@ impl Adc {
                     && self.regs[CR] & ADEN != 0
                     && self.regs[CR] & ADSTART == 0
                 {
+                    // DMA one-shot is rearmed by ADSTART, not by each hardware edge.
+                    self.dma_armed = true;
+                    self.dma_final_pending = false;
                     if self.regs[CFGR1] & (3 << 10) != 0 {
-                        self.halted = Some("ADC external trigger");
+                        self.regs[CR] |= ADSTART;
                         return;
                     }
                     self.start(now, hclk, pclk, sysclk, adcsel);
@@ -241,11 +273,11 @@ impl Adc {
             return;
         }
         if off == 0xc && self.regs[CR] & ADEN != 0 {
-            let allowed = 0x3;
+            let allowed = 0x3 | (7 << 6) | (3 << 10);
             self.regs[i] = merge(self.regs[i], value, lanes, mask & allowed);
-            return;
+        } else {
+            self.regs[i] = merge(self.regs[i], value, lanes, mask);
         }
-        self.regs[i] = merge(self.regs[i], value, lanes, mask);
         if off == 0x28 {
             self.regs[ISR] |= 1 << 13;
             self.position = 0;
@@ -253,10 +285,13 @@ impl Adc {
         if off == 0xc && self.regs[CFGR1] & ((1 << 22) | (1 << 23)) != 0 {
             self.halted = Some("ADC watchdog");
         }
-        if off == 0xc && self.regs[CFGR1] & (3 << 10) != 0 {
-            self.halted = Some("ADC external trigger");
+        if off == 0xc
+            && self.regs[CFGR1] & (3 << 10) != 0
+            && let Err(reason) = source(self.regs[CFGR1])
+        {
+            self.halted = Some(reason);
         }
-        if off == 0xc && self.regs[CFGR1] & (1 << 16 | 1 << 13) == (1 << 16 | 1 << 13) {
+        if off == 0xc && self.regs[CFGR1] & (DISCEN | CONT) == (DISCEN | CONT) {
             self.halted = Some("ADC DISCEN with CONT");
         }
         if off == 0x10 && self.regs[CFGR2] & (1 << 29) != 0 {
@@ -302,6 +337,30 @@ impl Adc {
                 .max(1),
         )
     }
+    pub(crate) fn trigger(&self) -> Option<Source> {
+        if self.regs[CR] & ADSTART != 0 && self.regs[CFGR1] & (3 << 10) != 0 {
+            source(self.regs[CFGR1]).ok()
+        } else {
+            None
+        }
+    }
+    pub(crate) fn external(
+        &mut self,
+        edges: u32,
+        now: u64,
+        hclk: u32,
+        pclk: u32,
+        sysclk: u32,
+        adcsel: u32,
+    ) {
+        if self.due.is_none()
+            && self.ready_due.is_none()
+            && edges & (self.regs[CFGR1] >> 10) != 0
+            && (self.regs[CFGR1] & WAIT == 0 || self.regs[ISR] & EOC == 0)
+        {
+            self.start(now, hclk, pclk, sysclk, adcsel);
+        }
+    }
     fn start(&mut self, now: u64, hclk: u32, pclk: u32, sysclk: u32, adcsel: u32) {
         if self.tovs_waiting {
             self.tovs_waiting = false;
@@ -334,7 +393,7 @@ impl Adc {
             self.halted = Some("ADC empty sequence");
             return;
         }
-        self.position = if self.regs[CFGR1] & (1 << 16) != 0 {
+        self.position = if self.regs[CFGR1] & DISCEN != 0 {
             previous_position.min(self.sequence_len - 1)
         } else {
             0
@@ -346,8 +405,6 @@ impl Adc {
             0
         };
         self.tovs_sum = 0;
-        self.dma_armed = true;
-        self.dma_final_pending = false;
         self.schedule(now, hclk, pclk, sysclk, adcsel);
     }
     fn schedule(&mut self, now: u64, hclk: u32, pclk: u32, sysclk: u32, adcsel: u32) {
@@ -413,7 +470,9 @@ impl Adc {
                 self.tovs_sum += raw;
                 self.tovs_remaining -= 1;
                 if self.tovs_remaining != 0 {
-                    self.regs[CR] &= !ADSTART;
+                    if self.trigger().is_none() {
+                        self.regs[CR] &= !ADSTART;
+                    }
                     self.tovs_waiting = true;
                     continue;
                 }
@@ -441,34 +500,32 @@ impl Adc {
             self.regs[ISR] |= (1 << 1) | EOC;
             self.dma_pending = self.regs[CFGR1] & 1 != 0;
             self.position += 1;
-            if self.triggered_oversampling() && self.position < self.sequence_len {
-                self.tovs_remaining = self.ratio();
-                self.tovs_sum = 0;
-                self.tovs_waiting = true;
-                self.regs[CR] &= !ADSTART;
-            }
-            if self.position == self.sequence_len {
+            let cfg = self.regs[CFGR1];
+            let external = self.trigger().is_some();
+            let end = self.position == self.sequence_len;
+            let continuous = cfg & CONT != 0;
+            if end {
                 self.dma_final_pending = true;
                 self.regs[ISR] |= 1 << 3;
                 self.position = 0;
-                if self.regs[CFGR1] & (1 << 13) == 0 {
-                    self.regs[CR] &= !ADSTART;
-                }
-                if self.regs[CFGR1] & (1 << 15) != 0 {
+                if !external && cfg & AUTOFF != 0 {
                     self.regs[CR] &= !(ADSTART | ADEN);
                 }
-                if self.triggered_oversampling() && self.regs[CFGR1] & (1 << 13) != 0 {
-                    self.tovs_remaining = self.ratio();
-                    self.tovs_sum = 0;
-                    self.tovs_waiting = true;
+            }
+            if self.triggered_oversampling() && (!end || continuous) {
+                self.tovs_remaining = self.ratio();
+                self.tovs_sum = 0;
+                self.tovs_waiting = true;
+            }
+            // RM0444 ADC_CR: hardware triggers keep ADSTART set until ADSTP.
+            if self.tovs_waiting || (end && !continuous) || cfg & DISCEN != 0 {
+                if !external {
                     self.regs[CR] &= !ADSTART;
                 }
-            }
-            if self.regs[CFGR1] & (1 << 16) != 0 {
-                self.regs[CR] &= !ADSTART;
+                continue;
             }
             if self.regs[CR] & ADSTART != 0
-                && (self.regs[CFGR1] & (1 << 14) == 0 || self.regs[ISR] & EOC == 0)
+                && (self.regs[CFGR1] & WAIT == 0 || self.regs[ISR] & EOC == 0)
             {
                 self.schedule(due, hclk, pclk, sysclk, adcsel);
             }

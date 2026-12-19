@@ -67,7 +67,8 @@ impl Exti {
             _ => {}
         }
     }
-    pub fn sample(&mut self, levels: [u16; 5]) {
+    pub fn sample(&mut self, levels: [u16; 5]) -> u32 {
+        let mut edge = 0;
         for pin in 0..16 {
             let port = (self.exticr[pin / 4] >> ((pin % 4) * 8)) & 15;
             let index = match port {
@@ -81,6 +82,9 @@ impl Exti {
             let bit = 1u16 << pin;
             let was = self.prev[index] & bit != 0;
             let now = levels[index] & bit != 0;
+            if pin == 11 {
+                edge = essiun_st_ip::tim::trgo::pad_edge(was, now);
+            }
             if now && !was && self.rtsr & u32::from(bit) != 0 {
                 self.rpr |= u32::from(bit);
                 self.event |= self.emr & u32::from(bit) != 0;
@@ -91,6 +95,7 @@ impl Exti {
             }
         }
         self.prev = levels;
+        edge
     }
     pub fn irq_lines(&self) -> [bool; 3] {
         let pending = (self.rpr | self.fpr) & self.imr;

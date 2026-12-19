@@ -95,7 +95,8 @@ fn dma_routes() {
 #[test]
 fn active_use_only() {
     for (off, v) in [
-        (12, 1 << 10),
+        (12, 1 << 10 | 8 << 6),
+        (12, 1 << 10 | 10 << 6),
         (12, 1 << 14),
         (12, 1 << 16),
         (12, 1 << 23),
@@ -246,4 +247,48 @@ fn clock_limit_and_unbonded_inputs_are_explicit() {
         b.write32(&(), a + 8, REG | 5).unwrap();
         assert!(b.take_unsupported().is_some());
     }
+}
+
+#[test]
+fn injected_edges_are_unsupported() {
+    let mut b = ready(A);
+    b.write32(&(), A + 0x4c, 1 << 6).unwrap();
+    assert!(b.take_unsupported().unwrap().contains("JEXTEN"));
+}
+
+#[test]
+fn tim8_master_fans_out_to_two_converters() {
+    let mut b = ready(A);
+    write(&mut b, RCC_BASE + 0x60, 1 << 13);
+    write(&mut b, ADC2_BASE + 8, 0);
+    write(&mut b, ADC2_BASE + 8, REG);
+    b.sync(Tick(164));
+    write(&mut b, ADC2_BASE + 8, REG | 1);
+    b.sync(Tick(168));
+    for base in [A, ADC2_BASE] {
+        write(&mut b, base + 48, 64);
+        write(&mut b, base + 12, 1 << 10 | 7 << 6);
+        write(&mut b, base + 8, REG | 5);
+    }
+    write(&mut b, TIM8_BASE + 20, 1);
+    b.sync(Tick(183));
+    for base in [A, ADC2_BASE] {
+        assert_eq!(b.read32(&(), base).unwrap() & 4, 4);
+    }
+}
+
+#[test]
+fn gated_adc_does_not_replay_past_updates() {
+    let mut b = ready(A);
+    write(&mut b, RCC_BASE + 0x58, 2);
+    write(&mut b, A + 48, 64);
+    write(&mut b, A + 12, 1 << 10 | 4 << 6);
+    write(&mut b, A + 8, REG | 5);
+    write(&mut b, TIM3_BASE + 44, 99);
+    write(&mut b, TIM3_BASE + 4, 32);
+    write(&mut b, TIM3_BASE, 1);
+    write(&mut b, RCC_BASE + 0x4c, 0);
+    b.set_now(Tick(310));
+    write(&mut b, RCC_BASE + 0x4c, 1 << 13);
+    assert_eq!(b.next_event(), Some(Tick(384)));
 }

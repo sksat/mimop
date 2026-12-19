@@ -1060,11 +1060,18 @@ impl Stm32f103Bus {
             Target::Tim(i, o) => {
                 let affects_pads = !matches!(o & !3, tim_reg::SR | tim_reg::DIER);
                 let before = affects_pads.then(|| self.snapshot());
+                let levels = self.watches(i).then(|| {
+                    self.tim[i].sync(self.now);
+                    self.tim[i].trigger_levels()
+                });
                 if let Some(reason) =
                     self.timer_requests
                         .write(i, &mut self.tim[i], o & !3, value, lanes, self.now)
                 {
                     self.unsupported = Some(reason.into());
+                }
+                if let Some(levels) = levels {
+                    self.timer_edges(i, self.tim[i].write_edges(levels, o & !3, value & lanes));
                 }
                 if o & !3 == tim_reg::EGR {
                     self.adc_cc_events(i, ((value & lanes) >> 1) as u8 & 15);

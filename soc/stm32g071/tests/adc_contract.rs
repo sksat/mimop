@@ -276,7 +276,8 @@ fn oversampler_truncates_accumulator_to_sixteen_data_bits() {
 #[test]
 fn unsupported_trigger_watchdog_and_clock_report_precise_reason() {
     for (offset, value, expected) in [
-        (0xc, 1 << 10, "ADC external trigger"),
+        (0xc, 1 << 10, "ADC TIM1 TRGO2"),
+        (0xc, 1 << 10 | 6 << 6, "reserved TIM4"),
         (0xa0, 1, "ADC watchdog"),
     ] {
         let mut bus = Stm32g071Bus::new(None);
@@ -377,4 +378,42 @@ fn discontinuous_scan_resumes_at_next_channel_on_second_start() {
     bus.set_tick(Tick(349));
     assert_eq!(bus.read32(&(), ADC_BASE + 0x40).unwrap(), 2048);
     assert_ne!(bus.read32(&(), ADC_BASE).unwrap() & 8, 0);
+}
+
+#[test]
+fn hardware_trigger_keeps_adstart_and_respects_wait_discen_and_dma_one_shot() {
+    let mut b = Stm32g071Bus::new(None);
+    let write = |b: &mut Stm32g071Bus, a, v| b.write32(&(), a, v).unwrap();
+    write(&mut b, RCC_BASE + 0x40, ADCEN);
+    write(&mut b, RCC_BASE + 0x3c, 2);
+    write(&mut b, ADC_BASE + 8, 1 << 28);
+    b.set_tick(Tick(320));
+    b.set_analog_input(0, Some(825));
+    b.set_analog_input(1, Some(1650));
+    write(
+        &mut b,
+        ADC_BASE + 12,
+        1 << 16 | 1 << 15 | 1 << 14 | 1 << 10 | 3 << 6 | 1,
+    );
+    write(&mut b, ADC_BASE + 40, 3);
+    write(&mut b, ADC_BASE + 8, 1 << 28 | 1);
+    b.set_tick(Tick(321));
+    write(&mut b, ADC_BASE + 8, 1 << 28 | 5);
+    let ug = 0x40000414;
+    write(&mut b, ug, 1);
+    b.set_tick(Tick(335));
+    write(&mut b, ug, 1);
+    assert!(b.adc.dma_request());
+    assert_eq!(b.read32(&(), ADC_BASE + 64), Ok(1024));
+    b.set_tick(Tick(349));
+    assert_eq!(b.adc.peek(0) & 4, 0);
+    write(&mut b, ug, 1);
+    b.set_tick(Tick(363));
+    assert!(b.adc.dma_request());
+    assert_eq!(b.read32(&(), ADC_BASE + 64), Ok(2048));
+    assert_eq!(b.adc.peek(8) & 5, 5);
+    write(&mut b, ug, 1);
+    b.set_tick(Tick(377));
+    assert!(!b.adc.dma_request());
+    assert_eq!(b.read32(&(), ADC_BASE + 64), Ok(1024));
 }

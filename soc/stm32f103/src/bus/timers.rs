@@ -113,6 +113,7 @@ impl Stm32f103Bus {
                 if pulses != 0 {
                     self.events_dirty.set(true);
                     self.sample_tim = true;
+                    self.timer_edges(i, self.tim[i].capture_edges(pulses));
                     self.adc_cc_events(i, pulses);
                 }
             }
@@ -121,8 +122,15 @@ impl Stm32f103Bus {
 
     pub(super) fn sync_timers(&mut self) {
         self.sample_tim = true;
-        for (i, timer) in self.tim.iter_mut().enumerate() {
-            self.timer_requests.sync(i, timer, self.now);
+        for i in 0..self.tim.len() {
+            if self.watches(i) {
+                let (_, e) = self
+                    .timer_requests
+                    .sync_edges(i, &mut self.tim[i], self.now);
+                self.timer_edges(i, e);
+            } else {
+                self.timer_requests.sync(i, &mut self.tim[i], self.now);
+            }
         }
         self.invalidate_timers();
     }

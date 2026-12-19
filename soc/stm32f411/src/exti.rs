@@ -54,6 +54,9 @@ impl Exti {
             _ => {}
         }
     }
+    pub(crate) fn line11(&self) -> (u8, bool) {
+        (self.selected[11], self.previous & 2048 != 0)
+    }
     /// Sample all muxed GPIO inputs at a bus boundary (RM0383 §10.2.3).
     pub fn sample(&mut self, ports: &[u16; 6], codes: &[u8; 16]) {
         for (line, &code) in codes.iter().enumerate() {

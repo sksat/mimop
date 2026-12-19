@@ -3,6 +3,23 @@
 //! to zero in this deterministic model. Voltage codes use round(mV*4095/VDDA).
 use crate::merge;
 use essiun_core::time::Tick;
+use essiun_st_ip::tim::trgo::Source;
+
+// RM0383 §11.12.3 and RM0390 ADC_CR2. TIM8 is absent from the shared F4 bus.
+fn source(cr: u32) -> Option<Source> {
+    use Source::*;
+    Some(match cr >> 24 & 15 {
+        ch @ 0..=2 => Cc(0, ch as usize),
+        n @ 3..=5 => Cc(1, n as usize - 2),
+        6 => Trgo(1),
+        7 => Cc(2, 0),
+        8 => Trgo(2),
+        9 => Cc(3, 3),
+        n @ 10..=12 => Cc(4, n as usize - 10),
+        15 => Exti11,
+        _ => return None,
+    })
+}
 
 pub mod reg {
     pub const SR: u32 = 0;
@@ -262,8 +279,11 @@ impl Adc {
         if i == 1 && new & ((1 << 10) | (1 << 12)) != 0 {
             return Some("unsupported: ADC injected automatic/discontinuous conversion");
         }
-        if i == 2 && (new & (1 << 22 | 3 << 20 | 3 << 28) != 0) {
-            return Some("unsupported: ADC injected or external trigger");
+        if i == 2 && (new & (1 << 22 | 3 << 20) != 0) {
+            return Some("unsupported: ADC injected trigger");
+        }
+        if i == 2 && new & (3 << 28) != 0 && source(new).is_none() {
+            return Some("unsupported: ADC TIM8 or reserved EXTSEL");
         }
         if (i == 1 && new & (1 << 11) != 0 && self.regs[2] & bit::CONT != 0)
             || (i == 2 && new & bit::CONT != 0 && self.regs[1] & (1 << 11) != 0)
@@ -285,19 +305,9 @@ impl Adc {
                 self.sampled = None;
                 self.dma_pending = false;
             } else if new & bit::SWSTART != 0 && old & bit::ADON != 0 {
-                if self.regs[1] & (1 << 11) == 0 {
-                    self.position = 0;
-                }
-                self.subgroup_remaining = if self.regs[1] & (1 << 11) != 0 {
-                    ((self.regs[1] >> 13) & 7) as u8 + 1
-                } else {
-                    0
-                };
                 self.dma_pending = false;
                 self.regs[0] &= !bit::OVR;
-                self.phase = 0;
-                self.last_tick = now;
-                self.begin();
+                self.start_regular(now);
             } else {
                 self.regs[2] &= !bit::SWSTART;
             }
@@ -309,6 +319,34 @@ impl Adc {
             }
         }
         None
+    }
+    pub(crate) fn trigger(&self) -> Option<Source> {
+        let cr = self.regs[2];
+        if self.clock_enabled && cr & bit::ADON != 0 && cr & (3 << 28) != 0 {
+            source(cr)
+        } else {
+            None
+        }
+    }
+    pub(crate) fn external(&mut self, edges: u32, now: Tick) -> bool {
+        if self.running || edges & (self.regs[2] >> 28) == 0 {
+            return false;
+        }
+        self.start_regular(now);
+        true
+    }
+    fn start_regular(&mut self, now: Tick) {
+        if self.regs[1] & (1 << 11) == 0 {
+            self.position = 0;
+        }
+        self.subgroup_remaining = if self.regs[1] & (1 << 11) != 0 {
+            ((self.regs[1] >> 13) & 7) as u8 + 1
+        } else {
+            0
+        };
+        self.phase = 0;
+        self.last_tick = now;
+        self.begin();
     }
     pub fn advance<F, G>(&mut self, now: Tick, mut voltage: F, mut completed: G)
     where

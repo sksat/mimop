@@ -219,6 +219,9 @@ impl Stm32l476Bus {
         match target {
             Target::Adc => {
                 self.dirty.adc = true;
+                if off & 255 == 8 && v & lanes & 4 != 0 {
+                    self.sync_timers();
+                }
                 if let Err(reason) = self.adc.write(off, v, lanes, self.now, &self.rcc) {
                     self.unsupported = Some(format!("STM32L476 {reason}"));
                 }

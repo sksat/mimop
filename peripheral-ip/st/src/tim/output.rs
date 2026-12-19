@@ -77,10 +77,20 @@ impl<I: TimInstance> Tim<I> {
     }
     /// Next transition of a routed channel. No work is done for unrouted timers.
     pub fn output_deadline(&self, routed: &[bool; 4]) -> Option<Tick> {
+        self.transition_deadline(routed, false)
+    }
+    pub(super) fn transition_deadline(&self, routed: &[bool; 4], internal: bool) -> Option<Tick> {
+        let level = |t: &Self, i| {
+            if internal {
+                (t.compare_mask & (1u8 << i) != 0).then(|| t.reference(i))
+            } else {
+                t.output(i)
+            }
+        };
         if !self.enabled || self.get(reg::CR1) & 1 == 0 || self.active_arr == 0 {
             return None;
         }
-        let before: [Option<bool>; 4] = std::array::from_fn(|i| self.output(i));
+        let before: [Option<bool>; 4] = std::array::from_fn(|i| level(self, i));
         if !(0..self.id.capabilities().channels as usize).any(|i| routed[i] && before[i].is_some())
         {
             return None;
@@ -100,7 +110,9 @@ impl<I: TimInstance> Tim<I> {
                 if !matches!(self.channel_mode(i), 6 | 7)
                     || c == 0
                     || c > arr
-                    || (self.id.capabilities().advanced && self.get(reg::BDTR) & (1 << 15) == 0)
+                    || (!internal
+                        && self.id.capabilities().advanced
+                        && self.get(reg::BDTR) & (1 << 15) == 0)
                 {
                     all_simple = false;
                     break;
@@ -148,7 +160,7 @@ impl<I: TimInstance> Tim<I> {
                 .take(future.id.capabilities().channels as usize)
             {
                 if route
-                    && future.output(i).is_some()
+                    && level(&future, i).is_some()
                     && let Some(d) = future.steps_to_compare(i)
                 {
                     steps = steps.min(d);
@@ -157,7 +169,7 @@ impl<I: TimInstance> Tim<I> {
             let due = future.deadline_for_steps(steps).ok()?;
             future.sync(due);
             if (0..future.id.capabilities().channels as usize)
-                .any(|i| routed[i] && future.output(i) != before[i])
+                .any(|i| routed[i] && level(&future, i) != before[i])
             {
                 return Some(due);
             }

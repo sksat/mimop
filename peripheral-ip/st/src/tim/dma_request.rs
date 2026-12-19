@@ -94,6 +94,18 @@ impl<const N: usize> TimDmaRequests<N> {
         flags != 0
     }
 
+    /// A trigger subscriber and DMA must see the same fresh event flags.
+    pub fn sync_edges<I: TimInstance>(
+        &mut self,
+        i: usize,
+        t: &mut Tim<I>,
+        now: Tick,
+    ) -> (bool, super::trgo::Edges) {
+        let (flags, edges) = t.sync_edges(now);
+        self.latch(i, t.dma_pulses(flags));
+        (flags != 0, edges)
+    }
+
     /// EGR generates requests from the written lanes, independently of SR.
     pub fn write<I: TimInstance>(
         &mut self,

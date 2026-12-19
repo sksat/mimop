@@ -55,13 +55,20 @@ impl Stm32l476Bus {
                 };
                 [due, output].into_iter().flatten()
             })
+            .chain(self.adc.trigger_deadline(&self.tim))
             .min()
     }
     pub(super) fn sync_timers(&mut self) {
         for id in self.timer_cache.enabled {
             let i = id.index();
             let t = &mut self.tim[i];
-            let changed = self.timer_requests.sync(i, t, self.now);
+            let changed = if self.adc.watches(i) {
+                let (changed, e) = self.timer_requests.sync_edges(i, t, self.now);
+                self.adc.timer_edges(i, e, self.now);
+                changed
+            } else {
+                self.timer_requests.sync(i, t, self.now)
+            };
             if changed && t.peek(DIER) & 0xff != 0 {
                 self.dirty.tim.insert(id);
             }
@@ -137,10 +144,18 @@ impl Stm32l476Bus {
         let i = id.index();
         let t = &mut self.tim[i];
         self.dirty.tim.insert(id);
+        let before = self.adc.watches(i).then(|| {
+            t.sync(self.now);
+            t.trigger_levels()
+        });
         if let Some(reason) = self.timer_requests.write(i, t, off, v, lanes, self.now) {
             self.unsupported = Some(format!("STM32L476 TIM{} {reason}", id.number()));
         }
 
+        if let Some(before) = before {
+            self.adc
+                .timer_edges(i, t.write_edges(before, off, v & lanes), self.now);
+        }
         if matches!(off, CCMR1 | CCMR2 | CCER | SMCR) {
             self.rebuild_timer_inputs();
         }
@@ -175,6 +190,7 @@ impl Stm32l476Bus {
             }
             let captured = self.timer_requests.capture(i, t, ch, high, self.now);
             if captured != 0 {
+                self.adc.timer_edges(i, t.capture_edges(captured), self.now);
                 self.dirty.tim.insert(id);
             }
         }

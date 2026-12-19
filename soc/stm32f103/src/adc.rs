@@ -56,7 +56,8 @@ pub(crate) enum Trigger {
     Compare(usize, usize),
     Exti(u8),
     Software,
-    Trgo,
+    Timer(essiun_st_ip::tim::trgo::Source),
+    UnsupportedInjectedTrgo,
 }
 use Trigger::*;
 
@@ -190,16 +191,18 @@ impl Adc {
                 4 => Compare(2, 3),
                 6 => Exti(15),
                 7 => Software,
-                _ => Trgo,
+                _ => UnsupportedInjectedTrgo,
             })
         } else if !injected && cr & EXTTRIG != 0 {
+            use essiun_st_ip::tim::trgo::Source::*;
             Some(match cr >> 17 & 7 {
-                ch @ 0..=2 => Compare(0, ch as usize),
-                3 => Compare(1, 1),
-                5 => Compare(3, 3),
+                ch @ 0..=2 => Timer(Cc(0, ch as usize)),
+                3 => Timer(Cc(1, 1)),
+                4 => Timer(Trgo(2)),
+                5 => Timer(Cc(3, 3)),
                 6 => Exti(11),
                 7 => Software,
-                _ => Trgo,
+                _ => unreachable!(),
             })
         } else {
             None
@@ -214,7 +217,7 @@ impl Adc {
         for injected in [false, true] {
             let remap = 1 << (17 + 2 * self.second as u32 + (!injected) as u32);
             match self.trigger(injected) {
-                Some(Trgo) => return Err("unsupported: ADC TIM master TRGO"),
+                Some(UnsupportedInjectedTrgo) => return Err("unsupported: ADC injected TIM TRGO"),
                 Some(Exti(_)) if mapr & remap != 0 => {
                     return Err("unsupported: ADC TIM8 TRGO remap");
                 }

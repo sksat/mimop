@@ -355,8 +355,12 @@ impl Stm32g071Bus {
             return;
         }
         self.pad_dirty = false;
-        self.exti
+        let edge = self
+            .exti
             .sample(self.gpio.each_ref().map(GpioPort::pad_levels));
+        if edge != 0 && self.adc.trigger() == Some(essiun_st_ip::tim::trgo::Source::Exti11) {
+            self.adc_edge(edge);
+        }
     }
     pub fn exti_irq_lines(&self) -> [bool; 3] {
         self.exti.irq_lines()
@@ -417,11 +421,53 @@ impl Stm32g071Bus {
     pub fn current_tick(&self) -> Tick {
         self.tick
     }
+    fn adc_edge(&mut self, edges: u32) {
+        if edges == 0 || !self.rcc.gate(rcc::reg::APBENR2, 20) {
+            return;
+        }
+        self.adc.external(
+            edges,
+            self.tick.0,
+            self.rcc.hclk_hz(),
+            self.rcc.pclk_hz(),
+            self.rcc.sysclk_hz(),
+            self.rcc.read(rcc::reg::CCIPR) >> 30,
+        );
+        self.next_due.set(None);
+        if let Some(reason) = self.adc.unsupported() {
+            self.halt = Some(format!("unsupported STM32G071 {reason}"));
+        }
+    }
+    fn adc_timer(&self) -> Option<(usize, Option<usize>)> {
+        self.adc
+            .trigger()?
+            .timer()
+            .filter(|_| self.rcc.gate(rcc::reg::APBENR2, 20))
+    }
     pub fn set_tick(&mut self, now: Tick) {
         let due = self.next_event();
         self.tick = now;
         if due.is_none_or(|due| due > now) {
             return;
+        }
+        if self.adc.trigger().is_some() {
+            let mut next = due;
+            while let Some(t) = next.filter(|t| *t <= now) {
+                self.tick = t;
+                self.service_due(t);
+                next = self.next_event();
+            }
+            self.tick = now;
+        } else {
+            self.service_due(now);
+        }
+    }
+    fn service_due(&mut self, now: Tick) {
+        if let Some(src) = self.adc.trigger()
+            && let Some((i, _)) = src.timer()
+        {
+            let (_, edges) = self.tim[i].sync_edges(now);
+            self.adc_edge(src.edges(i, edges));
         }
         for timer in &mut self.tim {
             timer.sync(now);
@@ -432,6 +478,9 @@ impl Stm32g071Bus {
         self.pad_dirty = true;
         self.serial.select(&self.gpio);
         self.sample_pad_inputs();
+        if self.adc.trigger() == Some(essiun_st_ip::tim::trgo::Source::Exti11) {
+            self.sample_exti_edges();
+        }
         for u in &mut self.usart {
             u.sync(now);
         }
@@ -549,15 +598,23 @@ impl Stm32g071Bus {
         }
         for port in PortId::ALL {
             let i = port.index();
-            let gpio = &self.gpio[i];
-            let levels = gpio.pad_levels();
+            let levels = self.gpio[i].pad_levels();
             for pin in 0..16 {
-                let af = gpio.config(if pin < 8 { 0x20 } else { 0x24 }) >> ((pin % 8) * 4) & 15;
+                let af =
+                    self.gpio[i].config(if pin < 8 { 0x20 } else { 0x24 }) >> ((pin % 8) * 4) & 15;
                 if let Some((timer, source)) = Self::timer_route(port, pin, af)
-                    && gpio.config(0) >> (pin * 2) & 3 == 2
+                    && self.gpio[i].config(0) >> (pin * 2) & 3 == 2
                     && self.tim[timer].uses_input(source)
                 {
-                    self.tim[timer].sample_input(source, levels & (1 << pin) != 0, self.tick);
+                    let high = levels & (1 << pin) != 0;
+                    if let Some(src) = self.adc.trigger()
+                        && src.timer().is_some_and(|(t, _)| t == timer)
+                    {
+                        let e = self.tim[timer].input_edges(source, high, self.tick);
+                        self.adc_edge(src.edges(timer, e));
+                    } else {
+                        self.tim[timer].sample_input(source, high, self.tick);
+                    }
                 }
             }
         }
@@ -596,6 +653,10 @@ impl Stm32g071Bus {
             .filter_map(Usart::next_event)
             .chain(self.serial.deadline)
             .chain(dma_due)
+            .chain(
+                self.adc_timer()
+                    .and_then(|(i, ch)| self.tim[i].trigger_deadline(ch)),
+            )
             .chain(
                 self.rcc
                     .gate(rcc::reg::APBENR2, 20)
@@ -950,6 +1011,7 @@ impl Stm32g071Bus {
             Target::Exti(o) => self.exti.write(o & !3, shifted, lanes),
             Target::Adc(o) => {
                 if self.rcc.gate(rcc::reg::APBENR2, 20) {
+                    let old = self.adc_timer();
                     self.adc.write(
                         o & !3,
                         shifted,
@@ -960,6 +1022,11 @@ impl Stm32g071Bus {
                         self.rcc.sysclk_hz(),
                         (self.rcc.read(rcc::reg::CCIPR) >> 30) & 3,
                     );
+                    if let Some((i, ch)) = self.adc_timer()
+                        && old != Some((i, ch))
+                    {
+                        self.tim[i].sync(self.tick);
+                    }
                     if let Some(reason) = self.adc.unsupported() {
                         self.halt = Some(format!("unsupported STM32G071 {reason}"));
                     }
@@ -1159,8 +1226,21 @@ impl Stm32g071Bus {
                         if matches!(off, 0x48 | 0x4c) && shifted & lanes != 0 {
                             self.halt = Some("unsupported STM32G071 TIM DMA burst register".into());
                         }
+                        let watch = self
+                            .adc
+                            .trigger()
+                            .filter(|s| s.timer().is_some_and(|(t, _)| t == i));
+                        let before = watch.map(|s| {
+                            self.tim[i].sync(self.tick);
+                            (s, self.tim[i].trigger_levels())
+                        });
                         if let Some(reason) = self.tim[i].write(off, shifted, lanes, self.tick) {
                             self.halt = Some(reason.into());
+                        }
+                        if let Some((s, levels)) = before {
+                            self.adc_edge(
+                                s.edges(i, self.tim[i].write_edges(levels, off, shifted & lanes)),
+                            );
                         }
                     }
                 }

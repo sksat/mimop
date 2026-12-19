@@ -662,6 +662,17 @@ impl<C: F4Chip> Stm32f4Bus<C> {
             .then(|| read_bytes(bytes, offset, width))
     }
 
+    fn adc_timer(&self, index: usize) -> Option<Option<usize>> {
+        let (i, ch) = self.adc.trigger()?.timer()?;
+        (i == index).then_some(ch)
+    }
+    fn adc_timer_edges(&mut self, i: usize, e: essiun_st_ip::tim::trgo::Edges) {
+        if let Some(src) = self.adc.trigger()
+            && self.adc.external(src.edges(i, e), self.now)
+        {
+            self.invalidate_adc_deadline();
+        }
+    }
     fn invalidate_adc_deadline(&mut self) {
         self.bump_boundary_generation();
         self.adc_deadline_dirty.set(true);
@@ -732,7 +743,14 @@ impl<C: F4Chip> Stm32f4Bus<C> {
         if dirty != 0 {
             for index in 0..self.tim.len() {
                 if dirty & (1 << index) != 0 {
-                    let irq = self.tim[index].next_event_with_dma();
+                    let trigger = self
+                        .adc_timer(index)
+                        .and_then(|ch| self.tim[index].trigger_deadline(ch));
+                    let irq = self.tim[index]
+                        .next_event_with_dma()
+                        .into_iter()
+                        .chain(trigger)
+                        .min();
                     let mask = self.timer_channel_masks[index];
                     let output = if mask == 0 {
                         None
@@ -823,7 +841,14 @@ impl<C: F4Chip> Stm32f4Bus<C> {
             let mut due_mask = 0u8;
             for index in 0..self.tim.len() {
                 if self.tim_events[index].get() == Some(due) {
-                    self.timer_requests.sync(index, &mut self.tim[index], due);
+                    if self.adc_timer(index).is_some() {
+                        let (_, edges) =
+                            self.timer_requests
+                                .sync_edges(index, &mut self.tim[index], due);
+                        self.adc_timer_edges(index, edges);
+                    } else {
+                        self.timer_requests.sync(index, &mut self.tim[index], due);
+                    }
                     due_mask |= 1 << index;
                     self.invalidate_tim_deadline(index);
                 }
@@ -1042,14 +1067,16 @@ impl<C: F4Chip> Stm32f4Bus<C> {
                 continue;
             }
             if let Some((timer, source)) = self.timer_routes[index][pin]
-                && self.timer_requests.capture(
+                && let captured = self.timer_requests.capture(
                     timer,
                     &mut self.tim[timer],
                     source,
                     levels & (1 << pin) != 0,
                     self.now,
-                ) != 0
+                )
+                && captured != 0
             {
+                self.adc_timer_edges(timer, self.tim[timer].capture_edges(captured));
                 self.invalidate_tim_deadline(timer);
             }
         }
@@ -1385,21 +1412,33 @@ impl<C: F4Chip> Stm32f4Bus<C> {
         let old_pending = self.exti.read(0x14);
         let ports = std::array::from_fn(|i| self.gpio[i].pad_levels());
         let codes = std::array::from_fn(|i| self.syscfg.port_code(i) as u8);
+        let previous = self.exti.line11();
         self.exti.sample(&ports, &codes);
-        self.finish_exti_sample(old_pending)
+        self.finish_exti_sample(old_pending, previous)
     }
     fn sample_exti_ports(&mut self, ports: u8) -> bool {
         self.bump_boundary_generation();
         self.exti_sample_dirty = false;
         let old_pending = self.exti.read(0x14);
+        let previous = self.exti.line11();
         for index in 0..self.gpio.len() {
             if ports & (1 << index) != 0 {
                 self.exti.sample_port(index, self.gpio[index].pad_levels());
             }
         }
-        self.finish_exti_sample(old_pending)
+        self.finish_exti_sample(old_pending, previous)
     }
-    fn finish_exti_sample(&mut self, old_pending: u32) -> bool {
+    fn finish_exti_sample(&mut self, old_pending: u32, previous: (u8, bool)) -> bool {
+        let (port, level) = self.exti.line11();
+        if port == previous.0
+            && self.adc.trigger() == Some(essiun_st_ip::tim::trgo::Source::Exti11)
+            && self.adc.external(
+                essiun_st_ip::tim::trgo::pad_edge(previous.1, level),
+                self.now,
+            )
+        {
+            self.invalidate_adc_deadline();
+        }
         self.exti_irq_dirty |= self.exti.read(0x14) != old_pending;
         if self.exti_irq_dirty {
             self.irq_sample_mask |= IRQ_EXTI;
@@ -1904,8 +1943,19 @@ impl<C: F4Chip> Stm32f4Bus<C> {
                     |ch| volts.get(ch as usize).copied().unwrap_or(0),
                     |_| {},
                 );
+                let old = self.adc.trigger();
                 if let Some(reason) = self.adc.write(offset & !3, value, lanes, self.now) {
                     self.unsupported = Some(reason.into());
+                }
+                if old != self.adc.trigger() {
+                    for (i, _) in [old, self.adc.trigger()]
+                        .into_iter()
+                        .flatten()
+                        .filter_map(|s| s.timer())
+                    {
+                        self.tim[i].sync(self.now);
+                        self.invalidate_tim_deadline(i);
+                    }
                 }
                 if offset & !3 == crate::adc::reg::CCR {
                     self.adc
@@ -1954,6 +2004,10 @@ impl<C: F4Chip> Stm32f4Bus<C> {
                 }
             }
             Target::Tim(index, offset) => {
+                let before = self.adc_timer(index).map(|_| {
+                    self.tim[index].sync(self.now);
+                    self.tim[index].trigger_levels()
+                });
                 if let Some(reason) = self.timer_requests.write(
                     index,
                     &mut self.tim[index],
@@ -1963,6 +2017,12 @@ impl<C: F4Chip> Stm32f4Bus<C> {
                     self.now,
                 ) {
                     self.unsupported = Some(reason.into());
+                }
+                if let Some(before) = before {
+                    self.adc_timer_edges(
+                        index,
+                        self.tim[index].write_edges(before, offset & !3, value & lanes),
+                    );
                 }
                 if matches!(
                     offset & !3,

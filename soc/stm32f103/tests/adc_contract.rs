@@ -177,6 +177,7 @@ fn compare_repeats_without_clearing_ccif_and_exti_injects() {
     write(&mut b, RCC_BASE + 28, 1);
     write(&mut b, TIM2_BASE + 44, 49);
     write(&mut b, TIM2_BASE + 56, 10);
+    write(&mut b, TIM2_BASE + 24, 0x7000);
     write(&mut b, TIM2_BASE, 1);
     b.set_now(Tick(12));
     write(&mut b, A + 8, 0x16e001);
@@ -198,7 +199,6 @@ fn unsupported_modes_and_overclock() {
         (4, 1 << 16),
         (4, (1 << 11) | (1 << 8)),
         (4, 1 << 12),
-        (8, 0x180001),
         (8, 0x8001),
         (8, SW),
     ] {
@@ -323,6 +323,12 @@ fn all_timer_cc_routes_and_tim8_remap() {
             0x100000 | sel << 17
         };
         write(&mut b, B + 8, trigger | 1);
+        // CCxG forces a capture pulse only on an input channel.
+        write(
+            &mut b,
+            timer + 24 + 4 * ((cc - 1) / 2),
+            1 << (((cc - 1) % 2) * 8),
+        );
         write(&mut b, timer + 20, 1 << cc);
         b.set_now(Tick(28));
         assert_eq!(read(&mut b, B + if injected { 60 } else { 76 }), 2048);

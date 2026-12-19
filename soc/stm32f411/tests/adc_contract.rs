@@ -628,7 +628,8 @@ fn unsupported_adc_modes_are_reported() {
         (4, 1 << 10),
         (4, 1 << 12),
         (8, 1 << 22),
-        (8, 1 << 28),
+        (8, 1 << 28 | 13 << 24),
+        (8, 1 << 28 | 14 << 24),
         (8, 1 << 20),
     ] {
         let mut bus = Stm32f411Bus::new(None);
@@ -745,4 +746,17 @@ fn adc_irq_line_deasserts_after_dr_read_and_handler_runs_once() {
     batched.run_until(Tick(100));
     assert_eq!(batched.bus().peek(0x2000_0000, 4), Some(1));
     assert!(!batched.scs().nvic.line_level(18));
+}
+
+#[test]
+fn hardware_start_keeps_unserved_dma_request_until_overrun() {
+    let mut b = Stm32f411Bus::new(None);
+    write(&mut b, RCC + 0x44, 256);
+    write(&mut b, RCC + 0x40, 1);
+    write(&mut b, ADC + 8, 1 << 28 | 6 << 24 | 769);
+    for t in [30, 60] {
+        write(&mut b, m::TIM2_BASE + tim::EGR, 1);
+        b.set_now(Tick(t));
+    }
+    assert_eq!(read(&mut b, ADC) & 32, 32);
 }
