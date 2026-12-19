@@ -1522,6 +1522,64 @@ fn step_quiet_pio(
     quiet_gpio.settle(periph, resolved_gpio, profile);
 }
 
+fn count_quiet_cpu_ticks(bus: &mut SystemBus<'_>, skipped: u64) {
+    bus.profile.add_total_steps(skipped);
+    bus.profile.add_cpu_steps(skipped);
+    bus.profile.add_irq_checks(skipped);
+    if bus.periph.timer.has_armed_alarms() {
+        bus.profile.add_timer_settles(skipped);
+    }
+}
+
+/// cpu_only_window excludes pending interrupts and stops before each event
+/// deadline. Inline PIO without DMA also excludes routed PIO IRQs. With core 1
+/// asleep or stopped, nothing can disturb the cached self-branch before end.
+#[inline(never)]
+fn idle_spin_fast_forward(
+    bus: &mut SystemBus<'_>,
+    gpio: &mut GpioState,
+    mut quiet: QuietGpioResolve,
+    mut next_pio: u64,
+    tick: Tick,
+    end: Tick,
+) {
+    // Cache hits and the branch itself perform no bus accesses. The first
+    // tick already reset bank ownership, which PIO cannot change.
+    count_quiet_cpu_ticks(bus, end.0 - tick.0);
+    let p = &mut *bus.periph;
+    while next_pio < end.0 {
+        // Only after a settle are the levels outside the active FUNCSEL
+        // mask known to include all fixed sources and external inputs.
+        if quiet.primed {
+            let single = match (
+                p.pio0.next_due_or_max() < end.0,
+                p.pio1.next_due_or_max() < end.0,
+            ) {
+                (true, false) => Some((&mut p.pio0, quiet.pio0_mask)),
+                (false, true) => Some((&mut p.pio1, quiet.pio1_mask)),
+                _ => None,
+            };
+            if let Some((block, mask)) = single {
+                let fixed = gpio_pin_level_of(gpio) & !mask;
+                let input = gpio.input();
+                let cycles = block.run_fast_until(Tick(end.0 - 1), |out, oe| {
+                    fixed | (((out & oe) | (input & !oe)) & mask)
+                });
+                if cycles != 0 {
+                    bus.profile.add_gpio_resolves(cycles - 1);
+                    quiet.settle(p, gpio, bus.profile);
+                    next_pio = pio_next_due(p);
+                    if next_pio >= end.0 {
+                        break;
+                    }
+                }
+            }
+        }
+        step_quiet_pio(p, gpio, &mut quiet, bus.profile, Tick(next_pio));
+        next_pio = pio_next_due(p);
+    }
+}
+
 /// Negative cache for polling fast-forward attempts (performance only).
 #[derive(Default, Clone, Copy)]
 struct PollFfBackoff {
@@ -1631,12 +1689,7 @@ fn poll_fast_forward_plain(
     );
     let reads = lap.counted_reads(skipped);
     *cpu = lap.pre_read.clone();
-    bus.profile.add_total_steps(skipped);
-    bus.profile.add_cpu_steps(skipped);
-    bus.profile.add_irq_checks(skipped);
-    if bus.periph.timer.has_armed_alarms() {
-        bus.profile.add_timer_settles(skipped);
-    }
+    count_quiet_cpu_ticks(bus, skipped);
     bus.profile.add_bus_reads(reads);
     bus.bus.reset_banks();
     Some((Tick(cur), next_pio, quiet_gpio))
@@ -3706,25 +3759,26 @@ impl Rp2040System {
                 sys_bus.effects.batch_break = false;
                 sys_bus.current_tick = tick;
                 self.fused_ticks += 1;
-                let full = match cached_decode(decode_cache, cpu, &mut sys_bus, &MasterId::Cpu0) {
-                    Ok((insn, width, full)) => {
-                        if let Err(e) = execute::execute_decoded(
-                            cpu,
-                            &mut sys_bus,
-                            &MasterId::Cpu0,
-                            insn,
-                            width,
-                        ) {
+                let (insn, full) =
+                    match cached_decode(decode_cache, cpu, &mut sys_bus, &MasterId::Cpu0) {
+                        Ok((insn, width, full)) => {
+                            if let Err(e) = execute::execute_decoded(
+                                cpu,
+                                &mut sys_bus,
+                                &MasterId::Cpu0,
+                                insn,
+                                width,
+                            ) {
+                                slow_result = Some(Err(e));
+                                break;
+                            }
+                            (insn, full)
+                        }
+                        Err(e) => {
                             slow_result = Some(Err(e));
                             break;
                         }
-                        full
-                    }
-                    Err(e) => {
-                        slow_result = Some(Err(e));
-                        break;
-                    }
-                };
+                    };
                 if full
                     && (sys_bus.effects.batch_break
                         || sys_bus.effects.cpu_flags != 0
@@ -3805,6 +3859,22 @@ impl Rp2040System {
                 sys_bus.bus.reset_banks();
                 tick.advance_one();
                 if INLINE_DMA && sys_bus.bus.is_code_dirty() {
+                    break;
+                }
+                if INLINE_PIO
+                    && !INLINE_DMA
+                    && matches!(insn, DecodedInsn::BranchUncond { imm11: -4 })
+                {
+                    idle_spin_fast_forward(
+                        &mut sys_bus,
+                        &mut self.resolved_gpio,
+                        quiet_gpio.unwrap(),
+                        next_pio,
+                        tick,
+                        end,
+                    );
+                    self.fused_ticks += end.0 - tick.0;
+                    tick = end;
                     break;
                 }
                 // Polling fast-forward (DESIGN.md §12.1). Only in armed

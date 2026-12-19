@@ -1047,6 +1047,86 @@ fn pio_every_tick_batches_and_matches() {
 }
 
 #[test]
+fn idle_spin_pio_window_boundaries() {
+    for (program, divider) in [
+        (&[0xe001, 0xe000][..], 0x0001_0000),
+        (&[0xe001, 0xe000], 0x0003_ad00),
+        (&[0x80a0], 0x0001_0000),
+    ] {
+        let make = || {
+            let mut sys = settled(parked_loop());
+            sys.write_io_bank0(0x4001_4004, 6);
+            pio_program(&mut sys, 0, program, 1);
+            sys.periph
+                .pio0
+                .write_reg(0xc8, divider, WriteKind::Normal, sys.current_tick);
+            sys.step_one();
+            sys
+        };
+        let mut reference = make();
+        let mut candidate = make();
+        for span in [53, 127, 511] {
+            let start = candidate.current_tick.0;
+            let fused = candidate.fused_ticks();
+            for _ in 0..span {
+                reference.step_one();
+            }
+            let due = reference.periph.pio0.next_due().unwrap();
+            while reference.current_tick < due {
+                reference.step_one();
+            }
+            candidate.run_until(due);
+            assert_same(&reference, &candidate, "exclusive PIO deadline");
+            assert_eq!(candidate.fused_ticks() - fused, due.0 - start);
+            assert_eq!(candidate.poll_ff_ticks(), 0);
+            reference.step_one();
+            candidate.run_until(Tick(due.0 + 1));
+            assert_same(&reference, &candidate, "after PIO deadline");
+        }
+    }
+}
+
+#[test]
+fn idle_spin_wait_external_input() {
+    let make = || {
+        let mut sys = settled(parked_loop());
+        sys.write_io_bank0(0x4001_4004, 6);
+        // WAIT 1 GPIO 2, SET high, WAIT 0 GPIO 2, SET low.
+        pio_program(&mut sys, 0, &[0x2082, 0xe001, 0x2002, 0xe000], 1);
+        sys.step_one();
+        sys
+    };
+    let mut reference = make();
+    let mut candidate = make();
+    for input in [0, 4, 0, 4] {
+        reference.set_gpio_input(input);
+        candidate.set_gpio_input(input);
+        for _ in 0..67 {
+            reference.step_one();
+        }
+        candidate.run_until(reference.current_tick);
+        assert_same(&reference, &candidate, "external WAIT");
+        assert_eq!(candidate.pin_levels() & 1, input >> 2);
+    }
+}
+
+#[test]
+fn idle_spin_pio_timer_irq() {
+    let make = || {
+        let mut sys = wfe_timer_irq();
+        load(&[0xe7fe], 0x2000_0000, &mut sys);
+        sys.write_io_bank0(0x4001_4004, 6);
+        pio_program(&mut sys, 0, &[0xe001, 0xe000], 1);
+        sys
+    };
+    compare(make(), make(), &[251, 374, 375, 376, 377, 385, 512]);
+    let mut probe = make();
+    probe.run_until(Tick(512));
+    assert!(probe.fused_ticks() > 240);
+    assert_eq!(probe.bus.sram().read32(0x2001_0000), Some(1));
+}
+
+#[test]
 fn pio1_only_inline_window() {
     let make = || {
         let mut sys = settled(parked_loop());
@@ -1090,6 +1170,8 @@ fn pio_gpio_feedback_and_cross_block() {
     let mut probe = cross();
     probe.run_until(Tick(2_000));
     assert!(probe.batched_ticks() > 0);
+    assert!(probe.fused_ticks() > 1_800);
+    assert_eq!(probe.poll_ff_ticks(), 0);
     check(cross, 400);
 }
 
