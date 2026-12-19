@@ -8286,6 +8286,80 @@ fn pio_blink(s: &mut Rp2350System) {
 }
 
 #[test]
+fn idle_spin_window_boundaries() {
+    for code in [&[0xe7fe][..], &[0xf7ff, 0xbffe]] {
+        for blink in [false, true] {
+            let make = || {
+                single(code, |s| {
+                    if blink {
+                        pio_blink(s);
+                        s.set_external_gpio_input((1 << 25) | (1 << 7));
+                        s.periph.io_bank0.write(0x4002_8004, 5);
+                        s.periph.sio.gpio.set_out(1);
+                        s.periph.sio.gpio.set_oe(1);
+                    }
+                })
+            };
+            let s = block_case(make, 33);
+            assert_eq!(s.block_ticks(), 31);
+            if blink {
+                assert_eq!(s.periph.pio0.last_gpio_in(), (1 << 7) | 1);
+                compare_block_host_action(make, |s| s.set_external_gpio_input(1 << 8), true);
+            }
+        }
+    }
+}
+
+#[test]
+fn idle_spin_pio_feedback_after_set() {
+    let make = || {
+        single(&[0xe7fe], |s| {
+            pio_blink(s);
+            let pio = &mut s.periph.pio0;
+            // JMP PIN skips SET X only if the preceding SET PINS has settled.
+            pio.instr_mem[..4].copy_from_slice(&[0xe000, 0xe001, 0x00c0, 0xe021]);
+            pio.sm_config[0].wrap_top = 3;
+            pio.sm_config[0].jmp_pin = 25;
+        })
+    };
+    for end in 12..=24 {
+        let (mut reference, mut candidate) = (make(), make());
+        for _ in 0..end {
+            reference.step_one();
+        }
+        candidate.run_until(Tick(6));
+        candidate.run_until(Tick(end));
+        assert_same(&reference, &candidate, "JMP PIN");
+        let (a, b) = (&reference.periph.pio0, &candidate.periph.pio0);
+        assert_eq!(a.last_gpio_in(), b.last_gpio_in());
+        assert_eq!(a.next_due(), b.next_due());
+        assert_eq!(format!("{:?}", a.sm), format!("{:?}", b.sm));
+        assert_eq!(b.sm[0].x, 0);
+    }
+}
+
+#[test]
+fn idle_spin_with_other_pad_sources() {
+    block_case(|| single(&[0xe7fe], |s| pio_feedback(s, true)), 32);
+    for routed in [false, true] {
+        let make = || {
+            single(&[0xe7fe], |s| {
+                pio_blink(s);
+                if routed {
+                    s.periph.io_bank0.write(0x4002_8004, 4);
+                }
+                let pwm = s.periph.pwm_mut();
+                pwm.write(4, 2 << 4);
+                pwm.write(0x0c, 8);
+                pwm.write(0x10, 15);
+                pwm.write(0, 1);
+            })
+        };
+        compare_block_host_action(make, |s| s.set_external_gpio_input(1 << 8), true);
+    }
+}
+
+#[test]
 fn blocks_cross_pio_instructions() {
     for code in [&ALU_LOOP[..], &[0xe7fe]] {
         let s = block_case(|| single(code, pio_blink), 96);

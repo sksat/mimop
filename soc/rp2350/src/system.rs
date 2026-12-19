@@ -1905,6 +1905,43 @@ impl QuietGpioResolve {
         due
     }
 
+    fn catch_up_single(
+        &mut self,
+        p: &mut Peripherals,
+        reached: Tick,
+        gpio: &mut GpioState,
+        gpio_hi: &mut GpioState,
+        profile: &mut ProfileCounters,
+    ) {
+        let due = [&p.pio0, &p.pio1, &p.pio2].map(|block| block.next_due_or_max() <= reached.0);
+        let (block, mask) = match due {
+            [true, false, false] => (&mut p.pio0, self.pio_masks[0]),
+            [false, true, false] => (&mut p.pio1, self.pio_masks[1]),
+            [false, false, true] => (&mut p.pio2, self.pio_masks[2]),
+            _ => return,
+        };
+        // FUNCSEL is exclusive. After priming, all levels outside this
+        // block's mask already include every fixed source and external input.
+        let fixed = gpio_pin_level_lo_of(gpio) & !mask;
+        let input = gpio.input();
+        let cycles = block.run_fast_until(reached, |out, oe| {
+            fixed | (((out & oe) | (input & !oe)) & mask)
+        });
+        if cycles != 0 {
+            // The final settle counts one of the post-PIO resolves.
+            profile.lazy_pwm_pio_post_resolves(cycles);
+            profile.add_gpio_resolves(cycles - 1);
+            self.settle::<false>(
+                p,
+                #[cfg(debug_assertions)]
+                reached.0,
+                gpio,
+                gpio_hi,
+                profile,
+            );
+        }
+    }
+
     fn new<const PWM: bool>(periph: &Peripherals, #[cfg(debug_assertions)] now: u64) -> Self {
         #[cfg(debug_assertions)]
         if PWM {
@@ -1989,7 +2026,22 @@ fn catch_up_pio<const PWM: bool, L>(
     profile: &mut ProfileCounters,
 ) -> (u64, Option<QuietGpioResolve>) {
     let mut dma_unused = u64::MAX;
+    let mut try_single = !PWM;
     while next_pio <= reached.0 {
+        if try_single && !inner.effects.gpio_dirty && quiet_gpio.as_ref().unwrap().primed {
+            try_single = false;
+            quiet_gpio.as_mut().unwrap().catch_up_single(
+                inner.periph,
+                reached,
+                gpio,
+                gpio_hi,
+                profile,
+            );
+            next_pio = pio_next_due(inner.periph);
+            if next_pio > reached.0 {
+                break;
+            }
+        }
         let due = next_pio;
         let escaped = quiet_tick_tail::<false, PWM, _>(
             inner,

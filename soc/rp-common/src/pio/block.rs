@@ -560,8 +560,58 @@ impl PioBlock {
         self.step_reference(tick, gpio_in);
     }
 
+    /// Run one enabled SM through the inclusive deadline, stopping before
+    /// the first unsupported cycle. Returns the number of distinct due ticks.
+    /// Other pad sources must be constant and no observer may sample mid-run.
+    pub fn run_fast_until(&mut self, end: Tick, pins_of: impl FnOnce(u32, u32) -> u32) -> u64 {
+        if self.active_sm_count != 1 {
+            return 0;
+        }
+        let i = (self.ctrl & 0xf).trailing_zeros() as usize;
+        let mut due = Tick(self.sm_next_due[i]);
+        let mut cycles = 0;
+        let mut sampled = (0, 0);
+        while due <= end {
+            let before = (self.gpio_out, self.gpio_oe);
+            if !self.try_fast_op(i) {
+                break;
+            }
+            // Neither SET nor an empty PULL retry consumes input. Only the
+            // final pre-commit sample is observable, via last_gpio_in.
+            sampled = before;
+            cycles += 1;
+            due += essiun_core::time::TickDelta(self.clkdiv[i].period_ticks());
+        }
+        if cycles != 0 {
+            self.last_gpio_in = pins_of(sampled.0, sampled.1);
+            self.sm_next_due[i] = due.0;
+            self.next_due_cached = due.0;
+        }
+        cycles
+    }
+
     #[inline(always)]
     fn step_single_fast(&mut self, i: usize, gpio_in: u32) -> bool {
+        if !self.try_fast_op(i) {
+            return false;
+        }
+        self.last_gpio_in = gpio_in;
+        // A single enabled SM is the cached minimum. An integer divider
+        // leaves its fractional accumulator untouched.
+        let div = &mut self.clkdiv[i];
+        let period = if div.frac == 0 {
+            if div.int == 0 { 65536 } else { div.int as u64 }
+        } else {
+            div.period_ticks()
+        };
+        let next = (Tick(self.sm_next_due[i]) + essiun_core::time::TickDelta(period)).0;
+        self.sm_next_due[i] = next;
+        self.next_due_cached = next;
+        true
+    }
+
+    #[inline(always)]
+    fn try_fast_op(&mut self, i: usize) -> bool {
         let sm = &self.sm[i];
         if sm.delay_remaining != 0 {
             return false;
@@ -603,18 +653,6 @@ impl PioBlock {
             }
             _ => return false,
         }
-        self.last_gpio_in = gpio_in;
-        // A single enabled SM is the cached minimum. An integer divider
-        // leaves its fractional accumulator untouched.
-        let div = &mut self.clkdiv[i];
-        let period = if div.frac == 0 {
-            if div.int == 0 { 65536 } else { div.int as u64 }
-        } else {
-            div.period_ticks()
-        };
-        let next = (Tick(self.sm_next_due[i]) + essiun_core::time::TickDelta(period)).0;
-        self.sm_next_due[i] = next;
-        self.next_due_cached = next;
         true
     }
 
@@ -1019,6 +1057,79 @@ mod tests {
         block.sm_config[0].side_set.optional = false;
         block.step(Tick(2), 0);
         assert_eq!(block.sm[0].delay_remaining, 8);
+    }
+
+    fn check_fast_span(block: &mut PioBlock, end: Tick, expected: u64) {
+        let pins = |out: u32, oe: u32| (out & oe) | (0x55aa_1234 & !oe);
+        let mut reference = block.clone();
+        let cycles = block.run_fast_until(end, pins);
+        assert_eq!(cycles, expected);
+        for _ in 0..cycles {
+            let due = reference.next_due().unwrap();
+            assert!(due <= end);
+            reference.step_reference(due, pins(reference.gpio_out(), reference.gpio_oe()));
+        }
+        assert_eq!(format!("{block:?}"), format!("{reference:?}"));
+    }
+
+    #[test]
+    fn single_sm_fast_span_matches_reference() {
+        for (int, frac) in [(1, 0), (3, 0), (2, 173), (0, 128)] {
+            let mut block = PioBlock::new();
+            let program = [0xe083, 0xe001, 0xe02a, 0xe055, 0xe002, 0xe080];
+            block.instr_mem[3..9].copy_from_slice(&program);
+            block.sm[2].pc = 3;
+            let cfg = &mut block.sm_config[2];
+            cfg.wrap_bottom = 3;
+            cfg.wrap_top = 8;
+            cfg.set_base = 31;
+            cfg.set_count = 2;
+            block.clkdiv[2].int = int;
+            block.clkdiv[2].frac = frac;
+            block.set_ctrl(4, Tick(0));
+            for _ in program {
+                block.step_reference(block.next_due().unwrap(), 0);
+            }
+            for cycles in [1, 2, 5, 19, 32] {
+                let mut end = block.next_due().unwrap();
+                let mut div = block.clkdiv[2].clone();
+                for _ in 1..cycles {
+                    end.0 += div.period_ticks();
+                }
+                check_fast_span(&mut block, end, cycles);
+                assert!(block.next_due().unwrap() > end);
+            }
+        }
+    }
+
+    #[test]
+    fn fast_span_stops_before_unsupported_cycle() {
+        let mut block = PioBlock::new();
+        block.instr_mem[..3].copy_from_slice(&[0xe081, 0xe001, 0x00c0]);
+        block.set_ctrl(1, Tick(0));
+        for pc in 0..3 {
+            block.decode_at(pc, block.instr_mem[pc], SideSetConfig::none());
+        }
+        check_fast_span(&mut block, Tick(20), 2);
+        assert_eq!(block.next_due(), Some(Tick(3)));
+        check_fast_span(&mut block, Tick(20), 0);
+        block.step_reference(Tick(3), 1);
+        assert_eq!(block.sm[0].pc, 0);
+        block.sm[0].delay_remaining = 1;
+        check_fast_span(&mut block, Tick(20), 0);
+        block.step_reference(Tick(4), 1);
+        block.set_ctrl(3, Tick(4));
+        check_fast_span(&mut block, Tick(20), 0);
+    }
+
+    #[test]
+    fn fast_span_retries_empty_pull() {
+        let mut block = PioBlock::new();
+        block.instr_mem[0] = 0x80a0;
+        block.set_ctrl(1, Tick(0));
+        block.step_reference(Tick(1), 0);
+        block.fdebug = 0;
+        check_fast_span(&mut block, Tick(19), 18);
     }
 
     #[test]

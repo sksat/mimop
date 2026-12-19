@@ -65,6 +65,7 @@ pub struct Block {
     window_cut: bool,
     body_flags: u8,
     lowered: bool,
+    idle_spin: bool,
     countdown: Option<Countdown>,
     // Only generic lowered blocks can join a chain with the same IT mode.
     chain_it: Option<bool>,
@@ -334,6 +335,7 @@ impl Block {
         window_cut: false,
         body_flags: 0,
         lowered: false,
+        idle_spin: false,
         countdown: None,
         chain_it: None,
         it_before: [0; MAX_BLOCK_INSNS],
@@ -477,6 +479,7 @@ impl Block {
                 });
         }
         if block.lowered && block.self_loop() && !block.has_it() {
+            block.idle_spin = block.count == 1 && matches!(block.uops[0], Uop::Jump(0));
             block.countdown = Countdown::classify(&block.uops[..block.count as usize]);
         }
         block.refresh_chain_it();
@@ -1018,6 +1021,12 @@ fn execute_lowered<
     let mut index = start as u8;
     let mut retired = 0;
     let stop = 'blocks: loop {
+        // A validated unconditional B to itself only retires instructions.
+        // A stamped successor may still have its PC implicit in the chain.
+        if block.idle_spin {
+            retired = budget;
+            break BlockStop::Budget;
+        }
         let indirect = block.target == INDIRECT;
         let limit = block.count - u8::from(indirect);
         // Keep calls off the common register path. On V8 even a rare call
@@ -2261,6 +2270,44 @@ mod tests {
         assert!(cache.lookup(0).is_none());
         cache.fill(alias, &bytes(&[0xe7fe]));
         assert!(cache.lookup(alias).unwrap().self_loop());
+    }
+
+    #[test]
+    fn idle_spin_retires_the_entire_budget() {
+        for code in [&[0xe7fe][..], &[0xf7ff, 0xbffe]] {
+            let block = Block::build::<TestProfile>(RAM, &bytes(code));
+            assert!(block.idle_spin);
+            let mut state = CpuState::<TestProfile>::default();
+            state.set_pc(RAM);
+            state.set_lr(0x1235);
+            state.apsr.z = true;
+            let before = state.clone();
+            for budget in [1, 2, u64::MAX] {
+                let run = execute_block::<false, _, _, _>(
+                    &mut state,
+                    &mut MockBus::new(RAM, 16),
+                    &(),
+                    &mut (),
+                    &block,
+                    0,
+                    budget,
+                    &mut FusedState::new(),
+                );
+                assert!(matches!(run.stop, BlockStop::Budget));
+                assert_eq!(run.retired, budget);
+                assert_eq!(state.reg, before.reg);
+            }
+            let cache = stamped(&[(RAM, &[0x3001, 0x3101]), (RAM + 4, code)]);
+            assert_eq!(compare_chain(&cache, &before).2, Stop::Budget);
+        }
+        for code in [
+            &[0xd1fe][..],
+            &[0xf7ff, 0xfffe],
+            &[0x3001, 0xe7fd],
+            &[0xbf08, 0xe7fd],
+        ] {
+            assert!(!Block::build::<TestProfile>(RAM, &bytes(code)).idle_spin);
+        }
     }
 
     #[test]
