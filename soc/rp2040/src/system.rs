@@ -1503,7 +1503,7 @@ fn lap_for_attempt<'a>(
 }
 
 /// PIO0 then PIO1 if due at `tick`, then the quiet GPIO resolve: the PIO slot
-/// of a fused-loop tick, written out the same way in `run_core0_quiet` (kept
+/// of a fused-loop tick, written out the same way in `run_single_quiet` (kept
 /// inline there; sharing this helper changed that loop's codegen).
 #[inline(always)]
 fn step_quiet_pio(
@@ -3558,7 +3558,7 @@ impl Rp2040System {
 
     /// Run each quiet tick in CPU0 → CPU1 → DMA → PIO0 → PIO1 → GPIO order
     /// when inline peripherals are required. While core 1 is not running or
-    /// WFE-sleeping, core 0 runs alone in `run_core0_quiet`. A breaking CPU
+    /// WFE-sleeping, core 0 runs alone in `run_single_quiet`. A breaking CPU
     /// instruction uses the full `tick_body` tail. DMA keeps sleeping cores
     /// ticking.
     #[inline(always)]
@@ -3583,18 +3583,19 @@ impl Rp2040System {
                     if INLINE_DMA {
                         // Active DMA always implies inline PIO, so this is
                         // the `<true, true, true>` instantiation.
-                        if self.run_core0_quiet::<true, true, true>(end) {
+                        if self.run_single_quiet::<0, true, true, true>(end) {
                             return;
                         }
                     } else if INLINE_PIO {
-                        if self.run_core0_quiet::<true, false, true>(end) {
+                        if self.run_single_quiet::<0, true, false, true>(end) {
                             return;
                         }
-                    } else if self.run_core0_quiet::<false, false, true>(end) {
+                    } else if self.run_single_quiet::<0, false, false, true>(end) {
                         return;
                     }
                 } else {
-                    let window_ended = self.run_core0_quiet::<INLINE_PIO, INLINE_DMA, false>(end);
+                    let window_ended =
+                        self.run_single_quiet::<0, INLINE_PIO, INLINE_DMA, false>(end);
                     // An unarmed inline-DMA window arms here, not inside the
                     // loop function: the check there changed the unarmed
                     // inline-DMA loop's codegen (+0.7 to +1.1% Ir/tick on
@@ -3672,7 +3673,7 @@ impl Rp2040System {
         }
     }
 
-    /// Run awake CPU0 alone with one bus view. A tick requiring post-step
+    /// Run the sole awake CPU with one bus view. A tick requiring post-step
     /// processing leaves the view before using the shared `step_cpu` tail.
     /// `POLL_FF` adds the polling fast-forward call site only once a previous
     /// window has actually seen a pollable PIO status, core 0 FIFO_ST, or
@@ -3683,7 +3684,12 @@ impl Rp2040System {
     /// from PIO only, and without inline PIO it runs with
     /// `next_pio == u64::MAX`.
     #[inline(never)]
-    fn run_core0_quiet<const INLINE_PIO: bool, const INLINE_DMA: bool, const POLL_FF: bool>(
+    fn run_single_quiet<
+        const CORE: usize,
+        const INLINE_PIO: bool,
+        const INLINE_DMA: bool,
+        const POLL_FF: bool,
+    >(
         &mut self,
         end: Tick,
     ) -> bool {
@@ -3691,12 +3697,22 @@ impl Rp2040System {
             self.flush_code_caches();
         }
         let (tick, slow_result, dma_escaped) = {
-            let (cpu, nvic, decode_cache) = self.core0.as_parts_mut();
+            let (core, _other, master) = if CORE == 0 {
+                (&mut self.core0, &self.core1, &MasterId::Cpu0)
+            } else {
+                (&mut self.core1, &self.core0, &MasterId::Cpu1)
+            };
+            let fused_ticks = if CORE == 0 {
+                &mut self.fused_ticks
+            } else {
+                &mut self.fused_dual_ticks
+            };
+            let (cpu, nvic, decode_cache) = core.as_parts_mut();
             let mut sys_bus = SystemBus {
                 bus: &mut self.bus,
                 nvic,
                 ipsr: [cpu.ipsr; 2],
-                core_id: 0,
+                core_id: CORE as u32,
                 periph: &mut self.periph,
                 dma: &mut self.dma,
                 current_tick: self.current_tick,
@@ -3746,18 +3762,25 @@ impl Rp2040System {
             };
             while tick < loop_end {
                 #[cfg(debug_assertions)]
-                debug_assert!(
-                    Self::fifo_settle_requested_for(
-                        &sys_bus.periph.sio.fifo,
-                        &sys_bus.nvic.nvic,
-                        &self.core1.scs.nvic,
-                    ) || !Self::sio_fifo_needs_settle_for(
-                        sys_bus.periph.sio.fifo.irq_lines(),
-                        &sys_bus.nvic.nvic,
-                        &self.core1.scs.nvic,
-                        self.core1.is_running(),
-                    )
-                );
+                {
+                    let (nvic0, nvic1) = if CORE == 0 {
+                        (&sys_bus.nvic.nvic, &_other.scs.nvic)
+                    } else {
+                        (&_other.scs.nvic, &sys_bus.nvic.nvic)
+                    };
+                    debug_assert!(
+                        Self::fifo_settle_requested_for(&sys_bus.periph.sio.fifo, nvic0, nvic1)
+                            || !Self::sio_fifo_needs_settle_for(
+                                sys_bus.periph.sio.fifo.irq_lines(),
+                                nvic0,
+                                nvic1,
+                                CORE == 1 || _other.is_running(),
+                            )
+                    );
+                    // DMA follows the CPUs. With CPU0 asleep CPU1 cannot
+                    // stall, so it needs no rollback snapshot.
+                    debug_assert!(CORE == 0 || !sys_bus.bus.has_prior_sram_owner());
+                }
                 if INLINE_DMA {
                     debug_assert!(!sys_bus.bus.is_code_dirty());
                 }
@@ -3775,16 +3798,12 @@ impl Rp2040System {
                 sys_bus.profile.inc_cpu_steps();
                 sys_bus.effects.batch_break = false;
                 sys_bus.current_tick = tick;
-                self.fused_ticks += 1;
-                let full = match cached_decode(decode_cache, cpu, &mut sys_bus, &MasterId::Cpu0) {
+                *fused_ticks += 1;
+                let full = match cached_decode(decode_cache, cpu, &mut sys_bus, master) {
                     Ok((insn, width, full)) => {
-                        if let Err(e) = execute::execute_decoded(
-                            cpu,
-                            &mut sys_bus,
-                            &MasterId::Cpu0,
-                            insn,
-                            width,
-                        ) {
+                        if let Err(e) =
+                            execute::execute_decoded(cpu, &mut sys_bus, master, insn, width)
+                        {
                             slow_result = Some(Err(e));
                             break;
                         }
@@ -3926,7 +3945,7 @@ impl Rp2040System {
                     };
                     if let Some(stop) = ff {
                         let skipped = stop.tick.0 - tick.0;
-                        self.fused_ticks += skipped;
+                        *fused_ticks += skipped;
                         self.poll_ff_ticks += skipped;
                         tick = stop.tick;
                         next_pio = stop.next_pio;
@@ -3949,7 +3968,7 @@ impl Rp2040System {
                     tick,
                     end,
                 );
-                self.fused_ticks += end.0 - tick.0;
+                *fused_ticks += end.0 - tick.0;
                 tick = end;
             }
             (tick, slow_result, dma_escaped)
@@ -3959,7 +3978,7 @@ impl Rp2040System {
         // performance decision only; both instantiations produce the same CPU
         // and peripheral state. Inline-DMA windows arm in
         // `run_cpu_only_ticks` instead (see there).
-        if !POLL_FF && !INLINE_DMA && self.effects.poll_hint {
+        if CORE == 0 && !POLL_FF && !INLINE_DMA && self.effects.poll_hint {
             self.poll_ff_armed = true;
         }
         self.current_tick = tick;
@@ -3971,9 +3990,13 @@ impl Rp2040System {
         }
         if let Some(result) = slow_result {
             self.batch_exits += 1;
-            self.finish_cpu_step(0, result);
+            self.finish_cpu_step(CORE, result);
             if self.effects.batch_break {
-                self.tick_body::<false, true>();
+                if CORE == 0 {
+                    self.tick_body::<false, true>();
+                } else {
+                    self.tick_body::<false, false>();
+                }
                 return true;
             }
             if INLINE_PIO {
@@ -3996,7 +4019,7 @@ impl Rp2040System {
     /// DMA and due PIO run after both cores. Sleep state stays fixed until an
     /// instruction needs post-processing. `run_cpu_only_ticks` now routes every
     /// tick with core 0 awake and core 1 not running or WFE-sleeping through
-    /// `run_core0_quiet`, so this loop is entered only with core 1 awake.
+    /// `run_single_quiet`, so this loop is entered only with core 1 awake.
     ///
     /// Three instantiations: (PIO, DMA) = (false, false), (true, false),
     /// and (true, true). The DMA slot stays out of the interpreter body.
@@ -4014,7 +4037,7 @@ impl Rp2040System {
         let awake1 = !self.core1.is_sleeping();
         debug_assert!(
             awake1,
-            "run_dual_quiet requires an awake core 1; sleeping/not-running core 1 ticks use run_core0_quiet"
+            "run_dual_quiet requires an awake core 1; sleeping/not-running core 1 ticks use run_single_quiet"
         );
         let (tick, slow, dma_escaped) = {
             let (cpu0, nvic0, cache0) = self.core0.as_parts_mut();
@@ -4791,7 +4814,7 @@ impl Rp2040System {
             // A sleeping core 1 woken here must still execute on this tick.
             // `batch_break` sends a batch exit through `tick_body`, which runs
             // it (core 0 woken by core 1 runs on the next tick anyway). This
-            // lets `run_core0_quiet` run windows in which core 1 sleeps.
+            // lets `run_single_quiet` run windows in which core 1 sleeps.
             self.effects.batch_break |=
                 core_id == 0 && self.core1.is_running() && self.core1.is_sleeping();
             // SEV sets event register for ALL cores and wakes sleeping cores
@@ -8743,7 +8766,7 @@ mod tests {
 
         let end = Tick(sys.current_tick.0 + 2);
         assert!(
-            sys.run_core0_quiet::<false, false, false>(end),
+            sys.run_single_quiet::<0, false, false, false>(end),
             "MMIO fetch must take the full tick tail"
         );
         assert_eq!(sys.current_tick.0, end.0 - 1);
