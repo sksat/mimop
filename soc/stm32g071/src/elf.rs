@@ -67,6 +67,10 @@ pub fn load_elf(bus: &mut Stm32g071Bus, data: &[u8]) -> Result<ElfLoadResult, El
             ph.p_filesz.get(endian),
             ph.p_offset.get(endian) as usize,
         );
+        // NOLOAD PT_LOAD entries reserve VMA memory; startup code initializes it.
+        if filesz == 0 {
+            continue;
+        }
         if memsz == 0 {
             continue;
         }

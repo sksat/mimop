@@ -34,6 +34,44 @@ fn elf32(machine: u16, paddr: u32, payload: &[u8], memsz: u32) -> Vec<u8> {
     elf
 }
 
+fn elf32_segments(segments: &[(u32, u32, &[u8], u32)]) -> Vec<u8> {
+    let phnum = segments.len() as u16;
+    let mut elf = Vec::new();
+    elf.extend_from_slice(&[0x7f, b'E', b'L', b'F', 1, 1, 1, 0]);
+    elf.extend_from_slice(&[0; 8]);
+    elf.extend_from_slice(&2u16.to_le_bytes());
+    elf.extend_from_slice(&40u16.to_le_bytes());
+    elf.extend_from_slice(&1u32.to_le_bytes());
+    elf.extend_from_slice(&0u32.to_le_bytes());
+    elf.extend_from_slice(&52u32.to_le_bytes());
+    elf.extend_from_slice(&0u32.to_le_bytes());
+    elf.extend_from_slice(&0u32.to_le_bytes());
+    elf.extend_from_slice(&52u16.to_le_bytes());
+    elf.extend_from_slice(&32u16.to_le_bytes());
+    elf.extend_from_slice(&phnum.to_le_bytes());
+    elf.extend_from_slice(&40u16.to_le_bytes());
+    elf.extend_from_slice(&0u16.to_le_bytes());
+    elf.extend_from_slice(&0u16.to_le_bytes());
+
+    let data_start = 52 + 32 * segments.len();
+    let mut data_offset = data_start;
+    for &(vaddr, paddr, payload, memsz) in segments {
+        elf.extend_from_slice(&1u32.to_le_bytes());
+        elf.extend_from_slice(&(data_offset as u32).to_le_bytes());
+        elf.extend_from_slice(&vaddr.to_le_bytes());
+        elf.extend_from_slice(&paddr.to_le_bytes());
+        elf.extend_from_slice(&(payload.len() as u32).to_le_bytes());
+        elf.extend_from_slice(&memsz.to_le_bytes());
+        elf.extend_from_slice(&5u32.to_le_bytes());
+        elf.extend_from_slice(&4u32.to_le_bytes());
+        data_offset += payload.len();
+    }
+    for &(_, _, payload, _) in segments {
+        elf.extend_from_slice(payload);
+    }
+    elf
+}
+
 fn vectors() -> Vec<u8> {
     let mut v = Vec::new();
     v.extend_from_slice(&INITIAL_SP.to_le_bytes());
@@ -101,6 +139,29 @@ fn loader_rejects_machine_endianness_cross_region_and_flash_tail() {
         sys.load_elf(&elf32(40, INVALID_SEGMENT, &vectors(), 10)),
         Err(ElfError::Segment(_))
     ));
+}
+
+#[test]
+fn zero_filesz_flash_lma_segment_is_skipped() {
+    let mut sys = System::new(None);
+    let vectors = vectors();
+    let sram = [0xaa, 0xbb];
+    let elf = elf32_segments(&[
+        (0x0800_0000, 0x0800_0000, &vectors, vectors.len() as u32),
+        (0x2000_1000, 0x0800_8054, &[], 0x3300),
+        (0x2000_2000, 0x2000_2000, &sram, sram.len() as u32),
+    ]);
+    let result = sys.load_elf(&elf).unwrap();
+    assert_eq!(result.segments_loaded, 2);
+    assert_eq!(result.bytes_loaded, vectors.len() + sram.len());
+    assert_eq!(sys.peek(0x2000_2000, 2), Some(0xbbaa));
+}
+
+#[test]
+fn only_zero_filesz_segments_report_no_segments() {
+    let mut sys = System::new(None);
+    let elf = elf32_segments(&[(0x2000_1000, 0x0800_8054, &[], 0x3300)]);
+    assert!(matches!(sys.load_elf(&elf), Err(ElfError::NoSegments)));
 }
 
 #[test]
