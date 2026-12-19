@@ -86,15 +86,16 @@ impl Stm32h743Bus {
             let i = port as usize;
             self.links
                 .cs
-                .publish(&mut self.links.spi_ports, i, self.gpio[i].pad_levels());
+                .publish(&mut self.links.spi_ports, i, self.gpio[i].cs_levels());
         }
         i
     }
     pub fn attach_i2c_device(&mut self, id: I2cId, model: I2cDeviceModel) -> usize {
         self.links.i2c_ports[id.index()].attach(model)
     }
-    pub(super) fn refresh_cs(&mut self, port: usize, levels: u16) {
+    pub(super) fn refresh_cs(&mut self, port: usize) {
         if self.links.cs.mask(port) != 0 {
+            let levels = self.gpio[port].cs_levels();
             // A frame ending on this edge belongs to the old selection.
             self.sync_due_links();
             self.links
@@ -276,7 +277,7 @@ impl Stm32h743Bus {
                         Some(key) => {
                             usize::from(key) >= self.gpio.len() * 16
                                 || d.selected
-                                    == (self.gpio[key as usize / 16].pad_levels()
+                                    == (self.gpio[key as usize / 16].cs_levels()
                                         & (1 << (key % 16))
                                         != 0)
                         }

@@ -107,7 +107,7 @@ impl Stm32h743Bus {
         while dirty != 0 {
             let port = dirty.trailing_zeros() as usize;
             let levels = self.gpio[port].pad_levels();
-            self.refresh_cs(port, levels);
+            self.refresh_cs(port);
             self.exti.sample(port, levels, &self.exticr);
             for &(p, pin, i, ch) in &self.routes.pins {
                 if p == port && self.tim[i].sample_input(ch, levels & (1 << pin) != 0, self.now) {

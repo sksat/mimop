@@ -188,22 +188,10 @@ impl Stm32f103Bus {
         }
     }
     pub(super) fn refresh_cs(&mut self, p: usize) {
-        let mut pins = self.devices.cs.mask(p);
-        if pins == 0 {
+        if self.devices.cs.mask(p) == 0 {
             return;
         }
-        let gpio = &self.gpio[p];
-        let mut levels = gpio.pad_levels();
-        let drive = gpio.drive();
-        let external = gpio.external_inputs();
-        // A floating CS counts as released, like a board pull-up.
-        while pins != 0 {
-            let pin = pins.trailing_zeros() as usize;
-            pins &= pins - 1;
-            if drive[pin] == PinDrive::Undriven && external[pin].is_none() {
-                levels |= 1 << pin;
-            }
-        }
+        let levels = self.gpio[p].cs_levels();
         self.devices
             .cs
             .publish(&mut self.devices.spi_ports, p, levels);

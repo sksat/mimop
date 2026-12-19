@@ -82,17 +82,17 @@ impl Stm32l476Bus {
             let i = port.index();
             self.links
                 .cs
-                .publish(&mut self.links.spi_ports, i, self.gpio[i].pad_levels());
+                .publish(&mut self.links.spi_ports, i, self.gpio[i].cs_levels());
         }
         i
     }
     pub fn attach_i2c_device(&mut self, id: I2cId, model: I2cDeviceModel) -> usize {
         self.links.i2c_ports[id.index()].attach(model)
     }
-    pub(super) fn refresh_cs(&mut self, levels: &[u16; 8]) {
+    pub(super) fn refresh_cs(&mut self) {
         self.links
             .cs
-            .sample(&mut self.links.spi_ports, |i| levels[i]);
+            .sample(&mut self.links.spi_ports, |i| self.gpio[i].cs_levels());
     }
     fn sync_spi(&mut self, i: usize) {
         let now = self.link_time();
@@ -231,7 +231,7 @@ impl Stm32l476Bus {
                         Some(key) => {
                             key >= 128
                                 || d.selected
-                                    == (self.gpio[key as usize / 16].pad_levels()
+                                    == (self.gpio[key as usize / 16].cs_levels()
                                         & (1 << (key % 16))
                                         != 0)
                         }

@@ -321,3 +321,19 @@ fn invalid_nor_capacity_leaves_target_unchanged() {
     ));
     assert!(target.save_state().unwrap() == before);
 }
+
+#[test]
+fn floating_cs_is_released_until_driven_low() {
+    let mut s = common::program(&[0xe7fe]);
+    s.cpu_write32(RCC_BASE + 24, 8).unwrap();
+    s.attach_spi_device(SpiId::Two, SpiDeviceModel::Loopback, Some((PortId::B, 15)));
+    assert!(!s.spi_port(SpiId::Two).devices()[0].selected);
+    s.cpu_write32(GPIOB_BASE + 4, 0x1444_4444).unwrap();
+    assert!(s.spi_port(SpiId::Two).devices()[0].selected);
+    s.cpu_write32(GPIOB_BASE + 4, 0x0444_4444).unwrap();
+    assert!(!s.spi_port(SpiId::Two).devices()[0].selected);
+    s.bus_mut()
+        .gpio_mut(PortId::B)
+        .set_external(15, Some(false));
+    assert!(s.spi_port(SpiId::Two).devices()[0].selected);
+}

@@ -292,6 +292,11 @@ impl<P: GpioF1PortInstance> GpioF1Port<P> {
         })
     }
 
+    /// SPI chip-select wire levels, independent of the digital input buffer.
+    pub fn cs_levels(&self) -> u16 {
+        crate::spi_cs::resolve_cs(self.drive(), &self.external)
+    }
+
     /// Active drive wins over host drive, then bias. Unbiased floating pads
     /// resolve low. Analog mode disables the digital input buffer.
     pub fn pad_levels(&self) -> u16 {

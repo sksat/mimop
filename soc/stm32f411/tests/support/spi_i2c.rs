@@ -92,13 +92,15 @@ fn chip_select_and_clock() {
     w(&mut b, PA + 24, 16);
     assert_eq!(b.read16(&(), SPI + 12).unwrap(), 0x4567);
     w(&mut b, PA + 4, 16);
+    assert!(!b.spi_port(SpiId::One).devices()[0].selected);
+    b.gpio_mut(PortId::A).set_external(4, Some(false));
     assert!(b.spi_port(SpiId::One).devices()[0].selected);
     b.gpio_mut(PortId::A).set_external(4, Some(true));
     assert!(!b.spi_port(SpiId::One).devices()[0].selected);
     w(&mut b, PA + 4, 0);
     b.gpio_mut(PortId::A).set_external(4, None);
     w(&mut b, RCC + 16, 1);
-    assert!(b.spi_port(SpiId::One).devices()[0].selected);
+    assert!(!b.spi_port(SpiId::One).devices()[0].selected);
 }
 #[test]
 fn dma_routes() {
@@ -276,7 +278,7 @@ fn warm_reset_keeps_devices_and_resolves_cs_again() {
     sys.reset().unwrap();
     let device = &sys.spi_port(SpiId::One).devices()[0];
     assert_eq!(device.cs, Some(22));
-    assert!(device.selected);
+    assert!(!device.selected);
     let SpiDeviceModel::RegisterFile { regs, command } = &device.model else {
         panic!()
     };
@@ -359,4 +361,23 @@ fn invalid_nor_capacity_leaves_target_unchanged() {
         Err(essiun_core::state::StateError::InvalidState(_))
     ));
     assert!(target.save_state().unwrap() == before);
+}
+
+#[test]
+fn floating_cs_is_released_until_driven_low() {
+    let mut b = Bus::new(None);
+    w(&mut b, RCC + 48, 1);
+    w(&mut b, PA, 0);
+    b.attach_spi_device(SpiId::One, SpiDeviceModel::Loopback, Some((PortId::A, 4)));
+    assert!(!b.spi_port(SpiId::One).devices()[0].selected);
+    for (addr, value, selected) in [
+        (PA, 1 << 8, true),
+        (PA, 0, false),
+        (PA + 12, 2 << 8, true),
+        (PA, 3 << 8, false),
+        (PA, 1 << 8, true),
+    ] {
+        w(&mut b, addr, value);
+        assert_eq!(b.spi_port(SpiId::One).devices()[0].selected, selected);
+    }
 }

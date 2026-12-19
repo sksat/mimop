@@ -161,14 +161,17 @@ fn unsupported_modes_halt() {
 #[test]
 fn cs_tracks_odr_mode_and_gpio_reset() {
     let mut s = common::program(&[0xe7fe]);
-    s.attach_spi_device(Spi2, SpiDeviceModel::echo(), Some((PortId::B, 6)));
     s.cpu_write32(RCC_BASE + 0x4c, 2).unwrap();
+    s.cpu_write32(GPIOB_BASE, 0).unwrap();
+    s.attach_spi_device(Spi2, SpiDeviceModel::echo(), Some((PortId::B, 6)));
+    assert!(!s.spi_port(Spi2).devices()[0].selected);
+    assert!(!s.fork().unwrap().spi_port(Spi2).devices()[0].selected);
     for (a, v, selected) in [
         (GPIOB_BASE, 1 << 12, true),
         (GPIOB_BASE + 20, 64, false),
-        (GPIOB_BASE, 0, true),
+        (GPIOB_BASE, 0, false),
         (GPIOB_BASE, 1 << 12, false),
-        (RCC_BASE + 0x2c, 2, true),
+        (RCC_BASE + 0x2c, 2, false),
     ] {
         s.cpu_write32(a, v).unwrap();
         assert_eq!(s.spi_port(Spi2).devices()[0].selected, selected);

@@ -150,18 +150,22 @@ fn mux_routes_both_directions_for_every_instance() {
 fn cs_follows_mode_odr_and_reset_and_keeps_attachments() {
     let mut s = machine();
     let id = SpiId::Spi2;
+    let pb = PortId::B.base();
+    s.cpu_write32(RCC + 52, 3).unwrap();
+    s.cpu_write32(pb, 0).unwrap();
     s.attach_spi_device(id, SpiDeviceModel::Loopback, Some((PortId::B, 4)));
+    assert!(!s.spi_port(id).devices()[0].selected);
     s.attach_spi_device(id, SpiDeviceModel::Loopback, None);
     s.attach_i2c_device(I2cId::I2c2, I2cDeviceModel::register_file(80));
-    let pb = PortId::B.base();
     for (addr, value, selected) in [
-        (RCC + 52, 3, true),
-        (pb + 20, 16, true),
+        (pb, 256, true),
+        (pb, 0, false),
+        (pb + 20, 16, false),
         (pb, 256, false),
         (PA, 256, false),
         (pb + 20, 0, true),
         (pb + 20, 16, false),
-        (RCC + 36, 2, true),
+        (RCC + 36, 2, false),
     ] {
         s.cpu_write32(addr, value).unwrap();
         let devices = s.spi_port(id).devices();

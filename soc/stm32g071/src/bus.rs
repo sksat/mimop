@@ -141,6 +141,7 @@ impl Stm32g071Bus {
         }
         self.update_timer_pads_configured();
         self.route_timer_outputs();
+        self.serial.select(&self.gpio);
         self.next_due.set(None);
         self.pad_dirty = true;
         self.sram_writes = None;

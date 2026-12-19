@@ -132,7 +132,7 @@ impl<C: F4Chip> Stm32f4Bus<C> {
         if let Some(k) = key {
             port.set_cs_level(
                 k,
-                self.gpio[usize::from(k) / 16].pad_levels() & (1 << (k % 16)) != 0,
+                self.gpio[usize::from(k) / 16].cs_levels() & (1 << (k % 16)) != 0,
             );
         }
         n

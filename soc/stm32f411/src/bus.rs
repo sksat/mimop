@@ -272,6 +272,11 @@ pub struct Stm32f4Bus<C: F4Chip> {
     pad_edges: Option<Vec<PadEdge>>,
 }
 
+struct PadSnapshot {
+    cs: Option<u16>,
+    edges: Option<(u16, [PinDrive; 16])>,
+}
+
 /// Mutable RCC view that propagates clock and reset changes when released.
 pub struct RccGuard<'a, C: F4Chip = Stm32f411> {
     bus: &'a mut Stm32f4Bus<C>,
@@ -305,7 +310,7 @@ impl<C: F4Chip> Drop for GpioMut<'_, C> {
             port.config(crate::gpio::reg::AFRH),
         ];
         if let Some(before) = self.cs_levels_before {
-            let after = self.bus.gpio[self.index].pad_levels();
+            let after = self.bus.gpio[self.index].cs_levels();
             self.bus.ports.update_cs(self.index, before ^ after, after);
         }
         if routing_after != self.routing_before {
@@ -397,7 +402,16 @@ impl<C: F4Chip> Stm32f4Bus<C> {
             && self.dma.iter().all(Dma::valid_saved_state)
             && self.adc.valid_saved_state()
     }
+    fn refresh_cs(&mut self) {
+        for (i, gpio) in self.gpio.iter().enumerate() {
+            if self.ports.cs[i] != 0 {
+                self.ports.update_cs(i, !0, gpio.cs_levels());
+            }
+        }
+    }
+
     pub(crate) fn restore_caches(&mut self) {
+        self.refresh_cs();
         self.rebuild_timer_routes();
         self.dma_servicing = false;
         self.adc_irq_dirty = true;
@@ -605,9 +619,7 @@ impl<C: F4Chip> Stm32f4Bus<C> {
             fresh.usart[id.index()].inherit_wire_input(&mut self.usart[id.index()]);
         }
         fresh.ports.inherit(&mut self.ports);
-        for (i, gpio) in fresh.gpio.iter().enumerate() {
-            fresh.ports.update_cs(i, !0, gpio.pad_levels());
-        }
+        fresh.refresh_cs();
         fresh.invalidate_serial_deadline();
         fresh.set_now(now);
         fresh.reset_exti_sample();
@@ -1047,23 +1059,26 @@ impl<C: F4Chip> Stm32f4Bus<C> {
             .min()
     }
 
-    fn pad_snapshot(&self, index: usize) -> Option<(u16, [PinDrive; 16])> {
-        (self.pad_edges.is_some() || self.ports.cs[index] != 0)
-            .then(|| (self.gpio[index].pad_levels(), self.gpio[index].drive()))
+    fn pad_snapshot(&self, index: usize) -> PadSnapshot {
+        let gpio = &self.gpio[index];
+        PadSnapshot {
+            cs: (self.ports.cs[index] != 0).then(|| gpio.cs_levels()),
+            edges: self
+                .pad_edges
+                .as_ref()
+                .map(|_| (gpio.pad_levels(), gpio.drive())),
+        }
     }
 
-    fn record_pad_edges(
-        &mut self,
-        index: usize,
-        before: Option<(u16, [PinDrive; 16])>,
-        tick: Tick,
-    ) {
-        let Some((old_levels, old_drive)) = before else {
+    fn record_pad_edges(&mut self, index: usize, before: PadSnapshot, tick: Tick) {
+        if let Some(old) = before.cs {
+            let levels = self.gpio[index].cs_levels();
+            self.ports.update_cs(index, old ^ levels, levels);
+        }
+        let Some((old_levels, old_drive)) = before.edges else {
             return;
         };
         let new_levels = self.gpio[index].pad_levels();
-        self.ports
-            .update_cs(index, old_levels ^ new_levels, new_levels);
         let new_drive = self.gpio[index].drive();
         if let Some(edges) = &mut self.pad_edges {
             for pin in 0..16 {
@@ -1407,7 +1422,7 @@ impl<C: F4Chip> Stm32f4Bus<C> {
         ];
         GpioMut {
             cs_levels_before: (self.ports.cs[id.index()] != 0)
-                .then(|| self.gpio[id.index()].pad_levels()),
+                .then(|| self.gpio[id.index()].cs_levels()),
             bus: self,
             index: id.index(),
             routing_before,

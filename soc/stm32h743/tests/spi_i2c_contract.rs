@@ -267,18 +267,22 @@ fn cs_and_devices_survive_restore_and_reset() {
     use essiun_stm32h743::gpio::PortId;
     let mut s = program(&[0xe7fe]);
     let id = SpiId::Spi6;
-    s.attach_spi_device(id, SpiDeviceModel::Loopback, Some((PortId::G, 15)));
-    s.attach_i2c_device(I2cId::I2c4, I2cDeviceModel::register_file(80));
     let g = GPIOA_BASE + 6 * 1024;
     s.cpu_write32(R + 224, 1 << 6).unwrap();
+    s.cpu_write32(g, 0).unwrap();
+    s.attach_spi_device(id, SpiDeviceModel::Loopback, Some((PortId::G, 15)));
+    s.attach_i2c_device(I2cId::I2c4, I2cDeviceModel::register_file(80));
+    assert!(!s.spi_port(id).devices()[0].selected);
+    assert!(!s.fork().unwrap().spi_port(id).devices()[0].selected);
     s.cpu_write32(g, 1 << 30).unwrap();
+    assert!(s.spi_port(id).devices()[0].selected);
     s.cpu_write32(g + 20, 1 << 15).unwrap();
     assert!(!s.spi_port(id).devices()[0].selected);
     let mut copy = s.fork().unwrap();
     copy.cpu_write32(g + 20, 0).unwrap();
     assert!(copy.spi_port(id).devices()[0].selected);
     copy.reset().unwrap();
-    assert!(copy.spi_port(id).devices()[0].selected);
+    assert!(!copy.spi_port(id).devices()[0].selected);
     assert_eq!(copy.i2c_port(I2cId::I2c4).devices().len(), 1);
 }
 #[test]

@@ -312,7 +312,7 @@ impl Stm32l476Bus {
     }
     fn sample_exti(&mut self, rebase: bool) {
         let levels = self.gpio.each_ref().map(GpioPort::pad_levels);
-        self.refresh_cs(&levels);
+        self.refresh_cs();
         let pending = self.exti.read(crate::exti::reg::PR1);
         self.exti.sample(self.syscfg.levels(levels), rebase);
         self.dirty.exti |= pending != self.exti.read(crate::exti::reg::PR1);

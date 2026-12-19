@@ -142,13 +142,11 @@ impl SerialBuses {
     }
     pub(super) fn select_port(&mut self, gpio: &[GpioPort; 5], i: usize) {
         if self.cs.mask(i) != 0 {
-            self.cs
-                .publish(&mut self.spi_ports, i, gpio[i].pad_levels());
+            self.cs.publish(&mut self.spi_ports, i, gpio[i].cs_levels());
         }
     }
     pub(super) fn select(&mut self, gpio: &[GpioPort; 5]) {
-        self.cs
-            .sample(&mut self.spi_ports, |i| gpio[i].pad_levels());
+        self.cs.sample(&mut self.spi_ports, |i| gpio[i].cs_levels());
     }
     pub(super) fn peek(&self, id: Serial, o: u32, lanes: u32, now: Tick) -> u32 {
         match id {

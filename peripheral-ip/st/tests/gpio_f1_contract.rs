@@ -326,3 +326,14 @@ fn key_writes_compare_without_changing_visible_pins() {
     assert_eq!(g.read(LCKR), 1);
     assert_eq!(g.read(LCKR), 1);
 }
+
+#[test]
+fn analog_cs_sees_external_drive_while_idr_stays_low() {
+    let mut g = Gpio::new(Port::Full);
+    g.write(CRL, 0, !0);
+    for level in [None, Some(false), Some(true)] {
+        g.set_external(0, level);
+        assert_eq!(g.cs_levels() & 1 != 0, level != Some(false));
+        assert_eq!(g.read(IDR) & 1, 0);
+    }
+}
