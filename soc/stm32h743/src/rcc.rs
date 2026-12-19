@@ -602,7 +602,10 @@ impl Rcc {
                 0 => self.pll_output(1, Output::Q),
                 1 | 2 => self.pll_output(sel as usize + 1, Output::P),
                 3 => return Err("RCC_D2CCIP1R.SPI123SEL I2S_CKIN"),
-                4 => return Err("RCC_D2CCIP1R.SPI123SEL per_ck"),
+                4 => match (self.reg(D1CCIPR) >> 28) & 3 {
+                    sel @ 0..=2 => self.oscillator(3 + sel),
+                    _ => return Err("reserved RCC_D1CCIPR.CKPERSEL"),
+                },
                 _ => return Err("reserved RCC_D2CCIP1R.SPI123SEL"),
             }
         } else {

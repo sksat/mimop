@@ -4,13 +4,16 @@ use essiun_core::{state::SaveState, time::Tick};
 use essiun_stm32h743::{
     i2c::{I2cDeviceModel, I2cId},
     memory_map::*,
-    spi::{SpiDeviceModel, SpiId},
+    spi::{
+        SpiDeviceModel, SpiId,
+        bit::{CFG2_MASTER, CFG2_SSOE},
+    },
 };
 
 fn frame(b: &mut Bus, a: u32) {
     for (o, v) in [
         (8, 7),
-        (12, 1 << 22),
+        (12, CFG2_MASTER | CFG2_SSOE),
         (4, 1),
         (16, 9),
         (0, 1),
@@ -164,7 +167,13 @@ fn duplex_dma() {
         w(&mut b, MEM, 0x87654321);
         transfer(&mut b, d3, 0, rx, a + 48, MEM + 4, 4, false);
         transfer(&mut b, d3, 1, rx + 1, a + 32, MEM, 4, true);
-        for (o, v) in [(8, 0xc007), (12, 1 << 22), (4, 4), (0, 1), (0, 513)] {
+        for (o, v) in [
+            (8, 0xc007),
+            (12, CFG2_MASTER | CFG2_SSOE),
+            (4, 4),
+            (0, 1),
+            (0, 513),
+        ] {
             w(&mut b, a + o, v)
         }
         b.sync(Tick(200));
@@ -330,7 +339,7 @@ fn packed_dma_and_residual_packet() {
             b.attach_spi_device(id, SpiDeviceModel::Loopback, None);
             // FTHLV=4, TSIZE=3. Only EOT can assert the residual RX request.
             w(&mut b, a + 8, 0xc067);
-            w(&mut b, a + 12, 1 << 22);
+            w(&mut b, a + 12, CFG2_MASTER | CFG2_SSOE);
             w(&mut b, a + 4, 3);
             w(&mut b, MEM, 0x87654321);
             let rx = u32::from(id.dma_rx());
@@ -411,7 +420,12 @@ fn bdma_step_and_bulk_agree_mid_frame() {
     }
     transfer(b, true, 0, 11, SPI6_BASE + 48, MEM + 32, 24, false);
     transfer(b, true, 1, 12, SPI6_BASE + 32, MEM, 24, true);
-    for (off, value) in [(12, 1 << 22), (4, 24), (8, 0xc007), (0, 513)] {
+    for (off, value) in [
+        (12, CFG2_MASTER | CFG2_SSOE),
+        (4, 24),
+        (8, 0xc007),
+        (0, 513),
+    ] {
         w(b, SPI6_BASE + off, value);
     }
     s.run_until(Tick(51));
@@ -539,4 +553,19 @@ fn software_management_and_mux_change_release_nss() {
     assert!(high(&b));
     w(&mut b, GPIOA_BASE + 1024 + 0x24, 0);
     assert!(!high(&b));
+}
+
+#[test]
+fn spi123_per_ck_sources() {
+    let mut b = bus();
+    w(&mut b, R, 0x50081);
+    w(&mut b, R + 0x50, 4 << 12);
+    w(&mut b, R + 0xf0, 1 << 12);
+    for (sel, ratio) in [(0, 1), (1, 16), (2, 8)] {
+        w(&mut b, R + 0x4c, sel << 28);
+        assert_eq!(b.rcc().spi_ratio(SpiId::Spi1), Ok(Some((ratio, 1))));
+        assert_eq!(b.take_unsupported(), None);
+    }
+    w(&mut b, R + 0x4c, 3 << 28);
+    halt(&mut b, "reserved RCC_D1CCIPR.CKPERSEL");
 }

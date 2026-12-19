@@ -33,11 +33,7 @@ fn hal_send_read_and_blocking_transfer_or_write() {
         let mut s = setup(
             Caps::FULL,
             7,
-            if framed {
-                CFG2_SSOE | CFG2_SSOM
-            } else {
-                CFG2_SSM
-            },
+            if framed { CFG2_SSOE } else { CFG2_SSM },
             framed as u32,
         );
         let mut p = Trace::default();
@@ -82,7 +78,12 @@ fn hal_send_read_and_blocking_transfer_or_write() {
 
 #[test]
 fn packed_size_irq_dma_and_tail() {
-    let mut s = setup(Caps::FULL, 7 | (2 << 5) | CFG1_TXDMAEN | CFG1_RXDMAEN, 0, 5);
+    let mut s = setup(
+        Caps::FULL,
+        7 | (2 << 5) | CFG1_TXDMAEN | CFG1_RXDMAEN,
+        CFG2_SSM,
+        5,
+    );
     let mut p = Trace::default();
     assert!(s.tx_dma_request());
     s.write(IER, 6, !0, Tick(0));
@@ -128,7 +129,7 @@ fn wire_order_widths_and_delays() {
         let mut s = setup(
             Caps::FULL,
             (bits - 1) | (br << 28),
-            0x35 | if ss { CFG2_SSOE } else { 0 } | if lsb { CFG2_LSBFRST } else { 0 },
+            0x35 | if ss { CFG2_SSOE } else { CFG2_SSM } | if lsb { CFG2_LSBFRST } else { 0 },
             2,
         );
         let mut p = Trace::default();
@@ -169,7 +170,7 @@ fn wire_order_widths_and_delays() {
 
 #[test]
 fn exact_endless_dma_and_clock_changes() {
-    let mut s = setup(Caps::FULL, 7, 1 << 17, 0);
+    let mut s = setup(Caps::FULL, 7, CFG2_SSM | (1 << 17), 0);
     let mut p = Trace::default();
     s.set_kernel_ratio(5, 3, Tick(0));
     s.write(CR1, GO, !0, Tick(0));
@@ -195,7 +196,7 @@ fn exact_endless_dma_and_clock_changes() {
 #[test]
 fn overrun_or_auto_suspend() {
     for auto in [false, true] {
-        let mut s = setup(Caps::BASIC, 7, 0, 0);
+        let mut s = setup(Caps::BASIC, 7, CFG2_SSM, 0);
         let mut p = Trace::default();
         for i in 1..=9 {
             s.write(TXDR, i, 255, Tick(0));
@@ -227,7 +228,7 @@ fn overrun_or_auto_suspend() {
 
 #[test]
 fn suspend_resume_abort_and_protection() {
-    let mut s = setup(Caps::FULL, 7, 0, 4);
+    let mut s = setup(Caps::FULL, 7, CFG2_SSM, 4);
     let mut p = Trace::default();
     for r in [CFG1, CFG2, CR2] {
         let old = s.peek(r);
@@ -289,13 +290,13 @@ fn unsupported_modes_and_limits() {
         (CFG1, 7 | (8 << 5), "FTHLV"),
         (CFG1, 7 | CFG1_CRCEN, "CRC"),
         (CFG2, 0, "slave"),
-        (CFG2, CFG2_MASTER | (2 << 17), "receive"),
-        (CFG2, CFG2_MASTER | (3 << 17), "half"),
-        (CFG2, CFG2_MASTER | (1 << 19), "TI"),
+        (CFG2, CFG2_MASTER | CFG2_SSM | (2 << 17), "receive"),
+        (CFG2, CFG2_MASTER | CFG2_SSM | (3 << 17), "half"),
+        (CFG2, CFG2_MASTER | CFG2_SSM | (1 << 19), "TI"),
         (CR2, 65536, "TSER"),
     ] {
         let mut s = SpiV3::new(Caps::BASIC);
-        s.write(CFG2, CFG2_MASTER, !0, Tick(0));
+        s.write(CFG2, CFG2_MASTER | CFG2_SSM, !0, Tick(0));
         s.write(r, v, !0, Tick(0));
         assert_eq!(s.unsupported(), None);
         s.write(CR1, GO, !0, Tick(0));
@@ -311,7 +312,7 @@ fn unsupported_modes_and_limits() {
 proptest::proptest! {
  #[test]
  fn split_sync_and_restore(mut ticks in proptest::collection::vec(0u64..450,1..20),bits in 4u32..=32){
- let mut s=setup(Caps::FULL,bits-1,CFG2_LSBFRST|0x20,0);
+ let mut s=setup(Caps::FULL,bits-1,CFG2_SSM|CFG2_LSBFRST|0x20,0);
  s.set_kernel_ratio(7,5,Tick(0));
  for i in 1..=4{s.write(TXDR,i*0x12345678,!0,Tick(0));}
  s.write(CR1,GO,!0,Tick(0));
@@ -336,7 +337,7 @@ proptest::proptest! {
 
 #[test]
 fn multiple_frames_can_end_on_one_tick() {
-    let mut s = setup(Caps::FULL, 3, 0, 4);
+    let mut s = setup(Caps::FULL, 3, CFG2_SSM, 4);
     s.set_kernel_ratio(1, 24, Tick(0));
     s.write(TXDR, 0xf1f2f3f4, !0, Tick(0));
     s.write(CR1, GO, !0, Tick(0));
@@ -350,7 +351,7 @@ fn multiple_frames_can_end_on_one_tick() {
 fn dma_preload_and_halfword_frames() {
     let mut s = SpiV3::new(Caps::BASIC);
     s.write(CFG1, 15 | CFG1_RXDMAEN | CFG1_TXDMAEN, !0, Tick(0));
-    s.write(CFG2, CFG2_MASTER, !0, Tick(0));
+    s.write(CFG2, CFG2_MASTER | CFG2_SSM, !0, Tick(0));
     assert!(s.tx_dma_request());
     s.write(CR1, GO, !0, Tick(0));
     s.write(TXDR, 0xab00, 0xff00, Tick(0));
@@ -369,7 +370,7 @@ fn dma_preload_and_halfword_frames() {
 
 #[test]
 fn invalid_restore_rejected() {
-    let mut s = setup(Caps::FULL, 7, 0, 3);
+    let mut s = setup(Caps::FULL, 7, CFG2_SSM, 3);
     s.write(TXDR, 1, 255, Tick(0));
     s.write(CR1, GO, !0, Tick(0));
     for (key, value) in [
@@ -388,7 +389,7 @@ fn invalid_restore_rejected() {
 
 #[test]
 fn suspend_on_final_frame_after_restore() {
-    let mut s = setup(Caps::FULL, 31 | CFG1_TXDMAEN, 0, 1);
+    let mut s = setup(Caps::FULL, 31 | CFG1_TXDMAEN, CFG2_SSM, 1);
     s.write(TXDR, 0x12345678, !0, Tick(0));
     s.write(CR1, GO, !0, Tick(0));
     s.write(IFCR, SR_TXTF, !0, Tick(5));
@@ -411,4 +412,39 @@ fn suspend_on_final_frame_after_restore() {
         serde_json::to_vec(&s).unwrap(),
         serde_json::to_vec(&restored).unwrap()
     );
+}
+
+#[test]
+fn software_nss_faults_only_at_active_level() {
+    for (polarity, level, fault) in [
+        (0, 0, true),
+        (0, CR1_SSI, false),
+        (CFG2_SSIOP, 0, false),
+        (CFG2_SSIOP, CR1_SSI, true),
+    ] {
+        let mut s = SpiV3::new(Caps::FULL);
+        s.write(CFG2, CFG2_MASTER | CFG2_SSM | polarity, !0, Tick(0));
+        s.write(CR1, level, !0, Tick(0));
+        assert_eq!(sr(&s) & SR_MODF, 0);
+        s.write(CR1, CR1_SPE | level, !0, Tick(0));
+        assert_eq!(sr(&s) & SR_MODF != 0, fault);
+        assert_eq!(s.peek(CR1).unwrap() & CR1_SPE != 0, !fault);
+        assert_eq!(s.peek(CFG2).unwrap() & CFG2_MASTER != 0, !fault);
+    }
+}
+
+#[test]
+fn master_nss_modes_require_enabled_hardware_nss() {
+    for (mode, reason) in [
+        (0, Some("SPI master with NSS input")),
+        (CFG2_SSOE | CFG2_SSOM, Some("SPI SSOM NSS pulse")),
+        (CFG2_SSM | CFG2_SSOE | CFG2_SSOM, None),
+        (CFG2_SSOE, None),
+    ] {
+        let mut s = SpiV3::new(Caps::FULL);
+        s.write(CFG2, CFG2_MASTER | mode, !0, Tick(0));
+        assert_eq!(s.unsupported(), None);
+        s.write(CR1, ON, !0, Tick(0));
+        assert_eq!(s.unsupported(), reason);
+    }
 }

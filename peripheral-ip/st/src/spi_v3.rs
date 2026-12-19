@@ -283,6 +283,14 @@ impl<I: SpiV3Instance> SpiV3<I> {
         if self.cfg2 & CFG2_MASTER == 0 {
             return Some("SPI slave");
         }
+        if self.cfg2 & CFG2_SSM == 0 {
+            if self.cfg2 & CFG2_SSOE == 0 {
+                return Some("SPI master with NSS input");
+            }
+            if self.cfg2 & CFG2_SSOM != 0 {
+                return Some("SPI SSOM NSS pulse");
+            }
+        }
         match (self.cfg2 & CFG2_COMM_MASK) >> CFG2_COMM_SHIFT {
             2 => return Some("SPI receive-only"),
             3 => return Some("SPI half-duplex"),
@@ -407,7 +415,9 @@ impl<I: SpiV3Instance> SpiV3<I> {
         let enabled = self.cr1 & CR1_SPE != 0;
         // CSTART and CSUSP are requests. A zero cannot cancel a running frame.
         self.cr1 = value | (self.cr1 & (CR1_CSTART | CR1_CSUSP));
-        if self.cr1 & (CR1_SPE | CR1_SSI) == CR1_SPE
+        // RM0433: with software NSS, SSI is the level and SSIOP the active polarity.
+        if self.cr1 & CR1_SPE != 0
+            && (self.cr1 & CR1_SSI != 0) == (self.cfg2 & CFG2_SSIOP != 0)
             && self.cfg2 & (CFG2_MASTER | CFG2_SSM) == CFG2_MASTER | CFG2_SSM
         {
             // The SVD only names MODF. Use the STM32 master fault convention:
