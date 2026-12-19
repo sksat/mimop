@@ -4,7 +4,8 @@ STM32L476RG Cortex-M4F emulator for essiun. The model follows RM0351 Rev 9,
 DS10198 and the repository's STM32L476 SVD. It uses the LQFP64 pad map.
 
 Create a `Stm32l476System` with `new(true)` for a board with a 32.768 kHz
-LSE crystal, or `new(false)` without one. HSE never becomes ready. Flash
+LSE crystal, or `new(false)` without one. Use `with_oscillators(true, Some(8_000_000))`
+for a board with LSE and an external 8 MHz HSE clock. Flash
 boots at zero and the two SRAM2 windows share storage. ELF segments can
 target either window.
 

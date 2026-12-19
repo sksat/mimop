@@ -29,7 +29,10 @@ const SRAM: RttScanRange = RttScanRange {
 const PADS: u64 = ((1 << 48) - 1) | (1 << 50);
 const PORTS: [PortId; 4] = [PortId::A, PortId::B, PortId::C, PortId::D];
 
-/// X2 supplies the LSE. ST-LINK MCO depends on solder bridges, so HSE is absent.
+const HSE_HZ: u32 = 8_000_000;
+
+/// X2 supplies the LSE.
+/// UM1724 §6.7.1: MB1136 C-02 and later route the 8 MHz ST-LINK MCO to OSC_IN.
 pub struct NucleoL476rgSystem {
     devices: Vec<(BusDeviceSpec, u8)>,
     system: Stm32l476System,
@@ -46,7 +49,7 @@ impl NucleoL476rgSystem {
     pub fn new() -> Self {
         let mut board = Self {
             devices: Vec::new(),
-            system: Stm32l476System::new(true),
+            system: Stm32l476System::with_oscillators(true, Some(HSE_HZ)),
             host_drive: GpioDrive::default(),
             host_adc: [None; 16],
             button_pressed: false,

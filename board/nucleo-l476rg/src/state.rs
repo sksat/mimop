@@ -7,7 +7,7 @@ use essiun_peripheral_ip::bus_wiring::PinWiring;
 use essiun_stm32l476::{state::Stm32l476State, system::Stm32l476System};
 
 const BOARD_ID: &str = "nucleo-l476rg";
-const SCHEMA_VERSION: u32 = 3;
+const SCHEMA_VERSION: u32 = 4;
 
 #[derive(serde::Serialize, serde::Deserialize)]
 struct NucleoL476rgState {
@@ -44,7 +44,10 @@ impl SaveState for NucleoL476rgSystem {
     fn restore_state(&mut self, bytes: &[u8]) -> Result<(), StateError> {
         let (header, state): (_, NucleoL476rgState) =
             decode_state(bytes, BOARD_ID, SCHEMA_VERSION)?;
-        if !header.variant.is_empty() || !state.soc.lse_present() {
+        if !header.variant.is_empty()
+            || !state.soc.lse_present()
+            || state.soc.hse_hz() != Some(crate::HSE_HZ)
+        {
             return Err(StateError::InvalidState(
                 "Nucleo-L476RG board configuration".into(),
             ));

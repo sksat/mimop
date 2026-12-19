@@ -2,7 +2,7 @@
 use crate::{bus::Stm32l476Bus, cpu::CpuState, scs::Scs, sleep::SleepState};
 use essiun_core::{board::FaultPolicy, time::Tick};
 
-pub const STM32L476_STATE_SCHEMA_VERSION: u32 = 3;
+pub const STM32L476_STATE_SCHEMA_VERSION: u32 = 4;
 
 #[derive(serde::Serialize, serde::Deserialize)]
 pub struct Stm32l476State {
@@ -19,6 +19,10 @@ pub struct Stm32l476State {
 }
 
 impl Stm32l476State {
+    pub fn hse_hz(&self) -> Option<u32> {
+        self.bus.rcc().hse_hz
+    }
+
     /// A board restore must preserve the physical oscillator configuration.
     pub fn lse_present(&self) -> bool {
         self.lse_present

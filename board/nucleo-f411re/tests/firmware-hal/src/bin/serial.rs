@@ -1,6 +1,6 @@
 // Upstream: stm32f4xx-hal/examples/serial.rs, tag v0.23.0 (b6bc8e3f7ffafbf94218bfda705f6bf71c5d241f).
 // Upstream SHA-256: b7a5ad9d8d345d0bfc6d4abb72283c55c8edce780dc0713c4f24e486f31f2a91.
-// Changes: HSE 25 MHz -> HSI (UM1724 §6.7.1; no HSE in model); USART1/PA9 -> USART2/PA2 (Nucleo ST-LINK VCP).
+// Changes: HSE 25 MHz -> HSI (the Nucleo HSE is the 8 MHz ST-LINK MCO, UM1724 §6.7.1); USART1/PA9 -> USART2/PA2 (Nucleo ST-LINK VCP).
 #![no_main]
 #![no_std]
 

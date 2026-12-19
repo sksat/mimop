@@ -47,14 +47,15 @@ pub struct NucleoF411re;
 impl NucleoProfile for NucleoF411re {
     type Chip = Stm32f411;
     const ID: &'static str = "nucleo-f411re";
-    const SCHEMA_VERSION: u32 = 5;
+    const SCHEMA_VERSION: u32 = 6;
 }
 
 pub type NucleoF411reSystem = Nucleo64F4<NucleoF411re>;
 
+const HSE_HZ: u32 = 8_000_000;
+
 /// Board wrapper. GPIO snapshots expose only ports A–D (64 MCU pins).
-/// HSE is absent: UM1724 §6.7.1 makes ST-LINK MCO depend on board revision
-/// and solder bridges, so the model does not assume an external oscillator.
+/// UM1724 §6.7.1: MB1136 C-02 and later route the 8 MHz ST-LINK MCO to OSC_IN.
 pub struct Nucleo64F4<B: NucleoProfile> {
     system: Stm32f4System<B::Chip>,
     devices: Vec<(BusDeviceSpec, u8)>,
@@ -104,7 +105,7 @@ impl<B: NucleoProfile> Nucleo64F4<B> {
     /// Construct a reset board with released B1 pulled high.
     pub fn new() -> Self {
         let mut board = Self {
-            system: Stm32f4System::new(None),
+            system: Stm32f4System::new(Some(HSE_HZ)),
             devices: Vec::new(),
             host_drive: GpioDrive::default(),
             host_adc: [None; 16],
@@ -205,7 +206,7 @@ impl<B: NucleoProfile> BoardSystem for Nucleo64F4<B> {
     fn load_elf(&mut self, data: &[u8]) -> Result<LoadResult, String> {
         let policy = self.system.fault_policy();
         let mmio_policy = self.system.mmio_policy();
-        self.system = Stm32f4System::new(None);
+        self.system = Stm32f4System::new(Some(HSE_HZ));
         self.devices.clear();
         self.system.set_fault_policy(policy);
         self.system.set_mmio_policy(mmio_policy);

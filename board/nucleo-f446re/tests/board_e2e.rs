@@ -46,7 +46,7 @@ fn board_identity_and_sram() {
     let bytes = board.save_state().unwrap();
     let header = peek_state_header(&bytes).unwrap();
     assert_eq!(header.id, board.board_name());
-    assert_eq!(header.schema_version, 4);
+    assert_eq!(header.schema_version, 5);
     assert_eq!(board.fork().unwrap().save_state().unwrap(), bytes);
     let mut other = essiun_nucleo_f411re::NucleoF411reSystem::new();
     assert!(other.restore_state(&bytes).is_err());
@@ -199,4 +199,20 @@ fn hal_blinky_and_serial() {
         (360_000_000..=360_000_000 + 11 * frame_ticks + 256)
             .contains(&(frames[11].end.0 - frames[0].end.0))
     );
+}
+
+#[test]
+fn st_link_mco_drives_hse() {
+    const CR: u32 = 0x4002_3800;
+    const CFGR: u32 = CR + 8;
+    for bypass in [0, 1 << 18] {
+        let mut board = Board::new();
+        let soc = board.soc_mut();
+        let cr = soc.cpu_read32(CR).unwrap();
+        soc.cpu_write32(CR, cr | bypass | (1 << 16)).unwrap();
+        assert_ne!(soc.cpu_read32(CR).unwrap() & (1 << 17), 0);
+        soc.cpu_write32(CFGR, 1).unwrap();
+        assert_eq!(soc.cpu_read32(CFGR).unwrap() >> 2 & 3, 1);
+        assert_eq!(board.sys_clk_hz(), 8_000_000);
+    }
 }

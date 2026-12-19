@@ -144,3 +144,20 @@ fn lse_lpuart1_stop2_rx_wakes_and_echoes() {
     assert_eq!(echo.len(), 1);
     assert_eq!(echo[0].data, u16::from(b'X'));
 }
+
+#[test]
+fn st_link_mco_drives_hse() {
+    const CR: u32 = 0x4002_1000;
+    const CFGR: u32 = CR + 8;
+    for bypass in [0, 1 << 18] {
+        let mut board = Board::new();
+        let soc = board.soc_mut();
+        let cr = soc.cpu_read32(CR).unwrap();
+        soc.cpu_write32(CR, cr | bypass | (1 << 16)).unwrap();
+        assert_ne!(soc.cpu_read32(CR).unwrap() & (1 << 17), 0);
+        soc.cpu_write32(CFGR, 2).unwrap();
+        assert_eq!(soc.cpu_read32(CFGR).unwrap() >> 2 & 3, 2);
+        assert_eq!(board.sys_clk_hz(), 8_000_000);
+        assert_eq!(board.fork().unwrap().sys_clk_hz(), 8_000_000);
+    }
+}

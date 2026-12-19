@@ -1,6 +1,7 @@
 //! Clock sources and bus dividers (RM0351 Rev 9 §6.2, §6.4).
 //! Startup uses fixed HCLK deadlines for reproducible polling, independent of analog conditions.
-//! HSE is unpopulated and never locks. MSIPLLEN without LSERDY halts. Losing
+//! An external MCO is already running at HSEON.
+//! MSIPLLEN without LSERDY halts. Losing
 //! LSE cancels trimming. Calibration has no effect on the nominal rate.
 //! STOPWUCK selects the restart source. HSIASFS is storage only.
 use crate::usart::UsartId;
@@ -103,6 +104,7 @@ pub mod bit {
     pub const HSIRDYF: u32 = 1 << 3;
     pub const LSIRDYF: u32 = 1;
     pub const LSERDYF: u32 = 1 << 1;
+    pub const HSERDYF: u32 = 1 << 4;
     pub const PLLRDYF: u32 = 1 << 5;
     pub const PLLSAI1RDYF: u32 = 1 << 6;
     pub const PLLSAI2RDYF: u32 = 1 << 7;
@@ -149,6 +151,7 @@ pub struct Rcc {
     #[serde(with = "essiun_core::state::array")]
     regs: [u32; 38],
     pub(crate) lse_present: bool,
+    pub(crate) hse_hz: Option<u32>,
     now: Tick,
     due: [Option<Tick>; 7],
     #[serde(skip)]
@@ -166,6 +169,7 @@ impl Rcc {
         Self {
             regs,
             lse_present,
+            hse_hz: None,
             now: Tick(0),
             due: [None; 7],
             unsupported: None,
@@ -199,6 +203,7 @@ impl Rcc {
         let input = match cfg & PLLSRC {
             1 => self.msi_hz(),
             2 => 16_000_000,
+            3 => self.hse_hz?,
             _ => return None,
         };
         let m = field(cfg, PLLM) + 1;
@@ -273,6 +278,7 @@ impl Rcc {
         match field(self.read(CFGR), SWS) {
             0 => self.msi_hz(),
             1 => 16_000_000,
+            2 => self.hse_hz.unwrap_or(0),
             3 => self.pll_hz().unwrap_or(0),
             _ => 0,
         }
@@ -397,6 +403,9 @@ impl Rcc {
                 if active == 1 || old & (PLLON | PLLSAI1ON | PLLSAI2ON) != 0 && cfg & PLLSRC == 2 {
                     next |= HSION;
                 }
+                if active == 2 || old & (PLLON | PLLSAI1ON | PLLSAI2ON) != 0 && cfg & PLLSRC == 3 {
+                    next |= HSEON;
+                }
                 if active == 3 {
                     next |= PLLON;
                 }
@@ -479,6 +488,7 @@ impl Rcc {
         match source {
             0 => self.read(CR) & MSIRDY != 0,
             1 => self.read(CR) & HSIRDY != 0,
+            2 => self.read(CR) & HSERDY != 0,
             3 => self.read(CR) & PLLRDY != 0 && self.pll_hz().is_some(),
             _ => false,
         }
@@ -495,12 +505,21 @@ impl Rcc {
                     && match self.read(PLLCFGR) & PLLSRC {
                         1 => cr & MSIRDY != 0,
                         2 => cr & HSIRDY != 0,
+                        3 => cr & HSERDY != 0,
                         _ => false,
                     }
             }
         }
     }
     fn update(&mut self) {
+        if self.hse_hz.is_some() && self.read(CR) & HSEON != 0 {
+            if self.read(CR) & HSERDY == 0 {
+                *self.word(CIFR) |= HSERDYF;
+            }
+            *self.word(CR) |= HSERDY;
+        } else {
+            *self.word(CR) &= !HSERDY;
+        }
         for (i, (off, flag, delay)) in SOURCES.into_iter().enumerate() {
             if !self.requested(i) {
                 *self.word(off) &= !flag;
@@ -549,12 +568,19 @@ impl Rcc {
             && self.regs.iter().enumerate().all(|(i, &word)| {
                 let off = i as u32 * 4;
                 let hardware = match off {
-                    CR => MSIRDY | HSIRDY | PLLRDY | PLLSAI1RDY | PLLSAI2RDY,
+                    CR => MSIRDY | HSIRDY | HSERDY | PLLRDY | PLLSAI1RDY | PLLSAI2RDY,
                     CFGR => SWS,
                     BDCR => LSERDY,
                     CSR => 0xff00_0000 | LSIRDY,
                     CIFR => {
-                        MSIRDYF | HSIRDYF | LSIRDYF | LSERDYF | PLLRDYF | PLLSAI1RDYF | PLLSAI2RDYF
+                        MSIRDYF
+                            | HSIRDYF
+                            | HSERDYF
+                            | LSIRDYF
+                            | LSERDYF
+                            | PLLRDYF
+                            | PLLSAI1RDYF
+                            | PLLSAI2RDYF
                     }
                     CICR => return word == 0,
                     _ => 0,
@@ -567,7 +593,7 @@ impl Rcc {
             && (4..=7).contains(&field(self.read(CSR), MSISRANGE))
             && self.range() < 12
             && self.hclk_hz() > 0
-            && cr & HSERDY == 0
+            && (cr & HSERDY != 0) == (self.hse_hz.is_some() && cr & HSEON != 0)
             && self.sai_error().is_none()
             && SOURCES.iter().enumerate().all(|(i, &(o, f, _))| {
                 let ready = self.read(o) & f != 0;

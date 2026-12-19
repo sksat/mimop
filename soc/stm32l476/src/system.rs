@@ -50,10 +50,13 @@ pub struct Stm32l476System {
 impl Stm32l476System {
     /// Create a machine with the board LSE presence flag.
     pub fn new(lse_present: bool) -> Self {
+        Self::with_oscillators(lse_present, None)
+    }
+    pub fn with_oscillators(lse_present: bool, hse_hz: Option<u32>) -> Self {
         Self {
             cpu: fresh_cpu(),
             cache: DecodeCache::new(),
-            bus: Stm32l476Bus::new(lse_present),
+            bus: Stm32l476Bus::with_oscillators(lse_present, hse_hz),
             lenient_mmio: None,
             scs: Scs::new(),
             tick: Tick(0),
@@ -70,7 +73,7 @@ impl Stm32l476System {
     /// Load an ARM ELF into a fresh erased-flash machine at tick zero and boot its reset vector.
     pub fn load_elf(&mut self, bytes: &[u8]) -> Result<ElfLoadResult, ElfError> {
         let mmio_policy = self.mmio_policy();
-        let mut staged = Stm32l476Bus::new(self.lse_present);
+        let mut staged = Stm32l476Bus::with_oscillators(self.lse_present, self.bus.rcc().hse_hz);
         let result = crate::elf::load_elf(&mut staged, bytes)?;
         self.bus = staged;
         self.set_mmio_policy(mmio_policy);

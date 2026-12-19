@@ -111,11 +111,16 @@ fn gpio_mux(port: &GpioPort) -> [u32; 3] {
 
 impl Stm32l476Bus {
     pub fn new(lse_present: bool) -> Self {
+        Self::with_oscillators(lse_present, None)
+    }
+    pub(crate) fn with_oscillators(lse_present: bool, hse_hz: Option<u32>) -> Self {
+        let mut rcc = Rcc::new(lse_present);
+        rcc.hse_hz = hse_hz;
         let mut bus = Self {
             flash: vec![255; m::FLASH_SIZE as usize],
             sram: vec![0; m::SRAM_SIZE as usize],
             now: Tick(0),
-            rcc: Rcc::new(lse_present),
+            rcc,
             pwr: Pwr::default(),
             acr: 0x600,
             dbg: [0; 4],
@@ -144,7 +149,7 @@ impl Stm32l476Bus {
         bus
     }
     pub(crate) fn rebuilt_for_reset(&mut self, lse_present: bool, now: Tick) -> Self {
-        let mut bus = Self::new(lse_present);
+        let mut bus = Self::with_oscillators(lse_present, self.rcc.hse_hz);
         bus.adc.reset(now);
         bus.adc.inputs = self.adc.inputs;
         bus.flash = std::mem::take(&mut self.flash);

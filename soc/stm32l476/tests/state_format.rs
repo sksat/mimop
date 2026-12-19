@@ -3,7 +3,7 @@ use essiun_stm32l476::system::Stm32l476System;
 
 #[test]
 fn default_payload_hash() {
-    assert_eq!(essiun_stm32l476::state::STM32L476_STATE_SCHEMA_VERSION, 3);
+    assert_eq!(essiun_stm32l476::state::STM32L476_STATE_SCHEMA_VERSION, 4);
     let bytes = Stm32l476System::new(true).save_state().unwrap();
     let payload = state_payload_bytes(&bytes).unwrap();
     let hash = firmware_fingerprint(&payload)
@@ -11,7 +11,7 @@ fn default_payload_hash() {
         .map(|b| format!("{b:02x}"))
         .collect::<String>();
     assert_eq!(
-        hash, "d5571eaa85169653fffd2302b0506b5847bf121746bb7689328e9dd093a022e4",
+        hash, "01995b00d32f30fc05ea06df20b06e3fa390b10dc76165d76b6763c5bbacd332",
         "the saved-state payload changed. If the layout (fields, order, types) changed, bump STM32L476_STATE_SCHEMA_VERSION / SCHEMA_VERSION; then update this hash."
     );
 }

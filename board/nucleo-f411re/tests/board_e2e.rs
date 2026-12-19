@@ -587,3 +587,19 @@ fn adc_host_input_and_aliases_survive_warm_reset() {
     assert_eq!(board.host_adc_millivolts(0), Some(1650));
     assert_eq!(board.soc().bus().adc().host_millivolts(0), Some(1650));
 }
+
+#[test]
+fn st_link_mco_drives_hse() {
+    const CR: u32 = 0x4002_3800;
+    const CFGR: u32 = CR + 8;
+    for bypass in [0, 1 << 18] {
+        let mut board = NucleoF411reSystem::new();
+        let soc = board.soc_mut();
+        let cr = soc.cpu_read32(CR).unwrap();
+        soc.cpu_write32(CR, cr | bypass | (1 << 16)).unwrap();
+        assert_ne!(soc.cpu_read32(CR).unwrap() & (1 << 17), 0);
+        soc.cpu_write32(CFGR, 1).unwrap();
+        assert_eq!(soc.cpu_read32(CFGR).unwrap() >> 2 & 3, 1);
+        assert_eq!(board.sys_clk_hz(), 8_000_000);
+    }
+}

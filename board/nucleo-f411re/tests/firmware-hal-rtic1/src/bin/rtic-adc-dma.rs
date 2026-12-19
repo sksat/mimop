@@ -2,7 +2,7 @@
 // Commit: b6bc8e3f7ffafbf94218bfda705f6bf71c5d241f (stm32f4xx-hal 0.23.0 submodule)
 // SHA-256: 3e7a479ed4c3f8798ecebab148151b2ab15ae6f25b76db9050f177bc6117f09e
 // License: MIT OR Apache-2.0
-// Port change: HSE 25 MHz -> HSI; the Nucleo model has no external HSE.
+// Port change: HSE 25 MHz -> HSI; the Nucleo HSE is the 8 MHz ST-LINK MCO (UM1724 §6.7.1).
 // Port change: Remove PLL48 requirement; ADC and monotonic use the 84 MHz system clock.
 // Port change: Remove the stale 8 MHz comment on MONO_HZ.
 #![no_std]
