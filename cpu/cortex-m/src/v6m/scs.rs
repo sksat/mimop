@@ -320,6 +320,8 @@ impl<const N: usize> Scs<N> {
             }
             // SEVONPEND and SLEEPONEXIT are stored but inert until the SoC window contract models them.
             0xE000_ED10 => self.scb.scr = value & 0x16,
+            // ARM DDI0419 B3.2.8 fixes CCR.STKALIGN and UNALIGN_TRP at one.
+            0xE000_ED14 => {}
             0xE000_ED1C => self.scb.svc_priority = (value >> 24) as u8 & 0xC0,
             0xE000_ED20 => {
                 self.scb.pendsv_priority = (value >> 16) as u8 & 0xC0;
@@ -347,6 +349,10 @@ mod tests {
         let mut scs = Scs::<26>::new(125, 0);
         assert_eq!(scs.read(0xE000_ED00, 0), Some(0x410C_C601));
         assert_eq!(scs.read(0xE000_ED14, 0), Some(0x208));
+        for value in [0, u32::MAX] {
+            assert!(scs.write(0xE000_ED14, value, 0));
+            assert_eq!(scs.read(0xE000_ED14, 0), Some(0x208));
+        }
         scs.write(0xE000_ED04, 1 << 28, 0);
         assert_eq!(scs.read(0xE000_ED04, 0).unwrap() & (1 << 28), 1 << 28);
         assert_eq!(scs.read(0xE000_ED04, 0).unwrap() >> 12 & 0x1ff, 14);
