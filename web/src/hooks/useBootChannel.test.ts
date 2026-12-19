@@ -61,4 +61,16 @@ describe("useBootChannel", () => {
     act(() => { result.current.acceptConfig({ type: "boot_config", config: { mmio: "strict", devices: canonical, bootRom: null }, live: direct }, true); });
     expect(result.current.acceptedDeviceSpecs).toEqual({ requested, canonical });
   });
+  it("tags a device rejection with the list it rejected and forgets it on a new board", () => {
+    const send = vi.fn();
+    const { result } = renderHook(() => useBootChannel(send, { current: undefined }));
+    act(() => result.current.init("blue-pill"));
+    act(() => { result.current.acceptConfig({ type: "boot_config", config: { mmio: "strict", devices: [], bootRom: null }, live: direct }, false); });
+    const specs = ["24c02,scl=PZ6,sda=PB7"];
+    act(() => { expect(result.current.change({ type: "set_bus_devices", specs }, undefined, true)).toBe(true); });
+    act(() => result.current.acceptError("unknown pin PZ6"));
+    expect(result.current.busDevices).toMatchObject({ error: "unknown pin PZ6", errorFor: specs });
+    act(() => result.current.init("nucleo-f411re"));
+    expect(result.current.busDevices).toMatchObject({ error: null, errorFor: null });
+  });
 });

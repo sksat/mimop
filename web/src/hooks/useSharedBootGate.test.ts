@@ -7,7 +7,7 @@ import { useSharedBootGate } from "./useSharedBootGate";
 const info = { soc: "rp2040" as const, sha256: "a".repeat(64), known: null, version: 3, stepping: "B2" };
 const romLink = { v: 3, board: "pico", boot: "rom", rom: info.sha256 } as SharedState;
 function setup(link: SharedState, config: BootConfig = { mmio: "strict", devices: [], bootRom: null }, rom: { bytes: Uint8Array; info: typeof info } | null = null) {
-  const emu = { wasmReady: true, bootConfigReady: true, bootConfig: config, acceptedDeviceSpecs: null as { requested: string[]; canonical: string[] } | null, busDevices: { supported: true, devices: [], error: null as string | null }, setBusDevices: vi.fn(), setMmioPolicy: vi.fn(), setBootRom: vi.fn(), clearBootRom: vi.fn() };
+  const emu = { wasmReady: true, bootConfigReady: true, bootConfig: config, acceptedDeviceSpecs: null as { requested: string[]; canonical: string[] } | null, busDevices: { supported: true, devices: [], error: null as string | null, errorFor: null as string[] | null }, setBusDevices: vi.fn(), setMmioPolicy: vi.fn(), setBootRom: vi.fn(), clearBootRom: vi.fn() };
   const session = { devices: [], mmio: "strict" as const, rom, apply: vi.fn() };
   const hook = renderHook(() => useSharedBootGate(link, emu, session));
   return { ...hook, emu, session };
@@ -111,7 +111,7 @@ it("opens a link whose devices the bridge rejects, without them, and reports why
   const { emu, result, rerender } = setup(link);
   expect(emu.setBusDevices).toHaveBeenCalledWith(link.devices);
   expect(result.current.incomingToApply).toBeUndefined();
-  emu.busDevices = { ...emu.busDevices, supported: false, error: "pico does not support bus devices" };
+  emu.busDevices = { ...emu.busDevices, supported: false, error: "pico does not support bus devices", errorFor: link.devices! };
   rerender();
   expect(result.current.incomingToApply).toBe(link);
   expect(result.current.devicesRejected).toBe("pico does not support bus devices");
@@ -125,4 +125,37 @@ it("clears earlier wiring before a plain firmware link but leaves state links al
   const state = setup({ v: 2, board: "blue-pill", state: new Uint8Array() }, config);
   expect(state.emu.setBusDevices).not.toHaveBeenCalled();
   expect(state.result.current.incomingToApply?.v).toBe(2);
+});
+
+it("asks for a link's devices even when the panel shows an earlier error", () => {
+  const link: SharedState = { v: 3, board: "blue-pill", devices: ["24c02@0x50,scl=PB6,sda=PB7"] };
+  const config: BootConfig = { mmio: "strict", bootRom: null, devices: [] };
+  const emu = { wasmReady: true, bootConfigReady: true, bootConfig: config, acceptedDeviceSpecs: null as { requested: string[]; canonical: string[] } | null, busDevices: { supported: true, devices: [], error: "unknown pin PZ9" as string | null, errorFor: ["24c02,scl=PZ9,sda=PB7"] as string[] | null }, setBusDevices: vi.fn(), setMmioPolicy: vi.fn(), setBootRom: vi.fn(), clearBootRom: vi.fn() };
+  const session = { devices: [], mmio: "strict" as const, rom: null, apply: vi.fn() };
+  const { result, rerender } = renderHook(() => useSharedBootGate(link, emu, session));
+  expect(emu.setBusDevices).toHaveBeenCalledWith(link.devices);
+  rerender();
+  expect(result.current.devicesRejected).toBeNull();
+  expect(result.current.incomingToApply).toBeUndefined();
+  emu.bootConfig = { ...config, devices: link.devices! };
+  rerender();
+  expect(result.current.incomingToApply).toBe(link);
+});
+
+it("clears the tab's earlier devices before opening a link whose devices are rejected", () => {
+  const link: SharedState = { v: 3, board: "blue-pill", devices: ["24c02,scl=PZ6,sda=PB7"] };
+  const config: BootConfig = { mmio: "strict", bootRom: null, devices: ["24c02@0x50,scl=PB6,sda=PB7"] };
+  const { emu, result, rerender } = setup(link, config);
+  expect(emu.setBusDevices).toHaveBeenLastCalledWith(link.devices);
+  emu.busDevices = { ...emu.busDevices, error: "unknown pin PZ6", errorFor: link.devices! };
+  rerender();
+  expect(result.current.devicesRejected).toBe("unknown pin PZ6");
+  expect(emu.setBusDevices).toHaveBeenLastCalledWith([]);
+  expect(result.current.incomingToApply).toBeUndefined();
+  rerender();
+  expect(emu.setBusDevices).toHaveBeenCalledTimes(2);
+  emu.bootConfig = { ...config, devices: [] };
+  rerender();
+  expect(result.current.incomingToApply).toBe(link);
+  expect(result.current.devicesRejected).toBe("unknown pin PZ6");
 });

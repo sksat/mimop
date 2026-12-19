@@ -11,7 +11,9 @@ type BootEvent = Extract<WorkerEvent, { type: "boot_config" }>;
 export function useBootChannel(send: (command: WorkerCommand) => void, session: React.RefObject<BootSession | undefined>) {
   const [bootConfig, setBootConfig] = useState<BootConfig>({ mmio: "strict", bootRom: null, devices: [] });
   const [bus, setBus] = useState<{ supported: boolean; devices: BusDeviceInfo[] }>({ supported: false, devices: [] });
-  const [deviceError, setDeviceError] = useState<string | null>(null);
+  // Keeps the rejected list with its message so a later request for other
+  // devices can tell a fresh rejection from a stale one.
+  const [deviceError, setDeviceError] = useState<{ message: string; specs: string[] } | null>(null);
   // Pairs a request with its canonical form; later config events (the reload
   // that follows the change, a restore) must not erase what was asked for.
   const [acceptedDeviceSpecs, setAcceptedDeviceSpecs] = useState<{ requested: string[]; canonical: string[] } | null>(null);
@@ -33,6 +35,7 @@ export function useBootChannel(send: (command: WorkerCommand) => void, session: 
   const init = (board: Board) => {
     awaitingInitial.current = true;
     setBootConfigReady(false);
+    setDeviceError(null);
     const saved = session.current;
     replayRemaining.current = (saved?.mmio === "lenient" ? 1 : 0) + (saved?.rom?.info.soc === boardSoc(board) ? 1 : 0);
     if (saved?.devices.length) {
@@ -77,7 +80,7 @@ export function useBootChannel(send: (command: WorkerCommand) => void, session: 
   };
 
   const acceptError = (message?: string) => {
-    if (pendingChange.current?.type === "set_bus_devices" && message) setDeviceError(message);
+    if (pendingChange.current?.type === "set_bus_devices" && message) setDeviceError({ message, specs: pendingChange.current.specs });
     if (replayRemaining.current > 0 && !pendingChange.current) {
       replayRemaining.current = 0;
       setBootConfigReady(true);
@@ -101,7 +104,7 @@ export function useBootChannel(send: (command: WorkerCommand) => void, session: 
   }, [send]);
 
   return { bootConfig, bootConfigReady, bootSettingBusy, liveBoot, mmioWarnings, bootNotice,
-    busDevices: { ...bus, error: deviceError }, acceptedDeviceSpecs,
+    busDevices: { ...bus, error: deviceError?.message ?? null, errorFor: deviceError?.specs ?? null }, acceptedDeviceSpecs,
     acceptDevices: ({ supported, devices }: Extract<WorkerEvent, { type: "bus_devices" }>) => setBus({ supported, devices }),
     init, acceptConfig, acceptError, change,
     expectsReplayAck: () => awaitingInitial.current || replayRemaining.current > 0,

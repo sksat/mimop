@@ -27,12 +27,15 @@ export function useSharedBootGate(incoming: SharedState | undefined, emu: Emulat
   const devicesRejected = deviceFailure && deviceFailure.link === incoming ? deviceFailure.message : null;
   const same = (specs: string[]) => specs.length === (targetDevices?.length ?? 0) && specs.every((spec, i) => spec === targetDevices?.[i]);
   const accepted = emu.acceptedDeviceSpecs;
-  // A rejected list opens the link without devices instead of gating it forever.
-  const devicesMatch = devicesRejected !== null || same(bootConfig.devices) ||
+  // A rejected list opens the link without devices instead of gating it
+  // forever. The bridge keeps the old wiring on rejection, so it is cleared first.
+  const devicesMatch = devicesRejected !== null ? bootConfig.devices.length === 0 : same(bootConfig.devices) ||
     (!!accepted && same(accepted.requested) && accepted.canonical.every((spec, i) => spec === bootConfig.devices[i]) && accepted.canonical.length === bootConfig.devices.length);
   const deviceError = emu.busDevices.error;
-  // Before the link opens, only the gate changes devices, so an error is its rejection.
-  if (!open && incoming && targetDevices?.length && deviceError && !devicesRejected) {
+  // Only an error for this very list is the link's rejection; one left over
+  // from the user's own panel input must not stop the gate from trying.
+  const rejectedHere = !!emu.busDevices.errorFor && same(emu.busDevices.errorFor);
+  if (!open && incoming && targetDevices?.length && deviceError && rejectedHere && !devicesRejected) {
     setDeviceFailure({ link: incoming, message: deviceError });
   }
   if (!open && emu.wasmReady && emu.bootConfigReady && devicesMatch && bootConfig.mmio === targetMmio && (bootConfig.bootRom?.sha256 ?? null) === targetRom) {
@@ -45,11 +48,12 @@ export function useSharedBootGate(incoming: SharedState | undefined, emu: Emulat
       if (sent.current !== key) { sent.current = key; command(); }
     };
     if (bootConfig.mmio !== targetMmio) return send(`mmio:${targetMmio}`, () => emu.setMmioPolicy(targetMmio));
+    if (!devicesMatch && devicesRejected !== null) return send("devices:rejected", () => emu.setBusDevices([]));
     if (!devicesMatch) return send(`devices:${JSON.stringify(targetDevices)}`, () => emu.setBusDevices(targetDevices ?? []));
     if (targetRom === null && bootConfig.bootRom !== null) return send("direct", () => emu.clearBootRom());
     const rom = session.rom;
     if (targetRom !== null && rom?.info.sha256 === targetRom) send(`rom:${targetRom}`, () => emu.setBootRom(rom.bytes));
-  }, [open, emu, bootConfig, session.rom, targetMmio, targetRom, devicesMatch, targetDevices]);
+  }, [open, emu, bootConfig, session.rom, targetMmio, targetRom, devicesMatch, devicesRejected, targetDevices]);
 
   return {
     incomingToApply: open ? incoming : undefined,
