@@ -67,6 +67,7 @@ pub trait F4Chip:
         channel: u32,
         direction: u32,
     ) -> Option<usize>;
+    fn bus_af(port: PortId, pin: usize, signal: af::BusSignal, id: u8) -> Option<u32>;
     fn usart_route(port: PortId, pin: usize, signal: af::Signal) -> Option<(UsartId, u32)>;
     fn timer_route(port: PortId, pin: usize, af: u32) -> Option<(TimId, usize)>;
 }
@@ -146,6 +147,9 @@ impl F4Chip for Stm32f411 {
         direction: u32,
     ) -> Option<usize> {
         dma_map::dma_request_usart(controller, stream, channel, direction)
+    }
+    fn bus_af(port: PortId, pin: usize, signal: af::BusSignal, id: u8) -> Option<u32> {
+        af::bus_af(port, pin, signal, id)
     }
     fn usart_route(port: PortId, pin: usize, signal: af::Signal) -> Option<(UsartId, u32)> {
         af::route(port, pin, signal)

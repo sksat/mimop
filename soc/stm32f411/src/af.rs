@@ -1,5 +1,6 @@
-//! F411 USART pin alternate functions (DS10314 Table 9).
+//! F411 pin alternate functions (DS10314 Table 9).
 use crate::{gpio::PortId, usart::UsartId};
+pub use essiun_core::bus_device::BusSignal;
 #[derive(Clone, Copy, PartialEq, Eq)]
 /// USART signal direction.
 pub enum Signal {
@@ -52,5 +53,51 @@ pub fn timer_route(port: PortId, pin: usize, af: u32) -> Option<(crate::tim::Tim
         (B, 8, 3) => Some((TimId::Ten, 0)),
         (B, 9, 3) => Some((TimId::Eleven, 0)),
         _ => None,
+    }
+}
+
+/// LQFP64 assignments common to DS10314 Table 9 and DS10693 Table 10.
+/// Instance numbers are one-based, as in the pin names.
+pub fn common_bus_af(port: PortId, pin: usize, signal: BusSignal, id: u8) -> Option<u32> {
+    use BusSignal::*;
+    use PortId::*;
+    match (port, pin, signal, id) {
+        (A, 5, Sck, 1)
+        | (B, 3, Sck, 1)
+        | (A, 6, Miso, 1)
+        | (B, 4, Miso, 1)
+        | (A, 7, Mosi, 1)
+        | (B, 5, Mosi, 1) => Some(5),
+        (B, 10 | 13, Sck, 2)
+        | (C, 7, Sck, 2)
+        | (B, 14, Miso, 2)
+        | (C, 2, Miso, 2)
+        | (B, 15, Mosi, 2)
+        | (C, 3, Mosi, 2) => Some(5),
+        (B, 3, Sck, 3)
+        | (C, 10, Sck, 3)
+        | (B, 4, Miso, 3)
+        | (C, 11, Miso, 3)
+        | (B, 5, Mosi, 3)
+        | (C, 12, Mosi, 3) => Some(6),
+        (B, 6 | 8, Scl, 1)
+        | (B, 7 | 9, Sda, 1)
+        | (B, 10, Scl, 2)
+        | (A, 8, Scl, 3)
+        | (C, 9, Sda, 3) => Some(4),
+        _ => None,
+    }
+}
+
+pub fn bus_af(port: PortId, pin: usize, signal: BusSignal, id: u8) -> Option<u32> {
+    use BusSignal::*;
+    use PortId::*;
+    match (port, pin, signal, id) {
+        (B, 12, Sck, 3) => Some(7),
+        (A, 1, Mosi, 4) => Some(5),
+        (B, 13, Sck, 4) | (A, 11, Miso, 4) => Some(6),
+        (B, 0, Sck, 5) | (A, 12, Miso, 5) | (A, 10, Mosi, 5) | (B, 8, Mosi, 5) => Some(6),
+        (B, 3 | 9, Sda, 2) | (B, 4 | 8, Sda, 3) => Some(9),
+        _ => common_bus_af(port, pin, signal, id),
     }
 }

@@ -1,5 +1,5 @@
 //! STM32F4 I2C instances in bus order.
-pub use essiun_peripheral_ip::i2c_device::{I2cDeviceModel, I2cPort};
+pub use essiun_peripheral_ip::i2c_device::{I2cDeviceModel, I2cLink, I2cPort, I2cRoute};
 pub use essiun_st_ip::i2c::*;
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum I2cId {

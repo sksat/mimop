@@ -2,7 +2,7 @@
 use crate::{bus::Stm32h743Bus, cpu::CpuState, scs::Scs, sleep::SleepState};
 use essiun_core::{board::FaultPolicy, time::Tick};
 
-pub const STM32H743_STATE_SCHEMA_VERSION: u32 = 6;
+pub const STM32H743_STATE_SCHEMA_VERSION: u32 = 7;
 
 #[derive(serde::Serialize, serde::Deserialize)]
 pub struct Stm32h743State {

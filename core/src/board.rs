@@ -680,7 +680,7 @@ impl Registers for UnimplementedRegisters {
 ///
 /// Board / register names are ASCII identifiers, but we still handle the
 /// mandatory JSON escapes so a hostile string can't split the envelope.
-fn push_json_str_escaped(out: &mut String, s: &str) {
+pub(crate) fn push_json_str_escaped(out: &mut String, s: &str) {
     for c in s.chars() {
         match c {
             '"' => out.push_str("\\\""),

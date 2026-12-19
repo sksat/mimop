@@ -201,3 +201,69 @@ fn runs_nucleo_firmware_and_checks_registers() {
     assert!(regs.status.success());
     assert!(String::from_utf8_lossy(&regs.stderr).contains("r0="));
 }
+
+#[test]
+fn bus_device_options() {
+    let run = |args: &[&str], ok: bool, expected: &str| {
+        let result = Command::new(env!("CARGO_BIN_EXE_essiun"))
+            .args(args)
+            .output()
+            .unwrap();
+        let stderr = String::from_utf8_lossy(&result.stderr);
+        assert_eq!(result.status.success(), ok, "{stderr}");
+        assert!(stderr.contains(expected), "{stderr}");
+    };
+    let spec = "24c02,scl=PB8,sda=PB9";
+    run(
+        &["run", "x", "--device", "unknown"],
+        false,
+        "unknown device model",
+    );
+    run(
+        &["check", "--load-state", "x", "--device", spec],
+        false,
+        "cannot be used with",
+    );
+    let Some(elf) = essiun_testkit::firmware::build_m4_asm(env!("CARGO_MANIFEST_DIR"), "hello")
+    else {
+        return;
+    };
+    let scratch = essiun_testkit::scratch::ScratchDir::new("cli-device");
+    let path = scratch.join("hello.elf");
+    std::fs::write(&path, elf).unwrap();
+    let path = path.to_str().unwrap();
+    run(
+        &["run", path, "--board", "pico", "--device", spec],
+        false,
+        "does not support --device",
+    );
+    run(
+        &[
+            "run",
+            path,
+            "--board",
+            "nucleo-f411re",
+            "--device",
+            "24c02,scl=PB8,sda=PA0",
+        ],
+        false,
+        "no matching I2C",
+    );
+    run(
+        &[
+            "run",
+            path,
+            "--board",
+            "nucleo-f411re",
+            "--steps",
+            "2",
+            "--verbose",
+            "--device",
+            spec,
+            "--device",
+            "spi-echo,sck=PA5,mosi=PA7",
+        ],
+        true,
+        "SPI1 routed=false",
+    );
+}

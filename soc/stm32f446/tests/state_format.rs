@@ -7,7 +7,7 @@ use essiun_stm32f446::{
 mod stm32_glue;
 
 fn check(system: &System, expected: &str) {
-    assert_eq!(STM32F446_STATE_SCHEMA_VERSION, 3);
+    assert_eq!(STM32F446_STATE_SCHEMA_VERSION, 4);
     let bytes = system.save_state().unwrap();
     let hash = firmware_fingerprint(&state_payload_bytes(&bytes).unwrap())
         .iter()
@@ -23,7 +23,7 @@ fn check(system: &System, expected: &str) {
 fn default_payload_hash() {
     check(
         &System::new(None),
-        "3edbd611f87a5bd45ccc8e90eea60dab4d4c120cb71ad4148fa6c051a62ade5f",
+        "fd8892a8c33d2e11b9d180b063000e681a219b6508f6b8a8dce7a1e708c07c45",
     );
 }
 
@@ -39,7 +39,7 @@ fn exercised_payload_hash() {
     system.run_until(essiun_core::time::Tick(100));
     check(
         &system,
-        "cfbd2151aac2e08b82a1b1d5932c2af7718d218dd5e8b74d742bc4ef1150b175",
+        "35052d98891a3cbb6c0c77120b10f17c43c299231ed2a9fbbd2adb385b9f7846",
     );
 }
 
@@ -74,7 +74,7 @@ fn lenient_payload_hash() {
     );
     check(
         &system,
-        "583e1b9c41dbfdd12f6e23db740a9be492f31f25239e3617410714cea7ba678e",
+        "3b53b184dc7277a05a702b67edffd40005077e45d3000f92df0eab5c41a094a2",
     );
 }
 
@@ -112,6 +112,6 @@ fn glue_payload_hash() {
     assert_eq!(scs.nvic_priority[71], 0xb0);
     check(
         &system,
-        "91729a0f612bf6f47b16a1f13846f4dbb99f0ec33312332fc97ab8838782f78d",
+        "f0dabb4dd408044e4ba433c0e7984e856ebdc8b3772fae61093f4ddc06e515ca",
     );
 }

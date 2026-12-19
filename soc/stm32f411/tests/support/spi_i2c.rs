@@ -381,3 +381,70 @@ fn floating_cs_is_released_until_driven_low() {
         assert_eq!(b.spi_port(SpiId::One).devices()[0].selected, selected);
     }
 }
+
+#[test]
+fn routed_spi_frame_boundary() {
+    use PortId::{A, B};
+    use essiun_core::{bus_device::BusSignal::*, state::RestoreState};
+    for (pin, signal) in [(3, Sck), (4, Miso), (5, Mosi)] {
+        assert_eq!(Chip::bus_af(B, pin, signal, 1), Some(5));
+        assert_eq!(Chip::bus_af(B, pin, signal, 3), Some(6));
+    }
+    let mut b = Bus::new(None);
+    w(&mut b, RCC + 48, 1);
+    w(&mut b, RCC + 68, 4096);
+    w(&mut b, PA, 0xa800);
+    w(&mut b, PA + 32, 0x66600000);
+    b.attach_spi_device_routed(
+        SpiId::One,
+        SpiDeviceModel::Loopback,
+        None,
+        ((A, 5), Some((A, 7)), Some((A, 6))),
+    );
+    let linked = |b: &Bus| b.spi_port(SpiId::One).devices()[0].links.sck;
+    assert!(!linked(&b));
+    w(&mut b, PA + 32, 0x55500000);
+    assert!(linked(&b));
+    b.rebuild_caches();
+    assert!(linked(&b));
+    w(&mut b, SPI, 0x354);
+    w(&mut b, SPI + 12, 0xab);
+    b.set_now(Tick(64));
+    w(&mut b, PA, 0);
+    assert!(!linked(&b));
+    assert_eq!(r(&mut b, SPI + 12), 0xab);
+    w(&mut b, PA, 0xa800);
+    assert!(linked(&b));
+    w(&mut b, RCC + 16, 1);
+    assert!(!linked(&b));
+}
+
+#[test]
+fn routed_i2c_restore_and_reset() {
+    use essiun_core::state::SaveState;
+    let mut sys = System::new(None);
+    sys.bus_mut()
+        .load_flash(0, &[0, 0, 2, 32, 9, 0, 0, 8, 254, 231]);
+    sys.reset().unwrap();
+    let pb = PA + 0x400;
+    w(sys.bus_mut(), RCC + 48, 2);
+    w(sys.bus_mut(), pb, 0xa0000);
+    w(sys.bus_mut(), pb + 36, 0x44);
+    sys.attach_i2c_device_routed(
+        I2cId::One,
+        I2cDeviceModel::register_file(0x50),
+        ((PortId::B, 8), (PortId::B, 9)),
+    );
+    let linked = |s: &System| s.i2c_port(I2cId::One).routes()[0].linked;
+    assert!(linked(&sys));
+    let saved = sys.save_state().unwrap();
+    let mut restored = System::new(None);
+    restored.restore_state(&saved).unwrap();
+    assert!(linked(&restored));
+    w(restored.bus_mut(), pb + 36, 0x45);
+    assert!(!linked(&restored));
+    w(restored.bus_mut(), pb + 36, 0x44);
+    assert!(linked(&restored));
+    restored.reset().unwrap();
+    assert!(!linked(&restored));
+}

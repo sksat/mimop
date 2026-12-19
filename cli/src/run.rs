@@ -154,6 +154,17 @@ pub struct RunArgs {
     #[arg(long, value_name = "FILE")]
     pub load_state: Option<PathBuf>,
 
+    /// Attach a pin-routed SPI or I2C device (repeatable, Nucleo-F411RE/F446RE).
+    /// Use w25q16,sck=PA5,miso=PA6,mosi=PA7,cs=PB6 or 24c02@0x50,scl=PB8,sda=PB9.
+    /// Add spi=N or i2c=N for ambiguous pins. Saved states include their devices.
+    #[arg(
+        long,
+        value_name = "SPEC",
+        conflicts_with = "load_state",
+        value_parser = clap::value_parser!(essiun_core::bus_device::BusDeviceSpec)
+    )]
+    pub device: Vec<essiun_core::bus_device::BusDeviceSpec>,
+
     /// Board to emulate
     #[arg(long, value_enum)]
     pub board: Option<Board>,
@@ -1437,6 +1448,9 @@ pub fn execute(args: &RunArgs) -> Result<Execution, String> {
         let path = args.firmware.as_ref().ok_or("firmware file is required")?;
         std::fs::read(path).map_err(|e| format!("failed to read {}: {e}", path.display()))?
     };
+    if !args.device.is_empty() && !sys.bus_device_support() {
+        return Err(format!("{} does not support --device", board_id(board)));
+    }
     let mut collector = if observed_requested(args) {
         if !is_elf(&data) {
             return Err("coverage/profile output requires ELF firmware; raw binary, UF2, and Intel HEX are unsupported".into());
@@ -1536,6 +1550,19 @@ pub fn execute(args: &RunArgs) -> Result<Execution, String> {
     if args.load_state.is_none() {
         CliBoard::load_firmware(&mut *sys, &data, args)?;
         sys.set_firmware_fingerprint(Some(essiun_core::state::firmware_fingerprint(&data)));
+    }
+
+    for spec in &args.device {
+        sys.attach_bus_device(spec)
+            .map_err(|e| format!("--device {spec}: {e}"))?;
+    }
+    if args.verbose {
+        for d in sys.bus_devices() {
+            eprintln!(
+                "device {}: {} routed={} {}",
+                d.index, d.instance, d.routed, d.spec
+            );
+        }
     }
 
     // Fault policy after loading (a reload must not reset it; RP2350

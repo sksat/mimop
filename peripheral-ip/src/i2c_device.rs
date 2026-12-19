@@ -166,17 +166,62 @@ impl I2cDevice for I2cDeviceModel {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct I2cRoute {
+    pub scl: u16,
+    pub sda: u16,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct I2cLink {
+    pub route: Option<I2cRoute>,
+    pub linked: bool,
+}
+
 /// Attachment order breaks ties for duplicate addresses.
 #[derive(Default, Clone, Debug, Serialize, Deserialize)]
 pub struct I2cPort {
     devices: Vec<I2cDeviceModel>,
+    // Parallel to devices so callers can still borrow a slice of models.
+    routes: Vec<I2cLink>,
+    has_routes: bool,
     active: Option<usize>,
 }
 impl I2cPort {
     pub fn attach(&mut self, d: I2cDeviceModel) -> usize {
+        self.add(d, None)
+    }
+    pub fn attach_routed(&mut self, d: I2cDeviceModel, route: I2cRoute) -> usize {
+        self.add(d, Some(route))
+    }
+    fn add(&mut self, d: I2cDeviceModel, route: Option<I2cRoute>) -> usize {
+        self.has_routes |= route.is_some();
+        self.routes.push(I2cLink {
+            route,
+            linked: route.is_none(),
+        });
         self.devices.push(d);
         self.devices.len() - 1
     }
+    pub fn routes(&self) -> &[I2cLink] {
+        &self.routes
+    }
+    pub fn has_routes(&self) -> bool {
+        self.has_routes
+    }
+
+    /// Losing either pad aborts the transaction even if reconnected before STOP.
+    pub fn refresh_links(&mut self, mut f: impl FnMut(&I2cRoute) -> bool) {
+        for link in &mut self.routes {
+            if let Some(route) = &link.route {
+                link.linked = f(route);
+            }
+        }
+        if self.active.is_some_and(|i| !self.routes[i].linked) {
+            self.active = None;
+        }
+    }
+
     pub fn devices(&self) -> &[I2cDeviceModel] {
         &self.devices
     }
@@ -196,7 +241,11 @@ impl I2cPort {
         self.active = None;
     }
     pub fn address(&mut self, addr7: u8, _read: bool) -> bool {
-        self.active = self.devices.iter().position(|d| d.address() == addr7);
+        self.active = self
+            .devices
+            .iter()
+            .zip(&self.routes)
+            .position(|(d, link)| link.linked && d.address() == addr7);
         if let Some(d) = self.target() {
             d.start();
             true
@@ -250,7 +299,14 @@ impl essiun_core::state::RestoreState for I2cPort {
                     I2cDeviceModel::RegisterFile { .. } => true,
                 }
         });
-        if valid && self.active.is_none_or(|i| i < self.devices.len()) {
+        if valid
+            && self.routes.len() == self.devices.len()
+            && self.has_routes == self.routes.iter().any(|l| l.route.is_some())
+            && self.routes.iter().all(|l| l.route.is_some() || l.linked)
+            && self
+                .active
+                .is_none_or(|i| self.routes.get(i).is_some_and(|l| l.linked))
+        {
             Ok(())
         } else {
             Err(essiun_core::state::StateError::InvalidState(
@@ -264,6 +320,43 @@ impl essiun_core::state::RestoreState for I2cPort {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn lost_link_aborts_page_even_if_restored_before_stop() {
+        use essiun_core::state::RestoreState;
+        let mut p = I2cPort::default();
+        p.attach_routed(
+            I2cDeviceModel::eeprom24(80, 256, 8, 1),
+            I2cRoute { scl: 1, sda: 2 },
+        );
+        assert!(p.has_routes());
+        assert!(!p.address(80, false));
+        p.refresh_links(|_| true);
+        p.start();
+        assert!(p.address(80, false));
+        assert!(p.write(7) && p.write(42));
+        p.refresh_links(|_| false);
+        assert!(!p.write(43));
+        assert_eq!(p.read(), 255);
+        p.refresh_links(|_| true);
+        assert!(!p.write(44));
+        p.stop();
+        p.start();
+        assert!(p.address(80, false));
+        assert!(p.write(7));
+        p.start();
+        assert!(p.address(80, true));
+        assert_eq!(p.read(), 255);
+        p.stop();
+        let i = p.attach(I2cDeviceModel::register_file(80));
+        p.refresh_links(|_| false);
+        assert!(p.address(80, true));
+        assert_eq!(p.read(), 0);
+        p.validate_restored().unwrap();
+        p.routes[i].linked = false;
+        assert!(p.validate_restored().is_err());
+    }
+
     #[test]
     fn routing_and_register_wrap() {
         let mut p = I2cPort::default();

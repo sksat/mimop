@@ -8,7 +8,7 @@ use essiun_nucleo_f411re::NucleoProfile;
 use essiun_nucleo_f446re::{NucleoF446re, NucleoF446reSystem as Board};
 
 fn check(board: &Board, expected: &str) {
-    assert_eq!(NucleoF446re::SCHEMA_VERSION, 3);
+    assert_eq!(NucleoF446re::SCHEMA_VERSION, 4);
     let bytes = board.save_state().unwrap();
     let hash = firmware_fingerprint(&state_payload_bytes(&bytes).unwrap())
         .iter()
@@ -24,7 +24,7 @@ fn check(board: &Board, expected: &str) {
 fn default_payload_hash() {
     check(
         &Board::new(),
-        "de63b59d9a32985794821ea3688d2fd8d948cebf4c9a2a1dd93e08e354315753",
+        "68d95f05a0a86d312f7ccfd5373fd9c8a1335e875eff38d03d16cf21f04d2b11",
     );
 }
 
@@ -65,7 +65,7 @@ fn exercised_payload_round_trips_and_continues() {
     assert!(board.snapshot().tim[1].output(0).is_some());
     check(
         &board,
-        "9073ab163c7466174ca429c43f675c43bdae1ec0bb86fee26314550094ecc359",
+        "8a77d506848823b7c907dd65cd8179f99e31513dcc4d537f17e072d5603d387a",
     );
     let bytes = board.save_state().unwrap();
     let mut restored = Board::new();

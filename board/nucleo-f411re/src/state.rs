@@ -14,6 +14,7 @@ struct NucleoState<S> {
     host_adc: [Option<u32>; 16],
     button_pressed: bool,
     next_rx_start: u64,
+    devices: Vec<(essiun_core::bus_device::BusDeviceSpec, u8)>,
 }
 
 impl<B: NucleoProfile> SaveState for Nucleo64F4<B> {
@@ -25,6 +26,7 @@ impl<B: NucleoProfile> SaveState for Nucleo64F4<B> {
             host_adc,
             button_pressed,
             next_rx_start,
+            devices,
         } = self;
         encode_state_with(
             essiun_core::state::StateMeta {
@@ -40,6 +42,7 @@ impl<B: NucleoProfile> SaveState for Nucleo64F4<B> {
                 host_adc: *host_adc,
                 button_pressed: *button_pressed,
                 next_rx_start: *next_rx_start,
+                devices: devices.clone(),
             },
             codec,
         )
@@ -51,7 +54,8 @@ impl<B: NucleoProfile> SaveState for Nucleo64F4<B> {
             return Err(StateError::InvalidState("Nucleo ADC host input".into()));
         }
         let system = Stm32f4System::<B::Chip>::from_state(state.soc)?;
-        *self = Self {
+        let restored = Self {
+            devices: state.devices,
             firmware_fingerprint: header.firmware_fingerprint,
             system,
             host_adc: state.host_adc,
@@ -62,6 +66,10 @@ impl<B: NucleoProfile> SaveState for Nucleo64F4<B> {
             button_pressed: state.button_pressed,
             next_rx_start: state.next_rx_start,
         };
+        restored
+            .validate_devices()
+            .map_err(StateError::InvalidState)?;
+        *self = restored;
         Ok(())
     }
 }
@@ -82,8 +90,25 @@ mod format_tests {
     use essiun_core::state::{firmware_fingerprint, state_payload_bytes};
 
     #[test]
+    fn inconsistent_device_state_is_rejected_atomically() {
+        use essiun_core::board_io::BoardInput;
+        let mut source = NucleoF411reSystem::new();
+        source
+            .attach_bus_device(&"24c02,scl=PB8,sda=PB9".parse().unwrap())
+            .unwrap();
+        let mut target = source.fork().unwrap();
+        let before = target.save_state().unwrap();
+        source.devices[0].0.address = Some(0x51);
+        assert!(matches!(
+            target.restore_state(&source.save_state().unwrap()),
+            Err(StateError::InvalidState(_))
+        ));
+        assert!(before == target.save_state().unwrap());
+    }
+
+    #[test]
     fn default_payload_hash() {
-        assert_eq!(NucleoF411re::SCHEMA_VERSION, 4);
+        assert_eq!(NucleoF411re::SCHEMA_VERSION, 5);
         let bytes = NucleoF411reSystem::new().save_state().unwrap();
         let payload = state_payload_bytes(&bytes).unwrap();
         let hash = firmware_fingerprint(&payload)
@@ -91,7 +116,7 @@ mod format_tests {
             .map(|b| format!("{b:02x}"))
             .collect::<String>();
         assert_eq!(
-            hash, "32516a78caf12b04a9a1542f2f6647354999fa2bb2e2821bcdb50267ee2c49ba",
+            hash, "70073bb962819bd9bf52218499831a87d76cd299f018c4b37276162e47f29b4e",
             "the saved-state payload changed. If the layout (fields, order, types) changed, bump SCHEMA_VERSION; then update this hash."
         );
     }

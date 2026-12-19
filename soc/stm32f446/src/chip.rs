@@ -126,6 +126,17 @@ impl F4Chip for Stm32f446 {
         }
         dma_map::dma_request_usart(controller, stream, channel, direction)
     }
+    fn bus_af(port: PortId, pin: usize, signal: af::BusSignal, id: u8) -> Option<u32> {
+        // DS10693 Table 10, LQFP64.
+        use PortId::*;
+        use af::BusSignal::*;
+        match (port, pin, signal, id) {
+            (A, 9, Sck, 2) | (C, 1, Mosi, 3) => Some(5),
+            (B, 0 | 2, Mosi, 3) | (C, 1, Mosi, 2) => Some(7),
+            (B, 3, Sda, 2) | (C, 12, Sda, 2) | (B, 4, Sda, 3) => Some(4),
+            _ => af::common_bus_af(port, pin, signal, id),
+        }
+    }
     // GPIO-STM32F446_gpio_v1_0_Modes.xml describes the die, including unbonded pads.
     fn usart_route(port: PortId, pin: usize, signal: Signal) -> Option<(UsartId, u32)> {
         match (port, pin) {

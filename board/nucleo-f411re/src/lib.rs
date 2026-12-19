@@ -8,7 +8,9 @@
 //! GPIO snapshots use MCU pin numbering: PA0–15 = 0–15, PB = 16–31,
 //! PC = 32–47, PD = 48–63. Ports E and H do not fit the `u64` snapshot and
 //! are left out of the board input and signal APIs.
+mod devices;
 pub mod state;
+use essiun_core::bus_device::{BusDeviceInfo, BusDeviceSpec};
 
 use essiun_core::assert_dsl::MemWidth;
 use essiun_core::board::{
@@ -44,7 +46,7 @@ pub struct NucleoF411re;
 impl NucleoProfile for NucleoF411re {
     type Chip = Stm32f411;
     const ID: &'static str = "nucleo-f411re";
-    const SCHEMA_VERSION: u32 = 4;
+    const SCHEMA_VERSION: u32 = 5;
 }
 
 pub type NucleoF411reSystem = Nucleo64F4<NucleoF411re>;
@@ -54,6 +56,7 @@ pub type NucleoF411reSystem = Nucleo64F4<NucleoF411re>;
 /// and solder bridges, so the model does not assume an external oscillator.
 pub struct Nucleo64F4<B: NucleoProfile> {
     system: Stm32f4System<B::Chip>,
+    devices: Vec<(BusDeviceSpec, u8)>,
     host_drive: GpioDrive,
     host_adc: [Option<u32>; 16],
     button_pressed: bool,
@@ -101,6 +104,7 @@ impl<B: NucleoProfile> Nucleo64F4<B> {
     pub fn new() -> Self {
         let mut board = Self {
             system: Stm32f4System::new(None),
+            devices: Vec::new(),
             host_drive: GpioDrive::default(),
             host_adc: [None; 16],
             button_pressed: false,
@@ -201,6 +205,7 @@ impl<B: NucleoProfile> BoardSystem for Nucleo64F4<B> {
         let policy = self.system.fault_policy();
         let mmio_policy = self.system.mmio_policy();
         self.system = Stm32f4System::new(None);
+        self.devices.clear();
         self.system.set_fault_policy(policy);
         self.system.set_mmio_policy(mmio_policy);
         self.next_rx_start = 0;
@@ -425,6 +430,18 @@ impl<B: NucleoProfile> Nucleo64F4<B> {
     }
 }
 impl<B: NucleoProfile> BoardInput for Nucleo64F4<B> {
+    fn bus_device_support(&self) -> bool {
+        true
+    }
+    fn attach_bus_device(&mut self, spec: &BusDeviceSpec) -> Result<usize, InputError> {
+        self.attach_device(spec)
+            .map_err(InputError::InvalidArgument)
+    }
+    fn bus_devices(&self) -> Vec<BusDeviceInfo> {
+        (0..self.devices.len())
+            .map(|i| self.device_info(i))
+            .collect()
+    }
     fn fault_capabilities(&self) -> essiun_core::fault::FaultCapabilities {
         use essiun_core::fault::UartLineError::{Break, Framing, Noise, Parity};
         essiun_core::fault::FaultCapabilities {

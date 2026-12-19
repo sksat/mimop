@@ -100,16 +100,42 @@ impl SpiDevice for SpiDeviceModel {
     }
 }
 
+/// SoC-local pad keys (port * 16 + pin on STM32).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SpiRoute {
+    pub sck: u16,
+    pub mosi: Option<u16>,
+    pub miso: Option<u16>,
+}
+
+#[derive(Default, Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SpiLinks {
+    pub sck: bool,
+    pub mosi: bool,
+    pub miso: bool,
+}
+
+impl SpiLinks {
+    pub const ALL: Self = Self {
+        sck: true,
+        mosi: true,
+        miso: true,
+    };
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Attachment {
     pub model: SpiDeviceModel,
     pub cs: Option<u16>,
     pub selected: bool,
+    pub route: Option<SpiRoute>,
+    pub links: SpiLinks,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct SpiPort {
     devices: Vec<Attachment>,
+    has_routes: bool,
     pub idle_miso: u16,
     /// Number of frames with multiple drivers. Contention resolves by wired AND.
     pub conflicts: u64,
@@ -119,6 +145,7 @@ impl Default for SpiPort {
     fn default() -> Self {
         Self {
             devices: Vec::new(),
+            has_routes: false,
             idle_miso: u16::MAX,
             conflicts: 0,
         }
@@ -127,7 +154,26 @@ impl Default for SpiPort {
 
 impl SpiPort {
     /// An absent CS means permanently selected. Pin keys are local to the SoC.
-    pub fn attach(&mut self, mut model: SpiDeviceModel, cs: Option<u16>) -> usize {
+    pub fn attach(&mut self, model: SpiDeviceModel, cs: Option<u16>) -> usize {
+        self.add(model, cs, None)
+    }
+
+    pub fn attach_routed(
+        &mut self,
+        model: SpiDeviceModel,
+        cs: Option<u16>,
+        route: SpiRoute,
+    ) -> usize {
+        self.add(model, cs, Some(route))
+    }
+
+    fn add(
+        &mut self,
+        mut model: SpiDeviceModel,
+        cs: Option<u16>,
+        route: Option<SpiRoute>,
+    ) -> usize {
+        self.has_routes |= route.is_some();
         let selected = cs.is_none();
         model.select(selected);
         let i = self.devices.len();
@@ -135,8 +181,29 @@ impl SpiPort {
             model,
             cs,
             selected,
+            route,
+            links: if route.is_some() {
+                SpiLinks::default()
+            } else {
+                SpiLinks::ALL
+            },
         });
         i
+    }
+
+    pub fn has_routes(&self) -> bool {
+        self.has_routes
+    }
+
+    /// Sync through the route change tick before updating the links.
+    pub fn refresh_links(&mut self, mut f: impl FnMut(&SpiRoute) -> SpiLinks) {
+        for d in &mut self.devices {
+            if let Some(route) = &d.route {
+                d.links = f(route);
+                d.links.mosi &= route.mosi.is_some();
+                d.links.miso &= route.miso.is_some();
+            }
+        }
     }
 
     pub fn devices(&self) -> &[Attachment] {
@@ -164,9 +231,13 @@ impl SpiPort {
         let mut drivers = 0;
         let mut result = mask(bits);
         for d in &mut self.devices {
-            if d.selected {
-                drivers += 1;
-                result &= d.model.exchange(mosi, bits);
+            if d.selected && d.links.sck {
+                let input = if d.links.mosi { mosi } else { u16::MAX };
+                let output = d.model.exchange(input, bits);
+                if d.links.miso {
+                    drivers += 1;
+                    result &= output;
+                }
             }
         }
         if drivers > 1 {
@@ -204,8 +275,21 @@ impl RestoreState for SpiDeviceModel {
 
 impl RestoreState for SpiPort {
     fn validate_restored(&self) -> Result<(), StateError> {
+        if self.has_routes != self.devices.iter().any(|d| d.route.is_some()) {
+            return Err(StateError::InvalidState("SPI route cache".into()));
+        }
         for d in &self.devices {
             d.model.validate_restored()?;
+            let valid_links = match d.route {
+                None => d.links == SpiLinks::ALL,
+                Some(route) => {
+                    (!d.links.mosi || route.mosi.is_some())
+                        && (!d.links.miso || route.miso.is_some())
+                }
+            };
+            if !valid_links {
+                return Err(StateError::InvalidState("SPI links".into()));
+            }
             if (d.cs.is_none() && !d.selected)
                 || match &d.model {
                     SpiDeviceModel::Nor { flash, .. } => flash.selected() != d.selected,
@@ -227,6 +311,49 @@ impl RestoreState for SpiPort {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn routed_lines() {
+        let mut p = SpiPort {
+            idle_miso: 0x55,
+            ..Default::default()
+        };
+        let route = SpiRoute {
+            sck: 1,
+            mosi: Some(2),
+            miso: Some(3),
+        };
+        p.attach_routed(SpiDeviceModel::echo(), None, route);
+        assert!(p.has_routes());
+        assert_eq!(p.exchange(42, 8), 0x55);
+        p.refresh_links(|_| SpiLinks {
+            sck: true,
+            mosi: false,
+            miso: true,
+        });
+        assert_eq!(p.exchange(42, 8), 0);
+        assert_eq!(p.exchange(42, 8), 255);
+        p.refresh_links(|_| SpiLinks {
+            sck: true,
+            mosi: true,
+            miso: false,
+        });
+        assert_eq!(p.exchange(42, 8), 0x55);
+        p.refresh_links(|_| SpiLinks::ALL);
+        assert_eq!(p.exchange(12, 8), 42);
+        let i = p.attach(SpiDeviceModel::Loopback, None);
+        p.refresh_links(|_| SpiLinks {
+            sck: true,
+            mosi: true,
+            miso: false,
+        });
+        assert_eq!(p.exchange(13, 8), 13);
+        assert_eq!(p.conflicts, 0);
+        p.validate_restored().unwrap();
+        p.devices[i].links.sck = false;
+        assert!(p.validate_restored().is_err());
+    }
+
     #[test]
     fn selection_and_contention() {
         let mut port = SpiPort::default();

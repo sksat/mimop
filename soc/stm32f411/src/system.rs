@@ -840,6 +840,23 @@ impl<C: F4Chip> Stm32f4System<C> {
     ) -> usize {
         self.bus.attach_spi_device(id, model, cs)
     }
+    pub fn attach_spi_device_routed(
+        &mut self,
+        id: crate::spi::SpiId,
+        model: crate::spi::SpiDeviceModel,
+        cs: Option<crate::gpio::Pad>,
+        pads: crate::spi::SpiPads,
+    ) -> usize {
+        self.bus.attach_spi_device_routed(id, model, cs, pads)
+    }
+    pub fn attach_i2c_device_routed(
+        &mut self,
+        id: crate::i2c::I2cId,
+        model: crate::i2c::I2cDeviceModel,
+        pads: (crate::gpio::Pad, crate::gpio::Pad),
+    ) -> usize {
+        self.bus.attach_i2c_device_routed(id, model, pads)
+    }
     pub fn spi_port(&self, id: crate::spi::SpiId) -> &crate::spi::SpiPort {
         self.bus.spi_port(id)
     }

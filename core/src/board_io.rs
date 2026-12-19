@@ -1,3 +1,4 @@
+use crate::bus_device::{BusDeviceInfo, BusDeviceSpec};
 use crate::fault::{Fault, FaultCapabilities};
 use std::fmt;
 
@@ -43,6 +44,16 @@ impl std::error::Error for InputError {}
 
 /// Host stimuli applied at the current virtual tick and visible to the next instruction.
 pub trait BoardInput {
+    /// Whether `attach_bus_device` is supported.
+    fn bus_device_support(&self) -> bool {
+        false
+    }
+    fn attach_bus_device(&mut self, _spec: &BusDeviceSpec) -> Result<usize, InputError> {
+        Err(InputError::Unsupported("SPI/I2C devices".into()))
+    }
+    fn bus_devices(&self) -> Vec<BusDeviceInfo> {
+        Vec::new()
+    }
     fn fault_capabilities(&self) -> FaultCapabilities {
         FaultCapabilities::default()
     }
@@ -138,6 +149,13 @@ mod tests {
     #[test]
     fn defaults_are_non_capable_and_names_are_mcu_numbers() {
         let mut board = Dummy;
+        assert!(!board.bus_device_support());
+        assert!(board.bus_devices().is_empty());
+        let spec = "spi-echo,sck=A,miso=B".parse().unwrap();
+        assert_eq!(
+            board.attach_bus_device(&spec),
+            Err(InputError::Unsupported("SPI/I2C devices".into()))
+        );
         assert_eq!(board.input_capabilities(), InputCapabilities::default());
         assert!(matches!(
             board.drive_gpio(0, Some(true)),

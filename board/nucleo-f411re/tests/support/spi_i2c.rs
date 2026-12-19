@@ -1,4 +1,6 @@
-use essiun_core::{board::BoardSystem, bus::BusAccessor, state::SaveState, time::Tick};
+use essiun_core::{
+    board::BoardSystem, board_io::BoardInput, bus::BusAccessor, state::SaveState, time::Tick,
+};
 
 // Reset HSI, APB dividers of one. Each I2C byte includes its ACK clock.
 const FRAME: u64 = 8 * 8;
@@ -151,4 +153,91 @@ fn serial_firmware() {
     ] {
         assert!(state == reference);
     }
+}
+
+#[test]
+fn device_resolution() {
+    let mut b = Board::new();
+    assert!(b.bus_device_support());
+    for spec in [
+        "spi-regs,sck=PA5,mosi=PB15",
+        "spi-regs,sck=PA5,mosi=PA7,spi=3",
+        "spi-regs,sck=LD2,mosi=PA7,cs=PA5",
+        "spi-regs,sck=PA5,mosi=PA7,cs=PB11",
+        "24c02,scl=PB8,sda=PD0",
+    ] {
+        assert!(
+            b.attach_bus_device(&spec.parse().unwrap()).is_err(),
+            "{spec}"
+        );
+    }
+    let ambiguous = "spi-regs,sck=PB3,miso=PB4,mosi=PB5";
+    let err = b
+        .attach_bus_device(&ambiguous.parse().unwrap())
+        .unwrap_err()
+        .to_string();
+    assert!(
+        err.contains("SPI1 (AF5)") && err.contains("SPI3 (AF6)"),
+        "{err}"
+    );
+    b.attach_bus_device(&format!("{ambiguous},spi=3").parse().unwrap())
+        .unwrap();
+    assert_eq!(b.bus_devices()[0].instance, "SPI3");
+    b.attach_bus_device(&"spi-echo,sck=LD2,mosi=PA7,cs=A0".parse().unwrap())
+        .unwrap();
+    assert_eq!(
+        b.bus_devices()[1].spec.to_string(),
+        "spi-echo,sck=PA5,mosi=PA7,cs=PA0"
+    );
+    assert!(
+        b.attach_bus_device(&"spi-loopback,sck=PA5,miso=PA6,cs=PA0".parse().unwrap())
+            .is_err()
+    );
+    b.attach_spi_device(SpiId::One, SpiDeviceModel::Loopback, None);
+    b.attach_bus_device(&"spi-loopback,sck=PA5,miso=PA6,cs=PD2".parse().unwrap())
+        .unwrap();
+    b.attach_bus_device(&"i2c-regs@0x3c,scl=PB8,sda=PB9".parse().unwrap())
+        .unwrap();
+    assert_eq!(b.fork().unwrap().bus_devices(), b.bus_devices());
+}
+
+#[test]
+fn pin_routed_firmware() {
+    let Some(elf) = essiun_testkit::firmware::build_m4_asm(
+        concat!(env!("CARGO_MANIFEST_DIR"), "/../nucleo-f411re"),
+        "routed",
+    ) else {
+        return;
+    };
+    let run = |wrong: bool, restore: bool| {
+        let mut b = Board::new();
+        b.load_elf(&elf).unwrap();
+        for spec in [
+            "spi-regs,sck=PA5,miso=PA6,mosi=PA7,cs=PB6",
+            "24c02,scl=PB8,sda=PB9",
+        ] {
+            b.attach_bus_device(&spec.parse().unwrap()).unwrap();
+        }
+        b.soc_mut().cpu_write32(0x20000004, wrong as u32).unwrap();
+        b.run_until(Tick(3500));
+        if restore {
+            b = b.fork().unwrap();
+        }
+        b.run_until(Tick(30000));
+        assert!(!b.is_halted(), "{:?}", b.halt_reason());
+        let devices = b.bus_devices();
+        assert_eq!(devices.len(), 2);
+        assert_eq!(devices[0].selected, Some(false));
+        assert!(devices.iter().all(|d| d.routed != wrong));
+        let result = b.soc_mut().bus_mut().read32(&(), 0x20000000).unwrap();
+        assert_eq!(result, if wrong { 0x01ff } else { 0x2a0b });
+        let SpiDeviceModel::RegisterFile { regs, .. } = &b.spi_port(SpiId::One).devices()[0].model
+        else {
+            panic!()
+        };
+        assert_eq!(regs[0][0], if wrong { 0 } else { 11 });
+        b.save_state().unwrap()
+    };
+    run(true, false);
+    assert!(run(false, false) == run(false, true));
 }

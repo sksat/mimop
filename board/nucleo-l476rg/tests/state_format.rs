@@ -6,13 +6,13 @@ fn default_header_and_payload_hash() {
     let bytes = NucleoL476rgSystem::new().save_state().unwrap();
     let header = peek_state_header(&bytes).unwrap();
     assert_eq!(header.id, "nucleo-l476rg");
-    assert_eq!(header.schema_version, 2);
+    assert_eq!(header.schema_version, 3);
     let hash = firmware_fingerprint(&state_payload_bytes(&bytes).unwrap())
         .iter()
         .map(|byte| format!("{byte:02x}"))
         .collect::<String>();
     assert_eq!(
-        hash, "1d5b668701977426fac2021c6d6f807d91eefb6b8bd82850ee74dc51d9ce6dd0",
+        hash, "29648f174ae6b709b97e59e1b7b12fb5f3f0472b43fb08a961b729f553f65ed0",
         "payload layout changed; bump board schema before updating this hash"
     );
 }

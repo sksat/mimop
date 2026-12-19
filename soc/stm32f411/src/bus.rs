@@ -310,6 +310,9 @@ impl<C: F4Chip> Drop for GpioMut<'_, C> {
             port.config(crate::gpio::reg::AFRL),
             port.config(crate::gpio::reg::AFRH),
         ];
+        if routing_after != self.routing_before {
+            self.bus.reroute_ports();
+        }
         if let Some(before) = self.cs_levels_before {
             let after = self.bus.gpio[self.index].cs_levels();
             self.bus.ports.update_cs(self.index, before ^ after, after);
@@ -402,6 +405,7 @@ impl<C: F4Chip> Stm32f4Bus<C> {
                 .all(|(timer, id)| timer.valid_saved_state(id))
             && self.usart.iter().all(Usart::valid_saved_state)
             && self.dma.iter().all(Dma::valid_saved_state)
+            && self.ports.valid_instances::<C>()
             && self.adc.valid_saved_state()
     }
     fn refresh_cs(&mut self) {
@@ -622,6 +626,7 @@ impl<C: F4Chip> Stm32f4Bus<C> {
             fresh.usart[id.index()].inherit_wire_input(&mut self.usart[id.index()]);
         }
         fresh.ports.inherit(&mut self.ports);
+        fresh.refresh_links();
         fresh.refresh_cs();
         fresh.invalidate_serial_deadline();
         fresh.set_now(now);
@@ -978,30 +983,20 @@ impl<C: F4Chip> Stm32f4Bus<C> {
 
     fn routed(&self, port: PortId, pin: usize, signal: crate::af::Signal) -> Option<UsartId> {
         let (id, af) = C::usart_route(port, pin, signal)?;
-        let gpio = &self.gpio[port.index()];
-        if (gpio.config(crate::gpio::reg::MODER) >> (pin * 2)) & 3 != 2 {
+        (Self::pad_af(&self.gpio[port.index()], pin) == Some(af)).then_some(id)
+    }
+
+    fn pad_af(gpio: &GpioPort, pin: usize) -> Option<u32> {
+        use crate::gpio::reg::*;
+        if gpio.config(MODER) >> (pin * 2) & 3 != 2 {
             return None;
         }
-        let offset = if pin < 8 {
-            crate::gpio::reg::AFRL
-        } else {
-            crate::gpio::reg::AFRH
-        };
-        ((gpio.config(offset) >> ((pin % 8) * 4)) & 15 == af).then_some(id)
+        let offset = if pin < 8 { AFRL } else { AFRH };
+        Some(gpio.config(offset) >> ((pin % 8) * 4) & 15)
     }
 
     fn routed_timer(&self, port: PortId, pin: usize) -> Option<(TimId, usize)> {
-        let gpio = &self.gpio[port.index()];
-        if (gpio.config(crate::gpio::reg::MODER) >> (pin * 2)) & 3 != 2 {
-            return None;
-        }
-        let offset = if pin < 8 {
-            crate::gpio::reg::AFRL
-        } else {
-            crate::gpio::reg::AFRH
-        };
-        let af = gpio.config(offset) >> ((pin % 8) * 4) & 15;
-        C::timer_route(port, pin, af)
+        C::timer_route(port, pin, Self::pad_af(&self.gpio[port.index()], pin)?)
     }
 
     fn rebuild_timer_routes(&mut self) {
@@ -1645,6 +1640,7 @@ impl<C: F4Chip> Stm32f4Bus<C> {
                     PeripheralBlock::Gpio(port) => {
                         let before = self.pad_snapshot(port.index());
                         self.gpio[port.index()].reset_registers(port);
+                        self.refresh_links();
                         self.record_pad_edges(port.index(), before, self.now);
                         self.rebuild_timer_routes();
                     }
@@ -1912,6 +1908,7 @@ impl<C: F4Chip> Stm32f4Bus<C> {
                 let old_output = self.pad_snapshot(index);
                 self.gpio[index].write(offset & !3, value, lanes);
                 if old_route_value.is_some_and(|old| old != self.gpio[index].config(offset & !3)) {
+                    self.reroute_ports();
                     for timer in &mut self.tim {
                         timer.sync(self.now);
                     }
@@ -2366,6 +2363,7 @@ impl<C: F4Chip> essiun_core::state::RestoreState for Stm32f4Bus<C> {
             essiun_core::state::RestoreState::rebuild_caches(component);
         }
         self.restore_caches();
+        self.refresh_links();
     }
 }
 #[cfg(test)]

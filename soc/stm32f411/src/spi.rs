@@ -1,5 +1,7 @@
 //! STM32F4 SPI instances in bus order.
-pub use essiun_peripheral_ip::spi_device::{SpiDeviceModel, SpiPort};
+pub use essiun_peripheral_ip::spi_device::{
+    Attachment, SpiDeviceModel, SpiLinks, SpiPort, SpiRoute,
+};
 pub use essiun_st_ip::spi::*;
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum SpiId {
@@ -34,3 +36,10 @@ impl SpiId {
         matches!(self, Self::One | Self::Four | Self::Five)
     }
 }
+
+/// SCK, optional MOSI, optional MISO.
+pub type SpiPads = (
+    crate::gpio::Pad,
+    Option<crate::gpio::Pad>,
+    Option<crate::gpio::Pad>,
+);

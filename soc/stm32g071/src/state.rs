@@ -2,7 +2,7 @@ use crate::bus::Stm32g071Bus;
 use essiun_core::{board::FaultPolicy, lenient_mmio::LenientMmioState, time::Tick};
 use essiun_cortex_m::v6m::{CortexM0Plus, CpuState, scs::Scs};
 
-pub const STM32G071_STATE_SCHEMA_VERSION: u32 = 3;
+pub const STM32G071_STATE_SCHEMA_VERSION: u32 = 4;
 
 #[derive(serde::Serialize, serde::Deserialize)]
 pub struct Stm32g071State {
