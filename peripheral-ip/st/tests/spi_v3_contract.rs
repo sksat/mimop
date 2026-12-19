@@ -1,0 +1,414 @@
+use essiun_core::{state::RestoreState, time::Tick};
+use essiun_st_ip::spi_v3::{SpiPeer, SpiV3, SpiV3Capabilities as Caps, bit::*, reg::*};
+#[derive(Default)]
+struct Trace(Vec<(u16, u8)>);
+impl SpiPeer for Trace {
+    fn exchange(&mut self, w: u16, b: u8) -> u16 {
+        self.0.push((w, b));
+        w
+    }
+}
+const ON: u32 = CR1_SPE | CR1_SSI;
+const GO: u32 = ON | CR1_CSTART;
+fn setup(c: Caps, cfg: u32, mode: u32, size: u32) -> SpiV3 {
+    let mut s = SpiV3::new(c);
+    for (r, v) in [
+        (CFG1, cfg),
+        (CR1, CR1_SSI),
+        (CFG2, CFG2_MASTER | mode),
+        (CR2, size),
+        (CR1, ON),
+    ] {
+        s.write(r, v, !0, Tick(0));
+    }
+    s
+}
+fn sr(s: &SpiV3) -> u32 {
+    s.peek(SR).unwrap()
+}
+
+#[test]
+fn hal_send_read_and_blocking_transfer_or_write() {
+    for framed in [false, true] {
+        let mut s = setup(
+            Caps::FULL,
+            7,
+            if framed {
+                CFG2_SSOE | CFG2_SSOM
+            } else {
+                CFG2_SSM
+            },
+            framed as u32,
+        );
+        let mut p = Trace::default();
+        let mut t = Tick(0);
+        for len in [1, 3, 9] {
+            if framed {
+                s.write(CR1, ON | CR1_CSUSP, !0, t);
+                assert_eq!(sr(&s) & SR_EOT, 0);
+                s.write(CR1, CR1_SSI, !0, t);
+                s.write(CR2, len, !0, t);
+                s.write(CR1, ON, !0, t);
+            }
+            for i in 0..len.min(4) {
+                assert_ne!(sr(&s) & SR_TXP, 0);
+                s.write(TXDR, i, 255, t);
+                s.write(CR1, GO, !0, t);
+            }
+            for i in 0..len {
+                t = s.next_event().unwrap();
+                s.sync(t, &mut p);
+                if i + 4 < len {
+                    assert_ne!(sr(&s) & SR_DXP, 0);
+                    s.write(TXDR, i + 4, 255, t);
+                }
+                assert_ne!(sr(&s) & SR_RXP, 0);
+                assert_eq!(s.read_lanes(RXDR, 255, t), i);
+            }
+            assert_ne!(sr(&s) & SR_TXC, 0);
+            if framed {
+                assert_ne!(sr(&s) & SR_EOT, 0);
+                s.write(CR1, ON | CR1_CSUSP, !0, t);
+                assert_eq!(s.read(CR1, t) & CR1_CSTART, 0);
+                s.write(IFCR, SR_EOT | SR_TXTF, !0, t);
+                assert_eq!(sr(&s) & (SR_TXC | SR_EOT | SR_TXTF), 0);
+            } else {
+                assert_ne!(s.read(CR1, t) & CR1_CSTART, 0);
+                assert_eq!(sr(&s) & (SR_EOT | SR_TXTF), 0);
+            }
+        }
+    }
+}
+
+#[test]
+fn packed_size_irq_dma_and_tail() {
+    let mut s = setup(Caps::FULL, 7 | (2 << 5) | CFG1_TXDMAEN | CFG1_RXDMAEN, 0, 5);
+    let mut p = Trace::default();
+    assert!(s.tx_dma_request());
+    s.write(IER, 6, !0, Tick(0));
+    assert!(s.irq_line());
+    s.write(TXDR, 0x04030201, !0, Tick(0));
+    s.write(CR1, GO, !0, Tick(0));
+    assert_eq!(sr(&s) >> 16, 5);
+    assert_eq!(sr(&s) & SR_TXTF, 0);
+    s.write(TXDR, 5 << 24, 0xff000000, Tick(0));
+    assert_eq!(s.peek(IER), Some(0));
+    assert!(!s.tx_dma_request());
+    assert_eq!(sr(&s) & (SR_TXP | SR_TXTF | SR_EOT | SR_TXC), SR_TXTF);
+    s.write(IER, 16, !0, Tick(0));
+    assert!(s.irq_line());
+    s.sync(Tick(48), &mut p);
+    assert_eq!(sr(&s) >> 16, 2);
+    assert!(s.rx_dma_request());
+    assert_eq!(s.read_lanes(RXDR, 0xffff0000, Tick(48)), 0x02010000);
+    s.sync(Tick(79), &mut p);
+    assert!(!s.rx_dma_request());
+    assert_eq!(sr(&s) >> 16, 1);
+    assert_eq!(s.read_lanes(RXDR, 0xff00, Tick(79)), 0x300);
+    s.write(IER, 8, !0, Tick(79));
+    assert!(!s.irq_line());
+    s.sync(Tick(80), &mut p);
+    assert!(s.irq_line() && s.rx_dma_request());
+    assert_eq!(sr(&s), SR_TXTF | SR_EOT | SR_TXC | (2 << 13));
+    assert_eq!(s.peek(CR1), Some(ON));
+    assert_eq!(s.peek(RXDR), None);
+    assert_eq!(s.read(RXDR, Tick(80)), 0x504);
+    assert!(!s.rx_dma_request());
+}
+
+#[test]
+fn wire_order_widths_and_delays() {
+    for (bits, br, lsb, ss) in [
+        (4, 0, false, false),
+        (12, 3, true, true),
+        (17, 1, true, false),
+        (24, 2, false, true),
+        (32, 7, true, true),
+    ] {
+        let mut s = setup(
+            Caps::FULL,
+            (bits - 1) | (br << 28),
+            0x35 | if ss { CFG2_SSOE } else { 0 } | if lsb { CFG2_LSBFRST } else { 0 },
+            2,
+        );
+        let mut p = Trace::default();
+        let w = 0xf1234567u32;
+        let width = if bits <= 8 {
+            1
+        } else if bits <= 16 {
+            2
+        } else {
+            4
+        };
+        for _ in 0..2 {
+            s.write(TXDR, w, !0u32 >> (32 - width * 8), Tick(0));
+        }
+        s.write(CR1, GO, !0, Tick(0));
+        let t = Tick(((bits + if ss { 5 } else { 0 }) << (br + 1)) as u64);
+        assert_eq!(s.next_event(), Some(t));
+        s.sync(t, &mut p);
+        let wire = if lsb {
+            w.reverse_bits() >> (32 - bits)
+        } else {
+            w & (!0u32 >> (32 - bits))
+        };
+        let mut expected = vec![];
+        if bits > 16 {
+            expected.push(((wire >> 16) as u16, (bits - 16) as u8));
+        }
+        expected.push((wire as u16, bits.min(16) as u8));
+        assert_eq!(p.0, expected);
+        assert_eq!(sr(&s) & SR_RXWNE != 0, width == 4);
+        assert_eq!(s.read(RXDR, t), w & (!0u32 >> (32 - bits)));
+        assert_eq!(
+            s.next_event(),
+            Some(Tick(t.0 + ((bits + 3) << (br + 1)) as u64))
+        );
+    }
+}
+
+#[test]
+fn exact_endless_dma_and_clock_changes() {
+    let mut s = setup(Caps::FULL, 7, 1 << 17, 0);
+    let mut p = Trace::default();
+    s.set_kernel_ratio(5, 3, Tick(0));
+    s.write(CR1, GO, !0, Tick(0));
+    s.write(TXDR, 0, 255, Tick(0));
+    for i in 1..=1000u64 {
+        let t = Tick((80 * i).div_ceil(3));
+        assert_eq!(s.next_event(), Some(t));
+        s.write(TXDR, 1, 255, Tick(t.0 - 1));
+        s.sync(t, &mut p);
+        assert_eq!(sr(&s), SR_TXP);
+    }
+    let end = s.next_event().unwrap();
+    s.set_kernel_ratio(2, 1, Tick(end.0 - 1));
+    s.write(TXDR, 1, 255, Tick(end.0 - 1));
+    s.set_clock_enabled(false, Tick(end.0 - 1));
+    s.sync(end, &mut p);
+    assert_eq!(p.0.len(), 1001);
+    assert_eq!(s.next_event(), None);
+    s.set_clock_enabled(true, end);
+    assert_eq!(s.next_event(), Some(Tick(end.0 + 32)));
+}
+
+#[test]
+fn overrun_or_auto_suspend() {
+    for auto in [false, true] {
+        let mut s = setup(Caps::BASIC, 7, 0, 0);
+        let mut p = Trace::default();
+        for i in 1..=9 {
+            s.write(TXDR, i, 255, Tick(0));
+        }
+        s.write(CR1, GO | if auto { CR1_MASRX } else { 0 }, !0, Tick(0));
+        s.write(TXDR, 10, 255, Tick(0));
+        s.sync(Tick(160), &mut p);
+        assert_eq!(p.0.len(), if auto { 8 } else { 9 });
+        assert_eq!(
+            sr(&s) & (SR_SUSP | SR_OVR),
+            if auto { SR_SUSP } else { SR_OVR }
+        );
+        assert_eq!(s.read(RXDR, Tick(160)), 0x04030201);
+        if auto {
+            assert_eq!(s.peek(CR1).unwrap() & CR1_CSTART, 0);
+            s.write(CR1, GO | CR1_MASRX, !0, Tick(160));
+            s.sync(Tick(176), &mut p);
+            assert_eq!(p.0.last(), Some(&(10, 8)));
+        } else {
+            s.write(IER, 64, !0, Tick(160));
+            assert!(s.irq_line());
+            s.write(CR1, 0, !0, Tick(160));
+            assert!(s.irq_line());
+            s.write(IFCR, 64, !0, Tick(160));
+            assert!(!s.irq_line());
+        }
+    }
+}
+
+#[test]
+fn suspend_resume_abort_and_protection() {
+    let mut s = setup(Caps::FULL, 7, 0, 4);
+    let mut p = Trace::default();
+    for r in [CFG1, CFG2, CR2] {
+        let old = s.peek(r);
+        s.write(r, 0, !0, Tick(0));
+        assert_eq!(old, s.peek(r));
+    }
+    s.write(IER, 8, !0, Tick(0));
+    s.write(CR1, GO, !0, Tick(0));
+    s.write(CR1, GO | CR1_CSUSP, !0, Tick(0));
+    assert!(s.irq_line());
+    s.write(IFCR, SR_SUSP, !0, Tick(0));
+    s.write(TXDR, 0x030201, 0xffff, Tick(0));
+    s.write(CR1, GO, !0, Tick(0));
+    s.write(CR1, GO | CR1_CSUSP, !0, Tick(3));
+    assert!(!s.irq_line());
+    s.sync(Tick(20), &mut p);
+    assert!(s.irq_line());
+    assert_eq!(sr(&s) >> 16, 3);
+    assert_eq!(s.next_event(), None);
+    s.write(IFCR, SR_SUSP, !0, Tick(20));
+    s.write(CR1, GO, !0, Tick(20));
+    assert_eq!(s.next_event(), Some(Tick(36)));
+    s.write(TXDR, 3, 255, Tick(21));
+    s.write(CR1, 0, !0, Tick(22));
+    assert_eq!(sr(&s), SR_TXP);
+    s.write(CR1, GO, !0, Tick(23));
+    s.sync(Tick(100), &mut p);
+    assert_eq!(p.0, [(1, 8)]);
+}
+
+#[test]
+fn irq_sources_and_fault() {
+    let mut s = setup(Caps::FULL, 7, CFG2_SSM, 0);
+    for (ie, expected) in [(1, false), (2, true), (4, false), (8, true), (0x5a0, false)] {
+        s.write(IER, ie, !0, Tick(0));
+        assert_eq!(s.irq_line(), expected);
+    }
+    s.write(TXDR, 1, 255, Tick(0));
+    s.write(CR1, GO, !0, Tick(0));
+    s.sync(Tick(16), &mut Trace::default());
+    for ie in [1, 4] {
+        s.write(IER, ie, !0, Tick(16));
+        assert!(s.irq_line());
+    }
+    s.write(IER, 512, !0, Tick(16));
+    s.write(CR1, CR1_SPE, !0, Tick(16));
+    assert!(s.irq_line());
+    assert_eq!(s.peek(CR1).unwrap() & CR1_SPE, 0);
+    assert_eq!(s.peek(CFG2).unwrap() & CFG2_MASTER, 0);
+    s.write(IFCR, SR_MODF, !0, Tick(16));
+    assert!(!s.irq_line());
+}
+
+#[test]
+fn unsupported_modes_and_limits() {
+    for (r, v, why) in [
+        (CFG1, 16, "DSIZE"),
+        (CFG1, 2, "DSIZE"),
+        (CFG1, 7 | (8 << 5), "FTHLV"),
+        (CFG1, 7 | CFG1_CRCEN, "CRC"),
+        (CFG2, 0, "slave"),
+        (CFG2, CFG2_MASTER | (2 << 17), "receive"),
+        (CFG2, CFG2_MASTER | (3 << 17), "half"),
+        (CFG2, CFG2_MASTER | (1 << 19), "TI"),
+        (CR2, 65536, "TSER"),
+    ] {
+        let mut s = SpiV3::new(Caps::BASIC);
+        s.write(CFG2, CFG2_MASTER, !0, Tick(0));
+        s.write(r, v, !0, Tick(0));
+        assert_eq!(s.unsupported(), None);
+        s.write(CR1, GO, !0, Tick(0));
+        assert!(s.unsupported().unwrap().contains(why));
+    }
+    for c in [Caps::FULL, Caps::BASIC] {
+        let mut s = SpiV3::new(c);
+        s.write(I2SCFGR, 1, !0, Tick(0));
+        assert_eq!(s.unsupported().is_some(), c.i2s);
+    }
+}
+
+proptest::proptest! {
+ #[test]
+ fn split_sync_and_restore(mut ticks in proptest::collection::vec(0u64..450,1..20),bits in 4u32..=32){
+ let mut s=setup(Caps::FULL,bits-1,CFG2_LSBFRST|0x20,0);
+ s.set_kernel_ratio(7,5,Tick(0));
+ for i in 1..=4{s.write(TXDR,i*0x12345678,!0,Tick(0));}
+ s.write(CR1,GO,!0,Tick(0));
+ let mut direct=s.clone();
+ let mut p=Trace::default();
+ let mut q=Trace::default();
+ direct.sync(Tick(600),&mut p);
+ ticks.sort();
+ for t in ticks{
+ s.sync(Tick(t),&mut q);
+ let bytes=serde_json::to_vec(&s).unwrap();
+ s=serde_json::from_slice(&bytes).unwrap();
+ s.validate_restored().unwrap();
+ s.rebuild_caches();
+ assert_eq!(bytes,serde_json::to_vec(&s).unwrap());
+ }
+ s.sync(Tick(600),&mut q);
+ assert_eq!(p.0,q.0);
+ assert_eq!(serde_json::to_vec(&direct).unwrap(),serde_json::to_vec(&s).unwrap());
+ }
+}
+
+#[test]
+fn multiple_frames_can_end_on_one_tick() {
+    let mut s = setup(Caps::FULL, 3, 0, 4);
+    s.set_kernel_ratio(1, 24, Tick(0));
+    s.write(TXDR, 0xf1f2f3f4, !0, Tick(0));
+    s.write(CR1, GO, !0, Tick(0));
+    let mut p = Trace::default();
+    s.sync(Tick(1), &mut p);
+    assert_eq!(p.0, [(4, 4), (3, 4), (2, 4)]);
+    assert_eq!(s.next_event(), Some(Tick(2)));
+}
+
+#[test]
+fn dma_preload_and_halfword_frames() {
+    let mut s = SpiV3::new(Caps::BASIC);
+    s.write(CFG1, 15 | CFG1_RXDMAEN | CFG1_TXDMAEN, !0, Tick(0));
+    s.write(CFG2, CFG2_MASTER, !0, Tick(0));
+    assert!(s.tx_dma_request());
+    s.write(CR1, GO, !0, Tick(0));
+    s.write(TXDR, 0xab00, 0xff00, Tick(0));
+    assert_eq!(s.next_event(), None);
+    s.write(TXDR, 0x12, 255, Tick(0));
+    s.write(TXDR, 0x34560000, 0xffff0000, Tick(0));
+    let mut p = Trace::default();
+    s.sync(Tick(32), &mut p);
+    assert!(s.tx_dma_request() && s.rx_dma_request());
+    assert_eq!(sr(&s) >> 13, 1);
+    assert_eq!(sr(&s) & SR_TXC, 0);
+    s.sync(Tick(64), &mut p);
+    assert_ne!(sr(&s) & SR_TXC, 0);
+    assert_eq!(s.read(RXDR, Tick(64)), 0x345612ab);
+}
+
+#[test]
+fn invalid_restore_rejected() {
+    let mut s = setup(Caps::FULL, 7, 0, 3);
+    s.write(TXDR, 1, 255, Tick(0));
+    s.write(CR1, GO, !0, Tick(0));
+    for (key, value) in [
+        ("den", 0),
+        ("remaining", 4),
+        ("cr1", 0),
+        ("flags", 1),
+        ("cfg1", 0),
+    ] {
+        let mut state = serde_json::to_value(&s).unwrap();
+        state[key] = value.into();
+        let bad: SpiV3 = serde_json::from_value(state).unwrap();
+        assert!(bad.validate_restored().is_err());
+    }
+}
+
+#[test]
+fn suspend_on_final_frame_after_restore() {
+    let mut s = setup(Caps::FULL, 31 | CFG1_TXDMAEN, 0, 1);
+    s.write(TXDR, 0x12345678, !0, Tick(0));
+    s.write(CR1, GO, !0, Tick(0));
+    s.write(IFCR, SR_TXTF, !0, Tick(5));
+    assert!(!s.tx_dma_request());
+    s.write(CR1, GO | CR1_CSUSP, !0, Tick(10));
+    let bytes = serde_json::to_vec(&s).unwrap();
+    let mut restored: SpiV3 = serde_json::from_slice(&bytes).unwrap();
+    restored.validate_restored().unwrap();
+    for spi in [&mut s, &mut restored] {
+        let mut p = Trace::default();
+        spi.sync(Tick(64), &mut p);
+        assert_eq!(p.0, [(0x1234, 16), (0x5678, 16)]);
+        assert_eq!(
+            sr(spi) & (SR_SUSP | SR_EOT | SR_TXC),
+            SR_SUSP | SR_EOT | SR_TXC
+        );
+        assert!(!spi.tx_dma_request());
+    }
+    assert_eq!(
+        serde_json::to_vec(&s).unwrap(),
+        serde_json::to_vec(&restored).unwrap()
+    );
+}

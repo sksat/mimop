@@ -1,0 +1,633 @@
+//! STM32H743 master SPI (RM0433, SPI chapter). Sync before MMIO, clock
+//! changes and at next_event. Pin routing and hardware NSS belong to the SoC.
+//! Unlike V1/V2, clearing SPE aborts even the active frame and flushes both
+//! FIFOs. IFCR owns the latched status flags independently of that reset.
+pub use crate::spi::SpiPeer;
+use crate::{merge, spi::engine};
+use essiun_core::{
+    state::{RestoreState, StateError},
+    time::Tick,
+};
+use serde::{Deserialize, Serialize};
+use std::collections::VecDeque;
+
+pub mod reg {
+    pub const CR1: u32 = 0x0;
+    pub const CR2: u32 = 0x4;
+    pub const CFG1: u32 = 0x8;
+    pub const CFG2: u32 = 0xC;
+    pub const IER: u32 = 0x10;
+    pub const SR: u32 = 0x14;
+    pub const IFCR: u32 = 0x18;
+    pub const TXDR: u32 = 0x20;
+    pub const RXDR: u32 = 0x30;
+    pub const CRCPOLY: u32 = 0x40;
+    pub const TXCRC: u32 = 0x44;
+    pub const RXCRC: u32 = 0x48;
+    pub const UDRDR: u32 = 0x4C;
+    pub const I2SCFGR: u32 = 0x50;
+}
+use reg::*;
+pub mod bit {
+    pub const CR1_SPE: u32 = 1 << 0;
+    pub const CR1_MASRX: u32 = 1 << 8;
+    pub const CR1_CSTART: u32 = 1 << 9;
+    pub const CR1_CSUSP: u32 = 1 << 10;
+    pub const CR1_HDDIR: u32 = 1 << 11;
+    pub const CR1_SSI: u32 = 1 << 12;
+    pub const CR1_CRC33_17: u32 = 1 << 13;
+    pub const CR1_RCRCI: u32 = 1 << 14;
+    pub const CR1_TCRCI: u32 = 1 << 15;
+    pub const CR1_IOLOCK: u32 = 1 << 16;
+    pub const CR2_TSIZE_SHIFT: u32 = 0;
+    pub const CR2_TSIZE_MASK: u32 = 0xffff;
+    pub const CR2_TSER_SHIFT: u32 = 16;
+    pub const CR2_TSER_MASK: u32 = 0xffff0000;
+    pub const CFG1_DSIZE_SHIFT: u32 = 0;
+    pub const CFG1_DSIZE_MASK: u32 = 0x1f;
+    pub const CFG1_FTHLV_SHIFT: u32 = 5;
+    pub const CFG1_FTHLV_MASK: u32 = 0x1e0;
+    pub const CFG1_UDRCFG_SHIFT: u32 = 9;
+    pub const CFG1_UDRCFG_MASK: u32 = 0x600;
+    pub const CFG1_UDRDET_SHIFT: u32 = 11;
+    pub const CFG1_UDRDET_MASK: u32 = 0x1800;
+    pub const CFG1_RXDMAEN: u32 = 1 << 14;
+    pub const CFG1_TXDMAEN: u32 = 1 << 15;
+    pub const CFG1_CRCSIZE_SHIFT: u32 = 16;
+    pub const CFG1_CRCSIZE_MASK: u32 = 0x1f0000;
+    pub const CFG1_CRCEN: u32 = 1 << 22;
+    pub const CFG1_MBR_SHIFT: u32 = 28;
+    pub const CFG1_MBR_MASK: u32 = 0x70000000;
+    pub const CFG2_MSSI_SHIFT: u32 = 0;
+    pub const CFG2_MSSI_MASK: u32 = 0xf;
+    pub const CFG2_MIDI_SHIFT: u32 = 4;
+    pub const CFG2_MIDI_MASK: u32 = 0xf0;
+    pub const CFG2_IOSWP: u32 = 1 << 15;
+    pub const CFG2_COMM_SHIFT: u32 = 17;
+    pub const CFG2_COMM_MASK: u32 = 0x60000;
+    pub const CFG2_SP_SHIFT: u32 = 19;
+    pub const CFG2_SP_MASK: u32 = 0x380000;
+    pub const CFG2_MASTER: u32 = 1 << 22;
+    pub const CFG2_LSBFRST: u32 = 1 << 23;
+    pub const CFG2_CPHA: u32 = 1 << 24;
+    pub const CFG2_CPOL: u32 = 1 << 25;
+    pub const CFG2_SSM: u32 = 1 << 26;
+    pub const CFG2_SSIOP: u32 = 1 << 28;
+    pub const CFG2_SSOE: u32 = 1 << 29;
+    pub const CFG2_SSOM: u32 = 1 << 30;
+    pub const CFG2_AFCNTR: u32 = 1 << 31;
+    pub const IER_RXPIE: u32 = 1 << 0;
+    pub const IER_TXPIE: u32 = 1 << 1;
+    pub const IER_DXPIE: u32 = 1 << 2;
+    pub const IER_EOTIE: u32 = 1 << 3;
+    pub const IER_TXTFIE: u32 = 1 << 4;
+    pub const IER_UDRIE: u32 = 1 << 5;
+    pub const IER_OVRIE: u32 = 1 << 6;
+    pub const IER_CRCEIE: u32 = 1 << 7;
+    pub const IER_TIFREIE: u32 = 1 << 8;
+    pub const IER_MODFIE: u32 = 1 << 9;
+    pub const IER_TSERFIE: u32 = 1 << 10;
+    pub const SR_RXP: u32 = 1 << 0;
+    pub const SR_TXP: u32 = 1 << 1;
+    pub const SR_DXP: u32 = 1 << 2;
+    pub const SR_EOT: u32 = 1 << 3;
+    pub const SR_TXTF: u32 = 1 << 4;
+    pub const SR_UDR: u32 = 1 << 5;
+    pub const SR_OVR: u32 = 1 << 6;
+    pub const SR_CRCE: u32 = 1 << 7;
+    pub const SR_TIFRE: u32 = 1 << 8;
+    pub const SR_MODF: u32 = 1 << 9;
+    pub const SR_TSERF: u32 = 1 << 10;
+    pub const SR_SUSP: u32 = 1 << 11;
+    pub const SR_TXC: u32 = 1 << 12;
+    pub const SR_RXPLVL_SHIFT: u32 = 13;
+    pub const SR_RXPLVL_MASK: u32 = 0x6000;
+    pub const SR_RXWNE: u32 = 1 << 15;
+    pub const SR_CTSIZE_SHIFT: u32 = 16;
+    pub const SR_CTSIZE_MASK: u32 = 0xffff0000;
+    pub const IFCR_EOTC: u32 = 1 << 3;
+    pub const IFCR_TXTFC: u32 = 1 << 4;
+    pub const IFCR_UDRC: u32 = 1 << 5;
+    pub const IFCR_OVRC: u32 = 1 << 6;
+    pub const IFCR_CRCEC: u32 = 1 << 7;
+    pub const IFCR_TIFREC: u32 = 1 << 8;
+    pub const IFCR_MODFC: u32 = 1 << 9;
+    pub const IFCR_TSERFC: u32 = 1 << 10;
+    pub const IFCR_SUSPC: u32 = 1 << 11;
+    pub const I2SCFGR_I2SMOD: u32 = 1 << 0;
+    pub const I2SCFGR_I2SCFG_SHIFT: u32 = 1;
+    pub const I2SCFGR_I2SCFG_MASK: u32 = 0xe;
+    pub const I2SCFGR_I2SSTD_SHIFT: u32 = 4;
+    pub const I2SCFGR_I2SSTD_MASK: u32 = 0x30;
+    pub const I2SCFGR_PCMSYNC: u32 = 1 << 7;
+    pub const I2SCFGR_DATLEN_SHIFT: u32 = 8;
+    pub const I2SCFGR_DATLEN_MASK: u32 = 0x300;
+    pub const I2SCFGR_CHLEN: u32 = 1 << 10;
+    pub const I2SCFGR_CKPOL: u32 = 1 << 11;
+    pub const I2SCFGR_FIXCH: u32 = 1 << 12;
+    pub const I2SCFGR_WSINV: u32 = 1 << 13;
+    pub const I2SCFGR_DATFMT: u32 = 1 << 14;
+    pub const I2SCFGR_I2SDIV_SHIFT: u32 = 16;
+    pub const I2SCFGR_I2SDIV_MASK: u32 = 0xff0000;
+    pub const I2SCFGR_ODD: u32 = 1 << 24;
+    pub const I2SCFGR_MCKOE: u32 = 1 << 25;
+}
+use bit::*;
+
+#[derive(Clone, Copy, Debug, Serialize, Deserialize)]
+pub struct SpiV3Capabilities {
+    pub fifo_bytes: usize,
+    pub max_bits: u8,
+    pub i2s: bool,
+}
+impl SpiV3Capabilities {
+    /// DS12110 SPI1..3. The SVD shares SPI1's fields across all six instances.
+    pub const FULL: Self = Self {
+        fifo_bytes: 16,
+        max_bits: 32,
+        i2s: true,
+    };
+    /// DS12110 SPI4..6.
+    pub const BASIC: Self = Self {
+        fifo_bytes: 8,
+        max_bits: 16,
+        i2s: false,
+    };
+}
+pub trait SpiV3Instance: Copy {
+    fn capabilities(self) -> SpiV3Capabilities;
+}
+impl SpiV3Instance for SpiV3Capabilities {
+    fn capabilities(self) -> SpiV3Capabilities {
+        self
+    }
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+struct Frame {
+    end: Tick,
+    word: u32,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct SpiV3<I = SpiV3Capabilities> {
+    id: I,
+    cr1: u32,
+    cr2: u32,
+    cfg1: u32,
+    cfg2: u32,
+    ier: u32,
+    crc_poly: u32,
+    tx_crc: u32,
+    rx_crc: u32,
+    udrdr: u32,
+    i2scfgr: u32,
+    flags: u32,
+    remaining: u16,
+    tx: VecDeque<u8>,
+    rx: VecDeque<u8>,
+    active: Option<Frame>,
+    clock_enabled: bool,
+    num: u64,
+    den: u64,
+    // Exact previous (or scheduled) end = end - rounding / den.
+    end: Option<Tick>,
+    rounding: u64,
+}
+impl<I: SpiV3Instance> SpiV3<I> {
+    pub fn new(id: I) -> Self {
+        Self {
+            id,
+            cr1: 0,
+            cr2: 0,
+            cfg1: 0x0007_0007,
+            cfg2: 0,
+            ier: 0,
+            crc_poly: 0x107,
+            tx_crc: 0,
+            rx_crc: 0,
+            udrdr: 0,
+            i2scfgr: 0,
+            flags: 0,
+            remaining: 0,
+            tx: VecDeque::new(),
+            rx: VecDeque::new(),
+            active: None,
+            clock_enabled: true,
+            num: 1,
+            den: 1,
+            end: None,
+            rounding: 0,
+        }
+    }
+
+    pub fn instance(&self) -> I {
+        self.id
+    }
+
+    pub fn reset(&mut self) {
+        *self = Self {
+            clock_enabled: self.clock_enabled,
+            num: self.num,
+            den: self.den,
+            ..Self::new(self.id)
+        }
+    }
+
+    pub fn writable_mask(&self, offset: u32) -> u32 {
+        // H743 SVD except CSTART, TXPIE/DXPIE (HAL commands/enables)
+        // and TSER (retain unsupported reload requests for diagnostics).
+        match offset {
+            CR1 => 0xff01,
+            CR2 | TXDR | CRCPOLY | TXCRC | RXCRC | UDRDR => !0,
+            CFG1 => 0x705f_dfff,
+            CFG2 => 0xf7fe_80ff,
+            IER => 0x7ff,
+            IFCR => 0xff8,
+            I2SCFGR if self.id.capabilities().i2s => 0x03ff_7fbf,
+            _ => 0,
+        }
+    }
+
+    fn bits(&self) -> u8 {
+        (self.cfg1 & CFG1_DSIZE_MASK) as u8 + 1
+    }
+
+    fn width(&self) -> usize {
+        match self.bits() {
+            1..=8 => 1,
+            9..=16 => 2,
+            _ => 4,
+        }
+    }
+
+    fn packet(&self) -> usize {
+        self.width() * (((self.cfg1 & CFG1_FTHLV_MASK) >> CFG1_FTHLV_SHIFT) as usize + 1)
+    }
+
+    fn capacity(&self) -> usize {
+        self.id.capabilities().fifo_bytes
+    }
+
+    fn size(&self) -> u16 {
+        self.cr2 as u16
+    }
+
+    pub fn unsupported(&self) -> Option<&'static str> {
+        if self.i2scfgr & I2SCFGR_I2SMOD != 0 {
+            return Some("I2S");
+        }
+        if self.cr1 & CR1_SPE == 0 {
+            return None;
+        }
+        if self.cfg2 & CFG2_MASTER == 0 {
+            return Some("SPI slave");
+        }
+        match (self.cfg2 & CFG2_COMM_MASK) >> CFG2_COMM_SHIFT {
+            2 => return Some("SPI receive-only"),
+            3 => return Some("SPI half-duplex"),
+            _ => {}
+        }
+        if self.cfg1 & CFG1_CRCEN != 0 {
+            Some("SPI CRC")
+        } else if self.cfg2 & CFG2_SP_MASK != 0 {
+            Some("SPI TI mode")
+        } else if self.cr2 & CR2_TSER_MASK != 0 {
+            Some("SPI TSER reload")
+        } else if !(4..=self.id.capabilities().max_bits).contains(&self.bits()) {
+            Some("SPI DSIZE")
+        } else if self.packet() > self.capacity() {
+            Some("SPI FTHLV exceeds FIFO")
+        } else {
+            None
+        }
+    }
+
+    fn status(&self) -> u32 {
+        let mut sr = self.flags | (u32::from(self.remaining) << SR_CTSIZE_SHIFT);
+        let packet = self.packet();
+        if self.tx.len() + packet <= self.capacity()
+            && (self.size() == 0 || self.flags & SR_TXTF == 0)
+        {
+            sr |= SR_TXP;
+        }
+        if self.rx.len() >= packet {
+            sr |= SR_RXP;
+            if sr & SR_TXP != 0 {
+                sr |= SR_DXP;
+            }
+        }
+        // RXWNE represents whole 32-bit words. RXPLVL counts complete
+        // frames packed into the trailing partial word.
+        if self.rx.len() >= 4 {
+            sr |= SR_RXWNE;
+        }
+        sr |= ((self.rx.len() % 4 / self.width()) as u32) << SR_RXPLVL_SHIFT;
+        let complete = if self.size() == 0 {
+            self.active.is_none() && self.tx.is_empty()
+        } else {
+            self.flags & SR_EOT != 0
+        };
+        if complete {
+            sr |= SR_TXC;
+        }
+        sr
+    }
+
+    pub fn irq_line(&self) -> bool {
+        let sr = self.status();
+        self.ier & sr != 0 || self.ier & IER_EOTIE != 0 && sr & (SR_SUSP | SR_TXC) != 0
+    }
+
+    pub fn tx_dma_request(&self) -> bool {
+        self.cfg1 & CFG1_TXDMAEN != 0
+            && self.status() & SR_TXP != 0
+            && !self.filled()
+            && (self.size() == 0 || self.flags & SR_EOT == 0)
+    }
+
+    pub fn rx_dma_request(&self) -> bool {
+        // RM0433 residual DMA service at EOT does not change the RXP threshold.
+        self.cfg1 & CFG1_RXDMAEN != 0
+            && (self.status() & SR_RXP != 0 || self.flags & SR_EOT != 0 && !self.rx.is_empty())
+    }
+
+    pub fn peek(&self, offset: u32) -> Option<u32> {
+        Some(match offset {
+            CR1 => self.cr1 & !CR1_CSUSP,
+            CR2 => self.cr2,
+            CFG1 => self.cfg1,
+            CFG2 => self.cfg2,
+            IER => self.ier,
+            SR => self.status(),
+            CRCPOLY => self.crc_poly,
+            TXCRC => self.tx_crc,
+            RXCRC => self.rx_crc,
+            UDRDR => self.udrdr,
+            I2SCFGR => self.i2scfgr,
+            _ => return None,
+        })
+    }
+
+    pub fn read(&mut self, offset: u32, now: Tick) -> u32 {
+        self.read_lanes(offset, !0, now)
+    }
+
+    pub fn read_lanes(&mut self, offset: u32, lanes: u32, _now: Tick) -> u32 {
+        if offset == RXDR && lanes != 0 {
+            engine::pop(&mut self.rx, lanes.count_ones() as usize / 8) << lanes.trailing_zeros()
+        } else {
+            self.peek(offset).unwrap_or(0)
+        }
+    }
+
+    // CTSIZE includes the shifter. Deriving the fill count this way also
+    // accounts for partial writes and preloading before CSTART.
+
+    fn filled(&self) -> bool {
+        self.size() != 0
+            && self.remaining != 0
+            && self.tx.len() / self.width() + usize::from(self.active.is_some())
+                >= usize::from(self.remaining)
+    }
+
+    fn check_fill(&mut self) {
+        if self.filled() {
+            self.flags |= SR_TXTF;
+            self.ier &= !(IER_TXPIE | IER_DXPIE);
+        }
+    }
+
+    fn control(&mut self, value: u32) {
+        let enabled = self.cr1 & CR1_SPE != 0;
+        // CSTART and CSUSP are requests. A zero cannot cancel a running frame.
+        self.cr1 = value | (self.cr1 & (CR1_CSTART | CR1_CSUSP));
+        if self.cr1 & (CR1_SPE | CR1_SSI) == CR1_SPE
+            && self.cfg2 & (CFG2_MASTER | CFG2_SSM) == CFG2_MASTER | CFG2_SSM
+        {
+            // The SVD only names MODF. Use the STM32 master fault convention:
+            // release mastership and disable SPI, retaining MODF for IFCR.
+            self.flags |= SR_MODF;
+            self.cfg2 &= !CFG2_MASTER;
+            self.cr1 &= !CR1_SPE;
+        }
+        if self.cr1 & CR1_SPE == 0 {
+            self.cr1 &= !(CR1_CSTART | CR1_CSUSP);
+            self.active = None;
+            self.tx.clear();
+            self.rx.clear();
+            self.remaining = 0;
+            self.end = None;
+            self.rounding = 0;
+        } else if !enabled || self.cr1 & CR1_CSTART != 0 && self.remaining == 0 && self.size() != 0
+        {
+            self.remaining = self.size();
+            if self.remaining != 0 {
+                self.tx.truncate(usize::from(self.remaining) * self.width());
+            }
+            self.check_fill();
+        }
+    }
+
+    pub fn write(&mut self, offset: u32, value: u32, lanes: u32, now: Tick) {
+        let mask = self.writable_mask(offset);
+        if lanes & mask == 0 {
+            return;
+        }
+        let update = |old| merge(old, value, lanes, mask);
+        match offset {
+            CR1 => self.control(update(self.cr1)),
+            IER => self.ier = update(self.ier),
+            IFCR => self.flags &= !update(0),
+            TXDR => {
+                let width = lanes.count_ones() as usize / 8;
+                // A packed access is atomic. Drop writes that cannot fit, and
+                // ignore padding beyond the last frame of a finite DMA burst.
+                if self.tx.len() + width <= self.capacity() && !self.filled() {
+                    let mut count = width;
+                    if self.remaining != 0 {
+                        let left = usize::from(self.remaining) - usize::from(self.active.is_some());
+                        count = count.min(left * self.width() - self.tx.len());
+                    }
+                    engine::push(&mut self.tx, value >> lanes.trailing_zeros(), count);
+                    self.check_fill();
+                }
+            }
+            // RM0433 configuration window, as used by stm32h7xx-hal
+            // setup_transaction. DMA enables remain accessible for stream control.
+            CFG1 if self.cr1 & CR1_SPE != 0 => {
+                self.cfg1 = merge(self.cfg1, value, lanes, CFG1_TXDMAEN | CFG1_RXDMAEN)
+            }
+            _ if self.cr1 & CR1_SPE != 0 => return,
+            CR2 => self.cr2 = update(self.cr2),
+            CFG1 => self.cfg1 = update(self.cfg1),
+            CFG2 => self.cfg2 = update(self.cfg2),
+            CRCPOLY => self.crc_poly = update(self.crc_poly),
+            TXCRC => self.tx_crc = update(self.tx_crc),
+            RXCRC => self.rx_crc = update(self.rx_crc),
+            UDRDR => self.udrdr = update(self.udrdr),
+            I2SCFGR => self.i2scfgr = update(self.i2scfgr),
+            _ => return,
+        }
+        self.start(now);
+    }
+
+    pub fn set_clock_enabled(&mut self, enabled: bool, now: Tick) {
+        self.clock_enabled = enabled;
+        self.start(now);
+    }
+
+    pub fn set_kernel_ratio(&mut self, num: u64, den: u64, now: Tick) {
+        let ratio = (num.max(1), den.max(1));
+        if ratio != (self.num, self.den) {
+            (self.num, self.den) = ratio;
+            // A new clock domain starts on the existing integer deadline.
+            self.rounding = 0;
+        }
+        self.start(now);
+    }
+
+    pub fn next_event(&self) -> Option<Tick> {
+        self.active.as_ref().map(|f| f.end)
+    }
+
+    fn stop(&mut self, flag: u32) {
+        self.flags |= flag;
+        self.cr1 &= !(CR1_CSUSP | CR1_CSTART);
+        self.end = None;
+        self.rounding = 0;
+    }
+
+    fn duplex(&self) -> bool {
+        self.cfg2 & CFG2_COMM_MASK == 0
+    }
+
+    fn start(&mut self, now: Tick) {
+        if self.active.is_some() || self.cr1 & CR1_SPE == 0 {
+            return;
+        }
+        if self.cr1 & CR1_CSUSP != 0 {
+            self.stop(SR_SUSP);
+            return;
+        }
+        if self.cr1 & CR1_CSTART == 0 || !self.clock_enabled || self.unsupported().is_some() {
+            return;
+        }
+        let width = self.width();
+        if self.duplex() && self.cr1 & CR1_MASRX != 0 && self.rx.len() + width > self.capacity() {
+            self.stop(SR_SUSP);
+            return;
+        }
+        if self.tx.len() < width {
+            return;
+        }
+        let br = self.cfg1 >> CFG1_MBR_SHIFT;
+        // HAL assertion_delay is a hardware SS setup delay. MIDI is a
+        // minimum gap: time already spent waiting for TX data counts.
+        let idle = if self.end.is_some() {
+            (self.cfg2 & CFG2_MIDI_MASK) >> CFG2_MIDI_SHIFT
+        } else if self.cfg2 & CFG2_SSOE != 0 {
+            self.cfg2 & CFG2_MSSI_MASK
+        } else {
+            0
+        };
+        let scaled = |bits| u128::from(engine::frame_cycles(bits, br)) * u128::from(self.num);
+        let den = u128::from(self.den);
+        let elapsed = u128::from(now.0.saturating_sub(self.end.unwrap_or(now).0)) * den;
+        let credit = u128::from(self.rounding);
+        let delay = scaled(idle as u8) + scaled(self.bits());
+        // A burst can complete several frames on the same CPU tick.
+        // Keep unused rounding credit even when it covers the entire frame.
+        let ticks = if elapsed == 0 && credit >= delay {
+            self.rounding = (credit - delay) as u64;
+            0
+        } else {
+            let duration = if elapsed == 0 {
+                delay - credit
+            } else {
+                scaled(self.bits()) + scaled(idle as u8).saturating_sub(elapsed + credit)
+            };
+            let ticks = duration.div_ceil(den);
+            self.rounding = (ticks * den - duration) as u64;
+            ticks
+        };
+        let end = Tick(
+            now.0
+                .saturating_add(u64::try_from(ticks).unwrap_or(u64::MAX)),
+        );
+        self.end = Some(end);
+        self.active = Some(Frame {
+            end,
+            word: engine::pop(&mut self.tx, width),
+        });
+    }
+
+    pub fn sync(&mut self, now: Tick, peer: &mut impl SpiPeer) {
+        while self.next_event().is_some_and(|end| end <= now) {
+            let frame = self.active.take().unwrap();
+            let reply =
+                engine::exchange_word(peer, frame.word, self.bits(), self.cfg2 & CFG2_LSBFRST != 0);
+            if self.duplex() {
+                let width = self.width();
+                if self.rx.len() + width > self.capacity() {
+                    self.flags |= SR_OVR
+                } else {
+                    engine::push(&mut self.rx, reply, width);
+                }
+            }
+            if self.remaining != 0 {
+                self.remaining -= 1;
+                if self.remaining == 0 {
+                    // A pending suspend and the final wire completion
+                    // share a boundary. Both events remain visible to IFCR.
+                    if self.cr1 & CR1_CSUSP != 0 {
+                        self.flags |= SR_SUSP;
+                    }
+                    self.stop(SR_EOT);
+                    break;
+                }
+            }
+            self.start(frame.end);
+        }
+    }
+}
+
+impl<I: SpiV3Instance> RestoreState for SpiV3<I> {
+    fn validate_restored(&self) -> Result<(), StateError> {
+        let regs = [
+            (CR1, self.cr1),
+            (CR2, self.cr2),
+            (CFG1, self.cfg1),
+            (CFG2, self.cfg2),
+            (IER, self.ier),
+            (I2SCFGR, self.i2scfgr),
+        ];
+        if self.num == 0
+            || self.rounding >= self.den
+            || self.end.is_none() && self.rounding != 0
+            || regs.iter().any(|&(r, v)| v & !self.writable_mask(r) != 0)
+            || self.flags & !(SR_EOT | SR_TXTF | SR_OVR | SR_MODF | SR_SUSP) != 0
+            || self.tx.len() > self.capacity()
+            || self.rx.len() > self.capacity()
+            || self.remaining > self.size()
+            || self.end.is_some() && self.cr1 & CR1_CSTART == 0
+            || self.cr1 & CR1_CSUSP != 0 && self.active.is_none()
+            || self.remaining != 0
+                && self.tx.len() + usize::from(self.active.is_some()) * self.width()
+                    > usize::from(self.remaining) * self.width()
+            || self.cr1 & CR1_SPE == 0
+                && (self.remaining != 0 || self.cr1 & (CR1_CSTART | CR1_CSUSP) != 0)
+            || self.active.as_ref().is_some_and(|f| {
+                self.end != Some(f.end)
+                    || self.cr1 & CR1_CSTART == 0
+                    || self.unsupported().is_some()
+                    || self.size() != 0 && self.remaining == 0
+            })
+        {
+            return Err(StateError::InvalidState("SPI v3 state".into()));
+        }
+        Ok(())
+    }
+
+    fn rebuild_caches(&mut self) {}
+}

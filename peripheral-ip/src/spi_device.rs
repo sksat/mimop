@@ -5,7 +5,9 @@ use serde::{Deserialize, Serialize};
 
 pub trait SpiDevice {
     fn select(&mut self, selected: bool);
-    /// Exchange the low 4..=16 bits, simultaneously in both directions.
+    /// Exchange the low 1..=16 bits, simultaneously in both directions.
+    /// A 17..=32-bit SPI frame reaches device models as two exchanges in
+    /// wire order, first the leading 1..=16 bits, then the final 16 bits.
     fn exchange(&mut self, mosi: u16, bits: u8) -> u16;
 }
 
