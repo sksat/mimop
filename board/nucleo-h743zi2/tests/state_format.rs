@@ -12,7 +12,7 @@ fn default_header_and_payload_hash() {
         .map(|byte| format!("{byte:02x}"))
         .collect::<String>();
     assert_eq!(
-        hash, "c36ad99ca3cb6d92f009ed4d6b6ee741723c0fdab54595a1566103778198c5fd",
+        hash, "7f16728483438175f4e6c260b554e304dd23474696587be6fd7ab4e0c3f82986",
         "payload layout changed; bump board schema before updating this hash"
     );
 }

@@ -187,6 +187,7 @@ pub struct SpiV3<I = SpiV3Capabilities> {
     rx: engine::ByteFifo,
     active: Option<Frame>,
     clock_enabled: bool,
+    gated_at: Option<Tick>,
     num: u64,
     den: u64,
     // Exact previous (or scheduled) end = end - rounding / den.
@@ -213,6 +214,7 @@ impl<I: SpiV3Instance> SpiV3<I> {
             rx: engine::ByteFifo::default(),
             active: None,
             clock_enabled: true,
+            gated_at: None,
             num: 1,
             den: 1,
             end: None,
@@ -428,6 +430,7 @@ impl<I: SpiV3Instance> SpiV3<I> {
         if self.cr1 & CR1_SPE == 0 {
             self.cr1 &= !(CR1_CSTART | CR1_CSUSP);
             self.active = None;
+            self.gated_at = None;
             self.tx.clear();
             self.rx.clear();
             self.remaining = 0;
@@ -490,7 +493,20 @@ impl<I: SpiV3Instance> SpiV3<I> {
         self.clock_enabled.then_some((self.num, self.den))
     }
     pub fn set_clock_enabled(&mut self, enabled: bool, now: Tick) {
+        if enabled == self.clock_enabled {
+            return;
+        }
         self.clock_enabled = enabled;
+        if let Some(frame) = &mut self.active {
+            if !enabled {
+                self.gated_at = Some(now);
+            } else if let Some(gated_at) = self.gated_at.take() {
+                // A ratio change while gated does not rescale the remaining CPU ticks.
+                let paused = now.0.saturating_sub(gated_at.0);
+                frame.end = Tick(frame.end.0.saturating_add(paused));
+                self.end = Some(frame.end);
+            }
+        }
         self.start(now);
     }
 
@@ -505,6 +521,9 @@ impl<I: SpiV3Instance> SpiV3<I> {
     }
 
     pub fn next_event(&self) -> Option<Tick> {
+        if !self.clock_enabled {
+            return None;
+        }
         self.active.as_ref().map(|f| f.end)
     }
 
@@ -622,6 +641,7 @@ impl<I: SpiV3Instance> RestoreState for SpiV3<I> {
         if self.num == 0
             || self.rounding >= self.den
             || self.end.is_none() && self.rounding != 0
+            || self.gated_at.is_some() != (!self.clock_enabled && self.active.is_some())
             || regs.iter().any(|&(r, v)| v & !self.writable_mask(r) != 0)
             || self.flags & !(SR_EOT | SR_TXTF | SR_OVR | SR_MODF | SR_SUSP) != 0
             || self.tx.len() > self.capacity()

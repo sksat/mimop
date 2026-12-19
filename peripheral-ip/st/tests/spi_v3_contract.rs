@@ -187,10 +187,94 @@ fn exact_endless_dma_and_clock_changes() {
     s.write(TXDR, 1, 255, Tick(end.0 - 1));
     s.set_clock_enabled(false, Tick(end.0 - 1));
     s.sync(end, &mut p);
-    assert_eq!(p.0.len(), 1001);
+    assert_eq!(p.0.len(), 1000);
     assert_eq!(s.next_event(), None);
     s.set_clock_enabled(true, end);
-    assert_eq!(s.next_event(), Some(Tick(end.0 + 32)));
+    assert_eq!(s.next_event(), Some(Tick(end.0 + 1)));
+    s.sync(Tick(end.0 + 1), &mut p);
+    assert_eq!(p.0.len(), 1001);
+    assert_eq!(s.next_event(), Some(Tick(end.0 + 33)));
+}
+
+fn gated_frame() -> SpiV3 {
+    let mut s = setup(Caps::FULL, 7, CFG2_SSM, 1);
+    s.write(TXDR, 0xa5, 255, Tick(0));
+    s.write(CR1, GO, !0, Tick(0));
+    assert_eq!(s.next_event(), Some(Tick(16)));
+    s.set_clock_enabled(false, Tick(6));
+    s
+}
+
+#[test]
+fn clock_gate_freezes_wire_until_remaining_ticks_elapse() {
+    let mut s = gated_frame();
+    let mut p = Trace::default();
+    s.sync(Tick(40), &mut p);
+    assert!(p.0.is_empty());
+    assert_eq!(s.next_event(), None);
+    assert_eq!(sr(&s) & (SR_RXP | SR_EOT), 0);
+    s.set_clock_enabled(true, Tick(50));
+    assert_eq!(s.next_event(), Some(Tick(60)));
+    s.validate_restored().unwrap();
+    s.sync(Tick(59), &mut p);
+    assert!(p.0.is_empty());
+    s.sync(Tick(60), &mut p);
+    assert_eq!(s.read(RXDR, Tick(60)), 0xa5);
+    s.sync(Tick(100), &mut p);
+    assert_eq!(p.0, [(0xa5, 8)]);
+}
+
+#[test]
+fn repeated_clock_writes_preserve_pause_interval() {
+    let mut s = gated_frame();
+    s.set_clock_enabled(false, Tick(12));
+    s.set_clock_enabled(true, Tick(20));
+    s.set_clock_enabled(true, Tick(25));
+    assert_eq!(s.next_event(), Some(Tick(30)));
+}
+
+#[test]
+fn restore_gated_frame_with_pending_suspend() {
+    let mut s = gated_frame();
+    s.write(CR1, GO | CR1_CSUSP, !0, Tick(8));
+    let bytes = serde_json::to_vec(&s).unwrap();
+    let mut restored: SpiV3 = serde_json::from_slice(&bytes).unwrap();
+    restored.validate_restored().unwrap();
+    assert_eq!(restored.next_event(), None);
+    restored.set_kernel_ratio(2, 1, Tick(25));
+    restored.set_clock_enabled(true, Tick(30));
+    assert_eq!(restored.next_event(), Some(Tick(40)));
+    restored.sync(Tick(40), &mut Trace::default());
+    assert_ne!(sr(&restored) & SR_SUSP, 0);
+}
+
+#[test]
+fn restore_rejects_inconsistent_clock_pause() {
+    let paused = serde_json::to_value(gated_frame()).unwrap();
+    for (key, value) in [
+        ("clock_enabled", serde_json::json!(true)),
+        ("active", serde_json::Value::Null),
+        ("gated_at", serde_json::Value::Null),
+    ] {
+        let mut state = paused.clone();
+        state[key] = value;
+        let bad: SpiV3 = serde_json::from_value(state).unwrap();
+        assert!(bad.validate_restored().is_err(), "{key}");
+    }
+}
+
+#[test]
+fn abort_and_reset_discard_gated_frame() {
+    let mut aborted = gated_frame();
+    aborted.write(CR1, 0, !0, Tick(8));
+    let mut reset = gated_frame();
+    reset.reset();
+    for mut s in [aborted, reset] {
+        s.validate_restored().unwrap();
+        assert_eq!(s.kernel_ratio(), None);
+        s.set_clock_enabled(true, Tick(30));
+        assert_eq!(s.next_event(), None);
+    }
 }
 
 #[test]
