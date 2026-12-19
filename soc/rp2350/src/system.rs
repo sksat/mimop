@@ -2084,6 +2084,66 @@ fn pio_next_due(periph: &Peripherals) -> u64 {
         .min(periph.pio2.next_due_or_max())
 }
 
+/// Before the next PIO step, SRAM transfers cannot change DREQ. With no
+/// settle work, only completion can change which channel wins arbitration.
+#[inline(never)]
+fn dma_sram_burst<L>(inner: &mut SystemBus<'_, L>, slots: u64) -> u64 {
+    debug_assert!(!inner.dma.has_pending_settle());
+    let Some((channel, t)) = inner
+        .dma
+        .peek_transfer_with(|treq| dreq_asserted(inner.periph, treq))
+    else {
+        return 0;
+    };
+    let remaining = inner.dma.channel_snapshot(channel).remaining;
+    let k = slots.min(u64::from(remaining.saturating_sub(1))) as u32;
+    let ram = inner.bus.sram_mut();
+    let size = t.data_size;
+    if k < 2 || ram.is_read_only() || !ram.base().is_multiple_of(size) {
+        return 0;
+    }
+    let endpoint = |addr: u32, incr: bool| {
+        let offset = addr.checked_sub(ram.base())?;
+        let len = size.checked_mul(if incr { k } else { 1 })?;
+        (addr >> 28 == 2
+            && addr.is_multiple_of(size)
+            && len <= 0x3000_0000 - addr
+            && u64::from(offset) + u64::from(len) <= ram.as_slice().len() as u64)
+            .then_some((offset as usize, len))
+    };
+    let Some((src, _)) = endpoint(t.read_addr, t.incr_read) else {
+        return 0;
+    };
+    let Some((dst, written)) = endpoint(t.write_addr, t.incr_write) else {
+        return 0;
+    };
+
+    // A later read can depend on an earlier write, even for aligned words.
+    fn transfer<const N: usize>(bytes: &mut [u8], src: usize, dst: usize, t: &DmaTransfer, k: u32) {
+        let units = bytes.as_chunks_mut::<N>().0;
+        let (mut read, mut write) = (src / N, dst / N);
+        for _ in 0..k {
+            units[write] = units[read];
+            read += usize::from(t.incr_read);
+            write += usize::from(t.incr_write);
+        }
+    }
+    let bytes = ram.as_mut_slice();
+    match size {
+        1 => transfer::<1>(bytes, src, dst, &t, k),
+        2 => transfer::<2>(bytes, src, dst, &t, k),
+        4 => transfer::<4>(bytes, src, dst, &t, k),
+        _ => return 0,
+    }
+    // Reservations can only be cleared here. The union of touched granules
+    // is exactly the destination range, including a single unit for fixed writes.
+    inner
+        .monitor
+        .observe_write(Master::Dma, t.write_addr, written);
+    inner.dma.commit_transfers(channel, k);
+    u64::from(k)
+}
+
 // BlockBus declines MMIO and SIO before any effect. Without DMA or routed
 // PIO IRQs, only other SMs can observe the intervening pin changes. They
 // must all sample the same pads before each due tick's GPIO settle.
@@ -2113,6 +2173,19 @@ fn catch_up_pio<const DMA: bool, const PWM: bool, L>(
             next_pio = pio_next_due(inner.periph);
             if next_pio > reached.0 {
                 break;
+            }
+        }
+        if DMA && next_pio == *batch_dma_next && !inner.effects.gpio_dirty {
+            let limit = pio_next_due(inner.periph).min(reached.0.saturating_add(1));
+            let slots = limit - next_pio;
+            if slots >= 2 {
+                let count = dma_sram_burst(inner, slots);
+                if count != 0 {
+                    // The next slot is at or before the first possible PIO step.
+                    next_pio += count;
+                    *batch_dma_next = next_pio;
+                    continue;
+                }
             }
         }
         let due = next_pio;

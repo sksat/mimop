@@ -8750,9 +8750,10 @@ fn dma_lag_memcpy_and_ctrl_poll() {
     let make = || {
         let mut s = dma_case(0x2000_408c, 0x2000_008c, 4096, 2, 63);
         s.dma.write_reg(0x10, COPY_CTRL, WriteKind::Normal);
-        s.bus.sram_mut().load(0x2000_408c, &[0x55; 16384]);
+        let data: [u8; 16384] = std::array::from_fn(|i| i as u8);
+        s.bus.sram_mut().load(0x2000_408c, &data);
         assert!(s.global_monitor.exclusive_read(0, 0x2000_088c, 4));
-        assert!(s.global_monitor.exclusive_read(1, 0x2000_408c, 4));
+        assert!(s.global_monitor.exclusive_read(1, 0x2000_4090, 4));
         // MLA, SUBS, EOR.W with LSR #13, BNE, LDR CTRL, B .
         load(
             &[
@@ -8764,7 +8765,7 @@ fn dma_lag_memcpy_and_ctrl_poll() {
         cpu(&mut s, 0).r[..6].copy_from_slice(&[1, 1664525, 1013904223, 200, 0, 0x5000_000c]);
         s
     };
-    let mut s = dma_windows(make, &[31, 799, 800, 801, 1024]);
+    let mut s = dma_windows(make, &[31, 799, 800, 801, 1024, 4095]);
     assert_ne!(reg(&mut s, 0, 4) & (1 << 26), 0);
     assert!(s.global_monitor.reservation(0).is_none());
     assert!(s.global_monitor.reservation(1).is_some());
@@ -8773,9 +8774,20 @@ fn dma_lag_memcpy_and_ctrl_poll() {
 
 #[test]
 fn dma_lag_completion_boundaries() {
-    for mode in 0..3 {
+    for mode in 0..4 {
         let make = || {
             let mut s = dma_case(0x2000_0100, 0x2000_0200, 64, 2, 63);
+            s.dma.write_reg(0x10, COPY_CTRL, WriteKind::Normal);
+            if mode == 3 {
+                for (addr, value) in [
+                    (0x40, 0x2000_0200),
+                    (0x44, 0x2000_0400),
+                    (0x48, 64),
+                    (0x4c, COPY_CTRL | (1 << 13)),
+                ] {
+                    s.dma.write_reg(addr, value, WriteKind::Normal);
+                }
+            }
             if mode == 1 {
                 s.dma.write_reg(0x404, 1, WriteKind::Normal);
             } else if mode == 2 {
@@ -8796,7 +8808,7 @@ fn dma_lag_completion_boundaries() {
         if mode == 0 {
             assert!(s.block_ticks() >= 94);
         }
-        if mode == 2 {
+        if mode >= 2 {
             assert_eq!(s.dma.last_writer(), Some(1));
         }
     }
@@ -8885,19 +8897,19 @@ fn dma_lag_rechecks_cached_successor_for_incrementing_writes() {
 
 #[test]
 fn dma_lag_pio_wakes_and_arbitrates() {
-    for second in [false, true] {
+    for (divider, second, remaining) in [(3, 0, 34), (3, 12, 34), (11, 128, 53)] {
         let make = || {
             let mut s = dma_case(0x2000_0100, PIO1_BASE + 0x18, 64, 2, 10);
             let pio = &mut s.periph.pio1;
             pio.instr_mem[0] = 0x80a0;
             pio.sm_config[2].wrap_top = 0;
-            pio.clkdiv[2].int = 3;
+            pio.clkdiv[2].int = divider;
             pio.set_ctrl(1 << 2, Tick(0));
-            if second {
+            if second != 0 {
                 for (addr, value) in [
                     (0x40, 0x2000_0100),
                     (0x44, 0x2000_0200),
-                    (0x48, 12),
+                    (0x48, second),
                     (0x4c, COPY_CTRL | (1 << 13)),
                 ] {
                     s.dma.write_reg(addr, value, WriteKind::Normal);
@@ -8906,7 +8918,7 @@ fn dma_lag_pio_wakes_and_arbitrates() {
             s
         };
         let s = dma_windows(make, &[7, 19, 32, 80]);
-        assert_eq!(s.dma.read_reg(8), 34);
+        assert_eq!(s.dma.read_reg(8), remaining);
         assert!(s.block_ticks() > 70);
     }
 }
@@ -8929,4 +8941,49 @@ fn dma_lag_sram_end() {
         let s = dma_windows(make, &[31, 32, 33, 34, 48]);
         assert!((28..=32).contains(&s.block_ticks()));
     }
+}
+
+#[test]
+fn dma_burst_overlap_and_fixed_endpoints() {
+    for size in 0..=2 {
+        for (src, dst, increments) in [
+            (0x100, 0x104, 0x50),
+            (0x104, 0x100, 0x50),
+            (0x100, 0x104, 0x40),
+            (0x104, 0x100, 0x10),
+        ] {
+            let make = || {
+                let mut s = dma_case(0x2000_0000 + src, 0x2000_0000 + dst, 128, size, 63);
+                let ctrl = 1 | (size << 2) | increments | (63 << 17);
+                s.dma.write_reg(0x10, ctrl, WriteKind::Normal);
+                let data: [u8; 528] = std::array::from_fn(|i| i as u8);
+                s.bus.sram_mut().load(0x2000_0100, &data);
+                assert!(s.global_monitor.exclusive_read(1, 0x2000_0120, 4));
+                s
+            };
+            let s = dma_windows(make, &[73, 129]);
+            assert!(s.block_ticks() > 0);
+        }
+    }
+}
+
+#[test]
+fn dma_burst_invalidates_ldrex_before_strex() {
+    let make = || {
+        let mut s = dma_case(0x2000_0100, 0x2000_0400, 128, 2, 63);
+        s.dma.write_reg(0x10, COPY_CTRL, WriteKind::Normal);
+        // LDREX r1,[r2] / SUBS r0,#1 / BNE / STREX r3,r1,[r2]
+        load(
+            &[0xe852, 0x1f00, 0x3801, 0xd1fd, 0xe842, 0x1300, 0xe7fe],
+            0x2000_0000,
+            &mut s,
+        );
+        cpu(&mut s, 0).r[..3].copy_from_slice(&[48, 0, 0x2000_0480]);
+        s.step_one();
+        assert!(s.global_monitor.reservation(0).is_some());
+        s
+    };
+    let mut s = dma_windows(make, &[72, 97, 98]);
+    assert!(s.block_ticks() > 80);
+    assert_eq!(reg(&mut s, 0, 3), 1);
 }

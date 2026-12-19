@@ -769,6 +769,22 @@ impl<const N: usize> DmaControllerN<N> {
         }
     }
 
+    /// Commit consecutive slots with stable arbitration, excluding completion.
+    pub fn commit_transfers(&mut self, ch_idx: usize, k: u32) {
+        let ch = &mut self.channels[ch_idx];
+        debug_assert!(ch.busy && ch.enabled());
+        debug_assert!(k > 0 && k < ch.remaining);
+        let bytes = k.wrapping_mul(ch.data_size());
+        if ch.incr_read() {
+            ch.read_addr = ch.read_addr.wrapping_add(bytes);
+        }
+        if ch.incr_write() {
+            ch.write_addr = ch.write_addr.wrapping_add(bytes);
+        }
+        ch.remaining -= k;
+        self.last_writer = Some(ch_idx as u8);
+    }
+
     /// Execute one DMA step: transfer at most one unit from the highest-priority
     /// ready channel (lowest channel number wins).
     ///
@@ -1182,6 +1198,35 @@ pub struct DmaChannelSnapshot {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn noncompleting_commits_match_single_slots() {
+        for size in 0..=2 {
+            for read in [0, CTRL_INCR_READ] {
+                for write in [0, reg_map::<16>().incr_write_bit] {
+                    let mut dma = DmaControllerN::<16>::new();
+                    let ctrl = CTRL_EN | (size << CTRL_DATA_SIZE_SHIFT) | read | write;
+                    for (reg, value) in [
+                        (CH_READ_ADDR, 0xffff_fffc),
+                        (CH_WRITE_ADDR, 0x2000_0100),
+                        (CH_TRANS_COUNT, 17),
+                        (CH_CTRL_TRIG, ctrl),
+                    ] {
+                        dma.write_reg(CH_STRIDE + reg, value, WriteKind::Normal);
+                    }
+                    let mut single = dma.clone();
+                    for k in [1, 15] {
+                        dma.commit_transfers(1, k);
+                        for _ in 0..k {
+                            single.commit_transfer(1);
+                        }
+                        assert_eq!(dma.last_writer(), Some(1));
+                        assert_eq!(format!("{dma:?}"), format!("{single:?}"));
+                    }
+                }
+            }
+        }
+    }
 
     #[test]
     fn injected_bus_error_halts_without_chain_and_is_w1c() {
