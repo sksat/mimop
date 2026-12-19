@@ -34,7 +34,7 @@ fn resume_serial_fp_cache_and_lenient_state() {
     use essiun_stm32h743::usart::UsartId::Usart3;
     let mut s = common::program(&[0x6008, 0xe7fe]);
     s.set_mmio_policy(MmioPolicy::Lenient);
-    s.cpu_mut().r[..2].copy_from_slice(&[42, 0x40003808]);
+    s.cpu_mut().r[..2].copy_from_slice(&[42, 0x40002418]);
     s.cpu_mut().s[31] = 0x40400000;
     s.cpu_write32(0xe000_ed88, 0xf00000).unwrap();
     s.cpu_write32(0xe000_ed84, 1).unwrap();
@@ -46,7 +46,7 @@ fn resume_serial_fp_cache_and_lenient_state() {
     copy.restore_state(&s.save_state().unwrap()).unwrap();
     assert_eq!(copy.snapshot(), s.snapshot());
     assert_eq!(copy.lenient_mmio_warnings(), s.lenient_mmio_warnings());
-    assert_eq!(copy.cpu_read32(0x40003808), Ok(42));
+    assert_eq!(copy.cpu_read32(0x40002418), Ok(42));
     assert_eq!(copy.cpu_read32(0xe000_ed80), Ok(0xf01fe009));
     assert_eq!(copy.cpu_read32(0xe000_ed88), Ok(0xf00000));
     copy.run_until(Tick(2200));

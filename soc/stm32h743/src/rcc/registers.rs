@@ -40,6 +40,7 @@ pub const APB1LENR: u32 = 0xe8;
 pub const APB1HENR: u32 = 0xec;
 pub const APB2ENR: u32 = 0xf0;
 pub const APB4ENR: u32 = 0xf4;
+pub const D3AMR: u32 = 0xa8;
 pub const AHB3LPENR: u32 = 0xfc;
 pub const AHB1LPENR: u32 = 0x100;
 pub const AHB2LPENR: u32 = 0x104;
@@ -84,6 +85,7 @@ pub(super) fn mask(offset: u32) -> Option<u32> {
         APB1HRSTR | APB1HENR | APB1HLPENR => 0x136,
         APB2RSTR | APB2ENR | APB2LPENR => 0x31d7_3033,
         APB4RSTR => 0x20deaa,
+        D3AMR => 0x3129_dea9,
         BDCR => 0x1833d,
         CSR => 1,
         RSR => 0,

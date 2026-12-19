@@ -81,6 +81,7 @@ impl Stm32h743System {
     pub fn load_elf(&mut self, bytes: &[u8]) -> Result<ElfLoadResult, ElfError> {
         let mut staged = self.bus.fresh();
         let result = crate::elf::load_elf(&mut staged, bytes)?;
+        staged.inherit_ports(&mut self.bus);
         self.bus = staged;
         if let Some(store) = &mut self.lenient_mmio {
             store.clear_all();
@@ -404,7 +405,9 @@ impl Stm32h743System {
                 self.scs.nvic.set_line(id.irq(), self.bus.usart_irq(id));
             }
         }
-        if self.bus.take_line_change() {
+        let changed = self.bus.take_line_change();
+        self.bus.sample_links(&mut self.scs.nvic);
+        if changed {
             self.scs.nvic.set_line(122, self.bus.mdma_line());
             for i in 0..8 {
                 self.scs.nvic.set_line(129 + i, self.bus.bdma_line(i));

@@ -8,6 +8,7 @@ pub mod rng;
 use essiun_st_ip::{dma::Dma, dmamux::Dmamux};
 mod lifecycle;
 mod mainline;
+mod spi_i2c;
 mod timers;
 use crate::{
     dbgmcu::Dbgmcu,
@@ -21,6 +22,7 @@ use crate::{
     tim::{self, Tim, TimId},
     usart::{self, Usart, UsartId},
 };
+use crate::{i2c::I2cId, spi::SpiId};
 use essiun_core::{
     bus::{AccessWidth, BusAccessKind, BusAccessor, BusError},
     time::Tick,
@@ -60,6 +62,8 @@ enum Target {
     Exti,
     Tim(TimId),
     Gpio(usize),
+    Spi(SpiId),
+    I2c(I2cId),
     Usart(UsartId),
 }
 
@@ -91,6 +95,9 @@ pub struct Stm32h743Bus {
     // Timer-only syncs invalidate lines_dirty even when every serial port is idle.
     #[serde(skip)]
     pub(crate) usart_lines_dirty: bool,
+    #[serde(skip)]
+    links_dirty: bool,
+    links: spi_i2c::Links,
     flash_if: FlashInterface,
     dbg: Dbgmcu,
     gpio: [GpioPort; 11],
@@ -105,7 +112,7 @@ pub struct Stm32h743Bus {
 impl Stm32h743Bus {
     /// HSE is a board input. UM2407 ST-LINK MCO uses Some(8_000_000), true.
     pub fn new(hse_hz: Option<u32>, bypass: bool) -> Self {
-        Self {
+        let mut bus = Self {
             memory: m::WINDOWS.map(|(base, n)| {
                 vec![if base == m::FLASH_BASE { 255 } else { 0 }; n as usize].into_boxed_slice()
             }),
@@ -127,6 +134,8 @@ impl Stm32h743Bus {
             dirty_ports: 0x7ff,
             lines_dirty: true,
             usart_lines_dirty: true,
+            links_dirty: true,
+            links: spi_i2c::Links::new(),
             flash_if: FlashInterface::default(),
             dbg: Dbgmcu::default(),
             gpio: PortId::ALL.map(GpioPort::new),
@@ -139,7 +148,9 @@ impl Stm32h743Bus {
             now: Tick(0),
             unsupported: None,
             deadline: Default::default(),
-        }
+        };
+        bus.bind_links();
+        bus
     }
 
     pub fn with_lse(mut self, hz: u32) -> Self {
@@ -241,7 +252,11 @@ impl Stm32h743Bus {
             if dma && let Some(t) = self.usart.iter().filter_map(Usart::next_event).min() {
                 due = due.min(t);
             }
+            if dma && let Some(t) = self.links.deadline() {
+                due = due.min(t);
+            }
             self.now = due;
+            self.sync_due_links();
             self.sync_timers(due);
             if dma || due == now {
                 for u in &mut self.usart {
@@ -273,6 +288,17 @@ impl Stm32h743Bus {
                 .iter()
                 .position(|&i| i == irq)
                 .is_some_and(|i| self.dma_line(i))
+            || SpiId::ALL.into_iter().any(|id| {
+                id.irq() == irq
+                    && self.rcc.link_enabled(id.gate())
+                    && self.links.spi[id.index()].irq_line()
+            })
+            || I2cId::ALL.into_iter().any(|id| {
+                let i = &self.links.i2c[id.index()];
+                self.rcc.link_enabled(id.gate())
+                    && ((id.ev_irq() == irq && i.ev_irq_line())
+                        || (id.er_irq() == irq && i.er_irq_line()))
+            })
             || UsartId::ALL
                 .into_iter()
                 .any(|id| id.irq() == irq && self.usart_irq(id))
@@ -329,6 +355,16 @@ impl Stm32h743Bus {
                 {
                     return Ok(Target::Tim(id));
                 }
+                if offset <= crate::spi::reg::I2SCFGR
+                    && let Some(id) = SpiId::from_base(base)
+                {
+                    return Ok(Target::Spi(id));
+                }
+                if offset <= crate::i2c::reg::TXDR
+                    && let Some(id) = I2cId::from_base(base)
+                {
+                    return Ok(Target::I2c(id));
+                }
                 let id = UsartId::ALL
                     .into_iter()
                     .find(|id| id.base() == base && offset <= usart::reg::PRESC)
@@ -376,6 +412,12 @@ impl Stm32h743Bus {
             )
             .unwrap(),
             Target::Gpio(i) if self.rcc.gpio_enabled(i) => self.gpio[i].read_lanes(offset, lanes),
+            Target::Spi(id) if self.rcc.link_enabled(id.gate()) => {
+                self.access_spi(id, offset, lanes, None)
+            }
+            Target::I2c(id) if self.rcc.link_enabled(id.gate()) => {
+                self.access_i2c(id, offset, lanes, None)
+            }
             Target::Usart(id) if self.rcc.usart_enabled(id) => {
                 let now = self.now;
                 self.usart_mut(id).read(offset, now)
@@ -391,6 +433,20 @@ impl Stm32h743Bus {
         let offset = address & 0x3fc;
         let shifted = value << ((address & 3) * 8);
         let result = match t {
+            Target::Spi(id) if self.rcc.link_enabled(id.gate()) => {
+                self.access_spi(id, offset, lanes, Some(shifted));
+                if offset != crate::spi::reg::TXDR {
+                    self.service_dma();
+                }
+                Ok(())
+            }
+            Target::I2c(id) if self.rcc.link_enabled(id.gate()) => {
+                self.access_i2c(id, offset, lanes, Some(shifted));
+                if offset != crate::i2c::reg::TXDR {
+                    self.service_dma();
+                }
+                Ok(())
+            }
             Target::Memory(0, _) => Err("FLASH memory programming"),
             Target::Memory(i, index) => {
                 self.memory[i][index..index + n].copy_from_slice(&value.to_le_bytes()[..n]);
@@ -547,6 +603,7 @@ impl Stm32h743Bus {
         self.lines_dirty = true;
         self.rebuild_routes();
         self.sample_ports();
+        self.bind_links();
         self.usart_lines_dirty = true;
         for (id, u) in UsartId::ALL.into_iter().zip(&mut self.usart) {
             if self.rcc.usart_reset(id) {

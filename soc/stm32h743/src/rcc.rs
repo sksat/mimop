@@ -2,7 +2,7 @@
 //! absent HSE leaves a pending SW request with SWS at the running source.
 //! Trim and MCO selections are stored without analog drift or pad output.
 pub mod registers;
-use crate::usart::UsartId;
+use crate::{i2c::I2cId, spi::SpiId, usart::UsartId};
 use registers::*;
 
 #[derive(serde::Serialize, serde::Deserialize, Debug, Copy, Clone, Default, PartialEq, Eq)]
@@ -454,24 +454,10 @@ impl Rcc {
         }
         let source = self.usart_source(id);
         if source == 0 {
-            let ppre = if id.apb2() { 8 } else { 4 };
-            let cfg = if id == UsartId::Lpuart1 {
-                D3CFGR
-            } else {
-                D2CFGR
-            };
-            let divider = ahb(self.reg(D1CFGR)) * apb(self.reg(cfg) >> ppre);
-            return Ok(Some((u64::from(divider), 1)));
+            return Ok(Some(self.peripheral_ratio(id.gate().0)));
         }
-        let (kn, kd) = self.independent_kernel(id, source)?;
-        if kn == 0 {
-            return Ok(None);
-        }
-        let (num, den) = self.cpu_rate;
-        Ok(Some(reduced(
-            u128::from(num) * u128::from(kd),
-            u128::from(den) * u128::from(kn),
-        )))
+        let rate = self.independent_kernel(id, source)?;
+        Ok((rate.0 != 0).then(|| self.kernel_ratio(rate)))
     }
 
     pub(crate) fn csi_ready(&self) -> bool {
@@ -567,5 +553,90 @@ impl Rcc {
     }
     pub(crate) fn rng_reset(&self) -> bool {
         self.reg(AHB2RSTR) & 64 != 0
+    }
+}
+
+impl Rcc {
+    // APB1L, APB2 and APB4 share the same ENR to RSTR displacement.
+    pub(crate) fn link_reset(&self, (en, bit): (u32, u32)) -> bool {
+        self.reg(en - (APB2ENR - APB2RSTR)) & (1 << bit) != 0
+    }
+    pub(crate) fn link_enabled(&self, gate: (u32, u32)) -> bool {
+        self.reg(gate.0) & (1 << gate.1) != 0 && !self.link_reset(gate)
+    }
+    fn peripheral_ratio(&self, en: u32) -> (u64, u64) {
+        let (cfg, shift) = match en {
+            APB2ENR => (D2CFGR, 8),
+            APB4ENR => (D3CFGR, 4),
+            _ => (D2CFGR, 4),
+        };
+        (
+            u64::from(ahb(self.reg(D1CFGR)) * apb(self.reg(cfg) >> shift)),
+            1,
+        )
+    }
+    fn kernel_ratio(&self, (n, d): (u64, u64)) -> (u64, u64) {
+        reduced(
+            u128::from(self.cpu_rate.0) * u128::from(d),
+            u128::from(self.cpu_rate.1) * u128::from(n),
+        )
+    }
+    fn oscillator(&self, sel: u32) -> Option<(u64, u64)> {
+        let cr = self.reg(CR);
+        let hz = match sel {
+            3 if cr & 3 != 0 => self.hsi(),
+            4 if cr & 0x280 != 0 => CSI,
+            5 if cr & (1 << 17) != 0 => self.hse?,
+            _ => return None,
+        };
+        Some((hz.into(), 1))
+    }
+    pub fn spi_ratio(&self, id: SpiId) -> Result<Option<(u64, u64)>, &'static str> {
+        if !self.link_enabled(id.gate()) {
+            return Ok(None);
+        }
+        let (reg, shift) = id.selector();
+        let sel = self.reg(reg) >> shift & 7;
+        let hz = if matches!(id, SpiId::Spi1 | SpiId::Spi2 | SpiId::Spi3) {
+            match sel {
+                0 => self.pll_output(1, Output::Q),
+                1 | 2 => self.pll_output(sel as usize + 1, Output::P),
+                3 => return Err("RCC_D2CCIP1R.SPI123SEL I2S_CKIN"),
+                4 => return Err("RCC_D2CCIP1R.SPI123SEL per_ck"),
+                _ => return Err("reserved RCC_D2CCIP1R.SPI123SEL"),
+            }
+        } else {
+            match sel {
+                0 => return Ok(Some(self.peripheral_ratio(id.gate().0))),
+                1 | 2 => self.pll_output(sel as usize + 1, Output::Q),
+                3..=5 => self.oscillator(sel),
+                _ if id == SpiId::Spi6 => return Err("reserved RCC_D3CCIPR.SPI6SEL"),
+                _ => return Err("reserved RCC_D2CCIP1R.SPI45SEL"),
+            }
+        };
+        Ok(hz.map(|rate| self.kernel_ratio(rate)))
+    }
+    pub fn i2c_ratio(&self, id: I2cId) -> Option<(u64, u64)> {
+        if !self.link_enabled(id.gate()) {
+            return None;
+        }
+        let (reg, shift) = id.selector();
+        let hz = match self.reg(reg) >> shift & 3 {
+            0 => return Some(self.peripheral_ratio(id.gate().0)),
+            1 => self.pll_output(3, Output::R),
+            sel => self.oscillator(sel + 1),
+        }?;
+        Some(self.kernel_ratio(hz))
+    }
+    // I2cV2 accepts any proportional pair. Only oversized reduced fractions
+    // need the rounded CPU and kernel rates (possible with fractional PLLs).
+    pub(crate) fn i2c_ticks(&self, id: I2cId) -> Option<(u32, u32)> {
+        let (n, d) = self.i2c_ratio(id)?;
+        if let (Ok(n), Ok(d)) = (n.try_into(), d.try_into()) {
+            return Some((n, d));
+        }
+        let kernel = (u128::from(self.cpu_rate.0) * u128::from(d))
+            .div_ceil(u128::from(self.cpu_rate.1) * u128::from(n));
+        Some((self.clocks.cpu_hz, kernel as u32))
     }
 }

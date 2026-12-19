@@ -24,10 +24,21 @@ Cache maintenance validates set/way operands and adds no timing cost.
 The stm32h7xx-hal `serial` test uses USART3 on PC10/PC11, so its output is
 visible at the peripheral but does not reach the virtual COM port.
 
+Use `attach_spi_device` on SPI1–6 or `attach_i2c_device` on I2C1–4.
+Both connect directly to a controller instance and survive MCU reset.
+SPI CS follows an active-low GPIO pad, or stays selected with `None`.
+Hardware NSS pulses are not simulated. SPI1–3 start with PLL1 Q selected,
+so transfers wait for an enabled kernel source. SPI4–6 support up to 16 bits
+per frame and SPI1–3 support up to 32.
+
 DMA1 and DMA2 each have eight streams for memory copies and DMAMUX1
-pass-through USART requests. USART3 uses request 45 for RX and 46 for TX.
-Place buffers in AXI SRAM or SRAM1–4. Flash is readable. Either TCM causes
-a transfer error. Coherent memory can hide missing cache maintenance.
+pass-through USART, SPI1–5 and I2C1–3 requests. USART3 uses request 45
+for RX and 46 for TX. BDMA uses DMAMUX2 for LPUART1, SPI6 and I2C4.
+Use SRAM4 at `0x38000000` for BDMA buffers.
+
+Place DMA1 and DMA2 buffers in AXI SRAM or SRAM1–4. Flash is readable.
+Either TCM causes a transfer error. Coherent memory can hide missing
+cache maintenance.
 FMC registers allow ST's SystemInit to disable bank 1. External memory
 accesses and bank enables halt execution.
 

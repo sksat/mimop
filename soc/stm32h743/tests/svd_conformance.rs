@@ -159,6 +159,73 @@ fn register_contracts() {
             w(&mut b, R + 0xe8, 0xc01e0000);
             w(&mut b, R + 0xf0, 48);
             w(&mut b, R + 244, 8);
+        } else if n.starts_with("SPI") || n.starts_with("I2C") {
+            use essiun_stm32h743::{i2c::I2cId, spi::SpiId};
+            let (base, (en, bit), (sel, shift), irqs) = if n.starts_with("SPI") {
+                let id = SpiId::ALL.into_iter().find(|id| id.name() == n).unwrap();
+                (
+                    id.base(),
+                    id.gate(),
+                    id.selector(),
+                    vec![(n.to_owned(), id.irq())],
+                )
+            } else {
+                let id = I2cId::ALL.into_iter().find(|id| id.name() == n).unwrap();
+                (
+                    id.base(),
+                    id.gate(),
+                    id.selector(),
+                    vec![
+                        (format!("{n}_EV"), id.ev_irq()),
+                        (format!("{n}_ER"), id.er_irq()),
+                    ],
+                )
+            };
+            assert_eq!(a, base);
+            for (name, irq) in irqs {
+                let node = x
+                    .children()
+                    .find(|i| i.has_tag_name("interrupt") && field(*i, "name") == Some(&name))
+                    .unwrap();
+                assert_eq!(number(node, "value") as usize, irq);
+            }
+            let rcc = peripherals()
+                .find(|p| field(*p, "name") == Some("RCC"))
+                .unwrap();
+            let selector = match n {
+                "SPI1" | "SPI2" | "SPI3" => "SPI123SEL",
+                "SPI4" | "SPI5" => "SPI45SEL",
+                "SPI6" => "SPI6SEL",
+                "I2C4" => "I2C4SEL",
+                _ => "I2C123SEL",
+            };
+            let reg = rcc
+                .descendants()
+                .find(|d| d.has_tag_name("register") && number(*d, "addressOffset") == sel)
+                .unwrap();
+            let f = reg
+                .descendants()
+                .find(|d| field(*d, "name") == Some(selector))
+                .unwrap();
+            assert_eq!(number(f, "bitOffset"), shift);
+            assert_eq!(
+                number(f, "bitWidth"),
+                if n.starts_with("SPI") { 3 } else { 2 }
+            );
+            for (off, suffix) in [(en, "EN"), (en - 0x58, "RST"), (en + 0x28, "LPEN")] {
+                let reg = rcc
+                    .descendants()
+                    .find(|d| d.has_tag_name("register") && number(*d, "addressOffset") == off)
+                    .unwrap();
+                let name = format!("{n}{suffix}");
+                let f = reg
+                    .descendants()
+                    .find(|d| field(*d, "name") == Some(&name))
+                    .unwrap();
+                assert_eq!(number(f, "bitOffset"), bit);
+            }
+            assert_eq!(Stm32Policy::decode(a), None);
+            w(&mut b, R + en, 1 << bit);
         } else if !matches!(n, "EXTI" | "RCC" | "PWR" | "SYSCFG" | "Flash" | "DBGMCU") {
             assert_eq!(Stm32Policy::decode(a), Some((n, a, a)));
             continue;
@@ -221,10 +288,8 @@ fn register_contracts() {
         for reg in source.descendants().filter(|d| d.has_tag_name("register")) {
             let k = field(reg, "name").unwrap();
             let o = number(reg, "addressOffset");
-            if matches!(
-                (n, o),
-                ("RCC", 8 | 0x64..=0x6c | 0xa0 | 0xa8) | ("PWR", 32..)
-            ) || n == "SYSCFG" && !matches!(o, 8..=20 | 32 | 44 | 0x124 | 0x308)
+            if matches!((n, o), ("RCC", 8 | 0x64..=0x6c | 0xa0) | ("PWR", 32..))
+                || n == "SYSCFG" && !matches!(o, 8..=20 | 32 | 44 | 0x124 | 0x308)
                 || k == "ICSCR"
             {
                 continue;
@@ -253,7 +318,7 @@ fn register_contracts() {
                 w(&mut b, a + o, 0);
                 assert_eq!(b.take_unsupported(), None);
             }
-            if n == "RCC" && matches!(o,0x7c..=0x9c|0xd4..=0x11c|0x134..=0x17c)
+            if n == "RCC" && matches!(o,0x7c..=0x9c|0xa8|0xd4..=0x11c|0x134..=0x17c)
                 || n == "DBGMCU" && o != 0
             {
                 let mask = reg
@@ -278,5 +343,8 @@ fn register_contracts() {
     assert_eq!(irq_words, Stm32h743::IMPLEMENTED);
     assert_eq!(reset.take_unsupported(), None);
     assert!(RESET_VALUES.windows(2).all(|pair| pair[0].0 < pair[1].0));
-    assert_eq!(count, 647 + 104 + 28 + 24 + 3 + 1 + 42 + 20 + 12 + 209);
+    assert_eq!(
+        count,
+        647 + 104 + 28 + 24 + 3 + 1 + 42 + 20 + 12 + 209 + 1 + 6 * 14 + 4 * 11
+    );
 }

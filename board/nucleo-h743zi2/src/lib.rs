@@ -8,6 +8,10 @@ use essiun_core::board_io::{
 };
 use essiun_core::rtt_poller::{RttCapability, RttMemory, RttScanRange};
 use essiun_core::time::Tick;
+use essiun_stm32h743::{
+    i2c::{I2cDeviceModel, I2cId, I2cPort},
+    spi::{SpiDeviceModel, SpiId, SpiPort},
+};
 mod state;
 use essiun_stm32h743::gpio::{GpioPortInstance, PortId, reg as gpio_reg};
 use essiun_stm32h743::memory_map::{FLASH_BASE, FLASH_SIZE};
@@ -56,6 +60,24 @@ impl NucleoH743zi2System {
         board.system.bus_mut().observe_pd8();
         board.apply_inputs();
         board
+    }
+    pub fn attach_spi_device(
+        &mut self,
+        id: SpiId,
+        model: SpiDeviceModel,
+        cs: Option<(PortId, usize)>,
+    ) -> usize {
+        self.system.attach_spi_device(id, model, cs)
+    }
+    pub fn spi_port(&self, id: SpiId) -> &SpiPort {
+        self.system.spi_port(id)
+    }
+    /// Instance connection bypasses the SCL and SDA pads.
+    pub fn attach_i2c_device(&mut self, id: I2cId, model: I2cDeviceModel) -> usize {
+        self.system.attach_i2c_device(id, model)
+    }
+    pub fn i2c_port(&self, id: I2cId) -> &I2cPort {
+        self.system.i2c_port(id)
     }
     pub fn soc(&self) -> &Stm32h743System {
         &self.system

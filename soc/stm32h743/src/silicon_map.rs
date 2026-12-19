@@ -151,7 +151,9 @@ pub(crate) fn unmodelled_block(address: u32) -> Option<PeripheralBlock> {
         "SYSCFG" if !crate::syscfg::implemented((address - b.base) & !3) => Some(b),
         "MDMA" | "LPUART1" | "BDMA" | "DMAMUX2" | "DMA1" | "DMA2" | "DMAMUX1" | "FMC" | "RNG"
         | "EXTI" | "SYSCFG" | "RCC" | "Flash" | "PWR" | "DBGMCU" => None,
-        n if n.starts_with("TIM")
+        n if n.starts_with("SPI")
+            || n.starts_with("I2C")
+            || n.starts_with("TIM")
             || n.starts_with("GPIO")
             || n.starts_with("USART")
             || n.starts_with("UART") =>

@@ -1,0 +1,424 @@
+mod common;
+use common::*;
+use essiun_core::{state::SaveState, time::Tick};
+use essiun_stm32h743::{
+    i2c::{I2cDeviceModel, I2cId},
+    memory_map::*,
+    spi::{SpiDeviceModel, SpiId},
+};
+
+fn frame(b: &mut Bus, a: u32) {
+    for (o, v) in [
+        (8, 7),
+        (12, 1 << 22),
+        (4, 1),
+        (16, 9),
+        (0, 1),
+        (32, 0x65),
+        (0, 513),
+    ] {
+        w(b, a + o, v)
+    }
+}
+#[test]
+fn gates_vectors_and_reset() {
+    for id in SpiId::ALL {
+        let mut b = bus();
+        let a = id.base();
+        let (en, bit) = id.gate();
+        b.attach_spi_device(id, SpiDeviceModel::Loopback, None);
+        w(&mut b, a + 8, 12);
+        assert_eq!(r(&mut b, a + 8), 0);
+        w(&mut b, R + en, 1 << bit);
+        assert_eq!(r(&mut b, a + 8) & 31, 7);
+        if id.index() < 3 {
+            pll(&mut b);
+            w(&mut b, R, 0x1050001);
+        }
+        frame(&mut b, a);
+        b.sync(Tick(100));
+        assert_eq!(b.take_unsupported(), None);
+        assert!(b.irq_line(id.irq()), "{id:?}");
+        assert_eq!(r(&mut b, a + 48) & 255, 0x65);
+        w(&mut b, R + en - 0x58, 1 << bit);
+        assert!(!b.irq_line(id.irq()));
+        w(&mut b, R + en - 0x58, 0);
+        assert_eq!(r(&mut b, a + 12), 0);
+        assert_eq!(b.spi_port(id).devices().len(), 1);
+    }
+    for id in I2cId::ALL {
+        let mut b = bus();
+        let a = id.base();
+        let (en, bit) = id.gate();
+        assert_eq!(r(&mut b, a + 24), 0);
+        w(&mut b, R + en, 1 << bit);
+        w(&mut b, a, 0x91);
+        w(&mut b, a + 4, 0x20a0);
+        b.sync(Tick(30));
+        assert!(b.irq_line(id.ev_irq()));
+        assert!(!b.irq_line(id.er_irq()));
+        w(&mut b, R + en - 0x58, 1 << bit);
+        w(&mut b, R + en - 0x58, 0);
+        assert_eq!(r(&mut b, a), 0);
+    }
+}
+#[test]
+fn kernels() {
+    for id in [SpiId::Spi4, SpiId::Spi6] {
+        let (en, bit) = id.gate();
+        let (sel, shift) = if id == SpiId::Spi4 {
+            (0x50, 16)
+        } else {
+            (0x58, 28)
+        };
+        for (src, t) in [(0, 32), (3, 16), (4, 256), (5, 128)] {
+            let mut b = bus();
+            w(&mut b, R, 0x50081);
+            w(&mut b, R + 28, 0x400);
+            w(&mut b, R + 32, 0x40);
+            w(&mut b, R + sel, src << shift);
+            w(&mut b, R + en, 1 << bit);
+            frame(&mut b, id.base());
+            assert_eq!(b.next_event(), Some(Tick(t)), "{id:?} {src}");
+        }
+    }
+    let mut b = bus();
+    w(&mut b, R + 0xf0, 4096);
+    frame(&mut b, SpiId::Spi1.base());
+    assert_eq!(b.next_event(), None);
+    w(&mut b, R + 0x50, 3 << 12);
+    halt(&mut b, "I2S_CKIN");
+}
+#[test]
+fn polling_restore() {
+    for spi in [true, false] {
+        let mut s = program(&[0x6808, if spi { 0x07c0 } else { 0x06c0 }, 0xd5fc, 0xe7fe]);
+        let a = SpiId::Spi6.base();
+        let i = I2cId::I2c4.base();
+        s.cpu_mut().r[1] = if spi { a + 20 } else { i + 24 };
+        s.attach_spi_device(SpiId::Spi6, SpiDeviceModel::Loopback, None);
+        let b = s.bus_mut();
+        w(b, R + 244, 160);
+        w(b, R, 129);
+        w(b, R + 88, (4 << 28) | (3 << 8));
+        if spi {
+            frame(b, a)
+        } else {
+            w(b, i, 1);
+            w(b, i + 4, 0x20a0)
+        }
+        s.run_until(Tick(60));
+        let state = s.save_state().unwrap();
+        let mut slow = program(&[0xe7fe]);
+        slow.restore_state(&state).unwrap();
+        s.run_until(Tick(600));
+        while slow.current_tick() < s.current_tick() {
+            assert!(slow.step_one())
+        }
+        assert!(s.poll_ff_ticks() > 0);
+        assert!(slow.save_state().unwrap() == s.save_state().unwrap());
+        if spi {
+            assert_eq!(s.cpu_read32(a + 48).unwrap() & 255, 0x65)
+        } else {
+            assert_ne!(s.cpu_read32(i + 24).unwrap() & 16, 0)
+        }
+    }
+}
+
+const MEM: u32 = 0x3800_0000;
+fn transfer(b: &mut Bus, d3: bool, ch: u32, req: u32, par: u32, mem: u32, n: u32, tx: bool) {
+    let (mux, c, mode) = if d3 {
+        (
+            DMAMUX2_BASE,
+            BDMA_BASE + 8 + 20 * ch,
+            128 | u32::from(tx) << 4,
+        )
+    } else {
+        (
+            DMAMUX1_BASE,
+            DMA1_BASE + 16 + 24 * ch,
+            1024 | u32::from(tx) << 6,
+        )
+    };
+    w(b, mux + 4 * ch, req);
+    w(b, c + 4, n);
+    w(b, c + 8, par);
+    w(b, c + 12, mem);
+    w(b, c, mode | 1);
+    assert_eq!(b.take_unsupported(), None);
+}
+#[test]
+fn duplex_dma() {
+    for (id, rx, d3) in [(SpiId::Spi1, 37, false), (SpiId::Spi6, 11, true)] {
+        let mut b = bus();
+        let a = id.base();
+        let (en, bit) = id.gate();
+        if !d3 {
+            pll(&mut b);
+            w(&mut b, R, 0x1050001);
+        }
+        w(&mut b, R + en, 1 << bit);
+        w(&mut b, R + 0xd8, 1);
+        w(&mut b, R + 0xe0, 1 << 21);
+        b.attach_spi_device(id, SpiDeviceModel::Loopback, None);
+        w(&mut b, MEM, 0x87654321);
+        transfer(&mut b, d3, 0, rx, a + 48, MEM + 4, 4, false);
+        transfer(&mut b, d3, 1, rx + 1, a + 32, MEM, 4, true);
+        for (o, v) in [(8, 0xc007), (12, 1 << 22), (4, 4), (0, 1), (0, 513)] {
+            w(&mut b, a + o, v)
+        }
+        b.sync(Tick(200));
+        assert_eq!(b.take_unsupported(), None);
+        assert_eq!(r(&mut b, MEM + 4), 0x87654321);
+    }
+}
+#[test]
+fn eeprom_dma() {
+    for (id, rx, d3) in [(I2cId::I2c1, 33, false), (I2cId::I2c4, 13, true)] {
+        let mut b = bus();
+        let a = id.base();
+        let (en, bit) = id.gate();
+        w(&mut b, R + en, 1 << bit);
+        w(&mut b, R + 0xd8, 1);
+        w(&mut b, R + 0xe0, 1 << 21);
+        b.attach_i2c_device(id, I2cDeviceModel::eeprom24(80, 256, 8, 1));
+        w(&mut b, MEM, 0x123406);
+        w(&mut b, a, 0xc001);
+        transfer(&mut b, d3, 0, rx + 1, a + 40, MEM, 3, true);
+        w(&mut b, a + 4, 0x20320a0);
+        b.sync(Tick(100));
+        transfer(&mut b, d3, 1, rx + 1, a + 40, MEM, 1, true);
+        w(&mut b, a + 4, 0x120a0);
+        b.sync(Tick(200));
+        transfer(&mut b, d3, 2, rx, a + 36, MEM + 4, 2, false);
+        w(&mut b, a + 4, 0x20224a0);
+        b.sync(Tick(300));
+        assert_eq!(b.take_unsupported(), None);
+        assert_eq!(r(&mut b, MEM + 4), 0x1234);
+    }
+}
+
+#[test]
+fn i2c_bit_timing_and_clock_restart() {
+    for id in I2cId::ALL {
+        for (src, bit_ticks) in [(0, 12), (2, 6), (3, 96)] {
+            let mut b = bus();
+            let (en, bit) = id.gate();
+            let (reg, shift) = id.selector();
+            w(&mut b, R, 1);
+            w(&mut b, R + 28, 0x40);
+            w(&mut b, R + 32, 0x40);
+            w(&mut b, R + reg, src << shift);
+            w(&mut b, R + en, 1 << bit);
+            let a = id.base();
+            w(&mut b, a + 16, 0x202);
+            w(&mut b, a, 1);
+            w(&mut b, a + 4, 0x20a0);
+            if src == 3 {
+                assert_eq!(b.next_event(), None);
+                w(&mut b, R, 129);
+            }
+            assert_eq!(b.next_event(), Some(Tick(bit_ticks)));
+            b.sync(Tick(bit_ticks));
+            assert_eq!(b.next_event(), Some(Tick(10 * bit_ticks)));
+            b.sync(Tick(10 * bit_ticks));
+            assert_ne!(r(&mut b, a + 24) & 16, 0);
+            assert_eq!(b.take_unsupported(), None);
+        }
+    }
+}
+#[test]
+fn fractional_pll_ratios() {
+    let mut b = bus();
+    pll(&mut b);
+    w(&mut b, R + 40, 0x404042);
+    for i in 0..3 {
+        w(&mut b, R + 48 + 8 * i, 199 | 512 | (2 << 16) | (4 << 24));
+        w(&mut b, R + 52 + 8 * i, (i + 1) << 3);
+    }
+    w(&mut b, R + 44, 0x1ff0555);
+    w(&mut b, R, 0x15050001);
+    w(&mut b, R + 16, 3);
+    w(&mut b, R + 240, 0x3000);
+    w(&mut b, R + 232, 1 << 21);
+    w(&mut b, R + 80, (1 << 12) | (2 << 16));
+    w(&mut b, R + 84, 1 << 12);
+    let v = 200 * 8192u64;
+    for ((n, d), frac, div) in [
+        (b.rcc().spi_ratio(SpiId::Spi1).unwrap().unwrap(), 2, 2),
+        (b.rcc().spi_ratio(SpiId::Spi4).unwrap().unwrap(), 3, 3),
+        (b.rcc().i2c_ratio(I2cId::I2c1).unwrap(), 3, 5),
+    ] {
+        assert_eq!(n * 2 * (v + frac), d * div * (v + 1));
+    }
+    assert_eq!(b.take_unsupported(), None);
+}
+#[test]
+fn cs_and_devices_survive_restore_and_reset() {
+    use essiun_stm32h743::gpio::PortId;
+    let mut s = program(&[0xe7fe]);
+    let id = SpiId::Spi6;
+    s.attach_spi_device(id, SpiDeviceModel::Loopback, Some((PortId::G, 15)));
+    s.attach_i2c_device(I2cId::I2c4, I2cDeviceModel::register_file(80));
+    let g = GPIOA_BASE + 6 * 1024;
+    s.cpu_write32(R + 224, 1 << 6).unwrap();
+    s.cpu_write32(g, 1 << 30).unwrap();
+    s.cpu_write32(g + 20, 1 << 15).unwrap();
+    assert!(!s.spi_port(id).devices()[0].selected);
+    let mut copy = s.fork().unwrap();
+    copy.cpu_write32(g + 20, 0).unwrap();
+    assert!(copy.spi_port(id).devices()[0].selected);
+    copy.reset().unwrap();
+    assert!(copy.spi_port(id).devices()[0].selected);
+    assert_eq!(copy.i2c_port(I2cId::I2c4).devices().len(), 1);
+}
+#[test]
+fn unsupported_modes_halt() {
+    for (addr, value, reason) in [
+        (SpiId::Spi6.base(), 1, "SPI6 SPI slave"),
+        (I2cId::I2c4.base() + 4, 1 << 13, "I2C4 I2C START"),
+    ] {
+        let mut s = program(&[0x6008]);
+        s.cpu_write32(R + 244, 160).unwrap();
+        s.cpu_mut().r[..2].copy_from_slice(&[value, addr]);
+        assert!(!s.step_one());
+        assert!(
+            s.halt_reason()
+                .unwrap()
+                .contains(&format!("unsupported STM32H743 {reason}"))
+        );
+    }
+}
+#[test]
+fn nvic_ev_er_and_spi() {
+    let mut s = program(&[0xe7fe]);
+    s.cpu_write32(R + 244, 160).unwrap();
+    frame(s.bus_mut(), SpiId::Spi6.base());
+    let a = I2cId::I2c4.base();
+    s.cpu_write32(a, 0x91).unwrap();
+    s.cpu_write32(a + 4, 0x20a0).unwrap();
+    s.run_until(Tick(30));
+    assert_eq!(s.cpu_read32(0xe000_e208).unwrap() & 0x80400000, 0x80400000);
+    assert_eq!(s.cpu_read32(0xe000_e20c).unwrap() & 1, 0);
+}
+
+#[test]
+fn packed_dma_and_residual_packet() {
+    for d3 in [false, true] {
+        for size in [1, 2] {
+            let mut b = bus();
+            let (id, mux, c, mode) = if d3 {
+                w(&mut b, R + 0xe0, 1 << 21);
+                (
+                    SpiId::Spi6,
+                    DMAMUX2_BASE,
+                    BDMA_BASE + 8,
+                    0x91 | (size << 8) | (size << 10),
+                )
+            } else {
+                w(&mut b, R + 0xd8, 2);
+                (
+                    SpiId::Spi4,
+                    DMAMUX1_BASE + 32,
+                    DMA2_BASE + 16,
+                    0x441 | (size << 11),
+                )
+            };
+            let (en, bit) = id.gate();
+            w(&mut b, R + en, 1 << bit);
+            let a = id.base();
+            b.attach_spi_device(id, SpiDeviceModel::Loopback, None);
+            // FTHLV=4, TSIZE=3. Only EOT can assert the residual RX request.
+            w(&mut b, a + 8, 0xc067);
+            w(&mut b, a + 12, 1 << 22);
+            w(&mut b, a + 4, 3);
+            w(&mut b, MEM, 0x87654321);
+            let rx = u32::from(id.dma_rx());
+            for (stream, request, par, mem, cr) in [
+                (0, rx + 1, a + 32, MEM, mode),
+                (1, rx, a + 48, MEM + 4, mode & !0x50),
+            ] {
+                let reg = c + stream * if d3 { 20 } else { 24 };
+                w(&mut b, mux + stream * 4, request);
+                w(&mut b, reg + 4, 4 >> size);
+                w(&mut b, reg + 8, par);
+                w(&mut b, reg + 12, mem);
+                w(&mut b, reg, cr);
+            }
+            w(&mut b, a, 513);
+            b.sync(Tick(100));
+            assert_eq!(b.take_unsupported(), None);
+            assert_eq!(r(&mut b, MEM + 4), 0x654321, "{id:?} {size}");
+        }
+    }
+}
+#[test]
+fn bdma_wrong_par_does_not_acknowledge() {
+    let mut b = bus();
+    w(&mut b, R + 224, 1 << 21);
+    w(&mut b, R + 244, 160);
+    w(&mut b, SPI6_BASE + 8, 0x8007);
+    transfer(&mut b, true, 0, 12, I2C4_BASE + 40, MEM, 1, true);
+    b.sync(Tick(100));
+    assert_eq!(r(&mut b, BDMA_BASE + 12), 1);
+}
+#[test]
+fn poll_windows_and_consuming_registers() {
+    use essiun_core::bus::AccessWidth::Word;
+    use essiun_stm32_mainline::bus::PollBus;
+    let mut b = bus();
+    w(&mut b, R + 244, 160);
+    frame(&mut b, SPI6_BASE);
+    w(&mut b, I2C4_BASE, 1);
+    w(&mut b, I2C4_BASE + 4, 0x20a0);
+    for a in [
+        SPI6_BASE + 32,
+        SPI6_BASE + 48,
+        I2C4_BASE + 36,
+        I2C4_BASE + 40,
+    ] {
+        assert!(!b.is_poll_register(a, Word));
+    }
+    for (a, end) in [(SPI6_BASE + 20, 16), (I2C4_BASE + 24, 2)] {
+        assert_eq!(
+            b.poll_value(a, Word, Tick(0)),
+            Some((r(&mut b, a), Tick(end)))
+        );
+    }
+    w(&mut b, R + 224, 1 << 21);
+    assert_eq!(
+        b.poll_value(SPI6_BASE + 20, Word, Tick(0)).unwrap().1,
+        Tick(2)
+    );
+    for a in [SPI6_BASE + 84, I2C4_BASE + 44] {
+        assert!(b.read32(&(), a).is_err());
+    }
+}
+
+#[test]
+fn bdma_step_and_bulk_agree_mid_frame() {
+    let mut s = program(&[0xe7fe]);
+    s.attach_spi_device(SpiId::Spi6, SpiDeviceModel::Loopback, None);
+    let b = s.bus_mut();
+    w(b, R + 224, 1 << 21);
+    w(b, R + 244, 32);
+    w(b, R + 0xa8, 33);
+    for n in 0..6 {
+        w(b, MEM + 4 * n, 0x76543210 + n);
+    }
+    transfer(b, true, 0, 11, SPI6_BASE + 48, MEM + 32, 24, false);
+    transfer(b, true, 1, 12, SPI6_BASE + 32, MEM, 24, true);
+    for (off, value) in [(12, 1 << 22), (4, 24), (8, 0xc007), (0, 513)] {
+        w(b, SPI6_BASE + off, value);
+    }
+    s.run_until(Tick(51));
+    let mut slow = s.fork().unwrap();
+    s.run_until(Tick(400));
+    while slow.current_tick() < Tick(400) {
+        assert!(slow.step_one());
+    }
+    assert!(s.save_state().unwrap() == slow.save_state().unwrap());
+    for n in 0..6 {
+        assert_eq!(s.cpu_read32(MEM + 32 + 4 * n), Ok(0x76543210 + n));
+    }
+}

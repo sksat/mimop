@@ -48,12 +48,13 @@ fn strict_and_lenient() {
 fn named_strict_diagnostics_and_reset_lanes() {
     let p = Stm32Policy::new();
     let mut m = LenientMmio::with_reset_values(RESET_VALUES);
-    let spi = 0x40003808;
-    assert_eq!(p.read(&mut m, spi, 4, 0, 0), Some(0x70007));
-    assert!(p.write(&mut m, spi + 1, 1, 0xab, 1, 0));
-    assert_eq!(p.read(&mut m, spi, 4, 2, 0), Some(0x7ab07));
+    let lptim = 0x40002418;
+    assert_eq!(p.read(&mut m, lptim, 4, 0, 0), Some(1));
+    assert!(p.write(&mut m, lptim + 1, 1, 0xab, 1, 0));
+    assert_eq!(p.read(&mut m, lptim, 4, 2, 0), Some(0xab01));
+    assert!(!p.claims(0x40003808));
+    assert!(!p.claims(0x40005418));
     for (a, name) in [
-        (spi, "SPI2"),
         (0x58000404, "SYSCFG"),
         (0x1ff00000, "System memory"),
         (0x58004000, "RTC"),
@@ -68,12 +69,12 @@ fn firmware_spi2_access() {
     s.cpu_mut().r[1] = 0x40003800;
     s.cpu_mut().r[0] = 42;
     let mut lenient = s.fork().unwrap();
-    assert!(!s.step_one());
-    assert!(s.halt_reason().unwrap().contains("SPI2"));
+    assert!(s.step_one() && s.step_one());
+    assert_eq!(s.cpu().r[2], 0);
     lenient.set_mmio_policy(MmioPolicy::Lenient);
     assert!(lenient.step_one() && lenient.step_one());
-    assert_eq!(lenient.cpu().r[2], 42);
-    assert_eq!(lenient.lenient_mmio_warnings().len(), 1);
+    assert_eq!(lenient.cpu().r[2], 0);
+    assert_eq!(lenient.lenient_mmio_warnings().len(), 0);
 }
 
 #[test]

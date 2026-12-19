@@ -152,3 +152,20 @@ fn rtt_prefers_dtcm_then_scans_axi_and_updates_the_ring() {
         assert_eq!(poller.poll(cap.memory), None);
     }
 }
+
+#[test]
+fn attached_devices_round_trip() {
+    use essiun_core::state::SaveState;
+    use essiun_stm32h743::{
+        gpio::PortId,
+        i2c::{I2cDeviceModel, I2cId},
+        spi::{SpiDeviceModel, SpiId},
+    };
+    let mut b = NucleoH743zi2System::new();
+    b.attach_spi_device(SpiId::Spi6, SpiDeviceModel::Loopback, Some((PortId::B, 3)));
+    b.attach_i2c_device(I2cId::I2c4, I2cDeviceModel::eeprom24(80, 256, 8, 1));
+    let mut copy = NucleoH743zi2System::new();
+    copy.restore_state(&b.save_state().unwrap()).unwrap();
+    assert_eq!(copy.spi_port(SpiId::Spi6).devices()[0].cs, Some(19));
+    assert_eq!(copy.i2c_port(I2cId::I2c4).devices().len(), 1);
+}

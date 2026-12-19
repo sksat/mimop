@@ -20,9 +20,11 @@ include = ["/src/**/*.rs", "/Cargo.toml", "/README.md", "/LICENSE"]
 [dependencies]
 serde = { workspace = true }
 essiun-core = { path = "../../core", version = "0.1.0" }
+essiun-peripheral-ip = { path = "../../peripheral-ip", version = "0.1.0" }
 essiun-st-ip = { path = "../../peripheral-ip/st", version = "0.1.0" }
 essiun-stm32-mainline = { path = "../stm32-mainline", version = "0.1.0" }
 essiun-cortex-m = { path = "../../cpu/cortex-m", version = "0.1.0" }
 
 [dev-dependencies]
+serde_json = { workspace = true }
 roxmltree = "0.21.2"

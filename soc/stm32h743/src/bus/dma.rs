@@ -8,25 +8,109 @@ pub(crate) const IRQS: [usize; 16] = [
 ];
 const CHSEL: u32 = 7 << 25;
 
+#[derive(Clone, Copy)]
+enum Serial {
+    Spi(SpiId),
+    I2c(I2cId),
+    Usart(UsartId),
+}
+
+// RM0433 Tables 124, 125, 128. DMAMUX2 serial IDs are disjoint from
+// DMAMUX1 serial IDs, but overlap its timer and generator requests.
+const SERIAL: [Option<Serial>; 86] = {
+    let mut table = [None; 86];
+    let mut i = 0;
+    while i < SpiId::ALL.len() {
+        let id = SpiId::ALL[i];
+        table[id.dma_rx() as usize] = Some(Serial::Spi(id));
+        i += 1;
+    }
+    i = 0;
+    while i < I2cId::ALL.len() {
+        let id = I2cId::ALL[i];
+        table[id.dma_rx() as usize] = Some(Serial::I2c(id));
+        i += 1;
+    }
+    i = 0;
+    let usart_rx = [41, 43, 45, 63, 65, 71, 79, 81, 9];
+    while i < usart_rx.len() {
+        table[usart_rx[i]] = Some(Serial::Usart(UsartId::ALL[i]));
+        i += 1;
+    }
+    table
+};
 impl Stm32h743Bus {
     pub(crate) fn dma_line(&self, index: usize) -> bool {
         self.controller_clocked(index / 8) && self.dma[index / 8].irq(index % 8)
     }
 
-    fn route(&self, c: usize, s: usize, dir: u32) -> Option<(UsartId, u32)> {
-        let id = self.mux.selected_request(8 * c + s)?;
-        // RM0433 Rev 9 §17.3.2 Tables 124–125 pp.697–699: RX immediately precedes TX on all eight instances.
-        let rx = id.checked_sub(dir as u8)?;
-        let i = [41, 43, 45, 63, 65, 71, 79, 81]
-            .iter()
-            .position(|&v| v == rx)?;
-        let uart = UsartId::ALL[i];
-        let reg = if dir == 0 {
-            usart::reg::RDR
-        } else {
-            usart::reg::TDR
-        };
-        Some((uart, uart.base() + reg))
+    // RM0433 Tables 124, 125, 128. Every RX request immediately precedes TX.
+    pub(super) fn serial_request(
+        &self,
+        request: u8,
+        tx: bool,
+        d3: bool,
+        width: usize,
+    ) -> Option<(u32, bool)> {
+        let rx = request.checked_sub(u8::from(tx))?;
+        if (9..=13).contains(&rx) != d3 {
+            return None;
+        }
+        match SERIAL.get(usize::from(rx)).copied().flatten()? {
+            Serial::Spi(id) => {
+                let spi = &self.links.spi[id.index()];
+                let offset = if tx {
+                    crate::spi::reg::TXDR
+                } else {
+                    crate::spi::reg::RXDR
+                };
+                let level = self.rcc.link_enabled(id.gate())
+                    && if tx {
+                        spi.tx_dma_request_for(width)
+                    } else {
+                        spi.rx_dma_request()
+                    };
+                Some((id.base() + offset, level))
+            }
+            Serial::I2c(id) => {
+                if width != 1 {
+                    return None;
+                }
+                let i = &self.links.i2c[id.index()];
+                let offset = if tx {
+                    crate::i2c::reg::TXDR
+                } else {
+                    crate::i2c::reg::RXDR
+                };
+                let level = self.rcc.link_enabled(id.gate())
+                    && if tx {
+                        i.tx_dma_request()
+                    } else {
+                        i.rx_dma_request()
+                    };
+                Some((id.base() + offset, level))
+            }
+            Serial::Usart(id) => {
+                let u = self.usart(id);
+                let offset = if tx { usart::reg::TDR } else { usart::reg::RDR };
+                let level = self.rcc.usart_enabled(id)
+                    && if tx {
+                        u.tx_enabled() && u.tx_dma_request()
+                    } else {
+                        u.rx_enabled() && u.rx_dma_request()
+                    };
+                Some((id.base() + offset, level))
+            }
+        }
+    }
+    fn route(&self, c: usize, s: usize, dir: u32) -> Option<(u32, bool)> {
+        let request = self.mux.selected_request(8 * c + s)?;
+        self.serial_request(
+            request,
+            dir == 1,
+            false,
+            self.dma[c].streams[s].peripheral_size()?,
+        )
     }
 
     pub(super) fn write_dma(&mut self, c: usize, offset: u32, value: u32, lanes: u32) {
@@ -95,23 +179,12 @@ impl DmaPort for Stm32h743Bus {
         self.rcc.dma_clocks() & (1 << c) != 0
     }
     fn request_register(&self, c: usize, s: usize, _channel: u32, dir: u32) -> Option<u32> {
-        self.route(c, s, dir).map(|(_, reg)| reg)
+        self.route(c, s, dir).map(|(reg, _)| reg)
     }
     fn request(&self, c: usize, s: usize, _channel: u32, dir: u32) -> Option<bool> {
         // A live mux rewrite must never feed an unrelated PAR, even for circular DMA.
-        let (id, reg) = self.route(c, s, dir)?;
-        if reg != self.dma[c].streams[s].par {
-            return None;
-        }
-        let u = self.usart(id);
-        Some(
-            self.rcc.usart_enabled(id)
-                && if dir == 0 {
-                    u.rx_enabled() && u.rx_dma_request()
-                } else {
-                    u.tx_enabled() && u.tx_dma_request()
-                },
-        )
+        let (reg, level) = self.route(c, s, dir)?;
+        (reg == self.dma[c].streams[s].par).then_some(level)
     }
     fn memory_accessible(&mut self, a: u32, width: usize, write: bool) -> bool {
         match m::window(a, width as u32) {
@@ -132,7 +205,7 @@ impl DmaPort for Stm32h743Bus {
             2 => AccessWidth::HalfWord,
             _ => AccessWidth::Word,
         };
-        // Only memory and the validated RDR/TDR are reachable. Neither re-enters DMA.
+        // Only memory and the routed data registers are reachable. Neither re-enters DMA.
         if !dst.is_multiple_of(size as u32) {
             return Err(DmaPortError);
         }

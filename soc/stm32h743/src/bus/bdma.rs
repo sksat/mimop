@@ -10,7 +10,7 @@ pub type Bdma = channel::ChannelDma<8, 8>;
 const EGE: u32 = 1 << 9;
 const SE: u32 = 1 << 16;
 const GE: u32 = 1 << 16;
-const LP: UsartId = UsartId::Lpuart1;
+
 const fn control(i: usize) -> u32 {
     CHANNEL_BASE + CHANNEL_STRIDE * i as u32
 }
@@ -28,10 +28,11 @@ impl Stm32h743Bus {
             return Ok(());
         }
         Err(match self.mux2.selected_request(i) {
-            None | Some(9 | 10) => return Ok(()),
+            Some(9..=14) if cr & PINC != 0 => "BDMA incrementing serial peripheral address",
+            None | Some(9..=12) => return Ok(()),
             Some(1..=8) => "DMAMUX2 request generator",
-            Some(11 | 12) => "SPI6 BDMA request",
-            Some(13 | 14) => "I2C4 BDMA request",
+            Some(13 | 14) if cr & (3 << 8) == 0 => return Ok(()),
+            Some(13 | 14) => "I2C4 BDMA peripheral width",
             Some(15 | 16) => "SAI4 BDMA request",
             Some(17) => "ADC3 BDMA request",
             _ => "reserved DMAMUX2 BDMA request",
@@ -133,23 +134,19 @@ impl ChannelDmaPort<8, 8> for Stm32h743Bus {
     }
     fn request(&self, _: usize, i: usize) -> bool {
         let cr = self.bdma.read(control(i));
-        if cr & EN == 0 || !self.rcc.usart_enabled(LP) {
+        if cr & EN == 0 {
             return false;
         }
-        let uart = self.usart(LP);
+        let Some(request) = self.mux2.selected_request(i) else {
+            return false;
+        };
+        let width = 1 << ((cr >> 8) & 3);
+        let Some((reg, level)) = self.serial_request(request, cr & DIR != 0, true, width) else {
+            return false;
+        };
         let par = self.bdma.read(control(i) + 8);
-        // A mismatched D3 register cannot acknowledge the UART level.
         // An off-domain CPAR must still attempt the transfer to raise TEIF.
-        let routed = |reg| par == LP.base() + reg || d3(par, 1).is_err();
-        match (self.mux2.selected_request(i), cr & DIR != 0) {
-            (Some(9), false) => {
-                routed(usart::reg::RDR) && uart.rx_enabled() && uart.rx_dma_request()
-            }
-            (Some(10), true) => {
-                routed(usart::reg::TDR) && uart.tx_enabled() && uart.tx_dma_request()
-            }
-            _ => false,
-        }
+        level && (reg == par || d3(par, width).is_err())
     }
     fn read(&mut self, a: u32, size: usize) -> Result<u32, DmaPortError> {
         self.read(a, d3(a, size)?).map_err(|_| DmaPortError)

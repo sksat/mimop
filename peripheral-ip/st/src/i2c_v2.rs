@@ -180,6 +180,9 @@ impl I2cV2 {
     pub fn set_kernel_ratio(&mut self, hclk: u32, kernel: u32) {
         self.ratio = (hclk != 0 && kernel != 0).then_some((hclk, kernel));
     }
+    pub fn kernel_ratio(&self) -> Option<(u32, u32)> {
+        self.enabled.then_some(self.ratio.unwrap_or((self.div, 1)))
+    }
     pub fn set_clock_enabled(&mut self, enabled: bool, now: Tick) {
         self.enabled = enabled;
         self.schedule(now)
@@ -312,6 +315,9 @@ impl I2cV2 {
             }
             self.schedule(at);
         }
+    }
+    pub fn isr(&self) -> u32 {
+        self.isr
     }
     pub fn read(&mut self, offset: u32, now: Tick) -> u32 {
         match offset {

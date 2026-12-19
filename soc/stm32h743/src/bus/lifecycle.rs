@@ -44,6 +44,10 @@ impl Stm32h743Bus {
         for id in PortId::ALL {
             self.gpio_mut(id).reset_registers(id);
         }
+        let mut links = spi_i2c::Links::new();
+        links.inherit_ports(&mut self.links);
+        self.links = links;
+        self.bind_links();
         self.sample_ports();
         self.usart_lines_dirty = true;
         for u in &mut self.usart {
@@ -53,7 +57,7 @@ impl Stm32h743Bus {
         }
     }
 
-    /// Between timer, AF and USART mutations the minimum is stable, including an empty queue.
+    /// Between timer, AF and serial mutations the minimum is stable, including an empty queue.
     pub fn next_event(&self) -> Option<Tick> {
         if let Some(t) = self.deadline.get() {
             return t;
@@ -63,6 +67,7 @@ impl Stm32h743Bus {
             .iter()
             .filter_map(Usart::next_event)
             .chain(self.tim.iter().filter_map(Tim::next_event))
+            .chain(self.links.deadline())
             .chain(self.output_due())
             .min();
         self.deadline.set(Some(t));
@@ -80,6 +85,7 @@ impl Stm32h743Bus {
     }
 
     pub(crate) fn validate(&self, tick: Tick) -> Result<(), StateError> {
+        self.validate_links()?;
         if self.now != tick
             || self
                 .memory

@@ -14,15 +14,18 @@ impl PollBus for Stm32h743Bus {
         Some(read_bytes(&self.memory[i], index, width))
     }
 
-    // RCC ready bits change only on writes. USART ISR may change at the
-    // next scheduled frame event. Consuming data registers are never probed.
+    // Consuming data registers are never probed.
     fn is_poll_register(&self, address: u32, _: AccessWidth) -> bool {
+        let base = address & !0x3ff;
         matches!(
             address & !3,
             m::RCC_BASE | 0x5802_4410 | 0x5802_4804 | 0x5802_4818
-        ) || UsartId::ALL
-            .into_iter()
-            .any(|id| address & !3 == id.base() + usart::reg::ISR)
+        ) || match address & 0x3fc {
+            crate::spi::reg::SR => SpiId::from_base(base).is_some(),
+            crate::i2c::reg::ISR => I2cId::from_base(base).is_some(),
+            usart::reg::ISR => UsartId::ALL.into_iter().any(|id| base == id.base()),
+            _ => false,
+        }
     }
 
     fn poll_value(&self, address: u32, width: AccessWidth, now: Tick) -> Option<(u32, Tick)> {
@@ -34,11 +37,28 @@ impl PollBus for Stm32h743Bus {
         let (word, end) = match self.check(address, width).ok()? {
             Target::Rcc => (self.rcc.read(offset)?, Tick(u64::MAX)),
             Target::Pwr => (self.pwr.read(offset)?, Tick(u64::MAX)),
+            Target::Spi(id) if self.rcc.link_enabled(id.gate()) => {
+                let spi = &self.links.spi[id.index()];
+                (
+                    spi.peek(offset)?,
+                    spi.next_event().unwrap_or(Tick(u64::MAX)),
+                )
+            }
+            Target::I2c(id) if self.rcc.link_enabled(id.gate()) => {
+                let i = &self.links.i2c[id.index()];
+                (i.isr(), i.next_event().unwrap_or(Tick(u64::MAX)))
+            }
             Target::Usart(id) if self.rcc.usart_enabled(id) => {
                 let u = self.usart(id);
                 (u.peek(offset)?, u.next_event().unwrap_or(Tick(u64::MAX)))
             }
             _ => return None,
+        };
+        // Any earlier DMA-producing event can invalidate a peripheral poll.
+        let end = if self.rcc.dma_clocks() != 0 || self.rcc.bdma_enabled() {
+            self.next_event().map_or(end, |t| end.min(t))
+        } else {
+            end
         };
         (now < end).then_some(((word & lanes) >> ((address & 3) * 8), end))
     }
@@ -75,7 +95,8 @@ impl MainlineBus for Stm32h743Bus {
     type ReadMark = ();
     fn read_mark(&self) {}
     fn read_needs_boundary(&self, _: (), address: u32) -> bool {
-        self.lines_dirty || address & 0x3fc == usart::reg::RDR
+        // I2C RXDR and USART RDR share offset 0x24.
+        self.lines_dirty || matches!(address & 0x3fc, usart::reg::RDR | crate::spi::reg::RXDR)
     }
 
     fn load_segment(&mut self, address: u32, end: u32, content: &[u8]) -> Result<(), ElfError> {

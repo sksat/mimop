@@ -346,6 +346,11 @@ impl<I: SpiV3Instance> SpiV3<I> {
             && (self.size() == 0 || self.flags & SR_EOT == 0)
     }
 
+    /// A packed DMA beat must fit atomically even when FTHLV is smaller.
+    pub fn tx_dma_request_for(&self, width: usize) -> bool {
+        self.tx_dma_request() && width <= self.capacity() - self.tx.len()
+    }
+
     pub fn rx_dma_request(&self) -> bool {
         // RM0433 residual DMA service at EOT does not change the RXP threshold.
         self.cfg1 & CFG1_RXDMAEN != 0
@@ -472,6 +477,9 @@ impl<I: SpiV3Instance> SpiV3<I> {
         self.start(now);
     }
 
+    pub fn kernel_ratio(&self) -> Option<(u64, u64)> {
+        self.clock_enabled.then_some((self.num, self.den))
+    }
     pub fn set_clock_enabled(&mut self, enabled: bool, now: Tick) {
         self.clock_enabled = enabled;
         self.start(now);

@@ -1,0 +1,316 @@
+//! Instance connections bypass the alternate-function mux. Only GPIO CS observes pad levels.
+use super::*;
+use crate::nvic::Nvic;
+use crate::{
+    i2c::{I2c, I2cDeviceModel, I2cPort},
+    spi::{Spi, SpiDeviceModel, SpiPort},
+};
+use essiun_core::state::{RestoreState, StateError};
+
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+pub(super) struct Links {
+    pub(super) spi: [Spi; 6],
+    pub(super) i2c: [I2c; 4],
+    #[serde(skip)]
+    deadline: Option<Tick>,
+    #[serde(skip)]
+    cs: essiun_st_ip::spi_cs::ChipSelects,
+    spi_ports: [SpiPort; 6],
+    i2c_ports: [I2cPort; 4],
+}
+impl Links {
+    pub(super) fn new() -> Self {
+        Self {
+            spi: SpiId::ALL.map(Spi::new),
+            i2c: Default::default(),
+            deadline: None,
+            cs: Default::default(),
+            spi_ports: Default::default(),
+            i2c_ports: Default::default(),
+        }
+    }
+    pub(super) fn inherit_ports(&mut self, old: &mut Self) {
+        self.spi_ports = std::mem::take(&mut old.spi_ports);
+        self.i2c_ports = std::mem::take(&mut old.i2c_ports);
+        self.rebuild_cs();
+    }
+    fn refresh_deadline(&mut self) {
+        self.deadline = self.earliest_phase();
+    }
+    fn earliest_phase(&self) -> Option<Tick> {
+        self.spi
+            .iter()
+            .filter_map(Spi::next_event)
+            .chain(self.i2c.iter().filter_map(I2c::next_event))
+            .min()
+    }
+    pub(super) fn deadline(&self) -> Option<Tick> {
+        self.deadline
+    }
+    fn rebuild_cs(&mut self) {
+        self.cs.rebuild(&self.spi_ports);
+    }
+}
+impl Stm32h743Bus {
+    pub(crate) fn rebuild_links(&mut self) {
+        self.links.rebuild_cs();
+        self.links.refresh_deadline();
+        self.links_dirty = true;
+        self.deadline.set(None);
+    }
+    pub(crate) fn inherit_ports(&mut self, old: &mut Self) {
+        self.links.inherit_ports(&mut old.links);
+        self.dirty_ports = 0x7ff;
+        self.sample_ports();
+    }
+    pub fn spi_port(&self, id: SpiId) -> &SpiPort {
+        &self.links.spi_ports[id.index()]
+    }
+    pub fn i2c_port(&self, id: I2cId) -> &I2cPort {
+        &self.links.i2c_ports[id.index()]
+    }
+    /// CS is active low. With no GPIO specified the device is always selected.
+    pub fn attach_spi_device(
+        &mut self,
+        id: SpiId,
+        model: SpiDeviceModel,
+        cs: Option<(PortId, usize)>,
+    ) -> usize {
+        let key = cs.map(|(p, pin)| {
+            assert!(pin < 16);
+            (p as usize * 16 + pin) as u16
+        });
+        let i = self.links.spi_ports[id.index()].attach(model, key);
+        self.links.rebuild_cs();
+        if let Some((port, _)) = cs {
+            let i = port as usize;
+            self.links
+                .cs
+                .publish(&mut self.links.spi_ports, i, self.gpio[i].pad_levels());
+        }
+        i
+    }
+    pub fn attach_i2c_device(&mut self, id: I2cId, model: I2cDeviceModel) -> usize {
+        self.links.i2c_ports[id.index()].attach(model)
+    }
+    pub(super) fn refresh_cs(&mut self, port: usize, levels: u16) {
+        if self.links.cs.mask(port) != 0 {
+            // A frame ending on this edge belongs to the old selection.
+            self.sync_due_links();
+            self.links
+                .cs
+                .publish(&mut self.links.spi_ports, port, levels);
+        }
+    }
+    fn sync_spi(&mut self, i: usize) {
+        let now = self.now;
+        self.links.spi[i].sync(now, &mut self.links.spi_ports[i]);
+    }
+    fn sync_i2c(&mut self, i: usize) {
+        let now = self.now;
+        self.links.i2c[i].sync(now, &mut self.links.i2c_ports[i]);
+    }
+    pub(super) fn sync_due_links(&mut self) {
+        if self.links.deadline.is_none_or(|t| t > self.now) {
+            return;
+        }
+        let now = self.now;
+        for i in 0..self.links.spi.len() {
+            if self.links.spi[i].next_event().is_some_and(|t| t <= now) {
+                self.sync_spi(i);
+            }
+        }
+        for i in 0..self.links.i2c.len() {
+            if self.links.i2c[i].next_event().is_some_and(|t| t <= now) {
+                self.sync_i2c(i);
+            }
+        }
+        self.links_dirty = true;
+        self.links.refresh_deadline();
+    }
+    pub(super) fn bind_links(&mut self) {
+        self.links_dirty = true;
+        for id in SpiId::ALL {
+            let spi = &mut self.links.spi[id.index()];
+            if self.rcc.link_reset(id.gate()) {
+                spi.reset();
+            }
+            let ratio = self.rcc.spi_ratio(id).unwrap_or_else(|reason| {
+                self.unsupported
+                    .get_or_insert_with(|| format!("unsupported STM32H743 {} {reason}", id.name()));
+                None
+            });
+            if let Some((n, d)) = ratio {
+                spi.set_kernel_ratio(n, d, self.now);
+            }
+            spi.set_clock_enabled(ratio.is_some(), self.now);
+        }
+        for id in I2cId::ALL {
+            let i2c = &mut self.links.i2c[id.index()];
+            if self.rcc.link_reset(id.gate()) {
+                i2c.reset();
+            }
+            let ratio = self.rcc.i2c_ticks(id);
+            if let Some((n, d)) = ratio {
+                i2c.set_kernel_ratio(n, d);
+            }
+            i2c.set_clock_enabled(ratio.is_some(), self.now);
+        }
+        self.links.refresh_deadline();
+    }
+    pub(crate) fn sample_links(&mut self, nvic: &mut Nvic) {
+        if !std::mem::take(&mut self.links_dirty) {
+            return;
+        }
+
+        for id in SpiId::ALL {
+            nvic.set_line(
+                id.irq(),
+                self.rcc.link_enabled(id.gate()) && self.links.spi[id.index()].irq_line(),
+            );
+        }
+        for id in I2cId::ALL {
+            let i2c = &self.links.i2c[id.index()];
+            let enabled = self.rcc.link_enabled(id.gate());
+            nvic.set_line(id.ev_irq(), enabled && i2c.ev_irq_line());
+            nvic.set_line(id.er_irq(), enabled && i2c.er_irq_line());
+        }
+    }
+    pub(super) fn access_spi(
+        &mut self,
+        id: SpiId,
+        off: u32,
+        lanes: u32,
+        value: Option<u32>,
+    ) -> u32 {
+        let now = self.now;
+        if value.is_none() && off != crate::spi::reg::RXDR {
+            return self.links.spi[id.index()].peek(off).unwrap_or(0);
+        }
+        self.links_dirty = true;
+        self.deadline.set(None);
+        let spi = &mut self.links.spi[id.index()];
+        let result = if let Some(v) = value {
+            spi.write(off, v, lanes, now);
+            if let Some(reason) = spi.unsupported() {
+                self.unsupported = Some(format!("unsupported STM32H743 {} {reason}", id.name()));
+            }
+            0
+        } else {
+            spi.read_lanes(off, lanes, now)
+        };
+        self.links.refresh_deadline();
+        result
+    }
+    pub(super) fn access_i2c(
+        &mut self,
+        id: I2cId,
+        off: u32,
+        lanes: u32,
+        value: Option<u32>,
+    ) -> u32 {
+        let now = self.now;
+        if value.is_none() && off == crate::i2c::reg::RXDR && lanes & 0xff == 0 {
+            return 0;
+        }
+        let changes = value.is_some() || off == crate::i2c::reg::RXDR;
+        if changes {
+            self.links_dirty = true;
+            self.deadline.set(None);
+        }
+        let i2c = &mut self.links.i2c[id.index()];
+        let result = if let Some(v) = value {
+            i2c.write(off, v, lanes, now);
+            if let Some(reason) = i2c.unsupported() {
+                self.unsupported = Some(format!("unsupported STM32H743 {} {reason}", id.name()));
+            }
+            0
+        } else {
+            i2c.read(off, now)
+        };
+        if changes {
+            self.links.refresh_deadline();
+        }
+        result
+    }
+    pub(super) fn validate_links(&self) -> Result<(), StateError> {
+        for id in SpiId::ALL {
+            let i = id.index();
+            self.links.spi[i].validate_restored()?;
+            self.links.spi_ports[i].validate_restored()?;
+            if self.links.spi[i].instance() != id
+                || self.links.spi_ports[i]
+                    .devices()
+                    .iter()
+                    .any(|d| match d.cs {
+                        None => !d.selected,
+                        Some(key) => {
+                            usize::from(key) >= self.gpio.len() * 16
+                                || d.selected
+                                    == (self.gpio[key as usize / 16].pad_levels()
+                                        & (1 << (key % 16))
+                                        != 0)
+                        }
+                    })
+            {
+                return Err(StateError::InvalidState("STM32H743 SPI attachment".into()));
+            }
+        }
+        for id in I2cId::ALL {
+            let i = id.index();
+            self.links.i2c[i].validate_restored()?;
+            self.links.i2c_ports[i].validate_restored()?;
+        }
+        if self.links.earliest_phase().is_some_and(|t| t <= self.now)
+            || SpiId::ALL.into_iter().any(|id| {
+                self.links.spi[id.index()].kernel_ratio() != self.rcc.spi_ratio(id).ok().flatten()
+            })
+            || I2cId::ALL
+                .into_iter()
+                .any(|id| self.links.i2c[id.index()].kernel_ratio() != self.rcc.i2c_ticks(id))
+        {
+            return Err(StateError::InvalidState("STM32H743 SPI/I2C clock".into()));
+        }
+        Ok(())
+    }
+}
+
+#[test]
+fn reject_mismatched_links() {
+    let mut b = Stm32h743Bus::new(None, false);
+    b.links.spi.swap(0, 1);
+    assert!(b.validate_links().is_err());
+    b.links.spi.swap(0, 1);
+    b.links.i2c[0].set_clock_enabled(true, Tick(0));
+    assert!(b.validate_links().is_err());
+    b.links.i2c[0].set_clock_enabled(false, Tick(0));
+    b.links.spi_ports[5].attach(SpiDeviceModel::Loopback, Some(176));
+    assert!(b.validate_links().is_err());
+}
+
+#[test]
+fn restored_bus_errors_drive_only_er() {
+    use crate::i2c::{bit::*, reg};
+    let mut b = Stm32h743Bus::new(None, false);
+    let mut nvic = Nvic::new();
+    for id in I2cId::ALL {
+        let (en, bit) = id.gate();
+        b.write32(&(), m::RCC_BASE + en, 1 << bit).unwrap();
+        b.write32(&(), id.base(), CR1_PE | CR1_ERRIE).unwrap();
+        // The single-master peer cannot induce BERR. A saved controller can
+        // carry it, so exercise the level, NVIC routing and ICR clear together.
+        let i2c = &mut b.links.i2c[id.index()];
+        let mut state = serde_json::to_value(&*i2c).unwrap();
+        state["isr"] = (ISR_TXE | ISR_BERR).into();
+        *i2c = serde_json::from_value(state).unwrap();
+        b.validate_links().unwrap();
+        b.rebuild_links();
+        b.sample_links(&mut nvic);
+        assert!(b.irq_line(id.er_irq()));
+        assert!(nvic.is_pending(id.er_irq()));
+        assert!(!nvic.line_level(id.ev_irq()));
+        b.write32(&(), id.base() + reg::ICR, ISR_BERR).unwrap();
+        b.sample_links(&mut nvic);
+        assert!(!nvic.line_level(id.er_irq()));
+    }
+}
