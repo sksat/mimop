@@ -374,7 +374,8 @@ impl<C: F4Chip> F4Rcc<C> {
         let cfg = self.regs[reg::PLLCFGR as usize / 4];
         match source {
             2 => Some(2 * ((cfg >> 16 & 3) + 1)),
-            3 => C::pll_r(cfg),
+            // RM0390 RCC_PLLCFGR reserves R=0/1, but an unused R does not prevent PLL_P lock.
+            3 => C::pll_r(cfg).filter(|r| (2..=7).contains(r)),
             _ => None,
         }
     }
@@ -533,9 +534,6 @@ impl<C: F4Chip> F4Rcc<C> {
         let n = (cfg >> 6) & 0x1ff;
         if let Some(error) = self.vco_error(m, n) {
             return Some(error);
-        }
-        if C::pll_r(cfg).is_some_and(|r| !(2..=7).contains(&r)) {
-            return Some(PllConfigError::R);
         }
         let p = 2 * (((cfg >> 16) & 3) + 1);
         if !self.pll_output_fits(cfg, p) {

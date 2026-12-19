@@ -131,7 +131,7 @@ fn pll_r_and_extended_bank() {
     for divider in 0..=7 {
         r.write(4, divider << 28 | 4 << 24 | 360 << 6 | 16, !0);
         assert_eq!(r.read(4) >> 28, divider);
-        assert_eq!(r.pll_config_error().is_none(), divider >= 2);
+        assert!(r.pll_config_error().is_none());
     }
     r.write(4, 0x3400_0010 | 360 << 6, !0);
     r.write(0, 1 << 24 | 1, !0);
@@ -363,5 +363,21 @@ fn auxiliary_plls_require_valid_q() {
             r.write(0, enable | 1, !0);
             assert_eq!(r.read(0) & (enable << 1) != 0, q >= 2, "{offset:#x} Q={q}");
         }
+    }
+}
+
+#[test]
+fn invalid_pll_r_allows_pll_p_but_blocks_switch_to_r() {
+    for divider in [0, 1] {
+        let mut r = Rcc::new(None);
+        r.write(4, 0x0801_6010 | divider << 28, !0);
+        r.write(0, 1 << 24 | 1, !0);
+        assert_ne!(r.read(0) & (1 << 25), 0);
+        r.write(8, 2, !0);
+        assert_eq!(r.read(8) >> 2 & 3, 2);
+        assert_eq!(r.clocks().sysclk_hz, 96_000_000);
+        r.write(8, 3, !0);
+        assert_eq!(r.read(8) >> 2 & 3, 2);
+        assert_eq!(r.clocks().sysclk_hz, 96_000_000);
     }
 }
