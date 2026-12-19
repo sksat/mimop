@@ -1047,6 +1047,26 @@ fn pio_every_tick_batches_and_matches() {
 }
 
 #[test]
+fn idle_spin_pio_mid_window_and_cached_entry() {
+    for warmup in [2, 20] {
+        let make = || {
+            let mut sys = parked_loop();
+            let mut code = [0x3001; 17];
+            code[16] = 0xe7fe;
+            load(&code, 0x2000_0000, &mut sys);
+            sys.write_io_bank0(0x4001_4004, 6);
+            pio_program(&mut sys, 0, &[0xe001, 0xe000], 1);
+            for _ in 0..warmup {
+                sys.step_one();
+            }
+            assert_eq!(sys.core0.cpu.pc, 0x2000_0000 + 2 * warmup.min(16) as u32);
+            sys
+        };
+        compare_ticks(make, warmup, warmup + 64);
+    }
+}
+
+#[test]
 fn idle_spin_pio_window_boundaries() {
     for (program, divider) in [
         (&[0xe001, 0xe000][..], 0x0001_0000),

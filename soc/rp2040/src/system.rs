@@ -3727,7 +3727,21 @@ impl Rp2040System {
                     self.board_gpio_input | self.circuit_gpio_input | self.external_gpio_input,
                 )
             });
-            while tick < end {
+            // A cache miss may fetch from MMIO. Spins first reached mid-window
+            // can wait for the next window to avoid a per-instruction check.
+            let idle_spin = INLINE_PIO
+                && !INLINE_DMA
+                && matches!(
+                    decode_cache.lookup(cpu.pc),
+                    Some((DecodedInsn::BranchUncond { imm11: -4 }, _))
+                );
+            // One normal tick establishes bank ownership and the initial PIO sample.
+            let loop_end = if idle_spin && tick < end {
+                Tick(tick.0 + 1)
+            } else {
+                end
+            };
+            while tick < loop_end {
                 #[cfg(debug_assertions)]
                 debug_assert!(
                     Self::fifo_settle_requested_for(
@@ -3759,26 +3773,25 @@ impl Rp2040System {
                 sys_bus.effects.batch_break = false;
                 sys_bus.current_tick = tick;
                 self.fused_ticks += 1;
-                let (insn, full) =
-                    match cached_decode(decode_cache, cpu, &mut sys_bus, &MasterId::Cpu0) {
-                        Ok((insn, width, full)) => {
-                            if let Err(e) = execute::execute_decoded(
-                                cpu,
-                                &mut sys_bus,
-                                &MasterId::Cpu0,
-                                insn,
-                                width,
-                            ) {
-                                slow_result = Some(Err(e));
-                                break;
-                            }
-                            (insn, full)
-                        }
-                        Err(e) => {
+                let full = match cached_decode(decode_cache, cpu, &mut sys_bus, &MasterId::Cpu0) {
+                    Ok((insn, width, full)) => {
+                        if let Err(e) = execute::execute_decoded(
+                            cpu,
+                            &mut sys_bus,
+                            &MasterId::Cpu0,
+                            insn,
+                            width,
+                        ) {
                             slow_result = Some(Err(e));
                             break;
                         }
-                    };
+                        full
+                    }
+                    Err(e) => {
+                        slow_result = Some(Err(e));
+                        break;
+                    }
+                };
                 if full
                     && (sys_bus.effects.batch_break
                         || sys_bus.effects.cpu_flags != 0
@@ -3861,22 +3874,6 @@ impl Rp2040System {
                 if INLINE_DMA && sys_bus.bus.is_code_dirty() {
                     break;
                 }
-                if INLINE_PIO
-                    && !INLINE_DMA
-                    && matches!(insn, DecodedInsn::BranchUncond { imm11: -4 })
-                {
-                    idle_spin_fast_forward(
-                        &mut sys_bus,
-                        &mut self.resolved_gpio,
-                        quiet_gpio.unwrap(),
-                        next_pio,
-                        tick,
-                        end,
-                    );
-                    self.fused_ticks += end.0 - tick.0;
-                    tick = end;
-                    break;
-                }
                 // Polling fast-forward (DESIGN.md §12.1). Only in armed
                 // windows: a call site costs the loop several Ir/tick even
                 // when no firmware ever polls. Inline-DMA windows replay the
@@ -3939,6 +3936,18 @@ impl Rp2040System {
                         }
                     }
                 }
+            }
+            if idle_spin && tick == loop_end && tick < end {
+                idle_spin_fast_forward(
+                    &mut sys_bus,
+                    &mut self.resolved_gpio,
+                    quiet_gpio.unwrap(),
+                    next_pio,
+                    tick,
+                    end,
+                );
+                self.fused_ticks += end.0 - tick.0;
+                tick = end;
             }
             (tick, slow_result, dma_escaped)
         };
