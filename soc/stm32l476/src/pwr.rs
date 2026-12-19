@@ -120,22 +120,33 @@ impl Pwr {
         }
     }
     /// RM0351 Rev 9 §3.3.3 Table 12. Wait states constrain HCLK after HPRE.
-    pub(crate) fn check(&self, sys: u32, hclk: u32, acr: u32) -> Option<&'static str> {
-        if self.read(CR1) & LPR != 0 && sys > 2_000_000 {
-            return Some("STM32L476 LPR requires SYSCLK <= 2 MHz");
-        }
+    /// Operating-limit violations for the current clocks, all of them, so
+    /// warn mode records each kind. Reserved VOS and LATENCY encodings are
+    /// unmodelled settings, not limits, and come back in `Err`.
+    pub(crate) fn check(
+        &self,
+        sys: u32,
+        hclk: u32,
+        acr: u32,
+    ) -> Result<Vec<&'static str>, &'static str> {
         let limits = match (self.read(CR1) & VOS) >> VOS.trailing_zeros() {
             1 => [16, 32, 48, 64, 80],
             2 => [6, 12, 18, 26, 26],
-            _ => return Some("STM32L476 invalid VOS range"),
+            _ => return Err("STM32L476 invalid VOS range"),
         };
-        if sys > limits[4] * 1_000_000 {
-            return Some("STM32L476 SYSCLK exceeds VOS range limit");
-        }
         let Some(limit) = limits.get((acr & LATENCY) as usize) else {
-            return Some("STM32L476 reserved FLASH ACR LATENCY");
+            return Err("STM32L476 reserved FLASH ACR LATENCY");
         };
-        (hclk > limit * 1_000_000)
-            .then_some("STM32L476 FLASH ACR LATENCY insufficient for HCLK and VOS")
+        let mut violations = vec![];
+        if self.read(CR1) & LPR != 0 && sys > 2_000_000 {
+            violations.push("STM32L476 LPR requires SYSCLK <= 2 MHz");
+        }
+        if sys > limits[4] * 1_000_000 {
+            violations.push("STM32L476 SYSCLK exceeds VOS range limit");
+        }
+        if hclk > limit * 1_000_000 {
+            violations.push("STM32L476 FLASH ACR LATENCY insufficient for HCLK and VOS");
+        }
+        Ok(violations)
     }
 }

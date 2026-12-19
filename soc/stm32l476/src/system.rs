@@ -82,6 +82,8 @@ impl Stm32l476System {
         let result = crate::elf::load_elf(&mut staged, bytes)?;
         self.bus = staged;
         self.set_mmio_policy(mmio_policy);
+        // The warnings describe the previous image; the policy stays.
+        self.op_limit_warnings = Default::default();
         if let Some(store) = &mut self.lenient_mmio {
             store.clear_all();
         }

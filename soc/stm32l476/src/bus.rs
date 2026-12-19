@@ -349,11 +349,19 @@ impl Stm32l476Bus {
     }
     fn check_limits(&mut self) {
         let (sys, hclk) = self.clocks();
-        if let Some(reason) = self.pwr.check(sys, hclk, self.acr) {
-            self.op_limits.push((
-                reason.into(),
-                format!("SYSCLK {} Hz, HCLK {} Hz", sys, hclk),
-            ));
+        match self.pwr.check(sys, hclk, self.acr) {
+            Ok(violations) => {
+                for reason in violations {
+                    self.op_limits.push((
+                        reason.into(),
+                        format!(
+                            "SYSCLK {sys} Hz, HCLK {hclk} Hz, FLASH_ACR.LATENCY {}",
+                            self.acr & 7
+                        ),
+                    ));
+                }
+            }
+            Err(reason) => self.unsupported = Some(format!("unsupported: {reason}")),
         }
     }
     pub fn take_op_limits(&mut self) -> Vec<(String, String)> {
