@@ -569,18 +569,88 @@ impl PioBlock {
         }
         let i = (self.ctrl & 0xf).trailing_zeros() as usize;
         let mut due = Tick(self.sm_next_due[i]);
-        let mut cycles = 0;
-        let mut sampled = (0, 0);
-        while due <= end {
-            let before = (self.gpio_out, self.gpio_oe);
-            if !self.try_fast_op(i) {
+        let sm = &mut self.sm[i];
+        if due > end || sm.delay_remaining != 0 {
+            return 0;
+        }
+
+        // Only SET advances the PC, so the reachable prefix and its loop
+        // can be resolved once. The initial PC may lie outside the wrap range.
+        #[derive(Clone, Copy)]
+        enum Op {
+            Stop,
+            Pins(u32),
+            Pindirs(u32),
+            X(u32),
+            Y(u32),
+            Retry,
+        }
+        let cfg = &self.sm_config[i];
+        let mask = super::execute::pin_mask(cfg.set_base, cfg.set_count);
+        let pins = |data: u8| (data as u32).rotate_left(cfg.set_base as u32) & mask;
+        let mut ops = [(Op::Stop, 0); 32];
+        let mut pc = sm.pc;
+        loop {
+            let index = (pc & 31) as usize;
+            let entry = self.decoded_cache[index];
+            if !matches!(ops[index].0, Op::Stop)
+                || entry.key != decode_key(self.instr_mem[index], cfg.side_set)
+            {
                 break;
             }
+            // Neither operation changes stall state or FIFO contents.
+            let op = match (entry.fast, &sm.stall) {
+                (FastOp::SetPins(data), None) => Op::Pins(pins(data)),
+                (FastOp::SetPindirs(data), None) => Op::Pindirs(pins(data)),
+                (FastOp::SetX(data), None) => Op::X(data as u32),
+                (FastOp::SetY(data), None) => Op::Y(data as u32),
+                (FastOp::PullBlockRetry, Some(StallReason::PullEmpty))
+                    if !cfg.autopull && self.fifo[i].tx_empty() =>
+                {
+                    Op::Retry
+                }
+                _ => break,
+            };
+            pc = if matches!(op, Op::Retry) {
+                pc
+            } else if pc == cfg.wrap_top {
+                cfg.wrap_bottom
+            } else {
+                (pc + 1) & 31
+            };
+            ops[index] = (op, pc);
+        }
+
+        let mut cycles = 0;
+        let mut sampled = (0, 0);
+        let mut apply = || {
+            let before = (self.gpio_out, self.gpio_oe);
+            let (op, next) = ops[(sm.pc & 31) as usize];
+            match op {
+                Op::Stop => return false,
+                Op::Pins(value) => self.gpio_out = (self.gpio_out & !mask) | value,
+                Op::Pindirs(value) => self.gpio_oe = (self.gpio_oe & !mask) | value,
+                Op::X(value) => sm.x = value,
+                Op::Y(value) => sm.y = value,
+                Op::Retry => self.fdebug |= 1 << (24 + i),
+            }
+            sm.pc = next;
             // Neither SET nor an empty PULL retry consumes input. Only the
             // final pre-commit sample is observable, via last_gpio_in.
             sampled = before;
             cycles += 1;
-            due += essiun_core::time::TickDelta(self.clkdiv[i].period_ticks());
+            true
+        };
+        let div = &mut self.clkdiv[i];
+        if div.frac == 0 {
+            let period = essiun_core::time::TickDelta(div.period_ticks());
+            while due <= end && apply() {
+                due += period;
+            }
+        } else {
+            while due <= end && apply() {
+                due += essiun_core::time::TickDelta(div.period_ticks());
+            }
         }
         if cycles != 0 {
             self.last_gpio_in = pins_of(sampled.0, sampled.1);
@@ -1074,7 +1144,7 @@ mod tests {
 
     #[test]
     fn single_sm_fast_span_matches_reference() {
-        for (int, frac) in [(1, 0), (3, 0), (2, 173), (0, 128)] {
+        for (int, frac) in [(1, 0), (3, 0), (0, 0), (2, 173), (0, 128)] {
             let mut block = PioBlock::new();
             let program = [0xe083, 0xe001, 0xe02a, 0xe055, 0xe002, 0xe080];
             block.instr_mem[3..9].copy_from_slice(&program);
@@ -1099,6 +1169,30 @@ mod tests {
                 check_fast_span(&mut block, end, cycles);
                 assert!(block.next_due().unwrap() > end);
             }
+        }
+    }
+
+    #[test]
+    fn fast_span_enters_wrap_range_and_revalidates_program() {
+        for count in [0, 5] {
+            let mut block = PioBlock::new();
+            block.sm[0].pc = 29;
+            let cfg = &mut block.sm_config[0];
+            cfg.wrap_bottom = 30;
+            cfg.wrap_top = 31;
+            cfg.set_base = 30;
+            cfg.set_count = count;
+            block.instr_mem[29..].copy_from_slice(&[0xe09f, 0xe01f, 0xe000]);
+            for pc in 29..32 {
+                block.decode_at(pc, block.instr_mem[pc], SideSetConfig::none());
+            }
+            block.set_ctrl(1, Tick(0));
+            check_fast_span(&mut block, Tick(8), 8);
+            assert_eq!(block.sm[0].pc, 31);
+            block.instr_mem[30] = 0xe00a;
+            check_fast_span(&mut block, Tick(20), 1);
+            block.step_reference(Tick(10), 0);
+            check_fast_span(&mut block, Tick(20), 10);
         }
     }
 
@@ -1130,6 +1224,8 @@ mod tests {
         block.step_reference(Tick(1), 0);
         block.fdebug = 0;
         check_fast_span(&mut block, Tick(19), 18);
+        block.fifo[0].tx_push(42);
+        check_fast_span(&mut block, Tick(30), 0);
     }
 
     #[test]
