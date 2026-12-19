@@ -1,9 +1,5 @@
 use super::*;
-use essiun_core::bus_device::{
-    BusDeviceModel::*,
-    BusSignal::{self, *},
-    check_conflicts,
-};
+use essiun_core::bus_device::{BusDeviceModel::*, BusSignal::*, resolve_device};
 use essiun_stm32f411::{
     gpio::{Pad, pad_key},
     i2c::{I2cLink, I2cRoute},
@@ -25,84 +21,33 @@ impl<B: NucleoProfile> Nucleo64F4<B> {
         spec: &BusDeviceSpec,
         prior: &[(BusDeviceSpec, u8)],
     ) -> Result<(BusDeviceSpec, u8, Wiring), String> {
-        // Public fields and deserialized specs need the same checks as CLI input.
-        if spec.to_string().parse::<BusDeviceSpec>()? != *spec {
-            return Err("invalid device spec".into());
-        }
-        let mut spec = spec.clone();
-        let mut pads = Vec::new();
-        for (signal, name) in &mut spec.pins {
-            // LQFP64 omits PB11 and all of D except PD2. PH0/1 lie outside the snapshot.
-            let pad = match self.pin_by_name(name) {
-                Some(n @ (0..=26 | 28..=47 | 50)) => {
-                    (PORTS[usize::from(n / 16)], usize::from(n % 16))
-                }
-                _ if name == "PH0" => (PortId::H, 0),
-                _ if name == "PH1" => (PortId::H, 1),
-                _ => return Err(format!("unknown or unbonded pin {name}")),
-            };
-            *name = format!("P{:?}{}", pad.0, pad.1);
-            if pads.iter().any(|&(_, p)| p == pad) {
-                return Err(format!("duplicate pin {name}"));
-            }
-            pads.push((*signal, pad));
-        }
-        let mut candidates = Vec::new();
-        let mut consider = |n: u8| {
-            let mut afs = Vec::new();
-            for &(signal, (port, pin)) in &pads {
-                if signal == Cs {
-                    continue;
-                }
-                let Some(af) = B::Chip::bus_af(port, pin, signal, n) else {
-                    return;
-                };
-                if !afs.contains(&af) {
-                    afs.push(af);
-                }
-            }
-            candidates.push((n, afs));
-        };
-        if spec.is_spi() {
-            for id in B::Chip::SPI {
-                consider(id.index() as u8 + 1);
-            }
+        let instances: Vec<_> = if spec.is_spi() {
+            B::Chip::SPI.iter().map(|id| id.index() as u8 + 1).collect()
         } else {
-            for id in I2cId::ALL {
-                consider(id.index() as u8 + 1);
-            }
-        }
-        let kind = bus(&spec);
-        let id = match (spec.instance, candidates.as_slice()) {
-            (_, []) => return Err(format!("no matching {kind} instance for {spec}")),
-            (Some(n), _) if candidates.iter().any(|(id, _)| *id == n) => n,
-            (Some(n), _) => return Err(format!("{kind}{n} does not match pins in {spec}")),
-            (None, [(n, _)]) => *n,
-            _ => {
-                let choices = candidates
-                    .iter()
-                    .map(|(id, afs)| {
-                        let afs = afs
-                            .iter()
-                            .map(|af| format!("AF{af}"))
-                            .collect::<Vec<_>>()
-                            .join("/");
-                        format!("{kind}{id} ({afs})")
-                    })
-                    .collect::<Vec<_>>()
-                    .join(", ");
-                return Err(format!(
-                    "ambiguous: {choices}; add {}=N",
-                    kind.to_ascii_lowercase()
-                ));
-            }
+            I2cId::ALL.iter().map(|id| id.index() as u8 + 1).collect()
         };
-        check_conflicts(prior, &spec, id)?;
-        let pin = |s: BusSignal| {
-            pads.iter()
-                .find(|(signal, _)| *signal == s)
-                .map(|(_, pad)| *pad)
-        };
+        let resolved = resolve_device(
+            spec,
+            prior,
+            &instances,
+            |name| {
+                // LQFP64 omits PB11 and all of D except PD2. PH0/1 lie outside the snapshot.
+                let pad = match self.pin_by_name(name) {
+                    Some(n @ (0..=26 | 28..=47 | 50)) => {
+                        (PORTS[usize::from(n / 16)], usize::from(n % 16))
+                    }
+                    _ if name == "PH0" => (PortId::H, 0),
+                    _ if name == "PH1" => (PortId::H, 1),
+                    _ => return None,
+                };
+                Some((pad, format!("P{:?}{}", pad.0, pad.1)))
+            },
+            |(port, pin), signal, n| {
+                B::Chip::bus_af(port, pin, signal, n).map(|af| format!("AF{af}"))
+            },
+        )?;
+        let id = resolved.instance;
+        let pin = |s| resolved.pad(s);
         let i = usize::from(id - 1);
         let wiring = if spec.is_spi() {
             Wiring::Spi(
@@ -113,7 +58,7 @@ impl<B: NucleoProfile> Nucleo64F4<B> {
         } else {
             Wiring::I2c(I2cId::ALL[i], (pin(Scl).unwrap(), pin(Sda).unwrap()))
         };
-        Ok((spec, id, wiring))
+        Ok((resolved.spec, id, wiring))
     }
 
     pub(super) fn attach_device(&mut self, spec: &BusDeviceSpec) -> Result<usize, String> {

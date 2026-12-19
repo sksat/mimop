@@ -260,6 +260,85 @@ impl BusDeviceInfo {
     }
 }
 
+#[derive(Debug)]
+pub struct ResolvedDevice<P> {
+    pub spec: BusDeviceSpec,
+    pub instance: u8,
+    pub pads: Vec<(BusSignal, P)>,
+}
+
+impl<P: Copy> ResolvedDevice<P> {
+    pub fn pad(&self, signal: BusSignal) -> Option<P> {
+        self.pads
+            .iter()
+            .find(|(s, _)| *s == signal)
+            .map(|(_, p)| *p)
+    }
+}
+
+/// Resolve against one-based controllers for this bus. Prior devices must use
+/// canonical pin names so aliases cannot bypass conflict checks.
+pub fn resolve_device<P: Copy + Eq>(
+    spec: &BusDeviceSpec,
+    prior: &[(BusDeviceSpec, u8)],
+    instances: &[u8],
+    pad: impl Fn(&str) -> Option<(P, String)>,
+    route: impl Fn(P, BusSignal, u8) -> Option<String>,
+) -> Result<ResolvedDevice<P>, String> {
+    // Public fields and deserialized specs need the same checks as CLI input.
+    if spec.to_string().parse::<BusDeviceSpec>()? != *spec {
+        return Err("invalid device spec".into());
+    }
+    let mut spec = spec.clone();
+    let mut pads = Vec::new();
+    for (signal, name) in &mut spec.pins {
+        let (pad, canonical) =
+            pad(name).ok_or_else(|| format!("unknown or unbonded pin {name}"))?;
+        *name = canonical;
+        if pads.iter().any(|&(_, p)| p == pad) {
+            return Err(format!("duplicate pin {name}"));
+        }
+        pads.push((*signal, pad));
+    }
+    let mut candidates = Vec::new();
+    'controller: for &n in instances {
+        let mut labels = Vec::new();
+        for &(signal, pad) in &pads {
+            if signal == BusSignal::Cs {
+                continue;
+            }
+            let Some(label) = route(pad, signal, n) else {
+                continue 'controller;
+            };
+            if !labels.contains(&label) {
+                labels.push(label);
+            }
+        }
+        candidates.push((n, labels));
+    }
+    let kind = spec.bus().to_ascii_uppercase();
+    let id = match (spec.instance, candidates.as_slice()) {
+        (_, []) => return Err(format!("no matching {kind} instance for {spec}")),
+        (Some(n), _) if candidates.iter().any(|(id, _)| *id == n) => n,
+        (Some(n), _) => return Err(format!("{kind}{n} does not match pins in {spec}")),
+        (None, [(n, _)]) => *n,
+        _ => {
+            let choices = candidates
+                .iter()
+                .map(|(id, labels)| format!("{kind}{id} ({})", labels.join("/")))
+                .collect::<Vec<_>>()
+                .join(", ");
+            return Err(format!("ambiguous: {choices}; add {}=N", spec.bus()));
+        }
+    };
+    check_conflicts(prior, &spec, id)?;
+    Ok(ResolvedDevice {
+        spec,
+        instance: id,
+        pads,
+    })
+}
+
 pub fn check_conflicts(
     existing: &[(BusDeviceSpec, u8)],
     new: &BusDeviceSpec,
@@ -372,6 +451,86 @@ mod tests {
         ] {
             assert!(s.parse::<BusDeviceSpec>().is_err(), "{s}");
         }
+    }
+
+    fn resolve(
+        device: &BusDeviceSpec,
+        prior: &[(BusDeviceSpec, u8)],
+    ) -> Result<ResolvedDevice<u8>, String> {
+        use BusSignal::*;
+        resolve_device(
+            device,
+            prior,
+            &[1, 2, 3],
+            |name| match name {
+                "A" | "CLK" => Some((0, "A".into())),
+                "B" => Some((1, "B".into())),
+                "C" => Some((2, "C".into())),
+                _ => None,
+            },
+            |pad, signal, id| match (pad, signal, id) {
+                (0, Sck, 1) | (1, Mosi, 1) => Some("AF5".into()),
+                (0, Sck, 3) | (1, Mosi, 3) => Some("AF6".into()),
+                (0, Scl, 2) | (1, Sda, 2) => Some("remap 1".into()),
+                _ => None,
+            },
+        )
+    }
+
+    #[test]
+    fn controller_selection() {
+        use BusSignal::*;
+        let spi = "spi-echo,sck=CLK,mosi=B,cs=C";
+        assert_eq!(
+            resolve(&spec(spi), &[]).unwrap_err(),
+            "ambiguous: SPI1 (AF5), SPI3 (AF6); add spi=N"
+        );
+        let device = resolve(&spec(&format!("{spi},spi=3")), &[]).unwrap();
+        assert_eq!(device.instance, 3);
+        assert_eq!(device.spec.pin(Sck), Some("A"));
+        assert_eq!(device.pad(Sck), Some(0));
+        assert_eq!(device.pad(Cs), Some(2));
+        assert_eq!(device.pad(Miso), None);
+        assert_eq!(
+            resolve(&spec(&format!("{spi},spi=2")), &[]).unwrap_err(),
+            "SPI2 does not match pins in spi-echo,sck=A,mosi=B,cs=C,spi=2"
+        );
+        assert_eq!(
+            resolve(&spec("spi-echo,sck=CLK,mosi=C,spi=1"), &[]).unwrap_err(),
+            "no matching SPI instance for spi-echo,sck=A,mosi=C,spi=1"
+        );
+    }
+
+    #[test]
+    fn resolver_validates_pins_and_spec() {
+        assert_eq!(
+            resolve(&spec("24c02,scl=A,sda=X"), &[]).unwrap_err(),
+            "unknown or unbonded pin X"
+        );
+        assert_eq!(
+            resolve(&spec("24c02,scl=CLK,sda=A"), &[]).unwrap_err(),
+            "duplicate pin A"
+        );
+        let mut invalid = spec("24c02,scl=A,sda=B");
+        invalid.pins.reverse();
+        assert_eq!(resolve(&invalid, &[]).unwrap_err(), "invalid device spec");
+    }
+
+    #[test]
+    fn resolver_checks_conflicts_with_canonical_pins() {
+        let i2c = spec("24c02,scl=CLK,sda=B");
+        let device = resolve(&i2c, &[]).unwrap();
+        assert_eq!(device.instance, 2);
+        assert_eq!(device.spec.instance, None);
+        let prior = [(device.spec, device.instance)];
+        assert_eq!(
+            resolve(&i2c, &prior).unwrap_err(),
+            "duplicate address on I2C2"
+        );
+        assert_eq!(
+            resolve(&spec("spi-echo,sck=CLK,mosi=B,spi=1"), &prior).unwrap_err(),
+            "pin A already used by scl"
+        );
     }
 
     #[test]
