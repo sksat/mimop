@@ -244,7 +244,7 @@ impl ChainProbe {
     }
 
     #[inline(never)]
-    fn run_chunk<'a, 'm, const DMA: bool, L, P>(
+    fn run_chunk<'a, 'm, const CORE: usize, const DUAL: bool, const DMA: bool, L, P>(
         &mut self,
         cache: &mut BlockCache<Rp2350M33>,
         window: &mut CachedFetchWindow,
@@ -275,7 +275,7 @@ impl ChainProbe {
                 true
             }
         };
-        let mut run = run_block_chain(
+        let mut run = run_block_chain::<CORE, _, _>(
             cache,
             window,
             state,
@@ -296,7 +296,7 @@ impl ChainProbe {
             if before_slot <= MIN_CHAIN_BUDGET {
                 return (0, Ok(self.short_chunk(before_slot)));
             }
-            run = run_block_chain(
+            run = run_block_chain::<CORE, _, _>(
                 cache,
                 window,
                 state,
@@ -313,6 +313,9 @@ impl ChainProbe {
         profile.add_cpu_steps(retired);
         profile.add_timer_settles(retired);
         profile.add_irq_checks(retired);
+        if DUAL {
+            profile.add_irq_checks(retired);
+        }
         *block_ticks += retired;
         let exit = match stop {
             BlockStop::Fault(outcome) => Some((fused.finish(outcome), state.pc(), 0)),
@@ -420,7 +423,7 @@ where
 
 // Only a validated loop head can confirm a suffix PC is an instruction boundary.
 #[inline(never)]
-fn run_block_chain<'a, 'm, L, P>(
+fn run_block_chain<'a, 'm, const CORE: usize, L, P>(
     cache: &mut BlockCache<Rp2350M33>,
     window: &mut CachedFetchWindow,
     state: &mut CpuState,
@@ -470,7 +473,7 @@ where
             }
             (candidate, start, suffix.end)
         } else {
-            return run_chain_body(
+            return run_chain_body::<CORE, _, _>(
                 cache, window, state, cpu_bus, ports, fused, budget, expected, suffix, probe, 0,
                 admit,
             );
@@ -505,7 +508,7 @@ where
                 .code_bytes(&*cpu_bus, &(), hull().start, block.validation_len())
                 .is_some_and(|live| block.matches(live))
     );
-    debug_assert_quiet::<0, _, _, _>(state, cpu_bus, &(), expected);
+    debug_assert_quiet::<CORE, _, _, _>(state, cpu_bus, &(), expected);
     if !matches!(run.stop, BlockStop::Ended) {
         return run;
     }
@@ -514,7 +517,7 @@ where
         return run;
     }
     let hull = code.unwrap_or_else(hull);
-    run_chain_body(
+    run_chain_body::<CORE, _, _>(
         cache,
         window,
         state,
@@ -531,7 +534,7 @@ where
 }
 
 #[inline(never)]
-fn run_chain_body<'a, 'm, L, P>(
+fn run_chain_body<'a, 'm, const CORE: usize, L, P>(
     cache: &mut BlockCache<Rp2350M33>,
     window: &mut CachedFetchWindow,
     state: &mut CpuState,
@@ -634,7 +637,7 @@ where
                     .code_bytes(&*inner, &(), pc, block.validation_len())
                     .is_some_and(|live| block.matches(live))
         );
-        debug_assert_quiet::<0, _, _, _>(state, inner, &(), expected);
+        debug_assert_quiet::<CORE, _, _, _>(state, inner, &(), expected);
         retired += run.retired;
         if !matches!(run.stop, BlockStop::Ended) {
             break run.stop;
@@ -1603,7 +1606,7 @@ pub struct Rp2350System {
     /// architectural state (snapshots / reset need not touch it).
     decode_cache: DecodeCache,
     block_cache: BlockCache<Rp2350M33>,
-    chain_probe: ChainProbe,
+    chain_probes: [ChainProbe; 2],
     dma_blocked_write: Option<(usize, u32)>,
     /// GPIO0-31 state after FUNCSEL resolution (what the pads drive).
     pub resolved_gpio: GpioState,
@@ -1623,7 +1626,7 @@ pub struct Rp2350System {
     block_ticks: u64,
     /// Ticks skipped in O(1) because every running core slept. Diagnostic only.
     asleep_skipped_ticks: u64,
-    /// Entries into a fused awake-core loop (`run_core0_quiet` / `run_dual_quiet`).
+    /// Entries into a fused awake-core loop (`run_single_quiet` / `run_dual_quiet`).
     quiet_loop_entries: u64,
     /// Ticks skipped by fast-forwarding a proven PIO status polling loop.
     poll_ff_ticks: u64,
@@ -2820,7 +2823,7 @@ impl Rp2350System {
             global_monitor: GlobalMonitor::new(),
             decode_cache: DecodeCache::new(),
             block_cache: BlockCache::default(),
-            chain_probe: ChainProbe::INITIAL,
+            chain_probes: [ChainProbe::INITIAL; 2],
             dma_blocked_write: None,
             resolved_gpio: GpioState::new(),
             resolved_gpio_hi: GpioState::new(),
@@ -3203,7 +3206,7 @@ impl Rp2350System {
 
     fn clear_block_cache(&mut self) {
         self.block_cache.clear();
-        self.chain_probe = ChainProbe::INITIAL;
+        self.chain_probes = [ChainProbe::INITIAL; 2];
         self.dma_blocked_write = None;
     }
 
@@ -3424,8 +3427,8 @@ impl Rp2350System {
         self.batch_windows
     }
 
-    /// Ticks whose core-0 instruction ran in the single-core fused loop
-    /// (`run_core0_quiet`), including an instruction that left it.
+    /// Ticks whose instruction ran in the single-core fused loop
+    /// (`run_single_quiet`), including an instruction that left it.
     /// Diagnostic only.
     pub fn fused_ticks(&self) -> u64 {
         self.fused_ticks
@@ -5101,9 +5104,9 @@ impl Rp2350System {
             }
             if !core1_running && !self.is_asleep(0) && self.arm_thumb_state(0) {
                 let alive = if !PWM && INLINE_PIO && !INLINE_DMA && self.poll_ff_armed {
-                    self.run_core0_quiet::<true, false, true, false>(end)
+                    self.run_single_quiet::<0, false, true, false, true, false>(end)
                 } else {
-                    self.run_core0_quiet::<INLINE_PIO, INLINE_DMA, false, PWM>(end)
+                    self.run_single_quiet::<0, false, INLINE_PIO, INLINE_DMA, false, PWM>(end)
                 };
                 if !alive {
                     return false;
@@ -5327,7 +5330,7 @@ fn poll_fast_forward(
 }
 
 impl Rp2350System {
-    /// Run awake core 0 with one checked bus until an instruction needs the shared tail.
+    /// Run one awake core with one checked bus until an instruction needs the shared tail.
     ///
     /// `INLINE_DMA` (only with `INLINE_PIO`) adds the DMA slot to the inline
     /// tail. Separate instantiations keep DMA tests out of PIO-only loops.
@@ -5335,7 +5338,9 @@ impl Rp2350System {
     /// re-entered after an unarmed window saw a pollable PIO read; the
     /// arming exit leaves that same window at a tick boundary.
     #[inline(never)]
-    fn run_core0_quiet<
+    fn run_single_quiet<
+        const CORE: usize,
+        const DUAL: bool,
         const INLINE_PIO: bool,
         const INLINE_DMA: bool,
         const POLL_FF: bool,
@@ -5347,7 +5352,22 @@ impl Rp2350System {
         self.quiet_loop_entries += 1;
         self.batch_break = false;
         let (tick, slow, effects, fused_ticks, dma_escaped) = {
-            let CpuCore::Arm(state) = &mut self.core0 else {
+            let (core, nvic, scs, mpu) = if CORE == 0 {
+                (
+                    &mut self.core0,
+                    &mut self.nvic0,
+                    &mut self.scs0,
+                    &mut self.mpu0,
+                )
+            } else {
+                (
+                    &mut self.core1,
+                    &mut self.nvic1,
+                    &mut self.scs1,
+                    &mut self.mpu1,
+                )
+            };
+            let CpuCore::Arm(state) = core else {
                 unreachable!("checked above")
             };
             let mut effects = BusEffects {
@@ -5359,7 +5379,7 @@ impl Rp2350System {
             // bit 0 clear fault first), so the fused path does not test it.
             debug_assert!(state.epsr_t);
             let privileged = crate::cpu::coproc::is_privileged(state);
-            let negative = mpu_negative_priority(&self.mpu0, state, &self.scs0);
+            let negative = mpu_negative_priority(mpu, state, scs);
             let irq_mask = crate::sysexc::icsr_mask_of(state);
             let expected = QuietExpected {
                 mode: state.mode(),
@@ -5376,20 +5396,20 @@ impl Rp2350System {
                 monitor: &mut self.global_monitor,
                 tick: self.current_tick,
                 local: CoreBusBinding {
-                    nvic: &mut self.nvic0,
-                    scs: &mut self.scs0,
+                    nvic,
+                    scs,
                     irq_mask,
-                    core_id: 0,
+                    core_id: CORE as u32,
                 },
                 effects: &mut effects,
             };
             let mut ports = CoprocPorts {
                 rcp: Some(RcpPort {
                     rcp: &mut self.rcp,
-                    core_id: 0,
+                    core_id: CORE,
                 }),
             };
-            let mut cpu_bus = MpuCheckedBus::new(sys_bus, &mut self.mpu0, privileged, negative);
+            let mut cpu_bus = MpuCheckedBus::new(sys_bus, mpu, privileged, negative);
             let mut tick = self.current_tick;
             let mut fused_ticks = 0u64;
             let mut slow = None;
@@ -5419,7 +5439,7 @@ impl Rp2350System {
             // exceptions, privilege changes and lazy saves exit this loop;
             // the fact is discarded at each new loop entry.
             let mut fused = crate::cpu::execute::FusedState::new();
-            let mut probe = self.chain_probe;
+            let mut probe = self.chain_probes[CORE];
             let mut chunk_end = Tick(tick.0.saturating_add(probe.countdown));
             'chunks: while tick < end {
                 if tick >= chunk_end {
@@ -5448,7 +5468,7 @@ impl Rp2350System {
                     if budget <= MIN_CHAIN_BUDGET {
                         chunk_end = Tick(tick.0.saturating_add(probe.short_chunk(budget)));
                     } else {
-                        let (retired, result) = probe.run_chunk::<INLINE_DMA, _, _>(
+                        let (retired, result) = probe.run_chunk::<CORE, DUAL, INLINE_DMA, _, _>(
                             &mut self.block_cache,
                             &mut window,
                             state,
@@ -5502,7 +5522,7 @@ impl Rp2350System {
                     }
                     self.profile.inc_total_steps();
                     cpu_bus.inner_mut().tick = tick;
-                    let result = quiet_step::<0, _, _, _>(
+                    let result = quiet_step::<CORE, _, _, _>(
                         state,
                         &mut cpu_bus,
                         &(),
@@ -5536,6 +5556,9 @@ impl Rp2350System {
                     // settle_tick's probes; a DMA escape above counts them there.
                     self.profile.inc_timer_settles();
                     self.profile.inc_irq_checks();
+                    if DUAL {
+                        self.profile.inc_irq_checks();
+                    }
                     // Polling fast-forward (DESIGN.md §12.1) lives only in
                     // PIO-only instantiations: a call site costs the loop even
                     // when no firmware polls, and DMA could change the polled
@@ -5548,7 +5571,8 @@ impl Rp2350System {
                     // window, FusedState, QuietGpioResolve, next_pio) is
                     // recomputed on re-entry. Both guards are compile-time
                     // false where they do not apply.
-                    if !PWM
+                    if !DUAL
+                        && !PWM
                         && !POLL_FF
                         && INLINE_PIO
                         && !INLINE_DMA
@@ -5556,7 +5580,12 @@ impl Rp2350System {
                     {
                         break 'chunks;
                     }
-                    if POLL_FF && INLINE_PIO && !INLINE_DMA && cpu_bus.inner().effects.poll_hint {
+                    if !DUAL
+                        && POLL_FF
+                        && INLINE_PIO
+                        && !INLINE_DMA
+                        && cpu_bus.inner().effects.poll_hint
+                    {
                         cpu_bus.inner_mut().effects.poll_hint = false;
                         // Only the polling copies may escape the per-tick loop.
                         let mut poll_next = next_pio;
@@ -5589,7 +5618,7 @@ impl Rp2350System {
                 }
             }
             probe.countdown = chunk_end.0.saturating_sub(tick.0);
-            self.chain_probe = probe;
+            self.chain_probes[CORE] = probe;
             let _ = cpu_bus.into_inner();
             (tick, slow, effects, fused_ticks, dma_escaped)
         };
@@ -5597,10 +5626,14 @@ impl Rp2350System {
         // `run_cpu_only_ticks` re-reads the flag on its next iteration, so
         // this continues the same window with the POLL_FF instantiation.
         // Both instantiations produce the same CPU and peripheral state.
-        if !PWM && !POLL_FF && INLINE_PIO && !INLINE_DMA && effects.poll_hint {
+        if !DUAL && !PWM && !POLL_FF && INLINE_PIO && !INLINE_DMA && effects.poll_hint {
             self.poll_ff_armed = true;
         }
-        self.fused_ticks += fused_ticks;
+        if DUAL {
+            self.fused_dual_ticks += fused_ticks;
+        } else {
+            self.fused_ticks += fused_ticks;
+        }
         self.current_tick = tick;
         if INLINE_PIO {
             self.gpio_dirty = effects.gpio_dirty;
@@ -5612,7 +5645,7 @@ impl Rp2350System {
             return true;
         }
         if let Some(exit) = slow {
-            return self.finish_quiet_exit::<false, INLINE_DMA>(0, exit, effects, INLINE_PIO);
+            return self.finish_quiet_exit::<DUAL, INLINE_DMA>(CORE, exit, effects, INLINE_PIO);
         }
         true
     }
@@ -8581,11 +8614,13 @@ mod tests {
                     sys.periph.pio0.set_ctrl(1, Tick(0));
                     assert_eq!(pio_next_due(&sys.periph), budget);
                     let end = if spans == 1 { budget + 1 } else { budget * 2 };
-                    assert!(sys.run_core0_quiet::<true, false, false, false>(Tick(end)));
+                    assert!(sys.run_single_quiet::<0, false, true, false, false, false>(Tick(end)));
                     assert_eq!(pio_next_due(&sys.periph), budget * (spans + 1));
                     end
                 } else {
-                    assert!(sys.run_core0_quiet::<false, false, false, false>(Tick(budget)));
+                    assert!(
+                        sys.run_single_quiet::<0, false, false, false, false, false>(Tick(budget))
+                    );
                     budget
                 };
                 let attempted = end > MIN_CHAIN_BUDGET;
@@ -8609,7 +8644,7 @@ mod tests {
         state.set_pc(pc);
         sys.gpio_dirty = false;
         let end = MAX_BLOCK_INSNS as u64;
-        assert!(sys.run_core0_quiet::<false, false, false, false>(Tick(end)));
+        assert!(sys.run_single_quiet::<0, false, false, false, false, false>(Tick(end)));
         assert!(sys.block_cache.lookup(pc + 4).unwrap().self_loop());
         assert_eq!(sys.block_ticks(), end - 1);
     }
@@ -8636,7 +8671,7 @@ mod tests {
         };
         state.set_pc(pc);
         sys.gpio_dirty = false;
-        assert!(sys.run_core0_quiet::<false, false, false, false>(Tick(end as u64)));
+        assert!(sys.run_single_quiet::<0, false, false, false, false, false>(Tick(end as u64)));
         assert_eq!(sys.block_ticks(), 0);
         let builds: Vec<_> = (0..end)
             .filter(|&i| sys.block_cache.lookup(pc + 2 * i as u32).is_some())
@@ -8661,10 +8696,10 @@ mod tests {
         };
         state.set_pc(pc);
         sys.gpio_dirty = false;
-        sys.chain_probe.stride = CHAIN_MAX_CHUNK;
-        assert!(sys.run_core0_quiet::<false, false, false, false>(Tick(32)));
+        sys.chain_probes[0].stride = CHAIN_MAX_CHUNK;
+        assert!(sys.run_single_quiet::<0, false, false, false, false, false>(Tick(32)));
         assert_eq!(sys.block_ticks(), 30);
-        assert_eq!(sys.chain_probe.stride, CHAIN_CHUNK);
+        assert_eq!(sys.chain_probes[0].stride, CHAIN_CHUNK);
     }
 
     #[test]
@@ -8678,14 +8713,14 @@ mod tests {
             };
             state.set_pc(pc);
             sys.gpio_dirty = false;
-            assert!(sys.run_core0_quiet::<false, false, false, false>(Tick(first)));
+            assert!(sys.run_single_quiet::<0, false, false, false, false, false>(Tick(first)));
             assert_eq!(sys.block_ticks(), first - 1);
             // Both a short budget hit and a productive chain can precede continuous DMA.
             for end in first + 1..=first + 3 {
-                assert!(sys.run_core0_quiet::<false, false, false, false>(Tick(end)));
+                assert!(sys.run_single_quiet::<0, false, false, false, false, false>(Tick(end)));
             }
-            assert_eq!(sys.chain_probe.slot_retries, 0);
-            assert_eq!(sys.chain_probe.countdown, CHAIN_CHUNK - 1);
+            assert_eq!(sys.chain_probes[0].slot_retries, 0);
+            assert_eq!(sys.chain_probes[0].countdown, CHAIN_CHUNK - 1);
         }
     }
 
@@ -8701,20 +8736,20 @@ mod tests {
         sys.gpio_dirty = false;
         // Four ticks cannot fund validation. Both seven-tick windows retire
         // six instructions, too few to reset the hop round.
-        assert!(sys.run_core0_quiet::<false, false, false, false>(Tick(4)));
-        assert_eq!(sys.chain_probe.countdown, CHAIN_CHUNK - 4);
+        assert!(sys.run_single_quiet::<0, false, false, false, false, false>(Tick(4)));
+        assert_eq!(sys.chain_probes[0].countdown, CHAIN_CHUNK - 4);
         let mut ends: Vec<u64> = (11..CHAIN_CHUNK).step_by(7).collect();
         ends.extend([CHAIN_CHUNK, CHAIN_CHUNK + 7, CHAIN_CHUNK + 14]);
         for &end in &ends {
-            assert!(sys.run_core0_quiet::<false, false, false, false>(Tick(end)));
+            assert!(sys.run_single_quiet::<0, false, false, false, false, false>(Tick(end)));
         }
         let builds: Vec<_> = (0..CHAIN_CHUNK as u32 + 14)
             .filter(|&i| sys.block_cache.lookup(pc + 2 * i).is_some())
             .collect();
         assert_eq!(builds, [CHAIN_CHUNK as u32, CHAIN_CHUNK as u32 + 7]);
         assert_eq!(sys.block_ticks(), 12);
-        assert_eq!(sys.chain_probe.hops, 2);
-        assert_eq!(sys.chain_probe.countdown, 1);
+        assert_eq!(sys.chain_probes[0].hops, 2);
+        assert_eq!(sys.chain_probes[0].countdown, 1);
     }
 
     #[test]
@@ -8733,21 +8768,21 @@ mod tests {
         state.set_pc(pc);
         sys.gpio_dirty = false;
         let due = 13;
-        assert!(sys.run_core0_quiet::<false, false, false, false>(Tick(6)));
-        assert!(sys.run_core0_quiet::<false, false, false, false>(Tick(12)));
+        assert!(sys.run_single_quiet::<0, false, false, false, false, false>(Tick(6)));
+        assert!(sys.run_single_quiet::<0, false, false, false, false, false>(Tick(12)));
         assert_eq!(sys.block_ticks(), 10);
-        assert_eq!(sys.chain_probe.countdown, due - 12);
+        assert_eq!(sys.chain_probes[0].countdown, due - 12);
         let CpuCore::Arm(state) = &mut sys.core0 else {
             unreachable!()
         };
         state.set_pc(head);
-        assert!(sys.run_core0_quiet::<false, false, false, false>(Tick(due)));
+        assert!(sys.run_single_quiet::<0, false, false, false, false, false>(Tick(due)));
         assert!(sys.block_cache.lookup(head).is_none());
-        assert_eq!(sys.chain_probe.countdown, 0);
-        assert!(sys.run_core0_quiet::<false, false, false, false>(Tick(due + 9)));
+        assert_eq!(sys.chain_probes[0].countdown, 0);
+        assert!(sys.run_single_quiet::<0, false, false, false, false, false>(Tick(due + 9)));
         assert_eq!(sys.block_ticks(), 10 + 8);
-        assert_eq!(sys.chain_probe.slot_retries, SLOT_RETRIES);
-        assert_eq!(sys.chain_probe.hops, 0);
+        assert_eq!(sys.chain_probes[0].slot_retries, SLOT_RETRIES);
+        assert_eq!(sys.chain_probes[0].hops, 0);
     }
 
     #[test]
@@ -8766,7 +8801,7 @@ mod tests {
         state.reg.r[1] = pc + 0x100;
         state.reg.r[2] = 3;
         sys.gpio_dirty = false;
-        assert!(sys.run_core0_quiet::<false, false, false, false>(Tick(18)));
+        assert!(sys.run_single_quiet::<0, false, false, false, false, false>(Tick(18)));
         assert_eq!(sys.block_ticks(), 17);
     }
 
@@ -8774,7 +8809,7 @@ mod tests {
     fn block_probe_resets_on_flash_load_and_processor_reset() {
         let mut sys = Rp2350System::new();
         for load in [true, false] {
-            sys.chain_probe = ChainProbe {
+            sys.chain_probes[0] = ChainProbe {
                 countdown: 12,
                 stride: CHAIN_MAX_CHUNK,
                 hops: 3,
@@ -8785,7 +8820,7 @@ mod tests {
             } else {
                 sys.apply_reset_domains(1 << 23, 0);
             }
-            let probe = sys.chain_probe;
+            let probe = sys.chain_probes[0];
             assert_eq!(probe.countdown, 0);
             assert_eq!(probe.stride, CHAIN_CHUNK);
             assert_eq!(probe.hops, 0);
@@ -8805,7 +8840,7 @@ mod tests {
         };
         state.set_pc(pc + 4);
         sys.gpio_dirty = false;
-        assert!(sys.run_core0_quiet::<false, false, false, false>(Tick(16)));
+        assert!(sys.run_single_quiet::<0, false, false, false, false, false>(Tick(16)));
         assert_eq!(sys.block_ticks(), 15);
         assert!(sys.block_cache.lookup(pc).unwrap().self_loop());
     }
@@ -8828,18 +8863,20 @@ mod tests {
         let first = 2 * CHAIN_CHUNK + 1;
         let second = 2 * first + 1;
         for end in [first, first + 8] {
-            assert!(sys.run_core0_quiet::<false, false, false, false>(Tick(end)));
+            assert!(sys.run_single_quiet::<0, false, false, false, false, false>(Tick(end)));
             assert_eq!(sys.block_ticks(), 0);
             assert!(sys.block_cache.lookup(pc).unwrap().self_loop());
             assert!(sys.block_cache.lookup(pc + 2).unwrap().runnable());
         }
-        assert_eq!(sys.chain_probe.countdown, second - 8);
+        assert_eq!(sys.chain_probes[0].countdown, second - 8);
 
         let CpuCore::Arm(state) = &mut sys.core0 else {
             unreachable!()
         };
         state.r[1] = pc + 0x100;
-        assert!(sys.run_core0_quiet::<false, false, false, false>(Tick(first + second + 16)));
+        assert!(
+            sys.run_single_quiet::<0, false, false, false, false, false>(Tick(first + second + 16))
+        );
         assert_eq!(sys.block_ticks(), 15);
     }
 
@@ -8855,7 +8892,7 @@ mod tests {
             };
             state.set_pc(pc);
             sys.gpio_dirty = false;
-            assert!(sys.run_core0_quiet::<false, false, false, false>(Tick(16)));
+            assert!(sys.run_single_quiet::<0, false, false, false, false, false>(Tick(16)));
             assert_eq!(sys.block_ticks(), 15);
             assert!(sys.block_cache.lookup(pc).unwrap().self_loop());
         }
@@ -8885,7 +8922,7 @@ mod tests {
         };
         state.set_pc(pc);
         sys.gpio_dirty = true;
-        assert!(sys.run_core0_quiet::<true, false, false, false>(Tick(10)));
+        assert!(sys.run_single_quiet::<0, false, true, false, false, false>(Tick(10)));
         assert_eq!(sys.block_ticks(), 0);
         assert!(sys.block_cache.lookup(pc).is_none());
         assert!(!sys.gpio_dirty);
@@ -8921,7 +8958,7 @@ mod tests {
         sys.resolved_gpio_hi.set_oe(0);
         // run_until takes a slow final tick at every requested boundary;
         // inspect the quiet loop directly before that tick masks stale hi GPIO.
-        assert!(sys.run_core0_quiet::<true, false, false, false>(Tick(100)));
+        assert!(sys.run_single_quiet::<0, false, true, false, false, false>(Tick(100)));
         assert!(sys.fused_ticks() > 50);
         assert_eq!(sys.resolved_gpio_hi.out() & 1, 1);
         assert_eq!(sys.resolved_gpio_hi.oe() & 1, 1);
@@ -15412,8 +15449,8 @@ impl Rp2350System {
             rcp,
             global_monitor,
             dma_blocked_write: _,
-            chain_probe: _, // scheduling hint only, every block is validated against live bytes
-            block_cache: _, // cache: blocks are validated against live bytes
+            chain_probes: _, // scheduling hint only, every block is validated against live bytes
+            block_cache: _,  // cache: blocks are validated against live bytes
             decode_cache: _, // cache: decode memo is keyed by raw encoding
             resolved_gpio,
             resolved_gpio_hi,
