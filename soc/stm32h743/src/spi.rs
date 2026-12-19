@@ -79,3 +79,26 @@ impl SpiV3Instance for SpiId {
         }
     }
 }
+
+/// DS12110 alternate functions for NSS on STM32H743ZI (LQFP144).
+pub const NSS_PINS: &[(crate::gpio::PortId, usize, u32, SpiId)] = {
+    use crate::gpio::PortId::*;
+    use SpiId::*;
+    &[
+        (A, 4, 5, Spi1),
+        (A, 15, 5, Spi1),
+        (G, 10, 5, Spi1),
+        (A, 11, 5, Spi2),
+        (B, 4, 7, Spi2),
+        (B, 9, 5, Spi2),
+        (B, 12, 5, Spi2),
+        (A, 4, 6, Spi3),
+        (A, 15, 6, Spi3),
+        (E, 4, 5, Spi4),
+        (E, 11, 5, Spi4),
+        (F, 6, 5, Spi5),
+        (A, 4, 8, Spi6),
+        (A, 15, 7, Spi6),
+        (G, 8, 5, Spi6),
+    ]
+};

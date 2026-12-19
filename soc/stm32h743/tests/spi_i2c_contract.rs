@@ -390,6 +390,9 @@ fn poll_windows_and_consuming_registers() {
         b.poll_value(SPI6_BASE + 20, Word, Tick(0)).unwrap().1,
         Tick(2)
     );
+    w(&mut b, R + 0xd8, 1);
+    assert_eq!(b.poll_value(DMA1_BASE, Word, Tick(0)), Some((0, Tick(2))));
+    assert!(!b.is_poll_register(DMA1_BASE + 8, Word));
     for a in [SPI6_BASE + 84, I2C4_BASE + 44] {
         assert!(b.read32(&(), a).is_err());
     }
@@ -421,4 +424,119 @@ fn bdma_step_and_bulk_agree_mid_frame() {
     for n in 0..6 {
         assert_eq!(s.cpu_read32(MEM + 32 + 4 * n), Ok(0x76543210 + n));
     }
+}
+
+#[test]
+fn spi1_nss_selects_pa4_only_during_transaction() {
+    use essiun_stm32h743::gpio::PortId;
+    let mut b = bus();
+    pll(&mut b);
+    w(&mut b, R, 0x1050001);
+    w(&mut b, R + 0xe0, 1);
+    w(&mut b, R + 0xf0, 1 << 12);
+    w(&mut b, GPIOA_BASE + 0x20, 5 << 16);
+    w(&mut b, GPIOA_BASE, 2 << 8);
+    let id = SpiId::Spi1;
+    b.attach_spi_device(id, SpiDeviceModel::Loopback, Some((PortId::A, 4)));
+    let a = id.base();
+    w(&mut b, a + 12, (1 << 22) | (1 << 29));
+    w(&mut b, a + 4, 1);
+    w(&mut b, a, 1);
+    assert!(!b.spi_port(id).devices()[0].selected);
+    w(&mut b, a + 32, 0x65);
+    w(&mut b, a, 513);
+    assert!(b.spi_port(id).devices()[0].selected);
+    b.sync(Tick(100));
+    assert!(!b.spi_port(id).devices()[0].selected);
+    assert_eq!(r(&mut b, a + 48) & 255, 0x65);
+}
+
+fn route_nss(
+    b: &mut Bus,
+    id: SpiId,
+    port: essiun_stm32h743::gpio::PortId,
+    pin: usize,
+    af: u32,
+    cfg: u32,
+) {
+    use essiun_stm32h743::spi::bit::*;
+    let (en, bit) = id.gate();
+    w(b, R + en, 1 << bit);
+    if id.index() < 3 {
+        pll(b);
+        w(b, R, 0x1050001);
+    }
+    w(b, R + 0xe0, 1 << port as u32);
+    let gpio = GPIOA_BASE + 1024 * port as u32;
+    w(b, gpio + 0x20 + 4 * (pin as u32 / 8), af << (4 * (pin % 8)));
+    w(b, gpio, 2 << (2 * pin));
+    w(b, id.base() + 12, CFG2_MASTER | CFG2_SSOE | cfg);
+}
+
+#[test]
+fn routed_nss_selects_through_last_frame_on_every_pad() {
+    for &(port, pin, af, id) in essiun_stm32h743::spi::NSS_PINS {
+        let mut b = bus();
+        route_nss(&mut b, id, port, pin, af, 0);
+        b.attach_spi_device(id, SpiDeviceModel::Loopback, Some((port, pin)));
+        let a = id.base();
+        w(&mut b, a + 4, 1);
+        w(&mut b, a, 1);
+        assert!(
+            !b.spi_port(id).devices()[0].selected,
+            "{id:?} {port:?}{pin}"
+        );
+        w(&mut b, a + 32, 0x65);
+        w(&mut b, a, 513);
+        assert!(b.spi_port(id).devices()[0].selected);
+        b.sync(Tick(100));
+        assert!(!b.spi_port(id).devices()[0].selected);
+        assert_eq!(r(&mut b, a + 48) & 255, 0x65);
+    }
+}
+
+#[test]
+fn spi6_active_high_endless_nss_survives_restore_until_suspend_or_disable() {
+    use essiun_stm32h743::{gpio::PortId::G, spi::bit::*};
+    let mut s = program(&[0xe7fe]);
+    let b = s.bus_mut();
+    let a = SPI6_BASE;
+    let high = |b: &Bus| b.gpio(G).pad_levels() & (1 << 8) != 0;
+    route_nss(b, SpiId::Spi6, G, 8, 5, CFG2_SSIOP);
+    assert!(!high(b));
+    w(b, a, CR1_SPE);
+    w(b, a + 32, 0x65);
+    w(b, a, CR1_SPE | CR1_CSTART);
+    s.run_until(Tick(8));
+    assert!(high(s.bus()));
+    let state = s.save_state().unwrap();
+    for stop in [0, CR1_SPE | CR1_CSUSP] {
+        let mut copy = program(&[0xe7fe]);
+        copy.restore_state(&state).unwrap();
+        assert!(high(copy.bus()));
+        copy.run_until(Tick(100));
+        let b = copy.bus_mut();
+        assert!(high(b));
+        w(b, a + 32, 0x66);
+        w(b, a, stop);
+        assert_eq!(high(b), stop != 0);
+        b.sync(Tick(200));
+        assert!(!high(b));
+    }
+}
+
+#[test]
+fn software_management_and_mux_change_release_nss() {
+    use essiun_stm32h743::{gpio::PortId::B, spi::bit::*};
+    let mut b = bus();
+    route_nss(&mut b, SpiId::Spi2, B, 12, 5, 0);
+    let high = |b: &Bus| b.gpio(B).pad_levels() & (1 << 12) != 0;
+    assert!(high(&b));
+    let cfg = CFG2_MASTER | CFG2_SSOE;
+    w(&mut b, SPI2_BASE + 12, cfg | CFG2_SSM);
+    assert!(!high(&b));
+    w(&mut b, SPI2_BASE + 12, cfg);
+    assert!(high(&b));
+    w(&mut b, GPIOA_BASE + 1024 + 0x24, 0);
+    assert!(!high(&b));
 }

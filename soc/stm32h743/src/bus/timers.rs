@@ -1,8 +1,8 @@
 use super::*;
-use crate::gpio::reg;
 
 #[derive(Default, Debug, Clone)]
 pub(super) struct Routes {
+    pub(super) nss: [Vec<(usize, usize)>; 6],
     pins: Vec<(usize, usize, usize, usize)>,
     channels: [[bool; 4]; 14],
 }
@@ -39,13 +39,23 @@ impl Stm32h743Bus {
         for (port, pin, _, _) in self.routes.pins.drain(..) {
             self.gpio[port].set_af_output(pin, None);
         }
+        for pads in &mut self.routes.nss {
+            for (port, pin) in pads.drain(..) {
+                self.gpio[port].set_af_output(pin, None);
+                self.dirty_ports |= 1 << port;
+            }
+        }
+        for &(port, pin, af, id) in crate::spi::NSS_PINS {
+            if self.alternate(port, pin, af) {
+                self.routes.nss[id.index()].push((port as usize, pin));
+            }
+        }
+        for id in SpiId::ALL {
+            self.drive_nss(id.index());
+        }
         self.routes.channels = [[false; 4]; 14];
         for &(port, pin, af, id, ch) in tim::PINS {
-            let p = self.gpio(port);
-            let afr = if pin < 8 { reg::AFRL } else { reg::AFRH };
-            if p.config(reg::MODER) >> (2 * pin) & 3 == 2
-                && p.config(afr) >> (4 * (pin % 8)) & 15 == af
-            {
+            if self.alternate(port, pin, af) {
                 self.routes.pins.push((port as usize, pin, id as usize, ch));
                 self.routes.channels[id as usize][ch] = true;
             }

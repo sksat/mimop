@@ -1,4 +1,4 @@
-//! Instance connections bypass the alternate-function mux. Only GPIO CS observes pad levels.
+//! Data connections bypass the alternate-function mux. CS observes pad levels.
 use super::*;
 use crate::nvic::Nvic;
 use crate::{
@@ -102,6 +102,24 @@ impl Stm32h743Bus {
                 .publish(&mut self.links.spi_ports, port, levels);
         }
     }
+    // CSTART spans the transaction. SSOM inter-frame pulses and MSSI/MIDI
+    // edge timing are not modelled.
+    pub(super) fn drive_nss(&mut self, i: usize) -> bool {
+        use crate::spi::{bit::*, reg};
+        if self.routes.nss[i].is_empty() {
+            return false;
+        }
+        let controller = &self.links.spi[i];
+        let cfg = controller.peek(reg::CFG2).unwrap();
+        let output = cfg & (CFG2_MASTER | CFG2_SSOE | CFG2_SSM) == CFG2_MASTER | CFG2_SSOE;
+        let active = controller.peek(reg::CR1).unwrap() & CR1_CSTART != 0;
+        let active_high = cfg & CFG2_SSIOP != 0;
+        for &(port, pin) in &self.routes.nss[i] {
+            self.gpio[port].set_af_output(pin, output.then_some(active == active_high));
+            self.dirty_ports |= 1 << port;
+        }
+        true
+    }
     fn sync_spi(&mut self, i: usize) {
         let now = self.now;
         self.links.spi[i].sync(now, &mut self.links.spi_ports[i]);
@@ -115,9 +133,11 @@ impl Stm32h743Bus {
             return;
         }
         let now = self.now;
+        let mut sample_nss = false;
         for i in 0..self.links.spi.len() {
             if self.links.spi[i].next_event().is_some_and(|t| t <= now) {
                 self.sync_spi(i);
+                sample_nss |= self.drive_nss(i);
             }
         }
         for i in 0..self.links.i2c.len() {
@@ -127,6 +147,9 @@ impl Stm32h743Bus {
         }
         self.links_dirty = true;
         self.links.refresh_deadline();
+        if sample_nss {
+            self.sample_ports();
+        }
     }
     pub(super) fn bind_links(&mut self) {
         self.links_dirty = true;
@@ -200,6 +223,12 @@ impl Stm32h743Bus {
             spi.read_lanes(off, lanes, now)
         };
         self.links.refresh_deadline();
+        if value.is_some()
+            && matches!(off, crate::spi::reg::CR1 | crate::spi::reg::CFG2)
+            && self.drive_nss(id.index())
+        {
+            self.sample_ports();
+        }
         result
     }
     pub(super) fn access_i2c(

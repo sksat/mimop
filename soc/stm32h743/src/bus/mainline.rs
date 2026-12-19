@@ -21,6 +21,7 @@ impl PollBus for Stm32h743Bus {
             address & !3,
             m::RCC_BASE | 0x5802_4410 | 0x5802_4804 | 0x5802_4818
         ) || match address & 0x3fc {
+            0 | 4 => matches!(base, m::DMA1_BASE | m::DMA2_BASE),
             crate::spi::reg::SR => SpiId::from_base(base).is_some(),
             crate::i2c::reg::ISR => I2cId::from_base(base).is_some(),
             usart::reg::ISR => UsartId::ALL.into_iter().any(|id| base == id.base()),
@@ -35,6 +36,11 @@ impl PollBus for Stm32h743Bus {
         let (_, lanes) = access_lanes(address, width);
         let offset = address & 0x3fc;
         let (word, end) = match self.check(address, width).ok()? {
+            Target::Dma(i) if self.rcc.dma_clocks() & (1 << i) != 0 => {
+                // Ready DMA1/2 requests drain synchronously. While the CPU only
+                // reads status, only a new peripheral event can change LISR/HISR.
+                (self.dma[i].read(offset), self.next_event()?)
+            }
             Target::Rcc => (self.rcc.read(offset)?, Tick(u64::MAX)),
             Target::Pwr => (self.pwr.read(offset)?, Tick(u64::MAX)),
             Target::Spi(id) if self.rcc.link_enabled(id.gate()) => {

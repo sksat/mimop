@@ -102,3 +102,48 @@ fn bonded_pads_and_fixed_package_positions_match_xml() {
         assert!(p.children().any(|s| s.attribute("Name") == Some(function)));
     }
 }
+
+#[test]
+fn spi_nss_routes_match_package_and_alternate_functions() {
+    use essiun_stm32h743::spi::NSS_PINS;
+    let Some(xml) = source("mcu/STM32H743ZITx.xml") else {
+        return;
+    };
+    let doc = Document::parse(&xml).unwrap();
+    let mut expected = BTreeSet::new();
+    for pin in doc.descendants().filter(|p| p.has_tag_name("Pin")) {
+        for signal in pin.children().filter_map(|s| s.attribute("Name")) {
+            if signal.starts_with("SPI") && signal.ends_with("_NSS") {
+                expected.insert((
+                    gpio_name(pin.attribute("Name").unwrap()).unwrap(),
+                    signal.to_owned(),
+                ));
+            }
+        }
+    }
+    // The package XML omits AF numbers. The vendored HAL lists them per HCS pin.
+    let hal = include_str!("../../../third_party/stm32h7xx-hal/src/spi.rs");
+    for &(port, pin, af, id) in NSS_PINS {
+        let pad = format!("P{}{pin}", (b'A' + port as u8) as char);
+        let spi = id.name();
+        assert!(
+            expected.remove(&(pad.clone(), format!("{spi}_NSS"))),
+            "{spi} {pad}"
+        );
+        let hcs = hal
+            .split_once(&format!("\n    {spi}:"))
+            .unwrap()
+            .1
+            .split_once("HCS: [")
+            .unwrap()
+            .1
+            .split_once("\n        ]")
+            .unwrap()
+            .0;
+        assert!(
+            hcs.contains(&format!("gpio::{pad}<Alternate<{af}>>")),
+            "{spi} {pad} AF{af}"
+        );
+    }
+    assert!(expected.is_empty(), "missing NSS routes {expected:?}");
+}

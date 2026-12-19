@@ -601,9 +601,9 @@ impl Stm32h743Bus {
             t.set_clock(enabled, self.rcc.timer_divider(id.apb2()), self.now);
         }
         self.lines_dirty = true;
+        self.bind_links();
         self.rebuild_routes();
         self.sample_ports();
-        self.bind_links();
         self.usart_lines_dirty = true;
         for (id, u) in UsartId::ALL.into_iter().zip(&mut self.usart) {
             if self.rcc.usart_reset(id) {

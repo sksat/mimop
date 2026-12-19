@@ -244,3 +244,26 @@ fn dmamux1_id_widths() {
     assert_eq!(r(&mut b, M), 0x0700_007f);
     assert_eq!(r(&mut b, M + 0x100), 7);
 }
+
+#[test]
+fn lisr_poll_ends_at_usart_tx_dma_completion() {
+    use essiun_core::bus::AccessWidth::Word;
+    use essiun_stm32_mainline::bus::PollBus;
+    let mut b = bus();
+    w(&mut b, R + 0xe8, 1 << 18);
+    w(&mut b, U + 12, 100);
+    w(&mut b, U, 9);
+    w(&mut b, U + 8, 128);
+    w(&mut b, R + 0xd8, 1);
+    w(&mut b, M, 46);
+    start(&mut b, D + 16, U + 40, AXI, 2, 0x450);
+    assert_eq!(r(&mut b, D + 20), 1);
+    let before = r(&mut b, D);
+    assert_eq!(before & 32, 0);
+    assert_eq!(b.poll_value(D, Word, Tick(0)), Some((before, Tick(1000))));
+    b.sync(Tick(999));
+    assert_eq!(r(&mut b, D), before);
+    b.sync(Tick(1000));
+    assert_eq!(r(&mut b, D + 20), 0);
+    assert_ne!(r(&mut b, D) & 32, 0);
+}
