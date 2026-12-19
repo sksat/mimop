@@ -8772,6 +8772,72 @@ fn dma_lag_memcpy_and_ctrl_poll() {
     assert!(s.block_ticks() > 900);
 }
 
+fn lagging_copy(dst: u32) -> Rp2350System {
+    let mut s = dma_case(0x2000_2000, dst, 220, 2, 63);
+    s.dma.write_reg(0x10, COPY_CTRL, WriteKind::Normal);
+    load(&[0x3002; 440], 0x2000_2000, &mut s);
+    cpu(&mut s, 0).reg.set_sp_main(0x2004_0000);
+    s.scs0.write(0xd08, 0x2000_1000);
+    s
+}
+
+#[test]
+fn dma_lag_exception_entry() {
+    for (trap, number) in [(0xdf00, 11), (0xde00, 3)] {
+        // The frame at SP-32 is reached on slot 60, 24 or 0.
+        for dst in [0x2003_fef0, 0x2003_ff80, 0x2003_ffe0, 0x2000_0010] {
+            let make = || {
+                let mut s = lagging_copy(dst);
+                load(&[0x3001; 60], 0x2000_0000, &mut s);
+                load(&[trap], 0x2000_0078, &mut s);
+                if dst == 0x2000_0010 {
+                    // The replacement adds change r0 but preserve the exception boundary.
+                    load(&[trap], 0x2000_2068, &mut s);
+                }
+                vector(&mut s, number, 0x2000_0400);
+                load(&[0xe7fe], 0x2000_0400, &mut s);
+                s
+            };
+            let mut s = dma_windows(make, &[40, 60, 61, 62, 63, 64, 70, 100, 230]);
+            assert_eq!(u32::from(cpu(&mut s, 0).reg.exception_number), number);
+            assert_eq!(reg(&mut s, 0, 0), if dst == 0x2000_0010 { 112 } else { 60 });
+        }
+    }
+}
+
+#[test]
+fn dma_lag_systick() {
+    use essiun_rp2350::systick::{SYST_CSR, SYST_RVR, csr};
+    let make = || {
+        let mut s = lagging_copy(0x2000_3000);
+        load(&COUNTER, 0x2000_0000, &mut s);
+        load(&[0x3501, 0x4770], 0x2000_0200, &mut s);
+        vector(&mut s, 15, 0x2000_0200);
+        s.scs0.systick_write(SYST_RVR, 37, 0);
+        s.scs0
+            .systick_write(SYST_CSR, csr::ENABLE | csr::TICKINT | csr::CLKSOURCE, 0);
+        s
+    };
+    let mut s = dma_windows(make, &[36, 37, 38, 39, 40, 75, 76, 77, 219, 220, 230]);
+    assert!(reg(&mut s, 0, 5) >= 5);
+}
+
+#[test]
+fn dma_lag_live_channel_registers() {
+    for (offset, value) in [(8, 160), (0, 0x2000_20f0), (4, 0x2000_30f0)] {
+        let make = || {
+            let mut s = lagging_copy(0x2000_3000);
+            // The LDR observes 60 completed slots, before its own tick's DMA write.
+            load(&[0x3b01, 0xd1fd, 0x682c, 0xe7fe], 0x2000_0000, &mut s);
+            cpu(&mut s, 0).r[3] = 30;
+            cpu(&mut s, 0).r[5] = 0x5000_0000 + offset;
+            s
+        };
+        let mut s = dma_windows(make, &[31, 59, 60, 61, 62, 100, 219, 230]);
+        assert_eq!(reg(&mut s, 0, 4), value);
+    }
+}
+
 #[test]
 fn dma_lag_completion_boundaries() {
     for mode in 0..4 {
