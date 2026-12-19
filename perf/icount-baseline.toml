@@ -126,7 +126,7 @@ firmware = "278148a9cc6fd6c2"
 
 [workloads."rp2040/pio_blink/run_until"]
 ticks = 2000000
-ir = 348426599
+ir = 60518661
 firmware = "d5fbc11d8e26555b"
 
 [workloads."rp2040/pio_uart_tx/run_until"]
@@ -186,7 +186,7 @@ firmware = "13a751bae7871a2d"
 
 [workloads."rp2350/dma_memcpy_loop/run_until"]
 ticks = 2000000
-ir = 551206731
+ir = 117334744
 firmware = "2c96d38fd592c393"
 
 [workloads."rp2350/dma_uart_tx_loop/run_until"]
@@ -196,7 +196,7 @@ firmware = "5a2f5096f0742865"
 
 [workloads."rp2350/dma_ws2812/run_until"]
 ticks = 2000000
-ir = 147551364
+ir = 133693108
 firmware = "0d4472755a2044ac"
 
 [workloads."rp2350/dualcore_compute/run_until"]
@@ -236,7 +236,7 @@ firmware = "b49d68ae44502277"
 
 [workloads."rp2350/pio_blink/run_until"]
 ticks = 2000000
-ir = 461072926
+ir = 52030969
 firmware = "8b038be0f5e03aa2"
 
 [workloads."rp2350/pio_uart_tx/run_until"]
