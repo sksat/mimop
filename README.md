@@ -732,7 +732,7 @@ name because `--profile` prints the separate emulator counters.
 | [`essiun-coverage`](https://crates.io/crates/essiun-coverage) | Firmware coverage and virtual-time profiling |
 | [`essiun-wave`](https://crates.io/crates/essiun-wave) | Waveform capture and export |
 | [`essiun-peripheral-ip`](https://crates.io/crates/essiun-peripheral-ip) | Reusable peripheral IP models (PL011 UART, PL022 SSP, DW_apb_i2c) and SPI/I2C device models (loopback, echo, register file, W25Q NOR, 24Cxx EEPROM) |
-| [`essiun-st-ip`](https://crates.io/crates/essiun-st-ip) | Reusable STMicroelectronics peripheral IP models (USART v1/v2, GPIO, TIM, stream and channel DMA, DMAMUX, SPI v1/v2, I2C v1/v2) |
+| [`essiun-st-ip`](https://crates.io/crates/essiun-st-ip) | Reusable STMicroelectronics peripheral IP models (USART v1/v2, GPIO, TIM, stream and channel DMA, DMAMUX, SPI v1/v2/v3, I2C v1/v2) |
 | [`essiun-circuit`](https://crates.io/crates/essiun-circuit) | External circuit / GPIO connection graph |
 | [`essiun-rp-common`](https://crates.io/crates/essiun-rp-common) | Shared RP2040/RP2350 support |
 | [`essiun-rp2040`](https://crates.io/crates/essiun-rp2040) / [`essiun-rp2350`](https://crates.io/crates/essiun-rp2350) / [`essiun-atmega328p`](https://crates.io/crates/essiun-atmega328p) | SoC emulators |
