@@ -636,6 +636,20 @@ const SPECS: &[(&str, &str, &str, &str, Path)] = &[
         "m3_asm",
         Path::SleepFastForward(75.0),
     ),
+    (
+        "stm32h743",
+        "spi_loop",
+        "run_until",
+        "m7_asm",
+        Path::PollFastForward(70.0),
+    ),
+    (
+        "stm32h743",
+        "i2c_loop",
+        "run_until",
+        "m7_asm",
+        Path::Batched(80.0),
+    ),
     // Keep the H743 ALU baseline independent of the paired DTCM workloads.
     (
         "stm32h743",
@@ -1251,6 +1265,15 @@ pub fn run(id: &str, fw_dir: &FilePath, amount: u64, warmup: u64) -> Result<RunR
         "stm32h743" => {
             let mut s = Stm32h743System::with_oscillators(Some(8_000_000), true, 32_768);
             s.load_elf(&elf).map_err(|e| format!("{e:?}"))?;
+            use essiun_stm32h743::{
+                i2c::{I2cDeviceModel, I2cId},
+                spi::{SpiDeviceModel, SpiId},
+            };
+            if name == "spi_loop" {
+                s.attach_spi_device(SpiId::Spi4, SpiDeviceModel::Loopback, None);
+            } else if name == "i2c_loop" {
+                s.attach_i2c_device(I2cId::I2c1, I2cDeviceModel::eeprom24(0x50, 256, 8, 1));
+            }
             System::Stm32h743(Box::new(s))
         }
         _ => {
@@ -1280,6 +1303,7 @@ pub fn run(id: &str, fw_dir: &FilePath, amount: u64, warmup: u64) -> Result<RunR
     }
     // These fixtures increment R7 only after a verified round trip.
     let rounds = |state: &WorkloadState| match (&state.system, name) {
+        (System::Stm32h743(s), "spi_loop" | "i2c_loop") => Some(s.cpu().r[7]),
         (System::Stm32f411(s), "spi_loop" | "i2c_loop") => Some(s.cpu().r[7]),
         (System::Stm32g071(s), "spi_loop" | "i2c_loop") => Some(s.cpu().r[7]),
         _ => None,

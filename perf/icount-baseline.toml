@@ -391,7 +391,7 @@ firmware = "dad04bf75f0b6ff9"
 
 [workloads."stm32h743/busy_loop/run_until"]
 ticks = 2000000
-ir = 182544692
+ir = 182936905
 firmware = "4d274e1ae1e618da"
 
 [workloads."stm32h743/busy_loop/step_one"]
@@ -401,17 +401,17 @@ firmware = "4d274e1ae1e618da"
 
 [workloads."stm32h743/clock400_systick/run_until"]
 ticks = 2000000
-ir = 76293
+ir = 76618
 firmware = "8ca531009ce43729"
 
 [workloads."stm32h743/fp64_loop/run_until"]
 ticks = 2000000
-ir = 735134383
+ir = 735122763
 firmware = "649a17eb665752ed"
 
 [workloads."stm32h743/freertos/run_until"]
 ticks = 2000000
-ir = 1375222
+ir = 1378241
 firmware = "44a0b39a400747ee"
 
 [workloads."stm32h743/hal_blinky/run_until"]
@@ -419,30 +419,40 @@ ticks = 2000000
 ir = 82366
 firmware = "85954a9e406c1b37"
 
+[workloads."stm32h743/i2c_loop/run_until"]
+ticks = 2000000
+ir = 325326150
+firmware = "36f23298e833ae8c"
+
 [workloads."stm32h743/mdma_loop/run_until"]
 ticks = 2000000
-ir = 2134554118
+ir = 2119281401
 firmware = "c64ca9925351244f"
 
 [workloads."stm32h743/mem_loop/run_until"]
 ticks = 2000000
-ir = 302140418
+ir = 301571688
 firmware = "d10659a0f1dd483b"
 
 [workloads."stm32h743/mem_loop/step_one"]
 ticks = 500000
-ir = 150452280
+ir = 150310058
 firmware = "d10659a0f1dd483b"
 
 [workloads."stm32h743/mpu_loop/run_until"]
 ticks = 2000000
-ir = 625222156
+ir = 624653428
 firmware = "0848e49b33c5efc2"
 
 [workloads."stm32h743/mpu_loop/step_one"]
 ticks = 500000
-ir = 254163301
+ir = 254021079
 firmware = "0848e49b33c5efc2"
+
+[workloads."stm32h743/spi_loop/run_until"]
+ticks = 2000000
+ir = 94242872
+firmware = "4e91ebad785186a6"
 
 [workloads."stm32l476/busy_loop/run_until"]
 ticks = 2000000

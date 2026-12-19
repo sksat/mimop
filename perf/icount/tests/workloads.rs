@@ -278,15 +278,15 @@ fn h743_loop_paths() {
 #[test]
 fn spi_i2c_workload_contract() {
     use essiun_icount::workloads::{WARMUP, run};
-    use essiun_testkit::firmware::{build_m0plus_asm, build_m4_asm};
+    use essiun_testkit::firmware::{build_h743_asm, build_m0plus_asm, build_m4_asm};
     let out = essiun_testkit::scratch::ScratchDir::new("icount-spi-i2c");
-    for soc in ["stm32f411", "stm32g071"] {
+    for soc in ["stm32f411", "stm32g071", "stm32h743"] {
         let dir = out.path().join(soc);
         std::fs::create_dir_all(&dir).unwrap();
-        let build = if soc == "stm32f411" {
-            build_m4_asm
-        } else {
-            build_m0plus_asm
+        let build = match soc {
+            "stm32f411" => build_m4_asm,
+            "stm32h743" => build_h743_asm,
+            _ => build_m0plus_asm,
         };
         for name in ["spi_loop", "i2c_loop"] {
             let Some(elf) = build(env!("CARGO_MANIFEST_DIR"), name) else {
