@@ -1315,6 +1315,7 @@ version = "0.1.0"
 dependencies = [
  "essiun-core",
  "essiun-peripheral-ip",
+ "postcard",
  "proptest",
  "roxmltree",
  "serde",

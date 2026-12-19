@@ -321,7 +321,7 @@ firmware = "0532f0dc977dd546"
 
 [workloads."stm32f411/spi_loop/run_until"]
 ticks = 2000000
-ir = 226428515
+ir = 225709711
 firmware = "02d3393629cec9b7"
 
 [workloads."stm32f446/busy_loop/run_until"]
@@ -386,7 +386,7 @@ firmware = "666db4c567d6ebcc"
 
 [workloads."stm32g071/spi_loop/run_until"]
 ticks = 2000000
-ir = 1685671772
+ir = 1687470301
 firmware = "dad04bf75f0b6ff9"
 
 [workloads."stm32h743/busy_loop/run_until"]
@@ -421,7 +421,7 @@ firmware = "85954a9e406c1b37"
 
 [workloads."stm32h743/i2c_loop/run_until"]
 ticks = 2000000
-ir = 325326150
+ir = 325322300
 firmware = "36f23298e833ae8c"
 
 [workloads."stm32h743/mdma_loop/run_until"]
@@ -451,7 +451,7 @@ firmware = "0848e49b33c5efc2"
 
 [workloads."stm32h743/spi_loop/run_until"]
 ticks = 2000000
-ir = 94242872
+ir = 94158706
 firmware = "4e91ebad785186a6"
 
 [workloads."stm32l476/busy_loop/run_until"]

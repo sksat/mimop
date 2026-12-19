@@ -9,7 +9,6 @@ use essiun_core::{
     time::Tick,
 };
 use serde::{Deserialize, Serialize};
-use std::collections::VecDeque;
 
 pub mod reg {
     pub const CR1: u32 = 0x0;
@@ -184,8 +183,8 @@ pub struct SpiV3<I = SpiV3Capabilities> {
     i2scfgr: u32,
     flags: u32,
     remaining: u16,
-    tx: VecDeque<u8>,
-    rx: VecDeque<u8>,
+    tx: engine::ByteFifo,
+    rx: engine::ByteFifo,
     active: Option<Frame>,
     clock_enabled: bool,
     num: u64,
@@ -210,8 +209,8 @@ impl<I: SpiV3Instance> SpiV3<I> {
             i2scfgr: 0,
             flags: 0,
             remaining: 0,
-            tx: VecDeque::new(),
-            rx: VecDeque::new(),
+            tx: engine::ByteFifo::default(),
+            rx: engine::ByteFifo::default(),
             active: None,
             clock_enabled: true,
             num: 1,
@@ -388,7 +387,7 @@ impl<I: SpiV3Instance> SpiV3<I> {
 
     pub fn read_lanes(&mut self, offset: u32, lanes: u32, _now: Tick) -> u32 {
         if offset == RXDR && lanes != 0 {
-            engine::pop(&mut self.rx, lanes.count_ones() as usize / 8) << lanes.trailing_zeros()
+            self.rx.pop_word(lanes.count_ones() as usize / 8) << lanes.trailing_zeros()
         } else {
             self.peek(offset).unwrap_or(0)
         }
@@ -464,7 +463,7 @@ impl<I: SpiV3Instance> SpiV3<I> {
                         let left = usize::from(self.remaining) - usize::from(self.active.is_some());
                         count = count.min(left * self.width() - self.tx.len());
                     }
-                    engine::push(&mut self.tx, value >> lanes.trailing_zeros(), count);
+                    self.tx.push_word(value >> lanes.trailing_zeros(), count);
                     self.check_fill();
                 }
             }
@@ -576,7 +575,7 @@ impl<I: SpiV3Instance> SpiV3<I> {
         self.end = Some(end);
         self.active = Some(Frame {
             end,
-            word: engine::pop(&mut self.tx, width),
+            word: self.tx.pop_word(width),
         });
     }
 
@@ -590,7 +589,7 @@ impl<I: SpiV3Instance> SpiV3<I> {
                 if self.rx.len() + width > self.capacity() {
                     self.flags |= SR_OVR
                 } else {
-                    engine::push(&mut self.rx, reply, width);
+                    self.rx.push_word(reply, width);
                 }
             }
             if self.remaining != 0 {

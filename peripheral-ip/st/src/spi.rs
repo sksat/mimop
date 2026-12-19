@@ -6,7 +6,6 @@
 use crate::merge;
 use essiun_core::time::Tick;
 use serde::{Deserialize, Serialize};
-use std::collections::VecDeque;
 
 pub(crate) mod engine;
 
@@ -173,8 +172,8 @@ pub struct Controller<I> {
     active: Option<Frame>,
     // Byte queues preserve packing across access widths. V1 reserves both
     // bytes for a single DR value even in 8-bit mode.
-    tx: VecDeque<u8>,
-    rx: VecDeque<u8>,
+    tx: engine::ByteFifo,
+    rx: engine::ByteFifo,
 }
 
 impl<I: Generation> Controller<I> {
@@ -192,8 +191,8 @@ impl<I: Generation> Controller<I> {
             apb: 1,
             clock_enabled: true,
             active: None,
-            tx: VecDeque::new(),
-            rx: VecDeque::new(),
+            tx: engine::ByteFifo::default(),
+            rx: engine::ByteFifo::default(),
         }
     }
 
@@ -303,7 +302,7 @@ impl<I: Generation> Controller<I> {
         self.active = Some(Frame {
             end: Tick(now.0.saturating_add(duration)),
             bits,
-            word: engine::pop(&mut self.tx, Self::width(bits)) as u16,
+            word: self.tx.pop_word(Self::width(bits)) as u16,
             lsb: self.cr1 & CR1_LSBFIRST != 0,
         });
     }
@@ -317,7 +316,7 @@ impl<I: Generation> Controller<I> {
                 self.errors |= SR_OVR;
                 self.ovr_dr_read = false;
             } else {
-                engine::push(&mut self.rx, u32::from(response), width);
+                self.rx.push_word(u32::from(response), width);
             }
             self.start(frame.end);
         }
@@ -350,7 +349,7 @@ impl<I: Generation> Controller<I> {
                 } else {
                     2
                 };
-                let word = engine::pop(&mut self.rx, width);
+                let word = self.rx.pop_word(width);
                 if width == 1 && lanes & 0xff == 0 {
                     word << 8
                 } else {
@@ -395,7 +394,7 @@ impl<I: Generation> Controller<I> {
                     width = Self::width(I::bits(self.cr1, self.cr2));
                 }
                 if self.tx.len() + width <= Self::capacity() {
-                    engine::push(&mut self.tx, word, width);
+                    self.tx.push_word(word, width);
                 }
             }
             _ => {}
@@ -455,7 +454,7 @@ mod tests {
         spi.write(CR1, CR1_SPE | CR1_MSTR | CR1_LSBFIRST, !0, Tick(100));
         spi.write(DR, 0xabcd, !0, Tick(100));
         spi.write(DR, 0x1234, !0, Tick(101));
-        spi.rx.extend([0x56, 0x78]);
+        spi.rx.push_word(0x7856, 2);
         spi.errors = SR_OVR | SR_MODF;
         assert!(spi.active.is_some());
 

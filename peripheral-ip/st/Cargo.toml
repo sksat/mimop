@@ -23,6 +23,7 @@ essiun-core = { path = "../../core", version = "0.1.0" }
 serde = { workspace = true }
 
 [dev-dependencies]
+postcard = { workspace = true }
 proptest = { workspace = true }
 roxmltree = "0.21.2"
 serde_json = { workspace = true }
