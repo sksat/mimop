@@ -49,11 +49,11 @@ impl CoreScs for CortexM7r1p1Scs {
     type Profile = CortexM7;
     // PM0253 §2.2, Cortex-M7 memory map: the PPB includes external debug space.
     const PRIVILEGED_PPB_END: u32 = 0xe010_0000;
-    const MPU_CAPACITY: usize = 16;
-    fn mpu(&self) -> &Pmsa<16> {
+    type Mpu = Pmsa<16>;
+    fn mpu(&self) -> &Self::Mpu {
         &self.mpu
     }
-    fn mpu_mut(&mut self) -> &mut Pmsa<16> {
+    fn mpu_mut(&mut self) -> &mut Self::Mpu {
         &mut self.mpu
     }
     const CCR_RESET: u32 = 0x0004_0200;

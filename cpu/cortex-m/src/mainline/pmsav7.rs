@@ -124,6 +124,9 @@ impl<const N: usize> Pmsa<N> {
     }
     /// CMSIS can replace an enabled region with an STM of RBAR then RASR.
     /// Only RASR and CTRL commit a configuration for validation.
+    /// DDI 0403E B3.5 leaves selectors >= DREGION UNPREDICTABLE.
+    /// Reject RNR and valid RBAR.REGION atomically so the SoC can halt
+    /// at the offending store without aliasing another region.
     pub fn write(&mut self, offset: u32, value: u32) -> Result<(), &'static str> {
         let mut next = self.clone();
         match offset {

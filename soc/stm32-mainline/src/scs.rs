@@ -6,13 +6,62 @@ use crate::{
 };
 use essiun_core::bus::BusError;
 use essiun_cortex_m::mainline::exception::LazyFpContext;
-use essiun_cortex_m::mainline::pmsav7::Pmsa;
+use essiun_cortex_m::mainline::pmsav7::{Access, Pmsa};
 use essiun_cortex_m::mainline::state::{CpuState, ExecMode};
 use essiun_cortex_m::mainline::{CortexM3, CortexM4F, MainlineProfile};
 use essiun_cortex_m::v6m::systick::{self, SysTick};
 use serde::{Deserialize, Serialize};
 
 const BASE: u32 = 0xe000_e000;
+
+/// Unsupported transfer widths in the MPU register bank are bus faults,
+/// not missing silicon. Other PPB holes retain the diagnostic halt.
+pub fn unmodelled_m4_ppb(address: u32) -> bool {
+    (0xe000_0000..0xe004_0000).contains(&address) && !(0xe000_ed90..0xe000_edbc).contains(&address)
+}
+
+/// Static interface to the core's fixed-size PMSAv7 register bank.
+pub trait MpuBank {
+    const CAPACITY: usize;
+    fn enabled(&self) -> bool;
+    fn read(&self, offset: u32) -> u32;
+    fn write(&mut self, offset: u32, value: u32) -> Result<(), &'static str>;
+    fn permits(
+        &self,
+        address: u32,
+        size: u32,
+        access: Access,
+        privileged: bool,
+        negative_priority: bool,
+    ) -> bool;
+    fn validate_restored(&self) -> Result<(), &'static str>;
+}
+
+impl<const N: usize> MpuBank for Pmsa<N> {
+    const CAPACITY: usize = N;
+    fn enabled(&self) -> bool {
+        self.enabled()
+    }
+    fn read(&self, offset: u32) -> u32 {
+        self.read(offset)
+    }
+    fn write(&mut self, offset: u32, value: u32) -> Result<(), &'static str> {
+        self.write(offset, value)
+    }
+    fn permits(
+        &self,
+        address: u32,
+        size: u32,
+        access: Access,
+        privileged: bool,
+        negative_priority: bool,
+    ) -> bool {
+        self.permits(address, size, access, privileged, negative_priority)
+    }
+    fn validate_restored(&self) -> Result<(), &'static str> {
+        self.validate_restored()
+    }
+}
 
 /// Registers and CCR constraints specific to a core revision.
 /// Implementations require one physical MMFAR/BFAR register, as on all Cortex-M3
@@ -26,12 +75,12 @@ pub trait CoreScs:
 {
     type Profile: MainlineProfile;
     const PRIVILEGED_PPB_END: u32 = 0xe004_0000;
-    const MPU_CAPACITY: usize = 0;
+    type Mpu: MpuBank;
     // Core-local storage keeps the no-MPU profiles' postcard layout intact.
-    fn mpu(&self) -> &Pmsa<16> {
+    fn mpu(&self) -> &Self::Mpu {
         unreachable!("no PMSAv7 storage")
     }
-    fn mpu_mut(&mut self) -> &mut Pmsa<16> {
+    fn mpu_mut(&mut self) -> &mut Self::Mpu {
         unreachable!("no PMSAv7 storage")
     }
     const CCR_RESET: u32;
@@ -108,6 +157,7 @@ pub struct CortexM3r1p1Scs {
 
 impl CoreScs for CortexM3r1p1Scs {
     type Profile = CortexM3;
+    type Mpu = Pmsa<0>;
     // Cortex-M3 r2p0 and later reset CCR.STKALIGN to 1.
     const CCR_RESET: u32 = 0;
     const REQUIRES_STKALIGN: bool = false;
@@ -152,8 +202,8 @@ impl CoreScs for CortexM3r1p1Scs {
 
 /// Cortex-M4 r0p1 (PM0214).
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
-#[serde(transparent)]
 pub struct CortexM4r0p1Scs {
+    mpu: Pmsa<8>,
     fp: FpRegisters,
 }
 
@@ -273,6 +323,13 @@ impl FpCore for CortexM4r0p1Scs {
 }
 
 impl CoreScs for CortexM4r0p1Scs {
+    type Mpu = Pmsa<8>;
+    fn mpu(&self) -> &Self::Mpu {
+        &self.mpu
+    }
+    fn mpu_mut(&mut self) -> &mut Self::Mpu {
+        &mut self.mpu
+    }
     type Profile = CortexM4F;
     const CCR_RESET: u32 = 0x200;
     fp_context!();
@@ -395,7 +452,7 @@ impl<C: MainlineChip> Scs<C> {
     pub fn new() -> Self {
         const {
             assert!(C::SYSTICK_REFERENCE_DIVIDER != 0);
-            assert!(C::MPU_REGIONS == 0 || C::MPU_REGIONS == C::Core::MPU_CAPACITY);
+            assert!(C::MPU_REGIONS == 0 || C::MPU_REGIONS == <C::Core as CoreScs>::Mpu::CAPACITY);
         }
         Self {
             vtor: 0,
@@ -644,7 +701,7 @@ impl<C: MainlineChip> Scs<C> {
     pub fn mpu_enabled(&self) -> bool {
         C::MPU_REGIONS != 0 && self.core.mpu().enabled()
     }
-    pub fn mpu(&self) -> Option<&Pmsa<16>> {
+    pub fn mpu(&self) -> Option<&<C::Core as CoreScs>::Mpu> {
         (C::MPU_REGIONS != 0).then(|| self.core.mpu())
     }
     /// Preserve precise fault status for guest software.
@@ -886,7 +943,7 @@ impl<C: MainlineChip> Scs<C> {
     }
     fn lane_supported(address: u32, bytes: u32) -> bool {
         let base = address & !3;
-        // PM0253 §4.6 permits separate halfword accesses to the size and
+        // PM0214 §4.5 and PM0253 §4.6 permit separate halfword accesses to the size and
         // attribute halves of RASR, including its three aliases.
         let rasr = C::MPU_REGIONS != 0
             && bytes == 2

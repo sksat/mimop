@@ -84,6 +84,7 @@ impl MainlineChip for Stm32f411 {
     const SYSTICK_REFERENCE_DIVIDER: u32 = 8;
     // Preserve the F411 model’s 12.5 MHz HCLK/8 calibration despite RM0383 §10.1.2 listing 10500.
     const SYSTICK_CALIB: u32 = 12500;
+    const MPU_REGIONS: usize = 8;
     const MPU_RAZ_WI: bool = false;
 }
 

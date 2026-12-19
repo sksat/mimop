@@ -17,6 +17,7 @@ impl MainlineChip for Stm32f446 {
     const SYSTICK_REFERENCE_DIVIDER: u32 = 8;
     // RM0390 §10.1.2 specifies a fixed calibration independent of SYSCLK.
     const SYSTICK_CALIB: u32 = 18750;
+    const MPU_REGIONS: usize = 8;
     const MPU_RAZ_WI: bool = false;
 }
 

@@ -173,16 +173,12 @@ fn lenient_resets_warnings_and_bit_band_survive_restore() {
 }
 
 #[test]
-fn unmapped_mpu_keeps_f411_silicon_halt() {
+fn lenient_load_reads_architectural_mpu_type() {
     let mut s = common::program(&[0x6808]);
     s.cpu_mut().r[1] = 0xe000_ed90;
     s.set_mmio_policy(MmioPolicy::Lenient);
-    assert!(!s.step_one());
-    assert!(
-        s.halt_reason()
-            .unwrap()
-            .contains("unmodelled silicon address 0xe000ed90")
-    );
+    assert!(s.step_one());
+    assert_eq!(s.cpu().r[0], 0x800);
 }
 
 #[test]

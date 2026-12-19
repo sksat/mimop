@@ -44,10 +44,7 @@ fn scs_is_routed_and_unknown_register_faults() {
     assert_eq!(sys.cpu_read32(0xe000_ed00).unwrap(), 0x410f_c241);
     assert_eq!(sys.cpu_read32(0xe000_ed14).unwrap(), 0x200);
     assert_eq!(sys.cpu_read32(0xe000_e004).unwrap(), 2);
-    assert!(matches!(
-        sys.cpu_read32(0xe000_ed90),
-        Err(BusError::Unmapped { .. })
-    ));
+    assert_eq!(sys.cpu_read32(0xe000_ed90), Ok(0x800));
     assert_eq!(sys.cpu_read32(0xe000_e010), Ok(0));
     assert_eq!(sys.cpu_read32(m::DBGMCU_BASE).unwrap(), 0x1000_6431);
 }
@@ -611,7 +608,7 @@ fn scs_identity_and_unimplemented_system_blocks() {
     ] {
         assert_eq!(sys.cpu_read32(address), Ok(expected), "{address:#x}");
     }
-    for address in [0xe000_ed90, 0xe000_edf0, 0xe000_ed7c, 0xe000_ed80] {
+    for address in [0xe000_edf0, 0xe000_ed7c, 0xe000_ed80] {
         assert!(
             matches!(sys.cpu_read32(address), Err(BusError::Unmapped { .. })),
             "{address:#x}"

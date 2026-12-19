@@ -4,12 +4,12 @@
 use crate::{
     MainlineChip,
     bus::MainlineBus,
-    scs::{CoreScs, Scs},
+    scs::{CoreScs, MpuBank, Scs},
 };
 use essiun_core::bus::{AccessWidth, BusAccessKind, BusAccessor, BusError, CpuAccessMode};
 use essiun_core::time::Tick;
 use essiun_cortex_m::mainline::pmsav7::Access;
-use essiun_cortex_m::mainline::state::ExecMode;
+use essiun_cortex_m::mainline::state::{CpuState, ExecMode};
 
 /// Snapshot at an instruction boundary. With the MPU off, only PPB
 /// accesses need to resolve CONTROL.nPRIV against the execution mode.
@@ -21,6 +21,17 @@ pub struct AccessContext {
 }
 
 impl AccessContext {
+    pub fn current<const CHECK: bool, C: MainlineChip>(
+        cpu: &CpuState<C::Profile>,
+        scs: &Scs<C>,
+    ) -> Self {
+        Self {
+            mode: cpu.mode(),
+            control: cpu.control(),
+            negative_priority: CHECK && crate::exception::execution_priority(cpu, scs) < 0,
+        }
+    }
+
     /// Exception transfers and debugger accesses have an explicit privilege.
     pub fn fixed(privileged: bool, negative_priority: bool) -> Self {
         Self {

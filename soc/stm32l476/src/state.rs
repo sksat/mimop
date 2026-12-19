@@ -31,6 +31,11 @@ impl Stm32l476State {
 
 impl essiun_core::state::RestoreState for Stm32l476State {
     fn validate_restored(&self) -> Result<(), essiun_core::state::StateError> {
+        self.scs
+            .mpu()
+            .expect("L476 MPU")
+            .validate_restored()
+            .map_err(|reason| essiun_core::state::StateError::InvalidState(reason.into()))?;
         self.bus.validate_restored()?;
         let n = self.scs.nvic.snapshot();
         if (self.bus.power == crate::sleep::PowerState::Run) != self.sleep.kind.is_none()
