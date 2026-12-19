@@ -358,7 +358,7 @@ mod tests {
         state.set_pc(pc);
         state.r[1] = 0x1000_0000;
         sys.gpio_dirty = false;
-        assert!(sys.run_single_quiet::<0, false, false, false, false, false>(Tick(8)));
+        assert!(sys.run_single_quiet::<false, false, true, false, false>(0, Tick(8)));
         assert_eq!(sys.block_ticks(), 0);
         assert_eq!(sys.chain_probes[0].slot_retries, 0);
         assert_eq!(sys.chain_probes[0].countdown, 2 * CHAIN_CHUNK + 1 - 8);

@@ -38,6 +38,8 @@ const FLAGS: u64 = WRITE | LOGGED | TRAILER;
 type Hull = (u32, u32);
 
 struct Recorder {
+    code: Cell<Hull>,
+    leader: Option<Hull>,
     words: Box<[Cell<u64>; SLOTS]>,
     epoch: u64,
     // At most one original per occupied slot, including trailer stores.
@@ -49,6 +51,8 @@ struct Recorder {
 impl Recorder {
     fn new() -> Self {
         Self {
+            code: Cell::default(),
+            leader: None,
             words: vec![Cell::default(); SLOTS]
                 .into_boxed_slice()
                 .try_into()
@@ -61,6 +65,8 @@ impl Recorder {
     }
 
     fn begin(&mut self) {
+        self.code.set((0, 0));
+        self.leader = None;
         self.count.set(0);
         self.overflow.set(false);
         // Every stale slot compares below the current epoch, including its flags.
@@ -109,65 +115,89 @@ impl Recorder {
     }
 }
 
-#[derive(Clone, Copy)]
-struct Track<'a, const LEAD: bool> {
-    recorder: &'a Recorder,
-    code: &'a Cell<Hull>,
-    leader: &'a Hull,
-}
-
 fn overlaps(word: u32, code: &Hull) -> bool {
     word < code.1 && word + 4 > code.0
 }
 
-impl<const LEAD: bool> Track<'_, LEAD> {
+impl Recorder {
+    fn begin_trailer(&mut self) {
+        self.leader = Some(self.code.take());
+    }
+
     #[inline]
-    fn admit(self, ram: &FlatMemory, word: u32, write: bool, probe: bool) -> bool {
+    fn admit<const WRITE_ACCESS: bool>(&self, ram: &FlatMemory, word: u32, probe: bool) -> bool {
         // Hulls only grow. For any read word overlapping our current hull,
         // a trailer store is already denied by the leader hull check, and
         // a leader store forces rollback against the final trailer hull.
-        if !write && overlaps(word, &self.code.get()) {
+        if !WRITE_ACCESS && overlaps(word, &self.code.get()) {
             return true;
         }
-        let rec = self.recorder;
-        let key = rec.epoch | (u64::from(word) << 1);
-        let Some((cell, slot)) = rec.lookup(word, key) else {
+        let key = self.epoch | (u64::from(word) << 1);
+        let Some((cell, slot)) = self.lookup(word, key) else {
             return false;
         };
-        if slot != 0 {
-            if !LEAD && slot & TRAILER == 0 {
-                return !write && slot & WRITE == 0;
+        if !WRITE_ACCESS {
+            // Only the leader must record reads. The trailer can read
+            // anything except a word reserved or written by the leader.
+            if self.leader.is_some() {
+                return slot & (TRAILER | WRITE) != WRITE;
             }
-            if !write || slot & LOGGED != 0 {
-                return true;
+            if slot == 0 {
+                cell.set(key);
             }
-        } else if !LEAD && !write {
             return true;
         }
-        if !LEAD && write && overlaps(word, self.leader) {
-            return false;
+        if slot != 0 {
+            if self.leader.is_some() && slot & TRAILER == 0 {
+                return false;
+            }
+            if slot & LOGGED != 0 {
+                return true;
+            }
         }
-        // Probes reserve slots so scalar fallback cannot overflow mid-transfer.
-        let logged = write && !probe;
-        if logged {
-            rec.save(ram, word);
-        }
-        let owner = if LEAD { 0 } else { TRAILER };
-        let flags = if logged {
-            WRITE | LOGGED
-        } else if write {
-            WRITE
+        let owner = if let Some(code) = self.leader {
+            if overlaps(word, &code) {
+                return false;
+            }
+            TRAILER
         } else {
             0
         };
-        cell.set(key | owner | flags);
+        // Probes reserve slots so scalar fallback cannot overflow mid-transfer.
+        if probe {
+            cell.set(key | owner | WRITE);
+        } else {
+            self.save(ram, word);
+            cell.set(key | owner | WRITE | LOGGED);
+        }
         true
     }
 
+    fn access_range<const WRITE_ACCESS: bool>(
+        &self,
+        ram: &FlatMemory,
+        addr: u32,
+        len: u64,
+        probe: bool,
+    ) -> bool {
+        let word = addr & !3;
+        let end = addr + len as u32;
+        if end <= word + 4 {
+            return end == word || self.admit::<WRITE_ACCESS>(ram, word, probe);
+        }
+        self.multiple::<WRITE_ACCESS>(ram, word, end, probe)
+    }
+
     #[inline(never)]
-    fn multiple(self, ram: &FlatMemory, mut word: u32, end: u32, write: bool, probe: bool) -> bool {
+    fn multiple<const WRITE_ACCESS: bool>(
+        &self,
+        ram: &FlatMemory,
+        mut word: u32,
+        end: u32,
+        probe: bool,
+    ) -> bool {
         while word < end {
-            if !self.admit(ram, word, write, probe) {
+            if !self.admit::<WRITE_ACCESS>(ram, word, probe) {
                 return false;
             }
             word += 4;
@@ -176,7 +206,7 @@ impl<const LEAD: bool> Track<'_, LEAD> {
     }
 }
 
-impl<const LEAD: bool> block_bus::Mode for Track<'_, LEAD> {
+impl block_bus::Mode for &Recorder {
     fn hull(self, code: Range<u32>) {
         self.code.set((code.start, code.end))
     }
@@ -190,13 +220,11 @@ impl<const LEAD: bool> block_bus::Mode for Track<'_, LEAD> {
         kind: BusAccessKind,
         probe: bool,
     ) -> bool {
-        let write = kind == BusAccessKind::Write;
-        let word = addr & !3;
-        let end = addr + len as u32;
-        if end <= word + 4 {
-            return end == word || self.admit(ram, word, write, probe);
+        if kind == BusAccessKind::Write {
+            self.access_range::<true>(ram, addr, len, probe)
+        } else {
+            self.access_range::<false>(ram, addr, len, probe)
         }
-        self.multiple(ram, word, end, write, probe)
     }
 }
 
@@ -241,9 +269,12 @@ impl Rp2350System {
     fn quantum_chain<const CORE: usize>(
         &mut self,
         budget: u64,
-        mode: impl block_bus::Mode,
+        mode: &Recorder,
     ) -> (u64, Option<QuietExit>, BusEffects) {
-        let (core, nvic, scs, mpu) = if CORE == 0 {
+        // Core 0 always leads to preserve CPU0-before-CPU1 exit ordering.
+        debug_assert_eq!(CORE, usize::from(mode.leader.is_some()));
+        let core_id = CORE;
+        let (core, nvic, scs, mpu) = if core_id == 0 {
             (
                 &mut self.core0,
                 &mut self.nvic0,
@@ -285,7 +316,7 @@ impl Rp2350System {
                 nvic,
                 scs,
                 irq_mask,
-                core_id: CORE as u32,
+                core_id: core_id as u32,
             },
             effects: &mut effects,
         };
@@ -293,12 +324,12 @@ impl Rp2350System {
         let mut ports = CoprocPorts {
             rcp: Some(RcpPort {
                 rcp: &mut self.rcp,
-                core_id: CORE,
+                core_id,
             }),
         };
         let mut fused = FusedState::new();
         let mut window = CachedFetchWindow::EMPTY;
-        let BlockRun { retired, stop } = run_block_chain::<CORE, _, _>(
+        let BlockRun { retired, stop } = run_block_chain(
             &mut self.block_cache,
             &mut window,
             state,
@@ -307,7 +338,7 @@ impl Rp2350System {
             &mut fused,
             budget,
             &expected,
-            |_| true,
+            admit_all,
             mode,
         );
         let exit = match stop {
@@ -332,31 +363,16 @@ impl Rp2350System {
             self.global_monitor.clone(),
         );
         rec.begin();
-        let code = Cell::new((0, 0));
-        let lead = self.quantum_chain::<0>(
-            budget,
-            Track::<true> {
-                recorder: rec,
-                code: &code,
-                leader: &(0, 0),
-            },
-        );
-        let leader = code.take();
+        let lead = self.quantum_chain::<0>(budget, rec);
+        rec.begin_trailer();
         let writes = rec.count.get();
         let (paired, exit) = if lead.0 == 0 || rec.overflow.get() {
             (0, None)
         } else {
-            let (n, exit, _) = self.quantum_chain::<1>(
-                lead.0,
-                Track::<false> {
-                    recorder: rec,
-                    code: &code,
-                    leader: &leader,
-                },
-            );
+            let (n, exit, _) = self.quantum_chain::<1>(lead.0, rec);
             (n, exit)
         };
-        let trailer = code.take();
+        let trailer = rec.code.get();
         if !rec.overflow.get()
             && paired == lead.0
             && exit.is_none()
@@ -484,7 +500,7 @@ impl Rp2350System {
         if let Some(exit) = exit {
             self.profile.inc_total_steps();
             self.fused_dual_ticks += 1;
-            return self.finish_quiet_exit::<true, false>(0, exit, effects, pio);
+            return self.finish_quiet_exit::<false>(true, 0, exit, effects, pio);
         }
         true
     }
@@ -556,12 +572,7 @@ mod tests {
         rec.begin();
         let ram = FlatMemory::new(0x2000_0000, 16, false);
         let base = ram.base();
-        let code = Cell::default();
-        let lead = Track::<true> {
-            recorder: &rec,
-            code: &code,
-            leader: &(0, 0),
-        };
+        let lead = &rec;
         lead.hull(base..base + 4);
         for probe in [true, false] {
             assert!(lead.access(&ram, base, 4, BusAccessKind::Read, probe));
@@ -570,12 +581,8 @@ mod tests {
         assert!(lead.access(&ram, base + 3, 2, BusAccessKind::Read, false));
         assert_eq!(rec.words.iter().filter(|slot| slot.get() != 0).count(), 1);
         assert!(lead.access(&ram, base + 8, 4, BusAccessKind::Write, false));
-        let leader = code.take();
-        let trail = Track::<false> {
-            recorder: &rec,
-            code: &code,
-            leader: &leader,
-        };
+        rec.begin_trailer();
+        let trail = &rec;
         for word in [base, base + 4] {
             assert!(!trail.access(&ram, word, 4, BusAccessKind::Write, false));
         }
@@ -583,7 +590,7 @@ mod tests {
         trail.hull(base + 8..base + 12);
         // This conflict is deferred to the final undo-log check.
         assert!(trail.access(&ram, base + 8, 4, BusAccessKind::Read, false));
-        assert!(overlaps(rec.undo[0].get().0, &code.get()));
+        assert!(overlaps(rec.undo[0].get().0, &rec.code.get()));
     }
 
     #[test]
@@ -605,12 +612,7 @@ mod tests {
         let mut ram = FlatMemory::new(0x2000_0000, 16, false);
         let base = ram.base();
         ram.write32(base, 42);
-        let code = Cell::new((0, 0));
-        let lead = Track::<true> {
-            recorder: &rec,
-            code: &code,
-            leader: &(0, 0),
-        };
+        let lead = &rec;
         let write = BusAccessKind::Write;
         assert!(lead.access(&ram, base + 3, 2, write, true));
         assert_eq!(rec.count.get(), 0);
@@ -619,11 +621,8 @@ mod tests {
         assert!(lead.access(&ram, base, 4, write, false));
         assert_eq!(rec.count.get(), 2);
         assert_eq!(rec.undo[0].get(), (base, 42));
-        let trail = Track::<false> {
-            recorder: &rec,
-            code: &code,
-            leader: &(0, 0),
-        };
+        rec.begin_trailer();
+        let trail = &rec;
         assert!(!trail.access(&ram, base + 4, 1, BusAccessKind::Read, true));
         for probe in [true, false, false] {
             assert!(trail.access(&ram, base + 8, 8, write, probe));
