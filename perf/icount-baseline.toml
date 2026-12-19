@@ -96,7 +96,7 @@ firmware = "8bcf205967a00562"
 
 [workloads."rp2040/dualcore_compute/run_until"]
 ticks = 2000000
-ir = 273908207
+ir = 256348646
 firmware = "0544cac34453da5b"
 
 [workloads."rp2040/dualcore_contention/run_until"]
@@ -116,7 +116,7 @@ firmware = "9de1912bed40dedd"
 
 [workloads."rp2040/dualcore_pio/run_until"]
 ticks = 2000000
-ir = 557378948
+ir = 540615731
 firmware = "f3a1e560b4be0be1"
 
 [workloads."rp2040/dualcore_pio_uart/run_until"]
@@ -201,17 +201,17 @@ firmware = "0d4472755a2044ac"
 
 [workloads."rp2350/dualcore_compute/run_until"]
 ticks = 2000000
-ir = 363648643
+ir = 322438000
 firmware = "14a7c26554242cc7"
 
 [workloads."rp2350/dualcore_idle/run_until"]
 ticks = 2000000
-ir = 258018887
+ir = 128635
 firmware = "5068a2603cdbcf21"
 
 [workloads."rp2350/dualcore_pio/run_until"]
 ticks = 2000000
-ir = 684561877
+ir = 386566035
 firmware = "2813f5b3bf51b9a6"
 
 [workloads."rp2350/fp_loop/run_until"]
@@ -226,7 +226,7 @@ firmware = "fe64d2c417d02d75"
 
 [workloads."rp2350/freertos/run_until"]
 ticks = 2000000
-ir = 61232945
+ir = 60742717
 firmware = "c871b8b220ff5ff1"
 
 [workloads."rp2350/multiword_loop/run_until"]
