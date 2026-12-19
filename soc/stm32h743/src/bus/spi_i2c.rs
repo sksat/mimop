@@ -34,7 +34,7 @@ impl Links {
         self.i2c_ports = std::mem::take(&mut old.i2c_ports);
         self.rebuild_cs();
     }
-    fn refresh_deadline(&mut self) {
+    pub(super) fn refresh_deadline(&mut self) {
         self.deadline = self.earliest_phase();
     }
     fn earliest_phase(&self) -> Option<Tick> {

@@ -85,6 +85,10 @@ pub struct Instance {
 }
 
 impl UsartV2Instance for Instance {
+    // Firmware may configure UESM in Run. Reject an armed receiver at CStop entry.
+    fn stop_wakeup(self) -> bool {
+        true
+    }
     fn capabilities(self) -> UsartV2Capabilities {
         if self.id == UsartId::Lpuart1 {
             return UsartV2Capabilities::LP;

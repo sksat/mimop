@@ -20,7 +20,9 @@ impl Stm32h743Bus {
         self.rcc.system_reset(software);
         self.flash_if = FlashInterface::default();
         self.dbg = Dbgmcu::default();
-        self.pwr.system_reset();
+        let standby = self.power == PowerState::Standby;
+        self.power = PowerState::Run;
+        self.pwr.system_reset(standby);
         self.cccsr = 0;
         self.exticr = [0; 4];
         self.dma = Default::default();
@@ -34,9 +36,10 @@ impl Stm32h743Bus {
         self.tim = TimId::ALL.map(Tim::new);
         self.routes = Default::default();
         self.unsupported = None;
-        // RM0433 §§2.4, 6: system reset leaves the backup domain powered.
+        // RM0433 §§2.4, 6: only backup SRAM survives ordinary reset.
+        // Standby leaves lost SRAM unspecified, so retain its previous bytes.
         for (ram, (base, _)) in self.memory.iter_mut().zip(m::WINDOWS) {
-            if matches!(base, m::FLASH_BASE | m::BACKUP_SRAM_BASE) {
+            if standby || matches!(base, m::FLASH_BASE | m::BACKUP_SRAM_BASE) {
                 continue;
             }
             ram.fill(0);
@@ -61,6 +64,9 @@ impl Stm32h743Bus {
     pub fn next_event(&self) -> Option<Tick> {
         if let Some(t) = self.deadline.get() {
             return t;
+        }
+        if self.power.deep() {
+            return None;
         }
         let t = self
             .usart

@@ -31,7 +31,10 @@ pub fn pll(b: &mut Bus) {
 use essiun_stm32h743::system::Stm32h743System;
 
 pub fn program(words: &[u16]) -> Stm32h743System {
-    let mut s = Stm32h743System::new(None);
+    program_on(Stm32h743System::new(None), words)
+}
+
+pub fn program_on(mut s: Stm32h743System, words: &[u16]) -> Stm32h743System {
     let bus = s.bus_mut();
     bus.load_flash(0, &0x2000_5000u32.to_le_bytes());
     bus.load_flash(4, &0x0800_0101u32.to_le_bytes());

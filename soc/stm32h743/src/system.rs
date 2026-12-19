@@ -11,7 +11,7 @@ use crate::{
     exception,
     poll_ff::{self, Backoff},
     scs::Scs,
-    sleep::{SleepKind, SleepState},
+    sleep::{PowerState, SleepKind, SleepState},
 };
 use essiun_core::lenient_mmio::{LenientBus, LenientMmio};
 use essiun_core::{
@@ -375,17 +375,80 @@ impl Stm32h743System {
         self.path_counters.batched_ticks += skipped;
     }
 
+    // Sample retirement-tick events before committing WFI, WFE or SLEEPONEXIT.
+    #[cold]
+    fn finish_sleep_entry(&mut self, pc: u32) {
+        self.scs.consume_systick(self.tick.0);
+        self.bus.sync(self.tick);
+        self.sample_irq_lines(pc);
+        self.sleep.observe_pending(&self.scs);
+        self.boundary_dirty = self.scs.any_pending();
+        if self.halt.is_some() {
+            self.sleep.kind = None;
+            return;
+        }
+        if self.sleep.wake(&self.cpu, &self.scs) {
+            return;
+        }
+        const SLEEPDEEP: u32 = 1 << 2;
+        let deep = self.scs.scr() & SLEEPDEEP != 0;
+        if let Err(reason) = self.bus.enter_sleep(deep) {
+            self.sleep.kind = None;
+            self.halt = Some(format!("unsupported: {reason} at PC {pc:#010x}"));
+        } else if deep {
+            self.scs.pause_systick(self.tick.0);
+        }
+    }
+
+    fn wake(&mut self) -> bool {
+        if self.sleep.kind.is_none() {
+            return true;
+        }
+        if self.bus.power == PowerState::Standby {
+            if self.bus.pwr().wakeup_pending()
+                && let Err(reason) = self.system_reset(false)
+            {
+                self.halt = Some(reason);
+            }
+            return false;
+        }
+        if !self.sleep.wake(&self.cpu, &self.scs) {
+            return false;
+        }
+        if self.bus.power == PowerState::Sleep {
+            self.bus.power = PowerState::Run;
+            return true;
+        }
+        self.scs.resume_systick(self.tick.0);
+        if let Err(reason) = self.bus.exit_stop() {
+            self.halt = Some(format!(
+                "unsupported: {reason} at PC {:#010x}",
+                self.cpu.pc()
+            ));
+            return false;
+        }
+        // The RCC transition can change IRQ levels before the first fetch.
+        self.sample_irq_lines(self.cpu.pc());
+        self.sleep.observe_pending(&self.scs);
+        self.boundary_dirty |= self.scs.any_pending();
+        self.halt.is_none()
+    }
+
     fn service_boundary(&mut self) {
         // Tails consume deadlines through the current tick. A masked pending
         // exception still needs arbitration after a register-only CPSIE.
-        self.bus.advance_to(self.tick);
+        if self.bus.power.deep() {
+            self.scs.skip_dwt_ticks(self.bus.advance_stop(self.tick));
+        } else {
+            self.bus.advance_to(self.tick);
+        }
         if self.scs.systick_deadline() <= self.tick.0 {
             self.scs.consume_systick(self.tick.0);
         }
         self.sample_irq_lines(self.cpu.pc());
         self.sleep.observe_pending(&self.scs);
         self.boundary_dirty = self.scs.any_pending();
-        if self.halt.is_some() || !self.sleep.wake(&self.cpu, &self.scs) || !self.boundary_dirty {
+        if self.halt.is_some() || !self.wake() || !self.boundary_dirty {
             return;
         }
         if let Some(n) = exception::choose(&self.cpu, &self.scs) {
@@ -526,6 +589,7 @@ impl Stm32h743System {
             }
         }
         match system::take_control(&mut self.cpu, &mut self.scs, &mut self.sleep, pc) {
+            None if self.sleep.kind.is_some() => self.finish_sleep_entry(pc),
             None => {}
             Some(Exit::Halt(reason)) => self.halt = Some(reason),
             Some(Exit::Reset) => {

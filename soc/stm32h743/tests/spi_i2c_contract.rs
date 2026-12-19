@@ -573,3 +573,33 @@ fn spi123_per_ck_sources() {
     w(&mut b, R + 0x4c, 3 << 28);
     halt(&mut b, "reserved RCC_D1CCIPR.CKPERSEL");
 }
+
+#[test]
+fn stop_preserves_in_flight_spi_and_i2c_phases() {
+    let mut s = program(&[0xbf20, 0xe7fe]);
+    let spi = SpiId::Spi4;
+    let i2c = I2cId::I2c1;
+    s.attach_spi_device(spi, SpiDeviceModel::Loopback, None);
+    for (en, bit) in [spi.gate(), i2c.gate()] {
+        s.cpu_write32(R + en, 1 << bit).unwrap();
+    }
+    s.cpu_write32(0xe000ed10, 4).unwrap();
+    s.cpu_write32(0x58000084, 1).unwrap();
+    frame(s.bus_mut(), spi.base());
+    s.cpu_write32(i2c.base(), 0x91).unwrap();
+    s.cpu_write32(i2c.base() + 4, 0x20a0).unwrap();
+    s.run_until(Tick(1000));
+    assert!(s.is_sleeping());
+    assert_eq!(s.bus().next_event(), None);
+    let mut copy = s.fork().unwrap();
+    for m in [&mut s, &mut copy] {
+        assert!(!m.bus().irq_line(spi.irq()));
+        assert!(!m.bus().irq_line(i2c.ev_irq()));
+        m.cpu_write32(0x58000008, 1).unwrap();
+        m.run_until(Tick(1030));
+        assert!(m.bus().irq_line(spi.irq()));
+        assert!(m.bus().irq_line(i2c.ev_irq()));
+        assert_eq!(m.cpu_read32(spi.base() + 48).unwrap() & 255, 0x65);
+    }
+    assert!(s.save_state().unwrap() == copy.save_state().unwrap());
+}

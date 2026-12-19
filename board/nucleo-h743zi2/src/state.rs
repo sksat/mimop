@@ -6,7 +6,7 @@ use essiun_core::{
 use essiun_stm32h743::{state::Stm32h743State, system::Stm32h743System};
 
 const BOARD_ID: &str = "nucleo-h743zi2";
-const SCHEMA_VERSION: u32 = 5;
+const SCHEMA_VERSION: u32 = 6;
 
 #[derive(serde::Serialize, serde::Deserialize)]
 struct NucleoH743zi2State {

@@ -187,6 +187,12 @@ impl I2cV2 {
         self.enabled = enabled;
         self.schedule(now)
     }
+    /// Keep the remaining phase duration across a system clock stop.
+    pub fn skip_gated_interval(&mut self, delta: u64) {
+        if let Some(due) = &mut self.due {
+            due.0 = due.0.saturating_add(delta);
+        }
+    }
     pub fn next_event(&self) -> Option<Tick> {
         self.due
     }

@@ -154,10 +154,10 @@ impl Stm32h743System {
         self.boundary_dirty = true;
         self.sample_irq_lines(self.cpu.pc());
         self.sleep.observe_pending(&self.scs);
-        self.sleep.wake(&self.cpu, &self.scs);
+        self.wake();
     }
     pub fn inject_rx(&mut self, id: UsartId, data: u16) -> bool {
-        if !self.bus.usart(id).rx_enabled() {
+        if self.bus.power.deep() || !self.bus.usart(id).rx_enabled() {
             return false;
         }
         self.bus.usart_mut(id).inject_rx(data, self.tick);

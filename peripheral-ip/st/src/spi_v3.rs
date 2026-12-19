@@ -520,6 +520,17 @@ impl<I: SpiV3Instance> SpiV3<I> {
         self.start(now);
     }
 
+    /// Keep the remaining phase duration across a system clock stop.
+    pub fn skip_gated_interval(&mut self, delta: u64) {
+        if self.clock_enabled {
+            if let Some(end) = &mut self.end {
+                end.0 = end.0.saturating_add(delta);
+            }
+            if let Some(frame) = &mut self.active {
+                frame.end.0 = frame.end.0.saturating_add(delta);
+            }
+        }
+    }
     pub fn next_event(&self) -> Option<Tick> {
         if !self.clock_enabled {
             return None;

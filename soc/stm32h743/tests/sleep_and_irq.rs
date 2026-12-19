@@ -103,21 +103,15 @@ fn wfe_primask_requires_sevonpend_event_for_masked_irq() {
 }
 
 #[test]
-fn sleeponexit_with_sleepdeep_halts() {
+fn sleeponexit_with_sleepdeep_pauses_systick() {
     let mut s = machine(&[0xe7fe]);
     s.cpu_write32(0xe000_ed10, (1 << 1) | (1 << 2)).unwrap();
     s.cpu_write32(0xe000_e014, 3).unwrap();
     s.cpu_write32(0xe000_e010, 7).unwrap();
-    for _ in 0..8 {
-        if !s.step_one() {
-            break;
-        }
-    }
-    assert!(
-        s.halt_reason()
-            .unwrap()
-            .contains("unsupported: SLEEPDEEP (Stop/Standby)")
-    );
+    s.run_until(Tick(100));
+    assert_eq!(s.current_tick(), Tick(100));
+    assert!(s.is_sleeping());
+    assert_eq!(s.executed_instructions(), 6);
 }
 
 #[test]
@@ -150,12 +144,8 @@ fn sleeponexit_and_sleepdeep() {
     assert!(s.is_sleeping());
     let mut deep = machine(&[0xbf30]);
     deep.cpu_write32(0xe000_ed10, 1 << 2).unwrap();
-    assert!(!deep.step_one());
-    assert!(
-        deep.halt_reason()
-            .unwrap()
-            .contains("unsupported: SLEEPDEEP (Stop/Standby)")
-    );
+    assert!(deep.step_one());
+    assert!(deep.is_sleeping());
 }
 
 #[test]

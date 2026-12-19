@@ -7,6 +7,8 @@ mod mdma;
 pub mod rng;
 use essiun_st_ip::{dma::Dma, dmamux::Dmamux};
 mod lifecycle;
+mod power;
+use crate::sleep::PowerState;
 mod mainline;
 mod spi_i2c;
 mod timers;
@@ -82,6 +84,7 @@ pub struct Stm32h743Bus {
     pub(crate) rng: rng::Rng,
     rcc: Rcc,
     pwr: Pwr,
+    pub(crate) power: PowerState,
     cccsr: u32,
     pub(crate) exticr: [u32; 4],
     pub(crate) exti: Exti,
@@ -126,6 +129,7 @@ impl Stm32h743Bus {
             rng: Default::default(),
             rcc: Rcc::new(hse_hz, bypass),
             pwr: Pwr::default(),
+            power: PowerState::Run,
             cccsr: 0,
             exticr: [0; 4],
             exti: Exti::default(),
@@ -243,6 +247,10 @@ impl Stm32h743Bus {
 
     pub fn sync(&mut self, now: Tick) {
         assert!(now >= self.now);
+        if self.power.deep() {
+            self.advance_stop(now);
+            return;
+        }
         self.deadline.set(None);
         // Bulk advances must retain intermediate PWM edges and drain RXNE/TXE
         // before the following frame. Without DMA the USART can batch its frames.
@@ -400,7 +408,12 @@ impl Stm32h743Bus {
             Target::Fmc if self.rcc.fmc_enabled() => self.fmc.read(offset).unwrap(),
             Target::Rng if self.rcc.rng_enabled() => self.rng.read(offset),
             Target::Rcc => self.rcc.read(offset).unwrap(),
-            Target::Pwr => self.pwr.read(offset).unwrap(),
+            Target::Pwr => {
+                if offset == 0x24 {
+                    self.sample_ports();
+                }
+                self.pwr.read(offset).unwrap()
+            }
             Target::Flash => self.flash_if.read(offset).unwrap(),
             Target::Dbg => self.dbg.read(offset).unwrap(),
             Target::Syscfg if self.rcc.syscfg_enabled() => syscfg::read(
@@ -492,10 +505,12 @@ impl Stm32h743Bus {
                 .write(offset, shifted, lanes, self.pwr.backup_writable())
                 .and_then(|_| self.refresh())
                 .and_then(|_| self.check_limits()),
-            Target::Pwr => self
-                .pwr
-                .write(offset, shifted, lanes)
-                .and_then(|_| self.check_limits()),
+            Target::Pwr => self.pwr.write(offset, shifted, lanes).and_then(|_| {
+                if offset == 0x28 {
+                    self.pwr.sample_wakeup(&self.gpio, true);
+                }
+                self.check_limits()
+            }),
             Target::Flash => self
                 .flash_if
                 .write(offset, shifted, lanes)

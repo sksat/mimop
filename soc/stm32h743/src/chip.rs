@@ -7,6 +7,7 @@ impl MainlineChip for Stm32h743 {
     type Profile = essiun_cortex_m::mainline::CortexM7;
     type Core = essiun_stm32_mainline::scs::CortexM7r1p1Scs;
     type Irqs = Self;
+    const SUPPORTS_DEEP_SLEEP: bool = true;
     const MPU_REGIONS: usize = 16;
     const MPU_RAZ_WI: bool = false;
     /// RM0433 Rev 9 §8.5.6 Figure 49 p.351. The reference is sys_d1cpre_ck divided by eight.

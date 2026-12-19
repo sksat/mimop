@@ -105,7 +105,8 @@ pub struct Stm32h743Snapshot {
     pub tim: [crate::tim::Tim; 14],
     pub gpio: [GpioSnapshot; 11],
     pub usart: [UsartSnapshot; 9],
-    pub pwr: [u32; 6],
+    pub pwr: [u32; 9],
+    pub power: crate::sleep::PowerState,
     pub syscfg_pwrcr: u32,
     pub flash_acr: u32,
 }
@@ -221,7 +222,8 @@ impl Stm32h743Snapshot {
                     next_event: u.next_event(),
                 }
             }),
-            pwr: [0, 4, 8, 12, 16, 24].map(|o| sys.bus().pwr().read(o).unwrap()),
+            power: sys.bus().power,
+            pwr: [0, 4, 8, 12, 16, 24, 32, 36, 40].map(|o| sys.bus().pwr().read(o).unwrap()),
             syscfg_pwrcr: sys.bus().pwr().oden.into(),
             flash_acr: sys.bus().flash_interface().read(0).unwrap(),
         }

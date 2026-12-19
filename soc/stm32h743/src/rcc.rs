@@ -301,6 +301,14 @@ impl Rcc {
         Some(reduced(n.into(), u128::from(d) * u128::from(factor)))
     }
 
+    // RM0433 §8.5. SWS protects the old oscillator until the source switch.
+    pub(crate) fn exit_stop(&mut self) -> Result<(), &'static str> {
+        let sw = (self.reg(CFGR) >> 6) & 1;
+        let on = if sw == 0 { HSION } else { CSION };
+        self.write(CR, on, on, false)?;
+        self.write(CFGR, sw, 7, false)?;
+        self.write(CR, 0, PLL_ON | HSEON | RC48ON, false)
+    }
     fn update(&mut self) -> Result<(), &'static str> {
         let mut cr = self.reg(CR) & mask(CR).unwrap();
         let cf = self.reg(CFGR);

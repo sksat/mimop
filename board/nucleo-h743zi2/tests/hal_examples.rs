@@ -503,7 +503,6 @@ fn bus_i2c4_bdma() {
     );
 
     // Mask only I2C4_EV to reach the autonomous read without altering the ELF.
-    // H743 Stop and wake from SLEEPDEEP are unsupported.
     b.soc_mut().cpu_write32(0xe000e188, 1 << 31).unwrap();
     let copy = replay_from(&b);
     while !b.is_halted() && b.soc().current_tick().0 < 100_000 {
@@ -511,7 +510,7 @@ fn bus_i2c4_bdma() {
     }
     assert!(
         b.halt_reason()
-            .is_some_and(|s| s.contains("unsupported: SLEEPDEEP (Stop/Standby)")),
+            .is_some_and(|s| s.contains("unsupported: PWR_CPUCR.RUN_D3")),
         "{}",
         b.debug_summary()
     );

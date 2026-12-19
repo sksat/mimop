@@ -103,18 +103,26 @@ impl Stm32h743Bus {
         if dirty == 0 {
             return;
         }
+        self.pwr.sample_wakeup(&self.gpio, false);
         self.lines_dirty = true;
         while dirty != 0 {
             let port = dirty.trailing_zeros() as usize;
-            let levels = self.gpio[port].pad_levels();
+            dirty &= dirty - 1;
+            // External devices still see CS even when the MCU is powered down.
             self.refresh_cs(port);
+            if self.power == PowerState::Standby {
+                continue;
+            }
+            let levels = self.gpio[port].pad_levels();
             self.exti.sample(port, levels, &self.exticr);
+            if self.power == PowerState::Stop {
+                continue;
+            }
             for &(p, pin, i, ch) in &self.routes.pins {
                 if p == port && self.tim[i].sample_input(ch, levels & (1 << pin) != 0, self.now) {
                     self.deadline.set(None);
                 }
             }
-            dirty &= dirty - 1;
         }
     }
     pub(crate) fn take_line_change(&mut self) -> bool {

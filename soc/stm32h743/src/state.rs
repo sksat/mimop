@@ -2,7 +2,7 @@
 use crate::{bus::Stm32h743Bus, cpu::CpuState, scs::Scs, sleep::SleepState};
 use essiun_core::{board::FaultPolicy, time::Tick};
 
-pub const STM32H743_STATE_SCHEMA_VERSION: u32 = 5;
+pub const STM32H743_STATE_SCHEMA_VERSION: u32 = 6;
 
 #[derive(serde::Serialize, serde::Deserialize)]
 pub struct Stm32h743State {
@@ -24,6 +24,11 @@ impl essiun_core::state::RestoreState for Stm32h743State {
             .expect("H743 MPU")
             .validate_restored()
             .map_err(|reason| essiun_core::state::StateError::InvalidState(reason.into()))?;
+        if (self.bus.power == crate::sleep::PowerState::Run) != self.sleep.kind.is_none() {
+            return Err(essiun_core::state::StateError::InvalidState(
+                "STM32H743 sleep and power state disagree".into(),
+            ));
+        }
         self.bus.validate(self.tick)?;
         essiun_stm32_mainline::system::validate_monitor(&self.cpu)
     }
