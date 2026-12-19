@@ -33,6 +33,10 @@ impl Stm32h743System {
     pub fn spi_port(&self, id: SpiId) -> &SpiPort {
         self.bus.spi_port(id)
     }
+    /// Remove every SPI and I2C device, routed or not.
+    pub fn detach_bus_devices(&mut self) {
+        self.bus_mut().detach_bus_devices()
+    }
     /// Instance connection bypasses the SCL and SDA pads.
     pub fn attach_i2c_device(&mut self, id: I2cId, model: I2cDeviceModel) -> usize {
         self.bus_mut().attach_i2c_device(id, model)

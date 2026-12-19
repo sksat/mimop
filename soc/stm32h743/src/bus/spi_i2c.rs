@@ -74,6 +74,13 @@ impl Stm32h743Bus {
     pub fn spi_port(&self, id: SpiId) -> &SpiPort {
         &self.links.spi_ports[id.index()]
     }
+    pub fn detach_bus_devices(&mut self) {
+        // Frames in flight finish against the devices that were wired when they started.
+        self.sync_due_links();
+        self.links.spi_ports = Default::default();
+        self.links.i2c_ports = Default::default();
+        self.rebuild_links();
+    }
     pub fn i2c_port(&self, id: I2cId) -> &I2cPort {
         &self.links.i2c_ports[id.index()]
     }

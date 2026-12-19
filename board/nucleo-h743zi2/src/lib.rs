@@ -190,6 +190,10 @@ impl Default for NucleoH743zi2System {
 }
 impl BoardSystem for NucleoH743zi2System {
     fn load_elf(&mut self, data: &[u8]) -> Result<LoadResult, String> {
+        // The SoC carries its ports over a load; the board drops them so a
+        // reload starts unwired, as on the boards that rebuild their SoC.
+        self.system.detach_bus_devices();
+        self.devices.clear();
         let loaded = self.system.load_elf(data).map_err(|e| e.to_string())?;
         self.system.bus_mut().observe_pd8();
         self.next_rx_start = 0;

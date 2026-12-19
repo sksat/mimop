@@ -261,3 +261,24 @@ fn losing_sda_before_stop_discards_the_page() {
     b.run_until(Tick(20000));
     assert_eq!(b.soc_mut().cpu_read32(0x20000000).unwrap(), 0xffff);
 }
+
+#[test]
+fn reload_drops_wired_devices() {
+    let Some(elf) = essiun_testkit::firmware::build_h743_asm(env!("CARGO_MANIFEST_DIR"), "routed")
+    else {
+        return;
+    };
+    let mut b = Board::new();
+    b.load_elf(&elf).unwrap();
+    b.attach_bus_device(&"24c02,scl=PB8,sda=PB9,i2c=1".parse().unwrap())
+        .unwrap();
+    b.attach_spi_device(Spi4, SpiDeviceModel::Loopback, None);
+    b.load_elf(&elf).unwrap();
+    assert!(b.bus_devices().is_empty());
+    assert!(b.i2c_port(I2c1).devices().is_empty());
+    assert!(b.spi_port(Spi4).devices().is_empty());
+    // The spec that was dropped can be wired again on the new image.
+    b.attach_bus_device(&"24c02,scl=PB8,sda=PB9,i2c=1".parse().unwrap())
+        .unwrap();
+    assert_eq!(b.bus_devices().len(), 1);
+}
