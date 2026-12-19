@@ -1,4 +1,5 @@
 //! Nucleo-L476RG MB1136 board profile (UM1724).
+mod devices;
 mod serial;
 mod state;
 mod wiring;
@@ -10,6 +11,7 @@ use essiun_core::board::{
 use essiun_core::board_io::{
     BoardInput, BoardSignals, GpioDrive, InputCapabilities, InputError, UartLineConfig, UartParity,
 };
+use essiun_core::bus_device::{BusDeviceInfo, BusDeviceSpec};
 use essiun_core::rtt_poller::{RttCapability, RttMemory, RttScanRange};
 use essiun_core::time::Tick;
 use essiun_stm32l476::gpio::{PortId, reg as gpio_reg};
@@ -28,6 +30,7 @@ const PORTS: [PortId; 4] = [PortId::A, PortId::B, PortId::C, PortId::D];
 
 /// X2 supplies the LSE. ST-LINK MCO depends on solder bridges, so HSE is absent.
 pub struct NucleoL476rgSystem {
+    devices: Vec<(BusDeviceSpec, u8)>,
     system: Stm32l476System,
     host_drive: GpioDrive,
     host_adc: [Option<u32>; 16],
@@ -41,6 +44,7 @@ impl NucleoL476rgSystem {
     }
     pub fn new() -> Self {
         let mut board = Self {
+            devices: Vec::new(),
             system: Stm32l476System::new(true),
             host_drive: GpioDrive::default(),
             host_adc: [None; 16],
@@ -114,7 +118,15 @@ impl Default for NucleoL476rgSystem {
 }
 impl BoardSystem for NucleoL476rgSystem {
     fn load_elf(&mut self, data: &[u8]) -> Result<LoadResult, String> {
-        let loaded = self.system.load_elf(data).map_err(|e| e.to_string())?;
+        let result = self.system.load_elf(data);
+        // A reset-vector error occurs after the new bus replaces the old one.
+        if matches!(
+            result,
+            Ok(_) | Err(essiun_stm32l476::elf::ElfError::Reset(_))
+        ) {
+            self.devices.clear();
+        }
+        let loaded = result.map_err(|e| e.to_string())?;
         self.next_rx_start = 0;
         self.firmware_fingerprint = Some(essiun_core::state::firmware_fingerprint(data));
         self.apply_inputs();
@@ -268,6 +280,19 @@ impl RttMemory for NucleoL476rgSystem {
     }
 }
 impl BoardInput for NucleoL476rgSystem {
+    fn bus_device_support(&self) -> bool {
+        true
+    }
+    fn attach_bus_device(&mut self, spec: &BusDeviceSpec) -> Result<usize, InputError> {
+        self.attach_device(spec)
+            .map_err(InputError::InvalidArgument)
+    }
+    fn bus_devices(&self) -> Vec<BusDeviceInfo> {
+        (0..self.devices.len())
+            .map(|i| self.device_info(i))
+            .collect()
+    }
+
     fn fault_capabilities(&self) -> essiun_core::fault::FaultCapabilities {
         use essiun_core::fault::{FaultCapabilities, MemRegion, UartLineError::*};
         FaultCapabilities {

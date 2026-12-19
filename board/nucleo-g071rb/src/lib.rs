@@ -6,12 +6,14 @@ use essiun_core::board::{
 use essiun_core::board_io::{
     BoardInput, BoardSignals, GpioDrive, InputCapabilities, InputError, UartLineConfig, UartParity,
 };
+use essiun_core::bus_device::{BusDeviceInfo, BusDeviceSpec};
 use essiun_core::rtt_poller::{RttCapability, RttMemory, RttScanRange};
 use essiun_core::time::Tick;
 use essiun_stm32g071::{
     i2c::{I2cDeviceModel, I2cId, I2cPort},
     spi::{SpiDeviceModel, SpiId, SpiPort},
 };
+mod devices;
 mod state;
 use essiun_stm32g071::gpio::{GpioPortInstance, PortId, reg as gpio_reg};
 use essiun_stm32g071::system::Stm32g071System;
@@ -72,6 +74,7 @@ pub const FIXED_PINS: &[FixedPin] = &[
 
 /// HSE is absent: ST-LINK MCO depends on MB1360 solder bridges.
 pub struct NucleoG071rbSystem {
+    devices: Vec<(BusDeviceSpec, u8)>,
     system: Stm32g071System,
     host_drive: GpioDrive,
     button_pressed: bool,
@@ -88,6 +91,7 @@ impl NucleoG071rbSystem {
     }
     pub fn new() -> Self {
         let mut board = Self {
+            devices: Vec::new(),
             system: Stm32g071System::new(None),
             host_drive: GpioDrive::default(),
             button_pressed: false,
@@ -235,6 +239,7 @@ impl BoardSystem for NucleoG071rbSystem {
         let policy = self.system.fault_policy();
         let mmio_policy = self.system.mmio_policy();
         self.system = Stm32g071System::new(None);
+        self.devices.clear();
         self.system.set_fault_policy(policy);
         self.system.set_mmio_policy(mmio_policy);
         self.next_rx_start = 0;
@@ -471,6 +476,19 @@ impl NucleoG071rbSystem {
     }
 }
 impl BoardInput for NucleoG071rbSystem {
+    fn bus_device_support(&self) -> bool {
+        true
+    }
+    fn attach_bus_device(&mut self, spec: &BusDeviceSpec) -> Result<usize, InputError> {
+        self.attach_device(spec)
+            .map_err(InputError::InvalidArgument)
+    }
+    fn bus_devices(&self) -> Vec<BusDeviceInfo> {
+        (0..self.devices.len())
+            .map(|i| self.device_info(i))
+            .collect()
+    }
+
     fn fault_capabilities(&self) -> essiun_core::fault::FaultCapabilities {
         use essiun_core::fault::{FaultCapabilities, MemRegion, UartLineError::*};
         FaultCapabilities {

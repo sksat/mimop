@@ -1,3 +1,4 @@
+use essiun_core::board_io::BoardInput;
 use essiun_core::{assert_dsl::MemWidth, board::BoardSystem, state::SaveState, time::Tick};
 use essiun_nucleo_g071rb::NucleoG071rbSystem as Board;
 use essiun_stm32g071::{
@@ -103,4 +104,135 @@ fn serial_firmware() {
         assert_eq!(other.snapshot(), b.snapshot());
         assert!(other.save_state().unwrap() == b.save_state().unwrap());
     }
+}
+
+#[test]
+fn device_resolution() {
+    let mut b = Board::new();
+    assert!(b.bus_device_support());
+    for spec in [
+        "spi-regs,sck=PA5,mosi=PB15",
+        "spi-regs,sck=PA5,mosi=PA7,spi=2",
+        "spi-regs,sck=LED,mosi=PA7,cs=PA5",
+        "spi-regs,sck=PA5,mosi=PA7,cs=PD15",
+        "24c02,scl=PB8,sda=UNKNOWN",
+    ] {
+        assert!(
+            b.attach_bus_device(&spec.parse().unwrap()).is_err(),
+            "{spec}"
+        );
+    }
+    // DS12232 has no SCK or SCL shared between instances.
+    b.attach_bus_device(
+        &"spi-regs,sck=PB3,miso=PB4,mosi=PB5,spi=1,cs=PF2"
+            .parse()
+            .unwrap(),
+    )
+    .unwrap();
+    assert_eq!(b.bus_devices()[0].instance, "SPI1");
+    b.attach_bus_device(&"spi-echo,sck=LED,mosi=PA7,cs=GPIO0".parse().unwrap())
+        .unwrap();
+    assert_eq!(
+        b.bus_devices()[1].spec.to_string(),
+        "spi-echo,sck=PA5,mosi=PA7,cs=PA0"
+    );
+    assert!(
+        b.attach_bus_device(&"spi-loopback,sck=PA5,miso=PA6,cs=PA0".parse().unwrap())
+            .is_err()
+    );
+    b.attach_spi_device(Spi1, SpiDeviceModel::Loopback, None);
+    b.attach_bus_device(&"spi-loopback,sck=PA5,miso=PA6,cs=PD2".parse().unwrap())
+        .unwrap();
+    b.attach_bus_device(&"i2c-regs@0x3c,scl=PB8,sda=PB9".parse().unwrap())
+        .unwrap();
+    assert!(
+        b.attach_bus_device(&"24c02@0x3c,scl=PB8,sda=PB9".parse().unwrap())
+            .is_err()
+    );
+    assert_eq!(b.fork().unwrap().bus_devices(), b.bus_devices());
+    // A routed port without a corresponding board spec must not survive restore.
+    b.soc_mut().attach_i2c_device_routed(
+        I2c1,
+        I2cDeviceModel::register_file(0x40),
+        ((PortId::B, 8), (PortId::B, 9)),
+    );
+    assert!(b.fork().is_err());
+}
+
+#[test]
+fn pin_routed_firmware() {
+    let Some(elf) =
+        essiun_testkit::firmware::build_m0plus_asm(env!("CARGO_MANIFEST_DIR"), "routed")
+    else {
+        return;
+    };
+    let run = |wrong: u32, restore: bool| {
+        let mut b = Board::new();
+        b.load_elf(&elf).unwrap();
+        for spec in [
+            "spi-regs,sck=PA5,miso=PA6,mosi=PA7,cs=PA4",
+            "24c02,scl=PB8,sda=PB9",
+        ] {
+            b.attach_bus_device(&spec.parse().unwrap()).unwrap();
+        }
+        b.soc_mut().cpu_write32(0x20000004, wrong).unwrap();
+        b.run_until(Tick(500));
+        if restore {
+            b = b.fork().unwrap();
+        }
+        b.run_until(Tick(30000));
+        assert!(!b.is_halted(), "{:?}", b.halt_reason());
+        let devices = b.bus_devices();
+        assert_eq!(devices.len(), 2);
+        assert_eq!(devices[0].selected, Some(false));
+        assert!(devices.iter().all(|d| d.routed == (wrong == 0)));
+        let result = b.soc_mut().cpu_read32(0x20000000).unwrap();
+        assert_eq!(result, if wrong != 0 { 0x01ff } else { 0x2a0b });
+        let SpiDeviceModel::RegisterFile { regs, .. } = &b.spi_port(Spi1).devices()[0].model else {
+            panic!()
+        };
+        assert_eq!(regs[0][0], if wrong != 0 { 0 } else { 11 });
+        let state = b.save_state().unwrap();
+        if restore {
+            b.soc_mut().cpu_write32(0x40021024, 1).unwrap();
+            assert!(!b.bus_devices()[0].routed);
+            assert!(b.bus_devices()[1].routed);
+            b.reset().unwrap();
+            assert!(b.bus_devices().iter().all(|d| !d.routed));
+        }
+        state
+    };
+    run(1, false);
+    run(2, false);
+    assert!(run(0, false) == run(0, true));
+}
+
+#[test]
+fn losing_sda_before_stop_discards_the_page() {
+    let Some(elf) =
+        essiun_testkit::firmware::build_m0plus_asm(env!("CARGO_MANIFEST_DIR"), "routed")
+    else {
+        return;
+    };
+
+    let mut b = Board::new();
+    b.load_elf(&elf).unwrap();
+    b.attach_bus_device(&"24c02,scl=PB8,sda=PB9".parse().unwrap())
+        .unwrap();
+    while !matches!(
+        b.i2c_port(I2c1).devices()[0],
+        I2cDeviceModel::Eeprom24 {
+            pending: Some(_),
+            ..
+        }
+    ) {
+        assert!(b.current_tick() < Tick(3000) && b.step_one());
+    }
+    let mut b = b.fork().unwrap();
+    b.soc_mut().cpu_write32(0x50000424, 6).unwrap();
+    assert!(!b.bus_devices()[0].routed);
+    b.soc_mut().cpu_write32(0x50000424, 0x66).unwrap();
+    assert!(b.bus_devices()[0].routed);
+    b.run_until(Tick(6000));
+    assert_eq!(b.soc_mut().cpu_read32(0x20000000).unwrap(), 0xffff);
 }

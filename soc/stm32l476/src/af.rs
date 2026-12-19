@@ -2,6 +2,7 @@
 use crate::{gpio::PortId, tim::TimId, usart::UsartId};
 use PortId::*;
 use UsartId::*;
+use essiun_core::bus_device::BusSignal;
 
 pub const SERIAL: [(UsartId, PortId, usize, usize, u32); 8] = [
     (Usart1, A, 9, 10, 7),
@@ -61,3 +62,39 @@ pub const TIMERS: &[(PortId, usize, u32, TimId, usize)] = &[
     (A, 2, 2, Five, 2),
     (A, 3, 2, Five, 3),
 ];
+
+/// DS10198 Table 17 alternate functions on LQFP64.
+pub fn bus_af(port: PortId, pin: usize, signal: BusSignal, instance: u8) -> Option<u32> {
+    use BusSignal::*;
+    Some(match (port, pin, signal, instance) {
+        (B, 6, Scl, 1) => 4,
+        (B, 8, Scl, 1) => 4,
+        (B, 7, Sda, 1) => 4,
+        (B, 9, Sda, 1) => 4,
+        (B, 10, Scl, 2) => 4,
+        (B, 13, Scl, 2) => 4,
+        (B, 11, Sda, 2) => 4,
+        (B, 14, Sda, 2) => 4,
+        (C, 0, Scl, 3) => 4,
+        (C, 1, Sda, 3) => 4,
+        (A, 6, Miso, 1) => 5,
+        (B, 4, Miso, 1) => 5,
+        (A, 7, Mosi, 1) => 5,
+        (B, 5, Mosi, 1) => 5,
+        (A, 5, Sck, 1) => 5,
+        (B, 3, Sck, 1) => 5,
+        (B, 14, Miso, 2) => 5,
+        (C, 2, Miso, 2) => 5,
+        (B, 15, Mosi, 2) => 5,
+        (C, 3, Mosi, 2) => 5,
+        (B, 10, Sck, 2) => 5,
+        (B, 13, Sck, 2) => 5,
+        (B, 4, Miso, 3) => 6,
+        (C, 11, Miso, 3) => 6,
+        (B, 5, Mosi, 3) => 6,
+        (C, 12, Mosi, 3) => 6,
+        (B, 3, Sck, 3) => 6,
+        (C, 10, Sck, 3) => 6,
+        _ => return None,
+    })
+}

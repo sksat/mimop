@@ -1,6 +1,6 @@
 //! RM0444 I2C instances. Both APB enable banks share one PCLK.
 use crate::{memory_map as m, rcc::reg as rcc};
-pub use essiun_peripheral_ip::i2c_device::{I2cDeviceModel, I2cPort};
+pub use essiun_peripheral_ip::i2c_device::{I2cDeviceModel, I2cLink, I2cPort, I2cRoute};
 pub use essiun_st_ip::i2c_v2::*;
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum I2cId {

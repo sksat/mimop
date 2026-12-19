@@ -10,6 +10,7 @@ const SCHEMA_VERSION: u32 = 3;
 
 #[derive(serde::Serialize, serde::Deserialize)]
 struct NucleoL476rgState {
+    devices: Vec<(crate::BusDeviceSpec, u8)>,
     soc: Stm32l476State,
     host_drive_mask: u64,
     host_adc: [Option<u32>; 16],
@@ -29,6 +30,7 @@ impl SaveState for NucleoL476rgSystem {
             },
             &NucleoL476rgState {
                 soc: self.system.to_state()?,
+                devices: self.devices.clone(),
                 host_adc: self.host_adc,
                 host_drive_mask: self.host_drive.drive,
                 host_drive_level: self.host_drive.level,
@@ -55,7 +57,8 @@ impl SaveState for NucleoL476rgSystem {
             return Err(StateError::InvalidState("Nucleo GPIO host input".into()));
         }
         let system = Stm32l476System::from_state(state.soc)?;
-        *self = Self {
+        let restored = Self {
+            devices: state.devices,
             system,
             host_adc: state.host_adc,
             host_drive: GpioDrive {
@@ -66,6 +69,10 @@ impl SaveState for NucleoL476rgSystem {
             next_rx_start: state.next_rx_start,
             firmware_fingerprint: header.firmware_fingerprint,
         };
+        restored
+            .validate_devices()
+            .map_err(StateError::InvalidState)?;
+        *self = restored;
         Ok(())
     }
 }

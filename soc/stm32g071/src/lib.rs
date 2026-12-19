@@ -2,6 +2,7 @@
 //! USART and timer pad routing, and system resets that preserve SRAM and host wires.
 //! See the crate README for unsupported blocks and diagnostic behavior.
 pub mod adc;
+pub mod af;
 pub mod bus;
 pub mod dma_map;
 pub mod elf;

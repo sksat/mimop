@@ -228,3 +228,39 @@ fn invalid_nor_capacity_leaves_target_unchanged() {
     ));
     assert!(target.save_state().unwrap() == before);
 }
+
+#[test]
+fn routed_spi_frame_boundary() {
+    use PortId::A;
+    use essiun_core::bus::BusAccessor;
+    for (tick, pin, received, previous) in [
+        (16, 5, 0, 0xab),
+        (15, 5, 0xff, 0),
+        (15, 6, 0xff, 0xab),
+        (15, 7, 0, 0xff),
+    ] {
+        let mut s = common::program(&[0xe7fe]);
+        s.cpu_write32(RCC_BASE + 0x4c, 1).unwrap();
+        s.cpu_write32(RCC_BASE + 0x60, 4096).unwrap();
+        s.cpu_write32(GPIOA_BASE, 0xa800).unwrap();
+        s.cpu_write32(GPIOA_BASE + 32, 0x55500000).unwrap();
+        s.attach_spi_device_routed(
+            Spi1,
+            SpiDeviceModel::echo(),
+            None,
+            ((A, 5), Some((A, 7)), Some((A, 6))),
+        );
+        s.cpu_write32(SPI1_BASE + 4, 0x1700).unwrap();
+        s.cpu_write32(SPI1_BASE, 0x344).unwrap();
+        s.bus_mut().write8(&(), SPI1_BASE + 12, 0xab).unwrap();
+        s.run_until(Tick(tick));
+        s.cpu_write32(GPIOA_BASE, 0xa800 & !(3 << (pin * 2)))
+            .unwrap();
+        s.run_until(Tick(20));
+        assert_eq!(s.bus_mut().read8(&(), SPI1_BASE + 12), Ok(received));
+        let SpiDeviceModel::Echo { previous: actual } = s.spi_port(Spi1).devices()[0].model else {
+            panic!()
+        };
+        assert_eq!(actual, previous);
+    }
+}

@@ -296,3 +296,38 @@ fn unavailable_i2c1_kernel_stalls_until_clock_returns() {
         assert_eq!(b.next_event(), Some(Tick(12)));
     }
 }
+
+#[test]
+fn routed_spi_frame_boundary() {
+    use PortId::A;
+    for (tick, pin, received, previous) in [
+        (16, 5, 0, 0xab),
+        (15, 5, 0xff, 0),
+        (15, 6, 0xff, 0xab),
+        (15, 7, 0, 0xff),
+    ] {
+        let mut s = machine();
+        s.cpu_write32(RCC + 0x34, 1).unwrap();
+        s.cpu_write32(RCC + 0x40, 4096).unwrap();
+        s.cpu_write32(PA, 0xa800).unwrap();
+        s.cpu_write32(PA + 32, 0).unwrap();
+        s.attach_spi_device_routed(
+            SpiId::Spi1,
+            SpiDeviceModel::echo(),
+            None,
+            ((A, 5), Some((A, 7)), Some((A, 6))),
+        );
+        s.cpu_write32(SPI + 4, 0x1700).unwrap();
+        s.cpu_write32(SPI, 0x344).unwrap();
+        s.bus_mut().write8(&(), SPI + 12, 0xab).unwrap();
+        s.run_until(Tick(tick));
+        s.cpu_write32(PA, 0xa800 & !(3 << (pin * 2))).unwrap();
+        s.run_until(Tick(20));
+        assert_eq!(s.bus_mut().read8(&(), SPI + 12), Ok(received));
+        let SpiDeviceModel::Echo { previous: actual } = s.spi_port(SpiId::Spi1).devices()[0].model
+        else {
+            panic!()
+        };
+        assert_eq!(actual, previous);
+    }
+}

@@ -169,6 +169,7 @@ impl Stm32g071Bus {
     }
     pub(crate) fn restore_caches(&mut self) {
         self.serial.rebuild_caches();
+        self.refresh_links();
         for tim in &mut self.tim {
             essiun_core::state::RestoreState::rebuild_caches(tim);
         }
@@ -362,6 +363,7 @@ impl Stm32g071Bus {
         }
         fresh.tick = now;
         fresh.serial.inherit(&mut self.serial, now);
+        fresh.refresh_links();
         fresh.serial.select(&fresh.gpio);
         for timer in &mut fresh.tim {
             timer.set_clock(false, 1, now);
@@ -1090,7 +1092,8 @@ impl Stm32g071Bus {
                         for (i, p) in PortId::ALL.iter().copied().enumerate() {
                             let bit = i + usize::from(p == PortId::F);
                             if asserted & (1 << bit) != 0 {
-                                self.gpio[i].reset_registers(p)
+                                self.gpio[i].reset_registers(p);
+                                self.refresh_links();
                             }
                         }
                     }
@@ -1198,7 +1201,14 @@ impl Stm32g071Bus {
                     .rcc
                     .gate(rcc::reg::IOPENR, p.index() as u8 + u8::from(p == PortId::F))
                 {
-                    self.gpio[i].write(o & !3, shifted, lanes);
+                    use crate::gpio::reg::{AFRH, AFRL, MODER};
+                    let offset = o & !3;
+                    let before = (self.serial.has_routes && matches!(offset, MODER | AFRL | AFRH))
+                        .then(|| self.gpio[i].config(offset));
+                    self.gpio[i].write(offset, shifted, lanes);
+                    if before.is_some_and(|old| old != self.gpio[i].config(offset)) {
+                        self.reroute_ports();
+                    }
                     self.update_timer_pads_configured();
                     self.route_timer_outputs();
                     self.serial.select_port(&self.gpio, i);

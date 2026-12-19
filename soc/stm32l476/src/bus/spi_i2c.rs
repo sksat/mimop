@@ -1,9 +1,9 @@
-//! Instance connections bypass the alternate-function mux. Only GPIO CS
-//! observes pad levels. I2C wakeup from Stop is not modelled.
+//! I2C wakeup from Stop is not modelled.
 use super::*;
 use crate::{
-    i2c::{I2c, I2cDeviceModel, I2cPort},
-    spi::{Spi, SpiDeviceModel, SpiPort},
+    gpio::{Pad, pad_key},
+    i2c::{I2c, I2cDeviceModel, I2cPort, I2cRoute},
+    spi::{Spi, SpiDeviceModel, SpiLinks, SpiPads, SpiPort, SpiRoute},
 };
 
 #[derive(Clone, serde::Serialize, serde::Deserialize)]
@@ -12,6 +12,8 @@ pub(super) struct Links {
     pub(super) i2c: [I2c; 3],
     #[serde(skip)]
     deadline: Option<Tick>,
+    #[serde(skip)]
+    has_routes: bool,
     #[serde(skip)]
     cs: essiun_st_ip::spi_cs::ChipSelects,
     spi_ports: [SpiPort; 3],
@@ -26,6 +28,7 @@ impl Links {
             i2c: Default::default(),
             deadline: None,
             cs: Default::default(),
+            has_routes: false,
             spi_ports: Default::default(),
             i2c_ports: Default::default(),
             stopped_ticks: 0,
@@ -34,7 +37,7 @@ impl Links {
     pub(super) fn inherit_ports(&mut self, old: &mut Self) {
         self.spi_ports = std::mem::take(&mut old.spi_ports);
         self.i2c_ports = std::mem::take(&mut old.i2c_ports);
-        self.rebuild_cs();
+        self.rebuild_port_caches();
     }
     fn refresh_deadline(&mut self) {
         self.deadline = self.earliest_phase();
@@ -49,7 +52,9 @@ impl Links {
     pub(super) fn deadline(&self) -> Option<Tick> {
         self.deadline?.0.checked_add(self.stopped_ticks).map(Tick)
     }
-    pub(super) fn rebuild_cs(&mut self) {
+    pub(super) fn rebuild_port_caches(&mut self) {
+        self.has_routes = self.spi_ports.iter().any(SpiPort::has_routes)
+            || self.i2c_ports.iter().any(I2cPort::has_routes);
         self.cs.rebuild(&self.spi_ports);
     }
 }
@@ -72,23 +77,126 @@ impl Stm32l476Bus {
         model: SpiDeviceModel,
         cs: Option<(PortId, usize)>,
     ) -> usize {
-        let key = cs.map(|(p, pin)| {
-            assert!(pin < 16);
-            (p.index() * 16 + pin) as u16
-        });
-        let i = self.links.spi_ports[id.index()].attach(model, key);
-        self.links.rebuild_cs();
+        self.attach_spi(id, model, cs, None)
+    }
+    pub fn attach_spi_device_routed(
+        &mut self,
+        id: SpiId,
+        model: SpiDeviceModel,
+        cs: Option<Pad>,
+        (sck, mosi, miso): SpiPads,
+    ) -> usize {
+        let route = SpiRoute {
+            sck: pad_key(sck),
+            mosi: mosi.map(pad_key),
+            miso: miso.map(pad_key),
+        };
+        self.attach_spi(id, model, cs, Some(route))
+    }
+
+    fn attach_spi(
+        &mut self,
+        id: SpiId,
+        model: SpiDeviceModel,
+        cs: Option<Pad>,
+        route: Option<SpiRoute>,
+    ) -> usize {
+        let key = cs.map(pad_key);
+        let port = &mut self.links.spi_ports[id.index()];
+        let i = if let Some(r) = route {
+            port.attach_routed(model, key, r)
+        } else {
+            port.attach(model, key)
+        };
+        self.links.rebuild_port_caches();
         if let Some((port, _)) = cs {
             let i = port.index();
             self.links
                 .cs
                 .publish(&mut self.links.spi_ports, i, self.gpio[i].cs_levels());
         }
+
+        if route.is_some() {
+            self.refresh_links();
+        }
         i
     }
     pub fn attach_i2c_device(&mut self, id: I2cId, model: I2cDeviceModel) -> usize {
         self.links.i2c_ports[id.index()].attach(model)
     }
+    pub fn attach_i2c_device_routed(
+        &mut self,
+        id: I2cId,
+        model: I2cDeviceModel,
+        (scl, sda): (Pad, Pad),
+    ) -> usize {
+        let n = self.links.i2c_ports[id.index()].attach_routed(
+            model,
+            I2cRoute {
+                scl: pad_key(scl),
+                sda: pad_key(sda),
+            },
+        );
+        self.links.has_routes = true;
+        self.refresh_links();
+        n
+    }
+
+    pub(super) fn reroute_ports(&mut self) {
+        if !self.links.has_routes {
+            return;
+        }
+        // A frame ending on this tick still sees the preceding mux configuration.
+        let now = self.link_time();
+        let ports = &mut self.links;
+        for (ip, port) in ports.spi.iter_mut().zip(&mut ports.spi_ports) {
+            if port.has_routes() {
+                ip.sync(now, port);
+            }
+        }
+        for (ip, port) in ports.i2c.iter_mut().zip(&mut ports.i2c_ports) {
+            if port.has_routes() {
+                ip.sync(now, port);
+            }
+        }
+        ports.refresh_deadline();
+        self.dirty.links();
+        self.deadline.set(None);
+        self.refresh_links();
+    }
+
+    pub(super) fn refresh_links(&mut self) {
+        if !self.links.has_routes {
+            return;
+        }
+        use essiun_core::bus_device::BusSignal::*;
+        let linked = |id: usize, key: u16, signal| {
+            let (index, pin) = (usize::from(key) / 16, usize::from(key) % 16);
+            let Some(gpio) = self.gpio.get(index) else {
+                return false;
+            };
+            crate::af::bus_af(PortId::ALL[index], pin, signal, id as u8 + 1).is_some_and(|af| {
+                use crate::gpio::reg::{AFRH, AFRL, MODER};
+                gpio.config(MODER) >> (2 * pin) & 3 == 2
+                    && gpio.config(if pin < 8 { AFRL } else { AFRH }) >> (4 * (pin % 8)) & 15 == af
+            })
+        };
+        for (i, port) in self.links.spi_ports.iter_mut().enumerate() {
+            if port.has_routes() {
+                port.refresh_links(|r| SpiLinks {
+                    sck: linked(i, r.sck, Sck),
+                    mosi: r.mosi.is_some_and(|k| linked(i, k, Mosi)),
+                    miso: r.miso.is_some_and(|k| linked(i, k, Miso)),
+                });
+            }
+        }
+        for (i, port) in self.links.i2c_ports.iter_mut().enumerate() {
+            if port.has_routes() {
+                port.refresh_links(|r| linked(i, r.scl, Scl) && linked(i, r.sda, Sda));
+            }
+        }
+    }
+
     pub(super) fn refresh_cs(&mut self) {
         self.links
             .cs

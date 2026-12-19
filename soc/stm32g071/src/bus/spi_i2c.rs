@@ -1,8 +1,9 @@
 use super::{GpioPort, PortId, Rcc, Stm32g071Bus, Tick};
 use crate::{
     dma_map::{self, Serial},
-    i2c::{self, I2cDeviceModel, I2cId, I2cPort},
-    spi::{self, SpiDeviceModel, SpiId, SpiPort},
+    gpio::{Pad, pad_key},
+    i2c::{self, I2cDeviceModel, I2cId, I2cPort, I2cRoute},
+    spi::{self, SpiDeviceModel, SpiId, SpiLinks, SpiPads, SpiPort, SpiRoute},
 };
 use Serial::*;
 use essiun_core::state::RestoreState;
@@ -15,6 +16,8 @@ pub(super) struct SerialBuses {
     pub(super) deadline: Option<Tick>,
     #[serde(skip)]
     irq_levels: Option<u32>,
+    #[serde(skip)]
+    pub(super) has_routes: bool,
     #[serde(skip)]
     cs: essiun_st_ip::spi_cs::ChipSelects,
     spi_ports: [SpiPort; 2],
@@ -56,6 +59,7 @@ impl SerialBuses {
             deadline: None,
             irq_levels: None,
             cs: Default::default(),
+            has_routes: false,
             spi_ports: Default::default(),
             i2c_ports: Default::default(),
         }
@@ -134,10 +138,13 @@ impl SerialBuses {
         old.sync(now);
         self.spi_ports = std::mem::take(&mut old.spi_ports);
         self.i2c_ports = std::mem::take(&mut old.i2c_ports);
+        self.has_routes = old.has_routes;
         self.cs.rebuild(&self.spi_ports);
     }
     pub(super) fn rebuild_caches(&mut self) {
         self.refresh_deadline();
+        self.has_routes = self.spi_ports.iter().any(SpiPort::has_routes)
+            || self.i2c_ports.iter().any(I2cPort::has_routes);
         self.cs.rebuild(&self.spi_ports);
     }
     pub(super) fn select_port(&mut self, gpio: &[GpioPort; 5], i: usize) {
@@ -164,13 +171,44 @@ impl Stm32g071Bus {
         model: SpiDeviceModel,
         cs: Option<(PortId, usize)>,
     ) -> usize {
-        let key = cs.map(|(port, pin)| {
-            assert!(pin < 16);
-            (port.index() * 16 + pin) as u16
-        });
-        let i = self.serial.spi_ports[id.index()].attach(model, key);
+        self.attach_spi(id, model, cs, None)
+    }
+    pub fn attach_spi_device_routed(
+        &mut self,
+        id: SpiId,
+        model: SpiDeviceModel,
+        cs: Option<Pad>,
+        (sck, mosi, miso): SpiPads,
+    ) -> usize {
+        let route = SpiRoute {
+            sck: pad_key(sck),
+            mosi: mosi.map(pad_key),
+            miso: miso.map(pad_key),
+        };
+        self.attach_spi(id, model, cs, Some(route))
+    }
+
+    fn attach_spi(
+        &mut self,
+        id: SpiId,
+        model: SpiDeviceModel,
+        cs: Option<Pad>,
+        route: Option<SpiRoute>,
+    ) -> usize {
+        let key = cs.map(pad_key);
+        let port = &mut self.serial.spi_ports[id.index()];
+        let i = if let Some(r) = route {
+            self.serial.has_routes = true;
+            port.attach_routed(model, key, r)
+        } else {
+            port.attach(model, key)
+        };
         self.serial.cs.rebuild(&self.serial.spi_ports);
         self.serial.select(&self.gpio);
+
+        if route.is_some() {
+            self.refresh_links();
+        }
         i
     }
     pub fn spi_port(&self, id: SpiId) -> &SpiPort {
@@ -180,6 +218,78 @@ impl Stm32g071Bus {
     pub fn attach_i2c_device(&mut self, id: I2cId, model: I2cDeviceModel) -> usize {
         self.serial.i2c_ports[id.index()].attach(model)
     }
+    pub fn attach_i2c_device_routed(
+        &mut self,
+        id: I2cId,
+        model: I2cDeviceModel,
+        (scl, sda): (Pad, Pad),
+    ) -> usize {
+        let n = self.serial.i2c_ports[id.index()].attach_routed(
+            model,
+            I2cRoute {
+                scl: pad_key(scl),
+                sda: pad_key(sda),
+            },
+        );
+        self.serial.has_routes = true;
+        self.refresh_links();
+        n
+    }
+
+    pub(super) fn reroute_ports(&mut self) {
+        if !self.serial.has_routes {
+            return;
+        }
+        // A frame ending on this tick still sees the preceding mux configuration.
+        let now = self.tick;
+        let ports = &mut self.serial;
+        for (ip, port) in ports.spi.iter_mut().zip(&mut ports.spi_ports) {
+            if port.has_routes() {
+                ip.sync(now, port);
+            }
+        }
+        for (ip, port) in ports.i2c.iter_mut().zip(&mut ports.i2c_ports) {
+            if port.has_routes() {
+                ip.sync(now, port);
+            }
+        }
+        ports.refresh_deadline();
+        self.invalidate_event_cache();
+        self.refresh_links();
+    }
+
+    pub(super) fn refresh_links(&mut self) {
+        if !self.serial.has_routes {
+            return;
+        }
+        use essiun_core::bus_device::BusSignal::*;
+        let linked = |id: usize, key: u16, signal| {
+            let (index, pin) = (usize::from(key) / 16, usize::from(key) % 16);
+            let Some(gpio) = self.gpio.get(index) else {
+                return false;
+            };
+            crate::af::bus_af(PortId::ALL[index], pin, signal, id as u8 + 1).is_some_and(|af| {
+                use crate::gpio::reg::{AFRH, AFRL, MODER};
+                gpio.config(MODER) >> (2 * pin) & 3 == 2
+                    && gpio.config(if pin < 8 { AFRL } else { AFRH }) >> (4 * (pin % 8)) & 15 == af
+            })
+        };
+        for (i, port) in self.serial.spi_ports.iter_mut().enumerate() {
+            if port.has_routes() {
+                port.refresh_links(|r| SpiLinks {
+                    sck: linked(i, r.sck, Sck),
+                    mosi: r.mosi.is_some_and(|k| linked(i, k, Mosi)),
+                    miso: r.miso.is_some_and(|k| linked(i, k, Miso)),
+                });
+            }
+        }
+        for (i, port) in self.serial.i2c_ports.iter_mut().enumerate() {
+            if port.has_routes() {
+                port.refresh_links(|r| linked(i, r.scl, Scl) && linked(i, r.sda, Sda));
+            }
+        }
+    }
+
     pub fn i2c_port(&self, id: I2cId) -> &I2cPort {
         &self.serial.i2c_ports[id.index()]
     }

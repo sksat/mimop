@@ -97,13 +97,14 @@ impl Drop for GpioMut<'_> {
         }
         // A new AF may expose an output whose transitions were previously unobserved.
         self.bus.sync_timers();
-        if self.mux != timer_mux(self) {
+        if self.mux != gpio_mux(self) {
+            self.bus.reroute_ports();
             self.bus.rebuild_timer_routes();
         }
         self.bus.route_timers();
     }
 }
-fn timer_mux(port: &GpioPort) -> [u32; 3] {
+fn gpio_mux(port: &GpioPort) -> [u32; 3] {
     use crate::gpio::reg::{AFRH, AFRL, MODER};
     [MODER, AFRL, AFRH].map(|reg| port.config(reg))
 }
@@ -149,6 +150,7 @@ impl Stm32l476Bus {
         bus.flash = std::mem::take(&mut self.flash);
         bus.sram = std::mem::take(&mut self.sram);
         bus.links.inherit_ports(&mut self.links);
+        bus.refresh_links();
         bus.pin_tx = std::mem::take(&mut self.pin_tx);
         for (g, old) in bus.gpio.iter_mut().zip(&self.gpio) {
             for (pin, level) in old.external_inputs().into_iter().enumerate() {
@@ -185,7 +187,7 @@ impl Stm32l476Bus {
     pub fn gpio_mut(&mut self, id: PortId) -> GpioMut<'_> {
         GpioMut {
             before: self.gpio(id).pad_levels(),
-            mux: timer_mux(self.gpio(id)),
+            mux: gpio_mux(self.gpio(id)),
             bus: self,
             index: id.index(),
         }
@@ -372,6 +374,7 @@ impl Stm32l476Bus {
                 for id in PortId::ALL {
                     if reset & (1 << id.index()) != 0 {
                         self.gpio[id.index()].reset_registers(id);
+                        self.reroute_ports();
                         self.ascr[id.index()] = 0;
                     }
                 }
@@ -475,7 +478,8 @@ impl RestoreState for Stm32l476Bus {
         for t in &mut self.tim {
             t.rebuild_caches();
         }
-        self.links.rebuild_cs();
+        self.links.rebuild_port_caches();
+        self.refresh_links();
         self.rebuild_timer_cache();
         self.bind_serial_clocks(false);
         self.bind_links();
