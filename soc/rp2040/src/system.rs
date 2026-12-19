@@ -3729,7 +3729,10 @@ impl Rp2040System {
             });
             // A cache miss may fetch from MMIO. Spins first reached mid-window
             // can wait for the next window to avoid a per-instruction check.
-            let idle_spin = INLINE_PIO
+            // Keep short poll windows cheap. A later spin after polling arms
+            // just runs normally without the shortcut.
+            let idle_spin = !POLL_FF
+                && INLINE_PIO
                 && !INLINE_DMA
                 && matches!(
                     decode_cache.lookup(cpu.pc),
