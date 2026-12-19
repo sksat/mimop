@@ -7,6 +7,7 @@
 //! SoC-specific glue (address routing, host I/O like `drain_tx`/`inject_rx`,
 //! APB alias RMW) is NOT included — that belongs in the SoC crate.
 
+pub mod bus_wiring;
 pub mod dw_apb_i2c;
 pub mod dw_apb_ssi;
 pub mod i2c_device;

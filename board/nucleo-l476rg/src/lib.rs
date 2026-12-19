@@ -14,6 +14,7 @@ use essiun_core::board_io::{
 use essiun_core::bus_device::{BusDeviceInfo, BusDeviceSpec};
 use essiun_core::rtt_poller::{RttCapability, RttMemory, RttScanRange};
 use essiun_core::time::Tick;
+use essiun_peripheral_ip::bus_wiring::PinWiring;
 use essiun_stm32l476::gpio::{PortId, reg as gpio_reg};
 use essiun_stm32l476::memory_map as m;
 use essiun_stm32l476::system::Stm32l476System;
@@ -284,13 +285,10 @@ impl BoardInput for NucleoL476rgSystem {
         true
     }
     fn attach_bus_device(&mut self, spec: &BusDeviceSpec) -> Result<usize, InputError> {
-        self.attach_device(spec)
-            .map_err(InputError::InvalidArgument)
+        self.attach_wired(spec).map_err(InputError::InvalidArgument)
     }
     fn bus_devices(&self) -> Vec<BusDeviceInfo> {
-        (0..self.devices.len())
-            .map(|i| self.device_info(i))
-            .collect()
+        self.wired_info()
     }
 
     fn fault_capabilities(&self) -> essiun_core::fault::FaultCapabilities {

@@ -11,6 +11,7 @@
 mod devices;
 pub mod state;
 use essiun_core::bus_device::{BusDeviceInfo, BusDeviceSpec};
+use essiun_peripheral_ip::bus_wiring::PinWiring;
 
 use essiun_core::assert_dsl::MemWidth;
 use essiun_core::board::{
@@ -434,13 +435,10 @@ impl<B: NucleoProfile> BoardInput for Nucleo64F4<B> {
         true
     }
     fn attach_bus_device(&mut self, spec: &BusDeviceSpec) -> Result<usize, InputError> {
-        self.attach_device(spec)
-            .map_err(InputError::InvalidArgument)
+        self.attach_wired(spec).map_err(InputError::InvalidArgument)
     }
     fn bus_devices(&self) -> Vec<BusDeviceInfo> {
-        (0..self.devices.len())
-            .map(|i| self.device_info(i))
-            .collect()
+        self.wired_info()
     }
     fn fault_capabilities(&self) -> essiun_core::fault::FaultCapabilities {
         use essiun_core::fault::UartLineError::{Break, Framing, Noise, Parity};

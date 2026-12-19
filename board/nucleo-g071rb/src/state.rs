@@ -3,6 +3,7 @@ use essiun_core::{
     board_io::GpioDrive,
     state::{SaveState, StateCodec, StateError, decode_state, encode_state_with},
 };
+use essiun_peripheral_ip::bus_wiring::PinWiring;
 use essiun_stm32g071::{state::Stm32g071State, system::Stm32g071System};
 
 const BOARD_ID: &str = "nucleo-g071rb";
@@ -60,7 +61,7 @@ impl SaveState for NucleoG071rbSystem {
             firmware_fingerprint: header.firmware_fingerprint,
         };
         restored
-            .validate_devices()
+            .validate_wired()
             .map_err(StateError::InvalidState)?;
         *self = restored;
         Ok(())

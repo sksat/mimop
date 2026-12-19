@@ -4,6 +4,7 @@ use essiun_core::{
     board_io::GpioDrive,
     state::{SaveState, StateCodec, StateError, decode_state, encode_state_with},
 };
+use essiun_peripheral_ip::bus_wiring::PinWiring;
 use essiun_stm32f411::{state::Stm32f4State, system::Stm32f4System};
 
 #[derive(serde::Serialize, serde::Deserialize)]
@@ -67,7 +68,7 @@ impl<B: NucleoProfile> SaveState for Nucleo64F4<B> {
             next_rx_start: state.next_rx_start,
         };
         restored
-            .validate_devices()
+            .validate_wired()
             .map_err(StateError::InvalidState)?;
         *self = restored;
         Ok(())

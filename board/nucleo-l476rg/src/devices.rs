@@ -1,211 +1,71 @@
 use super::*;
-use essiun_core::bus_device::{BusDeviceModel::*, BusSignal::*, resolve_device};
-use essiun_stm32l476::{
-    gpio::{Pad, pad_key},
-    i2c::{I2cLink, I2cRoute},
-    spi::{Attachment, SpiPads, SpiRoute},
-};
+use essiun_core::bus_device::BusSignal;
+use essiun_stm32l476::gpio::{Pad, pad_key};
 
-enum Wiring {
-    Spi(SpiId, Option<Pad>, SpiPads),
-    I2c(I2cId, (Pad, Pad)),
-}
+impl PinWiring for NucleoL476rgSystem {
+    type Pad = Pad;
 
-fn bus(spec: &BusDeviceSpec) -> &'static str {
-    if spec.is_spi() { "SPI" } else { "I2C" }
-}
+    fn wired(&self) -> &[(BusDeviceSpec, u8)] {
+        &self.devices
+    }
 
-impl NucleoL476rgSystem {
-    fn resolve(
-        &self,
-        spec: &BusDeviceSpec,
-        prior: &[(BusDeviceSpec, u8)],
-    ) -> Result<(BusDeviceSpec, u8, Wiring), String> {
-        let instances = if spec.is_spi() {
-            SpiId::ALL.map(|id| id.index() as u8 + 1)
+    fn wired_mut(&mut self) -> &mut Vec<(BusDeviceSpec, u8)> {
+        &mut self.devices
+    }
+
+    fn instances(&self, spi: bool) -> Vec<u8> {
+        if spi {
+            SpiId::ALL.iter().map(|id| id.index() as u8 + 1).collect()
         } else {
-            I2cId::ALL.map(|id| id.index() as u8 + 1)
+            I2cId::ALL.iter().map(|id| id.index() as u8 + 1).collect()
+        }
+    }
+
+    fn pad(&self, name: &str) -> Option<(Pad, String)> {
+        let pad = match self.pin_by_name(name) {
+            Some(n) => (PORTS[usize::from(n / 16)], usize::from(n % 16)),
+            None if name == "PH0" => (PortId::H, 0),
+            None if name == "PH1" => (PortId::H, 1),
+            _ => return None,
         };
-        let resolved = resolve_device(
-            spec,
-            prior,
-            &instances,
-            |name| {
-                let pad = match self.pin_by_name(name) {
-                    Some(n) => (PORTS[usize::from(n / 16)], usize::from(n % 16)),
-                    None if name == "PH0" => (PortId::H, 0),
-                    None if name == "PH1" => (PortId::H, 1),
-                    _ => return None,
-                };
-                Some((pad, format!("P{:?}{}", pad.0, pad.1)))
-            },
-            |(port, pin), signal, n| {
-                essiun_stm32l476::af::bus_af(port, pin, signal, n).map(|af| format!("AF{af}"))
-            },
-        )?;
-        let id = resolved.instance;
-        let pin = |s| resolved.pad(s);
-        let i = usize::from(id - 1);
-        let wiring = if spec.is_spi() {
-            Wiring::Spi(
-                SpiId::ALL[i],
-                pin(Cs),
-                (pin(Sck).unwrap(), pin(Mosi), pin(Miso)),
-            )
-        } else {
-            Wiring::I2c(I2cId::ALL[i], (pin(Scl).unwrap(), pin(Sda).unwrap()))
-        };
-        Ok((resolved.spec, id, wiring))
+        Some((pad, format!("P{:?}{}", pad.0, pad.1)))
     }
 
-    pub(super) fn attach_device(&mut self, spec: &BusDeviceSpec) -> Result<usize, String> {
-        let (spec, id, wiring) = self.resolve(spec, &self.devices)?;
-        match wiring {
-            Wiring::Spi(port, cs, pads) => {
-                let model = match spec.model {
-                    SpiLoopback => SpiDeviceModel::Loopback,
-                    SpiEcho => SpiDeviceModel::echo(),
-                    SpiRegisterFile => SpiDeviceModel::register_file(),
-                    SpiNorW25q16 => SpiDeviceModel::nor(),
-                    _ => unreachable!(),
-                };
-                self.system.attach_spi_device_routed(port, model, cs, pads);
-            }
-            Wiring::I2c(port, pads) => {
-                let addr = spec.address.unwrap();
-                let model = match spec.model {
-                    I2cEeprom(p) => {
-                        I2cDeviceModel::eeprom24(addr, p.size(), p.page_size(), p.address_bytes())
-                    }
-                    I2cRegisterFile => I2cDeviceModel::register_file(addr),
-                    _ => unreachable!(),
-                };
-                self.system.attach_i2c_device_routed(port, model, pads);
-            }
-        }
-        let index = self.devices.len();
-        self.devices.push((spec, id));
-        Ok(index)
+    fn route_label(&self, (port, pin): Pad, signal: BusSignal, n: u8) -> Option<String> {
+        essiun_stm32l476::af::bus_af(port, pin, signal, n).map(|af| format!("AF{af}"))
     }
 
-    // Instance-mode peers can be interleaved with routed peers on each controller.
-    fn spi_peers(&self, id: SpiId) -> impl Iterator<Item = (&Attachment, SpiRoute)> {
-        self.spi_port(id)
-            .devices()
-            .iter()
-            .filter_map(|d| Some((d, d.route?)))
+    fn pad_key(pad: Pad) -> u16 {
+        pad_key(pad)
     }
 
-    fn i2c_peers(&self, id: I2cId) -> impl Iterator<Item = (&I2cLink, &I2cDeviceModel)> {
-        let p = self.i2c_port(id);
-        p.routes()
-            .iter()
-            .zip(p.devices())
-            .filter(|(link, _)| link.route.is_some())
+    fn wired_spi_port(&self, id: u8) -> &SpiPort {
+        self.spi_port(SpiId::ALL[usize::from(id - 1)])
     }
 
-    fn ordinal(&self, index: usize) -> usize {
-        let (spec, id) = &self.devices[index];
-        self.devices[..index]
-            .iter()
-            .filter(|(s, n)| n == id && s.is_spi() == spec.is_spi())
-            .count()
+    fn wired_i2c_port(&self, id: u8) -> &I2cPort {
+        self.i2c_port(I2cId::ALL[usize::from(id - 1)])
     }
 
-    pub(super) fn device_info(&self, index: usize) -> BusDeviceInfo {
-        let (spec, id) = &self.devices[index];
-        let i = usize::from(*id - 1);
-        let n = self.ordinal(index);
-        let (routed, selected) = if spec.is_spi() {
-            let (d, r) = self.spi_peers(SpiId::ALL[i]).nth(n).unwrap();
-            (
-                d.links.sck
-                    && (r.mosi.is_none() || d.links.mosi)
-                    && (r.miso.is_none() || d.links.miso),
-                Some(d.selected),
-            )
-        } else {
-            let (d, _) = self.i2c_peers(I2cId::ALL[i]).nth(n).unwrap();
-            (d.linked, None)
-        };
-        BusDeviceInfo {
-            index,
-            spec: spec.clone(),
-            instance: format!("{}{id}", bus(spec)),
-            routed,
-            selected,
-        }
+    fn attach_spi_routed(
+        &mut self,
+        id: u8,
+        model: SpiDeviceModel,
+        cs: Option<Pad>,
+        sck: Pad,
+        mosi: Option<Pad>,
+        miso: Option<Pad>,
+    ) {
+        self.system.attach_spi_device_routed(
+            SpiId::ALL[usize::from(id - 1)],
+            model,
+            cs,
+            (sck, mosi, miso),
+        );
     }
 
-    pub(super) fn validate_devices(&self) -> Result<(), String> {
-        let spi_count = SpiId::ALL
-            .iter()
-            .map(|&id| self.spi_peers(id).count())
-            .sum::<usize>();
-        let i2c_count = I2cId::ALL
-            .iter()
-            .map(|&id| self.i2c_peers(id).count())
-            .sum::<usize>();
-        if self.devices.len() != spi_count + i2c_count {
-            return Err("bus device count".into());
-        }
-        for (index, (spec, id)) in self.devices.iter().enumerate() {
-            let (canonical, resolved, wiring) = self.resolve(spec, &self.devices[..index])?;
-            let n = self.ordinal(index);
-            let invalid = || format!("inconsistent bus device {index}");
-            let matches = match wiring {
-                Wiring::Spi(port, cs, (sck, mosi, miso)) => {
-                    let (d, route) = self.spi_peers(port).nth(n).ok_or_else(invalid)?;
-                    let expected = SpiRoute {
-                        sck: pad_key(sck),
-                        mosi: mosi.map(pad_key),
-                        miso: miso.map(pad_key),
-                    };
-                    let model = match (&d.model, spec.model) {
-                        (SpiDeviceModel::Loopback, SpiLoopback)
-                        | (SpiDeviceModel::Echo { .. }, SpiEcho)
-                        | (SpiDeviceModel::RegisterFile { .. }, SpiRegisterFile) => true,
-                        (SpiDeviceModel::Nor { storage, .. }, SpiNorW25q16) => {
-                            storage.len() == 2 * 1024 * 1024
-                        }
-                        _ => false,
-                    };
-                    model && route == expected && d.cs == cs.map(pad_key)
-                }
-                Wiring::I2c(port, (scl, sda)) => {
-                    let (link, d) = self.i2c_peers(port).nth(n).ok_or_else(invalid)?;
-                    let expected = I2cRoute {
-                        scl: pad_key(scl),
-                        sda: pad_key(sda),
-                    };
-                    let model = match (d, spec.model) {
-                        (I2cDeviceModel::RegisterFile { address, .. }, I2cRegisterFile) => {
-                            Some(*address) == spec.address
-                        }
-                        (
-                            I2cDeviceModel::Eeprom24 {
-                                address,
-                                memory,
-                                page_size,
-                                address_bytes,
-                                ..
-                            },
-                            I2cEeprom(part),
-                        ) => {
-                            Some(*address) == spec.address
-                                && memory.len() == part.size()
-                                && *page_size == part.page_size()
-                                && *address_bytes == part.address_bytes()
-                        }
-                        _ => false,
-                    };
-                    model && link.route == Some(expected)
-                }
-            };
-            if !matches || canonical != *spec || resolved != *id {
-                return Err(invalid());
-            }
-        }
-        Ok(())
+    fn attach_i2c_routed(&mut self, id: u8, model: I2cDeviceModel, scl: Pad, sda: Pad) {
+        self.system
+            .attach_i2c_device_routed(I2cId::ALL[usize::from(id - 1)], model, (scl, sda));
     }
 }

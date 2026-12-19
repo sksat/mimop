@@ -1,0 +1,218 @@
+//! Pin-routed bus devices shared by boards with different packages and pin muxes.
+use crate::{
+    i2c_device::{I2cDeviceModel, I2cLink, I2cPort, I2cRoute},
+    spi_device::{Attachment, SpiDeviceModel, SpiPort, SpiRoute},
+};
+use essiun_core::bus_device::{
+    BusDeviceInfo,
+    BusDeviceModel::*,
+    BusDeviceSpec,
+    BusSignal::{self, *},
+    ResolvedDevice, resolve_device,
+};
+
+/// Controller numbers are one-based throughout, including in saved state.
+pub trait PinWiring {
+    type Pad: Copy + Eq;
+    fn wired(&self) -> &[(BusDeviceSpec, u8)];
+    fn wired_mut(&mut self) -> &mut Vec<(BusDeviceSpec, u8)>;
+    fn instances(&self, spi: bool) -> Vec<u8>;
+    fn pad(&self, name: &str) -> Option<(Self::Pad, String)>;
+    fn route_label(&self, pad: Self::Pad, signal: BusSignal, instance: u8) -> Option<String>;
+    fn pad_key(pad: Self::Pad) -> u16;
+    fn wired_spi_port(&self, instance: u8) -> &SpiPort;
+    fn wired_i2c_port(&self, instance: u8) -> &I2cPort;
+    fn attach_spi_routed(
+        &mut self,
+        instance: u8,
+        model: SpiDeviceModel,
+        cs: Option<Self::Pad>,
+        sck: Self::Pad,
+        mosi: Option<Self::Pad>,
+        miso: Option<Self::Pad>,
+    );
+    fn attach_i2c_routed(
+        &mut self,
+        instance: u8,
+        model: I2cDeviceModel,
+        scl: Self::Pad,
+        sda: Self::Pad,
+    );
+
+    fn attach_wired(&mut self, spec: &BusDeviceSpec) -> Result<usize, String> {
+        let resolved = resolve(self, spec, self.wired())?;
+        let id = resolved.instance;
+        let pin = |s| resolved.pad(s);
+        if spec.is_spi() {
+            let model = match spec.model {
+                SpiLoopback => SpiDeviceModel::Loopback,
+                SpiEcho => SpiDeviceModel::echo(),
+                SpiRegisterFile => SpiDeviceModel::register_file(),
+                SpiNorW25q16 => SpiDeviceModel::nor(),
+                _ => unreachable!(),
+            };
+
+            self.attach_spi_routed(id, model, pin(Cs), pin(Sck).unwrap(), pin(Mosi), pin(Miso));
+        } else {
+            let addr = spec.address.unwrap();
+            let model = match spec.model {
+                I2cEeprom(p) => {
+                    I2cDeviceModel::eeprom24(addr, p.size(), p.page_size(), p.address_bytes())
+                }
+                I2cRegisterFile => I2cDeviceModel::register_file(addr),
+                _ => unreachable!(),
+            };
+
+            self.attach_i2c_routed(id, model, pin(Scl).unwrap(), pin(Sda).unwrap());
+        }
+        let wired = self.wired_mut();
+        let index = wired.len();
+        wired.push((resolved.spec, id));
+        Ok(index)
+    }
+
+    fn wired_info(&self) -> Vec<BusDeviceInfo> {
+        let wired = self.wired();
+        wired
+            .iter()
+            .enumerate()
+            .map(|(index, (spec, id))| {
+                let n = ordinal(wired, index);
+                let (routed, selected) = if spec.is_spi() {
+                    let (d, r) = spi_peers(self.wired_spi_port(*id)).nth(n).unwrap();
+                    (
+                        d.links.sck
+                            && (r.mosi.is_none() || d.links.mosi)
+                            && (r.miso.is_none() || d.links.miso),
+                        Some(d.selected),
+                    )
+                } else {
+                    let (d, _) = i2c_peers(self.wired_i2c_port(*id)).nth(n).unwrap();
+                    (d.linked, None)
+                };
+                BusDeviceInfo {
+                    index,
+                    spec: spec.clone(),
+                    instance: format!("{}{id}", if spec.is_spi() { "SPI" } else { "I2C" }),
+                    routed,
+                    selected,
+                }
+            })
+            .collect()
+    }
+
+    fn validate_wired(&self) -> Result<(), String> {
+        let wired = self.wired();
+        let spi_count = self
+            .instances(true)
+            .into_iter()
+            .map(|id| spi_peers(self.wired_spi_port(id)).count())
+            .sum::<usize>();
+        let i2c_count = self
+            .instances(false)
+            .into_iter()
+            .map(|id| i2c_peers(self.wired_i2c_port(id)).count())
+            .sum::<usize>();
+        if wired.len() != spi_count + i2c_count {
+            return Err("bus device count".into());
+        }
+        for (index, (spec, id)) in wired.iter().enumerate() {
+            let resolved = resolve(self, spec, &wired[..index])?;
+            let n = ordinal(wired, index);
+            let invalid = || format!("inconsistent bus device {index}");
+            let pin = |s| resolved.pad(s).map(Self::pad_key);
+            let matches = if spec.is_spi() {
+                let (d, route) = spi_peers(self.wired_spi_port(resolved.instance))
+                    .nth(n)
+                    .ok_or_else(invalid)?;
+                let expected = SpiRoute {
+                    sck: pin(Sck).unwrap(),
+                    mosi: pin(Mosi),
+                    miso: pin(Miso),
+                };
+                let model = match (&d.model, spec.model) {
+                    (SpiDeviceModel::Loopback, SpiLoopback)
+                    | (SpiDeviceModel::Echo { .. }, SpiEcho)
+                    | (SpiDeviceModel::RegisterFile { .. }, SpiRegisterFile) => true,
+                    (SpiDeviceModel::Nor { storage, .. }, SpiNorW25q16) => {
+                        storage.len() == 2 * 1024 * 1024
+                    }
+                    _ => false,
+                };
+
+                model && route == expected && d.cs == pin(Cs)
+            } else {
+                let (link, d) = i2c_peers(self.wired_i2c_port(resolved.instance))
+                    .nth(n)
+                    .ok_or_else(invalid)?;
+                let expected = I2cRoute {
+                    scl: pin(Scl).unwrap(),
+                    sda: pin(Sda).unwrap(),
+                };
+                let model = match (d, spec.model) {
+                    (I2cDeviceModel::RegisterFile { address, .. }, I2cRegisterFile) => {
+                        Some(*address) == spec.address
+                    }
+                    (
+                        I2cDeviceModel::Eeprom24 {
+                            address,
+                            memory,
+                            page_size,
+                            address_bytes,
+                            ..
+                        },
+                        I2cEeprom(part),
+                    ) => {
+                        Some(*address) == spec.address
+                            && memory.len() == part.size()
+                            && *page_size == part.page_size()
+                            && *address_bytes == part.address_bytes()
+                    }
+                    _ => false,
+                };
+                model && link.route == Some(expected)
+            };
+            if !matches || resolved.spec != *spec || resolved.instance != *id {
+                return Err(invalid());
+            }
+        }
+        Ok(())
+    }
+}
+
+fn resolve<W: PinWiring + ?Sized>(
+    board: &W,
+    spec: &BusDeviceSpec,
+    prior: &[(BusDeviceSpec, u8)],
+) -> Result<ResolvedDevice<W::Pad>, String> {
+    resolve_device(
+        spec,
+        prior,
+        &board.instances(spec.is_spi()),
+        |name| board.pad(name),
+        |pad, signal, id| board.route_label(pad, signal, id),
+    )
+}
+
+// Instance-mode peers can be interleaved with routed peers on each controller.
+fn spi_peers(port: &SpiPort) -> impl Iterator<Item = (&Attachment, SpiRoute)> {
+    port.devices().iter().filter_map(|d| Some((d, d.route?)))
+}
+
+fn i2c_peers(p: &I2cPort) -> impl Iterator<Item = (&I2cLink, &I2cDeviceModel)> {
+    p.routes()
+        .iter()
+        .zip(p.devices())
+        .filter(|(link, _)| link.route.is_some())
+}
+
+fn ordinal(wired: &[(BusDeviceSpec, u8)], index: usize) -> usize {
+    let (spec, id) = &wired[index];
+    wired[..index]
+        .iter()
+        .filter(|(s, n)| n == id && s.is_spi() == spec.is_spi())
+        .count()
+}
+
+#[cfg(test)]
+mod tests;
