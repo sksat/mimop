@@ -77,6 +77,32 @@ impl OpLimitRecorder {
             details,
         });
     }
+    /// Apply `policy` to the violations a bus reported since the last
+    /// boundary: strict halts at the first one, warn records each kind
+    /// once. Out of line because violations only follow clock writes.
+    #[cold]
+    #[inline(never)]
+    pub fn apply(
+        &mut self,
+        policy: OpLimitPolicy,
+        violations: Vec<(String, String)>,
+        tick: u64,
+        pc: u32,
+        halt: &mut Option<String>,
+    ) {
+        for (kind, details) in violations {
+            match policy {
+                OpLimitPolicy::Strict => {
+                    if halt.is_none() {
+                        *halt = Some(format!(
+                            "unsupported: {kind} at PC {pc:#010x} (run with --op-limits warn to continue)"
+                        ));
+                    }
+                }
+                OpLimitPolicy::Warn => self.record(&kind, details, tick, pc),
+            }
+        }
+    }
     pub fn to_state(&self) -> OpLimitState {
         OpLimitState {
             warnings: self.warnings.clone(),

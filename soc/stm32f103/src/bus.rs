@@ -773,6 +773,9 @@ impl Stm32f103Bus {
     pub fn take_unsupported(&mut self) -> Option<String> {
         self.unsupported.take()
     }
+    pub fn has_op_limits(&self) -> bool {
+        !self.op_limits.is_empty()
+    }
     pub fn take_op_limits(&mut self) -> Vec<(String, String)> {
         std::mem::take(&mut self.op_limits)
     }

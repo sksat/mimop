@@ -452,21 +452,15 @@ impl Stm32l476System {
         self.sleep.event |= self.bus.take_exti_event();
         self.bus.sample_io_lines(&mut self.scs.nvic);
         self.scs.nvic.repend_held();
-        for (kind, details) in self.bus.take_op_limits() {
-            match self.op_limit_policy {
-                OpLimitPolicy::Strict => {
-                    if self.halt.is_none() {
-                        self.halt = Some(format!(
-                            "unsupported: {kind} at PC {:#010x} (run with --op-limits warn to continue)",
-                            self.cpu.pc()
-                        ))
-                    }
-                }
-                OpLimitPolicy::Warn => {
-                    self.op_limit_warnings
-                        .record(&kind, details, self.tick.0, self.cpu.pc());
-                }
-            }
+        if self.bus.has_op_limits() {
+            let violations = self.bus.take_op_limits();
+            self.op_limit_warnings.apply(
+                self.op_limit_policy,
+                violations,
+                self.tick.0,
+                self.cpu.pc(),
+                &mut self.halt,
+            );
         }
         if self.halt.is_none()
             && let Some(reason) = self.bus.take_unsupported()

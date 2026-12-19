@@ -364,6 +364,9 @@ impl Stm32l476Bus {
             Err(reason) => self.unsupported = Some(format!("unsupported: {reason}")),
         }
     }
+    pub fn has_op_limits(&self) -> bool {
+        !self.op_limits.is_empty()
+    }
     pub fn take_op_limits(&mut self) -> Vec<(String, String)> {
         std::mem::take(&mut self.op_limits)
     }
