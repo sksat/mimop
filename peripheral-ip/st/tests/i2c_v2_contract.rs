@@ -361,3 +361,37 @@ fn drained_held_byte_is_not_reissued_at_ack() {
     assert_eq!(bus.read(ISR), ISR_BUSY | ISR_TXE | ISR_TC);
     assert_eq!(bus.peer.acks, [true, false]);
 }
+
+#[test]
+fn kernel_ratio_tracks_gate_and_pclk_fallback() {
+    let mut c = I2cV2::new();
+    c.set_apb_divider(4, Tick(0));
+    assert_eq!(c.kernel_ratio(), Some((4, 1)));
+    for (h, k) in [(0, 2), (5, 0)] {
+        c.set_kernel_ratio(5, 2);
+        assert_eq!(c.kernel_ratio(), Some((5, 2)));
+        c.set_clock_enabled(false, Tick(0));
+        assert_eq!(c.kernel_ratio(), None);
+        c.set_clock_enabled(true, Tick(0));
+        assert_eq!(c.kernel_ratio(), Some((5, 2)));
+        // Either zero restores the APB divider.
+        c.set_kernel_ratio(h, k);
+        assert_eq!(c.kernel_ratio(), Some((4, 1)));
+    }
+}
+
+#[test]
+fn h743_fractional_kernel_write() {
+    let mut b = Bus::new();
+    b.controller.set_kernel_ratio(5, 3);
+    b.write(CR2, TARGET | ONE_BYTE | CR2_START | CR2_AUTOEND);
+    // TIMINGR=0 gives 10/3 ticks per bit, rounded up per phase.
+    b.advance(4 + 30);
+    assert_ne!(b.controller.isr() & ISR_TXIS, 0);
+    b.write(TXDR, 5);
+    b.advance(30 + 3);
+    assert_eq!(b.controller.isr() & (ISR_BUSY | ISR_STOPF), ISR_BUSY);
+    b.advance(1);
+    assert_eq!(b.controller.isr() & (ISR_BUSY | ISR_STOPF), ISR_STOPF);
+    assert_eq!(b.controller.isr(), b.read(ISR));
+}

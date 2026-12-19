@@ -121,8 +121,20 @@ fn spi_nss_routes_match_package_and_alternate_functions() {
             }
         }
     }
-    // The package XML omits AF numbers. The vendored HAL lists them per HCS pin.
-    let hal = include_str!("../../../third_party/stm32h7xx-hal/src/spi.rs");
+    // The package XML omits AF numbers. The stm32h7xx-hal submodule lists them per HCS pin.
+    let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../third_party/stm32h7xx-hal");
+    let path = root.join("src/spi.rs");
+    let hal = match fs::read_to_string(&path) {
+        Ok(contents) => Some(contents),
+        Err(error)
+            if error.kind() == std::io::ErrorKind::NotFound
+                && !root.join(".git").exists()
+                && !root.join("Cargo.toml").exists() =>
+        {
+            None
+        }
+        Err(error) => panic!("{}: {error}", path.display()),
+    };
     for &(port, pin, af, id) in NSS_PINS {
         let pad = format!("P{}{pin}", (b'A' + port as u8) as char);
         let spi = id.name();
@@ -130,6 +142,7 @@ fn spi_nss_routes_match_package_and_alternate_functions() {
             expected.remove(&(pad.clone(), format!("{spi}_NSS"))),
             "{spi} {pad}"
         );
+        let Some(hal) = &hal else { continue };
         let hcs = hal
             .split_once(&format!("\n    {spi}:"))
             .unwrap()
