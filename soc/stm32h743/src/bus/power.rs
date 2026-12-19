@@ -1,38 +1,97 @@
-//! RM0433 §§6, 8.5. Neither deep mode has a scheduled wake source.
+//! RM0433 §§6, 8.5. System Stop wakes only from EXTI and UESM receivers; RUN_D3 keeps D3 clocked.
 use super::*;
+use essiun_st_ip::dma_channel::ChannelDmaPort;
 use usart::bit::{CR1_UE, CR1_UESM};
 
 impl Stm32h743Bus {
     pub(crate) fn enter_cstop(&mut self) -> Result<(), &'static str> {
         let mode = self.pwr.deep_mode()?;
         let armed = CR1_UE | CR1_UESM;
-        if mode == PowerState::Stop
-            && UsartId::ALL.into_iter().any(|id| {
-                self.rcc.usart_enabled(id)
-                    && self.usart(id).peek(usart::reg::CR1).unwrap() & armed == armed
-            })
-        {
-            return Err("Stop with USART/LPUART CR1.UESM");
+        if mode != PowerState::Standby {
+            if I2cId::ALL.into_iter().any(|id| {
+                self.rcc.link_enabled(id.gate())
+                    && self.links.i2c[id.index()].read(crate::i2c::reg::CR1, self.now)
+                        & crate::i2c::bit::CR1_WUPEN
+                        != 0
+            }) {
+                return Err("Stop with I2C CR1.WUPEN (slave address-match wakeup)");
+            }
+            for id in UsartId::ALL {
+                if !(mode == PowerState::StopRunD3 && id == UsartId::Lpuart1)
+                    && self.rcc.usart_enabled(id)
+                    && self.usart(id).peek(usart::reg::CR1).unwrap_or(0) & armed == armed
+                    && self.rcc.usart_stop_kernel(id).is_none()
+                {
+                    return Err("Stop with USART/LPUART UESM requires HSI/CSI/LSE kernel");
+                }
+            }
         }
         self.power = mode;
-        self.deadline.set(Some(None));
+        self.bind_stop_usarts();
+        self.deadline.set(None);
         Ok(())
+    }
+
+    fn bind_stop_usarts(&mut self) {
+        let d3 = self.power == PowerState::StopRunD3;
+        let hclk = self.rcc.clocks().hclk_hz;
+        for id in UsartId::ALL {
+            // D3 stays in DRun under RUN_D3, so LPUART1 keeps its Run binding.
+            if d3 && id == UsartId::Lpuart1 {
+                continue;
+            }
+            let listening = self.rcc.usart_enabled(id)
+                && self.usart(id).peek(usart::reg::CR1).unwrap_or(0) & (CR1_UE | CR1_UESM)
+                    == (CR1_UE | CR1_UESM)
+                && self.rcc.usart_stop_kernel(id).is_some();
+            let active = listening;
+            let kernel = if active {
+                self.rcc.usart_hz(id).unwrap_or(0)
+            } else {
+                0
+            };
+            let u = &mut self.usart[id as usize];
+            u.set_stop_mode(listening);
+            u.set_kernel_ratio(hclk, kernel);
+            u.set_clock_enabled(active, self.now);
+        }
     }
 
     pub(crate) fn advance_stop(&mut self, now: Tick) -> u64 {
         let delta = now.0 - self.now.0;
-        if delta != 0 {
+        let d3_due = self.power == PowerState::StopRunD3
+            && self.d3_next_event().is_some_and(|due| due <= now);
+        if delta != 0 || d3_due {
             for t in &mut self.tim {
                 t.resume_clock(now);
             }
-            for u in &mut self.usart {
-                u.skip_gated_interval(now);
+            // RUN_D3 keeps only the D3 domain clocked; D1/D2 stay frozen either way.
+            let d3 = self.power == PowerState::StopRunD3;
+            for (i, u) in self.usart.iter_mut().enumerate() {
+                if d3 && i == UsartId::Lpuart1 as usize {
+                    continue;
+                }
+                if u.stop_mode() {
+                    self.usart_lines_dirty |= u.sync_with_events(now);
+                } else {
+                    u.skip_gated_interval(now);
+                }
             }
-            for spi in &mut self.links.spi {
-                spi.skip_gated_interval(delta);
+            for (i, spi) in self.links.spi.iter_mut().enumerate() {
+                if !(d3 && i == SpiId::Spi6 as usize) {
+                    spi.skip_gated_interval(delta);
+                }
             }
-            for i2c in &mut self.links.i2c {
-                i2c.skip_gated_interval(delta);
+            for (i, i2c) in self.links.i2c.iter_mut().enumerate() {
+                if !(d3 && i == I2cId::I2c4 as usize) {
+                    i2c.skip_gated_interval(delta);
+                }
+            }
+            if d3 {
+                while self.now < now || self.d3_next_event().is_some_and(|due| due <= self.now) {
+                    let at = self.d3_next_event().unwrap_or(now).min(now);
+                    self.sync_d3_step(at, true);
+                }
             }
             self.links.refresh_deadline();
             self.now = now;
@@ -41,10 +100,30 @@ impl Stm32h743Bus {
         delta
     }
 
+    fn d3_next_event(&self) -> Option<Tick> {
+        let peripheral = [
+            self.usart[UsartId::Lpuart1 as usize].next_event(),
+            self.links.spi[SpiId::Spi6 as usize].next_event(),
+            self.links.i2c[I2cId::I2c4 as usize].next_event(),
+        ]
+        .into_iter()
+        .flatten()
+        .min();
+        let dma = self.bdma_due().then_some(self.now);
+        [peripheral, dma].into_iter().flatten().min()
+    }
+
+    fn bdma_due(&self) -> bool {
+        self.rcc.bdma_enabled() && (0..8).any(|i| self.bdma.serviceable(i, self.request(0, i)))
+    }
+
     pub(crate) fn exit_stop(&mut self) -> Result<(), &'static str> {
+        let run_d3 = self.power == PowerState::StopRunD3;
         self.power = PowerState::Run;
-        self.pwr.exit_stop();
-        self.rcc.exit_stop()?;
+        if !run_d3 {
+            self.pwr.exit_stop();
+        }
+        self.rcc.exit_stop(run_d3)?;
         self.refresh()?;
         self.check_limits()
     }

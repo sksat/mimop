@@ -7,10 +7,11 @@ pub enum PowerState {
     Run,
     Sleep,
     Stop,
+    StopRunD3,
     Standby,
 }
 impl PowerState {
     pub(crate) fn deep(self) -> bool {
-        matches!(self, Self::Stop | Self::Standby)
+        matches!(self, Self::Stop | Self::StopRunD3 | Self::Standby)
     }
 }

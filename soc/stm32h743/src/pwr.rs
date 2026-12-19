@@ -77,11 +77,9 @@ impl Pwr {
     }
 
     pub(crate) fn deep_mode(&self) -> Result<PowerState, &'static str> {
-        if self.cpucr & (1 << 11) != 0 {
-            return Err("PWR_CPUCR.RUN_D3");
-        }
         match self.cpucr & 7 {
-            0 => Ok(PowerState::Stop),
+            0 if self.cpucr & (1 << 11) == 0 => Ok(PowerState::Stop),
+            0 => Ok(PowerState::StopRunD3),
             7 if self.wakeup_pending() => Err("Standby with WKUPF pending"),
             7 => Ok(PowerState::Standby),
             _ => Err("mixed PWR_CPUCR.PDDS domain settings"),

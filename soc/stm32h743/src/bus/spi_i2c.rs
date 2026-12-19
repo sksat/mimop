@@ -121,11 +121,11 @@ impl Stm32h743Bus {
         }
         true
     }
-    fn sync_spi(&mut self, i: usize) {
+    pub(super) fn sync_spi(&mut self, i: usize) {
         let now = self.now;
         self.links.spi[i].sync(now, &mut self.links.spi_ports[i]);
     }
-    fn sync_i2c(&mut self, i: usize) {
+    pub(super) fn sync_i2c(&mut self, i: usize) {
         let now = self.now;
         self.links.i2c[i].sync(now, &mut self.links.i2c_ports[i]);
     }

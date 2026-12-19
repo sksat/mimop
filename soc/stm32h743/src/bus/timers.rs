@@ -115,7 +115,7 @@ impl Stm32h743Bus {
             }
             let levels = self.gpio[port].pad_levels();
             self.exti.sample(port, levels, &self.exticr);
-            if self.power == PowerState::Stop {
+            if self.power.deep() {
                 continue;
             }
             for &(p, pin, i, ch) in &self.routes.pins {

@@ -434,6 +434,9 @@ impl<I: UsartV2Instance> UsartV2<I> {
     pub fn set_stop_mode(&mut self, listening: bool) {
         self.stopped = listening;
     }
+    pub fn stop_mode(&self) -> bool {
+        self.stopped
+    }
     fn wake_on(&mut self, source: u32) {
         if self.stopped
             && self.enabled_rx()

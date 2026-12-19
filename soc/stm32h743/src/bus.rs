@@ -290,17 +290,11 @@ impl Stm32h743Bus {
                     }
                 }
             }
-            self.now = due;
-            self.sync_due_links();
-            self.sync_timers(due);
-            if dma || due == now || self.timer_requests.pending() {
-                for u in &mut self.usart {
-                    self.usart_lines_dirty |= u.sync_with_events(due);
-                }
-                if service {
-                    self.service_dma();
-                }
-            }
+            self.sync_run_step(
+                due,
+                service,
+                dma || due == now || self.timer_requests.pending(),
+            );
             if due == now {
                 break;
             }
@@ -314,6 +308,47 @@ impl Stm32h743Bus {
                 tx.extend(frames);
             }
         }
+    }
+
+    fn sync_run_step(&mut self, at: Tick, service: bool, serial: bool) {
+        self.now = at;
+        self.sync_due_links();
+        self.sync_timers(at);
+        if serial {
+            for u in &mut self.usart {
+                self.usart_lines_dirty |= u.sync_with_events(at);
+            }
+            if service {
+                self.service_dma();
+            }
+        }
+    }
+
+    pub(super) fn sync_d3_step(&mut self, at: Tick, service: bool) {
+        self.now = at;
+        if self.links.spi[SpiId::Spi6 as usize]
+            .next_event()
+            .is_some_and(|due| due <= at)
+        {
+            self.sync_spi(SpiId::Spi6 as usize);
+            if self.drive_nss(SpiId::Spi6 as usize) {
+                self.sample_ports();
+            }
+        }
+        if self.links.i2c[I2cId::I2c4 as usize]
+            .next_event()
+            .is_some_and(|due| due <= at)
+        {
+            self.sync_i2c(I2cId::I2c4 as usize);
+        }
+        self.links_dirty = true;
+        self.lines_dirty = true;
+        self.usart_lines_dirty |= self.usart[UsartId::Lpuart1 as usize].sync_with_events(at);
+        if service {
+            self.service_bdma();
+        }
+        self.links.refresh_deadline();
+        self.deadline.set(None);
     }
 
     pub fn irq_line(&self, irq: usize) -> bool {
@@ -346,7 +381,12 @@ impl Stm32h743Bus {
     }
 
     pub(crate) fn usart_irq(&self, id: UsartId) -> bool {
-        self.rcc.usart_enabled(id) && self.usart(id).irq_line()
+        self.rcc.usart_enabled(id)
+            && if self.power == PowerState::Stop {
+                self.usart(id).wake_irq()
+            } else {
+                self.usart(id).irq_line()
+            }
     }
 
     pub fn take_unsupported(&mut self) -> Option<String> {

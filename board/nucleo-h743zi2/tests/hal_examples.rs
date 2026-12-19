@@ -343,11 +343,9 @@ fn replay_from(b: &Board) -> Board {
 
 fn same_run(b: &Board, mut copy: Board) {
     copy.run_until(b.soc().current_tick());
-    assert!(
-        copy.save_state().unwrap() == b.save_state().unwrap(),
-        "{}",
-        copy.debug_summary()
-    );
+    let left = copy.save_state().unwrap();
+    let right = b.save_state().unwrap();
+    assert!(left == right, "{}", copy.debug_summary());
 }
 
 fn spi_regs(b: &Board, id: SpiId) -> (&[u8], Option<(u8, bool)>) {
@@ -487,9 +485,24 @@ fn bus_i2c() {
 
 #[test]
 fn bus_i2c4_bdma() {
+    const NVIC_ICER2: u32 = 0xe000_e188;
+    const NVIC_ISER2: u32 = 0xe000_e108;
+    const BDMA_CCR0: u32 = 0x5802_5408;
+    const BDMA_NDTR0: u32 = 0x5802_540c;
+    const BDMA_CPAR0: u32 = 0x5802_5410;
+    const BDMA_CMAR0: u32 = 0x5802_5414;
+    const I2C4_CR1: u32 = I2c4.base();
+    const I2C4_CR2: u32 = I2c4.base() + 4;
+    const SRAM4: u32 = 0x3800_0000;
     let Some(f) = firmware() else { return };
     let mut b = boot(&f.i2c4_bdma);
-    b.attach_i2c_device(I2c4, I2cDeviceModel::register_file(0x5d));
+    let mut device = I2cDeviceModel::register_file(0x5d);
+    if let I2cDeviceModel::RegisterFile { regs, .. } = &mut device {
+        for (reg, value) in regs[0x42..0x4c].iter_mut().zip(0xbe..0xc8) {
+            *reg = value;
+        }
+    }
+    b.attach_i2c_device(I2c4, device);
     run(&mut b, 10_000);
     assert_af(&b, PortId::D, &[12, 13], 4);
     // STOPIE is already armed for the setup write. Its handler never returns.
@@ -503,16 +516,20 @@ fn bus_i2c4_bdma() {
     );
 
     // Mask only I2C4_EV to reach the autonomous read without altering the ELF.
-    b.soc_mut().cpu_write32(0xe000e188, 1 << 31).unwrap();
+    b.soc_mut().cpu_write32(NVIC_ICER2, 1 << 31).unwrap();
     let copy = replay_from(&b);
-    while !b.is_halted() && b.soc().current_tick().0 < 100_000 {
+    while !b.is_halted()
+        && b.soc().current_tick().0 < 600_000
+        && b.soc_mut().cpu_read32(BDMA_NDTR0) != Ok(0)
+    {
         b.step_one();
     }
-    assert!(
-        b.halt_reason()
-            .is_some_and(|s| s.contains("unsupported: PWR_CPUCR.RUN_D3")),
-        "{}",
-        b.debug_summary()
+    // The read finishes while the CPU stays in CStop at the example's WFI loop.
+    assert_eq!(b.soc().current_tick(), Tick(257_915));
+    let wfi_pc = b.soc().cpu().pc();
+    assert_eq!(
+        b.soc().snapshot().power,
+        essiun_stm32h743::sleep::PowerState::StopRunD3
     );
     same_run(&b, copy);
     let I2cDeviceModel::RegisterFile { regs, .. } = &b.i2c_port(I2c4).devices()[0] else {
@@ -524,12 +541,34 @@ fn bus_i2c4_bdma() {
     assert_ne!(read(0x58024508) & (1 << 21), 0);
     assert_ne!(read(0x5802451c) & 128, 0);
     assert_eq!(read(0x58025800) & 127, 13);
-    assert_eq!(read(0x58025408) & 1, 1);
-    assert_eq!(read(0x5802540c), 10);
-    assert_eq!(read(0x58025410), I2c4.base() + 36);
-    assert_eq!(read(0x58025414), 0x38000000);
-    assert_eq!(read(I2c4.base()) & 0x8001, 0x8001);
-    assert_eq!(read(I2c4.base() + 4) & 0xff07ff, 0x0a04ba);
-    assert_ne!(read(I2c4.base() + 4) & 0x2000, 0);
-    assert!(b.soc().bus().next_event().is_some());
+    assert_eq!(read(BDMA_CCR0) & 1, 1);
+    assert_eq!(read(BDMA_NDTR0), 0);
+    assert_eq!(read(BDMA_CPAR0), I2c4.base() + 36);
+    assert_eq!(read(BDMA_CMAR0), SRAM4);
+    assert_eq!(read(I2C4_CR1) & 0x8001, 0x8001);
+    assert_eq!(read(I2C4_CR2) & 0xff07ff, 0x0a04ba);
+    // AUTOEND ended the read with STOP; STOPF waits for the masked handler.
+    assert_ne!(read(I2c4.base() + 24) & 32, 0);
+    assert_eq!(
+        b.soc().bus().memory_slice(SRAM4, 10).unwrap(),
+        &[0xbe, 0xbf, 0xc0, 0xc1, 0xc2, 0xc3, 0xc4, 0xc5, 0xc6, 0xc7]
+    );
+
+    b.soc_mut().cpu_write32(NVIC_ISER2, 1 << 31).unwrap();
+    let copy = replay_from(&b);
+    assert!(b.step_one());
+    assert_eq!(b.soc().current_tick(), Tick(257_916));
+    assert_eq!(b.soc().cpu().exception_number, 16 + 95);
+    assert_eq!(
+        b.soc().snapshot().power,
+        essiun_stm32h743::sleep::PowerState::Run
+    );
+    // RUN_D3 kept the system in Run, so no STOPF.
+    assert_eq!(b.soc_mut().cpu_read32(0x5802_4810).unwrap() & 32, 0);
+    // The handler's `buffer[0] == 0xBE` assertion passes and it parks in its nop loop.
+    run(&mut b, 300_000);
+    assert!(!b.is_halted(), "{}", b.debug_summary());
+    assert_eq!(b.soc().cpu().exception_number, 16 + 95);
+    assert_ne!(b.soc().cpu().pc(), wfi_pc);
+    same_run(&b, copy);
 }

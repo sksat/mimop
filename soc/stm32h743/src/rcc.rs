@@ -302,7 +302,12 @@ impl Rcc {
     }
 
     // RM0433 §8.5. SWS protects the old oscillator until the source switch.
-    pub(crate) fn exit_stop(&mut self) -> Result<(), &'static str> {
+    pub(crate) fn exit_stop(&mut self, run_d3: bool) -> Result<(), &'static str> {
+        // RUN_D3 never entered system Stop; RM0433 §6.6's STOPF/STOPWUCK
+        // transition applies only when system Stop is exited.
+        if run_d3 {
+            return Ok(());
+        }
         let sw = (self.reg(CFGR) >> 6) & 1;
         let on = if sw == 0 { HSION } else { CSION };
         self.write(CR, on, on, false)?;
@@ -466,6 +471,13 @@ impl Rcc {
         }
         let rate = self.independent_kernel(id, source)?;
         Ok((rate.0 != 0).then(|| self.kernel_ratio(rate)))
+    }
+
+    pub(crate) fn usart_stop_kernel(&self, id: UsartId) -> Option<u32> {
+        match self.usart_source(id) {
+            3..=5 => self.usart_hz(id).ok().filter(|&hz| hz != 0),
+            _ => None,
+        }
     }
 
     pub(crate) fn csi_ready(&self) -> bool {
