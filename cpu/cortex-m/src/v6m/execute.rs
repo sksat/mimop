@@ -94,8 +94,16 @@ fn read_special_reg<P: V6mProfile>(state: &CpuState<P>, sysm: u8) -> u32 {
     }
 }
 
+fn privileged<P: V6mProfile>(state: &CpuState<P>) -> bool {
+    state.mode == super::ExecMode::Handler || state.control & 1 == 0
+}
+
 /// Write special register by SYSm encoding (for MSR).
 fn write_special_reg<P: V6mProfile>(state: &mut CpuState<P>, sysm: u8, value: u32) {
+    // DDI0419 B4.2.3: only the APSR is writable from unprivileged Thread mode.
+    if sysm > 3 && !privileged(state) {
+        return;
+    }
     match sysm {
         0..=3 => {
             // Write APSR bits (N/Z/C/V in bits [31:28])
@@ -763,6 +771,8 @@ fn execute_insn<P: V6mProfile, Ctx, B: BusAccessor<Ctx>>(
         DecodedInsn::Svc { .. } => {
             state.set_request(CpuState::<P>::SVC_REQUEST);
         }
+        // DDI0419 B4.2.1: CPS has no effect from unprivileged Thread mode.
+        DecodedInsn::Cpsie | DecodedInsn::Cpsid if !privileged(state) => {}
         DecodedInsn::Cpsie => {
             state.primask = false;
         }
@@ -893,6 +903,42 @@ mod tests {
             ..Default::default()
         };
         (state, bus)
+    }
+
+    // DDI0419 B4.2.3 (MSR) and B4.2.1 (CPS): unprivileged Thread mode cannot
+    // change the stack pointers, PRIMASK or CONTROL; APSR stays writable.
+    #[test]
+    fn unprivileged_msr_and_cps_are_ignored() {
+        for (stream, primask) in [
+            (&[0xF380u16, 0x8808][..], false),
+            (&[0xF380, 0x8809][..], false),
+            (&[0xF380, 0x8810][..], false),
+            (&[0xF380, 0x8814][..], false),
+            (&[0xB672][..], false),
+            (&[0xB662][..], true),
+        ] {
+            let (mut state, mut bus) = setup(0x20000000, stream);
+            state.control = 1;
+            state.primask = primask;
+            state.sp_process = 0x2000_8000;
+            state.r[0] = 0x2000_1001;
+            execute_one(&mut state, &mut bus, &()).unwrap();
+            assert_eq!(
+                (
+                    state.sp_main,
+                    state.sp_process,
+                    state.primask,
+                    state.control
+                ),
+                (0x20040000, 0x2000_8000, primask, 1),
+                "{stream:x?}"
+            );
+        }
+        let (mut state, mut bus) = setup(0x20000000, &[0xF380, 0x8800]);
+        state.control = 1;
+        state.r[0] = 0x8000_0000;
+        execute_one(&mut state, &mut bus, &()).unwrap();
+        assert!(state.apsr.n);
     }
 
     #[test]

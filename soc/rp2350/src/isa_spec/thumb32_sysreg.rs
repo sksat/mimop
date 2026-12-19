@@ -240,8 +240,9 @@ pub const MSR_PRIMASK: InstructionSpec<CpuState> = InstructionSpec {
 // SPSEL (bit1) and FPCA (bit2) are written from Rn. FPCA is software-writable
 // when the FP extension is present (ARMv8-M), so it follows Rn<2>. SFPA
 // (bit3, Secure) is preserved with no TrustZone. Thus
-// state.control = (pre.control & 0x08) | (Rn & 0x07). In Handler mode the
-// SPSEL write would be ignored, but our runner always starts in Thread mode.
+// state.control = (pre.control & 0x08) | (Rn & 0x07) when privileged. With
+// nPRIV = 1 the write is ignored. In Handler mode the SPSEL write would be
+// ignored, but our runner always starts in Thread mode.
 //
 // Encoding:
 //   MRS: hw1 = 0xF3EF (fixed), hw2 = 1000 Rd sysm
@@ -379,22 +380,27 @@ fn prop_msr_control_result(
     ops: &[u64],
 ) -> Result<(), PropFailure> {
     let rn = ops[0] as usize;
-    // Thread mode: MSR writes nPRIV (bit0), SPSEL (bit1) and FPCA (bit2) from
-    // Rn (per ARMv8-M, FPCA is software-writable when the FP extension is
-    // present). SFPA (bit3, Secure) is preserved.
-    let expected = (pre.reg.control() & 0x08) | ((pre.reg.r[rn] as u8) & 0x07);
+    // Privileged Thread mode: MSR writes nPRIV (bit0), SPSEL (bit1) and FPCA
+    // (bit2) from Rn (per ARMv8-M, FPCA is software-writable when the FP
+    // extension is present). SFPA (bit3, Secure) is preserved. Unprivileged
+    // Thread mode (pre nPRIV = 1) ignores the write (ARMv8-M MSR).
+    let expected = if pre.reg.control() & 0x01 != 0 {
+        pre.reg.control()
+    } else {
+        (pre.reg.control() & 0x08) | ((pre.reg.r[rn] as u8) & 0x07)
+    };
     if post.reg.control() == expected {
         Ok(())
     } else {
         Err(PropFailure::new(
-            "MSR CONTROL != (pre.CONTROL & 0x08) | (pre.Rn & 0x07) (Thread mode)",
+            "MSR CONTROL != (pre.CONTROL & 0x08) | (pre.Rn & 0x07) when privileged, pre.CONTROL otherwise (Thread mode)",
         ))
     }
 }
 
 const MSR_CONTROL_PROPERTIES: &[Property<CpuState>] = &[
     Property {
-        name: "CONTROL == (pre.CONTROL & 0x08) | (pre.Rn & 0x07) (Thread mode)",
+        name: "CONTROL == (pre.CONTROL & 0x08) | (pre.Rn & 0x07) if privileged, else unchanged (Thread mode)",
         check: PropertyCheck::Custom(prop_msr_control_result),
     },
     Property {

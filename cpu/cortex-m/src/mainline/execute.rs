@@ -923,6 +923,11 @@ pub(crate) fn eval_condition<P: MainlineProfile>(cond: u8, apsr: &Apsr<P>) -> bo
 /// FAULTMASK (sysm=19). BASEPRI / BASEPRI_MAX read back the *raw* 8-bit
 /// value; the SoC's implemented priority width determines RES0 bits.
 fn read_special_reg<P: MainlineProfile>(state: &CpuState<P>, sysm: u8) -> u32 {
+    // DDI0403E B5.2.2 / ARMv8-M MRS: stack pointers, stack limits and the
+    // mask registers read as zero from unprivileged Thread mode.
+    if matches!(sysm & 0x7f, 8..=19) && !super::coproc_access::is_privileged(state) {
+        return 0;
+    }
     if state.coproc.enabled() && sysm >= 0x80 {
         return state.coproc.read_ns_sysreg(sysm);
     }
@@ -985,6 +990,11 @@ fn read_special_reg<P: MainlineProfile>(state: &CpuState<P>, sysm: u8) -> u32 {
 /// current value is zero). The SoC's implemented priority width determines
 /// the RES0 bits of BASEPRI.
 fn write_special_reg<P: MainlineProfile>(state: &mut CpuState<P>, sysm: u8, mask: u8, value: u32) {
+    // DDI0403E B5.2.3 / ARMv8-M MSR: only the APSR is writable from
+    // unprivileged Thread mode; other writes are ignored without a fault.
+    if sysm > 3 && !super::coproc_access::is_privileged(state) {
+        return;
+    }
     if state.coproc.enabled() && sysm >= 0x80 {
         state.coproc.write_ns_sysreg(sysm, value);
         return;
@@ -2720,6 +2730,17 @@ fn execute_cold_body<Ctx, B: BusAccessor<Ctx>, P: MainlineProfile>(
         }
 
         // --- CPS (PRIMASK / FAULTMASK) ---
+        // DDI0403E B5.2.1: CPS has no effect from unprivileged Thread mode.
+        DecodedInsn::Cpsie
+        | DecodedInsn::Cpsid
+        | DecodedInsn::CpsieF
+        | DecodedInsn::CpsidF
+        | DecodedInsn::CpsieIf
+        | DecodedInsn::CpsidIf
+            if !super::coproc_access::is_privileged(state) =>
+        {
+            Ok(true)
+        }
         DecodedInsn::Cpsie => {
             state.primask = false;
             Ok(true)
@@ -2732,8 +2753,7 @@ fn execute_cold_body<Ctx, B: BusAccessor<Ctx>, P: MainlineProfile>(
 
         DecodedInsn::CpsieF => {
             // Clearing FAULTMASK is always permitted (ARMv8-M CPS
-            // pseudocode). CONTROL.nPRIV is not tracked, so we treat the
-            // CPU as privileged.
+            // pseudocode) once the privilege check above passed.
             state.faultmask = false;
             Ok(true)
         }
@@ -5500,6 +5520,116 @@ mod tests {
         state.r[0] = 0x01; // nPRIV, FPCA bit clear
         execute_one(&mut state, &mut bus, &()).unwrap();
         assert_eq!(state.control() & 0x04, 0x00, "FPCA cleared from Rn<2>=0");
+    }
+
+    // DDI0403E B5.2.2 / B5.2.3 / B5.2.1: unprivileged Thread mode reads the
+    // stack pointers and mask registers as zero and cannot write them, CPS
+    // is ignored, while APSR and CONTROL stay accessible. Zephyr's
+    // arm_interrupt suite relies on irq_lock() being a no-op in user mode.
+    fn unprivileged(stream: &[u16]) -> (CpuState, MockBus) {
+        let (mut state, bus) = setup_stream(stream);
+        state.set_control(0x01);
+        (state, bus)
+    }
+
+    #[test]
+    fn unprivileged_msr_to_masks_and_stack_pointers_is_ignored() {
+        for (sysm, check) in [
+            (0x08u16, 0usize),
+            (0x09, 1),
+            (0x10, 2),
+            (0x11, 3),
+            (0x12, 3),
+            (0x13, 4),
+        ] {
+            let (mut state, mut bus) = unprivileged(&[0xF380, 0x8800 | sysm]);
+            state.r[0] = 0x2000_0100 | 0x41;
+            let before = (
+                state.sp_main(),
+                state.sp_process(),
+                state.primask,
+                state.basepri,
+                state.faultmask,
+            );
+            execute_one(&mut state, &mut bus, &()).unwrap();
+            let after = (
+                state.sp_main(),
+                state.sp_process(),
+                state.primask,
+                state.basepri,
+                state.faultmask,
+            );
+            assert_eq!(before, after, "sysm {sysm:#x} (field {check}) changed");
+        }
+    }
+
+    #[test]
+    fn unprivileged_msr_control_cannot_regain_privilege() {
+        let (mut state, mut bus) = unprivileged(&[0xF380, 0x8814]);
+        state.r[0] = 0;
+        execute_one(&mut state, &mut bus, &()).unwrap();
+        assert_eq!(state.control() & 1, 1);
+    }
+
+    #[test]
+    fn unprivileged_msr_apsr_still_writes_flags() {
+        let (mut state, mut bus) = unprivileged(&[0xF380, 0x8800]);
+        state.r[0] = 0xF000_0000;
+        execute_one(&mut state, &mut bus, &()).unwrap();
+        assert!(state.apsr.n && state.apsr.z && state.apsr.c && state.apsr.v);
+    }
+
+    #[test]
+    fn unprivileged_mrs_reads_masks_and_stack_pointers_as_zero() {
+        for sysm in [0x08u16, 0x09, 0x10, 0x11, 0x12, 0x13] {
+            let (mut state, mut bus) = unprivileged(&[0xF3EF, 0x8000 | sysm]);
+            state.set_sp_main(0x2000_1000);
+            state.primask = true;
+            state.basepri = 0x40;
+            state.faultmask = true;
+            state.r[0] = 0xdead_beef;
+            execute_one(&mut state, &mut bus, &()).unwrap();
+            assert_eq!(state.r[0], 0, "sysm {sysm:#x}");
+        }
+    }
+
+    #[test]
+    fn unprivileged_mrs_control_is_readable() {
+        let (mut state, mut bus) = unprivileged(&[0xF3EF, 0x8014]);
+        execute_one(&mut state, &mut bus, &()).unwrap();
+        assert_eq!(state.r[0] & 1, 1);
+    }
+
+    #[test]
+    fn unprivileged_cps_is_ignored() {
+        for (halfword, primask, faultmask) in [
+            (0xB672u16, false, false),
+            (0xB671, false, false),
+            (0xB673, false, false),
+            (0xB662, true, true),
+            (0xB661, true, true),
+            (0xB663, true, true),
+        ] {
+            let (mut state, mut bus) = unprivileged(&[halfword]);
+            state.primask = primask;
+            state.faultmask = faultmask;
+            execute_one(&mut state, &mut bus, &()).unwrap();
+            assert_eq!(
+                (state.primask, state.faultmask),
+                (primask, faultmask),
+                "{halfword:#06x}"
+            );
+        }
+    }
+
+    #[test]
+    fn privileged_thread_mrs_and_cps_still_work() {
+        let (mut state, mut bus) = setup_stream(&[0xF3EF, 0x8011, 0xB672]);
+        state.basepri = 0x40;
+        execute_one(&mut state, &mut bus, &()).unwrap();
+        assert_eq!(state.r[0], 0x40);
+        execute_one(&mut state, &mut bus, &()).unwrap();
+        assert!(state.primask);
     }
 
     #[test]
