@@ -2200,8 +2200,11 @@ fn catch_up_pio<const DMA: bool, const PWM: bool, L>(
             &mut quiet_gpio,
             batch_dma_next,
         );
-        debug_assert!(!escaped);
-        debug_assert!(next_pio > due);
+        // dma_horizon admission must exclude escaping slots throughout catch-up.
+        assert!(
+            !escaped && next_pio > due,
+            "dma_horizon admission violated at tick {due}"
+        );
     }
     (next_pio, quiet_gpio)
 }
