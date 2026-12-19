@@ -11,3 +11,4 @@ pub mod properties;
 pub mod scratch;
 pub mod spec_doc;
 pub mod toolchain;
+pub mod zephyr;

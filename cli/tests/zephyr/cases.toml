@@ -1,0 +1,226 @@
+# Zephyr samples and ztest suites run as essiun test cases (cli/tests/zephyr.rs).
+#
+# Every case is built from the pinned third_party/zephyr sources for each
+# board in [boards] (or the case's `boards` allow-list) and run with
+# `essiun run --timeout`. `expect` regexes must match the console (UART 0)
+# in order; `forbid` regexes must not match anywhere. `{hello}` expands to
+# the board's `hello` string. `not_applicable` boards are not built (the
+# reason is shown as the ignore message); `known_failure` boards must fail,
+# so a fix that makes them pass forces the entry to be removed.
+
+[boards.pico]
+zephyr = "rpi_pico"
+tick_hz = 125_000_000
+hello = "rpi_pico/rp2040"
+
+[boards.xiao-rp2040]
+zephyr = "xiao_rp2040"
+tick_hz = 125_000_000
+hello = "xiao_rp2040/rp2040"
+
+[boards.pico2]
+zephyr = "rpi_pico2/rp2350a/m33"
+tick_hz = 150_000_000
+hello = "rpi_pico2/rp2350a/m33_0"
+
+[boards.xiao-rp2350]
+zephyr = "xiao_rp2350/rp2350a/m33"
+tick_hz = 150_000_000
+hello = "xiao_rp2350/rp2350a/m33_0"
+
+# Zephyr keeps PWR_CR.VOS at its reset value (scale 2, 84 MHz) and runs
+# 96 MHz with the wait states ST LL picks for scale 2.
+[boards.nucleo-f411re]
+zephyr = "nucleo_f411re"
+tick_hz = 96_000_000
+hello = "nucleo_f411re/stm32f411xe"
+op_limits = [
+    "FLASH latency below HCLK requirement",
+    "HCLK exceeds voltage scale limit",
+]
+
+[boards.nucleo-f446re]
+zephyr = "nucleo_f446re"
+tick_hz = 96_000_000
+hello = "nucleo_f446re/stm32f446xx"
+
+[boards.nucleo-g071rb]
+zephyr = "nucleo_g071rb"
+tick_hz = 64_000_000
+hello = "nucleo_g071rb/stm32g071xx"
+
+[boards.nucleo-l476rg]
+zephyr = "nucleo_l476rg"
+tick_hz = 80_000_000
+hello = "nucleo_l476rg/stm32l476xx"
+
+# ST LL's FLASH latency table gives LATENCY = 2 for HCLK = 240 MHz at VOS0,
+# below the RM0433 table the model checks.
+[boards.nucleo-h743zi2]
+zephyr = "nucleo_h743zi"
+tick_hz = 480_000_000
+hello = "nucleo_h743zi/stm32h743xx"
+op_limits = ["FLASH_ACR latency below HCLK requirement"]
+
+# The clock driver selects SYSCLK = PLL 72 MHz a few instructions before it
+# sets APB1 to /2, so PCLK1 briefly runs at 72 MHz.
+[boards.blue-pill]
+zephyr = "stm32_min_dev@blue"
+tick_hz = 72_000_000
+hello = "stm32_min_dev@blue/stm32f103x8"
+op_limits = ["RCC: PCLK1 exceeds 36 MHz"]
+
+[[case]]
+name = "hello_world"
+app = "samples/hello_world"
+seconds = 0.5
+expect = ['\*\*\* Booting Zephyr OS build v4\.5\.1 \*\*\*', '^Hello World! {hello}$']
+
+[[case]]
+name = "blinky"
+app = "samples/basic/blinky"
+seconds = 3.5
+expect = ['^LED state: OFF$', '^LED state: ON$', '^LED state: OFF$', '^LED state: ON$']
+
+[[case]]
+name = "synchronization"
+app = "samples/synchronization"
+seconds = 2.5
+expect = [
+    '^thread_a: Hello World from cpu 0 on ',
+    '^thread_b: Hello World from cpu 0 on ',
+    '^thread_a: Hello World from cpu 0 on ',
+    '^thread_b: Hello World from cpu 0 on ',
+]
+
+# Each EATING line is one philosopher finishing a meal under the mutexes.
+[[case]]
+name = "philosophers"
+app = "samples/philosophers"
+seconds = 2.0
+expect = ['Philosopher [0-5] .*EATING', 'Philosopher [0-5] .*EATING', 'Philosopher [0-5] .*EATING']
+
+[[case]]
+name = "echo_bot"
+app = "samples/drivers/uart/echo_bot"
+seconds = 1.0
+input = [{ at = 0.5, text = "ping essiun\r" }]
+expect = ["^Hello! I'm your echo bot\\.$", '^Echo: ping essiun$']
+
+# ztest suites: success line, and no failed test case or suite.
+[[case]]
+name = "kernel.common"
+app = "tests/kernel/common"
+ztest = true
+seconds = 20.0
+not_applicable = { blue-pill = "does not link: RAM overflow on 20 KiB SRAM" }
+
+[[case]]
+name = "kernel.semaphore"
+app = "tests/kernel/semaphore/semaphore"
+ztest = true
+seconds = 20.0
+
+[[case]]
+name = "kernel.mutex"
+app = "tests/kernel/mutex/mutex_api"
+ztest = true
+seconds = 20.0
+not_applicable = { blue-pill = "does not link: RAM overflow on 20 KiB SRAM" }
+
+[[case]]
+name = "kernel.msgq"
+app = "tests/kernel/msgq/msgq_api"
+ztest = true
+seconds = 20.0
+
+[[case]]
+name = "kernel.fifo"
+app = "tests/kernel/fifo/fifo_api"
+ztest = true
+seconds = 20.0
+
+[[case]]
+name = "kernel.queue"
+app = "tests/kernel/queue"
+ztest = true
+seconds = 20.0
+
+[[case]]
+name = "kernel.events"
+app = "tests/kernel/events/event_api"
+ztest = true
+seconds = 20.0
+
+[[case]]
+name = "kernel.sleep"
+app = "tests/kernel/sleep"
+ztest = true
+seconds = 20.0
+
+[[case]]
+name = "kernel.timer_api"
+app = "tests/kernel/timer/timer_api"
+ztest = true
+seconds = 20.0
+
+[[case]]
+name = "kernel.workq"
+app = "tests/kernel/workq/work"
+ztest = true
+seconds = 20.0
+not_applicable = { blue-pill = "does not link: RAM overflow on 20 KiB SRAM" }
+
+[[case]]
+name = "kernel.threads"
+app = "tests/kernel/threads/thread_apis"
+ztest = true
+seconds = 20.0
+
+[[case]]
+name = "kernel.context"
+app = "tests/kernel/context"
+ztest = true
+seconds = 20.0
+
+[[case]]
+name = "kernel.mem_slab"
+app = "tests/kernel/mem_slab/mslab_api"
+ztest = true
+seconds = 20.0
+
+[[case]]
+name = "kernel.sched"
+app = "tests/kernel/sched/schedule_api"
+ztest = true
+seconds = 20.0
+
+[[case]]
+name = "kernel.tickless"
+app = "tests/kernel/tickless/tickless_concept"
+ztest = true
+seconds = 20.0
+
+# Jitter, drift, tick-train and ramp suites sample about 44 s of virtual time.
+[[case]]
+name = "kernel.timer_behavior"
+app = "tests/kernel/timer/timer_behavior"
+ztest = true
+seconds = 60.0
+
+[[case]]
+name = "arch.arm_interrupt"
+app = "tests/arch/arm/arm_interrupt"
+ztest = true
+seconds = 20.0
+# The suite picks the highest NVIC line that is not enabled and expects a
+# spurious-IRQ fault on it. On STM32F103 that is IRQ 40 (EXTI15_10), which
+# Zephyr's EXTI driver has connected with IRQ_CONNECT but left disabled, so
+# stm32_intc_gpio_isr runs instead: the hardware does the same.
+known_failure = { blue-pill = "test_arm_interrupt: IRQ 40 is EXTI15_10 with Zephyr's EXTI ISR attached, not a spurious line" }
+
+[[case]]
+name = "arch.arm_thread_swap"
+app = "tests/arch/arm/arm_thread_swap"
+ztest = true
+seconds = 20.0

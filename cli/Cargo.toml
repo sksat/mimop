@@ -81,3 +81,10 @@ toml = "0.8"
 
 [dev-dependencies]
 essiun-testkit = { path = "../testkit" }
+libtest-mimic = "0.8.2"
+regex = "1.12.3"
+
+# One trial per (Zephyr case, board) from tests/zephyr/cases.toml.
+[[test]]
+name = "zephyr"
+harness = false
