@@ -37,6 +37,7 @@ impl Stm32f103Bus {
         self.tim
             .iter()
             .zip(&self.timer_outputs)
+            .filter(|(timer, _)| timer.counting())
             .flat_map(|(timer, routes)| {
                 let output = if routes.contains(&true) {
                     timer.output_deadline(routes)

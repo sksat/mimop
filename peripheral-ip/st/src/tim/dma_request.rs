@@ -27,14 +27,15 @@ impl<I: TimInstance> Tim<I> {
     }
 
     /// Enabled UDE and CC1DE..CC4DE requests in UIF and CCxIF positions.
+    /// Writes store masked values, so the scheduler path skips the capability lookup.
     pub fn dma_requests(&self) -> u32 {
-        (self.peek(DIER) >> UDE_SHIFT) & (UPDATE | COMPARE)
+        (self.get(DIER) >> UDE_SHIFT) & (UPDATE | COMPARE)
     }
 
     /// Events needed by the scheduler. CR2.CCDS moves CCx requests to update (RM0351).
     pub fn dma_events(&self) -> u32 {
         let mask = self.dma_requests();
-        if mask != 0 && self.peek(CR2) & CCDS != 0 {
+        if mask != 0 && self.get(CR2) & CCDS != 0 {
             UPDATE
         } else {
             mask
@@ -43,7 +44,7 @@ impl<I: TimInstance> Tim<I> {
 
     /// DMA pulses for newly fired UIF and CCxIF events, independent of sticky SR bits.
     pub fn dma_pulses(&self, flags: u32) -> u8 {
-        let mask = if self.peek(CR2) & CCDS == 0 {
+        let mask = if self.get(CR2) & CCDS == 0 {
             flags
         } else if flags & UPDATE != 0 {
             UPDATE | COMPARE
@@ -57,7 +58,7 @@ impl<I: TimInstance> Tim<I> {
     pub fn egr_dma_pulses(&self, written: u32) -> u8 {
         const UDIS: u32 = 1 << 1;
         const URS: u32 = 1 << 2;
-        let flags = if self.peek(CR1) & (UDIS | URS) == 0 {
+        let flags = if self.get(CR1) & (UDIS | URS) == 0 {
             UPDATE | COMPARE
         } else {
             COMPARE

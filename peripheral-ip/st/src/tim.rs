@@ -681,9 +681,13 @@ impl<I: TimInstance> Tim<I> {
         self.set(reg::SR, saved | flags);
         flags
     }
+    /// A stopped or gated timer has no deadline of any kind, so schedulers can skip it.
+    pub fn counting(&self) -> bool {
+        self.enabled && self.get(reg::CR1) & 1 != 0 && self.active_arr != 0
+    }
     /// Tick of the next enabled interrupt or one-pulse stop.
     pub fn next_event(&self) -> Option<Tick> {
-        if !self.enabled || self.get(reg::CR1) & 1 == 0 || self.active_arr == 0 {
+        if !self.counting() {
             return None;
         }
         if self.preload_pending() {

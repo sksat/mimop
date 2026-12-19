@@ -86,7 +86,7 @@ impl Stm32h743Bus {
         self.tim
             .iter()
             .zip(&self.routes.channels)
-            .filter(|(_, mask)| mask.contains(&true))
+            .filter(|(t, mask)| t.counting() && mask.contains(&true))
             .filter_map(|(t, mask)| t.output_deadline(mask).or_else(|| t.auto_enable_deadline()))
             .min()
     }

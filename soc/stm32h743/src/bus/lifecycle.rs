@@ -95,7 +95,12 @@ impl Stm32h743Bus {
             .usart
             .iter()
             .filter_map(Usart::next_event)
-            .chain(self.tim.iter().filter_map(Tim::next_event_with_dma))
+            .chain(
+                self.tim
+                    .iter()
+                    .filter(|t| t.counting())
+                    .filter_map(Tim::next_event_with_dma),
+            )
             .chain(self.timer_requests.deadline(self.now))
             .chain(self.links.deadline())
             .chain(self.output_due())

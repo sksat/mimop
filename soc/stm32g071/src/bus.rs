@@ -708,7 +708,7 @@ impl Stm32g071Bus {
                     .flatten()
                     .map(Tick),
             )
-            .chain(self.tim.iter().filter_map(|t| {
+            .chain(self.tim.iter().filter(|t| t.counting()).filter_map(|t| {
                 [t.next_event_with_dma(), t.output_deadline(&[true; 4])]
                     .into_iter()
                     .flatten()
@@ -1608,33 +1608,24 @@ impl ChannelDmaPort<7> for Stm32g071Bus {
         Ok(())
     }
     fn request(&self, _: usize, ch: usize) -> bool {
-        if let Some((timer, mask)) = self
-            .dmamux
-            .selected_request(ch)
-            .and_then(crate::dma_map::timer_request)
-        {
-            return self.timer_requests.is_requested(timer, mask);
+        let Some(id) = self.dmamux.selected_request(ch) else {
+            return false;
+        };
+        if let Some((spi_i2c, tx)) = crate::dma_map::serial_request(id) {
+            return self.serial_dma(spi_i2c, tx);
         }
-        if let Some((id, tx)) = self
-            .dmamux
-            .selected_request(ch)
-            .and_then(crate::dma_map::serial_request)
-        {
-            return self.serial_dma(id, tx);
-        }
-        if self.dmamux.selected_request(ch) == Some(5) {
+        if id == 5 {
             return self.adc.dma_request();
         }
-        self.dmamux
-            .selected_request(ch)
-            .and_then(crate::dma_map::usart_request)
-            .is_some_and(|(i, tx)| {
-                if tx {
-                    self.usart[i].tx_dma_request()
-                } else {
-                    self.usart[i].rx_dma_request()
-                }
-            })
+        if let Some((i, tx)) = crate::dma_map::usart_request(id) {
+            return if tx {
+                self.usart[i].tx_dma_request()
+            } else {
+                self.usart[i].rx_dma_request()
+            };
+        }
+        crate::dma_map::timer_request(id)
+            .is_some_and(|(timer, mask)| self.timer_requests.is_requested(timer, mask))
     }
     fn read(&mut self, address: u32, width: usize) -> Result<u32, DmaPortError> {
         self.read_access(address, width).map_err(|_| DmaPortError)
