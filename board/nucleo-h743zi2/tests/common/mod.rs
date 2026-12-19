@@ -6,6 +6,7 @@ pub fn boot(name: &str) -> Option<Board> {
     b.load_elf(&elf).unwrap();
     Some(b)
 }
+#[allow(dead_code)]
 pub fn run(b: &mut Board, t: u64) {
     b.run_until(Tick(t));
     assert!(!b.is_halted(), "{}", b.debug_summary());
