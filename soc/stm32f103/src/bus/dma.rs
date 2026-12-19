@@ -2,6 +2,10 @@
 use super::*;
 use essiun_st_ip::dma_channel::{self, ChannelDmaPort, DmaPortError, DmaStart, bit::*, reg::*};
 
+fn is_dmar(address: u32) -> bool {
+    matches!(Stm32f103Bus::decode(address), Some(Target::Tim(_, offset)) if offset & !3 == tim_reg::DMAR)
+}
+
 fn bank(ch: usize) -> u32 {
     CHANNEL_BASE + ch as u32 * CHANNEL_STRIDE
 }
@@ -54,23 +58,8 @@ impl Stm32f103Bus {
             let par = self.dma.read(bank(ch) + 8);
             let reason = match dma_channel::validate_start(self, 0, ch) {
                 DmaStart::Unsupported(reason) => Some(reason),
-                DmaStart::Valid if ccr & MEM2MEM == 0 => {
-                    // Only a matching DR access acknowledges the level. An unrelated
-                    // CPAR would keep a circular transfer running indefinitely.
-                    match usart_route(ch) {
-                        Some((id, signal))
-                            if par == id.base() + usart::reg::DR
-                                && (ccr & DIR != 0) == (signal == Signal::Tx)
-                                && ccr & PINC == 0 =>
-                        {
-                            None
-                        }
-                        _ if ccr & PINC == 0 && Instance::valid_dma(ch, par, ccr & DIR != 0) => {
-                            None
-                        }
-                        None if par == ADC1_DR && ccr & (DIR | PINC) == 0 => None,
-                        _ => Some("DMA1 unsupported request address, direction or PINC"),
-                    }
+                DmaStart::Valid if ccr & MEM2MEM == 0 && is_dmar(par) => {
+                    Some("TIM DMA burst (DMAR)")
                 }
                 _ => None,
             };
@@ -82,17 +71,60 @@ impl Stm32f103Bus {
         self.service_dma(false);
     }
 
+    fn timer_request(&self, ch: usize) -> bool {
+        use TimId::*;
+        use essiun_st_ip::tim::dma_request::{CC1, CC2, CC3, CC4, UP};
+        let pulse = |id: TimId, mask| self.timer_requests.is_requested(id.index(), mask);
+        match ch + 1 {
+            1 => pulse(Two, CC3) || pulse(Four, CC1),
+            2 => pulse(One, CC1) || pulse(Two, UP) || pulse(Three, CC3),
+            3 => pulse(One, CC2) || pulse(Three, CC4 | UP),
+            4 => pulse(One, CC4) || pulse(Four, CC2),
+            5 => pulse(One, UP) || pulse(Two, CC1) || pulse(Four, CC3),
+            6 => pulse(One, CC3) || pulse(Three, CC1),
+            7 => pulse(Two, CC2 | CC4) || pulse(Four, UP),
+            _ => false,
+        }
+    }
+    fn level_request(&self, ch: usize) -> bool {
+        if ch == 0 {
+            return self.adc[0].dma_request();
+        }
+        self.device_request(ch)
+            || usart_route(ch).is_some_and(|(id, signal)| {
+                let u = self.usart(id);
+                match signal {
+                    Signal::Tx => u.tx_enabled() && u.tx_dma_request(),
+                    Signal::Rx => u.rx_enabled() && u.rx_dma_request(),
+                }
+            })
+    }
+
     // Peripheral requests are sampled at their source. MEM2MEM and a TXE
     // reasserted by an empty shift register get a follow-up HCLK deadline.
     pub(super) fn service_dma(&mut self, due: bool) {
+        if self.dma_servicing {
+            return;
+        }
         let previous = self.dma_due.take();
-        if self.controller_clocked(0) && self.unsupported.is_none() {
-            if due || (0..7).any(|ch| self.dma_ready(ch, false)) {
-                dma_channel::service(self, 0);
-            }
-            if (0..7).any(|ch| self.dma_ready(ch, true)) {
-                self.dma_due = self.now.0.checked_add(1).map(Tick);
-            }
+        if self.timer_requests.pending() {
+            self.events_dirty.set(true);
+        }
+
+        if self.controller_clocked(0)
+            && self.unsupported.is_none()
+            && (due || (0..7).any(|ch| self.dma_ready(ch, false)))
+        {
+            self.dma_servicing = true;
+            dma_channel::service(self, 0);
+            self.dma_servicing = false;
+        }
+        self.timer_requests.clear();
+        if self.controller_clocked(0)
+            && self.unsupported.is_none()
+            && (0..7).any(|ch| self.dma_ready(ch, true))
+        {
+            self.dma_due = self.now.0.checked_add(1).map(Tick);
         }
         if previous != self.dma_due {
             self.events_dirty.set(true);
@@ -129,53 +161,53 @@ impl ChannelDmaPort<7> for Stm32f103Bus {
         self.clocked(PeripheralId::Dma1)
     }
     fn request(&self, _: usize, ch: usize) -> bool {
-        if ch == 0 {
-            return self.adc[0].dma_request();
+        self.timer_request(ch) || self.level_request(ch)
+    }
+    fn check_item(
+        &mut self,
+        _: usize,
+        ch: usize,
+        ccr: u32,
+        par: u32,
+        mar: u32,
+    ) -> Result<(), DmaPortError> {
+        let tx = ccr & DIR != 0;
+        let memory = |a, read| match Self::decode(a) {
+            Some(Target::Flash) => read,
+            Some(Target::Sram(_)) => true,
+            _ => false,
+        };
+        if !memory(mar, tx) {
+            return Err(DmaPortError);
         }
-        self.device_request(ch)
-            || usart_route(ch).is_some_and(|(id, signal)| {
-                let u = self.usart(id);
-                match signal {
-                    Signal::Tx => u.tx_enabled() && u.tx_dma_request(),
-                    Signal::Rx => u.rx_enabled() && u.rx_dma_request(),
-                }
-            })
+        if ccr & MEM2MEM != 0 {
+            return memory(par, !tx).then_some(()).ok_or(DmaPortError);
+        }
+        if is_dmar(par) {
+            self.unsupported = Some("unsupported: TIM DMA burst (DMAR)".into());
+            return Err(DmaPortError);
+        }
+        // CPAR does not identify the requester. Enforce DR acknowledgement
+        // only when a level asserts on this wired-OR channel.
+        if self.level_request(ch) {
+            let valid = usart_route(ch).is_some_and(|(id, signal)| {
+                par == id.base() + usart::reg::DR && tx == (signal == Signal::Tx)
+            }) || Instance::valid_dma(ch, par, tx)
+                || (ch == 0 && par == ADC1_DR && !tx);
+            if !valid || ccr & PINC != 0 {
+                self.unsupported =
+                    Some("unsupported: DMA1 unsupported request address, direction or PINC".into());
+                return Err(DmaPortError);
+            }
+        }
+        Ok(())
     }
     fn read(&mut self, address: u32, n: usize) -> Result<u32, DmaPortError> {
-        match Self::decode(address) {
-            Some(Target::Serial(id, o)) if o == id.dr() => {
-                self.read(address, width(n)).map_err(|_| DmaPortError)
-            }
-            Some(
-                Target::Flash
-                | Target::Sram(_)
-                | Target::Adc(0, adc::reg::DR)
-                | Target::Usart(_, usart::reg::DR),
-            ) => self.read(address, width(n)).map_err(|_| DmaPortError),
-            _ => Err(DmaPortError),
-        }
+        self.read(address, width(n)).map_err(|_| DmaPortError)
     }
     fn write(&mut self, address: u32, n: usize, value: u32) -> Result<(), DmaPortError> {
-        match Self::decode(address) {
-            Some(Target::Sram(_)) => self
-                .write(address, width(n), value)
-                .map_err(|_| DmaPortError),
-            Some(Target::Serial(id, o)) if o == id.dr() && self.clocked(id.gate()) => {
-                let (_, lanes) = access_lanes(address, width(n));
-                self.write_serial(id, o, value, lanes);
-                Ok(())
-            }
-            Some(Target::Usart(i, usart::reg::DR))
-                if self.clocked(UsartId::ALL[i].peripheral_id()) =>
-            {
-                let (_, lanes) = access_lanes(address, width(n));
-                self.events_dirty.set(true);
-                self.sample_serial = true;
-                self.usart[i].write(usart::reg::DR, value, lanes, self.now);
-                Ok(())
-            }
-            _ => Err(DmaPortError),
-        }
+        self.write(address, width(n), value)
+            .map_err(|_| DmaPortError)
     }
     fn dma_irq_dirty(&mut self) {
         self.sample_dma = true;

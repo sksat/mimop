@@ -3,7 +3,8 @@
 use crate::merge;
 use essiun_core::time::Tick;
 mod capture;
-mod dma_request;
+/// Timer DMA sources and pulse latches.
+pub mod dma_request;
 pub use dma_request::TimDmaRequests;
 mod output;
 
@@ -618,7 +619,10 @@ impl<I: TimInstance> Tim<I> {
         const UDE_CCDE: u32 = 0x1f << 8;
         const COMDE_TDE: u32 = 3 << 13;
         let dma = self.get(reg::DIER);
-        if dma & COMDE_TDE != 0 || (!self.id.dma_supported() && dma & UDE_CCDE != 0) {
+        // Timers without request lines mask these bits out of DIER.
+        if dma & COMDE_TDE != 0
+            || (!self.id.dma_supported() && offset == reg::DIER && value & lanes & UDE_CCDE != 0)
+        {
             return Some("unsupported: TIM DMA request");
         }
         if self.id.capabilities().advanced {

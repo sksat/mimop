@@ -24,6 +24,17 @@ pub trait ChannelDmaPort<const N: usize, const M: usize = 0> {
     fn controller_clocked(&self, controller: usize) -> bool;
     /// Routed peripheral request level.
     fn request(&self, controller: usize, channel: usize) -> bool;
+    /// Check the current endpoints before either access has side effects.
+    fn check_item(
+        &mut self,
+        _controller: usize,
+        _channel: usize,
+        _ccr: u32,
+        _par: u32,
+        _mar: u32,
+    ) -> Result<(), DmaPortError> {
+        Ok(())
+    }
     /// Bus read of one item.
     fn read(&mut self, address: u32, width: usize) -> Result<u32, DmaPortError>;
     /// Bus write of one item.
@@ -384,8 +395,8 @@ pub fn service<const N: usize, const M: usize>(
             }
             let d = port.dma_mut(controller);
             let c = &mut d.channels[i];
-            // A D3 peripheral write can reset the controller itself.
-            if M != 0 && c.ccr & EN == 0 {
+            // A peripheral write can reset the controller itself via RCC.
+            if c.ccr & EN == 0 {
                 continue;
             }
             c.ndtr -= 1;
@@ -434,6 +445,7 @@ fn transfer_item<const N: usize, const M: usize>(
         .wrapping_add(c.moff),
         c.ccr,
     );
+    port.check_item(controller, i, ccr, paddr, maddr)?;
     // RM0444 DMA data-width conversion table: each request reads one source item;
     // a wider destination is zero extended and a narrower one keeps low bits.
     if ccr & DIR == 0 {
@@ -450,7 +462,9 @@ fn transfer_item<const N: usize, const M: usize>(
         port.write(paddr, pwidth, value)?
     }
     let c = &mut port.dma_mut(controller).channels[i];
-    c.advance_p();
-    c.advance_m();
+    if c.ccr & EN != 0 {
+        c.advance_p();
+        c.advance_m();
+    }
     Ok(())
 }

@@ -33,6 +33,7 @@ impl Stm32h743Bus {
         self.fmc = Default::default();
         self.rng = Default::default();
         self.exti = Exti::default();
+        self.timer_requests.clear();
         self.tim = TimId::ALL.map(Tim::new);
         self.routes = Default::default();
         self.unsupported = None;
@@ -72,7 +73,8 @@ impl Stm32h743Bus {
             .usart
             .iter()
             .filter_map(Usart::next_event)
-            .chain(self.tim.iter().filter_map(Tim::next_event))
+            .chain(self.tim.iter().filter_map(Tim::next_event_with_dma))
+            .chain(self.timer_requests.deadline(self.now))
             .chain(self.links.deadline())
             .chain(self.output_due())
             .min();
@@ -103,6 +105,7 @@ impl Stm32h743Bus {
                 .iter()
                 .zip(TimId::ALL)
                 .any(|(t, id)| !t.valid_saved_state(id))
+            || !self.timer_requests.valid_for(TimId::ALL)
             || !self.valid_dma()
             || !self.mdma.valid()
             || !self.valid_bdma()

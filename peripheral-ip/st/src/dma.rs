@@ -19,6 +19,12 @@ pub trait DmaPort {
     fn dma_mut(&mut self, controller: usize) -> &mut Dma;
     /// Report whether the indexed controller may service requests.
     fn controller_clocked(&self, controller: usize) -> bool;
+    /// Timer lines are pulses and do not constrain the peripheral address.
+    fn timer_request(&self, controller: usize, stream: usize) -> Option<bool>;
+    /// Whether PAR selects a timer burst register.
+    fn timer_dmar(&self, address: u32) -> bool;
+    /// Expire timer pulses after both controllers sample them.
+    fn clear_timer_requests(&mut self);
     /// Resolve the peripheral data register for a routed request, if supported.
     fn request_register(
         &self,
@@ -98,6 +104,13 @@ pub fn validate_start<P: DmaPort>(port: &mut P, controller: usize, stream: usize
         return DmaStart::Unsupported(reason.into());
     }
     if s.direction() != 2 {
+        if port.timer_request(controller, stream).is_some() {
+            return if port.timer_dmar(s.par) {
+                DmaStart::Unsupported("unsupported: TIM DMA burst (DMAR)".into())
+            } else {
+                DmaStart::Valid
+            };
+        }
         let Some(register) = port.request_register(controller, stream, s.channel(), s.direction())
         else {
             return DmaStart::Unsupported(format!(
@@ -120,7 +133,7 @@ pub fn validate_start<P: DmaPort>(port: &mut P, controller: usize, stream: usize
 
 /// SoC integration: service active requests until no stream progresses; the caller prevents reentry.
 pub fn service(port: &mut impl DmaPort) {
-    // Each request is level-driven. One pass can expose a new TXE request when DR starts shifting.
+    // Timer pulses expire after the first pass. One pass can expose a new TXE request when DR starts shifting.
     loop {
         let mut progressed = false;
         for controller in 0..2 {
@@ -136,7 +149,8 @@ pub fn service(port: &mut impl DmaPort) {
                 let requested = if dir == 2 {
                     true
                 } else {
-                    port.request(controller, stream, s.channel(), dir)
+                    port.timer_request(controller, stream)
+                        .or_else(|| port.request(controller, stream, s.channel(), dir))
                         .unwrap_or(false)
                 };
                 if !requested {
@@ -156,7 +170,8 @@ pub fn service(port: &mut impl DmaPort) {
                 {
                     port.dma_mut(controller).streams[stream].cr &= !bit::CR_EN;
                     port.dma_mut(controller).set_flag(stream, bit::TEIF);
-                } else {
+                } else if port.dma(controller).streams[stream].enabled() {
+                    // A timer-paced write can reset its own controller via RCC.
                     let done = port.dma_mut(controller).streams[stream].finish_item();
                     if done.half {
                         port.dma_mut(controller).set_flag(stream, bit::HTIF);
@@ -170,6 +185,7 @@ pub fn service(port: &mut impl DmaPort) {
                 progressed = true;
             }
         }
+        port.clear_timer_requests();
         if !progressed {
             break;
         }

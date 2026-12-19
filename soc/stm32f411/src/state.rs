@@ -9,7 +9,7 @@ use essiun_stm32_mainline::{scs::Scs, sleep::SleepState};
 
 pub type Stm32f411State = Stm32f4State<Stm32f411>;
 
-pub const STM32F411_STATE_SCHEMA_VERSION: u32 = 3;
+pub const STM32F411_STATE_SCHEMA_VERSION: u32 = 4;
 
 #[derive(serde::Serialize, serde::Deserialize)]
 #[serde(bound = "")]

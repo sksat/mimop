@@ -86,6 +86,7 @@ pub struct Stm32f103Bus {
     flash_if: FlashInterface,
     gpio: [GpioPort; 5],
     tim: [Tim; 4],
+    timer_requests: essiun_st_ip::tim::TimDmaRequests<4>,
     #[serde(skip)]
     timer_outputs: [[bool; 4]; 4],
     #[serde(skip)]
@@ -109,6 +110,8 @@ pub struct Stm32f103Bus {
     #[serde(skip)]
     sample_dma: bool,
     dma: ChannelDma<7>,
+    #[serde(skip)]
+    dma_servicing: bool,
     dma_due: Option<Tick>,
     adc: [Adc; 2],
     analog: [Option<u32>; 10],
@@ -202,6 +205,7 @@ impl Stm32f103Bus {
             rcc: Rcc::new(hse_hz),
             flash_if: FlashInterface::new(),
             gpio: PortId::ALL.map(GpioPort::new),
+            timer_requests: Default::default(),
             tim: TimId::ALL.map(Tim::new),
             timer_outputs: Default::default(),
             timer_due: Cell::new(None),
@@ -215,6 +219,7 @@ impl Stm32f103Bus {
             sample_tim: true,
             sample_dma: true,
             dma: ChannelDma::new(),
+            dma_servicing: false,
             dma_due: None,
             adc: [Adc::new(false), Adc::new(true)],
             analog: [None; 10],
@@ -396,6 +401,7 @@ impl Stm32f103Bus {
             .chain(self.timer_due.get())
             .chain(self.adc.iter().filter_map(Adc::next_event))
             .chain(self.dma_due)
+            .chain(self.timer_requests.deadline(self.now))
             .min();
         self.next_event.set(next);
         self.events_dirty.set(false);
@@ -414,8 +420,8 @@ impl Stm32f103Bus {
         if now < self.now {
             return false;
         }
-        self.now = now;
         let deadline = self.next_event();
+        self.now = now;
         let due = deadline.is_some_and(|event| now >= event);
         if due {
             self.service_due_events(now);
@@ -456,7 +462,7 @@ impl Stm32f103Bus {
             }
             let dma = self.dma_due == Some(due);
             let adc_request = self.service_adc();
-            if serial || spi_i2c || dma || adc_request {
+            if serial || spi_i2c || dma || adc_request || self.timer_requests.pending() {
                 self.service_dma(dma);
             }
         }
@@ -904,6 +910,7 @@ impl Stm32f103Bus {
             let enabled = self.clocked(gate);
             let timer = &mut self.tim[id.index()];
             if self.rcc.in_reset(gate) {
+                self.timer_requests.reset(id.index());
                 timer.reset(self.now);
             }
             let apb = if id.apb2() {
@@ -1053,7 +1060,10 @@ impl Stm32f103Bus {
             Target::Tim(i, o) => {
                 let affects_pads = !matches!(o & !3, tim_reg::SR | tim_reg::DIER);
                 let before = affects_pads.then(|| self.snapshot());
-                if let Some(reason) = self.tim[i].write(o & !3, value, lanes, self.now) {
+                if let Some(reason) =
+                    self.timer_requests
+                        .write(i, &mut self.tim[i], o & !3, value, lanes, self.now)
+                {
                     self.unsupported = Some(reason.into());
                 }
                 if o & !3 == tim_reg::EGR {
@@ -1219,6 +1229,7 @@ impl essiun_core::state::RestoreState for Stm32f103Bus {
                 .enumerate()
                 .all(|(i, a)| a.valid(i == 1, self.now))
             || self.analog.iter().flatten().any(|&mv| mv > 3300)
+            || !self.timer_requests.valid_for(TimId::ALL)
             || self.dma_due.is_some_and(|t| t <= self.now)
             || self.flash.len() != m::FLASH_SIZE as usize
             || self.sram.len() != m::SRAM_SIZE as usize

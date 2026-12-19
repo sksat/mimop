@@ -135,7 +135,7 @@ fn compare_wrap_and_prescaler() {
     assert_eq!(b.next_event(), None);
     w(&mut b, R + 0x90, 0);
     assert_eq!(r(&mut b, T + 44), 0);
-    w(&mut b, T + 12, 256);
+    w(&mut b, T + 12, 1 << 14);
     halt(&mut b, "DMA");
 }
 #[test]

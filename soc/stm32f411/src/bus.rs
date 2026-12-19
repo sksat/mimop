@@ -216,6 +216,7 @@ pub struct Stm32f4Bus<C: F4Chip> {
     exti: Exti,
     pwr: F4Pwr<C>,
     tim: [Tim; 8],
+    timer_requests: essiun_st_ip::tim::TimDmaRequests<8>,
     dma: [Dma; 2],
     adc: Adc,
     #[serde(skip)]
@@ -387,6 +388,7 @@ impl<C: F4Chip> Stm32f4Bus<C> {
     pub(crate) fn valid_saved_state(&self) -> bool {
         self.flash.len() == C::FLASH_SIZE as usize
             && self.sram.len() == C::SRAM_SIZE as usize
+            && self.timer_requests.valid_for(TimId::ALL)
             && !self.dma_servicing
             && self
                 .gpio
@@ -557,6 +559,7 @@ impl<C: F4Chip> Stm32f4Bus<C> {
             syscfg: Syscfg::new(),
             exti: Exti::new(),
             pwr: F4Pwr::new(),
+            timer_requests: Default::default(),
             tim: std::array::from_fn(|i| Tim::new(TimId::ALL[i])),
             dma: std::array::from_fn(|_| Dma::new()),
             adc: Adc::new(),
@@ -729,7 +732,7 @@ impl<C: F4Chip> Stm32f4Bus<C> {
         if dirty != 0 {
             for index in 0..self.tim.len() {
                 if dirty & (1 << index) != 0 {
-                    let irq = self.tim[index].next_event();
+                    let irq = self.tim[index].next_event_with_dma();
                     let mask = self.timer_channel_masks[index];
                     let output = if mask == 0 {
                         None
@@ -776,6 +779,10 @@ impl<C: F4Chip> Stm32f4Bus<C> {
             (a, None) => a,
             (None, b) => b,
         };
+        let next = next
+            .into_iter()
+            .chain(self.timer_requests.deadline(self.now))
+            .min();
         self.next_event.set(next);
         self.events_dirty.set(false);
         next
@@ -816,7 +823,7 @@ impl<C: F4Chip> Stm32f4Bus<C> {
             let mut due_mask = 0u8;
             for index in 0..self.tim.len() {
                 if self.tim_events[index].get() == Some(due) {
-                    self.tim[index].sync(due);
+                    self.timer_requests.sync(index, &mut self.tim[index], due);
                     due_mask |= 1 << index;
                     self.invalidate_tim_deadline(index);
                 }
@@ -845,6 +852,9 @@ impl<C: F4Chip> Stm32f4Bus<C> {
                 }
                 self.route_completed_tx();
                 self.invalidate_serial_deadline();
+                self.service_dma();
+            }
+            if self.timer_requests.pending() {
                 self.service_dma();
             }
             if self.next_adc_event.get() == Some(due) {
@@ -1032,7 +1042,13 @@ impl<C: F4Chip> Stm32f4Bus<C> {
                 continue;
             }
             if let Some((timer, source)) = self.timer_routes[index][pin]
-                && self.tim[timer].sample_input(source, levels & (1 << pin) != 0, self.now)
+                && self.timer_requests.capture(
+                    timer,
+                    &mut self.tim[timer],
+                    source,
+                    levels & (1 << pin) != 0,
+                    self.now,
+                ) != 0
             {
                 self.invalidate_tim_deadline(timer);
             }
@@ -1598,7 +1614,10 @@ impl<C: F4Chip> Stm32f4Bus<C> {
                     PeripheralBlock::Usart(usart) => self.usart[usart.index()].reset(),
                     PeripheralBlock::Syscfg => self.syscfg = Syscfg::new(),
                     PeripheralBlock::Pwr => self.pwr = F4Pwr::new(),
-                    PeripheralBlock::Tim(tim) => self.tim[tim.index()].reset(self.now),
+                    PeripheralBlock::Tim(tim) => {
+                        self.timer_requests.reset(tim.index());
+                        self.tim[tim.index()].reset(self.now)
+                    }
                     PeripheralBlock::Adc1 => {
                         let host = self.adc.host;
                         let vref = self.adc.vref_mv;
@@ -1698,7 +1717,11 @@ impl<C: F4Chip> Stm32f4Bus<C> {
     }
 
     fn service_dma(&mut self) {
-        if !self.dma_active || self.dma_servicing || self.unsupported.is_some() {
+        if self.dma_servicing {
+            return;
+        }
+        if !self.dma_active || self.unsupported.is_some() {
+            self.clear_timer_requests();
             return;
         }
         self.dma_servicing = true;
@@ -1931,7 +1954,14 @@ impl<C: F4Chip> Stm32f4Bus<C> {
                 }
             }
             Target::Tim(index, offset) => {
-                if let Some(reason) = self.tim[index].write(offset & !3, value, lanes, self.now) {
+                if let Some(reason) = self.timer_requests.write(
+                    index,
+                    &mut self.tim[index],
+                    offset & !3,
+                    value,
+                    lanes,
+                    self.now,
+                ) {
                     self.unsupported = Some(reason.into());
                 }
                 if matches!(
@@ -1952,6 +1982,21 @@ impl<C: F4Chip> Stm32f4Bus<C> {
 }
 
 impl<C: F4Chip> DmaPort for Stm32f4Bus<C> {
+    fn timer_request(&self, c: usize, s: usize) -> Option<bool> {
+        let (id, mask) = crate::dma_map::timer(c, s, self.dma[c].streams[s].channel())?;
+        Some(self.timer_requests.is_requested(id.index(), mask))
+    }
+    fn timer_dmar(&self, address: u32) -> bool {
+        TimId::ALL
+            .iter()
+            .any(|id| address & !3 == id.base() + crate::tim::reg::DMAR)
+    }
+    fn clear_timer_requests(&mut self) {
+        if self.timer_requests.pending() {
+            self.timer_requests.clear();
+            self.events_dirty.set(true);
+        }
+    }
     fn dma(&self, controller: usize) -> &Dma {
         &self.dma[controller]
     }
@@ -2143,6 +2188,7 @@ impl<C: F4Chip> essiun_core::state::RestoreState for Stm32f4Bus<C> {
             exti,
             pwr,
             tim,
+            timer_requests: _,
             dma,
             dma_servicing: _,
             dma_active: _,
@@ -2209,6 +2255,7 @@ impl<C: F4Chip> essiun_core::state::RestoreState for Stm32f4Bus<C> {
             exti,
             pwr,
             tim,
+            timer_requests: _,
             dma,
             dma_servicing: _,
             dma_active: _,

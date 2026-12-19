@@ -1,11 +1,31 @@
 use super::{Tim, TimInstance, reg::*};
+use essiun_core::time::Tick;
 
 const CCDS: u32 = 1 << 3;
 const UDE_SHIFT: u32 = 8;
-const UPDATE: u32 = 1;
-const COMPARE: u32 = 0x1e;
+/// Update request mask.
+pub const UP: u8 = 1;
+/// Capture/compare channel 1 request mask.
+pub const CC1: u8 = 2;
+/// Capture/compare channel 2 request mask.
+pub const CC2: u8 = 4;
+/// Capture/compare channel 3 request mask.
+pub const CC3: u8 = 8;
+/// Capture/compare channel 4 request mask.
+pub const CC4: u8 = 16;
+
+const UPDATE: u32 = UP as u32;
+const COMPARE: u32 = (CC1 | CC2 | CC3 | CC4) as u32;
 
 impl<I: TimInstance> Tim<I> {
+    /// Earliest interrupt, stop or DMA event, including requests with sticky SR.
+    pub fn next_event_with_dma(&self) -> Option<Tick> {
+        match self.dma_events() {
+            0 => self.next_event(),
+            mask => self.event_deadline(mask),
+        }
+    }
+
     /// Enabled UDE and CC1DE..CC4DE requests in UIF and CCxIF positions.
     pub fn dma_requests(&self) -> u32 {
         (self.peek(DIER) >> UDE_SHIFT) & (UPDATE | COMPARE)
@@ -47,7 +67,7 @@ impl<I: TimInstance> Tim<I> {
 }
 
 /// Pulses remain visible to every DMA controller until the service pass ends.
-#[derive(Clone, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 #[serde(
     transparent,
     bound(
@@ -64,6 +84,67 @@ impl<const N: usize> Default for TimDmaRequests<N> {
 }
 
 impl<const N: usize> TimDmaRequests<N> {
+    /// Preserve lazy synchronization when no request is enabled.
+    pub fn sync<I: TimInstance>(&mut self, i: usize, t: &mut Tim<I>, now: Tick) -> bool {
+        if t.dma_requests() == 0 {
+            return t.sync(now);
+        }
+        let flags = t.sync_events(now);
+        self.latch(i, t.dma_pulses(flags));
+        flags != 0
+    }
+
+    /// EGR generates requests from the written lanes, independently of SR.
+    pub fn write<I: TimInstance>(
+        &mut self,
+        i: usize,
+        t: &mut Tim<I>,
+        offset: u32,
+        value: u32,
+        lanes: u32,
+        now: Tick,
+    ) -> Option<&'static str> {
+        let reason = t.write(offset, value, lanes, now);
+        if offset == EGR && t.dma_requests() != 0 {
+            self.latch(i, t.egr_dma_pulses(value & lanes));
+        }
+        reason
+    }
+
+    /// One TI edge may capture on both the direct and indirect channels.
+    pub fn capture<I: TimInstance>(
+        &mut self,
+        i: usize,
+        t: &mut Tim<I>,
+        source: usize,
+        level: bool,
+        now: Tick,
+    ) -> u8 {
+        let captured = t.capture_events(source, level, now);
+        if captured != 0 {
+            self.latch(i, t.dma_pulses(u32::from(captured) << 1));
+        }
+        captured
+    }
+
+    /// Software and external events can arrive outside a scheduled service pass.
+    pub fn deadline(&self, now: Tick) -> Option<Tick> {
+        if self.pending() {
+            now.0.checked_add(1).map(Tick)
+        } else {
+            None
+        }
+    }
+
+    /// A pulse may outlive its DIER enable, but must identify an implemented source.
+    pub fn valid_for<I: TimInstance>(&self, ids: [I; N]) -> bool {
+        self.0.iter().zip(ids).all(|(&r, id)| {
+            r == 0
+                || (id.dma_supported()
+                    && u32::from(r) & !((id.capabilities().dier >> 8) & (UPDATE | COMPARE)) == 0)
+        })
+    }
+
     /// Accumulate simultaneous request sources for one timer.
     pub fn latch(&mut self, i: usize, mask: u8) {
         self.0[i] |= mask;

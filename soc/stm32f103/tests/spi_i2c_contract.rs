@@ -73,6 +73,22 @@ fn dma_table_78() {
         ] {
             let mut b = Stm32f103Bus::new(None);
             b.write32(&(), RCC_BASE + 20, 1).unwrap();
+            // Assert a level on the shared line so the direction check applies.
+            let (u, port, pin) = match ch {
+                2 | 3 => (USART3_BASE, PortId::B, 11),
+                4 | 5 => (USART1_BASE, PortId::A, 10),
+                _ => (USART2_BASE, PortId::A, 3),
+            };
+            for (a, v) in [
+                (RCC_BASE + 24, 0x400c),
+                (RCC_BASE + 28, 3 << 17),
+                (u + 8, 16),
+                (u + 12, 0x200c),
+                (u + 20, 0xc0),
+            ] {
+                b.write32(&(), a, v).unwrap();
+            }
+            assert!(b.inject_rx_on_pin(port, pin, 42, Tick(0)));
             let c = DMA1_BASE + 8 + (ch - 1) * 20;
             for (a, v) in [(8, base + dr), (12, SRAM_BASE), (4, 1), (0, 1 | dir)] {
                 b.write32(&(), c + a, v).unwrap();

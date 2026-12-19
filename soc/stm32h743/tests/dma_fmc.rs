@@ -170,8 +170,8 @@ fn staged_and_external() {
 }
 
 #[test]
-fn timer_request_is_identified_but_unsupported() {
-    for id in [11, 15, 22, 27, 32, 47, 51, 59, 69, 70, 106, 110, 112] {
+fn trigger_and_commutation_requests_halt() {
+    for id in [16, 17, 28, 52, 53, 60, 107, 108] {
         let mut b = bus();
         w(&mut b, R + 0xd8, 1);
         w(&mut b, M, id);

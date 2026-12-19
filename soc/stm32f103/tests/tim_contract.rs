@@ -78,7 +78,7 @@ fn capture_and_unsupported_dma() {
     b.set_now(Tick(17));
     b.gpio_mut(A).set_external(0, Some(true));
     assert_eq!(b.read32(&(), t + 52).unwrap(), 17);
-    b.write32(&(), t + 12, 256).unwrap();
+    b.write32(&(), t + 12, 1 << 14).unwrap();
     assert!(b.take_unsupported().unwrap().starts_with("unsupported:"));
 }
 

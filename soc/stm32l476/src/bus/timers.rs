@@ -47,12 +47,7 @@ impl Stm32l476Bus {
             .flat_map(|id| {
                 let t = self.tim(id);
                 let route = &self.timer_cache.outputs[id.index()];
-                let mask = t.dma_events();
-                let due = if mask == 0 {
-                    t.next_event()
-                } else {
-                    t.event_deadline(mask)
-                };
+                let due = t.next_event_with_dma();
                 let output = if route.contains(&true) {
                     t.output_deadline(route)
                 } else {
@@ -66,13 +61,7 @@ impl Stm32l476Bus {
         for id in self.timer_cache.enabled {
             let i = id.index();
             let t = &mut self.tim[i];
-            let changed = if t.dma_events() == 0 {
-                t.sync(self.now)
-            } else {
-                let flags = t.sync_events(self.now);
-                self.timer_requests.latch(i, t.dma_pulses(flags));
-                flags != 0
-            };
+            let changed = self.timer_requests.sync(i, t, self.now);
             if changed && t.peek(DIER) & 0xff != 0 {
                 self.dirty.tim.insert(id);
             }
@@ -148,12 +137,10 @@ impl Stm32l476Bus {
         let i = id.index();
         let t = &mut self.tim[i];
         self.dirty.tim.insert(id);
-        if let Some(reason) = t.write(off, v, lanes, self.now) {
+        if let Some(reason) = self.timer_requests.write(i, t, off, v, lanes, self.now) {
             self.unsupported = Some(format!("STM32L476 TIM{} {reason}", id.number()));
         }
-        if off == EGR {
-            self.timer_requests.latch(i, t.egr_dma_pulses(v & lanes));
-        }
+
         if matches!(off, CCMR1 | CCMR2 | CCER | SMCR) {
             self.rebuild_timer_inputs();
         }
@@ -186,11 +173,9 @@ impl Stm32l476Bus {
                 t.prime_input(ch, high);
                 continue;
             }
-            let captured = t.capture_events(ch, high, self.now);
+            let captured = self.timer_requests.capture(i, t, ch, high, self.now);
             if captured != 0 {
                 self.dirty.tim.insert(id);
-                self.timer_requests
-                    .latch(i, t.dma_pulses(u32::from(captured) << 1));
             }
         }
     }

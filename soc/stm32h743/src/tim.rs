@@ -64,6 +64,9 @@ impl TimId {
 }
 
 impl TimInstance for TimId {
+    fn dma_supported(self) -> bool {
+        !matches!(self, Self::Tim12 | Self::Tim13 | Self::Tim14)
+    }
     fn capabilities(self) -> TimCapabilities {
         const GENERAL: TimCapabilities = TimCapabilities {
             counter_bits: 16,

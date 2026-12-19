@@ -73,6 +73,9 @@ impl TimId {
 }
 
 impl TimInstance for TimId {
+    fn dma_supported(self) -> bool {
+        true
+    }
     fn capabilities(self) -> TimCapabilities {
         TimId::capabilities(self)
     }

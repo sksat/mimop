@@ -24,7 +24,7 @@ impl Stm32h743System {
             ));
         }
         let mut bus = bus.clone();
-        bus.sync(*tick);
+        bus.canonicalize_state(*tick);
         Ok(crate::state::Stm32h743State {
             cpu: cpu.clone(),
             bus,

@@ -1,0 +1,70 @@
+use super::PortId;
+use super::System;
+#[path = "../../../../peripheral-ip/st/tests/common/timer_dma.rs"]
+mod contract;
+
+fn machine() -> System {
+    let mut s = System::new(None);
+    let b = s.bus_mut();
+    b.load_flash(0, &0x2002_0000u32.to_le_bytes());
+    b.load_flash(4, &0x0800_0101u32.to_le_bytes());
+    b.load_flash(0x100, &0xe7feu16.to_le_bytes());
+    s.reset().unwrap();
+    s
+}
+const UP: u32 = 0x4002_6028;
+const CC: u32 = 0x4002_6088;
+const STATUS: u32 = 0x4002_6000;
+const TC: u32 = 1 << 11;
+const IRQ: u32 = 12;
+const MEM: u32 = 0x2000_0000;
+fn setup(capture: bool, par: u32) -> System {
+    let mut s = machine();
+    let c = if capture { CC } else { UP };
+    let flags = 3 << 25 | 0x5411 | if capture { 0 } else { 64 };
+    for (a, v) in [
+        (0x40023830, (1 << 21) | 1),
+        (0x40023840, 1),
+        (0x40023844, 1 | (7 << 16)),
+        (0x40020000, 2),
+        (0x40020020, 1),
+        (0x4000002c, 3),
+        (MEM, 3),
+        (MEM + 4, 1),
+        (MEM + 8, 2),
+        (c + 4, 3),
+        (c + 8, par),
+        (c + 12, MEM),
+        (c, flags),
+    ] {
+        s.cpu_write32(a, v).unwrap();
+    }
+    s
+}
+
+#[test]
+fn shared_request() {
+    let mut s = setup(false, MEM + 16);
+    s.cpu_write32(0x4000000c, 1 << 11).unwrap();
+    s.cpu_write32(0x40000014, 8).unwrap();
+    s.run_until(essiun_core::time::Tick(1));
+    assert_eq!(s.cpu_read32(MEM + 16), Ok(3));
+    s.cpu_write32(0x4000000c, 256).unwrap();
+    s.cpu_write32(0x40000014, 1).unwrap();
+    s.run_until(essiun_core::time::Tick(2));
+    assert_eq!(s.cpu_read32(MEM + 16), Ok(1));
+}
+#[test]
+fn unsupported_sources() {
+    for (t, bit) in [
+        (0x40010000, 8192),
+        (0x40014000, 256),
+        (0x40014400, 256),
+        (0x40014800, 256),
+    ] {
+        let mut s = setup(false, 0x40000034);
+        s.cpu_write32(t + 12, bit).unwrap();
+        s.step_one();
+        assert!(s.halt_reason().unwrap().contains("TIM DMA request"));
+    }
+}

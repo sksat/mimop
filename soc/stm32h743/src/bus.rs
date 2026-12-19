@@ -88,7 +88,10 @@ pub struct Stm32h743Bus {
     cccsr: u32,
     pub(crate) exticr: [u32; 4],
     pub(crate) exti: Exti,
+    #[serde(skip)]
+    dma_servicing: bool,
     pub(crate) tim: [Tim; 14],
+    timer_requests: essiun_st_ip::tim::TimDmaRequests<14>,
     #[serde(skip)]
     routes: timers::Routes,
     #[serde(skip)]
@@ -133,6 +136,8 @@ impl Stm32h743Bus {
             cccsr: 0,
             exticr: [0; 4],
             exti: Exti::default(),
+            timer_requests: Default::default(),
+            dma_servicing: false,
             tim: TimId::ALL.map(Tim::new),
             routes: Default::default(),
             dirty_ports: 0x7ff,
@@ -246,6 +251,15 @@ impl Stm32h743Bus {
     }
 
     pub fn sync(&mut self, now: Tick) {
+        self.sync_inner(now, true);
+    }
+
+    // Saving must not acknowledge a GPIO or EGR pulse ahead of its deadline.
+    pub(crate) fn canonicalize_state(&mut self, now: Tick) {
+        self.sync_inner(now, false);
+    }
+
+    fn sync_inner(&mut self, now: Tick, service: bool) {
         assert!(now >= self.now);
         if self.power.deep() {
             self.advance_stop(now);
@@ -263,14 +277,29 @@ impl Stm32h743Bus {
             if dma && let Some(t) = self.links.deadline() {
                 due = due.min(t);
             }
+            if let Some(t) = self.timer_requests.deadline(self.now) {
+                due = due.min(t);
+            }
+            if due > self.now {
+                for t in &self.tim {
+                    let mask = t.dma_events();
+                    if mask != 0
+                        && let Some(next) = t.event_deadline(mask)
+                    {
+                        due = due.min(next);
+                    }
+                }
+            }
             self.now = due;
             self.sync_due_links();
             self.sync_timers(due);
-            if dma || due == now {
+            if dma || due == now || self.timer_requests.pending() {
                 for u in &mut self.usart {
                     self.usart_lines_dirty |= u.sync_with_events(due);
                 }
-                self.service_dma();
+                if service {
+                    self.service_dma();
+                }
             }
             if due == now {
                 break;
@@ -494,8 +523,7 @@ impl Stm32h743Bus {
                 if let Some(msg) = self.mux.write(offset, shifted & mask, lanes) {
                     Err(msg)
                 } else {
-                    self.service_dma();
-                    Ok(())
+                    self.mux_changed((offset / 4) as usize)
                 }
             }
             Target::Fmc if self.rcc.fmc_enabled() => self.fmc.write(offset, shifted, lanes),
@@ -611,6 +639,7 @@ impl Stm32h743Bus {
         for (id, t) in TimId::ALL.into_iter().zip(&mut self.tim) {
             let (enabled, reset) = self.rcc.timer_gate(id);
             if reset {
+                self.timer_requests.reset(id as usize);
                 t.reset(self.now);
             }
             t.set_clock(enabled, self.rcc.timer_divider(id.apb2()), self.now);

@@ -130,6 +130,15 @@ fn paused_memory_copy_restore_and_request_validation() {
     ] {
         let mut b = Stm32f103Bus::new(None);
         b.write32(&(), RCC_BASE + 20, 1).unwrap();
+        // Channel 4 can also be timer-paced. Assert USART1_TX to require DR acknowledgement.
+        for (a, v) in [
+            (RCC_BASE + 24, 1 << 14),
+            (USART1_BASE + 8, 16),
+            (USART1_BASE + 12, 0x2008),
+            (USART1_BASE + 20, 128),
+        ] {
+            b.write32(&(), a, v).unwrap();
+        }
         configure(&mut b, 4, par, SRAM_BASE, 1, ccr);
         assert!(b.take_unsupported().unwrap().starts_with("unsupported:"));
     }

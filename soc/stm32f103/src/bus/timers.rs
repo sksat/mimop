@@ -43,7 +43,7 @@ impl Stm32f103Bus {
                 } else {
                     None
                 };
-                [timer.next_event(), output].into_iter().flatten()
+                [timer.next_event_with_dma(), output].into_iter().flatten()
             })
             .chain(
                 self.tim[0]
@@ -107,8 +107,11 @@ impl Stm32f103Bus {
             if prime {
                 self.tim[i].prime_input(source, level);
             } else {
-                let pulses = self.tim[i].capture_events(source, level, self.now);
+                let pulses =
+                    self.timer_requests
+                        .capture(i, &mut self.tim[i], source, level, self.now);
                 if pulses != 0 {
+                    self.events_dirty.set(true);
                     self.sample_tim = true;
                     self.adc_cc_events(i, pulses);
                 }
@@ -118,8 +121,8 @@ impl Stm32f103Bus {
 
     pub(super) fn sync_timers(&mut self) {
         self.sample_tim = true;
-        for timer in &mut self.tim {
-            timer.sync(self.now);
+        for (i, timer) in self.tim.iter_mut().enumerate() {
+            self.timer_requests.sync(i, timer, self.now);
         }
         self.invalidate_timers();
     }

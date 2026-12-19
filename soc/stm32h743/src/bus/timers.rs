@@ -92,8 +92,8 @@ impl Stm32h743Bus {
     }
     pub(super) fn sync_timers(&mut self, now: Tick) {
         self.lines_dirty = true;
-        for t in &mut self.tim {
-            t.sync(now);
+        for (i, t) in self.tim.iter_mut().enumerate() {
+            self.timer_requests.sync(i, t, now);
         }
         self.drive_timers();
         self.sample_ports();
@@ -119,7 +119,15 @@ impl Stm32h743Bus {
                 continue;
             }
             for &(p, pin, i, ch) in &self.routes.pins {
-                if p == port && self.tim[i].sample_input(ch, levels & (1 << pin) != 0, self.now) {
+                if p == port
+                    && self.timer_requests.capture(
+                        i,
+                        &mut self.tim[i],
+                        ch,
+                        levels & (1 << pin) != 0,
+                        self.now,
+                    ) != 0
+                {
                     self.deadline.set(None);
                 }
             }
@@ -142,9 +150,13 @@ impl Stm32h743Bus {
         self.deadline.set(None);
         self.lines_dirty = true;
         let i = id as usize;
-        if let Some(reason) = self.tim[i].write(offset, value, lanes, self.now) {
+        if let Some(reason) =
+            self.timer_requests
+                .write(i, &mut self.tim[i], offset, value, lanes, self.now)
+        {
             return Err(reason.trim_start_matches("unsupported: "));
         }
+
         self.drive_timers();
         if matches!(offset, tim::reg::CCER | tim::reg::CCMR1 | tim::reg::CCMR2) {
             self.prime_inputs();

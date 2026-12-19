@@ -1,11 +1,44 @@
 //! RM0433 Rev 9 §2.1 Table 3 pp.104–105, §17.3.1 Table 123 p.696.
-//! DMAMUX1 routes levels, never pulses or queued credits.
+//! Serial requests are levels. Timer requests last one DMA pass.
 use super::*;
 use essiun_st_ip::dma::{self, Dma, DmaPort, DmaPortError, DmaStart, bit, reg};
 
 pub(crate) const IRQS: [usize; 16] = [
     11, 12, 13, 14, 15, 16, 17, 47, 56, 57, 58, 59, 60, 68, 69, 70,
 ];
+// RM0433 DMAMUX1 (Rev 9 Tables 124–125), checked against
+// stm32-metapac 21 STM32H743ZI. TIM4_CH4 and TIM15_CH2 have no line.
+fn timer(request: u8) -> Option<(TimId, u8)> {
+    use TimId::*;
+    use essiun_st_ip::tim::dma_request::{CC1, UP};
+    Some(match request {
+        11..=14 => (Tim1, 1 << (request - 10)),
+        15 => (Tim1, UP),
+        18..=21 => (Tim2, 1 << (request - 17)),
+        22 => (Tim2, UP),
+        23..=26 => (Tim3, 1 << (request - 22)),
+        27 => (Tim3, UP),
+        29..=31 => (Tim4, 1 << (request - 28)),
+        32 => (Tim4, UP),
+        47..=50 => (Tim8, 1 << (request - 46)),
+        51 => (Tim8, UP),
+        55..=58 => (Tim5, 1 << (request - 54)),
+        59 => (Tim5, UP),
+        69 => (Tim6, UP),
+        70 => (Tim7, UP),
+        105 => (Tim15, CC1),
+        106 => (Tim15, UP),
+        109 => (Tim16, CC1),
+        110 => (Tim16, UP),
+        111 => (Tim17, CC1),
+        112 => (Tim17, UP),
+        _ => return None,
+    })
+}
+fn trigger_or_commutation(request: u8) -> bool {
+    matches!(request, 16 | 17 | 28 | 52 | 53 | 60 | 107 | 108)
+}
+
 const CHSEL: u32 = 7 << 25;
 
 #[derive(Clone, Copy)]
@@ -126,10 +159,9 @@ impl Stm32h743Bus {
                     self.dma[c].streams[s].cr &= !bit::CR_EN;
                     let channel = c * 8 + s;
                     let request = self.mux.selected_request(channel).unwrap_or(0);
-                    // RM0433 Rev 9 §17.3.2 Tables 124–125 pp.697–699. TIM1–4, TIM8, TIM5, TIM6/7, TIM15–17.
-                    let timer =
-                        matches!(request, 11..=32 | 47..=53 | 55..=60 | 69 | 70 | 105..=112);
-                    let reason = if timer && self.dma[c].streams[s].direction() != 2 {
+                    let reason = if trigger_or_commutation(request)
+                        && self.dma[c].streams[s].direction() != 2
+                    {
                         "unsupported: TIM DMA request".to_owned()
                     } else {
                         reason
@@ -142,22 +174,42 @@ impl Stm32h743Bus {
         }
     }
 
+    pub(super) fn mux_changed(&mut self, channel: usize) -> Result<(), &'static str> {
+        if let Some(request) = self.mux.selected_request(channel) {
+            let s = &self.dma[channel / 8].streams[channel % 8];
+            if s.enabled() && s.direction() != 2 && trigger_or_commutation(request) {
+                return Err("TIM DMA request");
+            }
+        }
+        self.service_dma();
+        Ok(())
+    }
+
     pub(crate) fn service_dma(&mut self) {
+        if self.dma_servicing {
+            return;
+        }
+        self.dma_servicing = true;
         if self.rcc.dma_clocks() != 0 {
             dma::service(self);
         }
+        self.clear_timer_requests();
         self.service_bdma();
+        self.dma_servicing = false;
     }
 
     pub(super) fn valid_dma(&self) -> bool {
         self.mux.valid_saved_state()
-            && self.dma.iter().all(|d| {
+            && self.dma.iter().enumerate().all(|(c, d)| {
                 d.valid_saved_state()
-                    && d.streams.iter().all(|s| {
+                    && d.streams.iter().enumerate().all(|(i, s)| {
                         // A circular M2M stream would never yield to the CPU.
                         s.cr & CHSEL == 0
                             && (!s.enabled()
                                 || match s.direction() {
+                                    0 | 1 if self.timer_request(c, i).is_some() => {
+                                        !self.timer_dmar(s.par)
+                                    }
                                     0 | 1 => s.cr & bit::CR_PINC == 0,
                                     2 => s.cr & (bit::CR_CIRC | bit::CR_DBM) == 0,
                                     _ => false,
@@ -169,6 +221,21 @@ impl Stm32h743Bus {
 
 impl DmaPort for Stm32h743Bus {
     const DMA1_M2M: bool = true;
+    fn timer_request(&self, c: usize, s: usize) -> Option<bool> {
+        let (id, mask) = timer(self.mux.selected_request(c * 8 + s)?)?;
+        Some(self.timer_requests.is_requested(id as usize, mask))
+    }
+    fn timer_dmar(&self, address: u32) -> bool {
+        TimId::ALL
+            .iter()
+            .any(|id| address & !3 == id.base() + crate::tim::reg::DMAR)
+    }
+    fn clear_timer_requests(&mut self) {
+        if self.timer_requests.pending() {
+            self.timer_requests.clear();
+            self.deadline.set(None);
+        }
+    }
     fn dma(&self, c: usize) -> &Dma {
         &self.dma[c]
     }
@@ -184,7 +251,8 @@ impl DmaPort for Stm32h743Bus {
     fn request(&self, c: usize, s: usize, _channel: u32, dir: u32) -> Option<bool> {
         // A live mux rewrite must never feed an unrelated PAR, even for circular DMA.
         let (reg, level) = self.route(c, s, dir)?;
-        (reg == self.dma[c].streams[s].par).then_some(level)
+        let stream = &self.dma[c].streams[s];
+        (reg == stream.par && stream.cr & bit::CR_PINC == 0).then_some(level)
     }
     fn memory_accessible(&mut self, a: u32, width: usize, write: bool) -> bool {
         match m::window(a, width as u32) {
@@ -205,8 +273,10 @@ impl DmaPort for Stm32h743Bus {
             2 => AccessWidth::HalfWord,
             _ => AccessWidth::Word,
         };
-        // Only memory and the routed data registers are reachable. Neither re-enters DMA.
-        if !dst.is_multiple_of(size as u32) {
+
+        // Timer requests can put memory on either side of the transfer.
+        let tcm = |a| matches!(m::window(a, size as u32), Some((1 | 2, _)));
+        if tcm(src) || tcm(dst) || !dst.is_multiple_of(size as u32) {
             return Err(DmaPortError);
         }
         self.read(src, width)
