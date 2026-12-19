@@ -85,6 +85,15 @@ impl Rcc {
         let mask = Self::writable_mask(off);
         let mut next = merge(old, value, lanes, mask);
         if off == reg::CR {
+            // RM0444 RCC_CR: an oscillator feeding the PLL that clocks
+            // SYSCLK cannot be stopped. (The direct HSISYS/HSE cases are
+            // not modelled yet; existing fixtures switch HSI16 off under
+            // HSISYS.)
+            match (self.regs[2] >> 3 & 7, self.regs[3] & 3) {
+                (2, 2) => next |= 1 << 8,
+                (2, 3) => next |= 1 << 16,
+                _ => {}
+            }
             if next & (1 << 8) != 0 {
                 next |= 1 << 10
             } else {

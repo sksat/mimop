@@ -173,3 +173,23 @@ fn pllsrc_requires_a_ready_input() {
         assert_eq!(r.pll_hz(), expected);
     }
 }
+
+// RM0444 RCC_CR: HSION / HSEON cannot be cleared while the oscillator
+// clocks SYSCLK through the PLL.
+#[test]
+fn oscillator_feeding_the_system_clock_stays_on() {
+    for (source, hse, enables, keep) in [
+        (2, None, 0x100, 1 << 8),
+        (3, Some(8_000_000), 0x10000, 1 << 16),
+    ] {
+        let mut r = Rcc::new(hse);
+        r.write(reg::PLLCFGR, 0x3303_0800 | source, !0);
+        r.write(reg::CR, (1 << 24) | enables, !0);
+        r.write(reg::CFGR, 2, !0);
+        assert_eq!(r.read(reg::CFGR) >> 3 & 7, 2, "PLLSRC={source}");
+        r.write(reg::CR, 1 << 24, !0);
+        assert_ne!(r.read(reg::CR) & keep, 0, "PLLSRC={source}");
+        assert_ne!(r.read(reg::CR) & (1 << 25), 0, "PLLSRC={source}");
+        assert!(r.pll_hz().is_some());
+    }
+}
