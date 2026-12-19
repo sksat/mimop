@@ -1,4 +1,5 @@
 use essiun_core::board::MmioPolicy;
+use essiun_core::bus_device::BusDeviceSpec;
 use essiun_rp_common::errata::{Rp2040Stepping, Rp2350Stepping, Stepping};
 
 #[derive(Clone)]
@@ -10,6 +11,7 @@ pub(crate) enum WebBootRom {
 #[derive(Clone, Default)]
 pub(crate) struct SessionConfig {
     pub mmio: MmioPolicy,
+    pub devices: Vec<BusDeviceSpec>,
     pub boot_rom: Option<WebBootRom>,
 }
 

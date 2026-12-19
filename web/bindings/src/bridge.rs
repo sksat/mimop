@@ -14,6 +14,7 @@ use essiun_blue_pill::BluePillSystem;
 use essiun_core::board::{BoardControl, BoardSystem, LedStates, MmioPolicy, UartRxAccept};
 use essiun_core::board_io::BoardInput;
 use essiun_core::board_io::BoardSignals;
+use essiun_core::bus_device::{BusDeviceSpec, MAX_BUS_DEVICES};
 use essiun_core::defmt_bridge::DefmtDecoder;
 use essiun_core::rtt_poller::{RttCapability, RttMemory, RttPoller, RttPollerConfig, RttScanRange};
 use essiun_core::state::{SaveState, StateCodec, firmware_fingerprint, peek_state_header};
@@ -21,6 +22,7 @@ use essiun_nucleo_f411re::NucleoF411reSystem;
 use essiun_nucleo_f446re::NucleoF446reSystem;
 use essiun_nucleo_g071rb::NucleoG071rbSystem;
 use essiun_nucleo_h743zi2::NucleoH743zi2System;
+use essiun_nucleo_l476rg::NucleoL476rgSystem;
 use essiun_rp_common::errata::{ChipVariant, ErrataConfig};
 use essiun_rp_pico::PicoSystem;
 use essiun_rp_pico2::Pico2System;
@@ -56,6 +58,7 @@ web_fingerprint!(
     NucleoF446reSystem,
     NucleoG071rbSystem,
     NucleoH743zi2System,
+    NucleoL476rgSystem,
     BluePillSystem
 );
 
@@ -101,6 +104,11 @@ impl WebBootState for NucleoG071rbSystem {
     }
 }
 impl WebBootState for NucleoH743zi2System {
+    fn web_boot_rom(&self) -> Option<WebBootRom> {
+        None
+    }
+}
+impl WebBootState for NucleoL476rgSystem {
     fn web_boot_rom(&self) -> Option<WebBootRom> {
         None
     }
@@ -294,10 +302,11 @@ impl WebSystem {
             "nucleo-f446re" => Box::new(NucleoF446reSystem::new()),
             "nucleo-h743zi2" => Box::new(NucleoH743zi2System::new()),
             "nucleo-g071rb" => Box::new(NucleoG071rbSystem::new()),
+            "nucleo-l476rg" => Box::new(NucleoL476rgSystem::new()),
             "blue-pill" => Box::new(BluePillSystem::new()),
             _ => {
                 return Err(format!(
-                    "unknown board: \"{name}\". supported boards: \"pico\", \"pico2\", \"xiao-rp2040\", \"xiao-rp2350\", \"arduino-uno\", \"nucleo-f411re\", \"nucleo-f446re\", \"nucleo-g071rb\", \"nucleo-h743zi2\", \"blue-pill\""
+                    "unknown board: \"{name}\". supported boards: \"pico\", \"pico2\", \"xiao-rp2040\", \"xiao-rp2350\", \"arduino-uno\", \"nucleo-f411re\", \"nucleo-f446re\", \"nucleo-g071rb\", \"nucleo-l476rg\", \"nucleo-h743zi2\", \"blue-pill\""
                 ));
             }
         };
@@ -310,14 +319,16 @@ impl WebSystem {
     /// Arduino UNO).
     pub fn load_elf(&mut self, data: &[u8]) -> Result<(), String> {
         let mut target = Self::create(&self.name, &self.config)?;
-        if let Err(error) = target.load_firmware(data) {
+        let result = target.load_firmware(data).map(|_| ());
+        if result.is_ok() {
+            target.set_web_fingerprint(Some(firmware_fingerprint(data)));
+        } else {
             // A rejected image leaves the session at a clean reset point.
-            self.board = Self::create(&self.name, &self.config)?;
-            return Err(error.to_string());
+            target = Self::create(&self.name, &self.config)?;
         }
-        target.set_web_fingerprint(Some(firmware_fingerprint(data)));
+        Self::attach_devices(target.as_mut(), &self.config.devices)?;
         self.board = target;
-        Ok(())
+        result
     }
 
     pub fn save_state(&self, compressed: bool) -> Result<Vec<u8>, String> {
@@ -364,6 +375,11 @@ impl WebSystem {
             self.config.mmio = mmio;
         }
         self.config.boot_rom = target.web_boot_rom();
+        self.config.devices = target
+            .bus_devices()
+            .into_iter()
+            .map(|device| device.spec)
+            .collect();
         self.board = target;
         Ok(())
     }
@@ -425,6 +441,54 @@ impl WebSystem {
         Ok(())
     }
 
+    pub fn bus_device_support(&self) -> bool {
+        self.board.bus_device_support()
+    }
+
+    fn attach_devices(board: &mut dyn WebBoard, devices: &[BusDeviceSpec]) -> Result<(), String> {
+        for spec in devices {
+            board
+                .attach_bus_device(spec)
+                .map_err(|e| format!("device {spec}: {e}"))?;
+        }
+        Ok(())
+    }
+
+    pub fn set_bus_devices(&mut self, specs: &str) -> Result<(), String> {
+        let mut devices = Vec::new();
+        for (index, line) in specs.lines().enumerate() {
+            if line.trim().is_empty() {
+                continue;
+            }
+            if devices.len() == MAX_BUS_DEVICES {
+                return Err(format!("at most {MAX_BUS_DEVICES} bus devices allowed"));
+            }
+            devices.push(
+                line.parse::<BusDeviceSpec>()
+                    .map_err(|e| format!("line {}: {e}", index + 1))?,
+            );
+        }
+        if !devices.is_empty() && !self.bus_device_support() {
+            return Err(format!("{} does not support bus devices", self.name));
+        }
+        let mut target = Self::create(&self.name, &self.config)?;
+        Self::attach_devices(target.as_mut(), &devices)?;
+        self.config.devices = devices;
+        Ok(())
+    }
+
+    pub fn bus_devices_json(&self) -> String {
+        let mut json = String::from("[");
+        for (index, device) in self.board.bus_devices().iter().enumerate() {
+            if index != 0 {
+                json.push(',');
+            }
+            json.push_str(&device.to_json());
+        }
+        json.push(']');
+        json
+    }
+
     pub fn boot_info_json(&self) -> String {
         match self.board.web_boot_rom() {
             Some(rom) => format!("{{\"mode\":\"rom-flash\",{}", &rom.to_json()[1..]),
@@ -447,7 +511,15 @@ impl WebSystem {
             .boot_rom
             .as_ref()
             .map_or_else(|| "null".to_owned(), WebBootRom::to_json);
-        format!("{{\"mmio\":\"{mmio}\",\"bootRom\":{rom}}}")
+        let mut json = format!("{{\"mmio\":\"{mmio}\",\"bootRom\":{rom},\"devices\":[");
+        for (index, spec) in self.config.devices.iter().enumerate() {
+            if index != 0 {
+                json.push(',');
+            }
+            push_json_string(&mut json, &spec.to_string());
+        }
+        json.push_str("]}");
+        json
     }
 
     pub fn lenient_mmio_warning_count(&self) -> usize {
@@ -1035,7 +1107,7 @@ mod tests {
         assert!(web.lenient_mmio_warnings_json(0).contains("4006c000"));
     }
 
-    fn check_stm32_warning(board: &str, address: u32) {
+    fn stm32_elf() -> Vec<u8> {
         let mut elf = flash_elf();
         let flash = 0x0800_0000u32;
         for offset in [60, 64] {
@@ -1045,6 +1117,102 @@ mod tests {
             elf[offset..offset + 4].copy_from_slice(&(flash + 9).to_le_bytes());
         }
         elf[84..88].copy_from_slice(&0x2000_5000u32.to_le_bytes());
+        elf[92..94].copy_from_slice(&0xe7feu16.to_le_bytes());
+        elf
+    }
+
+    const EEPROM: &str = "24c02@0x50,scl=PB8,sda=PB9";
+    const SPI: &str = "spi-loopback,sck=PA5,mosi=PA7,miso=PA6,cs=PA0";
+
+    #[test]
+    fn bus_devices_require_board_support_unless_empty() {
+        let mut web = WebSystem::new("pico").unwrap();
+        assert!(!web.bus_device_support());
+        assert!(web.set_bus_devices(EEPROM).is_err());
+        web.set_bus_devices(" \n\t").unwrap();
+        assert_eq!(web.bus_devices_json(), "[]");
+    }
+
+    #[test]
+    fn bus_devices_validate_before_replacing_config() {
+        let mut web = WebSystem::new("nucleo-f411re").unwrap();
+        assert!(web.bus_device_support());
+        web.set_bus_devices(SPI).unwrap();
+        let before = web.config_json();
+        for (input, expected) in [
+            (
+                format!("{EEPROM}\n \ninvalid"),
+                "line 3: unknown device model",
+            ),
+            (format!("{EEPROM}\n{EEPROM}"), "duplicate address"),
+            ("spi-regs,sck=PB3,miso=PB4,mosi=PB5".into(), "ambiguous"),
+            ("24c02,scl=PB8,sda=PZ9".into(), "unknown or unbonded pin"),
+            (
+                format!("{EEPROM}\n").repeat(essiun_core::bus_device::MAX_BUS_DEVICES + 1),
+                "at most",
+            ),
+        ] {
+            let error = web.set_bus_devices(&input).unwrap_err();
+            assert!(error.contains(expected), "{error}");
+            assert_eq!(web.config_json(), before);
+        }
+    }
+
+    #[test]
+    fn bus_devices_apply_on_load_reload_and_rejected_image() {
+        let mut web = WebSystem::new("nucleo-f411re").unwrap();
+        web.set_bus_devices(&format!("24c02,sda=pb9,scl=pb8\n\n{SPI}"))
+            .unwrap();
+        assert_eq!(web.bus_devices_json(), "[]");
+        let config: serde_json::Value = serde_json::from_str(&web.config_json()).unwrap();
+        assert_eq!(config["devices"], serde_json::json!([EEPROM, SPI]));
+        let elf = stm32_elf();
+        for image in [&elf[..], &elf[..], &[]] {
+            assert_eq!(web.load_elf(image).is_ok(), !image.is_empty());
+            let live: serde_json::Value = serde_json::from_str(&web.bus_devices_json()).unwrap();
+            assert_eq!(live.as_array().unwrap().len(), 2);
+            assert_eq!(
+                live[0],
+                serde_json::json!({"index":0,"spec":EEPROM,"instance":"I2C1","routed":false,"selected":null})
+            );
+            assert_eq!(live[1]["spec"], SPI);
+            assert_eq!(live[1]["instance"], "SPI1");
+            assert!(live[1]["selected"].is_boolean());
+        }
+        web.set_bus_devices("").unwrap();
+        assert_ne!(web.bus_devices_json(), "[]");
+        web.load_elf(&elf).unwrap();
+        assert_eq!(web.bus_devices_json(), "[]");
+    }
+
+    #[test]
+    fn bus_devices_restore_replaces_session_wiring() {
+        let elf = stm32_elf();
+        let mut source = WebSystem::new("nucleo-f411re").unwrap();
+        source.set_bus_devices(EEPROM).unwrap();
+        source.load_elf(&elf).unwrap();
+        let state = source.save_state(false).unwrap();
+        let mut target = WebSystem::new("nucleo-f411re").unwrap();
+        target.set_bus_devices(SPI).unwrap();
+        target.load_elf(&elf).unwrap();
+        target.restore_state(&state).unwrap();
+        assert_eq!(target.config_json(), source.config_json());
+        assert_eq!(target.bus_devices_json(), source.bus_devices_json());
+        target.load_elf(&elf).unwrap();
+        assert_eq!(target.bus_devices_json(), source.bus_devices_json());
+    }
+
+    #[test]
+    fn bus_devices_config_escapes_spec_strings() {
+        let mut web = WebSystem::new("nucleo-f411re").unwrap();
+        let spec = r#"24c02@0x50,scl=P"\B8,sda=PB9"#;
+        web.config.devices.push(spec.parse().unwrap());
+        let config: serde_json::Value = serde_json::from_str(&web.config_json()).unwrap();
+        assert_eq!(config["devices"], serde_json::json!([spec]));
+    }
+
+    fn check_stm32_warning(board: &str, address: u32) {
+        let mut elf = stm32_elf();
         elf[92..98].copy_from_slice(&[0x01, 0x49, 0x08, 0x60, 0xfe, 0xe7]);
         elf[100..104].copy_from_slice(&address.to_le_bytes());
         let mut web = WebSystem::new(board).unwrap();
@@ -1230,6 +1398,7 @@ mod tests {
             "nucleo-f411re",
             "nucleo-f446re",
             "nucleo-g071rb",
+            "nucleo-l476rg",
             "nucleo-h743zi2",
             "blue-pill",
         ] {
@@ -1239,6 +1408,7 @@ mod tests {
                 "blue-pill" => BLUE_PILL_HELLO_ELF.as_ref(),
                 "nucleo-f411re" => NUCLEO_HELLO_ELF.as_ref(),
                 "nucleo-f446re" => F446_HELLO_ELF.as_ref(),
+                "nucleo-l476rg" => L476_HELLO_ELF.as_ref(),
                 "nucleo-g071rb" => G071_HELLO_ELF.as_ref(),
                 "nucleo-h743zi2" => H743_HELLO_ELF.as_ref(),
                 _ => None,
@@ -1396,6 +1566,7 @@ mod tests {
             ("nucleo-f411re", u64::MAX, true),
             ("nucleo-f446re", u64::MAX, true),
             ("nucleo-g071rb", u64::MAX, true),
+            ("nucleo-l476rg", 0x0004_ffff_ffff_ffff, true),
             ("nucleo-h743zi2", u64::MAX, true),
             ("blue-pill", 0x0003_e000_ffff_ffff, true),
         ] {
@@ -1448,6 +1619,7 @@ mod tests {
             ("nucleo-f411re", 0xffff, 3300),
             ("nucleo-f446re", 0xffff, 3300),
             ("nucleo-g071rb", 0x7_8fff, 3300),
+            ("nucleo-l476rg", 0x1_fffe, 3300),
             ("nucleo-h743zi2", 0, 3300),
             ("blue-pill", 0x03ff, 3300),
         ] {
@@ -1512,6 +1684,7 @@ mod tests {
             "nucleo-f411re",
             "nucleo-f446re",
             "nucleo-g071rb",
+            "nucleo-l476rg",
             "blue-pill",
         ] {
             assert!(
@@ -1524,6 +1697,7 @@ mod tests {
             "nucleo-f411re",
             "nucleo-f446re",
             "nucleo-g071rb",
+            "nucleo-l476rg",
             "nucleo-h743zi2",
         ] {
             let mut sys = WebSystem::new(name).unwrap();
@@ -1900,6 +2074,7 @@ mod tests {
             "nucleo-f411re",
             "nucleo-f446re",
             "nucleo-g071rb",
+            "nucleo-l476rg",
             "nucleo-h743zi2",
             "blue-pill",
         ] {
@@ -1943,6 +2118,13 @@ mod tests {
     static G071_HELLO_ELF: LazyLock<Option<Vec<u8>>> = LazyLock::new(|| {
         firmware::build_m0plus_asm(
             concat!(env!("CARGO_MANIFEST_DIR"), "/../../board/nucleo-g071rb"),
+            "hello",
+        )
+    });
+
+    static L476_HELLO_ELF: LazyLock<Option<Vec<u8>>> = LazyLock::new(|| {
+        firmware::build_l476_asm(
+            concat!(env!("CARGO_MANIFEST_DIR"), "/../../board/nucleo-l476rg"),
             "hello",
         )
     });
@@ -2264,6 +2446,7 @@ mod tests {
             "nucleo-f411re",
             "nucleo-f446re",
             "nucleo-g071rb",
+            "nucleo-l476rg",
             "nucleo-h743zi2",
         ] {
             let sys = WebSystem::new(name).unwrap();
@@ -2299,6 +2482,7 @@ mod tests {
             "nucleo-f411re",
             "nucleo-f446re",
             "nucleo-g071rb",
+            "nucleo-l476rg",
             "nucleo-h743zi2",
             "blue-pill",
         ] {
@@ -2361,6 +2545,7 @@ mod tests {
             "nucleo-f411re",
             "nucleo-f446re",
             "nucleo-g071rb",
+            "nucleo-l476rg",
             "nucleo-h743zi2",
             "blue-pill",
         ] {
@@ -2473,6 +2658,7 @@ mod tests {
             "nucleo-f411re",
             "nucleo-f446re",
             "nucleo-g071rb",
+            "nucleo-l476rg",
             "nucleo-h743zi2",
             "blue-pill",
         ] {

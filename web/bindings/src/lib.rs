@@ -110,7 +110,7 @@ impl EmulatorBridge {
     ///
     /// Accepted board names: `"pico"`, `"pico2"`, `"xiao-rp2040"`,
     /// `"xiao-rp2350"`, `"arduino-uno"`, `"nucleo-f411re"`, `"nucleo-f446re"`,
-    /// `"nucleo-g071rb"`, `"nucleo-h743zi2"`, `"blue-pill"`.
+    /// `"nucleo-g071rb"`, `"nucleo-l476rg"`, `"nucleo-h743zi2"`, `"blue-pill"`.
     #[wasm_bindgen(constructor)]
     pub fn new(board: &str) -> Result<EmulatorBridge, JsValue> {
         console_error_panic_hook::set_once();
@@ -199,6 +199,24 @@ impl EmulatorBridge {
         self.system
             .set_mmio_policy(policy)
             .map_err(|e| input_js_error(&e))
+    }
+
+    pub fn bus_device_support(&self) -> bool {
+        self.system.bus_device_support()
+    }
+
+    pub fn set_bus_devices(&mut self, specs: &str) -> Result<(), JsValue> {
+        #[cfg(feature = "scenario")]
+        if self.scenario.active() {
+            return Err(input_js_error("scenario is running"));
+        }
+        self.system
+            .set_bus_devices(specs)
+            .map_err(|e| input_js_error(&e))
+    }
+
+    pub fn bus_devices_json(&self) -> String {
+        self.system.bus_devices_json()
     }
 
     pub fn boot_info_json(&self) -> String {
@@ -875,6 +893,7 @@ mod tests {
             "nucleo-f411re",
             "nucleo-f446re",
             "nucleo-g071rb",
+            "nucleo-l476rg",
             "nucleo-h743zi2",
         ] {
             let mut bridge = EmulatorBridge::new(name).unwrap();
