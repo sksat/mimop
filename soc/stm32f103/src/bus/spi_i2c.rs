@@ -1,8 +1,9 @@
 //! Instance connections bypass AF routing. CS follows the pad level; a released CS is inactive.
 use super::*;
 use crate::{
-    i2c::{self, I2c, I2cDeviceModel, I2cId, I2cPort},
-    spi::{self, Spi, SpiDeviceModel, SpiId, SpiPort},
+    gpio::{Pad, pad_key},
+    i2c::{self, I2c, I2cDeviceModel, I2cId, I2cPort, I2cRoute},
+    spi::{self, Spi, SpiDeviceModel, SpiId, SpiLinks, SpiPads, SpiPort, SpiRoute},
 };
 use essiun_core::state::{RestoreState, StateError};
 
@@ -66,6 +67,8 @@ pub(super) struct Devices {
     #[serde(skip)]
     pub(super) irq_dirty: bool,
     #[serde(skip)]
+    has_routes: bool,
+    #[serde(skip)]
     cs: essiun_st_ip::spi_cs::ChipSelects,
     spi_ports: [SpiPort; 2],
     i2c_ports: [I2cPort; 2],
@@ -77,6 +80,7 @@ impl Devices {
             i2c: I2cId::ALL.map(I2cId::controller),
             deadline: None,
             irq_dirty: true,
+            has_routes: false,
             cs: Default::default(),
             spi_ports: Default::default(),
             i2c_ports: Default::default(),
@@ -84,6 +88,8 @@ impl Devices {
     }
     pub(super) fn rebuild_caches(&mut self) {
         self.refresh_deadline();
+        self.has_routes = self.spi_ports.iter().any(SpiPort::has_routes)
+            || self.i2c_ports.iter().any(I2cPort::has_routes);
         self.cs.rebuild(&self.spi_ports);
     }
     pub(super) fn validate(&self) -> Result<(), StateError> {
@@ -158,23 +164,123 @@ impl Stm32f103Bus {
         model: SpiDeviceModel,
         cs: Option<(PortId, usize)>,
     ) -> usize {
-        let key = cs.map(|(port, pin)| {
-            assert!(pin < 16);
-            (port.index() * 16 + pin) as u16
-        });
-        let n = self.devices.spi_ports[id.index()].attach(model, key);
+        self.attach_spi(id, model, cs, None)
+    }
+    pub fn attach_spi_device_routed(
+        &mut self,
+        id: SpiId,
+        model: SpiDeviceModel,
+        cs: Option<Pad>,
+        (sck, mosi, miso): SpiPads,
+    ) -> usize {
+        let route = SpiRoute {
+            sck: pad_key(sck),
+            mosi: mosi.map(pad_key),
+            miso: miso.map(pad_key),
+        };
+        self.attach_spi(id, model, cs, Some(route))
+    }
+
+    fn attach_spi(
+        &mut self,
+        id: SpiId,
+        model: SpiDeviceModel,
+        cs: Option<Pad>,
+        route: Option<SpiRoute>,
+    ) -> usize {
+        let key = cs.map(pad_key);
+        let port = &mut self.devices.spi_ports[id.index()];
+        let i = if let Some(r) = route {
+            port.attach_routed(model, key, r)
+        } else {
+            port.attach(model, key)
+        };
+        self.devices.has_routes |= route.is_some();
         if let Some((port, _)) = cs {
             self.devices.cs.rebuild(&self.devices.spi_ports);
             self.refresh_cs(port.index());
         }
-        n
+        if route.is_some() {
+            self.refresh_links();
+        }
+        i
     }
-    pub fn spi_port(&self, id: SpiId) -> &SpiPort {
-        &self.devices.spi_ports[id.index()]
-    }
-    /// Instance connection bypasses SCL/SDA pad checks.
     pub fn attach_i2c_device(&mut self, id: I2cId, model: I2cDeviceModel) -> usize {
         self.devices.i2c_ports[id.index()].attach(model)
+    }
+    pub fn attach_i2c_device_routed(
+        &mut self,
+        id: I2cId,
+        model: I2cDeviceModel,
+        (scl, sda): (Pad, Pad),
+    ) -> usize {
+        let n = self.devices.i2c_ports[id.index()].attach_routed(
+            model,
+            I2cRoute {
+                scl: pad_key(scl),
+                sda: pad_key(sda),
+            },
+        );
+        self.devices.has_routes = true;
+        self.refresh_links();
+        n
+    }
+
+    pub(super) fn reroute_ports(&mut self) {
+        if !self.devices.has_routes {
+            return;
+        }
+        // A frame ending on this tick still sees the preceding mux configuration.
+        for id in Instance::ALL {
+            let routed = match id {
+                Instance::Spi(id) => self.spi_port(id).has_routes(),
+                Instance::I2c(id) => self.i2c_port(id).has_routes(),
+            };
+            if routed {
+                self.sync_instance(id);
+            }
+        }
+        self.devices.refresh_deadline();
+        self.refresh_links();
+    }
+
+    pub(super) fn refresh_links(&mut self) {
+        if !self.devices.has_routes {
+            return;
+        }
+        use essiun_core::bus_device::BusSignal::*;
+        let linked = |id: usize, key: u16, signal| {
+            let (index, pin) = (usize::from(key) / 16, usize::from(key) % 16);
+            let Some(gpio) = self.gpio.get(index) else {
+                return false;
+            };
+            crate::af::bus_linked(
+                &self.afio,
+                PortId::ALL[index],
+                pin,
+                gpio.pin_mode(pin),
+                signal,
+                id as u8 + 1,
+            )
+        };
+        for (i, port) in self.devices.spi_ports.iter_mut().enumerate() {
+            if port.has_routes() {
+                port.refresh_links(|r| SpiLinks {
+                    sck: linked(i, r.sck, Sck),
+                    mosi: r.mosi.is_some_and(|k| linked(i, k, Mosi)),
+                    miso: r.miso.is_some_and(|k| linked(i, k, Miso)),
+                });
+            }
+        }
+        for (i, port) in self.devices.i2c_ports.iter_mut().enumerate() {
+            if port.has_routes() {
+                port.refresh_links(|r| linked(i, r.scl, Scl) && linked(i, r.sda, Sda));
+            }
+        }
+    }
+
+    pub fn spi_port(&self, id: SpiId) -> &SpiPort {
+        &self.devices.spi_ports[id.index()]
     }
     pub fn i2c_port(&self, id: I2cId) -> &I2cPort {
         &self.devices.i2c_ports[id.index()]
@@ -182,7 +288,8 @@ impl Stm32f103Bus {
     pub(super) fn inherit_devices(&mut self, old: &mut Self) {
         self.devices.spi_ports = std::mem::take(&mut old.devices.spi_ports);
         self.devices.i2c_ports = std::mem::take(&mut old.devices.i2c_ports);
-        self.devices.cs.rebuild(&self.devices.spi_ports);
+        self.devices.rebuild_caches();
+        self.reroute_ports();
         for p in PortId::ALL {
             self.refresh_cs(p.index());
         }

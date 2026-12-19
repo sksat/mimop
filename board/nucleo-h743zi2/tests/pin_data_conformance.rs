@@ -160,3 +160,66 @@ fn spi_nss_routes_match_package_and_alternate_functions() {
     }
     assert!(expected.is_empty(), "missing NSS routes {expected:?}");
 }
+
+#[test]
+fn bus_signals_and_af_numbers_match_xml() {
+    let Some(xml) = source("mcu/STM32H743ZITx.xml") else {
+        return;
+    };
+    let doc = Document::parse(&xml).unwrap();
+    let modes = source("mcu/IP/GPIO-STM32H747_gpio_v1_0_Modes.xml").unwrap();
+    let modes = Document::parse(&modes).unwrap();
+    let mut afs = BTreeMap::new();
+    for pin in modes.descendants().filter(|p| p.has_tag_name("GPIO_Pin")) {
+        let Some(pad) = gpio_name(pin.attribute("Name").unwrap()) else {
+            continue;
+        };
+        for sig in pin.children().filter(|s| s.has_tag_name("PinSignal")) {
+            if let Some(value) = sig
+                .descendants()
+                .find(|v| v.has_tag_name("PossibleValue"))
+                .and_then(|v| v.text())
+                .and_then(|s| s.strip_prefix("GPIO_AF"))
+            {
+                afs.insert(
+                    (pad.clone(), sig.attribute("Name").unwrap()),
+                    value.split('_').next().unwrap().parse::<u32>().unwrap(),
+                );
+            }
+        }
+    }
+    let mut expected = BTreeSet::new();
+    for pin in doc.descendants().filter(|p| p.has_tag_name("Pin")) {
+        for name in pin.children().filter_map(|s| s.attribute("Name")) {
+            if (name.starts_with("SPI")
+                && matches!(name.split_once('_'), Some((_, "SCK" | "MISO" | "MOSI"))))
+                || (name.starts_with("I2C")
+                    && matches!(name.split_once('_'), Some((_, "SCL" | "SDA"))))
+            {
+                let pad = gpio_name(pin.attribute("Name").unwrap()).unwrap();
+                expected.insert((pad.clone(), name.to_owned(), afs[&(pad, name)]));
+            }
+        }
+    }
+
+    use essiun_core::bus_device::BusSignal::*;
+    let mut bus = BTreeSet::new();
+    for port in PortId::ALL {
+        for pin in 0..16 {
+            for (kind, signals, count) in [
+                ("SPI", &[Sck, Miso, Mosi][..], 6),
+                ("I2C", &[Scl, Sda][..], 4),
+            ] {
+                for &signal in signals {
+                    for n in 1..=count {
+                        if let Some(af) = essiun_stm32h743::af::bus_af(port, pin, signal, n) {
+                            let name = format!("{kind}{n}_{signal:?}").to_ascii_uppercase();
+                            bus.insert((format!("P{port:?}{pin}"), name, af));
+                        }
+                    }
+                }
+            }
+        }
+    }
+    assert_eq!(bus, expected);
+}

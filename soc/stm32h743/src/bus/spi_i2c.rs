@@ -1,9 +1,10 @@
-//! Data connections bypass the alternate-function mux. CS observes pad levels.
+//! Instance connections bypass the alternate-function mux. CS observes pad levels.
 use super::*;
 use crate::nvic::Nvic;
 use crate::{
-    i2c::{I2c, I2cDeviceModel, I2cPort},
-    spi::{Spi, SpiDeviceModel, SpiPort},
+    gpio::{Pad, pad_key},
+    i2c::{I2c, I2cDeviceModel, I2cPort, I2cRoute},
+    spi::{Spi, SpiDeviceModel, SpiLinks, SpiPads, SpiPort, SpiRoute},
 };
 use essiun_core::state::{RestoreState, StateError};
 
@@ -13,6 +14,8 @@ pub(super) struct Links {
     pub(super) i2c: [I2c; 4],
     #[serde(skip)]
     deadline: Option<Tick>,
+    #[serde(skip)]
+    pub(super) has_routes: bool,
     #[serde(skip)]
     cs: essiun_st_ip::spi_cs::ChipSelects,
     spi_ports: [SpiPort; 6],
@@ -24,6 +27,7 @@ impl Links {
             spi: SpiId::ALL.map(Spi::new),
             i2c: Default::default(),
             deadline: None,
+            has_routes: false,
             cs: Default::default(),
             spi_ports: Default::default(),
             i2c_ports: Default::default(),
@@ -32,7 +36,7 @@ impl Links {
     pub(super) fn inherit_ports(&mut self, old: &mut Self) {
         self.spi_ports = std::mem::take(&mut old.spi_ports);
         self.i2c_ports = std::mem::take(&mut old.i2c_ports);
-        self.rebuild_cs();
+        self.rebuild_port_caches();
     }
     pub(super) fn refresh_deadline(&mut self) {
         self.deadline = self.earliest_phase();
@@ -47,19 +51,23 @@ impl Links {
     pub(super) fn deadline(&self) -> Option<Tick> {
         self.deadline
     }
-    fn rebuild_cs(&mut self) {
+    fn rebuild_port_caches(&mut self) {
+        self.has_routes = self.spi_ports.iter().any(SpiPort::has_routes)
+            || self.i2c_ports.iter().any(I2cPort::has_routes);
         self.cs.rebuild(&self.spi_ports);
     }
 }
 impl Stm32h743Bus {
     pub(crate) fn rebuild_links(&mut self) {
-        self.links.rebuild_cs();
+        self.links.rebuild_port_caches();
+        self.refresh_links();
         self.links.refresh_deadline();
         self.links_dirty = true;
         self.deadline.set(None);
     }
     pub(crate) fn inherit_ports(&mut self, old: &mut Self) {
         self.links.inherit_ports(&mut old.links);
+        self.reroute_ports();
         self.dirty_ports = 0x7ff;
         self.sample_ports();
     }
@@ -76,23 +84,109 @@ impl Stm32h743Bus {
         model: SpiDeviceModel,
         cs: Option<(PortId, usize)>,
     ) -> usize {
-        let key = cs.map(|(p, pin)| {
-            assert!(pin < 16);
-            (p as usize * 16 + pin) as u16
-        });
-        let i = self.links.spi_ports[id.index()].attach(model, key);
-        self.links.rebuild_cs();
+        self.attach_spi(id, model, cs, None)
+    }
+    pub fn attach_spi_device_routed(
+        &mut self,
+        id: SpiId,
+        model: SpiDeviceModel,
+        cs: Option<Pad>,
+        (sck, mosi, miso): SpiPads,
+    ) -> usize {
+        let route = SpiRoute {
+            sck: pad_key(sck),
+            mosi: mosi.map(pad_key),
+            miso: miso.map(pad_key),
+        };
+        self.attach_spi(id, model, cs, Some(route))
+    }
+
+    fn attach_spi(
+        &mut self,
+        id: SpiId,
+        model: SpiDeviceModel,
+        cs: Option<Pad>,
+        route: Option<SpiRoute>,
+    ) -> usize {
+        let key = cs.map(pad_key);
+        let port = &mut self.links.spi_ports[id.index()];
+        let i = if let Some(r) = route {
+            port.attach_routed(model, key, r)
+        } else {
+            port.attach(model, key)
+        };
+        self.links.rebuild_port_caches();
         if let Some((port, _)) = cs {
             let i = port as usize;
             self.links
                 .cs
                 .publish(&mut self.links.spi_ports, i, self.gpio[i].cs_levels());
         }
+
+        if route.is_some() {
+            self.refresh_links();
+        }
         i
     }
     pub fn attach_i2c_device(&mut self, id: I2cId, model: I2cDeviceModel) -> usize {
         self.links.i2c_ports[id.index()].attach(model)
     }
+    pub fn attach_i2c_device_routed(
+        &mut self,
+        id: I2cId,
+        model: I2cDeviceModel,
+        (scl, sda): (Pad, Pad),
+    ) -> usize {
+        let n = self.links.i2c_ports[id.index()].attach_routed(
+            model,
+            I2cRoute {
+                scl: pad_key(scl),
+                sda: pad_key(sda),
+            },
+        );
+        self.links.has_routes = true;
+        self.refresh_links();
+        n
+    }
+
+    pub(super) fn reroute_ports(&mut self) {
+        if !self.links.has_routes {
+            return;
+        }
+        // A frame ending on this tick still sees the preceding mux configuration.
+        self.sync_due_links();
+        self.refresh_links();
+    }
+
+    pub(super) fn refresh_links(&mut self) {
+        if !self.links.has_routes {
+            return;
+        }
+        use essiun_core::bus_device::BusSignal::*;
+        let linked = |id: usize, key: u16, signal| {
+            let (index, pin) = (usize::from(key) / 16, usize::from(key) % 16);
+            let Some(gpio) = self.gpio.get(index) else {
+                return false;
+            };
+            crate::af::bus_af(PortId::ALL[index], pin, signal, id as u8 + 1)
+                .is_some_and(|af| Self::pad_alternate(gpio, pin, af))
+        };
+        for (i, port) in self.links.spi_ports.iter_mut().enumerate() {
+            if port.has_routes() {
+                port.refresh_links(|r| SpiLinks {
+                    sck: linked(i, r.sck, Sck),
+                    mosi: r.mosi.is_some_and(|k| linked(i, k, Mosi)),
+                    miso: r.miso.is_some_and(|k| linked(i, k, Miso)),
+                });
+            }
+        }
+        for (i, port) in self.links.i2c_ports.iter_mut().enumerate() {
+            if port.has_routes() {
+                port.refresh_links(|r| linked(i, r.scl, Scl) && linked(i, r.sda, Sda));
+            }
+        }
+    }
+
     pub(super) fn refresh_cs(&mut self, port: usize) {
         if self.links.cs.mask(port) != 0 {
             let levels = self.gpio[port].cs_levels();

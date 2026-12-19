@@ -15,6 +15,7 @@
 //! | Ports 1 and 2 use USART2 PA2/PA3 and USART3 PB10/PB11 (TX/RX) | DS5319 Table 5 and RM0008 §9.3 default routing |
 pub mod state;
 
+mod devices;
 use essiun_core::assert_dsl::MemWidth;
 use essiun_core::board::{
     BoardControl, BoardSystem, FaultPolicy, GpioSnapshot, LedStates, LoadResult, UartRxAccept,
@@ -22,8 +23,10 @@ use essiun_core::board::{
 use essiun_core::board_io::{
     BoardInput, BoardSignals, GpioDrive, InputCapabilities, InputError, UartLineConfig, UartParity,
 };
+use essiun_core::bus_device::{BusDeviceInfo, BusDeviceSpec};
 use essiun_core::rtt_poller::{RttCapability, RttMemory, RttScanRange};
 use essiun_core::time::Tick;
+use essiun_stm32f103::PinWiring;
 use essiun_stm32f103::gpio::{PinDrive, PinMode, PortId, reg as gpio_reg};
 use essiun_stm32f103::system::Stm32f103System;
 use essiun_stm32f103::usart::{UsartId, bit as usart_bit, reg as usart_reg};
@@ -97,6 +100,7 @@ fn bonded(pin: u8) -> bool {
 
 /// STM32F103C8 with the Blue Pill crystal, LED and header connections.
 pub struct BluePillSystem {
+    devices: Vec<(BusDeviceSpec, u8)>,
     system: Stm32f103System,
     host_drive: GpioDrive,
     host_adc: [Option<u32>; 10],
@@ -138,6 +142,7 @@ impl BluePillSystem {
     /// Construct a reset board with all host inputs released.
     pub fn new() -> Self {
         Self {
+            devices: Vec::new(),
             system: Stm32f103System::new(Some(HSE_HZ)),
             host_drive: GpioDrive::default(),
             host_adc: [None; 10],
@@ -230,6 +235,7 @@ impl BoardSystem for BluePillSystem {
         system.set_mmio_policy(self.system.mmio_policy());
         let loaded = system.load_elf(data).map_err(|e| e.to_string())?;
         self.system = system;
+        self.devices.clear();
         self.next_rx_start = [0; 3];
         self.firmware_fingerprint = Some(essiun_core::state::firmware_fingerprint(data));
         self.apply_inputs();
@@ -550,6 +556,16 @@ impl BoardInput for BluePillSystem {
         self.system.bus_mut().set_analog_input(channel, Some(mv));
         Ok(())
     }
+    fn bus_device_support(&self) -> bool {
+        true
+    }
+    fn attach_bus_device(&mut self, spec: &BusDeviceSpec) -> Result<usize, InputError> {
+        self.attach_wired(spec).map_err(InputError::InvalidArgument)
+    }
+    fn bus_devices(&self) -> Vec<BusDeviceInfo> {
+        self.wired_info()
+    }
+
     fn reset(&mut self) -> Result<(), InputError> {
         // The SoC keeps the queued wire input and virtual time across a
         // reset, so the paced-RX cursor must keep following that queue.

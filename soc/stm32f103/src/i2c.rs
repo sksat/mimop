@@ -1,7 +1,6 @@
 //! Medium-density I2C v1. No FLTR. F1 errata such as stuck BUSY are not modelled.
-//! Devices connect directly to the instance without alternate-function pad checks.
 use crate::rcc::{Clocks, PeripheralId};
-pub use essiun_peripheral_ip::i2c_device::{I2cDeviceModel, I2cPort};
+pub use essiun_peripheral_ip::i2c_device::{I2cDeviceModel, I2cPort, I2cRoute};
 pub use essiun_st_ip::i2c::*;
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum I2cId {

@@ -58,6 +58,23 @@ impl Stm32f103System {
     ) -> usize {
         self.bus_mut().attach_spi_device(id, model, cs)
     }
+    pub fn attach_spi_device_routed(
+        &mut self,
+        id: SpiId,
+        model: SpiDeviceModel,
+        cs: Option<crate::gpio::Pad>,
+        pads: crate::spi::SpiPads,
+    ) -> usize {
+        self.bus_mut().attach_spi_device_routed(id, model, cs, pads)
+    }
+    pub fn attach_i2c_device_routed(
+        &mut self,
+        id: I2cId,
+        model: I2cDeviceModel,
+        pads: (crate::gpio::Pad, crate::gpio::Pad),
+    ) -> usize {
+        self.bus_mut().attach_i2c_device_routed(id, model, pads)
+    }
     pub fn spi_port(&self, id: SpiId) -> &SpiPort {
         self.bus().spi_port(id)
     }

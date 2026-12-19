@@ -1,6 +1,11 @@
 use crate::memory_map::*;
 use crate::rcc::registers::*;
-pub use essiun_peripheral_ip::spi_device::{SpiDeviceModel, SpiPort};
+pub use essiun_peripheral_ip::spi_device::{SpiDeviceModel, SpiLinks, SpiPort, SpiRoute};
+pub type SpiPads = (
+    crate::gpio::Pad,
+    Option<crate::gpio::Pad>,
+    Option<crate::gpio::Pad>,
+);
 pub use essiun_st_ip::spi_v3::*;
 pub type Spi = SpiV3<SpiId>;
 #[derive(Clone, Copy, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]

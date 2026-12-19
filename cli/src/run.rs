@@ -154,7 +154,7 @@ pub struct RunArgs {
     #[arg(long, value_name = "FILE")]
     pub load_state: Option<PathBuf>,
 
-    /// Attach a pin-routed SPI or I2C device (repeatable, Nucleo-F411RE/F446RE/G071RB/L476RG).
+    /// Attach a pin-routed SPI or I2C device (repeatable, Blue Pill and Nucleo-F411RE/F446RE/G071RB/L476RG/H743ZI2).
     /// Use w25q16,sck=PA5,miso=PA6,mosi=PA7,cs=PB6 or 24c02@0x50,scl=PB8,sda=PB9.
     /// Add spi=N or i2c=N for ambiguous pins. Saved states include their devices.
     #[arg(

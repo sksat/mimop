@@ -1,9 +1,11 @@
-//! ADC pins and USART and timer remapping (RM0008 Rev 21 §9.3, DS5319 Table 5).
+//! ADC pins and peripheral remapping (RM0008 Rev 21 §9.3, DS5319 Table 5).
 use crate::{
     afio::{Afio, reg::MAPR},
     gpio::PortId,
     usart::UsartId,
 };
+use essiun_core::bus_device::BusSignal;
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Signal {
     Tx,
@@ -64,5 +66,51 @@ pub const fn adc_pin(channel: u8) -> Option<(PortId, usize)> {
         0..=7 => Some((PortId::A, channel as usize)),
         8..=9 => Some((PortId::B, (channel - 8) as usize)),
         _ => None,
+    }
+}
+
+/// RM0008 §9.3. Fixed SPI2 and I2C2 routes use the default label.
+pub fn bus_remap(port: PortId, pin: usize, signal: BusSignal, instance: u8) -> Option<u32> {
+    use BusSignal::*;
+    use PortId::*;
+    match (instance, port, pin, signal) {
+        (1, A, 5, Sck) | (1, A, 6, Miso) | (1, A, 7, Mosi) => Some(0),
+        (1, B, 3, Sck) | (1, B, 4, Miso) | (1, B, 5, Mosi) => Some(1),
+        (2, B, 13, Sck) | (2, B, 14, Miso) | (2, B, 15, Mosi) => Some(0),
+        (1, B, 6, Scl) | (1, B, 7, Sda) => Some(0),
+        (1, B, 8, Scl) | (1, B, 9, Sda) => Some(1),
+        (2, B, 10, Scl) | (2, B, 11, Sda) => Some(0),
+        _ => None,
+    }
+}
+
+pub(crate) fn bus_linked(
+    afio: &Afio,
+    port: PortId,
+    pin: usize,
+    mode: crate::gpio::PinMode,
+    signal: BusSignal,
+    instance: u8,
+) -> bool {
+    use crate::gpio::PinMode::*;
+    use BusSignal::*;
+    let Some(remap) = bus_remap(port, pin, signal, instance) else {
+        return false;
+    };
+    if afio.debug_drive(port, pin).is_some() {
+        return false;
+    }
+    let bit = u32::from(matches!(signal, Scl | Sda));
+    if instance == 1 && (afio.read(MAPR) >> bit) & 1 != remap {
+        return false;
+    }
+    match signal {
+        Sck | Mosi => matches!(mode, OutputAf { .. }),
+        Miso => matches!(
+            mode,
+            Analog | InputFloating | InputPull { .. } | OutputAf { .. }
+        ),
+        Scl | Sda => matches!(mode, OutputAf { open_drain: true }),
+        Cs => false,
     }
 }

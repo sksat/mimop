@@ -1,4 +1,5 @@
 //! Nucleo-H743ZI2 MB1364 (UM2407 §§6–7).
+mod devices;
 use essiun_core::assert_dsl::MemWidth;
 use essiun_core::board::{
     BoardControl, BoardSystem, FaultPolicy, GpioSnapshot, LedStates, LoadResult, UartRxAccept,
@@ -6,8 +7,10 @@ use essiun_core::board::{
 use essiun_core::board_io::{
     BoardInput, BoardSignals, GpioDrive, InputCapabilities, InputError, UartLineConfig, UartParity,
 };
+use essiun_core::bus_device::{BusDeviceInfo, BusDeviceSpec};
 use essiun_core::rtt_poller::{RttCapability, RttMemory, RttScanRange};
 use essiun_core::time::Tick;
+use essiun_stm32h743::PinWiring;
 use essiun_stm32h743::{
     i2c::{I2cDeviceModel, I2cId, I2cPort},
     spi::{SpiDeviceModel, SpiId, SpiPort},
@@ -36,6 +39,7 @@ pub const FIXED_PINS: &[(&str, u8, &str, &str)] = &[
 ];
 
 pub struct NucleoH743zi2System {
+    devices: Vec<(BusDeviceSpec, u8)>,
     system: Stm32h743System,
     host_drive: GpioDrive,
     button_pressed: bool,
@@ -51,6 +55,7 @@ impl NucleoH743zi2System {
     }
     pub fn new() -> Self {
         let mut board = Self {
+            devices: Vec::new(),
             system: Stm32h743System::with_oscillators(Some(HSE_HZ), true, LSE_HZ),
             host_drive: GpioDrive::default(),
             button_pressed: false,
@@ -471,6 +476,16 @@ impl BoardInput for NucleoH743zi2System {
         self.apply_inputs();
         Ok(())
     }
+    fn bus_device_support(&self) -> bool {
+        true
+    }
+    fn attach_bus_device(&mut self, spec: &BusDeviceSpec) -> Result<usize, InputError> {
+        self.attach_wired(spec).map_err(InputError::InvalidArgument)
+    }
+    fn bus_devices(&self) -> Vec<BusDeviceInfo> {
+        self.wired_info()
+    }
+
     fn reset(&mut self) -> Result<(), InputError> {
         self.system.reset().map_err(InputError::InvalidArgument)?;
         self.apply_inputs();

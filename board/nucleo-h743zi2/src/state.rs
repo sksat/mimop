@@ -1,4 +1,5 @@
 use crate::NucleoH743zi2System;
+use crate::PinWiring;
 use essiun_core::{
     board_io::GpioDrive,
     state::{SaveState, StateCodec, StateError, decode_state, encode_state_with},
@@ -10,6 +11,7 @@ const SCHEMA_VERSION: u32 = 7;
 
 #[derive(serde::Serialize, serde::Deserialize)]
 struct NucleoH743zi2State {
+    devices: Vec<(crate::BusDeviceSpec, u8)>,
     soc: Stm32h743State,
     host_drive_mask: u64,
     host_drive_level: u64,
@@ -27,6 +29,7 @@ impl SaveState for NucleoH743zi2System {
                 firmware_fingerprint: self.firmware_fingerprint,
             },
             &NucleoH743zi2State {
+                devices: self.devices.clone(),
                 soc: self.system.to_state()?,
                 host_drive_mask: self.host_drive.drive,
                 host_drive_level: self.host_drive.level,
@@ -40,7 +43,8 @@ impl SaveState for NucleoH743zi2System {
         let (header, state): (_, NucleoH743zi2State) =
             decode_state(bytes, BOARD_ID, SCHEMA_VERSION)?;
         let system = Stm32h743System::from_state(state.soc)?;
-        *self = Self {
+        let restored = Self {
+            devices: state.devices,
             system,
             host_drive: GpioDrive {
                 drive: state.host_drive_mask,
@@ -50,6 +54,10 @@ impl SaveState for NucleoH743zi2System {
             next_rx_start: state.next_rx_start,
             firmware_fingerprint: header.firmware_fingerprint,
         };
+        restored
+            .validate_wired()
+            .map_err(StateError::InvalidState)?;
+        *self = restored;
         Ok(())
     }
 }

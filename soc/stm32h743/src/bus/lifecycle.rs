@@ -46,11 +46,13 @@ impl Stm32h743Bus {
             ram.fill(0);
         }
         for id in PortId::ALL {
-            self.gpio_mut(id).reset_registers(id);
+            self.gpio[id as usize].reset_registers(id);
         }
         let mut links = spi_i2c::Links::new();
         links.inherit_ports(&mut self.links);
+        self.dirty_ports = 0x7ff;
         self.links = links;
+        self.reroute_ports();
         self.bind_links();
         self.sample_ports();
         self.usart_lines_dirty = true;

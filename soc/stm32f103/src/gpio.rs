@@ -76,3 +76,10 @@ impl GpioF1PortInstance for PortId {
         self.capabilities()
     }
 }
+
+pub type Pad = (PortId, usize);
+
+pub fn pad_key((port, pin): Pad) -> u16 {
+    assert!(pin < 16);
+    (port as u16) * 16 + pin as u16
+}

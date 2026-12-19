@@ -353,3 +353,38 @@ fn floating_cs_is_released_until_driven_low() {
         .set_external(15, Some(false));
     assert!(s.spi_port(SpiId::Two).devices()[0].selected);
 }
+
+#[test]
+fn routed_spi_frame_boundary() {
+    use PortId::A;
+    for (tick, pin, received, previous) in [
+        (16, 5, 0, 0xab),
+        (15, 5, 0xff, 0),
+        (15, 6, 0xff, 0xab),
+        (15, 7, 0, 0xff),
+    ] {
+        let mut b = Stm32f103Bus::new(None);
+        b.write32(&(), RCC_BASE + 24, 0x1004).unwrap();
+        b.write32(&(), GPIOA_BASE, 0xa4a44444).unwrap();
+        b.attach_spi_device_routed(
+            SpiId::One,
+            SpiDeviceModel::echo(),
+            None,
+            ((A, 5), Some((A, 7)), Some((A, 6))),
+        );
+        b.write32(&(), S, 0x344).unwrap();
+        b.write8(&(), S + 12, 0xab).unwrap();
+        b.set_now(Tick(tick));
+        // General-purpose outputs disconnect both AF outputs and the MISO input.
+        let shift = pin * 4;
+        b.write32(&(), GPIOA_BASE, (0xa4a44444 & !(15 << shift)) | 2 << shift)
+            .unwrap();
+        b.set_now(Tick(20));
+        assert_eq!(b.read8(&(), S + 12), Ok(received));
+        let SpiDeviceModel::Echo { previous: actual } = b.spi_port(SpiId::One).devices()[0].model
+        else {
+            panic!()
+        };
+        assert_eq!(actual, previous);
+    }
+}

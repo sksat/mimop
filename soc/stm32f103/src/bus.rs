@@ -584,6 +584,7 @@ impl Stm32f103Bus {
             self.unsupported = Some(reason.into());
         }
         if mode_change {
+            self.reroute_ports();
             self.sync_timers();
             self.rebuild_timer_routes();
         }
@@ -897,6 +898,7 @@ impl Stm32f103Bus {
         for p in PortId::ALL {
             if self.rcc.in_reset(p.peripheral_id()) {
                 self.gpio[p.index()].reset_registers(p);
+                self.reroute_ports();
             }
         }
         if self.rcc.in_reset(PeripheralId::Pwr) {
@@ -904,6 +906,7 @@ impl Stm32f103Bus {
         }
         if self.rcc.in_reset(PeripheralId::Afio) {
             self.afio = Afio::new();
+            self.reroute_ports();
         }
         for id in TimId::ALL {
             let gate = id.peripheral_id();
@@ -1124,6 +1127,9 @@ impl Stm32f103Bus {
                 if let Some(reason) = self.afio.write(o & !3, value, lanes) {
                     self.unsupported = Some(reason.into());
                 }
+                if o & !3 == crate::afio::reg::MAPR {
+                    self.reroute_ports();
+                }
                 for adc in &self.adc {
                     if let Err(reason) = adc.check_triggers(self.afio.read(crate::afio::reg::MAPR))
                     {
@@ -1258,6 +1264,7 @@ impl essiun_core::state::RestoreState for Stm32f103Bus {
     }
     fn rebuild_caches(&mut self) {
         self.devices.rebuild_caches();
+        self.refresh_links();
         self.invalidate_irq_lines();
         for timer in &mut self.tim {
             timer.rebuild_caches();

@@ -603,3 +603,37 @@ fn stop_preserves_in_flight_spi_and_i2c_phases() {
     }
     assert!(s.save_state().unwrap() == copy.save_state().unwrap());
 }
+
+#[test]
+fn routed_spi_frame_boundary() {
+    use essiun_stm32h743::gpio::PortId::E;
+    for (tick, pin, received, previous) in [
+        (16, 2, 0, 0x65),
+        (15, 2, 0xff, 0),
+        (15, 5, 0xff, 0x65),
+        (15, 6, 0, 0xff),
+    ] {
+        let mut b = bus();
+        let id = SpiId::Spi4;
+        let (en, bit) = id.gate();
+        w(&mut b, R + en, 1 << bit);
+        w(&mut b, R + 0xe0, 1 << 4);
+        w(&mut b, E.base(), 0x2820);
+        w(&mut b, E.base() + 32, 0x05500500);
+        b.attach_spi_device_routed(
+            id,
+            SpiDeviceModel::echo(),
+            None,
+            ((E, 2), Some((E, 6)), Some((E, 5))),
+        );
+        frame(&mut b, id.base());
+        b.sync(Tick(tick));
+        w(&mut b, E.base() + 32, 0x05500500 & !(15 << (4 * pin)));
+        b.sync(Tick(20));
+        assert_eq!(r(&mut b, id.base() + 48) & 255, received);
+        let SpiDeviceModel::Echo { previous: actual } = b.spi_port(id).devices()[0].model else {
+            panic!()
+        };
+        assert_eq!(actual, previous);
+    }
+}

@@ -49,6 +49,38 @@ fn lqfp48_bonding_positions_and_default_signals() {
     for &entry in PACKAGE_PINS {
         assert!(positions.contains(&entry), "{entry:?}");
     }
+
+    use essiun_core::bus_device::BusSignal::*;
+    let mut bus = BTreeSet::new();
+    for port in PortId::ALL {
+        for pin in 0..16 {
+            for (kind, signals, count) in [
+                ("SPI", &[Sck, Miso, Mosi][..], 2),
+                ("I2C", &[Scl, Sda][..], 2),
+            ] {
+                for &signal in signals {
+                    for n in 1..=count {
+                        if af::bus_remap(port, pin, signal, n).is_some() {
+                            let name = format!("{kind}{n}_{signal:?}").to_ascii_uppercase();
+                            bus.insert((format!("P{port:?}{pin}"), name));
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    let expected = signals
+        .iter()
+        .filter(|(_, name)| {
+            matches!(
+                name.split_once('_'),
+                Some(("SPI1" | "SPI2", "SCK" | "MOSI" | "MISO") | ("I2C1" | "I2C2", "SCL" | "SDA"))
+            )
+        })
+        .cloned()
+        .collect();
+    assert_eq!(bus, expected);
     let afio = Afio::new();
     let mut pads = BTreeSet::new();
     let mut routes = Vec::new();

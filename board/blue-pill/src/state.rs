@@ -1,5 +1,6 @@
 //! Blue Pill board state.
 use crate::BluePillSystem;
+use crate::PinWiring;
 use essiun_core::{
     board_io::GpioDrive,
     state::{SaveState, StateCodec, StateError, decode_state, encode_state_with},
@@ -11,6 +12,7 @@ const SCHEMA_VERSION: u32 = 8;
 
 #[derive(serde::Serialize, serde::Deserialize)]
 struct BluePillState {
+    devices: Vec<(crate::BusDeviceSpec, u8)>,
     soc: Stm32f103State,
     host_adc: [Option<u32>; 10],
     host_drive_mask: u64,
@@ -21,6 +23,7 @@ struct BluePillState {
 impl SaveState for BluePillSystem {
     fn save_state_with(&self, codec: StateCodec) -> Result<Vec<u8>, StateError> {
         let Self {
+            devices,
             firmware_fingerprint,
             system,
             host_adc,
@@ -35,6 +38,7 @@ impl SaveState for BluePillSystem {
                 firmware_fingerprint: *firmware_fingerprint,
             },
             &BluePillState {
+                devices: devices.clone(),
                 soc: system.to_state()?,
                 host_adc: *host_adc,
                 host_drive_mask: host_drive.drive,
@@ -55,7 +59,8 @@ impl SaveState for BluePillSystem {
             return Err(StateError::InvalidState("Blue Pill ADC host input".into()));
         }
         let system = Stm32f103System::from_state(state.soc)?;
-        *self = Self {
+        let restored = Self {
+            devices: state.devices,
             firmware_fingerprint: header.firmware_fingerprint,
             system,
             host_adc: state.host_adc,
@@ -65,6 +70,10 @@ impl SaveState for BluePillSystem {
             },
             next_rx_start: state.next_rx_start,
         };
+        restored
+            .validate_wired()
+            .map_err(StateError::InvalidState)?;
+        *self = restored;
         Ok(())
     }
 }
@@ -93,7 +102,7 @@ mod format_tests {
             .map(|b| format!("{b:02x}"))
             .collect::<String>();
         assert_eq!(
-            hash, "144113f795a0dbe89a38e22cb8a17d88c82fb3b1473bd783d8b22c72b02c059b",
+            hash, "98c4830a2b16a94d802c5073e06b32c001524e27cfef58dedfd9f59f15d4dcf7",
             "the saved-state payload changed. If the layout (fields, order, types) changed, bump SCHEMA_VERSION; then update this hash."
         );
     }

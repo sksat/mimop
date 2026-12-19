@@ -115,6 +115,36 @@ pub struct Stm32h743Bus {
     deadline: std::cell::Cell<Option<Option<Tick>>>,
 }
 
+pub struct GpioMut<'a> {
+    bus: &'a mut Stm32h743Bus,
+    index: usize,
+    mux: Option<[u32; 3]>,
+}
+impl std::ops::Deref for GpioMut<'_> {
+    type Target = GpioPort;
+    fn deref(&self) -> &GpioPort {
+        &self.bus.gpio[self.index]
+    }
+}
+impl std::ops::DerefMut for GpioMut<'_> {
+    fn deref_mut(&mut self) -> &mut GpioPort {
+        &mut self.bus.gpio[self.index]
+    }
+}
+impl Drop for GpioMut<'_> {
+    fn drop(&mut self) {
+        if self.mux.is_some_and(|old| old != gpio_mux(self)) {
+            self.bus.reroute_ports();
+            self.bus.rebuild_routes();
+            self.bus.sample_ports();
+        }
+    }
+}
+fn gpio_mux(port: &GpioPort) -> [u32; 3] {
+    use crate::gpio::reg::{AFRH, AFRL, MODER};
+    [MODER, AFRL, AFRH].map(|reg| port.config(reg))
+}
+
 impl Stm32h743Bus {
     /// HSE is a board input. UM2407 ST-LINK MCO uses Some(8_000_000), true.
     pub fn new(hse_hz: Option<u32>, bypass: bool) -> Self {
@@ -196,9 +226,13 @@ impl Stm32h743Bus {
         &self.gpio[id as usize]
     }
 
-    pub fn gpio_mut(&mut self, id: PortId) -> &mut GpioPort {
+    pub fn gpio_mut(&mut self, id: PortId) -> GpioMut<'_> {
         self.dirty_ports |= 1 << (id as usize);
-        &mut self.gpio[id as usize]
+        GpioMut {
+            mux: self.links.has_routes.then(|| gpio_mux(self.gpio(id))),
+            bus: self,
+            index: id as usize,
+        }
     }
 
     pub fn usart(&self, id: UsartId) -> &Usart {
@@ -240,7 +274,10 @@ impl Stm32h743Bus {
         }
     }
     fn alternate(&self, port: PortId, pin: usize, af: u32) -> bool {
-        let gpio = self.gpio(port);
+        Self::pad_alternate(self.gpio(port), pin, af)
+    }
+
+    fn pad_alternate(gpio: &GpioPort, pin: usize, af: u32) -> bool {
         let afr = if pin < 8 {
             gpio_reg::AFRL
         } else {
@@ -605,6 +642,7 @@ impl Stm32h743Bus {
                 self.gpio[i].write(offset, shifted, lanes);
                 self.dirty_ports |= 1 << i;
                 if matches!(offset, gpio_reg::MODER | gpio_reg::AFRL | gpio_reg::AFRH) {
+                    self.reroute_ports();
                     for t in &mut self.tim {
                         t.sync(self.now);
                     }
@@ -672,10 +710,11 @@ impl Stm32h743Bus {
             self.cccsr = 0;
             self.exticr = [0; 4];
         }
-        for (i, port) in self.gpio.iter_mut().enumerate() {
+        for (i, port) in PortId::ALL.into_iter().enumerate() {
             if self.rcc.gpio_reset(i) {
                 self.dirty_ports |= 1 << i;
-                port.reset_registers(PortId::ALL[i])
+                self.gpio[i].reset_registers(port);
+                self.reroute_ports();
             }
         }
         for (id, t) in TimId::ALL.into_iter().zip(&mut self.tim) {
