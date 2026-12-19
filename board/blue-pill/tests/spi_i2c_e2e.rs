@@ -114,6 +114,9 @@ fn device_resolution() {
         "spi-regs,sck=GPIO5,mosi=PA7,cs=PA5",
         "spi-regs,sck=PA5,mosi=PA7,cs=PC12",
         "24c02,scl=PB8,sda=UNKNOWN",
+        // SPI1_REMAP and I2C1_REMAP move all pads of the controller together.
+        "spi-regs,sck=PA5,mosi=PB5",
+        "24c02,scl=PB6,sda=PB9",
     ] {
         assert!(
             b.attach_bus_device(&spec.parse().unwrap()).is_err(),
@@ -232,7 +235,9 @@ fn remap_requires_swj_release_and_matching_pad_modes() {
         assert_eq!((devices[0].routed, devices[1].routed), (spi, i2c));
     }
     for (mode, spi, i2c) in [
-        (0xaaa0a444, true, false),
+        // Analog PB4 has no digital input path for MISO.
+        (0xeea0a444, false, true),
+        (0xaaa4a444, true, false),
         (0xeea2a444, false, true),
         (0xeeaaa444, true, true),
         (0xee24a444, false, true),

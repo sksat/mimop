@@ -19,6 +19,11 @@ pub trait PinWiring {
     fn instances(&self, spi: bool) -> Vec<u8>;
     fn pad(&self, name: &str) -> Option<(Self::Pad, String)>;
     fn route_label(&self, pad: Self::Pad, signal: BusSignal, instance: u8) -> Option<String>;
+    /// Whether one route setting covers all pads of a controller, so a
+    /// device may not mix labels (F1 AFIO remap instead of per-pad AF).
+    fn exclusive_routes(&self) -> bool {
+        false
+    }
     fn pad_key(pad: Self::Pad) -> u16;
     fn wired_spi_port(&self, instance: u8) -> &SpiPort;
     fn wired_i2c_port(&self, instance: u8) -> &I2cPort;
@@ -191,6 +196,7 @@ fn resolve<W: PinWiring + ?Sized>(
         &board.instances(spec.is_spi()),
         |name| board.pad(name),
         |pad, signal, id| board.route_label(pad, signal, id),
+        board.exclusive_routes(),
     )
 }
 

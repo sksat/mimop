@@ -106,10 +106,8 @@ pub(crate) fn bus_linked(
     }
     match signal {
         Sck | Mosi => matches!(mode, OutputAf { .. }),
-        Miso => matches!(
-            mode,
-            Analog | InputFloating | InputPull { .. } | OutputAf { .. }
-        ),
+        // Analog mode disconnects the Schmitt trigger input (RM0008 §9.1.4).
+        Miso => matches!(mode, InputFloating | InputPull { .. } | OutputAf { .. }),
         Scl | Sda => matches!(mode, OutputAf { open_drain: true }),
         Cs => false,
     }

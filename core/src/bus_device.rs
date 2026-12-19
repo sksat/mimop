@@ -284,6 +284,7 @@ pub fn resolve_device<P: Copy + Eq>(
     instances: &[u8],
     pad: impl Fn(&str) -> Option<(P, String)>,
     route: impl Fn(P, BusSignal, u8) -> Option<String>,
+    exclusive_routes: bool,
 ) -> Result<ResolvedDevice<P>, String> {
     // Public fields and deserialized specs need the same checks as CLI input.
     if spec.to_string().parse::<BusDeviceSpec>()? != *spec {
@@ -301,6 +302,7 @@ pub fn resolve_device<P: Copy + Eq>(
         pads.push((*signal, pad));
     }
     let mut candidates = Vec::new();
+    let mut mixed = Vec::new();
     'controller: for &n in instances {
         let mut labels = Vec::new();
         for &(signal, pad) in &pads {
@@ -314,10 +316,25 @@ pub fn resolve_device<P: Copy + Eq>(
                 labels.push(label);
             }
         }
+        // One remap field selects every pad of the controller at once (F1 AFIO).
+        if exclusive_routes && labels.len() > 1 {
+            mixed.push(format!(
+                "{}{n} ({})",
+                spec.bus().to_ascii_uppercase(),
+                labels.join("/")
+            ));
+            continue;
+        }
         candidates.push((n, labels));
     }
     let kind = spec.bus().to_ascii_uppercase();
     let id = match (spec.instance, candidates.as_slice()) {
+        (_, []) if !mixed.is_empty() => {
+            return Err(format!(
+                "pins of {} need different routes at once in {spec}",
+                mixed.join(", ")
+            ));
+        }
         (_, []) => return Err(format!("no matching {kind} instance for {spec}")),
         (Some(n), _) if candidates.iter().any(|(id, _)| *id == n) => n,
         (Some(n), _) => return Err(format!("{kind}{n} does not match pins in {spec}")),
@@ -457,6 +474,28 @@ mod tests {
         device: &BusDeviceSpec,
         prior: &[(BusDeviceSpec, u8)],
     ) -> Result<ResolvedDevice<u8>, String> {
+        resolve_with(device, prior, false)
+    }
+
+    #[test]
+    fn exclusive_routes_reject_mixed_labels() {
+        let mixed = spec("spi-echo,sck=A,miso=C");
+        assert_eq!(resolve_with(&mixed, &[], false).unwrap().instance, 1);
+        let error = resolve_with(&mixed, &[], true).unwrap_err();
+        assert!(error.contains("SPI1 (AF5/AF7)"), "{error}");
+        assert_eq!(
+            resolve_with(&spec("spi-echo,sck=A,mosi=B,spi=1"), &[], true)
+                .unwrap()
+                .instance,
+            1
+        );
+    }
+
+    fn resolve_with(
+        device: &BusDeviceSpec,
+        prior: &[(BusDeviceSpec, u8)],
+        exclusive: bool,
+    ) -> Result<ResolvedDevice<u8>, String> {
         use BusSignal::*;
         resolve_device(
             device,
@@ -472,8 +511,10 @@ mod tests {
                 (0, Sck, 1) | (1, Mosi, 1) => Some("AF5".into()),
                 (0, Sck, 3) | (1, Mosi, 3) => Some("AF6".into()),
                 (0, Scl, 2) | (1, Sda, 2) => Some("remap 1".into()),
+                (2, Miso, 1) => Some("AF7".into()),
                 _ => None,
             },
+            exclusive,
         )
     }
 

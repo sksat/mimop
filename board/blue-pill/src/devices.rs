@@ -31,6 +31,10 @@ impl PinWiring for BluePillSystem {
         essiun_stm32f103::af::bus_remap(port, pin, signal, n).map(|bit| format!("remap {bit}"))
     }
 
+    fn exclusive_routes(&self) -> bool {
+        true
+    }
+
     fn pad_key(pad: Pad) -> u16 {
         pad_key(pad)
     }
