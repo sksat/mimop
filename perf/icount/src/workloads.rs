@@ -407,6 +407,20 @@ const SPECS: &[(&str, &str, &str, &str, Path)] = &[
         Path::StepOne,
     ),
     (
+        "stm32f411",
+        "tim_dma_pwm",
+        "run_until",
+        "m4_asm",
+        Path::Batched(80.0),
+    ),
+    (
+        "stm32f411",
+        "adc_scan_trgo",
+        "run_until",
+        "m4_asm",
+        Path::Batched(70.0),
+    ),
+    (
         "stm32f446",
         "busy_loop",
         "run_until",
@@ -710,6 +724,13 @@ const SPECS: &[(&str, &str, &str, &str, Path)] = &[
         "run_until",
         "m7_freertos",
         Path::SleepFastForward(80.0),
+    ),
+    (
+        "stm32h743",
+        "stop_wake",
+        "run_until",
+        "m7_asm",
+        Path::SleepFastForward(70.0),
     ),
     // stm32h7xx-hal blinky polls SysTick COUNTFLAG during its delay.
     (
@@ -1056,6 +1077,7 @@ impl WorkloadState {
                 System::Stm32f103(_) => 8_000,
                 System::Stm32f411(_) => 16_000,
                 System::Stm32f446(_) => 16_000,
+                System::Stm32h743(_) if self.stop2_wake => WAKE_PERIOD - self.tick() % WAKE_PERIOD,
                 System::Stm32h743(_) => 64_000,
                 System::Stm32g071(_) => 16_000,
                 System::Stm32l476(_) if self.stop2_wake => WAKE_PERIOD - self.tick() % WAKE_PERIOD,
@@ -1069,7 +1091,18 @@ impl WorkloadState {
                 System::Stm32f103(s) => s.run_until(Tick(next)),
                 System::Stm32f411(s) => s.run_until(Tick(next)),
                 System::Stm32f446(s) => s.run_until(Tick(next)),
-                System::Stm32h743(s) => s.run_until(Tick(next)),
+                System::Stm32h743(s) => {
+                    s.run_until(Tick(next));
+                    if self.stop2_wake && next.is_multiple_of(WAKE_PERIOD) {
+                        s.bus_mut()
+                            .gpio_mut(essiun_stm32h743::gpio::PortId::C)
+                            .set_external(13, Some(false));
+                        s.bus_mut()
+                            .gpio_mut(essiun_stm32h743::gpio::PortId::C)
+                            .set_external(13, Some(true));
+                        s.sample_gpio_inputs();
+                    }
+                }
                 System::Stm32g071(s) => s.run_until(Tick(next)),
                 System::Stm32l476(s) => {
                     s.run_until(Tick(next));
@@ -1255,6 +1288,11 @@ pub fn run(id: &str, fw_dir: &FilePath, amount: u64, warmup: u64) -> Result<RunR
             } else if name == "i2c_loop" {
                 s.attach_i2c_device(I2cId::One, I2cDeviceModel::eeprom24(0x50, 256, 8, 1));
             }
+            if name == "adc_scan_trgo" {
+                s.bus_mut().set_analog_input(0, Some(825));
+                s.bus_mut().set_analog_input(1, Some(1650));
+                s.bus_mut().set_analog_input(4, Some(3300));
+            }
             System::Stm32f411(Box::new(s))
         }
         "stm32f446" => {
@@ -1286,7 +1324,7 @@ pub fn run(id: &str, fw_dir: &FilePath, amount: u64, warmup: u64) -> Result<RunR
         system,
         step_one: driver == "step_one",
         amount,
-        stop2_wake: name == "stop2_wake",
+        stop2_wake: name == "stop2_wake" || name == "stop_wake",
         uart_tx_drain: name == "dma_uart_tx_loop",
     };
     // Warmup is specified in elapsed ticks even for the step_one driver.

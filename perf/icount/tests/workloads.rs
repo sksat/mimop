@@ -91,6 +91,8 @@ fn stm32_workload_contract() {
         "stm32f103/tim_pwm/run_until",
         "stm32f411/busy_loop/run_until",
         "stm32f411/busy_loop/step_one",
+        "stm32f411/tim_dma_pwm/run_until",
+        "stm32f411/adc_scan_trgo/run_until",
         "stm32f446/busy_loop/run_until",
         "stm32f446/busy_loop/step_one",
         "stm32f411/freertos/run_until",
@@ -109,6 +111,7 @@ fn stm32_workload_contract() {
         "stm32h743/clock400_systick/run_until",
         "stm32h743/freertos/run_until",
         "stm32h743/hal_blinky/run_until",
+        "stm32h743/stop_wake/run_until",
     ] {
         assert!(ids.iter().any(|candidate| candidate == id), "{id}");
     }
@@ -143,6 +146,16 @@ fn stm32_workload_contract() {
         ("stm32f103/tim_pwm/run_until", "sleep_ff_ticks/ticks", 75.0),
         ("stm32f411/busy_loop/run_until", "batched_ticks/ticks", 90.0),
         ("stm32f411/busy_loop/step_one", "batched_ticks/ticks", 0.0),
+        (
+            "stm32f411/tim_dma_pwm/run_until",
+            "batched_ticks/ticks",
+            70.0,
+        ),
+        (
+            "stm32f411/adc_scan_trgo/run_until",
+            "batched_ticks/ticks",
+            60.0,
+        ),
         ("stm32f446/busy_loop/run_until", "batched_ticks/ticks", 90.0),
         ("stm32f446/busy_loop/step_one", "batched_ticks/ticks", 0.0),
         ("stm32f411/freertos/run_until", "sleep_ff_ticks/ticks", 80.0),
@@ -180,8 +193,21 @@ fn stm32_workload_contract() {
             "poll_ff_ticks/ticks",
             90.0,
         ),
+        (
+            "stm32h743/stop_wake/run_until",
+            "sleep_ff_ticks/ticks",
+            60.0,
+        ),
     ] {
         let result = essiun_icount::workloads::run(id, out.path(), 2_000, 200_000).unwrap();
+        if id.contains("tim_dma_pwm") || id.contains("adc_scan_trgo") || id.contains("stop_wake") {
+            eprintln!(
+                "{id}: {:.2}% {} {}",
+                result.path.ratio_pct(),
+                result.path.counter,
+                result.path.count
+            );
+        }
         assert_eq!(result.path.counter, expected_counter, "{id}");
         assert!(
             result.path.ratio_pct() >= min_pct,
