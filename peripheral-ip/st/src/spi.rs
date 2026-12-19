@@ -7,6 +7,9 @@ use crate::merge;
 use essiun_core::time::Tick;
 use serde::{Deserialize, Serialize};
 use std::collections::VecDeque;
+
+pub(crate) mod engine;
+
 pub mod reg {
     pub const CR1: u32 = 0;
     pub const CR2: u32 = 4;
@@ -154,16 +157,6 @@ struct Frame {
     lsb: bool,
 }
 
-impl Frame {
-    fn wire_order(&self, value: u16) -> u16 {
-        if self.lsb {
-            value.reverse_bits() >> (16 - self.bits)
-        } else {
-            value & (u16::MAX >> (16 - self.bits))
-        }
-    }
-}
-
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Controller<I> {
     pub(crate) id: I,
@@ -295,16 +288,6 @@ impl<I: Generation> Controller<I> {
         if I::FIFO { 4 } else { 2 }
     }
 
-    fn pop(queue: &mut VecDeque<u8>, width: usize) -> u16 {
-        let lo = queue.pop_front().unwrap_or_default();
-        let hi = if width == 2 {
-            queue.pop_front().unwrap_or_default()
-        } else {
-            0
-        };
-        u16::from_le_bytes([lo, hi])
-    }
-
     fn start(&mut self, now: Tick) {
         if self.active.is_some()
             || !self.clock_enabled
@@ -316,11 +299,11 @@ impl<I: Generation> Controller<I> {
         }
         let bits = I::bits(self.cr1, self.cr2);
         let br = (self.cr1 & CR1_BR_MASK) >> CR1_BR_SHIFT;
-        let duration = u64::from(bits) * (2 << br) * u64::from(self.apb);
+        let duration = engine::frame_cycles(bits, br) * u64::from(self.apb);
         self.active = Some(Frame {
             end: Tick(now.0.saturating_add(duration)),
             bits,
-            word: Self::pop(&mut self.tx, Self::width(bits)),
+            word: engine::pop(&mut self.tx, Self::width(bits)) as u16,
             lsb: self.cr1 & CR1_LSBFIRST != 0,
         });
     }
@@ -328,14 +311,13 @@ impl<I: Generation> Controller<I> {
     pub fn sync(&mut self, now: Tick, peer: &mut impl SpiPeer) {
         while self.next_event().is_some_and(|end| end <= now) {
             let frame = self.active.take().unwrap();
-            let response =
-                frame.wire_order(peer.exchange(frame.wire_order(frame.word), frame.bits));
+            let response = engine::exchange(peer, frame.word, frame.bits, frame.lsb);
             let width = Self::width(frame.bits);
             if self.rx.len() + width > Self::capacity() {
                 self.errors |= SR_OVR;
                 self.ovr_dr_read = false;
             } else {
-                self.rx.extend(&response.to_le_bytes()[..width]);
+                engine::push(&mut self.rx, u32::from(response), width);
             }
             self.start(frame.end);
         }
@@ -368,7 +350,7 @@ impl<I: Generation> Controller<I> {
                 } else {
                     2
                 };
-                let word = Self::pop(&mut self.rx, width) as u32;
+                let word = engine::pop(&mut self.rx, width);
                 if width == 1 && lanes & 0xff == 0 {
                     word << 8
                 } else {
@@ -404,7 +386,7 @@ impl<I: Generation> Controller<I> {
             I2SCFGR => self.i2scfgr = update(self.i2scfgr),
             I2SPR => self.i2spr = update(self.i2spr),
             DR => {
-                let mut word = update(0) as u16;
+                let mut word = update(0);
                 let mut width = 2;
                 if I::FIFO && lanes & HALFWORD_WRITABLE != HALFWORD_WRITABLE {
                     if lanes & 0xff == 0 {
@@ -413,7 +395,7 @@ impl<I: Generation> Controller<I> {
                     width = Self::width(I::bits(self.cr1, self.cr2));
                 }
                 if self.tx.len() + width <= Self::capacity() {
-                    self.tx.extend(&word.to_le_bytes()[..width]);
+                    engine::push(&mut self.tx, word, width);
                 }
             }
             _ => {}
@@ -456,4 +438,61 @@ impl<I: Generation> essiun_core::state::RestoreState for Controller<I> {
     }
 
     fn rebuild_caches(&mut self) {}
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::spi_v2::{SpiV2, SpiV2Capabilities};
+    use essiun_core::state::{
+        StateCodec, StateMeta, decode_state, encode_state_with, state_payload_bytes,
+    };
+
+    fn check_state<I: Generation + Serialize + serde::de::DeserializeOwned>(
+        mut spi: Controller<I>,
+        expected: &[u8],
+    ) {
+        spi.write(CR1, CR1_SPE | CR1_MSTR | CR1_LSBFIRST, !0, Tick(100));
+        spi.write(DR, 0xabcd, !0, Tick(100));
+        spi.write(DR, 0x1234, !0, Tick(101));
+        spi.rx.extend([0x56, 0x78]);
+        spi.errors = SR_OVR | SR_MODF;
+        assert!(spi.active.is_some());
+
+        let encode = |spi: &Controller<I>| {
+            encode_state_with(
+                StateMeta {
+                    id: "spi",
+                    variant: &[],
+                    schema_version: 1,
+                    firmware_fingerprint: None,
+                },
+                spi,
+                StateCodec::Postcard,
+            )
+            .unwrap()
+        };
+        let bytes = encode(&spi);
+        assert_eq!(state_payload_bytes(&bytes).unwrap(), expected);
+        let (_, restored) = decode_state::<Controller<I>>(&bytes, "spi", 1).unwrap();
+        assert_eq!(encode(&restored), bytes);
+    }
+
+    #[test]
+    fn mid_frame_saved_bytes() {
+        check_state(
+            Spi::new(),
+            &[
+                1, 1, 196, 1, 0, 7, 0, 2, 96, 0, 0, 1, 1, 1, 116, 205, 215, 2, 8, 1, 2, 52, 18, 2,
+                86, 120,
+            ],
+        );
+        check_state(
+            SpiV2::new(SpiV2Capabilities::BASIC),
+            &[
+                0, 196, 1, 128, 14, 7, 0, 0, 96, 0, 0, 1, 1, 1, 116, 205, 1, 8, 1, 3, 171, 52, 18,
+                2, 86, 120,
+            ],
+        );
+    }
 }
