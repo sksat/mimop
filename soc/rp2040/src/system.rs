@@ -3481,16 +3481,9 @@ impl Rp2040System {
     /// the window after its own slot when it touches nonlocal MMIO, modifies
     /// decoded code, or asserts an enabled completion IRQ.
     ///
-    /// A core 1 that is running but WFE-sleeping cannot be woken inside the
-    /// window except by CPU0's SEV or a SIO FIFO push (both leave the single-
-    /// core loop through its slow path), so those ticks use the single-core
-    /// fused loop, including the poll fast-forward. With core 1 awake the
-    /// cores stay in lockstep: every tick runs CPU0's instruction, then
-    /// CPU1's, exactly as `step_one` does (same bank-tracker reset per tick,
-    /// so CPU1 still loses a contended bank and is rolled back; SEV / WFE
-    /// handled right after each instruction, so CPU0's SEV wakes CPU1 on the
-    /// same tick and CPU1's wakes CPU0 on the next). Quiet ticks skip only
-    /// the tail work proved inert above.
+    /// A sleeping CPU has no bank ownership or instruction effects. With
+    /// both CPUs awake, CPU0 retains priority on contended banks and CPU1
+    /// must roll back on a conflict. Poll fast-forward requires CPU0 alone.
     fn run_cpu_only(&mut self, end: Tick, inline_pio: bool, inline_dma: bool) -> bool {
         let start = self.current_tick.0;
         self.batch_dma_escaped = false;
@@ -3533,7 +3526,7 @@ impl Rp2040System {
         self.poll_lap_cache.hits
     }
 
-    /// Ticks run in the fused dual-core quiet loop, including the exiting tick.
+    /// Fused ticks with CPU1 awake, including the exiting tick.
     /// Diagnostic only: `step_one` never counts.
     pub fn fused_dual_ticks(&self) -> u64 {
         self.fused_dual_ticks
@@ -3557,10 +3550,8 @@ impl Rp2040System {
     }
 
     /// Run each quiet tick in CPU0 → CPU1 → DMA → PIO0 → PIO1 → GPIO order
-    /// when inline peripherals are required. While core 1 is not running or
-    /// WFE-sleeping, core 0 runs alone in `run_single_quiet`. A breaking CPU
-    /// instruction uses the full `tick_body` tail. DMA keeps sleeping cores
-    /// ticking.
+    /// when inline peripherals are required. Both cores share one IRQ probe
+    /// per tick, even when one sleeps.
     #[inline(always)]
     fn run_cpu_only_ticks<const INLINE_PIO: bool, const INLINE_DMA: bool>(&mut self, end: Tick) {
         // step_one resets bank ownership at the start of every tick and again
@@ -3609,8 +3600,16 @@ impl Rp2040System {
                 }
                 continue;
             }
-            if core1_running && (!self.core0.is_sleeping() || !self.core1.is_sleeping()) {
-                if self.run_dual_quiet::<INLINE_PIO, INLINE_DMA>(end) {
+            if core1_running && !self.core1.is_sleeping() {
+                // Both cores' IRQ, exception and SysTick barriers exclude wakes
+                // until a DMA escape or instruction exit. SEV/FIFO exits leave
+                // only CPU1's slot after CPU0, and no CPU slot after CPU1.
+                let window_ended = if self.core0.is_sleeping() {
+                    self.run_single_quiet::<1, INLINE_PIO, INLINE_DMA, false>(end)
+                } else {
+                    self.run_dual_quiet::<INLINE_PIO, INLINE_DMA>(end)
+                };
+                if window_ended {
                     return;
                 }
                 continue;
@@ -4017,9 +4016,7 @@ impl Rp2040System {
 
     /// CPU0 then CPU1 with one bus view and a dedicated interpreter site per core.
     /// DMA and due PIO run after both cores. Sleep state stays fixed until an
-    /// instruction needs post-processing. `run_cpu_only_ticks` now routes every
-    /// tick with core 0 awake and core 1 not running or WFE-sleeping through
-    /// `run_single_quiet`, so this loop is entered only with core 1 awake.
+    /// instruction needs post-processing.
     ///
     /// Three instantiations: (PIO, DMA) = (false, false), (true, false),
     /// and (true, true). The DMA slot stays out of the interpreter body.
@@ -4035,10 +4032,7 @@ impl Rp2040System {
         }
         let awake0 = !self.core0.is_sleeping();
         let awake1 = !self.core1.is_sleeping();
-        debug_assert!(
-            awake1,
-            "run_dual_quiet requires an awake core 1; sleeping/not-running core 1 ticks use run_single_quiet"
-        );
+        debug_assert!(awake0 && awake1);
         let (tick, slow, dma_escaped) = {
             let (cpu0, nvic0, cache0) = self.core0.as_parts_mut();
             let (cpu1, nvic1, cache1) = self.core1.as_parts_mut();

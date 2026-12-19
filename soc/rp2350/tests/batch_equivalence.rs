@@ -3461,6 +3461,56 @@ fn settled(mut sys: Rp2350System) -> Rp2350System {
 
 /// `adds r4,#1; b <adds>`
 const COUNTER: [u16; 2] = [0x3401, 0xE7FD];
+
+#[test]
+fn dual_one_awake_store_and_sev() {
+    let sleeper = [0xbf20, 0x3501, 0xe7fe];
+    let mut worker = vec![0x3301; 48];
+    worker.extend([0x6013, 0xbf40, 0xe7fe]);
+    for awake in [1, 0] {
+        let make = || {
+            let (a, b) = if awake == 0 {
+                (&worker[..], &sleeper[..])
+            } else {
+                (&sleeper[..], &worker[..])
+            };
+            dual(a, b, |s| {
+                cpu(s, awake).reg.r[2] = 0x2001_0000;
+            })
+        };
+        let mut probe = checked_run(make, 52);
+        assert_eq!(reg(&mut probe, 1 - awake, 5), 1);
+        let mut probe = make();
+        probe.run_until(Tick(49));
+        assert!(probe.is_wfe_sleeping(1 - awake));
+        assert!(probe.fused_dual_ticks() > 40);
+        assert!(probe.block_ticks() > 0);
+        assert_eq!(probe.bus.sram().read32(0x2001_0000), Some(48));
+        // CPU0's SEV precedes CPU1's slot. CPU1's SEV must wait for the next CPU0 slot.
+        probe.run_until(Tick(50));
+        assert_eq!(reg(&mut probe, 1 - awake, 5), u32::from(awake == 0));
+        probe.run_until(Tick(51));
+        assert_eq!(reg(&mut probe, 1 - awake, 5), 1);
+    }
+}
+
+#[test]
+fn dual_one_awake_core1_mmio_exit() {
+    // SIO CPUID exposes a stale core-0 bus binding. The MMIO exit must
+    // finish the tick without giving either CPU another instruction.
+    let mut code = vec![0x3301; 16];
+    code.extend([0x6810, 0x3301, 0xe7fe]);
+    let make = || {
+        dual(&[0xbf30, 0xe7fe], &code, |s| {
+            cpu(s, 1).reg.r[2] = 0xd000_0000;
+        })
+    };
+    let mut probe = checked_run(make, 20);
+    assert!(probe.fused_dual_ticks() > 10);
+    assert!(probe.is_wfi_sleeping(0));
+    assert_eq!(reg(&mut probe, 1, 0), 1);
+}
+
 /// `str r3,[r2]; adds r3,#1; b <str>`
 const STORE_LOOP: [u16; 3] = [0x6013, 0x3301, 0xE7FC];
 
@@ -9078,4 +9128,69 @@ fn dma_burst_invalidates_ldrex_before_strex() {
     let mut s = dma_windows(make, &[72, 97, 98]);
     assert!(s.block_ticks() > 80);
     assert_eq!(reg(&mut s, 0, 3), 1);
+}
+
+fn dual_one_awake_copy(data: u32) -> Rp2350System {
+    // The load between countdowns must see all earlier DMA slots, including
+    // writes to its own data, but never the slot on the load's tick.
+    dual(
+        &[0xbf20, 0x3601, 0xe7fe],
+        &[0x2310, 0x3b01, 0xd1fd, 0x6814, 0xe7fa],
+        |s| {
+            cpu(s, 1).reg.r[2] = data;
+            load(&[0x1234; 128], 0x2000_2000, s);
+            for (offset, value) in [(0, 0x2000_2000), (4, 0x2000_3000), (8, 64), (12, COPY_CTRL)] {
+                s.dma.write_reg(offset, value, WriteKind::Normal);
+            }
+        },
+    )
+}
+
+fn check_core1_dma_lag(make: impl Fn() -> Rp2350System) -> Rp2350System {
+    let mut probe = make();
+    probe.run_until(Tick(32));
+    assert!(probe.is_wfe_sleeping(0));
+    assert!(probe.dma.has_active_channels());
+    // Unpaced DMA has no gap for a block unless the DMA slots can lag.
+    assert!(probe.block_ticks() > 0);
+    dma_windows(make, &(1..=80).collect::<Vec<_>>())
+}
+
+#[test]
+fn dual_one_awake_dma_lag_data() {
+    for (data, expected) in [(0x2000_3084, 0x1234_1234), (0x2000_4000, 0)] {
+        let mut s = check_core1_dma_lag(|| dual_one_awake_copy(data));
+        assert_eq!(reg(&mut s, 1, 4), expected);
+        assert!(s.is_wfe_sleeping(0));
+    }
+}
+
+#[test]
+fn dual_one_awake_dma_lag_irq() {
+    let mut s = check_core1_dma_lag(|| {
+        let mut s = dual_one_awake_copy(0x2000_3000);
+        s.dma.write_reg(0x404, 1, WriteKind::Normal);
+        s.nvic0.write_reg(0x100, 1 << 10);
+        load(&[0x3501, 0xe7fe], 0x2000_0200, &mut s);
+        vector(&mut s, 26, 0x2000_0200);
+        s
+    });
+    assert_eq!(reg(&mut s, 0, 5), 1);
+    assert!(!s.is_wfe_sleeping(0));
+}
+
+#[test]
+fn dual_one_awake_dma_lag_systick() {
+    use essiun_rp2350::systick::{SYST_CSR, SYST_RVR, csr};
+    let mut s = check_core1_dma_lag(|| {
+        let mut s = dual_one_awake_copy(0x2000_3000);
+        load(&[0x3501, 0x4770], 0x2000_0200, &mut s);
+        vector(&mut s, 15, 0x2000_0200);
+        s.scs1.systick_write(SYST_RVR, 37, 0);
+        s.scs1
+            .systick_write(SYST_CSR, csr::ENABLE | csr::TICKINT | csr::CLKSOURCE, 0);
+        s
+    });
+    assert_eq!(reg(&mut s, 1, 5), 2);
+    assert!(s.is_wfe_sleeping(0));
 }

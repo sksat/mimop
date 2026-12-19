@@ -2410,6 +2410,64 @@ fn dual(core0: &[u16], core1: &[u16], setup: impl Fn(&mut Rp2040System)) -> Rp20
     sys
 }
 
+#[test]
+fn dual_one_awake_store_and_sev() {
+    let sleeper = [0xbf20, 0x3501, 0xe7fe];
+    let mut worker = vec![0x3301; 48];
+    worker.extend([0x6013, 0xbf40, 0xe7fe]);
+    for awake in [1, 0] {
+        let make = || {
+            let (a, b) = if awake == 0 {
+                (&worker[..], &sleeper[..])
+            } else {
+                (&sleeper[..], &worker[..])
+            };
+            dual(a, b, |s| {
+                s.core0.cpu.r[2] = 0x2001_0000;
+                s.core1.cpu.r[2] = 0x2001_0000;
+            })
+        };
+        compare_every_tick(make, 52);
+        let mut probe = make();
+        probe.run_until(Tick(49));
+        if awake == 1 {
+            assert!(probe.core0.is_wfe_sleeping());
+            assert!(probe.fused_dual_ticks() > 40);
+        } else {
+            assert!(probe.core1.is_wfe_sleeping());
+        }
+        assert_eq!(probe.bus.sram().read32(0x2001_0000), Some(48));
+        // WFE re-executes to consume the event. Only CPU1 still has
+        // a slot on the tick when its peer issues SEV.
+        probe.run_until(Tick(50));
+        assert_eq!(probe.event_register(1 - awake), awake == 1);
+        probe.run_until(Tick(51));
+        assert!(!probe.event_register(1 - awake));
+        assert_eq!(probe.core1.cpu.r[5], u32::from(awake == 0));
+        probe.run_until(Tick(52));
+        assert_eq!(probe.core0.cpu.r[5], u32::from(awake == 1));
+    }
+}
+
+#[test]
+fn dual_one_awake_core1_mmio_exit() {
+    // SIO CPUID exposes a stale core-0 bus binding. The MMIO exit must
+    // finish the tick without giving either CPU another instruction.
+    let mut code = vec![0x3301; 16];
+    code.extend([0x6810, 0x3301, 0xe7fe]);
+    let make = || {
+        dual(&[0xbf30, 0xe7fe], &code, |s| {
+            s.core1.cpu.r[2] = 0xd000_0000;
+        })
+    };
+    compare_every_tick(make, 20);
+    let mut probe = make();
+    probe.run_until(Tick(20));
+    assert!(probe.fused_dual_ticks() > 10);
+    assert!(probe.is_sleeping(0));
+    assert_eq!(probe.core1.cpu.r[0], 1);
+}
+
 /// `str r3,[r2]; adds r3,#1; b <str>`
 const STORE_LOOP: [u16; 3] = [0x6013, 0x3301, 0xE7FC];
 
@@ -6240,4 +6298,21 @@ proptest! {
             prop_assert!(candidate.batched_ticks() > 0);
         }
     }
+}
+
+#[test]
+fn dual_one_awake_core1_dma() {
+    let make = || {
+        dual(&[0xbf20, 0xe7fe], &STORE_LOOP, |s| {
+            s.core1.cpu.r[2] = 0x2001_0000;
+            dma_channel(s, 0, 0x2001_0000, 0x2002_0000, 64, 2, 0x3f, 0);
+        })
+    };
+    compare_every_tick(make, 48);
+    let mut probe = make();
+    probe.run_until(Tick(48));
+    assert!(probe.core0.is_wfe_sleeping());
+    assert!(probe.dma.has_active_channels());
+    assert!(probe.fused_dual_ticks() > 40);
+    assert_ne!(probe.bus.sram().read32(0x2002_0000), Some(0));
 }

@@ -3427,8 +3427,7 @@ impl Rp2350System {
         self.batch_windows
     }
 
-    /// Ticks whose instruction ran in the single-core fused loop
-    /// (`run_single_quiet`), including an instruction that left it.
+    /// Fused ticks with core 1 stopped, including the exiting tick.
     /// Diagnostic only.
     pub fn fused_ticks(&self) -> u64 {
         self.fused_ticks
@@ -3455,7 +3454,7 @@ impl Rp2350System {
         self.poll_ff_ticks
     }
 
-    /// Ticks entered by the fused dual-core loop, including an exiting tick.
+    /// Fused ticks with core 1 running, including ticks with one sleeper.
     pub fn fused_dual_ticks(&self) -> u64 {
         self.fused_dual_ticks
     }
@@ -5123,11 +5122,20 @@ impl Rp2350System {
                 && (self.is_asleep(0) || self.arm_thumb_state(0))
                 && (self.is_asleep(1) || self.arm_thumb_state(1))
             {
-                if !(if INLINE_DMA {
+                // Both cores' IRQ, exception and SysTick barriers bound the window.
+                // DMA lag stops before an IRQ, and SEV/FIFO exits preserve slot
+                // order: only CPU0 can wake its peer in time for this tick.
+                // DUAL keeps both IRQ probes even when one CPU sleeps.
+                let alive = if self.is_asleep(0) {
+                    self.run_single_quiet::<1, true, INLINE_PIO, INLINE_DMA, false, PWM>(end)
+                } else if self.is_asleep(1) {
+                    self.run_single_quiet::<0, true, INLINE_PIO, INLINE_DMA, false, PWM>(end)
+                } else if INLINE_DMA {
                     self.run_dual_quiet::<true, PWM>(end, INLINE_PIO)
                 } else {
                     self.run_dual_quiet::<false, PWM>(end, INLINE_PIO)
-                }) {
+                };
+                if !alive {
                     return false;
                 }
                 if self.batch_break {
