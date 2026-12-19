@@ -252,6 +252,38 @@ THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 `timer/hello_timer/hello_timer.c` directly from this submodule. Its license
 is in `third_party/pico-examples/LICENSE.TXT`.
 
+## Zephyr RTOS and its modules (Apache-2.0; BSD-3-Clause)
+
+The Zephyr test layer (`cli/tests/zephyr.rs`) builds Zephyr samples and
+ztest suites from these git submodules. Their files are not copied or
+modified, are used only to build test firmware, and are not distributed in
+essiun binaries or published crates.
+
+- `third_party/zephyr/`: <https://github.com/zephyrproject-rtos/zephyr.git>
+  tag `v4.5.1` (commit `4e66dbffab0d56bca34990519c5d1cdcc98dcf36`),
+  Apache-2.0 (`third_party/zephyr/LICENSE`; per-file SPDX identifiers, see
+  `README.license`).
+- `third_party/zephyr-modules/cmsis_6/`:
+  <https://github.com/zephyrproject-rtos/CMSIS_6.git> commit
+  `1c1840af7a7e757d6e2fec3ddb0e5ce0dfcc93c8`, Apache-2.0
+  (`third_party/zephyr-modules/cmsis_6/LICENSE`).
+- `third_party/zephyr-modules/hal_rpi_pico/`:
+  <https://github.com/zephyrproject-rtos/hal_rpi_pico.git> commit
+  `2e9dbf14fa56e5907aefb07e8e75010ec5210946`, BSD-3-Clause
+  (`third_party/zephyr-modules/hal_rpi_pico/LICENSE.TXT`).
+- `third_party/zephyr-modules/hal_stm32/`:
+  <https://github.com/zephyrproject-rtos/hal_stm32.git> commit
+  `c9550199186236d610092f4005f8c9bae2a6bfcf`. Its `LICENSE` assigns
+  BSD-3-Clause to the STM32Cube drivers and `lib/`, Apache-2.0 to `dts/`, the
+  `soc/` headers and the Zephyr glue, and MIT to one STM32WBA library; the ST
+  SLA0044 binary blobs it mentions are fetched only by `west blobs fetch`,
+  which the test layer never runs.
+
+The module commits are the ones Zephyr v4.5.1's `west.yml` pins; the
+`module_pins_match_west_yml` trial checks that they stay in step. The Zephyr
+SDK 1.0.1 toolchain that `scripts/zephyr-sdk.sh` downloads is not part of the
+repository.
+
 ## Pico pinout artwork (CC0 1.0)
 
 Upstream: <https://github.com/twisst/Pico-pinout-posters>, dedicated to the

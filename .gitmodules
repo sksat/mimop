@@ -52,3 +52,19 @@
 [submodule "third_party/cmsis-6"]
 	path = third_party/cmsis-6
 	url = https://github.com/ARM-software/CMSIS_6.git
+[submodule "third_party/zephyr"]
+	path = third_party/zephyr
+	url = https://github.com/zephyrproject-rtos/zephyr.git
+	shallow = true
+[submodule "third_party/zephyr-modules/cmsis_6"]
+	path = third_party/zephyr-modules/cmsis_6
+	url = https://github.com/zephyrproject-rtos/CMSIS_6.git
+	shallow = true
+[submodule "third_party/zephyr-modules/hal_rpi_pico"]
+	path = third_party/zephyr-modules/hal_rpi_pico
+	url = https://github.com/zephyrproject-rtos/hal_rpi_pico.git
+	shallow = true
+[submodule "third_party/zephyr-modules/hal_stm32"]
+	path = third_party/zephyr-modules/hal_stm32
+	url = https://github.com/zephyrproject-rtos/hal_stm32.git
+	shallow = true
