@@ -1,6 +1,6 @@
 //! Two SRAM-only chains commute when neither observes the other's stores.
 //! The quiet window excludes IRQs and external events. BlockBus excludes
-//! MMIO and SIO, so PIO delays can settle after commit. Each core's first
+//! MMIO and SIO, so PIO can settle after commit. Each core's first
 //! store per word saves the original for rollback. Equal retired counts
 //! and no trailer exit preserve paired ticks up to the ordinary exit tail.
 //! The leader's word set and code hull exclude trailer stores. Trailer
@@ -391,16 +391,9 @@ impl Rp2350System {
         if self.quantum.resume > now {
             return self.run_dual_quiet::<false, PWM>(end.min(Tick(self.quantum.resume)), pio);
         }
-        let mut due = if pio {
-            pio_next_due(&self.periph)
-        } else {
-            u64::MAX
-        };
-        let deadline = chain_deadline(&self.periph, end.0, due, u64::MAX);
-        // PIO due at T settles after the tick increments to T, so the
-        // next instruction is strictly in the future and needs its own tail.
-        debug_assert!(deadline > now);
-        let available = deadline.saturating_sub(now).saturating_sub(1);
+        // The shared window already stops before PWM pad changes and routed
+        // IRQs. Only PIO can observe its pins until the reserved exit tick.
+        let available = (end.0 - now).saturating_sub(1);
         if available < MIN_CHAIN_RETIRED
             || self.gpio_dirty
             || !matches!((&self.core0, &self.core1), (CpuCore::Arm(a), CpuCore::Arm(b)) if a.it_state == 0 && b.it_state == 0)
@@ -432,7 +425,7 @@ impl Rp2350System {
         }
         let wrote = rec.count.get() != 0;
         self.quantum.scratch = Some(rec);
-        let Ok((n, exit, effects)) = result else {
+        let Ok((n, exit, mut effects)) = result else {
             return self.quantum_fallback::<PWM>(end, pio);
         };
         if n == 0 && exit.is_none() {
@@ -449,42 +442,44 @@ impl Rp2350System {
         self.profile.add_irq_checks(2 * n);
         self.profile.add_timer_settles(n);
         self.current_tick = Tick(now + n);
-        if due <= now + n {
-            let mut gpio = QuietGpioResolve::new::<PWM>(
-                &self.periph,
-                #[cfg(debug_assertions)]
-                now,
-            );
-            // Only delays can be due. Simultaneous SMs sample the same pads.
-            while due <= now + n {
-                let pins = gpio_pin_level_lo_of(&self.resolved_gpio);
-                for block in [
-                    &mut self.periph.pio0,
-                    &mut self.periph.pio1,
-                    &mut self.periph.pio2,
-                ] {
-                    if block.next_due_or_max() == due {
-                        debug_assert!(!block.next_is_instruction_at(due));
-                        block.step(Tick(due), pins);
-                    }
-                }
-                #[cfg(feature = "profile")]
-                self.profile.lazy_pwm_pio_post_resolve();
-                gpio.settle::<PWM>(
+        if pio {
+            let due = pio_next_due(&self.periph);
+            if due <= self.current_tick.0 {
+                let gpio = QuietGpioResolve::new::<PWM>(
                     &self.periph,
                     #[cfg(debug_assertions)]
+                    now,
+                );
+                let mut bus = SystemBus {
+                    bus: &mut self.bus,
+                    periph: &mut self.periph,
+                    dma: &mut self.dma,
+                    monitor: &mut self.global_monitor,
+                    tick: self.current_tick,
+                    local: (),
+                    effects: &mut effects,
+                };
+                let mut dma_unused = u64::MAX;
+                catch_up_pio::<false, PWM, _>(
+                    &mut bus,
+                    self.current_tick,
                     due,
+                    &mut dma_unused,
+                    Some(gpio),
                     &mut self.resolved_gpio,
                     &mut self.resolved_gpio_hi,
                     &mut self.profile,
                 );
-                due = pio_next_due(&self.periph);
             }
         }
         if n >= MIN_CHAIN_RETIRED {
             // Keep speculative stores bounded even after long idle windows.
             self.quantum.budget = (q * 2).min(if !wrote && n == q { 1 << 20 } else { 4096 });
             self.quantum.backoff = 0;
+        }
+        if pio {
+            // Same write-back as the single-core loop after its PIO tail.
+            self.gpio_dirty = effects.gpio_dirty;
         }
         if let Some(exit) = exit {
             self.profile.inc_total_steps();

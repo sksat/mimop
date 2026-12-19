@@ -9240,6 +9240,99 @@ fn dual_quantum_compute_and_delayed_pio() {
     }
 }
 
+fn checked_dual_pio(setup: impl Fn(&mut Rp2350System)) -> Rp2350System {
+    let s = checked_run(|| dual(&COUNTER, &COUNTER, &setup), 96);
+    assert!(s.dual_quantum_commits() > 0 && s.dual_quantum_ticks() > 80);
+    s
+}
+
+#[test]
+fn dual_quantum_pio_set() {
+    checked_dual_pio(pio_blink);
+}
+
+#[test]
+fn dual_quantum_pio_sideset_and_delays() {
+    checked_dual_pio(|s| {
+        pio_blink(s);
+        let pio = &mut s.periph.pio0;
+        pio.instr_mem[..2].copy_from_slice(&[0xf221, 0xe220]);
+        pio.sm_config[0].sideset_base = 25;
+        pio.sm_config[0].side_set.count = 1;
+        pio.sideset_count_hw[0] = 1;
+    });
+}
+
+#[test]
+fn dual_quantum_pio_empty_pull() {
+    let s = checked_dual_pio(|s| {
+        arm_pio(&mut s.periph.pio0, &[0x80a0, 0xe021], 1, 25, Tick(0));
+    });
+    assert_eq!(s.periph.pio0.sm[0].pc, 0);
+    assert_ne!(s.periph.pio0.fdebug & (1 << 24), 0);
+}
+
+#[test]
+fn dual_quantum_pio_cross_block() {
+    checked_dual_pio(|s| pio_feedback(s, true));
+}
+
+#[test]
+fn dual_quantum_pio_pwm() {
+    checked_dual_pio(|s| {
+        pio_blink(s);
+        s.periph.io_bank0.write(0x4002_8004, 4);
+        let pwm = s.periph.pwm_mut();
+        pwm.write(4, 2 << 4);
+        pwm.write(0x0c, 32);
+        pwm.write(0x10, 63);
+        pwm.write(0, 1);
+    });
+}
+
+#[test]
+fn dual_quantum_pio_leader_exit() {
+    // MMIO declines before its effect. SVC takes the committed exit tail.
+    for op in [0x680d, 0xdf00] {
+        let mut code = vec![0x3401; 41];
+        code.extend([op, 0xe7fe]);
+        let mut s = checked_run(
+            || {
+                dual(&code, &COUNTER, |s| {
+                    pio_feedback(s, false);
+                    cpu(s, 0).r[1] = 0x5020_0024;
+                    load(&[0xe7fe], 0x2000_0300, s);
+                    vector(s, 11, 0x2000_0300);
+                })
+            },
+            48,
+        );
+        assert!(s.dual_quantum_commits() > 0 && s.dual_quantum_ticks() >= 40);
+        if op == 0x680d {
+            assert_eq!(reg(&mut s, 0, 5), 0xaa);
+        }
+    }
+}
+
+#[test]
+fn dual_quantum_pio_rollback() {
+    // The conflicting read shortens the retry. PIO must see only the committed prefix.
+    let mut trailer = vec![0x3401; 25];
+    trailer.extend([0x680a, 0xe7fe]);
+    let s = checked_run(
+        || {
+            dual(&[0x3401, 0x600c, 0xe7fc], &trailer, |s| {
+                cpu(s, 0).r[1] = 0x2001_0000;
+                cpu(s, 1).r[1] = 0x2001_0000;
+                pio_feedback(s, true);
+            })
+        },
+        48,
+    );
+    assert!(s.dual_quantum_rollbacks() > 0);
+    assert!(s.dual_quantum_commits() > 0 && s.dual_quantum_ticks() >= 24);
+}
+
 #[test]
 fn dual_quantum_conflicts() {
     // r2 points at the last word of r0's three-word range and PUSH's frame.
@@ -9575,10 +9668,7 @@ fn quantum_firmware(name: &str, horizon: u64) {
         }
     }
     assert!(candidate.core1_is_running());
-    // The PIO workload has an instruction due every tick.
-    if name != "dualcore_pio" {
-        assert!(candidate.dual_quantum_commits() > 0);
-    }
+    assert!(candidate.dual_quantum_commits() > 0);
     if name == "dualcore_idle" {
         // Random chunks cap each attempt below 2^20. An uninterrupted
         // candidate against the same reference also exercises the full cap.
