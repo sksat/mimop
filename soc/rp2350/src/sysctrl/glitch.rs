@@ -1,4 +1,4 @@
-//! GLITCH_DETECTOR control, datasheet §10.8. Chip reset clears the detector.
+//! GLITCH_DETECTOR control, datasheet §10.9. Chip reset clears the detector.
 use essiun_rp_common::write_kind::WriteKind;
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct Glitch {

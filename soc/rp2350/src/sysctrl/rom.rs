@@ -1,4 +1,4 @@
-//! ROM-only MMIO routing. DirectElf leaves these addresses unmapped.
+//! System peripherals shared by firmware and the boot ROM.
 use super::{
     accessctrl::Accessctrl, glitch::Glitch, otp::Otp, powman::Powman, rosc::Rosc, sha256::Sha256,
     trng::Trng,
@@ -15,7 +15,7 @@ pub struct PendingRomAction {
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct RomMmio {
-    pub enabled: bool,
+    pub rom_boot: bool,
     pub bootsel: bool,
     #[serde(skip)]
     pending_action: PendingRomAction,
@@ -48,10 +48,28 @@ impl RomMmio {
         self.pending_action != PendingRomAction::default()
     }
 
-    pub fn enable(&mut self) {
+    // §§7.4.1, 8.3: ROSC is stable before either processor starts. Unsigned
+    // images keep ACCESSCTRL defaults (§10.6), blank OTP (§13), disarmed
+    // glitch detection (§10.9) and reset TRNG/SHA state (§§12.12–13).
+    pub fn image_handoff(&mut self) {
+        // Match STATE and BOOTDIS observed at unsigned Arm entry (§§5.2.2, 6.4).
+        self.powman.write(0x38, 0x5afe_0000, WriteKind::Normal);
+        self.powman.write(0xa8, 0x5afe_0001, WriteKind::Normal);
+    }
+
+    pub fn reset_peripherals(&mut self, asserted: u32) {
+        if asserted & (1 << 25) != 0 {
+            self.trng = Default::default();
+        }
+        if asserted & (1 << 17) != 0 {
+            self.sha = Default::default();
+        }
+    }
+
+    pub fn start_rom_boot(&mut self) {
         let bootsel = self.bootsel;
         *self = Self {
-            enabled: true,
+            rom_boot: true,
             bootsel,
             ..Self::default()
         };

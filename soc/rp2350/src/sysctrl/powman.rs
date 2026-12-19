@@ -1,4 +1,4 @@
-//! POWMAN register subset, datasheet §6.3. Registers reset on power-on;
+//! POWMAN register subset, datasheet §6.4. Registers reset on power-on;
 //! scratch and boot words persist through the low-power reset domains.
 use essiun_rp_common::write_kind::WriteKind;
 const RESET: [u32; 60] = [

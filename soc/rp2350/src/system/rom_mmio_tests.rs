@@ -22,7 +22,7 @@ fn otp_data_apertures_read_rows_at_bus_width() {
     use essiun_core::bus::BusAccessor;
 
     let mut sys = Rp2350System::new();
-    sys.periph.sysctrl.rom.enable();
+    sys.periph.sysctrl.rom.start_rom_boot();
     sys.periph.sysctrl.rom.otp.preload_row(0, 0x12ab_cdef);
     sys.periph.sysctrl.rom.otp.preload_row(1, 0x3456_789a);
     let mut effects = BusEffects::default();
@@ -181,5 +181,99 @@ fn rom_flash_mmio_pages_respect_register_boundaries() {
             );
             sweep(&mut bus, policy);
         }
+    }
+}
+
+#[test]
+fn direct_elf_shared_bus_routes_hazard3_and_samples_bootsel() {
+    use essiun_core::bus::BusAccessor;
+    let mut sys = Rp2350System::with_arch(ArchSel {
+        core0: Arch::RiscV,
+        core1: Arch::RiscV,
+    });
+    let mut effects = BusEffects::default();
+    let mut bus = test_bus(&mut sys, &mut effects);
+    bus.write32(&(), 0x400e_b01c, 1 << 24).unwrap();
+    assert_eq!(bus.read32(&(), 0x400e_801c), Ok(0x8001_1000));
+    bus.write32(&(), 0x4010_001c, 0x5afe_00a1).unwrap();
+    assert_eq!(bus.read32(&(), 0x4010_001c), Ok(0xa1));
+    assert_ne!(bus.read32(&(), 0xd000_0008).unwrap() & (1 << 27), 0);
+    assert_ne!(sys.periph.sio_debug_read(0, 8) & (1 << 27), 0);
+    sys.set_bootsel(true);
+    assert_eq!(sys.periph.sio_debug_read(0, 8) & (1 << 27), 0);
+    assert_eq!(
+        test_bus(&mut sys, &mut effects)
+            .read32(&(), 0xd000_0008)
+            .unwrap()
+            & (1 << 27),
+        0
+    );
+}
+
+#[test]
+fn direct_elf_state_and_reset_domains() {
+    use essiun_core::{bus::BusAccessor, state::SaveState};
+    let mut sys = Rp2350System::new();
+    let mut effects = BusEffects::default();
+    let mut bus = test_bus(&mut sys, &mut effects);
+    let crypto = (1 << 17) | (1 << 25);
+    bus.write32(&(), 0x4002_3000, crypto).unwrap();
+    for (addr, value) in [
+        (0x4006_0014, 0xacce_0001),
+        (0x4010_001c, 0x5afe_00a1),
+        (0x4010_00b0, 42),
+        (0x400f_8000, 1),
+        (0x4012_0000, 1),
+        (0x400e_8000, 0x00d1_eaa0),
+        (0x4015_8000, 0),
+    ] {
+        bus.write32(&(), addr, value).unwrap();
+    }
+    let first = bus.read32(&(), 0x400f_0114).unwrap();
+    assert!(sys.leniencies().contains(&Leniency::DeterministicTrng));
+    sys.periph.sysctrl.rom.otp.preload_row(0, 123);
+    let mut restored = Rp2350System::new();
+    restored.restore_state(&sys.save_state().unwrap()).unwrap();
+    assert_eq!(restored.periph.sysctrl.rom, sys.periph.sysctrl.rom);
+    assert!(restored.leniencies().contains(&Leniency::DeterministicTrng));
+    let mut bus = test_bus(&mut restored, &mut effects);
+    assert_ne!(bus.read32(&(), 0x400f_0114).unwrap(), first);
+    assert_ne!(bus.read32(&(), 0x400f_8008).unwrap(), 0);
+    bus.write32(&(), 0x4002_2000, crypto).unwrap();
+    assert_eq!(bus.read32(&(), 0x400f_0114), Ok(first));
+    assert_eq!(bus.read32(&(), 0x400f_8008), Ok(0));
+    assert_eq!(bus.read32(&(), 0x4010_001c), Ok(0xa1));
+    restored.apply_reset_domains(1 | 2 | 4 | (1 << 22), 0);
+    let mut bus = test_bus(&mut restored, &mut effects);
+    for (addr, expected) in [
+        (0x4006_0014, 0xff),
+        (0x4010_00b0, 42),
+        (0x4012_0000, 0),
+        (0x4013_0000, 123),
+        (0x400e_801c, 0x8001_1000),
+        (0x4015_8000, 0x5bad),
+    ] {
+        assert_eq!(bus.read32(&(), addr), Ok(expected), "{addr:#x}");
+    }
+}
+
+#[test]
+fn direct_elf_proc1_release_returns_to_fifo_boot() {
+    use essiun_core::bus::BusAccessor;
+    let mut sys = Rp2350System::new();
+    sys.core1_running = true;
+    for address in [0x4001_a004, 0x4001_b004] {
+        let mut effects = BusEffects::default();
+        test_bus(&mut sys, &mut effects)
+            .write32(&(), address, 1 << 24)
+            .unwrap();
+        sys.handle_deferred_side_effects(0, effects.deferred, false);
+        assert!(!sys.core1_running);
+        sys.periph.sio.fifo.push_rx(1, 0);
+        sys.handle_fifo_event(0, 1);
+        assert_eq!(
+            sys.periph.sio.fifo.pop_back_rx(0),
+            (address == 0x4001_b004).then_some(0)
+        );
     }
 }

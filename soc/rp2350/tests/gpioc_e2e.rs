@@ -45,6 +45,8 @@ fn arm_mut(sys: &mut Rp2350System) -> &mut essiun_rp2350::cpu::CpuState {
 /// Pad inputs presented to both firmwares (distinct from any OUT value).
 const IN_LO: u32 = 0xCAFE_F00D;
 const IN_HI: u32 = 0x0000_BEEF;
+// GPIOC samples the released BOOTSEL net alongside GPIO32–47 (§§3.1.11, 9.9).
+const QSPI_CSN: u32 = 1 << 27;
 
 /// Load `name`, present the pad inputs, run to the `done` sentinel.
 fn run_firmware(elf: &[u8]) -> Rp2350System {
@@ -124,7 +126,16 @@ fn gpioc_firmware_matches_its_sio_mmio_twin() {
     assert_eq!(
         readbacks(&via_gpioc),
         [
-            out_lo, out_hi, oe_lo, oe_hi, out_lo, out_hi, IN_LO, IN_HI, IN_LO, IN_HI
+            out_lo,
+            out_hi,
+            oe_lo,
+            oe_hi,
+            out_lo,
+            out_hi,
+            IN_LO,
+            IN_HI | QSPI_CSN,
+            IN_LO,
+            IN_HI | QSPI_CSN
         ],
         "IN reads sample the pad input, not the OUT latch"
     );
@@ -223,7 +234,7 @@ fn in_reads_sample_the_pad_input() {
     }
     let r = arm(&sys).reg.r;
     assert_eq!(r[3], 0xA5A5_5A5A);
-    assert_eq!((r[4], r[5]), (0xA5A5_5A5A, 0x0000_C3C3));
+    assert_eq!((r[4], r[5]), (0xA5A5_5A5A, 0x0000_C3C3 | QSPI_CSN));
     assert_eq!(r[6], 0x1111_1111, "OUT read returns the latch");
 }
 

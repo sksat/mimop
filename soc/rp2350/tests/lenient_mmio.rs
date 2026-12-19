@@ -10,7 +10,7 @@ use essiun_rp2350::system::{CpuCore, Rp2350System};
 const PC: u32 = 0x2000_0000;
 /// `TBMAN_BASE` in pico-sdk `addressmap.h`: an APB slave with no model.
 const TBMAN: u32 = 0x4016_0000;
-/// Another unmodelled slave, to check warning order across blocks.
+/// A reserved word in a modelled slave, to check warning order across blocks.
 const TRNG: u32 = 0x400f_0000;
 /// Gap between ADC (0x400a0000) and PWM (0x400a8000): not a slave.
 const HOLE: u32 = 0x400a_4000;
@@ -241,18 +241,59 @@ fn usb_dpram_is_plain_storage_and_the_next_window_is_a_hole() {
 }
 
 #[test]
-fn otp_data_byte_writes_do_not_acquire_set_alias_semantics() {
-    let mut sys = system(MmioPolicy::Lenient);
-    write32(&mut sys, OTP_DATA, 0x1122_3344);
-    write8(&mut sys, OTP_DATA + 0x2001, 0xa5);
+fn direct_elf_uses_hardware_registers_under_both_policies() {
+    for policy in [MmioPolicy::Strict, MmioPolicy::Lenient] {
+        let mut sys = system(policy);
+        assert_eq!(read32(&mut sys, 0x400e_8000), 0xaa0);
+        cpu(&mut sys).r[1] = 0x400e_8018;
+        exec_thumb2(&mut sys, LDM);
+        assert_eq!(cpu(&mut sys).r[2], 8);
+        assert_eq!(cpu(&mut sys).r[3], 0x8001_1000);
+        write32(&mut sys, 0x400e_8004, 0);
+        assert_eq!(read32(&mut sys, 0x400e_801c), 0x8101_1000);
+        write32(&mut sys, 0x400e_b01c, 1 << 24);
+        assert_eq!(read32(&mut sys, 0x400e_801c), 0x8001_1000);
 
-    assert_eq!(read32(&mut sys, OTP_DATA), 0x1122_3344);
-    assert_eq!(read32(&mut sys, OTP_DATA + 0x2000), 0x0000_a500);
-    assert_eq!(read8(&mut sys, OTP_DATA + 0x2001), 0xa5);
-    let warnings = sys.lenient_mmio_warnings();
-    assert_eq!(warnings.len(), 2);
-    assert!(warnings[0].contains("register 0x40130000"));
-    assert!(warnings[1].contains("register 0x40132000"));
+        assert_eq!(read32(&mut sys, 0x4010_001c), 0xb1);
+        write32(&mut sys, 0x4010_001c, 0xa1);
+        assert_eq!(read32(&mut sys, 0x4010_0000), 1);
+        assert_eq!(read32(&mut sys, 0x4010_001c), 0xb1);
+        write32(&mut sys, 0x4010_001c, 0x5afe_00a1);
+        assert_eq!(read32(&mut sys, 0x4010_001c), 0xa1);
+        assert_eq!(read32(&mut sys, 0x4010_0038), 0);
+        assert_eq!(read32(&mut sys, 0x4010_00a8), 1);
+        assert_eq!(read32(&mut sys, 0x4006_0000), 4);
+        assert_eq!(read32(&mut sys, TRNG + 0x100), 15);
+        assert_eq!(read32(&mut sys, 0x400f_8000), 0x1206);
+        assert_eq!(read32(&mut sys, 0x4012_0124), 0);
+        assert_eq!(read32(&mut sys, 0x4015_8000), 0x5bad);
+        assert_eq!(read32(&mut sys, OTP_DATA), 0);
+        assert_eq!(read8(&mut sys, OTP_DATA + 0x2001), 0);
+        assert!(sys.lenient_mmio_warnings().is_empty());
+    }
+}
+
+#[test]
+fn lenient_otp_programming_still_halts() {
+    let mut sys = system(MmioPolicy::Lenient);
+    cpu(&mut sys).r[1] = OTP_DATA;
+    sys.bus.sram_mut().load(PC, &STR.to_le_bytes());
+    cpu(&mut sys).set_pc(PC);
+    sys.step_one();
+    assert_eq!(sys.halt_reason(), Some("OTP programming is not modelled"));
+    assert!(sys.lenient_mmio_warnings().is_empty());
+}
+
+#[test]
+fn direct_elf_sysresetreq_restarts_only_the_requesting_core() {
+    let mut sys = system(MmioPolicy::Lenient);
+    sys.load_elf(&spin_elf()).unwrap();
+    write32(&mut sys, 0x4010_001c, 0x5afe_00a1);
+    write32(&mut sys, TBMAN, 123);
+    write32(&mut sys, 0xe000_ed0c, 0x05fa_0004);
+    assert_eq!(cpu(&mut sys).reg.pc(), PC + 8);
+    assert_eq!(read32(&mut sys, TBMAN), 123);
+    assert_eq!(read32(&mut sys, 0x4010_001c), 0xa1);
 }
 
 #[test]
@@ -608,4 +649,19 @@ fn strict_and_lenient_match_dual_core_sram_writes() {
         lenient.bus.read32_memory(DATA)
     );
     assert!(lenient.lenient_mmio_warnings().is_empty());
+}
+
+#[test]
+fn powman_watchdog_selection_requires_clocks_or_earlier() {
+    for (stage, expected) in [(6, 0xa1), (5, 0xb1)] {
+        let mut sys = system(MmioPolicy::Strict);
+        sys.load_elf(&spin_elf()).unwrap();
+        write32(&mut sys, 0x4010_001c, 0x5afe_00a1);
+        write32(&mut sys, 0x4010_00b0, 42);
+        write32(&mut sys, 0x4010_0030, 0x5afe_0010);
+        write32(&mut sys, 0x4001_8008, 1 << stage);
+        sys.inject_watchdog_reset();
+        assert_eq!(read32(&mut sys, 0x4010_001c), expected);
+        assert_eq!(read32(&mut sys, 0x4010_00b0), 42);
+    }
 }

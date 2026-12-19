@@ -1,4 +1,4 @@
-//! ACCESSCTRL configuration, RP2350 datasheet §3.8. Chip reset clears it;
+//! ACCESSCTRL configuration, RP2350 datasheet §10.6. Chip reset clears it;
 //! the CFGRESET command clears configuration without clearing LOCK.
 //! Bus access permissions are not enforced by the current emulator.
 use essiun_rp_common::write_kind::WriteKind;

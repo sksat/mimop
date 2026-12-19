@@ -1981,7 +1981,14 @@ mod qspi_ss_tests {
 impl Peripherals {
     /// Side-effect-free SIO read with the same pad view as CPU reads.
     pub fn sio_debug_read(&self, core_id: u32, offset: u32) -> u32 {
-        sio_pad_input(self, offset).unwrap_or_else(|| self.sio.debug_read(core_id, offset))
+        let value =
+            sio_pad_input(self, offset).unwrap_or_else(|| self.sio.debug_read(core_id, offset));
+        // §3.1.11: GPIO_HI_IN samples CSn even without QMI activity.
+        if offset == 0x008 {
+            (value & !(1 << 27)) | (u32::from(qspi_ss_high(self)) << 27)
+        } else {
+            value
+        }
     }
 }
 
@@ -2771,6 +2778,7 @@ impl Rp2350System {
         let mut bus = SimpleBus::with_map(&RP2350_MEMORY_MAP);
         bootrom::install_variant(&mut bus, config.variant);
         let mut periph_sysctrl = SysCtrl::default();
+        periph_sysctrl.rom.image_handoff();
         periph_sysctrl.sysinfo = crate::sysctrl::Sysinfo::new(config.variant);
         Ok(Self {
             lenient_mmio: None,
@@ -3130,7 +3138,7 @@ impl Rp2350System {
         }
         if let bootrom::BootMode::RomFlash(rom) = &mode {
             self.bus.rom_mut().load(0, rom.bytes());
-            self.periph.sysctrl.rom.enable();
+            self.periph.sysctrl.rom.start_rom_boot();
             self.periph
                 .sysctrl
                 .leniency
@@ -3188,8 +3196,12 @@ impl Rp2350System {
     }
 
     fn apply_proc1_psm_transition(&mut self, held: bool) {
+        // §7.4.2: FRCE_OFF holds PROC1 regardless of the boot source.
         if held {
             self.core1_running = false;
+        } else if !self.periph.sysctrl.rom.rom_boot {
+            // §5.3: DirectElf emulates the ROM FIFO listener after release.
+            self.apply_reset_domains(1 << 24, 0);
         } else {
             let bootrom::BootMode::RomFlash(rom) = &self.boot_mode else {
                 unreachable!()
@@ -3282,16 +3294,7 @@ impl Rp2350System {
         core.reg.set_sp_main(target.sp);
         self.scs0.write(0xd08, target.vtor);
         self.boot_target = Some(target);
-        self.periph
-            .sysctrl
-            .rom
-            .powman
-            .write(0x38, 0x5afe_0000, WriteKind::Normal);
-        self.periph
-            .sysctrl
-            .rom
-            .powman
-            .write(0xa8, 0x5afe_0001, WriteKind::Normal);
+        self.periph.sysctrl.rom.image_handoff();
         // Synthetic ROM has no SIO FIFO launch loop; keep core 1 parked for
         // single-core firmware rather than executing its reset spin forever.
         self.core1_running = false;
@@ -4651,6 +4654,9 @@ impl Rp2350System {
         // is still dormant. Once core1 is running, the message goes
         // straight through to firmware.
         if source_core == 0 && target_core == 1 && !self.core1_running {
+            if self.periph.sysctrl.psm.read(4) & (1 << 24) != 0 {
+                return;
+            }
             if let Some(value) = self.periph.sio.fifo.pop_back_rx(1) {
                 // The ROM reply (echo, or 0 on a restart) lands on core0's
                 // RX FIFO with a SEV, so SDK-style
@@ -7213,7 +7219,7 @@ impl<'a, L> SystemBus<'a, L> {
                 }
                 self.periph.io_bank0.contains(addr)
                     || sysctrl::contains(addr)
-                    || (self.periph.sysctrl.rom.enabled && sysctrl::RomMmio::contains(addr))
+                    || sysctrl::RomMmio::contains(addr)
             }
             MmioRegion::XipAux { offset } => self.periph.qmi.is_some() && matches!(offset, 4 | 8),
             _ => true,
@@ -7255,13 +7261,7 @@ impl<'a, L> SystemBus<'a, L> {
                     }
                     0x008 => {
                         self.periph.sysctrl.pads.input_read_hi = true;
-                        let value = sio_pad_input(self.periph, offset)
-                            .unwrap_or_else(|| self.periph.sio.read(local.core_id, offset));
-                        if self.periph.sysctrl.rom.enabled && qspi_ss_high(self.periph) {
-                            value | (1 << 27)
-                        } else {
-                            value & !(1 << 27)
-                        }
+                        self.periph.sio_debug_read(local.core_id, 0x008)
                     }
                     _ => self.periph.sio.read(local.core_id, offset),
                 };
@@ -7391,7 +7391,8 @@ impl<'a, L> SystemBus<'a, L> {
                     return true;
                 }
                 let handled = local.scs.write(offset, value);
-                if offset == 0xd0c && local.scs.sysresetreq && self.periph.sysctrl.rom.enabled {
+                // AIRCR (§3.7.5) requests a warm reset of this core only.
+                if offset == 0xd0c && local.scs.sysresetreq {
                     self.periph.sysctrl.rom.schedule_sysresetreq();
                     self.effects.deferred.get_or_insert(Deferred::RomAction);
                 }
@@ -7549,14 +7550,12 @@ impl<'a, L> SystemBus<'a, L> {
                     return true;
                 }
                 let handled = sysctrl::write(self.periph, addr, value, write_kind, self.tick.0);
-                if self.periph.sysctrl.rom.enabled
-                    && sysctrl::RomMmio::contains(addr)
-                    && self.periph.sysctrl.rom.has_pending_action()
-                {
+                // Unsupported OTP programming (§13) and glitch resets (§10.9)
+                // must halt regardless of which code issued the write.
+                if self.periph.sysctrl.rom.has_pending_action() {
                     self.effects.deferred.get_or_insert(Deferred::RomAction);
                 }
                 if addr & !0x3000 == 0x4001_8004
-                    && self.periph.sysctrl.rom.enabled
                     && let Some(held) = self.periph.sysctrl.psm.proc1_transition()
                 {
                     self.periph.sysctrl.rom.schedule_proc1_transition(held);
@@ -15614,7 +15613,7 @@ impl Rp2350System {
             }
             if state.bus.rom().size() != 0
                 || state.periph.qmi.is_none()
-                || !state.periph.sysctrl.rom.enabled
+                || !state.periph.sysctrl.rom.rom_boot
                 || !matches!(state.core0, CpuCore::Arm(_))
                 || !matches!(state.core1, CpuCore::Arm(_))
                 || state.scs0.sau.is_none()
@@ -15637,7 +15636,7 @@ impl Rp2350System {
             bootrom::BootMode::RomFlash(rom.clone())
         } else {
             if state.periph.qmi.is_some()
-                || state.periph.sysctrl.rom.enabled
+                || state.periph.sysctrl.rom.rom_boot
                 || state.scs0.sau.is_some()
                 || state.scs1.sau.is_some()
             {

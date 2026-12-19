@@ -300,7 +300,7 @@ pub fn read(periph: &Peripherals, addr: u32, now: u64) -> Option<u32> {
     })
 }
 pub fn read_mut(periph: &mut Peripherals, addr: u32, now: u64) -> Option<u32> {
-    if periph.sysctrl.rom.enabled && RomMmio::contains(addr) {
+    if RomMmio::contains(addr) {
         if (0x400f_0114..=0x400f_0128).contains(&addr) && addr & 3 == 0 {
             periph.sysctrl.leniency.record(Leniency::DeterministicTrng);
         }
@@ -312,7 +312,7 @@ pub fn read_mut(periph: &mut Peripherals, addr: u32, now: u64) -> Option<u32> {
     read(periph, addr, now)
 }
 pub fn write(periph: &mut Peripherals, addr: u32, value: u32, kind: WriteKind, now: u64) -> bool {
-    if periph.sysctrl.rom.enabled && RomMmio::contains(addr) {
+    if RomMmio::contains(addr) {
         periph.sysctrl.rom.write(addr, value, kind);
         return true;
     }
@@ -404,6 +404,7 @@ pub fn write(periph: &mut Peripherals, addr: u32, value: u32, kind: WriteKind, n
             if off == 0 {
                 s.leniency.record(Leniency::ResetsAccessUngated);
             }
+            s.rom.reset_peripherals(s.resets.reset & !old);
             // RESETS clears every PLL register, LOCK_N included (reset value 0).
             if (old ^ s.resets.reset) & s.resets.reset & (1 << 14) != 0 {
                 s.pll_sys = Pll::default();

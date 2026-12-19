@@ -798,19 +798,8 @@ fn real_rom_erased_flash_falls_back_to_nsboot() {
 }
 
 #[test]
-fn direct_elf_keeps_rom_only_mmio_unmapped() {
-    for address in [
-        0x4006_0000,
-        0x4010_0000,
-        0x400f_0104,
-        0x400f_8000,
-        0x4012_0124,
-        0x4013_c000,
-        0x400e_8000,
-        0x4015_8000,
-        0x5050_0004,
-        0x5050_0008,
-    ] {
+fn direct_elf_keeps_xip_aux_unmapped() {
+    for address in [0x5050_0004, 0x5050_0008] {
         let mut sys = Rp2350System::new();
         sys.bus
             .sram_mut()

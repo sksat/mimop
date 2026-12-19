@@ -17,7 +17,18 @@ impl Rp2350System {
     #[cold]
     #[inline(never)]
     fn reset_watchdog_domains(&mut self) {
-        let domains = self.periph.sysctrl.psm.watchdog_reset_domains();
+        let mut domains = self.periph.sysctrl.psm.watchdog_reset_domains();
+        // §6.4 WDSEL only escalates watchdog resets reaching CLOCKS or earlier.
+        let wdsel = self.periph.sysctrl.rom.powman.read(0x30);
+        if domains & (1 << 5) != 0 && wdsel & 0x1111 != 0 {
+            domains = 0x01ff_ffff;
+            if wdsel & 0x11 != 0 {
+                self.periph.sysctrl.rom.powman.reset_keep_scratch_boot();
+            }
+            // §7.3.1: chip-level resets include the PSM and watchdog scratch.
+            self.periph.sysctrl.psm = Default::default();
+            self.periph.sysctrl.watchdog = Default::default();
+        }
         let e19_hang = matches!(self.boot_mode, bootrom::BootMode::DirectElf)
             && self.e19_watchdog_hang
             && domains & ((1 << 0) | (1 << 23)) != 0
@@ -25,6 +36,9 @@ impl Rp2350System {
         let peripherals = self.periph.sysctrl.resets.read(4);
         if domains & (1 << 4) == 0 {
             self.periph.sysctrl.resets.assert_watchdog_selected();
+        }
+        if let Some(store) = &mut self.lenient_mmio {
+            store.clear_values();
         }
         self.apply_reset_domains(domains, peripherals);
         if e19_hang {
@@ -51,9 +65,6 @@ impl Rp2350System {
             self.periph.quiet_pwm = (0, 0);
         }
         let now = self.current_tick;
-        if let Some(store) = &mut self.lenient_mmio {
-            store.clear_values();
-        }
         let p = &mut self.periph;
         if peripherals & 1 != 0 {
             p.adc.reset_keep_host_inputs();
@@ -68,27 +79,21 @@ impl Rp2350System {
             qmi.reset_controller(&mut self.bus);
         }
         let s = &mut p.sysctrl;
-        if s.rom.enabled {
-            if domains & 1 != 0 {
-                s.rom.powman.reset_keep_scratch_boot();
-                s.rom.glitch = Default::default();
-            }
-            if domains & (1 << 22) != 0 {
-                s.rom.accessctrl = Default::default();
-            }
-            if domains & (1 << 2) != 0 {
-                s.rom.rosc = Default::default();
-            }
-            if domains & (1 << 1) != 0 {
-                s.rom.otp.reset_control();
-            }
-            if peripherals & (1 << 25) != 0 {
-                s.rom.trng = Default::default();
-            }
-            if peripherals & (1 << 17) != 0 {
-                s.rom.sha = Default::default();
-            }
+        // §§7.4.1, 7.5.3: the PSM stages and RESETS select hardware
+        // independently of the reset vector. OTP rows survive (§13).
+        if domains & 1 != 0 {
+            s.rom.glitch = Default::default();
         }
+        if domains & (1 << 22) != 0 {
+            s.rom.accessctrl = Default::default();
+        }
+        if domains & (1 << 2) != 0 {
+            s.rom.rosc = Default::default();
+        }
+        if domains & (1 << 1) != 0 {
+            s.rom.otp.reset_control();
+        }
+        s.rom.reset_peripherals(peripherals);
         // FRCE_ON cannot stop the PSM sequence on production silicon (§7.4.2).
         let proc0 = domains & ((1 << 0) | (1 << 23)) != 0;
         let proc1 = domains & ((1 << 0) | (1 << 24)) != 0;
