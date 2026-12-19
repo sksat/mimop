@@ -33,7 +33,7 @@ for (const [board, id] of [
       await expect(page.getByRole("button", { name: "Run", exact: true })).toBeEnabled();
       await expect(page.getByRole("button", { name: "Pause" })).toHaveCount(0);
       await expect(page.getByRole("status").filter({ hasText: "Opened from a shared link" })).toBeVisible();
-      if (checkSpeedAndEmbeddedElf) await expect(page.getByLabel("Speed")).toHaveValue("0.5");
+      if (checkSpeedAndEmbeddedElf) await expect(page.getByRole("combobox", { name: /^Speed/ })).toHaveValue("0.5");
     });
 
     for (const source of ["bundled sample", "embedded ELF"] as const) {
@@ -49,7 +49,7 @@ for (const [board, id] of [
           await page.getByLabel("Firmware file").setInputFiles(path.join(firmwareDir, sample.file));
         }
         await expect(page.getByRole("status", { name: "Emulator state" })).toHaveText("Ready");
-        await page.getByLabel("Speed").selectOption("0.5");
+        await page.getByRole("combobox", { name: /^Speed/ }).selectOption("0.5");
         await page.getByRole("button", { name: "Share", exact: true }).click();
         const url = await page.evaluate(() => navigator.clipboard.readText());
         const ctx = await browser.newContext();
@@ -58,7 +58,7 @@ for (const [board, id] of [
           await opened.goto(url);
           await expect(opened.getByRole("combobox", { name: "Board" })).toHaveValue(board);
           if (hasBoardArt) await expect(opened.locator(`[data-board-art="${board}"]`)).toBeVisible();
-          await expect(opened.getByLabel("Speed")).toHaveValue("0.5");
+          await expect(opened.getByRole("combobox", { name: /^Speed/ })).toHaveValue("0.5");
           await expect(opened.locator(".elf-file-name")).toHaveText(sample.file);
           await expect(opened.getByRole("button", { name: "Run", exact: true })).toBeEnabled();
           await expect(opened.getByRole("button", { name: "Pause" })).toHaveCount(0);
