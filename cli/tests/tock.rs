@@ -2,48 +2,24 @@
 use essiun_testkit::os_layer::*;
 use essiun_testkit::tock::*;
 use libtest_mimic::{Arguments, Failed, Trial};
-use std::path::Path;
 use std::process::Command;
 use std::sync::Arc;
-
-fn check_led(elf: &Path, id: &str, board: &Board) {
-    // Midpoints leave room for boot latency and timer jitter around each 250 ms transition.
-    let mask = 1u64 << board.led_pin;
-    for (ticks, on) in [
-        (board.tick_hz / 8, true),
-        (3 * board.tick_hz / 8, false),
-        (5 * board.tick_hz / 8, true),
-    ] {
-        let level = if on != board.active_low { mask } else { 0 };
-        let mut check = Command::new(env!("CARGO_BIN_EXE_essiun"));
-        check.arg("check").arg(elf).args([
-            "--board",
-            id,
-            "--timeout",
-            &ticks.to_string(),
-            "--expect-no-halt",
-            "--assert",
-            &format!("(gpio_oe & {mask}) == {mask}"),
-            "--assert",
-            &format!("(gpio_out & {mask}) == {level}"),
-        ]);
-        let output = check.output().unwrap();
-        assert!(
-            output.status.success(),
-            "{check:?}\n{}",
-            String::from_utf8_lossy(&output.stderr)
-        );
-    }
-}
 
 fn run_case(env: &TockEnv, case: &Case, id: &str, board: &Board) -> Result<(), String> {
     let scratch = essiun_testkit::scratch::ScratchDir::new("tock-case");
     let elf = scratch.join("image.elf");
     env.build(board, &case.app, &elf);
     let mut cmd = Command::new(env!("CARGO_BIN_EXE_essiun"));
-    cmd.arg("run")
-        .arg(&elf)
-        .args(["--board", id, "--timeout", &board.tick_hz.to_string()]);
+    cmd.arg("run").arg(&elf);
+    let timeout = if case.check_led {
+        let scenario = scratch.join("led.ts");
+        std::fs::write(&scenario, led_scenario(id, board)).unwrap();
+        cmd.arg("--scenario").arg(scenario);
+        2 * board.tick_hz
+    } else {
+        board.tick_hz
+    };
+    cmd.args(["--board", id, "--timeout", &timeout.to_string()]);
     if !case.input.is_empty() {
         let mut events = String::from("version = 1\n");
         for input in &case.input {
@@ -58,10 +34,21 @@ fn run_case(env: &TockEnv, case: &Case, id: &str, board: &Board) -> Result<(), S
         cmd.arg("--input").arg(path);
     }
     let run = capture(&mut cmd);
-    let result = check_output(case, &run);
-    if result.is_ok() && case.check_led {
-        check_led(&elf, id, board);
-    }
+    check_warning_kinds(
+        &run.stderr,
+        "warning: operating condition: ",
+        "operating-limit",
+        &board.op_limits,
+    )?;
+    let result = check_output(case, &run).and_then(|()| {
+        if case.check_led
+            && !run.stderr.contains("scenario passed")
+            && !run.stdout.contains("scenario passed")
+        {
+            return Err("LED scenario did not pass".into());
+        }
+        Ok(())
+    });
     apply_known_failure(case.known_failure.get(id), result, &run)
 }
 

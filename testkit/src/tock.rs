@@ -24,8 +24,9 @@ pub struct Board {
     pub ram: u32,
     pub ram_length: String,
     pub tick_hz: u64,
-    pub led_pin: u8,
-    pub active_low: bool,
+    pub led_name: String,
+    #[serde(default)]
+    pub op_limits: Vec<String>,
     #[serde(default)]
     pub patches: Vec<String>,
 }
@@ -48,6 +49,10 @@ pub struct Case {
     pub check_led: bool,
     #[serde(default)]
     pub expect: Vec<String>,
+    #[serde(default)]
+    pub expect_panic: bool,
+    #[serde(default)]
+    pub forbid: Vec<String>,
     #[serde(default)]
     pub input: Vec<Input>,
     #[serde(default)]
@@ -73,14 +78,36 @@ fn parse_manifest(text: &str) -> Result<Manifest, String> {
 
 /// The kernel panic banner includes its version even without a source location.
 pub fn check_output(case: &Case, run: &Run) -> Result<(), String> {
-    check_console(
-        &check_clean_exit(run)?,
-        &case.expect,
-        &[
+    let mut forbid = case.forbid.clone();
+    if !case.expect_panic {
+        forbid.push(
             r"(?i)panicked|kernel panic|panic resources are not available|^\s*Kernel version \d"
                 .into(),
-        ],
-        &[],
+        );
+    }
+    check_console(&check_clean_exit(run)?, &case.expect, &forbid, &[])
+}
+
+pub fn led_scenario(id: &str, board: &Board) -> String {
+    let pin = &board.led_name;
+    let min = (board.tick_hz * 99).div_ceil(400);
+    let max = board.tick_hz * 101 / 400;
+    format!(
+        r#"import type {{ Scenario }} from "essiun-scenario";
+
+export default async function (s: Scenario<"{id}">) {{
+  const led = s.gpio("{pin}");
+  let previous = await s.wait(led.edge(), {{ within: "2s" }});
+  for (let i = 0; i < 3; i++) {{
+    const next = await s.wait(led.edge(), {{ within: "2s", from: previous }});
+    const ticks = next.tick - previous.tick;
+    if (ticks < {min}n || ticks > {max}n) {{
+      throw new Error("{pin} interval " + ticks + " ticks outside {min}..{max}");
+    }}
+    previous = next;
+  }}
+}}
+"#
     )
 }
 
@@ -143,7 +170,7 @@ pub struct TockEnv {
     elf2tab: PathBuf,
     version: String,
     root: PathBuf,
-    patch_dir: PathBuf,
+    fixtures: PathBuf,
 }
 
 impl TockEnv {
@@ -175,7 +202,7 @@ impl TockEnv {
             elf2tab,
             version,
             root: os_target(&workspace, "tock"),
-            patch_dir: Path::new(dir).join("tests/tock/patches"),
+            fixtures: Path::new(dir).join("tests/tock"),
         })
     }
 
@@ -183,7 +210,7 @@ impl TockEnv {
         let patches: Vec<_> = b
             .patches
             .iter()
-            .map(|p| fs::read(self.patch_dir.join(p)).unwrap())
+            .map(|p| fs::read(self.fixtures.join("patches").join(p)).unwrap())
             .collect();
         let key = kernel_key(&self.kernel.identity, b, &patches);
         BuildCache {
@@ -224,6 +251,12 @@ impl TockEnv {
     }
 
     fn app(&self, b: &Board, name: &str) -> PathBuf {
+        let lock = fs::read(self.fixtures.join("libtock-rs.Cargo.lock")).unwrap();
+        let source = self.fixtures.join("apps").join(format!("{name}.rs"));
+        let app = source
+            .try_exists()
+            .unwrap()
+            .then(|| fs::read(source).unwrap());
         let vars = [
             ("LIBTOCK_LINKER_FLASH", format!("{:#010x}", b.flash)),
             ("LIBTOCK_LINKER_FLASH_LENGTH", b.flash_length.clone()),
@@ -232,20 +265,40 @@ impl TockEnv {
         ];
         let key = recipe_key(
             include_str!("tock.rs"),
-            (&self.lib.identity, &self.version, b, name, &vars),
+            (
+                &self.lib.identity,
+                &self.version,
+                b,
+                name,
+                &vars,
+                &lock,
+                &app,
+            ),
         );
         BuildCache {
             root: &self.root,
             prefix: "libtock-rs",
         }
         .get_or_build(name, &key, &["app.tbf"], |stage| {
-            let out = stage.join("build");
+            let tree = self.lib.checkout(stage);
+            fs::write(tree.join("Cargo.lock"), lock).unwrap();
+            if let Some(bytes) = app {
+                let examples = tree.join("examples");
+                let dest = examples.join(format!("{name}.rs"));
+                assert!(
+                    !dest.try_exists().unwrap() && !examples.join(name).try_exists().unwrap(),
+                    "upstream example already exists: {name}"
+                );
+                fs::write(dest, bytes).unwrap();
+            }
+            let out = stage.join("build/target");
             run_logged(
                 "libtock-rs",
                 nested("cargo")
-                    .current_dir(&self.lib.dir)
+                    .current_dir(tree)
                     .args([
                         "build",
+                        "--locked",
                         "--release",
                         "--example",
                         name,
@@ -294,7 +347,7 @@ mod tests {
     fn cases() {
         let text = include_str!("../../cli/tests/tock/cases.toml");
         let m = parse_manifest(text).unwrap();
-        assert_eq!(m.boards.len() * m.case.len(), 9);
+        assert_eq!(m.boards.len() * m.case.len(), 12);
         assert!(parse_manifest(&text.replace("known_failure.pico", "known_failure.typo")).is_err());
     }
 
@@ -323,6 +376,40 @@ mod tests {
                 )
                 .is_ok()
             );
+        }
+    }
+
+    #[test]
+    fn probe_requires_fault_and_forbids_continuation() {
+        let m = parse_manifest(include_str!("../../cli/tests/tock/cases.toml")).unwrap();
+        let probe = m.case.iter().find(|c| c.name == "mpu_probe").unwrap();
+        let mut run = Run {
+            code: Some(0),
+            stdout: "mpu_probe: reading kernel RAM\r\npanicked at kernel.rs:1:2:\r\nProcess mpu_probe had a fault\r\nKernel version 2.2\r\n  Data Access Violation:    true\r\n".into(),
+            ..Run::default()
+        };
+        assert!(check_output(probe, &run).is_err());
+        run.stdout
+            .push_str("  Faulting Memory Address:  0x20000000\r\n");
+        check_output(probe, &run).unwrap();
+        run.stdout.push_str("mpu_probe: not isolated\r\n");
+        assert!(check_output(probe, &run).is_err());
+    }
+
+    #[test]
+    fn led_tick_bounds() {
+        let m = parse_manifest(include_str!("../../cli/tests/tock/cases.toml")).unwrap();
+        for (id, pin, bounds) in [
+            (
+                "nucleo-f446re",
+                "PA5",
+                "ticks < 3960000n || ticks > 4040000n",
+            ),
+            ("pico2", "GP25", "ticks < 37125000n || ticks > 37875000n"),
+            ("pico", "GP25", "ticks < 30937500n || ticks > 31562500n"),
+        ] {
+            let ts = led_scenario(id, &m.boards[id]);
+            assert!(ts.contains(bounds) && ts.contains(&format!("s.gpio(\"{pin}\")")));
         }
     }
 

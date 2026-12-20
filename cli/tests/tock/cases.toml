@@ -7,8 +7,7 @@ flash_length = "255K"
 ram = 0x20008000
 ram_length = "96K"
 tick_hz = 16_000_000
-led_pin = 5
-active_low = false
+led_name = "PA5"
 
 [boards.pico2]
 kernel = "raspberry_pi_pico_2"
@@ -19,8 +18,7 @@ flash_length = "256K"
 ram = 0x20010000
 ram_length = "192K"
 tick_hz = 150_000_000
-led_pin = 25
-active_low = false
+led_name = "GP25"
 
 [boards.pico]
 kernel = "raspberry_pi_pico"
@@ -32,8 +30,7 @@ flash_length = "256K"
 ram = 0x20012000
 ram_length = "192K"
 tick_hz = 125_000_000
-led_pin = 25
-active_low = false
+led_name = "GP25"
 
 [[case]]
 name = "console"
@@ -57,6 +54,21 @@ matches = 'HALTED: BusError\(Unmapped \{ address: 3758157212 \}\)'
 name = "leds"
 app = "leds"
 check_led = true
+[case.known_failure.pico]
+reason = "RP2040 Cortex-M0+ MPU (PMSAv6) is not modelled; Tock configures it for process isolation"
+matches = 'HALTED: BusError\(Unmapped \{ address: 3758157212 \}\)'
+
+[[case]]
+name = "mpu_probe"
+app = "mpu_probe"
+expect_panic = true
+expect = [
+    'mpu_probe: reading kernel RAM',
+    'Process mpu_probe had a fault',
+    'Data Access Violation:\s+true',
+    'Faulting Memory Address:\s+0x20000000',
+]
+forbid = ['mpu_probe: not isolated']
 [case.known_failure.pico]
 reason = "RP2040 Cortex-M0+ MPU (PMSAv6) is not modelled; Tock configures it for process isolation"
 matches = 'HALTED: BusError\(Unmapped \{ address: 3758157212 \}\)'
