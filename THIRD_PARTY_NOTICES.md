@@ -325,6 +325,11 @@ the LQFP64 pins, alternate signals and board wiring.
 The Nucleo-H743ZI2 tests read `mcu/STM32H743ZITx.xml` and
 `boards/G73_Nucleo_NUCLEO-H743ZI2_STM32H743ZIT_Board_AllConfig.ioc`
 to verify the LQFP144 pin positions and the board wiring.
+The pin-routed SPI / I2C tests also read
+`mcu/STM32F411R(C-E)Tx.xml`, `mcu/IP/GPIO-STM32F411_gpio_v1_0_Modes.xml`,
+`mcu/IP/GPIO-STM32G07x_gpio_v1_0_Modes.xml` and
+`mcu/IP/GPIO-STM32H747_gpio_v1_0_Modes.xml` to check the modelled
+SPI / I2C alternate functions.
 The license is BSD-3-Clause (`LICENSE` in the submodule). The submodule is
 not part of any published crate or build artifact.
 

@@ -77,7 +77,11 @@ jobs:
             '/mcu/STM32L476R(C-E-G)Tx.xml' \
             '/mcu/STM32F103C(8-B)Tx.xml' \
             '/mcu/STM32F446R(C-E)Tx.xml' \
+            '/mcu/STM32F411R(C-E)Tx.xml' \
+            '/mcu/IP/GPIO-STM32F411_gpio_v1_0_Modes.xml' \
             '/mcu/IP/GPIO-STM32F446_gpio_v1_0_Modes.xml' \
+            '/mcu/IP/GPIO-STM32G07x_gpio_v1_0_Modes.xml' \
+            '/mcu/IP/GPIO-STM32H747_gpio_v1_0_Modes.xml' \
             '/mcu/IP/GPIO-STM32L47x_gpio_v1_0_Modes.xml' \
             '/boards/A42_Nucleo_NUCLEO-F446RE_STM32F446RE_Board_AllConfig.ioc' \
             '/boards/M01_Nucleo_NUCLEO-G071RB_STM32G071RB_Board_AllConfig.ioc' \
