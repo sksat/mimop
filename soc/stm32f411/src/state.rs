@@ -32,6 +32,12 @@ pub struct Stm32f4State<C: F4Chip> {
     pub(crate) op_limit_warnings: OpLimitState,
 }
 
+impl<C: F4Chip> Stm32f4State<C> {
+    pub fn hse_hz(&self) -> Option<u32> {
+        self.hse_hz
+    }
+}
+
 #[cfg(test)]
 mod lenient_state_tests {
     use essiun_core::lenient_mmio::{

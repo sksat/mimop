@@ -46,7 +46,7 @@ impl SaveState for NucleoL476rgSystem {
             decode_state(bytes, BOARD_ID, SCHEMA_VERSION)?;
         if !header.variant.is_empty()
             || !state.soc.lse_present()
-            || state.soc.hse_hz() != Some(crate::HSE_HZ)
+            || !matches!(state.soc.hse_hz(), None | Some(crate::HSE_HZ))
         {
             return Err(StateError::InvalidState(
                 "Nucleo-L476RG board configuration".into(),

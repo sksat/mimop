@@ -73,7 +73,7 @@ pub const FIXED_PINS: &[FixedPin] = &[
     },
 ];
 
-/// HSE is absent: ST-LINK MCO depends on MB1360 solder bridges.
+/// UM2324 Rev 5 §6.7.2 (MB1360): HSE unused by default (SB17 OFF). MCO requires SB17 ON.
 pub struct NucleoG071rbSystem {
     devices: Vec<(BusDeviceSpec, u8)>,
     system: Stm32g071System,

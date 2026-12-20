@@ -345,6 +345,10 @@ impl<C: F4Chip> F4Rcc<C> {
         }
     }
 
+    pub fn hse_hz(&self) -> Option<u32> {
+        self.hse
+    }
+
     /// Select whether an LSE crystal exists.
     pub fn with_lse(mut self, present: bool) -> Self {
         self.lse = present;

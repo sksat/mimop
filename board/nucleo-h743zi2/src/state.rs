@@ -42,6 +42,9 @@ impl SaveState for NucleoH743zi2System {
     fn restore_state(&mut self, bytes: &[u8]) -> Result<(), StateError> {
         let (header, state): (_, NucleoH743zi2State) =
             decode_state(bytes, BOARD_ID, SCHEMA_VERSION)?;
+        if !matches!(state.soc.hse_hz(), None | Some(crate::HSE_HZ)) {
+            return Err(StateError::InvalidState("Nucleo HSE frequency".into()));
+        }
         let system = Stm32h743System::from_state(state.soc)?;
         let restored = Self {
             devices: state.devices,

@@ -7,7 +7,7 @@ use std::{
 use crate::{
     errata_cmd::{self, VariantArgs},
     rtt_reader::RttReader,
-    run::{Board, CliBoard, FaultPolicyArg, MmioPolicyArg, OpLimitPolicyArg, RunArgs},
+    run::{Board, CliBoard, FaultPolicyArg, MmioPolicyArg, OpLimitPolicyArg, RunArgs, StLinkMco},
 };
 use clap::Args;
 use essiun_core::{
@@ -27,6 +27,11 @@ pub struct TestRunnerArgs {
     /// Board to emulate (default: pico)
     #[arg(long, value_enum, default_value_t = Board::Pico)]
     board: Board,
+
+    /// ST-LINK 8 MHz HSE input (default on, restored states retain their wiring)
+    #[arg(long, value_enum)]
+    pub st_link_mco: Option<StLinkMco>,
+
     #[command(flatten)]
     variant: VariantArgs,
     /// Virtual tick limit (default: 10 s of virtual time at board sys_clk)
@@ -220,6 +225,7 @@ fn drive<T: CliBoard + SemihostBoard + 'static>(
 
 fn execute(
     board: Board,
+    st_link_mco: Option<StLinkMco>,
     variant: &VariantArgs,
     path: &Path,
     args: &[String],
@@ -231,6 +237,7 @@ fn execute(
     mmio: Option<MmioPolicyArg>,
     op_limits: Option<OpLimitPolicyArg>,
 ) -> Result<Outcome, String> {
+    board.mco_enabled(st_link_mco)?;
     let resolved = errata_cmd::resolve(board, variant)?;
     if verbose && let Some((config, set)) = &resolved {
         errata_cmd::print_active(board, config, *set);
@@ -298,6 +305,7 @@ fn execute(
 pub fn cmd_test_runner(args: &TestRunnerArgs) -> i32 {
     match execute(
         args.board,
+        args.st_link_mco,
         &args.variant,
         Path::new(&args.firmware_and_args[0]),
         &args.firmware_and_args[1..],
@@ -399,6 +407,7 @@ pub(crate) fn execute_run(args: &RunArgs) -> Result<Outcome, String> {
     validate_run(args)?;
     execute(
         args.board.unwrap_or(Board::Pico),
+        args.st_link_mco,
         &args.variant,
         args.firmware
             .as_deref()

@@ -54,6 +54,9 @@ impl<B: NucleoProfile> SaveState for Nucleo64F4<B> {
         if state.host_adc.iter().flatten().any(|mv| *mv > 3300) {
             return Err(StateError::InvalidState("Nucleo ADC host input".into()));
         }
+        if !matches!(state.soc.hse_hz(), None | Some(crate::HSE_HZ)) {
+            return Err(StateError::InvalidState("Nucleo HSE frequency".into()));
+        }
         let system = Stm32f4System::<B::Chip>::from_state(state.soc)?;
         let restored = Self {
             devices: state.devices,

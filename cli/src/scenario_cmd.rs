@@ -22,7 +22,8 @@ pub fn types() -> String {
         ("blue-pill", Board::BluePill),
     ];
     dts::generate(&boards.map(|(name, kind)| {
-        let board = run::create_board(kind, &crate::errata_cmd::VariantArgs::default()).unwrap();
+        let board =
+            run::create_board(kind, None, &crate::errata_cmd::VariantArgs::default()).unwrap();
         BoardTypeInfo::from_board(name, board.as_ref())
     }))
 }

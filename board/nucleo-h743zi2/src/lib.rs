@@ -54,9 +54,14 @@ impl NucleoH743zi2System {
         port.capabilities().pads & (1 << (pin % 16)) != 0
     }
     pub fn new() -> Self {
+        Self::with_st_link_mco(true)
+    }
+
+    /// Connect the 8 MHz ST-LINK clock to OSC_IN. Restoring a state adopts its wiring.
+    pub fn with_st_link_mco(enabled: bool) -> Self {
         let mut board = Self {
             devices: Vec::new(),
-            system: Stm32h743System::with_oscillators(Some(HSE_HZ), true, LSE_HZ),
+            system: Stm32h743System::with_oscillators(enabled.then_some(HSE_HZ), true, LSE_HZ),
             host_drive: GpioDrive::default(),
             button_pressed: false,
             next_rx_start: 0,

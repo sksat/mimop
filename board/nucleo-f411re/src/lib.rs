@@ -104,8 +104,13 @@ impl<B: NucleoProfile> Nucleo64F4<B> {
 
     /// Construct a reset board with released B1 pulled high.
     pub fn new() -> Self {
+        Self::with_st_link_mco(true)
+    }
+
+    /// Connect the 8 MHz ST-LINK clock to OSC_IN. Restoring a state adopts its wiring.
+    pub fn with_st_link_mco(enabled: bool) -> Self {
         let mut board = Self {
-            system: Stm32f4System::new(Some(HSE_HZ)),
+            system: Stm32f4System::new(enabled.then_some(HSE_HZ)),
             devices: Vec::new(),
             host_drive: GpioDrive::default(),
             host_adc: [None; 16],
@@ -207,7 +212,7 @@ impl<B: NucleoProfile> BoardSystem for Nucleo64F4<B> {
         let policy = self.system.fault_policy();
         let mmio_policy = self.system.mmio_policy();
         let op_limit_policy = self.system.op_limit_policy();
-        self.system = Stm32f4System::new(Some(HSE_HZ));
+        self.system = Stm32f4System::new(self.system.bus().rcc().hse_hz());
         self.devices.clear();
         self.system.set_fault_policy(policy);
         self.system.set_mmio_policy(mmio_policy);

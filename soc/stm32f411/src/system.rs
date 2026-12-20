@@ -1046,6 +1046,11 @@ impl<C: F4Chip> Stm32f4System<C> {
         state: crate::state::Stm32f4State<C>,
     ) -> Result<Self, essiun_core::state::StateError> {
         use essiun_core::state::StateError;
+        if state.hse_hz != state.bus.rcc().hse_hz() {
+            return Err(StateError::InvalidState(
+                "inconsistent HSE frequency".into(),
+            ));
+        }
         if essiun_core::state::RestoreState::validate_restored(&state.bus).is_err() {
             return Err(StateError::InvalidState(format!(
                 "{} memory geometry",

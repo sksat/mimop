@@ -40,6 +40,26 @@ use crate::errata_cmd::{self, VariantArgs};
 use crate::output;
 use crate::rtt_reader::RttReader;
 
+#[derive(Clone, Copy, clap::ValueEnum)]
+pub enum StLinkMco {
+    On,
+    Off,
+}
+
+impl Board {
+    pub(crate) fn mco_enabled(self, setting: Option<StLinkMco>) -> Result<bool, String> {
+        if setting.is_some()
+            && !matches!(
+                self,
+                Self::NucleoF411re | Self::NucleoF446re | Self::NucleoL476rg | Self::NucleoH743zi2
+            )
+        {
+            return Err("--st-link-mco requires nucleo-f411re, nucleo-f446re, nucleo-l476rg or nucleo-h743zi2".into());
+        }
+        Ok(!matches!(setting, Some(StLinkMco::Off)))
+    }
+}
+
 /// Board selection for the emulator.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, clap::ValueEnum)]
 pub enum Board {
@@ -182,6 +202,10 @@ pub struct RunArgs {
     /// Board to emulate
     #[arg(long, value_enum)]
     pub board: Option<Board>,
+
+    /// ST-LINK 8 MHz HSE input (default on, restored states retain their wiring)
+    #[arg(long, value_enum)]
+    pub st_link_mco: Option<StLinkMco>,
 
     /// Startup path (default: direct ELF load).
     #[arg(long, value_enum, default_value_t = BootArg::Direct, conflicts_with = "load_state")]
@@ -854,8 +878,10 @@ impl CliBoard for NucleoG071rbSystem {
 
 pub(crate) fn create_board(
     board: Board,
+    st_link_mco: Option<StLinkMco>,
     variant: &VariantArgs,
 ) -> Result<Box<dyn CliBoard>, String> {
+    let mco = board.mco_enabled(st_link_mco)?;
     let config = errata_cmd::resolve(board, variant)?;
     if let Some((ref config, _)) = config {
         Ok(match board {
@@ -884,11 +910,11 @@ pub(crate) fn create_board(
     } else {
         Ok(match board {
             Board::ArduinoUno => Box::new(ArduinoUnoSystem::new()),
-            Board::NucleoF411re => Box::new(NucleoF411reSystem::new()),
-            Board::NucleoF446re => Box::new(NucleoF446reSystem::new()),
-            Board::NucleoH743zi2 => Box::new(NucleoH743zi2System::new()),
+            Board::NucleoF411re => Box::new(NucleoF411reSystem::with_st_link_mco(mco)),
+            Board::NucleoF446re => Box::new(NucleoF446reSystem::with_st_link_mco(mco)),
+            Board::NucleoH743zi2 => Box::new(NucleoH743zi2System::with_st_link_mco(mco)),
             Board::NucleoG071rb => Box::new(NucleoG071rbSystem::new()),
-            Board::NucleoL476rg => Box::new(NucleoL476rgSystem::new()),
+            Board::NucleoL476rg => Box::new(NucleoL476rgSystem::with_st_link_mco(mco)),
             Board::BluePill => Box::new(BluePillSystem::new()),
             _ => unreachable!(),
         })
@@ -1441,7 +1467,11 @@ pub fn execute(args: &RunArgs) -> Result<Execution, String> {
     } else {
         None
     };
-    let mut sys = create_board(board, restore_variant.as_ref().unwrap_or(&args.variant))?;
+    let mut sys = create_board(
+        board,
+        args.st_link_mco,
+        restore_variant.as_ref().unwrap_or(&args.variant),
+    )?;
     if let BootMode::RomFlash(_) = &boot_mode {
         sys.set_rp2040_boot_mode(boot_mode)?;
     }
@@ -2383,7 +2413,12 @@ mod startup_input_tests {
     #[test]
     fn gpio_in_drives_pico_pads_before_debugger_takes_soc() {
         let args = TestArgs::parse_from(["test", "firmware.bin", "--gpio-in", "0x5"]).run;
-        let mut board = create_board(args.board.unwrap_or(Board::Pico), &args.variant).unwrap();
+        let mut board = create_board(
+            args.board.unwrap_or(Board::Pico),
+            args.st_link_mco,
+            &args.variant,
+        )
+        .unwrap();
 
         apply_startup_inputs(&args, board.as_mut()).unwrap();
 

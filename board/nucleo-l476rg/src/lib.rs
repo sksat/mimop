@@ -47,9 +47,14 @@ impl NucleoL476rgSystem {
         pin < 64 && PADS & (1 << pin) != 0
     }
     pub fn new() -> Self {
+        Self::with_st_link_mco(true)
+    }
+
+    /// Connect the 8 MHz ST-LINK clock to OSC_IN. Restoring a state adopts its wiring.
+    pub fn with_st_link_mco(enabled: bool) -> Self {
         let mut board = Self {
             devices: Vec::new(),
-            system: Stm32l476System::with_oscillators(true, Some(HSE_HZ)),
+            system: Stm32l476System::with_oscillators(true, enabled.then_some(HSE_HZ)),
             host_drive: GpioDrive::default(),
             host_adc: [None; 16],
             button_pressed: false,

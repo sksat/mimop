@@ -23,6 +23,12 @@ pub struct Stm32h743State {
     pub(crate) op_limit_warnings: OpLimitState,
 }
 
+impl Stm32h743State {
+    pub fn hse_hz(&self) -> Option<u32> {
+        self.bus.rcc().input().0
+    }
+}
+
 impl essiun_core::state::RestoreState for Stm32h743State {
     fn validate_restored(&self) -> Result<(), essiun_core::state::StateError> {
         self.scs
