@@ -2554,7 +2554,7 @@ Zephyr と同様に終了コード 0 と HALTED 行なしを要求する。Tock 
 
 Ryzen 7 7840U (16 threads) での release 実測では、Tock 9 件は kernel 3 本と app 2 本 × 3 board の cold build 込みで約 45 秒、cache hit 時は 0.05 秒。Hubris の cold build は約 4 分、作業領域は約 7 GB。trial は 400 MHz で仮想時間 1 秒、0.25 秒、0.75 秒の 3 回 essiun を走らせて計約 40 秒 (4 億 tick あたり実時間約 20 秒)。
 
-導入時に ARMv6-M と RP2350 の ICTR、PL011 の FEN=0 時の保持レジスタ、H743 の AXI GPV と SYSCFG_PMCR、I2C の SMBHEN、PMSAv7 のアラインメントを満たさない base の扱いを修正した。push・PR は Tock の console を全 board で、夜間と手動の `tock-hubris.yml` は両 OS の全件を走らせる。
+導入時に ARMv6-M と RP2350 の ICTR、PL011 の FEN=0 時の保持レジスタ、H743 の AXI GPV と SYSCFG_PMCR、I2C の SMBHEN、PMSAv7 のアラインメントを満たさない base の扱いを修正した。性能 (Callgrind の Ir / tick、pinned container `essiun-land-icount`、main 47c48ddc との比較): 最初の版は 2 か所で gate の許容幅 0.5% を超えた。1 つは PL011 の UARTFR の読み出しが毎回 FEN から受信の深さを求めていたことで、FR を polling する rp2350/freertos の `run_until` が 30.27 → 30.52 (+0.83%) になった。送信側と同じく深さを `refresh_wire_state` で更新する cache に持たせて 30.07 になった。もう 1 つは AXI GPV の範囲を全 MMIO が通る base の match の途中に置いたことで、default の腕に落ちる I2C / SPI の access に比較が 1 つ増え、stm32h743/i2c_loop が 163.95 → 165.45 (+0.91%) になった。boot でしか触らない GPV を default の腕の最後 (USART の検索の前) で判定するようにして 162.46 になった。修正後は RP2040、RP2350、H743 の全 workload が main の +0.1% 以内か main より少なく、他の SoC は main と同じ値である。push・PR は Tock の console を全 board で、夜間と手動の `tock-hubris.yml` は両 OS の全件を走らせる。
 
 この構造により、失敗時に「どこが壊れたか」を局所化しやすくなる。Bare-asm と Arduino C++ の二層を併走させることで、レジスタレベルの正しさと Arduino core 互換性の両方を独立に固定できる。
 
