@@ -34,6 +34,8 @@ use essiun_testkit::firmware_fixture::{
 /// dev-dependency: arduino-uno depends on atmega328p).
 struct RawAtmega328p(Atmega328pSystem);
 
+impl essiun_core::board_io::BoardInput for RawAtmega328p {}
+
 impl BoardSystem for RawAtmega328p {
     fn load_elf(&mut self, data: &[u8]) -> Result<LoadResult, String> {
         self.0 = Atmega328pSystem::new();

@@ -36,6 +36,7 @@ pub struct CheckArgs {
     /// Load assertions from a TOML fixture file. May be given multiple
     /// times; all assertions from all fixtures must pass. When a fixture
     /// is used, the `--assert` values (if any) are merged into its list.
+    /// Fixture device = ["SPEC", ...] entries append after --device in fixture order.
     #[arg(long = "fixture", value_name = "PATH")]
     pub fixtures: Vec<PathBuf>,
 
@@ -61,17 +62,22 @@ pub fn cmd_check(args: &CheckArgs) -> i32 {
         eprintln!("error: {error}");
         return 2;
     }
-    if args.run_args.semihosting {
-        return cmd_check_semihosting(args);
-    }
-    let parsed_assertions = match parse_assertions(args) {
+    let mut merged = args.clone();
+    let parsed_assertions = match parse_assertions(&mut merged) {
         Ok(v) => v,
         Err(e) => {
             eprintln!("error: {e}");
             return 2;
         }
     };
-
+    let args = &merged;
+    if !args.run_args.device.is_empty() && args.run_args.load_state.is_some() {
+        eprintln!("error: fixture devices cannot be used with --load-state");
+        return 2;
+    }
+    if args.run_args.semihosting {
+        return cmd_check_semihosting(args, &parsed_assertions);
+    }
     let (board, result, scenario) = match run::execute(&args.run_args) {
         Ok(r) => r,
         Err(e) => {
@@ -134,14 +140,7 @@ pub fn cmd_check(args: &CheckArgs) -> i32 {
     }
 }
 
-fn cmd_check_semihosting(args: &CheckArgs) -> i32 {
-    let assertions = match parse_assertions(args) {
-        Ok(v) => v,
-        Err(e) => {
-            eprintln!("error: {e}");
-            return 2;
-        }
-    };
+fn cmd_check_semihosting(args: &CheckArgs, assertions: &[ParsedAssertion]) -> i32 {
     let outcome = match crate::semihost_cmd::execute_run(&args.run_args) {
         Ok(v) => v,
         Err(e) => {
@@ -150,7 +149,7 @@ fn cmd_check_semihosting(args: &CheckArgs) -> i32 {
         }
     };
     let (mut failures, assertion_failures) =
-        evaluate_checks(args, &assertions, outcome.board.as_ref(), &outcome.uart);
+        evaluate_checks(args, assertions, outcome.board.as_ref(), &outcome.uart);
     failures.extend(assertion_failures);
     let passed = if args.expect_halt {
         outcome.halted && !outcome.exited && outcome.status == 101
@@ -175,9 +174,9 @@ fn cmd_check_semihosting(args: &CheckArgs) -> i32 {
     }
 }
 
-fn parse_assertions(args: &CheckArgs) -> Result<Vec<ParsedAssertion>, String> {
+fn parse_assertions(args: &mut CheckArgs) -> Result<Vec<ParsedAssertion>, String> {
     // Parse before running firmware, including fixture expressions.
-    let fixture_assertions = load_fixture_assertions(&args.fixtures)?;
+    let fixture_assertions = load_fixture_assertions(&args.fixtures, &mut args.run_args)?;
     let mut assertions = args
         .assertions
         .iter()
@@ -232,13 +231,17 @@ fn evaluate_checks(
     (failures, assertion_failures)
 }
 
-fn load_fixture_assertions(paths: &[PathBuf]) -> Result<Vec<ParsedAssertion>, String> {
+fn load_fixture_assertions(
+    paths: &[PathBuf],
+    run: &mut RunArgs,
+) -> Result<Vec<ParsedAssertion>, String> {
     let mut out = Vec::new();
     for path in paths {
         let src = std::fs::read_to_string(path)
             .map_err(|e| format!("failed to read fixture {}: {}", path.display(), e))?;
         let fixture: FixtureFile =
             parse_fixture(&src).map_err(|e| format!("in {}: {}", path.display(), e))?;
+        run.device.extend(fixture.device);
         for a in fixture.assertions {
             let parsed = parse_assertion(&a.expr, a.name)
                 .map_err(|e| format!("in {}: {}", path.display(), e))?;

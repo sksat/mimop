@@ -1282,6 +1282,36 @@ fn write_observed_outputs(
 
 pub type Execution = (Box<dyn CliBoard>, RunResult, ScenarioResult);
 
+fn report_devices(board: &dyn CliBoard, verbose: bool) {
+    for d in board.bus_devices() {
+        if verbose {
+            eprintln!(
+                "device {}: {} routed={} {}",
+                d.index, d.instance, d.routed, d.spec
+            );
+            for r in &d.signals {
+                if let Some(reason) = &r.reason {
+                    eprintln!("  {reason}");
+                } else {
+                    eprintln!("  {} {}: linked", r.signal, r.pin);
+                }
+            }
+        }
+        if !d.routed {
+            let reasons = d
+                .signals
+                .iter()
+                .filter_map(|s| s.reason.as_deref())
+                .collect::<Vec<_>>()
+                .join("; ");
+            eprintln!(
+                "warning: --device {}: not routed at end of run ({}): {reasons}",
+                d.spec, d.instance
+            );
+        }
+    }
+}
+
 pub(crate) fn print_lenient_mmio_warnings(board: &dyn CliBoard) {
     for warning in board.lenient_mmio_warnings() {
         eprintln!("warning: {warning}");
@@ -1556,15 +1586,6 @@ pub fn execute(args: &RunArgs) -> Result<Execution, String> {
         sys.attach_bus_device(spec)
             .map_err(|e| format!("--device {spec}: {e}"))?;
     }
-    if args.verbose {
-        for d in sys.bus_devices() {
-            eprintln!(
-                "device {}: {} routed={} {}",
-                d.index, d.instance, d.routed, d.spec
-            );
-        }
-    }
-
     // Fault policy after loading (a reload must not reset it; RP2350
     // boards keep it across `load_elf` anyway). Boards without fault
     // delivery reject an explicit choice rather than silently ignoring it.
@@ -1720,6 +1741,7 @@ pub fn execute(args: &RunArgs) -> Result<Execution, String> {
     #[cfg(feature = "scenario")]
     if let Some(compiled) = scenario_source {
         let outcome = crate::scenario_cmd::drive(args, sys.as_mut(), session, compiled);
+        report_devices(sys.as_ref(), args.verbose);
         print_lenient_mmio_warnings(sys.as_ref());
         let (report, outcome) = outcome?;
         for warning in &report.warnings {
@@ -1818,6 +1840,7 @@ pub fn execute(args: &RunArgs) -> Result<Execution, String> {
         }
     }
 
+    report_devices(sys.as_ref(), args.verbose);
     print_lenient_mmio_warnings(sys.as_ref());
 
     // Final RTT poll to flush any remaining data

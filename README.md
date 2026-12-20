@@ -496,6 +496,9 @@ essiun run firmware.elf --board blue-pill
 
 # Wire external SPI/I2C devices to STM32 pins (repeatable). A device only
 # talks while the firmware muxes those pins to the matching controller.
+# Unrouted signals produce a warning on stderr at the end of the run.
+# In check fixtures, device = ["24c02@0x50,scl=PB8,sda=PB9"] appends
+# devices after the command-line options, in fixture order.
 essiun run firmware.elf --board nucleo-f411re \
     --device w25q16,sck=PA5,miso=PA6,mosi=PA7,cs=PB6 \
     --device 24c02@0x50,scl=PB8,sda=PB9

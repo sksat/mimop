@@ -117,7 +117,7 @@ pub fn evaluate_assertion(
 /// ```
 #[derive(Debug, Clone, serde::Deserialize)]
 #[serde(deny_unknown_fields)]
-#[allow(dead_code)] // The CLI `--fixture` path only consumes the assertion list
+#[allow(dead_code)] // The CLI `--fixture` path consumes assertions and devices
 // (firmware + board come from command-line flags); the other fields keep the
 // schema identical to the testkit runner's mirror in
 // `testkit/src/firmware_fixture.rs`. `deny_unknown_fields` so typos like
@@ -125,6 +125,11 @@ pub fn evaluate_assertion(
 pub struct FixtureFile {
     /// Path to the firmware file, relative to the fixture file's directory.
     pub firmware: String,
+    #[serde(
+        default,
+        deserialize_with = "essiun_core::bus_device::deserialize_specs"
+    )]
+    pub device: Vec<essiun_core::bus_device::BusDeviceSpec>,
 
     /// Board profile to use (maps to the `--board` CLI flag). Optional;
     /// defaults to "pico" when omitted.

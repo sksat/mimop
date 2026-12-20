@@ -27,6 +27,8 @@ use essiun_testkit::firmware_fixture::{
 /// pulling in the `essiun-rp-pico` board crate from a plain SoC test.
 struct RawRp2040(Rp2040System);
 
+impl essiun_core::board_io::BoardInput for RawRp2040 {}
+
 impl BoardSystem for RawRp2040 {
     fn load_elf(&mut self, data: &[u8]) -> Result<essiun_core::board::LoadResult, String> {
         let r = self.0.load_elf(data).map_err(|e| e.to_string())?;

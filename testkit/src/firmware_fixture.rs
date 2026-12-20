@@ -9,7 +9,7 @@
 //!
 //! This module only handles parsing + evaluation. It deliberately does
 //! *not* own the board: callers (which know which concrete SoC to use)
-//! supply a mutable `dyn BoardSystem`. Wiring from fixture
+//! supply a board implementing `BoardSystem` and `BoardInput`. Wiring from fixture
 //! `board = "pico"` strings to `PicoSystem::new()` etc. happens in the
 //! test that consumes the fixture.
 
@@ -34,6 +34,11 @@ pub struct FixtureFile {
     /// Consumers may interpret this as an ELF, raw binary, or a symbolic
     /// name for a firmware built by `essiun_testkit::firmware::*`.
     pub firmware: String,
+    #[serde(
+        default,
+        deserialize_with = "essiun_core::bus_device::deserialize_specs"
+    )]
+    pub device: Vec<essiun_core::bus_device::BusDeviceSpec>,
 
     /// Board profile (`"pico"`, `"arduino-uno"`, etc.). Consumers decide
     /// the mapping from string to concrete board type.
@@ -206,9 +211,14 @@ impl<'a> AssertContext for BoardAssertContext<'a> {
 /// the supplied board accordingly. Exactly one of the two fields must
 /// be set; otherwise the fixture is rejected with an error.
 pub fn run_board_per_fixture(
-    board: &mut dyn BoardSystem,
+    board: &mut (impl BoardSystem + essiun_core::board_io::BoardInput),
     fixture: &FixtureFile,
 ) -> Result<(), String> {
+    for spec in &fixture.device {
+        board
+            .attach_bus_device(spec)
+            .map_err(|e| format!("device {spec}: {e}"))?;
+    }
     match (fixture.run_until_tick, fixture.run_steps) {
         (Some(_), Some(_)) => {
             Err("fixture must set at most one of `run_until_tick` / `run_steps`".to_string())
@@ -274,6 +284,7 @@ mod tests {
     fn parse_assertions_reports_bad_expr() {
         let fixture = FixtureFile {
             firmware: "x.elf".to_string(),
+            device: vec![],
             board: "pico".to_string(),
             run_until_tick: Some(100),
             run_steps: None,
