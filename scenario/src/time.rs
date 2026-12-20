@@ -45,14 +45,6 @@ fn shift_decimal(mantissa: &str, exponent: i32) -> Option<String> {
         format!("{int}.{frac}")
     })
 }
-fn gcd(mut a: u128, mut b: u128) -> u128 {
-    while b != 0 {
-        let r = a % b;
-        a = b;
-        b = r;
-    }
-    a
-}
 pub fn format_tick(tick: u64, hz: u64) -> String {
     if hz == 0 {
         return format!("{tick} ticks");
@@ -83,13 +75,19 @@ pub fn format_tick(tick: u64, hz: u64) -> String {
     if rem == 0 {
         format!("{whole}.{frac}{unit}")
     } else {
-        let divisor = gcd(num, den);
-        format!("{}/{}{unit}", num / divisor, den / divisor)
+        const SCALE: u128 = 1_000_000_000;
+        let rounded = (num * SCALE + den / 2) / den;
+        format!("~{}.{:09}{unit}", rounded / SCALE, rounded % SCALE)
     }
 }
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn approximate_ticks_round_with_carry() {
+        assert_eq!(format_tick(167_127_911, 150_000_000), "~1114.186073333ms");
+        assert_eq!(format_tick(3, 3_000_000_001), "~1.000000000ns");
+    }
     #[test]
     fn exact_sub_nanosecond_and_fractional_nanoseconds() {
         assert_eq!(format_tick(1, 16_000_000), "62.5ns");
