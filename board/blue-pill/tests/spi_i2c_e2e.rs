@@ -237,7 +237,8 @@ fn remap_requires_swj_release_and_matching_pad_modes() {
     for (mode, spi, i2c) in [
         // Analog PB4 has no digital input path for MISO.
         (0xeea0a444, false, true),
-        (0xaaa4a444, true, false),
+        (0xaaa4a444, true, true),
+        (0xe4a4a444, true, false),
         (0xeea2a444, false, true),
         (0xeeaaa444, true, true),
         (0xee24a444, false, true),

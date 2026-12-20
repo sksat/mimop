@@ -105,10 +105,10 @@ pub(crate) fn bus_linked(
         return false;
     }
     match signal {
-        Sck | Mosi => matches!(mode, OutputAf { .. }),
+        // No contention model: push-pull and open-drain both reach the pin.
+        Sck | Mosi | Scl | Sda => matches!(mode, OutputAf { .. }),
         // Analog mode disconnects the Schmitt trigger input (RM0008 §9.1.4).
         Miso => matches!(mode, InputFloating | InputPull { .. } | OutputAf { .. }),
-        Scl | Sda => matches!(mode, OutputAf { open_drain: true }),
         Cs => false,
     }
 }
