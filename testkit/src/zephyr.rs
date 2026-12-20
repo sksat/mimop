@@ -179,7 +179,12 @@ impl ZephyrEnv {
     fn cache_key(&self, build: &ZephyrBuild<'_>) -> String {
         let mut hash = Sha256::new();
         hash.update(self.identity.as_bytes());
-        hash.update(format!("board={}\napp={}\n", build.board, build.app));
+        hash.update(format!(
+            "board={}\napp={}\nbuild_version={}\n",
+            build.board,
+            build.app,
+            self.build_version()
+        ));
         for arg in build.cmake_args {
             hash.update(format!("arg={arg}\n"));
         }
@@ -193,6 +198,34 @@ impl ZephyrEnv {
             .iter()
             .map(|b| format!("{b:02x}"))
             .collect()
+    }
+
+    /// The boot banner's version, taken from the pinned tree's `VERSION`
+    /// file. Without it Zephyr falls back to `git describe`, which prints a
+    /// bare commit hash in CI's tagless depth-1 submodule checkout.
+    fn build_version(&self) -> String {
+        let text = std::fs::read_to_string(self.zephyr_base.join("VERSION"))
+            .unwrap_or_else(|e| panic!("zephyr VERSION: {e}"));
+        let field = |name: &str| {
+            text.lines()
+                .find_map(|l| {
+                    let (k, v) = l.split_once('=')?;
+                    (k.trim() == name).then(|| v.trim().to_string())
+                })
+                .unwrap_or_else(|| panic!("zephyr VERSION has no {name}"))
+        };
+        let extra = field("EXTRAVERSION");
+        let mut version = format!(
+            "v{}.{}.{}",
+            field("VERSION_MAJOR"),
+            field("VERSION_MINOR"),
+            field("PATCHLEVEL")
+        );
+        if !extra.is_empty() {
+            version.push('-');
+            version.push_str(&extra);
+        }
+        version
     }
 
     /// Build (or reuse) the application's `zephyr.elf` and return its path.
@@ -249,6 +282,7 @@ impl ZephyrEnv {
             .arg(format!("-DBOARD={}", build.board))
             .arg(format!("-DZEPHYR_MODULES={modules}"))
             .arg(format!("-DPython3_EXECUTABLE={}", self.python.display()))
+            .arg(format!("-DBUILD_VERSION={}", self.build_version()))
             .arg(format!(
                 "-DUSER_CACHE_DIR={}",
                 self.target_root.join("cache").display()
