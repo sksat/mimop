@@ -15,6 +15,7 @@ export const BOARDS: BoardInfo[] = [
   { id: "xiao-rp2350", displayName: "Seeeduino XIAO RP2350" },
   { id: "arduino-uno", displayName: "Arduino UNO" },
   { id: "nucleo-f411re", displayName: NUCLEO64_PROFILES["nucleo-f411re"].boardName },
+  { id: "nucleo-l476rg", displayName: NUCLEO64_PROFILES["nucleo-l476rg"].boardName },
   { id: "nucleo-f446re", displayName: NUCLEO64_PROFILES["nucleo-f446re"].boardName },
   { id: "nucleo-g071rb", displayName: NUCLEO64_PROFILES["nucleo-g071rb"].boardName },
   { id: "nucleo-h743zi2", displayName: NUCLEO144.boardName },
@@ -59,7 +60,7 @@ export const BOARD_ART_BUTTONS: Partial<Record<Board, Readonly<Record<string, nu
  * worker never drains it — the bytes vanish from the UI with no error,
  * and the 32-byte TX FIFO wedges once it fills.
  *
- * The F411RE, F446RE and G071RB expose only USART2 on the ST-LINK
+ * The F411RE, F446RE, L476RG and G071RB expose only USART2 on the ST-LINK
  * VCP (PA2/PA3) as UART0. G071RB's LPUART1 header pins do not
  * provide a second console.
  *
@@ -74,6 +75,7 @@ export const BOARD_UART_PORTS: Record<Board, readonly number[]> = {
   "xiao-rp2350": [0, 1],
   "arduino-uno": [0],
   "nucleo-f411re": [0],
+  "nucleo-l476rg": [0],
   "nucleo-f446re": [0],
   "nucleo-g071rb": [0],
   "nucleo-h743zi2": [NUCLEO144.vcp.uart],

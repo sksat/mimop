@@ -1,0 +1,29 @@
+import { expect, it } from "vitest";
+import { addDevice, devicePins, headerSignal, parseBusDevices } from "./busDevices";
+
+const device = { index: 0, spec: "24c02@0x50,scl=PB8,sda=PB9", instance: "I2C1", routed: false, selected: null };
+
+it("keeps validated signal diagnostics", () => {
+  const signal = { signal: "SCL", pin: "PB8", linked: false, reason: "needs AF4" };
+  const parse = (signals: unknown) => parseBusDevices(JSON.stringify([{ ...device, signals }]));
+  expect(parse([signal])[0].signals).toEqual([signal]);
+  expect(() => parse([{ ...signal, linked: 1 }])).toThrow();
+});
+
+it("ignores equivalent devices and rejects unshareable additions", () => {
+  const list = [device.spec];
+  expect(addDevice(list, "24C02@80,SDA=pb9,SCL=pb8")).toBe(list);
+  expect(addDevice(list, "24c02,sda=PB9,scl=PB8")).toBe(list);
+  expect(addDevice(list, "24c02@0x51,sda=PB9,scl=PB8")).toHaveLength(2);
+  expect(addDevice(list, "x".repeat(129))).toBe(list);
+  const full = Array<string>(8).fill(device.spec);
+  expect(addDevice(full, "spi-echo")).toBe(full);
+});
+
+it("uses canonical specs for legacy status and CS without a mux signal", () => {
+  const spec = "w25q16,sck=PA5,mosi=PA7,miso=PA6,cs=PB6";
+  const pins = devicePins(["w25q16,sck=D13,mosi=D11,miso=D12,cs=D10"],
+    [{ ...device, spec, instance: "SPI1", selected: false, routed: true }]);
+  expect(headerSignal(pins, "D10", 22)).toMatchObject({ signal: "CS", linked: true });
+  expect(headerSignal(pins, "D13", 5)).toMatchObject({ signal: "SCK", linked: true });
+});

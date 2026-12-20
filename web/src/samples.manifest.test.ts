@@ -19,6 +19,7 @@ it.skipIf(!available && !process.env.CI)("built sample manifest and ELFs match",
     ["pico2", "xiao-rp2350"],
     ["arduino-uno"],
     ["nucleo-f411re"],
+    ["nucleo-l476rg"],
     ["nucleo-f446re"],
     ["nucleo-g071rb"],
     ["nucleo-h743zi2"],
@@ -38,7 +39,7 @@ it.skipIf(!available && !process.env.CI)("built sample manifest and ELFs match",
     const entries = manifest.samples.filter((sample) =>
       sample.boards.some((board) => family.includes(board)),
     );
-    expect(entries.some((sample) => sample.id.includes("blink")), family.join(","))
+    expect(entries.some((sample) => family.includes("nucleo-l476rg") ? sample.id === "l476-hello" : sample.id.includes("blink")), family.join(","))
       .toBe(true);
     expect(entries.some((sample) => sample.id.includes("uart")), family.join(","))
       .toBe(true);

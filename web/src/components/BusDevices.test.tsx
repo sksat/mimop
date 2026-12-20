@@ -40,3 +40,15 @@ it("matches normalized pin aliases by device index", () => {
   fireEvent.click(screen.getByText("SPI / I2C devices"));
   expect(screen.getByText("I2C1")).toBeVisible();
 });
+
+it("explains disconnected pads and oversized specs", () => {
+  const reason = "SCL PB6 (I2C1_SCL): MODER=input, needs AF4";
+  render(<BusDevices {...props} devices={[props.devices[0], { ...props.devices[1], signals: [
+    { signal: "SCL", pin: "PB6", linked: false, reason },
+  ] }]} />);
+  fireEvent.click(screen.getByText("SPI / I2C devices"));
+  expect(screen.getByText(reason)).toBeVisible();
+  fireEvent.change(screen.getByLabelText("Device spec"), { target: { value: "x".repeat(129) } });
+  expect(screen.getByRole("alert")).toHaveTextContent("128");
+  expect(screen.getByText("Add")).toBeDisabled();
+});

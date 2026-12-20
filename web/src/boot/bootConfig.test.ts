@@ -45,5 +45,6 @@ it("parses configured devices and includes them in replay commands", () => {
   const config = { mmio: "strict", bootRom: null, devices: ["24c02,scl=PB8,sda=PB9"] };
   expect(parseBootConfig(JSON.stringify(config))).toEqual(config);
   expect(() => parseBootConfig(JSON.stringify({ ...config, devices: [1] }))).toThrow();
+  expect(() => parseBootConfig(JSON.stringify({ ...config, devices: ["x".repeat(129)] }))).toThrow();
   expect(replayFlags({ mode: "direct", mmio: "strict", devices: config.devices })).toBe(" --device '24c02,scl=PB8,sda=PB9'");
 });

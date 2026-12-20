@@ -80,6 +80,7 @@ for (const board of [
   "arduino-uno",
   "nucleo-f411re",
   "nucleo-f446re",
+  "nucleo-l476rg",
   "nucleo-g071rb",
   "nucleo-h743zi2",
   "blue-pill",
@@ -156,6 +157,12 @@ for (const board of [
         await expect(page.locator(".led-status-text").first()).toContainText("LD1: ON");
       } else if (sample.id === "g071-freertos") {
         await expect(page.getByRole("textbox", { name: "UART0 Output (output)" })).toHaveValue("A\nB\nA\nB\nT\nA\nB\n", { timeout: 15000 });
+      } else if (sample.id === "l476-uart-exti") {
+        await expect(page.getByText("0 ticks", { exact: true })).toHaveCount(0);
+        await page.getByRole("button", { name: "B1 (user button)" }).click();
+        await expect(page.getByRole("textbox", { name: "UART0 Output (output)" })).toHaveValue("B1");
+      } else if (sample.id === "nucleo-eeprom") {
+        await expect(page.getByRole("textbox", { name: "UART0 Output (output)" })).toHaveValue("!\n");
       } else if (sample.id === "g071-uart-exti") {
         await expect(page.getByText("0 ticks", { exact: true })).toHaveCount(0);
         await page.getByRole("button", { name: "B1 (user button)" }).click();

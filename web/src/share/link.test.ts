@@ -82,7 +82,7 @@ describe("v3 boot settings links", () => {
     await expect(encodeShareFragment({ v: 3, board: "pico", state: stateEnvelope(), boot: "rom", rom })).rejects.toThrow();
     await expect(encodeShareFragment({ v: 2, board: "pico", state: stateEnvelope(), mmio: "lenient" })).rejects.toThrow();
   });
-  it.each(["arduino-uno", "nucleo-f411re", "nucleo-f446re", "nucleo-g071rb", "nucleo-h743zi2", "blue-pill"])("rejects a ROM link for %s", async (board) => {
+  it.each(["arduino-uno", "nucleo-f411re", "nucleo-f446re", "nucleo-l476rg", "nucleo-g071rb", "nucleo-h743zi2", "blue-pill"])("rejects a ROM link for %s", async (board) => {
     await expect(decodeShareFragment(`#v=3&board=${board}&boot=rom&rom=${rom}`)).rejects.toThrow(/RP board/);
   });
 });
@@ -97,6 +97,11 @@ describe("share fragment", () => {
     expect(hash).toContain("adc=0%3A1650%2C2%3A3300");
     expect((await decodeShareFragment(hash)).adc).toEqual([{ channel: 0, millivolts: 1650 }, { channel: 2, millivolts: 3300 }]);
     expect((await decodeShareFragment("#v=1&board=pico")).adc).toBeUndefined();
+  });
+  it("round trips L476 devices and the highest external ADC channel", async () => {
+    const link = { v: 3 as const, board: "nucleo-l476rg" as const, sample: "l476-hello",
+      devices: ["24c02@0x50,scl=PB8,sda=PB9"], adc: [{ channel: 16, millivolts: 1234 }] };
+    expect(await decodeShareFragment(await encodeShareFragment(link))).toMatchObject(link);
   });
   it("round trips high G071 ADC channels", async () => {
     const adc = [{ channel: 16, millivolts: 3300 }, { channel: 18, millivolts: 500 }];

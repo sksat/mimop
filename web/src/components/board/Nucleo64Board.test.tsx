@@ -10,6 +10,7 @@ function input(onButton = vi.fn(), enabled = true) {
 
 describe.each([
   ["nucleo-f411re", "F411RE", "LD2", NUCLEO_MB1136_PINS, 16, 33, 32, 22],
+  ["nucleo-l476rg", "L476RG", "LD2", NUCLEO_MB1136_PINS, 16, 33, 32, 22],
   ["nucleo-f446re", "F446RE", "LD2", NUCLEO_MB1136_PINS, 16, 33, 32, 22],
   ["nucleo-g071rb", "G071RB", "LD4", NUCLEO_MB1360_PINS, 17, 27, 28, 16],
 ] as const)("%s", (board, model, led, pins, a3, a4, a5, d10) => {

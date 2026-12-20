@@ -23,6 +23,7 @@ describe("BOARDS registry", () => {
 
   it.each([
     ["nucleo-f411re", "ST Nucleo-F411RE"],
+    ["nucleo-l476rg", "ST Nucleo-L476RG"],
     ["nucleo-f446re", "ST Nucleo-F446RE"],
     ["nucleo-g071rb", "ST Nucleo-G071RB"],
     ["nucleo-h743zi2", "ST Nucleo-H743ZI2"],
@@ -50,6 +51,7 @@ describe("BOARDS registry", () => {
       "xiao-rp2350": true,
       "arduino-uno": true,
       "nucleo-f411re": true,
+      "nucleo-l476rg": true,
       "nucleo-f446re": true,
       "nucleo-g071rb": true,
       "nucleo-h743zi2": true,
@@ -74,6 +76,7 @@ describe("BOARD_UART_PORTS", () => {
       "xiao-rp2350": [0, 1],
       "arduino-uno": [0],
       "nucleo-f411re": [0],
+      "nucleo-l476rg": [0],
       "nucleo-f446re": [0],
       "nucleo-g071rb": [0],
       "nucleo-h743zi2": [0],

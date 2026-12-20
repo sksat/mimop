@@ -296,6 +296,7 @@ describe("App board routing", () => {
 
   it.each([
     ["nucleo-f411re", "LD2", "ST-LINK mini-USB"],
+    ["nucleo-l476rg", "LD2", "ST-LINK mini-USB"],
     ["nucleo-f446re", "LD2", "ST-LINK mini-USB"],
     ["nucleo-g071rb", "LD4", "ST-LINK USB"],
     ["nucleo-h743zi2", "LD1", "ST-LINK USB"],
@@ -384,6 +385,7 @@ describe("App board routing", () => {
       // carries no data-board-art attribute; its D13 pin stands in.
       "arduino-uno": null,
       "nucleo-f411re": "nucleo-f411re",
+      "nucleo-l476rg": "nucleo-l476rg",
       "nucleo-f446re": "nucleo-f446re",
       "nucleo-g071rb": "nucleo-g071rb",
       "nucleo-h743zi2": "nucleo-h743zi2",

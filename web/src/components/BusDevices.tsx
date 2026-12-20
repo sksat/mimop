@@ -1,5 +1,5 @@
 import { useId, useState } from "react";
-import { addDevice, deviceExamples, MAX_DEVICES, removeDevice, type BusDeviceInfo } from "../devices/busDevices";
+import { addDevice, deviceLimitError, deviceExamples, MAX_DEVICES, removeDevice, type BusDeviceInfo } from "../devices/busDevices";
 import type { Board } from "../wasm";
 
 interface Props {
@@ -19,14 +19,16 @@ function AddDevice({ board, specs, disabled, onChange }: Pick<Props, "board" | "
   const list = useId();
   const next = addDevice(specs, input);
   const full = specs.length >= MAX_DEVICES;
+  const limitError = (full || input.trim()) && deviceLimitError(specs, input.trim());
   return <form className="bus-device-row" onSubmit={event => {
     event.preventDefault();
     if (!disabled && !full && next !== specs) onChange(next);
   }}>
-    <input className="speed-select" list={list} aria-label="Device spec" placeholder={full ? "8 devices maximum" : "Model and pins"} disabled={disabled || full}
+    <input className="speed-select" list={list} aria-label="Device spec" placeholder={full ? `${MAX_DEVICES} devices maximum` : "Model and pins"} disabled={disabled || full}
       value={input} onChange={event => setInput(event.target.value)} />
     <datalist id={list}>{deviceExamples(board).map(spec => <option key={spec} value={spec} />)}</datalist>
     <button className="btn" disabled={disabled || full || next === specs}>Add</button>
+    {limitError && <span role="alert">{limitError}</span>}
   </form>;
 }
 
@@ -40,6 +42,8 @@ export function BusDevices({ board, supported, specs, devices, running, busy, di
         const live = devices[index];
         return <div key={spec} className="bus-device">
           <code>{spec}</code>
+          {live && !live.routed && live.signals?.filter(s => !s.linked).map(s =>
+            <div key={s.signal}>{s.reason ?? `${s.signal} ${s.pin} disconnected`}</div>)}
           <div className="bus-device-row">
             {live ? <>
               <span>{live.instance}</span>

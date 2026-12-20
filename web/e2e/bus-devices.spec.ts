@@ -1,3 +1,4 @@
+import { existsSync } from "node:fs";
 import { expect, test, type Locator, type Page } from "@playwright/test";
 
 function gpioElf() {
@@ -102,4 +103,37 @@ test("switching to Pico removes the SPI / I2C devices section", async ({ page })
   await openDevices(page);
   await page.getByRole("combobox", { name: "Board" }).selectOption("pico");
   await expect(page.getByText(panelName, { exact: true })).toHaveCount(0);
+});
+
+test.describe("F411RE EEPROM sample", () => {
+  test.skip(!existsSync("public/firmware/nucleo-eeprom.elf") && !process.env.CI, "Build samples with pnpm build:samples");
+
+  for (const source of ["panel", "share link", "no device"]) {
+    test(`reads back the byte or reports NACK with ${source}`, async ({ page }) => {
+      const panel = page.getByRole("group", { name: panelName });
+      if (source === "share link") {
+        await page.goto(`/#v=3&board=nucleo-f411re&sample=nucleo-eeprom&dev=${encodeURIComponent(eeprom)}`);
+        await expect(page.getByRole("status").filter({ hasText: "Opened from a shared link" })).toBeVisible();
+        await panel.getByText(panelName, { exact: true }).click();
+      } else {
+        await openDevices(page);
+        if (source === "panel") {
+          await addDevice(panel, eeprom);
+          await expect(panel.locator("code")).toHaveText(eeprom);
+        }
+        await page.getByRole("combobox", { name: "Try a sample" }).selectOption("nucleo-eeprom");
+        await page.getByRole("button", { name: "Load sample" }).click();
+      }
+      await expect(page.getByRole("status", { name: "Emulator state" })).toHaveText("Ready");
+      await page.getByRole("button", { name: "Run", exact: true }).click();
+      await expect(page.getByRole("textbox", { name: "UART0 Output (output)" }))
+        .toHaveValue(source === "no device" ? "!\n" : "*\n", { timeout: 15000 });
+      if (source !== "no device") {
+        await expect(panel.locator("code")).toHaveText(eeprom);
+        await expect(panel.getByText("routed", { exact: true })).toBeVisible();
+        await expect(page.locator('[data-pin-label="D15"] [data-linked="true"]')).toHaveText("SCL");
+        await expect(page.locator('[data-pin-label="D14"] [data-linked="true"]')).toHaveText("SDA");
+      }
+    });
+  }
 });

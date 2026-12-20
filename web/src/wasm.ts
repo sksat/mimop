@@ -8,6 +8,7 @@ export type Board =
   | "xiao-rp2350"
   | "arduino-uno"
   | "nucleo-f411re"
+  | "nucleo-l476rg"
   | "nucleo-f446re"
   | "nucleo-g071rb"
   | "nucleo-h743zi2"

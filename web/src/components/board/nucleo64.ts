@@ -40,6 +40,17 @@ export const NUCLEO64_PROFILES = {
     silkscreen: "NUCLEO-F446RE",
     mcuName: "STM32F446RE",
   },
+  "nucleo-l476rg": {
+    ...mb1136,
+    boardName: "ST Nucleo-L476RG",
+    silkscreen: "NUCLEO-L476RG",
+    mcuName: "STM32L476RG",
+    adcChannelGpio: [undefined, 32, 33, 34, 35, 0, 1, 2, 3, 4, 5, 6, 7, 36, 37, 16, 17],
+    arduinoAdcChannels: [5, 6, 9, 15, 2, 1],
+    bonded(pin) {
+      return Number.isInteger(pin) && pin >= 0 && (pin < 48 || pin === 50);
+    },
+  },
   "nucleo-g071rb": {
     boardName: "ST Nucleo-G071RB",
     silkscreen: "NUCLEO-G071RB",

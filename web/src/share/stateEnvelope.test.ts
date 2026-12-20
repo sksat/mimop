@@ -10,6 +10,7 @@ describe("peekStateEnvelope", () => {
     ["xiao-rp2350", "xiao-rp2350"],
     ["arduino-uno", "arduino-uno"],
     ["nucleo-f411re", "nucleo-f411re"],
+    ["nucleo-l476rg", "nucleo-l476rg"],
     ["nucleo-f446re", "nucleo-f446re"],
     ["nucleo-g071rb", "nucleo-g071rb"],
     ["nucleo-h743zi2", "nucleo-h743zi2"],

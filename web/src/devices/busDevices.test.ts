@@ -18,7 +18,7 @@ it("keeps ordered unique specs and quotes each CLI argument", () => {
   expect(deviceFlags(specs)).toBe(` --device '${device.spec}' --device 'spi-echo'`);
 });
 
-it.each(["nucleo-f411re", "nucleo-f446re", "nucleo-g071rb", "nucleo-h743zi2", "blue-pill"] as const)("offers two compatible examples on %s", board => {
+it.each(["nucleo-f411re", "nucleo-f446re", "nucleo-l476rg", "nucleo-g071rb", "nucleo-h743zi2", "blue-pill"] as const)("offers two compatible examples on %s", board => {
   const bridge = new EmulatorBridge(board);
   try {
     const specs = deviceExamples(board);

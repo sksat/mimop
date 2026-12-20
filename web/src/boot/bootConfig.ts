@@ -1,4 +1,4 @@
-import { deviceFlags, MAX_DEVICES } from "../devices/busDevices.ts";
+import { deviceFlags, MAX_DEVICES, MAX_SPEC_LENGTH, validDeviceSpecs } from "../devices/busDevices.ts";
 import type { Board } from "../wasm";
 
 export type MmioPolicy = "strict" | "lenient";
@@ -31,7 +31,7 @@ export function parseBootConfig(json: string): BootConfig {
   const v = value as Record<string, unknown>;
   if (v.mmio !== "strict" && v.mmio !== "lenient") throw new Error("Invalid MMIO policy.");
   const { devices = [] } = v;
-  if (!Array.isArray(devices) || devices.length > MAX_DEVICES || devices.some(spec => typeof spec !== "string" || !spec.trim() || /[\r\n]/.test(spec))) throw new Error("Invalid configured devices.");
+  if (!validDeviceSpecs(devices)) throw new Error("Invalid configured devices.");
   return { devices, mmio: v.mmio, bootRom: v.bootRom === null ? null : parseRomInfo(v.bootRom) };
 }
 export function parseLiveBoot(json: string, mmio: string): LiveBoot {
@@ -56,7 +56,7 @@ export function replayFlags(live?: LiveBoot | null): string {
 export interface BootLinkSettings { devices?: string[]; mmio?: MmioPolicy; boot?: "rom"; rom?: string }
 export function validateV3BootSettings(settings: BootLinkSettings): void {
   const devices = settings.devices ?? [];
-  if (devices.length > MAX_DEVICES || devices.some(spec => !spec.trim() || spec.length > 128 || /[\r\n]/.test(spec))) throw new Error("Invalid devices in shared link (up to 8 specs of 128 characters each).");
+  if (!validDeviceSpecs(devices)) throw new Error(`Invalid devices in shared link (up to ${MAX_DEVICES} specs of ${MAX_SPEC_LENGTH} characters each).`);
   if (!devices.length && settings.mmio === undefined && settings.boot === undefined) throw new Error("A v3 link requires boot or MMIO settings or devices.");
   if (settings.mmio !== undefined && settings.mmio !== "strict" && settings.mmio !== "lenient") throw new Error("Invalid MMIO policy in shared link.");
   if (settings.boot !== undefined && settings.boot !== "rom") throw new Error("Invalid boot mode in shared link.");

@@ -18,6 +18,7 @@ const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..")
 const output = path.join(root, "web/public/firmware");
 const rp0 = "soc/rp2040/tests/firmware/";
 const rp2 = "soc/rp2350/tests/firmware/";
+const l476 = "board/nucleo-l476rg/tests/firmware/";
 const h743 = "board/nucleo-h743zi2/tests/firmware/";
 const g071 = "board/nucleo-g071rb/tests/firmware/";
 const g071Freertos = "board/nucleo-g071rb/tests/firmware-freertos/";
@@ -49,6 +50,14 @@ function f4Samples(board, prefix, script) {
       source: [firmware + "irq_demo.s", firmware + script],
       recipe: "f4-asm",
     },
+    ...(board === "nucleo-f411re" ? [{
+      id: "nucleo-eeprom",
+      boards: [board],
+      title: "I2C EEPROM readback",
+      description: "Add 24c02@0x50,scl=PB8,sda=PB9. Writes 42 over I2C1 and prints the byte (*) on UART0, or ! on NACK.",
+      source: [firmware + "eeprom_uart.s", firmware + script],
+      recipe: "f4-asm",
+    }] : []),
     {
       id: `${prefix}-freertos`,
       boards: [board],
@@ -144,6 +153,22 @@ const catalog = [
   },
   ...f4Samples("nucleo-f411re", "nucleo", "f411.ld"),
   ...f4Samples("nucleo-f446re", "f446", "f446.ld"),
+  {
+    id: "l476-hello",
+    boards: ["nucleo-l476rg"],
+    title: "L476 UART hello",
+    description: "Prints Hello from L476 on UART0, then sleeps between SysTick interrupts.",
+    source: ["hello.s", "l476.ld", "common.inc"].map(name => l476 + name),
+    recipe: "l476-asm",
+  },
+  {
+    id: "l476-uart-exti",
+    boards: ["nucleo-l476rg"],
+    title: "L476 B1 interrupt",
+    description: "Press B1 to print B1 on UART0 from the EXTI handler.",
+    source: ["exti.s", "l476.ld", "common.inc"].map(name => l476 + name),
+    recipe: "l476-asm",
+  },
   {
     id: "h743-hello",
     boards: ["nucleo-h743zi2"],
@@ -383,11 +408,12 @@ try {
         "rp2350-asm": "cortex-m33",
         "h743-asm": "cortex-m7",
         "f4-asm": "cortex-m4",
+        "l476-asm": "cortex-m4",
         "g071-asm": "cortex-m0plus",
         "f103-asm": "cortex-m3",
       }[recipe];
       const args = [`-mcpu=${cpu}`, "-mthumb", ...(item.assemblerArgs ?? [])];
-      if (recipe === "rp2350-asm" || recipe === "f103-asm" || recipe === "h743-asm") args.push("-I", path.dirname(src[0]));
+      if (recipe === "rp2350-asm" || recipe === "f103-asm" || recipe === "h743-asm" || recipe === "l476-asm") args.push("-I", path.dirname(src[0]));
       run("arm-none-eabi-as", [...args, src[0], "-o", obj]);
       run("arm-none-eabi-ld", ["-T", src[1], obj, "-o", elf]);
     }

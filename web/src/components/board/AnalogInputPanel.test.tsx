@@ -137,3 +137,14 @@ it("shows all ten Blue Pill header channels in ADC order", () => {
     .toEqual(["PA0", "PA1", "PA2", "PA3", "PA4", "PA5", "PA6", "PA7", "PB0", "PB1"]
       .map((pin, i) => `ADC1_IN${i} (${pin}) voltage`));
 });
+
+it("drives L476 A4 on ADC channel 2", () => {
+  const input = { enabled: true, driven: new Map(), onDrive: vi.fn(), onAnalog: vi.fn(),
+    caps: { ...EMPTY_INPUT_CAPABILITIES, adcChannels: 0x1_fffe } };
+  const view = render(<AnalogInputPanel board="nucleo-l476rg" input={input} />);
+  open(view.container);
+  const a4 = screen.getByRole("spinbutton", { name: "A4 (PC1) mV" });
+  fireEvent.change(a4, { target: { value: "1400" } });
+  fireEvent.blur(a4);
+  expect(input.onAnalog).toHaveBeenCalledWith(2, 1400);
+});

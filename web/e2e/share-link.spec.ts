@@ -16,6 +16,7 @@ const firstBoard = firstSample?.boards.find((entry) => entry !== "pico");
 for (const [board, id] of [
   [firstBoard, firstSample?.id],
   ["nucleo-f446re", "f446-blink"],
+  ["nucleo-l476rg", "l476-hello"],
   ["nucleo-g071rb", "g071-blink"],
   ["nucleo-h743zi2", "h743-blink"],
   ["blue-pill", "bluepill-blink"],

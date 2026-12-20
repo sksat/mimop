@@ -13,8 +13,23 @@ is React + TypeScript built with Vite.
 ## Using the web UI
 
 Available boards include Raspberry Pi Pico and Pico 2, both Seeeduino XIAO variants,
-Arduino UNO, ST Nucleo-F411RE, Nucleo-F446RE, Nucleo-G071RB, Nucleo-H743ZI2, and
+Arduino UNO, ST Nucleo-F411RE, Nucleo-F446RE, Nucleo-L476RG, Nucleo-G071RB, Nucleo-H743ZI2, and
 Blue Pill (STM32F103C8).
+
+On Nucleo-L476RG (STM32L476RG, Cortex-M4F), try **L476 UART hello**
+for a UART0 banner or **L476 B1 interrupt** to print `B1` on each press.
+
+On Nucleo boards and Blue Pill, open **SPI / I2C devices** while paused.
+Enter a model and its pin assignments, then click **Add**. Adding or removing
+a device reloads the current firmware. The board highlights header labels
+with signal names such as SCL and SDA. Orange means pending or disconnected,
+green means linked. The panel shows **routed** when the firmware connects
+the device. Under **pins not muxed**, each disconnected signal explains
+which pad setting is missing. SPI devices also show chip-select status.
+
+On Nucleo-F411RE, add `24c02@0x50,scl=PB8,sda=PB9`, load **I2C EEPROM
+readback**, and click **Run**. UART0 prints `*` (the byte 42 read back
+from the EEPROM) or `!` if the device does not acknowledge.
 
 Choose a board, load an ELF file, or try a bundled sample. Use Run to execute
 it, Step to advance it, and Reset to restart the loaded firmware. The Output
@@ -44,9 +59,9 @@ buttons. Click one, or focus it and press Enter or Space, to drive it high,
 then low, then release it. An H or L badge shows the level the emulator has
 applied. Boards with a reset contract show a reset button on the drawing:
 **RUN (reset)** on the Pico boards and **RESET** on the XIAO, Arduino UNO,
-Blue Pill, and all four Nucleo boards. This resets the chip without reloading the
+Blue Pill, and all five Nucleo boards. This resets the chip without reloading the
 firmware, and the tick keeps counting. On the Nucleo-F411RE, Nucleo-F446RE,
-and Nucleo-G071RB, hold **B1** to press the user button on PC13.
+Nucleo-L476RG, and Nucleo-G071RB, hold **B1** to press the user button on PC13.
 UART0 uses the ST-LINK virtual COM port on PA2/PA3. On the G071RB,
 D0 and D1 connect to LPUART1 on PC5 and PC4.
 
@@ -90,9 +105,9 @@ Use **Analog inputs** below the board to set ADC channels in integer millivolts.
 Release the slider or commit the number field to send one input; the applied
 voltage appears beside the pin and is included in recording exports and firmware share links.
 Pico 2 exposes ADC0–2 on GP26–28 and ADC3 on VSYS/3; XIAO RP2350 exposes A0–A2.
-All three Nucleo boards accept 0–3.3 V and show A0–A5 first. Expand
+All four Nucleo-64 boards accept 0–3.3 V and show A0–A5 first. Expand
 **More channels** for the other ten external inputs. The Nucleo-F411RE and
-Nucleo-F446RE expose ADC1_IN0–15. The Nucleo-G071RB exposes ADC1_IN0–11
+Nucleo-F446RE expose ADC1_IN0–15. The Nucleo-L476RG exposes ADC1_IN1–16 (A0 is IN5 and A5 is IN1). The Nucleo-G071RB exposes ADC1_IN0–11
 and ADC1_IN15–18 because channels 12–14 are internal.
 Blue Pill accepts 0–3.3 V. All ten channels are on the right header, so
 the panel lists them together in ADC1 order, IN0–7 on PA0–7 and IN8–9 on PB0–1.
@@ -124,7 +139,7 @@ same `.state` file as **Save state**; **Copy link without state** remains availa
 After **Load state** or opening a v2 link, recording and scenario export are
 disabled because recordings start from reset. **Reset** reloads the attached
 firmware and makes recording and scenario export available again.
-Nondefault MMIO or boot settings in a firmware link use v3. A v3 ROM link
+Firmware links use v3 for nondefault MMIO or boot settings or attached devices. A v3 ROM link
 contains the ROM's SHA-256, never its bytes, and waits for a matching ROM or a
 Direct ELF choice before loading firmware. State links remain v2 because the
 state records these settings. Opening a v1 link resets this tab to Strict and
@@ -146,7 +161,8 @@ The state is stored in URL fragment parameters, for example:
 
 | Parameter | Meaning |
 |---|---|
-| `v` | Format version: `1` for default firmware settings, `2` with state, `3` for nondefault firmware boot or MMIO settings |
+| `v` | Format version: `1` for default firmware settings, `2` with state, `3` for nondefault firmware boot or MMIO settings or attached devices |
+| `dev` | v3 only, repeat once per SPI or I2C device in attachment order (up to 8 specs of 128 characters each). URL-encode each spec, e.g. `dev=24c02%400x50%2Cscl%3DPB8%2Csda%3DPB9` |
 | `mmio` | v3 only: `lenient` (omitted means Strict) |
 | `boot`, `rom` | v3 only: `boot=rom&rom=<SHA-256>` requires an RP board and the matching user-supplied ROM; omitted means Direct ELF. v2 state links never carry these fields or `mmio` |
 | `board` | Board identifier |
@@ -278,4 +294,4 @@ storage is available.
 
 The default `bindings/pkg/` package contains the emulator. `bindings/pkg-scenario/` is the same crate built with the `scenario` feature: it adds the Rust scenario executor (oxc + QuickJS-ng, the same code as the CLI) and is loaded only when scenarios are used. The browser's QuickJS stack limit is 64 KiB instead of the CLI's 1 MiB (on wasm the larger limit is not enforced and the host stack overflows first), so too-deep recursion fails with the same `ScriptError` at a smaller depth. `Math` transcendental functions use the pure-Rust `libm` crate in both builds; the `**` operator still uses QuickJS's C `pow` and can differ in the last bit. `pkg-node/` and `pkg-scenario-node/` are their Node builds. Building the scenario package requires clang with the wasm32 target (QuickJS is C).
 
-`pnpm test:scenario-equivalence` runs the example scenarios and a few failing ones through the CLI and through `pkg-scenario-node` with a fixed and a seeded pseudo-random sequence of slice budgets and requires identical outcome JSON and UART0 output (the CLI's stdout against the bridge's streamed UART), then compares compile diagnostics for rejected TypeScript. The cases include deep recursion, a sweep of `Math` functions, and smoke runs on Pico 2, both XIAO boards, Nucleo-F411RE, Nucleo-F446RE, Nucleo-G071RB, Nucleo-H743ZI2, and Blue Pill. It builds the fixture firmware with the ARM/AVR toolchains and the CLI with `cargo run --release` (set `ESSIUN_BIN` to reuse a built `essiun`).
+`pnpm test:scenario-equivalence` runs the example scenarios and a few failing ones through the CLI and through `pkg-scenario-node` with a fixed and a seeded pseudo-random sequence of slice budgets and requires identical outcome JSON and UART0 output (the CLI's stdout against the bridge's streamed UART), then compares compile diagnostics for rejected TypeScript. The cases include deep recursion, a sweep of `Math` functions, and smoke runs on Pico 2, both XIAO boards, Nucleo-F411RE, Nucleo-F446RE, Nucleo-L476RG, Nucleo-G071RB, Nucleo-H743ZI2, and Blue Pill. It builds the fixture firmware with the ARM/AVR toolchains and the CLI with `cargo run --release` (set `ESSIUN_BIN` to reuse a built `essiun`).

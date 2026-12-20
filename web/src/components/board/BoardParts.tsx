@@ -1,3 +1,6 @@
+import { useContext } from "react";
+import { headerSignal } from "../../devices/busDevices";
+import { DevicePins } from "./DevicePins";
 import type { GpioSnapshot } from "../../worker/protocol";
 import { PIN_COLORS, PIN_TEXT_COLORS, type PinColor } from "./pinColors";
 import { pinButtonProps, pinEnabled, pinTitle, type BoardInputProps } from "./pinInput";
@@ -68,9 +71,11 @@ interface HeaderPinProps {
 }
 
 export function HeaderPin({ pin: p, gpio, input, x, y, width, height, fontSize, numberSide, tooltip }: HeaderPinProps) {
+  const mark = headerSignal(useContext(DevicePins), p.label, p.gpio);
+  const labelSize = mark ? Math.min(fontSize, (width - 6) / ((p.label.length + mark.signal.length + 1) * 0.62)) : fontSize;
   const state = readPinState(gpio, p.gpio);
   const active = state.out && state.oe;
-  const title = [tooltip, pinTitle(input, p.gpio, p.label)].filter(Boolean).join(" · ");
+  const title = [mark?.reason ?? mark?.signal, tooltip, pinTitle(input, p.gpio, p.label)].filter(Boolean).join(" · ");
   const box = { x, y: y - height / 2, width, height, rx: 4 };
   const left = numberSide === "left";
   return (
@@ -81,9 +86,10 @@ export function HeaderPin({ pin: p, gpio, input, x, y, width, height, fontSize, 
       <rect {...box} fill={PIN_COLORS[p.color]} opacity="1" />
       {active && <rect {...box} className="pico-board-gpio-active" fill="rgba(255, 220, 60, 0.55)"
         stroke="#ffd23a" strokeWidth="2" pointerEvents="none" />}
+      {mark && <rect {...box} fill="none" stroke={mark.linked ? "#00b87c" : "#ef7622"} strokeWidth={2} />}
       <text x={x + width / 2} y={y + 1} textAnchor="middle" dominantBaseline="middle"
-        fill={PIN_TEXT_COLORS[p.color]} fontSize={fontSize} fontFamily="monospace" fontWeight="600">
-        {p.label}
+        fill={PIN_TEXT_COLORS[p.color]} fontSize={labelSize} fontFamily="monospace" fontWeight="600">
+        {p.label}{mark && <tspan data-linked={String(mark.linked)} fontSize="0.85em"> {mark.signal}</tspan>}
       </text>
       {pinEnabled(input, p.gpio) && <PinBadge level={input?.driven.get(p.gpio!)}
         x={x + width - 5} y={y + 1} textAnchor="end" dominantBaseline="middle" fontSize={fontSize * 0.7} />}

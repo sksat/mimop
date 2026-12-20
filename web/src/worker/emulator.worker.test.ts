@@ -2001,7 +2001,9 @@ describe("bus devices with the wasm bridge", () => {
     const bridge = new EmulatorBridge("nucleo-f411re");
     const handle = createHandler(event => events.push(event), () => bridge);
     const spec = "24c02@0x50,scl=PB8,sda=PB9";
-    const devices = [{ index: 0, spec, selected: null, instance: "I2C1", routed: false }];
+    const unrouted = (signal: string, pin: string) =>
+      ({ signal, pin, linked: false, reason: `${signal} ${pin} (I2C1_${signal}): MODER=input, needs AF4` });
+    const devices = [{ index: 0, spec, selected: null, instance: "I2C1", routed: false, signals: [unrouted("SCL", "PB8"), unrouted("SDA", "PB9")] }];
     try {
       handle({ type: "init", board: "nucleo-f411re" });
       handle({ type: "set_bus_devices", specs: [spec] });

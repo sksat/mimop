@@ -1,3 +1,5 @@
+import { DevicePins } from "./components/board/DevicePins";
+import { devicePins } from "./devices/busDevices";
 import { useState, useCallback, useEffect, useMemo, useRef } from "react";
 import "./styles/workbench.css";
 import type { Board } from "./wasm";
@@ -86,6 +88,7 @@ function BoardArt({ board, ledOn, ledRgb, ledMask, gpio, input }: BoardArtProps)
     case "blue-pill":
       return <BluePillBoard ledOn={ledOn} gpio={gpio} input={input} />;
     case "nucleo-f411re":
+    case "nucleo-l476rg":
     case "nucleo-f446re":
     case "nucleo-g071rb":
       return <Nucleo64Board board={board} ledOn={ledOn} gpio={gpio} input={input} />;
@@ -445,7 +448,9 @@ function Workbench({
           <BootMmioSettings board={board} config={emu.bootConfig} live={emu.liveBoot} storedRom={bootSession.rom?.info} {...settingsControls} warnings={emu.mmioWarnings} notice={emu.bootNotice} onMmio={emu.setMmioPolicy} onRom={emu.setBootRom} onDirect={emu.clearBootRom} />
           <BusDevices board={board} {...settingsControls} {...emu.busDevices} specs={emu.bootConfig.devices} onChange={emu.setBusDevices} />
           <div className="workbench-sidebar">
-            <BoardArt board={board} ledOn={emu.ledOn} ledRgb={emu.ledRgb} ledMask={emu.ledMask} gpio={emu.gpio} input={emu.inputCaps ? boardInput : undefined} />
+            <DevicePins.Provider value={devicePins(emu.bootConfig.devices, emu.busDevices.devices)}>
+              <BoardArt board={board} ledOn={emu.ledOn} ledRgb={emu.ledRgb} ledMask={emu.ledMask} gpio={emu.gpio} input={emu.inputCaps ? boardInput : undefined} />
+            </DevicePins.Provider>
             <PinInputList board={board} input={emu.inputCaps ? boardInput : undefined} />
             <AnalogInputPanel board={board} input={emu.inputCaps ? boardInput : undefined} />
           </div>
