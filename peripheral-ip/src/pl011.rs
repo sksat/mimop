@@ -64,6 +64,10 @@ pub struct Uart {
     // Cache: refresh_wire_state derives this from UART control registers.
     #[serde(skip)]
     tx_capacity_cached: usize,
+    // Cache of rx_capacity(): UARTFR is polled in tight loops, so its read
+    // compares against a stored depth rather than re-deriving it from FEN.
+    #[serde(skip)]
+    rx_capacity_cached: usize,
     // Cache: refresh_wire_state derives this from the in-flight wire state.
     #[serde(skip)]
     next_wire_due: u64,
@@ -135,6 +139,7 @@ impl Default for Uart {
             tx_frame_phase_acc: 0,
             tx_wire_enabled: true,
             tx_capacity_cached: TX_FIFO_SIZE,
+            rx_capacity_cached: 1,
             next_wire_due: u64::MAX,
             rt_due: None,
             ifls: 0x12,
@@ -317,6 +322,7 @@ impl Uart {
 
     fn refresh_wire_state(&mut self) {
         self.tx_capacity_cached = self.tx_capacity();
+        self.rx_capacity_cached = self.rx_capacity();
         self.next_wire_due = self.computed_wire_due();
     }
 
@@ -379,7 +385,8 @@ impl Uart {
                 if self.rx_fifo.is_empty() {
                     flags |= FR_RXFE;
                 }
-                if self.rx_fifo.len() >= self.rx_capacity() {
+                debug_assert_eq!(self.rx_capacity_cached, self.rx_capacity());
+                if self.rx_fifo.len() >= self.rx_capacity_cached {
                     flags |= FR_RXFF;
                 }
                 flags
