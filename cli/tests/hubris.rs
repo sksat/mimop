@@ -16,59 +16,95 @@ struct Case {
     board: String,
     app: String,
     output: String,
-    tick_hz: u64,
-    seconds: f64,
+    ticks: u64,
     lenient: Vec<String>,
     lenient_reason: String,
-    led_pin: u8,
-    led: Vec<Led>,
+    op_limits: Vec<String>,
+    task_starts: u64,
+    led_name: String,
+    led_period_ticks: u64,
+    led_tolerance_ticks: u64,
+    led_intervals: u32,
+    led_timeout_ticks: u64,
 }
 
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct Led {
-    at: f64,
-    on: bool,
+fn led_scenario(c: &Case) -> String {
+    // The PLL changes after reset, so scenario durations would use the wrong clock.
+    format!(
+        r#"import type {{ Scenario }} from "essiun-scenario";
+export default async function (s: Scenario<"{board}">) {{
+    const led = s.gpio("{pin}");
+    const period = {period}n;
+    const tolerance = {tolerance}n;
+    let previous = (await s.wait(led.edge())).tick;
+    for (let i = 0; i < {intervals}; i++) {{
+        const edge = await s.wait(led.edge());
+        const delta = edge.tick - previous;
+        if (delta < period - tolerance || delta > period + tolerance) {{
+            throw new Error(`{pin} interval ${{i + 1}} was ${{delta}} ticks, expected ${{period}} ± ${{tolerance}}`);
+        }}
+        previous = edge.tick;
+    }}
+}}
+"#,
+        board = c.board,
+        pin = c.led_name,
+        period = c.led_period_ticks,
+        tolerance = c.led_tolerance_ticks,
+        intervals = c.led_intervals
+    )
 }
 
 fn run(env: &HubrisEnv, c: &Case) -> Result<(), String> {
-    let elf = env.build(&c.app, &c.output);
-    let mask = 1u64 << c.led_pin;
-    let full = std::iter::once((c.seconds, None));
-    for (seconds, on) in full.chain(c.led.iter().map(|led| (led.at, Some(led.on)))) {
-        let ticks = (seconds * c.tick_hz as f64).round() as u64;
+    let dist = env.build(&c.app, &c.output);
+    let scratch = essiun_testkit::scratch::ScratchDir::new("hubris-case");
+    let execute = |ticks: u64, flag: &str, path: &std::path::Path| {
         let mut cmd = Command::new(env!("CARGO_BIN_EXE_essiun"));
-        cmd.arg(if on.is_some() { "check" } else { "run" })
-            .arg(&elf)
+        cmd.arg("run")
+            .arg(dist.join("final.elf"))
             .args([
                 "--board",
                 &c.board,
-                "--timeout",
-                &ticks.to_string(),
                 "--mmio",
                 "lenient",
-            ]);
-        if let Some(on) = on {
-            let value = if on { mask } else { 0 };
-            cmd.args([
-                "--expect-no-halt",
-                "--assert",
-                &format!("(gpio_oe & {mask}) == {mask}"),
-                "--assert",
-                &format!("(gpio_out & {mask}) == {value}"),
-            ]);
-        }
+                "--timeout",
+                &ticks.to_string(),
+                flag,
+            ])
+            .arg(path);
         let run = capture(&mut cmd);
         let result = check_clean_exit(&run).and_then(|_| {
             check_mmio(&run.stderr, &c.lenient)
-                .map_err(|err| format!("{err} ({})", c.lenient_reason))
+                .map_err(|err| format!("{err} ({})", c.lenient_reason))?;
+            check_warning_kinds(
+                &run.stderr,
+                "warning: operating condition: ",
+                "operating-limit",
+                &c.op_limits,
+            )?;
+            if flag == "--scenario"
+                && !run.stdout.contains("scenario passed")
+                && !run.stderr.contains("scenario passed")
+            {
+                return Err("LED scenario did not pass".into());
+            }
+            Ok(())
         });
-        apply_known_failure(None, result, &run).map_err(|err| match on {
-            None => format!("full run ({seconds} s): {err}"),
-            Some(on) => format!("LED at {seconds} s (on={on}): {err}"),
-        })?;
-    }
-    Ok(())
+        apply_known_failure(None, result, &run).map_err(|err| format!("{flag}: {err}"))
+    };
+
+    let coverage = scratch.join("cov.json");
+    execute(c.ticks, "--coverage-json", &coverage)?;
+    check_coverage(
+        &std::fs::read(dist.join("kernel.elf")).unwrap(),
+        &std::fs::read(dist.join("idle.elf")).unwrap(),
+        &std::fs::read_to_string(coverage).map_err(|e| format!("cov.json: {e}"))?,
+        c.task_starts,
+    )?;
+
+    let scenario = scratch.join("led.ts");
+    std::fs::write(&scenario, led_scenario(c)).unwrap();
+    execute(c.led_timeout_ticks, "--scenario", &scenario)
 }
 
 fn main() {
