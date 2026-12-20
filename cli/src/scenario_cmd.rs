@@ -54,7 +54,10 @@ pub fn validate(args: &RunArgs) -> Result<(), String> {
     Ok(())
 }
 
-pub fn source(args: &RunArgs) -> Result<Option<ts::CompiledScript>, String> {
+pub fn source(
+    args: &RunArgs,
+    devices: &mut Vec<essiun_core::bus_device::BusDeviceSpec>,
+) -> Result<Option<ts::CompiledScript>, String> {
     let Some(path) = &args.scenario else {
         return Ok(None);
     };
@@ -67,6 +70,12 @@ pub fn source(args: &RunArgs) -> Result<Option<ts::CompiledScript>, String> {
             .collect::<Vec<_>>()
             .join("\n")
     })?;
+    for spec in &compiled.devices {
+        devices.push(
+            spec.parse()
+                .map_err(|e| format!("{}: device {spec:?}: {e}", path.display()))?,
+        );
+    }
     Ok(Some(compiled))
 }
 

@@ -547,3 +547,11 @@ fn spawned_rejection_fails_run() {
     );
     assert!(o.failure.as_ref().unwrap().message.contains("child failed"));
 }
+
+#[test]
+fn devices_runtime_line() {
+    let outcome = run(
+        "export const devices = [\n 'spi-echo,sck=PA5,mosi=PA7'\n];\nexport default async function(s) {\n throw new Error('oops');\n}",
+    );
+    assert_eq!(outcome.failure.unwrap().site.unwrap().line, 5);
+}

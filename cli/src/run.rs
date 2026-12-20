@@ -1368,7 +1368,12 @@ pub fn execute(args: &RunArgs) -> Result<Execution, String> {
     #[cfg(feature = "scenario")]
     crate::scenario_cmd::validate(args)?;
     #[cfg(feature = "scenario")]
-    let scenario_source = crate::scenario_cmd::source(args)?;
+    let mut devices = args.device.clone();
+    #[cfg(feature = "scenario")]
+    let scenario_source = crate::scenario_cmd::source(args, &mut devices)?;
+    #[cfg(not(feature = "scenario"))]
+    let devices = &args.device;
+    let devices = devices.as_slice();
     if (args.gdb.is_some() || args.bmp.is_some())
         && (args.vcd.is_some()
             || !args.input.is_empty()
@@ -1484,7 +1489,7 @@ pub fn execute(args: &RunArgs) -> Result<Execution, String> {
         let path = args.firmware.as_ref().ok_or("firmware file is required")?;
         std::fs::read(path).map_err(|e| format!("failed to read {}: {e}", path.display()))?
     };
-    if !args.device.is_empty() && !sys.bus_device_support() {
+    if !devices.is_empty() && !sys.bus_device_support() {
         return Err(format!("{} does not support --device", board_id(board)));
     }
     let mut collector = if observed_requested(args) {
@@ -1588,7 +1593,7 @@ pub fn execute(args: &RunArgs) -> Result<Execution, String> {
         sys.set_firmware_fingerprint(Some(essiun_core::state::firmware_fingerprint(&data)));
     }
 
-    for spec in &args.device {
+    for spec in devices {
         sys.attach_bus_device(spec)
             .map_err(|e| format!("--device {spec}: {e}"))?;
     }

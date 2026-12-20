@@ -10,6 +10,9 @@ tasks. The optional `ts` feature strips TypeScript types with oxc and runs the
 result in QuickJS. `dts` generates board-specific editor declarations; the CLI
 prints them with `essiun scenario-types`.
 
+On supported CLI boards, `export const devices: DeviceSpec[] = ["24c02,scl=PB8,sda=PB9"]` attaches devices after firmware load, following command-line and fixture devices.
+Use a literal array of strings in the CLI or the SPI / I2C devices panel in the web UI.
+
 Inputs apply at a boundary before the next instruction. GPIO edges and UART
 lines are observed after a step; deadlines include their tick. Scenario UART
 sends record accepted bytes, retries, and drops, and drops fail the run.

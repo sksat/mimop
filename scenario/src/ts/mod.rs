@@ -37,6 +37,8 @@ impl std::error::Error for CompileError {}
 
 #[derive(Debug)]
 pub struct CompiledScript {
+    pub devices: Vec<String>,
+    pub devices_position: Option<(u32, u32)>,
     pub js: String,
     pub sourcemap: oxc_sourcemap::SourceMap,
     pub(crate) lookup: Vec<Vec<oxc_sourcemap::Token>>,
@@ -133,6 +135,47 @@ impl<'a> Visit<'a> for Forbidden {
     }
 }
 
+fn device_literals(declaration: &Declaration<'_>) -> Option<Vec<String>> {
+    use oxc::ast::ast::{ArrayExpressionElement, Expression, VariableDeclarationKind};
+    let Declaration::VariableDeclaration(var) = declaration else {
+        return None;
+    };
+    let [item] = var.declarations.as_slice() else {
+        return None;
+    };
+    if var.kind != VariableDeclarationKind::Const
+        || var.declare
+        || item.id.get_binding_identifier()?.name != "devices"
+    {
+        return None;
+    }
+    let mut expr = item.init.as_ref()?;
+    loop {
+        expr = match expr {
+            Expression::TSSatisfiesExpression(e) => &e.expression,
+            Expression::TSAsExpression(e) if e.type_annotation.is_const_type_reference() => {
+                &e.expression
+            }
+            Expression::ParenthesizedExpression(e) => &e.expression,
+            _ => break,
+        };
+    }
+    let Expression::ArrayExpression(array) = expr else {
+        return None;
+    };
+    array
+        .elements
+        .iter()
+        .map(|element| match element {
+            ArrayExpressionElement::StringLiteral(s) => Some(s.value.to_string()),
+            ArrayExpressionElement::TemplateLiteral(t) if t.expressions.is_empty() => {
+                Some(t.quasis.first()?.value.cooked.as_ref()?.to_string())
+            }
+            _ => None,
+        })
+        .collect()
+}
+
 pub fn compile(ts_source: &str, file_name: &str) -> Result<CompiledScript, CompileError> {
     let allocator = Allocator::default();
     let parsed = Parser::new(&allocator, ts_source, SourceType::ts()).parse();
@@ -152,6 +195,29 @@ pub fn compile(ts_source: &str, file_name: &str) -> Result<CompiledScript, Compi
                 .map(|(m, s)| diagnostic(ts_source, m, s))
                 .collect(),
         });
+    }
+    let mut devices = Vec::new();
+    let mut devices_position = None;
+    for stmt in &mut program.body {
+        if let Statement::ExportNamedDeclaration(export) = stmt {
+            let Some(values) = export
+                .declaration
+                .as_ref()
+                .and_then(device_literals)
+                .filter(|_| devices_position.is_none())
+            else {
+                return Err(CompileError {
+                    diagnostics: vec![diagnostic(
+                        ts_source,
+                        "runtime import/export is unsupported except for one export const devices initialized with an array literal of string literals",
+                        export.span,
+                    )],
+                });
+            };
+            devices = values;
+            devices_position = Some(location(ts_source, export.span.start as usize));
+            *stmt = Statement::from(export.declaration.take().unwrap());
+        }
     }
     let semantic = SemanticBuilder::new().build(&program);
     if !semantic.errors.is_empty() {
@@ -227,6 +293,8 @@ pub fn compile(ts_source: &str, file_name: &str) -> Result<CompiledScript, Compi
         .map(<[_]>::to_vec)
         .collect();
     Ok(CompiledScript {
+        devices,
+        devices_position,
         js,
         sourcemap,
         lookup,

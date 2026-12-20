@@ -13,7 +13,7 @@ All crates in the workspace share one version and are released together.
 
 ### Added
 
-- Pin-routed SPI and I2C devices on Blue Pill and Nucleo-F411RE, F446RE, G071RB, L476RG and H743ZI2. `run` and `check` accept repeated `--device` options and report each device at the end of a run, warning only if its signals were never routed together. In `check`, fixture `device` arrays append in fixture order after command-line devices. The web “SPI / I2C devices” panel explains each unrouted signal, marks the device pins on the board drawing and shares wiring through the v3 share-link `dev` parameter.
+- Pin-routed SPI and I2C devices on Blue Pill and Nucleo-F411RE, F446RE, G071RB, L476RG and H743ZI2. `run` and `check` accept repeated `--device` options and report each device at the end of a run, warning only if its signals were never routed together. In `check`, fixture `device` arrays append in fixture order after command-line devices. Both commands attach TypeScript scenario devices declared with `export const devices: DeviceSpec[]` last. The web “SPI / I2C devices” panel explains each unrouted signal, marks the device pins on the board drawing and shares wiring through the v3 share-link `dev` parameter.
 - Cortex-M7 profile in `essiun-cortex-m` with Armv7E-M, FPv5-D16 single-precision instructions and bit-exact double-precision arithmetic.
 - The Cortex-M7 profile uses the shared Armv7-M Mainline PMSAv7 MPU with 16 regions, MemManage faults and escalation to HardFault.
 - STM32H743ZI rev V SoC (`essiun-stm32h743`) and Nucleo-H743ZI2 board (`essiun-nucleo-h743zi2`) with fractional PLL1–3, CPU clocks up to 480 MHz, GPIO A–K, EXTI interrupts and events, TIM1–8 and TIM12–17, eight USART/UART instances and USART3 virtual COM.

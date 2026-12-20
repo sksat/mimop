@@ -488,3 +488,31 @@ fn typecheck_examples_if_available() {
     }
     checked(Command::new(tsc).arg("-p").arg(example("tsconfig.json")));
 }
+
+#[test]
+fn scenario_devices_errors() {
+    let dir = scratch("devices");
+    let script = dir.join("devices.ts");
+    let fw = dir.join("fw.bin");
+    std::fs::write(&fw, [0; 8]).unwrap();
+    for (spec, message) in [
+        ("bogus", "devices.ts: device \"bogus\":"),
+        ("24c02,scl=PB8,sda=PB9", "does not support --device"),
+    ] {
+        std::fs::write(
+            &script,
+            format!("export const devices=['{spec}']; export default async s => {{}}"),
+        )
+        .unwrap();
+        let out = run(&[
+            "run",
+            fw.to_str().unwrap(),
+            "--board",
+            "pico",
+            "--scenario",
+            script.to_str().unwrap(),
+        ]);
+        let err = String::from_utf8_lossy(&out.stderr);
+        assert!(!out.status.success() && err.contains(message), "{err}");
+    }
+}

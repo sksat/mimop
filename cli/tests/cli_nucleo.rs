@@ -382,5 +382,51 @@ fn eeprom_uart() {
         )
         .unwrap();
         run(&["run", "fw.elf", "--device", spec, "--scenario", "test.ts"]);
+        std::fs::write(
+            tmp.join("test.ts"),
+            r#"import type { DeviceSpec, Scenario } from "essiun-scenario";
+export const devices: DeviceSpec[] = ["24c02,scl=PB8,sda=PB9"];
+export default async function (s: Scenario<"nucleo-f411re">) {
+  await s.wait(s.uart(0).line("*"), { within: "100ms" });
+}"#,
+        )
+        .unwrap();
+        let out = Command::new(env!("CARGO_BIN_EXE_essiun"))
+            .current_dir(tmp.join("."))
+            .args(["run", "--load-state", "released", "--scenario", "test.ts"])
+            .output()
+            .unwrap();
+        let err = String::from_utf8_lossy(&out.stderr);
+        assert!(
+            !out.status.success()
+                && err.contains("--load-state/--save-state cannot be combined with --scenario"),
+            "{err}"
+        );
+        let (_, err) = run(&["run", "fw.elf", "--scenario", "test.ts"]);
+        assert!(
+            err.contains("device 0: I2C1 24c02@0x50,scl=PB8,sda=PB9: routed"),
+            "{err}"
+        );
+        std::fs::write(
+            tmp.join("check.toml"),
+            "firmware='fw.elf'\ndevice=['24c02@0x51,scl=PB8,sda=PB9']\n",
+        )
+        .unwrap();
+        let (_, err) = run(&[
+            "check",
+            "fw.elf",
+            "--device",
+            "spi-echo,sck=PA5,mosi=PA7",
+            "--fixture",
+            "check.toml",
+            "--scenario",
+            "test.ts",
+            "--expect-uart",
+            "*\n",
+        ]);
+        assert!(
+            err.contains("device 1: I2C1 24c02@0x51") && err.contains("device 2: I2C1 24c02@0x50"),
+            "{err}"
+        );
     }
 }

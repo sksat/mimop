@@ -69,3 +69,46 @@ fn type_only_namespace_is_elided() {
         "{js}"
     );
 }
+
+#[test]
+fn devices_literals() {
+    for decl in [
+        "devices: DeviceSpec[] = ['a', `b`]",
+        "devices = ['a','b'] as const",
+        "devices = ['a','b'] satisfies DeviceSpec[]",
+    ] {
+        let script = compile(
+            &format!("export const {decl}; export default async s => devices;"),
+            "devices.ts",
+        )
+        .unwrap();
+        assert_eq!(script.devices, ["a", "b"]);
+        assert!(!script.js.contains("export const"));
+    }
+}
+
+#[test]
+fn devices_rejected() {
+    for decl in [
+        "export let devices=[]",
+        "export const devices=get()",
+        "export const devices=[...xs]",
+        "export const devices=[1]",
+        "export const devices=[`a${x}`]",
+        "export const devices=[], x=1",
+        "const devices=[]; export { devices }",
+        "export const devices=[]; export const other=1",
+    ] {
+        let err = compile(
+            &format!("\n{decl}; export default async s => {{}}"),
+            "bad.ts",
+        )
+        .unwrap_err();
+        assert!(
+            err.diagnostics
+                .iter()
+                .any(|d| d.line == 2 && d.column > 0 && d.message.contains("export const devices")),
+            "{decl}: {err}"
+        );
+    }
+}
