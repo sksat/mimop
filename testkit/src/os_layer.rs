@@ -218,7 +218,15 @@ impl BuildCache<'_> {
         std::fs::remove_dir_all(staging.path().join("build")).unwrap();
         let staged = staging.keep();
         if std::fs::rename(&staged, &out).is_err() {
-            let _ = std::fs::remove_dir_all(&staged);
+            if std::fs::read_to_string(&stamp).is_ok_and(|s| s == key) {
+                // Another trial installed the same key first.
+                let _ = std::fs::remove_dir_all(&staged);
+            } else {
+                // A damaged entry (missing or foreign stamp) must not shadow
+                // the build just made.
+                std::fs::remove_dir_all(&out).unwrap();
+                std::fs::rename(&staged, &out).unwrap();
+            }
         }
 
         for file in files {
@@ -473,6 +481,27 @@ mod tests {
             cache.get_or_build("app", "key", files, |_| panic!("cache miss")),
             out
         );
+    }
+
+    #[test]
+    fn cache_replaces_an_entry_without_a_valid_stamp() {
+        let root = tempfile::tempdir().unwrap();
+        let cache = BuildCache {
+            root: root.path(),
+            prefix: "test build",
+        };
+        let stale = root.path().join("app-key");
+        std::fs::create_dir(&stale).unwrap();
+        std::fs::write(stale.join("app.elf"), "stale").unwrap();
+        let out = cache.get_or_build("app", "key", &["app.elf"], |dir| {
+            std::fs::create_dir(dir.join("build")).unwrap();
+            std::fs::write(dir.join("app.elf"), "fresh").unwrap();
+        });
+        assert_eq!(
+            std::fs::read_to_string(out.join("app.elf")).unwrap(),
+            "fresh"
+        );
+        assert_eq!(std::fs::read_to_string(out.join("stamp")).unwrap(), "key");
     }
 
     #[test]
