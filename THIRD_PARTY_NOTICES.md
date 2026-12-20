@@ -284,6 +284,28 @@ The module commits are the ones Zephyr v4.5.1's `west.yml` pins; the
 SDK 1.0.1 toolchain that `scripts/zephyr-sdk.sh` downloads is not part of the
 repository.
 
+## Hubris, Tock and libtock-rs (MPL-2.0; Apache-2.0 OR MIT)
+
+The Hubris and Tock test layers (`cli/tests/hubris.rs`, `cli/tests/tock.rs`)
+build firmware from these git submodules. Their files are used only to build
+test firmware and are not distributed in essiun binaries or published crates.
+The Tock layer applies the small patches kept under `cli/tests/tock/patches/`
+to a temporary clone; the submodule itself is not modified.
+
+- `third_party/hubris/`: <https://github.com/oxidecomputer/hubris.git> commit
+  `cf1c0502ed3a6a2cc94643465a7434bd60998677` (master, 2026-12-15), MPL-2.0
+  (`third_party/hubris/LICENSE.txt`).
+- `third_party/tock/`: <https://github.com/tock/tock.git> tag
+  `release-2.3.0` (commit `0fcb31d7ee368cceace6cc12eca2d1ed0903d805`),
+  Apache-2.0 OR MIT (`third_party/tock/LICENSE-APACHE`, `LICENSE-MIT`).
+- `third_party/libtock-rs/`: <https://github.com/tock/libtock-rs.git> commit
+  `b7f17591e43607474958ed7d117ba831e54e1017`, Apache-2.0 OR MIT
+  (`third_party/libtock-rs/LICENSE-APACHE`, `LICENSE-MIT`). Its nested `tock`
+  submodule is not used.
+
+The `elf2tab` tool and the Rust toolchains these trees pin are not part of the
+repository.
+
 ## Pico pinout artwork (CC0 1.0)
 
 Upstream: <https://github.com/twisst/Pico-pinout-posters>, dedicated to the

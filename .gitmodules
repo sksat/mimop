@@ -68,3 +68,15 @@
 	path = third_party/zephyr-modules/hal_stm32
 	url = https://github.com/zephyrproject-rtos/hal_stm32.git
 	shallow = true
+[submodule "third_party/hubris"]
+	path = third_party/hubris
+	url = https://github.com/oxidecomputer/hubris.git
+	shallow = true
+[submodule "third_party/tock"]
+	path = third_party/tock
+	url = https://github.com/tock/tock.git
+	shallow = true
+[submodule "third_party/libtock-rs"]
+	path = third_party/libtock-rs
+	url = https://github.com/tock/libtock-rs.git
+	shallow = true
