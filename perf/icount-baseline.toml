@@ -206,7 +206,7 @@ firmware = "14a7c26554242cc7"
 
 [workloads."rp2350/dualcore_idle/run_until"]
 ticks = 2000000
-ir = 127568
+ir = 126602
 firmware = "5068a2603cdbcf21"
 
 [workloads."rp2350/dualcore_pio/run_until"]
@@ -281,7 +281,7 @@ firmware = "36f73b781e788d11"
 
 [workloads."stm32f103/tim_pwm/run_until"]
 ticks = 2000000
-ir = 431811089
+ir = 394453338
 firmware = "fbe8794265db8bb5"
 
 [workloads."stm32f411/adc_scan_trgo/run_until"]
@@ -306,7 +306,7 @@ firmware = "719516c2a8815265"
 
 [workloads."stm32f411/freertos/run_until"]
 ticks = 2000000
-ir = 17116291
+ir = 17026638
 firmware = "52d04464e5861711"
 
 [workloads."stm32f411/hal_syst_delay/run_until"]
@@ -406,12 +406,12 @@ firmware = "4d274e1ae1e618da"
 
 [workloads."stm32h743/busy_loop/step_one"]
 ticks = 500000
-ir = 122911632
+ir = 123911632
 firmware = "4d274e1ae1e618da"
 
 [workloads."stm32h743/clock400_systick/run_until"]
 ticks = 2000000
-ir = 80617
+ir = 55217
 firmware = "8ca531009ce43729"
 
 [workloads."stm32h743/fp64_loop/run_until"]
@@ -446,7 +446,7 @@ firmware = "d10659a0f1dd483b"
 
 [workloads."stm32h743/mem_loop/step_one"]
 ticks = 500000
-ir = 151167836
+ir = 152167836
 firmware = "d10659a0f1dd483b"
 
 [workloads."stm32h743/mpu_loop/run_until"]
@@ -466,7 +466,7 @@ firmware = "4e91ebad785186a6"
 
 [workloads."stm32h743/stop_wake/run_until"]
 ticks = 2000000
-ir = 180589
+ir = 181838
 firmware = "21660698daec2dc4"
 
 [workloads."stm32l476/busy_loop/run_until"]
