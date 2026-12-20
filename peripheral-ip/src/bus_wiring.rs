@@ -8,8 +8,41 @@ use essiun_core::bus_device::{
     BusDeviceModel::*,
     BusDeviceSpec,
     BusSignal::{self, *},
-    ResolvedDevice, resolve_device,
+    BusSignalRoute, ResolvedDevice, resolve_device,
 };
+
+/// Keep mux refresh allocation-free even for disconnected pads.
+pub enum RouteError {
+    Invalid,
+    Mode(u32, u32),
+    Alternate(u32, u32),
+    Config(&'static str),
+}
+impl RouteError {
+    pub fn check_af(moder: u32, afr: u32, pin: usize, required: Option<u32>) -> Result<(), Self> {
+        let need = required.ok_or(Self::Invalid)?;
+        let mode = moder >> (2 * pin) & 3;
+        let af = afr >> (4 * (pin % 8)) & 15;
+        if mode != 2 {
+            Err(Self::Mode(mode, need))
+        } else if af != need {
+            Err(Self::Alternate(af, need))
+        } else {
+            Ok(())
+        }
+    }
+    pub fn explain(self) -> String {
+        match self {
+            Self::Invalid => "invalid controller pad".into(),
+            Self::Config(s) => s.into(),
+            Self::Mode(mode, af) => format!(
+                "MODER={}, needs AF{af}",
+                ["input", "output", "AF", "analog"][mode as usize]
+            ),
+            Self::Alternate(now, af) => format!("AF{now}, needs AF{af}"),
+        }
+    }
+}
 
 /// Controller numbers are one-based throughout, including in saved state.
 pub trait PinWiring {
@@ -18,6 +51,7 @@ pub trait PinWiring {
     fn wired_mut(&mut self) -> &mut Vec<(BusDeviceSpec, u8)>;
     fn instances(&self, spi: bool) -> Vec<u8>;
     fn pad(&self, name: &str) -> Option<(Self::Pad, String)>;
+    fn route_error(&self, pad: Self::Pad, signal: BusSignal, id: u8) -> Option<String>;
     fn route_label(&self, pad: Self::Pad, signal: BusSignal, instance: u8) -> Option<String>;
     /// Whether one route setting covers all pads of a controller, so a
     /// device may not mix labels (F1 AFIO remap instead of per-pad AF).
@@ -83,23 +117,39 @@ pub trait PinWiring {
             .enumerate()
             .map(|(index, (spec, id))| {
                 let n = ordinal(wired, index);
-                let (routed, selected) = if spec.is_spi() {
-                    let (d, r) = spi_peers(self.wired_spi_port(*id)).nth(n).unwrap();
-                    (
-                        d.links.sck
-                            && (r.mosi.is_none() || d.links.mosi)
-                            && (r.miso.is_none() || d.links.miso),
-                        Some(d.selected),
-                    )
-                } else {
-                    let (d, _) = i2c_peers(self.wired_i2c_port(*id)).nth(n).unwrap();
-                    (d.linked, None)
-                };
+                let instance = format!("{}{id}", if spec.is_spi() { "SPI" } else { "I2C" });
+                let signals: Vec<_> = spec
+                    .pins
+                    .iter()
+                    .filter(|(sig, _)| *sig != Cs)
+                    .map(|&(sig, ref pin)| {
+                        let signal = sig.key().to_ascii_uppercase();
+                        let pad = self.pad(pin).unwrap().0;
+                        let reason = self
+                            .route_error(pad, sig, *id)
+                            .map(|why| format!("{signal} {pin} ({instance}_{signal}): {why}"));
+                        BusSignalRoute {
+                            signal,
+                            pin: pin.clone(),
+                            linked: reason.is_none(),
+                            reason,
+                        }
+                    })
+                    .collect();
+                let selected = spec.is_spi().then(|| {
+                    spi_peers(self.wired_spi_port(*id))
+                        .nth(n)
+                        .unwrap()
+                        .0
+                        .selected
+                });
                 BusDeviceInfo {
+                    routed: signals.iter().all(|r| r.linked),
+                    signals,
+                    instance,
                     index,
                     spec: spec.clone(),
-                    instance: format!("{}{id}", if spec.is_spi() { "SPI" } else { "I2C" }),
-                    routed,
+
                     selected,
                 }
             })

@@ -212,6 +212,16 @@ fn pin_routed_firmware() {
         assert_eq!(devices.len(), 2);
         assert_eq!(devices[0].selected, Some(false));
         assert!(devices.iter().all(|d| d.routed == (wrong == 0)));
+        let scl = &devices[1].signals[0];
+        assert_eq!(scl.linked, wrong == 0);
+        assert_eq!(
+            scl.reason.as_deref(),
+            match wrong {
+                0 => None,
+                1 => Some("SCL PB8 (I2C1_SCL): AF6, needs AF4"),
+                _ => Some("SCL PB8 (I2C1_SCL): MODER=analog, needs AF4"),
+            }
+        );
         let result = b.soc_mut().cpu_read32(0x20000000).unwrap();
         assert_eq!(result, if wrong != 0 { 0x01ff } else { 0x2a0b });
         let SpiDeviceModel::RegisterFile { regs, .. } = &b.spi_port(Spi1).devices()[0].model else {

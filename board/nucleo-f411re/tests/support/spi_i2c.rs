@@ -209,7 +209,7 @@ fn pin_routed_firmware() {
     ) else {
         return;
     };
-    let run = |wrong: bool, restore: bool| {
+    let run = |wrong: u32, restore: bool| {
         let mut b = Board::new();
         b.load_elf(&elf).unwrap();
         for spec in [
@@ -218,7 +218,7 @@ fn pin_routed_firmware() {
         ] {
             b.attach_bus_device(&spec.parse().unwrap()).unwrap();
         }
-        b.soc_mut().cpu_write32(0x20000004, wrong as u32).unwrap();
+        b.soc_mut().cpu_write32(0x20000004, wrong).unwrap();
         b.run_until(Tick(3500));
         if restore {
             b = b.fork().unwrap();
@@ -228,16 +228,24 @@ fn pin_routed_firmware() {
         let devices = b.bus_devices();
         assert_eq!(devices.len(), 2);
         assert_eq!(devices[0].selected, Some(false));
-        assert!(devices.iter().all(|d| d.routed != wrong));
+        assert!(devices.iter().all(|d| d.routed == (wrong == 0)));
+        let scl = &devices[1].signals[0];
+        assert_eq!(scl.linked, wrong == 0);
+        assert_eq!(scl.reason.as_deref(),match wrong {
+            0=>None,
+            1=>Some("SCL PB8 (I2C1_SCL): AF5, needs AF4"),
+            _=>Some("SCL PB8 (I2C1_SCL): MODER=input, needs AF4"),
+        });
         let result = b.soc_mut().bus_mut().read32(&(), 0x20000000).unwrap();
-        assert_eq!(result, if wrong { 0x01ff } else { 0x2a0b });
+        assert_eq!(result, if wrong != 0 { 0x01ff } else { 0x2a0b });
         let SpiDeviceModel::RegisterFile { regs, .. } = &b.spi_port(SpiId::One).devices()[0].model
         else {
             panic!()
         };
-        assert_eq!(regs[0][0], if wrong { 0 } else { 11 });
+        assert_eq!(regs[0][0], if wrong != 0 { 0 } else { 11 });
         b.save_state().unwrap()
     };
-    run(true, false);
-    assert!(run(false, false) == run(false, true));
+    run(1, false);
+    run(2, false);
+    assert!(run(0, false) == run(0, true));
 }

@@ -233,6 +233,18 @@ fn remap_requires_swj_release_and_matching_pad_modes() {
         b.soc_mut().cpu_write32(AFIO_BASE + 4, map).unwrap();
         let devices = b.bus_devices();
         assert_eq!((devices[0].routed, devices[1].routed), (spi, i2c));
+        if map == 1 {
+            assert_eq!(
+                devices[0].signals[0].reason.as_deref(),
+                Some("SCK PB3 (SPI1_SCK): owned by SWJ (JTDO)")
+            );
+        }
+        if map == 0x02000003 {
+            assert_eq!(
+                devices[1].signals[0].reason.as_deref(),
+                Some("SCL PB6 (I2C1_SCL): AFIO I2C1_REMAP=1 routes I2C1 to PB8/PB9")
+            );
+        }
     }
     for (mode, spi, i2c) in [
         // Analog PB4 has no digital input path for MISO.
@@ -246,6 +258,31 @@ fn remap_requires_swj_release_and_matching_pad_modes() {
         b.soc_mut().cpu_write32(GPIOB_BASE, mode).unwrap();
         let devices = b.bus_devices();
         assert_eq!((devices[0].routed, devices[1].routed), (spi, i2c));
+        if mode == 0xe4a4a444 {
+            assert_eq!(
+                devices[1].signals[0].reason.as_deref(),
+                Some("SCL PB6 (I2C1_SCL): CNF/MODE=input floating, needs AF output")
+            );
+            assert!(devices[1].signals[1].linked);
+        }
+        if mode == 0xeea0a444 || mode == 0xeea2a444 {
+            let miso = devices[0]
+                .signals
+                .iter()
+                .find(|r| r.signal == "MISO")
+                .unwrap();
+            assert_eq!(
+                miso.reason.as_deref(),
+                Some(if mode == 0xeea0a444 {
+                    "MISO PB4 (SPI1_MISO): analog mode has no digital input"
+                } else {
+                    "MISO PB4 (SPI1_MISO): CNF/MODE=GPIO output, needs digital input or AF output"
+                })
+            );
+        }
+        if spi {
+            assert!(devices[0].signals.iter().all(|s| s.linked));
+        }
     }
 }
 

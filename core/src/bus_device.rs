@@ -78,7 +78,7 @@ pub enum BusSignal {
 }
 
 impl BusSignal {
-    fn key(self) -> &'static str {
+    pub fn key(self) -> &'static str {
         match self {
             Self::Sck => "sck",
             Self::Mosi => "mosi",
@@ -236,7 +236,16 @@ impl fmt::Display for BusDeviceSpec {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct BusSignalRoute {
+    pub signal: String,
+    pub pin: String,
+    pub linked: bool,
+    pub reason: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct BusDeviceInfo {
+    pub signals: Vec<BusSignalRoute>,
     pub index: usize,
     pub spec: BusDeviceSpec,
     pub instance: String,
@@ -255,7 +264,31 @@ impl BusDeviceInfo {
             Some(false) => "false",
             None => "null",
         };
-        write!(out, r#"","routed":{},"selected":{selected}}}"#, self.routed).unwrap();
+        write!(
+            out,
+            r#"","routed":{},"selected":{selected},"signals":["#,
+            self.routed
+        )
+        .unwrap();
+        for (i, r) in self.signals.iter().enumerate() {
+            if i != 0 {
+                out.push(',');
+            }
+            out.push_str(r#"{"signal":""#);
+            push_json_str_escaped(&mut out, &r.signal);
+            out.push_str(r#"","pin":""#);
+            push_json_str_escaped(&mut out, &r.pin);
+            write!(out, r#"","linked":{},"reason":"#, r.linked).unwrap();
+            if let Some(reason) = &r.reason {
+                out.push('"');
+                push_json_str_escaped(&mut out, reason);
+                out.push('"');
+            } else {
+                out.push_str("null");
+            }
+            out.push('}');
+        }
+        out.push_str("]}");
         out
     }
 }
@@ -381,6 +414,15 @@ pub fn check_conflicts(
         }
     }
     Ok(())
+}
+
+pub fn deserialize_specs<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> Result<Vec<BusDeviceSpec>, D::Error> {
+    Vec::<String>::deserialize(deserializer)?
+        .iter()
+        .map(|s| s.parse().map_err(serde::de::Error::custom))
+        .collect()
 }
 
 #[cfg(test)]
@@ -609,6 +651,7 @@ mod tests {
     #[test]
     fn bridge_json() {
         let info = BusDeviceInfo {
+            signals: vec![],
             index: 0,
             spec: spec("24c02,scl=a,sda=b"),
             instance: "I2C\"1".into(),
@@ -617,7 +660,7 @@ mod tests {
         };
         assert_eq!(
             info.to_json(),
-            r#"{"index":0,"spec":"24c02@0x50,scl=A,sda=B","instance":"I2C\"1","routed":true,"selected":null}"#
+            r#"{"index":0,"spec":"24c02@0x50,scl=A,sda=B","instance":"I2C\"1","routed":true,"selected":null,"signals":[]}"#
         );
     }
 }

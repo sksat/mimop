@@ -31,6 +31,9 @@ impl PinWiring for Board {
         Some((pad, format!("P{pad}")))
     }
 
+    fn route_error(&self, _: u16, signal: BusSignal, _: u8) -> Option<String> {
+        matches!(signal, Miso | Sda).then(|| "disconnected".into())
+    }
     fn route_label(&self, pad: u16, _: BusSignal, id: u8) -> Option<String> {
         (pad / 10 + 1 == u16::from(id)).then(|| "AF1".into())
     }
@@ -99,6 +102,9 @@ fn routed_peers_are_numbered_per_bus_and_controller() {
     assert_eq!((info[0].routed, info[0].selected), (true, Some(false)));
     assert_eq!(info[1].instance, "I2C1");
     assert_eq!((info[1].routed, info[1].selected), (false, None));
+    assert_eq!(info[0].signals.len(), 2);
+    assert!(info[1].signals[0].linked);
+    assert!(!info[1].signals[1].linked);
     assert_eq!(info[2].instance, "SPI2");
     assert_eq!((info[3].routed, info[3].selected), (false, Some(true)));
 }

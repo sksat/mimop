@@ -27,6 +27,11 @@ impl PinWiring for BluePillSystem {
         Some((pad, format!("P{:?}{}", pad.0, pad.1)))
     }
 
+    fn route_error(&self, pad: Pad, signal: BusSignal, id: u8) -> Option<String> {
+        self.soc()
+            .bus()
+            .bus_route_error(Self::pad_key(pad), signal, id)
+    }
     fn route_label(&self, (port, pin): Pad, signal: BusSignal, n: u8) -> Option<String> {
         essiun_stm32f103::af::bus_remap(port, pin, signal, n).map(|bit| format!("remap {bit}"))
     }

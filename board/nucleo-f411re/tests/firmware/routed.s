@@ -67,6 +67,12 @@ reset:
     put r2, 0, 0xa1000
     put r2, 4, 0x300
     ldr r0, [r6, #4]
+    cmp r0, #2
+    bne 2f
+    put r7, 0, 0
+    put r2, 0, 0x1000
+    b transfer
+2:
     cbnz r0, wrong
     put r7, 32, 0x55500000
     put r2, 36, 0x44

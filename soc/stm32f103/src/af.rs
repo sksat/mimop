@@ -91,24 +91,43 @@ pub(crate) fn bus_linked(
     mode: crate::gpio::PinMode,
     signal: BusSignal,
     instance: u8,
-) -> bool {
+) -> Result<(), essiun_peripheral_ip::bus_wiring::RouteError> {
     use crate::gpio::PinMode::*;
     use BusSignal::*;
-    let Some(remap) = bus_remap(port, pin, signal, instance) else {
-        return false;
-    };
+    use essiun_peripheral_ip::bus_wiring::RouteError::{Config, Invalid};
+    let remap = bus_remap(port, pin, signal, instance).ok_or(Invalid)?;
     if afio.debug_drive(port, pin).is_some() {
-        return false;
+        return Err(Config(match pin {
+            3 => "owned by SWJ (JTDO)",
+            4 => "owned by SWJ (NJTRST)",
+            _ => "owned by SWJ (JTDI)",
+        }));
     }
     let bit = u32::from(matches!(signal, Scl | Sda));
-    if instance == 1 && (afio.read(MAPR) >> bit) & 1 != remap {
-        return false;
+    let active = afio.read(MAPR) >> bit & 1;
+    if instance == 1 && active != remap {
+        return Err(Config(match (bit, active) {
+            (0, 0) => "AFIO SPI1_REMAP=0 routes SPI1 to PA5/PA6/PA7",
+            (0, _) => "AFIO SPI1_REMAP=1 routes SPI1 to PB3/PB4/PB5",
+            (_, 0) => "AFIO I2C1_REMAP=0 routes I2C1 to PB6/PB7",
+            _ => "AFIO I2C1_REMAP=1 routes I2C1 to PB8/PB9",
+        }));
     }
-    match signal {
-        // No contention model: push-pull and open-drain both reach the pin.
-        Sck | Mosi | Scl | Sda => matches!(mode, OutputAf { .. }),
+    match mode {
+        OutputAf { .. } => Ok(()),
+        InputFloating | InputPull { .. } if signal == Miso => Ok(()),
         // Analog mode disconnects the Schmitt trigger input (RM0008 §9.1.4).
-        Miso => matches!(mode, InputFloating | InputPull { .. } | OutputAf { .. }),
-        Cs => false,
+        Analog if signal == Miso => Err(Config("analog mode has no digital input")),
+        InputFloating => Err(Config("CNF/MODE=input floating, needs AF output")),
+        InputPull { .. } => Err(Config("CNF/MODE=input pull, needs AF output")),
+        Analog => Err(Config("CNF/MODE=analog, needs AF output")),
+        OutputGp { .. } if signal == Miso => Err(Config(
+            "CNF/MODE=GPIO output, needs digital input or AF output",
+        )),
+        Reserved if signal == Miso => Err(Config(
+            "CNF/MODE=reserved, needs digital input or AF output",
+        )),
+        OutputGp { .. } => Err(Config("CNF/MODE=GPIO output, needs AF output")),
+        Reserved => Err(Config("CNF/MODE=reserved, needs AF output")),
     }
 }

@@ -6,6 +6,7 @@ use crate::{
     spi::{self, Spi, SpiDeviceModel, SpiId, SpiLinks, SpiPads, SpiPort, SpiRoute},
 };
 use essiun_core::state::{RestoreState, StateError};
+use essiun_peripheral_ip::bus_wiring::RouteError;
 
 #[derive(Clone, Copy)]
 pub(super) enum Instance {
@@ -244,24 +245,35 @@ impl Stm32f103Bus {
         self.refresh_links();
     }
 
+    fn bus_route(
+        ports: &[GpioPort],
+        afio: &crate::afio::Afio,
+        key: u16,
+        signal: essiun_core::bus_device::BusSignal,
+        id: u8,
+    ) -> Result<(), RouteError> {
+        let (index, pin) = (usize::from(key) / 16, usize::from(key) % 16);
+        let gpio = ports.get(index).ok_or(RouteError::Invalid)?;
+        let port = PortId::ALL[index];
+        crate::af::bus_linked(afio, port, pin, gpio.pin_mode(pin), signal, id)
+    }
+    pub fn bus_route_error(
+        &self,
+        key: u16,
+        signal: essiun_core::bus_device::BusSignal,
+        id: u8,
+    ) -> Option<String> {
+        Self::bus_route(&self.gpio, &self.afio, key, signal, id)
+            .err()
+            .map(RouteError::explain)
+    }
     pub(super) fn refresh_links(&mut self) {
         if !self.devices.has_routes {
             return;
         }
         use essiun_core::bus_device::BusSignal::*;
         let linked = |id: usize, key: u16, signal| {
-            let (index, pin) = (usize::from(key) / 16, usize::from(key) % 16);
-            let Some(gpio) = self.gpio.get(index) else {
-                return false;
-            };
-            crate::af::bus_linked(
-                &self.afio,
-                PortId::ALL[index],
-                pin,
-                gpio.pin_mode(pin),
-                signal,
-                id as u8 + 1,
-            )
+            Self::bus_route(&self.gpio, &self.afio, key, signal, id as u8 + 1).is_ok()
         };
         for (i, port) in self.devices.spi_ports.iter_mut().enumerate() {
             if port.has_routes() {

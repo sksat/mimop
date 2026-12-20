@@ -5,6 +5,7 @@ use crate::{
     i2c::{I2c, I2cDeviceModel, I2cPort, I2cRoute},
     spi::{Spi, SpiDeviceModel, SpiLinks, SpiPads, SpiPort, SpiRoute},
 };
+use essiun_peripheral_ip::bus_wiring::RouteError;
 
 #[derive(Clone, serde::Serialize, serde::Deserialize)]
 pub(super) struct Links {
@@ -165,21 +166,40 @@ impl Stm32l476Bus {
         self.refresh_links();
     }
 
+    fn bus_route(
+        ports: &[GpioPort],
+        key: u16,
+        signal: essiun_core::bus_device::BusSignal,
+        id: u8,
+    ) -> Result<(), RouteError> {
+        let (index, pin) = (usize::from(key) / 16, usize::from(key) % 16);
+        let gpio = ports.get(index).ok_or(RouteError::Invalid)?;
+        let port = PortId::ALL[index];
+        use crate::gpio::reg::{AFRH, AFRL, MODER};
+        RouteError::check_af(
+            gpio.config(MODER),
+            gpio.config(if pin < 8 { AFRL } else { AFRH }),
+            pin,
+            crate::af::bus_af(port, pin, signal, id),
+        )
+    }
+    pub fn bus_route_error(
+        &self,
+        key: u16,
+        signal: essiun_core::bus_device::BusSignal,
+        id: u8,
+    ) -> Option<String> {
+        Self::bus_route(&self.gpio, key, signal, id)
+            .err()
+            .map(RouteError::explain)
+    }
     pub(super) fn refresh_links(&mut self) {
         if !self.links.has_routes {
             return;
         }
         use essiun_core::bus_device::BusSignal::*;
         let linked = |id: usize, key: u16, signal| {
-            let (index, pin) = (usize::from(key) / 16, usize::from(key) % 16);
-            let Some(gpio) = self.gpio.get(index) else {
-                return false;
-            };
-            crate::af::bus_af(PortId::ALL[index], pin, signal, id as u8 + 1).is_some_and(|af| {
-                use crate::gpio::reg::{AFRH, AFRL, MODER};
-                gpio.config(MODER) >> (2 * pin) & 3 == 2
-                    && gpio.config(if pin < 8 { AFRL } else { AFRH }) >> (4 * (pin % 8)) & 15 == af
-            })
+            Self::bus_route(&self.gpio, key, signal, id as u8 + 1).is_ok()
         };
         for (i, port) in self.links.spi_ports.iter_mut().enumerate() {
             if port.has_routes() {

@@ -1173,7 +1173,10 @@ mod tests {
             assert_eq!(live.as_array().unwrap().len(), 2);
             assert_eq!(
                 live[0],
-                serde_json::json!({"index":0,"spec":EEPROM,"instance":"I2C1","routed":false,"selected":null})
+                serde_json::json!({"index":0,"spec":EEPROM,"instance":"I2C1","routed":false,"selected":null,"signals":[
+                    {"signal":"SCL","pin":"PB8","linked":false,"reason":"SCL PB8 (I2C1_SCL): MODER=input, needs AF4"},
+                    {"signal":"SDA","pin":"PB9","linked":false,"reason":"SDA PB9 (I2C1_SDA): MODER=input, needs AF4"}
+                ]})
             );
             assert_eq!(live[1]["spec"], SPI);
             assert_eq!(live[1]["instance"], "SPI1");
