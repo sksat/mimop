@@ -87,3 +87,11 @@ libtest-mimic = "0.8.2"
 [[test]]
 name = "zephyr"
 harness = false
+
+[[test]]
+name = "tock"
+harness = false
+
+[[test]]
+name = "hubris"
+harness = false

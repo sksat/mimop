@@ -2524,6 +2524,7 @@ Coding AI Agent 前提の開発では、テストは「実装の後から追加�
 - Bare-asm firmware E2E: ハンドアセンブリで書いたファームウェアを実機相当のレジスタアクセスで走らせ、複数ペリフェラルを統合した振る舞いを観測する。ATmega328P 側は `soc/atmega328p/tests/firmware/*.S` を clang AVR ターゲットでビルドし、`firmware_e2e.rs` から実行する (adc_uart / twi_sensor / int0_eeprom_counter / wdt_recovery 等)。
 - Arduino C++ firmware E2E: PlatformIO でビルドした本物の Arduino sketch (`soc/atmega328p/tests/firmware-pio/src/*.cpp`) を Intel HEX で取り込み、Wire / EEPROM / attachInterrupt / `<avr/wdt.h>` 等の Arduino core 経由パスを実行する。これは Arduino 利用者が実際に書くコードがエミュレータ上で動くことを実証する層。Python 依存 (PlatformIO) は uv で管理する。
 - Zephyr test layer: pin した Zephyr の sample と Zephyr 自身の ztest suite を 10 の Arm board で build して走らせる (下の段落)。
+- Tock / Hubris test layer: Tock の userspace app と Hubris の複数 task を実機用の構成で走らせ、UART と GPIO で検査する (下の段落)。
 - HIL test: 実機 Pico を使い、シミュレータとの差分を確認する。
 
 test 時に installed cross compiler で build する firmware は、別の build で得た絶対 tick・count・bracket をそのまま固定しない。`step_one` の探索や event から比較点を導き、build に依らない構造を検査する。正確な値は icount gate と同じ `essiun_testkit::elf_fingerprint` の loaded-ELF fingerprint ごとに固定し、未知の build では fingerprint と観測値を出力する。`ESSIUN_REQUIRE_PINNED_FIRMWARE=1` は未知の build を失敗にする。
@@ -2537,6 +2538,23 @@ test 時に installed cross compiler で build する firmware は、別の buil
 build 不能・対象外の組は理由付きの `not_applicable` とする。Blue Pill は SRAM 20 KiB に common、mutex、workq が収まらず、M0+ と M3 は FPU がない。`known_failure` は失敗時に判定エラー・console・stderr に指定した正規表現が一致した場合だけ許し、成功したら記載の削除を求める。Blue Pill の arm_interrupt は未使用と見なした IRQ 40 (EXTI15_10) に EXTI driver の ISR が接続済みで、期待する spurious IRQ が発生しない。GPIO 1pin では Blue Pill の PC13 を open drain で High にしたときの読み戻しと、RP 系 4 board の edge・level 割り込み 11 件の callback 回数に既知の不一致がある。全組 (2026-12-20、a055d470) は 281 trial のうち 274 が通り (known_failure の 6 trial は記載どおりの失敗を確かめて通る)、7 が not_applicable で、Ryzen 7 7840U (16 thread) では一部の ELF を build しながら約 15 分かかった。board ごとの結果と image の大きさは README の Zephyr 節に載せる。
 
 ztest の導入で見つけた emulator の不具合 (ARMv6-M の CCR 書き込み、G071 の PLLSRC の decode、F446 の未使用 PLLR、Nucleo-64 の HSE、M4 の MPU、RP2350 DirectElf の ROSC / POWMAN、filesz 0 の segment、MSR / MRS / CPS の特権) は個別の commit で直した。CI の push・PR は `ESSIUN_ZEPHYR_SET=smoke` で hello_world と kernel.semaphore を全 board で走らせる。夜間と手動の `zephyr-full.yml` は全組を走らせる。ELF cache は smoke と full を分け、manifest・SDK script・Python 依存・testkit の Zephyr 実装と各 gitlink のハッシュが一致したときだけ復元する。いずれも `ESSIUN_REQUIRE_ZEPHYR=1` とし、hal_stm32 (約 1.3 GB) は使う 5 series と `dts` などだけを sparse checkout する。手元では `scripts/zephyr-sdk.sh` の後、`ESSIUN_ZEPHYR_SDK=<sdk> ESSIUN_ZEPHYR_PYTHON=<venv>/bin/python cargo test --release -p essiun --test zephyr` で走る。`ESSIUN_ZEPHYR_CASES=hello_world,kernel.semaphore` のように複数の case を指定できる。環境が無いときは全 trial を ignore する (`ESSIUN_REQUIRE_ZEPHYR=1` では失敗にする)。
+
+**Tock / Hubris test layer (2026-12)**: `third_party/{tock,libtock-rs,hubris}` をそれぞれ release-2.3.0 (`0fcb31d7`)、`b7f17591`、`cf1c0502` に pin する。各 tree の `rust-toolchain.toml` から channel を読み、親の Cargo が設定した toolchain、wrapper、flags、target directory、jobserver などを子 process に引き継がせない。Tock kernel と Hubris は staging 内に `git clone --shared` し、submodule の HEAD を detach して build する。Pico は USB CDC を使えないので board のコメントに従い UART0 に切り替える patch を当てる。Hubris の xtask は git の履歴を参照し、tree 内の target に書き込むので、`cargo xtask dist --dangerously-skip-path-check app/demo-stm32h7-nucleo/app-h743.toml` で得た final.elf を取り出して作業用 tree を消す。home directory が埋め込まれるため path の検査を外す。
+
+| board | kernel / app | tick (MHz) | app flash / RAM | LED |
+|---|---|---:|---|---|
+| nucleo-f446re | nucleo_f446re | 16 (HSI) | 0x08040000 / 0x20008000 | PA5 |
+| pico2 | raspberry_pi_pico_2 | 150 | 0x10040000 / 0x20010000 | GP25 |
+| pico | raspberry_pi_pico | 125 | 0x10040000 / 0x20012000 | GP25 |
+| nucleo-h743zi2 | demo-stm32h743-nucleo | 400 | app-h743.toml で割り当てる | PB0 |
+
+Tock は `make -C boards/<board>` で kernel を作る。libtock-rs の platform 表は 2.3 の process RAM 配置と合わないので、`LIBTOCK_LINKER_*` で領域を指定して example を release build し、elf2tab 0.13.0 で TBF にする。kernel ELF の entry とファイル上にデータを持つ PT_LOAD の物理アドレスを保ち、app flash に TBF と探索を止める 4 KiB の 0xff を追加して trial ごとに ELF32 を作る。kernel、TBF、final.elf は `target/{tock,hubris}` に atomic rename で保存する。key には対応する tree の commit と追跡ファイルの差分、patch の内容、rustc・Cargo・変換ツールの版、host、build 引数と指定した環境変数、builder のソースを含める。
+
+Zephyr と同様に終了コード 0 と HALTED 行なしを要求する。Tock は panic 出力を禁止し、console は初期化、Hello world!、prompt の順、process_console は 0.5 秒で list を送り表の見出しと console の Terminated 行を確かめる。leds は 125、375、625 ms の gpio_oe と gpio_out で点灯・消灯・点灯を検査する。Pico の 3 件は process 分離に使う Cortex-M0+ の MPU (PMSAv6) が未実装で、MPU_RBAR (0xe000ed9c) の Unmapped BusError だけを known_failure とする。Hubris は 1 秒走らせ、`--mmio lenient` の警告が Ethernet_DMA だけであることと、250、750 ms での LD1 の消灯・点灯を確かめる。ETH 未実装のため task-net は DMAMR.SWR の解除待ちのままだが user_leds は動く。
+
+Ryzen 7 7840U (16 threads) での release 実測では、Tock 9 件は kernel 3 本と app 2 本 × 3 board の cold build 込みで約 45 秒、cache hit 時は 0.05 秒。Hubris の cold build は約 4 分、作業領域は約 7 GB。trial は 400 MHz で仮想時間 1 秒、0.25 秒、0.75 秒の 3 回 essiun を走らせて計約 40 秒 (4 億 tick あたり実時間約 20 秒)。
+
+導入時に ARMv6-M と RP2350 の ICTR、PL011 の FEN=0 時の保持レジスタ、H743 の AXI GPV と SYSCFG_PMCR、I2C の SMBHEN、PMSAv7 のアラインメントを満たさない base の扱いを修正した。push・PR は Tock の console を全 board で、夜間と手動の `tock-hubris.yml` は両 OS の全件を走らせる。
 
 この構造により、失敗時に「どこが壊れたか」を局所化しやすくなる。Bare-asm と Arduino C++ の二層を併走させることで、レジスタレベルの正しさと Arduino core 互換性の両方を独立に固定できる。
 

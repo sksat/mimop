@@ -1,0 +1,15 @@
+Tock release-2.3.0 suggests this UART0 alternative immediately below
+the selection. essiun does not model the default USB CDC console.
+
+diff --git a/boards/raspberry_pi_pico/src/main.rs b/boards/raspberry_pi_pico/src/main.rs
+--- a/boards/raspberry_pi_pico/src/main.rs
++++ b/boards/raspberry_pi_pico/src/main.rs
+@@ -93,7 +93,7 @@
+         <raspberry_pi_pico::ChipHw as kernel::platform::chip::Chip>::ThreadIdProvider,
+     >();
+ 
+-    let output = raspberry_pi_pico::Output::Cdc;
++    let output = raspberry_pi_pico::Output::Uart;
+ 
+     // Uncomment this to use UART0 as output for console capsule/debug writer/process console
+     // let output = raspberry_pi_pico::Output::Uart;

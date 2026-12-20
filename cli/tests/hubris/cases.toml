@@ -1,0 +1,11 @@
+[[case]]
+name = "demo_stm32h743_nucleo"
+board = "nucleo-h743zi2"
+app = "app/demo-stm32h7-nucleo/app-h743.toml"
+output = "demo-stm32h743-nucleo"
+tick_hz = 400_000_000
+led_pin = 16
+seconds = 1.0
+lenient = ["Ethernet_DMA"]
+lenient_reason = "ETH is not modelled, so task-net waits for DMAMR.SWR to clear."
+led = [{ at = 0.25, on = false }, { at = 0.75, on = true }]

@@ -69,7 +69,6 @@ pub fn apply_known_failure(
     }
 }
 
-/// Return the console lines for subsequent checks.
 pub fn check_clean_exit(run: &Run) -> Result<Vec<&str>, String> {
     if run.code != Some(0) {
         return Err(format!("exit code {:?}", run.code));
@@ -219,7 +218,6 @@ impl BuildCache<'_> {
         std::fs::remove_dir_all(staging.path().join("build")).unwrap();
         let staged = staging.keep();
         if std::fs::rename(&staged, &out).is_err() {
-            // Another trial installed the same key first.
             let _ = std::fs::remove_dir_all(&staged);
         }
 
@@ -250,6 +248,179 @@ pub fn run_logged(prefix: &str, cmd: &mut Command, log: &Path) {
             out.status,
             tail.into_iter().rev().collect::<Vec<_>>().join("\n")
         );
+    }
+}
+
+/// Nested builds need their own pinned toolchain and jobserver but share registry and network settings.
+pub fn clean_rust_env(cmd: &mut Command) {
+    let keys: Vec<_> = std::env::vars_os()
+        .map(|(k, _)| k)
+        .chain(cmd.get_envs().map(|(k, _)| k.to_owned()))
+        .collect();
+    for key in keys {
+        let k = key.to_string_lossy();
+        if matches!(
+            &*k,
+            "RUSTUP_TOOLCHAIN"
+                | "CARGO"
+                | "MAKEFLAGS"
+                | "MFLAGS"
+                | "MAKELEVEL"
+                | "OUT_DIR"
+                | "HOST"
+                | "TARGET"
+                | "PROFILE"
+                | "OPT_LEVEL"
+                | "DEBUG"
+        ) || [
+            "RUSTC",
+            "RUSTDOC",
+            "RUSTFLAGS",
+            "CARGO_BUILD_",
+            "CARGO_TARGET_",
+            "CARGO_PKG_",
+            "CARGO_MANIFEST_",
+            "CARGO_BIN_",
+            "CARGO_CFG_",
+            "CARGO_FEATURE_",
+            "CARGO_PROFILE_",
+            "CARGO_ENCODED_",
+            "CARGO_MAKEFLAGS",
+            "CARGO_PRIMARY_PACKAGE",
+            "CARGO_CRATE_NAME",
+            "CARGO_RUST",
+            "LIBTOCK_",
+        ]
+        .iter()
+        .any(|p| k.starts_with(p))
+        {
+            cmd.env_remove(key);
+        }
+    }
+}
+
+pub(crate) fn nested(program: &str) -> Command {
+    let mut cmd = Command::new(program);
+    clean_rust_env(&mut cmd);
+    cmd
+}
+
+pub(crate) struct RustTree {
+    pub dir: PathBuf,
+    pub identity: String,
+    head: String,
+}
+
+impl RustTree {
+    pub fn detect(workspace: &Path, name: &str, targets: &[&str]) -> Result<Self, String> {
+        let dir = workspace.join("third_party").join(name);
+        if !dir.join(".git").exists() {
+            return Err(format!("initialize third_party/{name} submodule"));
+        }
+        tool_output(nested("git").arg("--version")).ok_or("git not found")?;
+        let config =
+            std::fs::read_to_string(dir.join("rust-toolchain.toml")).map_err(|e| e.to_string())?;
+        let config: toml::Value = toml::from_str(&config).map_err(|e| e.to_string())?;
+        let ch = config["toolchain"]["channel"]
+            .as_str()
+            .ok_or("missing channel")?;
+        let rustup = |args: &[&str]| {
+            tool_output(nested("rustup").env("RUSTUP_AUTO_INSTALL", "0").args(args))
+                .ok_or_else(|| format!("cannot run rustup {}", args.join(" ")))
+        };
+        let installed = rustup(&["toolchain", "list"])?;
+        if !installed
+            .lines()
+            .filter_map(|l| l.split_whitespace().next())
+            .any(|t| t == ch || t.starts_with(&format!("{ch}-")))
+        {
+            return Err(format!("{name} needs rustup toolchain {ch}"));
+        }
+        let list = rustup(&[&format!("+{ch}"), "target", "list", "--installed"])?;
+        for target in targets {
+            if !list.lines().any(|t| t == *target) {
+                return Err(format!("{name} needs rustup +{ch} target add {target}"));
+            }
+        }
+        let identity = format!(
+            "{} {ch} {} {}",
+            git_identity(&dir)?,
+            rustup(&["run", ch, "rustc", "-vV"])?,
+            rustup(&["run", ch, "cargo", "-V"])?
+        );
+        Ok(Self {
+            head: git_head(&dir).ok_or("git HEAD unavailable")?,
+            dir,
+            identity,
+        })
+    }
+
+    pub fn checkout(&self, stage: &Path) -> PathBuf {
+        let dest = stage.join("build").join(self.dir.file_name().unwrap());
+        run_logged(
+            "clone",
+            nested("git")
+                .args(["clone", "--shared", "--quiet", "--no-checkout"])
+                .arg(&self.dir)
+                .arg(&dest),
+            &stage.join("clone.log"),
+        );
+        run_logged(
+            "checkout",
+            nested("git")
+                .current_dir(&dest)
+                .args(["checkout", "--quiet", "--detach", &self.head]),
+            &stage.join("checkout.log"),
+        );
+        // The cache key covers tracked edits in the submodule (git_identity),
+        // so the clone must build them too, not just HEAD.
+        let diff = Command::new("git")
+            .current_dir(&self.dir)
+            .args(["diff", "--binary", "--no-ext-diff", "HEAD", "--"])
+            .output()
+            .unwrap();
+        assert!(diff.status.success(), "git diff in {}", self.dir.display());
+        if !diff.stdout.is_empty() {
+            let patch = stage.join("build").join("tracked-edits.patch");
+            std::fs::write(&patch, &diff.stdout).unwrap();
+            run_logged(
+                "apply tracked edits",
+                nested("git").current_dir(&dest).arg("apply").arg(&patch),
+                &stage.join("tracked-edits.log"),
+            );
+        }
+        dest
+    }
+}
+
+pub(crate) fn os_target(workspace: &Path, name: &str) -> PathBuf {
+    let path = std::env::var_os("CARGO_TARGET_DIR")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| workspace.join("target"));
+    std::path::absolute(path).unwrap().join(name)
+}
+
+pub(crate) fn recipe_key(source: &str, params: impl std::fmt::Debug) -> String {
+    let mut hash = Sha256::new();
+    hash.update(include_str!("os_layer.rs"));
+    hash.update(source);
+    hash.update(format!(
+        "{:?}",
+        (std::env::consts::OS, std::env::consts::ARCH, params)
+    ));
+    hash.finalize()[..12]
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect()
+}
+
+pub fn capture(cmd: &mut Command) -> Run {
+    let out = cmd.output().unwrap();
+    Run {
+        code: out.status.code(),
+        stdout: String::from_utf8_lossy(&out.stdout).into_owned(),
+        stderr: String::from_utf8_lossy(&out.stderr).into_owned(),
+        command: format!("{cmd:?}"),
     }
 }
 
@@ -302,5 +473,25 @@ mod tests {
             cache.get_or_build("app", "key", files, |_| panic!("cache miss")),
             out
         );
+    }
+
+    #[test]
+    fn cleans_nested_builds() {
+        let mut cmd = Command::new("cargo");
+        cmd.envs([
+            ("CARGO_BUILD_TARGET", "bad"),
+            ("RUSTUP_TOOLCHAIN", "bad"),
+            ("CARGO_NET_OFFLINE", "true"),
+            ("CARGO_HOME", "home"),
+            ("MAKEFLAGS", "bad"),
+        ]);
+        clean_rust_env(&mut cmd);
+        let vars: std::collections::HashMap<_, _> = cmd.get_envs().collect();
+        for key in ["CARGO_BUILD_TARGET", "RUSTUP_TOOLCHAIN", "MAKEFLAGS"] {
+            assert!(vars[std::ffi::OsStr::new(key)].is_none());
+        }
+        for key in ["CARGO_HOME", "CARGO_NET_OFFLINE"] {
+            assert!(vars[std::ffi::OsStr::new(key)].is_some());
+        }
     }
 }

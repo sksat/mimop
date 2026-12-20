@@ -740,6 +740,29 @@ The suite sets `CONFIG_TEST_USERSPACE=y`, which turns on userspace where
 the board's Zephyr port supports it (the F4, L4 and H7 boards here), so
 those `kernel.semaphore` images are larger.
 
+## Tock and Hubris
+
+Tock 2.3 runs libtock-rs console and LED examples on Nucleo-F446RE and
+Pico 2. Pico builds with a UART patch and checks for the known missing
+MPU halt. The Hubris H743 demo checks LD1 while the network task waits
+for Ethernet DMA reset. Only that MMIO block may warn.
+
+Initialize `third_party/tock`, `third_party/libtock-rs` and `third_party/hubris`
+without recursion and install each tree’s Rust toolchain and targets as in
+[the workflow](.github/workflows/tock-hubris.yml). Tock also needs make
+and elf2tab 0.13.0 on PATH or at `ESSIUN_ELF2TAB`. Allow about 7 GB of
+scratch space for Hubris.
+
+```sh
+ESSIUN_REQUIRE_TOCK=1 cargo test --release --locked -p essiun --test tock
+ESSIUN_REQUIRE_HUBRIS=1 cargo test --release --locked -p essiun --test hubris
+```
+
+Without the require flags, missing tools or sources cause ignored trials.
+Use `ESSIUN_TOCK_SET=smoke` for the PR console subset or
+`ESSIUN_TOCK_CASES=process_console,leds` to select cases by name.
+Nightly and manual runs cover both layers.
+
 ## Running on-target tests with `cargo test` (semihosting)
 
 Install the `essiun` binary in `PATH`, then put this in the firmware project's `.cargo/config.toml`:
