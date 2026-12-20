@@ -44,7 +44,37 @@ impl Timescale {
     }
 }
 
-// Keep the fractional VCD unit across segments so only emitted stamps truncate.
+fn gcd(mut a: u128, mut b: u128) -> u128 {
+    while b != 0 {
+        (a, b) = (b, a % b);
+    }
+    a
+}
+
+// Both operands are below d, but their sum may exceed u128.
+fn add_mod(a: u128, b: u128, d: u128) -> (u128, u128) {
+    if a >= d - b {
+        (1, a - (d - b))
+    } else {
+        (0, a + b)
+    }
+}
+
+// Long multiplication keeps the quotient below hz and the residue below d.
+fn rescale(r: u128, d: u128, hz: u128) -> u128 {
+    if let Some(product) = r.checked_mul(hz) {
+        return product / d;
+    }
+    let (mut q, mut residue) = (0, 0);
+    for bit in (0..u64::BITS).rev() {
+        let (carry, double) = add_mod(residue, residue, d);
+        let (extra, next) = add_mod(double, if hz & (1 << bit) != 0 { r } else { 0 }, d);
+        q = 2 * q + carry + extra;
+        residue = next;
+    }
+    q
+}
+
 #[derive(Clone, Copy)]
 struct Elapsed {
     whole: u64,
@@ -67,25 +97,22 @@ impl Elapsed {
         let mut remainder = self.remainder;
         let mut denominator = self.denominator;
         if !units.is_multiple_of(hz) {
-            let (mut a, mut b) = (denominator, hz);
-            while b != 0 {
-                (a, b) = (b, a % b);
-            }
-            let factor = hz / a;
-            let added = (units % hz)
-                .checked_mul(denominator / a)
-                .ok_or_else(overflow)?;
-            denominator = denominator.checked_mul(factor).ok_or_else(overflow)?;
-            remainder *= factor;
-            if remainder >= denominator - added {
-                whole += 1;
-                remainder -= denominator - added;
+            let factor = hz / gcd(denominator, hz);
+            if let Some(common) = denominator.checked_mul(factor) {
+                remainder *= factor;
+                denominator = common;
             } else {
-                remainder += added;
+                // Flooring loses less than 1/hz of a VCD unit per fallback
+                // and cannot move the whole timestamp backwards.
+                remainder = rescale(remainder, denominator, hz);
+                denominator = hz;
             }
-            if remainder == 0 {
-                denominator = 1;
-            }
+            let added = (units % hz) * (denominator / hz);
+            let (carry, sum) = add_mod(remainder, added, denominator);
+            whole += carry;
+            let divisor = gcd(sum, denominator);
+            remainder = sum / divisor;
+            denominator /= divisor;
         }
         Ok(Self {
             whole: whole.try_into().map_err(|_| overflow())?,
@@ -284,6 +311,27 @@ mod tests {
         let mut w = VcdWriter::new(Vec::new(), "board", hz, &[SignalKind::In(0)], &[]).unwrap();
         w.begin(&[Value::V0]).unwrap();
         w
+    }
+
+    #[test]
+    fn coprime_clock_changes_preserve_stamps() {
+        let rates = [
+            100000007, 100000037, 100000039, 100000049, 100000073, 100000081,
+        ];
+        let mut w = recording(rates[0]);
+        let mut lower = 0u128;
+        const PRECISION: u128 = 1_000_000_000_000;
+        for (i, hz) in rates.into_iter().enumerate() {
+            let tick = i as u64 + 1;
+            w.set_clock(tick - 1, hz).unwrap();
+            w.change(tick, 0, if i % 2 == 0 { Value::V1 } else { Value::V0 })
+                .unwrap();
+            // Both rational bounds must prove the same exact integer stamp.
+            lower += PRECISION * 1_000_000_000_000 / u128::from(hz);
+            assert_eq!(lower / PRECISION, (lower + u128::from(tick)) / PRECISION);
+            assert_eq!(w.last_stamp, Some((lower / PRECISION) as u64));
+        }
+        w.finish(6).unwrap();
     }
 
     #[test]
