@@ -49,8 +49,14 @@ jobs:
           import subprocess, sys, tomllib
           with open("rust-toolchain.toml", "rb") as f:
               tc = tomllib.load(f)["toolchain"]
-          subprocess.run(["rustup", "toolchain", "install", tc["channel"], "--profile", "minimal",
-                          *sys.argv[1:]], check=True)
+          # Install everything the tree's rust-toolchain.toml names. rustup
+          # otherwise fetches the missing components on first use, and the
+          # parallel trials then race on ~/.rustup/downloads.
+          extra = [a for c in tc.get("components", []) for a in ("--component", c)]
+          extra += [a for t in tc.get("targets", []) for a in ("--target", t)]
+          subprocess.run(["rustup", "toolchain", "install", tc["channel"],
+                          "--profile", tc.get("profile", "minimal"), *extra, *sys.argv[1:]],
+                         check=True)
           PYTHON
           )
           targets=thumbv6m-none-eabi,thumbv7em-none-eabi,thumbv8m.main-none-eabi
