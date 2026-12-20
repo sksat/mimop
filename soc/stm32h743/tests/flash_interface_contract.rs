@@ -81,3 +81,60 @@ fn locked_factory_options() {
         }
     }
 }
+
+// RM0433 §4.3.8 Table 17 requires more than the two wait states selected by
+// hal_stm32 stm32h7xx_ll_utils.c LL_SetFlashLatency at VOS0 and 240 MHz.
+#[test]
+fn zephyr_nucleo_h743zi_flash_latency() {
+    use essiun_core::board::OpLimitPolicy;
+    use essiun_stm32h743::system::Stm32h743System;
+    let kinds = ["FLASH_ACR latency below HCLK requirement"];
+    for policy in [OpLimitPolicy::Warn, OpLimitPolicy::Strict] {
+        let mut s = Stm32h743System::with_hse(Some(8_000_000), true);
+        s.bus_mut().load_flash(0, &0x2000_5000u32.to_le_bytes());
+        s.bus_mut().load_flash(4, &0x0800_0041u32.to_le_bytes());
+        s.bus_mut().load_flash(0x40, &0xe7feu16.to_le_bytes());
+        s.reset().unwrap();
+        s.set_op_limit_policy(policy);
+        for (addr, value) in [
+            (P + 12, 2),
+            (P + 24, 0xc000),
+            (R + 0xf4, 2),
+            (0x5800_042c, 1),
+            (R, 0x50001),
+            (R + 0x28, 0x22),
+            (R + 0x2c, 0x70004),
+            (R + 0x30, 239 | 1 << 9 | 1 << 16 | 1 << 24),
+            (R, 0x1050001),
+            (F, 0x32),
+            (R + 24, 0x48),
+            (R + 28, 0x440),
+            (R + 32, 0x40),
+            (R + 16, 3),
+        ] {
+            s.cpu_write32(addr, value).unwrap();
+            if !s.step_one() {
+                break;
+            }
+        }
+        if policy == OpLimitPolicy::Strict {
+            assert!(
+                s.halt_reason()
+                    .unwrap()
+                    .starts_with(&format!("unsupported: {} at PC", kinds[0]))
+            );
+            continue;
+        }
+        assert!(s.step_one(), "{:?}", s.halt_reason());
+        assert_eq!(s.bus().pwr().vos(), 0);
+        assert_eq!(s.bus().rcc().clocks().hclk_hz, 240_000_000);
+        let warnings = s.op_limit_warnings();
+        assert_eq!(warnings.len(), kinds.len(), "{warnings:?}");
+        for (warning, kind) in warnings.iter().zip(kinds) {
+            assert!(
+                warning.starts_with(&format!("operating condition: {kind} (")),
+                "{warning}"
+            );
+        }
+    }
+}

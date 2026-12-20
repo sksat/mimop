@@ -164,7 +164,7 @@ impl<C: F4Chip> Stm32f4System<C> {
             sleep: SleepState::default(),
             boundary_dirty: true,
             poll_ff_backoff: Backoff::default(),
-            op_limit_policy: OpLimitPolicy::Strict,
+            op_limit_policy: OpLimitPolicy::default(),
             op_limit_warnings: Default::default(),
         }
     }

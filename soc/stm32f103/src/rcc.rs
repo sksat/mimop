@@ -33,6 +33,7 @@ pub mod bit {
 use bit::*;
 use reg::*;
 const HSI: u32 = 8_000_000;
+pub(crate) const MAX_PLL_HZ: u64 = 72_000_000;
 const PLL_FIELDS: u32 = 0x003f_0000;
 
 /// APB reset and enable bits share positions (RM0008 §7.3.4–8).
@@ -218,7 +219,7 @@ impl Rcc {
         self.regs[offset as usize / 4] = n;
         self.ready();
     }
-    fn pll_hz(&self) -> Option<u64> {
+    pub(crate) fn pll_hz(&self) -> Option<u64> {
         let cfg = self.read(CFGR);
         let mul = ((cfg >> 18 & 15) + 2).min(16);
         let (source, div) = if cfg & CFGR_PLLSRC == 0 {
@@ -231,7 +232,7 @@ impl Rcc {
     pub fn pll_config_error(&self) -> Option<PllConfigError> {
         match self.pll_hz() {
             None => Some(PllConfigError::SourceUnavailable),
-            Some(hz) if hz > 72_000_000 => Some(PllConfigError::Sysclk),
+            Some(hz) if hz > MAX_PLL_HZ => Some(PllConfigError::Sysclk),
             _ => None,
         }
     }
@@ -264,7 +265,8 @@ impl Rcc {
         } else {
             CR_HSIRDY
         };
-        if cr & CR_PLLON != 0 && cr & input != 0 && self.pll_config_error().is_none() {
+        // Model lock whenever the input is ready, even outside the rated range.
+        if cr & CR_PLLON != 0 && cr & input != 0 {
             cr |= CR_PLLRDY;
         }
         let sw = cfg & 3;

@@ -13,7 +13,7 @@ fn default_header_and_payload_hash() {
         .map(|byte| format!("{byte:02x}"))
         .collect::<String>();
     assert_eq!(
-        hash, "ac1b5f5a32a2f1cb6d8cf787f033eeb9f57a265c804f95c93eaaea9523902399",
+        hash, "d502ae24e4e7e6500d63266f27d048fde7bdc69c9ba9428df45d90e96374b9bb",
         "payload layout changed; bump STM32G071_STATE_SCHEMA_VERSION before updating this hash"
     );
 }

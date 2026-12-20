@@ -285,7 +285,7 @@ pub trait BoardSystem {
     }
 
     /// Select how documented operating-condition limits are handled.
-    /// Boards without such checks accept only the default strict policy.
+    /// Boards without such checks accept only the strict policy.
     fn set_op_limit_policy(&mut self, policy: OpLimitPolicy) -> Result<(), String> {
         match policy {
             OpLimitPolicy::Strict => Ok(()),

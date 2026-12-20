@@ -92,6 +92,8 @@ fn pll_and_systick() {
 fn clock_violations() {
     for (name, reason) in [("bad_flash", "FLASH_ACR latency"), ("bad_vos", "VOS")] {
         let Some(mut b) = boot(name) else { return };
+        b.soc_mut()
+            .set_op_limit_policy(essiun_core::board::OpLimitPolicy::Strict);
         b.run_until(Tick(1000));
         assert!(
             b.halt_reason().is_some_and(|r| r.contains(reason)),

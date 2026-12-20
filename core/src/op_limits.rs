@@ -4,8 +4,8 @@ use std::{fmt, str::FromStr};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, serde::Serialize, serde::Deserialize)]
 pub enum OpLimitPolicy {
-    #[default]
     Strict,
+    #[default]
     Warn,
 }
 
@@ -120,6 +120,7 @@ mod tests {
     use super::*;
     #[test]
     fn parses_policy() {
+        assert_eq!(OpLimitPolicy::default(), OpLimitPolicy::Warn);
         assert_eq!("strict".parse(), Ok(OpLimitPolicy::Strict));
         assert_eq!("warn".parse(), Ok(OpLimitPolicy::Warn));
         assert!("lenient".parse::<OpLimitPolicy>().is_err());

@@ -12,7 +12,7 @@ fn default_payload_hash() {
         .map(|b| format!("{b:02x}"))
         .collect::<String>();
     assert_eq!(
-        hash, "280cfca2455a6ce6fd46ee6bc70c00c951e483f148059cad7046992289a6e20e",
+        hash, "09e058286a0016bd9b35d08e08e394723d3a1544bfeac2dc07e23bab78cec162",
         "the saved-state payload changed. If the layout (fields, order, types) changed, bump STM32F411_STATE_SCHEMA_VERSION / SCHEMA_VERSION; then update this hash."
     );
 }
@@ -34,7 +34,7 @@ fn exercised_payload_hash() {
         .map(|b| format!("{b:02x}"))
         .collect::<String>();
     assert_eq!(
-        hash, "805ca17099a44328f2a5d297d6729b58cf5f1b95cdc402cd60534e73aa6b1716",
+        hash, "011e058d8c68752410129af609f83fa734a47a3fc5b925c8a97ee3979804a1e9",
         "the saved-state payload changed. If the layout (fields, order, types) changed, bump STM32F411_STATE_SCHEMA_VERSION / SCHEMA_VERSION; then update this hash."
     );
 }
@@ -75,7 +75,7 @@ fn lenient_payload_hash() {
         .map(|b| format!("{b:02x}"))
         .collect::<String>();
     assert_eq!(
-        hash, "acf5400b589bfc529b18835557b92db9c7eb12c5499bfb633807d49014d72742",
+        hash, "66d4ea4c6e6f5432b254afc30c11acf0d05c098d2369a540f21ef034e51be8ca",
         "the saved-state payload changed. If the layout (fields, order, types) changed, bump STM32F411_STATE_SCHEMA_VERSION / SCHEMA_VERSION; then update this hash."
     );
 }
@@ -116,7 +116,7 @@ fn glue_payload_hash() {
         .map(|b| format!("{b:02x}"))
         .collect::<String>();
     assert_eq!(
-        hash, "7dabb243a78635607ddcead160bb4b585f076f04285626560347345ef7f75e13",
+        hash, "466ab852f342bcd967684658e8c75b7c4f76999553fd29019a5ae8ede99d7161",
         "the saved-state payload changed. If the layout (fields, order, types) changed, bump STM32F411_STATE_SCHEMA_VERSION / SCHEMA_VERSION; then update this hash."
     );
 }
@@ -144,5 +144,7 @@ fn operating_limit_policy_and_warnings_round_trip() {
     let mut restored = Stm32f411System::new(None);
     restored.restore_state(&bytes).unwrap();
     assert_eq!(restored.op_limit_policy(), OpLimitPolicy::Warn);
+    restored.cpu_write32(0x4002_3808, 2).unwrap();
+    assert!(restored.step_one());
     assert_eq!(restored.op_limit_warnings(), system.op_limit_warnings());
 }

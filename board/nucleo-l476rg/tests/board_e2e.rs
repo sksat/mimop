@@ -48,6 +48,8 @@ fn pll80_requires_four_wait_states() {
     let Some(mut b) = boot("low_latency") else {
         return;
     };
+    b.soc_mut()
+        .set_op_limit_policy(essiun_core::board::OpLimitPolicy::Strict);
     b.run_until(Tick(1000));
     assert!(
         b.halt_reason().is_some_and(|r| r.contains("LATENCY")),

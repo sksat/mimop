@@ -32,14 +32,14 @@ fn check_hello(board: &str) {
     assert_eq!(run.stdout, b"hello, blue pill\r\n");
 }
 
-fn run_op_limits(extra: &[&str]) -> Option<std::process::Output> {
+fn run_op_limits(command: &str, extra: &[&str]) -> Option<std::process::Output> {
     let elf = essiun_testkit::firmware::build_m3_asm(env!("CARGO_MANIFEST_DIR"), "op_limits")?;
     let scratch = essiun_testkit::scratch::ScratchDir::new("cli-blue-pill-op-limits");
     let path = scratch.join("op_limits.elf");
     std::fs::write(&path, elf).unwrap();
     Some(
         Command::new(env!("CARGO_BIN_EXE_essiun"))
-            .arg("run")
+            .arg(command)
             .arg(path)
             .args(["--board", "blue-pill", "--timeout", "200000"])
             .args(extra)
@@ -49,8 +49,8 @@ fn run_op_limits(extra: &[&str]) -> Option<std::process::Output> {
 }
 
 #[test]
-fn op_limit_violation_halts_by_default_and_names_the_opt_in() {
-    let Some(run) = run_op_limits(&[]) else {
+fn strict_op_limit_violation_halts_and_names_warn() {
+    let Some(run) = run_op_limits("run", &["--op-limits", "strict"]) else {
         return;
     };
     let stderr = String::from_utf8_lossy(&run.stderr);
@@ -62,7 +62,7 @@ fn op_limit_violation_halts_by_default_and_names_the_opt_in() {
 
 #[test]
 fn op_limit_warn_records_each_violation_once_and_keeps_running() {
-    let Some(run) = run_op_limits(&["--op-limits", "warn"]) else {
+    let Some(run) = run_op_limits("run", &[]) else {
         return;
     };
     let stderr = String::from_utf8_lossy(&run.stderr);
@@ -81,4 +81,45 @@ fn op_limit_warn_records_each_violation_once_and_keeps_running() {
             "{stderr}"
         );
     }
+}
+
+#[test]
+fn restored_op_limit_warnings_are_not_reprinted() {
+    let dir = essiun_testkit::scratch::ScratchDir::new("cli-blue-pill-restore");
+    let state = dir.join("warn.state");
+    let Some(saved) = run_op_limits("run", &["--save-state", state.to_str().unwrap()]) else {
+        return;
+    };
+    assert!(
+        saved.status.success(),
+        "{}",
+        String::from_utf8_lossy(&saved.stderr)
+    );
+    assert!(String::from_utf8_lossy(&saved.stderr).contains("warning: operating condition:"));
+    let resumed = Command::new(env!("CARGO_BIN_EXE_essiun"))
+        .args(["run", "--load-state"])
+        .arg(state)
+        .args(["--steps", "2"])
+        .output()
+        .unwrap();
+    let stderr = String::from_utf8_lossy(&resumed.stderr);
+    assert!(resumed.status.success(), "{stderr}");
+    assert!(
+        !stderr.contains("warning: operating condition:"),
+        "{stderr}"
+    );
+}
+
+#[test]
+fn check_prints_default_op_limit_warnings() {
+    let Some(output) = run_op_limits("check", &["--expect-no-halt"]) else {
+        return;
+    };
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(output.status.success(), "{stderr}");
+    assert_eq!(
+        stderr.matches("warning: operating condition:").count(),
+        2,
+        "{stderr}"
+    );
 }

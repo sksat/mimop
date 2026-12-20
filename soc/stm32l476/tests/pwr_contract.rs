@@ -4,6 +4,7 @@ use essiun_stm32l476::memory_map::*;
 #[test]
 fn vos_and_low_power_settle() {
     let mut s = common::program(&[0xe7fe]);
+    s.set_op_limit_policy(essiun_core::board::OpLimitPolicy::Strict);
     s.cpu_write32(RCC_BASE + 0x58, 1 << 28).unwrap();
     assert_eq!(s.cpu_read32(PWR_BASE), Ok(0x200));
     s.cpu_write32(RCC_BASE, 0x59).unwrap();
@@ -18,6 +19,7 @@ fn vos_and_low_power_settle() {
 #[test]
 fn latency_checked_at_effective_transition() {
     let mut s = common::program(&[0xe7fe]);
+    s.set_op_limit_policy(essiun_core::board::OpLimitPolicy::Strict);
     assert_eq!(s.cpu_read32(FLASH_INTERFACE_BASE), Ok(0x600));
     s.cpu_write32(RCC_BASE + 8, 8 << 4).unwrap();
     s.cpu_write32(RCC_BASE, 0xa9).unwrap();
@@ -39,6 +41,7 @@ fn flash_table_and_vos_are_independent() {
         (2, 9, 3),
     ] {
         let mut s = common::program(&[0xe7fe]);
+        s.set_op_limit_policy(essiun_core::board::OpLimitPolicy::Strict);
         s.cpu_write32(RCC_BASE + 0x58, 1 << 28).unwrap();
         s.cpu_write32(PWR_BASE, vos << 9).unwrap();
         s.cpu_write32(FLASH_INTERFACE_BASE, min_latency).unwrap();
@@ -52,6 +55,7 @@ fn flash_table_and_vos_are_independent() {
         }
     }
     let mut s = common::program(&[0xe7fe]);
+    s.set_op_limit_policy(essiun_core::board::OpLimitPolicy::Strict);
     s.cpu_write32(RCC_BASE + 0x58, 1 << 28).unwrap();
     s.cpu_write32(FLASH_INTERFACE_BASE, 4).unwrap();
     s.cpu_write32(RCC_BASE, 0xa9).unwrap();

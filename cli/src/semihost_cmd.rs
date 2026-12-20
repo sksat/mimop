@@ -45,7 +45,7 @@ pub struct TestRunnerArgs {
     /// Unmodelled peripheral MMIO handling (default: strict)
     #[arg(long, value_enum)]
     mmio: Option<MmioPolicyArg>,
-    /// Documented operating-condition checks (default strict).
+    /// Documented operating-condition checks: `warn` (default) continues, `strict` halts.
     #[arg(long, value_enum)]
     op_limits: Option<OpLimitPolicyArg>,
     /// ELF firmware followed by raw arguments passed to SYS_GET_CMDLINE
@@ -119,6 +119,7 @@ fn drive<T: CliBoard + SemihostBoard + 'static>(
             .set_mmio_policy(policy.into())
             .map_err(|e| format!("--mmio: {e}"))?;
     }
+    let warnings = crate::run::WarningPrinter::default();
     if let Some(policy) = op_limits {
         board
             .set_op_limit_policy(policy.into())
@@ -153,14 +154,14 @@ fn drive<T: CliBoard + SemihostBoard + 'static>(
         let out = host.take_stdout();
         if !out.is_empty() {
             let written = io::stdout().write_all(&out).map_err(|e| e.to_string());
-            crate::run::print_lenient_mmio_warnings_on_error(&board, written)?;
+            warnings.on_error(&board, written)?;
             let flushed = io::stdout().flush().map_err(|e| e.to_string());
-            crate::run::print_lenient_mmio_warnings_on_error(&board, flushed)?;
+            warnings.on_error(&board, flushed)?;
         }
         let written = io::stderr()
             .write_all(&host.take_stderr())
             .map_err(|e| e.to_string());
-        crate::run::print_lenient_mmio_warnings_on_error(&board, written)?;
+        warnings.on_error(&board, written)?;
         for message in host.take_warnings() {
             eprintln!("warning: semihosting: {message}");
         }
@@ -204,7 +205,7 @@ fn drive<T: CliBoard + SemihostBoard + 'static>(
             }
         }
     };
-    crate::run::print_lenient_mmio_warnings(&board);
+    warnings.print(&board);
     let uart = board.drain_uart_tx(0);
     io::stdout().write_all(&uart).map_err(|e| e.to_string())?;
     io::stdout().flush().map_err(|e| e.to_string())?;

@@ -547,7 +547,7 @@ impl Stm32g071System {
             sleep_ff_ticks: 0,
             batch_exits: 0,
             boundary_dirty: true,
-            op_limit_policy: OpLimitPolicy::Strict,
+            op_limit_policy: OpLimitPolicy::default(),
             op_limit_warnings: Default::default(),
         }
     }

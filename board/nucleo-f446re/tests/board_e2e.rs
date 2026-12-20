@@ -139,6 +139,9 @@ fn pll_180_requires_overdrive() {
         return;
     };
     let mut board = boot(&elf);
+    board
+        .soc_mut()
+        .set_op_limit_policy(essiun_core::board::OpLimitPolicy::Strict);
     board.run_until(Tick(1000));
     assert!(
         board

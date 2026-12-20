@@ -333,7 +333,7 @@ pub struct RunArgs {
     /// unmapped access; `lenient` treats real peripheral slaves as registers.
     #[arg(long, value_enum)]
     pub mmio: Option<MmioPolicyArg>,
-    /// Documented operating-condition checks: `strict` (default) halts, `warn` continues.
+    /// Documented operating-condition checks: `warn` (default) continues, `strict` halts.
     #[arg(long, value_enum)]
     pub op_limits: Option<OpLimitPolicyArg>,
 }
@@ -1335,23 +1335,35 @@ fn report_devices(board: &dyn CliBoard, verbose: bool) {
     }
 }
 
-pub(crate) fn print_lenient_mmio_warnings(board: &dyn CliBoard) {
-    for warning in board.lenient_mmio_warnings() {
-        eprintln!("warning: {warning}");
-    }
-    for warning in board.op_limit_warnings() {
-        eprintln!("warning: {warning}");
-    }
+#[derive(Default)]
+pub(crate) struct WarningPrinter {
+    restored_op_limits: usize,
 }
 
-pub(crate) fn print_lenient_mmio_warnings_on_error<T>(
-    board: &dyn CliBoard,
-    result: Result<T, String>,
-) -> Result<T, String> {
-    if result.is_err() {
-        print_lenient_mmio_warnings(board);
+impl WarningPrinter {
+    pub(crate) fn print(&self, board: &dyn CliBoard) {
+        for warning in board.lenient_mmio_warnings() {
+            eprintln!("warning: {warning}");
+        }
+        for warning in board
+            .op_limit_warnings()
+            .into_iter()
+            .skip(self.restored_op_limits)
+        {
+            eprintln!("warning: {warning}");
+        }
     }
-    result
+
+    pub(crate) fn on_error<T>(
+        &self,
+        board: &dyn CliBoard,
+        result: Result<T, String>,
+    ) -> Result<T, String> {
+        if result.is_err() {
+            self.print(board);
+        }
+        result
+    }
 }
 
 pub fn execute(args: &RunArgs) -> Result<Execution, String> {
@@ -1456,6 +1468,7 @@ pub fn execute(args: &RunArgs) -> Result<Execution, String> {
         BoardSystemTrait::set_op_limit_policy(sys.as_mut(), policy.into())
             .map_err(|e| format!("--op-limits: {e}"))?;
     }
+    let mut warnings = WarningPrinter::default();
     let data = if let Some(bytes) = &state_bytes {
         let mut env_rom_error = None;
         if let Some(path) = &args.bootrom {
@@ -1497,6 +1510,7 @@ pub fn execute(args: &RunArgs) -> Result<Execution, String> {
                 error
             }
         })?;
+        warnings.restored_op_limits = sys.op_limit_warnings().len();
         if args.bootrom.is_some()
             && sys
                 .as_rp2040()
@@ -1676,7 +1690,7 @@ pub fn execute(args: &RunArgs) -> Result<Execution, String> {
         apply_startup_inputs(args, sys.as_mut())?;
         let loaded_soc = sys.take_rp2040_soc().unwrap();
         return run_gdb_server(loaded_soc, gdb_port).map(|(board, result)| {
-            print_lenient_mmio_warnings(board.as_ref());
+            warnings.print(board.as_ref());
             (board, result, None)
         });
     }
@@ -1715,7 +1729,7 @@ pub fn execute(args: &RunArgs) -> Result<Execution, String> {
         // drop the cli board here and construct a fresh Pico wrapper
         // with the returned SoC for downstream assertion evaluation.
         let replaced = PicoSystem::from_soc(final_soc);
-        print_lenient_mmio_warnings(&replaced);
+        warnings.print(&replaced);
         return Ok((Box::new(replaced), result, None));
     }
 
@@ -1772,7 +1786,7 @@ pub fn execute(args: &RunArgs) -> Result<Execution, String> {
     const RTT_POLL_TICKS: u64 = 12_500_000;
 
     let schedule = wave_schedule(args, sys.as_ref());
-    let schedule = print_lenient_mmio_warnings_on_error(sys.as_ref(), schedule)?;
+    let schedule = warnings.on_error(sys.as_ref(), schedule)?;
     let mut session = Session::new(SessionOptions {
         step_mode: args.steps.is_some() || trace || args.vcd.is_some() || collector.is_some(),
     });
@@ -1790,7 +1804,7 @@ pub fn execute(args: &RunArgs) -> Result<Execution, String> {
     if let Some(compiled) = scenario_source {
         let outcome = crate::scenario_cmd::drive(args, sys.as_mut(), session, compiled);
         report_devices(sys.as_ref(), args.verbose);
-        print_lenient_mmio_warnings(sys.as_ref());
+        warnings.print(sys.as_ref());
         let (report, outcome) = outcome?;
         for warning in &report.warnings {
             eprintln!("input: {warning}");
@@ -1811,7 +1825,7 @@ pub fn execute(args: &RunArgs) -> Result<Execution, String> {
                 std::fs::File::create(path).map_err(|e| format!("{}: {e}", path.display()))?;
             session.start_recording(sys.as_mut(), std::io::BufWriter::new(file), selected)
         })();
-        print_lenient_mmio_warnings_on_error(sys.as_ref(), setup)?;
+        warnings.on_error(sys.as_ref(), setup)?;
     }
     if let Some(steps) = args.steps {
         let mut last_rtt_tick = sys.current_tick().0;
@@ -1827,7 +1841,7 @@ pub fn execute(args: &RunArgs) -> Result<Execution, String> {
             } else {
                 session.step(sys.as_mut())
             };
-            if !print_lenient_mmio_warnings_on_error(sys.as_ref(), stepped)? {
+            if !warnings.on_error(sys.as_ref(), stepped)? {
                 break;
             }
             if trace {
@@ -1854,7 +1868,7 @@ pub fn execute(args: &RunArgs) -> Result<Execution, String> {
             } else {
                 session.step(sys.as_mut())
             };
-            if !print_lenient_mmio_warnings_on_error(sys.as_ref(), stepped)? {
+            if !warnings.on_error(sys.as_ref(), stepped)? {
                 break;
             }
             if trace {
@@ -1879,7 +1893,7 @@ pub fn execute(args: &RunArgs) -> Result<Execution, String> {
                 limit.0
             };
             let advanced = session.run_until(sys.as_mut(), limit.0.min(rtt_stop));
-            print_lenient_mmio_warnings_on_error(sys.as_ref(), advanced)?;
+            warnings.on_error(sys.as_ref(), advanced)?;
             if let Some(ref mut reader) = rtt_reader
                 && let Some(cap) = sys.rtt_capability()
             {
@@ -1889,7 +1903,7 @@ pub fn execute(args: &RunArgs) -> Result<Execution, String> {
     }
 
     report_devices(sys.as_ref(), args.verbose);
-    print_lenient_mmio_warnings(sys.as_ref());
+    warnings.print(sys.as_ref());
 
     // Final RTT poll to flush any remaining data
     if let Some(ref mut reader) = rtt_reader

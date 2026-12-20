@@ -1,4 +1,5 @@
-use essiun_core::bus::BusAccessor;
+use essiun_core::{board::OpLimitPolicy, bus::BusAccessor};
+use essiun_stm32f103::system::Stm32f103System;
 use essiun_stm32f103::{
     bus::Stm32f103Bus,
     memory_map::*,
@@ -38,14 +39,14 @@ fn pll_lock_limits() {
     for (src, hse, hz) in [
         (0, None, 64000000),
         (3 << 16, Some(8000000), 64000000),
-        (1 << 16, Some(8000000), 8000000),
+        (1 << 16, Some(8000000), 128000000),
         (1 << 16, None, 8000000),
     ] {
         let mut r = Rcc::new(hse);
         r.write(CFGR, src | 15 << 18 | 2, !0);
         r.write(CR, CR_HSEON | CR_PLLON | 1, !0);
         assert_eq!(r.clocks().sysclk_hz, hz);
-        assert_eq!(r.read(CR) & CR_PLLRDY != 0, hz == 64000000);
+        assert_eq!(r.read(CR) & CR_PLLRDY != 0, hz != 8000000);
         assert_eq!(r.read(CR) & CR_HSERDY != 0, hse.is_some());
         if src == 1 << 16 && hse.is_some() {
             assert!(r.pll_config_error().is_some());
@@ -102,13 +103,22 @@ fn gates_and_resets() {
 }
 
 #[test]
-fn invalid_pll_reports_bus_halt_without_switching() {
-    let mut b = Stm32f103Bus::new(Some(8000000));
-    b.write32(&(), RCC_BASE + CFGR, 1 << 16 | 8 << 18 | 2)
-        .unwrap();
-    b.write32(&(), RCC_BASE + CR, CR_HSEON | CR_PLLON).unwrap();
-    assert_eq!(b.rcc().clocks().sysclk_hz, 8000000);
-    assert!(b.take_op_limits()[0].0.contains("RCC: PLL"));
+fn overclocked_pll_locks_and_reports_output_before_switch() {
+    // RM0008 §7.2: lock above 72 MHz is emulator policy only.
+    let mut b = Stm32f103Bus::new(Some(8_000_000));
+    b.write32(&(), RCC_BASE + CFGR, 1 << 16 | 8 << 18).unwrap();
+    b.write32(&(), RCC_BASE, CR_HSEON | CR_PLLON | 1).unwrap();
+    assert_eq!(b.rcc().clocks().sysclk_hz, 8_000_000);
+    assert_eq!(
+        b.take_op_limits(),
+        [(
+            "RCC: PLL output exceeds 72 MHz".into(),
+            "PLL output 80000000 Hz, limit 72000000 Hz".into()
+        )]
+    );
+    assert_ne!(b.rcc().read(CR) & CR_PLLRDY, 0);
+    b.write32(&(), RCC_BASE + CFGR, 2).unwrap();
+    assert_eq!(b.rcc().clocks().sysclk_hz, 80_000_000);
 }
 
 #[test]
@@ -131,5 +141,77 @@ fn lse_ready_tracks_enable_only_with_crystal() {
         assert_eq!(r.read(BDCR), BDCR_LSEON | ready);
         r.write(BDCR, 0, !0);
         assert_eq!(r.read(BDCR), 0);
+    }
+}
+
+// RM0008 §7.2 / §7.3.2: Zephyr switches SW before setting PPRE1.
+#[test]
+fn zephyr_blue_pill_apb1_transition() {
+    let kinds = ["RCC: PCLK1 exceeds 36 MHz"];
+    for policy in [OpLimitPolicy::Warn, OpLimitPolicy::Strict] {
+        let mut s = blue_pill(policy);
+        for (addr, value) in [
+            (FLASH_INTERFACE_BASE, 2),
+            (RCC_BASE, CR_HSEON | 1),
+            (RCC_BASE + CFGR, PLL),
+            (RCC_BASE, CR_HSEON | CR_PLLON | 1),
+            (RCC_BASE + CFGR, PLL | 2),
+        ] {
+            s.cpu_write32(addr, value).unwrap();
+            if !s.step_one() {
+                break;
+            }
+        }
+        if policy == OpLimitPolicy::Strict {
+            assert!(
+                s.halt_reason()
+                    .unwrap()
+                    .starts_with(&format!("unsupported: {} at PC", kinds[0]))
+            );
+            continue;
+        }
+        assert!(s.step_one(), "{:?}", s.halt_reason());
+        assert_eq!(s.bus().rcc().clocks().pclk1_hz, 72_000_000);
+        s.cpu_write32(RCC_BASE + CFGR, PLL | 2 | 4 << 8).unwrap();
+        assert!(s.step_one());
+        let c = s.bus().rcc().clocks();
+        assert_eq!((c.sysclk_hz, c.pclk1_hz), (72_000_000, 36_000_000));
+        let warnings = s.op_limit_warnings();
+        assert_eq!(warnings.len(), kinds.len(), "{warnings:?}");
+        for (warning, kind) in warnings.iter().zip(kinds) {
+            assert!(
+                warning.starts_with(&format!("operating condition: {kind} (")),
+                "{warning}"
+            );
+        }
+    }
+}
+
+fn blue_pill(policy: OpLimitPolicy) -> Stm32f103System {
+    let mut s = Stm32f103System::new(Some(8_000_000));
+    s.bus_mut().load_flash(0, &0x2000_5000u32.to_le_bytes());
+    s.bus_mut().load_flash(4, &0x0800_0041u32.to_le_bytes());
+    s.bus_mut().load_flash(0x40, &0xe7feu16.to_le_bytes());
+    s.reset().unwrap();
+    s.set_op_limit_policy(policy);
+    s
+}
+
+// RM0008 §7.2 / §7.3.2: a pending SW request takes effect on PLLRDY.
+#[test]
+fn overclocked_pll_switches_before_strict_halt() {
+    for policy in [OpLimitPolicy::Warn, OpLimitPolicy::Strict] {
+        let mut s = blue_pill(policy);
+        s.cpu_write32(RCC_BASE + CFGR, 1 << 16 | 8 << 18 | 5 << 8 | 2)
+            .unwrap();
+        s.cpu_write32(RCC_BASE, CR_HSEON | CR_PLLON | 1).unwrap();
+        assert_eq!(s.step_one(), policy == OpLimitPolicy::Warn);
+        assert_eq!(s.bus().rcc().clocks().sysclk_hz, 80_000_000);
+        let kind = "RCC: PLL output exceeds 72 MHz";
+        if policy == OpLimitPolicy::Strict {
+            assert!(s.halt_reason().unwrap().contains(kind));
+        } else {
+            assert!(s.op_limit_warnings()[0].contains(kind));
+        }
     }
 }

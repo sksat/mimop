@@ -960,11 +960,12 @@ impl Stm32f103Bus {
         let clocks = self.rcc.clocks();
         let latency = self.flash_if.read(crate::flash_interface::reg::ACR) & 7;
         if self.rcc.read(rcc::reg::CR) & rcc::bit::CR_PLLON != 0
-            && self.rcc.pll_config_error() == Some(rcc::PllConfigError::Sysclk)
+            && let Some(hz) = self.rcc.pll_hz()
+            && hz > rcc::MAX_PLL_HZ
         {
             self.op_limits.push((
                 "RCC: PLL output exceeds 72 MHz".into(),
-                format!("PLL output {} Hz, limit 72000000 Hz", clocks.sysclk_hz),
+                format!("PLL output {hz} Hz, limit {} Hz", rcc::MAX_PLL_HZ),
             ));
         }
         if clocks.pclk1_hz > 36_000_000 {

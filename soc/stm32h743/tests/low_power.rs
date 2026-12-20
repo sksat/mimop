@@ -560,9 +560,14 @@ fn stop_shifts_usart_deadlines_and_rebinds_independent_kernel() {
 
 #[test]
 fn stop_firmware_keeps_hsidiv_and_checks_flash_latency_on_wake() {
-    for div in [0, 1] {
+    use essiun_core::board::OpLimitPolicy;
+    for (div, policy) in [0, 1]
+        .into_iter()
+        .flat_map(|div| [OpLimitPolicy::Warn, OpLimitPolicy::Strict].map(|policy| (div, policy)))
+    {
         // str r1,[r0]; str r3,[r2]; str r5,[r4]; str r5,[r6]; wfi; b .
         let mut s = program(&[0x6001, 0x6013, 0x6025, 0x6035, 0xbf30, 0xe7fe]);
+        s.set_op_limit_policy(policy);
         s.cpu_mut().r[..7].copy_from_slice(&[SCR, 4, PWR_CPUCR, 0, X, 1, X + 128]);
         for (a, v) in [
             (R, 0x81 | (div << 3)),
@@ -580,10 +585,20 @@ fn stop_firmware_keeps_hsidiv_and_checks_flash_latency_on_wake() {
         pin(&mut s, true);
         s.run_until(Tick(201));
         assert_eq!(s.sys_clk_hz(), 64_000_000 >> div);
-        if div == 0 {
+        if div == 0 && policy == OpLimitPolicy::Strict {
             assert!(s.halt_reason().unwrap().contains("FLASH_ACR latency"));
+            continue;
+        }
+        assert!(!s.is_halted(), "{:?}", s.halt_reason());
+        let warnings = s.op_limit_warnings();
+        if div == 0 {
+            assert_eq!(warnings.len(), 1, "{warnings:?}");
+            assert!(
+                warnings[0].starts_with("operating condition: FLASH_ACR latency"),
+                "{warnings:?}"
+            );
         } else {
-            assert!(!s.is_halted());
+            assert!(warnings.is_empty(), "{warnings:?}");
         }
     }
 }
