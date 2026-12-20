@@ -200,9 +200,11 @@ impl BuildCache<'_> {
         let out = self.root.join(format!("{slug}-{key}"));
 
         let stamp = out.join("stamp");
-        if std::fs::read_to_string(&stamp).is_ok_and(|s| s == key)
-            && files.iter().all(|file| out.join(file).is_file())
-        {
+        let valid = || {
+            std::fs::read_to_string(&stamp).is_ok_and(|s| s == key)
+                && files.iter().all(|file| out.join(file).is_file())
+        };
+        if valid() {
             return out;
         }
         std::fs::create_dir_all(self.root).unwrap();
@@ -218,11 +220,11 @@ impl BuildCache<'_> {
         std::fs::remove_dir_all(staging.path().join("build")).unwrap();
         let staged = staging.keep();
         if std::fs::rename(&staged, &out).is_err() {
-            if std::fs::read_to_string(&stamp).is_ok_and(|s| s == key) {
+            if valid() {
                 // Another trial installed the same key first.
                 let _ = std::fs::remove_dir_all(&staged);
             } else {
-                // A damaged entry (missing or foreign stamp) must not shadow
+                // An incomplete or stale entry must not shadow
                 // the build just made.
                 std::fs::remove_dir_all(&out).unwrap();
                 std::fs::rename(&staged, &out).unwrap();
@@ -502,6 +504,44 @@ mod tests {
             "fresh"
         );
         assert_eq!(std::fs::read_to_string(out.join("stamp")).unwrap(), "key");
+    }
+
+    #[test]
+    fn cache_keeps_only_complete_matching_installs() {
+        for (stamp, complete, expected) in [
+            ("key", false, "fresh"),
+            ("foreign", true, "fresh"),
+            ("key", true, "concurrent"),
+        ] {
+            let root = tempfile::tempdir().unwrap();
+            let cache = BuildCache {
+                root: root.path(),
+                prefix: "test build",
+            };
+            let entry = root.path().join("app-key");
+            let install = || {
+                std::fs::create_dir(&entry).unwrap();
+                std::fs::write(entry.join("stamp"), stamp).unwrap();
+                if complete {
+                    std::fs::write(entry.join("app.elf"), "concurrent").unwrap();
+                }
+            };
+            if expected == "fresh" {
+                install();
+            }
+            let out = cache.get_or_build("app", "key", &["app.elf"], |dir| {
+                std::fs::create_dir(dir.join("build")).unwrap();
+                std::fs::write(dir.join("app.elf"), "fresh").unwrap();
+                if expected == "concurrent" {
+                    install();
+                }
+            });
+            assert_eq!(
+                std::fs::read_to_string(out.join("app.elf")).unwrap(),
+                expected
+            );
+            assert_eq!(std::fs::read_to_string(out.join("stamp")).unwrap(), "key");
+        }
     }
 
     #[test]
