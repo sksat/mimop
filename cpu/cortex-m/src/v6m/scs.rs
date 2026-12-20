@@ -218,6 +218,13 @@ impl<const N: usize> Scs<N> {
             .filter(|&e| self.priority(e) < self.execution_priority(false))
     }
 
+    // DDI0419 B3.4 reserves these words. RAZ/WI is an emulator compatibility
+    // rule for drivers that probe the larger ARMv7-M NVIC arrays.
+    fn reserved_nvic_word(addr: u32) -> bool {
+        addr & 3 == 0
+            && matches!(addr, 0xE000_E104..=0xE000_E13C | 0xE000_E184..=0xE000_E1BC | 0xE000_E204..=0xE000_E23C | 0xE000_E284..=0xE000_E2BC | 0xE000_E300..=0xE000_E33C | 0xE000_E420..=0xE000_E4EC)
+    }
+
     fn read_inner(&self, addr: u32, ipsr: u8) -> Option<u32> {
         let value = match addr {
             // ARMv6-M has no ICTR, but kernels sharing CMSIS NVIC code with
@@ -260,6 +267,7 @@ impl<const N: usize> Scs<N> {
                     self.systick.peek(addr - 0xE000_E000)
                 }
             }
+            _ if Self::reserved_nvic_word(addr) => 0,
             _ => return self.nvic.read_reg(addr),
         };
         Some(value)
@@ -339,6 +347,7 @@ impl<const N: usize> Scs<N> {
                     self.scb.clear_pending(Exception::SvCall);
                 }
             }
+            _ if Self::reserved_nvic_word(addr) => {}
             _ => return self.nvic.write_reg(addr, value),
         }
         true
@@ -348,6 +357,30 @@ impl<const N: usize> Scs<N> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn reserved_nvic_arrays_are_raz_wi() {
+        let mut scs = Scs::<26>::new(125, 0);
+        assert!(scs.write(0xE000_E100, 1, 0));
+        for (base, count) in [
+            (0xE000_E104, 15),
+            (0xE000_E184, 15),
+            (0xE000_E204, 15),
+            (0xE000_E284, 15),
+            (0xE000_E300, 16),
+            (0xE000_E420, 52),
+        ] {
+            for addr in (base..base + 4 * count).step_by(4) {
+                assert!(scs.write(addr, u32::MAX, 0));
+                assert_eq!(scs.read(addr, 0), Some(0));
+            }
+            for addr in [base + 1, base + 4 * count] {
+                assert!(!scs.write(addr, 1, 0));
+                assert_eq!(scs.read(addr, 0), None);
+            }
+        }
+        assert_eq!(scs.read(0xE000_E100, 0), Some(1));
+    }
 
     #[test]
     fn ictr_is_raz_wi_compatibility_slot() {
