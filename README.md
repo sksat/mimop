@@ -740,12 +740,37 @@ The suite sets `CONFIG_TEST_USERSPACE=y`, which turns on userspace where
 the board's Zephyr port supports it (the F4, L4 and H7 boards here), so
 those `kernel.semaphore` images are larger.
 
+## OS × board
+
+| OS | pico | xiao-rp2040 | pico2 | xiao-rp2350 | nucleo-f411re | nucleo-f446re | nucleo-g071rb | nucleo-l476rg | nucleo-h743zi2 | blue-pill | arduino-uno |
+|---|---|---|---|---|---|---|---|---|---|---|---|
+| FreeRTOS | pass | — | pass | — | pass | pass | pass | pass | pass | pass | — |
+| Zephyr | pass | pass | pass | pass | pass | pass | pass | pass | pass | pass | — |
+| Tock 2.3 | known failure | — | pass | — | — | pass | — | — | — | — | — |
+| Hubris | — | — | — | — | — | — | — | — | pass | — | — |
+
+**pass** means the OS runs under the tested conditions (see Zephyr suite exceptions above and Hubris MMIO below), **known failure** means a pinned boot failure, and **—** means untested.
+
 ## Tock and Hubris
 
-Tock 2.3 runs libtock-rs console and LED examples on Nucleo-F446RE and
-Pico 2. Pico builds with a UART patch and checks for the known missing
-MPU halt. The Hubris H743 demo checks LD1 while the network task waits
-for Ethernet DMA reset. Only that MMIO block may warn.
+Tock 2.3 runs four cases on Nucleo-F446RE and Pico 2. `console` checks
+startup output, `process_console` lists processes, and `leds` checks three
+consecutive LED intervals within 1% of 250 ms. The essiun-owned `mpu_probe`
+reads kernel RAM and expects an MPU fault report. The libtock-rs apps build
+with the committed `cli/tests/tock/libtock-rs.Cargo.lock` and `--locked`.
+
+Tock on Pico (RP2040) is a scope reduction. The kernel builds with the UART
+patch, but every case halts at the first MPU register access because the
+RP2040 model lacks the Cortex-M0+ PMSAv6 MPU. All four cases pin that halt
+as a known failure and flag an unexpected pass when MPU support lands.
+
+The Hubris H743 demo runs for 1,000,000,000 ticks without halting. MMIO is
+strict everywhere except `Ethernet_DMA`. ETH is unmodelled, so `task-net`
+waits for `DMAMR.SWR` to clear. The only operating-limit warning allowed
+is the misaligned MPU region base. Instruction coverage checks that no
+kernel fault handler or `force_fault` ran, the task start count matches
+the pinned value, and idle ran. A second run uses a scenario to check two
+LD1 (PB0) edge intervals of 200,000,000 ticks each (±200,000 ticks).
 
 Initialize `third_party/tock`, `third_party/libtock-rs` and `third_party/hubris`
 without recursion and install each tree’s Rust toolchain and targets as in
