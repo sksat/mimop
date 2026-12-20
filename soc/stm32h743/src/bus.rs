@@ -60,6 +60,7 @@ enum Target {
     Pwr,
     Flash,
     Dbg,
+    Axi(crate::axi::Register),
     Syscfg,
     Exti,
     Tim(TimId),
@@ -106,6 +107,8 @@ pub struct Stm32h743Bus {
     links: spi_i2c::Links,
     flash_if: FlashInterface,
     dbg: Dbgmcu,
+    pub(crate) axi: crate::axi::Axi,
+    pub(crate) pmcr: u32,
     gpio: [GpioPort; 11],
     usart: [Usart; 9],
     pd8_tx: Option<Vec<usart::TxFrame>>,
@@ -179,6 +182,8 @@ impl Stm32h743Bus {
             links: spi_i2c::Links::new(),
             flash_if: FlashInterface::default(),
             dbg: Dbgmcu::default(),
+            axi: Default::default(),
+            pmcr: crate::syscfg::PMCR_RESET,
             gpio: PortId::ALL.map(GpioPort::new),
             usart: UsartId::ALL.map(|id| {
                 let mut u = Usart::new(id.instance());
@@ -468,6 +473,9 @@ impl Stm32h743Bus {
             m::RCC_BASE if self.rcc.read(offset).is_some() => Target::Rcc,
             m::PWR_BASE if self.pwr.read(offset).is_some() => Target::Pwr,
             m::FLASH_INTERFACE_BASE if self.flash_if.read(offset).is_some() => Target::Flash,
+            0x5100_0000..=0x510f_ffff => Target::Axi(
+                crate::axi::decode(address - 0x5100_0000).ok_or(BusError::Unmapped { address })?,
+            ),
             m::DBGMCU_BASE if self.dbg.read(offset).is_some() => Target::Dbg,
             m::EXTI_BASE if self.exti.read(offset).is_some() => Target::Exti,
             m::SYSCFG_BASE if syscfg::implemented(offset) => Target::Syscfg,
@@ -532,12 +540,14 @@ impl Stm32h743Bus {
                 self.pwr.read(offset).unwrap()
             }
             Target::Flash => self.flash_if.read(offset).unwrap(),
+            Target::Axi(r) => self.axi.read(r),
             Target::Dbg => self.dbg.read(offset).unwrap(),
             Target::Syscfg if self.rcc.syscfg_enabled() => syscfg::read(
                 offset,
                 &self.exticr,
                 &self.pwr,
                 self.cccsr,
+                self.pmcr,
                 self.rcc.csi_ready(),
             )
             .unwrap(),
@@ -631,6 +641,10 @@ impl Stm32h743Bus {
                 .flash_if
                 .write(offset, shifted, lanes)
                 .and_then(|_| self.check_limits()),
+            Target::Axi(r) => {
+                self.axi.write(r, shifted, lanes);
+                Ok(())
+            }
             Target::Dbg => {
                 self.dbg.write(offset, shifted, lanes);
                 Ok(())
@@ -640,6 +654,7 @@ impl Stm32h743Bus {
                 syscfg::write(
                     &mut self.pwr,
                     &mut self.cccsr,
+                    &mut self.pmcr,
                     &mut self.exticr,
                     offset,
                     shifted,
@@ -735,6 +750,7 @@ impl Stm32h743Bus {
         if self.rcc.syscfg_reset() {
             self.pwr.oden = false;
             self.cccsr = 0;
+            self.pmcr = crate::syscfg::PMCR_RESET;
             self.exticr = [0; 4];
         }
         for (i, port) in PortId::ALL.into_iter().enumerate() {

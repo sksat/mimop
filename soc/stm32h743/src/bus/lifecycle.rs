@@ -24,6 +24,8 @@ impl Stm32h743Bus {
         self.power = PowerState::Run;
         self.pwr.system_reset(standby);
         self.cccsr = 0;
+        self.pmcr = crate::syscfg::PMCR_RESET;
+        self.axi = Default::default();
         self.exticr = [0; 4];
         self.dma = Default::default();
         self.mdma = Default::default();
@@ -115,6 +117,8 @@ impl Stm32h743Bus {
     pub(crate) fn validate(&self, tick: Tick) -> Result<(), StateError> {
         self.validate_links()?;
         if self.now != tick
+            || !self.axi.valid()
+            || self.pmcr & !crate::syscfg::PMCR_MASK != 0
             || self
                 .memory
                 .iter()

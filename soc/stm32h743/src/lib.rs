@@ -1,6 +1,7 @@
 //! STM32H743ZI rev V. One instruction takes one sys_d1cpre_ck tick.
 //! Flash wait states, cache timing and dual issue do not affect virtual time.
 pub mod af;
+mod axi;
 pub mod bus;
 pub use essiun_peripheral_ip::bus_wiring::PinWiring;
 pub mod chip;

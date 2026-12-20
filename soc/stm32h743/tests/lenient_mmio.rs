@@ -9,7 +9,8 @@ fn strict_and_lenient() {
     let mut b = bus();
     let p = Stm32Policy::new();
     let mut m = LenientMmio::with_reset_values(RESET_VALUES);
-    for a in [0x40002400, 0x40017400, 0x58000404, 0x58026400] {
+    assert_eq!(p.read(&mut m, 0x5100800c, 4, 0, 0), Some(0));
+    for a in [0x40002400, 0x40017400, 0x58000418, 0x58026400] {
         assert!(b.read32(&(), a).is_err());
         assert!(unmodelled_silicon(a));
         assert!(p.write(&mut m, a, 4, 123, 0, 0));
@@ -29,6 +30,8 @@ fn strict_and_lenient() {
         R,
         R + 0x70,
         R + 0x74,
+        0x58000404,
+        0x51008108,
         0x58000420,
         0x40000000,
         0x58000000,
@@ -55,7 +58,7 @@ fn named_strict_diagnostics_and_reset_lanes() {
     assert!(!p.claims(0x40003808));
     assert!(!p.claims(0x40005418));
     for (a, name) in [
-        (0x58000404, "SYSCFG"),
+        (0x58000418, "SYSCFG"),
         (0x1ff00000, "System memory"),
         (0x58004000, "RTC"),
     ] {
@@ -91,6 +94,20 @@ fn mdma_hardware_requests_halt_in_both_modes() {
         assert!(
             msg.contains("MDMA channel 15") && msg.contains("TSEL"),
             "{msg}"
+        );
+    }
+}
+
+#[test]
+fn gpv_hole_halts_in_strict_mode() {
+    for offset in [0x800c, 0x18108] {
+        let mut s = program(&[0x680a]);
+        s.cpu_mut().r[1] = 0x5100_0000 + offset;
+        assert!(!s.step_one());
+        assert!(
+            s.halt_reason()
+                .unwrap()
+                .contains(&format!("unmodelled silicon AXI+0x{offset:x}"))
         );
     }
 }

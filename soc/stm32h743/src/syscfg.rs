@@ -1,6 +1,11 @@
 //! RM0433 Rev 9 §2.6 Table 9 p.138. BOOT pin low. §12.3.11 p.562 calls LQFP144 TQFP144 (PKG=2).
+const PKG_LQFP144: u32 = 2;
+// RM0433 §12.3.1. STM32H743ZITx (LQFP144) bonds PA0/PA1 and only the
+// _C pads of PC2/PC3, so PA0SO and PA1SO alone reset high.
+pub(crate) const PMCR_RESET: u32 = 0x0300_0000;
+pub(crate) const PMCR_MASK: u32 = 0x0fe0_03ff;
 pub fn implemented(offset: u32) -> bool {
-    matches!(offset, 8 | 12 | 16 | 20 | 0x20 | 0x2c | 0x124 | 0x308)
+    matches!(offset, 4 | 8 | 12 | 16 | 20 | 0x20 | 0x2c | 0x124 | 0x308)
 }
 
 pub fn read(
@@ -8,13 +13,15 @@ pub fn read(
     exticr: &[u32; 4],
     pwr: &crate::pwr::Pwr,
     cccsr: u32,
+    pmcr: u32,
     csi: bool,
 ) -> Option<u32> {
     Some(match offset {
+        4 => pmcr,
         8 | 12 | 16 | 20 => exticr[(offset as usize - 8) / 4],
         0x20 => cccsr | (u32::from(csi && cccsr & 1 != 0) << 8),
         0x2c => pwr.oden.into(),
-        0x124 => 2,
+        0x124 => PKG_LQFP144,
         0x308 => 0x0800_0000,
         _ => return None,
     })
@@ -22,11 +29,15 @@ pub fn read(
 pub(crate) fn write(
     pwr: &mut crate::pwr::Pwr,
     cccsr: &mut u32,
+    pmcr: &mut u32,
     exticr: &mut [u32; 4],
     offset: u32,
     value: u32,
     lanes: u32,
 ) -> Result<(), &'static str> {
+    if offset == 4 {
+        *pmcr = essiun_st_ip::merge(*pmcr, value, lanes, PMCR_MASK);
+    }
     if matches!(offset, 8 | 12 | 16 | 20) {
         let slot = &mut exticr[(offset as usize - 8) / 4];
         *slot = essiun_st_ip::merge(*slot, value, lanes, 0xffff);

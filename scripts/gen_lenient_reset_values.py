@@ -316,7 +316,7 @@ def generate_stm32(repo, cmsis_root, soc="stm32f411"):
             insert_reset(values, address, reset, f"{source}:{direct_text(node, 'name')}")
 
     for name, peripheral in peripherals.items():
-        if soc == "stm32h743" and name.startswith(("SPI", "I2C")):
+        if soc == "stm32h743" and (name == "AXI" or name.startswith(("SPI", "I2C"))):
             continue
         if name not in allowed_names:
             continue

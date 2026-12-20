@@ -39,6 +39,8 @@ fn exception(block: &str, name: &str, reset: u32) -> u32 {
         ("CPU", "CPUID") => 0x411fc271,
         // Package straps and §2.6 factory boot address, not blank user options.
         ("SYSCFG", "PKGR") => 2,
+        // §12.3.1 LQFP144 bonds PA0/PA1 and PC2_C/PC3_C.
+        ("SYSCFG", "PMCR") => 0x0300_0000,
         ("SYSCFG", "UR2") => 0x08000000,
         // §6.8.6 rev V has a single overdrive switch. SVD includes reserved bits 3:1.
         ("SYSCFG", "PWRCR.ODEN") => 1,
@@ -226,7 +228,10 @@ fn register_contracts() {
             }
             assert_eq!(Stm32Policy::decode(a), None);
             w(&mut b, R + en, 1 << bit);
-        } else if !matches!(n, "EXTI" | "RCC" | "PWR" | "SYSCFG" | "Flash" | "DBGMCU") {
+        } else if !matches!(
+            n,
+            "AXI" | "EXTI" | "RCC" | "PWR" | "SYSCFG" | "Flash" | "DBGMCU"
+        ) {
             assert_eq!(Stm32Policy::decode(a), Some((n, a, a)));
             continue;
         }
@@ -289,21 +294,56 @@ fn register_contracts() {
             let k = field(reg, "name").unwrap();
             let o = number(reg, "addressOffset");
             if matches!((n, o), ("RCC", 8 | 0x64..=0x6c | 0xa0) | ("PWR", 32..))
-                || n == "SYSCFG" && !matches!(o, 8..=20 | 32 | 44 | 0x124 | 0x308)
+                || n == "SYSCFG" && !matches!(o, 4 | 8..=20 | 32 | 44 | 0x124 | 0x308)
                 || k == "ICSCR"
             {
                 continue;
             }
+            // RM0433 Rev 9 §2.2.4. The SVD puts TARG7 in reserved space
+            // and repeats PERIPH_ID_4's reset value for every AXI register.
+            let o = if (n, k) == ("AXI", "AXI_TARG7_FN_MOD_ISS_BM") {
+                assert_eq!(o, 0x800c);
+                0x8008
+            } else {
+                o
+            };
+            let expected = if n == "AXI" {
+                assert_eq!(number(reg, "resetValue"), 4);
+                match o {
+                    0x1fd0 => 4,
+                    0x1fe0..=0x1ffc => {
+                        [0, 0xb4, 0x2b, 0, 0x0d, 0xf0, 5, 0xb1][((o - 0x1fe0) / 4) as usize]
+                    }
+                    _ => 0,
+                }
+            } else {
+                exception(n, k, number(reg, "resetValue"))
+            };
             let actual = if n == "RCC" {
                 r(&mut reset, a + o)
             } else {
                 r(&mut b, a + o)
             };
-            assert_eq!(
-                actual,
-                exception(n, k, number(reg, "resetValue")),
-                "{n}.{k}"
-            );
+            assert_eq!(actual, expected, "{n}.{k}");
+            if n == "AXI" || (n, k) == ("SYSCFG", "PMCR") {
+                let mask = if field(reg, "access") == Some("read-only") {
+                    0
+                } else {
+                    reg.descendants()
+                        .filter(|f| f.has_tag_name("field"))
+                        .fold(0, |v, f| {
+                            v | ((1 << number(f, "bitWidth")) - 1) << number(f, "bitOffset")
+                        })
+                };
+                for bits in [u32::MAX, 0] {
+                    w(&mut b, a + o, bits);
+                    assert_eq!(
+                        r(&mut b, a + o),
+                        (actual & !mask) | (bits & mask),
+                        "{n}.{k}"
+                    );
+                }
+            }
             if (n, k) == ("SYSCFG", "PWRCR") {
                 let od = reg
                     .descendants()
@@ -345,6 +385,6 @@ fn register_contracts() {
     assert!(RESET_VALUES.windows(2).all(|pair| pair[0].0 < pair[1].0));
     assert_eq!(
         count,
-        647 + 104 + 28 + 24 + 3 + 1 + 42 + 20 + 12 + 209 + 1 + 6 * 14 + 4 * 11
+        47 + 647 + 104 + 28 + 24 + 3 + 1 + 42 + 20 + 12 + 209 + 1 + 6 * 14 + 4 * 11
     );
 }
