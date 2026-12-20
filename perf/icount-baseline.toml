@@ -14,12 +14,12 @@ firmware_toolchains = [
 
 [workloads."atmega328p/adc_compute/run_until"]
 ticks = 2000000
-ir = 190821123
+ir = 190822088
 firmware = "27e30562ebd8f58b"
 
 [workloads."atmega328p/blink/run_until"]
 ticks = 2000001
-ir = 83753769
+ir = 83753791
 firmware = "5263f05e45c0f8b2"
 
 [workloads."atmega328p/blink/step_one"]
@@ -29,24 +29,24 @@ firmware = "5263f05e45c0f8b2"
 
 [workloads."atmega328p/millis_compute/run_until"]
 ticks = 2000000
-ir = 122240977
+ir = 122240999
 firmware = "7e4f5f79d0762890"
 
 [workloads."atmega328p/timer0_irq/run_until"]
 ticks = 2000000
-ir = 476686175
+ir = 476686197
 firmware = "a11bce114cd79f8f"
 tolerance_pct = 2.0
 
 [workloads."atmega328p/timer1_irq/run_until"]
 ticks = 2000000
-ir = 480237682
+ir = 480237704
 firmware = "946e3c9bc511d537"
 tolerance_pct = 2.0
 
 [workloads."rp2040/arith_loop/run_until"]
 ticks = 2000000
-ir = 126081245
+ir = 126081267
 firmware = "0292320c0ecbac6b"
 
 [workloads."rp2040/arith_loop/step_one"]
@@ -56,12 +56,12 @@ firmware = "0292320c0ecbac6b"
 
 [workloads."rp2040/blink_simple/run_until"]
 ticks = 2000000
-ir = 66168494
+ir = 66168516
 firmware = "96fbd33ba57b1628"
 
 [workloads."rp2040/blink_toggle/run_until"]
 ticks = 2000000
-ir = 101168494
+ir = 101168516
 firmware = "eda09636e870d4e9"
 
 [workloads."rp2040/blink_toggle/step_one"]
@@ -71,97 +71,97 @@ firmware = "eda09636e870d4e9"
 
 [workloads."rp2040/decode_thrash/run_until"]
 ticks = 2000000
-ir = 482194468
+ir = 482194490
 firmware = "f5d09ca661d861ec"
 
 [workloads."rp2040/dma_memcpy_loop/run_until"]
 ticks = 2000000
-ir = 563913626
+ir = 563913648
 firmware = "56c4f519146a2acb"
 
 [workloads."rp2040/dma_pio_uart/run_until"]
 ticks = 2000000
-ir = 68538405
+ir = 68538427
 firmware = "27e3d677b2f7072d"
 
 [workloads."rp2040/dma_uart_tx_loop/run_until"]
 ticks = 2000000
-ir = 128170219
+ir = 128170225
 firmware = "0201cf5275250145"
 
 [workloads."rp2040/dma_ws2812/run_until"]
 ticks = 2000000
-ir = 173857329
+ir = 173857351
 firmware = "8bcf205967a00562"
 
 [workloads."rp2040/dualcore_compute/run_until"]
 ticks = 2000000
-ir = 256362420
+ir = 256362442
 firmware = "0544cac34453da5b"
 
 [workloads."rp2040/dualcore_contention/run_until"]
 ticks = 2000000
-ir = 356324921
+ir = 356324943
 firmware = "738ac60a62226523"
 
 [workloads."rp2040/dualcore_fifo_wait/run_until"]
 ticks = 2000000
-ir = 75622558
+ir = 75622580
 firmware = "c5bbca5d17883b09"
 
 [workloads."rp2040/dualcore_idle/run_until"]
 ticks = 2000000
-ir = 168324974
+ir = 168324996
 firmware = "9de1912bed40dedd"
 
 [workloads."rp2040/dualcore_pio/run_until"]
 ticks = 2000000
-ir = 540615708
+ir = 540615730
 firmware = "f3a1e560b4be0be1"
 
 [workloads."rp2040/dualcore_pio_uart/run_until"]
 ticks = 2000000
-ir = 14304041
+ir = 14304063
 firmware = "278148a9cc6fd6c2"
 
 [workloads."rp2040/pio_blink/run_until"]
 ticks = 2000000
-ir = 60526462
+ir = 60526484
 firmware = "d5fbc11d8e26555b"
 
 [workloads."rp2040/pio_uart_tx/run_until"]
 ticks = 2000000
-ir = 14241939
+ir = 14242329
 firmware = "c4cbb5d8dd45445d"
 
 [workloads."rp2040/pio_ws2812/run_until"]
 ticks = 2000000
-ir = 49375713
+ir = 49375735
 firmware = "fec5dd58c29e621b"
 
 [workloads."rp2040/pwm_fade/run_until"]
 ticks = 2000000
-ir = 138059031
+ir = 138059053
 firmware = "b706c09b50c0c174"
 
 [workloads."rp2040/timer_busy_wait/run_until"]
 ticks = 2000000
-ir = 33710446
+ir = 33710468
 firmware = "4fbbec515883055e"
 
 [workloads."rp2040/timer_busy_wait64/run_until"]
 ticks = 2000000
-ir = 45590950
+ir = 45590972
 firmware = "5c4f14f2121f8e0e"
 
 [workloads."rp2040/timer_irq/run_until"]
 ticks = 2000000
-ir = 66191966
+ir = 66191988
 firmware = "fffb2d92893820e3"
 
 [workloads."rp2350/arith_loop/run_until"]
 ticks = 2000000
-ir = 149325642
+ir = 149325664
 firmware = "9e82f50124d41fd5"
 
 [workloads."rp2350/arith_loop/step_one"]
@@ -171,7 +171,7 @@ firmware = "9e82f50124d41fd5"
 
 [workloads."rp2350/blink_sio/run_until"]
 ticks = 2000000
-ir = 11182352
+ir = 11182374
 firmware = "bf2df505e318711f"
 
 [workloads."rp2350/blink_sio/step_one"]
@@ -181,42 +181,42 @@ firmware = "bf2df505e318711f"
 
 [workloads."rp2350/blink_sio_mpu/run_until"]
 ticks = 2000000
-ir = 15822706
+ir = 15822728
 firmware = "13a751bae7871a2d"
 
 [workloads."rp2350/dma_memcpy_loop/run_until"]
 ticks = 2000000
-ir = 117423322
+ir = 117423346
 firmware = "2c96d38fd592c393"
 
 [workloads."rp2350/dma_uart_tx_loop/run_until"]
 ticks = 2000000
-ir = 97757439
+ir = 97757447
 firmware = "5a2f5096f0742865"
 
 [workloads."rp2350/dma_ws2812/run_until"]
 ticks = 2000000
-ir = 133808944
+ir = 133808968
 firmware = "0d4472755a2044ac"
 
 [workloads."rp2350/dualcore_compute/run_until"]
 ticks = 2000000
-ir = 316441902
+ir = 316647438
 firmware = "14a7c26554242cc7"
 
 [workloads."rp2350/dualcore_idle/run_until"]
 ticks = 2000000
-ir = 127546
+ir = 127568
 firmware = "5068a2603cdbcf21"
 
 [workloads."rp2350/dualcore_pio/run_until"]
 ticks = 2000000
-ir = 380858636
+ir = 380858660
 firmware = "2813f5b3bf51b9a6"
 
 [workloads."rp2350/fp_loop/run_until"]
 ticks = 2000000
-ir = 195162190
+ir = 195162216
 firmware = "fe64d2c417d02d75"
 
 [workloads."rp2350/fp_loop/step_one"]
@@ -226,42 +226,42 @@ firmware = "fe64d2c417d02d75"
 
 [workloads."rp2350/freertos/run_until"]
 ticks = 2000000
-ir = 60537077
+ir = 60539171
 firmware = "c871b8b220ff5ff1"
 
 [workloads."rp2350/multiword_loop/run_until"]
 ticks = 2000000
-ir = 174438121
+ir = 174438141
 firmware = "b49d68ae44502277"
 
 [workloads."rp2350/pio_blink/run_until"]
 ticks = 2000000
-ir = 52031114
+ir = 52031136
 firmware = "8b038be0f5e03aa2"
 
 [workloads."rp2350/pio_uart_tx/run_until"]
 ticks = 2000000
-ir = 4506300
+ir = 4506322
 firmware = "e7e3e33abaa73e86"
 
 [workloads."rp2350/pio_ws2812/run_until"]
 ticks = 2000000
-ir = 36256642
+ir = 36257108
 firmware = "c404405dee8f71f7"
 
 [workloads."rp2350/pwm_fade/run_until"]
 ticks = 2000000
-ir = 111769293
+ir = 111769611
 firmware = "545a63fac63a4a0e"
 
 [workloads."stm32f103/blink_systick/run_until"]
 ticks = 2000000
-ir = 5628644
+ir = 5628166
 firmware = "6457f223943588f2"
 
 [workloads."stm32f103/busy_loop/run_until"]
 ticks = 2000000
-ir = 204578608
+ir = 204578130
 firmware = "2903dd07e68382b4"
 
 [workloads."stm32f103/busy_loop/step_one"]
@@ -271,12 +271,12 @@ firmware = "2903dd07e68382b4"
 
 [workloads."stm32f103/clock72_irq/run_until"]
 ticks = 2000000
-ir = 3963370
+ir = 3025444
 firmware = "a5e6da75759761a3"
 
 [workloads."stm32f103/freertos/run_until"]
 ticks = 2000000
-ir = 31662697
+ir = 30694285
 firmware = "36f73b781e788d11"
 
 [workloads."stm32f103/tim_pwm/run_until"]
@@ -291,7 +291,7 @@ firmware = "8e5a3bf602862b7e"
 
 [workloads."stm32f411/busy_loop/run_until"]
 ticks = 2000000
-ir = 220126677
+ir = 210924191
 firmware = "4d274e1ae1e618da"
 
 [workloads."stm32f411/busy_loop/step_one"]
@@ -301,22 +301,22 @@ firmware = "4d274e1ae1e618da"
 
 [workloads."stm32f411/embassy_blinky/run_until"]
 ticks = 2000000
-ir = 79210
+ir = 76584
 firmware = "719516c2a8815265"
 
 [workloads."stm32f411/freertos/run_until"]
 ticks = 2000000
-ir = 18044528
+ir = 17116291
 firmware = "52d04464e5861711"
 
 [workloads."stm32f411/hal_syst_delay/run_until"]
 ticks = 2000000
-ir = 256404
+ir = 258484
 firmware = "5d00ba49d171b6f0"
 
 [workloads."stm32f411/hal_tim_delay/run_until"]
 ticks = 2000000
-ir = 400949
+ir = 404407
 firmware = "37d35b9e668ce8bd"
 
 [workloads."stm32f411/i2c_loop/run_until"]
@@ -336,7 +336,7 @@ firmware = "b363830f62c8b6b8"
 
 [workloads."stm32f446/busy_loop/run_until"]
 ticks = 2000000
-ir = 220127302
+ir = 211713638
 firmware = "4d274e1ae1e618da"
 
 [workloads."stm32f446/busy_loop/step_one"]
@@ -346,17 +346,17 @@ firmware = "4d274e1ae1e618da"
 
 [workloads."stm32f446/embassy_blinky/run_until"]
 ticks = 2000000
-ir = 82210
+ir = 79959
 firmware = "fdc0d9b17dab36a0"
 
 [workloads."stm32f446/freertos/run_until"]
 ticks = 2000000
-ir = 18180871
+ir = 17256737
 firmware = "ab5ece57be4dfb17"
 
 [workloads."stm32g071/busy_loop/run_until"]
 ticks = 2000000
-ir = 130185367
+ir = 130185264
 firmware = "fa0546cdc7a6df2a"
 
 [workloads."stm32g071/busy_loop/step_one"]
@@ -366,22 +366,22 @@ firmware = "fa0546cdc7a6df2a"
 
 [workloads."stm32g071/call_loop/run_until"]
 ticks = 2000000
-ir = 457198901
+ir = 457198798
 firmware = "5d328b95c288f229"
 
 [workloads."stm32g071/embassy_blinky/run_until"]
 ticks = 2000000
-ir = 178585
+ir = 178584
 firmware = "c3f2974fa3b0223b"
 
 [workloads."stm32g071/freertos/run_until"]
 ticks = 2000000
-ir = 1809062
+ir = 1808959
 firmware = "382647a3cdea52a7"
 
 [workloads."stm32g071/hal_blinky_timer/run_until"]
 ticks = 2000000
-ir = 460512846
+ir = 460735067
 firmware = "7b76ce004f8d6ff1"
 
 [workloads."stm32g071/hello_sleep/run_until"]
@@ -401,7 +401,7 @@ firmware = "dad04bf75f0b6ff9"
 
 [workloads."stm32h743/busy_loop/run_until"]
 ticks = 2000000
-ir = 182936978
+ir = 182936968
 firmware = "4d274e1ae1e618da"
 
 [workloads."stm32h743/busy_loop/step_one"]
@@ -416,17 +416,17 @@ firmware = "8ca531009ce43729"
 
 [workloads."stm32h743/fp64_loop/run_until"]
 ticks = 2000000
-ir = 735122836
+ir = 735122826
 firmware = "649a17eb665752ed"
 
 [workloads."stm32h743/freertos/run_until"]
 ticks = 2000000
-ir = 1380723
+ir = 1205773
 firmware = "44a0b39a400747ee"
 
 [workloads."stm32h743/hal_blinky/run_until"]
 ticks = 2000000
-ir = 71074
+ir = 71169
 firmware = "14d353e67f1a618d"
 
 [workloads."stm32h743/i2c_loop/run_until"]
@@ -436,12 +436,12 @@ firmware = "36f23298e833ae8c"
 
 [workloads."stm32h743/mdma_loop/run_until"]
 ticks = 2000000
-ir = 2121099630
+ir = 2121099620
 firmware = "c64ca9925351244f"
 
 [workloads."stm32h743/mem_loop/run_until"]
 ticks = 2000000
-ir = 301571761
+ir = 301571751
 firmware = "d10659a0f1dd483b"
 
 [workloads."stm32h743/mem_loop/step_one"]
@@ -451,7 +451,7 @@ firmware = "d10659a0f1dd483b"
 
 [workloads."stm32h743/mpu_loop/run_until"]
 ticks = 2000000
-ir = 624653501
+ir = 624653491
 firmware = "0848e49b33c5efc2"
 
 [workloads."stm32h743/mpu_loop/step_one"]
@@ -471,7 +471,7 @@ firmware = "21660698daec2dc4"
 
 [workloads."stm32l476/busy_loop/run_until"]
 ticks = 2000000
-ir = 192739843
+ir = 183071650
 firmware = "21194ea1a48320a6"
 
 [workloads."stm32l476/busy_loop/step_one"]
@@ -481,30 +481,30 @@ firmware = "21194ea1a48320a6"
 
 [workloads."stm32l476/call_loop/run_until"]
 ticks = 2000000
-ir = 423017747
+ir = 415798483
 firmware = "58a0968a9b691a81"
 
 [workloads."stm32l476/embassy_blinky/run_until"]
 ticks = 2000000
-ir = 383031
+ir = 377955
 firmware = "9ada4d0a70743135"
 
 [workloads."stm32l476/freertos/run_until"]
 ticks = 2000000
-ir = 19665959
+ir = 18633253
 firmware = "b45316a9408d8f76"
 
 [workloads."stm32l476/hal_serial/run_until"]
 ticks = 2000000
-ir = 333140459
+ir = 331932046
 firmware = "7274bef594f45f7f"
 
 [workloads."stm32l476/hello_sleep/run_until"]
 ticks = 2000000
-ir = 3470562
+ir = 1950084
 firmware = "510f3602d5928f4a"
 
 [workloads."stm32l476/stop2_wake/run_until"]
 ticks = 2000000
-ir = 8853301
+ir = 8624355
 firmware = "9136b481092fbc77"
