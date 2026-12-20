@@ -182,7 +182,7 @@ impl Stm32l476System {
         self.boundary_dirty = true;
         let mut wrapper = CpuBus::new(&mut self.bus, &mut self.scs, true);
         wrapper.tick = self.tick;
-        if let Some(store) = self.lenient_mmio.as_mut() {
+        let result = if let Some(store) = self.lenient_mmio.as_mut() {
             store.without_warning_records(|store| {
                 LenientBus::new(
                     wrapper,
@@ -195,7 +195,9 @@ impl Stm32l476System {
             })
         } else {
             wrapper.write32(&(), address, value)
-        }
+        };
+        self.transfer_scs_op_limits();
+        result
     }
 }
 

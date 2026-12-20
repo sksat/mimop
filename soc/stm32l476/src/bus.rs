@@ -370,6 +370,15 @@ impl Stm32l476Bus {
     pub fn take_op_limits(&mut self) -> Vec<(String, String)> {
         std::mem::take(&mut self.op_limits)
     }
+
+    #[cold]
+    pub(crate) fn push_op_limits(&mut self, violations: Vec<(String, String)>) {
+        self.op_limits.extend(violations);
+    }
+    pub(crate) fn op_limit_sink(&mut self) -> &mut Vec<(String, String)> {
+        &mut self.op_limits
+    }
+
     fn write_rcc(&mut self, off: u32, v: u32, lanes: u32) {
         self.rcc.sync(self.now);
         let clocks = self.clocks();

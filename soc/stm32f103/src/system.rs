@@ -617,7 +617,13 @@ impl Stm32f103System {
                 self.halt = Some(reason);
             }
         }
-        match system::take_control(&mut self.cpu, &mut self.scs, &mut self.sleep, pc) {
+        match system::take_control(
+            &mut self.cpu,
+            &mut self.scs,
+            &mut self.sleep,
+            pc,
+            self.bus.op_limit_sink(),
+        ) {
             None => {}
             Some(Exit::Halt(reason)) => self.halt = Some(reason),
             Some(Exit::Reset) => {

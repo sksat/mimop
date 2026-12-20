@@ -496,12 +496,10 @@ impl Stm32h743System {
         if let Some(reason) = self.bus.take_unsupported() {
             self.halt = Some(format!("{reason} at PC {pc:#010x}"));
         }
-        if self.bus.has_op_limits() || self.scs.has_op_limits() {
-            let mut violations = self.bus.take_op_limits();
-            violations.extend(self.scs.take_op_limits());
+        if self.bus.has_op_limits() {
             self.op_limit_warnings.apply(
                 self.op_limit_policy,
-                violations,
+                self.bus.take_op_limits(),
                 self.tick.0,
                 pc,
                 &mut self.halt,
@@ -605,7 +603,13 @@ impl Stm32h743System {
                 self.halt = Some(reason);
             }
         }
-        match system::take_control(&mut self.cpu, &mut self.scs, &mut self.sleep, pc) {
+        match system::take_control(
+            &mut self.cpu,
+            &mut self.scs,
+            &mut self.sleep,
+            pc,
+            self.bus.op_limit_sink(),
+        ) {
             // Plain sleep keeps the lazy entry: only CStop needs the bus
             // brought to the retirement tick before clocks are frozen.
             None if self.sleep.kind.is_some() && self.scs.scr() & (1 << 2) != 0 => {
@@ -620,6 +624,11 @@ impl Stm32h743System {
                 }
             }
         }
+    }
+
+    #[cold]
+    fn transfer_scs_op_limits(&mut self) {
+        self.bus.push_op_limits(self.scs.take_op_limits());
     }
 }
 /// RM0433 Rev 9 §2.6 p.138 selects flash. Assume VTOR follows BOOT_ADD0

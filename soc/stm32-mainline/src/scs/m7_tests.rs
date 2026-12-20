@@ -236,3 +236,21 @@ fn fault_address_tracks_latest_precise_fault() {
     assert_eq!(s.read(BASE + 0xd28), Ok(0x8202));
     assert_eq!(s.read(BASE + 0xd38), Ok(0x2000_0020));
 }
+
+#[test]
+fn mpu_limits_preserve_unsupported_halt_priority() {
+    let mut s = M7::new();
+    s.write(BASE + 0xd9c, 0x2400_0800).unwrap();
+    s.write(BASE + 0xda0, 0x0300_0017).unwrap();
+    s.write(BASE + 0xd94, 5).unwrap();
+    assert_eq!(s.take_unsupported(), None);
+    assert!(s.has_control_request());
+    assert!(!s.take_op_limits().is_empty());
+    assert!(!s.has_control_request());
+
+    s.write(BASE + 0xd94, 5).unwrap();
+    s.write(BASE + 0xd98, 16).unwrap();
+    s.write(BASE + 0xd94, 5).unwrap();
+    assert_eq!(s.take_op_limits().len(), 2);
+    assert!(s.take_unsupported().unwrap().contains("RNR"));
+}

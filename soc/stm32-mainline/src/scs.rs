@@ -365,6 +365,11 @@ impl CoreScs for CortexM4r0p1Scs {
 mod m7;
 pub use m7::CortexM7r1p1Scs;
 
+/// Pending MPU op-limit violations ride in the unsupported-halt slot so the
+/// exit path keeps its single `Option<&str>` test; only a pending entry pays
+/// for the comparison.
+pub(crate) const OP_LIMITS_PENDING: &str = "op-limits pending";
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(bound = "")]
 /// Implemented Mainline system control registers.
@@ -428,7 +433,7 @@ impl<C: MainlineChip> Scs<C> {
 
     #[doc(hidden)]
     pub fn has_unsupported_state(&self) -> bool {
-        self.unsupported.is_some()
+        self.unsupported_reason().is_some()
     }
     #[doc(hidden)]
     pub fn has_control_request(&self) -> bool {
@@ -726,15 +731,26 @@ impl<C: MainlineChip> Scs<C> {
     pub fn latch_vecttbl(&mut self) {
         self.hfsr |= 1 << 1;
     }
-    pub fn has_op_limits(&self) -> bool {
-        !self.op_limits.is_empty()
+    fn unsupported_reason(&self) -> Option<&'static str> {
+        self.unsupported.filter(|r| *r != OP_LIMITS_PENDING)
+    }
+
+    /// Either a halt reason or [`OP_LIMITS_PENDING`].
+    pub(crate) fn take_control_slot(&mut self) -> Option<&'static str> {
+        self.unsupported.take()
     }
     pub fn take_op_limits(&mut self) -> Vec<(String, String)> {
+        // Host writes drain violations without going through take_control.
+        if self.unsupported == Some(OP_LIMITS_PENDING) {
+            self.unsupported = None;
+        }
         std::mem::take(&mut self.op_limits)
     }
     /// Consume a pending deterministic unsupported-operation halt.
     pub fn take_unsupported(&mut self) -> Option<&'static str> {
-        self.unsupported.take()
+        let reason = self.unsupported_reason()?;
+        self.unsupported = None;
+        Some(reason)
     }
     /// Apply the CCR permission gate to software IRQ pending.
     pub fn usersetmpend(&self) -> bool {
@@ -821,7 +837,7 @@ impl<C: MainlineChip> Scs<C> {
             nmi_active: self.nmi_active,
             hardfault_active: self.hardfault_active,
             reset_request: self.reset_request,
-            unsupported_request: self.unsupported,
+            unsupported_request: self.unsupported_reason(),
         }
     }
     /// Consume a system reset request.
@@ -936,7 +952,12 @@ impl<C: MainlineChip> Scs<C> {
             0xd3c => {}
             0xd90..=0xdb8 if C::MPU_REGIONS != 0 && offset & 3 == 0 => {
                 match self.core.mpu_mut().write(offset - 0xd90, value) {
-                    Ok(violations) => self.op_limits.extend(violations),
+                    Ok(violations) => {
+                        if !violations.is_empty() {
+                            self.op_limits.extend(violations);
+                            self.unsupported.get_or_insert(OP_LIMITS_PENDING);
+                        }
+                    }
                     Err(reason) => self.unsupported = Some(reason),
                 }
             }

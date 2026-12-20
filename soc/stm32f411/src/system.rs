@@ -538,12 +538,10 @@ impl<C: F4Chip> Stm32f4System<C> {
             }
             self.bus.finish_irq_sample(rearm);
         }
-        if self.bus.has_op_limits() || self.scs.has_op_limits() {
-            let mut violations = self.bus.take_op_limits();
-            violations.extend(self.scs.take_op_limits());
+        if self.bus.has_op_limits() {
             self.op_limit_warnings.apply(
                 self.op_limit_policy,
-                violations,
+                self.bus.take_op_limits(),
                 self.tick.0,
                 self.cpu.pc(),
                 &mut self.halt,
@@ -677,11 +675,22 @@ impl<C: F4Chip> Stm32f4System<C> {
                 self.halt = Some(reason);
             }
         }
-        match system::take_control(&mut self.cpu, &mut self.scs, &mut self.sleep, pc) {
+        match system::take_control(
+            &mut self.cpu,
+            &mut self.scs,
+            &mut self.sleep,
+            pc,
+            self.bus.op_limit_sink(),
+        ) {
             None => {}
             Some(Exit::Halt(reason)) => self.halt = Some(reason),
             Some(Exit::Reset) => self.handle_reset_exit(),
         }
+    }
+
+    #[cold]
+    fn transfer_scs_op_limits(&mut self) {
+        self.bus.push_op_limits(self.scs.take_op_limits());
     }
 
     // Faults and resets are rarer than exception returns, which FreeRTOS takes
@@ -971,7 +980,7 @@ impl<C: F4Chip> Stm32f4System<C> {
         self.boundary_dirty = true;
         let mut wrapper = CpuBus::new(&mut self.bus, &mut self.scs, true);
         wrapper.tick = self.tick;
-        if let Some(store) = self.lenient_mmio.as_mut() {
+        let result = if let Some(store) = self.lenient_mmio.as_mut() {
             store.without_warning_records(|store| {
                 LenientBus::new(
                     wrapper,
@@ -984,7 +993,9 @@ impl<C: F4Chip> Stm32f4System<C> {
             })
         } else {
             wrapper.write32(&(), address, value)
-        }
+        };
+        self.transfer_scs_op_limits();
+        result
     }
 }
 fn fresh_cpu() -> CpuState {

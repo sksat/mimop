@@ -776,6 +776,9 @@ impl Stm32f103Bus {
     pub fn has_op_limits(&self) -> bool {
         !self.op_limits.is_empty()
     }
+    pub(crate) fn op_limit_sink(&mut self) -> &mut Vec<(String, String)> {
+        &mut self.op_limits
+    }
     pub fn take_op_limits(&mut self) -> Vec<(String, String)> {
         std::mem::take(&mut self.op_limits)
     }

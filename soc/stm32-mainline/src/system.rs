@@ -1,7 +1,7 @@
 //! Decisions at instruction exits and state restoration.
 use crate::{
     MainlineChip, exception,
-    scs::Scs,
+    scs::{OP_LIMITS_PENDING, Scs},
     sleep::{SleepKind, SleepState},
 };
 use essiun_core::{bus::BusError, state::StateError};
@@ -75,8 +75,13 @@ pub fn take_control<C: MainlineChip>(
     scs: &mut Scs<C>,
     sleep: &mut SleepState<C>,
     pc: u32,
+    op_limits: &mut Vec<(String, String)>,
 ) -> Option<Exit> {
-    if let Some(reason) = scs.take_unsupported() {
+    if let Some(reason) = scs.take_control_slot() {
+        if reason == OP_LIMITS_PENDING {
+            forward_op_limits(scs, op_limits);
+            return None;
+        }
         return Some(Exit::Halt(format!("{reason} at PC {pc:#010x}")));
     } else if scs.take_reset_request() {
         return Some(Exit::Reset);
@@ -95,6 +100,14 @@ pub fn take_control<C: MainlineChip>(
         sleep.event = true;
     }
     None
+}
+
+/// SCS violations join the bus's list so the next boundary applies the
+/// operating-limit policy to both sources alike.
+#[cold]
+#[inline(never)]
+fn forward_op_limits<C: MainlineChip>(scs: &mut Scs<C>, op_limits: &mut Vec<(String, String)>) {
+    op_limits.extend(scs.take_op_limits());
 }
 
 /// SLEEPONEXIT only applies on the final return to Thread mode.

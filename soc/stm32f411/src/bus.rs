@@ -558,6 +558,15 @@ impl<C: F4Chip> Stm32f4Bus<C> {
     pub fn take_op_limits(&mut self) -> Vec<(String, String)> {
         std::mem::take(&mut self.op_limits)
     }
+
+    #[cold]
+    pub(crate) fn push_op_limits(&mut self, violations: Vec<(String, String)>) {
+        self.op_limits.extend(violations);
+    }
+    pub(crate) fn op_limit_sink(&mut self) -> &mut Vec<(String, String)> {
+        &mut self.op_limits
+    }
+
     /// Construct an erased-flash, zero-SRAM machine with optional HSE.
     pub fn new(hse_hz: Option<u32>) -> Self {
         let mut bus = Self {

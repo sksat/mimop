@@ -456,12 +456,10 @@ impl Stm32l476System {
         self.sleep.event |= self.bus.take_exti_event();
         self.bus.sample_io_lines(&mut self.scs.nvic);
         self.scs.nvic.repend_held();
-        if self.bus.has_op_limits() || self.scs.has_op_limits() {
-            let mut violations = self.bus.take_op_limits();
-            violations.extend(self.scs.take_op_limits());
+        if self.bus.has_op_limits() {
             self.op_limit_warnings.apply(
                 self.op_limit_policy,
-                violations,
+                self.bus.take_op_limits(),
                 self.tick.0,
                 self.cpu.pc(),
                 &mut self.halt,
@@ -584,7 +582,13 @@ impl Stm32l476System {
                 self.halt = Some(reason);
             }
         }
-        match system::take_control(&mut self.cpu, &mut self.scs, &mut self.sleep, pc) {
+        match system::take_control(
+            &mut self.cpu,
+            &mut self.scs,
+            &mut self.sleep,
+            pc,
+            self.bus.op_limit_sink(),
+        ) {
             None => {}
             Some(Exit::Halt(reason)) => self.halt = Some(reason),
             Some(Exit::Reset) => {
@@ -593,6 +597,11 @@ impl Stm32l476System {
                 }
             }
         }
+    }
+
+    #[cold]
+    fn transfer_scs_op_limits(&mut self) {
+        self.bus.push_op_limits(self.scs.take_op_limits());
     }
 }
 fn fresh_cpu() -> CpuState {

@@ -253,7 +253,7 @@ impl Stm32h743System {
         let context = AccessContext::fixed(true, self.negative_priority());
         let mut wrapper = CpuView::<_, true, _>::new(&mut self.bus, &mut self.scs, context);
         wrapper.tick = self.tick;
-        if let Some(store) = self.lenient_mmio.as_mut() {
+        let result = if let Some(store) = self.lenient_mmio.as_mut() {
             store.without_warning_records(|store| {
                 LenientBus::new(
                     wrapper,
@@ -266,6 +266,8 @@ impl Stm32h743System {
             })
         } else {
             wrapper.write32(&(), address, value)
-        }
+        };
+        self.transfer_scs_op_limits();
+        result
     }
 }
