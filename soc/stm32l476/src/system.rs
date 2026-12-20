@@ -456,8 +456,9 @@ impl Stm32l476System {
         self.sleep.event |= self.bus.take_exti_event();
         self.bus.sample_io_lines(&mut self.scs.nvic);
         self.scs.nvic.repend_held();
-        if self.bus.has_op_limits() {
-            let violations = self.bus.take_op_limits();
+        if self.bus.has_op_limits() || self.scs.has_op_limits() {
+            let mut violations = self.bus.take_op_limits();
+            violations.extend(self.scs.take_op_limits());
             self.op_limit_warnings.apply(
                 self.op_limit_policy,
                 violations,

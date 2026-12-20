@@ -496,8 +496,9 @@ impl Stm32h743System {
         if let Some(reason) = self.bus.take_unsupported() {
             self.halt = Some(format!("{reason} at PC {pc:#010x}"));
         }
-        if self.bus.has_op_limits() {
-            let violations = self.bus.take_op_limits();
+        if self.bus.has_op_limits() || self.scs.has_op_limits() {
+            let mut violations = self.bus.take_op_limits();
+            violations.extend(self.scs.take_op_limits());
             self.op_limit_warnings.apply(
                 self.op_limit_policy,
                 violations,

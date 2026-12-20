@@ -140,7 +140,6 @@ fn transient_rbar_uses_old_size_until_rasr() {
     assert!(m.permits(0x100, 4, Read, true, false));
     assert!(!m.permits(0x200, 4, Read, true, false));
     m.validate().unwrap();
-    m.validate_restored().unwrap();
     m.write(4, 1).unwrap();
     m.write(8, 3).unwrap();
     m.write(24, 0x0300000f).unwrap();
@@ -148,4 +147,30 @@ fn transient_rbar_uses_old_size_until_rasr() {
     m.write(24, 0x03000009).unwrap();
     assert!(!m.permits(0x100, 4, Read, true, false));
     assert!(m.permits(0x120, 4, Read, true, false));
+}
+
+#[test]
+fn alignment_reported_only_at_enabled_commits() {
+    let mut m = M::default();
+    let expected = vec![(
+        "MPU region base not aligned to SIZE".to_owned(),
+        "region 5 base 0x48021800, SIZE 4096 B".to_owned(),
+    )];
+    assert!(m.write(12, 0x48021815).unwrap().is_empty());
+    assert!(m.write(16, 0x03000017).unwrap().is_empty());
+    assert_eq!(m.write(4, 1).unwrap(), expected);
+    assert!(m.write(12, 0x48021000).unwrap().is_empty());
+    assert!(m.write(16, 0x03000017).unwrap().is_empty());
+    assert!(m.write(12, 0x48021800).unwrap().is_empty());
+    for offset in [16, 24, 32, 40] {
+        assert_eq!(m.write(offset, 0x03000017).unwrap(), expected);
+    }
+    assert!(m.write(12, 0x48022816).unwrap().is_empty());
+    let both = m.write(16, 0x03000017).unwrap();
+    assert_eq!(both.len(), 2);
+    assert_eq!(both[0], expected[0]);
+    assert_eq!(both[1].1, "region 6 base 0x48022800, SIZE 4096 B");
+    assert_eq!(m.write(16, 0).unwrap(), expected);
+    m.write(8, 5).unwrap();
+    assert!(m.write(16, 0).unwrap().is_empty());
 }

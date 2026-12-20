@@ -367,3 +367,4 @@ fn step_one_observes_direct_scs_writes() {
     assert_eq!(s.cpu().r[1], 1);
     assert_eq!(s.cpu_read32(CFSR), Ok(1));
 }
+include!("../../stm32-mainline/tests/support/mpu_limits.rs");

@@ -228,3 +228,4 @@ fn guest_mpu_toggle_selects_stack_permissions_at_svc() {
         assert!(s.save_state().unwrap() == batch.save_state().unwrap());
     }
 }
+include!("mpu_limits.rs");

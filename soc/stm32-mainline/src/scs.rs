@@ -25,7 +25,7 @@ pub trait MpuBank {
     const CAPACITY: usize;
     fn enabled(&self) -> bool;
     fn read(&self, offset: u32) -> u32;
-    fn write(&mut self, offset: u32, value: u32) -> Result<(), &'static str>;
+    fn write(&mut self, offset: u32, value: u32) -> Result<Vec<(String, String)>, &'static str>;
     fn permits(
         &self,
         address: u32,
@@ -34,7 +34,7 @@ pub trait MpuBank {
         privileged: bool,
         negative_priority: bool,
     ) -> bool;
-    fn validate_restored(&self) -> Result<(), &'static str>;
+    fn validate(&self) -> Result<(), &'static str>;
 }
 
 impl<const N: usize> MpuBank for Pmsa<N> {
@@ -45,7 +45,7 @@ impl<const N: usize> MpuBank for Pmsa<N> {
     fn read(&self, offset: u32) -> u32 {
         self.read(offset)
     }
-    fn write(&mut self, offset: u32, value: u32) -> Result<(), &'static str> {
+    fn write(&mut self, offset: u32, value: u32) -> Result<Vec<(String, String)>, &'static str> {
         self.write(offset, value)
     }
     fn permits(
@@ -58,8 +58,8 @@ impl<const N: usize> MpuBank for Pmsa<N> {
     ) -> bool {
         self.permits(address, size, access, privileged, negative_priority)
     }
-    fn validate_restored(&self) -> Result<(), &'static str> {
-        self.validate_restored()
+    fn validate(&self) -> Result<(), &'static str> {
+        self.validate()
     }
 }
 
@@ -392,6 +392,8 @@ pub struct Scs<C: MainlineChip> {
     dwt_cycle_tick: u64,
     #[serde(skip)]
     unsupported: Option<&'static str>,
+    #[serde(skip)]
+    op_limits: Vec<(String, String)>,
     pendsv: bool,
     pendst: bool,
     nmi_pending: bool,
@@ -471,6 +473,7 @@ impl<C: MainlineChip> Scs<C> {
             dwt_cycle_base: 0,
             dwt_cycle_tick: 0,
             unsupported: None,
+            op_limits: Vec::new(),
             pendsv: false,
             pendst: false,
             nmi_pending: false,
@@ -723,6 +726,12 @@ impl<C: MainlineChip> Scs<C> {
     pub fn latch_vecttbl(&mut self) {
         self.hfsr |= 1 << 1;
     }
+    pub fn has_op_limits(&self) -> bool {
+        !self.op_limits.is_empty()
+    }
+    pub fn take_op_limits(&mut self) -> Vec<(String, String)> {
+        std::mem::take(&mut self.op_limits)
+    }
     /// Consume a pending deterministic unsupported-operation halt.
     pub fn take_unsupported(&mut self) -> Option<&'static str> {
         self.unsupported.take()
@@ -926,8 +935,9 @@ impl<C: MainlineChip> Scs<C> {
             0xd38 => self.fault_address = value,
             0xd3c => {}
             0xd90..=0xdb8 if C::MPU_REGIONS != 0 && offset & 3 == 0 => {
-                if let Err(reason) = self.core.mpu_mut().write(offset - 0xd90, value) {
-                    self.unsupported = Some(reason);
+                match self.core.mpu_mut().write(offset - 0xd90, value) {
+                    Ok(violations) => self.op_limits.extend(violations),
+                    Err(reason) => self.unsupported = Some(reason),
                 }
             }
             _ if self.core.write(offset, value) => {}

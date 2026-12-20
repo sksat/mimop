@@ -34,7 +34,7 @@ impl essiun_core::state::RestoreState for Stm32h743State {
         self.scs
             .mpu()
             .expect("H743 MPU")
-            .validate_restored()
+            .validate()
             .map_err(|reason| essiun_core::state::StateError::InvalidState(reason.into()))?;
         if (self.bus.power == crate::sleep::PowerState::Run) != self.sleep.kind.is_none() {
             return Err(essiun_core::state::StateError::InvalidState(

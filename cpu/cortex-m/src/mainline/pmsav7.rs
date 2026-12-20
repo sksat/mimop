@@ -21,9 +21,6 @@ impl Region {
         2u64 << ((self.attr >> 1) & 31)
     }
     fn validate(self) -> Result<(), &'static str> {
-        if self.attr & 1 == 0 {
-            return Ok(());
-        }
         if self.size() < 32 {
             return Err("unsupported MPU SIZE below 32 bytes");
         }
@@ -124,18 +121,23 @@ impl<const N: usize> Pmsa<N> {
     /// DDI 0403E B3.5 leaves selectors >= DREGION UNPREDICTABLE.
     /// Reject RNR and valid RBAR.REGION atomically so the SoC can halt
     /// at the offending store without aliasing another region.
-    pub fn write(&mut self, offset: u32, value: u32) -> Result<(), &'static str> {
+    pub fn write(
+        &mut self,
+        offset: u32,
+        value: u32,
+    ) -> Result<Vec<(String, String)>, &'static str> {
         let mut next = self.clone();
-        match offset {
+        let commit = match offset {
             4 => {
                 next.ctrl = value & 7;
-                next.validate()?;
+                true
             }
             8 => {
                 next.rnr = value & 255;
                 if next.rnr as usize >= N {
                     return Err("unsupported MPU RNR");
                 }
+                false
             }
             12 | 20 | 28 | 36 => {
                 if value & 16 != 0 {
@@ -146,35 +148,51 @@ impl<const N: usize> Pmsa<N> {
                     .get_mut(next.rnr as usize)
                     .ok_or("unsupported MPU RBAR.REGION")?;
                 r.base = value & !31;
+                false
             }
             16 | 24 | 32 | 40 => {
                 next.regions[self.rnr as usize].attr = value & ATTR;
-                next.validate()?;
+                true
             }
-            _ => return Ok(()),
+            _ => return Ok(Vec::new()),
+        };
+        let mut violations = Vec::new();
+        if commit {
+            next.validate_with(|i, r| {
+                if u64::from(r.base) & (r.size() - 1) != 0 {
+                    violations.push((
+                        "MPU region base not aligned to SIZE".to_owned(),
+                        format!("region {i} base {:#010x}, SIZE {} B", r.base, r.size()),
+                    ));
+                }
+            })?;
         }
         *self = next;
-        Ok(())
+        Ok(violations)
     }
     pub fn validate(&self) -> Result<(), &'static str> {
+        self.validate_with(|_, _| {})
+    }
+    fn validate_with(
+        &self,
+        mut enabled_region: impl FnMut(usize, Region),
+    ) -> Result<(), &'static str> {
         if self.rnr as usize >= N {
             return Err("unsupported MPU RNR");
         }
         if self.ctrl & !7 != 0 || self.ctrl & 3 == 2 {
             return Err("unsupported MPU CTRL (HFNMIENA requires ENABLE)");
         }
-        for r in self.regions {
+        for (i, r) in self.regions.into_iter().enumerate() {
             if r.base & 31 != 0 || r.attr & !ATTR != 0 {
                 return Err("invalid MPU reserved bits");
             }
-            if self.enabled() {
+            if self.enabled() && r.attr & 1 != 0 {
                 r.validate()?;
+                enabled_region(i, r);
             }
         }
         Ok(())
-    }
-    pub fn validate_restored(&self) -> Result<(), &'static str> {
-        self.validate()
     }
     pub fn permits(
         &self,

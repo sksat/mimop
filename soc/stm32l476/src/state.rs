@@ -40,7 +40,7 @@ impl essiun_core::state::RestoreState for Stm32l476State {
         self.scs
             .mpu()
             .expect("L476 MPU")
-            .validate_restored()
+            .validate()
             .map_err(|reason| essiun_core::state::StateError::InvalidState(reason.into()))?;
         self.bus.validate_restored()?;
         let n = self.scs.nvic.snapshot();

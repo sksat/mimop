@@ -538,8 +538,9 @@ impl<C: F4Chip> Stm32f4System<C> {
             }
             self.bus.finish_irq_sample(rearm);
         }
-        if self.bus.has_op_limits() {
-            let violations = self.bus.take_op_limits();
+        if self.bus.has_op_limits() || self.scs.has_op_limits() {
+            let mut violations = self.bus.take_op_limits();
+            violations.extend(self.scs.take_op_limits());
             self.op_limit_warnings.apply(
                 self.op_limit_policy,
                 violations,
@@ -1062,7 +1063,7 @@ impl<C: F4Chip> Stm32f4System<C> {
             )));
         }
         if let Some(mpu) = state.scs.mpu() {
-            mpu.validate_restored()
+            mpu.validate()
                 .map_err(|reason| essiun_core::state::StateError::InvalidState(reason.into()))?;
         }
         system::validate_monitor(&state.cpu)?;
