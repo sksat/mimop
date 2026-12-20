@@ -207,6 +207,8 @@ impl<'a> AssertContext for BoardAssertContext<'a> {
     }
 }
 
+/// Firmware must already be loaded. Fixture devices attach after load and before execution.
+///
 /// Honor the fixture's `run_until_tick` / `run_steps` fields by stepping
 /// the supplied board accordingly. Exactly one of the two fields must
 /// be set; otherwise the fixture is rejected with an error.
