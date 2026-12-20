@@ -84,6 +84,23 @@ fn g0_autoend_then_write_read() {
 
 fn write_read(auto: u32) {
     let mut bus = Bus::new();
+    transfer(&mut bus, auto);
+}
+
+#[test]
+fn host_address_and_scl_timeouts_do_not_interrupt_master() {
+    let mut bus = Bus::new();
+    let cr1 = bus.read(CR1);
+    bus.write(CR1, 0);
+    bus.write(TIMEOUTR, 0x8010_8123);
+    bus.write(CR1, cr1 | CR1_SMBHEN);
+    assert_eq!(bus.read(TIMEOUTR), 0x8010_8123);
+    assert_eq!(bus.controller.unsupported(), None);
+    transfer(&mut bus, CR2_AUTOEND);
+    assert_eq!(bus.read(ISR) & ISR_TIMEOUT, 0);
+}
+
+fn transfer(bus: &mut Bus, auto: u32) {
     bus.start(auto, 3);
     for value in [5, 42, 43] {
         bus.send(value);
@@ -143,7 +160,7 @@ fn nack_zero_length_and_unsupported() {
     assert!(!bus.controller.irq_line());
     bus.start(CR2_AUTOEND, 0);
     bus.stopped();
-    for bit in [CR1_SBC, CR1_GCEN, CR1_SMBHEN, CR1_SMBDEN, CR1_PECEN] {
+    for bit in [CR1_SBC, CR1_GCEN, CR1_SMBDEN, CR1_PECEN] {
         bus.controller.reset();
         bus.write(CR1, bit);
         assert!(bus.controller.unsupported().is_some());

@@ -386,6 +386,9 @@ impl I2cV2 {
             OAR1 => self.oar1 = update(self.oar1),
             OAR2 => self.oar2 = update(self.oar2),
             TIMINGR => self.timing = update(self.timing),
+            // RM0433 I2C_TIMEOUTR: peers never stretch SCL, so neither low
+            // timeout A nor cumulative stretch timeout B (TEXTEN) can expire.
+            // Bus-idle timing (TIDLE=1) is not simulated.
             TIMEOUTR => self.timeout = update(self.timeout),
             ICR => self.isr &= !update(0),
             ISR => {
@@ -424,11 +427,12 @@ impl I2cV2 {
         self.ev_irq_line() || self.er_irq_line()
     }
     pub fn unsupported(&self) -> Option<&'static str> {
+        // SMBHEN only matches the host address as a slave. There is no external master.
         if self.invalid_start {
             Some("I2C START without CR1_PE")
         } else if self.cr2 & CR2_ADD10 != 0 {
             Some("I2C ten-bit address")
-        } else if self.cr1 & (CR1_SBC | CR1_GCEN | CR1_SMBHEN | CR1_SMBDEN | CR1_PECEN) != 0 {
+        } else if self.cr1 & (CR1_SBC | CR1_GCEN | CR1_SMBDEN | CR1_PECEN) != 0 {
             Some("I2C slave, general call, SMBus or PEC")
         } else {
             None
