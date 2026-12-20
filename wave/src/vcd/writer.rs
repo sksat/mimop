@@ -39,11 +39,59 @@ impl Timescale {
             exact: false,
         })
     }
-    fn timestamp(self, tick: u64, hz: u64) -> io::Result<u64> {
-        let denom = u128::from(hz) * self.fs;
-        let n = u128::from(tick) * 1_000_000_000_000_000u128;
-        u64::try_from(n / denom)
-            .map_err(|_| io::Error::new(io::ErrorKind::InvalidInput, "VCD timestamp overflow"))
+    fn units_per_second(self) -> u128 {
+        1_000_000_000_000_000 / self.fs
+    }
+}
+
+// Keep the fractional VCD unit across segments so only emitted stamps truncate.
+#[derive(Clone, Copy)]
+struct Elapsed {
+    whole: u64,
+    remainder: u128,
+    denominator: u128,
+}
+
+impl Elapsed {
+    const ZERO: Self = Self {
+        whole: 0,
+        remainder: 0,
+        denominator: 1,
+    };
+
+    fn advance(self, ticks: u64, hz: u64, scale: Timescale) -> io::Result<Self> {
+        let overflow = || io::Error::new(io::ErrorKind::InvalidInput, "VCD timestamp overflow");
+        let units = u128::from(ticks) * scale.units_per_second();
+        let hz = u128::from(hz);
+        let mut whole = u128::from(self.whole) + units / hz;
+        let mut remainder = self.remainder;
+        let mut denominator = self.denominator;
+        if !units.is_multiple_of(hz) {
+            let (mut a, mut b) = (denominator, hz);
+            while b != 0 {
+                (a, b) = (b, a % b);
+            }
+            let factor = hz / a;
+            let added = (units % hz)
+                .checked_mul(denominator / a)
+                .ok_or_else(overflow)?;
+            denominator = denominator.checked_mul(factor).ok_or_else(overflow)?;
+            remainder *= factor;
+            if remainder >= denominator - added {
+                whole += 1;
+                remainder -= denominator - added;
+            } else {
+                remainder += added;
+            }
+            if remainder == 0 {
+                denominator = 1;
+            }
+        }
+        Ok(Self {
+            whole: whole.try_into().map_err(|_| overflow())?,
+            remainder,
+            denominator,
+        })
     }
 }
 fn code(mut n: usize) -> String {
@@ -68,6 +116,9 @@ fn value_char(v: Value) -> char {
 pub struct VcdWriter<W: Write> {
     out: W,
     hz: u64,
+    segment_tick: u64,
+    elapsed: Elapsed,
+    quantised: bool,
     scale: Timescale,
     ids: Vec<String>,
     last: Vec<Value>,
@@ -128,6 +179,9 @@ impl<W: Write> VcdWriter<W> {
         Ok(Self {
             out,
             hz,
+            segment_tick: 0,
+            elapsed: Elapsed::ZERO,
+            quantised: !scale.exact,
             scale,
             ids,
             last: Vec::new(),
@@ -136,6 +190,39 @@ impl<W: Write> VcdWriter<W> {
             last_stamp: None,
         })
     }
+    pub(crate) fn clock_hz(&self) -> u64 {
+        self.hz
+    }
+
+    fn elapsed_at(&self, tick: u64) -> io::Result<Elapsed> {
+        let delta = tick.checked_sub(self.segment_tick).ok_or_else(|| {
+            io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "tick precedes VCD clock segment",
+            )
+        })?;
+        self.elapsed.advance(delta, self.hz, self.scale)
+    }
+
+    /// Returns true on the first switch requiring quantisation at the fixed timescale.
+    pub fn set_clock(&mut self, tick: u64, hz: u64) -> io::Result<bool> {
+        if hz == 0 || tick < self.last_tick {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "invalid VCD clock change",
+            ));
+        }
+        if hz == self.hz {
+            return Ok(false);
+        }
+        self.elapsed = self.elapsed_at(tick)?;
+        self.segment_tick = tick;
+        self.hz = hz;
+        let warn = !self.quantised && !self.scale.units_per_second().is_multiple_of(u128::from(hz));
+        self.quantised |= warn;
+        Ok(warn)
+    }
+
     pub fn begin(&mut self, initial: &[Value]) -> io::Result<()> {
         if self.begun || initial.len() != self.ids.len() {
             return Err(io::Error::new(
@@ -164,7 +251,7 @@ impl<W: Write> VcdWriter<W> {
         if self.last[index] == value {
             return Ok(());
         }
-        let stamp = self.scale.timestamp(tick, self.hz)?;
+        let stamp = self.elapsed_at(tick)?.whole;
         if self.last_stamp != Some(stamp) {
             writeln!(self.out, "#{stamp}")?;
             self.last_stamp = Some(stamp)
@@ -180,7 +267,7 @@ impl<W: Write> VcdWriter<W> {
                 "invalid final tick",
             ));
         }
-        let stamp = self.scale.timestamp(final_tick, self.hz)?;
+        let stamp = self.elapsed_at(final_tick)?.whole;
         if self.last_stamp != Some(stamp) {
             writeln!(self.out, "#{stamp}")?;
             self.last_stamp = Some(stamp)
@@ -193,6 +280,45 @@ impl<W: Write> VcdWriter<W> {
 mod tests {
     use super::*;
     use crate::signal::{SignalKind, Value};
+    fn recording(hz: u64) -> VcdWriter<Vec<u8>> {
+        let mut w = VcdWriter::new(Vec::new(), "board", hz, &[SignalKind::In(0)], &[]).unwrap();
+        w.begin(&[Value::V0]).unwrap();
+        w
+    }
+
+    #[test]
+    fn pll_switch_preserves_elapsed_time() {
+        let mut w = recording(64_000_000);
+        w.set_clock(64, 400_000_000).unwrap();
+        w.change(464, 0, Value::V1).unwrap();
+        assert_eq!(w.last_stamp, Some(2_000_000));
+        w.finish(864).unwrap();
+        assert_eq!(w.last_stamp, Some(3_000_000));
+    }
+
+    #[test]
+    fn alternating_clocks_preserve_fractional_ticks() {
+        let mut w = recording(1_000_000);
+        for i in 0..1000 {
+            w.set_clock(2 * i, 3_000_000).unwrap();
+            w.set_clock(2 * i + 1, 6_000_000).unwrap();
+        }
+        w.finish(2000).unwrap();
+        assert_eq!(w.last_stamp, Some(500));
+    }
+
+    #[test]
+    fn inexact_clock_keeps_timestamps_monotonic() {
+        let mut w = recording(1_000_000);
+        w.change(10, 0, Value::V1).unwrap();
+        w.set_clock(10, 3_000_000).unwrap();
+        for tick in 11..=20 {
+            w.change(tick, 0, if tick % 2 == 0 { Value::V1 } else { Value::V0 })
+                .unwrap();
+            assert_eq!(w.last_stamp, Some(10 + (tick - 10) / 3));
+        }
+    }
+
     #[test]
     fn writes_initial_values_and_single_timestamp() {
         let mut out = Vec::new();
@@ -231,7 +357,7 @@ mod more_tests {
         ] {
             let scale = Timescale::for_clock(hz).unwrap();
             for tick in 0..10_000 {
-                let stamp = scale.timestamp(tick, hz).unwrap();
+                let stamp = Elapsed::ZERO.advance(tick, hz, scale).unwrap().whole;
                 assert_eq!(
                     crate::time::fs_to_tick_ceil(u128::from(stamp) * scale.fs, hz).unwrap(),
                     tick,

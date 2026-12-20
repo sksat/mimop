@@ -299,7 +299,19 @@ impl<'a> Session<'a> {
         board: &B,
     ) -> Result<(), String> {
         if let (Some(recorder), Some(writer)) = (self.recorder.as_mut(), self.writer.as_mut()) {
-            recorder.sample(board.current_tick().0, &Self::sample(board), writer)?;
+            let tick = board.current_tick().0;
+            let hz = board.sys_clk_hz();
+            if hz != writer.clock_hz() {
+                // Queued UART edges can predate the boundary that changed HCLK.
+                recorder.flush_until(tick, writer)?;
+                if writer.set_clock(tick, hz).map_err(|e| e.to_string())? {
+                    self.warnings.push(
+                        "VCD timestamps quantised to the initial timescale after clock change"
+                            .into(),
+                    );
+                }
+            }
+            recorder.sample(tick, &Self::sample(board), writer)?;
         }
         Ok(())
     }
@@ -447,6 +459,7 @@ mod tests {
     use std::cell::Cell;
 
     struct Fake {
+        hz: u64,
         tick: u64,
         resets: Vec<u64>,
         drive: GpioDrive,
@@ -523,7 +536,7 @@ mod tests {
             Tick(self.tick)
         }
         fn sys_clk_hz(&self) -> u64 {
-            1_000_000
+            self.hz
         }
         fn drain_uart_tx(&mut self, _: u8) -> Vec<u8> {
             std::mem::take(&mut self.tx)
@@ -553,6 +566,7 @@ mod tests {
     }
     fn board(halt: u64) -> Fake {
         Fake {
+            hz: 1_000_000,
             tick: 0,
             resets: Vec::new(),
             drive: GpioDrive::default(),
@@ -884,6 +898,30 @@ mod tests {
         );
         assert_eq!(vcd, vcd2);
     }
+    #[test]
+    fn recording_tracks_clock_changes_without_signal_edges() {
+        let mut vcd = Vec::new();
+        let mut b = board(100);
+        let mut s = Session::new(SessionOptions::default());
+        s.start_recording(&mut b, &mut vcd, vec![SignalKind::In(0)])
+            .unwrap();
+        for (tick, hz) in [(1, 3_000_000), (4, 6_000_000), (10, 6_000_000)] {
+            b.tick = tick;
+            b.hz = hz;
+            s.record_sample(&b).unwrap();
+        }
+        let report = s.finish(&mut b).unwrap();
+        assert!(vcd.ends_with(b"#3\n"));
+        assert_eq!(
+            report
+                .warnings
+                .iter()
+                .filter(|w| w.contains("quantised"))
+                .count(),
+            1
+        );
+    }
+
     #[test]
     fn initial_boundary_is_sampled_once() {
         let mut vcd = Vec::new();
