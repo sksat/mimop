@@ -66,25 +66,16 @@ impl Stm32h743Bus {
         if let Some(t) = self.deadline.get() {
             return t;
         }
-        if self.power == PowerState::StopRunD3 {
-            let t = [
-                self.usart[UsartId::Lpuart1 as usize].next_event(),
-                self.links.spi[SpiId::Spi6 as usize].next_event(),
-                self.links.i2c[I2cId::I2c4 as usize].next_event(),
-            ]
-            .into_iter()
-            .flatten()
-            .min();
-            self.deadline.set(Some(t));
-            return t;
-        }
-        if self.power == PowerState::Stop {
-            let t = self
+        if matches!(self.power, PowerState::Stop | PowerState::StopRunD3) {
+            let mut t = self
                 .usart
                 .iter()
                 .filter(|u| u.stop_mode())
                 .filter_map(Usart::next_event)
                 .min();
+            if self.power == PowerState::StopRunD3 {
+                t = t.into_iter().chain(self.d3_peripheral_deadline()).min();
+            }
             self.deadline.set(Some(t));
             return t;
         }

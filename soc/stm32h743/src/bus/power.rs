@@ -100,15 +100,19 @@ impl Stm32h743Bus {
         delta
     }
 
-    fn d3_next_event(&self) -> Option<Tick> {
-        let peripheral = [
+    pub(super) fn d3_peripheral_deadline(&self) -> Option<Tick> {
+        [
             self.usart[UsartId::Lpuart1 as usize].next_event(),
             self.links.spi[SpiId::Spi6 as usize].next_event(),
             self.links.i2c[I2cId::I2c4 as usize].next_event(),
         ]
         .into_iter()
         .flatten()
-        .min();
+        .min()
+    }
+
+    fn d3_next_event(&self) -> Option<Tick> {
+        let peripheral = self.d3_peripheral_deadline();
         let dma = self.bdma_due().then_some(self.now);
         [peripheral, dma].into_iter().flatten().min()
     }

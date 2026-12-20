@@ -382,7 +382,9 @@ impl Stm32h743Bus {
 
     pub(crate) fn usart_irq(&self, id: UsartId) -> bool {
         self.rcc.usart_enabled(id)
-            && if self.power == PowerState::Stop {
+            && if self.power == PowerState::Stop
+                || (self.power == PowerState::StopRunD3 && self.usart(id).stop_mode())
+            {
                 self.usart(id).wake_irq()
             } else {
                 self.usart(id).irq_line()

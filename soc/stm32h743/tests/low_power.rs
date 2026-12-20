@@ -348,6 +348,31 @@ fn assert_systems_same(a: &mut System, b: &mut System) {
 }
 
 #[test]
+fn run_d3_stop_usart3_wakes_at_wire_start() {
+    use essiun_stm32h743::usart::UsartId::Usart3;
+
+    let mut step = stop(false);
+    let mut run = stop(false);
+    for s in [&mut step, &mut run] {
+        configure_usart3_uesm(s);
+        s.cpu_write32(PWR_CPUCR, PWR_CPUCR_RUN_D3).unwrap();
+        s.run_until(Tick(100));
+        assert_eq!(s.snapshot().power, PowerState::StopRunD3);
+        assert!(s.push_rx(Usart3, 0xbe, Tick(200)));
+    }
+    run_step_to(&mut step, 199);
+    assert_eq!(step.snapshot().power, PowerState::StopRunD3);
+    run_step_to(&mut step, 200);
+    assert_eq!(step.cpu().exception_number, (16 + Usart3.irq()) as u16);
+    assert_eq!(step.snapshot().power, PowerState::Run);
+
+    // A limit beyond wire start exposes a missed wake deadline.
+    run_step_to(&mut step, 210);
+    run.run_until(Tick(210));
+    assert_systems_same(&mut step, &mut run);
+}
+
+#[test]
 fn stop_wake_paths_match_step_one_and_run_until() {
     use essiun_stm32h743::usart::UsartId::{Lpuart1, Usart3};
 
