@@ -387,8 +387,10 @@ silicon yet (hardware-in-the-loop testing is planned).
   USB and its packet buffer, CAN1, BKP, RTC, IWDG, WWDG and CRC.
   Lenient MMIO treats these as registers without side effects. System memory
   and option bytes remain unmapped in both modes.
-- Unsupported configurations halt with a reason and PC. These include PLL
-  output above 72 MHz, PCLK1 above 36 MHz, insufficient flash latency,
+- Operating-limit violations (PLL output above 72 MHz, PCLK1 above 36 MHz,
+  insufficient flash latency) print one warning per kind and keep running
+  at the configured clock; `--op-limits strict` halts on them instead.
+- Unsupported configurations halt with a reason and PC. These include
   flash programming or erase requests, reserved GPIO input modes, reserved
   USART3 remap or SWJ settings, conflicting AF drivers, AIRCR debug reset,
   CCR.BFHFNMIGN=1 and SLEEPDEEP on sleep entry. Direct flash array writes
@@ -673,6 +675,70 @@ include the current scenario source; opening a link fills the editor but never
 starts the scenario or firmware automatically.
 See [DESIGN.md §11.7](DESIGN.md#117-シナリオ-typescript) and
 [the scenarios](examples/scenarios/).
+
+## Zephyr
+
+Stock [Zephyr](https://zephyrproject.org/) v4.5.1 runs unmodified on every
+Arm board. Zephyr and the modules the boards need are git submodules
+(`third_party/zephyr`, `third_party/zephyr-modules`) pinned to the release
+and to the revisions its `west.yml` names, and its samples and ztest suites
+are essiun test cases (`cli/tests/zephyr/cases.toml`, DESIGN.md "Zephyr test
+layer"). Operating-limit warnings that stock Zephyr triggers on
+Nucleo-F411RE, Nucleo-H743ZI2 and Blue Pill are expected; they do not stop
+the run.
+
+```sh
+eval "$(scripts/zephyr-sdk.sh)"                  # Zephyr SDK 1.0.1, SHA-256 checked
+python3 -m venv /tmp/zv && /tmp/zv/bin/pip install -r scripts/zephyr-requirements.txt
+git submodule update --init third_party/zephyr third_party/zephyr-modules
+ESSIUN_ZEPHYR_PYTHON=/tmp/zv/bin/python cargo test --release -p essiun --test zephyr
+ESSIUN_ZEPHYR_CASES=hello_world,blinky cargo test --release -p essiun --test zephyr   # a subset
+```
+
+Push and pull-request CI runs `hello_world` and `kernel.semaphore` on every
+board; `.github/workflows/zephyr-full.yml` runs the whole matrix nightly
+and on demand.
+
+Results of the full matrix (6 samples: hello_world, blinky with the LED pin
+checked, synchronization, philosophers, echo_bot, minimal; 22 ztest
+suites from `tests/kernel`, `tests/arch/arm` and `tests/drivers`). "Known
+failure" entries must fail with the documented signature; a fix that makes
+one pass fails the test until the entry is removed.
+
+| Board (`--board`) | Zephyr board | Samples | ztest suites passing | Known failure | Not applicable |
+|---|---|---|---|---|---|
+| `pico` | `rpi_pico` | 6/6 | 20 | `gpio_api_1pin` (interrupt callback counts) | `fpu_sharing` (no FPU) |
+| `xiao-rp2040` | `xiao_rp2040` | 6/6 | 20 | `gpio_api_1pin` (interrupt callback counts) | `fpu_sharing` (no FPU) |
+| `pico2` | `rpi_pico2/rp2350a/m33` | 6/6 | 21 | `gpio_api_1pin` (interrupt callback counts) | |
+| `xiao-rp2350` | `xiao_rp2350/rp2350a/m33` | 6/6 | 21 | `gpio_api_1pin` (interrupt callback counts) | |
+| `nucleo-f411re` | `nucleo_f411re` | 6/6 | 22 | | |
+| `nucleo-f446re` | `nucleo_f446re` | 6/6 | 22 | | |
+| `nucleo-g071rb` | `nucleo_g071rb` | 6/6 | 21 | | `fpu_sharing` (no FPU) |
+| `nucleo-l476rg` | `nucleo_l476rg` | 6/6 | 22 | | |
+| `nucleo-h743zi2` | `nucleo_h743zi` | 6/6 | 22 | | |
+| `blue-pill` | `stm32_min_dev@blue` | 6/6 | 16 | `arm_interrupt` (IRQ 40 has the EXTI ISR, also on silicon), `gpio_api_1pin` (PC13 open-drain readback) | `common`, `mutex`, `workq` (do not fit 20 KiB SRAM), `fpu_sharing` (no FPU) |
+
+Footprint of the images the test layer builds (bytes, FLASH = text + data,
+RAM = data + bss, from `arm-zephyr-eabi-size`; Zephyr SDK 1.0.1 GCC):
+
+| Zephyr board | minimal | hello_world | philosophers | kernel.semaphore |
+|---|---|---|---|---|
+| `rpi_pico` | 16816 / 4010 | 16956 / 4010 | 20012 / 17674 | 42920 / 13587 |
+| `xiao_rp2040` | 16020 / 3990 | 16164 / 3990 | 19220 / 17654 | 42056 / 13567 |
+| `rpi_pico2/rp2350a/m33` | 17676 / 4074 | 17828 / 4074 | 20800 / 17738 | 43428 / 13875 |
+| `xiao_rp2350/rp2350a/m33` | 21396 / 4230 | 21548 / 4230 | 23076 / 17894 | 48572 / 14031 |
+| `nucleo_f411re` | 16160 / 4423 | 16316 / 4423 | 19276 / 18495 | 85158 / 33480 |
+| `nucleo_f446re` | 16856 / 4427 | 17012 / 4427 | 19972 / 18499 | 86098 / 33484 |
+| `nucleo_g071rb` | 13692 / 4114 | 13844 / 4114 | 17272 / 17778 | 40716 / 13691 |
+| `nucleo_l476rg` | 16324 / 4431 | 16480 / 4431 | 20200 / 18503 | 86210 / 33488 |
+| `nucleo_h743zi` | 19080 / 20835 | 19236 / 20835 | 22236 / 34907 | 89662 / 49892 |
+| `stm32_min_dev@blue` | 14572 / 4194 | 14732 / 4194 | 18448 / 17858 | 42116 / 13771 |
+
+The `minimal` case builds `samples/basic/minimal` with the board's default
+console and `CONFIG_BOOT_BANNER=n`, so it stays close to `hello_world`.
+The suite sets `CONFIG_TEST_USERSPACE=y`, which turns on userspace where
+the board's Zephyr port supports it (the F4, L4 and H7 boards here), so
+those `kernel.semaphore` images are larger.
 
 ## Running on-target tests with `cargo test` (semihosting)
 
