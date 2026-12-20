@@ -179,7 +179,11 @@ silicon yet (hardware-in-the-loop testing is planned).
   modelled). SPI1–5 and I2C1–3 run as seven-bit masters with DMA and
   interrupts; test and host code attach SPI/I2C device models
   (`attach_spi_device`, `attach_i2c_device`) directly to an instance, with
-  an optional GPIO chip select. LD2 is PA5, B1 is PC13 on EXTI15_10, and
+  an optional GPIO chip select (on every STM32 board, a floating or
+  analog-mode chip-select pin counts as deselected, as a board pull-up would
+  make it). Timer update and capture/compare events can request DMA, and
+  timer TRGO, capture/compare and EXTI11 can trigger regular ADC
+  conversions. LD2 is PA5, B1 is PC13 on EXTI15_10, and
   virtual COM is USART2 on PA2/PA3. WFI/WFE sleep fast-forwards to events;
   FreeRTOS ARM_CM4F runs in an E2E test. `run_until` fast-forwards
   status-register polling loops (TIM, ADC SR, SysTick, USART, RCC, PWR,
@@ -187,9 +191,10 @@ silicon yet (hardware-in-the-loop testing is planned).
 - Limitations: SLEEPDEEP (Stop/Standby), CCR.BFHFNMIGN and STKALIGN=0 halt.
   MPU and debug registers halt as unmodelled, except DEMCR.TRCENA and the
   DWT CYCCNT cycle counter used by RTIC monotonics. DMA FIFO packing, bursts,
-  peripheral flow control and TIM DMA requests halt as unsupported. ADC
-  injected group (including automatic/discontinuous injected conversion),
-  external triggers and simultaneous discontinuous and continuous modes
+  peripheral flow control, timer TRIG/COM DMA requests and DMAR bursts halt
+  as unsupported. ADC
+  injected group (including automatic/discontinuous injected conversion and
+  injected external triggers) and simultaneous discontinuous and continuous modes
   halt. TIM down-counting/center-aligned, slave/master
   modes, complementary outputs, break enable, commutation preload, output
   compare clear, TI1S XOR, TRC capture, input remap/filter, reserved input
@@ -260,15 +265,20 @@ silicon yet (hardware-in-the-loop testing is planned).
   optional GPIO chip select; with SSOE set, the SPI drives that pad as
   hardware NSS. Unmodified stm32h7xx-hal `spi`, `spi-dma`,
   `spi_hardware_cs`, `spi_send_frames` and `i2c` examples run in board
-  tests; `i2c4_bdma` stops at its SLEEPDEEP WFI because Stop is not
-  modelled. SPI slave, I2S, CRC, half-duplex, receive-only and TI modes,
+  tests. With I2C4_EV masked, `i2c4_bdma` finishes its I2C4 BDMA read while
+  the CPU is stopped with `RUN_D3` set. SPI slave, I2S, CRC, half-duplex, receive-only and TI modes,
   and I2C 10-bit addressing, SMBus, PEC and general call halt as
   unsupported.
 - FPv5-D16 executes single-precision instructions and bit-exact
   double-precision arithmetic. The 16-region PMSAv7 MPU raises MemManage
   faults on access violations. Memory is always coherent, so missing DMA
   buffer cache maintenance can go undetected.
-- Timer DMA, DMAMUX synchronization and request generators, DMA1/2 bursts
+- SLEEPDEEP enters system Stop or Standby according to PWR_CPUCR. GPIO EXTI,
+  and USART/LPUART receivers with UESM and an HSI, CSI or LSE kernel clock,
+  wake Stop. With `RUN_D3` set, I2C4, SPI6, LPUART1 and BDMA keep running
+  while the CPU is stopped. WKUP pins wake Standby through a reset. Mixed
+  domain standby and Stop with I2C wakeup (WUPEN) halt as unsupported.
+- Timer TRIG/COM DMA requests, DMAMUX synchronization and request generators, DMA1/2 bursts
   and FIFO packing, LPTIM, HRTIM, ADC and RTC remain unsupported.
   So do RNG interrupts and error detection, flash writes and erases,
   option byte changes and rev Y silicon.
@@ -304,7 +314,7 @@ silicon yet (hardware-in-the-loop testing is planned).
 - Limitations: no poll fast-forward yet. RTC, watchdogs, CRC, LPTIM, UCPD,
   COMP, DAC, USART3/4 and the other blocks halt as unimplemented; MPU
   enable, SLEEPDEEP/SLEEPONEXIT, DMAMUX synchronization and request
-  generators, timer DMA requests, non-PCLK USART/timer kernel clocks and the
+  generators, timer TRIG/COM DMA requests, non-PCLK USART/timer kernel clocks and the
   USART synchronous/smartcard/IrDA/LIN/RS485/auto-baud modes halt as
   unsupported.
 
@@ -344,7 +354,7 @@ silicon yet (hardware-in-the-loop testing is planned).
 - TIM1–4 support 16-bit up-counting, update and compare interrupts, PWM
   and input capture on AFIO-remapped pins. TIM1 also supports repetition
   and main output control. Down-counting, center alignment, slave mode,
-  master triggers, timer DMA requests, complementary outputs, break input,
+  timer TRIG/COM DMA requests, complementary outputs, break input,
   commutation preload, OCxCE, TI1S, TRC and input filters halt as unsupported.
 - DMA1 supports seven channels, memory copies, normal and circular USART1–3
   TX/RX transfers, and half-transfer, completion and error interrupts.
@@ -357,7 +367,9 @@ silicon yet (hardware-in-the-loop testing is planned).
   with the pad in analog mode. ADC1 also has fixed temperature and VREFINT
   inputs. Software, timer capture/compare and EXTI11/15 can trigger conversions.
   DISCEN works for single regular conversions with SCAN and CONT clear.
-  Dual mode, other discontinuous modes, timer TRGO, JAUTO with JEXTTRIG, channels
+  TIM3 TRGO can also trigger regular conversions, and timer update and
+  capture/compare events can request DMA.
+  Dual mode, other discontinuous modes, JAUTO with JEXTTRIG, channels
   above 17 and conversions above 14 MHz ADCCLK halt as unsupported. Changing
   an active sequence or ADC divider mid-conversion, changing the divider
   during calibration and overlapping or interrupting calibration also halt.

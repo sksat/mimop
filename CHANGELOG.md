@@ -31,7 +31,7 @@ All crates in the workspace share one version and are released together.
 - `essiun-peripheral-ip` gains `spi_device` (`SpiPort`; loopback, echo, register file and W25Q NOR models) and `i2c_device` (`I2cPort`; 24Cxx EEPROM and register file models). The models are serializable, so attached devices are saved with the emulator state.
 - STM32F411/F446/F103/G071/L476 SoCs and their boards gain `attach_spi_device(id, model, cs)`, `attach_i2c_device(id, model)`, `spi_port(id)` and `i2c_port(id)`. Devices connect directly to an instance without checking AF pads. An optional GPIO pin acts as an active-low SPI chip select. Attach devices after `load_elf`; MCU resets keep them.
 - The instruction-count gate gains `spi_loop` and `i2c_loop` workloads on STM32F411 (SPI/I2C v1) and STM32G071 (SPI/I2C v2).
-- SPI1–6 and I2C1–4 on STM32H743 and Nucleo-H743ZI2, with kernel clock selection (SPI123SEL, SPI45SEL, SPI6SEL, I2C123SEL, I2C4SEL), DMA1/2 requests through DMAMUX1, SPI6/I2C4 requests through DMAMUX2 and BDMA, and EV/ER interrupts. Previously these blocks halted in strict MMIO. `essiun-st-ip` gains `spi_v3`, the H7 SPI generation: TSIZE and endless transfers with CSTART/CSUSP/EOT/TXTF/TXC, FTHLV packets, frames of 4–32 bits (4–16 on SPI4–6), 16- or 8-byte FIFOs and MASRX. SPI v1/v2 share its frame timing and byte packing. With CFG2.SSOE, the SPI drives its NSS pads and selects devices attached with a chip select on that pad. Slave, receive-only, half-duplex, CRC, TI mode, TSER reload and I2S halt as unsupported. Devices with a 17–32-bit frame see two exchanges. RCC_D3AMR is stored. H743 Stop is not modelled, so the stm32h7xx-hal `i2c4_bdma` example halts at its SLEEPDEEP WFI.
+- SPI1–6 and I2C1–4 on STM32H743 and Nucleo-H743ZI2, with kernel clock selection (SPI123SEL, SPI45SEL, SPI6SEL, I2C123SEL, I2C4SEL), DMA1/2 requests through DMAMUX1, SPI6/I2C4 requests through DMAMUX2 and BDMA, and EV/ER interrupts. Previously these blocks halted in strict MMIO. `essiun-st-ip` gains `spi_v3`, the H7 SPI generation: TSIZE and endless transfers with CSTART/CSUSP/EOT/TXTF/TXC, FTHLV packets, frames of 4–32 bits (4–16 on SPI4–6), 16- or 8-byte FIFOs and MASRX. SPI v1/v2 share its frame timing and byte packing. With CFG2.SSOE, the SPI drives its NSS pads and selects devices attached with a chip select on that pad. Slave, receive-only, half-duplex, CRC, TI mode, TSER reload and I2S halt as unsupported. Devices with a 17–32-bit frame see two exchanges. RCC_D3AMR is stored.
 - The STM32H743 attach API matches the other STM32 SoCs (`attach_spi_device`, `attach_i2c_device`, `spi_port`, `i2c_port`), and the instruction-count gate gains STM32H743 `spi_loop` and `i2c_loop`. DMA1/2 LISR/HISR, SPI SR and I2C ISR polls are fast-forwarded.
 - STM32F103C8 (Cortex-M3) and Blue Pill support in the CLI (`--board blue-pill`), web bindings and scenarios (`"blue-pill"`), with 72 MHz PLL operation, GPIO/AFIO, EXTI, USART1–3 and SysTick.
 - Deterministic one-shot SRAM, watchdog, UART RX line-error, and RP DMA bus-error fault requests in input scripts and Rust/TypeScript scenarios, with applied-tick recording for replay (`essiun faults --board` lists what each board accepts).
@@ -77,6 +77,10 @@ All crates in the workspace share one version and are released together.
   SoC crates (USART v1, MODER-type GPIO, timers, stream DMA). The engines are
   generic over an instance trait (`TimInstance`, `GpioPortInstance`) whose
   static capability table the SoC crate supplies.
+- STM32H743 low-power modes: SLEEPDEEP enters system Stop or Standby according to PWR_CPUCR instead of halting. GPIO EXTI wakes Stop, and so do USART/LPUART receivers with UESM and an HSI, CSI or LSE kernel clock. On exit, Stop sets STOPF and selects HSI or CSI per RCC_CFGR.STOPWUCK. Standby resets through the WKUP pins and keeps the SBF and WKUPF flags. With PWR_CPUCR.RUN_D3 set, I2C4, SPI6, LPUART1 and BDMA keep running while the CPU is stopped, so the stm32h7xx-hal `i2c4_bdma` example finishes its I2C4 BDMA read when I2C4_EV is masked. Mixed domain standby, Standby with WKUPF pending, UESM with other kernel clocks and Stop with I2C WUPEN halt as unsupported.
+- Timer update and capture/compare DMA requests (DIER.UDE, CC1DE–CC4DE) on STM32F411, STM32F446, STM32F103, STM32G071 and STM32H743, as on the STM32L476. Requests use the RM request tables or DMAMUX ids. Timer TRIG/COM requests and DMAR bursts still halt.
+- Timer master mode (CR2.MMS TRGO) and regular ADC external triggers (EXTEN/EXTSEL) from timer TRGO, capture/compare and EXTI11 on STM32F411, STM32F446, STM32G071 and STM32L476. STM32F103 gains its TIM3_TRGO selection. Injected external triggers and TRGO2 still halt.
+- Board E2E firmware on all six STM32 boards drives PWM duty tables through timer update DMA and runs TRGO-triggered ADC scans with circular DMA; Nucleo-H743ZI2 adds a Stop/EXTI wake firmware, and Nucleo-F411RE runs the upstream embassy `ws2812_pwm` example. The instruction-count gate gains STM32F411 `tim_dma_pwm` and `adc_scan_trgo` and STM32H743 `stop_wake`.
 
 ### Changed
 
@@ -91,6 +95,11 @@ All crates in the workspace share one version and are released together.
   working. Breaking: `TimCapabilities` no longer has `apb2` (use
   `TimId::apb2()`) and gains per-register implemented masks and the OR TI
   remap, so code that builds it with a struct literal must add the new fields.
+- Saved states include pending timer DMA requests and the H743 low-power state, so earlier states are rejected. Schema versions change from 3 to 4 for STM32F411 and Nucleo-F411RE, from 2 to 3 for Nucleo-F446RE, from 6 to 7 for STM32F103 and Blue Pill, from 2 to 3 for STM32G071 and Nucleo-G071RB, and from 5 to 6 for STM32H743 and Nucleo-H743ZI2.
+
+### Fixed
+
+- SPI chip selects on STM32F411, STM32F446, STM32G071, STM32L476 and STM32H743 treated a floating or analog-mode CS pin as low, so a device attached with a chip select stayed selected. All STM32 SoCs now resolve a chip select from output drive, then external input, then internal pull, and a floating pin counts as high (deselected), as a board pull-up would make it. STM32F103 already behaved this way.
 
 ## [0.1.0] - Unreleased
 
