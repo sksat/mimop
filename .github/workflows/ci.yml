@@ -339,6 +339,11 @@ jobs:
     with:
       smoke: true
 
+  tock:
+    uses: ./.github/workflows/tock-hubris.yml
+    with:
+      smoke: true
+
   # Measures host Callgrind Ir per actual emulated tick across warmed-up firmware.
   # Hosted runners expose no PMU (actions/runner-images#4974), so Callgrind
   # provides repeatable counts. Failures print an actionable report and upload
