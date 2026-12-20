@@ -473,9 +473,6 @@ impl Stm32h743Bus {
             m::RCC_BASE if self.rcc.read(offset).is_some() => Target::Rcc,
             m::PWR_BASE if self.pwr.read(offset).is_some() => Target::Pwr,
             m::FLASH_INTERFACE_BASE if self.flash_if.read(offset).is_some() => Target::Flash,
-            0x5100_0000..=0x510f_ffff => Target::Axi(
-                crate::axi::decode(address - 0x5100_0000).ok_or(BusError::Unmapped { address })?,
-            ),
             m::DBGMCU_BASE if self.dbg.read(offset).is_some() => Target::Dbg,
             m::EXTI_BASE if self.exti.read(offset).is_some() => Target::Exti,
             m::SYSCFG_BASE if syscfg::implemented(offset) => Target::Syscfg,
@@ -497,6 +494,13 @@ impl Stm32h743Bus {
                     && let Some(id) = I2cId::from_base(base)
                 {
                     return Ok(Target::I2c(id));
+                }
+                // The AXI GPV is touched only during boot; testing it last keeps
+                // the peripheral decode chain of hot MMIO (I2C, SPI) as before.
+                if address >> 20 == 0x510 {
+                    return crate::axi::decode(address - 0x5100_0000)
+                        .map(Target::Axi)
+                        .ok_or(BusError::Unmapped { address });
                 }
                 let id = UsartId::ALL
                     .into_iter()
