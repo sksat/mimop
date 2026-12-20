@@ -33,11 +33,11 @@ builds firmware you can load there.
 | RP2350 | 2× Cortex-M33 (ARMv8-M Mainline), ARM mode only. **RISC-V (Hazard3) is not supported yet.** | Raspberry Pi Pico 2 (`pico2`), Seeeduino XIAO RP2350 (`xiao-rp2350`) |
 | ATmega328P | AVR (8-bit) | Arduino UNO (`arduino-uno`) |
 | STM32F411RE | Cortex-M4F | Nucleo-F411RE (`nucleo-f411re`) |
-| STM32F446RE | Cortex-M4F | Nucleo-F446RE (`nucleo-f446re`, CLI only) |
+| STM32F446RE | Cortex-M4F | Nucleo-F446RE (`nucleo-f446re`) |
 | STM32F103C8 | Cortex-M3 | Blue Pill (`blue-pill`) |
 | STM32H743ZI | Cortex-M7 | Nucleo-H743ZI2 (`nucleo-h743zi2`) |
-| STM32G071RB | Cortex-M0+ (ARMv6-M) | Nucleo-G071RB (`nucleo-g071rb`, CLI only; no web UI yet) |
-| STM32L476RG | Cortex-M4F (ARMv7E-M) | Nucleo-L476RG (`nucleo-l476rg`, CLI only) |
+| STM32G071RB | Cortex-M0+ (ARMv6-M) | Nucleo-G071RB (`nucleo-g071rb`) |
+| STM32L476RG | Cortex-M4F (ARMv7E-M) | Nucleo-L476RG (`nucleo-l476rg`) |
 
 ### Support matrix
 
