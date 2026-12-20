@@ -7289,6 +7289,9 @@ impl<'a, L> SystemBus<'a, L> {
                     .unwrap_or_else(|| local.scs.read(offset)),
             ),
             MmioRegion::Eppb { offset } => Some(local.scs.eppb_read(offset & !3)),
+            MmioRegion::Ppb if address == 0xe002_e004 => {
+                Some(local.scs.read(crate::scs::OFFSET_ICTR))
+            }
             MmioRegion::Ppb => {
                 if self.periph.qmi.is_some() && (0xe002_ed90..0xe002_edc9).contains(&address) {
                     Some(local.scs.ns_mpu.read(address - 0xe002_ed90))

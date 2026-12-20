@@ -220,6 +220,10 @@ impl<const N: usize> Scs<N> {
 
     fn read_inner(&self, addr: u32, ipsr: u8) -> Option<u32> {
         let value = match addr {
+            // ARMv6-M has no ICTR, but kernels sharing CMSIS NVIC code with
+            // v7-M (Tock) read it to size their NVIC scans. RAZ/WI here is an
+            // emulator compatibility rule, not an architectural one.
+            0xE000_E004 => 0,
             0xE000_ED00 => 0x410C_C601,
             0xE000_ED04 => {
                 let mut v = 0;
@@ -292,6 +296,7 @@ impl<const N: usize> Scs<N> {
     pub fn write(&mut self, addr: u32, value: u32, now: u64) -> bool {
         self.advance(now.saturating_sub(1));
         match addr {
+            0xE000_E004 => {}
             0xE000_E010..=0xE000_E018 if addr & 3 == 0 => {
                 self.systick.write_on_tick(addr - 0xE000_E000, value, now)
             }
@@ -343,6 +348,15 @@ impl<const N: usize> Scs<N> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn ictr_is_raz_wi_compatibility_slot() {
+        let mut scs = Scs::<26>::new(125, 0);
+        assert_eq!(scs.read(0xE000_E004, 0), Some(0));
+        assert!(scs.write(0xE000_E004, u32::MAX, 0));
+        assert_eq!(scs.read(0xE000_E004, 0), Some(0));
+        assert_eq!(scs.read(0xE000_E008, 0), None);
+    }
 
     #[test]
     fn scb_registers_and_pending_fields() {

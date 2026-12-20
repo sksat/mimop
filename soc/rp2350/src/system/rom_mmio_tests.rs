@@ -277,3 +277,16 @@ fn direct_elf_proc1_release_returns_to_fifo_boot() {
         );
     }
 }
+
+#[test]
+fn ictr_reports_52_irqs_read_only_in_both_views() {
+    use essiun_core::bus::BusAccessor;
+    let mut sys = Rp2350System::new();
+    let mut effects = BusEffects::default();
+    let mut bus = test_bus(&mut sys, &mut effects);
+    for address in [0xe000_e004, 0xe002_e004] {
+        assert_eq!(bus.read32(&(), address), Ok(1));
+        bus.write32(&(), address, u32::MAX).unwrap();
+        assert_eq!(bus.read32(&(), address), Ok(1));
+    }
+}

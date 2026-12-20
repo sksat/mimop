@@ -115,6 +115,7 @@ pub struct Scs {
 
 // --- Register offsets within the 0xE000E000 SCS window -----------------------
 
+pub(crate) const OFFSET_ICTR: u32 = 0x004;
 const OFFSET_ICSR: u32 = 0xD04;
 const OFFSET_VTOR: u32 = 0xD08;
 const OFFSET_AIRCR: u32 = 0xD0C;
@@ -665,6 +666,8 @@ impl Scs {
             return sau.read(offset);
         }
         match offset {
+            // INTLINESNUM counts 32-IRQ groups minus one.
+            OFFSET_ICTR => (crate::nvic::NUM_IRQS as u32 - 1) / 32,
             OFFSET_ICSR => {
                 let mut v = (self.vectactive() as u32) & icsr::VECTACTIVE_MASK;
                 if self.active.len() == 1 {
