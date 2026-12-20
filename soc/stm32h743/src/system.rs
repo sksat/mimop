@@ -461,6 +461,7 @@ impl Stm32h743System {
             if let Err(reason) = exception::take(&mut self.cpu, &mut self.bus, &mut self.scs, n) {
                 self.halt = Some(reason);
             } else {
+                self.apply_exception_limits();
                 self.sleep.event = true;
                 self.sleep.observe_pending(&self.scs);
                 self.boundary_dirty = self.scs.any_pending();
@@ -580,6 +581,7 @@ impl Stm32h743System {
                 {
                     self.halt = Some(reason);
                 } else {
+                    self.apply_exception_limits();
                     self.sleep.event = true;
                 }
                 return;
@@ -596,6 +598,7 @@ impl Stm32h743System {
                 self.halt = Some(reason);
                 return;
             }
+            self.apply_exception_limits();
             self.sleep.event = true;
             if let Some(reason) =
                 system::sleep_on_exit(self.cpu.mode(), &self.scs, &mut self.sleep, pc)
@@ -624,6 +627,16 @@ impl Stm32h743System {
                 }
             }
         }
+    }
+
+    fn apply_exception_limits(&mut self) {
+        self.scs.apply_exception_limits(
+            &mut self.op_limit_warnings,
+            self.op_limit_policy,
+            self.tick.0,
+            self.cpu.pc(),
+            &mut self.halt,
+        );
     }
 
     #[cold]

@@ -20,6 +20,19 @@ impl Region {
     fn size(self) -> u64 {
         2u64 << ((self.attr >> 1) & 31)
     }
+    fn misaligned(self) -> bool {
+        u64::from(self.base) & (self.size() - 1) != 0
+    }
+    fn alignment_violation(self, i: usize) -> (String, String) {
+        (
+            "MPU region base not aligned to SIZE".to_owned(),
+            format!(
+                "region {i} base {:#010x}, SIZE {} B",
+                self.base,
+                self.size()
+            ),
+        )
+    }
     fn validate(self) -> Result<(), &'static str> {
         if self.size() < 32 {
             return Err("unsupported MPU SIZE below 32 bytes");
@@ -68,16 +81,9 @@ impl Clone for Permissions {
         Self::default()
     }
 }
-impl PartialEq for Permissions {
-    fn eq(&self, _: &Self) -> bool {
-        true
-    }
-}
-impl Eq for Permissions {}
-
 /// Register offsets are relative to MPU_TYPE. Attribute memory types are
 /// retained for readback, with coherent memory independent of cache policy.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(bound(
     serialize = "[Region; N]: Serialize",
     deserialize = "[Region; N]: Deserialize<'de>"
@@ -88,7 +94,16 @@ pub struct Pmsa<const N: usize> {
     regions: [Region; N],
     #[serde(skip)]
     permitted: Permissions,
+    // RNR cannot change before the next write resolves this check.
+    #[serde(skip)]
+    pending_alignment: bool,
 }
+impl<const N: usize> PartialEq for Pmsa<N> {
+    fn eq(&self, other: &Self) -> bool {
+        self.ctrl == other.ctrl && self.rnr == other.rnr && self.regions == other.regions
+    }
+}
+impl<const N: usize> Eq for Pmsa<N> {}
 impl<const N: usize> Default for Pmsa<N> {
     fn default() -> Self {
         assert!((1..=16).contains(&N));
@@ -97,6 +112,7 @@ impl<const N: usize> Default for Pmsa<N> {
             rnr: 0,
             regions: [Region::default(); N],
             permitted: Permissions::default(),
+            pending_alignment: false,
         }
     }
 }
@@ -116,8 +132,17 @@ impl<const N: usize> Pmsa<N> {
             _ => 0,
         }
     }
+    pub fn take_pending_alignment(&mut self) -> Option<(String, String)> {
+        if !core::mem::take(&mut self.pending_alignment) {
+            return None;
+        }
+        let i = self.rnr as usize;
+        let r = self.regions[i];
+        (self.enabled() && r.attr & 1 != 0 && r.misaligned()).then(|| r.alignment_violation(i))
+    }
     /// CMSIS can replace an enabled region with an STM of RBAR then RASR.
-    /// Only RASR and CTRL commit a configuration for validation.
+    /// Defer RBAR misalignment until the next MPU write or exception boundary.
+    /// An immediately following RASR commits only the replacement configuration.
     /// DDI 0403E B3.5 leaves selectors >= DREGION UNPREDICTABLE.
     /// Reject RNR and valid RBAR.REGION atomically so the SoC can halt
     /// at the offending store without aliasing another region.
@@ -127,6 +152,15 @@ impl<const N: usize> Pmsa<N> {
         value: u32,
     ) -> Result<Vec<(String, String)>, &'static str> {
         let mut next = self.clone();
+        let mut violations = Vec::new();
+        let pending = next.pending_alignment;
+        if matches!(offset, 16 | 24 | 32 | 40)
+            || (matches!(offset, 12 | 20 | 28 | 36) && (value & 16 == 0 || value & 15 == self.rnr))
+        {
+            next.pending_alignment = false;
+        } else {
+            violations.extend(next.take_pending_alignment());
+        }
         let commit = match offset {
             4 => {
                 next.ctrl = value & 7;
@@ -148,22 +182,20 @@ impl<const N: usize> Pmsa<N> {
                     .get_mut(next.rnr as usize)
                     .ok_or("unsupported MPU RBAR.REGION")?;
                 r.base = value & !31;
+                next.pending_alignment = self.enabled() && r.attr & 1 != 0 && r.misaligned();
                 false
             }
             16 | 24 | 32 | 40 => {
                 next.regions[self.rnr as usize].attr = value & ATTR;
                 true
             }
-            _ => return Ok(Vec::new()),
+            _ => false,
         };
-        let mut violations = Vec::new();
         if commit {
             next.validate_with(|i, r| {
-                if u64::from(r.base) & (r.size() - 1) != 0 {
-                    violations.push((
-                        "MPU region base not aligned to SIZE".to_owned(),
-                        format!("region {i} base {:#010x}, SIZE {} B", r.base, r.size()),
-                    ));
+                // CTRL also validates every region, including the deferred one.
+                if !(pending && offset == 4 && i == self.rnr as usize) && r.misaligned() {
+                    violations.push(r.alignment_violation(i));
                 }
             })?;
         }

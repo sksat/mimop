@@ -174,3 +174,44 @@ fn alignment_reported_only_at_enabled_commits() {
     m.write(8, 5).unwrap();
     assert!(m.write(16, 0).unwrap().is_empty());
 }
+
+#[test]
+fn rbar_move_waits_for_replacement_size() {
+    for (offset, value, count) in [
+        (8, 1, 1),
+        (24, 0x15, 0),
+        (32, 0x17, 1),
+        (40, 0, 0),
+        (4, 0, 1),
+    ] {
+        let mut m = M::default();
+        m.write(16, 0x17).unwrap();
+        m.write(4, 1).unwrap();
+        assert!(m.write(20, 0x810).unwrap().is_empty());
+        assert_eq!(m.write(offset, value).unwrap().len(), count);
+        assert!(m.write(8, 0).unwrap().is_empty());
+    }
+}
+
+#[test]
+fn inactive_rbar_moves_do_not_pend() {
+    for (ctrl, attr) in [(0, 0x17), (1, 0x16)] {
+        let mut m = M::default();
+        m.write(16, attr).unwrap();
+        m.write(4, ctrl).unwrap();
+        m.write(12, 0x800).unwrap();
+        assert!(m.write(8, 1).unwrap().is_empty());
+    }
+}
+
+#[test]
+fn repeated_rbar_moves_replace_only_the_pending_region() {
+    let mut m = M::default();
+    m.write(16, 0x17).unwrap();
+    m.write(4, 1).unwrap();
+    m.write(28, 0x800).unwrap();
+    assert!(m.write(36, 0x400).unwrap().is_empty());
+    let reports = m.write(12, 0x11).unwrap();
+    assert_eq!(reports.len(), 1);
+    assert_eq!(reports[0].1, "region 0 base 0x00000400, SIZE 4096 B");
+}

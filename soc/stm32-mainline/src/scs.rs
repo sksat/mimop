@@ -26,6 +26,7 @@ pub trait MpuBank {
     fn enabled(&self) -> bool;
     fn read(&self, offset: u32) -> u32;
     fn write(&mut self, offset: u32, value: u32) -> Result<Vec<(String, String)>, &'static str>;
+    fn take_pending_alignment(&mut self) -> Option<(String, String)>;
     fn permits(
         &self,
         address: u32,
@@ -47,6 +48,9 @@ impl<const N: usize> MpuBank for Pmsa<N> {
     }
     fn write(&mut self, offset: u32, value: u32) -> Result<Vec<(String, String)>, &'static str> {
         self.write(offset, value)
+    }
+    fn take_pending_alignment(&mut self) -> Option<(String, String)> {
+        self.take_pending_alignment()
     }
     fn permits(
         &self,
@@ -705,6 +709,21 @@ impl<C: MainlineChip> Scs<C> {
                 _ => return false,
             })
             != 0
+    }
+    /// Exception delivery can bypass take_control and the normal bus policy boundary.
+    pub fn apply_exception_limits(
+        &mut self,
+        recorder: &mut essiun_core::op_limits::OpLimitRecorder,
+        policy: essiun_core::board::OpLimitPolicy,
+        tick: u64,
+        pc: u32,
+        halt: &mut Option<String>,
+    ) {
+        if C::MPU_REGIONS != 0
+            && let Some(violation) = self.core.mpu_mut().take_pending_alignment()
+        {
+            recorder.apply(policy, vec![violation], tick, pc, halt);
+        }
     }
     pub fn mpu_enabled(&self) -> bool {
         C::MPU_REGIONS != 0 && self.core.mpu().enabled()

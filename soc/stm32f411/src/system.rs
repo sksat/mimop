@@ -469,6 +469,7 @@ impl<C: F4Chip> Stm32f4System<C> {
             if let Err(reason) = exception::take(&mut self.cpu, &mut self.bus, &mut self.scs, n) {
                 self.halt = Some(reason);
             } else {
+                self.apply_exception_limits();
                 self.sleep.event = true;
                 self.sleep.observe_pending(&self.scs);
             }
@@ -668,6 +669,7 @@ impl<C: F4Chip> Stm32f4System<C> {
                 self.halt = Some(reason);
                 return;
             }
+            self.apply_exception_limits();
             self.sleep.event = true;
             if let Some(reason) =
                 system::sleep_on_exit(self.cpu.mode(), &self.scs, &mut self.sleep, pc)
@@ -686,6 +688,16 @@ impl<C: F4Chip> Stm32f4System<C> {
             Some(Exit::Halt(reason)) => self.halt = Some(reason),
             Some(Exit::Reset) => self.handle_reset_exit(),
         }
+    }
+
+    fn apply_exception_limits(&mut self) {
+        self.scs.apply_exception_limits(
+            &mut self.op_limit_warnings,
+            self.op_limit_policy,
+            self.tick.0,
+            self.cpu.pc(),
+            &mut self.halt,
+        );
     }
 
     #[cold]
@@ -718,6 +730,7 @@ impl<C: F4Chip> Stm32f4System<C> {
             {
                 self.halt = Some(reason);
             } else {
+                self.apply_exception_limits();
                 self.sleep.event = true;
             }
             return true;
