@@ -20,7 +20,7 @@ impl Region {
     fn size(self) -> u64 {
         2u64 << ((self.attr >> 1) & 31)
     }
-    fn validate(self, check_alignment: bool) -> Result<(), &'static str> {
+    fn validate(self) -> Result<(), &'static str> {
         if self.attr & 1 == 0 {
             return Ok(());
         }
@@ -30,9 +30,6 @@ impl Region {
         if self.attr >> 24 & 7 == 4 {
             return Err("unsupported MPU AP=100");
         }
-        if check_alignment && !u64::from(self.base).is_multiple_of(self.size()) {
-            return Err("unsupported MPU base alignment");
-        }
         Ok(())
     }
     fn hit(self, a: u32) -> bool {
@@ -40,8 +37,8 @@ impl Region {
             return false;
         }
         let size = self.size();
-        // Between RBAR and RASR, misalignment is UNPREDICTABLE. Ignore low
-        // base bits for matching, preserving the written base for the new SIZE.
+        // DDI 0403E B3.5.9 / PM0253 §4.6.5 require size alignment.
+        // Deterministically ignore low ADDR bits for matching, retaining RBAR for readback.
         let base = u64::from(self.base) & !(size - 1);
         let offset = u64::from(a).wrapping_sub(base);
         offset < size && (size < 256 || self.attr & (1 << (8 + offset * 8 / size)) == 0)
@@ -160,16 +157,6 @@ impl<const N: usize> Pmsa<N> {
         Ok(())
     }
     pub fn validate(&self) -> Result<(), &'static str> {
-        self.validate_regions(true)
-    }
-
-    /// A snapshot can fall between CMSIS's RBAR and RASR stores, while
-    /// the new base is still paired with the old SIZE.
-    pub fn validate_restored(&self) -> Result<(), &'static str> {
-        self.validate_regions(false)
-    }
-
-    fn validate_regions(&self, check_alignment: bool) -> Result<(), &'static str> {
         if self.rnr as usize >= N {
             return Err("unsupported MPU RNR");
         }
@@ -181,10 +168,13 @@ impl<const N: usize> Pmsa<N> {
                 return Err("invalid MPU reserved bits");
             }
             if self.enabled() {
-                r.validate(check_alignment)?;
+                r.validate()?;
             }
         }
         Ok(())
+    }
+    pub fn validate_restored(&self) -> Result<(), &'static str> {
+        self.validate()
     }
     pub fn permits(
         &self,
@@ -253,4 +243,19 @@ fn restored_registers_must_be_representable() {
     assert!(!m.enabled());
     m.ctrl = 1;
     assert!(m.validate().is_err());
+}
+
+#[test]
+fn size_masks_base_only_for_matching() {
+    let mut m = Pmsa::<16>::default();
+    m.write(12, 0x48021800).unwrap();
+    m.write(16, 0x13010017).unwrap();
+    m.write(4, 1).unwrap();
+    assert_eq!(m.read(12), 0x48021800);
+    for a in [0x48021000, 0x48021fff] {
+        assert!(m.permits(a, 1, Access::Write, false, false));
+    }
+    for a in [0x48020fff, 0x48022000, 0x480227ff] {
+        assert!(!m.permits(a, 1, Access::Write, false, false));
+    }
 }

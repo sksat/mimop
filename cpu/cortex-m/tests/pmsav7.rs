@@ -28,10 +28,10 @@ fn registers() {
 }
 #[test]
 fn invalid() {
-    for (base, rasr) in [(0, 7), (32, 11), (0, 0x04000009)] {
+    for rasr in [7, 0x04000009] {
         let mut m = M::default();
         m.write(4, 1).unwrap();
-        m.write(12, base).unwrap();
+        m.write(12, 0).unwrap();
         assert!(m.write(16, rasr).is_err());
     }
     assert!(M::default().write(4, 2).is_err());
@@ -139,11 +139,12 @@ fn transient_rbar_uses_old_size_until_rasr() {
     assert_eq!(m.read(12), 0x123);
     assert!(m.permits(0x100, 4, Read, true, false));
     assert!(!m.permits(0x200, 4, Read, true, false));
-    assert!(m.validate().is_err());
+    m.validate().unwrap();
     m.validate_restored().unwrap();
-    assert!(m.write(4, 1).is_err());
+    m.write(4, 1).unwrap();
     m.write(8, 3).unwrap();
-    assert!(m.write(24, 0x0300000f).is_err());
+    m.write(24, 0x0300000f).unwrap();
+    assert!(m.permits(0x100, 4, Read, true, false));
     m.write(24, 0x03000009).unwrap();
     assert!(!m.permits(0x100, 4, Read, true, false));
     assert!(m.permits(0x120, 4, Read, true, false));
