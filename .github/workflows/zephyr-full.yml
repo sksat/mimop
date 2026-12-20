@@ -35,8 +35,10 @@ jobs:
             stm32cube/stm32f1xx stm32cube/stm32f4xx stm32cube/stm32g0xx stm32cube/stm32l4xx stm32cube/stm32h7xx
           git -C "$p" fetch -q --depth 1 --filter=blob:none origin "$sha"
           git -C "$p" checkout -q FETCH_HEAD
-      - name: Install CMake and Ninja
-        run: sudo apt-get update && sudo apt-get install -y cmake ninja-build
+      # gperf builds the kernel object tables of CONFIG_USERSPACE images
+      # (every MPU-enabled ztest); dtc is Zephyr's devicetree checker.
+      - name: Install CMake, Ninja, gperf and dtc
+        run: sudo apt-get update && sudo apt-get install -y cmake ninja-build gperf device-tree-compiler
       - uses: actions/cache@v6.1.0
         with:
           path: ~/.cache/essiun/zephyr-sdk-1.0.1
