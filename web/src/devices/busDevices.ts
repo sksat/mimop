@@ -1,6 +1,6 @@
-import { BLUE_PILL } from "../components/board/bluePill";
-import { nucleo64Profile } from "../components/board/nucleo64";
-import { connectors } from "../components/board/nucleo144";
+import { BLUE_PILL } from "../components/board/bluePill.ts";
+import { nucleo64Profile } from "../components/board/nucleo64.ts";
+import { connectors } from "../components/board/nucleo144.ts";
 import type { Board } from "../wasm";
 
 export interface BusDeviceInfo {

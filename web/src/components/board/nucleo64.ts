@@ -1,6 +1,6 @@
 import type { Board } from "../../wasm";
 import type { Stm32Profile } from "./boardProfile";
-import { NUCLEO_MB1136_PINS, NUCLEO_MB1360_PINS } from "./pinTables";
+import { NUCLEO_MB1136_PINS, NUCLEO_MB1360_PINS } from "./pinTables.ts";
 
 export interface Nucleo64Profile extends Stm32Profile {
   pins: NonNullable<Stm32Profile["pins"]>;
