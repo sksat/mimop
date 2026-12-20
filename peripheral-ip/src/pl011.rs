@@ -193,6 +193,7 @@ impl Uart {
     /// Reject impossible queue sizes before resuming execution.
     pub fn valid_saved_state(&self) -> bool {
         self.tx_fifo.len() <= TX_FIFO_SIZE
+            // Clearing FEN preserves queued frames, so restored depth can exceed rx_capacity().
             && self.rx_fifo.len() <= RX_FIFO_SIZE
             && self.rx_fifo.iter().all(|frame| *frame & !0x7ff == 0)
             && self.rx_pending.len() <= RX_PENDING_CAP
@@ -270,6 +271,14 @@ impl Uart {
     }
     pub fn rx_dma_enabled(&self) -> bool {
         self.dmacr & 1 != 0
+    }
+
+    fn rx_capacity(&self) -> usize {
+        if self.lcr_h & LCR_H_FEN != 0 {
+            RX_FIFO_SIZE
+        } else {
+            1
+        }
     }
 
     fn tx_capacity(&self) -> usize {
@@ -370,7 +379,7 @@ impl Uart {
                 if self.rx_fifo.is_empty() {
                     flags |= FR_RXFE;
                 }
-                if self.rx_fifo.len() >= RX_FIFO_SIZE {
+                if self.rx_fifo.len() >= self.rx_capacity() {
                     flags |= FR_RXFF;
                 }
                 flags
@@ -401,7 +410,7 @@ impl Uart {
         let errors = self.dr_error_bits();
         let frame = u32::from(self.rx_fifo.pop_front().unwrap_or(0));
         self.rsr |= (frame >> 8) & 7;
-        if self.rx_fifo.len() < RX_FIFO_SIZE {
+        if self.rx_fifo.len() < self.rx_capacity() {
             self.dr_oe = false;
         }
         self.update_rx_irq();
@@ -474,18 +483,14 @@ impl Uart {
             }
             0x02C => {
                 self.lcr_h = value & 0xFF;
-                self.update_rx_irq();
                 // TODO(pl011 fidelity): the real part flushes both FIFOs on a
-                // UARTLCR_H write, and with LCR_H.FEN clear the RX path is a
-                // 1-deep holding register rather than the 32-entry FIFO this
-                // model always uses. `rx_pending` would deliberately survive
-                // either — it models the wire, not the FIFO. Left alone here
-                // because both changes alter behaviour every existing RX test
-                // depends on (they inject with LCR_H at its reset value); it
-                // is a separate, test-led change. Baud pacing makes the RX
-                // FIFO genuinely fill for the first time, so this now has
-                // observable consequences: with FEN clear, a real part would
-                // overrun after one byte where this model buffers 32.
+                // UARTLCR_H write; queued frames are kept here because every
+                // existing RX test injects before configuring LCR_H. Growing
+                // the capacity (FEN 0 -> 1) frees space and so ends an overrun.
+                if self.rx_fifo.len() < self.rx_capacity() {
+                    self.dr_oe = false;
+                }
+                self.update_rx_irq();
                 None
             }
             0x030 => {
@@ -569,7 +574,7 @@ impl Uart {
     /// Move one byte into the RX FIFO, applying overrun semantics.
     /// Returns `false` when the byte was dropped by an overrun.
     fn commit_rx_frame(&mut self, frame: u16) -> bool {
-        if self.rx_fifo.len() < RX_FIFO_SIZE {
+        if self.rx_fifo.len() < self.rx_capacity() {
             self.rx_fifo.push_back(frame);
             self.ris |= (u32::from(frame >> 8) & 7) << 7;
             self.update_rx_irq();
@@ -947,6 +952,47 @@ mod tests {
     use super::*;
 
     #[test]
+    fn fifo_disabled_rx_is_one_deep_holding_register() {
+        let mut uart = Uart::new();
+        uart.inject_rx(42);
+        assert_eq!(uart.read(0x018) & (FR_RXFF | FR_RXFE), FR_RXFF);
+        uart.inject_rx(43);
+        assert_eq!(uart.read(0x004) & RSR_OE, RSR_OE);
+        assert_eq!(uart.read_dr(), DR_OE | 42);
+        assert_eq!(uart.read(0x018) & (FR_RXFF | FR_RXFE), FR_RXFE);
+    }
+
+    #[test]
+    fn enabling_fifo_frees_space_after_holding_register_overrun() {
+        let mut uart = Uart::new();
+        uart.inject_rx(1);
+        uart.inject_rx(2);
+        uart.write(0x02C, LCR_H_FEN);
+        assert_eq!(uart.read_dr(), 1);
+        assert_eq!(uart.read(0x004) & RSR_OE, RSR_OE);
+    }
+
+    #[test]
+    fn clearing_fen_keeps_queued_frames_and_overruns_new_ones() {
+        let mut uart = Uart::new();
+        uart.write(0x02C, LCR_H_FEN);
+        for i in 0..32 {
+            assert_eq!(uart.read(0x018) & FR_RXFF, 0);
+            uart.inject_rx(i);
+        }
+        assert_ne!(uart.read(0x018) & FR_RXFF, 0);
+        uart.write(0x02C, 0);
+        assert!(uart.valid_saved_state());
+        assert_eq!(uart.read_dr(), 0);
+        uart.inject_rx(99);
+        assert_ne!(uart.read(0x004) & RSR_OE, 0);
+        for i in 1..32 {
+            assert_eq!(uart.read_dr() & 0xff, i);
+        }
+        assert!(!uart.rx_available());
+    }
+
+    #[test]
     fn paced_line_errors_are_per_character_and_interrupts_are_sticky() {
         let mut uart = uart_115200();
         uart.write(0x030, 0x301);
@@ -1083,6 +1129,7 @@ mod tests {
     #[test]
     fn timeout_restarts_on_next_paced_character_and_clears_on_empty() {
         let mut uart = uart_115200();
+        uart.write(0x02C, uart.lcr_h | LCR_H_FEN);
         let RxEnqueue::Accepted { due: first } = uart.enqueue_rx_paced(1, 0) else {
             panic!()
         };
@@ -1385,6 +1432,7 @@ mod tests {
     #[test]
     fn bulk_push_is_spread_one_frame_apart() {
         let mut uart = uart_115200();
+        uart.write(0x02C, uart.lcr_h | LCR_H_FEN);
         let mut dues = Vec::new();
         for b in b"hello" {
             match uart.enqueue_rx_paced(*b, 100) {
@@ -1538,6 +1586,7 @@ mod tests {
     #[test]
     fn rx_overrun_sets_oe_and_is_cleared_via_ecr() {
         let mut uart = Uart::new();
+        uart.write(0x02C, LCR_H_FEN);
         for i in 0..RX_FIFO_SIZE as u8 {
             uart.inject_rx(i);
         }
@@ -1565,6 +1614,7 @@ mod tests {
         // *every* later byte flagged, so a driver doing a per-byte
         // `dr & (1<<11)` check never recovered.
         let mut uart = Uart::new();
+        uart.write(0x02C, LCR_H_FEN);
         // 40 bytes into a 32-deep FIFO: 8 are lost to overrun.
         for i in 0..40u8 {
             uart.inject_rx(i);
@@ -1604,6 +1654,7 @@ mod tests {
         // during a bulk paste: bytes land as fast as firmware drains them.
         // DR[11] must be a non-sticky latch set only by an actual drop.
         let mut uart = Uart::new();
+        uart.write(0x02C, LCR_H_FEN);
         for i in 0..RX_FIFO_SIZE as u8 {
             uart.inject_rx(i);
         }

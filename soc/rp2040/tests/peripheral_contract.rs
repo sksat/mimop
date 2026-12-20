@@ -249,6 +249,7 @@ mod uart_tests {
 
     // Flag register bits
     const FR_TXFE: u32 = 1 << 7;
+    const FR_RXFF: u32 = 1 << 6;
     const FR_RXFE: u32 = 1 << 4;
     const FR_BUSY: u32 = 1;
 
@@ -425,7 +426,7 @@ mod uart_tests {
                 uart_id: 0,
                 byte: b'X',
             })
-            .read32(UARTFR, FR_TXFE) // RX not empty, TX empty
+            .read32(UARTFR, FR_TXFE | FR_RXFF)
             .read32(UARTDR, b'X' as u32) // pop
             .read32(UARTFR, FR_TXFE | FR_RXFE) // both empty
             .build();

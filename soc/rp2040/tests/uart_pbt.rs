@@ -108,6 +108,7 @@ proptest! {
     #[test]
     fn rx_fifo_preserves_order(bytes in prop::collection::vec(any::<u8>(), 1..=32)) {
         let mut uart = Uart::new();
+        uart.write(0x02C, 1 << 4); // LCR_H.FEN
         for &b in &bytes {
             uart.inject_rx(b);
         }
@@ -149,6 +150,7 @@ proptest! {
     #[test]
     fn rx_fifo_capacity(extra_bytes in prop::collection::vec(any::<u8>(), 1..=10)) {
         let mut uart = Uart::new();
+        uart.write(0x02C, 1 << 4); // LCR_H.FEN
 
         for i in 0..32u8 {
             uart.inject_rx(i);

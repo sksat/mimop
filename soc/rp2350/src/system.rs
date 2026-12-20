@@ -10482,6 +10482,7 @@ mod tests {
         let mut sys = Rp2350System::new();
         install_idle_b_dot_loop(&mut sys);
 
+        sys.periph.uart0.write(0x02C, 1 << 4); // LCR_H.FEN
         let rx_bytes = [b'R', b'X', b'!'];
         for &b in &rx_bytes {
             sys.periph.uart0.inject_rx(b);
