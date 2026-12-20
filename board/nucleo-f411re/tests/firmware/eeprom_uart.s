@@ -78,6 +78,10 @@ reset:
 nack:
     movs r3, #33
 print:
+.ifdef RELEASE_PINS
+    @ Like HAL_I2C_DeInit: PB8/PB9 back to input after the device was used.
+    put r2, 0, 0
+.endif
     wait_set r4, 0, 128
     str r3, [r4, #4]
     wait_set r4, 0, 128

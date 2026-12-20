@@ -1284,20 +1284,17 @@ pub type Execution = (Box<dyn CliBoard>, RunResult, ScenarioResult);
 
 fn report_devices(board: &dyn CliBoard, verbose: bool) {
     for d in board.bus_devices() {
-        if verbose {
+        if d.ever_routed {
+            let suffix = if d.routed {
+                ""
+            } else {
+                ", released by end of run"
+            };
             eprintln!(
-                "device {}: {} routed={} {}",
-                d.index, d.instance, d.routed, d.spec
+                "device {}: {} {}: routed{suffix}",
+                d.index, d.instance, d.spec
             );
-            for r in &d.signals {
-                if let Some(reason) = &r.reason {
-                    eprintln!("  {reason}");
-                } else {
-                    eprintln!("  {} {}: linked", r.signal, r.pin);
-                }
-            }
-        }
-        if !d.routed {
+        } else {
             let reasons = d
                 .signals
                 .iter()
@@ -1305,9 +1302,18 @@ fn report_devices(board: &dyn CliBoard, verbose: bool) {
                 .collect::<Vec<_>>()
                 .join("; ");
             eprintln!(
-                "warning: --device {}: not routed at end of run ({}): {reasons}",
+                "warning: --device {}: never routed ({}): {reasons}",
                 d.spec, d.instance
             );
+        }
+        if verbose {
+            for r in &d.signals {
+                if let Some(reason) = &r.reason {
+                    eprintln!("  {reason}");
+                } else {
+                    eprintln!("  {} {}: linked", r.signal, r.pin);
+                }
+            }
         }
     }
 }

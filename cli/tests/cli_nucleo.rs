@@ -264,7 +264,7 @@ fn bus_device_options() {
             "spi-echo,sck=PA5,mosi=PA7",
         ],
         true,
-        "SCK PA5 (SPI1_SCK): MODER=input, needs AF5",
+        "never routed (SPI1): SCK PA5 (SPI1_SCK): MODER=input, needs AF5",
     );
 }
 
@@ -275,8 +275,12 @@ fn eeprom_uart() {
     else {
         return;
     };
+    let release =
+        essiun_testkit::firmware::build_m4_asm(env!("CARGO_MANIFEST_DIR"), "eeprom_release")
+            .unwrap();
     let tmp = essiun_testkit::scratch::ScratchDir::new("cli-eeprom");
     std::fs::write(tmp.join("fw.elf"), elf).unwrap();
+    std::fs::write(tmp.join("release.elf"), release).unwrap();
     let run = |args: &[&str]| {
         let out = Command::new(env!("CARGO_BIN_EXE_essiun"))
             .current_dir(tmp.join("."))
@@ -291,16 +295,23 @@ fn eeprom_uart() {
     let spec = "24c02,scl=PB8,sda=PB9";
     let (uart, err) = run(&[
         "run",
-        "fw.elf",
+        "release.elf",
         "--device",
         spec,
         "--steps",
         "50000",
-        "--verbose",
+        "--save-state",
+        "released",
     ]);
     assert!(uart.contains("*\n"), "{uart} {err}");
     assert!(
-        err.contains("I2C1 routed=true") && !err.contains("not routed"),
+        err.contains("device 0: I2C1 24c02@0x50,scl=PB8,sda=PB9: routed, released by end of run")
+            && !err.contains("warning: --device"),
+        "{err}"
+    );
+    let (_, err) = run(&["run", "--load-state", "released", "--steps", "10"]);
+    assert!(
+        err.contains(": routed, released by end of run") && !err.contains("warning: --device"),
         "{err}"
     );
     let (uart, err) = run(&[
@@ -313,12 +324,10 @@ fn eeprom_uart() {
     ]);
     assert!(uart.contains("!\n"), "{uart}");
     assert!(
-        err.contains("not routed at end of run (I2C1)")
-            && err.contains("SCL PB6")
-            && err.contains("SDA PB7"),
+        err.contains("never routed (I2C1)") && err.contains("SCL PB6") && err.contains("SDA PB7"),
         "{err}"
     );
-    run(&[
+    let (_, err) = run(&[
         "run",
         "fw.elf",
         "--device",
@@ -330,10 +339,15 @@ fn eeprom_uart() {
         "--save-state",
         "state",
     ]);
+    assert!(
+        err.lines()
+            .any(|line| line == "device 0: I2C1 24c02@0x50,scl=PB8,sda=PB9: routed"),
+        "{err}"
+    );
     let (uart, err) = run(&["run", "--load-state", "state", "--steps", "50000"]);
     assert!(uart.contains("*\n"), "{uart} {err}");
     assert_eq!(err.matches("warning: --device").count(), 1, "{err}");
-    assert!(err.contains("not routed at end of run (SPI1)"), "{err}");
+    assert!(err.contains("never routed (SPI1)"), "{err}");
     std::fs::write(
         tmp.join("check.toml"),
         format!("firmware='fw.elf'\ndevice=['{spec}']\n"),
@@ -352,9 +366,9 @@ fn eeprom_uart() {
         "--device",
         "spi-echo,sck=PA5,mosi=PA7",
     ]);
-    assert!(err.contains("not routed at end of run (SPI1)"), "{err}");
+    assert!(err.contains("never routed (SPI1)"), "{err}");
     assert!(
-        err.contains("device 0: SPI1") && err.contains("device 1: I2C1"),
+        err.contains("SCK PA5 (SPI1_SCK)") && err.contains("device 1: I2C1"),
         "{err}"
     );
     #[cfg(feature = "scenario")]

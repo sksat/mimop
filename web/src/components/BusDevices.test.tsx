@@ -4,8 +4,8 @@ import { BusDevices } from "./BusDevices";
 
 const specs = ["spi-loopback,sck=PA5,mosi=PA7,miso=PA6,cs=PA4", "24c02@0x50,scl=PB6,sda=PB7"];
 const props = { board: "blue-pill" as const, specs, supported: true, devices: [
-  { index: 0, spec: specs[0], instance: "SPI1", routed: true, selected: false },
-  { index: 1, spec: specs[1], instance: "I2C1", routed: false, selected: null },
+  { index: 0, spec: specs[0], instance: "SPI1", routed: true, everRouted: true, selected: false },
+  { index: 1, spec: specs[1], instance: "I2C1", routed: false, everRouted: false, selected: null },
 ], running: false, busy: false, onChange: vi.fn() };
 
 it("shows live routing and CS, edits configured specs even before load", () => {

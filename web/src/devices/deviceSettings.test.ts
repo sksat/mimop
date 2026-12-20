@@ -1,7 +1,7 @@
 import { expect, it } from "vitest";
 import { addDevice, devicePins, headerSignal, parseBusDevices } from "./busDevices";
 
-const device = { index: 0, spec: "24c02@0x50,scl=PB8,sda=PB9", instance: "I2C1", routed: false, selected: null };
+const device = { index: 0, spec: "24c02@0x50,scl=PB8,sda=PB9", instance: "I2C1", routed: false, everRouted: false, selected: null };
 
 it("keeps validated signal diagnostics", () => {
   const signal = { signal: "SCL", pin: "PB8", linked: false, reason: "needs AF4" };
@@ -23,7 +23,7 @@ it("ignores equivalent devices and rejects unshareable additions", () => {
 it("uses canonical specs for legacy status and CS without a mux signal", () => {
   const spec = "w25q16,sck=PA5,mosi=PA7,miso=PA6,cs=PB6";
   const pins = devicePins(["w25q16,sck=D13,mosi=D11,miso=D12,cs=D10"],
-    [{ ...device, spec, instance: "SPI1", selected: false, routed: true }]);
+    [{ ...device, spec, instance: "SPI1", selected: false, routed: true, everRouted: true }]);
   expect(headerSignal(pins, "D10", 22)).toMatchObject({ signal: "CS", linked: true });
   expect(headerSignal(pins, "D13", 5)).toMatchObject({ signal: "SCK", linked: true });
 });

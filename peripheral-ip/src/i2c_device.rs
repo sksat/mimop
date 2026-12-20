@@ -176,6 +176,7 @@ pub struct I2cRoute {
 pub struct I2cLink {
     pub route: Option<I2cRoute>,
     pub linked: bool,
+    pub ever_routed: bool,
 }
 
 /// Attachment order breaks ties for duplicate addresses.
@@ -199,6 +200,7 @@ impl I2cPort {
         self.routes.push(I2cLink {
             route,
             linked: route.is_none(),
+            ever_routed: route.is_none(),
         });
         self.devices.push(d);
         self.devices.len() - 1
@@ -215,6 +217,7 @@ impl I2cPort {
         for link in &mut self.routes {
             if let Some(route) = &link.route {
                 link.linked = f(route);
+                link.ever_routed |= link.linked;
             }
         }
         if self.active.is_some_and(|i| !self.routes[i].linked) {

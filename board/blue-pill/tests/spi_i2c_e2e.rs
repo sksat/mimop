@@ -189,6 +189,7 @@ fn pin_routed_firmware() {
         assert_eq!(devices.len(), 2);
         assert_eq!(devices[0].selected, Some(false));
         assert!(devices.iter().all(|d| d.routed == (wrong == 0)));
+        assert!(devices.iter().all(|d| d.ever_routed == (wrong == 0)));
         let result = b.soc_mut().cpu_read32(0x20000000).unwrap();
         assert_eq!(result, if wrong != 0 { 0x01ff } else { 0x2a0b });
         let SpiDeviceModel::RegisterFile { regs, .. } = &b.spi_port(SpiId::One).devices()[0].model
@@ -200,6 +201,7 @@ fn pin_routed_firmware() {
         if restore {
             b.soc_mut().cpu_write32(0x4002100c, 4).unwrap();
             assert!(!b.bus_devices()[0].routed);
+            assert!(b.bus_devices()[0].ever_routed);
             assert!(b.bus_devices()[1].routed);
             b.reset().unwrap();
             assert!(b.bus_devices().iter().all(|d| !d.routed));

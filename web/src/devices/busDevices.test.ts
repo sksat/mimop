@@ -2,11 +2,11 @@ import { expect, it } from "vitest";
 import { EmulatorBridge } from "../../bindings/pkg-node/essiun_wasm";
 import { addDevice, removeDevice, deviceExamples, parseBusDevices, deviceFlags } from "./busDevices";
 
-const device = { index: 0, spec: "24c02@0x50,scl=PB8,sda=PB9", instance: "I2C1", routed: false, selected: null };
+const device = { index: 0, spec: "24c02@0x50,scl=PB8,sda=PB9", instance: "I2C1", routed: false, everRouted: false, selected: null };
 
 it("validates the live device fields", () => {
   expect(parseBusDevices(JSON.stringify([device]))).toEqual([device]);
-  for (const invalid of [null, {}, [null], ...[{ index: -1 }, { index: 0.1 }, { spec: false }, { instance: "" }, { routed: 1 }, { selected: "true" }].map(fields => [{ ...device, ...fields }])]) {
+  for (const invalid of [null, {}, [null], ...[{ index: -1 }, { index: 0.1 }, { spec: false }, { instance: "" }, { routed: 1 }, { everRouted: 1 }, { selected: "true" }].map(fields => [{ ...device, ...fields }])]) {
     expect(() => parseBusDevices(JSON.stringify(invalid))).toThrow();
   }
 });

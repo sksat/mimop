@@ -229,6 +229,7 @@ fn pin_routed_firmware() {
         assert_eq!(devices.len(), 2);
         assert_eq!(devices[0].selected, Some(false));
         assert!(devices.iter().all(|d| d.routed == (wrong == 0)));
+        assert!(devices.iter().all(|d| d.ever_routed == (wrong == 0)));
         let scl = &devices[1].signals[0];
         assert_eq!(scl.linked, wrong == 0);
         assert_eq!(scl.reason.as_deref(),match wrong {
@@ -243,6 +244,11 @@ fn pin_routed_firmware() {
             panic!()
         };
         assert_eq!(regs[0][0], if wrong != 0 { 0 } else { 11 });
+        b.soc_mut().cpu_write32(0x40020400, 0).unwrap();
+        let released = &b.bus_devices()[1];
+        assert!(!released.routed);
+        assert_eq!(released.ever_routed, wrong == 0);
+        assert_eq!(b.fork().unwrap().bus_devices(), b.bus_devices());
         b.save_state().unwrap()
     };
     run(1, false);

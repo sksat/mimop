@@ -130,6 +130,7 @@ pub struct Attachment {
     pub selected: bool,
     pub route: Option<SpiRoute>,
     pub links: SpiLinks,
+    pub ever_routed: bool,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -182,6 +183,7 @@ impl SpiPort {
             cs,
             selected,
             route,
+            ever_routed: route.is_none(),
             links: if route.is_some() {
                 SpiLinks::default()
             } else {
@@ -202,6 +204,9 @@ impl SpiPort {
                 d.links = f(route);
                 d.links.mosi &= route.mosi.is_some();
                 d.links.miso &= route.miso.is_some();
+                d.ever_routed |= d.links.sck
+                    && (route.mosi.is_none() || d.links.mosi)
+                    && (route.miso.is_none() || d.links.miso);
             }
         }
     }

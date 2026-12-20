@@ -250,6 +250,8 @@ pub struct BusDeviceInfo {
     pub spec: BusDeviceSpec,
     pub instance: String,
     pub routed: bool,
+    /// All wired signals except CS were linked simultaneously at least once.
+    pub ever_routed: bool,
     pub selected: Option<bool>,
 }
 impl BusDeviceInfo {
@@ -266,8 +268,8 @@ impl BusDeviceInfo {
         };
         write!(
             out,
-            r#"","routed":{},"selected":{selected},"signals":["#,
-            self.routed
+            r#"","routed":{},"everRouted":{},"selected":{selected},"signals":["#,
+            self.routed, self.ever_routed
         )
         .unwrap();
         for (i, r) in self.signals.iter().enumerate() {
@@ -655,12 +657,13 @@ mod tests {
             index: 0,
             spec: spec("24c02,scl=a,sda=b"),
             instance: "I2C\"1".into(),
-            routed: true,
+            routed: false,
+            ever_routed: true,
             selected: None,
         };
         assert_eq!(
             info.to_json(),
-            r#"{"index":0,"spec":"24c02@0x50,scl=A,sda=B","instance":"I2C\"1","routed":true,"selected":null,"signals":[]}"#
+            r#"{"index":0,"spec":"24c02@0x50,scl=A,sda=B","instance":"I2C\"1","routed":false,"everRouted":true,"selected":null,"signals":[]}"#
         );
     }
 }

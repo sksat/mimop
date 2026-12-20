@@ -136,20 +136,20 @@ pub trait PinWiring {
                         }
                     })
                     .collect();
-                let selected = spec.is_spi().then(|| {
-                    spi_peers(self.wired_spi_port(*id))
-                        .nth(n)
-                        .unwrap()
-                        .0
-                        .selected
-                });
+                let (ever_routed, selected) = if spec.is_spi() {
+                    let (peer, _) = spi_peers(self.wired_spi_port(*id)).nth(n).unwrap();
+                    (peer.ever_routed, Some(peer.selected))
+                } else {
+                    let (link, _) = i2c_peers(self.wired_i2c_port(*id)).nth(n).unwrap();
+                    (link.ever_routed, None)
+                };
                 BusDeviceInfo {
+                    ever_routed,
                     routed: signals.iter().all(|r| r.linked),
                     signals,
                     instance,
                     index,
                     spec: spec.clone(),
-
                     selected,
                 }
             })

@@ -5,6 +5,7 @@ export interface BusDeviceInfo {
   spec: string;
   instance: string;
   routed: boolean;
+  everRouted: boolean;
   signals?: DeviceSignal[];
   selected: boolean | null;
 }
@@ -17,12 +18,12 @@ export function parseBusDevices(json: string): BusDeviceInfo[] {
   if (!Array.isArray(value) || value.length > MAX_DEVICES) throw new Error("Invalid bus device list.");
   return value.map((item: unknown, index) => {
     if (!item || typeof item !== "object") throw new Error("Invalid bus device.");
-    const { index: id, spec, instance, routed, selected, signals } = item as Record<string, unknown>;
+    const { index: id, spec, instance, routed, everRouted, selected, signals } = item as Record<string, unknown>;
     if (id !== index || typeof spec !== "string" || !spec || typeof instance !== "string" || !instance ||
-        typeof routed !== "boolean" || (selected !== null && typeof selected !== "boolean")) {
+        typeof routed !== "boolean" || typeof everRouted !== "boolean" || (selected !== null && typeof selected !== "boolean")) {
       throw new Error("Invalid bus device.");
     }
-    const device = { index, spec, instance, routed, selected };
+    const device = { index, spec, instance, routed, everRouted, selected };
     if (signals === undefined) return device;
     if (!Array.isArray(signals) || !signals.every(isSignal)) throw new Error("Invalid device signals.");
     return { ...device, signals };

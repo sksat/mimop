@@ -13,7 +13,7 @@ All crates in the workspace share one version and are released together.
 
 ### Added
 
-- Pin-routed SPI and I2C devices on Blue Pill and Nucleo-F411RE, F446RE, G071RB, L476RG and H743ZI2. `run` and `check` accept repeated `--device` options and warn about disconnected signals at the end of a run. In `check`, fixture `device` arrays append in fixture order after command-line devices. The web “SPI / I2C devices” panel explains each unrouted signal, marks the device pins on the board drawing and shares wiring through the v3 share-link `dev` parameter.
+- Pin-routed SPI and I2C devices on Blue Pill and Nucleo-F411RE, F446RE, G071RB, L476RG and H743ZI2. `run` and `check` accept repeated `--device` options and report each device at the end of a run, warning only if its signals were never routed together. In `check`, fixture `device` arrays append in fixture order after command-line devices. The web “SPI / I2C devices” panel explains each unrouted signal, marks the device pins on the board drawing and shares wiring through the v3 share-link `dev` parameter.
 - Cortex-M7 profile in `essiun-cortex-m` with Armv7E-M, FPv5-D16 single-precision instructions and bit-exact double-precision arithmetic.
 - The Cortex-M7 profile uses the shared Armv7-M Mainline PMSAv7 MPU with 16 regions, MemManage faults and escalation to HardFault.
 - STM32H743ZI rev V SoC (`essiun-stm32h743`) and Nucleo-H743ZI2 board (`essiun-nucleo-h743zi2`) with fractional PLL1–3, CPU clocks up to 480 MHz, GPIO A–K, EXTI interrupts and events, TIM1–8 and TIM12–17, eight USART/UART instances and USART3 virtual COM.
@@ -85,7 +85,7 @@ All crates in the workspace share one version and are released together.
 
 ### Changed
 
-- STM32 SoC and board saved-state schemas now include SPI/I2C transfers, attached devices and pin routing. Earlier states are incompatible. The new SoC/board versions are 7/8 for F103, 4/4 for F411, 3/3 for F446, 3/4 for G071 and L476, and 6/7 for H743.
+- STM32 SoC and board saved-state schemas now include SPI/I2C transfers, attached devices, pin routing and routing history. Earlier states are incompatible. With the timer DMA and H743 low-power change below, the SoC/board versions become 8/8 for F103, 5/5 for F411, 4/4 for F446, 4/4 for G071, 3/3 for L476, and 7/7 for H743.
 - STM32H743 register behaviour now follows RM0433 Rev 9 and PM0253 Rev 6. SYST_CALIB changes from 60000 to `0x3E8`, EXTI SWIER self-clears and DMAMUX1 DMAREQ_ID/SYNC_ID/SIG_ID use 7/3/3 bits. A running PLL retains its fraction when FRACEN clears and latches FRACR on the next rising edge. AHBSCR resets to `0x800` and BOOT_CURR/BOOT_PRGR to `0x1FF0_0800`.
 - `essiun_rp2040::cpu::{state, decode, decode_cache, execute}` now re-export
   `essiun_cortex_m::v6m`; `CpuState`, `Registers` and `Apsr` are aliases of
