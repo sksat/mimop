@@ -388,3 +388,39 @@ fn thumbv8m_cargo_runner() {
         }
     }
 }
+
+#[test]
+fn device_rejections() {
+    let tmp = essiun_testkit::scratch::ScratchDir::new("device-rejections");
+    let spec = "24c02,scl=PB8,sda=PB9";
+    std::fs::write(
+        tmp.join("f.toml"),
+        format!("firmware='fw.elf'\ndevice=['{spec}']\n"),
+    )
+    .unwrap();
+    let reject = |args: &[&str], message: &str| {
+        let out = Command::new(env!("CARGO_BIN_EXE_essiun"))
+            .current_dir(tmp.join("."))
+            .args(args)
+            .output()
+            .unwrap();
+        assert_eq!(out.status.code(), Some(2), "{}", output(&out));
+        assert!(
+            String::from_utf8_lossy(&out.stderr).contains(message),
+            "{}",
+            output(&out)
+        );
+    };
+    reject(
+        &["check", "--load-state", "s", "--fixture", "f.toml"],
+        "error: fixture devices cannot be used with --load-state",
+    );
+    reject(
+        &["run", "fw.elf", "--semihosting", "--device", spec],
+        "--device / fixture device",
+    );
+    reject(
+        &["check", "fw.elf", "--semihosting", "--fixture", "f.toml"],
+        "--device / fixture device",
+    );
+}

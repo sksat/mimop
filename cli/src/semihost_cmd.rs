@@ -306,6 +306,9 @@ pub fn cmd_test_runner(args: &TestRunnerArgs) -> i32 {
 
 fn validate_run(args: &RunArgs) -> Result<(), String> {
     let mut bad = Vec::new();
+    if !args.device.is_empty() {
+        bad.push("--device / fixture device");
+    }
     if args.gdb.is_some() {
         bad.push("--gdb");
     }
