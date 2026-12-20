@@ -17,6 +17,9 @@ mod judge;
 pub use judge::*;
 #[cfg(test)]
 mod tests_judge;
+
+pub use crate::os_layer::workspace_root;
+use crate::os_layer::{BuildCache, git_head, git_identity, run_logged, tool_output};
 use sha2::{Digest, Sha256};
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -54,34 +57,6 @@ pub struct ZephyrBuild<'a> {
 
 fn required() -> bool {
     std::env::var("ESSIUN_REQUIRE_ZEPHYR").as_deref() == Ok("1")
-}
-
-/// Workspace root from a crate's `CARGO_MANIFEST_DIR`.
-pub fn workspace_root(manifest_dir: &str) -> PathBuf {
-    let mut dir = PathBuf::from(manifest_dir);
-    while !dir.join("third_party").is_dir() {
-        assert!(dir.pop(), "no workspace root above {manifest_dir}");
-    }
-    dir
-}
-
-fn git_head(dir: &Path) -> Option<String> {
-    let out = Command::new("git")
-        .arg("-C")
-        .arg(dir)
-        .args(["rev-parse", "HEAD"])
-        .output()
-        .ok()?;
-    out.status
-        .success()
-        .then(|| String::from_utf8_lossy(&out.stdout).trim().to_owned())
-}
-
-fn tool_output(cmd: &mut Command) -> Option<String> {
-    let out = cmd.output().ok()?;
-    out.status
-        .success()
-        .then(|| String::from_utf8_lossy(&out.stdout).into_owned())
 }
 
 impl ZephyrEnv {
@@ -147,19 +122,7 @@ impl ZephyrEnv {
             identity.push_str(&version);
         }
         for dir in std::iter::once(&zephyr_base).chain(&modules) {
-            let head =
-                git_head(dir).ok_or_else(|| format!("{}: not a git checkout", dir.display()))?;
-            // A single diff covers staged and unstaged tracked edits, including binary inputs.
-            let diff = Command::new("git")
-                .current_dir(dir)
-                .args(["diff", "--binary", "--no-ext-diff", "HEAD", "--"])
-                .output()
-                .map_err(|e| e.to_string())?;
-            if !diff.status.success() {
-                return Err(String::from_utf8_lossy(&diff.stderr).into_owned());
-            }
-            identity.push_str(&format!("{:?}", Sha256::digest(diff.stdout)));
-            identity.push_str(&format!("{}={head}\n", dir.display()));
+            identity.push_str(&git_identity(dir)?);
         }
         let target_root = std::env::var_os("CARGO_TARGET_DIR")
             .map(PathBuf::from)
@@ -235,21 +198,21 @@ impl ZephyrEnv {
             .chars()
             .map(|c| if c.is_ascii_alphanumeric() { c } else { '_' })
             .collect();
-        let out = self.target_root.join(format!("{slug}-{key}"));
-        let elf = out.join("zephyr.elf");
-        let stamp = out.join("stamp");
-        if std::fs::read_to_string(&stamp).is_ok_and(|s| s == key) && elf.is_file() {
-            return elf;
-        }
-        std::fs::create_dir_all(&self.target_root).unwrap();
-        // Concurrent trials may build the same key; each builds in its own
-        // directory and the first rename wins.
-        let staging = tempfile::Builder::new()
-            .prefix(&format!("{slug}-"))
-            .tempdir_in(&self.target_root)
-            .unwrap();
-        let build_dir = staging.path().join("build");
-        let log = staging.path().join("build.log");
+
+        let cache = BuildCache {
+            root: &self.target_root,
+            prefix: "zephyr build",
+        };
+        cache
+            .get_or_build(&slug, &key, &["zephyr.elf"], |staging| {
+                self.build_in(build, staging)
+            })
+            .join("zephyr.elf")
+    }
+
+    fn build_in(&self, build: &ZephyrBuild<'_>, staging: &Path) {
+        let build_dir = staging.join("build");
+        let log = staging.join("build.log");
         let modules = self
             .modules
             .iter()
@@ -291,43 +254,13 @@ impl ZephyrEnv {
         let mut compile = Command::new("ninja");
         compile.env("PATH", &path).arg("-C").arg(&build_dir);
         for cmd in [&mut configure, &mut compile] {
-            run_logged(cmd, &log);
+            run_logged("zephyr build", cmd, &log);
         }
         std::fs::copy(
             build_dir.join("zephyr/zephyr.elf"),
-            staging.path().join("zephyr.elf"),
+            staging.join("zephyr.elf"),
         )
         .unwrap();
-        std::fs::write(staging.path().join("stamp"), &key).unwrap();
-        std::fs::remove_dir_all(&build_dir).unwrap();
-        let staged = staging.keep();
-        if std::fs::rename(&staged, &out).is_err() {
-            // Another trial installed the same key first.
-            let _ = std::fs::remove_dir_all(&staged);
-        }
-        assert!(
-            elf.is_file(),
-            "zephyr build did not produce {}",
-            elf.display()
-        );
-        elf
-    }
-}
-
-fn run_logged(cmd: &mut Command, log: &Path) {
-    let out = cmd
-        .output()
-        .unwrap_or_else(|e| panic!("zephyr build: failed to run {cmd:?}: {e}"));
-    let mut text = String::from_utf8_lossy(&out.stdout).into_owned();
-    text.push_str(&String::from_utf8_lossy(&out.stderr));
-    let _ = std::fs::write(log, &text);
-    if !out.status.success() {
-        let tail: Vec<&str> = text.lines().rev().take(40).collect();
-        panic!(
-            "zephyr build failed ({}): {cmd:?}\n{}",
-            out.status,
-            tail.into_iter().rev().collect::<Vec<_>>().join("\n")
-        );
     }
 }
 

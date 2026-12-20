@@ -1,3 +1,5 @@
+pub use crate::os_layer::{Input, KnownFailure, Run};
+use crate::os_layer::{apply_known_failure, check_clean_exit, check_console, check_warning_kinds};
 use regex::Regex;
 use serde::Deserialize;
 use std::collections::{BTreeMap, BTreeSet};
@@ -60,47 +62,6 @@ pub struct Case {
 pub struct BoardSkips {
     pub boards: Vec<String>,
     pub tests: Vec<String>,
-}
-
-#[derive(Deserialize, Clone)]
-#[serde(deny_unknown_fields)]
-pub struct Input {
-    pub at: f64,
-    pub text: String,
-}
-
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct KnownFailure {
-    pub reason: String,
-    pub matches: String,
-}
-
-#[derive(Default)]
-pub struct Run {
-    pub code: Option<i32>,
-    pub stdout: String,
-    pub stderr: String,
-    pub command: String,
-}
-
-/// Every pattern matches a later line than the previous one.
-fn ordered_match(lines: &[&str], patterns: &[Regex]) -> Result<(), String> {
-    let mut next = 0;
-    for pattern in patterns {
-        match lines[next..].iter().position(|l| pattern.is_match(l)) {
-            Some(i) => next += i + 1,
-            None => return Err(format!("expected /{pattern}/ after line {next}")),
-        }
-    }
-    Ok(())
-}
-
-fn console_lines(stdout: &str) -> Vec<&str> {
-    stdout
-        .split(['\n', '\r'])
-        .filter(|l| !l.is_empty())
-        .collect()
 }
 
 fn summary(lines: &[&str], allowed: &[String]) -> Result<(), String> {
@@ -180,61 +141,24 @@ fn summary(lines: &[&str], allowed: &[String]) -> Result<(), String> {
 
 pub fn judge(case: &Case, id: &str, board: &Board, run: &Run) -> Result<(), String> {
     let known = case.known_failure.get(id);
-    match (evaluate(case, id, board, run), known) {
-        (Ok(()), None) => Ok(()),
-        (Ok(()), Some(k)) => Err(format!("remove known_failure: {}", k.reason)),
-        (Err(error), _) => {
-            let text = format!("{error}\n{}\n{}", run.stdout, run.stderr);
-            if let Some(k) = known
-                && Regex::new(&k.matches).unwrap().is_match(&text)
-            {
-                return Ok(());
-            }
-            Err(format!(
-                "{error}\n$ {} (exit {:?})\n--- console ---\n{}\n--- stderr ---\n{}",
-                run.command, run.code, run.stdout, run.stderr
-            ))
-        }
-    }
+
+    apply_known_failure(known, evaluate(case, id, board, run), run)
 }
 
 fn evaluate(case: &Case, id: &str, board: &Board, run: &Run) -> Result<(), String> {
-    if run.code != Some(0) {
-        return Err(format!("exit code {:?}", run.code));
-    }
-    let lines = console_lines(&run.stdout);
-    if let Some(line) = lines
-        .iter()
-        .copied()
-        .chain(run.stderr.split(['\r', '\n']))
-        .find(|l| l.trim_start().starts_with("HALTED:"))
-    {
-        return Err(line.into());
-    }
-    let compile =
-        |p: &String| Regex::new(&p.replace("{hello}", &regex::escape(&board.hello))).unwrap();
-    ordered_match(&lines, &case.expect.iter().map(compile).collect::<Vec<_>>())?;
-    for pattern in case.forbid.iter().map(compile) {
-        if let Some(line) = lines.iter().find(|l| pattern.is_match(l)) {
-            return Err(format!("forbidden /{pattern}/ matched: {line}"));
-        }
-    }
-    let warnings: Vec<&str> = run
-        .stderr
-        .lines()
-        .filter_map(|l| l.strip_prefix("warning: operating condition: "))
-        .collect();
-    for kind in &board.op_limits {
-        if !warnings.iter().any(|w| w.starts_with(kind.as_str())) {
-            return Err(format!("missing operating-limit warning {kind:?}"));
-        }
-    }
-    if let Some(extra) = warnings
-        .iter()
-        .find(|w| !board.op_limits.iter().any(|k| w.starts_with(k.as_str())))
-    {
-        return Err(format!("unexpected operating-limit warning: {extra}"));
-    }
+    let lines = check_clean_exit(run)?;
+    check_console(
+        &lines,
+        &case.expect,
+        &case.forbid,
+        &[("{hello}", &board.hello)],
+    )?;
+    check_warning_kinds(
+        &run.stderr,
+        "warning: operating condition: ",
+        "operating-limit",
+        &board.op_limits,
+    )?;
     if case.ztest {
         let mut allowed = case.skip.clone();
         for group in &case.skip_on {
