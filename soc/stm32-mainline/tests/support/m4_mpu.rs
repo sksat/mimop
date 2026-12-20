@@ -204,3 +204,27 @@ fn previous_schema_is_rejected_before_reading_payload() {
         matches!(s.restore_state(&bytes), Err(StateError::SchemaMismatch {expected: e, actual: a}) if e == expected && a == actual)
     );
 }
+
+#[test]
+fn guest_mpu_toggle_selects_stack_permissions_at_svc() {
+    for enabled in [false, true] {
+        // Enable privileged background access, then write CTRL again before SVC.
+        let mut s = program(&[0x6001, 0x6002, 0xdf00]);
+        s.bus_mut().load_flash(44, &(CODE + 0x121).to_le_bytes());
+        s.cpu_mut().set_sp_process(RAM + 32);
+        s.cpu_mut().set_control(2);
+        region(&mut s, 1, RAM, 9);
+        s.cpu_mut().r[..3].copy_from_slice(&[CTRL, 5, if enabled { 5 } else { 0 }]);
+        let mut batch = new();
+        batch.restore_state(&s.save_state().unwrap()).unwrap();
+        for _ in 0..3 {
+            assert!(s.step_one(), "{:?}", s.halt_reason());
+        }
+        batch.run_until(Tick(3));
+        assert_eq!(s.cpu_read32(CFSR), Ok(if enabled { 16 } else { 0 }));
+        if !enabled {
+            assert_eq!(s.cpu().exception_number, 11);
+        }
+        assert!(s.save_state().unwrap() == batch.save_state().unwrap());
+    }
+}

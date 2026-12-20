@@ -61,11 +61,11 @@ pub use super::exc_return::{
     EXC_RETURN_THREAD_MSP_FP, EXC_RETURN_THREAD_PSP, EXC_RETURN_THREAD_PSP_FP,
     exc_return_integrity, is_exc_return,
 };
-use super::execute::preflight_words;
+use super::execute::{load_words_slow, store_words, try_load_words};
 use super::profile::MainlineProfile;
 use super::state::{CpuState as GenericCpuState, ExecMode};
 use super::{FpExtension, MainlineArch};
-use essiun_core::bus::{BusAccessKind, BusAccessor, BusError};
+use essiun_core::bus::{BusAccessor, BusError};
 
 /// CONTROL bit 2: FPCA (floating-point context active).
 const CONTROL_FPCA_BIT: u8 = 0x04;
@@ -214,10 +214,6 @@ pub fn push_exception_frame<Ctx, B: BusAccessor<Ctx>, P: MainlineProfile>(
         exc_return,
         lazy_fp: lazy_area,
     };
-    // Preflight every frame word so a bus error part-way through the frame
-    // writes nothing (STKERR).
-    preflight_words(bus, ctx, new_sp, written_words, BusAccessKind::Write).map_err(fail)?;
-
     let mut words = [0u32; 26];
     words[..8].copy_from_slice(&[
         state.r[0],
@@ -244,10 +240,7 @@ pub fn push_exception_frame<Ctx, B: BusAccessor<Ctx>, P: MainlineProfile>(
         words[24] = state.fpscr;
         words[25] = 0; // reserved
     }
-    for (i, &w) in words[..written_words as usize].iter().enumerate() {
-        bus.write32(ctx, new_sp.wrapping_add(4 * i as u32), w)
-            .map_err(fail)?;
-    }
+    store_words(bus, ctx, new_sp, &words[..written_words as usize]).map_err(fail)?;
 
     // Commit the new stack pointer to whichever bank we just stacked on.
     if on_main {
@@ -397,10 +390,10 @@ pub fn exception_return<Ctx, B: BusAccessor<Ctx>, P: MainlineProfile>(
     // register, SP and the local monitor as they were.
     let base_size: u32 = if extended { 104 } else { 32 };
     let read_words = if restore_fp { 26 } else { 8 };
-    preflight_words(bus, ctx, frame_sp, read_words, BusAccessKind::Read)?;
     let mut words = [0u32; 26];
-    for (i, w) in words[..read_words as usize].iter_mut().enumerate() {
-        *w = bus.read32(ctx, frame_sp.wrapping_add(4 * i as u32))?;
+    let frame = &mut words[..read_words];
+    if !try_load_words(bus, ctx, frame_sp, frame) {
+        load_words_slow(bus, ctx, frame_sp, frame)?;
     }
     let [r0, r1, r2, r3, r12, lr, return_pc, xpsr] = [
         words[0], words[1], words[2], words[3], words[4], words[5], words[6], words[7],

@@ -321,16 +321,20 @@ impl<C: F4Chip> Stm32f4System<C> {
                 continue;
             }
             resumed = if self.scs.mpu_enabled() {
-                self.run_batch::<true, _>(
-                    limit,
-                    AccessContext::current::<true, _>(&self.cpu, &self.scs),
-                )
+                self.run_checked_batch(limit)
             } else {
                 let privileged =
                     self.cpu.mode() == ExecMode::Handler || self.cpu.control() & 1 == 0;
                 self.run_batch::<false, _>(limit, privileged)
             };
         }
+    }
+
+    // Keep the checked executor out of the normal dispatch loop.
+    #[inline(never)]
+    fn run_checked_batch(&mut self, limit: Tick) -> bool {
+        let context = AccessContext::current::<true, _>(&self.cpu, &self.scs);
+        self.run_batch::<true, _>(limit, context)
     }
 
     // SCS writes, privilege changes and exception transitions end the batch.
