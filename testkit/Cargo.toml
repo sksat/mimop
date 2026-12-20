@@ -25,3 +25,4 @@ object = { version = "0.38", default-features = false, features = ["read", "elf"
 toml = { workspace = true }
 tempfile = { workspace = true }
 sha2 = { workspace = true }
+regex = "1.12.3"

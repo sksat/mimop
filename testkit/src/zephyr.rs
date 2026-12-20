@@ -10,11 +10,13 @@
 //! `ESSIUN_REQUIRE_ZEPHYR=1`, which panics; a present environment whose build
 //! fails always panics with the command and the log tail.
 //!
-//! ELFs are cached under `<target>/zephyr/<key>/`. The key covers every input
-//! that changes the image (source and module commits, SDK version and
-//! compiler identity, host, board, application, extra arguments and the
-//! contents of extra files), so a stale ELF is never reused.
+//! ELFs are cached under `<target>/zephyr/<slug>-<key>/`. Untracked
+//! sources must be supplied explicitly through `extra_inputs`.
 
+mod judge;
+pub use judge::*;
+#[cfg(test)]
+mod tests_judge;
 use sha2::{Digest, Sha256};
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -132,11 +134,6 @@ impl ZephyrEnv {
                 PYTHON_MODULES.join(", ")
             ));
         }
-        for tool in ["cmake", "ninja"] {
-            if tool_output(Command::new(tool).arg("--version")).is_none() {
-                return Err(format!("{tool} is not on PATH"));
-            }
-        }
         let mut identity = format!(
             "host={}-{}\nsdk={}\ngcc={}\n",
             std::env::consts::ARCH,
@@ -144,9 +141,24 @@ impl ZephyrEnv {
             sdk_version.trim(),
             gcc_version.lines().next().unwrap_or_default()
         );
+        for tool in [Path::new("cmake"), Path::new("ninja"), &python] {
+            let version = tool_output(Command::new(tool).arg("--version"))
+                .ok_or_else(|| format!("{} does not run", tool.display()))?;
+            identity.push_str(&version);
+        }
         for dir in std::iter::once(&zephyr_base).chain(&modules) {
             let head =
                 git_head(dir).ok_or_else(|| format!("{}: not a git checkout", dir.display()))?;
+            // A single diff covers staged and unstaged tracked edits, including binary inputs.
+            let diff = Command::new("git")
+                .current_dir(dir)
+                .args(["diff", "--binary", "--no-ext-diff", "HEAD", "--"])
+                .output()
+                .map_err(|e| e.to_string())?;
+            if !diff.status.success() {
+                return Err(String::from_utf8_lossy(&diff.stderr).into_owned());
+            }
+            identity.push_str(&format!("{:?}", Sha256::digest(diff.stdout)));
             identity.push_str(&format!("{}={head}\n", dir.display()));
         }
         let target_root = std::env::var_os("CARGO_TARGET_DIR")

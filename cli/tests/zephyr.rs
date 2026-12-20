@@ -3,7 +3,7 @@
 //! `tests/zephyr/cases.toml` declares the boards and cases. Each (case,
 //! board) pair is one trial: the application is built from the pinned
 //! `third_party/zephyr` sources (see `essiun_testkit::zephyr`), run with
-//! `essiun run --timeout`, and judged on the console output. Plain `run` is
+//! `essiun run --timeout`, and checked for clean exit and expected UART output. Plain `run` is
 //! used rather than `--scenario` because the scenario runner steps one
 //! instruction at a time, which makes a ztest suite about a hundred times
 //! slower; Zephyr idles in WFI once a test finishes, so running to the
@@ -11,65 +11,16 @@
 //!
 //! Without the Zephyr environment every trial is ignored with the reason;
 //! `ESSIUN_REQUIRE_ZEPHYR=1` turns that into a failure.
+//!
+//! Select exact names with `ESSIUN_ZEPHYR_CASES=hello_world,kernel.semaphore`
+//! or the all-board smoke subset with `ESSIUN_ZEPHYR_SET=smoke`.
+//! These intersect with each other and the single positional name filter.
 
-use essiun_testkit::zephyr::{ZephyrBuild, ZephyrEnv, check_module_pins};
+use essiun_testkit::zephyr::*;
 use libtest_mimic::{Arguments, Failed, Trial};
-use regex::Regex;
-use serde::Deserialize;
-use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::Arc;
-
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct Manifest {
-    boards: BTreeMap<String, Board>,
-    case: Vec<Case>,
-}
-
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct Board {
-    zephyr: String,
-    tick_hz: u64,
-    hello: String,
-    /// Operating-limit kinds stock Zephyr violates on this board; their
-    /// presence selects `--op-limits warn` and they must all be reported.
-    #[serde(default)]
-    op_limits: Vec<String>,
-}
-
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct Case {
-    name: String,
-    app: String,
-    seconds: f64,
-    #[serde(default)]
-    ztest: bool,
-    #[serde(default)]
-    expect: Vec<String>,
-    #[serde(default)]
-    forbid: Vec<String>,
-    #[serde(default)]
-    input: Vec<Input>,
-    boards: Option<Vec<String>>,
-    #[serde(default)]
-    not_applicable: BTreeMap<String, String>,
-    #[serde(default)]
-    known_failure: BTreeMap<String, String>,
-}
-
-#[derive(Deserialize, Clone)]
-#[serde(deny_unknown_fields)]
-struct Input {
-    at: f64,
-    text: String,
-}
-
-const ZTEST_EXPECT: &str = "^PROJECT EXECUTION SUCCESSFUL$";
-const ZTEST_FORBID: [&str; 2] = ["PROJECT EXECUTION FAILED", r"^\s*-?\s*FAIL - "];
 
 fn manifest_path() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/zephyr/cases.toml")
@@ -85,6 +36,7 @@ fn load_manifest() -> Manifest {
             .flatten()
             .chain(case.not_applicable.keys())
             .chain(case.known_failure.keys())
+            .chain(case.skip_on.iter().flat_map(|group| &group.boards))
         {
             assert!(
                 manifest.boards.contains_key(board),
@@ -96,80 +48,45 @@ fn load_manifest() -> Manifest {
     manifest
 }
 
-struct Run {
-    stdout: String,
-    stderr: String,
-    command: String,
-}
-
-/// Every pattern matches a later line than the previous one.
-fn ordered_match(lines: &[&str], patterns: &[Regex]) -> Result<(), String> {
-    let mut next = 0;
-    for pattern in patterns {
-        match lines[next..].iter().position(|l| pattern.is_match(l)) {
-            Some(i) => next += i + 1,
-            None => return Err(format!("expected /{pattern}/ after line {next}")),
+fn check_led(elf: &Path, id: &str, board: &Board) {
+    // Blinky toggles immediately after configuring ACTIVE, then every second.
+    let mask = 1u64 << board.led_pin;
+    for (ticks, on) in [(board.tick_hz / 2, false), (3 * board.tick_hz / 2, true)] {
+        let level = if on != board.active_low { mask } else { 0 };
+        let mut check = Command::new(env!("CARGO_BIN_EXE_essiun"));
+        check.arg("check").arg(elf).args([
+            "--board",
+            id,
+            "--timeout",
+            &ticks.to_string(),
+            "--expect-no-halt",
+            "--assert",
+            &format!("(gpio_oe & {mask}) == {mask}"),
+            "--assert",
+            &format!("(gpio_out & {mask}) == {level}"),
+        ]);
+        if !board.op_limits.is_empty() {
+            check.args(["--op-limits", "warn"]);
         }
+        let output = check.output().unwrap();
+        assert!(
+            output.status.success(),
+            "{check:?}\n{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
     }
-    Ok(())
-}
-
-fn console_lines(stdout: &str) -> Vec<String> {
-    stdout
-        .split(['\n', '\r'])
-        .filter(|l| !l.is_empty())
-        .map(str::to_owned)
-        .collect()
-}
-
-fn judge(case: &Case, board: &Board, run: &Run) -> Result<(), String> {
-    let expand = |p: &str| p.replace("{hello}", &regex::escape(&board.hello));
-    let mut expect: Vec<String> = case.expect.iter().map(|p| expand(p)).collect();
-    let mut forbid: Vec<String> = case.forbid.iter().map(|p| expand(p)).collect();
-    if case.ztest {
-        expect.push(ZTEST_EXPECT.into());
-        forbid.extend(ZTEST_FORBID.map(String::from));
-    }
-    let compile = |p: &String| Regex::new(p).unwrap_or_else(|e| panic!("{}: {e}", case.name));
-    let lines = console_lines(&run.stdout);
-    let lines: Vec<&str> = lines.iter().map(String::as_str).collect();
-    ordered_match(&lines, &expect.iter().map(compile).collect::<Vec<_>>())?;
-    for pattern in forbid.iter().map(compile) {
-        if let Some(line) = lines.iter().find(|l| pattern.is_match(l)) {
-            return Err(format!("forbidden /{pattern}/ matched: {line}"));
-        }
-    }
-    let warnings: Vec<&str> = run
-        .stderr
-        .lines()
-        .filter_map(|l| l.strip_prefix("warning: operating condition: "))
-        .collect();
-    for kind in &board.op_limits {
-        if !warnings.iter().any(|w| w.starts_with(kind.as_str())) {
-            return Err(format!("missing operating-limit warning {kind:?}"));
-        }
-    }
-    if let Some(extra) = warnings
-        .iter()
-        .find(|w| !board.op_limits.iter().any(|k| w.starts_with(k.as_str())))
-    {
-        return Err(format!("unexpected operating-limit warning: {extra}"));
-    }
-    Ok(())
-}
-
-fn tail(text: &str, lines: usize) -> String {
-    let all: Vec<&str> = text.lines().collect();
-    all[all.len().saturating_sub(lines)..].join("\n")
 }
 
 fn run_case(env: &ZephyrEnv, case: &Case, id: &str, board: &Board) -> Run {
     let elf = env.build(&ZephyrBuild {
         board: &board.zephyr,
         app: &case.app,
-        cmake_args: &[],
+        cmake_args: &case.cmake_args,
         extra_inputs: &[],
     });
+    if case.check_led {
+        check_led(&elf, id, board);
+    }
     let scratch = essiun_testkit::scratch::ScratchDir::new("zephyr-case");
     let mut cmd = Command::new(env!("CARGO_BIN_EXE_essiun"));
     let ticks = (case.seconds * board.tick_hz as f64) as u64;
@@ -194,13 +111,10 @@ fn run_case(env: &ZephyrEnv, case: &Case, id: &str, board: &Board) -> Run {
     }
     let command = format!("{cmd:?}");
     let out = cmd.output().unwrap();
-    let mut stderr = String::from_utf8_lossy(&out.stderr).into_owned();
-    if !out.status.success() {
-        stderr.push_str(&format!("\nexit status: {}", out.status));
-    }
     Run {
+        code: out.status.code(),
         stdout: String::from_utf8_lossy(&out.stdout).into_owned(),
-        stderr,
+        stderr: String::from_utf8_lossy(&out.stderr).into_owned(),
         command,
     }
 }
@@ -219,7 +133,28 @@ fn main() {
         .with_ignored_flag(env.is_err()),
     );
     let env = env.map(Arc::new);
+    let smoke = match std::env::var("ESSIUN_ZEPHYR_SET").as_deref() {
+        Ok("smoke") => true,
+        Err(_) => false,
+        Ok(other) => panic!("unknown Zephyr set {other}"),
+    };
+    let names = std::env::var("ESSIUN_ZEPHYR_CASES").ok();
+    let selected: Vec<_> = names
+        .iter()
+        .flat_map(|s| s.split(',').map(str::trim))
+        .collect();
+    for name in &selected {
+        assert!(
+            manifest.case.iter().any(|c| c.name == *name),
+            "unknown Zephyr case {name}"
+        );
+    }
     for (index, case) in manifest.case.iter().enumerate() {
+        if (smoke && !case.smoke)
+            || (!selected.is_empty() && !selected.contains(&case.name.as_str()))
+        {
+            continue;
+        }
         for id in manifest.boards.keys() {
             if case.boards.as_ref().is_some_and(|b| !b.contains(id)) {
                 continue;
@@ -241,21 +176,7 @@ fn main() {
                     let case = &manifest.case[index];
                     let board = &manifest.boards[&id];
                     let run = run_case(&env, case, &id, board);
-                    let verdict = judge(case, board, &run);
-                    match (verdict, case.known_failure.get(&id)) {
-                        (Ok(()), None) | (Err(_), Some(_)) => Ok(()),
-                        (Ok(()), Some(reason)) => Err(format!(
-                            "known_failure passed; remove it from cases.toml ({reason})"
-                        )
-                        .into()),
-                        (Err(why), None) => Err(format!(
-                            "{why}\n$ {}\n--- console ---\n{}\n--- stderr ---\n{}",
-                            run.command,
-                            tail(&run.stdout, 40),
-                            tail(&run.stderr, 20)
-                        )
-                        .into()),
-                    }
+                    judge(case, &id, board, &run).map_err(Failed::from)
                 })
                 .with_ignored_flag(ignored),
             );

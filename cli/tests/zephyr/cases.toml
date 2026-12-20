@@ -5,25 +5,34 @@
 # `essiun run --timeout`. `expect` regexes must match the console (UART 0)
 # in order; `forbid` regexes must not match anywhere. `{hello}` expands to
 # the board's `hello` string. `not_applicable` boards are not built (the
-# reason is shown as the ignore message); `known_failure` boards must fail,
-# so a fix that makes them pass forces the entry to be removed.
+# reason is shown as the ignore message). A known failure must fail with
+# its documented signature. A pass forces the entry to be removed.
 
+# gpio_out indexes GPn directly and STM32 ports in groups of 16.
+# Zephyr led0 is GP25 (blue on XIAO RP2040), PA5 on Nucleo-64,
+# PB0 on H743 and PC13 on Blue Pill.
 [boards.pico]
+led_pin = 25
 zephyr = "rpi_pico"
 tick_hz = 125_000_000
 hello = "rpi_pico/rp2040"
 
 [boards.xiao-rp2040]
+led_pin = 25
+active_low = true
 zephyr = "xiao_rp2040"
 tick_hz = 125_000_000
 hello = "xiao_rp2040/rp2040"
 
 [boards.pico2]
+led_pin = 25
 zephyr = "rpi_pico2/rp2350a/m33"
 tick_hz = 150_000_000
 hello = "rpi_pico2/rp2350a/m33_0"
 
 [boards.xiao-rp2350]
+led_pin = 25
+active_low = true
 zephyr = "xiao_rp2350/rp2350a/m33"
 tick_hz = 150_000_000
 hello = "xiao_rp2350/rp2350a/m33_0"
@@ -31,6 +40,7 @@ hello = "xiao_rp2350/rp2350a/m33_0"
 # Zephyr keeps PWR_CR.VOS at its reset value (scale 2, 84 MHz) and runs
 # 96 MHz with the wait states ST LL picks for scale 2.
 [boards.nucleo-f411re]
+led_pin = 5
 zephyr = "nucleo_f411re"
 tick_hz = 96_000_000
 hello = "nucleo_f411re/stm32f411xe"
@@ -40,16 +50,19 @@ op_limits = [
 ]
 
 [boards.nucleo-f446re]
+led_pin = 5
 zephyr = "nucleo_f446re"
 tick_hz = 96_000_000
 hello = "nucleo_f446re/stm32f446xx"
 
 [boards.nucleo-g071rb]
+led_pin = 5
 zephyr = "nucleo_g071rb"
 tick_hz = 64_000_000
 hello = "nucleo_g071rb/stm32g071xx"
 
 [boards.nucleo-l476rg]
+led_pin = 5
 zephyr = "nucleo_l476rg"
 tick_hz = 80_000_000
 hello = "nucleo_l476rg/stm32l476xx"
@@ -57,6 +70,7 @@ hello = "nucleo_l476rg/stm32l476xx"
 # ST LL's FLASH latency table gives LATENCY = 2 for HCLK = 240 MHz at VOS0,
 # below the RM0433 table the model checks.
 [boards.nucleo-h743zi2]
+led_pin = 16
 zephyr = "nucleo_h743zi"
 tick_hz = 480_000_000
 hello = "nucleo_h743zi/stm32h743xx"
@@ -65,6 +79,8 @@ op_limits = ["FLASH_ACR latency below HCLK requirement"]
 # The clock driver selects SYSCLK = PLL 72 MHz a few instructions before it
 # sets APB1 to /2, so PCLK1 briefly runs at 72 MHz.
 [boards.blue-pill]
+led_pin = 45
+active_low = true
 zephyr = "stm32_min_dev@blue"
 tick_hz = 72_000_000
 hello = "stm32_min_dev@blue/stm32f103x8"
@@ -72,12 +88,14 @@ op_limits = ["RCC: PCLK1 exceeds 36 MHz"]
 
 [[case]]
 name = "hello_world"
+smoke = true
 app = "samples/hello_world"
 seconds = 0.5
 expect = ['\*\*\* Booting Zephyr OS build v4\.5\.1 \*\*\*', '^Hello World! {hello}$']
 
 [[case]]
 name = "blinky"
+check_led = true
 app = "samples/basic/blinky"
 seconds = 3.5
 expect = ['^LED state: OFF$', '^LED state: ON$', '^LED state: OFF$', '^LED state: ON$']
@@ -107,9 +125,11 @@ seconds = 1.0
 input = [{ at = 0.5, text = "ping essiun\r" }]
 expect = ["^Hello! I'm your echo bot\\.$", '^Echo: ping essiun$']
 
-# ztest suites: success line, and no failed test case or suite.
+# Every skipped summary row must be listed by its suite-qualified name.
 [[case]]
 name = "kernel.common"
+# irq_offload.c requires CONFIG_IRQ_OFFLOAD_NESTED.
+skip = ["common_1cpu.test_nested_irq_offload"]
 app = "tests/kernel/common"
 ztest = true
 seconds = 20.0
@@ -117,6 +137,7 @@ not_applicable = { blue-pill = "does not link: RAM overflow on 20 KiB SRAM" }
 
 [[case]]
 name = "kernel.semaphore"
+smoke = true
 app = "tests/kernel/semaphore/semaphore"
 ztest = true
 seconds = 20.0
@@ -166,6 +187,8 @@ seconds = 20.0
 
 [[case]]
 name = "kernel.workq"
+# work/src/main.c requires SMP and multiple CPUs.
+skip = ["work.test_workq_smp_running_cancel", "work.test_workq_smp_simple_queue"]
 app = "tests/kernel/workq/work"
 ztest = true
 seconds = 20.0
@@ -173,12 +196,20 @@ not_applicable = { blue-pill = "does not link: RAM overflow on 20 KiB SRAM" }
 
 [[case]]
 name = "kernel.threads"
+# CPU masks need CONFIG_SCHED_CPU_MASK; user names need CONFIG_USERSPACE.
+skip = ["threads_lifecycle_1cpu.test_thread_cpu_mask"]
+skip_on = [
+    { boards = ["pico", "pico2", "xiao-rp2040", "xiao-rp2350", "blue-pill", "nucleo-g071rb"], tests = ["threads_lifecycle.test_thread_name_user_get_set"] },
+]
 app = "tests/kernel/threads/thread_apis"
 ztest = true
 seconds = 20.0
 
 [[case]]
 name = "kernel.context"
+# Tickless time advances under irq_lock and TICK_IRQ is undefined.
+# k_cpu_atomic_idle returns immediately on Arm.
+skip = ["context.test_interrupts", "context_cpu_idle.test_cpu_idle_atomic", "context_one_cpu.test_timer_interrupts"]
 app = "tests/kernel/context"
 ztest = true
 seconds = 20.0
@@ -191,9 +222,24 @@ seconds = 20.0
 
 [[case]]
 name = "kernel.sched"
+# Per-thread slices need CONFIG_TIMESLICE_PER_THREAD.
+skip = ["threads_scheduling.test_slice_perthread"]
 app = "tests/kernel/sched/schedule_api"
 ztest = true
 seconds = 20.0
+
+# user_api.c exercises syscall validation only with CONFIG_USERSPACE.
+[[case.skip_on]]
+boards = ["pico", "pico2", "xiao-rp2040", "xiao-rp2350", "blue-pill", "nucleo-g071rb"]
+tests = [
+    "threads_scheduling.test_k_thread_priority_get_init_null",
+    "threads_scheduling.test_k_thread_priority_set_init_null",
+    "threads_scheduling.test_k_thread_priority_set_overmax",
+    "threads_scheduling.test_k_thread_priority_set_upgrade",
+    "threads_scheduling.test_k_thread_resume_init_null",
+    "threads_scheduling.test_k_thread_suspend_init_null",
+    "threads_scheduling.test_k_wakeup_init_null",
+]
 
 [[case]]
 name = "kernel.tickless"
@@ -210,6 +256,12 @@ seconds = 60.0
 
 [[case]]
 name = "arch.arm_interrupt"
+# CONFIG_CORTEX_M_NULL_POINTER_EXCEPTION is off. The user IRQ test
+# additionally requires CONFIG_USERSPACE, absent on these targets.
+skip = ["arm_interrupt.test_arm_null_pointer_exception"]
+skip_on = [
+    { boards = ["pico", "pico2", "xiao-rp2040", "xiao-rp2350", "blue-pill", "nucleo-g071rb"], tests = ["arm_interrupt.test_arm_user_interrupt"] },
+]
 app = "tests/arch/arm/arm_interrupt"
 ztest = true
 seconds = 20.0
@@ -217,10 +269,92 @@ seconds = 20.0
 # spurious-IRQ fault on it. On STM32F103 that is IRQ 40 (EXTI15_10), which
 # Zephyr's EXTI driver has connected with IRQ_CONNECT but left disabled, so
 # stm32_intc_gpio_isr runs instead: the hardware does the same.
-known_failure = { blue-pill = "test_arm_interrupt: IRQ 40 is EXTI15_10 with Zephyr's EXTI ISR attached, not a spurious line" }
+[case.known_failure.blue-pill]
+reason = "test_arm_interrupt: IRQ 40 is EXTI15_10 with Zephyr's EXTI ISR attached, not a spurious line"
+matches = '(?s)^1 failed: arm_interrupt\.test_arm_interrupt\n.*expected_reason has not been reset \(1\).*FAIL - test_arm_interrupt'
 
 [[case]]
 name = "arch.arm_thread_swap"
+# arm_syscalls.c needs CONFIG_USERSPACE for both syscall tests.
+skip_on = [
+    { boards = ["pico", "pico2", "xiao-rp2040", "xiao-rp2350", "blue-pill", "nucleo-g071rb"], tests = ["arm_thread_swap.test_arm_syscalls", "arm_thread_swap.test_syscall_cpu_scrubs_regs"] },
+]
 app = "tests/arch/arm/arm_thread_swap"
 ztest = true
 seconds = 20.0
+
+[[case]]
+name = "kernel.fpu_sharing"
+app = "tests/kernel/fpu_sharing/generic"
+cmake_args = ["-DPI_NUM_ITERATIONS=70000"]
+seconds = 60.0
+ztest = true
+[case.not_applicable]
+pico = "M0+ lacks ARMV7_M_ARMV8_M_FP"
+xiao-rp2040 = "M0+ lacks ARMV7_M_ARMV8_M_FP"
+nucleo-g071rb = "M0+ lacks ARMV7_M_ARMV8_M_FP"
+blue-pill = "M3 lacks ARMV7_M_ARMV8_M_FP"
+
+[[case]]
+name = "arch.arm_irq_vector_table"
+app = "tests/arch/arm/arm_irq_vector_table"
+seconds = 2.0
+ztest = true
+
+[[case]]
+name = "minimal"
+cmake_args = ["-DCONFIG_BOOT_BANNER=n"]
+app = "samples/basic/minimal"
+seconds = 0.5
+
+# gpio_basic_api requires an overlay and a wired loopback pair. This uses led0.
+[[case]]
+name = "drivers.gpio_api_1pin"
+app = "tests/drivers/gpio/gpio_api_1pin"
+seconds = 15.0
+ztest = true
+
+# STM32 EXTI supports edges only. Nucleo lacks open-source output
+# with pull-down. XIAO reads low during the active-low pull-up precheck.
+[[case.skip_on]]
+boards = ["nucleo-f411re", "nucleo-f446re", "nucleo-g071rb", "nucleo-l476rg", "nucleo-h743zi2", "blue-pill"]
+tests = [
+    "gpio_api_1pin_int.test_gpio_int_level_active",
+    "gpio_api_1pin_int.test_gpio_int_level_high_interrupt_count_1",
+    "gpio_api_1pin_int.test_gpio_int_level_high_interrupt_count_5",
+    "gpio_api_1pin_int.test_gpio_int_level_inactive",
+    "gpio_api_1pin_int.test_gpio_int_level_low_interrupt_count_1",
+    "gpio_api_1pin_int.test_gpio_int_level_low_interrupt_count_5",
+]
+
+[[case.skip_on]]
+boards = ["nucleo-f411re", "nucleo-f446re", "nucleo-g071rb", "nucleo-l476rg", "nucleo-h743zi2", "xiao-rp2040", "xiao-rp2350"]
+tests = ["gpio_api_1pin_conf.test_gpio_pin_configure_single_ended"]
+
+[case.known_failure.blue-pill]
+reason = "PC13 reads low after open-drain high with pull-up (STM32F1 ignores output pulls)"
+matches = '(?s)^1 failed: gpio_api_1pin_conf\.test_gpio_pin_configure_single_ended\n.*Test point 1: invalid pin get value.*FAIL - test_gpio_pin_configure_single_ended'
+
+[case.known_failure.pico]
+reason = "GPIO output transitions give wrong interrupt callback counts in all 11 edge and level tests"
+matches = '(?s)^11 failed: .*Pin interrupt triggered invalid number of times.*SUITE FAIL - +0\.00% \[gpio_api_1pin_int\]: pass = 0, fail = 11, skip = 0, total = 11'
+
+[case.known_failure.pico2]
+reason = "GPIO output transitions give wrong interrupt callback counts in all 11 edge and level tests"
+matches = '(?s)^11 failed: .*Pin interrupt triggered invalid number of times.*SUITE FAIL - +0\.00% \[gpio_api_1pin_int\]: pass = 0, fail = 11, skip = 0, total = 11'
+
+[case.known_failure.xiao-rp2040]
+reason = "GPIO output transitions give wrong interrupt callback counts in all 11 edge and level tests"
+matches = '(?s)^11 failed: .*Pin interrupt triggered invalid number of times.*SUITE FAIL - +0\.00% \[gpio_api_1pin_int\]: pass = 0, fail = 11, skip = 0, total = 11'
+
+[case.known_failure.xiao-rp2350]
+reason = "GPIO output transitions give wrong interrupt callback counts in all 11 edge and level tests"
+matches = '(?s)^11 failed: .*Pin interrupt triggered invalid number of times.*SUITE FAIL - +0\.00% \[gpio_api_1pin_int\]: pass = 0, fail = 11, skip = 0, total = 11'
+
+[[case]]
+name = "drivers.uart_basic_api"
+app = "tests/drivers/uart/uart_basic_api"
+seconds = 3.0
+ztest = true
+# FIFO fill sleeps 500 ms. FIFO read, poll in and pending each need input.
+input = [{ at = 0.7, text = "a\r" }, { at = 0.8, text = "b\r" }, { at = 0.9, text = "c\r" }]
