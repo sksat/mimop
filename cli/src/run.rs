@@ -203,8 +203,8 @@ pub struct RunArgs {
     #[arg(long, value_enum)]
     pub board: Option<Board>,
 
-    /// ST-LINK 8 MHz HSE input (default on, restored states retain their wiring)
-    #[arg(long, value_enum)]
+    /// ST-LINK 8 MHz HSE input (default on; a restored state keeps its saved wiring)
+    #[arg(long, value_enum, conflicts_with = "load_state")]
     pub st_link_mco: Option<StLinkMco>,
 
     /// Startup path (default: direct ELF load).

@@ -28,10 +28,6 @@ pub struct TestRunnerArgs {
     #[arg(long, value_enum, default_value_t = Board::Pico)]
     board: Board,
 
-    /// ST-LINK 8 MHz HSE input (default on, restored states retain their wiring)
-    #[arg(long, value_enum)]
-    pub st_link_mco: Option<StLinkMco>,
-
     #[command(flatten)]
     variant: VariantArgs,
     /// Virtual tick limit (default: 10 s of virtual time at board sys_clk)
@@ -50,9 +46,6 @@ pub struct TestRunnerArgs {
     /// Unmodelled peripheral MMIO handling (default: strict)
     #[arg(long, value_enum)]
     mmio: Option<MmioPolicyArg>,
-    /// Documented operating-condition checks: `warn` (default) continues, `strict` halts.
-    #[arg(long, value_enum)]
-    op_limits: Option<OpLimitPolicyArg>,
     /// ELF firmware followed by raw arguments passed to SYS_GET_CMDLINE
     #[arg(trailing_var_arg = true, allow_hyphen_values = true, required = true)]
     firmware_and_args: Vec<String>,
@@ -302,10 +295,12 @@ fn execute(
     }
 }
 
+// `--st-link-mco` and `--op-limits` are not offered here: both only act on
+// Nucleo/Blue Pill boards, which have no semihosting support.
 pub fn cmd_test_runner(args: &TestRunnerArgs) -> i32 {
     match execute(
         args.board,
-        args.st_link_mco,
+        None,
         &args.variant,
         Path::new(&args.firmware_and_args[0]),
         &args.firmware_and_args[1..],
@@ -315,7 +310,7 @@ pub fn cmd_test_runner(args: &TestRunnerArgs) -> i32 {
         None,
         args.fault_policy,
         args.mmio,
-        args.op_limits,
+        None,
     ) {
         Ok(out) => out.status,
         Err(e) => {
