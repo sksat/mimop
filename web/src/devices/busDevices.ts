@@ -1,3 +1,6 @@
+import { BLUE_PILL } from "../components/board/bluePill";
+import { nucleo64Profile } from "../components/board/nucleo64";
+import { connectors } from "../components/board/nucleo144";
 import type { Board } from "../wasm";
 
 export interface BusDeviceInfo {
@@ -95,13 +98,30 @@ function comparisonKey(spec: string) {
   return [model + normalized, ...fields.map(field => field.replace(/^(spi|i2c)=0+([1-8])$/, "$1=$2")).sort()].join(",");
 }
 
-export function devicePins(specs: string[], devices: BusDeviceInfo[]) {
+function gpioPad(gpio: number) {
+  return `P${String.fromCharCode(65 + (gpio >>> 4))}${gpio & 15}`;
+}
+
+function pendingPad(board: Board, alias: string) {
+  if (board === "nucleo-h743zi2") {
+    return Object.values(connectors).flat().find(pin => pin.label === alias)?.pad ?? alias;
+  }
+  const pins = board === "blue-pill" ? BLUE_PILL.pins : nucleo64Profile(board)?.pins;
+  if (!pins) return alias;
+  const header = [...pins.leftPins, ...pins.rightPins];
+  if (board === "blue-pill") header.push(...BLUE_PILL.pins.bottomPins ?? []);
+  const gpio = header.find(pin => pin.label.split(/[ /]/)[0] === alias)?.gpio;
+  return gpio === undefined ? alias : gpioPad(gpio);
+}
+
+export function devicePins(specs: string[], devices: BusDeviceInfo[], board?: Board) {
   const pins = new Map<string, DeviceSignal>();
   specs.forEach((spec, index) => {
     const live = devices[index];
     for (const field of (live?.spec ?? spec).split(",").slice(1)) {
-      const [signal, pin] = field.toUpperCase().split("=").map(part => part.trim());
-      if (pin && /^(SCL|SDA|SCK|MOSI|MISO|CS)$/.test(signal)) {
+      const [signal, token] = field.toUpperCase().split("=").map(part => part.trim());
+      if (token && /^(SCL|SDA|SCK|MOSI|MISO|CS)$/.test(signal)) {
+        const pin = !live && board ? pendingPad(board, token) : token;
         pins.set(pin, { pin, signal, linked: live?.routed ?? false, reason: null });
       }
     }
@@ -114,6 +134,6 @@ export function headerSignal(pins: ReturnType<typeof devicePins>, label: string,
   if (!pins.size) return undefined;
   const [alias, padName] = label.split(/[ /]/);
   // The H743 also displays pads outside the PA–PD GPIO snapshot.
-  const pad = gpio === undefined ? padName ?? alias : `P${"ABCD"[gpio >>> 4]}${gpio & 15}`;
+  const pad = gpio === undefined ? padName ?? alias : gpioPad(gpio);
   return pins.get(pad) ?? pins.get(alias);
 }

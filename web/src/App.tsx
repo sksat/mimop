@@ -448,7 +448,7 @@ function Workbench({
           <BootMmioSettings board={board} config={emu.bootConfig} live={emu.liveBoot} storedRom={bootSession.rom?.info} {...settingsControls} warnings={emu.mmioWarnings} notice={emu.bootNotice} onMmio={emu.setMmioPolicy} onRom={emu.setBootRom} onDirect={emu.clearBootRom} />
           <BusDevices board={board} {...settingsControls} {...emu.busDevices} specs={emu.bootConfig.devices} onChange={emu.setBusDevices} />
           <div className="workbench-sidebar">
-            <DevicePins.Provider value={devicePins(emu.bootConfig.devices, emu.busDevices.devices)}>
+            <DevicePins.Provider value={devicePins(emu.bootConfig.devices, emu.busDevices.devices, board)}>
               <BoardArt board={board} ledOn={emu.ledOn} ledRgb={emu.ledRgb} ledMask={emu.ledMask} gpio={emu.gpio} input={emu.inputCaps ? boardInput : undefined} />
             </DevicePins.Provider>
             <PinInputList board={board} input={emu.inputCaps ? boardInput : undefined} />

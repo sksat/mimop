@@ -4,12 +4,12 @@ import { Nucleo64Board } from "./Nucleo64Board";
 import { Nucleo144Board } from "./Nucleo144Board";
 import { BluePillBoard } from "./BluePillBoard";
 import { DevicePins } from "./DevicePins";
-import { devicePins } from "../../devices/busDevices";
+import { devicePins, headerSignal } from "../../devices/busDevices";
 
 it("marks pending aliases and live canonical pins on Arduino headers", () => {
   const specs = ["24c02,scl=D15,sda=PB9"];
   const art = <Nucleo64Board board="nucleo-l476rg" ledOn={false} />;
-  const view = render(<DevicePins.Provider value={devicePins(specs, [])}>{art}</DevicePins.Provider>);
+  const view = render(<DevicePins.Provider value={devicePins(specs, [], "nucleo-l476rg")}>{art}</DevicePins.Provider>);
   expect(view.container.querySelector('[data-pin-label="D15"]')).toHaveTextContent("SCL");
   view.rerender(<DevicePins.Provider value={devicePins(specs, [{
     index: 0, spec: specs[0], instance: "I2C1", selected: null, routed: false, everRouted: false,
@@ -27,4 +27,18 @@ it("matches canonical pads on Blue Pill and H743 headers", () => {
   expect(container.querySelector('[data-pin-label="B6"] tspan')).toHaveTextContent("SCL");
   expect(container.querySelector('[data-pin-label="D11/PB5"] tspan')).toHaveTextContent("MOSI");
   expect(container.querySelector('[data-pin-label="D39/PE12"] tspan')).toHaveTextContent("SCK");
+});
+
+it("keys pending signals by board pad and preserves unknown labels", () => {
+  const pins = devicePins(["24c02,scl=D15,sda=UNKNOWN"], [], "nucleo-l476rg");
+  expect(pins.get("PB8")).toMatchObject({ pin: "PB8", signal: "SCL" });
+  expect(pins.get("UNKNOWN")?.signal).toBe("SDA");
+  expect(devicePins(["24c02,scl=B6,sda=B7"], [], "blue-pill").has("PB6")).toBe(true);
+  const zio = devicePins(["spi-echo,sck=D39,mosi=D11"], [], "nucleo-h743zi2");
+  expect(zio.get("PE12")?.signal).toBe("SCK");
+});
+
+it("matches GPIO indices beyond port D", () => {
+  const pins = devicePins(["spi-echo,sck=PE12,mosi=PB5"], []);
+  expect(headerSignal(pins, "D39", 76)?.signal).toBe("SCK");
 });

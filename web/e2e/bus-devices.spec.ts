@@ -108,6 +108,36 @@ test("switching to Pico removes the SPI / I2C devices section", async ({ page })
 test.describe("F411RE EEPROM sample", () => {
   test.skip(!existsSync("public/firmware/nucleo-eeprom.elf") && !process.env.CI, "Build samples with pnpm build:samples");
 
+  test("shares an EEPROM through a clipboard round trip", async ({ page, context, browser }) => {
+    const panel = await openDevices(page);
+    await context.grantPermissions(["clipboard-read", "clipboard-write"], { origin: new URL(page.url()).origin });
+    await addDevice(panel, eeprom);
+    await expect(panel.locator("code")).toHaveText(eeprom);
+    await page.getByRole("combobox", { name: "Try a sample" }).selectOption("nucleo-eeprom");
+    await page.getByRole("button", { name: "Load sample" }).click();
+    await expect(page.getByRole("status", { name: "Emulator state" })).toHaveText("Ready");
+    await page.getByRole("button", { name: "Share", exact: true }).click();
+    const url = await page.evaluate(() => navigator.clipboard.readText());
+    expect(new URLSearchParams(new URL(url).hash.slice(1)).get("dev")).toBe(eeprom);
+
+    const openedContext = await browser.newContext();
+    try {
+      const opened = await openedContext.newPage();
+      await opened.goto(url);
+      await expect(opened.getByRole("status").filter({ hasText: "Opened from a shared link" })).toBeVisible();
+      const restored = opened.getByRole("group", { name: panelName });
+      await restored.getByText(panelName, { exact: true }).click();
+      await expect(restored.locator("code")).toHaveText(eeprom);
+      await expect(opened.getByRole("status", { name: "Emulator state" })).toHaveText("Ready");
+      await opened.getByRole("button", { name: "Run", exact: true }).click();
+      await expect(opened.getByRole("textbox", { name: "UART0 Output (output)" }))
+        .toHaveValue("*\n", { timeout: 15000 });
+      await expect(restored.getByText("routed", { exact: true })).toBeVisible();
+    } finally {
+      await openedContext.close();
+    }
+  });
+
   for (const source of ["panel", "share link", "no device"]) {
     test(`reads back the byte or reports NACK with ${source}`, async ({ page }) => {
       const panel = page.getByRole("group", { name: panelName });
