@@ -44,18 +44,20 @@ jobs:
         run: |
           install_tree() (
             cd "third_party/$1"
-            python3 - <<'PYTHON'
-          import subprocess, tomllib
+            shift
+            python3 - "$@" <<'PYTHON'
+          import subprocess, sys, tomllib
           with open("rust-toolchain.toml", "rb") as f:
               tc = tomllib.load(f)["toolchain"]
           subprocess.run(["rustup", "toolchain", "install", tc["channel"], "--profile", "minimal",
-                          "--component", ",".join(tc["components"]), "--target", ",".join(tc["targets"])], check=True)
+                          *sys.argv[1:]], check=True)
           PYTHON
           )
-          install_tree tock
-          install_tree libtock-rs
+          targets=thumbv6m-none-eabi,thumbv7em-none-eabi,thumbv8m.main-none-eabi
+          install_tree tock --component llvm-tools,rust-src --target "$targets"
+          install_tree libtock-rs --target "$targets"
           if [[ "${{ inputs.smoke }}" != true ]]; then
-            install_tree hubris
+            install_tree hubris --target thumbv7em-none-eabihf
           fi
       - uses: actions/cache@v6.1.0
         id: elf2tab

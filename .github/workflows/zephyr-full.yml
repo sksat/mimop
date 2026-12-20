@@ -69,7 +69,7 @@ jobs:
       - uses: actions/cache@v6.1.0
         with:
           path: target/zephyr
-          key: zephyr-elf-${{ inputs.smoke && 'smoke' || 'full' }}-${{ steps.pins.outputs.digest }}-${{ hashFiles('cli/tests/zephyr/cases.toml', 'scripts/zephyr-sdk.sh', 'scripts/zephyr-requirements.txt', 'testkit/src/zephyr*.rs', 'testkit/src/zephyr/*.rs') }}
+          key: zephyr-elf-${{ inputs.smoke && 'smoke' || 'full' }}-${{ steps.pins.outputs.digest }}-${{ hashFiles('cli/tests/zephyr/cases.toml', 'scripts/zephyr-sdk.sh', 'scripts/zephyr-requirements.txt', 'testkit/src/os_layer.rs', 'testkit/src/zephyr*.rs', 'testkit/src/zephyr/*.rs') }}
       - run: |
           if [[ "${{ inputs.smoke }}" == true ]]; then
             export ESSIUN_ZEPHYR_SET=smoke
