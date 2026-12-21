@@ -26,6 +26,7 @@ pub trait MpuBank {
     fn enabled(&self) -> bool;
     fn read(&self, offset: u32) -> u32;
     fn write(&mut self, offset: u32, value: u32) -> Result<Vec<(String, String)>, &'static str>;
+    fn alignment_pending(&self) -> bool;
     fn take_pending_alignment(&mut self) -> Option<(String, String)>;
     fn permits(
         &self,
@@ -48,6 +49,10 @@ impl<const N: usize> MpuBank for Pmsa<N> {
     }
     fn write(&mut self, offset: u32, value: u32) -> Result<Vec<(String, String)>, &'static str> {
         self.write(offset, value)
+    }
+    #[inline]
+    fn alignment_pending(&self) -> bool {
+        self.alignment_pending()
     }
     fn take_pending_alignment(&mut self) -> Option<(String, String)> {
         self.take_pending_alignment()
@@ -709,6 +714,10 @@ impl<C: MainlineChip> Scs<C> {
                 _ => return false,
             })
             != 0
+    }
+    #[inline]
+    pub fn exception_limits_pending(&self) -> bool {
+        C::MPU_REGIONS != 0 && self.core.mpu().alignment_pending()
     }
     /// Exception delivery can bypass take_control and the normal bus policy boundary.
     pub fn apply_exception_limits(

@@ -215,3 +215,20 @@ fn repeated_rbar_moves_replace_only_the_pending_region() {
     assert_eq!(reports.len(), 1);
     assert_eq!(reports[0].1, "region 0 base 0x00000400, SIZE 4096 B");
 }
+
+#[test]
+fn rbar_alignment_pending_until_rasr_or_take() {
+    let mut m = M::default();
+    region(&mut m, 0, 0, 0x0300000f);
+    m.write(4, 1).unwrap();
+
+    m.write(12, 0x20).unwrap();
+    assert!(m.alignment_pending());
+    m.write(16, 0x0300000f).unwrap();
+    assert!(!m.alignment_pending());
+
+    m.write(12, 0x40).unwrap();
+    assert!(m.alignment_pending());
+    assert!(m.take_pending_alignment().is_some());
+    assert!(!m.alignment_pending());
+}

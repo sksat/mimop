@@ -132,6 +132,10 @@ impl<const N: usize> Pmsa<N> {
             _ => 0,
         }
     }
+    #[inline]
+    pub fn alignment_pending(&self) -> bool {
+        self.pending_alignment
+    }
     pub fn take_pending_alignment(&mut self) -> Option<(String, String)> {
         if !core::mem::take(&mut self.pending_alignment) {
             return None;

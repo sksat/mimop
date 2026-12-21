@@ -690,7 +690,16 @@ impl<C: F4Chip> Stm32f4System<C> {
         }
     }
 
+    #[inline]
     fn apply_exception_limits(&mut self) {
+        if self.scs.exception_limits_pending() {
+            self.report_exception_limits();
+        }
+    }
+
+    #[cold]
+    #[inline(never)]
+    fn report_exception_limits(&mut self) {
         self.scs.apply_exception_limits(
             &mut self.op_limit_warnings,
             self.op_limit_policy,
