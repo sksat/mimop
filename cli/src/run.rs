@@ -325,7 +325,7 @@ pub struct RunArgs {
 
     /// Start GDB RSP server on the given port (e.g. --gdb 1234).
     /// The emulator will wait for a GDB connection before executing.
-    /// RP2040 boards only.
+    /// Supported on pico, xiao-rp2040 and nucleo-h743zi2.
     #[arg(long)]
     pub gdb: Option<u16>,
 
@@ -333,7 +333,6 @@ pub struct RunArgs {
     /// and prints data from up channel 0 to stderr.
     /// The control block address is read from the _SEGGER_RTT ELF symbol,
     /// or found by scanning SRAM if the symbol is not present.
-    /// RP2040 boards, Nucleo-F411RE, Nucleo-F446RE and Blue Pill only.
     #[arg(long)]
     pub rtt: bool,
 
@@ -462,8 +461,10 @@ pub(crate) trait CliBoard:
         Vec::new()
     }
 
-    /// Optional: take ownership of the RP2040 SoC (replacing it with a fresh one).
-    /// Used by GDB/BMP server modes that need to own the SoC.
+    fn gdb_session(&mut self, _port: u16) -> Result<(), String> {
+        Err("--gdb is only supported on pico, xiao-rp2040 and nucleo-h743zi2".into())
+    }
+
     fn take_rp2040_soc(&mut self) -> Option<Rp2040System> {
         None
     }
@@ -547,6 +548,9 @@ impl CliBoard for PicoSystem {
         Some(self.soc())
     }
 
+    fn gdb_session(&mut self, port: u16) -> Result<(), String> {
+        run_gdb_server(self.soc_mut(), Rp2040System::new, port)
+    }
     fn take_rp2040_soc(&mut self) -> Option<Rp2040System> {
         Some(std::mem::replace(self.soc_mut(), Rp2040System::new()))
     }
@@ -638,6 +642,9 @@ impl CliBoard for XiaoRp2040System {
         Some(self.soc())
     }
 
+    fn gdb_session(&mut self, port: u16) -> Result<(), String> {
+        run_gdb_server(self.soc_mut(), Rp2040System::new, port)
+    }
     fn take_rp2040_soc(&mut self) -> Option<Rp2040System> {
         Some(std::mem::replace(self.soc_mut(), Rp2040System::new()))
     }
@@ -820,8 +827,13 @@ impl CliBoard for ArduinoUnoSystem {
 }
 
 macro_rules! stm32_cli_board {
-    ($board:ty, $name:literal) => {
+    ($board:ty, $name:literal $(, $fresh:expr)?) => {
         impl CliBoard for $board {
+            $(
+                fn gdb_session(&mut self, port: u16) -> Result<(), String> {
+                    run_gdb_server(self.soc_mut(), $fresh, port)
+                }
+            )?
             fn set_firmware_fingerprint(&mut self, fingerprint: Option<[u8; 32]>) {
                 <$board>::set_firmware_fingerprint(self, fingerprint);
             }
@@ -852,7 +864,9 @@ macro_rules! stm32_cli_board {
 }
 stm32_cli_board!(NucleoF411reSystem, "Nucleo-F411RE");
 stm32_cli_board!(NucleoF446reSystem, "Nucleo-F446RE");
-stm32_cli_board!(NucleoH743zi2System, "Nucleo-H743ZI2");
+stm32_cli_board!(NucleoH743zi2System, "Nucleo-H743ZI2", || {
+    essiun_stm32h743::system::Stm32h743System::new(None)
+});
 stm32_cli_board!(BluePillSystem, "Blue Pill");
 stm32_cli_board!(NucleoL476rgSystem, "Nucleo-L476RG");
 
@@ -1641,17 +1655,8 @@ pub fn execute(args: &RunArgs) -> Result<Execution, String> {
         }
     }
 
-    if args.rtt
-        && sys.as_rp2040().is_none()
-        && !matches!(
-            board,
-            Board::NucleoF411re | Board::NucleoF446re | Board::NucleoL476rg | Board::BluePill
-        )
-    {
-        return Err(
-            "--rtt is only supported for RP2040 boards, Nucleo-F411RE, Nucleo-F446RE, Nucleo-L476RG and Blue Pill"
-                .to_string(),
-        );
+    if args.rtt && sys.rtt_capability().is_none() {
+        return Err(format!("--rtt is not supported on {}", board_id(board)));
     }
 
     // Load firmware (board-specific format detection). Fully qualified:
@@ -1705,9 +1710,6 @@ pub fn execute(args: &RunArgs) -> Result<Execution, String> {
     }
 
     if let Some(gdb_port) = args.gdb {
-        if sys.as_rp2040().is_none() {
-            return Err("--gdb is only supported for RP2040 boards".to_string());
-        }
         if args.circuit.is_some() {
             return Err("--gdb and --circuit cannot be used together (GDB mode bypasses board-level circuit propagation)".to_string());
         }
@@ -1718,11 +1720,11 @@ pub fn execute(args: &RunArgs) -> Result<Execution, String> {
             return Err("--gdb and --bmp cannot be used together".to_string());
         }
         apply_startup_inputs(args, sys.as_mut())?;
-        let loaded_soc = sys.take_rp2040_soc().unwrap();
-        return run_gdb_server(loaded_soc, gdb_port).map(|(board, result)| {
-            warnings.print(board.as_ref());
-            (board, result, None)
-        });
+        let session = sys.gdb_session(gdb_port);
+        warnings.print(sys.as_ref());
+        session?;
+        let result = sys.collect_result(Vec::new(), Default::default());
+        return Ok((sys, result, None));
     }
 
     if let Some(bmp_port) = args.bmp {
@@ -2303,65 +2305,28 @@ pub fn cmd_run(args: &RunArgs) -> i32 {
     }
 }
 
-fn run_gdb_server(sys: Rp2040System, port: u16) -> Result<(Box<dyn CliBoard>, RunResult), String> {
-    use gdbstub::conn::ConnectionExt;
-    use gdbstub::stub::{DisconnectReason, GdbStub, MultiThreadStopReason, run_blocking};
-    use gdbstub::target::Target;
+fn run_gdb_server<T: essiun_gdb::GdbDebuggee>(
+    soc: &mut T,
+    fresh: impl FnOnce() -> T,
+    port: u16,
+) -> Result<(), String> {
+    use essiun_gdb::{EventLoop, GdbTarget};
+    use gdbstub::stub::{DisconnectReason, GdbStub};
     use std::net::TcpListener;
 
-    use essiun_rp2040::debugger::{GdbTarget, RunEvent};
-
     let addr = format!("127.0.0.1:{}", port);
-    eprintln!("Waiting for GDB connection on {}...", addr);
-
     let listener = TcpListener::bind(&addr).map_err(|e| format!("bind failed: {}", e))?;
+    let bound = listener.local_addr().map_err(|e| e.to_string())?;
+    eprintln!("Waiting for GDB connection on {bound}...");
     let (stream, peer) = listener
         .accept()
         .map_err(|e| format!("accept failed: {}", e))?;
     eprintln!("GDB connected from {}", peer);
 
-    let mut target = GdbTarget::new(sys);
-    let gdb = GdbStub::new(stream);
-
-    enum EmuEventLoop {}
-    impl run_blocking::BlockingEventLoop for EmuEventLoop {
-        type Target = GdbTarget;
-        type Connection = std::net::TcpStream;
-        type StopReason = MultiThreadStopReason<u32>;
-
-        fn wait_for_stop_reason(
-            target: &mut GdbTarget,
-            conn: &mut Self::Connection,
-        ) -> Result<
-            run_blocking::Event<Self::StopReason>,
-            run_blocking::WaitForStopReasonError<
-                <Self::Target as Target>::Error,
-                <Self::Connection as gdbstub::conn::Connection>::Error,
-            >,
-        > {
-            let poll_incoming = || conn.peek().map(|b| b.is_some()).unwrap_or(true);
-
-            match target.run_until_event(poll_incoming) {
-                RunEvent::Stop(reason) => Ok(run_blocking::Event::TargetStopped(reason)),
-                RunEvent::IncomingData => {
-                    let byte = conn
-                        .read()
-                        .map_err(run_blocking::WaitForStopReasonError::Connection)?;
-                    Ok(run_blocking::Event::IncomingData(byte))
-                }
-            }
-        }
-
-        fn on_interrupt(
-            _target: &mut GdbTarget,
-        ) -> Result<Option<MultiThreadStopReason<u32>>, <GdbTarget as Target>::Error> {
-            Ok(Some(MultiThreadStopReason::Signal(
-                gdbstub::common::Signal::SIGINT,
-            )))
-        }
-    }
-
-    match gdb.run_blocking::<EmuEventLoop>(&mut target) {
+    let mut target = GdbTarget::new(std::mem::replace(soc, fresh()));
+    let session = GdbStub::new(stream).run_blocking::<EventLoop<T, _>>(&mut target);
+    *soc = target.sys;
+    match session {
         Ok(reason) => {
             match reason {
                 DisconnectReason::Disconnect => eprintln!("GDB client disconnected."),
@@ -2373,29 +2338,9 @@ fn run_gdb_server(sys: Rp2040System, port: u16) -> Result<(Box<dyn CliBoard>, Ru
                 }
                 DisconnectReason::Kill => eprintln!("GDB kill command received."),
             }
-            let soc = &target.sys;
-            let result = RunResult {
-                uart0_tx: Vec::new(),
-                uart1_tx: Vec::new(),
-                gpio_out: u64::from(soc.resolved_gpio.out()),
-                gpio_oe: u64::from(soc.resolved_gpio.oe()),
-                halted: soc.is_halted(),
-                halt_reason: soc.halt_reason().map(|s| s.to_string()),
-                final_tick: soc.current_tick,
-                registers: soc.cpu_registers(),
-                circuit_devices: Vec::new(),
-                profile: soc.profile.clone(),
-                lockup: None,
-            };
-            let board = Box::new(PicoSystem::from_soc(target.sys));
-            Ok((board, result))
+            Ok(())
         }
-        Err(e) => {
-            for warning in target.sys.lenient_mmio_warnings() {
-                eprintln!("warning: {warning}");
-            }
-            Err(format!("GDB server error: {:?}", e))
-        }
+        Err(e) => Err(format!("GDB server error: {e:?}")),
     }
 }
 

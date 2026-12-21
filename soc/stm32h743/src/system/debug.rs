@@ -143,3 +143,7 @@ impl DebugTarget for Stm32h743System {
         n as usize
     }
 }
+
+impl essiun_gdb::GdbDebuggee for Stm32h743System {
+    type Profile = essiun_gdb::ArmV7EMFpu;
+}

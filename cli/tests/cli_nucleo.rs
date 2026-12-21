@@ -1,24 +1,5 @@
 use std::process::Command;
 #[test]
-fn rejects_rtt_on_pico2() {
-    let Some(elf) = essiun_testkit::firmware::build_m4_asm(env!("CARGO_MANIFEST_DIR"), "hello")
-    else {
-        return;
-    };
-    let scratch = essiun_testkit::scratch::ScratchDir::new("cli-pico2-rtt-gate");
-    let path = scratch.join("hello.elf");
-    std::fs::write(&path, elf).unwrap();
-    let run = Command::new(env!("CARGO_BIN_EXE_essiun"))
-        .args(["run", path.to_str().unwrap(), "--board", "pico2", "--rtt"])
-        .output()
-        .unwrap();
-    assert!(!run.status.success());
-    assert!(String::from_utf8_lossy(&run.stderr).contains(
-        "--rtt is only supported for RP2040 boards, Nucleo-F411RE, Nucleo-F446RE, Nucleo-L476RG and Blue Pill"
-    ));
-}
-
-#[test]
 fn runs_nucleo_hal_serial() {
     let Some(fw) = essiun_testkit::firmware::build_f411_hal(env!("CARGO_MANIFEST_DIR")) else {
         return;

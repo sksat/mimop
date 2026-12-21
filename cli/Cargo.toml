@@ -45,6 +45,7 @@ profile = [
 ]
 
 [dependencies]
+essiun-gdb = { path = "../debug/gdb", version = "0.1.0" }
 essiun-core = { path = "../core", version = "0.1.0" }
 essiun-wave = { path = "../wave", version = "0.1.0" }
 essiun-coverage = { path = "../coverage", version = "0.1.0" }
