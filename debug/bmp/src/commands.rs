@@ -2,7 +2,7 @@ use super::*;
 impl<T: DapTarget, R: Read, W: Write> BmpServer<T, R, W> {
     /// Handle a parsed BMP command (content between `!` and `#`).
     pub fn handle_command(&mut self, cmd: &[u8]) -> Vec<u8> {
-        eprintln!("BMP cmd: {:?}", String::from_utf8_lossy(cmd));
+        self.dap.fault = false;
         if cmd.len() < 2 {
             return b"0".to_vec(); // Error response
         }
@@ -134,12 +134,17 @@ impl<T: DapTarget, R: Read, W: Write> BmpServer<T, R, W> {
         let value = parse_hex_u32(&params[8..16]).unwrap_or(0);
 
         if rnw == 1 {
-            // Read — return 32-bit value as hex
-            let result = self.dap_read(addr);
+            if addr & 0x100 != 0 {
+                return format!("{:08x}", self.selected_read(addr as u16 & 12)).into_bytes();
+            }
+            let result = self.dp_read(addr as u16);
             format!("{:08x}", result).into_bytes()
         } else {
-            // Write — return 0 for success
-            self.dap_write(addr, value);
+            if addr & 0x100 != 0 {
+                self.selected_write(addr as u16 & 12, value)
+            } else {
+                self.dp_write(addr as u16, value)
+            }
             b"0".to_vec()
         }
     }
@@ -214,14 +219,20 @@ impl<T: DapTarget, R: Read, W: Write> BmpServer<T, R, W> {
         let offset = parse_hex_u32(&params[12..20]).unwrap_or(0);
         let count = parse_hex_u32(&params[20..28]).unwrap_or(0) as usize;
 
+        let ap = parse_hex_u8(&params[2..4]).unwrap_or(0);
+        if count > 65536 || offset.checked_add(count.saturating_sub(1) as u32).is_none() {
+            self.fail();
+            return vec![];
+        }
         let mut data = vec![0; count];
-        self.sys.read_bulk(offset, &mut data);
+        if !self.transfer(ap, offset, &mut data, false) {
+            return vec![];
+        }
         data.iter()
             .map(|b| format!("{b:02x}"))
             .collect::<String>()
             .into_bytes()
     }
-
     fn handle_mem_write(&mut self, cmd: &[u8]) -> Vec<u8> {
         // Format: Hm[index][apsel]<csw><align><offset><count><hex_data>
         let params = &cmd[2..];
@@ -233,7 +244,7 @@ impl<T: DapTarget, R: Read, W: Write> BmpServer<T, R, W> {
         let count = parse_hex_u32(&params[22..30]).unwrap_or(0) as usize;
         let hex_data = &params[30..];
 
-        let mut data = Vec::with_capacity(count);
+        let mut data = Vec::with_capacity(count.min(hex_data.len() / 2));
         for i in 0..count {
             if i * 2 + 2 > hex_data.len() {
                 break;
@@ -242,8 +253,12 @@ impl<T: DapTarget, R: Read, W: Write> BmpServer<T, R, W> {
                 data.push(b);
             }
         }
-        if !data.is_empty() {
-            self.sys.write_bulk(offset, &data);
+
+        let ap = parse_hex_u8(&params[2..4]).unwrap_or(0);
+        if data.len() != count || offset.checked_add(count.saturating_sub(1) as u32).is_none() {
+            self.fail();
+        } else {
+            self.transfer(ap, offset, &mut data, true);
         }
         b"0".to_vec()
     }

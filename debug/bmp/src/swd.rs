@@ -25,7 +25,7 @@ impl<T: DapTarget, R: Read, W: Write> BmpServer<T, R, W> {
         };
 
         // Accumulate bits (LSB first)
-        for i in 0..length {
+        for i in 0..length.min(64) {
             self.dap.swd_bits.push((value >> i) & 1 != 0);
         }
 
@@ -44,7 +44,7 @@ impl<T: DapTarget, R: Read, W: Write> BmpServer<T, R, W> {
 
         // Collect response bits into a value (LSB first)
         let mut value: u64 = 0;
-        for i in 0..length {
+        for i in 0..length.min(64) {
             if let Some(bit) = self.dap.swd_response.first().copied() {
                 self.dap.swd_response.remove(0);
                 if bit {
@@ -86,7 +86,7 @@ impl<T: DapTarget, R: Read, W: Write> BmpServer<T, R, W> {
                 }
 
                 if ap_ndp {
-                    self.ap_write((self.dap.select >> 24) & 0xFF, addr, value);
+                    self.selected_write(addr, value);
                 } else {
                     self.dp_write(addr, value);
                 }
@@ -161,10 +161,18 @@ impl<T: DapTarget, R: Read, W: Write> BmpServer<T, R, W> {
                 continue;
             }
 
+            if ap_ndp && self.dap.ctrl & 32 != 0 {
+                self.dap
+                    .swd_response
+                    .extend_from_slice(&[false, false, true]);
+                return;
+            }
             if rnw {
                 // Read: prepare ACK + DATA + parity
                 let value = if ap_ndp {
-                    self.ap_read((self.dap.select >> 24) & 0xFF, addr)
+                    let posted = self.dap.rdbuff;
+                    self.selected_read(addr);
+                    posted
                 } else {
                     self.dp_read(addr)
                 };
@@ -210,7 +218,7 @@ impl<T: DapTarget, R: Read, W: Write> BmpServer<T, R, W> {
                     }
 
                     if ap_ndp {
-                        self.ap_write((self.dap.select >> 24) & 0xFF, addr, value);
+                        self.selected_write(addr, value);
                     } else {
                         self.dp_write(addr, value);
                     }

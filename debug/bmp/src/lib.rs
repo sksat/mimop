@@ -28,6 +28,7 @@ pub struct Ap {
     pub base: u32,
     pub cfg: u32,
 }
+/// A transfer stays within one aligned word. Returning false latches STICKYERR.
 pub trait DapTarget: Sized {
     const DPIDR: u32;
     const TARGETID: u32;
@@ -43,16 +44,15 @@ pub trait DapTarget: Sized {
         self.memory(ap)
             .is_some_and(|core| core.write_memory(addr, data) == data.len())
     }
-    fn read_bulk(&mut self, addr: u32, data: &mut [u8]) {
-        self.read(0, addr, data);
-    }
-    fn write_bulk(&mut self, addr: u32, data: &[u8]) {
-        self.write(0, addr, data);
-    }
     fn reset(&mut self);
     /// Advance a bounded batch. False allows the transport to sleep while halted.
     fn poll(&mut self) -> bool;
     fn warnings(&self) {}
+}
+#[derive(Clone, Copy, Debug)]
+struct Port {
+    csw: u32,
+    tar: u32,
 }
 /// Pending SWD write state — header parsed, awaiting data bits.
 #[derive(Debug, Clone, Default)]
@@ -67,8 +67,10 @@ enum PendingSwd {
 #[derive(Debug)]
 struct DapState {
     select: u32,
-    csw: u32,
-    tar: u32,
+    ports: [Port; 256],
+    ctrl: u32,
+    rdbuff: u32,
+    fault: bool,
     /// Currently selected DP (TARGETSEL value, 0 = default/core0).
     current_targetsel: u32,
     /// Accumulated SWD output bits (for reconstructing SWD frames).
@@ -83,8 +85,10 @@ impl Default for DapState {
     fn default() -> Self {
         Self {
             select: 0,
-            csw: 0x52,
-            tar: 0,
+            ports: [Port { csw: 0x52, tar: 0 }; 256],
+            ctrl: 0,
+            rdbuff: 0,
+            fault: false,
             current_targetsel: 0,
             swd_bits: Vec::new(),
             swd_response: Vec::new(),
@@ -98,14 +102,9 @@ impl Default for DapState {
 /// Blocks until the client disconnects or an error occurs.
 /// Returns the final system state.
 pub fn run_bmp_server<T: DapTarget>(sys: T, port: u16) -> Result<T, String> {
-    let addr = format!("127.0.0.1:{}", port);
-    eprintln!("BMP: waiting for connection on {}...", addr);
-    eprintln!(
-        "BMP: connect with: probe-rs run --probe 1d50:6018:{} firmware.elf",
-        addr
-    );
-
-    let listener = TcpListener::bind(&addr).map_err(|e| format!("BMP bind: {}", e))?;
+    let listener = TcpListener::bind(("127.0.0.1", port)).map_err(|e| format!("BMP bind: {e}"))?;
+    let addr = listener.local_addr().map_err(|e| e.to_string())?;
+    eprintln!("BMP: waiting for connection on {addr}...");
     let (stream, peer) = listener
         .accept()
         .map_err(|e| format!("BMP accept: {}", e))?;
@@ -116,22 +115,14 @@ pub fn run_bmp_server<T: DapTarget>(sys: T, port: u16) -> Result<T, String> {
         .set_nonblocking(true)
         .map_err(|e| format!("BMP nonblocking: {}", e))?;
 
-    serve(
-        sys,
-        stream
-            .try_clone()
-            .map_err(|e| format!("BMP clone: {}", e))?,
-        stream,
-    )
+    serve(sys, stream.try_clone().map_err(|e| e.to_string())?, stream)
 }
 pub fn serve<T: DapTarget, R: Read, W: Write>(sys: T, reader: R, writer: W) -> Result<T, String> {
     let mut server = BmpServer::new(sys, reader, writer);
     if let Err(e) = server.run() {
-        eprintln!("BMP: error: {}", e);
         server.sys.warnings();
         return Err(e);
     }
-    eprintln!("BMP: client disconnected");
     Ok(server.sys)
 }
 pub struct BmpServer<T, R: Read, W: Write> {
@@ -201,9 +192,11 @@ impl<T: DapTarget, R: Read, W: Write> BmpServer<T, R, W> {
 
     fn send_response(&mut self, data: &[u8]) -> Result<(), String> {
         self.writer
-            .write_all(&[RESPONSE_START, b'K'])
+            .write_all(&[RESPONSE_START, if self.dap.fault { b'E' } else { b'K' }])
             .map_err(|e| e.to_string())?;
-        self.writer.write_all(data).map_err(|e| e.to_string())?;
+        self.writer
+            .write_all(if self.dap.fault { b"1" } else { data })
+            .map_err(|e| e.to_string())?;
         self.writer
             .write_all(&[RESPONSE_END])
             .map_err(|e| e.to_string())?;

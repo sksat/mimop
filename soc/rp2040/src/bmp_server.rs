@@ -49,22 +49,21 @@ impl DapTarget for Target {
         self.running = false;
     }
     fn poll(&mut self) -> bool {
-        if !self.running {
-            return false;
-        }
-        for _ in 0..1000 {
-            // FPB breakpoint check (before executing the instruction)
-            if self.sys.fpb.matches(self.sys.core0.cpu.pc) {
-                self.sys.halt(0);
-                self.running = false;
-                break;
+        if self.running {
+            for _ in 0..1000 {
+                // FPB breakpoint check (before executing the instruction)
+                if self.sys.fpb.matches(self.sys.core0.cpu.pc) {
+                    self.sys.halt(0);
+                    self.running = false;
+                    break;
+                }
+                if self.sys.step_one().is_none() {
+                    self.running = false;
+                    break;
+                }
             }
-            if self.sys.step_one().is_none() {
-                self.running = false;
-                break;
-            }
         }
-        true
+        self.running
     }
     fn read(&mut self, _: u8, a: u32, b: &mut [u8]) -> bool {
         if b.len() == 4 && self.is_debug_reg(a) {
@@ -81,27 +80,5 @@ impl DapTarget for Target {
             self.sys.write_memory(a, b);
         }
         true
-    }
-    fn read_bulk(&mut self, mut addr: u32, mut data: &mut [u8]) {
-        while data.len() >= 4 && addr.is_multiple_of(4) && self.is_debug_reg(addr) {
-            data[..4].copy_from_slice(&self.read_debug_reg(addr).to_le_bytes());
-            addr += 4;
-            data = &mut data[4..];
-        }
-        if !data.is_empty() {
-            self.sys.read_memory(addr, data);
-        }
-    }
-    fn write_bulk(&mut self, mut addr: u32, data: &[u8]) {
-        let mut i = 0;
-        while i + 4 <= data.len() && addr.is_multiple_of(4) && self.is_debug_reg(addr) {
-            let value = u32::from_le_bytes([data[i], data[i + 1], data[i + 2], data[i + 3]]);
-            self.write_debug_reg(addr, value);
-            addr += 4;
-            i += 4;
-        }
-        if i < data.len() {
-            self.sys.write_memory(addr, &data[i..]);
-        }
     }
 }
