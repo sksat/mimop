@@ -150,6 +150,10 @@ impl Stm32l476System {
         if self.boundary_dirty || self.sleep.kind.is_some() {
             self.service_boundary();
         }
+        self.after_boundary::<CHECK>()
+    }
+    #[inline(always)]
+    fn after_boundary<const CHECK: bool>(&mut self) -> bool {
         if self.halt.is_some() {
             return false;
         }

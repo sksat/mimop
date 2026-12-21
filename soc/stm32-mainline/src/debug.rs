@@ -6,6 +6,18 @@ macro_rules! impl_mainline_debug {
     ([$($bounds:tt)*] $system:ty, $count:expr) => {
         essiun_cortex_m::impl_cortex_m_debug!([$($bounds)*] $system, mainline, $count);
         impl $($bounds)* $system {
+            pub(super) fn debug_read_mapped_word(&mut self, a: u32) -> Option<u32> {
+                match a {
+                    // SysTick COUNTFLAG must survive observation.
+                    0xe000e010..=0xe000e018 => {
+                        Some(self.scs.systick_at(self.tick.0).peek(a - 0xe000e000))
+                    }
+                    0xe0001004 => self.scs.read_at(a, self.tick.0).ok(),
+                    0xe000e100..=0xe000e7ff | 0xe000ef00 => self.scs.nvic.read(a).ok(),
+                    0xe0001000..=0xe0001fff | 0xe000e000..=0xe000efff => self.scs.read(a).ok(),
+                    _ => self.cpu_read32(a).ok(),
+                }
+            }
             fn debug_pc(&self) -> u32 {
                 self.cpu.pc()
             }

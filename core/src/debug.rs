@@ -99,6 +99,10 @@ pub trait DebugTarget {
     /// is out of range). Reads are performed in the stopped state; behavior
     /// during execution is undefined.
     fn read_memory(&self, addr: u32, buf: &mut [u8]) -> usize;
+    /// Probe reads may have MMIO read side effects.
+    fn read_memory_mut(&mut self, addr: u32, buf: &mut [u8]) -> usize {
+        self.read_memory(addr, buf)
+    }
 
     /// Write `data` to target memory starting at `addr`.
     ///

@@ -399,6 +399,7 @@ mod tests {
     fn fpb_initial_state() {
         let fpb = TestFpb::new();
         let ctrl = fpb.read_ctrl();
+        assert_eq!(ctrl & FP_CTRL_KEY, 0);
         assert_eq!(ctrl & 1, 0);
         assert_eq!((ctrl >> 4) & 0xF, 4);
     }

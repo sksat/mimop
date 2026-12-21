@@ -242,6 +242,10 @@ impl<C: F4Chip> Stm32f4System<C> {
             return false;
         }
         let deadline = self.service_boundary();
+        self.after_boundary::<CHECK>(deadline)
+    }
+    #[inline(always)]
+    fn after_boundary<const CHECK: bool>(&mut self, deadline: Option<Tick>) -> bool {
         if self.halt.is_some() {
             return false;
         }
@@ -1011,22 +1015,28 @@ impl<C: F4Chip> Stm32f4System<C> {
     }
     /// Write a word through the CPU memory view.
     pub fn cpu_write32(&mut self, address: u32, value: u32) -> Result<(), BusError> {
+        self.cpu_write_sized(address, &value.to_le_bytes())
+    }
+    fn cpu_write_sized(&mut self, address: u32, data: &[u8]) -> Result<(), BusError> {
         self.boundary_dirty = true;
         let mut wrapper = CpuBus::new(&mut self.bus, &mut self.scs, true);
         wrapper.tick = self.tick;
         let result = if let Some(store) = self.lenient_mmio.as_mut() {
             store.without_warning_records(|store| {
-                LenientBus::new(
-                    wrapper,
-                    store,
-                    self.cpu.pc(),
-                    self.tick.0,
-                    Stm32Policy::<C>::new(),
+                Self::write_bus(
+                    &mut LenientBus::new(
+                        wrapper,
+                        store,
+                        self.cpu.pc(),
+                        self.tick.0,
+                        Stm32Policy::<C>::new(),
+                    ),
+                    address,
+                    data,
                 )
-                .write32(&(), address, value)
             })
         } else {
-            wrapper.write32(&(), address, value)
+            Self::write_bus(&mut wrapper, address, data)
         };
         self.transfer_scs_op_limits();
         result

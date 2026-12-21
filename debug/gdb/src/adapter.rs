@@ -216,7 +216,7 @@ impl<T: GdbDebuggee> MultiThreadBase for GdbTarget<T> {
         data: &mut [u8],
         _tid: Tid,
     ) -> TargetResult<usize, Self> {
-        Ok(self.sys.read_memory(start_addr, data))
+        Ok(self.sys.read_memory_mut(start_addr, data))
     }
 
     fn write_addrs(&mut self, start_addr: u32, data: &[u8], _tid: Tid) -> TargetResult<(), Self> {

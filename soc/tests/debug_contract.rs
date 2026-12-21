@@ -120,3 +120,88 @@ fn partial_access_at_flash_end() {
     assert_eq!(s.read_memory(addr, &mut bytes), 1);
     assert_eq!(bytes, [42, 0]);
 }
+
+const HANDLER: u32 = 0x08000400;
+fn install_handler(s: &mut impl DebugTarget) {
+    for vector in [14, 15, 16] {
+        assert_eq!(
+            s.write_memory(0x08000000 + 4 * vector, &(HANDLER | 1).to_le_bytes()),
+            4
+        );
+    }
+    assert_eq!(s.write_memory(HANDLER, &[0, 0xbf, 0x70, 0x47]), 4);
+}
+
+#[test]
+fn primask_defers_external_irq() {
+    let mut s = program(&[0xbf00, 0xe7fe]);
+    install_handler(&mut s);
+    s.halt(0);
+    assert!(s.write_register(0, essiun_core::debug::arm_reg::PRIMASK, 1));
+    for a in [0xe000e100, 0xe000e200] {
+        assert_eq!(s.write_memory(a, &1u32.to_le_bytes()), 4);
+    }
+    assert_eq!(s.single_step(0), SingleStep);
+    assert_eq!(s.read_register(0, 15), Some(PC + 2));
+    assert!(s.write_register(0, essiun_core::debug::arm_reg::PRIMASK, 0));
+    assert_eq!(s.single_step(0), SingleStep);
+    assert_eq!(s.read_register(0, 15), Some(HANDLER));
+}
+
+#[test]
+fn breakpoint_at_exception_entry() {
+    let mut s = program(&[0x3001, 0xe7fd]);
+    install_handler(&mut s);
+    s.set_breakpoint(HANDLER).unwrap();
+    assert_eq!(s.write_memory(0xe000ed04, &(1u32 << 28).to_le_bytes()), 4);
+    assert_eq!(s.run_until_stop(Tick(100)), Breakpoint(HANDLER));
+}
+#[test]
+fn step_pending_exception() {
+    for masked in [false, true] {
+        let mut s = program(&[0x3001, 0xe7fd]);
+        install_handler(&mut s);
+        s.halt(0);
+        assert!(s.write_register(0, essiun_core::debug::arm_reg::PRIMASK, masked as u32));
+        assert_eq!(s.write_memory(0xe000ed04, &(1u32 << 28).to_le_bytes()), 4);
+        assert_eq!(s.single_step(0), SingleStep);
+        assert_eq!(
+            s.read_register(0, 15),
+            Some(if masked { PC + 2 } else { HANDLER })
+        );
+        if !masked {
+            assert_eq!(s.single_step(0), SingleStep);
+            assert_eq!(s.read_register(0, 15), Some(HANDLER + 2));
+        }
+    }
+}
+#[test]
+fn systick_matches_batched_execution() {
+    let mut s = program(&[0x3001, 0xe7fd]);
+    install_handler(&mut s);
+    assert_eq!(s.write_memory(HANDLER, &[1, 0x34]), 2);
+    for (a, v) in [(0xe000e014, 31u32), (0xe000e018, 0), (0xe000e010, 7)] {
+        assert_eq!(s.write_memory(a, &v.to_le_bytes()), 4);
+    }
+    let mut reference = s.fork().unwrap();
+    s.set_breakpoint(HANDLER + 8).unwrap();
+    reference.run_until(Tick(1000));
+    assert_eq!(s.run_until_stop(Tick(1000)), HaltRequest);
+    assert!(s.cpu().r[4] > 1);
+    assert_eq!(s.current_tick(), reference.current_tick());
+    assert_eq!(s.cpu().r, reference.cpu().r);
+    assert!(s.save_state().unwrap() == reference.save_state().unwrap());
+}
+#[test]
+fn probe_preserves_countflag() {
+    let mut s = program(&[0xe7fe]);
+    s.cpu_write32(0xe000e014, 7).unwrap();
+    s.cpu_write32(0xe000e018, 0).unwrap();
+    s.cpu_write32(0xe000e010, 5).unwrap();
+    s.run_until(Tick(50));
+    for _ in 0..2 {
+        let mut b = [0; 4];
+        assert_eq!(s.read_memory_mut(0xe000e010, &mut b), 4);
+        assert_ne!(u32::from_le_bytes(b) & (1 << 16), 0);
+    }
+}

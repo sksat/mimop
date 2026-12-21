@@ -34,7 +34,7 @@ pub fn write_debug_register<P: MainlineProfile>(
         MSP => r.set_sp_main(value),
         PSP => r.set_sp_process(value),
         PRIMASK => r.primask = value & 1 != 0,
-        BASEPRI => r.basepri = value as u8,
+        BASEPRI => r.basepri = value as u8 & super::BASEPRI_MASK,
         FAULTMASK => r.faultmask = value & 1 != 0,
         CONTROL => r.set_control(value as u8 & if fp { 7 } else { 3 }),
         FPSCR if fp => r.fpscr = value & softfp::FPSCR_MASK,

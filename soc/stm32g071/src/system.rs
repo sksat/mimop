@@ -743,6 +743,9 @@ impl Stm32g071System {
         wrapper.read32(&(), address)
     }
     pub fn cpu_write32(&mut self, address: u32, value: u32) -> Result<(), BusError> {
+        self.cpu_write_sized(address, &value.to_le_bytes())
+    }
+    fn cpu_write_sized(&mut self, address: u32, data: &[u8]) -> Result<(), BusError> {
         self.boundary_dirty = true;
         let mut wrapper = CpuBus {
             bus: &mut self.bus,
@@ -758,7 +761,7 @@ impl Stm32g071System {
             touched_mmio: false,
             code_write: false,
         };
-        wrapper.write32(&(), address, value)
+        Self::write_bus(&mut wrapper, address, data)
     }
     pub fn load_elf(&mut self, data: &[u8]) -> Result<ElfLoadResult, ElfError> {
         let mut staged = Stm32g071Bus::new(self.hse_hz);
@@ -1169,6 +1172,10 @@ impl Stm32g071System {
         if self.service_boundary() {
             return self.halt.is_none();
         }
+        self.after_boundary()
+    }
+    #[inline(always)]
+    fn after_boundary(&mut self) -> bool {
         if self.halt.is_some() {
             return false;
         }

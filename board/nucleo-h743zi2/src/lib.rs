@@ -339,14 +339,24 @@ impl BoardSystem for NucleoH743zi2System {
     }
 }
 
-const AXI_SRAM: RttScanRange = RttScanRange {
-    sram_base: essiun_stm32h743::memory_map::AXI_SRAM_BASE,
-    sram_size: 512 * 1024,
-};
+const EXTRA_SRAM: [RttScanRange; 3] = [
+    RttScanRange {
+        sram_base: essiun_stm32h743::memory_map::AXI_SRAM_BASE,
+        sram_size: 512 * 1024,
+    },
+    RttScanRange {
+        sram_base: essiun_stm32h743::memory_map::SRAM1_BASE,
+        sram_size: 288 * 1024,
+    },
+    RttScanRange {
+        sram_base: essiun_stm32h743::memory_map::SRAM4_BASE,
+        sram_size: 64 * 1024,
+    },
+];
 
 fn rtt_span(addr: u32, len: usize) -> usize {
-    [RttScanRange::stm32h743zi(), AXI_SRAM]
-        .into_iter()
+    std::iter::once(RttScanRange::stm32h743zi())
+        .chain(EXTRA_SRAM)
         .find_map(|range| {
             let offset = addr.checked_sub(range.sram_base)?;
             Some(len.min(range.sram_size.checked_sub(offset)? as usize))
@@ -356,7 +366,7 @@ fn rtt_span(addr: u32, len: usize) -> usize {
 
 impl RttMemory for NucleoH743zi2System {
     fn additional_scan_ranges(&self) -> &[RttScanRange] {
-        &[AXI_SRAM]
+        &EXTRA_SRAM
     }
 
     fn read_memory(&self, addr: u32, buf: &mut [u8]) -> usize {

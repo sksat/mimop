@@ -1,6 +1,13 @@
 use super::*;
 essiun_stm32_mainline::impl_mainline_debug!([] Stm32h743System, essiun_core::debug::arm_reg::S31 + 1);
 impl Stm32h743System {
+    fn debug_boundary(&mut self) -> impl FnOnce(&mut Self) -> bool + use<> {
+        if self.boundary_dirty || self.sleep.kind.is_some() {
+            self.service_boundary();
+        }
+        move |s| s.after_boundary()
+    }
+
     fn wake_for_debug(&mut self) {
         // Standby powers the core down; only a wakeup source or reset brings it back.
         if self.bus.power != PowerState::Standby && self.sleep.wake_for_debug() {

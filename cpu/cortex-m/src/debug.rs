@@ -5,6 +5,18 @@ macro_rules! impl_cortex_m_debug {
     ([$($bounds:tt)*] $system:ty, $arch:ident, $count:expr) => {
         use essiun_core::debug::{BreakpointId, CoreId, DebugTarget, RegisterId, StopReason};
         impl $($bounds)* $system {
+            pub(super) fn write_bus(
+                bus: &mut impl essiun_core::bus::BusAccessor<()>,
+                address: u32,
+                data: &[u8],
+            ) -> Result<(), essiun_core::bus::BusError> {
+                match *data {
+                    [v] => bus.write8(&(), address, v),
+                    [a, b] => bus.write16(&(), address, u16::from_le_bytes([a, b])),
+                    [a, b, c, d] => bus.write32(&(), address, u32::from_le_bytes([a, b, c, d])),
+                    _ => unreachable!(),
+                }
+            }
             fn debug_halt(&mut self) {
                 self.debug.halt();
                 // Halting debug completes WFI/WFE (DDI0403E B1.5.19).
@@ -50,7 +62,12 @@ macro_rules! impl_cortex_m_debug {
                     return StopReason::Error(reason.clone());
                 }
                 self.debug_halt();
-                self.step_one();
+                let pc = self.debug_pc();
+                let advance = self.debug_boundary();
+                // Exception entry can complete a halting step (DDI0403E C1.5.1).
+                if self.halt.is_none() && self.debug_pc() == pc {
+                    advance(self);
+                }
                 // The pending step event also completes a newly executed WFI/WFE.
                 self.debug_halt();
                 self.stop_or(StopReason::SingleStep)
@@ -63,16 +80,19 @@ macro_rules! impl_cortex_m_debug {
                     self.run_until(limit);
                 } else {
                     loop {
+                        // At the limit only observe the PC, just as run_until leaves it.
+                        let advance = (self.tick < limit).then(|| self.debug_boundary());
+                        if self.halt.is_some() {
+                            break;
+                        }
                         let pc = self.debug_pc();
                         if self.debug.should_stop(pc) {
                             self.debug_halt();
                             return self.stop_or(StopReason::Breakpoint(pc));
                         }
-                        if self.tick >= limit {
-                            break;
-                        }
+                        let Some(advance) = advance else { break };
                         self.debug.clear_skip();
-                        if !self.step_one() {
+                        if !advance(self) {
                             break;
                         }
                     }
@@ -118,13 +138,35 @@ macro_rules! impl_cortex_m_debug {
                 }
                 buf.len()
             }
+            fn read_memory_mut(&mut self, addr: u32, buf: &mut [u8]) -> usize {
+                let mut n = 0;
+                while n < buf.len() {
+                    let Some(a) = addr.checked_add(n as u32) else {
+                        break;
+                    };
+                    if let Some(v) = self.peek(a, 1) {
+                        buf[n] = v as u8;
+                        n += 1;
+                    } else {
+                        // A second read could consume another FIFO entry.
+                        let Some(word) = self.debug_read_word(a & !3) else {
+                            break;
+                        };
+                        let offset = (a & 3) as usize;
+                        let len = (4 - offset).min(buf.len() - n);
+                        buf[n..n + len].copy_from_slice(&word.to_le_bytes()[offset..offset + len]);
+                        n += len;
+                    }
+                }
+                n
+            }
             fn write_memory(&mut self, addr: u32, data: &[u8]) -> usize {
                 if self.peek(addr, 1).is_none() {
-                    if addr & 3 == 0
-                        && let Ok(word) = data.try_into()
-                        && self.cpu_write32(addr, u32::from_le_bytes(word)).is_ok()
+                    if matches!(data.len(), 1 | 2 | 4)
+                        && (addr as usize).is_multiple_of(data.len())
+                        && self.cpu_write_sized(addr, data).is_ok()
                     {
-                        return 4;
+                        return data.len();
                     }
                     return 0;
                 }

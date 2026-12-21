@@ -121,9 +121,14 @@ fn fitted_lse_crystal() {
 }
 
 #[test]
-fn rtt_prefers_dtcm_then_scans_axi_and_updates_the_ring() {
+fn rtt_prefers_dtcm_then_scans_sram_and_updates_the_ring() {
     use essiun_core::rtt_poller::{RttPoller, RttPollerConfig};
-    for dtcm in [false, true] {
+    for (addr, dtcm) in [
+        (0x2407_ff00, false),
+        (0x2407_ff00, true),
+        (0x30000000, false),
+        (0x38000000, false),
+    ] {
         let mut b = NucleoH743zi2System::new();
         let cap = b.rtt_capability().unwrap();
         let mut poller = RttPoller::with_config(RttPollerConfig {
@@ -131,7 +136,7 @@ fn rtt_prefers_dtcm_then_scans_axi_and_updates_the_ring() {
             sram_base: cap.scan_range.sram_base,
             sram_size: cap.scan_range.sram_size,
         });
-        for (cb, data) in [(0x2407_ff00, b'A'), (0x2000_0000, b'D')] {
+        for (cb, data) in [(addr, b'A'), (0x2000_0000, b'D')] {
             if data == b'D' && !dtcm {
                 continue;
             }

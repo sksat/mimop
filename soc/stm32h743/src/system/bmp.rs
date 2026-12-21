@@ -10,7 +10,7 @@ use essiun_core::{
 const FP_COUNT: usize = 8;
 const FP_COMP_LAST: u32 = FP_COMP_BASE + 4 * (FP_COUNT as u32 - 1);
 const FP_REV2: u32 = 1 << 28;
-const FP_CTRL_FIXED: u32 = FP_REV2 | (FP_COUNT as u32) << 4 | FP_CTRL_KEY;
+const FP_CTRL_FIXED: u32 = FP_REV2 | (FP_COUNT as u32) << 4;
 const DEBUG_HALT: u32 = dhcsr::C_DEBUGEN | dhcsr::C_HALT;
 
 pub struct Target {
@@ -78,11 +78,8 @@ impl Target {
     }
     fn word(&mut self, ap: u8, a: u32) -> Option<u32> {
         let (ap, a) = view(ap, a);
-        if let Some(v) = component(ap, a) {
-            return Some(v);
-        }
         if ap == 2 {
-            return self.system.cpu_read32(alias(a)?).ok();
+            return self.system.debug_ap_word(ap, a);
         }
         Some(match a {
             DHCSR_ADDR => self
@@ -92,17 +89,8 @@ impl Target {
             DEMCR_ADDR => self.regs.read_demcr() & !DEMCR_TRCENA | self.system.scs.read(a).ok()?,
             DFSR_ADDR => self.dfsr,
             FP_CTRL_ADDR => FP_CTRL_FIXED | self.enabled as u32,
-            FP_REMAP_ADDR => 0,
             FP_COMP_BASE..=FP_COMP_LAST => self.comp[((a - FP_COMP_BASE) / 4) as usize],
-            // SysTick COUNTFLAG must survive observation.
-            0xe000e010..=0xe000e018 => self
-                .system
-                .scs
-                .systick_at(self.system.tick.0)
-                .peek(a - 0xe000e000),
-            0xe0001004 => self.system.scs.read_at(a, self.system.tick.0).ok()?,
-            0xe0001000..=0xe0001fff | 0xe000e000..=0xe000efff => self.system.scs.read(a).ok()?,
-            _ => self.system.cpu_read32(a).ok()?,
+            _ => return self.system.debug_ap_word(ap, a),
         })
     }
     fn store(&mut self, ap: u8, a: u32, v: u32) -> bool {
@@ -244,4 +232,24 @@ pub fn listen(
         t.sync();
         t.system
     })
+}
+
+impl Stm32h743System {
+    pub(super) fn debug_read_word(&mut self, a: u32) -> Option<u32> {
+        let (ap, a) = view(0, a);
+        self.debug_ap_word(ap, a)
+    }
+    fn debug_ap_word(&mut self, ap: u8, a: u32) -> Option<u32> {
+        if let Some(v) = component(ap, a) {
+            return Some(v);
+        }
+        if ap == 2 {
+            return self.cpu_read32(alias(a)?).ok();
+        }
+        match a {
+            FP_CTRL_ADDR => Some(FP_CTRL_FIXED),
+            FP_REMAP_ADDR | FP_COMP_BASE..=FP_COMP_LAST => Some(0),
+            _ => self.debug_read_mapped_word(a),
+        }
+    }
 }

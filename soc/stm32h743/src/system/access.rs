@@ -249,23 +249,29 @@ impl Stm32h743System {
     }
     /// Write a word through the CPU memory view.
     pub fn cpu_write32(&mut self, address: u32, value: u32) -> Result<(), BusError> {
+        self.cpu_write_sized(address, &value.to_le_bytes())
+    }
+    pub(super) fn cpu_write_sized(&mut self, address: u32, data: &[u8]) -> Result<(), BusError> {
         self.boundary_dirty = true;
         let context = AccessContext::fixed(true, self.negative_priority());
         let mut wrapper = CpuView::<_, true, _>::new(&mut self.bus, &mut self.scs, context);
         wrapper.tick = self.tick;
         let result = if let Some(store) = self.lenient_mmio.as_mut() {
             store.without_warning_records(|store| {
-                LenientBus::new(
-                    wrapper,
-                    store,
-                    self.cpu.pc(),
-                    self.tick.0,
-                    crate::lenient_policy::Stm32Policy::new(),
+                Self::write_bus(
+                    &mut LenientBus::new(
+                        wrapper,
+                        store,
+                        self.cpu.pc(),
+                        self.tick.0,
+                        crate::lenient_policy::Stm32Policy::new(),
+                    ),
+                    address,
+                    data,
                 )
-                .write32(&(), address, value)
             })
         } else {
-            wrapper.write32(&(), address, value)
+            Self::write_bus(&mut wrapper, address, data)
         };
         self.transfer_scs_op_limits();
         result

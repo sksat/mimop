@@ -92,7 +92,12 @@ fn run_control() {
         write(&mut t, DCRSR_ADDR, id | 0x10000);
         assert_eq!(reg(&mut t, id), v);
     }
+    write(&mut t, DCRDR_ADDR, 0x01018101);
+    write(&mut t, DCRSR_ADDR, 0x10014);
+    assert_eq!(reg(&mut t, 0x14), 0x01018001);
     write(&mut t, FP_COMP_BASE, 0x08000103);
+    write(&mut t, FP_CTRL_ADDR, 1);
+    assert_eq!(read(&mut t, 0, FP_CTRL_ADDR) & 3, 0);
     write(&mut t, FP_CTRL_ADDR, 3);
     write(&mut t, DHCSR_ADDR, 0xa05f0001);
     assert!(!t.poll());

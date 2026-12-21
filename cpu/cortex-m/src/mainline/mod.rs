@@ -3,6 +3,7 @@
 //! The fused-loop entry lives in [`fused`]; SoC tick, bus, and run loops stay
 //! in their respective crates.
 
+const BASEPRI_MASK: u8 = 0xf0;
 pub mod block;
 pub mod coproc_access;
 pub mod cortex_m3;

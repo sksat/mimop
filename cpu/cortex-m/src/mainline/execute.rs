@@ -1026,13 +1026,13 @@ fn write_special_reg<P: MainlineProfile>(state: &mut CpuState<P>, sysm: u8, mask
         16 => state.primask = value & 1 != 0, // PRIMASK
         17 => {
             // BASEPRI: full 8-bit write, lower nibble RES0 on RP2350.
-            state.basepri = (value as u8) & 0xF0;
+            state.basepri = (value as u8) & super::BASEPRI_MASK;
         }
         18 => {
             // BASEPRI_MAX: only writes that strictly *increase* the
             // priority boost (i.e. shrink BASEPRI towards a lower non-
             // zero value) are committed. ARMv8-M ARM B5.2.3.
-            let new_val = (value as u8) & 0xF0;
+            let new_val = (value as u8) & super::BASEPRI_MASK;
             let cur = state.basepri;
             if new_val != 0 && (cur == 0 || new_val < cur) {
                 state.basepri = new_val;
