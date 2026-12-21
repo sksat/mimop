@@ -71,3 +71,32 @@ fn rbar_move_reported_on_svc() {
         }
     }
 }
+
+#[test]
+fn rbar_move_reported_when_disabling_mpu() {
+    use essiun_core::board::OpLimitPolicy;
+    let kind = "MPU region base not aligned to SIZE";
+    for policy in [OpLimitPolicy::Warn, OpLimitPolicy::Strict] {
+        let mut s = program(&[0x6001, 0xdf00]);
+        s.bus_mut().load_flash(44, &0x08000201u32.to_le_bytes());
+        s.set_op_limit_policy(policy);
+        region(&mut s, 0, RAM, 0x03000017);
+        s.cpu_write32(CTRL, 5).unwrap();
+        s.cpu_write32(CTRL + 8, RAM + 0x800).unwrap();
+        s.cpu_mut().r[..2].copy_from_slice(&[CTRL, 0]);
+        assert!(s.op_limit_warnings().is_empty());
+        let running = s.step_one();
+        if policy == OpLimitPolicy::Strict {
+            assert!(!running);
+            assert!(s.halt_reason().unwrap().contains(kind));
+        } else {
+            assert!(running);
+            assert_eq!(s.op_limit_warnings().len(), 1);
+            assert!(s.op_limit_warnings()[0].contains(kind));
+            assert_eq!(s.cpu_read32(CTRL), Ok(0));
+            assert!(s.step_one());
+            assert_eq!(s.cpu().exception_number, 11);
+            assert_eq!(s.op_limit_warnings().len(), 1);
+        }
+    }
+}
