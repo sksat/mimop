@@ -203,3 +203,51 @@ fn h743_bmp() {
         );
     }
 }
+
+#[path = "support/bmp.rs"]
+mod bmp;
+#[test]
+fn h743_bmp_reconnect() {
+    if Command::new("probe-rs").arg("--version").output().is_err() {
+        return;
+    }
+    let (_dir, path) = write_elf(FLASH);
+    let mut elf = debug_elf(FLASH);
+    let start = elf.len() - 6;
+    // adds r0, #1; str r0, [sp]; b back to adds
+    elf[start..].copy_from_slice(&[1, 0x30, 0, 0x90, 0xfc, 0xe7]);
+    std::fs::write(&path, elf).unwrap();
+    let (_server, probe) = bmp::start(&path);
+    let read = || {
+        std::thread::sleep(std::time::Duration::from_millis(100));
+        let out = Command::new("timeout")
+            .args([
+                "30",
+                "probe-rs",
+                "read",
+                "--chip",
+                "STM32H743ZITx",
+                "b32",
+                "0x20004000",
+                "1",
+                "--protocol",
+                "swd",
+                "--probe",
+                &probe,
+            ])
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{out:?}");
+        let s = String::from_utf8(out.stdout).unwrap();
+        u32::from_str_radix(
+            s.split_whitespace()
+                .last()
+                .unwrap()
+                .trim_start_matches("0x"),
+            16,
+        )
+        .unwrap()
+    };
+    let first = read();
+    assert!(first > 0 && read() > first);
+}

@@ -57,6 +57,7 @@ export default async function (s: Scenario<"{board}">) {{
 
 fn run(env: &HubrisEnv, c: &Case) -> Result<(), String> {
     let dist = env.build(&c.app, &c.output);
+    humility_tasks(&dist, &c.output);
     let scratch = essiun_testkit::scratch::ScratchDir::new("hubris-case");
     let execute = |ticks: u64, flag: &str, path: &std::path::Path| {
         let mut cmd = Command::new(env!("CARGO_BIN_EXE_essiun"));
@@ -128,4 +129,40 @@ fn main() {
         })
         .collect();
     libtest_mimic::run(&args, trials).exit();
+}
+
+#[path = "support/bmp.rs"]
+mod bmp;
+fn humility_tasks(dist: &std::path::Path, name: &str) {
+    let Some(binary) = std::env::var_os("ESSIUN_HUMILITY") else {
+        return;
+    };
+    let zip = dist.join(format!("build-{name}-image-default.zip"));
+    let files = Command::new("unzip").arg("-Z1").arg(&zip).output().unwrap();
+    assert!(files.status.success(), "{files:?}");
+    let names = String::from_utf8(files.stdout).unwrap();
+    let tasks: Vec<_> = names
+        .lines()
+        .filter_map(|p| p.strip_prefix("img/task/"))
+        .filter(|s| !s.is_empty())
+        .collect();
+    assert!(!tasks.is_empty(), "{names}");
+    let (_server, probe) = bmp::start(&dist.join("final.elf"));
+    std::thread::sleep(std::time::Duration::from_secs(1));
+    let out = Command::new("timeout")
+        .arg("60")
+        .arg(binary)
+        .arg("-a")
+        .arg(zip)
+        .args(["-p", &probe, "tasks"])
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{out:?}");
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    for task in tasks {
+        assert!(
+            stdout.split_whitespace().any(|s| s == task),
+            "missing {task} in {stdout}"
+        )
+    }
 }

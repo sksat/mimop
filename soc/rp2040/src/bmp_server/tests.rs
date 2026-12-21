@@ -7,6 +7,7 @@ fn make_server(input: &[u8]) -> BmpServer<Target, Cursor<Vec<u8>>, Vec<u8>> {
         Target {
             sys: Rp2040System::new(),
             running: false,
+            limit: u64::MAX,
         },
         Cursor::new(input.to_vec()),
         vec![],

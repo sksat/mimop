@@ -61,3 +61,27 @@ fn swd_read_dpidr() {
     assert_eq!(s.handle_command(b"Si20"), b"1");
     assert_eq!(s.handle_command(b"Si01"), b"1");
 }
+
+#[test]
+fn reconnect_resets_transport() {
+    let first = concat!(
+        "!HL0000000801000000#!HL0000000450000000#",
+        "!HA0001010000000011#!HA0001010400000400#",
+        "!Hd00ff0008#!Hd00ff0004#!Ha00010100#!Ha00010104#",
+        "!Am0001000000520000000000000004#",
+    );
+    let mut out = vec![];
+    let target = serve(Mock, first.as_bytes(), &mut out).unwrap();
+    assert!(out.ends_with(b"&K01000000#&Kf0000000#&K00000051#&K00000400#&E1#"));
+    out.clear();
+    serve(
+        target,
+        &b"!Hd00ff0008#!Hd00ff0004#!Aa00010100#!Aa00010104#!Am0001000000520000000400000004#"[..],
+        &mut out,
+    )
+    .unwrap();
+    assert_eq!(
+        out,
+        b"&K00000000#&K00000000#&K52000000#&K00000000#&K04000000#"
+    );
+}

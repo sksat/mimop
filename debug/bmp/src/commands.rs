@@ -1,4 +1,6 @@
 use super::*;
+const AP_ACCESS: u32 = 0x100;
+const AP_OFFSET_MASK: u32 = 0xff;
 impl<T: DapTarget, R: Read, W: Write> BmpServer<T, R, W> {
     /// Handle a parsed BMP command (content between `!` and `#`).
     pub fn handle_command(&mut self, cmd: &[u8]) -> Vec<u8> {
@@ -134,14 +136,15 @@ impl<T: DapTarget, R: Read, W: Write> BmpServer<T, R, W> {
         let value = parse_hex_u32(&params[8..16]).unwrap_or(0);
 
         if rnw == 1 {
-            if addr & 0x100 != 0 {
-                return format!("{:08x}", self.selected_read(addr as u16 & 12)).into_bytes();
+            if addr & AP_ACCESS != 0 {
+                return format!("{:08x}", self.selected_read(addr as u16 & REGISTER_MASK))
+                    .into_bytes();
             }
             let result = self.dp_read(addr as u16);
             format!("{:08x}", result).into_bytes()
         } else {
-            if addr & 0x100 != 0 {
-                self.selected_write(addr as u16 & 12, value)
+            if addr & AP_ACCESS != 0 {
+                self.selected_write(addr as u16 & REGISTER_MASK, value)
             } else {
                 self.dp_write(addr as u16, value)
             }
@@ -168,7 +171,7 @@ impl<T: DapTarget, R: Read, W: Write> BmpServer<T, R, W> {
             (apsel, addr)
         };
 
-        let reg_addr = (addr & 0xFF) as u16;
+        let reg_addr = (addr & AP_OFFSET_MASK) as u16;
         let value = self.ap_read(apsel, reg_addr);
         // V3+ uses big-endian byte order for AP values
         let wire_value = if is_v3 { value.to_be() } else { value };
@@ -204,7 +207,7 @@ impl<T: DapTarget, R: Read, W: Write> BmpServer<T, R, W> {
         } else {
             wire_value
         };
-        let reg_addr = (addr & 0xFF) as u16;
+        let reg_addr = (addr & AP_OFFSET_MASK) as u16;
         self.ap_write(apsel, reg_addr, value);
         b"0".to_vec() // Success
     }

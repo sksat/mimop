@@ -20,6 +20,12 @@ const RESPONSE_END: u8 = b'#';
 
 mod commands;
 mod dap;
+use dap::*;
+
+const CSW_DEVICE_EN: u32 = 1 << 6;
+const CSW_INCREMENT_SINGLE: u32 = 1 << 4;
+const CSW_WORD: u32 = 2;
+const CSW_RESET: u32 = CSW_DEVICE_EN | CSW_INCREMENT_SINGLE | CSW_WORD;
 mod swd;
 #[cfg(test)]
 mod tests;
@@ -85,7 +91,10 @@ impl Default for DapState {
     fn default() -> Self {
         Self {
             select: 0,
-            ports: [Port { csw: 0x52, tar: 0 }; 256],
+            ports: [Port {
+                csw: CSW_RESET,
+                tar: 0,
+            }; 256],
             ctrl: 0,
             rdbuff: 0,
             fault: false,
@@ -102,20 +111,41 @@ impl Default for DapState {
 /// Blocks until the client disconnects or an error occurs.
 /// Returns the final system state.
 pub fn run_bmp_server<T: DapTarget>(sys: T, port: u16) -> Result<T, String> {
+    listen(sys, port, false)
+}
+
+pub fn listen<T: DapTarget>(mut sys: T, port: u16, keep_alive: bool) -> Result<T, String> {
     let listener = TcpListener::bind(("127.0.0.1", port)).map_err(|e| format!("BMP bind: {e}"))?;
     let addr = listener.local_addr().map_err(|e| e.to_string())?;
     eprintln!("BMP: waiting for connection on {addr}...");
-    let (stream, peer) = listener
-        .accept()
-        .map_err(|e| format!("BMP accept: {}", e))?;
-    eprintln!("BMP: connected from {}", peer);
-
-    // Set non-blocking for interleaving command processing with execution
-    stream
-        .set_nonblocking(true)
-        .map_err(|e| format!("BMP nonblocking: {}", e))?;
-
-    serve(sys, stream.try_clone().map_err(|e| e.to_string())?, stream)
+    listener
+        .set_nonblocking(keep_alive)
+        .map_err(|e| e.to_string())?;
+    loop {
+        let (stream, peer) = match listener.accept() {
+            Ok(pair) => pair,
+            Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {
+                if !sys.poll() {
+                    std::thread::sleep(std::time::Duration::from_millis(1));
+                }
+                continue;
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
+            Err(e) => return Err(format!("BMP accept: {e}")),
+        };
+        eprintln!("BMP: connected from {peer}");
+        stream.set_nonblocking(true).map_err(|e| e.to_string())?;
+        let reader = stream.try_clone().map_err(|e| e.to_string())?;
+        if !keep_alive {
+            return serve(sys, reader, stream);
+        }
+        // Transport faults belong to one probe session. Halt and FPB state belong to the target.
+        let mut server = BmpServer::new(sys, reader, stream);
+        if let Err(e) = server.run() {
+            eprintln!("BMP: {e}")
+        }
+        sys = server.sys;
+    }
 }
 pub fn serve<T: DapTarget, R: Read, W: Write>(sys: T, reader: R, writer: W) -> Result<T, String> {
     let mut server = BmpServer::new(sys, reader, writer);

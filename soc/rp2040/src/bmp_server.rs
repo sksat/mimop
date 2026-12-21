@@ -15,16 +15,23 @@ const MEM_AP_CFG: u32 = 0;
 
 use essiun_bmp::{Ap, DapTarget};
 pub fn run_bmp_server(sys: Rp2040System, port: u16) -> Result<Rp2040System, String> {
-    essiun_bmp::run_bmp_server(
+    listen(sys, port, None)
+}
+
+pub fn listen(sys: Rp2040System, port: u16, until: Option<u64>) -> Result<Rp2040System, String> {
+    essiun_bmp::listen(
         Target {
             sys,
-            running: false,
+            running: until.is_some(),
+            limit: until.unwrap_or(u64::MAX),
         },
         port,
+        until.is_some(),
     )
     .map(|t| t.sys)
 }
 struct Target {
+    limit: u64,
     sys: Rp2040System,
     running: bool,
 }
@@ -51,6 +58,9 @@ impl DapTarget for Target {
     fn poll(&mut self) -> bool {
         if self.running {
             for _ in 0..1000 {
+                if self.sys.current_tick.0 >= self.limit {
+                    return false;
+                }
                 // FPB breakpoint check (before executing the instruction)
                 if self.sys.fpb.matches(self.sys.core0.cpu.pc) {
                     self.sys.halt(0);

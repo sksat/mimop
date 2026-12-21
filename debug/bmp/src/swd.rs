@@ -1,4 +1,7 @@
 use super::*;
+const HEADER_BITS: usize = 8;
+const DATA_BITS: usize = u32::BITS as usize;
+const WRITE_BITS: usize = 1 + DATA_BITS + 1;
 impl<T: DapTarget, R: Read, W: Write> BmpServer<T, R, W> {
     // -- SWD wire-level emulation --
 
@@ -25,7 +28,7 @@ impl<T: DapTarget, R: Read, W: Write> BmpServer<T, R, W> {
         };
 
         // Accumulate bits (LSB first)
-        for i in 0..length.min(64) {
+        for i in 0..length.min(u64::BITS as usize) {
             self.dap.swd_bits.push((value >> i) & 1 != 0);
         }
 
@@ -44,7 +47,7 @@ impl<T: DapTarget, R: Read, W: Write> BmpServer<T, R, W> {
 
         // Collect response bits into a value (LSB first)
         let mut value: u64 = 0;
-        for i in 0..length.min(64) {
+        for i in 0..length.min(u64::BITS as usize) {
             if let Some(bit) = self.dap.swd_response.first().copied() {
                 self.dap.swd_response.remove(0);
                 if bit {
@@ -72,15 +75,15 @@ impl<T: DapTarget, R: Read, W: Write> BmpServer<T, R, W> {
         // First, try to complete any pending write
         if let PendingSwd::AwaitWriteData { ap_ndp, addr } = self.dap.pending_swd.clone() {
             // Need turnaround(1) + data(32) + parity(1) = 34 bits
-            if self.dap.swd_bits.len() >= 34 {
+            if self.dap.swd_bits.len() >= WRITE_BITS {
                 self.dap.swd_bits.remove(0); // turnaround
                 let mut value: u32 = 0;
-                for i in 0..32 {
+                for i in 0..DATA_BITS {
                     if self.dap.swd_bits[i] {
                         value |= 1 << i;
                     }
                 }
-                self.dap.swd_bits.drain(0..32);
+                self.dap.swd_bits.drain(0..DATA_BITS);
                 if !self.dap.swd_bits.is_empty() {
                     self.dap.swd_bits.remove(0); // parity
                 }
@@ -99,7 +102,7 @@ impl<T: DapTarget, R: Read, W: Write> BmpServer<T, R, W> {
         }
 
         // Parse new SWD frames from accumulated bits
-        while self.dap.swd_bits.len() >= 8 {
+        while self.dap.swd_bits.len() >= HEADER_BITS {
             // Count leading 1s
             let leading_ones = self.dap.swd_bits.iter().take_while(|&&b| b).count();
 
@@ -134,21 +137,21 @@ impl<T: DapTarget, R: Read, W: Write> BmpServer<T, R, W> {
             let addr = ((a3 as u16) << 3) | ((a2 as u16) << 2);
 
             // Consume the 8-bit header
-            self.dap.swd_bits.drain(0..8);
+            self.dap.swd_bits.drain(0..HEADER_BITS);
 
             // TARGETSEL write: DP write to addr 0x0C, no ACK
             // Used for SWD multidrop DP selection
-            if !rnw && !ap_ndp && addr == 0x0C {
+            if !rnw && !ap_ndp && addr == DP_RDBUFF_TARGETSEL {
                 // No ACK for TARGETSEL. Consume turnaround + 32 data + parity.
-                if self.dap.swd_bits.len() >= 34 {
+                if self.dap.swd_bits.len() >= WRITE_BITS {
                     self.dap.swd_bits.remove(0); // turnaround
                     let mut targetsel: u32 = 0;
-                    for i in 0..32 {
+                    for i in 0..DATA_BITS {
                         if self.dap.swd_bits[i] {
                             targetsel |= 1 << i;
                         }
                     }
-                    self.dap.swd_bits.drain(0..32);
+                    self.dap.swd_bits.drain(0..DATA_BITS);
                     if !self.dap.swd_bits.is_empty() {
                         self.dap.swd_bits.remove(0); // parity
                     }
@@ -161,7 +164,7 @@ impl<T: DapTarget, R: Read, W: Write> BmpServer<T, R, W> {
                 continue;
             }
 
-            if ap_ndp && self.dap.ctrl & 32 != 0 {
+            if ap_ndp && self.dap.ctrl & STICKYERR != 0 {
                 self.dap
                     .swd_response
                     .extend_from_slice(&[false, false, true]);
@@ -187,7 +190,7 @@ impl<T: DapTarget, R: Read, W: Write> BmpServer<T, R, W> {
 
                 // DATA (32 bits, LSB first) + parity
                 let mut parity = false;
-                for i in 0..32 {
+                for i in 0..DATA_BITS {
                     let bit = (value >> i) & 1 != 0;
                     self.dap.swd_response.push(bit);
                     parity ^= bit;
@@ -203,16 +206,16 @@ impl<T: DapTarget, R: Read, W: Write> BmpServer<T, R, W> {
                     .extend_from_slice(&[true, false, false]);
 
                 // Try to consume write data if already available
-                if self.dap.swd_bits.len() >= 34 {
+                if self.dap.swd_bits.len() >= WRITE_BITS {
                     // turnaround + 32 data + parity already buffered
                     self.dap.swd_bits.remove(0); // turnaround
                     let mut value: u32 = 0;
-                    for i in 0..32 {
+                    for i in 0..DATA_BITS {
                         if self.dap.swd_bits[i] {
                             value |= 1 << i;
                         }
                     }
-                    self.dap.swd_bits.drain(0..32);
+                    self.dap.swd_bits.drain(0..DATA_BITS);
                     if !self.dap.swd_bits.is_empty() {
                         self.dap.swd_bits.remove(0); // parity
                     }

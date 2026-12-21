@@ -27,8 +27,8 @@ pub struct CoreDebugRegs {
 }
 
 /// DHCSR write key (must be in bits [31:16] for writes to take effect).
-const DHCSR_DBGKEY: u32 = 0xA05F_0000;
-const DHCSR_DBGKEY_MASK: u32 = 0xFFFF_0000;
+pub const DHCSR_DBGKEY: u32 = 0xA05F_0000;
+pub const DHCSR_DBGKEY_MASK: u32 = 0xFFFF_0000;
 
 /// DHCSR bit definitions.
 pub mod dhcsr {
@@ -49,9 +49,11 @@ pub mod dhcsr {
 
 /// DCRSR bit definitions.
 pub mod dcrsr {
+    pub const REGSEL_FP_MASK: u32 = 0x7f;
+    pub const SPECIAL: u16 = 0x14;
     pub const REGWNR: u32 = 1 << 16;
-    /// REGSEL field: bits `[4:0]` on ARMv6-M/ARMv7-M (5 bits, max 31).
-    /// ARMv8-M extends this to bits `[6:0]`.
+    /// REGSEL field: bits `[4:0]` on cores without FP (5 bits, max 31).
+    /// FP register transfers extend this to bits `[6:0]`.
     pub const REGSEL_MASK: u32 = 0x1F;
 }
 
@@ -64,6 +66,21 @@ pub const DEMCR_ADDR: u32 = 0xE000_EDFC;
 /// FPB register addresses.
 pub const FP_CTRL_ADDR: u32 = 0xE000_2000;
 pub const FP_COMP_BASE: u32 = 0xE000_2008;
+pub const FP_REMAP_ADDR: u32 = FP_CTRL_ADDR + 4;
+pub const FP_CTRL_KEY: u32 = 1 << 1;
+pub const FP_CTRL_ENABLE: u32 = 1;
+pub const FP_COMP_ENABLE: u32 = 1;
+pub const DEMCR_TRCENA: u32 = 1 << 24;
+pub const DEMCR_VC_CORERESET: u32 = 1;
+pub const DFSR_ADDR: u32 = 0xe000_ed30;
+pub const DFSR_HALTED: u32 = 1;
+pub const DFSR_BKPT: u32 = 1 << 1;
+pub const DFSR_VCATCH: u32 = 1 << 3;
+pub const AIRCR_ADDR: u32 = 0xe000_ed0c;
+pub const AIRCR_VECTKEY: u32 = 0x05fa_0000;
+pub const AIRCR_SYSRESETREQ: u32 = 1 << 2;
+pub const AIRCR_VECTRESET: u32 = 1;
+pub const AIRCR_VECTCLRACTIVE: u32 = 2;
 
 impl CoreDebugRegs {
     pub fn new() -> Self {

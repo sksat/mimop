@@ -25,6 +25,7 @@ impl HubrisEnv {
     }
 
     pub fn build(&self, app_toml: &str, output_name: &str) -> PathBuf {
+        let archive = format!("build-{output_name}-image-default.zip");
         let key = recipe_key(
             include_str!("hubris.rs"),
             (
@@ -42,7 +43,7 @@ impl HubrisEnv {
         .get_or_build(
             output_name,
             &key,
-            &["final.elf", "kernel.elf", "idle.elf"],
+            &["final.elf", "kernel.elf", "idle.elf", &archive],
             |stage| {
                 let tree = self.tree.checkout(stage);
                 run_logged(
@@ -56,6 +57,7 @@ impl HubrisEnv {
                     &stage.join("dist.log"),
                 );
                 let dist = tree.join("target").join(output_name).join("dist/default");
+                std::fs::copy(dist.join(&archive), stage.join(&archive)).unwrap();
                 for source in ["final.elf", "kernel", "idle"] {
                     std::fs::copy(dist.join(source), stage.join(source).with_extension("elf"))
                         .unwrap();

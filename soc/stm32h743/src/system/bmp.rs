@@ -1,17 +1,24 @@
-//! Session-local ARMv7-M debug fabric. Only CPU-visible SCS state belongs in snapshots.
+//! Target-local ARMv7-M debug fabric. Only CPU-visible SCS state belongs in snapshots.
 use super::Stm32h743System;
 use essiun_bmp::{Ap, DapTarget};
 use essiun_core::{
     arm::core_debug::*,
-    debug::{BreakpointId, DebugTarget, StopReason},
+    debug::{BreakpointId, DebugTarget, StopReason, arm_reg},
     time::Tick,
 };
 
+const FP_COUNT: usize = 8;
+const FP_COMP_LAST: u32 = FP_COMP_BASE + 4 * (FP_COUNT as u32 - 1);
+const FP_REV2: u32 = 1 << 28;
+const FP_CTRL_FIXED: u32 = FP_REV2 | (FP_COUNT as u32) << 4 | FP_CTRL_KEY;
+const DEBUG_HALT: u32 = dhcsr::C_DEBUGEN | dhcsr::C_HALT;
+
 pub struct Target {
+    limit: u64,
     system: Stm32h743System,
     regs: CoreDebugRegs,
     enabled: bool,
-    comp: [u32; 8],
+    comp: [u32; FP_COUNT],
     installed: Vec<BreakpointId>,
     dfsr: u32,
 }
@@ -19,9 +26,10 @@ impl Target {
     pub fn new(system: Stm32h743System) -> Self {
         Self {
             system,
+            limit: u64::MAX,
             regs: CoreDebugRegs::new(),
             enabled: false,
-            comp: [0; 8],
+            comp: [0; FP_COUNT],
             installed: vec![],
             dfsr: 0,
         }
@@ -33,8 +41,8 @@ impl Target {
         }
         if self.enabled {
             for c in self.comp {
-                if c & 1 != 0
-                    && let Some(id) = self.system.set_breakpoint(c & !1)
+                if c & FP_COMP_ENABLE != 0
+                    && let Some(id) = self.system.set_breakpoint(c & !FP_COMP_ENABLE)
                 {
                     self.installed.push(id)
                 }
@@ -43,18 +51,18 @@ impl Target {
     }
     fn halt(&mut self, reason: u32) {
         self.system.halt(0);
-        self.regs.write_dhcsr(0xa05f0003);
+        self.regs.write_dhcsr(DHCSR_DBGKEY | DEBUG_HALT);
         self.dfsr |= reason;
     }
     fn transfer(&mut self, v: u32) {
         // ARMv7-M with FP uses seven REGSEL bits. Selector 20 packs four special registers.
-        let reg = (v & 127) as u16;
+        let reg = (v & dcrsr::REGSEL_FP_MASK) as u16;
         let write = matches!(self.regs.write_dcrsr(v), DcrsrAction::WriteReg { .. });
         let data = self.regs.read_dcrdr();
         let mut result = 0;
         let ids = match reg {
-            20 => 19..=22,
-            0..=18 | 33 | 64..=95 => reg..=reg,
+            dcrsr::SPECIAL => arm_reg::PRIMASK..=arm_reg::CONTROL,
+            arm_reg::R0..=arm_reg::PSP | arm_reg::FPSCR | arm_reg::S0..=arm_reg::S31 => reg..=reg,
             _ => return,
         };
         for (i, id) in ids.enumerate() {
@@ -69,7 +77,7 @@ impl Target {
         }
     }
     fn word(&mut self, ap: u8, a: u32) -> Option<u32> {
-        let ap = view(ap, a);
+        let (ap, a) = view(ap, a);
         if let Some(v) = component(ap, a) {
             return Some(v);
         }
@@ -81,36 +89,36 @@ impl Target {
                 .regs
                 .read_dhcsr(DebugTarget::is_halted(&self.system, 0), false),
             DCRDR_ADDR => self.regs.read_dcrdr(),
-            DEMCR_ADDR => self.regs.read_demcr() & !(1 << 24) | self.system.scs.read(a).ok()?,
-            0xe000ed30 => self.dfsr,
-            FP_CTRL_ADDR => 0x10000082 | self.enabled as u32,
-            0xe0002004 => 0,
-            FP_COMP_BASE..=0xe0002024 => self.comp[((a - FP_COMP_BASE) / 4) as usize],
+            DEMCR_ADDR => self.regs.read_demcr() & !DEMCR_TRCENA | self.system.scs.read(a).ok()?,
+            DFSR_ADDR => self.dfsr,
+            FP_CTRL_ADDR => FP_CTRL_FIXED | self.enabled as u32,
+            FP_REMAP_ADDR => 0,
+            FP_COMP_BASE..=FP_COMP_LAST => self.comp[((a - FP_COMP_BASE) / 4) as usize],
             // SysTick COUNTFLAG must survive observation.
-            0xe000e010..=0xe000e01c => self
+            0xe000e010..=0xe000e018 => self
                 .system
                 .scs
-                .clone()
-                .read_at(a, self.system.tick.0)
-                .ok()?,
+                .systick_at(self.system.tick.0)
+                .peek(a - 0xe000e000),
             0xe0001004 => self.system.scs.read_at(a, self.system.tick.0).ok()?,
             0xe0001000..=0xe0001fff | 0xe000e000..=0xe000efff => self.system.scs.read(a).ok()?,
             _ => self.system.cpu_read32(a).ok()?,
         })
     }
     fn store(&mut self, ap: u8, a: u32, v: u32) -> bool {
-        if view(ap, a) == 2 {
+        let (ap, a) = view(ap, a);
+        if ap == 2 {
             return alias(a).is_some_and(|addr| self.system.cpu_write32(addr, v).is_ok());
         }
         match a {
-            DHCSR_ADDR if v >> 16 == 0xa05f => {
+            DHCSR_ADDR if v & DHCSR_DBGKEY_MASK == DHCSR_DBGKEY => {
                 let (_, step) = self.regs.write_dhcsr(v);
-                if v & 3 == 3 {
+                if v & DEBUG_HALT == DEBUG_HALT {
                     self.system.halt(0);
-                    self.dfsr |= 1;
-                } else if step && v & 1 != 0 {
+                    self.dfsr |= DFSR_HALTED;
+                } else if step && v & dhcsr::C_DEBUGEN != 0 {
                     self.system.single_step(0);
-                    self.halt(1)
+                    self.halt(DFSR_HALTED)
                 } else {
                     self.system.resume(0)
                 }
@@ -122,29 +130,34 @@ impl Target {
                 self.regs.write_demcr(v);
                 return self.system.scs.write_at(a, v, self.system.tick.0).is_ok();
             }
-            0xe000ed30 => self.dfsr &= !v,
-            0xe000ed0c if v >> 16 == 0x05fa && v & 4 != 0 => {
+            DFSR_ADDR => self.dfsr &= !v,
+            AIRCR_ADDR if v & 0xffff_0000 == AIRCR_VECTKEY && v & AIRCR_SYSRESETREQ != 0 => {
                 if let Err(reason) = self.system.system_reset(true) {
                     self.system.halt = Some(reason);
                     return false;
                 }
                 let demcr = self.regs.read_demcr();
                 self.system.scs.write(DEMCR_ADDR, demcr).unwrap();
-                if demcr & 1 != 0 {
-                    self.halt(8)
+                if demcr & DEMCR_VC_CORERESET != 0 {
+                    self.halt(DFSR_VCATCH)
                 } else {
-                    self.regs.write_dhcsr(0xa05f0001);
+                    self.regs.write_dhcsr(DHCSR_DBGKEY | dhcsr::C_DEBUGEN);
                     self.system.resume(0)
                 }
             }
-            0xe000ed0c => return self.system.cpu_write32(a, v & !3).is_ok(),
+            AIRCR_ADDR => {
+                return self
+                    .system
+                    .cpu_write32(a, v & !(AIRCR_VECTRESET | AIRCR_VECTCLRACTIVE))
+                    .is_ok();
+            }
             FP_CTRL_ADDR => {
-                if v & 2 != 0 {
-                    self.enabled = v & 1 != 0;
+                if v & FP_CTRL_KEY != 0 {
+                    self.enabled = v & FP_CTRL_ENABLE != 0;
                     self.sync()
                 }
             }
-            FP_COMP_BASE..=0xe0002024 => {
+            FP_COMP_BASE..=FP_COMP_LAST => {
                 self.comp[((a - FP_COMP_BASE) / 4) as usize] = v;
                 self.sync()
             }
@@ -153,22 +166,8 @@ impl Target {
         true
     }
 }
-// probe-rs 0.31 blackmagic/arm.rs sets apsel=0 on memory packets even
-// for AP2. Mirror only debug APB pages, leaving the core ROM on AP0.
-fn view(ap: u8, a: u32) -> u8 {
-    match ap {
-        2 => 2,
-        0 if matches!(a & !4095, 0xe00e0000 | 0xe00e1000 | 0xe00e4000 | 0xe00f3000) => 2,
-        _ => 0,
-    }
-}
-fn alias(a: u32) -> Option<u32> {
-    matches!(
-        a,
-        0xe00e1000 | 0xe00e1004 | 0xe00e1034 | 0xe00e103c | 0xe00e104c | 0xe00e1054
-    )
-    .then(|| 0x5c001000 + (a & 4095))
-}
+mod rom;
+use rom::{alias, component, view};
 impl DapTarget for Target {
     const DPIDR: u32 = 0x6ba02477;
     // Synthetic TARGETID using ST's JEP106 code and DBGMCU device 0x450. Revision unverified.
@@ -176,8 +175,8 @@ impl DapTarget for Target {
     fn ap(i: u8) -> Option<Ap> {
         // D3 reuses the system view without modelling domain isolation or a separate ROM.
         let (idr, base) = match i {
-            0 | 1 => (0x8477_0001, 0xe00fe003),
-            2 => (0x5477_0002, 0xe00e0003),
+            0 | 1 => (0x8477_0001, rom::MCU | 3),
+            2 => (0x5477_0002, rom::APB | 3),
             _ => return None,
         };
         Some(Ap { idr, base, cfg: 0 })
@@ -210,15 +209,15 @@ impl DapTarget for Target {
     }
     fn reset(&mut self) {
         DebugTarget::reset(&mut self.system);
-        self.halt(8)
+        self.halt(DFSR_VCATCH)
     }
     fn poll(&mut self) -> bool {
-        if DebugTarget::is_halted(&self.system, 0) {
+        if self.system.tick.0 >= self.limit || DebugTarget::is_halted(&self.system, 0) {
             return false;
         }
-        let limit = Tick(self.system.tick.0.saturating_add(1000));
+        let limit = Tick(self.system.tick.0.saturating_add(1000).min(self.limit));
         if matches!(self.system.run_until_stop(limit), StopReason::Breakpoint(_)) {
-            self.halt(2)
+            self.halt(DFSR_BKPT)
         }
         !DebugTarget::is_halted(&self.system, 0)
     }
@@ -229,48 +228,18 @@ impl DapTarget for Target {
     }
 }
 
-// Class 1 ROM entries are signed page offsets with PRESENT and FORMAT set.
-// Trace funnels expose discovery metadata only (probe-rs STM32H7 sequence).
-fn component(ap: u8, a: u32) -> Option<u32> {
-    let off = a & 4095;
-    let (class, part, ty) = match (ap, a & !4095) {
-        (0, 0xe00fe000) | (2, 0xe00e0000) => {
-            if off < 0xf00 {
-                let dest = match (ap, off) {
-                    (0, 0) => 0xe000e000u32,
-                    (0, 4) => 0xe0001000,
-                    (0, 8) => 0xe0002000,
-                    (2, 0) => 0xe00e4000,
-                    (2, 4) => 0xe00f3000,
-                    (_, 0..=12) => return Some(0),
-                    _ => return None,
-                };
-                return Some(dest.wrapping_sub(a & !4095) | 3);
-            }
-            (1, 0x4c7, 0)
-        }
-        (0, 0xe000e000) => (14, 0x00c, 0),
-        (0, 0xe0001000) => (14, 0x002, 0),
-        (0, 0xe0002000) => (14, 0x00e, 0),
-        (2, 0xe00e4000 | 0xe00f3000) => (9, 0x908, 0x12),
-        _ => return None,
-    };
-    Some(match off {
-        0xfbc | 0xfd4..=0xfdc | 0xfec => 0,
-        0xfcc => ty,
-        0xfd0 => 4,
-        0xfe0 => part & 255,
-        0xfe4 => 0xb0 | (part >> 8),
-        0xfe8 => 11,
-        0xff0 => 13,
-        0xff4 => class << 4,
-        0xff8 => 5,
-        0xffc => 0xb1,
-        _ => return None,
-    })
-}
 pub fn run_bmp_server(sys: Stm32h743System, port: u16) -> Result<Stm32h743System, String> {
-    essiun_bmp::run_bmp_server(Target::new(sys), port).map(|mut t| {
+    listen(sys, port, None)
+}
+
+pub fn listen(
+    sys: Stm32h743System,
+    port: u16,
+    until: Option<u64>,
+) -> Result<Stm32h743System, String> {
+    let mut target = Target::new(sys);
+    target.limit = until.unwrap_or(u64::MAX);
+    essiun_bmp::listen(target, port, until.is_some()).map(|mut t| {
         t.enabled = false;
         t.sync();
         t.system

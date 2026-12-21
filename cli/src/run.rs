@@ -346,6 +346,11 @@ pub struct RunArgs {
     #[arg(long)]
     pub bmp: Option<u16>,
 
+    /// Accept successive BMP clients and run between connections up to --timeout ticks.
+    /// The server stays available until killed, with no final summary.
+    #[arg(long, requires = "bmp")]
+    pub bmp_keep_alive: bool,
+
     /// CPU fault handling (RP2040 and RP2350 boards): `deliver` (default) vectors
     /// faults to the firmware's handlers and halts only on lockup; `halt`
     /// stops before delivery with the raw CPU error.
@@ -465,7 +470,7 @@ pub(crate) trait CliBoard:
         Err("--gdb is only supported on pico, xiao-rp2040, blue-pill, nucleo-f411re, nucleo-f446re, nucleo-l476rg, nucleo-g071rb and nucleo-h743zi2".into())
     }
 
-    fn bmp_session(&mut self, _port: u16) -> Result<(), String> {
+    fn bmp_session(&mut self, _port: u16, _until: Option<u64>) -> Result<(), String> {
         Err("--bmp is only supported on pico, xiao-rp2040 and nucleo-h743zi2".into())
     }
 
@@ -551,9 +556,9 @@ impl CliBoard for PicoSystem {
     fn gdb_session(&mut self, port: u16) -> Result<(), String> {
         run_gdb_server(self.soc_mut(), Rp2040System::new, port)
     }
-    fn bmp_session(&mut self, port: u16) -> Result<(), String> {
+    fn bmp_session(&mut self, port: u16, until: Option<u64>) -> Result<(), String> {
         let loaded = std::mem::replace(self.soc_mut(), Rp2040System::new());
-        *self.soc_mut() = essiun_rp2040::bmp_server::run_bmp_server(loaded, port)?;
+        *self.soc_mut() = essiun_rp2040::bmp_server::listen(loaded, port, until)?;
         Ok(())
     }
 
@@ -647,9 +652,9 @@ impl CliBoard for XiaoRp2040System {
     fn gdb_session(&mut self, port: u16) -> Result<(), String> {
         run_gdb_server(self.soc_mut(), Rp2040System::new, port)
     }
-    fn bmp_session(&mut self, port: u16) -> Result<(), String> {
+    fn bmp_session(&mut self, port: u16, until: Option<u64>) -> Result<(), String> {
         let loaded = std::mem::replace(self.soc_mut(), Rp2040System::new());
-        *self.soc_mut() = essiun_rp2040::bmp_server::run_bmp_server(loaded, port)?;
+        *self.soc_mut() = essiun_rp2040::bmp_server::listen(loaded, port, until)?;
         Ok(())
     }
 
@@ -837,9 +842,9 @@ macro_rules! stm32_cli_board {
                 run_gdb_server(self.soc_mut(), $fresh, port)
             }
             $(
-                fn bmp_session(&mut self, port: u16) -> Result<(), String> {
+                fn bmp_session(&mut self, port: u16, until: Option<u64>) -> Result<(), String> {
                     let loaded = std::mem::replace(self.soc_mut(), ($fresh)());
-                    *self.soc_mut() = $bmp(loaded, port)?;
+                    *self.soc_mut() = $bmp(loaded, port, until)?;
                     Ok(())
                 }
             )?
@@ -881,7 +886,7 @@ stm32_cli_board!(
     NucleoH743zi2System,
     "Nucleo-H743ZI2",
     || { essiun_stm32h743::system::Stm32h743System::new(None) },
-    essiun_stm32h743::system::bmp::run_bmp_server
+    essiun_stm32h743::system::bmp::listen
 );
 stm32_cli_board!(BluePillSystem, "Blue Pill", || {
     essiun_stm32f103::system::Stm32f103System::new(None)
@@ -1765,7 +1770,11 @@ pub fn execute(args: &RunArgs) -> Result<Execution, String> {
             return Err("--bmp and --rtt cannot be used together (RTT polling is not supported in BMP server mode)".to_string());
         }
         apply_startup_inputs(args, sys.as_mut())?;
-        let session = sys.bmp_session(bmp_port);
+        let session = sys.bmp_session(
+            bmp_port,
+            args.bmp_keep_alive
+                .then_some(args.timeout.unwrap_or(u64::MAX)),
+        );
         warnings.print(sys.as_ref());
         session?;
         let result = sys.collect_result(Vec::new(), Default::default());
