@@ -431,7 +431,7 @@ firmware = "14d353e67f1a618d"
 
 [workloads."stm32h743/i2c_loop/run_until"]
 ticks = 2000000
-ir = 327912336
+ir = 324924312
 firmware = "36f23298e833ae8c"
 
 [workloads."stm32h743/mdma_loop/run_until"]
@@ -501,7 +501,7 @@ firmware = "7274bef594f45f7f"
 
 [workloads."stm32l476/hello_sleep/run_until"]
 ticks = 2000000
-ir = 1950084
+ir = 1960088
 firmware = "510f3602d5928f4a"
 
 [workloads."stm32l476/stop2_wake/run_until"]
