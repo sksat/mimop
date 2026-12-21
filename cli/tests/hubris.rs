@@ -143,7 +143,7 @@ fn humility_tasks(dist: &std::path::Path, name: &str) {
     let names = String::from_utf8(files.stdout).unwrap();
     let tasks: Vec<_> = names
         .lines()
-        .filter_map(|p| p.strip_prefix("img/task/"))
+        .filter_map(|p| p.strip_prefix("elf/task/"))
         .filter(|s| !s.is_empty())
         .collect();
     assert!(!tasks.is_empty(), "{names}");
