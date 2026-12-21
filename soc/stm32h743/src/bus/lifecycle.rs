@@ -66,10 +66,18 @@ impl Stm32h743Bus {
     }
 
     /// Between timer, AF and serial mutations the minimum is stable, including an empty queue.
+    #[inline]
     pub fn next_event(&self) -> Option<Tick> {
-        if let Some(t) = self.deadline.get() {
-            return t;
+        match self.deadline.get() {
+            Some(t) => t,
+            None => self.refresh_deadline(),
         }
+    }
+
+    // step_one and every batch read the cached deadline; kept apart from the
+    // fill so a hit does not pay the fill's register saves (about 16 Ir).
+    #[inline(never)]
+    fn refresh_deadline(&self) -> Option<Tick> {
         if matches!(self.power, PowerState::Stop | PowerState::StopRunD3) {
             let mut t = self
                 .usart
