@@ -125,7 +125,7 @@ pub struct Stm32f103Bus {
     pwr: Pwr,
     exti: Exti,
     #[serde(rename = "unsupported")]
-    attention: essiun_stm32_mainline::attention::BusAttention,
+    attention: essiun_core::op_limits::BusAttention,
     now: Tick,
     #[serde(skip)]
     read_generation: u64,
@@ -780,7 +780,7 @@ impl Stm32f103Bus {
         self.attention.pending()
     }
 
-    pub(crate) fn op_limit_sink(&mut self) -> &mut essiun_stm32_mainline::attention::BusAttention {
+    pub(crate) fn op_limit_sink(&mut self) -> &mut essiun_core::op_limits::BusAttention {
         &mut self.attention
     }
     pub fn take_op_limits(&mut self) -> Vec<(String, String)> {

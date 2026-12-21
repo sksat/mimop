@@ -114,7 +114,7 @@ pub struct Stm32h743Bus {
     pd8_tx: Option<Vec<usart::TxFrame>>,
     now: Tick,
     #[serde(rename = "unsupported")]
-    attention: essiun_stm32_mainline::attention::BusAttention,
+    attention: essiun_core::op_limits::BusAttention,
     #[serde(skip)]
     deadline: std::cell::Cell<Option<Option<Tick>>>,
 }
@@ -453,7 +453,7 @@ impl Stm32h743Bus {
         self.attention.pending()
     }
 
-    pub(crate) fn op_limit_sink(&mut self) -> &mut essiun_stm32_mainline::attention::BusAttention {
+    pub(crate) fn op_limit_sink(&mut self) -> &mut essiun_core::op_limits::BusAttention {
         &mut self.attention
     }
 

@@ -56,7 +56,7 @@ pub struct Stm32l476Bus {
     usart: [Usart; 4],
     pin_tx: [[Vec<TxFrame>; 16]; 8],
     #[serde(rename = "unsupported")]
-    attention: essiun_stm32_mainline::attention::BusAttention,
+    attention: essiun_core::op_limits::BusAttention,
     #[serde(skip, default = "Dirty::all")]
     dirty: Dirty,
     #[serde(skip)]
@@ -380,7 +380,7 @@ impl Stm32l476Bus {
         self.attention.pending()
     }
 
-    pub(crate) fn op_limit_sink(&mut self) -> &mut essiun_stm32_mainline::attention::BusAttention {
+    pub(crate) fn op_limit_sink(&mut self) -> &mut essiun_core::op_limits::BusAttention {
         &mut self.attention
     }
 

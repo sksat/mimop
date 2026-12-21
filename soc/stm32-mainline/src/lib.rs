@@ -7,7 +7,6 @@
 
 use essiun_cortex_m::mainline::MainlineProfile;
 
-pub mod attention;
 pub mod bus;
 pub mod cpu_bus;
 pub mod elf;

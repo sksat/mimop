@@ -75,7 +75,7 @@ pub fn take_control<C: MainlineChip>(
     scs: &mut Scs<C>,
     sleep: &mut SleepState<C>,
     pc: u32,
-    op_limits: &mut crate::attention::BusAttention,
+    op_limits: &mut essiun_core::op_limits::BusAttention,
 ) -> Option<Exit> {
     if let Some(reason) = scs.take_control_slot() {
         if reason == OP_LIMITS_PENDING {
@@ -108,7 +108,7 @@ pub fn take_control<C: MainlineChip>(
 #[inline(never)]
 fn forward_op_limits<C: MainlineChip>(
     scs: &mut Scs<C>,
-    op_limits: &mut crate::attention::BusAttention,
+    op_limits: &mut essiun_core::op_limits::BusAttention,
 ) {
     op_limits.extend_op_limits(scs.take_op_limits());
 }

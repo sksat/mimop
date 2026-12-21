@@ -262,7 +262,7 @@ pub struct Stm32f4Bus<C: F4Chip> {
     #[serde(skip)]
     irq_sample_mask: u8,
     #[serde(rename = "unsupported")]
-    attention: essiun_stm32_mainline::attention::BusAttention,
+    attention: essiun_core::op_limits::BusAttention,
     now: Tick,
     #[serde(skip)]
     next_serial_event: std::cell::Cell<Option<Tick>>,
@@ -567,7 +567,7 @@ impl<C: F4Chip> Stm32f4Bus<C> {
         self.attention.pending()
     }
 
-    pub(crate) fn op_limit_sink(&mut self) -> &mut essiun_stm32_mainline::attention::BusAttention {
+    pub(crate) fn op_limit_sink(&mut self) -> &mut essiun_core::op_limits::BusAttention {
         &mut self.attention
     }
 
