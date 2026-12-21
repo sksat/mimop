@@ -486,6 +486,10 @@ dual-core は GDB の thread/inferior model で表現する。
 - **Tier 1: GDB** — 主対象。全機能をテストする。
 - **Tier 2: LLDB** — 互換確認ベース。version-specific workaround を許容する。
 
+**共通化と STM32 対応 (2026-12)**: gdbstub の Arch と target adapter は `debug/gdb` (`essiun-gdb`) に置き、SoC は `GdbDebuggee` (DebugTarget と稼働中の core) だけを実装する。register 配置・XML・LLDB 情報・triple は profile 型で表し、ArmV6M (RP2040、G071)、ArmV7M (F103: m-system に basepri / faultmask を加える)、ArmV7EMFpu (F411、F446、L476、H743: さらに `org.gnu.gdb.arm.vfp` の d0-d15 と fpscr) の 3 つを持つ。GDB の register 番号は XML の順で、DebugTarget の RegisterId とは表で対応させる。dN は S[2N] を下位、S[2N+1] を上位とする 64 bit 値として組み立て、書き込みでは分解する。DebugTarget の FP register の ID は DCRSR の REGSEL (FPSCR = 0x21、S0..S31 = 0x40..0x5F、DDI0403E C1.6.3) と同じ値にして、既存の 0..=22 は動かさない。STM32 の各 machine は `essiun-cortex-m` の `impl_cortex_m_debug!` で DebugTarget を得て、debug 用の memory patch、decode / fetch cache の破棄、debug 起床の hook だけを持つ。halting debug への移行は WFI / WFE の wakeup event なので (DDI0403E B1.5.19)、halt と step は眠っている core を起こす。電源を落とした Standby / Shutdown の core は起こさない。breakpoint が無い間の `run_until_stop` は `run_until` をそのまま呼び、breakpoint がある間だけ `step_one` で 1 命令ずつ PC を調べるので、debugger を付けない実行の hot path は変わらない。debug 状態 (halt、breakpoint) は host 側のもので保存状態に含めず、fork は breakpoint を引き継がない。CLI の `--gdb` は `CliBoard::gdb_session` を持つ board (RP2040 と全 STM32) で使え、session 中だけ SoC を借りて終了後に元の board へ戻すので、通常の run summary が出る。`--rtt` は board 名の一覧ではなく `rtt_capability()` の有無で判定する。
+
+性能 (Callgrind の Ir / tick、yohanesu の pinned container `essiun-bb-icount`、同じ firmware で main 5c56a03f と比較): 全 99 workload が ±0.5% 以内に収まった。H743 は 0.1% 以内か減少 (busy_loop `run_until` 91.47 → 91.47、`step_one` 247.82 → 247.82、freertos 0.60 → 0.60、stop_wake 0.09 で −1.27%)、RP2040 / RP2350 / AVR は 0.1% 以内である。増えたのは F411 / F446 の sleep が大半を占める workload で、F411 embassy_blinky 0.0383 → 0.0385 (+0.48%)、freertos 8.51 → 8.54 (+0.43%)、F446 freertos 8.60 → 8.63 (+0.42%)、F411 i2c_loop 770.79 → 772.13 (+0.17%)。hot path の code は変えておらず、system struct に debug 状態の field が増えたことによる配置の差と見ている。G071 は i2c_loop 613.78 → 608.11 (−0.92%) などと減った。
+
 ### 9.3 probe-rs エコシステム接続（目標3）
 
 `probe-rs run` / `cargo-embed` でエミュレータに繋がることを目指す。2つの独立した接続パスを持つ。
@@ -507,12 +511,19 @@ probe-rs の Plugin API（`ProbeFactory` 登録）を使い、仮想プローブ
 - **前提**: ARM debug fabric emulation（§9.4）
 - **独立モジュール**: GDB RSP server とは別実装。ARM debug transport として SoC 非依存に設計
 
+BMP remote server は `debug/bmp` (`essiun-bmp`) にあり、wire protocol、SWD のビット処理、DP と AP ごとの MEM-AP 状態 (CSW / TAR を AP ごとに持ち、失敗した転送は STICKYERR を立てて client に返す) を SoC から切り離し、SoC は `DapTarget` (DP の識別子、AP の一覧と AP ごとの memory 経路、reset、上限付きの実行) を実装する。RP2040 は CoreDebug / FPB を自身の保存状態に持つ従来の形のまま実装する。
+
+**Nucleo-H743ZI2 と humility (2026-12)**: Hubris の debugger humility は probe-rs だけを通して target に触れるので、BMP server を H743 に広げて `humility -p 1d50:6018:127.0.0.1:PORT` で attach できるようにした。DP は SW-DP (DPIDR 0x6BA02477、RM0433 §60) で、AP0 と AP1 は core の system view への AHB-AP (AP1 は同じ view を共有し、D3 domain の分離は模擬しない)、AP2 は debug APB の APB-AP である。probe-rs の STM32H7 sequence は attach 時に AP2 から DBGMCU_CR (0xE00E1004) を設定するので、debug APB の DBGMCU は既存の DBGMCU model (0x5C001000) と同じ実体を指す。ROM table は実機の 2 段構成で、AP0 の BASE が ST の MCU ROM table (0xE00FE000、設計者 ST、part 0x450) を指し、そこから Cortex-M7 の PPB ROM table (0xE00FF000、part 0x4C7: SCS、DWT、FPB) をたどる。debug APB の ROM table と component (SWO、trace funnel、TPIU は識別情報だけ) は AP2 の 0xE00E0000 と AP0 の 0x5C000000 の両方から同じ内容に見える。humility は CPUID の後に 0xE00FE000 の設計者と part で chip を判定し、0x5C000000 の ROM table をたどるので、`humility probe` は "STM32H7, revision 0x2003" を表示する。probe-rs 0.31 の BMP driver は AP2 宛ての memory packet でも APSEL を 0 にして送るため、AP0 への debug APB の page の access は AP2 の view に回す。CoreDebug (DHCSR / DCRSR / DCRDR / DEMCR)、DFSR、FPB rev 2、AIRCR の SYSRESETREQ (DEMCR.VC_CORERESET なら reset vector で halt) は session 側に持ち、H743 の保存状態には入れない。FPB の有効な comparator は DebugTarget の breakpoint になり、実行中は 1000 tick ずつ `run_until_stop` を呼ぶ。
+
+humility は command ごとに接続し直すので、`--bmp-keep-alive` で server が client を 1 つずつ受け付け続け、client の居ない間も (`--timeout` までは) firmware を走らせる。DP の SELECT、CTRL/STAT、AP ごとの CSW / TAR、sticky error は接続ごとに初期化し、halt と FPB の状態は実機と同じく接続をまたいで残る。この mode は kill されるまで動き、最後の summary を出さない。humility (oxidecomputer/humility `5c0dc256`、2026-12) と Hubris の demo-stm32h743-nucleo では `tasks`、`registers`、`ringbuf`、`readvar`、`stackmargin`、`probe` が動く。probe-rs の BMP driver は既定の wire protocol を持たず humility も選ばないため、humility 側で SWD を選ぶ 1 行の変更が要る (README の humility 節)。これは実機の BMP でも同じである。Hubris の test layer は `ESSIUN_HUMILITY` に humility の binary があるときだけ `humility tasks` を走らせて archive の全 task 名が出ることを確かめ、そのために build cache に archive の zip も保存する。
+
 ### 9.4 ARM debug fabric emulation
 
 目標3（probe-rs 接続）の基盤として、ARM CoreSight debug レジスタを実装する。これらのレジスタは全 Cortex-M 共通であり、`core/src/arm/` に配置する。GDB RSP は DebugTarget に直接マッピングするため、この層は probe-rs 接続パス専用である。
 
 - CoreDebug: DHCSR（halt/run/step 制御、0xA05F キー検証）、DCRSR（レジスタ選択、ARMv6-M は 5bit REGSEL）、DCRDR（レジスタデータ）、DEMCR（debug event 制御）
 - FPB/BPU: 4 comparator（Cortex-M0+）、BP_MATCH による halfword 粒度ブレークポイント
+- Cortex-M7 (H743): FPB rev 2 (FP_CTRL.REV = 1、命令 comparator 8 個、FP_COMP は BPADDR[31:1] と BE、DDI0403E C1.11)。DCRSR は FP を含む 7 bit の REGSEL で、0x14 は CONTROL / FAULTMASK / BASEPRI / PRIMASK をまとめて読み書きする。
 - DWT: 後回し
 
 ARM Cortex-M 限定。AVR は対象外（CoreSight を持たない）。

@@ -140,9 +140,8 @@ silicon yet (hardware-in-the-loop testing is planned).
 - Not yet implemented: Hazard3 RISC-V cores and mixed-architecture
   configurations; Non-secure execution, OTP programming and SAU /
   ACCESSCTRL access enforcement (RomFlash runs Secure Arm images);
-  HSTX TMDS encoding; the CLI's `--gdb` and `--bmp` debug options (RP2040 only),
-  and `--rtt` (RP2040 / Nucleo-F411RE / Nucleo-F446RE / Nucleo-G071RB /
-  Nucleo-L476RG / Nucleo-H743ZI2 / Blue Pill only).
+  HSTX TMDS encoding; the CLI's `--gdb` and `--bmp` debug options (`--rtt`
+  works).
 - Not HIL-verified: several fault-status corner cases, DCP inferred status /
   register layouts, RCP delay cycles, HSTX timing details. DESIGN.md §14.3
   (row R-4) lists each one.
@@ -159,9 +158,8 @@ silicon yet (hardware-in-the-loop testing is planned).
   directly into flash; the ATmega16U2 USB-serial bridge is not emulated
   (USART0 is observed directly); the ADC auto-trigger supports Free Running
   mode only (the timer, comparator and INT0 trigger sources are not
-  modelled); the CLI's `--gdb` and `--bmp` debug options are RP2040 only,
-  and `--rtt` is RP2040 / Nucleo-F411RE / Nucleo-F446RE / Nucleo-G071RB /
-  Nucleo-L476RG / Nucleo-H743ZI2 / Blue Pill only.
+  modelled); the CLI's `--gdb`, `--bmp` and `--rtt` options are not available
+  on this board.
 
 **STM32F411RE / Nucleo-F411RE**
 
@@ -515,11 +513,13 @@ essiun run firmware.elf --board pico2 --stepping a2 --package qfn60 --erratum RP
 # Inspect the board's errata registry
 essiun errata --board pico2
 
-# Debug with GDB / LLDB (RP2040 boards only)
+# Debug with GDB / LLDB (RP2040 and STM32 boards)
 essiun run firmware.elf --gdb 1234
 
-# Read RTT / defmt logs on RP2040, Blue Pill, Nucleo-F411RE,
-# Nucleo-F446RE, Nucleo-G071RB, Nucleo-L476RG or Nucleo-H743ZI2
+# probe-rs (Black Magic Probe remote protocol; RP2040 and Nucleo-H743ZI2)
+essiun run firmware.elf --bmp 2345
+
+# Read RTT / defmt logs (every board except Arduino UNO)
 essiun run firmware.elf --rtt
 
 # CI assertion check
@@ -784,9 +784,46 @@ ESSIUN_REQUIRE_HUBRIS=1 cargo test --release --locked -p essiun --test hubris
 ```
 
 Without the require flags, missing tools or sources cause ignored trials.
+Set `ESSIUN_HUMILITY` to a humility binary to also run `humility tasks`
+against the Hubris image (see below).
 Use `ESSIUN_TOCK_SET=smoke` for the PR console subset or
 `ESSIUN_TOCK_CASES=process_console,leds` to select cases by name.
 Nightly and manual runs cover both layers.
+
+### humility
+
+[humility](https://github.com/oxidecomputer/humility), Hubris's debugger,
+attaches through probe-rs, so it can use essiun's Black Magic Probe server on
+Nucleo-H743ZI2. The server models the H743's debug port: the SW-DP, AP0/AP1
+AHB-APs and the AP2 debug APB, the ST and Cortex-M7 ROM tables, DBGMCU, the
+core debug registers and the FPB. humility opens a new connection for every
+command, so add `--bmp-keep-alive`: the server then accepts one client after
+another and keeps running the firmware between them (until `--timeout`, if
+given). It runs until killed and prints no final summary.
+
+```sh
+essiun run final.elf --board nucleo-h743zi2 --mmio lenient --bmp 2345 --bmp-keep-alive &
+humility -a build-demo-stm32h743-nucleo-image-default.zip -p 1d50:6018:127.0.0.1:2345 tasks
+```
+
+`final.elf` and the archive come from `target/<name>/dist/default/` of a
+Hubris `cargo xtask dist` build. With humility at `5c0dc256` (2026-12),
+`tasks`, `registers`, `ringbuf`, `readvar`, `stackmargin` and `probe` work.
+probe-rs's Black Magic Probe driver has no default wire protocol and humility
+does not choose one, so humility needs this change to attach to any BMP,
+including essiun's:
+
+```diff
+--- a/humility-probes-core/src/lib.rs
++++ b/humility-probes-core/src/lib.rs
+@@ fn open_probe_from_selector(
+     probe.set_speed(speed_khz)?;
++    if probe.protocol().is_none() {
++        probe.select_protocol(::probe_rs::probe::WireProtocol::Swd)?;
++    }
+
+     Ok(probe)
+```
 
 ## Running on-target tests with `cargo test` (semihosting)
 
