@@ -74,8 +74,10 @@ impl Stm32h743Bus {
         }
     }
 
-    // step_one and every batch read the cached deadline; kept apart from the
-    // fill so a hit does not pay the fill's register saves (about 16 Ir).
+    // Register saves/restores cost 18 of 20 Ir per call. This split depends on LLVM
+    // inlining the #[inline] hit into advance_to / the batch loop while #[inline(never)]
+    // keeps the fill prologue out. Re-measure busy_loop step_one with the icount gate
+    // whenever advance_to, next_event or the H743 batch loop changes.
     #[inline(never)]
     fn refresh_deadline(&self) -> Option<Tick> {
         if matches!(self.power, PowerState::Stop | PowerState::StopRunD3) {

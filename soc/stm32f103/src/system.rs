@@ -630,7 +630,7 @@ impl Stm32f103System {
             &mut self.scs,
             &mut self.sleep,
             pc,
-            self.bus.op_limit_sink(),
+            self.bus.attention_mut(),
         ) {
             None => {}
             Some(Exit::Halt(reason)) => self.halt = Some(reason),

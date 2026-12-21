@@ -780,7 +780,7 @@ impl Stm32f103Bus {
         self.attention.pending()
     }
 
-    pub(crate) fn op_limit_sink(&mut self) -> &mut essiun_core::op_limits::BusAttention {
+    pub(crate) fn attention_mut(&mut self) -> &mut essiun_core::op_limits::BusAttention {
         &mut self.attention
     }
     pub fn take_op_limits(&mut self) -> Vec<(String, String)> {

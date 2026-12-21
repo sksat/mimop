@@ -598,7 +598,7 @@ impl Stm32l476System {
             &mut self.scs,
             &mut self.sleep,
             pc,
-            self.bus.op_limit_sink(),
+            self.bus.attention_mut(),
         ) {
             None => {}
             Some(Exit::Halt(reason)) => self.halt = Some(reason),
@@ -643,5 +643,32 @@ fn fresh_cpu() -> CpuState {
         coproc: (),
         local_monitor: None,
         observe: Default::default(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn pending_bus_halt_round_trips() {
+        use essiun_core::state::SaveState;
+
+        let mut source = Stm32l476System::new(false);
+        source
+            .bus
+            .attention_mut()
+            .set_unsupported("unsupported: test".into());
+        let mut restored = Stm32l476System::new(false);
+        restored
+            .restore_state(&source.save_state().unwrap())
+            .unwrap();
+        assert!(restored.bus.attention_pending());
+        let pc = restored.cpu.pc();
+        restored.sample_irq_lines();
+        assert_eq!(
+            restored.halt,
+            Some(format!("unsupported: test at PC {pc:#010x}"))
+        );
     }
 }

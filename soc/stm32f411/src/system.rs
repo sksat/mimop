@@ -690,7 +690,7 @@ impl<C: F4Chip> Stm32f4System<C> {
             &mut self.scs,
             &mut self.sleep,
             pc,
-            self.bus.op_limit_sink(),
+            self.bus.attention_mut(),
         ) {
             None => {}
             Some(Exit::Halt(reason)) => self.halt = Some(reason),
@@ -1167,16 +1167,38 @@ mod tests {
     use super::*;
 
     #[test]
+    fn pending_bus_halt_round_trips() {
+        use essiun_core::state::SaveState;
+
+        let mut source = Stm32f411System::new(None);
+        source
+            .bus
+            .attention_mut()
+            .set_unsupported("unsupported: test".into());
+        let mut restored = Stm32f411System::new(None);
+        restored
+            .restore_state(&source.save_state().unwrap())
+            .unwrap();
+        assert!(restored.bus.attention_pending());
+        let pc = restored.cpu.pc();
+        restored.sample_irq_lines();
+        assert_eq!(
+            restored.halt,
+            Some(format!("unsupported: test at PC {pc:#010x}"))
+        );
+    }
+
+    #[test]
     fn simultaneous_bus_events() {
         for policy in [OpLimitPolicy::Strict, OpLimitPolicy::Warn] {
             let mut system = Stm32f411System::new(None);
-            // Initial EXTI sampling can consume unsupported reasons before the shared boundary.
+            // Clear the initial EXTI sample so sample_exti_inputs does not take the test reason.
             system.sample_irq_lines();
             system.op_limit_policy = policy;
             let pc = system.cpu.pc();
             system
                 .bus
-                .op_limit_sink()
+                .attention_mut()
                 .set_unsupported("unsupported: test".into());
             system
                 .bus

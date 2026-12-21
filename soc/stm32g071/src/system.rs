@@ -91,6 +91,9 @@ mod tests {
             .restore_state(&source.save_state().unwrap())
             .unwrap();
         assert_eq!(restored.bus.halt_reason(), Some(BUS_HALT));
+        assert!(restored.bus.attention_pending());
+        restored.execute_cached();
+        assert_eq!(restored.halt_reason(), Some(BUS_HALT));
     }
 }
 

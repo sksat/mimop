@@ -619,7 +619,7 @@ impl Stm32h743System {
             &mut self.scs,
             &mut self.sleep,
             pc,
-            self.bus.op_limit_sink(),
+            self.bus.attention_mut(),
         ) {
             // Plain sleep keeps the lazy entry: only CStop needs the bus
             // brought to the retirement tick before clocks are frozen.
@@ -676,6 +676,28 @@ mod tests {
     use super::*;
 
     #[test]
+    fn pending_bus_halt_round_trips() {
+        use essiun_core::state::SaveState;
+
+        let mut source = Stm32h743System::new(None);
+        source
+            .bus
+            .attention_mut()
+            .set_unsupported("unsupported: test".into());
+        let mut restored = Stm32h743System::new(None);
+        restored
+            .restore_state(&source.save_state().unwrap())
+            .unwrap();
+        assert!(restored.bus.attention_pending());
+        let pc = restored.cpu.pc();
+        restored.sample_irq_lines(pc);
+        assert_eq!(
+            restored.halt,
+            Some(format!("unsupported: test at PC {pc:#010x}"))
+        );
+    }
+
+    #[test]
     fn simultaneous_bus_events() {
         for policy in [OpLimitPolicy::Strict, OpLimitPolicy::Warn] {
             let mut system = Stm32h743System::new(None);
@@ -683,7 +705,7 @@ mod tests {
             let pc = 0x1234;
             system
                 .bus
-                .op_limit_sink()
+                .attention_mut()
                 .set_unsupported("unsupported: test".into());
             system
                 .bus

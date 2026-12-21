@@ -380,7 +380,7 @@ impl Stm32l476Bus {
         self.attention.pending()
     }
 
-    pub(crate) fn op_limit_sink(&mut self) -> &mut essiun_core::op_limits::BusAttention {
+    pub(crate) fn attention_mut(&mut self) -> &mut essiun_core::op_limits::BusAttention {
         &mut self.attention
     }
 
