@@ -6,6 +6,7 @@ impl Stm32h743System {
         let Self {
             cpu,
             cache: _, // Decode entries can be reconstructed from memory.
+            debug: _, // Debugger sessions belong to the host.
             bus,
             lenient_mmio,
             scs,
@@ -75,6 +76,7 @@ impl Stm32h743System {
     }
 
     /// Fork architectural state at a public execution boundary.
+    /// Forks start without an attached debugger or breakpoints.
     pub fn fork(&self) -> Result<Self, essiun_core::state::StateError> {
         Self::from_state(self.to_state()?)
     }
@@ -102,7 +104,9 @@ impl essiun_core::state::SaveState for Stm32h743System {
             "essiun-stm32h743",
             crate::state::STM32H743_STATE_SCHEMA_VERSION,
         )?;
-        let restored = Self::from_state(state)?;
+        let mut restored = Self::from_state(state)?;
+        restored.debug = std::mem::take(&mut self.debug);
+        restored.debug.clear_skip();
         *self = restored;
         Ok(())
     }

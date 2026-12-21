@@ -1,5 +1,6 @@
 //! Single-core Cortex-M7 machine.
 mod access;
+mod debug;
 mod injection;
 mod observe;
 mod save;
@@ -34,6 +35,7 @@ use essiun_stm32_mainline::{
 
 /// Single-core STM32H743 machine.
 pub struct Stm32h743System {
+    debug: essiun_stm32_mainline::debug::DebugState,
     cpu: CpuState,
     cache: DecodeCache,
     bus: Stm32h743Bus,
@@ -66,6 +68,7 @@ impl Stm32h743System {
         Self {
             cpu: CpuState::default(),
             cache: DecodeCache::new(),
+            debug: Default::default(),
             bus,
             lenient_mmio: None,
             scs: reset_scs(0),
@@ -121,6 +124,7 @@ impl Stm32h743System {
         }
     }
     fn reset_core(&mut self) {
+        self.debug.clear_skip();
         self.scs = reset_scs(self.tick.0);
         self.cpu = CpuState::default();
         self.cache = DecodeCache::new();
@@ -421,6 +425,10 @@ impl Stm32h743System {
         if !self.sleep.wake(&self.cpu, &self.scs) {
             return false;
         }
+        self.finish_wake()
+    }
+
+    fn finish_wake(&mut self) -> bool {
         if self.bus.power == PowerState::Sleep {
             self.bus.power = PowerState::Run;
             return true;

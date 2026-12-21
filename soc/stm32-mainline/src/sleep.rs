@@ -35,6 +35,11 @@ impl<C: MainlineChip> Default for SleepState<C> {
 }
 
 impl<C: MainlineChip> SleepState<C> {
+    /// Halting debug entry completes WFI/WFE without consuming an event (DDI0403E B1.5.19).
+    pub fn wake_for_debug(&mut self) -> bool {
+        self.kind.take().is_some()
+    }
+
     pub fn observe_pending(&mut self, scs: &Scs<C>) {
         let pending = scs.nvic.pending_words();
         let active = scs.nvic.active_words();

@@ -21,8 +21,8 @@ pub type CoreId = u8;
 
 /// Register identifier, architecture-independent.
 ///
-/// ARM Cortex-M0+: 0..=15 are r0-r15 (r13=sp, r14=lr, r15=pc), 16=xpsr,
-///   17=msp, 18=psp, 19=primask, 20=basepri, 21=faultmask, 22=control.
+/// ARM M-profile (see [`arm_reg`]): 0..=15 are r0-r15 (r13=sp, r14=lr, r15=pc), 16=xpsr,
+///   17=msp, 18=psp, 19=primask, 20=basepri, 21=faultmask, 22=control. With an FPU, 0x21=FPSCR and 0x40..=0x5f=S0..S31.
 /// AVR: 0..=31 are r0-r31, 32=SREG, 33=SP, 34=PC.
 pub type RegisterId = u16;
 
@@ -86,7 +86,7 @@ pub trait DebugTarget {
     /// Write a core register. Returns `false` if the register ID is invalid.
     fn write_register(&mut self, core: CoreId, reg: RegisterId, value: u32) -> bool;
 
-    /// Number of registers available for this architecture.
+    /// Exclusive upper bound on register IDs. Some IDs below it may be unsupported.
     fn register_count(&self) -> RegisterId;
 
     // -- Memory access --
@@ -132,4 +132,39 @@ pub trait DebugTarget {
     ///
     /// Returns the stop reason when execution stops.
     fn run_until_stop(&mut self, tick_limit: Tick) -> StopReason;
+}
+
+/// M-profile debugger IDs. Only the FP extension here uses the DCRSR
+/// REGSEL encoding directly (DDI0403E C1.6.3). System registers retain
+/// their individual debugger IDs even where DCRSR packs them together.
+pub mod arm_reg {
+    use super::RegisterId;
+    pub const R0: RegisterId = 0;
+    pub const R1: RegisterId = 1;
+    pub const R2: RegisterId = 2;
+    pub const R3: RegisterId = 3;
+    pub const R4: RegisterId = 4;
+    pub const R5: RegisterId = 5;
+    pub const R6: RegisterId = 6;
+    pub const R7: RegisterId = 7;
+    pub const R8: RegisterId = 8;
+    pub const R9: RegisterId = 9;
+    pub const R10: RegisterId = 10;
+    pub const R11: RegisterId = 11;
+    pub const R12: RegisterId = 12;
+    pub const SP: RegisterId = 13;
+    pub const LR: RegisterId = 14;
+    pub const PC: RegisterId = 15;
+    pub const XPSR: RegisterId = 16;
+    pub const MSP: RegisterId = 17;
+    pub const PSP: RegisterId = 18;
+    pub const PRIMASK: RegisterId = 19;
+    pub const BASEPRI: RegisterId = 20;
+    pub const FAULTMASK: RegisterId = 21;
+    pub const CONTROL: RegisterId = 22;
+
+    pub const FPSCR: RegisterId = 0x21;
+    /// S registers are contiguous, indexed by adding the register number.
+    pub const S0: RegisterId = 0x40;
+    pub const S31: RegisterId = 0x5f;
 }

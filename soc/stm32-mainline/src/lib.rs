@@ -9,6 +9,7 @@ use essiun_cortex_m::mainline::MainlineProfile;
 
 pub mod bus;
 pub mod cpu_bus;
+pub mod debug;
 pub mod elf;
 pub mod exception;
 pub mod lenient_policy;

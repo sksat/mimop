@@ -9,6 +9,7 @@ pub mod cortex_m3;
 pub mod cortex_m33;
 pub mod cortex_m4f;
 pub mod cortex_m7;
+pub mod debug_regs;
 pub mod decode;
 pub mod decode_cache;
 mod decode_int;
