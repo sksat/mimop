@@ -26,3 +26,5 @@ impl V6mProfile for CortexM0Plus {}
 
 /// Architectural register and execution state used by the embedding SoC.
 pub use state::{Apsr, CpuState, ExecMode, Registers};
+
+pub mod debug_regs;

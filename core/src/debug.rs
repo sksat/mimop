@@ -12,6 +12,8 @@
 //! ```
 
 use crate::time::Tick;
+mod session;
+pub use session::DebugState;
 
 /// Identifies a core in a multi-core system.
 ///
