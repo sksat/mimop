@@ -27,3 +27,13 @@ fn registers() {
 const REGISTER_BYTES: usize = 84;
 #[path = "../../tests/register_packet.rs"]
 mod rsp;
+#[test]
+fn peripheral_writes_inside_peek_window() {
+    let mut s = program(&[0xe7fe]);
+    // RCC_IOPENR.GPIOAEN, then a byte write to GPIOA_ODR.
+    assert_eq!(s.write_memory(0x4002_1034, &1u32.to_le_bytes()), 4);
+    assert_eq!(s.write_memory(0x5000_0014, &[0xa5]), 1);
+    let mut b = [0; 4];
+    assert_eq!(s.read_memory_mut(0x5000_0014, &mut b), 4);
+    assert_eq!(b[0], 0xa5);
+}

@@ -205,3 +205,27 @@ fn probe_preserves_countflag() {
         assert_ne!(u32::from_le_bytes(b) & (1 << 16), 0);
     }
 }
+#[test]
+fn step_into_vector_at_current_pc() {
+    let mut s = program(&[0xe7fe]);
+    assert_eq!(
+        s.write_memory(0x08000000 + 4 * 14, &(PC | 1).to_le_bytes()),
+        4
+    );
+    s.halt(0);
+    let sp = s.read_register(0, essiun_core::debug::arm_reg::SP).unwrap();
+    assert_eq!(s.write_memory(0xe000ed04, &(1u32 << 28).to_le_bytes()), 4);
+    assert_eq!(s.single_step(0), SingleStep);
+    assert_eq!(s.read_register(0, 15), Some(PC));
+    assert_eq!(
+        s.read_register(0, essiun_core::debug::arm_reg::SP),
+        Some(sp - 32)
+    );
+    assert_eq!(
+        s.read_register(0, essiun_core::debug::arm_reg::XPSR)
+            .unwrap()
+            & 0x1ff,
+        14
+    );
+    assert_eq!(s.executed_instructions(), 0);
+}

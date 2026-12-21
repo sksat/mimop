@@ -62,10 +62,18 @@ macro_rules! impl_cortex_m_debug {
                     return StopReason::Error(reason.clone());
                 }
                 self.debug_halt();
-                let pc = self.debug_pc();
+                // Exception entry always stacks a frame, so SP tells entry apart
+                // even when the vector targets the interrupted PC.
+                let sp = |s: &Self| {
+                    $crate::$arch::debug_regs::read_debug_register(
+                        &s.cpu,
+                        essiun_core::debug::arm_reg::SP,
+                    )
+                };
+                let before = (self.debug_pc(), sp(self));
                 let advance = self.debug_boundary();
                 // Exception entry can complete a halting step (DDI0403E C1.5.1).
-                if self.halt.is_none() && self.debug_pc() == pc {
+                if self.halt.is_none() && (self.debug_pc(), sp(self)) == before {
                     advance(self);
                 }
                 // The pending step event also completes a newly executed WFI/WFE.
@@ -161,7 +169,11 @@ macro_rules! impl_cortex_m_debug {
                 n
             }
             fn write_memory(&mut self, addr: u32, data: &[u8]) -> usize {
-                if self.peek(addr, 1).is_none() {
+                if data.is_empty() {
+                    return 0;
+                }
+                // Some peek windows also cover MMIO, which debug_patch refuses.
+                if self.peek(addr, 1).is_none() || !self.debug_patch(addr, data[0]) {
                     if matches!(data.len(), 1 | 2 | 4)
                         && (addr as usize).is_multiple_of(data.len())
                         && self.cpu_write_sized(addr, data).is_ok()
@@ -170,8 +182,8 @@ macro_rules! impl_cortex_m_debug {
                     }
                     return 0;
                 }
-                let mut n = 0;
-                for &byte in data {
+                let mut n = 1;
+                for &byte in &data[1..] {
                     let Some(a) = addr.checked_add(n) else { break };
                     if !self.debug_patch(a, byte) {
                         break;
