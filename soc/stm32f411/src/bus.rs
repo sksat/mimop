@@ -457,6 +457,7 @@ impl<C: F4Chip> essiun_stm32_mainline::bus::PollBus for Stm32f4Bus<C> {
     }
 
     /// Identify idempotent MMIO reads eligible for polling (RM0383 §§8.4, 9.5, 13.4, 19.6).
+    #[inline]
     fn is_poll_register(&self, address: u32, width: AccessWidth) -> bool {
         self.check(address, width)
             .ok()
