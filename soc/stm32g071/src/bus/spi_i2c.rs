@@ -384,7 +384,8 @@ impl Stm32g071Bus {
             }
         };
         if let Some(reason) = reason {
-            self.halt = Some(format!("unsupported STM32G071 {id:?} {reason}"));
+            self.attention
+                .set_unsupported(format!("unsupported STM32G071 {id:?} {reason}"));
         }
         0
     }
@@ -400,22 +401,25 @@ impl Stm32g071Bus {
                 || (ccr & DIR != 0) != tx
                 || ccr & (MEM2MEM | PINC) != 0
             {
-                self.halt = Some(format!(
+                self.attention.set_unsupported(format!(
                     "unsupported STM32G071 DMA address or direction for request {req}"
                 ));
             }
         } else if dma_map::timer_trigger_or_commutation(req) {
-            self.halt = Some("unsupported STM32G071 TIM DMA request".into());
+            self.attention
+                .set_unsupported("unsupported STM32G071 TIM DMA request".into());
         } else if let Some((timer, _)) = dma_map::timer_request(req) {
             use essiun_st_ip::dma_channel::reg::*;
             let off = CHANNEL_BASE + CHANNEL_STRIDE * ch as u32;
             if self.dma.read(off + 8) & !3
                 == crate::tim::TimId::ALL[timer].base() + essiun_st_ip::tim::reg::DMAR
             {
-                self.halt = Some("unsupported STM32G071 TIM DMA burst register".into());
+                self.attention
+                    .set_unsupported("unsupported STM32G071 TIM DMA burst register".into());
             }
         } else if req != 5 && dma_map::usart_request(req).is_none() {
-            self.halt = Some(format!("unsupported STM32G071 DMAMUX request {req}"));
+            self.attention
+                .set_unsupported(format!("unsupported STM32G071 DMAMUX request {req}"));
         }
     }
     pub(super) fn serial_dma(&self, id: Serial, tx: bool) -> bool {

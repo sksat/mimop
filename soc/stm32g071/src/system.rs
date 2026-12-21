@@ -55,6 +55,46 @@ impl essiun_core::state::SaveState for Stm32g071System {
 }
 
 #[cfg(test)]
+mod tests {
+    use super::*;
+    use essiun_core::state::SaveState;
+
+    const BUS_HALT: &str = "unsupported STM32G071 factory calibration write";
+
+    #[test]
+    fn bus_halt_wins_after_op_limit_policy() {
+        for (policy, warnings) in [(OpLimitPolicy::Strict, 0), (OpLimitPolicy::Warn, 1)] {
+            let mut system = Stm32g071System::new(None);
+            system.set_op_limit_policy(policy);
+            system.bus.load_flash(0, &0xbf00u16.to_le_bytes());
+            system.cpu.pc = 0x0800_0000;
+            system.bus.write32(&(), 0x4002_100c, 0x3000_0802).unwrap();
+            system.bus.write32(&(), 0x4002_1000, 0x0100_0500).unwrap();
+            system.bus.write32(&(), 0x4002_1008, 2).unwrap();
+            system.bus.write16(&(), 0x1fff_75aa, 0).unwrap();
+            assert!(system.bus.has_op_limits());
+            assert_eq!(system.bus.halt_reason(), Some(BUS_HALT));
+
+            system.execute_cached();
+            assert_eq!(system.halt_reason(), Some(BUS_HALT));
+            assert_eq!(system.op_limit_warnings().len(), warnings);
+            assert!(!system.bus.has_op_limits());
+        }
+    }
+
+    #[test]
+    fn pending_bus_halt_round_trips() {
+        let mut source = Stm32g071System::new(None);
+        source.bus.write16(&(), 0x1fff_75aa, 0).unwrap();
+        let mut restored = Stm32g071System::new(None);
+        restored
+            .restore_state(&source.save_state().unwrap())
+            .unwrap();
+        assert_eq!(restored.bus.halt_reason(), Some(BUS_HALT));
+    }
+}
+
+#[cfg(test)]
 mod state_validation_tests {
     use super::*;
     use essiun_core::state::{SaveState, StateError, StateMeta, encode_state};
@@ -357,7 +397,9 @@ pub struct Stm32g071System {
     op_limit_warnings: essiun_core::op_limits::OpLimitRecorder,
 }
 impl Stm32g071System {
-    fn service_op_limit(&mut self) {
+    // G071 applies the limit policy first so a bus halt takes precedence.
+    #[cold]
+    fn service_bus_attention(&mut self) {
         if self.bus.has_op_limits() {
             let violations = self.bus.take_op_limits();
             self.op_limit_warnings.apply(
@@ -367,6 +409,9 @@ impl Stm32g071System {
                 self.cpu.pc,
                 &mut self.halt,
             );
+        }
+        if let Some(s) = self.bus.take_halt_reason() {
+            self.halt = Some(s);
         }
     }
     pub fn set_op_limit_policy(&mut self, policy: OpLimitPolicy) {
@@ -1007,9 +1052,8 @@ impl Stm32g071System {
         if let Err(e) = result {
             self.fault(format!("CPU fault {e:?}"));
         }
-        self.service_op_limit();
-        if let Some(s) = self.bus.take_halt_reason() {
-            self.halt = Some(s);
+        if self.bus.attention_pending() {
+            self.service_bus_attention();
         }
         self.tick.0 += 1;
         self.boundary_dirty |= touched || requested || before_mask != self.cpu.primask;
@@ -1104,9 +1148,8 @@ impl Stm32g071System {
             if let Err(e) = result {
                 self.fault(format!("CPU fault {e:?}"));
             }
-            self.service_op_limit();
-            if let Some(s) = self.bus.take_halt_reason() {
-                self.halt = Some(s);
+            if self.bus.attention_pending() {
+                self.service_bus_attention();
             }
             self.boundary_dirty = true;
             self.tick.0 += 1;

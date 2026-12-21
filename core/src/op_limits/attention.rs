@@ -37,6 +37,10 @@ impl BusAttention {
         }
     }
 
+    pub fn unsupported(&self) -> Option<&str> {
+        self.unsupported.as_deref()
+    }
+
     pub fn has_unsupported(&self) -> bool {
         self.unsupported.is_some()
     }
@@ -80,9 +84,11 @@ mod tests {
         assert!(bus.pending());
         bus.set_unsupported("last".into());
         bus.set_unsupported_if_absent(|| unreachable!());
+        assert_eq!(bus.unsupported(), Some("last"));
         assert!(bus.take_op_limits().is_empty());
         assert!(bus.pending());
         assert_eq!(bus.take_unsupported().as_deref(), Some("last"));
+        assert_eq!(bus.unsupported(), None);
         assert!(!bus.pending());
     }
 

@@ -11,6 +11,7 @@ use crate::{
 };
 use essiun_core::{
     bus::{AccessWidth, BusAccessKind, BusAccessor, BusError},
+    op_limits::BusAttention,
     time::Tick,
 };
 use essiun_st_ip::serial::TxFrame;
@@ -95,9 +96,8 @@ pub struct Stm32g071Bus {
     syscfg: u32,
     syscfg2: u32,
     dbgmcu: [u32; 4],
-    halt: Option<String>,
-    #[serde(skip)]
-    op_limits: Vec<(String, String)>,
+    #[serde(rename = "halt")]
+    attention: BusAttention,
     tick: Tick,
     dma_last_tick: u64,
     #[serde(skip)]
@@ -316,8 +316,7 @@ impl Stm32g071Bus {
             syscfg: 0,
             syscfg2: 0,
             dbgmcu: [0x460, 0, 0, 0],
-            halt: None,
-            op_limits: Vec::new(),
+            attention: BusAttention::default(),
             tick: Tick(0),
             dma_last_tick: 0,
             code_epoch: 0,
@@ -454,17 +453,21 @@ impl Stm32g071Bus {
         self.next_due.set(None);
         self.usart[i].push_rx_error(data, error, at)
     }
+    #[inline]
+    pub(crate) fn attention_pending(&self) -> bool {
+        self.attention.pending()
+    }
     pub fn halt_reason(&self) -> Option<&str> {
-        self.halt.as_deref()
+        self.attention.unsupported()
     }
     pub fn take_halt_reason(&mut self) -> Option<String> {
-        self.halt.take()
+        self.attention.take_unsupported()
     }
     pub fn has_op_limits(&self) -> bool {
-        !self.op_limits.is_empty()
+        self.attention.has_op_limits()
     }
     pub fn take_op_limits(&mut self) -> Vec<(String, String)> {
-        std::mem::take(&mut self.op_limits)
+        self.attention.take_op_limits()
     }
     pub fn current_tick(&self) -> Tick {
         self.tick
@@ -483,7 +486,8 @@ impl Stm32g071Bus {
         );
         self.next_due.set(None);
         if let Some(reason) = self.adc.unsupported() {
-            self.halt = Some(format!("unsupported STM32G071 {reason}"));
+            self.attention
+                .set_unsupported(format!("unsupported STM32G071 {reason}"));
         }
     }
     fn adc_timer(&self) -> Option<(usize, Option<usize>)> {
@@ -1028,7 +1032,8 @@ impl Stm32g071Bus {
             ),
             Target::Dbg(o) => (self.dbgmcu[(o / 4) as usize], (o & 3) * 8),
             Target::Unimplemented(name) => {
-                self.halt = Some(format!("unimplemented STM32G071 peripheral {name}"));
+                self.attention
+                    .set_unsupported(format!("unimplemented STM32G071 peripheral {name}"));
                 return Ok(0);
             }
         };
@@ -1060,9 +1065,9 @@ impl Stm32g071Bus {
                     None => (address, end),
                 });
             }
-            Target::Factory(_) => {
-                self.halt = Some("unsupported STM32G071 factory calibration write".into())
-            }
+            Target::Factory(_) => self
+                .attention
+                .set_unsupported("unsupported STM32G071 factory calibration write".into()),
             Target::Exti(o) => self.exti.write(o & !3, shifted, lanes),
             Target::Adc(o) => {
                 if self.rcc.gate(rcc::reg::APBENR2, 20) {
@@ -1083,7 +1088,8 @@ impl Stm32g071Bus {
                         self.tim[i].sync(self.tick);
                     }
                     if let Some(reason) = self.adc.unsupported() {
-                        self.halt = Some(format!("unsupported STM32G071 {reason}"));
+                        self.attention
+                            .set_unsupported(format!("unsupported STM32G071 {reason}"));
                     }
                 }
             }
@@ -1178,13 +1184,15 @@ impl Stm32g071Bus {
                     }
                 }
                 if let Some(s) = self.rcc.unsupported() {
-                    self.halt = Some(format!("unsupported STM32G071 {s}"))
+                    self.attention
+                        .set_unsupported(format!("unsupported STM32G071 {s}"))
                 }
                 if o & !3 == rcc::reg::CCIPR
                     && self.rcc.read(rcc::reg::CCIPR) & ((1 << 22) | (1 << 24)) != 0
                 {
-                    self.halt =
-                        Some("unsupported STM32G071 TIM1/TIM15 kernel clock selection".into());
+                    self.attention.set_unsupported(
+                        "unsupported STM32G071 TIM1/TIM15 kernel clock selection".into(),
+                    );
                 }
                 self.serial.clocks(&self.rcc, self.tick);
                 self.serial.select(&self.gpio);
@@ -1192,7 +1200,7 @@ impl Stm32g071Bus {
                 if self.rcc.hclk_hz() > 24_000_000 && self.flash_if[0] & 7 == 0
                     || self.rcc.hclk_hz() > 48_000_000 && self.flash_if[0] & 7 < 2
                 {
-                    self.op_limits.push((
+                    self.attention.push_op_limit((
                         "STM32G071 FLASH latency for HCLK".into(),
                         format!(
                             "HCLK {} Hz, latency {}",
@@ -1202,7 +1210,7 @@ impl Stm32g071Bus {
                     ))
                 }
                 if (self.pwr[0] >> 9) & 3 == 2 && self.rcc.hclk_hz() > 16_000_000 {
-                    self.op_limits.push((
+                    self.attention.push_op_limit((
                         "STM32G071 VOS range for HCLK".into(),
                         format!(
                             "HCLK {} Hz, VOS {}",
@@ -1244,7 +1252,8 @@ impl Stm32g071Bus {
                 if self.rcc.gate(g, b) {
                     self.usart[i].write(o & !3, shifted, lanes, self.tick);
                     if let Some(s) = self.usart[i].unsupported() {
-                        self.halt = Some(format!("unsupported STM32G071 USART feature {s}"))
+                        self.attention
+                            .set_unsupported(format!("unsupported STM32G071 USART feature {s}"))
                     }
                 }
             }
@@ -1259,7 +1268,7 @@ impl Stm32g071Bus {
                         let n = essiun_st_ip::merge(old, shifted, lanes, id.extra_mask(off));
                         self.tim_extra[i][slot] = n;
                         if n != old && n != 0 {
-                            self.halt = Some(format!(
+                            self.attention.set_unsupported(format!(
                                 "unsupported STM32G071 TIM {:?} {}",
                                 id,
                                 match off {
@@ -1296,14 +1305,18 @@ impl Stm32g071Bus {
                                 mask,
                             );
                             if shifted & lanes & mask != 0 {
-                                self.halt = Some("unsupported STM32G071 TIM OCxM[3]".into());
+                                self.attention
+                                    .set_unsupported("unsupported STM32G071 TIM OCxM[3]".into());
                             }
                         }
                         if off == 0 && shifted & lanes & (1 << 11) != 0 {
-                            self.halt = Some("unsupported STM32G071 TIM UIFREMAP".into());
+                            self.attention
+                                .set_unsupported("unsupported STM32G071 TIM UIFREMAP".into());
                         }
                         if matches!(off, 0x48 | 0x4c) && shifted & lanes != 0 {
-                            self.halt = Some("unsupported STM32G071 TIM DMA burst register".into());
+                            self.attention.set_unsupported(
+                                "unsupported STM32G071 TIM DMA burst register".into(),
+                            );
                         }
                         let watch = self
                             .adc
@@ -1321,7 +1334,7 @@ impl Stm32g071Bus {
                             lanes,
                             self.tick,
                         ) {
-                            self.halt = Some(reason.into());
+                            self.attention.set_unsupported(reason.into());
                         }
                         if let Some((s, levels)) = before {
                             self.adc_edge(
@@ -1339,9 +1352,9 @@ impl Stm32g071Bus {
                 {
                     match dma_channel::validate_start(self, 0, ch) {
                         DmaStart::Valid => {}
-                        DmaStart::Unsupported(s) => {
-                            self.halt = Some(format!("unsupported STM32G071 {s}"))
-                        }
+                        DmaStart::Unsupported(s) => self
+                            .attention
+                            .set_unsupported(format!("unsupported STM32G071 {s}")),
                     };
                     self.validate_mux(ch);
                     if let Some((timer, _)) = self
@@ -1351,7 +1364,9 @@ impl Stm32g071Bus {
                         && self.dma.read(8 + ch as u32 * 20 + 8) & !3
                             == TimId::ALL[timer].base() + essiun_st_ip::tim::reg::DMAR
                     {
-                        self.halt = Some("unsupported STM32G071 TIM DMAR burst register".into());
+                        self.attention.set_unsupported(
+                            "unsupported STM32G071 TIM DMAR burst register".into(),
+                        );
                     }
                 }
             }
@@ -1359,7 +1374,8 @@ impl Stm32g071Bus {
                 if self.rcc.gate(rcc::reg::AHBENR, 0)
                     && let Some(s) = self.dmamux.write(o & !3, shifted, lanes)
                 {
-                    self.halt = Some(format!("unsupported STM32G071 {s}"))
+                    self.attention
+                        .set_unsupported(format!("unsupported STM32G071 {s}"))
                 }
                 if self.rcc.gate(rcc::reg::AHBENR, 0) && o < 28 {
                     let ch = (o / 4) as usize;
@@ -1376,7 +1392,7 @@ impl Stm32g071Bus {
                     if self.rcc.hclk_hz() > 24_000_000 && self.flash_if[0] & 7 == 0
                         || self.rcc.hclk_hz() > 48_000_000 && self.flash_if[0] & 7 < 2
                     {
-                        self.op_limits.push((
+                        self.attention.push_op_limit((
                             "STM32G071 FLASH latency for HCLK".into(),
                             format!(
                                 "HCLK {} Hz, latency {}",
@@ -1407,7 +1423,8 @@ impl Stm32g071Bus {
                         Self::flash_writable_mask(0x14),
                     );
                     if self.flash_if[5] & 7 != 0 {
-                        self.halt = Some("unsupported STM32G071 FLASH programming".into())
+                        self.attention
+                            .set_unsupported("unsupported STM32G071 FLASH programming".into())
                     }
                 }
             }
@@ -1421,7 +1438,7 @@ impl Stm32g071Bus {
                         Self::pwr_writable_mask(o & !3),
                     );
                     if o == 0 && (self.pwr[0] >> 9) & 3 == 2 && self.rcc.hclk_hz() > 16_000_000 {
-                        self.op_limits.push((
+                        self.attention.push_op_limit((
                             "STM32G071 VOS range for HCLK".into(),
                             format!(
                                 "HCLK {} Hz, VOS {}",
@@ -1442,7 +1459,9 @@ impl Stm32g071Bus {
                             Self::syscfg_writable_mask(0),
                         );
                         if self.syscfg & 3 != 0 {
-                            self.halt = Some("unsupported STM32G071 SYSCFG memory remap".into());
+                            self.attention.set_unsupported(
+                                "unsupported STM32G071 SYSCFG memory remap".into(),
+                            );
                         }
                     } else if o & !3 == 0x18 {
                         self.syscfg2 = essiun_st_ip::merge(
@@ -1463,9 +1482,9 @@ impl Stm32g071Bus {
                     Self::dbg_writable_mask(o & !3),
                 );
             }
-            Target::Unimplemented(name) => {
-                self.halt = Some(format!("unimplemented STM32G071 peripheral {name}"))
-            }
+            Target::Unimplemented(name) => self
+                .attention
+                .set_unsupported(format!("unimplemented STM32G071 peripheral {name}")),
         }
         Ok(())
     }
@@ -1649,7 +1668,8 @@ impl ChannelDmaPort<7> for Stm32g071Bus {
                 par & !3 == TimId::ALL[timer].base() + essiun_st_ip::tim::reg::DMAR
             })
         {
-            self.halt = Some("unsupported STM32G071 TIM DMAR burst register".into());
+            self.attention
+                .set_unsupported("unsupported STM32G071 TIM DMAR burst register".into());
             return Err(DmaPortError);
         }
         Ok(())
