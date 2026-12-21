@@ -78,7 +78,10 @@ fn real_gdb() {
         }
     }
     if std::env::var_os("ESSIUN_H743_GDB_PIPE").is_some() {
-        let mut target = GdbTarget::new(common::program(&[0x2001, 0x2102, 0xe7fe]));
+        // Keep the first store immediately after the breakpoint step.
+        let mut target = GdbTarget::new(common::program(&[
+            0x4901, 0x3001, 0x6008, 0xe7fc, 0, 0x2000,
+        ]));
         GdbStub::new(Pipe)
             .run_blocking::<EventLoop<_, _>>(&mut target)
             .unwrap();
@@ -100,6 +103,11 @@ fn real_gdb() {
         "p $d0",
         "p $s1",
         "p $basepri",
+        "delete 1",
+        "x/wx 0xe000ed00",
+        "set can-use-hw-watchpoints 0",
+        "watch *(int*)0x20000000",
+        "continue",
         "detach",
     ] {
         cmd.args(["-ex", ex]);
@@ -114,6 +122,10 @@ fn real_gdb() {
             && log.contains("Breakpoint 1,")
             && log.contains("0x08000104")
             && log.contains("$3 = 0")
+            && log.contains("0x411fc271")
+            && log.contains("Watchpoint 2:")
+            && log.contains("Old value = 0")
+            && log.contains("New value = 1")
             && !log.contains("void"),
         "{log} {}",
         String::from_utf8_lossy(&out.stderr)

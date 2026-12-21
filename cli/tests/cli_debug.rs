@@ -4,8 +4,8 @@ use std::process::Command;
 const FLASH: u32 = 0x0800_0000;
 const CODE_OFFSET: u32 = 0x40;
 
-/// Minimal little-endian ELF32 / EM_ARM executable with one PT_LOAD.
-fn debug_elf(load_addr: u32) -> Vec<u8> {
+/// Minimal little-endian ELF32 / EM_ARM executable with optional RAM segments.
+fn debug_elf(load_addr: u32, extra: &[(u32, &[u8])]) -> Vec<u8> {
     let mut image = vec![0u8; CODE_OFFSET as usize];
     image[0..4].copy_from_slice(&0x2000_4000u32.to_le_bytes()); // SP
     image[4..8].copy_from_slice(&(load_addr + CODE_OFFSET + 1).to_le_bytes());
@@ -15,7 +15,8 @@ fn debug_elf(load_addr: u32) -> Vec<u8> {
 
     const EHDR: u32 = 52;
     const PHDR: u32 = 32;
-    let data_off = EHDR + PHDR;
+    let count = 1 + extra.len() as u32;
+    let mut data_off = EHDR + PHDR * count;
     let mut elf = Vec::new();
     elf.extend_from_slice(&[0x7F, b'E', b'L', b'F', 1, 1, 1, 0]);
     elf.extend_from_slice(&[0; 8]);
@@ -30,27 +31,34 @@ fn debug_elf(load_addr: u32) -> Vec<u8> {
     elf.extend_from_slice(&h32(0x0500_0200)); // e_flags (EABI5, soft float)
     elf.extend_from_slice(&h16(EHDR as u16));
     elf.extend_from_slice(&h16(PHDR as u16));
-    elf.extend_from_slice(&h16(1)); // e_phnum
+    elf.extend_from_slice(&h16(count as u16)); // e_phnum
     elf.extend_from_slice(&h16(40)); // e_shentsize
     elf.extend_from_slice(&h16(0)); // e_shnum
     elf.extend_from_slice(&h16(0)); // e_shstrndx
     assert_eq!(elf.len() as u32, EHDR);
-    elf.extend_from_slice(&h32(1)); // PT_LOAD
-    elf.extend_from_slice(&h32(data_off));
-    elf.extend_from_slice(&h32(load_addr)); // p_vaddr
-    elf.extend_from_slice(&h32(load_addr)); // p_paddr
-    elf.extend_from_slice(&h32(image.len() as u32)); // p_filesz
-    elf.extend_from_slice(&h32(image.len() as u32)); // p_memsz
-    elf.extend_from_slice(&h32(7)); // RWX
-    elf.extend_from_slice(&h32(4));
-    elf.extend_from_slice(&image);
+    let segments = || std::iter::once((load_addr, image.as_slice())).chain(extra.iter().copied());
+    for (load_addr, image) in segments() {
+        elf.extend_from_slice(&h32(1)); // PT_LOAD
+        elf.extend_from_slice(&h32(data_off));
+        elf.extend_from_slice(&h32(load_addr)); // p_vaddr
+        elf.extend_from_slice(&h32(load_addr)); // p_paddr
+        elf.extend_from_slice(&h32(image.len() as u32)); // p_filesz
+        elf.extend_from_slice(&h32(image.len() as u32)); // p_memsz
+        elf.extend_from_slice(&h32(7)); // RWX
+        elf.extend_from_slice(&h32(4));
+        data_off += (image.len() as u32).next_multiple_of(4);
+    }
+    for (_, bytes) in segments() {
+        elf.resize(elf.len().next_multiple_of(4), 0);
+        elf.extend_from_slice(bytes);
+    }
     elf
 }
 
 fn write_elf(load_addr: u32) -> (essiun_testkit::scratch::ScratchDir, PathBuf) {
     let dir = essiun_testkit::scratch::ScratchDir::new("cli-debug");
     let path = dir.join("loop.elf");
-    std::fs::write(&path, debug_elf(load_addr)).unwrap();
+    std::fs::write(&path, debug_elf(load_addr, &[])).unwrap();
     (dir, path)
 }
 #[test]
@@ -78,6 +86,39 @@ fn rtt_capabilities() {
     }
 }
 
+#[test]
+fn rtt_output() {
+    let message = b"hello rtt\n";
+    for (board, code, ram) in [
+        ("nucleo-h743zi2", FLASH, 0x3000_0000u32),
+        ("nucleo-g071rb", FLASH, 0x2000_0000),
+        ("pico2", 0x20000100, 0x20001000),
+    ] {
+        let mut block = vec![0; 16];
+        block[..10].copy_from_slice(b"SEGGER RTT");
+        // One up descriptor followed immediately by its ring, without a symbol hint.
+        for word in [1, 0, 0, ram + 48, 32, message.len() as u32, 0, 0] {
+            block.extend(word.to_le_bytes());
+        }
+        block.extend(message);
+        block.resize(48 + 32, 0);
+        let dir = essiun_testkit::scratch::ScratchDir::new("cli-rtt");
+        let path = dir.join("rtt.elf");
+        std::fs::write(&path, debug_elf(code, &[(ram, &block)])).unwrap();
+        let out = Command::new(env!("CARGO_BIN_EXE_essiun"))
+            .arg("run")
+            .arg(path)
+            .args(["--rtt", "--board", board, "--timeout", "10000"])
+            .output()
+            .unwrap();
+        let log = String::from_utf8_lossy(&out.stderr);
+        assert!(
+            out.status.success() && log.contains("hello rtt\n"),
+            "{board}: {log}"
+        );
+    }
+}
+
 const STM32_BOARDS: [&str; 6] = [
     "nucleo-h743zi2",
     "nucleo-f411re",
@@ -92,9 +133,116 @@ fn stm32_gdb() {
         check_gdb(board);
     }
 }
+fn exercise_rsp(mut conn: std::net::TcpStream, board: &str) {
+    use essiun_gdb::{ArmV6M, ArmV7EMFpu, ArmV7M, CortexMProfile};
+    use std::io::{Read, Write};
+    conn.set_read_timeout(Some(std::time::Duration::from_secs(5)))
+        .unwrap();
+    conn.set_nodelay(true).unwrap();
+    let checksum = |s: &[u8]| s.iter().copied().fold(0u8, u8::wrapping_add);
+    let mut packet = |request: &str| {
+        let frame = format!("${request}#{:02x}", checksum(request.as_bytes()));
+        conn.write_all(frame.as_bytes()).unwrap();
+        let mut header = [0; 2];
+        conn.read_exact(&mut header).unwrap();
+        assert_eq!(&header, b"+$", "{board} {request}");
+        let mut reply = Vec::new();
+        loop {
+            let mut byte = [0];
+            conn.read_exact(&mut byte).unwrap();
+            if byte[0] == b'#' {
+                break;
+            }
+            reply.push(byte[0]);
+        }
+        let mut sum = [0; 2];
+        conn.read_exact(&mut sum).unwrap();
+        assert_eq!(sum, format!("{:02x}", checksum(&reply)).as_bytes());
+        conn.write_all(b"+").unwrap();
+        let mut decoded = String::new();
+        let mut bytes = reply.into_iter();
+        while let Some(b) = bytes.next() {
+            if b == b'*' {
+                let count = bytes.next().unwrap() - 29;
+                decoded.extend(std::iter::repeat_n(
+                    decoded.chars().next_back().unwrap(),
+                    count as usize,
+                ));
+            } else {
+                decoded.push(b as char);
+            }
+        }
+        decoded
+    };
+    // CPUID at SCS offset 0xd00 in soc/stm32-mainline/src/scs.rs
+    // and cpu/cortex-m/src/v6m/scs.rs (G071).
+    let (xml, cpuid) = match board {
+        "nucleo-g071rb" => (ArmV6M::xml(), 0x410c_c601u32),
+        "blue-pill" => (ArmV7M::xml(), 0x411f_c231),
+        "nucleo-h743zi2" => (ArmV7EMFpu::xml(), 0x411f_c271),
+        _ => (ArmV7EMFpu::xml(), 0x410f_c241),
+    };
+    let regs: Vec<_> = xml.split("<reg ").skip(1).collect();
+    let hex_len: usize = regs
+        .iter()
+        .map(|r| {
+            r.split_once("bitsize=\"")
+                .unwrap()
+                .1
+                .split('"')
+                .next()
+                .unwrap()
+                .parse::<usize>()
+                .unwrap()
+                / 4
+        })
+        .sum();
+    let reg = |name: &str| {
+        regs.iter()
+            .position(|r| r.starts_with(&format!("name=\"{name}\"")))
+            .unwrap()
+    };
+    packet("qSupported:swbreak+");
+    let stop = packet("?");
+    assert!(stop.starts_with(['T', 'S']), "{board} {stop}");
+    assert_eq!(packet("g").len(), hex_len, "{board}");
+    let pc = format!("p{:x}", reg("pc"));
+    assert_eq!(packet(&pc), "40000008", "{board}");
+    if xml == ArmV7EMFpu::xml() {
+        assert_eq!(packet(&format!("p{:x}", reg("d0"))), "0000000000000000");
+        assert_eq!(packet(&format!("p{:x}", reg("fpscr"))), "00000000");
+    }
+    assert_eq!(packet("P2=12345678"), "OK");
+    assert_eq!(packet("p2"), "12345678");
+    assert_eq!(packet("M20000000,4:abcdef01"), "OK");
+    assert_eq!(packet("m20000000,4"), "abcdef01");
+    assert_eq!(
+        packet("me000ed00,4"),
+        format!("{:08x}", cpuid.swap_bytes()),
+        "{board}"
+    );
+    assert_eq!(packet("Z0,08000044,2"), "OK");
+    assert_eq!(packet("Hc1"), "OK");
+    let stop = packet("c");
+    assert!(
+        stop.starts_with("T05") && stop.contains("swbreak:;"),
+        "{board} {stop}"
+    );
+    assert_eq!(packet(&pc), "44000008");
+    assert_eq!(packet("z0,08000044,2"), "OK");
+    // Rewind to MOVS because the breakpoint is on a self-branch.
+    assert_eq!(packet("Pf=42000008"), "OK");
+    assert_eq!(packet(&pc), "42000008");
+    let step = packet("s");
+    assert!(step == "S05" || step.starts_with("T05"), "{step}");
+    assert_eq!(packet(&pc), "44000008");
+    assert_eq!(packet("Z2,20000000,4"), "");
+    assert_eq!(packet("D"), "OK");
+}
+
 fn check_gdb(board: &str) {
     use std::{
-        io::{BufRead, BufReader, Write},
+        io::{BufRead, BufReader},
         net::TcpStream,
         process::Stdio,
     };
@@ -112,8 +260,8 @@ fn check_gdb(board: &str) {
         let line = line.unwrap();
         log.push_str(&line);
         if let Some(addr) = line.strip_prefix("Waiting for GDB connection on ") {
-            let mut conn = TcpStream::connect(addr.trim_end_matches('.')).unwrap();
-            conn.write_all(b"$D#44").unwrap();
+            let conn = TcpStream::connect(addr.trim_end_matches('.')).unwrap();
+            exercise_rsp(conn, board);
             log.extend(lines.map(Result::unwrap));
             assert!(server.wait().unwrap().success(), "{log}");
             assert!(
@@ -212,12 +360,12 @@ fn h743_bmp_reconnect() {
         return;
     }
     let (_dir, path) = write_elf(FLASH);
-    let mut elf = debug_elf(FLASH);
+    let mut elf = debug_elf(FLASH, &[]);
     let start = elf.len() - 6;
     // adds r0, #1; str r0, [sp]; b back to adds
     elf[start..].copy_from_slice(&[1, 0x30, 0, 0x90, 0xfc, 0xe7]);
     std::fs::write(&path, elf).unwrap();
-    let (_server, probe) = bmp::start(&path);
+    let (_server, probe) = bmp::start(&path, "nucleo-h743zi2");
     let read = || {
         std::thread::sleep(std::time::Duration::from_millis(100));
         let out = Command::new("timeout")

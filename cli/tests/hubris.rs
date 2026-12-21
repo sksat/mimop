@@ -57,7 +57,7 @@ export default async function (s: Scenario<"{board}">) {{
 
 fn run(env: &HubrisEnv, c: &Case) -> Result<(), String> {
     let dist = env.build(&c.app, &c.output);
-    humility_tasks(&dist, &c.output);
+    humility_tasks(&dist, &c.output, &c.board);
     let scratch = essiun_testkit::scratch::ScratchDir::new("hubris-case");
     let execute = |ticks: u64, flag: &str, path: &std::path::Path| {
         let mut cmd = Command::new(env!("CARGO_BIN_EXE_essiun"));
@@ -133,7 +133,11 @@ fn main() {
 
 #[path = "support/bmp.rs"]
 mod bmp;
-fn humility_tasks(dist: &std::path::Path, name: &str) {
+fn humility_tasks(dist: &std::path::Path, name: &str, board: &str) {
+    use std::time::{Duration, Instant};
+    if board != "nucleo-h743zi2" {
+        return;
+    }
     let Some(binary) = std::env::var_os("ESSIUN_HUMILITY") else {
         return;
     };
@@ -147,22 +151,41 @@ fn humility_tasks(dist: &std::path::Path, name: &str) {
         .filter(|s| !s.is_empty())
         .collect();
     assert!(!tasks.is_empty(), "{names}");
-    let (_server, probe) = bmp::start(&dist.join("final.elf"));
-    std::thread::sleep(std::time::Duration::from_secs(1));
-    let out = Command::new("timeout")
-        .arg("60")
-        .arg(binary)
-        .arg("-a")
-        .arg(zip)
-        .args(["-p", &probe, "tasks"])
-        .output()
-        .unwrap();
-    assert!(out.status.success(), "{out:?}");
-    let stdout = String::from_utf8_lossy(&out.stdout);
-    for task in tasks {
-        assert!(
-            stdout.split_whitespace().any(|s| s == task),
-            "missing {task} in {stdout}"
-        )
+    let (_server, probe) = bmp::start(&dist.join("final.elf"), board);
+    let run = |action: &str, timeout: Duration| {
+        let mut cmd = Command::new("timeout");
+        cmd.arg(timeout.as_secs().max(1).to_string()).arg(&binary);
+        if action != "probe" {
+            cmd.arg("-a").arg(&zip);
+        }
+        cmd.args(["-p", &probe, action]).output().unwrap()
+    };
+    let limit = Duration::from_secs(60);
+    let deadline = Instant::now() + limit;
+    loop {
+        let out = run("tasks", deadline.saturating_duration_since(Instant::now()));
+        let stdout = String::from_utf8_lossy(&out.stdout);
+        if out.status.success()
+            && tasks
+                .iter()
+                .all(|task| stdout.split_whitespace().any(|s| s == *task))
+        {
+            break;
+        }
+        assert!(Instant::now() < deadline, "expected {tasks:?}, got {out:?}");
+        std::thread::sleep(Duration::from_millis(250));
     }
+    let regs = run("registers", limit);
+    assert!(
+        regs.status.success()
+            && String::from_utf8_lossy(&regs.stdout)
+                .lines()
+                .any(|l| l.trim_start().starts_with("PC")),
+        "{regs:?}"
+    );
+    let info = run("probe", limit);
+    assert!(
+        info.status.success() && String::from_utf8_lossy(&info.stdout).contains("STM32H7"),
+        "{info:?}"
+    );
 }

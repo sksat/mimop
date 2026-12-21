@@ -10,14 +10,14 @@ impl Drop for Server {
         let _ = self.0.wait();
     }
 }
-pub fn start(path: &Path) -> (Server, String) {
+pub fn start(path: &Path, board: &str) -> (Server, String) {
     let mut server = Server(
         Command::new(env!("CARGO_BIN_EXE_essiun"))
             .arg("run")
             .arg(path)
             .args([
                 "--board",
-                "nucleo-h743zi2",
+                board,
                 "--mmio",
                 "lenient",
                 "--bmp",
