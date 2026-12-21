@@ -333,6 +333,7 @@ pub struct RunArgs {
     /// and prints data from up channel 0 to stderr.
     /// The control block address is read from the _SEGGER_RTT ELF symbol,
     /// or found by scanning SRAM if the symbol is not present.
+    /// Supported on every board except arduino-uno.
     #[arg(long)]
     pub rtt: bool,
 

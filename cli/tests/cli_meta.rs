@@ -72,13 +72,16 @@ fn run_help_marks_board_support_for_debug_options() {
             .collect::<Vec<_>>()
             .join("\n");
         assert!(!section.is_empty(), "run --help has no {flag}:\n{stdout}");
-        assert!(
-            section.contains(if flag == "--rtt" {
-                "RP2040 boards, Nucleo-F411RE, Nucleo-F446RE and Blue Pill only"
-            } else {
-                "RP2040 boards only"
-            }),
-            "{flag} help has the wrong board support:\n{section}"
-        );
+        let support: &[&str] = match flag {
+            "--gdb" => &["pico", "blue-pill", "nucleo-g071rb", "nucleo-h743zi2"],
+            "--bmp" => &["pico", "xiao-rp2040", "nucleo-h743zi2"],
+            _ => &["every board except arduino-uno"],
+        };
+        for board in support {
+            assert!(
+                section.contains(board),
+                "{flag} help has the wrong board support:\n{section}"
+            );
+        }
     }
 }
