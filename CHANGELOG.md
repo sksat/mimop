@@ -13,6 +13,11 @@ All crates in the workspace share one version and are released together.
 
 ### Added
 
+- `--gdb` on Nucleo-F411RE, F446RE, L476RG, G071RB, H743ZI2 and Blue Pill. GDB sees the board's register set (d0-d15 and fpscr on the FPU boards, basepri and faultmask on Armv7-M), RAM and flash, and the core and peripheral registers, including CPUID, the MPU, DWT and FPB. Breakpoints on an exception handler's first instruction fire, and a step that takes a pending exception stops at the handler entry. Hardware watchpoints are not offered; GDB's software watchpoints (`set can-use-hw-watchpoints 0`) work.
+- `--bmp` on Nucleo-H743ZI2: probe-rs and Hubris's humility attach to the H743 through the Black Magic Probe remote protocol (SW-DP, AHB-APs, the debug APB, ST and Cortex-M7 ROM tables, FPB rev 2). `--bmp-keep-alive` accepts one client after another, as humility reconnects for each command. humility needs a one-line patch to select SWD (README).
+- `--rtt` on Pico 2, XIAO RP2350, Nucleo-G071RB and Nucleo-H743ZI2, and the H743 scan covers SRAM1–4. Boards are chosen by `rtt_capability()`. Only up channels are read; down-channel input is not supported on any board.
+- New crates `essiun-gdb` (the Cortex-M gdbstub target shared by RP2040 and the STM32 boards) and `essiun-bmp` (the BMP remote server, generic over a `DapTarget`).
+
 - Pin-routed SPI and I2C devices on Blue Pill and Nucleo-F411RE, F446RE, G071RB, L476RG and H743ZI2. `run` and `check` accept repeated `--device` options and report each device at the end of a run, warning only if its signals were never routed together. In `check`, fixture `device` arrays append in fixture order after command-line devices. Both commands attach TypeScript scenario devices declared with `export const devices: DeviceSpec[]` last. The web “SPI / I2C devices” panel explains each unrouted signal, marks the device pins on the board drawing and shares wiring through the v3 share-link `dev` parameter.
 - Cortex-M7 profile in `essiun-cortex-m` with Armv7E-M, FPv5-D16 single-precision instructions and bit-exact double-precision arithmetic.
 - The Cortex-M7 profile uses the shared Armv7-M Mainline PMSAv7 MPU with 16 regions, MemManage faults and escalation to HardFault.

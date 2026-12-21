@@ -237,7 +237,8 @@ silicon yet (hardware-in-the-loop testing is planned).
 - LD1, LD2 and LD3 use PB0, PE1 and PB14. B1 drives PC13 high when pressed.
   UART 0 is the ST-LINK virtual COM port on USART3 (PD8/PD9 AF7).
   `--rtt` scans 128 KiB of DTCM at `0x20000000`, then 512 KiB of AXI SRAM
-  at `0x24000000`.
+  at `0x24000000`, 288 KiB of SRAM1–3 at `0x30000000` and 64 KiB of SRAM4
+  at `0x38000000`.
 - GPIO A–K, USART1/2/3/6, UART4/5/7/8, LPUART1, SysTick and the NVIC
   are modelled.
   GPIO EXTI lines can trigger interrupts and wake WFE. TIM1–8 and TIM12–17
@@ -513,13 +514,15 @@ essiun run firmware.elf --board pico2 --stepping a2 --package qfn60 --erratum RP
 # Inspect the board's errata registry
 essiun errata --board pico2
 
-# Debug with GDB / LLDB (RP2040 and STM32 boards)
+# Debug with GDB / LLDB (RP2040 and STM32 boards). Hardware watchpoints
+# are not offered: use `set can-use-hw-watchpoints 0` in GDB before `watch`.
 essiun run firmware.elf --gdb 1234
 
 # probe-rs (Black Magic Probe remote protocol; RP2040 and Nucleo-H743ZI2)
 essiun run firmware.elf --bmp 2345
 
-# Read RTT / defmt logs (every board except Arduino UNO)
+# Read RTT / defmt logs (every board except Arduino UNO; up channels only,
+# RTT down-channel input is not supported)
 essiun run firmware.elf --rtt
 
 # CI assertion check
@@ -784,8 +787,9 @@ ESSIUN_REQUIRE_HUBRIS=1 cargo test --release --locked -p essiun --test hubris
 ```
 
 Without the require flags, missing tools or sources cause ignored trials.
-Set `ESSIUN_HUMILITY` to a humility binary to also run `humility tasks`
-against the Hubris image (see below).
+Set `ESSIUN_HUMILITY` to a humility binary (with the patch below) to also
+run `humility tasks`, `registers` and `probe` against the Hubris image. CI
+does not run this check.
 Use `ESSIUN_TOCK_SET=smoke` for the PR console subset or
 `ESSIUN_TOCK_CASES=process_console,leds` to select cases by name.
 Nightly and manual runs cover both layers.
