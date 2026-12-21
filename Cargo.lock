@@ -1117,6 +1117,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "essiun-gdb"
+version = "0.1.0"
+dependencies = [
+ "essiun-core",
+ "gdbstub",
+ "roxmltree",
+]
+
+[[package]]
 name = "essiun-hazard3"
 version = "0.1.0"
 dependencies = [
@@ -1267,6 +1276,7 @@ dependencies = [
  "criterion",
  "essiun-core",
  "essiun-cortex-m",
+ "essiun-gdb",
  "essiun-peripheral-ip",
  "essiun-rp-common",
  "essiun-testkit",
