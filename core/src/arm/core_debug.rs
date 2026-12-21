@@ -26,7 +26,7 @@ pub struct CoreDebugRegs {
     s_regrdy: bool,
 }
 
-/// DHCSR write key (must be in bits [31:16] for writes to take effect).
+/// DHCSR write key (must be in bits `[31:16]` for writes to take effect).
 pub const DHCSR_DBGKEY: u32 = 0xA05F_0000;
 pub const DHCSR_DBGKEY_MASK: u32 = 0xFFFF_0000;
 
