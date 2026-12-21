@@ -166,7 +166,7 @@ impl Stm32h743Bus {
                     } else {
                         reason
                     };
-                    self.unsupported.get_or_insert_with(|| {
+                    self.attention.set_unsupported_if_absent(|| {
                         format!("{reason} (DMAMUX1 C{channel} DMAREQ_ID={request})")
                     });
                 }
@@ -259,7 +259,7 @@ impl DmaPort for Stm32h743Bus {
             Some((0, _)) => !write,
             Some((3..=6, _)) => true,
             None if m::fmc_external(a).is_some() => {
-                self.unsupported.get_or_insert_with(|| {
+                self.attention.set_unsupported_if_absent(|| {
                     format!("unsupported: DMA access to FMC external memory at {a:#010x}")
                 });
                 false

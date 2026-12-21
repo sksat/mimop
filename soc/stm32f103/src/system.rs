@@ -509,6 +509,14 @@ impl Stm32f103System {
             }
         }
         self.scs.nvic.repend_held();
+        if self.bus.attention_pending() {
+            self.service_bus_attention();
+        }
+    }
+
+    // Preserve F103 halt precedence: strict limits take priority over unsupported operations.
+    #[cold]
+    fn service_bus_attention(&mut self) {
         if self.bus.has_op_limits() {
             let violations = self.bus.take_op_limits();
             self.op_limit_warnings.apply(

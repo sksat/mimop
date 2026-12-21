@@ -457,6 +457,14 @@ impl Stm32l476System {
         self.sleep.event |= self.bus.take_exti_event();
         self.bus.sample_io_lines(&mut self.scs.nvic);
         self.scs.nvic.repend_held();
+        if self.bus.attention_pending() {
+            self.service_bus_attention();
+        }
+    }
+
+    // Preserve L476 halt precedence: strict limits take priority over unsupported operations.
+    #[cold]
+    fn service_bus_attention(&mut self) {
         if self.bus.has_op_limits() {
             self.op_limit_warnings.apply(
                 self.op_limit_policy,

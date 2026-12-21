@@ -284,8 +284,9 @@ impl Stm32h743Bus {
                 spi.reset();
             }
             let ratio = self.rcc.spi_ratio(id).unwrap_or_else(|reason| {
-                self.unsupported
-                    .get_or_insert_with(|| format!("unsupported STM32H743 {} {reason}", id.name()));
+                self.attention.set_unsupported_if_absent(|| {
+                    format!("unsupported STM32H743 {} {reason}", id.name())
+                });
                 None
             });
             if let Some((n, d)) = ratio {
@@ -341,7 +342,8 @@ impl Stm32h743Bus {
         let result = if let Some(v) = value {
             spi.write(off, v, lanes, now);
             if let Some(reason) = spi.unsupported() {
-                self.unsupported = Some(format!("unsupported STM32H743 {} {reason}", id.name()));
+                self.attention
+                    .set_unsupported(format!("unsupported STM32H743 {} {reason}", id.name()));
             }
             0
         } else {
@@ -376,7 +378,8 @@ impl Stm32h743Bus {
         let result = if let Some(v) = value {
             i2c.write(off, v, lanes, now);
             if let Some(reason) = i2c.unsupported() {
-                self.unsupported = Some(format!("unsupported STM32H743 {} {reason}", id.name()));
+                self.attention
+                    .set_unsupported(format!("unsupported STM32H743 {} {reason}", id.name()));
             }
             0
         } else {

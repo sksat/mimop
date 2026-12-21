@@ -117,8 +117,8 @@ impl Stm32h743Bus {
     }
 
     fn mdma_halt(&mut self, i: usize, reason: &str) {
-        self.unsupported
-            .get_or_insert_with(|| format!("unsupported: MDMA channel {i} {reason}"));
+        self.attention
+            .set_unsupported_if_absent(|| format!("unsupported: MDMA channel {i} {reason}"));
     }
 
     pub(super) fn write_mdma(&mut self, offset: u32, value: u32, lanes: u32) {
@@ -210,7 +210,7 @@ impl Stm32h743Bus {
                 }
             }
             self.mdma.channels[i] = c;
-            if self.unsupported.is_some() {
+            if self.attention.has_unsupported() {
                 self.mdma.pending = 0;
                 break;
             }
@@ -256,7 +256,7 @@ impl Stm32h743Bus {
         };
         if let Some(v) = data {
             self.write(a, width, v as u32).map_err(|_| fault(a, true))?;
-            if let Some(reason) = self.unsupported.take() {
+            if let Some(reason) = self.attention.take_unsupported() {
                 let channel = self.mdma.active.expect("MDMA request");
                 self.mdma_halt(channel, &format!("CxDAR {a:#010x} {reason}"));
                 return Err(Error::Unsupported("CxDAR peripheral write"));

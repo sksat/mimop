@@ -399,7 +399,8 @@ impl Stm32f103Bus {
         };
         self.devices.refresh_deadline();
         if let Some(reason) = reason {
-            self.unsupported = Some(format!("unsupported: {reason}"));
+            self.attention
+                .set_unsupported(format!("unsupported: {reason}"));
         }
     }
 }

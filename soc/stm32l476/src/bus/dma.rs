@@ -54,7 +54,8 @@ impl Stm32l476Bus {
             return;
         }
         if let DmaStart::Unsupported(reason) = dma_channel::validate_start(self, d, ch) {
-            self.unsupported = Some(format!("unsupported STM32L476 {reason}"));
+            self.attention
+                .set_unsupported(format!("unsupported STM32L476 {reason}"));
             return;
         }
         if ccr & MEM2MEM != 0 {
@@ -75,7 +76,7 @@ impl Stm32l476Bus {
             _ => return,
         };
         if self.dma[d].read(bank + CPAR) != addr || ccr & (DIR | PINC) != dir {
-            self.unsupported = Some(format!(
+            self.attention.set_unsupported(format!(
                 "unsupported STM32L476 DMA{} request address, direction or PINC",
                 d + 1
             ));

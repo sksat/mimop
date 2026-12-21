@@ -494,6 +494,14 @@ impl Stm32h743System {
             }
         }
         self.scs.nvic.repend_held();
+        if self.bus.attention_pending() {
+            self.service_bus_attention(pc);
+        }
+    }
+
+    // Preserve H743 halt precedence: unsupported first, even when limits also need recording.
+    #[cold]
+    fn service_bus_attention(&mut self, pc: u32) {
         if let Some(reason) = self.bus.take_unsupported() {
             self.halt = Some(format!("{reason} at PC {pc:#010x}"));
         }
@@ -661,4 +669,34 @@ fn reset_scs(tick: u64) -> Scs {
     scs.write(0xe000_ed08, Stm32h743Bus::BOOT_VECTOR_BASE)
         .expect("VTOR");
     scs
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn simultaneous_bus_events() {
+        for policy in [OpLimitPolicy::Strict, OpLimitPolicy::Warn] {
+            let mut system = Stm32h743System::new(None);
+            system.op_limit_policy = policy;
+            let pc = 0x1234;
+            system
+                .bus
+                .op_limit_sink()
+                .set_unsupported("unsupported: test".into());
+            system
+                .bus
+                .push_op_limits(vec![("limit".into(), "details".into())]);
+            system.sample_irq_lines(pc);
+            let expected = format!("unsupported: test at PC {pc:#010x}");
+            assert!(system.bus.take_unsupported().is_none());
+            assert_eq!(system.halt, Some(expected));
+            assert_eq!(
+                system.op_limit_warnings.warnings().len(),
+                usize::from(policy == OpLimitPolicy::Warn)
+            );
+            assert!(!system.bus.has_op_limits());
+        }
+    }
 }

@@ -38,7 +38,7 @@ impl Stm32h743Bus {
         self.timer_requests.clear();
         self.tim = TimId::ALL.map(Tim::new);
         self.routes = Default::default();
-        self.unsupported = None;
+        self.attention.take_unsupported();
         // RM0433 §§2.4, 6: only backup SRAM survives ordinary reset.
         // Standby leaves lost SRAM unspecified, so retain its previous bytes.
         for (ram, (base, _)) in self.memory.iter_mut().zip(m::WINDOWS) {

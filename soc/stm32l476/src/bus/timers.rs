@@ -149,7 +149,8 @@ impl Stm32l476Bus {
             t.trigger_levels()
         });
         if let Some(reason) = self.timer_requests.write(i, t, off, v, lanes, self.now) {
-            self.unsupported = Some(format!("STM32L476 TIM{} {reason}", id.number()));
+            self.attention
+                .set_unsupported(format!("STM32L476 TIM{} {reason}", id.number()));
         }
 
         if let Some(before) = before {

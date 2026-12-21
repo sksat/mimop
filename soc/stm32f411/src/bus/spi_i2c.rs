@@ -382,7 +382,8 @@ impl<C: F4Chip> Stm32f4Bus<C> {
             _ => unreachable!(),
         };
         if let Some(reason) = unsupported {
-            self.unsupported = Some(format!("unsupported: {reason}"));
+            self.attention
+                .set_unsupported(format!("unsupported: {reason}"));
         }
         self.ports.refresh_deadline();
         self.irq_sample_mask &= !IRQ_PORTS_HELD;

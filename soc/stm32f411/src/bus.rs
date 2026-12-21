@@ -261,9 +261,8 @@ pub struct Stm32f4Bus<C: F4Chip> {
     exti_irq_dirty: bool,
     #[serde(skip)]
     irq_sample_mask: u8,
-    unsupported: Option<String>,
-    #[serde(skip)]
-    op_limits: Vec<(String, String)>,
+    #[serde(rename = "unsupported")]
+    attention: essiun_stm32_mainline::attention::BusAttention,
     now: Tick,
     #[serde(skip)]
     next_serial_event: std::cell::Cell<Option<Tick>>,
@@ -529,7 +528,7 @@ impl<C: F4Chip> Stm32f4Bus<C> {
         let limits = C::FLASH_LIMITS_HZ;
         let flash_limit = limits[(latency as usize).min(limits.len() - 1)];
         if hclk > flash_limit {
-            self.op_limits.push((
+            self.attention.push_op_limit((
                 "FLASH latency below HCLK requirement".into(),
                 format!(
                     "HCLK {} Hz, limit {} Hz, latency {}",
@@ -540,7 +539,7 @@ impl<C: F4Chip> Stm32f4Bus<C> {
         let pll_on = self.rcc.read(crate::rcc::reg::CR) & crate::rcc::bit::CR_PLLON != 0;
         let scale_limit = C::voltage_limit_hz(self.pwr.read(0, pll_on), pll_on);
         if hclk > scale_limit {
-            self.op_limits.push((
+            self.attention.push_op_limit((
                 "HCLK exceeds voltage scale limit".into(),
                 format!(
                     "HCLK {} Hz, limit {} Hz, PWR_CR.VOS {:#04b}",
@@ -553,18 +552,23 @@ impl<C: F4Chip> Stm32f4Bus<C> {
     }
 
     pub fn has_op_limits(&self) -> bool {
-        !self.op_limits.is_empty()
+        self.attention.has_op_limits()
     }
     pub fn take_op_limits(&mut self) -> Vec<(String, String)> {
-        std::mem::take(&mut self.op_limits)
+        self.attention.take_op_limits()
     }
 
     #[cold]
     pub(crate) fn push_op_limits(&mut self, violations: Vec<(String, String)>) {
-        self.op_limits.extend(violations);
+        self.attention.extend_op_limits(violations);
     }
-    pub(crate) fn op_limit_sink(&mut self) -> &mut Vec<(String, String)> {
-        &mut self.op_limits
+    #[inline]
+    pub(crate) fn attention_pending(&self) -> bool {
+        self.attention.pending()
+    }
+
+    pub(crate) fn op_limit_sink(&mut self) -> &mut essiun_stm32_mainline::attention::BusAttention {
+        &mut self.attention
     }
 
     /// Construct an erased-flash, zero-SRAM machine with optional HSE.
@@ -619,8 +623,7 @@ impl<C: F4Chip> Stm32f4Bus<C> {
             exti_sample_dirty: true,
             exti_irq_dirty: true,
             irq_sample_mask: IRQ_ALL,
-            unsupported: None,
-            op_limits: Vec::new(),
+            attention: Default::default(),
             now: Tick(0),
             next_serial_event: std::cell::Cell::new(None),
             serial_deadline_dirty: std::cell::Cell::new(false),
@@ -1427,7 +1430,7 @@ impl<C: F4Chip> Stm32f4Bus<C> {
     }
     /// Take the latest unsupported peripheral operation, if any.
     pub fn take_unsupported(&mut self) -> Option<String> {
-        self.unsupported.take()
+        self.attention.take_unsupported()
     }
     /// MEMRMP requests ride on the same flag because every SYSCFG write sets it.
     pub(crate) fn exti_sample_pending(&self) -> bool {
@@ -1772,7 +1775,7 @@ impl<C: F4Chip> Stm32f4Bus<C> {
             dma::DmaStart::StaleFlags => {
                 self.dma[controller].streams[stream].cr &= !dma_bit::CR_EN;
             }
-            dma::DmaStart::Unsupported(reason) => self.unsupported = Some(reason),
+            dma::DmaStart::Unsupported(reason) => self.attention.set_unsupported(reason),
         }
     }
 
@@ -1787,7 +1790,7 @@ impl<C: F4Chip> Stm32f4Bus<C> {
         if self.dma_servicing {
             return;
         }
-        if !self.dma_active || self.unsupported.is_some() {
+        if !self.dma_active || self.attention.has_unsupported() {
             self.clear_timer_requests();
             return;
         }
@@ -1974,7 +1977,7 @@ impl<C: F4Chip> Stm32f4Bus<C> {
                 );
                 let old = self.adc.trigger();
                 if let Some(reason) = self.adc.write(offset & !3, value, lanes, self.now) {
-                    self.unsupported = Some(reason.into());
+                    self.attention.set_unsupported(reason.into());
                 }
                 if old != self.adc.trigger() {
                     for (i, _) in [old, self.adc.trigger()]
@@ -2010,7 +2013,8 @@ impl<C: F4Chip> Stm32f4Bus<C> {
             Target::Syscfg(offset) => {
                 self.exti_sample_dirty = true;
                 if self.syscfg.write(offset & !3, value, lanes) {
-                    self.unsupported = Some("unsupported: SYSCFG MEMRMP non-flash alias".into());
+                    self.attention
+                        .set_unsupported("unsupported: SYSCFG MEMRMP non-flash alias".into());
                 }
             }
             Target::Exti(offset) => {
@@ -2045,7 +2049,7 @@ impl<C: F4Chip> Stm32f4Bus<C> {
                     lanes,
                     self.now,
                 ) {
-                    self.unsupported = Some(reason.into());
+                    self.attention.set_unsupported(reason.into());
                 }
                 if let Some(before) = before {
                     self.adc_timer_edges(
@@ -2296,8 +2300,7 @@ impl<C: F4Chip> essiun_core::state::RestoreState for Stm32f4Bus<C> {
             exti_sample_dirty: _,
             exti_irq_dirty: _,
             irq_sample_mask: _,
-            unsupported: _,
-            op_limits: _,
+            attention: _,
             now: _,
             next_serial_event: _,
             serial_deadline_dirty: _,
@@ -2364,8 +2367,7 @@ impl<C: F4Chip> essiun_core::state::RestoreState for Stm32f4Bus<C> {
             exti_sample_dirty: _,
             exti_irq_dirty: _,
             irq_sample_mask: _,
-            unsupported: _,
-            op_limits: _,
+            attention: _,
             now: _,
             next_serial_event: _,
             serial_deadline_dirty: _,

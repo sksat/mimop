@@ -75,7 +75,7 @@ pub fn take_control<C: MainlineChip>(
     scs: &mut Scs<C>,
     sleep: &mut SleepState<C>,
     pc: u32,
-    op_limits: &mut Vec<(String, String)>,
+    op_limits: &mut crate::attention::BusAttention,
 ) -> Option<Exit> {
     if let Some(reason) = scs.take_control_slot() {
         if reason == OP_LIMITS_PENDING {
@@ -106,8 +106,11 @@ pub fn take_control<C: MainlineChip>(
 /// operating-limit policy to both sources alike.
 #[cold]
 #[inline(never)]
-fn forward_op_limits<C: MainlineChip>(scs: &mut Scs<C>, op_limits: &mut Vec<(String, String)>) {
-    op_limits.extend(scs.take_op_limits());
+fn forward_op_limits<C: MainlineChip>(
+    scs: &mut Scs<C>,
+    op_limits: &mut crate::attention::BusAttention,
+) {
+    op_limits.extend_op_limits(scs.take_op_limits());
 }
 
 /// SLEEPONEXIT only applies on the final return to Thread mode.

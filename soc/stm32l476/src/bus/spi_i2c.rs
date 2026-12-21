@@ -308,7 +308,8 @@ impl Stm32l476Bus {
         let result = if let Some(v) = value {
             spi.write(off, v, lanes, now);
             if let Some(reason) = spi.unsupported() {
-                self.unsupported = Some(format!("unsupported STM32L476 {} {reason}", id.name()));
+                self.attention
+                    .set_unsupported(format!("unsupported STM32L476 {} {reason}", id.name()));
             }
             0
         } else {
@@ -334,7 +335,8 @@ impl Stm32l476Bus {
         let result = if let Some(v) = value {
             i2c.write(off, v, lanes, now);
             if let Some(reason) = i2c.unsupported() {
-                self.unsupported = Some(format!("unsupported STM32L476 {} {reason}", id.name()));
+                self.attention
+                    .set_unsupported(format!("unsupported STM32L476 {} {reason}", id.name()));
             }
             0
         } else {

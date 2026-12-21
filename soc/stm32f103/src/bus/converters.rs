@@ -40,7 +40,7 @@ impl Stm32f103Bus {
                 u64::from(pre * clocks.apb2_div),
                 clocks.pclk2_hz > 14_000_000 * pre,
             ) {
-                self.unsupported = Some(reason.into());
+                self.attention.set_unsupported(reason.into());
             }
         }
     }
@@ -54,7 +54,7 @@ impl Stm32f103Bus {
         self.sample_adc = true;
         let mapr = self.afio.read(crate::afio::reg::MAPR);
         if let Err(reason) = self.adc[i].write(o, value, lanes, self.now, mapr) {
-            self.unsupported = Some(reason.into());
+            self.attention.set_unsupported(reason.into());
         }
     }
 
@@ -75,7 +75,7 @@ impl Stm32f103Bus {
                     0
                 }
             }) {
-                self.unsupported = Some(reason.into());
+                self.attention.set_unsupported(reason.into());
             }
             dma |= adc.dma_request();
         }
@@ -126,7 +126,7 @@ impl Stm32f103Bus {
                 {
                     self.events_dirty.set(true);
                     if let Err(reason) = adc.start(injected, self.now) {
-                        self.unsupported = Some(reason.into());
+                        self.attention.set_unsupported(reason.into());
                     }
                 }
             }

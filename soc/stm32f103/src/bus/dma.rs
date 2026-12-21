@@ -64,7 +64,8 @@ impl Stm32f103Bus {
                 _ => None,
             };
             if let Some(reason) = reason {
-                self.unsupported = Some(format!("unsupported: {reason}"));
+                self.attention
+                    .set_unsupported(format!("unsupported: {reason}"));
                 return;
             }
         }
@@ -112,7 +113,7 @@ impl Stm32f103Bus {
         }
 
         if self.controller_clocked(0)
-            && self.unsupported.is_none()
+            && !self.attention.has_unsupported()
             && (due || (0..7).any(|ch| self.dma_ready(ch, false)))
         {
             self.dma_servicing = true;
@@ -121,7 +122,7 @@ impl Stm32f103Bus {
         }
         self.timer_requests.clear();
         if self.controller_clocked(0)
-            && self.unsupported.is_none()
+            && !self.attention.has_unsupported()
             && (0..7).any(|ch| self.dma_ready(ch, true))
         {
             self.dma_due = self.now.0.checked_add(1).map(Tick);
@@ -184,7 +185,8 @@ impl ChannelDmaPort<7> for Stm32f103Bus {
             return memory(par, !tx).then_some(()).ok_or(DmaPortError);
         }
         if is_dmar(par) {
-            self.unsupported = Some("unsupported: TIM DMA burst (DMAR)".into());
+            self.attention
+                .set_unsupported("unsupported: TIM DMA burst (DMAR)".into());
             return Err(DmaPortError);
         }
         // CPAR does not identify the requester. Enforce DR acknowledgement
@@ -195,8 +197,9 @@ impl ChannelDmaPort<7> for Stm32f103Bus {
             }) || Instance::valid_dma(ch, par, tx)
                 || (ch == 0 && par == ADC1_DR && !tx);
             if !valid || ccr & PINC != 0 {
-                self.unsupported =
-                    Some("unsupported: DMA1 unsupported request address, direction or PINC".into());
+                self.attention.set_unsupported(
+                    "unsupported: DMA1 unsupported request address, direction or PINC".into(),
+                );
                 return Err(DmaPortError);
             }
         }

@@ -223,7 +223,8 @@ impl Stm32l476Bus {
                     self.sync_timers();
                 }
                 if let Err(reason) = self.adc.write(off, v, lanes, self.now, &self.rcc) {
-                    self.unsupported = Some(format!("STM32L476 {reason}"));
+                    self.attention
+                        .set_unsupported(format!("STM32L476 {reason}"));
                 }
             }
             Target::Tim(id) => self.write_timer(id, off, v, lanes),
@@ -255,7 +256,8 @@ impl Stm32l476Bus {
             Target::Syscfg => {
                 self.syscfg.write(off, v, lanes);
                 if off == MEMRMP && self.syscfg.read(MEMRMP) != 0 {
-                    self.unsupported = Some("unsupported STM32L476 MEMRMP remap".into());
+                    self.attention
+                        .set_unsupported("unsupported STM32L476 MEMRMP remap".into());
                 }
                 if (EXTICR1..=EXTICR4).contains(&off) {
                     self.sample_exti(true);
@@ -279,8 +281,8 @@ impl Stm32l476Bus {
                 let u = &mut self.usart[id.index()];
                 u.write(off, v, lanes, self.now);
                 if let Some(reason) = u.unsupported() {
-                    self.unsupported =
-                        Some(format!("unsupported STM32L476 {} {reason}", id.name()));
+                    self.attention
+                        .set_unsupported(format!("unsupported STM32L476 {} {reason}", id.name()));
                 }
             }
         }

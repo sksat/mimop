@@ -539,6 +539,14 @@ impl<C: F4Chip> Stm32f4System<C> {
             }
             self.bus.finish_irq_sample(rearm);
         }
+        if self.bus.attention_pending() {
+            self.service_bus_attention();
+        }
+    }
+
+    // Preserve F411 halt precedence: strict limits take priority over unsupported operations.
+    #[cold]
+    fn service_bus_attention(&mut self) {
         if self.bus.has_op_limits() {
             self.op_limit_warnings.apply(
                 self.op_limit_policy,
@@ -1151,5 +1159,47 @@ impl<C: F4Chip> essiun_core::state::SaveState for Stm32f4System<C> {
         let restored = Self::from_state(state)?;
         *self = restored;
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn simultaneous_bus_events() {
+        for policy in [OpLimitPolicy::Strict, OpLimitPolicy::Warn] {
+            let mut system = Stm32f411System::new(None);
+            // Initial EXTI sampling can consume unsupported reasons before the shared boundary.
+            system.sample_irq_lines();
+            system.op_limit_policy = policy;
+            let pc = system.cpu.pc();
+            system
+                .bus
+                .op_limit_sink()
+                .set_unsupported("unsupported: test".into());
+            system
+                .bus
+                .push_op_limits(vec![("limit".into(), "details".into())]);
+            system.sample_irq_lines();
+            let expected = format!("unsupported: test at PC {pc:#010x}");
+            let expected = if policy == OpLimitPolicy::Strict {
+                assert_eq!(
+                    system.bus.take_unsupported().as_deref(),
+                    Some("unsupported: test")
+                );
+                format!(
+                    "unsupported: limit at PC {pc:#010x} (run with --op-limits warn to continue)"
+                )
+            } else {
+                expected
+            };
+            assert_eq!(system.halt, Some(expected));
+            assert_eq!(
+                system.op_limit_warnings.warnings().len(),
+                usize::from(policy == OpLimitPolicy::Warn)
+            );
+            assert!(!system.bus.has_op_limits());
+        }
     }
 }

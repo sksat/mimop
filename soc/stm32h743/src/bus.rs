@@ -113,9 +113,8 @@ pub struct Stm32h743Bus {
     usart: [Usart; 9],
     pd8_tx: Option<Vec<usart::TxFrame>>,
     now: Tick,
-    unsupported: Option<String>,
-    #[serde(skip)]
-    op_limits: Vec<(String, String)>,
+    #[serde(rename = "unsupported")]
+    attention: essiun_stm32_mainline::attention::BusAttention,
     #[serde(skip)]
     deadline: std::cell::Cell<Option<Option<Tick>>>,
 }
@@ -192,8 +191,7 @@ impl Stm32h743Bus {
             }),
             pd8_tx: None,
             now: Tick(0),
-            unsupported: None,
-            op_limits: Vec::new(),
+            attention: Default::default(),
             deadline: Default::default(),
         };
         bus.bind_links();
@@ -437,21 +435,26 @@ impl Stm32h743Bus {
     }
 
     pub fn take_unsupported(&mut self) -> Option<String> {
-        self.unsupported.take()
+        self.attention.take_unsupported()
     }
     pub fn has_op_limits(&self) -> bool {
-        !self.op_limits.is_empty()
+        self.attention.has_op_limits()
     }
     pub fn take_op_limits(&mut self) -> Vec<(String, String)> {
-        std::mem::take(&mut self.op_limits)
+        self.attention.take_op_limits()
     }
 
     #[cold]
     pub(crate) fn push_op_limits(&mut self, violations: Vec<(String, String)>) {
-        self.op_limits.extend(violations);
+        self.attention.extend_op_limits(violations);
     }
-    pub(crate) fn op_limit_sink(&mut self) -> &mut Vec<(String, String)> {
-        &mut self.op_limits
+    #[inline]
+    pub(crate) fn attention_pending(&self) -> bool {
+        self.attention.pending()
+    }
+
+    pub(crate) fn op_limit_sink(&mut self) -> &mut essiun_stm32_mainline::attention::BusAttention {
+        &mut self.attention
     }
 
     fn check(&self, address: u32, width: AccessWidth) -> Result<Target, BusError> {
@@ -703,8 +706,8 @@ impl Stm32h743Bus {
             _ => Ok(()),
         };
         if let Err(reason) = result {
-            self.unsupported
-                .get_or_insert_with(|| format!("unsupported: {reason} at {address:#010x}"));
+            self.attention
+                .set_unsupported_if_absent(|| format!("unsupported: {reason} at {address:#010x}"));
         }
         Ok(())
     }
@@ -713,14 +716,14 @@ impl Stm32h743Bus {
         let scale = self.pwr.vos();
         if let Err(reason) = self.rcc.check(scale) {
             let c = self.rcc.clocks();
-            self.op_limits.push((
+            self.attention.push_op_limit((
                 reason.into(),
                 format!("CPU {} Hz, HCLK {} Hz, VOS {}", c.cpu_hz, c.hclk_hz, scale),
             ));
         }
         if let Err(reason) = self.flash_if.check(scale, self.rcc.clocks().hclk_hz) {
             let c = self.rcc.clocks();
-            self.op_limits.push((
+            self.attention.push_op_limit((
                 reason.into(),
                 format!(
                     "HCLK {} Hz, VOS {}, latency {}",

@@ -124,9 +124,8 @@ pub struct Stm32f103Bus {
     afio: Afio,
     pwr: Pwr,
     exti: Exti,
-    unsupported: Option<String>,
-    #[serde(skip)]
-    op_limits: Vec<(String, String)>,
+    #[serde(rename = "unsupported")]
+    attention: essiun_stm32_mainline::attention::BusAttention,
     now: Tick,
     #[serde(skip)]
     read_generation: u64,
@@ -238,8 +237,7 @@ impl Stm32f103Bus {
             next_event: Cell::new(None),
             events_dirty: default_events_dirty(),
             pad_edges: None,
-            unsupported: None,
-            op_limits: Vec::new(),
+            attention: Default::default(),
         };
         bus.refresh_rcc();
         bus
@@ -584,7 +582,7 @@ impl Stm32f103Bus {
 
     fn finish_gpio(&mut self, i: usize, before: PadState, mode_change: bool) {
         if let Some(reason) = self.gpio[i].unsupported() {
-            self.unsupported = Some(reason.into());
+            self.attention.set_unsupported(reason.into());
         }
         if mode_change {
             self.reroute_ports();
@@ -629,8 +627,9 @@ impl Stm32f103Bus {
                     && let Some(level) = self.tim[i].output(ch)
                     && outputs[pin].replace(level).is_some()
                 {
-                    self.unsupported =
-                        Some(format!("unsupported: multiple timers drive P{port:?}{pin}"));
+                    self.attention.set_unsupported(format!(
+                        "unsupported: multiple timers drive P{port:?}{pin}"
+                    ));
                 }
             }
         }
@@ -655,7 +654,7 @@ impl Stm32f103Bus {
             });
             let mut claim = |name| {
                 if let Some(other) = owner.replace(name) {
-                    self.unsupported = Some(format!(
+                    self.attention.set_unsupported(format!(
                         "unsupported: AFIO: {other} and {name} both drive P{port:?}{pin}"
                     ));
                 }
@@ -771,16 +770,21 @@ impl Stm32f103Bus {
     }
     /// Take the latest unsupported peripheral operation, if any.
     pub fn take_unsupported(&mut self) -> Option<String> {
-        self.unsupported.take()
+        self.attention.take_unsupported()
     }
     pub fn has_op_limits(&self) -> bool {
-        !self.op_limits.is_empty()
+        self.attention.has_op_limits()
     }
-    pub(crate) fn op_limit_sink(&mut self) -> &mut Vec<(String, String)> {
-        &mut self.op_limits
+    #[inline]
+    pub(crate) fn attention_pending(&self) -> bool {
+        self.attention.pending()
+    }
+
+    pub(crate) fn op_limit_sink(&mut self) -> &mut essiun_stm32_mainline::attention::BusAttention {
+        &mut self.attention
     }
     pub fn take_op_limits(&mut self) -> Vec<(String, String)> {
-        std::mem::take(&mut self.op_limits)
+        self.attention.take_op_limits()
     }
     /// Inspect a USART.
     pub fn usart(&self, id: UsartId) -> &Usart {
@@ -966,19 +970,19 @@ impl Stm32f103Bus {
             && let Some(hz) = self.rcc.pll_hz()
             && hz > rcc::MAX_PLL_HZ
         {
-            self.op_limits.push((
+            self.attention.push_op_limit((
                 "RCC: PLL output exceeds 72 MHz".into(),
                 format!("PLL output {hz} Hz, limit {} Hz", rcc::MAX_PLL_HZ),
             ));
         }
         if clocks.pclk1_hz > 36_000_000 {
-            self.op_limits.push((
+            self.attention.push_op_limit((
                 "RCC: PCLK1 exceeds 36 MHz".into(),
                 format!("PCLK1 {} Hz, limit 36000000 Hz", clocks.pclk1_hz),
             ));
         }
         if clocks.sysclk_hz > 24_000_000 * (latency.min(2) + 1) {
-            self.op_limits.push((
+            self.attention.push_op_limit((
                 "FLASH latency below SYSCLK requirement".into(),
                 format!("SYSCLK {} Hz, latency {}", clocks.sysclk_hz, latency),
             ));
@@ -1078,7 +1082,7 @@ impl Stm32f103Bus {
             Target::FlashIf(o) => {
                 self.sample_flash = true;
                 if let Some(reason) = self.flash_if.write(o & !3, value, lanes) {
-                    self.unsupported = Some(reason.into());
+                    self.attention.set_unsupported(reason.into());
                 }
                 if o & !3 == crate::flash_interface::reg::ACR {
                     self.check_limits();
@@ -1095,7 +1099,7 @@ impl Stm32f103Bus {
                     self.timer_requests
                         .write(i, &mut self.tim[i], o & !3, value, lanes, self.now)
                 {
-                    self.unsupported = Some(reason.into());
+                    self.attention.set_unsupported(reason.into());
                 }
                 if let Some(levels) = levels {
                     self.timer_edges(i, self.tim[i].write_edges(levels, o & !3, value & lanes));
@@ -1149,7 +1153,7 @@ impl Stm32f103Bus {
             Target::Afio(o) => {
                 let before = self.snapshot();
                 if let Some(reason) = self.afio.write(o & !3, value, lanes) {
-                    self.unsupported = Some(reason.into());
+                    self.attention.set_unsupported(reason.into());
                 }
                 if o & !3 == crate::afio::reg::MAPR {
                     self.reroute_ports();
@@ -1157,7 +1161,7 @@ impl Stm32f103Bus {
                 for adc in &self.adc {
                     if let Err(reason) = adc.check_triggers(self.afio.read(crate::afio::reg::MAPR))
                     {
-                        self.unsupported = Some(reason.into());
+                        self.attention.set_unsupported(reason.into());
                     }
                 }
                 self.refresh_pads(before);

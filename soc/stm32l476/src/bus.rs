@@ -55,9 +55,8 @@ pub struct Stm32l476Bus {
     links: spi_i2c::Links,
     usart: [Usart; 4],
     pin_tx: [[Vec<TxFrame>; 16]; 8],
-    unsupported: Option<String>,
-    #[serde(skip)]
-    op_limits: Vec<(String, String)>,
+    #[serde(rename = "unsupported")]
+    attention: essiun_stm32_mainline::attention::BusAttention,
     #[serde(skip, default = "Dirty::all")]
     dirty: Dirty,
     #[serde(skip)]
@@ -140,8 +139,7 @@ impl Stm32l476Bus {
             links: spi_i2c::Links::new(),
             usart: UsartId::ALL.map(Usart::new),
             pin_tx: Default::default(),
-            unsupported: None,
-            op_limits: Vec::new(),
+            attention: Default::default(),
             dirty: Dirty::all(),
             read_generation: 0,
             deadline: Cell::new(None),
@@ -223,7 +221,7 @@ impl Stm32l476Bus {
         u
     }
     pub fn take_unsupported(&mut self) -> Option<String> {
-        self.unsupported.take()
+        self.attention.take_unsupported()
     }
     pub fn now(&self) -> Tick {
         self.now
@@ -352,7 +350,7 @@ impl Stm32l476Bus {
         match self.pwr.check(sys, hclk, self.acr) {
             Ok(violations) => {
                 for reason in violations {
-                    self.op_limits.push((
+                    self.attention.push_op_limit((
                         reason.into(),
                         format!(
                             "SYSCLK {sys} Hz, HCLK {hclk} Hz, FLASH_ACR.LATENCY {}",
@@ -361,22 +359,29 @@ impl Stm32l476Bus {
                     ));
                 }
             }
-            Err(reason) => self.unsupported = Some(format!("unsupported: {reason}")),
+            Err(reason) => self
+                .attention
+                .set_unsupported(format!("unsupported: {reason}")),
         }
     }
     pub fn has_op_limits(&self) -> bool {
-        !self.op_limits.is_empty()
+        self.attention.has_op_limits()
     }
     pub fn take_op_limits(&mut self) -> Vec<(String, String)> {
-        std::mem::take(&mut self.op_limits)
+        self.attention.take_op_limits()
     }
 
     #[cold]
     pub(crate) fn push_op_limits(&mut self, violations: Vec<(String, String)>) {
-        self.op_limits.extend(violations);
+        self.attention.extend_op_limits(violations);
     }
-    pub(crate) fn op_limit_sink(&mut self) -> &mut Vec<(String, String)> {
-        &mut self.op_limits
+    #[inline]
+    pub(crate) fn attention_pending(&self) -> bool {
+        self.attention.pending()
+    }
+
+    pub(crate) fn op_limit_sink(&mut self) -> &mut essiun_stm32_mainline::attention::BusAttention {
+        &mut self.attention
     }
 
     fn write_rcc(&mut self, off: u32, v: u32, lanes: u32) {
@@ -387,7 +392,7 @@ impl Stm32l476Bus {
         let adc_enabled = self.adc_enabled();
         self.rcc.write(off, v, lanes);
         if let Some(reason) = self.rcc.take_error() {
-            self.unsupported = Some(reason.into());
+            self.attention.set_unsupported(reason.into());
             return;
         }
         let reset = self.rcc.read(off);
