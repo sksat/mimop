@@ -13,6 +13,7 @@ members = [
     "soc/rp-common",
     "soc/rp2040",
     "debug/gdb",
+    "debug/bmp",
     "soc/rp2350",
     "soc/atmega328p",
     "soc/stm32-mainline",

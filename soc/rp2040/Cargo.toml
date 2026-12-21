@@ -24,6 +24,7 @@ probe-rs = ["dep:probe-rs"]
 
 [dependencies]
 essiun-gdb = { path = "../../debug/gdb", version = "0.1.0" }
+essiun-bmp = { path = "../../debug/bmp", version = "0.1.0" }
 essiun-core = { path = "../../core", version = "0.1.0" }
 essiun-cortex-m = { path = "../../cpu/cortex-m", version = "0.1.0" }
 essiun-rp-common = { path = "../rp-common", version = "0.1.0" }
