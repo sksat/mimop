@@ -6,6 +6,7 @@ impl Stm32l476System {
         use essiun_core::state::StateError;
         let Self {
             cpu,
+            debug: _, // Host session survives restores but is never serialized.
             cache: _, // cache: a cold DecodeCache::new() is safe
             bus,
             lenient_mmio,
@@ -123,7 +124,9 @@ impl essiun_core::state::SaveState for Stm32l476System {
                 "STM32L476 firmware fingerprint".into(),
             ));
         }
-        let restored = Self::from_state(state)?;
+        let mut restored = Self::from_state(state)?;
+        restored.debug = std::mem::take(&mut self.debug);
+        restored.debug.clear_skip();
         *self = restored;
         Ok(())
     }

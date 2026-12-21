@@ -325,7 +325,7 @@ pub struct RunArgs {
 
     /// Start GDB RSP server on the given port (e.g. --gdb 1234).
     /// The emulator will wait for a GDB connection before executing.
-    /// Supported on pico, xiao-rp2040 and nucleo-h743zi2.
+    /// Supported on pico, xiao-rp2040, blue-pill, nucleo-f411re, nucleo-f446re, nucleo-l476rg, nucleo-g071rb and nucleo-h743zi2.
     #[arg(long)]
     pub gdb: Option<u16>,
 
@@ -462,7 +462,7 @@ pub(crate) trait CliBoard:
     }
 
     fn gdb_session(&mut self, _port: u16) -> Result<(), String> {
-        Err("--gdb is only supported on pico, xiao-rp2040 and nucleo-h743zi2".into())
+        Err("--gdb is only supported on pico, xiao-rp2040, blue-pill, nucleo-f411re, nucleo-f446re, nucleo-l476rg, nucleo-g071rb and nucleo-h743zi2".into())
     }
 
     fn bmp_session(&mut self, _port: u16) -> Result<(), String> {
@@ -831,15 +831,15 @@ impl CliBoard for ArduinoUnoSystem {
 }
 
 macro_rules! stm32_cli_board {
-    ($board:ty, $name:literal $(, $fresh:expr)?) => {
+    ($board:ty, $name:literal, $fresh:expr $(, $bmp:path)?) => {
         impl CliBoard for $board {
+            fn gdb_session(&mut self, port: u16) -> Result<(), String> {
+                run_gdb_server(self.soc_mut(), $fresh, port)
+            }
             $(
-                fn gdb_session(&mut self, port: u16) -> Result<(), String> {
-                    run_gdb_server(self.soc_mut(), $fresh, port)
-                }
                 fn bmp_session(&mut self, port: u16) -> Result<(), String> {
                     let loaded = std::mem::replace(self.soc_mut(), ($fresh)());
-                    *self.soc_mut() = essiun_stm32h743::system::bmp::run_bmp_server(loaded, port)?;
+                    *self.soc_mut() = $bmp(loaded, port)?;
                     Ok(())
                 }
             )?
@@ -871,15 +871,33 @@ macro_rules! stm32_cli_board {
         }
     };
 }
-stm32_cli_board!(NucleoF411reSystem, "Nucleo-F411RE");
-stm32_cli_board!(NucleoF446reSystem, "Nucleo-F446RE");
-stm32_cli_board!(NucleoH743zi2System, "Nucleo-H743ZI2", || {
-    essiun_stm32h743::system::Stm32h743System::new(None)
+stm32_cli_board!(NucleoF411reSystem, "Nucleo-F411RE", || {
+    essiun_stm32f411::system::Stm32f411System::new(None)
 });
-stm32_cli_board!(BluePillSystem, "Blue Pill");
-stm32_cli_board!(NucleoL476rgSystem, "Nucleo-L476RG");
+stm32_cli_board!(NucleoF446reSystem, "Nucleo-F446RE", || {
+    essiun_stm32f446::system::Stm32f446System::new(None)
+});
+stm32_cli_board!(
+    NucleoH743zi2System,
+    "Nucleo-H743ZI2",
+    || { essiun_stm32h743::system::Stm32h743System::new(None) },
+    essiun_stm32h743::system::bmp::run_bmp_server
+);
+stm32_cli_board!(BluePillSystem, "Blue Pill", || {
+    essiun_stm32f103::system::Stm32f103System::new(None)
+});
+stm32_cli_board!(NucleoL476rgSystem, "Nucleo-L476RG", || {
+    essiun_stm32l476::system::Stm32l476System::new(true)
+});
 
 impl CliBoard for NucleoG071rbSystem {
+    fn gdb_session(&mut self, port: u16) -> Result<(), String> {
+        run_gdb_server(
+            self.soc_mut(),
+            || essiun_stm32g071::system::Stm32g071System::new(None),
+            port,
+        )
+    }
     fn set_firmware_fingerprint(&mut self, fingerprint: Option<[u8; 32]>) {
         NucleoG071rbSystem::set_firmware_fingerprint(self, fingerprint);
     }

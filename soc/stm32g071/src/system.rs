@@ -1,4 +1,5 @@
 //! Single-core Cortex-M0+ machine. One instruction consumes one HCLK tick.
+mod debug;
 use crate::elf::{ElfError, ElfLoadResult};
 use crate::gpio::PortId;
 use crate::{bus::Stm32g071Bus, snapshot::Snapshot};
@@ -49,7 +50,10 @@ impl essiun_core::state::SaveState for Stm32g071System {
             "essiun-stm32g071",
             crate::state::STM32G071_STATE_SCHEMA_VERSION,
         )?;
-        *self = Self::from_state(state)?;
+        let mut restored = Self::from_state(state)?;
+        restored.debug = std::mem::take(&mut self.debug);
+        restored.debug.clear_skip();
+        *self = restored;
         Ok(())
     }
 }
@@ -390,6 +394,7 @@ pub struct Stm32g071System {
     event: bool,
     observed_nvic_pending: u32,
     observed_scb_pending: u32,
+    debug: essiun_core::debug::DebugState,
     cache: DecodeCache,
     cache_epoch: u64,
     batched_ticks: u64,
@@ -589,6 +594,7 @@ impl Stm32g071System {
             event: false,
             observed_nvic_pending: 0,
             observed_scb_pending: 0,
+            debug: Default::default(),
             cache: DecodeCache::new(),
             cache_epoch: 0,
             batched_ticks: 0,
@@ -811,6 +817,7 @@ impl Stm32g071System {
         }
     }
     pub fn reset(&mut self) -> Result<(), String> {
+        self.debug.clear_skip();
         let sp = self
             .bus
             .read32(&(), 0)

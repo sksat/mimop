@@ -1488,6 +1488,14 @@ impl Stm32g071Bus {
         }
         Ok(())
     }
+    pub(crate) fn debug_patch(&mut self, a: u32, byte: u8) -> bool {
+        match Self::decode(a, 1) {
+            Some(Target::Flash(i)) => self.load_flash(i, &[byte]),
+            Some(Target::Sram(i)) => self.load_sram(i, &[byte]),
+            _ => return false,
+        }
+        true
+    }
     pub fn peek(&self, address: u32, size: usize) -> Option<u32> {
         if !matches!(size, 1 | 2 | 4) {
             return None;

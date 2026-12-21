@@ -136,18 +136,9 @@ fn fused_and_step_execution_agree_and_sram_code_rechecks_encoding() {
     assert_eq!(stepped.cpu().r[0], fused.cpu().r[0]);
 }
 
-fn program(words: &[u16]) -> Stm32f411System {
-    let mut sys = Stm32f411System::new(None);
-    let mut image = vec![0xff; 8 + words.len() * 2];
-    image[0..4].copy_from_slice(&0x2002_0000u32.to_le_bytes());
-    image[4..8].copy_from_slice(&0x0800_0009u32.to_le_bytes());
-    for (i, word) in words.iter().enumerate() {
-        image[8 + i * 2..10 + i * 2].copy_from_slice(&word.to_le_bytes());
-    }
-    sys.bus_mut().load_flash(0, &image);
-    sys.reset().unwrap();
-    sys
-}
+#[path = "common/program.rs"]
+mod common;
+use common::program;
 
 #[test]
 fn fp_access_and_divide_trap_use_scs_settings() {

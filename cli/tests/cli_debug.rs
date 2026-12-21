@@ -78,8 +78,21 @@ fn rtt_capabilities() {
     }
 }
 
+const STM32_BOARDS: [&str; 6] = [
+    "nucleo-h743zi2",
+    "nucleo-f411re",
+    "nucleo-f446re",
+    "nucleo-l476rg",
+    "blue-pill",
+    "nucleo-g071rb",
+];
 #[test]
-fn h743_gdb() {
+fn stm32_gdb() {
+    for board in STM32_BOARDS {
+        check_gdb(board);
+    }
+}
+fn check_gdb(board: &str) {
     use std::{
         io::{BufRead, BufReader, Write},
         net::TcpStream,
@@ -89,7 +102,7 @@ fn h743_gdb() {
     let mut server = Command::new(env!("CARGO_BIN_EXE_essiun"))
         .arg("run")
         .arg(path)
-        .args(["--board", "nucleo-h743zi2", "--gdb", "0", "--verbose"])
+        .args(["--board", board, "--gdb", "0", "--verbose"])
         .stderr(Stdio::piped())
         .spawn()
         .unwrap();
@@ -125,7 +138,7 @@ fn unsupported_gdb_lists_boards() {
         .unwrap();
     let log = String::from_utf8_lossy(&result.stderr);
     assert!(!result.status.success());
-    for board in ["pico", "xiao-rp2040", "nucleo-h743zi2"] {
+    for board in ["pico", "xiao-rp2040"].into_iter().chain(STM32_BOARDS) {
         assert!(log.contains(board), "{log}");
     }
 }

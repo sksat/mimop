@@ -1,4 +1,5 @@
 //! Single-core Cortex-M3 machine.
+mod debug;
 mod observe;
 use crate::{
     bus::Stm32f103Bus,
@@ -34,6 +35,7 @@ use essiun_stm32_mainline::{
 /// Single-core STM32F103 machine.
 pub struct Stm32f103System {
     cpu: CpuState,
+    debug: essiun_core::debug::DebugState,
     cache: DecodeCache,
     bus: Stm32f103Bus,
     lenient_mmio: Option<Box<LenientMmio>>,
@@ -190,6 +192,7 @@ impl Stm32f103System {
     pub fn new(hse_hz: Option<u32>) -> Self {
         Self {
             cpu: fresh_cpu(),
+            debug: Default::default(),
             cache: DecodeCache::new(),
             bus: Stm32f103Bus::new(hse_hz),
             lenient_mmio: None,
@@ -245,6 +248,7 @@ impl Stm32f103System {
         }
     }
     fn reset_core(&mut self) {
+        self.debug.clear_skip();
         self.scs.reset_at(self.tick.0);
         self.cpu = fresh_cpu();
         self.cache = DecodeCache::new();
@@ -886,6 +890,7 @@ impl Stm32f103System {
         use essiun_core::state::StateError;
         let Self {
             cpu,
+            debug: _, // Host session survives restores but is never serialized.
             cache: _, // cache: a cold DecodeCache::new() is safe
             bus,
             lenient_mmio,
@@ -988,7 +993,9 @@ impl essiun_core::state::SaveState for Stm32f103System {
             "essiun-stm32f103",
             crate::state::STM32F103_STATE_SCHEMA_VERSION,
         )?;
-        let restored = Self::from_state(state)?;
+        let mut restored = Self::from_state(state)?;
+        restored.debug = std::mem::take(&mut self.debug);
+        restored.debug.clear_skip();
         *self = restored;
         Ok(())
     }

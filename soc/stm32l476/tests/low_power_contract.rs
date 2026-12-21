@@ -381,3 +381,16 @@ fn stop2_restore_preserves_remaining_spi_ticks() {
     }
     assert_eq!(live.save_state().unwrap(), restored.save_state().unwrap());
 }
+
+#[test]
+fn debug_halt_resumes_stop2_without_advancing_time() {
+    use essiun_core::debug::{DebugTarget, StopReason};
+    let mut s = deep(0xbf30, 2);
+    s.run_until(Tick(5));
+    assert!(s.power_state().stopped());
+    s.halt(0);
+    assert_eq!(s.current_tick(), Tick(5));
+    assert_eq!(s.power_state(), essiun_stm32l476::sleep::PowerState::Run);
+    assert_eq!(s.single_step(0), StopReason::SingleStep);
+    assert_eq!(s.cpu().r[0], 1);
+}

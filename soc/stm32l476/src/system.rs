@@ -1,4 +1,5 @@
 //! Single-core Cortex-M4F machine.
+mod debug;
 mod faults;
 mod host;
 mod observe;
@@ -34,6 +35,7 @@ use essiun_stm32_mainline::{
 /// Single-core STM32L476 machine.
 pub struct Stm32l476System {
     cpu: CpuState,
+    debug: essiun_core::debug::DebugState,
     cache: DecodeCache,
     bus: Stm32l476Bus,
     lenient_mmio: Option<Box<LenientMmio>>,
@@ -58,6 +60,7 @@ impl Stm32l476System {
     pub fn with_oscillators(lse_present: bool, hse_hz: Option<u32>) -> Self {
         Self {
             cpu: fresh_cpu(),
+            debug: Default::default(),
             cache: DecodeCache::new(),
             bus: Stm32l476Bus::with_oscillators(lse_present, hse_hz),
             lenient_mmio: None,
@@ -112,6 +115,7 @@ impl Stm32l476System {
         }
     }
     fn reset_core(&mut self) {
+        self.debug.clear_skip();
         self.scs.reset_at(self.tick.0);
         self.cpu = fresh_cpu();
         self.cache = DecodeCache::new();

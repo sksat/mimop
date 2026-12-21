@@ -1,4 +1,5 @@
 //! Single-core Cortex-M4F machine.
+mod debug;
 mod observe;
 use crate::{
     bus::Stm32f4Bus,
@@ -35,6 +36,7 @@ pub type Stm32f411System = Stm32f4System<Stm32f411>;
 /// Single-core STM32F4 machine.
 pub struct Stm32f4System<C: F4Chip> {
     cpu: CpuState,
+    debug: essiun_core::debug::DebugState,
     cache: DecodeCache,
     bus: Stm32f4Bus<C>,
     lenient_mmio: Option<Box<LenientMmio>>,
@@ -151,6 +153,7 @@ impl<C: F4Chip> Stm32f4System<C> {
     pub fn new(hse_hz: Option<u32>) -> Self {
         Self {
             cpu: fresh_cpu(),
+            debug: Default::default(),
             cache: DecodeCache::new(),
             bus: Stm32f4Bus::new(hse_hz),
             lenient_mmio: None,
@@ -206,6 +209,7 @@ impl<C: F4Chip> Stm32f4System<C> {
         }
     }
     fn reset_core(&mut self) {
+        self.debug.clear_skip();
         self.scs.reset_at(self.tick.0);
         self.cpu = fresh_cpu();
         self.cache = DecodeCache::new();
@@ -1048,6 +1052,7 @@ impl<C: F4Chip> Stm32f4System<C> {
         use essiun_core::state::StateError;
         let Self {
             cpu,
+            debug: _, // Host session survives restores but is never serialized.
             cache: _, // cache: a cold DecodeCache::new() is safe
             bus,
             lenient_mmio,
@@ -1156,7 +1161,9 @@ impl<C: F4Chip> essiun_core::state::SaveState for Stm32f4System<C> {
     fn restore_state(&mut self, bytes: &[u8]) -> Result<(), essiun_core::state::StateError> {
         let (_, state) =
             essiun_core::state::decode_state(bytes, C::STATE_ID, C::STATE_SCHEMA_VERSION)?;
-        let restored = Self::from_state(state)?;
+        let mut restored = Self::from_state(state)?;
+        restored.debug = std::mem::take(&mut self.debug);
+        restored.debug.clear_skip();
         *self = restored;
         Ok(())
     }
