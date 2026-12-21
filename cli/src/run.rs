@@ -342,7 +342,7 @@ pub struct RunArgs {
 
     /// Start BMP remote server on the given port. probe-rs connects via:
     ///   probe-rs run --probe 1d50:6018:127.0.0.1:<PORT> firmware.elf
-    /// RP2040 boards only.
+    /// Supported on pico, xiao-rp2040 and nucleo-h743zi2.
     #[arg(long)]
     pub bmp: Option<u16>,
 
@@ -465,8 +465,8 @@ pub(crate) trait CliBoard:
         Err("--gdb is only supported on pico, xiao-rp2040 and nucleo-h743zi2".into())
     }
 
-    fn take_rp2040_soc(&mut self) -> Option<Rp2040System> {
-        None
+    fn bmp_session(&mut self, _port: u16) -> Result<(), String> {
+        Err("--bmp is only supported on pico, xiao-rp2040 and nucleo-h743zi2".into())
     }
 
     /// Print a trace line after each step. Default is a no-op (trace not supported).
@@ -551,8 +551,10 @@ impl CliBoard for PicoSystem {
     fn gdb_session(&mut self, port: u16) -> Result<(), String> {
         run_gdb_server(self.soc_mut(), Rp2040System::new, port)
     }
-    fn take_rp2040_soc(&mut self) -> Option<Rp2040System> {
-        Some(std::mem::replace(self.soc_mut(), Rp2040System::new()))
+    fn bmp_session(&mut self, port: u16) -> Result<(), String> {
+        let loaded = std::mem::replace(self.soc_mut(), Rp2040System::new());
+        *self.soc_mut() = essiun_rp2040::bmp_server::run_bmp_server(loaded, port)?;
+        Ok(())
     }
 
     fn print_trace_line(&self, regs: bool) {
@@ -645,8 +647,10 @@ impl CliBoard for XiaoRp2040System {
     fn gdb_session(&mut self, port: u16) -> Result<(), String> {
         run_gdb_server(self.soc_mut(), Rp2040System::new, port)
     }
-    fn take_rp2040_soc(&mut self) -> Option<Rp2040System> {
-        Some(std::mem::replace(self.soc_mut(), Rp2040System::new()))
+    fn bmp_session(&mut self, port: u16) -> Result<(), String> {
+        let loaded = std::mem::replace(self.soc_mut(), Rp2040System::new());
+        *self.soc_mut() = essiun_rp2040::bmp_server::run_bmp_server(loaded, port)?;
+        Ok(())
     }
 
     fn print_trace_line(&self, regs: bool) {
@@ -832,6 +836,11 @@ macro_rules! stm32_cli_board {
             $(
                 fn gdb_session(&mut self, port: u16) -> Result<(), String> {
                     run_gdb_server(self.soc_mut(), $fresh, port)
+                }
+                fn bmp_session(&mut self, port: u16) -> Result<(), String> {
+                    let loaded = std::mem::replace(self.soc_mut(), ($fresh)());
+                    *self.soc_mut() = essiun_stm32h743::system::bmp::run_bmp_server(loaded, port)?;
+                    Ok(())
                 }
             )?
             fn set_firmware_fingerprint(&mut self, fingerprint: Option<[u8; 32]>) {
@@ -1728,9 +1737,6 @@ pub fn execute(args: &RunArgs) -> Result<Execution, String> {
     }
 
     if let Some(bmp_port) = args.bmp {
-        if sys.as_rp2040().is_none() {
-            return Err("--bmp is only supported for RP2040 boards".to_string());
-        }
         if args.gdb.is_some() {
             return Err("--bmp and --gdb cannot be used together".to_string());
         }
@@ -1741,28 +1747,11 @@ pub fn execute(args: &RunArgs) -> Result<Execution, String> {
             return Err("--bmp and --rtt cannot be used together (RTT polling is not supported in BMP server mode)".to_string());
         }
         apply_startup_inputs(args, sys.as_mut())?;
-        let loaded_soc = sys.take_rp2040_soc().unwrap();
-        let final_soc = essiun_rp2040::bmp_server::run_bmp_server(loaded_soc, bmp_port)
-            .map_err(|e| format!("BMP server error: {}", e))?;
-        let result = RunResult {
-            uart0_tx: Vec::new(),
-            uart1_tx: Vec::new(),
-            gpio_out: u64::from(final_soc.resolved_gpio.out()),
-            gpio_oe: u64::from(final_soc.resolved_gpio.oe()),
-            halted: final_soc.is_halted(),
-            halt_reason: final_soc.halt_reason().map(|s| s.to_string()),
-            final_tick: final_soc.current_tick,
-            registers: final_soc.cpu_registers(),
-            circuit_devices: Vec::new(),
-            profile: final_soc.profile.clone(),
-            lockup: None,
-        };
-        // BMP server mode returns the SoC to its own board wrapper; we
-        // drop the cli board here and construct a fresh Pico wrapper
-        // with the returned SoC for downstream assertion evaluation.
-        let replaced = PicoSystem::from_soc(final_soc);
-        warnings.print(&replaced);
-        return Ok((Box::new(replaced), result, None));
+        let session = sys.bmp_session(bmp_port);
+        warnings.print(sys.as_ref());
+        session?;
+        let result = sys.collect_result(Vec::new(), Default::default());
+        return Ok((sys, result, None));
     }
 
     let trace = args.trace || args.trace_regs;

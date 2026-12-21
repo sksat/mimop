@@ -1,5 +1,6 @@
 //! Single-core Cortex-M7 machine.
 mod access;
+pub mod bmp;
 mod debug;
 mod injection;
 mod observe;

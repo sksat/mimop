@@ -129,3 +129,64 @@ fn unsupported_gdb_lists_boards() {
         assert!(log.contains(board), "{log}");
     }
 }
+
+#[test]
+fn h743_bmp() {
+    use std::{
+        io::{BufRead, BufReader},
+        process::Stdio,
+    };
+    if Command::new("probe-rs").arg("--version").output().is_err() {
+        return;
+    }
+    let (_dir, path) = write_elf(FLASH);
+    for args in [
+        &["info"][..],
+        &["read", "--chip", "STM32H743ZITx", "b32", "0xe000ed00", "1"],
+    ] {
+        let mut server = Command::new(env!("CARGO_BIN_EXE_essiun"))
+            .arg("run")
+            .arg(&path)
+            .args(["--board", "nucleo-h743zi2", "--bmp", "0", "--verbose"])
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let mut lines = BufReader::new(server.stderr.take().unwrap())
+            .lines()
+            .map(Result::unwrap);
+        let addr = lines
+            .find_map(|l| {
+                l.strip_prefix("BMP: waiting for connection on ")
+                    .map(|s| s.trim_end_matches('.').to_owned())
+            })
+            .expect("BMP listener");
+        let log = std::thread::spawn(move || lines.collect::<Vec<_>>().join("\n"));
+        let output = Command::new("timeout")
+            .args(["-k", "5", "30"])
+            .arg("probe-rs")
+            .args(args)
+            .args(["--protocol", "swd"])
+            .arg("--probe")
+            .arg(format!("1d50:6018:{addr}"))
+            .output()
+            .unwrap();
+        if !output.status.success() {
+            let _ = server.kill();
+        }
+        let status = server.wait().unwrap();
+        let log = log.join().unwrap();
+        assert!(
+            output.status.success() && status.success() && log.contains("--- Final State ---"),
+            "{output:?} {log}"
+        );
+        let stdout = String::from_utf8_lossy(&output.stdout).to_lowercase();
+        assert!(
+            stdout.contains(if args[0] == "info" {
+                "ambaapb"
+            } else {
+                "411fc271"
+            }),
+            "{stdout}"
+        );
+    }
+}
