@@ -109,6 +109,10 @@ impl<T: DapTarget, R: Read, W: Write> BmpServer<T, R, W> {
         self.dap.rdbuff
     }
     pub(super) fn ap_write(&mut self, i: u32, a: u16, v: u32) {
+        // An absent AP reads as zero (so IDR = 0 ends AP discovery) and ignores writes.
+        if T::ap(i as u8).is_none() {
+            return;
+        }
         let p = &mut self.dap.ports[i as usize];
         match a {
             AP_CSW => p.csw = v | CSW_DEVICE_EN,

@@ -85,3 +85,12 @@ fn reconnect_resets_transport() {
         b"&K00000000#&K00000000#&K52000000#&K00000000#&K04000000#"
     );
 }
+#[test]
+fn absent_ap_is_raz_wi() {
+    let mut s = BmpServer::new(Mock, &[][..], vec![]);
+    s.ap_write(5, 4, 0x1234);
+    s.ap_write(5, 12, 0);
+    assert_eq!(s.ap_read(5, 4), 0);
+    assert_eq!(s.ap_read(5, 0xfc), 0);
+    assert!(!s.dap.fault);
+}
