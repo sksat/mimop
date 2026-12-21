@@ -5,7 +5,10 @@ impl Stm32h743System {
         if self.boundary_dirty || self.sleep.kind.is_some() {
             self.service_boundary();
         }
-        move |s| s.after_boundary()
+        // A second boundary service at the same tick is a no-op (the sleep
+        // path already services each tick twice), and keeping step_one the
+        // only caller of execute keeps it inlined there (+3 Ir/tick otherwise).
+        move |s| s.step_one()
     }
 
     fn wake_for_debug(&mut self) {

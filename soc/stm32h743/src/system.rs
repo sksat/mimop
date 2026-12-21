@@ -172,10 +172,6 @@ impl Stm32h743System {
         if self.boundary_dirty || self.sleep.kind.is_some() {
             self.service_boundary();
         }
-        self.after_boundary()
-    }
-    #[inline(always)]
-    fn after_boundary(&mut self) -> bool {
         if self.halt.is_some() {
             return false;
         }
