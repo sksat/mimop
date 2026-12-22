@@ -265,14 +265,19 @@ impl Stm32h743System {
             resumed = if self.scs.mpu_enabled() {
                 self.run_checked_batch(limit)
             } else {
-                let privileged =
-                    self.cpu.mode() == ExecMode::Handler || self.cpu.control() & 1 == 0;
-                self.run_batch::<false, _, _>(limit, crate::cpu_bus::FlashFetch, privileged)
+                self.run_unchecked_batch(limit)
             };
         }
     }
 
-    // Keep the checked executor out of the normal dispatch loop.
+    // Each executor is compiled on its own, so a change to one path cannot
+    // disturb the other's register allocation through the dispatch loop.
+    #[inline(never)]
+    fn run_unchecked_batch(&mut self, limit: Tick) -> bool {
+        let privileged = self.cpu.mode() == ExecMode::Handler || self.cpu.control() & 1 == 0;
+        self.run_batch::<false, _, _>(limit, crate::cpu_bus::FlashFetch, privileged)
+    }
+
     #[inline(never)]
     fn run_checked_batch(&mut self, limit: Tick) -> bool {
         let context = self.access_context::<true>();

@@ -2520,7 +2520,7 @@ MPU on の費用 (Callgrind、pinned container `essiun-bb-icount`、9abc29c0 →
 
 OS の定常状態は user 命令数 (`perf_event_open`、Ryzen 7 7840U) で測った。Hubris (400M → 800M tick の差、1,305,062 命令。上の段落の値とは測った版が違う) は 1,239.8M から 672.1M (1 tick あたり 3.10 → 1.68、1 命令あたり 950 → 515) に 45.8% 減った。区間の計算は 1.6 万回で、変更前の判定は 3.02M 回 (MPU の register の書き換えは 2.65 万回) だった。Tock 2.3.0 の F446 の leds (libtock-rs の app、160M → 320M tick の差) は 86.0M から 75.9M に 11.7% 減った。Hubris の 400M tick と、Tock の leds / console の 160M tick の `--save-state` の出力は、変更前とバイト単位で一致した。
 
-MPU off の workload の Ir は、変更前から 0.15% を超えて増えたものがない。freertos −0.31%、clock400_systick −0.28%、H743 の busy_loop / mem_loop の `step_one` −0.88% / −0.70% で、busy_loop の `run_until` は 5 つの Mainline の SoC のどれも変わらない。rp2350/dualcore_idle だけは gate が +0.78% (2M tick で 984 Ir) と出すことがあるが、差はすべて libc の memcpy の中にあり、変更前の実行ファイルでも path の長さを変えると同じ値になるので、stack の整列による。
+H743 の MPU off の batch を独立した関数にする前 (下の段落) の版では、MPU off の workload の Ir は変更前から 0.15% を超えて増えたものがない。freertos −0.31%、clock400_systick −0.28%、H743 の busy_loop / mem_loop の `step_one` −0.88% / −0.70% で、busy_loop の `run_until` は 5 つの Mainline の SoC のどれも変わらない。rp2350/dualcore_idle だけは gate が +0.78% (2M tick で 984 Ir) と出すことがあるが、差はすべて libc の memcpy の中にあり、変更前の実行ファイルでも path の長さを変えると同じ値になるので、stack の整列による。
 
 native の実時間は、7840U (mold の `--shuffle-sections` で 5 配置 × 交互に 5 回、profiling build、1 core に固定、配置ごとの中央値の比の平均 [配置ごとの範囲]) で測った。icount の workload は `placement.py`、OS は同じ手順を `essiun run` に当てた。
 
@@ -2530,12 +2530,12 @@ native の実時間は、7840U (mold の `--shuffle-sections` で 5 配置 × �
 | Tock leds、F446 (30G tick) | −8.7% [−11.9..−6.0] |
 | stm32h743/mpu_loop `run_until` / `step_one` | −26.8% [−27.6..−25.3] / −8.9% [−18.4..−6.5] |
 | stm32f411 / f446 / l476 の mpu_loop | −67.1% / −66.3% / −55.7% (範囲は ±1 point 以内) |
-| stm32h743/busy_loop (MPU off、500M tick、7 回) | +4.2% [−0.4..+7.0] |
-| stm32h743/freertos (MPU off、120G tick、7 回) | +1.6% [−1.0..+4.2] |
+| stm32h743/busy_loop (MPU off、120M tick、8 配置) | −2.2% [−6.9..0.0] |
+| stm32h743/freertos (MPU off、40G tick、8 配置 × 3 回) | +2.2% [0.0..+6.2] |
 | stm32h743/mem_loop (MPU off) | −0.2% [−2.0..+2.0] |
 | stm32f411 / f446 / l476 の busy_loop (MPU off) | −0.2% [−1.2..0.0] / +0.5% [−3.4..+3.7] / −3.8% [−8.5..+4.4] |
 
-H743 の busy_loop は、命令数が同じなのに 5 配置中 4 配置で 4〜7% 遅い。変更前は配置により 2.28 秒か 2.40 秒、変更後はどれも 2.39〜2.44 秒である。基本 block を 32 / 64 byte に揃えて link しても +4.8% が残り、表を 1 slot にしても変わらないので、整列と struct の大きさは原因ではない。逆アセンブルでは、checked な batch を out of line にした `run_until` の hot loop は命令の列がほぼ同じで、batch を抜ける flag の mask を register でなく stack に置く点などの register 割り当てだけが変わっていた。これが原因かは切り分けていない。割り当てを狙った調整は次の変更で壊れるので入れず、MPU off の H743 で CPU が詰まった loop が数 % (この測定では最大 7%) 遅くなることを受け入れる。
+H743 の busy_loop は、checked な batch だけを out of line にした版では、命令数が同じなのに 8 配置の平均で +4.5% 遅かった (この計測とは別の回では +5.4%)。commit ごとに測ると、MPU off では実行されない `pmsav7.rs` だけの変更で既に +2.3% (4 配置) あり、1 つの変更ではなく、`run_until` に inline された MPU off の batch の compile 結果が周りの code に引きずられたと見ている。MPU off の batch も `run_unchecked_batch` として独立した関数にすると、上の表の値に戻った。`mpu_loop` の −27% も変わらない。代わりに batch ごとに呼び出しが 1 回増え、短い batch の多い workload の Ir は変更前より増える (`freertos` +1.7%、`mdma_loop` +0.7%、`spi_loop` +0.5%)。実時間は `freertos` が +2.2% [0.0..+6.2] で、ほかの 2 つは配置の揺れの中である。dispatch の loop ごと on / off で分ける形も試した。Ir はどの H743 の workload でも変更前以下だが、busy_loop の実時間が +2.3% (8 配置中 7 配置で遅い) なので採らなかった。MPU の on / off の batch はどちらも独立した関数のまま保ち、dispatch の loop に戻すときは busy_loop の実時間を複数の配置で測り直す (Ir には現れない)。
 
 MPU on の実行を MPU off の関数に inline させると、変更していない MPU off の側が 1 命令あたり 3 Ir ほど増えたので、H743 の batch と F4 の step は M4 の `run_checked_batch` と同じく out of line にした。これは inline の判断に依存するので、fused loop の形が変わったら busy_loop を測り直す。WASM では測っていない。残る大きな費用は、handler mode で分岐ごとに batch を切ることによる境界処理 (IRQ line の取り直しなど) である。
 
