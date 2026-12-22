@@ -10,6 +10,7 @@ pub mod dma;
 pub mod dma_channel;
 pub mod dma_cselr;
 pub mod dmamux;
+pub mod eth;
 pub mod gpio;
 pub mod gpio_f1;
 pub mod i2c;
