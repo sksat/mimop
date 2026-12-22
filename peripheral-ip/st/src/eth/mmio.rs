@@ -89,7 +89,7 @@ impl Eth {
             return Ok(());
         }
         let bits = value & lanes;
-        if off == 0xb00 && bits & 1 != 0 {
+        if off == MACTSCR && bits & 1 != 0 {
             return Err("ETH timestamp enable");
         }
         if !Self::implemented(off) {
@@ -107,14 +107,17 @@ impl Eth {
                 self.reset();
                 self.r[DMAMR] = 1;
                 // Four HCLKs approximate reset propagation once all active clocks are present.
-                if self.ready {
+                if self.clocks.ready() {
                     self.swr = Some(self.after(now, 4));
                 } else {
                     self.paused_reset = 4;
                 }
                 return Ok(());
             }
-            MACMDIOAR if v & 1 != 0 => self.begin_mdio(now, v)?,
+            MACMDIOAR if v & 1 != 0 => {
+                self.begin_mdio(now, v)?;
+                self.mdio_connected = m.mdio_connected();
+            }
             DMACSR => {
                 self.ack(bits & mask);
                 return Ok(());

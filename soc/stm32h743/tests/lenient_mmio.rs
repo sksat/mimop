@@ -10,7 +10,9 @@ fn strict_and_lenient() {
     let p = Stm32Policy::new();
     let mut m = LenientMmio::with_reset_values(RESET_VALUES);
     assert_eq!(p.read(&mut m, 0x5100800c, 4, 0, 0), Some(0));
-    for a in [0x40002400, 0x40017400, 0x58000418, 0x58026400] {
+    for a in [
+        0x40002400, 0x40017400, 0x58000418, 0x58026400, 0x40028bfc, 0x40028dfc, 0x400293fc,
+    ] {
         assert!(b.read32(&(), a).is_err());
         assert!(unmodelled_silicon(a));
         assert!(p.write(&mut m, a, 4, 123, 0, 0));
@@ -18,6 +20,11 @@ fn strict_and_lenient() {
     }
     for a in [
         0x42000000,
+        0x40028001,
+        0x40028b00,
+        0x40028d00,
+        0x40029000,
+        0x40028e00,
         0x52000000,
         0x40020000,
         0x40020400,
@@ -123,7 +130,7 @@ fn lenient_batch_equivalence() {
             0xbf30, 0x2501, 0xe7fe, // WFI, mark wakeup, spin.
         ]);
         stepped.set_mmio_policy(MmioPolicy::Lenient);
-        stepped.cpu_mut().r[..4].copy_from_slice(&[42, 0x40029000, 0, 0x24000000]);
+        stepped.cpu_mut().r[..4].copy_from_slice(&[42, 0x40029040, 0, 0x24000000]);
         if mpu {
             stepped.cpu_write32(0xe000_ed94, 5).unwrap();
         }

@@ -20,15 +20,36 @@ use reg::*;
 use serde::{Deserialize, Serialize};
 use std::collections::VecDeque;
 
+#[derive(Clone, Copy, Debug, Serialize, Deserialize)]
+pub struct MacClocks {
+    pub tx: bool,
+    pub rx: bool,
+}
+impl From<bool> for MacClocks {
+    fn from(enabled: bool) -> Self {
+        Self {
+            tx: enabled,
+            rx: enabled,
+        }
+    }
+}
+impl MacClocks {
+    fn ready(self) -> bool {
+        self.tx && self.rx
+    }
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Eth {
     r: Registers,
     hz: u64,
     div: u64,
-    ready: bool,
+    clocks: MacClocks,
     swr: Option<Tick>,
     paused_reset: u32,
     mdio: Option<Tick>,
+    mdio_connected: bool,
+    rx_connected: bool,
     watchdog: Option<Tick>,
     counters: Option<Tick>,
     repeat: u32,
@@ -45,16 +66,18 @@ fn scale(n: u64, num: u64, den: u64) -> u64 {
 }
 
 impl Eth {
-    pub fn new(tick_hz: u64, ticks_per_hclk: u64, clocks_ready: bool) -> Self {
+    pub fn new(tick_hz: u64, ticks_per_hclk: u64, clocks: impl Into<MacClocks>) -> Self {
         assert!(tick_hz != 0 && ticks_per_hclk != 0);
         Self {
             r: Registers::default(),
             hz: tick_hz,
             div: ticks_per_hclk,
-            ready: clocks_ready,
+            clocks: clocks.into(),
             swr: None,
             paused_reset: 0,
             mdio: None,
+            mdio_connected: false,
+            rx_connected: false,
             watchdog: None,
             counters: None,
             repeat: 0,
@@ -66,7 +89,27 @@ impl Eth {
     }
 
     pub fn reset(&mut self) {
-        *self = Self::new(self.hz, self.div, self.ready);
+        *self = Self::new(self.hz, self.div, self.clocks);
+    }
+
+    pub fn disconnect_wire(&mut self) {
+        self.rx = None;
+        self.tx.connected = false;
+    }
+
+    pub fn skip_gated_interval(&mut self, delta: u64) {
+        for due in [
+            &mut self.swr,
+            &mut self.mdio,
+            &mut self.counters,
+            &mut self.watchdog,
+            &mut self.tx.end,
+        ]
+        .into_iter()
+        .flatten()
+        {
+            due.0 = due.0.saturating_add(delta);
+        }
     }
 
     pub fn valid(&self) -> bool {
@@ -91,8 +134,8 @@ impl Eth {
             && self.rings.iter().all(Ring::valid)
             && self.r.valid()
             && self.paused_reset <= 4
-            && (self.swr.is_none() || self.ready)
-            && (self.paused_reset == 0 || !self.ready)
+            && (self.swr.is_none() || self.clocks.ready())
+            && (self.paused_reset == 0 || !self.clocks.ready())
             && self.repeat & !(self.r[DMACSR] & 0x41) == 0
     }
 
@@ -131,7 +174,7 @@ impl Eth {
         now: Tick,
         tick_hz: u64,
         ticks_per_hclk: u64,
-        clocks_ready: bool,
+        clocks: impl Into<MacClocks>,
         m: &mut impl Memory,
         port: &mut EthernetPort,
         phy: &mut Lan8742a,
@@ -162,23 +205,30 @@ impl Eth {
         }
         self.hz = tick_hz;
         self.div = ticks_per_hclk;
-        self.ready = clocks_ready;
-        if !self.ready
+        self.clocks = clocks.into();
+        if !self.clocks.tx {
+            self.tx.connected = false;
+        }
+        if !self.clocks.rx {
+            self.rx_connected = false;
+        }
+        if !self.clocks.ready()
             && let Some(end) = self.swr.take()
         {
             self.paused_reset = (end.0 - now.0).div_ceil(self.div) as u32;
         }
-        if self.ready && self.paused_reset != 0 {
+        if self.clocks.ready() && self.paused_reset != 0 {
             self.swr = Some(self.after(now, self.paused_reset));
             self.paused_reset = 0;
         }
         self.fetch(now, m)
     }
 
-    fn host(&mut self, now: Tick, port: &mut EthernetPort, phy: &mut Lan8742a) {
+    fn host(&mut self, now: Tick, m: &impl Memory, port: &mut EthernetPort, phy: &mut Lan8742a) {
         if self.rx.is_none()
             && let Some(data) = port.take_rx()
         {
+            self.rx_connected = m.rx_connected() && self.clocks.rx;
             let speed = match phy.speed_mbps(now) {
                 0 => self.speed(),
                 n => n,
@@ -203,11 +253,13 @@ impl Eth {
         let start = self.tx.start;
         // RM0433 §58.5.8 p.2843. MAC loopback still drives the PHY. A mismatch loses
         // the frame on the medium without preventing DMA completion.
-        let external = self.ready
+        let external = self.tx.connected
+            && self.clocks.tx
             && !phy.isolated(t)
             && phy.speed_mbps(t) == self.tx.speed
             && phy.full_duplex(t);
-        let local = self.ready && self.r[MACCR] & 0x1000 != 0 || external && phy.loopback(t);
+        let local =
+            self.clocks.ready() && self.r[MACCR] & 0x1000 != 0 || external && phy.loopback(t);
         let good = checksum::crc(&data) == fcs;
         let send = good && external && !phy.loopback(t) && phy.link_up(t);
         self.finish_tx(m, false);
@@ -254,7 +306,8 @@ impl Eth {
             }
             if self.rx.as_ref().is_some_and(|f| f.end == t) {
                 let data = self.rx.take().unwrap().data;
-                if self.ready
+                if self.rx_connected
+                    && self.clocks.rx
                     && port.plugged()
                     && phy.link_up(t)
                     && !phy.isolated(t)
@@ -265,10 +318,10 @@ impl Eth {
                     let fcs = checksum::crc(&data);
                     self.receive(t, data, fcs, m);
                 }
-                self.host(t, port, phy);
+                self.host(t, m, port, phy);
             }
         }
-        self.host(now, port, phy);
+        self.host(now, m, port, phy);
         Ok(())
     }
 }

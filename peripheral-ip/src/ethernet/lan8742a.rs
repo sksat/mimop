@@ -176,6 +176,22 @@ impl Lan8742a {
         self.auto() && matches!(self.phase, Phase::Up(_) | Phase::NoCommonMode)
     }
 
+    // DS00001989A §3.7.4.2 p.34, §3.8.3 pp.39–40. Both power-down modes suppress REFCLKO.
+    pub fn ref_clock(&mut self, now: Tick) -> bool {
+        self.advance(now);
+        !self.mode_power_down
+            && self.regs[0] & POWER_DOWN == 0
+            && (self.regs[17] & 0x2000 == 0 || self.plugged || self.energy_until.is_some())
+    }
+
+    pub fn ref_clock_deadline(&self) -> Option<Tick> {
+        if self.regs[17] & 0x2000 != 0 {
+            self.energy_until
+        } else {
+            None
+        }
+    }
+
     fn enabled(&self) -> bool {
         self.plugged && !self.mode_power_down && self.regs[0] & POWER_DOWN == 0
     }

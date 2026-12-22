@@ -32,7 +32,7 @@ impl Eth {
         self.mdio = None;
         let v = self.r[MACMDIOAR];
         self.r[MACMDIOAR] &= !1;
-        let present = (v >> 21 & 31) as u8 == phy.address();
+        let present = self.mdio_connected && (v >> 21 & 31) as u8 == phy.address();
         let reg = (v >> 16 & 31) as u8;
         if v & 8 != 0 {
             let data = if present { phy.read(reg, now) } else { 0xffff };

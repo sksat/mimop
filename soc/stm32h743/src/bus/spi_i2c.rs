@@ -67,6 +67,8 @@ impl Stm32h743Bus {
         self.deadline.set(None);
     }
     pub(crate) fn inherit_ports(&mut self, old: &mut Self) {
+        std::mem::swap(&mut self.eth, &mut old.eth);
+        self.eth.reset(self.now, self.rcc.clocks().cpu_hz.into());
         self.links.inherit_ports(&mut old.links);
         self.reroute_ports();
         self.dirty_ports = 0x7ff;
@@ -78,6 +80,8 @@ impl Stm32h743Bus {
     pub fn detach_bus_devices(&mut self) {
         // Frames in flight finish against the devices that were wired when they started.
         self.sync_due_links();
+        self.unplug_ethernet();
+        self.take_ethernet_frames();
         self.links.spi_ports = Default::default();
         self.links.i2c_ports = Default::default();
         self.rebuild_links();

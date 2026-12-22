@@ -21,6 +21,17 @@ use essiun_stm32h743::memory_map::{FLASH_BASE, FLASH_SIZE};
 use essiun_stm32h743::system::Stm32h743System;
 use essiun_stm32h743::usart::{UsartId, bit as usart_bit, reg as usart_reg};
 
+use essiun_stm32h743::bus::eth::Rmii;
+pub use essiun_stm32h743::bus::eth::{EthernetFrame, PushError};
+
+// UM2407 Table 13 p.30. MDIO/MDC, TX_EN/TXD0/TXD1 and CRS_DV/RXD0/RXD1.
+pub const RMII: Rmii = Rmii {
+    ref_clk: (PortId::A, 1),
+    mdio: [(PortId::A, 2), (PortId::C, 1)],
+    tx: [(PortId::G, 11), (PortId::G, 13), (PortId::B, 13)],
+    rx: [(PortId::A, 7), (PortId::C, 4), (PortId::C, 5)],
+};
+
 const PORTS: [PortId; 4] = [PortId::A, PortId::B, PortId::C, PortId::D];
 pub const LSE_HZ: u32 = 32_768;
 pub const HSE_HZ: u32 = 8_000_000;
@@ -67,9 +78,22 @@ impl NucleoH743zi2System {
             next_rx_start: 0,
             firmware_fingerprint: None,
         };
+        board.system.bus_mut().attach_ethernet(RMII, 0);
         board.system.bus_mut().observe_pd8();
         board.apply_inputs();
         board
+    }
+    pub fn plug_ethernet(&mut self) {
+        self.system.bus_mut().plug_ethernet();
+    }
+    pub fn unplug_ethernet(&mut self) {
+        self.system.bus_mut().unplug_ethernet();
+    }
+    pub fn push_ethernet_frame(&mut self, data: Vec<u8>) -> Result<(), PushError> {
+        self.system.bus_mut().push_ethernet_frame(data)
+    }
+    pub fn take_ethernet_frames(&mut self) -> Vec<EthernetFrame> {
+        self.system.bus_mut().take_ethernet_frames()
     }
     pub fn attach_spi_device(
         &mut self,

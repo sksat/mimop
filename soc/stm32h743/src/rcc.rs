@@ -553,6 +553,16 @@ impl Rcc {
     pub(crate) fn bdma_reset(&self) -> bool {
         self.reg(AHB4RSTR) & (1 << 21) != 0
     }
+    pub(crate) fn backup_enabled(&self) -> bool {
+        self.reg(AHB4ENR) & (1 << 28) != 0
+    }
+    pub(crate) fn eth_clocks(&self) -> (u32, bool, u64) {
+        (
+            self.reg(AHB1ENR) >> 15 & 7,
+            self.reg(AHB1RSTR) & (1 << 15) != 0,
+            u64::from(ahb(self.reg(D1CFGR))),
+        )
+    }
     pub(crate) fn dma_clocks(&self) -> u32 {
         self.reg(AHB1ENR) & !self.reg(AHB1RSTR) & 3
     }

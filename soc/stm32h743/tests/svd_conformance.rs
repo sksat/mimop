@@ -95,6 +95,19 @@ fn register_contracts() {
             let i = number(irq, "value") as usize;
             irq_words[i / 32] |= 1 << (i % 32);
         }
+        if n.starts_with("Ethernet_") {
+            for reg in x.descendants().filter(|r| r.has_tag_name("register")) {
+                let address = a + number(reg, "addressOffset");
+                let implemented = essiun_st_ip::eth::Eth::implemented(address - 0x40028000);
+                assert_eq!(
+                    Stm32Policy::decode(address).is_none(),
+                    implemented,
+                    "{address:#x}"
+                );
+                assert_eq!(b.read32(&(), address).is_ok(), implemented, "{address:#x}");
+            }
+            continue;
+        }
         if n == "SYSCFG" {
             w(&mut b, R + 0xf4, 2);
         }

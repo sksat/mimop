@@ -188,6 +188,24 @@ fn bus_signals_and_af_numbers_match_xml() {
             }
         }
     }
+    let pads = essiun_nucleo_h743zi2::RMII;
+    for ((port, n), name) in [
+        (pads.ref_clk, "ETH_REF_CLK"),
+        (pads.mdio[0], "ETH_MDIO"),
+        (pads.mdio[1], "ETH_MDC"),
+        (pads.tx[0], "ETH_TX_EN"),
+        (pads.tx[1], "ETH_TXD0"),
+        (pads.tx[2], "ETH_TXD1"),
+        (pads.rx[0], "ETH_CRS_DV"),
+        (pads.rx[1], "ETH_RXD0"),
+        (pads.rx[2], "ETH_RXD1"),
+    ] {
+        let pad = format!("P{port:?}{n}");
+        assert!(doc.descendants().any(|p| p.has_tag_name("Pin")
+            && p.attribute("Name").and_then(gpio_name).as_ref() == Some(&pad)
+            && p.children().any(|s| s.attribute("Name") == Some(name))));
+        assert_eq!(afs[&(pad, name)], 11);
+    }
     let mut expected = BTreeSet::new();
     for pin in doc.descendants().filter(|p| p.has_tag_name("Pin")) {
         for name in pin.children().filter_map(|s| s.attribute("Name")) {

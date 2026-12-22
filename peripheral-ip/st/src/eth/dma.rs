@@ -4,6 +4,16 @@ use serde::{Deserialize, Serialize};
 
 #[allow(clippy::result_unit_err)]
 pub trait Memory {
+    fn mdio_connected(&self) -> bool {
+        true
+    }
+    fn tx_connected(&self) -> bool {
+        true
+    }
+    fn rx_connected(&self) -> bool {
+        true
+    }
+
     fn read(&mut self, addr: u32, data: &mut [u8]) -> Result<(), ()>;
     fn write(&mut self, addr: u32, data: &[u8]) -> Result<(), ()>;
 }
@@ -22,6 +32,7 @@ pub(super) struct Transmit {
     ioc: bool,
     pub fcs: u32,
     pub start: Tick,
+    pub connected: bool,
     pub end: Option<Tick>,
     pub speed: u16,
 }
@@ -246,8 +257,9 @@ impl Eth {
         if self.tx.descriptor.is_some()
             && self.tx.end.is_none()
             && self.r[MACCR] & 2 != 0
-            && self.ready
+            && self.clocks.tx
         {
+            self.tx.connected = m.tx_connected();
             self.tx.start = now;
             self.tx.speed = self.speed();
             self.tx.end = Some(self.wire_end(now, self.tx.data.len(), self.tx.speed));

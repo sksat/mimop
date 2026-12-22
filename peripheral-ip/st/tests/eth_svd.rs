@@ -68,7 +68,8 @@ fn h743_masks_and_resets() {
             );
         }
     }
-    for (off, reset) in [(0x11c, 0x0a0d73f5), (0x128, 32)] {
+    // RM0433 §58.11.4 p.3013. MACTSCR retains its reset value until timestamping is supported.
+    for (off, reset) in [(0x11c, 0x0a0d73f5), (0x128, 32), (0xb00, 0x2000)] {
         seen.insert(off);
         assert_eq!(eth.read(off, !0, Tick(0)), reset);
         assert_eq!(Eth::writable_mask(off), 0);

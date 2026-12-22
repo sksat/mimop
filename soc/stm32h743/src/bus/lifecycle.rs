@@ -18,6 +18,7 @@ impl Stm32h743Bus {
     pub(crate) fn reset_at(&mut self, now: Tick, software: bool) {
         self.sync(now);
         self.rcc.system_reset(software);
+        self.eth.reset(now, self.rcc.clocks().cpu_hz.into());
         self.flash_if = FlashInterface::default();
         self.dbg = Dbgmcu::default();
         let standby = self.power == PowerState::Standby;
@@ -108,6 +109,7 @@ impl Stm32h743Bus {
             )
             .chain(self.timer_requests.deadline(self.now))
             .chain(self.links.deadline())
+            .chain(self.eth.deadline())
             .chain(self.output_due())
             .min();
         self.deadline.set(Some(t));
@@ -127,6 +129,7 @@ impl Stm32h743Bus {
     pub(crate) fn validate(&self, tick: Tick) -> Result<(), StateError> {
         self.validate_links()?;
         if self.now != tick
+            || !self.eth.valid(tick)
             || !self.axi.valid()
             || self.pmcr & !crate::syscfg::PMCR_MASK != 0
             || self

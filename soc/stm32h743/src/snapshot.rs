@@ -81,7 +81,23 @@ pub struct UsartSnapshot {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
+pub struct EthSnapshot {
+    pub maccr: u32,
+    pub macpfr: u32,
+    pub macmdioar: u32,
+    pub macmdiodr: u32,
+    pub dmamr: u32,
+    pub dmacsr: u32,
+    pub dmacier: u32,
+    pub dmactxcr: u32,
+    pub dmacrxcr: u32,
+    pub mtlrxqdr: u32,
+    pub next_event: Option<Tick>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Stm32h743Snapshot {
+    pub eth: EthSnapshot,
     pub sleep: Option<crate::sleep::SleepKind>,
     pub event_register: bool,
     pub tick: Tick,
@@ -128,6 +144,7 @@ impl Stm32h743Snapshot {
             exticr: sys.bus().exticr,
             exti: sys.bus().exti.clone(),
             dma: sys.bus().dma.clone(),
+            eth: sys.bus().eth_snapshot(),
             mdma: sys.bus().mdma.registers(),
             bdma: sys.bus().bdma.clone(),
             dmamux2: sys.bus().mux2.clone(),

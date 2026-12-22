@@ -2,6 +2,7 @@
 //! view can split unaligned accesses only inside one Normal window.
 mod bdma;
 pub(crate) mod dma;
+pub mod eth;
 pub mod fmc;
 mod mdma;
 pub mod rng;
@@ -50,6 +51,7 @@ fn read_bytes(bytes: &[u8], offset: usize, count: usize) -> u32 {
 
 enum Target {
     Memory(usize, usize),
+    Eth(u32),
     Dma(usize),
     Mux,
     Bdma,
@@ -113,6 +115,7 @@ pub struct Stm32h743Bus {
     pub(crate) pmcr: u32,
     gpio: [GpioPort; 11],
     usart: [Usart; 9],
+    eth: Box<eth::Ethernet>,
     pd8_tx: Option<Vec<usart::TxFrame>>,
     now: Tick,
     #[serde(rename = "unsupported")]
@@ -140,6 +143,7 @@ impl std::ops::DerefMut for GpioMut<'_> {
 impl Drop for GpioMut<'_> {
     fn drop(&mut self) {
         if self.mux.is_some_and(|old| old != gpio_mux(self)) {
+            self.bus.refresh_eth();
             self.bus.reroute_ports();
             self.bus.rebuild_routes();
             self.bus.sample_ports();
@@ -154,6 +158,8 @@ fn gpio_mux(port: &GpioPort) -> [u32; 3] {
 impl Stm32h743Bus {
     /// HSE is a board input. UM2407 ST-LINK MCO uses Some(8_000_000), true.
     pub fn new(hse_hz: Option<u32>, bypass: bool) -> Self {
+        let rcc = Rcc::new(hse_hz, bypass);
+        let eth = Box::new(eth::Ethernet::new(rcc.clocks().cpu_hz.into()));
         let mut bus = Self {
             memory: m::WINDOWS.map(|(base, n)| {
                 vec![if base == m::FLASH_BASE { 255 } else { 0 }; n as usize].into_boxed_slice()
@@ -166,7 +172,7 @@ impl Stm32h743Bus {
             mux: Default::default(),
             fmc: Default::default(),
             rng: Default::default(),
-            rcc: Rcc::new(hse_hz, bypass),
+            rcc,
             pwr: Pwr::default(),
             power: PowerState::Run,
             cccsr: 0,
@@ -191,6 +197,7 @@ impl Stm32h743Bus {
                 u.set_clock_enabled(false, Tick(0));
                 u
             }),
+            eth,
             pd8_tx: None,
             now: Tick(0),
             attention: Default::default(),
@@ -318,6 +325,9 @@ impl Stm32h743Bus {
         let dma = self.rcc.dma_clocks() != 0 || self.rcc.bdma_enabled();
         loop {
             let mut due = self.output_due().unwrap_or(now).min(now);
+            if let Some(t) = self.eth.deadline() {
+                due = due.min(t);
+            }
             if dma && let Some(t) = self.usart.iter().filter_map(Usart::next_event).min() {
                 due = due.min(t);
             }
@@ -359,6 +369,9 @@ impl Stm32h743Bus {
 
     fn sync_run_step(&mut self, at: Tick, service: bool, serial: bool) {
         self.now = at;
+        if self.eth.deadline() == Some(at) {
+            self.sync_eth();
+        }
         self.sync_due_links();
         self.sync_timers(at);
         if serial {
@@ -401,6 +414,7 @@ impl Stm32h743Bus {
     pub fn irq_line(&self, irq: usize) -> bool {
         self.exti.irq(irq)
             || self.tim_irq(irq)
+            || (irq == 61 && self.eth_line())
             || (irq == 122 && self.mdma_line())
             || ((129..=136).contains(&irq) && self.bdma_line(irq - 129))
             || dma::IRQS
@@ -523,6 +537,9 @@ impl Stm32h743Bus {
                         .map(Target::Axi)
                         .ok_or(BusError::Unmapped { address });
                 }
+                if let Some(off) = eth::decode(address) {
+                    return Ok(Target::Eth(off));
+                }
                 signature::read(address, len as usize)
                     .map(Target::Signature)
                     .ok_or(BusError::Unmapped { address })?
@@ -564,6 +581,7 @@ impl Stm32h743Bus {
                 self.pwr.read(offset).unwrap()
             }
             Target::Flash => self.flash_if.read(offset).unwrap(),
+            Target::Eth(off) if self.eth.enabled() => self.read_eth(off, lanes),
             Target::Axi(r) => self.axi.read(r),
             Target::Dbg => self.dbg.read(offset).unwrap(),
             Target::Syscfg if self.rcc.syscfg_enabled() => syscfg::read(
@@ -666,6 +684,7 @@ impl Stm32h743Bus {
                 .flash_if
                 .write(offset, shifted, lanes)
                 .and_then(|_| self.check_limits()),
+            Target::Eth(off) if self.eth.enabled() => self.write_eth(off, shifted, lanes),
             Target::Axi(r) => {
                 self.axi.write(r, shifted, lanes);
                 Ok(())
@@ -685,12 +704,14 @@ impl Stm32h743Bus {
                     shifted,
                     lanes,
                 )
+                .inspect(|_| self.refresh_eth())
                 .and_then(|_| self.check_limits())
             }
             Target::Gpio(i) if self.rcc.gpio_enabled(i) => {
                 self.gpio[i].write(offset, shifted, lanes);
                 self.dirty_ports |= 1 << i;
                 if matches!(offset, gpio_reg::MODER | gpio_reg::AFRL | gpio_reg::AFRH) {
+                    self.refresh_eth();
                     self.reroute_ports();
                     for t in &mut self.tim {
                         t.sync(self.now);
@@ -794,6 +815,7 @@ impl Stm32h743Bus {
             t.set_clock(enabled, self.rcc.timer_divider(id.apb2()), self.now);
         }
         self.lines_dirty = true;
+        self.refresh_eth();
         self.bind_links();
         self.rebuild_routes();
         self.sample_ports();

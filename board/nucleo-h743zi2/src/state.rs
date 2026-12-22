@@ -7,7 +7,7 @@ use essiun_core::{
 use essiun_stm32h743::{state::Stm32h743State, system::Stm32h743System};
 
 const BOARD_ID: &str = "nucleo-h743zi2";
-const SCHEMA_VERSION: u32 = 9;
+const SCHEMA_VERSION: u32 = 10;
 
 #[derive(serde::Serialize, serde::Deserialize)]
 struct NucleoH743zi2State {
@@ -46,6 +46,9 @@ impl SaveState for NucleoH743zi2System {
             return Err(StateError::InvalidState("Nucleo HSE frequency".into()));
         }
         let system = Stm32h743System::from_state(state.soc)?;
+        if system.bus().ethernet_pads() != Some(crate::RMII) {
+            return Err(StateError::InvalidState("Nucleo RMII wiring".into()));
+        }
         let restored = Self {
             devices: state.devices,
             system,
