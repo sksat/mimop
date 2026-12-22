@@ -13,6 +13,7 @@ All crates in the workspace share one version and are released together.
 
 ### Added
 
+- The Cortex-M0+ MPU (PMSAv6, 8 regions per core) and unprivileged execution on RP2040, including faults on exception entry and return. Tock 2.3 runs its apps on Pico. Firmware that leaves the MPU off runs at the same speed. The saved-state schema of RP2040, Pico and XIAO RP2040 is now 3, so states saved by earlier builds are rejected.
 - `--gdb` on Nucleo-F411RE, F446RE, L476RG, G071RB, H743ZI2 and Blue Pill. GDB sees the board's register set (d0-d15 and fpscr on the FPU boards, basepri and faultmask on Armv7-M), RAM and flash, and the core and peripheral registers, including CPUID, the MPU, DWT and FPB. Breakpoints on an exception handler's first instruction fire, and a step that takes a pending exception stops at the handler entry. Hardware watchpoints are not offered; GDB's software watchpoints (`set can-use-hw-watchpoints 0`) work.
 - `--bmp` on Nucleo-H743ZI2: probe-rs and Hubris's humility attach to the H743 through the Black Magic Probe remote protocol (SW-DP, AHB-APs, the debug APB, ST and Cortex-M7 ROM tables, FPB rev 2). `--bmp-keep-alive` accepts one client after another, as humility reconnects for each command. humility needs a one-line patch to select SWD (README).
 - `--rtt` on Pico 2, XIAO RP2350, Nucleo-G071RB and Nucleo-H743ZI2, and the H743 scan covers SRAM1–4. Boards are chosen by `rtt_capability()`. Only up channels are read; down-channel input is not supported on any board.
@@ -109,6 +110,7 @@ All crates in the workspace share one version and are released together.
 
 ### Fixed
 
+- A jump into peripheral or device space (0x4000_0000–0x5FFF_FFFF, 0xA000_0000 and above) on RP2040 and STM32G071 now raises HardFault. Only 0xE000_0000 and above did before.
 - SPI chip selects on STM32F411, STM32F446, STM32G071, STM32L476 and STM32H743 treated a floating or analog-mode CS pin as low, so a device attached with a chip select stayed selected. All STM32 SoCs now resolve a chip select from output drive, then external input, then internal pull, and a floating pin counts as high (deselected), as a board pull-up would make it. STM32F103 already behaved this way.
 
 ## [0.1.0] - Unreleased

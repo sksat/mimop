@@ -756,23 +756,23 @@ those `kernel.semaphore` images are larger.
 |---|---|---|---|---|---|---|---|---|---|---|---|
 | FreeRTOS | pass | — | pass | — | pass | pass | pass | pass | pass | pass | — |
 | Zephyr | pass | pass | pass | pass | pass | pass | pass | pass | pass | pass | — |
-| Tock 2.3 | known failure | — | pass | — | — | pass | — | — | — | — | — |
+| Tock 2.3 | pass | — | pass | — | — | pass | — | — | — | — | — |
 | Hubris | — | — | — | — | — | — | — | — | pass | — | — |
 
-**pass** means the OS runs under the tested conditions (see Zephyr suite exceptions above and Hubris MMIO below), **known failure** means a pinned boot failure, and **—** means untested.
+**pass** means the OS runs under the tested conditions (see Zephyr suite exceptions above and Hubris MMIO below) and **—** means untested.
 
 ## Tock and Hubris
 
-Tock 2.3 runs four cases on Nucleo-F446RE and Pico 2. `console` checks
+Tock 2.3 runs four cases on Pico, Nucleo-F446RE and Pico 2. `console` checks
 startup output, `process_console` lists processes, and `leds` checks three
 consecutive LED intervals within 1% of 250 ms. The essiun-owned `mpu_probe`
 reads kernel RAM and expects an MPU fault report. The libtock-rs apps build
 with the committed `cli/tests/tock/libtock-rs.Cargo.lock` and `--locked`.
 
-Tock on Pico (RP2040) is a scope reduction. The kernel builds with the UART
-patch, but every case halts at the first MPU register access because the
-RP2040 model lacks the Cortex-M0+ PMSAv6 MPU. All four cases pin that halt
-as a known failure and flag an unexpected pass when MPU support lands.
+On Pico the kernel is built with a patch that moves its console to UART0,
+because USB CDC is not available. The Cortex-M0+ has no fault status or
+address registers, so `mpu_probe` checks the process fault and the kernel
+address in the saved R0 there.
 
 The Hubris H743 demo runs for 1,000,000,000 ticks with strict MMIO and
 without halting. The only operating-limit warning allowed is the misaligned
