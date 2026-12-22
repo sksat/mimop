@@ -421,7 +421,7 @@ firmware = "649a17eb665752ed"
 
 [workloads."stm32h743/freertos/run_until"]
 ticks = 2000000
-ir = 1168690
+ir = 1150261
 firmware = "44a0b39a400747ee"
 
 [workloads."stm32h743/hal_blinky/run_until"]

@@ -46,10 +46,11 @@ pub trait MainlineBus: BusAccessor<()> + PollBus {
         let offset = address.checked_sub(Self::SRAM_BASE)?;
         (offset < Self::SRAM_SIZE && bytes <= Self::SRAM_SIZE - offset).then_some(offset as usize)
     }
-    /// Bank and offset of a complete span for multiword transfers. A chip
-    /// with several SRAM banks overrides this together with `sram_bank_mut`.
+    /// Bank addressed by `sram_offset`.
+    const PRIMARY_SRAM_BANK: usize = 0;
+    /// Only the checked CPU view searches additional banks for a complete span.
     fn sram_span(address: u32, bytes: u32) -> Option<(usize, usize)> {
-        Self::sram_offset(address, bytes).map(|offset| (0, offset))
+        Self::sram_offset(address, bytes).map(|offset| (Self::PRIMARY_SRAM_BANK, offset))
     }
     /// Opt in only where every translated span is ordinary memory and aligned
     /// probes, reads and writes have no effects beyond little-endian byte access.

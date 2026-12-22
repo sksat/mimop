@@ -137,7 +137,12 @@ impl<'a, B: MainlineBus, const CHECK: bool, P: Copy + Into<AccessContext>>
             return None;
         }
         let len = 4 * count as u32;
-        let (bank, offset) = B::sram_span(addr, len)?;
+        let (bank, offset) = if CHECK {
+            B::sram_span(addr, len)?
+        } else {
+            // Bank dispatch costs every MPU-off transfer, even frames in primary SRAM.
+            (B::PRIMARY_SRAM_BANK, B::sram_offset(addr, len)?)
+        };
         let end = addr.checked_add(len)?;
         // Exclude overlays even if an SRAM alias maps to the same bytes.
         if (addr < 0xe004_0000 && end > 0xe000_0000)

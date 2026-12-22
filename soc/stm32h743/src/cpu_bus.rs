@@ -41,5 +41,10 @@ mod tests {
         let mut cpu = CpuBus::new(&mut bus, &mut scs, true);
         sram::check(&mut cpu, m::DTCM_BASE, 128 * 1024);
         sram::check(&mut cpu, m::AXI_SRAM_BASE, 512 * 1024);
+        use essiun_core::bus::BusAccessor;
+        use essiun_stm32_mainline::cpu_bus::CpuView;
+        let mut cpu = CpuView::<_, false, _>::new(&mut bus, &mut scs, true);
+        assert!(!cpu.write_words_fast(&(), m::AXI_SRAM_BASE, &[1, 2]));
+        assert!(cpu.write_words_fast(&(), m::DTCM_BASE, &[1, 2]));
     }
 }
