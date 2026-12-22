@@ -243,3 +243,57 @@ fn lenient_retry_respects_mpu() {
         );
     }
 }
+
+#[test]
+fn unstack_return_priority() {
+    for (nested, hfnmiena) in [(true, false), (true, true), (false, false)] {
+        let mut s = checked_guest(&[0x6801]);
+        for offset in [8, 12] {
+            s.bus_mut()
+                .load_flash(offset, &(CODE + 0x201).to_le_bytes());
+        }
+        s.bus_mut().load_flash(0x300, &[0, 0xbf, 0x70, 0x47]);
+        s.cpu_write32(CFSR - 4, 0).unwrap();
+        region(&mut s, 1, RAM, 9);
+        assert!(s.step_one());
+        assert_eq!(s.cpu().exception_number, 3);
+        s.cpu_write32(CFSR, 0x82).unwrap();
+        s.cpu_write32(CFSR + 4, 1 << 30).unwrap();
+        s.cpu_write32(CFSR - 4, 1 << 16).unwrap();
+        if nested {
+            s.cpu_write32(0xe000_ed04, 1 << 31).unwrap();
+        }
+        assert!(s.step_one());
+        assert_eq!(s.cpu().exception_number, if nested { 2 } else { 3 });
+        assert_eq!(s.cpu().pc(), CODE + 0x202);
+        let sp = s.cpu().sp();
+        region(&mut s, 1, sp, 9);
+        s.cpu_write32(CTRL, if hfnmiena { 7 } else { 5 }).unwrap();
+
+        let mut batch = program(&[]);
+        batch.restore_state(&s.save_state().unwrap()).unwrap();
+        batch.run_until(Tick(s.current_tick().0 + 1));
+        assert_eq!(s.step_one(), !hfnmiena, "{:?}", s.halt_reason());
+        assert!(s.save_state().unwrap() == batch.save_state().unwrap());
+        // DDI 0403E B1.5.8: only the still-active HardFault can exempt PopStack.
+        if nested && !hfnmiena {
+            assert_eq!(s.cpu().exception_number, 3);
+            assert_eq!(s.cpu().sp(), sp + 32);
+            assert_eq!(s.cpu_read32(CFSR), Ok(0));
+        } else {
+            assert_eq!(s.cpu().sp(), sp);
+            assert_eq!(s.cpu_read32(CFSR), Ok(1 << 3));
+            if nested {
+                assert_eq!(s.cpu_read32(CFSR + 4), Ok(1 << 30));
+                assert!(
+                    s.halt_reason()
+                        .unwrap()
+                        .contains("lockup: unstacking fault")
+                );
+            } else {
+                assert_eq!(s.cpu().exception_number, 4);
+                assert_eq!(s.cpu_read32(CFSR + 4), Ok(0));
+            }
+        }
+    }
+}
