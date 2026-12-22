@@ -255,6 +255,7 @@ impl Eth {
         let start = self.tx.start;
         // RM0433 §58.5.8 p.2843. MAC loopback still drives the PHY. A mismatch loses
         // the frame on the medium without preventing DMA completion.
+        // Every transmission starts in full duplex: reg::check halts on TE without DM.
         let external = self.tx.connected
             && self.clocks.tx
             && !phy.isolated(t)
