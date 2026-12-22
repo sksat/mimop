@@ -890,3 +890,21 @@ fn descriptor_writeback_fault_keeps_ownership() {
     a.ram = mem.0;
     assert_eq!(a.word(TX + 12), 0xb0000000);
 }
+
+#[test]
+fn rx_tail_cannot_retract_the_descriptor_already_acquired() {
+    let mut a = Rig::new();
+    a.w(MACCR, MAC);
+    a.w(MACPFR, 1);
+    for i in 0..4 {
+        a.ready(i);
+    }
+    a.rx(4, RX + 48, 64);
+    for i in 0..9 {
+        let slot = i % 4;
+        a.incoming(vec![0; 60]);
+        assert_eq!(a.word(RX + 16 * slot + 12) >> 31, 0);
+        a.ready(slot);
+        a.w(DMACRXDTPR, RX + 16 * ((slot + 1) % 4));
+    }
+}

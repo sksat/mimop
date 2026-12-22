@@ -176,7 +176,7 @@ impl Eth {
                 }
             }
             DMACTXDTPR | DMACTXCR if off == DMACTXDTPR || old & 1 == 0 && v & 1 != 0 => {
-                self.poll(Tx);
+                self.poll(Tx, m, false);
                 self.fetch(now, m)?;
             }
             MACCR => self.fetch(now, m)?,
@@ -185,7 +185,7 @@ impl Eth {
                     self.signal(256);
                 }
                 if off == DMACRXDTPR || v & 1 != 0 && old & 1 == 0 {
-                    self.poll(Rx);
+                    self.poll(Rx, m, off == DMACRXDTPR && self.r[DMACRXCR] & 1 != 0);
                     self.drain(now, m);
                 }
                 self.flush_rx();

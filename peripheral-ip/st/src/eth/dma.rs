@@ -100,18 +100,30 @@ impl Eth {
         16 + 4 * (self.r[DMACCR] >> 18)
     }
 
-    pub(super) fn poll(&mut self, d: Direction) {
+    pub(super) fn poll(&mut self, d: Direction, m: &mut impl Memory, running: bool) {
         let (base, tail, len, cur) = d.registers();
         let stride = self.stride();
         let count = (self.r[len] & 1023) + 1;
         let distance = self.r[tail].wrapping_sub(self.r[base]);
         let pos = self.r[cur].wrapping_sub(self.r[base]) / stride;
         // Only an in-ring descriptor can delimit a shorter burst. Embassy also uses stack addresses.
-        let left = if distance.is_multiple_of(stride) && distance / stride < count {
+        let mut left = if distance.is_multiple_of(stride) && distance / stride < count {
             (distance / stride + count - pos % count) % count
         } else {
             count
         };
+        // RM0433 §58.4.1 p.2788, steps 3 and 10. Rx already holds the
+        // next owned descriptor while waiting for a packet. A new tail at
+        // that slot therefore delimits the next lap, not an empty ring.
+        if left == 0
+            && matches!(d, Rx)
+            && running
+            && !self.rings[1].suspended
+            && self.rings[1].left != 0
+            && self.descriptor(Rx, m).is_some()
+        {
+            left = count;
+        }
         self.rings[d as usize].left = left;
         self.rings[d as usize].suspended = left == 0 && matches!(d, Rx);
     }
