@@ -21,6 +21,14 @@ pub fn execution_priority<C: MainlineChip>(cpu: &CpuState<C::Profile>, scs: &Scs
     execution_priority_with(cpu, scs, true)
 }
 
+/// Only FAULTMASK and the two fixed-priority handlers can lower priority below zero.
+#[inline]
+pub fn negative_priority<C: MainlineChip>(cpu: &CpuState<C::Profile>, scs: &Scs<C>) -> bool {
+    let negative = cpu.faultmask || scs.active(2) || scs.active(3);
+    debug_assert_eq!(negative, execution_priority(cpu, scs) < 0);
+    negative
+}
+
 fn execution_priority_with<C: MainlineChip>(
     cpu: &CpuState<C::Profile>,
     scs: &Scs<C>,
@@ -221,7 +229,7 @@ pub fn return_from<C: MainlineChip, B: MainlineBus<Chip = C>>(
     let result = if scs.mpu_enabled() {
         // DDI 0403E B1.5.8 PopStack samples the return context.
         let privileged = value & 8 == 0 || cpu.control() & 1 == 0;
-        let negative = execution_priority(cpu, scs) < 0;
+        let negative = negative_priority(cpu, scs);
         let context = AccessContext::fixed(privileged, negative);
         let mut wrapper = CpuView::<_, true, _>::new(bus, scs, context);
         exception_return(cpu, &mut wrapper, &(), &mut lazy, value, stkalign)

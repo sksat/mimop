@@ -154,7 +154,7 @@ impl Stm32h743System {
         Ok(())
     }
     fn negative_priority(&self) -> bool {
-        essiun_stm32_mainline::exception::execution_priority(&self.cpu, &self.scs) < 0
+        essiun_stm32_mainline::exception::negative_priority(&self.cpu, &self.scs)
     }
     fn access_context<const CHECK: bool>(&self) -> AccessContext {
         AccessContext {

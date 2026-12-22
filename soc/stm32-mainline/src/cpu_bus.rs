@@ -28,7 +28,7 @@ impl AccessContext {
         Self {
             mode: cpu.mode(),
             control: cpu.control(),
-            negative_priority: CHECK && crate::exception::execution_priority(cpu, scs) < 0,
+            negative_priority: CHECK && crate::exception::negative_priority(cpu, scs),
         }
     }
 

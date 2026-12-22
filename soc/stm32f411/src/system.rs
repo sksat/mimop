@@ -231,10 +231,15 @@ impl<C: F4Chip> Stm32f4System<C> {
     /// Execute one instruction and service due serial events.
     pub fn step_one(&mut self) -> bool {
         if self.scs.mpu_enabled() {
-            self.execute::<true>()
+            self.execute_checked()
         } else {
             self.execute::<false>()
         }
+    }
+    // Keep the checked executor out of the normal step.
+    #[inline(never)]
+    fn execute_checked(&mut self) -> bool {
+        self.execute::<true>()
     }
     fn execute<const CHECK: bool>(&mut self) -> bool {
         if self.halt.is_some() {
