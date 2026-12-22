@@ -10,6 +10,7 @@ mod lifecycle;
 mod power;
 use crate::sleep::PowerState;
 mod mainline;
+mod signature;
 mod spi_i2c;
 mod timers;
 use crate::{
@@ -61,6 +62,7 @@ enum Target {
     Flash,
     Dbg,
     Axi(crate::axi::Register),
+    Signature(&'static [u8]),
     Syscfg,
     Exti,
     Tim(TimId),
@@ -206,7 +208,9 @@ impl Stm32h743Bus {
 
     /// Side-effect-free bulk access for host memory scans.
     pub fn memory_slice(&self, addr: u32, len: usize) -> Option<&[u8]> {
-        let (i, offset) = m::window(addr, u32::try_from(len).ok()?)?;
+        let Some((i, offset)) = m::window(addr, u32::try_from(len).ok()?) else {
+            return signature::read(addr, len);
+        };
         Some(&self.memory[i][offset..offset + len])
     }
 
@@ -506,6 +510,12 @@ impl Stm32h743Bus {
                 {
                     return Ok(Target::I2c(id));
                 }
+                if let Some(id) = UsartId::ALL
+                    .into_iter()
+                    .find(|id| id.base() == base && offset <= usart::reg::PRESC)
+                {
+                    return Ok(Target::Usart(id));
+                }
                 // The AXI GPV is touched only during boot; testing it last keeps
                 // the peripheral decode chain of hot MMIO (I2C, SPI) as before.
                 if address >> 20 == 0x510 {
@@ -513,11 +523,9 @@ impl Stm32h743Bus {
                         .map(Target::Axi)
                         .ok_or(BusError::Unmapped { address });
                 }
-                let id = UsartId::ALL
-                    .into_iter()
-                    .find(|id| id.base() == base && offset <= usart::reg::PRESC)
-                    .ok_or(BusError::Unmapped { address })?;
-                Target::Usart(id)
+                signature::read(address, len as usize)
+                    .map(Target::Signature)
+                    .ok_or(BusError::Unmapped { address })?
             }
         })
     }
@@ -527,6 +535,7 @@ impl Stm32h743Bus {
         let (n, lanes) = access_lanes(address, width);
         let offset = address & 0x3fc;
         let word = match t {
+            Target::Signature(bytes) => return Ok(read_bytes(bytes, 0, n)),
             Target::Memory(i, index) => return Ok(read_bytes(&self.memory[i], index, n)),
             Target::Exti => {
                 self.sample_ports();
@@ -602,6 +611,7 @@ impl Stm32h743Bus {
                 }
                 Ok(())
             }
+            Target::Signature(_) => return Err(BusError::Unmapped { address }),
             Target::Memory(0, _) => Err("FLASH memory programming"),
             Target::Memory(i, index) => {
                 self.memory[i][index..index + n].copy_from_slice(&value.to_le_bytes()[..n]);
@@ -842,9 +852,14 @@ impl BusAccessor<()> for Stm32h743Bus {
         _: &(),
         address: u32,
         width: AccessWidth,
-        _: BusAccessKind,
+        kind: BusAccessKind,
     ) -> Result<(), BusError> {
-        self.check(address, width).map(|_| ())
+        match self.check(address, width)? {
+            Target::Signature(_) if kind == BusAccessKind::Write => {
+                Err(BusError::Unmapped { address })
+            }
+            _ => Ok(()),
+        }
     }
 }
 
