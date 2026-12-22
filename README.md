@@ -716,11 +716,13 @@ Results of the full matrix (6 samples: hello_world, blinky with the LED pin
 checked, synchronization, philosophers, echo_bot, minimal; 22 ztest
 suites from `tests/kernel`, `tests/arch/arm` and `tests/drivers`). "Known
 failure" entries must fail with the documented signature; a fix that makes
-one pass fails the test until the entry is removed.
+one pass fails the test until the entry is removed. `pico` also runs
+`arm_thread_swap` and `mem_protect/protection` with `CONFIG_ARM_MPU=y`,
+which Zephyr leaves off on RP2040 by default.
 
 | Board (`--board`) | Zephyr board | Samples | ztest suites passing | Known failure | Not applicable |
 |---|---|---|---|---|---|
-| `pico` | `rpi_pico` | 6/6 | 20 | `gpio_api_1pin` (interrupt callback counts) | `fpu_sharing` (no FPU) |
+| `pico` | `rpi_pico` | 6/6 | 20, and 2 with the MPU on | `gpio_api_1pin` (interrupt callback counts) | `fpu_sharing` (no FPU) |
 | `xiao-rp2040` | `xiao_rp2040` | 6/6 | 20 | `gpio_api_1pin` (interrupt callback counts) | `fpu_sharing` (no FPU) |
 | `pico2` | `rpi_pico2/rp2350a/m33` | 6/6 | 21 | `gpio_api_1pin` (interrupt callback counts) | |
 | `xiao-rp2350` | `xiao_rp2350/rp2350a/m33` | 6/6 | 21 | `gpio_api_1pin` (interrupt callback counts) | |
