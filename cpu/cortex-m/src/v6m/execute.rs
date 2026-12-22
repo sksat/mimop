@@ -3,6 +3,7 @@ use essiun_core::bus::BusAccessor;
 use super::V6mProfile;
 use super::decode::{self, DecodedInsn};
 use super::exc_return;
+use super::pmsav6::default_map_xn;
 use super::state::CpuState;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -157,6 +158,16 @@ pub fn execute_one<P: V6mProfile, Ctx, B: BusAccessor<Ctx>>(
     execute_decoded(state, bus, ctx, &insn, width)
 }
 
+/// Peripheral, Device and System are execute-never without an MPU too (DDI 0419E Table B3-1).
+#[cold]
+#[inline(never)]
+fn check_default_map(pc: u32) -> Result<(), CpuError> {
+    if default_map_xn(pc) {
+        return Err(CpuError::ExecuteNever { address: pc });
+    }
+    Ok(())
+}
+
 /// Fetch and decode the instruction at the current PC.
 /// Returns the decoded instruction and its width in bytes.
 pub fn fetch_decode<P: V6mProfile, Ctx, B: BusAccessor<Ctx>>(
@@ -164,8 +175,9 @@ pub fn fetch_decode<P: V6mProfile, Ctx, B: BusAccessor<Ctx>>(
     bus: &mut B,
     ctx: &Ctx,
 ) -> Result<(DecodedInsn, u32), CpuError> {
-    if state.pc >= 0xE000_0000 {
-        return Err(CpuError::ExecuteNever { address: state.pc });
+    // Code and SRAM, where nearly every fetch lands, need only this compare.
+    if state.pc >= 0x4000_0000 {
+        check_default_map(state.pc)?;
     }
     let hw1 = bus.read16(ctx, state.pc)?;
     let hw2 = if decode::is_32bit_prefix(hw1) {
@@ -1055,6 +1067,38 @@ mod protection_tests {
     use super::*;
     use essiun_core::bus::BusError;
     type Cpu = CpuState<crate::v6m::CortexM0Plus>;
+
+    // DDI 0419E Table B3-1.
+    #[test]
+    fn default_map_execute_never() {
+        for (base, xn) in [
+            (0x0000_0000, false),
+            (0x2000_0000, false),
+            (0x4000_0000, true),
+            (0x5fff_ff00, true),
+            (0x6000_0000, false),
+            (0x9fff_ff00, false),
+            (0xa000_0000, true),
+            (0xdfff_ff00, true),
+            (0xe000_0000, true),
+        ] {
+            let mut bus = essiun_core::bus::MockBus::new(base, 256);
+            bus.load(base, &[0, 0xbf]);
+            let cpu = Cpu {
+                reg: crate::v6m::Registers {
+                    pc: base,
+                    ..Default::default()
+                },
+                ..Default::default()
+            };
+            let result = fetch_decode(&cpu, &mut bus, &());
+            assert_eq!(
+                matches!(result, Err(CpuError::ExecuteNever { address }) if address == base),
+                xn,
+                "{base:#x}: {result:?}"
+            );
+        }
+    }
 
     #[test]
     fn special_register_privilege() {

@@ -446,3 +446,21 @@ fn disabled_mpu_is_programmed_under_both_mmio_policies() {
         }
     }
 }
+
+// DDI 0419E Table B3-1: Peripheral, Device and System are XN without an MPU too.
+#[test]
+fn default_map_forbids_peripheral_fetches() {
+    for unprivileged in [false, true] {
+        for pc in [0x4005_4000, 0x5010_0000, 0xd000_0058, 0xe000_e010] {
+            let mut s = program(&[]);
+            s.core0.cpu.pc = pc;
+            s.core0.cpu.control = unprivileged as u8;
+            s.refresh_protection();
+            s.periph.sio.write(1, 0x54, 0xbf00_bf00);
+            s.run_until(Tick(1));
+            assert_eq!(s.core0.cpu.ipsr, 3, "{pc:#x} {unprivileged}");
+            assert_eq!(s.bus.sram().read32(SP - 8), Some(pc));
+            assert_eq!(s.periph.sio.read(0, 0x50) & 1, 1, "fetch popped the FIFO");
+        }
+    }
+}

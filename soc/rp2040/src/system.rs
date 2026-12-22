@@ -8882,21 +8882,22 @@ mod tests {
     }
 
     #[test]
-    fn mmio_fetch_miss_ends_fused_batch() {
+    fn denied_mmio_fetch_ends_fused_batch() {
         let mut sys = Rp2040System::new();
         sys.periph.sio.fifo.drain_rx(0); // Consume the ROM's power-on ready zero.
         load_instructions(&mut sys, 0x2000_0000, &[0xE7FE]);
         sys.step_one(); // Settle the initial GPIO state before the batch.
-        sys.periph.sio.write(1, 0x054, 0xBF00_BF00); // CPU0 FIFO_RD fetches NOP.
+        sys.periph.sio.write(1, 0x054, 0xBF00_BF00);
         sys.core0.cpu.pc = 0xD000_0058;
 
         let end = Tick(sys.current_tick.0 + 2);
         assert!(
             sys.run_single_quiet::<0, false, false, false>(end),
-            "MMIO fetch must take the full tick tail"
+            "a denied fetch must take the full tick tail"
         );
         assert_eq!(sys.current_tick.0, end.0 - 1);
-        assert_eq!(sys.periph.sio.read(0, 0x050) & 1, 0); // FIFO word was popped.
+        assert_eq!(sys.core0.cpu.ipsr, 3);
+        assert_eq!(sys.periph.sio.read(0, 0x050) & 1, 1); // The FIFO word is still there.
     }
 
     fn load_instructions(sys: &mut Rp2040System, pc: u32, instructions: &[u16]) {
