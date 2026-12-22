@@ -1,2 +1,4 @@
 //! Mainline name of the shared PMSA model.
-pub use crate::pmsa::*;
+use crate::pmsa::V7;
+pub use crate::pmsa::{Access, default_map_xn};
+pub type Pmsa<const N: usize> = crate::pmsa::Pmsa<N, V7>;

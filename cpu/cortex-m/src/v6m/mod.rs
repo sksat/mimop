@@ -11,6 +11,7 @@ pub mod exception;
 pub mod execute;
 pub mod fault;
 pub mod nvic;
+pub mod pmsav6;
 pub mod scs;
 pub mod state;
 pub mod systick;

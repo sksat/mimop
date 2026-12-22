@@ -1,4 +1,4 @@
-//! ARMv7-M unified MPU (DDI 0403E B3.5, PM0253 §4.6).
+//! Unified MPU (DDI 0403E and DDI 0419E B3.5).
 use core::sync::atomic::{AtomicU64, Ordering};
 use serde::{Deserialize, Serialize};
 
@@ -15,7 +15,40 @@ struct Region {
     attr: u32,
 }
 
-const ATTR: u32 = 0x173f_ff3f;
+mod sealed {
+    pub trait Sealed {}
+}
+
+pub trait Arch: sealed::Sealed + Copy {
+    const BASE: u32;
+    const ATTR: u32;
+    const MIN_SIZE: u64;
+    const ALIASES: bool;
+    const CHECK_ALIGNMENT: bool;
+}
+
+#[derive(Clone, Copy)]
+pub struct V7;
+#[derive(Clone, Copy)]
+pub struct V6;
+impl sealed::Sealed for V7 {}
+impl sealed::Sealed for V6 {}
+impl Arch for V7 {
+    const BASE: u32 = !31;
+    const ATTR: u32 = 0x173f_ff3f;
+    const MIN_SIZE: u64 = 32;
+    const ALIASES: bool = true;
+    const CHECK_ALIGNMENT: bool = true;
+}
+impl Arch for V6 {
+    const BASE: u32 = !255;
+    const ATTR: u32 = 0x1707_ff3f;
+    const MIN_SIZE: u64 = 256;
+    const ALIASES: bool = false;
+    // DDI 0419E B3.5.1 compares only address<31:lsbit>.
+    const CHECK_ALIGNMENT: bool = false;
+}
+
 impl Region {
     fn size(self) -> u64 {
         2u64 << ((self.attr >> 1) & 31)
@@ -33,9 +66,13 @@ impl Region {
             ),
         )
     }
-    fn validate(self) -> Result<(), &'static str> {
-        if self.size() < 32 {
-            return Err("unsupported MPU SIZE below 32 bytes");
+    fn validate<A: Arch>(self) -> Result<(), &'static str> {
+        if self.size() < A::MIN_SIZE {
+            return Err(if A::MIN_SIZE == 32 {
+                "unsupported MPU SIZE below 32 bytes"
+            } else {
+                "unsupported MPU SIZE below 256 bytes"
+            });
         }
         if self.attr >> 24 & 7 == 4 {
             return Err("unsupported MPU AP=100");
@@ -143,7 +180,7 @@ impl<const N: usize> Registers<N> {
         let r = self.regions[i];
         (self.enabled() && r.attr & 1 != 0 && r.misaligned()).then(|| r.alignment_violation(i))
     }
-    fn validate_with(
+    fn validate_with<A: Arch>(
         &self,
         mut enabled_region: impl FnMut(usize, Region),
     ) -> Result<(), &'static str> {
@@ -154,11 +191,11 @@ impl<const N: usize> Registers<N> {
             return Err("unsupported MPU CTRL (HFNMIENA requires ENABLE)");
         }
         for (i, r) in self.regions.into_iter().enumerate() {
-            if r.base & 31 != 0 || r.attr & !ATTR != 0 {
+            if r.base & !A::BASE != 0 || r.attr & !A::ATTR != 0 {
                 return Err("invalid MPU reserved bits");
             }
             if self.enabled() && r.attr & 1 != 0 {
-                r.validate()?;
+                r.validate::<A>()?;
                 enabled_region(i, r);
             }
         }
@@ -167,7 +204,7 @@ impl<const N: usize> Registers<N> {
 }
 /// Register offsets are relative to MPU_TYPE. Attribute memory types are
 /// retained for readback, with coherent memory independent of cache policy.
-#[derive(Clone, Debug, Serialize, Deserialize)]
+#[derive(Clone, Serialize, Deserialize)]
 #[serde(
     transparent,
     bound(
@@ -175,21 +212,32 @@ impl<const N: usize> Registers<N> {
         deserialize = "Registers<N>: Deserialize<'de>"
     )
 )]
-pub struct Pmsa<const N: usize> {
+pub struct Pmsa<const N: usize, A: Arch = V7> {
+    #[serde(skip)]
+    arch: core::marker::PhantomData<A>,
     regs: Registers<N>,
     #[serde(skip)]
     permitted: Permissions,
 }
-impl<const N: usize> PartialEq for Pmsa<N> {
+impl<const N: usize, A: Arch> core::fmt::Debug for Pmsa<N, A> {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        f.debug_struct("Pmsa")
+            .field("regs", &self.regs)
+            .field("permitted", &self.permitted)
+            .finish()
+    }
+}
+impl<const N: usize, A: Arch> PartialEq for Pmsa<N, A> {
     fn eq(&self, other: &Self) -> bool {
         self.regs == other.regs
     }
 }
-impl<const N: usize> Eq for Pmsa<N> {}
-impl<const N: usize> Default for Pmsa<N> {
+impl<const N: usize, A: Arch> Eq for Pmsa<N, A> {}
+impl<const N: usize, A: Arch> Default for Pmsa<N, A> {
     fn default() -> Self {
         assert!((1..=16).contains(&N));
         Self {
+            arch: core::marker::PhantomData,
             regs: Registers {
                 ctrl: 0,
                 rnr: 0,
@@ -200,12 +248,15 @@ impl<const N: usize> Default for Pmsa<N> {
         }
     }
 }
-impl<const N: usize> Pmsa<N> {
+impl<const N: usize, A: Arch> Pmsa<N, A> {
     /// ENABLE is the cached decision for dispatch, independent of region contents.
     pub fn enabled(&self) -> bool {
         self.regs.enabled()
     }
     pub fn read(&self, offset: u32) -> u32 {
+        if !A::ALIASES && offset > 16 {
+            return 0;
+        }
         let r = self.regs.regions[self.regs.rnr as usize];
         match offset {
             0 => (N as u32) << 8,
@@ -234,10 +285,14 @@ impl<const N: usize> Pmsa<N> {
         offset: u32,
         value: u32,
     ) -> Result<Vec<(String, String)>, &'static str> {
+        if !A::ALIASES && offset > 16 {
+            return Ok(Vec::new());
+        }
         let mut next = self.regs.clone();
         let mut violations = Vec::new();
         let pending = next.pending_alignment;
-        if matches!(offset, 16 | 24 | 32 | 40)
+        if !A::CHECK_ALIGNMENT
+            || matches!(offset, 16 | 24 | 32 | 40)
             || (matches!(offset, 12 | 20 | 28 | 36)
                 && (value & 16 == 0 || value & 15 == self.regs.rnr))
         {
@@ -265,20 +320,24 @@ impl<const N: usize> Pmsa<N> {
                     .regions
                     .get_mut(next.rnr as usize)
                     .ok_or("unsupported MPU RBAR.REGION")?;
-                r.base = value & !31;
-                next.pending_alignment = self.enabled() && r.attr & 1 != 0 && r.misaligned();
+                r.base = value & A::BASE;
+                next.pending_alignment =
+                    A::CHECK_ALIGNMENT && self.enabled() && r.attr & 1 != 0 && r.misaligned();
                 false
             }
             16 | 24 | 32 | 40 => {
-                next.regions[self.regs.rnr as usize].attr = value & ATTR;
+                next.regions[self.regs.rnr as usize].attr = value & A::ATTR;
                 true
             }
             _ => false,
         };
         if commit {
-            next.validate_with(|i, r| {
+            next.validate_with::<A>(|i, r| {
                 // CTRL also validates every region, including the deferred one.
-                if !(pending && offset == 4 && i == self.regs.rnr as usize) && r.misaligned() {
+                if A::CHECK_ALIGNMENT
+                    && !(pending && offset == 4 && i == self.regs.rnr as usize)
+                    && r.misaligned()
+                {
                     violations.push(r.alignment_violation(i));
                 }
             })?;
@@ -288,7 +347,7 @@ impl<const N: usize> Pmsa<N> {
         Ok(violations)
     }
     pub fn validate(&self) -> Result<(), &'static str> {
-        self.regs.validate_with(|_, _| {})
+        self.regs.validate_with::<A>(|_, _| {})
     }
     #[inline]
     pub fn permits(
@@ -489,12 +548,52 @@ mod windows {
     proptest! {
         #[test]
         fn allowed_throughout_window(raw in any::<[(u32,u32);8]>(), address in any::<u32>(), background in any::<bool>()) {
-            check_window(raw,address,background);
+            check_window::<V7>(raw,address,background);
+        }
+        #[test]
+        fn v6_allowed_throughout_window(raw in any::<[(u32,u32);8]>(), address in any::<u32>(), background in any::<bool>()) {
+            check_window::<V6>(raw,address,background);
         }
     }
 
-    fn check_window(raw: [(u32, u32); 8], address: u32, background: bool) {
-        let mut m = Pmsa::<8>::default();
+    // DDI 0419E B3.5.1 ValidateAddress and B2.3 CheckPermission.
+    fn oracle<A: Arch>(m: &Pmsa<8, A>, a: u32, access: Access, privileged: bool) -> bool {
+        let fetch = access == Access::Execute;
+        if (0xe000_0000..0xe010_0000).contains(&a) {
+            return !fetch;
+        }
+        let mut hit = privileged && m.regs.ctrl & 4 != 0;
+        let mut ap = 3;
+        let mut xn = matches!(a >> 29, 2 | 5..=7);
+        for r in m.regs.regions {
+            if r.attr & 1 == 0 {
+                continue;
+            }
+            let lsbit = ((r.attr >> 1) & 31) + 1;
+            if lsbit < 32 && a >> lsbit != r.base >> lsbit {
+                continue;
+            }
+            let sub = (a >> (lsbit - 3)) & 7;
+            if lsbit >= 8 && r.attr & (1 << (8 + sub)) != 0 {
+                continue;
+            }
+            hit = true;
+            ap = (r.attr >> 24) & 7;
+            xn = r.attr & (1 << 28) != 0;
+        }
+        if !hit || (fetch && (xn || a >> 29 == 7)) {
+            return false;
+        }
+        match (privileged, access) {
+            (true, Access::Write) => matches!(ap, 1..=3),
+            (false, Access::Write) => ap == 3,
+            (true, _) => matches!(ap,1..=3|5..=7),
+            (false, _) => matches!(ap, 2 | 3 | 6 | 7),
+        }
+    }
+
+    fn check_window<A: Arch>(raw: [(u32, u32); 8], address: u32, background: bool) {
+        let mut m = Pmsa::<8, A>::default();
         m.regs.ctrl = if background { 5 } else { 1 };
         let mut edges = vec![
             0,
@@ -506,10 +605,10 @@ mod windows {
             LIMIT,
         ];
         for (r, (base, attr)) in m.regs.regions.iter_mut().zip(raw) {
-            r.base = base & !31;
-            r.attr = attr & ATTR;
-            if r.size() < 32 {
-                r.attr |= 8;
+            r.base = base & A::BASE;
+            r.attr = attr & A::ATTR;
+            if r.size() < A::MIN_SIZE {
+                r.attr |= (A::MIN_SIZE.trailing_zeros() - 1) << 1;
             }
             if r.attr >> 24 & 7 == 4 {
                 r.attr |= 1 << 24;
@@ -520,20 +619,15 @@ mod windows {
         }
         for p in [false, true] {
             for access in [Access::Read, Access::Write, Access::Execute] {
-                let allowed = |a| {
-                    if access == Access::Execute && a >= SYSTEM {
-                        return false;
-                    }
-                    if (SYSTEM..PPB_END).contains(&a) {
-                        return true;
-                    }
-                    match m.regs.regions.iter().rev().find(|r| r.hit(a)) {
-                        Some(r) => r.allows(access, p),
-                        None => {
-                            p && background && (access != Access::Execute || !default_map_xn(a))
-                        }
-                    }
-                };
+                let allowed = |a| oracle(&m, a, access, p);
+                assert_eq!(m.permits(address, 1, access, p, false), allowed(address));
+                for &edge in &edges {
+                    let a = edge.saturating_sub(1) as u32;
+                    assert_eq!(
+                        m.permits(a, 2, access, p, false),
+                        allowed(a) && a != u32::MAX && allowed(a + 1)
+                    );
+                }
                 let window = m.window(address, access, p);
                 assert_eq!(window.is_some(), allowed(address));
                 if let Some(w) = window {
@@ -554,4 +648,73 @@ mod windows {
             }
         }
     }
+}
+
+#[test]
+fn v6_registers_and_validation() {
+    let mut m = Pmsa::<8, V6>::default();
+    for (offset, value) in [(4, 2), (8, 8), (12, 24)] {
+        assert!(m.write(offset, value).is_err());
+    }
+    m.write(12, 0x11f7).unwrap();
+    assert_eq!(m.read(12), 0x1107);
+    m.write(16, u32::MAX).unwrap();
+    assert_eq!(m.read(16), 0x1707_ff3f);
+    for offset in (20..=40).step_by(4) {
+        m.write(offset, 0).unwrap();
+        assert_eq!(m.read(offset), 0);
+    }
+    assert_eq!(m.read(12), 0x1107);
+    assert_eq!(m.read(16), 0x1707_ff3f);
+    for attr in [13, 0x0400_000f] {
+        m.write(16, attr).unwrap();
+        assert!(m.write(4, 1).is_err());
+        assert!(!m.enabled());
+    }
+    m.write(16, 0x0300_0011).unwrap();
+    assert!(m.write(4, 1).unwrap().is_empty());
+    m.write(12, 0x11e0).unwrap();
+    assert!(!m.alignment_pending());
+    assert_eq!(m.take_pending_alignment(), None);
+    assert!(m.permits(0x1000, 512, Access::Write, false, false));
+    assert!(!m.permits(0x1000, 513, Access::Write, false, false));
+    assert!(m.write(16, 13).is_err());
+    m.regs.regions[0].base = 32;
+    assert!(m.validate().is_err());
+    m.regs.regions[0].base = 0;
+    m.regs.regions[0].attr = 1 << 19;
+    assert!(m.validate().is_err());
+}
+
+#[test]
+fn architecture_marker_is_not_register_state() {
+    use essiun_core::state::variant_bytes;
+    let v6 = Pmsa::<8, V6>::default();
+    let v7 = Pmsa::<8, V7>::default();
+    assert_eq!(
+        variant_bytes(&v6).unwrap(),
+        variant_bytes(&v7.regs).unwrap()
+    );
+    assert_eq!(
+        variant_bytes(&v7).unwrap(),
+        variant_bytes(&v7.regs).unwrap()
+    );
+    assert_eq!(format!("{v6:?}"), format!("{v7:?}"));
+}
+
+#[test]
+fn v6_subregion_and_priority_cache() {
+    let mut m = Pmsa::<8, V6>::default();
+    m.write(16, 0x0300_003f).unwrap();
+    m.write(4, 1).unwrap();
+    assert!(m.permits(32, 4, Access::Write, false, false));
+    m.write(12, 0x17).unwrap();
+    m.write(16, 0x0000_010f).unwrap();
+    assert!(m.permits(28, 4, Access::Write, false, false));
+    assert!(!m.permits(28, 8, Access::Write, false, false));
+    assert!(m.permits(32, 4, Access::Write, false, true));
+    m.write(4, 3).unwrap();
+    assert!(!m.permits(32, 4, Access::Write, false, true));
+    assert!(m.permits(SYSTEM, 4, Access::Read, false, false));
+    assert!(!m.permits(SYSTEM, 2, Access::Execute, true, false));
 }

@@ -36,9 +36,25 @@ pub fn classify(error: &CpuError) -> FaultClass {
         CpuError::UndefinedInstruction { .. }
         | CpuError::InvalidState
         | CpuError::ExecuteNever { .. }
+        | CpuError::BusError(
+            BusError::AccessViolation { .. } | BusError::PrivilegeViolation { .. },
+        )
         | CpuError::BusError(BusError::Alignment { .. }) => FaultClass::HardFault,
         _ => FaultClass::EmulatorStop,
     }
+}
+
+/// DDI 0419E B1.5.10 requires replay with the original base, even when PUSH
+/// already moved SP or LDM loaded its own base. Checked callers snapshot
+/// the registers for these transfers and restore them on a precise fault.
+pub fn is_multiword(insn: &DecodedInsn) -> bool {
+    matches!(
+        insn,
+        DecodedInsn::Ldm { .. }
+            | DecodedInsn::Stm { .. }
+            | DecodedInsn::Push { .. }
+            | DecodedInsn::Pop { .. }
+    )
 }
 
 /// ARM AddWithCarry: returns (result, carry_out, overflow).
@@ -83,6 +99,7 @@ fn read_special_reg<P: V6mProfile>(state: &CpuState<P>, sysm: u8) -> u32 {
         5 => state.xpsr() & 0x3F,
         6 => 0,
         7 => state.xpsr() & 0x3F,
+        8 | 9 | 16 if !privileged(state) => 0,
         8 => state.sp_main,    // MSP
         9 => state.sp_process, // PSP
         16 => {
@@ -113,7 +130,9 @@ fn write_special_reg<P: V6mProfile>(state: &mut CpuState<P>, sysm: u8, value: u3
         9 => state.sp_process = value & !0x3, // PSP (force word-aligned)
         16 => state.primask = value & 1 != 0, // PRIMASK
         20 => {
-            // CONTROL
+            if (state.control ^ value as u8) & 1 != 0 {
+                state.set_request(CpuState::<P>::PRIVILEGE_REQUEST);
+            }
             // In Handler mode, SPSEL writes are ignored
             if state.mode == super::ExecMode::Handler {
                 state.control = (state.control & 0x02) | (value as u8 & 0x01);
@@ -1028,5 +1047,54 @@ mod tests {
         let (mut state, mut bus) = setup(0x20000000, &[0xF3BF, 0x8F5F]); // DMB
         execute_one(&mut state, &mut bus, &()).unwrap();
         assert_eq!(state.pc, 0x20000004);
+    }
+}
+
+#[cfg(test)]
+mod protection_tests {
+    use super::*;
+    use essiun_core::bus::BusError;
+    type Cpu = CpuState<crate::v6m::CortexM0Plus>;
+
+    #[test]
+    fn special_register_privilege() {
+        let mut cpu = Cpu {
+            reg: crate::v6m::Registers {
+                sp_main: 256,
+                sp_process: 512,
+                primask: true,
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        write_special_reg(&mut cpu, 20, 2);
+        assert_eq!(cpu.take_requests(), 0);
+        write_special_reg(&mut cpu, 20, 3);
+        assert_eq!(cpu.take_requests(), Cpu::PRIVILEGE_REQUEST);
+        for (reg, value) in [(8, 256), (9, 512), (16, 1)] {
+            cpu.mode = crate::v6m::ExecMode::Thread;
+            assert_eq!(read_special_reg(&cpu, reg), 0);
+            assert_eq!(read_special_reg(&cpu, 20), 3);
+            cpu.mode = crate::v6m::ExecMode::Handler;
+            assert_eq!(read_special_reg(&cpu, reg), value);
+        }
+        write_special_reg(&mut cpu, 20, 0);
+        assert_eq!(cpu.take_requests(), Cpu::PRIVILEGE_REQUEST);
+    }
+
+    #[test]
+    fn precise_transfer_faults() {
+        for error in [
+            BusError::AccessViolation { address: 4 },
+            BusError::PrivilegeViolation { address: 4 },
+        ] {
+            assert_eq!(classify(&error.into()), FaultClass::HardFault);
+        }
+        for hw in [0xc803, 0xc003, 0xb403, 0xbc03, 0x2000] {
+            assert_eq!(
+                is_multiword(&decode::decode(hw, None).unwrap()),
+                hw != 0x2000
+            );
+        }
     }
 }

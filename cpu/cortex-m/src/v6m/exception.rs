@@ -5,7 +5,8 @@
 use essiun_core::bus::BusAccessor;
 
 use super::V6mProfile;
-use super::scs::{Exception, Scs};
+use super::pmsav6::Access;
+use super::scs::{Exception, MpuBank, Scs};
 use super::state::{CpuState, ExecMode};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -65,10 +66,35 @@ pub fn take_exception<P: V6mProfile, Ctx, B: BusAccessor<Ctx>, const N: usize>(
     state: &mut CpuState<P>,
     bus: &mut B,
     ctx: &Ctx,
-    scs: &mut Scs<N>,
+    scs: &mut Scs<N, impl MpuBank>,
     exception: Exception,
     return_address: u32,
 ) -> Result<(), ExceptionError> {
+    enter::<false, _, _, _, N, _>(state, bus, ctx, scs, exception, return_address).map(|_| ())
+}
+
+/// DDI 0419E B1.5.11. The returned exception includes any derived HardFault.
+/// Supply the underlying bus so vector reads always use the default map.
+pub fn take_exception_checked<P: V6mProfile, Ctx, B: BusAccessor<Ctx>, const N: usize>(
+    state: &mut CpuState<P>,
+    bus: &mut B,
+    ctx: &Ctx,
+    scs: &mut Scs<N, impl MpuBank>,
+    exception: Exception,
+    return_address: u32,
+) -> Result<Exception, ExceptionError> {
+    enter::<true, _, _, _, N, _>(state, bus, ctx, scs, exception, return_address)
+}
+
+#[inline]
+fn enter<const CHECK: bool, P: V6mProfile, Ctx, B: BusAccessor<Ctx>, const N: usize, M: MpuBank>(
+    state: &mut CpuState<P>,
+    bus: &mut B,
+    ctx: &Ctx,
+    scs: &mut Scs<N, M>,
+    exception: Exception,
+    return_address: u32,
+) -> Result<Exception, ExceptionError> {
     let old_sp = state.sp();
     let align = old_sp & 4 != 0;
     let frame_sp = exception_frame_sp(old_sp);
@@ -79,10 +105,13 @@ pub fn take_exception<P: V6mProfile, Ctx, B: BusAccessor<Ctx>, const N: usize>(
     } else {
         EXC_RETURN_THREAD_MSP
     };
-    let vector = bus.read32(
-        ctx,
-        scs.nvic.vtor().wrapping_add(exception.number() as u32 * 4),
-    )?;
+    // Only checked stacking can redirect the vector to a late-arriving HardFault.
+    let early_vector = if CHECK {
+        None
+    } else {
+        Some(read_vector(bus, ctx, scs, exception)?)
+    };
+    let mut denied = false;
     let frame = [
         state.r[0],
         state.r[1],
@@ -94,7 +123,20 @@ pub fn take_exception<P: V6mProfile, Ctx, B: BusAccessor<Ctx>, const N: usize>(
         state.xpsr() | (u32::from(align) << 9),
     ];
     for (i, value) in frame.into_iter().enumerate() {
-        bus.write32(ctx, frame_sp.wrapping_add(i as u32 * 4), value)?;
+        let address = frame_sp.wrapping_add(i as u32 * 4);
+        if CHECK
+            && M::PRESENT
+            && !scs.mpu().permits_word(
+                address,
+                Access::Write,
+                state.mode == ExecMode::Handler || state.control & 1 == 0,
+                scs.negative_priority(),
+            )
+        {
+            denied = true;
+            break;
+        }
+        bus.write32(ctx, address, value)?;
     }
     if state.mode == ExecMode::Handler || state.control & 2 == 0 {
         state.sp_main = frame_sp;
@@ -103,6 +145,49 @@ pub fn take_exception<P: V6mProfile, Ctx, B: BusAccessor<Ctx>, const N: usize>(
     }
     state.control &= !2;
     state.lr = exc_return;
+    let mut entered = exception;
+    if CHECK && denied {
+        if scs.negative_priority() {
+            return Err(ExceptionError::Lockup);
+        }
+        match exception {
+            Exception::Nmi => scs.scb.set_pending(Exception::HardFault),
+            Exception::HardFault => {}
+            original => {
+                match original {
+                    Exception::Irq(n) => scs.nvic.set_pending(n),
+                    _ => scs.scb.set_pending(original),
+                }
+                entered = Exception::HardFault;
+            }
+        }
+    }
+    let vector = match early_vector {
+        Some(vector) => vector,
+        None => read_vector(bus, ctx, scs, entered)?,
+    };
+    activate(state, scs, entered, vector)?;
+    Ok(entered)
+}
+
+fn read_vector<Ctx, B: BusAccessor<Ctx>, const N: usize>(
+    bus: &mut B,
+    ctx: &Ctx,
+    scs: &Scs<N, impl MpuBank>,
+    exception: Exception,
+) -> Result<u32, ExceptionError> {
+    Ok(bus.read32(
+        ctx,
+        scs.nvic.vtor().wrapping_add(exception.number() as u32 * 4),
+    )?)
+}
+
+fn activate<P: V6mProfile, const N: usize>(
+    state: &mut CpuState<P>,
+    scs: &mut Scs<N, impl MpuBank>,
+    exception: Exception,
+    vector: u32,
+) -> Result<(), ExceptionError> {
     state.pc = vector & !1;
     state.epsr_t = vector & 1 != 0;
     state.ipsr = exception.number();
@@ -135,11 +220,57 @@ pub fn return_exception<P: V6mProfile, Ctx, B: BusAccessor<Ctx>, const N: usize>
     state: &mut CpuState<P>,
     bus: &mut B,
     ctx: &Ctx,
-    scs: &mut Scs<N>,
+    scs: &mut Scs<N, impl MpuBank>,
     exc_return: u32,
 ) -> Result<bool, ExceptionError> {
+    Ok(
+        unstack::<false, _, _, _, N, _>(state, bus, ctx, scs, exc_return)?
+            == ReturnOutcome::Returned,
+    )
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ReturnOutcome {
+    NotExceptionReturn,
+    Returned,
+    TailChained(Exception),
+}
+
+/// DDI 0419E B1.5.8. A fault on PSP can enter HardFault without a new frame.
+pub fn return_exception_checked<P: V6mProfile, Ctx, B: BusAccessor<Ctx>, const N: usize>(
+    state: &mut CpuState<P>,
+    bus: &mut B,
+    ctx: &Ctx,
+    scs: &mut Scs<N, impl MpuBank>,
+    exc_return: u32,
+) -> Result<ReturnOutcome, ExceptionError> {
+    unstack::<true, _, _, _, N, _>(state, bus, ctx, scs, exc_return)
+}
+
+fn deactivate<const N: usize>(scs: &mut Scs<N, impl MpuBank>, active: Exception) {
+    match active {
+        Exception::Irq(irq) => scs.nvic.clear_active(irq),
+        _ => scs.scb.clear_active(active),
+    }
+}
+
+#[inline]
+fn unstack<
+    const CHECK: bool,
+    P: V6mProfile,
+    Ctx,
+    B: BusAccessor<Ctx>,
+    const N: usize,
+    M: MpuBank,
+>(
+    state: &mut CpuState<P>,
+    bus: &mut B,
+    ctx: &Ctx,
+    scs: &mut Scs<N, M>,
+    exc_return: u32,
+) -> Result<ReturnOutcome, ExceptionError> {
     if !is_exc_return(exc_return) || state.mode != ExecMode::Handler {
-        return Ok(false);
+        return Ok(ReturnOutcome::NotExceptionReturn);
     }
     if !matches!(
         exc_return,
@@ -149,33 +280,78 @@ pub fn return_exception<P: V6mProfile, Ctx, B: BusAccessor<Ctx>, const N: usize>
     }
     let psp = exc_return == EXC_RETURN_THREAD_PSP;
     let sp = if psp { state.sp_process } else { state.sp_main };
+    let handler = exc_return == EXC_RETURN_HANDLER_MSP;
+    let unprivileged = !handler && state.control & 1 != 0;
+    let valid_nesting = |scs: &Scs<N, M>| {
+        let count = scs.active_exception_count();
+        if handler { count > 1 } else { count == 1 }
+    };
+    let returning = Exception::from_number(state.ipsr);
+    let latch = scs.nvic.latch_dropped();
+    if CHECK {
+        if !valid_nesting(scs) {
+            return Err(ExceptionError::InvalidReturn);
+        }
+        let active = returning
+            .filter(|&e| scs.is_active(e))
+            .ok_or(ExceptionError::InvalidReturn)?;
+        deactivate(scs, active);
+    }
+
+    // Integrity failures must undo DeActivate, including the IRQ latch notification.
+    let rollback = |scs: &mut Scs<N, M>| {
+        if CHECK && let Some(active) = returning {
+            match active {
+                Exception::Irq(n) => {
+                    scs.nvic.set_active(n);
+                    if !latch {
+                        scs.nvic.clear_latch_dropped();
+                    }
+                }
+                e => scs.scb.set_active(e),
+            }
+        }
+    };
     let mut frame = [0; 8];
     for (i, word) in frame.iter_mut().enumerate() {
-        *word = bus.read32(ctx, sp.wrapping_add(i as u32 * 4))?;
+        let address = sp.wrapping_add(i as u32 * 4);
+        if CHECK
+            && M::PRESENT
+            && !scs.mpu().permits_word(
+                address,
+                Access::Read,
+                !unprivileged,
+                scs.negative_priority(),
+            )
+        {
+            if !psp {
+                return Err(ExceptionError::Lockup);
+            }
+            let vector = read_vector(bus, ctx, scs, Exception::HardFault)?;
+            state.lr = exc_return;
+            state.control &= !2;
+            activate(state, scs, Exception::HardFault, vector)?;
+            return Ok(ReturnOutcome::TailChained(Exception::HardFault));
+        }
+        *word = bus.read32(ctx, address).inspect_err(|_| rollback(scs))?;
     }
     let stacked_ipsr = (frame[7] & 0x3f) as u8;
-    if (exc_return == EXC_RETURN_HANDLER_MSP) != (stacked_ipsr != 0) {
+    let valid_frame = if handler {
+        stacked_ipsr != state.ipsr
+            && Exception::from_number(stacked_ipsr).is_some_and(|e| scs.is_active(e))
+    } else {
+        // DDI 0419E B1.5.8 discards the IPSR supplied by an unprivileged frame.
+        if stacked_ipsr != 0 && unprivileged {
+            frame[7] &= !0x3f;
+        }
+        stacked_ipsr == 0 || unprivileged
+    };
+    if !valid_frame || (!CHECK && !valid_nesting(scs)) {
+        rollback(scs);
         return Err(ExceptionError::InvalidReturn);
     }
-    let active_count = scs.active_exception_count();
-    if (exc_return == EXC_RETURN_HANDLER_MSP && active_count <= 1)
-        || (exc_return != EXC_RETURN_HANDLER_MSP && active_count != 1)
-    {
-        return Err(ExceptionError::InvalidReturn);
-    }
-    if exc_return == EXC_RETURN_HANDLER_MSP {
-        let Some(stacked_exception) = Exception::from_number(stacked_ipsr) else {
-            return Err(ExceptionError::InvalidReturn);
-        };
-        if stacked_ipsr == state.ipsr || !scs.is_active(stacked_exception) {
-            return Err(ExceptionError::InvalidReturn);
-        }
-    }
-    if let Some(active) = Exception::from_number(state.ipsr) {
-        match active {
-            Exception::Irq(irq) => scs.nvic.clear_active(irq),
-            _ => scs.scb.clear_active(active),
-        }
+    if !CHECK && let Some(active) = returning {
+        deactivate(scs, active);
     }
     state.r[0..4].copy_from_slice(&frame[0..4]);
     state.r[12] = frame[4];
@@ -188,13 +364,8 @@ pub fn return_exception<P: V6mProfile, Ctx, B: BusAccessor<Ctx>, const N: usize>
     } else {
         state.sp_main = next_sp;
     }
-    state.mode = if stacked_ipsr == 0 {
-        ExecMode::Thread
-    } else {
-        ExecMode::Handler
-    };
     state.control = (state.control & !2) | (u8::from(psp) << 1);
-    Ok(true)
+    Ok(ReturnOutcome::Returned)
 }
 
 /// Architectural EXC_RETURN values and pattern detection (ARMv6-M B1.5.8).
@@ -527,5 +698,202 @@ mod tests {
         assert_eq!(bus.read32(&(), state.sp_main + 28).unwrap() & 0x3f, 16);
         assert!(scs.nvic.is_active(0));
         assert!(scs.nvic.is_active(1));
+    }
+}
+
+#[cfg(test)]
+mod protected {
+    use super::super::{CortexM0Plus, pmsav6::Pmsa};
+    use super::*;
+    use essiun_core::bus::MockBus;
+    type Cpu = CpuState<CortexM0Plus>;
+    type System = Scs<26, Pmsa<8>>;
+    use Exception::*;
+
+    fn setup(control: u8, attr: u32, ctrl: u32) -> (Cpu, MockBus, System) {
+        let cpu = Cpu {
+            reg: crate::v6m::Registers {
+                control,
+                sp_main: 0x214,
+                sp_process: 0x214,
+                r: [42; 13],
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        let mut bus = MockBus::new(0, 0x400);
+        for e in [Nmi, HardFault, PendSv, Irq(1)] {
+            bus.write32(
+                &(),
+                u32::from(e.number()) * 4,
+                0x301 + u32::from(e.number()) * 2,
+            )
+            .unwrap();
+        }
+        let mut scs = System::new(1, 0);
+        scs.write_mpu(0xe000_ed9c, 0x100).unwrap();
+        scs.write_mpu(0xe000_eda0, attr).unwrap();
+        scs.write_mpu(0xe000_ed94, ctrl).unwrap();
+        (cpu, bus, scs)
+    }
+
+    #[test]
+    fn derived_entry_abandons_remaining_words() {
+        for (original, entered, pending) in [
+            (Nmi, Nmi, Some(HardFault)),
+            (HardFault, HardFault, None),
+            (PendSv, HardFault, Some(PendSv)),
+            (Irq(1), HardFault, Some(Irq(1))),
+        ] {
+            let (mut cpu, mut bus, mut scs) = setup(3, 0x0300_000f, 1);
+            if let Irq(n) = original {
+                scs.nvic.set_pending(n)
+            } else {
+                scs.scb.set_pending(original)
+            }
+            assert_eq!(
+                take_exception_checked(&mut cpu, &mut bus, &(), &mut scs, original, 0x100),
+                Ok(entered)
+            );
+            assert_eq!(
+                (cpu.sp_process, cpu.sp_main, cpu.lr),
+                (0x1f0, 0x214, EXC_RETURN_THREAD_PSP)
+            );
+            assert_eq!(cpu.pc, 0x300 + 2 * u32::from(entered.number()));
+            assert_eq!(cpu.ipsr, entered.number());
+            assert!(scs.is_active(entered));
+            assert_eq!(scs.active_exception_count(), 1);
+            assert_eq!(
+                scs.scb.pending(),
+                pending
+                    .filter(|e| !matches!(e, Irq(_)))
+                    .map_or(0, |e| 1 << e.number())
+            );
+            assert_eq!(
+                scs.nvic.pending(),
+                if pending == Some(Irq(1)) { 2 } else { 0 }
+            );
+            for i in 0..8 {
+                assert_eq!(
+                    bus.read32(&(), 0x1f0 + i * 4).unwrap(),
+                    if i < 4 { 42 } else { 0 }
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn preempted_priority_and_handler_privilege() {
+        for ctrl in [1, 3] {
+            let (mut cpu, mut bus, mut scs) = setup(1, 0, ctrl);
+            cpu.mode = ExecMode::Handler;
+            cpu.ipsr = 3;
+            scs.scb.set_active(HardFault);
+            let result = take_exception_checked(&mut cpu, &mut bus, &(), &mut scs, Nmi, 0);
+            assert_eq!(
+                result,
+                if ctrl == 3 {
+                    Err(ExceptionError::Lockup)
+                } else {
+                    Ok(Nmi)
+                }
+            );
+            assert_eq!((cpu.sp_main, cpu.lr), (0x1f0, EXC_RETURN_HANDLER_MSP));
+            if ctrl == 1 {
+                assert_eq!(
+                    return_exception_checked(
+                        &mut cpu,
+                        &mut bus,
+                        &(),
+                        &mut scs,
+                        EXC_RETURN_HANDLER_MSP
+                    ),
+                    Ok(ReturnOutcome::Returned)
+                );
+                assert_eq!(cpu.ipsr, 3);
+            }
+        }
+        let (mut cpu, mut bus, mut scs) = setup(1, 0, 5);
+        cpu.mode = ExecMode::Handler;
+        cpu.ipsr = 14;
+        scs.scb.set_active(PendSv);
+        take_exception_checked(&mut cpu, &mut bus, &(), &mut scs, Nmi, 0).unwrap();
+        assert!(!scs.scb.is_pending(HardFault));
+        assert_eq!(
+            return_exception_checked(&mut cpu, &mut bus, &(), &mut scs, EXC_RETURN_HANDLER_MSP),
+            Ok(ReturnOutcome::Returned)
+        );
+    }
+
+    #[test]
+    fn thread_permissions_on_both_stacks() {
+        for control in 0..4 {
+            let (mut cpu, mut bus, mut scs) = setup(control, 0, 5);
+            let entered =
+                take_exception_checked(&mut cpu, &mut bus, &(), &mut scs, PendSv, 0).unwrap();
+            assert_eq!(entered, if control & 1 == 0 { PendSv } else { HardFault });
+            let (mut cpu, mut bus, mut scs) = setup(control, 0x0300_000f, 0);
+            take_exception_checked(&mut cpu, &mut bus, &(), &mut scs, HardFault, 0).unwrap();
+            scs.write_mpu(0xe000_ed94, 5).unwrap();
+            let link = cpu.lr;
+            cpu.lr = 0;
+            let outcome = return_exception_checked(&mut cpu, &mut bus, &(), &mut scs, link);
+            match control {
+                1 => {
+                    assert_eq!(outcome, Err(ExceptionError::Lockup));
+                    assert!(!scs.is_active(HardFault));
+                }
+                3 => {
+                    assert_eq!(outcome, Ok(ReturnOutcome::TailChained(HardFault)));
+                    assert_eq!((cpu.lr, cpu.sp_process, cpu.sp_main), (link, 0x1f0, 0x214));
+                    assert_eq!(
+                        (cpu.mode, cpu.ipsr, cpu.control, cpu.pc),
+                        (ExecMode::Handler, 3, 1, 0x306)
+                    );
+                    assert!(scs.is_active(HardFault));
+                }
+                _ => {
+                    assert_eq!(outcome, Ok(ReturnOutcome::Returned));
+                    assert_eq!(cpu.sp(), 0x214);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn psp_fault_tail_chains_from_irq() {
+        let (mut cpu, mut bus, mut scs) = setup(2, 0x0300_000f, 0);
+        take_exception_checked(&mut cpu, &mut bus, &(), &mut scs, Irq(1), 0).unwrap();
+        scs.write_mpu(0xe000_ed94, 1).unwrap();
+        cpu.r[0] = 99;
+        assert_eq!(
+            return_exception_checked(&mut cpu, &mut bus, &(), &mut scs, EXC_RETURN_THREAD_PSP),
+            Ok(ReturnOutcome::TailChained(HardFault))
+        );
+        assert!(!scs.nvic.is_active(1));
+        assert!(scs.is_active(HardFault));
+        assert_eq!((cpu.sp_process, cpu.r[0]), (0x1f0, 99));
+    }
+
+    #[test]
+    fn stacked_ipsr_and_integrity_rollback() {
+        for control in 0..4 {
+            let (mut cpu, mut bus, mut scs) = setup(control, 0, 0);
+            take_exception_checked(&mut cpu, &mut bus, &(), &mut scs, Irq(1), 0).unwrap();
+            scs.nvic.clear_latch_dropped();
+            bus.write32(&(), 0x20c, 0x0100_020e).unwrap();
+            let before = cpu.reg.clone();
+            let link = cpu.lr;
+            let result = return_exception_checked(&mut cpu, &mut bus, &(), &mut scs, link);
+            if control & 1 != 0 {
+                assert_eq!(result, Ok(ReturnOutcome::Returned));
+                assert_eq!((cpu.ipsr, cpu.mode, cpu.sp()), (0, ExecMode::Thread, 0x214));
+            } else {
+                assert_eq!(result, Err(ExceptionError::InvalidReturn));
+                assert_eq!(cpu.reg, before);
+                assert!(scs.nvic.is_active(1));
+                assert!(!scs.nvic.latch_dropped());
+            }
+        }
     }
 }

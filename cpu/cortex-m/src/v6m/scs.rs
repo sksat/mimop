@@ -3,7 +3,46 @@
 //! reference period in processor ticks, and the SYST_CALIB register value.
 
 use super::nvic::Nvic;
+use super::pmsav6::{Access, Pmsa};
 use super::systick::{self, SysTick};
+
+const MPU_TYPE: u32 = 0xe000_ed90;
+
+/// Optional PMSAv6 register bank and exception stack access policy.
+pub trait MpuBank: Default + Clone {
+    const PRESENT: bool;
+    fn read(&self, offset: u32) -> u32;
+    fn write(&mut self, offset: u32, value: u32) -> Result<(), &'static str>;
+    fn permits_word(&self, address: u32, access: Access, privileged: bool, negative: bool) -> bool;
+}
+
+/// A unit struct preserves the postcard layout of cores without an MPU.
+#[derive(Default, Clone, Copy, Debug, serde::Serialize, serde::Deserialize)]
+pub struct NoMpu;
+impl MpuBank for NoMpu {
+    const PRESENT: bool = false;
+    fn read(&self, _: u32) -> u32 {
+        0
+    }
+    fn write(&mut self, _: u32, _: u32) -> Result<(), &'static str> {
+        Ok(())
+    }
+    fn permits_word(&self, _: u32, _: Access, _: bool, _: bool) -> bool {
+        true
+    }
+}
+impl<const R: usize> MpuBank for Pmsa<R> {
+    const PRESENT: bool = true;
+    fn read(&self, offset: u32) -> u32 {
+        self.read(offset)
+    }
+    fn write(&mut self, offset: u32, value: u32) -> Result<(), &'static str> {
+        self.write(offset, value).map(|_| ())
+    }
+    fn permits_word(&self, address: u32, access: Access, privileged: bool, negative: bool) -> bool {
+        self.permits(address, 4, access, privileged, negative)
+    }
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 /// ARMv6-M B1.5 exception identities used by arbitration and vector lookup.
@@ -117,7 +156,7 @@ impl Scb {
 
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 /// Per-core ARMv6-M PPB state; the SoC supplies the reference-clock period.
-pub struct Scs<const N: usize> {
+pub struct Scs<const N: usize, M: MpuBank = NoMpu> {
     /// External IRQ state (ARMv6-M B3.4.3).
     pub nvic: Nvic<N>,
     /// System exception state (ARMv6-M B3.4.2).
@@ -125,9 +164,38 @@ pub struct Scs<const N: usize> {
     /// Per-core SysTick state (ARMv6-M B3.3).
     pub systick: SysTick,
     calib: u32,
+    mpu: M,
 }
 
-impl<const N: usize> Scs<N> {
+impl<const N: usize, M: MpuBank> Scs<N, M> {
+    pub fn mpu(&self) -> &M {
+        &self.mpu
+    }
+
+    /// The SoC calls this only after ordinary PPB decode misses. Keeping MPU
+    /// decode off the common path preserves instruction counts for PPB traffic.
+    pub fn read_mpu(&self, addr: u32) -> Option<u32> {
+        let offset = addr.wrapping_sub(MPU_TYPE);
+        (M::PRESENT && offset <= 16 && offset & 3 == 0).then(|| self.mpu.read(offset))
+    }
+
+    /// As with [Self::read_mpu], call only when [Self::write] returns false.
+    pub fn write_mpu(&mut self, addr: u32, value: u32) -> Result<bool, &'static str> {
+        let offset = addr.wrapping_sub(MPU_TYPE);
+        if !M::PRESENT || offset > 16 || offset & 3 != 0 {
+            return Ok(false);
+        }
+        self.mpu.write(offset, value)?;
+        Ok(true)
+    }
+
+    #[inline]
+    pub fn negative_priority(&self) -> bool {
+        let negative = self.scb.active & ((1 << 2) | (1 << 3)) != 0;
+        debug_assert_eq!(negative, self.execution_priority(false) < 0);
+        negative
+    }
+
     /// Create per-core SCS with the SoC's external-reference period, in CPU ticks,
     /// and its SYST_CALIB register value (ARMv6-M B3.3).
     pub fn new(reference_ticks: u64, calib: u32) -> Self {
@@ -136,6 +204,7 @@ impl<const N: usize> Scs<N> {
             scb: Scb::default(),
             systick: SysTick::new(reference_ticks),
             calib,
+            mpu: M::default(),
         }
     }
 
@@ -533,4 +602,32 @@ mod tests {
         assert_eq!(scs.read(0xE000_E018, 2), Some(0));
         assert_eq!(scs.peek(0xE000_E010, 2).unwrap() & (1 << 16), 0);
     }
+}
+
+#[test]
+fn mpu_fallback_only() {
+    let mut bare = Scs::<26>::new(1, 0);
+    let mut scs = Scs::<26, super::pmsav6::Pmsa<8>>::new(1, 0);
+    for offset in 0..=40 {
+        let a = 0xe000_ed90 + offset;
+        let handled = offset <= 16 && offset % 4 == 0;
+        assert_eq!(bare.read_mpu(a), None);
+        assert_eq!(bare.write_mpu(a, 0), Ok(false));
+        assert_eq!(scs.read(a, 0), None);
+        assert!(!scs.write(a, 0, 0));
+        assert_eq!(scs.read_mpu(a).is_some(), handled);
+        assert_eq!(scs.write_mpu(a, 0), Ok(handled));
+    }
+    assert_eq!(scs.read_mpu(0xe000_ed90), Some(8 << 8));
+    assert!(scs.write_mpu(0xe000_ed98, 8).is_err());
+}
+
+#[test]
+fn no_mpu_preserves_postcard_layout() {
+    use essiun_core::state::variant_bytes;
+    let scs = Scs::<32>::new(8, 19_999);
+    assert_eq!(
+        variant_bytes(&scs).unwrap(),
+        variant_bytes(&(&scs.nvic, &scs.scb, &scs.systick, 19_999u32)).unwrap()
+    );
 }
