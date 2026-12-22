@@ -257,6 +257,13 @@ silicon yet (hardware-in-the-loop testing is planned).
   Use SRAM4 or backup SRAM for buffers. Other D3 requests halt.
   Software-requested MDMA can reach ITCM and DTCM. Hardware requests and
   mask-data writes halt.
+- The Ethernet MAC (ETH) works with the board's LAN8742A PHY over RMII.
+  Tests move frames with Hubris, embassy-net 0.8 and the stm32h7xx-hal
+  example. Buffers go in AXI SRAM, SRAM1–3 or backup SRAM. ITCM, DTCM and
+  SRAM4 cause a bus error, as on silicon. The cable starts unplugged. Rust code
+  plugs it and exchanges frames through `NucleoH743zi2System`; the CLI and
+  the web UI cannot do so yet.
+- USART1/2/3/6, UART4/5/7/8 and LPUART1 support RTS/CTS flow control.
 - SPI1–6 (H7 SPI with TSIZE, FIFO packets and frames of up to 32 bits) and
   I2C1–4 run as seven-bit masters with kernel clock selection, DMA and
   interrupts. Test and host code attach SPI/I2C device models
@@ -767,12 +774,13 @@ patch, but every case halts at the first MPU register access because the
 RP2040 model lacks the Cortex-M0+ PMSAv6 MPU. All four cases pin that halt
 as a known failure and flag an unexpected pass when MPU support lands.
 
-The Hubris H743 demo runs for 1,000,000,000 ticks without halting. MMIO is
-strict everywhere except `Ethernet_DMA`. ETH is unmodelled, so `task-net`
-waits for `DMAMR.SWR` to clear. The only operating-limit warning allowed
-is the misaligned MPU region base. Instruction coverage checks that no
-kernel fault handler or `force_fault` ran, the task start count matches
-the pinned value, and idle ran. A second run uses a scenario to check two
+The Hubris H743 demo runs for 1,000,000,000 ticks with strict MMIO and
+without halting. The only operating-limit warning allowed is the misaligned
+MPU region base. Instruction coverage checks that no kernel fault handler or
+`force_fault` ran, the task start count matches the pinned value, and every
+task ran. An in-process run connects an Ethernet peer: it reads the multicast
+of `task-udpbroadcast`, resolves neighbours in both directions and gets UDP
+echoes from `task-udpecho`, also after the cable was pulled and replugged. A second run uses a scenario to check two
 LD1 (PB0) edge intervals of 200,000,000 ticks each (±200,000 ticks).
 
 Initialize `third_party/tock`, `third_party/libtock-rs` and `third_party/hubris`
@@ -806,7 +814,7 @@ another and keeps running the firmware between them (until `--timeout`, if
 given). It runs until killed and prints no final summary.
 
 ```sh
-essiun run final.elf --board nucleo-h743zi2 --mmio lenient --bmp 2345 --bmp-keep-alive &
+essiun run final.elf --board nucleo-h743zi2 --bmp 2345 --bmp-keep-alive &
 humility -a build-demo-stm32h743-nucleo-image-default.zip -p 1d50:6018:127.0.0.1:2345 tasks
 ```
 

@@ -24,6 +24,8 @@ All crates in the workspace share one version and are released together.
 - STM32H743ZI rev V SoC (`essiun-stm32h743`) and Nucleo-H743ZI2 board (`essiun-nucleo-h743zi2`) with fractional PLL1–3, CPU clocks up to 480 MHz, GPIO A–K, EXTI interrupts and events, TIM1–8 and TIM12–17, eight USART/UART instances and USART3 virtual COM.
 - STM32H743 LPUART1 with selectable kernel clock and fractional baud rates. DMAMUX2 routes LPUART1 RX/TX to BDMA, which also supports D3 memory copies.
 - Software-requested STM32H743 MDMA transfers include TCM access, data packing, repeated blocks and linked lists.
+- STM32H743 Ethernet: the MAC, its DMA and MDIO, and the Nucleo-H743ZI2's LAN8742A PHY. Unmodified Hubris, embassy-net and stm32h7xx-hal drivers initialise it and exchange frames. `NucleoH743zi2System` gains `plug_ethernet`, `unplug_ethernet`, `push_ethernet_frame` and `take_ethernet_frames`; the cable starts unplugged. The CLI and the web UI have no Ethernet connection yet. The SoC and board state schemas move to version 10.
+- STM32H743 USART RTS/CTS flow control, and the readable unique ID, flash size and line ID. Hubris's H743 demo now runs with strict MMIO.
 - STM32H743 DMA1/2 memory copies, DMAMUX1 USART transfers, FMC startup registers and deterministic polling RNG. Nucleo tests cover ST SystemInit, CMSIS 6 cache operations, newlib double math and six more HAL examples.
 - Nucleo-H743ZI2 Embassy examples cover TIM2 at 64 and 480 MHz CPU clocks, EXTI, blocking and DMA virtual COM echo, and defmt over RTT. RCC_PLLCKSELR preserves the source and dividers of enabled PLLs.
 - A Nucleo-H743ZI2 HAL example enables both caches before switching to 480 MHz.

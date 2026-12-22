@@ -203,7 +203,7 @@ strict の bus 型 (RP2040 / RP2350 の `SystemBus`、STM32F411 の `CpuBus`)、
 
 lenient への入口は、strict の実行が `BusError::Unmapped` で失敗したときに通る既存の out-of-line の error 処理 (RP2040 の `handle_cpu_error`、RP2350 の `handle_core_error`、STM32 の各 SoC の `handle_exit` の error 分岐) だけである。そこから呼ぶ cold で inline しない helper が、store が有効なら同じ命令を `LenientBus` 経由で 1 回だけ再実行し、その結果で通常の後処理を続ける。警告の PC と tick は命令の実行前のものを使う。従来の `run_until` は呼び出しごとに 1 回 policy を見て、lenient なら `step_one` の loop を使う。STM32H743 以外の STM32 SoC は引き続きこの方式を使う。
 
-STM32H743 では lenient mode でも batched path と sleep fast-forward を使い、再実行は従来どおり `handle_exit` の out-of-line の error 分岐で行う。Hubris (cf1c0502 の demo-stm32h743-nucleo、`third_party/hubris`) で 400M ticks (仮想時間 1 秒) を実行したときの user time は、release build の CLI を Ryzen 7 7840U の 1 core に固定して測ると 16.6 秒から 0.09 秒 (4G ticks で 0.77 秒) に短縮した。0.4M / 5M / 50M ticks での `--save-state` の出力はそれぞれ `step_one` の loop とバイト単位で一致した。`cli/tests/hubris.rs` (1G ticks の coverage と LD1 の周期の検査) も、CI の tock-hubris と同じ release build でこの変更の上で通る。
+STM32H743 では lenient mode でも batched path と sleep fast-forward を使い、再実行は従来どおり `handle_exit` の out-of-line の error 分岐で行う。Hubris (cf1c0502 の demo-stm32h743-nucleo、`third_party/hubris`) で 400M ticks (仮想時間 1 秒) を実行したときの user time は、release build の CLI を Ryzen 7 7840U の 1 core に固定して測ると 16.6 秒から 0.09 秒 (4G ticks で 0.77 秒) に短縮した。0.4M / 5M / 50M ticks での `--save-state` の出力はそれぞれ `step_one` の loop とバイト単位で一致した。`cli/tests/hubris.rs` (1G ticks の coverage と LD1 の周期の検査) も、CI の tock-hubris と同じ release build でこの変更の上で通る。ETH をモデル化した後の Hubris は strict で走る。定常状態 (400M → 800M tick の差、CLI の Callgrind) は 1.68 から 0.62 Ir / tick、実行命令数は 1,305,062 から 513,554、1 命令あたりは 513 から 480 Ir になった。減ったのは、task-net が reset の完了を調べるために 1 ms ごとに起きなくなったためと見ている。
 
 再実行が正しいためには、失敗した strict の試行が再実行で繰り返される副作用を残してはならない。mainline (RP2350、STM32F411) は失敗した命令の register を元に戻し、複数 word の転送を probe で先に検査するので、この条件を満たす。v6m (RP2040) の実行器は変更しない。fused loop に inline されるため、PUSH の SP 更新の位置を動かすだけで `run_until` の Ir が −7〜+3% 動いたからである。代わりに RP2040 の helper は、複数 word の転送 (PUSH / POP / LDM / STM) を最初の word で失敗したとき (失敗番地が SP または Rn に等しいとき) だけ再実行し、PUSH が転送前に動かした SP を戻してから実行する。モデル化した slave とモデル化していない slave にまたがる転送は strict の fault のままとし、どのアクセスも 2 回は行わない。base を list に含む LDM がまたがる場合に限り、先に読んだ word がちょうど失敗番地を base に読み込むと誤って一致する。
 
@@ -1683,7 +1683,7 @@ L476 を `essiun-icount` に link すると、F411 / F446 の busy_loop が `run
 | SRAM4 (D3) | 0x3800_0000 | 64 KiB |
 | backup SRAM | 0x3880_0000 | 4 KiB |
 
-D2 では 0x3002_0000 と 0x3004_0000 の境界をまたぐ非整列アクセス (CCR.UNALIGN_TRP = 0) と PT_LOAD を許す。保存形式は SoC・基板とも schema 9 とし、AXI GPV の設定、SYSCFG_PMCR、電源状態、WKUP の設定・フラグと前回の入力、MPU、PLL のラッチ、EXTI、TIM と未処理の DMA 要求、DMA1 / 2 と BDMA の転送位置・バッファ選択、MDMA の各 channel のレジスタと反復用のブロック長、DMAMUX1 / 2、LPUART1 の送受信状態と分周位相、FMC と RNG の状態、SPI / I2C の転送状態と attach した device を含める (schema 5 で SPI / I2C、schema 8 で動作条件の policy と警告を加えた)。D2 は従来どおり 128 / 128 / 32 KiB の 3 bank に分けて長さと内容を保存する。
+D2 では 0x3002_0000 と 0x3004_0000 の境界をまたぐ非整列アクセス (CCR.UNALIGN_TRP = 0) と PT_LOAD を許す。保存形式は SoC・基板とも schema 10 とし、AXI GPV の設定、SYSCFG_PMCR、電源状態、WKUP の設定・フラグと前回の入力、MPU、PLL のラッチ、EXTI、TIM と未処理の DMA 要求、DMA1 / 2 と BDMA の転送位置・バッファ選択、MDMA の各 channel のレジスタと反復用のブロック長、DMAMUX1 / 2、LPUART1 の送受信状態と分周位相、FMC と RNG の状態、SPI / I2C の転送状態と attach した device を含める (schema 5 で SPI / I2C、schema 8 で動作条件の policy と警告、schema 10 で ETH の MAC・PHY・ケーブルと未配送のフレームを加えた)。D2 は従来どおり 128 / 128 / 32 KiB の 3 bank に分けて長さと内容を保存する。
 
 ITCM、DTCM と AHB peripheral port は常時有効とし、ITCMCR / DTCMCR / AHBPCR の EN を落とす書き込みで停止する。電源投入時の RAM の不定値と ECC は再現せず、初期値を 0 とする。backup SRAM も通常の RAM として扱い、DBP による保護や電源断時の保持条件はモデル化しない。Standby 復帰を除く system reset では backup SRAM を保持し、それ以外の RAM を 0 で埋める (RM0433 §§2.4、6)。
 
@@ -1734,13 +1734,28 @@ USART の kernel clock は D2CCIP2R の USART16SEL (USART1 / 6) と USART234578S
 
 LSI と HSI48 は enable に ready が追従する。RCC_BDCR (§8.7) の書き込みには PWR_CR1.DBP を要し、基板に水晶があれば LSEON で直ちに LSERDY が立つ。LSE bypass では ready にならず、LSECSS の有効化では停止する。RTCSEL は最初の非 0 の選択を backup domain reset まで固定する。system reset では BDCR を保つ。RCC_RSR は電源投入時に POR / BOR / PIN / D1 / D2 / CPU の flag が立ち、system reset で PIN / CPU、software reset ならさらに SFT を加え、RMVF で一括 clear する。
 
-**周辺**: GPIOA〜K (RM0433 §11.4)、共有の `usart_v2` を使う USART1 / 2 / 3 / 6、UART4 / 5 / 7 / 8、LPUART1 (0x5800_0C00、IRQ 142) とその割り込みを扱う。LPUART1 のクロックと reset は APB4ENR / APB4RSTR の bit 3 で制御する。DBGMCU は IDC と制御・freeze register の読み書きまでで、freeze の効果はない。SYSCFG は PMCR、EXTICR1〜4、CCCSR (CSI と補償 cell の enable から ready を返す)、PWRCR、PKGR、UR2 に限る。PMCR の reset 値は RM0433 §12.3.1 の LQFP144 に従い 0x0300_0000 (PA0SO・PA1SO が 1) とする (SVD は 0)。BOOSTE、I2CxFMP、EPIS、アナログスイッチ PA0SO / PA1SO / PC2SO / PC3SO は値の保持だけで、I2C FM+ の駆動能力、ETH PHY の選択、端子の経路には影響しない。AXI GPV は RM0433 Rev 9 §2.2.4 に従い、読み出し専用の ID と初期値 0 の設定レジスタを実装する。QoS や発行数の設定はアクセスに影響しない。
+**周辺**: GPIOA〜K (RM0433 §11.4)、共有の `usart_v2` を使う USART1 / 2 / 3 / 6、UART4 / 5 / 7 / 8、LPUART1 (0x5800_0C00、IRQ 142) とその割り込みを扱う。LPUART1 のクロックと reset は APB4ENR / APB4RSTR の bit 3 で制御する。DBGMCU は IDC と制御・freeze register の読み書きまでで、freeze の効果はない。SYSCFG は PMCR、EXTICR1〜4、CCCSR (CSI と補償 cell の enable から ready を返す)、PWRCR、PKGR、UR2 に限る。PMCR の reset 値は RM0433 §12.3.1 の LQFP144 に従い 0x0300_0000 (PA0SO・PA1SO が 1) とする (SVD は 0)。EPIS は ETH のクロックの条件に使う (下の Ethernet)。BOOSTE、I2CxFMP、アナログスイッチ PA0SO / PA1SO / PC2SO / PC3SO は値の保持だけで、I2C FM+ の駆動能力や端子の経路には影響しない。電子署名 (RM0433 §61) の UID、flash 容量、line ID は読み出し専用で、UID は固定値である。system memory のほかの部分は未モデルとする。AXI GPV は RM0433 Rev 9 §2.2.4 に従い、読み出し専用の ID と初期値 0 の設定レジスタを実装する。QoS や発行数の設定はアクセスに影響しない。
 
 **EXTI** (RM0433 Rev 9 §20.5 Table 151 p.772): SYSCFG_EXTICR で GPIO の各線 0〜15 のポートを選び、RTSR / FTSR で指定したエッジを同じ tick に配送する。CPUIMR を通った要求は CPUPR に保持し、EXTI0〜4、EXTI9_5、EXTI15_10 の各 IRQ は対応する未処理の線の論理和とする。CPUEMR は独立に CPU の event register を立て、WFE を起こす。SWIER は 1 を書くたびに要求を出し、自動でクリアされ常に 0 が読める。CPUPR への 1 書き込みは pending を消す (RM0433 Rev 9 §§20.6.3、20.6.9、20.6.15 pp.776、779–780、783)。CPUIMR1 / 2 / 3 の初期値は 0xFFC0_0000、0xFFF5_FFFF、0x018B_FFFF (同 §§20.6.19、20.6.22、20.6.25 pp.785、786、788)。direct line はマスクを解除しても発火せず、D3PMR / D3PCR は読み書きのみとする。
 
 **TIM** (RM0433 Rev 9 §8.5.6 Table 57 pp.351–352): APB1 は TIM2〜7、12〜14、APB2 は TIM1、8、15〜17 を駆動する。D2PPRE1 / 2 による各 PCLK に対して TIMPRE = 0 なら 2 倍、1 なら 4 倍を上限 HCLK で使う。CPU tick との比は分周比から直接求める。RCC の変更時に旧クロックで同期し、次の割り込みや出力変化の期限を再計算する。
 
 共有の TIM エンジンで上向き計数、PSC / UG、更新・比較割り込み、GPIO AF の出力比較・PWM と入力キャプチャを扱う。TIM2 / 5 は 32 bit、ほかは 16 bit。TIM6 / 7 は基本タイマ、TIM12 / 15 は 2 ch、TIM13 / 14 / 16 / 17 は 1 ch、ほかは外部 4 ch とする。TIM1 / 8 / 15〜17 は反復カウンタと BDTR を持ち、TIM8 の BRK / UP / TRG_COM はそれぞれ TIM12 / 13 / 14 と IRQ を共有する。TIM1 / 8 の内部比較 ch 5 / 6 は対象外。外部 break の有効化、相補出力、TIM12〜14 の DMA 要求、TRIG / COM、DMAR 経由の burst では停止する。
+
+**USART の RTS / CTS** (RM0433 §48.5.20): nCTS が high の間は次の frame を始めず、送信中の frame は最後まで送る。nCTS の変化で CTSIF が立つ。nRTS は受信レジスタ (FIFO mode では FIFO) が満杯の間 high になり、AF に選んだ pad を駆動する。nCTS に pad が割り当てられていなければ low とみなす (実機の値を確かめていない仮定)。nCTS のレベルは pad から求め直せるので保存しない。`usart_v2` を共有するほかの SoC は RTSE / CTSE で従来どおり停止する。
+
+**Ethernet** (RM0433 §58、LAN8742A DS00001989A、UM2407 Table 13): 3 層に分ける。`essiun-peripheral-ip` の `ethernet` が PHY (LAN8742A) と host 側の port、`essiun-st-ip` の `eth` が MAC / MTL / DMA / MDIO、`soc/stm32h743/src/bus/eth.rs` がクロック、リセット、pad、IRQ 61、メモリとの接続を持つ。pad の配線と PHY の address 0 は基板が与え、PHY の無い SoC 単体では frame も MDIO も通らない。
+
+- DMAMR.SWR は、ETH1MAC / TX / RX のクロック、EPIS = RMII、PA1 の AF11、PHY が出す REF_CLK がすべて揃って初めて解除に向かう。1 つでも欠けると実機と同じく立ったままになる。揃ってからの 4 HCLK は近似値である。
+- DMA は flash (読み出しのみ)、AXI SRAM、SRAM1〜3、backup SRAM に届く。Table 3 p.104 のとおり SRAM4 と TCM には届かず、FBE になる。DMA の転送時間は 0 とし、仮想時間は frame の送受信、MDIO、割り込みの timer だけが消費する。
+- 送受信の時間は preamble、FCS、frame 間隔を含めて 10 / 100 Mbit/s から求める。受信 FIFO は 2 KiB で、溢れた frame は missed counter に数える。checksum の挿入と検査、address filter、MMC counter、loopback を扱う。TSO、VLAN の挿入、ARP offload、PTP、電源管理、半二重の送信は、有効にした時点で停止する。
+- 受信の DMA は、packet を待つ間に次の descriptor を既に取得している (§58.4.1)。取得済みの descriptor を指す tail は空ではなく満杯の ring を表すので、ring を 1 周分として扱う。Hubris の driver はこの形で tail を進める。
+- PHY は自分の水晶で動くので、期限は物理時間で決め、CPU クロックが変わるたびに tick に換算し直す。リセットは 1 ms、link の確立は 100 ms とした。後者は実機では相手の機器で変わる。
+- Stop / Standby の間は MAC が止まり、届いた frame は失われる。PHY の時間は進む。
+- ケーブルは最初は抜けている。host は基板の `plug_ethernet` / `unplug_ethernet` / `push_ethernet_frame` / `take_ethernet_frames` を使う。基板経由で firmware をロードすると、SPI / I2C device と同じくケーブルも外れる。CLI と web UI からはまだ操作できない。
+- MACMDIOAR、DMAMR、DMADSR の読み出しは副作用がなく、値は予定した event でしか変わらないので、polling の早送りの対象にした。ETH、AXI GPV、電子署名の番地は `check_cold` に分け、命令 fetch と I2C / SPI / USART の decode に比較を足さない。
+
+検証は、IP 単体の契約テストと SVD との照合、SoC のクロック・pad・低電力・保存と復元、`tests/firmware-hal-eth` (stm32h7xx-hal の example を変更せずに使う) の link 検出、`tests/firmware-embassy-eth` (embassy-net 0.8) の ARP と UDP echo、Hubris (「Tock / Hubris test layer」) で行う。fixture を既存の crate と分けたのは、feature と lock file の変更で既存の pin 済み firmware が変わるのを避けるためである。
 
 **DMA1 / 2 と DMAMUX1** (RM0433 Rev 9 §2.1 Table 3 pp.104–105、§17.3.1 Table 123 p.696): F4 と共有する stream engine を各 8 本使う。SxCR[27:25] は予約で、書き込みを無視し 0 を返す。M2M は両 controller で可能とし、flash は読み出しのみ、AXI SRAM と SRAM1〜4 は読み書きを許す。ITCM / DTCM への読み書きでは TEIF を立て EN を落とし、TEIE があれば割り込みを出す。DMA1 の IRQ は 11〜17、47、DMA2 は 56〜60、68〜70。AHB1ENR と AHB1RSTR で個別に制御する。バス競合や転送時間は再現せず、要求が続く間は同一 tick で処理する。burst、FIFO の詰め替え、周辺側のフロー制御は対象外。
 
@@ -2627,9 +2642,9 @@ Zephyr と同様に正常系は終了コード 0 と HALTED 行なしを要求�
 
 Pico (RP2040) は検証範囲を縮小した。UART patch で kernel は build できるが、Cortex-M0+ の MPU (PMSAv6) が未実装で、全 4 件とも最初の MPU register access で停止する。MPU_RBAR (0xe000ed9c) の Unmapped BusError だけを known_failure とし、MPU 実装後に成功に転じるとテストが失敗する。
 
-Hubris は 1 trial で 2 回走らせる。ETH の動作を模擬せず reset 完了だけを返す案は採用しなかったため、task-net は DMAMR.SWR の解除待ちとなる。strict MMIO の要件は Ethernet_DMA 以外を strict とし、両方の実行で `--mmio lenient` の警告元が Ethernet_DMA だけであることを要求する。op-limits は RNG の base 0x48021800 が SIZE 4 KiB に整列していないために出る `MPU region base not aligned to SIZE` だけを要求する。
+Hubris は 1 trial で、in-process の通信試験 1 回と CLI の実行 2 回を行う。ETH をモデル化した (§10.19) ので、どれも `--mmio strict` で走る。通信試験は、task-udpbroadcast が送る IPv6 multicast から MAC と link-local address を知り、互いの neighbour solicitation に答え、port 7 (task-udpecho) への UDP が返ることを確かめる。ケーブルを抜き差しした後にも同じ echo を確かめ、MAC が挿入した checksum も検証する。op-limits は RNG の base 0x48021800 が SIZE 4 KiB に整列していないために出る `MPU region base not aligned to SIZE` だけを要求する。
 
-実行 A は 10 億 tick 走らせ、`--coverage-json` の命令実行回数を kernel.elf のシンボルと照合する。HardFault、MemoryManagement、BusFault、UsageFault と、マングル名に force_fault を含む全関数の範囲内に実行命令があれば失敗とする。先頭は Thumb bit を落とし、サイズ 0 なら先頭だけを見る。reinitialize を含む関数の先頭命令の実行回数の合計を `task_starts` に固定し、jefe による task 再起動を検出する。各パターンに一致するシンボルが必須で、idle.elf の entry (Thumb bit を除く) も 1 回以上実行されることを要求する。
+実行 A は 10 億 tick 走らせ、`--coverage-json` の命令実行回数を kernel.elf のシンボルと照合する。HardFault、MemoryManagement、BusFault、UsageFault と、マングル名に force_fault を含む全関数の範囲内に実行命令があれば失敗とする。先頭は Thumb bit を落とし、サイズ 0 なら先頭だけを見る。reinitialize を含む関数の先頭命令の実行回数の合計を `task_starts` に固定し、jefe による task 再起動を検出する。各パターンに一致するシンボルが必須で、idle.elf の entry (Thumb bit を除く) も 1 回以上実行されることを要求する。全 task の entry が 1 回以上実行されることも要求する。ETH が無かった間は task-net が 1 ms ごとに DMAMR.SWR を読み続け、task-net を呼ぶ task はそこで止まっていた。control_plane_agent が USART1 で使う RTS / CTS (§10.19) は、これが解消して初めて必要だと分かった。
 
 実行 B は生成した scenario で LD1 (PB0) の最初のエッジから続く 2 区間を測り、各間隔が 200,000,000 ± 200,000 tick に収まることを確かめる。上限は 700,000,000 tick で、終了コード 0 に加えて `scenario passed` の出力を要求する。
 
