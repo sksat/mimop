@@ -301,7 +301,7 @@ firmware = "4d274e1ae1e618da"
 
 [workloads."stm32f411/embassy_blinky/run_until"]
 ticks = 2000000
-ir = 76584
+ir = 74959
 firmware = "719516c2a8815265"
 
 [workloads."stm32f411/freertos/run_until"]
@@ -311,12 +311,12 @@ firmware = "52d04464e5861711"
 
 [workloads."stm32f411/hal_syst_delay/run_until"]
 ticks = 2000000
-ir = 258484
+ir = 257011
 firmware = "5d00ba49d171b6f0"
 
 [workloads."stm32f411/hal_tim_delay/run_until"]
 ticks = 2000000
-ir = 404407
+ir = 401114
 firmware = "37d35b9e668ce8bd"
 
 [workloads."stm32f411/i2c_loop/run_until"]
@@ -356,7 +356,7 @@ firmware = "4d274e1ae1e618da"
 
 [workloads."stm32f446/embassy_blinky/run_until"]
 ticks = 2000000
-ir = 79959
+ir = 78209
 firmware = "fdc0d9b17dab36a0"
 
 [workloads."stm32f446/freertos/run_until"]
@@ -401,7 +401,7 @@ firmware = "382647a3cdea52a7"
 
 [workloads."stm32g071/hal_blinky_timer/run_until"]
 ticks = 2000000
-ir = 460735067
+ir = 455511665
 firmware = "7b76ce004f8d6ff1"
 
 [workloads."stm32g071/hello_sleep/run_until"]
@@ -411,12 +411,12 @@ firmware = "6ea492d71b0f6d6a"
 
 [workloads."stm32g071/i2c_loop/run_until"]
 ticks = 2000000
-ir = 1222223555
+ir = 1210893146
 firmware = "666db4c567d6ebcc"
 
 [workloads."stm32g071/spi_loop/run_until"]
 ticks = 2000000
-ir = 1336879510
+ir = 1325642105
 firmware = "dad04bf75f0b6ff9"
 
 [workloads."stm32h743/busy_loop/run_until"]
@@ -431,7 +431,7 @@ firmware = "4d274e1ae1e618da"
 
 [workloads."stm32h743/clock400_systick/run_until"]
 ticks = 2000000
-ir = 51686
+ir = 50044
 firmware = "8ca531009ce43729"
 
 [workloads."stm32h743/fp64_loop/run_until"]
@@ -441,12 +441,12 @@ firmware = "649a17eb665752ed"
 
 [workloads."stm32h743/freertos/run_until"]
 ticks = 2000000
-ir = 1150261
+ir = 1165808
 firmware = "44a0b39a400747ee"
 
 [workloads."stm32h743/hal_blinky/run_until"]
 ticks = 2000000
-ir = 71169
+ir = 69185
 firmware = "14d353e67f1a618d"
 
 [workloads."stm32h743/i2c_loop/run_until"]
@@ -456,7 +456,7 @@ firmware = "36f23298e833ae8c"
 
 [workloads."stm32h743/mdma_loop/run_until"]
 ticks = 2000000
-ir = 2055099094
+ir = 2068917116
 firmware = "c64ca9925351244f"
 
 [workloads."stm32h743/mem_loop/run_until"]
@@ -481,12 +481,12 @@ firmware = "0848e49b33c5efc2"
 
 [workloads."stm32h743/spi_loop/run_until"]
 ticks = 2000000
-ir = 90213554
+ir = 90694020
 firmware = "4e91ebad785186a6"
 
 [workloads."stm32h743/stop_wake/run_until"]
 ticks = 2000000
-ir = 179488
+ir = 176234
 firmware = "21660698daec2dc4"
 
 [workloads."stm32l476/busy_loop/run_until"]
