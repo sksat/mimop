@@ -404,6 +404,19 @@ pub struct Stm32g071System {
     op_limit_policy: OpLimitPolicy,
     op_limit_warnings: essiun_core::op_limits::OpLimitRecorder,
 }
+/// A failed fetch leaves the slot's old instruction in place.
+#[cold]
+#[inline(never)]
+fn fill_decode_entry(
+    entry: &mut v6m::decode_cache::DecodeCacheEntry,
+    cpu: &CpuState<CortexM0Plus>,
+    bus: &mut CpuBus<'_>,
+) -> Result<(), v6m::execute::CpuError> {
+    let (insn, width) = v6m::execute::fetch_decode(cpu, bus, &())?;
+    entry.fill(cpu.pc, insn, width);
+    Ok(())
+}
+
 impl Stm32g071System {
     // G071 applies the limit policy first so a bus halt takes precedence.
     #[cold]
@@ -1102,29 +1115,25 @@ impl Stm32g071System {
             wrapper.pc = pc;
             let entry = self.cache.entry_mut(pc);
             let result = if entry.matches(pc) {
-                let (insn, width, full) = entry.decoded();
-                (
-                    v6m::execute::execute_decoded(&mut self.cpu, &mut wrapper, &(), insn, width),
-                    full,
-                )
+                Ok(())
             } else {
-                match v6m::execute::fetch_decode(&self.cpu, &mut wrapper, &()) {
-                    Ok((insn, width)) => {
-                        entry.fill(pc, insn, width);
-                        let (insn, width, full) = entry.decoded();
-                        (
-                            v6m::execute::execute_decoded(
-                                &mut self.cpu,
-                                &mut wrapper,
-                                &(),
-                                insn,
-                                width,
-                            ),
-                            full,
-                        )
-                    }
-                    Err(e) => (Err(e), true),
+                fill_decode_entry(entry, &self.cpu, &mut wrapper)
+            };
+            let result = match result {
+                Ok(()) => {
+                    let (insn, width, full) = entry.decoded();
+                    (
+                        v6m::execute::execute_decoded(
+                            &mut self.cpu,
+                            &mut wrapper,
+                            &(),
+                            insn,
+                            width,
+                        ),
+                        full,
+                    )
                 }
+                Err(e) => (Err(e), true),
             };
             if wrapper.code_write {
                 if let Some((start, end)) = wrapper.bus.take_sram_writes() {
