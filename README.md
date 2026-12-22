@@ -258,11 +258,11 @@ silicon yet (hardware-in-the-loop testing is planned).
   Software-requested MDMA can reach ITCM and DTCM. Hardware requests and
   mask-data writes halt.
 - The Ethernet MAC (ETH) works with the board's LAN8742A PHY over RMII.
-  Tests move frames with Hubris, embassy-net 0.8 and the stm32h7xx-hal
-  example. Buffers go in AXI SRAM, SRAM1–3 or backup SRAM. ITCM, DTCM and
-  SRAM4 cause a bus error, as on silicon. The cable starts unplugged. Rust code
-  plugs it and exchanges frames through `NucleoH743zi2System`; the CLI and
-  the web UI cannot do so yet.
+  Tests move frames with Hubris and embassy-net 0.8, and follow the link with
+  the stm32h7xx-hal example. Buffers go in AXI SRAM, SRAM1–3 or backup SRAM.
+  ITCM, DTCM and SRAM4 cause a bus error, as on silicon. The cable starts
+  unplugged. Rust code plugs it and exchanges frames through
+  `NucleoH743zi2System`; the CLI and the web UI cannot do so yet.
 - USART1/2/3/6, UART4/5/7/8 and LPUART1 support RTS/CTS flow control.
 - SPI1–6 (H7 SPI with TSIZE, FIFO packets and frames of up to 32 bits) and
   I2C1–4 run as seven-bit masters with kernel clock selection, DMA and

@@ -1748,12 +1748,17 @@ LSI と HSI48 は enable に ready が追従する。RCC_BDCR (§8.7) の書き�
 
 - DMAMR.SWR は、ETH1MAC / TX / RX のクロック、EPIS = RMII、PA1 の AF11、PHY が出す REF_CLK がすべて揃って初めて解除に向かう。1 つでも欠けると実機と同じく立ったままになる。揃ってからの 4 HCLK は近似値である。
 - DMA は flash (読み出しのみ)、AXI SRAM、SRAM1〜3、backup SRAM に届く。Table 3 p.104 のとおり SRAM4 と TCM には届かず、FBE になる。DMA の転送時間は 0 とし、仮想時間は frame の送受信、MDIO、割り込みの timer だけが消費する。
-- 送受信の時間は preamble、FCS、frame 間隔を含めて 10 / 100 Mbit/s から求める。受信 FIFO は 2 KiB で、溢れた frame は missed counter に数える。checksum の挿入と検査、address filter、MMC counter、loopback を扱う。TSO、VLAN の挿入、ARP offload、PTP、電源管理、半二重の送信は、有効にした時点で停止する。
-- 受信の DMA は、packet を待つ間に次の descriptor を既に取得している (§58.4.1)。取得済みの descriptor を指す tail は空ではなく満杯の ring を表すので、ring を 1 周分として扱う。Hubris の driver はこの形で tail を進める。
+- 送受信の時間は preamble、FCS、frame 間隔を含めて 10 / 100 Mbit/s から求める。受信 FIFO は 2 KiB で、溢れた frame は missed counter に数える。checksum の挿入と検査、address filter、MMC counter、loopback を扱う。受信側の CRC 検査は MACECR.DCRCC で止まる。TSO、VLAN の挿入、ARP offload、PTP、電源管理、半二重の送信、802.3x の flow control (MACQTXFCR.TFE / FCB_BPA、MACRXFCR.RFE)、frame 間隔と preamble 長の変更、OSF は、有効にした時点で停止する。TSF、RSF、burst 長、FIFO の閾値は保存するだけで、結果を変えない。
+- MACCR.JD = 0 では 2048 byte (JE = 1 なら 10240 byte) を超えた送信を打ち切り、TDES3 の JT / ES と MACRXTXSR.TJT を立てる。打ち切った frame は FCS が合わないので host に届かない。JD = 1 で 16383 byte を超えると停止する。
+- 受信の DMA は、descriptor を閉じるとすぐ次を取得し、packet を待つ間も保持する (§58.4.1)。取得できなければ Suspended に入り、RBU を 1 回だけ立てる。tail に達した場合と、SR を立てた時点で取得できない場合も同じである。RBU の説明 (§58.11.2) は「DMA が前の descriptor を所有していた場合だけ立つ」とするが、SR の説明は開始時にも立つと明記するので、後者に従う。取得済みの descriptor を指す tail は空ではなく満杯の ring を表すので、ring を 1 周分として扱う。Hubris の driver はこの形で tail を進める。
 - PHY は自分の水晶で動くので、期限は物理時間で決め、CPU クロックが変わるたびに tick に換算し直す。リセットは 1 ms、link の確立は 100 ms とした。後者は実機では相手の機器で変わる。
-- Stop / Standby の間は MAC が止まり、届いた frame は失われる。PHY の時間は進む。
-- ケーブルは最初は抜けている。host は基板の `plug_ethernet` / `unplug_ethernet` / `push_ethernet_frame` / `take_ethernet_frames` を使う。基板経由で firmware をロードすると、SPI / I2C device と同じくケーブルも外れる。CLI と web UI からはまだ操作できない。
-- MACMDIOAR、DMAMR、DMADSR の読み出しは副作用がなく、値は予定した event でしか変わらないので、polling の早送りの対象にした。ETH、AXI GPV、電子署名の番地は `check_cold` に分け、命令 fetch と I2C / SPI / USART の decode に比較を足さない。
+- Stop / Standby の間は MAC が止まり、届いた frame は失われる。PHY の時間は進む。CSleep では AHB1LPENR の ETH1MACLPEN / TXLPEN / RXLPEN に従って clock を止める。RCC の LPENR はどれも実装済みの bit がすべて 1 の値に reset され (RM0433 Tables 67〜76)、ETH 以外の周辺の LPENR は保存するだけである。
+- 送信中に TX の clock が止まると残りの時間を保持し、clock が戻ってから descriptor を閉じる。その frame は回線上では失われる。
+- ケーブルは最初は抜けている。host が何もつながない実行では、firmware から見て相手の機器がいない状態が正しく、link の確立による割り込みや送信が既存の結果に混ざらないからである。host は基板の `plug_ethernet` / `unplug_ethernet` / `push_ethernet_frame` / `take_ethernet_frames` を使う。基板経由で firmware をロードすると、SPI / I2C device と同じくケーブルも外れる。CLI と web UI からはまだ操作できない。
+- 送信した frame は、仮想時間の `start` / `end` を付けた `EthernetFrame` として記録する。`end` は frame 間隔の終わりで、DMA が descriptor を閉じる tick と一致する。記録は `take_ethernet_frames` で取り出すまで上限なく溜まり、保存状態にも入る。取り出さずに長く走らせると memory と保存状態が増え続ける。
+- link が無い、速度が合わない、PHY が半二重か isolate、TX の pad が未接続のいずれかなら、frame は回線上で失われ記録に残らない。MAC はそれを検出できないので、DMA は正常に完了し、TX の good counter も進む。
+- `push_ethernet_frame` はケーブルが抜けていると error を返す。ケーブルがあれば link の確立前でも受け付けるが、その frame は受信されずに失われる。まだ届いていない frame は、system reset、MAC の clock 停止、Stop で失われる。
+- MACMDIOAR、DMAMR、DMADSR の読み出しは副作用がなく、値は予定した event でしか変わらないので、polling の早送りの対象にした。周辺の番地は `bus/decode.rs` の 1 KiB 単位の表で block を 1 回だけ引き、その block の offset だけを検査する。block を足しても、ほかの周辺へのアクセスの費用は増えない。IRQ 61 は、MAC の状態が変わりうる操作があったときだけ取り直す。
 
 検証は、IP 単体の契約テストと SVD との照合、SoC のクロック・pad・低電力・保存と復元、`tests/firmware-hal-eth` (stm32h7xx-hal の example を変更せずに使う) の link 検出、`tests/firmware-embassy-eth` (embassy-net 0.8) の ARP と UDP echo、Hubris (「Tock / Hubris test layer」) で行う。fixture を既存の crate と分けたのは、feature と lock file の変更で既存の pin 済み firmware が変わるのを避けるためである。
 
@@ -1775,7 +1780,7 @@ BDMA の転送先と転送元は SRAM4、backup SRAM と D3 の周辺に限る�
 
 RNG は HAL の DMA テスト用に RNGEN、DRDY、DR のポーリングを扱う。値は再現可能な疑似乱数で、エントロピー、生成時間、クロックとシードの異常は再現しない。
 
-SPI1〜6 と I2C1〜4 は CS の扱いも含めて §10.14 の「SPI と I2C」に従う。LPTIM / HRTIM、DMA2D、SAI、FDCAN、USB OTG、Ethernet、SDMMC、QUADSPI、ADC、DAC、RTC、watchdog などは未モデルである。全窓は `soc/stm32h743/src/silicon_map.rs` に置く。strict では未モデルの周辺へのアクセスで停止し、lenient では対象の窓を SVD 由来の reset 値を持つ副作用のない register とする。system memory、OTP、option byte、未モデルの PPB や、実装済みの周辺で明示的に停止する操作 (flash の unlock、書き込み、消去など) は lenient の対象外である。
+SPI1〜6 と I2C1〜4 は CS の扱いも含めて §10.14 の「SPI と I2C」に従う。LPTIM / HRTIM、DMA2D、SAI、FDCAN、USB OTG、SDMMC、QUADSPI、ADC、DAC、RTC、watchdog などは未モデルである。全窓は `soc/stm32h743/src/silicon_map.rs` に置く。strict では未モデルの周辺へのアクセスで停止し、lenient では対象の窓を SVD 由来の reset 値を持つ副作用のない register とする。system memory、OTP、option byte、未モデルの PPB や、実装済みの周辺で明示的に停止する操作 (flash の unlock、書き込み、消去など) は lenient の対象外である。
 
 **基板**: UM2407 Rev 6 §§1–2 Table 1 pp.7–8 の STM32H743ZIT6 は LQFP144。SYSCFG_PKGR は 2 (RM0433 Rev 9 §12.3.11 pp.561–562 の表記は TQFP144、DS12110 Rev 11 §8.4 p.324)。 `essiun-nucleo-h743zi2` (`board/nucleo-h743zi2`) は MB1364 の既定配線 (UM2407 §§6〜7) を使う。LD1 (緑、PB0)、LD2 (黄、PE1)、LD3 (赤、PB14) はいずれも High で点灯する。`leds()` と `LedStates::Independent` は 3 個の点灯状態をこの順に返す。共通 GPIO API の 64 pin は PA〜PD である。B1 は押下時に PC13 を High にし、polling または EXTI13 (IRQ 40) で検出する。UART 0 は ST-LINK VCP (USART3、PD8 TX / PD9 RX、AF7) である。LPUART1 (PA9 / PA10 の AF3 または PB6 / PB7 の AF8) は SoC API で送受信する。HSE は ST-LINK の MCO 8 MHz を PH0 に入れる bypass (SB45 ON、SB3 / SB4 OFF)、LSE は 32.768 kHz 水晶とする。`with_st_link_mco(false)` または `--st-link-mco off` で HSE を切断できる。復元時は保存状態の設定を引き継ぐ。CLI は `--board nucleo-h743zi2` で選び、RTT は DTCM 128 KiB、AXI SRAM 512 KiB、SRAM1–3 288 KiB、SRAM4 64 KiB の順に走査する。ring buffer はどちらか 1 窓に収める。
 
@@ -1843,7 +1848,7 @@ MPU 無効時の経路は、表示と例外の経路を MPU の状態で 1 度�
 - DMAMUX1 の同期と要求生成、DMA1 / 2 の burst と FIFO の詰め替え、FMC の外部メモリ、RNG の割り込みと異常検出。
 - MDMA のハードウェア要求と転送後のマスクデータ書き込み。
 - kernel clock の選択は USART / LPUART のみを扱う。SPI と ADC は未モデルのため、D2CCIP1R の SPI123SEL / SPI45SEL と D3CCIPR の SPI6SEL / ADCSEL による切替は扱わない。
-- 版を固定した stm32h7xx-hal と embassy の例には MPU または BDMA を検証するものがない。stm32h7xx-hal で MPU を使う例は FMC の SDRAM または Ethernet、BDMA を使う例は I2C4 を必要とし、いずれも未モデルである。MPU は CMSIS の C と asm、BDMA は asm のみで検証する。
+- 版を固定した stm32h7xx-hal と embassy の例には MPU または BDMA を検証するものがない。stm32h7xx-hal で MPU を使う例は、未モデルの FMC の SDRAM か、別の基板 (STM32H747I-DISCO) の表示器を必要とする。Ethernet の例は MPU を使わない。BDMA の例 (`i2c4_bdma`) は I2C4 につないだ touch panel の応答を前提とし、まだ fixture にしていない。MPU は CMSIS の C と asm、BDMA は asm のみで検証する。
 - flash の書き込み・消去、option byte の書き換えと起動先への反映、RTC。
 - rev Y の別 silicon profile、性能の改善 (`fp64_loop` の倍精度演算の費用を下げること)。
 
