@@ -191,6 +191,31 @@ mod view_windows {
         });
         assert_eq!(cpu.read32(&(), RAM), Ok(0));
     }
+
+    #[test]
+    fn mpu_multiword_fast_path_needs_a_fully_permitted_span() {
+        let mut s = program(&[]);
+        let mut scs = Scs::new();
+        scs.write(CTRL + 8, RAM).unwrap();
+        scs.write(CTRL + 12, 0x03000009).unwrap();
+        scs.write(CTRL + 8, (RAM + 32) | 0x11).unwrap();
+        scs.write(CTRL + 12, 0x06000009).unwrap();
+        scs.write(CTRL, 1).unwrap();
+        let mut cpu = CpuBus::new(s.bus_mut(), &mut scs, true);
+        let mut dst = [99; 4];
+        assert!(!cpu.write_words_fast(&(), RAM + 24, &[1; 4]));
+        assert!(!cpu.write_words_fast(&(), RAM + 32, &[1; 4]));
+        assert!(!cpu.read_words_fast(&(), RAM + 56, &mut dst));
+        assert_eq!(dst, [99; 4]);
+        for i in 0..6 {
+            assert_eq!(cpu.read32(&(), RAM + 24 + i * 4), Ok(0));
+        }
+        assert!(cpu.read_words_fast(&(), RAM + 32, &mut dst));
+        assert_eq!(dst, [0; 4]);
+        assert!(cpu.write_words_fast(&(), RAM + 16, &[1, 2, 3, 4]));
+        assert!(cpu.read_words_fast(&(), RAM + 24, &mut dst));
+        assert_eq!(dst, [3, 4, 0, 0]);
+    }
 }
 
 #[test]

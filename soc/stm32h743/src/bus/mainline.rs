@@ -79,8 +79,15 @@ impl MainlineBus for Stm32h743Bus {
     const FLASH_SIZE: u32 = m::FLASH_SIZE;
     const SRAM_BASE: u32 = m::DTCM_BASE;
     const SRAM_SIZE: u32 = 128 * 1024;
-    fn sram_bytes_mut(&mut self) -> Option<&mut [u8]> {
-        Some(&mut self.memory[2])
+    fn sram_span(address: u32, bytes: u32) -> Option<(usize, usize)> {
+        // Stacks usually live in DTCM, so resolve it before the map lookup.
+        if let Some(offset) = Self::sram_offset(address, bytes) {
+            return Some((m::DTCM, offset));
+        }
+        m::window(address, bytes).filter(|&(i, _)| i == m::AXI_SRAM)
+    }
+    fn sram_bank_mut(&mut self, window: usize) -> Option<&mut [u8]> {
+        Some(&mut self.memory[window])
     }
     const FLASH_STORE_BASE: u32 = m::FLASH_BASE;
     const FLASH_STORE_SIZE: u32 = m::FLASH_SIZE;

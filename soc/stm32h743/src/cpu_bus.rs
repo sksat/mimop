@@ -40,5 +40,6 @@ mod tests {
         let mut scs = Scs::new();
         let mut cpu = CpuBus::new(&mut bus, &mut scs, true);
         sram::check(&mut cpu, m::DTCM_BASE, 128 * 1024);
+        sram::check(&mut cpu, m::AXI_SRAM_BASE, 512 * 1024);
     }
 }

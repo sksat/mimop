@@ -46,9 +46,14 @@ pub trait MainlineBus: BusAccessor<()> + PollBus {
         let offset = address.checked_sub(Self::SRAM_BASE)?;
         (offset < Self::SRAM_SIZE && bytes <= Self::SRAM_SIZE - offset).then_some(offset as usize)
     }
+    /// Bank and offset of a complete span for multiword transfers. A chip
+    /// with several SRAM banks overrides this together with `sram_bank_mut`.
+    fn sram_span(address: u32, bytes: u32) -> Option<(usize, usize)> {
+        Self::sram_offset(address, bytes).map(|offset| (0, offset))
+    }
     /// Opt in only where every translated span is ordinary memory and aligned
     /// probes, reads and writes have no effects beyond little-endian byte access.
-    fn sram_bytes_mut(&mut self) -> Option<&mut [u8]> {
+    fn sram_bank_mut(&mut self, _bank: usize) -> Option<&mut [u8]> {
         None
     }
     /// Whether a flash store can change interrupt state.
@@ -145,7 +150,7 @@ mod tests {
         const SRAM_BASE: u32 = 0x2000_0000;
         const SRAM_SIZE: u32 = 20 * 1024;
         const FLASH_STORE_MMIO: bool = true;
-        fn sram_bytes_mut(&mut self) -> Option<&mut [u8]> {
+        fn sram_bank_mut(&mut self, _: usize) -> Option<&mut [u8]> {
             if !self.fast {
                 return None;
             }

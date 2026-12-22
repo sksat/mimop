@@ -46,6 +46,9 @@ pub(crate) const WINDOWS: [(u32, u32); 7] = [
     (SRAM4_BASE, 64 * 1024),
     (BACKUP_SRAM_BASE, 4096),
 ];
+/// Indices into [`WINDOWS`].
+pub(crate) const DTCM: usize = 2;
+pub(crate) const AXI_SRAM: usize = 3;
 
 /// Direct dispatch keeps flash and TCM fetches independent of MMIO decode.
 #[inline]
@@ -53,8 +56,8 @@ pub(crate) fn window(address: u32, len: u32) -> Option<(usize, usize)> {
     let i = match address >> 16 {
         0x800..=0x81f => 0,
         0 => 1,
-        0x2000..=0x2001 => 2,
-        0x2400..=0x2407 => 3,
+        0x2000..=0x2001 => DTCM,
+        0x2400..=0x2407 => AXI_SRAM,
         0x3000..=0x3004 => 4,
         0x3800 => 5,
         0x3880 => 6,

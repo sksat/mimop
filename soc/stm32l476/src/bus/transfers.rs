@@ -317,7 +317,7 @@ impl MainlineBus for Stm32l476Bus {
     const FLASH_SIZE: u32 = m::FLASH_SIZE;
     const SRAM_BASE: u32 = m::SRAM_BASE;
     const SRAM_SIZE: u32 = m::SRAM_SIZE;
-    fn sram_bytes_mut(&mut self) -> Option<&mut [u8]> {
+    fn sram_bank_mut(&mut self, _: usize) -> Option<&mut [u8]> {
         Some(&mut self.sram)
     }
     const FLASH_STORE_MMIO: bool = false;

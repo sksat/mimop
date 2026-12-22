@@ -109,6 +109,9 @@ impl<'a, B: MainlineBus, const CHECK: bool, P: Copy + Into<AccessContext>>
         CHECK && self.scs.mpu_enabled()
     }
     fn check(&self, address: u32, width: AccessWidth, access: Access) -> Result<(), BusError> {
+        self.check_span(address, essiun_core::bus::width_bytes(width), access)
+    }
+    fn check_span(&self, address: u32, len: u32, access: Access) -> Result<(), BusError> {
         if CHECK
             && let Some(mpu) = self.scs.mpu()
             && mpu.enabled()
@@ -123,21 +126,20 @@ impl<'a, B: MainlineBus, const CHECK: bool, P: Copy + Into<AccessContext>>
                     negative_priority,
                 } => (privileged, negative_priority),
             };
-            if !mpu.permits(address, essiun_core::bus::width_bytes(width), access, p, n) {
+            if !mpu.permits(address, len, access, p, n) {
                 return Err(BusError::AccessViolation { address });
             }
         }
         Ok(())
     }
-    fn sram_words(&mut self, addr: u32, count: usize) -> Option<&mut [[u8; 4]]> {
-        if self.checked() || !addr.is_multiple_of(4) || !(1..=16).contains(&count) {
+    fn sram_words(&mut self, addr: u32, count: usize, access: Access) -> Option<&mut [[u8; 4]]> {
+        if !addr.is_multiple_of(4) || !(1..=16).contains(&count) {
             return None;
         }
         let len = 4 * count as u32;
-        let offset = B::sram_offset(addr, len)?;
+        let (bank, offset) = B::sram_span(addr, len)?;
         let end = addr.checked_add(len)?;
-        // Privilege and access mode only affect PPB. Exclude CPU overlays
-        // even when a chip translates an SRAM alias into the same bytes.
+        // Exclude overlays even if an SRAM alias maps to the same bytes.
         if (addr < 0xe004_0000 && end > 0xe000_0000)
             || (B::BIT_BAND
                 && ((addr < 0x2400_0000 && end > 0x2200_0000)
@@ -147,9 +149,10 @@ impl<'a, B: MainlineBus, const CHECK: bool, P: Copy + Into<AccessContext>>
         {
             return None;
         }
+        self.check_span(addr, len, access).ok()?;
         let bytes = self
             .bus
-            .sram_bytes_mut()?
+            .sram_bank_mut(bank)?
             .get_mut(offset..)?
             .get_mut(..len as usize)?;
         Some(bytes.as_chunks_mut::<4>().0)
@@ -351,7 +354,7 @@ impl<B: MainlineBus, const CHECK: bool, P: Copy + Into<AccessContext>> BusAccess
         self.write(a, AccessWidth::Word, v)
     }
     fn read_words_fast(&mut self, _: &(), addr: u32, out: &mut [u32]) -> bool {
-        let Some(src) = self.sram_words(addr, out.len()) else {
+        let Some(src) = self.sram_words(addr, out.len(), Access::Read) else {
             return false;
         };
         for (word, bytes) in out.iter_mut().zip(src) {
@@ -360,7 +363,7 @@ impl<B: MainlineBus, const CHECK: bool, P: Copy + Into<AccessContext>> BusAccess
         true
     }
     fn write_words_fast(&mut self, _: &(), addr: u32, words: &[u32]) -> bool {
-        let Some(dst) = self.sram_words(addr, words.len()) else {
+        let Some(dst) = self.sram_words(addr, words.len(), Access::Write) else {
             return false;
         };
         for (bytes, word) in dst.iter_mut().zip(words) {
