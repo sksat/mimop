@@ -90,6 +90,7 @@ All crates in the workspace share one version and are released together.
 
 ### Changed
 
+- STM32H743 lenient MMIO (`--mmio lenient`) now uses the batched path and sleep fast-forward instead of running one instruction per step. Hubris on Nucleo-H743ZI2 goes from about 0.06x to about 13x real time; results and saved states are unchanged.
 - STM32 SoC and board saved-state schemas now include SPI/I2C transfers, attached devices, pin routing and routing history. Earlier states are incompatible. With the timer DMA and H743 low-power change below, and the ST-LINK MCO HSE, Cortex-M4 MPU and operating-limit policy and warnings that the Zephyr support adds, the SoC/board versions become 9/9 for F103, 6/6 for F411, 5/5 for F446, 5/5 for G071, 4/4 for L476, and 8/8 for H743.
 - STM32H743 register behaviour now follows RM0433 Rev 9 and PM0253 Rev 6. SYST_CALIB changes from 60000 to `0x3E8`, EXTI SWIER self-clears and DMAMUX1 DMAREQ_ID/SYNC_ID/SIG_ID use 7/3/3 bits. A running PLL retains its fraction when FRACEN clears and latches FRACR on the next rising edge. AHBSCR resets to `0x800` and BOOT_CURR/BOOT_PRGR to `0x1FF0_0800`.
 - `essiun_rp2040::cpu::{state, decode, decode_cache, execute}` now re-export
