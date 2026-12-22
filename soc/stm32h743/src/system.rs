@@ -234,20 +234,11 @@ impl Stm32h743System {
     }
     /// Execute instructions through a shared CPU bus until the limit or a halt.
     pub fn run_until(&mut self, limit: Tick) {
-        if self.lenient_mmio.is_some() {
-            return self.run_until_lenient(limit);
-        }
         // Host writes can leave a request pending without a guest SCS store.
         if self.tick < limit && self.scs.has_control_request() && !self.step_one() {
             return;
         }
         self.run_until_impl(limit);
-    }
-
-    #[cold]
-    #[inline(never)]
-    fn run_until_lenient(&mut self, limit: Tick) {
-        while self.tick < limit && self.step_one() {}
     }
 
     fn run_until_impl(&mut self, limit: Tick) {

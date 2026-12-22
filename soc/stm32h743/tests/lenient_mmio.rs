@@ -111,3 +111,70 @@ fn gpv_hole_halts_in_strict_mode() {
         );
     }
 }
+
+#[test]
+fn lenient_batch_equivalence() {
+    use essiun_core::{board::MmioPolicy, state::SaveState, time::Tick};
+    for mpu in [false, true] {
+        let mut stepped = program(&[
+            0x6018, 0x681a, // Round-trip through SRAM before the first retry.
+            0x600a, 0x684c, // Write DMA, then read a different word for warning order.
+            0x680a, 0x2a2a, 0xd1fc, // Poll the written word for 42.
+            0xbf30, 0x2501, 0xe7fe, // WFI, mark wakeup, spin.
+        ]);
+        stepped.set_mmio_policy(MmioPolicy::Lenient);
+        stepped.cpu_mut().r[..4].copy_from_slice(&[42, 0x40029000, 0, 0x24000000]);
+        if mpu {
+            stepped.cpu_write32(0xe000_ed94, 5).unwrap();
+        }
+        stepped.cpu_write32(0xe000_e014, 99).unwrap();
+        stepped.cpu_write32(0xe000_e010, 7).unwrap();
+        let mut batched = stepped.fork().unwrap();
+        for limit in [32, 87, 150] {
+            while stepped.current_tick() < Tick(limit) {
+                assert!(stepped.step_one(), "{:?}", stepped.halt_reason());
+            }
+            batched.run_until(Tick(limit));
+            assert_eq!(batched.halt_reason(), stepped.halt_reason());
+            assert_eq!(batched.current_tick(), stepped.current_tick());
+            assert_eq!(
+                batched.executed_instructions(),
+                stepped.executed_instructions()
+            );
+            assert_eq!(stepped.lenient_mmio_warning_count(), 2);
+            assert_eq!(
+                batched.lenient_mmio_warnings(),
+                stepped.lenient_mmio_warnings()
+            );
+            assert!(
+                batched.save_state().unwrap() == stepped.save_state().unwrap(),
+                "MPU {mpu}, tick {limit}"
+            );
+            assert_eq!(batched.is_sleeping(), limit < 100);
+        }
+        assert_eq!(batched.cpu().r[5], 1);
+        assert!(batched.batched_ticks() > 0);
+        assert!(batched.sleep_ff_ticks() > 0);
+    }
+}
+
+#[test]
+fn lenient_batch_pending_host_request() {
+    use essiun_core::{board::MmioPolicy, state::SaveState, time::Tick};
+    let mut stepped = program(&[0x3001, 0xe7fd]);
+    stepped.set_mmio_policy(MmioPolicy::Lenient);
+    let mut batched = stepped.fork().unwrap();
+    for s in [&mut stepped, &mut batched] {
+        s.cpu_write32(0xe000_ef90, 0).unwrap();
+        assert!(s.scs().has_control_request());
+    }
+    assert!(!stepped.step_one());
+    batched.run_until(Tick(64));
+    assert_eq!(batched.halt_reason(), stepped.halt_reason());
+    assert_eq!(batched.current_tick(), stepped.current_tick());
+    assert_eq!(
+        batched.executed_instructions(),
+        stepped.executed_instructions()
+    );
+    assert!(batched.save_state().unwrap() == stepped.save_state().unwrap());
+}
