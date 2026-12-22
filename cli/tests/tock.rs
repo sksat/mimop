@@ -40,7 +40,7 @@ fn run_case(env: &TockEnv, case: &Case, id: &str, board: &Board) -> Result<(), S
         "operating-limit",
         &board.op_limits,
     )?;
-    let result = check_output(case, &run).and_then(|()| {
+    let result = check_output(case, id, &run).and_then(|()| {
         if case.check_led
             && !run.stderr.contains("scenario passed")
             && !run.stdout.contains("scenario passed")

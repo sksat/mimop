@@ -37,26 +37,17 @@ name = "console"
 app = "console"
 smoke = true
 expect = ['Initialization complete\. Enter(ing)? main loop', 'Hello world!', 'tock\$ ']
-[case.known_failure.pico]
-reason = "RP2040 Cortex-M0+ MPU (PMSAv6) is not modelled; Tock configures it for process isolation"
-matches = 'HALTED: BusError\(Unmapped \{ address: 3758157212 \}\)'
 
 [[case]]
 name = "process_console"
 app = "console"
 input = [{ at = 0.5, text = "list\n" }]
 expect = ['PID\s+ShortID\s+Name\s+Quanta\s+Syscalls\s+Restarts\s+Grants\s+State', '^\s*0\s+Unique\s+console\s+.*Terminated']
-[case.known_failure.pico]
-reason = "RP2040 Cortex-M0+ MPU (PMSAv6) is not modelled; Tock configures it for process isolation"
-matches = 'HALTED: BusError\(Unmapped \{ address: 3758157212 \}\)'
 
 [[case]]
 name = "leds"
 app = "leds"
 check_led = true
-[case.known_failure.pico]
-reason = "RP2040 Cortex-M0+ MPU (PMSAv6) is not modelled; Tock configures it for process isolation"
-matches = 'HALTED: BusError\(Unmapped \{ address: 3758157212 \}\)'
 
 [[case]]
 name = "mpu_probe"
@@ -69,6 +60,10 @@ expect = [
     'Faulting Memory Address:\s+0x20000000',
 ]
 forbid = ['mpu_probe: not isolated']
-[case.known_failure.pico]
-reason = "RP2040 Cortex-M0+ MPU (PMSAv6) is not modelled; Tock configures it for process isolation"
-matches = 'HALTED: BusError\(Unmapped \{ address: 3758157212 \}\)'
+[case.expect_on]
+pico = [
+    'mpu_probe: reading kernel RAM',
+    'Process mpu_probe had a fault',
+    'No Cortex-M faults detected',
+    '^\s*R0 : 0x20000000\s',
+]

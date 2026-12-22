@@ -49,6 +49,10 @@ pub struct Case {
     pub check_led: bool,
     #[serde(default)]
     pub expect: Vec<String>,
+    /// Replaces `expect` on boards whose core reports less, such as ARMv6-M
+    /// without fault status registers.
+    #[serde(default)]
+    pub expect_on: BTreeMap<String, Vec<String>>,
     #[serde(default)]
     pub expect_panic: bool,
     #[serde(default)]
@@ -67,7 +71,7 @@ pub fn load_manifest(dir: &str) -> Manifest {
 fn parse_manifest(text: &str) -> Result<Manifest, String> {
     let m: Manifest = toml::from_str(text).map_err(|e| e.to_string())?;
     for c in &m.case {
-        for id in c.known_failure.keys() {
+        for id in c.known_failure.keys().chain(c.expect_on.keys()) {
             if !m.boards.contains_key(id) {
                 return Err(format!("{}: unknown board {id}", c.name));
             }
@@ -77,7 +81,7 @@ fn parse_manifest(text: &str) -> Result<Manifest, String> {
 }
 
 /// The kernel panic banner includes its version even without a source location.
-pub fn check_output(case: &Case, run: &Run) -> Result<(), String> {
+pub fn check_output(case: &Case, id: &str, run: &Run) -> Result<(), String> {
     let mut forbid = case.forbid.clone();
     if !case.expect_panic {
         forbid.push(
@@ -85,7 +89,12 @@ pub fn check_output(case: &Case, run: &Run) -> Result<(), String> {
                 .into(),
         );
     }
-    check_console(&check_clean_exit(run)?, &case.expect, &forbid, &[])
+    check_console(
+        &check_clean_exit(run)?,
+        case.expect_on.get(id).unwrap_or(&case.expect),
+        &forbid,
+        &[],
+    )
 }
 
 pub fn led_scenario(id: &str, board: &Board) -> String {
@@ -348,7 +357,7 @@ mod tests {
         let text = include_str!("../../cli/tests/tock/cases.toml");
         let m = parse_manifest(text).unwrap();
         assert_eq!(m.boards.len() * m.case.len(), 12);
-        assert!(parse_manifest(&text.replace("known_failure.pico", "known_failure.typo")).is_err());
+        assert!(parse_manifest(&text.replace("\npico = [", "\ntypo = [")).is_err());
     }
 
     #[test]
@@ -360,23 +369,11 @@ mod tests {
             ..Run::default()
         };
         let console = &m.case[0];
-        assert!(check_output(console, &run).is_ok());
+        assert!(check_output(console, "pico", &run).is_ok());
         run.stdout.push_str("list\r\n PID ShortID Name Quanta Syscalls Restarts Grants State\r\n 0 Unique console 0 10 0 0/ 4 Terminated\r\n");
-        assert!(check_output(&m.case[1], &run).is_ok());
+        assert!(check_output(&m.case[1], "pico", &run).is_ok());
         run.stdout.push_str("panicked at kernel.rs:1:2:");
-        assert!(check_output(console, &run).is_err());
-        run.stdout.clear();
-        run.stderr = "HALTED: BusError(Unmapped { address: 3758157212 }) at core 0".into();
-        for case in &m.case {
-            assert!(
-                apply_known_failure(
-                    case.known_failure.get("pico"),
-                    check_output(case, &run),
-                    &run
-                )
-                .is_ok()
-            );
-        }
+        assert!(check_output(console, "pico", &run).is_err());
     }
 
     #[test]
@@ -388,12 +385,21 @@ mod tests {
             stdout: "mpu_probe: reading kernel RAM\r\npanicked at kernel.rs:1:2:\r\nProcess mpu_probe had a fault\r\nKernel version 2.2\r\n  Data Access Violation:    true\r\n".into(),
             ..Run::default()
         };
-        assert!(check_output(probe, &run).is_err());
+        assert!(check_output(probe, "pico2", &run).is_err());
         run.stdout
             .push_str("  Faulting Memory Address:  0x20000000\r\n");
-        check_output(probe, &run).unwrap();
+        check_output(probe, "pico2", &run).unwrap();
         run.stdout.push_str("mpu_probe: not isolated\r\n");
-        assert!(check_output(probe, &run).is_err());
+        assert!(check_output(probe, "pico2", &run).is_err());
+
+        // ARMv6-M has no syndrome, so the faulting pointer comes from the frame.
+        run.stdout = "mpu_probe: reading kernel RAM\r\npanicked at kernel.rs:1:2:\r\nProcess mpu_probe had a fault\r\nNo Cortex-M faults detected.\r\n  R0 : 0x20000004    R6 : 0x00000000\r\n".into();
+        assert!(check_output(probe, "pico", &run).is_err());
+        run.stdout = run.stdout.replace("0x20000004", "0x20000000");
+        check_output(probe, "pico", &run).unwrap();
+        assert!(check_output(probe, "pico2", &run).is_err());
+        run.stdout.push_str("mpu_probe: not isolated\r\n");
+        assert!(check_output(probe, "pico", &run).is_err());
     }
 
     #[test]
