@@ -44,12 +44,12 @@ impl Eth {
             MACISR => return self.mac_irq(),
             DMADSR => return self.dma_status(),
             MACDR => {
-                return (u32::from(self.tx.end.is_some()) * 0x70000)
+                return (u32::from(self.tx.busy()) * 0x70000)
                     | u32::from(self.rx.is_some() && self.r[MACCR] & 1 != 0);
             }
             MTLTXQDR => {
                 return if self.tx.descriptor.is_some() {
-                    0x10010 | (u32::from(self.tx.end.is_some()) << 1)
+                    0x10010 | (u32::from(self.tx.busy()) << 1)
                 } else {
                     0
                 };
@@ -166,7 +166,7 @@ impl Eth {
             }
             MTLTXQOMR if v & 1 != 0 => {
                 self.r[off] &= !1;
-                if self.tx.descriptor.is_some() && self.tx.end.is_none() {
+                if self.tx.descriptor.is_some() && !self.tx.busy() {
                     self.finish_tx(m, true);
                     self.fetch(now, m)?;
                 }
@@ -185,7 +185,7 @@ impl Eth {
                 }
             }
             DMACTXDTPR | DMACTXCR if off == DMACTXDTPR || old & 1 == 0 && v & 1 != 0 => {
-                self.poll(Tx, m, false);
+                self.poll(Tx, false);
                 self.fetch(now, m)?;
             }
             MACCR => self.fetch(now, m)?,
@@ -194,7 +194,7 @@ impl Eth {
                     self.signal(256);
                 }
                 if off == DMACRXDTPR || v & 1 != 0 && old & 1 == 0 {
-                    self.poll(Rx, m, off == DMACRXDTPR && self.r[DMACRXCR] & 1 != 0);
+                    self.poll(Rx, off == DMACRXDTPR && self.r[DMACRXCR] & 1 != 0);
                     self.drain(now, m);
                 }
                 self.flush_rx();

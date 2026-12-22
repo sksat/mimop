@@ -117,7 +117,7 @@ impl Eth {
             1518 + tag_bytes
         };
         let mut flags = if timeout { 1 << 22 } else { 0 };
-        if checksum::crc(&data) != fcs {
+        if self.r[MACECR] & (1 << 16) == 0 && checksum::crc(&data) != fcs {
             flags |= 1 << 24;
             self.count(RX_CRC_ERROR_PACKETS);
         }

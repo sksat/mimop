@@ -28,16 +28,34 @@ pub(super) struct Transmit {
     pub data: Vec<u8>,
     pub descriptor: Option<u32>,
     control: u32,
-    status: u32,
+    pub status: u32,
     ioc: bool,
     pub fcs: u32,
     pub start: Tick,
     pub connected: bool,
     pub end: Option<Tick>,
     pub speed: u16,
+    // Preserve the original tick rate so changes while frozen incur no rounding.
+    pub remaining: Option<(u64, u64)>,
 }
 
 impl Transmit {
+    pub(super) fn busy(&self) -> bool {
+        self.end.is_some() || self.remaining.is_some()
+    }
+
+    pub(super) fn valid(&self, clock: bool) -> bool {
+        self.data.len() <= 32767
+            && (!self.connected || self.end.is_some())
+            && (!self.busy() || self.descriptor.is_some() && matches!(self.speed, 10 | 100))
+            && match (self.end, self.remaining) {
+                (None, None) => self.speed == 0,
+                (Some(end), None) => clock && self.start <= end,
+                (None, Some((ticks, hz))) => !clock && ticks != 0 && hz != 0,
+                _ => false,
+            }
+    }
+
     fn prepare(&mut self) -> Result<(), &'static str> {
         let cpc = self.control >> 26 & 3;
         let supplied = if cpc >= 2 {
@@ -65,13 +83,30 @@ impl Transmit {
         };
         Ok(())
     }
+
+    fn check_jabber(&mut self, mac: u32) -> Result<(), &'static str> {
+        // RM0433 pp.2951, 2901. A jabbered frame has no valid trailer on either loopback path.
+        if mac & (1 << 17) != 0 {
+            return if self.data.len() > 16383 {
+                Err("ETH Tx exceeds 16383 bytes with jabber disabled")
+            } else {
+                Ok(())
+            };
+        }
+        let limit = if mac & (1 << 16) != 0 { 10240 } else { 2048 };
+        if self.data.len() > limit {
+            self.data.truncate(limit);
+            self.status |= 0xc000;
+            self.fcs = !checksum::crc(&self.data);
+        }
+        Ok(())
+    }
 }
 
 #[derive(Clone, Copy, Debug, Default, Serialize, Deserialize)]
 pub(super) struct Ring {
     left: u32,
     pub suspended: bool,
-    acquired: bool,
 }
 
 impl Ring {
@@ -100,7 +135,7 @@ impl Eth {
         16 + 4 * (self.r[DMACCR] >> 18)
     }
 
-    pub(super) fn poll(&mut self, d: Direction, m: &mut impl Memory, running: bool) {
+    pub(super) fn poll(&mut self, d: Direction, running: bool) {
         let (base, tail, len, cur) = d.registers();
         let stride = self.stride();
         let count = (self.r[len] & 1023) + 1;
@@ -115,17 +150,13 @@ impl Eth {
         // RM0433 §58.4.1 p.2788, steps 3 and 10. Rx already holds the
         // next owned descriptor while waiting for a packet. A new tail at
         // that slot therefore delimits the next lap, not an empty ring.
-        if left == 0
-            && matches!(d, Rx)
-            && running
-            && !self.rings[1].suspended
-            && self.rings[1].left != 0
-            && self.descriptor(Rx, m).is_some()
-        {
+        let ring = &mut self.rings[d as usize];
+        if !running {
+            ring.suspended = false;
+        } else if left == 0 && !ring.suspended {
             left = count;
         }
-        self.rings[d as usize].left = left;
-        self.rings[d as usize].suspended = left == 0 && matches!(d, Rx);
+        ring.left = left;
     }
 
     fn advance(&mut self, d: Direction) {
@@ -138,7 +169,6 @@ impl Eth {
         };
         let ring = &mut self.rings[d as usize];
         ring.left -= 1;
-        ring.suspended = ring.left == 0 && matches!(d, Rx);
     }
 
     fn fault(&mut self, d: Direction, code: u32) {
@@ -164,7 +194,6 @@ impl Eth {
                 return None;
             }
             if bytes[15] & 128 != 0 {
-                self.rings[d as usize].acquired = true;
                 self.rings[d as usize].suspended = false;
                 return Some(std::array::from_fn(|i| {
                     u32::from_le_bytes(bytes[4 * i..4 * i + 4].try_into().unwrap())
@@ -174,11 +203,8 @@ impl Eth {
         self.rings[d as usize].suspended = true;
         match d {
             Tx => self.signal(4),
-            // RM0433 §58.11.2 p.2936. RBU marks the transition from DMA to CPU ownership.
-            Rx if ring.left != 0 && ring.acquired => {
-                self.rings[1].acquired = false;
-                self.signal(128);
-            }
+            // RBU is edge-triggered even if firmware acknowledges it before releasing a buffer.
+            Rx if !ring.suspended => self.signal(128),
             _ => (),
         }
         None
@@ -267,10 +293,11 @@ impl Eth {
             self.signal(1 << 10);
         }
         if self.tx.descriptor.is_some()
-            && self.tx.end.is_none()
+            && !self.tx.busy()
             && self.r[MACCR] & 2 != 0
             && self.clocks.tx
         {
+            self.tx.check_jabber(self.r[MACCR])?;
             self.tx.connected = m.tx_connected();
             self.tx.start = now;
             self.tx.speed = self.speed();
@@ -332,10 +359,12 @@ impl Eth {
     pub(super) fn drain(&mut self, now: Tick, m: &mut impl Memory) {
         let size = ((self.r[DMACRXCR] >> 1) & 0x3fff) as usize;
         let alt = (self.r[DMACRXRLR] >> 16) as usize;
-        while self.r[DMACRXCR] & 1 != 0 && !self.fifo.is_empty() {
+        // RM0433 §58.4.1 p.2788. Acquisition precedes waiting for a packet.
+        while self.r[DMACRXCR] & 1 != 0 {
             let Some([a, _, b, c]) = self.descriptor(Rx, m) else {
                 return;
             };
+            let Some(p) = self.fifo.front() else { return };
             let addr = self.r[DMACCARXDR];
             if a == u32::MAX || b == u32::MAX {
                 self.signal(1 << 13);
@@ -344,7 +373,6 @@ impl Eth {
                 }
                 continue;
             }
-            let p = self.fifo.front().unwrap();
             let start = p.used;
             let mut used = start;
 

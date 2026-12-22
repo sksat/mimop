@@ -102,6 +102,7 @@ impl Eth {
         let rx = self.r[MMC_RX_INTERRUPT] & !self.r[MMC_RX_INTERRUPT_MASK] != 0;
         let tx = self.r[MMC_TX_INTERRUPT] & !self.r[MMC_TX_INTERRUPT_MASK] != 0;
         ((self.r[MACRXTXSR] & 256) << 6)
+            | ((self.r[MACRXTXSR] & 1) << 13)
             | (u32::from(rx || tx) << 8)
             | (u32::from(rx) << 9)
             | (u32::from(tx) << 10)

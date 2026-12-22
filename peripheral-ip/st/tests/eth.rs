@@ -85,7 +85,7 @@ impl Rig {
         assert!(self.eth.valid());
     }
 
-    fn clocks(&mut self, hz: u64, div: u64, ready: bool) {
+    fn clocks(&mut self, hz: u64, div: u64, ready: impl Into<essiun_st_ip::eth::MacClocks>) {
         self.eth
             .set_clocks(
                 self.t,
@@ -253,7 +253,8 @@ fn receive_partial_watchdog_and_last_released_tail() {
     a.rx(2, RX + 16, 20);
     a.incoming(vec![0; 60]);
     assert_eq!(a.word(RX + 12), 0x20000028);
-    assert_eq!(a.r(DMACSR) & 0x8c0, 0x800);
+    assert_eq!(a.r(DMACSR) & 0x8c0, 0x880);
+    a.restore();
     a.w(DMACRXDTPR, RX);
     assert_eq!(a.word(RX + 28) & 0x30007fff, 0x10000040);
     assert_eq!(a.word(1084), 0x04128908);
@@ -550,6 +551,21 @@ fn cpc_crc_phy_loopback_and_mismatch() {
 fn unsupported_enables() {
     let mut a = Rig::new();
     for (r, v) in [
+        (MACCR, 1 << 11),
+        (MACQTXFCR, 1),
+        (MACQTXFCR, 2),
+        (MACRXFCR, 1),
+        (MACCR, 1 << 24),
+        (MACCR, 4),
+        (MACECR, 1 << 24),
+        (MACECR, 1 << 17),
+        (MACVTR, 1 << 18),
+        (MACVTR, 1 << 20),
+        (MACPCSR, 1 << 31),
+        (MTLOMR, 2),
+        (MMC_CONTROL, 256),
+        (DMACTXCR, 16),
+        (MACIER, 8),
         (DMACTXCR, 4096),
         (MACCR, 2),
         (MACCR, 1 << 29),
@@ -569,6 +585,10 @@ fn unsupported_enables() {
         (0xb00, 1),
     ] {
         assert!(a.write(r, v).is_err(), "{r:x}")
+    }
+    for (r, v) in [(MACQTXFCR, 0xffff00f0), (MACRXFCR, 2)] {
+        a.w(r, v);
+        assert_eq!(a.r(r), v);
     }
     for (d2, d3) in [
         (1 << 30, 0),
@@ -770,21 +790,73 @@ fn fatal_error_blocks_all_bus_access_until_ack() {
 }
 
 #[test]
-fn rx_first_unowned_and_tail_suspension_do_not_raise_rbu() {
+fn rx_suspends_on_start_or_immediate_lookahead() {
+    for owned in [false, true] {
+        let mut a = Rig::new();
+        a.w(MACCR, MAC);
+        a.w(MACPFR, 1);
+        a.w(DMACIER, 0x4080);
+        if owned {
+            a.ready(0);
+        }
+        a.rx(2, 0, 64);
+        if owned {
+            assert!(!a.eth.irq_line());
+            a.incoming(vec![0; 60]);
+        }
+        assert_eq!(a.r(DMADSR) & 0xf00, 0x400);
+        assert_eq!(a.r(DMACSR) & 0x4080, 0x4080);
+        assert!(a.eth.irq_line());
+        a.w(DMACSR, 0x4080);
+        a.restore();
+        a.w(DMACRXDTPR, 0);
+        a.incoming(vec![0; 60]);
+        assert!(!a.eth.irq_line());
+        a.w(DMACRXCR, 0);
+        a.w(DMACRXCR, 129);
+        assert!(a.eth.irq_line());
+    }
+}
+
+#[test]
+fn rx_tail_signals_once_until_released() {
     let mut a = Rig::new();
     a.w(MACCR, MAC);
     a.w(MACPFR, 1);
-    a.rx(2, RX, 64);
+    for i in 0..3 {
+        a.ready(i);
+    }
+    a.rx(4, RX + 48, 64);
+    for _ in 0..3 {
+        assert_eq!(a.r(DMACSR) & 128, 0);
+        a.incoming(vec![0; 60]);
+    }
+    assert_eq!(a.r(DMACSR) & 128, 128);
     assert_eq!(a.r(DMADSR) & 0xf00, 0x400);
+    a.w(DMACSR, 128);
+    a.ready(3);
+    a.restore();
     a.incoming(vec![0; 60]);
-    a.w(DMACRXDTPR, 0);
+    a.w(DMACRXDTPR, RX + 48);
+    assert_eq!(a.r(MTLRXQDR) >> 16, 1);
     assert_eq!(a.r(DMACSR) & 128, 0);
-    a.ready(0);
-    a.w(DMACRXDTPR, RX + 16);
-    assert_eq!(a.word(RX + 12) >> 31, 0);
-    assert_eq!(a.r(DMADSR) & 0xf00, 0x400);
+    a.w(DMACRXDTPR, RX);
+    assert_eq!(a.word(RX + 60) & 0x80007fff, 64);
+    assert_eq!(a.r(MTLRXQDR), 0);
+    assert_eq!(a.r(DMACSR) & 128, 128);
+}
+
+#[test]
+fn rx_lookahead_fault() {
+    let mut a = Rig::new();
+    a.w(MACCR, MAC);
+    a.w(MACPFR, 1);
+    a.desc(RX, [128, 0, 0, 0x81000000]);
+    a.ram.0.truncate(RX as usize + 16);
+    a.rx(2, 0, 64);
     a.incoming(vec![0; 60]);
-    assert_eq!(a.r(DMACSR) & 128, 0);
+    assert_eq!(a.r(DMACSR) >> 19, 7);
+    assert_ne!(a.r(DMACSR) & 4096, 0);
 }
 
 #[test]
@@ -816,9 +888,9 @@ fn byte_lane_writes_and_mmc_freeze() {
     a.w(MACCR, MAC);
     a.w(MACPFR, 1);
     a.eth
-        .write(MACCR, !0, 0xff, a.t, &mut a.ram, &mut a.port, &mut a.phy)
+        .write(MACCR, !12, 0xff, a.t, &mut a.ram, &mut a.port, &mut a.phy)
         .unwrap();
-    assert_eq!(a.r(MACCR), MAC | 0x807f);
+    assert_eq!(a.r(MACCR), MAC | 0x8073);
     a.w(MMC_CONTROL, 8);
     a.incoming(vec![0; 60]);
     assert_eq!(a.r(RX_UNICAST_PACKETS_GOOD), 0);
@@ -843,7 +915,7 @@ fn tagged_receive_status_preserves_tag_and_fcs() {
 #[test]
 fn receive_watchdog_mask_and_read_clear() {
     let mut a = Rig::new();
-    a.w(MACCR, MAC | 0x1000);
+    a.w(MACCR, MAC | 0x21000);
     a.w(MACPFR, 1);
     a.desc(TX, [1024, 0, 2052, 0xb0000000]);
     a.tx(1, 0);
@@ -907,4 +979,134 @@ fn rx_tail_cannot_retract_the_descriptor_already_acquired() {
         a.ready(slot);
         a.w(DMACRXDTPR, RX + 16 * ((slot + 1) % 4));
     }
+}
+
+#[test]
+fn transmit_jabber_boundaries() {
+    for (mode, limit) in [(0, 2048), (1 << 16, 10240), (1 << 17, 16383)] {
+        for extra in 0..=1 {
+            let mut a = Rig::new();
+            a.ram.0.resize(18000, 0);
+            a.w(MACCR, MAC | mode | 0x1000);
+            a.w(MACPFR, 1);
+            a.desc(TX, [1024, 1024 + limit, limit | (extra << 16), 0xb0000000]);
+            a.w(DMACTXDLAR, TX);
+            let start = a.write(DMACTXCR, 1);
+            if limit + extra > 16383 {
+                assert!(start.is_err());
+                assert!(a.write(DMACTXDTPR, 0).is_err());
+                assert_eq!(a.eth.next_event(), None);
+                continue;
+            }
+            start.unwrap();
+            a.step(u64::from(limit + 24) * 16 - 1);
+            assert_eq!(a.word(TX + 12) >> 31, 1);
+            a.restore();
+            a.step(1);
+            a.restore();
+            assert_eq!(a.word(TX + 12), 0x30000000 | (extra * 0xc000));
+            assert_eq!(a.port.transcript().len(), (1 - extra) as usize);
+            assert_eq!(a.r(TX_PACKET_COUNT_GOOD), 1 - extra);
+            assert_eq!(a.r(RX_CRC_ERROR_PACKETS), extra);
+            assert_eq!(a.r(MACISR) & 8192, extra << 13);
+            assert!(!a.eth.irq_line());
+            a.w(MACIER, 8192);
+            a.eth.read(MACRXTXSR, 0xff00, a.t);
+            assert_eq!(a.eth.irq_line(), extra != 0);
+            assert_eq!(a.r(MACRXTXSR), extra);
+            assert!(!a.eth.irq_line());
+        }
+    }
+}
+
+#[test]
+fn receive_crc_check_disabled() {
+    let mut a = Rig::new();
+    a.w(MACCR, MAC | 0x1000);
+    a.w(MACECR, 1 << 16);
+    a.w(MACPFR, 1);
+    a.ready(0);
+    a.rx(1, 0, 64);
+    a.desc(TX, [1024, 0, 64, 0xb8000000]);
+    a.tx(1, 0);
+    a.step(FRAME);
+    assert_eq!(a.word(RX + 12) & 0x8100ffff, 64);
+    assert_eq!(a.r(RX_CRC_ERROR_PACKETS), 0);
+    assert_eq!(a.r(RX_UNICAST_PACKETS_GOOD), 1);
+}
+
+#[test]
+fn tx_clock_loss_freezes_wire_until_resume() {
+    let mut a = Rig::new();
+    a.w(MACCR, MAC);
+    a.desc(TX, [1024, 0, 60, 0xb0000000]);
+    a.tx(1, 0);
+    a.step(FRAME / 2);
+    let gated = essiun_st_ip::eth::MacClocks {
+        tx: false,
+        rx: true,
+    };
+    a.clocks(HZ, 1, gated);
+    assert_eq!(a.eth.next_event(), None);
+    a.restore();
+    a.w(DMACTXCR, 0);
+    a.w(MTLTXQOMR, 1);
+    // No wire time elapses at the intermediate, non-integral rate.
+    a.clocks(HZ / 5, 1, gated);
+    a.clocks(HZ * 2, 1, gated);
+    a.eth.skip_gated_interval(FRAME);
+    a.step(3 * FRAME);
+    assert_eq!(a.r(MACDR), 0x70000);
+    assert_eq!(a.r(MTLTXQDR), 0x10012);
+    assert_eq!(a.r(DMADSR), 0x2000);
+    let mut reset = a.clone();
+    reset.w(DMAMR, 1);
+    reset.restore();
+    reset.clocks(HZ, 1, true);
+    reset.step(4);
+    assert_eq!(reset.eth.next_event(), None);
+    assert_eq!(reset.r(MACDR), 0);
+    a.clocks(HZ * 2, 1, true);
+    a.step(100);
+    a.clocks(HZ * 2, 1, gated);
+    a.step(FRAME);
+    a.restore();
+    a.clocks(HZ, 1, true);
+    a.step(FRAME / 2 - 51);
+    assert_eq!(a.word(TX + 12) >> 31, 1);
+    a.step(1);
+    assert_eq!(a.word(TX + 12) >> 31, 0);
+    assert_eq!(a.r(DMACSR) & 2, 2);
+    assert!(a.port.transcript().is_empty());
+}
+
+#[test]
+fn frozen_tx_requires_a_disconnected_in_flight_frame() {
+    let mut a = Rig::new();
+    a.w(MACCR, MAC);
+    a.desc(TX, [1024, 0, 60, 0xb0000000]);
+    a.tx(1, 0);
+    a.clocks(HZ, 1, false);
+    for (field, value) in [
+        ("descriptor", serde_json::Value::Null),
+        ("connected", serde_json::json!(true)),
+        ("end", serde_json::json!(START + FRAME)),
+        ("remaining", serde_json::Value::Null),
+    ] {
+        let mut state = serde_json::to_value(&a.eth).unwrap();
+        state["tx"][field] = value;
+        assert!(serde_json::from_value::<Eth>(state).is_ok_and(|e| !e.valid()));
+    }
+}
+
+#[test]
+fn jabber_limit_applies_when_mac_starts() {
+    let mut a = Rig::new();
+    a.desc(TX, [1024, 0, 2049, 0xb0000000]);
+    a.tx(1, 0);
+    a.restore();
+    a.w(MACCR, MAC | (1 << 16));
+    a.step(40000);
+    assert_eq!(a.r(TX_PACKET_COUNT_GOOD), 1);
+    assert_eq!(a.word(TX + 12), 0x30000000);
 }

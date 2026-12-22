@@ -120,7 +120,7 @@ impl Registers {
             .zip(RESET)
             .all(|((off, &value), reset)| {
                 let mutable = match off {
-                    MACRXTXSR => 1 << 8,
+                    MACRXTXSR => 0x101,
                     MMC_RX_INTERRUPT => 0x20020,
                     MMC_TX_INTERRUPT => 1 << 21,
                     RX_UNICAST_PACKETS_GOOD
@@ -162,6 +162,19 @@ impl IndexMut<u32> for Registers {
 
 pub(super) fn check(off: u32, v: u32) -> Result<(), &'static str> {
     match off {
+        MACQTXFCR if v & 3 != 0 => Err("ETH transmit flow control"),
+        MACRXFCR if v & 1 != 0 => Err("ETH receive flow control"),
+        MACCR if v & 0x07000000 != 0 => Err("ETH interpacket gap"),
+        MACCR if v & (1 << 11) != 0 => Err("ETH full-duplex carrier sense"),
+        MACCR if v & 12 != 0 => Err("ETH preamble length"),
+        MACECR if v & (1 << 24) != 0 => Err("ETH extended interpacket gap"),
+        MACECR if v & (1 << 17) != 0 => Err("ETH slow protocol detection"),
+        MACVTR if v & 0x140000 != 0 => Err("ETH VLAN type selection"),
+        MACPCSR if v >> 31 != 0 => Err("ETH wake-up filter reset"),
+        MACIER if v & 8 != 0 => Err("ETH PHY interrupt"),
+        MMC_CONTROL if v & 256 != 0 => Err("ETH dropped broadcast counters"),
+        MTLOMR if v & 2 != 0 => Err("ETH drop transmit status"),
+        DMACTXCR if v & 16 != 0 => Err("ETH second packet operation"),
         MACCR if v & 0x2002 == 2 => Err("ETH half duplex transmission"),
         MACCR if v & 0x70000000 != 0 => Err("ETH source address insertion"),
         MACCR if v >> 31 != 0 => Err("ETH ARP offload"),

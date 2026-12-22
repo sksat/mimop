@@ -117,11 +117,7 @@ impl Eth {
             && self.div != 0
             && (self.r[DMAMR] & 1 != 0) == (self.swr.is_some() || self.paused_reset != 0)
             && (self.r[MACMDIOAR] & 1 != 0) == self.mdio.is_some()
-            && self.tx.data.len() <= 32767
-            && self
-                .tx
-                .end
-                .is_none_or(|end| self.tx.descriptor.is_some() && self.tx.start <= end)
+            && self.tx.valid(self.clocks.tx)
             && self
                 .rx
                 .as_ref()
@@ -194,8 +190,14 @@ impl Eth {
         {
             rescale(due, ticks_per_hclk, self.div);
         }
-        if let Some(due) = &mut self.tx.end {
-            rescale(due, tick_hz, self.hz);
+        let clocks = clocks.into();
+        if let Some(end) = self.tx.end.take() {
+            self.tx.remaining = Some((end.0 - now.0, self.hz));
+        }
+        if clocks.tx
+            && let Some((ticks, hz)) = self.tx.remaining.take()
+        {
+            self.tx.end = Some(Tick(now.0.saturating_add(scale(ticks, tick_hz, hz))));
         }
         if let Some(rx) = &mut self.rx {
             rescale(&mut rx.end, tick_hz, self.hz);
@@ -205,7 +207,7 @@ impl Eth {
         }
         self.hz = tick_hz;
         self.div = ticks_per_hclk;
-        self.clocks = clocks.into();
+        self.clocks = clocks;
         if !self.clocks.tx {
             self.tx.connected = false;
         }
@@ -262,6 +264,9 @@ impl Eth {
             self.clocks.ready() && self.r[MACCR] & 0x1000 != 0 || external && phy.loopback(t);
         let good = checksum::crc(&data) == fcs;
         let send = good && external && !phy.loopback(t) && phy.link_up(t);
+        if self.tx.status & 0x4000 != 0 {
+            self.r[MACRXTXSR] |= 1;
+        }
         self.finish_tx(m, false);
         if good {
             self.count(TX_PACKET_COUNT_GOOD);
