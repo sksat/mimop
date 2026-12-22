@@ -8,5 +8,6 @@ pub mod v6m;
 
 /// Locate the exception frame written by an observed Cortex-M step.
 pub mod observe_frame;
+pub mod pmsa;
 
 mod debug;
