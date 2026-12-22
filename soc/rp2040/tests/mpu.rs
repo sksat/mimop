@@ -479,3 +479,88 @@ fn mpu_loop_firmware_stays_unprivileged() {
     assert_ne!(s.bus.sram().read32(0x2001_0000), Some(0));
     assert!(s.batched_ticks() > 1900);
 }
+
+fn assert_frame_halt(s: &System, access: &str, address: u32, exception: u8) {
+    assert!(s.is_halted());
+    assert!(s.lockup_report().is_none());
+    let reason = s.halt_reason().unwrap();
+    for part in [
+        format!("{access} fault"),
+        format!("{address:#010x}"),
+        "core 0".into(),
+        format!("PC={:#010x}", s.core0.cpu.pc),
+        format!("exception={exception}"),
+        "tick=".into(),
+    ] {
+        assert!(reason.contains(&part), "{reason}");
+    }
+}
+
+#[test]
+fn halt_before_stacking() {
+    for (op, number) in [(0xdf00, 11), (0xbf00, 16)] {
+        let mut s = program(&[op]);
+        s.set_fault_policy(FaultPolicy::HaltBeforeDelivery);
+        if number == 16 {
+            s.write_ppb(0, 0xe000_e100, 1);
+            s.write_ppb(0, 0xe000_e200, 1);
+        }
+        region(&mut s, 0, PC, RW);
+        enable(&mut s, 1);
+        let mut batch = s.fork().unwrap();
+        s.step_one();
+        batch.run_until(Tick(50));
+        assert_frame_halt(&s, "stacking", SP - 32, number);
+        #[cfg(feature = "profile")]
+        assert_eq!(s.profile.irq_entries, 0);
+        assert_eq!(s.core0.cpu.sp_main, SP);
+        assert_eq!(s.core0.cpu.ipsr, 0);
+        assert_eq!(s.core0.scs.active_exception_count(), 0);
+        if number == 16 {
+            assert_eq!(s.core0.scs.nvic.pending() & 1, 1);
+        } else {
+            assert_eq!(s.core0.scs.scb.pending(), 1 << 11);
+        }
+        assert_eq!(s.halt_reason(), batch.halt_reason());
+        assert!(s.save_state().unwrap() == batch.save_state().unwrap());
+    }
+}
+
+#[test]
+fn halt_before_unstacking() {
+    for control in [0, 2] {
+        let mut s = program(&[0xdf00]);
+        s.set_fault_policy(FaultPolicy::HaltBeforeDelivery);
+        s.core0.cpu.control = control;
+        s.core0.cpu.sp_process = SP - 256;
+        s.step_one();
+        region(&mut s, 0, PC, RW);
+        enable(&mut s, 1);
+        s.step_one();
+        assert_frame_halt(
+            &s,
+            "unstacking",
+            if control == 0 { SP - 32 } else { SP - 288 },
+            11,
+        );
+        assert_eq!(s.core0.cpu.pc, PC + 64);
+        assert_eq!(s.core0.cpu.ipsr, 11);
+        assert_eq!(s.core0.scs.active_exception_count(), 1);
+    }
+}
+
+#[test]
+fn halt_before_nmi_stacking_in_hardfault() {
+    let mut s = program(&[0x6808]);
+    s.bus.sram_mut().load(PC + 64, &0xbf00u16.to_le_bytes());
+    region(&mut s, 0, PC, RW);
+    enable(&mut s, 3);
+    s.step_one();
+    s.set_fault_policy(FaultPolicy::HaltBeforeDelivery);
+    s.write_ppb(0, 0xe000_ed04, 1 << 31);
+    s.step_one();
+    assert_frame_halt(&s, "stacking", SP - 64, 2);
+    assert_eq!(s.core0.cpu.ipsr, 3);
+    assert_eq!(s.core0.cpu.sp_main, SP - 32);
+    assert_eq!(s.core0.scs.scb.pending(), 1 << 2);
+}

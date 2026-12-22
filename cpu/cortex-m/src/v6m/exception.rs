@@ -18,6 +18,8 @@ pub enum ExceptionError {
     InvalidReturn,
     /// Restored architectural state is invalid.
     InvalidState,
+    Stacking(u32),
+    Unstacking(u32),
     /// HardFault cannot be taken or its vector is invalid.
     Lockup,
 }
@@ -70,7 +72,8 @@ pub fn take_exception<P: V6mProfile, Ctx, B: BusAccessor<Ctx>, const N: usize>(
     exception: Exception,
     return_address: u32,
 ) -> Result<(), ExceptionError> {
-    enter::<false, _, _, _, N, _>(state, bus, ctx, scs, exception, return_address).map(|_| ())
+    enter::<false, false, _, _, _, N, _>(state, bus, ctx, scs, exception, return_address)
+        .map(|_| ())
 }
 
 /// DDI 0419E B1.5.11. The returned exception includes any derived HardFault.
@@ -83,11 +86,36 @@ pub fn take_exception_checked<P: V6mProfile, Ctx, B: BusAccessor<Ctx>, const N: 
     exception: Exception,
     return_address: u32,
 ) -> Result<Exception, ExceptionError> {
-    enter::<true, _, _, _, N, _>(state, bus, ctx, scs, exception, return_address)
+    enter::<true, false, _, _, _, N, _>(state, bus, ctx, scs, exception, return_address)
+}
+
+/// Stop before deriving HardFault or lockup on a denied frame access.
+pub fn take_exception_halting_on_stacking_fault<
+    P: V6mProfile,
+    Ctx,
+    B: BusAccessor<Ctx>,
+    const N: usize,
+>(
+    state: &mut CpuState<P>,
+    bus: &mut B,
+    ctx: &Ctx,
+    scs: &mut Scs<N, impl MpuBank>,
+    exception: Exception,
+    return_address: u32,
+) -> Result<Exception, ExceptionError> {
+    enter::<true, true, _, _, _, N, _>(state, bus, ctx, scs, exception, return_address)
 }
 
 #[inline]
-fn enter<const CHECK: bool, P: V6mProfile, Ctx, B: BusAccessor<Ctx>, const N: usize, M: MpuBank>(
+fn enter<
+    const CHECK: bool,
+    const HALT: bool,
+    P: V6mProfile,
+    Ctx,
+    B: BusAccessor<Ctx>,
+    const N: usize,
+    M: MpuBank,
+>(
     state: &mut CpuState<P>,
     bus: &mut B,
     ctx: &Ctx,
@@ -133,10 +161,21 @@ fn enter<const CHECK: bool, P: V6mProfile, Ctx, B: BusAccessor<Ctx>, const N: us
                 scs.negative_priority(),
             )
         {
+            if HALT {
+                return Err(ExceptionError::Stacking(address));
+            }
             denied = true;
             break;
         }
-        bus.write32(ctx, address, value)?;
+        if !HALT {
+            bus.write32(ctx, address, value)?;
+        }
+    }
+    // A debugger stop must leave even a partially permitted frame untouched.
+    if HALT {
+        for (i, value) in frame.into_iter().enumerate() {
+            bus.write32(ctx, frame_sp.wrapping_add(i as u32 * 4), value)?;
+        }
     }
     if state.mode == ExecMode::Handler || state.control & 2 == 0 {
         state.sp_main = frame_sp;
@@ -224,7 +263,7 @@ pub fn return_exception<P: V6mProfile, Ctx, B: BusAccessor<Ctx>, const N: usize>
     exc_return: u32,
 ) -> Result<bool, ExceptionError> {
     Ok(
-        unstack::<false, _, _, _, N, _>(state, bus, ctx, scs, exc_return)?
+        unstack::<false, false, _, _, _, N, _>(state, bus, ctx, scs, exc_return)?
             == ReturnOutcome::Returned,
     )
 }
@@ -244,7 +283,23 @@ pub fn return_exception_checked<P: V6mProfile, Ctx, B: BusAccessor<Ctx>, const N
     scs: &mut Scs<N, impl MpuBank>,
     exc_return: u32,
 ) -> Result<ReturnOutcome, ExceptionError> {
-    unstack::<true, _, _, _, N, _>(state, bus, ctx, scs, exc_return)
+    unstack::<true, false, _, _, _, N, _>(state, bus, ctx, scs, exc_return)
+}
+
+/// Stop before deriving HardFault or lockup on a denied frame access.
+pub fn return_exception_halting_on_unstacking_fault<
+    P: V6mProfile,
+    Ctx,
+    B: BusAccessor<Ctx>,
+    const N: usize,
+>(
+    state: &mut CpuState<P>,
+    bus: &mut B,
+    ctx: &Ctx,
+    scs: &mut Scs<N, impl MpuBank>,
+    exc_return: u32,
+) -> Result<ReturnOutcome, ExceptionError> {
+    unstack::<true, true, _, _, _, N, _>(state, bus, ctx, scs, exc_return)
 }
 
 fn deactivate<const N: usize>(scs: &mut Scs<N, impl MpuBank>, active: Exception) {
@@ -257,6 +312,7 @@ fn deactivate<const N: usize>(scs: &mut Scs<N, impl MpuBank>, active: Exception)
 #[inline]
 fn unstack<
     const CHECK: bool,
+    const HALT: bool,
     P: V6mProfile,
     Ctx,
     B: BusAccessor<Ctx>,
@@ -324,6 +380,10 @@ fn unstack<
                 scs.negative_priority(),
             )
         {
+            if HALT {
+                rollback(scs);
+                return Err(ExceptionError::Unstacking(address));
+            }
             if !psp {
                 return Err(ExceptionError::Lockup);
             }
@@ -894,6 +954,58 @@ mod protected {
                 assert!(scs.nvic.is_active(1));
                 assert!(!scs.nvic.latch_dropped());
             }
+        }
+    }
+
+    #[test]
+    fn halt_on_late_stacking_denial_preserves_context() {
+        let (mut cpu, mut bus, mut scs) = setup(3, 0x0300_000f, 1);
+        scs.nvic.set_pending(1);
+        let lr = cpu.lr;
+        assert_eq!(
+            take_exception_halting_on_stacking_fault(
+                &mut cpu,
+                &mut bus,
+                &(),
+                &mut scs,
+                Irq(1),
+                0x100
+            ),
+            Err(ExceptionError::Stacking(0x200))
+        );
+        assert_eq!(
+            (cpu.sp_process, cpu.sp_main, cpu.lr, cpu.ipsr, cpu.control),
+            (0x214, 0x214, lr, 0, 3)
+        );
+        assert_eq!(scs.nvic.pending(), 2);
+        assert_eq!(bus.read32(&(), 0x1f0).unwrap(), 0);
+        assert_eq!(scs.active_exception_count(), 0);
+    }
+
+    #[test]
+    fn halt_on_unstacking_denial_restores_irq_latch() {
+        for ret in [EXC_RETURN_THREAD_MSP, EXC_RETURN_THREAD_PSP] {
+            let (mut cpu, mut bus, mut scs) = setup(
+                if ret == EXC_RETURN_THREAD_PSP { 2 } else { 0 },
+                0x0300_000f,
+                0,
+            );
+            take_exception_checked(&mut cpu, &mut bus, &(), &mut scs, Irq(1), 0).unwrap();
+            scs.nvic.clear_latch_dropped();
+            scs.write_mpu(0xe000_ed94, 1).unwrap();
+            assert_eq!(
+                return_exception_halting_on_unstacking_fault(
+                    &mut cpu,
+                    &mut bus,
+                    &(),
+                    &mut scs,
+                    ret
+                ),
+                Err(ExceptionError::Unstacking(0x200))
+            );
+            assert!(scs.is_active(Irq(1)));
+            assert!(!scs.nvic.latch_dropped());
+            assert_eq!((cpu.ipsr, cpu.lr), (17, ret));
         }
     }
 }

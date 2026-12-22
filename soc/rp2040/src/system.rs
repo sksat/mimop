@@ -5004,7 +5004,13 @@ impl Rp2040System {
             let exc_return = cpu.pc;
             use crate::cpu::exception::{self, ExceptionError, ReturnOutcome};
             let outcome = if CHECKED {
-                exception::return_exception_checked(cpu, &mut self.bus, &master_id, scs, exc_return)
+                let checked = match self.fault_policy {
+                    FaultPolicy::Deliver => exception::return_exception_checked,
+                    FaultPolicy::HaltBeforeDelivery => {
+                        exception::return_exception_halting_on_unstacking_fault
+                    }
+                };
+                checked(cpu, &mut self.bus, &master_id, scs, exc_return)
             } else {
                 exception::return_exception(cpu, &mut self.bus, &master_id, scs, exc_return).map(
                     |r| {
@@ -5027,6 +5033,15 @@ impl Rp2040System {
                         );
                     }
                     true
+                }
+                Err(ExceptionError::Unstacking(address)) if CHECKED => {
+                    cpu.pc = cpu.exc_return_pc;
+                    self.halt_reason = Some(format!(
+                        "MPU unstacking fault at {address:#010x} on core {core_id} PC={:#010x}, exception={}, tick={}",
+                        cpu.pc, cpu.ipsr, self.current_tick.0
+                    ));
+                    self.halted = true;
+                    return;
                 }
                 Err(ExceptionError::Lockup) if CHECKED => {
                     self.lock_up(core_id, "unstacking fault", None, None);
@@ -5372,11 +5387,16 @@ impl Rp2040System {
         // top-level guard short-circuits anyway.
         self.pending_exception_entry[core_id] = false;
         let entered_exception = if let Some(exception) = pending_irq {
-            self.profile.inc_irq_entries();
             let return_address = cpu.pc;
-            use crate::cpu::exception::{take_exception, take_exception_checked};
+            use crate::cpu::exception::{self, ExceptionError};
             let result = if self.bus.protected(core_id) {
-                take_exception_checked(
+                let checked = match self.fault_policy {
+                    FaultPolicy::Deliver => exception::take_exception_checked,
+                    FaultPolicy::HaltBeforeDelivery => {
+                        exception::take_exception_halting_on_stacking_fault
+                    }
+                };
+                checked(
                     cpu,
                     &mut self.bus,
                     &master_id,
@@ -5385,7 +5405,7 @@ impl Rp2040System {
                     return_address,
                 )
             } else {
-                take_exception(
+                exception::take_exception(
                     cpu,
                     &mut self.bus,
                     &master_id,
@@ -5397,6 +5417,7 @@ impl Rp2040System {
             };
             match result {
                 Ok(exception) => {
+                    self.profile.inc_irq_entries();
                     if let Some(observe) = self.observe.as_deref_mut() {
                         observe.cores[core_id].entry(
                             exception.number() as u16,
@@ -5405,6 +5426,17 @@ impl Rp2040System {
                         );
                     }
                     true
+                }
+                Err(ExceptionError::Stacking(address)) => {
+                    self.halt_reason = Some(format!(
+                        "MPU stacking fault at {address:#010x} on core {core_id} PC={:#010x}, exception={}, tick={}",
+                        cpu.pc,
+                        exception.number(),
+                        self.current_tick.0
+                    ));
+                    self.halted = true;
+                    self.effects.batch_break = true;
+                    return;
                 }
                 Err(e) => {
                     if e == crate::cpu::exception::ExceptionError::Lockup && cpu.epsr_t {
