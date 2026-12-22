@@ -58,14 +58,16 @@ silicon yet (hardware-in-the-loop testing is planned).
   `essiun run --verbose` lists where the model was more lenient than
   silicon (for example, ungated RESETS).
 
-- CPU: ARMv6-M Thumb instructions, with BKPT treated as a NOP unless the
-  semihosting runner intercepts it; dual core with the SIO
+- CPU: ARMv6-M Thumb instructions, unprivileged Thread mode and an 8-region
+  PMSAv6 MPU per core. BKPT acts as a NOP unless the semihosting runner
+  intercepts it. Both cores support the SIO
   inter-core FIFO, hardware spinlocks and the core1 boot-ROM launch
   handshake (pico-sdk `multicore_launch_core1` works unmodified).
 - Exceptions: NVIC plus the ARMv6-M system exceptions: SVCall, PendSV,
   per-core SysTick, NMI pending and HardFault delivery for architectural
-  faults (undefined instructions, unaligned accesses, invalid Thumb state
-  or EXC_RETURN, SVC that cannot preempt), with lockup reported as a halt.
+  faults (MPU and privilege violations, undefined instructions, unaligned
+  accesses, invalid Thumb state or EXC_RETURN, SVC that cannot preempt).
+  Lockup halts the emulator.
   `WFI` sleeps until an exception is pending. `--fault-policy halt` stops
   before delivery instead.
 - FreeRTOS: FreeRTOS-Kernel V11.3.3 with the generic `GCC/ARM_CM0` port runs
@@ -86,7 +88,8 @@ silicon yet (hardware-in-the-loop testing is planned).
   work against the emulator.
 - Limitations: bus errors on unmapped or unmodelled addresses, and during
   exception stacking, halt the emulator instead of raising HardFault;
-  instruction fetches from the Execute Never system region raise HardFault;
+  fetches from the default map's Execute Never (XN) regions raise HardFault
+  (`0x4000_0000`–`0x5FFF_FFFF` and `0xA000_0000` and above).
   `AIRCR.SYSRESETREQ` halts (not modelled); SysTick's external reference
   clock is a fixed 1 µs grid; `SCR.SEVONPEND` / `SLEEPONEXIT` have no
   effect; no tail-chaining (an exception return and the next entry happen
@@ -747,8 +750,9 @@ RAM = data + bss, from `arm-zephyr-eabi-size`; Zephyr SDK 1.0.1 GCC):
 The `minimal` case builds `samples/basic/minimal` with the board's default
 console and `CONFIG_BOOT_BANNER=n`, so it stays close to `hello_world`.
 The suite sets `CONFIG_TEST_USERSPACE=y`, which turns on userspace where
-the board's Zephyr port supports it (the F4, L4 and H7 boards here), so
-those `kernel.semaphore` images are larger.
+the board's Zephyr port supports it. This makes the F4, L4 and H7
+`kernel.semaphore` images larger. RP2040 also supports userspace when
+a case sets `CONFIG_ARM_MPU=y`.
 
 ## OS × board
 

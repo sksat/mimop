@@ -291,7 +291,8 @@ pub struct ArbitratedBus {
     // Cache: no SRAM line is marked as decoded after both core caches are cold.
     #[serde(skip)]
     code_lines: CodeLineMap,
-    // A single zero test covers dirty code (bit 0), MPU and nPRIV (bits 1–2 and 3–4).
+    // A single zero test covers dirty code (bit 0), core 0 MPU enable and nPRIV
+    // (bits 1–2), and core 1 MPU enable and nPRIV (bits 3–4).
     #[serde(with = "dirty_bit", rename = "code_dirty")]
     attention: u8,
     /// When false, SRAM write suppression is bypassed (all writes proceed).
