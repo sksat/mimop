@@ -56,10 +56,13 @@ impl Ethernet {
             && self.gated.is_none_or(|t| t <= now)
             && (self.pads.is_some() || !self.port.plugged())
     }
-    pub(super) fn stop(&mut self, now: Tick, delta: u64) {
+    /// The wire loses what is on it. A frame pushed later needs another call.
+    pub(super) fn stop(&mut self, now: Tick) {
         self.phy.ref_clock(now);
         self.mac.disconnect_wire();
         while self.port.take_rx().is_some() {}
+    }
+    pub(super) fn skip_stopped(&mut self, delta: u64) {
         if self.gated.is_none() {
             self.mac.skip_gated_interval(delta);
         }
@@ -177,7 +180,7 @@ impl Stm32h743Bus {
         self.sync(self.now);
         self.eth.port.push(data)?;
         if self.power.deep() || !self.eth.enabled() {
-            self.eth.stop(self.now, 0);
+            self.eth.stop(self.now);
         } else {
             self.sync_eth();
         }
@@ -219,6 +222,13 @@ impl Stm32h743Bus {
     }
     pub(super) fn refresh_eth(&mut self) {
         let (clocks, reset, div) = self.rcc.eth_clocks();
+        let off = !reset && clocks & 1 == 0;
+        // Firmware that never clocks ETH still writes RCC and MODER. Only the
+        // tick rate matters to a gated MAC, through the PHY's own timers.
+        let rate_unchanged = self.eth.phy.tick_rate() == u64::from(self.rcc.clocks().cpu_hz);
+        if off && self.eth.gated.is_some() && rate_unchanged {
+            return;
+        }
         let now = self.now;
         let hz = self.rcc.clocks().cpu_hz.into();
         let e = &mut *self.eth;
@@ -229,7 +239,7 @@ impl Stm32h743Bus {
         }
         if reset || clocks & 1 == 0 {
             if e.gated.is_none() {
-                e.stop(now, 0);
+                e.stop(now);
                 e.gated = Some(now);
             }
             e.phy.set_tick_rate(now, hz);

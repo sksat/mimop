@@ -131,6 +131,10 @@ impl Lan8742a {
         self.phase = Phase::Reset(after(now, RESET_MS, self.hz));
     }
 
+    pub fn tick_rate(&self) -> u64 {
+        self.hz
+    }
+
     pub fn set_tick_rate(&mut self, now: Tick, hz: u64) {
         assert_ne!(hz, 0);
         self.advance(now);

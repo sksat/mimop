@@ -26,7 +26,7 @@ impl Stm32h743Bus {
                 }
             }
         }
-        self.eth.stop(self.now, 0);
+        self.eth.stop(self.now);
         self.power = mode;
         self.bind_stop_usarts();
         self.deadline.set(None);
@@ -63,7 +63,7 @@ impl Stm32h743Bus {
         let d3_due = self.power == PowerState::StopRunD3
             && self.d3_next_event().is_some_and(|due| due <= now);
         if delta != 0 || d3_due {
-            self.eth.stop(now, delta);
+            self.eth.skip_stopped(delta);
             for t in &mut self.tim {
                 t.resume_clock(now);
             }

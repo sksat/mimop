@@ -224,7 +224,9 @@ impl Stm32h743System {
     }
     /// Inspect memory without bus side effects.
     pub fn peek(&self, address: u32, width: usize) -> Option<u32> {
-        self.bus.peek(address, width)
+        self.bus
+            .peek(address, width)
+            .or_else(|| self.bus.peek_signature(address, width))
     }
     /// Read a word through the CPU memory view.
     pub fn cpu_read32(&mut self, address: u32) -> Result<u32, BusError> {

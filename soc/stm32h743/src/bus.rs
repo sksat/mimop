@@ -215,9 +215,7 @@ impl Stm32h743Bus {
 
     /// Side-effect-free bulk access for host memory scans.
     pub fn memory_slice(&self, addr: u32, len: usize) -> Option<&[u8]> {
-        let Some((i, offset)) = m::window(addr, u32::try_from(len).ok()?) else {
-            return signature::read(addr, len);
-        };
+        let (i, offset) = m::window(addr, u32::try_from(len).ok()?)?;
         Some(&self.memory[i][offset..offset + len])
     }
 
@@ -475,6 +473,20 @@ impl Stm32h743Bus {
         &mut self.attention
     }
 
+    /// Blocks that firmware touches at boot or once per frame. Out of line so that
+    /// they add nothing to the decode of hot MMIO (I2C, SPI, USART).
+    #[cold]
+    fn check_cold(address: u32, len: u32) -> Result<Target, BusError> {
+        if address >> 20 == 0x510 {
+            crate::axi::decode(address - 0x5100_0000).map(Target::Axi)
+        } else if let Some(off) = eth::decode(address) {
+            Some(Target::Eth(off))
+        } else {
+            signature::read(address, len as usize).map(Target::Signature)
+        }
+        .ok_or(BusError::Unmapped { address })
+    }
+
     fn check(&self, address: u32, width: AccessWidth) -> Result<Target, BusError> {
         let len = access_lanes(address, width).0 as u32;
         if !address.is_multiple_of(len) {
@@ -524,25 +536,13 @@ impl Stm32h743Bus {
                 {
                     return Ok(Target::I2c(id));
                 }
-                if let Some(id) = UsartId::ALL
+                match UsartId::ALL
                     .into_iter()
                     .find(|id| id.base() == base && offset <= usart::reg::PRESC)
                 {
-                    return Ok(Target::Usart(id));
+                    Some(id) => Target::Usart(id),
+                    None => return Self::check_cold(address, len),
                 }
-                // The AXI GPV is touched only during boot; testing it last keeps
-                // the peripheral decode chain of hot MMIO (I2C, SPI) as before.
-                if address >> 20 == 0x510 {
-                    return crate::axi::decode(address - 0x5100_0000)
-                        .map(Target::Axi)
-                        .ok_or(BusError::Unmapped { address });
-                }
-                if let Some(off) = eth::decode(address) {
-                    return Ok(Target::Eth(off));
-                }
-                signature::read(address, len as usize)
-                    .map(Target::Signature)
-                    .ok_or(BusError::Unmapped { address })?
             }
         })
     }

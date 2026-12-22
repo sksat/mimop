@@ -10,8 +10,8 @@ impl PollBus for Stm32h743Bus {
         if !(1..=4).contains(&width) {
             return None;
         }
-        let bytes = self.memory_slice(address, width)?;
-        Some(read_bytes(bytes, 0, width))
+        let (i, index) = m::window(address, width as u32)?;
+        Some(read_bytes(&self.memory[i], index, width))
     }
 
     // Consuming data registers are never probed.
