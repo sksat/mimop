@@ -8,7 +8,7 @@ use essiun_rp2040::system::Rp2040System;
 
 use crate::XiaoRp2040System;
 
-const SCHEMA_VERSION: u32 = 2;
+const SCHEMA_VERSION: u32 = 3;
 const BOARD_ID: &str = "xiao-rp2040";
 
 #[derive(serde::Serialize, serde::Deserialize)]
@@ -141,7 +141,7 @@ mod format_tests {
 
     #[test]
     fn default_payload_hash() {
-        assert_eq!(SCHEMA_VERSION, 2);
+        assert_eq!(SCHEMA_VERSION, 3);
         let bytes = XiaoRp2040System::new().save_state().unwrap();
         let payload = state_payload_bytes(&bytes).unwrap();
         let hash = firmware_fingerprint(&payload)
@@ -149,7 +149,7 @@ mod format_tests {
             .map(|b| format!("{b:02x}"))
             .collect::<String>();
         assert_eq!(
-            hash, "39cedd1dd08b865646687d51f8276fe24feeef2257b53834d1c2dc128e06514d",
+            hash, "5a4e28ee3bc41f695945a412e18fb812e4a1a5d98ab28fcecbd6ee4aa2b29746",
             "the saved-state payload changed. If the layout (fields, order, types) changed, bump SCHEMA_VERSION; then update this hash."
         );
     }
@@ -171,7 +171,7 @@ mod format_tests {
     }
     #[test]
     fn exercised_payload_hash() {
-        assert_eq!(SCHEMA_VERSION, 2);
+        assert_eq!(SCHEMA_VERSION, 3);
         let mut board = XiaoRp2040System::new();
         let base = 0x2000_0100;
         board
@@ -187,7 +187,7 @@ mod format_tests {
             .map(|b| format!("{b:02x}"))
             .collect::<String>();
         assert_eq!(
-            hash, "720543d7f1682943cf4684a4dcf91aa3832587358cb0c643b627c4f8452ffbcb",
+            hash, "d468cc16b23c6c1d4295e48dcc4cabd46e00cdd744ec4f4b1c4d7680b4a706b1",
             "the saved-state payload changed. If the layout (fields, order, types) changed, bump the SoC and board SCHEMA_VERSION; then update this hash."
         );
     }

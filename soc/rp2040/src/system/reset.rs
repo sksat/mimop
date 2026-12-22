@@ -219,6 +219,7 @@ impl Rp2040System {
             // that was blocked on it.
             self.run_core1_rom();
         }
+        self.refresh_protection();
         self.refresh_watchdog_debug_pause();
         self.effects = StepEffects {
             gpio_dirty: true,

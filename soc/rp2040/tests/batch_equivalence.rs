@@ -6316,3 +6316,122 @@ fn dual_one_awake_core1_dma() {
     assert!(probe.fused_dual_ticks() > 40);
     assert_ne!(probe.bus.sram().read32(0x2002_0000), Some(0));
 }
+
+const MPU_CTRL: u32 = 0xe000_ed94;
+
+fn protected_compare(initial: Rp2040System, ticks: u64) -> Rp2040System {
+    use essiun_core::state::{SaveState, state_payload_bytes};
+    let mut b = initial.fork().unwrap();
+    let mut s = initial.fork().unwrap();
+    let end = Tick(s.current_tick.0 + ticks);
+    for _ in 0..ticks {
+        s.step_one();
+        if s.is_halted() {
+            break;
+        }
+    }
+    b.run_until(end);
+    assert_eq!(s.current_tick, b.current_tick);
+    assert!(b.batched_ticks() > 0);
+    assert_same(&s, &b, "protected window");
+    assert!(
+        state_payload_bytes(&s.save_state().unwrap()).unwrap()
+            == state_payload_bytes(&b.save_state().unwrap()).unwrap()
+    );
+    b
+}
+
+#[test]
+fn protection_transitions() {
+    for (initial, value, op) in [(0, 5, 0x6008), (5, 0, 0x6008), (0, 1, 0xf380)] {
+        let mut s = parked_loop();
+        load(
+            &[
+                0xbf00,
+                0xbf00,
+                0xbf00,
+                op,
+                if op == 0xf380 { 0x8814 } else { 0xbf00 },
+                0x3201,
+                0xe7fd,
+            ],
+            0x2000_0000,
+            &mut s,
+        );
+        s.core0.cpu.r[0] = value;
+        s.core0.cpu.r[1] = MPU_CTRL;
+        assert!(s.write_ppb(0, MPU_CTRL, initial));
+        let result = protected_compare(s, 80);
+        assert!(result.core0.cpu.r[2] > 20);
+        if op == 0xf380 {
+            assert_eq!(result.core0.cpu.control & 1, 1);
+        } else {
+            assert_eq!(result.core0.scs.read_mpu(MPU_CTRL), Some(value));
+        }
+    }
+    for second in [&[0xbf20, 0x3101, 0xe7fd][..], &[0x3101, 0xe7fd]] {
+        let mut s = dual(&[0xbf00, 0xbf00, 0xbf40, 0x3001, 0xe7fd], second, |_| {});
+        assert!(s.write_ppb(1, MPU_CTRL, 5));
+        let result = protected_compare(s, 100);
+        assert_eq!(result.fused_ticks() + result.fused_dual_ticks(), 0);
+        assert!(result.core1.cpu.r[1] > 0);
+    }
+}
+
+#[test]
+fn protection_inline() {
+    for mut s in [parked_loop(), toggling_pio(), dma_copy()] {
+        if s.dma.has_active_channels() {
+            pio_program(&mut s, 0, &[0xe001, 0xe000, 0], 1);
+        }
+        assert!(s.write_ppb(0, MPU_CTRL, 5));
+        let result = protected_compare(s, 120);
+        assert_eq!(result.fused_ticks() + result.fused_dual_ticks(), 0);
+    }
+}
+
+#[test]
+fn protection_irq() {
+    let mut s = wfe_timer_irq();
+    load(
+        &[0x2001, 0xf380, 0x8814, 0xdf00, 0x3401, 0x3401, 0xe7fb],
+        0x2000_0000,
+        &mut s,
+    );
+    load(&[0x4770], 0x2000_0300, &mut s);
+    for a in [0x2000_102c, 0x2000_103c] {
+        s.bus.sram_mut().write32(a, 0x2000_0301);
+    }
+    for (a, v) in [(0xe000_e014, 36), (0xe000_e010, 7)] {
+        s.write_ppb(0, a, v);
+    }
+    let result = protected_compare(s, 600);
+    assert_eq!(result.core0.cpu.control & 1, 1);
+    assert!(result.core0.cpu.r[4] > 20);
+    assert_ne!(result.bus.sram().read32(0x2001_0000), Some(0));
+}
+
+proptest! {
+    #![proptest_config(ProptestConfig::with_cases(24))]
+    #[test]
+    fn random_protection(
+        ops in prop::collection::vec(0usize..5, 4..24),
+        ap in prop::sample::select(vec![0u32, 1, 2, 3, 5, 6, 7]),
+        srd in any::<u8>(),
+        subregion in 0..8u32,
+    ) {
+        let mut s = parked_loop();
+        // Guarantee a quiet window even when the first data access faults.
+        let mut code = vec![0xbf00; 6];
+        code.extend(ops.iter().map(|i| [0x3001, 0x6008, 0x6808, 0x3201, 0xbf00][*i]));
+        code.push(0xe7fe);
+        load(&code, 0x2000_0000, &mut s);
+        s.core0.cpu.r[1] = 0x2001_0000 + subregion * 32;
+        s.set_fault_policy(essiun_core::board::FaultPolicy::HaltBeforeDelivery);
+        let attr = ap << 24 | u32::from(srd) << 8 | 15;
+        for (a, v) in [(MPU_CTRL + 8, 0x2001_0010), (MPU_CTRL + 12, attr), (MPU_CTRL, 5)] {
+            assert!(s.write_ppb(0, a, v));
+        }
+        protected_compare(s, 60);
+    }
+}

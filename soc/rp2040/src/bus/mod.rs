@@ -27,14 +27,14 @@ pub const RP2040_MEMORY_MAP: MemoryMap = MemoryMap {
 /// Range loads compare written bytes; unrestricted mutation invalidates decoded code.
 pub struct FlashMut<'a> {
     memory: &'a mut FlatMemory,
-    code_dirty: &'a mut bool,
+    attention: &'a mut u8,
 }
 
 impl FlashMut<'_> {
     pub fn load(&mut self, address: u32, data: &[u8]) {
         let offset = (address - self.memory.base()) as usize;
         let existing = &self.memory.as_slice()[offset..offset + data.len()];
-        *self.code_dirty |= existing != data;
+        *self.attention |= u8::from(existing != data);
         self.memory.load(address, data);
     }
 }
@@ -49,7 +49,7 @@ impl std::ops::Deref for FlashMut<'_> {
 
 impl std::ops::DerefMut for FlashMut<'_> {
     fn deref_mut(&mut self) -> &mut Self::Target {
-        *self.code_dirty = true;
+        *self.attention |= 1;
         self.memory
     }
 }
@@ -291,13 +291,26 @@ pub struct ArbitratedBus {
     // Cache: no SRAM line is marked as decoded after both core caches are cold.
     #[serde(skip)]
     code_lines: CodeLineMap,
-    code_dirty: bool,
+    // A single zero test covers dirty code (bit 0), MPU and nPRIV (bits 1–2 and 3–4).
+    #[serde(with = "dirty_bit", rename = "code_dirty")]
+    attention: u8,
     /// When false, SRAM write suppression is bypassed (all writes proceed).
     /// Reserved for tooling that needs to force writes through (e.g. firmware
     /// loaders that share the bus accessor). Phase F-3 stopped using this for
     /// exception entry; stacking now participates in bank contention with a
     /// pre-check + defer policy (see `system.rs::enter_pending_exception`).
     contention_enabled: bool,
+}
+
+// Protection belongs to the CPU and SCS. Only the dirty bit is persistent.
+mod dirty_bit {
+    use serde::{Deserialize, Deserializer, Serializer};
+    pub fn serialize<S: Serializer>(flags: &u8, s: S) -> Result<S::Ok, S::Error> {
+        s.serialize_bool(flags & 1 != 0)
+    }
+    pub fn deserialize<'de, D: Deserializer<'de>>(d: D) -> Result<u8, D::Error> {
+        bool::deserialize(d).map(u8::from)
+    }
 }
 
 impl Default for ArbitratedBus {
@@ -307,6 +320,20 @@ impl Default for ArbitratedBus {
 }
 
 impl ArbitratedBus {
+    pub(crate) fn attention(&self) -> u8 {
+        self.attention
+    }
+    pub(crate) fn protected(&self, core: usize) -> bool {
+        self.attention & (6 << (2 * core)) != 0
+    }
+    pub(crate) fn set_protection(&mut self, bits: u8) {
+        self.attention = (self.attention & 1) | bits
+    }
+    pub(crate) fn set_mpu(&mut self, core: u32, enabled: bool) {
+        let mask = 2 << (2 * core);
+        self.attention = (self.attention & !mask) | if enabled { mask } else { 0 };
+    }
+
     #[inline]
     pub fn mark_code(&mut self, pc: u32, width: u32) {
         self.code_lines.mark_code(pc, width);
@@ -318,8 +345,8 @@ impl ArbitratedBus {
 
     #[inline]
     pub fn take_code_dirty(&mut self) -> bool {
-        if self.code_dirty {
-            self.code_dirty = false;
+        if self.is_code_dirty() {
+            self.attention &= !1;
             true
         } else {
             false
@@ -327,7 +354,7 @@ impl ArbitratedBus {
     }
 
     pub fn is_code_dirty(&self) -> bool {
-        self.code_dirty
+        self.attention & 1 != 0
     }
 
     pub fn dma_write_hits_code(&self, address: u32, width: u32) -> bool {
@@ -344,7 +371,7 @@ impl ArbitratedBus {
             parked_flash: None,
             tracker: BankTracker::default(),
             code_lines: CodeLineMap::default(),
-            code_dirty: false,
+            attention: 0,
             contention_enabled: true,
         }
     }
@@ -380,6 +407,9 @@ impl ArbitratedBus {
             "exception_stack_available: new_sp {:#010x} is not word-aligned",
             new_sp
         );
+        if !self.tracker.dirty {
+            return true;
+        }
         // Stack frame layout: SP+0..SP+28 in 4-byte words (8 words total).
         for word in 0..8u32 {
             let addr = new_sp.wrapping_add(word * 4);
@@ -444,7 +474,7 @@ impl ArbitratedBus {
             self.parked_flash.is_none(),
             "memory_mut cannot load parked flash"
         );
-        self.code_dirty = true;
+        self.attention |= 1;
         &mut self.inner
     }
 
@@ -453,7 +483,7 @@ impl ArbitratedBus {
     }
 
     pub fn rom_mut(&mut self) -> &mut FlatMemory {
-        self.code_dirty = true;
+        self.attention |= 1;
         self.inner.rom_mut()
     }
 
@@ -466,7 +496,7 @@ impl ArbitratedBus {
             self.parked_flash.is_none(),
             "xip_mut cannot load parked flash"
         );
-        self.code_dirty = true;
+        self.attention |= 1;
         self.inner.xip_mut()
     }
 
@@ -485,7 +515,7 @@ impl ArbitratedBus {
             .unwrap_or_else(|| self.inner.xip_mut());
         FlashMut {
             memory,
-            code_dirty: &mut self.code_dirty,
+            attention: &mut self.attention,
         }
     }
 
@@ -498,7 +528,7 @@ impl ArbitratedBus {
 
     /// Mark decoded XIP instructions stale after an SSI array modification.
     pub(crate) fn mark_flash_modified(&mut self) {
-        self.code_dirty = true;
+        self.attention |= 1;
     }
 
     /// Emptying the mapped slot makes every XIP alias miss the existing bus
@@ -515,7 +545,7 @@ impl ArbitratedBus {
                 FlatMemory::new(0x1000_0000, 0, true),
             ));
         }
-        self.code_dirty = true;
+        self.attention |= 1;
     }
 
     /// A closed gate parks the only flash array and leaves an empty XIP slot.
@@ -543,7 +573,7 @@ impl ArbitratedBus {
     }
 
     pub fn sram_mut(&mut self) -> &mut FlatMemory {
-        self.code_dirty = true;
+        self.attention |= 1;
         self.inner.sram_mut()
     }
 
@@ -595,7 +625,7 @@ impl BusAccessor<MasterId> for ArbitratedBus {
             return Ok(()); // Contention — write suppressed
         }
         self.inner.write8(ctx, address, value)?;
-        self.code_dirty |= self.code_lines.hits(address, 1);
+        self.attention |= self.code_lines.hits(address, 1) as u8;
         Ok(())
     }
 
@@ -604,7 +634,7 @@ impl BusAccessor<MasterId> for ArbitratedBus {
             return Ok(()); // Contention — write suppressed
         }
         self.inner.write16(ctx, address, value)?;
-        self.code_dirty |= self.code_lines.hits(address, 2);
+        self.attention |= self.code_lines.hits(address, 2) as u8;
         Ok(())
     }
 
@@ -613,7 +643,7 @@ impl BusAccessor<MasterId> for ArbitratedBus {
             return Ok(()); // Contention — write suppressed
         }
         self.inner.write32(ctx, address, value)?;
-        self.code_dirty |= self.code_lines.hits(address, 4);
+        self.attention |= self.code_lines.hits(address, 4) as u8;
         Ok(())
     }
 }

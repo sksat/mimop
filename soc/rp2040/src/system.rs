@@ -1,4 +1,5 @@
 mod observe;
+mod protection;
 pub mod reset;
 mod sysctrl;
 use std::collections::HashMap;
@@ -324,6 +325,8 @@ pub(crate) struct StepEffects {
     // Performance-only timer polling hint.
     #[serde(skip)]
     poll_timer: bool,
+    #[serde(skip)]
+    mpu_error: Option<&'static str>,
     /// Ends a quiet batch tick through the full tail when an access can
     /// affect another block, a fault occurs, or CPU control flow needs it.
     /// A window starts with no asserted IRQ line or dirty GPIO. DMA runs
@@ -2648,6 +2651,13 @@ impl Rp2040System {
         essiun_core::state::RestoreState::validate_restored(&system.periph)?;
         essiun_core::state::RestoreState::rebuild_caches(&mut system.periph);
         essiun_core::state::RestoreState::rebuild_caches(&mut system.dma);
+        for core in [&system.core0, &system.core1] {
+            core.scs
+                .mpu()
+                .validate()
+                .map_err(|e| StateError::InvalidState(e.into()))?;
+        }
+        system.refresh_protection();
         system.bus.clear_code_lines();
         system.refresh_system_deadline();
         Ok(system)
@@ -2862,7 +2872,15 @@ impl Rp2040System {
             1 => &mut self.core1.scs,
             _ => return false,
         };
-        let accepted = scs.write(addr, value, self.current_tick.0);
+        let accepted = scs.write(addr, value, self.current_tick.0)
+            || match scs.write_mpu(addr, value) {
+                Ok(ok) => ok,
+                Err(message) => {
+                    self.invalid_mpu(core, message);
+                    false
+                }
+            };
+        self.refresh_protection();
         self.periph.sio.fifo.mark_settle_needed();
         self.refresh_system_deadline();
         self.consume_sysreset_request();
@@ -3084,6 +3102,7 @@ impl Rp2040System {
             self.core0.cpu.pc = rom.reset_pc();
             self.core0.cpu.sp_main = rom.initial_sp();
             self.core0.scs = RpScs::new(crate::timer::SYS_CLK_HZ / 1_000_000, 0);
+            self.refresh_protection();
             self.boot_params = None;
             self.flush_code_caches();
         }
@@ -3141,6 +3160,8 @@ impl Rp2040System {
         // boot2 PUSH overwrite its own literal pool (bootrom.ld).
         self.core0.cpu.sp_main = 0x2004_1f00;
         self.core0.cpu.lr = 0;
+        self.core0.scs = RpScs::new(crate::timer::SYS_CLK_HZ / 1_000_000, 0);
+        self.refresh_protection();
         self.core0.scs.write(0xE000_ED08, 0, self.current_tick.0);
         self.core0.invalidate_decode_cache();
         self.bus.set_xip_gate(false);
@@ -3190,6 +3211,7 @@ impl Rp2040System {
         self.core1.cpu.sp_main = sp;
         self.core1.scs = RpScs::new(crate::timer::SYS_CLK_HZ / 1_000_000, 0);
         self.core1.scs.write(0xE000ED08, vtor, self.current_tick.0);
+        self.refresh_protection();
         // A launched core starts with no pending event or sleep state.
         self.core1.clear_event();
         self.core1.wake();
@@ -3614,6 +3636,27 @@ impl Rp2040System {
                 }
                 continue;
             }
+            if self.run_generic_ticks::<INLINE_PIO, INLINE_DMA>(end) {
+                return;
+            }
+        }
+    }
+
+    #[cold]
+    fn window_attention<const P: bool, const D: bool>(&mut self, end: Tick) -> Option<bool> {
+        self.flush_dirty();
+        (self.bus.attention() != 0).then(|| self.run_generic_ticks::<P, D>(end))
+    }
+
+    #[inline(never)]
+    fn run_generic_ticks<const INLINE_PIO: bool, const INLINE_DMA: bool>(
+        &mut self,
+        end: Tick,
+    ) -> bool {
+        let core1_running = self.core1.is_running();
+        let sleep = (self.core0.is_sleeping(), self.core1.is_sleeping());
+        let protected = self.bus.attention() & !1 != 0;
+        while self.current_tick < end {
             self.profile.inc_total_steps();
             if !INLINE_PIO
                 && self.core0.is_sleeping()
@@ -3630,7 +3673,7 @@ impl Rp2040System {
                     self.count_quiet_tick_probes();
                 }
                 self.current_tick = end;
-                return;
+                return true;
             }
             // `batch_break` covers the whole tick: CPU0's break ends the
             // tick through the tail *including* CPU1's instruction (as in
@@ -3641,7 +3684,7 @@ impl Rp2040System {
                 if self.effects.batch_break {
                     self.batch_exits += 1;
                     self.tick_body::<false, true>();
-                    return;
+                    return true;
                 }
             }
             // Re-read the sleep state: CPU0's SEV this tick wakes CPU1.
@@ -3650,7 +3693,7 @@ impl Rp2040System {
                 if self.effects.batch_break {
                     self.batch_exits += 1;
                     self.tick_body::<false, false>();
-                    return;
+                    return true;
                 }
             }
             // An instruction that breaks the batch took tick_body above,
@@ -3661,7 +3704,7 @@ impl Rp2040System {
                     self.batch_dma_escaped = true;
                     self.batch_exits += 1;
                     self.tick_tail();
-                    return;
+                    return true;
                 }
                 self.step_due_pio();
                 self.settle_gpio();
@@ -3669,7 +3712,13 @@ impl Rp2040System {
             self.count_quiet_tick_probes();
             self.bus.reset_banks();
             self.current_tick.advance_one();
+            if sleep != (self.core0.is_sleeping(), self.core1.is_sleeping())
+                || (protected && self.bus.attention() & !1 == 0)
+            {
+                return false;
+            }
         }
+        true
     }
 
     /// Run the sole awake CPU with one bus view. A tick requiring post-step
@@ -3692,8 +3741,11 @@ impl Rp2040System {
         &mut self,
         end: Tick,
     ) -> bool {
-        if self.bus.take_code_dirty() {
-            self.flush_code_caches();
+        debug_assert_eq!(self.bus.attention() & !1, self.protection_bits());
+        if self.bus.attention() != 0
+            && let Some(done) = self.window_attention::<INLINE_PIO, INLINE_DMA>(end)
+        {
+            return done;
         }
         let (tick, slow_result, dma_escaped) = {
             let (core, _other, master) = if CORE == 0 {
@@ -3781,7 +3833,7 @@ impl Rp2040System {
                     debug_assert!(CORE == 0 || !sys_bus.bus.has_prior_sram_owner());
                 }
                 if INLINE_DMA {
-                    debug_assert!(!sys_bus.bus.is_code_dirty());
+                    debug_assert!(sys_bus.bus.attention() == 0);
                 }
                 if INLINE_PIO {
                     debug_assert_eq!(
@@ -3816,7 +3868,7 @@ impl Rp2040System {
                 if full
                     && (sys_bus.effects.batch_break
                         || sys_bus.effects.cpu_flags != 0
-                        || sys_bus.bus.is_code_dirty()
+                        || sys_bus.bus.attention() != 0
                         || cpu.requests != 0)
                 {
                     slow_result = Some(Ok(()));
@@ -3892,7 +3944,7 @@ impl Rp2040System {
                 sys_bus.profile.inc_irq_checks();
                 sys_bus.bus.reset_banks();
                 tick.advance_one();
-                if INLINE_DMA && sys_bus.bus.is_code_dirty() {
+                if INLINE_DMA && sys_bus.bus.attention() != 0 {
                     break;
                 }
                 // Polling fast-forward (DESIGN.md §12.1). Only in armed
@@ -3989,7 +4041,7 @@ impl Rp2040System {
         }
         if let Some(result) = slow_result {
             self.batch_exits += 1;
-            self.finish_cpu_step(CORE, result);
+            self.finish_cpu_step::<false>(CORE, result);
             if self.effects.batch_break {
                 if CORE == 0 {
                     self.tick_body::<false, true>();
@@ -4027,8 +4079,11 @@ impl Rp2040System {
     ) -> bool {
         let inline_pio = INLINE_PIO;
         let inline_dma = INLINE_DMA;
-        if self.bus.take_code_dirty() {
-            self.flush_code_caches();
+        debug_assert_eq!(self.bus.attention() & !1, self.protection_bits());
+        if self.bus.attention() != 0
+            && let Some(done) = self.window_attention::<INLINE_PIO, INLINE_DMA>(end)
+        {
+            return done;
         }
         let awake0 = !self.core0.is_sleeping();
         let awake1 = !self.core1.is_sleeping();
@@ -4091,7 +4146,7 @@ impl Rp2040System {
                     )
                 );
                 if INLINE_DMA {
-                    debug_assert!(!sys_bus.bus.is_code_dirty());
+                    debug_assert!(sys_bus.bus.attention() == 0);
                 }
                 if inline_pio {
                     debug_assert_eq!(next_pio, pio_next_due(sys_bus.periph).min(batch_dma_next));
@@ -4138,7 +4193,7 @@ impl Rp2040System {
                                         sys_bus.profile.inc_cpu_stalls();
                                         sys_bus.effects.cpu_flags = 0;
                                         if sys_bus.effects.batch_break
-                                            || sys_bus.bus.is_code_dirty()
+                                            || sys_bus.bus.attention() != 0
                                         {
                                             slow = Some(($core, None));
                                             break 'ticks;
@@ -4162,7 +4217,7 @@ impl Rp2040System {
                                     sys_bus.effects.cpu_flags = 0;
                                     // Partial writes, ownership and code dirtiness persist.
                                     // None means rollback: skip finish_cpu_step entirely.
-                                    if sys_bus.effects.batch_break || sys_bus.bus.is_code_dirty() {
+                                    if sys_bus.effects.batch_break || sys_bus.bus.attention() != 0 {
                                         slow = Some(($core, None));
                                         break 'ticks;
                                     }
@@ -4172,7 +4227,7 @@ impl Rp2040System {
                             if full
                                 && (sys_bus.effects.batch_break
                                         || sys_bus.effects.cpu_flags != 0
-                                        || sys_bus.bus.is_code_dirty()
+                                        || sys_bus.bus.attention() != 0
                                         || $cpu.requests != 0)
                             {
                                 slow = Some(($core, Some(Ok(()))));
@@ -4256,7 +4311,7 @@ impl Rp2040System {
                 sys_bus.profile.inc_irq_checks();
                 sys_bus.bus.reset_banks();
                 tick.advance_one();
-                if INLINE_DMA && sys_bus.bus.is_code_dirty() {
+                if INLINE_DMA && sys_bus.bus.attention() != 0 {
                     break;
                 }
             }
@@ -4274,7 +4329,7 @@ impl Rp2040System {
         if let Some((core, result)) = slow {
             self.batch_exits += 1;
             if let Some(result) = result {
-                self.finish_cpu_step(core, result);
+                self.finish_cpu_step::<false>(core, result);
             }
             if core == 0 {
                 if self.effects.batch_break {
@@ -4486,9 +4541,27 @@ impl Rp2040System {
     }
 
     fn step_cpu(&mut self, core_id: usize) {
-        if self.bus.take_code_dirty() {
-            self.flush_code_caches();
+        debug_assert_eq!(self.bus.attention() & !1, self.protection_bits());
+        if self.bus.attention() != 0 && self.step_attention(core_id) {
+            return;
         }
+        self.step_inner::<false>(core_id)
+    }
+
+    // Keeping the flags out of line lets the ordinary step compare the byte in memory.
+    #[cold]
+    #[inline(never)]
+    fn step_attention(&mut self, core_id: usize) -> bool {
+        self.flush_dirty();
+        if !self.bus.protected(core_id) {
+            return false;
+        }
+        self.step_inner::<true>(core_id);
+        true
+    }
+
+    #[inline(always)]
+    fn step_inner<const CHECKED: bool>(&mut self, core_id: usize) {
         self.profile.inc_cpu_steps();
         let master_id = if core_id == 0 {
             MasterId::Cpu0
@@ -4528,11 +4601,15 @@ impl Rp2040System {
                 profile: &mut self.profile,
                 effects: &mut self.effects,
             };
-            match cached_decode(decode_cache, cpu, &mut sys_bus, &master_id) {
-                Ok((insn, width, _full)) => {
-                    execute::execute_decoded(cpu, &mut sys_bus, &master_id, insn, width)
+            if CHECKED {
+                protection::step(decode_cache, cpu, sys_bus, &master_id)
+            } else {
+                match cached_decode(decode_cache, cpu, &mut sys_bus, &master_id) {
+                    Ok((insn, width, _full)) => {
+                        execute::execute_decoded(cpu, &mut sys_bus, &master_id, insn, width)
+                    }
+                    Err(e) => Err(e),
                 }
-                Err(e) => Err(e),
             }
         };
 
@@ -4569,7 +4646,7 @@ impl Rp2040System {
             return; // Skip all post-execution processing
         }
 
-        self.finish_cpu_step(core_id, result);
+        self.finish_cpu_step::<CHECKED>(core_id, result);
     }
 
     #[cold]
@@ -4582,7 +4659,10 @@ impl Rp2040System {
         let execute::CpuError::BusError(BusError::Unmapped { address }) = error else {
             return Err(error);
         };
-        if self.lenient_mmio.is_none() {
+        let checked = self.bus.protected(core_id);
+        // The checked step has already offered this address to the MPU.
+        let scs_window = !checked && protection::in_scs_fallback(address);
+        if self.lenient_mmio.is_none() && !scs_window {
             return Err(error);
         }
         let master_id = if core_id == 0 {
@@ -4607,9 +4687,18 @@ impl Rp2040System {
                 profile: &mut self.profile,
                 effects: &mut self.effects,
             };
-            cached_decode(decode_cache, cpu, &mut fetch_bus, &master_id)
+            if checked {
+                protection::ProtectedBus::new(fetch_bus, cpu).fetch(
+                    decode_cache,
+                    cpu.pc,
+                    &master_id,
+                )
+            } else {
+                cached_decode(decode_cache, cpu, &mut fetch_bus, &master_id)
+                    .map(|(i, w, _)| (i.clone(), w))
+            }
         };
-        let Ok((insn, width, _full)) = decoded else {
+        let Ok((insn, width)) = decoded else {
             return Err(error);
         };
         // A straddling LDM with its base in the list passes this guard only if an earlier word loads the fault address into the base.
@@ -4641,23 +4730,40 @@ impl Rp2040System {
             profile: &mut self.profile,
             effects: &mut self.effects,
         };
-        let mut wrapper = LenientBus::new(
-            execute_bus,
-            self.lenient_mmio.as_mut().expect("lenient MMIO enabled"),
-            cpu.pc,
-            self.current_tick.0,
-            RpPolicy {
-                lookup: crate::silicon_map::slave_for_address,
-                exclusive_write_success: true,
-            },
-        );
-        let result = execute::execute_decoded(cpu, &mut wrapper, &master_id, insn, width);
-        debug_assert!(!wrapper.accessed || !self.bus.was_stalled(&master_id));
+        let bus = protection::ScsBus(execute_bus);
+        let Some(store) = self.lenient_mmio.as_mut() else {
+            return execute::execute_decoded(cpu, &mut { bus }, &master_id, &insn, width);
+        };
+        let policy = RpPolicy {
+            lookup: crate::silicon_map::slave_for_address,
+            exclusive_write_success: true,
+        };
+        let now = self.current_tick.0;
+        let (result, accessed) = if checked {
+            let bus = protection::ProtectedBus::new(bus.0, cpu);
+            let mut wrapper = LenientBus::new(bus, store, cpu.pc, now, policy);
+            (
+                protection::execute_checked(cpu, &mut wrapper, &master_id, &insn, width),
+                wrapper.accessed,
+            )
+        } else {
+            let mut wrapper = LenientBus::new(bus, store, cpu.pc, now, policy);
+            (
+                execute::execute_decoded(cpu, &mut wrapper, &master_id, &insn, width),
+                wrapper.accessed,
+            )
+        };
+        debug_assert!(!accessed || !self.bus.was_stalled(&master_id));
         result
     }
 
     fn handle_cpu_error(&mut self, core_id: usize, e: execute::CpuError) {
-        let e = match self.retry_unmapped_cpu_step(core_id, e) {
+        let retried = self.retry_unmapped_cpu_step(core_id, e);
+        if let Some(message) = self.effects.mpu_error.take() {
+            self.invalid_mpu(core_id, message);
+            return;
+        }
+        let e = match retried {
             Ok(()) => return,
             Err(e) => e,
         };
@@ -4693,9 +4799,16 @@ impl Rp2040System {
             } else {
                 &self.core1.cpu
             };
+            let detail = match e {
+                execute::CpuError::BusError(
+                    BusError::AccessViolation { address }
+                    | BusError::PrivilegeViolation { address },
+                ) => format!("{e:?} at {address:#010x}"),
+                _ => format!("{e:?}"),
+            };
             self.halt_reason = Some(format!(
-                "{:?} at core {} PC={:#010x}, tick={}",
-                e, core_id, cpu.pc, self.current_tick.0
+                "{detail} at core {core_id} PC={:#010x}, tick={}",
+                cpu.pc, self.current_tick.0
             ));
             self.halted = true;
         }
@@ -4763,6 +4876,7 @@ impl Rp2040System {
         let wfe_requested = requests & CpuState::WFE_REQUEST != 0;
         let wfi_requested = requests & CpuState::WFI_REQUEST != 0;
         let svc_requested = requests & CpuState::SVC_REQUEST != 0;
+        // One instruction can raise only one of these requests.
         if svc_requested {
             let core = if core_id == 0 {
                 &self.core0
@@ -4802,9 +4916,7 @@ impl Rp2040System {
                 ),
             }
             self.effects.batch_break = true;
-        }
-
-        if sev_requested {
+        } else if sev_requested {
             // A sleeping core 1 woken here must still execute on this tick.
             // `batch_break` sends a batch exit through `tick_body`, which runs
             // it (core 0 woken by core 1 runs on the next tick anyway). This
@@ -4814,8 +4926,7 @@ impl Rp2040System {
             // SEV sets event register for ALL cores and wakes sleeping cores
             self.core0.signal_event();
             self.core1.signal_event();
-        }
-        if wfi_requested {
+        } else if wfi_requested {
             let core = if core_id == 0 {
                 &mut self.core0
             } else {
@@ -4823,8 +4934,7 @@ impl Rp2040System {
             };
             core.set_wfi_sleeping(true);
             core.cpu.pc = core.cpu.pc.wrapping_sub(2);
-        }
-        if wfe_requested {
+        } else if wfe_requested {
             let core = if core_id == 0 {
                 &mut self.core0
             } else {
@@ -4838,11 +4948,18 @@ impl Rp2040System {
                 core.set_wfe_sleeping(true);
                 core.cpu.pc = core.cpu.pc.wrapping_sub(2); // WFE is 2-byte Thumb instruction
             }
+        } else if requests & CpuState::PRIVILEGE_REQUEST != 0 {
+            self.refresh_protection();
+            self.effects.batch_break = true;
         }
     }
 
     #[inline(always)]
-    fn finish_cpu_step(&mut self, core_id: usize, result: Result<(), execute::CpuError>) {
+    fn finish_cpu_step<const CHECKED: bool>(
+        &mut self,
+        core_id: usize,
+        result: Result<(), execute::CpuError>,
+    ) {
         if let Err(e) = result {
             self.handle_cpu_error(core_id, e);
         }
@@ -4852,7 +4969,7 @@ impl Rp2040System {
             self.core1.cpu.requests
         };
         if requests != 0 {
-            self.finish_cpu_requests(core_id);
+            self.finish_cpu_requests::<CHECKED>(core_id);
         }
 
         // Consume per-step effect bits — one load + branch on the hot path.
@@ -4865,7 +4982,7 @@ impl Rp2040System {
     }
 
     #[inline(never)]
-    fn finish_cpu_requests(&mut self, core_id: usize) {
+    fn finish_cpu_requests<const CHECKED: bool>(&mut self, core_id: usize) {
         let master_id = if core_id == 0 {
             MasterId::Cpu0
         } else {
@@ -4885,14 +5002,38 @@ impl Rp2040System {
             // fault): settle this tick through the full step_one tail.
             self.effects.batch_break = true;
             let exc_return = cpu.pc;
-            match crate::cpu::exception::return_exception(
-                cpu,
-                &mut self.bus,
-                &master_id,
-                scs,
-                exc_return,
-            ) {
-                Ok(returned) => {
+            use crate::cpu::exception::{self, ExceptionError, ReturnOutcome};
+            let outcome = if CHECKED {
+                exception::return_exception_checked(cpu, &mut self.bus, &master_id, scs, exc_return)
+            } else {
+                exception::return_exception(cpu, &mut self.bus, &master_id, scs, exc_return).map(
+                    |r| {
+                        if r {
+                            ReturnOutcome::Returned
+                        } else {
+                            ReturnOutcome::NotExceptionReturn
+                        }
+                    },
+                )
+            };
+            match outcome {
+                Ok(ReturnOutcome::TailChained(exception)) => {
+                    self.profile.inc_irq_entries();
+                    if let Some(observe) = self.observe.as_deref_mut() {
+                        observe.cores[core_id].entry(
+                            exception.number() as u16,
+                            cpu.exc_return_pc,
+                            cpu.pc,
+                        );
+                    }
+                    true
+                }
+                Err(ExceptionError::Lockup) if CHECKED => {
+                    self.lock_up(core_id, "unstacking fault", None, None);
+                    return;
+                }
+                Ok(outcome) => {
+                    let returned = matches!(outcome, ReturnOutcome::Returned);
                     if returned && let Some(observe) = self.observe.as_deref_mut() {
                         observe.cores[core_id].return_to(cpu.pc);
                     }
@@ -4973,6 +5114,7 @@ impl Rp2040System {
             self.core0.cpu.sp_main = rom.initial_sp();
             self.pending_exception_entry[0] = false;
             self.flush_code_caches();
+            self.refresh_protection();
         }
         if flags & CPU_EFFECT_PSM_PROC0_RELEASE != 0 && self.periph.psm.done(15) {
             self.core0.set_running(true);
@@ -4991,6 +5133,7 @@ impl Rp2040System {
                 observe.reset_commits[1] = observe.reset_commits[1].wrapping_add(1);
             }
             self.core1 = Core::new(false);
+            self.refresh_protection();
             self.boot_protocol = Core1BootProtocol::new();
             self.rom_send = None;
             // A deferred entry would outlive the reset and stall the
@@ -5231,15 +5374,29 @@ impl Rp2040System {
         let entered_exception = if let Some(exception) = pending_irq {
             self.profile.inc_irq_entries();
             let return_address = cpu.pc;
-            match crate::cpu::exception::take_exception(
-                cpu,
-                &mut self.bus,
-                &master_id,
-                scs,
-                exception,
-                return_address,
-            ) {
-                Ok(()) => {
+            use crate::cpu::exception::{take_exception, take_exception_checked};
+            let result = if self.bus.protected(core_id) {
+                take_exception_checked(
+                    cpu,
+                    &mut self.bus,
+                    &master_id,
+                    scs,
+                    exception,
+                    return_address,
+                )
+            } else {
+                take_exception(
+                    cpu,
+                    &mut self.bus,
+                    &master_id,
+                    scs,
+                    exception,
+                    return_address,
+                )
+                .map(|()| exception)
+            };
+            match result {
+                Ok(exception) => {
                     if let Some(observe) = self.observe.as_deref_mut() {
                         observe.cores[core_id].entry(
                             exception.number() as u16,
@@ -5250,7 +5407,9 @@ impl Rp2040System {
                     true
                 }
                 Err(e) => {
-                    if e == crate::cpu::exception::ExceptionError::Lockup {
+                    if e == crate::cpu::exception::ExceptionError::Lockup && cpu.epsr_t {
+                        self.lock_up(core_id, "stacking fault", None, None);
+                    } else if e == crate::cpu::exception::ExceptionError::Lockup {
                         self.lock_up(
                             core_id,
                             "INVSTATE: invalid HardFault vector",
@@ -5784,6 +5943,7 @@ impl Rp2040System {
     }
 
     fn enter_core1_rom_wait(&mut self) {
+        self.refresh_protection();
         // The real ROM takes several cycles to drain RX and send its ready
         // zero. Model those cycles as instantaneous, but retain its blocking
         // FIFO write when core 0's RX is full.
@@ -5925,11 +6085,11 @@ impl Rp2040System {
             // TODO: use selected core_id when DebugTarget::read_memory
             // gains a core parameter (applies to Sio and Ppb arms).
             MmioRegion::Sio { offset } => Some(self.periph.sio.debug_read(0, offset)),
-            MmioRegion::Ppb => {
-                self.core0
-                    .scs
-                    .peek_with_ipsr(address, self.current_tick.0, self.core0.cpu.ipsr)
-            }
+            MmioRegion::Ppb => self
+                .core0
+                .scs
+                .peek_with_ipsr(address, self.current_tick.0, self.core0.cpu.ipsr)
+                .or_else(|| protection::ppb_fallback(&self.core0.scs, address)),
             // debug_read_reg peeks the RX FIFO instead of popping it.
             MmioRegion::Pio { index, offset, .. } => {
                 let pio = if index == 0 {
@@ -6155,6 +6315,7 @@ impl DebugTarget for Rp2040System {
 
         // Propagate restored GPIO inputs into resolved state so the first
         // instruction after reset sees correct pin levels.
+        self.refresh_protection();
         self.resolve_gpio();
         let pin_levels = self.gpio_pin_level();
         self.periph.sio.gpio.set_input(pin_levels);
@@ -6183,7 +6344,9 @@ impl DebugTarget for Rp2040System {
             1 => &mut self.core1.cpu,
             _ => return false,
         };
-        essiun_cortex_m::v6m::debug_regs::write_debug_register(cpu, reg, value)
+        let ok = essiun_cortex_m::v6m::debug_regs::write_debug_register(cpu, reg, value);
+        self.refresh_protection();
+        ok
     }
 
     fn register_count(&self) -> RegisterId {
