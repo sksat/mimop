@@ -26,7 +26,7 @@ impl PollBus for Stm32h743Bus {
             crate::i2c::reg::ISR => I2cId::from_base(base).is_some(),
             usart::reg::ISR => UsartId::ALL.into_iter().any(|id| base == id.base()),
             _ => false,
-        }
+        } || matches!(address & !3, 0x4002_8200 | 0x4002_9000 | 0x4002_900c)
     }
 
     fn poll_value(&self, address: u32, width: AccessWidth, now: Tick) -> Option<(u32, Tick)> {
@@ -41,6 +41,12 @@ impl PollBus for Stm32h743Bus {
                 // reads status, only a new peripheral event can change LISR/HISR.
                 (self.dma[i].read(offset), self.next_event()?)
             }
+            // During a read-only loop MDIO, reset and descriptor state can
+            // change only at a scheduled MAC or DMA event.
+            Target::Eth(off) if self.eth.enabled() => (
+                self.eth.poll_value(off)?,
+                self.next_event().unwrap_or(Tick(u64::MAX)),
+            ),
             Target::Rcc => (self.rcc.read(offset)?, Tick(u64::MAX)),
             Target::Pwr => (self.pwr.read(offset)?, Tick(u64::MAX)),
             Target::Spi(id) if self.rcc.link_enabled(id.gate()) => {

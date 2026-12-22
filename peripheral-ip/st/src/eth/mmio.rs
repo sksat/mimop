@@ -8,6 +8,31 @@ use essiun_core::time::Tick;
 use essiun_peripheral_ip::ethernet::{EthernetPort, Lan8742a};
 
 impl Eth {
+    pub fn poll_value(&self, off: u32) -> Option<u32> {
+        match off {
+            DMADSR => Some(self.dma_status()),
+            MACMDIOAR | DMAMR => Some(self.r[off]),
+            _ => None,
+        }
+    }
+    fn dma_status(&self) -> u32 {
+        let tx = if self.tx.descriptor.is_some() {
+            2
+        } else if self.r[DMACTXCR] & 1 == 0 {
+            0
+        } else {
+            6
+        };
+        let rx = if self.r[DMACRXCR] & 1 == 0 {
+            0
+        } else if self.rings[1].suspended {
+            4
+        } else {
+            3
+        };
+        (tx << 12) | (rx << 8)
+    }
+
     pub fn read(&mut self, off: u32, lanes: u32, _now: Tick) -> u32 {
         if !Self::implemented(off) {
             return 0;
@@ -17,23 +42,7 @@ impl Eth {
             DMAISR => return self.dma_irq(),
             MTLISR => return self.mtl_irq(),
             MACISR => return self.mac_irq(),
-            DMADSR => {
-                let tx = if self.tx.descriptor.is_some() {
-                    2
-                } else if self.r[DMACTXCR] & 1 == 0 {
-                    0
-                } else {
-                    6
-                };
-                let rx = if self.r[DMACRXCR] & 1 == 0 {
-                    0
-                } else if self.rings[1].suspended {
-                    4
-                } else {
-                    3
-                };
-                return (tx << 12) | (rx << 8);
-            }
+            DMADSR => return self.dma_status(),
             MACDR => {
                 return (u32::from(self.tx.end.is_some()) * 0x70000)
                     | u32::from(self.rx.is_some() && self.r[MACCR] & 1 != 0);

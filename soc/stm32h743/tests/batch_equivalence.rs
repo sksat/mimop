@@ -63,3 +63,20 @@ fn arithmetic_poll_tx_and_sleep_irq() {
         }
     }
 }
+
+#[test]
+fn mdio_busy_poll() {
+    let mut s = program(&[0x6802, 0x07d2, 0xd4fc, 0xe7fe]);
+    let a = 0x40028200;
+    s.cpu_write32(R + 0xd8, 1 << 15).unwrap();
+    s.cpu_write32(a, 0x2040d).unwrap();
+    s.cpu_mut().r[0] = a;
+    let mut reference = s.fork().unwrap();
+    for _ in 0..10000 {
+        assert!(reference.step_one());
+    }
+    s.run_until(Tick(10000));
+    assert!(s.poll_ff_ticks() > 3000);
+    assert_eq!(s.snapshot(), reference.snapshot());
+    assert!(s.save_state().unwrap() == reference.save_state().unwrap());
+}

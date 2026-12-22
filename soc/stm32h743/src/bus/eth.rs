@@ -73,6 +73,9 @@ impl Ethernet {
         self.phy.set_tick_rate(now, hz);
         self.phy.reset(now);
     }
+    pub(super) fn poll_value(&self, off: u32) -> Option<u32> {
+        self.mac.poll_value(off)
+    }
     pub(super) fn enabled(&self) -> bool {
         self.gated.is_none()
     }
@@ -195,6 +198,9 @@ impl Stm32h743Bus {
     }
 
     pub(super) fn read_eth(&mut self, off: u32, lanes: u32) -> u32 {
+        if let Some(value) = self.eth.poll_value(off) {
+            return value;
+        }
         self.lines_dirty = true;
         self.eth.mac.read(off, lanes, self.now)
     }
