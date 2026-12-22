@@ -63,7 +63,7 @@ impl Stm32h743Bus {
         let d3_due = self.power == PowerState::StopRunD3
             && self.d3_next_event().is_some_and(|due| due <= now);
         if delta != 0 || d3_due {
-            self.eth.skip_stopped(delta);
+            self.eth.skip_stopped(now, delta);
             for t in &mut self.tim {
                 t.resume_clock(now);
             }

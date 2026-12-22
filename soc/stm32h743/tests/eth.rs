@@ -2,56 +2,11 @@ mod common;
 use common::*;
 use essiun_core::{state::SaveState, time::Tick};
 use essiun_st_ip::eth::reg::*;
-use essiun_stm32h743::{
-    bus::eth::Rmii,
-    gpio::{Pad, PortId::*},
-};
+#[path = "common/eth.rs"]
+mod ethernet;
+use essiun_stm32h743::gpio::PortId::A;
+use ethernet::*;
 
-const E: u32 = 0x4002_8000;
-const EN: u32 = R + 0xd8;
-const ALL: u32 = 7 << 15;
-const PM: u32 = 0x58000404;
-const RAM: u32 = 0x24000000;
-const ID: u32 = 0x2040d;
-const PADS: Rmii = Rmii {
-    ref_clk: (A, 1),
-    mdio: [(A, 2), (C, 1)],
-    tx: [(G, 11), (G, 13), (B, 13)],
-    rx: [(A, 7), (C, 4), (C, 5)],
-};
-
-fn af(b: &mut Bus, (port, pin): Pad, on: bool) {
-    let base = 0x58020000 + 1024 * port as u32;
-    let mode = r(b, base);
-    w(b, base, (mode & !(3 << (pin * 2))) | (2 << (pin * 2)));
-    let a = base + 32 + (pin / 8) as u32 * 4;
-    let v = r(b, a);
-    let shift = pin % 8 * 4;
-    w(
-        b,
-        a,
-        (v & !(15 << shift)) | if on { 11 << shift } else { 0 },
-    );
-}
-fn setup(b: &mut Bus) {
-    w(b, R + 0xe0, 0x47);
-    w(b, R + 0xf4, 2);
-    w(b, PM, 4 << 21);
-    for pad in [PADS.ref_clk]
-        .into_iter()
-        .chain(PADS.mdio)
-        .chain(PADS.tx)
-        .chain(PADS.rx)
-    {
-        af(b, pad, true);
-    }
-    w(b, EN, ALL);
-}
-fn connected(b: &mut Bus) {
-    b.attach_ethernet(PADS, 0);
-    b.plug_ethernet();
-    setup(b);
-}
 fn advance(b: &mut Bus, n: u64) {
     b.sync(Tick(b.now().0 + n));
 }
@@ -126,26 +81,6 @@ fn mdio_vs_tim16() {
     advance(&mut b, 128);
     assert_eq!(r(&mut b, t) & 1, 0);
 }
-fn start(b: &mut Bus, tx: bool, buf: u32) {
-    let desc = RAM + if tx { 0 } else { 128 };
-    let regs = if tx {
-        [DMACTXDLAR, DMACTXRLR, DMACTXDTPR, DMACTXCR]
-    } else {
-        [DMACRXDLAR, DMACRXRLR, DMACRXDTPR, DMACRXCR]
-    };
-    w(b, desc, buf);
-    w(b, desc + 8, if tx { 0x8000003c } else { 0 });
-    w(b, desc + 12, if tx { 0xb000003c } else { 0xc1000000 });
-    w(b, E + MACCR, 0x6003);
-    w(b, E + MACPFR, 1);
-    w(b, E + DMACIER, 0x8041);
-    for (reg, v) in regs
-        .into_iter()
-        .zip([desc, 3, desc + 16, if tx { 1 } else { 513 }])
-    {
-        w(b, E + reg, v);
-    }
-}
 #[test]
 fn dma_matrix_and_routing() {
     for addr in [
@@ -210,7 +145,7 @@ fn tx_pll_and_pads() {
 }
 
 use essiun_stm32h743::{sleep::PowerState, system::Stm32h743System as System};
-const LINK: u64 = 6_400_000;
+
 fn sleeping() -> System {
     let mut s = program(&[0xbf30, 0xe7fe]);
     s.bus_mut().load_flash(77 * 4, &0x08000201u32.to_le_bytes());
@@ -408,5 +343,179 @@ fn dma_updates_executing_sram() {
         }
         assert_eq!(s.snapshot(), stepped.snapshot());
         assert_eq!(s.cpu().reg.r[1], value);
+    }
+}
+
+#[test]
+fn sleep_clocks() {
+    let mut linked = program(&[0xe7fe, 0xbf30, 0xe7fe]);
+    connected(linked.bus_mut());
+    linked.run_until(Tick(LINK));
+    for bits in 0..8 {
+        let mut s = linked.fork().unwrap();
+        s.cpu_mut().set_pc(0x08000102);
+        let b = s.bus_mut();
+        w(b, R + 0x100, bits << 15);
+        start(b, true, RAM + 512);
+        start(b, false, RAM + 1024);
+        w(b, E + MACMDIOAR, ID);
+        let mut step = s.fork().unwrap();
+        assert!(step.step_one());
+        s.run_until(Tick(LINK + 1));
+        for m in [&mut step, &mut s] {
+            assert_eq!(m.snapshot().power, PowerState::Sleep);
+            m.bus_mut().push_ethernet_frame(vec![3; 60]).unwrap();
+        }
+        let mut copy = System::new(None);
+        copy.restore_state(&s.save_state().unwrap()).unwrap();
+        for _ in 1..7000 {
+            assert!(step.step_one());
+        }
+        s.run_until(Tick(LINK + 7000));
+        for t in [430, 431, 3000, 7000] {
+            copy.run_until(Tick(LINK + t));
+        }
+        let end = s.save_state().unwrap();
+        assert!(step.save_state().unwrap() == end && copy.save_state().unwrap() == end);
+        assert_eq!(
+            s.bus_mut().take_ethernet_frames().len(),
+            usize::from(bits & 3 == 3),
+            "{bits}"
+        );
+        let rx = bits & 5 == 5;
+        assert_eq!(
+            s.peek(RAM + 1024, 4),
+            Some(if rx { 0x03030303 } else { 0 }),
+            "{bits}"
+        );
+        assert_eq!(s.snapshot().eth.macmdioar & 1, 1 - (bits & 1));
+        if bits & 1 == 0 {
+            use essiun_core::debug::DebugTarget;
+            assert!(copy.bus().next_event().is_none());
+            copy.halt(0);
+            assert_eq!(copy.snapshot().power, PowerState::Run);
+            assert_eq!(copy.bus().next_event(), Some(Tick(LINK + 7000 + 430)));
+            copy.resume(0);
+            copy.run_until(Tick(LINK + 14000));
+            assert_eq!(copy.snapshot().eth.macmdiodr, 7);
+        }
+        s.cpu_write32(0xe000e100, 1).unwrap();
+        s.cpu_write32(0xe000e200, 1).unwrap();
+        s.run_until(Tick(LINK + 14000));
+        assert_eq!(s.snapshot().power, PowerState::Run);
+        assert_eq!(s.snapshot().eth.macmdiodr, 7);
+        if !rx {
+            s.bus_mut().push_ethernet_frame(vec![7; 60]).unwrap();
+            s.run_until(Tick(LINK + 15000));
+            assert_eq!(s.peek(RAM + 1024, 4), Some(0x07070707));
+        }
+    }
+}
+
+#[test]
+fn energy_timer_survives_clock_gating() {
+    for (cpucr, power) in [
+        (0, PowerState::Stop),
+        (1 << 11, PowerState::StopRunD3),
+        (7, PowerState::Standby),
+        (0, PowerState::Sleep),
+    ] {
+        let mut s = program(&[0xe7fe, 0xbf30, 0xe7fe]);
+        let b = s.bus_mut();
+        b.attach_ethernet(PADS, 0);
+        setup(b);
+        w(b, E + MACMDIODR, 0x2000);
+        w(b, E + MACMDIOAR, (17 << 16) | 0x405);
+        s.run_until(Tick(7000));
+        if power == PowerState::Sleep {
+            w(s.bus_mut(), EN, 0);
+        } else {
+            s.cpu_write32(0xe000ed10, 4).unwrap();
+        }
+        for (a, v) in [
+            (P + 16, cpucr),
+            (P + 40, 1),
+            (0x58020000, 0),
+            (0x58000000, 1),
+            (0x58000080, 1),
+            (0xe000e100, 64),
+        ] {
+            s.cpu_write32(a, v).unwrap();
+        }
+        s.cpu_mut().set_pc(0x08000102);
+        s.run_until(Tick(19_200_000));
+        assert_eq!(s.snapshot().power, power);
+        let mut copy = System::new(None);
+        copy.restore_state(&s.save_state().unwrap()).unwrap();
+        for m in [&mut s, &mut copy] {
+            m.bus_mut().gpio_mut(A).set_external(0, Some(true));
+            m.run_until(Tick(19_200_100));
+            assert_eq!(m.snapshot().power, PowerState::Run);
+            if power == PowerState::Sleep {
+                setup(m.bus_mut());
+            }
+        }
+        assert!(s.save_state().unwrap() == copy.save_state().unwrap());
+    }
+}
+
+#[test]
+fn reset_discards_input_but_preserves_transcript() {
+    for software in [false, true] {
+        let mut s = sleeping();
+        start(s.bus_mut(), true, RAM + 512);
+        s.run_until(Tick(LINK + 1000));
+        if software {
+            // SYSRESETREQ is consumed at instruction retirement.
+            s.cpu_write32(0xe000e100, 1).unwrap();
+            s.cpu_write32(0xe000e200, 1).unwrap();
+            s.run_until(Tick(LINK + 1010));
+            assert!(!s.is_sleeping());
+        }
+        for i in 1..=4 {
+            s.bus_mut().push_ethernet_frame(vec![i; 60]).unwrap();
+        }
+        if software {
+            s.cpu_write32(0xe000ed0c, 0x05fa0004).unwrap();
+            assert!(s.step_one());
+        } else {
+            s.reset().unwrap();
+        }
+        s.run_until(Tick(64_000_000));
+        let b = s.bus_mut();
+        assert_eq!(b.take_ethernet_frames().len(), 1);
+        setup(b);
+        start(b, false, RAM + 512);
+        for i in 1..4 {
+            w(b, RAM + 128 + i * 16, RAM + 512 + i * 256);
+            w(b, RAM + 140 + i * 16, 0xc1000000);
+        }
+        w(b, E + DMACRXDTPR, RAM + 192);
+        s.run_until(Tick(64_010_000));
+        assert_eq!(s.peek(RAM + 512, 4), Some(0));
+    }
+}
+
+#[test]
+fn sleep_retirement_includes_last_mac_tick() {
+    for instruction in [0xbf30, 0xbf20, 0xdf00] {
+        let mut s = program(&[0xe7fe, instruction, 0xe7fe]);
+        connected(s.bus_mut());
+        w(s.bus_mut(), R + 0x100, 0);
+        w(s.bus_mut(), E + DMAMR, 1);
+        let due = s.snapshot().eth.next_event.unwrap();
+        // SVC, NOP, BX LR reaches SLEEPONEXIT in three ticks.
+        let duration = if instruction == 0xdf00 {
+            s.cpu_write32(0xe000ed10, 2).unwrap();
+            3
+        } else {
+            1
+        };
+        s.run_until(Tick(due.0 - duration));
+        s.cpu_mut().set_pc(0x08000102);
+        s.run_until(due);
+        assert_eq!(s.snapshot().power, PowerState::Sleep);
+        assert_eq!(s.snapshot().eth.dmamr, 0);
+        assert!(s.snapshot().eth.next_event.is_none());
     }
 }

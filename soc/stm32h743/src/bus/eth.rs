@@ -62,12 +62,15 @@ impl Ethernet {
         self.mac.disconnect_wire();
         while self.port.take_rx().is_some() {}
     }
-    pub(super) fn skip_stopped(&mut self, delta: u64) {
+    pub(super) fn skip_stopped(&mut self, now: Tick, delta: u64) {
+        // The PHY crystal remains powered while the MAC is stopped.
+        self.phy.ref_clock(now);
         if self.gated.is_none() {
             self.mac.skip_gated_interval(delta);
         }
     }
     pub(super) fn reset(&mut self, now: Tick, hz: u64) {
+        self.stop(now);
         self.mac = Eth::new(hz, 1, false);
         self.gated = Some(now);
         self.phy.set_tick_rate(now, hz);
@@ -226,8 +229,8 @@ impl Stm32h743Bus {
         }
         self.refresh_eth();
     }
-    pub(super) fn refresh_eth(&mut self) {
-        let (clocks, reset, div) = self.rcc.eth_clocks();
+    pub(crate) fn refresh_eth(&mut self) {
+        let (clocks, reset, div) = self.rcc.eth_clocks(self.power == PowerState::Sleep);
         let off = !reset && clocks & 1 == 0;
         // Firmware that never clocks ETH still writes RCC and MODER. Only the
         // tick rate matters to a gated MAC, through the PHY's own timers.

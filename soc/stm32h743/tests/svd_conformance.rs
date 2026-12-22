@@ -20,6 +20,16 @@ fn exception(block: &str, name: &str, reset: u32) -> u32 {
         // §8.7 oscillator and domain status sampled after immediate stabilization.
         // ICSCR shares HSICFGR's offset in the SVD. Rev V separates CSICFGR at +0x0c.
         ("RCC", "CR") => 0xc1a7,
+        // RM0433 Tables 67–76, p.477. ART (AHB1 bit 14) is dual-core only.
+        ("RCC", "AHB3LPENR" | "C1_AHB3LPENR") => 0xf001_5131,
+        ("RCC", "AHB1LPENR" | "C1_AHB1LPENR") => 0x1e03_8023,
+        ("RCC", "AHB2LPENR" | "C1_AHB2LPENR") => 0xe000_0271,
+        ("RCC", "AHB4LPENR" | "C1_AHB4LPENR") => 0x3128_07ff,
+        ("RCC", "APB3LPENR" | "C1_APB3LPENR") => 0x48,
+        ("RCC", "APB1LLPENR" | "C1_APB1LLPENR") => 0xe8ff_c3ff,
+        ("RCC", "APB1HLPENR" | "C1_APB1HLPENR") => 0x136,
+        ("RCC", "APB2LPENR" | "C1_APB2LPENR") => 0x31d7_3033,
+        ("RCC", "APB4LPENR" | "C1_APB4LPENR") => 0x21deaa,
         // §8.7 POR asserts POR, BOR, pin, both domains and CPU. SVD lists cleared flags.
         ("RCC", "RSR" | "C1_RSR") => 0xfa0000,
         // §6.8 Rev V reserved bit 6 reads high.
@@ -391,7 +401,7 @@ fn register_contracts() {
                 };
                 w(&mut reset, a + o, bits);
                 assert_eq!(r(&mut reset, a + o), mask & bits, "{n}.{k}");
-                w(&mut reset, a + o, 0);
+                w(&mut reset, a + o, actual);
             }
             count += 1;
         }

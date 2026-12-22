@@ -390,7 +390,7 @@ impl Stm32h743System {
         self.path_counters.batched_ticks += skipped;
     }
 
-    // Sample retirement-tick events before committing CStop through WFI, WFE
+    // Sample retirement-tick events before gating clocks through WFI, WFE
     // or SLEEPONEXIT.
     #[cold]
     fn finish_sleep_entry(&mut self, pc: u32) {
@@ -406,7 +406,10 @@ impl Stm32h743System {
         if self.sleep.wake(&self.cpu, &self.scs) {
             return;
         }
-        if let Err(reason) = self.bus.enter_cstop() {
+        if self.scs.scr() & (1 << 2) == 0 {
+            self.bus.power = PowerState::Sleep;
+            self.bus.refresh_eth();
+        } else if let Err(reason) = self.bus.enter_cstop() {
             self.sleep.kind = None;
             self.halt = Some(format!("unsupported: {reason} at PC {pc:#010x}"));
         } else {
@@ -435,15 +438,19 @@ impl Stm32h743System {
     fn finish_wake(&mut self) -> bool {
         if self.bus.power == PowerState::Sleep {
             self.bus.power = PowerState::Run;
-            return true;
-        }
-        self.scs.resume_systick(self.tick.0);
-        if let Err(reason) = self.bus.exit_stop() {
-            self.halt = Some(format!(
-                "unsupported: {reason} at PC {:#010x}",
-                self.cpu.pc()
-            ));
-            return false;
+            if !self.bus.rcc().eth_changes_in_sleep() {
+                return true;
+            }
+            self.bus.refresh_eth();
+        } else {
+            self.scs.resume_systick(self.tick.0);
+            if let Err(reason) = self.bus.exit_stop() {
+                self.halt = Some(format!(
+                    "unsupported: {reason} at PC {:#010x}",
+                    self.cpu.pc()
+                ));
+                return false;
+            }
         }
         // The RCC transition can change IRQ levels before the first fetch.
         self.sample_irq_lines(self.cpu.pc());
@@ -634,12 +641,13 @@ impl Stm32h743System {
             pc,
             self.bus.attention_mut(),
         ) {
-            // Plain sleep keeps the lazy entry: only CStop needs the bus
-            // brought to the retirement tick before clocks are frozen.
-            None if self.sleep.kind.is_some() && self.scs.scr() & (1 << 2) != 0 => {
-                self.finish_sleep_entry(pc)
+            None if self.sleep.kind.is_some() => {
+                if self.scs.scr() & (1 << 2) != 0 || self.bus.rcc().eth_changes_in_sleep() {
+                    self.finish_sleep_entry(pc)
+                } else {
+                    self.bus.power = PowerState::Sleep;
+                }
             }
-            None if self.sleep.kind.is_some() => self.bus.power = PowerState::Sleep,
             None => {}
             Some(Exit::Halt(reason)) => self.halt = Some(reason),
             Some(Exit::Reset) => {

@@ -86,14 +86,17 @@ fn embassy_udp() {
     let frames = b.take_ethernet_frames();
     assert_eq!(frames.len(), 1);
     EMBASSY.check_echo(&frames[0].data, &data);
+    let until = b.current_tick();
     let end = b.save_state().unwrap();
     b.restore_state(&saved).unwrap();
     advance(&mut b, 200_000);
     assert_eq!(b.take_ethernet_frames(), frames);
     assert!(b.save_state().unwrap() == end);
     b.restore_state(&saved).unwrap();
-    for _ in 0..200_000 {
+    while b.current_tick() < until {
         assert!(b.step_one(), "{}", b.debug_summary());
     }
     assert_eq!(b.take_ethernet_frames(), frames);
+    assert_eq!(b.current_tick(), until);
+    assert!(b.save_state().unwrap() == end);
 }

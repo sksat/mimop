@@ -64,19 +64,78 @@ fn arithmetic_poll_tx_and_sleep_irq() {
     }
 }
 
-#[test]
-fn mdio_busy_poll() {
-    let mut s = program(&[0x6802, 0x07d2, 0xd4fc, 0xe7fe]);
-    let a = 0x40028200;
-    s.cpu_write32(R + 0xd8, 1 << 15).unwrap();
-    s.cpu_write32(a, 0x2040d).unwrap();
-    s.cpu_mut().r[0] = a;
+#[path = "common/eth.rs"]
+mod ethernet;
+use essiun_st_ip::eth::reg::*;
+use essiun_stm32h743::system::Stm32h743System as System;
+use ethernet::*;
+
+fn check_poll(s: &System, ticks: u64, minimum: u64) {
     let mut reference = s.fork().unwrap();
-    for _ in 0..10000 {
+    let end = Tick(s.current_tick().0 + ticks);
+    while reference.current_tick() < end {
         assert!(reference.step_one());
     }
-    s.run_until(Tick(10000));
-    assert!(s.poll_ff_ticks() > 3000);
-    assert_eq!(s.snapshot(), reference.snapshot());
-    assert!(s.save_state().unwrap() == reference.save_state().unwrap());
+    let expected = reference.save_state().unwrap();
+    for chunk in [317, ticks] {
+        let mut run = s.fork().unwrap();
+        while run.current_tick() < end {
+            run.run_until(Tick((run.current_tick().0 + chunk).min(end.0)));
+            assert!(!run.is_halted());
+        }
+        if chunk == ticks {
+            assert!(run.poll_ff_ticks() >= minimum, "{}", run.poll_ff_ticks());
+        }
+        assert_eq!(run.snapshot(), reference.snapshot());
+        assert!(run.save_state().unwrap() == expected);
+    }
+}
+
+#[test]
+fn mdio_busy_poll() {
+    for attached in [false, true] {
+        let mut s = program(&[0x6802, 0x07d2, 0xd4fc, 0xe7fe]);
+        if attached {
+            connected(s.bus_mut());
+        } else {
+            w(s.bus_mut(), EN, 1 << 15);
+        }
+        w(s.bus_mut(), E + MACMDIOAR, ID);
+        s.cpu_mut().r[0] = E + MACMDIOAR;
+        check_poll(&s, 10000, 3000);
+    }
+}
+
+#[test]
+fn software_reset_poll() {
+    let mut s = program(&[0x6802, 0x07d2, 0xd4fc, 0xe7fe]);
+    connected(s.bus_mut());
+    af(s.bus_mut(), PADS.ref_clk, false);
+    w(s.bus_mut(), E + DMAMR, 1);
+    s.cpu_mut().r[0] = E + DMAMR;
+    check_poll(&s, 5000, 3000);
+    s.run_until(Tick(5000));
+    assert_eq!(s.snapshot().eth.dmamr, 1);
+    af(s.bus_mut(), PADS.ref_clk, true);
+    check_poll(&s, 500, 0);
+    s.run_until(Tick(5500));
+    assert_eq!(s.snapshot().eth.dmamr, 0);
+}
+
+#[test]
+fn dma_status_poll() {
+    for tx in [true, false] {
+        // TPS bit 14 distinguishes reading from suspended. RPS bit 8 marks an active receiver.
+        let (shift, branch) = if tx { (17, 0xd5fc) } else { (23, 0xd4fc) };
+        let mut s = program(&[0xe7fe, 0x6802, 0x12 | shift << 6, branch, 0xe7fe]);
+        connected(s.bus_mut());
+        s.run_until(Tick(LINK));
+        s.cpu_mut().set_pc(0x08000102);
+        s.cpu_mut().r[0] = E + DMADSR;
+        start(s.bus_mut(), tx, RAM + 512);
+        if !tx {
+            s.bus_mut().push_ethernet_frame(vec![3; 60]).unwrap();
+        }
+        check_poll(&s, 1000, if tx { 100 } else { 0 });
+    }
 }

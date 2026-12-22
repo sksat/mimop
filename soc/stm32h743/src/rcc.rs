@@ -108,6 +108,10 @@ impl Rcc {
         ] {
             r.regs[offset as usize / 4] = v
         }
+        // RM0433 Tables 67–76. All implemented sleep clocks default on.
+        for offset in (AHB3LPENR..=APB4LPENR).step_by(4) {
+            r.regs[offset as usize / 4] = mask(offset).unwrap();
+        }
         r.update().expect("valid HSI reset");
         r
     }
@@ -556,9 +560,16 @@ impl Rcc {
     pub(crate) fn backup_enabled(&self) -> bool {
         self.reg(AHB4ENR) & (1 << 28) != 0
     }
-    pub(crate) fn eth_clocks(&self) -> (u32, bool, u64) {
+    // RM0433 AHB1LPENR p.477. Kernel enables have no effect while the MAC is gated.
+    pub(crate) fn eth_changes_in_sleep(&self) -> bool {
+        let enabled = self.reg(AHB1ENR);
+        enabled & !self.reg(AHB1RSTR) & (1 << 15) != 0
+            && enabled & !self.reg(AHB1LPENR) & (7 << 15) != 0
+    }
+    pub(crate) fn eth_clocks(&self, sleep: bool) -> (u32, bool, u64) {
+        let mask = if sleep { self.reg(AHB1LPENR) } else { u32::MAX };
         (
-            self.reg(AHB1ENR) >> 15 & 7,
+            (self.reg(AHB1ENR) & mask) >> 15 & 7,
             self.reg(AHB1RSTR) & (1 << 15) != 0,
             u64::from(ahb(self.reg(D1CFGR))),
         )

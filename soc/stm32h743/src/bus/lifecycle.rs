@@ -13,8 +13,8 @@ impl Stm32h743Bus {
         b
     }
 
-    // Reset discards in-flight frames but cannot retract completed output,
-    // queued host input or externally driven GPIO levels.
+    // Reset cannot retract completed output,
+    // queued serial input or externally driven GPIO levels.
     pub(crate) fn reset_at(&mut self, now: Tick, software: bool) {
         self.sync(now);
         self.rcc.system_reset(software);
