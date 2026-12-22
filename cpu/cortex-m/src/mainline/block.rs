@@ -71,6 +71,8 @@ pub struct Block {
     saved: [u64; MAX_BLOCK_BYTES / 8],
     uops: [Uop; MAX_BLOCK_INSNS],
     fallthrough: u32,
+    target_slot: u16,
+    fallthrough_slot: u16,
     entries: [BlockInsn; MAX_BLOCK_INSNS],
     // Zero is unconditional. Otherwise the high nibble is the current condition.
     it_before: [u8; MAX_BLOCK_INSNS],
@@ -338,6 +340,8 @@ impl Block {
         chain_it: None,
         it_before: [0; MAX_BLOCK_INSNS],
         fallthrough: 0,
+        target_slot: SLOTS as u16,
+        fallthrough_slot: SLOTS as u16,
         uops: [Uop::Nop; MAX_BLOCK_INSNS],
         saved: [0; MAX_BLOCK_BYTES / 8],
         entries: [BlockInsn {
@@ -446,6 +450,8 @@ impl Block {
             .fold(0, |flags, entry| flags | entry.flags);
         // Only the final prefix determines which jumps stay inside the block.
         block.fallthrough = pc.wrapping_add(block.len.into());
+        block.target_slot = BlockCache::<P>::chain_slot(block.target);
+        block.fallthrough_slot = BlockCache::<P>::chain_slot(block.fallthrough);
         if block.runnable() {
             let end = if block.self_loop() { 0 } else { uop::EXIT };
             block.lowered = block.entries[..block.count as usize]
@@ -1119,7 +1125,7 @@ fn execute_lowered<
 
         // Only complete groups reach a terminator or fallthrough. ITSTATE
         // stays zero across transitions, including indirect exits.
-        let pc = if retired == budget {
+        let (pc, slot) = if retired == budget {
             break BlockStop::Budget;
         } else if indirect {
             debug_assert_eq!(index, limit);
@@ -1136,14 +1142,22 @@ fn execute_lowered<
                     stop: BlockStop::CodeWritten,
                 };
             }
-            state.pc()
+            let pc = state.pc();
+            if retired == budget {
+                if IT {
+                    state.it_state = 0;
+                }
+                return finish_pass(block, pc, retired, budget, true);
+            }
+            (pc, BlockCache::<P>::chain_slot(pc))
         } else if index == uop::EXIT {
-            block.target
+            (block.target, block.target_slot)
         } else {
-            block.fallthrough
+            (block.fallthrough, block.fallthrough_slot)
         };
 
-        if retired == budget || pc >= 0xf000_0000 || pc & 1 != 0 || state.it_state != 0 {
+        debug_assert!(IT || state.it_state == 0);
+        if slot as usize >= SLOTS || (IT && state.it_state != 0) {
             state.set_pc(pc);
             if IT {
                 state.it_state = 0;
@@ -1157,7 +1171,7 @@ fn execute_lowered<
         // A stamp hit cannot enlarge the hull. Leave validation and hull
         // changes to the caller, keeping PC implicit on direct transitions.
         if let Some(cache) = cache {
-            let next = &cache.slots[BlockCache::<P>::index(pc)];
+            let next = &cache.slots[slot as usize];
             if next.pc == pc && next.stamp == cache.epoch && next.chain_it == Some(IT) {
                 debug_assert!(next.lowered);
                 block = next;
@@ -1263,6 +1277,16 @@ impl<P: MainlineProfile> fmt::Debug for BlockCache<P> {
 impl<P: MainlineProfile> BlockCache<P> {
     fn index(pc: u32) -> usize {
         (pc >> 1) as usize & (SLOTS - 1)
+    }
+
+    // SLOTS keeps non-chainable exits distinct without losing the architectural PC.
+    fn chain_slot(pc: u32) -> u16 {
+        const { assert!(SLOTS <= u16::MAX as usize) };
+        if pc >= 0xf000_0000 || pc & 1 != 0 {
+            SLOTS as u16
+        } else {
+            Self::index(pc) as u16
+        }
     }
 
     /// Odd tags cannot match an aligned Thumb PC.
@@ -2733,6 +2757,15 @@ mod tests {
         }
         let (state, retired, stop, ..) = snapshot(true, 0, 80);
         (state.pc(), retired, stop)
+    }
+
+    #[test]
+    fn lowered_chain_stops_at_high_fallthrough() {
+        let cache = stamped(&[(0xefff_fffe, &[0x3001]), (0xf000_0000, &[0x3101])]);
+        assert_eq!(
+            compare_chain_from(&cache, &CpuState::default(), 0xefff_fffe),
+            (0xf000_0000, 1, Stop::Ended)
+        );
     }
 
     #[test]
