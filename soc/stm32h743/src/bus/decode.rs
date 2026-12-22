@@ -1,0 +1,217 @@
+//! RM0433 §2.3. Only the block identity is static. Register availability
+//! can depend on device state and must be checked on each access.
+use super::*;
+
+#[derive(Clone, Copy)]
+pub(super) enum Block {
+    Hole,
+    Tim(TimId),
+    Spi(SpiId),
+    I2c(I2cId),
+    Usart(UsartId),
+    Dma(usize),
+    Mux,
+    Eth,
+    Gpio(usize),
+    Exti,
+    Syscfg,
+    Rcc,
+    Pwr,
+    Bdma,
+    Mux2,
+    Mdma,
+    Flash,
+    Fmc,
+    Rng,
+    Dbg,
+    Axi,
+    Signature,
+}
+
+impl Block {
+    pub(super) fn lookup(address: u32) -> Self {
+        use Block::*;
+        static D2: [Block; 256] = page(0x4000_0000);
+        static D3: [Block; 256] = page(0x5800_0000);
+        let slot = ((address >> 10) & 255) as usize;
+        match address & !0x3ff {
+            0x4000_0000..=0x4003_ffff => D2[slot],
+            0x5800_0000..=0x5803_ffff => D3[slot],
+            0x5200_0000 | 0x5200_0400 => Mdma,
+            m::FLASH_INTERFACE_BASE => Flash,
+            m::FMC_BASE => Fmc,
+            m::RNG_BASE => Rng,
+            m::DBGMCU_BASE => Dbg,
+            0x5100_0000..=0x510f_ffff => Axi,
+            0x1ff1_e800 => Signature,
+            _ => Hole,
+        }
+    }
+}
+
+// Dense APB/AHB windows share one compile-time map, one entry per KiB.
+const fn page(start: u32) -> [Block; 256] {
+    use Block::*;
+    use m::*;
+    let mut blocks = [Hole; 256];
+    let mut i = 0;
+    while i < blocks.len() {
+        let base = start + (i as u32 * 1024);
+        blocks[i] = match base {
+            0x4000_0000 => Tim(TimId::Tim2),
+            0x4000_0400 => Tim(TimId::Tim3),
+            0x4000_0800 => Tim(TimId::Tim4),
+            0x4000_0c00 => Tim(TimId::Tim5),
+            0x4000_1000 => Tim(TimId::Tim6),
+            0x4000_1400 => Tim(TimId::Tim7),
+            0x4000_1800 => Tim(TimId::Tim12),
+            0x4000_1c00 => Tim(TimId::Tim13),
+            0x4000_2000 => Tim(TimId::Tim14),
+            0x4001_0000 => Tim(TimId::Tim1),
+            0x4001_0400 => Tim(TimId::Tim8),
+            0x4001_4000 => Tim(TimId::Tim15),
+            0x4001_4400 => Tim(TimId::Tim16),
+            0x4001_4800 => Tim(TimId::Tim17),
+            SPI1_BASE => Spi(SpiId::Spi1),
+            SPI2_BASE => Spi(SpiId::Spi2),
+            SPI3_BASE => Spi(SpiId::Spi3),
+            SPI4_BASE => Spi(SpiId::Spi4),
+            SPI5_BASE => Spi(SpiId::Spi5),
+            SPI6_BASE => Spi(SpiId::Spi6),
+            I2C1_BASE => I2c(I2cId::I2c1),
+            I2C2_BASE => I2c(I2cId::I2c2),
+            I2C3_BASE => I2c(I2cId::I2c3),
+            I2C4_BASE => I2c(I2cId::I2c4),
+            USART1_BASE => Usart(UsartId::Usart1),
+            USART2_BASE => Usart(UsartId::Usart2),
+            USART3_BASE => Usart(UsartId::Usart3),
+            UART4_BASE => Usart(UsartId::Uart4),
+            UART5_BASE => Usart(UsartId::Uart5),
+            USART6_BASE => Usart(UsartId::Usart6),
+            UART7_BASE => Usart(UsartId::Uart7),
+            UART8_BASE => Usart(UsartId::Uart8),
+            LPUART1_BASE => Usart(UsartId::Lpuart1),
+            DMA1_BASE => Dma(0),
+            DMA2_BASE => Dma(1),
+            DMAMUX1_BASE => Mux,
+            eth::BASE..=0x4002_93ff => Eth,
+            GPIOA_BASE..=0x5802_2bff => Gpio(((base - GPIOA_BASE) >> 10) as usize),
+            EXTI_BASE => Exti,
+            SYSCFG_BASE => Syscfg,
+            RCC_BASE => Rcc,
+            PWR_BASE => Pwr,
+            BDMA_BASE => Bdma,
+            DMAMUX2_BASE => Mux2,
+            _ => Hole,
+        };
+        i += 1;
+    }
+    blocks
+}
+
+impl Stm32h743Bus {
+    pub(super) fn check(&self, address: u32, width: AccessWidth) -> Result<Target, BusError> {
+        let len = access_lanes(address, width).0 as u32;
+        if !address.is_multiple_of(len) {
+            return Err(BusError::Alignment { address, width });
+        }
+        if let Some((i, index)) = m::window(address, len) {
+            return Ok(Target::Memory(i, index));
+        }
+        let offset = address & 0x3fc;
+        let unmapped = BusError::Unmapped { address };
+        Ok(match Block::lookup(address) {
+            Block::Tim(id) if offset <= 0x68 => Target::Tim(id),
+            Block::Spi(id) if offset <= crate::spi::reg::I2SCFGR => Target::Spi(id),
+            Block::I2c(id) if offset <= crate::i2c::reg::TXDR => Target::I2c(id),
+            Block::Usart(id) if offset <= usart::reg::PRESC => Target::Usart(id),
+            Block::Mdma if mdma::implemented(address & 0xffc) => Target::Mdma,
+            Block::Bdma if offset <= 0xa4 => Target::Bdma,
+            Block::Mux2 if matches!(offset, 0..=0x1c | 0x80 | 0x84 | 0x100..=0x11c | 0x140 | 0x144) => {
+                Target::Mux2
+            }
+            Block::Dma(i) if offset <= essiun_st_ip::dma::reg::STREAM_LAST => Target::Dma(i),
+            Block::Mux if matches!(offset, 0..=0x3c | 0x80 | 0x84 | 0x100..=0x11c | 0x140 | 0x144) => {
+                Target::Mux
+            }
+            Block::Fmc if self.fmc.read(offset).is_some() => Target::Fmc,
+            Block::Rng if offset <= 8 => Target::Rng,
+            Block::Rcc if self.rcc.read(offset).is_some() => Target::Rcc,
+            Block::Pwr if self.pwr.read(offset).is_some() => Target::Pwr,
+            Block::Flash if self.flash_if.read(offset).is_some() => Target::Flash,
+            Block::Dbg if self.dbg.read(offset).is_some() => Target::Dbg,
+            Block::Exti if self.exti.read(offset).is_some() => Target::Exti,
+            Block::Syscfg if syscfg::implemented(offset) => Target::Syscfg,
+            Block::Gpio(i) if offset <= 0x24 => Target::Gpio(i),
+            Block::Eth => Target::Eth(eth::decode(address).ok_or(unmapped)?),
+            Block::Axi => Target::Axi(crate::axi::decode(address - 0x5100_0000).ok_or(unmapped)?),
+            Block::Signature => {
+                Target::Signature(signature::read(address, len as usize).ok_or(unmapped)?)
+            }
+            _ => return Err(unmapped),
+        })
+    }
+}
+
+#[test]
+fn apb_decode_matches_only_instance_bases() {
+    for base in (0x4000_0000..0x4002_0000)
+        .step_by(1024)
+        .chain((0x5800_0000..0x5801_0000).step_by(1024))
+    {
+        assert_eq!(
+            if let Block::Tim(id) = Block::lookup(base) {
+                Some(id)
+            } else {
+                None
+            },
+            TimId::ALL.into_iter().find(|id| id.base() == base)
+        );
+        assert_eq!(
+            if let Block::Usart(id) = Block::lookup(base) {
+                Some(id)
+            } else {
+                None
+            },
+            UsartId::ALL.into_iter().find(|id| id.base() == base)
+        );
+    }
+}
+
+#[test]
+fn peripheral_decode_sweep() {
+    // FNV-1a fingerprints from the original chained decoder. Each accepted
+    // address includes its width and full target, so holes and aliases matter.
+    let bus = Stm32h743Bus::new(None, false);
+    let hashes = [0x1ff, 0x400, 0x480, 0x500, 0x510, 0x520, 0x580, 0x5c0].map(|window| {
+        let base = window << 20;
+        let mut hash = 0xcbf29ce484222325u64;
+        for address in (base - 4..=base + 0x100000).step_by(4) {
+            for width in [AccessWidth::Byte, AccessWidth::HalfWord, AccessWidth::Word] {
+                match bus.check(address, width) {
+                    Ok(target) => {
+                        for byte in format!("{address:x}/{width:?}/{target:?}\n").bytes() {
+                            hash = (hash ^ u64::from(byte)).wrapping_mul(0x100000001b3);
+                        }
+                    }
+                    Err(BusError::Unmapped { address: a }) if a == address => {}
+                    Err(e) => panic!("{address:x}: {e:?}"),
+                }
+            }
+        }
+        hash
+    });
+    assert_eq!(
+        hashes,
+        [
+            11508067915590585465,
+            6125368799989922057,
+            11753211815134533208,
+            14695981039346656037,
+            9822214828889278748,
+            15807232751968136574,
+            5665387203547693586,
+            5475700978508926192
+        ]
+    );
+}

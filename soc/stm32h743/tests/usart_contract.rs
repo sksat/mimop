@@ -120,3 +120,25 @@ fn flow_control() {
         assert_eq!(r(&mut b, d + 16) & 4096, 0);
     }
 }
+
+#[test]
+fn host_mux_before_usart_clock_routes_cts_and_rts() {
+    use essiun_stm32h743::gpio::{PinDrive, PortId, reg};
+    use essiun_stm32h743::usart::bit::*;
+    let mut b = bus();
+    {
+        let mut port = b.gpio_mut(PortId::D);
+        port.set_external(11, Some(true));
+        port.write(reg::AFRH, 0x77 << 12, !0);
+        port.write(reg::MODER, 10 << 22, !0);
+    }
+    w(&mut b, R + 0xe8, 1 << 18);
+    w(&mut b, U + 12, 16);
+    w(&mut b, U + 8, CR3_RTSE | CR3_CTSE | CR3_CTSIE);
+    w(&mut b, U, CR1_UE | CR1_RE | CR1_TE);
+    assert_eq!(b.gpio(PortId::D).drive()[12], PinDrive::Low);
+    assert_eq!(r(&mut b, U + 28) & (ISR_CTS | ISR_CTSIF), 0);
+    b.gpio_mut(PortId::D).write(reg::MODER, 0, !0);
+    assert_eq!(b.gpio(PortId::D).drive()[12], PinDrive::Undriven);
+    assert!(b.irq_line(Usart3.irq()));
+}

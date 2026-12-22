@@ -22,9 +22,9 @@ impl PollBus for Stm32h743Bus {
             m::RCC_BASE | 0x5802_4410 | 0x5802_4804 | 0x5802_4818
         ) || match address & 0x3fc {
             0 | 4 => matches!(base, m::DMA1_BASE | m::DMA2_BASE),
-            crate::spi::reg::SR => SpiId::from_base(base).is_some(),
-            crate::i2c::reg::ISR => I2cId::from_base(base).is_some(),
-            usart::reg::ISR => UsartId::ALL.into_iter().any(|id| base == id.base()),
+            crate::spi::reg::SR => matches!(Block::lookup(base), Block::Spi(_)),
+            crate::i2c::reg::ISR => matches!(Block::lookup(base), Block::I2c(_)),
+            usart::reg::ISR => matches!(Block::lookup(base), Block::Usart(_)),
             _ => false,
         } || matches!(address & !3, 0x4002_8200 | 0x4002_9000 | 0x4002_900c)
     }

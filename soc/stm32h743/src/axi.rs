@@ -40,6 +40,7 @@ const REGS: [(u32, u8); 37] = [
     (0x47104, 15),
     (0x47108, 3),
 ];
+#[cfg_attr(test, derive(Debug))]
 pub(crate) enum Register {
     Id(u8),
     Config(usize),

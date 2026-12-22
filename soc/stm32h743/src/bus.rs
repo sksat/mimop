@@ -1,6 +1,8 @@
 //! RM0433 §2.3. Raw transfers are naturally aligned. The Mainline CPU
 //! view can split unaligned accesses only inside one Normal window.
 mod bdma;
+mod decode;
+use decode::Block;
 pub(crate) mod dma;
 pub mod eth;
 pub mod fmc;
@@ -49,6 +51,7 @@ fn read_bytes(bytes: &[u8], offset: usize, count: usize) -> u32 {
     u32::from_le_bytes(word)
 }
 
+#[cfg_attr(test, derive(Debug))]
 enum Target {
     Memory(usize, usize),
     Eth(u32),
@@ -107,6 +110,8 @@ pub struct Stm32h743Bus {
     #[serde(skip)]
     pub(crate) usart_lines_dirty: bool,
     #[serde(skip)]
+    pub(crate) eth_line_dirty: bool,
+    #[serde(skip)]
     links_dirty: bool,
     links: spi_i2c::Links,
     flash_if: FlashInterface,
@@ -127,7 +132,14 @@ pub struct Stm32h743Bus {
 pub struct GpioMut<'a> {
     bus: &'a mut Stm32h743Bus,
     index: usize,
-    mux: [u32; 3],
+    mux: Option<[u32; 3]>,
+}
+impl GpioMut<'_> {
+    // External levels cannot change the mux. General mutations can create the
+    // first timer, NSS or USART route even without devices or an enabled MAC.
+    pub fn set_external(&mut self, pin: usize, level: Option<bool>) {
+        self.bus.gpio[self.index].set_external(pin, level);
+    }
 }
 impl std::ops::Deref for GpioMut<'_> {
     type Target = GpioPort;
@@ -137,12 +149,22 @@ impl std::ops::Deref for GpioMut<'_> {
 }
 impl std::ops::DerefMut for GpioMut<'_> {
     fn deref_mut(&mut self) -> &mut GpioPort {
-        &mut self.bus.gpio[self.index]
+        let port = &mut self.bus.gpio[self.index];
+        self.mux.get_or_insert_with(|| gpio_mux(port));
+        port
     }
 }
 impl Drop for GpioMut<'_> {
     fn drop(&mut self) {
-        if self.mux != gpio_mux(self) {
+        if let Some(old) = self.mux {
+            self.remux(old);
+        }
+    }
+}
+impl GpioMut<'_> {
+    #[cold]
+    fn remux(&mut self, old: [u32; 3]) {
+        if old != gpio_mux(self) {
             self.bus.refresh_eth();
             self.bus.reroute_ports();
             self.bus.rebuild_routes();
@@ -185,6 +207,7 @@ impl Stm32h743Bus {
             dirty_ports: 0x7ff,
             lines_dirty: true,
             usart_lines_dirty: true,
+            eth_line_dirty: false,
             links_dirty: true,
             links: spi_i2c::Links::new(),
             flash_if: FlashInterface::default(),
@@ -244,7 +267,7 @@ impl Stm32h743Bus {
     pub fn gpio_mut(&mut self, id: PortId) -> GpioMut<'_> {
         self.dirty_ports |= 1 << (id as usize);
         GpioMut {
-            mux: gpio_mux(self.gpio(id)),
+            mux: None,
             bus: self,
             index: id as usize,
         }
@@ -323,7 +346,8 @@ impl Stm32h743Bus {
         let dma = self.rcc.dma_clocks() != 0 || self.rcc.bdma_enabled();
         loop {
             let mut due = self.output_due().unwrap_or(now).min(now);
-            if let Some(t) = self.eth.deadline() {
+            let eth_due = self.eth.deadline();
+            if let Some(t) = eth_due {
                 due = due.min(t);
             }
             if dma && let Some(t) = self.usart.iter().filter_map(Usart::next_event).min() {
@@ -347,6 +371,7 @@ impl Stm32h743Bus {
             }
             self.sync_run_step(
                 due,
+                eth_due == Some(due),
                 service,
                 dma || due == now || self.timer_requests.pending(),
             );
@@ -365,9 +390,9 @@ impl Stm32h743Bus {
         }
     }
 
-    fn sync_run_step(&mut self, at: Tick, service: bool, serial: bool) {
+    fn sync_run_step(&mut self, at: Tick, eth_due: bool, service: bool, serial: bool) {
         self.now = at;
-        if self.eth.deadline() == Some(at) {
+        if eth_due {
             self.sync_eth();
         }
         self.sync_due_links();
@@ -447,7 +472,7 @@ impl Stm32h743Bus {
             {
                 self.usart(id).wake_irq()
             } else {
-                self.usart(id).irq_line()
+                self.usart(id).irq_line() || self.usart(id).cts_irq()
             }
     }
 
@@ -472,80 +497,6 @@ impl Stm32h743Bus {
 
     pub(crate) fn attention_mut(&mut self) -> &mut essiun_core::op_limits::BusAttention {
         &mut self.attention
-    }
-
-    /// Blocks that firmware touches at boot or once per frame. Out of line so that
-    /// they add nothing to the decode of hot MMIO (I2C, SPI, USART).
-    #[cold]
-    fn check_cold(address: u32, len: u32) -> Result<Target, BusError> {
-        if address >> 20 == 0x510 {
-            crate::axi::decode(address - 0x5100_0000).map(Target::Axi)
-        } else if let Some(off) = eth::decode(address) {
-            Some(Target::Eth(off))
-        } else {
-            signature::read(address, len as usize).map(Target::Signature)
-        }
-        .ok_or(BusError::Unmapped { address })
-    }
-
-    fn check(&self, address: u32, width: AccessWidth) -> Result<Target, BusError> {
-        let len = access_lanes(address, width).0 as u32;
-        if !address.is_multiple_of(len) {
-            return Err(BusError::Alignment { address, width });
-        }
-        if let Some((i, index)) = m::window(address, len) {
-            return Ok(Target::Memory(i, index));
-        }
-        let base = address & !0x3ff;
-        let offset = address & 0x3fc;
-        Ok(match base {
-            0x5200_0000 | 0x5200_0400 if mdma::implemented(address & 0xffc) => Target::Mdma,
-            m::BDMA_BASE if offset <= 0xa4 => Target::Bdma,
-            m::DMAMUX2_BASE if matches!(offset,0..=0x1c|0x80|0x84|0x100..=0x11c|0x140|0x144) => {
-                Target::Mux2
-            }
-            m::DMA1_BASE | m::DMA2_BASE if offset <= essiun_st_ip::dma::reg::STREAM_LAST => {
-                Target::Dma(usize::from(base == m::DMA2_BASE))
-            }
-            m::DMAMUX1_BASE if matches!(offset, 0..=0x3c | 0x80 | 0x84 | 0x100..=0x11c | 0x140 | 0x144) => {
-                Target::Mux
-            }
-            m::FMC_BASE if self.fmc.read(offset).is_some() => Target::Fmc,
-            m::RNG_BASE if offset <= 8 => Target::Rng,
-            m::RCC_BASE if self.rcc.read(offset).is_some() => Target::Rcc,
-            m::PWR_BASE if self.pwr.read(offset).is_some() => Target::Pwr,
-            m::FLASH_INTERFACE_BASE if self.flash_if.read(offset).is_some() => Target::Flash,
-            m::DBGMCU_BASE if self.dbg.read(offset).is_some() => Target::Dbg,
-            m::EXTI_BASE if self.exti.read(offset).is_some() => Target::Exti,
-            m::SYSCFG_BASE if syscfg::implemented(offset) => Target::Syscfg,
-            b if b.wrapping_sub(m::GPIOA_BASE) < 11 * 1024 && offset <= 0x24 => {
-                Target::Gpio(((b - m::GPIOA_BASE) >> 10) as usize)
-            }
-            _ => {
-                if offset <= 0x68
-                    && let Some(id) = TimId::ALL.into_iter().find(|id| id.base() == base)
-                {
-                    return Ok(Target::Tim(id));
-                }
-                if offset <= crate::spi::reg::I2SCFGR
-                    && let Some(id) = SpiId::from_base(base)
-                {
-                    return Ok(Target::Spi(id));
-                }
-                if offset <= crate::i2c::reg::TXDR
-                    && let Some(id) = I2cId::from_base(base)
-                {
-                    return Ok(Target::I2c(id));
-                }
-                match UsartId::ALL
-                    .into_iter()
-                    .find(|id| id.base() == base && offset <= usart::reg::PRESC)
-                {
-                    Some(id) => Target::Usart(id),
-                    None => return Self::check_cold(address, len),
-                }
-            }
-        })
     }
 
     fn read(&mut self, address: u32, width: AccessWidth) -> Result<u32, BusError> {
@@ -805,8 +756,10 @@ impl Stm32h743Bus {
             self.pmcr = crate::syscfg::PMCR_RESET;
             self.exticr = [0; 4];
         }
+        let mut mux_reset = false;
         for (i, port) in PortId::ALL.into_iter().enumerate() {
             if self.rcc.gpio_reset(i) {
+                mux_reset = true;
                 self.dirty_ports |= 1 << i;
                 self.gpio[i].reset_registers(port);
                 self.reroute_ports();
@@ -823,7 +776,12 @@ impl Stm32h743Bus {
         self.lines_dirty = true;
         self.refresh_eth();
         self.bind_links();
-        self.rebuild_routes();
+        // RCC can change peripheral outputs, but only GPIO reset changes the mux.
+        if mux_reset {
+            self.rebuild_routes();
+        } else {
+            self.refresh_pads();
+        }
         self.sample_ports();
         self.usart_lines_dirty = true;
         for (id, u) in UsartId::ALL.into_iter().zip(&mut self.usart) {
@@ -947,4 +905,20 @@ fn usart_lines_stay_clean_between_accesses_and_events() {
     assert!(bus.take_usart_line_change());
     bus.reset_at(Tick(330), false);
     assert!(bus.take_usart_line_change());
+}
+
+#[test]
+fn external_drive_does_not_need_a_mux_snapshot() {
+    let mut bus = Stm32h743Bus::new(None, false);
+    let mut port = bus.gpio_mut(PortId::D);
+    port.set_external(11, Some(true));
+    assert!(port.mux.is_none());
+}
+
+#[test]
+fn gated_eth_does_not_need_repeated_irq_samples() {
+    let mut bus = Stm32h743Bus::new(None, false);
+    bus.take_eth_line_change();
+    bus.sync(Tick(10));
+    assert!(!bus.take_eth_line_change());
 }

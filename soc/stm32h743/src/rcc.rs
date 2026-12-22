@@ -563,7 +563,8 @@ impl Rcc {
     // RM0433 AHB1LPENR p.477. Kernel enables have no effect while the MAC is gated.
     pub(crate) fn eth_changes_in_sleep(&self) -> bool {
         let enabled = self.reg(AHB1ENR);
-        enabled & !self.reg(AHB1RSTR) & (1 << 15) != 0
+        enabled & (1 << 15) != 0
+            && self.reg(AHB1RSTR) & (1 << 15) == 0
             && enabled & !self.reg(AHB1LPENR) & (7 << 15) != 0
     }
     pub(crate) fn eth_clocks(&self, sleep: bool) -> (u32, bool, u64) {

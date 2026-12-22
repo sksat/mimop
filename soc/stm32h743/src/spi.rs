@@ -37,17 +37,6 @@ impl SpiId {
             SPI1_BASE, SPI2_BASE, SPI3_BASE, SPI4_BASE, SPI5_BASE, SPI6_BASE,
         ][self.index()]
     }
-    pub(crate) fn from_base(base: u32) -> Option<Self> {
-        Some(match base {
-            SPI1_BASE => Self::Spi1,
-            SPI2_BASE => Self::Spi2,
-            SPI3_BASE => Self::Spi3,
-            SPI4_BASE => Self::Spi4,
-            SPI5_BASE => Self::Spi5,
-            SPI6_BASE => Self::Spi6,
-            _ => return None,
-        })
-    }
     pub const fn gate(self) -> (u32, u32) {
         [
             (APB2ENR, 12),

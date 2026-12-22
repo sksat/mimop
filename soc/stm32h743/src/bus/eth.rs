@@ -63,11 +63,10 @@ impl Ethernet {
         while self.port.take_rx().is_some() {}
     }
     pub(super) fn skip_stopped(&mut self, now: Tick, delta: u64) {
-        // The PHY crystal remains powered while the MAC is stopped.
+        // Only for an enabled MAC: a gated one accounts for the whole interval on
+        // ungate. The PHY keeps running from its own crystal.
         self.phy.ref_clock(now);
-        if self.gated.is_none() {
-            self.mac.skip_gated_interval(delta);
-        }
+        self.mac.skip_gated_interval(delta);
     }
     pub(super) fn reset(&mut self, now: Tick, hz: u64) {
         self.stop(now);
@@ -196,6 +195,10 @@ impl Stm32h743Bus {
         self.eth.port.take_transcript()
     }
 
+    pub(crate) fn take_eth_line_change(&mut self) -> bool {
+        std::mem::take(&mut self.eth_line_dirty)
+    }
+
     pub(crate) fn eth_line(&self) -> bool {
         self.eth.enabled() && self.eth.mac.irq_line()
     }
@@ -204,6 +207,7 @@ impl Stm32h743Bus {
         if let Some(value) = self.eth.poll_value(off) {
             return value;
         }
+        self.eth_line_dirty = true;
         self.lines_dirty = true;
         self.eth.mac.read(off, lanes, self.now)
     }
@@ -214,6 +218,7 @@ impl Stm32h743Bus {
         lanes: u32,
     ) -> Result<(), &'static str> {
         self.deadline.set(None);
+        self.eth_line_dirty = true;
         self.lines_dirty = true;
         let now = self.now;
         let (e, mut m) = self.eth_fabric();
@@ -242,6 +247,7 @@ impl Stm32h743Bus {
         let hz = self.rcc.clocks().cpu_hz.into();
         let e = &mut *self.eth;
         self.deadline.set(None);
+        self.eth_line_dirty = true;
         self.lines_dirty = true;
         if reset {
             e.mac.reset();

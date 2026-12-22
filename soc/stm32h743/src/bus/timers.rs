@@ -3,6 +3,7 @@ use super::*;
 #[derive(Default, Debug, Clone)]
 pub(super) struct Routes {
     pub(super) nss: [Vec<(usize, usize)>; 6],
+    cts_ports: u16,
     cts: Vec<(usize, usize, usize)>,
     rts: Vec<(usize, usize, usize)>,
     pins: Vec<(usize, usize, usize, usize)>,
@@ -62,9 +63,6 @@ impl Stm32h743Bus {
                 self.routes.nss[id.index()].push((port as usize, pin));
             }
         }
-        for id in SpiId::ALL {
-            self.drive_nss(id.index());
-        }
         self.routes.channels = [[false; 4]; 14];
         for &(port, pin, af, id, ch) in tim::PINS {
             if self.alternate(port, pin, af) {
@@ -72,11 +70,11 @@ impl Stm32h743Bus {
                 self.routes.channels[id as usize][ch] = true;
             }
         }
-        self.drive_timers();
-        self.prime_inputs();
         self.routes.cts.clear();
+        self.routes.cts_ports = 0;
         for &(port, pin, af, id) in usart::CTS_PINS {
             if self.alternate(port, pin, af) {
+                self.routes.cts_ports |= 1 << port as usize;
                 self.routes.cts.push((port as usize, pin, id as usize));
             }
         }
@@ -85,8 +83,18 @@ impl Stm32h743Bus {
                 self.routes.rts.push((port as usize, pin, id as usize));
             }
         }
-        self.drive_rts();
+        self.refresh_pads();
+        // Removing the last route must release CTS even with no dirty pads.
         self.sample_cts(restore);
+    }
+
+    pub(super) fn refresh_pads(&mut self) {
+        for id in SpiId::ALL {
+            self.drive_nss(id.index());
+        }
+        self.drive_timers();
+        self.prime_inputs();
+        self.drive_rts();
     }
 
     pub(crate) fn drive_rts(&mut self) {
@@ -147,11 +155,14 @@ impl Stm32h743Bus {
         self.sample_ports();
     }
     pub(super) fn sample_ports(&mut self) {
-        let mut dirty = std::mem::take(&mut self.dirty_ports);
-        if dirty == 0 {
-            return;
+        if self.dirty_ports != 0 {
+            self.sample_dirty_ports();
         }
-        if !self.routes.cts.is_empty() {
+    }
+
+    fn sample_dirty_ports(&mut self) {
+        let mut dirty = std::mem::take(&mut self.dirty_ports);
+        if dirty & self.routes.cts_ports != 0 {
             self.sample_cts(false);
         }
         self.pwr.sample_wakeup(&self.gpio, false);
@@ -215,4 +226,18 @@ impl Stm32h743Bus {
         self.sample_ports();
         Ok(())
     }
+}
+
+#[test]
+fn only_routed_ports_need_cts_sampling() {
+    let mut bus = Stm32h743Bus::new(None, false);
+    assert_eq!(bus.routes.cts_ports, 0);
+    {
+        let mut d = bus.gpio_mut(PortId::D);
+        d.write(gpio_reg::AFRH, 7 << 12, !0);
+        d.write(gpio_reg::MODER, 2 << 22, !0);
+    }
+    assert_eq!(bus.routes.cts_ports, 1 << PortId::D as usize);
+    bus.gpio_mut(PortId::D).write(gpio_reg::MODER, 0, !0);
+    assert_eq!(bus.routes.cts_ports, 0);
 }

@@ -26,7 +26,10 @@ impl Stm32h743Bus {
                 }
             }
         }
-        self.eth.stop(self.now);
+        // Gating already disconnects the wire and drops incoming frames.
+        if self.eth.enabled() {
+            self.eth.stop(self.now);
+        }
         self.power = mode;
         self.bind_stop_usarts();
         self.deadline.set(None);
@@ -63,7 +66,9 @@ impl Stm32h743Bus {
         let d3_due = self.power == PowerState::StopRunD3
             && self.d3_next_event().is_some_and(|due| due <= now);
         if delta != 0 || d3_due {
-            self.eth.skip_stopped(now, delta);
+            if self.eth.enabled() {
+                self.eth.skip_stopped(now, delta);
+            }
             for t in &mut self.tim {
                 t.resume_clock(now);
             }

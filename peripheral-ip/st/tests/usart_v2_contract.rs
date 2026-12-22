@@ -6,6 +6,7 @@ enum Id {
     Full,
     Basic,
     Lp,
+    Flow,
 }
 impl UsartV2Instance for Id {
     fn stop_wakeup(self) -> bool {
@@ -16,6 +17,10 @@ impl UsartV2Instance for Id {
             Self::Full => UsartV2Capabilities::FULL,
             Self::Basic => UsartV2Capabilities::BASIC,
             Self::Lp => UsartV2Capabilities::LP,
+            Self::Flow => UsartV2Capabilities {
+                flow_control: true,
+                ..UsartV2Capabilities::FULL
+            },
         }
     }
 }
@@ -359,4 +364,15 @@ fn hardware_flow_control_requires_opt_in() {
             assert_eq!(u.unsupported(), Some("hardware flow control"));
         }
     }
+}
+
+#[test]
+fn cts_edge_has_a_separate_interrupt_source() {
+    let mut u = uart(Id::Flow, 16, 0);
+    u.write(reg::CR3, bit::CR3_CTSE | bit::CR3_CTSIE, !0, Tick(0));
+    assert!(u.sample_cts(true, Tick(0)));
+    assert!(!u.irq_line());
+    assert!(u.cts_irq());
+    u.write(reg::ICR, bit::ISR_CTSIF, !0, Tick(0));
+    assert!(!u.cts_irq());
 }

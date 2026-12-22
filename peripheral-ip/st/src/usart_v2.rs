@@ -908,6 +908,10 @@ impl<I: UsartV2Instance> UsartV2<I> {
         (self.r(reg::CR3) & bit::CR3_RTSE != 0 && self.enabled_rx())
             .then(|| self.rx_fifo.len() == self.depth())
     }
+    pub fn cts_irq(&self) -> bool {
+        self.r(reg::CR3) & bit::CR3_CTSIE != 0 && self.r(reg::ISR) & bit::ISR_CTSIF != 0
+    }
+    /// SoCs with `flow_control` must OR this with [Self::cts_irq].
     pub fn irq_line(&self) -> bool {
         let a = self.r(reg::CR1);
         let c = self.r(reg::CR3);
@@ -919,7 +923,6 @@ impl<I: UsartV2Instance> UsartV2<I> {
             || (a & bit::CR1_PEIE != 0 && s & bit::ISR_PE != 0)
             || (a & bit::CR1_TXFEIE != 0 && s & bit::ISR_TXFE != 0)
             || (a & bit::CR1_RXFFIE != 0 && s & bit::ISR_RXFF != 0)
-            || (c & bit::CR3_CTSIE != 0 && s & bit::ISR_CTSIF != 0)
             || (c & bit::CR3_TXFTIE != 0 && s & bit::ISR_TXFT != 0)
             || (c & bit::CR3_RXFTIE != 0 && s & bit::ISR_RXFT != 0)
             || (c & bit::CR3_EIE != 0 && s & (bit::ISR_ORE | bit::ISR_FE | bit::ISR_NE) != 0)

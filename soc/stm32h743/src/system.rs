@@ -497,7 +497,9 @@ impl Stm32h743System {
         }
         self.bus.sample_links(&mut self.scs.nvic);
         if changed {
-            self.scs.nvic.set_line(61, self.bus.eth_line());
+            if self.bus.take_eth_line_change() {
+                self.scs.nvic.set_line(61, self.bus.eth_line());
+            }
             self.scs.nvic.set_line(122, self.bus.mdma_line());
             for i in 0..8 {
                 self.scs.nvic.set_line(129 + i, self.bus.bdma_line(i));

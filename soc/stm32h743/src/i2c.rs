@@ -21,15 +21,6 @@ impl I2cId {
     pub const fn base(self) -> u32 {
         [I2C1_BASE, I2C2_BASE, I2C3_BASE, I2C4_BASE][self.index()]
     }
-    pub(crate) fn from_base(base: u32) -> Option<Self> {
-        Some(match base {
-            I2C1_BASE => Self::I2c1,
-            I2C2_BASE => Self::I2c2,
-            I2C3_BASE => Self::I2c3,
-            I2C4_BASE => Self::I2c4,
-            _ => return None,
-        })
-    }
     pub const fn gate(self) -> (u32, u32) {
         [(APB1LENR, 21), (APB1LENR, 22), (APB1LENR, 23), (APB4ENR, 7)][self.index()]
     }
