@@ -464,3 +464,18 @@ fn default_map_forbids_peripheral_fetches() {
         }
     }
 }
+
+#[test]
+fn mpu_loop_firmware_stays_unprivileged() {
+    let Some(elf) = essiun_testkit::firmware::build_asm(env!("CARGO_MANIFEST_DIR"), "mpu_loop")
+    else {
+        return;
+    };
+    let mut s = System::new();
+    s.load_elf(&elf).unwrap();
+    s.run_until(Tick(2000));
+    assert_eq!((s.core0.cpu.ipsr, s.core0.cpu.control), (0, 1));
+    assert_eq!(s.core0.scs.read_mpu(CTRL), Some(5));
+    assert_ne!(s.bus.sram().read32(0x2001_0000), Some(0));
+    assert!(s.batched_ticks() > 1900);
+}

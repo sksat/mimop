@@ -284,14 +284,15 @@ fn l476_workload_contract() {
 
 // Keep the MPU and DMA path guards runnable with just the ARM toolchain.
 #[test]
-fn stm32_loop_paths() {
+fn loop_paths() {
     use essiun_icount::workloads::{Path, run};
     use essiun_testkit::firmware::*;
     let out = essiun_testkit::scratch::ScratchDir::new("icount-loops");
     let manifest = env!("CARGO_MANIFEST_DIR");
     type Builder = fn(&str, &str) -> Option<Vec<u8>>;
     for (soc, name, build) in [
-        ("stm32f411", "mpu_loop", build_m4_asm as Builder),
+        ("rp2040", "mpu_loop", build_asm as Builder),
+        ("stm32f411", "mpu_loop", build_m4_asm),
         ("stm32f446", "mpu_loop", build_f446_asm),
         ("stm32l476", "mpu_loop", build_l476_asm),
         ("stm32h743", "busy_loop", build_h743_asm),

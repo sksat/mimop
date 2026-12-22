@@ -239,6 +239,15 @@ const SPECS: &[(&str, &str, &str, &str, Path)] = &[
     ("rp2040", "blink_toggle", "step_one", "asm", Path::StepOne),
     // Arithmetic loop through one-step dispatch.
     ("rp2040", "arith_loop", "step_one", "c", Path::StepOne),
+    // Unprivileged code under two MPU regions, through the checked step.
+    (
+        "rp2040",
+        "mpu_loop",
+        "run_until",
+        "asm",
+        Path::Batched(90.0),
+    ),
+    ("rp2040", "mpu_loop", "step_one", "asm", Path::StepOne),
     // RP2350 SIO GPIO through the single-core fused quiet-tick loop.
     (
         "rp2350",
