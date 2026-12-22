@@ -2102,7 +2102,8 @@ fn build_h743_bins(manifest_dir: &str, fixture: &str) -> Option<PathBuf> {
     .map(|p| p.join("tests").join(fixture))
     .find(|p| p.join("Cargo.toml").exists())
     .expect("missing H743 fixture");
-    if fixture == "firmware-hal"
+    let hal = fixture.starts_with("firmware-hal");
+    if hal
         && !dir
             .join("../../../../third_party/stm32h7xx-hal/examples/blinky.rs")
             .exists()
@@ -2112,7 +2113,7 @@ fn build_h743_bins(manifest_dir: &str, fixture: &str) -> Option<PathBuf> {
     }
     let mut cmd = Command::new("cargo");
     cmd.args(["build", "-j", "4", "--release", "--bins", "--locked"]);
-    if fixture == "firmware-hal" {
+    if hal {
         // Upstream dma.rs denies warnings and takes references to static mut.
         cmd.args([
             "--config",
@@ -2125,6 +2126,17 @@ fn build_h743_bins(manifest_dir: &str, fixture: &str) -> Option<PathBuf> {
             .current_dir(&dir),
     );
     Some(dir.join("target/thumbv7em-none-eabihf/release"))
+}
+
+pub fn build_h743_hal_eth(manifest_dir: &str) -> Option<Vec<u8>> {
+    Some(read_elf(
+        &build_h743_bins(manifest_dir, "firmware-hal-eth")?.join("ethernet"),
+    ))
+}
+pub fn build_h743_embassy_eth(manifest_dir: &str) -> Option<Vec<u8>> {
+    Some(read_elf(
+        &build_h743_bins(manifest_dir, "firmware-embassy-eth")?.join("udp_echo"),
+    ))
 }
 
 pub struct H743EmbassyElfs {

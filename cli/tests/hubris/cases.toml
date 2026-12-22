@@ -11,5 +11,4 @@ led_period_ticks = 200_000_000
 led_tolerance_ticks = 200_000
 led_intervals = 2
 led_timeout_ticks = 700_000_000
-lenient = ["Ethernet_DMA"]
-lenient_reason = "ETH is not modelled, so task-net waits for DMAMR.SWR to clear."
+lenient = []
