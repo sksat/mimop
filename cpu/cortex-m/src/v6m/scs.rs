@@ -92,6 +92,11 @@ impl Scb {
         self.pending
     }
 
+    /// SCR as software reads it, without the copy that [`Scs::peek`] makes to advance SysTick.
+    pub fn scr(&self) -> u32 {
+        self.scr
+    }
+
     /// Consume AIRCR.SYSRESETREQ; the SoC decides reset behavior.
     pub fn take_sysreset_request(&mut self) -> bool {
         std::mem::take(&mut self.reset_request)

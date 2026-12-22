@@ -976,7 +976,7 @@ impl Stm32g071System {
             return false;
         }
         self.boundary_dirty = false;
-        if self.scs.peek(0xe000_ed10, self.tick.0).unwrap_or(0) & 0x06 != 0 {
+        if self.scs.scb.scr() & 0x06 != 0 {
             self.halt = Some("unsupported STM32G071 SCB SCR sleep control".into());
             return false;
         }
@@ -997,7 +997,7 @@ impl Stm32g071System {
         }
         self.scs.advance(self.tick.0);
         self.sample_irqs();
-        if self.scs.peek(0xe000_ed10, self.tick.0).unwrap_or(0) & 0x10 != 0
+        if self.scs.scb.scr() & 0x10 != 0
             && (self.scs.nvic.pending() & !self.observed_nvic_pending != 0
                 || self.scs.scb.pending() & !self.observed_scb_pending != 0)
         {
