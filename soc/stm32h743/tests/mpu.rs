@@ -368,3 +368,7 @@ fn step_one_observes_direct_scs_writes() {
     assert_eq!(s.cpu_read32(CFSR), Ok(1));
 }
 include!("../../stm32-mainline/tests/support/mpu_limits.rs");
+use essiun_stm32h743::memory_map::FLASH_SIZE;
+const CODE: u32 = 0x08000100;
+include!("../../stm32-mainline/tests/support/mpu_windows.rs");
+const UNMODELLED: u32 = 0x40002400;

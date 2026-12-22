@@ -229,3 +229,6 @@ fn guest_mpu_toggle_selects_stack_permissions_at_svc() {
     }
 }
 include!("mpu_limits.rs");
+use super::FLASH_SIZE;
+include!("mpu_windows.rs");
+use super::UNMODELLED;
