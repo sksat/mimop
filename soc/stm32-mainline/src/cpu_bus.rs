@@ -82,6 +82,13 @@ pub struct CpuView<'a, B: MainlineBus, const CHECK: bool, P = bool> {
 impl<'a, B: MainlineBus, const CHECK: bool, P: Copy + Into<AccessContext>>
     CpuView<'a, B, CHECK, P>
 {
+    /// Speculative word fetch must fall back to separate halfwords on denial.
+    #[inline]
+    pub fn fetch_permitted(&self, address: u32) -> bool {
+        self.check(address, AccessWidth::Word, Access::Execute)
+            .is_ok()
+    }
+
     /// Bind CPU-visible buses for one execution batch.
     pub fn new(bus: &'a mut B, scs: &'a mut Scs<B::Chip>, privileged: P) -> Self {
         debug_assert!(CHECK || !scs.mpu_enabled());

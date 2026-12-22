@@ -263,13 +263,20 @@ impl Stm32h743System {
                 continue;
             }
             resumed = if self.scs.mpu_enabled() {
-                self.run_batch::<true, _, _>(limit, DirectFetch, self.access_context::<true>())
+                self.run_checked_batch(limit)
             } else {
                 let privileged =
                     self.cpu.mode() == ExecMode::Handler || self.cpu.control() & 1 == 0;
                 self.run_batch::<false, _, _>(limit, crate::cpu_bus::FlashFetch, privileged)
             };
         }
+    }
+
+    // Keep the checked executor out of the normal dispatch loop.
+    #[inline(never)]
+    fn run_checked_batch(&mut self, limit: Tick) -> bool {
+        let context = self.access_context::<true>();
+        self.run_batch::<true, _, _>(limit, crate::cpu_bus::FlashFetch, context)
     }
 
     /// Only a paused poll can resume without boundary arbitration.

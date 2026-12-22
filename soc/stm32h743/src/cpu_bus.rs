@@ -5,16 +5,20 @@ pub type CpuBus<'a> = essiun_stm32_mainline::cpu_bus::CpuBus<'a, Stm32h743Bus>;
 
 // Flash reads are side-effect free. The last halfword and executable RAM
 // use the normal split fetch so the second halfword can fault independently.
-pub(crate) type BatchBus<'a> = essiun_stm32_mainline::cpu_bus::CpuView<'a, Stm32h743Bus, false>;
+type BatchBus<'a, const CHECK: bool, P> =
+    essiun_stm32_mainline::cpu_bus::CpuView<'a, Stm32h743Bus, CHECK, P>;
 pub(crate) struct FlashFetch;
-impl essiun_cortex_m::mainline::fetch_policy::FetchPolicy<(), BatchBus<'_>> for FlashFetch {
-    fn word(&mut self, bus: &BatchBus<'_>, _: &(), addr: u32) -> Option<u32> {
-        if addr & 1 != 0 {
+impl<const CHECK: bool, P: Copy + Into<essiun_stm32_mainline::cpu_bus::AccessContext>>
+    essiun_cortex_m::mainline::fetch_policy::FetchPolicy<(), BatchBus<'_, CHECK, P>>
+    for FlashFetch
+{
+    fn word(&mut self, bus: &BatchBus<'_, CHECK, P>, _: &(), addr: u32) -> Option<u32> {
+        if addr & 1 != 0 || (CHECK && !bus.fetch_permitted(addr)) {
             return None;
         }
         bus.bus.flash_word(addr)
     }
-    fn halfword(&mut self, bus: &BatchBus<'_>, ctx: &(), addr: u32) -> Option<u16> {
+    fn halfword(&mut self, bus: &BatchBus<'_, CHECK, P>, ctx: &(), addr: u32) -> Option<u16> {
         use essiun_core::bus::BusAccessor;
         bus.fetch16_fast(ctx, addr)
     }
