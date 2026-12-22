@@ -161,7 +161,7 @@ firmware = "fffb2d92893820e3"
 
 [workloads."rp2350/arith_loop/run_until"]
 ticks = 2000000
-ir = 149325664
+ir = 142107820
 firmware = "9e82f50124d41fd5"
 
 [workloads."rp2350/arith_loop/step_one"]
@@ -171,7 +171,7 @@ firmware = "9e82f50124d41fd5"
 
 [workloads."rp2350/blink_sio/run_until"]
 ticks = 2000000
-ir = 11182374
+ir = 11043718
 firmware = "bf2df505e318711f"
 
 [workloads."rp2350/blink_sio/step_one"]
@@ -181,42 +181,42 @@ firmware = "bf2df505e318711f"
 
 [workloads."rp2350/blink_sio_mpu/run_until"]
 ticks = 2000000
-ir = 15822728
+ir = 15679127
 firmware = "13a751bae7871a2d"
 
 [workloads."rp2350/dma_memcpy_loop/run_until"]
 ticks = 2000000
-ir = 117423346
+ir = 112818362
 firmware = "2c96d38fd592c393"
 
 [workloads."rp2350/dma_uart_tx_loop/run_until"]
 ticks = 2000000
-ir = 97757447
+ir = 93942728
 firmware = "5a2f5096f0742865"
 
 [workloads."rp2350/dma_ws2812/run_until"]
 ticks = 2000000
-ir = 133808968
+ir = 130130098
 firmware = "0d4472755a2044ac"
 
 [workloads."rp2350/dualcore_compute/run_until"]
 ticks = 2000000
-ir = 316647438
+ir = 307928268
 firmware = "14a7c26554242cc7"
 
 [workloads."rp2350/dualcore_idle/run_until"]
 ticks = 2000000
-ir = 126602
+ir = 126420
 firmware = "5068a2603cdbcf21"
 
 [workloads."rp2350/dualcore_pio/run_until"]
 ticks = 2000000
-ir = 380858660
+ir = 372139705
 firmware = "2813f5b3bf51b9a6"
 
 [workloads."rp2350/fp_loop/run_until"]
 ticks = 2000000
-ir = 195162216
+ir = 192763001
 firmware = "fe64d2c417d02d75"
 
 [workloads."rp2350/fp_loop/step_one"]
@@ -226,32 +226,32 @@ firmware = "fe64d2c417d02d75"
 
 [workloads."rp2350/freertos/run_until"]
 ticks = 2000000
-ir = 60539171
+ir = 59933099
 firmware = "c871b8b220ff5ff1"
 
 [workloads."rp2350/multiword_loop/run_until"]
 ticks = 2000000
-ir = 174438141
+ir = 168200051
 firmware = "b49d68ae44502277"
 
 [workloads."rp2350/pio_blink/run_until"]
 ticks = 2000000
-ir = 52031136
+ir = 52031122
 firmware = "8b038be0f5e03aa2"
 
 [workloads."rp2350/pio_uart_tx/run_until"]
 ticks = 2000000
-ir = 4506322
+ir = 4504308
 firmware = "e7e3e33abaa73e86"
 
 [workloads."rp2350/pio_ws2812/run_until"]
 ticks = 2000000
-ir = 36257108
+ir = 36251280
 firmware = "c404405dee8f71f7"
 
 [workloads."rp2350/pwm_fade/run_until"]
 ticks = 2000000
-ir = 111769611
+ir = 108269799
 firmware = "545a63fac63a4a0e"
 
 [workloads."stm32f103/blink_systick/run_until"]
