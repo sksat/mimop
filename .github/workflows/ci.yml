@@ -144,7 +144,9 @@ jobs:
       # Zaamo and CSR names that the default clang 18 rejects (see
       # ESSIUN_ACT_CLANG below); `clang` stays 18 for every other build.
       - name: Install ARM, AVR, Clang, LLD and LLDB toolchains
-        run: sudo apt-get update && sudo apt-get install -y binutils-arm-none-eabi gcc-arm-none-eabi libstdc++-arm-none-eabi-newlib gdb-multiarch binutils-avr clang lld lldb clang-20 lld-20
+        uses: ./.github/actions/apt-install
+        with:
+          packages: binutils-arm-none-eabi gcc-arm-none-eabi libstdc++-arm-none-eabi-newlib gdb-multiarch binutils-avr clang lld lldb clang-20 lld-20
       - name: Install Cortex-M firmware targets
         run: rustup target add thumbv6m-none-eabi thumbv7m-none-eabi thumbv7em-none-eabihf
       - name: Install uv (for PlatformIO-driven Arduino firmware tests)
@@ -284,7 +286,9 @@ jobs:
       # these toolchains the firmware-backed tests would silently skip.
       # libstdc++-arm-none-eabi-newlib: the RP2350 sdk_e2e firmware (see the rust job).
       - name: Install ARM toolchain + AVR clang/binutils
-        run: sudo apt-get update && sudo apt-get install -y binutils-arm-none-eabi gcc-arm-none-eabi libstdc++-arm-none-eabi-newlib clang binutils-avr
+        uses: ./.github/actions/apt-install
+        with:
+          packages: binutils-arm-none-eabi gcc-arm-none-eabi libstdc++-arm-none-eabi-newlib clang binutils-avr
       - name: Install uv (for PlatformIO-backed AVR firmware)
         uses: astral-sh/setup-uv@v8.2.0
         with:
@@ -394,7 +398,9 @@ jobs:
             board/nucleo-l476rg/tests/firmware-embassy -> target
             board/nucleo-h743zi2/tests/firmware-hal -> target
       - name: Install firmware toolchains and Valgrind
-        run: sudo apt-get update && sudo apt-get install -y binutils-arm-none-eabi gcc-arm-none-eabi binutils-avr valgrind
+        uses: ./.github/actions/apt-install
+        with:
+          packages: binutils-arm-none-eabi gcc-arm-none-eabi binutils-avr valgrind
       - run: valgrind --version
       - run: cargo build --locked --profile profiling -p essiun-icount
       - run: target/profiling/essiun-icount build-firmware --out "$RUNNER_TEMP/icount-fw"
@@ -460,7 +466,9 @@ jobs:
       - uses: actions/setup-node@v6.3.0
         with:
           node-version-file: web/package.json
-      - run: sudo apt-get update && sudo apt-get install -y binutils-arm-none-eabi gcc-arm-none-eabi binutils-avr clang
+      - uses: ./.github/actions/apt-install
+        with:
+          packages: binutils-arm-none-eabi gcc-arm-none-eabi binutils-avr clang
       # The script would otherwise `cargo run --release` the CLI with
       # CARGO_NET_OFFLINE=true, which fails on a cold cache because the wasm
       # build above never fetched the CLI-only crates. A dev build fetches
@@ -515,7 +523,9 @@ jobs:
       - run: pnpm lint
       - run: pnpm exec tsc -p ../examples/scenarios/tsconfig.json
       # samples.manifest.test.ts requires the built samples under CI.
-      - run: sudo apt-get update && sudo apt-get install -y binutils-arm-none-eabi gcc-arm-none-eabi binutils-avr
+      - uses: ./.github/actions/apt-install
+        with:
+          packages: binutils-arm-none-eabi gcc-arm-none-eabi binutils-avr
       - name: Initialise FreeRTOS-Kernel submodule
         run: git submodule update --init third_party/freertos-kernel
         working-directory: .
@@ -562,7 +572,9 @@ jobs:
           path: soc/rp2040/tests
       - name: Install Playwright browsers
         run: pnpm exec playwright install --with-deps chromium
-      - run: sudo apt-get update && sudo apt-get install -y binutils-arm-none-eabi gcc-arm-none-eabi binutils-avr
+      - uses: ./.github/actions/apt-install
+        with:
+          packages: binutils-arm-none-eabi gcc-arm-none-eabi binutils-avr
       - name: Initialise FreeRTOS-Kernel submodule
         run: git submodule update --init third_party/freertos-kernel
         working-directory: .
