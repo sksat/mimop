@@ -1147,19 +1147,15 @@ fn execute_lowered<
             }
             retired += 1;
             if MIXED && block.classes[usize::from(limit)] <= UopClass::Vfp && bus.code_written() {
-                if IT {
-                    state.it_state = 0;
-                }
                 return BlockRun {
                     retired,
                     stop: BlockStop::CodeWritten,
                 };
             }
+            // execute_indirect_end has already written PC, so these exits
+            // need no set_pc.
             let pc = state.pc();
             if retired == budget {
-                if IT {
-                    state.it_state = 0;
-                }
                 return finish_pass(block, pc, retired, budget, true);
             }
             (pc, BlockCache::<P>::chain_slot(pc))
@@ -1169,12 +1165,11 @@ fn execute_lowered<
             (block.fallthrough, block.fallthrough_slot)
         };
 
-        debug_assert!(IT || state.it_state == 0);
-        if slot as usize >= SLOTS || (IT && state.it_state != 0) {
+        // No uop writes ITSTATE; the IT executor materialises it only at the
+        // final exit below, so it is zero at every transition in both modes.
+        debug_assert_eq!(state.it_state, 0);
+        if slot as usize >= SLOTS {
             state.set_pc(pc);
-            if IT {
-                state.it_state = 0;
-            }
             return finish_pass(block, pc, retired, budget, indirect);
         }
         index = 0;
@@ -1192,9 +1187,6 @@ fn execute_lowered<
             }
         }
         state.set_pc(pc);
-        if IT {
-            state.it_state = 0;
-        }
         return BlockRun {
             retired,
             stop: BlockStop::Ended,
