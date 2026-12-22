@@ -1,5 +1,5 @@
 //! ARMv7-M unified MPU (DDI 0403E B3.5, PM0253 §4.6).
-use core::sync::atomic::{AtomicU32, Ordering};
+use core::sync::atomic::{AtomicU64, Ordering};
 use serde::{Deserialize, Serialize};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -69,38 +69,120 @@ impl Region {
     }
 }
 
+const SYSTEM: u32 = 0xe000_0000;
+const PPB_END: u32 = 0xe010_0000;
+const LIMIT: u64 = 1 << 32;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Window {
+    lo: u32,
+    len: u32,
+}
+
+impl Window {
+    fn pack(self) -> u64 {
+        u64::from(self.lo) | (u64::from(self.len) << 32)
+    }
+    fn unpack(bits: u64) -> Self {
+        Self {
+            lo: bits as u32,
+            len: (bits >> 32) as u32,
+        }
+    }
+    fn covers(self, address: u32, size: u32) -> bool {
+        let offset = address.wrapping_sub(self.lo);
+        offset < self.len && size <= self.len - offset
+    }
+}
+
 // Each entry is a complete positive result. Relaxed accesses preserve Sync
 // without publishing any other data. Writes require exclusive access.
 #[derive(Default, Debug)]
-struct Permissions([AtomicU32; 3]);
+struct Permissions([[[AtomicU64; 8]; 2]; 3]);
 
-// Derived permissions are neither architectural state nor valid across the
-// clone-and-commit transaction in write().
+// Derived from the registers, not architectural state: a clone starts cold.
 impl Clone for Permissions {
+    #[inline]
     fn clone(&self) -> Self {
         Self::default()
+    }
+}
+
+/// Separate from Pmsa so write transactions never copy the derived permission cache.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(
+    rename = "Pmsa",
+    bound(
+        serialize = "[Region; N]: Serialize",
+        deserialize = "[Region; N]: Deserialize<'de>"
+    )
+)]
+struct Registers<const N: usize> {
+    ctrl: u32,
+    rnr: u32,
+    regions: [Region; N],
+    // RNR cannot change before the next write resolves this check.
+    #[serde(skip)]
+    pending_alignment: bool,
+}
+impl<const N: usize> PartialEq for Registers<N> {
+    fn eq(&self, other: &Self) -> bool {
+        self.ctrl == other.ctrl && self.rnr == other.rnr && self.regions == other.regions
+    }
+}
+impl<const N: usize> Eq for Registers<N> {}
+impl<const N: usize> Registers<N> {
+    fn enabled(&self) -> bool {
+        self.ctrl & 1 != 0
+    }
+    fn take_pending_alignment(&mut self) -> Option<(String, String)> {
+        if !core::mem::take(&mut self.pending_alignment) {
+            return None;
+        }
+        let i = self.rnr as usize;
+        let r = self.regions[i];
+        (self.enabled() && r.attr & 1 != 0 && r.misaligned()).then(|| r.alignment_violation(i))
+    }
+    fn validate_with(
+        &self,
+        mut enabled_region: impl FnMut(usize, Region),
+    ) -> Result<(), &'static str> {
+        if self.rnr as usize >= N {
+            return Err("unsupported MPU RNR");
+        }
+        if self.ctrl & !7 != 0 || self.ctrl & 3 == 2 {
+            return Err("unsupported MPU CTRL (HFNMIENA requires ENABLE)");
+        }
+        for (i, r) in self.regions.into_iter().enumerate() {
+            if r.base & 31 != 0 || r.attr & !ATTR != 0 {
+                return Err("invalid MPU reserved bits");
+            }
+            if self.enabled() && r.attr & 1 != 0 {
+                r.validate()?;
+                enabled_region(i, r);
+            }
+        }
+        Ok(())
     }
 }
 /// Register offsets are relative to MPU_TYPE. Attribute memory types are
 /// retained for readback, with coherent memory independent of cache policy.
 #[derive(Clone, Debug, Serialize, Deserialize)]
-#[serde(bound(
-    serialize = "[Region; N]: Serialize",
-    deserialize = "[Region; N]: Deserialize<'de>"
-))]
+#[serde(
+    transparent,
+    bound(
+        serialize = "Registers<N>: Serialize",
+        deserialize = "Registers<N>: Deserialize<'de>"
+    )
+)]
 pub struct Pmsa<const N: usize> {
-    ctrl: u32,
-    rnr: u32,
-    regions: [Region; N],
+    regs: Registers<N>,
     #[serde(skip)]
     permitted: Permissions,
-    // RNR cannot change before the next write resolves this check.
-    #[serde(skip)]
-    pending_alignment: bool,
 }
 impl<const N: usize> PartialEq for Pmsa<N> {
     fn eq(&self, other: &Self) -> bool {
-        self.ctrl == other.ctrl && self.rnr == other.rnr && self.regions == other.regions
+        self.regs == other.regs
     }
 }
 impl<const N: usize> Eq for Pmsa<N> {}
@@ -108,41 +190,38 @@ impl<const N: usize> Default for Pmsa<N> {
     fn default() -> Self {
         assert!((1..=16).contains(&N));
         Self {
-            ctrl: 0,
-            rnr: 0,
-            regions: [Region::default(); N],
+            regs: Registers {
+                ctrl: 0,
+                rnr: 0,
+                regions: [Region::default(); N],
+                pending_alignment: false,
+            },
             permitted: Permissions::default(),
-            pending_alignment: false,
         }
     }
 }
 impl<const N: usize> Pmsa<N> {
     /// ENABLE is the cached decision for dispatch, independent of region contents.
     pub fn enabled(&self) -> bool {
-        self.ctrl & 1 != 0
+        self.regs.enabled()
     }
     pub fn read(&self, offset: u32) -> u32 {
-        let r = self.regions[self.rnr as usize];
+        let r = self.regs.regions[self.regs.rnr as usize];
         match offset {
             0 => (N as u32) << 8,
-            4 => self.ctrl,
-            8 => self.rnr,
-            12 | 20 | 28 | 36 => r.base | self.rnr,
+            4 => self.regs.ctrl,
+            8 => self.regs.rnr,
+            12 | 20 | 28 | 36 => r.base | self.regs.rnr,
             16 | 24 | 32 | 40 => r.attr,
             _ => 0,
         }
     }
     #[inline]
     pub fn alignment_pending(&self) -> bool {
-        self.pending_alignment
+        self.regs.pending_alignment
     }
     pub fn take_pending_alignment(&mut self) -> Option<(String, String)> {
-        if !core::mem::take(&mut self.pending_alignment) {
-            return None;
-        }
-        let i = self.rnr as usize;
-        let r = self.regions[i];
-        (self.enabled() && r.attr & 1 != 0 && r.misaligned()).then(|| r.alignment_violation(i))
+        self.regs.take_pending_alignment()
     }
     /// CMSIS can replace an enabled region with an STM of RBAR then RASR.
     /// Defer RBAR misalignment until the next MPU write or exception boundary.
@@ -155,11 +234,12 @@ impl<const N: usize> Pmsa<N> {
         offset: u32,
         value: u32,
     ) -> Result<Vec<(String, String)>, &'static str> {
-        let mut next = self.clone();
+        let mut next = self.regs.clone();
         let mut violations = Vec::new();
         let pending = next.pending_alignment;
         if matches!(offset, 16 | 24 | 32 | 40)
-            || (matches!(offset, 12 | 20 | 28 | 36) && (value & 16 == 0 || value & 15 == self.rnr))
+            || (matches!(offset, 12 | 20 | 28 | 36)
+                && (value & 16 == 0 || value & 15 == self.regs.rnr))
         {
             next.pending_alignment = false;
         } else {
@@ -190,7 +270,7 @@ impl<const N: usize> Pmsa<N> {
                 false
             }
             16 | 24 | 32 | 40 => {
-                next.regions[self.rnr as usize].attr = value & ATTR;
+                next.regions[self.regs.rnr as usize].attr = value & ATTR;
                 true
             }
             _ => false,
@@ -198,38 +278,19 @@ impl<const N: usize> Pmsa<N> {
         if commit {
             next.validate_with(|i, r| {
                 // CTRL also validates every region, including the deferred one.
-                if !(pending && offset == 4 && i == self.rnr as usize) && r.misaligned() {
+                if !(pending && offset == 4 && i == self.regs.rnr as usize) && r.misaligned() {
                     violations.push(r.alignment_violation(i));
                 }
             })?;
         }
-        *self = next;
+        self.regs = next;
+        self.permitted = Permissions::default();
         Ok(violations)
     }
     pub fn validate(&self) -> Result<(), &'static str> {
-        self.validate_with(|_, _| {})
+        self.regs.validate_with(|_, _| {})
     }
-    fn validate_with(
-        &self,
-        mut enabled_region: impl FnMut(usize, Region),
-    ) -> Result<(), &'static str> {
-        if self.rnr as usize >= N {
-            return Err("unsupported MPU RNR");
-        }
-        if self.ctrl & !7 != 0 || self.ctrl & 3 == 2 {
-            return Err("unsupported MPU CTRL (HFNMIENA requires ENABLE)");
-        }
-        for (i, r) in self.regions.into_iter().enumerate() {
-            if r.base & 31 != 0 || r.attr & !ATTR != 0 {
-                return Err("invalid MPU reserved bits");
-            }
-            if self.enabled() && r.attr & 1 != 0 {
-                r.validate()?;
-                enabled_region(i, r);
-            }
-        }
-        Ok(())
-    }
+    #[inline]
     pub fn permits(
         &self,
         address: u32,
@@ -238,64 +299,155 @@ impl<const N: usize> Pmsa<N> {
         privileged: bool,
         negative_priority: bool,
     ) -> bool {
-        let Some(last) = size.checked_sub(1).and_then(|n| address.checked_add(n)) else {
+        if size == 0 {
             return false;
-        };
-        // Every region, SRD and default-map boundary is 32-byte aligned.
-        // Low bits distinguish privilege, exception priority and an empty slot.
-        let entry = &self.permitted.0[access as usize];
-        let key = (address & !31) | 4 | u32::from(privileged) | (u32::from(negative_priority) << 1);
-        if last <= (address | 31) && entry.load(Ordering::Relaxed) == key {
+        }
+        if !self.enabled() || (negative_priority && self.regs.ctrl & 2 == 0) {
+            return if access == Access::Execute {
+                default_execute_window(address).is_some_and(|w| w.covers(address, size))
+            } else {
+                address.checked_add(size - 1).is_some()
+            };
+        }
+        let slot =
+            &self.permitted.0[access as usize][privileged as usize][(address >> 29) as usize];
+        if Window::unpack(slot.load(Ordering::Relaxed)).covers(address, size) {
+            debug_assert!(
+                self.window(address, access, privileged)
+                    .is_some_and(|w| w.covers(address, size))
+            );
             return true;
         }
-        let active = self.enabled() && (!negative_priority || self.ctrl & 2 != 0);
-        // The smallest region and smallest usable subregion are both 32 bytes.
-        let mut a = address;
+        self.miss(address, size, access, privileged, slot)
+    }
+
+    #[inline(never)]
+    fn miss(
+        &self,
+        mut address: u32,
+        size: u32,
+        access: Access,
+        privileged: bool,
+        slot: &AtomicU64,
+    ) -> bool {
+        let end = u64::from(address) + u64::from(size);
+        if end > LIMIT {
+            return false;
+        }
+        let start = address;
         loop {
-            // DDI 0403E B3.5.1 and B3.1 Table B3-1: System is always XN.
-            // Peripheral and Device inherit XN only on the default map.
-            let execute = access == Access::Execute;
-            if execute && a >= 0xe000_0000 {
+            let Some(w) = self.window(address, access, privileged) else {
                 return false;
-            }
-            let use_mpu = active && !(0xe000_0000..0xe010_0000).contains(&a);
-            if use_mpu && let Some(r) = self.regions.iter().rev().find(|r| r.hit(a)) {
-                if !r.allows(access, privileged) {
-                    return false;
+            };
+            let next = u64::from(w.lo) + u64::from(w.len);
+            if next >= end {
+                if start == address {
+                    slot.store(w.pack(), Ordering::Relaxed);
                 }
-            } else if (use_mpu && (!privileged || self.ctrl & 4 == 0))
-                || (execute && default_map_xn(a))
-            {
-                return false;
-            }
-            if (a | 31) >= last {
-                entry.store(key, Ordering::Relaxed);
                 return true;
             }
-            a = (a | 31) + 1;
+            address = next as u32;
         }
+    }
+
+    /// Active MPU only. PPB bypasses regions and bounds every window,
+    /// so even a 4 GiB region yields a representable length.
+    fn window(&self, address: u32, access: Access, p: bool) -> Option<Window> {
+        let execute = access == Access::Execute;
+        if execute && address >= SYSTEM {
+            return None;
+        }
+        let a = u64::from(address);
+        let (mut lo, mut hi) = if address < SYSTEM {
+            (0, u64::from(SYSTEM))
+        } else if address < PPB_END {
+            return Some(Window {
+                lo: SYSTEM,
+                len: PPB_END - SYSTEM,
+            });
+        } else {
+            (u64::from(PPB_END), LIMIT)
+        };
+        for r in self.regs.regions.iter().rev() {
+            if r.attr & 1 == 0 {
+                continue;
+            }
+            let size = r.size();
+            let base = u64::from(r.base) & !(size - 1);
+            // Each enabled run can shadow a lower-priority grant, even
+            // when its first enabled subregion lies above the query.
+            let (step, mut mask) = if size < 256 {
+                (size, 1u32)
+            } else {
+                (size / 8, !(r.attr >> 8) & 255)
+            };
+            while mask != 0 {
+                let first = mask.trailing_zeros();
+                let after = first + (mask >> first).trailing_ones();
+                let start = base + step * u64::from(first);
+                let end = base + step * u64::from(after);
+                if a < start {
+                    hi = hi.min(start);
+                    break;
+                }
+                if a < end {
+                    debug_assert!(r.hit(address));
+                    return r.allows(access, p).then_some(Window {
+                        lo: lo.max(start) as u32,
+                        len: (hi.min(end) - lo.max(start)) as u32,
+                    });
+                }
+                lo = lo.max(end);
+                mask &= u32::MAX << after;
+            }
+            debug_assert!(!r.hit(address));
+        }
+        if !p || self.regs.ctrl & 4 == 0 {
+            return None;
+        }
+        if execute {
+            let w = default_execute_window(address)?;
+            lo = lo.max(u64::from(w.lo));
+            hi = hi.min(u64::from(w.lo + w.len));
+        }
+        Some(Window {
+            lo: lo as u32,
+            len: (hi - lo) as u32,
+        })
     }
 }
 /// DDI 0403E Table B3-1, Peripheral, Device and System.
 pub fn default_map_xn(a: u32) -> bool {
-    (0x4000_0000..0x6000_0000).contains(&a) || a >= 0xa000_0000
+    default_execute_window(a).is_none()
+}
+
+fn default_execute_window(a: u32) -> Option<Window> {
+    match a {
+        0..0x4000_0000 => Some(Window {
+            lo: 0,
+            len: 0x4000_0000,
+        }),
+        0x6000_0000..0xa000_0000 => Some(Window {
+            lo: 0x6000_0000,
+            len: 0x4000_0000,
+        }),
+        _ => None,
+    }
 }
 
 #[test]
 fn restored_registers_must_be_representable() {
-    let mut m = Pmsa::<16> {
-        rnr: 16,
-        ..Default::default()
-    };
+    let mut m = Pmsa::<16>::default();
+    m.regs.rnr = 16;
     assert!(m.validate().is_err());
-    m.rnr = 0;
-    m.regions[15].attr = 1 << 31;
+    m.regs.rnr = 0;
+    m.regs.regions[15].attr = 1 << 31;
     assert!(m.validate().is_err());
-    m.regions[15].attr = 1;
+    m.regs.regions[15].attr = 1;
     assert!(m.validate().is_ok());
     assert!(m.write(4, 1).is_err());
     assert!(!m.enabled());
-    m.ctrl = 1;
+    m.regs.ctrl = 1;
     assert!(m.validate().is_err());
 }
 
@@ -311,5 +463,95 @@ fn size_masks_base_only_for_matching() {
     }
     for a in [0x48020fff, 0x48022000, 0x480227ff] {
         assert!(!m.permits(a, 1, Access::Write, false, false));
+    }
+}
+
+#[cfg(test)]
+mod windows {
+    use super::*;
+    use proptest::prelude::*;
+
+    #[test]
+    fn top_slot() {
+        let w = Window {
+            lo: PPB_END,
+            len: (LIMIT - u64::from(PPB_END)) as u32,
+        };
+        let slot = AtomicU64::new(w.pack());
+        let cached = Window::unpack(slot.load(Ordering::Relaxed));
+        assert_eq!(cached, w);
+        assert!(cached.covers(u32::MAX, 1));
+        assert!(!cached.covers(u32::MAX, 2));
+        assert!(!cached.covers(0, 1));
+        assert!(!Window::unpack(0).covers(0, 1));
+    }
+
+    proptest! {
+        #[test]
+        fn allowed_throughout_window(raw in any::<[(u32,u32);8]>(), address in any::<u32>(), background in any::<bool>()) {
+            check_window(raw,address,background);
+        }
+    }
+
+    fn check_window(raw: [(u32, u32); 8], address: u32, background: bool) {
+        let mut m = Pmsa::<8>::default();
+        m.regs.ctrl = if background { 5 } else { 1 };
+        let mut edges = vec![
+            0,
+            0x4000_0000,
+            0x6000_0000,
+            0xa000_0000,
+            u64::from(SYSTEM),
+            u64::from(PPB_END),
+            LIMIT,
+        ];
+        for (r, (base, attr)) in m.regs.regions.iter_mut().zip(raw) {
+            r.base = base & !31;
+            r.attr = attr & ATTR;
+            if r.size() < 32 {
+                r.attr |= 8;
+            }
+            if r.attr >> 24 & 7 == 4 {
+                r.attr |= 1 << 24;
+            }
+            let start = u64::from(r.base) & !(r.size() - 1);
+            let parts = if r.size() < 256 { 1 } else { 8 };
+            edges.extend((0..=parts).map(|i| start + i * r.size() / parts));
+        }
+        for p in [false, true] {
+            for access in [Access::Read, Access::Write, Access::Execute] {
+                let allowed = |a| {
+                    if access == Access::Execute && a >= SYSTEM {
+                        return false;
+                    }
+                    if (SYSTEM..PPB_END).contains(&a) {
+                        return true;
+                    }
+                    match m.regs.regions.iter().rev().find(|r| r.hit(a)) {
+                        Some(r) => r.allows(access, p),
+                        None => {
+                            p && background && (access != Access::Execute || !default_map_xn(a))
+                        }
+                    }
+                };
+                let window = m.window(address, access, p);
+                assert_eq!(window.is_some(), allowed(address));
+                if let Some(w) = window {
+                    let lo = u64::from(w.lo);
+                    let end = lo + u64::from(w.len);
+                    assert!(end <= LIMIT && (lo..end).contains(&u64::from(address)));
+                    for a in [lo, end - 1, (lo + end) / 2, lo + u64::from(w.len) / 3] {
+                        assert!(allowed(a as u32));
+                    }
+                    for &edge in &edges {
+                        for a in [edge.saturating_sub(1), edge] {
+                            if (lo..end).contains(&a) {
+                                assert!(allowed(a as u32));
+                            }
+                        }
+                    }
+                }
+            }
+        }
     }
 }
