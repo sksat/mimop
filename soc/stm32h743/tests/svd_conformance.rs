@@ -320,7 +320,10 @@ fn register_contracts() {
             } else {
                 o
             };
-            let expected = if n == "AXI" {
+            let expected = if o == 0x1c && UsartId::ALL.into_iter().any(|id| id.base() == a) {
+                // RM0433 §§48.8.9, 49.7.7 pp.2089,2145. CTS reflects the inverted pad level even at reset.
+                number(reg, "resetValue") | 1 << 10
+            } else if n == "AXI" {
                 assert_eq!(number(reg, "resetValue"), 4);
                 match o {
                     0x1fd0 => 4,

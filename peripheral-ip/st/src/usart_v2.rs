@@ -59,6 +59,7 @@ pub mod bit {
     pub const CR3_DMAT: u32 = 1 << 7;
     pub const CR3_RTSE: u32 = 1 << 8;
     pub const CR3_CTSE: u32 = 1 << 9;
+    pub const CR3_CTSIE: u32 = 1 << 10;
     pub const CR3_OVRDIS: u32 = 1 << 12;
     pub const CR3_DEM: u32 = 1 << 14;
     pub const CR3_WUS: u32 = 3 << 20;
@@ -79,6 +80,8 @@ pub mod bit {
     pub const ISR_TC: u32 = 1 << 6;
     pub const ISR_TXFNF: u32 = 1 << 7;
     pub const ISR_TXE: u32 = ISR_TXFNF;
+    pub const ISR_CTSIF: u32 = 1 << 9;
+    pub const ISR_CTS: u32 = 1 << 10;
     pub const ISR_BUSY: u32 = 1 << 16;
     pub const ISR_TEACK: u32 = 1 << 21;
     pub const ISR_REACK: u32 = 1 << 22;
@@ -92,12 +95,14 @@ pub mod bit {
     pub const ICR_ORECF: u32 = 1 << 3;
     pub const ICR_IDLECF: u32 = 1 << 4;
     pub const ICR_TCCF: u32 = 1 << 6;
+    pub const ICR_CTSCF: u32 = 1 << 9;
     pub const RQR_RXFRQ: u32 = 1 << 3;
     pub const RQR_TXFRQ: u32 = 1 << 4;
 }
 /// Register masks and implementation class from RM0444's USART implementation table.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct UsartV2Capabilities {
+    pub flow_control: bool,
     pub fifo: bool,
     pub lp: bool,
     pub cr1: u32,
@@ -112,6 +117,7 @@ pub struct UsartV2Capabilities {
 }
 impl UsartV2Capabilities {
     pub const FULL: Self = Self {
+        flow_control: false,
         fifo: true,
         lp: false,
         cr1: 0xffff_ffff,
@@ -126,6 +132,7 @@ impl UsartV2Capabilities {
     };
     // USART3/4 have the reduced RM0444 implementation despite SVD derivedFrom USART1.
     pub const BASIC: Self = Self {
+        flow_control: false,
         fifo: false,
         lp: false,
         cr1: 0x1000_ffff,
@@ -139,6 +146,7 @@ impl UsartV2Capabilities {
         presc: 0,
     };
     pub const LP: Self = Self {
+        flow_control: false,
         fifo: true,
         lp: true,
         cr1: 0xf3ff_7fff,
@@ -222,6 +230,9 @@ pub struct UsartV2<I> {
     // Derived from the SoC power state on restore.
     #[serde(skip)]
     stopped: bool,
+    // Derived from the pads on restore.
+    #[serde(skip)]
+    cts_high: bool,
     // Derived from RCC on restore. G0's serialized integer divider stays unchanged.
     #[serde(skip)]
     kernel_ratio: Option<(u32, u32)>,
@@ -245,6 +256,7 @@ impl<I: UsartV2Instance> UsartV2<I> {
             regs: [0, 0, 0, 0, 0, 0, 0, bit::ISR_TXE | bit::ISR_TC, 0, 0, 0, 0],
             apb: 1,
             stopped: false,
+            cts_high: false,
             kernel_ratio: None,
             clock_enabled: true,
             now: Tick(0),
@@ -406,7 +418,9 @@ impl<I: UsartV2Instance> UsartV2<I> {
         if self.shift.is_some() || !self.clock_enabled || !self.enabled_tx() {
             return;
         }
-        if !self.idle_pending && self.tx_fifo.is_empty() {
+        if !self.idle_pending
+            && (self.tx_fifo.is_empty() || (self.cts_high && self.r(reg::CR3) & bit::CR3_CTSE != 0))
+        {
             self.id.end_burst(false);
             return;
         }
@@ -607,7 +621,11 @@ impl<I: UsartV2Instance> UsartV2<I> {
         {
             return None;
         }
-        Some(self.r(offset))
+        let mut value = self.r(offset);
+        if offset == reg::ISR && self.cap().flow_control && !self.cts_high {
+            value |= bit::ISR_CTS;
+        }
+        Some(value)
     }
     /// Side-effect-free register view, including the next received data item.
     pub fn peek(&self, offset: u32) -> Option<u32> {
@@ -636,7 +654,7 @@ impl<I: UsartV2Instance> UsartV2<I> {
                 }
             }
             reg::ICR => {
-                let clear = written & (0x1f | bit::ICR_TCCF | bit::ICR_WUCF);
+                let clear = written & (0x1f | bit::ICR_CTSCF | bit::ICR_TCCF | bit::ICR_WUCF);
                 self.regs[(reg::ISR / 4) as usize] &= !clear;
             }
             reg::RQR => {
@@ -709,7 +727,9 @@ impl<I: UsartV2Instance> UsartV2<I> {
             Some("auto baud")
         } else if b & bit::CR2_RTOEN != 0 {
             Some("receiver timeout")
-        } else if c & (bit::CR3_RTSE | bit::CR3_CTSE) != 0 {
+        } else if !self.cap().flow_control
+            && c & (bit::CR3_RTSE | bit::CR3_CTSE | bit::CR3_CTSIE) != 0
+        {
             Some("hardware flow control")
         } else if (b & bit::CR2_STOP) >> 12 == 1 || (b & bit::CR2_STOP) >> 12 == 3 {
             Some("fractional stop bits")
@@ -742,6 +762,9 @@ impl<I: UsartV2Instance> UsartV2<I> {
         } else if b & !bit::CR2_STOP != 0 {
             Some("USART CR2 feature")
         } else if c & !(bit::CR3_EIE
+            | bit::CR3_CTSE
+            | bit::CR3_RTSE
+            | bit::CR3_CTSIE
             | bit::CR3_WUS
             | bit::CR3_WUFIE
             | bit::CR3_DMAR
@@ -863,6 +886,28 @@ impl<I: UsartV2Instance> UsartV2<I> {
         self.start_rx(self.now);
         true
     }
+    pub fn bind_cts(&mut self, high: bool) {
+        self.cts_high = high;
+    }
+    pub fn sample_cts(&mut self, high: bool, now: Tick) -> bool {
+        if self.cts_high == high {
+            return false;
+        }
+        if self.r(reg::CR3) & bit::CR3_CTSE == 0 || !self.clock_enabled {
+            self.cts_high = high;
+            return false;
+        }
+        self.sync(now);
+        self.cts_high = high;
+        self.regs[(reg::ISR / 4) as usize] |= bit::ISR_CTSIF;
+        self.start(now);
+        true
+    }
+    // RM0433 §48.5.20 p.2060. FIFO thresholds do not affect RTS.
+    pub fn rts_high(&self) -> Option<bool> {
+        (self.r(reg::CR3) & bit::CR3_RTSE != 0 && self.enabled_rx())
+            .then(|| self.rx_fifo.len() == self.depth())
+    }
     pub fn irq_line(&self) -> bool {
         let a = self.r(reg::CR1);
         let c = self.r(reg::CR3);
@@ -874,6 +919,7 @@ impl<I: UsartV2Instance> UsartV2<I> {
             || (a & bit::CR1_PEIE != 0 && s & bit::ISR_PE != 0)
             || (a & bit::CR1_TXFEIE != 0 && s & bit::ISR_TXFE != 0)
             || (a & bit::CR1_RXFFIE != 0 && s & bit::ISR_RXFF != 0)
+            || (c & bit::CR3_CTSIE != 0 && s & bit::ISR_CTSIF != 0)
             || (c & bit::CR3_TXFTIE != 0 && s & bit::ISR_TXFT != 0)
             || (c & bit::CR3_RXFTIE != 0 && s & bit::ISR_RXFT != 0)
             || (c & bit::CR3_EIE != 0 && s & (bit::ISR_ORE | bit::ISR_FE | bit::ISR_NE) != 0)
@@ -926,6 +972,7 @@ impl<I: UsartV2Instance> UsartV2<I> {
         let now = self.now;
         let apb = self.apb;
         let ratio = self.kernel_ratio;
+        let cts = self.cts_high;
         let clock = self.clock_enabled;
         *self = Self::new(id);
         self.id.end_burst(false);
@@ -935,6 +982,7 @@ impl<I: UsartV2Instance> UsartV2<I> {
         self.now = now;
         self.apb = apb;
         self.kernel_ratio = ratio;
+        self.cts_high = cts;
         self.clock_enabled = clock;
     }
 }

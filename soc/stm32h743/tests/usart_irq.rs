@@ -119,3 +119,35 @@ fn restore_samples_a_register_change_before_the_next_instruction() {
     let mask = 1 << (Usart3.irq() % 32);
     assert_eq!(restored.snapshot().scs.nvic_pending[1] & mask, mask);
 }
+
+#[test]
+fn held_cts_survives_restore_and_release_wakes_wfi() {
+    use essiun_stm32h743::gpio::PortId;
+    let mut s = sleeper(Usart3, 0);
+    s.cpu_write32(R + 0xe0, 8).unwrap();
+    s.cpu_write32(0x58020c24, 7 << 12).unwrap();
+    s.cpu_write32(0x58020c00, 2 << 22).unwrap();
+    s.bus_mut().gpio_mut(PortId::D).set_external(11, Some(true));
+    s.sample_gpio_inputs();
+    s.cpu_write32(U + reg::CR3, CR3_CTSE | CR3_CTSIE).unwrap();
+    s.cpu_write32(U + reg::TDR, 42).unwrap();
+    s.run_until(Tick(350));
+    let mut restored = s.fork().unwrap();
+    for s in [&mut s, &mut restored] {
+        s.run_until(Tick(600));
+        assert!(s.is_sleeping());
+        assert!(s.take_tx(Usart3).is_empty());
+        assert_eq!(
+            s.cpu_read32(U + reg::ISR).unwrap() & (ISR_CTS | ISR_CTSIF),
+            0
+        );
+        s.bus_mut()
+            .gpio_mut(PortId::D)
+            .set_external(11, Some(false));
+        s.sample_gpio_inputs();
+        assert!(!s.is_sleeping());
+        s.run_until(Tick(760));
+        assert_eq!(s.take_tx(Usart3)[0].end, Tick(760));
+        assert_eq!(s.snapshot().scs.icsr & 0x1ff, 16 + Usart3.irq() as u32);
+    }
+}

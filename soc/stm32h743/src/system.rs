@@ -482,12 +482,12 @@ impl Stm32h743System {
     }
 
     fn sample_irq_lines(&mut self, pc: u32) {
+        let changed = self.bus.take_line_change();
         if self.bus.take_usart_line_change() {
             for id in UsartId::ALL {
                 self.scs.nvic.set_line(id.irq(), self.bus.usart_irq(id));
             }
         }
-        let changed = self.bus.take_line_change();
         self.bus.sample_links(&mut self.scs.nvic);
         if changed {
             self.scs.nvic.set_line(61, self.bus.eth_line());

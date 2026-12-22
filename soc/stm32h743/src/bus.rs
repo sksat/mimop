@@ -127,7 +127,7 @@ pub struct Stm32h743Bus {
 pub struct GpioMut<'a> {
     bus: &'a mut Stm32h743Bus,
     index: usize,
-    mux: Option<[u32; 3]>,
+    mux: [u32; 3],
 }
 impl std::ops::Deref for GpioMut<'_> {
     type Target = GpioPort;
@@ -142,7 +142,7 @@ impl std::ops::DerefMut for GpioMut<'_> {
 }
 impl Drop for GpioMut<'_> {
     fn drop(&mut self) {
-        if self.mux.is_some_and(|old| old != gpio_mux(self)) {
+        if self.mux != gpio_mux(self) {
             self.bus.refresh_eth();
             self.bus.reroute_ports();
             self.bus.rebuild_routes();
@@ -244,7 +244,7 @@ impl Stm32h743Bus {
     pub fn gpio_mut(&mut self, id: PortId) -> GpioMut<'_> {
         self.dirty_ports |= 1 << (id as usize);
         GpioMut {
-            mux: self.links.has_routes.then(|| gpio_mux(self.gpio(id))),
+            mux: gpio_mux(self.gpio(id)),
             bus: self,
             index: id as usize,
         }
@@ -376,6 +376,7 @@ impl Stm32h743Bus {
             for u in &mut self.usart {
                 self.usart_lines_dirty |= u.sync_with_events(at);
             }
+            self.drive_rts();
             if service {
                 self.service_dma();
             }
@@ -602,7 +603,11 @@ impl Stm32h743Bus {
             }
             Target::Usart(id) if self.rcc.usart_enabled(id) => {
                 let now = self.now;
-                self.usart_mut(id).read(offset, now)
+                let word = self.usart_mut(id).read(offset, now);
+                if offset == usart::reg::RDR {
+                    self.drive_rts();
+                }
+                word
             }
             _ => 0,
         };
@@ -729,6 +734,7 @@ impl Stm32h743Bus {
                     Err(msg)
                 } else {
                     if matches!(offset, usart::reg::CR1 | usart::reg::CR3 | usart::reg::RQR) {
+                        self.drive_rts();
                         self.service_dma();
                     }
                     Ok(())
@@ -830,6 +836,7 @@ impl Stm32h743Bus {
             }
             u.set_clock_enabled(ratio.is_some(), self.now);
         }
+        self.drive_rts();
         self.service_dma();
         Ok(())
     }

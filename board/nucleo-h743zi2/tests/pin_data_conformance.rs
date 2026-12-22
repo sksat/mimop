@@ -211,6 +211,7 @@ fn bus_signals_and_af_numbers_match_xml() {
         for name in pin.children().filter_map(|s| s.attribute("Name")) {
             if (name.starts_with("SPI")
                 && matches!(name.split_once('_'), Some((_, "SCK" | "MISO" | "MOSI"))))
+                || matches!(name.split_once('_'), Some((_, "CTS" | "RTS")))
                 || (name.starts_with("I2C")
                     && matches!(name.split_once('_'), Some((_, "SCL" | "SDA"))))
             {
@@ -222,6 +223,16 @@ fn bus_signals_and_af_numbers_match_xml() {
 
     use essiun_core::bus_device::BusSignal::*;
     let mut bus = BTreeSet::new();
+    use essiun_stm32h743::usart::{CTS_PINS, RTS_PINS};
+    for (signal, pins) in [("CTS", CTS_PINS), ("RTS", RTS_PINS)] {
+        for &(port, pin, af, id) in pins {
+            bus.insert((
+                format!("P{port:?}{pin}"),
+                format!("{id:?}_{signal}").to_ascii_uppercase(),
+                af,
+            ));
+        }
+    }
     for port in PortId::ALL {
         for pin in 0..16 {
             for (kind, signals, count) in [

@@ -191,6 +191,7 @@ impl Stm32h743System {
             return false;
         }
         self.bus.usart_mut(id).inject_rx(data, self.tick);
+        self.bus.drive_rts();
         self.bus.service_dma();
         self.boundary_dirty = true;
         self.sample_irq_lines(self.cpu.pc());

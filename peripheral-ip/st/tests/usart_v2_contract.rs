@@ -348,3 +348,15 @@ fn zero_kernel_rate_does_not_replay_a_start_on_same_tick_wake() {
     assert_eq!(u.next_event(), Some(Tick(1)));
     assert_eq!(u.read(reg::RDR, Tick(161)), 43);
 }
+
+#[test]
+fn hardware_flow_control_requires_opt_in() {
+    for id in [Id::Full, Id::Basic, Id::Lp] {
+        for bit in [bit::CR3_RTSE, bit::CR3_CTSE, bit::CR3_CTSIE] {
+            let mut u = UsartV2::new(id);
+            assert_eq!(u.peek(reg::ISR).unwrap() & bit::ISR_CTS, 0);
+            u.write(reg::CR3, bit, !0, Tick(0));
+            assert_eq!(u.unsupported(), Some("hardware flow control"));
+        }
+    }
+}

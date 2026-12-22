@@ -61,6 +61,7 @@ impl Stm32h743Bus {
         self.usart_lines_dirty = true;
         for u in &mut self.usart {
             u.reset();
+            u.bind_cts(false);
             u.set_kernel_clock(1, 1, now);
             u.set_clock_enabled(false, now);
         }

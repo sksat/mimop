@@ -3,6 +3,8 @@ use super::*;
 #[derive(Default, Debug, Clone)]
 pub(super) struct Routes {
     pub(super) nss: [Vec<(usize, usize)>; 6],
+    cts: Vec<(usize, usize, usize)>,
+    rts: Vec<(usize, usize, usize)>,
     pins: Vec<(usize, usize, usize, usize)>,
     channels: [[bool; 4]; 14],
 }
@@ -35,9 +37,19 @@ impl Stm32h743Bus {
     }
 
     pub(crate) fn rebuild_routes(&mut self) {
+        self.rebuild_mux(false);
+    }
+    pub(crate) fn rebuild_routes_restored(&mut self) {
+        self.rebuild_mux(true);
+    }
+    fn rebuild_mux(&mut self, restore: bool) {
         self.deadline.set(None);
         for (port, pin, _, _) in self.routes.pins.drain(..) {
             self.gpio[port].set_af_output(pin, None);
+        }
+        for (port, pin, _) in self.routes.rts.drain(..) {
+            self.gpio[port].set_af_output(pin, None);
+            self.dirty_ports |= 1 << port;
         }
         for pads in &mut self.routes.nss {
             for (port, pin) in pads.drain(..) {
@@ -62,6 +74,42 @@ impl Stm32h743Bus {
         }
         self.drive_timers();
         self.prime_inputs();
+        self.routes.cts.clear();
+        for &(port, pin, af, id) in usart::CTS_PINS {
+            if self.alternate(port, pin, af) {
+                self.routes.cts.push((port as usize, pin, id as usize));
+            }
+        }
+        for &(port, pin, af, id) in usart::RTS_PINS {
+            if self.alternate(port, pin, af) {
+                self.routes.rts.push((port as usize, pin, id as usize));
+            }
+        }
+        self.drive_rts();
+        self.sample_cts(restore);
+    }
+
+    pub(crate) fn drive_rts(&mut self) {
+        for &(port, pin, id) in &self.routes.rts {
+            self.gpio[port].set_af_output(pin, self.usart[id].rts_high());
+            self.dirty_ports |= 1 << port;
+        }
+    }
+
+    fn sample_cts(&mut self, restore: bool) {
+        // Assume an unrouted CTS is low.
+        let mut high = [false; 9];
+        for &(port, pin, id) in &self.routes.cts {
+            high[id] |= self.gpio[port].pad_levels() & (1 << pin) != 0;
+        }
+        for (u, level) in self.usart.iter_mut().zip(high) {
+            if restore {
+                u.bind_cts(level);
+            } else if u.sample_cts(level, self.now) {
+                self.deadline.set(None);
+                self.usart_lines_dirty = true;
+            }
+        }
     }
 
     // Switching the AF mux or CCxS must not turn a held level into a capture.
@@ -102,6 +150,9 @@ impl Stm32h743Bus {
         let mut dirty = std::mem::take(&mut self.dirty_ports);
         if dirty == 0 {
             return;
+        }
+        if !self.routes.cts.is_empty() {
+            self.sample_cts(false);
         }
         self.pwr.sample_wakeup(&self.gpio, false);
         self.lines_dirty = true;

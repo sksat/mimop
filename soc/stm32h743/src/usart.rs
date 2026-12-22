@@ -91,9 +91,13 @@ impl UsartV2Instance for Instance {
     }
     fn capabilities(self) -> UsartV2Capabilities {
         if self.id == UsartId::Lpuart1 {
-            return UsartV2Capabilities::LP;
+            return UsartV2Capabilities {
+                flow_control: true,
+                ..UsartV2Capabilities::LP
+            };
         }
         let mut c = UsartV2Capabilities::FULL;
+        c.flow_control = true;
         if matches!(
             self.id,
             UsartId::Uart4 | UsartId::Uart5 | UsartId::Uart7 | UsartId::Uart8
@@ -143,3 +147,38 @@ impl Instance {
                 .all(|&e| e < 256 * u128::from(self.kernel) && (id == UsartId::Lpuart1 || e == 0))
     }
 }
+
+use crate::gpio::PortId;
+use UsartId::*;
+pub const CTS_PINS: &[(PortId, usize, u32, UsartId)] = &[
+    (PortId::A, 11, 3, Lpuart1),
+    (PortId::B, 0, 8, Uart4),
+    (PortId::B, 15, 8, Uart4),
+    (PortId::C, 9, 8, Uart5),
+    (PortId::F, 9, 7, Uart7),
+    (PortId::E, 10, 7, Uart7),
+    (PortId::D, 14, 8, Uart8),
+    (PortId::A, 11, 7, Usart1),
+    (PortId::A, 0, 7, Usart2),
+    (PortId::D, 3, 7, Usart2),
+    (PortId::B, 13, 7, Usart3),
+    (PortId::D, 11, 7, Usart3),
+    (PortId::G, 13, 7, Usart6),
+    (PortId::G, 15, 7, Usart6),
+];
+pub const RTS_PINS: &[(PortId, usize, u32, UsartId)] = &[
+    (PortId::A, 12, 3, Lpuart1),
+    (PortId::B, 14, 8, Uart4),
+    (PortId::A, 15, 8, Uart4),
+    (PortId::C, 8, 8, Uart5),
+    (PortId::F, 8, 7, Uart7),
+    (PortId::E, 9, 7, Uart7),
+    (PortId::D, 15, 8, Uart8),
+    (PortId::A, 12, 7, Usart1),
+    (PortId::A, 1, 7, Usart2),
+    (PortId::D, 4, 7, Usart2),
+    (PortId::B, 14, 7, Usart3),
+    (PortId::D, 12, 7, Usart3),
+    (PortId::G, 8, 7, Usart6),
+    (PortId::G, 12, 7, Usart6),
+];

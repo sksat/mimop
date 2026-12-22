@@ -81,3 +81,42 @@ fn unsupported_usart_features() {
         halt(&mut b, msg);
     }
 }
+
+#[test]
+fn flow_control() {
+    for depth in [1, 8] {
+        let mut b = bus();
+        let d = 0x58020c00;
+        w(&mut b, R + 0xe0, 8);
+        w(&mut b, R + 0xe8, 1 << 18);
+        w(&mut b, d + 36, 0x77 << 12);
+        w(&mut b, d, 10 << 22);
+        w(&mut b, U + 12, 16);
+        w(&mut b, U + 8, 0x700);
+        w(&mut b, U, 13 | if depth == 8 { 1 << 29 } else { 0 });
+        assert_eq!(b.take_unsupported(), None);
+        assert_eq!(r(&mut b, U + 28) & 0x600, 0x400);
+        w(&mut b, U + 40, 65);
+        b.sync(Tick(200));
+        w(&mut b, U + 40, 66);
+        w(&mut b, d + 12, 1 << 22);
+        assert_eq!(r(&mut b, U + 28) & 0x600, 0x200);
+        assert!(b.irq_line(39));
+        w(&mut b, U + 32, 512);
+        assert!(!b.irq_line(39));
+        b.sync(Tick(600));
+        assert_eq!(b.usart_mut(Usart3).take_tx().len(), 1);
+        w(&mut b, d + 36, 7 << 16);
+        assert!(b.irq_line(39));
+        b.sync(Tick(760));
+        assert_eq!(b.usart_mut(Usart3).take_tx()[0].data, 66);
+        for i in 0..depth {
+            assert_eq!(r(&mut b, d + 16) & 4096, 0);
+            b.usart_mut(Usart3).inject_rx(i, Tick(760));
+            b.sync(Tick(760));
+        }
+        assert_ne!(r(&mut b, d + 16) & 4096, 0);
+        r(&mut b, U + 36);
+        assert_eq!(r(&mut b, d + 16) & 4096, 0);
+    }
+}
