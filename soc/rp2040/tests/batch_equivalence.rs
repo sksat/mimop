@@ -6437,3 +6437,95 @@ proptest! {
         protected_compare(s, 60);
     }
 }
+
+proptest! {
+    #![proptest_config(ProptestConfig::with_cases(12))]
+    #[test]
+    fn dual_random_protection(
+        regions in prop::array::uniform2((1u32..8, 0usize..7, any::<u8>(), 0u32..8, any::<bool>())),
+        handler in prop::collection::vec(1u16..16, 1..6),
+        halt in any::<bool>(),
+        first in 3u64..12, second in 13u64..26, end in 90u64..400,
+    ) {
+        use essiun_core::{
+            board::FaultPolicy,
+            state::{SaveState, StateCodec},
+        };
+        // r0 points to CTRL. RNR selects a higher-priority overlay on the
+        // SRAM region that keeps both code and stacks accessible after MSR.
+        let code = [
+            0x6041, 0x6082, 0x60c3, 0x6004, 0xbf40, 0xbf20, 0xf385, 0x8814, 0xdf00, 0xb406, 0xbc06,
+            0xc606, 0x3e08, 0xce06,
+            // Even a permissive overlay must eventually fault on the PPB.
+            // Later passes run unprivileged, so their MPU stores fault too.
+            0x6801, 0xe7ef,
+        ];
+        let mut reference = dual(&code, &code, |_| {});
+        reference.set_fault_policy(if halt {
+            FaultPolicy::HaltBeforeDelivery
+        } else {
+            FaultPolicy::Deliver
+        });
+        let mut body: Vec<_> = handler.iter().map(|n| 0x3700 | n).collect();
+        body.push(0x4770);
+        load(&body, 0x2000_0800, &mut reference);
+        // HardFault resumes after the fault, or one denied access would end the run.
+        body.splice(body.len() - 1.., [0x9b06, 0x3302, 0x9306, 0x4770]);
+        load(&body, 0x2000_0900, &mut reference);
+        for (n, entry) in [(3, 0x2000_0901), (11, 0x2000_0801)] {
+            reference
+                .bus
+                .sram_mut()
+                .write32(0x2000_1000 + 4 * n, entry);
+        }
+        let attrs = regions.map(|(_, ap, srd, ..)| {
+            [0, 1, 2, 3, 5, 6, 7][ap] << 24 | u32::from(srd) << 8 | 15
+        });
+        for (i, (region, _, _, sub, hfnmi)) in regions.into_iter().enumerate() {
+            for (offset, value) in [(8, 0x2000_0000), (12, 0x0300_0025), (0, 5)] {
+                assert!(reference.write_ppb(i, MPU_CTRL + offset, value));
+            }
+            let base = 0x2001_0000 + i as u32 * 0x100;
+            let c = if i == 0 {
+                &mut reference.core0
+            } else {
+                &mut reference.core1
+            };
+            c.cpu.r[..7].copy_from_slice(&[
+                MPU_CTRL,
+                region,
+                base,
+                attrs[i],
+                5 | u32::from(hfnmi) << 1,
+                1,
+                base + sub * 32,
+            ]);
+        }
+        let mut batch = reference.fork().unwrap();
+        for tick in [first, second, end] {
+            while reference.current_tick < Tick(tick) && !reference.is_halted() {
+                reference.step_one();
+            }
+            batch.run_until(Tick(tick));
+            prop_assert!(
+                reference.save_state_with(StateCodec::Postcard).unwrap()
+                    == batch.save_state_with(StateCodec::Postcard).unwrap(),
+                "tick {}",
+                tick
+            );
+            if batch.is_halted() {
+                break;
+            }
+        }
+        prop_assert!(batch.batched_ticks() > 0);
+        prop_assert_eq!(batch.is_halted(), halt);
+        for (c, attr) in [(&batch.core0, attrs[0]), (&batch.core1, attrs[1])] {
+            prop_assert_eq!(c.cpu.control & 1, 1);
+            prop_assert_eq!(c.scs.read_mpu(MPU_CTRL + 12), Some(attr));
+            prop_assert!(c.cpu.r[7] > 0);
+            if !halt {
+                prop_assert!(c.cpu.r[7] > handler.iter().copied().sum::<u16>() as u32);
+            }
+        }
+    }
+}

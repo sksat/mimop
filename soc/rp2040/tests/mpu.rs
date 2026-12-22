@@ -564,3 +564,65 @@ fn halt_before_nmi_stacking_in_hardfault() {
     assert_eq!(s.core0.cpu.sp_main, SP - 32);
     assert_eq!(s.core0.scs.scb.pending(), 1 << 2);
 }
+
+#[test]
+fn restore_unprivileged_ppb_and_core1_mpu() {
+    for (core, mpu) in [(0, false), (1, false), (1, true)] {
+        let mut s = program(&[0x6808]);
+        if core == 1 {
+            s.core0.cpu.pc = PC + 16;
+            s.bus.sram_mut().load(PC + 16, &0xe7feu16.to_le_bytes());
+            s.launch_core1(PC | 1, SP - 256, PC - 256);
+        }
+        if mpu {
+            s.core1.cpu.r[1] = DATA;
+            s.write_ppb(1, CTRL + 8, DATA);
+            s.write_ppb(1, CTRL + 12, 15);
+            s.write_ppb(1, CTRL, 5);
+        } else {
+            assert!(s.write_register(core, 22, 1));
+            if core == 0 {
+                s.core0.cpu.r[1] = CTRL;
+            } else {
+                s.core1.cpu.r[1] = CTRL;
+            }
+        }
+        let mut restored = System::new();
+        restored.restore_state(&s.save_state().unwrap()).unwrap();
+        for mut x in [restored, s.fork().unwrap()] {
+            x.step_one();
+            let c = if core == 0 { &x.core0 } else { &x.core1 };
+            assert_eq!(c.cpu.ipsr, 3, "core {core}, MPU {mpu}");
+        }
+    }
+}
+
+#[test]
+fn restore_rejects_invalid_mpu() {
+    use essiun_core::state::{StateCodec, StateError};
+    let mut s = program(&[]);
+    let base = 0x2345_6700u32;
+    region(&mut s, 0, base, RW);
+    s.write_ppb(0, CTRL + 4, 7);
+    enable(&mut s, 5);
+    let bytes = s.save_state_with(StateCodec::Postcard).unwrap();
+    let marker = postcard::to_allocvec(&(5u32, 7u32, base, RW)).unwrap();
+    let mut offsets = bytes
+        .windows(marker.len())
+        .enumerate()
+        .filter(|(_, w)| *w == marker);
+    let start = offsets.next().unwrap().0;
+    assert!(offsets.next().is_none());
+    // Keep the encoded length fixed so only MPU validation can reject the bank.
+    for (rnr, attr) in [(8u32, RW), (7, RW | 1 << 6)] {
+        let mut corrupt = bytes.clone();
+        let replacement = postcard::to_allocvec(&(5u32, rnr, base, attr)).unwrap();
+        corrupt[start..start + marker.len()].copy_from_slice(&replacement);
+        let (body, crc) = corrupt.split_at_mut(bytes.len() - 4);
+        crc.copy_from_slice(&crc32fast::hash(body).to_le_bytes());
+        assert!(matches!(
+            System::new().restore_state(&corrupt),
+            Err(StateError::InvalidState(_))
+        ));
+    }
+}
