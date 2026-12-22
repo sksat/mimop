@@ -498,30 +498,28 @@ fn acc<P: MainlineProfile>(r: &Registers<P>, lo: u8, hi: u8) -> u64 {
     (u64::from(r.read_reg(hi)) << 32) | u64::from(r.read_reg(lo))
 }
 
+#[repr(u8)]
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub(super) enum UopClass {
+    // Keep both memory classes first for a single range check in the executor.
+    Memory,
+    Vfp,
+    CheckedSp,
+    Register,
+}
+
 impl Uop {
     #[inline(always)]
-    pub(super) fn is_vfp(&self) -> bool {
+    pub(super) fn class(&self) -> UopClass {
         use Uop::*;
-        matches!(
-            self,
-            Fp(..) | FpImm(..) | FpscrImm(..) | FpOffset(..) | FpMultiple(..)
-        )
-    }
-
-    // All VFP instructions carry MEM in the reference executor.
-    #[inline(always)]
-    pub(super) fn is_memory(&self) -> bool {
-        use Uop::*;
-        matches!(
-            self,
-            Offset(..)
-                | Immediate(..)
-                | Register(..)
-                | Literal(..)
-                | DualLiteral(..)
-                | Dual(..)
-                | Multiple(..)
-        ) || self.is_vfp()
+        match self {
+            Offset(..) | Immediate(..) | Register(..) | Literal(..) | DualLiteral(..)
+            | Dual(..) | Multiple(..) => UopClass::Memory,
+            // All VFP instructions carry MEM in the reference executor.
+            Fp(..) | FpImm(..) | FpscrImm(..) | FpOffset(..) | FpMultiple(..) => UopClass::Vfp,
+            SpImm(..) | SpReg(..) => UopClass::CheckedSp,
+            _ => UopClass::Register,
+        }
     }
 
     #[inline(always)]
@@ -585,11 +583,6 @@ impl Uop {
             _ => unreachable!("expected memory operation"),
         };
         execute_load_store_at(state, bus, ctx, op, rt, addr)
-    }
-
-    #[inline(always)]
-    pub(super) fn is_checked_sp(&self) -> bool {
-        matches!(self, Uop::SpImm(..) | Uop::SpReg(..))
     }
 
     #[inline(always)]

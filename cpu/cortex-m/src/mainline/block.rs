@@ -15,7 +15,7 @@ use super::execute::{
     execute_hot_body, execute_insn, execute_vfp_body, in_it_block, it_advance, next_it_state,
 };
 use super::state::CpuState;
-use super::uop::{self, Uop};
+use super::uop::{self, Uop, UopClass};
 use essiun_core::bus::BusAccessor;
 use std::{fmt, marker::PhantomData};
 
@@ -69,6 +69,7 @@ pub struct Block {
     // Only generic lowered blocks can join a chain with the same IT mode.
     chain_it: Option<bool>,
     saved: [u64; MAX_BLOCK_BYTES / 8],
+    classes: [UopClass; MAX_BLOCK_INSNS],
     uops: [Uop; MAX_BLOCK_INSNS],
     fallthrough: u32,
     target_slot: u16,
@@ -81,7 +82,7 @@ pub struct Block {
 const _: () = assert!(MAX_BLOCK_INSNS.is_power_of_two());
 const _: () = assert!(size_of::<Uop>() == 8);
 const _: () = assert!(size_of::<BlockInsn>() <= 16);
-const _: () = assert!(size_of::<Block>() <= 496);
+const _: () = assert!(size_of::<Block>() <= 512);
 
 fn eligible(flags: InsnFlags) -> bool {
     flags.has(InsnFlags::FAST | InsnFlags::FAST_VFP) && !flags.has(InsnFlags::IT | InsnFlags::EXIT)
@@ -323,6 +324,11 @@ fn padded_word(bytes: &[u8]) -> u64 {
 }
 
 impl Block {
+    fn set_uop(&mut self, index: usize, op: Uop) {
+        self.classes[index] = op.class();
+        self.uops[index] = op;
+    }
+
     const EMPTY: Self = Self {
         pc: 1,
         stamp: 0,
@@ -342,6 +348,7 @@ impl Block {
         fallthrough: 0,
         target_slot: SLOTS as u16,
         fallthrough_slot: SLOTS as u16,
+        classes: [UopClass::Register; MAX_BLOCK_INSNS],
         uops: [Uop::Nop; MAX_BLOCK_INSNS],
         saved: [0; MAX_BLOCK_BYTES / 8],
         entries: [BlockInsn {
@@ -454,34 +461,38 @@ impl Block {
         block.fallthrough_slot = BlockCache::<P>::chain_slot(block.fallthrough);
         if block.runnable() {
             let end = if block.self_loop() { 0 } else { uop::EXIT };
-            block.lowered = block.entries[..block.count as usize]
-                .iter()
-                .zip(&mut block.uops)
-                .enumerate()
-                .all(|(i, (entry, slot))| {
-                    // A jump past IT would enter the group with a different ITSTATE.
-                    if block.it_before[entry.target_index as usize] != 0 {
-                        return false;
-                    }
-                    let dest = if entry.target_index == 0 {
-                        end
-                    } else {
-                        entry.target_index
-                    };
-                    let addr = pc.wrapping_add(entry.offset.into());
-                    let Some(op) = uop::lower(
-                        &entry.insn,
-                        addr,
-                        entry.width,
-                        dest,
-                        block.it_before[i] != 0,
-                    ) else {
-                        return false;
-                    };
-                    *slot = op;
-                    true
-                });
+            block.lowered = (0..block.count as usize).all(|i| {
+                let entry = &block.entries[i];
+                // A jump past IT would enter the group with a different ITSTATE.
+                if block.it_before[entry.target_index as usize] != 0 {
+                    return false;
+                }
+                let dest = if entry.target_index == 0 {
+                    end
+                } else {
+                    entry.target_index
+                };
+                let addr = pc.wrapping_add(entry.offset.into());
+                let Some(op) = uop::lower(
+                    &entry.insn,
+                    addr,
+                    entry.width,
+                    dest,
+                    block.it_before[i] != 0,
+                ) else {
+                    return false;
+                };
+                block.set_uop(i, op);
+                true
+            });
         }
+        debug_assert!(
+            block
+                .uops
+                .iter()
+                .zip(&block.classes)
+                .all(|(op, class)| op.class() == *class)
+        );
         if block.lowered && block.self_loop() && !block.has_it() {
             block.fast_loop = FastLoop::classify(&block.uops[..block.count as usize]);
         }
@@ -1070,9 +1081,11 @@ fn execute_lowered<
                     continue;
                 }
             }
-            let op = &block.uops[index as usize & (MAX_BLOCK_INSNS - 1)];
-            if MIXED && op.is_memory() {
-                let vfp = op.is_vfp();
+            let slot = index as usize & (MAX_BLOCK_INSNS - 1);
+            let op = &block.uops[slot];
+            let class = block.classes[slot];
+            if MIXED && class <= UopClass::Vfp {
+                let vfp = class == UopClass::Vfp;
                 if vfp && !fused.fp_ready {
                     break 'blocks BlockStop::FpNotReady;
                 }
@@ -1112,7 +1125,7 @@ fn execute_lowered<
                     retired += 1;
                     break 'blocks BlockStop::CodeWritten;
                 }
-            } else if op.is_checked_sp() {
+            } else if class == UopClass::CheckedSp {
                 if let Err(error) = op.execute_checked_sp(state, bus, ctx) {
                     break 'blocks BlockStop::Fault(fused.fault(error));
                 }
@@ -1133,7 +1146,7 @@ fn execute_lowered<
                 break stop;
             }
             retired += 1;
-            if MIXED && block.uops[usize::from(limit)].is_memory() && bus.code_written() {
+            if MIXED && block.classes[usize::from(limit)] <= UopClass::Vfp && bus.code_written() {
                 if IT {
                     state.it_state = 0;
                 }
@@ -1473,8 +1486,8 @@ mod tests {
                 if k == 0x8000_0001 {
                     // ThumbExpandImm cannot encode this step. Use individual
                     // register uops as the oracle for the synthetic immediate.
-                    block.uops[0] = Uop::SubI(0, 0, true, k);
-                    reference.uops[0] = block.uops[0];
+                    block.set_uop(0, Uop::SubI(0, 0, true, k));
+                    reference.set_uop(0, block.uops[0]);
                     reference.fast_loop = None;
                     reference.refresh_chain_it();
                 } else {
