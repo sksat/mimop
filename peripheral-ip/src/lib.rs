@@ -10,6 +10,7 @@
 pub mod bus_wiring;
 pub mod dw_apb_i2c;
 pub mod dw_apb_ssi;
+pub mod ethernet;
 pub mod i2c_device;
 pub mod pl011;
 pub mod pl022;
