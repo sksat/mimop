@@ -324,6 +324,16 @@ ticks = 2000000
 ir = 1535557085
 firmware = "0532f0dc977dd546"
 
+[workloads."stm32f411/mpu_loop/run_until"]
+ticks = 2000000
+ir = 545231658
+firmware = "8f1f8191c91aaa68"
+
+[workloads."stm32f411/mpu_loop/step_one"]
+ticks = 500000
+ir = 222565412
+firmware = "8f1f8191c91aaa68"
+
 [workloads."stm32f411/spi_loop/run_until"]
 ticks = 2000000
 ir = 227508340
@@ -353,6 +363,16 @@ firmware = "fdc0d9b17dab36a0"
 ticks = 2000000
 ir = 17005399
 firmware = "ab5ece57be4dfb17"
+
+[workloads."stm32f446/mpu_loop/run_until"]
+ticks = 2000000
+ir = 545232283
+firmware = "8f1f8191c91aaa68"
+
+[workloads."stm32f446/mpu_loop/step_one"]
+ticks = 500000
+ir = 224065413
+firmware = "8f1f8191c91aaa68"
 
 [workloads."stm32g071/busy_loop/run_until"]
 ticks = 2000000
@@ -503,6 +523,16 @@ firmware = "7274bef594f45f7f"
 ticks = 2000000
 ir = 1940088
 firmware = "510f3602d5928f4a"
+
+[workloads."stm32l476/mpu_loop/run_until"]
+ticks = 2000000
+ir = 624949813
+firmware = "e32c15f2ff134e59"
+
+[workloads."stm32l476/mpu_loop/step_one"]
+ticks = 500000
+ir = 238254129
+firmware = "e32c15f2ff134e59"
 
 [workloads."stm32l476/stop2_wake/run_until"]
 ticks = 2000000

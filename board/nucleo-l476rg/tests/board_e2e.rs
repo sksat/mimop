@@ -163,3 +163,27 @@ fn st_link_mco_drives_hse() {
         assert_eq!(board.fork().unwrap().sys_clk_hz(), 8_000_000);
     }
 }
+
+#[test]
+fn mpu_loop() {
+    use essiun_core::state::SaveState;
+    let Some(elf) =
+        essiun_testkit::firmware::build_l476_asm(env!("CARGO_MANIFEST_DIR"), "mpu_loop")
+    else {
+        return;
+    };
+    let mut batch = Board::new();
+    let mut stepped = Board::new();
+    batch.load_elf(&elf).unwrap();
+    stepped.load_elf(&elf).unwrap();
+    batch.run_until(Tick(2000));
+    for _ in 0..2000 {
+        assert!(stepped.step_one());
+        assert_eq!(stepped.soc().cpu().exception_number, 0);
+    }
+    assert_eq!(batch.current_tick(), Tick(2000));
+    assert!(batch.save_state().unwrap() == stepped.save_state().unwrap());
+    assert_eq!(batch.soc_mut().cpu_read32(0xe000_ed94), Ok(5));
+    assert_eq!(batch.soc_mut().cpu_read32(0xe000_ed28), Ok(0));
+    assert_ne!(batch.soc_mut().cpu_read32(0x2000_0000).unwrap(), 0);
+}

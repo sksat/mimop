@@ -408,6 +408,14 @@ const SPECS: &[(&str, &str, &str, &str, Path)] = &[
     ),
     (
         "stm32f411",
+        "mpu_loop",
+        "run_until",
+        "m4_asm",
+        Path::Batched(90.0),
+    ),
+    ("stm32f411", "mpu_loop", "step_one", "m4_asm", Path::StepOne),
+    (
+        "stm32f411",
         "tim_dma_pwm",
         "run_until",
         "m4_asm",
@@ -435,6 +443,20 @@ const SPECS: &[(&str, &str, &str, &str, Path)] = &[
         Path::StepOne,
     ),
     (
+        "stm32f446",
+        "mpu_loop",
+        "run_until",
+        "f446_asm",
+        Path::Batched(90.0),
+    ),
+    (
+        "stm32f446",
+        "mpu_loop",
+        "step_one",
+        "f446_asm",
+        Path::StepOne,
+    ),
+    (
         "stm32l476",
         "busy_loop",
         "run_until",
@@ -444,6 +466,20 @@ const SPECS: &[(&str, &str, &str, &str, Path)] = &[
     (
         "stm32l476",
         "busy_loop",
+        "step_one",
+        "l476_asm",
+        Path::StepOne,
+    ),
+    (
+        "stm32l476",
+        "mpu_loop",
+        "run_until",
+        "l476_asm",
+        Path::Batched(90.0),
+    ),
+    (
+        "stm32l476",
+        "mpu_loop",
         "step_one",
         "l476_asm",
         Path::StepOne,
