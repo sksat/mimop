@@ -138,13 +138,22 @@ fn check_part(part: Part) {
         }
         if matches!(
             n,
-            "DMA1" | "DMA2" | "DMAMUX1" | "MDMA" | "BDMA" | "DMAMUX2" | "FMC" | "RNG" | "HASH"
+            "DMA1"
+                | "DMA2"
+                | "DMAMUX1"
+                | "MDMA"
+                | "BDMA"
+                | "DMAMUX2"
+                | "FMC"
+                | "RNG"
+                | "HASH"
+                | "CRYP"
         ) {
             assert_eq!(part.decode(a), None);
             w(&mut b, R + 0xd8, 3);
             w(&mut b, R + 0xe0, 1 << 21);
             w(&mut b, R + 0xd4, 4097);
-            w(&mut b, R + 0xdc, 96);
+            w(&mut b, R + 0xdc, 112);
             for irq in x.children().filter(|c| c.has_tag_name("interrupt")) {
                 let name = field(irq, "name").unwrap();
                 let i = number(irq, "value") as usize;
@@ -366,6 +375,19 @@ fn check_part(part: Part) {
                 r(&mut b, a + o)
             };
             assert_eq!(actual, expected, "{n}.{k}");
+            if n == "CRYP" {
+                let access = match o {
+                    0 => None,
+                    4 | 12 | 24 | 28 => Some("read-only"),
+                    32..=60 => Some("write-only"),
+                    _ => Some("read-write"),
+                };
+                assert_eq!(field(reg, "access"), access, "{k}");
+                if access == Some("write-only") {
+                    w(&mut b, a + o, u32::MAX);
+                    assert_eq!(r(&mut b, a + o), 0)
+                }
+            }
             if n == "HASH" {
                 let access = match o {
                     0 | 8 | 0x24 => None,
@@ -451,9 +473,9 @@ fn check_part(part: Part) {
     }
     assert_eq!(reset.take_unsupported(), None);
     assert!(RESET_VALUES.windows(2).all(|pair| pair[0].0 < pair[1].0));
-    let hash_registers = if part == Part::H753 { 72 } else { 0 };
+    let security_registers = if part == Part::H753 { 72 + 36 } else { 0 };
     assert_eq!(
-        count - hash_registers,
+        count - security_registers,
         47 + 647 + 104 + 28 + 24 + 3 + 1 + 42 + 20 + 12 + 209 + 1 + 6 * 14 + 4 * 11
     );
 }

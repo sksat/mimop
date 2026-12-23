@@ -9,6 +9,14 @@ pub struct DmaPortError;
 pub trait DmaPort {
     /// RM0383 restricts M2M to DMA2. RM0433 §15.3 permits both controllers.
     const DMA1_M2M: bool = false;
+    /// The endpoint supports FIFO packing of contiguous memory items.
+    fn supports_packing(&self, _controller: usize, _stream: usize) -> bool {
+        false
+    }
+    /// The endpoint can reserve a complete burst before its first item.
+    fn supports_burst(&self, _controller: usize, _stream: usize) -> bool {
+        false
+    }
     /// Whether a memory endpoint is reachable through this chip's bus matrix.
     fn memory_accessible(&mut self, _address: u32, _width: usize, _write: bool) -> bool {
         true
@@ -84,17 +92,18 @@ pub fn validate_start<P: DmaPort>(port: &mut P, controller: usize, stream: usize
         Some("unsupported: DMA reserved direction")
     } else if cr & bit::CR_PFCTRL != 0 {
         Some("unsupported: DMA PFCTRL")
-    } else if cr & bit::CR_PBURST != 0
+    } else if (cr & bit::CR_PBURST != 0
         // A memory burst only groups FIFO refills, which zero-latency items
         // cannot observe; embassy's waveform_up pairs Incr8 with timer requests.
-        || (cr & bit::CR_MBURST != 0 && port.timer_request(controller, stream).is_none())
+        || (cr & bit::CR_MBURST != 0 && port.timer_request(controller, stream).is_none()))
+        && !port.supports_burst(controller, stream)
     {
         Some("unsupported: DMA burst")
     } else if cr & bit::CR_PINCOS != 0 {
         Some("unsupported: DMA PINCOS")
     } else if s.memory_size().is_none()
         || s.peripheral_size().is_none()
-        || s.memory_size() != s.peripheral_size()
+        || (s.memory_size() != s.peripheral_size() && !port.supports_packing(controller, stream))
     {
         Some("unsupported: DMA FIFO packing")
     } else if s.direction() == 2 && controller == 0 && !P::DMA1_M2M {
@@ -355,7 +364,8 @@ impl Stream {
             self.peripheral_offset += self.peripheral_size().unwrap_or(1) as u32;
         }
         if self.cr & CR_MINC != 0 {
-            self.memory_offset += self.memory_size().unwrap_or(1) as u32;
+            // NDTR counts peripheral items even when the FIFO packs memory bytes.
+            self.memory_offset += self.peripheral_size().unwrap_or(1) as u32;
         }
         let half = self.programmed >= 2 && self.ndtr == self.programmed / 2;
         let complete = self.ndtr == 0;

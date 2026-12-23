@@ -686,13 +686,13 @@ impl Rcc {
     }
 }
 impl Rcc {
-    pub(crate) fn hash_reset(&self) -> bool {
-        self.reg(AHB2RSTR) & 32 != 0
+    pub(crate) fn security_reset(&self, bit: u32) -> bool {
+        self.reg(AHB2RSTR) & bit != 0
     }
-    pub(crate) fn hash_div(&self, sleep: bool) -> u64 {
-        if self.reg(AHB2ENR) & 32 == 0
-            || self.hash_reset()
-            || sleep && self.reg(AHB2LPENR) & 32 == 0
+    pub(crate) fn security_div(&self, bit: u32, sleep: bool) -> u64 {
+        if self.reg(AHB2ENR) & bit == 0
+            || self.security_reset(bit)
+            || sleep && self.reg(AHB2LPENR) & bit == 0
         {
             0
         } else {

@@ -144,7 +144,7 @@ impl<G: NvicGeometry> Nvic<G> {
     pub fn valid_geometry(&self) -> bool {
         (0..G::Words::LEN).all(|i| {
             (self.enabled[i] | self.pending[i] | self.active[i]) & !self.mask(i) == 0
-                && self.line[i] & !G::IMPLEMENTED[i] == 0
+                && self.line[i] & !self.mask(i) == 0
         }) && self
             .priority
             .as_ref()
@@ -152,9 +152,13 @@ impl<G: NvicGeometry> Nvic<G> {
             .enumerate()
             .all(|(irq, &p)| p == 0 || (p & !Self::PRIORITY_MASK == 0 && self.bit(irq).is_some()))
     }
-    fn line_bit(irq: usize) -> Option<(usize, u32)> {
-        (irq < G::IRQ_COUNT && G::IMPLEMENTED[irq / 32] & (1 << (irq % 32)) != 0)
-            .then_some((irq / 32, 1 << (irq % 32)))
+    #[inline]
+    fn line_bit(&self, irq: usize) -> Option<(usize, u32)> {
+        let bit = (irq / 32, 1 << (irq % 32));
+        if irq < G::IRQ_COUNT && G::IMPLEMENTED[bit.0] & bit.1 != 0 {
+            return Some(bit);
+        }
+        (G::OPTIONAL_IRQ == Some(irq) && self.optional).then_some(bit)
     }
     fn bit(&self, irq: usize) -> Option<(usize, u32)> {
         (irq < G::IRQ_COUNT && self.mask(irq / 32) & (1 << (irq % 32)) != 0)
@@ -200,7 +204,7 @@ impl<G: NvicGeometry> Nvic<G> {
     }
     /// Sample a peripheral line and pend it when asserted outside its handler (DDI 0403E B1.5.5).
     pub fn set_line(&mut self, irq: usize, level: bool) {
-        if let Some((i, b)) = Self::line_bit(irq) {
+        if let Some((i, b)) = self.line_bit(irq) {
             if level {
                 self.line[i] |= b;
                 if self.active[i] & b == 0 {
@@ -220,7 +224,8 @@ impl<G: NvicGeometry> Nvic<G> {
     }
     /// Report whether a held peripheral line requires re-pending on return (DDI 0403E B1.5.8).
     pub fn line_level(&self, irq: usize) -> bool {
-        Self::line_bit(irq).is_some_and(|(i, b)| self.line[i] & b != 0)
+        self.line_bit(irq)
+            .is_some_and(|(i, b)| self.line[i] & b != 0)
     }
     /// Return the highest-priority enabled pending IRQ for ICSR.VECTPENDING (DDI 0403E B3.2.4).
     pub fn highest_pending_enabled(&self) -> Option<(usize, u8)> {

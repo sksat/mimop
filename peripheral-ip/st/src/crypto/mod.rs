@@ -152,3 +152,27 @@ mod tests {
         }
     }
 }
+
+pub(crate) mod aes;
+pub(crate) mod des;
+pub(crate) mod ghash;
+// All HCLK prescalers divide 512. Fractional cycles survive clock changes and Stop.
+pub(crate) const UNIT: u64 = 512;
+pub(crate) fn swap(dt: u32, v: u32) -> u32 {
+    match dt & 3 {
+        0 => v,
+        1 => v.rotate_left(16),
+        2 => v.swap_bytes(),
+        _ => v.reverse_bits(),
+    }
+}
+
+pub(crate) fn remaining(work: u64, start: u64, now: u64, div: u64) -> u64 {
+    work.saturating_sub(
+        now.saturating_sub(start)
+            .saturating_mul(UNIT.checked_div(div).unwrap_or(0)),
+    )
+}
+pub(crate) fn deadline(work: u64, start: u64, div: u64) -> Option<u64> {
+    (work != 0 && div != 0).then(|| start.saturating_add(work.saturating_mul(div).div_ceil(UNIT)))
+}

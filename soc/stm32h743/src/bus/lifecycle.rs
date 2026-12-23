@@ -35,7 +35,7 @@ impl Stm32h743Bus {
         self.mux = Default::default();
         self.fmc = Default::default();
         self.rng = Default::default();
-        if let Some(h) = &mut self.hash {
+        if let Some(h) = &mut self.security {
             **h = Default::default()
         }
         self.exti = Exti::default();
@@ -132,11 +132,10 @@ impl Stm32h743Bus {
 
     pub(crate) fn validate(&self, tick: Tick) -> Result<(), StateError> {
         self.validate_links()?;
-        if self
-            .hash
-            .as_ref()
-            .is_some_and(|h| !h.valid(tick.0, self.hash_div()))
-            || self.now != tick
+        if self.security.as_ref().is_some_and(|h| {
+            !h.hash.valid(tick.0, self.security_div(HASH))
+                || !h.cryp.valid(tick.0, self.security_div(CRYP))
+        }) || self.now != tick
             || !self.eth.valid(tick)
             || !self.axi.valid()
             || self.pmcr & !crate::syscfg::PMCR_MASK != 0

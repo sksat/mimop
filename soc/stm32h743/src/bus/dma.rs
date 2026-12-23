@@ -138,12 +138,8 @@ impl Stm32h743Bus {
     }
     fn route(&self, c: usize, s: usize, dir: u32) -> Option<(u32, bool)> {
         let request = self.mux.selected_request(8 * c + s)?;
-        // ES0392 §2.2.28: ideal AHB transfers, no input corruption.
-        if request == 78 && dir == 1 && self.hash.is_some() {
-            return Some((
-                HASH_BASE + 4,
-                self.hash_div() != 0 && self.hash.as_ref()?.request(),
-            ));
+        if matches!(request, 76..=78) {
+            return self.security_request(request, dir, &self.dma[c].streams[s]);
         }
         self.serial_request(
             request,
@@ -205,6 +201,32 @@ impl Stm32h743Bus {
         self.dma_servicing = false;
     }
 
+    fn unaligned_cryp_dma(&mut self, src: u32, dst: u32, size: usize) -> Result<(), DmaPortError> {
+        // Embassy uses byte buffers with word-sized CRYP transfers. Memory
+        // reachability for all four bytes was checked before consuming DOUT.
+        if size == 4 && src == CRYP_BASE + 12 && !dst.is_multiple_of(4) {
+            let word = self
+                .read(src, AccessWidth::Word)
+                .map_err(|_| DmaPortError)?;
+            for (i, b) in word.to_le_bytes().into_iter().enumerate() {
+                self.write(dst + i as u32, AccessWidth::Byte, b.into())
+                    .map_err(|_| DmaPortError)?
+            }
+            return Ok(());
+        }
+        if size == 4 && dst == CRYP_BASE + 8 && !src.is_multiple_of(4) {
+            let mut bytes = [0; 4];
+            for (i, b) in bytes.iter_mut().enumerate() {
+                *b = self
+                    .read(src + i as u32, AccessWidth::Byte)
+                    .map_err(|_| DmaPortError)? as u8
+            }
+            return self
+                .write(dst, AccessWidth::Word, u32::from_le_bytes(bytes))
+                .map_err(|_| DmaPortError);
+        }
+        Err(DmaPortError)
+    }
     pub(super) fn valid_dma(&self) -> bool {
         self.mux.valid_saved_state()
             && self.dma.iter().enumerate().all(|(c, d)| {
@@ -228,6 +250,25 @@ impl Stm32h743Bus {
 
 impl DmaPort for Stm32h743Bus {
     const DMA1_M2M: bool = true;
+    fn supports_packing(&self, c: usize, s: usize) -> bool {
+        let stream = &self.dma[c].streams[s];
+        self.security.is_some()
+            && matches!(self.mux.selected_request(8 * c + s), Some(76 | 77))
+            && stream.direction() < 2
+            && stream.cr & bit::CR_MINC != 0
+            && stream.peripheral_size() == Some(4)
+            && stream.memory_size() == Some(1)
+    }
+    fn supports_burst(&self, c: usize, s: usize) -> bool {
+        let stream = &self.dma[c].streams[s];
+        self.security.is_some()
+            && matches!(self.mux.selected_request(8 * c + s), Some(76 | 77))
+            && stream.cr & bit::CR_PBURST <= 1 << 21
+            && stream.cr & bit::CR_MBURST <= 1 << 23
+            && stream.ndtr.is_multiple_of(4)
+            && stream.direction() < 2
+            && stream.peripheral_size() == Some(4)
+    }
     fn timer_request(&self, c: usize, s: usize) -> Option<bool> {
         let (id, mask) = timer(self.mux.selected_request(c * 8 + s)?)?;
         Some(self.timer_requests.is_requested(id as usize, mask))
@@ -283,8 +324,11 @@ impl DmaPort for Stm32h743Bus {
 
         // Timer requests can put memory on either side of the transfer.
         let tcm = |a| matches!(m::window(a, size as u32), Some((1 | 2, _)));
-        if tcm(src) || tcm(dst) || !dst.is_multiple_of(size as u32) {
+        if tcm(src) || tcm(dst) {
             return Err(DmaPortError);
+        }
+        if !(src | dst).is_multiple_of(size as u32) {
+            return self.unaligned_cryp_dma(src, dst, size);
         }
         self.read(src, width)
             .and_then(|value| self.write(dst, width, value))
@@ -298,13 +342,13 @@ impl DmaPort for Stm32h743Bus {
         if stream.par == HASH_BASE + 4
             && stream.direction() == 1
             && self.mux.selected_request(c * 8 + s) == Some(78)
-            && let Some(h) = &mut self.hash
+            && let Some(sec) = &mut self.security
         {
-            if let Err(reason) = h.dma_complete_at(self.now.0) {
+            if let Err(reason) = sec.hash.dma_complete_at(self.now.0) {
                 self.attention
                     .set_unsupported_if_absent(|| format!("unsupported: {reason}"))
             }
-            self.hash_changed()
+            self.security_changed()
         }
     }
 }

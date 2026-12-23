@@ -6,6 +6,7 @@
 //! `dma_cselr` and `dmamux` model request selection independently of both.
 //! SoC crates own instance identities and capability tables, base addresses, RCC identities,
 //! IRQ/DMA request wiring, clocks, and bus decode.
+pub mod cryp;
 mod crypto;
 pub mod dma;
 pub mod dma_channel;

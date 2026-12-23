@@ -13,7 +13,9 @@ mod lifecycle;
 mod power;
 use crate::sleep::PowerState;
 mod mainline;
+mod security;
 mod signature;
+use security::*;
 mod spi_i2c;
 mod timers;
 use crate::{
@@ -62,7 +64,7 @@ enum Target {
     Mux2,
     Fmc,
     Rng,
-    Hash,
+    Security(u32),
     Rcc,
     Pwr,
     Flash,
@@ -101,7 +103,7 @@ impl<T> std::ops::DerefMut for CacheAligned<T> {
 #[derive(serde::Serialize, serde::Deserialize, Debug, Clone)]
 pub struct Stm32h743Bus {
     // The Option tag preserves the schema 11 part discriminator (H743=0, H753=1).
-    hash: Option<Box<essiun_st_ip::hash::Hash>>,
+    security: Option<Box<Security>>,
     #[serde(with = "memory_state")]
     memory: CacheAligned<[Box<[u8]>; m::WINDOWS.len()]>,
     pub(crate) dma: [Dma; 2],
@@ -206,7 +208,7 @@ impl Stm32h743Bus {
         Self::with_part(crate::Part::H743, hse_hz, bypass)
     }
     pub fn part(&self) -> crate::Part {
-        if self.hash.is_some() {
+        if self.security.is_some() {
             crate::Part::H753
         } else {
             crate::Part::H743
@@ -226,7 +228,7 @@ impl Stm32h743Bus {
             servicing_bdma: false,
             mux: Default::default(),
             fmc: Default::default(),
-            hash: (part == crate::Part::H753).then(Box::default),
+            security: (part == crate::Part::H753).then(Box::default),
             rng: Default::default(),
             rcc,
             pwr: Pwr::default(),
@@ -472,7 +474,7 @@ impl Stm32h743Bus {
     pub fn irq_line(&self, irq: usize) -> bool {
         self.exti.irq(irq)
             || self.tim_irq(irq)
-            || (irq == 80 && self.hash_line())
+            || (matches!(irq, 79 | 80) && self.security_line(irq))
             || (irq == 61 && self.eth_line())
             || (irq == 122 && self.mdma_line())
             || ((129..=136).contains(&irq) && self.bdma_line(irq - 129))
@@ -559,14 +561,7 @@ impl Stm32h743Bus {
             Target::Mux2 if self.rcc.bdma_enabled() => self.mux2.read(offset),
             Target::Mux if self.rcc.mux_enabled(offset) => self.mux.read(offset),
             Target::Fmc if self.rcc.fmc_enabled() => self.fmc.read(offset).unwrap(),
-            Target::Hash if self.hash_div() != 0 => {
-                let v = self.hash.as_mut().unwrap().read(offset);
-                if matches!(offset,12..=28|784..=812) {
-                    self.hash_changed();
-                    self.service_dma()
-                }
-                v
-            }
+            Target::Security(bit) if self.security_div(bit) != 0 => self.read_security(bit, offset),
             Target::Rng if self.rcc.rng_enabled() => self.rng.read(offset),
             Target::Rcc => self.rcc.read(offset).unwrap(),
             Target::Pwr => {
@@ -667,17 +662,8 @@ impl Stm32h743Bus {
                 }
             }
             Target::Fmc if self.rcc.fmc_enabled() => self.fmc.write(offset, shifted, lanes),
-            Target::Hash if self.hash_div() != 0 => {
-                let result = self
-                    .hash
-                    .as_mut()
-                    .unwrap()
-                    .write_at(offset, shifted, self.now.0);
-                self.hash_changed();
-                if result.is_ok() {
-                    self.service_dma()
-                }
-                result
+            Target::Security(bit) if self.security_div(bit) != 0 => {
+                self.write_security(bit, offset, shifted)
             }
             Target::Rng if self.rcc.rng_enabled() => self.rng.write(offset, shifted, lanes),
             Target::Rcc => self
@@ -830,7 +816,7 @@ impl Stm32h743Bus {
         }
         self.lines_dirty = true;
         self.refresh_eth();
-        self.refresh_hash();
+        self.refresh_security();
         self.bind_links();
         // RCC can change peripheral outputs, but only GPIO reset changes the mux.
         if mux_reset {
@@ -981,49 +967,4 @@ fn gated_eth_does_not_need_repeated_irq_samples() {
     bus.take_eth_line_change();
     bus.sync(Tick(10));
     assert!(!bus.take_eth_line_change());
-}
-const HASH_BASE: u32 = 0x4802_1400;
-impl Stm32h743Bus {
-    fn hash_div(&self) -> u64 {
-        match self.power {
-            PowerState::Run => self.rcc.hash_div(false),
-            PowerState::Sleep => self.rcc.hash_div(true),
-            _ => 0,
-        }
-    }
-    pub(crate) fn clocks_change_in_sleep(&self) -> bool {
-        self.rcc.eth_changes_in_sleep()
-            || self.hash.is_some() && self.rcc.hash_div(false) != self.rcc.hash_div(true)
-    }
-    fn hash_line(&self) -> bool {
-        self.hash
-            .as_ref()
-            .is_some_and(|h| h.irq() && self.hash_div() != 0)
-    }
-    pub(crate) fn refresh_hash(&mut self) {
-        if self.hash.is_none() {
-            return;
-        }
-        let div = self.hash_div();
-        let h = self.hash.as_mut().unwrap();
-        if self.rcc.hash_reset() {
-            **h = Default::default()
-        }
-        h.clock(self.now.0, div);
-        self.hash_changed()
-    }
-    // Reuse the cached peripheral minimum so H743 never polls an absent engine.
-    fn hash_changed(&mut self) {
-        if let Some(h) = &self.hash {
-            let due = h.deadline().map(Tick);
-            if due != self.links.hash_due {
-                self.links.hash_due = due;
-                self.links.refresh_deadline();
-                self.deadline.set(None)
-            }
-            self.links.hash_dirty = true;
-            self.lines_dirty = true;
-            self.links_dirty = true;
-        }
-    }
 }

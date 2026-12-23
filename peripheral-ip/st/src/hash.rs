@@ -3,18 +3,12 @@ use crate::crypto;
 use serde::{Deserialize, Serialize};
 #[cfg(test)]
 mod tests;
-// All HCLK prescalers divide 512. Fractional cycles survive clock changes and Stop.
-const UNIT: u64 = 512;
+use crypto::UNIT;
 pub fn implemented(offset: u32) -> bool {
     offset.is_multiple_of(4) && matches!(offset, 0..=0x24 | 0xf8..=0x1cc | 0x310..=0x32c)
 }
 fn swap(cr: u32, v: u32) -> u32 {
-    match cr >> 4 & 3 {
-        0 => v,
-        1 => v.rotate_left(16),
-        2 => v.swap_bytes(),
-        _ => v.reverse_bits(),
-    }
+    crypto::swap(cr >> 4, v)
 }
 const MODE: u32 = 64;
 const LONG: u32 = 1 << 16;
@@ -84,9 +78,7 @@ impl Hash {
         if self.algo() == 0 { 66 } else { 50 }
     }
     fn remaining(&self, now: u64) -> u64 {
-        let rate = UNIT.checked_div(self.divider).unwrap_or(0);
-        self.work_left
-            .saturating_sub(now.saturating_sub(self.start).saturating_mul(rate))
+        crypto::remaining(self.work_left, self.start, now, self.divider)
     }
     pub fn clock(&mut self, now: u64, div: u64) {
         if div != self.divider {
@@ -96,10 +88,7 @@ impl Hash {
         }
     }
     pub fn deadline(&self) -> Option<u64> {
-        (self.work_left != 0 && self.divider != 0).then(|| {
-            self.start
-                .saturating_add((self.work_left * self.divider).div_ceil(UNIT))
-        })
+        crypto::deadline(self.work_left, self.start, self.divider)
     }
     pub fn irq(&self) -> bool {
         self.flags & self.imr != 0

@@ -16,9 +16,9 @@ pub(super) struct Links {
     #[serde(skip)]
     deadline: Option<Tick>,
     #[serde(skip)]
-    pub(super) hash_due: Option<Tick>,
+    pub(super) security_due: Option<Tick>,
     #[serde(skip)]
-    pub(super) hash_dirty: bool,
+    pub(super) security_dirty: bool,
     #[serde(skip)]
     pub(super) has_routes: bool,
     #[serde(skip)]
@@ -32,8 +32,8 @@ impl Links {
             spi: SpiId::ALL.map(Spi::new),
             i2c: Default::default(),
             deadline: None,
-            hash_due: None,
-            hash_dirty: false,
+            security_due: None,
+            security_dirty: false,
             has_routes: false,
             cs: Default::default(),
             spi_ports: Default::default(),
@@ -46,7 +46,11 @@ impl Links {
         self.rebuild_port_caches();
     }
     pub(super) fn refresh_deadline(&mut self) {
-        self.deadline = self.earliest_phase().into_iter().chain(self.hash_due).min();
+        self.deadline = self
+            .earliest_phase()
+            .into_iter()
+            .chain(self.security_due)
+            .min();
     }
     fn earliest_phase(&self) -> Option<Tick> {
         self.spi
@@ -66,7 +70,7 @@ impl Links {
 }
 impl Stm32h743Bus {
     pub(crate) fn rebuild_links(&mut self) {
-        self.hash_changed();
+        self.security_changed();
         self.links.rebuild_port_caches();
         self.refresh_links();
         self.links.refresh_deadline();
@@ -269,9 +273,9 @@ impl Stm32h743Bus {
             return;
         }
         let now = self.now;
-        if self.links.hash_due.is_some_and(|t| t <= now) {
-            self.hash.as_mut().unwrap().finish();
-            self.hash_changed()
+        if self.links.security_due.is_some_and(|t| t <= now) {
+            self.finish_security(now);
+            self.security_changed()
         }
         let mut sample_nss = false;
         for i in 0..self.links.spi.len() {
@@ -327,8 +331,9 @@ impl Stm32h743Bus {
             return;
         }
 
-        if std::mem::take(&mut self.links.hash_dirty) {
-            nvic.set_line(80, self.hash_line())
+        if std::mem::take(&mut self.links.security_dirty) {
+            nvic.set_line(79, self.security_line(79));
+            nvic.set_line(80, self.security_line(80))
         }
         for id in SpiId::ALL {
             nvic.set_line(

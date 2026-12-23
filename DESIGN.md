@@ -1682,7 +1682,13 @@ L476 を `essiun-icount` に link すると、F411 / F446 の busy_loop が `run
 
 Table 303 の計算時間は SHA-1 が 66 HCLK、他は 50 HCLK。最終段の所要時間には幅があるため、パディング、長い鍵のハッシュ、ipad と opad を含む実際の圧縮回数で近似する。BUSY 中の DIN 書き込みと HR 読み出しによる AHB 待ちは仮想時間を進めずに処理を完了させる。HPRE 変更時は残り時間を換算し、Stop と HASHLPEN が無効な CSleep では計算を休止する。
 
-§36.4.8 の退避・復帰には独自の CSR 表現を使う。CSR0 は §36.6 のリセット値 2 (SVD は 0)、CSR1 は入力語数・DMA 入力・処理段階、CSR2–3 は処理済みブロック数、CSR4 は DIN、CSR5 は INIT 時の設定、CSR6–13 は中間値、CSR22–37 は FIFO、CSR38–45 は HMAC の内側のダイジェストを保持する。残りは 0 とし、表現できない値の復帰は理由を付けて停止する。実機との CSR の互換性は保証しない。保存形式は schema 11 の機種タグを HASH の有無に対応させ、H743 のバイト列を維持する。
+§36.4.8 の退避・復帰には独自の CSR 表現を使う。CSR0 は §36.6 のリセット値 2 (SVD は 0)、CSR1 は入力語数・DMA 入力・処理段階、CSR2–3 は処理済みブロック数、CSR4 は DIN、CSR5 は INIT 時の設定、CSR6–13 は中間値、CSR22–37 は FIFO、CSR38–45 は HMAC の内側のダイジェストを保持する。残りは 0 とし、表現できない値の復帰は理由を付けて停止する。実機との CSR の互換性は保証しない。保存形式は schema 11 の機種タグを HASH と CRYP の有無に対応させ、H743 のバイト列を維持する。
+
+**STM32H753 の CRYP** (RM0433 §35) は 0x4802_1000 に置き、32 bit 幅でアクセスする。DES / TDES の ECB・CBC、AES の ECB・CBC・CTR・鍵準備・GCM / GMAC・CCM に対応する。入出力 FIFO は各 8 語、DMAMUX1 要求は入力 76、出力 77、割り込みは IRQ 79。HASH と期限をまとめ、HPRE 変更と低消費電力時の休止も同様に扱う。所要時間は Tables 298–299 に従う。鍵準備はデータ処理と区別している Table 298 の 12 / 14 / 16 HCLK を採用した (§35.4.7 本文は 14 / 16 / 18)。AES の ECB・CBC 復号では鍵レジスタを鍵展開の末尾 Nk 語として逆算する。
+
+退避用の CSGCMCCM0–3 は GHASH または CBC-MAC、4–7 はカウンタ、CSGCM0–3 は H、4–7 は E(K, J0) を保持する。GCM は J0+1 で初期化し、IV1RR は次のペイロード用カウンタより 1 先を示す (§35.4.8、STM32H7 HAL の `CRYP_Workaround`)。CCM は CTR1 で始める。B0 は HAL の rev B 以降の手順に合わせ、並べ替えずに取り込む。CRYPEN が 0 の間、入力 FIFO は処理されない。embassy-stm32 0.6.0 の `cryp_v3` は CCM の B0 を byte 順で書き、CRYPEN を立てる前に FIFO が空になるのを待つ。§35.4.15 の手順 f と異なり、本モデルではこの待ちが終わらない。
+
+rev V では HAL の rev B 以降の処理と `cryp_v3` に合わせ、RM0433 Rev 9 に記載のない CR.NPBLB (CMSIS 定義) で認証対象の末尾を 0 にする。最終段の長さと CTR0 は DATATYPE による並べ替えを行わず、出力タグには適用する。§35.4.8 の CTR を使う回避策のうち、GCM の最終段に追加する暗号文の語順は rev V で確認できない。DATATYPE が 0 の場合だけ 2 ブロックを受け付け、それ以外は 2 ブロック目で理由を付けて停止する。
 
 **メモリ配置と起動** (DS12110、RM0433 §§2.3、2.6): UM2407 Rev 6 Table 22 p.44 注 1 の既定配線 (BOOT0 = 0) で、RM0433 Rev 9 §2.6 Table 9 p.138 の BOOT_ADD0 が選ぶ起動 vector の取得先は 0x0800_0000 である。0 番地は読み書きできる ITCM で、flash の alias はない。SRAM、周辺とも bit-band はない。ELF の各 segment は次のいずれか 1 窓に収める。flash はロード後は読み出し専用で、RAM の segment のファイルに無い末尾は 0 で埋める。
 

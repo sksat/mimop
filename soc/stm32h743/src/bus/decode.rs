@@ -24,6 +24,7 @@ pub(super) enum Block {
     Fmc,
     Rng,
     Hash,
+    Cryp,
     Dbg,
     Axi,
     Signature,
@@ -42,6 +43,7 @@ impl Block {
             m::FLASH_INTERFACE_BASE => Flash,
             m::FMC_BASE => Fmc,
             HASH_BASE => Hash,
+            CRYP_BASE => Cryp,
             m::RNG_BASE => Rng,
             m::DBGMCU_BASE => Dbg,
             0x5100_0000..=0x510f_ffff => Axi,
@@ -137,10 +139,19 @@ impl Stm32h743Bus {
                 Target::Mux
             }
             Block::Fmc if self.fmc.read(offset).is_some() => Target::Fmc,
-            Block::Hash
-                if self.hash.is_some() && len == 4 && essiun_st_ip::hash::implemented(offset) =>
+            Block::Cryp
+                if self.security.is_some()
+                    && len == 4
+                    && essiun_st_ip::cryp::implemented(offset) =>
             {
-                Target::Hash
+                Target::Security(CRYP)
+            }
+            Block::Hash
+                if self.security.is_some()
+                    && len == 4
+                    && essiun_st_ip::hash::implemented(offset) =>
+            {
+                Target::Security(HASH)
             }
             Block::Rng if offset <= 8 => Target::Rng,
             Block::Rcc if self.rcc.read(offset).is_some() => Target::Rcc,
