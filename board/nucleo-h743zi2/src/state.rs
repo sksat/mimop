@@ -1,16 +1,15 @@
-use crate::NucleoH743zi2System;
 use crate::PinWiring;
+use crate::{Mb1364, Model};
 use essiun_core::{
     board_io::GpioDrive,
     state::{SaveState, StateCodec, StateError, decode_state, encode_state_with},
 };
 use essiun_stm32h743::{state::Stm32h743State, system::Stm32h743System};
 
-const BOARD_ID: &str = "nucleo-h743zi2";
-const SCHEMA_VERSION: u32 = 10;
+const SCHEMA_VERSION: u32 = 11;
 
 #[derive(serde::Serialize, serde::Deserialize)]
-struct NucleoH743zi2State {
+struct Mb1364State {
     devices: Vec<(crate::BusDeviceSpec, u8)>,
     soc: Stm32h743State,
     host_drive_mask: u64,
@@ -19,16 +18,16 @@ struct NucleoH743zi2State {
     next_rx_start: u64,
 }
 
-impl SaveState for NucleoH743zi2System {
+impl<M: Model> SaveState for Mb1364<M> {
     fn save_state_with(&self, codec: StateCodec) -> Result<Vec<u8>, StateError> {
         encode_state_with(
             essiun_core::state::StateMeta {
-                id: BOARD_ID,
-                variant: &[],
+                id: M::BOARD_ID,
+                variant: &essiun_core::state::variant_bytes(&M::PART)?,
                 schema_version: SCHEMA_VERSION,
                 firmware_fingerprint: self.firmware_fingerprint,
             },
-            &NucleoH743zi2State {
+            &Mb1364State {
                 devices: self.devices.clone(),
                 soc: self.system.to_state()?,
                 host_drive_mask: self.host_drive.drive,
@@ -40,8 +39,15 @@ impl SaveState for NucleoH743zi2System {
         )
     }
     fn restore_state(&mut self, bytes: &[u8]) -> Result<(), StateError> {
-        let (header, state): (_, NucleoH743zi2State) =
-            decode_state(bytes, BOARD_ID, SCHEMA_VERSION)?;
+        let (header, state): (_, Mb1364State) = decode_state(bytes, M::BOARD_ID, SCHEMA_VERSION)?;
+        if state.soc.part() != M::PART
+            || header.variant != essiun_core::state::variant_bytes(&M::PART)?
+        {
+            return Err(StateError::InvalidState(format!(
+                "STM32 part mismatch for {}",
+                M::BOARD_ID
+            )));
+        }
         if !matches!(state.soc.hse_hz(), None | Some(crate::HSE_HZ)) {
             return Err(StateError::InvalidState("Nucleo HSE frequency".into()));
         }
@@ -50,6 +56,7 @@ impl SaveState for NucleoH743zi2System {
             return Err(StateError::InvalidState("Nucleo RMII wiring".into()));
         }
         let restored = Self {
+            model: std::marker::PhantomData,
             devices: state.devices,
             system,
             host_drive: GpioDrive {
@@ -68,7 +75,7 @@ impl SaveState for NucleoH743zi2System {
     }
 }
 
-impl NucleoH743zi2System {
+impl<M: Model> Mb1364<M> {
     pub fn fork(&self) -> Result<Self, StateError> {
         let mut copy = Self::new();
         copy.restore_state(&self.save_state()?)?;

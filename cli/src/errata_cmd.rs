@@ -34,6 +34,7 @@ fn board_name(board: Board) -> &'static str {
         Board::NucleoF411re => "Nucleo-F411RE",
         Board::NucleoF446re => "Nucleo-F446RE",
         Board::NucleoH743zi2 => "Nucleo-H743ZI2",
+        Board::NucleoH753zi => "Nucleo-H753ZI",
         Board::NucleoG071rb => "Nucleo-G071RB",
         Board::NucleoL476rg => "Nucleo-L476RG",
         Board::BluePill => "Blue Pill",
@@ -49,6 +50,7 @@ pub fn table(board: Board) -> Option<&'static [ErratumInfo]> {
         | Board::NucleoF411re
         | Board::NucleoF446re
         | Board::NucleoH743zi2
+        | Board::NucleoH753zi
         | Board::NucleoG071rb
         | Board::NucleoL476rg
         | Board::BluePill => None,
@@ -78,6 +80,7 @@ pub fn resolve(
         | Board::NucleoF411re
         | Board::NucleoF446re
         | Board::NucleoH743zi2
+        | Board::NucleoH753zi
         | Board::NucleoG071rb
         | Board::NucleoL476rg
         | Board::BluePill => {

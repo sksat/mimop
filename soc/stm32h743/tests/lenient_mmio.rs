@@ -185,3 +185,29 @@ fn lenient_batch_pending_host_request() {
     );
     assert!(batched.save_state().unwrap() == stepped.save_state().unwrap());
 }
+
+#[test]
+fn h753_crypto_access_diagnostics_and_restore() {
+    use essiun_core::{board::MmioPolicy, state::SaveState};
+    use essiun_stm32h743::{Part, system::Stm32h743System};
+    for (address, name, reset) in [
+        (0x48021004, "CRYP", 3),
+        (0x48021018, "CRYP", 1),
+        (0x48021424, "HASH", 1),
+    ] {
+        let mut strict = program_on(Stm32h743System::with_part(Part::H753, None), &[0x680a]);
+        strict.cpu_mut().r[1] = address;
+        let mut lenient = strict.fork().unwrap();
+        assert!(!strict.step_one());
+        assert!(strict.halt_reason().unwrap().contains(name));
+        lenient.set_mmio_policy(MmioPolicy::Lenient);
+        assert!(lenient.step_one());
+        assert_eq!(lenient.cpu().r[2], reset);
+        assert!(lenient.lenient_mmio_warnings()[0].contains(name));
+        lenient.cpu_write32(address, 42).unwrap();
+        strict
+            .restore_state(&lenient.save_state().unwrap())
+            .unwrap();
+        assert_eq!(strict.cpu_read32(address), Ok(42));
+    }
+}

@@ -6,25 +6,25 @@ fn default_header_and_payload_hash() {
     let bytes = NucleoH743zi2System::new().save_state().unwrap();
     let header = peek_state_header(&bytes).unwrap();
     assert_eq!(header.id, "nucleo-h743zi2");
-    assert_eq!(header.schema_version, 10);
+    assert_eq!(header.schema_version, 11);
     let hash = firmware_fingerprint(&state_payload_bytes(&bytes).unwrap())
         .iter()
         .map(|byte| format!("{byte:02x}"))
         .collect::<String>();
     assert_eq!(
-        hash, "8445ddb457728d5b065ae96be78aaca58dcaa799a3bee3fd0c2dbf08bedd1106",
+        hash, "35d13107d95b960998a6d9cfbc7386a559b72f47fb0c0f32371c20f2db88c312",
         "payload layout changed; bump board schema before updating this hash"
     );
 }
 
 #[test]
-fn rejects_schema_nine_before_decoding_payload() {
+fn rejects_schema_ten_before_decoding_payload() {
     use essiun_core::state::{StateError, StateMeta, encode_state};
     let bytes = encode_state(
         StateMeta {
             id: "nucleo-h743zi2",
             variant: &[],
-            schema_version: 9,
+            schema_version: 10,
             firmware_fingerprint: None,
         },
         &(),
@@ -33,8 +33,27 @@ fn rejects_schema_nine_before_decoding_payload() {
     assert!(matches!(
         NucleoH743zi2System::new().restore_state(&bytes),
         Err(StateError::SchemaMismatch {
-            expected: 10,
-            actual: 9
+            expected: 11,
+            actual: 10
         })
     ));
+}
+
+#[test]
+fn rejects_other_part_atomically() {
+    let mut a = NucleoH743zi2System::new();
+    let mut b = essiun_nucleo_h743zi2::NucleoH753ziSystem::new();
+    let first = a.save_state().unwrap();
+    let second = b.save_state().unwrap();
+    let header = peek_state_header(&second).unwrap();
+    assert_eq!(header.id, "nucleo-h753zi");
+    assert_eq!(header.schema_version, 11);
+    assert!(matches!(
+        a.restore_state(&second),
+        Err(essiun_core::state::StateError::IdMismatch { .. })
+    ));
+    assert!(b.restore_state(&first).is_err());
+    assert_eq!(a.save_state().unwrap(), first);
+    assert_eq!(b.save_state().unwrap(), second);
+    b.restore_state(&second).unwrap();
 }

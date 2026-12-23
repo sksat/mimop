@@ -110,7 +110,7 @@ impl EmulatorBridge {
     ///
     /// Accepted board names: `"pico"`, `"pico2"`, `"xiao-rp2040"`,
     /// `"xiao-rp2350"`, `"arduino-uno"`, `"nucleo-f411re"`, `"nucleo-f446re"`,
-    /// `"nucleo-g071rb"`, `"nucleo-l476rg"`, `"nucleo-h743zi2"`, `"blue-pill"`.
+    /// `"nucleo-g071rb"`, `"nucleo-l476rg"`, `"nucleo-h743zi2"`, `"nucleo-h753zi"`, `"blue-pill"`.
     #[wasm_bindgen(constructor)]
     pub fn new(board: &str) -> Result<EmulatorBridge, JsValue> {
         console_error_panic_hook::set_once();
@@ -895,6 +895,7 @@ mod tests {
             "nucleo-g071rb",
             "nucleo-l476rg",
             "nucleo-h743zi2",
+            "nucleo-h753zi",
         ] {
             let mut bridge = EmulatorBridge::new(name).unwrap();
             assert_eq!(bridge.drain_uart_tx_string(0), "");

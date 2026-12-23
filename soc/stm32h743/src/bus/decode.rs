@@ -145,9 +145,9 @@ impl Stm32h743Bus {
             Block::Gpio(i) if offset <= 0x24 => Target::Gpio(i),
             Block::Eth => Target::Eth(eth::decode(address).ok_or(unmapped)?),
             Block::Axi => Target::Axi(crate::axi::decode(address - 0x5100_0000).ok_or(unmapped)?),
-            Block::Signature => {
-                Target::Signature(signature::read(address, len as usize).ok_or(unmapped)?)
-            }
+            Block::Signature => Target::Signature(
+                signature::read(self.part, address, len as usize).ok_or(unmapped)?,
+            ),
             _ => return Err(unmapped),
         })
     }

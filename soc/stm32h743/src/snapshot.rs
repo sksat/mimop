@@ -97,6 +97,7 @@ pub struct EthSnapshot {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Stm32h743Snapshot {
+    pub part: crate::Part,
     pub eth: EthSnapshot,
     pub sleep: Option<crate::sleep::SleepKind>,
     pub event_register: bool,
@@ -141,6 +142,7 @@ impl Stm32h743Snapshot {
         let csr = timer.peek(systick::SYST_CSR);
         let clocks = sys.bus().rcc().clocks();
         Self {
+            part: sys.bus().part(),
             exticr: sys.bus().exticr,
             exti: sys.bus().exti.clone(),
             dma: sys.bus().dma.clone(),

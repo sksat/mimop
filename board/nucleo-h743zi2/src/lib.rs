@@ -1,4 +1,4 @@
-//! Nucleo-H743ZI2 MB1364 (UM2407 §§6–7).
+//! Nucleo-H743ZI2 and Nucleo-H753ZI MB1364 (UM2407 §§6–7).
 mod devices;
 use essiun_core::assert_dsl::MemWidth;
 use essiun_core::board::{
@@ -10,7 +10,7 @@ use essiun_core::board_io::{
 use essiun_core::bus_device::{BusDeviceInfo, BusDeviceSpec};
 use essiun_core::rtt_poller::{RttCapability, RttMemory, RttScanRange};
 use essiun_core::time::Tick;
-use essiun_stm32h743::PinWiring;
+use essiun_stm32h743::{Part, PinWiring};
 use essiun_stm32h743::{
     i2c::{I2cDeviceModel, I2cId, I2cPort},
     spi::{SpiDeviceModel, SpiId, SpiPort},
@@ -49,7 +49,24 @@ pub const FIXED_PINS: &[(&str, u8, &str, &str)] = &[
     ("PD9", 78, "USART3_RX", "STLINK_TX"),
 ];
 
-pub struct NucleoH743zi2System {
+pub trait Model: Send + Sync + 'static {
+    const PART: Part;
+    const BOARD_ID: &'static str;
+}
+pub enum H743zi2 {}
+pub enum H753zi {}
+impl Model for H743zi2 {
+    const PART: Part = Part::H743;
+    const BOARD_ID: &'static str = "nucleo-h743zi2";
+}
+impl Model for H753zi {
+    const PART: Part = Part::H753;
+    const BOARD_ID: &'static str = "nucleo-h753zi";
+}
+pub type NucleoH743zi2System = Mb1364<H743zi2>;
+pub type NucleoH753ziSystem = Mb1364<H753zi>;
+pub struct Mb1364<M: Model> {
+    model: std::marker::PhantomData<M>,
     devices: Vec<(BusDeviceSpec, u8)>,
     system: Stm32h743System,
     host_drive: GpioDrive,
@@ -57,7 +74,7 @@ pub struct NucleoH743zi2System {
     next_rx_start: u64,
     firmware_fingerprint: Option<[u8; 32]>,
 }
-impl NucleoH743zi2System {
+impl<M: Model> Mb1364<M> {
     fn bonded(pin: u8) -> bool {
         let Some(&port) = PORTS.get((pin / 16) as usize) else {
             return false;
@@ -71,8 +88,14 @@ impl NucleoH743zi2System {
     /// Connect the 8 MHz ST-LINK clock to OSC_IN. Restoring a state adopts its wiring.
     pub fn with_st_link_mco(enabled: bool) -> Self {
         let mut board = Self {
+            model: std::marker::PhantomData,
             devices: Vec::new(),
-            system: Stm32h743System::with_oscillators(enabled.then_some(HSE_HZ), true, LSE_HZ),
+            system: Stm32h743System::for_part_with_oscillators(
+                M::PART,
+                enabled.then_some(HSE_HZ),
+                true,
+                LSE_HZ,
+            ),
             host_drive: GpioDrive::default(),
             button_pressed: false,
             next_rx_start: 0,
@@ -212,12 +235,12 @@ impl NucleoH743zi2System {
         })
     }
 }
-impl Default for NucleoH743zi2System {
+impl<M: Model> Default for Mb1364<M> {
     fn default() -> Self {
         Self::new()
     }
 }
-impl BoardSystem for NucleoH743zi2System {
+impl<M: Model> BoardSystem for Mb1364<M> {
     fn load_elf(&mut self, data: &[u8]) -> Result<LoadResult, String> {
         // The SoC carries its ports over a load; the board drops them so a
         // reload starts unwired, as on the boards that rebuild their SoC.
@@ -315,7 +338,7 @@ impl BoardSystem for NucleoH743zi2System {
         )
     }
     fn board_name(&self) -> &'static str {
-        "nucleo-h743zi2"
+        M::BOARD_ID
     }
     fn cpu_registers(&self) -> Box<dyn essiun_core::board::Registers> {
         Box::new(self.system.cpu().reg.clone())
@@ -388,7 +411,7 @@ fn rtt_span(addr: u32, len: usize) -> usize {
         .unwrap_or(0)
 }
 
-impl RttMemory for NucleoH743zi2System {
+impl<M: Model> RttMemory for Mb1364<M> {
     fn additional_scan_ranges(&self) -> &[RttScanRange] {
         &EXTRA_SRAM
     }
@@ -411,7 +434,7 @@ impl RttMemory for NucleoH743zi2System {
         count
     }
 }
-impl BoardControl for NucleoH743zi2System {
+impl<M: Model> BoardControl for Mb1364<M> {
     fn push_uart_rx(&mut self, index: u8, byte: u8) {
         if index == 0 && self.system.bus().usart3_routed(9) {
             self.system.inject_rx(UsartId::Usart3, byte.into());
@@ -429,7 +452,7 @@ impl BoardControl for NucleoH743zi2System {
         self.push_uart_rx_paced_with_error(index, byte, Some(error))
     }
 }
-impl NucleoH743zi2System {
+impl<M: Model> Mb1364<M> {
     fn push_uart_rx_paced_with_error(
         &mut self,
         index: u8,
@@ -468,7 +491,7 @@ impl NucleoH743zi2System {
         }
     }
 }
-impl BoardInput for NucleoH743zi2System {
+impl<M: Model> BoardInput for Mb1364<M> {
     fn fault_capabilities(&self) -> essiun_core::fault::FaultCapabilities {
         use essiun_core::fault::{FaultCapabilities, MemRegion, UartLineError::*};
         FaultCapabilities {
@@ -548,7 +571,7 @@ impl BoardInput for NucleoH743zi2System {
         Ok(())
     }
 }
-impl BoardSignals for NucleoH743zi2System {
+impl<M: Model> BoardSignals for Mb1364<M> {
     fn gpio_pad_levels(&self) -> Option<u64> {
         Some(
             PORTS

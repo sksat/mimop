@@ -41,7 +41,15 @@ fn gpio_name(raw: &str) -> Option<String> {
 
 #[test]
 fn bonded_pads_and_fixed_package_positions_match_xml() {
-    let Some(xml) = source("mcu/STM32H743ZITx.xml") else {
+    for (mcu, board) in [
+        ("STM32H743ZITx", "NUCLEO-H743ZI2_STM32H743ZIT"),
+        ("STM32H753ZITx", "NUCLEO-H753ZI_STM32H753ZI"),
+    ] {
+        check_package(mcu, board);
+    }
+}
+fn check_package(mcu: &str, board: &str) {
+    let Some(xml) = source(&format!("mcu/{mcu}.xml")) else {
         return;
     };
     let doc = Document::parse(&xml).unwrap();
@@ -65,12 +73,11 @@ fn bonded_pads_and_fixed_package_positions_match_xml() {
         })
         .collect();
     assert_eq!(bonded, expected);
-    let Some(ioc) = source("boards/G73_Nucleo_NUCLEO-H743ZI2_STM32H743ZIT_Board_AllConfig.ioc")
-    else {
+    let Some(ioc) = source(&format!("boards/G73_Nucleo_{board}_Board_AllConfig.ioc")) else {
         return;
     };
     let entries: BTreeMap<_, _> = ioc.lines().filter_map(|l| l.split_once('=')).collect();
-    assert_eq!(entries["Mcu.UserName"], "STM32H743ZITx");
+    assert_eq!(entries["Mcu.UserName"], mcu);
     assert_eq!(entries["Mcu.Package"], "LQFP144");
     assert_eq!(entries["RCC.HSE_VALUE"].parse::<u32>().unwrap(), HSE_HZ);
     assert_eq!(

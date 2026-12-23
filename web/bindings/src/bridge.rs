@@ -21,7 +21,7 @@ use essiun_core::state::{SaveState, StateCodec, firmware_fingerprint, peek_state
 use essiun_nucleo_f411re::NucleoF411reSystem;
 use essiun_nucleo_f446re::NucleoF446reSystem;
 use essiun_nucleo_g071rb::NucleoG071rbSystem;
-use essiun_nucleo_h743zi2::NucleoH743zi2System;
+use essiun_nucleo_h743zi2::{NucleoH743zi2System, NucleoH753ziSystem};
 use essiun_nucleo_l476rg::NucleoL476rgSystem;
 use essiun_rp_common::errata::{ChipVariant, ErrataConfig};
 use essiun_rp_pico::PicoSystem;
@@ -58,6 +58,7 @@ web_fingerprint!(
     NucleoF446reSystem,
     NucleoG071rbSystem,
     NucleoH743zi2System,
+    NucleoH753ziSystem,
     NucleoL476rgSystem,
     BluePillSystem
 );
@@ -104,6 +105,11 @@ impl WebBootState for NucleoG071rbSystem {
     }
 }
 impl WebBootState for NucleoH743zi2System {
+    fn web_boot_rom(&self) -> Option<WebBootRom> {
+        None
+    }
+}
+impl WebBootState for NucleoH753ziSystem {
     fn web_boot_rom(&self) -> Option<WebBootRom> {
         None
     }
@@ -301,12 +307,13 @@ impl WebSystem {
             "nucleo-f411re" => Box::new(NucleoF411reSystem::new()),
             "nucleo-f446re" => Box::new(NucleoF446reSystem::new()),
             "nucleo-h743zi2" => Box::new(NucleoH743zi2System::new()),
+            "nucleo-h753zi" => Box::new(NucleoH753ziSystem::new()),
             "nucleo-g071rb" => Box::new(NucleoG071rbSystem::new()),
             "nucleo-l476rg" => Box::new(NucleoL476rgSystem::new()),
             "blue-pill" => Box::new(BluePillSystem::new()),
             _ => {
                 return Err(format!(
-                    "unknown board: \"{name}\". supported boards: \"pico\", \"pico2\", \"xiao-rp2040\", \"xiao-rp2350\", \"arduino-uno\", \"nucleo-f411re\", \"nucleo-f446re\", \"nucleo-g071rb\", \"nucleo-l476rg\", \"nucleo-h743zi2\", \"blue-pill\""
+                    "unknown board: \"{name}\". supported boards: \"pico\", \"pico2\", \"xiao-rp2040\", \"xiao-rp2350\", \"arduino-uno\", \"nucleo-f411re\", \"nucleo-f446re\", \"nucleo-g071rb\", \"nucleo-l476rg\", \"nucleo-h743zi2\", \"nucleo-h753zi\", \"blue-pill\""
                 ));
             }
         };
@@ -1403,6 +1410,7 @@ mod tests {
             "nucleo-g071rb",
             "nucleo-l476rg",
             "nucleo-h743zi2",
+            "nucleo-h753zi",
             "blue-pill",
         ] {
             let mut source = WebSystem::new(name).unwrap();
@@ -1414,6 +1422,7 @@ mod tests {
                 "nucleo-l476rg" => L476_HELLO_ELF.as_ref(),
                 "nucleo-g071rb" => G071_HELLO_ELF.as_ref(),
                 "nucleo-h743zi2" => H743_HELLO_ELF.as_ref(),
+                "nucleo-h753zi" => H743_HELLO_ELF.as_ref(),
                 _ => None,
             };
             if let Some(image) = firmware {
@@ -1571,6 +1580,7 @@ mod tests {
             ("nucleo-g071rb", u64::MAX, true),
             ("nucleo-l476rg", 0x0004_ffff_ffff_ffff, true),
             ("nucleo-h743zi2", u64::MAX, true),
+            ("nucleo-h753zi", u64::MAX, true),
             ("blue-pill", 0x0003_e000_ffff_ffff, true),
         ] {
             let sys = WebSystem::new(name).unwrap();
@@ -1624,6 +1634,7 @@ mod tests {
             ("nucleo-g071rb", 0x7_8fff, 3300),
             ("nucleo-l476rg", 0x1_fffe, 3300),
             ("nucleo-h743zi2", 0, 3300),
+            ("nucleo-h753zi", 0, 3300),
             ("blue-pill", 0x03ff, 3300),
         ] {
             let mut sys = WebSystem::new(name).unwrap();
@@ -1702,6 +1713,7 @@ mod tests {
             "nucleo-g071rb",
             "nucleo-l476rg",
             "nucleo-h743zi2",
+            "nucleo-h753zi",
         ] {
             let mut sys = WebSystem::new(name).unwrap();
             assert_eq!(sys.board.pin_by_name("B1"), Some(32 + 13), "{name}");
@@ -2079,6 +2091,7 @@ mod tests {
             "nucleo-g071rb",
             "nucleo-l476rg",
             "nucleo-h743zi2",
+            "nucleo-h753zi",
             "blue-pill",
         ] {
             let mut sys = WebSystem::new(board).unwrap();
@@ -2451,6 +2464,7 @@ mod tests {
             "nucleo-g071rb",
             "nucleo-l476rg",
             "nucleo-h743zi2",
+            "nucleo-h753zi",
         ] {
             let sys = WebSystem::new(name).unwrap();
             assert_eq!(
@@ -2487,6 +2501,7 @@ mod tests {
             "nucleo-g071rb",
             "nucleo-l476rg",
             "nucleo-h743zi2",
+            "nucleo-h753zi",
             "blue-pill",
         ] {
             let sys = WebSystem::new(board).unwrap();
@@ -2550,6 +2565,7 @@ mod tests {
             "nucleo-g071rb",
             "nucleo-l476rg",
             "nucleo-h743zi2",
+            "nucleo-h753zi",
             "blue-pill",
         ] {
             let mut sys = WebSystem::new(board).unwrap();
@@ -2663,6 +2679,7 @@ mod tests {
             "nucleo-g071rb",
             "nucleo-l476rg",
             "nucleo-h743zi2",
+            "nucleo-h753zi",
             "blue-pill",
         ] {
             let mut sys = WebSystem::new(board).unwrap();

@@ -1,7 +1,7 @@
 use std::process::Command;
 
 #[test]
-fn runs_nucleo_h743_hello() {
+fn runs_mb1364_hello() {
     let Some(elf) = essiun_testkit::firmware::build_h743_asm(env!("CARGO_MANIFEST_DIR"), "hello")
     else {
         return;
@@ -9,12 +9,17 @@ fn runs_nucleo_h743_hello() {
     let scratch = essiun_testkit::scratch::ScratchDir::new("cli-h743-hello");
     let path = scratch.join("hello.elf");
     std::fs::write(&path, elf).unwrap();
+    for board in ["nucleo-h743zi2", "nucleo-h753zi"] {
+        check_hello(board, &path, &scratch.join("hello.state"));
+    }
+}
+fn check_hello(board: &str, path: &std::path::Path, state: &std::path::Path) {
     let output = Command::new(env!("CARGO_BIN_EXE_essiun"))
         .args([
             "run",
             path.to_str().unwrap(),
             "--board",
-            "nucleo-h743zi2",
+            board,
             "--timeout",
             "100000",
         ])
@@ -32,7 +37,7 @@ fn runs_nucleo_h743_hello() {
             "run",
             path.to_str().unwrap(),
             "--board",
-            "nucleo-h743zi2",
+            board,
             "--trace-regs",
             "--steps",
             "1",
@@ -42,13 +47,12 @@ fn runs_nucleo_h743_hello() {
     assert!(trace.status.success());
     assert!(String::from_utf8_lossy(&trace.stderr).contains("SP=20020000"));
 
-    let state = scratch.join("hello.state");
     let first = Command::new(env!("CARGO_BIN_EXE_essiun"))
         .args([
             "run",
             path.to_str().unwrap(),
             "--board",
-            "nucleo-h743zi2",
+            board,
             "--timeout",
             "25000",
             "--save-state",

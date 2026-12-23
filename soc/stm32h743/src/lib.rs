@@ -31,3 +31,10 @@ pub mod syscfg;
 pub mod system;
 pub mod tim;
 pub mod usart;
+
+/// RM0433 device line, independent of the shared Cortex-M7 machine.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub enum Part {
+    H743,
+    H753,
+}

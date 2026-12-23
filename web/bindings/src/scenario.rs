@@ -252,6 +252,12 @@ mod tests {
         assert!(text.contains(r#""nucleo-h743zi2": "B1";"#));
         assert!(text.contains(r#""nucleo-h743zi2": 0;"#));
     }
+    #[test]
+    fn h753_types_include_user_button_and_vcp() {
+        let text = types("nucleo-h753zi").unwrap();
+        assert!(text.contains(r#""nucleo-h753zi": "B1";"#));
+        assert!(text.contains(r#""nucleo-h753zi": 0;"#));
+    }
 
     #[test]
     fn nucleo_f411re_types_include_board_and_button() {

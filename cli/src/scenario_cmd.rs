@@ -17,6 +17,7 @@ pub fn types() -> String {
         ("nucleo-f411re", Board::NucleoF411re),
         ("nucleo-f446re", Board::NucleoF446re),
         ("nucleo-h743zi2", Board::NucleoH743zi2),
+        ("nucleo-h753zi", Board::NucleoH753zi),
         ("nucleo-g071rb", Board::NucleoG071rb),
         ("nucleo-l476rg", Board::NucleoL476rg),
         ("blue-pill", Board::BluePill),

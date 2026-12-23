@@ -141,7 +141,7 @@ pub struct RttScanRange {
 }
 
 impl RttScanRange {
-    /// STM32H743ZI DTCM (RM0433 §2.3). The board also exposes AXI SRAM
+    /// STM32H743ZI and STM32H753ZI DTCM (RM0433 §2.3). The board also exposes AXI SRAM
     /// through [`RttMemory::additional_scan_ranges`].
     pub fn stm32h743zi() -> Self {
         Self {

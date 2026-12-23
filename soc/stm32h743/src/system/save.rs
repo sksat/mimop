@@ -50,15 +50,14 @@ impl Stm32h743System {
         use essiun_core::state::RestoreState;
         state.validate_restored()?;
         state.rebuild_caches();
+        let part = state.part();
         let mut system = Self::from_bus(state.bus);
         system.lenient_mmio = state
             .lenient_mmio
             .map(|state| {
-                LenientMmio::from_state(
-                    state,
-                    crate::lenient_reset_values::RESET_VALUES,
-                    crate::lenient_policy::Stm32Policy::decode,
-                )
+                LenientMmio::from_state(state, crate::lenient_reset_values::RESET_VALUES, |a| {
+                    part.decode(a)
+                })
             })
             .transpose()?
             .map(Box::new);
@@ -90,7 +89,7 @@ impl essiun_core::state::SaveState for Stm32h743System {
         essiun_core::state::encode_state_with(
             essiun_core::state::StateMeta {
                 id: "essiun-stm32h743",
-                variant: &[],
+                variant: &essiun_core::state::variant_bytes(&self.bus.part)?,
                 schema_version: crate::state::STM32H743_STATE_SCHEMA_VERSION,
                 firmware_fingerprint: None,
             },
@@ -99,11 +98,20 @@ impl essiun_core::state::SaveState for Stm32h743System {
         )
     }
     fn restore_state(&mut self, bytes: &[u8]) -> Result<(), essiun_core::state::StateError> {
-        let (_, state) = essiun_core::state::decode_state(
+        let (header, state): (_, crate::state::Stm32h743State) = essiun_core::state::decode_state(
             bytes,
             "essiun-stm32h743",
             crate::state::STM32H743_STATE_SCHEMA_VERSION,
         )?;
+        if state.part() != self.bus.part
+            || header.variant != essiun_core::state::variant_bytes(&self.bus.part)?
+        {
+            return Err(essiun_core::state::StateError::InvalidState(format!(
+                "STM32 part mismatch: expected {:?}, payload {:?}",
+                self.bus.part,
+                state.part()
+            )));
+        }
         let mut restored = Self::from_state(state)?;
         restored.debug = std::mem::take(&mut self.debug);
         restored.debug.clear_skip();

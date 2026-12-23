@@ -23,6 +23,9 @@ pub fn cmd_faults(args: &FaultsArgs) -> i32 {
         Board::NucleoH743zi2 => {
             essiun_nucleo_h743zi2::NucleoH743zi2System::new().fault_capabilities()
         }
+        Board::NucleoH753zi => {
+            essiun_nucleo_h743zi2::NucleoH753ziSystem::new().fault_capabilities()
+        }
         Board::NucleoG071rb => essiun_nucleo_g071rb::NucleoG071rbSystem::new().fault_capabilities(),
         Board::NucleoL476rg => essiun_nucleo_l476rg::NucleoL476rgSystem::new().fault_capabilities(),
         Board::BluePill => essiun_blue_pill::BluePillSystem::new().fault_capabilities(),

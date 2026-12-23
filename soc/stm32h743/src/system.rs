@@ -58,21 +58,35 @@ impl Stm32h743System {
     pub fn new(hse_hz: Option<u32>) -> Self {
         Self::with_hse(hse_hz, false)
     }
+    pub fn with_part(part: crate::Part, hse: Option<u32>) -> Self {
+        Self::for_part_with_hse(part, hse, false)
+    }
+    pub fn for_part_with_hse(part: crate::Part, hse: Option<u32>, bypass: bool) -> Self {
+        Self::from_bus(Stm32h743Bus::with_part(part, hse, bypass))
+    }
+    pub fn for_part_with_oscillators(
+        part: crate::Part,
+        hse: Option<u32>,
+        bypass: bool,
+        lse_hz: u32,
+    ) -> Self {
+        Self::from_bus(Stm32h743Bus::with_part(part, hse, bypass).with_lse(lse_hz))
+    }
     /// UM2407 ST-LINK MCO drives OSC_IN in bypass mode.
     pub fn with_hse(hse_hz: Option<u32>, bypass: bool) -> Self {
-        Self::from_bus(Stm32h743Bus::new(hse_hz, bypass))
+        Self::for_part_with_hse(crate::Part::H743, hse_hz, bypass)
     }
     pub fn with_oscillators(hse: Option<u32>, bypass: bool, lse_hz: u32) -> Self {
-        Self::from_bus(Stm32h743Bus::new(hse, bypass).with_lse(lse_hz))
+        Self::for_part_with_oscillators(crate::Part::H743, hse, bypass, lse_hz)
     }
     fn from_bus(bus: Stm32h743Bus) -> Self {
         Self {
             cpu: CpuState::default(),
             cache: DecodeCache::new(),
             debug: Default::default(),
+            scs: reset_scs(0, bus.part),
             bus,
             lenient_mmio: None,
-            scs: reset_scs(0),
             tick: Tick(0),
             halt: None,
             executed: 0,
@@ -126,7 +140,7 @@ impl Stm32h743System {
     }
     fn reset_core(&mut self) {
         self.debug.clear_skip();
-        self.scs = reset_scs(self.tick.0);
+        self.scs = reset_scs(self.tick.0, self.bus.part);
         self.cpu = CpuState::default();
         self.cache = DecodeCache::new();
         self.halt = None;
@@ -545,6 +559,7 @@ impl Stm32h743System {
         pc: u32,
     ) -> Result<(), CpuError<essiun_cortex_m::mainline::CortexM7>> {
         let context = self.access_context::<CHECK>();
+        let part = self.bus.part;
         let mut inner = CpuView::<_, CHECK, _>::new(&mut self.bus, &mut self.scs, context);
         inner.tick = Tick(self.tick.0 - 1);
         let mut wrapper = LenientBus::new(
@@ -552,7 +567,7 @@ impl Stm32h743System {
             self.lenient_mmio.as_mut().expect("lenient MMIO enabled"),
             pc,
             self.tick.0 - 1,
-            crate::lenient_policy::Stm32Policy::new(),
+            part,
         );
         let mut fused = FusedState::new();
         let outcome = crate::cpu::execute::execute_one_cached_classified::<false, _, _, _>(
@@ -598,7 +613,7 @@ impl Stm32h743System {
         {
             if let CpuError::BusError(BusError::Unmapped { address })
             | CpuError::FetchError(BusError::Unmapped { address }) = &error
-                && let Some(reason) = crate::silicon_map::unmodelled_reason(*address)
+                && let Some(reason) = self.bus.part.unmodelled_reason(*address)
             {
                 self.halt = Some(format!("{reason} at PC {pc:#010x}"));
                 return;
@@ -686,9 +701,10 @@ impl Stm32h743System {
 }
 /// RM0433 Rev 9 §2.6 p.138 selects flash. Assume VTOR follows BOOT_ADD0
 /// since PM0253 Rev 6 §4.3 Table 50 p.192 leaves reset unknown.
-fn reset_scs(tick: u64) -> Scs {
+fn reset_scs(tick: u64, part: crate::Part) -> Scs {
     let mut scs = Scs::new();
     scs.reset_at(tick);
+    scs.nvic.configure_optional_irq(part == crate::Part::H753);
     scs.write(0xe000_ed08, Stm32h743Bus::BOOT_VECTOR_BASE)
         .expect("VTOR");
     scs

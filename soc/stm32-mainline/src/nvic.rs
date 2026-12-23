@@ -15,6 +15,8 @@ pub trait NvicGeometry: 'static {
     const PRIORITY_BITS: u32;
     /// Only implemented positions may latch writes or peripheral levels.
     const IMPLEMENTED: &'static [u32];
+    /// Variant-only software interrupt without a modelled peripheral line.
+    const OPTIONAL_IRQ: Option<usize> = None;
 }
 
 /// Fixed arrays preserve the snapshot's tuple encoding without a length prefix.
@@ -87,6 +89,8 @@ pub struct NvicState<G: NvicGeometry> {
 #[serde(bound = "")]
 /// Model ISER, ICER, ISPR, ICPR, IABR, IPR and STIR for the SoC vector table (DDI 0403E B3.4).
 pub struct Nvic<G: NvicGeometry> {
+    #[serde(skip)]
+    optional: bool,
     enabled: G::Words,
     pending: G::Words,
     active: G::Words,
@@ -105,12 +109,17 @@ impl<G: NvicGeometry> Nvic<G> {
             assert!(G::Words::LEN == G::IRQ_COUNT.div_ceil(32));
             assert!(G::Priorities::LEN == G::IRQ_COUNT);
             assert!(G::IMPLEMENTED.len() == G::Words::LEN);
+            if let Some(irq) = G::OPTIONAL_IRQ {
+                assert!(irq < G::IRQ_COUNT);
+                assert!(G::IMPLEMENTED[irq / 32] & (1 << (irq % 32)) == 0);
+            }
             let tail = G::IRQ_COUNT % 32;
             if tail != 0 {
                 assert!(G::IMPLEMENTED[G::Words::LEN - 1] >> tail == 0);
             }
         }
         Self {
+            optional: false,
             enabled: G::Words::ZERO,
             pending: G::Words::ZERO,
             active: G::Words::ZERO,
@@ -118,21 +127,50 @@ impl<G: NvicGeometry> Nvic<G> {
             priority: G::Priorities::ZERO,
         }
     }
-    fn bit(irq: usize) -> Option<(usize, u32)> {
+    /// Only the owning SoC determines the variant, including after deserialization.
+    pub fn configure_optional_irq(&mut self, present: bool) {
+        self.optional = present;
+    }
+    fn mask(&self, i: usize) -> u32 {
+        let mut mask = G::IMPLEMENTED[i];
+        if let Some(irq) = G::OPTIONAL_IRQ
+            && irq / 32 == i
+            && self.optional
+        {
+            mask |= 1 << (irq % 32);
+        }
+        mask
+    }
+    pub fn valid_geometry(&self) -> bool {
+        (0..G::Words::LEN).all(|i| {
+            (self.enabled[i] | self.pending[i] | self.active[i]) & !self.mask(i) == 0
+                && self.line[i] & !G::IMPLEMENTED[i] == 0
+        }) && self
+            .priority
+            .as_ref()
+            .iter()
+            .enumerate()
+            .all(|(irq, &p)| p == 0 || (p & !Self::PRIORITY_MASK == 0 && self.bit(irq).is_some()))
+    }
+    fn line_bit(irq: usize) -> Option<(usize, u32)> {
         (irq < G::IRQ_COUNT && G::IMPLEMENTED[irq / 32] & (1 << (irq % 32)) != 0)
+            .then_some((irq / 32, 1 << (irq % 32)))
+    }
+    fn bit(&self, irq: usize) -> Option<(usize, u32)> {
+        (irq < G::IRQ_COUNT && self.mask(irq / 32) & (1 << (irq % 32)) != 0)
             .then_some((irq / 32, 1 << (irq % 32)))
     }
     /// Report the ISER enable bit; reserved positions read false (DDI 0403E B3.4.4).
     pub fn is_enabled(&self, irq: usize) -> bool {
-        Self::bit(irq).is_some_and(|(i, b)| self.enabled[i] & b != 0)
+        self.bit(irq).is_some_and(|(i, b)| self.enabled[i] & b != 0)
     }
     /// Report the ISPR pending bit independent of enable (DDI 0403E B3.4.5).
     pub fn is_pending(&self, irq: usize) -> bool {
-        Self::bit(irq).is_some_and(|(i, b)| self.pending[i] & b != 0)
+        self.bit(irq).is_some_and(|(i, b)| self.pending[i] & b != 0)
     }
     /// Report the IABR active bit; reserved positions read false (DDI 0403E B3.4.6).
     pub fn is_active(&self, irq: usize) -> bool {
-        Self::bit(irq).is_some_and(|(i, b)| self.active[i] & b != 0)
+        self.bit(irq).is_some_and(|(i, b)| self.active[i] & b != 0)
     }
     /// Return the implemented IPR priority byte, or zero out of range (DDI 0403E B3.4.7).
     pub fn priority(&self, irq: usize) -> u8 {
@@ -140,19 +178,19 @@ impl<G: NvicGeometry> Nvic<G> {
     }
     /// Set the ISPR bit for an implemented position (DDI 0403E B3.4.5).
     pub fn set_pending(&mut self, irq: usize) {
-        if let Some((i, b)) = Self::bit(irq) {
+        if let Some((i, b)) = self.bit(irq) {
             self.pending[i] |= b;
         }
     }
     /// Clear the ISPR bit on exception entry (DDI 0403E B1.5.6).
     pub fn clear_pending(&mut self, irq: usize) {
-        if let Some((i, b)) = Self::bit(irq) {
+        if let Some((i, b)) = self.bit(irq) {
             self.pending[i] &= !b;
         }
     }
     /// Set or clear the IABR bit as handler activity changes (DDI 0403E B3.4.6).
     pub fn set_active(&mut self, irq: usize, active: bool) {
-        if let Some((i, b)) = Self::bit(irq) {
+        if let Some((i, b)) = self.bit(irq) {
             if active {
                 self.active[i] |= b;
             } else {
@@ -162,7 +200,7 @@ impl<G: NvicGeometry> Nvic<G> {
     }
     /// Sample a peripheral line and pend it when asserted outside its handler (DDI 0403E B1.5.5).
     pub fn set_line(&mut self, irq: usize, level: bool) {
-        if let Some((i, b)) = Self::bit(irq) {
+        if let Some((i, b)) = Self::line_bit(irq) {
             if level {
                 self.line[i] |= b;
                 if self.active[i] & b == 0 {
@@ -182,7 +220,7 @@ impl<G: NvicGeometry> Nvic<G> {
     }
     /// Report whether a held peripheral line requires re-pending on return (DDI 0403E B1.5.8).
     pub fn line_level(&self, irq: usize) -> bool {
-        Self::bit(irq).is_some_and(|(i, b)| self.line[i] & b != 0)
+        Self::line_bit(irq).is_some_and(|(i, b)| self.line[i] & b != 0)
     }
     /// Return the highest-priority enabled pending IRQ for ICSR.VECTPENDING (DDI 0403E B3.2.4).
     pub fn highest_pending_enabled(&self) -> Option<(usize, u8)> {
@@ -277,7 +315,7 @@ impl<G: NvicGeometry> Nvic<G> {
         match off {
             0x100..=0x17c => {
                 if idx < G::Words::LEN {
-                    self.enabled[idx] |= value & G::IMPLEMENTED[idx];
+                    self.enabled[idx] |= value & self.mask(idx);
                 }
             }
             0x180..=0x1fc => {
@@ -287,7 +325,7 @@ impl<G: NvicGeometry> Nvic<G> {
             }
             0x200..=0x27c => {
                 if idx < G::Words::LEN {
-                    self.pending[idx] |= value & G::IMPLEMENTED[idx];
+                    self.pending[idx] |= value & self.mask(idx);
                 }
             }
             0x280..=0x2fc => {
@@ -300,7 +338,7 @@ impl<G: NvicGeometry> Nvic<G> {
                 let start = ((off - 0x400) / 4) as usize * 4;
                 for lane in 0..4 {
                     let irq = start + lane;
-                    if Self::bit(irq).is_some() {
+                    if self.bit(irq).is_some() {
                         self.priority[irq] = ((value >> (lane * 8)) as u8) & Self::PRIORITY_MASK;
                     }
                 }

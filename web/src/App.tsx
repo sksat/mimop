@@ -84,7 +84,8 @@ function BoardArt({ board, ledOn, ledRgb, ledMask, gpio, input }: BoardArtProps)
     case "arduino-uno":
       return <ArduinoUnoBoard ledOn={ledOn} gpio={gpio} input={input} />;
     case "nucleo-h743zi2":
-      return <Nucleo144Board ledMask={ledMask} gpio={gpio} input={input} />;
+    case "nucleo-h753zi":
+      return <Nucleo144Board id={board} ledMask={ledMask} gpio={gpio} input={input} />;
     case "blue-pill":
       return <BluePillBoard ledOn={ledOn} gpio={gpio} input={input} />;
     case "nucleo-f411re":

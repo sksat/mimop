@@ -99,6 +99,7 @@ impl<T> std::ops::DerefMut for CacheAligned<T> {
 
 #[derive(serde::Serialize, serde::Deserialize, Debug, Clone)]
 pub struct Stm32h743Bus {
+    pub(crate) part: crate::Part,
     #[serde(with = "memory_state")]
     memory: CacheAligned<[Box<[u8]>; m::WINDOWS.len()]>,
     pub(crate) dma: [Dma; 2],
@@ -200,9 +201,16 @@ fn gpio_mux(port: &GpioPort) -> [u32; 3] {
 impl Stm32h743Bus {
     /// HSE is a board input. UM2407 ST-LINK MCO uses Some(8_000_000), true.
     pub fn new(hse_hz: Option<u32>, bypass: bool) -> Self {
+        Self::with_part(crate::Part::H743, hse_hz, bypass)
+    }
+    pub fn part(&self) -> crate::Part {
+        self.part
+    }
+    pub fn with_part(part: crate::Part, hse_hz: Option<u32>, bypass: bool) -> Self {
         let rcc = Rcc::new(hse_hz, bypass);
         let eth = Box::new(eth::Ethernet::new(rcc.clocks().cpu_hz.into()));
         let mut bus = Self {
+            part,
             memory: CacheAligned(m::WINDOWS.map(|(base, n)| {
                 vec![if base == m::FLASH_BASE { 255 } else { 0 }; n as usize].into_boxed_slice()
             })),

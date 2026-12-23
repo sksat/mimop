@@ -21,6 +21,7 @@ impl MainlineChip for Stm32h743 {
 impl NvicGeometry for Stm32h743 {
     type Words = [u32; 5];
     type Priorities = [u8; 150];
+    const OPTIONAL_IRQ: Option<usize> = Some(79);
     const IRQ_COUNT: usize = 150;
     const PRIORITY_BITS: u32 = 4;
     const IMPLEMENTED: &'static [u32] =

@@ -28,3 +28,10 @@ fn device_signature_is_read_only_and_visible_to_debugger() {
     }
     assert!(s.bus_mut().read32(&(), uid + 12).is_err());
 }
+
+#[test]
+fn h753_line_id() {
+    let mut s = Stm32h743System::with_part(essiun_stm32h743::Part::H753, None);
+    assert_eq!(s.cpu_read32(0x1ff1e8c0), Ok(0x48373533));
+    assert_eq!(s.peek(0x1ff1e8c1, 1), Some(0x35));
+}

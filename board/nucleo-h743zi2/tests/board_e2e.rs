@@ -246,3 +246,24 @@ fn mdma_loop() {
     run(&mut b, 4000);
     assert!(b.soc().peek(0x2000_03fc, 4).unwrap() > first);
 }
+
+#[test]
+fn mb1364_hello_is_identical() {
+    let Some(elf) = essiun_testkit::firmware::build_h743_asm(env!("CARGO_MANIFEST_DIR"), "hello")
+    else {
+        return;
+    };
+    let mut a = Board::new();
+    let mut b = essiun_nucleo_h743zi2::NucleoH753ziSystem::new();
+    a.load_elf(&elf).unwrap();
+    b.load_elf(&elf).unwrap();
+    assert_eq!(b.board_name(), "nucleo-h753zi");
+    assert_eq!(b.soc().peek(0x1ff1_e8c0, 4), Some(0x4837_3533));
+    run(&mut a, 100000);
+    b.run_until(Tick(100000));
+    assert!(!b.is_halted());
+    assert_eq!(a.current_tick(), b.current_tick());
+    let frames = a.take_vcp_tx();
+    assert!(!frames.is_empty());
+    assert_eq!(frames, b.take_vcp_tx());
+}

@@ -18,7 +18,7 @@ use essiun_coverage::{Collector, FirmwareInfo, folded, json, lcov, report};
 use essiun_nucleo_f411re::NucleoF411reSystem;
 use essiun_nucleo_f446re::NucleoF446reSystem;
 use essiun_nucleo_g071rb::NucleoG071rbSystem;
-use essiun_nucleo_h743zi2::NucleoH743zi2System;
+use essiun_nucleo_h743zi2::{NucleoH743zi2System, NucleoH753ziSystem};
 use essiun_nucleo_l476rg::NucleoL476rgSystem;
 use essiun_rp_pico::PicoSystem;
 use essiun_rp_pico2::Pico2System;
@@ -51,10 +51,14 @@ impl Board {
         if setting.is_some()
             && !matches!(
                 self,
-                Self::NucleoF411re | Self::NucleoF446re | Self::NucleoL476rg | Self::NucleoH743zi2
+                Self::NucleoF411re
+                    | Self::NucleoF446re
+                    | Self::NucleoL476rg
+                    | Self::NucleoH743zi2
+                    | Self::NucleoH753zi
             )
         {
-            return Err("--st-link-mco requires nucleo-f411re, nucleo-f446re, nucleo-l476rg or nucleo-h743zi2".into());
+            return Err("--st-link-mco requires nucleo-f411re, nucleo-f446re, nucleo-l476rg, nucleo-h743zi2 or nucleo-h753zi".into());
         }
         Ok(!matches!(setting, Some(StLinkMco::Off)))
     }
@@ -85,6 +89,9 @@ pub enum Board {
     /// ST Nucleo-H743ZI2 (STM32H743ZI)
     #[value(name = "nucleo-h743zi2")]
     NucleoH743zi2,
+    /// ST Nucleo-H753ZI (STM32H753ZI)
+    #[value(name = "nucleo-h753zi")]
+    NucleoH753zi,
     /// ST Nucleo-G071RB (STM32G071RB)
     #[value(name = "nucleo-g071rb")]
     NucleoG071rb,
@@ -106,6 +113,7 @@ fn board_id(board: Board) -> &'static str {
         Board::NucleoF411re => "nucleo-f411re",
         Board::NucleoF446re => "nucleo-f446re",
         Board::NucleoH743zi2 => "nucleo-h743zi2",
+        Board::NucleoH753zi => "nucleo-h753zi",
         Board::NucleoG071rb => "nucleo-g071rb",
         Board::NucleoL476rg => "nucleo-l476rg",
         Board::BluePill => "blue-pill",
@@ -188,7 +196,7 @@ pub struct RunArgs {
     #[arg(long, value_name = "FILE")]
     pub load_state: Option<PathBuf>,
 
-    /// Attach a pin-routed SPI or I2C device (repeatable, Blue Pill and Nucleo-F411RE/F446RE/G071RB/L476RG/H743ZI2).
+    /// Attach a pin-routed SPI or I2C device (repeatable, Blue Pill and Nucleo-F411RE/F446RE/G071RB/L476RG/H743ZI2/H753ZI).
     /// Use w25q16,sck=PA5,miso=PA6,mosi=PA7,cs=PB6 or 24c02@0x50,scl=PB8,sda=PB9.
     /// Add spi=N or i2c=N for ambiguous pins. Saved states include their devices.
     #[arg(
@@ -325,7 +333,7 @@ pub struct RunArgs {
 
     /// Start GDB RSP server on the given port (e.g. --gdb 1234).
     /// The emulator will wait for a GDB connection before executing.
-    /// Supported on pico, xiao-rp2040, blue-pill, nucleo-f411re, nucleo-f446re, nucleo-l476rg, nucleo-g071rb and nucleo-h743zi2.
+    /// Supported on pico, xiao-rp2040, blue-pill, nucleo-f411re, nucleo-f446re, nucleo-l476rg, nucleo-g071rb, nucleo-h743zi2 and nucleo-h753zi.
     #[arg(long)]
     pub gdb: Option<u16>,
 
@@ -343,7 +351,7 @@ pub struct RunArgs {
 
     /// Start BMP remote server on the given port. probe-rs connects via:
     ///   probe-rs run --probe 1d50:6018:127.0.0.1:<PORT> firmware.elf
-    /// Supported on pico, xiao-rp2040 and nucleo-h743zi2.
+    /// Supported on pico, xiao-rp2040, nucleo-h743zi2 and nucleo-h753zi.
     #[arg(long)]
     pub bmp: Option<u16>,
 
@@ -468,11 +476,11 @@ pub(crate) trait CliBoard:
     }
 
     fn gdb_session(&mut self, _port: u16) -> Result<(), String> {
-        Err("--gdb is only supported on pico, xiao-rp2040, blue-pill, nucleo-f411re, nucleo-f446re, nucleo-l476rg, nucleo-g071rb and nucleo-h743zi2".into())
+        Err("--gdb is only supported on pico, xiao-rp2040, blue-pill, nucleo-f411re, nucleo-f446re, nucleo-l476rg, nucleo-g071rb, nucleo-h743zi2 and nucleo-h753zi".into())
     }
 
     fn bmp_session(&mut self, _port: u16, _until: Option<u64>) -> Result<(), String> {
-        Err("--bmp is only supported on pico, xiao-rp2040 and nucleo-h743zi2".into())
+        Err("--bmp is only supported on pico, xiao-rp2040, nucleo-h743zi2 and nucleo-h753zi".into())
     }
 
     /// Print a trace line after each step. Default is a no-op (trace not supported).
@@ -889,6 +897,12 @@ stm32_cli_board!(
     || { essiun_stm32h743::system::Stm32h743System::new(None) },
     essiun_stm32h743::system::bmp::listen
 );
+stm32_cli_board!(
+    NucleoH753ziSystem,
+    "Nucleo-H753ZI",
+    || { essiun_stm32h743::system::Stm32h743System::with_part(essiun_stm32h743::Part::H753, None) },
+    essiun_stm32h743::system::bmp::listen
+);
 stm32_cli_board!(BluePillSystem, "Blue Pill", || {
     essiun_stm32f103::system::Stm32f103System::new(None)
 });
@@ -948,6 +962,7 @@ pub(crate) fn create_board(
             | Board::NucleoF411re
             | Board::NucleoF446re
             | Board::NucleoH743zi2
+            | Board::NucleoH753zi
             | Board::NucleoG071rb
             | Board::NucleoL476rg
             | Board::BluePill => {
@@ -960,6 +975,7 @@ pub(crate) fn create_board(
             Board::NucleoF411re => Box::new(NucleoF411reSystem::with_st_link_mco(mco)),
             Board::NucleoF446re => Box::new(NucleoF446reSystem::with_st_link_mco(mco)),
             Board::NucleoH743zi2 => Box::new(NucleoH743zi2System::with_st_link_mco(mco)),
+            Board::NucleoH753zi => Box::new(NucleoH753ziSystem::with_st_link_mco(mco)),
             Board::NucleoG071rb => Box::new(NucleoG071rbSystem::new()),
             Board::NucleoL476rg => Box::new(NucleoL476rgSystem::with_st_link_mco(mco)),
             Board::BluePill => Box::new(BluePillSystem::new()),

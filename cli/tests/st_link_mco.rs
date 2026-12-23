@@ -20,6 +20,7 @@ fn pico_rejects_explicit_mco() {
             "nucleo-f446re",
             "nucleo-l476rg",
             "nucleo-h743zi2",
+            "nucleo-h753zi",
         ] {
             assert!(error.contains(name), "{error}");
         }

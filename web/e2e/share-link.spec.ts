@@ -19,6 +19,7 @@ for (const [board, id] of [
   ["nucleo-l476rg", "l476-hello"],
   ["nucleo-g071rb", "g071-blink"],
   ["nucleo-h743zi2", "h743-blink"],
+  ["nucleo-h753zi", "h743-blink"],
   ["blue-pill", "bluepill-blink"],
 ] as const) {
   if (!board || !id) continue;

@@ -254,10 +254,12 @@ def direct_text(node, tag):
 
 def generate_stm32(repo, cmsis_root, soc="stm32f411"):
     family = soc[:7]
-    map_path = repo / "soc" / soc / "src" / ("memory_map.rs" if soc == "stm32g071" else "silicon_map.rs")
+    crate = "stm32h743" if soc == "stm32h753" else soc
+    map_path = repo / "soc" / crate / "src" / ("memory_map.rs" if soc == "stm32g071" else "silicon_map.rs")
     map_text = map_path.read_text(encoding="utf-8")
     if soc != "stm32g071":
-        table_text = map_text.split("pub const PERIPHERAL_BASES", 1)[1].split("];", 1)[0]
+        table = "H753_BASES" if soc == "stm32h753" else "PERIPHERAL_BASES"
+        table_text = map_text.split(f"pub const {table}", 1)[1].split("];", 1)[0]
         allowed_names = set(re.findall(r"\(\s*[^,]+,\s*\"([^\"]+)\"\s*\)", table_text))
     else:
         table_text = map_text.split("pub const UNIMPLEMENTED", 1)[1].split("];", 1)[0]
@@ -328,6 +330,10 @@ def generate_stm32(repo, cmsis_root, soc="stm32f411"):
         reset = xml_int(direct_text(peripheral, "resetValue") or device_reset)
         walk_registers(inherited_registers(peripheral), base, reset)
 
+    if soc == "stm32h743":
+        # The part-specific policy keeps these addresses unreachable on H743.
+        values.update(generate_stm32(repo, cmsis_root, "stm32h753"))
+
     # RM0351 GPIO: only PA13 defaults to very high speed.
     if soc == "stm32l476":
         # SPI and I2C have live register models, including SPI CR2 reset.
@@ -382,6 +388,8 @@ def generate_stm32_file(repo, cmsis_root, soc, stdout):
         note = "OTG FS and HS GRSTCTL follow RM0390 §31.15.5 (the SVD reset is 0x20000000)."
     elif soc == "stm32l476":
         note = "GPIOA and GPIOB OSPEEDR follow RM0351 GPIO."
+    elif soc == "stm32h743":
+        note = "STM32H753.svd adds CRYP and HASH, reachable only on H753."
     generated = render(
         f"third_party/cmsis-svd-stm32/{soc[:7]}/{soc.upper()}.svd",
         CMSIS_SVD_STM32_COMMIT, values, note,

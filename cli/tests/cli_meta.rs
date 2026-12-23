@@ -38,6 +38,7 @@ fn help_names_every_supported_soc() {
         "STM32F446",
         "STM32G071",
         "STM32H743",
+        "STM32H753",
     ] {
         assert!(
             stdout.contains(soc),
@@ -73,8 +74,14 @@ fn run_help_marks_board_support_for_debug_options() {
             .join("\n");
         assert!(!section.is_empty(), "run --help has no {flag}:\n{stdout}");
         let support: &[&str] = match flag {
-            "--gdb" => &["pico", "blue-pill", "nucleo-g071rb", "nucleo-h743zi2"],
-            "--bmp" => &["pico", "xiao-rp2040", "nucleo-h743zi2"],
+            "--gdb" => &[
+                "pico",
+                "blue-pill",
+                "nucleo-g071rb",
+                "nucleo-h743zi2",
+                "nucleo-h753zi",
+            ],
+            "--bmp" => &["pico", "xiao-rp2040", "nucleo-h743zi2", "nucleo-h753zi"],
             _ => &["every board except arduino-uno"],
         };
         for board in support {

@@ -233,18 +233,13 @@ impl Stm32h743System {
     pub fn cpu_read32(&mut self, address: u32) -> Result<u32, BusError> {
         self.boundary_dirty = true;
         let context = AccessContext::fixed(true, self.negative_priority());
+        let part = self.bus.part;
         let mut wrapper = CpuView::<_, true, _>::new(&mut self.bus, &mut self.scs, context);
         wrapper.tick = self.tick;
         if let Some(store) = self.lenient_mmio.as_mut() {
             store.without_warning_records(|store| {
-                LenientBus::new(
-                    wrapper,
-                    store,
-                    self.cpu.pc(),
-                    self.tick.0,
-                    crate::lenient_policy::Stm32Policy::new(),
-                )
-                .read32(&(), address)
+                LenientBus::new(wrapper, store, self.cpu.pc(), self.tick.0, part)
+                    .read32(&(), address)
             })
         } else {
             wrapper.read32(&(), address)
@@ -257,18 +252,13 @@ impl Stm32h743System {
     pub(super) fn cpu_write_sized(&mut self, address: u32, data: &[u8]) -> Result<(), BusError> {
         self.boundary_dirty = true;
         let context = AccessContext::fixed(true, self.negative_priority());
+        let part = self.bus.part;
         let mut wrapper = CpuView::<_, true, _>::new(&mut self.bus, &mut self.scs, context);
         wrapper.tick = self.tick;
         let result = if let Some(store) = self.lenient_mmio.as_mut() {
             store.without_warning_records(|store| {
                 Self::write_bus(
-                    &mut LenientBus::new(
-                        wrapper,
-                        store,
-                        self.cpu.pc(),
-                        self.tick.0,
-                        crate::lenient_policy::Stm32Policy::new(),
-                    ),
+                    &mut LenientBus::new(wrapper, store, self.cpu.pc(), self.tick.0, part),
                     address,
                     data,
                 )

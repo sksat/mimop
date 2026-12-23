@@ -65,6 +65,7 @@ fn write_elf(load_addr: u32) -> (essiun_testkit::scratch::ScratchDir, PathBuf) {
 fn rtt_capabilities() {
     for (board, addr) in [
         ("nucleo-h743zi2", FLASH),
+        ("nucleo-h753zi", FLASH),
         ("nucleo-g071rb", FLASH),
         ("pico2", 0x20000100),
         ("xiao-rp2350", 0x20000100),
@@ -91,6 +92,7 @@ fn rtt_output() {
     let message = b"hello rtt\n";
     for (board, code, ram) in [
         ("nucleo-h743zi2", FLASH, 0x3000_0000u32),
+        ("nucleo-h753zi", FLASH, 0x3000_0000u32),
         ("nucleo-g071rb", FLASH, 0x2000_0000),
         ("pico2", 0x20000100, 0x20001000),
     ] {
@@ -119,8 +121,9 @@ fn rtt_output() {
     }
 }
 
-const STM32_BOARDS: [&str; 6] = [
+const STM32_BOARDS: [&str; 7] = [
     "nucleo-h743zi2",
+    "nucleo-h753zi",
     "nucleo-f411re",
     "nucleo-f446re",
     "nucleo-l476rg",
@@ -179,7 +182,7 @@ fn exercise_rsp(mut conn: std::net::TcpStream, board: &str) {
     let (xml, cpuid) = match board {
         "nucleo-g071rb" => (ArmV6M::xml(), 0x410c_c601u32),
         "blue-pill" => (ArmV7M::xml(), 0x411f_c231),
-        "nucleo-h743zi2" => (ArmV7EMFpu::xml(), 0x411f_c271),
+        "nucleo-h743zi2" | "nucleo-h753zi" => (ArmV7EMFpu::xml(), 0x411f_c271),
         _ => (ArmV7EMFpu::xml(), 0x410f_c241),
     };
     let regs: Vec<_> = xml.split("<reg ").skip(1).collect();

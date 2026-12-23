@@ -8,7 +8,7 @@ impl Stm32h743Bus {
 
     pub(crate) fn fresh(&self) -> Self {
         let (hz, bypass) = self.rcc.input();
-        let mut b = Self::new(hz, bypass);
+        let mut b = Self::with_part(self.part, hz, bypass);
         b.rcc.lse_hz = self.rcc.lse_hz;
         b
     }

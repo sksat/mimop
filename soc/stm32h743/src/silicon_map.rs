@@ -125,7 +125,16 @@ pub const PERIPHERAL_BASES: &[(u32, &str)] = &[
     (0x5c00_1000, "DBGMCU"),
 ];
 
-fn block(address: u32) -> Option<PeripheralBlock> {
+pub const H753_BASES: &[(u32, &str)] = &[(0x4802_1000, "CRYP"), (0x4802_1400, "HASH")];
+fn block(part: crate::Part, address: u32) -> Option<PeripheralBlock> {
+    if part == crate::Part::H753
+        && let Some(&(base, name)) = H753_BASES
+            .iter()
+            .find(|(base, _)| address & !0x3ff == *base)
+    {
+        return Some(PeripheralBlock { base, name });
+    }
+
     let i = PERIPHERAL_BASES.partition_point(|&(b, _)| b <= address);
     let &(base, name) = PERIPHERAL_BASES.get(i.checked_sub(1)?)?;
     let size = match name {
@@ -145,52 +154,61 @@ pub fn unmodelled_slave(address: u32) -> bool {
     unmodelled_block(address).is_some()
 }
 pub(crate) fn unmodelled_block(address: u32) -> Option<PeripheralBlock> {
-    let b = block(address)?;
-    // A plain register must never shadow a real register or an unsupported operation.
-    match b.name {
-        "Ethernet_MAC" | "Ethernet_MTL" | "Ethernet_DMA"
-            if crate::bus::eth::decode(address).is_some() =>
-        {
-            None
+    crate::Part::H743.unmodelled_block(address)
+}
+impl crate::Part {
+    pub(crate) fn unmodelled_block(self, address: u32) -> Option<PeripheralBlock> {
+        let b = block(self, address)?;
+        // A plain register must never shadow a real register or an unsupported operation.
+        match b.name {
+            "Ethernet_MAC" | "Ethernet_MTL" | "Ethernet_DMA"
+                if crate::bus::eth::decode(address).is_some() =>
+            {
+                None
+            }
+            "AXI" if crate::axi::decode(address - b.base).is_some() => None,
+            "SYSCFG" if !crate::syscfg::implemented((address - b.base) & !3) => Some(b),
+            "MDMA" | "LPUART1" | "BDMA" | "DMAMUX2" | "DMA1" | "DMA2" | "DMAMUX1" | "FMC"
+            | "RNG" | "EXTI" | "SYSCFG" | "RCC" | "Flash" | "PWR" | "DBGMCU" => None,
+            n if n.starts_with("SPI")
+                || n.starts_with("I2C")
+                || n.starts_with("TIM")
+                || n.starts_with("GPIO")
+                || n.starts_with("USART")
+                || n.starts_with("UART") =>
+            {
+                None
+            }
+            _ => Some(b),
         }
-        "AXI" if crate::axi::decode(address - b.base).is_some() => None,
-        "SYSCFG" if !crate::syscfg::implemented((address - b.base) & !3) => Some(b),
-        "MDMA" | "LPUART1" | "BDMA" | "DMAMUX2" | "DMA1" | "DMA2" | "DMAMUX1" | "FMC" | "RNG"
-        | "EXTI" | "SYSCFG" | "RCC" | "Flash" | "PWR" | "DBGMCU" => None,
-        n if n.starts_with("SPI")
-            || n.starts_with("I2C")
-            || n.starts_with("TIM")
-            || n.starts_with("GPIO")
-            || n.starts_with("USART")
-            || n.starts_with("UART") =>
-        {
-            None
-        }
-        _ => Some(b),
     }
 }
-
 /// Classify failed transfers only. System ROM, OTP, option bytes and
 /// private peripherals remain strict even under lenient MMIO.
 pub fn unmodelled_silicon(address: u32) -> bool {
-    feature(address).is_some()
+    feature(crate::Part::H743, address).is_some()
 }
 
-fn feature(address: u32) -> Option<(&'static str, u32)> {
+fn feature(part: crate::Part, address: u32) -> Option<(&'static str, u32)> {
     match address {
         0x1ff0_0000..=0x1fff_ffff => Some(("System memory, OTP or option bytes", 0x1ff0_0000)),
         0xe000_0000..=0xe003_ffff => Some(("Cortex-M7 PPB", 0xe000_0000)),
         _ => crate::memory_map::fmc_external(address)
             .map(|base| ("FMC external memory", base))
-            .or_else(|| block(address).map(|b| (b.name, b.base))),
+            .or_else(|| block(part, address).map(|b| (b.name, b.base))),
     }
 }
 
 /// Diagnostic for a system halt after BusError::Unmapped.
 pub fn unmodelled_reason(address: u32) -> Option<String> {
-    let (name, base) = feature(address)?;
-    Some(format!(
-        "unmodelled silicon {name}+{:#x} at {address:#010x}",
-        address - base
-    ))
+    crate::Part::H743.unmodelled_reason(address)
+}
+impl crate::Part {
+    pub fn unmodelled_reason(self, address: u32) -> Option<String> {
+        let (name, base) = feature(self, address)?;
+        Some(format!(
+            "unmodelled silicon {name}+{:#x} at {address:#010x}",
+            address - base
+        ))
+    }
 }

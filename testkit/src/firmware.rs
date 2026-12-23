@@ -127,10 +127,12 @@ pub fn build_l476_asm(manifest_dir: &str, name: &str) -> Option<Vec<u8>> {
     build_stm32_asm(manifest_dir, name, "nucleo-l476rg", "l476.ld", "cortex-m4")
 }
 
-/// Nucleo-H743ZI2 hard-float Cortex-M7 fixtures.
+/// Shared Nucleo-H743ZI2 and Nucleo-H753ZI hard-float Cortex-M7 fixtures.
 pub fn build_h743_asm(manifest_dir: &str, name: &str) -> Option<Vec<u8>> {
     build_stm32_asm(manifest_dir, name, "nucleo-h743zi2", "h743.ld", "cortex-m7")
 }
+
+pub use build_h743_asm as build_h753_asm;
 
 fn build_stm32_asm(
     manifest_dir: &str,

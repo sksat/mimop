@@ -6,7 +6,7 @@ use essiun_core::{
     time::Tick,
 };
 
-pub const STM32H743_STATE_SCHEMA_VERSION: u32 = 10;
+pub const STM32H743_STATE_SCHEMA_VERSION: u32 = 11;
 
 #[derive(serde::Serialize, serde::Deserialize)]
 pub struct Stm32h743State {
@@ -24,6 +24,9 @@ pub struct Stm32h743State {
 }
 
 impl Stm32h743State {
+    pub fn part(&self) -> crate::Part {
+        self.bus.part
+    }
     pub fn hse_hz(&self) -> Option<u32> {
         self.bus.rcc().input().0
     }
@@ -31,6 +34,13 @@ impl Stm32h743State {
 
 impl essiun_core::state::RestoreState for Stm32h743State {
     fn validate_restored(&self) -> Result<(), essiun_core::state::StateError> {
+        let mut nvic = self.scs.nvic.clone();
+        nvic.configure_optional_irq(self.part() == crate::Part::H753);
+        if !nvic.valid_geometry() {
+            return Err(essiun_core::state::StateError::InvalidState(
+                "NVIC state incompatible with STM32 part".into(),
+            ));
+        }
         self.scs
             .mpu()
             .expect("H743 MPU")
@@ -46,6 +56,9 @@ impl essiun_core::state::RestoreState for Stm32h743State {
     }
 
     fn rebuild_caches(&mut self) {
+        self.scs
+            .nvic
+            .configure_optional_irq(self.part() == crate::Part::H753);
         for timer in &mut self.bus.tim {
             timer.rebuild_caches();
         }

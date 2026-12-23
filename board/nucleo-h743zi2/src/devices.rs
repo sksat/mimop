@@ -2,7 +2,7 @@ use super::*;
 use essiun_core::bus_device::BusSignal;
 use essiun_stm32h743::gpio::{Pad, pad_key};
 
-impl PinWiring for NucleoH743zi2System {
+impl<M: Model> PinWiring for Mb1364<M> {
     type Pad = Pad;
 
     fn wired(&self) -> &[(BusDeviceSpec, u8)] {

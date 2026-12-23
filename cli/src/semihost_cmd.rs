@@ -241,6 +241,7 @@ fn execute(
             | Board::NucleoF411re
             | Board::NucleoF446re
             | Board::NucleoH743zi2
+            | Board::NucleoH753zi
             | Board::NucleoG071rb
             | Board::NucleoL476rg
             | Board::BluePill
@@ -287,6 +288,7 @@ fn execute(
         | Board::NucleoF411re
         | Board::NucleoF446re
         | Board::NucleoH743zi2
+        | Board::NucleoH753zi
         | Board::NucleoG071rb
         | Board::NucleoL476rg
         | Board::BluePill => {

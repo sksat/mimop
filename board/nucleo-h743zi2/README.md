@@ -1,6 +1,12 @@
-# Nucleo-H743ZI2
+# Nucleo-H743ZI2 and Nucleo-H753ZI
 
-MB1364 with STM32H743ZITx rev V. UM2407 §§6–7 defaults to the ST-LINK V3
+Both boards use MB1364. Select `nucleo-h743zi2` for STM32H743ZITx or
+`nucleo-h753zi` for STM32H753ZITx (rev V). The H753 exposes IRQ 79
+(CRYP) and shares IRQ 80 between HASH and RNG. CRYP and HASH remain
+unmodelled. Strict MMIO halts on access and lenient MMIO provides
+plain registers with SVD reset values.
+
+UM2407 §§6–7 defaults to the ST-LINK V3
 8 MHz MCO on PH0 in bypass mode (SB45 ON, SB3/SB4 OFF). The 32.768 kHz LSE
 crystal is fitted. With PWR_CR1.DBP set, enabling LSE in RCC_BDCR makes
 LSERDY visible immediately. RTC registers remain unmodelled.
@@ -11,7 +17,8 @@ LD1. The board's leds() method returns LD1 green PB0, LD2 yellow PE1 and
 LD3 red PB14 in order, all active high. RTT scans 128 KiB of DTCM first,
 then 512 KiB of AXI SRAM.
 
-Run an ELF with `essiun run firmware.elf --board nucleo-h743zi2` (CLI only).
+Run an ELF with `essiun run firmware.elf --board nucleo-h743zi2` or
+`essiun run firmware.elf --board nucleo-h753zi`.
 Link the vector table at `0x08000000`. Address zero is ITCM RAM. The board
 starts on the 64 MHz HSI and supports PLL1 up to 480 MHz at VOS0.
 
