@@ -125,3 +125,36 @@ fn sev_event_is_consumed_by_wfe_and_wfi_sleeps() {
     assert_eq!(s.executed_instructions(), 3);
     assert_eq!(s.current_tick().0, 4);
 }
+
+// DDI 0419E B1.5.8: the T bit comes from the frame, and executing with T=0 is
+// a HardFault in the context returned to.
+#[test]
+fn return_to_a_frame_without_the_thumb_bit_faults() {
+    use essiun_core::{board::FaultPolicy, time::Tick};
+    for unprivileged in [false, true] {
+        for halt in [false, true] {
+            let mut s = boot(&[0x00, 0xdf, 0x07, 0x24]); // SVC; MOVS r4,#7
+            for n in [3, 11] {
+                s.bus_mut().load_flash(n * 4, &0x0800_0081u32.to_le_bytes());
+            }
+            s.bus_mut().load_flash(0x80, &[0x70, 0x47]);
+            s.cpu_mut().control = unprivileged as u8;
+            s.step_one();
+            assert_eq!(s.cpu().ipsr, 11);
+            let xpsr = s.cpu().sp() + 28;
+            s.cpu_write32(xpsr, 0).unwrap();
+            if halt {
+                s.set_fault_policy(FaultPolicy::HaltBeforeDelivery);
+            }
+            s.run_until(Tick(2));
+            assert_eq!(s.cpu().r[4], 0);
+            if halt {
+                assert_eq!(s.halt_reason(), Some("INVSTATE on exception return"));
+            } else {
+                assert_eq!(s.cpu().ipsr, 3);
+                let pc = s.cpu().sp() + 24;
+                assert_eq!(s.peek(pc, 4), Some(0x0800_0042));
+            }
+        }
+    }
+}

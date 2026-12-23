@@ -1037,6 +1037,9 @@ impl Stm32g071System {
                     self.fault(format!("exception return {e:?}"));
                 }
             }
+            if !self.cpu.epsr_t && self.halt.is_none() {
+                self.fault("INVSTATE on exception return".into());
+            }
         }
         if bits & CpuState::<CortexM0Plus>::SVC_REQUEST != 0 {
             match fault::svc_outcome(&self.scs, self.cpu.primask) {
