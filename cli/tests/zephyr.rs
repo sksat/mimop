@@ -14,7 +14,9 @@
 //!
 //! Select exact names with `ESSIUN_ZEPHYR_CASES=hello_world,kernel.semaphore`
 //! or the all-board smoke subset with `ESSIUN_ZEPHYR_SET=smoke`.
-//! These intersect with each other and the single positional name filter.
+//! `ESSIUN_ZEPHYR_SHARD=2/3` keeps every third trial from the second, for CI jobs
+//! that split the matrix. These intersect with each other and the single
+//! positional name filter.
 
 use essiun_testkit::zephyr::*;
 use libtest_mimic::{Arguments, Failed, Trial};
@@ -128,6 +130,13 @@ fn run_case(env: &ZephyrEnv, case: &Case, id: &str, board: &Board) -> Run {
     }
 }
 
+/// `K/N` as a zero-based index and a count.
+fn parse_shard(text: &str) -> Option<(usize, usize)> {
+    let (k, n) = text.split_once('/')?;
+    let (k, n) = (k.parse::<usize>().ok()?, n.parse().ok()?);
+    (1..=n).contains(&k).then(|| (k - 1, n))
+}
+
 fn main() {
     let args = Arguments::from_args();
     let manifest = Arc::new(load_manifest());
@@ -190,6 +199,11 @@ fn main() {
                 .with_ignored_flag(ignored),
             );
         }
+    }
+    if let Ok(shard) = std::env::var("ESSIUN_ZEPHYR_SHARD") {
+        let (index, count) = parse_shard(&shard)
+            .unwrap_or_else(|| panic!("ESSIUN_ZEPHYR_SHARD must be K/N with 1 <= K <= N: {shard}"));
+        trials = trials.into_iter().skip(index).step_by(count).collect();
     }
     if let Err(reason) = &env {
         eprintln!("zephyr cases ignored: {reason}");

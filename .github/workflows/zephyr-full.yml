@@ -12,7 +12,13 @@ on:
 
 jobs:
   zephyr:
-    name: Zephyr samples and ztests
+    name: Zephyr samples and ztests (${{ matrix.shard }})
+    # Building every image takes about 2.6 hours, and a run that hits the timeout saves no
+    # image cache, so an unsplit nightly run starts from nothing every time.
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: ${{ fromJSON(inputs.smoke && '["1/1"]' || '["1/3", "2/3", "3/3"]') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 120
     steps:
@@ -69,7 +75,7 @@ jobs:
       - uses: actions/cache@v6.1.0
         with:
           path: target/zephyr
-          key: zephyr-elf-${{ inputs.smoke && 'smoke' || 'full' }}-${{ steps.pins.outputs.digest }}-${{ hashFiles('cli/tests/zephyr/cases.toml', 'cli/tests/zephyr/overlays/*', 'scripts/zephyr-sdk.sh', 'scripts/zephyr-requirements.txt', 'testkit/src/os_layer.rs', 'testkit/src/zephyr*.rs', 'testkit/src/zephyr/*.rs') }}
+          key: zephyr-elf-${{ inputs.smoke && 'smoke' || 'full' }}-${{ matrix.shard }}-${{ steps.pins.outputs.digest }}-${{ hashFiles('cli/tests/zephyr/cases.toml', 'cli/tests/zephyr/overlays/*', 'scripts/zephyr-sdk.sh', 'scripts/zephyr-requirements.txt', 'testkit/src/os_layer.rs', 'testkit/src/zephyr*.rs', 'testkit/src/zephyr/*.rs') }}
       - run: |
           if [[ "${{ inputs.smoke }}" == true ]]; then
             export ESSIUN_ZEPHYR_SET=smoke
@@ -77,3 +83,4 @@ jobs:
           cargo test --release --locked -p essiun --test zephyr
         env:
           ESSIUN_REQUIRE_ZEPHYR: "1"
+          ESSIUN_ZEPHYR_SHARD: ${{ matrix.shard }}
