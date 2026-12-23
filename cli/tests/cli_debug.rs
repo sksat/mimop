@@ -295,7 +295,15 @@ fn unsupported_gdb_lists_boards() {
 }
 
 #[test]
-fn h743_bmp() {
+fn mb1364_bmp() {
+    for (board, chip) in [
+        ("nucleo-h743zi2", "STM32H743ZITx"),
+        ("nucleo-h753zi", "STM32H753ZITx"),
+    ] {
+        check_bmp(board, chip);
+    }
+}
+fn check_bmp(board: &str, chip: &str) {
     use std::{
         io::{BufRead, BufReader},
         process::Stdio,
@@ -306,12 +314,12 @@ fn h743_bmp() {
     let (_dir, path) = write_elf(FLASH);
     for args in [
         &["info"][..],
-        &["read", "--chip", "STM32H743ZITx", "b32", "0xe000ed00", "1"],
+        &["read", "--chip", chip, "b32", "0xe000ed00", "1"],
     ] {
         let mut server = Command::new(env!("CARGO_BIN_EXE_essiun"))
             .arg("run")
             .arg(&path)
-            .args(["--board", "nucleo-h743zi2", "--bmp", "0", "--verbose"])
+            .args(["--board", board, "--bmp", "0", "--verbose"])
             .stderr(Stdio::piped())
             .spawn()
             .unwrap();

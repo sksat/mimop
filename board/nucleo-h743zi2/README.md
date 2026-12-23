@@ -2,9 +2,10 @@
 
 Both boards use MB1364. Select `nucleo-h743zi2` for STM32H743ZITx or
 `nucleo-h753zi` for STM32H753ZITx (rev V). The H753 exposes IRQ 79
-(CRYP) and shares IRQ 80 between HASH and RNG. CRYP and HASH remain
-unmodelled. Strict MMIO halts on access and lenient MMIO provides
-plain registers with SVD reset values.
+(CRYP) and shares IRQ 80 between HASH and RNG. H753 models both
+peripherals with word-wide registers, interrupts and DMA1/2 via DMAMUX1
+(requests 76 and 77 for CRYP, 78 for HASH). H743 has neither peripheral.
+Both parts report device ID 0x450 and use the same GDB memory map.
 
 UM2407 §§6–7 defaults to the ST-LINK V3
 8 MHz MCO on PH0 in bypass mode (SB45 ON, SB3/SB4 OFF). The 32.768 kHz LSE
@@ -68,6 +69,21 @@ The `firmware-embassy` workspace uses embassy-stm32 0.6.0 and AXI SRAM.
 `hello` and echo incoming bytes at 115200 baud. The DMA example uses
 DMA1 streams 0 (TX) and 1 (RX). Tests check defmt timestamps over RTT,
 VCP frame times, LD1 transitions and WFE fast-forwarding.
+
+The H753 `crypto_firmware` test compares USART3 output from
+`firmware-embassy-crypto` against fixed SHA-256, HMAC-SHA-256, AES-CBC
+decryption, CTR and GCM vectors in blocking and DMA modes. GCM includes
+15 bytes of AAD and a 23-byte payload. The blocking HASH test interleaves
+two contexts. In embassy-stm32 0.6.0 the async HASH helper supplies a word
+count as a byte slice length, so the fixture uses Embassy's DMA channel
+directly for HASH. The CBC driver prepares a decryption key in both
+directions. The CCM driver waits for an empty input FIFO before enabling
+CRYP to consume B0, so the fixture omits CCM. Zephyr's AES ztest covers CCM
+through ST's HAL.
+
+Hubris demo tests cover both boards' task startup, Ethernet and LD1.
+The kernel test images use Hiffy's mailbox. Each suite result is printed
+with the name from the guest's `TESTS` table.
 
 The icount workload `stm32h743/fp64_loop/run_until` runs 2,000,000 ticks
 of exact double-precision arithmetic and signed integer conversions.

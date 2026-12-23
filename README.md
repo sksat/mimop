@@ -36,6 +36,7 @@ builds firmware you can load there.
 | STM32F446RE | Cortex-M4F | Nucleo-F446RE (`nucleo-f446re`) |
 | STM32F103C8 | Cortex-M3 | Blue Pill (`blue-pill`) |
 | STM32H743ZI | Cortex-M7 | Nucleo-H743ZI2 (`nucleo-h743zi2`) |
+| STM32H753ZI | Cortex-M7 | Nucleo-H753ZI (`nucleo-h753zi`) |
 | STM32G071RB | Cortex-M0+ (ARMv6-M) | Nucleo-G071RB (`nucleo-g071rb`) |
 | STM32L476RG | Cortex-M4F (ARMv7E-M) | Nucleo-L476RG (`nucleo-l476rg`) |
 
@@ -230,7 +231,12 @@ silicon yet (hardware-in-the-loop testing is planned).
   modelled: an access halts in the default strict mode, and `--mmio lenient`
   turns them into plain registers with their SVD reset values.
 
-**STM32H743ZI / Nucleo-H743ZI2**
+**STM32H743ZI / Nucleo-H743ZI2 and STM32H753ZI / Nucleo-H753ZI**
+
+- H753 adds HASH (SHA-1, SHA-224, SHA-256, MD5 and HMAC) and CRYP
+  (DES, TDES and AES including GCM and CCM). The [board tests](board/nucleo-h743zi2/README.md)
+  exercise blocking and DMA transfers. HASH finalization time is an estimate
+  and the saved HASH context layout is emulator-specific.
 
 - The CLI and web UI run Cortex-M7 ELF firmware on rev V silicon.
   The web UI uses a Nucleo-144 profile with Zio and morpho headers.
@@ -265,7 +271,7 @@ silicon yet (hardware-in-the-loop testing is planned).
   the stm32h7xx-hal example. Buffers go in AXI SRAM, SRAM1–3 or backup SRAM.
   ITCM, DTCM and SRAM4 cause a bus error, as on silicon. The cable starts
   unplugged. Rust code plugs it and exchanges frames through
-  `NucleoH743zi2System`; the CLI and the web UI cannot do so yet.
+  `NucleoH743zi2System` or `NucleoH753ziSystem`; the CLI and the web UI cannot do so yet.
 - USART1/2/3/6, UART4/5/7/8 and LPUART1 support RTS/CTS flow control.
 - SPI1–6 (H7 SPI with TSIZE, FIFO packets and frames of up to 32 bits) and
   I2C1–4 run as seven-bit masters with kernel clock selection, DMA and
@@ -288,7 +294,7 @@ silicon yet (hardware-in-the-loop testing is planned).
   while the CPU is stopped. WKUP pins wake Standby through a reset. Mixed
   domain standby and Stop with I2C wakeup (WUPEN) halt as unsupported.
 - Timer TRIG/COM DMA requests, DMAMUX synchronization and request generators, DMA1/2 bursts
-  and FIFO packing, LPTIM, HRTIM, ADC and RTC remain unsupported.
+  and FIFO packing outside the supported crypto transfers, LPTIM, HRTIM, ADC and RTC remain unsupported.
   So do RNG interrupts and error detection, flash writes and erases,
   option byte changes and rev Y silicon.
 
@@ -503,6 +509,7 @@ essiun run firmware.elf --board nucleo-f411re
 essiun run firmware.elf --board nucleo-f446re
 essiun run firmware.elf --board nucleo-l476rg
 essiun run firmware.elf --board nucleo-h743zi2
+essiun run firmware.elf --board nucleo-h753zi
 essiun run firmware.elf --board blue-pill
 
 # Wire external SPI/I2C devices to STM32 pins (repeatable). A device only
@@ -528,7 +535,7 @@ essiun errata --board pico2
 # are not offered: use `set can-use-hw-watchpoints 0` in GDB before `watch`.
 essiun run firmware.elf --gdb 1234
 
-# probe-rs (Black Magic Probe remote protocol; RP2040 and Nucleo-H743ZI2)
+# probe-rs (Black Magic Probe remote protocol; RP2040, Nucleo-H743ZI2 and Nucleo-H753ZI)
 essiun run firmware.elf --bmp 2345
 
 # Read RTT / defmt logs (every board except Arduino UNO; up channels only,
@@ -697,7 +704,7 @@ Arm board. Zephyr and the modules the boards need are git submodules
 and to the revisions its `west.yml` names, and its samples and ztest suites
 are essiun test cases (`cli/tests/zephyr/cases.toml`, DESIGN.md "Zephyr test
 layer"). Operating-limit warnings that stock Zephyr triggers on
-Nucleo-F411RE, Nucleo-H743ZI2 and Blue Pill are expected; they do not stop
+Nucleo-F411RE, Nucleo-H743ZI2, Nucleo-H753ZI and Blue Pill are expected; they do not stop
 the run.
 
 ```sh
@@ -731,7 +738,15 @@ which Zephyr leaves off on RP2040 by default.
 | `nucleo-g071rb` | `nucleo_g071rb` | 6/6 | 21 | | `fpu_sharing` (no FPU) |
 | `nucleo-l476rg` | `nucleo_l476rg` | 6/6 | 22 | | |
 | `nucleo-h743zi2` | `nucleo_h743zi` | 6/6 | 22 | | |
+| `nucleo-h753zi` | `nucleo_h753zi` | 7/7 | 25 | | |
 | `blue-pill` | `stm32_min_dev@blue` | 6/6 | 16 | `arm_interrupt` (IRQ 40 has the EXTI ISR, also on silicon), `gpio_api_1pin` (PC13 open-drain readback) | `common`, `mutex`, `workq` (do not fit 20 KiB SRAM), `fpu_sharing` (no FPU) |
+
+H753 also runs the STM32 crypto sample and the AES and HASH ztests.
+Zephyr declares AES GCM and CCM for the H755 but not for the H753, so one
+case adds the devicetree property and runs them too. SHA-384, SHA-512 and
+SHA-3 are skipped: the hardware does not have them.
+For the empty SHA-224 and SHA-256 vectors, ST's interrupt API returns
+`HAL_ERROR` and the Zephyr driver falls back to polling.
 
 Footprint of the images the test layer builds (bytes, FLASH = text + data,
 RAM = data + bss, from `arm-zephyr-eabi-size`; Zephyr SDK 1.0.1 GCC):
@@ -747,6 +762,7 @@ RAM = data + bss, from `arm-zephyr-eabi-size`; Zephyr SDK 1.0.1 GCC):
 | `nucleo_g071rb` | 13692 / 4114 | 13844 / 4114 | 17272 / 17778 | 40716 / 13691 |
 | `nucleo_l476rg` | 16324 / 4431 | 16480 / 4431 | 20200 / 18503 | 86210 / 33488 |
 | `nucleo_h743zi` | 19080 / 20835 | 19236 / 20835 | 22236 / 34907 | 89662 / 49892 |
+| `nucleo_h753zi` | 18884 / 20827 | 19040 / 20827 | 22040 / 34899 | 89222 / 49884 |
 | `stm32_min_dev@blue` | 14572 / 4194 | 14732 / 4194 | 18448 / 17858 | 42116 / 13771 |
 
 The `minimal` case builds `samples/basic/minimal` with the board's default
@@ -758,12 +774,12 @@ a case sets `CONFIG_ARM_MPU=y`.
 
 ## OS × board
 
-| OS | pico | xiao-rp2040 | pico2 | xiao-rp2350 | nucleo-f411re | nucleo-f446re | nucleo-g071rb | nucleo-l476rg | nucleo-h743zi2 | blue-pill | arduino-uno |
-|---|---|---|---|---|---|---|---|---|---|---|---|
-| FreeRTOS | pass | — | pass | — | pass | pass | pass | pass | pass | pass | — |
-| Zephyr | pass | pass | pass | pass | pass | pass | pass | pass | pass | pass | — |
-| Tock 2.3 | pass | — | pass | — | — | pass | — | — | — | — | — |
-| Hubris | — | — | — | — | — | — | — | — | pass | — | — |
+| OS | pico | xiao-rp2040 | pico2 | xiao-rp2350 | nucleo-f411re | nucleo-f446re | nucleo-g071rb | nucleo-l476rg | nucleo-h743zi2 | nucleo-h753zi | blue-pill | arduino-uno |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| FreeRTOS | pass | — | pass | — | pass | pass | pass | pass | pass | — | pass | — |
+| Zephyr | pass | pass | pass | pass | pass | pass | pass | pass | pass | pass | pass | — |
+| Tock 2.3 | pass | — | pass | — | — | pass | — | — | — | — | — | — |
+| Hubris | — | — | — | — | — | — | — | — | pass | pass | — | — |
 
 **pass** means the OS runs under the tested conditions (see Zephyr suite exceptions above and Hubris MMIO below) and **—** means untested.
 
@@ -780,7 +796,7 @@ because USB CDC is not available. The Cortex-M0+ has no fault status or
 address registers, so `mpu_probe` checks the process fault and the kernel
 address in the saved R0 there.
 
-The Hubris H743 demo runs for 1,000,000,000 ticks with strict MMIO and
+The Hubris demos on H743 and H753 each run for 1,000,000,000 ticks with strict MMIO and
 without halting. The only operating-limit warning allowed is the misaligned
 MPU region base. Instruction coverage checks that no kernel fault handler or
 `force_fault` ran, the task start count matches the pinned value, and every
@@ -789,11 +805,15 @@ of `task-udpbroadcast`, resolves neighbours in both directions and gets UDP
 echoes from `task-udpecho`, also after the cable was pulled and replugged. A second run uses a scenario to check two
 LD1 (PB0) edge intervals of 200,000,000 ticks each (±200,000 ticks).
 
+The H743 and H753 kernel suites each run 54 cases without humility.
+The host submits each case through Hiffy's mailbox, prints its name and
+checks the runner's result.
+
 Initialize `third_party/tock`, `third_party/libtock-rs` and `third_party/hubris`
 without recursion and install each tree’s Rust toolchain and targets as in
 [the workflow](.github/workflows/tock-hubris.yml). Tock also needs make
 and elf2tab 0.13.0 on PATH or at `ESSIUN_ELF2TAB`. Allow about 7 GB of
-scratch space for Hubris.
+scratch space per concurrent Hubris build.
 
 ```sh
 ESSIUN_REQUIRE_TOCK=1 cargo test --release --locked -p essiun --test tock
@@ -802,7 +822,7 @@ ESSIUN_REQUIRE_HUBRIS=1 cargo test --release --locked -p essiun --test hubris
 
 Without the require flags, missing tools or sources cause ignored trials.
 Set `ESSIUN_HUMILITY` to a humility binary (with the patch below) to also
-run `humility tasks`, `registers` and `probe` against the Hubris image. CI
+run `humility tasks`, `registers` and `probe` against both Hubris demos. CI
 does not run this check.
 Use `ESSIUN_TOCK_SET=smoke` for the PR console subset or
 `ESSIUN_TOCK_CASES=process_console,leds` to select cases by name.
@@ -812,7 +832,7 @@ Nightly and manual runs cover both layers.
 
 [humility](https://github.com/oxidecomputer/humility), Hubris's debugger,
 attaches through probe-rs, so it can use essiun's Black Magic Probe server on
-Nucleo-H743ZI2. The server models the H743's debug port: the SW-DP, AP0/AP1
+Nucleo-H743ZI2 and Nucleo-H753ZI. Both share device ID 0x450. The server models the SW-DP, AP0/AP1
 AHB-APs and the AP2 debug APB, the ST and Cortex-M7 ROM tables, DBGMCU, the
 core debug registers and the FPB. humility opens a new connection for every
 command, so add `--bmp-keep-alive`: the server then accepts one client after
@@ -929,14 +949,14 @@ name because `--profile` prints the separate emulator counters.
 | [`essiun-stm32-mainline`](https://crates.io/crates/essiun-stm32-mainline) | Shared STM32 Mainline (Cortex-M3/M4/M7) SoC glue: NVIC, SCS, exception delivery, CPU bus view |
 | [`essiun-stm32f411`](https://crates.io/crates/essiun-stm32f411) | STM32F411 Cortex-M4F SoC emulator |
 | [`essiun-stm32f446`](https://crates.io/crates/essiun-stm32f446) | STM32F446 Cortex-M4F SoC emulator |
-| [`essiun-stm32h743`](https://crates.io/crates/essiun-stm32h743) | STM32H743 Cortex-M7 SoC emulator |
+| [`essiun-stm32h743`](https://crates.io/crates/essiun-stm32h743) | STM32H743 and STM32H753 Cortex-M7 SoC emulator |
 | [`essiun-stm32f103`](https://crates.io/crates/essiun-stm32f103) | STM32F103 Cortex-M3 SoC emulator |
 | [`essiun-stm32g071`](https://crates.io/crates/essiun-stm32g071) | STM32G071 Cortex-M0+ SoC emulator |
 | [`essiun-stm32l476`](https://crates.io/crates/essiun-stm32l476) | STM32L476 Cortex-M4F SoC emulator |
 | [`essiun-rp-pico`](https://crates.io/crates/essiun-rp-pico) / [`essiun-rp-pico2`](https://crates.io/crates/essiun-rp-pico2) / [`essiun-xiao-rp2040`](https://crates.io/crates/essiun-xiao-rp2040) / [`essiun-xiao-rp2350`](https://crates.io/crates/essiun-xiao-rp2350) / [`essiun-arduino-uno`](https://crates.io/crates/essiun-arduino-uno) | Board profiles |
 | [`essiun-nucleo-f411re`](https://crates.io/crates/essiun-nucleo-f411re) | Nucleo-F411RE board profile |
 | [`essiun-nucleo-f446re`](https://crates.io/crates/essiun-nucleo-f446re) | Nucleo-F446RE board profile |
-| [`essiun-nucleo-h743zi2`](https://crates.io/crates/essiun-nucleo-h743zi2) | Nucleo-H743ZI2 board profile |
+| [`essiun-nucleo-h743zi2`](https://crates.io/crates/essiun-nucleo-h743zi2) | Nucleo-H743ZI2 and Nucleo-H753ZI board profiles |
 | [`essiun-blue-pill`](https://crates.io/crates/essiun-blue-pill) | Blue Pill board profile |
 | [`essiun-nucleo-g071rb`](https://crates.io/crates/essiun-nucleo-g071rb) | Nucleo-G071RB board profile |
 | [`essiun-nucleo-l476rg`](https://crates.io/crates/essiun-nucleo-l476rg) | Nucleo-L476RG board profile |

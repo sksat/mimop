@@ -1674,9 +1674,11 @@ APB2 タイマと ADC を加えた直後は busy_loop `run_until` 131.24、`step
 
 L476 を `essiun-icount` に link すると、F411 / F446 の busy_loop が `run_until` で +3.9% (101.86 → 105.86、102.45 → 106.46)、`step_one` で +1.7% 増える。共有 crate の変更だけを含む commit (`essiun-icount` に L476 を加える前) では値は変わらず、増分は F411 の `run_slices` に inline された `decode_cache.rs` (+4.8M Ir) と `bool.rs` (+3.2M Ir) に出る。Mainline の generic code の instance が増えて LLVM の inline 判断が変わった codegen の副作用で、emulator の処理量は変わっていない。F411 / F446 の freertos も +0.4% / +0.8% (11.39 → 11.43、11.44 → 11.54) 増える。局所的な inline 指定では直さず、F411 系の fused loop を構造的に見直す際に扱う。これらの値と、同じ測定で下がった F103 の値で基準値を更新した。
 
-### 10.19 STM32H743 SoC 仕様と Nucleo-H743ZI2
+### 10.19 STM32H743 / H753 SoC 仕様と Nucleo-H743ZI2 / H753ZI
 
-`essiun-stm32h743` (`soc/stm32h743`) は STM32H743ZI の rev V を対象とする。シリコンの改版は DBGMCU_IDC = 0x2003_6450、コアの改版は Cortex-M7 r1p1 (CPUID = 0x411F_C271、Arm Cortex-M7 TRM §1.7) である。§10.13 の `CortexM7` と `essiun-stm32-mainline` の `CortexM7r1p1Scs`、NVIC、例外配送、CPU bus を使う。NVIC は WKUP (IRQ 149) までの 150 slot、優先度 4 bit で、予約位置は無効とする。RM0433 Rev 9 §19.1 p.752、§19.1.2 Table 147 p.760 から 32 本単位で 5 組となり、ICTR.ITLINESNUM は 4 と算出した。
+`essiun-stm32h743` (`soc/stm32h743`) は STM32H743ZI と STM32H753ZI の rev V を対象とする。シリコンの改版は DBGMCU_IDC = 0x2003_6450、コアの改版は Cortex-M7 r1p1 (CPUID = 0x411F_C271、Arm Cortex-M7 TRM §1.7) である。§10.13 の `CortexM7` と `essiun-stm32-mainline` の `CortexM7r1p1Scs`、NVIC、例外配送、CPU bus を使う。NVIC は WKUP (IRQ 149) までの 150 slot、優先度 4 bit で、予約位置は無効とする。RM0433 Rev 9 §19.1 p.752、§19.1.2 Table 147 p.760 から 32 本単位で 5 組となり、ICTR.ITLINESNUM は 4 と算出した。
+
+基板は `Mb1364<M>` の型引数で区別し、`Model::PART` から SoC の `Part` を選ぶ。H743 では暗号周辺回路を持たず、H753 だけが HASH と CRYP の状態、アドレス窓、割り込みと DMA 要求を持つ。GDB のターゲット記述とメモリマップは共通で、BMP から読めるデバイス ID はどちらも 0x450 である。
 
 **STM32H753 の HASH** (RM0433 §36): H753 のみ 0x4802_1400 に HASH を置く。32 bit 幅以外のアクセスは BusFault とする。SHA-1、MD5、SHA-224、SHA-256 と各 HMAC に対応し、DATATYPE による並べ替え後の上位 bit から NBLW を数える。CPU では次のブロックの最初の 1 語、DMA では FIFO の 16 語目で中間計算を開始する。DMA1/2 の DMAMUX1 要求 78 を使い、MDMA に専用トリガはない。ES0392 §2.2.28 の DMA 競合による入力破損は再現しない。IRQ 80 は RNG と共用し、HASH の DINIS と DCIS を IMR でマスクした論理和を使う。
 
@@ -1689,6 +1691,12 @@ Table 303 の計算時間は SHA-1 が 66 HCLK、他は 50 HCLK。最終段の�
 退避用の CSGCMCCM0–3 は GHASH または CBC-MAC、4–7 はカウンタ、CSGCM0–3 は H、4–7 は E(K, J0) を保持する。GCM は J0+1 で初期化し、IV1RR は次のペイロード用カウンタより 1 先を示す (§35.4.8、STM32H7 HAL の `CRYP_Workaround`)。CCM は CTR1 で始める。B0 は HAL の rev B 以降の手順に合わせ、並べ替えずに取り込む。CRYPEN が 0 の間、入力 FIFO は処理されない。embassy-stm32 0.6.0 の `cryp_v3` は CCM の B0 を byte 順で書き、CRYPEN を立てる前に FIFO が空になるのを待つ。§35.4.15 の手順 f と異なり、本モデルではこの待ちが終わらない。
 
 rev V では HAL の rev B 以降の処理と `cryp_v3` に合わせ、RM0433 Rev 9 に記載のない CR.NPBLB (CMSIS 定義) で認証対象の末尾を 0 にする。最終段の長さと CTR0 は DATATYPE による並べ替えを行わず、出力タグには適用する。§35.4.8 の CTR を使う回避策のうち、GCM の最終段に追加する暗号文の語順は rev V で確認できない。DATATYPE が 0 の場合だけ 2 ブロックを受け付け、それ以外は 2 ブロック目で理由を付けて停止する。
+
+**ゲストによる検証**: H753 の `crypto_firmware` は USART3 の出力を固定ベクトルと比較する。SHA-256 と HMAC-SHA-256 はブロッキング時に 2 個のコンテキストを交互に使う。embassy-stm32 0.6.0 の `Hash::accumulate` はバイト列の長さに語数を渡すため、DMA1 が転送する量は要求の 1/4 になる。そこで DMA 版は `Hash::start` の後、同じライブラリの DMA チャネルにバイト数を渡す。HASH と CRYP の DMA は連続したバイト列と 32 bit レジスタの間の FIFO パッキングに対応する。最終ブロックの実機での所要時間と CSR の実機上の配置は検証していない。
+
+CRYP はブロッキングと DMA の両方で AES-CBC 復号、CTR 暗号化、GCM 暗号化とタグ (AAD 15 byte、本文 23 byte) を照合する。CBC は同版が暗号化時にも復号鍵を準備するため復号で試験する。CTR の復帰時にも認証用レジスタが書かれるので、非認証モードの開始時に復帰判定用の書き込み履歴を消す。Zephyr は ECB、CBC、CTR と SHA-224、SHA-256 を検査する。空入力は ST の `HASH_Start_IT` が HAL_ERROR を返し、ポーリングで処理される。Zephyr は H755 の CRYP にだけ `gcm-ccm-supported` を宣言しているので、`crypto.aes_aead` は overlay で H753 にも宣言する。ST の HAL が GCM と CCM の各段階を駆動し、暗号文とタグを試験ベクトルと照合する。
+
+Hubris のデモとカーネル試験は両基板で実行する。デモではタスクの起動、例外の有無、LED と Ethernet を検査する。カーネル試験では suite の `TESTS` から 54 件の試験名を読み、hiffy の `RunTest` を介して runner の返答を照合する。スタック枯渇試験では MPU 違反に続いて例外フレームの保存にも失敗する。この時点ではまだ MemManage に入っていないので、同じ例外で DACCVIOL と MSTKERR を通知する。BusFault と HardFault でも同様で、lockup になるのは割り込まれた側の実行優先度が既に HardFault 以上のときだけである (DDI 0403E B1.5.6)。Gimlet 用 `drv/stm32h7-hash` はデモに含まれない。SoC 試験では同ドライバの INIT、ブロック入力、DCIE、DCAL、ダイジェスト読み出しの順序を再現する。
 
 **メモリ配置と起動** (DS12110、RM0433 §§2.3、2.6): UM2407 Rev 6 Table 22 p.44 注 1 の既定配線 (BOOT0 = 0) で、RM0433 Rev 9 §2.6 Table 9 p.138 の BOOT_ADD0 が選ぶ起動 vector の取得先は 0x0800_0000 である。0 番地は読み書きできる ITCM で、flash の alias はない。SRAM、周辺とも bit-band はない。ELF の各 segment は次のいずれか 1 窓に収める。flash はロード後は読み出し専用で、RAM の segment のファイルに無い末尾は 0 で埋める。
 
@@ -2663,6 +2671,8 @@ ztest の導入で見つけた emulator の不具合 (ARMv6-M の CCR 書き込�
 | pico2 | raspberry_pi_pico_2 | 150 | 0x10040000 / 0x20010000 | GP25 |
 | pico | raspberry_pi_pico | 125 | 0x10040000 / 0x20012000 | GP25 |
 | nucleo-h743zi2 | demo-stm32h743-nucleo | 400 | app-h743.toml で割り当てる | PB0 |
+| nucleo-h753zi | demo-stm32h753-nucleo | 400 | app-h753.toml で割り当てる | PB0 |
+| nucleo-h743zi2 / nucleo-h753zi | tests-stm32h743 / tests-stm32h753 | 64 | test/tests-stm32h7 の各 app で割り当てる | — |
 
 Tock は `make -C boards/<board>` で kernel を作る。libtock-rs の staging clone に、リポジトリに収録した `cli/tests/tock/libtock-rs.Cargo.lock` を Cargo.lock として置き、essiun 独自の app は `cli/tests/tock/apps` から clone の `examples/` にコピーする。lockfile の内容も cache key に含める。libtock-rs の platform 表は 2.3 の process RAM 配置と合わないので、`LIBTOCK_LINKER_*` で領域を指定して example を `--locked` で release build し、elf2tab 0.13.0 で TBF にする。kernel ELF の entry とファイル上にデータを持つ PT_LOAD の物理アドレスを保ち、app flash に TBF と探索を止める 4 KiB の 0xff を追加して trial ごとに ELF32 を作る。Tock の kernel と TBF、Hubris の 3 本の ELF は `target/{tock,hubris}` に atomic rename で保存する。key には対応する tree の commit と追跡ファイルの差分、patch の内容、rustc・Cargo・変換ツールの版、host、build 引数と指定した環境変数、builder のソースを含める。
 
@@ -2670,7 +2680,7 @@ Zephyr と同様に正常系は終了コード 0 と HALTED 行なしを要求�
 
 Pico (RP2040) も 4 件すべてを通す。mpu_probe だけは期待する出力を board ごとに変える (`expect_on`)。ARMv6-M には fault の種類と番地を示す register が無く、Tock は `No Cortex-M faults detected` と表示するので、process 名に加えて、保存された R0 が読み出し先の 0x20000000 であることを要求する。
 
-Hubris は 1 trial で、in-process の通信試験 1 回と CLI の実行 2 回を行う。ETH をモデル化した (§10.19) ので、どれも `--mmio strict` で走る。通信試験は、task-udpbroadcast が送る IPv6 multicast から MAC と link-local address を知り、互いの neighbour solicitation に答え、port 7 (task-udpecho) への UDP が返ることを確かめる。ケーブルを抜き差しした後にも同じ echo を確かめ、MAC が挿入した checksum も検証する。op-limits は RNG の base 0x48021800 が SIZE 4 KiB に整列していないために出る `MPU region base not aligned to SIZE` だけを要求する。
+Hubris のデモは基板ごとに 1 trial で、in-process の通信試験 1 回と CLI の実行 2 回を行う。ETH をモデル化した (§10.19) ので、どれも `--mmio strict` で走る。通信試験は、task-udpbroadcast が送る IPv6 multicast から MAC と link-local address を知り、互いの neighbour solicitation に答え、port 7 (task-udpecho) への UDP が返ることを確かめる。ケーブルを抜き差しした後にも同じ echo を確かめ、MAC が挿入した checksum も検証する。op-limits は RNG の base 0x48021800 が SIZE 4 KiB に整列していないために出る `MPU region base not aligned to SIZE` だけを要求する。
 
 実行 A は 10 億 tick 走らせ、`--coverage-json` の命令実行回数を kernel.elf のシンボルと照合する。HardFault、MemoryManagement、BusFault、UsageFault と、マングル名に force_fault を含む全関数の範囲内に実行命令があれば失敗とする。先頭は Thumb bit を落とし、サイズ 0 なら先頭だけを見る。reinitialize を含む関数の先頭命令の実行回数の合計を `task_starts` に固定し、jefe による task 再起動を検出する。各パターンに一致するシンボルが必須で、idle.elf の entry (Thumb bit を除く) も 1 回以上実行されることを要求する。全 task の entry が 1 回以上実行されることも要求する。ETH が無かった間は task-net が 1 ms ごとに DMAMR.SWR を読み続け、task-net を呼ぶ task はそこで止まっていた。control_plane_agent が USART1 で使う RTS / CTS (§10.19) は、これが解消して初めて必要だと分かった。
 

@@ -9,7 +9,7 @@ repository.workspace = true
 homepage.workspace = true
 readme.workspace = true
 documentation = "https://docs.rs/essiun"
-description = "essiun microcontroller emulator (RP2040, RP2350, STM32F103, STM32F411, STM32F446, STM32G071, STM32L476, STM32H743, ATmega328P): library facade over the SoC and board crates, and the `essiun` command-line runner, debugger and test harness"
+description = "essiun microcontroller emulator (RP2040, RP2350, STM32F103, STM32F411, STM32F446, STM32G071, STM32L476, STM32H743, STM32H753, ATmega328P): library facade over the SoC and board crates, and the `essiun` command-line runner, debugger and test harness"
 keywords = ["emulator", "microcontroller", "rp2040", "rp2350", "avr"]
 categories = ["command-line-utilities", "emulators", "development-tools"]
 # Ship the library sources only. Tests, benches and fixtures stay in the
