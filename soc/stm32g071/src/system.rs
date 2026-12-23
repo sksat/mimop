@@ -1135,23 +1135,24 @@ impl Stm32g071System {
                 }
                 Err(e) => (Err(e), true),
             };
-            if wrapper.code_write {
-                if let Some((start, end)) = wrapper.bus.take_sram_writes() {
-                    self.cache.invalidate_range(start, end);
+            // Quiet instructions cannot fail, store or raise a request.
+            debug_assert!(result.1 || result.0.is_ok() && !wrapper.code_write);
+            if result.1 {
+                if wrapper.code_write {
+                    if let Some((start, end)) = wrapper.bus.take_sram_writes() {
+                        self.cache.invalidate_range(start, end);
+                    }
+                    wrapper.code_write = false;
                 }
-                wrapper.code_write = false;
-            }
-            self.executed += 1;
-            if result.0.is_err()
-                || result.1
-                    && (wrapper.touched_mmio
-                        || self.cpu.has_requests()
-                        || before_mask != self.cpu.primask
-                        || wrapper.unsupported_mpu.is_some()
-                        || wrapper.unsupported_scs.is_some())
-            {
-                exit_result = Some(result.0);
-                break;
+                // Both recorded halt reasons come from PPB accesses, which set touched_mmio.
+                if result.0.is_err()
+                    || wrapper.touched_mmio
+                    || self.cpu.has_requests()
+                    || before_mask != self.cpu.primask
+                {
+                    exit_result = Some(result.0);
+                    break;
+                }
             }
             self.tick.0 += 1;
         }
@@ -1262,7 +1263,10 @@ impl Stm32g071System {
             }
             let before = self.tick.0;
             self.execute_batch(end);
-            self.batched_ticks += self.tick.0 - before;
+            // One instruction is one tick.
+            let ticks = self.tick.0 - before;
+            self.batched_ticks += ticks;
+            self.executed += ticks;
             self.batch_exits += 1;
             self.service_boundary();
         }
