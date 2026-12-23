@@ -1,6 +1,6 @@
 use super::*;
-use crate::cpu::{ExecMode, decode};
-use essiun_cortex_m::v6m::pmsav6::{Access, default_map_xn};
+use essiun_cortex_m::v6m::pmsav6::Pmsa;
+use essiun_cortex_m::v6m::protection::{ProtectedBus, ProtectedPort};
 use execute::CpuError;
 
 impl Rp2040System {
@@ -35,20 +35,6 @@ impl Rp2040System {
         self.halted = true;
         self.effects.batch_break = true;
     }
-}
-
-// DDI 0419E D3.6.1 reserves the v7-M fault registers. Tock's common
-// HardFault handler snapshots them even on M0+, where no syndrome exists.
-pub(super) fn ppb_fallback(scs: &RpScs, address: u32) -> Option<u32> {
-    match address {
-        0xe000_ed28 | 0xe000_ed2c | 0xe000_ed34 | 0xe000_ed38 | 0xe000_ed3c => Some(0),
-        _ => scs.read_mpu(address),
-    }
-}
-
-/// Whether [`ScsBus`] can complete an access that the ordinary bus reported as unmapped.
-pub(super) fn in_scs_fallback(address: u32) -> bool {
-    matches!(address, 0xe000_ed28..=0xe000_ed3f | 0xe000_ed90..=0xe000_eda3)
 }
 
 /// Adds the MPU registers to the CPU's bus. The unchecked step reaches it only
@@ -94,105 +80,20 @@ impl BusAccessor<MasterId> for ScsBus<'_> {
     }
 }
 
-pub(super) struct ProtectedBus<'a> {
-    inner: ScsBus<'a>,
-    privileged: bool,
-    negative: bool,
-}
-impl<'a> ProtectedBus<'a> {
-    pub(super) fn new(inner: SystemBus<'a>, cpu: &CpuState) -> Self {
-        Self {
-            privileged: cpu.mode == ExecMode::Handler || cpu.control & 1 == 0,
-            negative: inner.nvic.negative_priority(),
-            inner: ScsBus(inner),
-        }
+impl ProtectedPort<MasterId, 8> for ScsBus<'_> {
+    fn mpu(&self) -> &Pmsa<8> {
+        self.0.nvic.mpu()
     }
-    fn check(&self, address: u32, size: u32, access: Access) -> Result<(), BusError> {
-        if address & (size - 1) != 0 {
-            return Err(BusError::Alignment {
-                address,
-                width: if size == 2 {
-                    AccessWidth::HalfWord
-                } else {
-                    AccessWidth::Word
-                },
-            });
-        }
-        if !self.privileged && (0xe0000000..0xe0100000).contains(&address) {
-            return Err(BusError::PrivilegeViolation { address });
-        }
-        if !self
-            .inner
-            .0
-            .nvic
-            .mpu()
-            .permits(address, size, access, self.privileged, self.negative)
-        {
-            return Err(BusError::AccessViolation { address });
-        }
-        Ok(())
-    }
-    fn execute_permission(&self, address: u32) -> Result<(), CpuError> {
-        if address >= 0xe0000000 {
-            return Err(CpuError::ExecuteNever { address });
-        }
-        Ok(self.check(address, 2, Access::Execute)?)
-    }
-    pub(super) fn fetch(
-        &mut self,
-        cache: &mut DecodeCache,
-        pc: u32,
-        master: &MasterId,
-    ) -> Result<(DecodedInsn, u32), CpuError> {
-        self.execute_permission(pc)?;
-        if let Some((insn, width)) = cache.lookup(pc) {
-            if width == 4 {
-                self.execute_permission(pc + 2)?;
-            }
-            return Ok((insn.clone(), width));
-        }
-        let first = self.inner.read16(master, pc)?;
-        let second = if decode::is_32bit_prefix(first) {
-            self.execute_permission(pc + 2)?;
-            Some(self.inner.read16(master, pc + 2)?)
-        } else {
-            None
-        };
-        let insn = decode::decode(first, second).map_err(CpuError::DecodeError)?;
-        let width = insn.width();
-        // An unchecked cache hit after disabling the MPU trusts both halfwords.
-        if !default_map_xn(pc) && (width == 2 || !default_map_xn(pc + 2)) {
-            self.inner.0.bus.mark_code(pc, width);
-            cache.insert(pc, insn.clone(), width);
-        }
-        Ok((insn, width))
+
+    fn code_cached(&mut self, pc: u32, width: u32) {
+        self.0.bus.mark_code(pc, width);
     }
 }
 
-impl BusAccessor<MasterId> for ProtectedBus<'_> {
-    fn read8(&mut self, ctx: &MasterId, address: u32) -> Result<u8, BusError> {
-        self.check(address, 1, Access::Read)?;
-        self.inner.read8(ctx, address)
-    }
-    fn write8(&mut self, ctx: &MasterId, address: u32, value: u8) -> Result<(), BusError> {
-        self.check(address, 1, Access::Write)?;
-        self.inner.write8(ctx, address, value)
-    }
-    fn read16(&mut self, ctx: &MasterId, address: u32) -> Result<u16, BusError> {
-        self.check(address, 2, Access::Read)?;
-        self.inner.read16(ctx, address)
-    }
-    fn write16(&mut self, ctx: &MasterId, address: u32, value: u16) -> Result<(), BusError> {
-        self.check(address, 2, Access::Write)?;
-        self.inner.write16(ctx, address, value)
-    }
-    fn read32(&mut self, ctx: &MasterId, address: u32) -> Result<u32, BusError> {
-        self.check(address, 4, Access::Read)?;
-        self.inner.read32(ctx, address)
-    }
-    fn write32(&mut self, ctx: &MasterId, address: u32, value: u32) -> Result<(), BusError> {
-        self.check(address, 4, Access::Write)?;
-        self.inner.write32(ctx, address, value)
+impl ScsBus<'_> {
+    pub(super) fn protected(self, cpu: &CpuState) -> ProtectedBus<Self, MasterId, 8> {
+        let negative = self.0.nvic.negative_priority();
+        ProtectedBus::new(self, cpu, negative)
     }
 }
 
@@ -203,31 +104,7 @@ pub(super) fn step(
     bus: SystemBus<'_>,
     master: &MasterId,
 ) -> Result<(), CpuError> {
-    let mut bus = ProtectedBus::new(bus, cpu);
+    let mut bus = ScsBus(bus).protected(cpu);
     let (insn, width) = bus.fetch(cache, cpu.pc, master)?;
     execute_checked(cpu, &mut bus, master, &insn, width)
-}
-
-pub(super) fn execute_checked(
-    cpu: &mut CpuState,
-    bus: &mut impl BusAccessor<MasterId>,
-    master: &MasterId,
-    insn: &DecodedInsn,
-    width: u32,
-) -> Result<(), CpuError> {
-    let saved = execute::is_multiword(insn).then(|| cpu.reg.clone());
-    let result = execute::execute_decoded(cpu, bus, master, insn, width);
-    if let Some(reg) = saved
-        && matches!(
-            result,
-            Err(CpuError::BusError(
-                BusError::AccessViolation { .. }
-                    | BusError::PrivilegeViolation { .. }
-                    | BusError::Alignment { .. }
-            ))
-        )
-    {
-        cpu.reg = reg;
-    }
-    result
 }

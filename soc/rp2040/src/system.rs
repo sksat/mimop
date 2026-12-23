@@ -11,6 +11,7 @@ use essiun_core::lenient_mmio::{LenientBus, LenientMmio, MmioPolicy};
 use essiun_core::profile::ProfileCounters;
 use essiun_core::time::Tick;
 use essiun_cortex_m::v6m::fault::{self, FaultOutcome, SvcOutcome};
+use essiun_cortex_m::v6m::protection::{execute_checked, in_scs_fallback, ppb_fallback};
 use essiun_cortex_m::v6m::scs::Exception;
 use essiun_peripheral_ip::pl011::UART_REF_CLK_HZ;
 use essiun_rp_common::lenient_mmio::RpPolicy;
@@ -4661,7 +4662,7 @@ impl Rp2040System {
         };
         let checked = self.bus.protected(core_id);
         // The checked step has already offered this address to the MPU.
-        let scs_window = !checked && protection::in_scs_fallback(address);
+        let scs_window = !checked && in_scs_fallback(address);
         if self.lenient_mmio.is_none() && !scs_window {
             return Err(error);
         }
@@ -4688,11 +4689,9 @@ impl Rp2040System {
                 effects: &mut self.effects,
             };
             if checked {
-                protection::ProtectedBus::new(fetch_bus, cpu).fetch(
-                    decode_cache,
-                    cpu.pc,
-                    &master_id,
-                )
+                protection::ScsBus(fetch_bus)
+                    .protected(cpu)
+                    .fetch(decode_cache, cpu.pc, &master_id)
             } else {
                 cached_decode(decode_cache, cpu, &mut fetch_bus, &master_id)
                     .map(|(i, w, _)| (i.clone(), w))
@@ -4740,10 +4739,10 @@ impl Rp2040System {
         };
         let now = self.current_tick.0;
         let (result, accessed) = if checked {
-            let bus = protection::ProtectedBus::new(bus.0, cpu);
+            let bus = bus.protected(cpu);
             let mut wrapper = LenientBus::new(bus, store, cpu.pc, now, policy);
             (
-                protection::execute_checked(cpu, &mut wrapper, &master_id, &insn, width),
+                execute_checked(cpu, &mut wrapper, &master_id, &insn, width),
                 wrapper.accessed,
             )
         } else {
@@ -6121,7 +6120,7 @@ impl Rp2040System {
                 .core0
                 .scs
                 .peek_with_ipsr(address, self.current_tick.0, self.core0.cpu.ipsr)
-                .or_else(|| protection::ppb_fallback(&self.core0.scs, address)),
+                .or_else(|| ppb_fallback(&self.core0.scs, address)),
             // debug_read_reg peeks the RX FIFO instead of popping it.
             MmioRegion::Pio { index, offset, .. } => {
                 let pio = if index == 0 {
