@@ -267,3 +267,43 @@ fn mb1364_hello_is_identical() {
     assert!(!frames.is_empty());
     assert_eq!(frames, b.take_vcp_tx());
 }
+
+#[test]
+fn ethernet_host() {
+    use essiun_core::ethernet::PushError;
+    let mut board = Board::new();
+    let input: &mut dyn BoardInput = &mut board;
+    assert!(input.input_capabilities().ethernet);
+    let host = input.ethernet().unwrap();
+    assert!(!host.cable_plugged());
+    host.set_cable(true);
+    assert!(host.cable_plugged());
+    host.push_frame(vec![0; 60]).unwrap();
+    assert!(host.take_frames().is_empty());
+    host.set_cable(false);
+    assert_eq!(host.push_frame(vec![0; 60]), Err(PushError::Unplugged));
+}
+
+#[test]
+fn clock_boundaries() {
+    use essiun_core::state::SaveState;
+    let Some(mut step) = boot("clock400") else {
+        return;
+    };
+    let mut timed = step.fork().unwrap();
+    let mut full = step.fork().unwrap();
+    let limit = Tick(5000);
+    while step.current_tick() < limit {
+        let hz = step.sys_clk_hz();
+        while step.current_tick() < limit && step.sys_clk_hz() == hz {
+            assert!(step.step_one());
+        }
+        (&mut timed as &mut dyn BoardSystem).run_until_clock_change(limit);
+        assert_eq!(timed.current_tick(), step.current_tick());
+        assert_eq!(timed.sys_clk_hz(), step.sys_clk_hz());
+        assert!(timed.save_state().unwrap() == step.save_state().unwrap());
+    }
+    assert_eq!(step.sys_clk_hz(), 400_000_000);
+    full.run_until(limit);
+    assert!(full.save_state().unwrap() == step.save_state().unwrap());
+}

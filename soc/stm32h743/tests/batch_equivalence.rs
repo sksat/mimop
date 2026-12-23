@@ -139,3 +139,42 @@ fn dma_status_poll() {
         check_poll(&s, 1000, if tx { 100 } else { 0 });
     }
 }
+
+#[test]
+fn clock_changes_end_batches() {
+    for mpu in [false, true] {
+        // Consecutive stores to D1CFGR halve and restore the CPU clock.
+        let mut step = program(&[0x6001, 0x6002, 0xe7fe]);
+        step.cpu_mut().r[..3].copy_from_slice(&[R + 24, 8 << 8, 0]);
+        if mpu {
+            step.cpu_write32(0xe000_ed94, 5).unwrap();
+        }
+        let mut run = step.fork().unwrap();
+        let mut full = step.fork().unwrap();
+        for (tick, hz) in [(1, 32_000_000), (2, 64_000_000), (100, 64_000_000)] {
+            while step.current_tick() < Tick(tick) {
+                assert!(step.step_one());
+            }
+            run.run_until_clock_change(Tick(100));
+            assert_eq!((run.current_tick(), run.sys_clk_hz()), (Tick(tick), hz));
+            assert!(step.save_state().unwrap() == run.save_state().unwrap());
+        }
+        full.run_until(Tick(100));
+        assert!(step.save_state().unwrap() == full.save_state().unwrap());
+    }
+}
+
+#[test]
+fn pending_system_reset_changes_clock_on_first_step() {
+    let mut step = program(&[0xe7fe]);
+    step.cpu_write32(R + 24, 8 << 8).unwrap();
+    step.cpu_write32(0xe000_ed0c, 0x05fa_0004).unwrap();
+    let mut run = step.fork().unwrap();
+    assert!(step.step_one());
+    run.run_until_clock_change(Tick(100));
+    assert_eq!(
+        (run.current_tick(), run.sys_clk_hz()),
+        (Tick(1), 64_000_000)
+    );
+    assert!(run.save_state().unwrap() == step.save_state().unwrap());
+}

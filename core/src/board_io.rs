@@ -24,6 +24,7 @@ pub struct InputCapabilities {
     pub paced_uart_ports: u8,
     /// Host warm reset drives the board's RUN/RESET pin when its SoC has a reset contract.
     pub reset: bool,
+    pub ethernet: bool,
 }
 
 /// A stimulus the board cannot represent or a malformed argument.
@@ -44,6 +45,10 @@ impl std::error::Error for InputError {}
 
 /// Host stimuli applied at the current virtual tick and visible to the next instruction.
 pub trait BoardInput {
+    /// The Ethernet connector, on boards that have one.
+    fn ethernet(&mut self) -> Option<&mut dyn crate::ethernet::EthernetHost> {
+        None
+    }
     /// Whether `attach_bus_device` is supported.
     fn bus_device_support(&self) -> bool {
         false

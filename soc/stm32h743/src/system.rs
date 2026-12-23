@@ -257,24 +257,35 @@ impl Stm32h743System {
     }
     /// Execute instructions through a shared CPU bus until the limit or a halt.
     pub fn run_until(&mut self, limit: Tick) {
+        self.run_until_impl::<false>(limit);
+    }
+
+    pub fn run_until_clock_change(&mut self, limit: Tick) {
+        self.run_until_impl::<true>(limit);
+    }
+
+    fn run_until_impl<const WATCH_CLOCK: bool>(&mut self, limit: Tick) {
+        let hz = self.sys_clk_hz();
         // Host writes can leave a request pending without a guest SCS store.
         if self.tick < limit && self.scs.has_control_request() && !self.step_one() {
             return;
         }
-        self.run_until_impl(limit);
-    }
-
-    fn run_until_impl(&mut self, limit: Tick) {
         if self.halt.is_some() {
             self.bus.advance_to(self.tick);
             return;
         }
         let mut resumed = false;
-        while self.tick < limit && self.halt.is_none() {
+        while self.tick < limit && self.halt.is_none() && (!WATCH_CLOCK || self.sys_clk_hz() == hz)
+        {
+            let mut batch_limit = limit;
             if !std::mem::take(&mut resumed) && (self.boundary_dirty || self.sleep.kind.is_some()) {
                 self.service_boundary();
                 if self.halt.is_some() {
                     break;
+                }
+                // A wake on entry precedes the instruction in step_one.
+                if WATCH_CLOCK && self.sys_clk_hz() != hz {
+                    batch_limit = Tick(self.tick.0 + 1);
                 }
             }
             if self.sleep.kind.is_some() {
@@ -286,9 +297,9 @@ impl Stm32h743System {
                 continue;
             }
             resumed = if self.scs.mpu_enabled() {
-                self.run_checked_batch(limit)
+                self.run_checked_batch(batch_limit)
             } else {
-                self.run_unchecked_batch(limit)
+                self.run_unchecked_batch(batch_limit)
             };
         }
     }

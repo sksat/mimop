@@ -358,6 +358,7 @@ impl BoardInput for NucleoL476rgSystem {
             buttons: vec!["B1".into()],
             adc_channels: 0x1_fffe,
             paced_uart_ports: 1,
+            ethernet: false,
             reset: true,
         }
     }

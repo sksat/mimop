@@ -38,6 +38,12 @@ pub trait BoardSystem {
     /// Run until the given tick limit. Stops early on halt.
     fn run_until(&mut self, limit: Tick);
 
+    /// Like `run_until`, but supporting boards also stop at the first step
+    /// boundary where `sys_clk_hz` differs from its value on entry.
+    fn run_until_clock_change(&mut self, limit: Tick) {
+        self.run_until(limit);
+    }
+
     /// Whether the system has halted.
     fn is_halted(&self) -> bool;
 

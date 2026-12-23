@@ -1,5 +1,9 @@
 use crate::time::Tick;
 use serde::{Deserialize, Serialize};
+use std::{fmt, ops::RangeInclusive};
+
+/// Host frame length in bytes, excluding preamble and FCS.
+pub const FRAME_LENGTH: RangeInclusive<usize> = 14..=1518;
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct EthernetFrame {
@@ -13,4 +17,25 @@ pub struct EthernetFrame {
 pub enum PushError {
     Unplugged,
     InvalidLength(usize),
+}
+
+impl fmt::Display for PushError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Unplugged => f.write_str("Ethernet cable is unplugged"),
+            Self::InvalidLength(n) => {
+                write!(f, "Ethernet frame has {n} bytes, expected {FRAME_LENGTH:?}")
+            }
+        }
+    }
+}
+
+/// The far end of the board's Ethernet cable.
+pub trait EthernetHost {
+    fn cable_plugged(&self) -> bool;
+    fn set_cable(&mut self, plugged: bool);
+    /// Queue a frame for the wire. It is lost if the link is not up yet.
+    fn push_frame(&mut self, data: Vec<u8>) -> Result<(), PushError>;
+    /// Frames the firmware finished sending since the last call, in wire order.
+    fn take_frames(&mut self) -> Vec<EthernetFrame>;
 }

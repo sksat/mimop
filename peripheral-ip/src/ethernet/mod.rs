@@ -2,6 +2,7 @@
 
 use std::collections::VecDeque;
 
+use essiun_core::ethernet::FRAME_LENGTH;
 pub use essiun_core::ethernet::{EthernetFrame, PushError};
 use serde::{Deserialize, Serialize};
 
@@ -32,7 +33,7 @@ impl EthernetPort {
         if !self.plugged {
             return Err(PushError::Unplugged);
         }
-        if !(14..=1518).contains(&data.len()) {
+        if !FRAME_LENGTH.contains(&data.len()) {
             return Err(PushError::InvalidLength(data.len()));
         }
         self.rx.push_back(data);
@@ -62,7 +63,7 @@ impl EthernetPort {
 
     pub fn valid(&self) -> bool {
         (self.plugged || self.rx.is_empty())
-            && self.rx.iter().all(|data| (14..=1518).contains(&data.len()))
+            && self.rx.iter().all(|data| FRAME_LENGTH.contains(&data.len()))
             // Firmware can disable padding or send oversized frames, so any length is possible.
             && self
                 .transcript

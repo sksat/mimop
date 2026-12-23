@@ -506,6 +506,7 @@ impl<B: NucleoProfile> BoardInput for Nucleo64F4<B> {
             buttons: vec!["B1".into()],
             adc_channels: 0xffff,
             paced_uart_ports: 1,
+            ethernet: false,
             reset: true,
         }
     }

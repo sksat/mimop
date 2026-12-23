@@ -21,6 +21,7 @@ use essiun_stm32h743::memory_map::{FLASH_BASE, FLASH_SIZE};
 use essiun_stm32h743::system::Stm32h743System;
 use essiun_stm32h743::usart::{UsartId, bit as usart_bit, reg as usart_reg};
 
+use essiun_core::ethernet::EthernetHost;
 use essiun_stm32h743::bus::eth::Rmii;
 pub use essiun_stm32h743::bus::eth::{EthernetFrame, PushError};
 
@@ -269,6 +270,9 @@ impl<M: Model> BoardSystem for Mb1364<M> {
     fn run_until(&mut self, limit: Tick) {
         self.system.run_until(limit);
     }
+    fn run_until_clock_change(&mut self, limit: Tick) {
+        self.system.run_until_clock_change(limit);
+    }
     fn is_halted(&self) -> bool {
         self.system.is_halted()
     }
@@ -491,7 +495,29 @@ impl<M: Model> Mb1364<M> {
         }
     }
 }
+impl<M: Model> EthernetHost for Mb1364<M> {
+    fn cable_plugged(&self) -> bool {
+        self.system.bus().ethernet_plugged()
+    }
+    fn set_cable(&mut self, plugged: bool) {
+        if plugged {
+            self.plug_ethernet();
+        } else {
+            self.unplug_ethernet();
+        }
+    }
+    fn push_frame(&mut self, data: Vec<u8>) -> Result<(), PushError> {
+        self.push_ethernet_frame(data)
+    }
+    fn take_frames(&mut self) -> Vec<EthernetFrame> {
+        self.take_ethernet_frames()
+    }
+}
+
 impl<M: Model> BoardInput for Mb1364<M> {
+    fn ethernet(&mut self) -> Option<&mut dyn EthernetHost> {
+        Some(self)
+    }
     fn fault_capabilities(&self) -> essiun_core::fault::FaultCapabilities {
         use essiun_core::fault::{FaultCapabilities, MemRegion, UartLineError::*};
         FaultCapabilities {
@@ -522,6 +548,7 @@ impl<M: Model> BoardInput for Mb1364<M> {
             buttons: vec!["B1".into()],
             adc_channels: 0,
             paced_uart_ports: 1,
+            ethernet: true,
             reset: true,
         }
     }

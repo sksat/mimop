@@ -133,7 +133,11 @@ fn stop_event_csi_batch_and_restore() {
     for s in [&mut a, &mut b, &mut c] {
         pin(s, true);
     }
-    for _ in 0..20 {
+    assert!(a.step_one());
+    c.run_until_clock_change(Tick(320));
+    assert_eq!((c.current_tick(), c.sys_clk_hz()), (Tick(301), 4_000_000));
+    assert!(a.save_state().unwrap() == c.save_state().unwrap());
+    for _ in 1..20 {
         assert!(a.step_one());
     }
     for s in [&mut b, &mut c] {
@@ -252,8 +256,14 @@ fn usart_uesm_hsi_wakes_stop_at_wire_start() {
     s.run_until(Tick(100));
     assert_eq!(s.snapshot().power, PowerState::Stop);
     assert!(s.push_rx(Usart3, 0xbe, Tick(200)));
-    s.run_until(Tick(200));
+    let mut step = s.fork().unwrap();
+    while step.current_tick() < Tick(200) {
+        assert!(step.step_one());
+    }
+    s.run_until_clock_change(Tick(300));
     assert_eq!(s.current_tick(), Tick(200));
+    assert_eq!(s.sys_clk_hz(), 64_000_000);
+    assert!(s.save_state().unwrap() == step.save_state().unwrap());
     assert_eq!(s.cpu().exception_number, (16 + Usart3.irq()) as u16);
     assert_eq!(s.snapshot().power, PowerState::Run);
     assert_eq!(s.cpu_read32(PWR_CPUCR).unwrap() & (1 << 5), 1 << 5);

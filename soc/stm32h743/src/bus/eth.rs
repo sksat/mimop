@@ -163,6 +163,9 @@ impl Stm32h743Bus {
     pub fn ethernet_pads(&self) -> Option<Rmii> {
         self.eth.pads
     }
+    pub fn ethernet_plugged(&self) -> bool {
+        self.eth.port.plugged()
+    }
     pub fn plug_ethernet(&mut self) {
         self.set_cable(true);
     }

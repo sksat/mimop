@@ -924,6 +924,7 @@ impl essiun_core::board_io::BoardInput for Pico2System {
             buttons: Vec::new(),
             adc_channels: 0b1111,
             paced_uart_ports: 0b11,
+            ethernet: false,
             reset: false,
         }
     }

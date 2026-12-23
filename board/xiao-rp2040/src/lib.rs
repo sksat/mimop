@@ -635,6 +635,7 @@ impl essiun_core::board_io::BoardInput for XiaoRp2040System {
                 .collect(),
             adc_channels: 0b1111,
             paced_uart_ports: 0b11,
+            ethernet: false,
             reset: true,
         }
     }
