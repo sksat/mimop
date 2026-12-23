@@ -24,3 +24,4 @@ essiun-stm32h743 = { path = "../../soc/stm32h743", version = "0.1.0" }
 [dev-dependencies]
 roxmltree = "0.21.2"
 essiun-testkit = { path = "../../testkit" }
+essiun-wave = { path = "../../wave" }

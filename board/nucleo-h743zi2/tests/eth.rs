@@ -42,3 +42,27 @@ fn firmware_load_lifetime() {
     b.plug_ethernet();
     b.push_ethernet_frame(vec![3; 60]).unwrap();
 }
+
+#[test]
+fn capture_before_link_up() {
+    use essiun_wave::{
+        input::{Action, EthernetInput},
+        pcap::{self, Packet},
+        session::Session,
+    };
+    let mut b = Board::new();
+    let mut bytes = vec![];
+    let mut session = Session::new(Default::default());
+    session.start_capture(&mut b, &mut bytes).unwrap();
+    session
+        .push_scenario_input(&mut b, Action::Ethernet(EthernetInput::Cable(true)))
+        .unwrap();
+    let packet = Packet {
+        ns: 0,
+        data: vec![7; 60],
+    };
+    session.start_packets(&b, vec![packet.clone()], 0).unwrap();
+    let report = session.finish(&mut b).unwrap();
+    assert_eq!(report.applied.events.len(), 2);
+    assert_eq!(pcap::parse(&bytes).unwrap(), [packet]);
+}

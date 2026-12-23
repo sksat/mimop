@@ -1,3 +1,4 @@
+mod ethernet;
 pub mod input;
 pub mod pcap;
 pub mod record;

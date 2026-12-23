@@ -9,6 +9,7 @@
 //! when released. UART wires are synthesized from bytes and line configuration,
 //! rather than observed pad edges.
 
+pub use crate::ethernet::CaptureCounts;
 use crate::input::Action;
 use crate::record::{PinSample, Recorder};
 use crate::replay::{AppliedLog, InputSchedule, apply};
@@ -16,13 +17,14 @@ use crate::signal::SignalKind;
 use crate::vcd::writer::VcdWriter;
 use essiun_core::board::{BoardControl, BoardSystem};
 use essiun_core::board_io::{BoardInput, BoardSignals};
-use essiun_core::time::Tick;
 use std::io::Write;
 
 /// Port count is fixed by the board API's eight-bit UART port mask.
 pub const UART_PORTS: usize = 8;
 /// Reserved source identifier for requests issued by a scenario.
 pub const SCENARIO_SOURCE: usize = usize::MAX;
+/// Reserved source identifier for packets replayed from a capture file.
+pub const PACKET_SOURCE: usize = usize::MAX - 1;
 
 /// Execution mode requested by a host; recording always uses single steps.
 #[derive(Default)]
@@ -36,10 +38,12 @@ pub struct SessionReport {
     pub uart_tx: [Vec<u8>; UART_PORTS],
     pub warnings: Vec<String>,
     pub remaining: usize,
+    pub capture: Option<CaptureCounts>,
 }
 
 /// Drives a borrowed board while owning its input and waveform state.
 pub struct Session<'a> {
+    pub(crate) ethernet: crate::ethernet::Ethernet<'a>,
     opts: SessionOptions,
     schedule: Option<InputSchedule>,
     applied: AppliedLog,
@@ -60,6 +64,7 @@ impl<'a> Session<'a> {
     pub fn new(opts: SessionOptions) -> Self {
         Self {
             opts,
+            ethernet: Default::default(),
             schedule: None,
             applied: AppliedLog::default(),
             recorder: None,
@@ -95,7 +100,12 @@ impl<'a> Session<'a> {
     }
     /// Next event tick, for a host that also has its own stop points.
     pub fn next_stop(&self) -> Option<u64> {
-        self.schedule.as_ref().and_then(InputSchedule::next_due)
+        self.schedule
+            .as_ref()
+            .and_then(InputSchedule::next_due)
+            .into_iter()
+            .chain(self.ethernet.next())
+            .min()
     }
     /// Scenario requests with continuations that have not reached an input boundary.
     pub fn pending_scenario_inputs(&self) -> usize {
@@ -112,6 +122,7 @@ impl<'a> Session<'a> {
         &mut self,
         board: &mut B,
     ) -> Result<(), String> {
+        self.ethernet.drain(board)?;
         self.boundary_input_pending |= self.apply_due(board)?;
         Ok(())
     }
@@ -145,6 +156,7 @@ impl<'a> Session<'a> {
                 }
             }
         }
+        self.ethernet.input(board, now, &event.action, &result)?;
         self.applied.record(&event, now, &result);
         if let Some(next) = result.continuation {
             if let Some(schedule) = self.schedule.as_mut() {
@@ -244,7 +256,7 @@ impl<'a> Session<'a> {
     ) -> Result<bool, String> {
         let now = board.current_tick().0;
         let Some(schedule) = self.schedule.as_mut() else {
-            return Ok(false);
+            return self.ethernet.deliver(board, now, &mut self.applied);
         };
         let due = schedule.pop_due(now);
         let applied = !due.is_empty();
@@ -271,18 +283,19 @@ impl<'a> Session<'a> {
             if matches!(event.action, Action::Reset) {
                 self.resets_applied += 1;
             }
+            self.ethernet.input(board, now, &event.action, &result)?;
             self.applied.record(&event, now, &result);
             if let Some(next) = result.continuation {
                 schedule.push_continuation(next);
             }
         }
-        Ok(applied)
+        Ok(self.ethernet.deliver(board, now, &mut self.applied)? || applied)
     }
     fn drain_uart<B: BoardSystem + BoardSignals + ?Sized>(
         &mut self,
         board: &mut B,
+        now: u64,
     ) -> Result<(), String> {
-        let now = board.current_tick().0;
         for port in 0..UART_PORTS as u8 {
             for byte in board.drain_uart_tx(port) {
                 self.uart_tx[port as usize].push(byte);
@@ -370,9 +383,12 @@ impl<'a> Session<'a> {
         let reset = self.resets_applied != self.resets_reported;
         self.resets_reported = self.resets_applied;
         if !step(board, reset)? {
+            self.ethernet.drain(board)?;
             return Ok(false);
         }
-        self.drain_uart(board)?;
+        let now = board.current_tick().0;
+        self.ethernet.after_step(board, now)?;
+        self.drain_uart(board, now)?;
         self.record_sample(board)?;
         if apply_final && !board.is_halted() {
             self.boundary_input_pending = self.apply_due(board)?;
@@ -394,8 +410,8 @@ impl<'a> Session<'a> {
                 self.apply_due(board)?;
                 let stop = self.next_stop().unwrap_or(limit).min(limit);
                 let before = board.current_tick();
-                board.run_until(Tick(stop));
-                self.drain_uart(board)?;
+                self.ethernet.run(board, before, stop)?;
+                self.drain_uart(board, board.current_tick().0)?;
                 if board.current_tick() <= before && !board.is_halted() {
                     return Err("board made no progress".into());
                 }
@@ -417,10 +433,11 @@ impl<'a> Session<'a> {
         mut self,
         board: &mut B,
     ) -> Result<SessionReport, String> {
+        self.ethernet.drain(board)?;
         if !board.is_halted() {
             self.apply_due(board)?;
         }
-        self.drain_uart(board)?;
+        self.drain_uart(board, board.current_tick().0)?;
         if !self.initial_sample_pending {
             self.record_sample(board)?;
         }
@@ -436,7 +453,9 @@ impl<'a> Session<'a> {
             ));
         }
         self.warnings.extend(self.applied.warnings.iter().cloned());
+        let capture = self.ethernet.finish(&mut self.warnings)?;
         Ok(SessionReport {
+            capture,
             applied: self.applied,
             uart_tx: self.uart_tx,
             warnings: self.warnings,
@@ -448,7 +467,8 @@ impl<'a> Session<'a> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::input::{Action, At, InputEvent, Level, PinRef};
+    use crate::input::{Action, At, EthernetInput, InputEvent, Level, PinRef};
+    use crate::pcap::{self, Packet};
     use essiun_core::board::{
         BoardControl, BoardSystem, GpioSnapshot, LedStates, LoadResult, Registers,
     };
@@ -458,7 +478,216 @@ mod tests {
     use essiun_core::time::Tick;
     use std::cell::Cell;
 
+    use essiun_core::ethernet::{EthernetFrame, EthernetHost, PushError};
+    impl EthernetHost for Fake {
+        fn cable_plugged(&self) -> bool {
+            self.plugged
+        }
+        fn set_cable(&mut self, v: bool) {
+            self.plugged = v;
+        }
+        fn push_frame(&mut self, data: Vec<u8>) -> Result<(), PushError> {
+            if !self.plugged {
+                return Err(PushError::Unplugged);
+            }
+            self.pushed.push((self.tick, data[0]));
+            Ok(())
+        }
+        fn take_frames(&mut self) -> Vec<EthernetFrame> {
+            std::mem::take(&mut self.frames)
+        }
+    }
+    fn frame(end: u64) -> EthernetFrame {
+        EthernetFrame {
+            start: Tick(end - 2),
+            end: Tick(end),
+            data: vec![99; 14],
+        }
+    }
+    fn packet(ns: u64, id: u8) -> Packet {
+        Packet {
+            ns,
+            data: vec![id; 14],
+        }
+    }
+    #[test]
+    fn packet_clock_changes_and_replay() {
+        let mut events = vec![InputEvent {
+            at: At::Tick(12),
+            action: Action::Ethernet(EthernetInput::Cable(true)),
+        }];
+        let mut reference = None;
+        for (step_mode, replay) in [(true, false), (false, false), (false, true)] {
+            let mut b = board(100);
+            b.tick = 10;
+            b.variable = true;
+            b.frames.push(frame(8));
+            let mut bytes = vec![];
+            let mut s = Session::new(SessionOptions { step_mode });
+            s.set_schedule(InputSchedule::new(vec![events.clone()], b.hz, &|_| None).unwrap());
+            if !replay {
+                let packets = [100, 4100, 4000, 6100, 8100]
+                    .into_iter()
+                    .enumerate()
+                    .map(|(i, ns)| packet(ns, i as u8))
+                    .collect();
+                s.start_packets(&b, packets, 2_000_000_000).unwrap();
+            }
+            s.start_capture(&mut b, &mut bytes).unwrap();
+            s.run_until(&mut b, 26).unwrap();
+            let report = s.finish(&mut b).unwrap();
+            assert_eq!(b.pushed, [(12, 0), (18, 1), (18, 2), (22, 3), (24, 4)]);
+            assert_eq!(
+                report.capture.unwrap(),
+                CaptureCounts {
+                    firmware: 1,
+                    host: 5
+                }
+            );
+            assert_eq!(
+                pcap::parse(&bytes).unwrap(),
+                [
+                    packet(2000, 0),
+                    packet(6000, 99),
+                    packet(6000, 1),
+                    packet(6000, 2),
+                    packet(8000, 3),
+                    packet(10000, 4)
+                ]
+            );
+            assert_eq!(reference.get_or_insert(bytes.clone()), &bytes);
+            if !step_mode {
+                events = report.applied.to_script().events;
+            }
+        }
+    }
+    #[test]
+    fn packet_drops_and_pending() {
+        for halt in [8, 100] {
+            let mut b = board(halt);
+            b.plugged = true;
+            let mut s = Session::new(Default::default());
+            s.set_schedule(
+                InputSchedule::new(
+                    vec![vec![InputEvent {
+                        at: At::Tick(2),
+                        action: Action::Ethernet(EthernetInput::Cable(false)),
+                    }]],
+                    b.hz,
+                    &|_| None,
+                )
+                .unwrap(),
+            );
+            s.start_packets(
+                &b,
+                vec![packet(0, 1), packet(2000, 2), packet(20000, 3)],
+                2_000_000_000,
+            )
+            .unwrap();
+            s.run_until(&mut b, 8).unwrap();
+            let r = s.finish(&mut b).unwrap();
+            assert_eq!(r.applied.events.len(), 1);
+            assert_eq!(r.warnings.len(), 2);
+            assert!(r.warnings[0].contains("2 packet") && r.warnings[0].contains("tick 2"));
+            assert!(r.warnings[1].contains("1 of 3"));
+        }
+    }
+
+    #[test]
+    fn scenario_drains_before_host_input() {
+        let mut b = board(100);
+        b.plugged = true;
+        let mut bytes = vec![];
+        let mut s = Session::new(Default::default());
+        s.start_capture(&mut b, &mut bytes).unwrap();
+        b.tick = 6;
+        b.frames.push(frame(4));
+        s.push_scenario_input(&mut b, Action::Ethernet(EthernetInput::Frame(vec![1; 14])))
+            .unwrap();
+        s.finish(&mut b).unwrap();
+        assert_eq!(
+            pcap::parse(&bytes).unwrap(),
+            [packet(4000, 99), packet(6000, 1)]
+        );
+    }
+    #[test]
+    fn uncaptured_cable_bounds_chunks() {
+        let mut b = board(u64::MAX);
+        b.plugged = true;
+        b.frames.push(frame(2));
+        let mut s = Session::new(Default::default());
+        s.run_until(&mut b, 200_000_000).unwrap();
+        assert!(b.frames.is_empty());
+        assert_eq!(b.calls, [100_000_000, 200_000_000]);
+    }
+    #[test]
+    fn capture_flush_error() {
+        struct Broken;
+        impl Write for Broken {
+            fn write(&mut self, data: &[u8]) -> std::io::Result<usize> {
+                Ok(data.len())
+            }
+            fn flush(&mut self) -> std::io::Result<()> {
+                Err(std::io::Error::other("flush failed"))
+            }
+        }
+        let mut b = board(100);
+        let mut s = Session::new(Default::default());
+        s.start_capture(&mut b, Broken).unwrap();
+        assert_eq!(s.finish(&mut b).err().unwrap(), "flush failed");
+    }
+    #[test]
+    fn deferred_reset_replans_packets() {
+        let mut b = board(100);
+        b.hz = 2_000_000;
+        b.plugged = true;
+        let mut s = Session::new(Default::default());
+        s.set_schedule(
+            InputSchedule::new(
+                vec![vec![InputEvent {
+                    at: At::Tick(2),
+                    action: Action::Reset,
+                }]],
+                b.hz,
+                &|_| None,
+            )
+            .unwrap(),
+        );
+        s.start_packets(&b, vec![packet(0, 1), packet(2000, 2)], 1_000_000_000)
+            .unwrap();
+        s.step_boundary(&mut b).unwrap();
+        assert!(b.pushed.is_empty());
+        s.apply_due_now(&mut b).unwrap();
+        assert_eq!(s.next_stop(), Some(4));
+        s.run_until(&mut b, 10).unwrap();
+        assert_eq!(b.pushed, [(2, 1), (4, 2)]);
+    }
+    #[test]
+    fn slower_clock_before_due_time() {
+        let mut b = board(100);
+        b.tick = 18;
+        b.variable = true;
+        b.plugged = true;
+        b.hz = 2_000_000;
+        let mut s = Session::new(Default::default());
+        s.start_packets(&b, vec![packet(0, 1)], 4_000_000_000)
+            .unwrap();
+        s.run_until(&mut b, 30).unwrap();
+        assert_eq!(b.pushed, [(24, 1)]);
+    }
+    #[test]
+    fn idle_steps_do_not_poll_port() {
+        let mut b = board(100);
+        let mut s = Session::new(SessionOptions { step_mode: true });
+        s.run_until(&mut b, 80).unwrap();
+        assert!(b.polls <= 1);
+    }
     struct Fake {
+        polls: usize,
+        variable: bool,
+        plugged: bool,
+        frames: Vec<EthernetFrame>,
+        pushed: Vec<(u64, u8)>,
         hz: u64,
         tick: u64,
         resets: Vec<u64>,
@@ -469,8 +698,13 @@ mod tests {
         tx: Vec<u8>,
     }
     impl BoardInput for Fake {
+        fn ethernet(&mut self) -> Option<&mut dyn EthernetHost> {
+            self.polls += 1;
+            Some(self)
+        }
         fn input_capabilities(&self) -> InputCapabilities {
             InputCapabilities {
+                ethernet: true,
                 gpio_drive_mask: 1,
                 paced_uart_ports: 1,
                 reset: true,
@@ -484,6 +718,7 @@ mod tests {
         }
         fn reset(&mut self) -> Result<(), InputError> {
             self.resets.push(self.tick);
+            self.hz = 1_000_000;
             Ok(())
         }
     }
@@ -505,8 +740,20 @@ mod tests {
                 false
             } else {
                 self.tick += if self.tick.is_multiple_of(2) { 2 } else { 3 };
+                if self.variable {
+                    match self.tick {
+                        14 => self.hz = 2_000_000,
+                        18 => self.frames.push(frame(18)),
+                        22 => self.hz = 1_000_000,
+                        _ => {}
+                    }
+                }
                 true
             }
+        }
+        fn run_until_clock_change(&mut self, limit: Tick) {
+            let hz = self.hz;
+            while self.tick < limit.0 && hz == self.hz && self.step_one() {}
         }
         fn step_one_observed(
             &mut self,
@@ -566,6 +813,11 @@ mod tests {
     }
     fn board(halt: u64) -> Fake {
         Fake {
+            polls: 0,
+            variable: false,
+            plugged: false,
+            frames: vec![],
+            pushed: vec![],
             hz: 1_000_000,
             tick: 0,
             resets: Vec::new(),
