@@ -186,6 +186,7 @@ pub fn convert(
                     .summary
                     .push((path.clone(), format!("uart{port}@{baud}")));
                 let mut edges = Vec::new();
+                let mut edge_times = std::collections::BTreeMap::new();
                 for ch in c.changes.iter().filter(|ch| ch.var == i) {
                     let level = match ch.value {
                         Value::V0 => false,
@@ -195,7 +196,9 @@ pub fn convert(
                     let fs = u128::from(ch.time)
                         .checked_mul(c.timescale_fs)
                         .ok_or("VCD time overflow")?;
-                    edges.push((fs_to_tick_ceil(fs, hz)?, level))
+                    let tick = fs_to_tick_ceil(fs, hz)?;
+                    edge_times.insert(tick, fs);
+                    edges.push((tick, level))
                 }
                 let mut previous_end = None;
                 for d in UartLineDecoder::decode(&edges, true, cfg) {
@@ -216,7 +219,10 @@ pub fn convert(
                         continue;
                     }
                     result.events.push(InputEvent {
-                        at: At::Tick(d.start_tick),
+                        // Follows clock changes together with the file's GPIO events.
+                        at: edge_times
+                            .get(&d.start_tick)
+                            .map_or(At::Tick(d.start_tick), |&fs| At::Fs(fs)),
                         action: Action::Uart {
                             port,
                             bytes: vec![d.byte],
@@ -284,7 +290,7 @@ mod uart_tests {
         let map = StimulusMap::parse(&["uart0_rx=uart0@115200".into()]).unwrap();
         let result = convert(&cap, &map.entries, hz, &|_| None).unwrap();
         assert_eq!(result.events.len(), 1);
-        assert_eq!(result.events[0].at, At::Tick(1000));
+        assert_eq!(result.events[0].at, At::Fs(8_000_000_000));
         assert_eq!(
             result.events[0].action,
             Action::Uart {
