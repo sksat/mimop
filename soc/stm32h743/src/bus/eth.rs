@@ -145,7 +145,7 @@ impl Stm32h743Bus {
     fn eth_fabric(&mut self) -> (&mut Ethernet, Fabric<'_>) {
         let e = &mut *self.eth;
         let m = Fabric {
-            banks: &mut self.memory,
+            banks: &mut self.memory[..],
             gpio: &self.gpio,
             pads: e.pads,
             backup_enabled: self.rcc.backup_enabled(),

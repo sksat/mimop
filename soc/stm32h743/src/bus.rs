@@ -77,10 +77,30 @@ enum Target {
     Usart(UsartId),
 }
 
+/// Keeps a table that every fetch and data access reads at a fixed offset within a host cache line.
+/// Without it, each peripheral added to the bus moves the table (DESIGN.md §12.1).
+#[derive(Clone, Debug)]
+#[repr(align(64))]
+struct CacheAligned<T>(T);
+
+impl<T> std::ops::Deref for CacheAligned<T> {
+    type Target = T;
+
+    fn deref(&self) -> &T {
+        &self.0
+    }
+}
+
+impl<T> std::ops::DerefMut for CacheAligned<T> {
+    fn deref_mut(&mut self) -> &mut T {
+        &mut self.0
+    }
+}
+
 #[derive(serde::Serialize, serde::Deserialize, Debug, Clone)]
 pub struct Stm32h743Bus {
     #[serde(with = "memory_state")]
-    memory: [Box<[u8]>; m::WINDOWS.len()],
+    memory: CacheAligned<[Box<[u8]>; m::WINDOWS.len()]>,
     pub(crate) dma: [Dma; 2],
     pub(crate) mdma: mdma::Mdma,
     pub(crate) bdma: bdma::Bdma,
@@ -183,9 +203,9 @@ impl Stm32h743Bus {
         let rcc = Rcc::new(hse_hz, bypass);
         let eth = Box::new(eth::Ethernet::new(rcc.clocks().cpu_hz.into()));
         let mut bus = Self {
-            memory: m::WINDOWS.map(|(base, n)| {
+            memory: CacheAligned(m::WINDOWS.map(|(base, n)| {
                 vec![if base == m::FLASH_BASE { 255 } else { 0 }; n as usize].into_boxed_slice()
-            }),
+            })),
             dma: Default::default(),
             mdma: Default::default(),
             bdma: Default::default(),
@@ -865,14 +885,18 @@ mod memory_state {
         [flash, itcm, dtcm, axi, sram1, sram2, sram3, d3, backup].serialize(serializer)
     }
 
-    pub fn deserialize<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Memory, D::Error> {
+    pub fn deserialize<'de, D: Deserializer<'de>>(
+        deserializer: D,
+    ) -> Result<super::CacheAligned<Memory>, D::Error> {
         let [flash, itcm, dtcm, axi, sram1, sram2, sram3, d3, backup] =
             <[Box<[u8]>; 9]>::deserialize(deserializer)?;
         if (sram1.len(), sram2.len(), sram3.len()) != (BANK, BANK, 32 * 1024) {
             return Err(D::Error::custom("invalid STM32H743 D2 bank sizes"));
         }
         let d2 = [sram1, sram2, sram3].concat().into_boxed_slice();
-        Ok([flash, itcm, dtcm, axi, d2, d3, backup])
+        Ok(super::CacheAligned([
+            flash, itcm, dtcm, axi, d2, d3, backup,
+        ]))
     }
 }
 
