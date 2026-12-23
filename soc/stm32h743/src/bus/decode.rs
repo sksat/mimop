@@ -122,6 +122,18 @@ impl Stm32h743Bus {
         if let Some((i, index)) = m::window(address, len) {
             return Ok(Target::Memory(i, index));
         }
+        self.check_peripheral(address, width, len)
+    }
+
+    /// Kept out of line: loads and stores to memory dominate, and the list of
+    /// peripherals must not shape the code of that path.
+    #[inline(never)]
+    fn check_peripheral(
+        &self,
+        address: u32,
+        width: AccessWidth,
+        len: u32,
+    ) -> Result<Target, BusError> {
         let offset = address & 0x3fc;
         let unmapped = BusError::Unmapped { address };
         Ok(match Block::lookup(address) {

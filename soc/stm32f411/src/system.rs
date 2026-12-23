@@ -1128,6 +1128,7 @@ impl<C: F4Chip> Stm32f4System<C> {
                 .map_err(|reason| essiun_core::state::StateError::InvalidState(reason.into()))?;
         }
         system::validate_monitor(&state.cpu)?;
+        system::validate_nvic(&state.scs)?;
         let mut system = Self::new(state.hse_hz);
         system.lenient_mmio = state
             .lenient_mmio

@@ -15,7 +15,7 @@ pub trait NvicGeometry: 'static {
     const PRIORITY_BITS: u32;
     /// Only implemented positions may latch writes or peripheral levels.
     const IMPLEMENTED: &'static [u32];
-    /// Variant-only software interrupt without a modelled peripheral line.
+    /// An interrupt that only some parts of this chip type have.
     const OPTIONAL_IRQ: Option<usize> = None;
 }
 
@@ -152,29 +152,26 @@ impl<G: NvicGeometry> Nvic<G> {
             .enumerate()
             .all(|(irq, &p)| p == 0 || (p & !Self::PRIORITY_MASK == 0 && self.bit(irq).is_some()))
     }
-    #[inline]
-    fn line_bit(&self, irq: usize) -> Option<(usize, u32)> {
-        let bit = (irq / 32, 1 << (irq % 32));
-        if irq < G::IRQ_COUNT && G::IMPLEMENTED[bit.0] & bit.1 != 0 {
-            return Some(bit);
-        }
-        (G::OPTIONAL_IRQ == Some(irq) && self.optional).then_some(bit)
-    }
     fn bit(&self, irq: usize) -> Option<(usize, u32)> {
         (irq < G::IRQ_COUNT && self.mask(irq / 32) & (1 << (irq % 32)) != 0)
             .then_some((irq / 32, 1 << (irq % 32)))
     }
+    /// Reads check only the range: writes and state validation keep the bits
+    /// of reserved positions and of an absent optional interrupt clear.
+    fn position(irq: usize) -> Option<(usize, u32)> {
+        (irq < G::IRQ_COUNT).then_some((irq / 32, 1 << (irq % 32)))
+    }
     /// Report the ISER enable bit; reserved positions read false (DDI 0403E B3.4.4).
     pub fn is_enabled(&self, irq: usize) -> bool {
-        self.bit(irq).is_some_and(|(i, b)| self.enabled[i] & b != 0)
+        Self::position(irq).is_some_and(|(i, b)| self.enabled[i] & b != 0)
     }
     /// Report the ISPR pending bit independent of enable (DDI 0403E B3.4.5).
     pub fn is_pending(&self, irq: usize) -> bool {
-        self.bit(irq).is_some_and(|(i, b)| self.pending[i] & b != 0)
+        Self::position(irq).is_some_and(|(i, b)| self.pending[i] & b != 0)
     }
     /// Report the IABR active bit; reserved positions read false (DDI 0403E B3.4.6).
     pub fn is_active(&self, irq: usize) -> bool {
-        self.bit(irq).is_some_and(|(i, b)| self.active[i] & b != 0)
+        Self::position(irq).is_some_and(|(i, b)| self.active[i] & b != 0)
     }
     /// Return the implemented IPR priority byte, or zero out of range (DDI 0403E B3.4.7).
     pub fn priority(&self, irq: usize) -> u8 {
@@ -204,15 +201,28 @@ impl<G: NvicGeometry> Nvic<G> {
     }
     /// Sample a peripheral line and pend it when asserted outside its handler (DDI 0403E B1.5.5).
     pub fn set_line(&mut self, irq: usize, level: bool) {
-        if let Some((i, b)) = self.line_bit(irq) {
-            if level {
-                self.line[i] |= b;
-                if self.active[i] & b == 0 {
-                    self.pending[i] |= b;
-                }
-            } else {
-                self.line[i] &= !b;
+        if irq < G::IRQ_COUNT && G::IMPLEMENTED[irq / 32] & (1 << (irq % 32)) != 0 {
+            self.sample(irq, level);
+        }
+    }
+    /// Sample the line of [`NvicGeometry::OPTIONAL_IRQ`]. SoCs sample every other
+    /// line in loops, so those do not test for it.
+    pub fn set_optional_line(&mut self, level: bool) {
+        if let Some(irq) = G::OPTIONAL_IRQ
+            && self.optional
+        {
+            self.sample(irq, level);
+        }
+    }
+    fn sample(&mut self, irq: usize, level: bool) {
+        let (i, b) = (irq / 32, 1 << (irq % 32));
+        if level {
+            self.line[i] |= b;
+            if self.active[i] & b == 0 {
+                self.pending[i] |= b;
             }
+        } else {
+            self.line[i] &= !b;
         }
     }
     /// ICPR can clear pending without changing the sampled peripheral levels.
@@ -224,8 +234,7 @@ impl<G: NvicGeometry> Nvic<G> {
     }
     /// Report whether a held peripheral line requires re-pending on return (DDI 0403E B1.5.8).
     pub fn line_level(&self, irq: usize) -> bool {
-        self.line_bit(irq)
-            .is_some_and(|(i, b)| self.line[i] & b != 0)
+        Self::position(irq).is_some_and(|(i, b)| self.line[i] & b != 0)
     }
     /// Return the highest-priority enabled pending IRQ for ICSR.VECTPENDING (DDI 0403E B3.2.4).
     pub fn highest_pending_enabled(&self) -> Option<(usize, u8)> {
@@ -428,6 +437,36 @@ mod tests {
         assert!(nvic.line_level(1));
         nvic.repend_held();
         assert!(nvic.is_pending(1));
+    }
+
+    struct Variant;
+    impl NvicGeometry for Variant {
+        type Words = [u32; 1];
+        type Priorities = [u8; 32];
+        const IRQ_COUNT: usize = 32;
+        const PRIORITY_BITS: u32 = 4;
+        const IMPLEMENTED: &'static [u32] = &[0xffff_ff0f];
+        const OPTIONAL_IRQ: Option<usize> = Some(5);
+    }
+
+    #[test]
+    fn optional_irq_exists_only_when_configured() {
+        for present in [false, true] {
+            let mut nvic = Nvic::<Variant>::new();
+            nvic.configure_optional_irq(present);
+            nvic.write(0xe000_e100, u32::MAX).unwrap();
+            nvic.write(0xe000_e404, u32::MAX).unwrap();
+            nvic.set_line(5, true);
+            assert!(!nvic.is_pending(5));
+            nvic.set_optional_line(true);
+            assert_eq!(nvic.line_level(5), present);
+            assert_eq!(nvic.is_enabled(5) && nvic.is_pending(5), present);
+            assert_eq!(nvic.priority(5) != 0, present);
+            assert!(!nvic.is_enabled(6));
+            assert!(nvic.valid_geometry());
+            nvic.configure_optional_irq(false);
+            assert_eq!(nvic.valid_geometry(), !present);
+        }
     }
 
     #[test]

@@ -332,7 +332,7 @@ impl Stm32h743Bus {
         }
 
         if std::mem::take(&mut self.links.security_dirty) {
-            nvic.set_line(79, self.security_line(79));
+            nvic.set_optional_line(self.security_line(79));
             nvic.set_line(80, self.security_line(80))
         }
         for id in SpiId::ALL {

@@ -27,6 +27,7 @@ pub struct Stm32f103State {
 impl essiun_core::state::RestoreState for Stm32f103State {
     fn validate_restored(&self) -> Result<(), essiun_core::state::StateError> {
         self.bus.validate_restored()?;
+        essiun_stm32_mainline::system::validate_nvic(&self.scs)?;
         essiun_stm32_mainline::system::validate_monitor(&self.cpu)
     }
 

@@ -24,6 +24,18 @@ pub fn validate_monitor<P: MainlineProfile>(cpu: &CpuState<P>) -> Result<(), Sta
     Ok(())
 }
 
+/// Reject restored interrupt state at positions this chip reserves, because
+/// NVIC reads rely on those bits being clear.
+pub fn validate_nvic<C: MainlineChip>(scs: &Scs<C>) -> Result<(), StateError> {
+    if scs.nvic.valid_geometry() {
+        Ok(())
+    } else {
+        Err(StateError::InvalidState(
+            "NVIC state at reserved positions".into(),
+        ))
+    }
+}
+
 /// Execute-never fetches remain eligible for architectural fault delivery.
 pub fn silicon_halt<P: MainlineProfile>(
     error: &CpuError<P>,
