@@ -300,7 +300,6 @@ describe("App board routing", () => {
     ["nucleo-f446re", "LD2", "ST-LINK mini-USB"],
     ["nucleo-g071rb", "LD4", "ST-LINK USB"],
     ["nucleo-h743zi2", "LD1", "ST-LINK USB"],
-    ["nucleo-h753zi", "LD1", "ST-LINK USB"],
   ])("renders %s with B1 and the board LED", (id, led, usb) => {
     hookState.inputCaps = { gpioDriveLo: 0, gpioDriveHi: 0, buttons: ["B1"], adcChannels: 0, uartPorts: 1, reset: true };
     const { container } = render(<App />);
@@ -390,7 +389,6 @@ describe("App board routing", () => {
       "nucleo-f446re": "nucleo-f446re",
       "nucleo-g071rb": "nucleo-g071rb",
       "nucleo-h743zi2": "nucleo-h743zi2",
-      "nucleo-h753zi": "nucleo-h753zi",
       "blue-pill": "blue-pill",
     };
 

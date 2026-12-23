@@ -27,7 +27,6 @@ describe("BOARDS registry", () => {
     ["nucleo-f446re", "ST Nucleo-F446RE"],
     ["nucleo-g071rb", "ST Nucleo-G071RB"],
     ["nucleo-h743zi2", "ST Nucleo-H743ZI2"],
-    ["nucleo-h753zi", "ST Nucleo-H753ZI"],
   ] as const)("offers %s with only its VCP UART", (id, displayName) => {
     expect(getBoardInfo(id)).toEqual({ id, displayName });
     expect(BOARD_UART_PORTS[id]).toEqual([0]);
@@ -56,7 +55,6 @@ describe("BOARDS registry", () => {
       "nucleo-f446re": true,
       "nucleo-g071rb": true,
       "nucleo-h743zi2": true,
-      "nucleo-h753zi": true,
       "blue-pill": true,
     };
     expect(BOARDS.map((b) => b.id).sort()).toEqual(
@@ -82,7 +80,6 @@ describe("BOARD_UART_PORTS", () => {
       "nucleo-f446re": [0],
       "nucleo-g071rb": [0],
       "nucleo-h743zi2": [0],
-      "nucleo-h753zi": [0],
       "blue-pill": [0, 1, 2],
     });
   });

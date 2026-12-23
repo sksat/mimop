@@ -14,7 +14,6 @@ describe("peekStateEnvelope", () => {
     ["nucleo-f446re", "nucleo-f446re"],
     ["nucleo-g071rb", "nucleo-g071rb"],
     ["nucleo-h743zi2", "nucleo-h743zi2"],
-    ["nucleo-h753zi", "nucleo-h753zi"],
     ["blue-pill", "blue-pill"],
     ["future", null],
   ])("maps %s", (id, board) => {

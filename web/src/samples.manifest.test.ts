@@ -22,7 +22,7 @@ it.skipIf(!available && !process.env.CI)("built sample manifest and ELFs match",
     ["nucleo-l476rg"],
     ["nucleo-f446re"],
     ["nucleo-g071rb"],
-    ["nucleo-h743zi2", "nucleo-h753zi"],
+    ["nucleo-h743zi2"],
     ["blue-pill"],
   ];
   for (const sample of manifest.samples) {

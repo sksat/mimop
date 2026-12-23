@@ -52,7 +52,6 @@ export function deviceExamples(board: Board): string[] {
     case "nucleo-g071rb":
       return ["w25q16,sck=PA5,mosi=PA7,miso=PA6,cs=PB6", "24c02@0x50,scl=PB8,sda=PB9"];
     case "nucleo-h743zi2":
-    case "nucleo-h753zi":
       return ["w25q16,sck=PA5,mosi=PB5,miso=PA6,cs=PB6,spi=1", "24c02@0x50,scl=PB8,sda=PB9,i2c=1"];
     case "blue-pill":
       return ["w25q16,sck=PA5,mosi=PA7,miso=PA6,cs=PA4", "24c02@0x50,scl=PB6,sda=PB7"];
@@ -104,7 +103,7 @@ function gpioPad(gpio: number) {
 }
 
 function pendingPad(board: Board, alias: string) {
-  if (board === "nucleo-h743zi2" || board === "nucleo-h753zi") {
+  if (board === "nucleo-h743zi2") {
     return Object.values(connectors).flat().find(pin => pin.label === alias)?.pad ?? alias;
   }
   const pins = board === "blue-pill" ? BLUE_PILL.pins : nucleo64Profile(board)?.pins;
@@ -134,7 +133,7 @@ export function devicePins(specs: string[], devices: BusDeviceInfo[], board?: Bo
 export function headerSignal(pins: ReturnType<typeof devicePins>, label: string, gpio?: number) {
   if (!pins.size) return undefined;
   const [alias, padName] = label.split(/[ /]/);
-  // MB1364 also displays pads outside the PA–PD GPIO snapshot.
+  // The H743 also displays pads outside the PA–PD GPIO snapshot.
   const pad = gpio === undefined ? padName ?? alias : gpioPad(gpio);
   return pins.get(pad) ?? pins.get(alias);
 }

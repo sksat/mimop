@@ -171,7 +171,7 @@ const catalog = [
   },
   {
     id: "h743-hello",
-    boards: ["nucleo-h743zi2", "nucleo-h753zi"],
+    boards: ["nucleo-h743zi2"],
     title: "Hello on USART3",
     description: "Prints hello and a single B1 reading (0 or 1) on UART0.",
     source: ["hello.s", "h743.ld", "common.inc"].map(name => h743 + name),
@@ -179,7 +179,7 @@ const catalog = [
   },
   {
     id: "h743-blink",
-    boards: ["nucleo-h743zi2", "nucleo-h753zi"],
+    boards: ["nucleo-h743zi2"],
     title: "LD1 blink at 400 MHz",
     description: "Toggles LD1 every 250 ms and prints 1 while B1 is held, 0 otherwise.",
     source: ["clock400.s", "h743.ld", "clock.inc", "common.inc"].map(name => h743 + name),
@@ -188,7 +188,7 @@ const catalog = [
   },
   {
     id: "h743-uart-exti",
-    boards: ["nucleo-h743zi2", "nucleo-h753zi"],
+    boards: ["nucleo-h743zi2"],
     title: "B1 interrupt",
     description: "Press B1 to toggle LD1 and send B on UART0 through the ST-LINK VCP.",
     source: ["exti.s", "h743.ld", "common.inc"].map(name => h743 + name),

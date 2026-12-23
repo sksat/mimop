@@ -28,7 +28,6 @@ const cases = [
   ['l476_hello', { name: 'nucleo-l476rg sleep', source: 'export default async function(s) { await s.sleep("1us"); }' }, 'nucleo-l476rg', '42', undefined],
   ['g071_hello', { name: 'nucleo-g071rb sleep', source: 'export default async function(s) { await s.sleep("1us"); }' }, 'nucleo-g071rb', '42', undefined],
   ['h743_hello', { name: 'nucleo-h743zi2 sleep', source: 'export default async function(s) { await s.sleep("1us"); }' }, 'nucleo-h743zi2', '42', undefined],
-  ['h743_hello', { name: 'nucleo-h753zi sleep', source: 'export default async function(s) { await s.sleep("1us"); }' }, 'nucleo-h753zi', '42', undefined],
   ['f103_hello', { name: 'blue-pill sleep', source: 'export default async function(s) { await s.sleep("1us"); }' }, 'blue-pill', '42', undefined],
   // Failure paths carry source sites, pending waits and UART tails, which are
   // where a wasm-only divergence (stack format, source map) would show.
