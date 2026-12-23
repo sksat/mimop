@@ -51,7 +51,7 @@ firmware = "0292320c0ecbac6b"
 
 [workloads."rp2040/arith_loop/step_one"]
 ticks = 500000
-ir = 146936562
+ir = 145877788
 firmware = "0292320c0ecbac6b"
 
 [workloads."rp2040/blink_simple/run_until"]
@@ -66,7 +66,7 @@ firmware = "eda09636e870d4e9"
 
 [workloads."rp2040/blink_toggle/step_one"]
 ticks = 500000
-ir = 139250043
+ir = 138250043
 firmware = "eda09636e870d4e9"
 
 [workloads."rp2040/decode_thrash/run_until"]
@@ -101,7 +101,7 @@ firmware = "0544cac34453da5b"
 
 [workloads."rp2040/dualcore_contention/run_until"]
 ticks = 2000000
-ir = 356324943
+ir = 354332672
 firmware = "738ac60a62226523"
 
 [workloads."rp2040/dualcore_fifo_wait/run_until"]
@@ -123,6 +123,16 @@ firmware = "f3a1e560b4be0be1"
 ticks = 2000000
 ir = 14304063
 firmware = "278148a9cc6fd6c2"
+
+[workloads."rp2040/mpu_loop/run_until"]
+ticks = 2000000
+ir = 973752626
+firmware = "17d147845cb5e6f9"
+
+[workloads."rp2040/mpu_loop/step_one"]
+ticks = 500000
+ir = 304402067
+firmware = "17d147845cb5e6f9"
 
 [workloads."rp2040/pio_blink/run_until"]
 ticks = 2000000
@@ -301,7 +311,7 @@ firmware = "4d274e1ae1e618da"
 
 [workloads."stm32f411/embassy_blinky/run_until"]
 ticks = 2000000
-ir = 74959
+ir = 74584
 firmware = "719516c2a8815265"
 
 [workloads."stm32f411/freertos/run_until"]
@@ -376,7 +386,7 @@ firmware = "8f1f8191c91aaa68"
 
 [workloads."stm32g071/busy_loop/run_until"]
 ticks = 2000000
-ir = 130184018
+ir = 119867698
 firmware = "fa0546cdc7a6df2a"
 
 [workloads."stm32g071/busy_loop/step_one"]
@@ -386,22 +396,22 @@ firmware = "fa0546cdc7a6df2a"
 
 [workloads."stm32g071/call_loop/run_until"]
 ticks = 2000000
-ir = 457197552
+ir = 450340159
 firmware = "5d328b95c288f229"
 
 [workloads."stm32g071/embassy_blinky/run_until"]
 ticks = 2000000
-ir = 178584
+ir = 161334
 firmware = "c3f2974fa3b0223b"
 
 [workloads."stm32g071/freertos/run_until"]
 ticks = 2000000
-ir = 1803213
+ir = 1695459
 firmware = "382647a3cdea52a7"
 
 [workloads."stm32g071/hal_blinky_timer/run_until"]
 ticks = 2000000
-ir = 455511665
+ir = 440511434
 firmware = "7b76ce004f8d6ff1"
 
 [workloads."stm32g071/hello_sleep/run_until"]
