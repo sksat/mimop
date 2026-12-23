@@ -1,5 +1,6 @@
 use super::*;
 use cipher::{BlockCipherEncrypt, KeyInit};
+use proptest::prelude::*;
 
 fn oracle(size: u32, key: &[u8], x: u128) -> u128 {
     let mut b = x.to_be_bytes().into();
@@ -71,12 +72,18 @@ impl Cryp {
         let mut copy = Cryp::default();
         copy.clock(0, 1);
         copy.put(0, self.cr);
-        for i in (0x40..0x90).step_by(4) {
+        // embassy-stm32 0.6.0 load_context interleaves the two context banks.
+        for i in (IV..CONTEXT).step_by(4) {
             copy.put(i, self.read_at(i, 0))
         }
-        for (i, key) in self.key.into_iter().enumerate() {
-            copy.put(KEY + 4 * i as u32, key)
+        for i in (CONTEXT..CONTEXT + 32).step_by(4) {
+            copy.put(i, self.read_at(i, 0));
+            copy.put(i + 32, self.read_at(i + 32, 0));
         }
+        for i in 4 - 2 * self.size()..8 {
+            copy.put(KEY + 4 * i, self.key[i as usize])
+        }
+        copy.put(CR, self.cr);
         copy.put(CR, self.cr | EN);
         *self = copy;
     }
@@ -205,6 +212,9 @@ fn multiply(a: u128, b: u128) -> u128 {
 fn mcgrew_viega_and_sp800_38c_example_one() {
     let mut c = Cryp::default();
     c.clock(0, 1);
+    for o in (CONTEXT..=LAST).step_by(4) {
+        c.put(o, 0);
+    }
     c.load(0x40, 2);
     c.put(0, 0x88000);
     c.cycle(24);
@@ -216,6 +226,10 @@ fn mcgrew_viega_and_sp800_38c_example_one() {
     );
     c.load(0x30, 0x404142434445464748494a4b4c4d4e4f);
     let ctr = 0x07101112131415160000000000000000;
+    c.put(CR, 0x80008);
+    for o in (CONTEXT..=LAST).step_by(4) {
+        c.put(o, 0);
+    }
     c.load(0x40, ctr + 1);
     c.block(0x80008, 0x4f101112131415160000000000000004, 12);
     c.block(0x90008, 0x00080001020304050607000000000000, 14);
@@ -252,16 +266,9 @@ fn check_stream(
     tail: u32,
     random: &mut impl FnMut() -> u128,
 ) {
-    let mut c = Cryp::default();
-    c.clock(0, 1);
     let key: [u8; 32] = std::array::from_fn(|_| random() as u8);
     let key = &key[..16 + size as usize * 8];
-    for (i, w) in key.chunks_exact(4).enumerate() {
-        c.put(
-            (64 - key.len() + 4 * i) as u32,
-            u32::from_be_bytes(w.try_into().unwrap()),
-        )
-    }
+    let mut c = keyed(key);
     let aes = |x| oracle(size, key, x);
     let cr = 0x80000 | size << 8 | dt << 6 | (u32::from(ccm) * 8) | (u32::from(decrypt) * 4);
     let n = 14 + 2 * size as u64;
@@ -356,11 +363,12 @@ fn gcm_counter_wrap_and_interleaved_messages() {
     assert_eq!(saved[1][2], 0x1234);
     for round in 0..3 {
         for (i, ctx) in saved.iter_mut().enumerate() {
-            device.put(CR, 0x80000);
+            let phase = if round == 0 { INIT } else { PAYLOAD };
+            device.put(CR, MODE_HIGH | phase << 16);
             for (j, &word) in ctx.iter().enumerate() {
                 device.put(64 + 4 * j as u32, word)
             }
-            device.put(CR, 0x88000);
+            device.put(CR, MODE_HIGH | phase << 16 | EN);
             let ctr = if i == 0 {
                 2 + round
             } else {
@@ -490,4 +498,299 @@ fn ctr_context_writes_do_not_suppress_next_gcm_init() {
     c.put(CR, 6 << 3);
     c.put(CR, EN | MODE_HIGH);
     assert!(c.busy());
+}
+
+#[test]
+fn gcm_new_iv_and_embassy_reload() {
+    let mut c = Cryp::default();
+    c.clock(0, 1);
+    c.load(IV, 0x123400000002);
+    c.put(CR, 0x88000);
+    c.cycle(24);
+    for o in (CONTEXT..=LAST).step_by(4) {
+        let word = c.read_at(o, 0);
+        c.put(o, word);
+    }
+    c.load(IV, 2);
+    c.put(CR, 0x88000);
+    c.cycle(24);
+    c.resume();
+    assert_eq!(c.read_at(CR, 0), MODE_HIGH);
+    assert_eq!(c.block(0xa0000, 0, 14), 0x0388dace60b6a392f328c2b971b2fe78);
+    assert_eq!(
+        c.block(0xb0000, 128, 14),
+        0xab6e47d42cec13bdf53a67b21257bddf
+    );
+}
+
+#[test]
+fn ccm_requires_b0_or_restored_mac() {
+    let mut c = Cryp::default();
+    c.clock(0, 1);
+    c.block(0x80008, 42, 12);
+    c.resume();
+    assert_ne!(c.read_at(CR, 0) & EN, 0);
+    c.block(0x90008, 0, 14);
+    c.block(0x80008, 42, 12);
+    c.resume();
+    c.load_din(43);
+    c.cycle(12);
+    assert_eq!(c.context[0], oracle(0, &[0; 16], 43));
+    c.put(CR, 0x88008);
+    assert!(c.write_at(CR, 0x98008, 0).is_err());
+    c.put(CR, 0x80008);
+    for o in (CONTEXT..=LAST).step_by(4) {
+        c.put(o, 0);
+    }
+    c.put(CR, 0x88008);
+    assert!(c.write_at(CR, 0x98008, 0).is_err());
+}
+
+#[test]
+fn stale_npblb_does_not_mask_input_text() {
+    // embassy-stm32 0.6.0 leaves NPBLB set after a message with a partial last block.
+    for (cr, b0) in [(MODE_HIGH | DECRYPT, None), (MODE_HIGH | 8, Some(42))] {
+        let tag = |npblb: u32| {
+            let mut c = Cryp::default();
+            c.clock(0, 1);
+            if let Some(b0) = b0 {
+                c.block(cr, b0, 12);
+            } else {
+                c.put(CR, cr | EN);
+                c.cycle(24);
+            }
+            c.block(
+                cr | PAYLOAD << 16 | npblb << 20,
+                7,
+                if b0.is_some() { 25 } else { 14 },
+            );
+            c.block(cr & !DECRYPT | FINAL << 16, 128, 14)
+        };
+        assert_eq!(tag(9), tag(0));
+    }
+}
+
+#[test]
+fn disabled_reserved_fields() {
+    let mut c = Cryp::default();
+    c.clock(0, 1);
+    for cr in [KEYSIZE, MODE_HIGH | CBC << 3] {
+        c.put(CR, cr);
+        c = postcard::from_bytes(&postcard::to_allocvec(&c).unwrap()).unwrap();
+        assert!(c.valid(0, 1));
+        assert_eq!(c.read_at(CR, 0), cr);
+        assert!(c.write_at(CR, cr | EN, 0).is_err());
+        c.cr |= EN;
+        assert!(!c.valid(0, 1));
+        c.cr &= !EN;
+    }
+    c.put(CR, MODE_HIGH);
+    c.put(CR, MODE_HIGH | CBC << 3);
+    c.put(CR, CBC << 3);
+    assert_eq!(c.block(CBC << 3, 0, 14), oracle(0, &[0; 16], 0));
+    c.put(CR, MODE_HIGH | CBC << 3 | PHASE | DATATYPE);
+    c.load_din(0);
+    c.load_din(0);
+    assert_eq!(c.deadline(), None);
+}
+
+fn keyed(key: &[u8]) -> Cryp {
+    let mut c = Cryp::default();
+    c.clock(0, 1);
+    let base = if key.len() == 8 {
+        0x28
+    } else {
+        IV - key.len() as u32
+    };
+    for (i, w) in key.chunks_exact(4).enumerate() {
+        c.put(
+            base + 4 * i as u32,
+            u32::from_be_bytes(w.try_into().unwrap()),
+        );
+    }
+    c
+}
+
+fn check_cipher(mode: u32, dt: u32, key: &[u8], iv: u128, plain: &[u8], encrypted: &[u8]) {
+    let size = if mode < ECB {
+        0
+    } else {
+        (key.len() as u32 - 16) / 8
+    };
+    let width = if mode < ECB { 8 } else { 16 };
+    for (direction, input, expected) in [(0, plain, encrypted), (DECRYPT, encrypted, plain)] {
+        let mut c = keyed(key);
+        c.load(IV, iv);
+        if direction == DECRYPT && matches!(mode, ECB | CBC) {
+            c.put(CR, EN | PREPARE << 3 | size << 8);
+            c.cycle(12 + 2 * size as u64);
+        }
+        c.put(CR, EN | mode << 3 | direction | dt << 6 | size << 8);
+        let mut out = Vec::new();
+        for block in input.chunks_exact(width) {
+            for w in block.chunks_exact(4) {
+                c.put(
+                    DIN,
+                    format_word(dt, u32::from_be_bytes(w.try_into().unwrap())),
+                );
+            }
+            c.finish(c.deadline().unwrap());
+            for _ in 0..width / 4 {
+                out.extend(format_word(dt, c.read_at(DOUT, 0)).to_be_bytes());
+            }
+        }
+        assert_eq!(out, expected, "mode {mode} direction {direction}");
+    }
+}
+
+fn padded(bytes: &[u8]) -> u128 {
+    let mut b = [0; 16];
+    b[..bytes.len()].copy_from_slice(bytes);
+    u128::from_be_bytes(b)
+}
+
+fn check_aead(
+    dt: u32,
+    key: &[u8],
+    nonce: &[u8],
+    aad: &[u8],
+    plain: &[u8],
+    encrypted: &[u8],
+    tag: &[u8],
+    ccm: bool,
+) {
+    let size = (key.len() as u32 - 16) / 8;
+    let n = 14 + 2 * size as u64;
+    for (direction, input, expected) in [(0, plain, encrypted), (DECRYPT, encrypted, plain)] {
+        let mut c = keyed(key);
+        let cr = MODE_HIGH | u32::from(ccm) << 3 | dt << 6 | size << 8 | direction;
+        let mut header = Vec::new();
+        let footer = if ccm {
+            // SP 800-38C Appendix A.1–A.3. All test lengths fit the short AAD encoding.
+            let ctr0 = ((14 - nonce.len() as u128) << 120) | padded(nonce) >> 8;
+            let flags = u128::from(!aad.is_empty()) << 6 | ((tag.len() as u128 - 2) / 2) << 3;
+            c.load(IV, ctr0 + 1);
+            c.block(cr, ctr0 | flags << 120 | input.len() as u128, n - 2);
+            if !aad.is_empty() {
+                header.extend((aad.len() as u16).to_be_bytes());
+            }
+            ctr0
+        } else {
+            c.load(IV, padded(nonce) + 2);
+            c.put(CR, cr | EN);
+            c.cycle(2 * n - 4);
+            ((aad.len() as u128) << 67) | ((input.len() as u128) * 8)
+        };
+        header.extend(aad);
+        for b in header.chunks(16) {
+            c.block(cr | HEADER << 16, padded(b), if ccm { n } else { 10 });
+        }
+        let mut out = Vec::new();
+        for b in input.chunks(16) {
+            let pad = 16 - b.len() as u32;
+            let y = c.block(
+                cr | PAYLOAD << 16 | pad << 20,
+                padded(b),
+                if ccm { 2 * n - 3 } else { n },
+            );
+            out.extend_from_slice(&y.to_be_bytes()[..b.len()]);
+        }
+        assert_eq!(out, expected);
+        let actual = c.block(cr & !DECRYPT | FINAL << 16, footer, n);
+        assert_eq!(&actual.to_be_bytes()[..tag.len()], tag);
+    }
+}
+
+proptest! {
+    #![proptest_config(ProptestConfig::with_cases(24))]
+    #[test]
+    fn register_ciphers(
+        key in any::<[u8; 32]>(), iv in any::<u128>(), data in any::<[u8; 80]>(),
+        blocks in 1..=5usize,
+    ) {
+        prop_assume!(key[..8] != key[8..16] && key[..8] != key[16..24] && key[8..16] != key[16..24]);
+        for dt in 0..4 {
+            cipher_oracles(key, iv, data, blocks, dt);
+        }
+    }
+
+    #[test]
+    fn register_aead(
+        key in any::<[u8; 32]>(), nonce in any::<[u8; 13]>(),
+        aad in prop_oneof![Just(vec![]), prop::collection::vec(any::<u8>(), 1..=80)],
+        plain in prop_oneof![Just(vec![]), prop::collection::vec(any::<u8>(), 1..=80)],
+    ) {
+        for dt in 0..4 {
+            aead_oracles(key, nonce, dt, &aad, &plain);
+        }
+    }
+}
+
+fn cipher_oracles(key: [u8; 32], iv: u128, data: [u8; 80], blocks: usize, dt: u32) {
+    use cipher::{BlockModeEncrypt, KeyIvInit, StreamCipher};
+    macro_rules! modes {
+        ($ty:ty,$len:expr,$width:expr,$mode:expr) => {{
+            let k = &key[..$len];
+            let plain = &data[..blocks * $width];
+            let mut buf = plain.to_vec();
+            let e = <$ty>::new_from_slice(k).unwrap();
+            for b in buf.chunks_exact_mut($width) {
+                e.encrypt_block(b.try_into().unwrap());
+            }
+            check_cipher($mode, dt, k, iv, plain, &buf);
+            buf.copy_from_slice(plain);
+            let mut e =
+                cbc::Encryptor::<$ty>::new_from_slices(k, &iv.to_be_bytes()[..$width]).unwrap();
+            for b in buf.chunks_exact_mut($width) {
+                e.encrypt_block(b.try_into().unwrap());
+            }
+            check_cipher($mode + 1, dt, k, iv, plain, &buf);
+        }};
+    }
+    modes!(des::Des, 8, 8, 2);
+    modes!(des::TdesEde3, 24, 8, 0);
+    macro_rules! aes_modes {
+        ($ty:ty,$len:expr) => {{
+            modes!($ty, $len, 16, ECB);
+            let k = &key[..$len];
+            let ctr = iv | 0xffff_ffff;
+            let plain = &data[..blocks * 16];
+            let mut buf = plain.to_vec();
+            ctr::Ctr32BE::<$ty>::new_from_slices(k, &ctr.to_be_bytes())
+                .unwrap()
+                .apply_keystream(&mut buf);
+            check_cipher(CTR, dt, k, ctr, plain, &buf);
+        }};
+    }
+    aes_modes!(aes::Aes128, 16);
+    aes_modes!(aes::Aes192, 24);
+    aes_modes!(aes::Aes256, 32);
+}
+fn aead_oracles(key: [u8; 32], nonce: [u8; 13], dt: u32, aad: &[u8], plain: &[u8]) {
+    use ccm::{
+        AeadInOut,
+        consts::{U8, U11, U12, U13, U16},
+    };
+    macro_rules! compare {
+        ($ty:ty,$len:expr,$nonce:expr,$ccm:expr) => {{
+            let k = &key[..$len];
+            let iv = &nonce[..$nonce];
+            let mut buf = plain.to_vec();
+            let tag = <$ty>::new_from_slice(k)
+                .unwrap()
+                .encrypt_inout_detached(iv.try_into().unwrap(), aad, buf.as_mut_slice().into())
+                .unwrap();
+            check_aead(dt, k, iv, aad, plain, &buf, &tag, $ccm);
+        }};
+    }
+    macro_rules! auth {
+        ($ty:ty, $len:expr) => {{
+            compare!(aes_gcm::AesGcm<$ty, U12>, $len, 12, false);
+            compare!(ccm::Ccm<$ty, U8, U11>, $len, 11, true);
+            compare!(ccm::Ccm<$ty, U16, U13>, $len, 13, true);
+        }};
+    }
+    auth!(aes::Aes128, 16);
+    auth!(aes::Aes192, 24);
+    auth!(aes::Aes256, 32);
 }

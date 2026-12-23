@@ -21,11 +21,10 @@ bind_interrupts!(struct Irqs {
 
 #[embassy_executor::main]
 async fn main(_spawner: embassy_executor::Spawner) {
-    let p = embassy_stm32::init(Default::default());
+    let mut p = embassy_stm32::init(Default::default());
     let mut uart = Uart::new_blocking(p.USART3, p.PD9, p.PD8, Default::default()).unwrap();
     let mut hash = Hash::new_blocking(p.HASH, Irqs);
     let mut channel = dma::Channel::new(p.DMA1_CH0, Irqs);
-    let mut cryp = Cryp::new(p.CRYP, p.DMA1_CH1, p.DMA1_CH2, Irqs);
     let mut report = |label: &[u8], bytes: &[u8]| {
         uart.blocking_write(label).unwrap();
         const HEX: &[u8] = b"0123456789abcdef";
@@ -37,6 +36,13 @@ async fn main(_spawner: embassy_executor::Spawner) {
     };
 
     for dma in [false, true] {
+        // Embassy 0.6.0 retains NPBLB after a partial GCM payload.
+        let mut cryp = Cryp::new(
+            p.CRYP.reborrow(),
+            p.DMA1_CH1.reborrow(),
+            p.DMA1_CH2.reborrow(),
+            Irqs,
+        );
         macro_rules! invoke {
             ($driver:ident,$blocking:ident,$async:ident,$($arg:expr),*) => {
                 if dma { $driver.$async($($arg),*).await } else { $driver.$blocking($($arg),*) }
@@ -66,8 +72,6 @@ async fn main(_spawner: embassy_executor::Spawner) {
             hash.finish_blocking(mac, &mut digest);
             report(b"HMAC ", &digest);
         }
-        // The driver changes ALGOMODE in two writes. Clear the previous GCM high bit first.
-        embassy_stm32::pac::CRYP.cr().write(|_| {});
         let mut out = [0; 32];
         macro_rules! transform {
             ($cipher:expr,$direction:ident,$input:expr,$label:expr) => {{
@@ -85,16 +89,6 @@ async fn main(_spawner: embassy_executor::Spawner) {
                 report($label, &out);
             }};
         }
-        // Embassy 0.6.0 unconditionally prepares the CBC decryption key, even for encryption.
-        transform!(
-            AesCbc::new(&key, &iv),
-            Decrypt,
-            &[
-                47, 150, 24, 91, 109, 160, 222, 100, 9, 59, 38, 70, 201, 123, 13, 74, 79, 40, 133,
-                144, 51, 190, 95, 24, 88, 10, 198, 12, 2, 118, 8, 168
-            ],
-            b"CBC "
-        );
         transform!(AesCtr::new(&key, &iv), Encrypt, &[5; 32], b"CTR ");
         // CCM in embassy-stm32 0.6.0 waits for IFEM with B0 queued and CRYPEN clear (RM0433 §35.4.15).
         let cipher = AesGcm::new(&key, &[2; 12]);
@@ -112,6 +106,17 @@ async fn main(_spawner: embassy_executor::Spawner) {
         let tag = invoke!(cryp, finish_blocking, finish, ctx);
         report(b"GCM ", &out[..23]);
         report(b"TAG ", &tag);
+        // CBC after GCM: the driver changes ALGOMODE in two writes.
+        // Embassy 0.6.0 unconditionally prepares the CBC decryption key, even for encryption.
+        transform!(
+            AesCbc::new(&key, &iv),
+            Decrypt,
+            &[
+                47, 150, 24, 91, 109, 160, 222, 100, 9, 59, 38, 70, 201, 123, 13, 74, 79, 40, 133,
+                144, 51, 190, 95, 24, 88, 10, 198, 12, 2, 118, 8, 168
+            ],
+            b"CBC "
+        );
     }
     uart.blocking_flush().unwrap();
 }

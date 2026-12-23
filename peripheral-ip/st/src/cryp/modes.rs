@@ -7,6 +7,21 @@ fn counter(x: u128, delta: i32) -> u128 {
     (x & !0xffffffffu128) | ((x as u32).wrapping_add_signed(delta) as u128)
 }
 impl Cryp {
+    // Embassy can reload INIT immediately after start(). A cleared or stale
+    // bank must not suppress a new message's initialization (RM0433 §35.4.8).
+    pub(super) fn initial_context(&self, mode: u32) -> bool {
+        let [mac, ctr, h, mask] = self.context;
+        if ctr != join(&self.iv) {
+            return false;
+        }
+        if mode == CCM {
+            return mac != 0;
+        }
+        let key = &self.key[4 - 2 * self.size() as usize..];
+        mac == 0
+            && h == aes::block(key, 0, false)
+            && mask == aes::block(key, counter(ctr, -2), false)
+    }
     fn des(&self, x: u64, decrypt: bool) -> u64 {
         let run = |i: usize, v, d| des::block(join(&self.key[i..i + 2]) as u64, v, d);
         match self.mode() {
@@ -88,9 +103,14 @@ impl Cryp {
             }
             PAYLOAD => {
                 let y = x ^ aes(if gcm { counter(ctr, -1) } else { ctr });
-                let text = if gcm != decrypt { y } else { x };
-                let padding = (self.cr & NPBLB) >> 20;
-                self.context[0] = auth(text & (u128::MAX << (8 * padding)));
+                // The STM32H7 HAL sets NPBLB only where the authenticated text is the
+                // keystream output. Input text already carries the driver's padding.
+                let text = if gcm != decrypt {
+                    y & (u128::MAX << (8 * ((self.cr & NPBLB) >> 20)))
+                } else {
+                    x
+                };
+                self.context[0] = auth(text);
                 self.context[1] = counter(ctr, 1);
                 self.iv[3] = self.context[1] as u32;
                 y

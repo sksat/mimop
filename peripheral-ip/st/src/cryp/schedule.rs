@@ -12,8 +12,7 @@ impl Cryp {
     }
     pub fn valid(&self, now: u64, div: u64) -> bool {
         self.cr & !CONFIG == 0
-            && self.size() < 3
-            && self.mode() <= CCM
+            && (!self.reserved() || !self.enabled() && !self.busy())
             && self.mask <= 3
             && self.dma <= 3
             && self.final_blocks <= 2
@@ -23,9 +22,9 @@ impl Cryp {
             && self.output.len <= 8
             && self.divider == div
             && self.start <= now
-            && self.work <= self.cycles() * crypto::UNIT
             && (!self.busy()
-                || self.output.len + self.outputs() <= 8
+                || self.work <= self.cycles() * crypto::UNIT
+                    && self.output.len + self.outputs() <= 8
                     && crypto::remaining(self.work, self.start, now, div) > 0)
     }
     /// Tables 298–299 separate key preparation from the cost of a data block.

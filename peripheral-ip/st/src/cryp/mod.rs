@@ -101,6 +101,9 @@ impl Cryp {
     fn size(&self) -> u32 {
         (self.cr & KEYSIZE) >> 8
     }
+    fn reserved(&self) -> bool {
+        self.mode() > CCM || self.size() == 3
+    }
     fn datatype(&self) -> u32 {
         (self.cr & DATATYPE) >> 6
     }
@@ -166,7 +169,7 @@ impl Cryp {
                 if self.input.len == 8 {
                     return Err("CRYP input FIFO overflow");
                 }
-                if self.mode() >= GCM && self.phase() == FINAL {
+                if !self.reserved() && self.mode() >= GCM && self.phase() == FINAL {
                     self.check_final(self.input.len + 1)?;
                 }
                 self.input.push(v);
@@ -204,7 +207,7 @@ impl Cryp {
         } else {
             v & CONFIG
         };
-        if self.mode() > CCM || self.size() == 3 {
+        if self.enabled() && self.reserved() {
             self.cr = old;
             return Err("CRYP reserved ALGOMODE or KEYSIZE");
         }
@@ -222,14 +225,22 @@ impl Cryp {
             self.restored = 0;
         } else {
             let required = if mode == GCM { 0xffff } else { 0xff };
-            if self.restored & required == required {
+            let complete = self.restored & required == required;
+            if self.phase() == INIT {
+                self.authenticated_mode = 0;
+                self.restored = 0;
+                if !complete || !self.initial_context(mode) {
+                    return Ok(());
+                }
+            }
+            if complete {
                 self.authenticated_mode = mode;
                 self.last_phase = INIT;
                 self.final_blocks = 0;
                 self.swapped_final = false;
                 self.restored = 0;
-                // Embassy reloads the saved INIT control word before selecting a phase.
-                if self.phase() == INIT {
+                // CCM must remain ready for B0 even when a driver could resume at HEADER.
+                if mode == GCM && self.phase() == INIT {
                     self.cr &= !EN;
                     return Ok(());
                 }
