@@ -179,3 +179,42 @@ fn hash_dma_packs_byte_buffer() {
     s.run_until(Tick(100));
     assert_eq!(s.cpu_read32(H + 12), Ok(0xba7816bf));
 }
+
+// RM0433 §36.6.4: a digest read while busy stalls until the calculation has
+// completed, so the guest gets the digest and then DCIS, never an unfinished
+// value. The stall itself takes no ticks, as for every other wait state.
+#[test]
+fn digest_read_while_busy_completes_before_the_next_instruction() {
+    // str r0,[r1,#8] (DCAL); ldr r2,[r1,#12]; nop; b .
+    let mut s = program_on(
+        System::with_part(Part::H753, None),
+        &[0x6088, 0x68ca, 0xbf00, 0xe7fe],
+    );
+    s.bus_mut().load_flash(96 * 4, &0x08000201u32.to_le_bytes());
+    // Handler: ldr r3,[r1,#36]; b .
+    s.bus_mut().load_flash(0x200, &0xe7fe6a4bu32.to_le_bytes());
+    for (a, v) in [
+        (0xe000e108, 1 << 16),
+        (R + 0xdc, 32),
+        (H + 32, 2),
+        (H, 0x40084),
+    ] {
+        s.cpu_write32(a, v).unwrap()
+    }
+    s.cpu_mut().r[0] = 256;
+    s.cpu_mut().r[1] = H;
+    let mut started = s.fork().unwrap();
+    assert!(started.step_one());
+    assert!(!started.bus().irq_line(80));
+    assert_eq!(started.cpu_read32(H + 36), Ok(8));
+
+    let mut stepped = s.fork().unwrap();
+    s.run_until(Tick(4));
+    while stepped.current_tick() < Tick(4) {
+        assert!(stepped.step_one())
+    }
+    assert_eq!(s.save_state().unwrap(), stepped.save_state().unwrap());
+    assert_eq!(s.cpu_mut().r[2], 0xe3b0c442);
+    assert_eq!(s.snapshot().scs.icsr & 511, 96);
+    assert_eq!(s.cpu_mut().r[3], 3);
+}

@@ -115,6 +115,9 @@ impl Hash {
             32 => self.imr,
             36 => self.flags | (self.cr & DMA) >> 1 | u32::from(self.work_left != 0) << 3,
             0x0c..=0x1c | 0x310..=0x32c => {
+                // §36.6.4: a read while busy stalls until the calculation ends.
+                // Wait states take no virtual time, so the work ends here; an
+                // early 0 would lose the digest that hardware returns.
                 self.finish();
                 if self.phase != Phase::Done {
                     0
