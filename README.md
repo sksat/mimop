@@ -640,20 +640,46 @@ corresponding PulseView import options.
 ### Ethernet
 
 `run` and `check` connect a host to the Ethernet port of the Nucleo-H743ZI2 and
-Nucleo-H753ZI:
+Nucleo-H753ZI. `--ethernet` plugs in the cable, `--pcap` captures both
+directions, and `--pcap-in` sends the frames of a pcap file.
+
+This example, run from a checkout of this repository, sends an ARP request and a
+UDP packet to a small embassy-net firmware that echoes UDP port 7 at
+192.168.1.2. It needs the `thumbv7em-none-eabihf` Rust target, and `text2pcap`
+and `tshark` from Wireshark 4.
 
 ```sh
-# Plug in the cable and capture both directions
-essiun run fw.elf --board nucleo-h743zi2 --ethernet --pcap out.pcap --timeout 900000000
+(cd board/nucleo-h743zi2/tests/firmware-embassy-eth && cargo build --release)
+cp board/nucleo-h743zi2/tests/firmware-embassy-eth/target/thumbv7em-none-eabihf/release/udp_echo echo.elf
 
-# Send the frames of a capture, the first one 2 virtual seconds into the run
-essiun check fw.elf --board nucleo-h743zi2 --ethernet \
+# Two frames from 192.168.1.1: "who has 192.168.1.2?" and UDP "hello" to port 7
+text2pcap -q -F pcap - in.pcap <<'EOF'
+0000  ff ff ff ff ff ff 02 00 00 00 00 02 08 06 00 01
+0010  08 00 06 04 00 01 02 00 00 00 00 02 c0 a8 01 01
+0020  00 00 00 00 00 00 c0 a8 01 02
+0000  02 00 00 00 00 01 02 00 00 00 00 02 08 00 45 00
+0010  00 22 00 00 00 00 40 11 f7 77 c0 a8 01 01 c0 a8
+0020  01 02 12 34 00 07 00 0e 00 00 68 65 6c 6c 6f 0a
+EOF
+
+# Send the first frame 2 virtual seconds into the run
+essiun run echo.elf --board nucleo-h743zi2 --ethernet \
     --pcap-in in.pcap --pcap-in-at 2s --pcap out.pcap --timeout 900000000
+tshark -r out.pcap
+```
+
+```text
+1 0.000000000 02:00:00:00:00:02 → Broadcast    ARP 42 Who has 192.168.1.2? Tell 192.168.1.1
+2 0.000001000  192.168.1.1 → 192.168.1.2  ECHO 48 Request
+3 0.000016547 02:00:00:00:00:01 → 02:00:00:00:00:02 ARP 60 192.168.1.2 is at 02:00:00:00:00:01
+4 0.000096005  192.168.1.2 → 192.168.1.1  ECHO 60 Response
 ```
 
 - The cable is unplugged unless `--ethernet` is given. The PHY needs 100 ms to
   bring the link up, and firmware takes longer to see it. Frames sent before that
-  are lost, so `--pcap-in` needs an explicit start time.
+  are lost, so `--pcap-in` needs an explicit start time. The run ends with a
+  warning that counts the lost frames; they are still in the capture, because the
+  host did send them.
 - Times are virtual and count from the start of the run, or from the restored
   state with `--load-state`. They stay correct when the firmware changes its
   clock. A firmware frame is stamped when it has fully arrived, a sent frame
@@ -664,21 +690,38 @@ essiun check fw.elf --board nucleo-h743zi2 --ethernet \
   `editcap -F pcap in.pcapng in.pcap`. To send the host's half of a capture
   again, remove the board's frames first:
   `tshark -r out.pcap -Y 'eth.src != 02:00:00:00:00:01' -F pcap -w in.pcap`.
-- Booting once and restoring saves time: `--ethernet --save-state` after the link
-  is up, then `--load-state` with `--pcap-in`.
+- `--pcap` and `--pcap-in` cannot be combined with `--gdb` or `--bmp`, and
+  `--pcap-in` not with `--save-state` or `--scenario`. A scenario can run with
+  `--ethernet` and `--pcap`, but it has no functions to move the cable or to send
+  and await frames.
+- Ctrl-C stops a run that writes `--pcap`, `--vcd` or `--record-input` cleanly:
+  the files are finished and the exit status is 130.
 
-An `--input` script can move the cable during a run and send single frames.
-`--record-input` writes the same events, so a run with `--pcap-in` can be replayed
-exactly.
+Boot once and restore to save time. `--timeout` is an absolute tick, so it has
+to lie after the saved one:
+
+```sh
+essiun run echo.elf --board nucleo-h743zi2 --ethernet --timeout 800000000 --save-state up.state
+essiun run --load-state up.state --pcap-in in.pcap --pcap-in-at 1ms \
+    --pcap out.pcap --timeout 802000000
+```
+
+An `--input` script can move the cable during a run and send single frames:
 
 ```toml
+version = 1
 [[event]]
 t = "3s"
 ethernet = "unplug"     # or "plug", or "frame" with bytes = [...]
 ```
 
-`t` in a script is converted with the clock at reset. Use `tick` when the
-firmware changes its clock.
+`--record-input` writes the same events, so a run with `--pcap-in` that starts
+from firmware can be replayed exactly with `--input`. Neither option works with
+`--load-state`.
+
+On these two boards the times in input scripts (`t`) and `--stimulus` files hold
+across clock changes. The other boards convert them once with the clock at
+reset; use `tick` there when the firmware changes its clock.
 
 ### Scenarios (TypeScript)
 
@@ -726,8 +769,8 @@ invalid input such as a TypeScript compile error or incompatible flags.
 
 Phase 1 always single-steps: on the measured Pico case it runs at roughly
 half the speed of a plain `step_one` loop and much slower than `run_until`.
-`--scenario` cannot be combined with `--input`, `--stimulus`, `--steps`,
-`--trace`, `--gdb`, `--bmp`, or `--rtt`; `--gpio-in`, `--press-button`,
+`--scenario` cannot be combined with `--input`, `--stimulus`, `--pcap-in`,
+`--steps`, `--trace`, `--gdb`, `--bmp`, or `--rtt`; `--gpio-in`, `--press-button`,
 `--circuit`, `--vcd`, and `--record-input` work. BOOTSEL currently has no
 SoC-visible effect. RegExp line patterns use Rust regex syntax, without
 lookaround or backreferences.
