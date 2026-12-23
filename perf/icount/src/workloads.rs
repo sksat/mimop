@@ -570,6 +570,21 @@ const SPECS: &[(&str, &str, &str, &str, Path)] = &[
         "m0plus_asm",
         Path::Batched(90.0),
     ),
+    // Unprivileged code under two MPU regions, through the checked step.
+    (
+        "stm32g071",
+        "mpu_loop",
+        "run_until",
+        "m0plus_asm",
+        Path::Batched(90.0),
+    ),
+    (
+        "stm32g071",
+        "mpu_loop",
+        "step_one",
+        "m0plus_asm",
+        Path::StepOne,
+    ),
     // Full 2M-tick native run after 200k warmup: 99.925% fast-forwarded.
     (
         "stm32g071",

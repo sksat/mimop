@@ -64,3 +64,23 @@ proptest! {
         prop_assert_eq!(batched.drain_uart_tx(0), stepped.drain_uart_tx(0));
     }
 }
+
+#[test]
+fn mpu_loop_stays_unprivileged_in_batches() {
+    let Some(elf) = build_m0plus_asm(env!("CARGO_MANIFEST_DIR"), "mpu_loop") else {
+        return;
+    };
+    let mut board = NucleoG071rbSystem::new();
+    board.load_elf(&elf).unwrap();
+    let mut steps = board.fork().unwrap();
+    board.run_until(Tick(2_000));
+    while steps.soc().current_tick() < Tick(2_000) {
+        assert!(steps.soc_mut().step_one(), "{:?}", steps.halt_reason());
+    }
+    assert_eq!(board.snapshot(), steps.snapshot());
+    let soc = board.soc();
+    assert_eq!((soc.cpu().ipsr, soc.cpu().control), (0, 1));
+    assert!(soc.scs().mpu().enabled());
+    assert_ne!(soc.peek(0x2000_1000, 4), Some(0));
+    assert!(soc.batched_ticks() > 1_900);
+}
