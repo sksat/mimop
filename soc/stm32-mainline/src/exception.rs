@@ -146,16 +146,17 @@ pub fn take<C: MainlineChip, B: MainlineBus<Chip = C>>(
             } else {
                 (5, 1 << 12)
             };
-            let target = if n != primary
-                && scs.fault_enabled(primary)
-                && scs.group_priority(scs.priority(primary)) < exec
-            {
-                primary
-            } else {
-                3
-            };
+            // DDI 0403E B1.5.6: the interrupted context is still active while its
+            // frame is saved, so the derived fault may be the very exception being
+            // entered. A task stack overflow reports DACCVIOL and MSTKERR together.
+            let target =
+                if scs.fault_enabled(primary) && scs.group_priority(scs.priority(primary)) < exec {
+                    primary
+                } else {
+                    3
+                };
             scs.latch_fault(status, None, target == 3);
-            if target == n || exec <= scs.group_priority(scs.priority(target)) {
+            if exec <= scs.group_priority(scs.priority(target)) {
                 return Err(format!(
                     "lockup: stacking fault at PC {:#010x}: {:?}",
                     cpu.pc(),

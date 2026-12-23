@@ -133,6 +133,23 @@ fn enabled_busfault_from_failed_stacking_does_not_force_hardfault() {
     assert_eq!(s.snapshot().scs.hfsr & (1 << 30), 0);
 }
 
+/// A bad stack pointer usually faults twice: the access itself, then the frame.
+#[test]
+fn fault_whose_own_frame_cannot_be_saved_is_still_taken() {
+    for (enabled, expected) in [(true, 5), (false, 3)] {
+        let mut s = machine();
+        s.bus_mut().load_flash(0x40, &0x9000u16.to_le_bytes()); // str r0, [sp]
+        s.cpu_mut().set_sp_main(0x6000_0020);
+        if enabled {
+            s.cpu_write32(0xe000_ed24, 1 << 17).unwrap();
+        }
+        assert!(s.step_one(), "{:?}", s.halt_reason());
+        assert_eq!(s.snapshot().scs.icsr & 0x1ff, expected);
+        assert_eq!(s.snapshot().scs.cfsr & 0x1200, 0x1200);
+        assert_eq!(s.snapshot().scs.hfsr & (1 << 30) != 0, !enabled);
+    }
+}
+
 #[test]
 fn invalid_stacked_ipsr_on_handler_return_preserves_frame_and_faults() {
     let mut s = irq_machine();

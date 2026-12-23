@@ -372,3 +372,17 @@ use essiun_stm32h743::memory_map::FLASH_SIZE;
 const CODE: u32 = 0x08000100;
 include!("../../stm32-mainline/tests/support/mpu_windows.rs");
 const UNMODELLED: u32 = 0x40002400;
+
+#[test]
+fn memmanage_on_overflowing_process_stack() {
+    let mut s = setup(&[0x6001]);
+    region(&mut s, 1, 0, 0x0300003f);
+    region(&mut s, 15, RAM, 9);
+    s.cpu_mut().r[0] = RAM;
+    s.cpu_mut().set_sp_process(RAM + 32);
+    s.cpu_mut().set_control(3);
+    assert!(s.step_one(), "{:?}", s.halt_reason());
+    assert_eq!(s.cpu().exception_number, 4);
+    assert_eq!(s.cpu_read32(CFSR).unwrap() & 0x12, 0x12);
+    assert_eq!(s.cpu_read32(CFSR + 4), Ok(0));
+}
