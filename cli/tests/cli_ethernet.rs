@@ -103,7 +103,10 @@ fn startup_and_unplug() {
     ).unwrap();
     let args = format!("{run} --input events --pcap-in in --pcap-in-at 0ms --timeout 1000");
     let err = cli(&dir, &args, 0);
-    assert!(err.contains("1 packet(s) dropped: cable unplugged"), "{err}");
+    assert!(
+        err.contains("1 packet(s) dropped: cable unplugged"),
+        "{err}"
+    );
     let fast = read();
     assert_eq!(
         pcap::parse(&fast).unwrap(),

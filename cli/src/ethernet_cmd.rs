@@ -80,6 +80,7 @@ impl EthernetArgs {
                 .and_then(|packets| session.start_packets(board, packets, at))
                 .map_err(|e| format!("{}: {e}", path.display()))?;
         }
+        session.discard_uncaptured_frames();
         if let Some(path) = &self.pcap {
             let file = fs::File::create(path).map_err(|e| format!("{}: {e}", path.display()))?;
             session

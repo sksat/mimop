@@ -13,7 +13,7 @@ use essiun_core::board_io::{BoardInput, BoardSignals};
 use essiun_core::time::Tick;
 use std::io::Write;
 
-// Bound the firmware transcript between drains on an attached cable.
+// Bounds the frames the board holds between two drains.
 const MAX_CHUNK: u64 = 100_000_000;
 
 #[derive(Debug, Default, PartialEq, Eq)]
@@ -29,6 +29,7 @@ struct Capture<'a> {
 pub(crate) struct Ethernet<'a> {
     timeline: Option<Timeline>,
     capture: Option<Capture<'a>>,
+    discard: bool,
     packets: std::vec::IntoIter<(u128, Vec<u8>)>,
     total: usize,
     dropped: usize,
@@ -36,6 +37,11 @@ pub(crate) struct Ethernet<'a> {
     next_poll: u64,
 }
 impl<'a> Session<'a> {
+    /// Drop uncaptured firmware frames, which the board otherwise keeps for
+    /// the caller without limit.
+    pub fn discard_uncaptured_frames(&mut self) {
+        self.ethernet.discard = true;
+    }
     /// The first packet's offset is relative to the first capture or replay start.
     pub fn start_packets<B: BoardSystem + BoardInput + ?Sized>(
         &mut self,
@@ -89,7 +95,6 @@ impl<'a> Session<'a> {
 }
 impl Ethernet<'_> {
     fn start<B: BoardSystem + ?Sized>(&mut self, board: &B) {
-        self.next_poll = 0;
         self.timeline
             .get_or_insert_with(|| Timeline::new(board.current_tick().0, board.sys_clk_hz()));
     }
@@ -103,8 +108,7 @@ impl Ethernet<'_> {
         before: Tick,
         mut stop: u64,
     ) -> Result<(), String> {
-        let plugged = board.ethernet().is_some_and(|h| h.cable_plugged());
-        if plugged {
+        if self.discard || self.capture.is_some() {
             stop = stop.min(before.0.saturating_add(MAX_CHUNK));
         }
         if self.timeline.is_some() {
@@ -112,19 +116,17 @@ impl Ethernet<'_> {
         } else {
             board.run_until(Tick(stop));
         }
-        if plugged || self.timeline.is_some() {
-            self.drain(board)?;
-        } else {
-            self.next_poll = 0;
-        }
-        Ok(())
+        self.drain(board)
     }
     pub fn after_step<B: BoardSystem + BoardInput + ?Sized>(
         &mut self,
         board: &mut B,
         now: u64,
     ) -> Result<(), String> {
-        if now >= self.next_poll {
+        if self.timeline.is_some() {
+            self.drain(board)?;
+        } else if self.discard && now >= self.next_poll {
+            self.next_poll = now.saturating_add(MAX_CHUNK);
             self.drain(board)?;
         }
         Ok(())
@@ -137,15 +139,11 @@ impl Ethernet<'_> {
         if let Some(t) = &mut self.timeline {
             t.note(now, board.sys_clk_hz());
         }
-        let Some(host) = board.ethernet() else {
-            self.next_poll = u64::MAX;
+        if !self.discard && self.capture.is_none() {
             return Ok(());
-        };
-        // Direct cable changes outside the schedule are polled at bounded intervals.
-        self.next_poll = if self.timeline.is_none() && !host.cable_plugged() {
-            now.saturating_add(MAX_CHUNK)
-        } else {
-            0
+        }
+        let Some(host) = board.ethernet() else {
+            return Ok(());
         };
         let frames = host.take_frames();
         if let Some(c) = &mut self.capture {
@@ -166,9 +164,6 @@ impl Ethernet<'_> {
         action: &Action,
         result: &ApplyOutcome,
     ) -> Result<(), String> {
-        if matches!(action, Action::Ethernet(EthernetInput::Cable(_))) {
-            self.next_poll = 0;
-        }
         if let Some(t) = &mut self.timeline {
             t.note(now, board.sys_clk_hz());
             if let Some(c) = &mut self.capture

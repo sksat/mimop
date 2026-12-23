@@ -616,9 +616,13 @@ mod tests {
         b.plugged = true;
         b.frames.push(frame(2));
         let mut s = Session::new(Default::default());
+        // The board overshoots each limit by two ticks.
         s.run_until(&mut b, 200_000_000).unwrap();
+        assert_eq!((b.frames.len(), &b.calls[..]), (1, &[200_000_000][..]));
+        s.discard_uncaptured_frames();
+        s.run_until(&mut b, 400_000_000).unwrap();
         assert!(b.frames.is_empty());
-        assert_eq!(b.calls, [100_000_000, 200_000_000]);
+        assert_eq!(b.calls, [200_000_000, 300_000_002, 400_000_000]);
     }
     #[test]
     fn capture_flush_error() {
@@ -680,7 +684,7 @@ mod tests {
         let mut b = board(100);
         let mut s = Session::new(SessionOptions { step_mode: true });
         s.run_until(&mut b, 80).unwrap();
-        assert!(b.polls <= 1);
+        assert_eq!(b.polls, 0);
     }
     struct Fake {
         polls: usize,
