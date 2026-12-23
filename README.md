@@ -328,12 +328,14 @@ silicon yet (hardware-in-the-loop testing is planned).
   upstream I2C example up to its first semihosting call) and Embassy firmware
   examples, and the FreeRTOS ARM_CM0 queue/timer demo, run in board E2E tests.
   RTT defmt logs are decoded from the 36 KiB SRAM window.
+- Unprivileged Thread mode and the 8-region PMSAv6 MPU, with the same fault
+  behaviour as RP2040.
 - SPI1/2 (FIFO generation) and I2C1/2 (NBYTES/RELOAD/AUTOEND generation)
   run as seven-bit masters with DMAMUX requests, interrupts and attachable
   SPI/I2C device models.
 - Limitations: no poll fast-forward yet. RTC, watchdogs, CRC, LPTIM, UCPD,
-  COMP, DAC, USART3/4 and the other blocks halt as unimplemented; MPU
-  enable, SLEEPDEEP/SLEEPONEXIT, DMAMUX synchronization and request
+  COMP, DAC, USART3/4 and the other blocks halt as unimplemented;
+  SLEEPDEEP/SLEEPONEXIT, DMAMUX synchronization and request
   generators, timer TRIG/COM DMA requests, non-PCLK USART/timer kernel clocks and the
   USART synchronous/smartcard/IrDA/LIN/RS485/auto-baud modes halt as
   unsupported.
@@ -814,9 +816,9 @@ Results of the full matrix (6 samples: hello_world, blinky with the LED pin
 checked, synchronization, philosophers, echo_bot, minimal; 22 ztest
 suites from `tests/kernel`, `tests/arch/arm` and `tests/drivers`). "Known
 failure" entries must fail with the documented signature; a fix that makes
-one pass fails the test until the entry is removed. `pico` also runs
-`arm_thread_swap` and `mem_protect/protection` with `CONFIG_ARM_MPU=y`,
-which Zephyr leaves off on RP2040 by default.
+one pass fails the test until the entry is removed. `pico` and
+`nucleo-g071rb` also run `arm_thread_swap` and `mem_protect/protection`
+with `CONFIG_ARM_MPU=y`, which Zephyr leaves off on both by default.
 
 | Board (`--board`) | Zephyr board | Samples | ztest suites passing | Known failure | Not applicable |
 |---|---|---|---|---|---|
@@ -826,7 +828,7 @@ which Zephyr leaves off on RP2040 by default.
 | `xiao-rp2350` | `xiao_rp2350/rp2350a/m33` | 6/6 | 21 | `gpio_api_1pin` (interrupt callback counts) | |
 | `nucleo-f411re` | `nucleo_f411re` | 6/6 | 22 | | |
 | `nucleo-f446re` | `nucleo_f446re` | 6/6 | 22 | | |
-| `nucleo-g071rb` | `nucleo_g071rb` | 6/6 | 21 | | `fpu_sharing` (no FPU) |
+| `nucleo-g071rb` | `nucleo_g071rb` | 6/6 | 21, and 2 with the MPU on | | `fpu_sharing` (no FPU) |
 | `nucleo-l476rg` | `nucleo_l476rg` | 6/6 | 22 | | |
 | `nucleo-h743zi2` | `nucleo_h743zi` | 6/6 | 22 | | |
 | `nucleo-h753zi` | `nucleo_h753zi` | 7/7 | 25 | | |
@@ -860,8 +862,8 @@ The `minimal` case builds `samples/basic/minimal` with the board's default
 console and `CONFIG_BOOT_BANNER=n`, so it stays close to `hello_world`.
 The suite sets `CONFIG_TEST_USERSPACE=y`, which turns on userspace where
 the board's Zephyr port supports it. This makes the F4, L4 and H7
-`kernel.semaphore` images larger. RP2040 also supports userspace when
-a case sets `CONFIG_ARM_MPU=y`.
+`kernel.semaphore` images larger. RP2040 and STM32G071 also support
+userspace when a case sets `CONFIG_ARM_MPU=y`.
 
 ## OS × board
 
