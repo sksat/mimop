@@ -25,6 +25,16 @@ impl HubrisEnv {
     }
 
     pub fn build(&self, app_toml: &str, output_name: &str) -> PathBuf {
+        self.build_with_overlay(app_toml, output_name, &[])
+    }
+
+    /// Overlay paths are relative to the staged app manifest's directory.
+    pub fn build_with_overlay(
+        &self,
+        app_toml: &str,
+        output_name: &str,
+        files: &[(&str, &str)],
+    ) -> PathBuf {
         let archive = format!("build-{output_name}-image-default.zip");
         let key = recipe_key(
             include_str!("hubris.rs"),
@@ -32,6 +42,7 @@ impl HubrisEnv {
                 &self.tree.identity,
                 app_toml,
                 output_name,
+                files,
                 // With path checks disabled, final.elf can embed the builder’s home directory.
                 std::env::var_os("HOME"),
             ),
@@ -46,6 +57,12 @@ impl HubrisEnv {
             &["final.elf", "kernel.elf", "idle.elf", &archive],
             |stage| {
                 let tree = self.tree.checkout(stage);
+                let app = tree.join(app_toml);
+                for (name, contents) in files {
+                    let path = app.parent().unwrap().join(name);
+                    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+                    std::fs::write(path, contents).unwrap();
+                }
                 run_logged(
                     "Hubris",
                     nested("cargo")

@@ -37,3 +37,7 @@ output = "tests-stm32h743"
 board = "nucleo-h753zi"
 app = "test/tests-stm32h7/app-h753.toml"
 output = "tests-stm32h753"
+
+[[digest]]
+app = "test/essiun-hash/app.toml"
+output = "essiun-hash"

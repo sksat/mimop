@@ -9,6 +9,14 @@ use std::{process::Command, sync::Arc};
 struct Manifest {
     case: Vec<Case>,
     suite: Vec<Suite>,
+    digest: Vec<Digest>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Digest {
+    app: String,
+    output: String,
 }
 
 #[derive(Deserialize)]
@@ -155,6 +163,27 @@ fn main() {
             .with_ignored_flag(ignored)
         })
         .collect();
+    for case in manifest.digest {
+        let env = env.clone();
+        let ignored = env.is_err();
+        trials.push(
+            Trial::test(case.output.clone(), move || {
+                let dist = env.map_err(Failed::from)?.build_with_overlay(
+                    &case.app,
+                    &case.output,
+                    &[
+                        ("app.toml", include_str!("hubris/hash/app.toml")),
+                        ("Cargo.toml", include_str!("hubris/hash/Cargo.toml")),
+                        ("build.rs", include_str!("hubris/hash/build.rs")),
+                        ("src/main.rs", include_str!("hubris/hash/src/main.rs")),
+                    ],
+                );
+                let zip = dist.join(format!("build-{}-image-default.zip", case.output));
+                hash_test(&std::fs::read(dist.join("final.elf"))?, &zip)
+            })
+            .with_ignored_flag(ignored),
+        );
+    }
     for suite in manifest.suite {
         let env = env.clone();
         let ignored = env.is_err();
@@ -279,14 +308,8 @@ fn check_task_entries(zip: &std::path::Path, tasks: &[&str], json: &str) {
     let coverage: Coverage = serde_json::from_str(json).unwrap();
     let executed: BTreeSet<_> = coverage.instructions.into_iter().map(|i| i.addr).collect();
     for task in tasks {
-        let file = Command::new("unzip")
-            .arg("-p")
-            .arg(zip)
-            .arg(format!("elf/task/{task}"))
-            .output()
-            .unwrap();
-        assert!(file.status.success(), "missing task {task}");
-        let entry = object::File::parse(file.stdout.as_slice()).unwrap().entry() & !1;
+        let elf = task_elf(zip, task);
+        let entry = object::File::parse(elf.as_slice()).unwrap().entry() & !1;
         assert!(
             executed.contains(&entry),
             "{task} entry {entry:#x} never executed"
@@ -294,28 +317,77 @@ fn check_task_entries(zip: &std::path::Path, tasks: &[&str], json: &str) {
     }
 }
 
+fn task_elf(zip: &std::path::Path, name: &str) -> Vec<u8> {
+    let out = Command::new("unzip")
+        .arg("-p")
+        .arg(zip)
+        .arg(format!("elf/task/{name}"))
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{out:?}");
+    out.stdout
+}
+
+fn symbol(data: &[u8], name: &str) -> u32 {
+    use object::{Object, ObjectSymbol};
+    object::File::parse(data)
+        .unwrap()
+        .symbol_by_name(name)
+        .unwrap_or_else(|| panic!("missing {name}"))
+        .address() as u32
+}
+
+fn hash_test(elf: &[u8], zip: &std::path::Path) -> Result<(), Failed> {
+    use essiun_core::{
+        assert_dsl::MemWidth,
+        board::{BoardSystem, MmioPolicy},
+        time::Tick,
+    };
+    let base = symbol(&task_elf(zip, "hash"), "HASH_RESULTS");
+    let mut b = Mb1364::<H753zi>::new();
+    b.set_mmio_policy(MmioPolicy::Strict)?;
+    b.load_elf(elf)?;
+    let mut entries = 0;
+    let mut active = false;
+    while b.current_tick() < Tick(20_000_000) {
+        assert!(b.step_one(), "{}", b.debug_summary());
+        let hash = b.soc().cpu().exception_number == 16 + 80;
+        entries += u32::from(hash && !active);
+        active = hash;
+        if b.current_tick().0.is_multiple_of(256)
+            && b.read_memory((base + 64).into(), MemWidth::U32) == Some(1)
+        {
+            assert!(entries >= 2, "only {entries} HASH IRQ entries");
+            // Python hashlib.sha256(bytes(range(i, i + 192))).hexdigest() for i in (0, 64).
+            let expected = [
+                "8b4a544837a1a0280fa8a7c82865c27a1064b3cc6281fda0753566b9bb104a87",
+                "63d8a813b3e4374a9a73de45131b3128eccbc56b00d347b2aab00e01ec41e6f4",
+            ];
+            for (i, digest) in expected.into_iter().enumerate() {
+                let bytes = b
+                    .soc()
+                    .bus()
+                    .memory_slice(base + 32 * i as u32, 32)
+                    .unwrap();
+                assert_eq!(
+                    bytes.iter().map(|x| format!("{x:02x}")).collect::<String>(),
+                    digest
+                );
+            }
+            return Ok(());
+        }
+    }
+    Err(format!(
+        "HASH timed out after {entries} IRQ entries: {}",
+        b.debug_summary()
+    )
+    .into())
+}
+
 fn kernel_tests<M: Model>(elf: &[u8], zip: &std::path::Path) -> Result<(), Failed> {
     use essiun_core::{assert_dsl::MemWidth, board::BoardSystem, time::Tick};
-    use object::{Object, ObjectSymbol};
-    let task = |name: &str| {
-        let out = Command::new("unzip")
-            .arg("-p")
-            .arg(zip)
-            .arg(format!("elf/task/{name}"))
-            .output()
-            .unwrap();
-        assert!(out.status.success(), "{out:?}");
-        out.stdout
-    };
-    let hiffy = task("hiffy");
-    let suite = task("suite");
-    let symbol = |data: &[u8], name: &str| {
-        object::File::parse(data)
-            .unwrap()
-            .symbol_by_name(name)
-            .unwrap_or_else(|| panic!("missing {name}"))
-            .address() as u32
-    };
+    let hiffy = task_elf(zip, "hiffy");
+    let suite = task_elf(zip, "suite");
     let addr = |name| symbol(&hiffy, name);
     let (text, kick, ready, requests, errors, stack) = (
         addr("HIFFY_TEXT"),
