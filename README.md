@@ -236,7 +236,9 @@ silicon yet (hardware-in-the-loop testing is planned).
 - H753 adds HASH (SHA-1, SHA-224, SHA-256, MD5 and HMAC) and CRYP
   (DES, TDES and AES including GCM and CCM). The [board tests](board/nucleo-h743zi2/README.md)
   exercise blocking and DMA transfers. HASH finalization time is an estimate
-  and the saved HASH context layout is emulator-specific.
+  and the saved HASH context layout is emulator-specific. The secure access
+  mode, RSS and secure-only flash areas of the H753 are not modelled. The web
+  UI offers the H743ZI2 only.
 
 - The CLI and web UI run Cortex-M7 ELF firmware on rev V silicon.
   The web UI uses a Nucleo-144 profile with Zio and morpho headers.
@@ -807,7 +809,8 @@ LD1 (PB0) edge intervals of 200,000,000 ticks each (±200,000 ticks).
 
 The H743 and H753 kernel suites each run 54 cases without humility.
 The host submits each case through Hiffy's mailbox, prints its name and
-checks the runner's result.
+checks the runner's result. On H753 a small task, added to the staged clone,
+hashes two messages with Hubris's unmodified `drv-stm32h7-hash`.
 
 Initialize `third_party/tock`, `third_party/libtock-rs` and `third_party/hubris`
 without recursion and install each tree’s Rust toolchain and targets as in

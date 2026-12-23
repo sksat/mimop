@@ -380,7 +380,7 @@ The Nucleo-H743ZI2 tests read `mcu/STM32H743ZITx.xml` and
 `boards/G73_Nucleo_NUCLEO-H743ZI2_STM32H743ZIT_Board_AllConfig.ioc`
 to verify the LQFP144 pin positions and the board wiring.
 The Nucleo-H753ZI tests use `mcu/STM32H753ZITx.xml` and
-`boards/G73_Nucleo_NUCLEO-H753ZI_STM32H753ZIT_Board_AllConfig.ioc`.
+`boards/G73_Nucleo_NUCLEO-H753ZI_STM32H753ZI_Board_AllConfig.ioc`.
 The pin-routed SPI / I2C tests also read
 `mcu/STM32F411R(C-E)Tx.xml`, `mcu/IP/GPIO-STM32F411_gpio_v1_0_Modes.xml`,
 `mcu/IP/GPIO-STM32G07x_gpio_v1_0_Modes.xml` and

@@ -78,10 +78,13 @@ two contexts. In embassy-stm32 0.6.0 the async HASH helper supplies a word
 count as a byte slice length, so the fixture uses Embassy's DMA channel
 directly for HASH. The CBC driver prepares a decryption key in both
 directions. The CCM driver waits for an empty input FIFO before enabling
-CRYP to consume B0, so the fixture omits CCM. Zephyr's AES ztest covers CCM
+CRYP to consume B0, so the fixture omits CCM. It also keeps the
+padding length of a partial GCM block for the next message, so the fixture
+makes a new driver for each pass. Zephyr's AES ztest covers CCM
 through ST's HAL.
 
-Hubris demo tests cover both boards' task startup, Ethernet and LD1.
+Hubris demo tests cover both boards' task startup, Ethernet and LD1. An
+H753 image runs Hubris's own HASH driver.
 The kernel test images use Hiffy's mailbox. Each suite result is printed
 with the name from the guest's `TESTS` table.
 
