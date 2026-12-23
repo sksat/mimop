@@ -12,3 +12,28 @@ led_tolerance_ticks = 200_000
 led_intervals = 2
 led_timeout_ticks = 700_000_000
 lenient = []
+
+[[case]]
+name = "demo_stm32h753_nucleo"
+board = "nucleo-h753zi"
+app = "app/demo-stm32h7-nucleo/app-h753.toml"
+output = "demo-stm32h753-nucleo"
+ticks = 1_000_000_000
+task_starts = 24
+op_limits = ["MPU region base not aligned to SIZE"]
+led_name = "PB0"
+led_period_ticks = 200_000_000
+led_tolerance_ticks = 200_000
+led_intervals = 2
+led_timeout_ticks = 700_000_000
+lenient = []
+
+[[suite]]
+board = "nucleo-h743zi2"
+app = "test/tests-stm32h7/app-h743.toml"
+output = "tests-stm32h743"
+
+[[suite]]
+board = "nucleo-h753zi"
+app = "test/tests-stm32h7/app-h753.toml"
+output = "tests-stm32h753"

@@ -48,12 +48,11 @@ impl HubrisEnv {
                 let tree = self.tree.checkout(stage);
                 run_logged(
                     "Hubris",
-                    nested("cargo").current_dir(&tree).args([
-                        "xtask",
-                        "dist",
-                        "--dangerously-skip-path-check",
-                        app_toml,
-                    ]),
+                    nested("cargo")
+                        .env("RUSTC_WRAPPER", "")
+                        .env("CARGO_BUILD_JOBS", "4")
+                        .current_dir(&tree)
+                        .args(["xtask", "dist", "--dangerously-skip-path-check", app_toml]),
                     &stage.join("dist.log"),
                 );
                 let dist = tree.join("target").join(output_name).join("dist/default");

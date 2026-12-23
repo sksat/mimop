@@ -95,6 +95,6 @@ jobs:
         env:
           ESSIUN_REQUIRE_TOCK: "1"
       - if: ${{ !inputs.smoke }}
-        run: cargo test --release --locked -p essiun --test hubris
+        run: cargo test --release --locked -p essiun --test hubris -- --test-threads 1
         env:
           ESSIUN_REQUIRE_HUBRIS: "1"

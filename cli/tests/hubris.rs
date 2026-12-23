@@ -1,3 +1,4 @@
+use essiun_nucleo_h743zi2::{H743zi2, H753zi, Mb1364, Model};
 use essiun_testkit::{hubris::*, os_layer::*};
 use libtest_mimic::{Arguments, Failed, Trial};
 use serde::Deserialize;
@@ -7,6 +8,15 @@ use std::{process::Command, sync::Arc};
 #[serde(deny_unknown_fields)]
 struct Manifest {
     case: Vec<Case>,
+    suite: Vec<Suite>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Suite {
+    board: String,
+    app: String,
+    output: String,
 }
 
 #[derive(Deserialize)]
@@ -67,7 +77,12 @@ fn run(env: &HubrisEnv, c: &Case) -> Result<(), String> {
         .collect();
     assert!(!tasks.is_empty(), "{names}");
     humility_tasks(&dist, &zip, &c.board, &tasks);
-    ethernet(&std::fs::read(dist.join("final.elf")).unwrap());
+    let elf = std::fs::read(dist.join("final.elf")).unwrap();
+    match c.board.as_str() {
+        "nucleo-h743zi2" => ethernet::<H743zi2>(&elf),
+        "nucleo-h753zi" => ethernet::<H753zi>(&elf),
+        board => panic!("unknown MB1364 {board}"),
+    }
     let scratch = essiun_testkit::scratch::ScratchDir::new("hubris-case");
     let execute = |ticks: u64, flag: &str, path: &std::path::Path| {
         let mut cmd = Command::new(env!("CARGO_BIN_EXE_essiun"));
@@ -127,7 +142,7 @@ fn main() {
     if let Err(reason) = &env {
         eprintln!("hubris cases ignored: {reason}");
     }
-    let trials = manifest
+    let mut trials: Vec<_> = manifest
         .case
         .into_iter()
         .map(|case| {
@@ -140,6 +155,23 @@ fn main() {
             .with_ignored_flag(ignored)
         })
         .collect();
+    for suite in manifest.suite {
+        let env = env.clone();
+        let ignored = env.is_err();
+        trials.push(
+            Trial::test(suite.output.clone(), move || {
+                let dist = env.map_err(Failed::from)?.build(&suite.app, &suite.output);
+                let zip = dist.join(format!("build-{}-image-default.zip", suite.output));
+                let elf = std::fs::read(dist.join("final.elf"))?;
+                match suite.board.as_str() {
+                    "nucleo-h743zi2" => kernel_tests::<H743zi2>(&elf, &zip),
+                    "nucleo-h753zi" => kernel_tests::<H753zi>(&elf, &zip),
+                    board => panic!("unknown MB1364 {board}"),
+                }
+            })
+            .with_ignored_flag(ignored),
+        );
+    }
     libtest_mimic::run(&args, trials).exit();
 }
 
@@ -147,9 +179,7 @@ fn main() {
 mod bmp;
 fn humility_tasks(dist: &std::path::Path, zip: &std::path::Path, board: &str, tasks: &[&str]) {
     use std::time::{Duration, Instant};
-    if board != "nucleo-h743zi2" {
-        return;
-    }
+
     let Some(binary) = std::env::var_os("ESSIUN_HUMILITY") else {
         return;
     };
@@ -192,15 +222,15 @@ fn humility_tasks(dist: &std::path::Path, zip: &std::path::Path, board: &str, ta
     );
 }
 
-fn ethernet(elf: &[u8]) {
+fn ethernet<M: Model>(elf: &[u8]) {
     use essiun_core::{board::BoardSystem, time::Tick};
-    use essiun_nucleo_h743zi2::NucleoH743zi2System as Board;
+
     use essiun_testkit::ethernet::*;
-    fn advance(b: &mut Board, ticks: u64) {
+    fn advance<M: Model>(b: &mut Mb1364<M>, ticks: u64) {
         b.run_until(Tick(b.current_tick().0 + ticks));
         assert!(!b.is_halted(), "{}", b.debug_summary());
     }
-    fn receive(b: &mut Board) -> Vec<u8> {
+    fn receive<M: Model>(b: &mut Mb1364<M>) -> Vec<u8> {
         for _ in 0..500 {
             advance(b, 2_000_000);
             let mut frames = b.take_ethernet_frames();
@@ -211,7 +241,7 @@ fn ethernet(elf: &[u8]) {
         }
         panic!("no Ethernet response {}", b.debug_summary())
     }
-    let mut b = Board::new();
+    let mut b = Mb1364::<M>::new();
     b.load_elf(elf).unwrap();
     b.plug_ethernet();
     let peer = check_broadcast(&receive(&mut b));
@@ -261,5 +291,111 @@ fn check_task_entries(zip: &std::path::Path, tasks: &[&str], json: &str) {
             executed.contains(&entry),
             "{task} entry {entry:#x} never executed"
         );
+    }
+}
+
+fn kernel_tests<M: Model>(elf: &[u8], zip: &std::path::Path) -> Result<(), Failed> {
+    use essiun_core::{assert_dsl::MemWidth, board::BoardSystem, time::Tick};
+    use object::{Object, ObjectSymbol};
+    let task = |name: &str| {
+        let out = Command::new("unzip")
+            .arg("-p")
+            .arg(zip)
+            .arg(format!("elf/task/{name}"))
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{out:?}");
+        out.stdout
+    };
+    let hiffy = task("hiffy");
+    let suite = task("suite");
+    let symbol = |data: &[u8], name: &str| {
+        object::File::parse(data)
+            .unwrap()
+            .symbol_by_name(name)
+            .unwrap_or_else(|| panic!("missing {name}"))
+            .address() as u32
+    };
+    let addr = |name| symbol(&hiffy, name);
+    let (text, kick, ready, requests, errors, stack) = (
+        addr("HIFFY_TEXT"),
+        addr("HIFFY_KICK"),
+        addr("HIFFY_READY"),
+        addr("HIFFY_REQUESTS"),
+        addr("HIFFY_ERRORS"),
+        addr("HIFFY_RSTACK"),
+    );
+    let mut b = Mb1364::<M>::new();
+    b.load_elf(elf).unwrap();
+    let word = |b: &Mb1364<M>, a: u32| b.read_memory(a.into(), MemWidth::U32).unwrap() as u32;
+    let wait = |b: &mut Mb1364<M>, count: u32| -> Result<(), String> {
+        for _ in 0..1000 {
+            b.run_until(Tick(b.current_tick().0 + 200_000));
+            if b.is_halted() {
+                return Err(b.debug_summary());
+            }
+            if word(b, errors) != 0 {
+                return Err("HIF execution failed".into());
+            }
+            if word(b, ready) == 1 && word(b, requests) == count {
+                return Ok(());
+            }
+        }
+        Err(format!("timed out: {}", b.debug_summary()))
+    };
+    wait(&mut b, 0)?;
+    // test-suite TESTS is a slice of (&str, &dyn Fn), two fat pointers per entry.
+    let tests = symbol(&suite, "TESTS");
+    let table = word(&b, tests);
+    let count = word(&b, tests + 4);
+    assert!((1..=256).contains(&count));
+    let mut failures = Vec::new();
+    for i in 0..count {
+        let entry = table + i * 16;
+        let ptr = word(&b, entry);
+        let len = word(&b, entry + 4);
+        assert!((1..256).contains(&len));
+        let name = String::from_utf8(
+            (0..len)
+                .map(|j| b.read_memory((ptr + j).into(), MemWidth::U8).unwrap() as u8)
+                .collect(),
+        )?;
+        // HIF postcard encoding of Push(id), Call(RunTest), Done. KICK must be last.
+        let next = word(&b, requests) + 1;
+        let mem = b.rtt_capability().unwrap().memory;
+        assert_eq!(mem.write_memory(text, &[4, i as u8, 1, 0, 20]), 5);
+        assert_eq!(mem.write_memory(kick, &1u32.to_le_bytes()), 4);
+        if let Err(reason) = wait(&mut b, next) {
+            eprintln!("{}::{name} ... FAILED ({reason})", M::BOARD_ID);
+            failures.push(format!("{name}: {reason}"));
+            // A stuck kernel must not prevent reporting independent cases.
+            b = Mb1364::<M>::new();
+            b.load_elf(elf).unwrap();
+            wait(&mut b, 0)?;
+            continue;
+        }
+        let mut result = [0; 7];
+        assert_eq!(
+            b.rtt_capability()
+                .unwrap()
+                .memory
+                .read_memory(stack, &mut result),
+            7
+        );
+        // FunctionResult::Success(1u32.to_le_bytes()), FunctionResult::Done.
+        let passed = result == [0, 4, 1, 0, 0, 0, 2];
+        eprintln!(
+            "{}::{name} ... {}",
+            M::BOARD_ID,
+            if passed { "ok" } else { "FAILED" }
+        );
+        if !passed {
+            failures.push(format!("{name}: {result:?}"))
+        }
+    }
+    if failures.is_empty() {
+        Ok(())
+    } else {
+        Err(failures.join("\n").into())
     }
 }
