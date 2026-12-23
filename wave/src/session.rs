@@ -19,6 +19,8 @@ use crate::vcd::writer::VcdWriter;
 use essiun_core::board::{BoardControl, BoardSystem};
 use essiun_core::board_io::{BoardInput, BoardSignals};
 use std::io::Write;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 /// Port count is fixed by the board API's eight-bit UART port mask.
 pub const UART_PORTS: usize = 8;
@@ -48,6 +50,7 @@ pub struct Session<'a> {
     timed_schedule: bool,
     pub(crate) ethernet: crate::ethernet::Ethernet<'a>,
     opts: SessionOptions,
+    interrupt: Option<Arc<AtomicBool>>,
     schedule: Option<InputSchedule>,
     applied: AppliedLog,
     recorder: Option<Recorder>,
@@ -67,6 +70,7 @@ impl<'a> Session<'a> {
     pub fn new(opts: SessionOptions) -> Self {
         Self {
             opts,
+            interrupt: None,
             timeline: None,
             timed_schedule: false,
             ethernet: Default::default(),
@@ -83,6 +87,14 @@ impl<'a> Session<'a> {
             warnings: Vec::new(),
             scenario_index: 0,
         }
+    }
+    pub fn set_interrupt(&mut self, flag: Arc<AtomicBool>) {
+        self.interrupt = Some(flag);
+    }
+    pub fn interrupted(&self) -> bool {
+        self.interrupt
+            .as_ref()
+            .is_some_and(|flag| flag.load(Ordering::Relaxed))
     }
     pub fn set_schedule(&mut self, schedule: InputSchedule) {
         self.schedule = Some(schedule);
@@ -415,21 +427,27 @@ impl<'a> Session<'a> {
         }
         Ok(true)
     }
-    /// Advance to a virtual tick limit, stopping early on board halt.
+    /// Advance to a virtual tick limit, stopping early on halt or interruption.
     pub fn run_until<B: BoardSystem + BoardControl + BoardInput + BoardSignals + ?Sized>(
         &mut self,
         board: &mut B,
         limit: u64,
     ) -> Result<(), String> {
         while board.current_tick().0 < limit && !board.is_halted() {
+            if self.interrupted() {
+                return Ok(());
+            }
             if self.opts.step_mode || self.recorder.is_some() {
                 if !self.step(board)? {
                     break;
                 }
             } else {
                 self.apply_due(board)?;
-                let stop = self.next_stop().unwrap_or(limit).min(limit);
+                let mut stop = self.next_stop().unwrap_or(limit).min(limit);
                 let before = board.current_tick();
+                if self.interrupt.is_some() {
+                    stop = stop.min(before.0.saturating_add(crate::ethernet::MAX_CHUNK));
+                }
                 self.ethernet
                     .run(board, before, stop, self.timeline.as_mut())?;
                 self.drain_uart(board, board.current_tick().0)?;
@@ -673,6 +691,23 @@ mod tests {
         );
     }
     #[test]
+    fn interrupt_stops_at_the_next_boundary() {
+        for step_mode in [false, true] {
+            let mut b = board(u64::MAX);
+            let mut s = Session::new(SessionOptions { step_mode });
+            let flag = Arc::new(AtomicBool::new(true));
+            s.set_interrupt(flag.clone());
+            s.run_until(&mut b, 10).unwrap();
+            assert_eq!(b.tick, 0);
+            flag.store(false, Ordering::Relaxed);
+            b.interrupt = Some(flag);
+            s.run_until(&mut b, 300_000_000).unwrap();
+            assert!(s.interrupted());
+            assert_eq!(b.tick, if step_mode { 2 } else { 100_000_002 });
+            s.finish(&mut b).unwrap();
+        }
+    }
+    #[test]
     fn uncaptured_cable_bounds_chunks() {
         let mut b = board(u64::MAX);
         b.plugged = true;
@@ -832,6 +867,7 @@ mod tests {
         tick: u64,
         resets: Vec<u64>,
         drive: GpioDrive,
+        interrupt: Option<Arc<AtomicBool>>,
         calls: Vec<u64>,
         halt: u64,
         samples: Cell<usize>,
@@ -879,6 +915,9 @@ mod tests {
             if self.is_halted() {
                 false
             } else {
+                if let Some(flag) = &self.interrupt {
+                    flag.store(true, Ordering::Relaxed);
+                }
                 self.tick += if self.tick.is_multiple_of(2) { 2 } else { 3 };
                 if self.variable {
                     match self.tick {
@@ -917,6 +956,9 @@ mod tests {
             if self.variable {
                 while self.tick < limit.0 && self.step_one() {}
                 return;
+            }
+            if let Some(flag) = &self.interrupt {
+                flag.store(true, Ordering::Relaxed);
             }
             self.calls.push(limit.0);
             if !self.is_halted() {
@@ -975,6 +1017,7 @@ mod tests {
             tick: 0,
             resets: Vec::new(),
             drive: GpioDrive::default(),
+            interrupt: None,
             calls: Vec::new(),
             halt,
             samples: Cell::new(0),

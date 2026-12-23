@@ -3,6 +3,7 @@ mod check;
 mod errata_cmd;
 mod ethernet_cmd;
 mod faults_cmd;
+mod interrupt;
 mod output;
 mod rtt_reader;
 mod run;

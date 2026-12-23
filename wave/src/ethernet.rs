@@ -14,7 +14,7 @@ use essiun_core::time::Tick;
 use std::io::Write;
 
 // Bounds the frames the board holds between two drains.
-const MAX_CHUNK: u64 = 100_000_000;
+pub(crate) const MAX_CHUNK: u64 = 100_000_000;
 
 #[derive(Debug, Default, PartialEq, Eq)]
 pub struct CaptureCounts {

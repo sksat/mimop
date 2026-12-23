@@ -26,10 +26,12 @@ impl<W: Write> Writer<W> {
         let sec = u32::try_from(ns / NS)
             .map_err(|_| io::Error::new(io::ErrorKind::InvalidInput, "pcap seconds overflow"))?;
         let len = data.len() as u32;
+        let mut record = Vec::with_capacity(16 + data.len());
         for word in [sec, (ns % NS) as u32, len, len] {
-            self.0.write_all(&word.to_le_bytes())?;
+            record.extend_from_slice(&word.to_le_bytes());
         }
-        self.0.write_all(data)
+        record.extend_from_slice(data);
+        self.0.write_all(&record)
     }
     pub fn flush(&mut self) -> io::Result<()> {
         self.0.flush()
@@ -113,6 +115,27 @@ pub fn parse(bytes: &[u8]) -> Result<Vec<Packet>, String> {
 mod tests {
     use super::*;
     use proptest::prelude::*;
+
+    #[test]
+    fn one_write_per_record() {
+        #[derive(Default)]
+        struct Writes {
+            sizes: Vec<usize>,
+        }
+        impl Write for Writes {
+            fn write(&mut self, data: &[u8]) -> io::Result<usize> {
+                self.sizes.push(data.len());
+                Ok(data.len())
+            }
+            fn flush(&mut self) -> io::Result<()> {
+                Ok(())
+            }
+        }
+        let mut writer = Writer(Writes::default());
+        writer.packet(1, &[0; 60]).unwrap();
+        writer.packet(2, &[0; 64]).unwrap();
+        assert_eq!(writer.0.sizes, [76, 80]);
+    }
 
     const GOLD: &[u8] = &[
         77, 60, 178, 161, 2, 0, 4, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 4, 0, 1, 0, 0, 0, 1, 0, 0, 0,

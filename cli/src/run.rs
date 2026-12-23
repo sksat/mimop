@@ -1459,7 +1459,15 @@ impl WarningPrinter {
     }
 }
 
-pub fn execute(args: &RunArgs) -> Result<Execution, String> {
+pub fn execute(args: &RunArgs) -> Result<Execution, i32> {
+    let mut exit_code = 2;
+    execute_inner(args, &mut exit_code).map_err(|error| {
+        eprintln!("error: {error}");
+        exit_code
+    })
+}
+
+fn execute_inner(args: &RunArgs, exit_code: &mut i32) -> Result<Execution, String> {
     validate_state_options(args)?;
     let state_bytes = if let Some(path) = &args.load_state {
         Some(
@@ -1860,6 +1868,9 @@ pub fn execute(args: &RunArgs) -> Result<Execution, String> {
     let mut session = Session::new(SessionOptions {
         step_mode: args.steps.is_some() || trace || args.vcd.is_some() || collector.is_some(),
     });
+    if args.ethernet.pcap.is_some() || args.vcd.is_some() || args.record_input.is_some() {
+        session.set_interrupt(crate::interrupt::install()?);
+    }
     args.ethernet.start(&mut session, sys.as_mut(), &schedule)?;
     session.set_schedule(schedule);
     for label in pressed_labels {
@@ -1883,6 +1894,12 @@ pub fn execute(args: &RunArgs) -> Result<Execution, String> {
         crate::ethernet_cmd::report(args.verbose, report.capture);
         print_applied_faults(args, &report.applied);
         write_recorded_input(args, &report.applied)?;
+        if outcome.failure.as_ref().is_some_and(|f| {
+            f.kind == essiun_scenario::report::FailureKind::RunLimit && f.message == "interrupted"
+        }) {
+            *exit_code = crate::interrupt::EXIT_CODE;
+            return Err(format!("interrupted at tick {}", sys.current_tick().0));
+        }
         let circuit_devices = collect_circuit_devices(sys.as_ref(), circuit_graph.as_ref());
         let result = sys.collect_result(circuit_devices, report.uart_tx);
         return Ok((sys, result, Some(outcome)));
@@ -1899,6 +1916,7 @@ pub fn execute(args: &RunArgs) -> Result<Execution, String> {
         })();
         warnings.on_error(sys.as_ref(), setup)?;
     }
+    let mut interrupted = false;
     if let Some(steps) = args.steps {
         let mut last_rtt_tick = sys.current_tick().0;
         for step_count in 0..steps {
@@ -1906,6 +1924,10 @@ pub fn execute(args: &RunArgs) -> Result<Execution, String> {
                 .save_state_at
                 .is_some_and(|at| sys.current_tick().0 >= at)
             {
+                break;
+            }
+            if session.interrupted() {
+                interrupted = true;
                 break;
             }
             let stepped = if let Some(collector) = collector.as_mut() {
@@ -1935,6 +1957,10 @@ pub fn execute(args: &RunArgs) -> Result<Execution, String> {
     } else if trace || args.vcd.is_some() || collector.is_some() {
         let mut last_rtt_tick = sys.current_tick().0;
         while sys.current_tick() < limit && !sys.is_halted() {
+            if session.interrupted() {
+                interrupted = true;
+                break;
+            }
             let stepped = if let Some(collector) = collector.as_mut() {
                 session.step_observed(sys.as_mut(), collector)
             } else {
@@ -1958,6 +1984,10 @@ pub fn execute(args: &RunArgs) -> Result<Execution, String> {
         }
     } else {
         while sys.current_tick() < limit && !sys.is_halted() {
+            if session.interrupted() {
+                interrupted = true;
+                break;
+            }
             let now = sys.current_tick().0;
             let rtt_stop = if rtt_reader.is_some() {
                 now.saturating_add(RTT_POLL_TICKS)
@@ -1999,6 +2029,10 @@ pub fn execute(args: &RunArgs) -> Result<Execution, String> {
     crate::ethernet_cmd::report(args.verbose, report.capture);
     print_applied_faults(args, &report.applied);
     write_recorded_input(args, &report.applied)?;
+    if interrupted {
+        *exit_code = crate::interrupt::EXIT_CODE;
+        return Err(format!("interrupted at tick {}", sys.current_tick().0));
+    }
     if let Some(path) = &args.save_state {
         if let Some(at) = args.save_state_at
             && sys.current_tick().0 < at
@@ -2339,10 +2373,7 @@ pub fn cmd_run(args: &RunArgs) -> i32 {
                 0
             }
         }
-        Err(e) => {
-            eprintln!("error: {}", e);
-            2
-        }
+        Err(code) => code,
     }
 }
 

@@ -1,4 +1,4 @@
-use std::{fs, io::BufWriter, path::PathBuf};
+use std::{fs, path::PathBuf};
 
 use clap::Args;
 use essiun_wave::input::{Action, At, EthernetInput, InputEvent};
@@ -15,7 +15,7 @@ pub struct EthernetArgs {
     ethernet: bool,
     /// Capture both directions on the cable as pcap with virtual times from this run's start
     #[arg(long, value_name = "FILE", conflicts_with_all = ["gdb", "bmp"])]
-    pcap: Option<PathBuf>,
+    pub(crate) pcap: Option<PathBuf>,
     /// Send Ethernet pcap frames to the board (requires --pcap-in-at)
     #[arg(long, value_name = "FILE", requires = "pcap_in_at", conflicts_with_all = ["gdb", "bmp", "save_state"])]
     #[cfg_attr(feature = "scenario", arg(conflicts_with = "scenario"))]
@@ -86,7 +86,7 @@ impl EthernetArgs {
         if let Some(path) = &self.pcap {
             let file = fs::File::create(path).map_err(|e| format!("{}: {e}", path.display()))?;
             session
-                .start_capture(board, BufWriter::new(file))
+                .start_capture(board, file)
                 .map_err(|e| format!("{}: {e}", path.display()))?;
         }
         Ok(())

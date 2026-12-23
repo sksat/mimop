@@ -537,6 +537,14 @@ impl<'a> ScenarioRun<'a> {
             if self.shared.borrow().engine.outcome.failure.is_some() {
                 break;
             }
+            if self.session.interrupted() {
+                self.shared.borrow_mut().engine.fail(Failure::new(
+                    FailureKind::RunLimit,
+                    board.current_tick().0,
+                    "interrupted",
+                ));
+                break;
+            }
             let settled = self.driver.as_ref().expect("driver initialized").settled();
             let scenario_inputs_pending =
                 (settled || !self.pending) && self.session.pending_scenario_inputs() != 0;
@@ -719,6 +727,25 @@ mod tests {
             .load(pc + 24, &(1u32 << 25).to_le_bytes());
         board.soc_mut().core0.cpu.pc = pc;
         board
+    }
+    #[test]
+    fn interrupted_run() {
+        let mut board = pico();
+        let mut runner = Runner::new(&mut board, RunConfig::default());
+        runner
+            .session_mut()
+            .set_interrupt(Arc::new(std::sync::atomic::AtomicBool::new(true)));
+        let failure = runner
+            .run(|s| async move {
+                s.sleep(ticks(100)).await?;
+                Ok(())
+            })
+            .failure
+            .unwrap();
+        assert_eq!(failure.kind, FailureKind::RunLimit);
+        assert_eq!(failure.message, "interrupted");
+        assert_eq!(failure.tick, 0);
+        runner.finish().unwrap();
     }
     #[test]
     fn quiet_skip_matches_forced_observation() {

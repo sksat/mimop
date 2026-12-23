@@ -205,3 +205,109 @@ fn embassy_echo() {
     );
     replies(&fs::read(dir.join("in")).unwrap(), 1_000_000);
 }
+
+#[cfg(unix)]
+mod interrupt {
+    use super::*;
+    use essiun_wave::input::{Action, EthernetInput, InputScript};
+    use std::process::Stdio;
+    use std::time::{Duration, Instant};
+
+    fn interrupted(command: &str, extra: &[&str]) {
+        let Some(elf) = firmware::build_h743_asm(env!("CARGO_MANIFEST_DIR"), "hello") else {
+            return;
+        };
+        let dir = ScratchDir::new("eth-interrupt");
+        fs::write(dir.join("hello"), elf).unwrap();
+        if extra.contains(&"--scenario") {
+            fs::write(
+                dir.join("wait.ts"),
+                r#"export default async function(s) { await s.sleep("100s"); }"#,
+            )
+            .unwrap();
+        }
+        let save_state = extra.contains(&"--save-state");
+        let mut cmd = Command::new(env!("CARGO_BIN_EXE_essiun"));
+        cmd.current_dir(dir.path()).args([
+            command,
+            "hello",
+            "--board",
+            BOARD,
+            "--timeout",
+            "18446744073709551615",
+            "--ethernet",
+            "--pcap",
+            "out",
+        ]);
+        if !save_state {
+            cmd.args(["--record-input", "log.toml"]);
+        }
+        let mut child = cmd.args(extra).stderr(Stdio::piped()).spawn().unwrap();
+        let start = Instant::now();
+        let mut sent = false;
+        while child.try_wait().unwrap().is_none() {
+            if start.elapsed() > Duration::from_secs(120) {
+                let _ = child.kill();
+                child.wait().unwrap();
+                panic!("timed out (SIGINT sent: {sent})");
+            }
+            if !sent && fs::metadata(dir.join("out")).is_ok_and(|m| m.len() >= 24) {
+                sent = Command::new("kill")
+                    .arg("-INT")
+                    .arg(child.id().to_string())
+                    .status()
+                    .unwrap()
+                    .success();
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        let out = child.wait_with_output().unwrap();
+        let err = String::from_utf8(out.stderr).unwrap();
+        assert_eq!(out.status.code(), Some(130), "{err}");
+        assert!(err.contains("interrupted at tick"), "{err}");
+        assert!(!err.contains("PASSED") && !err.contains("FAILED:"), "{err}");
+        pcap::parse(&fs::read(dir.join("out")).unwrap()).unwrap();
+        if save_state {
+            assert!(!dir.join("state").exists());
+            return;
+        }
+        let log =
+            InputScript::from_toml(&fs::read_to_string(dir.join("log.toml")).unwrap()).unwrap();
+        assert!(
+            log.events
+                .iter()
+                .any(|e| matches!(e.action, Action::Ethernet(EthernetInput::Cable(true))))
+        );
+        if extra.contains(&"--vcd") {
+            essiun_wave::vcd::reader::VcdCapture::parse(
+                &fs::read_to_string(dir.join("wave")).unwrap(),
+            )
+            .unwrap();
+        }
+    }
+
+    #[test]
+    fn fast() {
+        interrupted("run", &[]);
+    }
+    #[test]
+    fn steps() {
+        interrupted(
+            "run",
+            &["--steps", "18446744073709551615", "--save-state", "state"],
+        );
+    }
+    #[test]
+    fn vcd() {
+        interrupted("run", &["--vcd", "wave"]);
+    }
+    #[cfg(feature = "scenario")]
+    #[test]
+    fn scenario() {
+        interrupted("run", &["--scenario", "wait.ts"]);
+    }
+    #[test]
+    fn check() {
+        interrupted("check", &["--assert", "!halted"]);
+    }
+}
