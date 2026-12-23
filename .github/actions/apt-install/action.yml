@@ -31,12 +31,13 @@ runs:
         shopt -s nullglob
         debs=("$cache"/*.deb)
         echo "restored ${#debs[@]} packages"
-        if (( ${#debs[@]} )); then sudo cp "${debs[@]}" "$archives/"; fi
+        if (( ${#debs[@]} )); then sudo mv "${debs[@]}" "$archives/"; fi
         sudo apt-get -o Acquire::Retries=3 update
         read -ra packages <<< "$PACKAGES"
         sudo apt-get -o Acquire::Retries=3 -o APT::Keep-Downloaded-Packages=true install -y "${packages[@]}"
         debs=("$archives"/*-arm-none-eabi*.deb "$archives"/libnewlib-dev_*.deb "$archives"/binutils-avr_*.deb)
-        if (( ${#debs[@]} )); then cp "${debs[@]}" "$cache/"; fi
+        if (( ${#debs[@]} )); then sudo mv "${debs[@]}" "$cache/"; fi
+        sudo apt-get clean
         # Drops versions the mirror no longer offers, so old ones do not pile up.
         sudo apt-get -o Dir::Cache::archives="$cache" autoclean
         # apt leaves a root-only lock file here, which the cache step could not read.
