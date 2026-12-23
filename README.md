@@ -824,6 +824,7 @@ ESSIUN_REQUIRE_HUBRIS=1 cargo test --release --locked -p essiun --test hubris
 ```
 
 Without the require flags, missing tools or sources cause ignored trials.
+Hubris trials are also ignored in debug builds, where they take about two hours.
 Set `ESSIUN_HUMILITY` to a humility binary (with the patch below) to also
 run `humility tasks`, `registers` and `probe` against both Hubris demos. CI
 does not run this check.

@@ -146,7 +146,14 @@ fn run(env: &HubrisEnv, c: &Case) -> Result<(), String> {
 fn main() {
     let args = Arguments::from_args();
     let manifest: Manifest = toml::from_str(include_str!("hubris/cases.toml")).unwrap();
-    let env = HubrisEnv::detect(env!("CARGO_MANIFEST_DIR")).map(Arc::new);
+    // The kernel suites alone take about an hour each without optimization, which would make a
+    // plain `cargo test` in a checkout that has the submodule unusable.
+    let required = std::env::var("ESSIUN_REQUIRE_HUBRIS").as_deref() == Ok("1");
+    let env = if cfg!(debug_assertions) && !required {
+        Err("debug build; use --release or set ESSIUN_REQUIRE_HUBRIS=1".to_owned())
+    } else {
+        HubrisEnv::detect(env!("CARGO_MANIFEST_DIR")).map(Arc::new)
+    };
     if let Err(reason) = &env {
         eprintln!("hubris cases ignored: {reason}");
     }
