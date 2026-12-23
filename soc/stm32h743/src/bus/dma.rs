@@ -201,12 +201,26 @@ impl Stm32h743Bus {
         self.dma_servicing = false;
     }
 
+    #[cold]
     fn unaligned_crypto_dma(
         &mut self,
+        c: usize,
+        s: usize,
         src: u32,
         dst: u32,
         size: usize,
     ) -> Result<(), DmaPortError> {
+        if !matches!(self.mux.selected_request(8 * c + s), Some(76..=78))
+            || self.dma[c].streams[s].direction() == 2
+        {
+            return Err(DmaPortError);
+        }
+        if !self.supports_packing(c, s) {
+            self.attention.set_unsupported_if_absent(|| {
+                "unsupported: DMA memory address is not aligned to MSIZE".into()
+            });
+            return Err(DmaPortError);
+        }
         // Embassy uses byte buffers with word-sized CRYP and HASH transfers. Memory
         // reachability for all four bytes was checked before consuming DOUT.
         if size == 4 && src == CRYP_BASE + 12 && !dst.is_multiple_of(4) {
@@ -262,6 +276,7 @@ impl DmaPort for Stm32h743Bus {
             && stream.direction() < 2
             && stream.cr & bit::CR_MINC != 0
             && stream.peripheral_size() == Some(4)
+            && stream.fcr & bit::FCR_DMDIS != 0
             && stream.memory_size() == Some(1)
     }
     fn supports_burst(&self, c: usize, s: usize) -> bool {
@@ -320,7 +335,14 @@ impl DmaPort for Stm32h743Bus {
             _ => false,
         }
     }
-    fn transfer(&mut self, src: u32, dst: u32, size: usize) -> Result<(), DmaPortError> {
+    fn transfer(
+        &mut self,
+        c: usize,
+        s: usize,
+        src: u32,
+        dst: u32,
+        size: usize,
+    ) -> Result<(), DmaPortError> {
         let width = match size {
             1 => AccessWidth::Byte,
             2 => AccessWidth::HalfWord,
@@ -333,7 +355,7 @@ impl DmaPort for Stm32h743Bus {
             return Err(DmaPortError);
         }
         if !(src | dst).is_multiple_of(size as u32) {
-            return self.unaligned_crypto_dma(src, dst, size);
+            return self.unaligned_crypto_dma(c, s, src, dst, size);
         }
         self.read(src, width)
             .and_then(|value| self.write(dst, width, value))

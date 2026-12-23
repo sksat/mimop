@@ -50,8 +50,14 @@ pub trait DmaPort {
         direction: u32,
     ) -> Option<bool>;
     /// Transfer one item; return an error when either bus access fails.
-    fn transfer(&mut self, source: u32, destination: u32, width: usize)
-    -> Result<(), DmaPortError>;
+    fn transfer(
+        &mut self,
+        controller: usize,
+        stream: usize,
+        source: u32,
+        destination: u32,
+        width: usize,
+    ) -> Result<(), DmaPortError>;
     /// Mark DMA interrupt state dirty after a stream flag changes.
     fn dma_irq_dirty(&mut self);
     /// Notify the SoC when a stream finishes an item sequence.
@@ -179,7 +185,9 @@ pub fn service(port: &mut impl DmaPort) {
                 };
                 if !port.memory_accessible(memory, size, dir != 1)
                     || (dir == 2 && !port.memory_accessible(peripheral, size, false))
-                    || port.transfer(source, destination, size).is_err()
+                    || port
+                        .transfer(controller, stream, source, destination, size)
+                        .is_err()
                 {
                     port.dma_mut(controller).streams[stream].cr &= !bit::CR_EN;
                     port.dma_mut(controller).set_flag(stream, bit::TEIF);

@@ -129,3 +129,43 @@ fn reserved_modes_and_missing_context_halt() {
         halt(&mut b, reason)
     }
 }
+
+#[test]
+fn crypto_dma_rejects_unaligned_words() {
+    for (request, par) in [(76, C + 8), (77, C + 12), (78, C + 1028)] {
+        for (fifo, config) in [(7, 0x5401), (0, 0x1401), (7, 0x5401 | 1 << 18)] {
+            let mut s = program_on(System::with_part(Part::H753, None), &[0xe7fe]);
+            let d = 0x40020010;
+            let dbm = config & (1 << 18) != 0;
+            for (a, v) in [
+                (R + 0xdc, 48),
+                (R + 0xd8, 3),
+                (C, 0x8020),
+                (C + 16, 3),
+                (C + 1024, 0x400a4),
+                (C + 1024, 0x420a8),
+                (0x40020800, request),
+                (d + 4, 1),
+                (d + 8, par),
+                (d + 12, 0x24000000 + u32::from(!dbm)),
+                (d + 16, 0x24000101),
+                (d + 20, fifo),
+            ] {
+                s.cpu_write32(a, v).unwrap();
+            }
+            if request == 77 {
+                for _ in 0..4 {
+                    s.cpu_write32(C + 8, 0).unwrap();
+                }
+                s.run_until(Tick(20));
+            }
+            s.cpu_write32(d, config | u32::from(request != 77) << 6)
+                .unwrap();
+            halt(
+                s.bus_mut(),
+                "unsupported: DMA memory address is not aligned to MSIZE",
+            );
+            assert_eq!(r(s.bus_mut(), d + 4), 1);
+        }
+    }
+}

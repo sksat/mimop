@@ -2151,7 +2151,14 @@ impl<C: F4Chip> DmaPort for Stm32f4Bus<C> {
         })
     }
 
-    fn transfer(&mut self, source: u32, destination: u32, size: usize) -> Result<(), DmaPortError> {
+    fn transfer(
+        &mut self,
+        _controller: usize,
+        _stream: usize,
+        source: u32,
+        destination: u32,
+        size: usize,
+    ) -> Result<(), DmaPortError> {
         let width = match size {
             1 => AccessWidth::Byte,
             2 => AccessWidth::HalfWord,
