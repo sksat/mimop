@@ -221,10 +221,7 @@ pub struct Pmsa<const N: usize, A: Arch = V7> {
 }
 impl<const N: usize, A: Arch> core::fmt::Debug for Pmsa<N, A> {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
-        f.debug_struct("Pmsa")
-            .field("regs", &self.regs)
-            .field("permitted", &self.permitted)
-            .finish()
+        f.debug_struct("Pmsa").field("regs", &self.regs).finish()
     }
 }
 impl<const N: usize, A: Arch> PartialEq for Pmsa<N, A> {
