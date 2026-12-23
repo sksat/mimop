@@ -1,8 +1,9 @@
 use crate::input::{Action, At, EthernetInput, InputEvent, InputScript, Level, PinRef};
-use crate::time::fs_to_tick_ceil;
+use crate::time::{Timeline, fs_to_tick_ceil};
 use essiun_core::board::{BoardControl, UartRxAccept};
 use essiun_core::board_io::{BoardInput, BoardSignals, InputCapabilities, InputError};
 use essiun_core::fault::Fault;
+use std::collections::VecDeque;
 #[derive(Debug, Clone, PartialEq)]
 pub struct ResolvedEvent {
     pub tick: u64,
@@ -20,8 +21,8 @@ impl std::fmt::Display for ScheduleError {
 }
 impl std::error::Error for ScheduleError {}
 pub struct InputSchedule {
-    events: Vec<ResolvedEvent>,
-    cursor: usize,
+    ticks: VecDeque<ResolvedEvent>,
+    times: VecDeque<(u128, ResolvedEvent)>,
     next_seq: u64,
 }
 impl InputSchedule {
@@ -75,7 +76,9 @@ impl InputSchedule {
         hz: u64,
         resolve_pin: &dyn Fn(&str) -> Option<u8>,
     ) -> Result<Self, ScheduleError> {
-        let mut events = Vec::new();
+        let mut ticks = Vec::new();
+        let mut times = Vec::new();
+        let mut next_seq = 0;
         for (source, list) in sources.into_iter().enumerate() {
             for (index, event) in list.into_iter().enumerate() {
                 let tick = match event.at {
@@ -98,47 +101,67 @@ impl InputSchedule {
                     },
                     a => a,
                 };
-                events.push(ResolvedEvent {
+                let resolved = ResolvedEvent {
                     tick,
-                    seq: 0,
+                    seq: next_seq,
                     source,
                     index,
                     action,
-                })
+                };
+                next_seq += 1;
+                match event.at {
+                    At::Tick(_) => ticks.push(resolved),
+                    At::Fs(fs) => times.push((fs, resolved)),
+                }
             }
         }
-        events.sort_by_key(|e| e.tick);
-        for (i, e) in events.iter_mut().enumerate() {
-            e.seq = i as u64
-        }
-        let next_seq = events.len() as u64;
+        ticks.sort_by_key(|e| e.tick);
+        times.sort_by_key(|e| e.0);
         Ok(Self {
-            events,
-            cursor: 0,
+            ticks: ticks.into(),
+            times: times.into(),
             next_seq,
         })
     }
-    pub fn next_due(&self) -> Option<u64> {
-        self.events.get(self.cursor).map(|e| e.tick)
+    pub(crate) fn has_times(&self) -> bool {
+        !self.times.is_empty()
+    }
+    fn next_time(&self, timeline: Option<&Timeline>) -> Option<u64> {
+        let (fs, event) = self.times.front()?;
+        Some(timeline.map_or(event.tick, |t| t.due_tick(fs.saturating_mul(1000))))
+    }
+    pub fn next_due(&self, timeline: Option<&Timeline>) -> Option<u64> {
+        self.ticks
+            .front()
+            .map(|e| e.tick)
+            .into_iter()
+            .chain(self.next_time(timeline))
+            .min()
     }
     pub fn remaining(&self) -> usize {
-        self.events.len() - self.cursor
+        self.ticks.len() + self.times.len()
     }
-    pub fn pending(&self) -> &[ResolvedEvent] {
-        &self.events[self.cursor..]
+    pub fn pending(&self) -> impl Iterator<Item = &ResolvedEvent> {
+        self.ticks.iter().chain(self.times.iter().map(|(_, e)| e))
     }
-    pub fn pop_due(&mut self, now: u64) -> Vec<ResolvedEvent> {
-        let start = self.cursor;
-        while self.cursor < self.events.len() && self.events[self.cursor].tick <= now {
-            self.cursor += 1
+    pub fn pop_due(&mut self, now: u64, timeline: Option<&Timeline>) -> Vec<ResolvedEvent> {
+        let mut due = Vec::new();
+        while self.ticks.front().is_some_and(|e| e.tick <= now) {
+            due.push(self.ticks.pop_front().unwrap());
         }
-        self.events[start..self.cursor].to_vec()
+        while let Some(tick) = self.next_time(timeline).filter(|&tick| tick <= now) {
+            let (_, mut event) = self.times.pop_front().unwrap();
+            event.tick = tick;
+            due.push(event);
+        }
+        due.sort_unstable_by_key(|e| (e.tick, e.seq));
+        due
     }
     pub fn push_continuation(&mut self, mut event: ResolvedEvent) {
         event.seq = self.next_seq;
         self.next_seq += 1;
-        let offset = self.events[self.cursor..].partition_point(|e| e.tick <= event.tick);
-        self.events.insert(self.cursor + offset, event)
+        let offset = self.ticks.partition_point(|e| e.tick <= event.tick);
+        self.ticks.insert(offset, event)
     }
 }
 #[derive(Debug, Clone, PartialEq)]
@@ -413,6 +436,30 @@ mod tests {
             script
         );
     }
+    proptest::proptest! {
+        #[test]
+        fn constant_clock_order(
+            items in proptest::collection::vec((proptest::bool::ANY, 0u64..200), 0..100),
+            hz in 1_000_000u64..10_000_000,
+        ) {
+            let mut expected = vec![];
+            let events = items.into_iter().enumerate().map(|(index, (timed, n))| {
+                let fs = u128::from(n) * 10_000_000;
+                let tick = n % 20;
+                expected.push((if timed { fs_to_tick_ceil(fs, hz).unwrap() } else { tick }, index));
+                let at = if timed { At::Fs(fs) } else { At::Tick(tick) };
+                InputEvent { at, action: Action::Reset }
+            }).collect::<Vec<_>>();
+            expected.sort_by_key(|e| e.0);
+            let timeline = Timeline::new(0, hz);
+            for clock in [None, Some(&timeline)] {
+                let mut schedule = InputSchedule::new(vec![events.clone()], hz, &|_| None).unwrap();
+                let actual = (0..=21).step_by(3).flat_map(|now| schedule.pop_due(now, clock))
+                    .map(|e| (e.tick, e.index)).collect::<Vec<_>>();
+                proptest::prop_assert_eq!(&actual, &expected);
+            }
+        }
+    }
     #[test]
     fn fault_order_and_unsupported_board() {
         let fault = Action::Fault(Fault::SramXor {
@@ -434,7 +481,7 @@ mod tests {
             &|_| None,
         )
         .unwrap();
-        let due = schedule.pop_due(2);
+        let due = schedule.pop_due(2, None);
         assert_eq!(due[0].action, fault);
         assert_eq!(due[1].action, Action::Reset);
         let mut board = Fake { calls: Vec::new() };
@@ -577,7 +624,7 @@ mod tests {
         let mut schedule = InputSchedule::new(events, 125_000_000, &|_| None).unwrap();
         let mut board = Fake { calls: Vec::new() };
         let mut log = AppliedLog::default();
-        for ev in schedule.pop_due(2) {
+        for ev in schedule.pop_due(2, None) {
             let out = apply(&mut board, &ev, 2).unwrap();
             log.record(&ev, 2, &out)
         }
@@ -605,7 +652,7 @@ mod continuation_tests {
                 pressed: true,
             },
         });
-        let due = schedule.pop_due(5);
+        let due = schedule.pop_due(5, None);
         assert!(matches!(due[0].action, Action::Reset));
         assert!(matches!(due[1].action, Action::Button { .. }));
     }
@@ -673,7 +720,7 @@ mod recording_tests {
         };
         let mut log = AppliedLog::default();
         for tick in [0, 1, 4] {
-            for ev in schedule.pop_due(tick) {
+            for ev in schedule.pop_due(tick, None) {
                 let outcome = apply(&mut fake, &ev, tick).unwrap();
                 log.record(&ev, tick, &outcome);
             }
@@ -683,7 +730,7 @@ mod recording_tests {
         let mut replay = InputSchedule::new(vec![loaded.events], 125_000_000, &|_| None).unwrap();
         let boundaries = [0, 1, 4]
             .into_iter()
-            .flat_map(|tick| replay.pop_due(tick).into_iter().map(move |_| tick))
+            .flat_map(|tick| replay.pop_due(tick, None).into_iter().map(move |_| tick))
             .collect::<Vec<_>>();
         assert_eq!(boundaries, vec![1, 4]);
     }

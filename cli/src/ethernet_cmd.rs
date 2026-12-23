@@ -67,7 +67,6 @@ impl EthernetArgs {
             if !board.ethernet().is_some_and(|h| h.cable_plugged())
                 && !schedule
                     .pending()
-                    .iter()
                     .any(|e| matches!(e.action, Action::Ethernet(EthernetInput::Cable(true))))
             {
                 return Err(

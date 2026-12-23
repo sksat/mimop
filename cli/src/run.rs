@@ -1210,7 +1210,7 @@ fn wave_schedule(args: &RunArgs, board: &dyn CliBoard) -> Result<InputSchedule, 
 
 fn apply_startup_inputs(args: &RunArgs, board: &mut dyn CliBoard) -> Result<(), String> {
     let mut schedule = wave_schedule(args, board)?;
-    for event in schedule.pop_due(0) {
+    for event in schedule.pop_due(0, None) {
         let outcome = apply(board, &event, 0).map_err(|e| e.to_string())?;
         if let Some(continuation) = outcome.continuation {
             schedule.push_continuation(continuation);

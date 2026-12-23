@@ -14,6 +14,7 @@ use crate::input::Action;
 use crate::record::{PinSample, Recorder};
 use crate::replay::{AppliedLog, InputSchedule, apply};
 use crate::signal::SignalKind;
+use crate::time::Timeline;
 use crate::vcd::writer::VcdWriter;
 use essiun_core::board::{BoardControl, BoardSystem};
 use essiun_core::board_io::{BoardInput, BoardSignals};
@@ -43,6 +44,8 @@ pub struct SessionReport {
 
 /// Drives a borrowed board while owning its input and waveform state.
 pub struct Session<'a> {
+    pub(crate) timeline: Option<Timeline>,
+    timed_schedule: bool,
     pub(crate) ethernet: crate::ethernet::Ethernet<'a>,
     opts: SessionOptions,
     schedule: Option<InputSchedule>,
@@ -64,6 +67,8 @@ impl<'a> Session<'a> {
     pub fn new(opts: SessionOptions) -> Self {
         Self {
             opts,
+            timeline: None,
+            timed_schedule: false,
             ethernet: Default::default(),
             schedule: None,
             applied: AppliedLog::default(),
@@ -102,9 +107,9 @@ impl<'a> Session<'a> {
     pub fn next_stop(&self) -> Option<u64> {
         self.schedule
             .as_ref()
-            .and_then(InputSchedule::next_due)
+            .and_then(|s| s.next_due(self.timeline.as_ref().filter(|_| self.timed_schedule)))
             .into_iter()
-            .chain(self.ethernet.next())
+            .chain(self.ethernet.next(self.timeline.as_ref()))
             .min()
     }
     /// Scenario requests with continuations that have not reached an input boundary.
@@ -112,7 +117,6 @@ impl<'a> Session<'a> {
         self.schedule.as_ref().map_or(0, |schedule| {
             schedule
                 .pending()
-                .iter()
                 .filter(|event| event.source == SCENARIO_SOURCE)
                 .count()
         })
@@ -122,7 +126,7 @@ impl<'a> Session<'a> {
         &mut self,
         board: &mut B,
     ) -> Result<(), String> {
-        self.ethernet.drain(board)?;
+        self.ethernet.drain(board, self.timeline.as_mut())?;
         self.boundary_input_pending |= self.apply_due(board)?;
         Ok(())
     }
@@ -156,7 +160,8 @@ impl<'a> Session<'a> {
                 }
             }
         }
-        self.ethernet.input(board, now, &event.action, &result)?;
+        self.ethernet
+            .input(board, now, &event.action, &result, self.timeline.as_mut())?;
         self.applied.record(&event, now, &result);
         if let Some(next) = result.continuation {
             if let Some(schedule) = self.schedule.as_mut() {
@@ -256,9 +261,16 @@ impl<'a> Session<'a> {
     ) -> Result<bool, String> {
         let now = board.current_tick().0;
         let Some(schedule) = self.schedule.as_mut() else {
-            return self.ethernet.deliver(board, now, &mut self.applied);
+            return self
+                .ethernet
+                .deliver(board, now, &mut self.applied, self.timeline.as_mut());
         };
-        let due = schedule.pop_due(now);
+        if !self.timed_schedule && schedule.has_times() && board.stops_at_clock_changes() {
+            self.timeline
+                .get_or_insert_with(|| Timeline::new(now, board.sys_clk_hz()));
+            self.timed_schedule = true;
+        }
+        let due = schedule.pop_due(now, self.timeline.as_ref().filter(|_| self.timed_schedule));
         let applied = !due.is_empty();
         for event in due {
             let result = apply(board, &event, now).map_err(|e| {
@@ -283,13 +295,17 @@ impl<'a> Session<'a> {
             if matches!(event.action, Action::Reset) {
                 self.resets_applied += 1;
             }
-            self.ethernet.input(board, now, &event.action, &result)?;
+            self.ethernet
+                .input(board, now, &event.action, &result, self.timeline.as_mut())?;
             self.applied.record(&event, now, &result);
             if let Some(next) = result.continuation {
                 schedule.push_continuation(next);
             }
         }
-        Ok(self.ethernet.deliver(board, now, &mut self.applied)? || applied)
+        Ok(self
+            .ethernet
+            .deliver(board, now, &mut self.applied, self.timeline.as_mut())?
+            || applied)
     }
     fn drain_uart<B: BoardSystem + BoardSignals + ?Sized>(
         &mut self,
@@ -383,11 +399,12 @@ impl<'a> Session<'a> {
         let reset = self.resets_applied != self.resets_reported;
         self.resets_reported = self.resets_applied;
         if !step(board, reset)? {
-            self.ethernet.drain(board)?;
+            self.ethernet.drain(board, self.timeline.as_mut())?;
             return Ok(false);
         }
         let now = board.current_tick().0;
-        self.ethernet.after_step(board, now)?;
+        self.ethernet
+            .after_step(board, now, self.timeline.as_mut())?;
         self.drain_uart(board, now)?;
         self.record_sample(board)?;
         if apply_final && !board.is_halted() {
@@ -410,7 +427,8 @@ impl<'a> Session<'a> {
                 self.apply_due(board)?;
                 let stop = self.next_stop().unwrap_or(limit).min(limit);
                 let before = board.current_tick();
-                self.ethernet.run(board, before, stop)?;
+                self.ethernet
+                    .run(board, before, stop, self.timeline.as_mut())?;
                 self.drain_uart(board, board.current_tick().0)?;
                 if board.current_tick() <= before && !board.is_halted() {
                     return Err("board made no progress".into());
@@ -433,7 +451,7 @@ impl<'a> Session<'a> {
         mut self,
         board: &mut B,
     ) -> Result<SessionReport, String> {
-        self.ethernet.drain(board)?;
+        self.ethernet.drain(board, self.timeline.as_mut())?;
         if !board.is_halted() {
             self.apply_due(board)?;
         }
@@ -686,7 +704,79 @@ mod tests {
         s.run_until(&mut b, 80).unwrap();
         assert_eq!(b.polls, 0);
     }
+    #[test]
+    fn timed_gpio_and_replay() {
+        for step_mode in [false, true] {
+            for stops in [true, false] {
+                let gpio = |at| InputEvent {
+                    at,
+                    action: Action::Gpio {
+                        pin: PinRef::Number(0),
+                        level: Level::High,
+                    },
+                };
+                let mut sources = vec![
+                    vec![gpio(At::Fs(16_000_000_000)), gpio(At::Fs(20_000_000_000))],
+                    vec![gpio(At::Tick(if stops { 18 } else { 16 }))],
+                ];
+                for replay in [false, true] {
+                    let mut b = board(100);
+                    b.tick = 10;
+                    b.variable = true;
+                    b.stops = stops;
+                    let mut s = Session::new(SessionOptions { step_mode });
+                    s.set_schedule(InputSchedule::new(sources, b.hz, &|_| None).unwrap());
+                    s.run_until(&mut b, 32).unwrap();
+                    let log = s.finish(&mut b).unwrap().applied;
+                    assert_eq!(b.polls, 0);
+                    assert_eq!(
+                        log.entries
+                            .iter()
+                            .map(|e| e.applied_tick)
+                            .collect::<Vec<_>>(),
+                        if stops { [18, 18, 24] } else { [16, 16, 20] }
+                    );
+                    if !replay {
+                        assert_eq!(
+                            log.entries.iter().map(|e| e.source).collect::<Vec<_>>(),
+                            [0, 1, 0]
+                        );
+                    }
+                    sources = vec![log.to_script().events];
+                }
+            }
+        }
+    }
+    #[test]
+    fn late_capture_keeps_schedule_clock_and_uses_its_own_origin() {
+        for stops in [true, false] {
+            let mut b = board(100);
+            b.variable = true;
+            b.stops = stops;
+            b.plugged = true;
+            let mut bytes = vec![];
+            let mut s = Session::new(Default::default());
+            let event = InputEvent {
+                at: At::Fs(16_000_000_000),
+                action: Action::Ethernet(EthernetInput::Frame(vec![1; 14])),
+            };
+            s.set_schedule(InputSchedule::new(vec![vec![event]], b.hz, &|_| None).unwrap());
+            s.run_until(&mut b, 14).unwrap();
+            s.start_capture(&mut b, &mut bytes).unwrap();
+            let due = if stops { 18 } else { 16 };
+            assert_eq!(s.next_stop(), Some(due));
+            s.run_until(&mut b, 20).unwrap();
+            s.finish(&mut b).unwrap();
+            assert_eq!(b.pushed, [(due, 1)]);
+            let packets = pcap::parse(&bytes).unwrap();
+            assert_eq!(
+                packets.iter().find(|p| p.data[0] == 1).unwrap().ns,
+                if stops { 2000 } else { 1000 }
+            );
+        }
+    }
     struct Fake {
+        stops: bool,
         polls: usize,
         variable: bool,
         plugged: bool,
@@ -755,7 +845,13 @@ mod tests {
                 true
             }
         }
+        fn stops_at_clock_changes(&self) -> bool {
+            self.stops
+        }
         fn run_until_clock_change(&mut self, limit: Tick) {
+            if !self.stops {
+                return self.run_until(limit);
+            }
             let hz = self.hz;
             while self.tick < limit.0 && hz == self.hz && self.step_one() {}
         }
@@ -772,6 +868,10 @@ mod tests {
             Ok(progress)
         }
         fn run_until(&mut self, limit: Tick) {
+            if self.variable {
+                while self.tick < limit.0 && self.step_one() {}
+                return;
+            }
             self.calls.push(limit.0);
             if !self.is_halted() {
                 self.tick = limit.0 + 2;
@@ -817,6 +917,7 @@ mod tests {
     }
     fn board(halt: u64) -> Fake {
         Fake {
+            stops: true,
             polls: 0,
             variable: false,
             plugged: false,

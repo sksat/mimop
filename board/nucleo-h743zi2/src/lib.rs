@@ -270,6 +270,9 @@ impl<M: Model> BoardSystem for Mb1364<M> {
     fn run_until(&mut self, limit: Tick) {
         self.system.run_until(limit);
     }
+    fn stops_at_clock_changes(&self) -> bool {
+        true
+    }
     fn run_until_clock_change(&mut self, limit: Tick) {
         self.system.run_until_clock_change(limit);
     }

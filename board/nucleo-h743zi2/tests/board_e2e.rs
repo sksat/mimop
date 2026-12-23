@@ -307,3 +307,38 @@ fn clock_boundaries() {
     full.run_until(limit);
     assert!(full.save_state().unwrap() == step.save_state().unwrap());
 }
+
+#[test]
+fn timed_cable_after_pll_switch() {
+    use essiun_wave::{
+        input::{Action, At, EthernetInput, InputEvent},
+        replay::InputSchedule,
+        session::{Session, SessionOptions},
+    };
+    let Some(mut reference) = boot("clock400") else {
+        return;
+    };
+    let mut ps = 0;
+    let target = 100_000_000;
+    let mut boards = [reference.fork().unwrap(), reference.fork().unwrap()];
+    while ps < target {
+        let hz = reference.sys_clk_hz();
+        let before = reference.current_tick().0;
+        assert!(reference.step_one());
+        ps += (reference.current_tick().0 - before) * 1_000_000_000_000 / hz;
+    }
+    assert_eq!(reference.sys_clk_hz(), 400_000_000);
+    for (b, step_mode) in boards.iter_mut().zip([false, true]) {
+        let mut s = Session::new(SessionOptions { step_mode });
+        let event = InputEvent {
+            at: At::Fs(u128::from(target) * 1000),
+            action: Action::Ethernet(EthernetInput::Cable(true)),
+        };
+        s.set_schedule(InputSchedule::new(vec![vec![event]], b.sys_clk_hz(), &|_| None).unwrap());
+        s.run_until(b, 50_000).unwrap();
+        assert_eq!(
+            s.applied_log().entries[0].applied_tick,
+            reference.current_tick().0
+        );
+    }
+}

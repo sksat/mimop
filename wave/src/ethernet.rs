@@ -27,7 +27,7 @@ struct Capture<'a> {
 }
 #[derive(Default)]
 pub(crate) struct Ethernet<'a> {
-    timeline: Option<Timeline>,
+    origin: Option<u128>,
     capture: Option<Capture<'a>>,
     discard: bool,
     packets: std::vec::IntoIter<(u128, Vec<u8>)>,
@@ -56,7 +56,7 @@ impl<'a> Session<'a> {
         if eth.total != 0 {
             return Err("packet replay already started".into());
         }
-        eth.start(board);
+        eth.start(board, &mut self.timeline);
         let first = packets.first().map_or(0, |p| p.ns);
         let mut previous = first;
         eth.total = packets.len();
@@ -85,7 +85,7 @@ impl<'a> Session<'a> {
         let host = board.ethernet().ok_or("Ethernet unsupported")?;
         let writer = Writer::new(Box::new(writer) as Box<dyn Write>).map_err(|e| e.to_string())?;
         host.take_frames();
-        eth.start(board);
+        eth.start(board, &mut self.timeline);
         eth.capture = Some(Capture {
             writer,
             counts: CaptureCounts::default(),
@@ -94,66 +94,73 @@ impl<'a> Session<'a> {
     }
 }
 impl Ethernet<'_> {
-    fn start<B: BoardSystem + ?Sized>(&mut self, board: &B) {
-        self.timeline
-            .get_or_insert_with(|| Timeline::new(board.current_tick().0, board.sys_clk_hz()));
+    fn start<B: BoardSystem + ?Sized>(&mut self, board: &B, timeline: &mut Option<Timeline>) {
+        let tick = board.current_tick().0;
+        let clock = timeline.get_or_insert_with(|| Timeline::new(tick, board.sys_clk_hz()));
+        self.origin.get_or_insert_with(|| clock.time_at(tick));
     }
-    pub fn next(&self) -> Option<u64> {
+    pub fn next(&self, timeline: Option<&Timeline>) -> Option<u64> {
         let (fs, _) = self.packets.as_slice().first()?;
-        Some(self.timeline.as_ref()?.due_tick(*fs))
+        Some(timeline?.due_tick(self.origin?.saturating_add(fs.saturating_mul(1000))))
     }
     pub fn run<B: BoardSystem + BoardInput + ?Sized>(
         &mut self,
         board: &mut B,
         before: Tick,
         mut stop: u64,
+        timeline: Option<&mut Timeline>,
     ) -> Result<(), String> {
         if self.discard || self.capture.is_some() {
             stop = stop.min(before.0.saturating_add(MAX_CHUNK));
         }
-        if self.timeline.is_some() {
+        if timeline.is_some() {
             board.run_until_clock_change(Tick(stop));
         } else {
             board.run_until(Tick(stop));
         }
-        self.drain(board)
+        self.drain(board, timeline)
     }
     pub fn after_step<B: BoardSystem + BoardInput + ?Sized>(
         &mut self,
         board: &mut B,
         now: u64,
+        timeline: Option<&mut Timeline>,
     ) -> Result<(), String> {
-        if self.timeline.is_some() {
-            self.drain(board)?;
-        } else if self.discard && now >= self.next_poll {
+        if self.capture.is_some() || (self.discard && now >= self.next_poll) {
             self.next_poll = now.saturating_add(MAX_CHUNK);
-            self.drain(board)?;
+            self.drain(board, timeline)?;
+        } else if let Some(t) = timeline {
+            t.note(now, board.sys_clk_hz());
         }
         Ok(())
     }
     pub fn drain<B: BoardSystem + BoardInput + ?Sized>(
         &mut self,
         board: &mut B,
+        timeline: Option<&mut Timeline>,
     ) -> Result<(), String> {
-        let now = board.current_tick().0;
-        if let Some(t) = &mut self.timeline {
-            t.note(now, board.sys_clk_hz());
-        }
-        if !self.discard && self.capture.is_none() {
-            return Ok(());
-        }
-        let Some(host) = board.ethernet() else {
-            return Ok(());
-        };
-        let frames = host.take_frames();
-        if let Some(c) = &mut self.capture {
-            let timeline = self.timeline.as_ref().unwrap();
-            for frame in frames {
-                c.writer
-                    .packet(timeline.ns_at(frame.end.0), &frame.data)
-                    .map_err(|e| e.to_string())?;
-                c.counts.firmware += 1;
+        // Capture drains no later than the first changed-clock boundary, so
+        // all frame ends still belong to the segment about to be retired.
+        if (self.discard || self.capture.is_some())
+            && let Some(host) = board.ethernet()
+        {
+            let frames = host.take_frames();
+            if let Some(c) = &mut self.capture {
+                for frame in frames {
+                    let ns = stamp(
+                        timeline.as_deref().unwrap(),
+                        self.origin.unwrap(),
+                        frame.end.0,
+                    );
+                    c.writer
+                        .packet(ns, &frame.data)
+                        .map_err(|e| e.to_string())?;
+                    c.counts.firmware += 1;
+                }
             }
+        }
+        if let Some(t) = timeline {
+            t.note(board.current_tick().0, board.sys_clk_hz());
         }
         Ok(())
     }
@@ -163,15 +170,16 @@ impl Ethernet<'_> {
         now: u64,
         action: &Action,
         result: &ApplyOutcome,
+        timeline: Option<&mut Timeline>,
     ) -> Result<(), String> {
-        if let Some(t) = &mut self.timeline {
+        if let Some(t) = timeline {
             t.note(now, board.sys_clk_hz());
             if let Some(c) = &mut self.capture
                 && let Action::Ethernet(EthernetInput::Frame(data)) = action
                 && result.warnings.is_empty()
             {
                 c.writer
-                    .packet(t.ns_at(now), data)
+                    .packet(stamp(t, self.origin.unwrap(), now), data)
                     .map_err(|e| e.to_string())?;
                 c.counts.host += 1;
             }
@@ -183,9 +191,13 @@ impl Ethernet<'_> {
         board: &mut B,
         now: u64,
         log: &mut AppliedLog,
+        mut timeline: Option<&mut Timeline>,
     ) -> Result<bool, String> {
         let mut delivered = false;
-        while self.next().is_some_and(|tick| tick <= now) {
+        while self
+            .next(timeline.as_deref())
+            .is_some_and(|tick| tick <= now)
+        {
             let index = self.total - self.packets.len();
             let (_, data) = self.packets.next().unwrap();
             let event = ResolvedEvent {
@@ -197,7 +209,7 @@ impl Ethernet<'_> {
             };
             let result = apply(board, &event, now).map_err(|e| e.to_string())?;
             if result.warnings.is_empty() {
-                self.input(board, now, &event.action, &result)?;
+                self.input(board, now, &event.action, &result, timeline.as_deref_mut())?;
                 log.record(&event, now, &result);
                 delivered = true;
             } else {
@@ -230,4 +242,8 @@ impl Ethernet<'_> {
             Ok(None)
         }
     }
+}
+
+fn stamp(timeline: &Timeline, origin: u128, tick: u64) -> u64 {
+    u64::try_from((timeline.time_at(tick) - origin) / 1_000_000_000).unwrap_or(u64::MAX)
 }
