@@ -1,10 +1,11 @@
 import { useState } from "react";
 import type { GpioSnapshot } from "../../worker/protocol";
 import { HeaderPin, LedStatus, NucleoButton } from "./BoardParts";
-import { connectors, NUCLEO144 as board } from "./nucleo144";
+import { connectors, MB1364, NUCLEO144 } from "./nucleo144";
 import type { BoardInputProps } from "./pinInput";
 
 interface Props {
+  id?: keyof typeof MB1364;
   ledMask?: number;
   gpio?: GpioSnapshot;
   input?: BoardInputProps;
@@ -31,7 +32,7 @@ function Connector({ name, x, y, show, gpio, input }: Props & {
         const row = y + Math.floor(i / 2) * 18;
         const col = i % 2;
         if (!show) return <circle key={pin} cx={x + col * 20} cy={row} r="5" fill="#121619" stroke="#ccae72" strokeWidth="2" />;
-        const disabled = index === board.buttonGpio ? "PC13 · Use B1 (user button)"
+        const disabled = index === NUCLEO144.buttonGpio ? "PC13 · Use B1 (user button)"
           : pad && index === undefined ? `${pad} · Only PA–PD can be driven` : undefined;
         const text = pad && pad !== label ? `${label}/${pad}` : label;
         const color = disabled ? "debug" : pad ? "gpio" : label.endsWith("GND") ? "gnd" : "sys";
@@ -47,7 +48,8 @@ function Connector({ name, x, y, show, gpio, input }: Props & {
   );
 }
 
-export function Nucleo144Board({ ledMask = 0, gpio, input }: Props) {
+export function Nucleo144Board({ id = "nucleo-h743zi2", ledMask = 0, gpio, input }: Props) {
+  const board = MB1364[id];
   const [morpho, setMorpho] = useState(false);
   const [zoom, setZoom] = useState(false);
   const [labels, setLabels] = useState(true);
@@ -55,7 +57,7 @@ export function Nucleo144Board({ ledMask = 0, gpio, input }: Props) {
   const { vcp } = board;
   const [background, foreground] = morpho ? [zioHeaders, morphoHeaders] : [morphoHeaders, zioHeaders];
   return (
-    <div className="pico-board-container" data-board-art="nucleo-h743zi2">
+    <div className="pico-board-container" data-board-art={id}>
       <div className={zoom ? "pico-board-svg-wrapper nucleo-zoom" : "pico-board-svg-wrapper"}>
         <div className="pico-board-svg">
           <svg viewBox="0 0 560 860" textAnchor="middle" fontFamily="monospace" fill="#283440" aria-label={board.boardName}>
@@ -70,7 +72,7 @@ export function Nucleo144Board({ ledMask = 0, gpio, input }: Props) {
             <text x="116" y="74" fill="white">V3E</text>
             {Array.from({ length: 6 }, (_, i) => <rect key={i} x={391 + i * 18} y="56" width="13" height="24" fill="#bda575" />)}
             <path d="M12 120H548" stroke="#708388" strokeDasharray="6 5" strokeWidth="3" />
-            <text x="280" y="151" fontSize="21" fontWeight="bold">NUCLEO-H743ZI2</text>
+            <text x="280" y="151" fontSize="21" fontWeight="bold">{id.toUpperCase()}</text>
             <text x="280" y="179" fontSize="14">MB1364 · Nucleo-144</text>
             <circle cx="231" cy="230" r="24" fill="#2776c6" stroke="#414b56" strokeWidth="7" />
             <circle cx="329" cy="230" r="24" fill="#262f36" stroke="#869497" strokeWidth="7" />

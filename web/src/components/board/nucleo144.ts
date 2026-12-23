@@ -87,3 +87,8 @@ export const NUCLEO144 = {
     { label: "LD3", pad: "PB14", color: "red", activeHigh: true },
   ],
 } as const;
+
+export const MB1364 = {
+  "nucleo-h743zi2": NUCLEO144,
+  "nucleo-h753zi": { ...NUCLEO144, boardName: "ST Nucleo-H753ZI", mcuName: "STM32H753ZI" },
+} as const;

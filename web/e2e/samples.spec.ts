@@ -83,6 +83,7 @@ for (const board of [
   "nucleo-l476rg",
   "nucleo-g071rb",
   "nucleo-h743zi2",
+  "nucleo-h753zi",
   "blue-pill",
 ]) {
   for (const sample of samples.filter((entry) =>

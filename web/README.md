@@ -13,8 +13,8 @@ is React + TypeScript built with Vite.
 ## Using the web UI
 
 Available boards include Raspberry Pi Pico and Pico 2, both Seeeduino XIAO variants,
-Arduino UNO, ST Nucleo-F411RE, Nucleo-F446RE, Nucleo-L476RG, Nucleo-G071RB, Nucleo-H743ZI2, and
-Blue Pill (STM32F103C8).
+Arduino UNO, ST Nucleo-F411RE, Nucleo-F446RE, Nucleo-L476RG, Nucleo-G071RB, Nucleo-H743ZI2,
+Nucleo-H753ZI, and Blue Pill (STM32F103C8).
 
 On Nucleo-L476RG (STM32L476RG, Cortex-M4F), try **L476 UART hello**
 for a UART0 banner or **L476 B1 interrupt** to print `B1` on each press.
@@ -59,13 +59,13 @@ buttons. Click one, or focus it and press Enter or Space, to drive it high,
 then low, then release it. An H or L badge shows the level the emulator has
 applied. Boards with a reset contract show a reset button on the drawing:
 **RUN (reset)** on the Pico boards and **RESET** on the XIAO, Arduino UNO,
-Blue Pill, and all five Nucleo boards. This resets the chip without reloading the
+Blue Pill, and all six Nucleo boards. This resets the chip without reloading the
 firmware, and the tick keeps counting. On the Nucleo-F411RE, Nucleo-F446RE,
 Nucleo-L476RG, and Nucleo-G071RB, hold **B1** to press the user button on PC13.
 UART0 uses the ST-LINK virtual COM port on PA2/PA3. On the G071RB,
 D0 and D1 connect to LPUART1 on PC5 and PC4.
 
-On **ST Nucleo-H743ZI2**, load an ELF with the vector table at
+On **ST Nucleo-H743ZI2** and **ST Nucleo-H753ZI**, load an ELF with the vector table at
 `0x08000000`.
 UART0 uses the ST-LINK VCP on USART3 (PD8 TX and PD9 RX). Switch between
 Zio and morpho labels on the drawing. Only PA–PD can be driven. Use **B1**

@@ -237,8 +237,7 @@ silicon yet (hardware-in-the-loop testing is planned).
   (DES, TDES and AES including GCM and CCM). The [board tests](board/nucleo-h743zi2/README.md)
   exercise blocking and DMA transfers. HASH finalization time is an estimate
   and the saved HASH context layout is emulator-specific. The secure access
-  mode, RSS and secure-only flash areas of the H753 are not modelled. The web
-  UI offers the H743ZI2 only.
+  mode, RSS and secure-only flash areas of the H753 are not modelled.
 
 - The CLI and web UI run Cortex-M7 ELF firmware on rev V silicon.
   The web UI uses a Nucleo-144 profile with Zio and morpho headers.

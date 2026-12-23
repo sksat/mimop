@@ -12,6 +12,7 @@ export type Board =
   | "nucleo-f446re"
   | "nucleo-g071rb"
   | "nucleo-h743zi2"
+  | "nucleo-h753zi"
   | "blue-pill";
 
 let initialized = false;

@@ -1,5 +1,5 @@
 import { NUCLEO64_PROFILES } from "./components/board/nucleo64";
-import { NUCLEO144 } from "./components/board/nucleo144";
+import { MB1364 } from "./components/board/nucleo144";
 import { BLUE_PILL } from "./components/board/bluePill";
 import type { Board } from "./wasm";
 
@@ -18,7 +18,8 @@ export const BOARDS: BoardInfo[] = [
   { id: "nucleo-l476rg", displayName: NUCLEO64_PROFILES["nucleo-l476rg"].boardName },
   { id: "nucleo-f446re", displayName: NUCLEO64_PROFILES["nucleo-f446re"].boardName },
   { id: "nucleo-g071rb", displayName: NUCLEO64_PROFILES["nucleo-g071rb"].boardName },
-  { id: "nucleo-h743zi2", displayName: NUCLEO144.boardName },
+  { id: "nucleo-h743zi2", displayName: MB1364["nucleo-h743zi2"].boardName },
+  { id: "nucleo-h753zi", displayName: MB1364["nucleo-h753zi"].boardName },
   { id: "blue-pill", displayName: BLUE_PILL.boardName },
 ];
 
@@ -46,7 +47,7 @@ export const MAX_UART_PORTS = 3;
  * asserted after the drawing's button is released.
  */
 export const BOARD_ART_BUTTONS: Partial<Record<Board, Readonly<Record<string, number>>>> = Object.fromEntries(
-  Object.entries({ ...NUCLEO64_PROFILES, "nucleo-h743zi2": NUCLEO144 }).map(([board, profile]) => [board, { B1: profile.buttonGpio }]),
+  Object.entries({ ...NUCLEO64_PROFILES, ...MB1364 }).map(([board, profile]) => [board, { B1: profile.buttonGpio }]),
 );
 
 /**
@@ -78,7 +79,8 @@ export const BOARD_UART_PORTS: Record<Board, readonly number[]> = {
   "nucleo-l476rg": [0],
   "nucleo-f446re": [0],
   "nucleo-g071rb": [0],
-  "nucleo-h743zi2": [NUCLEO144.vcp.uart],
+  "nucleo-h743zi2": [MB1364["nucleo-h743zi2"].vcp.uart],
+  "nucleo-h753zi": [MB1364["nucleo-h753zi"].vcp.uart],
   "blue-pill": [0, 1, 2],
 };
 
