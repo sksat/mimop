@@ -133,6 +133,7 @@ jobs:
             board/nucleo-h743zi2/tests/firmware-hal -> target
             board/nucleo-h743zi2/tests/firmware-hal-eth -> target
             board/nucleo-h743zi2/tests/firmware-embassy-eth -> target
+            board/nucleo-h743zi2/tests/firmware-embassy-crypto -> target
       # libstdc++-arm-none-eabi-newlib: pico-sdk's RP2350 CMake build compiles
       # pico_cxx_options/new_delete.cpp, which needs <cassert>; apt does not pull
       # it in with gcc-arm-none-eabi. clang-20/lld-20: riscv-arch-test needs
@@ -280,6 +281,7 @@ jobs:
             board/nucleo-h743zi2/tests/firmware-hal -> target
             board/nucleo-h743zi2/tests/firmware-hal-eth -> target
             board/nucleo-h743zi2/tests/firmware-embassy-eth -> target
+            board/nucleo-h743zi2/tests/firmware-embassy-crypto -> target
       # Firmware for the differential tests is built at test time; without
       # these toolchains the firmware-backed tests would silently skip.
       # libstdc++-arm-none-eabi-newlib: the RP2350 sdk_e2e firmware (see the rust job).
@@ -321,10 +323,10 @@ jobs:
         run: |
           cargo test --release --locked -p essiun-stm32g071 --test batch_equivalence
           cargo test --release --locked -p essiun-nucleo-g071rb --test board_e2e --test hal_examples --test embassy_examples --test freertos_e2e
-      - name: STM32H743 and Nucleo-H743ZI2 equivalence and E2E (release)
+      - name: STM32H743 and STM32H753 MB1364 equivalence and E2E (release)
         run: |
           cargo test --release --locked -p essiun-stm32h743 --test batch_equivalence --test state_restore
-          cargo test --release --locked -p essiun-nucleo-h743zi2 --test board_e2e --test hal_examples --test embassy_examples --test fp64_loop --test freertos_e2e --test eth_firmware
+          cargo test --release --locked -p essiun-nucleo-h743zi2 --test board_e2e --test hal_examples --test embassy_examples --test fp64_loop --test freertos_e2e --test eth_firmware --test crypto_firmware
 
       - name: STM32L476 and Nucleo-L476RG equivalence and E2E (release)
         run: |

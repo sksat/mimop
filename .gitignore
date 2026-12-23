@@ -16,6 +16,7 @@ board/nucleo-l476rg/tests/firmware-hal-bus/target/
 board/nucleo-l476rg/tests/firmware-embassy/target/
 board/nucleo-h743zi2/tests/firmware-hal/target/
 board/nucleo-h743zi2/tests/firmware-embassy-eth/target/
+board/nucleo-h743zi2/tests/firmware-embassy-crypto/target/
 board/nucleo-h743zi2/tests/firmware-hal-eth/target/
 board/blue-pill/tests/firmware-hal/target/
 board/blue-pill/tests/firmware-embassy/target/

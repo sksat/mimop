@@ -2135,6 +2135,13 @@ pub fn build_h743_hal_eth(manifest_dir: &str) -> Option<Vec<u8>> {
         &build_h743_bins(manifest_dir, "firmware-hal-eth")?.join("ethernet"),
     ))
 }
+pub fn build_h753_embassy_crypto(manifest_dir: &str) -> Option<Vec<u8>> {
+    Some(read_elf(
+        &build_h743_bins(manifest_dir, "firmware-embassy-crypto")?
+            .join("essiun-test-fw-h753-embassy-crypto"),
+    ))
+}
+
 pub fn build_h743_embassy_eth(manifest_dir: &str) -> Option<Vec<u8>> {
     Some(read_elf(
         &build_h743_bins(manifest_dir, "firmware-embassy-eth")?.join("udp_echo"),
