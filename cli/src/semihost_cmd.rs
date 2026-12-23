@@ -323,7 +323,7 @@ pub fn cmd_test_runner(args: &TestRunnerArgs) -> i32 {
 }
 
 fn validate_run(args: &RunArgs) -> Result<(), String> {
-    let mut bad = Vec::new();
+    let mut bad = args.ethernet.flags();
     if !args.device.is_empty() {
         bad.push("--device / fixture device");
     }

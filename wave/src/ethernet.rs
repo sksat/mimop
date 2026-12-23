@@ -217,13 +217,13 @@ impl Ethernet<'_> {
     pub fn finish(self, warnings: &mut Vec<String>) -> Result<Option<CaptureCounts>, String> {
         if self.dropped > 0 {
             warnings.push(format!(
-                "{} packets dropped: cable unplugged, first at tick {}",
+                "{} packet(s) dropped: cable unplugged, first at tick {}",
                 self.dropped, self.first_drop
             ));
         }
         if self.packets.len() > 0 {
             warnings.push(format!(
-                "{} of {} packets were not due before the end",
+                "{} of {} packet(s) not due before the end",
                 self.packets.len(),
                 self.total
             ));

@@ -1,6 +1,7 @@
 mod assert_cmd;
 mod check;
 mod errata_cmd;
+mod ethernet_cmd;
 mod faults_cmd;
 mod output;
 mod rtt_reader;

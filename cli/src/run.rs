@@ -259,6 +259,9 @@ pub struct RunArgs {
     #[arg(long, short)]
     pub verbose: bool,
 
+    #[command(flatten)]
+    pub ethernet: crate::ethernet_cmd::EthernetArgs,
+
     /// Set initial GPIO input pins (hex value)
     #[arg(long, value_parser = parse_hex_u32)]
     pub gpio_in: Option<u32>,
@@ -1134,7 +1137,7 @@ fn report_boot_rom(soc: &str, sha256: &str, identified: Option<&str>, verbose: b
 fn wave_schedule(args: &RunArgs, board: &dyn CliBoard) -> Result<InputSchedule, String> {
     let hz = board.sys_clk_hz();
     let mut sources = Vec::new();
-    let mut source_names = vec!["--gpio-in".to_string()];
+    let mut source_names = vec!["startup".to_string()];
     let mut startup = Vec::new();
     if let Some(bits) = args.gpio_in {
         // The option sets the whole input word, so zero bits are driven low
@@ -1160,6 +1163,7 @@ fn wave_schedule(args: &RunArgs, board: &dyn CliBoard) -> Result<InputSchedule, 
             });
         }
     }
+    startup.extend(args.ethernet.startup());
     sources.push(startup);
     for path in &args.input {
         source_names.push(path.display().to_string());
@@ -1535,6 +1539,7 @@ pub fn execute(args: &RunArgs) -> Result<Execution, String> {
         args.st_link_mco,
         restore_variant.as_ref().unwrap_or(&args.variant),
     )?;
+    args.ethernet.validate(sys.as_ref(), board_id(board))?;
     if let BootMode::RomFlash(_) = &boot_mode {
         sys.set_rp2040_boot_mode(boot_mode)?;
     }
@@ -1855,6 +1860,7 @@ pub fn execute(args: &RunArgs) -> Result<Execution, String> {
     let mut session = Session::new(SessionOptions {
         step_mode: args.steps.is_some() || trace || args.vcd.is_some() || collector.is_some(),
     });
+    args.ethernet.start(&mut session, sys.as_mut(), &schedule)?;
     session.set_schedule(schedule);
     for label in pressed_labels {
         session.record_preapplied(
@@ -1874,6 +1880,7 @@ pub fn execute(args: &RunArgs) -> Result<Execution, String> {
         for warning in &report.warnings {
             eprintln!("input: {warning}");
         }
+        crate::ethernet_cmd::report(args.verbose, report.capture);
         print_applied_faults(args, &report.applied);
         write_recorded_input(args, &report.applied)?;
         let circuit_devices = collect_circuit_devices(sys.as_ref(), circuit_graph.as_ref());
@@ -1989,6 +1996,7 @@ pub fn execute(args: &RunArgs) -> Result<Execution, String> {
     for warning in &report.warnings {
         eprintln!("input: {warning}");
     }
+    crate::ethernet_cmd::report(args.verbose, report.capture);
     print_applied_faults(args, &report.applied);
     write_recorded_input(args, &report.applied)?;
     if let Some(path) = &args.save_state {
@@ -2386,6 +2394,14 @@ mod startup_input_tests {
     struct TestArgs {
         #[command(flatten)]
         run: RunArgs,
+    }
+
+    #[test]
+    fn debugger_plugs_ethernet_at_startup() {
+        let args = TestArgs::parse_from(["test", "firmware.elf", "--ethernet"]).run;
+        let mut board = create_board(Board::NucleoH743zi2, None, &args.variant).unwrap();
+        apply_startup_inputs(&args, board.as_mut()).unwrap();
+        assert!(board.ethernet().unwrap().cable_plugged());
     }
 
     #[test]
