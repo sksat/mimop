@@ -217,7 +217,10 @@ impl Cryp {
             return Ok(());
         }
         let mode = self.mode();
-        if mode >= GCM {
+        if mode < GCM {
+            // Embassy also writes the context bank for unauthenticated ciphers.
+            self.restored = 0;
+        } else {
             let required = if mode == GCM { 0xffff } else { 0xff };
             if self.restored & required == required {
                 self.authenticated_mode = mode;

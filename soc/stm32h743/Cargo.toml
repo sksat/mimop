@@ -9,7 +9,7 @@ repository.workspace = true
 homepage.workspace = true
 readme.workspace = true
 documentation = "https://docs.rs/essiun-stm32h743"
-description = "STM32H743 SoC emulator (Cortex-M7) for the essiun microcontroller emulator"
+description = "STM32H743 and STM32H753 SoC emulator (Cortex-M7) for the essiun microcontroller emulator"
 keywords = ["stm32", "stm32h743", "emulator", "embedded"]
 categories = ["emulators", "embedded"]
 # Ship the library sources only. Tests stay in the repository: they read

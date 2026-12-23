@@ -209,3 +209,19 @@ fn h753_crypto_access_diagnostics_and_restore() {
         assert_eq!(strict.cpu_read32(address), Ok(reset));
     }
 }
+
+#[test]
+fn h753_crypto_holes_keep_their_block_names_in_both_policies() {
+    use essiun_core::board::MmioPolicy;
+    use essiun_stm32h743::{Part, system::Stm32h743System};
+    for (address, name) in [(0x4802_13fc, "CRYP"), (0x4802_17fc, "HASH")] {
+        for policy in [MmioPolicy::Strict, MmioPolicy::Lenient] {
+            let mut s = program_on(Stm32h743System::with_part(Part::H753, None), &[0x680a]);
+            s.set_mmio_policy(policy);
+            s.cpu_mut().r[1] = address;
+            assert!(!s.step_one());
+            assert!(s.halt_reason().unwrap().contains(name));
+            assert!(s.lenient_mmio_warnings().is_empty());
+        }
+    }
+}

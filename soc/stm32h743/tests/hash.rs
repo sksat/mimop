@@ -116,3 +116,66 @@ fn subword_bus_fault() {
         assert_ne!(s.snapshot().scs.cfsr & 512, 0);
     }
 }
+
+#[test]
+fn hubris_sha256() {
+    let mut b = Bus::with_part(Part::H753, None, false);
+    w(&mut b, R + 0xdc, 32);
+    assert_eq!(r(&mut b, H + 36) & 8, 0);
+    // drv/stm32h7-hash sets INIT twice around NBLW and uses DCIE only for finalize.
+    w(&mut b, H, 0x400a4);
+    w(&mut b, H + 8, 0);
+    w(&mut b, H, 0x400a4);
+    w(&mut b, H + 32, 0);
+    for base in [0u8, 64] {
+        assert_eq!(r(&mut b, H + 36) & 8, 0);
+        for i in (base..base + 64).step_by(4) {
+            w(&mut b, H + 4, u32::from_le_bytes([i, i + 1, i + 2, i + 3]));
+        }
+    }
+    w(&mut b, H + 32, 2);
+    assert_eq!(r(&mut b, H + 36) & 8, 0);
+    w(&mut b, H + 8, 256);
+    assert_eq!(r(&mut b, H + 36) & 8, 8);
+    assert!(!b.irq_line(80));
+    b.sync(Tick(500));
+    assert_eq!(r(&mut b, H + 36) & 8, 0);
+    assert!(b.irq_line(80));
+    assert_eq!(r(&mut b, H + 36) & 2, 2);
+    w(&mut b, H + 32, 0);
+    assert!(!b.irq_line(80));
+    let digest: Vec<_> = (0..8)
+        .flat_map(|i| r(&mut b, H + 0x310 + 4 * i).to_be_bytes())
+        .collect();
+    assert_eq!(
+        digest,
+        [
+            71, 31, 185, 67, 170, 35, 197, 17, 246, 247, 47, 141, 22, 82, 217, 200, 128, 207, 163,
+            146, 173, 128, 80, 49, 32, 84, 119, 3, 229, 106, 43, 229
+        ]
+    );
+}
+
+#[test]
+fn hash_dma_packs_byte_buffer() {
+    let mut s = program_on(System::with_part(Part::H753, None), &[0xe7fe]);
+    let d = 0x40020010;
+    for (a, v) in [
+        (R + 0xdc, 32),
+        (R + 0xd8, 3),
+        (H, 0x400a4),
+        (0x24000000, 0x63626100),
+        (0x40020800, 78),
+        (d + 4, 1),
+        (d + 8, H + 4),
+        (d + 12, 0x24000001),
+        (d + 20, 7),
+        (d, 0x31455),
+        (H + 8, 24),
+        (H, 0x400a8),
+    ] {
+        s.cpu_write32(a, v).unwrap();
+    }
+    s.run_until(Tick(100));
+    assert_eq!(s.cpu_read32(H + 12), Ok(0xba7816bf));
+}

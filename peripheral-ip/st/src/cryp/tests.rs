@@ -477,3 +477,17 @@ fn primitive_oracles() {
         }
     }
 }
+
+#[test]
+fn ctr_context_writes_do_not_suppress_next_gcm_init() {
+    let mut c = Cryp::default();
+    c.clock(0, 1);
+    c.put(CR, 6 << 3);
+    for o in (CONTEXT..=LAST).step_by(4) {
+        c.put(o, 0)
+    }
+    c.put(CR, EN | 6 << 3);
+    c.put(CR, 6 << 3);
+    c.put(CR, EN | MODE_HIGH);
+    assert!(c.busy());
+}

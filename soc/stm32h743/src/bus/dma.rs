@@ -201,8 +201,13 @@ impl Stm32h743Bus {
         self.dma_servicing = false;
     }
 
-    fn unaligned_cryp_dma(&mut self, src: u32, dst: u32, size: usize) -> Result<(), DmaPortError> {
-        // Embassy uses byte buffers with word-sized CRYP transfers. Memory
+    fn unaligned_crypto_dma(
+        &mut self,
+        src: u32,
+        dst: u32,
+        size: usize,
+    ) -> Result<(), DmaPortError> {
+        // Embassy uses byte buffers with word-sized CRYP and HASH transfers. Memory
         // reachability for all four bytes was checked before consuming DOUT.
         if size == 4 && src == CRYP_BASE + 12 && !dst.is_multiple_of(4) {
             let word = self
@@ -214,7 +219,7 @@ impl Stm32h743Bus {
             }
             return Ok(());
         }
-        if size == 4 && dst == CRYP_BASE + 8 && !src.is_multiple_of(4) {
+        if size == 4 && (dst == CRYP_BASE + 8 || dst == HASH_BASE + 4) && !src.is_multiple_of(4) {
             let mut bytes = [0; 4];
             for (i, b) in bytes.iter_mut().enumerate() {
                 *b = self
@@ -253,7 +258,7 @@ impl DmaPort for Stm32h743Bus {
     fn supports_packing(&self, c: usize, s: usize) -> bool {
         let stream = &self.dma[c].streams[s];
         self.security.is_some()
-            && matches!(self.mux.selected_request(8 * c + s), Some(76 | 77))
+            && matches!(self.mux.selected_request(8 * c + s), Some(76..=78))
             && stream.direction() < 2
             && stream.cr & bit::CR_MINC != 0
             && stream.peripheral_size() == Some(4)
@@ -328,7 +333,7 @@ impl DmaPort for Stm32h743Bus {
             return Err(DmaPortError);
         }
         if !(src | dst).is_multiple_of(size as u32) {
-            return self.unaligned_cryp_dma(src, dst, size);
+            return self.unaligned_crypto_dma(src, dst, size);
         }
         self.read(src, width)
             .and_then(|value| self.write(dst, width, value))

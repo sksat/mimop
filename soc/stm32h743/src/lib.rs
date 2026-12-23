@@ -1,4 +1,4 @@
-//! STM32H743ZI rev V. One instruction takes one sys_d1cpre_ck tick.
+//! STM32H743ZI and STM32H753ZI rev V. One instruction takes one sys_d1cpre_ck tick.
 //! Flash wait states, cache timing and dual issue do not affect virtual time.
 pub mod af;
 mod axi;
