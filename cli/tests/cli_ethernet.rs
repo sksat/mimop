@@ -346,7 +346,12 @@ mod interrupt {
         if !save_state {
             cmd.args(["--record-input", "log.toml"]);
         }
-        let mut child = cmd.args(extra).stderr(Stdio::piped()).spawn().unwrap();
+        let mut child = cmd
+            .args(extra)
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
         let start = Instant::now();
         let mut sent = false;
         while child.try_wait().unwrap().is_none() {
@@ -369,6 +374,9 @@ mod interrupt {
         let err = String::from_utf8(out.stderr).unwrap();
         assert_eq!(out.status.code(), Some(130), "{err}");
         assert!(err.contains("interrupted at tick"), "{err}");
+        if command == "run" && extra.is_empty() {
+            assert_eq!(out.stdout, b"hello\r\n0\r\n");
+        }
         assert!(!err.contains("PASSED") && !err.contains("FAILED:"), "{err}");
         pcap::parse(&fs::read(dir.join("out")).unwrap()).unwrap();
         if save_state {

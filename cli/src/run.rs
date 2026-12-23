@@ -1459,15 +1459,25 @@ impl WarningPrinter {
     }
 }
 
-pub fn execute(args: &RunArgs) -> Result<Execution, i32> {
-    let mut exit_code = 2;
-    execute_inner(args, &mut exit_code).map_err(|error| {
+/// A run without a result; its message is already on stderr.
+pub struct RunFailure {
+    pub exit_code: i32,
+    /// UART0 output of an interrupted run.
+    pub uart0_tx: Vec<u8>,
+}
+
+pub fn execute(args: &RunArgs) -> Result<Execution, RunFailure> {
+    let mut failure = RunFailure {
+        exit_code: 2,
+        uart0_tx: Vec::new(),
+    };
+    execute_inner(args, &mut failure).map_err(|error| {
         eprintln!("error: {error}");
-        exit_code
+        failure
     })
 }
 
-fn execute_inner(args: &RunArgs, exit_code: &mut i32) -> Result<Execution, String> {
+fn execute_inner(args: &RunArgs, failure: &mut RunFailure) -> Result<Execution, String> {
     validate_state_options(args)?;
     let state_bytes = if let Some(path) = &args.load_state {
         Some(
@@ -1887,7 +1897,7 @@ fn execute_inner(args: &RunArgs, exit_code: &mut i32) -> Result<Execution, Strin
         let outcome = crate::scenario_cmd::drive(args, sys.as_mut(), session, compiled);
         report_devices(sys.as_ref(), args.verbose);
         warnings.print(sys.as_ref());
-        let (report, outcome) = outcome?;
+        let (mut report, outcome) = outcome?;
         for warning in &report.warnings {
             eprintln!("input: {warning}");
         }
@@ -1897,7 +1907,10 @@ fn execute_inner(args: &RunArgs, exit_code: &mut i32) -> Result<Execution, Strin
         if outcome.failure.as_ref().is_some_and(|f| {
             f.kind == essiun_scenario::report::FailureKind::RunLimit && f.message == "interrupted"
         }) {
-            *exit_code = crate::interrupt::EXIT_CODE;
+            *failure = RunFailure {
+                exit_code: crate::interrupt::EXIT_CODE,
+                uart0_tx: std::mem::take(&mut report.uart_tx[0]),
+            };
             return Err(format!("interrupted at tick {}", sys.current_tick().0));
         }
         let circuit_devices = collect_circuit_devices(sys.as_ref(), circuit_graph.as_ref());
@@ -2019,7 +2032,7 @@ fn execute_inner(args: &RunArgs, exit_code: &mut i32) -> Result<Execution, Strin
     if sys.is_halted() {
         sys.flush_uart_on_halt();
     }
-    let report = session.finish(sys.as_mut())?;
+    let mut report = session.finish(sys.as_mut())?;
     if let Some(collector) = collector.as_mut() {
         write_observed_outputs(args, collector, sys.current_tick().0)?;
     }
@@ -2030,7 +2043,10 @@ fn execute_inner(args: &RunArgs, exit_code: &mut i32) -> Result<Execution, Strin
     print_applied_faults(args, &report.applied);
     write_recorded_input(args, &report.applied)?;
     if interrupted {
-        *exit_code = crate::interrupt::EXIT_CODE;
+        *failure = RunFailure {
+            exit_code: crate::interrupt::EXIT_CODE,
+            uart0_tx: std::mem::take(&mut report.uart_tx[0]),
+        };
         return Err(format!("interrupted at tick {}", sys.current_tick().0));
     }
     if let Some(path) = &args.save_state {
@@ -2331,10 +2347,7 @@ pub fn cmd_run(args: &RunArgs) -> i32 {
     }
     match execute(args) {
         Ok((board, result, scenario)) => {
-            if !result.uart0_tx.is_empty() {
-                let text = String::from_utf8_lossy(&result.uart0_tx);
-                print!("{}", text);
-            }
+            print!("{}", String::from_utf8_lossy(&result.uart0_tx));
 
             if args.verbose {
                 output::print_summary(&result);
@@ -2373,7 +2386,10 @@ pub fn cmd_run(args: &RunArgs) -> i32 {
                 0
             }
         }
-        Err(code) => code,
+        Err(failure) => {
+            print!("{}", String::from_utf8_lossy(&failure.uart0_tx));
+            failure.exit_code
+        }
     }
 }
 

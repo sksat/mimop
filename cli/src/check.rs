@@ -80,7 +80,7 @@ pub fn cmd_check(args: &CheckArgs) -> i32 {
     }
     let (board, result, scenario) = match run::execute(&args.run_args) {
         Ok(r) => r,
-        Err(code) => return code,
+        Err(failure) => return failure.exit_code,
     };
 
     let (mut failures, assertion_failures) =
