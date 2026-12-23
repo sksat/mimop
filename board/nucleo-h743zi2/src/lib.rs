@@ -21,7 +21,7 @@ use essiun_stm32h743::memory_map::{FLASH_BASE, FLASH_SIZE};
 use essiun_stm32h743::system::Stm32h743System;
 use essiun_stm32h743::usart::{UsartId, bit as usart_bit, reg as usart_reg};
 
-use essiun_core::ethernet::EthernetHost;
+use essiun_core::ethernet::{EthernetHost, LostFrames};
 use essiun_stm32h743::bus::eth::Rmii;
 pub use essiun_stm32h743::bus::eth::{EthernetFrame, PushError};
 
@@ -511,6 +511,9 @@ impl<M: Model> EthernetHost for Mb1364<M> {
     }
     fn push_frame(&mut self, data: Vec<u8>) -> Result<(), PushError> {
         self.push_ethernet_frame(data)
+    }
+    fn take_lost_frames(&mut self) -> Option<LostFrames> {
+        self.system.bus_mut().take_lost_frames()
     }
     fn take_frames(&mut self) -> Vec<EthernetFrame> {
         self.take_ethernet_frames()

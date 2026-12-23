@@ -1,5 +1,6 @@
 use super::*;
 use crate::gpio::Pad;
+use essiun_core::ethernet::LostFrames;
 pub use essiun_peripheral_ip::ethernet::{EthernetFrame, PushError};
 use essiun_peripheral_ip::ethernet::{EthernetPort, Lan8742a};
 use essiun_st_ip::eth::{Eth, MacClocks, Memory, reg::*};
@@ -59,8 +60,11 @@ impl Ethernet {
     /// The wire loses what is on it. A frame pushed later needs another call.
     pub(super) fn stop(&mut self, now: Tick) {
         self.phy.ref_clock(now);
-        self.mac.disconnect_wire();
-        while self.port.take_rx().is_some() {}
+        self.disconnect(now);
+    }
+    fn disconnect(&mut self, now: Tick) {
+        self.mac.disconnect_wire(now, &mut self.port);
+        self.port.discard_rx(now);
     }
     pub(super) fn skip_stopped(&mut self, now: Tick, delta: u64) {
         // Only for an enabled MAC: a gated one accounts for the whole interval on
@@ -177,11 +181,11 @@ impl Stm32h743Bus {
             return;
         }
         self.sync(self.now);
+        if !on {
+            self.eth.disconnect(self.now);
+        }
         self.eth.port.set_plugged(on);
         self.eth.phy.set_plugged(on, self.now);
-        if !on {
-            self.eth.mac.disconnect_wire();
-        }
         self.refresh_eth();
     }
     pub fn push_ethernet_frame(&mut self, data: Vec<u8>) -> Result<(), PushError> {
@@ -193,6 +197,9 @@ impl Stm32h743Bus {
             self.sync_eth();
         }
         Ok(())
+    }
+    pub fn take_lost_frames(&mut self) -> Option<LostFrames> {
+        self.eth.port.take_lost_frames()
     }
     pub fn take_ethernet_frames(&mut self) -> Vec<EthernetFrame> {
         self.eth.port.take_transcript()
@@ -253,6 +260,7 @@ impl Stm32h743Bus {
         self.eth_line_dirty = true;
         self.lines_dirty = true;
         if reset {
+            e.mac.disconnect_wire(now, &mut e.port);
             e.mac.reset();
         }
         if reset || clocks & 1 == 0 {

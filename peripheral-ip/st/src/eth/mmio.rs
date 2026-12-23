@@ -113,6 +113,7 @@ impl Eth {
         reg::check(off, v)?;
         match off {
             DMAMR if v & 1 != 0 => {
+                self.disconnect_wire(now, port);
                 self.reset();
                 self.r[DMAMR] = 1;
                 // Four HCLKs approximate reset propagation once all active clocks are present.

@@ -64,7 +64,11 @@ impl EthernetArgs {
         schedule: &InputSchedule,
     ) -> Result<(), String> {
         if let (Some(path), Some(at)) = (&self.pcap_in, self.pcap_in_at) {
-            if !board.ethernet().is_some_and(|h| h.cable_plugged())
+            let bytes = fs::read(path).map_err(|e| format!("{}: {e}", path.display()))?;
+            let packets = pcap::parse(&bytes).map_err(|e| format!("{}: {e}", path.display()))?;
+            if packets.is_empty() {
+                eprintln!("warning: {}: no packets to send", path.display());
+            } else if !board.ethernet().is_some_and(|h| h.cable_plugged())
                 && !schedule
                     .pending()
                     .any(|e| matches!(e.action, Action::Ethernet(EthernetInput::Cable(true))))
@@ -74,9 +78,8 @@ impl EthernetArgs {
                         .into(),
                 );
             }
-            let bytes = fs::read(path).map_err(|e| format!("{}: {e}", path.display()))?;
-            pcap::parse(&bytes)
-                .and_then(|packets| session.start_packets(board, packets, at))
+            session
+                .start_packets(board, packets, at)
                 .map_err(|e| format!("{}: {e}", path.display()))?;
         }
         session.discard_uncaptured_frames();

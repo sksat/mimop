@@ -9,7 +9,7 @@ use crate::replay::{AppliedLog, ApplyOutcome, ResolvedEvent, apply};
 use crate::session::{PACKET_SOURCE, Session};
 use crate::time::Timeline;
 use essiun_core::board::{BoardControl, BoardSystem};
-use essiun_core::board_io::{BoardInput, BoardSignals};
+use essiun_core::board_io::{BoardInput, BoardSignals, InputError};
 use essiun_core::time::Tick;
 use std::io::Write;
 
@@ -30,6 +30,7 @@ pub(crate) struct Ethernet<'a> {
     origin: Option<u128>,
     capture: Option<Capture<'a>>,
     discard: bool,
+    pushed: bool,
     packets: std::vec::IntoIter<(u128, Vec<u8>)>,
     total: usize,
     dropped: usize,
@@ -164,6 +165,24 @@ impl Ethernet<'_> {
         }
         Ok(())
     }
+    pub fn apply<B: BoardControl + BoardInput + BoardSignals + ?Sized>(
+        &mut self,
+        board: &mut B,
+        event: &ResolvedEvent,
+        now: u64,
+    ) -> Result<ApplyOutcome, InputError> {
+        if !self.pushed
+            && matches!(event.action, Action::Ethernet(EthernetInput::Frame(_)))
+            && let Some(host) = board.ethernet()
+            && host.cable_plugged()
+        {
+            // The first push can lose a frame synchronously on a gated MAC.
+            host.take_lost_frames();
+            self.pushed = true;
+        }
+        apply(board, event, now)
+    }
+
     pub fn input<B: BoardSystem + ?Sized>(
         &mut self,
         board: &B,
@@ -207,7 +226,7 @@ impl Ethernet<'_> {
                 index,
                 action: Action::Ethernet(EthernetInput::Frame(data)),
             };
-            let result = apply(board, &event, now).map_err(|e| e.to_string())?;
+            let result = self.apply(board, &event, now).map_err(|e| e.to_string())?;
             if result.warnings.is_empty() {
                 self.input(board, now, &event.action, &result, timeline.as_deref_mut())?;
                 log.record(&event, now, &result);
@@ -221,7 +240,16 @@ impl Ethernet<'_> {
         }
         Ok(delivered)
     }
-    pub fn finish(self, warnings: &mut Vec<String>) -> Result<Option<CaptureCounts>, String> {
+    pub fn finish(
+        self,
+        board: &mut (impl BoardInput + ?Sized),
+        warnings: &mut Vec<String>,
+    ) -> Result<Option<CaptureCounts>, String> {
+        if self.pushed
+            && let Some(lost) = board.ethernet().and_then(|host| host.take_lost_frames())
+        {
+            warnings.push(format!("{} Ethernet frame(s) sent by the host did not reach the firmware: link not up or MAC stopped, first lost at tick {}", lost.count, lost.first.0));
+        }
         if self.dropped > 0 {
             warnings.push(format!(
                 "{} packet(s) dropped: cable unplugged, first at tick {}",

@@ -107,6 +107,10 @@ fn startup_and_unplug() {
         err.contains("1 packet(s) dropped: cable unplugged"),
         "{err}"
     );
+    assert!(
+        err.contains("1 Ethernet frame(s) sent by the host did not reach the firmware"),
+        "{err}"
+    );
     let fast = read();
     assert_eq!(
         pcap::parse(&fast).unwrap(),
@@ -117,6 +121,13 @@ fn startup_and_unplug() {
     );
     cli(&dir, &format!("{args} --vcd out.vcd"), 0);
     assert_eq!(fast, read());
+    fs::write(dir.join("empty"), &fast[..24]).unwrap();
+    let err = cli(
+        &dir,
+        &format!("{run} --pcap-in empty --pcap-in-at 0ms --timeout 100"),
+        0,
+    );
+    assert!(err.contains("warning: empty: no packets to send"), "{err}");
     #[cfg(feature = "scenario")]
     {
         fs::write(

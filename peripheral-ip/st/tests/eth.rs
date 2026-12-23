@@ -301,6 +301,7 @@ fn fifo_overflow_irq_and_read_lanes() {
         a.push(vec![0; 60]);
     }
     a.step(FRAME * 33);
+    assert_eq!(a.port.take_lost_frames(), None);
     assert_eq!(a.r(MTLRXQDR) >> 16, 32);
     assert_eq!(a.r(MTLISR), 1);
     assert_eq!(a.r(DMAISR), 1 << 16);
@@ -403,6 +404,7 @@ fn filter_status_and_stripping() {
         frame[..6].fill(da);
         frame[13] = 12;
         a.incoming(frame);
+        assert_eq!(a.port.take_lost_frames(), None);
         assert_eq!(a.word(RX + 12) >> 31 == 0, accept, "{flags:x} {da}");
         if accept {
             assert_eq!(a.word(RX + 8), status);
@@ -667,6 +669,17 @@ fn tx_own_requires_poll_and_reload_only_when_stopped() {
 }
 
 #[test]
+fn software_reset_loses_only_the_in_flight_frame() {
+    let mut a = Rig::new();
+    a.push(vec![0; 60]);
+    a.push(vec![0; 60]);
+    a.w(DMAMR, 1);
+    let lost = a.port.take_lost_frames().unwrap();
+    assert_eq!((lost.count, lost.first), (1, a.t));
+    assert!(a.port.take_rx().is_some());
+}
+
+#[test]
 fn rx_deadline_loss_and_restart() {
     let mut a = Rig::new();
     a.w(MACCR, MAC);
@@ -684,6 +697,7 @@ fn rx_deadline_loss_and_restart() {
     a.w(DMACRXCR, 256);
     assert_ne!(a.r(DMACSR) & 256, 0);
     a.w(DMACRXCR, 257);
+    let first = Tick(a.t.0 + FRAME);
     a.clocks(HZ, 1, false);
     a.incoming(vec![0; 60]);
     a.clocks(HZ, 1, true);
@@ -692,6 +706,9 @@ fn rx_deadline_loss_and_restart() {
     a.w(MACCR, MAC);
     a.phy.set_plugged(false, a.t);
     a.incoming(vec![0; 60]);
+    let lost = a.port.take_lost_frames().unwrap();
+    assert_eq!((lost.count, lost.first), (3, first));
+    assert_eq!(a.port.take_lost_frames(), None);
     assert_eq!(a.word(RX + 28) >> 31, 1);
     assert_eq!(a.r(RX_UNICAST_PACKETS_GOOD), 1);
     a.w(MMC_CONTROL, 1);

@@ -92,8 +92,8 @@ impl Eth {
         *self = Self::new(self.hz, self.div, self.clocks);
     }
 
-    pub fn disconnect_wire(&mut self) {
-        self.rx = None;
+    pub fn disconnect_wire(&mut self, now: Tick, port: &mut EthernetPort) {
+        port.record_lost(now, usize::from(self.rx.take().is_some()));
         self.tx.connected = false;
     }
 
@@ -320,9 +320,12 @@ impl Eth {
                     && !phy.loopback(t)
                     && phy.speed_mbps(t) == self.speed()
                     && phy.full_duplex(t) == (self.r[MACCR] & 0x2000 != 0)
+                    && self.r[MACCR] & 1 != 0
                 {
                     let fcs = checksum::crc(&data);
                     self.receive(t, data, fcs, m);
+                } else {
+                    port.record_lost(t, 1);
                 }
                 self.host(t, m, port, phy);
             }

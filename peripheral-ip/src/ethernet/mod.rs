@@ -2,8 +2,11 @@
 
 use std::collections::VecDeque;
 
-use essiun_core::ethernet::FRAME_LENGTH;
 pub use essiun_core::ethernet::{EthernetFrame, PushError};
+use essiun_core::{
+    ethernet::{FRAME_LENGTH, LostFrames},
+    time::Tick,
+};
 use serde::{Deserialize, Serialize};
 
 mod lan8742a;
@@ -14,6 +17,9 @@ pub struct EthernetPort {
     plugged: bool,
     rx: VecDeque<Vec<u8>>,
     transcript: Vec<EthernetFrame>,
+    // Host reports are outside machine state and must not change saved bytes or schema.
+    #[serde(skip)]
+    lost: Option<LostFrames>,
 }
 
 impl EthernetPort {
@@ -45,6 +51,26 @@ impl EthernetPort {
         let mut frame = self.rx.pop_front()?;
         frame.resize(frame.len().max(60), 0);
         Some(frame)
+    }
+
+    pub fn record_lost(&mut self, now: Tick, n: usize) {
+        if n != 0 {
+            self.lost
+                .get_or_insert(LostFrames {
+                    count: 0,
+                    first: now,
+                })
+                .count += n;
+        }
+    }
+
+    pub fn take_lost_frames(&mut self) -> Option<LostFrames> {
+        self.lost.take()
+    }
+
+    pub fn discard_rx(&mut self, now: Tick) {
+        self.record_lost(now, self.rx.len());
+        self.rx.clear();
     }
 
     pub fn record_tx(&mut self, frame: EthernetFrame) {

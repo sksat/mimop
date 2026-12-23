@@ -228,6 +228,8 @@ fn stop_discards_wire_and_freezes_mdio() {
     s.run_until(Tick(LINK));
     assert_eq!(s.snapshot().power, PowerState::Stop);
     s.bus_mut().push_ethernet_frame(vec![6; 60]).unwrap();
+    let lost = s.bus_mut().take_lost_frames().unwrap();
+    assert_eq!((lost.count, lost.first), (1, Tick(LINK)));
     s.run_until(Tick(LINK + 500));
     assert_eq!(s.snapshot().eth.macmdioar & 1, 1);
     s.bus_mut().gpio_mut(A).set_external(0, Some(true));
@@ -236,6 +238,7 @@ fn stop_discards_wire_and_freezes_mdio() {
     assert_eq!(s.peek(RAM + 512, 4), Some(0));
     s.bus_mut().push_ethernet_frame(vec![7; 60]).unwrap();
     s.run_until(Tick(LINK + 8500));
+    assert_eq!(s.bus_mut().take_lost_frames(), None);
     assert_eq!(s.peek(RAM + 512, 4), Some(0x07070707));
 }
 

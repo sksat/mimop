@@ -30,12 +30,20 @@ impl fmt::Display for PushError {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct LostFrames {
+    pub count: usize,
+    pub first: Tick,
+}
+
 /// The far end of the board's Ethernet cable.
 pub trait EthernetHost {
     fn cable_plugged(&self) -> bool;
     fn set_cable(&mut self, plugged: bool);
     /// Queue a frame for the wire. It is lost if the link is not up yet.
     fn push_frame(&mut self, data: Vec<u8>) -> Result<(), PushError>;
+    /// Host frames that never reached a listening MAC since the last call.
+    fn take_lost_frames(&mut self) -> Option<LostFrames>;
     /// Frames the firmware finished sending since the last call, in wire order.
     fn take_frames(&mut self) -> Vec<EthernetFrame>;
 }

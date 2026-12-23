@@ -1,5 +1,45 @@
+use essiun_core::ethernet::{EthernetHost, LostFrames};
 use essiun_core::{board::BoardSystem, state::SaveState, time::Tick};
 use essiun_nucleo_h743zi2::NucleoH743zi2System as Board;
+
+#[test]
+fn host_losses() {
+    let mut b = Board::new();
+    b.plug_ethernet();
+    b.push_frame(vec![0; 60]).unwrap();
+    let bytes = b.save_state().unwrap();
+    assert_eq!(
+        b.take_lost_frames(),
+        Some(LostFrames {
+            count: 1,
+            first: Tick(0)
+        })
+    );
+    assert_eq!(bytes, b.save_state().unwrap());
+
+    b.soc_mut().cpu_write32(0x580244d8, 7 << 15).unwrap();
+    b.push_frame(vec![0; 60]).unwrap();
+    assert_eq!(b.take_lost_frames(), None);
+    b.soc_mut().bus_mut().sync(Tick(10_000));
+    let lost = b.take_lost_frames().unwrap();
+    assert_eq!(lost.count, 1);
+    assert!(lost.first.0 > 0 && lost.first.0 <= 10_000);
+
+    // RCC_AHB1RSTR, RCC_AHB1ENR, then the cable.
+    for loss in [Some((0x58024480, 1 << 15)), Some((0x580244d8, 0)), None] {
+        b.soc_mut().cpu_write32(0x58024480, 0).unwrap();
+        b.soc_mut().cpu_write32(0x580244d8, 7 << 15).unwrap();
+        for _ in 0..3 {
+            b.push_frame(vec![0; 60]).unwrap();
+        }
+        match loss {
+            Some((reg, value)) => b.soc_mut().cpu_write32(reg, value).unwrap(),
+            None => b.unplug_ethernet(),
+        }
+        assert_eq!(b.take_lost_frames().unwrap().count, 3);
+        assert_eq!(b.take_lost_frames(), None);
+    }
+}
 
 #[test]
 fn strap_and_cable() {

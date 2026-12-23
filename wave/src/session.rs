@@ -12,7 +12,7 @@
 pub use crate::ethernet::CaptureCounts;
 use crate::input::Action;
 use crate::record::{PinSample, Recorder};
-use crate::replay::{AppliedLog, InputSchedule, apply};
+use crate::replay::{AppliedLog, InputSchedule};
 use crate::signal::SignalKind;
 use crate::time::Timeline;
 use crate::vcd::writer::VcdWriter;
@@ -150,7 +150,10 @@ impl<'a> Session<'a> {
             index,
             action,
         };
-        let result = apply(board, &event, now).map_err(|e| e.to_string())?;
+        let result = self
+            .ethernet
+            .apply(board, &event, now)
+            .map_err(|e| e.to_string())?;
         if let Action::Uart { port, .. } = event.action
             && let Some(recorder) = self.recorder.as_mut()
         {
@@ -273,7 +276,7 @@ impl<'a> Session<'a> {
         let due = schedule.pop_due(now, self.timeline.as_ref().filter(|_| self.timed_schedule));
         let applied = !due.is_empty();
         for event in due {
-            let result = apply(board, &event, now).map_err(|e| {
+            let result = self.ethernet.apply(board, &event, now).map_err(|e| {
                 format!(
                     "{} at tick {}: {e}",
                     crate::replay::source_label(event.source, event.index),
@@ -471,7 +474,7 @@ impl<'a> Session<'a> {
             ));
         }
         self.warnings.extend(self.applied.warnings.iter().cloned());
-        let capture = self.ethernet.finish(&mut self.warnings)?;
+        let capture = self.ethernet.finish(board, &mut self.warnings)?;
         Ok(SessionReport {
             capture,
             applied: self.applied,
@@ -496,7 +499,7 @@ mod tests {
     use essiun_core::time::Tick;
     use std::cell::Cell;
 
-    use essiun_core::ethernet::{EthernetFrame, EthernetHost, PushError};
+    use essiun_core::ethernet::{EthernetFrame, EthernetHost, LostFrames, PushError};
     impl EthernetHost for Fake {
         fn cable_plugged(&self) -> bool {
             self.plugged
@@ -508,8 +511,19 @@ mod tests {
             if !self.plugged {
                 return Err(PushError::Unplugged);
             }
+            if self.losing {
+                self.lost
+                    .get_or_insert(LostFrames {
+                        count: 0,
+                        first: Tick(self.tick),
+                    })
+                    .count += 1;
+            }
             self.pushed.push((self.tick, data[0]));
             Ok(())
+        }
+        fn take_lost_frames(&mut self) -> Option<LostFrames> {
+            self.lost.take()
         }
         fn take_frames(&mut self) -> Vec<EthernetFrame> {
             std::mem::take(&mut self.frames)
@@ -528,6 +542,36 @@ mod tests {
             data: vec![id; 14],
         }
     }
+    #[test]
+    fn session_host_losses() {
+        for losing in [false, true] {
+            let mut b = board(100);
+            b.plugged = true;
+            b.losing = losing;
+            b.lost = Some(LostFrames {
+                count: 5,
+                first: Tick(0),
+            });
+            b.tick = 7;
+            let mut s = Session::new(Default::default());
+            s.push_scenario_input(&mut b, Action::Ethernet(EthernetInput::Frame(vec![1; 60])))
+                .unwrap();
+            s.start_packets(&b, vec![packet(0, 2)], 0).unwrap();
+            let report = s.finish(&mut b).unwrap();
+            assert_eq!(report.applied.events.len(), 2);
+            if losing {
+                assert_eq!(
+                    report.warnings,
+                    [
+                        "2 Ethernet frame(s) sent by the host did not reach the firmware: link not up or MAC stopped, first lost at tick 7"
+                    ]
+                );
+            } else {
+                assert!(report.warnings.is_empty());
+            }
+        }
+    }
+
     #[test]
     fn packet_clock_changes_and_replay() {
         let mut events = vec![InputEvent {
@@ -781,6 +825,8 @@ mod tests {
         variable: bool,
         plugged: bool,
         frames: Vec<EthernetFrame>,
+        lost: Option<LostFrames>,
+        losing: bool,
         pushed: Vec<(u64, u8)>,
         hz: u64,
         tick: u64,
@@ -922,6 +968,8 @@ mod tests {
             variable: false,
             plugged: false,
             frames: vec![],
+            lost: None,
+            losing: false,
             pushed: vec![],
             hz: 1_000_000,
             tick: 0,
