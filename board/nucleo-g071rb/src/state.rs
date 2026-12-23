@@ -7,7 +7,7 @@ use essiun_peripheral_ip::bus_wiring::PinWiring;
 use essiun_stm32g071::{state::Stm32g071State, system::Stm32g071System};
 
 const BOARD_ID: &str = "nucleo-g071rb";
-const SCHEMA_VERSION: u32 = 5;
+const SCHEMA_VERSION: u32 = 6;
 
 #[derive(serde::Serialize, serde::Deserialize)]
 struct NucleoG071rbState {

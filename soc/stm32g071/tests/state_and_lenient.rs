@@ -25,7 +25,6 @@ fn state_round_trip_at_reset() {
             &b.bus_state[i..i + 80]
         );
     }
-    assert_eq!(a.mpu, b.mpu);
     assert_eq!(a.tick, b.tick);
 }
 
@@ -89,7 +88,6 @@ fn continuation_and_cached_flash_fault() {
         assert_eq!(a.tick, b.tick, "tick split {split}");
         assert_eq!(a.scs, b.scs, "scs split {split}");
         assert_eq!(a.bus_state, b.bus_state, "bus split {split}");
-        assert_eq!(a.mpu, b.mpu, "mpu split {split}");
     }
     let mut system = loop_machine();
     system.run_until(Tick(10));

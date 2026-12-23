@@ -104,13 +104,14 @@ fn usart2_txe_reaches_nvic_irq28() {
 }
 
 #[test]
-fn mpu_has_eight_regions_and_enable_halts() {
+fn mpu_has_eight_regions_and_enable_succeeds() {
     let mut s = boot(&[0x08, 0x60]);
     assert_eq!(s.peek(0xe000_ed90, 4), Some(0x800));
     s.cpu_mut().r[0] = 1;
     s.cpu_mut().r[1] = 0xe000_ed94;
     s.step_one();
-    assert_eq!(s.halt_reason(), Some("unsupported STM32G071 MPU ENABLE"));
+    assert!(!s.is_halted());
+    assert_eq!(s.peek(0xe000_ed94, 4), Some(1));
 }
 
 #[test]

@@ -411,3 +411,62 @@ proptest! {
         prop_assert_eq!(steps.snapshot(), batches.snapshot());
     }
 }
+
+fn protected_machine() -> Stm32g071System {
+    let mut s = Stm32g071System::new(None);
+    let flash = 0x0800_0000;
+    for (n, offset) in [(3, 0x80), (11, 0x90), (15, 0xa0)] {
+        s.bus_mut()
+            .load_flash(n * 4, &(flash + offset + 1u32).to_le_bytes());
+    }
+    let mut code = |offset, ops: &[u16]| {
+        s.bus_mut().load_flash(
+            offset,
+            &ops.iter()
+                .flat_map(|op| op.to_le_bytes())
+                .collect::<Vec<_>>(),
+        )
+    };
+    // The first PPB store and MSR must each end their batch.
+    code(
+        0x40,
+        &[
+            0x601a, 0xf380, 0x8814, 0x6008, 0x680a, 0xb404, 0xbc04, 0xdf00, 0x6822, 0xe7f8,
+        ],
+    );
+    // R5-R7 count HardFault, SVC and SysTick. HardFault must skip the denied load.
+    code(0x80, &[0x9806, 0x3002, 0x9006, 0x3501, 0x4770]);
+    code(0x90, &[0x3601, 0x4770]);
+    code(0xa0, &[0x3701, 0x4770]);
+    s.cpu_mut().pc = flash + 0x40;
+    s.cpu_mut().sp_main = 0x2000_0100;
+    s.cpu_mut().r[..5].copy_from_slice(&[1, 0x2000_0000, 5, 0xe000_ed94, 0x2000_0200]);
+    for base in [flash | 16, 0x2000_0011] {
+        s.cpu_write32(0xe000_ed9c, base).unwrap();
+        s.cpu_write32(0xe000_eda0, 0x0300_000f).unwrap();
+    }
+    s.cpu_write32(0xe000_e014, 37).unwrap();
+    s.cpu_write32(0xe000_e010, 7).unwrap();
+    s
+}
+
+proptest! {
+    #![proptest_config(ProptestConfig::with_cases(32))]
+    #[test]
+    fn protected_batches_match_steps(chunks in prop::collection::vec(4u64..80, 16..32)) {
+        use essiun_core::state::SaveState;
+        let mut steps = protected_machine();
+        let mut batches = protected_machine();
+        for chunk in chunks {
+            for _ in 0..chunk {
+                prop_assert!(steps.step_one(), "{:?}", steps.halt_reason());
+            }
+            batches.run_until(steps.current_tick());
+            prop_assert!(steps.snapshot() == batches.snapshot(), "tick {:?}", steps.current_tick());
+        }
+        prop_assert!(steps.save_state().unwrap() == batches.save_state().unwrap());
+        prop_assert_eq!(batches.cpu().control & 1, 1);
+        prop_assert!(batches.cpu().r[5..8].iter().all(|&n| n > 0));
+        prop_assert!(batches.batched_ticks() * 10 > batches.current_tick().0 * 9);
+    }
+}

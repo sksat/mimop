@@ -30,6 +30,7 @@ pub struct DecodeCacheEntry {
 /// offset. They cannot set bus/effect flags, request an event, or load an
 /// EXC_RETURN value into PC. All memory, system, and indirect-PC operations
 /// stay on the full path. Keep this match exhaustive when adding instructions.
+/// Instructions that can change privilege or the MPU must stay on the full path.
 ///
 /// `pc` is the instruction's address (the cache tag): PC-relative branches
 /// into the EXC_RETURN range stay on the full path, where the next fetch

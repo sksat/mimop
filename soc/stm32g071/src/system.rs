@@ -16,17 +16,13 @@ use essiun_core::{
 use essiun_cortex_m::v6m::{
     self, CortexM0Plus, CpuState,
     decode_cache::DecodeCache,
+    exception::{self, ExceptionError, ReturnOutcome},
+    execute::CpuError,
     fault::{self, FaultOutcome, SvcOutcome},
+    pmsav6::Pmsa,
+    protection::{ProtectedBus, ProtectedPort, execute_checked, ppb_fallback},
     scs::{Exception, Scs},
 };
-
-#[derive(Debug, Default, Clone, serde::Serialize, serde::Deserialize)]
-pub(crate) struct Mpu {
-    ctrl: u32,
-    rnr: u32,
-    rbar: [u32; 8],
-    rasr: [u32; 8],
-}
 
 impl essiun_core::state::SaveState for Stm32g071System {
     fn save_state_with(
@@ -110,7 +106,14 @@ mod state_validation_tests {
     fn invalid_mpu_region_is_rejected_without_mutation() {
         let source = Stm32g071System::new(None);
         let mut state = source.to_state().unwrap();
-        state.mpu.rnr = 8;
+        state.scs.write_mpu(0xe000_ed94, 5).unwrap();
+        state.scs.write_mpu(0xe000_ed98, 7).unwrap();
+        // Bypass register-write validation to simulate a corrupt saved RNR.
+        let mut bank = postcard::to_allocvec(&state.scs).unwrap();
+        let offset = bank.len() - postcard::to_allocvec(state.scs.mpu()).unwrap().len();
+        assert_eq!(&bank[offset..offset + 2], &[5, 7]);
+        bank[offset + 1] = 8;
+        state.scs = postcard::from_bytes(&bank).unwrap();
         let bytes = encode_state(
             StateMeta {
                 id: "essiun-stm32g071",
@@ -158,54 +161,15 @@ mod state_validation_tests {
         assert_eq!(target.save_state().unwrap(), before);
     }
 }
-impl Mpu {
-    fn read(&self, a: u32) -> Option<u32> {
-        Some(match a {
-            0xe000_ed90 => 0x800,
-            0xe000_ed94 => self.ctrl,
-            0xe000_ed98 => self.rnr,
-            0xe000_ed9c => self.rbar[self.rnr as usize] | self.rnr,
-            0xe000_eda0 => self.rasr[self.rnr as usize],
-            _ => return None,
-        })
-    }
-    fn write(&mut self, a: u32, v: u32) -> Result<bool, &'static str> {
-        match a {
-            0xe000_ed90 => {}
-            0xe000_ed94 => {
-                self.ctrl = v & 7;
-                if self.ctrl & 1 != 0 {
-                    return Err("MPU ENABLE");
-                }
-            }
-            0xe000_ed98 => self.rnr = v & 7,
-            0xe000_ed9c => {
-                // DDI 0419 B3.5.6: VALID redirects the write; address granularity is 256 B.
-                if v & (1 << 4) != 0 {
-                    if v & 0xf >= 8 {
-                        return Err("MPU RBAR region outside DREGION");
-                    }
-                    self.rnr = v & 7;
-                }
-                self.rbar[self.rnr as usize] = v & !0xff;
-            }
-            0xe000_eda0 => self.rasr[self.rnr as usize] = v,
-            _ => return Ok(false),
-        };
-        Ok(true)
-    }
-}
-
 struct CpuBus<'a> {
     bus: &'a mut Stm32g071Bus,
     lenient_mmio: Option<&'a mut LenientMmio>,
-    scs: &'a mut Scs<32>,
-    mpu: &'a mut Mpu,
+    scs: &'a mut Scs<32, Pmsa<8>>,
     now: u64,
     pc: u32,
     suppress_warnings: bool,
     ipsr: u8,
-    unsupported_mpu: Option<&'static str>,
+    mpu_error: Option<&'static str>,
     unsupported_scs: Option<&'static str>,
     touched_mmio: bool,
     code_write: bool,
@@ -259,9 +223,9 @@ impl CpuBus<'_> {
                 });
             }
             return self
-                .mpu
-                .read(a)
-                .or_else(|| self.scs.read_with_ipsr(a, self.now, self.ipsr))
+                .scs
+                .read_with_ipsr(a, self.now, self.ipsr)
+                .or_else(|| ppb_fallback(self.scs, a))
                 .ok_or(BusError::Unmapped { address: a });
         }
         match size {
@@ -319,21 +283,20 @@ impl CpuBus<'_> {
                     },
                 });
             }
-            match self.mpu.write(a, v) {
-                Ok(true) => return Ok(()),
-                Err(reason) => {
-                    self.unsupported_mpu = Some(reason);
-                    return Ok(());
-                }
-                _ => {}
-            }
             if self.scs.write(a, v, self.now) {
                 if a == 0xe000_ed10 && v & 0x06 != 0 {
                     self.unsupported_scs = Some("SCB SCR sleep control");
                 }
                 return Ok(());
             }
-            return Err(BusError::Unmapped { address: a });
+            return match self.scs.write_mpu(a, v) {
+                Ok(true) => Ok(()),
+                Ok(false) => Err(BusError::Unmapped { address: a }),
+                Err(message) => {
+                    self.mpu_error = Some(message);
+                    Err(BusError::AccessViolation { address: a })
+                }
+            };
         }
         let result = match size {
             1 => self.bus.write8(&(), a, v as u8),
@@ -378,11 +341,52 @@ impl BusAccessor<()> for CpuBus<'_> {
     }
 }
 
+impl BusAccessor<()> for &mut CpuBus<'_> {
+    fn read8(&mut self, ctx: &(), a: u32) -> Result<u8, BusError> {
+        (**self).read8(ctx, a)
+    }
+    fn read16(&mut self, ctx: &(), a: u32) -> Result<u16, BusError> {
+        (**self).read16(ctx, a)
+    }
+    fn read32(&mut self, ctx: &(), a: u32) -> Result<u32, BusError> {
+        (**self).read32(ctx, a)
+    }
+    fn write8(&mut self, ctx: &(), a: u32, v: u8) -> Result<(), BusError> {
+        (**self).write8(ctx, a, v)
+    }
+    fn write16(&mut self, ctx: &(), a: u32, v: u16) -> Result<(), BusError> {
+        (**self).write16(ctx, a, v)
+    }
+    fn write32(&mut self, ctx: &(), a: u32, v: u32) -> Result<(), BusError> {
+        (**self).write32(ctx, a, v)
+    }
+    fn probe(&self, ctx: &(), a: u32, w: AccessWidth, k: BusAccessKind) -> Result<(), BusError> {
+        (**self).probe(ctx, a, w, k)
+    }
+}
+
+impl ProtectedPort<(), 8> for &mut CpuBus<'_> {
+    fn mpu(&self) -> &Pmsa<8> {
+        self.scs.mpu()
+    }
+}
+
+#[inline(never)]
+fn checked_step(
+    cpu: &mut CpuState<CortexM0Plus>,
+    cache: &mut DecodeCache,
+    bus: &mut CpuBus<'_>,
+) -> Result<(), CpuError> {
+    let negative = bus.scs.negative_priority();
+    let mut bus = ProtectedBus::new(bus, cpu, negative);
+    let (insn, width) = bus.fetch(cache, cpu.pc, &())?;
+    execute_checked(cpu, &mut bus, &(), &insn, width)
+}
+
 pub struct Stm32g071System {
     cpu: CpuState<CortexM0Plus>,
     bus: Stm32g071Bus,
-    scs: Scs<32>,
-    mpu: Mpu,
+    scs: Scs<32, Pmsa<8>>,
     tick: Tick,
     executed: u64,
     last_instruction_ok: bool,
@@ -451,7 +455,6 @@ impl Stm32g071System {
             cpu: self.cpu.clone(),
             bus,
             scs: self.scs.clone(),
-            mpu: self.mpu.clone(),
             lenient_mmio: self.lenient_mmio.as_deref().map(LenientMmio::to_state),
             tick: self.tick,
             executed: self.executed,
@@ -473,10 +476,7 @@ impl Stm32g071System {
         if !state.scs.systick.valid_saved_state(state.tick.0)
             || state.cpu.ipsr > 47
             || !state.bus.valid_saved_state()
-            || state.mpu.rnr >= 8
-            || state.mpu.ctrl & !7 != 0
-            || state.mpu.ctrl & 1 != 0
-            || state.mpu.rbar.iter().any(|&base| base & 0xff != 0)
+            || state.scs.mpu().validate().is_err()
         {
             return Err(StateError::InvalidState(
                 "STM32G071 bus or MPU state".into(),
@@ -498,7 +498,6 @@ impl Stm32g071System {
         system.bus = state.bus;
         system.bus.restore_caches();
         system.scs = state.scs;
-        system.mpu = state.mpu;
         system.lenient_mmio = lenient_mmio;
         system.tick = state.tick;
         system.executed = state.executed;
@@ -595,7 +594,6 @@ impl Stm32g071System {
             cpu: CpuState::default(),
             bus: Stm32g071Bus::new(hse_hz),
             scs: Scs::new(8, 19_999),
-            mpu: Mpu::default(),
             tick: Tick(0),
             executed: 0,
             last_instruction_ok: false,
@@ -670,10 +668,10 @@ impl Stm32g071System {
         self.bus.invalidate_event_cache();
         &mut self.bus
     }
-    pub fn scs(&self) -> &Scs<32> {
+    pub fn scs(&self) -> &Scs<32, Pmsa<8>> {
         &self.scs
     }
-    pub fn scs_mut(&mut self) -> &mut Scs<32> {
+    pub fn scs_mut(&mut self) -> &mut Scs<32, Pmsa<8>> {
         self.boundary_dirty = true;
         &mut self.scs
     }
@@ -743,12 +741,11 @@ impl Stm32g071System {
             bus: &mut self.bus,
             lenient_mmio: self.lenient_mmio.as_deref_mut(),
             scs: &mut self.scs,
-            mpu: &mut self.mpu,
             now: self.tick.0,
             pc: self.cpu.pc,
             suppress_warnings: true,
             ipsr: self.cpu.ipsr,
-            unsupported_mpu: None,
+            mpu_error: None,
             unsupported_scs: None,
             touched_mmio: false,
             code_write: false,
@@ -764,12 +761,11 @@ impl Stm32g071System {
             bus: &mut self.bus,
             lenient_mmio: self.lenient_mmio.as_deref_mut(),
             scs: &mut self.scs,
-            mpu: &mut self.mpu,
             now: self.tick.0,
             pc: self.cpu.pc,
             suppress_warnings: true,
             ipsr: self.cpu.ipsr,
-            unsupported_mpu: None,
+            mpu_error: None,
             unsupported_scs: None,
             touched_mmio: false,
             code_write: false,
@@ -797,9 +793,9 @@ impl Stm32g071System {
             if size != 4 || a & 3 != 0 {
                 return None;
             }
-            self.mpu
-                .read(a)
-                .or_else(|| self.scs.peek_with_ipsr(a, self.tick.0, self.cpu.ipsr))
+            self.scs
+                .peek_with_ipsr(a, self.tick.0, self.cpu.ipsr)
+                .or_else(|| ppb_fallback(&self.scs, a))
         } else {
             self.bus.peek(a, size)
         }
@@ -825,7 +821,6 @@ impl Stm32g071System {
             adc: self.bus.adc.clone(),
             pin_tx,
             bus_state: self.bus.snapshot_state(),
-            mpu: format!("{:?}", self.mpu),
             sleeping: self.sleeping,
             event: self.event,
             observed_nvic_pending: self.observed_nvic_pending,
@@ -852,7 +847,6 @@ impl Stm32g071System {
         self.cpu.pc = pc & !1;
         self.cpu.epsr_t = true;
         self.scs = Scs::new(8, 19_999);
-        self.mpu = Mpu::default();
         self.cache.invalidate_all();
         self.cache_epoch = self.bus.code_epoch();
         self.halt = None;
@@ -918,17 +912,21 @@ impl Stm32g071System {
             FaultOutcome::Lockup => self.halt = Some(format!("lockup: {cause}")),
         }
     }
+    // Sample once per batch or single step. PPB accesses and CONTROL.nPRIV
+    // changes end a batch, and exception entry and return occur at boundaries.
+    // Handler mode still needs checked return to an unprivileged Thread.
+    fn protected(&self) -> bool {
+        self.scs.mpu().enabled() || self.cpu.control & 1 != 0
+    }
+
     fn take_pending(&mut self) {
         if let Some(e) = self.scs.highest_pending(self.cpu.primask) {
+            if self.protected() {
+                return self.take_pending_checked(e);
+            }
             let ret = self.cpu.pc;
-            let result = v6m::exception::take_exception(
-                &mut self.cpu,
-                &mut self.bus,
-                &(),
-                &mut self.scs,
-                e,
-                ret,
-            );
+            let result =
+                exception::take_exception(&mut self.cpu, &mut self.bus, &(), &mut self.scs, e, ret);
             if let Err(err) = result {
                 self.halt = Some(format!("exception entry {err:?}"));
             }
@@ -937,20 +935,107 @@ impl Stm32g071System {
             }
         }
     }
-    fn requests(&mut self) {
-        let bits = self.cpu.take_requests();
-        if bits & CpuState::<CortexM0Plus>::EXC_RETURN_REQUEST != 0 {
-            let pc = self.cpu.pc;
-            let result = v6m::exception::return_exception(
+    #[inline(never)]
+    fn take_pending_checked(&mut self, e: Exception) {
+        let ret = self.cpu.pc;
+        let result = if self.fault_policy == FaultPolicy::HaltBeforeDelivery {
+            exception::take_exception_halting_on_stacking_fault(
+                &mut self.cpu,
+                &mut self.bus,
+                &(),
+                &mut self.scs,
+                e,
+                ret,
+            )
+            .map(|_| ())
+        } else {
+            exception::take_exception_checked(
+                &mut self.cpu,
+                &mut self.bus,
+                &(),
+                &mut self.scs,
+                e,
+                ret,
+            )
+            .map(|_| ())
+        };
+        match result {
+            Err(ExceptionError::Stacking(a)) => {
+                self.halt = Some(format!(
+                    "MPU stacking fault at {a:#010x} PC={ret:#010x}, exception={}, tick={}",
+                    e.number(),
+                    self.tick.0
+                ))
+            }
+            Err(ExceptionError::Lockup) if self.cpu.epsr_t => {
+                self.halt = Some("lockup: stacking fault".into())
+            }
+            Err(ExceptionError::Lockup) | Ok(()) if !self.cpu.epsr_t => {
+                self.fault("invalid exception vector Thumb state".into())
+            }
+            Err(err) => self.halt = Some(format!("exception entry {err:?}")),
+            Ok(()) => {}
+        }
+    }
+    #[inline(never)]
+    fn return_checked(&mut self) -> bool {
+        let pc = self.cpu.pc;
+        let result = if self.fault_policy == FaultPolicy::HaltBeforeDelivery {
+            exception::return_exception_halting_on_unstacking_fault(
                 &mut self.cpu,
                 &mut self.bus,
                 &(),
                 &mut self.scs,
                 pc,
-            );
-            if let Err(e) = result {
+            )
+            .map(|_| false)
+        } else {
+            exception::return_exception_checked(
+                &mut self.cpu,
+                &mut self.bus,
+                &(),
+                &mut self.scs,
+                pc,
+            )
+            .map(|o| matches!(o, ReturnOutcome::TailChained(_)))
+        };
+        match result {
+            Ok(tail) => return tail,
+            Err(ExceptionError::Lockup) => self.halt = Some("lockup: unstacking fault".into()),
+            Err(e) => {
                 self.cpu.pc = self.cpu.exc_return_pc;
-                self.fault(format!("exception return {e:?}"));
+                if let ExceptionError::Unstacking(a) = e {
+                    self.halt = Some(format!(
+                        "MPU unstacking fault at {a:#010x} PC={:#010x}, exception={}, tick={}",
+                        self.cpu.pc, self.cpu.ipsr, self.tick.0
+                    ));
+                } else {
+                    self.fault(format!("exception return {e:?}"));
+                }
+            }
+        }
+        false
+    }
+    #[cold]
+    fn requests(&mut self) -> bool {
+        let bits = self.cpu.take_requests();
+        let mut tail_chained = false;
+        if bits & CpuState::<CortexM0Plus>::EXC_RETURN_REQUEST != 0 {
+            if self.protected() {
+                tail_chained = self.return_checked();
+            } else {
+                let pc = self.cpu.pc;
+                let result = exception::return_exception(
+                    &mut self.cpu,
+                    &mut self.bus,
+                    &(),
+                    &mut self.scs,
+                    pc,
+                );
+                if let Err(e) = result {
+                    self.cpu.pc = self.cpu.exc_return_pc;
+                    self.fault(format!("exception return {e:?}"));
+                }
             }
         }
         if bits & CpuState::<CortexM0Plus>::SVC_REQUEST != 0 {
@@ -974,6 +1059,7 @@ impl Stm32g071System {
         if bits & CpuState::<CortexM0Plus>::WFI_REQUEST != 0 {
             self.sleeping = true
         }
+        tail_chained
     }
     fn service_boundary(&mut self) -> bool {
         if self.halt.is_some() {
@@ -1027,6 +1113,51 @@ impl Stm32g071System {
         self.observed_scb_pending = self.scs.scb.pending();
         false
     }
+    #[cold]
+    fn halt_mpu(&mut self, message: &str) {
+        self.halt = Some(format!(
+            "{message} at PC={:#010x}, tick={}",
+            self.cpu.pc, self.tick.0
+        ));
+    }
+    #[cold]
+    fn halt_scs(&mut self, s: &str) {
+        self.halt = Some(format!("unsupported STM32G071 {s}"));
+    }
+    #[cold]
+    fn instruction_fault(&mut self, e: CpuError) {
+        let cause = match e {
+            CpuError::BusError(
+                BusError::AccessViolation { address } | BusError::PrivilegeViolation { address },
+            ) => format!("CPU fault {e:?} at {address:#010x}"),
+            _ => format!("CPU fault {e:?}"),
+        };
+        self.fault(cause);
+    }
+    #[inline(always)]
+    fn finish_instruction(
+        &mut self,
+        result: Result<(), CpuError>,
+        mpu_error: Option<&'static str>,
+        unsupported_scs: Option<&'static str>,
+        requested: bool,
+    ) -> bool {
+        if let Some(s) = unsupported_scs {
+            self.halt_scs(s);
+        }
+        let tail_chained = requested && self.requests();
+        if let Err(e) = result {
+            // A rejected MPU write stops the emulator under every fault policy.
+            match mpu_error {
+                Some(message) => self.halt_mpu(message),
+                None => self.instruction_fault(e),
+            }
+        }
+        if self.bus.attention_pending() {
+            self.service_bus_attention();
+        }
+        tail_chained
+    }
     fn execute_cached(&mut self) -> bool {
         if self.cache_epoch != self.bus.code_epoch() {
             self.cache.invalidate_all();
@@ -1035,57 +1166,51 @@ impl Stm32g071System {
         if let Some((start, end)) = self.bus.take_sram_writes() {
             self.cache.invalidate_range(start, end);
         }
+        let protected = self.protected();
         let before_mask = self.cpu.primask;
         let pc = self.cpu.pc;
         let mut wrapper = CpuBus {
             bus: &mut self.bus,
             lenient_mmio: self.lenient_mmio.as_deref_mut(),
             scs: &mut self.scs,
-            mpu: &mut self.mpu,
             now: self.tick.0,
             pc,
             suppress_warnings: false,
             ipsr: self.cpu.ipsr,
-            unsupported_mpu: None,
+            mpu_error: None,
             unsupported_scs: None,
             touched_mmio: false,
             code_write: false,
         };
-        let entry = self.cache.entry_mut(pc);
-        let result = if entry.matches(pc) {
-            let (insn, width, _) = entry.decoded();
-            v6m::execute::execute_decoded(&mut self.cpu, &mut wrapper, &(), insn, width)
+        let result = if protected {
+            checked_step(&mut self.cpu, &mut self.cache, &mut wrapper)
         } else {
-            v6m::execute::fetch_decode(&self.cpu, &mut wrapper, &()).and_then(|(insn, width)| {
-                entry.fill(pc, insn, width);
+            let entry = self.cache.entry_mut(pc);
+            if entry.matches(pc) {
                 let (insn, width, _) = entry.decoded();
                 v6m::execute::execute_decoded(&mut self.cpu, &mut wrapper, &(), insn, width)
-            })
+            } else {
+                v6m::execute::fetch_decode(&self.cpu, &mut wrapper, &()).and_then(
+                    |(insn, width)| {
+                        entry.fill(pc, insn, width);
+                        let (insn, width, _) = entry.decoded();
+                        v6m::execute::execute_decoded(&mut self.cpu, &mut wrapper, &(), insn, width)
+                    },
+                )
+            }
         };
         let touched = wrapper.touched_mmio;
-        if let Some(reason) = wrapper.unsupported_mpu {
-            self.halt = Some(format!("unsupported STM32G071 {reason}"));
-        }
-        if let Some(s) = wrapper.unsupported_scs {
-            self.halt = Some(format!("unsupported STM32G071 {s}"));
-        }
+        let mpu_error = wrapper.mpu_error;
+        let unsupported_scs = wrapper.unsupported_scs;
         self.last_instruction_ok = result.is_ok();
         self.executed += 1;
         let requested = self.cpu.has_requests();
-        if requested {
-            self.requests();
-        }
-        if let Err(e) = result {
-            self.fault(format!("CPU fault {e:?}"));
-        }
-        if self.bus.attention_pending() {
-            self.service_bus_attention();
-        }
-        self.tick.0 += 1;
         self.boundary_dirty |= touched || requested || before_mask != self.cpu.primask;
-        touched || requested || before_mask != self.cpu.primask || self.halt.is_some()
+        let tail_chained = self.finish_instruction(result, mpu_error, unsupported_scs, requested);
+        self.tick.0 += 1;
+        tail_chained
     }
-    fn execute_batch(&mut self, end: u64) {
+    fn execute_batch<const CHECKED: bool>(&mut self, end: u64) {
         if self.cache_epoch != self.bus.code_epoch() {
             self.cache.invalidate_all();
             self.cache_epoch = self.bus.code_epoch();
@@ -1097,12 +1222,11 @@ impl Stm32g071System {
             bus: &mut self.bus,
             lenient_mmio: self.lenient_mmio.as_deref_mut(),
             scs: &mut self.scs,
-            mpu: &mut self.mpu,
             now: self.tick.0,
             pc: self.cpu.pc,
             suppress_warnings: false,
             ipsr: self.cpu.ipsr,
-            unsupported_mpu: None,
+            mpu_error: None,
             unsupported_scs: None,
             touched_mmio: false,
             code_write: false,
@@ -1113,27 +1237,34 @@ impl Stm32g071System {
             let before_mask = self.cpu.primask;
             wrapper.now = self.tick.0;
             wrapper.pc = pc;
-            let entry = self.cache.entry_mut(pc);
-            let result = if entry.matches(pc) {
-                Ok(())
+            let result = if CHECKED {
+                (
+                    checked_step(&mut self.cpu, &mut self.cache, &mut wrapper),
+                    true,
+                )
             } else {
-                fill_decode_entry(entry, &self.cpu, &mut wrapper)
-            };
-            let result = match result {
-                Ok(()) => {
-                    let (insn, width, full) = entry.decoded();
-                    (
-                        v6m::execute::execute_decoded(
-                            &mut self.cpu,
-                            &mut wrapper,
-                            &(),
-                            insn,
-                            width,
-                        ),
-                        full,
-                    )
+                let entry = self.cache.entry_mut(pc);
+                let result = if entry.matches(pc) {
+                    Ok(())
+                } else {
+                    fill_decode_entry(entry, &self.cpu, &mut wrapper)
+                };
+                match result {
+                    Ok(()) => {
+                        let (insn, width, full) = entry.decoded();
+                        (
+                            v6m::execute::execute_decoded(
+                                &mut self.cpu,
+                                &mut wrapper,
+                                &(),
+                                insn,
+                                width,
+                            ),
+                            full,
+                        )
+                    }
+                    Err(e) => (Err(e), true),
                 }
-                Err(e) => (Err(e), true),
             };
             // Quiet instructions cannot fail, store or raise a request.
             debug_assert!(result.1 || result.0.is_ok() && !wrapper.code_write);
@@ -1156,24 +1287,10 @@ impl Stm32g071System {
             }
             self.tick.0 += 1;
         }
-        let unsupported_mpu = wrapper.unsupported_mpu;
+        let mpu_error = wrapper.mpu_error;
         let unsupported_scs = wrapper.unsupported_scs;
         if let Some(result) = exit_result {
-            if let Some(reason) = unsupported_mpu {
-                self.halt = Some(format!("unsupported STM32G071 {reason}"));
-            }
-            if let Some(s) = unsupported_scs {
-                self.halt = Some(format!("unsupported STM32G071 {s}"));
-            }
-            if self.cpu.has_requests() {
-                self.requests();
-            }
-            if let Err(e) = result {
-                self.fault(format!("CPU fault {e:?}"));
-            }
-            if self.bus.attention_pending() {
-                self.service_bus_attention();
-            }
+            self.finish_instruction(result, mpu_error, unsupported_scs, self.cpu.has_requests());
             self.boundary_dirty = true;
             self.tick.0 += 1;
         }
@@ -1223,11 +1340,19 @@ impl Stm32g071System {
         } else {
             pc = self.cpu.pc;
             let executed = self.executed;
-            self.execute_cached();
+            let tail_chained = self.execute_cached();
             if self.executed != executed && self.last_instruction_ok && self.halt.is_none() {
                 obs.retired(0, pc, tick, 1);
             }
-            if ipsr != 0 && self.cpu.ipsr != ipsr {
+            if tail_chained {
+                obs.exception_entry(
+                    0,
+                    self.cpu.ipsr.into(),
+                    self.cpu.exc_return_pc,
+                    self.cpu.pc,
+                    self.tick.0,
+                );
+            } else if ipsr != 0 && self.cpu.ipsr != ipsr {
                 obs.exception_return(0, self.cpu.pc, self.tick.0);
             }
             ipsr = self.cpu.ipsr;
@@ -1262,7 +1387,11 @@ impl Stm32g071System {
                 continue;
             }
             let before = self.tick.0;
-            self.execute_batch(end);
+            if self.protected() {
+                self.execute_batch::<true>(end);
+            } else {
+                self.execute_batch::<false>(end);
+            }
             // One instruction is one tick.
             let ticks = self.tick.0 - before;
             self.batched_ticks += ticks;
@@ -1304,28 +1433,5 @@ impl Stm32g071System {
     ) -> bool {
         self.boundary_dirty = true;
         self.bus.push_rx_error_on_pin(port, pin, data, error, at)
-    }
-}
-
-#[cfg(test)]
-mod mpu_contract {
-    use super::Mpu;
-
-    #[test]
-    fn rbar_valid_selects_region_and_read_raz_wi() {
-        let mut mpu = Mpu::default();
-        assert_eq!(mpu.read(0xe000_ed90), Some(0x800));
-        mpu.write(0xe000_ed9c, 0x2000_01e3).unwrap();
-        assert_eq!(mpu.read(0xe000_ed9c), Some(0x2000_0100));
-        mpu.write(0xe000_ed9c, 0x2000_02b5).unwrap();
-        assert_eq!(mpu.read(0xe000_ed98), Some(5));
-        assert_eq!(mpu.read(0xe000_ed9c), Some(0x2000_0205));
-        mpu.write(0xe000_ed98, 0).unwrap();
-        assert_eq!(mpu.read(0xe000_ed9c), Some(0x2000_0100));
-        assert_eq!(
-            mpu.write(0xe000_ed9c, 0x2000_0318),
-            Err("MPU RBAR region outside DREGION")
-        );
-        assert_eq!(mpu.read(0xe000_ed98), Some(0));
     }
 }

@@ -1551,6 +1551,7 @@ dependencies = [
  "essiun-testkit",
  "gdbstub",
  "object 0.38.1",
+ "postcard",
  "proptest",
  "roxmltree",
  "serde",

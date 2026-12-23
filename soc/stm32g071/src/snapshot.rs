@@ -17,7 +17,6 @@ pub struct Snapshot {
     pub adc: crate::adc::Adc,
     pub pin_tx: Vec<essiun_st_ip::serial::TxFrame>,
     pub bus_state: String,
-    pub mpu: String,
     pub sleeping: bool,
     pub event: bool,
     pub observed_nvic_pending: u32,
