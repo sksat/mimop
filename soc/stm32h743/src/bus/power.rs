@@ -31,6 +31,7 @@ impl Stm32h743Bus {
             self.eth.stop(self.now);
         }
         self.power = mode;
+        self.refresh_hash();
         self.bind_stop_usarts();
         self.deadline.set(None);
         Ok(())

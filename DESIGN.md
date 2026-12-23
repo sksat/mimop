@@ -1678,6 +1678,12 @@ L476 を `essiun-icount` に link すると、F411 / F446 の busy_loop が `run
 
 `essiun-stm32h743` (`soc/stm32h743`) は STM32H743ZI の rev V を対象とする。シリコンの改版は DBGMCU_IDC = 0x2003_6450、コアの改版は Cortex-M7 r1p1 (CPUID = 0x411F_C271、Arm Cortex-M7 TRM §1.7) である。§10.13 の `CortexM7` と `essiun-stm32-mainline` の `CortexM7r1p1Scs`、NVIC、例外配送、CPU bus を使う。NVIC は WKUP (IRQ 149) までの 150 slot、優先度 4 bit で、予約位置は無効とする。RM0433 Rev 9 §19.1 p.752、§19.1.2 Table 147 p.760 から 32 本単位で 5 組となり、ICTR.ITLINESNUM は 4 と算出した。
 
+**STM32H753 の HASH** (RM0433 §36): H753 のみ 0x4802_1400 に HASH を置く。32 bit 幅以外のアクセスは BusFault とする。SHA-1、MD5、SHA-224、SHA-256 と各 HMAC に対応し、DATATYPE による並べ替え後の上位 bit から NBLW を数える。CPU では次のブロックの最初の 1 語、DMA では FIFO の 16 語目で中間計算を開始する。DMA1/2 の DMAMUX1 要求 78 を使い、MDMA に専用トリガはない。ES0392 §2.2.28 の DMA 競合による入力破損は再現しない。IRQ 80 は RNG と共用し、HASH の DINIS と DCIS を IMR でマスクした論理和を使う。
+
+Table 303 の計算時間は SHA-1 が 66 HCLK、他は 50 HCLK。最終段の所要時間には幅があるため、パディング、長い鍵のハッシュ、ipad と opad を含む実際の圧縮回数で近似する。BUSY 中の DIN 書き込みと HR 読み出しによる AHB 待ちは仮想時間を進めずに処理を完了させる。HPRE 変更時は残り時間を換算し、Stop と HASHLPEN が無効な CSleep では計算を休止する。
+
+§36.4.8 の退避・復帰には独自の CSR 表現を使う。CSR0 は §36.6 のリセット値 2 (SVD は 0)、CSR1 は入力語数・DMA 入力・処理段階、CSR2–3 は処理済みブロック数、CSR4 は DIN、CSR5 は INIT 時の設定、CSR6–13 は中間値、CSR22–37 は FIFO、CSR38–45 は HMAC の内側のダイジェストを保持する。残りは 0 とし、表現できない値の復帰は理由を付けて停止する。実機との CSR の互換性は保証しない。保存形式は schema 11 の機種タグを HASH の有無に対応させ、H743 のバイト列を維持する。
+
 **メモリ配置と起動** (DS12110、RM0433 §§2.3、2.6): UM2407 Rev 6 Table 22 p.44 注 1 の既定配線 (BOOT0 = 0) で、RM0433 Rev 9 §2.6 Table 9 p.138 の BOOT_ADD0 が選ぶ起動 vector の取得先は 0x0800_0000 である。0 番地は読み書きできる ITCM で、flash の alias はない。SRAM、周辺とも bit-band はない。ELF の各 segment は次のいずれか 1 窓に収める。flash はロード後は読み出し専用で、RAM の segment のファイルに無い末尾は 0 で埋める。
 
 | 領域 | 先頭アドレス | 容量 |

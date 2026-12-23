@@ -89,7 +89,7 @@ impl essiun_core::state::SaveState for Stm32h743System {
         essiun_core::state::encode_state_with(
             essiun_core::state::StateMeta {
                 id: "essiun-stm32h743",
-                variant: &essiun_core::state::variant_bytes(&self.bus.part)?,
+                variant: &essiun_core::state::variant_bytes(&self.bus.part())?,
                 schema_version: crate::state::STM32H743_STATE_SCHEMA_VERSION,
                 firmware_fingerprint: None,
             },
@@ -103,12 +103,12 @@ impl essiun_core::state::SaveState for Stm32h743System {
             "essiun-stm32h743",
             crate::state::STM32H743_STATE_SCHEMA_VERSION,
         )?;
-        if state.part() != self.bus.part
-            || header.variant != essiun_core::state::variant_bytes(&self.bus.part)?
+        if state.part() != self.bus.part()
+            || header.variant != essiun_core::state::variant_bytes(&self.bus.part())?
         {
             return Err(essiun_core::state::StateError::InvalidState(format!(
                 "STM32 part mismatch: expected {:?}, payload {:?}",
-                self.bus.part,
+                self.bus.part(),
                 state.part()
             )));
         }

@@ -169,7 +169,7 @@ impl crate::Part {
             "AXI" if crate::axi::decode(address - b.base).is_some() => None,
             "SYSCFG" if !crate::syscfg::implemented((address - b.base) & !3) => Some(b),
             "MDMA" | "LPUART1" | "BDMA" | "DMAMUX2" | "DMA1" | "DMA2" | "DMAMUX1" | "FMC"
-            | "RNG" | "EXTI" | "SYSCFG" | "RCC" | "Flash" | "PWR" | "DBGMCU" => None,
+            | "HASH" | "RNG" | "EXTI" | "SYSCFG" | "RCC" | "Flash" | "PWR" | "DBGMCU" => None,
             n if n.starts_with("SPI")
                 || n.starts_with("I2C")
                 || n.starts_with("TIM")
@@ -206,6 +206,10 @@ pub fn unmodelled_reason(address: u32) -> Option<String> {
 impl crate::Part {
     pub fn unmodelled_reason(self, address: u32) -> Option<String> {
         let (name, base) = feature(self, address)?;
+        // A narrow transfer to HASH is a precise AHB fault (RM0433 §36.6).
+        if name == "HASH" && essiun_st_ip::hash::implemented((address - base) & !3) {
+            return None;
+        }
         Some(format!(
             "unmodelled silicon {name}+{:#x} at {address:#010x}",
             address - base

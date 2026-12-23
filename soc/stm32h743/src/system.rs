@@ -84,7 +84,7 @@ impl Stm32h743System {
             cpu: CpuState::default(),
             cache: DecodeCache::new(),
             debug: Default::default(),
-            scs: reset_scs(0, bus.part),
+            scs: reset_scs(0, bus.part()),
             bus,
             lenient_mmio: None,
             tick: Tick(0),
@@ -140,7 +140,7 @@ impl Stm32h743System {
     }
     fn reset_core(&mut self) {
         self.debug.clear_skip();
-        self.scs = reset_scs(self.tick.0, self.bus.part);
+        self.scs = reset_scs(self.tick.0, self.bus.part());
         self.cpu = CpuState::default();
         self.cache = DecodeCache::new();
         self.halt = None;
@@ -423,6 +423,7 @@ impl Stm32h743System {
         if self.scs.scr() & (1 << 2) == 0 {
             self.bus.power = PowerState::Sleep;
             self.bus.refresh_eth();
+            self.bus.refresh_hash();
         } else if let Err(reason) = self.bus.enter_cstop() {
             self.sleep.kind = None;
             self.halt = Some(format!("unsupported: {reason} at PC {pc:#010x}"));
@@ -452,10 +453,11 @@ impl Stm32h743System {
     fn finish_wake(&mut self) -> bool {
         if self.bus.power == PowerState::Sleep {
             self.bus.power = PowerState::Run;
-            if !self.bus.rcc().eth_changes_in_sleep() {
+            if !self.bus.clocks_change_in_sleep() {
                 return true;
             }
             self.bus.refresh_eth();
+            self.bus.refresh_hash();
         } else {
             self.scs.resume_systick(self.tick.0);
             if let Err(reason) = self.bus.exit_stop() {
@@ -559,7 +561,7 @@ impl Stm32h743System {
         pc: u32,
     ) -> Result<(), CpuError<essiun_cortex_m::mainline::CortexM7>> {
         let context = self.access_context::<CHECK>();
-        let part = self.bus.part;
+        let part = self.bus.part();
         let mut inner = CpuView::<_, CHECK, _>::new(&mut self.bus, &mut self.scs, context);
         inner.tick = Tick(self.tick.0 - 1);
         let mut wrapper = LenientBus::new(
@@ -613,7 +615,7 @@ impl Stm32h743System {
         {
             if let CpuError::BusError(BusError::Unmapped { address })
             | CpuError::FetchError(BusError::Unmapped { address }) = &error
-                && let Some(reason) = self.bus.part.unmodelled_reason(*address)
+                && let Some(reason) = self.bus.part().unmodelled_reason(*address)
             {
                 self.halt = Some(format!("{reason} at PC {pc:#010x}"));
                 return;
@@ -659,7 +661,7 @@ impl Stm32h743System {
             self.bus.attention_mut(),
         ) {
             None if self.sleep.kind.is_some() => {
-                if self.scs.scr() & (1 << 2) != 0 || self.bus.rcc().eth_changes_in_sleep() {
+                if self.scs.scr() & (1 << 2) != 0 || self.bus.clocks_change_in_sleep() {
                     self.finish_sleep_entry(pc)
                 } else {
                     self.bus.power = PowerState::Sleep;

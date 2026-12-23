@@ -16,6 +16,10 @@ pub(super) struct Links {
     #[serde(skip)]
     deadline: Option<Tick>,
     #[serde(skip)]
+    pub(super) hash_due: Option<Tick>,
+    #[serde(skip)]
+    pub(super) hash_dirty: bool,
+    #[serde(skip)]
     pub(super) has_routes: bool,
     #[serde(skip)]
     cs: essiun_st_ip::spi_cs::ChipSelects,
@@ -28,6 +32,8 @@ impl Links {
             spi: SpiId::ALL.map(Spi::new),
             i2c: Default::default(),
             deadline: None,
+            hash_due: None,
+            hash_dirty: false,
             has_routes: false,
             cs: Default::default(),
             spi_ports: Default::default(),
@@ -40,7 +46,7 @@ impl Links {
         self.rebuild_port_caches();
     }
     pub(super) fn refresh_deadline(&mut self) {
-        self.deadline = self.earliest_phase();
+        self.deadline = self.earliest_phase().into_iter().chain(self.hash_due).min();
     }
     fn earliest_phase(&self) -> Option<Tick> {
         self.spi
@@ -60,6 +66,7 @@ impl Links {
 }
 impl Stm32h743Bus {
     pub(crate) fn rebuild_links(&mut self) {
+        self.hash_changed();
         self.links.rebuild_port_caches();
         self.refresh_links();
         self.links.refresh_deadline();
@@ -262,6 +269,10 @@ impl Stm32h743Bus {
             return;
         }
         let now = self.now;
+        if self.links.hash_due.is_some_and(|t| t <= now) {
+            self.hash.as_mut().unwrap().finish();
+            self.hash_changed()
+        }
         let mut sample_nss = false;
         for i in 0..self.links.spi.len() {
             if self.links.spi[i].next_event().is_some_and(|t| t <= now) {
@@ -316,6 +327,9 @@ impl Stm32h743Bus {
             return;
         }
 
+        if std::mem::take(&mut self.links.hash_dirty) {
+            nvic.set_line(80, self.hash_line())
+        }
         for id in SpiId::ALL {
             nvic.set_line(
                 id.irq(),

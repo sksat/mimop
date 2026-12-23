@@ -24,7 +24,7 @@ impl super::Stm32h743Bus {
     pub(crate) fn peek_signature(&self, address: u32, width: usize) -> Option<u32> {
         (1..=4)
             .contains(&width)
-            .then(|| read(self.part, address, width))?
+            .then(|| read(self.part(), address, width))?
             .map(|bytes| super::read_bytes(bytes, 0, width))
     }
 }

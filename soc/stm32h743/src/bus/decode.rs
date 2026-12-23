@@ -23,6 +23,7 @@ pub(super) enum Block {
     Flash,
     Fmc,
     Rng,
+    Hash,
     Dbg,
     Axi,
     Signature,
@@ -40,6 +41,7 @@ impl Block {
             0x5200_0000 | 0x5200_0400 => Mdma,
             m::FLASH_INTERFACE_BASE => Flash,
             m::FMC_BASE => Fmc,
+            HASH_BASE => Hash,
             m::RNG_BASE => Rng,
             m::DBGMCU_BASE => Dbg,
             0x5100_0000..=0x510f_ffff => Axi,
@@ -135,6 +137,11 @@ impl Stm32h743Bus {
                 Target::Mux
             }
             Block::Fmc if self.fmc.read(offset).is_some() => Target::Fmc,
+            Block::Hash
+                if self.hash.is_some() && len == 4 && essiun_st_ip::hash::implemented(offset) =>
+            {
+                Target::Hash
+            }
             Block::Rng if offset <= 8 => Target::Rng,
             Block::Rcc if self.rcc.read(offset).is_some() => Target::Rcc,
             Block::Pwr if self.pwr.read(offset).is_some() => Target::Pwr,
@@ -146,7 +153,7 @@ impl Stm32h743Bus {
             Block::Eth => Target::Eth(eth::decode(address).ok_or(unmapped)?),
             Block::Axi => Target::Axi(crate::axi::decode(address - 0x5100_0000).ok_or(unmapped)?),
             Block::Signature => Target::Signature(
-                signature::read(self.part, address, len as usize).ok_or(unmapped)?,
+                signature::read(self.part(), address, len as usize).ok_or(unmapped)?,
             ),
             _ => return Err(unmapped),
         })

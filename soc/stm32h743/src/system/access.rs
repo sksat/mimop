@@ -233,7 +233,7 @@ impl Stm32h743System {
     pub fn cpu_read32(&mut self, address: u32) -> Result<u32, BusError> {
         self.boundary_dirty = true;
         let context = AccessContext::fixed(true, self.negative_priority());
-        let part = self.bus.part;
+        let part = self.bus.part();
         let mut wrapper = CpuView::<_, true, _>::new(&mut self.bus, &mut self.scs, context);
         wrapper.tick = self.tick;
         if let Some(store) = self.lenient_mmio.as_mut() {
@@ -252,7 +252,7 @@ impl Stm32h743System {
     pub(super) fn cpu_write_sized(&mut self, address: u32, data: &[u8]) -> Result<(), BusError> {
         self.boundary_dirty = true;
         let context = AccessContext::fixed(true, self.negative_priority());
-        let part = self.bus.part;
+        let part = self.bus.part();
         let mut wrapper = CpuView::<_, true, _>::new(&mut self.bus, &mut self.scs, context);
         wrapper.tick = self.tick;
         let result = if let Some(store) = self.lenient_mmio.as_mut() {

@@ -8,7 +8,7 @@ impl Stm32h743Bus {
 
     pub(crate) fn fresh(&self) -> Self {
         let (hz, bypass) = self.rcc.input();
-        let mut b = Self::with_part(self.part, hz, bypass);
+        let mut b = Self::with_part(self.part(), hz, bypass);
         b.rcc.lse_hz = self.rcc.lse_hz;
         b
     }
@@ -35,6 +35,9 @@ impl Stm32h743Bus {
         self.mux = Default::default();
         self.fmc = Default::default();
         self.rng = Default::default();
+        if let Some(h) = &mut self.hash {
+            **h = Default::default()
+        }
         self.exti = Exti::default();
         self.timer_requests.clear();
         self.tim = TimId::ALL.map(Tim::new);
@@ -129,7 +132,11 @@ impl Stm32h743Bus {
 
     pub(crate) fn validate(&self, tick: Tick) -> Result<(), StateError> {
         self.validate_links()?;
-        if self.now != tick
+        if self
+            .hash
+            .as_ref()
+            .is_some_and(|h| !h.valid(tick.0, self.hash_div()))
+            || self.now != tick
             || !self.eth.valid(tick)
             || !self.axi.valid()
             || self.pmcr & !crate::syscfg::PMCR_MASK != 0

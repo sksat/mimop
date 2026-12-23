@@ -190,11 +190,7 @@ fn lenient_batch_pending_host_request() {
 fn h753_crypto_access_diagnostics_and_restore() {
     use essiun_core::{board::MmioPolicy, state::SaveState};
     use essiun_stm32h743::{Part, system::Stm32h743System};
-    for (address, name, reset) in [
-        (0x48021004, "CRYP", 3),
-        (0x48021018, "CRYP", 1),
-        (0x48021424, "HASH", 1),
-    ] {
+    for (address, name, reset) in [(0x48021004, "CRYP", 3), (0x48021018, "CRYP", 1)] {
         let mut strict = program_on(Stm32h743System::with_part(Part::H753, None), &[0x680a]);
         strict.cpu_mut().r[1] = address;
         let mut lenient = strict.fork().unwrap();

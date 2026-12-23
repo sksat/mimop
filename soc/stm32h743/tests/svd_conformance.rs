@@ -18,6 +18,8 @@ fn number(node: Node<'_, '_>, key: &str) -> u32 {
 // Device-specific exceptions to the family SVD.
 fn exception(block: &str, name: &str, reset: u32) -> u32 {
     match (block, name) {
+        // RM0433 §36.6.7 overrides the family SVD.
+        ("HASH", "CSR0") => 2,
         // §8.7 oscillator and domain status sampled after immediate stabilization.
         // ICSCR shares HSICFGR's offset in the SVD. Rev V separates CSICFGR at +0x0c.
         ("RCC", "CR") => 0xc1a7,
@@ -136,13 +138,13 @@ fn check_part(part: Part) {
         }
         if matches!(
             n,
-            "DMA1" | "DMA2" | "DMAMUX1" | "MDMA" | "BDMA" | "DMAMUX2" | "FMC" | "RNG"
+            "DMA1" | "DMA2" | "DMAMUX1" | "MDMA" | "BDMA" | "DMAMUX2" | "FMC" | "RNG" | "HASH"
         ) {
             assert_eq!(part.decode(a), None);
             w(&mut b, R + 0xd8, 3);
             w(&mut b, R + 0xe0, 1 << 21);
             w(&mut b, R + 0xd4, 4097);
-            w(&mut b, R + 0xdc, 64);
+            w(&mut b, R + 0xdc, 96);
             for irq in x.children().filter(|c| c.has_tag_name("interrupt")) {
                 let name = field(irq, "name").unwrap();
                 let i = number(irq, "value") as usize;
@@ -364,6 +366,28 @@ fn check_part(part: Part) {
                 r(&mut b, a + o)
             };
             assert_eq!(actual, expected, "{n}.{k}");
+            if n == "HASH" {
+                let access = match o {
+                    0 | 8 | 0x24 => None,
+                    0xc..=0x1c | 0x310..=0x32c => Some("read-only"),
+                    _ => Some("read-write"),
+                };
+                assert_eq!(field(reg, "access"), access, "{k}");
+                if access == Some("read-only") {
+                    w(&mut b, a + o, u32::MAX);
+                    assert_eq!(r(&mut b, a + o), 0)
+                }
+                if access.is_none() {
+                    for f in reg.descendants().filter(|f| f.has_tag_name("field")) {
+                        let expected = match field(f, "name").unwrap() {
+                            "INIT" | "DCAL" => "write-only",
+                            "BUSY" | "DMAS" | "NBW" | "DINNE" => "read-only",
+                            _ => "read-write",
+                        };
+                        assert_eq!(field(f, "access"), Some(expected), "{k}");
+                    }
+                }
+            }
             if n == "AXI" || (n, k) == ("SYSCFG", "PMCR") {
                 let mask = if field(reg, "access") == Some("read-only") {
                     0
@@ -427,8 +451,9 @@ fn check_part(part: Part) {
     }
     assert_eq!(reset.take_unsupported(), None);
     assert!(RESET_VALUES.windows(2).all(|pair| pair[0].0 < pair[1].0));
+    let hash_registers = if part == Part::H753 { 72 } else { 0 };
     assert_eq!(
-        count,
+        count - hash_registers,
         47 + 647 + 104 + 28 + 24 + 3 + 1 + 42 + 20 + 12 + 209 + 1 + 6 * 14 + 4 * 11
     );
 }

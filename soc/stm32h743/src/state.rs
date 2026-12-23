@@ -25,7 +25,7 @@ pub struct Stm32h743State {
 
 impl Stm32h743State {
     pub fn part(&self) -> crate::Part {
-        self.bus.part
+        self.bus.part()
     }
     pub fn hse_hz(&self) -> Option<u32> {
         self.bus.rcc().input().0

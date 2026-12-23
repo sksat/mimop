@@ -138,6 +138,13 @@ impl Stm32h743Bus {
     }
     fn route(&self, c: usize, s: usize, dir: u32) -> Option<(u32, bool)> {
         let request = self.mux.selected_request(8 * c + s)?;
+        // ES0392 §2.2.28: ideal AHB transfers, no input corruption.
+        if request == 78 && dir == 1 && self.hash.is_some() {
+            return Some((
+                HASH_BASE + 4,
+                self.hash_div() != 0 && self.hash.as_ref()?.request(),
+            ));
+        }
         self.serial_request(
             request,
             dir == 1,
@@ -286,5 +293,18 @@ impl DmaPort for Stm32h743Bus {
     fn dma_irq_dirty(&mut self) {
         self.lines_dirty = true
     }
-    fn transfer_complete(&mut self, _c: usize, _s: usize) {}
+    fn transfer_complete(&mut self, c: usize, s: usize) {
+        let stream = &self.dma[c].streams[s];
+        if stream.par == HASH_BASE + 4
+            && stream.direction() == 1
+            && self.mux.selected_request(c * 8 + s) == Some(78)
+            && let Some(h) = &mut self.hash
+        {
+            if let Err(reason) = h.dma_complete_at(self.now.0) {
+                self.attention
+                    .set_unsupported_if_absent(|| format!("unsupported: {reason}"))
+            }
+            self.hash_changed()
+        }
+    }
 }

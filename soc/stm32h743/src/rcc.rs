@@ -685,3 +685,18 @@ impl Rcc {
         Some((self.clocks.cpu_hz, kernel as u32))
     }
 }
+impl Rcc {
+    pub(crate) fn hash_reset(&self) -> bool {
+        self.reg(AHB2RSTR) & 32 != 0
+    }
+    pub(crate) fn hash_div(&self, sleep: bool) -> u64 {
+        if self.reg(AHB2ENR) & 32 == 0
+            || self.hash_reset()
+            || sleep && self.reg(AHB2LPENR) & 32 == 0
+        {
+            0
+        } else {
+            u64::from(ahb(self.reg(D1CFGR)))
+        }
+    }
+}
