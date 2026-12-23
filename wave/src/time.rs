@@ -1,4 +1,62 @@
 const FS: u128 = 1_000_000_000_000_000;
+const ATTO: u128 = FS * 1000;
+struct Segment {
+    tick: u64,
+    hz: u64,
+    start: u128,
+}
+impl Segment {
+    fn elapsed(&self, tick: u64) -> u128 {
+        u128::from(tick - self.tick) * ATTO
+    }
+}
+/// Time starts at zero. Each completed clock segment rounds up by less
+/// than one attosecond (under 1 ns even after a billion changes).
+pub struct Timeline {
+    segments: Vec<Segment>,
+    last: u64,
+}
+impl Timeline {
+    pub fn new(tick: u64, hz: u64) -> Self {
+        assert_ne!(hz, 0);
+        Self {
+            segments: vec![Segment { tick, hz, start: 0 }],
+            last: tick,
+        }
+    }
+    pub fn note(&mut self, tick: u64, hz: u64) {
+        assert!(tick >= self.last && hz != 0);
+        self.last = tick;
+        let current = self.segments.last_mut().unwrap();
+        if current.hz == hz {
+            return;
+        }
+        if current.tick == tick {
+            current.hz = hz;
+            return;
+        }
+        let start = current.start + current.elapsed(tick).div_ceil(u128::from(current.hz));
+        self.segments.push(Segment { tick, hz, start });
+    }
+    /// Floors to nanoseconds for ticks at or after the origin, saturating on overflow.
+    pub fn ns_at(&self, tick: u64) -> u64 {
+        let i = self.segments.partition_point(|s| s.tick <= tick);
+        let s = &self.segments[i - 1];
+        let time = s.start + s.elapsed(tick) / u128::from(s.hz);
+        u64::try_from(time / 1_000_000_000).unwrap_or(u64::MAX)
+    }
+    /// First tick in the current segment at or after fs, saturating at u64::MAX.
+    pub fn due_tick(&self, fs: u128) -> u64 {
+        let s = self.segments.last().unwrap();
+        let delta = fs.saturating_mul(1000).saturating_sub(s.start);
+        let hz = u128::from(s.hz);
+        let ticks = (delta / ATTO)
+            .saturating_mul(hz)
+            .saturating_add(((delta % ATTO) * hz).div_ceil(ATTO));
+        s.tick
+            .saturating_add(u64::try_from(ticks).unwrap_or(u64::MAX))
+    }
+}
 pub fn parse_time_fs(s: &str) -> Result<u128, String> {
     let s = s.trim();
     let split = s
@@ -93,4 +151,30 @@ mod tests {
         let fs = numerator / u128::from(denominator);
         prop_assert!(fs_to_tick_ceil(fs, hz).unwrap() <= t);
     }}
+    proptest! {
+        #[test]
+        fn exact_segments(steps in prop::collection::vec(
+            (1u64..10000, prop::sample::select(vec![3, 7, 11, 24, 50, 125, 480])), 1..30
+        )) {
+            let mut timeline = Timeline::new(19, 1);
+            let mut tick = 19;
+            let mut elapsed = 0u128;
+            let denominator = 3 * 7 * 11 * 24 * 50 * 125 * 480u128;
+            let mut history = vec![];
+            for (len, mhz) in steps {
+                timeline.note(tick, mhz * 1_000_000);
+                tick += len;
+                elapsed += u128::from(len) * 1000 * (denominator / u128::from(mhz));
+                let ns = (elapsed / denominator) as u64;
+                history.push((tick, ns));
+                prop_assert_eq!(timeline.ns_at(tick), ns);
+                prop_assert_eq!(timeline.due_tick(u128::from(ns) * 1_000_000), tick);
+                prop_assert_eq!(timeline.due_tick((u128::from(ns) + 1) * 1_000_000), tick + 1);
+            }
+            for (tick, ns) in history {
+                prop_assert_eq!(timeline.ns_at(tick), ns);
+            }
+            prop_assert_eq!(timeline.due_tick(u128::MAX), u64::MAX);
+        }
+    }
 }

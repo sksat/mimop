@@ -1,4 +1,5 @@
 pub mod input;
+pub mod pcap;
 pub mod record;
 pub mod replay;
 pub mod session;
