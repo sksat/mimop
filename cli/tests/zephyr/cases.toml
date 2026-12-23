@@ -290,11 +290,11 @@ app = "tests/arch/arm/arm_thread_swap"
 ztest = true
 seconds = 20.0
 
-# Zephyr leaves the RP2040 MPU off by default. Turning it on enables
+# Zephyr leaves the Cortex-M0+ MPUs off by default. Turning one on enables
 # CONFIG_USERSPACE and the stack guards, so both syscall tests run here.
 [[case]]
 name = "arch.arm_thread_swap.mpu"
-boards = ["pico"]
+boards = ["pico", "nucleo-g071rb"]
 app = "tests/arch/arm/arm_thread_swap"
 cmake_args = ["-DCONFIG_ARM_MPU=y"]
 ztest = true
@@ -303,7 +303,7 @@ seconds = 20.0
 # Writes to read-only data and text, and execution from data, stack and heap.
 [[case]]
 name = "kernel.mem_protect_protection.mpu"
-boards = ["pico"]
+boards = ["pico", "nucleo-g071rb"]
 app = "tests/kernel/mem_protect/protection"
 cmake_args = ["-DCONFIG_ARM_MPU=y"]
 ztest = true
