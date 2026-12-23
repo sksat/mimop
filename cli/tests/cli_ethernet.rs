@@ -164,21 +164,40 @@ fn replies(bytes: &[u8], start: u64) {
     }
 }
 
-#[test]
-fn embassy_echo() {
-    let Some(elf) = firmware::build_h743_embassy_eth(concat!(
+fn embassy(name: &str) -> Option<ScratchDir> {
+    let elf = firmware::build_h743_embassy_eth(concat!(
         env!("CARGO_MANIFEST_DIR"),
         "/../board/nucleo-h743zi2"
-    )) else {
+    ))?;
+    let dir = ScratchDir::new(name);
+    fs::write(dir.join("echo"), elf).unwrap();
+    Some(dir)
+}
+
+#[test]
+#[cfg_attr(
+    debug_assertions,
+    ignore = "slow without optimization; ci.yml runs it with --release"
+)]
+fn embassy_echo() {
+    let Some(dir) = embassy("eth-echo") else {
         return;
     };
-    let dir = ScratchDir::new("eth-echo");
-    fs::write(dir.join("echo"), elf).unwrap();
     requests(&dir, 5_000_000);
+    fs::write(
+        dir.join("events"),
+        "version = 1\n[[event]]\nt = '2001ms'\nethernet = 'unplug'\n",
+    )
+    .unwrap();
+    let [h743, h753] = [BOARD, "nucleo-h753zi"].map(|board| echo_on_board(&dir, board));
+    assert_eq!(h743, h753);
+}
+
+fn echo_on_board(dir: &ScratchDir, board: &str) -> Vec<u8> {
     let run = |cmd: &str, extra: &str| {
         let args =
-            format!("{cmd} echo --board {BOARD} --timeout 810000000 --pcap out --verbose {extra}");
-        let err = cli(&dir, &args, 0);
+            format!("{cmd} echo --board {board} --timeout 810000000 --pcap out --verbose {extra}");
+        let err = cli(dir, &args, 0);
         assert!(
             err.contains("pcap: 2 frames from the firmware, 2 from the host"),
             "{err}"
@@ -193,6 +212,68 @@ fn embassy_echo() {
     assert_eq!(run("check", input), first);
     assert_eq!(run("run", "--input log.toml"), first);
 
+    let err = cli(
+        dir,
+        &format!(
+            "run echo --board {board} --timeout 810000000 --ethernet --input events --pcap-in in --pcap-in-at 2s --pcap out"
+        ),
+        0,
+    );
+    assert!(
+        err.contains("1 packet(s) dropped: cable unplugged"),
+        "{err}"
+    );
+    let packets = pcap::parse(&fs::read(dir.join("out")).unwrap()).unwrap();
+    let [arp, reply] = packets.as_slice() else {
+        panic!("{packets:?}")
+    };
+    assert_eq!(arp.data, arp_request());
+    check_arp(&reply.data);
+    // The first 400 MHz tick at or after 2 s depends on the clock switch.
+    assert!((2_000_000_000..=2_000_000_002).contains(&arp.ns));
+    assert!((arp.ns + 1..2_001_000_000).contains(&reply.ns));
+    first
+}
+
+#[test]
+#[cfg_attr(
+    debug_assertions,
+    ignore = "slow without optimization; ci.yml runs it with --release"
+)]
+fn before_link_up() {
+    let Some(dir) = embassy("eth-early") else {
+        return;
+    };
+    requests(&dir, 5_000);
+    let err = cli(
+        &dir,
+        &format!(
+            "run echo --board {BOARD} --ethernet --timeout 30000000 --pcap-in in --pcap-in-at 0ms --pcap out"
+        ),
+        0,
+    );
+    assert!(
+        err.contains("2 Ethernet frame(s) sent by the host did not reach the firmware"),
+        "{err}"
+    );
+    let packets = pcap::parse(&fs::read(dir.join("out")).unwrap()).unwrap();
+    let [arp, udp] = packets.as_slice() else {
+        panic!("{packets:?}")
+    };
+    assert_eq!(arp.data, arp_request());
+    assert_eq!(udp.data, EMBASSY.echo_request(b"echo"));
+}
+
+#[test]
+#[cfg_attr(
+    debug_assertions,
+    ignore = "slow without optimization; ci.yml runs it with --release"
+)]
+fn restored_steps_match_fast() {
+    let Some(dir) = embassy("eth-steps") else {
+        return;
+    };
+    requests(&dir, 5_000_000);
     cli(
         &dir,
         &format!("run echo --board {BOARD} --ethernet --timeout 800000000 --save-state state"),
@@ -204,6 +285,29 @@ fn embassy_echo() {
         0,
     );
     replies(&fs::read(dir.join("in")).unwrap(), 1_000_000);
+
+    let mut file = pcap::Writer::new(fs::File::create(dir.join("in")).unwrap()).unwrap();
+    for i in 0..20 {
+        let ns = i * 100_000;
+        file.packet(ns, &arp_request()).unwrap();
+        file.packet(ns + (i % 2) * 50_000, &EMBASSY.echo_request(&[i as u8]))
+            .unwrap();
+    }
+    let replay = |limit: &str| {
+        cli(
+            &dir,
+            &format!("run --load-state state --pcap-in in --pcap-in-at 0ms --pcap out {limit}"),
+            0,
+        );
+        fs::read(dir.join("out")).unwrap()
+    };
+    let steps = 1_000_000;
+    let fast = replay(&format!("--timeout {}", 800_000_000 + steps));
+    assert_eq!(fast, replay(&format!("--steps {steps}")));
+    let packets = pcap::parse(&fast).unwrap();
+    assert_eq!(packets.len(), 80);
+    check_arp(&packets[2].data);
+    EMBASSY.check_echo(&packets[3].data, &[0]);
 }
 
 #[cfg(unix)]
