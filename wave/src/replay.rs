@@ -1,4 +1,4 @@
-use crate::input::{Action, At, InputEvent, InputScript, Level, PinRef};
+use crate::input::{Action, At, EthernetInput, InputEvent, InputScript, Level, PinRef};
 use crate::time::fs_to_tick_ceil;
 use essiun_core::board::{BoardControl, UartRxAccept};
 use essiun_core::board_io::{BoardInput, BoardSignals, InputCapabilities, InputError};
@@ -47,6 +47,7 @@ impl InputSchedule {
                 Action::Uart { port, .. } => {
                     *port >= 8 || caps.paced_uart_ports & (1u8 << port) == 0
                 }
+                Action::Ethernet(_) => !caps.ethernet,
                 Action::Reset => !caps.reset,
                 Action::Fault(fault) => !fault_caps.supports(fault),
             };
@@ -175,6 +176,22 @@ pub fn apply<B: BoardInput + BoardControl + BoardSignals + ?Sized>(
         Action::Button { name, pressed } => board.set_button(name, *pressed)?,
         Action::Adc { channel, volts } => board.set_adc_voltage(*channel, *volts)?,
         Action::Reset => board.reset()?,
+        Action::Ethernet(input) => {
+            use essiun_core::ethernet::PushError;
+            let host = board
+                .ethernet()
+                .ok_or_else(|| InputError::Unsupported("Ethernet".into()))?;
+            match input {
+                EthernetInput::Cable(plugged) => host.set_cable(*plugged),
+                EthernetInput::Frame(data) => match host.push_frame(data.clone()) {
+                    Ok(()) => {}
+                    Err(PushError::Unplugged) => out.warnings.push(format!(
+                        "tick {now}: Ethernet frame dropped: cable unplugged"
+                    )),
+                    Err(e) => return Err(InputError::InvalidArgument(e.to_string())),
+                },
+            }
+        }
         Action::Fault(Fault::UartRx { port, bytes, error }) => {
             apply_paced(board, ev, now, &mut out, *port, bytes, None, Some(*error))?;
         }
@@ -301,6 +318,7 @@ impl AppliedLog {
         });
         self.warnings.extend(out.warnings.iter().cloned());
         let action = match &ev.action {
+            Action::Ethernet(EthernetInput::Frame(_)) if !out.warnings.is_empty() => return,
             Action::Uart { port, baud, .. } => {
                 if out.delivered.is_empty() && (baud.is_none() || out.continuation.is_some()) {
                     return;

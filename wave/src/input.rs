@@ -85,7 +85,13 @@ pub enum Level {
     Release,
 }
 #[derive(Debug, Clone, PartialEq)]
+pub enum EthernetInput {
+    Cable(bool),
+    Frame(Vec<u8>),
+}
+#[derive(Debug, Clone, PartialEq)]
 pub enum Action {
+    Ethernet(EthernetInput),
     Gpio {
         pin: PinRef,
         level: Level,
@@ -139,6 +145,8 @@ struct RawEvent {
     button: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pressed: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    ethernet: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     uart: Option<u8>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -199,6 +207,7 @@ impl InputScript {
                     _ => return Err("exactly one of tick or t is required".into()),
                 };
                 let count = usize::from(r.gpio.is_some())
+                    + usize::from(r.ethernet.is_some())
                     + usize::from(r.button.is_some())
                     + usize::from(r.uart.is_some() && r.fault.is_none())
                     + usize::from(r.adc.is_some())
@@ -217,7 +226,30 @@ impl InputScript {
                 if r.fault.is_none() && fault_fields {
                     return Err("unexpected fault fields".into());
                 }
-                let action = if let Some(kind) = r.fault {
+                let action = if let Some(kind) = r.ethernet {
+                    if r.level.is_some()
+                        || r.pressed.is_some()
+                        || r.baud.is_some()
+                        || r.volts.is_some()
+                        || r.text.is_some()
+                    {
+                        return Err("unexpected fields for ethernet".into());
+                    }
+                    Action::Ethernet(match (kind.as_str(), r.bytes) {
+                        ("plug", None) => EthernetInput::Cable(true),
+                        ("unplug", None) => EthernetInput::Cable(false),
+                        ("frame", Some(data)) => {
+                            use essiun_core::ethernet::FRAME_LENGTH;
+                            if !FRAME_LENGTH.contains(&data.len()) {
+                                return Err(format!("expected {FRAME_LENGTH:?} Ethernet bytes"));
+                            }
+                            EthernetInput::Frame(data)
+                        }
+                        _ => {
+                            return Err("expected ethernet plug, unplug or frame with bytes".into());
+                        }
+                    })
+                } else if let Some(kind) = r.fault {
                     if r.level.is_some()
                         || r.pressed.is_some()
                         || r.baud.is_some()
@@ -453,6 +485,7 @@ impl InputScript {
                     level: None,
                     button: None,
                     pressed: None,
+                    ethernet: None,
                     uart: None,
                     text: None,
                     bytes: None,
@@ -474,6 +507,19 @@ impl InputScript {
                     At::Fs(n) => r.t = Some(format!("{n}fs")),
                 }
                 match &ev.action {
+                    Action::Ethernet(input) => {
+                        r.ethernet = Some(
+                            match input {
+                                EthernetInput::Cable(true) => "plug",
+                                EthernetInput::Cable(false) => "unplug",
+                                EthernetInput::Frame(data) => {
+                                    r.bytes = Some(data.clone());
+                                    "frame"
+                                }
+                            }
+                            .into(),
+                        )
+                    }
                     Action::Gpio { pin, level } => {
                         r.gpio = Some(match pin {
                             PinRef::Number(n) => RawPin::Number(*n),
@@ -742,6 +788,9 @@ mod all_action_properties {
             )
                 .prop_map(|(port, bytes, baud)| Action::Uart { port, bytes, baud }),
             (0u8..16, -10.0f64..10.0).prop_map(|(channel, volts)| Action::Adc { channel, volts }),
+            any::<bool>().prop_map(|v| Action::Ethernet(EthernetInput::Cable(v))),
+            prop::collection::vec(any::<u8>(), 14..=1518)
+                .prop_map(|v| Action::Ethernet(EthernetInput::Frame(v))),
             Just(Action::Reset),
             Just(Action::Fault(Fault::WatchdogReset)),
             (any::<u64>(), 1u8..=255)
@@ -776,4 +825,21 @@ mod all_action_properties {
         prop_assert_eq!(InputScript::from_toml(&toml).unwrap(), script.clone());
         prop_assert_eq!(InputScript::from_json(&script.to_json().unwrap()).unwrap(), script);
     }}
+}
+
+#[test]
+fn ethernet_fields() {
+    for fields in [
+        "plug'\ntext='x'",
+        "plug'\nbytes=[]",
+        "frame'",
+        "frame'\nbytes=[1]",
+        "unplug'\nbaud=1",
+        "other'",
+    ] {
+        assert!(
+            InputScript::from_toml(&format!("version=1\n[[event]]\ntick=1\nethernet='{fields}"))
+                .is_err()
+        );
+    }
 }
