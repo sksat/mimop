@@ -10,7 +10,7 @@
 
 # gpio_out indexes GPn directly and STM32 ports in groups of 16.
 # Zephyr led0 is GP25 (blue on XIAO RP2040), PA5 on Nucleo-64,
-# PB0 on H743 and PC13 on Blue Pill.
+# PB0 on MB1364 and PC13 on Blue Pill.
 [boards.pico]
 led_pin = 25
 zephyr = "rpi_pico"
@@ -74,6 +74,13 @@ led_pin = 16
 zephyr = "nucleo_h743zi"
 tick_hz = 480_000_000
 hello = "nucleo_h743zi/stm32h743xx"
+op_limits = ["FLASH_ACR latency below HCLK requirement"]
+
+[boards.nucleo-h753zi]
+led_pin = 16
+zephyr = "nucleo_h753zi"
+tick_hz = 480_000_000
+hello = "nucleo_h753zi/stm32h753xx"
 op_limits = ["FLASH_ACR latency below HCLK requirement"]
 
 # The clock driver selects SYSCLK = PLL 72 MHz a few instructions before it
@@ -336,7 +343,7 @@ ztest = true
 # STM32 EXTI supports edges only. Nucleo lacks open-source output
 # with pull-down. XIAO reads low during the active-low pull-up precheck.
 [[case.skip_on]]
-boards = ["nucleo-f411re", "nucleo-f446re", "nucleo-g071rb", "nucleo-l476rg", "nucleo-h743zi2", "blue-pill"]
+boards = ["nucleo-f411re", "nucleo-f446re", "nucleo-g071rb", "nucleo-l476rg", "nucleo-h743zi2", "nucleo-h753zi", "blue-pill"]
 tests = [
     "gpio_api_1pin_int.test_gpio_int_level_active",
     "gpio_api_1pin_int.test_gpio_int_level_high_interrupt_count_1",
@@ -347,7 +354,7 @@ tests = [
 ]
 
 [[case.skip_on]]
-boards = ["nucleo-f411re", "nucleo-f446re", "nucleo-g071rb", "nucleo-l476rg", "nucleo-h743zi2", "xiao-rp2040", "xiao-rp2350"]
+boards = ["nucleo-f411re", "nucleo-f446re", "nucleo-g071rb", "nucleo-l476rg", "nucleo-h743zi2", "nucleo-h753zi", "xiao-rp2040", "xiao-rp2350"]
 tests = ["gpio_api_1pin_conf.test_gpio_pin_configure_single_ended"]
 
 [case.known_failure.blue-pill]
@@ -377,3 +384,58 @@ seconds = 3.0
 ztest = true
 # FIFO fill sleeps 500 ms. FIFO read, poll in and pending each need input.
 input = [{ at = 0.7, text = "a\r" }, { at = 0.8, text = "b\r" }, { at = 0.9, text = "c\r" }]
+
+[[case]]
+# The STM32 CRYP driver declines authenticated modes on this target.
+name = "crypto.aes"
+boards = ["nucleo-h753zi"]
+app = "tests/crypto/crypto_aes"
+seconds = 5.0
+skip = [
+    "crypto_aes.test_ccm_decrypt",
+    "crypto_aes.test_ccm_encrypt",
+    "crypto_aes.test_gcm_decrypt",
+    "crypto_aes.test_gcm_encrypt",
+]
+ztest = true
+
+[[case]]
+# ST's HAL drives the GCM and CCM phases once the devicetree allows it.
+name = "crypto.aes_aead"
+boards = ["nucleo-h753zi"]
+app = "tests/crypto/crypto_aes"
+overlay = "h753_cryp_aead.overlay"
+cmake_args = ["-DCONFIG_HEAP_MEM_POOL_SIZE=2048"]
+seconds = 5.0
+ztest = true
+
+[[case]]
+# H753 implements SHA-224 and SHA-256 among these ztest vectors.
+name = "crypto.hash"
+boards = ["nucleo-h753zi"]
+app = "tests/crypto/crypto_hash"
+seconds = 5.0
+skip = [
+    "crypto_hash.test_sha384",
+    "crypto_hash.test_sha3_224",
+    "crypto_hash.test_sha3_256",
+    "crypto_hash.test_sha3_384",
+    "crypto_hash.test_sha3_512",
+    "crypto_hash.test_sha512",
+]
+ztest = true
+
+[[case]]
+name = "crypto.sample"
+boards = ["nucleo-h753zi"]
+app = "samples/drivers/crypto"
+seconds = 5.0
+expect = [
+    ".*: Cipher Sample",
+    ".*: ECB mode ENCRYPT - Match",
+    ".*: ECB mode DECRYPT - Match",
+    ".*: CBC mode ENCRYPT - Match",
+    ".*: CBC mode DECRYPT - Match",
+    ".*: CTR mode ENCRYPT - Match",
+    ".*: CTR mode DECRYPT - Match",
+]

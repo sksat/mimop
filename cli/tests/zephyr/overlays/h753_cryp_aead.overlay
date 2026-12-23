@@ -1,0 +1,7 @@
+/*
+ * Zephyr declares AES GCM and CCM for the STM32H755's CRYP but not for the
+ * STM32H753's. Both parts implement RM0433/RM0399's four-phase algorithm.
+ */
+&cryp {
+	gcm-ccm-supported;
+};

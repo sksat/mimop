@@ -78,11 +78,20 @@ fn check_led(elf: &Path, id: &str, board: &Board) {
 }
 
 fn run_case(env: &ZephyrEnv, case: &Case, id: &str, board: &Board) -> Run {
+    let mut cmake_args = case.cmake_args.clone();
+    let overlay: Vec<_> = case
+        .overlay
+        .iter()
+        .map(|name| manifest_path().with_file_name("overlays").join(name))
+        .collect();
+    for path in &overlay {
+        cmake_args.push(format!("-DEXTRA_DTC_OVERLAY_FILE={}", path.display()));
+    }
     let elf = env.build(&ZephyrBuild {
         board: &board.zephyr,
         app: &case.app,
-        cmake_args: &case.cmake_args,
-        extra_inputs: &[],
+        cmake_args: &cmake_args,
+        extra_inputs: &overlay,
     });
     if case.check_led {
         check_led(&elf, id, board);

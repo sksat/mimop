@@ -41,6 +41,8 @@ pub struct Case {
     pub skip_on: Vec<BoardSkips>,
     #[serde(default)]
     pub cmake_args: Vec<String>,
+    /// Devicetree overlay in `tests/zephyr/overlays`.
+    pub overlay: Option<String>,
     pub seconds: f64,
     #[serde(default)]
     pub ztest: bool,
