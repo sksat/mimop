@@ -1791,8 +1791,8 @@ LSI と HSI48 は enable に ready が追従する。RCC_BDCR (§8.7) の書き�
 - PHY は自分の水晶で動くので、期限は物理時間で決め、CPU クロックが変わるたびに tick に換算し直す。リセットは 1 ms、link の確立は 100 ms とした。後者は実機では相手の機器で変わる。
 - Stop / Standby の間は MAC が止まり、届いた frame は失われる。PHY の時間は進む。CSleep では AHB1LPENR の ETH1MACLPEN / TXLPEN / RXLPEN に従って clock を止める。RCC の LPENR はどれも実装済みの bit がすべて 1 の値に reset され (RM0433 Tables 67〜76)、ETH 以外の周辺の LPENR は保存するだけである。
 - 送信中に TX の clock が止まると残りの時間を保持し、clock が戻ってから descriptor を閉じる。その frame は回線上では失われる。
-- ケーブルは最初は抜けている。host が何もつながない実行では、firmware から見て相手の機器がいない状態が正しく、link の確立による割り込みや送信が既存の結果に混ざらないからである。host は基板の `plug_ethernet` / `unplug_ethernet` / `push_ethernet_frame` / `take_ethernet_frames` を使う。基板経由で firmware をロードすると、SPI / I2C device と同じくケーブルも外れる。CLI と web UI からはまだ操作できない。
-- 送信した frame は、仮想時間の `start` / `end` を付けた `EthernetFrame` として記録する。`end` は frame 間隔の終わりで、DMA が descriptor を閉じる tick と一致する。記録は `take_ethernet_frames` で取り出すまで上限なく溜まり、保存状態にも入る。取り出さずに長く走らせると memory と保存状態が増え続ける。
+- ケーブルは最初は抜けている。host が何もつながない実行では、firmware から見て相手の機器がいない状態が正しく、link の確立による割り込みや送信が既存の結果に混ざらないからである。host は基板の `plug_ethernet` / `unplug_ethernet` / `push_ethernet_frame` / `take_ethernet_frames` を使う。基板経由で firmware をロードすると、SPI / I2C device と同じくケーブルも外れる。CLI からの接続は §11.6 の「Ethernet の接続」に書く。web UI からはまだ操作できない。
+- 送信した frame は、仮想時間の `start` / `end` を付けた `EthernetFrame` として記録する。`end` は frame 間隔の終わりで、DMA が descriptor を閉じる tick と一致する。記録は `take_ethernet_frames` で取り出すまで上限なく溜まり、保存状態にも入る。取り出さずに長く走らせると memory と保存状態が増え続ける。`essiun-wave` の `Session` は、ケーブルがつながっていれば 100M tick ごとに取り出す。GDB / BMP の session はまだ取り出さない。
 - link が無い、速度が合わない、PHY が半二重か isolate、TX の pad が未接続のいずれかなら、frame は回線上で失われ記録に残らない。MAC はそれを検出できないので、DMA は正常に完了し、TX の good counter も進む。
 - `push_ethernet_frame` はケーブルが抜けていると error を返す。ケーブルがあれば link の確立前でも受け付けるが、その frame は受信されずに失われる。まだ届いていない frame は、system reset、MAC の clock 停止、Stop で失われる。
 - MACMDIOAR、DMAMR、DMADSR の読み出しは副作用がなく、値は予定した event でしか変わらないので、polling の早送りの対象にした。周辺の番地は `bus/decode.rs` の 1 KiB 単位の表で block を 1 回だけ引き、その block の offset だけを検査する。block を足しても、ほかの周辺へのアクセスの費用は増えない。IRQ 61 は、MAC の状態が変わりうる操作があったときだけ取り直す。
@@ -1940,6 +1940,19 @@ UART 出力は実行完了後に `drain_tx()` で一括取得する。トレー�
 SoC の change log hook は採用しなかった。RP2040 の fused / quiet 経路には GPIO resolve の変種が複数あり、別作業とも衝突するためである。必要なら将来、境界 sample を hook に置き換えられる。
 
 VCD stimulus は board の `pin_by_name` で信号名を自動対応する。essiun 記録に `gpioN` と `gpioN.in` が共存するときは release (`z`) を保持する host drive 側を優先する。sigrok の `D<n>` は解析器の channel 番号なので、board の D ラベルとして解釈した場合は警告する。`--stimulus-map sig=PIN` と `--stimulus-map sig=uartK@baud[:8N1]` で明示対応できる。GPIO の `x` / `z` は release、vector は無視する。sigrok には `z` がないため、export された `gpioN.in` の `z` は 0 と読まれる。UART は bit 中央を sample して decode し、framing / parity error の byte は警告して捨てる。連続する frame は 1 つの paced event に再構成し、PL011 の baud 位相を保持する。元の event 境界や受信器内部の位相が VCD から判別できない場合、離れた frame や queue-full 後の再生は完全一致を保証しない。PL011 の stick parity (`LCR_H.SPS`) は合成しない。同一 tick に複数の pulse が着地すると最後の値だけが残る。入力の着地規則は §13.5 を参照。RP2350 には IO_BANK0 edge IRQ model がないため、host GPIO edge は firmware に割り込みを発生させない。
+
+#### Ethernet の接続
+
+`--ethernet` は起動時にケーブルをつなぎ、`--pcap FILE` は両方向の frame を記録し、`--pcap-in FILE --pcap-in-at TIME` は pcap の frame を基板に送る。基板は `BoardInput::ethernet()` で port (`EthernetHost`) を渡し、`Session` が時刻と順序を管理する。CLI は基板の型を知らない。
+
+- **時刻**: tick は CPU クロックなので、firmware がクロックを変えると tick の長さが変わる。H743 の embassy-net は 64 MHz から 400 MHz に上げるため、reset 時のクロックで換算すると 2 s が 0.32 s になる。`Timeline` はクロックが変わった tick と仮想時間の組を保持し、両方向の換算に使う。丸め誤差はクロックの変更 1 回につき 1 as 未満である。原点は command の開始時点 (復元した場合は復元点) とする。
+- **クロックの変化の検出**: `BoardSystem::run_until_clock_change` は、`sys_clk_hz` が変わった最初の step 境界で戻る。`Session` は記録か送信をする間だけこれを使い、戻るたびに次の frame の tick を計算し直す。先に決めた tick まで走らせると、途中でクロックが下がったときに期限を過ぎてしまう。`--vcd` のように 1 step ずつ進める必要はなく、どちらの進め方でも frame は同じ tick に届く。検査は H743 の batch の外側に置いたので、通常の `run_until` の命令列は増えない。
+- **記録する位置と順序**: ケーブルの相手側で見える frame を記録する。firmware の frame は受け取り終えた時刻 (`EthernetFrame::end`。frame 間隔を含むので 100 Mbit/s で 0.96 µs 遅い)、送った frame は渡した時刻とする。どちらも境界の時刻を越えないので、並べ替えずに書き出せる。同じ境界では firmware の frame の取り出し、`--input` などの入力、pcap の frame の順に処理する。link の確立前に送った frame は基板に届かないが、相手は送っているので記録には残る。ケーブルが抜けている間の frame は警告して捨て、記録にも残さない。
+- **開始時刻**: `--pcap-in-at` は省略できない。PHY の link 確立だけで 100 ms かかり、開始直後に送った frame は失われるためである。先頭の frame をこの時刻に置き、残りは間隔を保つ。順序が前後する timestamp は、直前の frame と同時とみなす。
+- **組み合わせ**: 送る前の frame は保存状態に入らないので、`--pcap-in` は `--save-state` と併用できない。復元後の実行には使える。GDB / BMP では `Session` を通らないため、`--ethernet` だけを使える。`--pcap-in` は scenario と併用できない。
+- **形式**: 読み書きは classic pcap の Ethernet だけを扱い、`wave/src/pcap.rs` に置く。書き出しは ns 精度、読み込みは両 endian と µs / ns に対応し、header が FCS 付きと示せば取り除く。途中で切れた packet と、14〜1518 byte を外れる frame は packet の番号を付けて拒否する。pcapng は `editcap` での変換を案内する。
+
+`--input` の `ethernet = "plug"` / `"unplug"` / `"frame"` でも操作でき、`--record-input` は適用した tick でこれらを書くので、同じ記録を再現できる。
 
 ### 11.7 シナリオ (TypeScript)
 
@@ -2731,7 +2744,7 @@ CPU 命令意味論については、Phase S で axiomatic property-based spec �
 
 ### 13.5 決定性リプレイ
 
-`essiun-wave` は SoC 非依存の入力・波形クレートである。入力イベントは gpio / button / uart / adc / reset を表す。TOML/JSON は `version = 1` と `[[event]]` (JSON では `event` 配列) を使い、`tick` は整数 tick、`t` は時間単位付きの値を ceil で tick に変換する。同一 tick のイベントは安定ソートし、ソース順は `--gpio-in` → `--input` → `--stimulus`、各ソース内は記述順とする。
+`essiun-wave` は SoC 非依存の入力・波形クレートである。入力イベントは gpio / button / uart / adc / ethernet / reset を表す。TOML/JSON は `version = 1` と `[[event]]` (JSON では `event` 配列) を使い、`tick` は整数 tick、`t` は時間単位付きの値を ceil で tick に変換する。同一 tick のイベントは安定ソートし、ソース順は `--gpio-in` → `--input` → `--stimulus`、各ソース内は記述順とする。
 
 入力は指定 tick 以降の最初の step 境界で適用する。`run_until` は次の入力 tick を越える値を要求しないが、命令が要求値を越えた場合はその到達境界で適用する。記録には指定 tick ではなく適用 tick を書くので、再生時も同じ境界に乗る。UART は paced RX を使い、`QueueFull` の残りは retry tick の continuation にする。受信器の無効・未初期化で破棄した byte は警告を出し、記録には残さない。`baud` は当該 RX port に残る baud override で、後続のイベントにも効く。
 

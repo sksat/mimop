@@ -271,8 +271,9 @@ silicon yet (hardware-in-the-loop testing is planned).
   Tests move frames with Hubris and embassy-net 0.8, and follow the link with
   the stm32h7xx-hal example. Buffers go in AXI SRAM, SRAM1–3 or backup SRAM.
   ITCM, DTCM and SRAM4 cause a bus error, as on silicon. The cable starts
-  unplugged. Rust code plugs it and exchanges frames through
-  `NucleoH743zi2System` or `NucleoH753ziSystem`; the CLI and the web UI cannot do so yet.
+  unplugged. The CLI plugs it, captures the traffic and sends frames
+  ([Ethernet](#ethernet)), as does Rust code through `NucleoH743zi2System` or
+  `NucleoH753ziSystem`. The web UI cannot do so yet.
 - USART1/2/3/6, UART4/5/7/8 and LPUART1 support RTS/CTS flow control.
 - SPI1–6 (H7 SPI with TSIZE, FIFO packets and frames of up to 32 bits) and
   I2C1–4 run as seven-bit masters with kernel clock selection, DMA and
@@ -565,7 +566,7 @@ supported. Run `essiun run --help` for every option.
 `--timeout` is an absolute tick; if omitted, the run gets 100000 ticks after the
 restored tick. `--load-addr`, `--entry-point`, `--initial-sp`, and session inputs
 such as `--input`, `--stimulus`, VCD, and debugger options cannot be combined
-with `--load-state`. An explicit `--board` must match the saved board.
+with `--load-state`; the [Ethernet](#ethernet) options can. An explicit `--board` must match the saved board.
 
 ### Waveforms and timed input
 
@@ -635,6 +636,49 @@ VCD timescales are 1 ns for Pico (125 MHz), 100 ps for Uno (16 MHz), and
 to the exact tick. PulseView / sigrok may infer very high sample rates; import
 with `sigrok-cli -I vcd:downsample=N` or `-I vcd:compress=N`, or use the
 corresponding PulseView import options.
+
+### Ethernet
+
+`run` and `check` connect a host to the Ethernet port of the Nucleo-H743ZI2 and
+Nucleo-H753ZI:
+
+```sh
+# Plug in the cable and capture both directions
+essiun run fw.elf --board nucleo-h743zi2 --ethernet --pcap out.pcap --timeout 900000000
+
+# Send the frames of a capture, the first one 2 virtual seconds into the run
+essiun check fw.elf --board nucleo-h743zi2 --ethernet \
+    --pcap-in in.pcap --pcap-in-at 2s --pcap out.pcap --timeout 900000000
+```
+
+- The cable is unplugged unless `--ethernet` is given. The PHY needs 100 ms to
+  bring the link up, and firmware takes longer to see it. Frames sent before that
+  are lost, so `--pcap-in` needs an explicit start time.
+- Times are virtual and count from the start of the run, or from the restored
+  state with `--load-state`. They stay correct when the firmware changes its
+  clock. A firmware frame is stamped when it has fully arrived, a sent frame
+  when it is handed over.
+- `--pcap-in` keeps the distances between frames. It does not react to the
+  firmware, so frames must already carry the right addresses. It reads classic
+  pcap with whole Ethernet frames; convert pcapng with
+  `editcap -F pcap in.pcapng in.pcap`. To send the host's half of a capture
+  again, remove the board's frames first:
+  `tshark -r out.pcap -Y 'eth.src != 02:00:00:00:00:01' -F pcap -w in.pcap`.
+- Booting once and restoring saves time: `--ethernet --save-state` after the link
+  is up, then `--load-state` with `--pcap-in`.
+
+An `--input` script can move the cable during a run and send single frames.
+`--record-input` writes the same events, so a run with `--pcap-in` can be replayed
+exactly.
+
+```toml
+[[event]]
+t = "3s"
+ethernet = "unplug"     # or "plug", or "frame" with bytes = [...]
+```
+
+`t` in a script is converted with the clock at reset. Use `tick` when the
+firmware changes its clock.
 
 ### Scenarios (TypeScript)
 
