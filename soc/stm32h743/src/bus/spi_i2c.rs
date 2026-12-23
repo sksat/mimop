@@ -16,10 +16,6 @@ pub(super) struct Links {
     #[serde(skip)]
     deadline: Option<Tick>,
     #[serde(skip)]
-    pub(super) security_due: Option<Tick>,
-    #[serde(skip)]
-    pub(super) security_dirty: bool,
-    #[serde(skip)]
     pub(super) has_routes: bool,
     #[serde(skip)]
     cs: essiun_st_ip::spi_cs::ChipSelects,
@@ -32,8 +28,6 @@ impl Links {
             spi: SpiId::ALL.map(Spi::new),
             i2c: Default::default(),
             deadline: None,
-            security_due: None,
-            security_dirty: false,
             has_routes: false,
             cs: Default::default(),
             spi_ports: Default::default(),
@@ -45,12 +39,8 @@ impl Links {
         self.i2c_ports = std::mem::take(&mut old.i2c_ports);
         self.rebuild_port_caches();
     }
-    pub(super) fn refresh_deadline(&mut self) {
-        self.deadline = self
-            .earliest_phase()
-            .into_iter()
-            .chain(self.security_due)
-            .min();
+    fn refresh_deadline(&mut self, security: Option<Tick>) {
+        self.deadline = self.earliest_phase().into_iter().chain(security).min();
     }
     fn earliest_phase(&self) -> Option<Tick> {
         self.spi
@@ -69,11 +59,15 @@ impl Links {
     }
 }
 impl Stm32h743Bus {
+    pub(super) fn refresh_link_deadline(&mut self) {
+        let security = self.security.as_ref().and_then(|s| s.due);
+        self.links.refresh_deadline(security);
+    }
     pub(crate) fn rebuild_links(&mut self) {
         self.security_changed();
         self.links.rebuild_port_caches();
         self.refresh_links();
-        self.links.refresh_deadline();
+        self.refresh_link_deadline();
         self.links_dirty = true;
         self.deadline.set(None);
     }
@@ -273,7 +267,12 @@ impl Stm32h743Bus {
             return;
         }
         let now = self.now;
-        if self.links.security_due.is_some_and(|t| t <= now) {
+        if self
+            .security
+            .as_ref()
+            .and_then(|s| s.due)
+            .is_some_and(|t| t <= now)
+        {
             self.finish_security(now);
             self.security_changed()
         }
@@ -290,7 +289,7 @@ impl Stm32h743Bus {
             }
         }
         self.links_dirty = true;
-        self.links.refresh_deadline();
+        self.refresh_link_deadline();
         if sample_nss {
             self.sample_ports();
         }
@@ -324,14 +323,18 @@ impl Stm32h743Bus {
             }
             i2c.set_clock_enabled(ratio.is_some(), self.now);
         }
-        self.links.refresh_deadline();
+        self.refresh_link_deadline();
     }
     pub(crate) fn sample_links(&mut self, nvic: &mut Nvic) {
         if !std::mem::take(&mut self.links_dirty) {
             return;
         }
 
-        if std::mem::take(&mut self.links.security_dirty) {
+        if self
+            .security
+            .as_mut()
+            .is_some_and(|s| std::mem::take(&mut s.lines_dirty))
+        {
             nvic.set_optional_line(self.security_line(79));
             nvic.set_line(80, self.security_line(80))
         }
@@ -372,7 +375,7 @@ impl Stm32h743Bus {
         } else {
             spi.read_lanes(off, lanes, now)
         };
-        self.links.refresh_deadline();
+        self.refresh_link_deadline();
         if value.is_some()
             && matches!(off, crate::spi::reg::CR1 | crate::spi::reg::CFG2)
             && self.drive_nss(id.index())
@@ -409,7 +412,7 @@ impl Stm32h743Bus {
             i2c.read(off, now)
         };
         if changes {
-            self.links.refresh_deadline();
+            self.refresh_link_deadline();
         }
         result
     }

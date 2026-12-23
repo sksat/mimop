@@ -4,6 +4,7 @@ impl Stm32h743System {
     pub fn to_state(&self) -> Result<crate::state::Stm32h743State, essiun_core::state::StateError> {
         use essiun_core::state::StateError;
         let Self {
+            _run_loop: _, // alignment marker
             cpu,
             cache: _, // Decode entries can be reconstructed from memory.
             debug: _, // Debugger sessions belong to the host.

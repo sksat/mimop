@@ -126,7 +126,9 @@ impl Stm32h743Bus {
     }
 
     /// Kept out of line: loads and stores to memory dominate, and the list of
-    /// peripherals must not shape the code of that path.
+    /// peripherals must not shape the code of that path. The gain depends on how
+    /// LLVM allocates registers: re-measure mem_loop, mpu_loop and mdma_loop of
+    /// essiun-icount when the list or the callers change.
     #[inline(never)]
     fn check_peripheral(&self, address: u32, len: u32) -> Result<Target, BusError> {
         let offset = address & 0x3fc;

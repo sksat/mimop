@@ -467,7 +467,7 @@ impl Stm32h743Bus {
         if service {
             self.service_bdma();
         }
-        self.links.refresh_deadline();
+        self.refresh_link_deadline();
         self.deadline.set(None);
     }
 

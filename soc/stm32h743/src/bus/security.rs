@@ -13,6 +13,10 @@ pub(super) const CRYP: u32 = 1 << 4;
 pub(super) struct Security {
     pub(super) hash: Hash,
     pub(super) cryp: Cryp,
+    #[serde(skip)]
+    pub(super) due: Option<Tick>,
+    #[serde(skip)]
+    pub(super) lines_dirty: bool,
 }
 impl Stm32h743Bus {
     pub(super) fn read_security(&mut self, bit: u32, offset: u32) -> u32 {
@@ -98,7 +102,7 @@ impl Stm32h743Bus {
         }
     }
     pub(super) fn security_changed(&mut self) {
-        if let Some(s) = &self.security {
+        if let Some(s) = &mut self.security {
             let due = s
                 .hash
                 .deadline()
@@ -106,12 +110,13 @@ impl Stm32h743Bus {
                 .chain(s.cryp.deadline())
                 .min()
                 .map(Tick);
-            if due != self.links.security_due {
-                self.links.security_due = due;
-                self.links.refresh_deadline();
+            let moved = due != s.due;
+            s.due = due;
+            s.lines_dirty = true;
+            if moved {
+                self.refresh_link_deadline();
                 self.deadline.set(None)
             }
-            self.links.security_dirty = true;
             self.lines_dirty = true;
             self.links_dirty = true;
         }

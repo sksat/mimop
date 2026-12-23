@@ -101,7 +101,7 @@ impl Stm32h743Bus {
                     self.sync_d3_step(at, true);
                 }
             }
-            self.links.refresh_deadline();
+            self.refresh_link_deadline();
             self.now = now;
         }
         self.sample_ports();

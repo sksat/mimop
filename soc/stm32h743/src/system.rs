@@ -35,24 +35,32 @@ use essiun_stm32_mainline::{
 };
 
 /// Single-core STM32H743 machine.
+///
+/// The state the run loop touches on every instruction starts on a cache line
+/// of its own. Without that, a peripheral that grows the bus moves the state
+/// across line boundaries and changes the wall time of code it does not run.
+#[repr(C)]
 pub struct Stm32h743System {
-    debug: essiun_stm32_mainline::debug::DebugState,
-    cpu: CpuState,
-    cache: DecodeCache,
     bus: Stm32h743Bus,
-    lenient_mmio: Option<Box<LenientMmio>>,
-    scs: Scs,
+    _run_loop: CacheLine,
     tick: Tick,
-    halt: Option<String>,
     executed: u64,
-    path_counters: PathCounters,
-    fault_policy: FaultPolicy,
+    cache: DecodeCache,
+    cpu: CpuState,
+    scs: Scs,
     sleep: SleepState,
     boundary_dirty: bool,
+    halt: Option<String>,
     poll_ff_backoff: Backoff,
+    path_counters: PathCounters,
+    fault_policy: FaultPolicy,
     op_limit_policy: OpLimitPolicy,
     op_limit_warnings: essiun_core::op_limits::OpLimitRecorder,
+    debug: essiun_stm32_mainline::debug::DebugState,
+    lenient_mmio: Option<Box<LenientMmio>>,
 }
+#[repr(align(64))]
+struct CacheLine;
 impl Stm32h743System {
     /// Create a machine with the optional HSE frequency.
     pub fn new(hse_hz: Option<u32>) -> Self {
@@ -86,6 +94,7 @@ impl Stm32h743System {
             debug: Default::default(),
             scs: reset_scs(0, bus.part()),
             bus,
+            _run_loop: CacheLine,
             lenient_mmio: None,
             tick: Tick(0),
             halt: None,
