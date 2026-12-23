@@ -66,6 +66,10 @@ fn feed(h: &mut Hash, t: u32, data: &[u8], bits: usize, dma: bool) {
     h.write(8, 256).unwrap();
 }
 fn result(h: &mut Hash, expected: &[u8]) {
+    check_banks(h, expected);
+    assert_eq!(h.read(36) & 3, 3);
+}
+fn check_banks(h: &mut Hash, expected: &[u8]) {
     for i in 0..8 {
         let word = h.read(784 + i * 4);
         if i < 5 {
@@ -78,22 +82,64 @@ fn result(h: &mut Hash, expected: &[u8]) {
                 .map_or(0, |b| u32::from_be_bytes(b.try_into().unwrap()))
         );
     }
-    assert_eq!(h.read(36) & 3, 3);
 }
 #[test]
 fn vectors() {
-    for (data, key, first) in [
-        (b"abc".as_slice(), None, 0xa9993e36),
-        (b"Hi There", Some(&[11; 20][..]), 0xb6173186),
+    // FIPS 180-4, RFC 1321, and HMAC cases 1 and 6 of RFC 2202 and RFC 4231.
+    for (a, abc, short, long) in [
+        (
+            0,
+            "a9993e364706816aba3e25717850c26c9cd0d89d",
+            "b617318655057264e28bc0b6fb378c8ef146be00",
+            "aa4ae5e15272d00e95705637ce8a3b55ed402112",
+        ),
+        (
+            1,
+            "900150983cd24fb0d6963f7d28e17f72",
+            "9294727a3638bb1c13f48ef8158bfc9d",
+            "6b1ab7fe4bd7bf8f0b62e6ce61b9d0cd",
+        ),
+        (
+            2,
+            "23097d223405d8228642a477bda255b32aadbce4bda0b3f7e36c9da7",
+            "896fb1128abbdf196832107cd49df33f47b4b1169912ba4f53684b22",
+            "95e9a0db962095adaebe9b2d6f0dbce2d499f112f2d2b7273fa6870e",
+        ),
+        (
+            3,
+            "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad",
+            "b0344c61d8db38535ca8afceaf0bf12b881dc200c9833da726e9376c2e32cff7",
+            "60e431591ee0b67f0d8a26aacbf5b77f8e0bc6213728c5140546040f0ee37f54",
+        ),
     ] {
-        let mut h = Hash::default();
-        h.write(0, 0x24 | if key.is_some() { 64 } else { 0 })
-            .unwrap();
-        for s in key.into_iter().chain([data]).chain(key) {
-            feed(&mut h, 2, s, s.len() * 8, false);
-            h.finish()
+        let k1 = &[11; 20][..if a == 1 { 16 } else { 20 }];
+        let k6 = &[0xaa; 131][..if a < 2 { 80 } else { 131 }];
+        for (data, key, hex) in [
+            (b"abc".as_slice(), None, abc),
+            (b"Hi There", Some(k1), short),
+            (
+                b"Test Using Larger Than Block-Size Key - Hash Key First",
+                Some(k6),
+                long,
+            ),
+        ] {
+            let mut h = Hash::default();
+            let mode = match key {
+                None => 0,
+                Some(k) if k.len() > 64 => MODE | LONG,
+                _ => MODE,
+            };
+            h.write(0, config(a, 2) | mode).unwrap();
+            for s in key.into_iter().chain([data]).chain(key) {
+                feed(&mut h, 2, s, s.len() * 8, false);
+                h.finish();
+            }
+            let expected: Vec<_> = (0..hex.len())
+                .step_by(2)
+                .map(|i| u8::from_str_radix(&hex[i..i + 2], 16).unwrap())
+                .collect();
+            result(&mut h, &expected);
         }
-        assert_eq!(h.read(12), first);
     }
 }
 proptest! {
@@ -189,11 +235,26 @@ fn flags() {
     assert_eq!(h.read(8), 1);
     assert_eq!(h.remaining(0) / UNIT, 66);
     h.finish();
+    let first = h.read(12);
     h.write(36, 2).unwrap();
     assert_eq!(h.read(36), 2);
     h.write(36, 0).unwrap();
     assert!(!h.irq());
-    assert_eq!(h.read(12), 0);
+    assert_eq!(h.read(12), first);
+}
+#[test]
+fn digest_survives_dcis_clear_until_init() {
+    let mut h = Hash::default();
+    h.write(0, config(3, 2)).unwrap();
+    h.write(8, 256).unwrap();
+    h.finish();
+    let expected = sha2::Sha256::digest([]);
+    result(&mut h, &expected);
+    h.write(36, 0).unwrap();
+    assert_eq!(h.read(36) & 2, 0);
+    check_banks(&mut h, &expected);
+    h.write(0, config(3, 2)).unwrap();
+    check_banks(&mut h, &[0; 32]);
 }
 #[test]
 fn dma_suspend() {

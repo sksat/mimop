@@ -116,7 +116,7 @@ impl Hash {
             36 => self.flags | (self.cr & DMA) >> 1 | u32::from(self.work_left != 0) << 3,
             0x0c..=0x1c | 0x310..=0x32c => {
                 self.finish();
-                if self.flags & 2 == 0 {
+                if self.phase != Phase::Done {
                     0
                 } else {
                     self.digest()[((o - if o < 32 { 12 } else { 0x310 }) / 4) as usize]
