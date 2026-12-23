@@ -1137,7 +1137,6 @@ impl Stm32g071System {
         };
         self.fault(cause);
     }
-    #[inline(always)]
     fn finish_instruction(
         &mut self,
         result: Result<(), CpuError>,
