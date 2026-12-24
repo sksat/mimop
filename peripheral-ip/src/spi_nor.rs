@@ -95,6 +95,35 @@ impl Default for SpiNor {
     }
 }
 impl SpiNor {
+    const W25Q256JV_ID: [u8; 3] = [0xef, 0x40, 0x19];
+
+    pub fn w25q256jv() -> Self {
+        Self {
+            jedec_id: Self::W25Q256JV_ID,
+            capacity: 1 << 25,
+            sr: [0, 2, 0],
+            ..Self::default()
+        }
+    }
+
+    // Keep the wire opcode in snapshots so address phase widths remain checkable.
+    fn decoded_command(&self) -> (u8, u8) {
+        match self.command {
+            0xbb | 0xeb => (self.command, 32), // Includes eight mode bits.
+            0x03 | 0x0b | 0x3b | 0x6b | 0x02 | 0x20 | 0x52 | 0xd8 | 0x90 | 0x5a => {
+                (self.command, 24)
+            }
+            _ if self.capacity <= 1 << 24 => (self.command, 0),
+            0x13 => (0x03, 32),
+            0x0c => (0x0b, 32),
+            0x6c => (0x6b, 32),
+            0x12 => (0x02, 32),
+            0x21 => (0x20, 32),
+            0xdc => (0xd8, 32),
+            _ => (self.command, 0),
+        }
+    }
+
     /// Changes only when a program or erase alters an array byte.
     pub fn modification_generation(&self) -> u64 {
         self.modification_generation
@@ -125,17 +154,18 @@ impl SpiNor {
         if self.selected == selected {
             return;
         }
+        let (command, _) = self.decoded_command();
         if !selected
             && self.wel
-            && (!matches!(self.command, 0x20 | 0x52 | 0xd8) || matches!(self.phase, Phase::Ignore))
+            && (!matches!(command, 0x20 | 0x52 | 0xd8) || matches!(self.phase, Phase::Ignore))
             && matches!(
-                self.command,
+                command,
                 0x02 | 0x20 | 0x52 | 0xd8 | 0xc7 | 0x60 | 0x01 | 0x31 | 0x11
             )
         {
-            match self.command {
+            match command {
                 0x20 | 0x52 | 0xd8 => {
-                    let size = match self.command {
+                    let size = match command {
                         0x20 => 4096,
                         0x52 => 32768,
                         _ => 65536,
@@ -259,8 +289,15 @@ impl SpiNor {
         (self.output >> self.output_bits) & 1
     }
     fn read_period(&self) -> usize {
-        match self.command {
-            0x03 | 0x0b | 0x3b | 0x6b | 0xbb | 0xeb => self.capacity,
+        let (command, _) = self.decoded_command();
+        match command {
+            0x03 | 0x0b | 0x3b | 0x6b | 0xbb | 0xeb => {
+                if command == self.command {
+                    self.capacity.min(1 << 24)
+                } else {
+                    self.capacity
+                }
+            }
             0x9f => 3,
             0x90 => 2,
             0x4b => 8,
@@ -269,13 +306,15 @@ impl SpiNor {
     }
     fn read_byte(&mut self, storage: &[u8]) -> u8 {
         let index = self.read_index;
-        self.read_index = (index + 1) % self.read_period();
-        if matches!(self.command, 0x6b | 0xeb) && !self.quad_enabled() {
+        let period = self.read_period();
+        self.read_index = (index + 1) % period;
+        let (command, _) = self.decoded_command();
+        if matches!(command, 0x6b | 0xeb) && !self.quad_enabled() {
             return 0xff;
         }
-        match self.command {
+        match command {
             0x03 | 0x0b | 0x3b | 0x6b | 0xbb | 0xeb => storage
-                .get((self.address as usize + index) % self.capacity)
+                .get((self.address as usize + index) % period)
                 .copied()
                 .unwrap_or(0xff),
             0x05 => self.status(1),
@@ -295,11 +334,12 @@ impl SpiNor {
                 *bits -= 1;
                 if *bits == 0 {
                     let value = *value;
-                    if matches!(self.command, 0xbb | 0xeb) {
+                    let (command, _) = self.decoded_command();
+                    if matches!(command, 0xbb | 0xeb) {
                         self.address = value >> 8;
                         self.continuous = (((value as u8) >> 4) & 3) == 0b10;
                         self.continuous_lanes = if self.continuous {
-                            if self.command == 0xbb { 2 } else { 4 }
+                            if command == 0xbb { 2 } else { 4 }
                         } else {
                             0
                         };
@@ -307,9 +347,9 @@ impl SpiNor {
                         self.address = value;
                     }
                     self.address = (self.address as usize % self.capacity) as u32;
-                    self.phase = match self.command {
+                    self.phase = match command {
                         0x03 | 0xbb => Phase::Read,
-                        0x0b | 0x3b | 0x6b | 0xeb => Phase::Dummy(match self.command {
+                        0x0b | 0x3b | 0x6b | 0xeb => Phase::Dummy(match command {
                             0xeb => 16,
                             0x6b => 32,
                             0x3b => 16,
@@ -351,11 +391,9 @@ impl SpiNor {
             self.phase = Phase::Ignore;
             return;
         }
+        let (_, width) = self.decoded_command();
         self.phase = match command {
-            0x03 | 0x0b | 0x3b | 0x6b | 0x02 | 0x20 | 0x52 | 0xd8 | 0x90 | 0x5a => {
-                Phase::Address(24, 0)
-            }
-            0xbb | 0xeb => Phase::Address(32, 0),
+            _ if width != 0 => Phase::Address(width, 0),
             0x4b => Phase::Dummy(32),
             0x9f | 0x05 | 0x35 | 0x15 => Phase::Read,
             0xab => {
@@ -404,8 +442,9 @@ impl SpiNor {
         };
     }
     fn write_byte(&mut self, byte: u8, storage: &mut [u8]) {
+        let (command, _) = self.decoded_command();
         if self.wel {
-            match self.command {
+            match command {
                 0x01 => {
                     if self.write_count < 2 {
                         self.sr[self.write_count] = if self.write_count == 0 {
@@ -432,8 +471,12 @@ impl SpiNor {
                 _ => {}
             }
         }
+        // W25Q256JV-IQ has QE fixed high.
+        if self.capacity > 1 << 24 && self.jedec_id == Self::W25Q256JV_ID {
+            self.sr[1] |= 2;
+        }
         // Page programs wrap within the page. Status writes ignore bytes after SR2.
-        self.write_count = if self.command == 0x02 {
+        self.write_count = if command == 0x02 {
             (self.write_count + 1) & 255
         } else {
             (self.write_count + 1).min(2)
@@ -479,6 +522,49 @@ mod tests {
             .collect();
         f.set_selected(false, data);
         out
+    }
+    #[test]
+    fn four_byte_commands() {
+        let mut f = SpiNor::default();
+        for cmd in [0x13, 0x0c, 0x6c, 0x12, 0x21, 0xdc] {
+            transaction(&mut f, &mut [], &[cmd]);
+            assert_eq!(f.last_unsupported, Some(cmd));
+        }
+
+        let mut f = SpiNor::w25q256jv();
+        assert_eq!(f.capacity, 1 << 25);
+        assert_eq!(f.jedec_id, [0xef, 0x40, 0x19]);
+        transaction(&mut f, &mut [], &[6]);
+        transaction(&mut f, &mut [], &[0x31, 0]);
+        assert!(f.quad_enabled());
+        let mut data = vec![0xff; f.capacity];
+        data[0] = 0x55;
+        let out = transaction(&mut f, &mut data, &[3, 0xff, 0xff, 0xff, 0, 0]);
+        assert_eq!(out[5], 0x55);
+        let page = 0x101_2300;
+        transaction(&mut f, &mut data, &[6]);
+        transaction(&mut f, &mut data, &[0x12, 1, 1, 0x23, 0xff, 0x42, 0x81]);
+        assert_eq!(data[page], 0x81);
+        assert!(!f.write_enabled());
+        for (cmd, dummy, lanes) in [(0x13, 0, 1), (0x0c, 8, 1), (0x6c, 32, 4)] {
+            f.set_selected(true, &mut data);
+            f.shift(cmd, 8, 1, Default::default(), &mut data);
+            f.shift(0x101_23ff, 32, 1, Default::default(), &mut data);
+            f.shift(0, dummy, lanes, Default::default(), &mut data);
+            assert_eq!(f.shift(0, 8, lanes, Default::default(), &mut data), 0x42);
+            f.set_selected(false, &mut data);
+        }
+        for (cmd, size) in [(0x21, 4096), (0xdc, 65536)] {
+            let base = page / size * size;
+            data[base - 1..=base + size].fill(0);
+            transaction(&mut f, &mut data, &[6]);
+            transaction(&mut f, &mut data, &[cmd, 1, 1, 0x23]);
+            assert!(f.write_enabled());
+            assert_eq!(data[page], 0);
+            transaction(&mut f, &mut data, &[cmd, 1, 1, 0x23, 0xff]);
+            assert!(data[base..base + size].iter().all(|&b| b == 0xff));
+            assert_eq!((data[base - 1], data[base + size]), (0, 0));
+        }
     }
     #[test]
     fn status_program_erase_and_reset() {

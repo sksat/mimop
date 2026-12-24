@@ -7,18 +7,14 @@ impl SpiNor {
     }
 
     fn valid_phase(&self) -> bool {
+        let (command, width) = self.decoded_command();
         match self.phase {
-            Phase::Command => self.command == 0,
+            Phase::Command => command == 0,
             Phase::Address(bits, value) => {
-                let width = match self.command {
-                    0xbb | 0xeb => 32,
-                    0x03 | 0x0b | 0x3b | 0x6b | 0x02 | 0x20 | 0x52 | 0xd8 | 0x90 | 0x5a => 24,
-                    _ => return false,
-                };
                 (1..=width).contains(&bits) && value < 1u32 << (width - bits)
             }
             Phase::Dummy(bits) => {
-                let max = match self.command {
+                let max = match command {
                     0x0b | 0x5a => 8,
                     0x3b | 0xeb => 16,
                     0xab => 24,
@@ -27,9 +23,9 @@ impl SpiNor {
                 };
                 (1..=max).contains(&bits)
             }
-            Phase::Input => matches!(self.command, 0x01 | 0x02 | 0x31 | 0x11),
+            Phase::Input => matches!(command, 0x01 | 0x02 | 0x31 | 0x11),
             Phase::Read => matches!(
-                self.command,
+                command,
                 0x03 | 0x0b
                     | 0x3b
                     | 0x6b
@@ -54,7 +50,6 @@ impl RestoreState for SpiNor {
         let valid = self.capacity != 0
             && self.capacity <= isize::MAX as usize
             && (self.address as usize) < self.capacity
-            && self.address <= 0xff_ffff
             && self.valid_phase()
             && matches!(
                 (self.continuous, self.continuous_lanes),
@@ -68,7 +63,12 @@ impl RestoreState for SpiNor {
                 || (self.output_bits == 0 && self.read_index == 0))
             && self.read_index < self.read_period()
             && (matches!(self.phase, Phase::Input) || self.write_count == 0)
-            && self.write_count <= if self.command == 2 { 255 } else { 2 };
+            && self.write_count
+                <= if self.decoded_command().0 == 2 {
+                    255
+                } else {
+                    2
+                };
         if valid {
             Ok(())
         } else {
@@ -157,23 +157,30 @@ mod tests {
 
     #[test]
     fn wrapped_transfers_remain_restorable() {
-        let mut f = SpiNor {
-            capacity: 256,
-            ..Default::default()
-        };
         let mut data = [255; 256];
-        for cmd in [3, 2, 0xbb, 0xeb, 0x9f, 0x01] {
-            f.set_selected(true, &mut data);
-            for byte in [cmd, 255, 255, 255, 0]
-                .into_iter()
-                .chain(std::iter::repeat_n(0, 260))
-            {
-                for shift in (0..8).rev() {
-                    f.shift((byte >> shift) & 1, 1, 1, Default::default(), &mut data);
-                    f.validate_restored().unwrap();
+        for (mut f, commands) in [
+            (
+                SpiNor {
+                    capacity: 256,
+                    ..Default::default()
+                },
+                [3, 2, 0xbb, 0xeb, 0x9f, 0x01],
+            ),
+            (SpiNor::w25q256jv(), [0x13, 0x0c, 0x6c, 0x12, 0x21, 0xdc]),
+        ] {
+            for cmd in commands {
+                f.set_selected(true, &mut data);
+                for byte in [cmd, 255, 255, 255, 0]
+                    .into_iter()
+                    .chain(std::iter::repeat_n(0, 260))
+                {
+                    for shift in (0..8).rev() {
+                        f.shift((byte >> shift) & 1, 1, 1, Default::default(), &mut data);
+                        f.validate_restored().unwrap();
+                    }
                 }
+                f.set_selected(false, &mut data);
             }
-            f.set_selected(false, &mut data);
         }
     }
 }
