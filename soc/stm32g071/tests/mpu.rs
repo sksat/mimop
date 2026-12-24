@@ -26,6 +26,10 @@ fn write_ppb(s: &mut System, a: u32, v: u32) {
     s.cpu_write32(a, v).unwrap();
 }
 
+fn tick(s: &System) -> Tick {
+    s.current_tick()
+}
+
 fn peek32(s: &System, a: u32) -> Option<u32> {
     s.peek(a, 4)
 }

@@ -43,6 +43,10 @@ fn write_ppb(s: &mut System, a: u32, v: u32) {
     assert!(s.write_ppb(0, a, v));
 }
 
+fn tick(s: &System) -> Tick {
+    s.current_tick
+}
+
 fn peek32(s: &System, a: u32) -> Option<u32> {
     let mut b = [0; 4];
     (s.read_memory(a, &mut b) == 4).then(|| u32::from_le_bytes(b))

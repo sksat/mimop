@@ -1,4 +1,5 @@
 use super::*;
+use proptest::prelude::*;
 
 pub(super) const PC: u32 = 0x2000_0100;
 pub(super) const DATA: u32 = 0x2000_0300;
@@ -503,5 +504,163 @@ fn default_map_forbids_peripheral_fetches() {
             assert_eq!(s.cpu().ipsr, 3, "{pc:#x} {unprivileged}");
             assert_eq!(peek32(&s, SP - 8), Some(pc));
         }
+    }
+}
+
+fn compare_slices(mut steps: System, chunks: &[u64]) -> (System, usize) {
+    use essiun_core::state::StateCodec;
+    let mut batch = steps.fork().unwrap();
+    let mut retired = 0;
+    for &chunk in chunks {
+        let end = Tick(tick(&steps).0 + chunk);
+        while tick(&steps) < end && !steps.is_halted() {
+            let pc = steps.cpu().pc;
+            let ipsr = steps.cpu().ipsr;
+            steps.step_one();
+            retired += usize::from(steps.cpu().pc != pc && ipsr == steps.cpu().ipsr);
+        }
+        batch.run_until(end);
+        assert_eq!(tick(&steps), tick(&batch));
+        assert_eq!(steps.halt_reason(), batch.halt_reason());
+        assert_eq!(steps.cpu(), batch.cpu());
+        assert!(
+            postcard::to_allocvec(steps.scs()).unwrap()
+                == postcard::to_allocvec(batch.scs()).unwrap(),
+            "SCS at {end:?}"
+        );
+        // Includes all memory, including partial stores and exception frames.
+        assert!(
+            steps.save_state_with(StateCodec::Postcard).unwrap()
+                == batch.save_state_with(StateCodec::Postcard).unwrap(),
+            "state at {end:?}"
+        );
+        if batch.is_halted() {
+            break;
+        }
+    }
+    (batch, retired)
+}
+
+fn thumb(s: &mut System, addr: u32, code: &[u16]) {
+    load(
+        s,
+        addr,
+        &code
+            .iter()
+            .flat_map(|v| v.to_le_bytes())
+            .collect::<Vec<_>>(),
+    );
+}
+
+fn random_guest(
+    ops: &[u8],
+    base: u32,
+    attr: u32,
+    ctrl: u32,
+    user: bool,
+    halt: bool,
+    reload: u32,
+    deny_stack: bool,
+) -> System {
+    // BL at +30 targets +64. SVC alternates XN on just the second halfword's subregion.
+    let mut s = program(&[0xbf00; 15]);
+    thumb(&mut s, PC + 30, &[0xf000, 0xf80f]);
+    let mut body = vec![0x3701, 0xdf00];
+    for op in ops {
+        match op {
+            0..=5 => body.push([0x6808, 0x6008, 0x7808, 0x7008, 0x8808, 0x8008][*op as usize]),
+            6 => body.extend([0xcb05, 0x4663]),
+            7 => body.extend([0xc305, 0x4663]),
+            8 => body.extend([0xb40f, 0xbc0f]),
+            9 => body.extend([0x2001, 0xf380, 0x8814]),
+            10 => body.extend([0xb672, 0xb662]),
+            11 => body.extend([0xbf40, 0xbf20]),
+            12 => body.extend([0x4628, 0x8020]),
+            13 => body.push(0xdf00),
+            14 => body.push(0x6820),
+            17 if deny_stack => body.push(0xbc0f),
+            _ => body.push(0x3001),
+        }
+    }
+    let target = if ops.contains(&16) { 31 } else { 0 };
+    thumb(&mut s, PC + 62, &[0xe7df]);
+    body.push(0xe800 - (34 + body.len() as u16 - target));
+    thumb(&mut s, PC + 64, &body);
+    for (n, offset) in [(3, 160), (11, 192), (15, 240)] {
+        load(&mut s, PC - 256 + n * 4, &(PC + offset + 1).to_le_bytes());
+    }
+    // Only BL can fault as a wide instruction. Resume at its target past XN.
+    thumb(
+        &mut s,
+        PC + 160,
+        &[
+            0x9806, 0x42b0, 0xd100, 0x3020, 0x3002, 0x9006, 0x4640, 0x2102, 0x6041, 0x4770,
+        ],
+    );
+    thumb(
+        &mut s,
+        PC + 192,
+        &[
+            0x4640, 0x2107, 0x6041, 0x4621, 0x6081, 0x4649, 0x60c1, 0x4652, 0x4051, 0x4689, 0x4659,
+            0x6001, 0x4770,
+        ],
+    );
+    thumb(&mut s, PC + 240, &[0x4770]);
+    region(&mut s, 0, PC - 256, 0x0300_0013);
+    region(&mut s, 1, SP - 512, 0x0300_0011);
+    region(&mut s, 2, DATA, attr);
+    region(&mut s, 3, DATA, 0xbf0f);
+    if deny_stack {
+        // A denied POP needs a different starting SP from a denied PUSH.
+        s.cpu_mut().sp_main = if ops.contains(&17) { SP - 40 } else { SP - 24 };
+        region(&mut s, 4, SP - 256, 0x0000_7f0f);
+    }
+    s.cpu_mut().r[1..7].copy_from_slice(&[base, 0, DATA + 188, PC, 0x3001, PC + 30]);
+    s.cpu_mut().r[12] = DATA + 188;
+    s.cpu_mut().r[8..12].copy_from_slice(&[CTRL, RW | 0xfd00 | 1 << 28, 1 << 28, ctrl]);
+    s.cpu_mut().control = user as u8;
+    write_ppb(&mut s, 0xe000_e014, reload);
+    write_ppb(&mut s, 0xe000_e010, 7);
+    enable(&mut s, 1 | (ctrl & 4));
+    if halt {
+        s.set_fault_policy(FaultPolicy::HaltBeforeDelivery);
+    }
+    s
+}
+
+#[test]
+fn checked_guest_keeps_running() {
+    let s = random_guest(
+        &[0, 1, 7, 8, 9, 10, 11, 12],
+        DATA,
+        RW,
+        3,
+        true,
+        false,
+        47,
+        false,
+    );
+    let (s, n) = compare_slices(s, &[43; 10]);
+    assert!(
+        n >= 300 && s.cpu().r[7] >= 4,
+        "{n} {:?} {:?}",
+        s.cpu(),
+        s.halt_reason()
+    );
+}
+
+proptest! {
+    #![proptest_config(ProptestConfig::with_cases(32))]
+    #[test]
+    fn checked_random_program(
+        ops in prop::collection::vec(0u8..18,8..22),
+        base in prop_oneof![6 => (0..=8u32,0..9u32).prop_map(|(n,d)|DATA+n*32+d-4),1=>Just(CTRL-4),1=>Just(0x6000_0000)],
+        ap in prop::sample::select(vec![0u32,1,2,3,5,6,7]),
+        mask in any::<u8>(), ctrl in prop::sample::select(vec![0u32,1,3,5,7]),
+        user in any::<bool>(),halt in 0..8u8,reload in 23..80u32,
+        chunks in prop::collection::vec(1u64..68,6..11),
+    ){
+        let s=random_guest(&ops,base,ap<<24|u32::from(mask)<<8|15,ctrl,user,halt==0,reload,halt==1);
+        compare_slices(s,&chunks);
     }
 }
