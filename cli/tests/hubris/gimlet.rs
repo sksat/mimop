@@ -27,8 +27,8 @@ pub struct Case {
 
 // app/gimlet/base.toml and the rev F BSPs.
 const REV_F: [(Pad, bool); 3] = [((G, 0), true), ((G, 1), false), ((G, 2), true)];
-const V1P2_GOOD: Pad = (C, 6);
-const V3P3_GOOD: Pad = (C, 7);
+const V3P3_GOOD: Pad = (C, 6);
+const V1P2_GOOD: Pad = (C, 7);
 const FLASH_CLK: Pad = (F, 10);
 const FLASH_CS: Pad = (G, 6);
 const FLASH_IO: [Pad; 4] = [(F, 8), (F, 9), (F, 7), (F, 6)];
@@ -40,13 +40,18 @@ const CRESET: Pad = (D, 5);
 const ICE40_CS: Pad = (B, 5);
 const SCK: Pad = (B, 13);
 const MOSI: Pad = (B, 15);
-const MISO: Pad = (B, 14);
 
 // This kernel has symbols but no DWARF. Task::post tests the Healthy tag as a u16.
 const TASK_SIZE: usize = 0xa8;
 const STATE: usize = 0x6c;
 const HEALTHY: u16 = 0xffff;
 const GENERATION: usize = 0x98;
+// SchedState::{InSend, InRecv(Some)} and TaskId::KERNEL as this compiler lays them out.
+const IN_SEND: u16 = 4;
+const IN_RECV: u16 = 1;
+const KERNEL: u16 = 0xffff;
+// `power` first calls `gimlet_seq` when its 1 s timer expires.
+const SETTLED: Tick = Tick(800_000_000);
 
 struct Entries(Vec<(u32, String)>);
 impl ExecObserver for Entries {
@@ -84,7 +89,7 @@ pub fn run(dist: &Path, c: &Case) -> Result<(), Failed> {
         package: Package::Tfbga240,
         hse_hz: Some(8_000_000),
         hse_bypass: false,
-        lse_hz: Some(32768),
+        lse_hz: None,
     });
     s.set_mmio_policy(MmioPolicy::Strict);
     s.load_elf(&std::fs::read(dist.join("final.elf"))?)?;
@@ -95,6 +100,8 @@ pub fn run(dist: &Path, c: &Case) -> Result<(), Failed> {
     {
         s.bus_mut().gpio_mut(port).set_external(pin, Some(level));
     }
+    // Assume W25Q256JV. bsp/gimlet_bcdef.rs specifies only 32 MiB, and
+    // drv/gimlet-hf-server accepts Winbond or Micron IDs.
     for chip in [false, true] {
         s.attach_qspi_flash(
             QspiWiring {
@@ -110,12 +117,11 @@ pub fn run(dist: &Path, c: &Case) -> Result<(), Failed> {
             SpiNor::w25q256jv(),
         );
     }
-    // The register address advances even on reads. Echo samples MOSI without driving MISO.
-    let mut attach = |model, miso| {
-        s.attach_spi_device_routed(Spi2, model, Some(ICE40_CS), (SCK, Some(MOSI), miso))
-    };
-    let counter = attach(SpiDeviceModel::register_file(), Some(MISO));
-    let tap = attach(SpiDeviceModel::echo(), None);
+    // Count every byte, including reads, without driving MISO for the unmodelled FPGA.
+    let mut attach =
+        |model| s.attach_spi_device_routed(Spi2, model, Some(ICE40_CS), (SCK, Some(MOSI), None));
+    let counter = attach(SpiDeviceModel::register_file());
+    let tap = attach(SpiDeviceModel::echo());
 
     let limit = Tick(c.ticks);
     while s.sys_clk_hz() != 400_000_000 {
@@ -165,7 +171,6 @@ pub fn run(dist: &Path, c: &Case) -> Result<(), Failed> {
         }
     }
 
-    assert!(!s.is_halted());
     assert!(entries.0.is_empty(), "missing {:?}", entries.0);
     let root = super::workspace_root(env!("CARGO_MANIFEST_DIR"));
     let expected = std::fs::read(root.join("third_party/hubris/drv/gimlet-seq-server/fpga.bin"))?;
@@ -173,6 +178,9 @@ pub fn run(dist: &Path, c: &Case) -> Result<(), Failed> {
     for (i, (a, b)) in bytes.iter().zip(expected).enumerate() {
         assert_eq!(*a, b, "byte {i}");
     }
+
+    s.run_until(SETTLED);
+    assert!(!s.is_halted(), "{:?}", s.halt_reason());
     // hf claims this buffer only after accepting the JEDEC ID. ClaimOnceCell::taken follows the buffer.
     let (block, len) = symbol_range(&task_elf(&zip, "hf"), "MEASUREMENT_BLOCK");
     assert_eq!(s.peek(block + len as u32 - 1, 1), Some(1));
@@ -180,10 +188,31 @@ pub fn run(dist: &Path, c: &Case) -> Result<(), Failed> {
     let epitaph = s.bus().memory_slice(addr, len).unwrap();
     assert!(epitaph.iter().all(|b| *b == 0), "{epitaph:?}");
     let table = s.bus().memory_slice(table, size).unwrap();
+    let half = |t: &[u8], at: usize| u16::from_le_bytes([t[at], t[at + 1]]);
     for (name, t) in tasks.iter().zip(table.chunks_exact(TASK_SIZE)) {
-        let state = u16::from_le_bytes([t[STATE], t[STATE + 1]]);
-        assert_eq!(state, HEALTHY, "{name}");
+        assert_eq!(half(t, STATE), HEALTHY, "{name}");
         assert_eq!(t[GENERATION], 0, "{name}");
+    }
+    let id = |name: &str| tasks.iter().position(|t| t == name).unwrap();
+    let blocked = |name: &str| {
+        let t = &table[id(name) * TASK_SIZE..];
+        (half(t, STATE + 2), half(t, STATE + 4))
+    };
+    // Without the FPGA nothing answers `gimlet_seq` clients, and `net` never sees state A2.
+    for name in ["thermal", "power"] {
+        assert_eq!(blocked(name), (IN_SEND, id("gimlet_seq") as u16), "{name}");
+    }
+    assert_eq!(blocked("net"), (IN_RECV, KERNEL));
+    for name in [
+        "udpecho",
+        "udpbroadcast",
+        "control_plane_agent",
+        "dump_agent",
+        "sbirpc",
+        "snitch",
+        "gimlet_inspector",
+    ] {
+        assert_eq!(blocked(name), (IN_SEND, id("net") as u16), "{name}");
     }
     assert!(s.lenient_mmio_warnings().is_empty());
     super::check_warning_kinds(
