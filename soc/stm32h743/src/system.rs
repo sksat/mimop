@@ -283,15 +283,20 @@ impl Stm32h743System {
                 if self.halt.is_some() {
                     break;
                 }
-                // A wake on entry precedes the instruction in step_one.
+                // step_one spends one more tick after its entry boundary, asleep or awake.
                 if WATCH_CLOCK && self.sys_clk_hz() != hz {
                     batch_limit = Tick(self.tick.0 + 1);
                 }
             }
             if self.sleep.kind.is_some() {
-                let peripheral = self.bus.next_event().map_or(limit.0, |t| t.0);
+                let peripheral = self.bus.next_event().map_or(batch_limit.0, |t| t.0);
                 let before = self.tick.0;
-                self.tick = Tick(limit.0.min(peripheral).min(self.scs.systick_deadline()));
+                self.tick = Tick(
+                    batch_limit
+                        .0
+                        .min(peripheral)
+                        .min(self.scs.systick_deadline()),
+                );
                 self.path_counters.record_sleep(self.tick.0 - before);
                 self.service_boundary();
                 continue;

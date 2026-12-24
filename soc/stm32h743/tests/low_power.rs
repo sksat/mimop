@@ -612,3 +612,55 @@ fn stop_firmware_keeps_hsidiv_and_checks_flash_latency_on_wake() {
         }
     }
 }
+
+#[test]
+fn bdma_changes_clock_during_wfi() {
+    use essiun_stm32h743::usart::UsartId::Lpuart1;
+    const RCC_AHB4ENR: u32 = R + 0xe0;
+    const RCC_D1CFGR: u32 = R + 0x18;
+    const USART_CR3_DMAR: u32 = 1 << 6;
+    const BDMA: u32 = 0x5802_5400;
+    const BDMA_CCR0: u32 = BDMA + 8;
+    const BDMA_CNDTR0: u32 = BDMA + 12;
+    const BDMA_CPAR0: u32 = BDMA + 16;
+    const BDMA_CMAR0: u32 = BDMA + 20;
+    const DMAMUX2_C0CR: u32 = BDMA + 0x400;
+
+    let mut s = program(&[0xbf30, 0xe7fe]);
+    configure_lpuart1(&mut s, USART_CR1_UE | USART_CR1_RE, USART_CR3_DMAR);
+    // A byte transfer to D1CPRE can halve the clock without waking the CPU.
+    for (addr, value) in [
+        (RCC_AHB4ENR, 1 << 21),
+        (DMAMUX2_C0CR, 9),
+        (BDMA_CNDTR0, 1),
+        (BDMA_CPAR0, LPUART1_RDR),
+        (BDMA_CMAR0, RCC_D1CFGR + 1),
+        (BDMA_CCR0, 1),
+    ] {
+        s.cpu_write32(addr, value).unwrap();
+    }
+    let start = Tick(100);
+    let end = Tick(start.0 + s.bus().usart(Lpuart1).frame_ticks().unwrap());
+    let limit = Tick(end.0 + 1000);
+    for (entry, expected) in [(start, end), (end, Tick(end.0 + 1))] {
+        let mut run = s.fork().unwrap();
+        // Fork before queuing RX because saving synchronizes the UART without servicing BDMA.
+        let mut step = s.fork().unwrap();
+        for system in [&mut run, &mut step] {
+            system.run_until(entry);
+            assert!(system.is_sleeping());
+            assert!(system.push_rx(Lpuart1, 8, start));
+        }
+        let hz = run.sys_clk_hz();
+        while step.sys_clk_hz() == hz && step.current_tick() < limit {
+            assert!(step.step_one());
+        }
+        assert_eq!(step.current_tick(), expected);
+        assert_eq!(step.sys_clk_hz(), hz / 2);
+        run.run_until_clock_change(limit);
+        assert_eq!(run.current_tick(), step.current_tick());
+        assert_eq!(run.sys_clk_hz(), step.sys_clk_hz());
+        assert!(run.is_sleeping() && step.is_sleeping());
+        assert!(run.save_state().unwrap() == step.save_state().unwrap());
+    }
+}
