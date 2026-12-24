@@ -109,8 +109,8 @@ impl<Ctx, const N: usize, B: ProtectedPort<Ctx, N>> ProtectedBus<B, Ctx, N> {
         self.check_slow(address, size, access)
     }
 
+    // Measured throughput depends on the cold placement hint for both slow paths (DESIGN.md §6.1).
     #[cold]
-    #[inline(never)]
     fn check_slow(&self, address: u32, size: u32, access: Access) -> Result<(), BusError> {
         if address & (size - 1) != 0 {
             return Err(BusError::Alignment {
@@ -179,7 +179,6 @@ impl<Ctx, const N: usize, B: ProtectedPort<Ctx, N>> ProtectedBus<B, Ctx, N> {
     }
 
     #[cold]
-    #[inline(never)]
     fn fetch_slow<'a>(
         &mut self,
         entry: &'a mut DecodeCacheEntry,
