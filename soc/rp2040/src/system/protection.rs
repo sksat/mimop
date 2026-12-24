@@ -108,3 +108,58 @@ pub(super) fn step(
     let (insn, width) = bus.fetch(cache, cpu.pc, master)?;
     execute_checked(cpu, &mut bus, master, &insn, width)
 }
+
+/// How the fused loop's CPU reaches the bus. The rest of the loop is shared
+/// and works on the [`SystemBus`] underneath.
+pub(super) trait CpuView<'a, const CHECKED: bool>: Sized {
+    type Bus: BusAccessor<MasterId>;
+    fn open(self, cpu: &CpuState) -> Self::Bus;
+    fn system(bus: &mut Self::Bus) -> &mut Self;
+    fn decode<'c>(
+        bus: &mut Self::Bus,
+        cache: &'c mut DecodeCache,
+        cpu: &CpuState,
+        master: &MasterId,
+    ) -> Result<(&'c DecodedInsn, u32, bool), CpuError>;
+}
+
+impl<'a> CpuView<'a, false> for SystemBus<'a> {
+    type Bus = Self;
+
+    fn open(self, _: &CpuState) -> Self {
+        self
+    }
+    fn system(bus: &mut Self) -> &mut Self {
+        bus
+    }
+    fn decode<'c>(
+        bus: &mut Self,
+        cache: &'c mut DecodeCache,
+        cpu: &CpuState,
+        master: &MasterId,
+    ) -> Result<(&'c DecodedInsn, u32, bool), CpuError> {
+        cached_decode(cache, cpu, bus, master)
+    }
+}
+
+impl<'a> CpuView<'a, true> for SystemBus<'a> {
+    type Bus = ProtectedBus<ScsBus<'a>, MasterId, 8>;
+
+    // The permission windows inside may be as old as this call: a write to the
+    // MPU breaks the batch, a CONTROL write raises a request, and exceptions
+    // are entered and left in the tick tail.
+    fn open(self, cpu: &CpuState) -> Self::Bus {
+        ScsBus(self).protected(cpu)
+    }
+    fn system(bus: &mut Self::Bus) -> &mut Self {
+        &mut bus.inner_mut().0
+    }
+    fn decode<'c>(
+        bus: &mut Self::Bus,
+        cache: &'c mut DecodeCache,
+        cpu: &CpuState,
+        master: &MasterId,
+    ) -> Result<(&'c DecodedInsn, u32, bool), CpuError> {
+        bus.fetch_batch(cache, cpu.pc, master)
+    }
+}

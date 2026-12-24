@@ -6322,8 +6322,144 @@ fn dual_one_awake_core1_dma() {
 
 const MPU_CTRL: u32 = 0xe000_ed94;
 
+fn assert_protected_state(reference: &Rp2040System, candidate: &Rp2040System) {
+    use essiun_core::state::{SaveState, StateCodec};
+    let limit = reference.current_tick;
+    assert_same(reference, candidate, &format!("protected limit {limit:?}"));
+    assert!(
+        reference.save_state_with(StateCodec::Postcard).unwrap()
+            == candidate.save_state_with(StateCodec::Postcard).unwrap(),
+        "saved state at {limit:?}"
+    );
+}
+
+fn protected_limits(mut initial: Rp2040System, core: usize, ticks: u64) -> Rp2040System {
+    assert!(initial.write_ppb(core, MPU_CTRL, 5));
+    let mut reference = initial.fork().unwrap();
+    let mut candidate = initial.fork().unwrap();
+    for limit in initial.current_tick.0 + 1..=initial.current_tick.0 + ticks {
+        reference.step_one();
+        candidate = initial.fork().unwrap();
+        candidate.run_until(Tick(limit));
+        assert_protected_state(&reference, &candidate);
+        assert_eq!(candidate.poll_ff_ticks(), 0);
+        if reference.is_halted() {
+            break;
+        }
+    }
+    candidate
+}
+
+#[test]
+fn protected_dma_limits() {
+    let mut s = settled(parked_loop());
+    load(&[0x3001, 0xe7fd], 0x2000_0000, &mut s);
+    for i in 0..4 {
+        s.bus
+            .sram_mut()
+            .write32(0x2001_0000 + 4 * i, 0xe7fd_3002 + i);
+    }
+    dma_channel(&mut s, 0, 0x2001_0000, 0x2000_0000, 4, 2, 0x3f, 1 << 4);
+    let s = protected_limits(s, 0, 12);
+    assert!(s.core0.cpu.r[0] >= 16);
+    assert!(s.code_cache_flushes() >= 2);
+
+    let mut s = toggling_pio();
+    pio_program(&mut s, 0, &[0x80a0, 0xe001, 0xe000], 1);
+    load(&FSTAT_WORD, 0x2000_0000, &mut s);
+    for &(i, v) in &FSTAT_WORD_REGS {
+        s.core0.cpu.r[i] = v;
+    }
+    dma_channel(&mut s, 0, 0x2001_0000, TXF0, 64, 2, 0, 0);
+    assert!(protected_limits(s, 0, 24).fused_ticks() > 0);
+}
+
+#[test]
+fn protected_svc_dma_limits() {
+    let mut s = parked_loop();
+    load(&[0x6813, 0xdf00, 0x6813, 0xe7fd], 0x2000_0000, &mut s);
+    load(&[0x6008, 0x4770], 0x2000_0200, &mut s);
+    s.bus.sram_mut().write32(0x2000_102c, 0x2000_0201);
+    s.write_ppb(0, 0xe000_ed08, 0x2000_1000);
+    s.write_ppb(0, MPU_CTRL + 8, 0x2001_0010);
+    s.write_ppb(0, MPU_CTRL + 12, 0x0300_000f);
+    s.core0.cpu.r[..3].copy_from_slice(&[0x0600_000f, MPU_CTRL + 12, 0x2001_0000]);
+    s.bus.sram_mut().write32(0x2002_0000, 42);
+    dma_channel(&mut s, 0, 0x2002_0000, 0x2001_0000, 128, 2, 0x3f, 0);
+    let s = protected_limits(s, 0, 48);
+    assert_eq!(s.core0.scs.read_mpu(MPU_CTRL + 12), Some(0x0600_000f));
+    assert_eq!(s.core0.cpu.r[3], 42);
+}
+
+#[test]
+fn protected_timer_limits() {
+    let mut s = timer_busy_wait_irq(1);
+    s.write_ppb(0, MPU_CTRL + 8, 0x10);
+    s.write_ppb(0, MPU_CTRL + 12, 0x0300_003f);
+    s.core0.cpu.control = 1;
+    let s = protected_limits(s, 0, 170);
+    assert_eq!(s.bus.sram().read32(0x2001_0000), Some(1));
+    assert_eq!((s.core0.cpu.ipsr, s.core0.cpu.control), (0, 1));
+}
+
+#[test]
+fn protected_dual_limits() {
+    for core in 0..2 {
+        let s = dual(
+            &[0xbf00, 0xbf00, 0xbf00, 0xbf40, 0x3001, 0xe7fd],
+            &[0xbf20, 0x3101, 0xe7fd],
+            |_| {},
+        );
+        let s = protected_limits(s, core, 16);
+        assert_eq!(s.fused_ticks() > 0, core == 0);
+        assert!(s.core1.cpu.r[1] > 0);
+        let store = [0x6008, 0x3001, 0xe7fc];
+        let s = dual(&store, &store, |s| {
+            s.core0.cpu.r[1] = 0x2001_0000;
+            s.core1.cpu.r[1] = 0x2001_0010;
+        });
+        assert_eq!(protected_limits(s, core, 12).fused_dual_ticks(), 0);
+    }
+    for sleep in [0xbf20, 0xbf30] {
+        let mut single = parked_loop();
+        single.core0.clear_event();
+        load(&[0xbf00, 0xbf00, sleep], 0x2000_0000, &mut single);
+        let single = protected_limits(single, 0, 10);
+        assert!(single.fused_ticks() > 0 && single.core0.is_sleeping());
+        let s = dual(&[0xbf00, sleep], &[0x3101, 0xe7fd], |_| {});
+        assert!(protected_limits(s, 0, 10).core0.is_sleeping());
+    }
+}
+
+#[test]
+fn protected_mmio_limits() {
+    // Enables PIO0 SM0, switches GPIO0 to PIO0, then stops the SM.
+    let mut s = toggling_pio();
+    load(
+        &[
+            0x600a, 0x6023, 0xbf00, 0xbf00, 0x6008, 0xbf00, 0x3601, 0xe7fd,
+        ],
+        0x2000_0000,
+        &mut s,
+    );
+    s.core0.cpu.r[..5].copy_from_slice(&[0, 0x5020_0000, 1, 6, 0x4001_4004]);
+    let s = protected_limits(s, 0, 24);
+    assert!(s.fused_ticks() > 0);
+    assert!(s.core0.cpu.r[6] > 0);
+}
+
+#[test]
+fn protected_invalid_store_limits() {
+    let mut s = parked_loop();
+    load(&[0xbf00, 0xbf00, 0x6008], 0x2000_0000, &mut s);
+    s.core0.cpu.r[0] = 8;
+    s.core0.cpu.r[1] = MPU_CTRL + 4;
+    let s = protected_limits(s, 0, 8);
+    assert!(s.is_halted());
+    assert!(s.halt_reason().unwrap().contains("RNR"));
+}
+
 fn protected_compare(initial: Rp2040System, ticks: u64) -> Rp2040System {
-    use essiun_core::state::{SaveState, state_payload_bytes};
     let mut b = initial.fork().unwrap();
     let mut s = initial.fork().unwrap();
     let end = Tick(s.current_tick.0 + ticks);
@@ -6334,13 +6470,8 @@ fn protected_compare(initial: Rp2040System, ticks: u64) -> Rp2040System {
         }
     }
     b.run_until(end);
-    assert_eq!(s.current_tick, b.current_tick);
     assert!(b.batched_ticks() > 0);
-    assert_same(&s, &b, "protected window");
-    assert!(
-        state_payload_bytes(&s.save_state().unwrap()).unwrap()
-            == state_payload_bytes(&b.save_state().unwrap()).unwrap()
-    );
+    assert_protected_state(&s, &b);
     b
 }
 
@@ -6389,7 +6520,7 @@ fn protection_inline() {
         }
         assert!(s.write_ppb(0, MPU_CTRL, 5));
         let result = protected_compare(s, 120);
-        assert_eq!(result.fused_ticks() + result.fused_dual_ticks(), 0);
+        assert!(result.fused_ticks() > 0);
     }
 }
 

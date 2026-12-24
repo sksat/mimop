@@ -226,6 +226,7 @@ fn mpu_loop_firmware_stays_unprivileged() {
     assert_eq!(s.core0.scs.read_mpu(CTRL), Some(5));
     assert_ne!(s.bus.sram().read32(0x2001_0000), Some(0));
     assert!(s.batched_ticks() > 1900);
+    assert!(s.fused_ticks() > 1800);
 }
 
 #[test]

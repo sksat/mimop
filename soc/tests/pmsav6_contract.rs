@@ -664,3 +664,49 @@ proptest! {
         compare_slices(s,&chunks);
     }
 }
+
+/// Runs `code` with r4 pointing at MPU_RASR of region `number` and r5 holding
+/// `attr`, in batches of every length up to 16 ticks.
+fn compare_region_change(code: &[u16], number: u32, attr: u32, control: u8) -> System {
+    const CODE_RW: u32 = 0x0300_0011;
+    let mut last = None;
+    for chunk in 1..=16 {
+        let mut s = program(code);
+        thumb(&mut s, PC + 160, &[0x6025, 0x4770]);
+        load(&mut s, PC - 256 + 11 * 4, &(PC + 161).to_le_bytes());
+        let mut regions = [(0, PC - 256, CODE_RW), (1, SP - 256, RW), (2, DATA, RW)];
+        regions.sort_by_key(|r| r.0 == number);
+        for (n, base, attr) in regions {
+            region(&mut s, n, base, attr);
+        }
+        s.cpu_mut().sp_process = DATA + 128;
+        s.cpu_mut().control = control;
+        s.cpu_mut().r[4] = CTRL + 12;
+        s.cpu_mut().r[5] = attr;
+        enable(&mut s, 1);
+        last = Some(compare_slices(s, &[chunk; 16]).0);
+    }
+    last.unwrap()
+}
+
+#[test]
+fn region_change_applies_to_the_next_instruction() {
+    let code = [0x6808, 0xbf00, 0x6025, 0x680a, 0x3301, 0xe7fe];
+    for (number, attr, passes) in [
+        (2, RW, true),
+        (2, 15, false),
+        (0, 0x1300_0011, false), // XN on the running code
+    ] {
+        let s = compare_region_change(&code, number, attr, 0);
+        assert_eq!(s.cpu().r[3], u32::from(passes), "{number} {attr:#x}");
+    }
+}
+
+#[test]
+fn handler_can_revoke_the_frame_it_returns_to() {
+    let code = [0xbf00, 0xdf00, 0x3301, 0xe7fe];
+    for (attr, returns) in [(RW, true), (15, false)] {
+        let s = compare_region_change(&code, 2, attr, 3);
+        assert_eq!(s.cpu().r[3], u32::from(returns), "{attr:#x}");
+    }
+}

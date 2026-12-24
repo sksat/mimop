@@ -11,7 +11,9 @@ use essiun_core::lenient_mmio::{LenientBus, LenientMmio, MmioPolicy};
 use essiun_core::profile::ProfileCounters;
 use essiun_core::time::Tick;
 use essiun_cortex_m::v6m::fault::{self, FaultOutcome, SvcOutcome};
-use essiun_cortex_m::v6m::protection::{execute_checked, in_scs_fallback, ppb_fallback};
+use essiun_cortex_m::v6m::protection::{
+    TransferRollback, execute_checked, in_scs_fallback, ppb_fallback,
+};
 use essiun_cortex_m::v6m::scs::Exception;
 use essiun_peripheral_ip::pl011::UART_REF_CLK_HZ;
 use essiun_rp_common::lenient_mmio::RpPolicy;
@@ -3622,21 +3624,20 @@ impl Rp2040System {
             if !self.core0.is_sleeping() && (!core1_running || self.core1.is_sleeping()) {
                 if self.poll_ff_armed {
                     if INLINE_DMA {
-                        // Active DMA always implies inline PIO, so this is
-                        // the `<true, true, true>` instantiation.
-                        if self.run_single_quiet::<0, true, true, true>(end) {
+                        // Active DMA always implies inline PIO, so INLINE_PIO is true.
+                        if self.run_single_quiet::<0, true, true, true, false>(end) {
                             return;
                         }
                     } else if INLINE_PIO {
-                        if self.run_single_quiet::<0, true, false, true>(end) {
+                        if self.run_single_quiet::<0, true, false, true, false>(end) {
                             return;
                         }
-                    } else if self.run_single_quiet::<0, false, false, true>(end) {
+                    } else if self.run_single_quiet::<0, false, false, true, false>(end) {
                         return;
                     }
                 } else {
                     let window_ended =
-                        self.run_single_quiet::<0, INLINE_PIO, INLINE_DMA, false>(end);
+                        self.run_single_quiet::<0, INLINE_PIO, INLINE_DMA, false, false>(end);
                     // An unarmed inline-DMA window arms here, not inside the
                     // loop function: the check there changed the unarmed
                     // inline-DMA loop's codegen (+0.7 to +1.1% Ir/tick on
@@ -3655,7 +3656,7 @@ impl Rp2040System {
                 // until a DMA escape or instruction exit. SEV/FIFO exits leave
                 // only CPU1's slot after CPU0, and no CPU slot after CPU1.
                 let window_ended = if self.core0.is_sleeping() {
-                    self.run_single_quiet::<1, INLINE_PIO, INLINE_DMA, false>(end)
+                    self.run_single_quiet::<1, INLINE_PIO, INLINE_DMA, false, false>(end)
                 } else {
                     self.run_dual_quiet::<INLINE_PIO, INLINE_DMA>(end)
                 };
@@ -3673,7 +3674,20 @@ impl Rp2040System {
     #[cold]
     fn window_attention<const P: bool, const D: bool>(&mut self, end: Tick) -> Option<bool> {
         self.flush_dirty();
-        (self.bus.attention() != 0).then(|| self.run_generic_ticks::<P, D>(end))
+        if self.bus.attention() == 0 {
+            None
+        } else if self.bus.protected(0)
+            && !self.core0.is_sleeping()
+            && (!self.core1.is_running() || self.core1.is_sleeping())
+        {
+            let done = self.run_single_quiet::<0, P, D, false, true>(end);
+            // Checked reads must not arm the poll fast-forward, which knows no MPU.
+            self.effects.poll_hint = false;
+            debug_assert_eq!(self.bus.attention() & !1, self.protection_bits());
+            Some(done)
+        } else {
+            Some(self.run_generic_ticks::<P, D>(end))
+        }
     }
 
     #[inline(never)]
@@ -3765,16 +3779,24 @@ impl Rp2040System {
         const INLINE_PIO: bool,
         const INLINE_DMA: bool,
         const POLL_FF: bool,
+        const CHECKED: bool,
     >(
         &mut self,
         end: Tick,
-    ) -> bool {
+    ) -> bool
+    where
+        for<'a> SystemBus<'a>: protection::CpuView<'a, CHECKED>,
+    {
+        use protection::CpuView;
+
         debug_assert_eq!(self.bus.attention() & !1, self.protection_bits());
-        if self.bus.attention() != 0
+        if !CHECKED
+            && self.bus.attention() != 0
             && let Some(done) = self.window_attention::<INLINE_PIO, INLINE_DMA>(end)
         {
             return done;
         }
+        let attention = if CHECKED { self.bus.attention() } else { 0 };
         let (tick, slow_result, dma_escaped) = {
             let (core, _other, master) = if CORE == 0 {
                 (&mut self.core0, &self.core1, &MasterId::Cpu0)
@@ -3787,7 +3809,7 @@ impl Rp2040System {
                 &mut self.fused_dual_ticks
             };
             let (cpu, nvic, decode_cache) = core.as_parts_mut();
-            let mut sys_bus = SystemBus {
+            let sys_bus = SystemBus {
                 bus: &mut self.bus,
                 nvic,
                 ipsr: [cpu.ipsr; 2],
@@ -3798,6 +3820,10 @@ impl Rp2040System {
                 profile: &mut self.profile,
                 effects: &mut self.effects,
             };
+            let mut bus = <SystemBus as CpuView<CHECKED>>::open(sys_bus, cpu);
+            let system = <SystemBus as CpuView<CHECKED>>::system;
+            let decode = <SystemBus as CpuView<CHECKED>>::decode;
+            let sys_bus = system(&mut bus);
             sys_bus.effects.poll_hint = false;
             sys_bus.effects.poll_timer = false;
             let mut tick = self.current_tick;
@@ -3826,7 +3852,8 @@ impl Rp2040System {
             // can wait for the next window to avoid a per-instruction check.
             // Keep short poll windows cheap. A later spin after polling arms
             // just runs normally without the shortcut.
-            let idle_spin = !POLL_FF
+            let idle_spin = !CHECKED
+                && !POLL_FF
                 && INLINE_PIO
                 && !INLINE_DMA
                 && matches!(
@@ -3842,6 +3869,7 @@ impl Rp2040System {
             // A batch break always exits before the next instruction.
             sys_bus.effects.batch_break = false;
             while tick < loop_end {
+                let sys_bus = system(&mut bus);
                 #[cfg(debug_assertions)]
                 {
                     let (nvic0, nvic1) = if CORE == 0 {
@@ -3863,7 +3891,7 @@ impl Rp2040System {
                     debug_assert!(CORE == 0 || !sys_bus.bus.has_prior_sram_owner());
                 }
                 if INLINE_DMA {
-                    debug_assert!(sys_bus.bus.attention() == 0);
+                    debug_assert_eq!(sys_bus.bus.attention(), attention);
                 }
                 if INLINE_PIO {
                     debug_assert_eq!(
@@ -3878,26 +3906,27 @@ impl Rp2040System {
                 sys_bus.profile.inc_total_steps();
                 sys_bus.profile.inc_cpu_steps();
                 sys_bus.current_tick = tick;
-                let full = match cached_decode(decode_cache, cpu, &mut sys_bus, master) {
-                    Ok((insn, width, full)) => {
-                        if let Err(e) =
-                            execute::execute_decoded(cpu, &mut sys_bus, master, insn, width)
-                        {
-                            slow_result = Some(Err(e));
-                            break;
-                        }
-                        full
-                    }
+                let (insn, width, full) = match decode(&mut bus, decode_cache, cpu, master) {
+                    Ok(decoded) => decoded,
                     Err(e) => {
                         slow_result = Some(Err(e));
                         break;
                     }
                 };
+                let rollback = (CHECKED && full).then(|| TransferRollback::new(cpu, insn));
+                if let Err(e) = execute::execute_decoded(cpu, &mut bus, master, insn, width) {
+                    if let Some(rollback) = rollback {
+                        rollback.on_error(cpu, &e);
+                    }
+                    slow_result = Some(Err(e));
+                    break;
+                }
+                let sys_bus = system(&mut bus);
                 debug_assert!(full || !sys_bus.effects.batch_break);
                 if full
                     && (sys_bus.effects.batch_break
                         || sys_bus.effects.cpu_flags != 0
-                        || sys_bus.bus.attention() != 0
+                        || sys_bus.bus.attention() != attention
                         || cpu.requests != 0)
                 {
                     slow_result = Some(Ok(()));
@@ -3973,7 +4002,7 @@ impl Rp2040System {
                 sys_bus.profile.inc_irq_checks();
                 sys_bus.bus.reset_banks();
                 tick.advance_one();
-                if INLINE_DMA && sys_bus.bus.attention() != 0 {
+                if INLINE_DMA && sys_bus.bus.attention() != attention {
                     break;
                 }
                 // Polling fast-forward (DESIGN.md §12.1). Only in armed
@@ -4002,7 +4031,7 @@ impl Rp2040System {
                         poll_fast_forward::<true>(
                             cpu,
                             &*decode_cache,
-                            &mut sys_bus,
+                            sys_bus,
                             &mut self.resolved_gpio,
                             quiet,
                             next_pio,
@@ -4016,7 +4045,7 @@ impl Rp2040System {
                         poll_fast_forward::<false>(
                             cpu,
                             &*decode_cache,
-                            &mut sys_bus,
+                            sys_bus,
                             &mut self.resolved_gpio,
                             quiet,
                             next_pio,
@@ -4044,7 +4073,7 @@ impl Rp2040System {
             }
             if idle_spin && tick == loop_end && tick < end {
                 idle_spin_fast_forward(
-                    &mut sys_bus,
+                    system(&mut bus),
                     &mut self.resolved_gpio,
                     quiet_gpio.unwrap(),
                     next_pio,
@@ -4066,7 +4095,7 @@ impl Rp2040System {
         // performance decision only; both instantiations produce the same CPU
         // and peripheral state. Inline-DMA windows arm in
         // `run_cpu_only_ticks` instead (see there).
-        if CORE == 0 && !POLL_FF && !INLINE_DMA && self.effects.poll_hint {
+        if !CHECKED && CORE == 0 && !POLL_FF && !INLINE_DMA && self.effects.poll_hint {
             self.poll_ff_armed = true;
         }
         self.current_tick = tick;
@@ -4078,7 +4107,7 @@ impl Rp2040System {
         }
         if let Some(result) = slow_result {
             self.batch_exits += 1;
-            self.finish_cpu_step::<false>(CORE, result);
+            self.finish_cpu_step::<CHECKED>(CORE, result);
             if self.effects.batch_break {
                 if CORE == 0 {
                     self.tick_body::<false, true>();
@@ -8971,7 +9000,7 @@ mod tests {
 
         let end = Tick(sys.current_tick.0 + 2);
         assert!(
-            sys.run_single_quiet::<0, false, false, false>(end),
+            sys.run_single_quiet::<0, false, false, false, false>(end),
             "a denied fetch must take the full tick tail"
         );
         assert_eq!(sys.current_tick.0, end.0 - 1);
