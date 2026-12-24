@@ -175,6 +175,23 @@ struct CpuBus<'a> {
     code_write: bool,
 }
 impl CpuBus<'_> {
+    fn ends_batch(
+        &mut self,
+        cache: &mut DecodeCache,
+        cpu: &CpuState<CortexM0Plus>,
+        before_mask: bool,
+        result: &Result<(), CpuError>,
+    ) -> bool {
+        if self.code_write {
+            if let Some((start, end)) = self.bus.take_sram_writes() {
+                cache.invalidate_range(start, end);
+            }
+            self.code_write = false;
+        }
+        // Both recorded halt reasons come from PPB accesses, which set touched_mmio.
+        result.is_err() || self.touched_mmio || cpu.has_requests() || before_mask != cpu.primask
+    }
+
     fn read(&mut self, a: u32, size: usize) -> Result<u32, BusError> {
         if a & (size as u32 - 1) != 0 {
             return Err(BusError::Alignment {
@@ -379,8 +396,8 @@ fn checked_step(
 ) -> Result<(), CpuError> {
     let negative = bus.scs.negative_priority();
     let mut bus = ProtectedBus::new(bus, cpu, negative);
-    let (insn, width) = bus.fetch(cache, cpu.pc, &())?;
-    execute_checked(cpu, &mut bus, &(), &insn, width)
+    let (insn, width, _) = bus.fetch_batch(cache, cpu.pc, &())?;
+    execute_checked(cpu, &mut bus, &(), insn, width)
 }
 
 pub struct Stm32g071System {
@@ -1253,62 +1270,65 @@ impl Stm32g071System {
             touched_mmio: false,
             code_write: false,
         };
+        let mut now = self.tick.0;
         let mut exit_result = None;
-        while self.tick.0 < end {
-            let pc = self.cpu.pc;
-            let before_mask = self.cpu.primask;
-            wrapper.now = self.tick.0;
-            wrapper.pc = pc;
-            let result = if CHECKED {
-                (
-                    checked_step(&mut self.cpu, &mut self.cache, &mut wrapper),
-                    true,
-                )
-            } else {
-                let entry = self.cache.entry_mut(pc);
-                let result = if entry.matches(pc) {
-                    Ok(())
-                } else {
-                    fill_decode_entry(entry, &self.cpu, &mut wrapper)
+        if CHECKED {
+            let negative = wrapper.scs.negative_priority();
+            let mut bus = ProtectedBus::new(&mut wrapper, &self.cpu, negative);
+            while now < end {
+                let pc = self.cpu.pc;
+                let before_mask = self.cpu.primask;
+                bus.inner_mut().now = now;
+                bus.inner_mut().pc = pc;
+                let (insn, width, full) = match bus.fetch_batch(&mut self.cache, pc, &()) {
+                    Ok(decoded) => decoded,
+                    Err(e) => {
+                        exit_result = Some(Err(e));
+                        break;
+                    }
                 };
-                match result {
-                    Ok(()) => {
-                        let (insn, width, full) = entry.decoded();
-                        (
-                            v6m::execute::execute_decoded(
-                                &mut self.cpu,
-                                &mut wrapper,
-                                &(),
-                                insn,
-                                width,
-                            ),
-                            full,
-                        )
-                    }
-                    Err(e) => (Err(e), true),
+                let rollback = v6m::protection::TransferRollback::new(&self.cpu, insn);
+                let result =
+                    v6m::execute::execute_decoded(&mut self.cpu, &mut bus, &(), insn, width);
+                if let Err(e) = &result {
+                    rollback.on_error(&mut self.cpu, e);
                 }
-            };
-            // Quiet instructions cannot fail, store or raise a request.
-            debug_assert!(result.1 || result.0.is_ok() && !wrapper.code_write);
-            if result.1 {
-                if wrapper.code_write {
-                    if let Some((start, end)) = wrapper.bus.take_sram_writes() {
-                        self.cache.invalidate_range(start, end);
-                    }
-                    wrapper.code_write = false;
-                }
-                // Both recorded halt reasons come from PPB accesses, which set touched_mmio.
-                if result.0.is_err()
-                    || wrapper.touched_mmio
-                    || self.cpu.has_requests()
-                    || before_mask != self.cpu.primask
+                debug_assert!(full || result.is_ok() && !bus.inner_mut().code_write);
+                if full
+                    && bus
+                        .inner_mut()
+                        .ends_batch(&mut self.cache, &self.cpu, before_mask, &result)
                 {
-                    exit_result = Some(result.0);
+                    exit_result = Some(result);
                     break;
                 }
+                now += 1;
             }
-            self.tick.0 += 1;
+        } else {
+            while now < end {
+                let pc = self.cpu.pc;
+                let before_mask = self.cpu.primask;
+                wrapper.now = now;
+                wrapper.pc = pc;
+                let entry = self.cache.entry_mut(pc);
+                if !entry.matches(pc)
+                    && let Err(e) = fill_decode_entry(entry, &self.cpu, &mut wrapper)
+                {
+                    exit_result = Some(Err(e));
+                    break;
+                }
+                let (insn, width, full) = entry.decoded();
+                let result =
+                    v6m::execute::execute_decoded(&mut self.cpu, &mut wrapper, &(), insn, width);
+                debug_assert!(full || result.is_ok() && !wrapper.code_write);
+                if full && wrapper.ends_batch(&mut self.cache, &self.cpu, before_mask, &result) {
+                    exit_result = Some(result);
+                    break;
+                }
+                now += 1;
+            }
         }
+        self.tick.0 = now;
         let mpu_error = wrapper.mpu_error;
         let unsupported_scs = wrapper.unsupported_scs;
         if let Some(result) = exit_result {
