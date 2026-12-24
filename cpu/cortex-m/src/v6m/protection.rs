@@ -67,10 +67,33 @@ impl<Ctx, const N: usize, B: ProtectedPort<Ctx, N>> ProtectedBus<B, Ctx, N> {
         &mut self.inner
     }
 
+    #[cfg(debug_assertions)]
+    pub fn assert_context(&self, cpu: &CpuState<impl V6mProfile>, negative: bool) {
+        debug_assert_eq!(
+            self.privileged,
+            cpu.mode == ExecMode::Handler || cpu.control & 1 == 0
+        );
+        debug_assert_eq!(self.negative, negative);
+        debug_assert_eq!(self.active, self.inner.mpu().applies(negative));
+    }
+
+    #[cfg(debug_assertions)]
+    fn assert_permitted(&self, address: u32, size: u32, access: Access) {
+        debug_assert!(self.inner.mpu().permits_uncached(
+            address,
+            size,
+            access,
+            self.privileged,
+            self.negative
+        ));
+    }
+
     fn check(&mut self, address: u32, size: u32, access: Access) -> Result<(), BusError> {
         if address & (size - 1) == 0 && address < 0xe000_0000 {
             let slot = &mut self.data[access as usize];
             if slot.contains_aligned(address) || !self.active {
+                #[cfg(debug_assertions)]
+                self.assert_permitted(address, size, access);
                 return Ok(());
             }
             *slot = self
@@ -78,6 +101,8 @@ impl<Ctx, const N: usize, B: ProtectedPort<Ctx, N>> ProtectedBus<B, Ctx, N> {
                 .mpu()
                 .cached_data(address, access, self.privileged);
             if slot.contains_aligned(address) {
+                #[cfg(debug_assertions)]
+                self.assert_permitted(address, size, access);
                 return Ok(());
             }
         }
@@ -144,6 +169,10 @@ impl<Ctx, const N: usize, B: ProtectedPort<Ctx, N>> ProtectedBus<B, Ctx, N> {
     ) -> Result<(&'a DecodedInsn, u32, bool), CpuError> {
         let (entry, scratch) = cache.checked_entries(pc);
         if entry.matches(pc) && self.execute.covers(pc, entry.decoded().1) {
+            #[cfg(debug_assertions)]
+            for offset in (0..entry.decoded().1).step_by(2) {
+                self.assert_permitted(pc + offset, 2, Access::Execute);
+            }
             return Ok(entry.decoded());
         }
         self.fetch_slow(entry, pc, master, scratch)

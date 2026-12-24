@@ -482,6 +482,25 @@ impl<const N: usize> Pmsa<N, V6> {
         self.enabled() && (!negative || self.regs.ctrl & 2 != 0)
     }
 
+    #[cfg(debug_assertions)]
+    pub(crate) fn permits_uncached(
+        &self,
+        address: u32,
+        size: u32,
+        access: Access,
+        privileged: bool,
+        negative: bool,
+    ) -> bool {
+        if self.applies(negative) {
+            self.window(address, access, privileged)
+                .is_some_and(|w| w.covers(address, size))
+        } else if access == Access::Execute {
+            default_execute_window(address).is_some_and(|w| w.covers(address, size))
+        } else {
+            address.checked_add(size - 1).is_some()
+        }
+    }
+
     pub(crate) fn cached_data(&self, address: u32, access: Access, privileged: bool) -> Window {
         let slot =
             &self.permitted.0[access as usize][privileged as usize][(address >> 29) as usize];
@@ -502,6 +521,10 @@ impl<const N: usize> Pmsa<N, V6> {
             [(address >> 29) as usize];
         let cached = Window::unpack(slot.load(Ordering::Relaxed));
         if cached.covers(address, 2) {
+            debug_assert!(
+                self.window(address, Access::Execute, privileged)
+                    .is_some_and(|w| w.covers(address, 2))
+            );
             return Some(cached);
         }
         let w = self.window(address, Access::Execute, privileged)?;

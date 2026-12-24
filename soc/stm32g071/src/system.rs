@@ -1280,6 +1280,11 @@ impl Stm32g071System {
                 let before_mask = self.cpu.primask;
                 bus.inner_mut().now = now;
                 bus.inner_mut().pc = pc;
+                #[cfg(debug_assertions)]
+                {
+                    let negative = bus.inner_mut().scs.negative_priority();
+                    bus.assert_context(&self.cpu, negative);
+                }
                 let (insn, width, full) = match bus.fetch_batch(&mut self.cache, pc, &()) {
                     Ok(decoded) => decoded,
                     Err(e) => {
@@ -1287,6 +1292,8 @@ impl Stm32g071System {
                         break;
                     }
                 };
+                // Not execute_checked: sharing its body with checked_step makes the
+                // interpreter a call per instruction (DESIGN.md §10.15).
                 let rollback = v6m::protection::TransferRollback::new(&self.cpu, insn);
                 let result =
                     v6m::execute::execute_decoded(&mut self.cpu, &mut bus, &(), insn, width);

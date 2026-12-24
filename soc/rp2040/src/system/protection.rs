@@ -164,6 +164,11 @@ impl<'a> CpuView<'a, true> for SystemBus<'a> {
         cpu: &CpuState,
         master: &MasterId,
     ) -> Result<(&'c DecodedInsn, u32, bool), CpuError> {
+        #[cfg(debug_assertions)]
+        {
+            let negative = bus.inner_mut().0.nvic.negative_priority();
+            bus.assert_context(cpu, negative);
+        }
         bus.fetch_batch(cache, cpu.pc, master)
     }
 }
