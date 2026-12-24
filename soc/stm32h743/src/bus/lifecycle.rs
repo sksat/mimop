@@ -22,6 +22,7 @@ impl Stm32h743Bus {
     pub(crate) fn reset_at(&mut self, now: Tick, software: bool) {
         self.sync(now);
         self.rcc.system_reset(software);
+        self.qspi.reset();
         self.eth.reset(now, self.rcc.clocks().cpu_hz.into());
         self.flash_if = FlashInterface::default();
         self.dbg = Dbgmcu::default();
@@ -135,6 +136,7 @@ impl Stm32h743Bus {
             !h.hash.valid(tick.0, self.security_div(HASH))
                 || !h.cryp.valid(tick.0, self.security_div(CRYP))
         }) || self.now != tick
+            || !self.valid_qspi(tick)
             || !self.eth.valid(tick)
             || !self.axi.valid()
             || self.pmcr & !crate::syscfg::PMCR_MASK != 0

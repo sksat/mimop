@@ -22,6 +22,7 @@ pub(super) enum Block {
     Mdma,
     Flash,
     Fmc,
+    QuadSpi,
     Rng,
     Hash,
     Cryp,
@@ -42,6 +43,7 @@ impl Block {
             0x5200_0000 | 0x5200_0400 => Mdma,
             m::FLASH_INTERFACE_BASE => Flash,
             m::FMC_BASE => Fmc,
+            m::QUADSPI_BASE => QuadSpi,
             HASH_BASE => Hash,
             CRYP_BASE => Cryp,
             m::RNG_BASE => Rng,
@@ -147,6 +149,7 @@ impl Stm32h743Bus {
             Block::Mux if matches!(offset, 0..=0x3c | 0x80 | 0x84 | 0x100..=0x11c | 0x140 | 0x144) => {
                 Target::Mux
             }
+            Block::QuadSpi if offset <= 48 && (offset != 32 || address & 3 == 0) => Target::QuadSpi,
             Block::Fmc if self.fmc.read(offset).is_some() => Target::Fmc,
             Block::Cryp
                 if self.security.is_some()
@@ -236,7 +239,7 @@ fn peripheral_decode_sweep() {
             11753211815134533208,
             14695981039346656037,
             9822214828889278748,
-            15807232751968136574,
+            1785114099124131138,
             5665387203547693586,
             5475700978508926192
         ]

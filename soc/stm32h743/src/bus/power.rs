@@ -32,6 +32,7 @@ impl Stm32h743Bus {
         }
         self.power = mode;
         self.refresh_security();
+        self.refresh_qspi();
         self.bind_stop_usarts();
         self.deadline.set(None);
         Ok(())

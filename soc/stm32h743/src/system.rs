@@ -458,6 +458,7 @@ impl Stm32h743System {
             self.bus.power = PowerState::Sleep;
             self.bus.refresh_eth();
             self.bus.refresh_security();
+            self.bus.refresh_qspi();
         } else if let Err(reason) = self.bus.enter_cstop() {
             self.sleep.kind = None;
             self.halt = Some(format!("unsupported: {reason} at PC {pc:#010x}"));
@@ -492,6 +493,7 @@ impl Stm32h743System {
             }
             self.bus.refresh_eth();
             self.bus.refresh_security();
+            self.bus.refresh_qspi();
         } else {
             self.scs.resume_systick(self.tick.0);
             if let Err(reason) = self.bus.exit_stop() {

@@ -39,8 +39,8 @@ impl Links {
         self.i2c_ports = std::mem::take(&mut old.i2c_ports);
         self.rebuild_port_caches();
     }
-    fn refresh_deadline(&mut self, security: Option<Tick>) {
-        self.deadline = self.earliest_phase().into_iter().chain(security).min();
+    fn refresh_deadline(&mut self, other: Option<Tick>) {
+        self.deadline = self.earliest_phase().into_iter().chain(other).min();
     }
     fn earliest_phase(&self) -> Option<Tick> {
         self.spi
@@ -61,10 +61,12 @@ impl Links {
 impl Stm32h743Bus {
     pub(super) fn refresh_link_deadline(&mut self) {
         let security = self.security.as_ref().and_then(|s| s.due);
-        self.links.refresh_deadline(security);
+        self.links
+            .refresh_deadline(security.into_iter().chain(self.qspi.due).min());
     }
     pub(crate) fn rebuild_links(&mut self) {
         self.security_changed();
+        self.qspi_changed();
         self.links.rebuild_port_caches();
         self.refresh_links();
         self.refresh_link_deadline();
@@ -74,6 +76,8 @@ impl Stm32h743Bus {
     pub(crate) fn inherit_ports(&mut self, old: &mut Self) {
         std::mem::swap(&mut self.eth, &mut old.eth);
         self.eth.reset(self.now, self.rcc.clocks().cpu_hz.into());
+        old.qspi.reset();
+        std::mem::swap(&mut self.qspi, &mut old.qspi);
         self.links.inherit_ports(&mut old.links);
         self.reroute_ports();
         self.dirty_ports = 0x7ff;
@@ -86,6 +90,7 @@ impl Stm32h743Bus {
         // Frames in flight finish against the devices that were wired when they started.
         self.sync_due_links();
         self.unplug_ethernet();
+        self.qspi.detach();
         self.take_ethernet_frames();
         self.links.spi_ports = Default::default();
         self.links.i2c_ports = Default::default();
@@ -276,6 +281,9 @@ impl Stm32h743Bus {
             self.finish_security(now);
             self.security_changed()
         }
+        if self.qspi.due.is_some_and(|t| t <= now) {
+            self.sync_qspi();
+        }
         let mut sample_nss = false;
         for i in 0..self.links.spi.len() {
             if self.links.spi[i].next_event().is_some_and(|t| t <= now) {
@@ -337,6 +345,9 @@ impl Stm32h743Bus {
         {
             nvic.set_optional_line(self.security_line(79));
             nvic.set_line(80, self.security_line(80))
+        }
+        if std::mem::take(&mut self.qspi.lines_dirty) {
+            nvic.set_line(92, self.qspi.line());
         }
         for id in SpiId::ALL {
             nvic.set_line(

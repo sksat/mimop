@@ -4,6 +4,20 @@ use crate::{
     spi::{SpiDeviceModel, SpiId, SpiPort},
 };
 impl Stm32h743System {
+    pub fn attach_qspi_flash(
+        &mut self,
+        wiring: crate::bus::QspiWiring,
+        flash: essiun_peripheral_ip::spi_nor::SpiNor,
+    ) -> usize {
+        self.bus_mut().attach_qspi_flash(wiring, flash)
+    }
+    pub fn qspi_storage(&self, id: usize) -> &[u8] {
+        self.bus().qspi_storage(id)
+    }
+    pub fn qspi_storage_mut(&mut self, id: usize) -> &mut [u8] {
+        self.bus_mut().qspi_storage_mut(id)
+    }
+
     /// CS is active low. With no GPIO specified the device is always selected.
     pub fn attach_spi_device(
         &mut self,

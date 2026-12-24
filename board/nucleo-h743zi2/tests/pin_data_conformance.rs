@@ -274,4 +274,29 @@ fn bus_signals_and_af_numbers_match_xml() {
         }
     }
     assert_eq!(bus, expected);
+
+    let Some(xml) = source("mcu/STM32H753XIHx.xml") else {
+        return;
+    };
+    let doc = Document::parse(&xml).unwrap();
+    for (name, pads) in ["CLK", "BK1_NCS", "BK1_IO0", "BK1_IO1", "BK1_IO2", "BK1_IO3"]
+        .into_iter()
+        .zip(essiun_stm32h743::af::QUADSPI)
+    {
+        let signal = format!("QUADSPI_{name}");
+        let expected: BTreeSet<_> = doc
+            .descendants()
+            .filter(|n| n.has_tag_name("Signal") && n.attribute("Name") == Some(signal.as_str()))
+            .filter_map(|n| gpio_name(n.parent()?.attribute("Name")?))
+            .collect();
+        let actual: BTreeSet<_> = pads
+            .iter()
+            .map(|(p, i, af)| {
+                let pad = format!("P{p:?}{i}");
+                assert_eq!(afs[&(pad.clone(), signal.as_str())], *af);
+                pad
+            })
+            .collect();
+        assert_eq!(actual, expected, "{signal}");
+    }
 }

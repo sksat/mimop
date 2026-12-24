@@ -145,6 +145,7 @@ fn check_part(part: Part) {
                 | "BDMA"
                 | "DMAMUX2"
                 | "FMC"
+                | "QUADSPI"
                 | "RNG"
                 | "HASH"
                 | "CRYP"
@@ -476,6 +477,6 @@ fn check_part(part: Part) {
     let security_registers = if part == Part::H753 { 72 + 36 } else { 0 };
     assert_eq!(
         count - security_registers,
-        47 + 647 + 104 + 28 + 24 + 3 + 1 + 42 + 20 + 12 + 209 + 1 + 6 * 14 + 4 * 11
+        47 + 647 + 104 + 28 + 24 + 3 + 1 + 42 + 20 + 12 + 209 + 1 + 6 * 14 + 4 * 11 + 13
     );
 }

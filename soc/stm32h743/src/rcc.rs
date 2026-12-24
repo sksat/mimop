@@ -599,7 +599,7 @@ impl Rcc {
 }
 
 impl Rcc {
-    // APB1L, APB2 and APB4 share the same ENR to RSTR displacement.
+    // AHB3, APB1L, APB2 and APB4 share the same ENR to RSTR displacement.
     pub(crate) fn link_reset(&self, (en, bit): (u32, u32)) -> bool {
         self.reg(en - (APB2ENR - APB2RSTR)) & (1 << bit) != 0
     }
@@ -633,6 +633,27 @@ impl Rcc {
         };
         Some((hz.into(), 1))
     }
+    fn per_ck(&self) -> Result<Option<(u64, u64)>, &'static str> {
+        match self.reg(D1CCIPR) >> 28 & 3 {
+            sel @ 0..=2 => Ok(self.oscillator(3 + sel)),
+            _ => Err("reserved RCC_D1CCIPR.CKPERSEL"),
+        }
+    }
+    pub(crate) fn qspi_changes_in_sleep(&self) -> bool {
+        self.link_enabled(crate::bus::quadspi::GATE) && self.reg(AHB3LPENR) & (1 << 14) == 0
+    }
+    pub(crate) fn qspi_ratio(&self, sleep: bool) -> Result<Option<(u64, u64)>, &'static str> {
+        if !self.link_enabled(crate::bus::quadspi::GATE) || sleep && self.qspi_changes_in_sleep() {
+            return Ok(None);
+        }
+        let rate = match self.reg(D1CCIPR) >> 4 & 3 {
+            0 => return Ok(Some((ahb(self.reg(D1CFGR)).into(), 1))),
+            1 => self.pll_output(1, Output::Q),
+            2 => self.pll_output(2, Output::R),
+            _ => self.per_ck()?,
+        };
+        Ok(rate.map(|r| self.kernel_ratio(r)))
+    }
     pub fn spi_ratio(&self, id: SpiId) -> Result<Option<(u64, u64)>, &'static str> {
         if !self.link_enabled(id.gate()) {
             return Ok(None);
@@ -644,10 +665,7 @@ impl Rcc {
                 0 => self.pll_output(1, Output::Q),
                 1 | 2 => self.pll_output(sel as usize + 1, Output::P),
                 3 => return Err("RCC_D2CCIP1R.SPI123SEL I2S_CKIN"),
-                4 => match (self.reg(D1CCIPR) >> 28) & 3 {
-                    sel @ 0..=2 => self.oscillator(3 + sel),
-                    _ => return Err("reserved RCC_D1CCIPR.CKPERSEL"),
-                },
+                4 => self.per_ck()?,
                 _ => return Err("reserved RCC_D2CCIP1R.SPI123SEL"),
             }
         } else {

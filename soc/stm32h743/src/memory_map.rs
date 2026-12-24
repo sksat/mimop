@@ -70,6 +70,7 @@ pub(crate) fn window(address: u32, len: u32) -> Option<(usize, usize)> {
 pub const DMA1_BASE: u32 = 0x4002_0000;
 pub const DMA2_BASE: u32 = 0x4002_0400;
 pub const DMAMUX1_BASE: u32 = 0x4002_0800;
+pub const QUADSPI_BASE: u32 = 0x5200_5000;
 pub const FMC_BASE: u32 = 0x5200_4000;
 pub const RNG_BASE: u32 = 0x4802_1800;
 

@@ -44,3 +44,16 @@ pub fn bus_af(port: PortId, pin: usize, signal: BusSignal, instance: u8) -> Opti
         _ => None,
     }
 }
+
+/// DS12110 bank 1, CLK, NCS and IO0 through IO3.
+pub const QUADSPI: [&[(PortId, usize, u32)]; 6] = {
+    use PortId::*;
+    [
+        &[(B, 2, 9), (F, 10, 9)],
+        &[(B, 6, 10), (B, 10, 9), (G, 6, 10)],
+        &[(C, 9, 9), (D, 11, 9), (F, 8, 10)],
+        &[(C, 10, 9), (D, 12, 9), (F, 9, 10)],
+        &[(E, 2, 9), (F, 7, 9)],
+        &[(A, 1, 9), (D, 13, 9), (F, 6, 9)],
+    ]
+};

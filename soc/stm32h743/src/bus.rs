@@ -13,6 +13,8 @@ mod lifecycle;
 mod power;
 use crate::sleep::PowerState;
 mod mainline;
+pub mod quadspi;
+pub use quadspi::QspiWiring;
 mod security;
 mod signature;
 use security::*;
@@ -64,6 +66,7 @@ enum Target {
     Mux2,
     Fmc,
     Rng,
+    QuadSpi,
     Security(u32),
     Rcc,
     Pwr,
@@ -102,6 +105,7 @@ impl<T> std::ops::DerefMut for CacheAligned<T> {
 
 #[derive(serde::Serialize, serde::Deserialize, Debug, Clone)]
 pub struct Stm32h743Bus {
+    qspi: Box<quadspi::Port>,
     // The Option tag is the part discriminator (H743=0, H753=1).
     security: Option<Box<Security>>,
     package: crate::Package,
@@ -243,6 +247,7 @@ impl Stm32h743Bus {
             mux: Default::default(),
             fmc: Default::default(),
             package,
+            qspi: Box::default(),
             security: (config.part == crate::Part::H753).then(Box::default),
             rng: Default::default(),
             rcc,
@@ -493,6 +498,7 @@ impl Stm32h743Bus {
         self.exti.irq(irq)
             || self.tim_irq(irq)
             || (matches!(irq, 79 | 80) && self.security_line(irq))
+            || (irq == 92 && self.qspi.line())
             || (irq == 61 && self.eth_line())
             || (irq == 122 && self.mdma_line())
             || ((129..=136).contains(&irq) && self.bdma_line(irq - 129))
@@ -578,6 +584,9 @@ impl Stm32h743Bus {
             Target::Bdma if self.rcc.bdma_enabled() => self.bdma.read(offset),
             Target::Mux2 if self.rcc.bdma_enabled() => self.mux2.read(offset),
             Target::Mux if self.rcc.mux_enabled(offset) => self.mux.read(offset),
+            Target::QuadSpi if self.rcc.link_enabled(quadspi::GATE) => {
+                self.access_qspi(offset, n, lanes, None)
+            }
             Target::Fmc if self.rcc.fmc_enabled() => self.fmc.read(offset).unwrap(),
             Target::Security(bit) if self.security_div(bit) != 0 => self.read_security(bit, offset),
             Target::Rng if self.rcc.rng_enabled() => self.rng.read(offset),
@@ -679,6 +688,10 @@ impl Stm32h743Bus {
                 } else {
                     self.mux_changed((offset / 4) as usize)
                 }
+            }
+            Target::QuadSpi if self.rcc.link_enabled(quadspi::GATE) => {
+                self.access_qspi(offset, n, lanes, Some(shifted));
+                Ok(())
             }
             Target::Fmc if self.rcc.fmc_enabled() => self.fmc.write(offset, shifted, lanes),
             Target::Security(bit) if self.security_div(bit) != 0 => {
@@ -836,6 +849,7 @@ impl Stm32h743Bus {
         self.lines_dirty = true;
         self.refresh_eth();
         self.refresh_security();
+        self.refresh_qspi();
         self.bind_links();
         // RCC can change peripheral outputs, but only GPIO reset changes the mux.
         if mux_reset {
