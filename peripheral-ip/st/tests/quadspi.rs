@@ -84,6 +84,7 @@ fn errors_and_stop() {
         let (mut q, mut t) = setup(1, 4, READ);
         q.sync(Tick(20), &mut t);
         q.write(CR, cr, 4, &mut t);
+        assert_eq!(q.read(CR, 4), cr & 1);
         assert_eq!(q.status(), cr & 2);
         assert_eq!(t.0.last(), Some(&(0, 0, 0)));
     }
@@ -141,9 +142,9 @@ fn unsupported() {
         q.write(CCR, 1 << bit, 4, &mut t);
         assert!(q.unsupported().is_some())
     }
-    for bit in [3, 6] {
+    for (bit, reason) in [(2, "DMAEN"), (3, "TCEN"), (6, "DFM")] {
         q.write(CR, 1 | 1 << bit, 4, &mut t);
-        assert!(q.unsupported().is_some())
+        assert_eq!(q.unsupported(), Some(reason))
     }
 }
 

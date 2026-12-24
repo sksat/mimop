@@ -103,6 +103,60 @@ fn clocks() {
     assert_eq!(b.next_event(), Some(Tick(106)));
 }
 #[test]
+fn kernel_clocks() {
+    // 64 MHz CPU, HCLK3 /2, PLL1Q 200 MHz, PLL2 P/Q/R 50/100/80 MHz, per_ck from HSE.
+    for (sel, mhz) in [(0, 32), (1, 200), (2, 80), (3, 8)] {
+        let mut b = bus();
+        pll(&mut b);
+        w(&mut b, R + 0x28, 0x4042);
+        w(&mut b, R + 0x2c, 0x3f0044);
+        w(&mut b, R + 0x38, 199 | (7 << 9) | (3 << 16) | (4 << 24));
+        w(&mut b, R, 0x5050001);
+        w(&mut b, R + 0x4c, 2 << 28 | sel << 4);
+        init(&mut b);
+        w(&mut b, Q + 20, ID);
+        assert_eq!(
+            b.next_event(),
+            Some(Tick((17u64 * 64).div_ceil(mhz))),
+            "QSPISEL={sel}"
+        );
+    }
+}
+
+#[test]
+fn poll_fifo_step_vs_run_until() {
+    for prescaler in [0, 2, 7] {
+        // Poll SR.FTF for each byte of the three-byte JEDEC ID.
+        let mut step = program(&[
+            0x60c1, 0x2503, 0x2400, 0x6802, 0x0752, 0xd5fc, 0x7e02, 0x0224, 0x18a4, 0x3d01, 0xd1f7,
+            0x4626, 0x3301, 0xe7f1,
+        ]);
+        step.cpu_mut().r[..5].copy_from_slice(&[Q + 8, ID, 0, 0, 0]);
+        let flash = SpiNor::default();
+        let [vendor, kind, size] = flash.jedec_id;
+        step.attach_qspi_flash(wiring(false), flash);
+        let b = step.bus_mut();
+        init(b);
+        route(b);
+        w(b, Q, prescaler << 24 | 1);
+        w(b, Q + 16, 2);
+        let mut run = step.fork().unwrap();
+        for tick in [13, 23, 71, 151, 389, 997] {
+            run.run_until(Tick(tick));
+            while step.current_tick() < Tick(tick) {
+                assert!(step.step_one());
+            }
+            assert!(
+                step.save_state().unwrap() == run.save_state().unwrap(),
+                "prescaler={prescaler}, tick={tick}"
+            );
+        }
+        assert!(run.cpu().r[3] >= 2);
+        assert_eq!(run.cpu().r[6], u32::from_be_bytes([0, vendor, kind, size]));
+    }
+}
+
+#[test]
 fn irq_restore() {
     for ie in [1 << 17, 1 << 18] {
         let mut s = program(&[0xe7fe]);

@@ -24,7 +24,7 @@ pub mod reg {
 }
 use reg::*;
 const MASKS: [u32; 13] = [
-    0xffdf1fdb, 0x1f0701, 0, 0, !0, 0xff7fffff, !0, !0, 0, !0, !0, 65535, 65535,
+    0xffdf1fdf, 0x1f0701, 0, 0, !0, 0xff7fffff, !0, !0, 0, !0, !0, 65535, 65535,
 ];
 #[derive(Default, Debug, Clone, Serialize, Deserialize)]
 pub struct QuadSpi {
@@ -263,6 +263,7 @@ impl QuadSpi {
             return;
         }
         self.unsupported = match a {
+            CR if value & 4 != 0 => Some("DMAEN"),
             CR if value & 8 != 0 => Some("TCEN"),
             CR if value & 64 != 0 => Some("DFM"),
             CCR if value & 1 << 27 != 0 => Some("FMODE auto-polling or memory-mapped"),
@@ -353,7 +354,7 @@ impl QuadSpi {
     pub fn valid_saved_state(&self, now: Tick) -> bool {
         self.now <= now
             && self.regs.iter().zip(MASKS).all(|(v, m)| v & !m == 0)
-            && self.reg(CR) & 0x4a == 0
+            && self.reg(CR) & 0x4e == 0
             && self.ccr() & 0xb800c000 == 0
             && self.flags & !3 == 0
             && self
