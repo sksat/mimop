@@ -167,6 +167,9 @@ fn chip_select_and_length() {
     assert_eq!(q.status(), 0x226);
     assert_eq!(q.read(DR, 4) >> 16, 0);
     assert!(q.unsupported().is_none() && q.status() & 32 == 0);
+    // RM0433 QUADSPI_DR: only a read with BUSY = 1 stalls, so an empty FIFO does not stop this one.
+    assert_eq!(q.read(DR, 4), 0);
+    assert!(q.unsupported().is_none() && q.status() & 32 == 0);
     for (a, v) in [(DCR, 31 << 16), (FCR, 2), (AR, u32::MAX)] {
         q.write(a, v, 4, &mut t);
     }
