@@ -1720,7 +1720,7 @@ mem_loop と mpu_loop の改善は、周辺の address の判定 `check_peripher
 | SRAM4 (D3) | 0x3800_0000 | 64 KiB |
 | backup SRAM | 0x3880_0000 | 4 KiB |
 
-D2 では 0x3002_0000 と 0x3004_0000 の境界をまたぐ非整列アクセス (CCR.UNALIGN_TRP = 0) と PT_LOAD を許す。保存形式は SoC・基板とも schema 10 とし、AXI GPV の設定、SYSCFG_PMCR、電源状態、WKUP の設定・フラグと前回の入力、MPU、PLL のラッチ、EXTI、TIM と未処理の DMA 要求、DMA1 / 2 と BDMA の転送位置・バッファ選択、MDMA の各 channel のレジスタと反復用のブロック長、DMAMUX1 / 2、LPUART1 の送受信状態と分周位相、FMC と RNG の状態、SPI / I2C の転送状態と attach した device を含める (schema 5 で SPI / I2C、schema 8 で動作条件の policy と警告、schema 10 で ETH の MAC・PHY・ケーブルと未配送のフレームを加えた)。D2 は従来どおり 128 / 128 / 32 KiB の 3 bank に分けて長さと内容を保存する。
+D2 では 0x3002_0000 と 0x3004_0000 の境界をまたぐ非整列アクセス (CCR.UNALIGN_TRP = 0) と PT_LOAD を許す。保存形式は SoC・基板とも schema 13 とし、AXI GPV の設定、SYSCFG_PMCR、電源状態、WKUP の設定・フラグと前回の入力、MPU、PLL のラッチ、EXTI、TIM と未処理の DMA 要求、DMA1 / 2 と BDMA の転送位置・バッファ選択、MDMA の各 channel のレジスタと反復用のブロック長、DMAMUX1 / 2、LPUART1 の送受信状態と分周位相、FMC と RNG の状態、SPI / I2C の転送状態と attach した device を含める (schema 5 で SPI / I2C、schema 8 で動作条件の policy と警告、schema 10 で ETH の MAC・PHY・ケーブルと未配送のフレーム、schema 12 で package、schema 13 で QUADSPI と attach した flash を加えた)。D2 は従来どおり 128 / 128 / 32 KiB の 3 bank に分けて長さと内容を保存する。
 
 ITCM、DTCM と AHB peripheral port は常時有効とし、ITCMCR / DTCMCR / AHBPCR の EN を落とす書き込みで停止する。電源投入時の RAM の不定値と ECC は再現せず、初期値を 0 とする。backup SRAM も通常の RAM として扱い、DBP による保護や電源断時の保持条件はモデル化しない。system reset (SYSRESETREQ と NRST) では全 RAM の内容を保持し、0 で埋めるのは電源投入に当たる ELF の読み込み時だけである。RM0433 は reset で RAM が消えるとは書いておらず、§2.1.6 の「reset で無効になる block」からも SRAM と TCM を除いている。Hubris の measurement handoff は DTCM に置いた回数を reset をまたいで数えるので、消すと起動しない。D-cache は模擬しないため、実機なら write-back 前の line として失われる AXI SRAM などへの書き込みも残る。
 
@@ -1815,9 +1815,13 @@ BDMA の転送先と転送元は SRAM4、backup SRAM と D3 の周辺に限る�
 
 **FMC** (RM0433 §22): AHB3ENR.FMCEN で register 窓を開く。BCR / BTR / BWTR、NAND と SDRAM の register は SVD の初期値を持つ。BCR1 は初期値 0x30DB で MBKEN が立っており、ST の SystemInit による 0x30D2 への変更を許す。MBKEN の 0 → 1、BCR1.FMCEN、NAND の有効化、SDRAM の動作指示、外部メモリ (0x6000_0000〜0x8FFF_FFFF、0xC000_0000〜0xDFFF_FFFF) のアクセスでは停止する。rev V では SystemInit の 0x5100_8108 への回避処理は実行されない。RCC_CIER は割り込み無効化のみ許す。
 
+**package**: SoC の構成 `Config` は `Part`、`Package` (`Lqfp144` と `Tfbga240`)、発振器を持つ。package で変わるのは、GPIO の bonded な pad、SYSCFG_PKGR (LQFP144 は 2、TFBGA240 は 8)、SYSCFG_PMCR の reset 値である。TFBGA240 は PA0 / PA0_C などの対を両方とも出しているので、PMCR は 0 (switch は閉) から始まる。pad の一覧は `STM32H753XIHx.xml` と照合する。基板は Nucleo (LQFP144) だけで、TFBGA240 は後述の Gimlet の試験が SoC を直接組み立てて使う。
+
+**QUADSPI** (RM0433 §23): `essiun-st-ip` の `quadspi.rs` が indirect mode の read と write、32 byte の FIFO、clock の停止と再開、割り込みを扱う。auto-polling、memory-mapped、DDR、dual flash、alternate byte、SIOO、timeout counter は、設定した時点で理由を付けて停止する。実機なら bus が待たされる DR のアクセス (空の FIFO の読み出しと満杯の FIFO への書き込み) も停止する。待ち時間を CPU に反映しないので、値を作って続けると実機と違う結果になるためである。FIFO が満杯になった read は 4 byte 空くと再開する。期限は HASH / CRYP と同じく SPI / I2C の期限の cache に合流させ、1 命令ごとの経路には項を足していない。`attach_qspi_flash` は flash を pad につなぐ。AF が合っていない pad では応答せず、外付けの mux、reset、chip の選択は、GPIO の level の条件 (`gates`) として表す。転送の途中で条件が外れた flash は、そこで選択から外れる。
+
 RNG は HAL の DMA テスト用に RNGEN、DRDY、DR のポーリングを扱う。値は再現可能な疑似乱数で、エントロピー、生成時間、クロックとシードの異常は再現しない。
 
-SPI1〜6 と I2C1〜4 は CS の扱いも含めて §10.14 の「SPI と I2C」に従う。LPTIM / HRTIM、DMA2D、SAI、FDCAN、USB OTG、SDMMC、QUADSPI、ADC、DAC、RTC、watchdog などは未モデルである。全窓は `soc/stm32h743/src/silicon_map.rs` に置く。strict では未モデルの周辺へのアクセスで停止し、lenient では対象の窓を SVD 由来の reset 値を持つ副作用のない register とする。system memory、OTP、option byte、未モデルの PPB や、実装済みの周辺で明示的に停止する操作 (flash の unlock、書き込み、消去など) は lenient の対象外である。
+SPI1〜6 と I2C1〜4 は CS の扱いも含めて §10.14 の「SPI と I2C」に従う。LPTIM / HRTIM、DMA2D、SAI、FDCAN、USB OTG、SDMMC、ADC、DAC、RTC、watchdog などは未モデルである。全窓は `soc/stm32h743/src/silicon_map.rs` に置く。strict では未モデルの周辺へのアクセスで停止し、lenient では対象の窓を SVD 由来の reset 値を持つ副作用のない register とする。system memory、OTP、option byte、未モデルの PPB や、実装済みの周辺で明示的に停止する操作 (flash の unlock、書き込み、消去など) は lenient の対象外である。
 
 **基板**: UM2407 Rev 6 §§1–2 Table 1 pp.7–8 の STM32H743ZIT6 は LQFP144。SYSCFG_PKGR は 2 (RM0433 Rev 9 §12.3.11 pp.561–562 の表記は TQFP144、DS12110 Rev 11 §8.4 p.324)。 `essiun-nucleo-h743zi2` (`board/nucleo-h743zi2`) は MB1364 の既定配線 (UM2407 §§6〜7) を使う。LD1 (緑、PB0)、LD2 (黄、PE1)、LD3 (赤、PB14) はいずれも High で点灯する。`leds()` と `LedStates::Independent` は 3 個の点灯状態をこの順に返す。共通 GPIO API の 64 pin は PA〜PD である。B1 は押下時に PC13 を High にし、polling または EXTI13 (IRQ 40) で検出する。UART 0 は ST-LINK VCP (USART3、PD8 TX / PD9 RX、AF7) である。LPUART1 (PA9 / PA10 の AF3 または PB6 / PB7 の AF8) は SoC API で送受信する。HSE は ST-LINK の MCO 8 MHz を PH0 に入れる bypass (SB45 ON、SB3 / SB4 OFF)、LSE は 32.768 kHz 水晶とする。`with_st_link_mco(false)` または `--st-link-mco off` で HSE を切断できる。復元時は保存状態の設定を引き継ぐ。CLI は `--board nucleo-h743zi2` で選び、RTT は DTCM 128 KiB、AXI SRAM 512 KiB、SRAM1–3 288 KiB、SRAM4 64 KiB の順に走査する。ring buffer はどちらか 1 窓に収める。
 
@@ -2701,6 +2705,7 @@ ztest の導入で見つけた emulator の不具合 (ARMv6-M の CCR 書き込�
 | nucleo-h743zi2 | demo-stm32h743-nucleo | 400 | app-h743.toml で割り当てる | PB0 |
 | nucleo-h753zi | demo-stm32h753-nucleo | 400 | app-h753.toml で割り当てる | PB0 |
 | nucleo-h743zi2 / nucleo-h753zi | tests-stm32h743 / tests-stm32h753 | 64 | test/tests-stm32h7 の各 app で割り当てる | — |
+| なし (STM32H753 の TFBGA240) | gimlet-f | 400 | app/gimlet/rev-f.toml で割り当てる | — |
 
 Tock は `make -C boards/<board>` で kernel を作る。libtock-rs の staging clone に、リポジトリに収録した `cli/tests/tock/libtock-rs.Cargo.lock` を Cargo.lock として置き、essiun 独自の app は `cli/tests/tock/apps` から clone の `examples/` にコピーする。lockfile の内容も cache key に含める。libtock-rs の platform 表は 2.3 の process RAM 配置と合わないので、`LIBTOCK_LINKER_*` で領域を指定して example を `--locked` で release build し、elf2tab 0.13.0 で TBF にする。kernel ELF の entry とファイル上にデータを持つ PT_LOAD の物理アドレスを保ち、app flash に TBF と探索を止める 4 KiB の 0xff を追加して trial ごとに ELF32 を作る。Tock の kernel と TBF、Hubris の 3 本の ELF は `target/{tock,hubris}` に atomic rename で保存する。key には対応する tree の commit と追跡ファイルの差分、patch の内容、rustc・Cargo・変換ツールの版、host、build 引数と指定した環境変数、builder のソースを含める。
 
@@ -2714,7 +2719,17 @@ Hubris のデモは基板ごとに 1 trial で、in-process の通信試験 1 �
 
 実行 B は生成した scenario で LD1 (PB0) の最初のエッジから続く 2 区間を測り、各間隔が 200,000,000 ± 200,000 tick に収まることを確かめる。上限は 700,000,000 tick で、終了コード 0 に加えて `scenario passed` の出力を要求する。
 
-Ryzen 7 7840U (16 threads) での release 実測では、Tock 12 件は kernel 3 本と app 3 本 × 3 board の cold build 込みで約 63 秒、cache hit 時は約 7 秒 (leds の scenario と mpu_probe の実行が占める)。Hubris の cold build は約 4 分、作業領域は約 7 GB。実行 A (10 億 tick、coverage 収集で命令ごとに記録する) は約 123 秒、実行 B (7 億 tick、scenario は 1 step ずつ進む) は約 150 秒で、trial 全体は cache hit 時に約 4.5 分である。デモ 2 件、カーネル試験 2 件、HASH driver の 5 件を `--test-threads 1` と cargo の job 数 6 で順に走らせると、cold で約 24 分 (1,429 秒) である。内訳はデモが 1 件約 8.5 分 (build 約 4.3 分)、カーネル試験と HASH driver が 1 件約 2.3 分で、後者はほぼ全てが image の build である。H753 の追加分はこのうち約 13 分を占める。
+**Gimlet の image (2026-12)**: Oxide の server 基板 Gimlet の SP (STM32H753XI) で動く `app/gimlet/rev-f.toml` を、変更せずに build して strict MMIO で起動する (`cli/tests/hubris/gimlet.rs`)。rev F は一番新しい改版で、dev や lab の付かない構成を選んだ。基板の model は作らず、試験が SoC に配線する。与えるのは、改版を示す PG0〜2、FPGA の電源の power good (PC6、PC7)、消去済みの W25Q256JV 2 個、low のままの CDONE (PB4) である。
+
+1. RoT が測定の結果を DTCM に書かないので、image は 200 ms ごとに自分を reset し、20 回で諦めて `RetryCountExceeded` を記録し、kernel へ進む。回数は DTCM にあり、system reset をまたいで残る必要がある。
+2. kernel は PLL を 400 MHz に切り替え、idle を含む 29 個の task を全て起動する。host flash を扱う `hf` は QUADSPI で JEDEC ID を読んで初期化を終える。
+3. `gimlet_seq` は iCE40 の CRESET (PD5) を上げ、135,100 byte の bitstream を SPI2 に送る。試験は MOSI の全 byte を `fpga.bin` と比べる。CDONE が low なので driver は `ConfigDidNotComplete` を返し、`gimlet_seq` は CRESET を下げて初めからやり直す。
+
+試験は 3 のやり直しが始まる所で終わる。ここまでに fault と task の再起動は無く、警告は MPU の base の 1 件だけである。この先は止まるのではなく、`gimlet_seq` がやり直しを続ける。`thermal` と `power` は `gimlet_seq` の応答を、`net` は電源状態が A2 になるのを待ち、`net` を呼ぶ task もそこで待つ。先へ進めるには、bitstream を受けて CDONE を上げ、SPI2 の上で ident、checksum、電源 sequencer の register に答える FPGA の model が要る。I2C の sensor、VPD、RoT (sprot)、host CPU も接続していない。
+
+**Cosmo に必要なもの** (対象外、未着手): 次の世代の基板 Cosmo も H753 を使うが、FPGA (Spartan-7) が FMC につながる。まず QUADSPI の補助 flash (auxflash) に、image の archive にある圧縮済みの bitstream を書いておく必要がある。loader はこれを読んで SPI2 で FPGA に送り、INIT_B (PB6) と DONE (PB4) を見るので、この手順に応答する model が要る。その後の task は FPGA の register を 0xC000_0000 の窓 (BCR1.BMAP = 1 で入れ替えた bank 1) から直接読み書きする。FMC は address と data を多重化した 16 bit の同期 burst と NWAIT で使われる。essiun の FMC は設定用の register だけで、FMCEN を立てると停止するので、外部の bus とその先の device の接続を新しく作ることになる。最も大きいのは窓の中身で、`cosmo_seq_top.json` にある sequencer、SPI NOR、hash、eSPI などの block を、task が期待する通りに答えさせる必要がある。
+
+Ryzen 7 7840U (16 threads) での release 実測では、Tock 12 件は kernel 3 本と app 3 本 × 3 board の cold build 込みで約 63 秒、cache hit 時は約 7 秒 (leds の scenario と mpu_probe の実行が占める)。Hubris の cold build は約 4 分、作業領域は約 7 GB。実行 A (10 億 tick、coverage 収集で命令ごとに記録する) は約 123 秒、実行 B (7 億 tick、scenario は 1 step ずつ進む) は約 150 秒で、trial 全体は cache hit 時に約 4.5 分である。デモ 2 件、カーネル試験 2 件、HASH driver の 5 件を `--test-threads 1` と cargo の job 数 6 で順に走らせると、cold で約 24 分 (1,429 秒) である。内訳はデモが 1 件約 8.5 分 (build 約 4.3 分)、カーネル試験と HASH driver が 1 件約 2.3 分で、後者はほぼ全てが image の build である。H753 の追加分はこのうち約 13 分を占める。後から加えた gimlet-f は、build が約 5 分、実行が 11 秒である。
 
 導入時に ARMv6-M と RP2350 の ICTR、PL011 の FEN=0 時の保持レジスタ、H743 の AXI GPV と SYSCFG_PMCR、I2C の SMBHEN の扱いを修正し、PMSAv7 の非整列 base は実機と同じマスクで受け入れて op-limits の警告を出すようにした (Hubris ではこの警告 1 件だけを想定する)。性能 (Callgrind の Ir / tick、pinned container `essiun-land-icount`、main 47c48ddc との比較): 最初の版は 2 か所で gate の許容幅 0.5% を超えた。1 つは PL011 の UARTFR の読み出しが毎回 FEN から受信の深さを求めていたことで、FR を polling する rp2350/freertos の `run_until` が 30.27 → 30.52 (+0.83%) になった。送信側と同じく深さを `refresh_wire_state` で更新する cache に持たせて 30.07 になった。もう 1 つは AXI GPV の範囲を全 MMIO が通る base の match の途中に置いたことで、default の腕に落ちる I2C / SPI の access に比較が 1 つ増え、stm32h743/i2c_loop が 163.95 → 165.45 (+0.91%) になった。boot でしか触らない GPV を default の腕の最後 (USART の検索の前) で判定するようにして 162.46 になった。この改善は decode の match の default の腕で GPV を判定する位置に依存し、I2C / SPI / USART の decode を組み替えると消える。変更は局所的な判定順の調整に限られる。修正後は RP2040、RP2350、H743 の全 workload が main の +0.1% 以内か main より少なく、他の SoC は main と同じ値である。push・PR は Tock の console を全 board で、夜間と手動の `tock-hubris.yml` は両 OS の全件を走らせる。
 

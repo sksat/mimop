@@ -262,6 +262,9 @@ silicon yet (hardware-in-the-loop testing is planned).
 - DMA1 and DMA2 support memory copies and USART RX/TX through DMAMUX1.
   Use AXI SRAM or SRAM1–4 for buffers. ITCM and DTCM cause transfer errors.
   FMC registers support startup configuration. External memory accesses halt.
+  QUADSPI runs indirect reads and writes with interrupts against W25Q flashes
+  that Rust code attaches (`attach_qspi_flash`). Memory-mapped and
+  auto-polling modes halt.
   The polling RNG returns deterministic test data.
 - BDMA supports MEM2MEM and LPUART1, SPI6 and I2C4 RX/TX through DMAMUX2.
   Use SRAM4 or backup SRAM for buffers. Other D3 requests halt.
@@ -897,6 +900,13 @@ The H743 and H753 kernel suites each run 54 cases without humility.
 The host submits each case through Hiffy's mailbox, prints its name and
 checks the runner's result. On H753 a small task, added to the staged clone,
 hashes two messages with Hubris's unmodified `drv-stm32h7-hash`.
+
+The unmodified image of Oxide's Gimlet server board (`app/gimlet/rev-f.toml`)
+also boots, on an STM32H753 in its TFBGA240 package with two empty host
+flashes. All 29 tasks start and none faults. The FPGA that sequences the
+power is not modelled: the test ends after the sequencer task has sent the
+complete bitstream and starts over, because CDONE stays low. There is no
+`--board` for Gimlet.
 
 Initialize `third_party/tock`, `third_party/libtock-rs` and `third_party/hubris`
 without recursion and install each tree’s Rust toolchain and targets as in
