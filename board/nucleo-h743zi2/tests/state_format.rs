@@ -6,25 +6,25 @@ fn default_header_and_payload_hash() {
     let bytes = NucleoH743zi2System::new().save_state().unwrap();
     let header = peek_state_header(&bytes).unwrap();
     assert_eq!(header.id, "nucleo-h743zi2");
-    assert_eq!(header.schema_version, 11);
+    assert_eq!(header.schema_version, 12);
     let hash = firmware_fingerprint(&state_payload_bytes(&bytes).unwrap())
         .iter()
         .map(|byte| format!("{byte:02x}"))
         .collect::<String>();
     assert_eq!(
-        hash, "35d13107d95b960998a6d9cfbc7386a559b72f47fb0c0f32371c20f2db88c312",
+        hash, "9e3c7109a315081a06ac1c32bf2652c0d6fc6fa650e39149a34af81b009c60d4",
         "payload layout changed; bump board schema before updating this hash"
     );
 }
 
 #[test]
-fn rejects_schema_ten_before_decoding_payload() {
+fn rejects_schema_eleven_before_decoding_payload() {
     use essiun_core::state::{StateError, StateMeta, encode_state};
     let bytes = encode_state(
         StateMeta {
             id: "nucleo-h743zi2",
             variant: &[],
-            schema_version: 10,
+            schema_version: 11,
             firmware_fingerprint: None,
         },
         &(),
@@ -33,8 +33,8 @@ fn rejects_schema_ten_before_decoding_payload() {
     assert!(matches!(
         NucleoH743zi2System::new().restore_state(&bytes),
         Err(StateError::SchemaMismatch {
-            expected: 11,
-            actual: 10
+            expected: 12,
+            actual: 11
         })
     ));
 }
@@ -47,7 +47,7 @@ fn rejects_other_part_atomically() {
     let second = b.save_state().unwrap();
     let header = peek_state_header(&second).unwrap();
     assert_eq!(header.id, "nucleo-h753zi");
-    assert_eq!(header.schema_version, 11);
+    assert_eq!(header.schema_version, 12);
     assert!(matches!(
         a.restore_state(&second),
         Err(essiun_core::state::StateError::IdMismatch { .. })

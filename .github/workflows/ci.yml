@@ -64,6 +64,7 @@ jobs:
           git -C "$p" sparse-checkout set --no-cone \
             '/mcu/STM32H743ZITx.xml' \
             '/mcu/STM32H753ZITx.xml' \
+            '/mcu/STM32H753XIHx.xml' \
             '/boards/G73_Nucleo_NUCLEO-H743ZI2_STM32H743ZIT_Board_AllConfig.ioc' \
             '/boards/G73_Nucleo_NUCLEO-H753ZI_STM32H753ZI_Board_AllConfig.ioc' \
             '/mcu/STM32G071R(6-8-B)Tx.xml' \

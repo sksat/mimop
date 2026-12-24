@@ -112,3 +112,20 @@ fn one_load_segment_spans_all_d2_banks() {
         assert_eq!(s.peek(SRAM3_BASE + 0x7ffc, 4), Some(0));
     }
 }
+
+#[test]
+fn package_survives_load_and_restore() {
+    use essiun_stm32h743::{Config, Package, Part};
+    let mut s = Stm32h743System::with_config(Config {
+        part: Part::H753,
+        package: Package::Tfbga240,
+        hse_hz: None,
+        hse_bypass: false,
+        lse_hz: None,
+    });
+    s.load_elf(&image(ITCM_BASE)).unwrap();
+    assert_eq!(s.bus().package(), Package::Tfbga240);
+    let mut restored = Stm32h743System::with_part(Part::H753, None);
+    restored.restore_state(&s.save_state().unwrap()).unwrap();
+    assert_eq!(restored.bus().package(), Package::Tfbga240);
+}

@@ -38,3 +38,18 @@ pub enum Part {
     H743,
     H753,
 }
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub enum Package {
+    Lqfp144,
+    Tfbga240,
+}
+
+#[derive(Debug, Clone, Copy)]
+pub struct Config {
+    pub part: Part,
+    pub package: Package,
+    pub hse_hz: Option<u32>,
+    pub hse_bypass: bool,
+    pub lse_hz: Option<u32>,
+}

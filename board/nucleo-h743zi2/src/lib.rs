@@ -10,13 +10,13 @@ use essiun_core::board_io::{
 use essiun_core::bus_device::{BusDeviceInfo, BusDeviceSpec};
 use essiun_core::rtt_poller::{RttCapability, RttMemory, RttScanRange};
 use essiun_core::time::Tick;
-use essiun_stm32h743::{Part, PinWiring};
+use essiun_stm32h743::{Package, Part, PinWiring};
 use essiun_stm32h743::{
     i2c::{I2cDeviceModel, I2cId, I2cPort},
     spi::{SpiDeviceModel, SpiId, SpiPort},
 };
 mod state;
-use essiun_stm32h743::gpio::{GpioPortInstance, PortId, reg as gpio_reg};
+use essiun_stm32h743::gpio::{PortId, reg as gpio_reg};
 use essiun_stm32h743::memory_map::{FLASH_BASE, FLASH_SIZE};
 use essiun_stm32h743::system::Stm32h743System;
 use essiun_stm32h743::usart::{UsartId, bit as usart_bit, reg as usart_reg};
@@ -80,7 +80,7 @@ impl<M: Model> Mb1364<M> {
         let Some(&port) = PORTS.get((pin / 16) as usize) else {
             return false;
         };
-        port.capabilities().pads & (1 << (pin % 16)) != 0
+        Package::Lqfp144.pads(port) & (1 << (pin % 16)) != 0
     }
     pub fn new() -> Self {
         Self::with_st_link_mco(true)

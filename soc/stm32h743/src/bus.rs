@@ -102,8 +102,9 @@ impl<T> std::ops::DerefMut for CacheAligned<T> {
 
 #[derive(serde::Serialize, serde::Deserialize, Debug, Clone)]
 pub struct Stm32h743Bus {
-    // The Option tag preserves the schema 11 part discriminator (H743=0, H753=1).
+    // The Option tag is the part discriminator (H743=0, H753=1).
     security: Option<Box<Security>>,
+    package: crate::Package,
     #[serde(with = "memory_state")]
     memory: CacheAligned<[Box<[u8]>; m::WINDOWS.len()]>,
     pub(crate) dma: [Dma; 2],
@@ -215,7 +216,20 @@ impl Stm32h743Bus {
         }
     }
     pub fn with_part(part: crate::Part, hse_hz: Option<u32>, bypass: bool) -> Self {
-        let rcc = Rcc::new(hse_hz, bypass);
+        Self::with_config(crate::Config {
+            part,
+            package: crate::Package::Lqfp144,
+            hse_hz,
+            hse_bypass: bypass,
+            lse_hz: None,
+        })
+    }
+    pub fn package(&self) -> crate::Package {
+        self.package
+    }
+    pub fn with_config(config: crate::Config) -> Self {
+        let package = config.package;
+        let rcc = Rcc::new(config.hse_hz, config.hse_bypass);
         let eth = Box::new(eth::Ethernet::new(rcc.clocks().cpu_hz.into()));
         let mut bus = Self {
             memory: CacheAligned(m::WINDOWS.map(|(base, n)| {
@@ -228,7 +242,8 @@ impl Stm32h743Bus {
             servicing_bdma: false,
             mux: Default::default(),
             fmc: Default::default(),
-            security: (part == crate::Part::H753).then(Box::default),
+            package,
+            security: (config.part == crate::Part::H753).then(Box::default),
             rng: Default::default(),
             rcc,
             pwr: Pwr::default(),
@@ -249,8 +264,8 @@ impl Stm32h743Bus {
             flash_if: FlashInterface::default(),
             dbg: Dbgmcu::default(),
             axi: Default::default(),
-            pmcr: crate::syscfg::PMCR_RESET,
-            gpio: PortId::ALL.map(GpioPort::new),
+            pmcr: syscfg::pmcr_reset(package),
+            gpio: PortId::ALL.map(|port| GpioPort::new(package.bond(port))),
             usart: UsartId::ALL.map(|id| {
                 let mut u = Usart::new(id.instance());
                 u.set_clock_enabled(false, Tick(0));
@@ -262,6 +277,9 @@ impl Stm32h743Bus {
             attention: Default::default(),
             deadline: Default::default(),
         };
+        if let Some(hz) = config.lse_hz {
+            bus = bus.with_lse(hz);
+        }
         bus.bind_links();
         bus
     }
@@ -581,6 +599,7 @@ impl Stm32h743Bus {
                 self.cccsr,
                 self.pmcr,
                 self.rcc.csi_ready(),
+                self.package,
             )
             .unwrap(),
             Target::Gpio(i) if self.rcc.gpio_enabled(i) => self.gpio[i].read_lanes(offset, lanes),
@@ -794,7 +813,7 @@ impl Stm32h743Bus {
         if self.rcc.syscfg_reset() {
             self.pwr.oden = false;
             self.cccsr = 0;
-            self.pmcr = crate::syscfg::PMCR_RESET;
+            self.pmcr = syscfg::pmcr_reset(self.package);
             self.exticr = [0; 4];
         }
         let mut mux_reset = false;
@@ -802,7 +821,7 @@ impl Stm32h743Bus {
             if self.rcc.gpio_reset(i) {
                 mux_reset = true;
                 self.dirty_ports |= 1 << i;
-                self.gpio[i].reset_registers(port);
+                self.gpio[i].reset_registers(self.package.bond(port));
                 self.reroute_ports();
             }
         }

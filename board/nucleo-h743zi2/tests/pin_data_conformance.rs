@@ -1,5 +1,5 @@
 use essiun_nucleo_h743zi2::{FIXED_PINS, HSE_HZ};
-use essiun_stm32h743::gpio::{GpioPortInstance, PortId};
+use essiun_stm32h743::{Package, gpio::PortId};
 use roxmltree::Document;
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -29,7 +29,7 @@ fn source(name: &str) -> Option<String> {
 fn gpio_name(raw: &str) -> Option<String> {
     let raw = raw.trim();
     let bytes = raw.as_bytes();
-    if bytes.first() != Some(&b'P') || !matches!(bytes.get(1), Some(b'A'..=b'H')) {
+    if bytes.first() != Some(&b'P') || !matches!(bytes.get(1), Some(b'A'..=b'K')) {
         return None;
     }
     let end = raw[2..]
@@ -45,15 +45,20 @@ fn bonded_pads_and_fixed_package_positions_match_xml() {
         ("STM32H743ZITx", "NUCLEO-H743ZI2_STM32H743ZIT"),
         ("STM32H753ZITx", "NUCLEO-H753ZI_STM32H753ZI"),
     ] {
-        check_package(mcu, board);
+        check_package(mcu, Package::Lqfp144, Some(board));
     }
+    check_package("STM32H753XIHx", Package::Tfbga240, None);
 }
-fn check_package(mcu: &str, board: &str) {
+fn check_package(mcu: &str, package: Package, board: Option<&str>) {
     let Some(xml) = source(&format!("mcu/{mcu}.xml")) else {
         return;
     };
     let doc = Document::parse(&xml).unwrap();
-    assert_eq!(doc.root_element().attribute("Package"), Some("LQFP144"));
+    let name = match package {
+        Package::Lqfp144 => "LQFP144",
+        Package::Tfbga240 => "TFBGA240",
+    };
+    assert_eq!(doc.root_element().attribute("Package"), Some(name));
     let pins: Vec<_> = doc
         .descendants()
         .filter(|n| n.has_tag_name("Pin"))
@@ -68,11 +73,22 @@ fn check_package(mcu: &str, board: &str) {
         .flat_map(|port| {
             let letter = (b'A' + port as u8) as char;
             (0..16)
-                .filter(move |pin| port.capabilities().pads & (1 << pin) != 0)
+                .filter(move |pin| package.pads(port) & (1 << pin) != 0)
                 .map(move |pin| format!("P{letter}{pin}"))
         })
         .collect();
     assert_eq!(bonded, expected);
+    let names: BTreeSet<_> = pins.iter().filter_map(|p| p.attribute("Name")).collect();
+    for pad in ["PA0", "PA1", "PC2", "PC3"] {
+        let both = package == Package::Tfbga240;
+        assert_eq!(names.contains(pad), both || pad.starts_with("PA"), "{pad}");
+        assert_eq!(
+            names.contains(format!("{pad}_C").as_str()),
+            both || pad.starts_with("PC"),
+            "{pad}_C"
+        );
+    }
+    let Some(board) = board else { return };
     let Some(ioc) = source(&format!("boards/G73_Nucleo_{board}_Board_AllConfig.ioc")) else {
         return;
     };

@@ -4,7 +4,7 @@ use essiun_stm32h743::system::Stm32h743System;
 
 #[test]
 fn default_payload_hash() {
-    assert_eq!(essiun_stm32h743::state::STM32H743_STATE_SCHEMA_VERSION, 11);
+    assert_eq!(essiun_stm32h743::state::STM32H743_STATE_SCHEMA_VERSION, 12);
     let bytes = Stm32h743System::new(None).save_state().unwrap();
     let payload = state_payload_bytes(&bytes).unwrap();
     let hash = firmware_fingerprint(&payload)
@@ -12,14 +12,14 @@ fn default_payload_hash() {
         .map(|b| format!("{b:02x}"))
         .collect::<String>();
     assert_eq!(
-        hash, "4885817e707fa12708d738478ff690c67b5c7de011950870ceaab53bc1efd69f",
+        hash, "f513f64b0d98f77073ae69c5623c86d418982273aedbbfdac5fd7d6edd370a41",
         "Review schema compatibility and bump STM32H743_STATE_SCHEMA_VERSION for layout changes."
     );
 }
 
 #[test]
 fn exercised_payload_hash() {
-    assert_eq!(essiun_stm32h743::state::STM32H743_STATE_SCHEMA_VERSION, 11);
+    assert_eq!(essiun_stm32h743::state::STM32H743_STATE_SCHEMA_VERSION, 12);
     let mut system = Stm32h743System::new(None);
     let mut flash = [0xff; 0x100];
     flash[..4].copy_from_slice(&0x2000_5000u32.to_le_bytes());
@@ -34,19 +34,19 @@ fn exercised_payload_hash() {
         .map(|b| format!("{b:02x}"))
         .collect::<String>();
     assert_eq!(
-        hash, "e9dfa9d09951fcf8d2a160d9b92991b68338db56726fc2f1acf88bf3e2e39117",
+        hash, "a824495ee7a3c9da749c1ebc4fcb7795377c7d96626c682a41844b776d42aad3",
         "Review schema compatibility and bump STM32H743_STATE_SCHEMA_VERSION for layout changes."
     );
 }
 
 #[test]
-fn rejects_schema_ten_before_decoding_payload() {
+fn rejects_schema_eleven_before_decoding_payload() {
     use essiun_core::state::{StateError, StateMeta, encode_state};
     let bytes = encode_state(
         StateMeta {
             id: "essiun-stm32h743",
             variant: &[],
-            schema_version: 10,
+            schema_version: 11,
             firmware_fingerprint: None,
         },
         &(),
@@ -55,8 +55,8 @@ fn rejects_schema_ten_before_decoding_payload() {
     assert!(matches!(
         Stm32h743System::new(None).restore_state(&bytes),
         Err(StateError::SchemaMismatch {
-            expected: 11,
-            actual: 10
+            expected: 12,
+            actual: 11
         })
     ));
 }
@@ -116,4 +116,15 @@ fn h743_rejects_saved_irq_79_even_with_matching_part_metadata() {
         .unwrap_err();
     assert!(err.to_string().contains("NVIC"));
     assert_eq!(before, receiver.save_state().unwrap());
+}
+
+#[test]
+fn rejects_gpio_from_another_package() {
+    use essiun_stm32h743::{
+        Package,
+        gpio::{GpioPort, PortId},
+    };
+    let mut system = Stm32h743System::new(None);
+    *system.bus_mut().gpio_mut(PortId::H) = GpioPort::new(Package::Tfbga240.bond(PortId::H));
+    assert!(Stm32h743System::from_state(system.to_state().unwrap()).is_err());
 }

@@ -8,9 +8,13 @@ impl Stm32h743Bus {
 
     pub(crate) fn fresh(&self) -> Self {
         let (hz, bypass) = self.rcc.input();
-        let mut b = Self::with_part(self.part(), hz, bypass);
-        b.rcc.lse_hz = self.rcc.lse_hz;
-        b
+        Self::with_config(crate::Config {
+            part: self.part(),
+            package: self.package,
+            hse_hz: hz,
+            hse_bypass: bypass,
+            lse_hz: self.rcc.lse_hz,
+        })
     }
 
     // Reset cannot retract completed output,
@@ -25,7 +29,7 @@ impl Stm32h743Bus {
         self.power = PowerState::Run;
         self.pwr.system_reset(standby);
         self.cccsr = 0;
-        self.pmcr = crate::syscfg::PMCR_RESET;
+        self.pmcr = syscfg::pmcr_reset(self.package);
         self.axi = Default::default();
         self.exticr = [0; 4];
         self.dma = Default::default();
@@ -47,7 +51,7 @@ impl Stm32h743Bus {
         // tokens to its next boot this way. The contents that Standby loses are
         // unspecified, so keeping them is as good as any other value.
         for id in PortId::ALL {
-            self.gpio[id as usize].reset_registers(id);
+            self.gpio[id as usize].reset_registers(self.package.bond(id));
         }
         let mut links = spi_i2c::Links::new();
         links.inherit_ports(&mut self.links);
@@ -153,7 +157,7 @@ impl Stm32h743Bus {
             || !matches!(self.pwr.read(24), Some(0x4000 | 0x6000 | 0xa000 | 0xe000))
             || PortId::ALL
                 .into_iter()
-                .any(|id| !self.gpio(id).valid_saved_state(id))
+                .any(|id| !self.gpio(id).valid_saved_state(self.package.bond(id)))
             || UsartId::ALL.into_iter().any(|id| {
                 let u = self.usart(id);
                 if id == UsartId::Lpuart1 {

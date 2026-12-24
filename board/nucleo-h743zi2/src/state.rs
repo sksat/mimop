@@ -6,7 +6,7 @@ use essiun_core::{
 };
 use essiun_stm32h743::{state::Stm32h743State, system::Stm32h743System};
 
-const SCHEMA_VERSION: u32 = 11;
+const SCHEMA_VERSION: u32 = 12;
 
 #[derive(serde::Serialize, serde::Deserialize)]
 struct Mb1364State {
@@ -48,6 +48,9 @@ impl<M: Model> SaveState for Mb1364<M> {
                 M::BOARD_ID
             )));
         }
+        if state.soc.package() != essiun_stm32h743::Package::Lqfp144 {
+            return Err(StateError::InvalidState("Nucleo package mismatch".into()));
+        }
         if !matches!(state.soc.hse_hz(), None | Some(crate::HSE_HZ)) {
             return Err(StateError::InvalidState("Nucleo HSE frequency".into()));
         }
@@ -81,4 +84,22 @@ impl<M: Model> Mb1364<M> {
         copy.restore_state(&self.save_state()?)?;
         Ok(copy)
     }
+}
+
+#[test]
+fn rejects_tfbga240() {
+    use essiun_stm32h743::{Config, Package, Part};
+    let mut board = crate::NucleoH753ziSystem::new();
+    board.system = Stm32h743System::with_config(Config {
+        part: Part::H753,
+        package: Package::Tfbga240,
+        hse_hz: Some(crate::HSE_HZ),
+        hse_bypass: true,
+        lse_hz: Some(crate::LSE_HZ),
+    });
+    board.system.bus_mut().attach_ethernet(crate::RMII, 0);
+    let bytes = board.save_state().unwrap();
+    assert!(
+        matches!(board.restore_state(&bytes), Err(StateError::InvalidState(msg)) if msg.contains("package"))
+    );
 }

@@ -30,7 +30,7 @@ impl<M: Model> PinWiring for Mb1364<M> {
             let index = rest.as_bytes().first()?.checked_sub(b'A')?;
             let port = *PortId::ALL.get(usize::from(index))?;
             let pin = rest.get(1..)?.parse::<usize>().ok()?;
-            if pin >= 16 || port.capabilities().pads & (1 << pin) == 0 {
+            if pin >= 16 || Package::Lqfp144.pads(port) & (1 << pin) == 0 {
                 return None;
             }
             (port, pin)

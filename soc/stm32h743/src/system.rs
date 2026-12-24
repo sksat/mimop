@@ -78,7 +78,16 @@ impl Stm32h743System {
         bypass: bool,
         lse_hz: u32,
     ) -> Self {
-        Self::from_bus(Stm32h743Bus::with_part(part, hse, bypass).with_lse(lse_hz))
+        Self::with_config(crate::Config {
+            part,
+            package: crate::Package::Lqfp144,
+            hse_hz: hse,
+            hse_bypass: bypass,
+            lse_hz: Some(lse_hz),
+        })
+    }
+    pub fn with_config(config: crate::Config) -> Self {
+        Self::from_bus(Stm32h743Bus::with_config(config))
     }
     /// UM2407 ST-LINK MCO drives OSC_IN in bypass mode.
     pub fn with_hse(hse_hz: Option<u32>, bypass: bool) -> Self {
