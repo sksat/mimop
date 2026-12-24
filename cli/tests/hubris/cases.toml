@@ -41,3 +41,8 @@ output = "tests-stm32h753"
 [[digest]]
 app = "test/essiun-hash/app.toml"
 output = "essiun-hash"
+
+[gimlet]
+app = "app/gimlet/rev-f.toml"
+output = "gimlet-f"
+ticks = 500_000_000

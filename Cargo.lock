@@ -1126,6 +1126,7 @@ dependencies = [
  "essiun-nucleo-g071rb",
  "essiun-nucleo-h743zi2",
  "essiun-nucleo-l476rg",
+ "essiun-peripheral-ip",
  "essiun-rp-common",
  "essiun-rp-pico",
  "essiun-rp-pico2",

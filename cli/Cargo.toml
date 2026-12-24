@@ -82,6 +82,7 @@ signal-hook = { version = "0.4.6", default-features = false }
 toml = "0.8"
 
 [dev-dependencies]
+essiun-peripheral-ip = { path = "../peripheral-ip" }
 essiun-testkit = { path = "../testkit" }
 libtest-mimic = "0.8.2"
 

@@ -10,6 +10,7 @@ struct Manifest {
     case: Vec<Case>,
     suite: Vec<Suite>,
     digest: Vec<Digest>,
+    gimlet: gimlet::Case,
 }
 
 #[derive(Deserialize)]
@@ -75,15 +76,9 @@ export default async function (s: Scenario<"{board}">) {{
 fn run(env: &HubrisEnv, c: &Case) -> Result<(), String> {
     let dist = env.build(&c.app, &c.output);
     let zip = dist.join(format!("build-{}-image-default.zip", c.output));
-    let files = Command::new("unzip").arg("-Z1").arg(&zip).output().unwrap();
-    assert!(files.status.success(), "{files:?}");
-    let names = String::from_utf8(files.stdout).unwrap();
-    let tasks: Vec<_> = names
-        .lines()
-        .filter_map(|p| p.strip_prefix("elf/task/"))
-        .filter(|s| !s.is_empty())
-        .collect();
-    assert!(!tasks.is_empty(), "{names}");
+    let tasks = task_names(&zip);
+    let tasks: Vec<_> = tasks.iter().map(String::as_str).collect();
+    assert!(!tasks.is_empty());
     humility_tasks(&dist, &zip, &c.board, &tasks);
     let elf = std::fs::read(dist.join("final.elf")).unwrap();
     match c.board.as_str() {
@@ -143,6 +138,9 @@ fn run(env: &HubrisEnv, c: &Case) -> Result<(), String> {
     execute(c.led_timeout_ticks, "--scenario", &scenario)
 }
 
+#[path = "hubris/gimlet.rs"]
+mod gimlet;
+
 fn main() {
     let args = Arguments::from_args();
     let manifest: Manifest = toml::from_str(include_str!("hubris/cases.toml")).unwrap();
@@ -170,6 +168,18 @@ fn main() {
             .with_ignored_flag(ignored)
         })
         .collect();
+    {
+        let case = manifest.gimlet;
+        let env = env.clone();
+        let ignored = env.is_err();
+        trials.push(
+            Trial::test(case.output.clone(), move || {
+                let dist = env.map_err(Failed::from)?.build(&case.app, &case.output);
+                gimlet::run(&dist, &case)
+            })
+            .with_ignored_flag(ignored),
+        );
+    }
     for case in manifest.digest {
         let env = env.clone();
         let ignored = env.is_err();
@@ -302,7 +312,6 @@ fn ethernet<M: Model>(elf: &[u8]) {
 }
 
 fn check_task_entries(zip: &std::path::Path, tasks: &[&str], json: &str) {
-    use object::Object;
     use std::collections::BTreeSet;
     #[derive(Deserialize)]
     struct Coverage {
@@ -315,13 +324,30 @@ fn check_task_entries(zip: &std::path::Path, tasks: &[&str], json: &str) {
     let coverage: Coverage = serde_json::from_str(json).unwrap();
     let executed: BTreeSet<_> = coverage.instructions.into_iter().map(|i| i.addr).collect();
     for task in tasks {
-        let elf = task_elf(zip, task);
-        let entry = object::File::parse(elf.as_slice()).unwrap().entry() & !1;
+        let entry = task_entry(zip, task);
         assert!(
             executed.contains(&entry),
             "{task} entry {entry:#x} never executed"
         );
     }
+}
+
+fn task_names(zip: &std::path::Path) -> Vec<String> {
+    let files = Command::new("unzip").arg("-Z1").arg(zip).output().unwrap();
+    assert!(files.status.success(), "{files:?}");
+    let names = String::from_utf8(files.stdout).unwrap();
+    names
+        .lines()
+        .filter_map(|p| p.strip_prefix("elf/task/"))
+        .filter(|s| !s.is_empty())
+        .map(str::to_owned)
+        .collect()
+}
+
+fn task_entry(zip: &std::path::Path, name: &str) -> u64 {
+    use object::Object;
+    let elf = task_elf(zip, name);
+    object::File::parse(elf.as_slice()).unwrap().entry() & !1
 }
 
 fn task_elf(zip: &std::path::Path, name: &str) -> Vec<u8> {
