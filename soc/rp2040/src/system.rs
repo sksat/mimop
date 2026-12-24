@@ -1633,7 +1633,7 @@ fn poll_fast_forward_plain(
 ) -> Option<(Tick, u64, QuietGpioResolve)> {
     // The active-DMA check is defence in depth: the inline-DMA call site
     // never calls this helper, and DMA could change the polled FIFO anyway.
-    if end.0 - tick.0 < POLL_FF_MIN_TICKS || bus.dma.has_active_channels() {
+    if bus.dma.has_active_channels() {
         return None;
     }
     if cpu.pc == backoff.pc && backoff.skip > 0 {
@@ -1743,7 +1743,7 @@ fn timer_fast_forward(
     bus.effects.poll_timer = false;
     // Same defence in depth as the plain path: the dispatch never calls this
     // in an inline-DMA window (DMA could rewrite ordinary memory).
-    if end.0 - tick.0 < POLL_FF_MIN_TICKS || bus.dma.has_active_channels() {
+    if bus.dma.has_active_channels() {
         return None;
     }
     if cpu.pc == backoff.pc && backoff.skip > 0 {
@@ -1986,9 +1986,6 @@ fn poll_fast_forward_dma(
     backoff: &mut PollFfBackoff,
     lap_cache: &mut PollLapCache,
 ) -> Option<PollFfStop> {
-    if end.0 - tick.0 < POLL_FF_MIN_TICKS {
-        return None;
-    }
     if cpu.pc == backoff.pc && backoff.skip > 0 {
         backoff.skip -= 1;
         return None;
@@ -3842,6 +3839,8 @@ impl Rp2040System {
             } else {
                 end
             };
+            // A batch break always exits before the next instruction.
+            sys_bus.effects.batch_break = false;
             while tick < loop_end {
                 #[cfg(debug_assertions)]
                 {
@@ -3878,9 +3877,7 @@ impl Rp2040System {
                 }
                 sys_bus.profile.inc_total_steps();
                 sys_bus.profile.inc_cpu_steps();
-                sys_bus.effects.batch_break = false;
                 sys_bus.current_tick = tick;
-                *fused_ticks += 1;
                 let full = match cached_decode(decode_cache, cpu, &mut sys_bus, master) {
                     Ok((insn, width, full)) => {
                         if let Err(e) =
@@ -3896,6 +3893,7 @@ impl Rp2040System {
                         break;
                     }
                 };
+                debug_assert!(full || !sys_bus.effects.batch_break);
                 if full
                     && (sys_bus.effects.batch_break
                         || sys_bus.effects.cpu_flags != 0
@@ -3984,6 +3982,10 @@ impl Rp2040System {
                 // DMA slots and PIO steps in the skipped range.
                 if poll_hint {
                     sys_bus.effects.poll_hint = false;
+                    // Too little time for any poll proof, including later reads in this window.
+                    if end.0 - tick.0 < POLL_FF_MIN_TICKS {
+                        continue;
+                    }
                     // Without inline PIO no PIO step can run in the skipped
                     // ticks, so the fast-forward never uses this state.
                     let quiet = if INLINE_PIO {
@@ -4027,7 +4029,6 @@ impl Rp2040System {
                     };
                     if let Some(stop) = ff {
                         let skipped = stop.tick.0 - tick.0;
-                        *fused_ticks += skipped;
                         self.poll_ff_ticks += skipped;
                         tick = stop.tick;
                         next_pio = stop.next_pio;
@@ -4050,9 +4051,14 @@ impl Rp2040System {
                     tick,
                     end,
                 );
-                *fused_ticks += end.0 - tick.0;
-                tick = end;
+                // A cached self-branch cannot raise effects or arm polling.
+                *fused_ticks += end.0 - self.current_tick.0;
+                self.current_tick = end;
+                return true;
             }
+            // Slow exits leave the current tick for the shared tail.
+            *fused_ticks +=
+                tick.0 - self.current_tick.0 + u64::from(slow_result.is_some() || dma_escaped);
             (tick, slow_result, dma_escaped)
         };
         // Arm once per unarmed fused window, never per tick: from the next
