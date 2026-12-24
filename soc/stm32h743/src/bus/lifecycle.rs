@@ -43,14 +43,9 @@ impl Stm32h743Bus {
         self.tim = TimId::ALL.map(Tim::new);
         self.routes = Default::default();
         self.attention.take_unsupported();
-        // RM0433 §§2.4, 6: only backup SRAM survives ordinary reset.
-        // Standby leaves lost SRAM unspecified, so retain its previous bytes.
-        for (ram, (base, _)) in self.memory.iter_mut().zip(m::WINDOWS) {
-            if standby || matches!(base, m::FLASH_BASE | m::BACKUP_SRAM_BASE) {
-                continue;
-            }
-            ram.fill(0);
-        }
+        // `memory` stays: a system reset does not clear any RAM (RM0433 §2.1.6). Firmware passes
+        // tokens to its next boot this way. The contents that Standby loses are
+        // unspecified, so keeping them is as good as any other value.
         for id in PortId::ALL {
             self.gpio[id as usize].reset_registers(id);
         }

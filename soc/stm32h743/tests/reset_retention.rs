@@ -1,15 +1,30 @@
 mod common;
 use common::*;
 use essiun_core::state::SaveState;
-use essiun_stm32h743::memory_map::{AXI_SRAM_BASE, BACKUP_SRAM_BASE, DTCM_BASE};
+use essiun_stm32h743::memory_map::*;
+
+/// The first and last word of every RAM bank (RM0433 §2.3).
+const RAM_WORDS: [(u32, u32); 8] = [
+    (ITCM_BASE, 64 * 1024),
+    (DTCM_BASE, 128 * 1024),
+    (AXI_SRAM_BASE, 512 * 1024),
+    (SRAM1_BASE, 128 * 1024),
+    (SRAM2_BASE, 128 * 1024),
+    (SRAM3_BASE, 32 * 1024),
+    (SRAM4_BASE, 64 * 1024),
+    (BACKUP_SRAM_BASE, 4096),
+];
 
 #[test]
-fn backup_domain_survives_software_and_pin_reset() {
+fn ram_survives_software_and_pin_reset() {
     let mut s = program(&[0xe7fe]);
-    assert_eq!(s.cpu_read32(BACKUP_SRAM_BASE), Ok(0));
-    for software in [true, false] {
-        for addr in [AXI_SRAM_BASE, DTCM_BASE, BACKUP_SRAM_BASE] {
-            s.cpu_write32(addr, 0x12345678).unwrap();
+    let words = RAM_WORDS
+        .map(|(base, size)| [base, base + size - 4])
+        .concat();
+    for (round, software) in [true, false].into_iter().enumerate() {
+        for &addr in &words {
+            s.cpu_write32(addr, addr ^ (0x1234_5678 + round as u32))
+                .unwrap();
         }
         if software {
             s.cpu_write32(0xe000_ed0c, 0x05fa_0004).unwrap();
@@ -17,9 +32,13 @@ fn backup_domain_survives_software_and_pin_reset() {
         } else {
             s.reset().unwrap();
         }
-        assert_eq!(s.cpu_read32(AXI_SRAM_BASE), Ok(0));
-        assert_eq!(s.cpu_read32(DTCM_BASE), Ok(0));
-        assert_eq!(s.cpu_read32(BACKUP_SRAM_BASE), Ok(0x12345678));
+        for &addr in &words {
+            assert_eq!(
+                s.cpu_read32(addr),
+                Ok(addr ^ (0x1234_5678 + round as u32)),
+                "{addr:#010x} software={software}"
+            );
+        }
     }
 }
 

@@ -31,6 +31,28 @@ fn image(base: u32) -> Vec<u8> {
     elf
 }
 #[test]
+fn loading_is_a_power_on_for_every_ram() {
+    const LAST_WORDS: [u32; 8] = [
+        ITCM_BASE + 0xfffc,
+        DTCM_BASE + 0x1_fffc,
+        AXI_SRAM_BASE + 0x7_fffc,
+        SRAM1_BASE + 0x1_fffc,
+        SRAM2_BASE + 0x1_fffc,
+        SRAM3_BASE + 0x7ffc,
+        SRAM4_BASE + 0xfffc,
+        BACKUP_SRAM_BASE + 0xffc,
+    ];
+    let mut s = Stm32h743System::new(None);
+    for addr in LAST_WORDS {
+        s.cpu_write32(addr, 0x1234_5678).unwrap();
+    }
+    s.load_elf(&image(ITCM_BASE)).unwrap();
+    for addr in LAST_WORDS {
+        assert_eq!(s.cpu_read32(addr), Ok(0), "{addr:#010x}");
+    }
+}
+
+#[test]
 fn boot_and_execute_ram_segments() {
     let mut s = Stm32h743System::new(None);
     for base in [
