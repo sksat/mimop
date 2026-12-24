@@ -10,6 +10,7 @@
 use essiun_core::debug::DebugTarget;
 use essiun_core::time::Tick;
 use essiun_rp2040::bus::WriteKind;
+use essiun_rp2040::rtc::RTC_BASE;
 use essiun_rp2040::snapshot::SnapshotRecorder;
 use essiun_rp2040::system::Rp2040System;
 use proptest::prelude::*;
@@ -6527,5 +6528,105 @@ proptest! {
                 prop_assert!(c.cpu.r[7] > handler.iter().copied().sum::<u16>() as u32);
             }
         }
+    }
+}
+
+fn rtc_loop(div: u32, code: &[u16]) -> Rp2040System {
+    let mut sys = parked_loop();
+    load(code, 0x2000_0000, &mut sys);
+    sys.core0.cpu.r[0] = RTC_BASE;
+    let rtc = &mut sys.periph.rtc;
+    rtc.write(Tick::ZERO, 0, div);
+    rtc.write(Tick::ZERO, 4, (2024 << 12) | (2 << 8) | 28);
+    rtc.write(Tick::ZERO, 8, (23 << 16) | (59 << 8) | 58);
+    rtc.write(Tick::ZERO, 12, 17);
+    sys
+}
+
+#[test]
+fn rtc_every_tick_batches() {
+    let mut sys = rtc_loop(0, &[0x3101, 0xe7fd]);
+    sys.run_until(Tick(10000));
+    assert!(sys.batched_ticks() > 9000);
+}
+
+fn rtc_slices(initial: Rp2040System, slices: &[u64]) -> Rp2040System {
+    let mut candidate = initial.fork().unwrap();
+    let mut reference = initial.fork().unwrap();
+    for &len in slices {
+        let limit = Tick(reference.current_tick.0 + len);
+        while reference.current_tick < limit {
+            assert!(reference.step_one().is_some());
+        }
+        candidate.run_until(limit);
+        assert_same(&reference, &candidate, &format!("RTC {limit:?}"));
+        assert!(
+            postcard::to_allocvec(&reference.to_state()).unwrap()
+                == postcard::to_allocvec(&candidate.to_state()).unwrap(),
+            "RTC {limit:?}"
+        );
+    }
+    candidate
+}
+
+proptest! {
+    #![proptest_config(ProptestConfig::with_cases(2))]
+    #[test]
+    fn rtc_windows(slices in prop::collection::vec(1u64..400, 4)) {
+        let mut slices = slices;
+        slices.push(2003);
+        for div in [0, 1, 6, 1000] {
+            rtc_slices(rtc_loop(div, &[0x69c1, 0x6982, 0xbf00, 0xe7fb]), &slices);
+        }
+        // The lowered divider can put multiple boundaries before the store.
+        let mut code = vec![0xbf00; 41];
+        code.extend([0x2102, 0x6001, 0x69c2, 0x21ff, 0x6001, 0x2100, 0x60c1, 0x2101, 0x60c1, 0xe7cc]);
+        rtc_slices(rtc_loop(1000, &code), &slices);
+        let mut reset = rtc_loop(0, &[0xbf00, 0xbf00, 0x6053, 0x602c, 0x69c1, 0xe7fe]);
+        reset.periph.psm.write(8, 0, WriteKind::Normal);
+        reset.core0.cpu.r[5] = 0x4005_a000;
+        reset.core0.cpu.r[4] = 1 << 31;
+        reset.core0.cpu.r[2] = 0x4000_c000;
+        reset.core0.cpu.r[3] = 1 << 15;
+        let reset = rtc_slices(reset, &slices);
+        prop_assert!(!reset.periph.rtc.is_active());
+        let mut dma = rtc_loop(0, &[0xe7fe]);
+        dma_channel(&mut dma, 0, RTC_BASE + 0x1c, PROBES[0], 128, 2, 63, 1 << 5);
+        rtc_slices(dma, &slices);
+        for enabled in [false, true] {
+            let mut code = vec![0xbf00; 50];
+            code.extend([0x2101, 0x6241, 0xe7fe]);
+            let mut sys = rtc_loop(6, &code);
+            sys.periph.rtc.write(Tick::ZERO, 0x14, 1 << 28);
+            sys.periph.rtc.write(Tick::ZERO, 0x24, enabled as u32);
+            let vtor = 0x2000_1000;
+            sys.bus.sram_mut().load(vtor + 4 * (16 + 25), &0x2000_0201u32.to_le_bytes());
+            load(&[0x2101, 0x6201, 0x3401, 0x4770], 0x2000_0200, &mut sys);
+            sys.core0.scs.nvic.write_reg(0xe000_ed08, vtor);
+            sys.core0.scs.nvic.write_reg(0xe000_e100, 1 << 25);
+            let sys = rtc_slices(sys, &slices);
+            prop_assert!(sys.core0.cpu.r[4] > 0);
+        }
+    }
+}
+
+#[test]
+fn rtc_overdue_before_dma() {
+    for host in [true, false] {
+        let mut sys = rtc_loop(1000, &[0xe7fe, 0x6001, 0xe7fe]);
+        for _ in 0..41 {
+            sys.step_one();
+        }
+        if host {
+            sys.periph.rtc.write(sys.current_tick, 0, 2);
+        } else {
+            sys.core0.cpu.pc = 0x2000_0002;
+            sys.core0.cpu.r[0] = RTC_BASE + 0x1000;
+            sys.core0.cpu.r[1] = 1000 ^ 2;
+        }
+        dma_channel(&mut sys, 0, RTC_BASE + 0x1c, PROBES[0], 2, 2, 63, 1 << 5);
+        let sys = rtc_slices(sys, &[8, 12]);
+        assert_eq!(sys.bus.sram().read32(PROBES[0]).unwrap() & 63, 58);
+        assert_eq!(sys.bus.sram().read32(PROBES[1]).unwrap() & 63, 11);
     }
 }

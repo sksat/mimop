@@ -343,6 +343,18 @@ pub(crate) struct StepEffects {
     // Performance-only batch exit hint, overwritten on batch entry.
     #[serde(skip)]
     batch_break: bool,
+    #[serde(skip)]
+    rtc_lazy: bool,
+}
+
+impl StepEffects {
+    // RTC MMIO ends the window. Only the first access may replay past ticks,
+    // since a newly overdue divider must wait for step(now) in the tail.
+    fn sync_rtc(&mut self, rtc: &mut Rtc, now: Tick) {
+        if std::mem::take(&mut self.rtc_lazy) {
+            rtc.advance_to(Tick(now.0.saturating_sub(1)));
+        }
+    }
 }
 
 #[derive(Default)]
@@ -3318,11 +3330,14 @@ impl Rp2040System {
             self.periph.adc.step(current_tick);
         }
 
-        // RTC: due when the next second boundary has passed.
         if let Some(due) = self.periph.rtc.next_due()
             && due.0 <= current_tick.0
         {
-            self.periph.rtc.step(current_tick);
+            if std::mem::take(&mut self.effects.rtc_lazy) {
+                self.periph.rtc.advance_to(current_tick);
+            } else {
+                self.periph.rtc.step(current_tick);
+            }
         }
 
         // PWM: advance enabled slices each system tick. Stepping is the
@@ -3447,7 +3462,18 @@ impl Rp2040System {
         // every tick. DMA-free windows retain their previous schedule.
         // Purely a performance knob: step_one is always a correct substitute.
         let mut backoff = 0u64;
-        let mut retry_at = 0u64;
+        // Only host writes between calls can leave an unserviced deadline.
+        // Within a call, divider zero is naturally due at every window start.
+        let mut retry_at = if self
+            .periph
+            .rtc
+            .next_due()
+            .is_some_and(|due| due <= self.current_tick)
+        {
+            self.current_tick.0.saturating_add(1)
+        } else {
+            0
+        };
         let mut short_streak = 0u32;
         while self.current_tick < limit && !self.halted {
             if self.current_tick.0 >= retry_at {
@@ -3460,11 +3486,15 @@ impl Rp2040System {
                     if self.periph.pwm.has_any_enabled() {
                         self.periph.pwm.begin_lazy(start);
                     }
+                    self.effects.rtc_lazy = self.periph.rtc.is_active();
                     let dma_escape = self.run_cpu_only(end, inline_pio, inline_dma);
                     #[cfg(feature = "profile")]
                     self.profile.end_lazy_pwm_resolves(self.current_tick.0);
                     self.periph.pwm.end_lazy(self.current_tick.0);
+                    self.effects
+                        .sync_rtc(&mut self.periph.rtc, self.current_tick);
                     debug_assert!(!self.periph.pwm.is_lazy());
+                    debug_assert!(!self.effects.rtc_lazy);
                     if dma_escape
                         && self.current_tick.0 - start <= Self::SHORT_BATCH_TICKS
                         && self.current_tick < end
@@ -4404,7 +4434,7 @@ impl Rp2040System {
     ///   disabled pending IRQ never becomes a WFE wake event. Modelling
     ///   SEVONPEND requires refusing the window on any new pending bit);
     /// - `t` is before the next timer alarm, UART RX arrival, ADC conversion
-    ///   and RTC second deadline; with PIO IRQ routing, also before either
+    ///   and IRQ-enabled RTC alarm boundary; with PIO IRQ routing, also before either
     ///   block's next PIO step.
     ///
     /// SIO FIFO changes and NVIC changes block a window until the next
@@ -4472,7 +4502,7 @@ impl Rp2040System {
             .min(self.periph.uart1.next_wire_due());
         for due in [
             self.periph.adc.next_due().map(|t| t.0),
-            self.periph.rtc.next_due().map(|t| t.0),
+            self.periph.rtc.irq_deadline().map(|t| t.0),
         ]
         .into_iter()
         .flatten()
@@ -6682,7 +6712,11 @@ impl<'a, const INLINE: bool> DmaBus<'a, INLINE> {
                 self.periph.pwm.sync_lazy(self.current_tick.0);
                 Some(self.periph.pwm.read(offset))
             }
-            MmioRegion::Rtc { offset, .. } => Some(self.periph.rtc.read(offset)),
+            MmioRegion::Rtc { offset, .. } => {
+                self.effects
+                    .sync_rtc(&mut self.periph.rtc, self.current_tick);
+                Some(self.periph.rtc.read(offset))
+            }
             MmioRegion::Uart { index, offset, .. } => {
                 self.periph.refresh_uart_clock_if_due(self.current_tick.0);
                 let uart = if index == 0 {
@@ -6793,6 +6827,8 @@ impl<'a, const INLINE: bool> DmaBus<'a, INLINE> {
                 true
             }
             MmioRegion::Rtc { offset, write_kind } => {
+                self.effects
+                    .sync_rtc(&mut self.periph.rtc, self.current_tick);
                 let effective = if write_kind == WriteKind::Normal {
                     value
                 } else {
@@ -7199,7 +7235,11 @@ impl<'a> SystemBus<'a> {
                 self.periph.pwm.sync_lazy(self.current_tick.0);
                 Some(self.periph.pwm.read(offset))
             }
-            MmioRegion::Rtc { offset, .. } => Some(self.periph.rtc.read(offset)),
+            MmioRegion::Rtc { offset, .. } => {
+                self.effects
+                    .sync_rtc(&mut self.periph.rtc, self.current_tick);
+                Some(self.periph.rtc.read(offset))
+            }
             MmioRegion::Uart { index, offset, .. } => {
                 self.periph.refresh_uart_clock_if_due(self.current_tick.0);
                 let uart = if index == 0 {
@@ -7347,6 +7387,8 @@ impl<'a> SystemBus<'a> {
                 true
             }
             MmioRegion::Rtc { offset, write_kind } => {
+                self.effects
+                    .sync_rtc(&mut self.periph.rtc, self.current_tick);
                 let effective = if write_kind == WriteKind::Normal {
                     value
                 } else {

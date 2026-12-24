@@ -272,15 +272,15 @@ impl Rtc {
     // Alarm match
     // -----------------------------------------------------------------------
 
-    /// Whether the current calendar matches the alarm fields, respecting
-    /// the per-field enable bits in IRQ_SETUP_0/1.
+    fn alarm_enabled(&self) -> bool {
+        self.irq_setup0 & (IRQ0_YEAR_ENA | IRQ0_MONTH_ENA | IRQ0_DAY_ENA) != 0
+            || self.irq_setup1 & (IRQ1_DOTW_ENA | IRQ1_HOUR_ENA | IRQ1_MIN_ENA | IRQ1_SEC_ENA) != 0
+    }
+
+    /// Real hardware with every field disabled would match each second. This
+    /// model treats that as "no alarm", as the SDK does.
     fn check_alarm_match(&self) -> bool {
-        // If no enable bits are set the alarm is effectively disabled (real
-        // hardware lets you arm "match nothing" but it would fire every
-        // second — we treat it as disabled, consistent with SDK usage).
-        let any_enable = self.irq_setup0 & (IRQ0_YEAR_ENA | IRQ0_MONTH_ENA | IRQ0_DAY_ENA) != 0
-            || self.irq_setup1 & (IRQ1_DOTW_ENA | IRQ1_HOUR_ENA | IRQ1_MIN_ENA | IRQ1_SEC_ENA) != 0;
-        if !any_enable {
+        if !self.alarm_enabled() {
             return false;
         }
 
@@ -364,6 +364,42 @@ impl Rtc {
         self.tick_accum = budget;
 
         self.masked_irq()
+    }
+
+    /// Replay every `step(due)` with `due <= tick`. The caller must not let a
+    /// deadline become overdue first: [`Self::step`] then rounds differently.
+    pub(crate) fn advance_to(&mut self, tick: Tick) {
+        let Some(first) = self.next_due().filter(|due| *due <= tick) else {
+            return;
+        };
+        let period = self.ticks_per_second();
+        let extra = (tick.0 - first.0) / period;
+        let last = Tick(first.0 + extra * period);
+        if self.alarm_enabled() {
+            self.step(last);
+            return;
+        }
+        self.last_step_tick = last;
+        let mut seconds = 1 + extra + self.tick_accum / period;
+        self.tick_accum = 0;
+        // Out-of-range SETUP seconds roll over on the first increment.
+        loop {
+            let to_minute = u64::from(60 - self.now.second.min(59));
+            if seconds < to_minute {
+                self.now.second += seconds as u8;
+                break;
+            }
+            seconds -= to_minute;
+            self.now.second = 59;
+            self.tick_one_second();
+        }
+    }
+
+    /// The next second boundary, if crossing it could raise the interrupt.
+    /// Other boundaries can be replayed later by [`Self::advance_to`].
+    pub(crate) fn irq_deadline(&self) -> Option<Tick> {
+        self.next_due()
+            .filter(|_| self.has_irq_enabled() && self.alarm_enabled())
     }
 
     /// Tick at which the RTC next needs servicing (next second boundary).
@@ -537,6 +573,38 @@ mod tests {
         // disabled when LOAD is written.
         rtc.write(Tick(0), 0x0C, CTRL_LOAD);
         rtc.write(Tick(0), 0x0C, CTRL_RTC_ENABLE);
+    }
+
+    proptest::proptest! {
+        #[test]
+        fn advance_matches_due_ticks(
+            div in proptest::prop_oneof![0u16..10, 10..=u16::MAX],
+            accum in 0u64..65536,
+            year in proptest::prop_oneof![0u16..4096, proptest::sample::select(vec![1900, 2000, 2024, 4095])],
+            month in proptest::prop_oneof![1u8..13, proptest::sample::select(vec![2,12])],
+            day in 27u8..32,
+            hour in 22u8..32, minute in 58u8..64, second in 56u8..64,
+            alarm in proptest::prop_oneof![
+                proptest::strategy::Just((0u32,0u32)),
+                (0u32..1, (1u32<<28)..(1<<28)+60),
+                (0u32..=u32::MAX, 0u32..=u32::MAX)
+            ],
+            ticks in 0u64..8192,
+        ) {
+            let mut rtc = Rtc::new();
+            program(&mut rtc, div, year, month, day, 3, hour, minute, second);
+            rtc.tick_accum = accum % rtc.ticks_per_second();
+            rtc.write(Tick::ZERO, 0x10, alarm.0);
+            rtc.write(Tick::ZERO, 0x14, alarm.1);
+            let mut reference = rtc.clone();
+            for t in 1..=ticks {
+                if reference.next_due().is_some_and(|due| due <= Tick(t)) {
+                    reference.step(Tick(t));
+                }
+            }
+            rtc.advance_to(Tick(ticks));
+            proptest::prop_assert_eq!(postcard::to_allocvec(&rtc).unwrap(), postcard::to_allocvec(&reference).unwrap());
+        }
     }
 
     // ------- basic reset / register plumbing -------
