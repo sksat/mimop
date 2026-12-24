@@ -48,9 +48,8 @@ impl Stm32h743Bus {
         self.tim = TimId::ALL.map(Tim::new);
         self.routes = Default::default();
         self.attention.take_unsupported();
-        // `memory` stays: a system reset does not clear any RAM (RM0433 §2.1.6). Firmware passes
-        // tokens to its next boot this way. The contents that Standby loses are
-        // unspecified, so keeping them is as good as any other value.
+        // RM0433 Rev 9 describes no RAM clearing on system reset. Hubris relies on
+        // retention for its measurement handoff. RAM lost in Standby is unspecified.
         for id in PortId::ALL {
             self.gpio[id as usize].reset_registers(self.package.bond(id));
         }

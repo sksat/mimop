@@ -33,7 +33,7 @@ fn package_registers_and_bonded_inputs_survive_resets() {
     const S: u32 = 0x5800_0400;
     for (package, pkg, pmcr) in [
         (Package::Lqfp144, 2, 0x0300_0000),
-        (Package::Tfbga240, 8, 0),
+        (Package::Tfbga240, 8, 0x0f00_0000),
     ] {
         let mut sys = Stm32h743System::with_config(Config {
             part: Part::H753,
@@ -46,7 +46,7 @@ fn package_registers_and_bonded_inputs_survive_resets() {
             w(b, R + 0xf4, 2);
             assert_eq!(r(b, S + 0x124), pkg);
             assert_eq!(r(b, S + 4), pmcr);
-            w(b, S + 4, 0x0f00_0000);
+            w(b, S + 4, 0);
         };
         check(sys.bus_mut());
         let mut sys = program_on(sys, &[0xe7fe]);

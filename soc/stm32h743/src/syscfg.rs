@@ -1,12 +1,12 @@
 //! RM0433 Rev 9 §2.6 Table 9 p.138. BOOT pin low.
 use crate::Package;
 
-// RM0433 §12.3.1. LQFP144 bonds PA0/PA1 and PC2_C/PC3_C.
-// TFBGA240 bonds both pads of each pair, so all switches reset closed.
+// RM0433 Rev 9 §12.3.1. PXnSO resets to 0 only when PXn_C is bonded without PXn.
+// Otherwise it resets to 1 (open), including all four pairs on TFBGA240.
 pub(crate) fn pmcr_reset(package: Package) -> u32 {
     match package {
         Package::Lqfp144 => 0x0300_0000,
-        Package::Tfbga240 => 0,
+        Package::Tfbga240 => 0x0f00_0000,
     }
 }
 pub(crate) const PMCR_MASK: u32 = 0x0fe0_03ff;
@@ -28,7 +28,7 @@ pub fn read(
         8 | 12 | 16 | 20 => exticr[(offset as usize - 8) / 4],
         0x20 => cccsr | (u32::from(csi && cccsr & 1 != 0) << 8),
         0x2c => pwr.oden.into(),
-        // RM0433 §12.3.9 calls LQFP144 TQFP144.
+        // RM0433 Rev 9 §12.3.11 calls LQFP144 TQFP144.
         0x124 => match package {
             Package::Lqfp144 => 2,
             Package::Tfbga240 => 8,
