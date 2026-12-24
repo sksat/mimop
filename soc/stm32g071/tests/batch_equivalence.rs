@@ -470,3 +470,165 @@ proptest! {
         prop_assert!(batches.batched_ticks() * 10 > batches.current_tick().0 * 9);
     }
 }
+
+const SRAM: u32 = 0x2000_0000;
+const MPU_CTRL: u32 = 0xe000_ed94;
+
+fn checked_compare(mut steps: Stm32g071System, chunks: &[u64]) -> Stm32g071System {
+    use essiun_core::state::SaveState;
+    let mut batch = steps.fork().unwrap();
+    for &chunk in chunks {
+        let end = Tick(steps.current_tick().0 + chunk);
+        while steps.current_tick() < end && !steps.is_halted() {
+            steps.step_one();
+        }
+        batch.run_until(end);
+        assert!(steps.snapshot() == batch.snapshot(), "snapshot at {end:?}");
+        assert!(
+            steps.save_state().unwrap() == batch.save_state().unwrap(),
+            "state at {end:?}"
+        );
+        if batch.is_halted() {
+            break;
+        }
+    }
+    assert!(batch.batched_ticks() > 0);
+    batch
+}
+
+fn sram_guest(code: &[u16]) -> Stm32g071System {
+    let mut s = Stm32g071System::new(None);
+    s.bus_mut().load_sram(
+        0,
+        &code
+            .iter()
+            .flat_map(|op| op.to_le_bytes())
+            .collect::<Vec<_>>(),
+    );
+    s.cpu_mut().pc = SRAM;
+    s.cpu_mut().sp_main = SRAM + 0x400;
+    s
+}
+
+#[test]
+fn checked_batch_invalidates_patched_instruction() {
+    for user in [false, true] {
+        for (code, patch, offset) in [
+            (&[0x2001, 0x8011, 0xe7fc][..], 0x2003, 0),
+            (&[0xf000, 0xf800, 0x8011, 0xe7fb][..], 0xf801, 2),
+        ] {
+            // Both visits to the patched PC must share one decode cache and one batch.
+            let mut s = sram_guest(code);
+            s.cpu_mut().r[1] = patch;
+            s.cpu_mut().r[2] = SRAM + offset;
+            if user {
+                s.cpu_mut().control = 1;
+            } else {
+                s.cpu_write32(MPU_CTRL, 5).unwrap();
+            }
+            let batch = checked_compare(s, &[4]);
+            assert_eq!(batch.batch_exits(), 1);
+            assert_eq!(batch.batched_ticks(), 4);
+            if offset == 0 {
+                assert_eq!(batch.cpu().r[0], 3);
+            } else {
+                assert_eq!(batch.cpu().pc, SRAM + 6);
+            }
+        }
+    }
+}
+
+fn mpu_guest(code: &[u16], handlers: &[(usize, &[u16])]) -> Stm32g071System {
+    let mut s = sram_guest(code);
+    for &(number, body) in handlers {
+        let offset = number * 16;
+        s.bus_mut().load_sram(
+            0x100 + number * 4,
+            &(SRAM + offset as u32 + 1).to_le_bytes(),
+        );
+        s.bus_mut().load_sram(
+            offset,
+            &body
+                .iter()
+                .flat_map(|op| op.to_le_bytes())
+                .collect::<Vec<_>>(),
+        );
+    }
+    // Region zero keeps code, vectors and stack accessible even with HFNMIENA.
+    s.cpu_write32(0xe000_ed08, SRAM + 0x100).unwrap();
+    s.cpu_write32(MPU_CTRL + 8, SRAM).unwrap();
+    s.cpu_write32(MPU_CTRL + 12, 0x0300_0013).unwrap();
+    s.cpu_write32(MPU_CTRL, 1).unwrap();
+    s
+}
+
+proptest! {
+    #![proptest_config(ProptestConfig { cases: 24, failure_persistence: None, ..ProptestConfig::default() })]
+    #[test]
+    fn checked_sleep_until_systick(chunks in prop::collection::vec(16u64..80, 6..12)) {
+        for sleep in [0xbf30, 0xbf20] {
+            let mut s = mpu_guest(&[sleep, 0x3601, 0xe7fc], &[(15, &[0x3701, 0x4770])]);
+            s.cpu_write32(0xe000_e014, 37).unwrap();
+            s.cpu_write32(0xe000_e010, 7).unwrap();
+            s.cpu_mut().control = 1;
+            let batch = checked_compare(s, &chunks);
+            prop_assert!(!batch.is_halted());
+            prop_assert!(batch.sleep_ff_ticks() > 0);
+            prop_assert!(batch.cpu().r[7] > 1);
+            prop_assert!(batch.cpu().r[6] > 0);
+        }
+    }
+
+    #[test]
+    fn checked_random_protection(
+        region in 1u32..8,
+        aps in prop::array::uniform2(prop::sample::select(vec![0u32, 1, 2, 3, 5, 6, 7])),
+        srds in any::<[u8; 2]>(),
+        sub in 0u32..8,
+        hfnmi in any::<bool>(),
+        user in any::<bool>(),
+        halt in any::<bool>(),
+        first in 1u64..6,
+        chunks in prop::collection::vec(8u64..40, 6..12),
+    ) {
+        use essiun_core::board::FaultPolicy;
+        // SVC can rewrite the overlay even from unprivileged Thread mode.
+        // R6 is outside region zero so even a permissive overlay must fault.
+        // Each call programs the other of two attributes; R8 and R9 keep the
+        // difference and the next value because the exception frame restores R0-R3.
+        let svc = [
+            0x6041, 0x6082, 0x464b, 0x60c3, 0x4642, 0x4053, 0x4699, 0x6004, 0x3701, 0x4770,
+        ];
+        let skip = [0x9806, 0x3002, 0x9006, 0x4770];
+        let mut s = mpu_guest(&[0xdf00, 0x6028, 0x6830, 0xe7fb], &[(3, &skip), (11, &svc)]);
+        let attr = |i: usize| aps[i] << 24 | u32::from(srds[i]) << 8 | 15;
+        let base = SRAM + 0x200;
+        s.cpu_mut().r[..7].copy_from_slice(&[
+            MPU_CTRL, region, base, 0, 1 | u32::from(hfnmi) << 1, base + sub * 32, SRAM + 0x400,
+        ]);
+        s.cpu_mut().r[8] = attr(0) ^ attr(1);
+        s.cpu_mut().r[9] = attr(0);
+        s.cpu_mut().control = user as u8;
+        s.set_fault_policy(if halt { FaultPolicy::HaltBeforeDelivery } else { FaultPolicy::Deliver });
+        let mut windows = vec![first];
+        windows.extend(chunks);
+        let batch = checked_compare(s, &windows);
+        prop_assert_eq!(batch.is_halted(), halt);
+        prop_assert_eq!(batch.peek(MPU_CTRL + 4, 4), Some(region));
+        let programmed = batch.peek(MPU_CTRL + 12, 4).unwrap();
+        prop_assert!((0..2).any(|i| programmed == attr(i)));
+        prop_assert_eq!(batch.peek(MPU_CTRL, 4), Some(1 | u32::from(hfnmi) << 1));
+        if !halt {
+            prop_assert!(batch.cpu().r[7] > 1);
+        }
+    }
+}
+
+#[test]
+fn checked_halt_after_nop() {
+    let mut s = mpu_guest(&[0xbf00, 0x6808], &[]);
+    s.cpu_mut().r[1] = SRAM + 0x400;
+    s.set_fault_policy(essiun_core::board::FaultPolicy::HaltBeforeDelivery);
+    let batch = checked_compare(s, &[2]);
+    assert!(batch.is_halted());
+}

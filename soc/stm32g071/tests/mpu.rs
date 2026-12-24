@@ -185,3 +185,31 @@ fn invalid_hardfault_vector_locks_up() {
         );
     }
 }
+
+#[test]
+fn debugger_mpu_register_round_trip() {
+    let mut s = program(&[]);
+    for (address, value) in [
+        (CTRL + 4, 6u32),
+        (CTRL + 8, DATA),
+        (CTRL + 12, RW),
+        (CTRL, 5),
+    ] {
+        assert_eq!(
+            s.write_memory(address, &value.to_le_bytes()),
+            4,
+            "write at {address:#x}"
+        );
+    }
+    for (address, value) in [
+        (CTRL - 4, 0x800),
+        (CTRL, 5),
+        (CTRL + 4, 6),
+        (CTRL + 8, DATA | 6),
+        (CTRL + 12, RW),
+    ] {
+        let mut bytes = [0; 4];
+        assert_eq!(s.read_memory_mut(address, &mut bytes), 4);
+        assert_eq!(u32::from_le_bytes(bytes), value);
+    }
+}

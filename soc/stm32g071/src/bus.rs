@@ -496,6 +496,10 @@ impl Stm32g071Bus {
             .timer()
             .filter(|_| self.rcc.gate(rcc::reg::APBENR2, 20))
     }
+    /// Move to `now` inside a batch, which ends no later than the next event.
+    pub(crate) fn set_quiet_tick(&mut self, now: Tick) {
+        self.tick = now;
+    }
     pub fn set_tick(&mut self, now: Tick) {
         let due = self.next_event();
         self.tick = now;

@@ -1312,6 +1312,9 @@ impl Stm32g071System {
         let mpu_error = wrapper.mpu_error;
         let unsupported_scs = wrapper.unsupported_scs;
         if let Some(result) = exit_result {
+            // A halt skips the closing boundary, so the bus must already be at
+            // the tick where a single step leaves it.
+            self.bus.set_quiet_tick(self.tick);
             self.finish_instruction(result, mpu_error, unsupported_scs, self.cpu.has_requests());
             self.boundary_dirty = true;
             self.tick.0 += 1;
