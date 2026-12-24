@@ -6432,6 +6432,31 @@ fn protected_dual_limits() {
 }
 
 #[test]
+fn protected_mmio_fetch_limits() {
+    use essiun_rp2040::bootrom::{BootMode, BootRom, ROM_SIZE};
+
+    let mut image = vec![0; ROM_SIZE];
+    image[..4].copy_from_slice(&0x2004_2000u32.to_le_bytes());
+    image[4..8].copy_from_slice(&0x101u32.to_le_bytes());
+    image[16..20].copy_from_slice(b"Mu\x01\x03");
+    let mut initial = parked_loop();
+    initial
+        .set_boot_mode(BootMode::RomFlash(BootRom::new(image).unwrap()))
+        .unwrap();
+    let mut initial = settled(initial);
+    load(&[0x4700], 0x2000_0100, &mut initial);
+    initial.core0.cpu.pc = 0x2000_0100;
+
+    for entry in [0x1400_0001, 0x1400_0005, 0x1800_0001, 0x1800_0021] {
+        let mut s = initial.fork().unwrap();
+        s.core0.cpu.r[0] = entry;
+        let s = protected_limits(s, 0, 3);
+        assert_eq!(s.core0.cpu.pc, (entry & !1) + 4);
+        assert!(s.fused_ticks() > 0);
+    }
+}
+
+#[test]
 fn protected_mmio_limits() {
     // Enables PIO0 SM0, switches GPIO0 to PIO0, then stops the SM.
     let mut s = toggling_pio();

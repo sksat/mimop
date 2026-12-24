@@ -85,6 +85,10 @@ impl ProtectedPort<MasterId, 8> for ScsBus<'_> {
         self.0.nvic.mpu()
     }
 
+    fn fetch_ends_batch(&self) -> bool {
+        self.0.effects.batch_break
+    }
+
     fn code_cached(&mut self, pc: u32, width: u32) {
         self.0.bus.mark_code(pc, width);
     }

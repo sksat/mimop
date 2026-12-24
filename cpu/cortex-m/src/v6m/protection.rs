@@ -29,6 +29,10 @@ pub fn in_scs_fallback(address: u32) -> bool {
 /// CPU bus of a SoC, including the PPB, that also exposes the MPU its SCS owns.
 pub trait ProtectedPort<Ctx, const N: usize>: BusAccessor<Ctx> {
     fn mpu(&self) -> &Pmsa<N>;
+    /// Fetch effects belong to this miss only, never to a cached instruction.
+    fn fetch_ends_batch(&self) -> bool {
+        false
+    }
     /// Called before an instruction enters the decode cache, for a SoC that
     /// tracks cached code to detect self-modification.
     fn code_cached(&mut self, _pc: u32, _width: u32) {}
@@ -142,7 +146,7 @@ impl<Ctx, const N: usize, B: ProtectedPort<Ctx, N>> ProtectedBus<B, Ctx, N> {
         if entry.matches(pc) && self.execute.covers(pc, entry.decoded().1) {
             return Ok(entry.decoded());
         }
-        Ok(self.fetch_slow(entry, pc, master, scratch)?.decoded())
+        self.fetch_slow(entry, pc, master, scratch)
     }
 
     #[cold]
@@ -153,13 +157,13 @@ impl<Ctx, const N: usize, B: ProtectedPort<Ctx, N>> ProtectedBus<B, Ctx, N> {
         pc: u32,
         master: &Ctx,
         scratch: &'a mut DecodeCacheEntry,
-    ) -> Result<&'a DecodeCacheEntry, CpuError> {
+    ) -> Result<(&'a DecodedInsn, u32, bool), CpuError> {
         self.execute = self.execute_permission(pc)?;
         if entry.matches(pc) {
             if entry.decoded().1 == 4 {
                 self.execute = self.execute_permission(pc + 2)?;
             }
-            return Ok(entry);
+            return Ok(entry.decoded());
         }
         let first = self.inner.read16(master, pc)?;
         let second = if decode::is_32bit_prefix(first) {
@@ -171,14 +175,16 @@ impl<Ctx, const N: usize, B: ProtectedPort<Ctx, N>> ProtectedBus<B, Ctx, N> {
         let insn = decode::decode(first, second).map_err(CpuError::DecodeError)?;
         let width = insn.width();
         // An unchecked cache hit after disabling the MPU trusts both halfwords.
-        if !default_map_xn(pc) && (width == 2 || !default_map_xn(pc + 2)) {
+        let (insn, width, full) = if !default_map_xn(pc) && (width == 2 || !default_map_xn(pc + 2))
+        {
             self.inner.code_cached(pc, width);
             entry.fill(pc, insn, width);
-            Ok(entry)
+            entry.decoded()
         } else {
             scratch.fill_transient(insn, width);
-            Ok(scratch)
-        }
+            scratch.decoded()
+        };
+        Ok((insn, width, full || self.inner.fetch_ends_batch()))
     }
 }
 
