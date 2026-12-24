@@ -1486,7 +1486,7 @@ PWR_CR.DBP の gate は未実装で BDCR は現状無条件に書ける。HSICAL
 
 `essiun-stm32g071` (`soc/stm32g071`) は STM32G071RB を RM0444 と STM32G071 SVD に従って模擬する。新世代の ST IP を使う最初の SoC で、`essiun-st-ip` の `usart_v2`、`dma_channel`、`dmamux` はここで加えた (設計レビュー: gpt-6-sol、2026-12-12)。
 
-- CPU: `essiun_cortex_m::v6m` の `CortexM0Plus` と `Scs<32>` を使う。F411 の SoC 側にある SCS / NVIC / 例外処理は共有しない (BASEPRI、優先度 grouping、FP context が v6m の配送規則と異なるため)。SysTick の外部参照は HCLK/8 で、`SYST_CALIB.TENMS` は reset 時の HSI16 を前提に 19,999 とした (SVD に Cortex-M の integration register が無い)。G071 は 8 region の MPU を持つので、MPU_TYPE は DREGION=8 を返し、RNR / RBAR / RASR は読み書きできる。RBAR.VALID=1 は REGION で RNR を選択し、ADDR は 256 B 境界に丸める。DREGION=8 の範囲外の REGION は `unsupported STM32G071 MPU RBAR region outside DREGION` で停止する。MPU と非特権実行は §6.1 の RP2040 と同じ共有 model (`Scs<32, Pmsa<8>>` と `v6m::protection`) で、UNPREDICTABLE な設定が停止すること、DMA と debugger を検査しないことも同じである。復帰 frame の T bit が 0 なら、復帰先の context で HardFault になる。SCR.SLEEPDEEP と SLEEPONEXIT も停止し、SEVONPEND は実装した。1 命令を HCLK 1 tick とする簡略化は F411 と同じである。
+- CPU: `essiun_cortex_m::v6m` の `CortexM0Plus` と `Scs<32>` を使う。F411 の SoC 側にある SCS / NVIC / 例外処理は共有しない (BASEPRI、優先度 grouping、FP context が v6m の配送規則と異なるため)。SysTick の外部参照は HCLK/8 で、`SYST_CALIB.TENMS` は reset 時の HSI16 を前提に 19,999 とした (SVD に Cortex-M の integration register が無い)。G071 は 8 region の MPU を持つので、MPU_TYPE は DREGION=8 を返し、RNR / RBAR / RASR は読み書きできる。RBAR.VALID=1 は REGION で RNR を選択し、ADDR は 256 B 境界に丸める。DREGION=8 の範囲外の region を選ぶと、RBAR.REGION なら `unsupported MPU RBAR.REGION`、RNR なら `unsupported MPU RNR` に PC と tick を付けて停止する。RNR の範囲外の値は、以前は下位 3 bit に丸めていた。MPU と非特権実行は §6.1 の RP2040 と同じ共有 model (`Scs<32, Pmsa<8>>` と `v6m::protection`) で、UNPREDICTABLE な設定が停止すること、DMA と debugger を検査しないことも同じである。復帰 frame の T bit が 0 なら、復帰先の context で HardFault になる。例外 vector の bit 0 が 0 のときは、handler の命令を 1 つも実行せずに同じ境界処理の中で HardFault へ入る。SCR.SLEEPDEEP と SLEEPONEXIT も停止し、SEVONPEND は実装した。1 命令を HCLK 1 tick とする簡略化は F411 と同じである。
 - IRQ: 周辺の IRQ 線は level で、ARMv6-M の規則どおり active でない IRQ だけを pending にし、例外復帰の後に標本化し直す。ISR が要因を消して戻ったときに余分に再入しない。共有線 (DMA1_Channel2_3、DMA1_Ch4_7_DMAMUX、USART3_4_LPUART1 など) は OR する。
 - メモリ: flash 0x0800_0000 (128 KiB)、SRAM 0x2000_0000 (36 KiB)。0 番地は main flash の alias に固定し、option byte による boot 選択と empty check は模擬しない。SRAM の parity も模擬しない。system reset は仮想時間を巻き戻さず、flash、SRAM、host の受信待ち frame と外部 pad 入力を保つ。
 - 周辺: RCC (HSI16 / HSIDIV、HSE、PLL の M / N / R、SW、HPRE / PPRE、clock gate と reset)、FLASH の LATENCY 検査と lock、PWR の VOS、SYSCFG の MEM_MODE、GPIO A〜D / F (MODER 型の共有 engine。G0 の BRR は能力表の `brr`)、G0 型 EXTI (GPIO line 0〜15、RPR1 / FPR1、EXTICR)、USART1 / 2 (FULL 型) と LPUART1 (LP 型)、TIM1 / 2 / 3 / 6 / 7 / 14 / 15 / 16 / 17 (共有 `tim` engine と G0 の能力表)、ADC1、DMA1 の 7 channel と DMAMUX、DBGMCU IDCODE (DEV_ID 0x460、REV_ID は未確認なので 0)。LQFP64 の pad は PA / PB / PC の全 pin、PD0〜6、PD8〜9、PF0〜2 で、PD7 は bond されていない。
@@ -1505,20 +1505,24 @@ PWR_CR.DBP の gate は未実装で BDCR は現状無条件に書ける。HSICAL
 
 MPU と非特権実行 (2026-12-24): 検査が要る状態を「MPU が有効、または nPRIV=1」とし、`run_until` の batch ごと (`step_one` では 1 step ごと) に 1 回だけ調べて、検査付きの batch と検査なしの batch を選ぶ。PPB へのアクセスと nPRIV の変化は batch を終え、例外の出入りは batch の境界で行うので、batch の途中でこの状態は変わらない。現在の特権ではなく nPRIV を見るのは、非特権の Thread へ戻る handler にも検査付きの復帰が要るからである。検査付きの 1 step は inline しない関数にした。step と batch を 1 つの generic な loop にまとめた最初の版は、MPU が無効でも busy_loop が +85%、call_loop が +17% になった。先に batch の終了判定も減らした。MMIO への接触、CPU の要求、PRIMASK の変化は、それを起こしうる命令 (decode 時の flag) の後だけで調べる。CPU の要求を処理する関数 (例外復帰、SVC、WFI / WFE) には `#[cold]` を付けてある。これは codegen の配置に依存する最適化で、外すと busy_loop の `step_one` が +6.0%、MPU 有効の `step_one` が +3.8%、SPI / I2C の loop が +1.5〜1.7% 増えるので、loop の構造を変えたら測り直す。
 
-Callgrind の Ir / tick (valgrind 3.22 の ubuntu:24.04 container、同じ firmware、MPU は無効、394bbc73 → 終了判定の変更後 → MPU の追加後) は次のとおりである。追加後の値はどの workload も 394bbc73 以下だが、終了判定の変更後と比べると最大 +0.56% (call_loop) 増えている。
+Callgrind の Ir / tick (valgrind 3.22 の ubuntu:24.04 container、同じ firmware、MPU は無効、394bbc73 → 終了判定の変更後 → MPU の追加後) は次のとおりである。追加後の値はどの workload も 394bbc73 以下だが、終了判定の変更後と比べると最大 +0.56% (call_loop) 増えている。最後の列は、境界処理で SysTick を期限が来たときだけ進めるようにした後の値である。この変更は、復元した system で境界処理を 1 回余分に行っても保存 state が変わらないようにするために入れた。
 
-| workload | 394bbc73 | 終了判定の変更後 | MPU の追加後 |
-|---|---|---|---|
-| busy_loop `run_until` | 59.93 | 50.60 | 50.60 |
-| busy_loop `step_one` | 419.51 | 419.51 | 413.84 |
-| call_loop | 225.17 | 218.49 | 219.71 |
-| hal_blinky_timer | 220.26 | 212.76 | 213.31 |
-| freertos | 0.889 | 0.864 | 0.867 |
-| hello_sleep | 0.780 | 0.776 | 0.777 |
-| spi_loop | 635.30 | 628.95 | 629.27 |
-| i2c_loop | 577.73 | 571.40 | 571.73 |
+| workload | 394bbc73 | 終了判定の変更後 | MPU の追加後 | SysTick の変更後 |
+|---|---|---|---|---|
+| busy_loop `run_until` | 59.93 | 50.60 | 50.60 | 50.60 |
+| busy_loop `step_one` | 419.51 | 419.51 | 413.84 | 413.84 |
+| call_loop | 225.17 | 218.49 | 219.71 | 219.71 |
+| hal_blinky_timer | 220.26 | 212.76 | 213.31 | 212.42 |
+| freertos | 0.889 | 0.864 | 0.867 | 0.853 |
+| hello_sleep | 0.780 | 0.776 | 0.777 | 0.766 |
+| spi_loop | 635.30 | 628.95 | 629.27 | 623.97 |
+| i2c_loop | 577.73 | 571.40 | 571.73 | 566.39 |
 
-embassy_blinky は 0.081 のまま変わらない。MPU を有効にした非特権の loop (`stm32g071/mpu_loop`) は `run_until` 402.25、`step_one` 734.23 で、同じ loop を特権・MPU 無効で走らせた 200.99 と 546.49 の 2.0 倍と 1.3 倍である。
+embassy_blinky は 0.081 → 0.079 である。MPU を有効にした非特権の loop (`stm32g071/mpu_loop`) は `run_until` 402.25、`step_one` 734.23 で、同じ loop を特権・MPU 無効で走らせた 200.99 と 546.49 の 2.0 倍と 1.3 倍である。
+
+同じ比較 (394bbc73 → SysTick の変更後、MPU は無効) の実時間は、native では遅くなっていない。Ryzen 7 7840U で `placement.py` を使い、mold の 8 配置 (seed 0〜7) を 1 core に固定して交互に 5 回ずつ走らせた。ユーザー CPU 時間の配置ごとの比の平均と範囲は、busy_loop の `run_until` が −11.3% [−34.5〜+39.1]、`step_one` が −3.9% [−23.4〜+3.9]、call_loop −3.2% [−5.7〜0.0]、hal_blinky_timer −2.1% [−8.3〜0.0]、i2c_loop −2.8% [−5.4〜−1.1]、spi_loop −1.1% [−5.9〜+7.1]、hello_sleep −0.8% [−4.8〜+3.3]、freertos −2.8% [−6.8〜+1.5] である。busy_loop は配置による差のほうが大きい。
+
+WASM (Node v24.16、process を交互に 13 回、中央値、M tick / s) は、busy_loop が 180.9 → 222.9 と速くなり、hal_blinky_timer は 52.6 → 52.4、i2c_loop は 21.9 → 21.6 とほぼ変わらない。**call_loop は 3 回の測定で −1.2〜−2.8% (1 回目 48.4 → 47.2)、1 命令の自己分岐は −2.0〜−5.0% (1 回目 264.1 → 251.6) と、どれも遅くなった。** 自己分岐の値は spi_loop の ELF をデバイスなしで走らせたもので、失敗時の `b .` を測っている。SysTick の変更前の版もこの 2 つでは変更後と同じ速さなので、低下は終了判定の変更か MPU の追加で生じた。原因は調べていない。
 
 2026-12-23 に、境界処理が SCR を読むたびに SCS 全体を複製していたのをやめ、decode の miss を batch loop の外の関数に分けて execute の呼び出しを 1 か所にした。d00a53ad からの変化は busy_loop の `run_until` 65.09 → 59.93、`step_one` 420.35 → 419.51、call_loop 228.60 → 225.17、i2c_loop 605.45 → 577.73、spi_loop 662.82 → 635.30、freertos 0.95 → 0.89 である。
 
@@ -2709,7 +2713,7 @@ test 時に installed cross compiler で build する firmware は、別の buil
 
 build 不能・対象外の組は理由付きの `not_applicable` とする。Blue Pill は SRAM 20 KiB に common、mutex、workq が収まらず、M0+ と M3 は FPU がない。`known_failure` は失敗時に判定エラー・console・stderr に指定した正規表現が一致した場合だけ許し、成功したら記載の削除を求める。Blue Pill の arm_interrupt は未使用と見なした IRQ 40 (EXTI15_10) に EXTI driver の ISR が接続済みで、期待する spurious IRQ が発生しない。GPIO 1pin では Blue Pill の PC13 を open drain で High にしたときの読み戻しと、RP 系 4 board の edge・level 割り込み 11 件の callback 回数に既知の不一致がある。全組 (2026-12-20、a055d470) は 281 trial のうち 274 が通り (known_failure の 6 trial は記載どおりの失敗を確かめて通る)、7 が not_applicable で、Ryzen 7 7840U (16 thread) では一部の ELF を build しながら約 15 分かかった。この件数は H753ZI を加える前のものである。H753ZI は共通の組に加え、crypto の sample と AES、AES の GCM / CCM、HASH の ztest を走らせる。board ごとの結果と image の大きさは README の Zephyr 節に載せる。
 
-rpi_pico と nucleo_g071rb の Zephyr は MPU を既定で使わないので、`-DCONFIG_ARM_MPU=y` を付けた 2 case を pico (2026-12-23) と nucleo-g071rb (2026-12-24) に置く。`arch.arm_thread_swap.mpu` は CONFIG_USERSPACE が要る syscall の 2 test を含めて skip なしで通り、`kernel.mem_protect_protection.mpu` は read-only data と text への書き込み、data・stack・heap からの実行が fault になることを確かめる。同じ設定で stackprot と futex も通るが、確かめる機構が重なるので入れていない。pico で通らないのは、8 region では partition が足りない mem_protect/userspace、512 B の stack が 256 B の guard の分だけ減って溢れる kernel.semaphore、ARMv6-M の hard_fault の経路が stack overflow を分類しない arm_interrupt、0xFFFF_FFF0 への access を未 map として停止する mem_protect/syscalls である。
+rpi_pico と nucleo_g071rb の Zephyr は MPU を既定で使わないので、`-DCONFIG_ARM_MPU=y` を付けた 2 case を pico (2026-12-23) と nucleo-g071rb (2026-12-24) に置く。`arch.arm_thread_swap.mpu` は CONFIG_USERSPACE が要る syscall の 2 test を含めて skip なしで通り、`kernel.mem_protect_protection.mpu` は read-only data と text への書き込み、data・stack・heap からの実行が fault になることを確かめる。同じ設定で stackprot と futex も両 board で通るが、確かめる機構が重なるので入れていない。両 board とも通らないのは、8 region では partition が足りない mem_protect/userspace、512 B の stack が 256 B の guard の分だけ減って溢れる kernel.semaphore、ARMv6-M の hard_fault の経路が stack overflow を分類しない arm_interrupt である。mem_protect/syscalls は、pico では 0xFFFF_FFF0 への access を未 map として停止するので通らず、同じ access が HardFault になる nucleo-g071rb では 9 test とも通る (case には入れていない)。
 
 ztest の導入で見つけた emulator の不具合 (ARMv6-M の CCR 書き込み、G071 の PLLSRC の decode、F446 の未使用 PLLR、Nucleo-64 の HSE、M4 の MPU、RP2350 DirectElf の ROSC / POWMAN、filesz 0 の segment、MSR / MRS / CPS の特権) は個別の commit で直した。CI の push・PR は `ESSIUN_ZEPHYR_SET=smoke` で hello_world と kernel.semaphore を全 board で走らせる。夜間と手動の `zephyr-full.yml` は全組を走らせる。全組は image の build だけで約 2.6 時間かかり、2 時間の制限で打ち切られると ELF cache も残らないので、`ESSIUN_ZEPHYR_SHARD=K/N` で 3 つの job に分け、cache も job ごとに持つ。ELF cache は smoke と full を分け、manifest・SDK script・Python 依存・testkit の Zephyr 実装と各 gitlink のハッシュが一致したときだけ復元する。いずれも `ESSIUN_REQUIRE_ZEPHYR=1` とし、hal_stm32 (約 1.3 GB) は使う 5 series と `dts` などだけを sparse checkout する。手元では `scripts/zephyr-sdk.sh` の後、`ESSIUN_ZEPHYR_SDK=<sdk> ESSIUN_ZEPHYR_PYTHON=<venv>/bin/python cargo test --release -p essiun --test zephyr` で走る。`ESSIUN_ZEPHYR_CASES=hello_world,kernel.semaphore` のように複数の case を指定できる。環境が無いときは全 trial を ignore する (`ESSIUN_REQUIRE_ZEPHYR=1` では失敗にする)。
 
