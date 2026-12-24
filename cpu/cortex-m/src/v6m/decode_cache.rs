@@ -16,6 +16,8 @@ pub struct DecodeCache {
     /// Each entry: (tag_pc, decoded_insn, width_bytes, needs_full_check).
     /// tag == u32::MAX means invalid (no valid Thumb PC is 0xFFFFFFFF).
     entries: Vec<DecodeCacheEntry>,
+    // MPU-only code can be borrowed until execution but must never hit on lookup.
+    transient: DecodeCacheEntry,
 }
 
 #[derive(Clone)]
@@ -145,6 +147,13 @@ impl DecodeCacheEntry {
         (&self.insn, self.width.into(), self.needs_full_check)
     }
 
+    pub(super) fn fill_transient(&mut self, insn: DecodedInsn, width: u32) {
+        // Even a quiet instruction may have been fetched from MMIO.
+        self.insn = insn;
+        self.width = width as u8;
+        self.needs_full_check = true;
+    }
+
     /// Overwrite this slot. Invariant: the slot must be the one
     /// `DecodeCache::entry_mut(pc)` returned for the same `pc`, and `width`
     /// must be 2 or 4; `lookup` trusts the tag-to-slot mapping without
@@ -170,6 +179,7 @@ impl DecodeCache {
     pub fn new() -> Self {
         Self {
             entries: vec![DecodeCacheEntry::default(); CACHE_SIZE],
+            transient: DecodeCacheEntry::default(),
         }
     }
 
@@ -190,8 +200,16 @@ impl DecodeCache {
     /// same `pc` (see its invariant).
     #[inline]
     pub fn entry_mut(&mut self, pc: u32) -> &mut DecodeCacheEntry {
-        let idx = Self::index(pc);
-        unsafe { self.entries.get_unchecked_mut(idx) }
+        self.checked_entries(pc).0
+    }
+
+    pub(super) fn checked_entries(
+        &mut self,
+        pc: u32,
+    ) -> (&mut DecodeCacheEntry, &mut DecodeCacheEntry) {
+        // SAFETY: index masks to CACHE_SIZE and the entries never resize.
+        let slot = unsafe { self.entries.get_unchecked_mut(Self::index(pc)) };
+        (slot, &mut self.transient)
     }
 
     /// Insert a decoded instruction into the cache.

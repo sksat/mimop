@@ -110,8 +110,8 @@ const SYSTEM: u32 = 0xe000_0000;
 const PPB_END: u32 = 0xe010_0000;
 const LIMIT: u64 = 1 << 32;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-struct Window {
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct Window {
     lo: u32,
     len: u32,
 }
@@ -126,7 +126,12 @@ impl Window {
             len: (bits >> 32) as u32,
         }
     }
-    fn covers(self, address: u32, size: u32) -> bool {
+    // Aligned byte, halfword and word accesses cannot cross a v6 window boundary.
+    pub(crate) fn contains_aligned(self, address: u32) -> bool {
+        address.wrapping_sub(self.lo) < self.len
+    }
+
+    pub(crate) fn covers(self, address: u32, size: u32) -> bool {
         let offset = address.wrapping_sub(self.lo);
         offset < self.len && size <= self.len - offset
     }
@@ -472,6 +477,39 @@ impl<const N: usize, A: Arch> Pmsa<N, A> {
         })
     }
 }
+impl<const N: usize> Pmsa<N, V6> {
+    pub(crate) fn applies(&self, negative: bool) -> bool {
+        self.enabled() && (!negative || self.regs.ctrl & 2 != 0)
+    }
+
+    pub(crate) fn cached_data(&self, address: u32, access: Access, privileged: bool) -> Window {
+        let slot =
+            &self.permitted.0[access as usize][privileged as usize][(address >> 29) as usize];
+        Window::unpack(slot.load(Ordering::Relaxed))
+    }
+
+    // All v6 region and subregion boundaries are halfword aligned.
+    pub(crate) fn execute_window(
+        &self,
+        address: u32,
+        privileged: bool,
+        active: bool,
+    ) -> Option<Window> {
+        if !active {
+            return default_execute_window(address);
+        }
+        let slot = &self.permitted.0[Access::Execute as usize][privileged as usize]
+            [(address >> 29) as usize];
+        let cached = Window::unpack(slot.load(Ordering::Relaxed));
+        if cached.covers(address, 2) {
+            return Some(cached);
+        }
+        let w = self.window(address, Access::Execute, privileged)?;
+        slot.store(w.pack(), Ordering::Relaxed);
+        Some(w)
+    }
+}
+
 /// DDI 0403E Table B3-1, Peripheral, Device and System.
 pub fn default_map_xn(a: u32) -> bool {
     default_execute_window(a).is_none()

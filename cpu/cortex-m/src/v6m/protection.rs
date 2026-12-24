@@ -5,11 +5,12 @@
 use essiun_core::bus::{AccessWidth, BusAccessor, BusError};
 
 use super::decode::{self, DecodedInsn};
-use super::decode_cache::DecodeCache;
+use super::decode_cache::{DecodeCache, DecodeCacheEntry};
 use super::execute::{self, CpuError};
 use super::pmsav6::{Access, Pmsa, default_map_xn};
 use super::scs::{MpuBank, Scs};
 use super::{CpuState, ExecMode, V6mProfile};
+use crate::pmsa::Window;
 
 // DDI 0419E D3.6.1 reserves the v7-M fault registers. Tock's common
 // HardFault handler snapshots them even on M0+, where no syndrome exists.
@@ -33,12 +34,16 @@ pub trait ProtectedPort<Ctx, const N: usize>: BusAccessor<Ctx> {
     fn code_cached(&mut self, _pc: u32, _width: u32) {}
 }
 
-/// Privilege and execution priority are sampled once, so a value must not
-/// outlive a CONTROL write, an exception entry or an exception return.
+/// Valid for one batch only. MPU and CONTROL writes and exception
+/// transitions end the batch before the next fetch.
 pub struct ProtectedBus<B, Ctx, const N: usize> {
     inner: B,
     privileged: bool,
     negative: bool,
+    active: bool,
+    execute: Window,
+    // Batch-local copies avoid repeated atomic loads within a read or write stream.
+    data: [Window; 2],
     context: core::marker::PhantomData<fn(&Ctx)>,
 }
 
@@ -47,11 +52,37 @@ impl<Ctx, const N: usize, B: ProtectedPort<Ctx, N>> ProtectedBus<B, Ctx, N> {
         Self {
             privileged: cpu.mode == ExecMode::Handler || cpu.control & 1 == 0,
             negative,
+            active: inner.mpu().applies(negative),
+            execute: Window::default(),
+            data: [Window::default(); 2],
             inner,
             context: core::marker::PhantomData,
         }
     }
-    fn check(&self, address: u32, size: u32, access: Access) -> Result<(), BusError> {
+    pub fn inner_mut(&mut self) -> &mut B {
+        &mut self.inner
+    }
+
+    fn check(&mut self, address: u32, size: u32, access: Access) -> Result<(), BusError> {
+        if address & (size - 1) == 0 && address < 0xe000_0000 {
+            let slot = &mut self.data[access as usize];
+            if slot.contains_aligned(address) || !self.active {
+                return Ok(());
+            }
+            *slot = self
+                .inner
+                .mpu()
+                .cached_data(address, access, self.privileged);
+            if slot.contains_aligned(address) {
+                return Ok(());
+            }
+        }
+        self.check_slow(address, size, access)
+    }
+
+    #[cold]
+    #[inline(never)]
+    fn check_slow(&self, address: u32, size: u32, access: Access) -> Result<(), BusError> {
         if address & (size - 1) != 0 {
             return Err(BusError::Alignment {
                 address,
@@ -74,28 +105,65 @@ impl<Ctx, const N: usize, B: ProtectedPort<Ctx, N>> ProtectedBus<B, Ctx, N> {
         }
         Ok(())
     }
-    fn execute_permission(&self, address: u32) -> Result<(), CpuError> {
+    fn execute_permission(&self, address: u32) -> Result<Window, CpuError> {
         if address >= 0xe0000000 {
             return Err(CpuError::ExecuteNever { address });
         }
-        Ok(self.check(address, 2, Access::Execute)?)
+        if address & 1 != 0 {
+            return Err(BusError::Alignment {
+                address,
+                width: AccessWidth::HalfWord,
+            }
+            .into());
+        }
+        self.inner
+            .mpu()
+            .execute_window(address, self.privileged, self.active)
+            .ok_or_else(|| BusError::AccessViolation { address }.into())
     }
+
     pub fn fetch(
         &mut self,
         cache: &mut DecodeCache,
         pc: u32,
         master: &Ctx,
     ) -> Result<(DecodedInsn, u32), CpuError> {
-        self.execute_permission(pc)?;
-        if let Some((insn, width)) = cache.lookup(pc) {
-            if width == 4 {
-                self.execute_permission(pc + 2)?;
+        let (insn, width, _) = self.fetch_batch(cache, pc, master)?;
+        Ok((insn.clone(), width))
+    }
+
+    pub fn fetch_batch<'a>(
+        &mut self,
+        cache: &'a mut DecodeCache,
+        pc: u32,
+        master: &Ctx,
+    ) -> Result<(&'a DecodedInsn, u32, bool), CpuError> {
+        let (entry, scratch) = cache.checked_entries(pc);
+        if entry.matches(pc) && self.execute.covers(pc, entry.decoded().1) {
+            return Ok(entry.decoded());
+        }
+        Ok(self.fetch_slow(entry, pc, master, scratch)?.decoded())
+    }
+
+    #[cold]
+    #[inline(never)]
+    fn fetch_slow<'a>(
+        &mut self,
+        entry: &'a mut DecodeCacheEntry,
+        pc: u32,
+        master: &Ctx,
+        scratch: &'a mut DecodeCacheEntry,
+    ) -> Result<&'a DecodeCacheEntry, CpuError> {
+        self.execute = self.execute_permission(pc)?;
+        if entry.matches(pc) {
+            if entry.decoded().1 == 4 {
+                self.execute = self.execute_permission(pc + 2)?;
             }
-            return Ok((insn.clone(), width));
+            return Ok(entry);
         }
         let first = self.inner.read16(master, pc)?;
         let second = if decode::is_32bit_prefix(first) {
-            self.execute_permission(pc + 2)?;
+            self.execute = self.execute_permission(pc + 2)?;
             Some(self.inner.read16(master, pc + 2)?)
         } else {
             None
@@ -105,9 +173,12 @@ impl<Ctx, const N: usize, B: ProtectedPort<Ctx, N>> ProtectedBus<B, Ctx, N> {
         // An unchecked cache hit after disabling the MPU trusts both halfwords.
         if !default_map_xn(pc) && (width == 2 || !default_map_xn(pc + 2)) {
             self.inner.code_cached(pc, width);
-            cache.insert(pc, insn.clone(), width);
+            entry.fill(pc, insn, width);
+            Ok(entry)
+        } else {
+            scratch.fill_transient(insn, width);
+            Ok(scratch)
         }
-        Ok((insn, width))
     }
 }
 
@@ -146,21 +217,37 @@ pub fn execute_checked<P: V6mProfile, Ctx>(
     insn: &DecodedInsn,
     width: u32,
 ) -> Result<(), CpuError> {
-    let saved = execute::is_multiword(insn).then(|| cpu.reg.clone());
+    let rollback = TransferRollback::new(cpu, insn);
     let result = execute::execute_decoded(cpu, bus, master, insn, width);
-    if let Some(reg) = saved
-        && matches!(
-            result,
-            Err(CpuError::BusError(
-                BusError::AccessViolation { .. }
-                    | BusError::PrivilegeViolation { .. }
-                    | BusError::Alignment { .. }
-            ))
-        )
-    {
-        cpu.reg = reg;
+    if let Err(e) = &result {
+        rollback.on_error(cpu, e);
     }
     result
+}
+
+/// A failed multiword transfer can leave memory partially written.
+/// Only the architectural registers roll back on protection or alignment faults.
+pub struct TransferRollback<P: V6mProfile>(Option<super::Registers<P>>);
+
+impl<P: V6mProfile> TransferRollback<P> {
+    pub fn new(cpu: &CpuState<P>, insn: &DecodedInsn) -> Self {
+        Self(execute::is_multiword(insn).then(|| cpu.reg.clone()))
+    }
+
+    pub fn on_error(self, cpu: &mut CpuState<P>, error: &CpuError) {
+        if let Some(saved) = self.0
+            && matches!(
+                error,
+                CpuError::BusError(
+                    BusError::AccessViolation { .. }
+                        | BusError::PrivilegeViolation { .. }
+                        | BusError::Alignment { .. }
+                )
+            )
+        {
+            cpu.reg = saved;
+        }
+    }
 }
 
 #[cfg(test)]
@@ -260,6 +347,7 @@ mod tests {
         assert!(cache.lookup(254).is_none());
 
         bus.inner.mpu.write(4, 0).unwrap();
+        let mut bus = ProtectedBus::new(bus.inner, &cpu, false);
         assert!(matches!(
             bus.fetch(&mut cache, 254, &()),
             Ok((DecodedInsn::Bl { .. }, 4))
@@ -267,6 +355,7 @@ mod tests {
         assert_eq!(bus.inner.cached, Some((254, 4)));
         assert!(cache.lookup(254).is_some());
         bus.inner.mpu.write(4, 1).unwrap();
+        let mut bus = ProtectedBus::new(bus.inner, &cpu, false);
         assert_eq!(bus.fetch(&mut cache, 254, &()), denied);
         assert_eq!(bus.inner.reads, 3);
     }
