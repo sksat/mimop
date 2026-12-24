@@ -12,8 +12,6 @@ use pmsav6_contract::*;
 
 const SP: u32 = 0x2000_8000;
 const HALT_CONTEXT: &str = " at PC=0x20000100, tick=0";
-// A fork before the first instruction does not reproduce the same serialized state.
-const STEP_BEFORE_FORK: &[bool] = &[true];
 
 fn new_system() -> System {
     System::new(None)

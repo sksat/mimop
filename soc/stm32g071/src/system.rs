@@ -511,7 +511,8 @@ impl Stm32g071System {
         system.op_limit_warnings =
             essiun_core::op_limits::OpLimitRecorder::from_state(state.op_limit_warnings);
         system.cache_epoch = system.bus.code_epoch();
-        system.boundary_dirty = false;
+        // A snapshot may precede the first pad sample or another unserviced boundary.
+        system.boundary_dirty = true;
         Ok(system)
     }
     pub fn fork(&self) -> Result<Self, essiun_core::state::StateError> {
@@ -1097,7 +1098,10 @@ impl Stm32g071System {
             self.event = true;
             self.sleeping = false;
         }
-        self.scs.advance(self.tick.0);
+        // Advancing early rebases SysTick even when disabled, making saves depend on re-sampling.
+        if self.scs.systick.next_fire() <= self.tick.0 {
+            self.scs.advance(self.tick.0);
+        }
         self.sample_irqs();
         if self.scs.scb.scr() & 0x10 != 0
             && (self.scs.nvic.pending() & !self.observed_nvic_pending != 0

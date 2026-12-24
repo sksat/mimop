@@ -209,7 +209,7 @@ fn debugger_step_fork_restore_and_reset() {
     enable(&mut s, 5);
     s.single_step(0);
     assert_eq!(s.cpu().r[0], 1);
-    for &step_first in STEP_BEFORE_FORK {
+    for step_first in [false, true] {
         let mut s = program(&[0x3001, 0xe7fd]);
         region(&mut s, 0, PC, RW);
         enable(&mut s, 1);

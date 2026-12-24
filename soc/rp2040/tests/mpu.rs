@@ -12,7 +12,6 @@ use pmsav6_contract::*;
 
 const SP: u32 = 0x2004_0000;
 const HALT_CONTEXT: &str = " at core 0 PC=0x20000100, tick=0";
-const STEP_BEFORE_FORK: &[bool] = &[false, true];
 
 trait Core0 {
     fn cpu(&self) -> &CpuState;
