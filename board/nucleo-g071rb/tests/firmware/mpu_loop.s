@@ -1,5 +1,5 @@
 @ An unprivileged Thread loop under a code and a data region, like a Tock app,
-@ interrupted by nothing: every fetch and data access takes the checked step.
+@ interrupted by nothing: every fetch and data access is subject to the MPU.
 
 .syntax unified
 .cpu cortex-m0plus

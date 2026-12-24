@@ -310,7 +310,11 @@ fn loop_paths() {
         let id = format!("{soc}/{name}/run_until");
         let result = run(&id, out.path(), 2000, 1000).unwrap();
         let min = if name == "mdma_loop" { 60.0 } else { 90.0 };
-        assert!(matches!(result.path.path, Path::Batched(p) if p == min));
+        assert!(match result.path.path {
+            Path::Fused(p) => soc == "rp2040" && p == min,
+            Path::Batched(p) => soc != "rp2040" && p == min,
+            _ => false,
+        });
         assert!(result.path.violation().is_none(), "{id}: {:?}", result.path);
         if name != "mdma_loop" {
             let id = format!("{soc}/{name}/step_one");
