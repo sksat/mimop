@@ -920,10 +920,22 @@ impl Stm32g071System {
         self.scs.mpu().enabled() || self.cpu.control & 1 != 0
     }
 
-    fn take_pending(&mut self) {
+    #[cold]
+    fn invalid_vector(&mut self, record: impl FnOnce(u8, u32)) {
+        self.fault("invalid exception vector Thumb state".into());
+        if self.halt.is_none() {
+            // DDI 0419E: no instruction may execute with T clear. Preserve the
+            // intermediate entry before HardFault replaces IPSR and PC.
+            record(self.cpu.ipsr, self.cpu.pc);
+            fn ignore_entry(_: u8, _: u32) {}
+            self.take_pending(ignore_entry);
+        }
+    }
+
+    fn take_pending(&mut self, invalid: impl FnOnce(u8, u32)) {
         if let Some(e) = self.scs.highest_pending(self.cpu.primask) {
             if self.protected() {
-                return self.take_pending_checked(e);
+                return self.take_pending_checked(e, invalid);
             }
             let ret = self.cpu.pc;
             let result =
@@ -932,12 +944,12 @@ impl Stm32g071System {
                 self.halt = Some(format!("exception entry {err:?}"));
             }
             if !self.cpu.epsr_t {
-                self.fault("invalid exception vector Thumb state".into())
+                self.invalid_vector(invalid)
             }
         }
     }
     #[inline(never)]
-    fn take_pending_checked(&mut self, e: Exception) {
+    fn take_pending_checked(&mut self, e: Exception, invalid: impl FnOnce(u8, u32)) {
         let ret = self.cpu.pc;
         let result = if self.fault_policy == FaultPolicy::HaltBeforeDelivery {
             exception::take_exception_halting_on_stacking_fault(
@@ -972,7 +984,7 @@ impl Stm32g071System {
                 self.halt = Some("lockup: stacking fault".into())
             }
             Err(ExceptionError::Lockup) | Ok(()) if !self.cpu.epsr_t => {
-                self.fault("invalid exception vector Thumb state".into())
+                self.invalid_vector(invalid)
             }
             Err(err) => self.halt = Some(format!("exception entry {err:?}")),
             Ok(()) => {}
@@ -1066,6 +1078,10 @@ impl Stm32g071System {
         tail_chained
     }
     fn service_boundary(&mut self) -> bool {
+        self.service_boundary_with(|_, _| {})
+    }
+
+    fn service_boundary_with(&mut self, invalid: impl FnOnce(u8, u32)) -> bool {
         if self.halt.is_some() {
             return false;
         }
@@ -1114,7 +1130,7 @@ impl Stm32g071System {
             self.sleeping = false;
         }
         if !self.sleeping {
-            self.take_pending();
+            self.take_pending(invalid);
         }
         self.observed_nvic_pending = self.scs.nvic.pending();
         self.observed_scb_pending = self.scs.scb.pending();
@@ -1320,23 +1336,35 @@ impl Stm32g071System {
         self.service_boundary();
         self.halt.is_none()
     }
+    fn observed_boundary<O: essiun_core::exec_observe::ExecObserver + ?Sized>(
+        &mut self,
+        obs: &mut O,
+    ) -> bool {
+        let tick = self.tick.0;
+        let mut pc = self.cpu.pc;
+        let ipsr = self.cpu.ipsr;
+        let reset = self.service_boundary_with(|first, handler| {
+            obs.exception_entry(0, first.into(), pc, handler, tick);
+            pc = handler;
+        });
+        if reset {
+            if self.halt.is_none() {
+                obs.core_reset(0, self.cpu.pc, tick);
+            }
+        } else if self.cpu.ipsr != ipsr {
+            obs.exception_entry(0, self.cpu.ipsr.into(), pc, self.cpu.pc, tick);
+        }
+        reset
+    }
+
     /// Execute one architectural step with instruction and exception observation.
     pub fn step_one_observed<O: essiun_core::exec_observe::ExecObserver + ?Sized>(
         &mut self,
         obs: &mut O,
     ) -> bool {
         let tick = self.tick.0;
-        let mut pc = self.cpu.pc;
-        let mut ipsr = self.cpu.ipsr;
-        if self.service_boundary() {
-            if self.halt.is_none() {
-                obs.core_reset(0, self.cpu.pc, tick);
-            }
+        if self.observed_boundary(obs) {
             return self.halt.is_none();
-        }
-        if self.cpu.ipsr != ipsr {
-            obs.exception_entry(0, u16::from(self.cpu.ipsr), pc, self.cpu.pc, tick);
-            ipsr = self.cpu.ipsr;
         }
         if self.halt.is_some() {
             return false;
@@ -1344,7 +1372,8 @@ impl Stm32g071System {
         if self.sleeping {
             self.tick.0 += 1;
         } else {
-            pc = self.cpu.pc;
+            let pc = self.cpu.pc;
+            let ipsr = self.cpu.ipsr;
             let executed = self.executed;
             let tail_chained = self.execute_cached();
             if self.executed != executed && self.last_instruction_ok && self.halt.is_none() {
@@ -1361,17 +1390,8 @@ impl Stm32g071System {
             } else if ipsr != 0 && self.cpu.ipsr != ipsr {
                 obs.exception_return(0, self.cpu.pc, self.tick.0);
             }
-            ipsr = self.cpu.ipsr;
-            pc = self.cpu.pc;
         }
-        let reset = self.service_boundary();
-        if reset && self.halt.is_none() {
-            obs.core_reset(0, self.cpu.pc, self.tick.0);
-            return true;
-        }
-        if self.cpu.ipsr != ipsr && self.halt.is_none() {
-            obs.exception_entry(0, u16::from(self.cpu.ipsr), pc, self.cpu.pc, self.tick.0);
-        }
+        self.observed_boundary(obs);
         self.halt.is_none()
     }
     pub fn run_until(&mut self, limit: Tick) {

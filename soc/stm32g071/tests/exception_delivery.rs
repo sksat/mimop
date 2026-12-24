@@ -158,3 +158,98 @@ fn return_to_a_frame_without_the_thumb_bit_faults() {
         }
     }
 }
+
+#[test]
+fn invalid_vector_faults_before_handler_execution() {
+    use essiun_core::{
+        board::FaultPolicy,
+        exec_observe::{ExecEvent, RecordingObserver},
+        state::SaveState,
+        time::Tick,
+    };
+    const BAD: u32 = 0x0800_0080;
+    const HF: u32 = 0x0800_0090;
+    for n in [14u8, 11, 15, 20] {
+        for (mpu, control) in [(false, 0), (true, 0), (false, 1), (true, 1)] {
+            for policy in [FaultPolicy::Deliver, FaultPolicy::HaltBeforeDelivery] {
+                let machine = || {
+                    let mut s = boot(&[0, if n == 11 { 0xdf } else { 0xbf }, 0xfe, 0xe7]);
+                    s.bus_mut()
+                        .load_flash(usize::from(n) * 4, &BAD.to_le_bytes());
+                    s.bus_mut().load_flash(12, &(HF | 1).to_le_bytes());
+                    s.bus_mut().load_flash(0x80, &[7, 0x24, 0xfe, 0xe7]);
+                    s.bus_mut().load_flash(0x90, &[0xfe, 0xe7]);
+                    match n {
+                        14 => s.cpu_write32(0xe000_ed04, 1 << 28).unwrap(),
+                        15 => s.cpu_write32(0xe000_ed04, 1 << 26).unwrap(),
+                        20 => {
+                            s.cpu_write32(0xe000_e100, 1 << 4).unwrap();
+                            s.cpu_write32(0xe000_e200, 1 << 4).unwrap();
+                        }
+                        _ => {}
+                    }
+                    if mpu {
+                        s.cpu_write32(0xe000_ed9c, 0x0800_0000).unwrap();
+                        s.cpu_write32(0xe000_eda0, 0x0300_000f).unwrap();
+                        s.cpu_write32(0xe000_ed9c, 0x2000_8011).unwrap();
+                        s.cpu_write32(0xe000_eda0, 0x0300_0017).unwrap();
+                        s.cpu_write32(0xe000_ed94, 5).unwrap();
+                    }
+                    s.cpu_mut().control = control;
+                    s.set_fault_policy(policy);
+                    s
+                };
+                let mut steps = machine();
+                steps.step_one();
+                assert_eq!(steps.cpu().r[4], 0);
+                let mut observed = machine();
+                let mut obs = RecordingObserver::default();
+                observed.step_one_observed(&mut obs);
+                let entries: Vec<_> = obs
+                    .events
+                    .iter()
+                    .filter_map(|e| match *e {
+                        ExecEvent::ExceptionEntry {
+                            exception,
+                            return_pc,
+                            handler_pc,
+                            ..
+                        } => Some((exception, return_pc, handler_pc)),
+                        _ => None,
+                    })
+                    .collect();
+                let ret = if n == 11 { 0x0800_0042 } else { 0x0800_0040 };
+                let mut expected = vec![(u16::from(n), ret, BAD)];
+                if policy == FaultPolicy::Deliver {
+                    assert_eq!(steps.cpu().ipsr, 3);
+                    let sp = steps.cpu().sp();
+                    assert_eq!(steps.peek(sp + 24, 4), Some(BAD));
+                    assert_eq!(steps.peek(sp + 28, 4).unwrap() & 0x0100_003f, u32::from(n));
+                    expected.push((3, BAD, HF));
+                } else {
+                    assert_eq!(
+                        steps.halt_reason(),
+                        Some("invalid exception vector Thumb state")
+                    );
+                    assert_eq!(steps.cpu().ipsr, n);
+                    assert_eq!(steps.cpu().sp(), 0x2000_8fe0);
+                }
+                assert_eq!(entries, expected);
+                let mut chunked = machine();
+                chunked.run_until(Tick(1));
+                for other in [&observed, &chunked] {
+                    assert!(steps.save_state().unwrap() == other.save_state().unwrap());
+                }
+                for _ in 1..8 {
+                    steps.step_one();
+                }
+                let mut batch = machine();
+                for other in [&mut batch, &mut chunked] {
+                    other.run_until(Tick(8));
+                    assert!(steps.snapshot() == other.snapshot());
+                    assert!(steps.save_state().unwrap() == other.save_state().unwrap());
+                }
+            }
+        }
+    }
+}
