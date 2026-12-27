@@ -32,7 +32,10 @@ impl<P: MainlineProfile> fmt::Debug for BlockCache<P> {
 
 impl<P: MainlineProfile> BlockCache<P> {
     fn index(pc: u32) -> usize {
-        (pc >> 1) as usize & (SLOTS - 1)
+        // Adding the window number separates equal offsets of nearby windows,
+        // as in functions with a common alignment. Loops shorter than a
+        // window still never evict their own blocks, wherever they start.
+        ((pc >> 1).wrapping_add(pc >> (1 + SLOTS.ilog2()))) as usize & (SLOTS - 1)
     }
 
     // SLOTS keeps non-chainable exits distinct without losing the architectural PC.
@@ -156,6 +159,51 @@ mod tests {
     use super::super::super::test_profile::TestProfile;
     use super::*;
 
+    type Cache = BlockCache<TestProfile>;
+    const WINDOW: u32 = 2 * SLOTS as u32;
+
+    fn alias_of_zero() -> u32 {
+        (WINDOW..2 * WINDOW)
+            .step_by(2)
+            .find(|&pc| Cache::index(pc) == Cache::index(0))
+            .unwrap()
+    }
+
+    #[test]
+    fn code_shorter_than_a_window_never_conflicts_with_itself() {
+        for base in [0x2000_0000, 0x1000_0000, 0x1000_07c2, 0x201f_f802] {
+            let mut seen = [false; SLOTS];
+            for offset in (0..WINDOW - 2).step_by(2) {
+                let slot = Cache::index(base + offset);
+                assert!(!seen[slot], "collision at {base:#x} + {offset:#x}");
+                seen[slot] = true;
+            }
+        }
+    }
+
+    #[test]
+    fn equal_offsets_use_distinct_slots_across_consecutive_windows() {
+        for offset in (0..WINDOW).step_by(2) {
+            let mut seen = [false; SLOTS];
+            for window in 0..SLOTS as u32 {
+                let pc = 0x1000_0000 + window * WINDOW + offset;
+                let slot = Cache::index(pc);
+                assert!(!seen[slot], "collision at {pc:#x}");
+                seen[slot] = true;
+            }
+        }
+    }
+
+    #[test]
+    fn chain_slot_matches_index_only_for_chainable_targets() {
+        for pc in [0, 0x1000_0800, 0x2000_1234, 0xefff_fffe] {
+            assert_eq!(Cache::chain_slot(pc) as usize, Cache::index(pc));
+        }
+        for pc in [1, 0x2000_0801, 0xf000_0000, 0xffff_fffe, u32::MAX] {
+            assert_eq!(Cache::chain_slot(pc) as usize, SLOTS);
+        }
+    }
+
     fn bytes(code: &[u16]) -> Vec<u8> {
         code.iter().flat_map(|hw| hw.to_le_bytes()).collect()
     }
@@ -212,7 +260,7 @@ mod tests {
         let changed = bytes(&[0x3401]);
         let (block, reused) = cache.chain_block(0, || Some(&changed)).unwrap();
         assert!(!reused && block.matches(&changed));
-        let alias = 2 * SLOTS as u32;
+        let alias = alias_of_zero();
         assert!(!cache.chain_block(alias, || Some(&live)).unwrap().1);
         assert!(cache.chain_block(0, || None).is_none());
     }
@@ -248,7 +296,7 @@ mod tests {
         cache.fill(0, &live);
         assert!(cache.lookup(0).unwrap().matches(&live));
         assert!(!cache.lookup(0).unwrap().matches(&[0, 0]));
-        let alias = 2 * 1024;
+        let alias = alias_of_zero();
         assert!(cache.lookup(alias).is_none());
         cache.fill(alias, &bytes(&[0xde00]));
         assert!(cache.lookup(alias).unwrap().instructions().is_empty());
