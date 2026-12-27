@@ -15,6 +15,14 @@ mod tests;
 
 const SCRIPT: &str = include_str!("../../scripts/fprime.sh");
 const REQUIREMENTS: &str = include_str!("../../scripts/fprime-requirements.txt");
+const ZEPHYR_REQUIREMENTS: &str = include_str!("../../scripts/zephyr-requirements.txt");
+
+fn python_pins(source: &str) -> impl Iterator<Item = (&str, &str)> + Clone {
+    source.lines().filter_map(|line| {
+        let line = line.split('#').next()?.trim();
+        line.split_once("==")
+    })
+}
 
 fn pin<'a>(source: &'a str, name: &str, separator: &str) -> Result<&'a str, String> {
     source
@@ -113,16 +121,35 @@ impl FprimeEnv {
                 }
             }
         }
-        for package in ["fprime-fpp", "fprime-tools"] {
-            let version = pin(REQUIREMENTS, package, "==")?;
-            let installed = tool_output(Command::new(&zephyr.python).args([
-                "-c",
-                "import importlib.metadata, sys; print(importlib.metadata.version(sys.argv[1]))",
-                package,
-            ]));
-            if installed.as_deref().map(str::trim) != Some(version) {
+        let pins = python_pins(REQUIREMENTS).chain(python_pins(ZEPHYR_REQUIREMENTS));
+        let probe = r#"
+import sys
+from importlib.metadata import PackageNotFoundError, version
+for name in sys.argv[1:]:
+    try:
+        print(version(name))
+    except PackageNotFoundError:
+        print("missing")
+"#;
+        let installed = tool_output(
+            Command::new(&zephyr.python)
+                .args(["-c", probe])
+                .args(pins.clone().map(|(name, _)| name)),
+        )
+        .ok_or_else(|| {
+            format!(
+                "cannot query package versions in {}",
+                zephyr.python.display()
+            )
+        })?;
+        let mut installed = installed.lines();
+        for (package, version) in pins {
+            let actual = installed
+                .next()
+                .ok_or_else(|| format!("no version for {package}"))?;
+            if actual != version {
                 return Err(format!(
-                    "expected {package}=={version} in {}",
+                    "expected {package}=={version} in {}, installed: {actual}",
                     zephyr.python.display()
                 ));
             }

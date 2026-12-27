@@ -15,6 +15,15 @@ fn pins() {
 }
 
 #[test]
+fn python_pins_ignore_comments_and_includes() {
+    let source = "# ignored==1\n-r zephyr-requirements.txt\n\nJinja2==3.1.6\nrpds-py==2026.12.2\n";
+    assert_eq!(
+        python_pins(source).collect::<Vec<_>>(),
+        [("Jinja2", "3.1.6"), ("rpds-py", "2026.12.2")]
+    );
+}
+
+#[test]
 fn framing() {
     assert_eq!(crc32fast::hash(b"123456789"), 0xcbf43926);
     let frame = wire::encode(b"abc");
