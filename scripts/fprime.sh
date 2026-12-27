@@ -22,6 +22,14 @@ done
 out=${out:-"${XDG_CACHE_HOME:-$HOME/.cache}/essiun/fprime-${fprime_sha:0:12}-${zephyr_sha:0:12}"}
 while [[ "$out" == */ && "$out" != / ]]; do out=${out%/}; done
 
+leftovers=()
+for dir in "$out".tmp.*; do
+    if [[ -d "$dir" ]]; then leftovers+=("$dir"); fi
+done
+if ((${#leftovers[@]})); then
+    printf 'Staging directories from an interrupted or concurrent run can be deleted when no other run is active: %s\n' "${leftovers[*]}" >&2
+fi
+
 export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1
 unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_COMMON_DIR
 git_safe() {
