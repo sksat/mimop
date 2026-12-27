@@ -13,7 +13,7 @@ All crates in the workspace share one version and are released together.
 
 ### Added
 
-- F Prime, NASA's flight software framework, runs on Zephyr on Pico, Pico 2 and Nucleo-H743ZI2. `cli/tests/fprime.rs` sends commands at fixed virtual times and checks the events and telemetry in the UART frames. `scripts/fprime.sh` clones the pinned upstream commits, and `.github/workflows/fprime.yml` runs the tests nightly.
+- F Prime, NASA's flight software framework, runs on Zephyr in the emulator on Pico, Pico 2 and Nucleo-H743ZI2. `cli/tests/fprime.rs` sends commands at fixed virtual times and checks the events and telemetry in the UART frames. `scripts/fprime.sh` clones the pinned upstream commits, and `.github/workflows/fprime.yml` runs the tests nightly.
 - `essiun run` and `check` connect the Ethernet port of the Nucleo-H743ZI2 and H753ZI: `--ethernet` plugs in the cable, `--pcap FILE` captures both directions, and `--pcap-in FILE --pcap-in-at TIME` sends the frames of a pcap file at virtual times that hold across clock changes. Input scripts gain `ethernet = "plug"`, `"unplug"` and `"frame"`. In the library crates, `InputCapabilities` gains `ethernet`, `Action` gains `Ethernet`, `BoardInput::ethernet` returns the port and `BoardSystem::run_until_clock_change` stops at clock changes on boards whose `stops_at_clock_changes` is true. On these boards `t` in input scripts now holds across clock changes. The run warns about sent frames that never reached the firmware, for example because the link was not up.
 - The web UI plugs in the Ethernet cable of the Nucleo-H743ZI2 and H753ZI, lists the frames of both directions and saves them as pcap. The sample "Ethernet: ARP, ping and echo" and the example scenario `nucleo_eth_udp.ts` show both sides of a connection. The WASM bridge gains `set_ethernet_cable`, `ethernet_cable` and `drain_ethernet_frames`.
 - TypeScript scenarios play the Ethernet peer of the Nucleo-H743ZI2 and H753ZI: `s.ethernet` plugs and unplugs the cable, sends frames and matches firmware frames for `s.wait`, `s.count` and monitors, and `s.net` builds and parses Ethernet, ARP, IPv4 and UDP on every board. A failed run lists the last firmware frames. `essiun run --scenario` prints the warnings of the outcome. In the Rust scenario API, `Ctx::ethernet` does the same with raw bytes, and `Session::observe_frames` in `essiun-wave` returns the frames of both directions.
@@ -119,6 +119,7 @@ All crates in the workspace share one version and are released together.
 
 ### Fixed
 
+- A UART input longer than 512 bytes no longer stops a run on Pico with "UART retry tick does not advance".
 - STM32G071 and RP2350 set the event register of the core on exception entry and return, as the other Cortex-M SoCs already did. A WFE that follows an interrupt now completes at once instead of sleeping.
 - STM32G071: an EXTI event or SEVONPEND no longer ends a WFI sleep. STM32G071 and RP2040: an interrupt masked by PRIMASK no longer ends a WFE sleep unless SCR.SEVONPEND is set. The saved-state schemas of STM32G071 and Nucleo-G071RB change from 6 to 7, so earlier states are rejected.
 - STM32H743 and H753 keep the contents of every RAM over a system reset (SYSRESETREQ and NRST) instead of clearing them. Loading an ELF still clears them.

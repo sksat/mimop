@@ -926,6 +926,12 @@ UART 0 and takes commands there; the Zephyr console goes to a RAM buffer. The
 test cases (`cli/tests/fprime/cases.toml`) send commands at fixed virtual
 times and compare every event that comes back.
 
+This has run only in the emulator, not yet on real boards. The upstream
+example, fprime-zephyr-reference, does not run on essiun, because it talks over
+USB CDC and essiun has no USB device. This deployment uses a hardware UART and
+F Prime's own framing instead;
+[DESIGN.md](DESIGN.md) lists all differences.
+
 `scripts/fprime.sh` clones nasa/fprime and fprime-zephyr at pinned commits
 into `~/.cache/essiun`. The rest of the setup is Zephyr's, with a larger
 Python environment:
@@ -942,9 +948,9 @@ ESSIUN_FPRIME_CASES=boot,commands ESSIUN_ZEPHYR_PYTHON=/tmp/fp/bin/python \
 
 | Board (`--board`) | FLASH | RAM |
 |---|---|---|
-| `pico` | 188752 (9.0%) | 167856 (62.1%) |
-| `pico2` | 185432 (4.4%) | 167856 (31.5%) |
-| `nucleo-h743zi2` | 188640 (9.0%) | 169280 (32.3%) |
+| `pico` | 180316 (8.6%) | 167856 (62.1%) |
+| `pico2` | 176332 (4.2%) | 167856 (31.5%) |
+| `nucleo-h743zi2` | 179948 (8.6%) | 169280 (32.3%) |
 
 Sizes are in bytes, from the linker's memory table. The deployment does not
 build for Nucleo-H753ZI: ST's HAL and F Prime both define a macro named

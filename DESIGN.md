@@ -2754,17 +2754,55 @@ rpi_pico と nucleo_g071rb の Zephyr は MPU を既定で使わないので、`
 
 ztest の導入で見つけた emulator の不具合 (ARMv6-M の CCR 書き込み、G071 の PLLSRC の decode、F446 の未使用 PLLR、Nucleo-64 の HSE、M4 の MPU、RP2350 DirectElf の ROSC / POWMAN、filesz 0 の segment、MSR / MRS / CPS の特権) は個別の commit で直した。CI の push・PR は `ESSIUN_ZEPHYR_SET=smoke` で hello_world と kernel.semaphore を全 board で走らせる。夜間と手動の `zephyr-full.yml` は全組を走らせる。全組は image の build だけで約 2.6 時間かかり、2 時間の制限で打ち切られると ELF cache も残らないので、`ESSIUN_ZEPHYR_SHARD=K/N` で 3 つの job に分け、cache も job ごとに持つ。ELF cache は smoke と full を分け、manifest・SDK script・Python 依存・testkit の Zephyr 実装と各 gitlink のハッシュが一致したときだけ復元する。いずれも `ESSIUN_REQUIRE_ZEPHYR=1` とし、hal_stm32 (約 1.3 GB) は使う 5 series と `dts` などだけを sparse checkout する。手元では `scripts/zephyr-sdk.sh` の後、`ESSIUN_ZEPHYR_SDK=<sdk> ESSIUN_ZEPHYR_PYTHON=<venv>/bin/python cargo test --release -p essiun --test zephyr` で走る。`ESSIUN_ZEPHYR_CASES=hello_world,kernel.semaphore` のように複数の case を指定できる。環境が無いときは全 trial を ignore する (`ESSIUN_REQUIRE_ZEPHYR=1` では失敗にする)。
 
-**F Prime test layer (2026-12)**: NASA の flight software framework である F Prime を Zephyr の上で動かし、UART から command を送って、返る event と telemetry を検査する。board は Pico、Pico 2、Nucleo-H743ZI2。上流のソースは submodule にせず、`scripts/fprime.sh` が nasa/fprime `6d76adb9` と fprime-zephyr `a421b991` を commit 指定で `~/.cache/essiun` に clone する。この組は fprime-zephyr-reference の `1d195c63` が pin しているもので、F Prime の release に合う fprime-zephyr の commit は無かった (v4.4.2 には fprime-zephyr が使う nasa/fprime#6326 が無い)。autocoder の FPP と fprime-tools の版は `scripts/fprime-requirements.txt` に pin する。
+**F Prime test layer (2026-12)**: NASA の flight software framework である F Prime を Zephyr の上で動かし、UART から command を送って、返る event と telemetry を検査する。board は Pico、Pico 2、Nucleo-H743ZI2。確認したのは emulator の上だけで、この deployment を実機で動かしたことはまだない。上流のソースは submodule にせず、`scripts/fprime.sh` が nasa/fprime `6d76adb9` と fprime-zephyr `a421b991` を commit 指定で `~/.cache/essiun` に clone する。この組は fprime-zephyr-reference の `1d195c63` が pin しているもので、F Prime の release に合う fprime-zephyr の commit は無かった (v4.4.2 には fprime-zephyr が使う nasa/fprime#6326 が無い)。Python package は autocoder の FPP と fprime-tools の依存も含めて `scripts/fprime-requirements.txt` に pin し、版は nasa/fprime の `requirements.txt` にあるものに合わせる。
 
 Zephyr は既に pin している v4.5.1 をそのまま使う。合わなかったのは 1 か所で、4.5 で戻り値が void になった `uart_irq_update()` の結果を fprime-zephyr の UART driver が調べている。上流は変更せず、deployment の `compat/zephyr/drivers/uart.h` をこの driver の target だけに見せて 1 を返す式に置き換える。`uart_irq_update()` が void でなくなれば static_assert で build が止まる。Nucleo-H753ZI は対象にしない。ST の HAL と F Prime が `HASH_DIGEST_LENGTH` という同名の macro を定義していて build できないためである。
 
-deployment (`cli/tests/fprime/deployment`) は上流の subtopology の CdhCore と ComFprime に、10 Hz と 1 Hz の rate group、UART driver、timer をつないだもので、独自の component は持たない。UART 0 には F Prime の frame だけを流し、Zephyr の console は RAM に置く。同じ UART に出すと、割り込みで送信中の frame に printk の文字が混ざるためである。telemetry の表は、既定の 500 channel では約 600 KB になるので 40 channel に減らす。F Prime は project の `git describe` を firmware に埋め込むので、`GIT_CEILING_DIRECTORIES` で essiun の repository を見せず、essiun の commit が変わっても ELF が変わらないようにする。
+deployment (`cli/tests/fprime/deployment`) は上流の subtopology の CdhCore と ComFprime に、10 Hz と 1 Hz の rate group、UART driver、timer をつないだもので、独自の component は持たない。fprime-zephyr-reference の deployment はそのままでは動かない。command と telemetry を USB CDC ACM で送受信するが、essiun に USB device が無いからである。違いは次のとおり。
+
+| 項目 | fprime-zephyr-reference | この deployment | 理由 |
+|---|---|---|---|
+| 通信路 | USB CDC ACM (`cdc_acm_uart0`) | `zephyr,console` の UART | essiun に USB device が無い |
+| USB 専用の処理 | `ZephyrTouchReset`、起動時の 3 秒の sleep | 無し | どちらも USB CDC を使うためのもの |
+| Zephyr の console | F Prime と同じ CDC ACM | RAM | 下に述べる frame への混入を避ける |
+| frame | ComCcsds (CCSDS の frame と aggregator) | ComFprime (F Prime 独自の frame) | 1 packet が 1 frame になり、復号と検査が簡単になる |
+| telemetry | `TlmPacketizer` (packet の一覧を手で書く) | `TlmChan` | dictionary の channel ID だけで復号でき、一覧が要らない |
+| parameter | `NullPrmDb` | 無し | parameter を持つ component が無い |
+| FATAL の処理 | 自前の `Components.FatalHandler` (RESTART command を持つ) | fprime-zephyr の `Zephyr.FatalHandler` | 自前の component を持たない |
+| `cmdDisp.run` | つながない | 1 Hz | `CommandsDropped` を telemetry に出す |
+| thread pool | 12 | 8 | 使う数に合わせて RAM を減らす |
+| EventManager の queue | 25 | 36 | 1 回の poll で届く command の event を落とさない |
+| `FpConfig.h` と command の表 | object 名などを省き、表を縮める | F Prime の既定値 | 既定のままで RAM に収まる |
+| Zephyr | v4.3.0 | v4.5.1 | essiun が既に pin している版を使う |
+
+stack の 8 KB、priority、`FW_TASK_HANDLE_MAX_SIZE` の 224 は reference と同じで、Zephyr の制約から F Prime の既定値 (64 KB、22〜35、40) と異なる。ComFprime の queue と buffer は RAM に収まるように既定より小さくする (comQueue 50 → 10、event 100 → 36、telemetry 500 → 40、file 100 → 1、通信 buffer 20 → 5 個、file buffer 30 → 0 個)。linker の集計では FLASH が 176〜180 KB、RAM が 168〜169 KB で、board ごとの値は README に載せる。
+
+UART 0 には F Prime の frame だけを流し、Zephyr の console は RAM に置く。同じ UART に出すと、割り込みで送信中の frame に printk の文字が混ざるためである。telemetry の表は、既定の 500 channel では約 600 KB になるので 40 channel に減らす。dictionary には 70 channel あるが、表を使うのは値を書いた channel だけで、起動時に書くのは 26 channel である。残りの多くは使わない version の枠で、溢れれば `TlmChanBucketPoolExhausted` の event が出て試験が失敗する。F Prime は project の `git describe` を firmware に埋め込むので、`GIT_CEILING_DIRECTORIES` で essiun の repository を見せず、essiun の commit が変わっても ELF が変わらないようにする。このとき firmware が報告する project version の `v4.3.0` は、git が使えないときに F Prime が使う固定値で、release の番号ではない。F Prime の assert は生成されたソースの絶対 path を firmware に埋め込むので、`-fmacro-prefix-map` で固定の名前に置き換え、どの directory で build しても同じ image になるようにする。path が残っていないことは image の trial で確かめる。
 
 `essiun_testkit::fprime` は Zephyr test layer の builder で build し、生成された dictionary (JSON) を ELF と一緒に cache する。key には上流 2 つの commit、Python package の版、deployment の全ファイルを加える。command の符号化と event / telemetry の復号はこの dictionary に従う。frame の外の byte、CRC の不一致、知らない ID、余った byte はすべて失敗にする。`essiun run` は UART を文字列として表示して binary を壊すので、試験は `--input` と同じ形式の入力を in-process の `Session` に渡し、UART の byte を直接受け取る。
 
-`cases.toml` の case は boot、commands、errors (未知の opcode、引数の過不足、CRC の誤り、frame の前のごみ)、burst、determinism、health の 6 つである。event は引数も含めた列全体を期待値と比べるので、応答の欠落も重複も失敗になる。telemetry は dispatcher の計数、queue と UART の drop が 0 であること、1 秒ごとに届くことを見る。determinism は同じ入力を区切り方を変えて 3 回走らせ、UART の byte 列と入力の適用 tick が一致することを確かめる。health は、ping に 5 回続けて応答しないと FATAL になるので 6 秒走らせる。12 個の command を続けて送ると H743 で完了の event が 5 個落ちたが、これは F Prime の EventManager の queue (この時点の深さは 25) が溢れたもので、`EventsDropped` も 5 を示した。queue を 36 にして解消した。
+`cases.toml` の case は次のとおり。
 
-3 board の 18 trial は、build 込みで約 94 秒 (Ryzen 7 7840U の 6 thread)、1 trial の実行は 0.2〜0.9 秒である。`.github/workflows/fprime.yml` が夜間と手動で走らせ、push・PR の CI には入れない。
+| case | 内容 |
+|---|---|
+| image | 書き込む image に手元の path が残っていない |
+| boot | 起動時の version の event と 1 Hz の telemetry |
+| commands | 4 種類の command と、返る event の引数 |
+| errors | 未知の opcode、引数の過不足、CRC の誤り、frame の前のごみ |
+| burst | 種類の違う 4 個の command を同時に送る |
+| burst_limit | 10 個を同時に送り、すべて完了する |
+| burst_overflow | 12 個を同時に送り、2 個が拒否される |
+| determinism | commands を区切り方を変えて 3 回走らせ、UART の byte 列と入力の適用 tick が一致する |
+| health | 6 秒走らせ、ping の警告が出ない |
+| health_mute | ping に答えない firmware で、5 つの component の警告が出る |
+
+event は引数も含めた列全体を期待値と比べるので、応答の欠落も重複も失敗になる。telemetry は command の計数、queue と UART の drop の数、周期を見る。周期は firmware の時刻 tag と、frame の最後の byte が UART に出た仮想時刻の両方で調べ、どちらも最初の周期からのずれを 20 ms まで許す。tag だけを見ると、firmware の時計が 10% 速くても tag と周期が一緒にずれるので気づけない。起動直後の周期は version の event と UART を分け合うので、仮想時刻の検査から除く。health_mute も警告が telemetry の前に並ぶので、仮想時刻は見ない。
+
+同時に送れる command の数には上限がある。UART の受信は 10 Hz で poll し、CommandDispatcher の queue は 10 個分なので、1 回の poll で届いた command のうち 11 個目からは `CommandDroppedQueueOverflow` になる。burst の各 case は poll と poll の間の 1550 ms に送る。送る時刻が poll をまたげば、12 個でもすべて通ることがある。EventManager の queue は、reference と同じ 25 では 10 個の command が出す 30 個の event を受けきれず、3 board とも 5 個を落とした。36 はこの 30 個に拒否の警告を足しても入る深さである。
+
+F Prime の Health は 1 Hz で各 component に ping を送り、答えが無いまま 3 回数えると警告し、5 回で FATAL にする。health の case だけでは、Health が動いていなくても合格してしまう。health_mute は ELF を読み込む前に ping の handler を `bx lr` に書き換え、5 つの component すべての警告を期待する。この 2 つで、すべての component に ping が届き、普段は答えが返っていることが分かる。FATAL は board を再起動するので、その手前で止める。
+
+3 board の 30 trial は、build 込みで約 90 秒 (Ryzen 7 7840U の 6 thread)、1 trial の実行は 0.2〜0.8 秒である。`.github/workflows/fprime.yml` が夜間と手動で走らせ、push・PR の CI には入れない。
 
 **Tock / Hubris test layer (2026-12)**: `third_party/{tock,libtock-rs,hubris}` をそれぞれ release-2.3.0 (`0fcb31d7`)、`b7f17591`、`cf1c0502` に pin する。各 tree の `rust-toolchain.toml` から channel を読み、親の Cargo が設定した toolchain、wrapper、flags、target directory、jobserver などを子 process に引き継がせない。Tock kernel、libtock-rs、Hubris は staging 内に `git clone --shared` し、submodule の HEAD を detach して build する。Pico は USB CDC を使えないので board のコメントに従い UART0 に切り替える patch を当てる。Hubris の xtask は git の履歴を参照し、tree 内の target に書き込むので、`cargo xtask dist --dangerously-skip-path-check app/demo-stm32h7-nucleo/app-h743.toml` で得た dist/default の final.elf とシンボル付きの kernel、idle をそれぞれ final.elf、kernel.elf、idle.elf として取り出して作業用 tree を消す。home directory が埋め込まれるため path の検査を外す。
 
