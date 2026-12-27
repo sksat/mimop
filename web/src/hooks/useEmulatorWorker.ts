@@ -1,3 +1,4 @@
+import { decodeFrames, FrameLog } from "../ethernet/frames";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { Board } from "../wasm";
 import type { InputCapabilities } from "../recording/types";
@@ -29,7 +30,17 @@ export function useEmulatorWorker(board: Board, bootSession?: BootSession) {
   const pendingDrivesRef = useRef(new Map<number, DriveLevel>());
   const [pendingAnalog, setPendingAnalog] = useState<Map<number, number>>(() => new Map());
   const pendingAnalogRef = useRef(new Map<number, number>());
+  const [pendingEthernet, setPendingEthernet] = useState(false);
+  const pendingCable = useRef<boolean | null>(null);
+  const [log] = useState(() => new FrameLog());
+  const [capture, setCapture] = useState(() => log.snapshot());
+  const clearCapture = useCallback(() => {
+    log.clear();
+    setCapture(log.snapshot());
+  }, [log]);
   const clearPendingDrives = () => {
+    pendingCable.current = null;
+    setPendingEthernet(false);
     pendingDrivesRef.current.clear();
     pendingAnalogRef.current.clear();
     setPendingDrives(new Map());
@@ -217,11 +228,12 @@ export function useEmulatorWorker(board: Board, bootSession?: BootSession) {
    * firmware's output must not bleed into the next one on any port, the
    * mirror image of the worker's `discardAllUartTx()` / RX-queue reset.
    */
-  const resetAllUartOutput = useCallback(() => {
+  const resetSessionOutput = useCallback(() => {
+    clearCapture();
     setUart0Output("");
     setUart1Output("");
     setUart2Output("");
-  }, []);
+  }, [clearCapture]);
 
   /**
    * WF-G: the UART generation this hook expects to see on `uart` events.
@@ -273,10 +285,10 @@ export function useEmulatorWorker(board: Board, bootSession?: BootSession) {
     setTick(0);
     uartEpochRef.current = 0;
     setUartEpoch(0);
-    resetAllUartOutput();
+    resetSessionOutput();
     setRttOutput("");
     setWorkerGeneration((n) => n + 1);
-  }, [resetAllUartOutput, clearReady]);
+  }, [resetSessionOutput, clearReady]);
 
   useEffect(() => {
     clearScenarioStopTimer();
@@ -301,7 +313,7 @@ export function useEmulatorWorker(board: Board, bootSession?: BootSession) {
     setTick(0);
     uartEpochRef.current += 1;
     setUartEpoch(uartEpochRef.current);
-    resetAllUartOutput();
+    resetSessionOutput();
     setRttOutput("");
     setHasDefmt(false);
     setRttAvailable(null);
@@ -310,7 +322,7 @@ export function useEmulatorWorker(board: Board, bootSession?: BootSession) {
     clearWarnings();
     setWarning(null);
     setError(null);
-  }, [setLoadBusy, resetAllUartOutput, setWarning, clearWarnings]);
+  }, [setLoadBusy, resetSessionOutput, setWarning, clearWarnings]);
 
   useEffect(() => {
     const worker = new EmulatorWorker();
@@ -332,6 +344,8 @@ export function useEmulatorWorker(board: Board, bootSession?: BootSession) {
       const event = e.data;
       switch (event.type) {
         case "ready":
+          clearCapture();
+          clearPendingDrives();
           setRecordingBoard(board);
           setInputCaps(undefined);
           dispatchRecording(initialRecording());
@@ -424,7 +438,7 @@ export function useEmulatorWorker(board: Board, bootSession?: BootSession) {
           pendingRestoreFirmwareRef.current = null;
           uartEpochRef.current = event.epoch;
           setUartEpoch(event.epoch);
-          resetAllUartOutput();
+          resetSessionOutput();
           setRttOutput("");
           setHasDefmt(false);
           setRttAvailable(event.rtt);
@@ -449,7 +463,7 @@ export function useEmulatorWorker(board: Board, bootSession?: BootSession) {
           if (!dispatchScenario({ type: "message", event, epoch: uartEpochRef.current, compileRequestId: compileRequestRef.current })) break;
           uartEpochRef.current = event.epoch;
           setUartEpoch(event.epoch);
-          resetAllUartOutput();
+          resetSessionOutput();
           setRttOutput("");
           setTick(0);
           break;
@@ -468,7 +482,7 @@ export function useEmulatorWorker(board: Board, bootSession?: BootSession) {
           if (event.epoch > uartEpochRef.current) {
             uartEpochRef.current = event.epoch;
             setUartEpoch(event.epoch);
-            resetAllUartOutput();
+            resetSessionOutput();
             setRttOutput("");
           }
           setTick(event.tick);
@@ -484,7 +498,7 @@ export function useEmulatorWorker(board: Board, bootSession?: BootSession) {
           if (event.epoch > uartEpochRef.current) {
             uartEpochRef.current = event.epoch;
             setUartEpoch(event.epoch);
-            resetAllUartOutput();
+            resetSessionOutput();
             setRttOutput("");
           }
           break;
@@ -499,6 +513,11 @@ export function useEmulatorWorker(board: Board, bootSession?: BootSession) {
           if (event.message.startsWith("board_input:")) clearPendingDrives();
           setWarning(event.message);
           break;
+        case "ethernet_frames":
+          if (event.epoch < uartEpochRef.current) break;
+          log.append(decodeFrames(event.bytes));
+          setCapture(log.snapshot());
+          break;
         case "recording":
           if (event.epoch < uartEpochRef.current) break;
           clearPendingDrives();
@@ -507,6 +526,10 @@ export function useEmulatorWorker(board: Board, bootSession?: BootSession) {
           break;
         case "input_applied":
           if (event.epoch < uartEpochRef.current) break;
+          if (event.entry.action.kind === "ethernet" && pendingCable.current === event.entry.action.plugged) {
+            pendingCable.current = null;
+            setPendingEthernet(false);
+          }
           if (event.entry.action.kind === "gpio" && pendingDrivesRef.current.get(event.entry.action.pin) === event.entry.action.level) {
             pendingDrivesRef.current.delete(event.entry.action.pin);
             setPendingDrives(new Map(pendingDrivesRef.current));
@@ -520,7 +543,7 @@ export function useEmulatorWorker(board: Board, bootSession?: BootSession) {
         case "host_drives":
           if (event.epoch < uartEpochRef.current) break;
           clearPendingDrives();
-          record({ type: "host_drives", driven: event.driven, analog: event.analog });
+          record({ type: "host_drives", driven: event.driven, analog: event.analog, ethernet: event.ethernet });
           break;
         case "error":
           boot.acceptError(event.message);
@@ -603,7 +626,7 @@ export function useEmulatorWorker(board: Board, bootSession?: BootSession) {
   // The worker is intentionally recreated only for a board switch or forced recovery.
   // Boot callbacks use refs and state setters, so later renders do not require a new worker.
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [board, workerGeneration, setWarning, appendUartOutput, setLoadBusy, resetAllUartOutput, forceStopScenario]);
+  }, [board, workerGeneration, setWarning, appendUartOutput, setLoadBusy, resetSessionOutput, forceStopScenario, clearCapture, log]);
 
   const beginFileRead = useCallback(() => {
     if (loadInProgressRef.current || running || scenarioBusy()) return false;
@@ -633,7 +656,7 @@ export function useEmulatorWorker(board: Board, bootSession?: BootSession) {
     // event still in flight from it is recognisably stale on arrival.
     uartEpochRef.current += 1;
     setUartEpoch((epoch) => epoch + 1);
-    resetAllUartOutput();
+    resetSessionOutput();
     setRttOutput("");
     setHasDefmt(false);
     setRttAvailable(null);
@@ -650,7 +673,7 @@ export function useEmulatorWorker(board: Board, bootSession?: BootSession) {
     // worker posts right after `load_done`.
     setGpio(undefined);
     send({ type: "load_elf", data, name });
-  }, [setWarning, resetAllUartOutput, setLoadBusy]);
+  }, [setWarning, resetSessionOutput, setLoadBusy]);
 
   const reset = useCallback(() => {
     if (!loaded || !resetAvailable || loadInProgressRef.current || scenarioBusy()) return;
@@ -809,6 +832,11 @@ export function useEmulatorWorker(board: Board, bootSession?: BootSession) {
       pendingAnalogRef.current.set(action.channel, action.millivolts);
       setPendingAnalog(new Map(pendingAnalogRef.current));
     }
+    if (action.kind === "ethernet") {
+      if (pendingCable.current !== null) return;
+      pendingCable.current = action.plugged;
+      setPendingEthernet(true);
+    }
     send({ type: "board_input", action });
   }, []);
 
@@ -859,6 +887,7 @@ export function useEmulatorWorker(board: Board, bootSession?: BootSession) {
     inputCaps: recordingBoard === board ? inputCaps : undefined,
     recording: recordingBoard === board ? recording : initialRecording(),
     sendBoardInput,
+    capture, clearCapture, pendingEthernet,
     pendingDrives: recordingBoard === board ? pendingDrives : new Map<number, DriveLevel>(),
     pendingAnalog: recordingBoard === board ? pendingAnalog : new Map<number, number>(),
     scenario: scenarioState,

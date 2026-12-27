@@ -15,3 +15,8 @@ it("describes recorded actions with board pin labels", () => {
   expect(describeAction({ kind: "button", name: "USER", pressed: true }, "pico")).toBe("button USER pressed");
   expect(describeAction({ kind: "uart", port: 1, bytes: [65, 10] }, "pico")).toBe('UART1 "A\\n"');
 });
+
+it("describes the cable", () => {
+  expect(describeAction({ kind: "ethernet", plugged: true }, "nucleo-h743zi2")).toBe("Ethernet cable plugged in");
+  expect(describeAction({ kind: "ethernet", plugged: false }, "nucleo-h743zi2")).toBe("Ethernet cable unplugged");
+});

@@ -61,6 +61,9 @@ export interface EmulatorBridgeLike {
   /** UI-6: GPIO output snapshot (JSON string, split-word). */
   gpio_snapshot_json(): string;
   host_gpio_drives_json(): string;
+  ethernet_cable?(): boolean | undefined;
+  set_ethernet_cable?(plugged: boolean): void;
+  drain_ethernet_frames?(): Uint8Array;
   host_adc_inputs_json?(): string;
   /**
    * WF-E: hand a chunk of RX bytes to the UART's virtual wire. The
@@ -484,6 +487,8 @@ export function createHandler(
    * than a structured-clone round trip on every 20 Hz state tick.
    */
   function drainUart() {
+    const bytes = inputCapabilities?.ethernet ? emu!.drain_ethernet_frames?.() : undefined;
+    if (bytes?.length) post({ type: "ethernet_frames", epoch: uartEpoch, bytes });
     for (const port of uartPorts) {
       const uart = emu!.drain_uart_tx_string(port);
       if (uart.length > 0) {
@@ -506,6 +511,7 @@ export function createHandler(
    * the RX side.
    */
   function discardAllUartTx() {
+    if (inputCapabilities?.ethernet) emu!.drain_ethernet_frames?.();
     for (const port of uartPorts) {
       emu!.drain_uart_tx_string(port);
     }
@@ -855,7 +861,7 @@ export function createHandler(
           lastGoodElf = attached ? new Uint8Array(candidate.bytes) : null;
           lastGoodElfName = attached ? candidate.name : null;
           post({ type: "recording", epoch: uartEpoch, state: "invalid", reason: "restored from a saved state" });
-          post({ type: "host_drives", epoch: uartEpoch, driven: JSON.parse(emu.host_gpio_drives_json()), analog: JSON.parse(emu.host_adc_inputs_json?.() ?? "{}") });
+          post({ type: "host_drives", ethernet: emu.ethernet_cable?.() ?? false, epoch: uartEpoch, driven: JSON.parse(emu.host_gpio_drives_json()), analog: JSON.parse(emu.host_adc_inputs_json?.() ?? "{}") });
           post({ type: "state_restored", epoch: uartEpoch, tick: emu.current_tick(), firmware: lastGoodElfName, rtt: emu.is_rp2040() ? emu.has_rtt() : null });
           postBootConfig();
           postPausedState(true);
@@ -874,13 +880,15 @@ export function createHandler(
           (action.kind === "gpio" && (!Number.isInteger(action.pin) || action.pin < 0 || action.pin > 63 || !["high", "low", "release"].includes(action.level))) ||
           (action.kind === "adc" && (!Number.isInteger(action.channel) || action.channel < 0 || action.channel > 31 || !Number.isInteger(action.millivolts) || action.millivolts < 0 || action.millivolts > 4294967 || (inputCapabilities !== null && ((inputCapabilities.adcChannels >>> action.channel) & 1) === 0))) ||
           (action.kind === "button" && (typeof action.name !== "string" || typeof action.pressed !== "boolean")) ||
-          !["gpio", "button", "reset", "adc"].includes(action.kind)) {
+          (action.kind === "ethernet" && (!inputCapabilities?.ethernet || !emu.set_ethernet_cable || typeof action.plugged !== "boolean")) ||
+          !["gpio", "button", "reset", "adc", "ethernet"].includes(action.kind)) {
           post({ type: "warning", epoch: uartEpoch, message: "board_input: invalid action" });
           break;
         }
         try {
           const appliedTick = emu.current_tick();
           if (action.kind === "gpio") emu.drive_gpio(action.pin, action.level === "high" ? 1 : action.level === "low" ? 0 : -1);
+          else if (action.kind === "ethernet") emu.set_ethernet_cable!(action.plugged);
           else if (action.kind === "adc") emu.set_adc_millivolts(action.channel, action.millivolts);
           else if (action.kind === "button") emu.set_button(action.name, action.pressed);
           else emu.board_reset();

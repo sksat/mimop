@@ -5,7 +5,7 @@ import type { Board } from "../wasm";
 import { MAX_UART_PORTS } from "../boards";
 import { exportBlockReason } from "../recording/log";
 import { useSampleLoader } from "./useSampleLoader";
-const emptyInputs = { gpioDriveLo: 0, gpioDriveHi: 0, buttons: [], adcChannels: 0, uartPorts: 0, reset: false };
+const emptyInputs = { gpioDriveLo: 0, gpioDriveHi: 0, buttons: [], adcChannels: 0, uartPorts: 0, ethernet: false, reset: false };
 
 // Mock the Worker constructor
 let mockWorker: {
@@ -75,12 +75,12 @@ describe("useEmulatorWorker", () => {
     simulateEvent({ type: "recording", epoch: 0, state: "fresh" });
     simulateEvent({ type: "input_applied", epoch: 0, entry: { tick: 3, action: { kind: "adc", channel: 0, millivolts: 1650 } } });
     expect(result.current.recording.analog[0]).toBe(1650);
-    simulateEvent({ type: "host_drives", epoch: 0, driven: {}, analog: { 0: 3300 } });
+    simulateEvent({ type: "host_drives", ethernet: false, epoch: 0, driven: {}, analog: { 0: 3300 } });
     expect(result.current.recording.analog[0]).toBe(3300);
   });
   it("tracks recording acknowledgments and filters stale epochs", () => {
     const { result } = renderHook(() => useEmulatorWorker("pico"));
-    simulateEvent({ type: "init_done", sysClkHz: 125000000, inputs: { gpioDriveLo: 1, gpioDriveHi: 0, buttons: [], adcChannels: 0, uartPorts: 1, reset: true } });
+    simulateEvent({ type: "init_done", sysClkHz: 125000000, inputs: { gpioDriveLo: 1, gpioDriveHi: 0, buttons: [], adcChannels: 0, uartPorts: 1, ethernet: false, reset: true } });
     expect(result.current.inputCaps?.reset).toBe(true);
     act(() => result.current.loadElf(new Uint8Array([1])));
     simulateEvent({ type: "recording", epoch: 1, state: "fresh" });
@@ -1291,4 +1291,35 @@ it("replays devices, accepts live status and surfaces rejected edits", () => {
   simulateEvent({ type: "error", message: "line 1: unknown model" });
   expect(result.current.busDevices.error).toBe("line 1: unknown model");
   expect(result.current.bootSettingBusy).toBe(false);
+});
+
+it("clears capture on load and ignores old frames", () => {
+  const { result } = renderHook(() => useEmulatorWorker("nucleo-h743zi2"));
+  const event = { type: "ethernet_frames", epoch: 0, bytes: new Uint8Array(11) } as const;
+  simulateEvent(event);
+  expect(result.current.capture.count).toBe(1);
+  act(() => result.current.loadElf(Uint8Array.of(1)));
+  simulateEvent(event);
+  expect(result.current.capture.count).toBe(0);
+  const action = { kind: "ethernet", plugged: true } as const;
+  act(() => result.current.sendBoardInput(action));
+  expect(result.current.pendingEthernet).toBe(true);
+  simulateEvent({ type: "input_applied", epoch: 1, entry: { tick: 0, action } });
+  expect(result.current.pendingEthernet).toBe(false);
+  expect(result.current.recording.ethernet).toBe(true);
+  simulateEvent({ type: "load_done", rtt: null });
+  simulateEvent({ ...event, epoch: 1 });
+  expect(result.current.capture.count).toBe(1);
+  act(() => result.current.runScenario("", { seed: "0" }));
+  simulateEvent({ type: "scenario_started", epoch: 2 });
+  expect(result.current.capture.count).toBe(0);
+  simulateEvent({ ...event, epoch: 2 });
+  simulateEvent({ type: "host_drives", epoch: 2, driven: {}, analog: {}, ethernet: false });
+  simulateEvent({ type: "scenario_stopped", epoch: 2, tick: 7 });
+  expect(result.current.recording.ethernet).toBe(false);
+  expect(result.current.capture.count).toBe(1);
+  simulateEvent({ type: "host_drives", epoch: 3, driven: {}, analog: {}, ethernet: true });
+  simulateEvent({ type: "state_restored", epoch: 3, tick: 100, firmware: null, rtt: null });
+  expect(result.current.recording.ethernet).toBe(true);
+  expect(result.current.capture.count).toBe(0);
 });

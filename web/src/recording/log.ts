@@ -1,7 +1,7 @@
 import type { RecordedInput } from "./types";
 
 /**
- * `driven` and `analog` are live host inputs, kept apart from `entries`: the log
+ * `driven`, `analog` and `ethernet` are live host inputs, kept apart from `entries`: the log
  * stops growing when truncated and outlives a board reload when invalidated,
  * but the drawing must always show what the board currently has applied,
  * including inputs retained by the scenario bridge after a run.
@@ -12,13 +12,14 @@ export interface RecordingState {
   reason?: string;
   truncated: boolean;
   driven: Readonly<Record<number, "high" | "low">>;
+  ethernet: boolean;
   analog: Readonly<Record<number, number>>;
 }
 export const RECORDING_MAX_ENTRIES = 10000;
 /** Scenario completion replaces the drive view without making the log valid for export. */
-export type RecordingEvent = { type: "fresh" } | { type: "invalid"; reason: string } | { type: "applied"; entry: RecordedInput } | { type: "host_drives"; driven: RecordingState["driven"]; analog?: RecordingState["analog"] };
+export type RecordingEvent = { type: "fresh" } | { type: "invalid"; reason: string } | { type: "applied"; entry: RecordedInput } | { type: "host_drives"; driven: RecordingState["driven"]; ethernet?: boolean; analog?: RecordingState["analog"] };
 export function initialRecording(): RecordingState {
-  return { entries: [], status: "idle", truncated: false, driven: {}, analog: {} };
+  return { entries: [], status: "idle", truncated: false, driven: {}, analog: {}, ethernet: false };
 }
 function applyDrive(driven: RecordingState["driven"], entry: RecordedInput): RecordingState["driven"] {
   const { action } = entry;
@@ -31,16 +32,17 @@ function applyDrive(driven: RecordingState["driven"], entry: RecordedInput): Rec
 export function recordingReducer(s: RecordingState, ev: RecordingEvent): RecordingState {
   switch (ev.type) {
     case "fresh":
-      return { entries: [], status: "recording", truncated: false, driven: {}, analog: {} };
+      return { entries: [], status: "recording", truncated: false, driven: {}, analog: {}, ethernet: false };
     case "invalid":
-      return { ...s, status: "invalid", reason: ev.reason, driven: {}, analog: {} };
+      return { ...s, status: "invalid", reason: ev.reason, driven: {}, analog: {}, ethernet: false };
     case "host_drives":
-      return { ...s, driven: ev.driven, analog: ev.analog ?? {} };
+      return { ...s, driven: ev.driven, ethernet: ev.ethernet ?? false, analog: ev.analog ?? {} };
     case "applied": {
+      const ethernet = ev.entry.action.kind === "ethernet" ? ev.entry.action.plugged : s.ethernet;
       const driven = applyDrive(s.driven, ev.entry);
       const analog = ev.entry.action.kind === "adc" ? { ...s.analog, [ev.entry.action.channel]: ev.entry.action.millivolts } : s.analog;
-      if (s.entries.length >= RECORDING_MAX_ENTRIES) return { ...s, truncated: true, driven, analog };
-      return { ...s, entries: [...s.entries, ev.entry], driven, analog };
+      if (s.entries.length >= RECORDING_MAX_ENTRIES) return { ...s, truncated: true, driven, analog, ethernet };
+      return { ...s, entries: [...s.entries, ev.entry], driven, analog, ethernet };
     }
   }
 }

@@ -3,7 +3,7 @@ import { describe, expect, it, vi } from "vitest";
 import { Nucleo64Board } from "./Nucleo64Board";
 import { NUCLEO_MB1136_PINS, NUCLEO_MB1360_PINS } from "./pinTables";
 
-const caps = { buttons: ["B1"], reset: true, gpioDriveLo: 0xffffffff, gpioDriveHi: 0xffffffff, adcChannels: 0, uartPorts: 1 };
+const caps = { buttons: ["B1"], ethernet: false, reset: true, gpioDriveLo: 0xffffffff, gpioDriveHi: 0xffffffff, adcChannels: 0, uartPorts: 1 };
 function input(onButton = vi.fn(), enabled = true) {
   return { enabled, driven: new Map<number, "high" | "low">(), caps, onDrive: vi.fn(), onReset: vi.fn(), onButton };
 }

@@ -9,6 +9,8 @@ export function describeAction(action: RecordedAction, board: Board): string {
       return `${pinLabel(board, action.pin) ?? `GPIO${action.pin}`} ${action.level}`;
     case "adc":
       return `${adcChannelLabel(board, action.channel)} ${formatMillivolts(action.millivolts)}`;
+    case "ethernet":
+      return `Ethernet cable ${action.plugged ? "plugged in" : "unplugged"}`;
     case "reset":
       return "RESET";
     case "button":

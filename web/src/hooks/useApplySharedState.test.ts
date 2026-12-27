@@ -68,7 +68,7 @@ describe("useApplySharedState", () => {
     const emu = { wasmReady: true, loaded: false, fileName: null as string | null, loadError: null, sampleError: null,
       recording: { analog: {} as Record<number, number> },
       uiState: "no-firmware", setTargetSpeed: vi.fn(), sendBoardInput,
-      inputCaps: { gpioDriveLo: 0, gpioDriveHi: 0, buttons: [], adcChannels: 1, uartPorts: 0, reset: true } };
+      inputCaps: { gpioDriveLo: 0, gpioDriveHi: 0, buttons: [], adcChannels: 1, uartPorts: 0, ethernet: false, reset: true } };
     const loader = { loadFile: vi.fn(), loadSampleById: vi.fn() };
     const hook = renderHook(() => useApplySharedState({ v: 1, board: "pico", elf: { name: "x.elf", bytes: new Uint8Array() },
       adc: [{ channel: 0, millivolts: 4000 }, { channel: 5, millivolts: 500 }] }, emu, loader));
@@ -91,7 +91,7 @@ describe("useApplySharedState", () => {
     const emu = { wasmReady: true, loaded: true, fileName: "nucleo.elf", loadError: null, sampleError: null,
       recording: { analog: {} as Record<number, number> },
       uiState: "ready", setTargetSpeed: vi.fn(), sendBoardInput,
-      inputCaps: { gpioDriveLo: 0, gpioDriveHi: 0, buttons: [], adcChannels: 0xffff, uartPorts: 1, reset: true } };
+      inputCaps: { gpioDriveLo: 0, gpioDriveHi: 0, buttons: [], adcChannels: 0xffff, uartPorts: 1, ethernet: false, reset: true } };
     const loader = { loadFile: vi.fn(), loadSampleById: vi.fn() };
     const hook = renderHook(() => useApplySharedState({ v: 1, board: "nucleo-f411re", elf: { name: "nucleo.elf", bytes: new Uint8Array() },
       adc: [{ channel: 11, millivolts: 4000 }, { channel: 15, millivolts: 500 }] }, emu, loader));

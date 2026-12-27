@@ -82,7 +82,7 @@ export function createScenarioSession(ctx: ScenarioSessionContext) {
     ctx.post({ type: "scenario_fatal", message: String(error) });
   }
   function postHostDrives() {
-    if (scenarioBridge) ctx.post({ type: "host_drives", epoch: ctx.uartEpoch, driven: JSON.parse(scenarioBridge.host_gpio_drives_json()), analog: JSON.parse(scenarioBridge.host_adc_inputs_json?.() ?? "{}") });
+    if (scenarioBridge) ctx.post({ type: "host_drives", ethernet: scenarioBridge.ethernet_cable?.() ?? false, epoch: ctx.uartEpoch, driven: JSON.parse(scenarioBridge.host_gpio_drives_json()), analog: JSON.parse(scenarioBridge.host_adc_inputs_json?.() ?? "{}") });
   }
   function finishScenario(result: Record<string, unknown>) {
     scenarioRunning = false;

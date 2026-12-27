@@ -5,7 +5,7 @@ import { Nucleo144Board } from "./Nucleo144Board";
 it("renders independent indicators, both header sets and momentary B1", () => {
   const input = {
     enabled: true, driven: new Map(), onButton: vi.fn(), onReset: vi.fn(), onDrive: vi.fn(),
-    caps: { buttons: ["B1"], reset: true, gpioDriveLo: -1, gpioDriveHi: -1, adcChannels: 0, uartPorts: 1 },
+    caps: { buttons: ["B1"], ethernet: false, reset: true, gpioDriveLo: -1, gpioDriveHi: -1, adcChannels: 0, uartPorts: 1 },
   };
   const { container, rerender } = render(<Nucleo144Board ledMask={2} input={input} />);
   const labels = () => container.querySelectorAll("[data-pin-label]");

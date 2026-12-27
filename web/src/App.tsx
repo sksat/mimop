@@ -1,3 +1,4 @@
+import { EthernetPanel } from "./components/EthernetPanel";
 import { DevicePins } from "./components/board/DevicePins";
 import { devicePins } from "./devices/busDevices";
 import { useState, useCallback, useEffect, useMemo, useRef } from "react";
@@ -448,6 +449,10 @@ function Workbench({
           )}
           <BootMmioSettings board={board} config={emu.bootConfig} live={emu.liveBoot} storedRom={bootSession.rom?.info} {...settingsControls} warnings={emu.mmioWarnings} notice={emu.bootNotice} onMmio={emu.setMmioPolicy} onRom={emu.setBootRom} onDirect={emu.clearBootRom} />
           <BusDevices board={board} {...settingsControls} {...emu.busDevices} specs={emu.bootConfig.devices} onChange={emu.setBusDevices} />
+          {emu.inputCaps?.ethernet && <EthernetPanel board={board} capture={emu.capture} onClear={emu.clearCapture}
+            plugged={emu.recording.ethernet} pending={emu.pendingEthernet}
+            disabledReason={scenarioBusy ? "Cable locked while a scenario runs" : !boardInput.enabled ? "Load firmware to change the cable" : undefined}
+            onCable={plugged => emu.sendBoardInput({ kind: "ethernet", plugged })} />}
           <div className="workbench-sidebar">
             <DevicePins.Provider value={devicePins(emu.bootConfig.devices, emu.busDevices.devices, board)}>
               <BoardArt board={board} ledOn={emu.ledOn} ledRgb={emu.ledRgb} ledMask={emu.ledMask} gpio={emu.gpio} input={emu.inputCaps ? boardInput : undefined} />

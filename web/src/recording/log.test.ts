@@ -33,7 +33,7 @@ describe("recording reducer", () => {
     expect([...drivenPins(state)]).toEqual([[4, "high"]]);
     expect(state.entries).toHaveLength(5);
     expect(exportBlockReason(state)).toBe("scenario ran");
-    expect(recordingReducer(state, { type: "fresh" })).toEqual({ entries: [], status: "recording", truncated: false, driven: {}, analog: {} });
+    expect(recordingReducer(state, { type: "fresh" })).toEqual({ entries: [], status: "recording", truncated: false, driven: {}, analog: {}, ethernet: false });
   });
 
   it("caps entries and blocks truncated export", () => {
@@ -46,4 +46,12 @@ describe("recording reducer", () => {
     expect(state.entries).toHaveLength(RECORDING_MAX_ENTRIES);
     expect(drivenPins(state).get(2)).toBe("low");
   });
+});
+
+it("tracks the applied cable even after truncation and clears it on reload", () => {
+  const entry = { tick: 0, action: { kind: "ethernet", plugged: true } } as const;
+  const state = recordingReducer({ ...initialRecording(), entries: Array(RECORDING_MAX_ENTRIES).fill(entry) }, { type: "applied", entry });
+  expect(state.ethernet).toBe(true);
+  expect(recordingReducer(state, { type: "fresh" }).ethernet).toBe(false);
+  expect(recordingReducer(initialRecording(), { type: "host_drives", driven: {}, ethernet: true }).ethernet).toBe(true);
 });

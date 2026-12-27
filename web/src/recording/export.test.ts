@@ -92,3 +92,12 @@ bytes = [104, 105, 10]
     expect(toScenarioTs([{ tick: 1, action: { kind: "reset" } }], { board: "xiao-rp2350", sysClkHz: 150000000, endTick: 1 })).toContain("await at(1n); // 20/3ns");
   });
 });
+
+it("exports cable changes", () => {
+  const inputs = [true, false].map((plugged, tick) => ({ tick, action: { kind: "ethernet" as const, plugged } }));
+  const opts = { board: "nucleo-h743zi2", sysClkHz: 64000000, endTick: 2 };
+  for (const verb of ["plug", "unplug"]) {
+    expect(toInputScriptToml(inputs, opts)).toContain(`ethernet = "${verb}"`);
+    expect(toScenarioTs(inputs, opts)).toContain(`s.ethernet.${verb}();`);
+  }
+});

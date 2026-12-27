@@ -22,6 +22,7 @@ export function toInputScriptToml(entries: RecordedInput[], opts: { board: strin
       case "adc": lines.push(`adc = ${action.channel}`, `volts = ${action.millivolts % 1000 === 0 ? `${action.millivolts / 1000}.0` : action.millivolts / 1000}`); break;
       case "button": lines.push(`button = ${quoted(action.name)}`, `pressed = ${action.pressed}`); break;
       case "uart": lines.push(`uart = ${action.port}`, `bytes = [${action.bytes.join(", ")}]`); break;
+      case "ethernet": lines.push(`ethernet = "${action.plugged ? "plug" : "unplug"}"`); break;
       case "reset": lines.push("reset = true"); break;
     }
   }
@@ -75,6 +76,7 @@ export function toScenarioTs(entries: RecordedInput[], opts: { board: string; sy
       }
       case "adc": lines.push(`  s.adc(${action.channel}).setMillivolts(${action.millivolts});`); break;
       case "button": lines.push(`  s.button(${quoted(action.name)}).${action.pressed ? "press" : "release"}();`); break;
+      case "ethernet": lines.push(`  s.ethernet.${action.plugged ? "plug" : "unplug"}();`); break;
       case "reset": lines.push("  s.reset();"); break;
       case "uart": lines.push(`  s.uart(${action.port}).send(${printable(action.bytes) ? quoted(text(action.bytes)) : `[${action.bytes.join(", ")}]`});`); break;
     }

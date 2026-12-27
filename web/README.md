@@ -117,6 +117,18 @@ On a phone the pins on the drawing are too small to tap, so use
 **Drive pins** below the board: it lists every drivable pin as a full-size
 button with its current level.
 
+## Ethernet
+
+On Nucleo-H743ZI2 and Nucleo-H753ZI, load **Ethernet: ARP, ping and echo**.
+Open **Ethernet**, choose **Plug in cable**, then **Run**. After 100 ms of
+virtual time the link comes up and the board asks for 192.168.1.1. Run the
+**Nucleo Eth Udp** scenario example to answer it and try UDP echo.
+
+The table shows the latest 200 frames. **Download .pcap** saves all retained
+frames (up to 10,000 frames or 8 MiB). Times start at firmware load or state
+restore. Reset and reload clear the capture and unplug the cable. Recordings
+include cable changes. Only scenarios can send frames to the board from the web UI.
+
 ## Sharing links
 
 Press **Share** in the toolbar to copy a link with the selected board, loaded

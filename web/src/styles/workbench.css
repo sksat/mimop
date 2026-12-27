@@ -1150,7 +1150,7 @@ body {
 .analog-input-row label { min-width: 0; }
 .analog-applied { text-align: right; }
 .board-adc-badge { fill: #fff; font-family: monospace; font-weight: 700; }
-.boot-mmio-settings { min-width: 0; margin-bottom: 12px; }
+.boot-mmio-settings { min-width: 0; max-width: 100%; margin-bottom: 12px; }
 .boot-mmio-settings > summary { cursor: pointer; min-height: 36px; padding: 7px 0; font: inherit; font-weight: 600; }
 .boot-summary-badges { display: inline-flex; flex-wrap: wrap; gap: 4px; margin-left: 6px; vertical-align: middle; }
 .boot-mmio-body { min-width: 0; padding: 8px 0 12px; border-top: 1px solid var(--border-subtle); }
@@ -1175,3 +1175,8 @@ body {
 .bus-device-row { display: flex; align-items: baseline; flex-wrap: wrap; gap: 6px; }
 .bus-device-row input { flex: 1; cursor: text; }
 .bus-device-row .btn { margin-left: auto; }
+
+.ethernet-actions { display: flex; flex-wrap: wrap; gap: 6px; }
+.ethernet-scroll { overflow: auto; max-height: 18rem; margin-bottom: 8px; }
+.ethernet-scroll table { white-space: nowrap; text-align: left; font-variant-numeric: tabular-nums; }
+.ethernet-scroll :is(th, td) { padding: 2px 6px; }

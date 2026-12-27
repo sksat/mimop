@@ -2,7 +2,7 @@ import type { BusDeviceInfo } from "../devices/busDevices";
 /** Target emulation speed: a multiplier (e.g. 1.0 = realtime) or "unlimited". */
 import type { InputCapabilities, RecordedAction, RecordedInput } from "../recording/types";
 import type { BootConfig, LiveBoot, MmioPolicy } from "../boot/bootConfig";
-export type BoardInputAction = Extract<RecordedAction, { kind: "gpio" | "button" | "reset" | "adc" }>;
+export type BoardInputAction = Extract<RecordedAction, { kind: "gpio" | "button" | "reset" | "adc" | "ethernet" }>;
 export type SpeedTarget = number | "unlimited";
 
 /** Commands sent from the main thread to the emulator worker. */
@@ -138,7 +138,8 @@ export type WorkerEvent =
   | { type: "boot_config"; epoch?: number; config: BootConfig; live: LiveBoot }
   | { type: "mmio_warnings"; epoch: number; start: number; warnings: string[] }
   | { type: "input_applied"; epoch: number; entry: RecordedInput }
-  | { type: "host_drives"; epoch: number; driven: Record<number, "high" | "low">; analog: Record<number, number> }
+  | { type: "ethernet_frames"; epoch: number; bytes: Uint8Array }
+  | { type: "host_drives"; ethernet: boolean; epoch: number; driven: Record<number, "high" | "low">; analog: Record<number, number> }
   | { type: "recording"; epoch: number; state: "fresh" }
   | { type: "recording"; epoch: number; state: "invalid"; reason: string }
   /**

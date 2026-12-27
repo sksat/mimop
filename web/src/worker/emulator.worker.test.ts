@@ -304,7 +304,7 @@ describe("saved state worker transaction", () => {
     handle({ type: "load_elf", data: new Uint8Array([1]) });
     handle({ type: "restore_state", data: new Uint8Array([9]) });
     expect(events).toContainEqual({ type: "recording", epoch: 2, state: "invalid", reason: "restored from a saved state" });
-    expect(events).toContainEqual({ type: "host_drives", epoch: 2, driven: {}, analog: {} });
+    expect(events).toContainEqual({ type: "host_drives", ethernet: false, epoch: 2, driven: {}, analog: {} });
     expect(events).toContainEqual({ type: "state_restored", epoch: 2, tick: 123, firmware: null, rtt: null });
     handle({ type: "reset" });
     expect(bridge.load_elf).toHaveBeenCalledTimes(1);
@@ -382,7 +382,7 @@ describe("recorded board inputs", () => {
     const bridge = createMockBridge({ current_tick: vi.fn(() => 7) });
     const handle = createHandler((event) => events.push(event), () => bridge as unknown as ScenarioBridgeLike);
     handle({ type: "init", board: "pico" });
-    expect(events).toContainEqual({ type: "init_done", sysClkHz: 125000000, inputs: { gpioDriveLo: 7, gpioDriveHi: 0, buttons: ["key"], adcChannels: 0, uartPorts: 1, reset: true } });
+    expect(events).toContainEqual({ type: "init_done", sysClkHz: 125000000, inputs: { gpioDriveLo: 7, gpioDriveHi: 0, buttons: ["key"], adcChannels: 0, uartPorts: 1, ethernet: false, reset: true } });
     handle({ type: "board_input", action: { kind: "reset" } });
     expect(events.some((event) => event.type === "input_applied")).toBe(false);
     handle({ type: "load_elf", data: new Uint8Array([1]) });
@@ -807,7 +807,7 @@ describe("emulator worker message handler", () => {
       expect(posted).toContainEqual({
         type: "init_done",
         sysClkHz: 125_000_000,
-        inputs: { gpioDriveLo: 7, gpioDriveHi: 0, buttons: ["key"], adcChannels: 0, uartPorts: 1, reset: true },
+        inputs: { gpioDriveLo: 7, gpioDriveHi: 0, buttons: ["key"], adcChannels: 0, uartPorts: 1, ethernet: false, reset: true },
       });
     });
 
@@ -2046,4 +2046,29 @@ describe("bus devices with the wasm bridge", () => {
       expect(events).toContainEqual({ type: "bus_devices", supported: false, devices: [], epoch: 0 });
     } finally { bridge.free(); }
   });
+});
+
+it("validates the cable and drains only new frames", () => {
+  for (const ethernet of [true, false]) {
+    const events: WorkerEvent[] = [];
+    const bytes = new Uint8Array(11);
+    const bridge = { ...createMockBridge(), input_capabilities_json: () => JSON.stringify({ ethernet }),
+      ethernet_cable: () => true, set_ethernet_cable: vi.fn(), drain_ethernet_frames: vi.fn(() => new Uint8Array()).mockReturnValueOnce(bytes) };
+    const handle = createHandler(event => events.push(event), () => bridge as unknown as ScenarioBridgeLike);
+    handle({ type: "init", board: "nucleo-h743zi2" });
+    handle({ type: "load_elf", data: Uint8Array.of(1) });
+    const action = { kind: "ethernet", plugged: true } as const;
+    handle({ type: "board_input", action: { ...action, plugged: 1 as unknown as boolean } });
+    handle({ type: "board_input", action });
+    expect(bridge.set_ethernet_cable).toHaveBeenCalledTimes(ethernet ? 1 : 0);
+    if (!ethernet) continue;
+    expect(events).toContainEqual({ type: "input_applied", epoch: 1, entry: { tick: 0, action } });
+    handle({ type: "step" });
+    expect(events.some(e => e.type === "ethernet_frames")).toBe(false);
+    bridge.drain_ethernet_frames.mockReturnValueOnce(bytes);
+    handle({ type: "step" });
+    expect(events).toContainEqual({ type: "ethernet_frames", epoch: 1, bytes });
+    handle({ type: "restore_state", data: Uint8Array.of(9) });
+    expect(events).toContainEqual({ type: "host_drives", ethernet: true, epoch: 2, driven: {}, analog: {} });
+  }
 });

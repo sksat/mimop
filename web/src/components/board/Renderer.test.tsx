@@ -130,7 +130,7 @@ describe("BoardRenderer input", () => {
     const { vi } = await import("vitest");
     const onDrive = vi.fn();
     const config = makeConfig({ resetLabel: "RUN (reset)", leftPins: [{ pin: 4, label: "GP2", color: "gpio", gpio: 2 }] });
-    const input = { enabled: true, driven: new Map<number, "high" | "low">(), onDrive, caps: { gpioDriveLo: 4, gpioDriveHi: 0, buttons: [], adcChannels: 0, uartPorts: 0, reset: true }, onReset: vi.fn() };
+    const input = { enabled: true, driven: new Map<number, "high" | "low">(), onDrive, caps: { gpioDriveLo: 4, gpioDriveHi: 0, buttons: [], adcChannels: 0, uartPorts: 0, ethernet: false, reset: true }, onReset: vi.fn() };
     const { getByRole, rerender } = render(<BoardRenderer ledOn={false} config={config} input={input} />);
     const pin = getByRole("button", { name: "GP2: released. Activate to drive high" });
     expect(pin.querySelector("title")?.textContent).toContain("GP2: released");

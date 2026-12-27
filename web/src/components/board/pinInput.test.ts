@@ -18,7 +18,7 @@ describe("pin input", () => {
     const input = {
       enabled: true,
       driven: new Map<number, "high" | "low">([[3, "high"]]),
-      caps: { gpioDriveLo: 1 << 3, gpioDriveHi: 0, buttons: [], adcChannels: 0, uartPorts: 0, reset: true },
+      caps: { gpioDriveLo: 1 << 3, gpioDriveHi: 0, buttons: [], adcChannels: 0, uartPorts: 0, ethernet: false, reset: true },
       onDrive,
     };
     expect(pinButtonProps(undefined, 3, "GP3")).toEqual({});
