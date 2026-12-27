@@ -2072,3 +2072,18 @@ it("validates the cable and drains only new frames", () => {
     expect(events).toContainEqual({ type: "host_drives", ethernet: true, epoch: 2, driven: {}, analog: {} });
   }
 });
+
+it("delivers queued frames across board reset without touching the cable", () => {
+  const events: WorkerEvent[] = [];
+  const bytes = new Uint8Array(11);
+  const bridge = { ...createMockBridge(), input_capabilities_json: () => JSON.stringify({ ethernet: true, reset: true }),
+    set_ethernet_cable: vi.fn(), drain_ethernet_frames: vi.fn(() => new Uint8Array()) };
+  const handle = createHandler(event => events.push(event), () => bridge as unknown as ScenarioBridgeLike);
+  handle({ type: "init", board: "nucleo-h743zi2" });
+  handle({ type: "load_elf", data: Uint8Array.of(1) });
+  bridge.drain_ethernet_frames.mockReturnValueOnce(bytes);
+  handle({ type: "board_input", action: { kind: "reset" } });
+  expect(bridge.board_reset).toHaveBeenCalledOnce();
+  expect(bridge.set_ethernet_cable).not.toHaveBeenCalled();
+  expect(events).toContainEqual({ type: "ethernet_frames", epoch: 1, bytes });
+});

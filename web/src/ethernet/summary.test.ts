@@ -10,6 +10,7 @@ it("identifies ARP and IP peers", () => {
   expect(summary(f)).toContain("is-at 00:00:00:00:00:00");
   f.set([8,0,0x45,0,0,40,0,0,0,0,64,17],12);
   f.set([1,2,3,4,5,6,7,8,0,80,0,53,0,20],26);
+  f[46] = 0x50;
   for (const [id, name] of [[17,"UDP"],[6,"TCP"],[1,"ICMP"]] as const) {
     f[23] = id;
     expect(summary(f)).toContain(name);
@@ -24,4 +25,24 @@ it("identifies ARP and IP peers", () => {
   expect(summary(f)).toContain("LLDP");
   f.set([0xab,0xcd],12);
   expect(summary(f)).toContain("0xabcd");
+});
+
+it("counts payload bytes and rejects transport headers outside IPv4", () => {
+  const f = new Uint8Array(80);
+  f.set([8,0,0x45,0,0,34,0,0,0,0,64,17],12);
+  f.set([0,14,0,0,...new TextEncoder().encode("ping 1")],38);
+  expect(summary(f)).toMatch(/UDP .* len 6$/);
+  f[39] = 7;
+  expect(summary(f)).toContain("malformed");
+  f[23] = 6;
+  expect(summary(f)).toContain("malformed");
+  f[17] = 50;
+  f[46] = 0x60;
+  expect(summary(f)).toMatch(/TCP .* len 6$/);
+  f[46] = 0x80;
+  expect(summary(f)).toContain("malformed");
+  for (const protocol of [1, 99]) {
+    f[23] = protocol;
+    expect(summary(f)).toMatch(/len 30$/);
+  }
 });

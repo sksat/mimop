@@ -1323,3 +1323,22 @@ it("clears capture on load and ignores old frames", () => {
   expect(result.current.recording.ethernet).toBe(true);
   expect(result.current.capture.count).toBe(0);
 });
+
+it.each([false, true])("keeps Ethernet on NRST and clears it on board switch (pending %s)", pending => {
+  const { result, rerender } = renderHook((board: Board) => useEmulatorWorker(board),
+    { initialProps: "nucleo-h743zi2" as Board });
+  simulateEvent({ type: "input_applied", epoch: 0, entry: { tick: 0, action: { kind: "ethernet", plugged: true } } });
+  simulateEvent({ type: "ethernet_frames", epoch: 0, bytes: new Uint8Array(11) });
+  simulateEvent({ type: "input_applied", epoch: 0, entry: { tick: 1, action: { kind: "reset" } } });
+  expect(result.current.recording.ethernet).toBe(true);
+  expect(result.current.capture.count).toBe(1);
+  if (pending) act(() => result.current.sendBoardInput({ kind: "ethernet", plugged: false }));
+  expect(result.current.pendingEthernet).toBe(pending);
+  rerender("nucleo-h753zi");
+  simulateEvent({ type: "ready" });
+  expect(result.current.capture.count).toBe(0);
+  expect(result.current.recording.ethernet).toBe(false);
+  expect(result.current.pendingEthernet).toBe(false);
+  act(() => result.current.sendBoardInput({ kind: "ethernet", plugged: true }));
+  expect(result.current.pendingEthernet).toBe(true);
+});

@@ -124,10 +124,15 @@ Open **Ethernet**, choose **Plug in cable**, then **Run**. After 100 ms of
 virtual time the link comes up and the board asks for 192.168.1.1. Run the
 **Nucleo Eth Udp** scenario example to answer it and try UDP echo.
 
-The table shows the latest 200 frames. **Download .pcap** saves all retained
-frames (up to 10,000 frames or 8 MiB). Times start at firmware load or state
-restore. Reset and reload clear the capture and unplug the cable. Recordings
-include cable changes. Only scenarios can send frames to the board from the web UI.
+The table shows the latest 200 frames, newest first. Each row shows time in
+seconds, direction, source and destination MAC addresses, frame size in bytes,
+and a summary. Times start at firmware load or state restore. **Download .pcap**
+saves all retained frames (up to 10,000 frames or 8 MiB).
+
+The toolbar **Reset**, a reload, or a board change clears the capture and
+unplugs the cable. **RESET** on the board keeps the cable and the frames.
+Loading a `.state` file restores the cable with an empty capture.
+Recordings include cable changes. Only scenarios can send frames to the board from the web UI.
 
 ## Sharing links
 
@@ -135,6 +140,8 @@ Press **Share** in the toolbar to copy a link with the selected board, loaded
 bundled sample or small ELF, and speed setting. Opening it loads the firmware
 without running it; press Run when ready. If the ELF is too large, the button
 offers a link without firmware.
+Firmware links (v1 and v3) start with the cable unplugged, and state links
+(v2) restore the cable with an empty capture.
 While paused, **Save state** downloads a `.state` file that can be reopened with
 **Load state**. Files use the same envelope as the CLI:
 `essiun run --load-state file.state --board pico`. Load state is available on an

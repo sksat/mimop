@@ -297,3 +297,10 @@ describe("device links", () => {
     }
   });
 });
+
+it.each([1, 3] as const)("omits the cable from v%i firmware links", async v => {
+  const firmware = { v, board: "nucleo-h743zi2", sample: "h743-eth-ping", mmio: v === 3 ? "lenient" : undefined, ethernet: true } as const;
+  const link = await encodeShareFragment(firmware);
+  expect(link).not.toMatch(/ethernet|cable/i);
+  expect(await decodeShareFragment(link)).not.toHaveProperty("ethernet");
+});

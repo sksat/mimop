@@ -1179,4 +1179,5 @@ body {
 .ethernet-actions { display: flex; flex-wrap: wrap; gap: 6px; }
 .ethernet-scroll { overflow: auto; max-height: 18rem; margin-bottom: 8px; }
 .ethernet-scroll table { white-space: nowrap; text-align: left; font-variant-numeric: tabular-nums; }
+.ethernet-scroll th { position: sticky; top: 0; background: var(--bg-panel); }
 .ethernet-scroll :is(th, td) { padding: 2px 6px; }
