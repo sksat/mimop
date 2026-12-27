@@ -1,4 +1,6 @@
 //! Performance regression tests.
+//! Set `ESSIUN_PERF_RATIO_ONLY=1` to report host-dependent steps/sec floors
+//! without enforcing them. Release ratio and gain gates still apply.
 //!
 //! Thresholds use two layers:
 //! 1. **Ratio-based**: relative to a baseline run (`B .` infinite loop) so
@@ -6,17 +8,10 @@
 //! 2. **Absolute floor**: a minimum steps/sec that must be met regardless of
 //!    baseline, as a sanity check against catastrophic regressions.
 //!
-//! NOTE: tests within this binary are serialized via a Mutex — concurrent
-//! measurements steal CPU from each other and flake the floors (observed
-//! repeatedly before 2026-06). Other test *binaries* may still run in
-//! parallel under `cargo test --workspace`, so ratio thresholds stay
-//! conservative and `PERF_REPS` takes the best of N runs.
-//!
-//! Scenario gates drive the per-tick reference path (`step_one`), like the
-//! baseline; `batch_gain_blink_simple` (single core), `batch_gain_pio_blink`
-//! (active PIO), and
-//! `batch_gain_dualcore_idle` (dual core) gate the `run_until` batch path
-//! separately against `step_one`.
+//! Tests serialize within this binary. Each pair alternates reference and
+//! candidate measurements and uses each side's best throughput independently.
+//! Scenario gates compare firmware with a SRAM `B .` loop using `step_one`
+//! for both. Batch gains compare `run_until` with `step_one` on the same firmware.
 //!
 //! Run with: `cargo test --release -p essiun-rp2040 --test perf_regression`
 //!       or: `cargo test -p essiun-rp2040 --test perf_regression` (debug, relaxed floors)
@@ -25,14 +20,10 @@ use essiun_core::time::{Tick, TickDelta};
 use essiun_rp2040::system::Rp2040System;
 use essiun_testkit::firmware;
 use std::sync::{LazyLock, Mutex, MutexGuard};
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
-/// Wall-clock perf gate: enforced in release builds only. Debug builds
-/// (what CI's `cargo test --workspace` runs) are unoptimised and run on
-/// shared runners, so their timing ratios flake without saying anything
-/// about the shipped build; there a miss is only reported on stderr
-/// (visible in CI logs even for passing tests). Structural checks
-/// (fused/batched tick counts, halts) stay plain `assert!`s.
+/// CI enforces release ratios and gains. Debug timings are diagnostic only.
+/// Structural checks remain mandatory in both builds.
 macro_rules! perf_gate {
     ($cond:expr, $($arg:tt)+) => {
         let ok: bool = $cond;
@@ -104,20 +95,8 @@ fn create_nop_loop_system() -> Rp2040System {
     sys
 }
 
-/// Measure steps/sec for a given firmware and step count.
-/// Includes a warmup run to stabilize caches before measurement.
-/// Number of measurement repetitions for best-of-N timing.
-///
-/// Each test takes the **maximum** sps across `PERF_REPS` runs to filter
-/// out one-off slowdowns from system load (CI runners run multiple test
-/// binaries in parallel and the OS scheduler can preempt a single
-/// measurement). The implementation isn't actually slower across runs —
-/// any individual slow run is system noise, so `max` is the right
-/// reduction (vs. mean or median).
-///
-/// 3 reps balances flake suppression against runtime: each rep is ~1-2s,
-/// so a perf test crosses ~5-10s total (warmup + 3 reps + 3 baseline reps).
-const PERF_REPS: usize = 3;
+const PERF_REPS: usize = 5;
+const MIN_SAMPLE: Duration = Duration::from_millis(30);
 
 /// How a workload is driven: the per-tick reference path (`step_one`) or
 /// `run_until`, which batches CPU-only ticks (DESIGN.md §12 "バッチ実行").
@@ -138,65 +117,55 @@ fn drive(sys: &mut Rp2040System, ticks: u64, how: Drive) {
     }
 }
 
-/// Per-tick (`step_one`) steps/sec. The scenario gates below measure this
-/// path so batching cannot hide a per-tick regression; the batch path has
-/// its own gate (`batch_gain_blink_simple`).
-fn measure_steps_per_sec(elf: &Option<Vec<u8>>, steps: u64) -> Option<f64> {
-    measure_steps_per_sec_with(elf, steps, Drive::PerTick)
-}
-
-fn measure_steps_per_sec_with(elf: &Option<Vec<u8>>, steps: u64, how: Drive) -> Option<f64> {
-    let elf = elf.as_ref()?;
-    // Warmup: run the same firmware to warm instruction/data caches.
-    // One warmup is sufficient — subsequent measurements re-use the same
-    // caches.
-    let warmup_steps = steps.max(100_000) / 5;
-    let mut warmup = create_system(elf);
-    drive(&mut warmup, warmup_steps, how);
-
-    // Best of PERF_REPS measurements.
-    let mut best = 0.0_f64;
-    for _ in 0..PERF_REPS {
-        let mut sys = create_system(elf);
+/// Accumulate complete runs from reset to give faster paths comparable
+/// timing windows. Only emulation time counts toward the sample.
+fn measure_sample(make: &impl Fn() -> (Rp2040System, Drive), steps: u64) -> f64 {
+    let mut elapsed = Duration::ZERO;
+    let mut total = 0;
+    while elapsed < MIN_SAMPLE {
+        let (mut sys, how) = make();
         let start = Instant::now();
         drive(&mut sys, steps, how);
-        let elapsed = start.elapsed();
-        best = best.max(steps as f64 / elapsed.as_secs_f64());
+        elapsed += start.elapsed();
+        total += steps;
     }
-    Some(best)
+    total as f64 / elapsed.as_secs_f64()
 }
 
-// ---------------------------------------------------------------------------
-// Baseline calibration
-// ---------------------------------------------------------------------------
+fn measure_pair(
+    reference: impl Fn() -> (Rp2040System, Drive),
+    candidate: impl Fn() -> (Rp2040System, Drive),
+    steps: u64,
+) -> (f64, f64) {
+    let steps = if cfg!(debug_assertions) {
+        steps / 5
+    } else {
+        steps
+    };
+    let warmup = |(mut sys, how)| drive(&mut sys, steps / 5, how);
+    warmup(reference());
+    warmup(candidate());
 
-const BASELINE_STEPS: u64 = 1_000_000;
-
-/// Measure baseline steps/sec fresh.
-///
-/// Called inline by each test to minimize timing drift between baseline
-/// and workload measurement. Uses NOP loop (B .) — the simplest possible
-/// workload with no memory access patterns or peripheral interaction.
-///
-/// The baseline drives the per-tick reference path (`step_one`), not
-/// `run_until`: `run_until` batches CPU-only ticks (DESIGN.md §12), which
-/// would make `B .` ~2x faster than any per-tick workload and turn the
-/// ratio into a measure of batchability instead of machine speed.
-fn measure_baseline_sps() -> f64 {
-    // Warmup
-    let mut warmup = create_nop_loop_system();
-    drive(&mut warmup, 200_000, Drive::PerTick);
-
-    // Best of PERF_REPS measurements (matches `measure_steps_per_sec`).
-    let mut best = 0.0_f64;
+    let mut best_reference = 0.0_f64;
+    let mut best_candidate = 0.0_f64;
     for _ in 0..PERF_REPS {
-        let mut sys = create_nop_loop_system();
-        let start = Instant::now();
-        drive(&mut sys, BASELINE_STEPS, Drive::PerTick);
-        let elapsed = start.elapsed();
-        best = best.max(BASELINE_STEPS as f64 / elapsed.as_secs_f64());
+        best_reference = best_reference.max(measure_sample(&reference, steps));
+        best_candidate = best_candidate.max(measure_sample(&candidate, steps));
     }
-    best
+    (best_reference, best_candidate)
+}
+
+fn measure_batch_pair(elf: &Option<Vec<u8>>, steps: u64) -> Option<(f64, f64)> {
+    let elf = elf.as_ref()?;
+    Some(measure_pair(
+        || (create_system(elf), Drive::PerTick),
+        || (create_system(elf), Drive::RunUntil),
+        steps,
+    ))
+}
+
+fn ratio_only() -> bool {
+    std::env::var("ESSIUN_PERF_RATIO_ONLY").as_deref() == Ok("1")
 }
 
 /// Absolute floor with debug/release awareness.
@@ -209,11 +178,26 @@ fn floor_sps(release_sps: f64) -> f64 {
     }
 }
 
-/// Assert that `actual_sps` meets both:
-/// - at least `min_ratio` of the baseline (machine-relative)
-/// - at least `abs_floor` steps/sec (absolute minimum)
-fn assert_perf(name: &str, actual_sps: f64, min_ratio: f64, abs_floor: f64, hint: &str) {
-    let baseline = measure_baseline_sps();
+/// Compare per-tick throughput with the SRAM loop and the absolute floor.
+fn assert_perf(
+    name: &str,
+    elf: &Option<Vec<u8>>,
+    steps: u64,
+    min_ratio: f64,
+    abs_floor: f64,
+    hint: &str,
+) {
+    let Some(elf) = elf else {
+        essiun_testkit::toolchain::require_toolchain_or_skip(
+            "arm-none-eabi toolchain not available",
+        );
+        return;
+    };
+    let (baseline, actual_sps) = measure_pair(
+        || (create_nop_loop_system(), Drive::PerTick),
+        || (create_system(elf), Drive::PerTick),
+        steps,
+    );
     let actual_ratio = actual_sps / baseline;
     let floor = floor_sps(abs_floor);
 
@@ -232,7 +216,7 @@ fn assert_perf(name: &str, actual_sps: f64, min_ratio: f64, abs_floor: f64, hint
         min_ratio * 100.0,
     );
     perf_gate!(
-        actual_sps >= floor,
+        ratio_only() || actual_sps >= floor,
         "{name}: {actual_sps:.1e} steps/sec below absolute floor {floor:.1e}. {hint}",
     );
 }
@@ -245,16 +229,11 @@ fn assert_perf(name: &str, actual_sps: f64, min_ratio: f64, abs_floor: f64, hint
 #[test]
 fn throughput_blink_simple_500k() {
     let _serial = serialize_perf_test();
-    let Some(sps) = measure_steps_per_sec(&BLINK_SIMPLE_ELF, 500_000) else {
-        essiun_testkit::toolchain::require_toolchain_or_skip(
-            "arm-none-eabi toolchain not available",
-        );
-        return;
-    };
     assert_perf(
         "blink_simple_500k",
-        sps,
-        0.45, // Relaxed from 0.50: CI shared runners have ~5% noise margin
+        &BLINK_SIMPLE_ELF,
+        500_000,
+        0.45, // Allow five percentage points for shared-runner noise.
         30_000_000.0,
         "Check: overall emulation throughput.",
     );
@@ -264,16 +243,11 @@ fn throughput_blink_simple_500k() {
 #[test]
 fn throughput_blink_simple_2m() {
     let _serial = serialize_perf_test();
-    let Some(sps) = measure_steps_per_sec(&BLINK_SIMPLE_ELF, 2_000_000) else {
-        essiun_testkit::toolchain::require_toolchain_or_skip(
-            "arm-none-eabi toolchain not available",
-        );
-        return;
-    };
     assert_perf(
         "blink_simple_2m",
-        sps,
-        0.45, // Relaxed from 0.50: CI shared runners have ~5% noise margin
+        &BLINK_SIMPLE_ELF,
+        2_000_000,
+        0.45, // Allow five percentage points for shared-runner noise.
         30_000_000.0,
         "Check: sustained throughput, possible cache effects.",
     );
@@ -288,14 +262,12 @@ fn throughput_blink_simple_2m() {
 fn batch_gain_blink_simple() {
     let _serial = serialize_perf_test();
     let steps = 2_000_000;
-    let Some(per_tick) = measure_steps_per_sec_with(&BLINK_SIMPLE_ELF, steps, Drive::PerTick)
-    else {
+    let Some((per_tick, batched)) = measure_batch_pair(&BLINK_SIMPLE_ELF, steps) else {
         essiun_testkit::toolchain::require_toolchain_or_skip(
             "arm-none-eabi toolchain not available",
         );
         return;
     };
-    let batched = measure_steps_per_sec_with(&BLINK_SIMPLE_ELF, steps, Drive::RunUntil).unwrap();
     let gain = batched / per_tick;
     let min_gain = 1.5;
     eprintln!(
@@ -317,13 +289,12 @@ fn batch_gain_blink_simple() {
 fn batch_gain_pio_blink() {
     let _serial = serialize_perf_test();
     let steps = 1_000_000;
-    let Some(per_tick) = measure_steps_per_sec_with(&PIO_BLINK_ELF, steps, Drive::PerTick) else {
+    let Some((per_tick, batched)) = measure_batch_pair(&PIO_BLINK_ELF, steps) else {
         essiun_testkit::toolchain::require_toolchain_or_skip(
             "arm-none-eabi toolchain not available",
         );
         return;
     };
-    let batched = measure_steps_per_sec_with(&PIO_BLINK_ELF, steps, Drive::RunUntil).unwrap();
     let gain = batched / per_tick;
     let min_gain = if cfg!(debug_assertions) { 1.30 } else { 1.45 };
     eprintln!(
@@ -338,13 +309,12 @@ fn batch_gain_pio_blink() {
 fn check_pio_firmware_gain(name: &str, elf: &LazyLock<Option<Vec<u8>>>) {
     let _serial = serialize_perf_test();
     let steps = 1_000_000;
-    let Some(per_tick) = measure_steps_per_sec_with(elf, steps, Drive::PerTick) else {
+    let Some((per_tick, batched)) = measure_batch_pair(elf, steps) else {
         essiun_testkit::toolchain::require_toolchain_or_skip(&format!(
             "{name}: arm-none-eabi toolchain not available"
         ));
         return;
     };
-    let batched = measure_steps_per_sec_with(elf, steps, Drive::RunUntil).unwrap();
     let gain = batched / per_tick;
     let min_gain = if cfg!(debug_assertions) { 1.5 } else { 2.0 };
     eprintln!(
@@ -374,8 +344,7 @@ fn batch_gain_pio_uart_tx() {
 fn batch_gain_dualcore_idle() {
     let _serial = serialize_perf_test();
     let steps = 1_000_000;
-    let Some(per_tick) = measure_steps_per_sec_with(&DUALCORE_IDLE_ELF, steps, Drive::PerTick)
-    else {
+    let Some((per_tick, batched)) = measure_batch_pair(&DUALCORE_IDLE_ELF, steps) else {
         essiun_testkit::toolchain::require_toolchain_or_skip(
             "arm-none-eabi toolchain not available",
         );
@@ -396,7 +365,6 @@ fn batch_gain_dualcore_idle() {
         fused_share * 100.0
     );
 
-    let batched = measure_steps_per_sec_with(&DUALCORE_IDLE_ELF, steps, Drive::RunUntil).unwrap();
     let gain = batched / per_tick;
     // Assert the loose wall-clock floor in release only; debug reports it.
     // The fused share above is deterministic even on a loaded runner.
@@ -422,13 +390,12 @@ fn batch_gain_dualcore_idle() {
 fn batch_gain_arith_loop() {
     let _serial = serialize_perf_test();
     let steps = 1_000_000;
-    let Some(per_tick) = measure_steps_per_sec_with(&ARITH_LOOP_ELF, steps, Drive::PerTick) else {
+    let Some((per_tick, batched)) = measure_batch_pair(&ARITH_LOOP_ELF, steps) else {
         essiun_testkit::toolchain::require_toolchain_or_skip(
             "arm-none-eabi toolchain not available",
         );
         return;
     };
-    let batched = measure_steps_per_sec_with(&ARITH_LOOP_ELF, steps, Drive::RunUntil).unwrap();
     let gain = batched / per_tick;
     // The default test profile measures about 1.9x; release about 4x or more.
     let min_gain = if cfg!(debug_assertions) { 1.4 } else { 2.0 };
@@ -452,16 +419,11 @@ fn batch_gain_arith_loop() {
 #[test]
 fn perf_idle_peripherals() {
     let _serial = serialize_perf_test();
-    let Some(sps) = measure_steps_per_sec(&BLINK_SIMPLE_ELF, 1_000_000) else {
-        essiun_testkit::toolchain::require_toolchain_or_skip(
-            "arm-none-eabi toolchain not available",
-        );
-        return;
-    };
     assert_perf(
         "idle_peripherals",
-        sps,
-        0.45, // Relaxed from 0.50: CI shared runners have ~5% noise margin
+        &BLINK_SIMPLE_ELF,
+        1_000_000,
+        0.45, // Allow five percentage points for shared-runner noise.
         30_000_000.0,
         "Check: gpio_dirty, PIO/DMA/Timer idle skips, IRQ settle guards.",
     );
@@ -472,18 +434,11 @@ fn perf_idle_peripherals() {
 #[test]
 fn perf_timer_irq_active() {
     let _serial = serialize_perf_test();
-    let Some(sps) = measure_steps_per_sec(&TIMER_IRQ_ELF, 500_000) else {
-        essiun_testkit::toolchain::require_toolchain_or_skip(
-            "arm-none-eabi toolchain not available",
-        );
-        return;
-    };
     assert_perf(
         "timer_irq",
-        sps,
-        0.32, // Relaxed from 0.40: observed 38.8% under heavy parallel CI
-        // load. A real timer-IRQ regression would drop ratio well below
-        // 0.32 (e.g. 50% slowdown → ~25%).
+        &TIMER_IRQ_ELF,
+        500_000,
+        0.32, // Allow for timer IRQ throughput variation under load.
         25_000_000.0,
         "Check: Timer next_due, settle_timer_irqs, NVIC check_pending.",
     );
@@ -493,15 +448,10 @@ fn perf_timer_irq_active() {
 #[test]
 fn perf_pio_active() {
     let _serial = serialize_perf_test();
-    let Some(sps) = measure_steps_per_sec(&PIO_BLINK_ELF, 500_000) else {
-        essiun_testkit::toolchain::require_toolchain_or_skip(
-            "arm-none-eabi toolchain not available",
-        );
-        return;
-    };
     assert_perf(
         "pio_blink",
-        sps,
+        &PIO_BLINK_ELF,
+        500_000,
         0.40,
         15_000_000.0,
         "Check step_due_pio_at and settle_gpio_with.",
@@ -513,15 +463,10 @@ fn perf_pio_active() {
 #[test]
 fn perf_dma_active() {
     let _serial = serialize_perf_test();
-    let Some(sps) = measure_steps_per_sec(&DMA_MEMCPY_ELF, 500_000) else {
-        essiun_testkit::toolchain::require_toolchain_or_skip(
-            "arm-none-eabi toolchain not available",
-        );
-        return;
-    };
     assert_perf(
         "dma_memcpy",
-        sps,
+        &DMA_MEMCPY_ELF,
+        500_000,
         0.40,
         25_000_000.0,
         "Check: DMA active_count, step_dma, bus access.",
@@ -538,15 +483,10 @@ fn perf_dma_active() {
 #[test]
 fn perf_dualcore_idle() {
     let _serial = serialize_perf_test();
-    let Some(sps) = measure_steps_per_sec(&DUALCORE_IDLE_ELF, 500_000) else {
-        essiun_testkit::toolchain::require_toolchain_or_skip(
-            "arm-none-eabi toolchain not available",
-        );
-        return;
-    };
     assert_perf(
         "dualcore_idle",
-        sps,
+        &DUALCORE_IDLE_ELF,
+        500_000,
         0.30,
         15_000_000.0,
         "Check: dual-core overhead, has_prior_sram_owner=false skip.",
@@ -558,15 +498,10 @@ fn perf_dualcore_idle() {
 #[test]
 fn perf_dualcore_contention() {
     let _serial = serialize_perf_test();
-    let Some(sps) = measure_steps_per_sec(&DUALCORE_CONTENTION_ELF, 500_000) else {
-        essiun_testkit::toolchain::require_toolchain_or_skip(
-            "arm-none-eabi toolchain not available",
-        );
-        return;
-    };
     assert_perf(
         "dualcore_contention",
-        sps,
+        &DUALCORE_CONTENTION_ELF,
+        500_000,
         0.30,
         10_000_000.0,
         "Check step_cpu for CPU1 snapshot cost and repeated SRAM stalls.",
@@ -583,19 +518,11 @@ fn perf_dualcore_contention() {
 #[test]
 fn perf_decode_cache_thrash() {
     let _serial = serialize_perf_test();
-    let Some(sps) = measure_steps_per_sec(&DECODE_THRASH_ELF, 500_000) else {
-        essiun_testkit::toolchain::require_toolchain_or_skip(
-            "arm-none-eabi toolchain not available",
-        );
-        return;
-    };
     assert_perf(
         "decode_cache_thrash",
-        sps,
-        0.25, // Relaxed from 0.35: cache-miss-heavy workload is highly
-        // sensitive to parallel CI runner load (observed 30% under load
-        // vs 37% alone). A real cache regression would still drop ratio
-        // well below 0.25 (e.g. 50% slowdown → ~18%).
+        &DECODE_THRASH_ELF,
+        500_000,
+        0.25, // Allow for higher cache miss costs under load.
         15_000_000.0,
         "Check: decode cache miss penalty, fetch+decode overhead.",
     );
