@@ -2524,7 +2524,7 @@ block を試した構成と Callgrind (Ir / tick、2M tick、base は block の�
 
 引き継ぐ前の形で `MIN_SELF_LOOP_BUDGET` を 2 / 4 / 8 にした差は dma_ws2812 の 102.40 / 102.62 / 103.09 だけ、`SELF_LOOP_MAX_CHUNK` を 4351 → 16383 にした差はどの workload も 0.1% 未満だった。間隔が短いほど loop の多い workload は速く、loop の無い pio_blink と dma_memcpy_loop は試行の分だけ遅い。
 
-native の wall time (Zen 4 7840U、1 core に固定、100M tick、base と交互に 5 回の最良値、RTF は 150 MHz 比) は、blink_sio 1.39 → 2.11 (+52%)、blink_sio_mpu 1.36 → 2.05 (+51%)、dma_uart_tx_loop 1.31 → 1.87 (+42%)、dma_ws2812 1.06 → 1.13 (+7%)、fp_loop 0.86 → 0.88 (+3%)、multiword_loop 0.80 → 0.81 (+1%)、arith_loop 1.16 → 1.17 (+1%)、pwm_fade 1.12 → 1.10 (−2%)、pio_blink 0.59 → 0.57 (−2%)、dma_memcpy_loop 0.49 → 0.48 (−4%) である。freertos は 200k tick の起動の後の 2M tick が 8.1 → 6.2 ms (RTF 1.64 → 2.15)、起動 (200k tick) は 4.0 → 4.4 ms。手を入れていない dual core の loop も dualcore_compute −1〜−3%、dualcore_idle −1〜+1% と build ごとに動き、Ir が同じ 2 つの build の間で blink_sio が 9% 違ったので、±4% 程度は配置の差と見ている。`perf_decode_cache_thrash` (release) は all-hit が 2.01〜2.08e8 → 2.01e8 steps/s、all-miss が 4.18e7 → 4.17e7 で、1c79d645 の後退 (1.90e8、4.07e7) は無くなった。この test は 2026-12-27 から `step_one` で測るので、値は今の test の出力と比べられない (§13.3 の「wall clock のゲート」)。WASM (wasm-pack の nodejs target、release、Pico 2、`run_slice` で 4000 万 tick、5 回の中央値を 2 組) は blink_sio 137〜138 → 210〜212M tick/s、dma_uart_tx_loop 97〜99 → 147〜157、dma_ws2812 80〜81 → 90〜92、freertos (起動から 2M tick) 101〜105 → 113〜116、dma_memcpy_loop 36 → 37、arith_loop 101〜103 → 101、multiword_loop 67〜68 → 66〜69、fp_loop 81〜82 → 80 (−2%) で、`.wasm` は 5,652,261 → 5,683,093 B (+0.5%)、gzip -9 で 1,394,158 → 1,410,755 B (+1.2%) になった。
+native の wall time (Zen 4 7840U、1 core に固定、100M tick、base と交互に 5 回の最良値、RTF は 150 MHz 比) は、blink_sio 1.39 → 2.11 (+52%)、blink_sio_mpu 1.36 → 2.05 (+51%)、dma_uart_tx_loop 1.31 → 1.87 (+42%)、dma_ws2812 1.06 → 1.13 (+7%)、fp_loop 0.86 → 0.88 (+3%)、multiword_loop 0.80 → 0.81 (+1%)、arith_loop 1.16 → 1.17 (+1%)、pwm_fade 1.12 → 1.10 (−2%)、pio_blink 0.59 → 0.57 (−2%)、dma_memcpy_loop 0.49 → 0.48 (−4%) である。freertos は 200k tick の起動の後の 2M tick が 8.1 → 6.2 ms (RTF 1.64 → 2.15)、起動 (200k tick) は 4.0 → 4.4 ms。手を入れていない dual core の loop も dualcore_compute −1〜−3%、dualcore_idle −1〜+1% と build ごとに動き、Ir が同じ 2 つの build の間で blink_sio が 9% 違ったので、±4% 程度は配置の差と見ている。`perf_decode_cache_thrash` (release) は all-hit が 2.01〜2.08e8 → 2.01e8 steps/s、all-miss が 4.18e7 → 4.17e7 で、1c79d645 の後退 (1.90e8、4.07e7) は、この時点では無くなった。ただしこの値は f7144f7b (12 月 14 日) で成り立たなくなった。この test は 2 KiB の区間 2 つを 8 KiB 離して交互に回るので、当時の slot の番号ではすべての block が衝突し、all-hit も all-miss も毎回 block を作り直していた (`run_until` で 379.8 host 命令 / tick)。今は 50.6 である (下の「block cache に収まらないコード」)。test 自体は 2026-12-27 から `step_one` で測るので、ここの値は今の test の出力と比べられない (§13.3 の「wall clock のゲート」)。WASM (wasm-pack の nodejs target、release、Pico 2、`run_slice` で 4000 万 tick、5 回の中央値を 2 組) は blink_sio 137〜138 → 210〜212M tick/s、dma_uart_tx_loop 97〜99 → 147〜157、dma_ws2812 80〜81 → 90〜92、freertos (起動から 2M tick) 101〜105 → 113〜116、dma_memcpy_loop 36 → 37、arith_loop 101〜103 → 101、multiword_loop 67〜68 → 66〜69、fp_loop 81〜82 → 80 (−2%) で、`.wasm` は 5,652,261 → 5,683,093 B (+0.5%)、gzip -9 で 1,394,158 → 1,410,755 B (+1.2%) になった。
 
 STM32 の Mainline の SoC (F103、F411、F446、L476、G071) には配線していない。これらは `DirectFetch` (bus の `fetch16_fast` を halfword ごとに呼ぶ) で fused loop を回し、`FetchPolicy::code_bytes` は既定の `None` を返すので block を作らない。配線には、各 SoC の memory map (flash と SRAM、その alias) の上で連続した byte を返す `code_bytes` と、SoC ごとの tick の tail に合わせた期限の扱い、tick ごとの比較テストと計測が要るので、別の作業にする。共有した `mainline::block` と `FetchPolicy` の変更で STM32 の Ir は変わらず (上の 58 個に含む)、STM32F103 / F411 / F446 の test も通る。L476 を `essiun-icount` に link したときに受け入れた F411 / F446 の busy_loop の +3.9% (105.86 / 106.46 Ir / tick) は、この変更では戻らない。
 
@@ -2570,48 +2570,114 @@ WASM (release の nodejs package、wasm-opt なし、Node の `run_slice`、40M 
 
 **残っている課題**: (1) per-tick の `quiet_step` の `must_exit` は `is_exc_return` だけを見るので、Security Extension がある構成で Handler mode から 0xFFFF_FFA0 の範囲 (FNC_RETURN) に分岐すると、連鎖は `Exit` で止まるのに per-tick は quiet loop の中で続ける。どちらも最後は `finish_core_step_full` の同じ処理に着くはずだが、この形を `step_one` と比べる test はまだ無い (RomFlash の構成で作る必要がある)。(2) hull は連鎖で使った code の最小から最大までの 1 つの範囲なので、flash の code と SRAM に置いた関数 (`__not_in_flash_func`) をまたぐ連鎖では、SRAM の関数より下の SRAM 全体が hull に入り、そこへの普通の data の store でも連鎖が `CodeWritten` で止まる。正しさには影響せず性能だけの問題で、測った workload はどれも flash か SRAM の一方だけで動くので、頻度はまだ測っていない。範囲を複数持つと store ごとの検査が増えるので、必要になったら測ってから決める。
 
-**block cache に収まらないコード (RP2350、2026-12-27)**: 連鎖を入れた f7144f7b から、block cache (1024 slot、direct-mapped) で衝突するコードは、連鎖が無いときより約 4 倍遅くなっていた。lookup が外れるたびに block 全体を作り、作った block は 1 回実行されただけで追い出される。それでも連鎖は 1 回に 8 命令以上を retire するので、`ChainProbe` は成功とみなし、間隔を延ばさない。Callgrind では Ir の約 85% が `Block::build` の中にあった。build の費用は 1 命令あたり約 370 Ir で、block から実行して省ける費用は 1 命令あたり約 50 Ir である。
+**block cache に収まらないコード (RP2350、2026-12-28)**: 連鎖を入れた f7144f7b (12 月 14 日) から、block cache (1024 slot、direct-mapped) で衝突するコードは、連鎖が無いときの 1.5〜9 倍の host 命令を使っていた。lookup が外れるたびに block 全体を作り、作った block は 1 回実行されただけで追い出される。それでも連鎖は 1 回に 8 命令以上を retire するので、`ChainProbe` は成功とみなし、間隔を延ばさない。衝突は小さなコードでも起きた。slot の番号が `(pc >> 1) & 1023` だったので、2 KiB 離れたコードは同じ slot に入り、64 byte に整列した関数 64 個 (4 KiB) を順に呼ぶ loop は毎回すべてを作り直した。
 
-衝突は小さなコードでも起きた。slot の番号が `(pc >> 1) & 1023` だったので、2 KiB 離れたコードは同じ slot に入る。64 byte に整列した関数 64 個 (4 KiB) を順に呼ぶ loop は、slot の 1/4 しか要らないのに毎回すべてを作り直した。
+費用の目安は次のとおりである (perf_event の host 命令数)。n 命令の block を作る費用は約 300 × (n + 2)、block から実行して省ける費用は 1 命令あたり約 32 (16〜37)、作ってある block の検証は約 200〜340、つまり約 8 命令分である。1〜2 命令の関数を次々に呼ぶコードでは、block が残っていても、連鎖ごとに検証をやり直す費用を取り返せない (同じ連鎖の中で戻ってくる block は検証しない)。
 
-対策は 2 つある。
+対策は 3 つある。
 
-1. **slot の番号に 2 KiB 単位の窓の番号を足す** (`(pc >> 1) + (pc >> 11)`)。近い窓の同じ offset が別の slot に入る。2 KiB より短い loop が自分の block を追い出さない性質は、どの番地から始まっても保たれる。XOR も試したが、990 命令の直線の区間を 8 つ順に回るコードで 321 Ir / tick になった (加算は 66)。乗算の hash は、小さな loop でも偶然の衝突を起こした (関数 32 個で 101、加算は 78)。
-2. **block を作る量を模擬時間で制限する** (`mainline/block/cache.rs`)。`BlockCache` は tick 単位の credit を持ち、block を作ると 1 命令あたり 64 tick (`BUILD_TICKS_PER_INSN`) を使う。16 命令分に足りなければ作らない。このとき slot の中身は変えず、lookup は `None` を返し、連鎖は終わって per-tick の経路が続きを実行する。credit は cache 全体を 16 命令の block で 1 回埋められる量から始まり、上限も同じである。このため build の長期の平均は、アクセスの順序によらず約 6 Ir / tick で抑えられ、動くコードが入れ替わったときは全体をすぐに作り直せる。同じ番地のコードを書き換え続ける場合も同じ制限に入る。credit の加算は外れたときだけ行い、当たったときの経路には何も足していない。tick は `run_block_chain` の入口で渡す。single core の probe と dual quantum の両方がここを通る。
+1. **slot の番号に 2 KiB 単位の窓の番号を足す** (`(pc >> 1) + (pc >> 11)`)。近い窓の同じ offset が別の slot に入る。2 KiB より短い loop が自分の block を追い出さない性質は、どの番地から始まっても保たれる。XOR は、990 命令の直線の区間を 8 つ順に回るコードで加算の約 5 倍の費用になった。乗算の hash は、小さな loop でも偶然の衝突を起こした。
+2. **block を作る量を、block が省いた量で制限する** (`mainline/block/budget.rs`)。単位は 1 命令を block から実行して省ける費用である。作る費用は 10 × (n + 2)、検証は 8 とする。credit は cache 全体を 16 命令の block で 1 回埋められる量から始まり、上限も同じである。16 命令分に足りなければ作らない。このとき slot の中身は変えず、lookup は `None` を返し、連鎖は終わって per-tick の経路が続きを実行する。credit は、前に補充した時点から block が省いた量 (block から実行した命令数 − 8 × 検証の回数) と 96 tick に 1 の合計が 64 block 分 (11,520) に達したときに、まとめて補充する。少しずつ補充すると、残っている block を 1 つずつ追い出すだけになる。
+3. **断られた試行の間隔を、その試行で失った量に比例させる**。失った量を 96 tick に 1 の割合で償うまで、次の連鎖を始めない。dual quantum では、checkpoint の分 (64) と rollback した命令 1 つにつき 4 を足す。単一 core の間隔は 16 命令 (`MAX_BLOCK_INSNS`) の倍数に切り上げる。直線のコードは 16 命令ごとに block に切られるので、ずれた位置から試すと切れ目の違う別の系列の block を作り、元の block を追い出す。
 
-作れなかった後の再開にも規則が要る。
+断られなくても、短い block を次々に検証する連鎖は、その費用に負ける。`ChainProbe` が連鎖を成功とみなす条件は「8 命令以上を retire した」から「検証した block 1 つにつき 8 命令以上を retire した」に変えた。
 
-- `ChainProbe` は、次に試すまでの間隔を 16 命令 (`MAX_BLOCK_INSNS`) の倍数に切り上げる。直線のコードは 16 命令ごとに block に切られるので、1 命令後に試すと切れ目のずれた別の系列の block を作り、元の block を追い出す。
-- dual quantum では、leader か trailer の block を作れなかったら、短くした quantum の commit に成功しても backoff する。trailer が止まると leader の連鎖と checkpoint 2 つが無駄になるためである。正常な commit は backoff を 0 に戻さず半分にする。最初の試作は leader が作れないたびに 1 tick だけ進めて試し直し、命令の並びによっては 1364 Ir / tick になった。
+以上の係数は推定なので、制限が掛かるのは推定した費用に対してであり、host 命令数の最悪値を保証するものではない。budget の状態は結果に影響しないので、状態の保存には含めない。時刻が戻ったとき (状態の復元) は基準を取り直す。最初の版 (credit を tick だけで回復し、間隔を固定で延ばす形) は、短い関数の呼び出しで連鎖なしの最大 1.9 倍、収まるはずの dual core の loop で最大 1.5 倍になったので、この形に置き換えた。16 回に 1 回だけ衝突した slot を置き換える案は、動くコードが入れ替わった後の追従が遅い。slot を 2048 / 4096 に増やす案は、遅くなり始めるコードの大きさを変えるだけで、1 system あたり 1 MB / 2 MB を使う。
 
-比べた案は次のとおりである。16 回に 1 回だけ衝突した slot を置き換える案は、定常状態では同じ程度の速さだが、動くコードが入れ替わった後の追従が遅い (990 命令の区間を 8 つ、128 周ずつ回るコードで 83 Ir / tick、credit は 61。どちらも slot の番号に XOR を使った試作)。slot を 2048 / 4096 に増やす案は、遅くなり始めるコードの大きさを変えるだけで、1 system あたり 1 MB / 2 MB を使う。
+合成したコードの host 命令数 (perf_event の user 命令 / tick、60M tick の warmup の後の 20M tick) は次のとおりである。「連鎖前」は 5422274d、「変更前」は c1a021c8 である。「連鎖なし」は c1a021c8 の連鎖と dual quantum を無効にした試作の値で、このコードからは再現できない。
 
-Callgrind (Ir / tick、8M tick の warmup の後の 1M tick。firmware は合成したもの) は次のとおりである。「連鎖なし」は連鎖と dual quantum を無効にした試作の値で、このコードからは再現できない。
-
-| コード | 変更前 | slot の番号だけ | 今の形 | 連鎖なし |
+| コード | 連鎖前 | 連鎖なし | 変更前 | 今の形 |
 |---|---|---|---|---|
-| 直線 1000 命令の loop | 51.4 | 51.4 | 51.4 | 89.5 |
-| 直線 4000 命令 | 414.1 | 54.2 | 54.2 | 89.5 |
-| 直線 8003 命令 | 413.9 | 58.0 | 96.7 | 89.5 |
-| 直線 16000 命令 | 414.1 | 80.3 | 96.2 | 89.5 |
-| 直線 130001 命令 | 414.2 | 415.0 | 95.8 | 89.5 |
-| 関数 32 個 (各 64 byte、約 16 命令) | 122.2 | 78.0 | 78.0 | 128.3 |
-| 関数 64 個 | 495.0 | 107.8 | 112.2 | 128.4 |
-| 関数 300 個 | 494.5 | 199.1 | 135.0 | 140.8 |
-| 関数 1024 個 | 551.8 | 553.0 | 148.1 | 141.3 |
-| 直線 990 命令 × 8 区間、1 周ずつ | 64.8 | 64.7 | 75.3 | 105.9 |
-| 同、128 周ずつ | 59.4 | 56.5 | 56.5 | 89.9 |
-| 両 core、関数 32 個ずつ | 403.2 | 227.6 | 227.8 | 251.6 |
-| 両 core、関数 64 個ずつ | 1057.4 | 303.8 | 280.9 | 269.5 |
-| 両 core、関数 512 個ずつ | 1166.3 | 1139.5 | 392.6 | 385.4 |
+| 直線 2 KiB の loop | 88.8 | 88.7 | 57.5 | 51.2 |
+| 直線 16 KiB | 89.7 | 88.8 | 387.6 | 51.2 |
+| 直線 31 KiB (992 block) | 89.7 | 88.8 | 387.6 | 87.8 |
+| 直線 64 KiB、ALU だけ | 89.7 | 88.8 | 387.6 | 89.1 |
+| 直線 64 KiB、load / store 混じり | 279.5 | 275.8 | 393.4 | 269.3 |
+| 同、64 命令の loop 20 周を挟む | 273.4 | 269.8 | 381.8 | 262.8 |
+| 1 命令の関数、計 6 KiB | 77.6 | 77.5 | 678.9 | 78.0 |
+| 2 命令の関数、計 0.5 KiB | 81.3 | 81.2 | 64.2 | 62.2 |
+| 2 命令の関数、計 5 KiB | 81.4 | 81.3 | 700.4 | 81.8 |
+| 2 命令の関数、計 8 KiB | 81.5 | 81.4 | 700.3 | 82.0 |
+| 5 命令の関数、計 8 KiB | 85.6 | 85.4 | 321.4 | 86.0 |
+| 9 命令の関数、計 8 KiB | 87.3 | 87.0 | 188.6 | 87.5 |
+| 4〜31 命令の関数、計 8 KiB | 88.2 | 87.7 | 182.3 | 88.2 |
+| 同、計 32 KiB、load / store 混じり | 251.7 | 248.8 | 375.7 | 248.6 |
+| 両 core、直線 1 KiB ずつ | 186.4 | 186.4 | 103.7 | 106.2 |
+| 両 core、直線 4 KiB ずつ | 186.5 | 186.5 | 775.9 | 186.9 |
+| 両 core、2 命令の関数 0.5 KiB ずつ | 170.1 | 169.4 | 129.4 | 124.2 |
+| 両 core、2 命令の関数 4 KiB ずつ | 170.2 | 169.5 | 1404.1 | 170.0 |
+| 両 core、4〜31 命令の関数 1.5 KiB ずつ、load / store 混じり | 222.2 | 223.1 | 319.3 | 204.3 |
+| 同、2 KiB ずつ | 221.8 | 222.8 | 363.6 | 223.3 |
 
-収まらないコードは、連鎖なしと比べて single core で最大 8%、dual core で最大 6% 遅い。収まるはずのコードが収まりきらない場合もある。直線 8003 命令は約 500 個の block なので 1024 slot に入るが、一度衝突して credit を使い切ると、切れ目のずれた block が残って元の速さに戻らないことがある。分岐の多いコードは分岐のたびに切れ目がそろうので、この形は長く展開したコードに限られる。
+収まるかどうかの境目では、関数の大きさの並びによって結果が変わる。4〜31 命令の関数 (load / store 混じり) を 12 通りの並びで測った平均と範囲は次のとおりである。
 
-既存の workload の差 (CI の toolchain の firmware、2M tick) は、`blink_sio` 5.52 → 5.68 (+2.9%)、`blink_sio_mpu` 7.84 → 8.00 (+2.0%)、`dma_memcpy_loop` 56.41 → 56.92 (+0.9%)、`dualcore_compute` 153.97 → 155.19 (+0.8%)、`dualcore_pio` 186.07 → 187.30 (+0.7%)、`arith_loop` 71.05 → 71.33 (+0.4%)、`multiword_loop` 84.10 → 84.35 (+0.3%) で、ほかは 0.4% 以内である。主な内訳は、間接分岐の先の slot の番号の計算と、連鎖の入口での tick の受け渡しである。
+| 合計 | 連鎖なし | 変更前 | 今の形 |
+|---|---|---|---|
+| 2.2 KiB | 104.7 | 89.1 [75〜98] | 86.1 [74〜104] |
+| 2.5 KiB | 104.7 | 96.9 [83〜111] | 95.8 [74〜105] |
+| 3 KiB | 104.7 | 106.2 [86〜119] | 102.0 [88〜105] |
+| 4 KiB | 104.7 | 114.2 [90〜129] | 104.8 [105〜105] |
+| 5 KiB | 104.7 | 146.7 [118〜169] | 104.9 [105〜105] |
+| 両 core、1 KiB ずつ | 223.3 | 278.2 [276〜281] | 199.9 [195〜205] |
+| 両 core、2 KiB ずつ | 223.3 | 366.7 [363〜374] | 223.8 [223〜224] |
 
-実時間 (Ryzen 7 7840U、1 core に固定、load average 1〜2) は次のとおりである。native の `block_thrash` (関数 512 個) は 29.4 → 102.0M tick/s、`dualcore_block_thrash` は 13.6 → 36.7M tick/s、直線 16000 命令は 34.6 → 193.9M tick/s になった。WASM (release、Node の `run_slice`) では順に 21.3 → 65.2、9.7 → 26.4、25.1 → 109.6M tick/s である。native の既存の workload (`placement.py`、5 配置) は、`arith_loop` +0.3% [−1.3〜+2.6]、`multiword_loop` +0.4% [−1.1〜+2.2]、`blink_sio` 0.0% [−2.6〜+2.6]、`dualcore_compute` +3.7% [−0.5〜+9.8] だった。`dualcore_compute` は変更の前も後も 200M tick が約 1.85 秒か約 2.0 秒のどちらかになり、配置によって入れ替わる。WASM の既存の workload の中央値の差は −2%〜+3.4% で、測定の幅の中にある。`.wasm` は 8,960,104 → 8,961,243 B である。
+実際の firmware (host 命令 / tick。FreeRTOS は起動から 10M tick、ほかは 10M tick の warmup の後の 30M tick) では次のようになる。「作り直し」は 100 tick あたりに block にした命令数で、作り直した block で実行した tick の割合の上限にあたる。Tock は 2.3.0 の kernel と、96 個の関数を表から呼び続ける libtock-rs の app である。連鎖前の 5422274d は Zephyr v4.5.1 の起動で未対応の MMIO に当たるので測っていない。
 
-テストは次のとおりである。`cache.rs` の unit test は、slot の番号の性質、credit の消費と回復と上限、clear と時刻の逆行、作れなかった lookup が古い block を返さず slot と stamp を変えないことを確かめる。`system.rs` の test は、連鎖の途中、loop の先頭への移動、書き換えの後、dual quantum の leader と trailer のそれぞれで credit が無い場合を tick ごとに `step_one` と比べ、credit を使い切った後に作った命令数が tick 数 / 64 以下であることを single core と dual core で確かめる。release の `perf_block_cache_overflow` は、収まらない loop の速さが収まる loop の 35% 以上であることを求める (変更前は 10%、変更後は 50〜55%)。`perf/icount` には `block_thrash` と `dualcore_block_thrash` を加えた。
+| firmware | 連鎖なし | 変更前 | 今の形 | block から実行した tick (変更前 → 今) | 作り直し (変更前 → 今) |
+|---|---|---|---|---|---|
+| FreeRTOS (test の firmware) | 39.6 | 31.5 | 31.4 | 10.4% → 10.1% | — |
+| Tock + 計算する app | 239.8 | 304.6 | 240.1 | 93.8% → 0.3% | 8.6 → 0.05 |
+| Zephyr app_kernel | 156.3 | 156.5 | 155.2 | 4.9% → 2.6% | 0.04 → 0 |
+| Zephyr philosophers | 71.0 | 71.1 | 71.1 | 0% → 0% | 0 → 0 |
+| Zephyr sched | 181.5 | 205.8 | 181.8 | 23.4% → 0% | 0 → 0 |
+| Zephyr thread_metric cooperative | 193.7 | 221.1 | 194.2 | 45.8% → 0.1% | 0 → 0 |
+| Zephyr thread_metric message | 133.5 | 165.1 | 133.8 | 90.9% → 0.6% | 0 → 0 |
+| Zephyr thread_metric preemptive | 208.9 | 231.2 | 209.4 | 20.7% → 0.1% | 0 → 0 |
+| F Prime (Zephyr) | 3.2 | 3.3 | 3.2 | 0.1% → 0% | 0.01 → 0 |
+
+Zephyr の遅れは block の作り直しではなく、短い連鎖の検証が原因だった。RTOS の context switch のように短い block が続くコードは、今の形ではほとんど per-tick の経路で動く。連鎖なしより速くなったのではない。
+
+既存の icount の workload の差 (Callgrind、c1a021c8 との比) は、`arith_loop` −1.7%、`multiword_loop` −1.0%、`freertos` −1.0%、`pwm_fade` −0.5%、`dualcore_compute` +0.48%、`dualcore_pio` +0.40%、ほかの RP2350 は ±0.2% 以内で、ほかの SoC は変わらない。**`blink_sio` 5.52 → 5.62 (+1.8%)、`blink_sio_mpu` 7.84 → 7.94 (+1.3%)、`dualcore_idle` +2.3% (0.06 Ir / tick) は gate の 0.5% を超えており、扱いは決まっていない。** 主な内訳は、連鎖ごとに 1 回の、断られたかどうかと検証の回数の確認である。slot の番号を乗算 1 回で求めると +0.6%、+0.4%、+1.8% まで下がるが、native の cycle は減らず (arith_loop と dualcore_compute で 1〜4% 多い)、WASM の速さも変わらなかったので採らなかった。
+
+実時間 (Ryzen 7 7840U、1 core に固定) は、linker の section の順を 8 通りに変えて測った cycle / tick の中央値と範囲で比べる。ほかの作業と同時に測ったので、tick/s ではなく cycle を使う。
+
+| workload | 連鎖前 | 変更前 | 今の形 |
+|---|---|---|---|
+| arith_loop | 21.4 [21.2〜21.5] | 14.4 [13.9〜15.1] | 14.1 [13.0〜15.1] |
+| multiword_loop | 29.1 [28.8〜29.4] | 16.5 [15.8〜17.1] | 16.6 [15.6〜17.7] |
+| blink_sio | 9.29 [9.04〜9.94] | 1.18 [1.14〜1.21] | 1.20 [1.16〜1.25] |
+| dma_memcpy_loop | 54.7 [54.5〜56.4] | 12.8 [11.6〜13.6] | 12.8 [11.8〜13.3] |
+| dualcore_compute | 43.1 [40.8〜47.1] | 33.4 [32.8〜36.9] | 35.1 [33.5〜36.5] |
+| dualcore_pio | 77.1 [73.1〜78.8] | 43.9 [42.1〜46.5] | 45.0 [43.2〜46.6] |
+| block_thrash | 32.5 [32.3〜33.2] | 123.2 [122.2〜124.5] | 32.3 [32.2〜32.5] |
+| call_thrash | 44.5 [44.0〜45.4] | 230.7 [228.8〜235.9] | 45.2 [44.3〜46.4] |
+| dualcore_block_thrash | 97.3 [96.7〜98.1] | 266.4 [263.3〜270.4] | 97.3 [97.0〜98.0] |
+| Tock + 計算する app | — | 68.9 [67.7〜72.9] | 50.8 [49.2〜53.4] |
+
+`dualcore_compute` と `dualcore_pio` は中央値で 5% と 3% 遅い。範囲は重なるが、同じ向きの差が別の build でも出ているので、測定の誤差とは言い切れない。WASM (release の nodejs package、Node の `run_slice`、変更前と交互に 3 回の中央値、M tick/s) は、`block_thrash` 21.4 → 69.4、`call_thrash` 11.4 → 60.4、`dualcore_block_thrash` 9.7 → 27.9、Tock の app 34.7 → 47.4 である。既存の workload は、`multiword_loop` 168.9 → 173.1 (+2%)、`arith_loop` 186.5 → 190.9 (+2%)、`dualcore_compute` 80.3 → 82.1 (+2%)、`fp_loop` 171.6 → 174.7 (+2%)、`pwm_fade` 255.7 → 257.7 (+1%) に対して、`dma_memcpy_loop` 262.3 → 250.7 (−4%)、`blink_sio` 2070 → 2003 (−3%)、`blink_sio_mpu` 1426 → 1338 (−6%) は遅くなった。`blink_sio_mpu` は回によって向きが変わる (別の回では 1358 → 1388)。`.wasm` は 8,960,552 → 8,963,000 B である。
+
+メモリは、`Block` が 512 B で cache が 512 KiB、`block_thrash` を 3M tick 動かした system 1 つの RSS の増分が 714 KiB (両 core の `dualcore_block_thrash` は 750 KiB) で、変更前と同じである。連鎖前は `Block` が 336 B で、538 KiB と 542 KiB だった。
+
+残っている制限は次のとおりである。
+
+- 収まらないコードが続いた後に収まる loop が始まると、credit が戻るまで最大で約 1.1M tick (11,520 × 96、150 MHz で約 7 ms) を per-tick の経路で動く。
+- 収まらないコードの中に短い hot loop があっても、残っている block に当たらなければ per-tick の経路で動く。表の「64 命令の loop 20 周を挟む」がこの形で、最初の版は 239 だった。
+- 関数の並びによっては、境目の大きさで変更前より遅い。上の 12 通りとは別の並びの 2.5 KiB で 84.8 → 104.4 だった例がある。
+
+**ほかの SoC**: 直線の ADDS を 1000 / 4000 / 8000 命令並べた loop の Ir / tick は次のとおりで、どの SoC でも 8 KiB を超えると 3〜5 倍になる。
+
+| SoC | 1000 命令 | 4000 命令 | 8000 命令 |
+|---|---|---|---|
+| RP2040 | 51.2 | 51.1 | 239.5 |
+| STM32F103 | 91.1 | 91.1 | 304.9 |
+| STM32F411 / F446 | 95.2 | 95.1 | 305.0 |
+| STM32L476 | 91.2 | 91.1 | 299.1 |
+| STM32H743 | 84.2 | 84.0 | 301.8 |
+| STM32G071 | 51.1 | 51.0 | 260.8 |
+
+これは block の作り直しではない。命令ごとの decode cache (4096 entry、8 KiB) が外れて decode をやり直す費用で、これらの SoC には block の連鎖が無い。今回の変更では変わらない。RP2350 の per-tick の経路にも同じ費用がある (上の表で load / store の混じる 32 KiB 以上のコードが 250〜280 になるのはこのためである。encoding で照合するので、同じ命令列を繰り返す ALU だけのコードでは出ない)。RP2040 には `decode_thrash` の workload があるが、STM32 には decode cache を外し続ける workload も gate も無い。RP2040 の `perf_decode_cache_thrash` は `step_one` で測るので、`run_until` の低下は見えない。
+
+テストは次のとおりである。`cache.rs` と `budget.rs` の unit test は、slot の番号の性質、credit の消費と補充と上限、clear と時刻の逆行、作れなかった lookup が古い block を返さず slot と stamp を変えないことを確かめる。`system.rs` の test は、連鎖の途中、loop の先頭への移動、書き換えの後、DMA の短い window、exit の後、dual quantum の leader と trailer のそれぞれで credit が無い場合を tick ごとに `step_one` と比べる。`seeded_mixed_code_matches_steps_across_restore` は、build が断られる状態で IT group、割り込み、自己書き換え、状態の復元を混ぜて比べる。`call_sweep_build_bound` と `straight_build_bound` は、収まらないコードで build と検証に使う推定の費用の上限を、実時間に頼らずに確かめる。release の `perf_block_cache_overflow` は、収まらない loop の速さを収まる loop と比べ、直線のコードで 35% 以上 (変更前は 8%、変更後は 53〜58%)、2 命令の関数の呼び出しで 20% 以上 (変更前は 10%、変更後は 30〜36%) を求める。`perf/icount` には `block_thrash`、`call_thrash`、`dualcore_block_thrash` を加えた。baseline は CI の値で入れる。
 
 **block の micro-op 化 (RP2350、2026-12)**: block の本体を `Block::build` で 8 byte の `Uop` (`cpu/cortex-m/src/mainline/uop.rs`) に下ろし、全命令が下りた block (`lowered`) を `execute_lowered` で実行する。register 番号、展開済みの即値と carry、flag を書くかどうか (IT group の外の 16 bit の ALU は常に書く)、分岐先の block 内の index、BL の戻り番地、fallthrough の PC、literal と ADR の番地は build のときに決まる。PC は実行中は index で持ち、block を出るとき、fault のとき、decline のときにだけ書く。下ろす命令は、整数の ALU と直接分岐、整数の load / store (PUSH / POP、LDM / STM、LDRD / STRD を含む)、間接分岐の終端 (BX / BLX Rm、POP {.., pc}、LDMIA.W sp!, {.., pc})、stack frame の SP 演算と ADD Rd, SP / ADR、単精度の VFP である。memory と VFP の uop は `execute_hot_body` と同じ helper (`fp.rs` の `execute_register` / `execute_memory`、`transfer_registers` など) を呼ぶので、alignment、SP limit、decline、monitor の扱いは per-tick と共有している。SP を書く ADD / SUB は per-tick の後検査 (rollback-free でない命令の SP limit 検査) と同じ検査を `check_sp_result` で行い、違反したら SP と APSR を戻して retire せずに fault にする。LDM / STM は count、連続した register の範囲、writeback、SP limit の要否を lowering で決め、`read_words_fast` / `write_words_fast` が受けた範囲だけを直接転送し、断られたときと limit に掛かり得るときは効果の前に `transfer_registers` に戻る。倍精度、LDRT / STRT、SDIV / UDIV を含む block は従来の executor のままである (IT group は下の段落)。連鎖の中では `execute_lowered_chain` が、その連鎖で stamp 済み (= hull の中) で lowered な後続を tag と stamp の比較だけで引いて戻らずに続け、検証が要る後続では `Ended` で `run_chain_body` に返す。
 
@@ -2655,7 +2721,7 @@ RP2350 の DMA の連鎖の入口では、UART の FIFO のような固定の AP
 
 **両 core が起きている区間の投機的な連鎖 (dual quantum、RP2350、2026-12、`soc/rp2350/src/system/dual_quantum.rs`)**: 両 core が起きていて Thumb、IT の外、inline DMA の無い window では、tick T から n tick を、core 0 (leader) の validated block の連鎖、core 1 (trailer) の同じ tick 数の連鎖の順に実行する。n は commit ごとに倍にして上限 4096 (書き込みの無い quantum は 2^20)、window の終わりの 1 tick 手前で切る。leader は触れた SRAM の word を epoch 付きの hash 表 (2048 slot) に読み / 書きの別で入れ、各 word の最初の store の前に元の値を保存する。trailer は、leader が書いた word の読み出し、leader が触れた word への書き込み、leader の code hull への書き込みを、効果の前に decline する (scalar、probe、LDM / STM の word 転送のどれも)。命令 fetch は bus を通らないので、leader の store が trailer の code hull に入っていないことは両方の実行の後に調べる。自分の code hull の中の読み出し (SRAM の code の literal pool) は表に入れない。両方の retired が等しく、trailer が exit の命令を実行しておらず、表があふれていなければ commit する。commit した quantum では、一方の core が書いた word に他方の core が一度も触れていないので、lockstep を含むどの interleave でも結果は同じである。block は `BlockBus` を通して SRAM にしか触れず、IRQ と外部入力は window が除外し、global monitor の clear は可換 (block に排他命令は無い) である。RCP と CPU の observe / security の Box は block の中で変わらない (block は CP7 の MCR / MRC、NS の system register への MSR、例外の出入りを受け付けない) ので checkpoint しない。debug build では rollback の後に RCP が変わっていないことを assert する。
 
-PIO は単一 core の連鎖 (上の「PIO の命令をまたぐ連鎖」) と同じ理由で quantum の中では動かさず、commit した後に同じ `catch_up_pio` (単一 SM の一括処理を含む) で T + n まで追いつかせる。rollback した試行は PIO に触れない。quantum に入るのは inline DMA の無い window だけである。この window では入口で動いている channel が無く (debug build で assert)、channel を起動するには MMIO が要り `BlockBus` がそれを断るので、DMA の先行実行が quantum と重なることは無い。leader が exit / fault で止まったときは (その命令は tick T + n に実行済み)、PIO を追いつかせた後に `finish_quiet_exit` で core 0 の tail と同じ tick の core 1 の命令を処理する。commit できなければ SRAM、両 core の `CpuState`、global monitor を戻し、block cache の chain の epoch を進める (投機中に作った stamp を捨てる)。trailer が途中で止まったときだけ、その位置までの短い quantum を 1 回やり直す (最後の hull の検査や表のあふれで失敗した試行は、同じ長さでやり直しても同じ結果になる)。それも失敗すれば `run_dual_quiet` に戻して指数的に backoff する。leader が最初の命令で止まる (MMIO / SIO / WFE の命令の上にいる) のは競合ではないので、1 tick を `run_dual_quiet` で進め、budget と backoff は変えない。正常な commit は backoff を半分にする。block の build が断られたときの扱いは上の「block cache に収まらないコード」にある。scheduler の状態は block cache の clear、debug reset、状態の復元で初期化する。profile counter は commit した tick ごとに `run_dual_quiet` と同じ数を足す。
+PIO は単一 core の連鎖 (上の「PIO の命令をまたぐ連鎖」) と同じ理由で quantum の中では動かさず、commit した後に同じ `catch_up_pio` (単一 SM の一括処理を含む) で T + n まで追いつかせる。rollback した試行は PIO に触れない。quantum に入るのは inline DMA の無い window だけである。この window では入口で動いている channel が無く (debug build で assert)、channel を起動するには MMIO が要り `BlockBus` がそれを断るので、DMA の先行実行が quantum と重なることは無い。leader が exit / fault で止まったときは (その命令は tick T + n に実行済み)、PIO を追いつかせた後に `finish_quiet_exit` で core 0 の tail と同じ tick の core 1 の命令を処理する。commit できなければ SRAM、両 core の `CpuState`、global monitor を戻し、block cache の chain の epoch を進める (投機中に作った stamp を捨てる)。trailer が途中で止まったときだけ、その位置までの短い quantum を 1 回やり直す (最後の hull の検査や表のあふれで失敗した試行は、同じ長さでやり直しても同じ結果になる)。それも失敗すれば `run_dual_quiet` に戻して指数的に backoff する。leader が最初の命令で止まる (MMIO / SIO / WFE の命令の上にいる) のは競合ではないので、1 tick を `run_dual_quiet` で進め、budget と backoff は変えない。8 命令以上を commit できれば backoff を 0 に戻す。block の build が断られたときは backoff を使わず、上の「block cache に収まらないコード」の間隔だけ待つ。scheduler の状態は block cache の clear、debug reset、状態の復元で初期化する。profile counter は commit した tick ごとに `run_dual_quiet` と同じ数を足す。
 
 単相化の数を抑えるため、連鎖の関数の core は debug assertion にしか使わない実行時の値とし、leader と trailer は 1 つの記録付きの `BlockBus` の mode を共有する。`run_single_quiet` は起きている core を実行時に受け取り、poll の早送りがある CPU だけの single core の window にだけ core 0 専用の単相化を残す。これを入れる前は配布する .wasm が 6,942,231 B から 7,902,239 B (+13.8%) に増えていた。入れた後は 7,371,131 B (+6.2%) である。
 
@@ -2754,7 +2820,7 @@ WASM をプライマリターゲットとするため、ネイティブエミュ
 
 harness は `perf/icount` (`essiun-icount`、publish しない) にある。既存のテストファームを読み込んで 200k tick の warmup を行い、その後の区間だけを `#[inline(never)]` かつ `no_mangle` の `essiun_icount_measured` で囲む。Callgrind は `--collect-atstart=no --toggle-collect=essiun_icount_measured` で起動するので、ELF の読み込みと warmup は数えない。`run_until` は 1 ms 単位で 2M tick 進め、`step_one` は 50 万回呼ぶ。分母は区間内で実際に進んだ模擬 tick (AVR は cycle) である。AVR の命令は複数 cycle かかり、`run_until` も期限を越えることがあるためである。build profile は既存の `profiling` (release + thin LTO、symbol と debug info を残す) で、CI は失敗時に `callgrind_annotate` で調べられる出力を artifact に残す。
 
-workload は 40 個で、RP2040 の `run_until` が blink_simple・blink_toggle・arith_loop・decode_thrash・timer_irq・pio_blink・pio_ws2812・pio_uart_tx・dma_ws2812・dma_memcpy_loop・dma_uart_tx_loop・dualcore_compute・dualcore_pio・dualcore_idle・dualcore_contention、`step_one` が blink_toggle・arith_loop、RP2350 の `run_until` が blink_sio・blink_sio_mpu・arith_loop・fp_loop・multiword_loop・pio_blink・pio_ws2812・pio_uart_tx・dma_ws2812・dma_memcpy_loop・dma_uart_tx_loop・dualcore_idle・dualcore_compute・dualcore_pio、`step_one` が blink_sio・arith_loop・fp_loop、ATmega328P の `run_until` が blink・timer0_irq・timer1_irq・millis_compute・adc_compute、`step_one` が blink である。dma_memcpy などの既存の DMA のファームは warmup 中に転送を終えて `while (1);` に入るので、DMA が定常的に動く dma_ws2812・dma_memcpy_loop・dma_uart_tx_loop を後から加えた (§12.1 の「DMA が動くファームの window」)。RP2350 の block_thrash と dualcore_block_thrash は、block cache に収まらないコードを測る (§12.1 の「block cache に収まらないコード」)。
+workload の一覧は `perf/icount/src/workloads.rs` の `SPECS` にある。はじめに入れたのは、RP2040 の `run_until` が blink_simple・blink_toggle・arith_loop・decode_thrash・timer_irq・pio_blink・pio_ws2812・pio_uart_tx・dma_ws2812・dma_memcpy_loop・dma_uart_tx_loop・dualcore_compute・dualcore_pio・dualcore_idle・dualcore_contention、`step_one` が blink_toggle・arith_loop、RP2350 の `run_until` が blink_sio・blink_sio_mpu・arith_loop・fp_loop・multiword_loop・pio_blink・pio_ws2812・pio_uart_tx・dma_ws2812・dma_memcpy_loop・dma_uart_tx_loop・dualcore_idle・dualcore_compute・dualcore_pio、`step_one` が blink_sio・arith_loop・fp_loop、ATmega328P の `run_until` が blink・timer0_irq・timer1_irq・millis_compute・adc_compute、`step_one` が blink である。dma_memcpy などの既存の DMA のファームは warmup 中に転送を終えて `while (1);` に入るので、DMA が定常的に動く dma_ws2812・dma_memcpy_loop・dma_uart_tx_loop を後から加えた (§12.1 の「DMA が動くファームの window」)。RP2350 の block_thrash・call_thrash・dualcore_block_thrash は、block cache に収まらないコードを測る (§12.1 の「block cache に収まらないコード」)。
 
 基準値は `perf/icount-baseline.toml` に、valgrind と rustc の版とともに記録する。どちらかの版が違えば比較の意味が無いので、gate は失敗する。各 workload には、読み込まれるファームウェアのバイト列 (PT_LOAD segment と entry point) の fingerprint も記録する。ソースが同じでも ARM / AVR の toolchain が違えば ELF が変わる (Arch の toolchain と ubuntu:24.04 の toolchain では 19 個中 9 個の ELF が違い、そのうち C の 5 個は読み込まれるバイト列も違った。AVR の 3 個はメタデータだけが違った) ので、fingerprint が一致しない workload は数値を比べずに失敗させる。Ir / tick が基準値より標準 0.5% (AVR timer IRQ は 2%) を超えて増えた workload があれば失敗し、同じ幅を超えて減った workload は通知して基準値の更新を促す。加えて経路ガードが、測定区間で意図した高速経路を通ったかを検査する。RP の single-core `run_until` は fused ticks / ticks、RP2040 の dual-core は fused dual ticks / ticks、RP2350 の dual-core は batched ticks / ticks、AVR の blink と millis_compute は window 内で実行した命令数 / cycle に下限 (90%、AVR は実測 66.8% と 80.9% に対して 50% と 65%) を設け、`step_one` では batch と fused の counter が進まないことを確かめる。AVR の timer0_irq / timer1_irq は 11 cycle ごとの密な割り込みにより run_until 内の step_one fallback を測る。新しい millis_compute は Timer0 overflow と Timer1 compare 割り込みを有効にしたまま CPU window と SRAM 計算を測る。後から加えた adc_compute は、割り込みを使わずに ADSC を polling しながら計算する firmware で、window の中で実行した I/O access の数 / cycle に下限 (実測 5.01% に対して 4%) を設け、I/O access が window の中で実行されることを確かめる。その Ir / 模擬 cycle は 171.02 である (§12.1 の ATmega328P の 5.)。PlatformIO の compute_bench や Arduino sketch は apt toolchain だけで完結させるため gate に含めず、millis_compute をその代理とする。2026-11 に ubuntu:24.04 の container (valgrind-3.22.0、glibc 2.39、rustc 1.90.0) で測った Ir / 模擬 tick は次のとおりである (gate を入れた時点の値。RP2350 の値などはその後の最適化で下がっており、現在の値は `perf/icount-baseline.toml` と §12.1 の各項にある)。RP2040 の `run_until` は blink_simple 46.96、blink_toggle 67.46、arith_loop 80.83、decode_thrash 234.97、timer_irq 46.97、pio_blink 187.12、pio_ws2812 96.71、pio_uart_tx 89.95、dualcore_idle 88.13、dualcore_contention 184.80、dualcore_compute 145.15、dualcore_pio 288.54 (RP2040 の `run_until` は上記の fused dual loop 導入後の値。導入前の dualcore_idle は 212.71、dualcore_contention は 334.38)、`step_one` は blink_toggle 254.50、arith_loop 270.79 である。RP2350 の `run_until` は blink_sio 199.28、arith_loop 263.96、pio_blink 312.61、pio_ws2812 259.19、pio_uart_tx 247.96、dualcore_idle 597.43、`step_one` は blink_sio 471.50、arith_loop 535.77 である。ATmega328P の `run_until` は blink 101.29、timer0_irq 243.23、timer1_irq 245.00、millis_compute 130.72、adc_compute 171.02、`step_one` は blink 310.86 である (window の中の I/O access を入れた後の値。§12.1 の ATmega328P の 5.)。25 workload だった時点の計測はこの開発機 (Ryzen 7 7840U) の ubuntu:24.04 container で 4 並列 17 秒、valgrind と toolchain の apt install は約 60 秒、`profiling` の cold build は `-j 4` で約 1 分だった。4 vCPU の hosted runner では build と計測が数倍遅くても数分で終わる見込みで、job の timeout は 30 分にしてある。最初の CI 実行で実時間を確かめる。環境変数の大きさ・作業 directory・並列数を変えて 3 回測ると、候補基準値のファイルは byte 単位で一致した。RP2040 の `run_core0_quiet` のループに 1 tick あたり約 1〜3 命令を足すと、2% を超えた 6 workload (pio_uart_tx +3.34%、pio_ws2812 +3.10%、arith_loop +2.65% など) で gate が失敗した。AVR の window を止める (`run_until` を常に `step_one` に回す) と blink と millis_compute が経路ガードで失敗し (Ir は +358.6% と +478.7%)、window 内の 1 命令ごとに store を 1 つ足すと両者が +0.66% と +0.62% で 0.5% の許容幅を超えて失敗した。更新手順は CONTRIBUTING.md の「Performance gate (instruction counts)」にあり、CI の `icount-report` artifact に出る候補基準値を使うのが基本である。Ir の比較は hosted runner (Intel) での校正が済むまで CI を止めない (gate の step に `continue-on-error`) が、経路ガードは host の CPU に依存しないので、gate の出力に経路ガードの失敗があるか、gate が report の前に終わった場合は、後続の step が job を失敗させる。
 
@@ -2906,7 +2972,7 @@ RP2350 では次のように変えた。
 
 - `throughput_blink_sio_2m` は削除した。比べる相手の NOP loop が早送りされて約 1.7e12 steps/s になり、比が意味を持たなかった。同じファームは `perf/icount` が `run_until` と `step_one` の両方で測る。ただし Ir の比較 (許容 0.5%) は今の CI では警告だけで、CI を落とすのは path guard だけである。
 - MPU のゲートと `perf_decode_cache_thrash` は `step_one` で測る。`run_until` では早送りされた loop どうし、または両側とも miss する block cache を比べていた。下限は、region に当たらず PRIVDEFENA で通る構成が 55% / 16 Msps、8 region が 50% / 13 Msps (どちらも MPU 無効との比)、decode の全ミス / 全ヒットが 40% / 10 Msps である。
-- `perf_block_cache_overflow` は、block cache に収まらない loop と収まる loop の `run_until` の速さの比を測る。下限は 35% である (§12.1 の「block cache に収まらないコード」)。
+- `perf_block_cache_overflow` は、block cache に収まらない loop と収まる loop の `run_until` の速さの比を測る。下限は、直線のコードが 35%、2 命令の関数の呼び出しが 20% である (§12.1 の「block cache に収まらないコード」)。
 - `batch_gain_dualcore_idle` の下限は 1.05 倍から 100 倍に上げた。眠っている区間の早送りで 2 万倍以上になり、それが失われると約 5 倍になる。
 
 7840U で CI と同じ command を、そのままの状態と 12 本の busy loop を並べた状態で 3 回ずつ実行すると、RP2350 の比は PRIVDEFENA が 88.6〜90.4%、8 region が 75.1〜78.0%、全ミスが 61.4〜68.8% だった。RP2040 (各 8 回) で下限に最も近かったのは pio_blink の 51.6% (下限 40%) と dualcore_contention の 41.5% (下限 30%) である。GitHub の hosted runner ではまだ測っていない。
