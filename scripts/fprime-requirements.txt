@@ -1,0 +1,4 @@
+-r zephyr-requirements.txt
+# Pinned nasa/fprime requirements.txt versions for the FPP autocoder and fprime-tools imported by F Prime's CMake.
+fprime-fpp==4.0.0a2
+fprime-tools==4.4.1a1
