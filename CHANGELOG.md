@@ -101,6 +101,7 @@ All crates in the workspace share one version and are released together.
 
 ### Changed
 
+- RP2350 runs code that does not fit the block cache 3 to 5 times faster, natively and in WASM. Until now such code, and even 4 KiB of functions aligned to 64 bytes, rebuilt every block on each visit and ran several times slower than without block chains. Other firmware runs within about 3% of the previous instruction counts, and results are unchanged.
 - STM32H743 lenient MMIO (`--mmio lenient`) now uses the batched path and sleep fast-forward instead of running one instruction per step. Hubris on Nucleo-H743ZI2 goes from about 0.06x to about 13x real time; results and saved states are unchanged.
 - RP2040 and STM32G071 stay in the batched path while the MPU is on or Thread mode is unprivileged. An unprivileged loop takes 61% fewer host instructions on RP2040 and 37% fewer on STM32G071. RP2040 windows also no longer end at every RTC second, which kept Tock on Pico out of the batched path; with both changes a compute app on Tock takes 82% fewer. Results and saved states are unchanged.
 - STM32 SoCs with a PMSAv7 MPU cache grants per address window and use the multiword SRAM path with the MPU on. Hubris on Nucleo-H743ZI2 takes about 46% fewer host instructions in steady state; faults and saved states are unchanged.
