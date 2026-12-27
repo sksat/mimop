@@ -10,7 +10,7 @@
 //! `ESSIUN_REQUIRE_ZEPHYR=1`, which panics; a present environment whose build
 //! fails always panics with the command and the log tail.
 //!
-//! ELFs are cached under `<target>/zephyr/<slug>-<key>/`. Untracked
+//! Build outputs are cached under `<target>/zephyr/<slug>-<key>/`. Untracked
 //! sources must be supplied explicitly through `extra_inputs`.
 
 mod judge;
@@ -47,12 +47,27 @@ pub struct ZephyrEnv {
 pub struct ZephyrBuild<'a> {
     /// Zephyr board target, e.g. `nucleo_f446re` or `rpi_pico2/rp2350a/m33`.
     pub board: &'a str,
-    /// Application directory relative to `third_party/zephyr`.
+    /// Application directory, absolute or relative to `third_party/zephyr`.
     pub app: &'a str,
     /// Extra CMake arguments (`-DCONFIG_...=y`, `-DEXTRA_CONF_FILE=...`).
     pub cmake_args: &'a [String],
     /// Files whose contents the build reads besides the pinned sources.
     pub extra_inputs: &'a [PathBuf],
+}
+
+/// Optional inputs for applications outside the Zephyr samples.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, serde::Serialize)]
+pub struct ZephyrOptions<'a> {
+    /// Cache directory prefix in place of the board and application path.
+    pub slug: Option<&'a str>,
+    /// Fingerprints of external source trees and tools.
+    pub identity: &'a str,
+    /// Additional environment shared by CMake and Ninja.
+    pub env: &'a [(&'a str, &'a str)],
+    /// Empty selects Ninja's default targets.
+    pub targets: &'a [&'a str],
+    /// (Build-relative path, cache filename). Empty selects zephyr.elf.
+    pub outputs: &'a [(&'a str, &'a str)],
 }
 
 fn required() -> bool {
@@ -139,7 +154,7 @@ impl ZephyrEnv {
         })
     }
 
-    fn cache_key(&self, build: &ZephyrBuild<'_>) -> String {
+    fn cache_key(&self, build: &ZephyrBuild<'_>, options: &ZephyrOptions<'_>) -> String {
         let mut hash = Sha256::new();
         hash.update(self.identity.as_bytes());
         hash.update(format!(
@@ -156,6 +171,10 @@ impl ZephyrEnv {
                 .unwrap_or_else(|e| panic!("zephyr build input {}: {e}", input.display()));
             hash.update(format!("input={}\n", input.display()));
             hash.update(&bytes);
+        }
+        // Preserve existing keys and keep boundaries unambiguous for multiline identities.
+        if *options != ZephyrOptions::default() {
+            hash.update(serde_json::to_vec(options).unwrap());
         }
         hash.finalize()[..12]
             .iter()
@@ -193,8 +212,21 @@ impl ZephyrEnv {
 
     /// Build (or reuse) the application's `zephyr.elf` and return its path.
     pub fn build(&self, build: &ZephyrBuild<'_>) -> PathBuf {
-        let key = self.cache_key(build);
-        let slug: String = format!("{}-{}", build.board, build.app)
+        self.build_with_options(build, &ZephyrOptions::default())
+            .join("zephyr.elf")
+    }
+
+    /// Return the cache directory containing all requested outputs.
+    pub fn build_with_options(
+        &self,
+        build: &ZephyrBuild<'_>,
+        options: &ZephyrOptions<'_>,
+    ) -> PathBuf {
+        let key = self.cache_key(build, options);
+        let default_slug = format!("{}-{}", build.board, build.app);
+        let slug: String = options
+            .slug
+            .unwrap_or(&default_slug)
             .chars()
             .map(|c| if c.is_ascii_alphanumeric() { c } else { '_' })
             .collect();
@@ -203,14 +235,21 @@ impl ZephyrEnv {
             root: &self.target_root,
             prefix: "zephyr build",
         };
-        cache
-            .get_or_build(&slug, &key, &["zephyr.elf"], |staging| {
-                self.build_in(build, staging)
-            })
-            .join("zephyr.elf")
+        let outputs = if options.outputs.is_empty() {
+            &[("zephyr/zephyr.elf", "zephyr.elf")][..]
+        } else {
+            options.outputs
+        };
+        let files: Vec<_> = outputs.iter().map(|&(_, name)| name).collect();
+        cache.get_or_build(&slug, &key, &files, |staging| {
+            self.build_in(build, options, staging);
+            for &(source, name) in outputs {
+                std::fs::copy(staging.join("build").join(source), staging.join(name)).unwrap();
+            }
+        })
     }
 
-    fn build_in(&self, build: &ZephyrBuild<'_>, staging: &Path) {
+    fn build_in(&self, build: &ZephyrBuild<'_>, options: &ZephyrOptions<'_>, staging: &Path) {
         let build_dir = staging.join("build");
         let log = staging.join("build.log");
         let modules = self
@@ -252,15 +291,15 @@ impl ZephyrEnv {
             ))
             .args(build.cmake_args);
         let mut compile = Command::new("ninja");
-        compile.env("PATH", &path).arg("-C").arg(&build_dir);
+        compile
+            .env("PATH", &path)
+            .arg("-C")
+            .arg(&build_dir)
+            .args(options.targets);
         for cmd in [&mut configure, &mut compile] {
+            cmd.envs(options.env.iter().copied());
             run_logged("zephyr build", cmd, &log);
         }
-        std::fs::copy(
-            build_dir.join("zephyr/zephyr.elf"),
-            staging.join("zephyr.elf"),
-        )
-        .unwrap();
     }
 }
 
@@ -300,7 +339,59 @@ pub fn check_module_pins(env: &ZephyrEnv) -> Result<(), String> {
 
 #[cfg(test)]
 mod tests {
-    use super::west_revisions;
+    use super::*;
+
+    #[test]
+    fn cache_key_includes_application_options() {
+        let root = tempfile::tempdir().unwrap();
+        std::fs::write(
+            root.path().join("VERSION"),
+            "VERSION_MAJOR=1\nVERSION_MINOR=2\nPATCHLEVEL=3\nEXTRAVERSION=\n",
+        )
+        .unwrap();
+        let env = ZephyrEnv {
+            zephyr_base: root.path().into(),
+            workspace: PathBuf::new(),
+            modules: vec![],
+            sdk: PathBuf::new(),
+            python: PathBuf::new(),
+            target_root: PathBuf::new(),
+            identity: String::new(),
+        };
+        let build = ZephyrBuild {
+            board: "board",
+            app: "samples/demo",
+            cmake_args: &[],
+            extra_inputs: &[],
+        };
+        let defaults = ZephyrOptions::default();
+        let key = env.cache_key(&build, &defaults);
+        assert_eq!(key, "88688baa16f2d883a46250ed");
+        for options in [
+            ZephyrOptions {
+                slug: Some("demo"),
+                ..defaults
+            },
+            ZephyrOptions {
+                identity: "revision",
+                ..defaults
+            },
+            ZephyrOptions {
+                env: &[("VAR", "value")],
+                ..defaults
+            },
+            ZephyrOptions {
+                targets: &["demo"],
+                ..defaults
+            },
+            ZephyrOptions {
+                outputs: &[("Top/demo.json", "dictionary.json")],
+                ..defaults
+            },
+        ] {
+            assert_ne!(key, env.cache_key(&build, &options));
+        }
+    }
 
     #[test]
     fn west_revisions_reads_project_pins() {
