@@ -15,7 +15,7 @@ publish = false
 crate-type = ["cdylib", "rlib"]
 
 [features]
-scenario = ["dep:essiun-scenario", "dep:essiun-wave", "dep:serde_json"]
+scenario = ["dep:essiun-scenario", "dep:serde_json"]
 
 [dependencies]
 essiun-core = { path = "../../core", version = "0.1.0" }
@@ -41,7 +41,7 @@ object = { version = "0.38", default-features = false, features = ["read", "elf"
 wasm-bindgen = "0.2"
 console_error_panic_hook = "0.1"
 essiun-scenario = { path = "../../scenario", features = ["ts"], optional = true }
-essiun-wave = { path = "../../wave", optional = true }
+essiun-wave = { path = "../../wave" }
 serde_json = { version = "1", optional = true }
 
 [dev-dependencies]

@@ -26,6 +26,7 @@ use essiun_nucleo_l476rg::NucleoL476rgSystem;
 use essiun_rp_common::errata::{ChipVariant, ErrataConfig};
 use essiun_rp_pico::PicoSystem;
 use essiun_rp_pico2::Pico2System;
+use essiun_wave::session::FrameTap;
 use essiun_xiao_rp2040::XiaoRp2040System;
 use essiun_xiao_rp2350::XiaoRp2350System;
 
@@ -250,6 +251,7 @@ pub(crate) struct WebSystem {
     /// `load_elf` rebuilds the same board kind via [`WebSystem::create`].
     rtt_capable: bool,
     board: Box<dyn WebBoard>,
+    pub(crate) tap: Option<FrameTap>,
     config: SessionConfig,
 }
 
@@ -262,6 +264,7 @@ impl WebSystem {
             name: board.to_owned(),
             rtt_capable,
             board: created,
+            tap: None,
             config,
         })
     }
@@ -334,6 +337,7 @@ impl WebSystem {
             target = Self::create(&self.name, &self.config)?;
         }
         Self::attach_devices(target.as_mut(), &self.config.devices)?;
+        self.tap = FrameTap::new(target.as_mut());
         self.board = target;
         result
     }
@@ -387,6 +391,7 @@ impl WebSystem {
             .into_iter()
             .map(|device| device.spec)
             .collect();
+        self.tap = FrameTap::new(target.as_mut());
         self.board = target;
         Ok(())
     }
@@ -626,13 +631,18 @@ impl WebSystem {
             push_json_string(&mut json, button);
         }
         json.push_str(&format!(
-            "],\"gpioDriveHi\":{},\"gpioDriveLo\":{},\"reset\":{},\"uartPorts\":{}}}",
+            "],\"ethernet\":{},\"gpioDriveHi\":{},\"gpioDriveLo\":{},\"reset\":{},\"uartPorts\":{}}}",
+            caps.ethernet,
             (caps.gpio_drive_mask >> 32) as u32,
             caps.gpio_drive_mask as u32,
             caps.reset,
             caps.paced_uart_ports
         ));
         json
+    }
+
+    pub fn ethernet(&mut self) -> Option<&mut dyn essiun_core::ethernet::EthernetHost> {
+        self.board.ethernet()
     }
 
     pub fn drive_gpio(&mut self, pin: u8, level: Option<bool>) -> Result<(), String> {
@@ -719,7 +729,11 @@ impl WebSystem {
     }
 
     pub fn step_one(&mut self) -> bool {
-        self.board.step_one()
+        let advanced = self.board.step_one();
+        if let Some(tap) = &mut self.tap {
+            tap.after_step(self.board.as_mut());
+        }
+        advanced
     }
 
     pub fn step_batch(&mut self, n: u32) -> u32 {
@@ -735,7 +749,11 @@ impl WebSystem {
 
     pub fn run_slice(&mut self, max_ticks: u64) {
         let limit = essiun_core::time::Tick(self.current_tick() + max_ticks);
-        self.board.run_until(limit);
+        if let Some(tap) = &mut self.tap {
+            tap.run(self.board.as_mut(), limit);
+        } else {
+            self.board.run_until(limit);
+        }
     }
 
     pub fn is_halted(&self) -> bool {
@@ -1609,6 +1627,7 @@ mod tests {
             let positions: Vec<_> = [
                 "adcChannels",
                 "buttons",
+                "ethernet",
                 "gpioDriveHi",
                 "gpioDriveLo",
                 "reset",

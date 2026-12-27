@@ -1,5 +1,7 @@
 mod boot_config;
 mod bridge;
+#[cfg(test)]
+mod ethernet_tests;
 #[cfg(feature = "scenario")]
 mod scenario;
 
@@ -99,7 +101,7 @@ impl EmulatorBridge {
 
     #[cfg(feature = "scenario")]
     pub fn scenario_stop(&mut self) -> String {
-        self.scenario.stop(&self.system)
+        self.scenario.stop(&mut self.system)
     }
 
     #[cfg(feature = "scenario")]
@@ -144,6 +146,7 @@ impl EmulatorBridge {
             .map_err(|e| JsValue::from_str(&e))?;
         #[cfg(feature = "scenario")]
         {
+            self.scenario = Default::default();
             self.firmware = Some(data.to_vec());
         }
 
@@ -273,6 +276,7 @@ impl EmulatorBridge {
         self.rtt_state = None;
         #[cfg(feature = "scenario")]
         {
+            self.scenario = Default::default();
             self.firmware = None;
         }
         Ok(())
@@ -294,6 +298,43 @@ impl EmulatorBridge {
             self.firmware = Some(data.to_vec());
         }
         true
+    }
+
+    pub fn ethernet_cable(&mut self) -> Option<bool> {
+        self.system.ethernet().map(|host| host.cable_plugged())
+    }
+
+    pub fn set_ethernet_cable(&mut self, plugged: bool) -> Result<(), JsValue> {
+        #[cfg(feature = "scenario")]
+        if self.scenario.active() {
+            return Err(input_js_error("scenario is running"));
+        }
+        self.system
+            .ethernet()
+            .ok_or_else(|| input_js_error("Ethernet unsupported"))?
+            .set_cable(plugged);
+        Ok(())
+    }
+
+    /// Little-endian records: ns (u64), source (0 firmware, 1 host), length (u16), data.
+    pub fn drain_ethernet_frames(&mut self) -> Vec<u8> {
+        let mut bytes = Vec::new();
+        #[cfg(feature = "scenario")]
+        let frames = self.scenario.take_frames();
+        #[cfg(not(feature = "scenario"))]
+        let frames = Vec::new();
+        for frame in frames
+            .into_iter()
+            .chain(self.system.tap.iter_mut().flat_map(|tap| tap.take()))
+        {
+            bytes.extend(frame.ns.to_le_bytes());
+            bytes.push(u8::from(
+                frame.source == essiun_wave::session::FrameSource::Host,
+            ));
+            bytes.extend((frame.data.len() as u16).to_le_bytes());
+            bytes.extend(frame.data);
+        }
+        bytes
     }
 
     pub fn input_capabilities_json(&self) -> String {

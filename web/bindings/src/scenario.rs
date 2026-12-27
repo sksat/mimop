@@ -3,7 +3,7 @@ use crate::bridge::WebSystem;
 use essiun_scenario::dts::{self, BoardTypeInfo};
 use essiun_scenario::runner::{Progress, RunConfig};
 use essiun_scenario::{time, ts};
-use essiun_wave::session::{Session, SessionOptions, UART_PORTS};
+use essiun_wave::session::{CableFrame, Session, SessionOptions, UART_PORTS};
 use serde_json::{Value, json};
 
 pub(crate) const FILE_NAME: &str = "scenario.ts";
@@ -20,6 +20,7 @@ pub extern "C" fn __rquickjs_host_now_us() -> f64 {
 
 pub(crate) struct ScenarioState {
     run: Option<ts::TsRun<'static>>,
+    frames: Vec<CableFrame>,
     cursor: [usize; UART_PORTS],
     pending: [Vec<u8>; UART_PORTS],
 }
@@ -28,6 +29,7 @@ impl Default for ScenarioState {
     fn default() -> Self {
         Self {
             run: None,
+            frames: vec![],
             cursor: [0; UART_PORTS],
             pending: std::array::from_fn(|_| Vec::new()),
         }
@@ -86,18 +88,31 @@ impl ScenarioState {
         // The board was just reset; bytes a previous run left undrained
         // belong to the old firmware instance.
         self.pending = std::array::from_fn(|_| Vec::new());
-        self.run = Some(ts::TsRun::start(
+        self.frames.clear();
+        system.tap = None;
+        let mut run = ts::TsRun::start(
             system.scenario_board(),
             Session::new(SessionOptions { step_mode: true }),
             RunConfig { seed, limit_ticks },
             compiled,
             |_, _| Ok(()),
-        ));
+        );
+        run.keep_cable_frames();
+        self.run = Some(run);
         self.resume(system, 0)
     }
 
-    fn collect_tail(&mut self) {
-        if let Some(run) = &self.run {
+    pub(crate) fn take_frames(&mut self) -> Vec<CableFrame> {
+        match &mut self.run {
+            Some(run) => run.take_cable_frames(),
+            None => std::mem::take(&mut self.frames),
+        }
+    }
+
+    fn collect_tail(&mut self, system: &mut WebSystem) {
+        if let Some(run) = &mut self.run {
+            self.frames = run.take_cable_frames();
+            system.tap = run.session().frame_tap();
             for port in 0..UART_PORTS {
                 let bytes = run.session().uart_tx(port as u8);
                 self.pending[port].extend_from_slice(&bytes[self.cursor[port]..]);
@@ -116,7 +131,7 @@ impl ScenarioState {
                 json!({"status": "running", "tick": system.current_tick()}).to_string()
             }
             Progress::Done(outcome) => {
-                self.collect_tail();
+                self.collect_tail(system);
                 if let Some(run) = self.run.take()
                     && let Ok(report) = run.finish(system.scenario_board())
                 {
@@ -136,11 +151,11 @@ impl ScenarioState {
         }
     }
 
-    pub(crate) fn stop(&mut self, system: &WebSystem) -> String {
+    pub(crate) fn stop(&mut self, system: &mut WebSystem) -> String {
         if self.run.is_none() {
             return json!({"status": "idle"}).to_string();
         }
-        self.collect_tail();
+        self.collect_tail(system);
         self.run = None;
         json!({"status": "stopped", "tick": system.current_tick()}).to_string()
     }
@@ -331,7 +346,7 @@ mod tests {
         let source = "export default async function(s) { await s.sleep('1s'); }";
         state.start(&mut system, compile_script(source).unwrap(), 0, None);
         state.resume(&mut system, 50_000);
-        state.stop(&system);
+        state.stop(&mut system);
         system.load_elf(&elf).unwrap();
         state.start(&mut system, compile_script(source).unwrap(), 0, None);
         assert_eq!(state.drain_uart(&mut system, 0), "");
@@ -352,14 +367,14 @@ mod tests {
         assert!(state.active());
         state.resume(&mut system, 50_000);
         let first = state.drain_uart(&mut system, 0);
-        let stopped: Value = serde_json::from_str(&state.stop(&system)).unwrap();
+        let stopped: Value = serde_json::from_str(&state.stop(&mut system)).unwrap();
         assert_eq!(stopped["status"], "stopped");
         let tail = state.drain_uart(&mut system, 0);
         assert!(first.len() + tail.len() > 0);
         assert!(!state.active());
         assert!(system.step_one());
         assert_eq!(
-            serde_json::from_str::<Value>(&state.stop(&system)).unwrap()["status"],
+            serde_json::from_str::<Value>(&state.stop(&mut system)).unwrap()["status"],
             "idle"
         );
     }
