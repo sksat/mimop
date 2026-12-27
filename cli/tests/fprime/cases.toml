@@ -4,6 +4,9 @@ nucleo-h743zi2 = "nucleo_h743zi"
 pico = "rpi_pico"
 
 [[case]]
+name = "image"
+
+[[case]]
 name = "boot"
 seconds = 3
 

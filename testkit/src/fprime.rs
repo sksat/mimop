@@ -163,6 +163,10 @@ for name in sys.argv[1:]:
         })
     }
 
+    pub fn source_roots(&self) -> [&Path; 2] {
+        [&self.root, &self.zephyr.workspace]
+    }
+
     pub fn build(&self, board: &str, deployment_dir: &Path) -> Artifacts {
         let app = deployment_dir.canonicalize().unwrap();
         let framework = self.root.join("fprime");

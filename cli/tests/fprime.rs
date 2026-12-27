@@ -7,7 +7,7 @@ use essiun_wave::{
     session::{Session, SessionOptions},
 };
 use libtest_mimic::{Arguments, Failed, Trial};
-use object::{Object, ObjectSymbol};
+use object::{Object, ObjectSegment, ObjectSymbol};
 use std::{
     path::Path,
     sync::{Arc, OnceLock},
@@ -142,6 +142,33 @@ impl Run<'_> {
     }
 }
 
+fn image(env: &FprimeEnv, files: &Artifacts) -> Result<(), Failed> {
+    let bytes = std::fs::read(&files.elf)?;
+    let file = object::File::parse(&*bytes)?;
+    let [root, workspace] = env.source_roots();
+    let workspace = workspace.canonicalize()?;
+    let target = files.elf.ancestors().nth(3).unwrap().canonicalize()?;
+    let paths = [root, &target, &workspace].map(|p| p.as_os_str().as_encoded_bytes());
+    let mut leaks = vec![];
+    'segments: for segment in file.segments() {
+        for string in segment.data()?.split(|b| *b == 0) {
+            if paths
+                .iter()
+                .any(|p| string.windows(p.len()).any(|w| w == *p))
+            {
+                leaks.push(String::from_utf8_lossy(string));
+                if leaks.len() == 4 {
+                    break 'segments;
+                }
+            }
+        }
+    }
+    if !leaks.is_empty() {
+        return Err(format!("build paths in image: {leaks:?}").into());
+    }
+    Ok(())
+}
+
 fn main() {
     let args = Arguments::from_args();
     let manifest: Manifest = toml::from_str(include_str!("fprime/cases.toml")).unwrap();
@@ -182,6 +209,9 @@ fn main() {
                     let env = env.map_err(Failed::from)?;
                     let files = artifacts
                         .get_or_init(|| env.build(&board, Path::new("tests/fprime/deployment")));
+                    if cases[i].name == "image" {
+                        return image(&env, files);
+                    }
                     let dictionary =
                         Dictionary::parse(&std::fs::read_to_string(&files.dictionary)?)?;
                     let elf = std::fs::read(&files.elf)?;
