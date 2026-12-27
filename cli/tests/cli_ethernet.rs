@@ -423,3 +423,207 @@ mod interrupt {
         interrupted("check", &["--assert", "!halted"]);
     }
 }
+
+#[cfg(feature = "scenario")]
+mod scenario {
+    use super::*;
+
+    fn ping() -> Option<ScratchDir> {
+        let elf = firmware::build_h743_eth_ping()?;
+        let dir = ScratchDir::new("eth-ping");
+        fs::write(dir.join("ping"), elf).unwrap();
+        Some(dir)
+    }
+
+    fn report(dir: &ScratchDir) -> serde_json::Value {
+        serde_json::from_slice(&fs::read(dir.join("report.json")).unwrap()).unwrap()
+    }
+
+    #[test]
+    fn udp_h743() {
+        udp_example(BOARD);
+    }
+
+    #[test]
+    #[cfg_attr(
+        debug_assertions,
+        ignore = "slow without optimization; ci.yml runs it with --release"
+    )]
+    fn udp_h753() {
+        udp_example("nucleo-h753zi");
+    }
+
+    fn udp_example(board: &str) {
+        let Some(dir) = ping() else { return };
+        fs::write(
+            dir.join("peer.ts"),
+            include_str!("../../examples/scenarios/nucleo_eth_udp.ts"),
+        )
+        .unwrap();
+        let run = format!("run ping --board {board} --pcap out");
+        cli(
+            &dir,
+            &format!(
+                "{run} --scenario peer.ts --record-input log.toml --scenario-report report.json"
+            ),
+            0,
+        );
+        let bytes = fs::read(dir.join("out")).unwrap();
+        let frames = pcap::parse(&bytes).unwrap();
+        assert_eq!(frames.len(), 10);
+        assert_eq!(&frames[0].data[20..22], &[0, 1]);
+        assert_eq!(frames[1].data, arp_reply());
+        for n in 1..=3 {
+            check_ping(&frames[2 * n].data, n as u8);
+            assert_eq!(
+                &frames[2 * n + 1].data[42..],
+                format!("pong {n}").as_bytes()
+            );
+        }
+        assert_eq!(frames[8].data, EMBASSY.echo_request(b"echo"));
+        EMBASSY.check_echo(&frames[9].data, b"echo");
+        let end = report(&dir)["end_tick"].as_u64().unwrap();
+        cli(&dir, &format!("{run} --input log.toml --timeout {end}"), 0);
+        assert_eq!(bytes, fs::read(dir.join("out")).unwrap());
+    }
+
+    const RUN: &str =
+        "run ping --board nucleo-h743zi2 --scenario test.ts --scenario-report report.json";
+
+    #[test]
+    #[cfg_attr(
+        debug_assertions,
+        ignore = "slow without optimization; ci.yml runs it with --release"
+    )]
+    fn unplug() {
+        let Some(dir) = ping() else { return };
+        fs::write(
+            dir.join("test.ts"),
+            r#"export default async function(s) {
+    await s.wait(s.ethernet.frame(), {within:"120ms"});
+    s.ethernet.unplug();
+    await s.wait(s.uart(0).line("link down"), {within:"3ms"});
+    s.ethernet.send(new Uint8Array(60));
+}"#,
+        )
+        .unwrap();
+        let err = cli(&dir, &format!("{RUN} --ethernet"), 1);
+        assert!(
+            err.contains("InputRejected") && err.contains("test.ts:5:"),
+            "{err}"
+        );
+    }
+
+    #[test]
+    #[cfg_attr(
+        debug_assertions,
+        ignore = "slow without optimization; ci.yml runs it with --release"
+    )]
+    fn frame_timeout() {
+        let Some(dir) = ping() else { return };
+        fs::write(
+            dir.join("test.ts"),
+            r#"export default async function(s) {
+    s.ethernet.plug();
+    await s.wait(s.ethernet.frame({udp:{}}), {within:"103ms"});
+}"#,
+        )
+        .unwrap();
+        let err = cli(&dir, RUN, 1);
+        assert!(err.contains("Timeout"), "{err}");
+        assert_eq!(
+            report(&dir)["failure"]["recent_frames"]
+                .as_array()
+                .unwrap()
+                .len(),
+            1
+        );
+    }
+
+    #[test]
+    fn early_frame() {
+        let Some(dir) = ping() else { return };
+        fs::write(
+            dir.join("test.ts"),
+            r#"export default async function(s) {
+    s.ethernet.plug();
+    s.ethernet.send(new Uint8Array(60));
+    await s.sleep("10us");
+}"#,
+        )
+        .unwrap();
+        let err = cli(&dir, RUN, 0);
+        let warning = "1 Ethernet frame(s) sent by the host did not reach the firmware";
+        assert_eq!(err.matches(warning).count(), 1, "{err}");
+        assert_eq!(
+            report(&dir)["warnings"]
+                .to_string()
+                .matches(warning)
+                .count(),
+            1
+        );
+    }
+
+    #[test]
+    fn unsupported() {
+        let Some(elf) = firmware::build_asm(env!("CARGO_MANIFEST_DIR"), "timer_irq") else {
+            return;
+        };
+        let dir = ScratchDir::new("eth-pico");
+        fs::write(dir.join("pico"), elf).unwrap();
+        fs::write(
+            dir.join("test.ts"),
+            "export default async function(s) { s.ethernet.plug(); }",
+        )
+        .unwrap();
+        let err = cli(&dir, "run pico --board pico --scenario test.ts", 1);
+        assert!(err.contains("unsupported Ethernet"), "{err}");
+    }
+
+    #[test]
+    #[cfg_attr(
+        debug_assertions,
+        ignore = "slow without optimization; ci.yml runs it with --release"
+    )]
+    fn embassy_udp() {
+        let Some(dir) = embassy("eth-restored") else {
+            return;
+        };
+        cli(
+            &dir,
+            &format!("run echo --board {BOARD} --ethernet --timeout 800000000 --save-state state"),
+            0,
+        );
+        fs::write(dir.join("test.ts"), r#"export default async function(s) {
+    const host = {mac:"02:00:00:00:00:02", ip:"192.168.1.1", port:4660};
+    const board = {mac:"02:00:00:00:00:01", ip:"192.168.1.2", port:7};
+    s.ethernet.send(s.net.arp({op:"request", sender:host, target:{ip:board.ip}}));
+    const arp = await s.wait(s.ethernet.frame({type:0x806}), {within:"3ms"});
+    const reply = s.net.parse(arp.data).arp;
+    if (reply?.op !== 2 || reply.sender.ip !== board.ip || reply.target.mac !== host.mac) throw Error("expected ARP reply");
+    s.ethernet.send(s.net.udp({src:host, dst:board, payload:"echo"}));
+    const echo = await s.wait(s.ethernet.frame({udp:{srcPort:7,dstPort:host.port}}), {within:"3ms"});
+    if (s.net.text(s.net.parse(echo.data).udp.payload) !== "echo") throw Error("bad echo");
+}"#).unwrap();
+        let err = cli(&dir, "run --load-state state --scenario test.ts", 2);
+        assert!(err.contains("cannot be combined with --scenario"), "{err}");
+        // The CLI excludes session inputs on restore. Start a fresh runner on the saved board.
+        use essiun_core::state::SaveState;
+        use essiun_nucleo_h743zi2::NucleoH743zi2System;
+        let mut board = NucleoH743zi2System::new();
+        board
+            .restore_state(&fs::read(dir.join("state")).unwrap())
+            .unwrap();
+        let result = essiun_scenario::ts::run_ts(
+            &mut board,
+            essiun_scenario::runner::RunConfig {
+                seed: 0,
+                limit_ticks: Some(810_000_000),
+            },
+            &fs::read_to_string(dir.join("test.ts")).unwrap(),
+            "test.ts",
+        )
+        .unwrap();
+        assert!(result.passed, "{result}");
+    }
+}
