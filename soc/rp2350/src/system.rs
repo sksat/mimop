@@ -189,6 +189,7 @@ fn debug_assert_quiet<'a, 'm, Ctx, L, P>(
 
 /// Shorter spans cannot amortize validation and the reserved deadline tail.
 const MIN_CHAIN_BUDGET: u64 = 4;
+/// Instructions that pay for one block validation (DESIGN.md §12.1).
 /// Count the whole chain, even when an empty successor ends it. Several
 /// short calls can pay for a retry together, unlike a polling prefix.
 const MIN_CHAIN_RETIRED: u64 = 8;
@@ -262,6 +263,7 @@ impl ChainProbe {
         if state.it_state != 0 || cpu_bus.inner().effects.gpio_dirty {
             return (0, Ok(self.stride));
         }
+        let validated = cache.fresh_validations();
         // Reserve the deadline tick for PIO/DMA or window end.
         let run = 'chain: {
             let ticks = if DMA && let Some((writes, before_slot)) = lag {
@@ -331,7 +333,7 @@ impl ChainProbe {
                 cpu_bus.inner().tick.0.saturating_add(retired),
                 *block_ticks,
             )
-        } else if retired >= MIN_CHAIN_RETIRED {
+        } else if retired >= MIN_CHAIN_RETIRED * (1 + cache.fresh_validations() - validated) {
             self.slot_retries = SLOT_RETRIES;
             self.hops = 0;
             self.stride = CHAIN_CHUNK;
@@ -8803,6 +8805,30 @@ mod tests {
     }
 
     #[test]
+    fn chain_must_pay_for_each_validated_block() {
+        // Calls to an empty function make two blocks for two instructions.
+        // The SIO load ends each chain.
+        const CALLS: usize = 8;
+        for (body, pays) in [(0, false), (24, true)] {
+            let mut code = Vec::new();
+            for i in 0..CALLS {
+                code.extend(forward_bl(2 * (CALLS - i - 1) + 2));
+            }
+            code.extend([0x6808, 0x4710]);
+            code.extend(vec![0x3001; body]);
+            code.push(0x4770);
+            let mut sys = limited_cache_system(CACHE_SLOTS, &code, false);
+            let cpu = f3_state_mut(&mut sys, 0);
+            cpu.r[1] = 0xd000_0000;
+            cpu.r[2] = BUILD_PC | 1;
+            let calls = (CALLS * (body + 2)) as u64;
+            sys.run_single_quiet::<false, false, true, false, false>(0, Tick(calls + 6));
+            assert_eq!(sys.block_ticks(), calls);
+            assert_eq!(sys.chain_probes[0].slot_retries != 0, pays);
+        }
+    }
+
+    #[test]
     fn deferred_refusal_after_exit() {
         let mut sys = limited_cache_system(0, &[0x3401, 0x4718, 0xe7fe], false);
         f3_state_mut(&mut sys, 0).r[3] = 0xf000_0001;
@@ -9064,22 +9090,21 @@ mod tests {
     fn block_probe_counts_the_chain_before_an_empty_successor() {
         let mut sys = Rp2350System::new();
         let pc = 0x2000_0000;
-        // A BL and a short leaf together justify retrying past YIELD.
-        let code = [
-            0xf000u16, 0xf802, 0xbf10, 0xe7fe, 0x3401, 0x3401, 0x3401, 0x3401, 0x3401, 0x3401,
-            0x4770,
-        ];
-        sys.bus
-            .sram_mut()
-            .load(pc, &code.map(u16::to_le_bytes).concat());
+        // A BL and its leaf together pay for all four validations, YIELD
+        // included, and justify retrying right after it.
+        let mut code = vec![0xf000u16, 0xf802, 0xbf10, 0xe7fe];
+        code.extend([0x3401; 30]);
+        code.push(0x4770);
+        let bytes: Vec<_> = code.into_iter().flat_map(u16::to_le_bytes).collect();
+        sys.bus.sram_mut().load(pc, &bytes);
         let CpuCore::Arm(state) = &mut sys.core0 else {
             unreachable!()
         };
         state.set_pc(pc);
         sys.gpio_dirty = false;
         sys.chain_probes[0].stride = CHAIN_MAX_CHUNK;
-        assert!(sys.run_single_quiet::<false, false, true, false, false>(0, Tick(32)));
-        assert_eq!(sys.block_ticks(), 30);
+        assert!(sys.run_single_quiet::<false, false, true, false, false>(0, Tick(56)));
+        assert_eq!(sys.block_ticks(), 54);
         assert_eq!(sys.chain_probes[0].stride, CHAIN_CHUNK);
     }
 
