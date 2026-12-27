@@ -100,7 +100,8 @@ cargo test --release -p essiun-rp2350 --test decoder_match_full -- --ignored
 
 If you change instruction decoding, please run it. If you touch the step
 loop, also check that the release-mode `perf_regression` tests of
-`essiun-rp2040` and `essiun-rp2350` stay above their floors.
+`essiun-rp2040` and `essiun-rp2350` stay above their floors. CI enforces
+their ratios in release, but not the absolute steps/s floors.
 
 ## Commits and pull requests
 

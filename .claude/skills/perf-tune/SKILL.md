@@ -188,15 +188,15 @@ description: |
 
 | テスト | ファームウェア | 基準比率 | 絶対下限(release) | 検出対象 |
 |---|---|---|---|---|
-| `throughput_blink_simple_500k` | blink_simple | ≥50% | 30M sps | 全体スループット |
-| `throughput_blink_simple_2m` | blink_simple | ≥50% | 30M sps | 持続スループット |
-| `perf_idle_peripherals` | blink_simple | ≥50% | 30M sps | gpio_dirty, PIO/DMA/Timer idle skip, IRQ settle skip |
-| `perf_timer_irq_active` | timer_irq | ≥40% | 25M sps | Timer next_due, settle_timer_irqs, NVIC |
-| `perf_pio_active` | pio_blink | ≥8% | 7M sps | PIO active_sm_count, step, gpio resolve |
+| `throughput_blink_simple_500k` | blink_simple | ≥45% | 30M sps | 全体スループット |
+| `throughput_blink_simple_2m` | blink_simple | ≥45% | 30M sps | 持続スループット |
+| `perf_idle_peripherals` | blink_simple | ≥45% | 30M sps | gpio_dirty, PIO/DMA/Timer idle skip, IRQ settle skip |
+| `perf_timer_irq_active` | timer_irq | ≥32% | 25M sps | Timer next_due, settle_timer_irqs, NVIC |
+| `perf_pio_active` | pio_blink | ≥40% | 15M sps | PIO active_sm_count, step, gpio resolve |
 | `perf_dma_active` | dma_memcpy | ≥40% | 25M sps | DMA active_count, step_dma, bus access |
 | `perf_dualcore_idle` | dualcore_idle | ≥30% | 15M sps | dual-core overhead, has_prior_sram_owner skip |
-| `perf_dualcore_contention` | dualcore_contention | ≥0.3% | 300k sps | CPU1 snapshot+rollback |
-| `perf_decode_cache_thrash` | decode_thrash | ≥35% | 15M sps | decode cache miss penalty |
+| `perf_dualcore_contention` | dualcore_contention | ≥30% | 10M sps | CPU1 snapshot+rollback |
+| `perf_decode_cache_thrash` | decode_thrash | ≥25% | 15M sps | decode cache miss penalty |
 
 ## WASM パフォーマンス計測
 
