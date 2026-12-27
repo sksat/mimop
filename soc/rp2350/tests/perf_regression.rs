@@ -1,20 +1,11 @@
-//! RP2350 performance regression tests (R-2 vertical-slice baseline).
+//! RP2350 wall-clock gates are enforced in release builds only.
+//! MPU and decode measurements use `step_one` to exclude delay-loop
+//! fast-forwarding and the fused block cache. Batch tests compare
+//! `run_until` with `step_one` on the same workload.
 //!
-//! Mirrors the rp2040 suite's two-layer thresholds:
-//! 1. **Ratio-based**: relative to a `B .` infinite-loop baseline, scaling
-//!    with machine speed.
-//! 2. **Absolute floor**: a minimum steps/sec sanity check.
-//!
-//! Baseline recorded when the R-2 slice landed (2026-06): blink_sio ran at
-//! ~46.6M steps/s — on par with the heavily-optimized rp2040 *because the
-//! slice has no NVIC/TIMER/DMA/PIO stepping and no decode cache yet*. As
-//! later R-steps add peripherals, this gate is what tells us when the
-//! rp2040-style fast paths (idle skip, decode cache) need porting.
-//!
-//! Tests in this binary are serialized via a Mutex (overlapping
-//! measurements squeeze each other); other binaries may still run in
-//! parallel under `cargo test --workspace`, so thresholds stay
-//! conservative.
+//! `perf/icount` covers both `blink_sio` drivers at 0.5% tolerance.
+//! A peripheral missing an idle fast path raises host instructions per
+//! tick in `blink_sio/step_one`, so no standalone blink timing gate is needed.
 
 use essiun_core::time::Tick;
 use essiun_rp_common::pio::block::PioBlock;
@@ -76,16 +67,20 @@ fn create_nop_loop_system() -> Rp2350System {
     sys
 }
 
-fn measure_sps(mut make: impl FnMut() -> Rp2350System, steps: u64) -> f64 {
+fn measure_step_one_sps(mut make: impl FnMut() -> Rp2350System, steps: u64) -> f64 {
     // Warmup to stabilize caches.
     let mut warmup = make();
-    warmup.run_until(Tick(steps.max(100_000) / 5));
+    for _ in 0..steps.max(100_000) / 5 {
+        warmup.step_one();
+    }
 
     let mut best = 0.0f64;
     for _ in 0..PERF_REPS {
         let mut sys = make();
         let t0 = Instant::now();
-        sys.run_until(Tick(steps));
+        for _ in 0..steps {
+            sys.step_one();
+        }
         let dt = t0.elapsed();
         assert!(
             !sys.is_halted(),
@@ -105,48 +100,6 @@ fn floor_sps(release_sps: f64) -> f64 {
     } else {
         release_sps
     }
-}
-
-#[test]
-fn throughput_blink_sio_2m() {
-    let _serial = serialize_perf_test();
-    let Some(elf) = BLINK_SIO_ELF.as_ref() else {
-        essiun_testkit::toolchain::require_toolchain_or_skip(
-            "arm-none-eabi toolchain not available",
-        );
-        return;
-    };
-
-    let baseline = measure_sps(create_nop_loop_system, 2_000_000);
-    let actual = measure_sps(
-        || {
-            let mut sys = Rp2350System::new();
-            sys.load_elf(elf).expect("ELF load");
-            sys
-        },
-        2_000_000,
-    );
-
-    let ratio = actual / baseline;
-    println!(
-        "rp2350 blink_sio: {actual:.3e} steps/sec, {:.1}% of baseline ({baseline:.3e}), \
-         floor {:.2e}",
-        ratio * 100.0,
-        floor_sps(25_000_000.0)
-    );
-    // The blink loop is SIO writes + delay spin — should stay close to the
-    // pure-loop baseline while the slice has no peripheral stepping.
-    perf_gate!(
-        ratio >= 0.45,
-        "rp2350 blink_sio at {:.1}% of baseline (>= 45% expected). \
-         Did a peripheral land without an idle fast path?",
-        ratio * 100.0
-    );
-    perf_gate!(
-        actual >= floor_sps(25_000_000.0),
-        "rp2350 blink_sio {actual:.3e} steps/sec below absolute floor. \
-         R-2 baseline was ~4.7e7 (2026-06)."
-    );
 }
 
 /// MPU configurations measured against the MPU-off blink_sio.
@@ -185,28 +138,9 @@ fn blink_sio_with_mpu(elf: &[u8], setup: MpuSetup) -> Rp2350System {
     sys
 }
 
-/// Minimum MPU-on / MPU-off throughput ratio. In unoptimized debug builds
-/// (what CI's `cargo test` runs) the region walk is relatively costlier and
-/// the ratio is noisy (74-77% locally, 67% on a CI runner), so debug only
-/// guards against a gross regression; the meaningful bound is release.
-/// The fused core-0 loop (2026-11) removed fixed per-instruction cost from
-/// both sides, so the region walk is a larger share: host insn/tick via
-/// run_until went off 330 -> 198, no-hit 363 -> 224, 8 regions 407 -> 270
-/// (ratio by instruction count 81% -> 73.5%). Wall-clock for 8 regions
-/// ranged 66-101% across runs on a loaded host, so the release floor is
-/// 60% instead of 70%. The per-instruction cost cuts (2026-11, round 2)
-/// sped up the MPU-off path more than the region walk (pinned wall clock,
-/// range over several runs on one loaded host: off 6.9e7 -> 8.3-9.3e7
-/// steps/sec, 8 regions 4.7e7 -> 4.9-5.8e7; ratio 65-71% -> 60-67%, the
-/// same numbers as DESIGN.md section 12), so the release floor is now 50%,
-/// the same as the debug floor.
-fn mpu_ratio_floor() -> f64 {
-    0.50
-}
-
-/// blink_sio with the MPU enabled: the region walk must stay a modest
-/// overhead over the MPU-off pass-through (measured 2026-11 on a quiet
-/// host: off 2.68e7, no-hit + PRIVDEFENA 2.52e7, 8 regions 2.34e7).
+/// Bound the cost of MPU region checks relative to MPU-off `blink_sio`.
+/// Release throughput in 2026-12 was about 90% with PRIVDEFENA and
+/// 75% with eight regions enabled.
 #[test]
 fn throughput_blink_sio_mpu_enabled_2m() {
     let _serial = serialize_perf_test();
@@ -216,7 +150,7 @@ fn throughput_blink_sio_mpu_enabled_2m() {
         );
         return;
     };
-    let off = measure_sps(
+    let off = measure_step_one_sps(
         || {
             let mut sys = Rp2350System::new();
             sys.load_elf(elf).expect("ELF load");
@@ -224,16 +158,18 @@ fn throughput_blink_sio_mpu_enabled_2m() {
         },
         2_000_000,
     );
-    for setup in [MpuSetup::NoHitPrivdefena, MpuSetup::EightRegionsLastHits] {
-        let on = measure_sps(|| blink_sio_with_mpu(elf, setup), 2_000_000);
+    for (setup, min_ratio, floor) in [
+        (MpuSetup::NoHitPrivdefena, 0.55, 16_000_000.0),
+        (MpuSetup::EightRegionsLastHits, 0.50, 13_000_000.0),
+    ] {
+        let on = measure_step_one_sps(|| blink_sio_with_mpu(elf, setup), 2_000_000);
         let ratio = on / off;
         println!(
             "rp2350 blink_sio MPU {setup:?}: {on:.3e} steps/sec, {:.1}% of MPU off ({off:.3e}), \
              floor {:.2e}",
             ratio * 100.0,
-            floor_sps(18_000_000.0)
+            floor_sps(floor)
         );
-        let min_ratio = mpu_ratio_floor();
         perf_gate!(
             ratio >= min_ratio,
             "rp2350 blink_sio with MPU {setup:?} at {:.1}% of MPU off (>= {:.0}% expected)",
@@ -241,7 +177,7 @@ fn throughput_blink_sio_mpu_enabled_2m() {
             min_ratio * 100.0
         );
         perf_gate!(
-            on >= floor_sps(18_000_000.0),
+            on >= floor_sps(floor),
             "rp2350 blink_sio with MPU {setup:?} {on:.3e} steps/sec below absolute floor"
         );
     }
@@ -262,13 +198,13 @@ fn encode_b_w(from: u32, to: u32) -> [u16; 2] {
     [hw1 as u16, hw2 as u16]
 }
 
-/// Two 1023-instruction blocks in SRAM 8 KiB apart — exactly the decode
+/// Two blocks of 1023 adds in SRAM 8 KiB apart — exactly the decode
 /// cache's span (`decode_cache::ENTRIES` halfwords), so every instruction
 /// of one block shares its slot with the instruction at the same offset of
 /// the other — each ending in a `b.w` to the other block. Block A is
 /// `adds r0, #1`; block B is `adds r1, #1` when `thrash` (each slot
 /// alternates between two encodings: every lookup misses) and `adds r0, #1`
-/// otherwise (same encodings: every lookup after the first pass hits).
+/// otherwise (matching adds hit after warmup). The branches differ in both runs.
 fn create_aliasing_blocks_system(thrash: bool) -> Rp2350System {
     const N: u32 = 1023;
     let a = 0x2000_0000u32;
@@ -291,43 +227,23 @@ fn create_aliasing_blocks_system(thrash: bool) -> Rp2350System {
     sys
 }
 
-/// Minimum all-miss / all-hit steps/sec ratio. Release measured 2026-11
-/// at ~80% wall-clock (~86% by x86 instructions per step: 584 hit, 677
-/// miss); debug builds measured ~90%. The fused core-0 loop (2026-11) cut
-/// the fixed cost shared by both: host insn/tick via run_until hit 345 ->
-/// 215, miss 445 -> 308 (ratio by instruction count 78% -> 70%; wall clock
-/// 54-62% on a loaded host), hence a 50% release floor. The per-instruction
-/// cost cuts (2026-11, round 2) sped up the hit path more than the miss
-/// path (wall clock on one host: hit 6.0e7 -> 8.3-9.3e7 steps/sec, miss
-/// 3.5e7 -> 4.0e7; ratio 59% -> 43-49%), so the release floor is now 35%.
-/// Both floors only catch a gross miss-path regression (e.g. a miss that
-/// clears or reallocates).
-fn decode_thrash_ratio_floor() -> f64 {
-    if cfg!(debug_assertions) { 0.40 } else { 0.35 }
-}
-
-/// Decode cache thrash: identical instruction streams whose cache slots
-/// either always miss (aliasing blocks with different encodings) or always
-/// hit. The ratio bounds the miss penalty (decode + slot refill) relative
-/// to the hit path, independent of machine speed.
+/// Bound decode and refill cost relative to a cache hit. Miss throughput
+/// was about 60% of hit throughput in release (2026-12).
 ///
-/// Limits: both runs use the cache, so this neither compares the miss
-/// path with the uncached executor (manual 2026-11: all-miss +6.3% x86
-/// insn/step vs no cache; a miss path up to ~35% slower than that would
-/// still pass) nor detects the cache being bypassed (the ratio would go
-/// to ~1.0). The latter is covered by the unit test
-/// `system::tests::decode_cache_is_filled_by_the_executor`.
+/// Both streams use the cache, so this ratio cannot measure uncached
+/// execution or detect cache bypass. `decode_cache_is_filled_by_the_executor`
+/// checks that the executor populates the cache.
 #[test]
 fn perf_decode_cache_thrash() {
     let _serial = serialize_perf_test();
-    let hit = measure_sps(|| create_aliasing_blocks_system(false), 2_000_000);
-    let miss = measure_sps(|| create_aliasing_blocks_system(true), 2_000_000);
+    let hit = measure_step_one_sps(|| create_aliasing_blocks_system(false), 2_000_000);
+    let miss = measure_step_one_sps(|| create_aliasing_blocks_system(true), 2_000_000);
     let ratio = miss / hit;
     println!(
         "rp2350 decode_cache_thrash: all-miss {miss:.3e} steps/sec, {:.1}% of all-hit ({hit:.3e})",
         ratio * 100.0
     );
-    let min_ratio = decode_thrash_ratio_floor();
+    let min_ratio = 0.40;
     perf_gate!(
         ratio >= min_ratio,
         "rp2350 decode cache all-miss at {:.1}% of all-hit (>= {:.0}% expected). \
@@ -336,7 +252,7 @@ fn perf_decode_cache_thrash() {
         min_ratio * 100.0
     );
     perf_gate!(
-        miss >= floor_sps(15_000_000.0),
+        miss >= floor_sps(10_000_000.0),
         "rp2350 decode_cache_thrash {miss:.3e} steps/sec below absolute floor"
     );
 }
@@ -369,14 +285,9 @@ fn measure_elf_sps(elf: &[u8], steps: u64, batched: bool) -> f64 {
     best
 }
 
-/// Dual-core batch path: `run_until` on dualcore_idle (both cores on
-/// `b .`, batched in lockstep: core 0 then core 1 every tick, settle
-/// skipped) against `step_one`. Host x86 instruction counts give ~1.30x
-/// (DESIGN.md §12); wall clock measured 1.17-1.22x (release and debug,
-/// 2026-11). The gate sits well below that so host noise does not flake
-/// it, and trips if dual-core windows stop opening (the ratio then drops
-/// to ~1.0); `batch_equivalence.rs` (`dual_core_batch_path_is_taken`)
-/// checks the batched tick count deterministically.
+/// Fast-forwarding both idle cores gave roughly 36,000x over `step_one`
+/// in release (2026-12). If dual-core windows stop opening, gain falls
+/// to about 1x. `dual_core_batch_path_is_taken` checks batched ticks directly.
 #[test]
 fn batch_gain_dualcore_idle() {
     let _serial = serialize_perf_test();
@@ -395,10 +306,6 @@ fn batch_gain_dualcore_idle() {
         "rp2350 batch_gain_dualcore_idle: run_until {batched:.3e} / step_one {per_tick:.3e} \
          = {gain:.2}x, threshold >= {min_gain:.2}x (asserted in release only)"
     );
-    // Debug wall clock is not a usable signal on shared CI runners: it
-    // measured 1.18-1.23x locally but 0.86x once on CI (5d7e245). The
-    // batched path itself is pinned deterministically by
-    // `batch_equivalence.rs::dual_core_batch_path_is_taken`.
     perf_gate!(
         gain >= min_gain,
         "run_until is only {gain:.2}x step_one on dualcore_idle, expected >= {min_gain}x. \
