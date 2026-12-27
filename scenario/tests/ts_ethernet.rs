@@ -29,7 +29,7 @@ const UDP: &[u8] = &[
 #[test]
 fn firmware_frames_and_reply() {
     let mut board = Fake {
-        next_frame: Some(UDP.to_vec()),
+        next_frames: vec![UDP.to_vec()],
         ..Default::default()
     };
     let out = run_ts(&mut board, CONFIG, r#"export default async function(s) {
@@ -213,4 +213,71 @@ fn cable_log_includes_initial_and_final_sends() {
     assert_eq!(frames[1].source, FrameSource::Host);
     assert_eq!(frames[0].data, frames[1].data);
     assert!(run.take_cable_frames().is_empty());
+}
+
+#[test]
+fn two_frames_in_one_boundary() {
+    let mut board = Fake {
+        next_frames: vec![vec![1; 60], vec![2; 60]],
+        ..Default::default()
+    };
+    let out = run_ts(
+        &mut board,
+        CONFIG,
+        r#"export default async function(s) {
+        s.ethernet.plug();
+        const frame = s.ethernet.frame();
+        const count = s.count(frame);
+        const first = await s.wait(frame);
+        if (first.data[0] !== 1) throw Error("wrong frame");
+        count.expect(2);
+        throw Error("inspect history");
+    }"#,
+        "net.ts",
+    )
+    .unwrap();
+    let failure = out.failure.unwrap();
+    assert!(failure.message.contains("inspect history"), "{failure:?}");
+    let [first, second] = failure.recent_frames.as_slice() else {
+        panic!("{failure:?}");
+    };
+    assert_eq!((first.tick, second.tick), (2, 2));
+    assert_eq!(first.head, "01".repeat(60));
+    assert_eq!(second.head, "02".repeat(60));
+}
+
+#[test]
+fn wait_ignores_frame_during_sleep() {
+    let out = run(r#"
+        s.ethernet.plug();
+        await s.sleep(s.us(2));
+        await s.wait(s.ethernet.frame({type:0x0202}), {within:s.us(4)});
+    "#);
+    let failure = out.failure.unwrap();
+    assert_eq!(
+        failure.kind,
+        essiun_scenario::report::FailureKind::WaitTimeout
+    );
+    assert_eq!(failure.recent_frames[0].tick, 2);
+    assert_eq!(failure.recent_frames[0].head, "02".repeat(64));
+}
+
+#[test]
+fn unplug_in_flight() {
+    let sends = r#"
+        const e = s.ethernet;
+        e.plug();
+        await s.wait(e.frame());
+        e.send(new Uint8Array(60));
+        e.send(new Uint8Array(60));
+    "#;
+    let out = run(sends);
+    assert!(out.passed && out.warnings.is_empty(), "{out}");
+    let out = run(&format!("{sends} e.unplug();"));
+    assert!(out.passed, "{out}");
+    assert_eq!(out.warnings.len(), 1);
+    assert!(
+        out.warnings[0]
+            .starts_with("2 Ethernet frame(s) sent by the host did not reach the firmware")
+    );
 }

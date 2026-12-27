@@ -495,6 +495,38 @@ mod scenario {
         debug_assertions,
         ignore = "slow without optimization; ci.yml runs it with --release"
     )]
+    fn unplug_in_flight() {
+        let Some(dir) = ping() else { return };
+        fs::write(
+            dir.join("test.ts"),
+            r#"export default async function(s) {
+    const e = s.ethernet;
+    e.plug();
+    await s.wait(e.frame(), {within:"120ms"});
+    e.send(new Uint8Array(60));
+    e.send(new Uint8Array(60));
+    e.unplug();
+}"#,
+        )
+        .unwrap();
+        cli(&dir, RUN, 0);
+        let outcome = report(&dir);
+        assert_eq!(outcome["passed"], true);
+        let warnings = outcome["warnings"].as_array().unwrap();
+        assert_eq!(warnings.len(), 1);
+        assert!(
+            warnings[0]
+                .as_str()
+                .unwrap()
+                .starts_with("2 Ethernet frame(s) sent by the host did not reach the firmware")
+        );
+    }
+
+    #[test]
+    #[cfg_attr(
+        debug_assertions,
+        ignore = "slow without optimization; ci.yml runs it with --release"
+    )]
     fn unplug() {
         let Some(dir) = ping() else { return };
         fs::write(

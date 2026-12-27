@@ -8,7 +8,8 @@ use essiun_core::time::Tick;
 #[derive(Default)]
 pub struct Fake {
     pub plugged: bool,
-    pub next_frame: Option<Vec<u8>>,
+    pub next_frames: Vec<Vec<u8>>,
+    pub pending: usize,
     pub frames: Vec<EthernetFrame>,
     pub sent: Vec<u64>,
     pub lost: Option<LostFrames>,
@@ -21,22 +22,36 @@ pub struct Fake {
     pub uart_mode: u8,
     pub uart_attempts: usize,
 }
+impl Fake {
+    fn lose_pending(&mut self) {
+        if self.pending != 0 {
+            self.lost
+                .get_or_insert(LostFrames {
+                    first: Tick(self.tick),
+                    count: 0,
+                })
+                .count += std::mem::take(&mut self.pending);
+        }
+    }
+}
+
 impl EthernetHost for Fake {
     fn cable_plugged(&self) -> bool {
         self.plugged
     }
     fn set_cable(&mut self, plugged: bool) {
+        if !plugged {
+            self.lose_pending();
+        }
         self.plugged = plugged
     }
     fn push_frame(&mut self, _: Vec<u8>) -> Result<(), PushError> {
         if !self.plugged {
             return Err(PushError::Unplugged);
         }
+        self.pending += 1;
         if self.tick == 0 {
-            self.lost = Some(LostFrames {
-                first: Tick(0),
-                count: 1,
-            });
+            self.lose_pending();
         }
         self.sent.push(self.tick);
         Ok(())
@@ -103,16 +118,19 @@ impl BoardSystem for Fake {
         if self.is_halted() {
             return false;
         }
+        self.pending = 0;
         self.tick += 2;
         if self.plugged {
-            self.frames.push(EthernetFrame {
-                start: Tick(self.tick - 1),
-                end: Tick(self.tick),
-                data: self
-                    .next_frame
-                    .take()
-                    .unwrap_or_else(|| vec![self.tick as u8; 70]),
-            });
+            if self.next_frames.is_empty() {
+                self.next_frames.push(vec![self.tick as u8; 70]);
+            }
+            for data in self.next_frames.drain(..) {
+                self.frames.push(EthernetFrame {
+                    start: Tick(self.tick - 1),
+                    end: Tick(self.tick),
+                    data,
+                });
+            }
         }
         self.pads = if self.drive.level != 0 {
             (1 << 2) | (1 << 25)
