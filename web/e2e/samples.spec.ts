@@ -149,6 +149,8 @@ for (const board of [
         await expect(a0).toHaveAttribute("aria-label", /driven high/);
         await a0.click();
         await expect(led).toContainText("PC13: OFF");
+      } else if (sample.id === "h743-eth-ping") {
+        await expect(page.getByRole("textbox", { name: "UART0 Output (output)" })).toHaveValue(/ready/);
       } else if (sample.id === "h743-hello") {
         await expect(page.getByRole("textbox", { name: "UART0 Output (output)" })).toHaveValue(/hello\s+0/);
       } else if (sample.id === "h743-uart-exti") {

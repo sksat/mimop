@@ -178,6 +178,14 @@ const catalog = [
     recipe: "h743-asm",
   },
   {
+    id: "h743-eth-ping",
+    boards: ["nucleo-h743zi2", "nucleo-h753zi"],
+    title: "Ethernet: ARP, ping and echo",
+    description: "The board asks for 192.168.1.1 by ARP and a scenario can answer.",
+    source: ["eth_ping.c", "h743.ld"].map(name => h743 + name),
+    recipe: "h743-c",
+  },
+  {
     id: "h743-blink",
     boards: ["nucleo-h743zi2", "nucleo-h753zi"],
     title: "LD1 blink at 400 MHz",
@@ -369,6 +377,9 @@ try {
         "-o",
         elf,
       ]);
+    } else if (recipe === "h743-c") {
+      run("arm-none-eabi-gcc", ["-mcpu=cortex-m7", "-mthumb", "-nostdlib", "-ffreestanding", "-Os",
+        "-Wl,--build-id=none", "-T", src[1], src[0], "-o", elf]);
     } else if (recipe === "rp2040-c") {
       const startup = path.join(temp, `${id}-startup.o`);
       run("arm-none-eabi-as", [

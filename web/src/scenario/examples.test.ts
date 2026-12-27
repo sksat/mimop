@@ -16,6 +16,12 @@ it("derives board and sample from the example source", () => {
 });
 
 describe("board filtering", () => {
+  it("pairs Ethernet with the H7 sample on both boards", async () => {
+    for (const board of ["nucleo-h743zi2", "nucleo-h753zi"] as const) {
+      expect(await examplesForBoard(board)).toContainEqual(expect.objectContaining({ id: "nucleo_eth_udp", sampleId: "h743-eth-ping" }));
+    }
+  });
+
   it("does not reuse Pico examples on Pico 2 or XIAO", async () => {
     expect((await examplesForBoard("pico")).map((example) => example.id)).toContain("s1_ready_press");
     expect(await examplesForBoard("pico2")).toEqual([]);

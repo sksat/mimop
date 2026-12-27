@@ -16,6 +16,7 @@ const files = import.meta.glob("../../../examples/scenarios/*.ts", {
 }) as Record<string, () => Promise<string>>;
 
 const sampleByFixture: Record<string, string> = {
+  "eth_ping.elf": "h743-eth-ping",
   "uno.S": "scenario-uno",
   "irq_demo.s": "nucleo-uart-irq",
 };
@@ -25,7 +26,7 @@ export function parseExample(path: string, source: string): Omit<ScenarioExample
   const typeArgument = source.match(/Scenario<([^>]+)>/)?.[1] ?? "";
   const boards = [...typeArgument.matchAll(/"([a-z0-9-]+)"/g)]
     .map((match) => match[1] as Board);
-  const fixture = source.match(/^\/\/ .*?\b(s[0-9]+\.c|uno\.S|irq_demo\.s):/m)?.[1];
+  const fixture = source.match(/^\/\/ .*?\b(s[0-9]+\.c|uno\.S|irq_demo\.s|eth_ping\.elf)(?::| --board)/m)?.[1];
   if (!id || boards.length === 0 || !boards.every((board) =>
     BOARDS.some((entry) => entry.id === board)) || !fixture) {
     throw new Error(`Invalid scenario example ${path}`);
