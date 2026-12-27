@@ -134,6 +134,32 @@ pub fn build_h743_asm(manifest_dir: &str, name: &str) -> Option<Vec<u8>> {
 
 pub use build_h743_asm as build_h753_asm;
 
+pub fn build_h743_eth_ping() -> Option<Vec<u8>> {
+    if !require_tools(&["arm-none-eabi-gcc"]) {
+        return None;
+    }
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../board/nucleo-h743zi2/tests/firmware");
+    let out = build_scratch_dir();
+    let elf = out.join("eth_ping.elf");
+    run_step(
+        Command::new("arm-none-eabi-gcc")
+            .current_dir(dir)
+            .args([
+                "-mcpu=cortex-m7",
+                "-mthumb",
+                "-nostdlib",
+                "-ffreestanding",
+                "-Os",
+                "-Wl,--build-id=none",
+                "-Th743.ld",
+                "eth_ping.c",
+                "-o",
+            ])
+            .arg(&elf),
+    );
+    Some(read_elf(&elf))
+}
+
 fn build_stm32_asm(
     manifest_dir: &str,
     name: &str,

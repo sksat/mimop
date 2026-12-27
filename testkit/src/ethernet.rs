@@ -196,3 +196,23 @@ pub fn answer_solicitation(frame: &[u8]) -> Vec<u8> {
         [&[136, 0, 0, 0, 0x60, 0, 0, 0][..], &V6, &[2, 1], &HOST].concat(),
     )
 }
+
+pub fn arp_reply() -> Vec<u8> {
+    [
+        &EMBASSY.mac[..],
+        &HOST,
+        &[8, 6, 0, 1, 8, 0, 6, 4, 0, 2],
+        &HOST,
+        &V4,
+        &EMBASSY.mac,
+        &EMBASSY.ip,
+    ]
+    .concat()
+}
+
+pub fn check_ping(frame: &[u8], n: u8) {
+    let udp = EMBASSY.check(frame, &HOST, &V4, 17);
+    assert_eq!(word(udp), 4000);
+    assert_eq!(word(&udp[2..]), 4001);
+    assert_eq!(&udp[8..], format!("ping {n}").as_bytes());
+}
