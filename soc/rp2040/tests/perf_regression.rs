@@ -489,8 +489,7 @@ fn perf_timer_irq_active() {
     );
 }
 
-/// Active PIO: SM enabled, executing instructions every cycle.
-/// Exercises PIO active_sm_count > 0 path, PIO step, gpio_dirty set.
+/// Bound the cost of stepping PIO0 and resolving GPIO25 every tick.
 #[test]
 fn perf_pio_active() {
     let _serial = serialize_perf_test();
@@ -503,9 +502,9 @@ fn perf_pio_active() {
     assert_perf(
         "pio_blink",
         sps,
-        0.08,
-        7_000_000.0,
-        "Check: PIO active_sm_count, step, gpio_dirty resolve.",
+        0.40,
+        15_000_000.0,
+        "Check step_due_pio_at and settle_gpio_with.",
     );
 }
 
@@ -554,9 +553,8 @@ fn perf_dualcore_idle() {
     );
 }
 
-/// Dual-core SRAM contention: both cores write to the same SRAM bank every tick.
-/// Exercises has_prior_sram_owner() = true, CPU1 snapshot creation, and
-/// rollback on contention.
+/// Both cores store to the same SRAM bank once per three-instruction loop.
+/// CPU1 snapshots its state when CPU0 owns a bank and rolls back only on a stall.
 #[test]
 fn perf_dualcore_contention() {
     let _serial = serialize_perf_test();
@@ -569,16 +567,9 @@ fn perf_dualcore_contention() {
     assert_perf(
         "dualcore_contention",
         sps,
-        0.002, // Relaxed from 0.003. The contention path (snapshot+rollback
-        // every tick) is far more load-sensitive than the NOP-loop baseline:
-        // measured ~0.45% of baseline unloaded, but ~0.30% on shared CI runners
-        // (two observed failures at 0.298% / 0.300%, right on the old 0.3%
-        // boundary). 0.2% clears the worst observed value with ~33% headroom
-        // while still catching a real regression (~50% contention slowdown
-        // drops the unloaded ratio below 0.2%); the absolute floor backstops
-        // catastrophic slowdowns.
-        300_000.0,
-        "Check: has_prior_sram_owner=true, CPU1 snapshot+rollback.",
+        0.30,
+        10_000_000.0,
+        "Check step_cpu for CPU1 snapshot cost and repeated SRAM stalls.",
     );
 }
 
