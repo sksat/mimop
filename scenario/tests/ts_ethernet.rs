@@ -175,3 +175,42 @@ fn frame_monitors_reject_violations() {
         );
     }
 }
+
+#[test]
+fn cable_log_includes_initial_and_final_sends() {
+    use essiun_scenario::{
+        runner::Progress,
+        ts::{TsRun, compile},
+    };
+    use essiun_wave::session::{FrameSource, Session};
+    let mut b = Fake::default();
+    let script = compile(
+        r#"export default async function(s){
+        const e = s.ethernet;
+        e.plug();
+        e.send(new Uint8Array(14));
+        const f = await s.wait(e.frame());
+        e.send(f.data);
+    }"#,
+        "net.ts",
+    )
+    .unwrap();
+    let mut run = TsRun::start(
+        &mut b,
+        Session::new(Default::default()),
+        CONFIG,
+        script,
+        |_, _| Ok(()),
+    );
+    run.keep_cable_frames();
+    assert!(matches!(run.resume(&mut b, 0), Progress::Running));
+    assert_eq!(run.take_cable_frames()[0].source, FrameSource::Host);
+    assert!(run.take_cable_frames().is_empty());
+    assert!(matches!(run.resume(&mut b,20),Progress::Done(out) if out.passed));
+    let frames = run.take_cable_frames();
+    assert_eq!(frames.len(), 2);
+    assert_eq!(frames[0].source, FrameSource::Firmware);
+    assert_eq!(frames[1].source, FrameSource::Host);
+    assert_eq!(frames[0].data, frames[1].data);
+    assert!(run.take_cable_frames().is_empty());
+}

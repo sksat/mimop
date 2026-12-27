@@ -7,7 +7,9 @@ use crate::rust_api::{self, Scenario, Task};
 use essiun_core::board::{BoardControl, BoardSystem};
 use essiun_core::board_io::{BoardInput, BoardSignals};
 use essiun_wave::input::{Action, EthernetInput};
-use essiun_wave::session::{SCENARIO_SOURCE, Session, SessionOptions, SessionReport, UART_PORTS};
+use essiun_wave::session::{
+    CableFrame, SCENARIO_SOURCE, Session, SessionOptions, SessionReport, UART_PORTS,
+};
 use std::cell::RefCell;
 use std::collections::BTreeMap;
 use std::future::Future;
@@ -36,6 +38,12 @@ pub enum Progress {
     Done(ScenarioOutcome),
 }
 
+#[derive(Default)]
+struct CableLog {
+    frames: Vec<CableFrame>,
+    copied: usize,
+}
+
 /// Persistent boundary state; the board is supplied separately on every resume.
 pub struct ScenarioRun<'a> {
     session: Session<'a>,
@@ -50,6 +58,7 @@ pub struct ScenarioRun<'a> {
     completed: Vec<Event>,
     input_sites: Vec<Option<crate::report::SourceSite>>,
     frames: FrameHistory,
+    cable: Option<CableLog>,
     recent_gpio: Vec<RecentGpioEdge>,
     shared: Rc<RefCell<rust_api::Shared>>,
     driver: Option<Box<dyn BoundaryDriver>>,
@@ -267,6 +276,7 @@ impl<'a> ScenarioRun<'a> {
             completed: vec![],
             input_sites: vec![],
             frames: FrameHistory::default(),
+            cable: None,
             recent_gpio: vec![],
             shared: shared.clone(),
             driver: None,
@@ -308,6 +318,20 @@ impl<'a> ScenarioRun<'a> {
         run.pending = shared.borrow().engine.has_pending();
         run.driver = Some(Box::new(driver));
         run
+    }
+    pub fn keep_cable_frames(&mut self) {
+        self.cable.get_or_insert_with(CableLog::default);
+    }
+    pub fn take_cable_frames(&mut self) -> Vec<CableFrame> {
+        let Some(log) = &mut self.cable else {
+            return vec![];
+        };
+        // Inputs at the last boundary may never see another observation.
+        // Leave them in the session until the script has seen the boundary.
+        let pending = self.session.observed_frames();
+        log.frames.extend_from_slice(&pending[log.copied..]);
+        log.copied = pending.len();
+        std::mem::take(&mut log.frames)
     }
     pub fn session(&self) -> &Session<'a> {
         &self.session
@@ -386,12 +410,13 @@ impl<'a> ScenarioRun<'a> {
             }
             self.cursors[port] = bytes.len();
         }
-        self.frames.finish_boundary(
-            tick,
-            &mut self.events,
-            &mut self.completed,
-            self.session.take_observed_frames(),
-        );
+        let frames = self.session.take_observed_frames();
+        if let Some(log) = &mut self.cable {
+            log.frames.extend_from_slice(&frames[log.copied..]);
+            log.copied = 0;
+        }
+        self.frames
+            .finish_boundary(tick, &mut self.events, &mut self.completed, frames);
     }
     fn collect_inputs(&mut self, outcome: &mut ScenarioOutcome) -> Option<(String, usize)> {
         let mut first_drop = None;

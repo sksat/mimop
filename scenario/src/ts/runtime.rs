@@ -809,6 +809,12 @@ impl<'a> TsRun<'a> {
     ) -> Progress {
         self.0.resume(board, max_ticks)
     }
+    pub fn keep_cable_frames(&mut self) {
+        self.0.keep_cable_frames();
+    }
+    pub fn take_cable_frames(&mut self) -> Vec<essiun_wave::session::CableFrame> {
+        self.0.take_cable_frames()
+    }
     pub fn session(&self) -> &Session<'a> {
         self.0.session()
     }
