@@ -917,6 +917,43 @@ userspace when a case sets `CONFIG_ARM_MPU=y`.
 
 **pass** means the OS runs under the tested conditions (see Zephyr suite exceptions above and Hubris MMIO below) and **—** means untested.
 
+## F Prime
+
+[F Prime](https://fprime.jpl.nasa.gov/), NASA's flight software framework,
+runs on Zephyr on Pico, Pico 2 and Nucleo-H743ZI2. The deployment in
+`cli/tests/fprime/deployment` sends events and telemetry as F Prime frames on
+UART 0 and takes commands there; the Zephyr console goes to a RAM buffer. The
+test cases (`cli/tests/fprime/cases.toml`) send commands at fixed virtual
+times and compare every event that comes back.
+
+`scripts/fprime.sh` clones nasa/fprime and fprime-zephyr at pinned commits
+into `~/.cache/essiun`. The rest of the setup is Zephyr's, with a larger
+Python environment:
+
+```sh
+eval "$(scripts/zephyr-sdk.sh)"
+eval "$(scripts/fprime.sh)"
+python3 -m venv /tmp/fp && /tmp/fp/bin/pip install -r scripts/fprime-requirements.txt
+git submodule update --init third_party/zephyr third_party/zephyr-modules
+ESSIUN_ZEPHYR_PYTHON=/tmp/fp/bin/python cargo test --release -p essiun --test fprime
+ESSIUN_FPRIME_CASES=boot,commands ESSIUN_ZEPHYR_PYTHON=/tmp/fp/bin/python \
+  cargo test --release -p essiun --test fprime   # a subset
+```
+
+| Board (`--board`) | FLASH | RAM |
+|---|---|---|
+| `pico` | 188752 (9.0%) | 167856 (62.1%) |
+| `pico2` | 185432 (4.4%) | 167856 (31.5%) |
+| `nucleo-h743zi2` | 188640 (9.0%) | 169280 (32.3%) |
+
+Sizes are in bytes, from the linker's memory table. The deployment does not
+build for Nucleo-H753ZI: ST's HAL and F Prime both define a macro named
+`HASH_DIGEST_LENGTH`.
+
+`essiun run` prints UART output as text, which damages the binary frames, so
+the tests read the bytes from the emulator directly.
+[The workflow](.github/workflows/fprime.yml) runs nightly and on demand.
+
 ## Tock and Hubris
 
 Tock 2.3 runs four cases on Pico, Nucleo-F446RE and Pico 2. `console` checks
