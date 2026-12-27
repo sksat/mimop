@@ -178,6 +178,7 @@ export function ScenarioPanel(props: Props) {
           <option value="">Choose an example</option>
           {available.map((example) => <option key={example.id} value={example.id}>{example.title}</option>)}
         </select>
+        {selected && !selected.sampleId && <span className="scenario-guidance">This example needs its own firmware ELF. See the comment at the top.</span>}
         {pairedSample && props.loadedSampleId !== pairedSample.id && <button type="button" className="btn" disabled={busy || props.running} onClick={() => void props.loadSample(pairedSample)}>Load firmware sample</button>}
       </div>
       <p className="scenario-guidance">Type diagnostics guide editing; execution strips types.</p>

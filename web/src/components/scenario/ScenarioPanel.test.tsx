@@ -49,3 +49,22 @@ it("validates options and jumps to a failure site in the textarea fallback", () 
   fireEvent.click(screen.getByRole("button", { name: "Run scenario" }));
   expect(runScenario).toHaveBeenCalledWith("changed", { seed: "7", limitTicks: 125_000 });
 });
+
+it("points to the firmware instructions for an example without a sample", async () => {
+  render(<ScenarioPanel
+    board="nucleo-h743zi2" source="" onSourceChange={vi.fn()} openShared={false}
+    samples={[{
+      id: "h743-eth-ping", boards: ["nucleo-h743zi2"], title: "Ethernet", description: "Ping",
+      file: "eth_ping.elf", size: 1, sha256: "", license: "MPL-2.0", source: [],
+    }]} loadSample={vi.fn()} loaded={false} running={false} sysClkHz={64_000_000} tick={0}
+    scenario={{ status: "idle", result: null, diagnostics: [], types: null, error: null }}
+    runScenario={vi.fn()} stopScenario={vi.fn()} compileScenario={vi.fn()} requestScenarioTypes={vi.fn()}
+  />);
+  fireEvent.click(screen.getByRole("button", { name: /Scenarios/ }));
+  await screen.findByRole("option", { name: "Nucleo Embassy Udp" });
+  fireEvent.change(screen.getByLabelText("Example"), { target: { value: "nucleo_eth_udp" } });
+  expect(await screen.findByRole("button", { name: "Load firmware sample" })).toBeInTheDocument();
+  fireEvent.change(screen.getByLabelText("Example"), { target: { value: "nucleo_embassy_udp" } });
+  expect(await screen.findByText(/own firmware ELF/)).toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: "Load firmware sample" })).not.toBeInTheDocument();
+});

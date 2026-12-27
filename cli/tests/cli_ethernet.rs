@@ -618,44 +618,40 @@ mod scenario {
         ignore = "slow without optimization; ci.yml runs it with --release"
     )]
     fn embassy_udp() {
-        let Some(dir) = embassy("eth-restored") else {
+        let Some(dir) = embassy("eth-embassy") else {
             return;
         };
-        cli(
-            &dir,
-            &format!("run echo --board {BOARD} --ethernet --timeout 800000000 --save-state state"),
-            0,
-        );
-        fs::write(dir.join("test.ts"), r#"export default async function(s) {
-    const host = {mac:"02:00:00:00:00:02", ip:"192.168.1.1", port:4660};
-    const board = {mac:"02:00:00:00:00:01", ip:"192.168.1.2", port:7};
-    s.ethernet.send(s.net.arp({op:"request", sender:host, target:{ip:board.ip}}));
-    const arp = await s.wait(s.ethernet.frame({type:0x806}), {within:"3ms"});
-    const reply = s.net.parse(arp.data).arp;
-    if (reply?.op !== 2 || reply.sender.ip !== board.ip || reply.target.mac !== host.mac) throw Error("expected ARP reply");
-    s.ethernet.send(s.net.udp({src:host, dst:board, payload:"echo"}));
-    const echo = await s.wait(s.ethernet.frame({udp:{srcPort:7,dstPort:host.port}}), {within:"3ms"});
-    if (s.net.text(s.net.parse(echo.data).udp.payload) !== "echo") throw Error("bad echo");
-}"#).unwrap();
-        let err = cli(&dir, "run --load-state state --scenario test.ts", 2);
-        assert!(err.contains("cannot be combined with --scenario"), "{err}");
-        // The CLI excludes session inputs on restore. Start a fresh runner on the saved board.
-        use essiun_core::state::SaveState;
-        use essiun_nucleo_h743zi2::NucleoH743zi2System;
-        let mut board = NucleoH743zi2System::new();
-        board
-            .restore_state(&fs::read(dir.join("state")).unwrap())
-            .unwrap();
-        let result = essiun_scenario::ts::run_ts(
-            &mut board,
-            essiun_scenario::runner::RunConfig {
-                seed: 0,
-                limit_ticks: Some(810_000_000),
-            },
-            &fs::read_to_string(dir.join("test.ts")).unwrap(),
-            "test.ts",
+        fs::write(
+            dir.join("peer.ts"),
+            include_str!("../../examples/scenarios/nucleo_embassy_udp.ts"),
         )
         .unwrap();
-        assert!(result.passed, "{result}");
+        for board in [BOARD, "nucleo-h753zi"] {
+            let run = format!("run echo --board {board} --pcap out");
+            cli(
+                &dir,
+                &format!(
+                    "{run} --scenario peer.ts --record-input log.toml --scenario-report report.json"
+                ),
+                0,
+            );
+            let outcome = report(&dir);
+            assert_eq!(outcome["passed"], true, "{outcome}");
+            let bytes = fs::read(dir.join("out")).unwrap();
+            let frames = pcap::parse(&bytes).unwrap();
+            let [requests @ .., reply, udp, echo] = frames.as_slice() else {
+                panic!("{frames:?}")
+            };
+            assert!(!requests.is_empty());
+            for request in requests {
+                assert_eq!(request.data, arp_request());
+            }
+            check_arp(&reply.data);
+            assert_eq!(udp.data, EMBASSY.echo_request(b"echo"));
+            EMBASSY.check_echo(&echo.data, b"echo");
+            let end = outcome["end_tick"].as_u64().unwrap();
+            cli(&dir, &format!("{run} --input log.toml --timeout {end}"), 0);
+            assert_eq!(bytes, fs::read(dir.join("out")).unwrap());
+        }
     }
 }

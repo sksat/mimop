@@ -741,8 +741,10 @@ export default async function (s: Scenario<"nucleo-h743zi2">) {
 }
 ```
 
-[nucleo_eth_udp.ts](examples/scenarios/nucleo_eth_udp.ts) is a complete example for
-the firmware [eth_ping.c](board/nucleo-h743zi2/tests/firmware/eth_ping.c).
+Use [nucleo_eth_udp.ts](examples/scenarios/nucleo_eth_udp.ts) for a quick ping and
+echo with [eth_ping.c](board/nucleo-h743zi2/tests/firmware/eth_ping.c) or
+[nucleo_embassy_udp.ts](examples/scenarios/nucleo_embassy_udp.ts) to test UDP
+echo with embassy-net.
 
 - `s.ethernet.frame(match)` matches frames from the firmware on addresses,
   EtherType, UDP ports or bytes at an offset. It works with `s.wait`, `s.count`
@@ -752,14 +754,16 @@ the firmware [eth_ping.c](board/nucleo-h743zi2/tests/firmware/eth_ping.c).
   truncated frame or a wrong checksum; with `{ verify: false }` it does not
   compare the checksums.
 - Sending while the cable is unplugged fails the run. A frame sent before the
-  link is up is lost, and the run reports a warning.
+  link is up is lost, and the run reports a warning. Keep the scenario running
+  after the last send. A frame still on the wire at the end never reaches the
+  firmware and gives no warning.
 - **Durations in a scenario use the clock at reset, also after the firmware has
   changed its clock.** An embassy-net firmware goes from 64 MHz to 400 MHz, so
   `within: "1s"` then lasts 0.16 s. The times in a pcap file do not have this
   error.
-- A scenario steps one instruction at a time and reaches about 5 million ticks per
-  second. The embassy-net firmware above boots for 2 virtual seconds at 400 MHz,
-  which takes minutes; use firmware that starts its network early.
+- A scenario steps one instruction at a time. A release build runs about 5 million
+  ticks per second. The embassy-net example needs about 51 million ticks because
+  the PHY needs 100 ms at 400 MHz. The run takes 10 to 20 seconds.
 
 On these two boards the times in input scripts (`t`) and `--stimulus` files hold
 across clock changes. The other boards convert them once with the clock at

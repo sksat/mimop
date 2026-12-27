@@ -37,3 +37,11 @@ describe("board filtering", () => {
     expect(manifest.samples.map((sample) => sample.id)).toContain(nucleo[0].sampleId);
   });
 });
+
+it("offers the embassy example without a bundled sample on both H7 boards", async () => {
+  for (const board of ["nucleo-h743zi2", "nucleo-h753zi"] as const) {
+    const example = (await examplesForBoard(board)).find((item) => item.id === "nucleo_embassy_udp");
+    expect(example).toBeDefined();
+    expect(example?.sampleId).toBeUndefined();
+  }
+});
