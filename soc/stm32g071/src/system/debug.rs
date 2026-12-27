@@ -9,10 +9,10 @@ impl Stm32g071System {
         self.peek(a, 4).or_else(|| self.cpu_read32(a).ok())
     }
     fn wake_for_debug(&mut self) {
-        self.sleeping = false;
+        self.sleeping = None;
     }
     pub fn is_sleeping(&self) -> bool {
-        self.sleeping
+        self.sleeping.is_some()
     }
     fn debug_pc(&self) -> u32 {
         self.cpu.pc

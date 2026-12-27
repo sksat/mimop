@@ -276,7 +276,7 @@ fn exception_entry_and_return_set_wfe_event_register() {
             assert!(s.step_one());
             let snap = s.snapshot();
             assert_eq!(
-                (s.cpu().ipsr, snap.event, snap.sleeping),
+                (s.cpu().ipsr, snap.event, snap.sleeping.is_some()),
                 (ipsr, event, sleeping)
             );
         }
@@ -312,7 +312,7 @@ fn tail_chain_sets_wfe_event_register() {
         assert!(s.step_one());
         let snap = s.snapshot();
         assert_eq!(
-            (s.cpu().ipsr, snap.event, snap.sleeping),
+            (s.cpu().ipsr, snap.event, snap.sleeping.is_some()),
             (ipsr, event, sleeping)
         );
     }
@@ -343,5 +343,81 @@ fn denied_unstack_sets_event_only_when_hardfault_is_taken() {
         } else {
             assert!(s.halt_reason().unwrap().contains("lockup"));
         }
+    }
+}
+
+#[test]
+fn exti_event_only_wakes_wfe() {
+    use essiun_stm32g071::gpio::PortId;
+    for hint in [0x30, 0x20] {
+        let mut s = boot(&[hint, 0xbf, 7, 0x20]);
+        s.bus_mut().gpio[0].write(0, 0xebff_fffc, u32::MAX);
+        s.bus_mut().exti.write(0, 1, u32::MAX);
+        s.bus_mut().exti.write(0x84, 1, u32::MAX);
+        s.bus_mut().set_external(PortId::A, 0, Some(false));
+        s.step_one();
+        assert!(s.is_sleeping());
+        s.bus_mut().set_external(PortId::A, 0, Some(true));
+        s.step_one();
+        assert!(s.snapshot().event);
+        assert_eq!(s.is_sleeping(), hint == 0x30);
+    }
+}
+
+#[test]
+fn disabled_irq_sevonpend_only_wakes_wfe() {
+    for hint in [0x30, 0x20] {
+        let mut s = boot(&[hint, 0xbf, 7, 0x20]);
+        s.scs_mut().write(0xe000_ed10, 16, 0);
+        s.step_one();
+        assert!(s.is_sleeping());
+        s.scs_mut().write(0xe000_e200, 1, 1);
+        s.step_one();
+        assert!(s.snapshot().event);
+        assert_eq!(s.is_sleeping(), hint == 0x30);
+    }
+}
+
+#[test]
+fn masked_systick_sleep() {
+    use essiun_core::time::Tick;
+    for (hint, sevonpend, asleep) in [
+        (0x20, false, true),
+        (0x30, false, false),
+        (0x20, true, false),
+    ] {
+        let make = || {
+            let mut s = boot(&[hint, 0xbf, 7, 0x20, 0xfe, 0xe7]);
+            s.bus_mut().load_flash(60, &0x0800_0081u32.to_le_bytes());
+            s.bus_mut().load_flash(0x80, &[0xfe, 0xe7]);
+            s.cpu_mut().primask = true;
+            s.scs_mut().write(0xe000_ed10, u32::from(sevonpend) << 4, 0);
+            s.scs_mut().write(0xe000_e014, 7, 0);
+            s.scs_mut().write(0xe000_e010, 7, 0);
+            s
+        };
+        let mut s = make();
+        for _ in 0..4 {
+            s.step_one();
+        }
+        assert!(s.is_sleeping());
+        let mut fork = Stm32g071System::from_state(s.to_state().unwrap()).unwrap();
+        let mut batch = make();
+        for _ in 4..10 {
+            s.step_one();
+        }
+        for other in [&mut fork, &mut batch] {
+            other.run_until(Tick(10));
+            assert!(other.snapshot() == s.snapshot());
+        }
+        assert_eq!(s.is_sleeping(), asleep);
+        assert_eq!(s.cpu().ipsr, 0);
+        assert_eq!(s.cpu().r[0], if asleep { 0 } else { 7 });
+        for system in [&mut s, &mut fork, &mut batch] {
+            system.cpu_mut().primask = false;
+            system.step_one();
+            assert_eq!(system.cpu().ipsr, 15);
+        }
+        assert!(fork.snapshot() == s.snapshot() && batch.snapshot() == s.snapshot());
     }
 }

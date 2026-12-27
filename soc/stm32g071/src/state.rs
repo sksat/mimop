@@ -7,7 +7,13 @@ use essiun_core::{
 };
 use essiun_cortex_m::v6m::{CortexM0Plus, CpuState, pmsav6::Pmsa, scs::Scs};
 
-pub const STM32G071_STATE_SCHEMA_VERSION: u32 = 6;
+pub const STM32G071_STATE_SCHEMA_VERSION: u32 = 7;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub enum SleepKind {
+    Wfe,
+    Wfi,
+}
 
 #[derive(serde::Serialize, serde::Deserialize)]
 pub struct Stm32g071State {
@@ -20,7 +26,7 @@ pub struct Stm32g071State {
     pub(crate) halt: Option<String>,
     pub(crate) hse_hz: Option<u32>,
     pub(crate) fault_policy: FaultPolicy,
-    pub(crate) sleeping: bool,
+    pub(crate) sleeping: Option<SleepKind>,
     pub(crate) event: bool,
     pub(crate) observed_nvic_pending: u32,
     pub(crate) observed_scb_pending: u32,

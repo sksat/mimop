@@ -1,4 +1,5 @@
 //! Comparable machine state for deterministic run boundary tests.
+use crate::state::SleepKind;
 use essiun_cortex_m::v6m::{CortexM0Plus, CpuState};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -17,7 +18,7 @@ pub struct Snapshot {
     pub adc: crate::adc::Adc,
     pub pin_tx: Vec<essiun_st_ip::serial::TxFrame>,
     pub bus_state: String,
-    pub sleeping: bool,
+    pub sleeping: Option<SleepKind>,
     pub event: bool,
     pub observed_nvic_pending: u32,
     pub observed_scb_pending: u32,

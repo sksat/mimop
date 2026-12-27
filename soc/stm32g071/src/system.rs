@@ -2,6 +2,7 @@
 mod debug;
 use crate::elf::{ElfError, ElfLoadResult};
 use crate::gpio::PortId;
+use crate::state::SleepKind;
 use crate::{bus::Stm32g071Bus, snapshot::Snapshot};
 use crate::{
     i2c::{I2cDeviceModel, I2cId, I2cPort},
@@ -411,7 +412,7 @@ pub struct Stm32g071System {
     hse_hz: Option<u32>,
     fault_policy: FaultPolicy,
     lenient_mmio: Option<Box<LenientMmio>>,
-    sleeping: bool,
+    sleeping: Option<SleepKind>,
     event: bool,
     observed_nvic_pending: u32,
     observed_scb_pending: u32,
@@ -619,7 +620,7 @@ impl Stm32g071System {
             hse_hz,
             fault_policy: FaultPolicy::Deliver,
             lenient_mmio: None,
-            sleeping: false,
+            sleeping: None,
             event: false,
             observed_nvic_pending: 0,
             observed_scb_pending: 0,
@@ -868,7 +869,7 @@ impl Stm32g071System {
         self.cache.invalidate_all();
         self.cache_epoch = self.bus.code_epoch();
         self.halt = None;
-        self.sleeping = false;
+        self.sleeping = None;
         self.event = false;
         self.observed_nvic_pending = 0;
         self.observed_scb_pending = 0;
@@ -1087,17 +1088,16 @@ impl Stm32g071System {
         }
         if bits & CpuState::<CortexM0Plus>::SEV_REQUEST != 0 {
             self.event = true;
-            self.sleeping = false
         }
         if bits & CpuState::<CortexM0Plus>::WFE_REQUEST != 0 {
             if self.event {
                 self.event = false
             } else {
-                self.sleeping = true
+                self.sleeping = Some(SleepKind::Wfe)
             }
         }
         if bits & CpuState::<CortexM0Plus>::WFI_REQUEST != 0 {
-            self.sleeping = true
+            self.sleeping = Some(SleepKind::Wfi)
         }
         tail_chained
     }
@@ -1110,7 +1110,7 @@ impl Stm32g071System {
             return false;
         }
         if !self.boundary_dirty
-            && !self.sleeping
+            && self.sleeping.is_none()
             && self.scs.systick.next_fire() > self.tick.0
             && self.bus.next_event().is_none_or(|due| due > self.tick)
             && self.scs.highest_pending(self.cpu.primask).is_none()
@@ -1136,7 +1136,6 @@ impl Stm32g071System {
         self.bus.sample_exti_edges();
         if self.bus.take_exti_event() {
             self.event = true;
-            self.sleeping = false;
         }
         // Advancing early rebases SysTick even when disabled, making saves depend on re-sampling.
         if self.scs.systick.next_fire() <= self.tick.0 {
@@ -1148,12 +1147,19 @@ impl Stm32g071System {
                 || self.scs.scb.pending() & !self.observed_scb_pending != 0)
         {
             self.event = true;
-            self.sleeping = false;
         }
-        if self.sleeping && self.scs.highest_pending_for_wake().is_some() {
-            self.sleeping = false;
+        // DDI 0419E B1.5.18–19. Only WFE observes events, and wake preserves the event register.
+        let wakes = match self.sleeping {
+            Some(SleepKind::Wfe) => {
+                self.event || self.scs.highest_pending(self.cpu.primask).is_some()
+            }
+            Some(SleepKind::Wfi) => self.scs.highest_pending_for_wake().is_some(),
+            None => false,
+        };
+        if wakes {
+            self.sleeping = None;
         }
-        if !self.sleeping {
+        if self.sleeping.is_none() {
             self.take_pending(invalid);
         }
         self.observed_nvic_pending = self.scs.nvic.pending();
@@ -1365,7 +1371,7 @@ impl Stm32g071System {
         if self.halt.is_some() {
             return false;
         }
-        if self.sleeping {
+        if self.sleeping.is_some() {
             self.tick.0 += 1;
         } else {
             self.execute_cached();
@@ -1406,7 +1412,7 @@ impl Stm32g071System {
         if self.halt.is_some() {
             return false;
         }
-        if self.sleeping {
+        if self.sleeping.is_some() {
             self.tick.0 += 1;
         } else {
             let pc = self.cpu.pc;
@@ -1442,7 +1448,7 @@ impl Stm32g071System {
                 .min(self.bus.next_event().map_or(u64::MAX, |t| t.0))
                 .min(self.scs.systick.next_fire())
                 .max(self.tick.0 + 1);
-            if self.sleeping {
+            if self.sleeping.is_some() {
                 let before = self.tick.0;
                 self.tick.0 = end;
                 self.sleep_ff_ticks += end - before;
