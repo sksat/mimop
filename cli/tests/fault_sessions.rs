@@ -96,6 +96,16 @@ fn run_pico(
     )
 }
 
+#[test]
+fn pico_long_uart_input_retries_until_accepted() {
+    let script = format!(
+        "version=1\n[[event]]\ntick=0\nuart=0\ntext='{}Z'\nbaud=115200\n",
+        "x".repeat(520)
+    );
+    let (_, applied, _) = run_pico(&script, 120_000, false, false);
+    assert!(applied.contains('Z'), "{applied}");
+}
+
 fn run_pico_dma(script: &str, steps: bool) -> (Vec<u8>, String) {
     let mut board = PicoSystem::new();
     let pc = 0x2000_0100;

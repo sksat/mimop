@@ -125,8 +125,8 @@ pub enum RxEnqueue {
     /// IBRD = FBRD = 0: the baud generator is not programmed (PL011 spec
     /// leaves the divisor undefined). Dropped rather than guessing a baud.
     BaudUnconfigured,
-    /// The wire queue is at [`RX_PENDING_CAP`]; `retry_tick` is the tick at
-    /// which the oldest in-flight byte frees a slot.
+    /// The wire queue is at [`RX_PENDING_CAP`]; `retry_tick` is a future tick because
+    /// replay can precede the SoC step that commits the oldest byte.
     QueueFull { retry_tick: u64 },
 }
 
@@ -835,7 +835,7 @@ impl Uart {
             return RxEnqueue::ReceiverDisabled;
         }
         if self.rx_pending.len() >= RX_PENDING_CAP {
-            let retry_tick = self.rx_pending.front().map_or(now, |p| p.due);
+            let retry_tick = self.next_rx_due(now.saturating_add(1)).unwrap();
             return RxEnqueue::QueueFull { retry_tick };
         }
         if self.rx_pending.is_empty() {
@@ -1524,6 +1524,29 @@ mod tests {
             }
         );
         assert_eq!(uart.pending_rx_len(), RX_PENDING_CAP);
+    }
+
+    #[test]
+    fn paced_rx_retry_before_commit_keeps_frames_contiguous() {
+        let mut uart = uart_115200();
+        uart.set_rx_baud_override(Some(125_000));
+        let frame = uart.rx_frame_ticks().unwrap();
+        for _ in 0..RX_PENDING_CAP {
+            uart.enqueue_rx_paced(b'x', 0);
+        }
+        let now = uart.next_rx_due(0).unwrap();
+        let last = uart.rx_pending.back().unwrap().due;
+        assert_eq!(
+            uart.enqueue_rx_paced(b'y', now),
+            RxEnqueue::QueueFull {
+                retry_tick: now + 1
+            }
+        );
+        assert_eq!(uart.commit_due_rx(now), 1);
+        assert_eq!(
+            uart.enqueue_rx_paced(b'y', now + 1),
+            RxEnqueue::Accepted { due: last + frame }
+        );
     }
 
     #[test]
