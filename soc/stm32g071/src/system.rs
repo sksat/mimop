@@ -959,6 +959,8 @@ impl Stm32g071System {
                 exception::take_exception(&mut self.cpu, &mut self.bus, &(), &mut self.scs, e, ret);
             if let Err(err) = result {
                 self.halt = Some(format!("exception entry {err:?}"));
+            } else {
+                self.event = true;
             }
             if !self.cpu.epsr_t {
                 self.invalid_vector(invalid)
@@ -1004,7 +1006,7 @@ impl Stm32g071System {
                 self.invalid_vector(invalid)
             }
             Err(err) => self.halt = Some(format!("exception entry {err:?}")),
-            Ok(()) => {}
+            Ok(()) => self.event = true,
         }
     }
     #[inline(never)]
@@ -1018,7 +1020,6 @@ impl Stm32g071System {
                 &mut self.scs,
                 pc,
             )
-            .map(|_| false)
         } else {
             exception::return_exception_checked(
                 &mut self.cpu,
@@ -1027,10 +1028,13 @@ impl Stm32g071System {
                 &mut self.scs,
                 pc,
             )
-            .map(|o| matches!(o, ReturnOutcome::TailChained(_)))
         };
         match result {
-            Ok(tail) => return tail,
+            Ok(ReturnOutcome::NotExceptionReturn) => return false,
+            Ok(outcome) => {
+                self.event = true;
+                return matches!(outcome, ReturnOutcome::TailChained(_));
+            }
             Err(ExceptionError::Lockup) => self.halt = Some("lockup: unstacking fault".into()),
             Err(e) => {
                 self.cpu.pc = self.cpu.exc_return_pc;
@@ -1062,9 +1066,12 @@ impl Stm32g071System {
                     &mut self.scs,
                     pc,
                 );
-                if let Err(e) = result {
-                    self.cpu.pc = self.cpu.exc_return_pc;
-                    self.fault(format!("exception return {e:?}"));
+                match result {
+                    Ok(returned) => self.event |= returned,
+                    Err(e) => {
+                        self.cpu.pc = self.cpu.exc_return_pc;
+                        self.fault(format!("exception return {e:?}"));
+                    }
                 }
             }
             if !self.cpu.epsr_t && self.halt.is_none() {

@@ -253,3 +253,95 @@ fn invalid_vector_faults_before_handler_execution() {
         }
     }
 }
+
+#[test]
+fn exception_entry_and_return_set_wfe_event_register() {
+    for control in [0, 1] {
+        let setup = || {
+            let mut s = boot(&[0, 0xdf, 0x20, 0xbf, 0x20, 0xbf]);
+            s.cpu_mut().control = control;
+            s.bus_mut()
+                .load_flash(11 * 4, &0x0800_0081u32.to_le_bytes());
+            s.bus_mut().load_flash(0x80, &[0x20, 0xbf, 0x70, 0x47]);
+            s
+        };
+        let mut s = setup();
+        for (ipsr, event, sleeping) in [
+            (11, true, false),
+            (11, false, false),
+            (0, true, false),
+            (0, false, false),
+            (0, false, true),
+        ] {
+            assert!(s.step_one());
+            let snap = s.snapshot();
+            assert_eq!(
+                (s.cpu().ipsr, snap.event, snap.sleeping),
+                (ipsr, event, sleeping)
+            );
+        }
+        let mut batched = setup();
+        batched.run_until(s.current_tick());
+        assert!(batched.snapshot() == s.snapshot());
+    }
+}
+
+#[test]
+fn tail_chain_sets_wfe_event_register() {
+    let setup = || {
+        let mut s = boot(&[0x20, 0xbf, 0x20, 0xbf]);
+        for n in [14, 17] {
+            s.bus_mut().load_flash(n * 4, &0x0800_0081u32.to_le_bytes());
+        }
+        s.bus_mut().load_flash(0x80, &[0x20, 0xbf, 0x70, 0x47]);
+        s.scs_mut().write(0xe000_ed20, 0xc0 << 16, 0);
+        s.scs_mut().write(0xe000_ed04, 1 << 28, 0);
+        s.scs_mut().write(0xe000_e100, 2, 0);
+        s.scs_mut().write(0xe000_e200, 2, 0);
+        s
+    };
+    let mut s = setup();
+    for (ipsr, event, sleeping) in [
+        (17, false, false),
+        (14, true, false),
+        (14, false, false),
+        (0, true, false),
+        (0, false, false),
+        (0, false, true),
+    ] {
+        assert!(s.step_one());
+        let snap = s.snapshot();
+        assert_eq!(
+            (s.cpu().ipsr, snap.event, snap.sleeping),
+            (ipsr, event, sleeping)
+        );
+    }
+    let mut batched = setup();
+    batched.run_until(s.current_tick());
+    assert!(batched.snapshot() == s.snapshot());
+}
+
+#[test]
+fn denied_unstack_sets_event_only_when_hardfault_is_taken() {
+    for psp in [false, true] {
+        let mut s = boot(&[0, 0xdf]);
+        for n in [3, 11] {
+            s.bus_mut().load_flash(n * 4, &0x0800_0081u32.to_le_bytes());
+        }
+        s.bus_mut().load_flash(0x80, &[0x20, 0xbf, 0x70, 0x47]);
+        s.cpu_mut().control = if psp { 3 } else { 1 };
+        s.cpu_mut().sp_process = 0x2000_8000;
+        assert!(s.step_one());
+        assert!(s.step_one());
+        assert!(!s.snapshot().event);
+        // PRIVDEFENA allows the handler fetch but denies the unprivileged frame.
+        s.cpu_write32(0xe000_ed94, 5).unwrap();
+        s.step_one();
+        assert_eq!(s.snapshot().event, psp);
+        if psp {
+            assert_eq!(s.cpu().ipsr, 3);
+        } else {
+            assert!(s.halt_reason().unwrap().contains("lockup"));
+        }
+    }
+}
