@@ -276,7 +276,8 @@ silicon yet (hardware-in-the-loop testing is planned).
   ITCM, DTCM and SRAM4 cause a bus error, as on silicon. The cable starts
   unplugged. The CLI plugs it, captures the traffic and sends frames
   ([Ethernet](#ethernet)), as does Rust code through `NucleoH743zi2System` or
-  `NucleoH753ziSystem`. The web UI cannot do so yet.
+  `NucleoH753ziSystem`. The web UI plugs the cable, lists the frames and saves
+  them as pcap; it sends frames only from scenarios.
 - USART1/2/3/6, UART4/5/7/8 and LPUART1 support RTS/CTS flow control.
 - SPI1–6 (H7 SPI with TSIZE, FIFO packets and frames of up to 32 bits) and
   I2C1–4 run as seven-bit masters with kernel clock selection, DMA and
