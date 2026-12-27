@@ -5,6 +5,7 @@ fn tiny_native_runs() {
         "rp2040/pwm_fade/run_until",
         "rp2350/pwm_fade/run_until",
         "rp2350/block_thrash/run_until",
+        "rp2350/call_thrash/run_until",
         "rp2350/dualcore_block_thrash/run_until",
     ] {
         assert!(ids.iter().any(|candidate| candidate == id), "{id}");

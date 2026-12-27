@@ -207,22 +207,46 @@ fn encode_b_w(from: u32, to: u32) -> [u16; 2] {
     [hw1 as u16, hw2 as u16]
 }
 
+/// `bl to` placed at `from`.
+fn encode_bl(from: u32, to: u32) -> [u16; 2] {
+    let [hw1, hw2] = encode_b_w(from, to);
+    [hw1, hw2 | 0x4000]
+}
+
+fn load_loop(code: &[u16]) -> Rp2350System {
+    let mut sys = create_nop_loop_system();
+    let bytes: Vec<_> = code.iter().flat_map(|hw| hw.to_le_bytes()).collect();
+    sys.bus.sram_mut().load(0x2000_0000, &bytes);
+    sys
+}
+
+/// `n` adds and a jump back.
+fn straight_loop(n: usize) -> Vec<u16> {
+    let pc = 0x2000_0000;
+    let mut code = vec![0x3001u16; n];
+    code.extend(encode_b_w(pc + 2 * n as u32, pc));
+    code
+}
+
+/// `n` calls, each to its own `adds; bx lr`, and a jump back.
+fn call_loop(n: u32) -> Vec<u16> {
+    let pc = 0x2000_0000;
+    let funcs = pc + 4 * (n + 1);
+    let mut code: Vec<_> = (0..n)
+        .flat_map(|i| encode_bl(pc + 4 * i, funcs + 4 * i))
+        .collect();
+    code.extend(encode_b_w(pc + 4 * n, pc));
+    code.extend([0x3001, 0x4770].repeat(n as usize));
+    code
+}
+
 /// Warm past the initial build credit so repeated replacement dominates
-/// the overflow case if automatic builds are unbounded.
+/// the overflow case if automatic builds are unbounded. Long blocks bound
+/// the cost of builds, and short functions the cost of failed attempts.
 #[test]
 fn perf_block_cache_overflow() {
     let _serial = serialize_perf_test();
     const TICKS: u64 = 2_000_000;
-    let make = |n: usize| {
-        let mut sys = create_nop_loop_system();
-        let pc = 0x2000_0000;
-        let mut code = vec![0x3001u16; n];
-        code.extend(encode_b_w(pc + 2 * n as u32, pc));
-        let bytes: Vec<_> = code.into_iter().flat_map(u16::to_le_bytes).collect();
-        sys.bus.sram_mut().load(pc, &bytes);
-        sys.run_until(Tick(TICKS));
-        sys
-    };
     let measure = |sys: &mut Rp2350System| {
         let end = Tick(sys.current_tick().0 + TICKS);
         let start = Instant::now();
@@ -232,20 +256,29 @@ fn perf_block_cache_overflow() {
         assert!(!sys.is_halted());
         TICKS as f64 / elapsed.as_secs_f64()
     };
-    let mut small = make(1000);
-    let mut large = make(40_000);
-    let mut fit = 0.0_f64;
-    let mut overflow = 0.0_f64;
-    for _ in 0..PERF_REPS {
-        fit = fit.max(measure(&mut small));
-        overflow = overflow.max(measure(&mut large));
+    for (shape, small, large, floor) in [
+        ("straight", straight_loop(1000), straight_loop(40_000), 0.35),
+        ("calls", call_loop(100), call_loop(1536), 0.2),
+    ] {
+        let mut small = load_loop(&small);
+        let mut large = load_loop(&large);
+        small.run_until(Tick(TICKS));
+        large.run_until(Tick(TICKS));
+        let mut fit = 0.0_f64;
+        let mut overflow = 0.0_f64;
+        for _ in 0..PERF_REPS {
+            fit = fit.max(measure(&mut small));
+            overflow = overflow.max(measure(&mut large));
+        }
+        let ratio = overflow / fit;
+        println!(
+            "rp2350 block cache overflow ({shape}) {overflow:.3e} / fit {fit:.3e} ticks/sec = {ratio:.2}"
+        );
+        perf_gate!(
+            ratio >= floor,
+            "block cache overflow/fit ({shape}) {ratio:.2}, expected >= {floor}"
+        );
     }
-    let ratio = overflow / fit;
-    println!("rp2350 block cache overflow {overflow:.3e} / fit {fit:.3e} ticks/sec = {ratio:.2}");
-    perf_gate!(
-        ratio >= 0.35,
-        "block cache overflow/fit {ratio:.2}, expected >= 0.35"
-    );
 }
 
 /// Two blocks of 1023 adds in SRAM 8 KiB apart — exactly the decode

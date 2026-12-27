@@ -265,6 +265,13 @@ const SPECS: &[(&str, &str, &str, &str, Path)] = &[
         "m33_asm",
         Path::Fused(90.0),
     ),
+    (
+        "rp2350",
+        "call_thrash",
+        "run_until",
+        "m33_asm",
+        Path::Fused(90.0),
+    ),
     // RP2350 arithmetic decode and execution.
     (
         "rp2350",
