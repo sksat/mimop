@@ -1,0 +1,59 @@
+name: F Prime
+
+on:
+  schedule:
+    - cron: '3 19 * * *'
+  workflow_dispatch:
+
+jobs:
+  fprime:
+    name: F Prime on Zephyr
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v6.0.2
+      - name: Fetch Zephyr submodules
+        run: |
+          for p in third_party/zephyr third_party/zephyr-modules/cmsis_6 third_party/zephyr-modules/hal_rpi_pico; do
+            git submodule update --init --depth 1 "$p"
+          done
+      # As in zephyr-full.yml, but the H743 is the only STM32 here.
+      - name: Fetch hal_stm32 (sparse)
+        run: |
+          p=third_party/zephyr-modules/hal_stm32
+          sha=$(git rev-parse "HEAD:$p")
+          url=$(git config -f .gitmodules "submodule.$p.url")
+          git -C "$p" init -q
+          git -C "$p" remote add origin "$url"
+          git -C "$p" sparse-checkout set dts lib scripts zephyr stm32cube/common_ll stm32cube/stm32h7xx
+          git -C "$p" fetch -q --depth 1 --filter=blob:none origin "$sha"
+          git -C "$p" checkout -q FETCH_HEAD
+      - name: Install CMake, Ninja, gperf and dtc
+        run: sudo apt-get update && sudo apt-get install -y cmake ninja-build gperf device-tree-compiler
+      - uses: actions/cache@v6.1.0
+        with:
+          path: ~/.cache/essiun/zephyr-sdk-1.0.1
+          key: zephyr-sdk-${{ runner.arch }}-${{ hashFiles('scripts/zephyr-sdk.sh') }}
+      - name: Install the Zephyr SDK, F Prime and Python modules
+        run: |
+          scripts/zephyr-sdk.sh
+          python3 -m venv "$RUNNER_TEMP/fprime-venv"
+          "$RUNNER_TEMP/fprime-venv/bin/pip" install -r scripts/fprime-requirements.txt
+          scripts/fprime.sh --out "$RUNNER_TEMP/fprime"
+          echo "ESSIUN_ZEPHYR_SDK=$HOME/.cache/essiun/zephyr-sdk-1.0.1" >> "$GITHUB_ENV"
+          echo "ESSIUN_ZEPHYR_PYTHON=$RUNNER_TEMP/fprime-venv/bin/python" >> "$GITHUB_ENV"
+          echo "ESSIUN_FPRIME=$RUNNER_TEMP/fprime" >> "$GITHUB_ENV"
+      - name: Read rust-toolchain.toml
+        id: rust-toolchain
+        run: |
+          channel=$(grep '^channel' rust-toolchain.toml | sed 's/.*= *"\(.*\)"/\1/')
+          echo "channel=$channel" >> "$GITHUB_OUTPUT"
+      - uses: dtolnay/rust-toolchain@efa25f7f19611383d5b0ccf2d1c8914531636bf9
+        with:
+          toolchain: ${{ steps.rust-toolchain.outputs.channel }}
+      - uses: Swatinem/rust-cache@v2.9.1
+        with:
+          key: fprime
+      - run: cargo test --release --locked -p essiun --test fprime
+        env:
+          ESSIUN_REQUIRE_FPRIME: "1"
