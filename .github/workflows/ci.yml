@@ -307,8 +307,16 @@ jobs:
           --features essiun-rp2040/profile,essiun-rp2350/profile
           --test batch_equivalence --test fast_path_equivalence --test pio_pbt --test api_differential --test sdk_e2e
           --test freertos_e2e --test freertos_smp_e2e
+      # Absolute throughput depends on runner speed, so only ratios and gains gate CI.
+      - name: RP2040 and RP2350 performance ratios (release)
+        env:
+          ESSIUN_PERF_RATIO_ONLY: "1"
+        run: >-
+          cargo test --release --locked -p essiun-rp2040 -p essiun-rp2350
+          --features essiun-rp2040/profile,essiun-rp2350/profile
+          --test perf_regression -- --nocapture
       - name: PIO step vs step_reference unit tests (release)
-        # `essiun-core/profile` matches the step above for essiun-core, but a
+        # `essiun-core/profile` matches the SoC tests for essiun-core, but a
         # one-package build still unifies dependency features differently,
         # so a few deps rebuild (~15 s locally); acceptable for this step.
         run: cargo test --release --locked -p essiun-rp-common --features essiun-core/profile --lib pio
