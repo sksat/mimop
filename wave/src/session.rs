@@ -9,7 +9,7 @@
 //! when released. UART wires are synthesized from bytes and line configuration,
 //! rather than observed pad edges.
 
-pub use crate::ethernet::{CableFrame, CaptureCounts, FrameSource};
+pub use crate::ethernet::{CableFrame, CaptureCounts, FrameSource, FrameTap};
 use crate::input::Action;
 use crate::record::{PinSample, Recorder};
 use crate::replay::{AppliedLog, InputSchedule};
@@ -560,6 +560,39 @@ mod tests {
             data: vec![id; 14],
         }
     }
+    #[test]
+    fn tap_tracks_clock_and_handover() {
+        let make = || {
+            let mut b = board(26);
+            b.tick = 10;
+            b.variable = true;
+            b
+        };
+        let mut b = make();
+        let mut s = Session::new(Default::default());
+        s.observe_frames(&mut b).unwrap();
+        s.run_until(&mut b, 24).unwrap();
+        let expected = s.take_observed_frames();
+        assert_eq!(expected[0].ns, 6000);
+
+        let mut b = make();
+        let mut tap = FrameTap::new(&mut b).unwrap();
+        tap.run(&mut b, Tick(24));
+        assert_eq!(tap.take(), expected);
+
+        let mut b = make();
+        let mut s = Session::new(Default::default());
+        s.observe_frames(&mut b).unwrap();
+        s.run_until(&mut b, 16).unwrap();
+        let mut continued = s.frame_tap().unwrap();
+        assert!(b.step_one());
+        continued.after_step(&mut b);
+        assert_eq!(continued.take(), expected);
+        continued.run(&mut b, Tick(u64::MAX));
+        assert_eq!(b.tick, 26);
+        assert!(continued.take().is_empty());
+    }
+
     #[test]
     fn observation_and_capture_share_the_cable() {
         for capture_first in [true, false] {

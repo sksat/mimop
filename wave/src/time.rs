@@ -3,6 +3,7 @@ const ATTO: u128 = FS * 1000;
 /// Absolute time in attoseconds. Each completed segment rounds up by less
 /// than one attosecond (under 1 ns even after a billion changes). Rounding
 /// due ticks up absorbs this error while it stays below the next tick gap.
+#[derive(Clone)]
 pub struct Timeline {
     tick: u64,
     hz: u64,

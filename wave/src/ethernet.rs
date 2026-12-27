@@ -54,7 +54,58 @@ pub(crate) struct Ethernet<'a> {
     first_drop: u64,
     next_poll: u64,
 }
+/// Cable observation for hosts that drive the board outside a session.
+pub struct FrameTap {
+    ethernet: Ethernet<'static>,
+    timeline: Timeline,
+}
+
+impl FrameTap {
+    pub fn new<B: BoardSystem + BoardInput + ?Sized>(board: &mut B) -> Option<Self> {
+        let mut session = Session::new(Default::default());
+        session.observe_frames(board).ok()?;
+        session.frame_tap()
+    }
+
+    pub fn run<B: BoardSystem + BoardInput + ?Sized>(&mut self, board: &mut B, until: Tick) {
+        while board.current_tick() < until && !board.is_halted() {
+            let before = board.current_tick();
+            self.ethernet
+                .run(board, before, until.0, Some(&mut self.timeline))
+                .expect("tap has no fallible writer");
+            if board.current_tick() <= before {
+                break;
+            }
+        }
+    }
+
+    pub fn after_step<B: BoardSystem + BoardInput + ?Sized>(&mut self, board: &mut B) {
+        self.ethernet
+            .after_step(board, board.current_tick().0, Some(&mut self.timeline))
+            .expect("tap has no fallible writer");
+    }
+
+    pub fn take(&mut self) -> Vec<CableFrame> {
+        std::mem::take(self.ethernet.observed.as_mut().unwrap())
+    }
+}
+
 impl<'a> Session<'a> {
+    pub fn frame_tap(&self) -> Option<FrameTap> {
+        Some(FrameTap {
+            ethernet: Ethernet {
+                origin: Some(self.ethernet.origin?),
+                observed: Some(vec![]),
+                ..Default::default()
+            },
+            timeline: self.timeline.clone()?,
+        })
+    }
+
+    pub fn observed_frames(&self) -> &[CableFrame] {
+        self.ethernet.observed.as_deref().unwrap_or_default()
+    }
+
     /// Drop uncaptured firmware frames, which the board otherwise keeps for
     /// the caller without limit.
     pub fn discard_uncaptured_frames(&mut self) {
