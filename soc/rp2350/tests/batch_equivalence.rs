@@ -9815,3 +9815,24 @@ fn dual_quantum_spinlock_handshake() {
 fn dual_quantum_fifo_handshake() {
     quantum_handshakes(true);
 }
+
+#[test]
+fn systick_wfe_loop_matches_step_one() {
+    use essiun_rp2350::systick::{SYST_CSR, SYST_RVR, csr};
+    let make = || {
+        let mut sys = single(&[0xbf20, 0x3401, 0xe7fc], |s| {
+            s.scs0.systick_write(SYST_RVR, 37, 0);
+            s.scs0
+                .systick_write(SYST_CSR, csr::ENABLE | csr::TICKINT | csr::CLKSOURCE, 0);
+        });
+        load(&[0xbf20, 0x4770], 0x2000_0200, &mut sys);
+        vector(&mut sys, 15, 0x2000_0200);
+        sys
+    };
+    check(make, 300);
+    let mut probe = make();
+    probe.run_until(Tick(300));
+    assert!(probe.batched_ticks() > 0);
+    // Each SysTick wakes the loop once and its return lets the next WFE pass.
+    assert_eq!(cpu(&mut probe, 0).reg.r[4], 2 * (300 / 38));
+}

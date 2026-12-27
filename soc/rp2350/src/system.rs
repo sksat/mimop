@@ -4095,6 +4095,7 @@ impl Rp2350System {
                 true,
             ) {
                 Ok(true) => {
+                    self.event_register[core_id as usize] = true;
                     if returning_from_nmi {
                         state.faultmask = faultmask_before;
                     }
@@ -4148,6 +4149,7 @@ impl Rp2350System {
                         self.enter_lockup(lockup);
                         return false;
                     }
+                    self.event_register[core_id as usize] = true;
                 }
             }
         }
@@ -4775,6 +4777,7 @@ impl Rp2350System {
         let result = take(core_id, state, &mut bus_for_entry, &(), nvic, scs, exc);
         match result {
             Ok(_) => {
+                self.event_register[core_id as usize] = true;
                 // Taking the exception also wakes the core from WFE
                 // (architectural behaviour: pending IRQs above current
                 // priority are wake events independent of PRIMASK).
@@ -4852,7 +4855,10 @@ impl Rp2350System {
             scs,
         );
         match crate::sysexc::deliver_sync_fault(core_id, state, &mut bus, &(), nvic, scs, cause) {
-            Ok(_) => true,
+            Ok(_) => {
+                self.event_register[core_id as usize] = true;
+                true
+            }
             Err(lockup) => {
                 self.enter_lockup(lockup);
                 false
@@ -4894,9 +4900,16 @@ impl Rp2350System {
             state,
             scs,
         );
+        // Terminated also covers faults merely pended for end-of-tick arbitration.
+        let active = scs.vectactive();
         match crate::sysexc::deliver_lazy_fp_fault(core_id, state, &mut bus, &(), nvic, scs, cause)
         {
-            Ok(_) => true,
+            Ok(_) => {
+                if scs.vectactive() != active {
+                    self.event_register[core_id as usize] = true;
+                }
+                true
+            }
             Err(lockup) => {
                 self.enter_lockup(lockup);
                 false
@@ -13582,6 +13595,72 @@ mod tests {
         }
         sys.scs0.write(0xD08, F3_VTOR);
         sys
+    }
+
+    #[test]
+    fn exception_entry_and_return_set_local_wfe_event_register() {
+        for core in [0, 1] {
+            let mut sys = f3_boot();
+            let pc = 0x2000_0000 + core as u32 * 0x100;
+            sys.bus
+                .sram_mut()
+                .load(pc, &[0, 0xdf, 0x20, 0xbf, 0x20, 0xbf]);
+            sys.bus
+                .sram_mut()
+                .load(F3_HANDLER, &[0x20, 0xbf, 0x70, 0x47]);
+            if core == 1 {
+                sys.launch_core1(pc | 1, 0x2007_0000, F3_VTOR);
+            }
+            for (active, event, sleeping) in [
+                (11, true, false),
+                (11, false, false),
+                (0, true, false),
+                (0, false, false),
+                (0, false, true),
+            ] {
+                assert!(sys.step_one(), "{:?}", sys.halt_reason());
+                let scs = if core == 0 { &sys.scs0 } else { &sys.scs1 };
+                assert_eq!(scs.vectactive(), active);
+                assert_eq!(sys.event_register(core), event);
+                assert_eq!(sys.is_wfe_sleeping(core), sleeping);
+                assert!(!sys.event_register(1 - core));
+            }
+        }
+    }
+
+    #[test]
+    fn sync_fault_sets_local_wfe_event_register() {
+        let mut sys = f3_boot();
+        sys.bus
+            .sram_mut()
+            .load(0x2000_0000, &0xde00u16.to_le_bytes());
+        assert!(sys.step_one());
+        assert_eq!(sys.scs0.vectactive(), 3);
+        assert_eq!(sys.event_register, [true, false]);
+    }
+
+    #[test]
+    fn lazy_fp_fault_sets_wfe_event_register_only_on_entry() {
+        use crate::scs::fpccr;
+        for (ready, enabled) in [(true, true), (true, false), (false, true)] {
+            let mut sys = f3_boot();
+            if enabled {
+                sys.scs0.write(0xd24, 1 << 18);
+            }
+            sys.scs0.activate_lazy_fp(
+                0x2000_1000,
+                fpccr::HFRDY | if ready { fpccr::UFRDY } else { 0 },
+            );
+            assert!(sys.deliver_lazy_fp_fault(0, crate::sysexc::FaultCause::LazyFpNoCp));
+            assert_eq!(sys.event_register, [!ready, false]);
+            if ready {
+                sys.check_pending_irqs(0);
+                assert_eq!(sys.scs0.vectactive(), if enabled { 6 } else { 0 });
+                assert_eq!(sys.event_register, [enabled, false]);
+            } else {
+                assert_eq!(sys.scs0.vectactive(), 3);
+            }
+        }
     }
 
     fn f3_state(sys: &Rp2350System) -> &crate::cpu::CpuState {

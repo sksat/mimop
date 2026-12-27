@@ -374,6 +374,8 @@ fn deliver_unstacking_fault_on_the_full_system() {
     assert_eq!(sys.scs0.cfsr(), cfsr::UNSTKERR);
     assert_eq!(sys.scs0.hfsr(), hfsr::FORCED);
     assert_eq!(sys.scs0.active_stack(), &[3]);
+    assert!(sys.event_register(0));
+    assert!(!sys.event_register(1));
     let s = arm(&sys);
     assert_eq!(s.reg.pc(), stub(3));
     assert_eq!(s.reg.lr(), EXC_RETURN_THREAD_MSP);
@@ -388,6 +390,7 @@ fn hardfault_whose_stacking_fails_locks_up() {
     arm_mut(&mut sys).reg.r[0] = 0x3000_0100;
     assert!(sys.step_one(), "{:?}", sys.halt_reason());
     assert!(!sys.step_one());
+    assert!(!sys.event_register(0));
     let lockup = sys.lockup().expect("lockup");
     assert!(
         matches!(lockup.cause, FaultCause::StackingBus { exception: 3, .. }),
