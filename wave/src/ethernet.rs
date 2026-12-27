@@ -10,8 +10,24 @@ use crate::session::{PACKET_SOURCE, Session};
 use crate::time::Timeline;
 use essiun_core::board::{BoardControl, BoardSystem};
 use essiun_core::board_io::{BoardInput, BoardSignals, InputError};
+use essiun_core::ethernet::EthernetHost;
 use essiun_core::time::Tick;
+use std::borrow::Cow;
 use std::io::Write;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FrameSource {
+    Firmware,
+    Host,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct CableFrame {
+    /// Nanoseconds from the shared capture, observation or replay origin.
+    pub ns: u64,
+    pub source: FrameSource,
+    pub data: Vec<u8>,
+}
 
 // Bounds the frames the board holds between two drains.
 pub(crate) const MAX_CHUNK: u64 = 100_000_000;
@@ -29,6 +45,7 @@ struct Capture<'a> {
 pub(crate) struct Ethernet<'a> {
     origin: Option<u128>,
     capture: Option<Capture<'a>>,
+    observed: Option<Vec<CableFrame>>,
     discard: bool,
     pushed: bool,
     packets: std::vec::IntoIter<(u128, Vec<u8>)>,
@@ -43,7 +60,7 @@ impl<'a> Session<'a> {
     pub fn discard_uncaptured_frames(&mut self) {
         self.ethernet.discard = true;
     }
-    /// The first packet's offset is relative to the first capture or replay start.
+    /// The first packet's offset is relative to the first capture, observation or replay start.
     pub fn start_packets<B: BoardSystem + BoardInput + ?Sized>(
         &mut self,
         board: &B,
@@ -74,6 +91,36 @@ impl<'a> Session<'a> {
             .into_iter();
         Ok(())
     }
+    pub fn observe_frames<B: BoardSystem + BoardInput + ?Sized>(
+        &mut self,
+        board: &mut B,
+    ) -> Result<(), String> {
+        let eth = &mut self.ethernet;
+        let host = board.ethernet().ok_or("Ethernet unsupported")?;
+        eth.receive(host, self.timeline.as_ref())?;
+        eth.start(board, &mut self.timeline);
+        eth.observed = Some(vec![]);
+        Ok(())
+    }
+    pub fn has_observed_frames(&self) -> bool {
+        self.ethernet
+            .observed
+            .as_ref()
+            .is_some_and(|v| !v.is_empty())
+    }
+    pub fn take_observed_frames(&mut self) -> Vec<CableFrame> {
+        self.ethernet
+            .observed
+            .as_mut()
+            .map(std::mem::take)
+            .unwrap_or_default()
+    }
+    pub fn take_lost_frame_warning(
+        &mut self,
+        board: &mut (impl BoardInput + ?Sized),
+    ) -> Option<String> {
+        self.ethernet.take_lost_frame_warning(board)
+    }
     pub fn start_capture<B: BoardSystem + BoardInput + ?Sized, W: Write + 'a>(
         &mut self,
         board: &mut B,
@@ -85,7 +132,7 @@ impl<'a> Session<'a> {
         }
         let host = board.ethernet().ok_or("Ethernet unsupported")?;
         let writer = Writer::new(Box::new(writer) as Box<dyn Write>).map_err(|e| e.to_string())?;
-        host.take_frames();
+        eth.receive(host, self.timeline.as_ref())?;
         eth.start(board, &mut self.timeline);
         eth.capture = Some(Capture {
             writer,
@@ -111,7 +158,7 @@ impl Ethernet<'_> {
         mut stop: u64,
         timeline: Option<&mut Timeline>,
     ) -> Result<(), String> {
-        if self.discard || self.capture.is_some() {
+        if self.discard || self.active() {
             stop = stop.min(before.0.saturating_add(MAX_CHUNK));
         }
         if timeline.is_some() {
@@ -127,7 +174,7 @@ impl Ethernet<'_> {
         now: u64,
         timeline: Option<&mut Timeline>,
     ) -> Result<(), String> {
-        if self.capture.is_some() || (self.discard && now >= self.next_poll) {
+        if self.active() || (self.discard && now >= self.next_poll) {
             self.next_poll = now.saturating_add(MAX_CHUNK);
             self.drain(board, timeline)?;
         } else if let Some(t) = timeline {
@@ -142,26 +189,58 @@ impl Ethernet<'_> {
     ) -> Result<(), String> {
         // Capture drains no later than the first changed-clock boundary, so
         // all frame ends still belong to the segment about to be retired.
-        if (self.discard || self.capture.is_some())
+        if (self.discard || self.active())
             && let Some(host) = board.ethernet()
         {
-            let frames = host.take_frames();
-            if let Some(c) = &mut self.capture {
-                for frame in frames {
-                    let ns = stamp(
-                        timeline.as_deref().unwrap(),
-                        self.origin.unwrap(),
-                        frame.end.0,
-                    );
-                    c.writer
-                        .packet(ns, &frame.data)
-                        .map_err(|e| e.to_string())?;
-                    c.counts.firmware += 1;
-                }
-            }
+            self.receive(host, timeline.as_deref())?;
         }
         if let Some(t) = timeline {
             t.note(board.current_tick().0, board.sys_clk_hz());
+        }
+        Ok(())
+    }
+    fn active(&self) -> bool {
+        self.capture.is_some() || self.observed.is_some()
+    }
+    fn receive(
+        &mut self,
+        host: &mut dyn EthernetHost,
+        timeline: Option<&Timeline>,
+    ) -> Result<(), String> {
+        let frames = host.take_frames();
+        if !frames.is_empty() && self.active() {
+            for frame in frames {
+                self.record(
+                    timeline.unwrap(),
+                    frame.end.0,
+                    FrameSource::Firmware,
+                    Cow::Owned(frame.data),
+                )?;
+            }
+        }
+        Ok(())
+    }
+    fn record(
+        &mut self,
+        timeline: &Timeline,
+        tick: u64,
+        source: FrameSource,
+        data: Cow<'_, [u8]>,
+    ) -> Result<(), String> {
+        let ns = stamp(timeline, self.origin.unwrap(), tick);
+        if let Some(c) = &mut self.capture {
+            c.writer.packet(ns, &data).map_err(|e| e.to_string())?;
+            match source {
+                FrameSource::Firmware => c.counts.firmware += 1,
+                FrameSource::Host => c.counts.host += 1,
+            }
+        }
+        if let Some(queue) = &mut self.observed {
+            queue.push(CableFrame {
+                ns,
+                source,
+                data: data.into_owned(),
+            });
         }
         Ok(())
     }
@@ -193,14 +272,11 @@ impl Ethernet<'_> {
     ) -> Result<(), String> {
         if let Some(t) = timeline {
             t.note(now, board.sys_clk_hz());
-            if let Some(c) = &mut self.capture
+            if self.active()
                 && let Action::Ethernet(EthernetInput::Frame(data)) = action
                 && result.warnings.is_empty()
             {
-                c.writer
-                    .packet(stamp(t, self.origin.unwrap(), now), data)
-                    .map_err(|e| e.to_string())?;
-                c.counts.host += 1;
+                self.record(t, now, FrameSource::Host, Cow::Borrowed(data))?;
             }
         }
         Ok(())
@@ -240,16 +316,23 @@ impl Ethernet<'_> {
         }
         Ok(delivered)
     }
+    fn take_lost_frame_warning(&self, board: &mut (impl BoardInput + ?Sized)) -> Option<String> {
+        if self.pushed
+            && let Some(lost) = board.ethernet().and_then(|host| host.take_lost_frames())
+        {
+            return Some(format!(
+                "{} Ethernet frame(s) sent by the host did not reach the firmware: link not up or MAC stopped, first lost at tick {}",
+                lost.count, lost.first.0
+            ));
+        }
+        None
+    }
     pub fn finish(
         self,
         board: &mut (impl BoardInput + ?Sized),
         warnings: &mut Vec<String>,
     ) -> Result<Option<CaptureCounts>, String> {
-        if self.pushed
-            && let Some(lost) = board.ethernet().and_then(|host| host.take_lost_frames())
-        {
-            warnings.push(format!("{} Ethernet frame(s) sent by the host did not reach the firmware: link not up or MAC stopped, first lost at tick {}", lost.count, lost.first.0));
-        }
+        warnings.extend(self.take_lost_frame_warning(board));
         if self.dropped > 0 {
             warnings.push(format!(
                 "{} packet(s) dropped: cable unplugged, first at tick {}",

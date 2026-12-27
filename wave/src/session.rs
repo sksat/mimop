@@ -9,7 +9,7 @@
 //! when released. UART wires are synthesized from bytes and line configuration,
 //! rather than observed pad edges.
 
-pub use crate::ethernet::CaptureCounts;
+pub use crate::ethernet::{CableFrame, CaptureCounts, FrameSource};
 use crate::input::Action;
 use crate::record::{PinSample, Recorder};
 use crate::replay::{AppliedLog, InputSchedule};
@@ -561,6 +561,77 @@ mod tests {
         }
     }
     #[test]
+    fn observation_and_capture_share_the_cable() {
+        for capture_first in [true, false] {
+            let mut b = board(100);
+            b.tick = 3;
+            b.plugged = true;
+            b.frames.push(frame(2));
+            let mut bytes = vec![];
+            let mut s = Session::new(Default::default());
+            let advance = |b: &mut Fake| {
+                b.tick = 6;
+                b.frames.push(frame(5));
+            };
+            if capture_first {
+                s.start_capture(&mut b, &mut bytes).unwrap();
+                advance(&mut b);
+                s.observe_frames(&mut b).unwrap();
+            } else {
+                s.observe_frames(&mut b).unwrap();
+                advance(&mut b);
+                s.start_capture(&mut b, &mut bytes).unwrap();
+            }
+            b.frames.push(frame(6));
+            s.apply_due_now(&mut b).unwrap();
+            s.push_scenario_input(&mut b, Action::Ethernet(EthernetInput::Frame(vec![1; 14])))
+                .unwrap();
+            let seen = s.take_observed_frames();
+            assert!(s.take_observed_frames().is_empty());
+            s.finish(&mut b).unwrap();
+            let all = [packet(2000, 99), packet(3000, 99), packet(3000, 1)];
+            assert_eq!(
+                pcap::parse(&bytes).unwrap(),
+                all[usize::from(!capture_first)..]
+            );
+            assert_eq!(seen.last().unwrap().source, FrameSource::Host);
+            assert_eq!(seen[0].source, FrameSource::Firmware);
+            assert_eq!(
+                seen.into_iter()
+                    .map(|f| Packet {
+                        ns: f.ns,
+                        data: f.data
+                    })
+                    .collect::<Vec<_>>(),
+                all[usize::from(capture_first)..]
+            );
+        }
+    }
+
+    #[test]
+    fn losses_since_first_push_are_taken_once() {
+        let mut b = board(100);
+        b.plugged = true;
+        b.losing = true;
+        b.push_frame(vec![1; 14]).unwrap();
+        let mut s = Session::new(Default::default());
+        assert!(s.take_lost_frame_warning(&mut b).is_none());
+        assert_eq!(b.lost.unwrap().count, 1);
+        for _ in 0..2 {
+            s.push_scenario_input(&mut b, Action::Ethernet(EthernetInput::Frame(vec![1; 14])))
+                .unwrap();
+        }
+        assert!(
+            s.take_lost_frame_warning(&mut b)
+                .unwrap()
+                .starts_with("2 Ethernet")
+        );
+        assert!(s.take_lost_frame_warning(&mut b).is_none());
+        b.push_frame(vec![1; 14]).unwrap();
+        assert!(s.finish(&mut b).unwrap().warnings[0].starts_with("1 Ethernet"));
+    }
+
+    #[test]
     fn session_host_losses() {
         for losing in [false, true] {
             let mut b = board(100);
@@ -614,7 +685,9 @@ mod tests {
                 s.start_packets(&b, packets, 2_000_000_000).unwrap();
             }
             s.start_capture(&mut b, &mut bytes).unwrap();
+            s.observe_frames(&mut b).unwrap();
             s.run_until(&mut b, 26).unwrap();
+            let observed = s.take_observed_frames();
             let report = s.finish(&mut b).unwrap();
             assert_eq!(b.pushed, [(12, 0), (18, 1), (18, 2), (22, 3), (24, 4)]);
             assert_eq!(
@@ -635,6 +708,12 @@ mod tests {
                     packet(10000, 4)
                 ]
             );
+            let captured = pcap::parse(&bytes).unwrap();
+            assert_eq!(observed.len(), captured.len());
+            for (frame, packet) in observed.iter().zip(captured) {
+                assert_eq!(frame.ns, packet.ns);
+                assert_eq!(frame.data, packet.data);
+            }
             assert_eq!(reference.get_or_insert(bytes.clone()), &bytes);
             if !step_mode {
                 events = report.applied.to_script().events;
