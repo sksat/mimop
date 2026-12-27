@@ -696,9 +696,7 @@ tshark -r out.pcap
   again, remove the board's frames first:
   `tshark -r out.pcap -Y 'eth.src != 02:00:00:00:00:01' -F pcap -w in.pcap`.
 - `--pcap` and `--pcap-in` cannot be combined with `--gdb` or `--bmp`, and
-  `--pcap-in` not with `--save-state` or `--scenario`. A scenario can run with
-  `--ethernet` and `--pcap`, but it has no functions to move the cable or to send
-  and await frames.
+  `--pcap-in` not with `--save-state` or `--scenario`.
 - Ctrl-C stops a run that writes `--pcap`, `--vcd` or `--record-input` cleanly:
   the files are finished and the exit status is 130.
 
@@ -723,6 +721,44 @@ ethernet = "unplug"     # or "plug", or "frame" with bytes = [...]
 `--record-input` writes the same events, so a run with `--pcap-in` that starts
 from firmware can be replayed exactly with `--input`. Neither option works with
 `--load-state`.
+
+A [TypeScript scenario](#scenarios-typescript) can answer the firmware. It moves
+the cable, waits for frames and sends its own:
+
+```ts
+import type { Scenario } from "essiun-scenario";
+
+export default async function (s: Scenario<"nucleo-h743zi2">) {
+  const host = { mac: "02:00:00:00:00:02", ip: "192.168.1.1", port: 4001 };
+  s.ethernet.plug();
+  const request = await s.wait(s.ethernet.frame({ type: 0x0806 }), { within: "120ms" });
+  const arp = s.net.parse(request.data).arp;
+  if (!arp) throw Error("expected ARP");
+  s.ethernet.send(s.net.arp({ op: "reply", sender: host, target: arp.sender }));
+  const ping = await s.wait(s.ethernet.frame({ udp: { dstPort: host.port } }), { within: "10ms" });
+  s.log(s.net.text(s.net.parse(ping.data).udp!.payload));
+}
+```
+
+[nucleo_eth_udp.ts](examples/scenarios/nucleo_eth_udp.ts) is a complete example for
+the firmware [eth_ping.c](board/nucleo-h743zi2/tests/firmware/eth_ping.c).
+
+- `s.ethernet.frame(match)` matches frames from the firmware on addresses,
+  EtherType, UDP ports or bytes at an offset. It works with `s.wait`, `s.count`
+  and monitors. An answer reaches the wire before the firmware runs its next
+  instruction.
+- `s.net` builds and parses Ethernet, ARP, IPv4 and UDP. `parse` throws on a
+  truncated frame or a wrong checksum; with `{ verify: false }` it does not
+  compare the checksums.
+- Sending while the cable is unplugged fails the run. A frame sent before the
+  link is up is lost, and the run reports a warning.
+- **Durations in a scenario use the clock at reset, also after the firmware has
+  changed its clock.** An embassy-net firmware goes from 64 MHz to 400 MHz, so
+  `within: "1s"` then lasts 0.16 s. The times in a pcap file do not have this
+  error.
+- A scenario steps one instruction at a time and reaches about 5 million ticks per
+  second. The embassy-net firmware above boots for 2 virtual seconds at 400 MHz,
+  which takes minutes; use firmware that starts its network early.
 
 On these two boards the times in input scripts (`t`) and `--stimulus` files hold
 across clock changes. The other boards convert them once with the clock at
