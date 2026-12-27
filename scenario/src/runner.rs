@@ -1,11 +1,12 @@
 //! Single-step boundary driver.
 use crate::dts::BoardTypeInfo;
 use crate::engine::{Engine, Event, EventKind};
+use crate::frames::FrameHistory;
 use crate::report::{Failure, FailureKind, InputRecord, RecentGpioEdge, ScenarioOutcome};
 use crate::rust_api::{self, Scenario, Task};
 use essiun_core::board::{BoardControl, BoardSystem};
 use essiun_core::board_io::{BoardInput, BoardSignals};
-use essiun_wave::input::Action;
+use essiun_wave::input::{Action, EthernetInput};
 use essiun_wave::session::{SCENARIO_SOURCE, Session, SessionOptions, SessionReport, UART_PORTS};
 use std::cell::RefCell;
 use std::collections::BTreeMap;
@@ -48,6 +49,7 @@ pub struct ScenarioRun<'a> {
     events: Vec<Event>,
     completed: Vec<Event>,
     input_sites: Vec<Option<crate::report::SourceSite>>,
+    frames: FrameHistory,
     recent_gpio: Vec<RecentGpioEdge>,
     shared: Rc<RefCell<rust_api::Shared>>,
     driver: Option<Box<dyn BoundaryDriver>>,
@@ -242,6 +244,7 @@ impl<'a> ScenarioRun<'a> {
         let tick = board.current_tick().0;
         let hz = board.sys_clk_hz();
         let caps = board.input_capabilities();
+        let ethernet = caps.ethernet;
         let info = BoardTypeInfo::from_board(board.board_name(), board);
         let pins = info.pins.into_iter().collect::<BTreeMap<_, _>>();
         let shared = rust_api::shared(
@@ -263,6 +266,7 @@ impl<'a> ScenarioRun<'a> {
             events: vec![],
             completed: vec![],
             input_sites: vec![],
+            frames: FrameHistory::default(),
             recent_gpio: vec![],
             shared: shared.clone(),
             driver: None,
@@ -272,7 +276,12 @@ impl<'a> ScenarioRun<'a> {
             #[cfg(test)]
             force_observe: false,
         };
-        if let Err(msg) = run.session.apply_due_now(board) {
+        if let Err(msg) = run.session.apply_due_now(board).and_then(|()| {
+            if ethernet {
+                run.session.observe_frames(board)?;
+            }
+            Ok(())
+        }) {
             shared
                 .borrow_mut()
                 .engine
@@ -377,7 +386,12 @@ impl<'a> ScenarioRun<'a> {
             }
             self.cursors[port] = bytes.len();
         }
-        self.events.append(&mut self.completed);
+        self.frames.finish_boundary(
+            tick,
+            &mut self.events,
+            &mut self.completed,
+            self.session.take_observed_frames(),
+        );
     }
     fn collect_inputs(&mut self, outcome: &mut ScenarioOutcome) -> Option<(String, usize)> {
         let mut first_drop = None;
@@ -386,14 +400,20 @@ impl<'a> ScenarioRun<'a> {
                 continue;
             }
             if entry.index == outcome.inputs.len() {
-                let requested_bytes = match &entry.action {
-                    Action::Uart { bytes, .. } => Some(bytes.clone()),
-                    _ => None,
+                let (action, requested_bytes) = match &entry.action {
+                    Action::Ethernet(EthernetInput::Frame(data)) => (
+                        format!("Ethernet(Frame({} bytes))", data.len()),
+                        Some(data.clone()),
+                    ),
+                    Action::Uart { bytes, .. } => {
+                        (format!("{:?}", entry.action), Some(bytes.clone()))
+                    }
+                    _ => (format!("{:?}", entry.action), None),
                 };
                 outcome.inputs.push(InputRecord {
                     index: entry.index,
                     tick: entry.applied_tick,
-                    action: format!("{:?}", entry.action),
+                    action,
                     requested_bytes,
                     accepted: vec![],
                     continuations: vec![],
@@ -628,15 +648,12 @@ impl<'a> ScenarioRun<'a> {
             let pads = self.sample(board);
             let total = self.session.uart_tx_total();
             let due = self.session.next_stop().is_some_and(|due| due <= tick);
-            if pads == self.pads
-                && total == self.observed_tx_total
-                && tick <= self.earliest
-                && !due
-                && !self.force_observe()
-            {
+            let observed = pads != self.pads
+                || total != self.observed_tx_total
+                || self.session.has_observed_frames();
+            if !observed && tick <= self.earliest && !due && !self.force_observe() {
                 continue;
             }
-            let observed = pads != self.pads || total != self.observed_tx_total;
             if observed {
                 self.observe(tick, pads, total);
             } else {
@@ -679,7 +696,11 @@ impl<'a> ScenarioRun<'a> {
         outcome
             .warnings
             .extend(self.session.applied_log().warnings.iter().cloned());
+        outcome
+            .warnings
+            .extend(self.session.take_lost_frame_warning(board));
         if let Some(f) = outcome.failure.as_mut() {
+            f.recent_frames = self.frames.recent();
             f.recent_gpio = self.recent_gpio.clone();
             f.uart_tail = self
                 .uart_lines

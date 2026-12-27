@@ -642,6 +642,7 @@ impl JsDriver {
             EventKind::Fall(pin) => ("fall", Some(pin), Some(false), None, None),
             EventKind::Level(pin, high) => ("level", Some(pin), Some(high), None, None),
             EventKind::UartLine(port, line) => ("line", None, None, Some(port), Some(line)),
+            EventKind::Frame(_) => ("frame", None, None, None, None),
             EventKind::UartByte(port, _) => ("byte", None, None, Some(port), None),
         };
         json!({

@@ -1,13 +1,16 @@
 //! Boundary-local wait, monitor, counter, and input state.
 #![allow(clippy::result_large_err)]
+pub use crate::frames::FramePattern;
 use crate::report::{Failure, FailureKind, PendingWait, ScenarioOutcome, SourceSite};
 use crate::rng::{Rng, Streams};
 use essiun_wave::input::Action;
 use regex::Regex;
 use std::collections::VecDeque;
+use std::rc::Rc;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum EventKind {
+    Frame(Rc<[u8]>),
     Rise(u8),
     Fall(u8),
     Level(u8, bool),
@@ -17,6 +20,7 @@ pub enum EventKind {
 impl EventKind {
     pub fn describe(&self) -> String {
         match self {
+            Self::Frame(data) => format!("ethernet frame of {} bytes", data.len()),
             Self::Rise(p) => format!("rise(gpio{p})"),
             Self::Fall(p) => format!("fall(gpio{p})"),
             Self::Level(p, high) => format!("gpio{p} {}", if *high { "high" } else { "low" }),
@@ -32,6 +36,7 @@ pub struct Event {
 }
 #[derive(Clone, Debug)]
 pub enum Condition {
+    Frame(FramePattern),
     Rise(u8),
     Fall(u8),
     Edge(u8),
@@ -43,6 +48,7 @@ pub enum Condition {
 impl Condition {
     pub fn matches(&self, event: &Event) -> bool {
         match (self, &event.kind) {
+            (Self::Frame(pattern), EventKind::Frame(data)) => pattern.matches(data),
             (Self::Rise(p), EventKind::Rise(q))
             | (Self::Fall(p), EventKind::Fall(q))
             | (Self::Edge(p), EventKind::Rise(q) | EventKind::Fall(q)) => p == q,
@@ -56,6 +62,7 @@ impl Condition {
         match self {
             Self::Rise(p) => format!("rise(gpio{p})"),
             Self::Fall(p) => format!("fall(gpio{p})"),
+            Self::Frame(pattern) => pattern.describe(),
             Self::Edge(p) => format!("edge(gpio{p})"),
             Self::Level(p, high) => format!("gpio{p} {}", if *high { "high" } else { "low" }),
             Self::UartLine(p, s) => format!("uart{p} line {s:?}"),

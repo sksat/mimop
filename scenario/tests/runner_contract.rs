@@ -3,11 +3,13 @@ use essiun_core::board::{
     BoardControl, BoardSystem, GpioSnapshot, LedStates, LoadResult, Registers, UartRxAccept,
 };
 use essiun_core::board_io::{BoardInput, BoardSignals, GpioDrive, InputCapabilities, InputError};
+use essiun_core::ethernet::{EthernetFrame, EthernetHost, LostFrames, PushError};
 use essiun_core::fault::{DmaBusErrorKind, UartLineError};
 use essiun_core::time::Tick;
 use essiun_scenario::report::FailureKind;
-use essiun_scenario::rust_api::{gpio, ticks, uart};
-use essiun_scenario::{RunConfig, run};
+use essiun_scenario::rust_api::{FramePattern, frame, gpio, ticks, uart};
+use essiun_scenario::{Progress, RunConfig, ScenarioRun, run};
+use essiun_wave::session::Session;
 
 #[test]
 fn rust_fault_api_checks_capabilities_and_seeded_log() {
@@ -184,6 +186,10 @@ fn uno_rust_scenario_records_reset_at_boundary() {
 
 #[derive(Default)]
 struct Fake {
+    plugged: bool,
+    frames: Vec<EthernetFrame>,
+    sent: Vec<u64>,
+    lost: Option<LostFrames>,
     tick: u64,
     pads: u64,
     drive: GpioDrive,
@@ -193,10 +199,42 @@ struct Fake {
     uart_mode: u8,
     uart_attempts: usize,
 }
+impl EthernetHost for Fake {
+    fn cable_plugged(&self) -> bool {
+        self.plugged
+    }
+    fn set_cable(&mut self, plugged: bool) {
+        self.plugged = plugged
+    }
+    fn push_frame(&mut self, _: Vec<u8>) -> Result<(), PushError> {
+        if !self.plugged {
+            return Err(PushError::Unplugged);
+        }
+        if self.tick == 0 {
+            self.lost = Some(LostFrames {
+                first: Tick(0),
+                count: 1,
+            });
+        }
+        self.sent.push(self.tick);
+        Ok(())
+    }
+    fn take_frames(&mut self) -> Vec<EthernetFrame> {
+        std::mem::take(&mut self.frames)
+    }
+    fn take_lost_frames(&mut self) -> Option<LostFrames> {
+        self.lost.take()
+    }
+}
+
 impl BoardInput for Fake {
+    fn ethernet(&mut self) -> Option<&mut dyn EthernetHost> {
+        Some(self)
+    }
     fn input_capabilities(&self) -> InputCapabilities {
         InputCapabilities {
             gpio_drive_mask: 1 << 2,
+            ethernet: true,
             paced_uart_ports: if self.uart_mode == 3 && self.uart_attempts > 0 {
                 0
             } else {
@@ -244,6 +282,13 @@ impl BoardSystem for Fake {
             return false;
         }
         self.tick += 2;
+        if self.plugged {
+            self.frames.push(EthernetFrame {
+                start: Tick(self.tick - 1),
+                end: Tick(self.tick),
+                data: vec![self.tick as u8; 70],
+            });
+        }
         self.pads = if self.drive.level != 0 {
             (1 << 2) | (1 << 25)
         } else {
@@ -775,4 +820,140 @@ fn zero_time_resumption_guard_fails_at_runner_boundary() {
     assert_eq!(failure.kind, FailureKind::ScriptError);
     assert!(failure.message.contains("no progress at tick 0"));
     assert_eq!(board.tick, 0);
+}
+
+fn matching(byte: u8) -> essiun_scenario::engine::Condition {
+    frame(FramePattern(vec![(12, vec![byte, byte]), (23, vec![byte])]))
+}
+
+#[test]
+fn frame_boundary_and_reply() {
+    assert_eq!(matching(2).describe(), "ethernet frame [12]=0202 [23]=02");
+    let mut reference = None;
+    for budget in [u64::MAX, 1, 3, 5] {
+        let mut board = Fake {
+            chunks: vec![b"ready\n".to_vec()],
+            ..Default::default()
+        };
+        let mut bytes = vec![];
+        let mut session = Session::new(Default::default());
+        if budget != u64::MAX {
+            session.start_capture(&mut board, &mut bytes).unwrap();
+        }
+        let mut run = ScenarioRun::start(
+            &mut board,
+            session,
+            RunConfig::default(),
+            |s| async move {
+                s.ethernet()?.plug()?;
+                let count = s.count(frame(FramePattern::default()));
+                s.monitor()
+                    .never(frame(FramePattern(vec![(69, vec![2, 2])])));
+                s.monitor().implies(matching(2), matching(4), ticks(2));
+                s.monitor()
+                    .implies(uart(0).line("ready"), matching(2), ticks(0));
+                let other = s.clone();
+                s.spawn(async move {
+                    assert_eq!(other.wait(matching(4)).await?.tick, 4);
+                    Ok(())
+                });
+                let e = s.wait(matching(4)).within(ticks(4)).await?;
+                assert_eq!(e.tick, 4);
+                assert_eq!(e.kind.describe(), "ethernet frame of 70 bytes");
+                s.ethernet()?.send([9; 60])?;
+                s.sleep(ticks(2)).await?;
+                count.expect(3)
+            },
+            |_, _| Ok(()),
+        );
+        let out = loop {
+            if let Progress::Done(out) = run.resume(&mut board, budget) {
+                break out;
+            }
+        };
+        assert!(out.passed, "{out}");
+        assert_eq!(board.sent, [4]);
+        assert_eq!(out.inputs[1].action, "Ethernet(Frame(60 bytes))");
+        assert_eq!(out.inputs[1].requested_bytes, Some(vec![9; 60]));
+        assert_eq!(reference.get_or_insert(out.clone()), &out);
+        run.finish(&mut board).unwrap();
+        if budget == u64::MAX {
+            continue;
+        }
+        let packets = essiun_wave::pcap::parse(&bytes).unwrap();
+        assert_eq!(
+            packets
+                .iter()
+                .map(|p| (p.ns, p.data[0]))
+                .collect::<Vec<_>>(),
+            [(2000, 2), (4000, 4), (4000, 9), (6000, 6)]
+        );
+    }
+}
+
+#[test]
+fn late_frame_history() {
+    let out = run(&mut Fake::default(), Default::default(), |s| async move {
+        s.ethernet()?.plug()?;
+        s.wait(matching(20)).within(ticks(19)).await?;
+        Ok(())
+    });
+    let f = out.failure.as_ref().unwrap();
+    assert_eq!(f.kind, FailureKind::WaitTimeout);
+    assert_eq!(f.recent_frames.len(), 8);
+    assert_eq!(f.recent_frames[0].tick, 6);
+    let last = &f.recent_frames[7];
+    assert_eq!((last.tick, last.length), (20, 70));
+    assert_eq!(last.head, "14".repeat(64));
+    assert!(out.to_string().contains(&last.head));
+}
+
+#[test]
+fn ethernet_rejections() {
+    let out = run(
+        &mut essiun_rp_pico::PicoSystem::new(),
+        Default::default(),
+        |s| async move {
+            assert_eq!(s.ethernet().err().unwrap().message, "unsupported Ethernet");
+            s.wait(matching(2)).await?;
+            Ok(())
+        },
+    );
+    assert_eq!(
+        out.failure.as_ref().unwrap().message,
+        "unsupported Ethernet"
+    );
+    assert!(
+        !serde_json::to_string(&out)
+            .unwrap()
+            .contains("recent_frames")
+    );
+    let out = run(&mut Fake::default(), Default::default(), |s| async move {
+        let eth = s.ethernet()?;
+        eth.plug()?;
+        eth.unplug()?;
+        assert!(eth.send([0; 13]).unwrap_err().message.contains("13"));
+        assert!(eth.send([0; 1519]).is_err());
+        s.sleep(ticks(4)).await?;
+        s.log((line!() + 1).to_string());
+        eth.send([0; 60])
+    });
+    let f = out.failure.unwrap();
+    assert_eq!(f.kind, FailureKind::InputRejected);
+    assert!(f.recent_frames.is_empty());
+    assert_eq!(f.site.unwrap().line.to_string(), out.log[0].1);
+}
+
+#[test]
+fn link_down_loss_is_reported_once() {
+    let mut board = Fake::default();
+    let mut runner = essiun_scenario::Runner::new(&mut board, Default::default());
+    let out = runner.run(|s| async move {
+        s.ethernet()?.plug()?;
+        s.ethernet()?.send([1; 14])
+    });
+    assert!(out.passed);
+    assert_eq!(out.warnings.len(), 1);
+    assert!(out.warnings[0].starts_with("1 Ethernet frame(s) sent by the host"));
+    assert!(runner.finish().unwrap().warnings.is_empty());
 }

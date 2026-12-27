@@ -32,6 +32,12 @@ pub struct RecentGpioEdge {
     pub level: bool,
 }
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RecentFrame {
+    pub tick: u64,
+    pub length: usize,
+    pub head: String,
+}
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Failure {
     pub kind: FailureKind,
     pub tick: u64,
@@ -43,6 +49,8 @@ pub struct Failure {
     pub trigger_tick: Option<u64>,
     pub monitor: Option<String>,
     pub pending: Vec<PendingWait>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub recent_frames: Vec<RecentFrame>,
     pub recent_gpio: Vec<RecentGpioEdge>,
     pub uart_tail: Vec<Vec<String>>,
     pub pads: Option<u64>,
@@ -60,6 +68,7 @@ impl Failure {
             trigger_tick: None,
             monitor: None,
             pending: vec![],
+            recent_frames: vec![],
             recent_gpio: vec![],
             uart_tail: vec![],
             pads: None,
@@ -168,6 +177,13 @@ impl fmt::Display for ScenarioOutcome {
                     edge.pin,
                     crate::time::format_tick(edge.tick, self.sys_clk_hz),
                     edge.tick
+                )?;
+            }
+            for frame in &failure.recent_frames {
+                write!(
+                    f,
+                    "\n  recent ethernet frame: {} bytes at tick {}: {}",
+                    frame.length, frame.tick, frame.head
                 )?;
             }
             for (port, lines) in failure.uart_tail.iter().enumerate() {

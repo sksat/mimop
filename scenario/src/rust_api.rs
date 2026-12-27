@@ -1,10 +1,13 @@
 //! Thin futures interface over the boundary engine.
 #![allow(clippy::result_large_err)]
+pub use crate::engine::FramePattern;
 use crate::engine::{Condition, Engine, Event, ReadyResult, State};
 use crate::report::{Failure, FailureKind, SourceSite};
 use crate::rng::Rng;
 use essiun_core::board_io::InputCapabilities;
+use essiun_core::ethernet::{FRAME_LENGTH, PushError};
 use essiun_core::fault::{DmaBusErrorKind, Fault, FaultCapabilities, UartLineError};
+use essiun_wave::input::EthernetInput as EthernetAction;
 use essiun_wave::input::{Action, Level, PinRef};
 use std::cell::RefCell;
 use std::collections::BTreeMap;
@@ -51,6 +54,9 @@ pub fn us(n: u64) -> DurationTicks {
 }
 pub fn ns(n: u64) -> DurationTicks {
     DurationTicks::Femtoseconds(u128::from(n) * 1_000_000)
+}
+pub fn frame(pattern: FramePattern) -> Condition {
+    Condition::Frame(pattern)
 }
 pub fn gpio(pin: u8) -> GpioCondition {
     GpioCondition(pin)
@@ -110,6 +116,13 @@ impl Scenario {
             column: caller.column(),
         });
         failure
+    }
+    #[track_caller]
+    pub fn ethernet(&self) -> Result<EthernetInput, Failure> {
+        if !self.shared.borrow().caps.ethernet {
+            return Err(self.error("unsupported Ethernet"));
+        }
+        Ok(EthernetInput(self.clone()))
     }
     #[track_caller]
     pub fn gpio(&self, pin: u8) -> Result<GpioInput, Failure> {
@@ -197,6 +210,9 @@ impl Scenario {
     #[track_caller]
     fn validate_condition(&self, condition: &Condition) -> Result<(), Failure> {
         let pin = match condition {
+            Condition::Frame(_) if !self.shared.borrow().caps.ethernet => {
+                return Err(self.error("unsupported Ethernet"));
+            }
             Condition::Rise(pin)
             | Condition::Fall(pin)
             | Condition::Edge(pin)
@@ -456,6 +472,41 @@ impl GpioInput {
         Ok(())
     }
 }
+pub struct EthernetInput(Scenario);
+impl EthernetInput {
+    #[track_caller]
+    fn queue(&self, action: EthernetAction) -> Result<(), Failure> {
+        let caller = std::panic::Location::caller();
+        self.0.shared.borrow_mut().engine.queue_input_at(
+            Action::Ethernet(action),
+            Some(SourceSite {
+                file: caller.file().into(),
+                line: caller.line(),
+                column: caller.column(),
+            }),
+        );
+        Ok(())
+    }
+    #[track_caller]
+    pub fn plug(&self) -> Result<(), Failure> {
+        self.queue(EthernetAction::Cable(true))
+    }
+    #[track_caller]
+    pub fn unplug(&self) -> Result<(), Failure> {
+        self.queue(EthernetAction::Cable(false))
+    }
+    #[track_caller]
+    pub fn send(&self, bytes: impl AsRef<[u8]>) -> Result<(), Failure> {
+        let bytes = bytes.as_ref();
+        if !FRAME_LENGTH.contains(&bytes.len()) {
+            return Err(self
+                .0
+                .error(PushError::InvalidLength(bytes.len()).to_string()));
+        }
+        self.queue(EthernetAction::Frame(bytes.to_vec()))
+    }
+}
+
 pub struct UartInput {
     scenario: Scenario,
     port: u8,
