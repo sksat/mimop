@@ -262,16 +262,6 @@ impl ChainProbe {
         if state.it_state != 0 || cpu_bus.inner().effects.gpio_dirty {
             return (0, Ok(self.stride));
         }
-        let refusals = cache.refusals();
-        let probe_delay = |cache: &BlockCache<Rp2350M33>, chunk: u64| {
-            // A shifted probe in straight-line code starts a competing series
-            // of blocks that evicts the aligned ones faster than credit recovers.
-            if cache.refusals() != refusals {
-                chunk.next_multiple_of(MAX_BLOCK_INSNS as u64)
-            } else {
-                chunk
-            }
-        };
         // Reserve the deadline tick for PIO/DMA or window end.
         let run = 'chain: {
             let ticks = if DMA && let Some((writes, before_slot)) = lag {
@@ -295,7 +285,12 @@ impl ChainProbe {
                     break 'chain run;
                 }
                 if before_slot <= MIN_CHAIN_BUDGET {
-                    return (0, Ok(probe_delay(cache, self.short_chunk(before_slot))));
+                    let chunk = if cache.refusal_pending() {
+                        self.refusal_chunk(cache, cpu_bus.inner().tick.0, *block_ticks)
+                    } else {
+                        self.short_chunk(before_slot)
+                    };
+                    return (0, Ok(chunk));
                 }
                 before_slot
             } else {
@@ -327,9 +322,16 @@ impl ChainProbe {
         };
         if let Some(exit) = exit {
             profile.inc_total_steps();
+            // A fault or exit may leave a refusal for the next attempt to settle.
             return (retired, Err(exit));
         }
-        let chunk = if retired >= MIN_CHAIN_RETIRED {
+        let chunk = if cache.refusal_pending() {
+            self.refusal_chunk(
+                cache,
+                cpu_bus.inner().tick.0.saturating_add(retired),
+                *block_ticks,
+            )
+        } else if retired >= MIN_CHAIN_RETIRED {
             self.slot_retries = SLOT_RETRIES;
             self.hops = 0;
             self.stride = CHAIN_CHUNK;
@@ -356,7 +358,23 @@ impl ChainProbe {
         } else {
             self.back_off()
         };
-        (retired, Ok(probe_delay(cache, chunk)))
+        (retired, Ok(chunk))
+    }
+
+    #[cold]
+    fn refusal_chunk(
+        &mut self,
+        cache: &mut BlockCache<Rp2350M33>,
+        now: u64,
+        block_ticks: u64,
+    ) -> u64 {
+        self.stride = CHAIN_CHUNK;
+        self.hops = 0;
+        // A shifted probe would build a second series of straight-line blocks.
+        let wait = cache.settle_refusal(now, block_ticks, 0);
+        wait.max(1)
+            .checked_next_multiple_of(MAX_BLOCK_INSNS as u64)
+            .unwrap_or(u64::MAX)
     }
 }
 
@@ -448,7 +466,6 @@ where
     L: CoreBusStorage<'a, ()>,
     P: crate::mpu::MpuPolicyStorage<'m, ()>,
 {
-    cache.set_tick(cpu_bus.inner().tick.0);
     let probe = state.pc();
     let Some(block) = validated_block(cache, window, &*cpu_bus, probe).filter(|b| b.runnable())
     else {
@@ -8652,6 +8669,22 @@ mod tests {
         sys
     }
 
+    fn compare_execution(sys: &Rp2350System, reference: &Rp2350System) {
+        let tick = sys.current_tick.0;
+        assert_eq!(sys.current_tick, reference.current_tick);
+        assert_eq!(sys.bus.sram().as_slice(), reference.bus.sram().as_slice());
+        for (a, b) in [
+            (&sys.core0, &reference.core0),
+            (&sys.core1, &reference.core1),
+        ] {
+            assert_eq!(format!("{a:?}"), format!("{b:?}"), "tick {tick}");
+        }
+        assert_eq!(
+            format!("{:?}", sys.profile),
+            format!("{:?}", reference.profile)
+        );
+    }
+
     fn check_refusal(make: impl Fn() -> Rp2350System) -> Rp2350System {
         let mut reference = make();
         let mut sys = make();
@@ -8662,19 +8695,10 @@ mod tests {
             }
             sys.run_until(Tick(tick));
             assert_eq!(sys.current_tick, Tick(tick));
-            assert_eq!(sys.bus.sram().as_slice(), reference.bus.sram().as_slice());
-            for (a, b) in [
-                (&sys.core0, &reference.core0),
-                (&sys.core1, &reference.core1),
-            ] {
-                assert_eq!(format!("{a:?}"), format!("{b:?}"), "tick {tick}");
-            }
-            assert_eq!(
-                format!("{:?}", sys.profile),
-                format!("{:?}", reference.profile)
-            );
+            compare_execution(&sys, &reference);
         }
         assert!(sys.block_cache.refusals() > 0);
+        assert!(!sys.block_cache.refusal_pending());
         sys
     }
 
@@ -8691,6 +8715,7 @@ mod tests {
         assert!(sys.run_single_quiet::<false, false, true, false, false>(0, Tick(end)));
         assert!(sys.block_cache.refusals() > 0);
         let next = end + sys.chain_probes[0].countdown;
+        assert_eq!(sys.block_cache.fresh_validations(), 1);
         assert_eq!(next, 2 * MAX_BLOCK_INSNS as u64);
 
         let ticks = 2 * CACHE_SLOTS * MAX_BLOCK_INSNS;
@@ -8698,7 +8723,10 @@ mod tests {
         sys.run_until(Tick(ticks as u64));
         assert_eq!(sys.current_tick, Tick(ticks as u64));
         assert!(sys.block_cache.refusals() > 0);
-        assert!(sys.block_cache.built_instructions() > (CACHE_SLOTS * MAX_BLOCK_INSNS) as u64);
+        assert_eq!(
+            sys.block_cache.built_instructions(),
+            (CACHE_SLOTS * MAX_BLOCK_INSNS) as u64
+        );
         for i in 0..ticks {
             if !i.is_multiple_of(MAX_BLOCK_INSNS) {
                 assert!(
@@ -8774,25 +8802,182 @@ mod tests {
         assert_eq!(sys.block_cache.refusals(), 2);
     }
 
-    fn check_build_bound(dual: bool) {
-        let ticks = 240_000;
-        let mut sys = limited_cache_system(0, &vec![0x3001; ticks + 256], dual);
-        let before = sys.block_cache.built_instructions();
-        sys.run_until(Tick(ticks as u64));
-        assert_eq!(sys.current_tick.0, ticks as u64);
-        let built = sys.block_cache.built_instructions() - before;
-        assert!(built <= ticks as u64 / 64, "{built} instructions");
-        assert!(built > 0 && sys.block_cache.refusals() > 0);
+    #[test]
+    fn deferred_refusal_after_exit() {
+        let mut sys = limited_cache_system(0, &[0x3401, 0x4718, 0xe7fe], false);
+        f3_state_mut(&mut sys, 0).r[3] = 0xf000_0001;
+        sys.block_cache.fill(BUILD_PC, &[1, 0x34, 0x18, 0x47]);
+        assert!(sys.block_cache.validated(0, &[]).is_none());
+        sys.run_single_quiet::<false, false, true, false, false>(0, Tick(16));
+        assert_eq!(sys.block_ticks(), 1);
+        assert!(sys.block_cache.refusal_pending());
+        f3_state_mut(&mut sys, 0).set_pc(BUILD_PC + 4);
+        sys.run_single_quiet::<false, false, true, false, false>(0, Tick(32));
+        assert!(!sys.block_cache.refusal_pending());
     }
 
     #[test]
-    fn single_build_bound() {
-        check_build_bound(false);
+    fn short_dma_slot_settles_refusal() {
+        let mut sys = limited_cache_system(0, &[0x6808, 0xe7fd], false);
+        f3_state_mut(&mut sys, 0).r[1] = BUILD_PC + 0x800;
+        sys.block_cache.fill(BUILD_PC, &[8, 0x68, 0xfd, 0xe7]);
+        assert!(sys.block_cache.validated(0, &[]).is_none());
+        program_ch0_m2m(
+            &mut sys,
+            BUILD_PC + 0x1000,
+            BUILD_PC + 0x2000,
+            128,
+            CTRL_EN | CTRL_DATA_SIZE_WORD | CTRL_INCR_READ | CTRL_INCR_WRITE | CTRL_TREQ_UNPACED,
+        );
+        sys.run_single_quiet::<true, true, false, false, false>(0, Tick(16));
+        assert_eq!(sys.block_ticks(), 0);
+        assert!(!sys.block_cache.refusal_pending());
     }
 
     #[test]
-    fn dual_build_bound() {
-        check_build_bound(true);
+    fn seeded_mixed_code_matches_steps_across_restore() {
+        use essiun_core::state::SaveState;
+        let mut seed = 0x562b_23d1u32;
+        let mut random = || {
+            seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
+            seed >> 16
+        };
+        // R1 targets the immediate of the first ADDS. R2 is the loop entry.
+        let mut code = vec![0x3001, 0x7008, 0x2800, 0xbf14, 0x3401, 0x3501];
+        let calls = code.len();
+        code.resize(calls + 32, 0);
+        code.push(0x4710);
+        for i in 0..16 {
+            let at = calls + 2 * i;
+            let bl = forward_bl(code.len() - at - 2);
+            code[at..at + 2].copy_from_slice(&bl);
+            for _ in 0..(random() % 4 + 24 * (i % 2) as u32) {
+                code.push(0x3000 | (random() as u16 & 0xff));
+            }
+            code.push(0x4770);
+        }
+        for dual in [false, true] {
+            let make = || {
+                let mut sys = sweep_system(0, &code, dual);
+                sys.scs0.write(0xd08, F3_VTOR);
+                sys.bus
+                    .sram_mut()
+                    .load(F3_VTOR + 60, &(F3_HANDLER | 1).to_le_bytes());
+                sys.bus.sram_mut().load(F3_HANDLER, &[1, 0x36, 0x70, 0x47]);
+                enable_systick(&mut sys, 256);
+                for core in 0..=usize::from(dual) {
+                    let cpu = f3_state_mut(&mut sys, core);
+                    cpu.reg.set_sp_main(0x2008_0000 - core as u32 * 0x10000);
+                    cpu.r[1] = cpu.pc();
+                }
+                sys
+            };
+            let mut sys = make();
+            let mut reference = make();
+            for slice in 0..40 {
+                let end = Tick(sys.current_tick.0 + 1 + u64::from(random() % 401));
+                sys.run_until(end);
+                assert_eq!(sys.current_tick, end);
+                while reference.current_tick < end {
+                    assert!(reference.step_one());
+                }
+                compare_execution(&sys, &reference);
+                if slice == 19 {
+                    assert!(sys.block_cache.refusals() > 0);
+                    assert!(f3_state_mut(&mut sys, 0).r[6] > 0);
+                    for system in [&mut sys, &mut reference] {
+                        system.restore_state(&system.save_state().unwrap()).unwrap();
+                    }
+                }
+            }
+            assert!(sys.block_ticks() > 0);
+        }
+    }
+
+    fn sweep_system(remaining: usize, code: &[u16], dual: bool) -> Rp2350System {
+        let mut sys = limited_cache_system(remaining, code, false);
+        if dual {
+            sys.launch_core1(BUILD_PC + 0x30001, 0x2008_0000, BUILD_PC);
+            sys.bus.sram_mut().load(
+                BUILD_PC + 0x30000,
+                &code
+                    .iter()
+                    .flat_map(|x| x.to_le_bytes())
+                    .collect::<Vec<_>>(),
+            );
+        }
+        for core in 0..=usize::from(dual) {
+            let state = f3_state_mut(&mut sys, core);
+            state.r[1] = BUILD_PC + 0x70000 + 4 * core as u32;
+            state.r[2] = state.pc() | 1;
+        }
+        sys
+    }
+
+    // Forward BL offsets in halfwords, within the first 2 MiB.
+    fn forward_bl(offset: usize) -> [u16; 2] {
+        assert!(offset < 1 << 20);
+        [
+            0xf000 | (offset >> 11) as u16,
+            0xf800 | (offset as u16 & 0x7ff),
+        ]
+    }
+
+    fn check_build_bound(code: &[u16]) {
+        const TICKS: u64 = 3_000_000;
+        for dual in [false, true] {
+            let mut sys = sweep_system(CACHE_SLOTS, code, dual);
+            sys.run_until(Tick(TICKS));
+            assert_eq!(sys.current_tick.0, TICKS);
+            let cost = sys.block_cache.build_units() + 8 * sys.block_cache.fresh_validations();
+            // Builds and retries each get ticks / 96. A third share covers
+            // the last unpaid wait for these sweeps, including the cold start.
+            let limit = CACHE_SLOTS as u64 * 180 + sys.block_ticks() + TICKS / 32;
+            assert!(
+                cost <= limit,
+                "dual={dual} len={} cost={cost} limit={limit}",
+                code.len()
+            );
+            assert!(sys.block_cache.refusals() > 0);
+        }
+    }
+
+    #[test]
+    fn call_sweep_build_bound() {
+        const N: usize = 4096;
+        for k in [1, 2, 5, 9] {
+            let mut code = Vec::new();
+            for i in 0..N {
+                code.extend(forward_bl(2 * N + 1 + i * k - (2 * i + 2)));
+            }
+            code.push(0x4710);
+            for _ in 0..N {
+                code.extend(std::iter::repeat_n(0x3001, k - 1));
+                code.push(0x4770);
+            }
+            check_build_bound(&code);
+        }
+    }
+
+    #[test]
+    fn straight_build_bound() {
+        for pair in [[0x3001, 0x3001], [0x6808, 0x6008]] {
+            let mut code = pair.repeat(16384);
+            code.push(0x4710);
+            check_build_bound(&code);
+        }
+    }
+
+    #[test]
+    fn fitting_loop_recovers_after_sweep() {
+        let mut code = vec![0x3001; 32768 + 63];
+        code.push(0xe7bf);
+        let mut sys = sweep_system(CACHE_SLOTS, &code, false);
+        sys.run_until(Tick(32768));
+        assert!(sys.block_cache.refusals() > 0);
+        let before = sys.block_ticks();
+        sys.run_until(Tick(32768 + 3_000_000));
+        assert!(sys.block_ticks() - before > 1_800_000);
     }
 
     #[test]

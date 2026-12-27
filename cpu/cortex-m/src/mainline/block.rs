@@ -5,6 +5,7 @@
 //! and restores without invalidation hooks. The caller must keep that window
 //! stable, report overlapping stores, and start outside an IT block.
 
+mod budget;
 mod cache;
 
 use super::MainlineProfile;

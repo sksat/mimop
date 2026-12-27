@@ -16,7 +16,6 @@ use std::{cell::Cell, ops::Range};
 
 const SLOTS: usize = 2048;
 const INITIAL: u64 = 128;
-const MIN_BACKOFF: u64 = 16;
 
 #[derive(Default)]
 pub(super) struct Scheduler {
@@ -355,6 +354,7 @@ impl Rp2350System {
         &mut self,
         rec: &mut Recorder,
         budget: u64,
+        rolled_back: &mut u64,
     ) -> Result<(u64, Option<QuietExit>, BusEffects), u64> {
         #[cfg(debug_assertions)]
         let rcp = self.rcp;
@@ -394,6 +394,7 @@ impl Rp2350System {
         debug_assert_eq!(self.rcp, rcp);
         // Validation stamps may refer to speculative instruction bytes.
         self.block_cache.begin_chain();
+        *rolled_back = rolled_back.saturating_add(lead.0).saturating_add(paired);
         self.quantum.rollbacks += 1;
         // A full-length replay would repeat the same final hull conflict.
         Err(if paired < lead.0 { paired } else { 0 })
@@ -434,25 +435,20 @@ impl Rp2350System {
         } else {
             q.min(available)
         };
-        let refusals = self.block_cache.refusals();
-        let mut result = self.attempt(&mut rec, budget);
+        let mut rolled_back = 0;
+        let mut result = self.attempt(&mut rec, budget, &mut rolled_back);
         if let Err(prefix) = result
             && prefix >= MIN_CHAIN_RETIRED
         {
-            result = self.attempt(&mut rec, prefix);
+            result = self.attempt(&mut rec, prefix, &mut rolled_back);
         }
         let wrote = rec.count.get() != 0;
         self.quantum.scratch = Some(rec);
         let Ok((n, exit, mut effects)) = result else {
-            return self.quantum_fallback::<PWM>(end, pio);
+            return self.quantum_fallback::<PWM>(end, pio, rolled_back, true);
         };
-        let refused = self.block_cache.refusals() != refusals;
         if n == 0 && exit.is_none() {
-            if refused {
-                return self.quantum_fallback::<PWM>(end, pio);
-            }
-            // An unadmitted leader instruction says nothing about contention.
-            return self.run_dual_quiet::<false, PWM>(Tick(now + 1), pio);
+            return self.quantum_fallback::<PWM>(end, pio, rolled_back, false);
         }
         self.batch_break = false;
         self.quantum.commits += 1;
@@ -494,18 +490,12 @@ impl Rp2350System {
                 );
             }
         }
-        if refused {
-            // A refused trailer wastes the leader chain and both checkpoints
-            // even when the shorter prefix commits on retry.
-            self.quantum.back_off(self.current_tick.0);
+        if self.block_cache.refusal_pending() {
+            self.settle_quantum_refusal(rolled_back);
         } else if n >= MIN_CHAIN_RETIRED {
             // Keep speculative stores bounded even after long idle windows.
             self.quantum.budget = (q * 2).min(if !wrote && n == q { 1 << 20 } else { 4096 });
-            // Short successes between failures should preserve some spacing.
-            self.quantum.backoff /= 2;
-            if self.quantum.backoff < MIN_BACKOFF {
-                self.quantum.backoff = 0;
-            }
+            self.quantum.backoff = 0;
         }
         if pio {
             // Same write-back as the single-core loop after its PIO tail.
@@ -519,16 +509,44 @@ impl Rp2350System {
         true
     }
 
-    fn quantum_fallback<const PWM: bool>(&mut self, end: Tick, pio: bool) -> bool {
-        self.quantum.back_off(self.current_tick.0);
-        self.run_dual_quiet::<false, PWM>(end.min(Tick(self.quantum.resume)), pio)
+    #[cold]
+    fn settle_quantum_refusal(&mut self, rolled_back: u64) {
+        let now = self.current_tick.0;
+        let extra_loss = 64u64.saturating_add(rolled_back.saturating_mul(4));
+        let wait = self
+            .block_cache
+            .settle_refusal(now, self.block_ticks, extra_loss);
+        // Without a wait the credit is back. A short budget would only start
+        // more chains, and each start cuts straight code into new blocks.
+        if wait != 0 {
+            self.quantum.budget = INITIAL;
+            self.quantum.resume = now.saturating_add(wait);
+        }
+    }
+
+    fn quantum_fallback<const PWM: bool>(
+        &mut self,
+        end: Tick,
+        pio: bool,
+        rolled_back: u64,
+        failed: bool,
+    ) -> bool {
+        let now = self.current_tick.0;
+        if self.block_cache.refusal_pending() {
+            self.settle_quantum_refusal(rolled_back);
+        } else if failed {
+            self.quantum.back_off(now);
+        }
+        // An unadmitted leader instruction says nothing about contention.
+        let until = self.quantum.resume.max(now.saturating_add(1));
+        self.run_dual_quiet::<false, PWM>(end.min(Tick(until)), pio)
     }
 }
 
 impl Scheduler {
     fn back_off(&mut self, now: u64) {
         self.budget = INITIAL;
-        self.backoff = (self.backoff * 2).clamp(MIN_BACKOFF, 4096);
+        self.backoff = (self.backoff * 2).clamp(16, 4096);
         self.resume = now.saturating_add(self.backoff);
     }
 }
@@ -537,18 +555,6 @@ impl Scheduler {
 mod tests {
     use super::*;
     use block_bus::Mode;
-
-    #[test]
-    fn clean_commits_decay_backoff_to_zero() {
-        use super::super::tests::{BUILD_PC, limited_cache_system};
-        let mut sys = limited_cache_system(2, &[0xe7fe], true);
-        sys.bus.sram_mut().load(BUILD_PC + 0x100, &[0xfe, 0xe7]);
-        sys.quantum.backoff = 64;
-        for expected in [32, 16, 0] {
-            assert!(sys.run_dual_quantum::<false>(Tick(1024), false));
-            assert_eq!(sys.quantum.backoff, expected);
-        }
-    }
 
     #[test]
     fn refused_trailer_backs_off_after_prefix_commit() {
@@ -563,8 +569,9 @@ mod tests {
         assert!(sys.block_cache.refusals() > 0);
         assert_eq!(sys.quantum.rollbacks, 1);
         assert_eq!(sys.quantum.ticks, MAX_BLOCK_INSNS as u64);
-        assert_eq!(sys.quantum.backoff, 16);
-        assert_eq!(sys.quantum.resume, sys.current_tick.0 + 16);
+        assert_eq!(sys.quantum.backoff, 0);
+        let loss = 8 * (1 + sys.block_cache.fresh_validations()) + 64 + 4 * (127 + 16) - 16;
+        assert_eq!(sys.quantum.resume, sys.current_tick.0 + loss * 96);
     }
 
     #[test]
