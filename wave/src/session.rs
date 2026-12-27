@@ -594,6 +594,31 @@ mod tests {
     }
 
     #[test]
+    fn tap_tracks_reset_between_runs() {
+        let make = || {
+            let mut b = board(26);
+            b.variable = true;
+            b
+        };
+        let mut b = make();
+        let mut s = Session::new(Default::default());
+        s.observe_frames(&mut b).unwrap();
+        s.run_until(&mut b, 16).unwrap();
+        s.push_scenario_input(&mut b, Action::Reset).unwrap();
+        s.run_until(&mut b, 24).unwrap();
+        let expected = s.take_observed_frames();
+        assert_eq!(expected[0].ns, 17_000);
+
+        let mut b = make();
+        let mut tap = FrameTap::new(&mut b).unwrap();
+        tap.run(&mut b, Tick(16));
+        b.reset().unwrap();
+        tap.sync(&mut b);
+        tap.run(&mut b, Tick(24));
+        assert_eq!(tap.take(), expected);
+    }
+
+    #[test]
     fn observation_and_capture_share_the_cable() {
         for capture_first in [true, false] {
             let mut b = board(100);

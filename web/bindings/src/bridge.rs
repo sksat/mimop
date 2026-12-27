@@ -673,7 +673,11 @@ impl WebSystem {
     }
 
     pub fn board_reset(&mut self) -> Result<(), String> {
-        self.board.reset().map_err(|e| e.to_string())
+        self.board.reset().map_err(|e| e.to_string())?;
+        if let Some(tap) = &mut self.tap {
+            tap.sync(self.board.as_mut());
+        }
+        Ok(())
     }
 
     #[cfg(feature = "scenario")]

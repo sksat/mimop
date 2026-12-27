@@ -138,3 +138,39 @@ fn scenario_matches_capture() {
     b.set_ethernet_cable(false).unwrap();
     assert_eq!(b.drain_ethernet_frames().len(), 71);
 }
+
+#[test]
+fn reset_between_large_slices_matches_capture() {
+    use essiun_testkit::firmware::build_h743_eth_ping_with_flags;
+    use essiun_wave::input::Action;
+    let Some(elf) = build_h743_eth_ping_with_flags(&["-DDIVIDE_HSI"]) else {
+        return;
+    };
+    const SLICE: u64 = 1_000_000;
+    let mut board = NucleoH743zi2System::new();
+    board.load_elf(&elf).unwrap();
+    board.ethernet().unwrap().set_cable(true);
+    let mut bytes = vec![];
+    let mut s = Session::new(Default::default());
+    s.start_capture(&mut board, &mut bytes).unwrap();
+    s.run_until(&mut board, SLICE).unwrap();
+    assert_eq!(board.sys_clk_hz(), 8_000_000);
+    let reset_tick = board.current_tick().0;
+    s.push_scenario_input(&mut board, Action::Reset).unwrap();
+    assert_eq!(board.sys_clk_hz(), 64_000_000);
+    s.run_until(&mut board, reset_tick + SLICE).unwrap();
+    s.finish(&mut board).unwrap();
+    let expected = pcap::parse(&bytes).unwrap();
+    assert_eq!(expected.len(), 2);
+
+    let mut b = EmulatorBridge::new("nucleo-h743zi2").unwrap();
+    b.load_elf(&elf).unwrap();
+    b.set_ethernet_cable(true).unwrap();
+    b.run_slice(SLICE as f64);
+    assert_eq!(b.current_tick(), reset_tick as f64);
+    b.board_reset().unwrap();
+    assert_eq!(b.ethernet_cable(), Some(true));
+    assert_eq!(packets(&b.drain_ethernet_frames()), expected[..1]);
+    b.run_slice(SLICE as f64);
+    assert_eq!(packets(&b.drain_ethernet_frames()), expected[1..]);
+}

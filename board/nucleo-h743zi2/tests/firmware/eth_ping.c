@@ -216,6 +216,10 @@ static void receive(const byte *p, unsigned len) {
 }
 
 void reset(void) {
+#ifdef DIVIDE_HSI
+    /* RCC_CR.HSIDIV: 8 MHz, so that a system reset changes the clock. */
+    REG(0x58024400) |= 3 << 3;
+#endif
     init();
     print("ready\r\n");
     unsigned up = 0;

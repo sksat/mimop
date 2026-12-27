@@ -135,6 +135,10 @@ pub fn build_h743_asm(manifest_dir: &str, name: &str) -> Option<Vec<u8>> {
 pub use build_h743_asm as build_h753_asm;
 
 pub fn build_h743_eth_ping() -> Option<Vec<u8>> {
+    build_h743_eth_ping_with_flags(&[])
+}
+
+pub fn build_h743_eth_ping_with_flags(flags: &[&str]) -> Option<Vec<u8>> {
     if !require_tools(&["arm-none-eabi-gcc"]) {
         return None;
     }
@@ -144,6 +148,7 @@ pub fn build_h743_eth_ping() -> Option<Vec<u8>> {
     run_step(
         Command::new("arm-none-eabi-gcc")
             .current_dir(dir)
+            .args(flags)
             .args([
                 "-mcpu=cortex-m7",
                 "-mthumb",

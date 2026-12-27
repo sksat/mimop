@@ -80,8 +80,13 @@ impl FrameTap {
     }
 
     pub fn after_step<B: BoardSystem + BoardInput + ?Sized>(&mut self, board: &mut B) {
+        self.sync(board);
+    }
+
+    /// Call before resuming if the host may have changed the board clock.
+    pub fn sync<B: BoardSystem + BoardInput + ?Sized>(&mut self, board: &mut B) {
         self.ethernet
-            .after_step(board, board.current_tick().0, Some(&mut self.timeline))
+            .drain(board, Some(&mut self.timeline))
             .expect("tap has no fallible writer");
     }
 
