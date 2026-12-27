@@ -672,6 +672,13 @@ impl WebSystem {
             .map_err(|e| e.to_string())
     }
 
+    pub(crate) fn take_frames(&mut self) -> Vec<essiun_wave::session::CableFrame> {
+        self.tap
+            .as_mut()
+            .map(|tap| tap.take(self.board.as_mut()))
+            .unwrap_or_default()
+    }
+
     pub fn board_reset(&mut self) -> Result<(), String> {
         self.board.reset().map_err(|e| e.to_string())?;
         if let Some(tap) = &mut self.tap {

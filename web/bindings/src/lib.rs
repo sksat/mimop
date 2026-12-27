@@ -323,10 +323,7 @@ impl EmulatorBridge {
         let frames = self.scenario.take_frames();
         #[cfg(not(feature = "scenario"))]
         let frames = Vec::new();
-        for frame in frames
-            .into_iter()
-            .chain(self.system.tap.iter_mut().flat_map(|tap| tap.take()))
-        {
+        for frame in frames.into_iter().chain(self.system.take_frames()) {
             bytes.extend(frame.ns.to_le_bytes());
             bytes.push(u8::from(
                 frame.source == essiun_wave::session::FrameSource::Host,

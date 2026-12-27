@@ -80,7 +80,11 @@ impl FrameTap {
     }
 
     pub fn after_step<B: BoardSystem + BoardInput + ?Sized>(&mut self, board: &mut B) {
-        self.sync(board);
+        // Frames carry their own end tick, so they can wait in the board until
+        // the segment that converts it ends.
+        if board.sys_clk_hz() != self.timeline.hz() {
+            self.sync(board);
+        }
     }
 
     /// Call before resuming if the host may have changed the board clock.
@@ -90,7 +94,8 @@ impl FrameTap {
             .expect("tap has no fallible writer");
     }
 
-    pub fn take(&mut self) -> Vec<CableFrame> {
+    pub fn take<B: BoardSystem + BoardInput + ?Sized>(&mut self, board: &mut B) -> Vec<CableFrame> {
+        self.sync(board);
         std::mem::take(self.ethernet.observed.as_mut().unwrap())
     }
 }

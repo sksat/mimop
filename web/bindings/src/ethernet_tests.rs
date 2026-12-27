@@ -174,3 +174,19 @@ fn reset_between_large_slices_matches_capture() {
     b.run_slice(SLICE as f64);
     assert_eq!(packets(&b.drain_ethernet_frames()), expected[1..]);
 }
+
+#[test]
+fn reset_preserves_frames_from_single_steps() {
+    use essiun_testkit::firmware::build_h743_eth_ping_with_flags;
+    let Some(elf) = build_h743_eth_ping_with_flags(&["-DDIVIDE_HSI"]) else {
+        return;
+    };
+    let mut b = EmulatorBridge::new("nucleo-h743zi2").unwrap();
+    b.load_elf(&elf).unwrap();
+    b.set_ethernet_cable(true).unwrap();
+    while b.current_tick() < 1_000_000. {
+        assert!(b.step_one());
+    }
+    b.board_reset().unwrap();
+    assert_eq!(packets(&b.drain_ethernet_frames()).len(), 1);
+}

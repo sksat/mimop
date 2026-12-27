@@ -578,7 +578,7 @@ mod tests {
         let mut b = make();
         let mut tap = FrameTap::new(&mut b).unwrap();
         tap.run(&mut b, Tick(24));
-        assert_eq!(tap.take(), expected);
+        assert_eq!(tap.take(&mut b), expected);
 
         let mut b = make();
         let mut s = Session::new(Default::default());
@@ -587,10 +587,43 @@ mod tests {
         let mut continued = s.frame_tap().unwrap();
         assert!(b.step_one());
         continued.after_step(&mut b);
-        assert_eq!(continued.take(), expected);
+        assert_eq!(continued.take(&mut b), expected);
         continued.run(&mut b, Tick(u64::MAX));
         assert_eq!(b.tick, 26);
-        assert!(continued.take().is_empty());
+        assert!(continued.take(&mut b).is_empty());
+    }
+
+    #[test]
+    fn tap_single_steps_across_clock_change() {
+        let make = || {
+            let mut b = board(20);
+            b.variable = true;
+            b
+        };
+        let mut b = make();
+        let mut s = Session::new(Default::default());
+        s.observe_frames(&mut b).unwrap();
+        s.run_until(&mut b, 12).unwrap();
+        b.frames.push(frame(12));
+        s.run_until(&mut b, 20).unwrap();
+        let expected = s.take_observed_frames();
+        assert_eq!(expected.len(), 2);
+
+        let mut b = make();
+        let mut tap = FrameTap::new(&mut b).unwrap();
+        while b.tick < 20 {
+            let polls = b.polls;
+            let hz = b.hz;
+            assert!(b.step_one());
+            if b.tick == 12 {
+                b.frames.push(frame(12));
+            }
+            tap.after_step(&mut b);
+            if b.hz == hz {
+                assert_eq!(b.polls, polls);
+            }
+        }
+        assert_eq!(tap.take(&mut b), expected);
     }
 
     #[test]
@@ -615,7 +648,7 @@ mod tests {
         b.reset().unwrap();
         tap.sync(&mut b);
         tap.run(&mut b, Tick(24));
-        assert_eq!(tap.take(), expected);
+        assert_eq!(tap.take(&mut b), expected);
     }
 
     #[test]

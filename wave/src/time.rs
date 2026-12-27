@@ -18,6 +18,9 @@ impl Timeline {
             start: (u128::from(tick) * ATTO).div_ceil(u128::from(hz)),
         }
     }
+    pub(crate) fn hz(&self) -> u64 {
+        self.hz
+    }
     fn elapsed(&self, tick: u64) -> u128 {
         u128::from(tick - self.tick) * ATTO
     }
