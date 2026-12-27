@@ -601,13 +601,16 @@ where
             ChainBus::Plain(inner, code) => (&mut **inner, code),
             ChainBus::Mixed(bus) => (&mut *bus.inner, &mut bus.code),
         };
-        let Some((block, reused)) = cache.chain_block_if(
+        let Some((slot, reused)) = cache.chain_block_if(
             pc,
             || window.code_bytes(&*inner, &(), pc, MAX_BLOCK_BYTES as u32),
             &admit,
         ) else {
             break BlockStop::Ended;
         };
+        // The lowered executor also reads stamped successors, so the block
+        // must borrow the cache shared.
+        let block = cache.at(slot);
         if reused {
             debug_assert!(
                 window
@@ -621,9 +624,6 @@ where
             mode.hull(hull.clone());
         }
 
-        // Reborrow the validated slot through the shared cache so the
-        // lowered executor can also read its stamped successors.
-        let block = cache.lookup(pc).unwrap();
         let remaining = budget - retired;
         let (run, inner) = if block.self_loop() && !block.lowered() {
             let run = if !block.mixed() && block.linear() {

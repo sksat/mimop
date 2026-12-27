@@ -20,7 +20,7 @@ use super::execute::{
 use super::state::CpuState;
 use super::uop::{self, Uop, UopClass};
 pub use cache::BlockCache;
-use cache::SLOTS;
+use cache::{SLOTS, Slot};
 use essiun_core::bus::BusAccessor;
 
 pub const MAX_BLOCK_INSNS: usize = 16;
@@ -75,8 +75,8 @@ pub struct Block {
     classes: [UopClass; MAX_BLOCK_INSNS],
     uops: [Uop; MAX_BLOCK_INSNS],
     fallthrough: u32,
-    target_slot: u16,
-    fallthrough_slot: u16,
+    target_slot: Slot,
+    fallthrough_slot: Slot,
     entries: [BlockInsn; MAX_BLOCK_INSNS],
     // Zero is unconditional. Otherwise the high nibble is the current condition.
     it_before: [u8; MAX_BLOCK_INSNS],
@@ -349,8 +349,8 @@ impl Block {
         chain_it: None,
         it_before: [0; MAX_BLOCK_INSNS],
         fallthrough: 0,
-        target_slot: SLOTS as u16,
-        fallthrough_slot: SLOTS as u16,
+        target_slot: Slot::FIRST,
+        fallthrough_slot: Slot::FIRST,
         classes: [UopClass::Register; MAX_BLOCK_INSNS],
         uops: [Uop::Nop; MAX_BLOCK_INSNS],
         saved: [0; MAX_BLOCK_BYTES / 8],
@@ -460,8 +460,8 @@ impl Block {
             .fold(0, |flags, entry| flags | entry.flags);
         // Only the final prefix determines which jumps stay inside the block.
         block.fallthrough = pc.wrapping_add(block.len.into());
-        block.target_slot = BlockCache::<P>::chain_slot(block.target);
-        block.fallthrough_slot = BlockCache::<P>::chain_slot(block.fallthrough);
+        block.target_slot = BlockCache::<P>::slot(block.target);
+        block.fallthrough_slot = BlockCache::<P>::slot(block.fallthrough);
         if block.runnable() {
             let end = if block.self_loop() { 0 } else { uop::EXIT };
             block.lowered = (0..block.count as usize).all(|i| {
@@ -1161,7 +1161,7 @@ fn execute_lowered<
             if retired == budget {
                 return finish_pass(block, pc, retired, budget, true);
             }
-            (pc, BlockCache::<P>::chain_slot(pc))
+            (pc, BlockCache::<P>::slot(pc))
         } else if index == uop::EXIT {
             (block.target, block.target_slot)
         } else {
@@ -1171,18 +1171,15 @@ fn execute_lowered<
         // No uop writes ITSTATE; the IT executor materialises it only at the
         // final exit below, so it is zero at every transition in both modes.
         debug_assert_eq!(state.it_state, 0);
-        if slot as usize >= SLOTS {
-            state.set_pc(pc);
-            return finish_pass(block, pc, retired, budget, indirect);
-        }
         index = 0;
         if pc == block.pc {
             continue;
         }
         // A stamp hit cannot enlarge the hull. Leave validation and hull
         // changes to the caller, keeping PC implicit on direct transitions.
+        // No tag is odd or an exception return.
         if let Some(cache) = cache {
-            let next = &cache.slots[slot as usize];
+            let next = cache.at(slot);
             if next.pc == pc && next.stamp == cache.epoch && next.chain_it == Some(IT) {
                 debug_assert!(next.lowered);
                 block = next;
@@ -1190,10 +1187,7 @@ fn execute_lowered<
             }
         }
         state.set_pc(pc);
-        return BlockRun {
-            retired,
-            stop: BlockStop::Ended,
-        };
+        return finish_pass(block, pc, retired, budget, indirect);
     };
     // The index still identifies the first unretired instruction on faults
     // and when the budget expires on a taken jump.
@@ -2524,7 +2518,9 @@ mod tests {
 
     #[test]
     fn lowered_chain_stops_at_high_fallthrough() {
-        let cache = stamped(&[(0xefff_fffe, &[0x3001]), (0xf000_0000, &[0x3101])]);
+        let mut cache = stamped(&[(0xefff_fffe, &[0x3001])]);
+        let live = bytes(&[0x3101]);
+        assert!(cache.chain_block(0xf000_0000, || Some(&live)).is_none());
         assert_eq!(
             compare_chain_from(&cache, &CpuState::default(), 0xefff_fffe),
             (0xf000_0000, 1, Stop::Ended)

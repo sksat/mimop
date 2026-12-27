@@ -2,6 +2,8 @@ use super::{Block, MainlineProfile, budget::Budget};
 use std::{fmt, marker::PhantomData};
 
 pub(super) const SLOTS: usize = 1024;
+/// No block has a tag here or above. These PCs include exception returns.
+const UNTAGGED: u32 = 0xf000_0000;
 
 /// Profile-specific derived data. Exclude from snapshot serialization and
 /// equality, since replacement history has no architectural significance.
@@ -34,6 +36,15 @@ impl<P: MainlineProfile> fmt::Debug for BlockCache<P> {
     }
 }
 
+/// Where the cache looks for a PC. Blocks keep the slots of their successors,
+/// and a chain keeps the slot of the block that joined it.
+#[derive(Clone, Copy)]
+pub struct Slot(u16);
+
+impl Slot {
+    pub(super) const FIRST: Self = Self(0);
+}
+
 impl<P: MainlineProfile> BlockCache<P> {
     fn index(pc: u32) -> usize {
         // Adding the window number separates equal offsets of nearby windows,
@@ -42,14 +53,16 @@ impl<P: MainlineProfile> BlockCache<P> {
         ((pc >> 1).wrapping_add(pc >> (1 + SLOTS.ilog2()))) as usize & (SLOTS - 1)
     }
 
-    // SLOTS keeps non-chainable exits distinct without losing the architectural PC.
-    pub(super) fn chain_slot(pc: u32) -> u16 {
-        const { assert!(SLOTS <= u16::MAX as usize) };
-        if pc >= 0xf000_0000 || pc & 1 != 0 {
-            SLOTS as u16
-        } else {
-            Self::index(pc) as u16
-        }
+    pub(super) fn slot(pc: u32) -> Slot {
+        const { assert!(SLOTS <= 1 << 16) };
+        Slot(Self::index(pc) as u16)
+    }
+
+    /// Compare the tag unless the slot came from [`Self::chain_block_if`] and
+    /// the cache has not changed since.
+    #[inline(always)]
+    pub fn at(&self, slot: Slot) -> &Block {
+        &self.slots[usize::from(slot.0) & (SLOTS - 1)]
     }
 
     /// Diagnostic count of instructions built, including explicit fills.
@@ -116,11 +129,17 @@ impl<P: MainlineProfile> BlockCache<P> {
     #[inline]
     pub fn begin_chain_with_entry(&mut self, probe: u32, head: u32) {
         self.begin_chain();
-        for pc in [probe, head] {
-            let slot = &mut self.slots[Self::index(pc)];
-            if slot.pc == pc && slot.runnable() {
-                slot.stamp = self.epoch;
-            }
+        self.stamp_entry(probe);
+        if head != probe {
+            self.stamp_entry(head);
+        }
+    }
+
+    #[inline]
+    fn stamp_entry(&mut self, pc: u32) {
+        let slot = &mut self.slots[Self::index(pc)];
+        if slot.pc == pc && slot.runnable() {
+            slot.stamp = self.epoch;
         }
     }
 
@@ -133,7 +152,8 @@ impl<P: MainlineProfile> BlockCache<P> {
         pc: u32,
         live: impl FnOnce() -> Option<&'b [u8]>,
     ) -> Option<(&Block, bool)> {
-        self.chain_block_if(pc, live, |_| true)
+        let (slot, reused) = self.chain_block_if(pc, live, |_| true)?;
+        Some((self.at(slot), reused))
     }
 
     /// Apply a chain-wide admission rule before stamping a new successor.
@@ -145,23 +165,23 @@ impl<P: MainlineProfile> BlockCache<P> {
         pc: u32,
         live: impl FnOnce() -> Option<&'b [u8]>,
         admit: impl FnOnce(&Block) -> bool,
-    ) -> Option<(&Block, bool)> {
+    ) -> Option<(Slot, bool)> {
         debug_assert_eq!(pc & 1, 0);
         let index = Self::index(pc);
         if self.slots[index].pc == pc && self.slots[index].stamp == self.epoch {
-            return Some((&self.slots[index], true));
+            return Some((Slot(index as u16), true));
         }
         let live = live()?;
         self.budget.fresh += 1;
-        if !self.validate(index, pc, live) {
-            return None;
+        if !self.hit(index, pc, live) {
+            self.try_build(index, pc, live)?;
         }
         let slot = &mut self.slots[index];
         if !slot.runnable() || !admit(slot) {
             return None;
         }
         slot.stamp = self.epoch;
-        Some((slot, false))
+        Some((Slot(index as u16), false))
     }
 
     /// Both positive and negative hits require the current executable window.
@@ -169,32 +189,38 @@ impl<P: MainlineProfile> BlockCache<P> {
     pub fn validated(&mut self, pc: u32, live: &[u8]) -> Option<&Block> {
         debug_assert_eq!(pc & 1, 0);
         let index = Self::index(pc);
-        self.validate(index, pc, live).then_some(&self.slots[index])
+        if self.hit(index, pc, live) {
+            return Some(&self.slots[index]);
+        }
+        self.try_build(index, pc, live)
     }
 
     #[inline(always)]
-    fn validate(&mut self, index: usize, pc: u32, live: &[u8]) -> bool {
+    fn hit(&self, index: usize, pc: u32, live: &[u8]) -> bool {
         let slot = &self.slots[index];
-        (slot.pc == pc && slot.matches(live)) || self.try_build(index, pc, live)
+        slot.pc == pc && slot.matches(live)
     }
 
     // Keep the replacement block off the validation hit path's stack frame.
     #[cold]
     #[inline(never)]
-    fn try_build(&mut self, index: usize, pc: u32, live: &[u8]) -> bool {
-        if !self.budget.can_build() {
-            return false;
+    fn try_build(&mut self, index: usize, pc: u32, live: &[u8]) -> Option<&Block> {
+        // Executors follow any stamped tag that equals the next PC, so no
+        // block may carry an exception return as its tag. Code never runs here.
+        if pc >= UNTAGGED || !self.budget.can_build() {
+            return None;
         }
         let block = Block::build::<P>(pc, live);
         let count = block.instructions().len() as u64;
         self.budget.charge(count);
         self.built_instructions += count;
         self.slots[index] = block;
-        true
+        Some(&self.slots[index])
     }
 
     /// Build from the current executable window starting at the aligned Thumb PC.
     pub fn fill(&mut self, pc: u32, live: &[u8]) -> &Block {
+        debug_assert!(pc & 1 == 0 && pc < UNTAGGED);
         let slot = &mut self.slots[Self::index(pc)];
         *slot = Block::build::<P>(pc, live);
         self.built_instructions += slot.instructions().len() as u64;
@@ -310,12 +336,13 @@ mod tests {
     }
 
     #[test]
-    fn chain_slot_matches_index_only_for_chainable_targets() {
-        for pc in [0, 0x1000_0800, 0x2000_1234, 0xefff_fffe] {
-            assert_eq!(Cache::chain_slot(pc) as usize, Cache::index(pc));
-        }
-        for pc in [1, 0x2000_0801, 0xf000_0000, 0xffff_fffe, u32::MAX] {
-            assert_eq!(Cache::chain_slot(pc) as usize, SLOTS);
+    fn index_adds_the_window_number() {
+        for pc in (0..1 << 24)
+            .step_by(38)
+            .chain((0xe000_0000..u32::MAX).step_by(0x1_2346))
+        {
+            let sum = (pc >> 1) + (pc >> 11);
+            assert_eq!(Cache::index(pc), sum as usize % SLOTS, "{pc:#x}");
         }
     }
 
