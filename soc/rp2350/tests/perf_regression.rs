@@ -2,10 +2,11 @@
 //! MPU and decode measurements use `step_one` to exclude delay-loop
 //! fast-forwarding and the fused block cache. Batch tests compare
 //! `run_until` with `step_one` on the same workload.
+//! Set `ESSIUN_PERF_RATIO_ONLY=1` to report host-dependent steps/sec floors
+//! without enforcing them. Release ratio and gain gates still apply.
 //!
-//! `perf/icount` covers both `blink_sio` drivers at 0.5% tolerance.
-//! A peripheral missing an idle fast path raises host instructions per
-//! tick in `blink_sio/step_one`, so no standalone blink timing gate is needed.
+//! `blink_sio` itself has no gate here: `perf/icount` measures both drivers.
+//! Its Ir comparison (0.5%) only warns in CI today; only its path guards block.
 
 use essiun_core::time::Tick;
 use essiun_rp_common::pio::block::PioBlock;
@@ -15,12 +16,8 @@ use essiun_testkit::firmware;
 use std::sync::{LazyLock, Mutex, MutexGuard};
 use std::time::Instant;
 
-/// Wall-clock perf gate: enforced in release builds only. Debug builds
-/// (what CI's `cargo test --workspace` runs) are unoptimised and run on
-/// shared runners, so their timing ratios flake without saying anything
-/// about the shipped build; there a miss is only reported on stderr
-/// (visible in CI logs even for passing tests). Structural checks
-/// (fused/batched tick counts, halts) stay plain `assert!`s.
+/// CI enforces release ratios and gains. Debug timings are diagnostic only.
+/// Structural checks remain mandatory in both builds.
 macro_rules! perf_gate {
     ($cond:expr, $($arg:tt)+) => {
         let ok: bool = $cond;
@@ -52,7 +49,7 @@ fn serialize_perf_test() -> MutexGuard<'static, ()> {
     PERF_SERIAL.lock().unwrap_or_else(|e| e.into_inner())
 }
 
-const PERF_REPS: usize = 3;
+const PERF_REPS: usize = 5;
 
 /// `B .` (0xE7FE) infinite loop in SRAM: pure fetch+decode+execute.
 fn create_nop_loop_system() -> Rp2350System {
@@ -67,29 +64,40 @@ fn create_nop_loop_system() -> Rp2350System {
     sys
 }
 
-fn measure_step_one_sps(mut make: impl FnMut() -> Rp2350System, steps: u64) -> f64 {
-    // Warmup to stabilize caches.
-    let mut warmup = make();
-    for _ in 0..steps.max(100_000) / 5 {
-        warmup.step_one();
-    }
-
-    let mut best = 0.0f64;
-    for _ in 0..PERF_REPS {
-        let mut sys = make();
-        let t0 = Instant::now();
-        for _ in 0..steps {
+/// Interleaving gives both sides of a ratio a chance to avoid transient load.
+fn measure_step_one_pair(
+    baseline: impl Fn() -> Rp2350System,
+    scenario: impl Fn() -> Rp2350System,
+    steps: u64,
+) -> (f64, f64) {
+    let measure = |mut sys: Rp2350System, count: u64| {
+        let start = Instant::now();
+        for _ in 0..count {
             sys.step_one();
         }
-        let dt = t0.elapsed();
+        let elapsed = start.elapsed();
         assert!(
             !sys.is_halted(),
             "halted during measurement: {:?}",
             sys.halt_reason()
         );
-        best = best.max(steps as f64 / dt.as_secs_f64());
+        count as f64 / elapsed.as_secs_f64()
+    };
+
+    let warmup = steps.max(100_000) / 5;
+    measure(baseline(), warmup);
+    measure(scenario(), warmup);
+    let mut best_baseline = 0.0_f64;
+    let mut best_scenario = 0.0_f64;
+    for _ in 0..PERF_REPS {
+        best_baseline = best_baseline.max(measure(baseline(), steps));
+        best_scenario = best_scenario.max(measure(scenario(), steps));
     }
-    best
+    (best_baseline, best_scenario)
+}
+
+fn ratio_only() -> bool {
+    std::env::var("ESSIUN_PERF_RATIO_ONLY").as_deref() == Ok("1")
 }
 
 /// Debug builds are ~20x slower; relax the floor accordingly (same policy
@@ -150,19 +158,19 @@ fn throughput_blink_sio_mpu_enabled_2m() {
         );
         return;
     };
-    let off = measure_step_one_sps(
-        || {
-            let mut sys = Rp2350System::new();
-            sys.load_elf(elf).expect("ELF load");
-            sys
-        },
-        2_000_000,
-    );
     for (setup, min_ratio, floor) in [
         (MpuSetup::NoHitPrivdefena, 0.55, 16_000_000.0),
         (MpuSetup::EightRegionsLastHits, 0.50, 13_000_000.0),
     ] {
-        let on = measure_step_one_sps(|| blink_sio_with_mpu(elf, setup), 2_000_000);
+        let (off, on) = measure_step_one_pair(
+            || {
+                let mut sys = Rp2350System::new();
+                sys.load_elf(elf).expect("ELF load");
+                sys
+            },
+            || blink_sio_with_mpu(elf, setup),
+            2_000_000,
+        );
         let ratio = on / off;
         println!(
             "rp2350 blink_sio MPU {setup:?}: {on:.3e} steps/sec, {:.1}% of MPU off ({off:.3e}), \
@@ -177,7 +185,7 @@ fn throughput_blink_sio_mpu_enabled_2m() {
             min_ratio * 100.0
         );
         perf_gate!(
-            on >= floor_sps(floor),
+            ratio_only() || on >= floor_sps(floor),
             "rp2350 blink_sio with MPU {setup:?} {on:.3e} steps/sec below absolute floor"
         );
     }
@@ -236,11 +244,15 @@ fn create_aliasing_blocks_system(thrash: bool) -> Rp2350System {
 #[test]
 fn perf_decode_cache_thrash() {
     let _serial = serialize_perf_test();
-    let hit = measure_step_one_sps(|| create_aliasing_blocks_system(false), 2_000_000);
-    let miss = measure_step_one_sps(|| create_aliasing_blocks_system(true), 2_000_000);
+    let (hit, miss) = measure_step_one_pair(
+        || create_aliasing_blocks_system(false),
+        || create_aliasing_blocks_system(true),
+        2_000_000,
+    );
+    let floor = floor_sps(10_000_000.0);
     let ratio = miss / hit;
     println!(
-        "rp2350 decode_cache_thrash: all-miss {miss:.3e} steps/sec, {:.1}% of all-hit ({hit:.3e})",
+        "rp2350 decode_cache_thrash: all-miss {miss:.3e} steps/sec, {:.1}% of all-hit ({hit:.3e}), floor {floor:.2e}",
         ratio * 100.0
     );
     let min_ratio = 0.40;
@@ -252,7 +264,7 @@ fn perf_decode_cache_thrash() {
         min_ratio * 100.0
     );
     perf_gate!(
-        miss >= floor_sps(10_000_000.0),
+        ratio_only() || miss >= floor,
         "rp2350 decode_cache_thrash {miss:.3e} steps/sec below absolute floor"
     );
 }
@@ -285,9 +297,8 @@ fn measure_elf_sps(elf: &[u8], steps: u64, batched: bool) -> f64 {
     best
 }
 
-/// Fast-forwarding both idle cores gave roughly 36,000x over `step_one`
-/// in release (2026-12). If dual-core windows stop opening, gain falls
-/// to about 1x. `dual_core_batch_path_is_taken` checks batched ticks directly.
+/// Skipping all-idle intervals gives over 20,000x in release. Ordinary
+/// dual-core batching alone gives about 5x and must fail the 100x gate.
 #[test]
 fn batch_gain_dualcore_idle() {
     let _serial = serialize_perf_test();
@@ -301,7 +312,7 @@ fn batch_gain_dualcore_idle() {
     let per_tick = measure_elf_sps(elf, steps, false);
     let batched = measure_elf_sps(elf, steps, true);
     let gain = batched / per_tick;
-    let min_gain = 1.05;
+    let min_gain = 100.0;
     println!(
         "rp2350 batch_gain_dualcore_idle: run_until {batched:.3e} / step_one {per_tick:.3e} \
          = {gain:.2}x, threshold >= {min_gain:.2}x (asserted in release only)"
