@@ -2056,8 +2056,8 @@ mod tests {
         }
         let full = bytes(&[0xd100, 0x6808, 0xe7fc]);
         let mut cache = BlockCache::<TestProfile>::default();
-        assert!(!cache.validated(0, &full[..4]).self_loop());
-        assert!(cache.validated(0, &full).self_loop());
+        assert!(!cache.validated(0, &full[..4]).unwrap().self_loop());
+        assert!(cache.validated(0, &full).unwrap().self_loop());
     }
 
     #[test]

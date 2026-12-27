@@ -1,7 +1,8 @@
 //! RP2350 wall-clock gates are enforced in release builds only.
 //! MPU and decode measurements use `step_one` to exclude delay-loop
 //! fast-forwarding and the fused block cache. Batch tests compare
-//! `run_until` with `step_one` on the same workload.
+//! `run_until` with `step_one` on the same workload. The block cache
+//! overflow gate compares two working sets under `run_until` alone.
 //! Set `ESSIUN_PERF_RATIO_ONLY=1` to report host-dependent steps/sec floors
 //! without enforcing them. Release ratio and gain gates still apply.
 //!
@@ -204,6 +205,47 @@ fn encode_b_w(from: u32, to: u32) -> [u16; 2] {
     let hw1 = 0xF000 | (s << 10) | ((imm >> 12) & 0x3FF);
     let hw2 = 0x9000 | (j1 << 13) | (j2 << 11) | ((imm >> 1) & 0x7FF);
     [hw1 as u16, hw2 as u16]
+}
+
+/// Warm past the initial build credit so repeated replacement dominates
+/// the overflow case if automatic builds are unbounded.
+#[test]
+fn perf_block_cache_overflow() {
+    let _serial = serialize_perf_test();
+    const TICKS: u64 = 2_000_000;
+    let make = |n: usize| {
+        let mut sys = create_nop_loop_system();
+        let pc = 0x2000_0000;
+        let mut code = vec![0x3001u16; n];
+        code.extend(encode_b_w(pc + 2 * n as u32, pc));
+        let bytes: Vec<_> = code.into_iter().flat_map(u16::to_le_bytes).collect();
+        sys.bus.sram_mut().load(pc, &bytes);
+        sys.run_until(Tick(TICKS));
+        sys
+    };
+    let measure = |sys: &mut Rp2350System| {
+        let end = Tick(sys.current_tick().0 + TICKS);
+        let start = Instant::now();
+        sys.run_until(end);
+        let elapsed = start.elapsed();
+        assert_eq!(sys.current_tick(), end);
+        assert!(!sys.is_halted());
+        TICKS as f64 / elapsed.as_secs_f64()
+    };
+    let mut small = make(1000);
+    let mut large = make(40_000);
+    let mut fit = 0.0_f64;
+    let mut overflow = 0.0_f64;
+    for _ in 0..PERF_REPS {
+        fit = fit.max(measure(&mut small));
+        overflow = overflow.max(measure(&mut large));
+    }
+    let ratio = overflow / fit;
+    println!("rp2350 block cache overflow {overflow:.3e} / fit {fit:.3e} ticks/sec = {ratio:.2}");
+    perf_gate!(
+        ratio >= 0.35,
+        "block cache overflow/fit {ratio:.2}, expected >= 0.35"
+    );
 }
 
 /// Two blocks of 1023 adds in SRAM 8 KiB apart — exactly the decode

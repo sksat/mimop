@@ -16,6 +16,7 @@ use std::{cell::Cell, ops::Range};
 
 const SLOTS: usize = 2048;
 const INITIAL: u64 = 128;
+const MIN_BACKOFF: u64 = 16;
 
 #[derive(Default)]
 pub(super) struct Scheduler {
@@ -433,6 +434,7 @@ impl Rp2350System {
         } else {
             q.min(available)
         };
+        let refusals = self.block_cache.refusals();
         let mut result = self.attempt(&mut rec, budget);
         if let Err(prefix) = result
             && prefix >= MIN_CHAIN_RETIRED
@@ -444,7 +446,11 @@ impl Rp2350System {
         let Ok((n, exit, mut effects)) = result else {
             return self.quantum_fallback::<PWM>(end, pio);
         };
+        let refused = self.block_cache.refusals() != refusals;
         if n == 0 && exit.is_none() {
+            if refused {
+                return self.quantum_fallback::<PWM>(end, pio);
+            }
             // An unadmitted leader instruction says nothing about contention.
             return self.run_dual_quiet::<false, PWM>(Tick(now + 1), pio);
         }
@@ -488,10 +494,18 @@ impl Rp2350System {
                 );
             }
         }
-        if n >= MIN_CHAIN_RETIRED {
+        if refused {
+            // A refused trailer wastes the leader chain and both checkpoints
+            // even when the shorter prefix commits on retry.
+            self.quantum.back_off(self.current_tick.0);
+        } else if n >= MIN_CHAIN_RETIRED {
             // Keep speculative stores bounded even after long idle windows.
             self.quantum.budget = (q * 2).min(if !wrote && n == q { 1 << 20 } else { 4096 });
-            self.quantum.backoff = 0;
+            // Short successes between failures should preserve some spacing.
+            self.quantum.backoff /= 2;
+            if self.quantum.backoff < MIN_BACKOFF {
+                self.quantum.backoff = 0;
+            }
         }
         if pio {
             // Same write-back as the single-core loop after its PIO tail.
@@ -514,7 +528,7 @@ impl Rp2350System {
 impl Scheduler {
     fn back_off(&mut self, now: u64) {
         self.budget = INITIAL;
-        self.backoff = (self.backoff * 2).clamp(16, 4096);
+        self.backoff = (self.backoff * 2).clamp(MIN_BACKOFF, 4096);
         self.resume = now.saturating_add(self.backoff);
     }
 }
@@ -523,6 +537,35 @@ impl Scheduler {
 mod tests {
     use super::*;
     use block_bus::Mode;
+
+    #[test]
+    fn clean_commits_decay_backoff_to_zero() {
+        use super::super::tests::{BUILD_PC, limited_cache_system};
+        let mut sys = limited_cache_system(2, &[0xe7fe], true);
+        sys.bus.sram_mut().load(BUILD_PC + 0x100, &[0xfe, 0xe7]);
+        sys.quantum.backoff = 64;
+        for expected in [32, 16, 0] {
+            assert!(sys.run_dual_quantum::<false>(Tick(1024), false));
+            assert_eq!(sys.quantum.backoff, expected);
+        }
+    }
+
+    #[test]
+    fn refused_trailer_backs_off_after_prefix_commit() {
+        use super::super::tests::{BUILD_PC, limited_cache_system};
+        let mut sys = limited_cache_system(0, &[0xe7fe], true);
+        sys.block_cache.fill(BUILD_PC, &[0xfe, 0xe7]);
+        let trailer = BUILD_PC + 0x100;
+        let code = [1, 0x30].repeat(2 * MAX_BLOCK_INSNS);
+        sys.bus.sram_mut().load(trailer, &code);
+        sys.block_cache.fill(trailer, &code);
+        assert!(sys.run_dual_quantum::<false>(Tick(128), false));
+        assert!(sys.block_cache.refusals() > 0);
+        assert_eq!(sys.quantum.rollbacks, 1);
+        assert_eq!(sys.quantum.ticks, MAX_BLOCK_INSNS as u64);
+        assert_eq!(sys.quantum.backoff, 16);
+        assert_eq!(sys.quantum.resume, sys.current_tick.0 + 16);
+    }
 
     #[test]
     fn reset_and_restore_forget_contention() {

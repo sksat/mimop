@@ -1,13 +1,27 @@
-use super::{Block, MainlineProfile};
+use super::{Block, MAX_BLOCK_INSNS, MainlineProfile};
 use std::{fmt, marker::PhantomData};
 
 pub(super) const SLOTS: usize = 1024;
 
+const BUILD_TICKS_PER_INSN: u64 = 64;
+const FULL_BLOCK_TICKS: u64 = MAX_BLOCK_INSNS as u64 * BUILD_TICKS_PER_INSN;
+const MAX_BUILD_CREDIT: u64 = SLOTS as u64 * FULL_BLOCK_TICKS;
+
+/// Automatic builds spend credit per admitted instruction, with a minimum
+/// charge of one for negative entries. Emulated ticks give both cores one
+/// deterministic budget even when conflicting PCs force repeated rebuilds.
+/// Initial and idle credit cover one cache refill with full blocks.
+///
 /// Profile-specific derived data. Exclude from snapshot serialization and
 /// equality, since replacement history has no architectural significance.
 pub struct BlockCache<P: MainlineProfile> {
     pub(super) slots: Box<[Block; SLOTS]>,
     pub(super) epoch: u32,
+    now: u64,
+    last_refill: u64,
+    build_credit: u64,
+    built_instructions: u64,
+    refusals: u64,
     profile: PhantomData<P>,
 }
 
@@ -15,6 +29,11 @@ impl<P: MainlineProfile> Default for BlockCache<P> {
     fn default() -> Self {
         Self {
             epoch: 1,
+            now: 0,
+            last_refill: 0,
+            build_credit: MAX_BUILD_CREDIT,
+            built_instructions: 0,
+            refusals: 0,
             slots: vec![Block::EMPTY; SLOTS]
                 .into_boxed_slice()
                 .try_into()
@@ -48,8 +67,26 @@ impl<P: MainlineProfile> BlockCache<P> {
         }
     }
 
+    /// Supply the shared emulated tick before each chain attempt.
+    #[inline]
+    pub fn set_tick(&mut self, now: u64) {
+        self.now = now;
+    }
+
+    pub fn built_instructions(&self) -> u64 {
+        self.built_instructions
+    }
+
+    /// Compare before and after an attempt to detect any build denied for lack of credit.
+    pub fn refusals(&self) -> u64 {
+        self.refusals
+    }
+
     /// Odd tags cannot match an aligned Thumb PC.
     pub fn clear(&mut self) {
+        self.now = 0;
+        self.last_refill = 0;
+        self.build_credit = MAX_BUILD_CREDIT;
         for block in self.slots.iter_mut() {
             block.pc = Block::EMPTY.pc;
         }
@@ -111,11 +148,14 @@ impl<P: MainlineProfile> BlockCache<P> {
         admit: impl FnOnce(&Block) -> bool,
     ) -> Option<(&Block, bool)> {
         debug_assert_eq!(pc & 1, 0);
-        let slot = &mut self.slots[Self::index(pc)];
-        if slot.pc == pc && slot.stamp == self.epoch {
-            return Some((slot, true));
+        let index = Self::index(pc);
+        if self.slots[index].pc == pc && self.slots[index].stamp == self.epoch {
+            return Some((&self.slots[index], true));
         }
-        Self::validate(slot, pc, live()?);
+        if !self.validate(index, pc, live()?) {
+            return None;
+        }
+        let slot = &mut self.slots[index];
         if !slot.runnable() || !admit(slot) {
             return None;
         }
@@ -125,31 +165,46 @@ impl<P: MainlineProfile> BlockCache<P> {
 
     /// Both positive and negative hits require the current executable window.
     #[inline(always)]
-    pub fn validated(&mut self, pc: u32, live: &[u8]) -> &Block {
+    pub fn validated(&mut self, pc: u32, live: &[u8]) -> Option<&Block> {
         debug_assert_eq!(pc & 1, 0);
-        let slot = &mut self.slots[Self::index(pc)];
-        Self::validate(slot, pc, live);
-        slot
+        let index = Self::index(pc);
+        self.validate(index, pc, live).then_some(&self.slots[index])
     }
 
     #[inline(always)]
-    fn validate(slot: &mut Block, pc: u32, live: &[u8]) {
-        if slot.pc != pc || !slot.matches(live) {
-            Self::rebuild(slot, pc, live);
-        }
+    fn validate(&mut self, index: usize, pc: u32, live: &[u8]) -> bool {
+        let slot = &self.slots[index];
+        (slot.pc == pc && slot.matches(live)) || self.try_build(index, pc, live)
     }
 
     // Keep the replacement block off the validation hit path's stack frame.
     #[cold]
     #[inline(never)]
-    fn rebuild(slot: &mut Block, pc: u32, live: &[u8]) {
-        *slot = Block::build::<P>(pc, live);
+    fn try_build(&mut self, index: usize, pc: u32, live: &[u8]) -> bool {
+        // A restored clock can move backwards. Rebase even on refusal.
+        let elapsed = self.now.saturating_sub(self.last_refill);
+        self.last_refill = self.now;
+        self.build_credit = self
+            .build_credit
+            .saturating_add(elapsed)
+            .min(MAX_BUILD_CREDIT);
+        if self.build_credit < FULL_BLOCK_TICKS {
+            self.refusals += 1;
+            return false;
+        }
+        let block = Block::build::<P>(pc, live);
+        let count = block.instructions().len() as u64;
+        self.build_credit -= count.max(1) * BUILD_TICKS_PER_INSN;
+        self.built_instructions += count;
+        self.slots[index] = block;
+        true
     }
 
     /// Build from the current executable window starting at the aligned Thumb PC.
     pub fn fill(&mut self, pc: u32, live: &[u8]) -> &Block {
         let slot = &mut self.slots[Self::index(pc)];
-        Self::rebuild(slot, pc, live);
+        *slot = Block::build::<P>(pc, live);
+        self.built_instructions += slot.instructions().len() as u64;
         slot
     }
 }
@@ -167,6 +222,99 @@ mod tests {
             .step_by(2)
             .find(|&pc| Cache::index(pc) == Cache::index(0))
             .unwrap()
+    }
+
+    fn full_loop() -> Vec<u8> {
+        let mut code = [0x3001; MAX_BLOCK_INSNS];
+        code[MAX_BLOCK_INSNS - 1] = 0xe7ef;
+        bytes(&code)
+    }
+
+    #[test]
+    fn charges_actual_length_but_requires_room_for_a_full_block() {
+        let mut cache = Cache::default();
+        cache.validated(0, &[0xfe, 0xe7]).unwrap();
+        assert_eq!(cache.build_credit, MAX_BUILD_CREDIT - 64);
+        cache.validated(2, &full_loop()).unwrap();
+        assert_eq!(cache.build_credit, MAX_BUILD_CREDIT - 64 - 1024);
+        assert!(!cache.validated(4, &[0, 0xde]).unwrap().runnable());
+        assert_eq!(cache.build_credit, MAX_BUILD_CREDIT - 64 - 1024 - 64);
+        cache.build_credit = FULL_BLOCK_TICKS - 1;
+        assert!(cache.validated(6, &[0xfe, 0xe7]).is_none());
+        cache.set_tick(1);
+        cache.validated(6, &[0xfe, 0xe7]).unwrap();
+        assert_eq!(cache.build_credit, FULL_BLOCK_TICKS - 64);
+    }
+
+    fn spend_refill(cache: &mut Cache) {
+        let code = full_loop();
+        for i in 0..SLOTS {
+            assert!(cache.validated(2 * i as u32, &code).is_some());
+        }
+        assert!(cache.validated(alias_of_zero(), &code).is_none());
+    }
+
+    #[test]
+    fn refused_conflict_preserves_resident_and_stamp_until_refill() {
+        let mut cache = Cache::default();
+        spend_refill(&mut cache);
+        let alias = alias_of_zero();
+        let code = full_loop();
+        cache.begin_chain();
+        cache.chain_block(0, || Some(&code)).unwrap();
+        cache.set_tick(FULL_BLOCK_TICKS - 1);
+        assert!(cache.chain_block(alias, || Some(&code)).is_none());
+        assert!(cache.chain_block(0, || None).unwrap().1);
+        assert!(cache.validated(0, &code).unwrap().self_loop());
+        cache.set_tick(FULL_BLOCK_TICKS);
+        assert!(cache.validated(alias, &[0xfe, 0xe7]).is_some());
+        assert!(cache.validated(0, &code).is_none());
+        assert_eq!(
+            cache.built_instructions(),
+            (SLOTS * MAX_BLOCK_INSNS) as u64 + 1
+        );
+        assert_eq!(cache.refusals(), 3);
+    }
+
+    #[test]
+    fn idle_credit_is_capped_and_clear_restarts_time() {
+        let mut cache = Cache::default();
+        spend_refill(&mut cache);
+        cache.set_tick(u64::MAX);
+        let changed = bytes(&[0x3002; MAX_BLOCK_INSNS]);
+        for i in 0..SLOTS {
+            assert!(cache.validated(2 * i as u32, &changed).is_some());
+        }
+        assert!(cache.validated(0, &full_loop()).is_none());
+        cache.clear();
+        cache.set_tick(0);
+        spend_refill(&mut cache);
+        cache.set_tick(FULL_BLOCK_TICKS);
+        assert!(cache.validated(alias_of_zero(), &full_loop()).is_some());
+    }
+
+    #[test]
+    fn backwards_time_grants_no_credit_and_rebases_refill() {
+        let mut cache = Cache::default();
+        cache.set_tick(10 * FULL_BLOCK_TICKS);
+        spend_refill(&mut cache);
+        cache.set_tick(0);
+        assert!(cache.validated(alias_of_zero(), &full_loop()).is_none());
+        cache.set_tick(FULL_BLOCK_TICKS);
+        assert!(cache.validated(alias_of_zero(), &full_loop()).is_some());
+    }
+
+    #[test]
+    fn refused_rewrite_never_returns_stale_code() {
+        let mut cache = Cache::default();
+        spend_refill(&mut cache);
+        let changed = &[1, 0x30];
+        assert!(cache.validated(0, changed).is_none());
+        let code = full_loop();
+        cache.begin_chain();
+        assert!(cache.chain_block(0, || Some(changed)).is_none());
+        assert!(cache.chain_block(0, || Some(&code)).unwrap().0.self_loop());
+        assert_eq!(cache.built_instructions(), (SLOTS * MAX_BLOCK_INSNS) as u64);
     }
 
     #[test]
@@ -216,9 +364,10 @@ mod tests {
         cache.chain_block(0x40, || Some(&live)).unwrap();
         let head = cache
             .validated(0x1002, &live[2..])
+            .unwrap()
             .loop_head_hint()
             .unwrap();
-        assert!(cache.validated(head, &live).self_loop());
+        assert!(cache.validated(head, &live).unwrap().self_loop());
 
         cache.begin_chain_with_entry(0x1002, head);
         assert!(cache.chain_block(0x1002, || None).unwrap().1);
@@ -227,7 +376,7 @@ mod tests {
 
         cache.begin_chain();
         assert!(cache.chain_block(head, || None).is_none());
-        assert!(!cache.validated(head, &bytes(&[0xde00])).runnable());
+        assert!(!cache.validated(head, &bytes(&[0xde00])).unwrap().runnable());
         cache.begin_chain_with_entry(0x1002, head);
         assert!(cache.chain_block(head, || None).is_none());
     }
