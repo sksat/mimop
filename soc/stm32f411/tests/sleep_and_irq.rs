@@ -162,9 +162,12 @@ fn exception_entry_and_return_set_wfe_event_register() {
     let mut s = machine(&[0xdf00, 0xbf20, 0xbf20]);
     s.bus_mut()
         .load_flash(11 * 4, &0x0800_0081u32.to_le_bytes());
-    s.bus_mut().load_flash(0x80, &0x4770u16.to_le_bytes());
+    s.bus_mut().load_flash(0x80, &[0x20, 0xbf, 0x70, 0x47]);
     assert!(s.step_one());
     assert!(s.event_register());
+    assert!(s.step_one());
+    assert!(!s.is_sleeping());
+    assert!(!s.event_register());
     assert!(s.step_one());
     assert!(s.event_register());
     assert!(s.step_one());

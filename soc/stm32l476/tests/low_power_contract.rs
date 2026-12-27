@@ -394,3 +394,21 @@ fn debug_halt_resumes_stop2_without_advancing_time() {
     assert_eq!(s.single_step(0), StopReason::SingleStep);
     assert_eq!(s.cpu().r[0], 1);
 }
+
+#[test]
+fn exception_entry_and_return_set_wfe_event_register() {
+    let mut s = common::program(&[0xdf00, 0xbf20, 0xbf20]);
+    s.bus_mut().load_flash(0x200, &[0x20, 0xbf, 0x70, 0x47]);
+    assert!(s.step_one());
+    assert!(s.event_register());
+    assert!(s.step_one());
+    assert!(!s.is_sleeping());
+    assert!(!s.event_register());
+    assert!(s.step_one());
+    assert!(s.event_register());
+    assert!(s.step_one());
+    assert!(!s.is_sleeping());
+    assert!(!s.event_register());
+    assert!(s.step_one());
+    assert!(s.is_sleeping());
+}

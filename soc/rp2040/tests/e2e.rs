@@ -3048,82 +3048,33 @@ fn wfe_irq_handler_then_continues_past_wfe() {
 #[test]
 fn exception_entry_and_return_set_event_register() {
     let mut sys = Rp2040System::new();
+    sys.core0.clear_event(); // ROM ready zero sets the power-on event register.
 
-    // Vector table
-    let vtor = 0x20010000u32;
-    let handler_addr = 0x20020001u32;
+    let vtor = 0x2001_0000;
     sys.bus
         .sram_mut()
-        .load(vtor + 0x40, &handler_addr.to_le_bytes()); // IRQ0 vector
-
-    // Handler: BX LR (just return immediately)
+        .load(vtor + 11 * 4, &0x2002_0001u32.to_le_bytes());
     sys.bus
         .sram_mut()
-        .load(0x20020000, &0x4770u16.to_le_bytes()); // BX LR
-
-    // Main code: NOP; WFE; MOVS R6, #55; B .
-    // The NOP is the instruction interrupted by IRQ. After exception return,
-    // PC = NOP+2 = WFE. WFE should pass through (event set by exception return).
-    let main_base = 0x20000000u32;
-    let main_code: &[u16] = &[
-        0xBF00, // NOP (will be interrupted)
-        0xBF20, // WFE (should pass through because event_register is set)
-        0x2637, // MOVS R6, #55
-        0xE7FE, // B .
-    ];
-    for (i, &hw) in main_code.iter().enumerate() {
-        sys.bus
-            .sram_mut()
-            .load(main_base + (i as u32) * 2, &hw.to_le_bytes());
-    }
-    sys.core0.cpu.pc = main_base;
-    sys.core0.cpu.sp_main = 0x20042000;
+        .load(0x2002_0000, &[0x20, 0xbf, 0x70, 0x47]);
+    sys.bus
+        .sram_mut()
+        .load(0x2000_0000, &[0, 0xdf, 0x20, 0xbf, 0x20, 0xbf]);
+    sys.core0.cpu.pc = 0x2000_0000;
+    sys.core0.cpu.sp_main = 0x2004_2000;
     sys.core0.scs.nvic.write_reg(0xE000ED08, vtor);
-    sys.core0.scs.nvic.write_reg(0xE000E100, 1); // enable IRQ 0
-
-    // Step 1: Execute NOP
-    sys.step_one();
-    assert_eq!(sys.core0.cpu.pc, main_base + 2, "PC should be at WFE");
-
-    // Pend IRQ 0 — will be picked up by check_pending_irqs
-    sys.core0.scs.nvic.write_reg(0xE000E200, 1);
-
-    // Step 2: check_pending_irqs enters handler (core is NOT WFE-sleeping, just has pending IRQ)
-    // Exception entry should set event_register (ARMv6-M B1-226 ExceptionTaken)
-    sys.step_one();
-    assert_eq!(
-        sys.core0.cpu.mode,
-        essiun_rp2040::cpu::ExecMode::Handler,
-        "should enter Handler mode"
-    );
-
-    // Step 3: Handler executes BX LR → exception return
-    // Exception return should also set event_register (ARMv6-M B1-230)
-    sys.step_one();
-    assert_eq!(
-        sys.core0.cpu.mode,
-        essiun_rp2040::cpu::ExecMode::Thread,
-        "should return to Thread mode"
-    );
-    // Event register should be set (by exception return)
-    assert!(
-        sys.event_register(0),
-        "event_register should be set after exception return (ARMv6-M B1-230)"
-    );
-
-    // Step 4: WFE executes — should pass through immediately (event consumed)
-    sys.step_one();
-    assert!(
-        !sys.is_wfe_sleeping(0),
-        "WFE should pass through because event_register was set"
-    );
-
-    // Step 5: MOVS R6, #55 executes
-    step_n(&mut sys, 2);
-    assert_eq!(
-        sys.core0.cpu.r[6], 55,
-        "MOVS R6, #55 should execute after WFE pass-through"
-    );
+    for (pc, event, sleeping) in [
+        (0x2002_0000, true, false),
+        (0x2002_0002, false, false),
+        (0x2000_0002, true, false),
+        (0x2000_0004, false, false),
+        (0x2000_0004, false, true),
+    ] {
+        sys.step_one();
+        assert_eq!(sys.core0.cpu.pc, pc);
+        assert_eq!(sys.event_register(0), event);
+        assert_eq!(sys.is_wfe_sleeping(0), sleeping);
+    }
 }
 
 /// ARMv6-M B1-226: ExceptionTaken() calls SetEventRegister().

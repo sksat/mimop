@@ -382,3 +382,24 @@ fn invalid_pll_r_allows_pll_p_but_blocks_switch_to_r() {
         assert_eq!(r.clocks().sysclk_hz, 96_000_000);
     }
 }
+
+#[test]
+fn exception_entry_and_return_set_wfe_event_register() {
+    let mut s = boot(None, 0xdf00);
+    s.bus_mut().load_flash(0x42, &[0x20, 0xbf, 0x20, 0xbf]);
+    s.bus_mut()
+        .load_flash(11 * 4, &0x0800_0081u32.to_le_bytes());
+    s.bus_mut().load_flash(0x80, &[0x20, 0xbf, 0x70, 0x47]);
+    assert!(s.step_one());
+    assert!(s.event_register());
+    assert!(s.step_one());
+    assert!(!s.is_sleeping());
+    assert!(!s.event_register());
+    assert!(s.step_one());
+    assert!(s.event_register());
+    assert!(s.step_one());
+    assert!(!s.is_sleeping());
+    assert!(!s.event_register());
+    assert!(s.step_one());
+    assert!(s.is_sleeping());
+}
