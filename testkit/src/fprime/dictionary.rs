@@ -179,12 +179,19 @@ impl Dictionary {
             .ok_or_else(|| format!("unknown type {name}"))
     }
 
-    pub fn encode_command(&self, name: &str, args: &[Value]) -> Result<Vec<u8>> {
-        let cmd = self
-            .commands
+    fn command(&self, name: &str) -> Result<&Command> {
+        self.commands
             .iter()
             .find(|c| c.name == name)
-            .ok_or_else(|| format!("unknown command {name}"))?;
+            .ok_or_else(|| format!("unknown command {name}"))
+    }
+
+    pub fn opcode(&self, name: &str) -> Result<u64> {
+        Ok(self.command(name)?.opcode)
+    }
+
+    pub fn encode_command(&self, name: &str, args: &[Value]) -> Result<Vec<u8>> {
+        let cmd = self.command(name)?;
         if cmd.params.len() != args.len() {
             return Err(format!(
                 "{name}: expected {} arguments, got {}",

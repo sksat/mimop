@@ -1,0 +1,18 @@
+cmake_minimum_required(VERSION 3.24.2)
+find_package(Zephyr REQUIRED HINTS $ENV{ZEPHYR_BASE})
+project(essiun-fprime C CXX)
+include("${FPRIME_FRAMEWORK_PATH}/cmake/FPrime.cmake")
+fprime_setup_included_code()
+add_fprime_subdirectory("${CMAKE_CURRENT_LIST_DIR}/config")
+add_fprime_subdirectory("${CMAKE_CURRENT_LIST_DIR}/Top")
+
+# The default handler selects Linux sources. CdhCore uses Zephyr.FatalHandler.
+set_target_properties(Svc_FatalHandler PROPERTIES EXCLUDE_FROM_ALL TRUE)
+target_include_directories(fprime-zephyr_Drv_ZephyrUartDriver BEFORE PRIVATE
+    "${CMAKE_CURRENT_LIST_DIR}/compat"
+)
+
+register_fprime_zephyr_deployment(Demo
+    SOURCES "${CMAKE_CURRENT_LIST_DIR}/Main.cpp"
+    DEPENDS Top
+)

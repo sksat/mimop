@@ -1,6 +1,7 @@
 //! F Prime deployments on Zephyr, pinned by scripts/fprime.sh.
 
 mod dictionary;
+pub mod judge;
 pub mod wire;
 pub use dictionary::*;
 
@@ -28,6 +29,7 @@ pub struct FprimeEnv {
     zephyr: ZephyrEnv,
     root: PathBuf,
     identity: String,
+    pub versions: [String; 2],
 }
 
 #[derive(Debug)]
@@ -57,6 +59,7 @@ impl FprimeEnv {
             .ok_or("ESSIUN_FPRIME is not set")?;
         let root = std::fs::canonicalize(root).map_err(|e| format!("ESSIUN_FPRIME: {e}"))?;
         let mut identity = format!("python={}\n", zephyr.python.display());
+        let mut versions = vec![];
         for (name, key) in [("fprime", "fprime_sha"), ("fprime-zephyr", "zephyr_sha")] {
             let dir = root.join(name);
             let sha = pin(SCRIPT, key, "=")?;
@@ -76,14 +79,14 @@ impl FprimeEnv {
             }
             identity.push_str(&git_identity(&dir)?);
             // Tags and object-dependent abbreviations affect generate_version_info.py.
-            identity.push_str(
-                &tool_output(
-                    Command::new("git")
-                        .current_dir(&dir)
-                        .args(["describe", "--tags", "--always", "--dirty", "--broken"]),
-                )
-                .ok_or_else(|| format!("git describe failed in {}", dir.display()))?,
-            );
+            let version = tool_output(
+                Command::new("git")
+                    .current_dir(&dir)
+                    .args(["describe", "--tags", "--always", "--dirty", "--broken"]),
+            )
+            .ok_or_else(|| format!("git describe failed in {}", dir.display()))?;
+            identity.push_str(&version);
+            versions.push(version.trim().to_owned());
         }
         let bin = zephyr
             .python
@@ -129,6 +132,7 @@ impl FprimeEnv {
             zephyr,
             root,
             identity,
+            versions: versions.try_into().unwrap(),
         })
     }
 

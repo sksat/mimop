@@ -1,0 +1,75 @@
+[boards]
+pico2 = "rpi_pico2/rp2350a/m33"
+nucleo-h743zi2 = "nucleo_h743zi"
+pico = "rpi_pico"
+
+[[case]]
+name = "boot"
+seconds = 3
+
+[[case]]
+name = "commands"
+seconds = 3
+input = [
+    { at = "1500ms", command = "CdhCore.cmdDisp.CMD_NO_OP" },
+    { at = "1800ms", command = "CdhCore.cmdDisp.CMD_NO_OP_STRING", args = ["essiun"] },
+    { at = "2100ms", command = "CdhCore.cmdDisp.CMD_TEST_CMD_1", args = [-7, 2.5, 200] },
+    { at = "2400ms", command = "CdhCore.version.VERSION", args = ["PROJECT"] },
+]
+# The guarded VERSION handler logs before dispatch returns.
+expect = [
+    ["OpCodeDispatched", "CMD_NO_OP", 0], ["NoOpReceived"], ["OpCodeCompleted", "CMD_NO_OP"],
+    ["OpCodeDispatched", "CMD_NO_OP_STRING", 0], ["NoOpStringReceived", "essiun"], ["OpCodeCompleted", "CMD_NO_OP_STRING"],
+    ["OpCodeDispatched", "CMD_TEST_CMD_1", 0], ["TestCmd1Args", -7, 2.5, 200], ["OpCodeCompleted", "CMD_TEST_CMD_1"],
+    ["CdhCore.version.ProjectVersion", "v4.3.0"], ["OpCodeDispatched", "CdhCore.version.VERSION", 3], ["OpCodeCompleted", "CdhCore.version.VERSION"],
+]
+dispatched = 4
+
+[[case]]
+name = "errors"
+seconds = 3
+input = [
+    { at = "1300ms", opcode = 0xdead },
+    { at = "1500ms", command = "CdhCore.cmdDisp.CMD_NO_OP_STRING", raw = [0, 0] },
+    { at = "1800ms", command = "CdhCore.cmdDisp.CMD_NO_OP", raw = [1] },
+    { at = "2000ms", command = "CdhCore.cmdDisp.CMD_NO_OP", corrupt_crc = true },
+    { at = "2300ms", command = "CdhCore.cmdDisp.CMD_NO_OP" },
+    { at = "2600ms", garbage = [10, 222, 173, 1], command = "CdhCore.cmdDisp.CMD_NO_OP_STRING", args = ["sync"] },
+]
+expect = [
+    ["InvalidCommand", 0xdead],
+    ["OpCodeDispatched", "CMD_NO_OP_STRING", 0], ["OpCodeError", "CMD_NO_OP_STRING", "FORMAT_ERROR"],
+    ["OpCodeDispatched", "CMD_NO_OP", 0], ["OpCodeError", "CMD_NO_OP", "FORMAT_ERROR"],
+    ["OpCodeDispatched", "CMD_NO_OP", 0], ["NoOpReceived"], ["OpCodeCompleted", "CMD_NO_OP"],
+    ["OpCodeDispatched", "CMD_NO_OP_STRING", 0], ["NoOpStringReceived", "sync"], ["OpCodeCompleted", "CMD_NO_OP_STRING"],
+]
+dispatched = 4
+errors = 3
+
+[[case]]
+name = "burst"
+seconds = 3
+# Between 10 Hz receive polls, the dispatcher queues all handlers before their responses.
+input = [
+    { at = "1550ms", command = "CdhCore.cmdDisp.CMD_NO_OP" },
+    { at = "1550ms", command = "CdhCore.cmdDisp.CMD_NO_OP_STRING", args = ["second"] },
+    { at = "1550ms", command = "CdhCore.cmdDisp.CMD_TEST_CMD_1", args = [3, 1.5, 4] },
+    { at = "1550ms", command = "CdhCore.cmdDisp.CMD_NO_OP_STRING", args = ["last"] },
+]
+expect = [
+    ["OpCodeDispatched", "CMD_NO_OP", 0], ["OpCodeDispatched", "CMD_NO_OP_STRING", 0],
+    ["OpCodeDispatched", "CMD_TEST_CMD_1", 0], ["OpCodeDispatched", "CMD_NO_OP_STRING", 0],
+    ["NoOpReceived"], ["NoOpStringReceived", "second"], ["TestCmd1Args", 3, 1.5, 4], ["NoOpStringReceived", "last"],
+    ["OpCodeCompleted", "CMD_NO_OP"], ["OpCodeCompleted", "CMD_NO_OP_STRING"],
+    ["OpCodeCompleted", "CMD_TEST_CMD_1"], ["OpCodeCompleted", "CMD_NO_OP_STRING"],
+]
+dispatched = 4
+
+[[case]]
+name = "determinism"
+replay = "commands"
+
+[[case]]
+name = "health"
+# Five missed 1 Hz pings are fatal.
+seconds = 6

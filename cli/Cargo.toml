@@ -98,3 +98,7 @@ harness = false
 [[test]]
 name = "hubris"
 harness = false
+
+[[test]]
+name = "fprime"
+harness = false
