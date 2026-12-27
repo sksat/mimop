@@ -1,5 +1,5 @@
 import { spawnSync } from 'node:child_process';
-import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import assert from 'node:assert/strict';
@@ -17,6 +17,8 @@ const { pcap } = await import('../src/ethernet/pcap.ts');
 const cases = [
   ['eth_ping', 'nucleo_eth_udp.ts', 'nucleo-h743zi2', '1'],
   ['eth_ping', 'nucleo_eth_udp.ts', 'nucleo-h753zi', '1'],
+  ['udp_echo', 'nucleo_embassy_udp.ts', 'nucleo-h743zi2', '1'],
+  ['udp_echo', 'nucleo_embassy_udp.ts', 'nucleo-h753zi', '1'],
   ['eth_ping', { name: 'frame timeout', source: `export default async function(s) {
     s.ethernet.plug();
     const frame = s.ethernet.frame();
@@ -72,8 +74,8 @@ function command(bin, args, cwd = root) {
     CARGO_NET_OFFLINE: 'true', CARGO_TARGET_DIR: join(root, 'target'),
   } });
 }
-function checked(bin, args) {
-  const result = command(bin, args);
+function checked(bin, args, cwd) {
+  const result = command(bin, args, cwd);
   if (result.status !== 0) throw new Error(`${bin} ${args.join(' ')}: ${result.error ?? result.stderr}`);
 }
 function available(bin) {
@@ -95,6 +97,13 @@ function firmware(name) {
     const probe = spawnSync('clang', ['--target=avr', '-mmcu=atmega328p', '-x', 'assembler', '-c', '-', '-o', '/dev/null'], { stdio: ['ignore', 'pipe', 'pipe'], encoding: 'utf8' });
     if (probe.status !== 0) return null;
     checked('clang', ['--target=avr', '-mmcu=atmega328p', '-nostdlib', '-Wl,-e,__start', join(fixture, 'uno.S'), '-o', elf]);
+  } else if (name === 'udp_echo') {
+    const dir = join(root, 'board/nucleo-h743zi2/tests/firmware-embassy-eth');
+    const target = 'thumbv7em-none-eabihf';
+    const libs = command('rustc', ['--print', 'target-libdir', '--target', target], dir);
+    if (libs.status !== 0 || !existsSync(libs.stdout.trim())) return null;
+    checked('cargo', ['build', '-j', '4', '--release', '--locked', '--target-dir', 'target', '--bin', name], dir);
+    return join(dir, 'target', target, 'release', name);
   } else if (name === 'eth_ping') {
     if (!available('arm-none-eabi-gcc')) return null;
     const dir = join(root, 'board/nucleo-h743zi2/tests/firmware');
@@ -129,7 +138,7 @@ function report(elf, board, seed, limit, source, verbose = false) {
   writeFileSync(path, source);
   const args = ['run', elf, '--board', board, '--scenario', 'scenario.ts', '--seed', seed, '--scenario-report', output];
   if (limit !== undefined) args.push('--timeout', String(limit));
-  const capture = elf === built.get('eth_ping') ? join(temp, 'scenario.pcap') : undefined;
+  const capture = (elf === built.get('eth_ping') || elf === built.get('udp_echo')) ? join(temp, 'scenario.pcap') : undefined;
   if (capture) args.push('--pcap', capture);
   if (verbose) args.push('--verbose');
   const result = cli(args);
@@ -178,7 +187,7 @@ for (const [firmwareName, scenarioName, board, seed, limit] of cases) {
   const source = typeof scenarioName === 'string' ? readFileSync(join(examples, scenarioName), 'utf8') : scenarioName.source;
   const label = typeof scenarioName === 'string' ? scenarioName : scenarioName.name;
   const expected = report(elf, board, seed, limit, source);
-  if (firmwareName === 'eth_ping') {
+  if (expected.capture) {
     const { passed, failure, log, warnings } = expected.outcome;
     if (label === 'frame timeout') {
       assert.equal(failure.kind, 'WaitTimeout');
@@ -197,6 +206,8 @@ for (const [firmwareName, scenarioName, board, seed, limit] of cases) {
     ['fixed', (step) => [1, 997, 1e12][Math.min(step, 2)]],
     ['seeded', () => { random ^= random << 13; random ^= random >>> 17; random ^= random << 5; return 1 + (random >>> 0) % 1_000_000; }],
   ]) {
+    // A run takes about 20 s; one schedule bounds the time of the suite.
+    if (firmwareName === 'udp_echo' && schedule !== 'seeded') continue;
     const actual = webRun(elf, board, source, seed, limit, budgets);
     assert.equal(actual.result.status, 'done', `${label} ${schedule}`);
     if (expected.capture) compare(`${label} ${schedule} pcap`, expected.capture, Buffer.from(pcap(actual.frames)));

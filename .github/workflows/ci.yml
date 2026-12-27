@@ -463,8 +463,12 @@ jobs:
       - uses: dtolnay/rust-toolchain@efa25f7f19611383d5b0ccf2d1c8914531636bf9
         with:
           toolchain: ${{ steps.rust-toolchain.outputs.channel }}
-          targets: wasm32-unknown-unknown
+          targets: wasm32-unknown-unknown,thumbv7em-none-eabihf
       - uses: Swatinem/rust-cache@v2.9.1
+        with:
+          workspaces: |
+            . -> target
+            board/nucleo-h743zi2/tests/firmware-embassy-eth -> target
       - uses: taiki-e/install-action@v2.52.5
         with:
           tool: wasm-pack@0.14.0
@@ -479,13 +483,15 @@ jobs:
       - uses: ./.github/actions/apt-install
         with:
           packages: binutils-arm-none-eabi gcc-arm-none-eabi binutils-avr clang
-      # The script would otherwise `cargo run --release` the CLI with
-      # CARGO_NET_OFFLINE=true, which fails on a cold cache because the wasm
-      # build above never fetched the CLI-only crates. A dev build fetches
-      # them online and skips the thin-LTO release link; locally the suite
-      # takes ~19 s against a debug CLI versus ~7 s against release.
+      # Equivalence runs offline, so fetch the firmware dependencies and build the CLI here.
+      - run: cargo fetch --locked
+        working-directory: board/nucleo-h743zi2/tests/firmware-embassy-eth
+      # Each embassy-net run takes ~312 s in plain dev, ~23 s at opt-level 1
+      # and ~13 s in release. The optimized dev build takes ~85 s and avoids thin LTO.
       - name: Build essiun CLI (dev) for scenario-equivalence
         run: cargo build --locked -p essiun
+        env:
+          CARGO_PROFILE_DEV_OPT_LEVEL: "1"
       - run: pnpm test:scenario-equivalence
         env:
           ESSIUN_REQUIRE_FIRMWARE: "1"
