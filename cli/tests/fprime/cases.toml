@@ -24,6 +24,7 @@ expect = [
     ["OpCodeDispatched", "CMD_NO_OP", 0], ["NoOpReceived"], ["OpCodeCompleted", "CMD_NO_OP"],
     ["OpCodeDispatched", "CMD_NO_OP_STRING", 0], ["NoOpStringReceived", "essiun"], ["OpCodeCompleted", "CMD_NO_OP_STRING"],
     ["OpCodeDispatched", "CMD_TEST_CMD_1", 0], ["TestCmd1Args", -7, 2.5, 200], ["OpCodeCompleted", "CMD_TEST_CMD_1"],
+    # GIT_CEILING_DIRECTORIES hides the enclosing repository, so F Prime uses FALLBACK_VERSION.
     ["CdhCore.version.ProjectVersion", "v4.3.0"], ["OpCodeDispatched", "CdhCore.version.VERSION", 3], ["OpCodeCompleted", "CdhCore.version.VERSION"],
 ]
 dispatched = 4
@@ -76,3 +77,41 @@ replay = "commands"
 name = "health"
 # Five missed 1 Hz pings are fatal.
 seconds = 6
+
+[[case]]
+name = "health_mute"
+# No ping is answered: warnings at 3 s, and a FATAL that reboots the board at 5 s.
+seconds = 4
+mute_pings = true
+expect = [
+    ["CdhCore.health.HLTH_PING_WARN", "CdhCore_cmdDisp"],
+    ["CdhCore.health.HLTH_PING_WARN", "CdhCore_events"],
+    ["CdhCore.health.HLTH_PING_WARN", "CdhCore_tlmSend"],
+    ["CdhCore.health.HLTH_PING_WARN", "Demo_rateGroup10Hz"],
+    ["CdhCore.health.HLTH_PING_WARN", "Demo_rateGroup1Hz"],
+]
+
+[[case]]
+name = "burst_limit"
+seconds = 3
+input = [{ at = "1550ms", command = "CdhCore.cmdDisp.CMD_NO_OP", repeat = 10 }]
+expect = [
+    { repeat = 10, event = ["OpCodeDispatched", "CMD_NO_OP", 0] },
+    { repeat = 10, event = ["NoOpReceived"] },
+    { repeat = 10, event = ["OpCodeCompleted", "CMD_NO_OP"] },
+]
+dispatched = 10
+
+[[case]]
+name = "burst_overflow"
+seconds = 3
+input = [{ at = "1550ms", command = "CdhCore.cmdDisp.CMD_NO_OP", repeat = 12 }]
+expect = [
+    ["CommandDroppedQueueOverflow", "CMD_NO_OP", 0],
+    ["CommandDroppedQueueOverflow", "CMD_NO_OP", 0],
+    { repeat = 10, event = ["OpCodeDispatched", "CMD_NO_OP", 0] },
+    { repeat = 10, event = ["NoOpReceived"] },
+    { repeat = 10, event = ["OpCodeCompleted", "CMD_NO_OP"] },
+]
+dispatched = 10
+dropped = 2

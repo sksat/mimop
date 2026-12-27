@@ -7,7 +7,7 @@ use essiun_wave::{
     session::{Session, SessionOptions},
 };
 use libtest_mimic::{Arguments, Failed, Trial};
-use object::{Object, ObjectSegment, ObjectSymbol};
+use object::{Object, ObjectSegment, ObjectSymbol, SymbolKind};
 use std::{
     path::Path,
     sync::{Arc, OnceLock},
@@ -43,26 +43,22 @@ impl Run<'_> {
         let mut bytes = vec![];
         let mut packets = vec![];
         let result = (|| {
-            // Slices bound host buffering only. Firmware time tags determine cadence.
+            let mut counts = vec![];
             let end = (self.case.seconds * 1000 + 250) * hz / 1000;
             let mut stop = 0;
             while stop < end {
                 stop = (stop + slice * hz / 1000).min(end);
                 session.run_until(&mut board, stop)?;
                 bytes.extend(session.take_uart_tx(0));
+                if baseline.is_none() {
+                    counts.push(bytes.len());
+                }
                 if board.is_halted() {
                     break;
                 }
             }
-            let capture = wire::decode(&bytes)?;
-            for frame in capture.frames {
-                packets.push(self.dictionary.decode(frame.payload)?);
-            }
             if board.is_halted() {
                 return Err(format!("halt: {:?}", board.halt_reason()));
-            }
-            if !capture.tail.is_empty() {
-                return Err("partial frame".into());
             }
             let log = session.applied_log();
             if session.next_stop().is_some()
@@ -83,7 +79,17 @@ impl Run<'_> {
             {
                 return Err(format!("incomplete input: {log:?}"));
             }
-            self.case.check(self.dictionary, self.versions, &packets)?;
+            if baseline.is_none() {
+                let capture = wire::decode(&bytes)?;
+                if !capture.tail.is_empty() {
+                    return Err("partial frame".into());
+                }
+                for frame in capture.frames {
+                    let ms = counts.partition_point(|&count| count < frame.end) + 1;
+                    packets.push((ms as u64 * 1000, self.dictionary.decode(frame.payload)?));
+                }
+                self.case.check(self.dictionary, self.versions, &packets)?;
+            }
             let capture = (bytes, log.entries.iter().map(|e| e.applied_tick).collect());
             if baseline.is_some_and(|first| first != &capture) {
                 return Err(format!("UART or applied ticks changed at {slice} ms"));
@@ -132,7 +138,7 @@ impl Run<'_> {
             ),
             _ => Err(format!("unknown board {id}")),
         };
-        let first = run(10, None)?;
+        let first = run(1, None)?;
         if replay {
             for slice in [10, 37] {
                 run(slice, Some(&first))?;
@@ -140,6 +146,38 @@ impl Run<'_> {
         }
         Ok(())
     }
+}
+
+fn mute_pings(elf: &mut [u8]) -> Result<(), Failed> {
+    let file = object::File::parse(&*elf)?;
+    let mut offsets = vec![];
+    for symbol in file.symbols() {
+        if symbol.kind() != SymbolKind::Text || !symbol.is_definition() {
+            continue;
+        }
+        let name = symbol.name()?;
+        if !name.contains("14pingIn_handlerE") && !name.contains("14PingIn_handlerE") {
+            continue;
+        }
+        let address = symbol.address() & !1;
+        let offset = file
+            .segments()
+            .find_map(|segment| {
+                let (start, size) = segment.file_range();
+                let delta = address.checked_sub(segment.address())?;
+                (delta + 2 <= size).then_some(start + delta)
+            })
+            .ok_or_else(|| format!("no loadable code for {name}"))?;
+        offsets.push(offset as usize);
+    }
+    if offsets.len() != 4 {
+        return Err(format!("expected four ping handlers, got {}", offsets.len()).into());
+    }
+    for offset in offsets {
+        // Thumb bx lr suppresses the reply without blocking the component.
+        elf[offset..offset + 2].copy_from_slice(&0x4770u16.to_le_bytes());
+    }
+    Ok(())
 }
 
 fn image(env: &FprimeEnv, files: &Artifacts) -> Result<(), Failed> {
@@ -214,12 +252,15 @@ fn main() {
                     }
                     let dictionary =
                         Dictionary::parse(&std::fs::read_to_string(&files.dictionary)?)?;
-                    let elf = std::fs::read(&files.elf)?;
+                    let mut elf = std::fs::read(&files.elf)?;
                     let replay = &cases[i].replay;
                     let case = match replay {
                         Some(source) => cases.iter().find(|c| c.name == *source).unwrap(),
                         None => &cases[i],
                     };
+                    if case.mute_pings {
+                        mute_pings(&mut elf)?;
+                    }
                     let script = case.script(&dictionary)?;
                     let start = Instant::now();
                     let result = Run {

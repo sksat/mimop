@@ -1,8 +1,11 @@
-//! Exact command transcripts and firmware-clock telemetry checks.
+//! Exact command transcripts and telemetry cadence checks.
 use super::{Dictionary, Downlink, Value, wire};
 use serde::Deserialize;
 use serde_json::json;
 use std::collections::BTreeMap;
+
+// GIT_CEILING_DIRECTORIES hides the enclosing repo from generate_version_info.py.
+const FALLBACK_VERSION: &str = "v4.3.0";
 
 #[derive(Deserialize)]
 pub struct Manifest {
@@ -17,7 +20,9 @@ pub struct Case {
     pub replay: Option<String>,
     pub seconds: u64,
     input: Vec<Input>,
-    expect: Vec<Value>,
+    expect: Vec<Expected>,
+    pub mute_pings: bool,
+    dropped: u32,
     dispatched: u32,
     errors: u32,
 }
@@ -25,6 +30,7 @@ pub struct Case {
 #[derive(Deserialize, Default)]
 #[serde(default, deny_unknown_fields)]
 struct Input {
+    repeat: Option<usize>,
     at: String,
     command: Option<String>,
     args: Vec<Value>,
@@ -32,6 +38,13 @@ struct Input {
     raw: Option<Vec<u8>>,
     garbage: Vec<u8>,
     corrupt_crc: bool,
+}
+
+#[derive(Deserialize)]
+#[serde(untagged, deny_unknown_fields)]
+enum Expected {
+    Once(Vec<Value>),
+    Many { repeat: usize, event: Vec<Value> },
 }
 
 impl Input {
@@ -77,8 +90,11 @@ impl Case {
             let n = inputs.iter().take_while(|i| i.at == first.at).count();
             let mut bytes = vec![];
             for i in &inputs[..n] {
-                bytes.extend(&i.garbage);
-                bytes.extend(i.frame(d)?);
+                let frame = i.frame(d)?;
+                for _ in 0..i.repeat.unwrap_or(1) {
+                    bytes.extend(&i.garbage);
+                    bytes.extend_from_slice(&frame);
+                }
             }
             script += &format!(
                 "[[event]]\nt = {:?}\nuart = 0\nbaud = 115200\nbytes = {bytes:?}\n",
@@ -93,30 +109,35 @@ impl Case {
         &self,
         d: &Dictionary,
         versions: &[String; 2],
-        packets: &[Downlink],
+        packets: &[(u64, Downlink)],
     ) -> Result<(), String> {
         let mut expected = vec![
             json!(["CdhCore.version.FrameworkVersion", versions[0]]),
-            json!(["CdhCore.version.ProjectVersion", "v4.3.0"]),
+            json!(["CdhCore.version.ProjectVersion", FALLBACK_VERSION]),
             json!([
                 "CdhCore.version.LibraryVersions",
                 format!("fprime-zephyr@{}", versions[1])
             ]),
         ];
-        for mut row in self.expect.clone() {
+        for item in &self.expect {
+            let (mut row, count) = match item {
+                Expected::Once(row) => (row.clone(), 1),
+                Expected::Many { repeat, event } => (event.clone(), *repeat),
+            };
             let name = row[0].as_str().ok_or("expected event name")?;
             let event = qualified(name);
-            if name.starts_with("OpCode") {
+            if name.starts_with("OpCode") || name == "CommandDroppedQueueOverflow" {
                 let cmd = row[1].as_str().ok_or("expected command name")?;
                 row[1] = d.opcode(&qualified(cmd))?.into();
             }
             row[0] = event.into();
-            expected.push(row);
+            expected.extend(std::iter::repeat_n(Value::Array(row), count));
         }
         let mut actual = vec![];
         let mut last = BTreeMap::new();
         let mut tags = vec![];
-        for packet in packets {
+        let mut arrivals = vec![];
+        for (arrival, packet) in packets {
             match packet {
                 Downlink::Event(e) => {
                     let mut row = vec![Value::from(e.name.clone())];
@@ -135,6 +156,7 @@ impl Case {
                         }
                         if s.name == "ComFprime.comQueue.comQueueDepth" {
                             tags.push(t);
+                            arrivals.push(*arrival);
                         }
                     }
                 }
@@ -144,7 +166,7 @@ impl Case {
         for (name, want) in [
             ("CdhCore.cmdDisp.CommandsDispatched", self.dispatched),
             ("CdhCore.cmdDisp.CommandErrors", self.errors),
-            ("CdhCore.cmdDisp.CommandsDropped", 0),
+            ("CdhCore.cmdDisp.CommandsDropped", self.dropped),
             ("CdhCore.events.EventsDropped", 0),
             ("Demo.comDriver.RxOverrunCount", 0),
             ("Demo.comDriver.RxBackpressureCount", 0),
@@ -156,12 +178,28 @@ impl Case {
                 return Err(format!("{name}: expected {want}, got {value:?}"));
             }
         }
+        let warnings = last.get("CdhCore.health.PingLateWarnings").map(|(_, v)| *v);
+        if warnings != self.mute_pings.then_some(&json!(5)) {
+            return Err(format!("unexpected PingLateWarnings: {warnings:?}"));
+        }
         // The initial channel set spans two frames. Later epochs fit in one.
         let telemetry = packets.len() - actual.len();
-        if telemetry != self.seconds as usize + 2 {
+        let epochs = self.seconds as usize + 1;
+        if telemetry != epochs + 1 {
             return Err(format!("unexpected telemetry packet count {telemetry}"));
         }
-        cadence(self.seconds, &tags)
+        if tags.len() != epochs {
+            return Err(format!(
+                "expected {epochs} comQueueDepth epochs, got {tags:?}"
+            ));
+        }
+        cadence("tag", &tags)?;
+        if self.mute_pings {
+            // The ping warnings leave the UART ahead of that epoch's telemetry.
+            return Ok(());
+        }
+        // Startup telemetry shares the UART with version events and a second frame.
+        cadence("arrival", &arrivals[1..])
     }
 }
 
@@ -172,18 +210,19 @@ fn events(expected: &[Value], actual: &[Value]) -> Result<(), String> {
     Ok(())
 }
 
-fn cadence(seconds: u64, tags: &[u64]) -> Result<(), String> {
-    if tags.len() != seconds as usize + 1
-        || tags
-            .windows(2)
-            .any(|w| w[1].abs_diff(w[0] + 1_000_000) > 20_000)
+fn cadence(clock: &str, times: &[u64]) -> Result<(), String> {
+    if times
+        .iter()
+        .enumerate()
+        .any(|(n, t)| t.abs_diff(times[0] + n as u64 * 1_000_000) > 20_000)
     {
         return Err(format!(
-            "expected 1 Hz comQueueDepth for {seconds}s, got {tags:?} us"
+            "expected 1 Hz comQueueDepth {clock}, got {times:?} us"
         ));
     }
     Ok(())
 }
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -234,9 +273,104 @@ mod tests {
     }
 
     #[test]
-    fn periodic_tags() {
-        assert!(cadence(2, &[0, 999999, 2000000]).is_ok());
-        assert!(cadence(2, &[0, 2000000]).is_err());
-        assert!(cadence(2, &[0, 500000, 2000000]).is_err());
+    fn telemetry() {
+        use super::super::{Event, Sample, Time};
+
+        let dictionary = Dictionary::parse(
+            r#"{"commands":[],"events":[],"telemetryChannels":[],"typeDefinitions":[]}"#,
+        )
+        .unwrap();
+        let case = Case {
+            seconds: 3,
+            ..Default::default()
+        };
+        let time = |us: u32| Time {
+            base: 0,
+            context: 0,
+            seconds: us / 1_000_000,
+            microseconds: us % 1_000_000,
+        };
+        let sample = |name: &str, us| Sample {
+            name: name.into(),
+            time: time(us),
+            value: json!(0),
+        };
+        let baseline = || {
+            let mut packets = vec![];
+            for (name, value) in [
+                ("FrameworkVersion", "fw"),
+                ("ProjectVersion", FALLBACK_VERSION),
+                ("LibraryVersions", "fprime-zephyr@lib"),
+            ] {
+                packets.push((
+                    0,
+                    Downlink::Event(Event {
+                        name: format!("CdhCore.version.{name}"),
+                        severity: String::new(),
+                        time: time(0),
+                        args: vec![json!(value)],
+                    }),
+                ));
+            }
+            let counters = [
+                "CdhCore.cmdDisp.CommandsDispatched",
+                "CdhCore.cmdDisp.CommandErrors",
+                "CdhCore.cmdDisp.CommandsDropped",
+                "CdhCore.events.EventsDropped",
+                "Demo.comDriver.RxOverrunCount",
+                "Demo.comDriver.RxBackpressureCount",
+                "Demo.comDriver.RxAllocFailCount",
+                "Demo.comDriver.TxDropCount",
+            ]
+            .map(|name| sample(name, 0));
+            packets.push((0, Downlink::Telemetry(counters.into())));
+            for us in [0, 1_000_000, 2_000_000, 3_000_000] {
+                packets.push((
+                    u64::from(us),
+                    Downlink::Telemetry(vec![sample("ComFprime.comQueue.comQueueDepth", us)]),
+                ));
+            }
+            packets
+        };
+        let check = |packets: &[(u64, Downlink)]| {
+            case.check(&dictionary, &["fw".into(), "lib".into()], packets)
+        };
+        check(&baseline()).unwrap();
+        let reject = |reason: &str, change: fn(&mut Vec<(u64, Downlink)>)| {
+            let mut packets = baseline();
+            change(&mut packets);
+            let err = check(&packets).unwrap_err();
+            assert!(err.contains(reason), "{err}");
+        };
+        fn samples(packet: &mut (u64, Downlink)) -> &mut Vec<Sample> {
+            let Downlink::Telemetry(samples) = &mut packet.1 else {
+                panic!()
+            };
+            samples
+        }
+        reject("non-increasing time", |p| {
+            samples(&mut p[5])[0].time.seconds = 0
+        });
+        reject("CommandsDispatched: expected 0, got Some", |p| {
+            samples(&mut p[3])[0].value = json!(1)
+        });
+        reject("TxDropCount: expected 0, got None", |p| {
+            samples(&mut p[3]).pop();
+        });
+        reject("telemetry packet count", |p| {
+            p.push((3_000_000, Downlink::Telemetry(vec![])))
+        });
+        reject("1 Hz comQueueDepth tag", |p| {
+            samples(&mut p[6])[0].time.microseconds = 20_001
+        });
+        reject("1 Hz comQueueDepth arrival", |p| p[6].0 += 20_001);
+        reject("1 Hz comQueueDepth tag", |p| {
+            samples(&mut p[5])[0].time.microseconds = 11_000;
+            samples(&mut p[6])[0].time.microseconds = 22_000;
+        });
+        reject("1 Hz comQueueDepth arrival", |p| {
+            p[6].0 += 11_000;
+            p[7].0 += 22_000;
+        });
     }
 }

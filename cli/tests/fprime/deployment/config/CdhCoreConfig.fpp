@@ -3,7 +3,7 @@ module CdhCoreConfig {
 
     module QueueSizes {
         constant cmdDisp = 10
-        # EventManager can receive three events per command before it runs.
+        # Each 10 Hz poll admits ten commands with three events each, plus overflow warnings.
         constant events = 36
         constant tlmSend = 10
         constant $health = 25

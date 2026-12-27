@@ -21,7 +21,7 @@ module ComFprimeConfig {
     }
 
     module QueueDepths {
-        # Allow a dozen three-event replies while the 115200 baud link drains.
+        # Buffer three events per accepted command (ten per poll) plus overflow warnings.
         constant events = 36
         # At most one packet per telemetry bucket in an epoch.
         constant tlm = 40
