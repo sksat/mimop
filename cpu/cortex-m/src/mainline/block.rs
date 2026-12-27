@@ -5,6 +5,8 @@
 //! and restores without invalidation hooks. The caller must keep that window
 //! stable, report overlapping stores, and start outside an IT block.
 
+mod cache;
+
 use super::MainlineProfile;
 use super::decode::{DataProcOp, DecodedInsn, is_32bit_prefix};
 use super::decode_cache::{InsnFlags, decode_for};
@@ -16,12 +18,12 @@ use super::execute::{
 };
 use super::state::CpuState;
 use super::uop::{self, Uop, UopClass};
+pub use cache::BlockCache;
+use cache::SLOTS;
 use essiun_core::bus::BusAccessor;
-use std::{fmt, marker::PhantomData};
 
 pub const MAX_BLOCK_INSNS: usize = 16;
 pub const MAX_BLOCK_BYTES: usize = MAX_BLOCK_INSNS * 4;
-const SLOTS: usize = 1024;
 
 #[derive(Clone, Copy)]
 pub struct BlockInsn {
@@ -1252,154 +1254,6 @@ fn execute_indirect_end<const MIXED: bool, Ctx, B: BlockMemory<Ctx, MIXED>, P: M
     })
 }
 
-/// Profile-specific derived data. Exclude from snapshot serialization and
-/// equality, since replacement history has no architectural significance.
-pub struct BlockCache<P: MainlineProfile> {
-    slots: Box<[Block; SLOTS]>,
-    epoch: u32,
-    profile: PhantomData<P>,
-}
-
-impl<P: MainlineProfile> Default for BlockCache<P> {
-    fn default() -> Self {
-        Self {
-            epoch: 1,
-            slots: vec![Block::EMPTY; SLOTS]
-                .into_boxed_slice()
-                .try_into()
-                .unwrap_or_else(|_| unreachable!()),
-            profile: PhantomData,
-        }
-    }
-}
-
-impl<P: MainlineProfile> fmt::Debug for BlockCache<P> {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("BlockCache").finish_non_exhaustive()
-    }
-}
-
-impl<P: MainlineProfile> BlockCache<P> {
-    fn index(pc: u32) -> usize {
-        (pc >> 1) as usize & (SLOTS - 1)
-    }
-
-    // SLOTS keeps non-chainable exits distinct without losing the architectural PC.
-    fn chain_slot(pc: u32) -> u16 {
-        const { assert!(SLOTS <= u16::MAX as usize) };
-        if pc >= 0xf000_0000 || pc & 1 != 0 {
-            SLOTS as u16
-        } else {
-            Self::index(pc) as u16
-        }
-    }
-
-    /// Odd tags cannot match an aligned Thumb PC.
-    pub fn clear(&mut self) {
-        for block in self.slots.iter_mut() {
-            block.pc = Block::EMPTY.pc;
-        }
-    }
-
-    /// Tag hit only. Call [`Block::matches`] with live executable bytes at `pc` before use.
-    #[inline(always)]
-    pub fn lookup(&self, pc: u32) -> Option<&Block> {
-        let block = &self.slots[Self::index(pc)];
-        (pc & 1 == 0 && block.pc == pc).then_some(block)
-    }
-
-    /// Start a new validation lifetime after any possible external change.
-    #[inline]
-    pub fn begin_chain(&mut self) {
-        self.epoch = self.epoch.wrapping_add(1);
-        if self.epoch == 0 {
-            for slot in self.slots.iter_mut() {
-                slot.stamp = 0;
-            }
-            self.epoch = 1;
-        }
-    }
-
-    /// Start reuse after plain validation of the probe and, on a successful
-    /// redirect, the loop head. Both ranges must have been protected from
-    /// writes since validation, just as for [`Self::chain_block`].
-    #[inline]
-    pub fn begin_chain_with_entry(&mut self, probe: u32, head: u32) {
-        self.begin_chain();
-        for pc in [probe, head] {
-            let slot = &mut self.slots[Self::index(pc)];
-            if slot.pc == pc && slot.runnable() {
-                slot.stamp = self.epoch;
-            }
-        }
-    }
-
-    /// Returns a runnable block and whether validation was reused. Until the next
-    /// `begin_chain`, keep fetch permissions fixed and stop after any store
-    /// overlapping the hull of all runnable candidates' [`Block::code_range`]s.
-    #[inline(always)]
-    pub fn chain_block<'b>(
-        &mut self,
-        pc: u32,
-        live: impl FnOnce() -> Option<&'b [u8]>,
-    ) -> Option<(&Block, bool)> {
-        self.chain_block_if(pc, live, |_| true)
-    }
-
-    /// Apply a chain-wide admission rule before stamping a new successor.
-    /// A stamp also proves admission for direct jumps in `execute_lowered_chain`,
-    /// so the rule must stay fixed and cover any pre-stamped entry blocks.
-    #[inline(always)]
-    pub fn chain_block_if<'b>(
-        &mut self,
-        pc: u32,
-        live: impl FnOnce() -> Option<&'b [u8]>,
-        admit: impl FnOnce(&Block) -> bool,
-    ) -> Option<(&Block, bool)> {
-        debug_assert_eq!(pc & 1, 0);
-        let slot = &mut self.slots[Self::index(pc)];
-        if slot.pc == pc && slot.stamp == self.epoch {
-            return Some((slot, true));
-        }
-        Self::validate(slot, pc, live()?);
-        if !slot.runnable() || !admit(slot) {
-            return None;
-        }
-        slot.stamp = self.epoch;
-        Some((slot, false))
-    }
-
-    /// Both positive and negative hits require the current executable window.
-    #[inline(always)]
-    pub fn validated(&mut self, pc: u32, live: &[u8]) -> &Block {
-        debug_assert_eq!(pc & 1, 0);
-        let slot = &mut self.slots[Self::index(pc)];
-        Self::validate(slot, pc, live);
-        slot
-    }
-
-    #[inline(always)]
-    fn validate(slot: &mut Block, pc: u32, live: &[u8]) {
-        if slot.pc != pc || !slot.matches(live) {
-            Self::rebuild(slot, pc, live);
-        }
-    }
-
-    // Keep the replacement block off the validation hit path's stack frame.
-    #[cold]
-    #[inline(never)]
-    fn rebuild(slot: &mut Block, pc: u32, live: &[u8]) {
-        *slot = Block::build::<P>(pc, live);
-    }
-
-    /// Build from the current executable window starting at the aligned Thumb PC.
-    pub fn fill(&mut self, pc: u32, live: &[u8]) -> &Block {
-        let slot = &mut self.slots[Self::index(pc)];
-        Self::rebuild(slot, pc, live);
-        slot
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::super::{CortexM3, CortexM4F, state::ExecMode, test_profile::TestProfile};
@@ -2249,103 +2103,6 @@ mod tests {
         ] {
             assert_eq!(hint(code), None);
         }
-    }
-
-    #[test]
-    fn chain_entry_reuses_probe_and_head_but_no_previous_stamps() {
-        let mut cache = BlockCache::<TestProfile>::default();
-        let live = bytes(&[0x3401, 0xd1fd]);
-        cache.begin_chain();
-        cache.chain_block(0x40, || Some(&live)).unwrap();
-        let head = cache
-            .validated(0x1002, &live[2..])
-            .loop_head_hint()
-            .unwrap();
-        assert!(cache.validated(head, &live).self_loop());
-
-        cache.begin_chain_with_entry(0x1002, head);
-        assert!(cache.chain_block(0x1002, || None).unwrap().1);
-        assert!(cache.chain_block(head, || None).unwrap().1);
-        assert!(cache.chain_block(0x40, || None).is_none());
-
-        cache.begin_chain();
-        assert!(cache.chain_block(head, || None).is_none());
-        assert!(!cache.validated(head, &bytes(&[0xde00])).runnable());
-        cache.begin_chain_with_entry(0x1002, head);
-        assert!(cache.chain_block(head, || None).is_none());
-    }
-
-    #[test]
-    fn rejected_successor_never_receives_a_chain_stamp() {
-        let mut cache = BlockCache::<TestProfile>::default();
-        let live = bytes(&[0xe7fe]);
-        cache.begin_chain();
-        cache.chain_block(0, || Some(&live)).unwrap();
-        cache.begin_chain();
-        assert!(cache.chain_block_if(0, || Some(&live), |_| false).is_none());
-        assert!(cache.chain_block(0, || None).is_none());
-    }
-
-    #[test]
-    fn chain_stamp_reuses_only_the_same_tag_and_epoch() {
-        let mut cache = BlockCache::<TestProfile>::default();
-        let live = bytes(&[0xe7fe]);
-        cache.begin_chain();
-        assert!(!cache.chain_block(0, || Some(&live)).unwrap().1);
-        assert!(
-            cache
-                .chain_block(0, || panic!("redundant fetch"))
-                .unwrap()
-                .1
-        );
-        cache.begin_chain();
-        assert!(cache.chain_block(0, || None).is_none());
-        let changed = bytes(&[0x3401]);
-        let (block, reused) = cache.chain_block(0, || Some(&changed)).unwrap();
-        assert!(!reused && block.matches(&changed));
-        let alias = 2 * SLOTS as u32;
-        assert!(!cache.chain_block(alias, || Some(&live)).unwrap().1);
-        assert!(cache.chain_block(0, || None).is_none());
-    }
-
-    #[test]
-    fn chain_epoch_wrap_discards_old_stamps() {
-        let mut cache = BlockCache::<TestProfile> {
-            epoch: u32::MAX,
-            ..Default::default()
-        };
-        cache.begin_chain();
-        cache.chain_block(0, || Some(&[0xfe, 0xe7])).unwrap();
-        cache.epoch = u32::MAX;
-        cache.begin_chain();
-        assert_eq!(cache.epoch, 1);
-        assert!(cache.chain_block(0, || None).is_none());
-    }
-
-    #[test]
-    fn chain_negative_hit_always_checks_live_bytes() {
-        let mut cache = BlockCache::<TestProfile>::default();
-        cache.begin_chain();
-        assert!(cache.chain_block(0, || Some(&[0, 0xde])).is_none());
-        let (block, reused) = cache.chain_block(0, || Some(&[0xfe, 0xe7])).unwrap();
-        assert!(!reused && block.self_loop());
-    }
-
-    #[test]
-    fn cache_hits_still_require_validation_and_aliases_replace() {
-        let mut cache = BlockCache::<TestProfile>::default();
-        let live = bytes(&[0xbf00]);
-        assert!(cache.lookup(0).is_none());
-        cache.fill(0, &live);
-        assert!(cache.lookup(0).unwrap().matches(&live));
-        assert!(!cache.lookup(0).unwrap().matches(&[0, 0]));
-        let alias = 2 * 1024;
-        assert!(cache.lookup(alias).is_none());
-        cache.fill(alias, &bytes(&[0xde00]));
-        assert!(cache.lookup(alias).unwrap().instructions().is_empty());
-        assert!(cache.lookup(0).is_none());
-        cache.fill(alias, &bytes(&[0xe7fe]));
-        assert!(cache.lookup(alias).unwrap().self_loop());
     }
 
     #[test]
