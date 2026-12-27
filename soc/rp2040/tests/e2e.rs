@@ -2764,9 +2764,7 @@ fn boot_protocol_incomplete_then_retry() {
     assert_eq!(sys.core1.cpu.r[7], 77, "Core 1 should execute MOVS R7, #77");
 }
 
-/// ARMv6-M B1.5.2: WFE-sleeping core must wake when an IRQ becomes pending.
-/// Without the fix, exception_entry pushes a frame but the core stays sleeping
-/// and never executes the handler.
+/// An enabled IRQ that can preempt the core wakes WFE and enters its handler.
 #[test]
 fn wfe_sleeping_core_wakes_on_irq() {
     let mut sys = Rp2040System::new();
@@ -2842,75 +2840,7 @@ fn wfe_sleeping_core_wakes_on_irq() {
     );
 }
 
-/// ARMv6-M B1.5.2: WFE-sleeping core wakes on pending IRQ even with PRIMASK=1.
-/// PRIMASK blocks exception entry but not WFE wake-up. Core resumes from WFE+2.
-#[test]
-fn wfe_primask_wakes_without_exception_entry() {
-    let mut sys = Rp2040System::new();
-    sys.core0.clear_event(); // ROM ready zero sets the power-on event register.
-
-    // Main code: NOP; WFE; MOVS R6, #42; B .
-    let main_base = 0x20000000u32;
-    let main_code: &[u16] = &[
-        0xBF00, // NOP
-        0xBF20, // WFE
-        0x262A, // MOVS R6, #42
-        0xE7FE, // B .
-    ];
-    for (i, &hw) in main_code.iter().enumerate() {
-        sys.bus
-            .sram_mut()
-            .load(main_base + (i as u32) * 2, &hw.to_le_bytes());
-    }
-
-    sys.core0.cpu.pc = main_base;
-    sys.core0.cpu.sp_main = 0x20042000;
-
-    // Configure NVIC: enable IRQ 0 (no VTOR/handler needed — we won't enter handler)
-    sys.core0.scs.nvic.write_reg(0xE000E100, 1); // ISER: enable IRQ 0
-
-    // Step 1: NOP
-    sys.step_one();
-    assert_eq!(
-        sys.core0.cpu.pc,
-        main_base + 2,
-        "PC should advance past NOP"
-    );
-
-    // Step 2: WFE → sleep (no event pending)
-    sys.step_one();
-    assert!(
-        sys.is_wfe_sleeping(0),
-        "Core 0 should be WFE-sleeping after WFE"
-    );
-
-    // Set PRIMASK=1 (blocks exception entry)
-    sys.core0.cpu.primask = true;
-
-    // Pend IRQ 0
-    sys.core0.scs.nvic.write_reg(0xE000E200, 1); // ISPR: pend IRQ 0
-
-    // Step 3: should wake from WFE but NOT enter handler (PRIMASK=1)
-    sys.step_one();
-    assert!(
-        !sys.is_wfe_sleeping(0),
-        "Core 0 should wake even with PRIMASK=1"
-    );
-    assert_eq!(
-        sys.core0.cpu.mode,
-        essiun_rp2040::cpu::ExecMode::Thread,
-        "Should stay in Thread mode (PRIMASK blocks exception entry)"
-    );
-
-    // Run a few more steps — MOVS R6, #42 should execute
-    step_n(&mut sys, 3);
-    assert_eq!(
-        sys.core0.cpu.r[6], 42,
-        "WFE+2 instruction (MOVS R6, #42) should have executed"
-    );
-}
-
-/// Core 1 WFE-sleeping wakes on pending IRQ (tests core_id=1 code path).
+/// An unmasked, enabled IRQ also wakes core 1 from WFE.
 #[test]
 fn wfe_sleeping_core1_wakes_on_irq() {
     let mut sys = Rp2040System::new();
@@ -3223,11 +3153,7 @@ fn wfe_irq_wake_exception_return_advances_past_wfe() {
     );
 }
 
-/// PRIMASK=1 wake from WFE, then PRIMASK=0 allows deferred exception entry.
-/// After WFE wake with PRIMASK=1, the pending IRQ stays pending.
-/// When PRIMASK is cleared (CPSIE I), the next check_pending_irqs enters the handler.
-#[test]
-fn wfe_primask_wake_then_cpsie_enters_handler() {
+fn masked_wfe_irq(sevonpend: bool) -> Rp2040System {
     let mut sys = Rp2040System::new();
     sys.core0.clear_event(); // ROM ready zero sets the power-on event register.
 
@@ -3264,30 +3190,39 @@ fn wfe_primask_wake_then_cpsie_enters_handler() {
     sys.core0.scs.nvic.write_reg(0xE000ED08, vtor);
     sys.core0.scs.nvic.write_reg(0xE000E100, 1); // enable IRQ 0
 
-    // Phase 1: WFE → sleep
+    sys.core0
+        .scs
+        .write(0xE000_ED10, u32::from(sevonpend) << 4, 0);
+    sys.core0.cpu.primask = true;
     sys.step_one();
     assert!(sys.is_wfe_sleeping(0));
-
-    // Phase 2: Set PRIMASK=1, pend IRQ, step → wake but no exception entry
-    sys.core0.cpu.primask = true;
     sys.core0.scs.nvic.write_reg(0xE000E200, 1);
     sys.step_one();
-    assert!(!sys.is_wfe_sleeping(0), "should wake with PRIMASK=1");
+    assert_eq!(sys.core0.cpu.mode, essiun_rp2040::cpu::ExecMode::Thread);
+    sys
+}
+
+#[test]
+fn wfe_primask_sleeps_until_unmasked() {
+    let mut sys = masked_wfe_irq(false);
+    assert!(sys.is_wfe_sleeping(0));
+    assert_eq!(sys.core0.cpu.pc, 0x2000_0000);
+    sys.core0.cpu.primask = false;
+    sys.step_one();
+    assert_eq!(sys.core0.cpu.ipsr, 16);
     assert_eq!(
-        sys.core0.cpu.mode,
-        essiun_rp2040::cpu::ExecMode::Thread,
-        "should stay in Thread mode"
+        sys.bus.sram().read32(sys.core0.cpu.sp_main + 24),
+        Some(0x2000_0002)
     );
+}
 
-    // Phase 3: Execute CPSIE I (clears PRIMASK)
-    sys.step_one(); // CPSIE I
-    assert!(
-        !sys.core0.cpu.primask,
-        "PRIMASK should be cleared by CPSIE I"
-    );
-
-    // Phase 4: Next step_one() → check_pending_irqs sees pending IRQ with PRIMASK=0
-    // → exception entry into handler
+#[test]
+fn wfe_primask_sevonpend_wake_then_cpsie_enters_handler() {
+    let mut sys = masked_wfe_irq(true);
+    assert!(!sys.is_wfe_sleeping(0));
+    assert_eq!(sys.core0.cpu.pc, 0x2000_0002);
+    sys.step_one();
+    assert!(!sys.core0.cpu.primask);
     step_n(&mut sys, 10);
     assert_eq!(
         sys.core0.cpu.r[5], 77,

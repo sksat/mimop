@@ -7,7 +7,7 @@
 //!
 //! Also includes emulator-specific per-core state:
 //! - Decode cache (instruction cache optimization)
-//! - WFE sleep tracking
+//! - WFE and WFI sleep tracking
 //! - Running flag (core lifecycle)
 
 use crate::cpu::decode_cache::DecodeCache;
@@ -113,7 +113,7 @@ impl Core {
         self.event_register = false;
     }
 
-    /// Wake this core from WFE sleep.
+    /// Wake this core from WFE or WFI sleep.
     pub fn wake(&mut self) {
         self.sleep_kind = None;
     }

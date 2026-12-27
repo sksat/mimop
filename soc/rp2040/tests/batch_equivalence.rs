@@ -6786,3 +6786,23 @@ fn rtc_overdue_before_dma() {
         assert_eq!(sys.bus.sram().read32(PROBES[1]).unwrap() & 63, 11);
     }
 }
+
+#[test]
+fn wfe_primask_systick_matches_step_one() {
+    for sevonpend in [false, true] {
+        let make = || {
+            let mut sys = systick_firmware(&[0xbf20, 0x3401, 0xe7fe], &[0x4770]);
+            sys.core0.clear_event();
+            sys.core0.cpu.primask = true;
+            sys.core0
+                .scs
+                .write(0xe000_ed10, u32::from(sevonpend) << 4, 0);
+            sys
+        };
+        compare(make(), make(), &[1, 5, 6, 7, 8, 64]);
+        let mut probe = make();
+        probe.run_until(Tick(64));
+        assert_eq!(probe.is_wfe_sleeping(0), !sevonpend);
+        assert_eq!(probe.core0.cpu.r[4], u32::from(sevonpend));
+    }
+}

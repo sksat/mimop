@@ -4461,13 +4461,10 @@ impl Rp2040System {
     /// - no peripheral IRQ line is asserted (the settle functions would
     ///   re-pend it) and no NVIC that `check_pending_irqs` looks at has an
     ///   IRQ both pending and enabled (so it does nothing: no exception
-    ///   entry, no WFE wake; PRIMASK / priority changes can only matter
-    ///   with an enabled pending IRQ). A pending-but-disabled bit is inert,
-    ///   which matters for dual core: a shared line pends on both NVICs
-    ///   and stays latched on a core that never enables it (this relies on
-    ///   SCR.SEVONPEND having no behavior in this milestone, so a
-    ///   disabled pending IRQ never becomes a WFE wake event. Modelling
-    ///   SEVONPEND requires refusing the window on any new pending bit);
+    ///   entry or interrupt wake). Disabled pending IRQs are inert even
+    ///   with SCR.SEVONPEND because pending transitions are not modelled;
+    ///   modelling them requires refusing the window on any new pending bit.
+    ///   Shared lines can stay latched on a core that never enables them;
     /// - `t` is before the next timer alarm, UART RX arrival, ADC conversion
     ///   and IRQ-enabled RTC alarm boundary; with PIO IRQ routing, also before either
     ///   block's next PIO step.
@@ -5357,7 +5354,7 @@ impl Rp2040System {
             &mut self.core1.scs
         };
         // A pending-but-disabled IRQ can neither be taken nor wake the core
-        // (SEVONPEND is inert). Shared lines stay latched on a core that
+        // even with SEVONPEND. Shared lines stay latched on a core that
         // never enables them, and the boot ROM's power-on 0 keeps SIO line
         // 15 latched on firmware that never drains it, so the exit tests
         // only actionable state first. A deferred entry whose IRQ is still
@@ -5375,59 +5372,46 @@ impl Rp2040System {
         self.enter_pending_exception(core_id);
     }
 
-    /// Handle pending IRQs: exception entry, WFE wake, event signaling.
+    /// Handle pending IRQs: exception entry, WFE/WFI wake, event signaling.
     ///
     /// Separated from `check_pending_irqs_for_core` so that this heavy code
     /// stays out of `step_one`'s inlined hot path, stabilizing code layout.
     #[cold]
     #[inline(never)]
     fn enter_pending_exception(&mut self, core_id: usize) {
-        let was_sleeping = if core_id == 0 {
-            self.core0.is_sleeping()
+        use crate::core::SleepKind;
+        let core = if core_id == 0 {
+            &mut self.core0
         } else {
-            self.core1.is_sleeping()
+            &mut self.core1
+        };
+        let sleep = core.sleep_kind();
+        let (cpu, scs) = (&mut core.cpu, &mut core.scs);
+        let pending_irq = scs.highest_pending(cpu.primask);
+        // DDI 0419E B1.5.18–19. Without SEVONPEND transition tracking,
+        // Zephyr's atomic idle needs enabled pending IRQs to wake masked WFE.
+        let wakes = match sleep {
+            Some(SleepKind::Wfe) if scs.scb.scr() & (1 << 4) == 0 => pending_irq.is_some(),
+            Some(_) => scs.highest_pending_for_wake().is_some(),
+            None => false,
         };
 
-        let (cpu, scs) = if core_id == 0 {
-            (&mut self.core0.cpu, &mut self.core0.scs)
-        } else {
-            (&mut self.core1.cpu, &mut self.core1.scs)
-        };
-        let primask = cpu.primask;
-
-        // ARMv6-M B1.5.2: WFE wake — check for pending IRQ ignoring PRIMASK
-        let should_wake_wfe = was_sleeping && scs.highest_pending_for_wake().is_some();
-
-        // ARMv6-M B1-226 ReturnAddress(): for IRQ, the stacked PC must be
-        // "Address of Next Instruction to be executed after an interrupt".
-        // WFE completed before sleep, so the next instruction is WFE+2.
-        // Un-rewind PC before exception_entry so that ReturnAddress is correct.
-        if should_wake_wfe {
+        // ReturnAddress() points past the completed WFE or WFI on interrupt wake.
+        if wakes {
             cpu.pc = cpu.pc.wrapping_add(2);
         }
 
-        // Exception entry: normal check including PRIMASK
         let master_id = if core_id == 0 {
             MasterId::Cpu0
         } else {
             MasterId::Cpu1
         };
-        let pending_irq = scs.highest_pending(primask);
-        // Phase F-3: pre-check stack-frame bank availability. If another
-        // master (typically the other core that just stacked) already owns
-        // any of the 8 banks the exception frame would touch, defer this
-        // exception entry to the next tick. The IRQ remains pending and the
-        // WFE un-rewind (if any) is rolled back so the next tick can retry
-        // cleanly. Only relevant when we actually intend to stack: if
-        // `pending_irq` is None we have nothing to stack and skip the check.
+        // Stacking requires all frame banks to be available in the same tick.
         if pending_irq.is_some() {
             let frame_new_sp = crate::cpu::exception::exception_frame_sp(cpu.sp());
             if !self.bus.exception_stack_available(frame_new_sp, &master_id) {
-                // Roll back the WFE un-rewind so PC stays at the WFE
-                // instruction; the deferred IRQ will re-trigger the wake
-                // on the next tick. Also keep the core asleep — without
-                // exception entry there is nothing to wake into.
-                if should_wake_wfe {
+                // A deferred entry must retry with the PC still at the sleep instruction.
+                if wakes {
                     cpu.pc = cpu.pc.wrapping_sub(2);
                 }
                 // Phase F-3 P2: model the Cortex-M0+ behavior where a core
@@ -5541,8 +5525,7 @@ impl Rp2040System {
             core.signal_event();
         }
 
-        // WFE wake: regardless of whether exception entry occurred
-        if should_wake_wfe {
+        if wakes {
             core.wake();
         }
         if entered_exception && !core.cpu.epsr_t {
@@ -6299,8 +6282,7 @@ impl DebugTarget for Rp2040System {
             return StopReason::Error("core is not running".into());
         }
 
-        // If the core is WFE-sleeping, wake it so the debugger can advance it.
-        // This matches GDB's expectation: single-step should always make progress.
+        // Debug single-step must make progress from either WFE or WFI.
         if core_idx == 0 {
             self.core0.wake();
         } else {
