@@ -13,6 +13,24 @@ const temp = mkdtempSync(join(tmpdir(), 'essiun-scenario-equivalence-'));
 const wasm = require('../bindings/pkg-scenario-node/essiun_wasm_scenario.js');
 const { toInputScriptToml, toScenarioTs } = await import('../src/recording/export.ts');
 const cases = [
+  ['eth_ping', 'nucleo_eth_udp.ts', 'nucleo-h743zi2', '1'],
+  ['eth_ping', 'nucleo_eth_udp.ts', 'nucleo-h753zi', '1'],
+  ['eth_ping', { name: 'frame timeout', source: `export default async function(s) {
+    s.ethernet.plug();
+    const frame = s.ethernet.frame();
+    for (let within of ["103ms", "10us"]) {
+      const { data } = await s.wait(frame, { within });
+      s.log(Array.from(data, b => b.toString(16).padStart(2, "0")).join(""));
+    }
+  }` }, 'nucleo-h743zi2', '1'],
+  ['eth_ping', { name: 'unplugged send', source: `export default async function(s) {
+    s.ethernet.send(new Uint8Array(60));
+  }` }, 'nucleo-h743zi2', '1'],
+  ['eth_ping', { name: 'before link-up', source: `export default async function(s) {
+    s.ethernet.plug();
+    s.ethernet.send(new Uint8Array(60));
+    await s.sleep("10us");
+  }` }, 'nucleo-h743zi2', '1'],
   ['s1', 's1_ready_press.ts', 'pico', '42', undefined],
   ['s1', 's1_ready_press.ts', 'pico', '9007199254740993', 0],
   ['s2', 's2_debounce.ts', 'pico', '7', undefined],
@@ -75,6 +93,11 @@ function firmware(name) {
     const probe = spawnSync('clang', ['--target=avr', '-mmcu=atmega328p', '-x', 'assembler', '-c', '-', '-o', '/dev/null'], { stdio: ['ignore', 'pipe', 'pipe'], encoding: 'utf8' });
     if (probe.status !== 0) return null;
     checked('clang', ['--target=avr', '-mmcu=atmega328p', '-nostdlib', '-Wl,-e,__start', join(fixture, 'uno.S'), '-o', elf]);
+  } else if (name === 'eth_ping') {
+    if (!available('arm-none-eabi-gcc')) return null;
+    const dir = join(root, 'board/nucleo-h743zi2/tests/firmware');
+    checked('arm-none-eabi-gcc', ['-mcpu=cortex-m7', '-mthumb', '-nostdlib', '-ffreestanding', '-Os',
+      '-Wl,--build-id=none', '-T', join(dir, 'h743.ld'), join(dir, 'eth_ping.c'), '-o', elf]);
   } else if (stm32Firmware.has(name)) {
     if (['arm-none-eabi-as', 'arm-none-eabi-ld'].some((tool) => !available(tool))) return null;
     const obj = join(temp, `${name}.o`);
@@ -149,6 +172,20 @@ for (const [firmwareName, scenarioName, board, seed, limit] of cases) {
   const source = typeof scenarioName === 'string' ? readFileSync(join(examples, scenarioName), 'utf8') : scenarioName.source;
   const label = typeof scenarioName === 'string' ? scenarioName : scenarioName.name;
   const expected = report(elf, board, seed, limit, source);
+  if (firmwareName === 'eth_ping') {
+    const { passed, failure, log, warnings } = expected.outcome;
+    if (label === 'frame timeout') {
+      assert.equal(failure.kind, 'WaitTimeout');
+      assert.equal(failure.recent_frames.length, 1);
+      assert.equal(log.length, 1);
+    } else if (label === 'unplugged send') {
+      assert.equal(failure.kind, 'InputRejected');
+      assert.equal(failure.site.line, 2);
+    } else {
+      assert.equal(passed, true);
+      if (label === 'before link-up') assert.match(warnings.join(' '), /did not reach the firmware/);
+    }
+  }
   let random = 0x9e3779b9;
   for (const [schedule, budgets] of [
     ['fixed', (step) => [1, 997, 1e12][Math.min(step, 2)]],
