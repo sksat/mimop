@@ -1574,12 +1574,9 @@ pub struct Rp2350System {
     /// True once core1 has been launched via the SDK multicore boot
     /// protocol; until then core1 is dormant and is skipped in step_one.
     core1_running: bool,
-    /// Per-core ARMv8-M event register (SEV/WFE). Set by SEV from the
-    /// *other* core or by inter-core FIFO pushes; consumed by WFE.
+    /// Per-core ARMv8-M event register. Only a subsequent WFE consumes the event.
     event_register: [bool; 2],
-    /// Per-core WFE sleep flag. While true, step_one skips that core
-    /// until the event register is asserted (then it executes and clears
-    /// the event register, mirroring the M33's wake-and-consume).
+    /// A wake event clears WFE sleep and leaves the event register set.
     wfe_sleeping: [bool; 2],
     /// Per-core WFI sleep flag (ARMv8-M B2.1.3). While true, step_one
     /// skips that core exactly like a WFE sleep; only a WFI wakeup event
@@ -3486,9 +3483,7 @@ impl Rp2350System {
         self.rcp.fault
     }
 
-    /// Set the SEV-style event register on `core_id`. If the core is
-    /// currently WFE-sleeping, it wakes and consumes the event on its
-    /// next step.
+    /// Wake a core sleeping in WFE and latch the event until its next WFE.
     pub fn signal_event(&mut self, core_id: u32) {
         self.event_register[core_id as usize] = true;
         self.wfe_sleeping[core_id as usize] = false;
@@ -4689,15 +4684,9 @@ impl Rp2350System {
     /// target memory regions only, so a `SimpleBusOnly` view is sufficient
     /// and avoids the double-borrow against the per-core NVIC / SCS.
     ///
-    /// WFE wake (ARMv8-M ARM B3.10) is independent of PRIMASK / BASEPRI /
-    /// FAULTMASK: a pending IRQ above the current execution priority is a
-    /// wake event even when those masks block dispatch. We wake first
-    /// (via `has_actionable_irq`, which ignores all three masks), then
-    /// ask `highest_pending_irq` whether the IRQ can actually dispatch
-    /// under the current mask state. Without this split, a `wfi`-style
-    /// sleep with PRIMASK=1 (typical for the SDK's `__wfi_in_atomic`
-    /// patterns) — or a BASEPRI-managed critical section — would never
-    /// wake.
+    /// Wake and dispatch are separate decisions: WFI ignores PRIMASK, and
+    /// WFE ignores all three masks here (see [`crate::sysexc::has_wake_event`]
+    /// for that deviation), while dispatch applies them.
     fn check_pending_irqs(&mut self, core_id: u32) {
         // Profile: count every per-core IRQ-arbitration probe, even when
         // it returns early (RISC-V core or no pending IRQ). Mirrors RP2040.
@@ -4737,9 +4726,6 @@ impl Rp2350System {
         if !nvic.any_pending_enabled() && !scs.any_system_exception_pending() {
             return;
         }
-        // WFE wake (mask-independent): any pending+enabled IRQ above the
-        // active-exception priority is a wake event, regardless of
-        // PRIMASK/BASEPRI/FAULTMASK.
         if self.wfe_sleeping[core_id as usize] && crate::sysexc::has_wake_event(scs, nvic) {
             self.wfe_sleeping[core_id as usize] = false;
         }
@@ -4778,9 +4764,7 @@ impl Rp2350System {
         match result {
             Ok(_) => {
                 self.event_register[core_id as usize] = true;
-                // Taking the exception also wakes the core from WFE
-                // (architectural behaviour: pending IRQs above current
-                // priority are wake events independent of PRIMASK).
+                // An exception that is taken always ends WFE and WFI sleep.
                 self.wfe_sleeping[core_id as usize] = false;
                 self.wfi_sleeping[core_id as usize] = false;
                 // Profile: one full exception-entry stack frame committed.
@@ -11547,15 +11531,11 @@ mod tests {
     }
 
     // ------------------------------------------------------------------------
-    // P2 codex: WFE wake must fire on PRIMASK-blocked pending IRQ.
+    // WFE wake fires on a PRIMASK-blocked pending IRQ.
     //
-    // ARMv8-M ARM B3.10: a pending+enabled IRQ above the current execution
-    // priority is a wake event for WFE *regardless of PRIMASK*. Dispatch is
-    // still gated by PRIMASK — but the core must come out of sleep so that
-    // the next CPSIE-style PRIMASK clear can immediately dispatch the IRQ.
-    //
-    // Mirror of RP2040 f8c6081's `primask_blocks_in_handler_but_wfe_wake_still_sees_pending`
-    // at the system level.
+    // This pins the deviation documented at `sysexc::has_wake_event`: with
+    // SCR RAZ/WI, a masked WFE must still wake or SEVONPEND users would hang.
+    // Dispatch stays gated by PRIMASK.
     // ------------------------------------------------------------------------
 
     /// Manually place core0 in WFE sleep with PRIMASK=1, pend an IRQ, then

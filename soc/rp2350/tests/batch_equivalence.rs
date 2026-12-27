@@ -9819,20 +9819,70 @@ fn dual_quantum_fifo_handshake() {
 #[test]
 fn systick_wfe_loop_matches_step_one() {
     use essiun_rp2350::systick::{SYST_CSR, SYST_RVR, csr};
-    let make = || {
-        let mut sys = single(&[0xbf20, 0x3401, 0xe7fc], |s| {
-            s.scs0.systick_write(SYST_RVR, 37, 0);
-            s.scs0
-                .systick_write(SYST_CSR, csr::ENABLE | csr::TICKINT | csr::CLKSOURCE, 0);
-        });
-        load(&[0xbf20, 0x4770], 0x2000_0200, &mut sys);
-        vector(&mut sys, 15, 0x2000_0200);
-        sys
-    };
-    check(make, 300);
-    let mut probe = make();
-    probe.run_until(Tick(300));
-    assert!(probe.batched_ticks() > 0);
-    // Each SysTick wakes the loop once and its return lets the next WFE pass.
-    assert_eq!(cpu(&mut probe, 0).reg.r[4], 2 * (300 / 38));
+    for mpu in [false, true] {
+        for unprivileged in [false, true] {
+            for dual_core in [false, true] {
+                let make = || {
+                    let thread = [0xbf20, 0x3401, 0xe7fc];
+                    let setup = |s: &mut Rp2350System| {
+                        if mpu {
+                            mpu_region(s, 0, 0x2000_0000, 0x2003_ffff, 1, false);
+                        }
+                        cpu(s, 0).reg.set_control(u8::from(unprivileged));
+                        s.scs0.systick_write(SYST_RVR, 37, 0);
+                        s.scs0.systick_write(
+                            SYST_CSR,
+                            csr::ENABLE | csr::TICKINT | csr::CLKSOURCE,
+                            0,
+                        );
+                    };
+                    let mut sys = if dual_core {
+                        dual(&thread, &[0x3501, 0xe7fd], setup)
+                    } else {
+                        single(&thread, setup)
+                    };
+                    load(&[0xbf20, 0x4770], 0x2000_0200, &mut sys);
+                    vector(&mut sys, 15, 0x2000_0200);
+                    sys
+                };
+                check(make, 300);
+                let mut probe = make();
+                let mut restores = 0;
+                while probe.current_tick().0 < 300 && restores < 3 {
+                    assert!(probe.step_one());
+                    if probe.event_register(0) {
+                        let mut restored = Rp2350System::new();
+                        restored
+                            .restore_state(&probe.save_state().unwrap())
+                            .unwrap();
+                        assert!(restored.event_register(0));
+                        // Diagnostic counters are not part of a saved state.
+                        restored.profile = probe.profile.clone();
+                        let target = Tick(probe.current_tick().0 + 10);
+                        probe.run_until(target);
+                        restored.run_until(target);
+                        assert_same(&probe, &restored, "SysTick WFE after restore");
+                        restores += 1;
+                    }
+                }
+                assert_eq!(restores, 3);
+                probe.run_until(Tick(300));
+                assert!(probe.batched_ticks() > 0);
+                // Each SysTick wakes the loop once and its return lets the next WFE pass.
+                assert_eq!(cpu(&mut probe, 0).reg.r[4], 2 * (300 / 38));
+            }
+        }
+    }
+}
+
+#[test]
+fn sev_allows_exactly_one_wfe_to_pass() {
+    let mut sys = single(&[0xbf40, 0xbf20, 0xbf20], |_| {});
+    sys.step_one();
+    assert!(sys.event_register(0));
+    sys.step_one();
+    assert!(!sys.event_register(0));
+    assert!(!sys.is_wfe_sleeping(0));
+    sys.step_one();
+    assert!(sys.is_wfe_sleeping(0));
 }

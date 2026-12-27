@@ -46,9 +46,8 @@ pub const THREAD_EXECUTION_PRIORITY: u16 = 256;
 ///   bits are RES0 on RP2350 (same nibble layout as IPR), so we right-
 ///   shift by `PRIO_SHIFT` before comparing.
 ///
-/// WFE wake (B3.10) is mask-independent: a pending IRQ above the
-/// *active-IRQ* execution priority wakes the core regardless of these
-/// fields. The mask is only consulted on the dispatch path.
+/// WFE wake does not consult these fields, a deviation documented at
+/// [`crate::sysexc::has_wake_event`].
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct IrqMask {
     pub primask: bool,
@@ -274,9 +273,8 @@ impl Nvic {
         }
     }
 
-    /// Used by WFE wake (ARMv8-M B3.10): wake on any pending+enabled IRQ
-    /// of higher priority than `current_priority`, even when
-    /// PRIMASK/BASEPRI/FAULTMASK would otherwise block dispatch.
+    /// Any pending+enabled IRQ of higher priority than `current_priority`,
+    /// even when PRIMASK/BASEPRI/FAULTMASK would block dispatch.
     pub fn has_actionable_irq(&self, current_priority: u16) -> bool {
         // Mask-independent: use a clear mask so only the active-IRQ
         // base priority bounds dispatch.
