@@ -12,6 +12,8 @@ const examples = join(root, 'examples/scenarios');
 const temp = mkdtempSync(join(tmpdir(), 'essiun-scenario-equivalence-'));
 const wasm = require('../bindings/pkg-scenario-node/essiun_wasm_scenario.js');
 const { toInputScriptToml, toScenarioTs } = await import('../src/recording/export.ts');
+const { decodeFrames } = await import('../src/ethernet/frames.ts');
+const { pcap } = await import('../src/ethernet/pcap.ts');
 const cases = [
   ['eth_ping', 'nucleo_eth_udp.ts', 'nucleo-h743zi2', '1'],
   ['eth_ping', 'nucleo_eth_udp.ts', 'nucleo-h753zi', '1'],
@@ -127,10 +129,12 @@ function report(elf, board, seed, limit, source, verbose = false) {
   writeFileSync(path, source);
   const args = ['run', elf, '--board', board, '--scenario', 'scenario.ts', '--seed', seed, '--scenario-report', output];
   if (limit !== undefined) args.push('--timeout', String(limit));
+  const capture = elf === built.get('eth_ping') ? join(temp, 'scenario.pcap') : undefined;
+  if (capture) args.push('--pcap', capture);
   if (verbose) args.push('--verbose');
   const result = cli(args);
   if (![0, 1].includes(result.status)) throw new Error(`CLI failed: ${result.error ?? result.stderr}`);
-  return { outcome: JSON.parse(readFileSync(output, 'utf8')), uart: result.stdout, gpio: verbose ? cliGpio(result.stderr) : undefined };
+  return { capture: capture && readFileSync(capture), outcome: JSON.parse(readFileSync(output, 'utf8')), uart: result.stdout, gpio: verbose ? cliGpio(result.stderr) : undefined };
 }
 function cliGpio(stderr) {
   const match = stderr.match(/GPIO:\s*out=0x([0-9a-f]{8})\s+oe=0x([0-9a-f]{8})/i);
@@ -151,14 +155,16 @@ function webRun(elf, board, source, seed, limit, budgets) {
   const bridge = new wasm.EmulatorBridge(board);
   bridge.load_elf(readFileSync(elf));
   let result = JSON.parse(bridge.scenario_start(source, seed, limit));
+  const frames = decodeFrames(bridge.drain_ethernet_frames());
   let uart = bridge.drain_uart_tx_string(0);
   let step = 0;
   while (result.status === 'running') {
     result = JSON.parse(bridge.scenario_resume(budgets(step++)));
     uart += bridge.drain_uart_tx_string(0);
+    frames.push(...decodeFrames(bridge.drain_ethernet_frames()));
   }
   uart += bridge.drain_uart_tx_string(0);
-  return { result, uart, gpio: JSON.parse(bridge.gpio_snapshot_json()) };
+  return { result, frames, uart, gpio: JSON.parse(bridge.gpio_snapshot_json()) };
 }
 for (const [firmwareName, scenarioName, board, seed, limit] of cases) {
   if (!built.has(firmwareName)) built.set(firmwareName, firmware(firmwareName));
@@ -193,6 +199,7 @@ for (const [firmwareName, scenarioName, board, seed, limit] of cases) {
   ]) {
     const actual = webRun(elf, board, source, seed, limit, budgets);
     assert.equal(actual.result.status, 'done', `${label} ${schedule}`);
+    if (expected.capture) compare(`${label} ${schedule} pcap`, expected.capture, Buffer.from(pcap(actual.frames)));
     compare(`${label} ${schedule} outcome`, expected.outcome, actual.result.outcome);
     compare(`${label} ${schedule} UART0`, expected.uart, actual.uart);
   }
@@ -214,7 +221,8 @@ function inputEvents(toml) {
     const match = /^(\w+)\s*=\s*(.*)$/.exec(line);
     assert.ok(match && event, `unexpected input TOML line: ${line}`);
     const [, key, value] = match;
-    assert.ok(['tick', 'gpio', 'level', 'button', 'pressed', 'uart', 'bytes', 'text', 'reset', 'adc', 'volts'].includes(key), line);
+    assert.ok(['tick', 'gpio', 'level', 'button', 'pressed', 'uart', 'bytes', 'text', 'reset', 'adc', 'volts', 'ethernet'].includes(key), line);
+    if (key === 'ethernet') assert.ok(['"plug"', '"unplug"'].includes(value), line);
     if (key === 'text' && value === '"""') {
       const body = [];
       while (++i < lines.length) {
@@ -229,9 +237,10 @@ function inputEvents(toml) {
         ? JSON.parse(value) : Number(value);
     }
   }
-  return events.map(({ tick, gpio, level, button, pressed, uart, bytes, text, reset, adc, volts }) => ({
+  return events.map(({ tick, gpio, level, button, pressed, uart, bytes, text, reset, adc, volts, ethernet }) => ({
     tick,
     action: adc !== undefined ? { kind: 'adc', channel: adc, millivolts: (() => { const mv = volts * 1000; assert.ok(Number.isSafeInteger(mv), `non-millivolt ADC value: ${volts}`); return mv; })() }
+      : ethernet !== undefined ? { kind: 'ethernet', plugged: ethernet === 'plug' }
       : gpio !== undefined ? { kind: 'gpio', pin: gpio, level }
       : button !== undefined ? { kind: 'button', name: button, pressed }
         : uart !== undefined ? { kind: 'uart', port: uart, bytes: bytes ?? Array.from(new TextEncoder().encode(text)) }
@@ -252,6 +261,7 @@ function interactiveRun(elf, board, plan, seed) {
   bridge.load_elf(readFileSync(elf));
   const next = rng(seed);
   const entries = [];
+  const frames = [];
   const pending = [];
   let uart = '';
   let readyAt;
@@ -259,6 +269,7 @@ function interactiveRun(elf, board, plan, seed) {
   const apply = (action) => {
     const tick = bridge.current_tick();
     if (action.kind === 'gpio') bridge.drive_gpio(action.pin, { high: 1, low: 0, release: -1 }[action.level]);
+    else if (action.kind === 'ethernet') bridge.set_ethernet_cable(action.plugged);
     else if (action.kind === 'adc') bridge.set_adc_millivolts(action.channel, action.millivolts);
     else if (action.kind === 'button') bridge.set_button(action.name, action.pressed);
     else if (action.kind === 'reset') bridge.board_reset();
@@ -287,6 +298,7 @@ function interactiveRun(elf, board, plan, seed) {
     bridge.run_slice(sliceSize);
     assert.ok(bridge.current_tick() > before, `${board}: run_slice stalled at ${before}`);
     uart += bridge.drain_uart_tx_string(0);
+    frames.push(...decodeFrames(bridge.drain_ethernet_frames()));
     if (readyAt === undefined && /ready\r?\n/.test(uart)) readyAt = iteration;
     if (bridge.current_tick() < plan.endTick) {
       for (const action of plan.actions(iteration, readyAt)) apply(action);
@@ -296,7 +308,7 @@ function interactiveRun(elf, board, plan, seed) {
   uart += bridge.drain_uart_tx_string(0);
   assert.equal(pending.length, 0, `${board}: ${pending.length} UART bytes still pending at ${plan.endTick}`);
   assert.ok(entries.length > 0, `${board}: no inputs applied`);
-  return { entries, endTick: plan.endTick, uart, gpio: JSON.parse(bridge.gpio_snapshot_json()), sysClkHz: bridge.sys_clk_hz() };
+  return { entries, frames, endTick: plan.endTick, uart, gpio: JSON.parse(bridge.gpio_snapshot_json()), sysClkHz: bridge.sys_clk_hz() };
 }
 
 function recordedActions(name, seed) {
@@ -308,6 +320,13 @@ function recordedActions(name, seed) {
   let afterReady = false;
   let endTick;
   switch (name) {
+    case 'eth_ping': {
+      endTick = 9_000_000;
+      const a = gap(), b = a + gap(), c = b + gap();
+      const cable = plugged => ({ kind: 'ethernet', plugged });
+      steps = [[a, cable(true)], [b, cable(false)], [c, cable(true)]];
+      break;
+    }
     case 's1': {
       afterReady = true; endTick = 2_500_000;
       const a = gap(), b = a + gap(), c = b + gap(), d = c + gap();
@@ -359,6 +378,7 @@ function recordedActions(name, seed) {
 
 function inputAction(action) {
   switch (action.kind) {
+    case 'ethernet': return `Ethernet(Cable(${action.plugged}))`;
     // Rust's Debug for f64 always prints a fractional part.
     case 'adc': return `Adc { channel: ${action.channel}, volts: ${action.millivolts % 1000 === 0 ? `${action.millivolts / 1000}.0` : action.millivolts / 1000} }`;
     case 'gpio': return `Gpio { pin: Number(${action.pin}), level: ${action.level[0].toUpperCase()}${action.level.slice(1)} }`;
@@ -369,7 +389,7 @@ function inputAction(action) {
   }
 }
 
-for (const [name, board, seed] of [['s1', 'pico', 31], ['s6', 'pico', 67], ['s3', 'pico', 83], ['uno', 'arduino-uno', 103], ['irq_demo', 'nucleo-f411re', 109], ['generic', 'pico2', 127]]) {
+for (const [name, board, seed] of [['eth_ping', 'nucleo-h743zi2', 29], ['s1', 'pico', 31], ['s6', 'pico', 67], ['s3', 'pico', 83], ['uno', 'arduino-uno', 103], ['irq_demo', 'nucleo-f411re', 109], ['generic', 'pico2', 127]]) {
   const elf = built.get(name);
   if (!elf) {
     const reason = `recorded ${name}: ${name === 'uno' ? 'AVR' : 'ARM'} toolchain unavailable`;
@@ -379,6 +399,7 @@ for (const [name, board, seed] of [['s1', 'pico', 31], ['s6', 'pico', 67], ['s3'
   }
   const label = `recorded ${name}`;
   const interactive = interactiveRun(elf, board, recordedActions(name, seed), seed);
+  if (name === 'eth_ping') assert.ok(interactive.frames.length, 'expected an ARP request');
   if (name === 's3') {
     assert.ok(interactive.uart.includes('TEMP OK'), 's3 must observe high ADC input');
     assert.ok(interactive.uart.includes('TEMP LOW'), 's3 must observe low ADC input');
@@ -388,7 +409,9 @@ for (const [name, board, seed] of [['s1', 'pico', 31], ['s6', 'pico', 67], ['s3'
     assert.ok(interactive.uart.includes('B'), 'irq_demo must report the B1 press');
   }
   writeFileSync(join(temp, 'rec.toml'), toInputScriptToml(interactive.entries, { board, endTick: interactive.endTick, sysClkHz: interactive.sysClkHz }));
-  const replay = cli(['run', elf, '--board', board, '--input', 'rec.toml', '--record-input', 'out.toml', '--timeout', String(interactive.endTick), '--verbose']);
+  const replay = cli(['run', elf, '--board', board, '--input', 'rec.toml', '--record-input', 'out.toml', '--timeout', String(interactive.endTick), '--verbose',
+    ...(name === 'eth_ping' ? ['--pcap', 'replay.pcap'] : [])]);
+  if (name === 'eth_ping' && replay.status === 0) compare(`${label} TOML pcap`, Buffer.from(pcap(interactive.frames)), readFileSync(join(temp, 'replay.pcap')));
   assert.equal(replay.status, 0, `${label} CLI replay: ${replay.error ?? replay.stderr}`);
   compare(`${label} TOML UART0`, interactive.uart, replay.stdout);
   compare(`${label} TOML GPIO`, lowGpio(interactive.gpio), cliGpio(replay.stderr));
@@ -408,8 +431,10 @@ for (const [name, board, seed] of [['s1', 'pico', 31], ['s6', 'pico', 67], ['s3'
     const actual = webRun(elf, board, source, String(seed), undefined, budgets);
     assert.equal(actual.result.status, 'done', `${label} ${schedule}`);
     assert.equal(actual.result.outcome.passed, true, `${label} ${schedule}: ${JSON.stringify(actual.result.outcome.failure)}`);
+    if (expected.capture) compare(`${label} ${schedule} pcap`, expected.capture, Buffer.from(pcap(actual.frames)));
     compare(`${label} ${schedule} outcome`, expected.outcome, actual.result.outcome);
     compare(`${label} ${schedule} UART0`, interactive.uart, actual.uart);
+    compare(`${label} ${schedule} frames`, interactive.frames, actual.frames);
     compare(`${label} ${schedule} GPIO`, interactive.gpio, actual.gpio);
   }
   console.log(`PASS ${label}`);
