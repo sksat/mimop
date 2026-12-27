@@ -1,7 +1,12 @@
 #[test]
 fn tiny_native_runs() {
     let ids = essiun_icount::workloads::ids();
-    for id in ["rp2040/pwm_fade/run_until", "rp2350/pwm_fade/run_until"] {
+    for id in [
+        "rp2040/pwm_fade/run_until",
+        "rp2350/pwm_fade/run_until",
+        "rp2350/block_thrash/run_until",
+        "rp2350/dualcore_block_thrash/run_until",
+    ] {
         assert!(ids.iter().any(|candidate| candidate == id), "{id}");
     }
     let out = essiun_testkit::scratch::ScratchDir::new("icount-test");

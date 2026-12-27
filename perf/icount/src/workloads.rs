@@ -258,6 +258,13 @@ const SPECS: &[(&str, &str, &str, &str, Path)] = &[
         "m33_asm",
         Path::Fused(90.0),
     ),
+    (
+        "rp2350",
+        "block_thrash",
+        "run_until",
+        "m33_asm",
+        Path::Fused(90.0),
+    ),
     // RP2350 arithmetic decode and execution.
     (
         "rp2350",
@@ -359,6 +366,13 @@ const SPECS: &[(&str, &str, &str, &str, Path)] = &[
         "dualcore_pio",
         "run_until",
         "m33_c",
+        Path::FusedDual(90.0),
+    ),
+    (
+        "rp2350",
+        "dualcore_block_thrash",
+        "run_until",
+        "m33_asm",
         Path::FusedDual(90.0),
     ),
     // RP2350 dual-core idle batch scheduling.
