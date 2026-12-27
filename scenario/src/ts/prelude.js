@@ -10,7 +10,13 @@ globalThis.ScenarioError = ScenarioError;
 const __state = { main: false, tasks: 0, failure: null };
 globalThis.__scenario_status = () => JSON.stringify(__state);
 const __events = new WeakSet();
-globalThis.__scenario_parse_event = text => { const e = JSON.parse(text); e.tick = BigInt(e.tick); __events.add(e); return e; };
+globalThis.__scenario_parse_event = text => {
+  const e = JSON.parse(text);
+  e.tick = BigInt(e.tick);
+  if (e.kind === 'frame') e.data = new Uint8Array(e.data);
+  __events.add(e);
+  return e;
+};
 function invoke(op, data) {
   const value = JSON.parse(__host.call(op, JSON.stringify(data)));
   if (value && value.__error) throw new ScenarioError(value.__error);
@@ -47,8 +53,46 @@ function uart(port) {
   };
 }
 function monitor(kind, data) { const id = invoke('monitor', { kind, ...data, site: site() }); return { stop: () => invoke('stop', { id }) }; }
+function __ethernet() {
+  function matchKeys(value, keys) {
+    if (!value || typeof value !== 'object' || Array.isArray(value)) throw new TypeError('expected Ethernet match object');
+    for (const key of Object.keys(value))
+      if (!keys.includes(key)) throw new TypeError('unknown Ethernet match key ' + key);
+  }
+  function frame(match = {}) {
+    matchKeys(match, ['dst', 'src', 'type', 'udp', 'bytes']);
+    const runs = [];
+    const {mac, word, bytes} = __packet;
+    if (match.dst !== undefined) runs.push([0, mac(match.dst)]);
+    if (match.src !== undefined) runs.push([6, mac(match.src)]);
+    if (match.type !== undefined) runs.push([12, word(match.type, 'type')]);
+    if (match.udp !== undefined) {
+      matchKeys(match.udp, ['srcPort', 'dstPort']);
+      runs.push([12, [8, 0, 0x45]], [23, [17]]);
+      const {srcPort, dstPort} = match.udp;
+      if (srcPort !== undefined) runs.push([34, word(srcPort, 'srcPort')]);
+      if (dstPort !== undefined) runs.push([36, word(dstPort, 'dstPort')]);
+    }
+    if (match.bytes !== undefined) {
+      if (!Array.isArray(match.bytes)) throw new TypeError('expected array of byte runs');
+      for (const run of match.bytes) {
+        matchKeys(run, ['at', 'data']);
+        if (!Number.isSafeInteger(run.at) || run.at < 0) throw new RangeError('expected nonnegative integer offset');
+        runs.push([run.at, bytes(run.data)]);
+      }
+    }
+    return {kind: 'frame', runs};
+  }
+  function unsupportedEthernet() { throw new Error('unsupported Ethernet'); }
+  return __host.ethernet ? {
+    plug: () => invoke('input', {kind: 'plug', site: site()}),
+    unplug: () => invoke('input', {kind: 'unplug', site: site()}),
+    send: data => invoke('input', {kind: 'frame', bytes: __packet.bytes(data), site: site()}),
+    frame
+  } : {plug: unsupportedEthernet, unplug: unsupportedEthernet, send: unsupportedEthernet, frame: unsupportedEthernet};
+}
 const s = {
-  gpio, uart,
+  gpio, uart, ethernet: __ethernet(), net: __packet.net,
   fault: {
     sramXor: (addr, xor) => invoke('input', { kind: 'fault', fault: 'sram-xor', addr, xor, site: site() }),
     regXor: (core, reg, xor) => invoke('input', { kind: 'fault', fault: 'reg-xor', core, reg, xor, site: site() }),

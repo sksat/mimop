@@ -11,6 +11,7 @@ pub struct BoardTypeInfo {
     pub adc_channels: Vec<u8>,
     pub uart_ports: Vec<u8>,
     pub buttons: Vec<String>,
+    pub ethernet: bool,
     pub fault: FaultCapabilities,
 }
 
@@ -56,6 +57,7 @@ impl BoardTypeInfo {
                 .into_iter()
                 .filter(|s| !s.eq_ignore_ascii_case("bootsel"))
                 .collect(),
+            ethernet: caps.ethernet,
             fault: board.fault_capabilities(),
         }
     }
@@ -192,6 +194,18 @@ pub fn generate(boards: &[BoardTypeInfo]) -> String {
                 })
                 .collect(),
         ),
+        (
+            "EthernetMap",
+            boards
+                .iter()
+                .map(|b| {
+                    (
+                        b.name.as_str(),
+                        if b.ethernet { "Ethernet" } else { "never" }.into(),
+                    )
+                })
+                .collect(),
+        ),
     ] {
         out.push_str(&format!("  export interface {map} {{\n"));
         for (name, value) in values {
@@ -276,8 +290,53 @@ pub fn generate(boards: &[BoardTypeInfo]) -> String {
   export type AdcOf<B extends BoardName> = AdcMap[B];
   export type UartOf<B extends BoardName> = UartMap[B];
   export type ButtonOf<B extends BoardName> = ButtonMap[B];
+  export type EthernetOf<B extends BoardName> = EthernetMap[B];
+  export type Bytes = Uint8Array | number[];
+  export interface FrameMatch {
+    /** Colon-separated hex octets, e.g. 02:00:00:00:00:01. */
+    dst?: string; src?: string;
+    /** EtherType at byte 12. */
+    type?: number;
+    /**
+     * Checks EtherType 0x0800, byte 14 = 0x45 (20-byte IPv4 header), protocol 17
+     * and any specified ports at offsets 34 and 36. Fragment flags and offset
+     * are ignored, so first fragments match and later fragments can match by chance.
+     */
+    udp?: { srcPort?: number; dstPort?: number };
+    bytes?: { at: number; data: Bytes }[];
+  }
+  export interface FrameEvent extends ScenarioEvent { readonly kind: "frame"; readonly data: Uint8Array }
+  /** The cable starts unplugged unless the CLI received --ethernet. */
+  export interface Ethernet {
+    /**
+     * Idempotent. The PHY needs 100 ms of virtual time after plugging in.
+     * Firmware takes longer to notice. Earlier frames are lost with only a warning.
+     */
+    plug(): void;
+    unplug(): void;
+    /** Sending while unplugged fails the run. Supply 14..1518 bytes without FCS. Short frames are padded to 60 bytes on the wire. */
+    send(frame: Bytes): void;
+    /** Matches only firmware frames that finish after registration. */
+    frame(match?: FrameMatch): Cond<FrameEvent>;
+  }
+  export interface Endpoint { mac: string; ip: string; port: number }
+  export interface Net {
+    /** Broadcast requests default to a zero target MAC. Replies require target.mac. */
+    arp(p: { op: "request" | "reply"; sender: { mac: string; ip: string }; target: { mac?: string; ip: string } }): Uint8Array;
+    udp(p: { src: Endpoint; dst: Endpoint; payload: string | Bytes }): Uint8Array;
+    /** Checks lengths and, unless verify is false, IPv4 and nonzero UDP checksums. Fragments omit udp. */
+    parse(frame: Bytes, options?: { verify?: boolean }): ParsedFrame;
+    /** Decodes UTF-8. Throws on invalid input. */
+    text(bytes: Bytes): string;
+  }
+  export interface ParsedFrame {
+    dst: string; src: string; type: number; payload: Uint8Array;
+    arp?: { op: number; sender: { mac: string; ip: string }; target: { mac: string; ip: string } };
+    ipv4?: { src: string; dst: string; protocol: number; ttl: number; payload: Uint8Array };
+    udp?: { srcPort: number; dstPort: number; payload: Uint8Array };
+  }
   export interface ScenarioEvent { readonly tick: bigint; readonly at: string; readonly kind: string; readonly pin?: number; readonly level?: boolean; readonly port?: number; readonly line?: string }
-  export interface Cond { readonly __condition: "condition" }
+  export interface Cond<E extends ScenarioEvent = ScenarioEvent> { readonly __condition: "condition"; readonly __event?: E }
   export interface State { readonly __state: "state" }
   /** Counts later matching events; expect throws CountMismatch if the value differs. */
   export interface Counter { readonly value: number; expect(n: number): void }
@@ -304,6 +363,8 @@ pub fn generate(boards: &[BoardTypeInfo]) -> String {
   /** Input is applied before the next instruction. */
   export interface Adc { setVolts(volts: number): void; setMillivolts(mv: number): void }
   export interface Scenario<B extends BoardName> {
+    ethernet: EthernetOf<B>;
+    net: Net;
     fault: FaultMap[B];
     /** Drives RUN/RESET before the next instruction on boards with a reset contract. */
     reset(): void;
@@ -312,7 +373,7 @@ pub fn generate(boards: &[BoardTypeInfo]) -> String {
     adc(channel: AdcOf<B>): Adc;
     button(name: ButtonOf<B>): Button;
     /** Deadline is inclusive; from anchors it to an event tick, otherwise now. */
-    wait(condition: Cond, options?: { within?: Duration; from?: ScenarioEvent }): Promise<ScenarioEvent>;
+    wait<E extends ScenarioEvent>(condition: Cond<E>, options?: { within?: Duration; from?: ScenarioEvent }): Promise<E>;
     /** Resumes at the first boundary at or after the duration. */
     sleep(duration: Duration): Promise<void>;
     ms(n: number): Duration;

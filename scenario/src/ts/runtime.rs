@@ -1,17 +1,19 @@
 use super::{CompileError, CompiledScript, compile};
-use crate::engine::{Condition, EventKind, ReadyResult, State};
+use crate::engine::{Condition, EventKind, FramePattern, ReadyResult, State};
 use crate::report::{Failure, FailureKind, ScenarioOutcome, SourceSite};
 use crate::rng::Rng;
 use crate::runner::{BoundaryDriver, Progress, RunConfig, Runner, ScenarioRun};
 use crate::rust_api::Shared;
 use essiun_core::board::{BoardControl, BoardSystem};
 use essiun_core::board_io::{BoardInput, BoardSignals};
+use essiun_core::ethernet::{FRAME_LENGTH, PushError};
 use essiun_core::fault::{DmaBusErrorKind, Fault, UartLineError};
-use essiun_wave::input::{Action, Level, PinRef};
+use essiun_wave::input::{Action, EthernetInput, Level, PinRef};
 use essiun_wave::session::Session;
 use rquickjs::function::Func;
 use rquickjs::loader::{ImportAttributes, Loader, Resolver};
 use rquickjs::{Context, Ctx, Exception, Function, Object, Persistent, Runtime, Value as JsValue};
+use serde::Deserialize;
 use serde_json::{Value, json};
 use std::cell::RefCell;
 use std::collections::BTreeMap;
@@ -121,6 +123,13 @@ fn watched_pin(host: &Host, v: &Value) -> Result<u8, String> {
 }
 fn cond(host: &Host, v: &Value) -> Result<Condition, String> {
     match str_field(v, "kind")? {
+        "frame" => {
+            if !host.shared.borrow().caps.ethernet {
+                return Err("unsupported Ethernet".into());
+            }
+            let runs = Vec::deserialize(field(v, "runs")?).map_err(|e| e.to_string())?;
+            Ok(Condition::Frame(FramePattern(runs)))
+        }
         "rise" => Ok(Condition::Rise(watched_pin(host, field(v, "pin")?)?)),
         "fall" => Ok(Condition::Fall(watched_pin(host, field(v, "pin")?)?)),
         "edge" => Ok(Condition::Edge(watched_pin(host, field(v, "pin")?)?)),
@@ -315,6 +324,18 @@ impl Host {
         let caps = self.shared.borrow().caps.clone();
         let fault_caps = self.shared.borrow().fault_caps.clone();
         let action = match str_field(v, "kind")? {
+            "plug" | "unplug" | "frame" if !caps.ethernet => {
+                return Err("unsupported Ethernet".into());
+            }
+            kind @ ("plug" | "unplug") => Action::Ethernet(EthernetInput::Cable(kind == "plug")),
+            "frame" => {
+                let bytes: Vec<u8> =
+                    Vec::deserialize(field(v, "bytes")?).map_err(|e| e.to_string())?;
+                if !FRAME_LENGTH.contains(&bytes.len()) {
+                    return Err(PushError::InvalidLength(bytes.len()).to_string());
+                }
+                Action::Ethernet(EthernetInput::Frame(bytes))
+            }
             "fault" => {
                 let fault = match str_field(v, "fault")? {
                     "sram-xor" => Fault::SramXor {
@@ -590,9 +611,11 @@ impl JsDriver {
                 },
             ),
         )?;
+        object.set("ethernet", host.borrow().shared.borrow().caps.ethernet)?;
         globals.set("__host", object)?;
         math::install(&ctx)?;
         ctx.eval::<(), _>("delete globalThis.Date; Math.random = () => { throw new Error('Math.random disabled'); }; delete globalThis.setTimeout; delete globalThis.setInterval; delete globalThis.performance; delete globalThis.WeakRef; delete globalThis.FinalizationRegistry;")?;
+        ctx.eval::<(), _>(include_str!("net.js"))?;
         ctx.eval::<(), _>(include_str!("prelude.js"))?;
         let mut options = rquickjs::context::EvalOptions::default();
         options.filename = Some("scenario.js".into());
@@ -642,7 +665,14 @@ impl JsDriver {
             EventKind::Fall(pin) => ("fall", Some(pin), Some(false), None, None),
             EventKind::Level(pin, high) => ("level", Some(pin), Some(high), None, None),
             EventKind::UartLine(port, line) => ("line", None, None, Some(port), Some(line)),
-            EventKind::Frame(_) => ("frame", None, None, None, None),
+            EventKind::Frame(data) => {
+                return json!({
+                    "tick": event.tick.to_string(),
+                    "at": crate::time::format_tick(event.tick, hz),
+                    "kind": "frame",
+                    "data": data.as_ref(),
+                });
+            }
             EventKind::UartByte(port, _) => ("byte", None, None, Some(port), None),
         };
         json!({

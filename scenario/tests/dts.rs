@@ -57,6 +57,7 @@ fn declarations_are_stable_and_include_board_maps() {
             adc_channels: vec![0, 1],
             uart_ports: vec![0, 1],
             buttons: vec!["bootsel".into()],
+            ethernet: false,
             fault: Default::default(),
         },
         BoardTypeInfo {
@@ -66,6 +67,7 @@ fn declarations_are_stable_and_include_board_maps() {
             adc_channels: vec![0],
             uart_ports: vec![0],
             buttons: vec![],
+            ethernet: false,
             fault: Default::default(),
         },
     ];
@@ -82,4 +84,19 @@ fn declarations_are_stable_and_include_board_maps() {
         assert!(a.contains(part), "missing {part}");
     }
     assert!(!a.contains("bootsel"));
+}
+
+#[path = "common/fake.rs"]
+mod fake;
+
+#[test]
+fn ethernet_depends_on_board_capabilities() {
+    let types = generate(&[
+        BoardTypeInfo::from_board("wired", &fake::Fake::default()),
+        BoardTypeInfo::from_board("pico2", &essiun_rp_pico2::Pico2System::new()),
+    ]);
+    assert!(
+        types.contains("interface EthernetMap {\n    \"pico2\": never;\n    \"wired\": Ethernet;")
+    );
+    assert!(types.contains("ethernet: EthernetOf<B>"));
 }

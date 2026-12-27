@@ -1,15 +1,11 @@
-use essiun_core::assert_dsl::MemWidth;
-use essiun_core::board::{
-    BoardControl, BoardSystem, GpioSnapshot, LedStates, LoadResult, Registers, UartRxAccept,
-};
-use essiun_core::board_io::{BoardInput, BoardSignals, GpioDrive, InputCapabilities, InputError};
-use essiun_core::ethernet::{EthernetFrame, EthernetHost, LostFrames, PushError};
+#[path = "common/fake.rs"]
+mod fake;
 use essiun_core::fault::{DmaBusErrorKind, UartLineError};
-use essiun_core::time::Tick;
 use essiun_scenario::report::FailureKind;
 use essiun_scenario::rust_api::{FramePattern, frame, gpio, ticks, uart};
 use essiun_scenario::{Progress, RunConfig, ScenarioRun, run};
 use essiun_wave::session::Session;
+use fake::Fake;
 
 #[test]
 fn rust_fault_api_checks_capabilities_and_seeded_log() {
@@ -184,162 +180,6 @@ fn uno_rust_scenario_records_reset_at_boundary() {
     );
 }
 
-#[derive(Default)]
-struct Fake {
-    plugged: bool,
-    frames: Vec<EthernetFrame>,
-    sent: Vec<u64>,
-    lost: Option<LostFrames>,
-    tick: u64,
-    pads: u64,
-    drive: GpioDrive,
-    tx: Vec<u8>,
-    chunks: Vec<Vec<u8>>,
-    halt_at: Option<u64>,
-    uart_mode: u8,
-    uart_attempts: usize,
-}
-impl EthernetHost for Fake {
-    fn cable_plugged(&self) -> bool {
-        self.plugged
-    }
-    fn set_cable(&mut self, plugged: bool) {
-        self.plugged = plugged
-    }
-    fn push_frame(&mut self, _: Vec<u8>) -> Result<(), PushError> {
-        if !self.plugged {
-            return Err(PushError::Unplugged);
-        }
-        if self.tick == 0 {
-            self.lost = Some(LostFrames {
-                first: Tick(0),
-                count: 1,
-            });
-        }
-        self.sent.push(self.tick);
-        Ok(())
-    }
-    fn take_frames(&mut self) -> Vec<EthernetFrame> {
-        std::mem::take(&mut self.frames)
-    }
-    fn take_lost_frames(&mut self) -> Option<LostFrames> {
-        self.lost.take()
-    }
-}
-
-impl BoardInput for Fake {
-    fn ethernet(&mut self) -> Option<&mut dyn EthernetHost> {
-        Some(self)
-    }
-    fn input_capabilities(&self) -> InputCapabilities {
-        InputCapabilities {
-            gpio_drive_mask: 1 << 2,
-            ethernet: true,
-            paced_uart_ports: if self.uart_mode == 3 && self.uart_attempts > 0 {
-                0
-            } else {
-                1
-            },
-            ..Default::default()
-        }
-    }
-    fn drive_gpio(&mut self, pin: u8, level: Option<bool>) -> Result<(), InputError> {
-        if pin != 2 {
-            return Err(InputError::Unsupported("pin".into()));
-        }
-        self.drive.drive = if level.is_some() { 1 << 2 } else { 0 };
-        self.drive.level = if level == Some(true) { 1 << 2 } else { 0 };
-        Ok(())
-    }
-}
-impl BoardSignals for Fake {
-    fn gpio_pad_levels(&self) -> Option<u64> {
-        Some(self.pads)
-    }
-}
-impl BoardControl for Fake {
-    fn push_uart_rx(&mut self, _: u8, _: u8) {}
-    fn push_uart_rx_paced(&mut self, _: u8, _: u8) -> UartRxAccept {
-        self.uart_attempts += 1;
-        match self.uart_mode {
-            1 => UartRxAccept::BaudUnconfigured,
-            2..=4 if self.uart_attempts == 1 => UartRxAccept::QueueFull {
-                retry_tick: self.tick + 2,
-            },
-            4 => UartRxAccept::BaudUnconfigured,
-            _ => UartRxAccept::Accepted {
-                due_tick: Some(self.tick + 3),
-            },
-        }
-    }
-}
-impl BoardSystem for Fake {
-    fn load_elf(&mut self, _: &[u8]) -> Result<LoadResult, String> {
-        unimplemented!()
-    }
-    fn step_one(&mut self) -> bool {
-        if self.is_halted() {
-            return false;
-        }
-        self.tick += 2;
-        if self.plugged {
-            self.frames.push(EthernetFrame {
-                start: Tick(self.tick - 1),
-                end: Tick(self.tick),
-                data: vec![self.tick as u8; 70],
-            });
-        }
-        self.pads = if self.drive.level != 0 {
-            (1 << 2) | (1 << 25)
-        } else {
-            0
-        };
-        if !self.chunks.is_empty() {
-            self.tx.extend(self.chunks.remove(0));
-        }
-        true
-    }
-    fn run_until(&mut self, _: Tick) {
-        unimplemented!()
-    }
-    fn is_halted(&self) -> bool {
-        self.halt_at.is_some_and(|t| self.tick >= t)
-    }
-    fn halt_reason(&self) -> Option<&str> {
-        self.is_halted().then_some("test halt")
-    }
-    fn current_tick(&self) -> Tick {
-        Tick(self.tick)
-    }
-    fn sys_clk_hz(&self) -> u64 {
-        1_000_000
-    }
-    fn drain_uart_tx(&mut self, _: u8) -> Vec<u8> {
-        std::mem::take(&mut self.tx)
-    }
-    fn led_states(&self) -> LedStates {
-        unimplemented!()
-    }
-    fn gpio_output_state(&self) -> GpioSnapshot {
-        GpioSnapshot {
-            output: 0,
-            output_enable: 0,
-            pin_count: 26,
-        }
-    }
-    fn debug_summary(&self) -> String {
-        String::new()
-    }
-    fn profile_json(&self) -> String {
-        String::new()
-    }
-    fn cpu_registers(&self) -> Box<dyn Registers> {
-        unimplemented!()
-    }
-    fn read_memory(&self, _: u64, _: MemWidth) -> Option<u64> {
-        None
-    }
-}
 #[test]
 fn input_is_seen_after_next_step_and_event_tick_is_observed() {
     let mut board = Fake::default();
