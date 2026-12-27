@@ -201,18 +201,18 @@ declare module "essiun-scenario" {
     "xiao-rp2350": never;
   }
   export interface EthernetMap {
-    "arduino-uno": never;
-    "blue-pill": never;
-    "nucleo-f411re": never;
-    "nucleo-f446re": never;
-    "nucleo-g071rb": never;
+    "arduino-uno": NoEthernet;
+    "blue-pill": NoEthernet;
+    "nucleo-f411re": NoEthernet;
+    "nucleo-f446re": NoEthernet;
+    "nucleo-g071rb": NoEthernet;
     "nucleo-h743zi2": Ethernet;
     "nucleo-h753zi": Ethernet;
-    "nucleo-l476rg": never;
-    "pico": never;
-    "pico2": never;
-    "xiao-rp2040": never;
-    "xiao-rp2350": never;
+    "nucleo-l476rg": NoEthernet;
+    "pico": NoEthernet;
+    "pico2": NoEthernet;
+    "xiao-rp2040": NoEthernet;
+    "xiao-rp2350": NoEthernet;
   }
   export interface FaultMap {
     "arduino-uno": {
@@ -408,6 +408,8 @@ declare module "essiun-scenario" {
   export type AdcOf<B extends BoardName> = AdcMap[B];
   export type UartOf<B extends BoardName> = UartMap[B];
   export type ButtonOf<B extends BoardName> = ButtonMap[B];
+  /** Boards without an Ethernet port. `never` would be accepted wherever `Ethernet` is. */
+  export interface NoEthernet { readonly __noEthernet: unique symbol }
   export type EthernetOf<B extends BoardName> = EthernetMap[B];
   export type Bytes = Uint8Array | number[];
   export interface FrameMatch {
@@ -432,7 +434,12 @@ declare module "essiun-scenario" {
      */
     plug(): void;
     unplug(): void;
-    /** Sending while unplugged fails the run. Supply 14..1518 bytes without FCS. Short frames are padded to 60 bytes on the wire. */
+    /**
+     * Sending while unplugged fails the run. Supply 14..1518 bytes without FCS.
+     * Short frames are padded to 60 bytes on the wire. Keep the scenario running
+     * until the firmware reacts. Frames still in flight when the scenario ends
+     * never reach the firmware and produce no warning.
+     */
     send(frame: Bytes): void;
     /** Matches only firmware frames that finish after registration. */
     frame(match?: FrameMatch): Cond<FrameEvent>;

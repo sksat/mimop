@@ -96,7 +96,9 @@ fn ethernet_depends_on_board_capabilities() {
         BoardTypeInfo::from_board("pico2", &essiun_rp_pico2::Pico2System::new()),
     ]);
     assert!(
-        types.contains("interface EthernetMap {\n    \"pico2\": never;\n    \"wired\": Ethernet;")
+        types.contains(
+            "interface EthernetMap {\n    \"pico2\": NoEthernet;\n    \"wired\": Ethernet;"
+        )
     );
     assert!(types.contains("ethernet: EthernetOf<B>"));
 }

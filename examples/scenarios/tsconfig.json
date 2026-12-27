@@ -7,5 +7,5 @@
     "baseUrl": ".",
     "paths": { "essiun-scenario": ["../../scenario/essiun-scenario.d.ts"] }
   },
-  "include": ["*.ts"]
+  "include": ["*.ts", "../../scenario/tests/types/*.ts"]
 }

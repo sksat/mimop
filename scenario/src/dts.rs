@@ -201,7 +201,7 @@ pub fn generate(boards: &[BoardTypeInfo]) -> String {
                 .map(|b| {
                     (
                         b.name.as_str(),
-                        if b.ethernet { "Ethernet" } else { "never" }.into(),
+                        if b.ethernet { "Ethernet" } else { "NoEthernet" }.into(),
                     )
                 })
                 .collect(),
@@ -290,6 +290,8 @@ pub fn generate(boards: &[BoardTypeInfo]) -> String {
   export type AdcOf<B extends BoardName> = AdcMap[B];
   export type UartOf<B extends BoardName> = UartMap[B];
   export type ButtonOf<B extends BoardName> = ButtonMap[B];
+  /** Boards without an Ethernet port. `never` would be accepted wherever `Ethernet` is. */
+  export interface NoEthernet { readonly __noEthernet: unique symbol }
   export type EthernetOf<B extends BoardName> = EthernetMap[B];
   export type Bytes = Uint8Array | number[];
   export interface FrameMatch {
@@ -314,7 +316,12 @@ pub fn generate(boards: &[BoardTypeInfo]) -> String {
      */
     plug(): void;
     unplug(): void;
-    /** Sending while unplugged fails the run. Supply 14..1518 bytes without FCS. Short frames are padded to 60 bytes on the wire. */
+    /**
+     * Sending while unplugged fails the run. Supply 14..1518 bytes without FCS.
+     * Short frames are padded to 60 bytes on the wire. Keep the scenario running
+     * until the firmware reacts. Frames still in flight when the scenario ends
+     * never reach the firmware and produce no warning.
+     */
     send(frame: Bytes): void;
     /** Matches only firmware frames that finish after registration. */
     frame(match?: FrameMatch): Cond<FrameEvent>;
