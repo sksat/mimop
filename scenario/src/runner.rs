@@ -1,7 +1,7 @@
 //! Single-step boundary driver.
 use crate::dts::BoardTypeInfo;
 use crate::engine::{Engine, Event, EventKind};
-use crate::frames::FrameHistory;
+use crate::frames::{FrameHistory, frame_head};
 use crate::report::{Failure, FailureKind, InputRecord, RecentGpioEdge, ScenarioOutcome};
 use crate::rust_api::{self, Scenario, Task};
 use essiun_core::board::{BoardControl, BoardSystem};
@@ -427,8 +427,12 @@ impl<'a> ScenarioRun<'a> {
             if entry.index == outcome.inputs.len() {
                 let (action, requested_bytes) = match &entry.action {
                     Action::Ethernet(EthernetInput::Frame(data)) => (
-                        format!("Ethernet(Frame({} bytes))", data.len()),
-                        Some(data.clone()),
+                        format!(
+                            "Ethernet(Frame({} bytes, head={}))",
+                            data.len(),
+                            frame_head(data)
+                        ),
+                        None,
                     ),
                     Action::Uart { bytes, .. } => {
                         (format!("{:?}", entry.action), Some(bytes.clone()))

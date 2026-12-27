@@ -713,8 +713,11 @@ fn frame_boundary_and_reply() {
         };
         assert!(out.passed, "{out}");
         assert_eq!(board.sent, [4]);
-        assert_eq!(out.inputs[1].action, "Ethernet(Frame(60 bytes))");
-        assert_eq!(out.inputs[1].requested_bytes, Some(vec![9; 60]));
+        assert_eq!(
+            out.inputs[1].action,
+            format!("Ethernet(Frame(60 bytes, head={}))", "09".repeat(60))
+        );
+        assert_eq!(out.inputs[1].requested_bytes, None);
         assert_eq!(reference.get_or_insert(out.clone()), &out);
         run.finish(&mut board).unwrap();
         if budget == u64::MAX {
@@ -796,4 +799,23 @@ fn link_down_loss_is_reported_once() {
     assert_eq!(out.warnings.len(), 1);
     assert!(out.warnings[0].starts_with("1 Ethernet frame(s) sent by the host"));
     assert!(runner.finish().unwrap().warnings.is_empty());
+}
+
+#[test]
+fn ethernet_input_record_is_bounded() {
+    let out = run(&mut Fake::default(), Default::default(), |s| async move {
+        let eth = s.ethernet()?;
+        eth.plug()?;
+        let mut data = vec![0xff; 1500];
+        data[..64].fill(0xab);
+        eth.send(data)
+    });
+    assert!(out.passed, "{out}");
+    let record = &out.inputs[1];
+    assert_eq!(record.requested_bytes, None);
+    assert_eq!(
+        record.action,
+        format!("Ethernet(Frame(1500 bytes, head={}))", "ab".repeat(64))
+    );
+    assert!(serde_json::to_vec(record).unwrap().len() < 400);
 }

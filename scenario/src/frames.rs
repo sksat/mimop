@@ -24,6 +24,10 @@ impl FramePattern {
     }
 }
 
+pub(crate) fn frame_head(data: &[u8]) -> String {
+    hex(&data[..data.len().min(64)])
+}
+
 fn hex(bytes: &[u8]) -> String {
     let mut text = String::with_capacity(bytes.len() * 2);
     for b in bytes {
@@ -63,7 +67,7 @@ impl FrameHistory {
             .map(|&(tick, ref data)| RecentFrame {
                 tick,
                 length: data.len(),
-                head: hex(&data[..data.len().min(64)]),
+                head: frame_head(data),
             })
             .collect()
     }
