@@ -116,6 +116,7 @@ All crates in the workspace share one version and are released together.
 
 ### Fixed
 
+- STM32G071 and RP2350 set the event register of the core on exception entry and return, as the other Cortex-M SoCs already did. A WFE that follows an interrupt now completes at once instead of sleeping.
 - STM32H743 and H753 keep the contents of every RAM over a system reset (SYSRESETREQ and NRST) instead of clearing them. Loading an ELF still clears them.
 - A jump into peripheral or device space (0x4000_0000–0x5FFF_FFFF, 0xA000_0000 and above) on RP2040 and STM32G071 now raises HardFault. Only 0xE000_0000 and above did before.
 - SPI chip selects on STM32F411, STM32F446, STM32G071, STM32L476 and STM32H743 treated a floating or analog-mode CS pin as low, so a device attached with a chip select stayed selected. All STM32 SoCs now resolve a chip select from output drive, then external input, then internal pull, and a floating pin counts as high (deselected), as a board pull-up would make it. STM32F103 already behaved this way.
