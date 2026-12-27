@@ -23,7 +23,8 @@ export function summary(data: Uint8Array): string {
       const protocol = data[23];
       const offset = 14 + header;
       const payload = len - header;
-      if (word(20) & 0x1fff) return `IPv4 fragment ${src} → ${dst} len ${payload}`;
+      // The first fragment has offset 0 and only a part of the UDP datagram.
+      if (word(20) & 0x3fff) return `IPv4 fragment ${src} → ${dst} len ${payload}`;
       if (protocol === 17 || protocol === 6) {
         const udp = protocol === 17;
         if (payload < (udp ? 8 : 20)) return "IPv4 (malformed)";

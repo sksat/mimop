@@ -32,6 +32,11 @@ it("counts payload bytes and rejects transport headers outside IPv4", () => {
   f.set([8,0,0x45,0,0,34,0,0,0,0,64,17],12);
   f.set([0,14,0,0,...new TextEncoder().encode("ping 1")],38);
   expect(summary(f)).toMatch(/UDP .* len 6$/);
+  f.set([5,200],38);
+  f[20] = 0x20;
+  expect(summary(f)).toMatch(/^IPv4 fragment .* len 14$/);
+  f[20] = 0;
+  f[38] = 0;
   f[39] = 7;
   expect(summary(f)).toContain("malformed");
   f[23] = 6;
