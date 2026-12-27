@@ -1901,6 +1901,12 @@ fn execute_inner(args: &RunArgs, failure: &mut RunFailure) -> Result<Execution, 
         for warning in &report.warnings {
             eprintln!("input: {warning}");
         }
+        // The outcome repeats the input warnings.
+        for warning in &outcome.warnings {
+            if !report.warnings.contains(warning) {
+                eprintln!("scenario: {warning}");
+            }
+        }
         crate::ethernet_cmd::report(args.verbose, report.capture);
         print_applied_faults(args, &report.applied);
         write_recorded_input(args, &report.applied)?;
