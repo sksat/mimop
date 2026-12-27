@@ -1592,6 +1592,7 @@ dependencies = [
 name = "essiun-testkit"
 version = "0.1.0"
 dependencies = [
+ "crc32fast",
  "essiun-core",
  "object 0.38.1",
  "proptest",

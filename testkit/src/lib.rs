@@ -7,6 +7,7 @@ pub mod ethernet;
 pub mod firmware;
 pub mod firmware_fixture;
 pub mod firmware_pins;
+pub mod fprime;
 pub mod hubris;
 pub mod os_layer;
 pub mod peripheral;
