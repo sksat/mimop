@@ -388,3 +388,57 @@ fn debugger_reservation_loss_wakes_only_wfe() {
         assert!(s.is_wfe_sleeping(1));
     }
 }
+
+#[test]
+fn restore_and_fork_across_timer_wake() {
+    const WAKE: u64 = essiun_rp2350::timer::SYS_CLK_HZ / 1_000_000;
+    for core in 0..2 {
+        for on_exit in [false, true] {
+            let mut s = if on_exit {
+                let mut s = sleeponexit_handler(core, SLEEPONEXIT);
+                assert!(s.step_one() && s.step_one());
+                assert!(s.is_wfi_sleeping(core));
+                s
+            } else {
+                let mut s = machine(core, &[WFE, 0x3501, 0xe7fe]);
+                scs(&mut s, core).write(SCR, SEVONPEND);
+                assert!(s.step_one() && s.is_wfe_sleeping(core));
+                s
+            };
+            let now = s.current_tick();
+            s.periph.timer0.write(now, 0x40, 1);
+            s.periph.timer0.write(now, 0x10, 1);
+            let mut restored = Rp2350System::new();
+            restored.restore_state(&s.save_state().unwrap()).unwrap();
+            let mut fork = s.fork().unwrap();
+            for target in [WAKE - 1, WAKE, WAKE + 1, WAKE + 100] {
+                while s.current_tick().0 < target {
+                    assert!(s.step_one());
+                }
+                let expected = s.save_state().unwrap();
+                for copy in [&mut restored, &mut fork] {
+                    copy.run_until(Tick(target));
+                    assert!(
+                        copy.save_state().unwrap() == expected,
+                        "core={core} on_exit={on_exit} tick={target}"
+                    );
+                }
+                let asleep = if on_exit {
+                    s.is_wfi_sleeping(core)
+                } else {
+                    s.is_wfe_sleeping(core)
+                };
+                assert_eq!(
+                    asleep,
+                    target < WAKE,
+                    "core={core} on_exit={on_exit} tick={target}"
+                );
+            }
+            if on_exit {
+                assert_eq!(scs(&mut s, core).vectactive(), 16);
+            } else {
+                assert_eq!(cpu(&mut s, core).reg.r[5], 1);
+            }
+        }
+    }
+}

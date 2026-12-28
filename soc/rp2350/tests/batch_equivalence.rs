@@ -3430,6 +3430,14 @@ fn nvic(sys: &mut Rp2350System, core: usize) -> &mut essiun_rp2350::nvic::Nvic {
     }
 }
 
+fn scs(sys: &mut Rp2350System, core: usize) -> &mut essiun_rp2350::scs::Scs {
+    if core == 0 {
+        &mut sys.scs0
+    } else {
+        &mut sys.scs1
+    }
+}
+
 fn reg(sys: &mut Rp2350System, core: usize, r: usize) -> u32 {
     cpu(sys, core).reg.r[r]
 }
@@ -9956,31 +9964,49 @@ fn sevonpend_masked_systick() {
 
 #[test]
 fn sevonpend_host_edges_at_window_entry() {
-    for (rom, system) in [(false, false), (false, true), (true, false), (true, true)] {
-        let make = || {
-            let mut s = settled(if rom {
-                let mut s = Rp2350System::new();
-                s.set_boot_mode(BootMode::RomFlash(rom_flash_pwm_rom(false)))
-                    .unwrap();
-                cpu(&mut s, 1).reg.set_pc(0x180);
-                s
-            } else {
-                dual(&COUNTER, &COUNTER, |_| {})
-            });
-            s.scs0.write(0xd10, 1 << 4);
-            s.scs1.write(0xd10, 1 << 4);
-            if system {
-                s.scs1.set_pendst(true);
-                s.scs1.set_pendst(false);
-            } else {
-                s.nvic0.set_pending(5);
+    for core in 0..2 {
+        for rom in [false, true] {
+            for system in [false, true] {
+                let make = || {
+                    let mut s = if rom {
+                        let mut s = Rp2350System::new();
+                        s.set_boot_mode(BootMode::RomFlash(rom_flash_pwm_rom(false)))
+                            .unwrap();
+                        cpu(&mut s, 1 - core).reg.set_pc(0x180);
+                        s
+                    } else {
+                        dual(&COUNTER, &COUNTER, |_| {})
+                    };
+                    load(&[0xbf20, 0x3501, 0xe7fe], CORE1_CODE + 0x100, &mut s);
+                    cpu(&mut s, core).reg.set_pc(CORE1_CODE + 0x100);
+                    scs(&mut s, core).write(0xd10, 1 << 4);
+                    let mut s = settled(s);
+                    assert!(s.is_wfe_sleeping(core));
+                    if system {
+                        let scs = scs(&mut s, core);
+                        scs.set_pendst(true);
+                        scs.set_pendst(false);
+                    } else {
+                        nvic(&mut s, core).set_pending(5);
+                    }
+                    s
+                };
+                let mut reference = make();
+                let start = reference.current_tick().0;
+                for delta in (1..=6).chain([32]) {
+                    while reference.current_tick().0 < start + delta {
+                        assert!(reference.step_one());
+                    }
+                    let mut probe = make();
+                    probe.run_until(reference.current_tick());
+                    assert!(
+                        reference.save_state().unwrap() == probe.save_state().unwrap(),
+                        "core={core} rom={rom} system={system} delta={delta}"
+                    );
+                }
+                assert_eq!(reg(&mut reference, core, 5), 1);
             }
-            s
-        };
-        let probe = sleep_probe(make, 32);
-        assert_eq!(probe.event_register(0), !system);
-        assert_eq!(probe.event_register(1), system);
-        check(make, 4);
+        }
     }
 }
 
@@ -10166,23 +10192,25 @@ fn reservation_dma_memcpy() {
 
 #[test]
 fn reservation_quantum_then_wfe() {
-    let mut a = vec![0x3401; 128];
-    a[80] = 0x6013;
-    let mut b = vec![0xe852, 0x1f00];
-    b.extend([0x3401; 90]);
-    b.extend([0xbf20, 0x3501, 0xe7fe]);
-    let mut s = reservation_splits(
-        || {
-            dual(&a, &b, |s| {
-                for i in 0..2 {
-                    cpu(s, i).r[2] = LOCK_WORD;
-                }
-            })
-        },
-        (79..=83).chain(91..=94).chain([120]),
-    );
-    assert!(s.dual_quantum_ticks() > 32);
-    assert_eq!(reg(&mut s, 1, 5), 1);
+    let mut store = vec![0x3401; 128];
+    store[80] = 0x6013;
+    let mut reserve = vec![0xe852, 0x1f00];
+    reserve.extend([0x3401; 90]);
+    reserve.extend([0xbf20, 0x3501, 0xe7fe]);
+    for (writer, first, second) in [(0, &store, &reserve), (1, &reserve, &store)] {
+        let mut s = reservation_splits(
+            || {
+                dual(first, second, |s| {
+                    for i in 0..2 {
+                        cpu(s, i).r[2] = LOCK_WORD;
+                    }
+                })
+            },
+            (79..=83).chain(91..=94).chain([120]),
+        );
+        assert!(s.dual_quantum_ticks() > 32);
+        assert_eq!(reg(&mut s, 1 - writer, 5), 1);
+    }
 }
 
 fn reservation_program(ops: &[u16]) -> Vec<u16> {
