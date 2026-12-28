@@ -14,6 +14,10 @@ use std::{
     time::Instant,
 };
 
+#[cfg(unix)]
+#[path = "fprime/gds.rs"]
+mod gds;
+
 type Capture = (Vec<u8>, Vec<u64>);
 
 struct Run<'a> {
@@ -222,7 +226,7 @@ fn main() {
         .collect();
     for name in &selected {
         assert!(
-            cases.iter().any(|c| c.name == *name),
+            (cfg!(unix) && *name == "gds") || cases.iter().any(|c| c.name == *name),
             "unknown F Prime case {name}"
         );
     }
@@ -276,6 +280,10 @@ fn main() {
                 })
                 .with_ignored_flag(ignored),
             );
+        }
+        #[cfg(unix)]
+        if selected.is_empty() || selected.contains(&"gds") {
+            trials.push(gds::trial(id, board, env.clone(), artifacts));
         }
     }
     libtest_mimic::run(&args, trials).exit();

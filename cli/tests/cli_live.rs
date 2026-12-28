@@ -13,6 +13,9 @@ use std::{
 
 #[path = "support/arm.rs"]
 mod arm;
+#[cfg(unix)]
+#[path = "support/signal.rs"]
+mod signal;
 
 #[test]
 fn speed_preserves_execution() {
@@ -240,14 +243,7 @@ impl Run {
 
     #[cfg(unix)]
     fn interrupt(&mut self) {
-        assert!(
-            Command::new("kill")
-                .arg("-INT")
-                .arg(self.child.id().to_string())
-                .status()
-                .unwrap()
-                .success()
-        );
+        assert!(signal::send("-INT", self.child.id()));
     }
 }
 

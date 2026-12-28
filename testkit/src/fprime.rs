@@ -163,6 +163,10 @@ for name in sys.argv[1:]:
         })
     }
 
+    pub fn python(&self) -> &Path {
+        &self.zephyr.python
+    }
+
     pub fn source_roots(&self) -> [&Path; 2] {
         [&self.root, &self.zephyr.workspace]
     }

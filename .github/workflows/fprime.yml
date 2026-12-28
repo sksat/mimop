@@ -38,7 +38,7 @@ jobs:
         run: |
           scripts/zephyr-sdk.sh
           python3 -m venv "$RUNNER_TEMP/fprime-venv"
-          "$RUNNER_TEMP/fprime-venv/bin/pip" install -r scripts/fprime-requirements.txt
+          "$RUNNER_TEMP/fprime-venv/bin/pip" install -r scripts/fprime-gds-requirements.txt
           scripts/fprime.sh --out "$RUNNER_TEMP/fprime"
           echo "ESSIUN_ZEPHYR_SDK=$HOME/.cache/essiun/zephyr-sdk-1.0.1" >> "$GITHUB_ENV"
           echo "ESSIUN_ZEPHYR_PYTHON=$RUNNER_TEMP/fprime-venv/bin/python" >> "$GITHUB_ENV"

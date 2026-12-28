@@ -28,6 +28,10 @@ impl ScratchDir {
         }
     }
 
+    pub fn keep(mut self) {
+        self.keep = true;
+    }
+
     pub fn path(&self) -> &Path {
         self.dir.as_ref().unwrap().path()
     }

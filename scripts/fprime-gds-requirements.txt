@@ -1,0 +1,29 @@
+-r fprime-requirements.txt
+# The F Prime ground system (GDS), scripts/fprime-gds.sh. fprime-gds and its dependencies at nasa/fprime's requirements.txt pins.
+fprime-gds==4.4.0
+
+aniso8601==9.0.1
+annotated-types==0.7.0
+argcomplete==3.5.1
+blinker==1.9.0
+brotli==1.2.1
+crcmod==1.7
+deprecation==2.1.0
+et-xmlfile==1.1.0
+fastcrc==0.3.6
+Flask==3.1.3
+Flask-Compress==1.15
+Flask-RESTful==0.3.10
+itsdangerous==2.2.0
+lark==1.3.1
+openpyxl==3.1.5
+pydantic==2.12.5
+pydantic_core==2.41.5
+pyserial==3.5
+pytz==2024.2
+pyzmq==27.1.0
+spacepackets==0.32.0
+Werkzeug==3.1.9
+zstandard==0.24.0
+# Dependency of pydantic that nasa/fprime does not pin.
+typing-inspection==0.4.5
