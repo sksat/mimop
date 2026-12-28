@@ -935,6 +935,7 @@ fn asm_firmware() {
         "minimal",
         "timer_irq",
         "decode_thrash",
+        "cold_code",
         "mpu_loop",
         "multicore_simple",
         "dualcore_idle",

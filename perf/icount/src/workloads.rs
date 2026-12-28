@@ -239,6 +239,7 @@ const SPECS: &[(&str, &str, &str, &str, Path)] = &[
     ("rp2040", "blink_toggle", "step_one", "asm", Path::StepOne),
     // Arithmetic loop through one-step dispatch.
     ("rp2040", "arith_loop", "step_one", "c", Path::StepOne),
+    ("rp2040", "cold_code", "run_until", "asm", Path::Fused(90.0)),
     // Unprivileged code under two MPU regions.
     ("rp2040", "mpu_loop", "run_until", "asm", Path::Fused(90.0)),
     ("rp2040", "mpu_loop", "step_one", "asm", Path::StepOne),
@@ -432,6 +433,13 @@ const SPECS: &[(&str, &str, &str, &str, Path)] = &[
     ),
     (
         "stm32f411",
+        "cold_code",
+        "run_until",
+        "m4_asm",
+        Path::Batched(90.0),
+    ),
+    (
+        "stm32f411",
         "mpu_loop",
         "run_until",
         "m4_asm",
@@ -581,6 +589,13 @@ const SPECS: &[(&str, &str, &str, &str, Path)] = &[
     (
         "stm32g071",
         "call_loop",
+        "run_until",
+        "m0plus_asm",
+        Path::Batched(90.0),
+    ),
+    (
+        "stm32g071",
+        "cold_code",
         "run_until",
         "m0plus_asm",
         Path::Batched(90.0),

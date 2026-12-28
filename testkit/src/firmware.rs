@@ -233,6 +233,7 @@ pub fn build_m0plus_asm(manifest_dir: &str, name: &str) -> Option<Vec<u8>> {
                 "-nostdlib",
                 "-Wl,--build-id=none",
             ])
+            .arg(format!("-Wa,-I,{}", dir.display()))
             .arg(format!("-Wl,-T,{}", dir.join("g071.ld").display()))
             .arg(dir.join(format!("{name}.s")))
             .arg("-o")
@@ -754,6 +755,8 @@ pub fn build_asm(manifest_dir: &str, name: &str) -> Option<Vec<u8>> {
     run_step(
         Command::new("arm-none-eabi-as")
             .args(["-mcpu=cortex-m0plus", "-mthumb"])
+            .arg("-I")
+            .arg(&dir)
             .arg(&src)
             .arg("-o")
             .arg(&obj),

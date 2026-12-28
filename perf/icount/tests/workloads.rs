@@ -361,3 +361,54 @@ fn spi_i2c_workload_contract() {
         }
     }
 }
+
+#[test]
+fn cold_code() {
+    use essiun_icount::workloads::{Path, WARMUP, ids, run};
+    use essiun_testkit::firmware::{build_asm, build_m0plus_asm, build_m4_asm};
+    let out = essiun_testkit::scratch::ScratchDir::new("icount-cold-code");
+    let ids = ids();
+    for soc in ["rp2040", "stm32f411", "stm32g071"] {
+        let id = format!("{soc}/cold_code/run_until");
+        assert!(ids.contains(&id), "{id}");
+        let build = match soc {
+            "rp2040" => build_asm,
+            "stm32f411" => build_m4_asm,
+            _ => build_m0plus_asm,
+        };
+        let Some(elf) = build(env!("CARGO_MANIFEST_DIR"), "cold_code") else {
+            continue;
+        };
+        let loaded = match soc {
+            "rp2040" => {
+                essiun_rp2040::system::Rp2040System::new()
+                    .load_elf(&elf)
+                    .unwrap()
+                    .bytes_loaded
+            }
+            "stm32f411" => {
+                essiun_stm32f411::system::Stm32f411System::new(None)
+                    .load_elf(&elf)
+                    .unwrap()
+                    .bytes_loaded
+            }
+            _ => {
+                essiun_stm32g071::system::Stm32g071System::new(None)
+                    .load_elf(&elf)
+                    .unwrap()
+                    .bytes_loaded
+            }
+        };
+        assert!(loaded > 8192 && loaded < 32768, "{id}: {loaded}");
+        let dir = out.path().join(soc);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("cold_code.elf"), elf).unwrap();
+        let result = run(&id, out.path(), WARMUP, WARMUP).unwrap();
+        assert!(match result.path.path {
+            Path::Fused(90.0) => soc == "rp2040",
+            Path::Batched(90.0) => soc != "rp2040",
+            _ => false,
+        });
+        assert!(result.path.violation().is_none(), "{id}: {:?}", result.path);
+    }
+}
