@@ -136,6 +136,8 @@ const fn word_mask(word: usize) -> u32 {
 pub struct Nvic {
     enabled: [u32; 2],
     pending: [u32; 2],
+    /// See [`Self::has_pend_edge`].
+    pend_edge: bool,
     active: [u32; 2],
     /// Per-IRQ raw byte (only the upper nibble is meaningful).
     #[serde(with = "essiun_core::state::array")]
@@ -147,6 +149,7 @@ impl Default for Nvic {
         Self {
             enabled: [0; 2],
             pending: [0; 2],
+            pend_edge: false,
             active: [0; 2],
             priority: [0; NUM_IRQS],
         }
@@ -175,22 +178,27 @@ impl Nvic {
     /// Mark an IRQ pending. Out-of-range IRQs are silently ignored.
     pub fn set_pending(&mut self, irq: u8) {
         if (irq as usize) < NUM_IRQS {
-            self.pending[irq_word(irq)] |= irq_bit(irq);
+            self.pend_bits(irq_word(irq), irq_bit(irq));
         }
     }
 
-    /// Return whether this changed the pending bit, including when disabled.
-    /// SCR.SEVONPEND uses that edge if it is modelled in the future.
-    pub fn set_pending_transition(&mut self, irq: u8) -> bool {
-        if (irq as usize) < NUM_IRQS {
-            let word = irq_word(irq);
-            let bit = irq_bit(irq);
-            let changed = self.pending[word] & bit == 0;
-            self.pending[word] |= bit;
-            changed
-        } else {
-            false
-        }
+    /// Active IRQs are left out of the edge: SCR.SEVONPEND watches the
+    /// change from inactive to pending.
+    fn pend_bits(&mut self, word: usize, bits: u32) {
+        self.pend_edge |= bits & !(self.pending[word] | self.active[word]) != 0;
+        self.pending[word] |= bits;
+    }
+
+    /// Whether an IRQ became pending, enabled or not, since the last
+    /// [`Self::take_pend_edge`]. A latch rather than a comparison of pending
+    /// words, because ICPR and the re-pend of a still asserted level fall in
+    /// one tick and form a new edge.
+    pub fn has_pend_edge(&self) -> bool {
+        self.pend_edge
+    }
+
+    pub fn take_pend_edge(&mut self) -> bool {
+        std::mem::take(&mut self.pend_edge)
     }
 
     pub fn clear_pending(&mut self, irq: u8) {
@@ -205,7 +213,7 @@ impl Nvic {
         (self.pending[0] | self.pending[1]) != 0
     }
 
-    /// A disabled pending IRQ remains visible to ICSR but cannot wake or dispatch.
+    /// A disabled IRQ can signal SEVONPEND but cannot dispatch.
     #[inline]
     pub fn any_pending_enabled(&self) -> bool {
         (self.pending[0] & self.enabled[0] | self.pending[1] & self.enabled[1]) != 0
@@ -391,11 +399,11 @@ impl Nvic {
                 true
             }
             0x200 => {
-                self.pending[0] |= value & word_mask(0);
+                self.pend_bits(0, value & word_mask(0));
                 true
             }
             0x204 => {
-                self.pending[1] |= value & word_mask(1);
+                self.pend_bits(1, value & word_mask(1));
                 true
             }
             0x280 => {
@@ -542,12 +550,20 @@ mod tests {
     #[test]
     fn disabled_irq_has_a_single_pending_edge_for_sevonpend() {
         let mut n = Nvic::new();
-        assert!(n.set_pending_transition(25));
-        assert!(!n.set_pending_transition(25));
+        n.set_pending(25);
+        assert!(n.has_pend_edge());
+        assert!(n.take_pend_edge());
+        n.write_reg(0x200, 1 << 25);
+        assert!(!n.take_pend_edge());
         assert!(!n.any_pending_enabled());
         n.clear_pending(25);
-        assert!(n.set_pending_transition(25));
-        assert!(!n.set_pending_transition(60));
+        n.write_reg(0x200, 1 << 25);
+        n.clear_pending(25);
+        assert!(n.take_pend_edge());
+        n.set_active(25);
+        n.set_pending(25);
+        n.set_pending(60);
+        assert!(!n.has_pend_edge());
     }
 
     #[test]

@@ -105,6 +105,8 @@ pub struct Scs {
     /// NMI pending (ICSR.PENDNMISET / PENDNMICLR, RCP fault, EPPB
     /// NMI_MASK-routed IRQs). Fault step F3.
     nmi_pending: bool,
+    /// See [`Self::has_pend_edge`].
+    pend_edge: bool,
     /// SysTick timer (SYST_CSR / RVR / CVR / CALIB at 0x010-0x01C).
     pub systick: crate::systick::SysTick,
     /// EPPB NMI_MASK0 / NMI_MASK1 (0xE008_0000 / 0xE008_0004): IRQs routed
@@ -360,6 +362,7 @@ impl Default for Scs {
             pendsv_set: false,
             pendst_set: false,
             nmi_pending: false,
+            pend_edge: false,
             systick: crate::systick::SysTick::new(),
             nmi_mask: [0; 2],
             sysresetreq: false,
@@ -583,6 +586,23 @@ impl Scs {
                 != 0
     }
 
+    /// Whether NMI, PendSV or SysTick became pending since the last
+    /// [`Self::take_pend_edge`] (SCR.SEVONPEND, like
+    /// [`crate::nvic::Nvic::has_pend_edge`] for the external IRQs).
+    ///
+    /// Armv8-M words the rule for interrupts, the datasheet's SCR.SEVONPEND
+    /// for "an event or interrupt". The asynchronous system exceptions are
+    /// counted, because a missed event leaves firmware asleep while an extra
+    /// one only repeats its wait loop. SHCSR-pended SVCall and faults are
+    /// not. Neither choice is confirmed on silicon.
+    pub fn has_pend_edge(&self) -> bool {
+        self.pend_edge
+    }
+
+    pub fn take_pend_edge(&mut self) -> bool {
+        std::mem::take(&mut self.pend_edge)
+    }
+
     /// NMI pending state (ICSR.PENDNMISET).
     pub fn nmi_pending(&self) -> bool {
         self.nmi_pending
@@ -590,16 +610,19 @@ impl Scs {
 
     /// Pend / unpend NMI (RCP fault, NMI_MASK routing, exception entry).
     pub fn set_nmi_pending(&mut self, value: bool) {
+        self.pend_edge |= value && !self.nmi_pending && !self.active.contains(&2);
         self.nmi_pending = value;
     }
 
     /// Pend / unpend PendSV (exception entry clears it).
     pub fn set_pendsv(&mut self, value: bool) {
+        self.pend_edge |= value && !self.pendsv_set && !self.active.contains(&14);
         self.pendsv_set = value;
     }
 
     /// Pend / unpend SysTick (exception entry clears it).
     pub fn set_pendst(&mut self, value: bool) {
+        self.pend_edge |= value && !self.pendst_set && !self.active.contains(&15);
         self.pendst_set = value;
     }
 
@@ -628,7 +651,7 @@ impl Scs {
     /// 1 -> 0 transition with TICKINT set.
     pub fn systick_advance(&mut self, now: u64) {
         if self.systick.advance(now) > 0 && self.systick.tickint() {
-            self.pendst_set = true;
+            self.set_pendst(true);
         }
     }
 
@@ -745,19 +768,19 @@ impl Scs {
                 // PENDNMI / PENDSV / PENDST set/clr bits — set has priority
                 // if both are 1.
                 if value & ICSR_PENDNMI_SET != 0 {
-                    self.nmi_pending = true;
+                    self.set_nmi_pending(true);
                 } else if value & ICSR_PENDNMI_CLR != 0 {
-                    self.nmi_pending = false;
+                    self.set_nmi_pending(false);
                 }
                 if value & ICSR_PENDSV_SET != 0 {
-                    self.pendsv_set = true;
+                    self.set_pendsv(true);
                 } else if value & ICSR_PENDSV_CLR != 0 {
-                    self.pendsv_set = false;
+                    self.set_pendsv(false);
                 }
                 if value & ICSR_PENDST_SET != 0 {
-                    self.pendst_set = true;
+                    self.set_pendst(true);
                 } else if value & ICSR_PENDST_CLR != 0 {
-                    self.pendst_set = false;
+                    self.set_pendst(false);
                 }
             }
             OFFSET_VTOR => {
@@ -810,6 +833,22 @@ impl Scs {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_inactive_to_pending_system_interrupts_latch() {
+        for (number, bit) in [(2, 31), (14, 28), (15, 26)] {
+            let mut scs = Scs::new();
+            scs.push_active(number);
+            scs.write(OFFSET_ICSR, 1 << bit);
+            scs.pop_active();
+            scs.write(OFFSET_ICSR, 1 << bit);
+            assert!(!scs.has_pend_edge());
+            scs.write(OFFSET_ICSR, 1 << (bit - 1));
+            scs.write(OFFSET_ICSR, 1 << bit);
+            assert!(scs.take_pend_edge());
+            assert!(!scs.take_pend_edge());
+        }
+    }
 
     #[test]
     fn scr_masks_reserved_bits() {

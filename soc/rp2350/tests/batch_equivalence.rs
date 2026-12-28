@@ -3939,8 +3939,7 @@ fn core1_window_preconditions() {
     assert_eq!(reg(&mut probe, 1, 5), 1, "core1 took PendSV");
     check(pendsv, 100);
 
-    // A disabled pending IRQ on either core is inert for
-    // check_pending_irqs (SCR.SEVONPEND is not modelled), so windows open.
+    // Disabled pending bits are inert once their edges settle.
     let disabled_pending = move || {
         let mut sys = base();
         sys.nvic0.set_pending(5);
@@ -9885,4 +9884,83 @@ fn sev_allows_exactly_one_wfe_to_pass() {
     assert!(!sys.is_wfe_sleeping(0));
     sys.step_one();
     assert!(sys.is_wfe_sleeping(0));
+}
+
+fn sevonpend_probe(make: impl Fn() -> Rp2350System, target: u64) -> Rp2350System {
+    let mut reference = make();
+    while reference.current_tick().0 < target {
+        assert!(reference.step_one());
+    }
+    let mut probe = make();
+    probe.run_until(Tick(target));
+    assert!(probe.batched_ticks() > 0);
+    assert!(reference.save_state().unwrap() == probe.save_state().unwrap());
+    probe
+}
+
+#[test]
+fn sevonpend_shared_timer_alarm() {
+    for asleep in [false, true] {
+        let make = || {
+            let other: &[u16] = if asleep { &[0xbf20, 0xe7fe] } else { &COUNTER };
+            dual(&[0xbf20, 0x3501, 0xe7fe], other, |s| {
+                s.scs0.write(0xd10, 1 << 4);
+                s.scs1.write(0xd10, 1 << 4);
+                s.periph.timer0.write(Tick(0), 0x40, 1);
+                s.periph.timer0.write(Tick(0), 0x10, 2);
+            })
+        };
+        let mut probe = sevonpend_probe(make, 512);
+        assert!(probe.nvic0.is_pending(0) && probe.nvic1.is_pending(0));
+        assert!(probe.event_register(0) && probe.event_register(1));
+        assert_eq!(reg(&mut probe, 0, 5), 1);
+        compare_far_targets(make, 300);
+    }
+}
+
+#[test]
+fn sevonpend_masked_systick() {
+    use essiun_rp2350::systick::{SYST_CSR, SYST_RVR, csr};
+    let make = || {
+        dual(&COUNTER, &[0xbf20, 0xe7fe], |s| {
+            cpu(s, 1).reg.primask = true;
+            s.scs1.write(0xd10, 1 << 4);
+            s.scs1.systick_write(SYST_RVR, 15, 0);
+            s.scs1
+                .systick_write(SYST_CSR, csr::ENABLE | csr::TICKINT | csr::CLKSOURCE, 0);
+        })
+    };
+    let probe = sevonpend_probe(make, 32);
+    assert!(probe.event_register(1));
+    check(make, 18);
+}
+
+#[test]
+fn sevonpend_host_edges_at_window_entry() {
+    for (rom, system) in [(false, false), (false, true), (true, false), (true, true)] {
+        let make = || {
+            let mut s = settled(if rom {
+                let mut s = Rp2350System::new();
+                s.set_boot_mode(BootMode::RomFlash(rom_flash_pwm_rom(false)))
+                    .unwrap();
+                cpu(&mut s, 1).reg.set_pc(0x180);
+                s
+            } else {
+                dual(&COUNTER, &COUNTER, |_| {})
+            });
+            s.scs0.write(0xd10, 1 << 4);
+            s.scs1.write(0xd10, 1 << 4);
+            if system {
+                s.scs1.set_pendst(true);
+                s.scs1.set_pendst(false);
+            } else {
+                s.nvic0.set_pending(5);
+            }
+            s
+        };
+        let probe = sevonpend_probe(make, 32);
+        assert_eq!(probe.event_register(0), !system);
+        assert_eq!(probe.event_register(1), system);
+        check(make, 4);
+    }
 }

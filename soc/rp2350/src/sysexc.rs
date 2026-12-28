@@ -1154,9 +1154,7 @@ pub fn highest_pending(state: &CpuState, scs: &Scs, nvic: &Nvic) -> Option<Excep
 }
 
 /// WFE wake test. Ignoring all three masks is a known deviation:
-/// SCR.SEVONPEND is stored without effect, so firmware that masks
-/// interrupts and relies on SEVONPEND would
-/// never wake under the strict rule. Any pending
+/// independent of SCR.SEVONPEND, any pending
 /// exception — enabled IRQ, NMI, SHCSR-pended system exception (with its
 /// enable bit set, where it has one), PendSV or SysTick — whose priority
 /// beats the *active-exception* (group) priority wakes the core even when

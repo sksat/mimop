@@ -4763,10 +4763,21 @@ impl Rp2350System {
         if nmi_line && !scs.nmi_pending() && !scs.nmi_active() {
             scs.set_nmi_pending(true);
         }
+        // SCR.SEVONPEND: the event stays local to this core. The latches are
+        // consumed with the bit clear too, so an old edge cannot fire once
+        // software sets it.
+        if nvic.has_pend_edge() || scs.has_pend_edge() {
+            nvic.take_pend_edge();
+            scs.take_pend_edge();
+            if scs.scr() & crate::scs::scr::SEVONPEND != 0 {
+                self.event_register[core_id as usize] = true;
+                self.wfe_sleeping[core_id as usize] = false;
+            }
+        }
         if !nvic.any_pending() && !scs.any_system_exception_pending() {
             return;
         }
-        // A disabled pending IRQ affects ICSR but cannot wake or dispatch.
+        // After its edge, a disabled pending IRQ affects only ICSR.
         if !nvic.any_pending_enabled() && !scs.any_system_exception_pending() {
             return;
         }
@@ -6022,14 +6033,11 @@ impl Rp2350System {
     ///   re-pend it, and NMI_MASK routing samples it), no RCP fault NMI is
     ///   latched, the core's SIO RX FIFO is empty (VLD would pend
     ///   SIO_IRQ_FIFO);
-    /// - no system exception is pending and no NVIC IRQ is both pending
-    ///   and enabled, so `check_pending_irqs` does nothing (no entry, no
-    ///   WFE / WFI wake). A pending-but-disabled bit is inert there, which
-    ///   matters for dual core: a shared line (TIMER, DMA) pends on both
-    ///   NVICs and stays latched on a core that never enables it. This
-    ///   relies on SCR.SEVONPEND being stored without effect, so
-    ///   a disabled pending IRQ never becomes a WFE wake event; modelling
-    ///   SEVONPEND requires refusing the window on any new pending bit.
+    /// - no running core has an unconsumed pending edge, a pending system
+    ///   exception or a pending enabled IRQ. Pends arise only in settle_tick
+    ///   or through CPU MMIO, which ends the window and settles that tick.
+    ///   Once settled, even with SCR.SEVONPEND set, a disabled pending IRQ
+    ///   is inert. Shared lines can leave such bits on either core.
     ///   SIO_IRQ_FIFO is level-sensitive: a mismatch between VLD and its
     ///   pending bit needs one settle, even when the IRQ is disabled.
     /// - the tick is before the core's next SysTick fire;
@@ -6091,11 +6099,15 @@ impl Rp2350System {
             self.gpio_dirty
                 || self.irq_lines[0] != 0
                 || self.rcp.fault.is_some()
+                || self.nvic0.has_pend_edge()
+                || self.scs0.has_pend_edge()
                 || nvic_busy(&self.nvic0)
                 || self.scs0.any_system_exception_pending()
                 || self.periph.sio.fifo.has_rx(0)
                 || (core1
                     && (self.irq_lines[1] != 0
+                        || self.nvic1.has_pend_edge()
+                        || self.scs1.has_pend_edge()
                         || nvic_busy(&self.nvic1)
                         || self.scs1.any_system_exception_pending()
                         || self.periph.sio.fifo.has_rx(1)))
@@ -6175,7 +6187,9 @@ impl Rp2350System {
             let rx = self.periph.sio.fifo.has_rx(core as u32);
             let pending = nvic.is_pending(SIO_IRQ_FIFO);
             let active = nvic.is_active(SIO_IRQ_FIFO);
-            nvic.any_pending_enabled()
+            nvic.has_pend_edge()
+                || scs.has_pend_edge()
+                || nvic.any_pending_enabled()
                 || !(active || pending == rx)
                 || scs.nmi_mask_bits() & FIFO_IRQ != 0
                 || lines & !FIFO_IRQ != 0
@@ -11932,8 +11946,8 @@ mod tests {
     // ------------------------------------------------------------------------
     // WFE wake fires on a PRIMASK-blocked pending IRQ.
     //
-    // This pins the deviation documented at `sysexc::has_wake_event`: with
-    // SCR.SEVONPEND inert, a masked WFE must still wake to avoid a hang.
+    // The masking deviation in `sysexc::has_wake_event` applies even
+    // with SCR.SEVONPEND clear.
     // Dispatch stays gated by PRIMASK.
     // ------------------------------------------------------------------------
 
