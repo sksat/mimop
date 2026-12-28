@@ -98,6 +98,7 @@ All crates in the workspace share one version and are released together.
 - Timer update and capture/compare DMA requests (DIER.UDE, CC1DE–CC4DE) on STM32F411, STM32F446, STM32F103, STM32G071 and STM32H743, as on the STM32L476. Requests use the RM request tables or DMAMUX ids. Timer TRIG/COM requests and DMAR bursts still halt.
 - Timer master mode (CR2.MMS TRGO) and regular ADC external triggers (EXTEN/EXTSEL) from timer TRGO, capture/compare and EXTI11 on STM32F411, STM32F446, STM32G071 and STM32L476. STM32F103 gains its TIM3_TRGO selection. Injected external triggers and TRGO2 still halt.
 - Board E2E firmware on all six STM32 boards drives PWM duty tables through timer update DMA and runs TRGO-triggered ADC scans with circular DMA; Nucleo-H743ZI2 adds a Stop/EXTI wake firmware, and Nucleo-F411RE runs the upstream embassy `ws2812_pwm` example. The instruction-count gate gains STM32F411 `tim_dma_pwm` and `adc_scan_trgo` and STM32H743 `stop_wake`.
+- RP2350: SCR on the Cortex-M33. SEVONPEND signals an event for every new pending interrupt, enabled or not. SLEEPONEXIT sleeps when the outermost handler returns. SLEEPDEEP sleeps like a normal sleep, and `Rp2350System::leniencies()` reports it. The saved-state schemas of RP2350, Pico 2 and XIAO RP2350 change from 2 to 3, so earlier states are rejected.
 
 ### Changed
 
@@ -124,6 +125,8 @@ All crates in the workspace share one version and are released together.
 - A UART input longer than 512 bytes no longer stops a run on Pico with "UART retry tick does not advance".
 - STM32G071 and RP2350 set the event register of the core on exception entry and return, as the other Cortex-M SoCs already did. A WFE that follows an interrupt now completes at once instead of sleeping.
 - STM32G071: an EXTI event or SEVONPEND no longer ends a WFI sleep. STM32G071 and RP2040: an interrupt masked by PRIMASK no longer ends a WFE sleep unless SCR.SEVONPEND is set. The saved-state schemas of STM32G071 and Nucleo-G071RB change from 6 to 7, so earlier states are rejected.
+- RP2350: an interrupt that is masked, or cannot preempt the active handler, no longer ends a WFE sleep unless SCR.SEVONPEND is set.
+- RP2350: a core whose exclusive reservation is lost to a write by the other core, by DMA or by the debugger now receives an event. A lock waiter that sleeps in WFE after a load-exclusive wakes on the store that releases the lock, even without SEV.
 - STM32H743 and H753 keep the contents of every RAM over a system reset (SYSRESETREQ and NRST) instead of clearing them. Loading an ELF still clears them.
 - A jump into peripheral or device space (0x4000_0000–0x5FFF_FFFF, 0xA000_0000 and above) on RP2040 and STM32G071 now raises HardFault. Only 0xE000_0000 and above did before.
 - SPI chip selects on STM32F411, STM32F446, STM32G071, STM32L476 and STM32H743 treated a floating or analog-mode CS pin as low, so a device attached with a chip select stayed selected. All STM32 SoCs now resolve a chip select from output drive, then external input, then internal pull, and a floating pin counts as high (deselected), as a board pull-up would make it. STM32F103 already behaved this way.

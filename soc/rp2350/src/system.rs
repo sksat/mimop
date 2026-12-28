@@ -4067,8 +4067,8 @@ impl Rp2350System {
             self.wfe_sleeping[1] = false;
         }
 
-        // RP2350 datasheet §6.5.2 and EPPB SLEEPCTRL. Only sleep entry
-        // incurs the deviation, since a pending event can satisfy WFE (§3.3).
+        // A deep sleep deasserts the clock request (EPPB SLEEPCTRL). Only
+        // sleep entry deviates, since a pending event can satisfy WFE (§3.3).
         let scs = if core_id == 0 { &self.scs0 } else { &self.scs1 };
         let mut record_sleep = |scs: &Scs| {
             if scs.scr() & crate::scs::scr::SLEEPDEEP != 0 {
@@ -4180,8 +4180,8 @@ impl Rp2350System {
                         let irq = (exception_number - 16) as u8;
                         nvic.clear_active(irq);
                     }
-                    // RP2350 SCR (0xE000ED10), §6.5.2. Only WFI wakeups
-                    // qualify, so the return event (§3.3) cannot cancel sleep.
+                    // The WFI sleep, not WFE: the event that this return
+                    // registers must not end it at once.
                     if scs.scr() & crate::scs::scr::SLEEPONEXIT != 0
                         && state.mode() == crate::cpu::ExecMode::Thread
                         && scs.active_stack().is_empty()
