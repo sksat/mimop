@@ -3,6 +3,7 @@ import { existsSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { expectMonaco } from "./monaco";
 
 const firmwareDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../public/firmware");
 const manifestPath = path.join(firmwareDir, "manifest.json");
@@ -84,7 +85,7 @@ test("shares a scenario without starting it on open", async ({ page, context, br
   await page.goto("/");
   await context.grantPermissions(["clipboard-read", "clipboard-write"], { origin: new URL(page.url()).origin });
   await page.getByRole("button", { name: /Scenarios/ }).click();
-  await expect(page.locator(".monaco-editor")).toBeVisible();
+  await expectMonaco(page);
   await page.getByLabel("Example").selectOption("s1_ready_press");
   await page.getByRole("button", { name: "Load firmware sample" }).click();
   await expect(page.getByRole("status", { name: "Emulator state" })).toHaveText("Ready");
@@ -100,7 +101,7 @@ test("shares a scenario without starting it on open", async ({ page, context, br
     const opened = await openedContext.newPage();
     await opened.goto(url);
     await expect(opened.getByRole("status").filter({ hasText: "Opened from a shared link" })).toBeVisible();
-    await expect(opened.locator(".monaco-editor")).toBeVisible();
+    await expectMonaco(opened);
     await expect(opened.locator(".monaco-editor .view-lines")).toContainText(source);
     await expect(opened.locator(".scenario-result strong")).toHaveText("Idle");
     await expect(opened.locator(".tick-display .tick-value").first()).toHaveText("0");

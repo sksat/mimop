@@ -1,4 +1,5 @@
 import { expect, test } from "@playwright/test";
+import { expectMonaco } from "./monaco";
 
 async function loadSample(page: import("@playwright/test").Page, board: string, title: string) {
   await page.goto("/");
@@ -27,7 +28,7 @@ test("Pico drive, recorded reset, and replay as scenario", async ({ page }) => {
   const gp3Before = await gp3.getAttribute("aria-label");
   expect(gp3Before).toMatch(/driven high/);
   await page.getByRole("button", { name: "Open as scenario" }).click();
-  await expect(page.locator(".monaco-editor")).toBeVisible({ timeout: 15_000 });
+  await expectMonaco(page);
   await expect(page.locator(".monaco-editor")).toContainText("s.gpio(3).set(true)");
   await page.getByRole("button", { name: "Run scenario" }).click();
   await expect(page.getByText("Passed", { exact: true })).toBeVisible({ timeout: 30_000 });
