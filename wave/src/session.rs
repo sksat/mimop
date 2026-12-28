@@ -28,6 +28,8 @@ pub const UART_PORTS: usize = 8;
 pub const SCENARIO_SOURCE: usize = usize::MAX;
 /// Reserved source identifier for packets replayed from a capture file.
 pub const PACKET_SOURCE: usize = usize::MAX - 1;
+/// Reserved source identifier for input from a program attached during the run.
+pub const HOST_SOURCE: usize = usize::MAX - 2;
 
 /// Execution mode requested by a host; recording always uses single steps.
 #[derive(Default)]
@@ -60,7 +62,7 @@ pub struct Session<'a> {
     uart_tx: [Vec<u8>; UART_PORTS],
     uart_tx_total: usize,
     warnings: Vec<String>,
-    scenario_index: usize,
+    pushed_inputs: usize,
     // Scheduled resets bypass the SoC step, so observers learn of them here.
     resets_applied: u64,
     resets_reported: u64,
@@ -85,7 +87,7 @@ impl<'a> Session<'a> {
             resets_applied: 0,
             resets_reported: 0,
             warnings: Vec::new(),
-            scenario_index: 0,
+            pushed_inputs: 0,
         }
     }
     pub fn set_interrupt(&mut self, flag: Arc<AtomicBool>) {
@@ -151,14 +153,42 @@ impl<'a> Session<'a> {
         board: &mut B,
         action: Action,
     ) -> Result<usize, String> {
+        self.push_input(board, action, SCENARIO_SOURCE)
+    }
+
+    /// Apply input from an attached program at this boundary.
+    pub fn push_host_input<B: BoardSystem + BoardControl + BoardInput + BoardSignals + ?Sized>(
+        &mut self,
+        board: &mut B,
+        action: Action,
+    ) -> Result<usize, String> {
+        self.push_input(board, action, HOST_SOURCE)
+    }
+
+    /// Whether UART bytes from this source still wait for room on the port's wire.
+    pub fn uart_input_pending(&self, port: u8, source: usize) -> bool {
+        self.schedule.as_ref().is_some_and(|schedule| {
+            schedule.pending().any(|event| {
+                event.source == source
+                    && matches!(event.action, Action::Uart { port: p, .. } if p == port)
+            })
+        })
+    }
+
+    fn push_input<B: BoardSystem + BoardControl + BoardInput + BoardSignals + ?Sized>(
+        &mut self,
+        board: &mut B,
+        action: Action,
+        source: usize,
+    ) -> Result<usize, String> {
         self.apply_due_now(board)?;
-        let index = self.scenario_index;
-        self.scenario_index += 1;
+        let index = self.pushed_inputs;
+        self.pushed_inputs += 1;
         let now = board.current_tick().0;
         let event = crate::replay::ResolvedEvent {
             tick: now,
             seq: 0,
-            source: SCENARIO_SOURCE,
+            source,
             index,
             action,
         };
@@ -1024,7 +1054,48 @@ mod tests {
             );
         }
     }
+    fn uart(port: u8, bytes: &[u8]) -> Action {
+        Action::Uart {
+            port,
+            bytes: bytes.to_vec(),
+            baud: None,
+        }
+    }
+
+    #[test]
+    fn host_pending_is_per_port_and_source() {
+        let mut b = board(100);
+        let mut s = Session::new(SessionOptions::default());
+        s.push_host_input(&mut b, uart(0, b"abc")).unwrap();
+        assert!(s.uart_input_pending(0, HOST_SOURCE));
+        assert!(!s.uart_input_pending(1, HOST_SOURCE));
+        s.push_scenario_input(&mut b, uart(1, b"xy")).unwrap();
+        assert!(s.uart_input_pending(1, SCENARIO_SOURCE));
+        assert!(!s.uart_input_pending(1, HOST_SOURCE));
+        assert_eq!(crate::replay::source_label(HOST_SOURCE, 1), "host input 2");
+    }
+
+    #[test]
+    fn host_slices_replay_full_wire_in_order() {
+        let mut b = board(100);
+        let mut s = Session::new(SessionOptions { step_mode: true });
+        for (tick, bytes) in [(10, b"abc"), (20, b"def"), (30, b"ghi")] {
+            s.push_host_input(&mut b, uart(0, bytes)).unwrap();
+            s.run_until(&mut b, tick).unwrap();
+            assert!(!s.uart_input_pending(0, HOST_SOURCE));
+        }
+        assert_eq!(b.rx.iter().map(|e| e.2).collect::<Vec<_>>(), b"abcdefghi");
+        let mut replay = Session::new(SessionOptions { step_mode: true });
+        replay.set_schedule(
+            InputSchedule::new(vec![s.applied_log().to_script().events], b.hz, &|_| None).unwrap(),
+        );
+        let mut other = board(100);
+        replay.run_until(&mut other, 30).unwrap();
+        assert_eq!(other.rx, b.rx);
+    }
+
     struct Fake {
+        rx: Vec<(u64, u8, u8)>,
         stops: bool,
         polls: usize,
         variable: bool,
@@ -1052,7 +1123,7 @@ mod tests {
             InputCapabilities {
                 ethernet: true,
                 gpio_drive_mask: 1,
-                paced_uart_ports: 1,
+                paced_uart_ports: 3,
                 reset: true,
                 ..Default::default()
             }
@@ -1076,6 +1147,20 @@ mod tests {
     }
     impl BoardControl for Fake {
         fn push_uart_rx(&mut self, _: u8, _: u8) {}
+        fn push_uart_rx_paced(&mut self, port: u8, byte: u8) -> essiun_core::board::UartRxAccept {
+            use essiun_core::board::UartRxAccept;
+            if self
+                .rx
+                .iter()
+                .any(|&(tick, p, _)| tick == self.tick && p == port)
+            {
+                return UartRxAccept::QueueFull {
+                    retry_tick: self.tick + 1,
+                };
+            }
+            self.rx.push((self.tick, port, byte));
+            UartRxAccept::Accepted { due_tick: None }
+        }
     }
     impl BoardSystem for Fake {
         fn load_elf(&mut self, _: &[u8]) -> Result<LoadResult, String> {
@@ -1175,6 +1260,7 @@ mod tests {
     }
     fn board(halt: u64) -> Fake {
         Fake {
+            rx: vec![],
             stops: true,
             polls: 0,
             variable: false,

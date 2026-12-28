@@ -382,7 +382,9 @@ impl AppliedLog {
 }
 
 pub(crate) fn source_label(source: usize, index: usize) -> String {
-    if source == crate::session::SCENARIO_SOURCE {
+    if source == crate::session::HOST_SOURCE {
+        format!("host input {}", index.saturating_add(1))
+    } else if source == crate::session::SCENARIO_SOURCE {
         format!("scenario request {}", index.saturating_add(1))
     } else {
         format!(
