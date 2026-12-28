@@ -436,3 +436,62 @@ fn running_pwm_round_trip_across_batch_windows() {
         }
     }
 }
+
+#[test]
+fn fork_bytes_ignore_decode_history() {
+    let base = 0x2000_0000;
+    for stepped in [true, false] {
+        for split in 0..=83 {
+            let mut original = Rp2040System::new();
+            // Only the warm cache remembers the branch line at the final store.
+            original.bus.sram_mut().load(base, &[0x3e, 0xe0]);
+            // STR r3,[r2]; ADDS r3,#1; CMP r3,#20; BNE loop; STR r3,[r1]; B .
+            original.bus.sram_mut().load(
+                base + 0x80,
+                &[
+                    0x13, 0x60, 0x01, 0x33, 0x14, 0x2b, 0xfb, 0xd1, 0x0b, 0x60, 0xfe, 0xe7,
+                ],
+            );
+            original.core0.cpu.pc = base;
+            original.core0.cpu.r[1] = base + 0x10;
+            original.core0.cpu.r[2] = base + 0x90;
+            advance(&mut original, split, stepped);
+            let mut fork = original.fork().unwrap();
+            let end = 82.max(split + 1);
+            advance(&mut original, end, stepped);
+            advance(&mut fork, end, stepped);
+            assert_eq!(original.core0.cpu.pc, base + 0x8a);
+            assert!(
+                original.save_state().unwrap() == fork.save_state().unwrap(),
+                "fork at {split}, compare at {end}, stepped={stepped}"
+            );
+        }
+    }
+}
+
+#[test]
+fn restore_after_self_modifying_store() {
+    let mut original = Rp2040System::new();
+    let base = 0x2000_0000;
+    // Replace MOVS r0,#1; STR r2,[r1] with MOVS r0,#42; B .
+    original
+        .bus
+        .sram_mut()
+        .load(base, &[1, 0x20, 0x0a, 0x60, 0xfc, 0xe7]);
+    original.core0.cpu.pc = base;
+    original.core0.cpu.r[1] = base;
+    original.core0.cpu.r[2] = 0xe7fe_202a;
+    original.step_one();
+    original.step_one();
+    assert!(original.bus.is_code_dirty());
+    assert!(!original.fork().unwrap().bus.is_code_dirty());
+    let bytes = original.save_state().unwrap();
+    let mut restored = Rp2040System::new();
+    restored.restore_state(&bytes).unwrap();
+    assert!(!restored.bus.is_code_dirty());
+    for sys in [&mut original, &mut restored] {
+        sys.run_until(Tick(10));
+        assert_eq!(sys.core0.cpu.r[0], 42);
+    }
+    assert_state_bytes_equal(&original, &restored);
+}

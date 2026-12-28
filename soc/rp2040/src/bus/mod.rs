@@ -310,11 +310,11 @@ pub struct ArbitratedBus {
     // Cache: no SRAM line is marked as decoded after both core caches are cold.
     #[serde(skip)]
     code_lines: CodeLineMap,
-    // A single zero test covers dirty code (bit 0), core 0 MPU enable and nPRIV
+    // Derived from cache invalidation (bit 0), core 0 MPU enable and nPRIV
     // (bits 1–2), and core 1 MPU enable and nPRIV (bits 3–4).
     #[serde(with = "dirty_bit", rename = "code_dirty")]
     attention: u8,
-    // A saved dirty bit has no bounds, so restoration must assume All.
+    // Only meaningful while bit 0 is set. Cold caches need no invalidation.
     #[serde(skip)]
     stale: StaleCode,
     /// When false, SRAM write suppression is bypassed (all writes proceed).
@@ -325,14 +325,15 @@ pub struct ArbitratedBus {
     contention_enabled: bool,
 }
 
-// Protection belongs to the CPU and SCS. Only the dirty bit is persistent.
+// Keep the legacy bool in place without recording cache history.
+// Protection bits are rebuilt from the CPU and SCS.
 mod dirty_bit {
     use serde::{Deserialize, Deserializer, Serializer};
-    pub fn serialize<S: Serializer>(flags: &u8, s: S) -> Result<S::Ok, S::Error> {
-        s.serialize_bool(flags & 1 != 0)
+    pub fn serialize<S: Serializer>(_: &u8, s: S) -> Result<S::Ok, S::Error> {
+        s.serialize_bool(false)
     }
     pub fn deserialize<'de, D: Deserializer<'de>>(d: D) -> Result<u8, D::Error> {
-        bool::deserialize(d).map(u8::from)
+        bool::deserialize(d).map(|_| 0)
     }
 }
 
@@ -758,14 +759,18 @@ mod tests {
     }
 
     #[test]
-    fn full_invalidation_dominates_and_survives_restore() {
+    fn full_invalidation_dominates_but_restore_starts_clean() {
         let mut bus = ArbitratedBus::new();
         let pc = RP2040_MEMORY_MAP.sram_base;
         bus.mark_code(pc, 2);
         bus.write8(&MasterId::Cpu0, pc, 1).unwrap();
-        let bytes = postcard::to_allocvec(&bus).unwrap();
-        let mut restored: ArbitratedBus = postcard::from_bytes(&bytes).unwrap();
-        assert_eq!(restored.take_code_dirty(), Some(StaleCode::All));
+        let mut bytes = postcard::to_allocvec(&bus).unwrap();
+        // Legacy snapshots could set code_dirty just before contention_enabled.
+        let dirty = bytes.len() - 2;
+        assert_eq!(bytes[dirty], 0);
+        bytes[dirty] = 1;
+        let restored: ArbitratedBus = postcard::from_bytes(&bytes).unwrap();
+        assert_eq!(restored.attention(), 0);
         bus.flash_mut().load(0x1000_0000, &[1]);
         assert_eq!(bus.take_code_dirty(), Some(StaleCode::All));
         bus.sram_mut();

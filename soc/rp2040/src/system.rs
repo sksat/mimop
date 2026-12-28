@@ -2670,7 +2670,9 @@ impl Rp2040System {
                 .map_err(|e| StateError::InvalidState(e.into()))?;
         }
         system.refresh_protection();
+        // Forking and ROM loading can leave a dirty bus, but both decode caches are cold.
         system.bus.clear_code_lines();
+        system.bus.take_code_dirty();
         system.refresh_system_deadline();
         Ok(system)
     }
