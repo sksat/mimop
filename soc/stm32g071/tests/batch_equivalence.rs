@@ -632,3 +632,32 @@ fn checked_halt_after_nop() {
     let batch = checked_compare(s, &[2]);
     assert!(batch.is_halted());
 }
+
+#[test]
+fn cache_alias_and_patch_with_systick_match_steps() {
+    use essiun_cortex_m::v6m::decode_cache::ENTRIES;
+
+    const PATCH: usize = 5_000;
+    // The two B encodings share a slot. The far branch must skip one extra halfword.
+    let mut code = vec![0x3301u16; PATCH];
+    code[..2].copy_from_slice(&[0xe000, 0xde00]);
+    // ADDS r4,#1 becomes ADDS r4,#2 after the first visit.
+    code.extend([0x3401, 0x8011, 0x4730]);
+    code.resize(ENTRIES, 0xde00);
+    code.extend([0xe001, 0xde00, 0xde00, 0x3701, 0x4700]);
+
+    let mut sys = sram_guest(&code);
+    sys.cpu_mut().sp_main = SRAM + 0x9000;
+    sys.cpu_mut().r[..3].copy_from_slice(&[SRAM | 1, 0x3402, SRAM + 2 * PATCH as u32]);
+    sys.cpu_mut().r[6] = (SRAM + 2 * ENTRIES as u32) | 1;
+    sys.bus_mut().load_flash(60, &0x0800_0041u32.to_le_bytes());
+    sys.bus_mut().load_flash(64, &[1, 0x35, 0x70, 0x47]); // SysTick counts in r5
+    sys.cpu_write32(0xe000_e014, 4095).unwrap();
+    sys.cpu_write32(0xe000_e010, 7).unwrap();
+
+    let batch = checked_compare(sys, &[4095, 1, 11_904]);
+    assert!(batch.batched_ticks() > 15_000);
+    assert_eq!(batch.cpu().r[4], 5);
+    assert_eq!(batch.cpu().r[5], 3);
+    assert_eq!(batch.cpu().r[7], 3);
+}

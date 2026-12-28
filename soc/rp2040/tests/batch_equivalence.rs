@@ -2209,22 +2209,23 @@ fn fused_exception_returns_match_step_one() {
 
 #[test]
 fn fused_decode_cache_eviction_matches_step_one() {
+    // B +0 advances four bytes, using every second cache slot.
+    const LAP: usize = essiun_cortex_m::v6m::decode_cache::ENTRIES / 2;
+    const END: u64 = LAP as u64 + 200;
     let make = || {
         let mut sys = parked_loop();
-        // B +0 advances four bytes. More than 4096 distinct branches
-        // overwrite direct-mapped decode-cache entries before looping.
-        let mut code = Vec::with_capacity(4_200 * 2 + 1);
-        for _ in 0..4_200 {
+        let mut code = Vec::with_capacity((LAP + 100) * 2 + 1);
+        for _ in 0..(LAP + 100) {
             code.extend([0xE000, 0xBF00]);
         }
         code.push(0xE7FE);
         load(&code, 0x2000_0000, &mut sys);
         sys
     };
-    compare(make(), make(), &[1, 256, 1_024, 4_096, 4_300]);
+    compare(make(), make(), &[1, 256, 1_024, LAP as u64, END]);
     let mut probe = make();
-    probe.run_until(Tick(4_300));
-    assert!(probe.fused_ticks() > 4_096);
+    probe.run_until(Tick(END));
+    assert!(probe.fused_ticks() > LAP as u64);
 }
 
 /// A PIO SM with CLKDIV > 1 is due only every `period` ticks, so windows

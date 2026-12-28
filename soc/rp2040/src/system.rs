@@ -7828,7 +7828,26 @@ mod tests {
     use super::{BusAccessor, DecodedInsn, MasterId, Rp2040System};
 
     const SRAM: u32 = 0x2000_0000;
-    const FLASH: u32 = 0x1100_0000;
+    const FLASH: u32 = 0x1000_0000;
+
+    #[test]
+    fn cold_loop_stays_resident() {
+        // Period 31 distinguishes aliases at both 8 and 16 KiB.
+        let mut code: Vec<u16> = (0..12 * 1024).map(|i| 0x3001 + i % 31).collect();
+        code.push(0x4738); // BX r7
+        let bytes: Vec<_> = code.iter().flat_map(|op| op.to_le_bytes()).collect();
+        let mut sys = Rp2040System::new();
+        sys.bus.sram_mut().load(SRAM, &bytes);
+        sys.core0.cpu.pc = SRAM;
+        sys.core0.cpu.r[7] = SRAM | 1;
+        sys.run_until(essiun_core::time::Tick(code.len() as u64));
+        assert_eq!(sys.core0.cpu.pc, SRAM);
+        let cache = sys.core0.as_parts_mut().2;
+        for i in 0..code.len() {
+            let pc = SRAM + 2 * i as u32;
+            assert!(cache.lookup(pc).is_some(), "miss at {pc:#x}");
+        }
+    }
 
     #[test]
     fn adjacent_store_preserves_flash_and_other_sram_lines() {
@@ -7844,6 +7863,10 @@ mod tests {
         assert!(cache.lookup(SRAM).is_none());
         assert!(cache.lookup(FLASH + 64).is_some());
         assert!(cache.lookup(SRAM + 32).is_some());
+        assert!(!sys.bus.dma_write_hits_code(SRAM, 1));
+        assert!(sys.bus.dma_write_hits_code(SRAM + 32, 1));
+        sys.bus.write8(&MasterId::Cpu0, SRAM + 31, 2).unwrap();
+        assert!(!sys.bus.is_code_dirty());
     }
 
     proptest::proptest! {

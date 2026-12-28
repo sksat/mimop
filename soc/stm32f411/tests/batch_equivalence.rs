@@ -1,4 +1,4 @@
-use essiun_core::{bus::BusAccessor, time::Tick};
+use essiun_core::{bus::BusAccessor, state::SaveState, time::Tick};
 use essiun_stm32f411::{memory_map as m, system::Stm32f411System};
 use proptest::prelude::*;
 
@@ -16,10 +16,18 @@ fn poll(address: u32) -> Stm32f411System {
 }
 
 fn compare(
+    reference: Stm32f411System,
+    batched: Stm32f411System,
+    splits: &[u64],
+) -> Stm32f411System {
+    compare_paths(reference, batched, splits).1
+}
+
+fn compare_paths(
     mut reference: Stm32f411System,
     mut batched: Stm32f411System,
     splits: &[u64],
-) -> Stm32f411System {
+) -> (Stm32f411System, Stm32f411System) {
     for &end in splits {
         while reference.current_tick().0 < end {
             assert!(reference.step_one());
@@ -33,7 +41,7 @@ fn compare(
             "at tick {end}"
         );
     }
-    batched
+    (reference, batched)
 }
 
 #[test]
@@ -687,4 +695,37 @@ fn spi_poll_matches_steps_at_txe_rxne_and_overrun() {
     sys.cpu_read32(0x4001_300c).unwrap();
     sys.run_until(Tick(4200));
     assert_eq!(sys.cpu().r[0] & 0x43, 2);
+}
+
+#[test]
+fn cache_alias_and_patch_with_systick_match_steps() {
+    use essiun_cortex_m::mainline::decode_cache::ENTRIES;
+    const SRAM: u32 = m::SRAM_BASE;
+    const PATCH: usize = 5_000;
+    // The two B.W encodings share a slot. The far branch must skip one extra halfword.
+    let mut code = vec![0x3301u16; PATCH];
+    code[..2].copy_from_slice(&[0xf000, 0xb800]);
+    // ADDS r4,#1 becomes ADDS r4,#2 after the first visit.
+    code.extend([0x3401, 0x8011, 0x4730]);
+    code.resize(ENTRIES, 0xde00);
+    code.extend([0xf000, 0xb801, 0xde00, 0x3701, 0x4700]);
+
+    let mut sys = Stm32f411System::new(None);
+    let bytes: Vec<_> = code.iter().flat_map(|op| op.to_le_bytes()).collect();
+    sys.bus_mut().load_sram(0, &bytes);
+    sys.cpu_mut().set_pc(SRAM);
+    sys.cpu_mut().set_sp_main(SRAM + m::SRAM_SIZE);
+    sys.cpu_mut().r[..3].copy_from_slice(&[SRAM | 1, 0x3402, SRAM + 2 * PATCH as u32]);
+    sys.cpu_mut().r[6] = (SRAM + 2 * ENTRIES as u32) | 1;
+    sys.bus_mut().load_flash(60, &0x0800_0041u32.to_le_bytes());
+    sys.bus_mut().load_flash(64, &[1, 0x35, 0x70, 0x47]); // SysTick counts in r5
+    sys.cpu_write32(0xe000_e014, 4095).unwrap();
+    sys.cpu_write32(0xe000_e010, 7).unwrap();
+
+    let (steps, batch) = compare_paths(sys.fork().unwrap(), sys, &[4095, 4096, 16_000]);
+    assert!(steps.save_state().unwrap() == batch.save_state().unwrap());
+    assert!(batch.batched_ticks() > 15_000);
+    assert_eq!(batch.cpu().r[4], 5);
+    assert_eq!(batch.cpu().r[5], 3);
+    assert_eq!(batch.cpu().r[7], 3);
 }

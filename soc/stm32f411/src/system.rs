@@ -1190,6 +1190,26 @@ mod tests {
     use super::*;
 
     #[test]
+    fn cold_loop_stays_resident() {
+        // Period 31 distinguishes aliases at both 8 and 16 KiB.
+        let mut code: Vec<u16> = (0..12 * 1024).map(|i| 0x3001 + i % 31).collect();
+        code.push(0x4738); // BX r7
+        let bytes: Vec<_> = code.iter().flat_map(|op| op.to_le_bytes()).collect();
+        const SRAM: u32 = 0x2000_0000;
+        let mut sys = Stm32f411System::new(None);
+        sys.bus.load_sram(0, &bytes);
+        sys.cpu.set_pc(SRAM);
+        sys.cpu.r[7] = SRAM | 1;
+        sys.run_until(essiun_core::time::Tick(code.len() as u64));
+        assert_eq!(sys.cpu.pc(), SRAM);
+        let cache = &sys.cache;
+        for (i, &op) in code.iter().enumerate() {
+            let pc = SRAM + 2 * i as u32;
+            assert!(cache.contains_fetched(pc, op, None), "miss at {pc:#x}");
+        }
+    }
+
+    #[test]
     fn pending_bus_halt_round_trips() {
         use essiun_core::state::SaveState;
 

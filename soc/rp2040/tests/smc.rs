@@ -129,6 +129,8 @@ fn both_paths(make: impl Fn() -> Rp2040System, ticks: u64, check: impl Fn(&Rp204
 
 #[test]
 fn exception_stack_rewrites_cached_code() {
+    const TARGET: u32 = CODE + 0x100;
+    const ALIAS: u32 = TARGET + 2 * essiun_cortex_m::v6m::decode_cache::ENTRIES as u32;
     for evict in [false, true] {
         both_paths(
             || {
@@ -140,18 +142,18 @@ fn exception_stack_rewrites_cached_code() {
                     0xe7fe,
                 ]);
                 sys.core0.clear_event(); // ROM's power-on zero set the first WFE event.
-                load(&mut sys, 0x2000_0100, &[0x2401, 0x4770]); // MOVS r4,#1; BX LR
-                load(&mut sys, 0x2000_2100, &[0xbf00, 0x4770]); // same cache index
+                load(&mut sys, TARGET, &[0x2401, 0x4770]); // MOVS r4,#1; BX LR
+                load(&mut sys, ALIAS, &[0xbf00, 0x4770]); // same cache index
                 load(&mut sys, 0x2000_0300, &[0x6011, 0x4770]); // acknowledge; BX LR
                 sys.bus
                     .sram_mut()
                     .load(0x2000_1040, &0x2000_0301u32.to_le_bytes());
-                sys.core0.cpu.sp_main = 0x2000_0120;
+                sys.core0.cpu.sp_main = TARGET + 32;
                 sys.core0.cpu.r[0] = 0x4770_2402;
                 sys.core0.cpu.r[1] = 1;
                 sys.core0.cpu.r[2] = 0x4005_4034;
-                sys.core0.cpu.r[5] = 0x2000_0101;
-                sys.core0.cpu.r[6] = 0x2000_2101;
+                sys.core0.cpu.r[5] = TARGET | 1;
+                sys.core0.cpu.r[6] = ALIAS | 1;
                 sys.core0.scs.nvic.write_reg(0xE000_ED08, 0x2000_1000);
                 sys.core0.scs.nvic.write_reg(0xE000_E100, 1);
                 sys.periph.timer.write(Tick(0), 0x38, 1);

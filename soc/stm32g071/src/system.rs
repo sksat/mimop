@@ -63,6 +63,26 @@ mod tests {
     const BUS_HALT: &str = "unsupported STM32G071 factory calibration write";
 
     #[test]
+    fn cold_loop_stays_resident() {
+        // Period 31 distinguishes aliases at both 8 and 16 KiB.
+        let mut code: Vec<u16> = (0..12 * 1024).map(|i| 0x3001 + i % 31).collect();
+        code.push(0x4738); // BX r7
+        let bytes: Vec<_> = code.iter().flat_map(|op| op.to_le_bytes()).collect();
+        const SRAM: u32 = 0x2000_0000;
+        let mut sys = Stm32g071System::new(None);
+        sys.bus.load_sram(0, &bytes);
+        sys.cpu.pc = SRAM;
+        sys.cpu.r[7] = SRAM | 1;
+        sys.run_until(essiun_core::time::Tick(code.len() as u64));
+        assert_eq!(sys.cpu.pc, SRAM);
+        let cache = &sys.cache;
+        for i in 0..code.len() {
+            let pc = SRAM + 2 * i as u32;
+            assert!(cache.lookup(pc).is_some(), "miss at {pc:#x}");
+        }
+    }
+
+    #[test]
     fn bus_halt_wins_after_op_limit_policy() {
         for (policy, warnings) in [(OpLimitPolicy::Strict, 0), (OpLimitPolicy::Warn, 1)] {
             let mut system = Stm32g071System::new(None);

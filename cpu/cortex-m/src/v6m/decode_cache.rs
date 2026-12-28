@@ -10,7 +10,7 @@ use super::exc_return::is_exc_return;
 
 /// A power of two covering 32 KiB of Thumb code at 256 KiB per core.
 /// Most firmware fits in 8 KiB, but hot regions 8 KiB apart would collide.
-const CACHE_SIZE: usize = 16384;
+pub const ENTRIES: usize = 16384;
 
 /// A direct-mapped instruction decode cache.
 pub struct DecodeCache {
@@ -197,7 +197,7 @@ impl DecodeCache {
     /// Create a new empty decode cache.
     pub fn new() -> Self {
         Self {
-            entries: vec![DecodeCacheEntry::default(); CACHE_SIZE],
+            entries: vec![DecodeCacheEntry::default(); ENTRIES],
             transient: DecodeCacheEntry::default(),
         }
     }
@@ -220,7 +220,7 @@ impl DecodeCache {
     }
 
     pub(super) fn checked_slot(&mut self, pc: u32) -> (Slot<'_>, &mut DecodeCacheEntry) {
-        // SAFETY: index masks to CACHE_SIZE and the entries never resize.
+        // SAFETY: index masks to ENTRIES and the entries never resize.
         let entry = unsafe { self.entries.get_unchecked_mut(Self::index(pc)) };
         (Slot { entry, pc }, &mut self.transient)
     }
@@ -244,7 +244,7 @@ impl DecodeCache {
             return;
         }
         let first = start.saturating_sub(2) & !1;
-        if end - first > (CACHE_SIZE as u32 * 2) {
+        if end - first > (ENTRIES as u32 * 2) {
             self.invalidate_all();
             return;
         }
@@ -260,7 +260,7 @@ impl DecodeCache {
 
     #[inline]
     fn index(pc: u32) -> usize {
-        ((pc >> 1) as usize) & (CACHE_SIZE - 1)
+        ((pc >> 1) as usize) & (ENTRIES - 1)
     }
 }
 
@@ -367,9 +367,9 @@ mod tests {
     #[test]
     fn tag_collision_evicts_old_entry() {
         let mut cache = DecodeCache::new();
-        // Two PCs that map to the same index (differ by CACHE_SIZE * 2 bytes)
+        // Two PCs that map to the same index (differ by ENTRIES * 2 bytes)
         let pc_a = 0x2000_0000;
-        let pc_b = pc_a + (CACHE_SIZE as u32 * 2); // same index, different tag
+        let pc_b = pc_a + (ENTRIES as u32 * 2); // same index, different tag
 
         let insn_a = DecodedInsn::MovImm { rd: 0, imm8: 1 };
         let insn_b = DecodedInsn::MovImm { rd: 1, imm8: 2 };
@@ -414,7 +414,7 @@ mod tests {
     fn large_range_falls_back_to_full_invalidation() {
         let mut cache = DecodeCache::new();
         cache.insert(0x0800_0000, DecodedInsn::Nop, 2);
-        cache.invalidate_range(0x2000_0000, 0x2000_0000 + 2 * (CACHE_SIZE as u32 + 1));
+        cache.invalidate_range(0x2000_0000, 0x2000_0000 + 2 * (ENTRIES as u32 + 1));
         assert!(cache.lookup(0x0800_0000).is_none());
     }
 
