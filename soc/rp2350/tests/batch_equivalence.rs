@@ -6656,6 +6656,23 @@ fn long_window_single_call_arms_poll_fast_forward() {
 proptest::proptest! {
     #![proptest_config(proptest::test_runner::Config { cases: 16, failure_persistence: None, ..Default::default() })]
     #[test]
+    fn reservation_random_loops(
+        a in proptest::collection::vec(0u16..14,16..48),
+        b in proptest::collection::vec(0u16..14,16..48),
+        mut splits in proptest::collection::vec(1u64..2048,3..7)
+    ) {
+        splits.sort_unstable();
+        let a = reservation_program(&a);
+        let b = reservation_program(&b);
+        let make = || dual(&a, &b, |s| {
+            for i in 0..2 {
+                cpu(s, i).r[..3].copy_from_slice(&[LOCK_WORD, LOCK_WORD + 16, LOCK_WORD + 32]);
+            }
+        });
+        reservation_splits(make, splits);
+    }
+
+    #[test]
     fn pwm_random_configs_batch_match_step_one(
         slice in 0u32..12, top in 3u32..24, cc in proptest::prelude::any::<u32>(),
         div_int in 2u32..5, frac in 0u32..16, phase in proptest::prelude::any::<bool>(),
@@ -9126,7 +9143,7 @@ fn dma_burst_overlap_and_fixed_endpoints() {
 }
 
 #[test]
-fn dma_burst_invalidates_ldrex_before_strex() {
+fn dma_burst_resumes_after_reservation_loss_before_strex() {
     let make = || {
         let mut s = dma_case(0x2000_0100, 0x2000_0400, 128, 2, 63);
         s.dma.write_reg(0x10, COPY_CTRL, WriteKind::Normal);
@@ -9136,12 +9153,14 @@ fn dma_burst_invalidates_ldrex_before_strex() {
             0x2000_0000,
             &mut s,
         );
-        cpu(&mut s, 0).r[..3].copy_from_slice(&[48, 0, 0x2000_0480]);
+        cpu(&mut s, 0).r[..3].copy_from_slice(&[64, 0, 0x2000_0480]);
         s.step_one();
         assert!(s.global_monitor.reservation(0).is_some());
         s
     };
-    let mut s = dma_windows(make, &[72, 97, 98]);
+    // The first 33 slots cannot lag across the reservation loss.
+    let mut s = dma_windows(make, &[32, 33, 72, 129, 130]);
+    assert!(s.event_register(0));
     assert!(s.block_ticks() > 80);
     assert_eq!(reg(&mut s, 0, 3), 1);
 }
@@ -10036,4 +10055,150 @@ fn sleeponexit_periodic_systick_matches_step_one() {
             }
         }
     }
+}
+
+const LOCK_WORD: u32 = 0x2002_0000;
+
+fn assert_same_with_events(a: &Rp2350System, b: &Rp2350System) {
+    assert_same(a, b, &format!("tick {}", a.current_tick().0));
+    for core in 0..2 {
+        assert_eq!(a.event_register(core), b.event_register(core));
+    }
+}
+
+/// `run_until` with a split at every target and in one go. A split just
+/// before the conflicting store can hide a chain that fails to decline it.
+fn reservation_splits(
+    make: impl Fn() -> Rp2350System,
+    targets: impl IntoIterator<Item = u64>,
+) -> Rp2350System {
+    let mut reference = make();
+    let mut split = make();
+    let mut whole = make();
+    for target in targets {
+        while reference.current_tick().0 < target {
+            assert!(reference.step_one());
+        }
+        split.run_until(Tick(target));
+        whole = make();
+        whole.run_until(Tick(target));
+        assert_same_with_events(&reference, &split);
+        assert_same_with_events(&reference, &whole);
+    }
+    assert!(reference.save_state().unwrap() == whole.save_state().unwrap());
+    split
+}
+
+#[test]
+fn reservation_walking_stores() {
+    let sleeper = [0xe852, 0x1f00, 0xbf20, 0x3501, 0xe7fe];
+    for writer in 0..2 {
+        for (worker, stride) in [
+            (&[0x6013, 0x3204, 0xe7fc][..], 4),
+            (&[0xc218, 0xe7fd][..], 8),
+        ] {
+            for (hit, pio) in [(true, false), (false, false), (true, true)] {
+                let make = || {
+                    let (a, b) = if writer == 0 {
+                        (worker, &sleeper[..])
+                    } else {
+                        (&sleeper[..], worker)
+                    };
+                    dual(a, b, |s| {
+                        cpu(s, writer).r[2] =
+                            LOCK_WORD - 256 * stride - if stride == 8 { 4 } else { 0 };
+                        cpu(s, 1 - writer).r[2] = LOCK_WORD + if hit { 0 } else { 4096 };
+                        if pio {
+                            pio_blink(s);
+                        }
+                    })
+                };
+                let t = 256 * worker.len() as u64 + 1;
+                let mut s = reservation_splits(make, (t - 1..=t + 2).chain([t + 64]));
+                assert_eq!(reg(&mut s, 1 - writer, 5), u32::from(hit));
+                assert!(s.block_ticks() > 400, "{}", s.block_ticks());
+            }
+        }
+    }
+}
+
+#[test]
+fn reservation_dma_memcpy() {
+    for asleep in [false, true] {
+        let make = || {
+            let wait = [0xe852, 0x1f00, 0xbf20, 0x3501, 0xe7fe];
+            let busy = [0xe852, 0x1f00, 0x3401, 0xe7fd];
+            dual(if asleep { &wait } else { &busy }, &wait, |s| {
+                for i in 0..2 {
+                    cpu(s, i).r[2] = LOCK_WORD;
+                }
+                for (addr, value) in [
+                    (0, 0x2001_0000),
+                    (4, LOCK_WORD - 1024),
+                    (8, 512),
+                    (12, COPY_CTRL),
+                ] {
+                    s.dma.write_reg(addr, value, WriteKind::Normal);
+                }
+            })
+        };
+        let mut s = reservation_splits(make, (255..=259).chain([320]));
+        assert!(s.batched_ticks() > 200);
+        for i in 0..2 {
+            assert!(s.event_register(i));
+            if asleep || i == 1 {
+                assert_eq!(reg(&mut s, i, 5), 1);
+            }
+        }
+        if !asleep {
+            assert!(s.block_ticks() > 100, "{}", s.block_ticks());
+        }
+        let mut s = make();
+        s.run_until(Tick(256));
+        assert!(s.is_wfe_sleeping(1));
+        s.run_until(Tick(257));
+        assert!(!s.is_wfe_sleeping(1));
+        assert_eq!(reg(&mut s, 1, 5), 0);
+        s.run_until(Tick(258));
+        assert_eq!(reg(&mut s, 1, 5), 1);
+    }
+}
+
+#[test]
+fn reservation_quantum_then_wfe() {
+    let mut a = vec![0x3401; 128];
+    a[80] = 0x6013;
+    let mut b = vec![0xe852, 0x1f00];
+    b.extend([0x3401; 90]);
+    b.extend([0xbf20, 0x3501, 0xe7fe]);
+    let mut s = reservation_splits(
+        || {
+            dual(&a, &b, |s| {
+                for i in 0..2 {
+                    cpu(s, i).r[2] = LOCK_WORD;
+                }
+            })
+        },
+        (79..=83).chain(91..=94).chain([120]),
+    );
+    assert!(s.dual_quantum_ticks() > 32);
+    assert_eq!(reg(&mut s, 1, 5), 1);
+}
+
+fn reservation_program(ops: &[u16]) -> Vec<u16> {
+    let mut code = Vec::new();
+    for &op in ops {
+        match op {
+            0..=2 => code.extend([0xe850 + op, 0x3f00]),
+            3..=5 => code.extend([0xe840 + op - 3, 0x3400]),
+            6 => code.extend([0xf3bf, 0x8f2f]),
+            7..=9 => code.push(0x6003 + 8 * (op - 7)),
+            10 => code.push(0xbf20),
+            11 => code.push(0xbf40),
+            12 => code.push(0x3501),
+            _ => code.push(0xbf00),
+        }
+    }
+    code.push(0xe7fe - code.len() as u16);
+    code
 }

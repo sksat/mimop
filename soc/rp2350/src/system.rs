@@ -298,18 +298,35 @@ impl ChainProbe {
             } else {
                 budget
             };
-            run_block_chain(
-                cache,
-                window,
-                state,
-                cpu_bus,
-                ports,
-                fused,
-                ticks - 1,
-                expected,
-                admit_all,
-                (),
-            )
+            let bus = cpu_bus.inner();
+            let peer = bus.monitor.reservation(1 - bus.local.core(&()).core_id);
+            if let Some(peer) = peer {
+                run_block_chain(
+                    cache,
+                    window,
+                    state,
+                    cpu_bus,
+                    ports,
+                    fused,
+                    ticks - 1,
+                    expected,
+                    admit_all,
+                    peer,
+                )
+            } else {
+                run_block_chain(
+                    cache,
+                    window,
+                    state,
+                    cpu_bus,
+                    ports,
+                    fused,
+                    ticks - 1,
+                    expected,
+                    admit_all,
+                    (),
+                )
+            }
         };
         let BlockRun { retired, stop } = run;
         profile.add_total_steps(retired);
@@ -691,6 +708,7 @@ where
 
 #[derive(Default)]
 struct DmaStepOutcome {
+    lost: u8,
     transferred: bool,
     escape: bool,
 }
@@ -944,6 +962,13 @@ fn dma_horizon<L>(
         let Some(end) = t.write_addr.checked_add(count * size) else {
             return (0, writes);
         };
+        // Taking a reservation signals an event, which only settle_tick can
+        // deliver, and catch-up cannot escape to it. Blocks cannot reserve,
+        // so the answer holds for the whole chain. Tested per channel: the
+        // hull of an SRAM and a PIO destination covers almost everything.
+        if inner.monitor.dma_would_clear(t.write_addr, count * size) {
+            return (0, writes);
+        }
         writes.start = writes.start.min(t.write_addr);
         writes.end = writes.end.max(end);
     }
@@ -966,10 +991,8 @@ fn dma_horizon<L>(
 /// reserving PE, but its writes are monitored against both cores'
 /// exclusive sequences (datasheet §2.1.6).
 ///
-/// `escape` reports a routed MMIO access the quiet tail does not model
-/// (anything but a directionally valid PIO FIFO access that
-/// `cpu_access_stays_local` accepts)
-/// or a completion that leaves a DMA IRQ line asserted.
+/// Inline slots must escape before even a FIFO read if the write could
+/// signal a reservation loss. Only full settle can deliver that event.
 fn step_dma_with<const INLINE: bool>(
     bus: &mut SimpleBus,
     periph: &mut Peripherals,
@@ -988,7 +1011,10 @@ fn step_dma_with<const INLINE: bool>(
         dma.settle();
         return DmaStepOutcome::default();
     };
-    if INLINE && !dma_transfer_stays_local(bus, periph, dma, channel, &transfer) {
+    if INLINE
+        && (!dma_transfer_stays_local(bus, periph, dma, channel, &transfer)
+            || monitor.dma_would_clear(transfer.write_addr, transfer.data_size))
+    {
         return DmaStepOutcome {
             escape: true,
             ..DmaStepOutcome::default()
@@ -1033,9 +1059,11 @@ fn step_dma_with<const INLINE: bool>(
         };
         (written, dma_bus.dma_escape)
     };
-    if written {
-        monitor.observe_write(Master::Dma, transfer.write_addr, transfer.data_size);
-    }
+    let lost = if written && !INLINE {
+        monitor.observe_write(Master::Dma, transfer.write_addr, transfer.data_size)
+    } else {
+        0
+    };
     debug_assert!(!INLINE || !dma_escape);
     dma.commit_transfer(channel);
     dma.settle();
@@ -1047,6 +1075,7 @@ fn step_dma_with<const INLINE: bool>(
             || dma.has_irq_enabled() && (dma.ints0() | dma.ints1() | dma.ints2() | dma.ints3()) != 0
     };
     DmaStepOutcome {
+        lost,
         transferred: true,
         escape,
     }
@@ -2190,11 +2219,8 @@ fn dma_sram_burst<L>(inner: &mut SystemBus<'_, L>, slots: u64) -> u64 {
         4 => transfer::<4>(bytes, src, dst, &t, k),
         _ => return 0,
     }
-    // Reservations can only be cleared here. The union of touched granules
-    // is exactly the destination range, including a single unit for fixed writes.
-    inner
-        .monitor
-        .observe_write(Master::Dma, t.write_addr, written);
+    // dma_horizon excludes reserved granules throughout this chain.
+    debug_assert!(!inner.monitor.dma_would_clear(t.write_addr, written));
     inner.dma.commit_transfers(channel, k);
     u64::from(k)
 }
@@ -3519,6 +3545,14 @@ impl Rp2350System {
         self.wfe_sleeping[core_id as usize] = false;
     }
 
+    fn signal_losses(&mut self, lost: u8) {
+        for core in 0..2 {
+            if lost & (1 << core) != 0 {
+                self.signal_event(core);
+            }
+        }
+    }
+
     /// Test-only: emulate a single `STR Rt, [SIO_WR]` from the given
     /// core. Mirrors the CPU bus path's FifoEvent handling — used by
     /// the multicore E2E tests to drive the boot protocol and FIFO
@@ -4119,6 +4153,8 @@ impl Rp2350System {
                 SimpleBusOnly {
                     bus: &mut self.bus,
                     monitor: &mut self.global_monitor,
+                    event_register: &mut self.event_register,
+                    wfe_sleeping: &mut self.wfe_sleeping,
                     core_id,
                 },
                 mpu,
@@ -4178,6 +4214,8 @@ impl Rp2350System {
                         SimpleBusOnly {
                             bus: &mut self.bus,
                             monitor: &mut self.global_monitor,
+                            event_register: &mut self.event_register,
+                            wfe_sleeping: &mut self.wfe_sleeping,
                             core_id,
                         },
                         mpu,
@@ -4257,6 +4295,13 @@ impl Rp2350System {
                 ..BusEffects::default()
             };
             let result = self.retry_unmapped_core_step(core_id, pc_before, &mut effects);
+            // A committed SRAM write still owes its event if the retry
+            // reports another side effect.
+            if let Some(Deferred::ReservationLost { core }) = deferred
+                && effects.deferred != deferred
+            {
+                self.signal_event(core);
+            }
             deferred = effects.deferred.or(deferred);
             fifo_drained |= effects.fifo_drained;
             self.gpio_dirty = effects.gpio_dirty;
@@ -4289,10 +4334,8 @@ impl Rp2350System {
                 None
             }
         };
-        // A faulting instruction does not retire, but its bus reads may
-        // already have had side effects (e.g. an LDM / POP that popped the
-        // SIO RX FIFO before its INVSTATE check): signal the inter-core FIFO
-        // events either way.
+        // A fault does not undo committed stores or FIFO reads, so their
+        // events are owed even when the instruction does not retire.
         self.handle_deferred_side_effects(core_id, deferred, fifo_drained);
         if self.fault_policy == FaultPolicy::Deliver
             && let crate::cpu::execute::CpuError::CoprocessorFault { kind } = e
@@ -4361,6 +4404,8 @@ impl Rp2350System {
                 self.handle_rom_mmio_effect(core_id, effect);
             } else if let Deferred::FifoPush { target } = deferred {
                 self.handle_fifo_event(core_id, target);
+            } else if let Deferred::ReservationLost { core } = deferred {
+                self.signal_event(core);
             }
         }
         // Inter-core FIFO drain side-effect: when this core popped a value
@@ -4545,13 +4590,15 @@ impl Rp2350System {
 
     /// Advance one DMA slot at the incremented reference tick.
     fn step_dma(&mut self) -> DmaStepOutcome {
-        step_dma_with::<false>(
+        let outcome = step_dma_with::<false>(
             &mut self.bus,
             &mut self.periph,
             &mut self.dma,
             &mut self.global_monitor,
             self.current_tick,
-        )
+        );
+        self.signal_losses(outcome.lost);
+        outcome
     }
 
     fn step_inline_dma(&mut self) -> DmaStepOutcome {
@@ -4807,6 +4854,8 @@ impl Rp2350System {
         let mut bus_for_entry = entry_bus(
             &mut self.bus,
             &mut self.global_monitor,
+            &mut self.event_register,
+            &mut self.wfe_sleeping,
             core_id,
             mpu,
             state,
@@ -4891,6 +4940,8 @@ impl Rp2350System {
         let mut bus = entry_bus(
             &mut self.bus,
             &mut self.global_monitor,
+            &mut self.event_register,
+            &mut self.wfe_sleeping,
             core_id,
             mpu,
             state,
@@ -4937,6 +4988,8 @@ impl Rp2350System {
         let mut bus = entry_bus(
             &mut self.bus,
             &mut self.global_monitor,
+            &mut self.event_register,
+            &mut self.wfe_sleeping,
             core_id,
             mpu,
             state,
@@ -6388,8 +6441,10 @@ impl RttMemory for Rp2350System {
         // A host debug write has no owning core here: it clears every
         // reservation on the granules it touched (`crate::exclusive`).
         if count > 0 {
-            self.global_monitor
+            let lost = self
+                .global_monitor
                 .observe_write(Master::Debugger, addr, count as u32);
+            self.signal_losses(lost);
         }
         count
     }
@@ -6699,6 +6754,8 @@ fn mpu_negative_priority(mpu: &Mpu, state: &crate::cpu::CpuState, scs: &Scs) -> 
 fn entry_bus<'a>(
     bus: &'a mut SimpleBus,
     monitor: &'a mut GlobalMonitor,
+    event_register: &'a mut [bool; 2],
+    wfe_sleeping: &'a mut [bool; 2],
     core_id: u32,
     mpu: &'a mut Mpu,
     state: &crate::cpu::CpuState,
@@ -6710,6 +6767,8 @@ fn entry_bus<'a>(
         SimpleBusOnly {
             bus,
             monitor,
+            event_register,
+            wfe_sleeping,
             core_id,
         },
         mpu,
@@ -6728,7 +6787,23 @@ fn entry_bus<'a>(
 struct SimpleBusOnly<'a> {
     bus: &'a mut SimpleBus,
     monitor: &'a mut GlobalMonitor,
+    event_register: &'a mut [bool; 2],
+    wfe_sleeping: &'a mut [bool; 2],
     core_id: u32,
+}
+
+impl SimpleBusOnly<'_> {
+    fn observe_write(&mut self, addr: u32, len: u32) {
+        if self
+            .monitor
+            .observe_write(Master::Core(self.core_id), addr, len)
+            != 0
+        {
+            let peer = 1 - self.core_id as usize;
+            self.event_register[peer] = true;
+            self.wfe_sleeping[peer] = false;
+        }
+    }
 }
 
 impl<'a> BusAccessor<()> for SimpleBusOnly<'a> {
@@ -6743,20 +6818,17 @@ impl<'a> BusAccessor<()> for SimpleBusOnly<'a> {
     }
     fn write8(&mut self, ctx: &(), address: u32, value: u8) -> Result<(), BusError> {
         self.bus.write8(ctx, address, value)?;
-        self.monitor
-            .observe_write(Master::Core(self.core_id), address, 1);
+        self.observe_write(address, 1);
         Ok(())
     }
     fn write16(&mut self, ctx: &(), address: u32, value: u16) -> Result<(), BusError> {
         self.bus.write16(ctx, address, value)?;
-        self.monitor
-            .observe_write(Master::Core(self.core_id), address, 2);
+        self.observe_write(address, 2);
         Ok(())
     }
     fn write32(&mut self, ctx: &(), address: u32, value: u32) -> Result<(), BusError> {
         self.bus.write32(ctx, address, value)?;
-        self.monitor
-            .observe_write(Master::Core(self.core_id), address, 4);
+        self.observe_write(address, 4);
         Ok(())
     }
     fn probe(
@@ -7220,6 +7292,7 @@ struct BusEffects {
     fifo_drained: bool,
     /// Any peripheral or control register access that is not window-local
     /// (`Peripherals::window_local_read`, PIO locality) ends a CPU-only run.
+    /// Reservation losses also end the window to preserve core order.
     /// Sticky across an instruction's accesses.
     mmio_accessed: bool,
     /// A pollable PIO status register was read; arms the fast-forward on the
@@ -7230,12 +7303,30 @@ struct BusEffects {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Deferred {
     FifoPush { target: u32 },
+    ReservationLost { core: u32 },
     RomAction,
 }
 const _: () =
     assert!(std::mem::size_of::<Option<Deferred>>() == std::mem::size_of::<Option<u32>>());
 
 impl<'a, L> SystemBus<'a, L> {
+    #[inline(always)]
+    fn observe_core_write(&mut self, writer: u32, addr: u32, len: u32) {
+        if self.monitor.is_reserved() {
+            self.observe_core_write_slow(writer, addr, len);
+        }
+    }
+
+    #[inline(never)]
+    fn observe_core_write_slow(&mut self, writer: u32, addr: u32, len: u32) {
+        if self.monitor.observe_write(Master::Core(writer), addr, len) != 0 {
+            // Only the peer can lose a reservation. Its next slot may be
+            // on this tick, so the quiet window must end here.
+            self.effects.mmio_accessed = true;
+            self.effects.deferred = Some(Deferred::ReservationLost { core: 1 - writer });
+        }
+    }
+
     #[inline(always)]
     fn direct_pio_index(address: u32) -> Option<usize> {
         let relative = address.wrapping_sub(PIO0_BASE);
@@ -7796,8 +7887,7 @@ impl<'a, L> SystemBus<'a, L> {
             }
         }
         if self.bus.write8(ctx, address, value).is_ok() {
-            self.monitor
-                .observe_write(Master::Core(self.local.core(ctx).core_id), address, 1);
+            self.observe_core_write(self.local.core(ctx).core_id, address, 1);
             return Ok(());
         }
         if self.route_write_native(ctx, address, value as u32) {
@@ -7874,8 +7964,7 @@ impl<'a, L> SystemBus<'a, L> {
         }
         match self.bus.write16(ctx, address, value) {
             Ok(()) => {
-                self.monitor
-                    .observe_write(Master::Core(self.local.core(ctx).core_id), address, 2);
+                self.observe_core_write(self.local.core(ctx).core_id, address, 2);
                 return Ok(());
             }
             Err(e @ BusError::Alignment { .. }) => return Err(e),
@@ -7950,8 +8039,7 @@ impl<'a, L> SystemBus<'a, L> {
         }
         match self.bus.write32(ctx, address, value) {
             Ok(()) => {
-                self.monitor
-                    .observe_write(Master::Core(self.local.core(ctx).core_id), address, 4);
+                self.observe_core_write(self.local.core(ctx).core_id, address, 4);
                 return Ok(());
             }
             Err(e @ BusError::Alignment { .. }) => return Err(e),
@@ -8051,8 +8139,7 @@ impl<'a, Ctx, L: CoreBusStorage<'a, Ctx>> BusAccessor<Ctx> for SystemBus<'a, L> 
         }
         // Contiguous writes touch exactly the granules in this span, with
         // the same writer exempt from clearing throughout.
-        self.monitor
-            .observe_write(Master::Core(self.local.core(ctx).core_id), addr, len as u32);
+        self.observe_core_write(self.local.core(ctx).core_id, addr, len as u32);
         true
     }
 
@@ -8170,8 +8257,7 @@ impl<'a, Ctx, L: CoreBusStorage<'a, Ctx>> BusAccessor<Ctx> for SystemBus<'a, L> 
     #[inline(always)]
     fn write8(&mut self, ctx: &Ctx, address: u32, value: u8) -> Result<(), BusError> {
         if self.bus.write8_memory(address, value) {
-            self.monitor
-                .observe_write(Master::Core(self.local.core(ctx).core_id), address, 1);
+            self.observe_core_write(self.local.core(ctx).core_id, address, 1);
             Ok(())
         } else {
             self.write8_slow(ctx, address, value)
@@ -8181,8 +8267,7 @@ impl<'a, Ctx, L: CoreBusStorage<'a, Ctx>> BusAccessor<Ctx> for SystemBus<'a, L> 
     #[inline(always)]
     fn write16(&mut self, ctx: &Ctx, address: u32, value: u16) -> Result<(), BusError> {
         if self.bus.write16_memory(address, value) {
-            self.monitor
-                .observe_write(Master::Core(self.local.core(ctx).core_id), address, 2);
+            self.observe_core_write(self.local.core(ctx).core_id, address, 2);
             Ok(())
         } else {
             self.write16_slow(ctx, address, value)
@@ -8192,8 +8277,7 @@ impl<'a, Ctx, L: CoreBusStorage<'a, Ctx>> BusAccessor<Ctx> for SystemBus<'a, L> 
     #[inline(always)]
     fn write32(&mut self, ctx: &Ctx, address: u32, value: u32) -> Result<(), BusError> {
         if self.bus.write32_memory(address, value) {
-            self.monitor
-                .observe_write(Master::Core(self.local.core(ctx).core_id), address, 4);
+            self.observe_core_write(self.local.core(ctx).core_id, address, 4);
             Ok(())
         } else {
             self.write32_slow(ctx, address, value)

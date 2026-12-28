@@ -19,7 +19,8 @@
 //!   the same granule and the same size. Any exclusive write by a PE
 //!   (successful or not) clears that PE's reservation.
 //! * A write (exclusive or not) by another PE to a reserved granule clears
-//!   that reservation. A non-exclusive write never clears the writer's own
+//!   that reservation and signals an event to its owner (datasheet §3.3).
+//!   A non-exclusive write never clears the writer's own
 //!   reservation, whatever the address.
 //! * CLREX does not touch global state (it only clears the local monitor).
 //! * Exclusives are supported only on main SRAM
@@ -159,32 +160,41 @@ impl GlobalMonitor {
 
     /// A committed write of `len` bytes at `addr` by `master`: clears every
     /// *other* PE's reservation on a granule the write touches.
-    #[inline]
-    pub fn observe_write(&mut self, master: Master, addr: u32, len: u32) {
-        if self.reservations == [None, None] {
-            return;
+    /// Returns one bit per core owed an event (datasheet §3.3).
+    pub fn observe_write(&mut self, master: Master, addr: u32, len: u32) -> u8 {
+        let mut lost = 0;
+        for (core, slot) in self.reservations.iter_mut().enumerate() {
+            if master != Master::Core(core as u32) && slot.is_some_and(|r| r.overlaps(addr, len)) {
+                *slot = None;
+                lost |= 1 << core;
+            }
         }
-        self.observe_write_slow(master, addr, len);
+        lost
     }
 
-    #[inline(never)]
-    fn observe_write_slow(&mut self, master: Master, addr: u32, len: u32) {
+    /// Whether any core holds a reservation. Writes with none held need no
+    /// [`Self::observe_write`].
+    #[inline(always)]
+    pub(crate) fn is_reserved(&self) -> bool {
+        self.reservations != [None, None]
+    }
+
+    pub(crate) fn dma_would_clear(&self, addr: u32, len: u32) -> bool {
+        self.reservations
+            .iter()
+            .flatten()
+            .any(|r| r.overlaps(addr, len))
+    }
+}
+
+impl Reservation {
+    pub(crate) fn overlaps(self, addr: u32, len: u32) -> bool {
         let first = granule_of(addr);
         let last = granule_of(addr.wrapping_add(len.max(1) - 1));
         // Wrap-safe `first <= granule <= last`: measure distances from
         // `first` so a write that wraps past 0xFFFF_FFFF still covers the
         // granules on both sides.
-        let span = last.wrapping_sub(first);
-        for (core, slot) in self.reservations.iter_mut().enumerate() {
-            if master == Master::Core(core as u32) {
-                continue;
-            }
-            if let Some(r) = slot
-                && r.granule.wrapping_sub(first) <= span
-            {
-                *slot = None;
-            }
-        }
+        self.granule.wrapping_sub(first) <= last.wrapping_sub(first)
     }
 }
 
@@ -193,6 +203,25 @@ mod tests {
     use super::*;
 
     const A: u32 = 0x2000_1000;
+
+    #[test]
+    fn reservation_loss_mask_excludes_writer_and_unrelated_granules() {
+        for (master, mask) in [
+            (Master::Core(0), 2),
+            (Master::Core(1), 1),
+            (Master::Dma, 3),
+            (Master::Debugger, 3),
+        ] {
+            let mut m = GlobalMonitor::new();
+            assert_eq!(m.observe_write(master, A, 4), 0);
+            for core in 0..2 {
+                m.exclusive_read(core, A, 4);
+            }
+            assert_eq!(m.observe_write(master, A + 16, 4), 0);
+            assert_eq!(m.observe_write(master, A, 4), mask);
+            assert_eq!(m.observe_write(master, A, 4), 0);
+        }
+    }
 
     #[test]
     fn exclusive_read_on_sram_reserves_the_16_byte_granule() {

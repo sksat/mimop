@@ -374,3 +374,17 @@ fn sleeponexit_pending_irq_wakes_on_return_even_with_primask() {
         }
     }
 }
+
+#[test]
+fn debugger_reservation_loss_wakes_only_wfe() {
+    use essiun_core::rtt_poller::RttMemory;
+    for sleep in [WFE, 0xbf30] {
+        let mut s = machine(0, &[0xe850, 0x1f00, sleep, 0xe7fe]);
+        cpu(&mut s, 0).reg.r[0] = 0x2000_4000;
+        assert!(s.step_one() && s.step_one());
+        assert_eq!(s.write_memory(0x2000_400f, &[1]), 1);
+        assert!(s.event_register(0) && !s.is_wfe_sleeping(0));
+        assert_eq!(s.is_wfi_sleeping(0), sleep != WFE);
+        assert!(s.is_wfe_sleeping(1));
+    }
+}

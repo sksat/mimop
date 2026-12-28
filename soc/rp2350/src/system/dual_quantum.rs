@@ -7,10 +7,11 @@
 //! reads exclude leader stores, with reads inside the trailer code hull
 //! covered by the final store check along with instruction fetches.
 //! Thus every committed pair has the same effects in tick order. A failed
-//! attempt must restore SRAM, both CPUs and the global monitor.
-//! Monitor clears commute because no block can create or test a reservation.
+//! attempt must restore SRAM and both CPUs. Blocks exclude exclusives and
+//! decline stores that would clear a reservation before any effect.
 
 use super::*;
+use crate::exclusive::Reservation;
 use essiun_rp_common::memory::FlatMemory;
 use std::{cell::Cell, ops::Range};
 
@@ -40,6 +41,10 @@ type Hull = (u32, u32);
 struct Recorder {
     code: Cell<Hull>,
     leader: Option<Hull>,
+    /// What the other core has reserved while this one runs. A store there
+    /// owes it an event on that very tick, which only the ordinary path can
+    /// deliver.
+    peer_reserved: Option<Reservation>,
     words: Box<[Cell<u64>; SLOTS]>,
     epoch: u64,
     // At most one original per occupied slot, including trailer stores.
@@ -53,6 +58,7 @@ impl Recorder {
         Self {
             code: Cell::default(),
             leader: None,
+            peer_reserved: None,
             words: vec![Cell::default(); SLOTS]
                 .into_boxed_slice()
                 .try_into()
@@ -64,7 +70,8 @@ impl Recorder {
         }
     }
 
-    fn begin(&mut self) {
+    fn begin(&mut self, peer_reserved: Option<Reservation>) {
+        self.peer_reserved = peer_reserved;
         self.code.set((0, 0));
         self.leader = None;
         self.count.set(0);
@@ -120,7 +127,8 @@ fn overlaps(word: u32, code: &Hull) -> bool {
 }
 
 impl Recorder {
-    fn begin_trailer(&mut self) {
+    fn begin_trailer(&mut self, peer_reserved: Option<Reservation>) {
+        self.peer_reserved = peer_reserved;
         self.leader = Some(self.code.take());
     }
 
@@ -163,6 +171,9 @@ impl Recorder {
         } else {
             0
         };
+        if self.peer_reserved.is_some_and(|r| r.overlaps(word, 4)) {
+            return false;
+        }
         // Probes reserve slots so scalar fallback cannot overflow mid-transfer.
         if probe {
             cell.set(key | owner | WRITE);
@@ -358,14 +369,12 @@ impl Rp2350System {
     ) -> Result<(u64, Option<QuietExit>, BusEffects), u64> {
         #[cfg(debug_assertions)]
         let rcp = self.rcp;
-        let checkpoint = (
-            checkpoint(&mut self.core0),
-            checkpoint(&mut self.core1),
-            self.global_monitor.clone(),
-        );
-        rec.begin();
+        #[cfg(debug_assertions)]
+        let monitor = self.global_monitor.clone();
+        let checkpoint = (checkpoint(&mut self.core0), checkpoint(&mut self.core1));
+        rec.begin(self.global_monitor.reservation(1));
         let lead = self.quantum_chain::<0>(budget, rec);
-        rec.begin_trailer();
+        rec.begin_trailer(self.global_monitor.reservation(0));
         let writes = rec.count.get();
         let (paired, exit) = if lead.0 == 0 || rec.overflow.get() {
             (0, None)
@@ -373,6 +382,8 @@ impl Rp2350System {
             let (n, exit, _) = self.quantum_chain::<1>(lead.0, rec);
             (n, exit)
         };
+        #[cfg(debug_assertions)]
+        debug_assert_eq!(self.global_monitor, monitor);
         let trailer = rec.code.get();
         if !rec.overflow.get()
             && paired == lead.0
@@ -389,7 +400,6 @@ impl Rp2350System {
         }
         restore(&mut self.core0, checkpoint.0);
         restore(&mut self.core1, checkpoint.1);
-        self.global_monitor = checkpoint.2;
         #[cfg(debug_assertions)]
         debug_assert_eq!(self.rcp, rcp);
         // Validation stamps may refer to speculative instruction bytes.
@@ -619,7 +629,7 @@ mod tests {
     #[test]
     fn hull_reads_skip_only_the_covered_words() {
         let mut rec = Recorder::new();
-        rec.begin();
+        rec.begin(None);
         let ram = FlatMemory::new(0x2000_0000, 16, false);
         let base = ram.base();
         let lead = &rec;
@@ -631,7 +641,7 @@ mod tests {
         assert!(lead.access(&ram, base + 3, 2, BusAccessKind::Read, false));
         assert_eq!(rec.words.iter().filter(|slot| slot.get() != 0).count(), 1);
         assert!(lead.access(&ram, base + 8, 4, BusAccessKind::Write, false));
-        rec.begin_trailer();
+        rec.begin_trailer(None);
         let trail = &rec;
         for word in [base, base + 4] {
             assert!(!trail.access(&ram, word, 4, BusAccessKind::Write, false));
@@ -646,11 +656,11 @@ mod tests {
     #[test]
     fn epoch_wrap_cannot_reuse_old_logged_flags() {
         let mut rec = Recorder::new();
-        rec.begin();
+        rec.begin(None);
         let first = rec.epoch;
         rec.words[0].set(first | TRAILER | WRITE | LOGGED);
         rec.epoch = u64::from(u32::MAX) << 32;
-        rec.begin();
+        rec.begin(None);
         assert_eq!(rec.epoch, first);
         assert_eq!(rec.words[0].get(), 0);
     }
@@ -658,7 +668,7 @@ mod tests {
     #[test]
     fn probes_reserve_and_partial_stores_save_each_original_once() {
         let mut rec = Recorder::new();
-        rec.begin();
+        rec.begin(None);
         let mut ram = FlatMemory::new(0x2000_0000, 16, false);
         let base = ram.base();
         ram.write32(base, 42);
@@ -671,7 +681,7 @@ mod tests {
         assert!(lead.access(&ram, base, 4, write, false));
         assert_eq!(rec.count.get(), 2);
         assert_eq!(rec.undo[0].get(), (base, 42));
-        rec.begin_trailer();
+        rec.begin_trailer(None);
         let trail = &rec;
         assert!(!trail.access(&ram, base + 4, 1, BusAccessKind::Read, true));
         for probe in [true, false, false] {

@@ -459,3 +459,86 @@ fn instrumented_spin_lock_sequence_matches_sdk() {
     assert!(release.contains("*lock = 0;"));
     assert!(ours.contains("dmb\n    movs    r0, #0\n    str     r0, [r5]"));
 }
+
+const WFE: u16 = 0xbf20;
+
+#[test]
+fn peer_stores_signal_in_slot_order() {
+    let waiter = cat(&[&LDREX_R1_R0, &[WFE, 0x3501, B_DOT]]);
+    for writer in 0..2 {
+        for store in [
+            vec![NOP, NOP, STR_R3_R0],
+            vec![NOP, NOP, 0xc40a], // STM r4!, {r1,r3} crosses into X
+            cat(&[&LDREX_R1_R0, &[NOP], &STREX_R2_R1_R0]),
+            vec![NOP, NOP, 0xdf00],
+        ] {
+            let (a, b) = if writer == 0 {
+                (&store, &waiter)
+            } else {
+                (&waiter, &store)
+            };
+            let mut s = two_cores(a, Some(b), [X, 0, 99, 1, X - 4, 0, 0, 0]);
+            arm(&mut s, writer).reg.set_sp_main(X + 32);
+            s.scs0.write(0xd08, CODE0);
+            s.bus
+                .sram_mut()
+                .load(CODE0 + 44, &(CODE0 + 81).to_le_bytes());
+            run(&mut s, 2);
+            let peer = 1 - writer;
+            assert!(s.is_wfe_sleeping(peer as usize));
+            run(&mut s, 1);
+            assert!(s.event_register(peer as usize), "{writer} {store:x?}");
+            assert!(!s.is_wfe_sleeping(peer as usize));
+            assert_eq!(arm(&mut s, peer).reg.r[5], 1 - writer);
+            if store.ends_with(&STREX_R2_R1_R0) {
+                assert_eq!(arm(&mut s, writer).reg.r[2], 0);
+            }
+            run(&mut s, 1);
+            assert_eq!(arm(&mut s, peer).reg.r[5], 1);
+        }
+    }
+}
+
+#[test]
+fn global_event_survives_clrex_and_is_consumed_once() {
+    let code = cat(&[&LDREX_R1_R0, &CLREX, &[NOP, WFE, WFE]]);
+    let mut s = two_cores(
+        &code,
+        Some(&[NOP, NOP, STR_R3_R0, B_DOT]),
+        [X, 0, 0, 0, 0, 0, 0, 0],
+    );
+    run(&mut s, 3);
+    assert!(s.event_register(0));
+    run(&mut s, 1);
+    assert!(!s.is_wfe_sleeping(0) && !s.event_register(0));
+    run(&mut s, 1);
+    assert!(s.is_wfe_sleeping(0));
+}
+
+#[test]
+fn own_strex_and_neighbour_store_leave_wfe_asleep() {
+    for op in [&STREX_R2_R1_R0[..], &[STR_R3_R0][..]] {
+        let code = cat(&[&LDREX_R1_R0, op, &[WFE, B_DOT]]);
+        let mut s = two_cores(
+            &code,
+            Some(&[NOP, NOP, STR_R3_R4, B_DOT]),
+            [X, 0, 0, 0, X + 16, 0, 0, 0],
+        );
+        run(&mut s, 4);
+        assert!(s.is_wfe_sleeping(0));
+    }
+}
+
+#[test]
+fn store_release_unlocks_without_sev() {
+    // LDAEX r1,[r0]; CBZ r1,acquire; WFE; B retry; acquire: STLEX r2,r3,[r0]
+    let waiter = [0xe8d0, 0x1fef, 0xb109, WFE, 0xe7fa, 0xe8c0, 0x3fe2, B_DOT];
+    let holder = [NOP, NOP, NOP, 0xe8c0, 0x4faf, B_DOT];
+    let mut s = two_cores(&waiter, Some(&holder), [X, 0, 99, 1, 0, 0, 0, 0]);
+    s.bus.sram_mut().load(X, &1u32.to_le_bytes());
+    run(&mut s, 3);
+    assert!(s.is_wfe_sleeping(0));
+    run(&mut s, 5);
+    assert_eq!(arm(&mut s, 0).reg.r[2], 0);
+    assert_eq!(mem(&mut s, X), 1);
+}

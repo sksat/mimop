@@ -1,8 +1,9 @@
 //! A block may retry an instruction on the ordinary bus only before any effect.
 //! SRAM mapping and writability are fixed for the duration of a quiet run.
 
-use super::{CoreBusStorage, Master, MpuCheckedBus, SystemBus};
+use super::{CoreBusStorage, MpuCheckedBus, SystemBus};
 use crate::cpu::mainline::block::BlockMemory;
+use crate::exclusive::Reservation;
 use crate::mpu::MpuPolicyStorage;
 use essiun_core::bus::{
     AccessWidth, BusAccessKind, BusAccessor, BusError, CpuAccessMode, width_bytes,
@@ -24,7 +25,27 @@ pub(super) trait Mode: Copy {
     }
 }
 
+/// Only for a peer without a reservation, whose stores cannot owe an event.
 impl Mode for () {}
+
+/// Declines stores into the granule the peer has reserved. They owe the peer
+/// an event before the next core runs (`Deferred`), so the ordinary path has
+/// to retire them. The reservation cannot change within a chain, because
+/// blocks hold no exclusives. A mode of its own keeps the test out of every
+/// chain that runs without a reservation.
+impl Mode for Reservation {
+    #[inline]
+    fn access(
+        self,
+        _ram: &FlatMemory,
+        addr: u32,
+        len: u64,
+        kind: BusAccessKind,
+        _probe: bool,
+    ) -> bool {
+        kind == BusAccessKind::Read || !self.overlaps(addr, len as u32)
+    }
+}
 
 struct SramWindow {
     base: u32,
@@ -221,10 +242,11 @@ impl<'a, 'm, M: Mode, L: CoreBusStorage<'a, ()>, P: MpuPolicyStorage<'m, ()>> Bu
             for (i, word) in words.iter().enumerate() {
                 dst[i] = word.to_le_bytes();
             }
-            system.monitor.observe_write(
-                Master::Core(system.local.core(ctx).core_id),
-                addr,
-                len as u32,
+            debug_assert!(
+                !system
+                    .monitor
+                    .reservation(1 - system.local.core(ctx).core_id)
+                    .is_some_and(|peer| peer.overlaps(addr, len as u32))
             );
         } else if !self.inner.write_words_fast(ctx, addr, words) {
             return false;
@@ -325,25 +347,37 @@ mod tests {
     }
 
     #[test]
-    fn direct_write_checks_hull_and_observes_both_granules() {
+    fn stores_decline_only_into_the_peer_granule() {
         for writer in [0, 1] {
             let mut sys = Rp2350System::new();
             let mut effects = BusEffects::default();
             let mut mpu = Mpu::new();
             let mut system = test_bus(&mut sys, &mut effects);
             system.local.core_id = writer;
-            assert!(system.monitor.exclusive_read(0, BASE + 12, 4));
-            assert!(system.monitor.exclusive_read(1, BASE + 16, 4));
+            assert!(system.monitor.exclusive_read(writer, BASE + 12, 4));
+            assert!(system.monitor.exclusive_read(1 - writer, BASE + 16, 4));
+            let peer = system.monitor.reservation(1 - writer).unwrap();
             let mut inner = MpuCheckedBus::new(system, &mut mpu, true, false);
-            let mut bus = BlockBus::new(&mut inner, BASE + 16..BASE + 32, ());
+            let mut bus = BlockBus::new(&mut inner, BASE + 12..BASE + 16, peer);
             assert!(bus.sram.direct_words);
             assert!(bus.write_words_fast(&(), BASE + 32, &[1]));
             assert!(!bus.code_written);
-            assert!(bus.write_words_fast(&(), BASE + 12, &[2, 3]));
-            assert!(bus.code_written);
-            let monitor = &bus.inner.inner().monitor;
-            assert!(monitor.reservation(writer).is_some());
-            assert!(monitor.reservation(1 - writer).is_none());
+            assert!(bus.write_words_fast(&(), BASE + 8, &[2, 3]));
+            assert!(bus.code_written && !bus.declined.get());
+            // The first word of a declined transfer must not land either.
+            assert!(!bus.write_words_fast(&(), BASE + 12, &[4, 5]));
+            assert!(bus.declined.get());
+            assert!(
+                bus.probe_words(&(), BASE + 12, 2, BusAccessKind::Write)
+                    .is_err()
+            );
+            assert!(bus.write8(&(), BASE + 31, 6).is_err());
+            assert_eq!(bus.read32(&(), BASE + 12), Ok(3));
+            assert_eq!(bus.read32(&(), BASE + 28), Ok(0));
+            assert_eq!(
+                bus.inner.inner().monitor.reservation(1 - writer),
+                Some(peer)
+            );
         }
     }
 
