@@ -558,8 +558,7 @@ impl UartRxAccept {
     /// This is the single definition of these strings: hosts forward them
     /// verbatim rather than composing their own, so the wording cannot
     /// drift between call sites. Today the only host that does is the web
-    /// worker's warning banner (via `UartRxPushSummary`) — the CLI has no
-    /// UART RX input path yet.
+    /// worker's warning banner (via `UartRxPushSummary`).
     ///
     /// The two "firmware has not initialised the UART yet" cases carry an
     /// explicit next step. Dropping a pre-`uart_init` paste is a deliberate

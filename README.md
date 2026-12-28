@@ -643,6 +643,39 @@ to the exact tick. PulseView / sigrok may infer very high sample rates; import
 with `sigrok-cli -I vcd:downsample=N` or `-I vcd:compress=N`, or use the
 corresponding PulseView import options.
 
+### Connecting a UART to another program
+
+`--uart PORT=ENDPOINT` connects a UART of the board to a serial program, as raw
+bytes in both directions. Repeat it for more ports.
+
+```sh
+essiun run fw.elf --uart 0=pty:/tmp/board --record-input rec.toml
+# in another terminal
+python -m serial.tools.miniterm /tmp/board 115200
+```
+
+| Endpoint | The other side |
+|---|---|
+| `pty`, `pty:LINK` | opens the pseudo-terminal like a serial device. Its name is printed, and `LINK` becomes a symlink to it (Unix only) |
+| `tcp:PORT` | connects to `127.0.0.1:PORT`; `tcp:0` picks a free port and prints it |
+| `file:PATH` | gets the output only; also possible next to a `pty` or `tcp` on the same port |
+
+- The firmware starts once every peer is connected, so its first output is not
+  lost. `pty,nowait` and `tcp:PORT,nowait` start at once. A peer may leave and
+  come back; output in between is dropped.
+- Such a run keeps virtual time at wall-clock time. `--speed 2` or `--speed max`
+  changes that, also without `--uart`. If the emulation is slower than that, it
+  runs late, with a warning.
+- Without `--timeout` the run lasts until Ctrl-C.
+- Bytes arrive at the baud rate the firmware has set; the peer's baud rate does
+  not matter. Pico, Pico 2, both XIAOs and Blue Pill take input on all their
+  UARTs, the other boards on port 0.
+- `--record-input` stores the bytes with the virtual time at which the firmware
+  got them. `essiun run fw.elf --input rec.toml` then repeats the session
+  exactly, without the peer. Add `--uart 0=file:out.bin` to keep the output.
+- `check` accepts only `file:`. `--uart` cannot be combined with `--scenario`,
+  `--load-state`, `--save-state`, `--semihosting`, `--gdb` or `--bmp`.
+
 ### Ethernet
 
 `run` and `check` connect a host to the Ethernet port of the Nucleo-H743ZI2 and
@@ -956,9 +989,36 @@ Sizes are in bytes, from the linker's memory table. The deployment does not
 build for Nucleo-H753ZI: ST's HAL and F Prime both define a macro named
 `HASH_DIGEST_LENGTH`.
 
-`essiun run` prints UART output as text, which damages the binary frames, so
-the tests read the bytes from the emulator directly.
 [The workflow](.github/workflows/fprime.yml) runs nightly and on demand.
+
+### Ground system (GDS)
+
+F Prime's own ground system runs unmodified against the emulated board. After
+the setup above, add it to the virtual environment and start both:
+
+```sh
+/tmp/fp/bin/pip install -r scripts/fprime-gds-requirements.txt
+ESSIUN_ZEPHYR_PYTHON=/tmp/fp/bin/python scripts/fprime-gds.sh pico2
+```
+
+The GDS opens its page, http://127.0.0.1:5000/, in the browser: send commands
+under Commanding and watch Events and Channels. Ctrl-C stops both and prints
+where the GDS logs and the recorded input are. Options after the board go to
+`fprime-gds`, for example `--gui-port 5077 --skip-browser-open`.
+
+- The version events of the first second do not show up. The GDS drops what
+  arrives before all its processes are connected to each other. Send
+  `CdhCore.version.VERSION` with `ALL` to get them.
+- The deployment has no file buffers, so it cannot transfer files (Uplink and
+  Downlink).
+- For another F Prime deployment, use the two commands in the script: `essiun
+  run --uart 0=pty:LINK` and `fprime-gds -n --communication-selection uart
+  --uart-device LINK --uart-skip-port-check`. `--framing-selection` has to match
+  the deployment.
+
+The `gds` case of the test runs the GDS without its page, sends commands through
+its test API and replays the recorded input. It is ignored if the GDS is not
+installed.
 
 ## Tock and Hubris
 

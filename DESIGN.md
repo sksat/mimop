@@ -2034,6 +2034,17 @@ VCD stimulus は board の `pin_by_name` で信号名を自動対応する。ess
 
 `--input` の `ethernet = "plug"` / `"unplug"` / `"frame"` でも操作でき、`--record-input` は適用した tick でこれらを書くので、同じ記録を再現できる。
 
+#### UART と外部プログラムの接続
+
+`essiun run --uart PORT=pty[:LINK]|tcp:PORT|file:PATH` は、基板の UART を外部のシリアル通信プログラムにつなぐ。最初の利用者は F Prime の地上系 GDS である (§13.2 の F Prime test layer)。byte 列は加工せず両方向に渡す。CLI の `uart_link.rs` が接続先を、`pace.rs` が実時間との同期を、`live.rs` がその順序を扱う。`Session` より下の層は外部プログラムも実時間も知らない。
+
+- **入力の時刻と再現**: 実行を仮想時間 1 ms 以下の区間に切り、区間の境界でだけ外部と読み書きする。読んだ byte は `Session::push_host_input` が境界の tick で適用し、`AppliedLog` に残す。`--record-input` の記録を `--input` で与えれば、同じ境界の tick に同じ byte が届くので、相手がいなくても UART の出力と最後の状態が一致する。実時間が影響するのは「どの境界で届いたか」だけで、それは記録に含まれる。9 種類の基板で、実際の接続と再生を比べて確かめている。
+- **受信の速さ**: 届いた byte は、`--input` の UART 入力と同じく、firmware が設定した baud rate で RX に入る。前に渡した byte が残っている間は次を読まないので、相手が速く送っても OS の buffer で待つ。
+- **実時間との同期**: pty か TCP をつなぐと、既定で仮想時間を実時間に合わせる (`--speed 1`)。合わせないと emulator が先に進み、GDS の 1 秒の操作の間に Pico 2 の F Prime は約 35 秒進む。区間を走らせた後、余った時間だけ眠る。emulator が実時間に追いつかないときは、遅れを取り戻そうとせずに基準の時刻をずらし、警告を出す。仮想時間への換算は `Timeline` を使うので、クロックが変わってもずれない。
+- **相手を待つ**: 既定では、全部の相手がつながるまで最初の命令を実行しない。pyserial は device を開くときに受信済みの byte を捨てるので、先に走らせると起動時の出力が失われるためである。`,nowait` を付けると待たない。途中で相手が抜けた間の出力は捨てる。相手がつながったまま読まないときは一定量まで溜め、溢れた分は捨てて byte 数を報告する。firmware は送信側で待たされない。UART に flow control の線が無いときの実機と同じである。
+- **接続先**: 既定は pty とした。GDS も含めて、serial device を開くプログラムが変更なしで使えるためである。TCP は 127.0.0.1 だけで listen し、同時に 1 接続だけを受ける。pty は `rustix` の安全な API で作る。
+- **制限**: `check` は実時間の入力を持てないので、`file:` だけを受け付ける。debugger、scenario、保存状態、semihosting とは併用できない。`--trace` や `--vcd` は step ごとに進むため、長い sleep を 1 step で飛び越えると、その間の入力は sleep の後に届く。適用した入力の記録は memory に溜まるので、長時間の実行では送った量に比例して増える。
+
 ### 11.7 シナリオ (TypeScript)
 
 TypeScript シナリオは、UART の準備通知を待って GPIO を駆動する S1、接点のバウンスとデバウンスを確かめる S2、ADC 入力と UART コマンドを並行させる S3、入力 edge に対する出力 edge の時間制約を監視する S6 のような firmware 結合テストに使う。`essiun-scenario` は非公開 crate で、`engine` が board と IO に依存しない waiter・counter・monitor・RNG・入力要求・結果を管理し、`runner` が `essiun-wave::Session` と board を使って境界順序を管理する。Rust async API は境界駆動の小さな executor を使う。`ts` feature の前面では oxc 0.110 が TypeScript の型を除去して source map を作り、rquickjs 0.15 が JavaScript を実行する。oxc 0.110 は固定した Rust 1.90 でビルドできる最新版として選んだ。`dts` は board の pin 名、ADC channel、UART port、button capability から型宣言を生成し、`essiun scenario-types` が出力する。BOOTSEL は board が入力を受け付けても現時点で SoC から見える効果がなく、使用時に警告する。生成する button 型には BOOTSEL を含めない。
@@ -2976,7 +2987,7 @@ stack の 8 KB、priority、`FW_TASK_HANDLE_MAX_SIZE` の 224 は reference と�
 
 UART 0 には F Prime の frame だけを流し、Zephyr の console は RAM に置く。同じ UART に出すと、割り込みで送信中の frame に printk の文字が混ざるためである。telemetry の表は、既定の 500 channel では約 600 KB になるので 40 channel に減らす。dictionary には 70 channel あるが、表を使うのは値を書いた channel だけで、起動時に書くのは 26 channel である。残りの多くは使わない version の枠で、溢れれば `TlmChanBucketPoolExhausted` の event が出て試験が失敗する。F Prime は project の `git describe` を firmware に埋め込むので、`GIT_CEILING_DIRECTORIES` で essiun の repository を見せず、essiun の commit が変わっても ELF が変わらないようにする。このとき firmware が報告する project version の `v4.3.0` は、git が使えないときに F Prime が使う固定値で、release の番号ではない。F Prime の assert は生成されたソースの絶対 path を firmware に埋め込むので、`-fmacro-prefix-map` で固定の名前に置き換え、どの directory で build しても同じ image になるようにする。path が残っていないことは image の trial で確かめる。
 
-`essiun_testkit::fprime` は Zephyr test layer の builder で build し、生成された dictionary (JSON) を ELF と一緒に cache する。key には上流 2 つの commit、Python package の版、deployment の全ファイルを加える。command の符号化と event / telemetry の復号はこの dictionary に従う。frame の外の byte、CRC の不一致、知らない ID、余った byte はすべて失敗にする。`essiun run` は UART を文字列として表示して binary を壊すので、試験は `--input` と同じ形式の入力を in-process の `Session` に渡し、UART の byte を直接受け取る。
+`essiun_testkit::fprime` は Zephyr test layer の builder で build し、生成された dictionary (JSON) を ELF と一緒に cache する。key には上流 2 つの commit、Python package の版、deployment の全ファイルを加える。command の符号化と event / telemetry の復号はこの dictionary に従う。frame の外の byte、CRC の不一致、知らない ID、余った byte はすべて失敗にする。gds 以外の case は、`--input` と同じ形式の入力を in-process の `Session` に渡し、UART の byte を直接受け取る。
 
 `cases.toml` の case は次のとおり。
 
@@ -2992,6 +3003,7 @@ UART 0 には F Prime の frame だけを流し、Zephyr の console は RAM に
 | determinism | commands を区切り方を変えて 3 回走らせ、UART の byte 列と入力の適用 tick が一致する |
 | health | 6 秒走らせ、ping の警告が出ない |
 | health_mute | ping に答えない firmware で、5 つの component の警告が出る |
+| gds | 本物の GDS を `essiun run --uart` につないで command を送り、記録した入力の再生で UART の byte 列が一致する |
 
 event は引数も含めた列全体を期待値と比べるので、応答の欠落も重複も失敗になる。telemetry は command の計数、queue と UART の drop の数、周期を見る。周期は firmware の時刻 tag と、frame の最後の byte が UART に出た仮想時刻の両方で調べ、どちらも最初の周期からのずれを 20 ms まで許す。tag だけを見ると、firmware の時計が 10% 速くても tag と周期が一緒にずれるので気づけない。起動直後の周期は version の event と UART を分け合うので、仮想時刻の検査から除く。health_mute も警告が telemetry の前に並ぶので、仮想時刻は見ない。
 
@@ -2999,7 +3011,16 @@ event は引数も含めた列全体を期待値と比べるので、応答の�
 
 F Prime の Health は 1 Hz で各 component に ping を送り、答えが無いまま 3 回数えると警告し、5 回で FATAL にする。health の case だけでは、Health が動いていなくても合格してしまう。health_mute は ELF を読み込む前に ping の handler を `bx lr` に書き換え、5 つの component すべての警告を期待する。この 2 つで、すべての component に ping が届き、普段は答えが返っていることが分かる。FATAL は board を再起動するので、その手前で止める。
 
-3 board の 30 trial は、build 込みで約 90 秒 (Ryzen 7 7840U の 6 thread)、1 trial の実行は 0.2〜0.8 秒である。`.github/workflows/fprime.yml` が夜間と手動で走らせ、push・PR の CI には入れない。
+**GDS との接続**: `scripts/fprime-gds.sh` は、この deployment と F Prime の地上系 GDS を `--uart` の pty でつないで起動する。GDS は `fprime-gds` 4.4.0 で、nasa/fprime の `requirements.txt` にある版を `scripts/fprime-gds-requirements.txt` に pin する。GDS も deployment も変更していない。既定と違うのは GDS の option だけである。
+
+- `--framing-selection fprime`: GDS の既定は CCSDS だが、この deployment は F Prime 独自の frame を使う。
+- `-n`: GDS は既定で deployment の実行ファイルを host で起動しようとする。
+- `--uart-skip-port-check`: pyserial の device の一覧に pty は出ない。
+- `--communication-selection uart`: 既定の `ip` は 0.0.0.0 で listen し、独自の keepalive を送る。TCP でつなぐときは `tcp-fast-client` が使える。
+
+起動直後の約 1 秒の event は GDS の画面に出ない。GDS の UART の process が ZeroMQ で配り始めてから、画面の process が購読するまでに約 1 秒かかり、その間の packet は捨てられる。essiun は全 byte を渡しており、実機でも同じになる。version は `CdhCore.version.VERSION` でもう一度得られる。gds の case は画面を出さずに GDS を起動し、GDS の pytest 用 API で command の応答、version の event、telemetry を確かめてから、記録した入力を GDS 無しで再生して byte 列を比べる。
+
+gds を除く 3 board の 30 trial は、build 込みで約 90 秒 (Ryzen 7 7840U の 6 thread)、1 trial の実行は 0.2〜0.8 秒である。`.github/workflows/fprime.yml` が夜間と手動で走らせ、push・PR の CI には入れない。
 
 **Tock / Hubris test layer (2026-12)**: `third_party/{tock,libtock-rs,hubris}` をそれぞれ release-2.3.0 (`0fcb31d7`)、`b7f17591`、`cf1c0502` に pin する。各 tree の `rust-toolchain.toml` から channel を読み、親の Cargo が設定した toolchain、wrapper、flags、target directory、jobserver などを子 process に引き継がせない。Tock kernel、libtock-rs、Hubris は staging 内に `git clone --shared` し、submodule の HEAD を detach して build する。Pico は USB CDC を使えないので board のコメントに従い UART0 に切り替える patch を当てる。Hubris の xtask は git の履歴を参照し、tree 内の target に書き込むので、`cargo xtask dist --dangerously-skip-path-check app/demo-stm32h7-nucleo/app-h743.toml` で得た dist/default の final.elf とシンボル付きの kernel、idle をそれぞれ final.elf、kernel.elf、idle.elf として取り出して作業用 tree を消す。home directory が埋め込まれるため path の検査を外す。
 
