@@ -26,16 +26,17 @@ pub const RP2040_MEMORY_MAP: MemoryMap = MemoryMap {
 
 /// Range loads compare written bytes; unrestricted mutation invalidates decoded code.
 pub struct FlashMut<'a> {
-    memory: &'a mut FlatMemory,
-    attention: &'a mut u8,
+    bus: &'a mut ArbitratedBus,
 }
 
 impl FlashMut<'_> {
     pub fn load(&mut self, address: u32, data: &[u8]) {
-        let offset = (address - self.memory.base()) as usize;
-        let existing = &self.memory.as_slice()[offset..offset + data.len()];
-        *self.attention |= u8::from(existing != data);
-        self.memory.load(address, data);
+        let offset = (address - self.bus.flash().base()) as usize;
+        let existing = &self.bus.flash().as_slice()[offset..offset + data.len()];
+        if existing != data {
+            self.bus.mark_all_stale();
+        }
+        self.bus.flash_storage_mut().load(address, data);
     }
 }
 
@@ -43,15 +44,26 @@ impl std::ops::Deref for FlashMut<'_> {
     type Target = FlatMemory;
 
     fn deref(&self) -> &Self::Target {
-        self.memory
+        self.bus.flash()
     }
 }
 
 impl std::ops::DerefMut for FlashMut<'_> {
     fn deref_mut(&mut self) -> &mut Self::Target {
-        *self.attention |= 1;
-        self.memory
+        self.bus.mark_all_stale();
+        self.bus.flash_storage_mut()
     }
+}
+
+/// Pending invalidation in bus addresses, with an exclusive end.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum StaleCode {
+    #[default]
+    All,
+    Range {
+        start: u32,
+        end: u32,
+    },
 }
 
 const CODE_LINE_BYTES: u32 = 32;
@@ -117,6 +129,13 @@ impl CodeLineMap {
         }
         let last = Self::line(address.saturating_add(len - 1)).unwrap_or(CODE_LINE_COUNT - 1);
         (first + 1..=last).any(|line| self.bits[line / 64] & (1u64 << (line % 64)) != 0)
+    }
+
+    fn unmark(&mut self, start: u32, end: u32) {
+        let line = |addr| ((addr - RP2040_MEMORY_MAP.sram_base) / CODE_LINE_BYTES) as usize;
+        for i in line(start)..line(end) {
+            self.bits[i / 64] &= !(1u64 << (i % 64));
+        }
     }
 
     fn clear(&mut self) {
@@ -295,6 +314,9 @@ pub struct ArbitratedBus {
     // (bits 1–2), and core 1 MPU enable and nPRIV (bits 3–4).
     #[serde(with = "dirty_bit", rename = "code_dirty")]
     attention: u8,
+    // A saved dirty bit has no bounds, so restoration must assume All.
+    #[serde(skip)]
+    stale: StaleCode,
     /// When false, SRAM write suppression is bypassed (all writes proceed).
     /// Reserved for tooling that needs to force writes through (e.g. firmware
     /// loaders that share the bus accessor). Phase F-3 stopped using this for
@@ -344,13 +366,40 @@ impl ArbitratedBus {
         self.code_lines.clear();
     }
 
+    pub(crate) fn unmark_code_lines(&mut self, start: u32, end: u32) {
+        self.code_lines.unmark(start, end);
+    }
+
+    fn mark_all_stale(&mut self) {
+        self.stale = StaleCode::All;
+        self.attention |= 1;
+    }
+
+    #[cold]
+    fn mark_stale_range(&mut self, address: u32, width: u32) {
+        let base = RP2040_MEMORY_MAP.sram_base;
+        let offset = address - base;
+        let start = base + (offset & !(CODE_LINE_BYTES - 1));
+        let limit = offset
+            .saturating_add(width)
+            .min(RP2040_MEMORY_MAP.sram_size as u32);
+        let end = base + limit.next_multiple_of(CODE_LINE_BYTES);
+        if !self.is_code_dirty() {
+            self.stale = StaleCode::Range { start, end };
+            self.attention |= 1;
+        } else if let StaleCode::Range { start: lo, end: hi } = &mut self.stale {
+            *lo = start.min(*lo);
+            *hi = end.max(*hi);
+        }
+    }
+
     #[inline]
-    pub fn take_code_dirty(&mut self) -> bool {
+    pub fn take_code_dirty(&mut self) -> Option<StaleCode> {
         if self.is_code_dirty() {
             self.attention &= !1;
-            true
+            Some(self.stale)
         } else {
-            false
+            None
         }
     }
 
@@ -373,6 +422,7 @@ impl ArbitratedBus {
             tracker: BankTracker::default(),
             code_lines: CodeLineMap::default(),
             attention: 0,
+            stale: StaleCode::All,
             contention_enabled: true,
         }
     }
@@ -475,7 +525,7 @@ impl ArbitratedBus {
             self.parked_flash.is_none(),
             "memory_mut cannot load parked flash"
         );
-        self.attention |= 1;
+        self.mark_all_stale();
         &mut self.inner
     }
 
@@ -484,7 +534,7 @@ impl ArbitratedBus {
     }
 
     pub fn rom_mut(&mut self) -> &mut FlatMemory {
-        self.attention |= 1;
+        self.mark_all_stale();
         self.inner.rom_mut()
     }
 
@@ -497,7 +547,7 @@ impl ArbitratedBus {
             self.parked_flash.is_none(),
             "xip_mut cannot load parked flash"
         );
-        self.attention |= 1;
+        self.mark_all_stale();
         self.inner.xip_mut()
     }
 
@@ -510,14 +560,7 @@ impl ArbitratedBus {
 
     /// Mutable flash array access for loaders.
     pub fn flash_mut(&mut self) -> FlashMut<'_> {
-        let memory = self
-            .parked_flash
-            .as_mut()
-            .unwrap_or_else(|| self.inner.xip_mut());
-        FlashMut {
-            memory,
-            attention: &mut self.attention,
-        }
+        FlashMut { bus: self }
     }
 
     /// SSI access to flash storage does not itself modify array bytes.
@@ -529,7 +572,7 @@ impl ArbitratedBus {
 
     /// Mark decoded XIP instructions stale after an SSI array modification.
     pub(crate) fn mark_flash_modified(&mut self) {
-        self.attention |= 1;
+        self.mark_all_stale();
     }
 
     /// Emptying the mapped slot makes every XIP alias miss the existing bus
@@ -546,7 +589,7 @@ impl ArbitratedBus {
                 FlatMemory::new(0x1000_0000, 0, true),
             ));
         }
-        self.attention |= 1;
+        self.mark_all_stale();
     }
 
     /// A closed gate parks the only flash array and leaves an empty XIP slot.
@@ -574,7 +617,7 @@ impl ArbitratedBus {
     }
 
     pub fn sram_mut(&mut self) -> &mut FlatMemory {
-        self.attention |= 1;
+        self.mark_all_stale();
         self.inner.sram_mut()
     }
 
@@ -626,7 +669,9 @@ impl BusAccessor<MasterId> for ArbitratedBus {
             return Ok(()); // Contention — write suppressed
         }
         self.inner.write8(ctx, address, value)?;
-        self.attention |= self.code_lines.hits(address, 1) as u8;
+        if self.code_lines.hits(address, 1) {
+            self.mark_stale_range(address, 1);
+        }
         Ok(())
     }
 
@@ -635,7 +680,9 @@ impl BusAccessor<MasterId> for ArbitratedBus {
             return Ok(()); // Contention — write suppressed
         }
         self.inner.write16(ctx, address, value)?;
-        self.attention |= self.code_lines.hits(address, 2) as u8;
+        if self.code_lines.hits(address, 2) {
+            self.mark_stale_range(address, 2);
+        }
         Ok(())
     }
 
@@ -644,7 +691,9 @@ impl BusAccessor<MasterId> for ArbitratedBus {
             return Ok(()); // Contention — write suppressed
         }
         self.inner.write32(ctx, address, value)?;
-        self.attention |= self.code_lines.hits(address, 4) as u8;
+        if self.code_lines.hits(address, 4) {
+            self.mark_stale_range(address, 4);
+        }
         Ok(())
     }
 }
@@ -654,6 +703,89 @@ mod tests {
     use super::*;
 
     #[test]
+    fn store_ranges_cover_written_lines() {
+        let mut bus = ArbitratedBus::new();
+        let base = RP2040_MEMORY_MAP.sram_base;
+        let end = base + RP2040_MEMORY_MAP.sram_size as u32;
+        bus.mark_code(base, 96);
+        bus.mark_code(end - 2, 2);
+        let first = Some(StaleCode::Range {
+            start: base,
+            end: base + 32,
+        });
+        bus.write8(&MasterId::Cpu0, base + 31, 0).unwrap();
+        assert_eq!(bus.take_code_dirty(), first);
+        bus.write16(&MasterId::Cpu0, base + 30, 0).unwrap();
+        assert_eq!(bus.take_code_dirty(), first);
+        bus.write32(&MasterId::Cpu0, base + 28, 0).unwrap();
+        assert_eq!(bus.take_code_dirty(), first);
+        bus.write32(&MasterId::Cpu0, end - 4, 0).unwrap();
+        assert_eq!(
+            bus.take_code_dirty(),
+            Some(StaleCode::Range {
+                start: end - 32,
+                end
+            })
+        );
+        for offsets in [[0, 64], [64, 0]] {
+            for offset in offsets {
+                bus.write8(&MasterId::Cpu0, base + offset, 0).unwrap();
+            }
+            assert_eq!(
+                bus.take_code_dirty(),
+                Some(StaleCode::Range {
+                    start: base,
+                    end: base + 96
+                })
+            );
+        }
+        bus.mark_stale_range(end - 1, u32::MAX);
+        assert_eq!(
+            bus.take_code_dirty(),
+            Some(StaleCode::Range {
+                start: end - 32,
+                end
+            })
+        );
+        bus.mark_stale_range(base + 30, 4);
+        assert_eq!(
+            bus.take_code_dirty(),
+            Some(StaleCode::Range {
+                start: base,
+                end: base + 64
+            })
+        );
+    }
+
+    #[test]
+    fn full_invalidation_dominates_and_survives_restore() {
+        let mut bus = ArbitratedBus::new();
+        let pc = RP2040_MEMORY_MAP.sram_base;
+        bus.mark_code(pc, 2);
+        bus.write8(&MasterId::Cpu0, pc, 1).unwrap();
+        let bytes = postcard::to_allocvec(&bus).unwrap();
+        let mut restored: ArbitratedBus = postcard::from_bytes(&bytes).unwrap();
+        assert_eq!(restored.take_code_dirty(), Some(StaleCode::All));
+        bus.flash_mut().load(0x1000_0000, &[1]);
+        assert_eq!(bus.take_code_dirty(), Some(StaleCode::All));
+        bus.sram_mut();
+        bus.write8(&MasterId::Cpu0, pc, 2).unwrap();
+        assert_eq!(bus.take_code_dirty(), Some(StaleCode::All));
+    }
+
+    #[test]
+    fn unmark_preserves_neighbors_at_word_edges() {
+        let mut map = CodeLineMap::default();
+        let base = RP2040_MEMORY_MAP.sram_base;
+        map.mark_code(base, 128 * 32);
+        map.unmark(base + 63 * 32, base + 65 * 32);
+        assert_eq!(map.bits[0], u64::MAX >> 1);
+        assert_eq!(map.bits[1], u64::MAX - 1);
+        map.unmark(base, base + 128 * 32);
+        assert_eq!(&map.bits[..2], &[0, 0]);
+    }
+
+    #[test]
     fn flash_mut_marks_only_changed_bytes() {
         let mut bus = ArbitratedBus::new();
         let _ = bus.flash_mut();
@@ -661,7 +793,7 @@ mod tests {
         bus.flash_mut().load(0x1000_0000, &[0]);
         assert!(!bus.is_code_dirty());
         bus.flash_mut().load(0x1000_0000, &[1]);
-        assert!(bus.take_code_dirty());
+        assert!(bus.take_code_dirty().is_some());
     }
 
     #[test]
@@ -672,7 +804,7 @@ mod tests {
         }
         assert!(!bus.is_code_dirty());
         bus.flash_mut().load(0x1000_0ffc, &[0, 0, 1, 0]);
-        assert!(bus.take_code_dirty());
+        assert!(bus.take_code_dirty().is_some());
         bus.flash_mut().load(0x1000_0ffc, &[0, 0, 1, 0]);
         assert!(!bus.is_code_dirty());
     }
@@ -697,14 +829,14 @@ mod tests {
         bus.write32(&MasterId::Cpu0, 0x2000_0020, 1).unwrap();
         assert!(!bus.is_code_dirty());
         bus.write16(&MasterId::Cpu0, 0x2000_0002, 1).unwrap();
-        assert!(bus.take_code_dirty());
-        assert!(!bus.take_code_dirty());
+        assert!(bus.take_code_dirty().is_some());
+        assert!(bus.take_code_dirty().is_none());
         bus.reset_banks();
         bus.write8(&MasterId::Cpu0, 0x2000_0000, 1).unwrap();
-        assert!(bus.take_code_dirty());
+        assert!(bus.take_code_dirty().is_some());
         bus.reset_banks();
         bus.write32(&MasterId::Cpu0, 0x2000_0000, 1).unwrap();
-        assert!(bus.take_code_dirty());
+        assert!(bus.take_code_dirty().is_some());
         bus.reset_banks();
         bus.write32(&MasterId::Cpu0, 0x2000_0020, 1).unwrap(); // same bank, unmarked line
         bus.write32(&MasterId::Cpu1, 0x2000_0000, 1).unwrap(); // suppressed
@@ -715,13 +847,13 @@ mod tests {
     fn raw_mutable_accessors_dirty_code() {
         let mut bus = ArbitratedBus::new();
         let _ = bus.sram_mut();
-        assert!(bus.take_code_dirty());
+        assert!(bus.take_code_dirty().is_some());
         let _ = bus.xip_mut();
-        assert!(bus.take_code_dirty());
+        assert!(bus.take_code_dirty().is_some());
         let _ = bus.rom_mut();
-        assert!(bus.take_code_dirty());
+        assert!(bus.take_code_dirty().is_some());
         let _ = bus.memory_mut();
-        assert!(bus.take_code_dirty());
+        assert!(bus.take_code_dirty().is_some());
     }
 
     // === BankTracker tests ===

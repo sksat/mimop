@@ -14,10 +14,25 @@ impl Rp2040System {
         self.bus.set_protection(self.protection_bits());
     }
 
+    /// A successful write to cached SRAM code, or a raw memory mutation,
+    /// invalidates both cores before their next fetch. This also catches
+    /// exception stacking over cached SRAM code.
     #[cold]
     pub(super) fn flush_dirty(&mut self) {
-        if self.bus.take_code_dirty() {
-            self.flush_code_caches();
+        use crate::bus::StaleCode;
+        match self.bus.take_code_dirty() {
+            None => {}
+            Some(StaleCode::All) => self.flush_code_caches(),
+            Some(StaleCode::Range { start, end }) => {
+                for core in [&mut self.core0, &mut self.core1] {
+                    core.as_parts_mut().2.invalidate_range(start, end);
+                }
+                // Every SRAM byte of a valid entry in either cache must stay in a
+                // marked line. Instructions that straddle an end of the range are
+                // gone too, so only the marks of their other lines are left over.
+                self.bus.unmark_code_lines(start, end);
+                self.finish_code_flush();
+            }
         }
     }
 

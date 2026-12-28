@@ -5250,15 +5250,16 @@ impl Rp2040System {
         }
     }
 
-    /// A successful write to cached SRAM code, or a raw memory mutation,
-    /// invalidates both cores before their next fetch. This also catches
-    /// exception stacking over cached SRAM code.
     #[cold]
     #[inline(never)]
     fn flush_code_caches(&mut self) {
         self.core0.invalidate_decode_cache();
         self.core1.invalidate_decode_cache();
         self.bus.clear_code_lines();
+        self.finish_code_flush();
+    }
+
+    fn finish_code_flush(&mut self) {
         self.poll_ff_backoff = PollFfBackoff {
             pc: u32::MAX,
             skip: 0,
@@ -7822,6 +7823,71 @@ fn pio_decode_alias(address: u32, base: u32) -> (u32, WriteKind) {
 
 #[cfg(test)]
 mod tests {
+    use super::{BusAccessor, DecodedInsn, MasterId, Rp2040System};
+
+    const SRAM: u32 = 0x2000_0000;
+    const FLASH: u32 = 0x1100_0000;
+
+    #[test]
+    fn adjacent_store_preserves_flash_and_other_sram_lines() {
+        let mut sys = Rp2040System::new();
+        sys.flush_dirty();
+        for pc in [SRAM, SRAM + 32, FLASH + 64] {
+            sys.bus.mark_code(pc, 2);
+            sys.core0.as_parts_mut().2.insert(pc, DecodedInsn::Nop, 2);
+        }
+        sys.bus.write8(&MasterId::Cpu0, SRAM + 31, 1).unwrap();
+        sys.flush_dirty();
+        let cache = sys.core0.as_parts_mut().2;
+        assert!(cache.lookup(SRAM).is_none());
+        assert!(cache.lookup(FLASH + 64).is_some());
+        assert!(cache.lookup(SRAM + 32).is_some());
+    }
+
+    proptest::proptest! {
+        #[test]
+        fn cached_bytes_remain_marked(
+            ops in proptest::collection::vec(
+                (0..5u32, 0..128u32, proptest::bool::ANY, proptest::bool::ANY),
+                1..100,
+            )
+        ) {
+            let mut sys = Rp2040System::new();
+            sys.flush_dirty();
+            for (op, offset, wide, flash) in ops {
+                let written = if op < 2 {
+                    let pc = (if flash { FLASH } else { SRAM }) + (offset & !1);
+                    let width = if wide { 4 } else { 2 };
+                    sys.bus.mark_code(pc, width);
+                    let core = if op == 0 { &mut sys.core0 } else { &mut sys.core1 };
+                    core.as_parts_mut().2.insert(pc, DecodedInsn::Nop, width);
+                    0..0
+                } else {
+                    let width = 1 << (op - 2);
+                    let addr = SRAM + (offset & !(width - 1));
+                    match width {
+                        1 => sys.bus.write8(&MasterId::Cpu0, addr, 1),
+                        2 => sys.bus.write16(&MasterId::Cpu0, addr, 1),
+                        _ => sys.bus.write32(&MasterId::Cpu0, addr, 1),
+                    }.unwrap();
+                    sys.flush_dirty();
+                    addr..addr + width
+                };
+                for core in [&mut sys.core0, &mut sys.core1] {
+                    let cache = core.as_parts_mut().2;
+                    for pc in (SRAM..SRAM + 128).step_by(2) {
+                        if let Some((_, width)) = cache.lookup(pc) {
+                            for byte in pc..pc + width {
+                                proptest::prop_assert!(sys.bus.dma_write_hits_code(byte, 1));
+                                proptest::prop_assert!(!written.contains(&byte));
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
     #[test]
     fn dma_bus_fault_visible_through_mmio_and_saved_state() {
         use essiun_core::fault::DmaBusErrorKind;

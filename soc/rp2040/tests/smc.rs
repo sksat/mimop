@@ -1,4 +1,5 @@
 use essiun_core::debug::DebugTarget;
+use essiun_core::state::SaveState;
 use essiun_core::time::Tick;
 use essiun_rp2040::bus::WriteKind;
 use essiun_rp2040::system::Rp2040System;
@@ -103,16 +104,26 @@ fn load(sys: &mut Rp2040System, address: u32, code: &[u16]) {
 }
 
 fn both_paths(make: impl Fn() -> Rp2040System, ticks: u64, check: impl Fn(&Rp2040System)) {
+    let mut reference = None;
     for batched in [false, true] {
         let mut sys = make();
         if batched {
             sys.run_until(Tick(ticks));
         } else {
-            for _ in 0..ticks {
+            for _ in sys.current_tick.0..ticks {
                 sys.step_one();
             }
         }
         check(&sys);
+        let state = (sys.save_state().unwrap(), sys.core0.cpu.r, sys.core1.cpu.r);
+        if let Some(expected) = &reference {
+            assert!(
+                expected == &state,
+                "batched state differs from single stepping"
+            );
+        } else {
+            reference = Some(state);
+        }
     }
 }
 
@@ -192,19 +203,61 @@ fn cross_core_rewrites_cached_code_both_directions() {
 }
 
 #[test]
-fn bl_second_halfword_on_next_code_line_is_tracked() {
+fn bl_second_halfword_in_same_or_next_line() {
+    for offset in [0x1c, 0x1e] {
+        both_paths(
+            || {
+                let mut sys = system(&[]);
+                let pc = CODE + offset;
+                sys.core0.cpu.pc = pc;
+                load(&mut sys, pc, &[0xf000, 0xf80f]);
+                load(&mut sys, pc + 0x22, &[0x8011, 0xe7ec]);
+                load(&mut sys, pc + 0x32, &[0x2401, 0xe7fe]);
+                sys.core0.cpu.r[1] = 0xf817;
+                sys.core0.cpu.r[2] = pc + 2;
+                sys
+            },
+            30,
+            |sys| assert_eq!(sys.core0.cpu.r[4], 1),
+        );
+    }
+}
+
+#[test]
+fn repeated_patch_requires_remarking() {
     both_paths(
         || {
-            let mut sys = system(&[0xe00d]); // B 0x2000_001e
-            load(&mut sys, CODE + 0x1e, &[0xf000, 0xf80f]); // BL 0x2000_0040
-            load(&mut sys, CODE + 0x40, &[0x8011, 0xe7ec]); // STRH r1,[r2]; B 0x1e
-            load(&mut sys, CODE + 0x50, &[0x2401, 0xe7fe]);
-            sys.core0.cpu.r[1] = 0xf817;
-            sys.core0.cpu.r[2] = CODE + 0x20;
+            let mut sys = system(&[0x2001, 0x8011, 0x3101, 0xe7fb]);
+            sys.core0.cpu.r[1] = 0x2002;
+            sys.core0.cpu.r[2] = CODE;
             sys
         },
-        30,
-        |sys| assert_eq!(sys.core0.cpu.r[4], 1),
+        9,
+        |sys| assert_eq!(sys.core0.cpu.r[0], 3),
+    );
+}
+
+#[test]
+fn dma_replaces_three_cached_lines() {
+    both_paths(
+        || {
+            let mut sys = system(&[0x3001; 48]);
+            load(&mut sys, CODE + 96, &[0xbf00; 48]);
+            load(&mut sys, CODE + 192, &[0xe79e]);
+            load(&mut sys, CODE + 256, &[0x3002; 48]);
+            for _ in 0..48 {
+                sys.step_one();
+            }
+            assert_eq!(sys.core0.cpu.r[0], 48);
+            sys.dma.write_reg(0, CODE + 256, WriteKind::Normal);
+            sys.dma.write_reg(4, CODE, WriteKind::Normal);
+            sys.dma.write_reg(8, 24, WriteKind::Normal);
+            sys.dma
+                .write_reg(12, 1 | (2 << 2) | (3 << 4) | (63 << 15), WriteKind::Normal);
+            sys
+        },
+        148,
+        |sys| assert_eq!(sys.core0.cpu.r[0], 144),
     );
 }
 
