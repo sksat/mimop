@@ -58,7 +58,7 @@ struct Failure {
 /// `essiun check`. Returns the process exit code: 0 when every check
 /// passes, 1 when a check fails, 2 for invalid input or a failed run.
 pub fn cmd_check(args: &CheckArgs) -> i32 {
-    if let Err(error) = run::validate_state_options(&args.run_args) {
+    if let Err(error) = run::validate_state_options(&args.run_args, true) {
         eprintln!("error: {error}");
         return 2;
     }

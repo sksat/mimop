@@ -1,6 +1,15 @@
 use essiun_testkit::scratch::ScratchDir;
-use std::process::Command;
-use std::time::{Duration, Instant};
+#[cfg(unix)]
+use essiun_wave::input::{Action, InputScript};
+use std::{
+    fs,
+    io::{BufRead, BufReader, Read, Write},
+    net::TcpStream,
+    process::{Child, Command, Stdio},
+    sync::mpsc,
+    thread,
+    time::{Duration, Instant},
+};
 
 #[path = "support/arm.rs"]
 mod arm;
@@ -116,4 +125,684 @@ fn rejects_other_run_loops() {
             );
         }
     }
+}
+
+#[test]
+fn uart_validation() {
+    for (cmd, spec, extra, message) in [
+        ("run", "0=tcp:0.0.0.0:5", "", "loopback only"),
+        ("check", "0=pty", "", "check runs without a peer"),
+        ("run", "0=pty", "--uart=uart0=tcp:0", "uart0"),
+        ("run", "7=file:x", "", "pico"),
+        ("run", "0=file:x", "--load-state=x", "--load-state"),
+        ("run", "0=file:x", "--save-state=x", "--save-state"),
+        ("run", "0=file:x", "--semihosting", "--semihosting"),
+        ("run", "0=file:x", "--bmp=1234", "--bmp"),
+        ("run", "0=file:x", "--gdb=1234", "--gdb"),
+        #[cfg(feature = "scenario")]
+        ("run", "0=file:x", "--scenario=x", "--scenario"),
+    ] {
+        let out = Command::new(env!("CARGO_BIN_EXE_essiun"))
+            .args([cmd, "idle.bin", "--uart", spec])
+            .args(extra.split_whitespace())
+            .output()
+            .unwrap();
+        let err = String::from_utf8_lossy(&out.stderr);
+        assert!(
+            !out.status.success() && err.contains("--uart") && err.contains(message),
+            "{err}"
+        );
+    }
+}
+
+const DEADLINE: Duration = Duration::from_secs(90);
+
+struct Run {
+    child: Child,
+    lines: mpsc::Receiver<String>,
+    log: String,
+}
+
+impl Drop for Run {
+    fn drop(&mut self) {
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+    }
+}
+
+impl Run {
+    fn start(dir: &ScratchDir, args: &[&str]) -> Self {
+        let mut child = Command::new(env!("CARGO_BIN_EXE_essiun"))
+            .current_dir(dir.path())
+            .args(["run", "echo.elf", "--verbose"])
+            .args(args)
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let stderr = child.stderr.take().unwrap();
+        let (send, lines) = mpsc::channel();
+        thread::spawn(move || {
+            for line in BufReader::new(stderr).lines() {
+                if send.send(line.unwrap()).is_err() {
+                    break;
+                }
+            }
+        });
+        Self {
+            child,
+            lines,
+            log: String::new(),
+        }
+    }
+
+    fn until(&mut self, prefix: &str) -> String {
+        let start = Instant::now();
+        while let Ok(line) = self
+            .lines
+            .recv_timeout(DEADLINE.saturating_sub(start.elapsed()))
+        {
+            self.log.push_str(&line);
+            self.log.push('\n');
+            if let Some(value) = line.strip_prefix(prefix) {
+                return value.to_owned();
+            }
+        }
+        panic!("expected {prefix} in {}", self.log)
+    }
+
+    fn finish(mut self, code: i32) -> String {
+        let start = Instant::now();
+        while self.child.try_wait().unwrap().is_none() {
+            assert!(start.elapsed() < DEADLINE, "{}", self.log);
+            thread::sleep(Duration::from_millis(5));
+        }
+        for line in self.lines.iter() {
+            self.log.push_str(&line);
+            self.log.push('\n');
+        }
+        assert_eq!(
+            self.child.wait().unwrap().code(),
+            Some(code),
+            "{}",
+            self.log
+        );
+        let mut out = vec![];
+        self.child
+            .stdout
+            .take()
+            .unwrap()
+            .read_to_end(&mut out)
+            .unwrap();
+        assert!(out.is_empty());
+        std::mem::take(&mut self.log)
+    }
+
+    #[cfg(unix)]
+    fn interrupt(&mut self) {
+        assert!(
+            Command::new("kill")
+                .arg("-INT")
+                .arg(self.child.id().to_string())
+                .status()
+                .unwrap()
+                .success()
+        );
+    }
+}
+
+fn connect(addr: &str) -> TcpStream {
+    let s = TcpStream::connect(addr).unwrap();
+    s.set_read_timeout(Some(DEADLINE)).unwrap();
+    s
+}
+
+fn receive(reader: &mut impl Read, expected: &[u8]) {
+    let mut buf = vec![0; expected.len()];
+    reader.read_exact(&mut buf).unwrap();
+    assert_eq!(buf, expected);
+}
+
+// Thumb literal loads, then a polling loop for each UART.
+fn echo(board: &str) -> Vec<u8> {
+    let mut writes = vec![];
+    let mut ports = vec![];
+    let pico = board.starts_with("pico");
+    if pico {
+        let bases = if board == "pico" {
+            writes.push((0x4000c000, 0));
+            vec![0x40034000, 0x40038000]
+        } else {
+            vec![0x40070000]
+        };
+        for base in bases {
+            writes.extend([
+                (base + 0x24, 1),
+                (base + 0x2c, 0x70),
+                (base + 0x30, 0x301),
+                (base, 33),
+            ]);
+            ports.push((base + 0x18, base, base));
+        }
+    } else {
+        let (base, legacy) = match board {
+            "blue-pill" => {
+                writes.extend([(0x40021018, 0x4005), (0x40010804, 0x444444b4)]);
+                (0x40013800, true)
+            }
+            "nucleo-f411re" | "nucleo-f446re" => {
+                writes.extend([
+                    (0x40023830, 1),
+                    (0x40023840, 1 << 17),
+                    (0x40020000, 0xa0),
+                    (0x40020020, 0x7700),
+                ]);
+                (0x40004400, true)
+            }
+            "nucleo-g071rb" => {
+                writes.extend([
+                    (0x40021034, 1),
+                    (0x4002103c, 1 << 17),
+                    (0x50000000, 0xa0),
+                    (0x50000020, 0x1100),
+                ]);
+                (0x40004400, false)
+            }
+            "nucleo-l476rg" => {
+                writes.extend([
+                    (0x4002104c, 1),
+                    (0x40021058, 1 << 17),
+                    (0x48000000, 0xa0),
+                    (0x48000020, 0x7700),
+                ]);
+                (0x40004400, false)
+            }
+            "nucleo-h743zi2" => {
+                writes.extend([
+                    (0x580244e0, 8),
+                    (0x580244e8, 1 << 18),
+                    (0x58020c00, 0xa0000),
+                    (0x58020c24, 0x77),
+                ]);
+                (0x40004800, false)
+            }
+            _ => unreachable!(),
+        };
+        if legacy {
+            writes.extend([(base + 8, 16), (base + 12, 0x200d), (base + 4, 33)]);
+            ports.push((base, base + 4, base + 4));
+        } else {
+            writes.extend([(base + 12, 16), (base, 13), (base + 0x28, 33)]);
+            ports.push((base + 0x1c, base + 0x24, base + 0x28));
+        }
+    }
+    let mut code = vec![];
+    let mut literals = vec![];
+    let load = |code: &mut Vec<u16>, literals: &mut Vec<u32>, reg: u16, value: u32| {
+        let offset = 32 + literals.len() - 1 - code.len() / 2;
+        code.push(0x4800 | (reg << 8) | offset as u16);
+        literals.push(value);
+    };
+    for (addr, value) in writes {
+        load(&mut code, &mut literals, 0, addr);
+        load(&mut code, &mut literals, 1, value);
+        code.push(0x6001); // str r1,[r0]
+    }
+    code.push(if pico { 0x2210 } else { 0x2220 }); // RXFE / RXNE
+    let start = code.len();
+    for (status, rx, tx) in ports {
+        load(&mut code, &mut literals, 0, status);
+        code.extend([0x6801, 0x4211, if pico { 0xd103 } else { 0xd003 }]); // tst r1,r2; skip if empty
+        load(&mut code, &mut literals, 0, rx);
+        code.push(0x6801);
+        load(&mut code, &mut literals, 0, tx);
+        code.push(0x6001);
+    }
+    code.push(0xe800 - (code.len() + 2 - start) as u16);
+    code.resize(64, 0);
+    arm::arm_elf_image(
+        if pico { 0x10000000 } else { 0x08000000 },
+        0x20004000,
+        &code,
+        &literals,
+    )
+}
+
+#[test]
+fn tcp_replay() {
+    replay("0=tcp:0", "0.02", |run, _| {
+        connect(&run.until("uart0: tcp "))
+    });
+}
+
+#[cfg(unix)]
+#[test]
+fn pty_replay() {
+    replay("0=pty:peer", "max", |run, dir| {
+        run.until("uart0: waiting");
+        slave(dir)
+    });
+}
+
+fn replay<W: Write>(endpoint: &str, speed: &str, open: impl Fn(&mut Run, &ScratchDir) -> W) {
+    for board in [
+        "arduino-uno",
+        "pico",
+        "pico2",
+        "blue-pill",
+        "nucleo-f411re",
+        "nucleo-f446re",
+        "nucleo-g071rb",
+        "nucleo-l476rg",
+        "nucleo-h743zi2",
+    ] {
+        let firmware = if board == "arduino-uno" {
+            // UBRR0L must be explicitly programmed even at the reset divisor.
+            [
+                0xe000u16, 0x9300, 0xc4, // UBRR0L = 0
+                0xe108, 0x9300, 0xc1, // RXEN | TXEN
+                0x9100, 0xc0, 0xff07, 0xcffc, // poll RXC
+                0x9110, 0xc6, 0x9310, 0xc6, 0xcff7, // UDR0 loopback
+            ]
+            .into_iter()
+            .flat_map(u16::to_le_bytes)
+            .collect()
+        } else {
+            echo(board)
+        };
+        for mode in [
+            &[][..],
+            &["--steps", "650000"],
+            &["--vcd", "wave.vcd", "--vcd-signals", "uart0.*"],
+        ] {
+            if board != "pico" && !mode.is_empty() {
+                continue;
+            }
+            eprintln!("{board} {mode:?}");
+            let dir = ScratchDir::new("replay");
+            fs::write(dir.join("echo.elf"), &firmware).unwrap();
+            let ticks = if board.starts_with("pico") {
+                "650000"
+            } else {
+                "250000"
+            };
+            let mut args = vec!["--board", board, "--timeout", ticks];
+            if board == "arduino-uno" {
+                args.extend(["--load-addr", "0"]);
+            }
+            args.extend_from_slice(mode);
+            let mut live = Run::start(
+                &dir,
+                &[
+                    &args[..],
+                    &[
+                        "--uart",
+                        endpoint,
+                        "--speed",
+                        speed,
+                        "--uart",
+                        "0=file:live.bin",
+                        "--record-input",
+                        "rec.toml",
+                    ],
+                ]
+                .concat(),
+            );
+            let mut peer = open(&mut live, &dir);
+            peer.write_all(b"ab").unwrap();
+            thread::sleep(Duration::from_millis(2));
+            peer.write_all(&[42; 530]).unwrap();
+            thread::sleep(Duration::from_millis(5));
+            peer.write_all(b"cd").unwrap();
+            let state = live.finish(0);
+            let data = fs::read(dir.join("live.bin")).unwrap();
+            assert!(
+                data.strip_prefix(b"!").unwrap_or(&data)
+                    == [b"ab".as_slice(), &[42; 530], b"cd"].concat(),
+                "{board} {} {:?}",
+                data.len(),
+                &data[..data.len().min(10)]
+            );
+            let replay = Run::start(
+                &dir,
+                &[
+                    &args[..],
+                    &["--input", "rec.toml", "--uart", "0=file:replay.bin"],
+                ]
+                .concat(),
+            )
+            .finish(0);
+            assert_eq!(fs::read(dir.join("replay.bin")).unwrap(), data);
+            assert_eq!(
+                state.split_once("--- Final State ---").unwrap().1,
+                replay.split_once("--- Final State ---").unwrap().1
+            );
+        }
+    }
+}
+
+fn pico() -> ScratchDir {
+    let dir = ScratchDir::new("uart");
+    fs::write(dir.join("echo.elf"), echo("pico")).unwrap();
+    dir
+}
+
+#[test]
+fn file_keeps_check_output() {
+    let dir = pico();
+    let out = Command::new(env!("CARGO_BIN_EXE_essiun"))
+        .current_dir(dir.path())
+        .args([
+            "check",
+            "echo.elf",
+            "--uart",
+            "0=file:out,nowait",
+            "--expect-uart",
+            "!",
+        ])
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert_eq!(fs::read(dir.join("out,nowait")).unwrap(), b"!");
+    #[cfg(target_os = "linux")]
+    assert!(
+        Run::start(&dir, &["--uart", "0=file:/dev/full"])
+            .finish(2)
+            .contains("/dev/full")
+    );
+}
+
+#[test]
+fn tcp_echo() {
+    let dir = pico();
+    let mut run = Run::start(
+        &dir,
+        &[
+            "--uart",
+            "0=tcp:0",
+            "--speed",
+            "max",
+            "--record-input",
+            "input.toml",
+        ],
+    );
+    let addr = run.until("uart0: tcp ");
+    assert!(addr.starts_with("127.0.0.1:"));
+    run.until("uart0: waiting for a peer");
+    let mut peer = connect(&addr);
+    receive(&mut peer, b"!");
+    let mut second = connect(&addr);
+    assert_eq!(second.read(&mut [0]).unwrap(), 0);
+    let all: Vec<_> = (0..=255).collect();
+    peer.write_all(&all).unwrap();
+    receive(&mut peer, &all);
+    drop(peer);
+    run.until("uart0: peer disconnected");
+    let mut peer = connect(&addr);
+    peer.write_all(b"again").unwrap();
+    receive(&mut peer, b"again");
+    #[cfg(unix)]
+    {
+        run.interrupt();
+        run.finish(130);
+        assert!(
+            fs::read_to_string(dir.join("input.toml"))
+                .unwrap()
+                .contains("uart")
+        );
+    }
+}
+
+#[cfg(unix)]
+fn slave(dir: &ScratchDir) -> fs::File {
+    use std::os::unix::fs::OpenOptionsExt;
+    fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .custom_flags(rustix::fs::OFlags::NONBLOCK.bits() as i32)
+        .open(dir.join("peer"))
+        .unwrap()
+}
+
+#[cfg(unix)]
+fn receive_slave(file: &mut fs::File, expected: &[u8]) {
+    assert_eq!(
+        read_slave(file, |bytes| bytes.len() >= expected.len()),
+        expected
+    );
+}
+
+#[cfg(unix)]
+fn read_slave(file: &mut fs::File, done: impl Fn(&[u8]) -> bool) -> Vec<u8> {
+    let start = Instant::now();
+    let mut bytes = vec![];
+    while !done(&bytes) {
+        assert!(start.elapsed() < DEADLINE);
+        let mut buf = [0; 512];
+        match file.read(&mut buf) {
+            Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {
+                thread::sleep(Duration::from_millis(5))
+            }
+            Ok(0) => panic!("unexpected EOF"),
+            n => bytes.extend_from_slice(&buf[..n.unwrap()]),
+        }
+    }
+    bytes
+}
+
+#[cfg(unix)]
+#[test]
+fn pty_echo() {
+    use rustix::termios::{LocalModes, tcgetattr};
+    let dir = pico();
+    let path = dir.join("peer");
+    fs::write(&path, b"keep").unwrap();
+    let args = [
+        "--uart",
+        "0=pty:peer",
+        "--speed",
+        "max",
+        "--record-input",
+        "input.toml",
+    ];
+    assert!(Run::start(&dir, &args).finish(2).contains("peer"));
+    assert_eq!(fs::read(&path).unwrap(), b"keep");
+    fs::remove_file(&path).unwrap();
+    std::os::unix::fs::symlink("missing", &path).unwrap();
+    let mut run = Run::start(&dir, &args);
+    assert!(run.until("uart0: pty ").ends_with(" (peer)"));
+    run.until("uart0: waiting");
+    let mut peer = slave(&dir);
+    let attrs = tcgetattr(&peer).unwrap();
+    assert!(
+        !attrs
+            .local_modes
+            .intersects(LocalModes::ICANON | LocalModes::ECHO | LocalModes::ISIG)
+    );
+    receive_slave(&mut peer, b"!");
+    let all: Vec<_> = (0..=255).collect();
+    peer.write_all(&all).unwrap();
+    receive_slave(&mut peer, &all);
+    drop(peer);
+    run.until("uart0: peer disconnected");
+    // Like `printf short > peer`: closed before the emulator looks again.
+    slave(&dir).write_all(b"short").unwrap();
+    run.until("uart0: peer disconnected");
+    let mut peer = slave(&dir);
+    peer.write_all(b"again").unwrap();
+    // The echo of "short" may still be on its way.
+    read_slave(&mut peer, |bytes| bytes.ends_with(b"again"));
+    run.interrupt();
+    run.finish(130);
+    assert!(!path.is_symlink());
+    let recorded = fs::read_to_string(dir.join("input.toml")).unwrap();
+    let received: Vec<_> = InputScript::from_toml(&recorded)
+        .unwrap()
+        .events
+        .into_iter()
+        .flat_map(|event| match event.action {
+            Action::Uart { bytes, .. } => bytes,
+            action => panic!("{action:?}"),
+        })
+        .collect();
+    assert_eq!(received, [&all[..], b"short", b"again"].concat());
+}
+
+#[cfg(unix)]
+#[test]
+fn two_ports() {
+    let dir = pico();
+    let mut run = Run::start(
+        &dir,
+        &[
+            "--uart",
+            "0=tcp:0",
+            "--uart",
+            "1=pty:peer",
+            "--speed",
+            "max",
+        ],
+    );
+    let mut tcp = connect(&run.until("uart0: tcp "));
+    run.until("uart1: waiting");
+    let mut pty = slave(&dir);
+    tcp.write_all(b"zero").unwrap();
+    pty.write_all(b"one").unwrap();
+    receive(&mut tcp, b"!zero");
+    receive_slave(&mut pty, b"!one");
+}
+
+#[cfg(unix)]
+#[test]
+fn waiting_and_nowait() {
+    let dir = pico();
+    let mut run = Run::start(&dir, &["--uart", "0=pty:peer", "--steps", "10"]);
+    run.until("uart0: waiting");
+    run.interrupt();
+    assert!(run.finish(130).contains("interrupted at tick 0"));
+    assert!(!dir.join("peer").is_symlink());
+    let mut run = Run::start(&dir, &["--uart", "0=pty:peer", "--steps", "10000"]);
+    run.until("uart0: waiting");
+    let start = Instant::now();
+    let mut peer = slave(&dir);
+    receive_slave(&mut peer, b"!");
+    assert!(start.elapsed() >= Duration::from_millis(100));
+    run.finish(0);
+    let log = Run::start(
+        &dir,
+        &[
+            "--uart",
+            "0=pty,nowait",
+            "--timeout",
+            "10000",
+            "--speed",
+            "max",
+        ],
+    )
+    .finish(0);
+    assert!(!log.contains("waiting") && !log.contains("Total slip") && log.contains("UART0 TX: 1"));
+}
+
+#[cfg(unix)]
+#[test]
+fn default_link_speed() {
+    let dir = ScratchDir::new("speed");
+    fs::write(
+        dir.join("echo.elf"),
+        arm::arm_elf_image(0x08000000, 0x20020000, &[0xbf30, 0xe7fe], &[]),
+    )
+    .unwrap();
+    let start = Instant::now();
+    let log = Run::start(
+        &dir,
+        &[
+            "--board",
+            "nucleo-f411re",
+            "--uart",
+            "0=pty,nowait",
+            "--timeout",
+            "4800000",
+        ],
+    )
+    .finish(0);
+    assert!(start.elapsed() >= Duration::from_millis(300) && log.contains("Total slip"));
+}
+
+#[cfg(unix)]
+#[test]
+fn unread_peer() {
+    let dir = ScratchDir::new("unread");
+    // Unconfigured PL011 uses immediate TX. Fill the slave queue without waiting for wire time.
+    let firmware = arm::arm_elf_image(
+        0x10000000,
+        0x20004000,
+        &[0x4803, 0x4904, 0x6301, 0x2121, 0x6001, 0xe7fd, 0, 0],
+        &[0x40034000, 0x301],
+    );
+    fs::write(dir.join("echo.elf"), firmware).unwrap();
+    let mut run = Run::start(
+        &dir,
+        &[
+            "--uart",
+            "0=pty:peer",
+            "--steps",
+            "100000",
+            "--speed",
+            "max",
+        ],
+    );
+    run.until("uart0: waiting");
+    let _peer = slave(&dir);
+    let log = run.finish(0);
+    let count = log
+        .split_once("UART0 TX: ")
+        .unwrap()
+        .1
+        .split_whitespace()
+        .next()
+        .unwrap()
+        .parse::<usize>()
+        .unwrap();
+    assert!(count > 32768, "{log}");
+}
+
+#[cfg(unix)]
+#[test]
+fn final_slice_only_drains_tx() {
+    let dir = pico();
+    let mut run = Run::start(
+        &dir,
+        &[
+            "--uart",
+            "0=pty:peer",
+            "--uart",
+            "0=file:last",
+            "--record-input",
+            "rec.toml",
+            "--speed",
+            "max",
+            "--timeout",
+            "125000",
+        ],
+    );
+    run.until("uart0: waiting");
+    let mut peer = slave(&dir);
+    peer.write_all(b"later").unwrap();
+    run.finish(0);
+    assert_eq!(fs::read(dir.join("last")).unwrap(), b"!");
+    assert!(
+        !fs::read_to_string(dir.join("rec.toml"))
+            .unwrap()
+            .contains("uart")
+    );
+    Run::start(
+        &dir,
+        &["--uart", "0=pty:peer", "--uart", "0=file:missing/out"],
+    )
+    .finish(2);
+    assert!(!dir.join("peer").is_symlink());
 }

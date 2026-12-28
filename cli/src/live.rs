@@ -1,11 +1,46 @@
 use crate::pace::{Pacer, Speed};
 use crate::run::{CliBoard, RunArgs};
+use crate::uart_link::{Link, Spec};
 use essiun_wave::session::Session;
 use std::time::{Duration, Instant};
 
-pub fn validate(args: &RunArgs) -> Result<(), String> {
-    if matches!(args.speed, Speed::Factor(_)) {
+pub fn validate(
+    args: &RunArgs,
+    check: bool,
+    board: Option<(&dyn CliBoard, &str)>,
+) -> Result<(), String> {
+    let mut ports = 0u8;
+    for spec in &args.uart {
+        let port = spec.port;
+        if let Some((board, name)) = board {
+            let mask = board.input_capabilities().paced_uart_ports;
+            if mask & (1 << port) == 0 {
+                let available = (0..8)
+                    .filter(|p| mask & (1 << p) != 0)
+                    .map(|p| format!("uart{p}"))
+                    .collect::<Vec<_>>();
+                return Err(format!(
+                    "--uart: {name} has no uart{port}; available ports: {}",
+                    available.join(", ")
+                ));
+            }
+        }
+        if spec.interactive() {
+            if check {
+                return Err("check runs without a peer; use --uart PORT=file:PATH".into());
+            }
+            if ports & (1 << port) != 0 {
+                return Err(format!("--uart: use only one pty or tcp for uart{port}"));
+            }
+            ports |= 1 << port;
+        }
+    }
+    let uart = !args.uart.is_empty();
+    if uart || matches!(args.speed, Some(Speed::Factor(_))) {
+        let option = if uart { "--uart" } else { "--speed" };
         for (flag, present) in [
+            ("--load-state", uart && args.load_state.is_some()),
+            ("--save-state", uart && args.save_state.is_some()),
             ("--gdb", args.gdb.is_some()),
             ("--bmp", args.bmp.is_some()),
             ("--semihosting", args.semihosting),
@@ -13,7 +48,7 @@ pub fn validate(args: &RunArgs) -> Result<(), String> {
             ("--scenario", args.scenario.is_some()),
         ] {
             if present {
-                return Err(format!("--speed cannot be combined with {flag}"));
+                return Err(format!("{option} cannot be combined with {flag}"));
             }
         }
     }
@@ -21,26 +56,46 @@ pub fn validate(args: &RunArgs) -> Result<(), String> {
 }
 
 pub struct Live {
+    links: Vec<Link>,
     start: Instant,
     pacer: Option<Pacer>,
     next: u64,
 }
 
+fn slice(pacer: Option<&Pacer>, hz: u64) -> u64 {
+    pacer.map_or((hz / 1000).max(1), |p| p.slice(hz))
+}
+
 impl Live {
-    pub fn new(speed: Speed, board: &dyn CliBoard) -> Self {
-        let mut live = Self {
-            start: Instant::now(),
-            pacer: None,
-            next: u64::MAX,
+    pub fn new(
+        args: &RunArgs,
+        board: &dyn CliBoard,
+        session: &Session<'_>,
+    ) -> Result<Self, String> {
+        let interactive = args.uart.iter().any(Spec::interactive);
+        let speed = args.speed.unwrap_or(if interactive {
+            Speed::Factor(1.)
+        } else {
+            Speed::Max
+        });
+        let links = Link::open(&args.uart, session)?;
+        let tick = board.current_tick().0;
+        let hz = board.sys_clk_hz();
+        let pacer = match speed {
+            Speed::Factor(factor) => Some(Pacer::new(factor, tick, hz, Duration::ZERO)),
+            Speed::Max => None,
         };
-        if let Speed::Factor(factor) = speed {
-            let tick = board.current_tick().0;
-            let hz = board.sys_clk_hz();
-            let pacer = Pacer::new(factor, tick, hz, Duration::ZERO);
-            live.next = tick.saturating_add(pacer.slice(hz));
-            live.pacer = Some(pacer);
-        }
-        live
+        let next = if !links.is_empty() || pacer.is_some() {
+            tick.saturating_add(slice(pacer.as_ref(), hz))
+        } else {
+            u64::MAX
+        };
+        Ok(Self {
+            links,
+            start: Instant::now(),
+            pacer,
+            next,
+        })
     }
 
     pub fn next_stop(&self) -> u64 {
@@ -53,15 +108,26 @@ impl Live {
         board: &mut dyn CliBoard,
     ) -> Result<(), String> {
         let tick = board.current_tick().0;
-        if tick >= self.next {
+        if tick >= self.next && !session.interrupted() && !board.is_halted() {
+            for l in &mut self.links {
+                l.transmit(session)?;
+            }
+            for l in &mut self.links {
+                l.observe()?;
+            }
             self.wait(session, tick, board.sys_clk_hz());
+            if !session.interrupted() {
+                for l in &mut self.links {
+                    l.read(session, board)?;
+                }
+            }
         }
         Ok(())
     }
 
     fn wait(&mut self, session: &Session<'_>, tick: u64, hz: u64) {
+        self.next = tick.saturating_add(slice(self.pacer.as_ref(), hz));
         let Some(pacer) = &mut self.pacer else { return };
-        self.next = tick.saturating_add(pacer.slice(hz));
         let before = pacer.slipped;
         let now = self.start.elapsed();
         let delay = pacer.delay(tick, hz, now);
@@ -75,10 +141,14 @@ impl Live {
         }
     }
 
-    pub fn finish(mut self, session: &Session<'_>, board: &dyn CliBoard, verbose: bool) {
+    pub fn flush(mut self, tx: &[Vec<u8>; 8]) -> Result<[usize; 2], String> {
+        Link::finish(&mut self.links, tx)
+    }
+
+    pub fn finish(&mut self, session: &Session<'_>, board: &dyn CliBoard, verbose: bool) {
         // The final slice can be shorter than a service interval.
         self.wait(session, board.current_tick().0, board.sys_clk_hz());
-        if verbose && let Some(pacer) = self.pacer {
+        if verbose && let Some(pacer) = &self.pacer {
             eprintln!("Total slip: {:?}", pacer.slipped);
         }
     }

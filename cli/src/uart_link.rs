@@ -1,0 +1,429 @@
+use crate::run::CliBoard;
+use essiun_wave::{
+    input::Action,
+    session::{HOST_SOURCE, Session},
+};
+use std::{
+    collections::VecDeque,
+    fs::File,
+    io::{self, Read, Write},
+    net::{TcpListener, TcpStream},
+    path::PathBuf,
+    time::{Duration, Instant},
+};
+
+#[cfg(unix)]
+mod pty;
+
+#[derive(Clone, Debug)]
+pub struct Spec {
+    pub port: u8,
+    kind: Kind,
+    nowait: bool,
+}
+
+#[derive(Clone, Debug)]
+enum Kind {
+    File(PathBuf),
+    Tcp(u16),
+    Pty(Option<PathBuf>),
+}
+
+impl Spec {
+    pub fn interactive(&self) -> bool {
+        !matches!(self.kind, Kind::File(_))
+    }
+}
+
+impl std::str::FromStr for Spec {
+    type Err = &'static str;
+    fn from_str(s: &str) -> Result<Self, Self::Err> {
+        let (port, value) = s.split_once('=').ok_or("use PORT=ENDPOINT")?;
+        let port = port.strip_prefix("uart").unwrap_or(port);
+        let port = port
+            .parse::<u8>()
+            .ok()
+            .filter(|p| *p < 8 && port.len() == 1)
+            .ok_or("use UART port 0..7")?;
+        if let Some(path) = value.strip_prefix("file:") {
+            if path.is_empty() {
+                return Err("use file:PATH");
+            }
+            return Ok(Self {
+                port,
+                kind: Kind::File(path.into()),
+                nowait: false,
+            });
+        }
+        let stripped = value.strip_suffix(",nowait");
+        let value = stripped.unwrap_or(value);
+        let kind = if let Some(num) = value.strip_prefix("tcp:") {
+            Kind::Tcp(num.parse().map_err(|_| "use tcp:PORT (loopback only)")?)
+        } else if value == "pty" {
+            Kind::Pty(None)
+        } else if let Some(link) = value.strip_prefix("pty:").filter(|l| !l.is_empty()) {
+            Kind::Pty(Some(link.into()))
+        } else {
+            return Err("use pty[:LINK], tcp:PORT or file:PATH");
+        };
+        Ok(Self {
+            port,
+            kind,
+            nowait: stripped.is_some(),
+        })
+    }
+}
+
+enum Socket {
+    Tcp(TcpListener, Option<TcpStream>),
+    #[cfg(unix)]
+    Pty(pty::Pty),
+}
+
+#[derive(Default)]
+pub struct Link {
+    port: u8,
+    files: Vec<(PathBuf, File)>,
+    // Also the read position in the session's TX, which file-only ports leave
+    // there for check.
+    total: usize,
+    socket: Option<Socket>,
+    wait: bool,
+    connected: bool,
+    pending: VecDeque<u8>,
+    dropped: u64,
+}
+
+fn retry(e: &io::Error) -> bool {
+    matches!(
+        e.kind(),
+        io::ErrorKind::WouldBlock | io::ErrorKind::Interrupted
+    )
+}
+
+impl Link {
+    pub fn open(specs: &[Spec], session: &Session<'_>) -> Result<Vec<Self>, String> {
+        let mut links = Vec::<Self>::new();
+        for spec in specs {
+            let port = spec.port;
+            if !links.iter().any(|l| l.port == port) {
+                links.push(Self {
+                    port,
+                    ..Self::default()
+                });
+            }
+            let l = links.iter_mut().find(|l| l.port == port).unwrap();
+            l.wait |= spec.interactive() && !spec.nowait;
+            match &spec.kind {
+                Kind::File(path) => l.files.push((
+                    path.clone(),
+                    File::create(path).map_err(|e| format!("{}: {e}", path.display()))?,
+                )),
+                Kind::Tcp(n) => {
+                    let listener = TcpListener::bind(("127.0.0.1", *n))
+                        .and_then(|s| {
+                            s.set_nonblocking(true)?;
+                            Ok(s)
+                        })
+                        .map_err(|e| format!("uart{port}: tcp:{n}: {e}"))?;
+                    eprintln!(
+                        "uart{port}: tcp {}",
+                        listener.local_addr().map_err(|e| e.to_string())?
+                    );
+                    l.socket = Some(Socket::Tcp(listener, None));
+                }
+                #[cfg(unix)]
+                Kind::Pty(link) => {
+                    l.socket = Some(Socket::Pty(
+                        pty::Pty::open(port, link.as_deref())
+                            .map_err(|e| format!("uart{port}: {e}"))?,
+                    ))
+                }
+                #[cfg(not(unix))]
+                Kind::Pty(link) => {
+                    let path = link
+                        .as_deref()
+                        .unwrap_or_else(|| std::path::Path::new("pty"));
+                    return Err(format!("{}: PTY unavailable; use tcp:PORT", path.display()));
+                }
+            }
+        }
+        for l in &links {
+            if l.wait {
+                eprintln!(
+                    "uart{}: waiting for a peer (add ,nowait to start without one)",
+                    l.port
+                );
+            }
+        }
+        let mut ready = Instant::now();
+        while !session.interrupted() {
+            for l in &mut links {
+                let was = l.connected;
+                l.observe()?;
+                if !was && l.wait && l.connected && l.is_pty() {
+                    // pyserial flushes input after opening the slave.
+                    ready = Instant::now() + Duration::from_millis(100);
+                }
+            }
+            if links.iter().all(|l| !l.wait || l.connected) && Instant::now() >= ready {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        Ok(links)
+    }
+
+    fn is_pty(&self) -> bool {
+        #[cfg(unix)]
+        if matches!(self.socket, Some(Socket::Pty(_))) {
+            return true;
+        }
+        false
+    }
+
+    fn connection(&mut self, up: bool) {
+        if self.connected == up {
+            return;
+        }
+        self.connected = up;
+        if !up {
+            self.dropped += self.pending.len() as u64;
+            self.pending.clear();
+            if let Some(Socket::Tcp(_, stream)) = &mut self.socket {
+                *stream = None;
+            }
+        }
+        eprintln!(
+            "uart{}: peer {}",
+            self.port,
+            if up { "connected" } else { "disconnected" }
+        );
+    }
+
+    pub fn observe(&mut self) -> Result<(), String> {
+        if let Some(Socket::Tcp(_, Some(peer))) = &self.socket {
+            // Detect EOF while waiting for other ports, without consuming input.
+            match peer.peek(&mut [0; 1]) {
+                Ok(0) => self.connection(false),
+                Err(e) if !retry(&e) => self.connection(false),
+                _ => {}
+            }
+        }
+        match &mut self.socket {
+            None => {}
+            #[cfg(unix)]
+            Some(Socket::Pty(p)) => {
+                let up = p.connected().map_err(|e| e.to_string())?;
+                self.connection(up);
+            }
+            Some(Socket::Tcp(listener, stream)) => {
+                // Bound the work even if clients keep connecting.
+                for _ in 0..16 {
+                    match listener.accept() {
+                        Ok((s, _)) if stream.is_none() => {
+                            s.set_nonblocking(true)
+                                .and_then(|_| s.set_nodelay(true))
+                                .map_err(|e| e.to_string())?;
+                            *stream = Some(s);
+                        }
+                        Ok(_) => {}
+                        Err(e) if retry(&e) => break,
+                        Err(e) if e.kind() == io::ErrorKind::ConnectionAborted => continue,
+                        Err(e) => return Err(format!("uart{}: {e}", self.port)),
+                    }
+                }
+                let up = stream.is_some();
+                self.connection(up);
+            }
+        }
+        Ok(())
+    }
+
+    pub fn transmit(&mut self, session: &mut Session<'_>) -> Result<(), String> {
+        if self.socket.is_some() {
+            self.output(&session.take_uart_tx(self.port))
+        } else {
+            self.output(session.uart_tx(self.port))
+        }
+    }
+
+    fn output(&mut self, all: &[u8]) -> Result<(), String> {
+        let bytes = if self.socket.is_some() {
+            all
+        } else {
+            &all[self.total..]
+        };
+        for (path, f) in &mut self.files {
+            f.write_all(bytes)
+                .map_err(|e| format!("{}: {e}", path.display()))?;
+        }
+        self.total += bytes.len();
+        self.flush();
+        if self.connected {
+            let n = bytes.len().min(1024 * 1024 - self.pending.len());
+            self.pending.extend(&bytes[..n]);
+            self.dropped += (bytes.len() - n) as u64;
+            self.flush();
+        }
+        Ok(())
+    }
+
+    fn flush(&mut self) {
+        while !self.pending.is_empty() {
+            let data = self.pending.as_slices().0;
+            let result = match &mut self.socket {
+                Some(Socket::Tcp(_, Some(s))) => s.write(data),
+                #[cfg(unix)]
+                Some(Socket::Pty(p)) => p.master.write(data),
+                _ => break,
+            };
+            match result {
+                Err(e) if retry(&e) => break,
+                Err(_) | Ok(0) => {
+                    self.connection(false);
+                    break;
+                }
+                Ok(n) => {
+                    self.pending.drain(..n);
+                }
+            }
+        }
+    }
+
+    pub fn read(
+        &mut self,
+        session: &mut Session<'_>,
+        board: &mut dyn CliBoard,
+    ) -> Result<(), String> {
+        let port = self.port;
+        if !self.connected || session.uart_input_pending(port, HOST_SOURCE) {
+            return Ok(());
+        }
+        let mut buf = [0; 4096];
+        let result = match &mut self.socket {
+            Some(Socket::Tcp(_, Some(s))) => s.read(&mut buf),
+            #[cfg(unix)]
+            Some(Socket::Pty(p)) => p.master.read(&mut buf),
+            _ => return Ok(()),
+        };
+        match result {
+            Err(e) if retry(&e) => {}
+            Err(_) | Ok(0) => self.connection(false),
+            Ok(n) => {
+                session.push_host_input(
+                    board,
+                    Action::Uart {
+                        port,
+                        bytes: buf[..n].to_vec(),
+                        baud: None,
+                    },
+                )?;
+            }
+        }
+        Ok(())
+    }
+
+    pub fn finish(links: &mut [Self], tx: &[Vec<u8>; 8]) -> Result<[usize; 2], String> {
+        let mut totals = [tx[0].len(), tx[1].len()];
+        for l in &mut *links {
+            l.output(&tx[l.port as usize])?;
+        }
+        let start = Instant::now();
+        while links.iter().any(|l| !l.pending.is_empty())
+            && start.elapsed() < Duration::from_secs(1)
+        {
+            std::thread::sleep(Duration::from_millis(5));
+            for l in &mut *links {
+                l.flush();
+            }
+        }
+        if links.iter().any(|l| l.connected && l.is_pty()) {
+            std::thread::sleep(Duration::from_millis(100));
+        }
+        for l in links {
+            if let Some(total) = totals.get_mut(l.port as usize) {
+                *total = l.total;
+            }
+            l.dropped += l.pending.len() as u64;
+            if l.dropped > 0 {
+                eprintln!(
+                    "uart{}: {} bytes dropped, the peer did not read them",
+                    l.port, l.dropped
+                );
+            }
+        }
+        Ok(totals)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[cfg(unix)]
+    #[test]
+    fn bounded_output() {
+        let dir = essiun_testkit::scratch::ScratchDir::new("backpressure");
+        let path = dir.join("slave");
+        let mut link = Link {
+            socket: Some(Socket::Pty(pty::Pty::open(0, Some(&path)).unwrap())),
+            ..Link::default()
+        };
+        link.output(b"absent").unwrap();
+        assert!(link.pending.is_empty());
+        let peer = File::open(path).unwrap();
+        link.observe().unwrap();
+        for _ in 0..512 {
+            link.output(&[42; 4096]).unwrap();
+        }
+        assert!(link.dropped > 0);
+        assert!(link.pending.len() <= 1024 * 1024);
+        let unread = link.dropped + link.pending.len() as u64;
+        drop(peer);
+        link.observe().unwrap();
+        assert!(link.pending.is_empty());
+        assert_eq!(link.dropped, unread);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn unread_output_at_the_end() {
+        let dir = essiun_testkit::scratch::ScratchDir::new("unread");
+        let path = dir.join("slave");
+        let mut link = Link {
+            socket: Some(Socket::Pty(pty::Pty::open(0, Some(&path)).unwrap())),
+            ..Link::default()
+        };
+        let _peer = File::open(path).unwrap();
+        link.observe().unwrap();
+        link.output(&[42; 256 * 1024]).unwrap();
+        assert_eq!(link.dropped, 0);
+        let mut links = [link];
+        Link::finish(&mut links, &Default::default()).unwrap();
+        assert!(links[0].dropped > 0);
+        assert_eq!(links[0].dropped, links[0].pending.len() as u64);
+    }
+
+    #[test]
+    fn endpoints() {
+        for s in [
+            "8=pty",
+            "0=pty:",
+            "0=file:",
+            "0=tcp:65536",
+            "0=tcp:",
+            "0=foo",
+            "0=pty,wait",
+            "-1=pty",
+        ] {
+            assert!(s.parse::<Spec>().is_err(), "{s}");
+        }
+        let spec = "uart7=file:a=b,nowait".parse::<Spec>().unwrap();
+        assert_eq!(spec.port, 7);
+        assert!(
+            matches!(spec.kind, Kind::File(path) if path == std::path::Path::new("a=b,nowait"))
+        );
+        assert!("0=tcp:0,nowait".parse::<Spec>().unwrap().nowait);
+    }
+}

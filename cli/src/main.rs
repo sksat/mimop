@@ -12,6 +12,7 @@ mod run;
 #[cfg(feature = "scenario")]
 mod scenario_cmd;
 mod semihost_cmd;
+mod uart_link;
 
 use std::process;
 

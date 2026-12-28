@@ -81,6 +81,9 @@ serde_json = "1.0"
 signal-hook = { version = "0.4.6", default-features = false }
 toml = "0.8"
 
+[target.'cfg(unix)'.dependencies]
+rustix = { version = "1.1.7", features = ["event", "fs", "pty", "termios"] }
+
 [dev-dependencies]
 essiun-peripheral-ip = { path = "../peripheral-ip" }
 essiun-testkit = { path = "../testkit" }

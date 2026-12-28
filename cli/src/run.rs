@@ -234,9 +234,17 @@ pub struct RunArgs {
     #[arg(long)]
     pub timeout: Option<u64>,
 
-    /// Virtual time per wall-clock time: 1 is real time, max (default) does not wait
-    #[arg(long, value_name = "FACTOR|max", default_value = "max")]
-    pub speed: crate::pace::Speed,
+    /// Virtual time per wall-clock time: 1 is real time, max does not wait (default: 1 with a pty or tcp --uart, else max)
+    #[arg(long, value_name = "FACTOR|max")]
+    pub speed: Option<crate::pace::Speed>,
+
+    /// Connect a UART to another program, raw bytes in both directions (repeatable):
+    /// 0=pty (a new pseudo-terminal), 0=pty:LINK (with a symlink to it), 0=tcp:5000 (a server on
+    /// 127.0.0.1; 0 picks a port), or 0=file:PATH (output only, also next to a pty or tcp).
+    /// The firmware starts when every peer is connected; append ,nowait to start at once.
+    /// Without --timeout, a run with a pty or tcp ends on Ctrl-C.
+    #[arg(long, value_name = "PORT=ENDPOINT")]
+    pub uart: Vec<crate::uart_link::Spec>,
 
     /// Run a TypeScript scenario
     #[cfg(feature = "scenario")]
@@ -417,7 +425,7 @@ pub struct CircuitDeviceInfo {
 /// Result of running firmware.
 pub struct RunResult {
     pub uart0_tx: Vec<u8>,
-    pub uart1_tx: Vec<u8>,
+    pub uart_counts: [usize; 2],
     pub gpio_out: u64,
     pub gpio_oe: u64,
     pub halted: bool,
@@ -523,7 +531,7 @@ pub(crate) trait CliBoard:
         let gpio = BoardSystemTrait::gpio_output_state(self);
         RunResult {
             uart0_tx: uart_tx[0].clone(),
-            uart1_tx: uart_tx[1].clone(),
+            uart_counts: [uart_tx[0].len(), uart_tx[1].len()],
             gpio_out: gpio.output,
             gpio_oe: gpio.output_enable,
             halted: BoardSystemTrait::is_halted(self),
@@ -1250,8 +1258,8 @@ pub fn scenario_passed(scenario: &ScenarioResult) -> bool {
     }
 }
 
-pub(crate) fn validate_state_options(args: &RunArgs) -> Result<(), String> {
-    crate::live::validate(args)?;
+pub(crate) fn validate_state_options(args: &RunArgs, check: bool) -> Result<(), String> {
+    crate::live::validate(args, check, None)?;
     if observed_requested(args) {
         for (incompatible, present) in [
             ("--load-state", args.load_state.is_some()),
@@ -1483,7 +1491,7 @@ pub fn execute(args: &RunArgs) -> Result<Execution, RunFailure> {
 }
 
 fn execute_inner(args: &RunArgs, failure: &mut RunFailure) -> Result<Execution, String> {
-    validate_state_options(args)?;
+    validate_state_options(args, false)?;
     let state_bytes = if let Some(path) = &args.load_state {
         Some(
             std::fs::read(path)
@@ -1562,6 +1570,7 @@ fn execute_inner(args: &RunArgs, failure: &mut RunFailure) -> Result<Execution, 
         args.st_link_mco,
         restore_variant.as_ref().unwrap_or(&args.variant),
     )?;
+    crate::live::validate(args, false, Some((sys.as_ref(), board_id(board))))?;
     args.ethernet.validate(sys.as_ref(), board_id(board))?;
     if let BootMode::RomFlash(_) = &boot_mode {
         sys.set_rp2040_boot_mode(boot_mode)?;
@@ -1827,6 +1836,7 @@ fn execute_inner(args: &RunArgs, failure: &mut RunFailure) -> Result<Execution, 
     }
 
     let trace = args.trace || args.trace_regs;
+    let interactive = args.uart.iter().any(crate::uart_link::Spec::interactive);
     let default_limit = 100_000;
     let timeout = match (args.timeout, args.load_state.is_some()) {
         (Some(limit), _) => limit,
@@ -1835,6 +1845,7 @@ fn execute_inner(args: &RunArgs, failure: &mut RunFailure) -> Result<Execution, 
             .0
             .checked_add(default_limit)
             .ok_or("restored tick plus default 100000-tick budget overflows u64")?,
+        (None, false) if interactive => u64::MAX,
         (None, false) => default_limit,
     };
     if args.load_state.is_some() && timeout < sys.current_tick().0 {
@@ -1883,7 +1894,11 @@ fn execute_inner(args: &RunArgs, failure: &mut RunFailure) -> Result<Execution, 
     let mut session = Session::new(SessionOptions {
         step_mode: args.steps.is_some() || trace || args.vcd.is_some() || collector.is_some(),
     });
-    if args.ethernet.pcap.is_some() || args.vcd.is_some() || args.record_input.is_some() {
+    if interactive
+        || args.ethernet.pcap.is_some()
+        || args.vcd.is_some()
+        || args.record_input.is_some()
+    {
         session.set_interrupt(crate::interrupt::install()?);
     }
     args.ethernet.start(&mut session, sys.as_mut(), &schedule)?;
@@ -1940,7 +1955,7 @@ fn execute_inner(args: &RunArgs, failure: &mut RunFailure) -> Result<Execution, 
         })();
         warnings.on_error(sys.as_ref(), setup)?;
     }
-    let mut live = crate::live::Live::new(args.speed, sys.as_ref());
+    let mut live = crate::live::Live::new(args, sys.as_ref(), &session)?;
     let mut interrupted = false;
     if let Some(steps) = args.steps {
         let mut last_rtt_tick = sys.current_tick().0;
@@ -1951,6 +1966,7 @@ fn execute_inner(args: &RunArgs, failure: &mut RunFailure) -> Result<Execution, 
             {
                 break;
             }
+            live.service(&mut session, sys.as_mut())?;
             if session.interrupted() {
                 interrupted = true;
                 break;
@@ -1963,7 +1979,6 @@ fn execute_inner(args: &RunArgs, failure: &mut RunFailure) -> Result<Execution, 
             if !warnings.on_error(sys.as_ref(), stepped)? {
                 break;
             }
-            live.service(&mut session, sys.as_mut())?;
             if trace {
                 sys.print_trace_line(args.trace_regs);
             }
@@ -1983,6 +1998,7 @@ fn execute_inner(args: &RunArgs, failure: &mut RunFailure) -> Result<Execution, 
     } else if trace || args.vcd.is_some() || collector.is_some() {
         let mut last_rtt_tick = sys.current_tick().0;
         while sys.current_tick() < limit && !sys.is_halted() {
+            live.service(&mut session, sys.as_mut())?;
             if session.interrupted() {
                 interrupted = true;
                 break;
@@ -1995,7 +2011,6 @@ fn execute_inner(args: &RunArgs, failure: &mut RunFailure) -> Result<Execution, 
             if !warnings.on_error(sys.as_ref(), stepped)? {
                 break;
             }
-            live.service(&mut session, sys.as_mut())?;
             if trace {
                 sys.print_trace_line(args.trace_regs);
             }
@@ -2011,6 +2026,7 @@ fn execute_inner(args: &RunArgs, failure: &mut RunFailure) -> Result<Execution, 
         }
     } else {
         while sys.current_tick() < limit && !sys.is_halted() {
+            live.service(&mut session, sys.as_mut())?;
             if session.interrupted() {
                 interrupted = true;
                 break;
@@ -2024,7 +2040,6 @@ fn execute_inner(args: &RunArgs, failure: &mut RunFailure) -> Result<Execution, 
             let advanced =
                 session.run_until(sys.as_mut(), limit.0.min(rtt_stop).min(live.next_stop()));
             warnings.on_error(sys.as_ref(), advanced)?;
-            live.service(&mut session, sys.as_mut())?;
             if let Some(ref mut reader) = rtt_reader
                 && let Some(cap) = sys.rtt_capability()
             {
@@ -2051,6 +2066,7 @@ fn execute_inner(args: &RunArgs, failure: &mut RunFailure) -> Result<Execution, 
         sys.flush_uart_on_halt();
     }
     let mut report = session.finish(sys.as_mut())?;
+    let uart_counts = live.flush(&report.uart_tx)?;
     if let Some(collector) = collector.as_mut() {
         write_observed_outputs(args, collector, sys.current_tick().0)?;
     }
@@ -2087,7 +2103,8 @@ fn execute_inner(args: &RunArgs, failure: &mut RunFailure) -> Result<Execution, 
             eprintln!("state saved at tick {}", sys.current_tick().0);
         }
     }
-    let result = sys.collect_result(circuit_devices, report.uart_tx);
+    let mut result = sys.collect_result(circuit_devices, report.uart_tx);
+    result.uart_counts = uart_counts;
 
     Ok((sys, result, None))
 }
@@ -2356,7 +2373,7 @@ fn setup_cortex_m_reset(sys: &mut Rp2040System) -> Result<(), String> {
 
 /// Run subcommand: execute firmware and print UART output.
 pub fn cmd_run(args: &RunArgs) -> i32 {
-    if let Err(error) = validate_state_options(args) {
+    if let Err(error) = validate_state_options(args, false) {
         eprintln!("error: {error}");
         return 2;
     }
@@ -2365,7 +2382,9 @@ pub fn cmd_run(args: &RunArgs) -> i32 {
     }
     match execute(args) {
         Ok((board, result, scenario)) => {
-            print!("{}", String::from_utf8_lossy(&result.uart0_tx));
+            if !args.uart.iter().any(|s| s.port == 0) {
+                print!("{}", String::from_utf8_lossy(&result.uart0_tx));
+            }
 
             if args.verbose {
                 output::print_summary(&result);
@@ -2405,7 +2424,9 @@ pub fn cmd_run(args: &RunArgs) -> i32 {
             }
         }
         Err(failure) => {
-            print!("{}", String::from_utf8_lossy(&failure.uart0_tx));
+            if !args.uart.iter().any(|s| s.port == 0) {
+                print!("{}", String::from_utf8_lossy(&failure.uart0_tx));
+            }
             failure.exit_code
         }
     }

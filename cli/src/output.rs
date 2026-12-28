@@ -114,11 +114,10 @@ pub fn print_summary(result: &RunResult) {
             .map(|r| format!(" ({})", r))
             .unwrap_or_default()
     );
-    if !result.uart0_tx.is_empty() {
-        eprintln!("UART0 TX: {} bytes", result.uart0_tx.len());
-    }
-    if !result.uart1_tx.is_empty() {
-        eprintln!("UART1 TX: {} bytes", result.uart1_tx.len());
+    for (port, count) in result.uart_counts.iter().enumerate() {
+        if *count > 0 {
+            eprintln!("UART{port} TX: {count} bytes");
+        }
     }
     if !result.circuit_devices.is_empty() {
         print_circuit_devices(&result.circuit_devices);
