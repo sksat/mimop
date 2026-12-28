@@ -4,7 +4,9 @@ mod errata_cmd;
 mod ethernet_cmd;
 mod faults_cmd;
 mod interrupt;
+mod live;
 mod output;
+mod pace;
 mod rtt_reader;
 mod run;
 #[cfg(feature = "scenario")]

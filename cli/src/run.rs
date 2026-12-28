@@ -234,6 +234,10 @@ pub struct RunArgs {
     #[arg(long)]
     pub timeout: Option<u64>,
 
+    /// Virtual time per wall-clock time: 1 is real time, max (default) does not wait
+    #[arg(long, value_name = "FACTOR|max", default_value = "max")]
+    pub speed: crate::pace::Speed,
+
     /// Run a TypeScript scenario
     #[cfg(feature = "scenario")]
     #[arg(long)]
@@ -1247,6 +1251,7 @@ pub fn scenario_passed(scenario: &ScenarioResult) -> bool {
 }
 
 pub(crate) fn validate_state_options(args: &RunArgs) -> Result<(), String> {
+    crate::live::validate(args)?;
     if observed_requested(args) {
         for (incompatible, present) in [
             ("--load-state", args.load_state.is_some()),
@@ -1935,6 +1940,7 @@ fn execute_inner(args: &RunArgs, failure: &mut RunFailure) -> Result<Execution, 
         })();
         warnings.on_error(sys.as_ref(), setup)?;
     }
+    let mut live = crate::live::Live::new(args.speed, sys.as_ref());
     let mut interrupted = false;
     if let Some(steps) = args.steps {
         let mut last_rtt_tick = sys.current_tick().0;
@@ -1957,6 +1963,7 @@ fn execute_inner(args: &RunArgs, failure: &mut RunFailure) -> Result<Execution, 
             if !warnings.on_error(sys.as_ref(), stepped)? {
                 break;
             }
+            live.service(&mut session, sys.as_mut())?;
             if trace {
                 sys.print_trace_line(args.trace_regs);
             }
@@ -1988,6 +1995,7 @@ fn execute_inner(args: &RunArgs, failure: &mut RunFailure) -> Result<Execution, 
             if !warnings.on_error(sys.as_ref(), stepped)? {
                 break;
             }
+            live.service(&mut session, sys.as_mut())?;
             if trace {
                 sys.print_trace_line(args.trace_regs);
             }
@@ -2013,8 +2021,10 @@ fn execute_inner(args: &RunArgs, failure: &mut RunFailure) -> Result<Execution, 
             } else {
                 limit.0
             };
-            let advanced = session.run_until(sys.as_mut(), limit.0.min(rtt_stop));
+            let advanced =
+                session.run_until(sys.as_mut(), limit.0.min(rtt_stop).min(live.next_stop()));
             warnings.on_error(sys.as_ref(), advanced)?;
+            live.service(&mut session, sys.as_mut())?;
             if let Some(ref mut reader) = rtt_reader
                 && let Some(cap) = sys.rtt_capability()
             {
@@ -2023,6 +2033,8 @@ fn execute_inner(args: &RunArgs, failure: &mut RunFailure) -> Result<Execution, 
         }
     }
 
+    live.finish(&session, sys.as_ref(), args.verbose);
+    interrupted |= session.interrupted();
     report_devices(sys.as_ref(), args.verbose);
     warnings.print(sys.as_ref());
 
