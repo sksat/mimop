@@ -3,7 +3,7 @@
 //! Hosts the small subset of SCB / SysTick / debug registers the MVP
 //! cares about: ICSR (for VECTACTIVE / PENDSV / PENDST set-bits),
 //! VTOR (vector table base), AIRCR (PRIGROUP / SYSRESETREQ scoreboard),
-//! CCR, SHPR1-3 (system handler priorities), SHCSR, and CPACR (the
+//! SCR, CCR, SHPR1-3 (system handler priorities), SHCSR, and CPACR (the
 //! coprocessor / FPU access-control fields the executor enforces).
 //!
 //! Fault step F1 adds the fault status registers CFSR / HFSR (W1C on the
@@ -58,6 +58,7 @@ pub struct Scs {
     pub ns_mpu: crate::mpu::Mpu,
     vtor: u32,
     aircr_prigroup: u8,
+    scr: u32,
     ccr: u32,
     shpr1: u32,
     shpr2: u32,
@@ -119,6 +120,7 @@ pub(crate) const OFFSET_ICTR: u32 = 0x004;
 const OFFSET_ICSR: u32 = 0xD04;
 const OFFSET_VTOR: u32 = 0xD08;
 const OFFSET_AIRCR: u32 = 0xD0C;
+const OFFSET_SCR: u32 = 0xD10;
 const OFFSET_CCR: u32 = 0xD14;
 const OFFSET_SHPR1: u32 = 0xD18;
 const OFFSET_SHPR2: u32 = 0xD1C;
@@ -218,6 +220,18 @@ pub mod cfsr {
         | STKOF
         | UNALIGNED
         | DIVBYZERO;
+}
+
+/// RP2350 datasheet, SCR (0xE000_ED10), reset per core (§3.7.5).
+/// Only the Secure view exists because all execution is Secure. SLEEPDEEPS
+/// is therefore stored without effect. SCR_NS remains RAZ/WI like the
+/// other Non-secure SCB aliases.
+pub mod scr {
+    pub const SLEEPONEXIT: u32 = 1 << 1;
+    pub const SLEEPDEEP: u32 = 1 << 2;
+    pub const SLEEPDEEPS: u32 = 1 << 3;
+    pub const SEVONPEND: u32 = 1 << 4;
+    pub const WRITABLE: u32 = SLEEPONEXIT | SLEEPDEEP | SLEEPDEEPS | SEVONPEND;
 }
 
 /// CCR bit definitions (ARMv8-M ARM CCR, Mainline without caches: DC / IC
@@ -328,6 +342,7 @@ impl Default for Scs {
             ns_mpu: crate::mpu::Mpu::new(),
             vtor: 0,
             aircr_prigroup: 0,
+            scr: 0,
             ccr: ccr::RESET,
             shpr1: 0,
             shpr2: 0,
@@ -359,6 +374,10 @@ impl Scs {
 
     pub fn vtor(&self) -> u32 {
         self.vtor
+    }
+
+    pub fn scr(&self) -> u32 {
+        self.scr
     }
 
     pub fn ccr(&self) -> u32 {
@@ -686,6 +705,7 @@ impl Scs {
             }
             OFFSET_VTOR => self.vtor,
             OFFSET_AIRCR => AIRCR_VECTKEY_READ | ((self.aircr_prigroup as u32) << 8),
+            OFFSET_SCR => self.scr,
             OFFSET_CCR => self.ccr,
             OFFSET_SHPR1 => self.shpr1,
             OFFSET_SHPR2 => self.shpr2,
@@ -755,6 +775,7 @@ impl Scs {
                     self.sysresetreq = true;
                 }
             }
+            OFFSET_SCR => self.scr = value & scr::WRITABLE,
             OFFSET_CCR => self.ccr = ccr::RESET | (value & ccr::WRITABLE),
             OFFSET_SHPR1 => self.shpr1 = value & SHPR1_MASK,
             OFFSET_SHPR2 => self.shpr2 = value & SHPR2_MASK,
@@ -789,6 +810,16 @@ impl Scs {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn scr_masks_reserved_bits() {
+        let mut scs = Scs::new();
+        assert_eq!(scs.read(0xd10), 0);
+        scs.write(0xd10, u32::MAX);
+        assert_eq!(scs.read(0xd10), 0x1e);
+        scs.write(0xd10, 0);
+        assert_eq!(scs.read(0xd10), 0);
+    }
 
     #[test]
     fn defaults_are_zero() {

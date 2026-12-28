@@ -1154,8 +1154,8 @@ pub fn highest_pending(state: &CpuState, scs: &Scs, nvic: &Nvic) -> Option<Excep
 }
 
 /// WFE wake test. Ignoring all three masks is a known deviation:
-/// ARMv8-M B2.1.1 applies them unless SCR.SEVONPEND is set, but SCR is RAZ/WI
-/// here, so firmware that masks interrupts and relies on SEVONPEND would
+/// SCR.SEVONPEND is stored without effect, so firmware that masks
+/// interrupts and relies on SEVONPEND would
 /// never wake under the strict rule. Any pending
 /// exception — enabled IRQ, NMI, SHCSR-pended system exception (with its
 /// enable bit set, where it has one), PendSV or SysTick — whose priority
@@ -2212,7 +2212,7 @@ mod tests {
     fn disabled_pending_irq_does_not_wake_wfe_or_wfi() {
         let (state, _, mut nvic, mut scs) = setup();
         scs.write(0xD10, 1 << 4);
-        assert_eq!(scs.read(0xD10), 0, "SCR.SEVONPEND is RAZ/WI in this model");
+        assert_eq!(scs.read(0xD10), 1 << 4);
         nvic.set_pending(25);
         assert!(!has_wake_event(&scs, &nvic));
         assert!(!has_wfi_wake_event(&state, &scs, &nvic));

@@ -5,6 +5,7 @@ use essiun_core::board::{FaultPolicy, MmioPolicy};
 use essiun_core::time::Tick;
 use essiun_rp_common::write_kind::WriteKind;
 use essiun_rp2350::cpu::CpuState;
+use essiun_rp2350::leniency::Leniency;
 use essiun_rp2350::system::{CpuCore, Rp2350System};
 
 const PC: u32 = 0x2000_0000;
@@ -290,7 +291,10 @@ fn direct_elf_sysresetreq_restarts_only_the_requesting_core() {
     sys.load_elf(&spin_elf()).unwrap();
     write32(&mut sys, 0x4010_001c, 0x5afe_00a1);
     write32(&mut sys, TBMAN, 123);
+    write32(&mut sys, 0xe000_ed10, 4);
+    assert_eq!(sys.scs0.read(0xd10), 4);
     write32(&mut sys, 0xe000_ed0c, 0x05fa_0004);
+    assert_eq!(sys.scs0.read(0xd10), 0);
     assert_eq!(cpu(&mut sys).reg.pc(), PC + 8);
     assert_eq!(read32(&mut sys, TBMAN), 123);
     assert_eq!(read32(&mut sys, 0x4010_001c), 0xa1);
@@ -663,5 +667,33 @@ fn powman_watchdog_selection_requires_clocks_or_earlier() {
         sys.inject_watchdog_reset();
         assert_eq!(read32(&mut sys, 0x4010_001c), expected);
         assert_eq!(read32(&mut sys, 0x4010_00b0), 42);
+    }
+}
+
+#[test]
+fn scr_cpu_bus_masks_reserved_bits() {
+    let mut sys = system(MmioPolicy::Lenient);
+    assert_eq!(read32(&mut sys, 0xe000_ed10), 0);
+    write32(&mut sys, 0xe000_ed10, u32::MAX);
+    assert_eq!(read32(&mut sys, 0xe000_ed10), 0x1e);
+}
+
+#[test]
+fn scr_deep_sleep_leniency_requires_sleep_entry() {
+    const SEV: u16 = 0xbf40;
+    const WFE: u16 = 0xbf20;
+    const WFI: u16 = 0xbf30;
+    for instruction in [WFE, WFI] {
+        for deep in [false, true] {
+            let mut sys = system(MmioPolicy::Lenient);
+            write32(&mut sys, 0xe000_ed10, u32::from(deep) << 2);
+            exec0(&mut sys, SEV);
+            exec0(&mut sys, WFE);
+            let reported =
+                |sys: &Rp2350System| sys.leniencies().contains(&Leniency::DeepSleepAsSleep);
+            assert!(!reported(&sys));
+            exec0(&mut sys, instruction);
+            assert_eq!(reported(&sys), deep);
+        }
     }
 }

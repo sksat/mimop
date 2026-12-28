@@ -4033,6 +4033,18 @@ impl Rp2350System {
             self.wfe_sleeping[1] = false;
         }
 
+        // RP2350 datasheet §6.5.2 and EPPB SLEEPCTRL. Only sleep entry
+        // incurs the deviation, since a pending event can satisfy WFE (§3.3).
+        let mut record_sleep = || {
+            let scs = if core_id == 0 { &self.scs0 } else { &self.scs1 };
+            if scs.scr() & crate::scs::scr::SLEEPDEEP != 0 {
+                self.periph
+                    .sysctrl
+                    .leniency
+                    .record(Leniency::DeepSleepAsSleep);
+            }
+        };
+
         // WFE: if event register is set, consume it and continue running;
         // otherwise transition into sleep (will be skipped next tick until
         // an event arrives).
@@ -4042,6 +4054,7 @@ impl Rp2350System {
                 self.event_register[core_id as usize] = false;
             } else {
                 self.wfe_sleeping[core_id as usize] = true;
+                record_sleep();
             }
         }
 
@@ -4052,6 +4065,7 @@ impl Rp2350System {
         if state.wfi_requested {
             state.wfi_requested = false;
             self.wfi_sleeping[core_id as usize] = true;
+            record_sleep();
         }
 
         // EXC_RETURN sentinel handling: BX / POP {PC} that landed on an
@@ -6013,7 +6027,7 @@ impl Rp2350System {
     ///   WFE / WFI wake). A pending-but-disabled bit is inert there, which
     ///   matters for dual core: a shared line (TIMER, DMA) pends on both
     ///   NVICs and stays latched on a core that never enables it. This
-    ///   relies on SCR.SEVONPEND being unmodelled (SCR is RAZ/WI here), so
+    ///   relies on SCR.SEVONPEND being stored without effect, so
     ///   a disabled pending IRQ never becomes a WFE wake event; modelling
     ///   SEVONPEND requires refusing the window on any new pending bit.
     ///   SIO_IRQ_FIFO is level-sensitive: a mismatch between VLD and its
@@ -11919,7 +11933,7 @@ mod tests {
     // WFE wake fires on a PRIMASK-blocked pending IRQ.
     //
     // This pins the deviation documented at `sysexc::has_wake_event`: with
-    // SCR RAZ/WI, a masked WFE must still wake or SEVONPEND users would hang.
+    // SCR.SEVONPEND inert, a masked WFE must still wake to avoid a hang.
     // Dispatch stays gated by PRIMASK.
     // ------------------------------------------------------------------------
 
