@@ -5,7 +5,7 @@
 use essiun_core::bus::{AccessWidth, BusAccessor, BusError};
 
 use super::decode::{self, DecodedInsn};
-use super::decode_cache::{DecodeCache, DecodeCacheEntry};
+use super::decode_cache::{DecodeCache, DecodeCacheEntry, Slot};
 use super::execute::{self, CpuError};
 use super::pmsav6::{Access, Pmsa, default_map_xn};
 use super::scs::{MpuBank, Scs};
@@ -167,31 +167,31 @@ impl<Ctx, const N: usize, B: ProtectedPort<Ctx, N>> ProtectedBus<B, Ctx, N> {
         pc: u32,
         master: &Ctx,
     ) -> Result<(&'a DecodedInsn, u32, bool), CpuError> {
-        let (entry, scratch) = cache.checked_entries(pc);
-        if entry.matches(pc) && self.execute.covers(pc, entry.decoded().1) {
+        let (slot, scratch) = cache.checked_slot(pc);
+        if slot.hit() && self.execute.covers(pc, slot.decoded().1) {
             #[cfg(debug_assertions)]
-            for offset in (0..entry.decoded().1).step_by(2) {
+            for offset in (0..slot.decoded().1).step_by(2) {
                 self.assert_permitted(pc + offset, 2, Access::Execute);
             }
-            return Ok(entry.decoded());
+            return Ok(slot.into_decoded());
         }
-        self.fetch_slow(entry, pc, master, scratch)
+        self.fetch_slow(slot, pc, master, scratch)
     }
 
     #[cold]
     fn fetch_slow<'a>(
         &mut self,
-        entry: &'a mut DecodeCacheEntry,
+        mut slot: Slot<'a>,
         pc: u32,
         master: &Ctx,
         scratch: &'a mut DecodeCacheEntry,
     ) -> Result<(&'a DecodedInsn, u32, bool), CpuError> {
         self.execute = self.execute_permission(pc)?;
-        if entry.matches(pc) {
-            if entry.decoded().1 == 4 {
+        if slot.hit() {
+            if slot.decoded().1 == 4 {
                 self.execute = self.execute_permission(pc + 2)?;
             }
-            return Ok(entry.decoded());
+            return Ok(slot.into_decoded());
         }
         let first = self.inner.read16(master, pc)?;
         let second = if decode::is_32bit_prefix(first) {
@@ -206,8 +206,8 @@ impl<Ctx, const N: usize, B: ProtectedPort<Ctx, N>> ProtectedBus<B, Ctx, N> {
         let (insn, width, full) = if !default_map_xn(pc) && (width == 2 || !default_map_xn(pc + 2))
         {
             self.inner.code_cached(pc, width);
-            entry.fill(pc, insn, width);
-            entry.decoded()
+            slot.fill(insn, width);
+            slot.into_decoded()
         } else {
             scratch.fill_transient(insn, width);
             scratch.decoded()

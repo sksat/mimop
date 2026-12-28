@@ -21,7 +21,7 @@ pub struct DecodeCache {
 }
 
 #[derive(Clone)]
-pub struct DecodeCacheEntry {
+pub(super) struct DecodeCacheEntry {
     tag: u32,
     insn: DecodedInsn,
     width: u8,
@@ -138,12 +138,7 @@ impl Default for DecodeCacheEntry {
 
 impl DecodeCacheEntry {
     #[inline]
-    pub fn matches(&self, pc: u32) -> bool {
-        self.tag == pc
-    }
-
-    #[inline]
-    pub fn decoded(&self) -> (&DecodedInsn, u32, bool) {
+    pub(super) fn decoded(&self) -> (&DecodedInsn, u32, bool) {
         (&self.insn, self.width.into(), self.needs_full_check)
     }
 
@@ -153,18 +148,41 @@ impl DecodeCacheEntry {
         self.width = width as u8;
         self.needs_full_check = true;
     }
+}
 
-    /// Overwrite this slot. Invariant: the slot must be the one
-    /// `DecodeCache::entry_mut(pc)` returned for the same `pc`, and `width`
-    /// must be 2 or 4; `lookup` trusts the tag-to-slot mapping without
-    /// re-checking it. Public only for the SoC fused loops, which reuse the
-    /// slot they probed instead of hashing the PC twice.
+/// A probe binds the cache entry to its PC so a fill cannot use the wrong tag.
+pub struct Slot<'a> {
+    entry: &'a mut DecodeCacheEntry,
+    pc: u32,
+}
+
+impl<'a> Slot<'a> {
     #[inline]
-    pub fn fill(&mut self, pc: u32, insn: DecodedInsn, width: u32) {
-        self.tag = pc;
-        self.insn = insn;
-        self.width = width as u8;
-        self.needs_full_check = needs_full_check(pc, &self.insn);
+    pub fn hit(&self) -> bool {
+        self.entry.tag == self.pc
+    }
+
+    /// Only valid after a hit or a successful fill.
+    #[inline]
+    pub fn decoded(&self) -> (&DecodedInsn, u32, bool) {
+        self.entry.decoded()
+    }
+
+    /// Only valid after a hit or a successful fill. The borrow outlives the probe.
+    #[inline]
+    pub fn into_decoded(self) -> (&'a DecodedInsn, u32, bool) {
+        self.entry.decoded()
+    }
+
+    /// The instruction width must be 2 or 4 bytes.
+    #[inline]
+    pub fn fill(&mut self, insn: DecodedInsn, width: u32) {
+        *self.entry = DecodeCacheEntry {
+            tag: self.pc,
+            needs_full_check: needs_full_check(self.pc, &insn),
+            insn,
+            width: width as u8,
+        };
     }
 }
 
@@ -195,27 +213,21 @@ impl DecodeCache {
         }
     }
 
-    /// Return the direct-mapped slot for `pc`, whether it is a hit or a miss.
-    /// A miss must be filled through [`DecodeCacheEntry::fill`] with this
-    /// same `pc` (see its invariant).
     #[inline]
-    pub fn entry_mut(&mut self, pc: u32) -> &mut DecodeCacheEntry {
-        self.checked_entries(pc).0
+    pub fn slot(&mut self, pc: u32) -> Slot<'_> {
+        self.checked_slot(pc).0
     }
 
-    pub(super) fn checked_entries(
-        &mut self,
-        pc: u32,
-    ) -> (&mut DecodeCacheEntry, &mut DecodeCacheEntry) {
+    pub(super) fn checked_slot(&mut self, pc: u32) -> (Slot<'_>, &mut DecodeCacheEntry) {
         // SAFETY: index masks to CACHE_SIZE and the entries never resize.
-        let slot = unsafe { self.entries.get_unchecked_mut(Self::index(pc)) };
-        (slot, &mut self.transient)
+        let entry = unsafe { self.entries.get_unchecked_mut(Self::index(pc)) };
+        (Slot { entry, pc }, &mut self.transient)
     }
 
     /// Insert a decoded instruction into the cache.
     #[inline]
     pub fn insert(&mut self, pc: u32, insn: DecodedInsn, width: u32) {
-        self.entry_mut(pc).fill(pc, insn, width);
+        self.slot(pc).fill(insn, width);
     }
 
     /// Invalidate all cache entries.

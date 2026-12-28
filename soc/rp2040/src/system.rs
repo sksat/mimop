@@ -7039,16 +7039,15 @@ fn cached_decode<'c>(
     bus: &mut SystemBus<'_>,
     master: &MasterId,
 ) -> Result<(&'c DecodedInsn, u32, bool), execute::CpuError> {
-    let pc = cpu.pc;
-    let entry = cache.entry_mut(pc);
-    if !entry.matches(pc) {
-        fill_decode_entry(entry, pc, cpu, bus, master)?;
-        let (insn, width, full) = entry.decoded();
+    let mut slot = cache.slot(cpu.pc);
+    if !slot.hit() {
+        fill_decode_entry(&mut slot, cpu, bus, master)?;
+        let (insn, width, full) = slot.into_decoded();
         // A fetch from MMIO breaks this tick's batch even for a quiet instruction.
         // Keep the cached flag unchanged: a hit does not fetch from the bus.
         return Ok((insn, width, full || bus.effects.batch_break));
     }
-    Ok(entry.decoded())
+    Ok(slot.into_decoded())
 }
 
 /// A miss fetches, marks, and writes the selected slot in one cold call.
@@ -7056,15 +7055,14 @@ fn cached_decode<'c>(
 #[cold]
 #[inline(never)]
 fn fill_decode_entry(
-    entry: &mut crate::cpu::decode_cache::DecodeCacheEntry,
-    pc: u32,
+    slot: &mut crate::cpu::decode_cache::Slot<'_>,
     cpu: &CpuState,
     bus: &mut SystemBus<'_>,
     master: &MasterId,
 ) -> Result<(), execute::CpuError> {
     let (insn, width) = execute::fetch_decode(cpu, bus, master)?;
-    bus.bus.mark_code(pc, width);
-    entry.fill(pc, insn, width);
+    bus.bus.mark_code(cpu.pc, width);
+    slot.fill(insn, width);
     Ok(())
 }
 

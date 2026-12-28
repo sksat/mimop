@@ -430,12 +430,12 @@ pub struct Stm32g071System {
 #[cold]
 #[inline(never)]
 fn fill_decode_entry(
-    entry: &mut v6m::decode_cache::DecodeCacheEntry,
+    slot: &mut v6m::decode_cache::Slot<'_>,
     cpu: &CpuState<CortexM0Plus>,
     bus: &mut CpuBus<'_>,
 ) -> Result<(), v6m::execute::CpuError> {
     let (insn, width) = v6m::execute::fetch_decode(cpu, bus, &())?;
-    entry.fill(cpu.pc, insn, width);
+    slot.fill(insn, width);
     Ok(())
 }
 
@@ -1237,18 +1237,14 @@ impl Stm32g071System {
         let result = if protected {
             checked_step(&mut self.cpu, &mut self.cache, &mut wrapper)
         } else {
-            let entry = self.cache.entry_mut(pc);
-            if entry.matches(pc) {
-                let (insn, width, _) = entry.decoded();
-                v6m::execute::execute_decoded(&mut self.cpu, &mut wrapper, &(), insn, width)
+            let mut slot = self.cache.slot(pc);
+            if !slot.hit()
+                && let Err(e) = fill_decode_entry(&mut slot, &self.cpu, &mut wrapper)
+            {
+                Err(e)
             } else {
-                v6m::execute::fetch_decode(&self.cpu, &mut wrapper, &()).and_then(
-                    |(insn, width)| {
-                        entry.fill(pc, insn, width);
-                        let (insn, width, _) = entry.decoded();
-                        v6m::execute::execute_decoded(&mut self.cpu, &mut wrapper, &(), insn, width)
-                    },
-                )
+                let (insn, width, _) = slot.decoded();
+                v6m::execute::execute_decoded(&mut self.cpu, &mut wrapper, &(), insn, width)
             }
         };
         let touched = wrapper.touched_mmio;
@@ -1330,14 +1326,14 @@ impl Stm32g071System {
                 let before_mask = self.cpu.primask;
                 wrapper.now = now;
                 wrapper.pc = pc;
-                let entry = self.cache.entry_mut(pc);
-                if !entry.matches(pc)
-                    && let Err(e) = fill_decode_entry(entry, &self.cpu, &mut wrapper)
+                let mut slot = self.cache.slot(pc);
+                if !slot.hit()
+                    && let Err(e) = fill_decode_entry(&mut slot, &self.cpu, &mut wrapper)
                 {
                     exit_result = Some(Err(e));
                     break;
                 }
-                let (insn, width, full) = entry.decoded();
+                let (insn, width, full) = slot.decoded();
                 let result =
                     v6m::execute::execute_decoded(&mut self.cpu, &mut wrapper, &(), insn, width);
                 debug_assert!(full || result.is_ok() && !wrapper.code_write);
