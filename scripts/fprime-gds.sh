@@ -44,8 +44,10 @@ until [[ -L "$run/uart0" ]]; do
     sleep 0.1
 done
 
-# pyserial does not list pseudo-terminals, hence --uart-skip-port-check.
+# pyserial does not list pseudo-terminals, hence --uart-skip-port-check. The
+# default ZeroMQ sockets in /tmp are shared by every GDS of the user.
 "$bin/fprime-gds" -n --dictionary "$image/dictionary.json" \
     --communication-selection uart --uart-device "$run/uart0" --uart-skip-port-check \
     --framing-selection fprime \
+    --zmq-transport "ipc://$run/a" "ipc://$run/b" \
     --logs "$run/logs" --file-storage-directory "$run/files" "$@"
