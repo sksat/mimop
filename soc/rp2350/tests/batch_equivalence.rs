@@ -9964,3 +9964,41 @@ fn sevonpend_host_edges_at_window_entry() {
         check(make, 4);
     }
 }
+
+#[test]
+fn primask_keeps_wfe_asleep_until_peer_sev() {
+    for peer in [false, true] {
+        let mut worker = vec![0x3301; 180];
+        worker.extend([0xbf40, 0xe7fe]);
+        let make = || {
+            let sleeper = [0xbf20, 0x3501, 0xe7fe];
+            let setup = |s: &mut Rp2350System| {
+                cpu(s, 0).reg.primask = true;
+                s.nvic0.write_reg(0x100, 1);
+                s.periph.timer0.write(Tick(0), 0x40, 1);
+                s.periph.timer0.write(Tick(0), 0x10, 1);
+            };
+            if peer {
+                dual(&sleeper, &worker, setup)
+            } else {
+                single(&sleeper, setup)
+            }
+        };
+        for target in (147..=154).chain(178..=184).chain([512]) {
+            let mut reference = make();
+            for _ in 0..target {
+                assert!(reference.step_one());
+            }
+            let mut probe = make();
+            probe.run_until(Tick(target));
+            assert!(
+                reference.save_state().unwrap() == probe.save_state().unwrap(),
+                "peer={peer} tick={target}"
+            );
+            let awake = peer && target >= 181;
+            assert_eq!(probe.is_wfe_sleeping(0), !awake);
+            assert_eq!(probe.nvic0.is_pending(0), target >= 150);
+            assert_eq!(reg(&mut probe, 0, 5), u32::from(peer && target > 181));
+        }
+    }
+}

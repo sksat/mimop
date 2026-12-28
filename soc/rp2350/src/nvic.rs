@@ -46,8 +46,8 @@ pub const THREAD_EXECUTION_PRIORITY: u16 = 256;
 ///   bits are RES0 on RP2350 (same nibble layout as IPR), so we right-
 ///   shift by `PRIO_SHIFT` before comparing.
 ///
-/// WFE wake does not consult these fields, a deviation documented at
-/// [`crate::sysexc::has_wake_event`].
+/// These masks gate exception entry, so a masked IRQ can wake WFE only
+/// through an event such as SCR.SEVONPEND (RP2350 §3.3).
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct IrqMask {
     pub primask: bool,
@@ -594,7 +594,7 @@ mod tests {
     }
 
     #[test]
-    fn primask_blocks_dispatch_but_not_wfe_wake() {
+    fn primask_blocks_dispatch_without_changing_irq_eligibility() {
         let mut n = Nvic::new();
         n.write_reg(0x100, 1 << 5);
         n.set_pending(5);
@@ -804,17 +804,15 @@ mod tests {
             ..Default::default()
         };
         assert_eq!(n.highest_pending_irq(mask, cur), None);
-        // WFE wake still fires (mask-independent).
         assert!(n.has_actionable_irq(cur));
     }
 
     #[test]
-    fn primask_basepri_faultmask_dont_affect_wfe_wake() {
+    fn enabled_pending_irq_is_actionable_at_thread_priority() {
         let mut n = Nvic::new();
         n.write_reg(0x100, 1);
         n.set_pending(0);
         let cur = n.execution_priority();
-        // All three masks set — wake must still fire.
         assert!(n.has_actionable_irq(cur));
     }
 

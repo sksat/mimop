@@ -1153,24 +1153,12 @@ pub fn highest_pending(state: &CpuState, scs: &Scs, nvic: &Nvic) -> Option<Excep
     best.map(|(_, _, e)| e)
 }
 
-/// WFE wake test. Ignoring all three masks is a known deviation:
-/// independent of SCR.SEVONPEND, any pending
-/// exception — enabled IRQ, NMI, SHCSR-pended system exception (with its
-/// enable bit set, where it has one), PendSV or SysTick — whose priority
-/// beats the *active-exception* (group) priority wakes the core even when
-/// PRIMASK / BASEPRI / FAULTMASK block its dispatch.
-pub fn has_wake_event(scs: &Scs, nvic: &Nvic) -> bool {
-    let base = base_priority(scs, nvic);
-    pending_system_exceptions(scs).any(|exc| exception_priority(exc, scs, nvic) < base)
-        || (base > 0 && nvic.highest_pending_irq_below(base).is_some())
-}
-
 /// WFI wakeup test (ARMv8-M B2.1.3 RHRMJ): an *asynchronous* exception
 /// (NMI, PendSV, SysTick, IRQ — not a pended SVCall or fault) at a
 /// priority that, ignoring PRIMASK, would preempt — i.e. against the
 /// execution priority built from the active exceptions, BASEPRI and
-/// FAULTMASK with PRIMASK treated as 0. Unlike [`has_wake_event`] (WFE,
-/// which ignores all three masks), BASEPRI / FAULTMASK keep a WFI asleep.
+/// FAULTMASK with PRIMASK treated as 0. WFE has no such test: it resumes
+/// on an event or when [`highest_pending`] is taken.
 pub fn has_wfi_wake_event(state: &CpuState, scs: &Scs, nvic: &Nvic) -> bool {
     let mut mask = mask_of(state);
     mask.primask = false;
@@ -2187,51 +2175,66 @@ mod tests {
     }
 
     #[test]
-    fn shcsr_pended_system_exception_is_a_wake_event() {
-        let (_, _, _, mut scs) = setup();
+    fn shcsr_pended_system_exception_requires_enable_and_preemption() {
+        let (state, _, _, mut scs) = setup();
         let nvic = Nvic::new();
-        assert!(!has_wake_event(&scs, &nvic));
+        assert_eq!(highest_pending(&state, &scs, &nvic), None);
         scs.set_shcsr_bit(shcsr::SVCALLPENDED, true);
-        assert!(has_wake_event(&scs, &nvic), "pended SVCall wakes");
-        // Not above the active-exception priority: no wake.
+        assert_eq!(
+            highest_pending(&state, &scs, &nvic),
+            Some(Exception::SvCall)
+        );
+        // Not above the active-exception priority: no preemption.
         scs.write(0xD1C, 0x4000_0000); // SVCall priority 0x40
         scs.push_active(11);
-        assert!(!has_wake_event(&scs, &nvic));
+        assert_eq!(highest_pending(&state, &scs, &nvic), None);
         scs.pop_active();
         scs.set_shcsr_bit(shcsr::SVCALLPENDED, false);
-        // A pended UsageFault only wakes while enabled.
+        // A pended UsageFault can only preempt while enabled.
         scs.set_shcsr_bit(shcsr::USGFAULTPENDED, true);
-        assert!(!has_wake_event(&scs, &nvic));
+        assert_eq!(highest_pending(&state, &scs, &nvic), None);
         scs.set_shcsr_bit(shcsr::USGFAULTENA, true);
-        assert!(has_wake_event(&scs, &nvic));
+        assert_eq!(
+            highest_pending(&state, &scs, &nvic),
+            Some(Exception::UsageFault)
+        );
     }
 
     #[test]
-    fn disabled_pending_irq_does_not_wake_wfe_or_wfi() {
+    fn disabled_pending_irq_cannot_preempt_or_wake_wfi() {
         let (state, _, mut nvic, mut scs) = setup();
         scs.write(0xD10, 1 << 4);
         assert_eq!(scs.read(0xD10), 1 << 4);
         nvic.set_pending(25);
-        assert!(!has_wake_event(&scs, &nvic));
+        assert_eq!(highest_pending(&state, &scs, &nvic), None);
         assert!(!has_wfi_wake_event(&state, &scs, &nvic));
         nvic.write_reg(0x100, 1 << 25);
-        assert!(has_wake_event(&scs, &nvic));
+        assert_eq!(
+            highest_pending(&state, &scs, &nvic),
+            Some(Exception::Irq(25))
+        );
         assert!(has_wfi_wake_event(&state, &scs, &nvic));
     }
 
     #[test]
-    fn hardfault_active_blocks_every_irq_but_wfe_wake_ignores_masks_only() {
+    fn hardfault_blocks_irq_dispatch_and_wfi_wake() {
         let (mut state, _, mut nvic, mut scs) = setup();
         nvic.write_reg(0x100, 1);
         nvic.set_pending(0);
-        assert!(has_wake_event(&scs, &nvic));
+        assert_eq!(
+            highest_pending(&state, &scs, &nvic),
+            Some(Exception::Irq(0))
+        );
         state.primask = true;
         assert_eq!(highest_pending(&state, &scs, &nvic), None);
-        assert!(has_wake_event(&scs, &nvic), "PRIMASK does not block wake");
+        assert!(
+            has_wfi_wake_event(&state, &scs, &nvic),
+            "PRIMASK does not block wake"
+        );
         state.primask = false;
         scs.push_active(3);
         assert_eq!(highest_pending(&state, &scs, &nvic), None);
-        assert!(!has_wake_event(&scs, &nvic));
+        assert!(!has_wfi_wake_event(&state, &scs, &nvic));
     }
 
     // --- Fault step F3: NMI / PendSV / SysTick / IACCVIOL / PRIGROUP ---
@@ -2254,7 +2257,7 @@ mod tests {
         scs.push_active(3); // in HardFault
         scs.set_nmi_pending(true);
         assert_eq!(highest_pending(&state, &scs, &nvic), Some(Exception::Nmi));
-        assert!(has_wake_event(&scs, &nvic));
+        assert!(has_wfi_wake_event(&state, &scs, &nvic));
         assert_eq!(
             take(&mut state, &mut bus, &mut nvic, &mut scs, Exception::Nmi),
             Exception::Nmi
@@ -2267,7 +2270,7 @@ mod tests {
         // NMI cannot preempt itself.
         scs.set_nmi_pending(true);
         assert_eq!(highest_pending(&state, &scs, &nvic), None);
-        assert!(!has_wake_event(&scs, &nvic));
+        assert!(!has_wfi_wake_event(&state, &scs, &nvic));
     }
 
     #[test]
@@ -2320,7 +2323,7 @@ mod tests {
         scs.write(0xD20, 0x4080_0000); // SysTick = 4, PendSV = 8
         scs.write(0xD04, 1 << 28); // PENDSVSET
         scs.write(0xD04, 1 << 26); // PENDSTSET
-        assert!(has_wake_event(&scs, &nvic));
+        assert!(has_wfi_wake_event(&state, &scs, &nvic));
         // SysTick (4) outranks PendSV (8).
         assert_eq!(
             highest_pending(&state, &scs, &nvic),
@@ -2347,12 +2350,12 @@ mod tests {
         assert!(!scs.pendsv_set());
         assert_eq!(scs.vectactive(), 14);
         assert!(scs.shcsr() & shcsr::PENDSVACT != 0);
-        // PRIMASK blocks PendSV / SysTick dispatch but not their wake.
+        // PRIMASK blocks PendSV / SysTick dispatch but permits WFI wake.
         scs.pop_active();
         state.primask = true;
         scs.write(0xD04, 1 << 28);
         assert_eq!(highest_pending(&state, &scs, &nvic), None);
-        assert!(has_wake_event(&scs, &nvic));
+        assert!(has_wfi_wake_event(&state, &scs, &nvic));
     }
 
     #[test]
@@ -2380,12 +2383,12 @@ mod tests {
             highest_pending(&state, &scs, &nvic),
             Some(Exception::Irq(1))
         );
-        assert!(has_wake_event(&scs, &nvic));
+        assert!(has_wfi_wake_event(&state, &scs, &nvic));
         // PRIGROUP 4: group = bits [7:5] -> 3 and 2 share group 2.
         scs.write(0xD0C, 0x05FA_0400);
         assert_eq!(execution_priority(&state, &scs, &nvic), 2);
         assert_eq!(highest_pending(&state, &scs, &nvic), None);
-        assert!(!has_wake_event(&scs, &nvic));
+        assert!(!has_wfi_wake_event(&state, &scs, &nvic));
         // Priority 1 is group 0: preempts.
         nvic.write_reg(0x400, 0x0000_1030);
         assert_eq!(
@@ -2776,8 +2779,7 @@ mod tests {
         assert!(has_wfi_wake_event(&state, &scs, &nvic), "BASEPRI = 9");
         state.faultmask = true;
         assert!(!has_wfi_wake_event(&state, &scs, &nvic), "FAULTMASK");
-        // (The WFE rule, `has_wake_event`, ignores all three masks.)
-        assert!(has_wake_event(&scs, &nvic));
+        assert_eq!(highest_pending(&state, &scs, &nvic), None);
     }
 
     #[test]

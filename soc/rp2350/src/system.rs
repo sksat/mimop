@@ -4728,9 +4728,8 @@ impl Rp2350System {
     /// target memory regions only, so a `SimpleBusOnly` view is sufficient
     /// and avoids the double-borrow against the per-core NVIC / SCS.
     ///
-    /// Wake and dispatch are separate decisions: WFI ignores PRIMASK, and
-    /// WFE ignores all three masks here (see [`crate::sysexc::has_wake_event`]
-    /// for that deviation), while dispatch applies them.
+    /// Without an event (RP2350 §3.3, SCR.SEVONPEND), WFE needs exception
+    /// entry to resume. WFI can wake before dispatch despite PRIMASK.
     fn check_pending_irqs(&mut self, core_id: u32) {
         // Profile: count every per-core IRQ-arbitration probe, even when
         // it returns early (RISC-V core or no pending IRQ). Mirrors RP2040.
@@ -4781,11 +4780,6 @@ impl Rp2350System {
         if !nvic.any_pending_enabled() && !scs.any_system_exception_pending() {
             return;
         }
-        if self.wfe_sleeping[core_id as usize] && crate::sysexc::has_wake_event(scs, nvic) {
-            self.wfe_sleeping[core_id as usize] = false;
-        }
-        // WFI wake (ARMv8-M B2.1.3): an asynchronous exception that would
-        // preempt with PRIMASK treated as 0 (BASEPRI / FAULTMASK apply).
         if self.wfi_sleeping[core_id as usize]
             && crate::sysexc::has_wfi_wake_event(state, scs, nvic)
         {
@@ -11544,10 +11538,8 @@ mod tests {
         );
     }
 
-    /// WFE wake must observe pending IRQs even when BASEPRI/FAULTMASK
-    /// would otherwise block dispatch — mirror of the PRIMASK test.
     #[test]
-    fn wfe_wakes_with_basepri_blocking() {
+    fn basepri_blocks_wfe_wake_at_the_threshold() {
         let mut sys = Rp2350System::new();
         install_b_dot_loop_and_handler(&mut sys);
 
@@ -11557,19 +11549,13 @@ mod tests {
         state.reg.basepri = 0x10; // very restrictive (block everything down to prio 1)
         sys.wfe_sleeping[0] = true;
 
-        // IRQ0 at default priority 0 — still blocked by BASEPRI=0x10
-        // (level 1 blocks any priority >= 1, but priority 0 dispatches).
-        // To pin down "blocked", raise IRQ0 priority to 1.
         sys.nvic0.write_reg(0x400, 0x10);
 
         sys.periph.timer0.write(Tick(0), 0x040, 0x01);
         sys.periph.timer0.write(Tick(0), 0x044, 0x01);
 
         assert!(sys.step_one(), "halted: {:?}", sys.halt_reason());
-        assert!(
-            !sys.wfe_sleeping[0],
-            "WFE must wake on pending IRQ even when BASEPRI blocks"
-        );
+        assert!(sys.wfe_sleeping[0]);
         assert!(sys.nvic0.is_pending(0));
         let CpuCore::Arm(s) = &sys.core0 else {
             unreachable!()
@@ -11943,31 +11929,15 @@ mod tests {
         );
     }
 
-    // ------------------------------------------------------------------------
-    // WFE wake fires on a PRIMASK-blocked pending IRQ.
-    //
-    // The masking deviation in `sysexc::has_wake_event` applies even
-    // with SCR.SEVONPEND clear.
-    // Dispatch stays gated by PRIMASK.
-    // ------------------------------------------------------------------------
-
-    /// Manually place core0 in WFE sleep with PRIMASK=1, pend an IRQ, then
-    /// confirm the post-step settle wakes the core but does NOT dispatch.
     #[test]
-    fn wfe_wakes_on_pending_irq_even_with_primask_set() {
+    fn primask_keeps_wfe_asleep_until_exception_entry() {
         let mut sys = Rp2350System::new();
         install_b_dot_loop_and_handler(&mut sys);
 
-        // Drop into WFE sleep on core0 with PRIMASK=1. Use the same fixture
-        // entry as the dispatch tests so the IRQ has a place to land if
-        // dispatch *were* to fire (it must not, while PRIMASK is set).
         let CpuCore::Arm(state) = &mut sys.core0 else {
             unreachable!()
         };
         state.reg.primask = true;
-        // Pre-WFE state must match what the CPU would leave behind after
-        // executing WFE with no event pending: `wfe_sleeping=true`, event
-        // register clear, mode Thread, PC pinned at the loop body.
         sys.wfe_sleeping[0] = true;
 
         // Arm + force TIMER0 alarm0 IRQ — INTE+INTF makes INTS=1 deterministically
@@ -11975,14 +11945,8 @@ mod tests {
         sys.periph.timer0.write(Tick(0), 0x040, 0x01);
         sys.periph.timer0.write(Tick(0), 0x044, 0x01);
 
-        // Single settle step: timer settle pends NVIC IRQ0, check_pending_irqs
-        // must observe the actionable IRQ and wake the core. Dispatch is
-        // still PRIMASK-blocked.
         assert!(sys.step_one(), "halted: {:?}", sys.halt_reason());
-        assert!(
-            !sys.wfe_sleeping[0],
-            "WFE must wake on pending IRQ even when PRIMASK=1"
-        );
+        assert!(sys.wfe_sleeping[0]);
         assert!(
             sys.nvic0.is_pending(0),
             "IRQ stays pending while PRIMASK blocks dispatch"
@@ -14140,26 +14104,32 @@ mod tests {
     }
 
     #[test]
-    fn systick_wakes_a_wfe_sleeper_with_primask_set() {
-        let mut sys = f3_boot();
-        if let CpuCore::Arm(state) = &mut sys.core0 {
-            state.primask = true;
-        }
-        sysbus_write32(&mut sys, 0xE000_E000 + SYST_RVR, 4);
-        sysbus_write32(
-            &mut sys,
-            0xE000_E000 + SYST_CSR,
-            systick_csr::ENABLE | systick_csr::TICKINT | systick_csr::CLKSOURCE,
-        );
-        sys.wfe_sleeping[0] = true;
-        for _ in 0..4 {
+    fn masked_systick_wakes_wfe_only_with_sevonpend() {
+        for sev in [false, true] {
+            let mut sys = f3_boot();
+            if sev {
+                sys.scs0.write(0xd10, crate::scs::scr::SEVONPEND);
+            }
+            if let CpuCore::Arm(state) = &mut sys.core0 {
+                state.primask = true;
+            }
+            sysbus_write32(&mut sys, 0xE000_E000 + SYST_RVR, 4);
+            sysbus_write32(
+                &mut sys,
+                0xE000_E000 + SYST_CSR,
+                systick_csr::ENABLE | systick_csr::TICKINT | systick_csr::CLKSOURCE,
+            );
+            sys.wfe_sleeping[0] = true;
+            for _ in 0..4 {
+                assert!(sys.step_one());
+                assert!(sys.wfe_sleeping[0], "asleep until SysTick pends");
+            }
             assert!(sys.step_one());
-            assert!(sys.wfe_sleeping[0], "asleep until SysTick pends");
+            assert_eq!(sys.wfe_sleeping[0], !sev);
+            assert_eq!(sys.event_register(0), sev);
+            assert!(sys.scs0.pendst_set(), "PRIMASK blocks dispatch");
+            assert_eq!(sys.scs0.vectactive(), 0);
         }
-        assert!(sys.step_one());
-        assert!(!sys.wfe_sleeping[0], "SysTick pend is a wake event");
-        assert!(sys.scs0.pendst_set(), "PRIMASK blocks dispatch");
-        assert_eq!(sys.scs0.vectactive(), 0);
     }
 
     #[test]
