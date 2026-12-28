@@ -2041,9 +2041,12 @@ VCD stimulus は board の `pin_by_name` で信号名を自動対応する。ess
 - **入力の時刻と再現**: 実行を仮想時間 1 ms 以下の区間に切り、区間の境界でだけ外部と読み書きする。読んだ byte は `Session::push_host_input` が境界の tick で適用し、`AppliedLog` に残す。`--record-input` の記録を `--input` で与えれば、同じ境界の tick に同じ byte が届くので、相手がいなくても UART の出力と最後の状態が一致する。実時間が影響するのは「どの境界で届いたか」だけで、それは記録に含まれる。9 種類の基板で、実際の接続と再生を比べて確かめている。
 - **受信の速さ**: 届いた byte は、`--input` の UART 入力と同じく、firmware が設定した baud rate で RX に入る。前に渡した byte が残っている間は次を読まないので、相手が速く送っても OS の buffer で待つ。
 - **実時間との同期**: pty か TCP をつなぐと、既定で仮想時間を実時間に合わせる (`--speed 1`)。合わせないと emulator が先に進み、GDS の 1 秒の操作の間に Pico 2 の F Prime は約 35 秒進む。区間を走らせた後、余った時間だけ眠る。emulator が実時間に追いつかないときは、遅れを取り戻そうとせずに基準の時刻をずらし、警告を出す。仮想時間への換算は `Timeline` を使うので、クロックが変わってもずれない。
-- **相手を待つ**: 既定では、全部の相手がつながるまで最初の命令を実行しない。pyserial は device を開くときに受信済みの byte を捨てるので、先に走らせると起動時の出力が失われるためである。`,nowait` を付けると待たない。途中で相手が抜けた間の出力は捨てる。相手がつながったまま読まないときは一定量まで溜め、溢れた分は捨てて byte 数を報告する。firmware は送信側で待たされない。UART に flow control の線が無いときの実機と同じである。
-- **接続先**: 既定は pty とした。GDS も含めて、serial device を開くプログラムが変更なしで使えるためである。TCP は 127.0.0.1 だけで listen し、同時に 1 接続だけを受ける。pty は `rustix` の安全な API で作る。
-- **制限**: `check` は実時間の入力を持てないので、`file:` だけを受け付ける。debugger、scenario、保存状態、semihosting とは併用できない。`--trace` や `--vcd` は step ごとに進むため、長い sleep を 1 step で飛び越えると、その間の入力は sleep の後に届く。適用した入力の記録は memory に溜まるので、長時間の実行では送った量に比例して増える。
+- **相手を待つ**: 既定では、全部の相手がつながるまで最初の命令を実行しない。pyserial は device を開くときに受信済みの byte を捨てるので、先に走らせると起動時の出力が失われるためである。`,nowait` を付けると待たない。途中で相手が抜けた間の出力は捨てる。相手がつながったまま読まないときは一定量まで溜め、溢れた分は捨てて byte 数を報告する。実行の終わりには、残りを読む時間を最大 1 秒与え、読まれなかった byte 数を報告する。pty では kernel に渡した byte も master を閉じると消えるので、slave の入力 queue が空になるのを待つ。firmware は送信側で待たされない。UART に flow control の線が無いときの実機と同じである。
+- **接続先**: まず pty を選んだ。GDS も含めて、serial device を開くプログラムが変更なしで使えるためである。TCP は 127.0.0.1 だけで listen し、同時に 1 接続だけを受ける。pty は `rustix` の安全な API で作る。QEMU (`-serial pty` / `tcp:`) と Renode (`CreateUartPtyTerminal` / `CreateServerSocketTerminal`) も同じ 2 種類を持つ。実行時に標準入出力へつなぐ方式は、essiun 自身の表示と混ざるので採らなかった。TCP だけにして `socat` で device に変換する方式は、利用者に別の道具を求めるので採らなかった。
+- **切断**: 書き込みが失敗しても、相手が閉じる前に送った byte は受信側に残っている。そこで書き込みだけを止め、EOF まで読んでから切断とみなす。TCP の EOF は QEMU と同じく切断として扱い、送信側だけを閉じた相手には返事を続けない。閉じたことと区別できず、firmware が何も送らない限り次の接続を受けられなくなるためである。
+- **残った link**: SIGKILL などで終わると `pty:LINK` の symlink が残る。kernel は空いた最小の番号を割り当てるので、次の実行の pty は同じ `/dev/pts/N` になりやすく、古い link は切れて見えない。切れた link と、自分の新しい slave を指す link を古いものとみなして置き換える。他の pty を指す link は、別の実行が使っているかもしれないのでエラーにする。
+- **再生の終わり**: 接続した実行には tick の上限が無いが、再生では通常の既定 (100000 tick) が効く。既定を入力に応じて変えると `run` の他の使い方と食い違うので変えず、終了時に再生用の `--input` と `--timeout` を表示する。予定した入力が残ったまま上限で終わったときは警告する。
+- **制限**: pty は Unix だけで使える。Windows では `tcp:` を使う。`check` は実時間の入力を持てないので、`file:` だけを受け付ける。debugger、scenario、保存状態、semihosting とは併用できない。`--trace` や `--vcd` は step ごとに進むため、長い sleep を 1 step で飛び越えると、その間の入力は sleep の後に届く。適用した入力の記録は memory に溜まるので、長時間の実行では送った量に比例して増える。
 
 ### 11.7 シナリオ (TypeScript)
 
@@ -3020,7 +3023,9 @@ F Prime の Health は 1 Hz で各 component に ping を送り、答えが無�
 
 起動直後の約 1 秒の event は GDS の画面に出ない。GDS の UART の process が ZeroMQ で配り始めてから、画面の process が購読するまでに約 1 秒かかり、その間の packet は捨てられる。essiun は全 byte を渡しており、実機でも同じになる。version は `CdhCore.version.VERSION` でもう一度得られる。gds の case は画面を出さずに GDS を起動し、GDS の pytest 用 API で command の応答、version の event、telemetry を確かめてから、記録した入力を GDS 無しで再生して byte 列を比べる。
 
-gds を除く 3 board の 30 trial は、build 込みで約 90 秒 (Ryzen 7 7840U の 6 thread)、1 trial の実行は 0.2〜0.8 秒である。`.github/workflows/fprime.yml` が夜間と手動で走らせ、push・PR の CI には入れない。
+GDS で使えるのは command、event、telemetry である。deployment は `CdhCore` と `ComFprime` しか import せず、`FileUplink`、`FileDownlink`、command sequencer、`PrmDb` を持たないので、file の転送、sequence、parameter は使えない。GDS は応答を待たないので、upload した file や sequence を board が捨てても `FINISHED` 100% と表示する。GDS の ZeroMQ の socket は既定で `/tmp` の利用者ごとに 1 組なので、script と試験は実行ごとの directory に置き、複数の GDS が混ざらないようにする。
+
+gds を除く 3 board の 30 trial は、build 込みで約 90 秒 (Ryzen 7 7840U の 6 thread)、1 trial の実行は 0.2〜0.8 秒である。gds の 3 trial は実時間で動き、1 trial が約 5.3 秒、順に走らせて 16 秒かかる。firmware は他の trial と共有するので build は増えない。並列に走る 33 trial 全体では、build 済みの状態で 6.3 秒になる。Python 環境の準備は `fprime-gds-requirements.txt` で 11 秒から 14 秒に、131 MB から 194 MB に増える。`.github/workflows/fprime.yml` が夜間と手動で走らせ、push・PR の CI には入れない。
 
 **Tock / Hubris test layer (2026-12)**: `third_party/{tock,libtock-rs,hubris}` をそれぞれ release-2.3.0 (`0fcb31d7`)、`b7f17591`、`cf1c0502` に pin する。各 tree の `rust-toolchain.toml` から channel を読み、親の Cargo が設定した toolchain、wrapper、flags、target directory、jobserver などを子 process に引き継がせない。Tock kernel、libtock-rs、Hubris は staging 内に `git clone --shared` し、submodule の HEAD を detach して build する。Pico は USB CDC を使えないので board のコメントに従い UART0 に切り替える patch を当てる。Hubris の xtask は git の履歴を参照し、tree 内の target に書き込むので、`cargo xtask dist --dangerously-skip-path-check app/demo-stm32h7-nucleo/app-h743.toml` で得た dist/default の final.elf とシンボル付きの kernel、idle をそれぞれ final.elf、kernel.elf、idle.elf として取り出して作業用 tree を消す。home directory が埋め込まれるため path の検査を外す。
 

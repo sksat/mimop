@@ -662,7 +662,13 @@ python -m serial.tools.miniterm /tmp/board 115200
 
 - The firmware starts once every peer is connected, so its first output is not
   lost. `pty,nowait` and `tcp:PORT,nowait` start at once. A peer may leave and
-  come back; output in between is dropped.
+  come back; output in between is dropped. A TCP peer that closes only its
+  sending side counts as gone, so keep the connection open until the reply is in.
+- When the run ends, a connected peer has up to 1 s to read the rest. What it
+  leaves is reported as dropped.
+- `LINK` is removed at the end. If essiun is killed the link stays behind, and
+  the next run with the same `LINK` replaces it. Stop a peer that keeps retrying
+  before you kill essiun: the old link can come to name another terminal.
 - Such a run keeps virtual time at wall-clock time. `--speed 2` or `--speed max`
   changes that, also without `--uart`. If the emulation is slower than that, it
   runs late, with a warning.
@@ -671,8 +677,10 @@ python -m serial.tools.miniterm /tmp/board 115200
   not matter. Pico, Pico 2, both XIAOs and Blue Pill take input on all their
   UARTs, the other boards on port 0.
 - `--record-input` stores the bytes with the virtual time at which the firmware
-  got them. `essiun run fw.elf --input rec.toml` then repeats the session
-  exactly, without the peer. Add `--uart 0=file:out.bin` to keep the output.
+  got them. `essiun run fw.elf --input rec.toml --timeout TICK` then repeats the
+  session exactly, without the peer. The run prints its `TICK` when it ends;
+  without `--timeout` the replay would stop after the default 100000 ticks. Add
+  `--uart 0=file:out.bin` to keep the output.
 - `check` accepts only `file:`. `--uart` cannot be combined with `--scenario`,
   `--load-state`, `--save-state`, `--semihosting`, `--gdb` or `--bmp`.
 
@@ -1009,12 +1017,21 @@ where the GDS logs and the recorded input are. Options after the board go to
 - The version events of the first second do not show up. The GDS drops what
   arrives before all its processes are connected to each other. Send
   `CdhCore.version.VERSION` with `ALL` to get them.
-- The deployment has no file buffers, so it cannot transfer files (Uplink and
-  Downlink).
+- Commands, events and channels work. Files, sequences and parameters do not,
+  because the deployment has no components for them (`FileUplink`,
+  `FileDownlink`, a command sequencer, `PrmDb`). The GDS does not notice: it
+  shows an uploaded file or sequence as `FINISHED`, 100%, although the board
+  drops it. A large upload also overruns the UART receive buffer
+  (`RxOverrun` events).
+- The GDS can be restarted while essiun runs, and essiun can be restarted on the
+  same `pty:LINK` while the GDS stays open. The script stops both together, so
+  start the two commands yourself for that. While the link is missing, the GDS
+  retries without a pause and keeps one CPU core busy.
 - For another F Prime deployment, use the two commands in the script: `essiun
-  run --uart 0=pty:LINK` and `fprime-gds -n --communication-selection uart
-  --uart-device LINK --uart-skip-port-check`. `--framing-selection` has to match
-  the deployment.
+  run --uart 0=pty:LINK` and `fprime-gds -n --dictionary DICTIONARY.json
+  --communication-selection uart --uart-device LINK --uart-skip-port-check`.
+  `--framing-selection` has to match the deployment. To run two GDS at a time,
+  give each its own `--zmq-transport` and `--gui-port`.
 
 The `gds` case of the test runs the GDS without its page, sends commands through
 its test API and replays the recorded input. It is ignored if the GDS is not

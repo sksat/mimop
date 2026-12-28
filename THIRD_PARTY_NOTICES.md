@@ -284,7 +284,10 @@ The module commits are the ones Zephyr v4.5.1's `west.yml` pins; the
 SDK 1.0.1 toolchain that `scripts/zephyr-sdk.sh` downloads is not part of the
 repository. Neither are F Prime (<https://github.com/nasa/fprime>) and
 fprime-zephyr (<https://github.com/fprime-community/fprime-zephyr>), both
-Apache-2.0, which `scripts/fprime.sh` clones to build test firmware.
+Apache-2.0, which `scripts/fprime.sh` clones to build test firmware, nor the
+F Prime ground system (<https://github.com/fprime-community/fprime-gds>),
+Apache-2.0, which is installed from PyPI with its dependencies
+(`scripts/fprime-gds-requirements.txt`).
 
 ## Hubris, Tock and libtock-rs (MPL-2.0; Apache-2.0 OR MIT)
 
