@@ -24,7 +24,9 @@
 //!   reservation, whatever the address.
 //! * Every Exclusive → Open transition latches an event for the owner
 //!   (Armv8-M DDI0553B B9.3.1 RNWWH, RP2350 §2.1.6.1), including its own
-//!   exclusive write or off-SRAM exclusive read. Replacing a reservation
+//!   exclusive write or off-SRAM exclusive read. Datasheet §3.3 names only
+//!   the loss to another master, but pico-sdk's `pico_sync` relies on the
+//!   event of the core's own exclusive write. Replacing a reservation
 //!   stays Exclusive. Reset discards both the reservation and the event.
 //! * CLREX does not touch global state (it only clears the local monitor).
 //! * Exclusives are supported only on main SRAM

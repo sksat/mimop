@@ -6126,12 +6126,15 @@ impl Rp2350System {
     ///
     /// There is deliberately no length cap: every other state that could
     /// change what a settle does either is one of those deadlines or ends
-    /// the window by a `batch_break` (non-local CPU MMIO, faults and
-    /// errors, exception entry/return, and DMA escape). WFE / WFI / SEV do
-    /// not end the window: window entry excludes pending/asserted IRQs and
-    /// every deadline that could raise one, so nothing inside the window
-    /// can wake a sleeper; SEV only changes event registers and wakes a WFE
-    /// core, which is run in the same lockstep as `step_one`. A core that
+    /// the window by a `batch_break` (non-local CPU MMIO, a store that
+    /// takes the peer's reservation, faults and errors, exception
+    /// entry/return, and DMA escape). WFE / WFI / SEV do not end the
+    /// window: window entry excludes pending/asserted IRQs and every
+    /// deadline that could raise one, so only the awake core can wake a
+    /// sleeper. Its SEV does so in the same lockstep as `step_one`, and
+    /// FIFO MMIO or a store that takes the sleeper's reservation breaks the
+    /// batch. A core's own reservation loss sets an event that only its own
+    /// next WFE sees, so it ends nothing. A core that
     /// falls asleep mid-window takes the O(1) all-asleep skip in
     /// `run_cpu_only_ticks`. Host input arrives only between `run_until`
     /// calls, so a long window cannot miss it.
