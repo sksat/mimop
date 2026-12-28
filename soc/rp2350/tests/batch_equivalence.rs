@@ -1093,19 +1093,20 @@ fn fused_alu_it_and_branch_loop() {
 fn fused_cache_aliases_and_same_encoding() {
     fn make() -> Rp2350System {
         let mut sys = parked_loop();
-        // Two branch sites share one cache slot at an 8 KiB separation.
+        // b.w to each other's slot in the decode cache.
+        const { assert!(2 * essiun_rp2350::cpu::decode_cache::ENTRIES == 0x8000) };
         sys.bus
             .sram_mut()
-            .load(0x2000_0000, &0xf001u16.to_le_bytes());
+            .load(0x2000_0000, &0xf007u16.to_le_bytes());
         sys.bus
             .sram_mut()
             .load(0x2000_0002, &0xbffeu16.to_le_bytes());
         sys.bus
             .sram_mut()
-            .load(0x2000_2000, &0xf7fdu16.to_le_bytes());
+            .load(0x2000_8000, &0xf7f7u16.to_le_bytes());
         sys.bus
             .sram_mut()
-            .load(0x2000_2002, &0xbffeu16.to_le_bytes());
+            .load(0x2000_8002, &0xbffeu16.to_le_bytes());
         sys
     }
     compare_every_tick(make);
@@ -1114,7 +1115,7 @@ fn fused_cache_aliases_and_same_encoding() {
     assert!(sys.fused_ticks() > 100);
     let mut stepped = make();
     stepped.step_one();
-    assert_eq!(cpu(&mut stepped, 0).pc(), 0x2000_2000);
+    assert_eq!(cpu(&mut stepped, 0).pc(), 0x2000_8000);
     stepped.step_one();
     assert_eq!(cpu(&mut stepped, 0).pc(), 0x2000_0000);
 }

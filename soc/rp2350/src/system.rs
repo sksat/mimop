@@ -14982,7 +14982,7 @@ mod tests {
     #[test]
     fn decode_cache_is_shared_by_both_cores_without_mixing_their_code() {
         // core0 at X: movs r0, #1 ; b X. core1 at Y, which maps to the same
-        // cache slots (8 KiB apart): movs r0, #2 ; b Y. Each core must keep
+        // cache slots: movs r0, #2 ; b Y. Each core must keep
         // running its own code while they evict each other's entries.
         let y = DC_CODE + 2 * crate::cpu::decode_cache::ENTRIES as u32;
         let mut sys = dc_boot(&[0x2001, 0xE7FD]);

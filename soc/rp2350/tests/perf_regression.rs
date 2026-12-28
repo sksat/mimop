@@ -281,8 +281,8 @@ fn perf_block_cache_overflow() {
     }
 }
 
-/// Two blocks of 1023 adds in SRAM 8 KiB apart — exactly the decode
-/// cache's span (`decode_cache::ENTRIES` halfwords), so every instruction
+/// Two blocks of 1023 adds in SRAM, exactly the decode cache's span
+/// (`decode_cache::ENTRIES` halfwords) apart, so every instruction
 /// of one block shares its slot with the instruction at the same offset of
 /// the other — each ending in a `b.w` to the other block. Block A is
 /// `adds r0, #1`; block B is `adds r1, #1` when `thrash` (each slot
