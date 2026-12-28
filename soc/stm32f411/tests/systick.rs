@@ -1,4 +1,4 @@
-use essiun_core::time::Tick;
+use essiun_core::{state::SaveState, time::Tick};
 use essiun_stm32f411::system::Stm32f411System;
 
 const CSR: u32 = 0xe000_e010;
@@ -154,4 +154,20 @@ fn firmware_countflag_polling_matches_step_one_at_batch_boundaries() {
         }
         assert!(batched.cpu().r[1] > 0);
     }
+}
+
+#[test]
+fn sevonpend_visible_at_wrap_in_both_loops() {
+    let mut s = machine();
+    s.cpu_write32(0xe000_ed10, 16).unwrap();
+    s.cpu_write32(RVR, 3).unwrap();
+    s.cpu_write32(CSR, 7).unwrap();
+    let mut batched = s.fork().unwrap();
+    batched.run_until(Tick(4));
+    for _ in 0..4 {
+        assert!(s.step_one());
+    }
+    assert!(batched.event_register());
+    assert!(s.event_register());
+    assert!(s.save_state().unwrap() == batched.save_state().unwrap());
 }

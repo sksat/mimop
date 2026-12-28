@@ -1,4 +1,8 @@
-use essiun_core::{bus::BusAccessor, state::SaveState, time::Tick};
+use essiun_core::{
+    bus::BusAccessor,
+    state::{SaveState, StateCodec},
+    time::Tick,
+};
 use essiun_stm32f411::{memory_map as m, system::Stm32f411System};
 use proptest::prelude::*;
 
@@ -40,6 +44,15 @@ fn compare_paths(
             batched.executed_instructions(),
             "at tick {end}"
         );
+        let state = |s: &Stm32f411System| {
+            let mut s = s.fork().unwrap();
+            // Fast-forwarding can leave lazy counters based at an earlier tick.
+            for addr in [0xe000_e018, m::TIM2_BASE + 0x24] {
+                let _ = s.cpu_read32(addr);
+            }
+            s.save_state_with(StateCodec::Postcard).unwrap()
+        };
+        assert!(state(&reference) == state(&batched), "state at tick {end}");
     }
     (reference, batched)
 }

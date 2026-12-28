@@ -289,6 +289,7 @@ impl<C: F4Chip> Stm32f4System<C> {
         }
         if self.scs.systick_deadline() <= self.tick.0 {
             self.scs.consume_systick(self.tick.0);
+            self.sleep.observe_pending(&self.scs);
         }
         let event_due = self.bus.set_now_with_deadline(self.tick, deadline);
         if touched || event_due {

@@ -49,6 +49,20 @@ fn systick_wrap_interrupts_polling() {
 }
 
 #[test]
+fn sevonpend_event_at_the_run_limit() {
+    let make = || {
+        let mut s = machine(&[0xe7fe]);
+        for (addr, value) in [(0xe000_ed10, 16), (0xe000_e014, 3), (0xe000_e010, 7)] {
+            s.cpu_write32(addr, value).unwrap();
+        }
+        s
+    };
+    let mut b = make();
+    compare(&mut make(), &mut b, &[4]);
+    assert!(b.event_register());
+}
+
+#[test]
 fn irq96_interrupts_usart_poll_at_180_mhz() {
     let (mut a, mut b) = (pll_r_poll(), pll_r_poll());
     compare(&mut a, &mut b, &[1, 100]);

@@ -126,6 +126,7 @@ All crates in the workspace share one version and are released together.
 
 - A UART input longer than 512 bytes no longer stops a run on Pico with "UART retry tick does not advance".
 - STM32G071 and RP2350 set the event register of the core on exception entry and return, as the other Cortex-M SoCs already did. A WFE that follows an interrupt now completes at once instead of sleeping.
+- STM32F411 and STM32F446: a SysTick interrupt that becomes pending as `step_one` returns sets the event register (SCR.SEVONPEND) at once, as `run_until` already did. Saved states taken at that tick no longer depend on how the run was stepped.
 - STM32G071: an EXTI event or SEVONPEND no longer ends a WFI sleep. STM32G071 and RP2040: an interrupt masked by PRIMASK no longer ends a WFE sleep unless SCR.SEVONPEND is set. The saved-state schemas of STM32G071 and Nucleo-G071RB change from 6 to 7, so earlier states are rejected.
 - RP2350: an interrupt that is masked, or cannot preempt the active handler, no longer ends a WFE sleep unless SCR.SEVONPEND is set.
 - RP2350: a core whose reservation at the global exclusive monitor ends now receives an event. A write by the other core or by DMA ends it, and so does the core's own store-exclusive. A lock waiter that sleeps in WFE after a load-exclusive wakes on the store that releases the lock, even without SEV, and the first WFE after taking a software spin lock completes at once, as pico-sdk expects. A debugger write also ends the reservations of both cores, which approximates silicon.
