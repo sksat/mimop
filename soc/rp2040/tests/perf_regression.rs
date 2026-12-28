@@ -512,9 +512,8 @@ fn perf_dualcore_contention() {
 // Decode cache scenarios
 // ---------------------------------------------------------------------------
 
-/// Decode cache thrash: 5000 unique instruction addresses in a loop (10KB),
-/// exceeding the 4096-entry (8KB) decode cache. Near-100% miss rate.
-/// Compared with blink_simple (100% hit), the ratio detects cache regressions.
+/// Two blocks of 1000 NOPs and a BX alternate 32 KiB apart so every
+/// fetch evicts its counterpart, isolating the decode miss penalty.
 #[test]
 fn perf_decode_cache_thrash() {
     let _serial = serialize_perf_test();
@@ -525,5 +524,60 @@ fn perf_decode_cache_thrash() {
         0.25, // Allow for higher cache miss costs under load.
         15_000_000.0,
         "Check: decode cache miss penalty, fetch+decode overhead.",
+    );
+}
+
+#[test]
+fn perf_large_loop() {
+    let _serial = serialize_perf_test();
+    const TICKS: u64 = if cfg!(debug_assertions) {
+        50_000
+    } else {
+        2_000_000
+    };
+
+    fn make(halfwords: usize) -> Rp2040System {
+        let mut sys = create_nop_loop_system();
+        let pc = sys.core0.cpu.pc;
+        sys.core0.cpu.r[2] = pc + 0x10000;
+        sys.core0.cpu.r[3] = pc | 1;
+        // Each group depends on the previous SRAM result, with r0 as a cumulative checksum.
+        let mut code = [0x6811u16, 0x3101, 0x6011, 0x1840].repeat(halfwords / 4);
+        *code.last_mut().unwrap() = 0x4718;
+        let bytes: Vec<_> = code.iter().flat_map(|hw| hw.to_le_bytes()).collect();
+        sys.bus.sram_mut().load(pc, &bytes);
+        sys
+    }
+
+    let mut loops = [2048, 12288].map(|size| {
+        let mut sys = make(size);
+        sys.run_until(Tick(size as u64));
+        assert_eq!(sys.current_tick, Tick(size as u64));
+        assert_eq!(sys.core0.cpu.pc, 0x2000_0000);
+        (sys, make(size), 0.0_f64)
+    });
+    for _ in 0..PERF_REPS {
+        for (sys, reference, best) in &mut loops {
+            let end = Tick(sys.current_tick.0 + TICKS);
+            let start = Instant::now();
+            sys.run_until(end);
+            let elapsed = start.elapsed();
+            assert_eq!(sys.current_tick, end);
+            assert!(!sys.is_halted());
+            for _ in reference.current_tick.0..end.0 {
+                reference.step_one();
+            }
+            assert_eq!(reference.current_tick, end);
+            assert!(!reference.is_halted());
+            assert_eq!(sys.core0.cpu.r[0], reference.core0.cpu.r[0]);
+            *best = best.max(TICKS as f64 / elapsed.as_secs_f64());
+        }
+    }
+    let [(_, _, small), (_, _, large)] = loops;
+    let ratio = large / small;
+    println!("rp2040 24 KiB {large:.3e} / 4 KiB {small:.3e} ticks/sec = {ratio:.2}");
+    perf_gate!(
+        ratio >= 0.5,
+        "large/small loop throughput {ratio:.2}, expected >= 0.5"
     );
 }

@@ -8,8 +8,9 @@
 use super::decode::DecodedInsn;
 use super::exc_return::is_exc_return;
 
-/// Number of cache entries (must be power of 2).
-const CACHE_SIZE: usize = 4096;
+/// A power of two covering 32 KiB of Thumb code at 256 KiB per core.
+/// Most firmware fits in 8 KiB, but hot regions 8 KiB apart would collide.
+const CACHE_SIZE: usize = 16384;
 
 /// A direct-mapped instruction decode cache.
 pub struct DecodeCache {
@@ -311,6 +312,29 @@ mod tests {
         assert!(!needs_full_check(0x10, &DecodedInsn::Bl { offset: -0x14 }));
     }
 
+    fn assert_resident(offsets: impl Iterator<Item = u32> + Clone) {
+        let mut cache = DecodeCache::new();
+        for offset in offsets.clone() {
+            cache.insert(0x2000_0000 + offset, DecodedInsn::Nop, 2);
+        }
+        for offset in offsets {
+            assert!(
+                cache.lookup(0x2000_0000 + offset).is_some(),
+                "offset {offset:#x}"
+            );
+        }
+    }
+
+    #[test]
+    fn hot_regions_eight_kib_apart_stay_cached() {
+        assert_resident((0..4).map(|i| i * 8192));
+    }
+
+    #[test]
+    fn contiguous_32_kib_stays_cached() {
+        assert_resident((0..32768).step_by(2));
+    }
+
     #[test]
     fn lookup_miss_on_empty_cache() {
         let cache = DecodeCache::new();
@@ -390,7 +414,7 @@ mod tests {
     fn large_range_falls_back_to_full_invalidation() {
         let mut cache = DecodeCache::new();
         cache.insert(0x0800_0000, DecodedInsn::Nop, 2);
-        cache.invalidate_range(0x2000_0000, 0x2000_3000);
+        cache.invalidate_range(0x2000_0000, 0x2000_0000 + 2 * (CACHE_SIZE as u32 + 1));
         assert!(cache.lookup(0x0800_0000).is_none());
     }
 

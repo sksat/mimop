@@ -683,8 +683,9 @@ pub(crate) fn instruction_class(insn: &DecodedInsn) -> InstructionClass {
 }
 
 /// Each slot holds a tag, instruction, flags, byte width and encoding mask (24 B total),
-/// so the 96 KiB cache covers 8 KiB of contiguous Thumb code without conflicts.
-pub const ENTRIES: usize = 4096;
+/// so 384 KiB per system covers 32 KiB of contiguous Thumb code without conflicts.
+/// Most firmware fits in 8 KiB, but hot regions 8 KiB apart would collide.
+pub const ENTRIES: usize = 16384;
 pub(crate) const MASK: usize = ENTRIES - 1;
 
 #[derive(Debug, Clone, Copy)]
@@ -977,6 +978,33 @@ mod tests {
 
     fn hw2_for(hw1: u16, hw2: u16) -> Option<u16> {
         decode::is_32bit_prefix(hw1).then_some(hw2)
+    }
+
+    fn assert_resident(offsets: impl Iterator<Item = u32> + Clone) {
+        let mut cache = DecodeCache::new();
+        // Distinct 16-bit encodings expose eviction even though tags omit the PC.
+        let encoding = |offset: u32| 0x2000 + (offset / 2) as u16;
+        for offset in offsets.clone() {
+            cache
+                .decode(0x2000_0000 + offset, encoding(offset), None)
+                .unwrap();
+        }
+        for offset in offsets {
+            assert!(
+                cache.contains_fetched(0x2000_0000 + offset, encoding(offset), None),
+                "offset {offset:#x}"
+            );
+        }
+    }
+
+    #[test]
+    fn hot_regions_eight_kib_apart_stay_cached() {
+        assert_resident((0..4).map(|i| i * 8192));
+    }
+
+    #[test]
+    fn contiguous_32_kib_stays_cached() {
+        assert_resident((0..32768).step_by(2));
     }
 
     #[test]

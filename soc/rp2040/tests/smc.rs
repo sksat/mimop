@@ -311,3 +311,23 @@ fn cpu1_partial_stm_rollback_still_invalidates_core0() {
         },
     );
 }
+
+#[test]
+fn store_patches_cached_instruction_eight_kib_ahead() {
+    const TARGET: usize = 4096;
+    // Successive laps require a fresh MOVS immediate even when both PCs stay resident.
+    let mut code = vec![0xbf00; TARGET];
+    code[0] = 0x8011;
+    code.extend([0x2000, 0x3101, 0x4718]);
+    both_paths(
+        || {
+            let mut sys = system(&code);
+            sys.core0.cpu.r[1] = 0x2001;
+            sys.core0.cpu.r[2] = CODE + 2 * TARGET as u32;
+            sys.core0.cpu.r[3] = CODE | 1;
+            sys
+        },
+        3 * code.len() as u64,
+        |sys| assert_eq!(sys.core0.cpu.r[0], 3),
+    );
+}
