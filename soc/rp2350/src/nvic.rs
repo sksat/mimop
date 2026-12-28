@@ -47,7 +47,7 @@ pub const THREAD_EXECUTION_PRIORITY: u16 = 256;
 ///   shift by `PRIO_SHIFT` before comparing.
 ///
 /// These masks gate exception entry, so a masked IRQ can wake WFE only
-/// through an event such as SCR.SEVONPEND (RP2350 §3.3).
+/// through an event such as SCR.SEVONPEND (ARMv8-M B2.1.1 RNNDK).
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct IrqMask {
     pub primask: bool,

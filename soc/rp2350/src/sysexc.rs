@@ -1153,7 +1153,7 @@ pub fn highest_pending(state: &CpuState, scs: &Scs, nvic: &Nvic) -> Option<Excep
     best.map(|(_, _, e)| e)
 }
 
-/// WFI wakeup test (ARMv8-M B2.1.3 RHRMJ): an *asynchronous* exception
+/// WFI wakeup test (ARMv8-M B2.1.2 RHRMJ): an *asynchronous* exception
 /// (NMI, PendSV, SysTick, IRQ — not a pended SVCall or fault) at a
 /// priority that, ignoring PRIMASK, would preempt — i.e. against the
 /// execution priority built from the active exceptions, BASEPRI and

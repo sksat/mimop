@@ -268,7 +268,7 @@ pub const YIELD: InstructionSpec<CpuState> = InstructionSpec {
 // =============================== WFI ===============================
 //
 // `wfi_requested ← true` (the system layer puts the core to sleep until a
-// WFI wakeup event, ARMv8-M B2.1.3); every other observable state —
+// WFI wakeup event, ARMv8-M B2.1.2); every other observable state —
 // including the WFE event flag — unchanged.
 
 fn prop_wfi_requested_set(

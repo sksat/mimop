@@ -58,7 +58,7 @@ impl Leniency {
             Self::XipCacheUnmodelled => "XIP reads bypass the hardware cache",
             Self::DeterministicTrng => "TRNG entropy words come from a deterministic generator",
             Self::DeepSleepAsSleep => {
-                "SLEEPDEEP uses normal sleep. Clocks, SysTick and peripherals keep running with no wake-up latency"
+                "SLEEPDEEP uses normal sleep. Clocks, SysTick and peripherals keep running with no wake-up latency, and SEVONPEND can still wake WFE"
             }
         }
     }

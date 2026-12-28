@@ -1637,7 +1637,7 @@ pub struct Rp2350System {
     event_register: [bool; 2],
     /// A wake event clears WFE sleep and leaves the event register set.
     wfe_sleeping: [bool; 2],
-    /// Per-core WFI sleep flag (ARMv8-M B2.1.3). While true, step_one
+    /// Per-core WFI sleep flag (ARMv8-M B2.1.2). While true, step_one
     /// skips that core exactly like a WFE sleep; only a WFI wakeup event
     /// (an asynchronous exception that would preempt with PRIMASK treated
     /// as 0, [`crate::sysexc::has_wfi_wake_event`]) clears it — SEV and
@@ -4014,6 +4014,24 @@ impl Rp2350System {
         self.finish_core_step_full(core_id, result, effects, pc_before, it_before)
     }
 
+    /// A deep sleep deasserts the clock request (EPPB SLEEPCTRL). Only sleep
+    /// entry deviates from silicon, so a WFI (or sleep on exit) with a wake-up
+    /// event already pending records nothing. Judged when the core would fall
+    /// asleep: an interrupt that arrives later in the tick ends a real sleep.
+    #[cold]
+    #[inline(never)]
+    fn record_deep_sleep(
+        leniency: &mut crate::leniency::LeniencyBits,
+        wfi: Option<(&crate::cpu::CpuState, &Scs, &Nvic)>,
+    ) {
+        if let Some((state, scs, nvic)) = wfi
+            && crate::sysexc::has_wfi_wake_event(state, scs, nvic)
+        {
+            return;
+        }
+        leniency.record(Leniency::DeepSleepAsSleep);
+    }
+
     /// The complete post-instruction sequence. The fused loops' quiet exits
     /// inline it as they did before the `step_one` split: routing them
     /// through the cold copy reshaped the fused loops (execute_data_proc
@@ -4067,18 +4085,7 @@ impl Rp2350System {
             self.wfe_sleeping[1] = false;
         }
 
-        // A deep sleep deasserts the clock request (EPPB SLEEPCTRL). Only
-        // sleep entry deviates, since a pending event can satisfy WFE (§3.3).
         let scs = if core_id == 0 { &self.scs0 } else { &self.scs1 };
-        let mut record_sleep = |scs: &Scs| {
-            if scs.scr() & crate::scs::scr::SLEEPDEEP != 0 {
-                self.periph
-                    .sysctrl
-                    .leniency
-                    .record(Leniency::DeepSleepAsSleep);
-            }
-        };
-
         // WFE: if event register is set, consume it and continue running;
         // otherwise transition into sleep (will be skipped next tick until
         // an event arrives).
@@ -4088,7 +4095,9 @@ impl Rp2350System {
                 self.event_register[core_id as usize] = false;
             } else {
                 self.wfe_sleeping[core_id as usize] = true;
-                record_sleep(scs);
+                if scs.scr() & crate::scs::scr::SLEEPDEEP != 0 {
+                    Self::record_deep_sleep(&mut self.periph.sysctrl.leniency, None);
+                }
             }
         }
 
@@ -4099,7 +4108,17 @@ impl Rp2350System {
         if state.wfi_requested {
             state.wfi_requested = false;
             self.wfi_sleeping[core_id as usize] = true;
-            record_sleep(scs);
+            if scs.scr() & crate::scs::scr::SLEEPDEEP != 0 {
+                let nvic = if core_id == 0 {
+                    &self.nvic0
+                } else {
+                    &self.nvic1
+                };
+                Self::record_deep_sleep(
+                    &mut self.periph.sysctrl.leniency,
+                    Some((state, scs, nvic)),
+                );
+            }
         }
 
         // EXC_RETURN sentinel handling: BX / POP {PC} that landed on an
@@ -4187,7 +4206,12 @@ impl Rp2350System {
                         && scs.active_stack().is_empty()
                     {
                         self.wfi_sleeping[core_id as usize] = true;
-                        record_sleep(scs);
+                        if scs.scr() & crate::scs::scr::SLEEPDEEP != 0 {
+                            Self::record_deep_sleep(
+                                &mut self.periph.sysctrl.leniency,
+                                Some((state, scs, nvic)),
+                            );
+                        }
                     }
                 }
                 Ok(false) => {
@@ -4784,7 +4808,7 @@ impl Rp2350System {
     /// target memory regions only, so a `SimpleBusOnly` view is sufficient
     /// and avoids the double-borrow against the per-core NVIC / SCS.
     ///
-    /// Without an event (RP2350 §3.3, SCR.SEVONPEND), WFE needs exception
+    /// Without an event (ARMv8-M B2.1.1 RNNDK), WFE needs exception
     /// entry to resume. WFI can wake before dispatch despite PRIMASK.
     fn check_pending_irqs(&mut self, core_id: u32) {
         // Profile: count every per-core IRQ-arbitration probe, even when

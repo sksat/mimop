@@ -1,5 +1,6 @@
 use essiun_core::state::SaveState;
 use essiun_core::time::Tick;
+use essiun_rp2350::leniency::Leniency;
 use essiun_rp2350::scs::scr::{SEVONPEND, SLEEPDEEP, SLEEPONEXIT};
 use essiun_rp2350::system::{CpuCore, Rp2350System};
 
@@ -337,7 +338,6 @@ fn sleeponexit_handler(core: usize, scr: u32) -> Rp2350System {
 
 #[test]
 fn sleeponexit_only_on_outer_return_and_ignores_sev() {
-    use essiun_rp2350::leniency::Leniency;
     for core in 0..2 {
         let mut s = sleeponexit_handler(core, SLEEPONEXIT | SLEEPDEEP);
         nvic(&mut s, core).set_pending(1);
@@ -386,6 +386,42 @@ fn debugger_reservation_loss_wakes_only_wfe() {
         assert!(s.event_register(0) && !s.is_wfe_sleeping(0));
         assert_eq!(s.is_wfi_sleeping(0), sleep != WFE);
         assert!(s.is_wfe_sleeping(1));
+    }
+}
+
+#[test]
+fn deep_wfi_requires_sleep_entry() {
+    for pending in [false, true] {
+        let mut s = irq_machine(0, &[0xbf30, 0xe7fe]);
+        s.scs0.write(SCR, SLEEPDEEP);
+        if pending {
+            s.nvic0.set_pending(0);
+        }
+        assert!(s.step_one());
+        assert_eq!(s.is_wfi_sleeping(0), !pending);
+        assert_eq!(
+            s.leniencies().contains(&Leniency::DeepSleepAsSleep),
+            !pending
+        );
+    }
+}
+
+#[test]
+fn deep_sleeponexit_requires_sleep_entry() {
+    for pending in [false, true] {
+        let mut s = sleeponexit_handler(0, SLEEPONEXIT | SLEEPDEEP);
+        assert!(s.step_one());
+        // IRQ1 can preempt Thread mode only after IRQ0 deactivates.
+        s.nvic0.write_reg(0x400, 0x8040);
+        if pending {
+            s.nvic0.set_pending(1);
+        }
+        assert!(s.step_one());
+        assert_eq!(s.is_wfi_sleeping(0), !pending);
+        assert_eq!(
+            s.leniencies().contains(&Leniency::DeepSleepAsSleep),
+            !pending
+        );
     }
 }
 
