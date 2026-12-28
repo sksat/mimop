@@ -2069,6 +2069,24 @@ fn execute_inner(args: &RunArgs, failure: &mut RunFailure) -> Result<Execution, 
     crate::ethernet_cmd::report(args.verbose, report.capture);
     print_applied_faults(args, &report.applied);
     write_recorded_input(args, &report.applied)?;
+    let tick = sys.current_tick().0;
+    if interactive && let Some(path) = &args.record_input {
+        eprintln!(
+            "recorded input: {} (repeat the run with it as --input and --timeout {tick})",
+            path.display()
+        );
+    }
+    if report.remaining > 0 && !sys.is_halted() && !interrupted {
+        let flag = if args.steps.is_some() {
+            "--steps"
+        } else {
+            "--timeout"
+        };
+        eprintln!(
+            "warning: {} input event(s) not reached: the run ended at tick {tick}; raise {flag}",
+            report.remaining
+        );
+    }
     let uart_counts = uart_counts?;
     if interrupted {
         *failure = RunFailure {

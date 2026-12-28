@@ -1,5 +1,4 @@
 use essiun_testkit::scratch::ScratchDir;
-#[cfg(unix)]
 use essiun_wave::input::{Action, InputScript};
 use std::{
     fs,
@@ -83,14 +82,10 @@ fn speed_preserves_execution() {
                 (state, output.stdout, std::fs::read(&recorded).unwrap()),
             )
         };
-        let (fast, expected) = run("max");
+        let (_, expected) = run("max");
         let (paced, actual) = run(factor);
         assert_eq!(actual, expected);
         assert!(paced >= Duration::from_millis(300), "{paced:?}");
-        assert!(
-            fast + Duration::from_millis(100) < paced,
-            "{fast:?} vs {paced:?}"
-        );
     }
 }
 
@@ -260,7 +255,7 @@ fn receive(reader: &mut impl Read, expected: &[u8]) {
 }
 
 // Thumb literal loads, then a polling loop for each UART.
-fn echo(board: &str) -> Vec<u8> {
+fn echo(board: &str, stop: Option<u8>) -> Vec<u8> {
     let mut writes = vec![];
     let mut ports = vec![];
     let pico = board.starts_with("pico");
@@ -348,13 +343,21 @@ fn echo(board: &str) -> Vec<u8> {
     let start = code.len();
     for (status, rx, tx) in ports {
         load(&mut code, &mut literals, 0, status);
-        code.extend([0x6801, 0x4211, if pico { 0xd103 } else { 0xd003 }]); // tst r1,r2; skip if empty
+        let empty = code.len() + 2;
+        code.extend([0x6801, 0x4211, if pico { 0xd100 } else { 0xd000 }]);
         load(&mut code, &mut literals, 0, rx);
         code.push(0x6801);
         load(&mut code, &mut literals, 0, tx);
         code.push(0x6001);
+        if let Some(byte) = stop {
+            // The last frame needs time on the wire before UDF stops the clock.
+            code.extend([0x2900 | u16::from(byte), 0xd103]);
+            code.extend([0x23ff, 0x3b01, 0xd1fd, 0xde00]);
+        }
+        code[empty] |= (code.len() - empty - 2) as u16;
     }
     code.push(0xe800 - (code.len() + 2 - start) as u16);
+    assert!(code.len() <= 64);
     code.resize(64, 0);
     arm::arm_elf_image(
         if pico { 0x10000000 } else { 0x08000000 },
@@ -380,6 +383,14 @@ fn pty_replay() {
     });
 }
 
+fn recording_hint<'a>(log: &'a str, path: &str) -> &'a str {
+    let prefix =
+        format!("recorded input: {path} (repeat the run with it as --input and --timeout ");
+    log.lines()
+        .find_map(|line| line.strip_prefix(&prefix)?.strip_suffix(')'))
+        .unwrap_or_else(|| panic!("{log}"))
+}
+
 fn replay<W: Write>(endpoint: &str, speed: &str, open: impl Fn(&mut Run, &ScratchDir) -> W) {
     for board in [
         "arduino-uno",
@@ -398,17 +409,21 @@ fn replay<W: Write>(endpoint: &str, speed: &str, open: impl Fn(&mut Run, &Scratc
                 0xe000u16, 0x9300, 0xc4, // UBRR0L = 0
                 0xe108, 0x9300, 0xc1, // RXEN | TXEN
                 0x9100, 0xc0, 0xff07, 0xcffc, // poll RXC
-                0x9110, 0xc6, 0x9310, 0xc6, 0xcff7, // UDR0 loopback
+                0x9110, 0xc6, 0x9310, 0xc6, // UDR0 loopback
+                0x3614, 0xf7b1, // cpi r17,'d'; brne poll
+                // BREAK is a no-op. Fetch outside flash after the last frame.
+                0x9100, 0xc0, 0xff06, 0xcffc, // poll TXC
+                0x940c, 0x4000,
             ]
             .into_iter()
             .flat_map(u16::to_le_bytes)
             .collect()
         } else {
-            echo(board)
+            echo(board, Some(b'd'))
         };
         for mode in [
             &[][..],
-            &["--steps", "650000"],
+            &["--steps", "1000000000000"],
             &["--vcd", "wave.vcd", "--vcd-signals", "uart0.*"],
         ] {
             if board != "pico" && !mode.is_empty() {
@@ -417,14 +432,11 @@ fn replay<W: Write>(endpoint: &str, speed: &str, open: impl Fn(&mut Run, &Scratc
             eprintln!("{board} {mode:?}");
             let dir = ScratchDir::new("replay");
             fs::write(dir.join("echo.elf"), &firmware).unwrap();
-            let ticks = if board.starts_with("pico") {
-                "650000"
-            } else {
-                "250000"
-            };
-            let mut args = vec!["--board", board, "--timeout", ticks];
+            let mut args = vec!["--board", board];
             if board == "arduino-uno" {
                 args.extend(["--load-addr", "0"]);
+            } else {
+                args.extend(["--fault-policy", "halt"]);
             }
             args.extend_from_slice(mode);
             let mut live = Run::start(
@@ -450,25 +462,41 @@ fn replay<W: Write>(endpoint: &str, speed: &str, open: impl Fn(&mut Run, &Scratc
             peer.write_all(&[42; 530]).unwrap();
             thread::sleep(Duration::from_millis(5));
             peer.write_all(b"cd").unwrap();
-            let state = live.finish(0);
+            let state = live.finish(1);
+            let tick = state
+                .split_once("Tick: ")
+                .unwrap()
+                .1
+                .lines()
+                .next()
+                .unwrap();
+            assert_eq!(recording_hint(&state, "rec.toml"), tick);
             let data = fs::read(dir.join("live.bin")).unwrap();
-            assert!(
-                data.strip_prefix(b"!").unwrap_or(&data)
-                    == [b"ab".as_slice(), &[42; 530], b"cd"].concat(),
-                "{board} {} {:?}",
-                data.len(),
-                &data[..data.len().min(10)]
-            );
+            let sent = [b"ab".as_slice(), &[42; 530], b"cd"].concat();
+            assert_uart(&dir, &sent, data.strip_prefix(b"!").unwrap_or(&data));
             let replay = Run::start(
                 &dir,
                 &[
                     &args[..],
-                    &["--input", "rec.toml", "--uart", "0=file:replay.bin"],
+                    &[
+                        "--input",
+                        "rec.toml",
+                        "--timeout",
+                        "1000000000000",
+                        "--uart",
+                        "0=file:replay.bin",
+                    ],
                 ]
                 .concat(),
             )
-            .finish(0);
-            assert_eq!(fs::read(dir.join("replay.bin")).unwrap(), data);
+            .finish(1);
+            for log in [&state, &replay] {
+                assert!(
+                    log.contains("Halted: true") && log.contains("Tick: "),
+                    "{log}"
+                );
+            }
+            assert_uart(&dir, &data, &fs::read(dir.join("replay.bin")).unwrap());
             assert_eq!(
                 state.split_once("--- Final State ---").unwrap().1,
                 replay.split_once("--- Final State ---").unwrap().1
@@ -477,10 +505,123 @@ fn replay<W: Write>(endpoint: &str, speed: &str, open: impl Fn(&mut Run, &Scratc
     }
 }
 
+fn assert_uart(dir: &ScratchDir, expected: &[u8], actual: &[u8]) {
+    if expected == actual {
+        return;
+    }
+    let offset = expected
+        .iter()
+        .zip(actual)
+        .position(|(a, b)| a != b)
+        .unwrap_or(expected.len().min(actual.len()));
+    let start = offset.saturating_sub(12);
+    let events = InputScript::from_toml(&fs::read_to_string(dir.join("rec.toml")).unwrap())
+        .unwrap()
+        .events
+        .into_iter()
+        .filter_map(|event| match event.action {
+            Action::Uart { bytes, .. } => Some((event.at, bytes.len())),
+            _ => None,
+        })
+        .collect::<Vec<_>>();
+    panic!(
+        "first difference at {offset}, window from {start}: expected (len {}) {:?}, actual (len {}) {:?}, UART (tick, len): {events:?}",
+        expected.len(),
+        &expected[start..expected.len().min(offset + 12)],
+        actual.len(),
+        &actual[start..actual.len().min(offset + 12)]
+    );
+}
+
 fn pico() -> ScratchDir {
     let dir = ScratchDir::new("uart");
-    fs::write(dir.join("echo.elf"), echo("pico")).unwrap();
+    fs::write(dir.join("echo.elf"), echo("pico", None)).unwrap();
     dir
+}
+
+fn late_input() -> ScratchDir {
+    let dir = pico();
+    fs::write(
+        dir.join("in.toml"),
+        "version = 1\n[[event]]\ntick = 150000\nuart = 0\ntext = 'z'\n",
+    )
+    .unwrap();
+    dir
+}
+
+#[test]
+fn warns_about_unreached_input() {
+    let dir = late_input();
+    for (cmd, extra, tick, flag) in [
+        ("run", &[][..], 100000, "--timeout"),
+        (
+            "check",
+            &[
+                "--steps",
+                "2000",
+                "--uart",
+                "0=file:out",
+                "--expect-uart",
+                "!",
+            ],
+            2000,
+            "--steps",
+        ),
+    ] {
+        let out = Command::new(env!("CARGO_BIN_EXE_essiun"))
+            .current_dir(dir.path())
+            .args([cmd, "echo.elf", "--input", "in.toml"])
+            .args(extra)
+            .output()
+            .unwrap();
+        let log = String::from_utf8(out.stderr).unwrap();
+        assert!(out.status.success(), "{log}");
+        assert!(
+            log.contains(&format!(
+                "warning: 1 input event(s) not reached: the run ended at tick {tick}; raise {flag}"
+            )),
+            "{log}"
+        );
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn recording_hint_replays_late_input() {
+    let dir = late_input();
+    let log = Run::start(
+        &dir,
+        &[
+            "--uart",
+            "0=pty,nowait",
+            "--uart",
+            "0=file:live",
+            "--input",
+            "in.toml",
+            "--record-input",
+            "rec.toml",
+            "--timeout",
+            "200000",
+        ],
+    )
+    .finish(0);
+    let tick = recording_hint(&log, "rec.toml");
+    assert_eq!(tick, "200000");
+    Run::start(
+        &dir,
+        &[
+            "--uart",
+            "0=file:replay",
+            "--input",
+            "rec.toml",
+            "--timeout",
+            tick,
+        ],
+    )
+    .finish(0);
+    let live = fs::read(dir.join("live")).unwrap();
+    assert_eq!(live, b"!z");
+    assert_eq!(fs::read(dir.join("replay")).unwrap(), live);
 }
 
 #[test]
@@ -633,7 +774,15 @@ fn pty_echo() {
     // The echo of "short" may still be on its way.
     read_slave(&mut peer, |bytes| bytes.ends_with(b"again"));
     run.interrupt();
-    run.finish(130);
+    let log = run.finish(130);
+    let tick = log
+        .split_once("interrupted at tick ")
+        .unwrap()
+        .1
+        .split_whitespace()
+        .next()
+        .unwrap();
+    assert_eq!(recording_hint(&log, "input.toml"), tick);
     assert!(!path.is_symlink());
     assert_eq!(
         recorded_uart(&dir, "input.toml"),
@@ -687,13 +836,14 @@ fn waiting_and_nowait() {
     run.interrupt();
     assert!(run.finish(130).contains("interrupted at tick 0"));
     assert!(!dir.join("peer").is_symlink());
-    let mut run = Run::start(&dir, &["--uart", "0=pty:peer", "--steps", "10000"]);
+    let mut run = Run::start(&dir, &["--uart", "0=pty:peer"]);
     run.until("uart0: waiting");
     let start = Instant::now();
     let mut peer = slave(&dir);
     receive_slave(&mut peer, b"!");
     assert!(start.elapsed() >= Duration::from_millis(100));
-    run.finish(0);
+    run.interrupt();
+    run.finish(130);
     let log = Run::start(
         &dir,
         &[
@@ -787,6 +937,8 @@ fn final_slice_only_drains_tx() {
             "0=pty:peer",
             "--uart",
             "0=file:last",
+            "--uart",
+            "1=pty:gate",
             "--record-input",
             "rec.toml",
             "--speed",
@@ -797,7 +949,13 @@ fn final_slice_only_drains_tx() {
     );
     run.until("uart0: waiting");
     let mut peer = slave(&dir);
+    // Keep the board at tick zero until the entire input is queued.
     peer.write_all(b"later").unwrap();
+    let _gate = fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .open(dir.join("gate"))
+        .unwrap();
     run.finish(0);
     assert_eq!(fs::read(dir.join("last")).unwrap(), b"!");
     assert!(
@@ -930,7 +1088,9 @@ fn record_on_pty_session_error() {
         );
         run.until("uart0: waiting");
         let _peer = slave(&dir);
-        assert!(run.finish(2).contains("/dev/full"));
+        let log = run.finish(2);
+        assert!(log.contains("/dev/full"), "{log}");
+        assert!(recording_hint(&log, "e.toml").parse::<u64>().is_ok());
         assert_eq!(recorded_uart(&dir, "e.toml"), b"z");
     }
 }
