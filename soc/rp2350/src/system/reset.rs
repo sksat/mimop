@@ -216,7 +216,6 @@ impl Rp2350System {
             if matches!(self.boot_mode, bootrom::BootMode::RomFlash(_)) {
                 self.scs0.sau = Some(crate::security::Sau::default());
             }
-            self.event_register[0] = false;
             self.wfe_sleeping[0] = false;
             self.wfi_sleeping[0] = false;
             self.halted = false;
@@ -294,7 +293,6 @@ impl Rp2350System {
             } else {
                 self.boot_protocol = Core1BootProtocol::new();
             }
-            self.event_register[1] = false;
             self.wfe_sleeping[1] = false;
             self.wfi_sleeping[1] = false;
         }

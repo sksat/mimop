@@ -27,13 +27,14 @@ fn exercised_payload_hash() {
         cpu.reg.set_sp_main(0x2008_0000);
     }
     system.run_until(essiun_core::time::Tick(100));
+    system.signal_event(0);
     let bytes = system.save_state().unwrap();
     let hash = firmware_fingerprint(&state_payload_bytes(&bytes).unwrap())
         .iter()
         .map(|b| format!("{b:02x}"))
         .collect::<String>();
     assert_eq!(
-        hash, "907bf2b437c7c29d113f3b6bdd1e5645ddd9a636fa5c888f7d735b1263ff2657",
+        hash, "ee06b41b0470ca294a128ad13806fb3b68b01f0ace93e6b5bb2151730437b6f5",
         "the saved-state payload changed. If the layout (fields, order, types) changed, bump RP2350_STATE_SCHEMA_VERSION / SCHEMA_VERSION; then update this hash."
     );
 }

@@ -97,10 +97,11 @@ pub enum ExclusiveWrite {
     Unsupported,
 }
 
-/// Global exclusive monitor state: one reservation slot per core.
+/// Global exclusive monitor state: one reservation and Event register per core.
 #[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct GlobalMonitor {
     reservations: [Option<Reservation>; 2],
+    events: [bool; 2],
 }
 
 #[inline]
@@ -113,6 +114,18 @@ impl GlobalMonitor {
         Self::default()
     }
 
+    pub fn event(&self, core: u32) -> bool {
+        self.events[core as usize & 1]
+    }
+
+    pub fn signal_event(&mut self, core: u32) {
+        self.events[core as usize & 1] = true;
+    }
+
+    pub fn take_event(&mut self, core: u32) -> bool {
+        std::mem::take(&mut self.events[core as usize & 1])
+    }
+
     /// Current reservation of `core` (`None` = Open).
     pub fn reservation(&self, core: u32) -> Option<Reservation> {
         self.reservations[core as usize & 1]
@@ -120,20 +133,28 @@ impl GlobalMonitor {
 
     pub fn clear_core(&mut self, core: u32) {
         self.reservations[core as usize & 1] = None;
+        self.events[core as usize & 1] = false;
+    }
+
+    fn open(&mut self, core: u32) -> Option<Reservation> {
+        let held = self.reservations[core as usize & 1].take();
+        if held.is_some() {
+            self.signal_event(core);
+        }
+        held
     }
 
     /// An exclusive read by `core`. Returns `true` when the monitor granted
     /// a reservation (the read was on SRAM).
     pub fn exclusive_read(&mut self, core: u32, addr: u32, size: u8) -> bool {
-        let slot = &mut self.reservations[core as usize & 1];
         if supports_exclusive(addr) {
-            *slot = Some(Reservation {
+            self.reservations[core as usize & 1] = Some(Reservation {
                 granule: granule_of(addr),
                 size,
             });
             true
         } else {
-            *slot = None;
+            self.reservations[core as usize & 1] = None;
             false
         }
     }
@@ -160,12 +181,16 @@ impl GlobalMonitor {
 
     /// A committed write of `len` bytes at `addr` by `master`: clears every
     /// *other* PE's reservation on a granule the write touches.
-    /// Returns one bit per core owed an event (datasheet §3.3).
+    /// Events are latched here. Each returned bit requests a WFE wakeup.
     pub fn observe_write(&mut self, master: Master, addr: u32, len: u32) -> u8 {
         let mut lost = 0;
-        for (core, slot) in self.reservations.iter_mut().enumerate() {
-            if master != Master::Core(core as u32) && slot.is_some_and(|r| r.overlaps(addr, len)) {
-                *slot = None;
+        for core in 0..2 {
+            if master != Master::Core(core)
+                && self
+                    .reservation(core)
+                    .is_some_and(|r| r.overlaps(addr, len))
+            {
+                self.open(core);
                 lost |= 1 << core;
             }
         }
@@ -205,6 +230,19 @@ mod tests {
     const A: u32 = 0x2000_1000;
 
     #[test]
+    fn reset_discards_reservation_and_pending_event() {
+        for pending in [false, true] {
+            let mut m = GlobalMonitor::new();
+            m.exclusive_read(0, A, 4);
+            if pending {
+                m.signal_event(0);
+            }
+            m.clear_core(0);
+            assert_eq!(m, GlobalMonitor::new());
+        }
+    }
+
+    #[test]
     fn reservation_loss_mask_excludes_writer_and_unrelated_granules() {
         for (master, mask) in [
             (Master::Core(0), 2),
@@ -218,7 +256,11 @@ mod tests {
                 m.exclusive_read(core, A, 4);
             }
             assert_eq!(m.observe_write(master, A + 16, 4), 0);
+            assert!(!m.event(0) && !m.event(1));
             assert_eq!(m.observe_write(master, A, 4), mask);
+            for core in 0..2 {
+                assert_eq!(m.event(core), mask & (1 << core) != 0);
+            }
             assert_eq!(m.observe_write(master, A, 4), 0);
         }
     }

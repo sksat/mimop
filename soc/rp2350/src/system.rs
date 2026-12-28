@@ -1633,8 +1633,6 @@ pub struct Rp2350System {
     /// True once core1 has been launched via the SDK multicore boot
     /// protocol; until then core1 is dormant and is skipped in step_one.
     core1_running: bool,
-    /// Per-core ARMv8-M event register. Only a subsequent WFE consumes the event.
-    event_register: [bool; 2],
     /// A wake event clears WFE sleep and leaves the event register set.
     wfe_sleeping: [bool; 2],
     /// Per-core WFI sleep flag (ARMv8-M B2.1.2). While true, step_one
@@ -2880,7 +2878,6 @@ impl Rp2350System {
             fault_policy: FaultPolicy::default(),
             lockup: None,
             core1_running: false,
-            event_register: [false; 2],
             wfe_sleeping: [false; 2],
             wfi_sleeping: [false; 2],
             irq_lines: [0; 2],
@@ -3233,7 +3230,6 @@ impl Rp2350System {
             scs.sau = Some(crate::security::Sau::default());
         }
         self.core1_running = true;
-        self.event_register = [false; 2];
         self.wfe_sleeping = [false; 2];
         self.wfi_sleeping = [false; 2];
         self.halted = false;
@@ -3271,7 +3267,7 @@ impl Rp2350System {
             self.mpu1 = Mpu::new();
             self.scs1 = Scs::new();
             self.scs1.sau = Some(crate::security::Sau::default());
-            self.event_register[1] = false;
+            self.global_monitor.take_event(1);
             self.wfe_sleeping[1] = false;
             self.wfi_sleeping[1] = false;
             self.core1_running = true;
@@ -3455,7 +3451,7 @@ impl Rp2350System {
         self.scs1 = Scs::default();
         self.scs1.set_nmi_pending(nmi_latched);
         self.scs1.write(0xD08, vtor); // VTOR ← supplied vector table
-        self.event_register[1] = false;
+        self.global_monitor.take_event(1);
         self.wfe_sleeping[1] = false;
         self.wfi_sleeping[1] = false;
         self.core1_running = true;
@@ -3479,7 +3475,7 @@ impl Rp2350System {
 
     /// Core `core_id`'s SEV / WFE event register. Diagnostic only.
     pub fn event_register(&self, core_id: usize) -> bool {
-        self.event_register[core_id]
+        self.global_monitor.event(core_id as u32)
     }
 
     /// Ticks run through the CPU-only batch path of `run_until` so far
@@ -3541,14 +3537,14 @@ impl Rp2350System {
 
     /// Wake a core sleeping in WFE and latch the event until its next WFE.
     pub fn signal_event(&mut self, core_id: u32) {
-        self.event_register[core_id as usize] = true;
+        self.global_monitor.signal_event(core_id);
         self.wfe_sleeping[core_id as usize] = false;
     }
 
-    fn signal_losses(&mut self, lost: u8) {
+    fn wake_after_losses(&mut self, lost: u8) {
         for core in 0..2 {
             if lost & (1 << core) != 0 {
-                self.signal_event(core);
+                self.wfe_sleeping[core] = false;
             }
         }
     }
@@ -4079,8 +4075,8 @@ impl Rp2350System {
         // SEV: broadcast event to both cores (per ARMv8-M ARM B5).
         if state.sev_requested {
             state.sev_requested = false;
-            self.event_register[0] = true;
-            self.event_register[1] = true;
+            self.global_monitor.signal_event(0);
+            self.global_monitor.signal_event(1);
             self.wfe_sleeping[0] = false;
             self.wfe_sleeping[1] = false;
         }
@@ -4091,9 +4087,7 @@ impl Rp2350System {
         // an event arrives).
         if state.wfe_requested {
             state.wfe_requested = false;
-            if self.event_register[core_id as usize] {
-                self.event_register[core_id as usize] = false;
-            } else {
+            if !self.global_monitor.take_event(core_id) {
                 self.wfe_sleeping[core_id as usize] = true;
                 if scs.scr() & crate::scs::scr::SLEEPDEEP != 0 {
                     Self::record_deep_sleep(&mut self.periph.sysctrl.leniency, None);
@@ -4172,7 +4166,6 @@ impl Rp2350System {
                 SimpleBusOnly {
                     bus: &mut self.bus,
                     monitor: &mut self.global_monitor,
-                    event_register: &mut self.event_register,
                     wfe_sleeping: &mut self.wfe_sleeping,
                     core_id,
                 },
@@ -4189,7 +4182,7 @@ impl Rp2350System {
                 true,
             ) {
                 Ok(true) => {
-                    self.event_register[core_id as usize] = true;
+                    self.global_monitor.signal_event(core_id);
                     if returning_from_nmi {
                         state.faultmask = faultmask_before;
                     }
@@ -4238,7 +4231,6 @@ impl Rp2350System {
                         SimpleBusOnly {
                             bus: &mut self.bus,
                             monitor: &mut self.global_monitor,
-                            event_register: &mut self.event_register,
                             wfe_sleeping: &mut self.wfe_sleeping,
                             core_id,
                         },
@@ -4259,7 +4251,7 @@ impl Rp2350System {
                         self.enter_lockup(lockup);
                         return false;
                     }
-                    self.event_register[core_id as usize] = true;
+                    self.global_monitor.signal_event(core_id);
                 }
             }
         }
@@ -4319,12 +4311,12 @@ impl Rp2350System {
                 ..BusEffects::default()
             };
             let result = self.retry_unmapped_core_step(core_id, pc_before, &mut effects);
-            // A committed SRAM write still owes its event if the retry
+            // A committed SRAM write still owes a wakeup if the retry
             // reports another side effect.
             if let Some(Deferred::ReservationLost { core }) = deferred
                 && effects.deferred != deferred
             {
-                self.signal_event(core);
+                self.wfe_sleeping[core as usize] = false;
             }
             deferred = effects.deferred.or(deferred);
             fifo_drained |= effects.fifo_drained;
@@ -4429,7 +4421,7 @@ impl Rp2350System {
             } else if let Deferred::FifoPush { target } = deferred {
                 self.handle_fifo_event(core_id, target);
             } else if let Deferred::ReservationLost { core } = deferred {
-                self.signal_event(core);
+                self.wfe_sleeping[core as usize] = false;
             }
         }
         // Inter-core FIFO drain side-effect: when this core popped a value
@@ -4621,7 +4613,7 @@ impl Rp2350System {
             &mut self.global_monitor,
             self.current_tick,
         );
-        self.signal_losses(outcome.lost);
+        self.wake_after_losses(outcome.lost);
         outcome
     }
 
@@ -4849,7 +4841,7 @@ impl Rp2350System {
             nvic.take_pend_edge();
             scs.take_pend_edge();
             if scs.scr() & crate::scs::scr::SEVONPEND != 0 {
-                self.event_register[core_id as usize] = true;
+                self.global_monitor.signal_event(core_id);
                 self.wfe_sleeping[core_id as usize] = false;
             }
         }
@@ -4878,7 +4870,6 @@ impl Rp2350System {
         let mut bus_for_entry = entry_bus(
             &mut self.bus,
             &mut self.global_monitor,
-            &mut self.event_register,
             &mut self.wfe_sleeping,
             core_id,
             mpu,
@@ -4894,7 +4885,7 @@ impl Rp2350System {
         let result = take(core_id, state, &mut bus_for_entry, &(), nvic, scs, exc);
         match result {
             Ok(_) => {
-                self.event_register[core_id as usize] = true;
+                self.global_monitor.signal_event(core_id);
                 // An exception that is taken always ends WFE and WFI sleep.
                 self.wfe_sleeping[core_id as usize] = false;
                 self.wfi_sleeping[core_id as usize] = false;
@@ -4964,7 +4955,6 @@ impl Rp2350System {
         let mut bus = entry_bus(
             &mut self.bus,
             &mut self.global_monitor,
-            &mut self.event_register,
             &mut self.wfe_sleeping,
             core_id,
             mpu,
@@ -4973,7 +4963,7 @@ impl Rp2350System {
         );
         match crate::sysexc::deliver_sync_fault(core_id, state, &mut bus, &(), nvic, scs, cause) {
             Ok(_) => {
-                self.event_register[core_id as usize] = true;
+                self.global_monitor.signal_event(core_id);
                 true
             }
             Err(lockup) => {
@@ -5012,7 +5002,6 @@ impl Rp2350System {
         let mut bus = entry_bus(
             &mut self.bus,
             &mut self.global_monitor,
-            &mut self.event_register,
             &mut self.wfe_sleeping,
             core_id,
             mpu,
@@ -5025,7 +5014,7 @@ impl Rp2350System {
         {
             Ok(_) => {
                 if scs.vectactive() != active {
-                    self.event_register[core_id as usize] = true;
+                    self.global_monitor.signal_event(core_id);
                 }
                 true
             }
@@ -6468,7 +6457,7 @@ impl RttMemory for Rp2350System {
             let lost = self
                 .global_monitor
                 .observe_write(Master::Debugger, addr, count as u32);
-            self.signal_losses(lost);
+            self.wake_after_losses(lost);
         }
         count
     }
@@ -6778,7 +6767,6 @@ fn mpu_negative_priority(mpu: &Mpu, state: &crate::cpu::CpuState, scs: &Scs) -> 
 fn entry_bus<'a>(
     bus: &'a mut SimpleBus,
     monitor: &'a mut GlobalMonitor,
-    event_register: &'a mut [bool; 2],
     wfe_sleeping: &'a mut [bool; 2],
     core_id: u32,
     mpu: &'a mut Mpu,
@@ -6791,7 +6779,6 @@ fn entry_bus<'a>(
         SimpleBusOnly {
             bus,
             monitor,
-            event_register,
             wfe_sleeping,
             core_id,
         },
@@ -6811,7 +6798,6 @@ fn entry_bus<'a>(
 struct SimpleBusOnly<'a> {
     bus: &'a mut SimpleBus,
     monitor: &'a mut GlobalMonitor,
-    event_register: &'a mut [bool; 2],
     wfe_sleeping: &'a mut [bool; 2],
     core_id: u32,
 }
@@ -6824,7 +6810,6 @@ impl SimpleBusOnly<'_> {
             != 0
         {
             let peer = 1 - self.core_id as usize;
-            self.event_register[peer] = true;
             self.wfe_sleeping[peer] = false;
         }
     }
@@ -14110,7 +14095,10 @@ mod tests {
             .load(0x2000_0000, &0xde00u16.to_le_bytes());
         assert!(sys.step_one());
         assert_eq!(sys.scs0.vectactive(), 3);
-        assert_eq!(sys.event_register, [true, false]);
+        assert_eq!(
+            [sys.event_register(0), sys.event_register(1)],
+            [true, false]
+        );
     }
 
     #[test]
@@ -14126,11 +14114,17 @@ mod tests {
                 fpccr::HFRDY | if ready { fpccr::UFRDY } else { 0 },
             );
             assert!(sys.deliver_lazy_fp_fault(0, crate::sysexc::FaultCause::LazyFpNoCp));
-            assert_eq!(sys.event_register, [!ready, false]);
+            assert_eq!(
+                [sys.event_register(0), sys.event_register(1)],
+                [!ready, false]
+            );
             if ready {
                 sys.check_pending_irqs(0);
                 assert_eq!(sys.scs0.vectactive(), if enabled { 6 } else { 0 });
-                assert_eq!(sys.event_register, [enabled, false]);
+                assert_eq!(
+                    [sys.event_register(0), sys.event_register(1)],
+                    [enabled, false]
+                );
             } else {
                 assert_eq!(sys.scs0.vectactive(), 3);
             }
@@ -16021,7 +16015,6 @@ impl Rp2350System {
             fault_policy,
             lockup,
             core1_running,
-            event_register,
             wfe_sleeping,
             wfi_sleeping,
             irq_lines,
@@ -16133,7 +16126,6 @@ impl Rp2350System {
             fault_policy: *fault_policy,
             lockup: lockup.clone(),
             core1_running: *core1_running,
-            event_register: *event_register,
             wfe_sleeping: *wfe_sleeping,
             wfi_sleeping: *wfi_sleeping,
             irq_lines: *irq_lines,
@@ -16259,7 +16251,6 @@ impl Rp2350System {
         system.fault_policy = state.fault_policy;
         system.lockup = state.lockup;
         system.core1_running = state.core1_running;
-        system.event_register = state.event_register;
         system.wfe_sleeping = state.wfe_sleeping;
         system.wfi_sleeping = state.wfi_sleeping;
         system.irq_lines = state.irq_lines;

@@ -39,7 +39,6 @@ pub struct Rp2350State {
     pub(crate) fault_policy: FaultPolicy,
     pub(crate) lockup: Option<Lockup>,
     pub(crate) core1_running: bool,
-    pub(crate) event_register: [bool; 2],
     pub(crate) wfe_sleeping: [bool; 2],
     pub(crate) wfi_sleeping: [bool; 2],
     pub(crate) irq_lines: [u64; 2],
