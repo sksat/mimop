@@ -516,17 +516,89 @@ fn global_event_survives_clrex_and_is_consumed_once() {
 }
 
 #[test]
-fn own_strex_and_neighbour_store_leave_wfe_asleep() {
-    for op in [&STREX_R2_R1_R0[..], &[STR_R3_R0][..]] {
+fn own_strex_signals_only_the_writer_once() {
+    let code = cat(&[&LDREX_R1_R0, &STREX_R2_R1_R0, &[WFE, WFE]]);
+    for writer in 0..2 {
+        for shot_down in [false, true] {
+            let idle = &[B_DOT][..];
+            let (a, b) = if writer == 0 {
+                (&code[..], idle)
+            } else {
+                (idle, &code[..])
+            };
+            let mut s = two_cores(a, Some(b), [X, 0, 99, 0, 0, 0, 0, 0]);
+            run(&mut s, 1);
+            if shot_down {
+                // Keep the exact local tag so STREX reaches the bus.
+                s.global_monitor.exclusive_read(writer, X + 16, 4);
+            }
+            run(&mut s, 1);
+            assert_eq!(arm(&mut s, writer).reg.r[2], u32::from(shot_down));
+            assert_eq!(s.global_monitor.reservation(writer), None);
+            let core = writer as usize;
+            assert!(s.event_register(core) && !s.event_register(1 - core));
+            run(&mut s, 1);
+            assert!(!s.is_wfe_sleeping(core) && !s.event_register(core));
+            run(&mut s, 1);
+            assert!(s.is_wfe_sleeping(core));
+        }
+    }
+}
+
+#[test]
+fn off_sram_ldrex_signals_once() {
+    let code = cat(&[&LDREX_R1_R0, &[0xe854, 0x1f00, WFE, WFE]]);
+    let mut s = two_cores(&code, None, [X, 0, 0, 0, SIO + 0x10, 0, 0, 0]);
+    run(&mut s, 3);
+    assert!(!s.is_wfe_sleeping(0) && !s.event_register(0));
+    run(&mut s, 1);
+    assert!(s.is_wfe_sleeping(0));
+}
+
+#[test]
+fn retained_reservation_leaves_first_wfe_asleep() {
+    let strexb = [0xe8c0, 0x3f42];
+    for op in [&[STR_R3_R0][..], &[NOP], &[0xe854, 0x1f00], &CLREX, &strexb] {
         let code = cat(&[&LDREX_R1_R0, op, &[WFE, B_DOT]]);
         let mut s = two_cores(
             &code,
             Some(&[NOP, NOP, STR_R3_R4, B_DOT]),
-            [X, 0, 0, 0, X + 16, 0, 0, 0],
+            [X, 0, 99, 0, X + 32, 0, 0, 0],
         );
+        arm(&mut s, 0).reg.r[4] = X + 16;
         run(&mut s, 4);
-        assert!(s.is_wfe_sleeping(0));
+        assert!(s.is_wfe_sleeping(0) && !s.event_register(0), "{op:x?}");
+        assert!(s.global_monitor.reservation(0).is_some());
+        if op == strexb {
+            assert_eq!(arm(&mut s, 0).reg.r[2], 1);
+        }
     }
+}
+
+#[test]
+fn sdk_spin_unlock_with_wait_consumes_own_event_before_peer_sev() {
+    // LDAEXB r1,[r0]; STREXB r2,r3,[r0]; STLB r4,[r0]
+    let lock = [
+        0xe8d0, 0x1fcf, 0xe8c0, 0x3f42, 0xe8c0, 0x4f8f, WFE, 0xb662, WFE, 0x3501,
+    ];
+    let peer = [NOP, NOP, NOP, NOP, NOP, NOP, 0xbf40, B_DOT];
+    let mut s = two_cores(&lock, Some(&peer), [X, 0, 99, 1, 0, 0, 0, 0]);
+    arm(&mut s, 0).reg.primask = true;
+    run(&mut s, 2);
+    assert_eq!(arm(&mut s, 0).reg.r[2], 0);
+    assert_eq!(mem(&mut s, X), 1);
+    assert!(s.event_register(0));
+    run(&mut s, 2);
+    assert_eq!(mem(&mut s, X), 0);
+    assert!(!s.is_wfe_sleeping(0) && !s.event_register(0));
+    assert!(arm(&mut s, 0).reg.primask);
+    run(&mut s, 2);
+    assert!(!arm(&mut s, 0).reg.primask);
+    assert!(s.is_wfe_sleeping(0));
+    run(&mut s, 1);
+    assert!(!s.is_wfe_sleeping(0) && s.event_register(0));
+    run(&mut s, 1);
+    assert_eq!(arm(&mut s, 0).reg.r[5], 1);
 }
 
 #[test]

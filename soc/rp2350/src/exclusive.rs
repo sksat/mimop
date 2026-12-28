@@ -19,9 +19,13 @@
 //!   the same granule and the same size. Any exclusive write by a PE
 //!   (successful or not) clears that PE's reservation.
 //! * A write (exclusive or not) by another PE to a reserved granule clears
-//!   that reservation and signals an event to its owner (datasheet §3.3).
+//!   that reservation.
 //!   A non-exclusive write never clears the writer's own
 //!   reservation, whatever the address.
+//! * Every Exclusive → Open transition latches an event for the owner
+//!   (Armv8-M DDI0553B B9.3.1 RNWWH, RP2350 §2.1.6.1), including its own
+//!   exclusive write or off-SRAM exclusive read. Replacing a reservation
+//!   stays Exclusive. Reset discards both the reservation and the event.
 //! * CLREX does not touch global state (it only clears the local monitor).
 //! * Exclusives are supported only on main SRAM
 //!   (`0x2000_0000..0x2008_2000`, §2.1.6.2). Elsewhere every exclusive
@@ -46,10 +50,10 @@
 //!   and then applies the store. The outcome equals the interleaving in
 //!   which the store happens one cycle later, so atomicity is preserved,
 //!   but it is not the same-cycle result the datasheet specifies.
-//! * Host debugger writes ([`Master::Debugger`]) have no owning PE in the
-//!   emulator. On silicon a debugger access goes through one core's port
-//!   and is attributed to that core; here it conservatively clears every
-//!   reservation on the written granules.
+//! * Clearing every reservation on granules written by [`Master::Debugger`]
+//!   and signalling all their owners is an approximation. On silicon a
+//!   debugger access uses one core's port (§2.1.6) and counts as its own
+//!   write, so it neither clears that core's reservation nor signals it.
 
 /// Main SRAM range with exclusive support (datasheet §2.1.6.2).
 pub const EXCLUSIVE_SRAM_BASE: u32 = 0x2000_0000;
@@ -154,7 +158,7 @@ impl GlobalMonitor {
             });
             true
         } else {
-            self.reservations[core as usize & 1] = None;
+            self.open(core);
             false
         }
     }
@@ -164,7 +168,7 @@ impl GlobalMonitor {
     /// the caller performs the write, which is then observed through
     /// [`GlobalMonitor::observe_write`] like any other write.
     pub fn exclusive_write(&mut self, core: u32, addr: u32, size: u8) -> ExclusiveWrite {
-        let held = self.reservations[core as usize & 1].take();
+        let held = self.open(core);
         if !supports_exclusive(addr) {
             return ExclusiveWrite::Unsupported;
         }
@@ -228,6 +232,37 @@ mod tests {
     use super::*;
 
     const A: u32 = 0x2000_1000;
+
+    #[test]
+    fn only_exclusive_to_open_signals_the_owner() {
+        use ExclusiveWrite::*;
+        for held in [false, true] {
+            for (addr, size, verdict) in [
+                (A, 4, if held { Pass } else { ShotDown }),
+                (A, 1, ShotDown),
+                (A + 16, 4, ShotDown),
+                (EXCLUSIVE_SRAM_END, 4, Unsupported),
+            ] {
+                let mut m = GlobalMonitor::new();
+                if held {
+                    m.exclusive_read(1, A, 4);
+                }
+                assert_eq!(m.exclusive_write(1, addr, size), verdict);
+                assert_eq!(m.reservation(1), None);
+                assert_eq!(m.take_event(1), held, "{verdict:?}");
+                assert!(!m.event(1) && !m.event(0));
+            }
+            for addr in [A, A + 16, EXCLUSIVE_SRAM_END] {
+                let mut m = GlobalMonitor::new();
+                if held {
+                    m.exclusive_read(0, A, 4);
+                }
+                m.exclusive_read(0, addr, 4);
+                assert_eq!(m.event(0), held && addr == EXCLUSIVE_SRAM_END);
+                assert!(!m.event(1));
+            }
+        }
+    }
 
     #[test]
     fn reset_discards_reservation_and_pending_event() {

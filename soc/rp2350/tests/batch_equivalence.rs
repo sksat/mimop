@@ -10116,6 +10116,30 @@ fn reservation_splits(
 }
 
 #[test]
+fn own_strex_stays_in_window_until_wfe() {
+    let code = fused_prefix(vec![0xe850, 0x1f00, 0xe840, 0x1200, 0xbf20, 0xbf20, 0xe7fe]);
+    for (core, peer) in [(0, false), (0, true), (1, true)] {
+        let make = || {
+            let setup = |s: &mut Rp2350System| cpu(s, core).r[0] = LOCK_WORD;
+            if !peer {
+                single(&code, setup)
+            } else if core == 0 {
+                dual(&code, &COUNTER, setup)
+            } else {
+                dual(&COUNTER, &code, setup)
+            }
+        };
+        let mut probe = make();
+        probe.run_until(Tick(14));
+        assert!(probe.batched_ticks() >= 13);
+        assert_eq!(probe.batch_exits(), 0);
+        assert!(probe.event_register(core));
+        let s = reservation_splits(make, 12..=17);
+        assert!(s.is_wfe_sleeping(core) && !s.event_register(core));
+    }
+}
+
+#[test]
 fn reservation_walking_stores() {
     let sleeper = [0xe852, 0x1f00, 0xbf20, 0x3501, 0xe7fe];
     for writer in 0..2 {
