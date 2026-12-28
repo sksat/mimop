@@ -60,6 +60,7 @@ pub struct Live {
     start: Instant,
     pacer: Option<Pacer>,
     next: u64,
+    error: Option<String>,
 }
 
 fn slice(pacer: Option<&Pacer>, hz: u64) -> u64 {
@@ -95,6 +96,7 @@ impl Live {
             start: Instant::now(),
             pacer,
             next,
+            error: None,
         })
     }
 
@@ -102,7 +104,15 @@ impl Live {
         self.next
     }
 
-    pub fn service(
+    pub fn service(&mut self, session: &mut Session<'_>, board: &mut dyn CliBoard) -> bool {
+        if let Err(error) = self.try_service(session, board) {
+            self.error = Some(error);
+            return false;
+        }
+        !session.interrupted()
+    }
+
+    fn try_service(
         &mut self,
         session: &mut Session<'_>,
         board: &mut dyn CliBoard,
@@ -142,10 +152,16 @@ impl Live {
     }
 
     pub fn flush(mut self, tx: &[Vec<u8>; 8]) -> Result<[usize; 2], String> {
+        if let Some(error) = self.error {
+            return Err(error);
+        }
         Link::finish(&mut self.links, tx)
     }
 
     pub fn finish(&mut self, session: &Session<'_>, board: &dyn CliBoard, verbose: bool) {
+        if self.error.is_some() {
+            return;
+        }
         // The final slice can be shorter than a service interval.
         self.wait(session, board.current_tick().0, board.sys_clk_hz());
         if verbose && let Some(pacer) = &self.pacer {

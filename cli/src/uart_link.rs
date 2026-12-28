@@ -90,6 +90,7 @@ pub struct Link {
     socket: Option<Socket>,
     wait: bool,
     connected: bool,
+    draining: bool,
     pending: VecDeque<u8>,
     dropped: u64,
 }
@@ -187,9 +188,9 @@ impl Link {
             return;
         }
         self.connected = up;
+        self.draining = false;
         if !up {
-            self.dropped += self.pending.len() as u64;
-            self.pending.clear();
+            self.drop_pending();
             if let Some(Socket::Tcp(_, stream)) = &mut self.socket {
                 *stream = None;
             }
@@ -201,8 +202,15 @@ impl Link {
         );
     }
 
+    fn drop_pending(&mut self) {
+        self.dropped += self.pending.len() as u64;
+        self.pending.clear();
+    }
+
     pub fn observe(&mut self) -> Result<(), String> {
-        if let Some(Socket::Tcp(_, Some(peer))) = &self.socket {
+        if !self.draining
+            && let Some(Socket::Tcp(_, Some(peer))) = &self.socket
+        {
             // Detect EOF while waiting for other ports, without consuming input.
             match peer.peek(&mut [0; 1]) {
                 Ok(0) => self.connection(false),
@@ -212,6 +220,8 @@ impl Link {
         }
         match &mut self.socket {
             None => {}
+            #[cfg(unix)]
+            Some(Socket::Pty(_)) if self.draining => {}
             #[cfg(unix)]
             Some(Socket::Pty(p)) => {
                 let up = p.connected().map_err(|e| e.to_string())?;
@@ -260,7 +270,7 @@ impl Link {
         }
         self.total += bytes.len();
         self.flush();
-        if self.connected {
+        if self.connected && !self.draining {
             let n = bytes.len().min(1024 * 1024 - self.pending.len());
             self.pending.extend(&bytes[..n]);
             self.dropped += (bytes.len() - n) as u64;
@@ -281,7 +291,9 @@ impl Link {
             match result {
                 Err(e) if retry(&e) => break,
                 Err(_) | Ok(0) => {
-                    self.connection(false);
+                    // A failed write says nothing about buffered input.
+                    self.draining = true;
+                    self.drop_pending();
                     break;
                 }
                 Ok(n) => {
@@ -329,19 +341,22 @@ impl Link {
         for l in &mut *links {
             l.output(&tx[l.port as usize])?;
         }
-        let start = Instant::now();
-        while links.iter().any(|l| !l.pending.is_empty())
-            && start.elapsed() < Duration::from_secs(1)
-        {
+        let deadline = Instant::now() + Duration::from_secs(1);
+        while links.iter().any(|l| !l.pending.is_empty()) && Instant::now() < deadline {
             std::thread::sleep(Duration::from_millis(5));
             for l in &mut *links {
                 l.flush();
             }
         }
-        if links.iter().any(|l| l.connected && l.is_pty()) {
-            std::thread::sleep(Duration::from_millis(100));
-        }
         for l in links {
+            #[cfg(unix)]
+            if l.connected
+                && let Some(Socket::Pty(p)) = &l.socket
+            {
+                l.dropped += p
+                    .unread(deadline)
+                    .map_err(|e| format!("uart{}: {e}", l.port))?;
+            }
             if let Some(total) = totals.get_mut(l.port as usize) {
                 *total = l.total;
             }
@@ -389,20 +404,63 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn unread_output_at_the_end() {
-        let dir = essiun_testkit::scratch::ScratchDir::new("unread");
+        for size in [7, 256 * 1024] {
+            let dir = essiun_testkit::scratch::ScratchDir::new("unread");
+            let path = dir.join("slave");
+            let mut link = Link {
+                socket: Some(Socket::Pty(pty::Pty::open(0, Some(&path)).unwrap())),
+                ..Link::default()
+            };
+            let _peer = File::open(path).unwrap();
+            link.observe().unwrap();
+            link.output(&vec![42; size]).unwrap();
+            assert_eq!(link.dropped, 0);
+            let mut links = [link];
+            Link::finish(&mut links, &Default::default()).unwrap();
+            assert_eq!(links[0].dropped, size as u64);
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn slow_reader_at_the_end() {
+        let dir = essiun_testkit::scratch::ScratchDir::new("slow");
         let path = dir.join("slave");
         let mut link = Link {
             socket: Some(Socket::Pty(pty::Pty::open(0, Some(&path)).unwrap())),
             ..Link::default()
         };
-        let _peer = File::open(path).unwrap();
+        let mut peer = File::open(path).unwrap();
         link.observe().unwrap();
-        link.output(&[42; 256 * 1024]).unwrap();
-        assert_eq!(link.dropped, 0);
+        link.output(b"last").unwrap();
+        let reader = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(200));
+            let mut bytes = [0; 4];
+            peer.read_exact(&mut bytes).unwrap();
+            bytes
+        });
         let mut links = [link];
         Link::finish(&mut links, &Default::default()).unwrap();
-        assert!(links[0].dropped > 0);
-        assert_eq!(links[0].dropped, links[0].pending.len() as u64);
+        assert_eq!(links[0].dropped, 0);
+        drop(links);
+        assert_eq!(&reader.join().unwrap(), b"last");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn write_failure_keeps_reader() {
+        let mut pty = pty::Pty::open(0, None).unwrap();
+        pty.master = File::open("/dev/null").unwrap();
+        let mut link = Link {
+            socket: Some(Socket::Pty(pty)),
+            connected: true,
+            ..Link::default()
+        };
+        link.output(b"lost").unwrap();
+        assert!(link.connected);
+        link.output(b"ignored").unwrap();
+        assert_eq!(link.dropped, 4);
+        assert!(link.pending.is_empty());
     }
 
     #[test]

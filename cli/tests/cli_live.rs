@@ -635,17 +635,23 @@ fn pty_echo() {
     run.interrupt();
     run.finish(130);
     assert!(!path.is_symlink());
-    let recorded = fs::read_to_string(dir.join("input.toml")).unwrap();
-    let received: Vec<_> = InputScript::from_toml(&recorded)
+    assert_eq!(
+        recorded_uart(&dir, "input.toml"),
+        [&all[..], b"short", b"again"].concat()
+    );
+}
+
+#[cfg(unix)]
+fn recorded_uart(dir: &ScratchDir, name: &str) -> Vec<u8> {
+    InputScript::from_toml(&fs::read_to_string(dir.join(name)).unwrap())
         .unwrap()
         .events
         .into_iter()
         .flat_map(|event| match event.action {
-            Action::Uart { bytes, .. } => bytes,
+            Action::Uart { port: 0, bytes, .. } => bytes,
             action => panic!("{action:?}"),
         })
-        .collect();
-    assert_eq!(received, [&all[..], b"short", b"again"].concat());
+        .collect()
 }
 
 #[cfg(unix)]
@@ -764,6 +770,10 @@ fn unread_peer() {
         .parse::<usize>()
         .unwrap();
     assert!(count > 32768, "{log}");
+    assert!(
+        log.contains(&format!("uart0: {count} bytes dropped,")),
+        "{log}"
+    );
 }
 
 #[cfg(unix)]
@@ -801,4 +811,126 @@ fn final_slice_only_drains_tx() {
     )
     .finish(2);
     assert!(!dir.join("peer").is_symlink());
+}
+
+#[cfg(unix)]
+#[test]
+fn tcp_send_then_close() {
+    let dir = pico();
+    let mut run = Run::start(
+        &dir,
+        &[
+            "--uart",
+            "0=tcp:0",
+            "--speed",
+            "max",
+            "--record-input",
+            "e.toml",
+        ],
+    );
+    let mut peer = connect(&run.until("uart0: tcp "));
+    receive(&mut peer, b"!");
+    let sent: Vec<_> = (0..20480).map(|i| (i % 251) as u8).collect();
+    peer.write_all(&sent).unwrap();
+    drop(peer);
+    run.until("uart0: peer disconnected");
+    run.interrupt();
+    run.finish(130);
+    let received = recorded_uart(&dir, "e.toml");
+    assert_eq!(received.len(), sent.len());
+    assert_eq!(received, sent);
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn record_on_endpoint_error() {
+    let dir = pico();
+    let mut run = Run::start(
+        &dir,
+        &[
+            "--uart",
+            "0=tcp:0",
+            "--uart",
+            "1=file:/dev/full",
+            "--record-input",
+            "e.toml",
+        ],
+    );
+    let _peer = connect(&run.until("uart0: tcp "));
+    let log = run.finish(2);
+    assert!(log.contains("/dev/full: No space left"), "{log}");
+    assert!(recorded_uart(&dir, "e.toml").is_empty());
+}
+
+#[cfg(unix)]
+#[test]
+fn slow_emulation_warns_once() {
+    let dir = pico();
+    let mut run = Run::start(&dir, &["--speed", "1e9", "--uart", "0=pty,nowait"]);
+    let warning = "warning: emulation is slower than --speed";
+    run.until(warning);
+    run.interrupt();
+    assert_eq!(run.finish(130).matches(warning).count(), 1);
+}
+
+#[cfg(unix)]
+#[test]
+fn pty_restart_after_kill() {
+    let dir = pico();
+    let args = ["--uart", "0=pty:peer", "--speed", "max"];
+    for _ in 0..5 {
+        let mut first = Run::start(&dir, &args);
+        first.until("uart0: waiting");
+        first.child.kill().unwrap();
+        first.child.wait().unwrap();
+        let run = Run::start(&dir, &args);
+        let line = std::iter::from_fn(|| run.lines.recv_timeout(DEADLINE).ok())
+            .find(|line| line.starts_with("uart0: pty ") || line.starts_with("error:"))
+            .unwrap();
+        if line.contains("if no other run uses it") {
+            // A parallel test can claim the old slave number.
+            run.finish(2);
+            fs::remove_file(dir.join("peer")).unwrap();
+            continue;
+        }
+        assert!(line.starts_with("uart0: pty "), "{line}");
+        let mut peer = slave(&dir);
+        receive_slave(&mut peer, b"!");
+        peer.write_all(b"x").unwrap();
+        receive_slave(&mut peer, b"x");
+        return;
+    }
+    panic!("slave number repeatedly claimed by another run");
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn record_on_pty_session_error() {
+    for steps in ["10000", "250000"] {
+        let dir = pico();
+        fs::write(
+            dir.join("in.toml"),
+            "version = 1\n[[event]]\ntick = 500\nuart = 0\ntext = 'z'\n",
+        )
+        .unwrap();
+        let mut run = Run::start(
+            &dir,
+            &[
+                "--uart",
+                "0=pty:peer",
+                "--uart",
+                "1=file:/dev/full",
+                "--input",
+                "in.toml",
+                "--record-input",
+                "e.toml",
+                "--steps",
+                steps,
+            ],
+        );
+        run.until("uart0: waiting");
+        let _peer = slave(&dir);
+        assert!(run.finish(2).contains("/dev/full"));
+        assert_eq!(recorded_uart(&dir, "e.toml"), b"z");
+    }
 }

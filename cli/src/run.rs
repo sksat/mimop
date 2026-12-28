@@ -1956,7 +1956,6 @@ fn execute_inner(args: &RunArgs, failure: &mut RunFailure) -> Result<Execution, 
         warnings.on_error(sys.as_ref(), setup)?;
     }
     let mut live = crate::live::Live::new(args, sys.as_ref(), &session)?;
-    let mut interrupted = false;
     if let Some(steps) = args.steps {
         let mut last_rtt_tick = sys.current_tick().0;
         for step_count in 0..steps {
@@ -1966,9 +1965,7 @@ fn execute_inner(args: &RunArgs, failure: &mut RunFailure) -> Result<Execution, 
             {
                 break;
             }
-            live.service(&mut session, sys.as_mut())?;
-            if session.interrupted() {
-                interrupted = true;
+            if !live.service(&mut session, sys.as_mut()) {
                 break;
             }
             let stepped = if let Some(collector) = collector.as_mut() {
@@ -1998,9 +1995,7 @@ fn execute_inner(args: &RunArgs, failure: &mut RunFailure) -> Result<Execution, 
     } else if trace || args.vcd.is_some() || collector.is_some() {
         let mut last_rtt_tick = sys.current_tick().0;
         while sys.current_tick() < limit && !sys.is_halted() {
-            live.service(&mut session, sys.as_mut())?;
-            if session.interrupted() {
-                interrupted = true;
+            if !live.service(&mut session, sys.as_mut()) {
                 break;
             }
             let stepped = if let Some(collector) = collector.as_mut() {
@@ -2026,9 +2021,7 @@ fn execute_inner(args: &RunArgs, failure: &mut RunFailure) -> Result<Execution, 
         }
     } else {
         while sys.current_tick() < limit && !sys.is_halted() {
-            live.service(&mut session, sys.as_mut())?;
-            if session.interrupted() {
-                interrupted = true;
+            if !live.service(&mut session, sys.as_mut()) {
                 break;
             }
             let now = sys.current_tick().0;
@@ -2049,7 +2042,7 @@ fn execute_inner(args: &RunArgs, failure: &mut RunFailure) -> Result<Execution, 
     }
 
     live.finish(&session, sys.as_ref(), args.verbose);
-    interrupted |= session.interrupted();
+    let interrupted = session.interrupted();
     report_devices(sys.as_ref(), args.verbose);
     warnings.print(sys.as_ref());
 
@@ -2066,7 +2059,7 @@ fn execute_inner(args: &RunArgs, failure: &mut RunFailure) -> Result<Execution, 
         sys.flush_uart_on_halt();
     }
     let mut report = session.finish(sys.as_mut())?;
-    let uart_counts = live.flush(&report.uart_tx)?;
+    let uart_counts = live.flush(&report.uart_tx);
     if let Some(collector) = collector.as_mut() {
         write_observed_outputs(args, collector, sys.current_tick().0)?;
     }
@@ -2076,6 +2069,7 @@ fn execute_inner(args: &RunArgs, failure: &mut RunFailure) -> Result<Execution, 
     crate::ethernet_cmd::report(args.verbose, report.capture);
     print_applied_faults(args, &report.applied);
     write_recorded_input(args, &report.applied)?;
+    let uart_counts = uart_counts?;
     if interrupted {
         *failure = RunFailure {
             exit_code: crate::interrupt::EXIT_CODE,

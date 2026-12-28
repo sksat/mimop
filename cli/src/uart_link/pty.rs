@@ -6,15 +6,34 @@ use rustix::{
 };
 use std::{
     fs::{self, File},
-    io,
+    io::{self, Read},
     os::unix::{ffi::OsStrExt, fs::symlink},
     path::{Path, PathBuf},
+    time::{Duration, Instant},
 };
 
 pub struct Pty {
     pub master: File,
     slave: PathBuf,
     link: Option<PathBuf>,
+}
+
+fn create_link(path: &Path, slave: &Path) -> io::Result<()> {
+    if path.is_symlink() {
+        let target = fs::read_link(path)?;
+        // A previous master may have had the same slave number.
+        if target != slave && path.try_exists()? {
+            return Err(io::Error::new(
+                io::ErrorKind::AlreadyExists,
+                format!(
+                    "points to {}; remove the link if no other run uses it",
+                    target.display()
+                ),
+            ));
+        }
+        fs::remove_file(path)?;
+    }
+    symlink(slave, path)
 }
 
 impl Pty {
@@ -32,11 +51,7 @@ impl Pty {
             tcsetattr(&fd, OptionalActions::Now, &raw)?;
         }
         if let Some(path) = link {
-            if path.is_symlink() && !path.try_exists()? {
-                fs::remove_file(path)
-                    .map_err(|e| io::Error::new(e.kind(), format!("{}: {e}", path.display())))?;
-            }
-            symlink(&slave, path)
+            create_link(path, &slave)
                 .map_err(|e| io::Error::new(e.kind(), format!("{}: {e}", path.display())))?;
             eprintln!("uart{port}: pty {} ({})", slave.display(), path.display());
         } else {
@@ -47,6 +62,39 @@ impl Pty {
             slave,
             link: link.map(Path::to_owned),
         })
+    }
+
+    pub fn unread(&self, deadline: Instant) -> io::Result<u64> {
+        let mut slave = File::from(open(
+            &self.slave,
+            OFlags::RDONLY | OFlags::NOCTTY | OFlags::NONBLOCK,
+            Mode::empty(),
+        )?);
+        let mut empty_since = None;
+        let mut unread = 0;
+        let mut buf = [0; 4096];
+        loop {
+            // The flip buffer can refill an empty line discipline asynchronously.
+            if rustix::io::ioctl_fionread(&slave)? == 0 {
+                if empty_since.get_or_insert_with(Instant::now).elapsed()
+                    > Duration::from_millis(20)
+                {
+                    return Ok(unread);
+                }
+            } else {
+                empty_since = None;
+                if Instant::now() >= deadline {
+                    match slave.read(&mut buf) {
+                        Ok(0) => return Ok(unread),
+                        Ok(n) => unread += n as u64,
+                        Err(e) if super::retry(&e) => {}
+                        Err(e) => return Err(e),
+                    }
+                    continue;
+                }
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        }
     }
 
     pub fn connected(&self) -> io::Result<bool> {
@@ -65,5 +113,36 @@ impl Drop for Pty {
         {
             let _ = fs::remove_file(path);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn stale_links() {
+        let dir = essiun_testkit::scratch::ScratchDir::new("links");
+        let path = dir.join("peer");
+        let slave = dir.join("slave");
+        let other = dir.join("other");
+        fs::write(&slave, []).unwrap();
+        fs::write(&other, []).unwrap();
+        for target in [dir.join("missing"), slave.clone()] {
+            symlink(target, &path).unwrap();
+            create_link(&path, &slave).unwrap();
+            assert_eq!(fs::read_link(&path).unwrap(), slave);
+            fs::remove_file(&path).unwrap();
+        }
+        symlink(&other, &path).unwrap();
+        let error = create_link(&path, &slave).unwrap_err().to_string();
+        assert!(
+            error.contains(other.to_str().unwrap()) && error.contains("if no other run uses it")
+        );
+        assert_eq!(fs::read_link(&path).unwrap(), other);
+        fs::remove_file(&path).unwrap();
+        fs::write(&path, b"keep").unwrap();
+        assert!(create_link(&path, &slave).is_err());
+        assert_eq!(fs::read(path).unwrap(), b"keep");
     }
 }
