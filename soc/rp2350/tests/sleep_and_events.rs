@@ -1,6 +1,6 @@
 use essiun_core::state::SaveState;
 use essiun_core::time::Tick;
-use essiun_rp2350::scs::scr::SEVONPEND;
+use essiun_rp2350::scs::scr::{SEVONPEND, SLEEPDEEP, SLEEPONEXIT};
 use essiun_rp2350::system::{CpuCore, Rp2350System};
 
 const WFE: u16 = 0xbf20;
@@ -280,6 +280,97 @@ fn timer_alarm_between_cpsid_and_cpsie_requires_sevonpend() {
             assert_eq!(cpu(&mut s, core).reg.primask, !sev);
             assert_eq!(scs(&mut s, core).vectactive(), if sev { 16 } else { 0 });
             assert_eq!(cpu(&mut s, core).reg.r[4], u32::from(sev));
+        }
+    }
+}
+
+#[test]
+fn sleeponexit_until_third_systick() {
+    use essiun_rp2350::systick::{SYST_CSR, SYST_RVR, csr};
+    for core in 0..2 {
+        let mut s = irq_machine(core, &[0x6001, 0x3501, 0xe7fd]);
+        let reg = &mut cpu(&mut s, core).reg;
+        reg.primask = false;
+        reg.r[0] = 0xe000_ed10;
+        reg.r[1] = SLEEPONEXIT;
+        s.bus
+            .sram_mut()
+            .load(0x2000_103c, &0x2000_0201u32.to_le_bytes());
+        // Only the third interrupt should release the Thread loop.
+        s.bus.sram_mut().load(
+            0x2000_0200,
+            &[1, 0x34, 3, 0x2c, 1, 0xd1, 0, 0x21, 1, 0x60, 0x70, 0x47],
+        );
+        scs(&mut s, core).systick_write(SYST_RVR, 31, 0);
+        scs(&mut s, core).systick_write(SYST_CSR, csr::ENABLE | csr::TICKINT | csr::CLKSOURCE, 0);
+        for _ in 0..32 {
+            assert!(s.step_one());
+        }
+        let count = cpu(&mut s, core).reg.r[5];
+        assert!(count > 0);
+        for tick in 33..=112 {
+            assert!(s.step_one());
+            if tick <= 96 {
+                assert_eq!(cpu(&mut s, core).reg.r[5], count);
+            }
+            if tick == 48 || tick == 80 {
+                assert!(s.is_wfi_sleeping(core));
+            }
+        }
+        assert_eq!(cpu(&mut s, core).reg.r[4], 3);
+        assert!(cpu(&mut s, core).reg.r[5] > count);
+    }
+}
+
+fn sleeponexit_handler(core: usize, scr: u32) -> Rp2350System {
+    let mut s = irq_machine(core, &[0xbf00, 0x3501, 0xe7fd]);
+    cpu(&mut s, core).reg.primask = false;
+    scs(&mut s, core).write(SCR, scr);
+    s.bus.sram_mut().load(0x2000_0200, &[0, 0xbf, 0x70, 0x47]);
+    nvic(&mut s, core).write_reg(0x400, 0x40);
+    nvic(&mut s, core).set_pending(0);
+    assert!(s.step_one());
+    assert_eq!(scs(&mut s, core).vectactive(), 16);
+    assert!(!s.is_wfi_sleeping(core));
+    s
+}
+
+#[test]
+fn sleeponexit_only_on_outer_return_and_ignores_sev() {
+    use essiun_rp2350::leniency::Leniency;
+    for core in 0..2 {
+        let mut s = sleeponexit_handler(core, SLEEPONEXIT | SLEEPDEEP);
+        nvic(&mut s, core).set_pending(1);
+        assert!(s.step_one());
+        assert_eq!(scs(&mut s, core).vectactive(), 17);
+        assert!(s.step_one() && s.step_one());
+        assert_eq!(scs(&mut s, core).vectactive(), 16);
+        assert!(!s.is_wfi_sleeping(core));
+        assert!(!s.leniencies().contains(&Leniency::DeepSleepAsSleep));
+        assert!(s.step_one() && s.is_wfi_sleeping(core));
+        assert!(s.event_register(core));
+        assert!(s.leniencies().contains(&Leniency::DeepSleepAsSleep));
+        let peer = 1 - core;
+        let pc = cpu(&mut s, peer).reg.pc();
+        s.bus.sram_mut().load(pc, &[0x40, 0xbf]);
+        s.signal_event(peer as u32);
+        assert!(s.step_one() && s.is_wfi_sleeping(core));
+    }
+}
+
+#[test]
+fn sleeponexit_pending_irq_wakes_on_return_even_with_primask() {
+    for core in 0..2 {
+        for masked in [false, true] {
+            let mut s = sleeponexit_handler(core, SLEEPONEXIT);
+            assert!(s.step_one());
+            cpu(&mut s, core).reg.primask = masked;
+            nvic(&mut s, core).set_pending(1);
+            assert!(s.step_one() && !s.is_wfi_sleeping(core));
+            assert_eq!(scs(&mut s, core).vectactive(), if masked { 0 } else { 17 });
+            assert_eq!(cpu(&mut s, core).reg.r[5], 0);
+            assert!(s.step_one());
+            assert_eq!(cpu(&mut s, core).reg.r[5], u32::from(masked));
         }
     }
 }

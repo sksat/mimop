@@ -4035,8 +4035,8 @@ impl Rp2350System {
 
         // RP2350 datasheet §6.5.2 and EPPB SLEEPCTRL. Only sleep entry
         // incurs the deviation, since a pending event can satisfy WFE (§3.3).
-        let mut record_sleep = || {
-            let scs = if core_id == 0 { &self.scs0 } else { &self.scs1 };
+        let scs = if core_id == 0 { &self.scs0 } else { &self.scs1 };
+        let mut record_sleep = |scs: &Scs| {
             if scs.scr() & crate::scs::scr::SLEEPDEEP != 0 {
                 self.periph
                     .sysctrl
@@ -4054,7 +4054,7 @@ impl Rp2350System {
                 self.event_register[core_id as usize] = false;
             } else {
                 self.wfe_sleeping[core_id as usize] = true;
-                record_sleep();
+                record_sleep(scs);
             }
         }
 
@@ -4065,7 +4065,7 @@ impl Rp2350System {
         if state.wfi_requested {
             state.wfi_requested = false;
             self.wfi_sleeping[core_id as usize] = true;
-            record_sleep();
+            record_sleep(scs);
         }
 
         // EXC_RETURN sentinel handling: BX / POP {PC} that landed on an
@@ -4143,6 +4143,15 @@ impl Rp2350System {
                     {
                         let irq = (exception_number - 16) as u8;
                         nvic.clear_active(irq);
+                    }
+                    // RP2350 SCR (0xE000ED10), §6.5.2. Only WFI wakeups
+                    // qualify, so the return event (§3.3) cannot cancel sleep.
+                    if scs.scr() & crate::scs::scr::SLEEPONEXIT != 0
+                        && state.mode() == crate::cpu::ExecMode::Thread
+                        && scs.active_stack().is_empty()
+                    {
+                        self.wfi_sleeping[core_id as usize] = true;
+                        record_sleep(scs);
                     }
                 }
                 Ok(false) => {

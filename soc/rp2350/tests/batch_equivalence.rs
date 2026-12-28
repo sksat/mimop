@@ -9886,7 +9886,7 @@ fn sev_allows_exactly_one_wfe_to_pass() {
     assert!(sys.is_wfe_sleeping(0));
 }
 
-fn sevonpend_probe(make: impl Fn() -> Rp2350System, target: u64) -> Rp2350System {
+fn sleep_probe(make: impl Fn() -> Rp2350System, target: u64) -> Rp2350System {
     let mut reference = make();
     while reference.current_tick().0 < target {
         assert!(reference.step_one());
@@ -9910,7 +9910,7 @@ fn sevonpend_shared_timer_alarm() {
                 s.periph.timer0.write(Tick(0), 0x10, 2);
             })
         };
-        let mut probe = sevonpend_probe(make, 512);
+        let mut probe = sleep_probe(make, 512);
         assert!(probe.nvic0.is_pending(0) && probe.nvic1.is_pending(0));
         assert!(probe.event_register(0) && probe.event_register(1));
         assert_eq!(reg(&mut probe, 0, 5), 1);
@@ -9930,7 +9930,7 @@ fn sevonpend_masked_systick() {
                 .systick_write(SYST_CSR, csr::ENABLE | csr::TICKINT | csr::CLKSOURCE, 0);
         })
     };
-    let probe = sevonpend_probe(make, 32);
+    let probe = sleep_probe(make, 32);
     assert!(probe.event_register(1));
     check(make, 18);
 }
@@ -9958,7 +9958,7 @@ fn sevonpend_host_edges_at_window_entry() {
             }
             s
         };
-        let probe = sevonpend_probe(make, 32);
+        let probe = sleep_probe(make, 32);
         assert_eq!(probe.event_register(0), !system);
         assert_eq!(probe.event_register(1), system);
         check(make, 4);
@@ -9999,6 +9999,41 @@ fn primask_keeps_wfe_asleep_until_peer_sev() {
             assert_eq!(probe.is_wfe_sleeping(0), !awake);
             assert_eq!(probe.nvic0.is_pending(0), target >= 150);
             assert_eq!(reg(&mut probe, 0, 5), u32::from(peer && target > 181));
+        }
+    }
+}
+
+#[test]
+fn sleeponexit_periodic_systick_matches_step_one() {
+    use essiun_rp2350::systick::{SYST_CSR, SYST_RVR, csr};
+    for peer in [false, true] {
+        let make = || {
+            let thread = [0x6001, 0x3501, 0xe7fd];
+            let setup = |s: &mut Rp2350System| {
+                cpu(s, 0).reg.r[0] = 0xe000_ed10;
+                cpu(s, 0).reg.r[1] = essiun_rp2350::scs::scr::SLEEPONEXIT;
+                s.scs0.systick_write(SYST_RVR, 31, 0);
+                s.scs0
+                    .systick_write(SYST_CSR, csr::ENABLE | csr::TICKINT | csr::CLKSOURCE, 0);
+                load(
+                    &[0x3401, 0x2c03, 0xd101, 0x2100, 0x6001, 0x4770],
+                    0x2000_0200,
+                    s,
+                );
+                vector(s, 15, 0x2000_0200);
+            };
+            if peer {
+                dual(&thread, &COUNTER, setup)
+            } else {
+                single(&thread, setup)
+            }
+        };
+        check(make, 112);
+        for target in [36, 64, 80, 112] {
+            let probe = sleep_probe(make, target);
+            if !peer && target == 80 {
+                assert!(probe.asleep_skipped_ticks() > 0);
+            }
         }
     }
 }
