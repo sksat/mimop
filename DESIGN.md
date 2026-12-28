@@ -2664,13 +2664,13 @@ Zephyr の遅れは block の作り直しではなく、短い連鎖の検証が
 - 収まらないコードの中に短い hot loop があっても、残っている block に当たらなければ per-tick の経路で動く。表の「64 命令の loop 20 周を挟む」がこの形で、最初の版は 239 だった。
 - 関数の並びによっては、境目の大きさで変更前より遅い。上の 12 通りとは別の並びの 2.5 KiB で 84.8 → 104.4 だった例がある。
 
-**ほかの SoC**: 8 KiB を超える直線のコードは、ほかの SoC でも 3〜5 倍遅かった。原因は block の作り直しではなく、命令ごとの decode cache が外れて decode をやり直す費用だった。次の「decode cache に収まらないコード」で直した。
+**ほかの SoC**: 8 KiB を超える直線のコードは、ほかの SoC でも遅かった。host 命令数は、ADDS だけの loop で 3〜5 倍、load / store や関数の呼び出しを混ぜた loop で 2.2〜4.3 倍になる。原因は block の作り直しではなく、命令ごとの decode cache が外れて decode をやり直す費用だった。次の「decode cache に収まらないコード」で直した。
 
 テストは次のとおりである。`cache.rs` と `budget.rs` の unit test は、slot の番号の性質、credit の消費と補充と上限、clear と時刻の逆行、作れなかった lookup が古い block を返さず slot と stamp を変えないことを確かめる。`system.rs` の test は、連鎖の途中、loop の先頭への移動、書き換えの後、DMA の短い window、exit の後、dual quantum の leader と trailer のそれぞれで credit が無い場合を tick ごとに `step_one` と比べる。`seeded_mixed_code_matches_steps_across_restore` は、build が断られる状態で IT group、割り込み、自己書き換え、状態の復元を混ぜて比べる。`call_sweep_build_bound` と `straight_build_bound` は、収まらないコードで build と検証に使う推定の費用の上限を、実時間に頼らずに確かめる。release の `perf_block_cache_overflow` は、収まらない loop の速さを収まる loop と比べ、直線のコードで 35% 以上 (変更前は 8%、変更後は 53〜58%)、2 命令の関数の呼び出しで 20% 以上 (変更前は 10%、変更後は 30〜36%) を求める。`perf/icount` には `block_thrash`、`call_thrash`、`dualcore_block_thrash` を加えた。baseline は CI の値で入れる。
 
-**decode cache に収まらないコード (Armv6-M と Mainline、2026-12)**: 命令ごとの decode cache は direct-mapped の 4096 entry で、8 KiB のコードしか覆えなかった。それより大きい直線の loop は毎命令外れ、decode と `InsnFlags` の計算と slot への書き込みをやり直す (1 回の miss に約 190〜215 命令。Callgrind で確かめた)。そこで両方の cache を 16384 entry (32 KiB) に増やした。hit の経路は変えていない。
+**decode cache に収まらないコード (Armv6-M と Mainline、2026-12)**: 命令ごとの decode cache は direct-mapped の 4096 entry で、8 KiB のコードしか覆えなかった。それより大きい直線の loop は毎命令外れ、decode と `InsnFlags` の計算と slot への書き込みをやり直す (増える費用は、直線の loop で 1 命令あたり約 195〜230 host 命令。decode のやり直しであることは Callgrind で確かめた)。そこで両方の cache を 16384 entry (32 KiB) に増やした。hit の経路は変えていない。
 
-実際のファームはほとんど外れない。SDK、HAL、FreeRTOS、Embassy、Zephyr、F Prime の image と基板の組を約 110 通り、最大 30M 命令の PC の trace で調べたところ、多くは miss が 0.5% 未満だった。目立つのは、コードが大きいからではなく、よく動く領域どうしが 8 KiB の倍数だけ離れて同じ slot を取り合う場合である。
+実際のファームはほとんど外れない。SDK、HAL、FreeRTOS、Embassy、Zephyr、F Prime の image と基板の組を約 110 通り (Tock と Hubris は含まない)、最大 30M 命令の PC の trace で調べたところ、多くは miss が 0.5% 未満だった。目立つのは、コードが大きいからではなく、よく動く領域どうしが 8 KiB の倍数だけ離れて同じ slot を取り合う場合である。
 
 | image | 4096 | 8192 | 16384 | 32768 entry |
 |---|---|---|---|---|
@@ -2680,34 +2680,73 @@ Zephyr の遅れは block の作り直しではなく、短い連鎖の検証が
 | Zephyr の UDP、G071 | 3.3% | 2.1% | 1.0% | 0.4% |
 | Zephyr の TCP socket、Pico | 2.6% | 1.6% | 0.8% | 0.4% |
 
-host 命令 / tick (perf_event の user 命令) は次のとおりである。合成の loop は ALU と load / store を混ぜた直線のコードである。
+host 命令 / tick (perf_event の user 命令) を、同じファームで変更前後の CLI を比べて測った。thread_metric は submodule の Zephyr にある benchmark (`tests/benchmarks/thread_metric`) だが、`cli/tests/zephyr/cases.toml` の case には入っていない。
 
-| コード | 4096 entry | 16384 entry |
+| ファーム | 4096 entry | 16384 entry |
 |---|---|---|
 | F Prime、Pico | 7.19 | 6.58 |
 | Zephyr thread_metric、H743 | 439.0 | 406.6 |
 | Zephyr thread_metric、F103 | 267.7 | 253.0 |
-| 4 KiB の loop、RP2040 / G071 / F411 | 66.8 / 83.2 / 153.8 | 66.9 / 83.2 / 153.8 |
-| 24 KiB の loop、同 | 257.4 / 296.6 / 382.5 | 66.5 / 82.4 / 154.0 |
-| 48 KiB の loop、同 | 257.8 / 297.5 / 395.0 | 185.7 / 213.4 / 278.9 |
-| 64 KiB の loop、同 | 257.8 / 297.4 / 394.9 | 244.9 / 278.4 / 338.7 |
 
-F103、F446、L476、H743 の 16 KiB の loop も、4 KiB の loop と同じ命令数になった (Callgrind で差は 0.5% 以内)。WASM (Node の `run_slice`、変更前と交互に 3 回の中央値) の 24 KiB の loop は、RP2040 30.9 → 72.4、G071 29.1 → 68.0、F411 26.6 → 52.0M tick/s である。既存の workload 6 本 (blink_toggle、arith_loop、dma_memcpy_loop、dualcore_compute、F411 と H743 の busy_loop) は ±2% に収まる。
+Tock 2.3 と Hubris はほとんど変わらない。起動からの命令数の合計で、Tock の console app は Pico (60M tick) が −0.7%、Pico 2 (60M tick) が ±0%、F446 (16M tick) が +0.5%、leds app は Pico (250M tick) が −1.0%、F446 (32M tick) が −4.7% である。Hubris の H743 の demo (20M tick) は −1.0% である。
 
-`perf/icount` の既存の workload は、遅くなったものでも +0.7% 以内である (RP2350 を含む)。RP2350 の per-tick の経路も同じ cache を使うので、`call_thrash` が 161.7 → 79.0、`dualcore_block_thrash` が 403.8 → 281.7 Ir / tick に減った。
+合成の loop は次のとおりである。「直線」は ALU と load / store を混ぜたコード、「呼び出し」は 8 命令の関数を順に 1 回ずつ BL で呼ぶコードである。大きさは 2 / 8 / 16 / 24 / 32 / 48 / 64 KiB を測った。変更前は 24 KiB 以上でほぼ同じ値になる。変更後は 2〜32 KiB で同じ値になる。F411 と F446 は同じ値だった。
+
+| SoC | 形 | 前: 8 KiB まで | 前: 16 KiB | 前: 24 KiB から | 後: 32 KiB まで | 後: 48 KiB | 後: 64 KiB |
+|---|---|---|---|---|---|---|---|
+| RP2040 | 直線 | 78.6 | 272.4 | 273.1 | 78.9 | 199.0 | 259.2 |
+| RP2040 | 呼び出し | 61.1 | 237.6 | 260.0 | 61.2 | 158.6 | 225.6 |
+| G071 | 直線 | 115.5 | 331.7 | 332.5 | 115.5 | 248.0 | 314.3 |
+| G071 | 呼び出し | 78.3 | 279.4 | 304.4 | 78.3 | 189.4 | 263.2 |
+| F103 | 直線 | 151.7 | 372.8 | 373.6 | 151.7 | 299.4 | 373.4 |
+| F103 | 呼び出し | 116.0 | 261.7 | 287.9 | 116.0 | 209.1 | 262.1 |
+| F411 / F446 | 直線 | 166.5 | 382.5 | 383.4 | 166.5 | 310.9 | 383.2 |
+| F411 / F446 | 呼び出し | 127.2 | 269.7 | 295.4 | 127.2 | 218.3 | 270.1 |
+| L476 | 直線 | 155.0 | 370.1 | 370.9 | 155.0 | 298.7 | 370.7 |
+| L476 | 呼び出し | 119.4 | 261.3 | 286.9 | 119.4 | 210.1 | 261.7 |
+| H743 | 直線 | 180.2 | 405.3 | 406.1 | 180.2 | 330.6 | 405.9 |
+| H743 | 呼び出し | 124.2 | 276.8 | 303.5 | 124.2 | 223.3 | 277.2 |
+
+WASM (Node の `run_slice`、変更前と交互に 3 回の中央値) の 24 KiB の loop は、RP2040 30.9 → 72.4、G071 29.1 → 68.0、F411 26.6 → 52.0M tick/s である。既存の workload 6 本 (blink_toggle、arith_loop、dma_memcpy_loop、dualcore_compute、F411 と H743 の busy_loop) は ±2% に収まる。
+
+native の user cycle を、関数の配置を変えた 8 通りの link (`placement.py build` の seed 0〜7) で比べた。配置ごとに変更前と交互に 3 回ずつ動かして最小値の比を取り、8 通りの中央値と範囲を書く。ほかの作業も動いている機械 (load average 2〜8) で測った。範囲はどれも 0 をまたぐか、速い側にある。配置による幅の方が大きく、一様に遅くなった workload は無い。
+
+| workload | 中央値 | 範囲 |
+|---|---|---|
+| rp2040/blink_toggle | +1% | −35〜+13% |
+| rp2040/arith_loop | 0% | −6〜+4% |
+| rp2040/dma_memcpy_loop | −1% | −24〜+1% |
+| rp2040/dualcore_compute | +1% | −6〜+11% |
+| rp2040/mpu_loop | 0% | −2〜+1% |
+| rp2350/arith_loop | −2% | −7〜+5% |
+| rp2350/dualcore_compute | −2% | −6〜+2% |
+| stm32f411/busy_loop | +1% | −9〜+2% |
+| stm32f411/freertos | −4% | −8〜−2% |
+| stm32g071/busy_loop | −2% | −19〜+6% |
+| stm32g071/call_loop | +1% | −4〜+4% |
+| stm32h743/busy_loop | 0% | −1〜+1% |
+
+`perf/icount` の既存の workload (RP2350 を含む) は、1 つを除いて遅くなっても +0.4% 以内である。`rp2040/mpu_loop/step_one` だけは 568.4 → 572.0 Ir / tick (+0.64%) で、gate の許容幅の 0.5% を超える (Ir の gate は CI を止めない)。RP2350 の per-tick の経路も同じ cache を使うので、`call_thrash` が 161.7 → 79.0、`dualcore_block_thrash` が 403.8 → 281.7 Ir / tick に減った。
 
 費用は memory である。Armv6-M の cache は 1 core あたり 64 → 256 KiB、Mainline は 1 system あたり 96 → 384 KiB になる。WASM の linear memory は 1 system あたり RP2040 が 2.3 → 2.6 MiB、G071 が 0.2 → 0.4 MiB、F411 が 0.7 → 0.9 MiB に増える。system を 1 つ作る時間は native で 5〜11 µs 延びる。32 KiB を超える直線のコードはまた遅くなり、64 KiB の loop は変更前とほぼ同じである。32768 entry にすると memory がさらに倍になるのに、上の実際のファームでは miss がわずかに減るだけなので採らなかった。
 
-RP2040 では、cache を大きくすると、コードと同じ line への書き込みで両 core の cache を全部消す費用も 4 倍になる。そこで `ArbitratedBus` が書かれた line の範囲を `StaleCode` に記録し、`flush_dirty` はその範囲の命令だけを両 core の cache から消して印を外す。保つ条件は「どちらかの cache にある命令の SRAM 上の byte は、すべて印の付いた line にある」ことである。raw accessor、flash の変更、復元した `code_dirty` は範囲が分からないので、従来どおり全部を消す。自分と同じ line の counter を増やす SRAM の loop (104 命令) は、560 → 73 命令 / tick になった (範囲を絞らずに cache だけを増やすと 1505)。
+RP2040 では、cache を大きくすると、コードと同じ line への書き込みで両 core の cache を全部消す費用も 4 倍になる。そこで `ArbitratedBus` が書かれた line の範囲を `StaleCode` に記録し、`flush_dirty` はその範囲の命令だけを両 core の cache から消して印を外す。保つ条件は「どちらかの cache にある命令の SRAM 上の byte は、すべて印の付いた line にある」ことである。raw accessor による変更 (ELF の load、debugger の書き込みなど) と flash の変更は範囲を記録しないので、従来どおり全部を消す。両 core を消す 1 回の費用は、host 命令で約 35k から 133k に増えた。自分と同じ line の counter を増やす SRAM の loop (`ldr; adds; str; b`、NOP 99 個、`b` の 104 命令) は、557 → 74 命令 / tick になった (範囲を絞らずに cache だけを増やすと 1505)。
+
+rom-flash の boot で SSI から flash に書くときは、1 byte ごとに全部を消していた。XIP の gate を閉じると flash の配列は bus から外れ、そのときに両 core の cache を消す。閉じている間は XIP から fetch できず、flash の命令は cache に入らない。そのため、閉じている間の書き込みと、gate を開くときには消さない。256 byte の page を書く間の flush は 258 回から 1 回に減った。1 byte あたりの host 命令は、4096 entry の版で 48.6k、entry だけを増やすと 146.8k、この変更の後は 13.5k である。
+
+`code_dirty` は状態の保存に含めない。印は cache の履歴から決まるので、保存すると、同じ状態の 2 つの system (fork の元と先など) の byte 列が食い違う。復元した system の cache は空なので、この bit は要らない。形式を変えないために bool の欄は残し、常に false を書き、読んだ値は使わない。
 
 採らなかった案は次のとおりである。
 
 - encoding で引く 2 段目の memo は、命令数は減るが cycle 数が減らなかった。
 - 2-way の 4096 entry は、F Prime の miss が 5.7% 残り、hit のたびに比較が 1 回増える。
 - 8192 entry は、24 KiB の loop が 194〜277 命令 / tick のままで、F Prime も 6.70 に留まる。
+- miss のときに line の全体を decode する案は、測っていない。cache に収まらない直線のコードでは、どの命令も 1 周に 1 回 decode することに変わりがなく、減るのは呼び出しの費用だけだからである。
+- code page ごとに decode 済みの表を持つ案も、測っていない。容量の miss は無くなるが、hit のたびに page を引く手間が増え、書き込みによる無効化の要らない Mainline にも無効化が要る。上の実際のファームでは、得られる分が小さい。
+- RP2350 の block のように中身で照合する案は、Mainline ではすでに encoding の照合がそれにあたる。Armv6-M では、省いている hit のときの fetch が必要になる。
 - 埋めた slot だけを消すための bitmap を cache の中に持つ案は、fused loop の hit の経路を最大 23% 遅くした。
 
-検証は、unit test が 8 / 16 / 24 KiB 離れた命令の共存と 32 KiB の連続したコードを、`soc/rp2040/tests/smc.rs` が自己書き換えと DMA による書き換えの `step_one` との一致を、proptest が上の印の条件を確かめる。release の `perf_large_loop` は、RP2040 の 24 KiB の loop が 4 KiB の loop の 50% 以上の速さで動くことを求める (変更前は 33%、変更後は 98〜100%)。`decode_thrash` は miss の経路を測り続けるように、2 つの block を 32 KiB 離した。
+検証は、unit test が 8 / 16 / 24 KiB 離れた命令の共存と 32 KiB の連続したコードを、`soc/rp2040/tests/smc.rs` が自己書き換えと DMA による書き換えの `step_one` との一致を、proptest が上の印の条件を確かめる。RP2040、G071、F411 の unit test は、24 KiB の loop を `run_until` で 1 周した後に全命令が cache にあることを、時間を測らずに確かめる (4096 entry では落ちる)。G071 と F411 の `batch_equivalence` は、cache の大きさだけ離れて追い出し合う分岐、cache 済みの命令の書き換え、SysTick を混ぜて `step_one` と比べる。release の `perf_large_loop` は、RP2040 の 24 KiB の loop が 4 KiB の loop の 50% 以上の速さで動くことを求める (変更前は 33%、変更後は 98〜100%)。`decode_thrash` は miss の経路を測り続けるように、2 つの block を 32 KiB 離した。
 
 **block の micro-op 化 (RP2350、2026-12)**: block の本体を `Block::build` で 8 byte の `Uop` (`cpu/cortex-m/src/mainline/uop.rs`) に下ろし、全命令が下りた block (`lowered`) を `execute_lowered` で実行する。register 番号、展開済みの即値と carry、flag を書くかどうか (IT group の外の 16 bit の ALU は常に書く)、分岐先の block 内の index、BL の戻り番地、fallthrough の PC、literal と ADR の番地は build のときに決まる。PC は実行中は index で持ち、block を出るとき、fault のとき、decline のときにだけ書く。下ろす命令は、整数の ALU と直接分岐、整数の load / store (PUSH / POP、LDM / STM、LDRD / STRD を含む)、間接分岐の終端 (BX / BLX Rm、POP {.., pc}、LDMIA.W sp!, {.., pc})、stack frame の SP 演算と ADD Rd, SP / ADR、単精度の VFP である。memory と VFP の uop は `execute_hot_body` と同じ helper (`fp.rs` の `execute_register` / `execute_memory`、`transfer_registers` など) を呼ぶので、alignment、SP limit、decline、monitor の扱いは per-tick と共有している。SP を書く ADD / SUB は per-tick の後検査 (rollback-free でない命令の SP limit 検査) と同じ検査を `check_sp_result` で行い、違反したら SP と APSR を戻して retire せずに fault にする。LDM / STM は count、連続した register の範囲、writeback、SP limit の要否を lowering で決め、`read_words_fast` / `write_words_fast` が受けた範囲だけを直接転送し、断られたときと limit に掛かり得るときは効果の前に `transfer_registers` に戻る。倍精度、LDRT / STRT、SDIV / UDIV を含む block は従来の executor のままである (IT group は下の段落)。連鎖の中では `execute_lowered_chain` が、その連鎖で stamp 済み (= hull の中) で lowered な後続を tag と stamp の比較だけで引いて戻らずに続け、検証が要る後続では `Ended` で `run_chain_body` に返す。
 
@@ -3042,7 +3081,7 @@ CPU 命令意味論については、Phase S で axiomatic property-based spec �
 
 lenient MMIO の policy、書き込み値、初回アクセス記録も保存し (UNO の policy は動作を変えないので保存せず、host の設定として復元後も保つ)、復元時には SoC 固有の静的な slave 表と reset 値表を付け直す。STM32F411 のホスト用 CPU view ヘルパー (`cpu_read32` / `cpu_write32`) は lenient の値を参照・更新するが、初回アクセス警告は記録しない。
 
-RP2040 の schema v3 (Pico と XIAO RP2040 の board schema も v3) は core ごとの MPU の register を加えた版である。nPRIV と MPU 有効の bit は復元時に作り直す。その前の v2 は boot mode tag、image_loaded、BOOTSEL、QSPI の SSI FIFO と転送期限、SPI NOR のコマンド状態・WEL・連続読出し状態、SYSCFG を保存する。TBMAN は値を持たない。XIP gate は bus 内の mapped / parked flash の配置として保存し、復元時に配置を検証し、開いた gate は QSPI readiness が Ready であることを要求する。SIO GPIO_HI_IN は保存した QSPI と BOOTSEL から得られる値との一致を検証する。SSI/NOR の unsupported counter は診断用なので保存しない。flash の変更世代と code_dirty は後続の cache 無効化判断に使うため保存し、decode 済み SRAM line map だけ再構築する。RP2350 はこれらの peripheral-ip 型を使わない。lenient MMIO の store も同じ schema v2 に入れ、boot ROM の追加と別に版を上げてはいない (どちらも未リリースの schema 2 である)。RP2350 と Pico 2 / XIAO RP2350 の SAU・RomFlash state は未リリースの schema 2 に含め、版を上げていない。STM32F411 と Nucleo-F411RE の schema は lenient の store で 1 から 2 になった。未リリースの schema 2 は STM32F411 の ADC/TIM と Nucleo の host_adc を含む。PL011 の RX FIFO と pending frame の FE/PE/BE、STM32F411 USART の pending/shift frame の PE/FE/NF、RP DMA channel の READ_ERROR / WRITE_ERROR latch も同じ未リリースの schema 2 に入れ、別に版を上げていない。SPI と I2C の転送状態・外付けデバイスを加え、STM32F411 と Nucleo-F411RE は schema 3、STM32F446 と Nucleo-F446RE は schema 2、STM32H743 と Nucleo-H743ZI2 は schema 5 に更新した (未リリースの schema 5 は SPI v3 の転送中にクロックを止めた時刻も含む)。Zephyr 対応で ST-LINK MCO の HSE、Cortex-M4 の MPU、動作条件の policy と警告を状態に加え、SoC 状態を埋め込む board も含めて各 crate の版を 1 つずつ上げた。STM32F103 / Blue Pill は schema 9、STM32F411 / Nucleo-F411RE は schema 6、STM32F446 / Nucleo-F446RE は schema 5、STM32G071 / Nucleo-G071RB は schema 6、STM32L476 / Nucleo-L476RG は schema 4、STM32H743 / Nucleo-H743ZI2 は schema 9 である。AVR の RxFrame は既に per-frame error を保存しているので schema 1 のままである。
+RP2040 の schema v3 (Pico と XIAO RP2040 の board schema も v3) は core ごとの MPU の register を加えた版である。nPRIV と MPU 有効の bit は復元時に作り直す。その前の v2 は boot mode tag、image_loaded、BOOTSEL、QSPI の SSI FIFO と転送期限、SPI NOR のコマンド状態・WEL・連続読出し状態、SYSCFG を保存する。TBMAN は値を持たない。XIP gate は bus 内の mapped / parked flash の配置として保存し、復元時に配置を検証し、開いた gate は QSPI readiness が Ready であることを要求する。SIO GPIO_HI_IN は保存した QSPI と BOOTSEL から得られる値との一致を検証する。SSI/NOR の unsupported counter は診断用なので保存しない。flash の変更世代は保存する。code_dirty は cache の履歴に依存するので常に false を保存し、decode 済み SRAM line map は空から始める。RP2350 はこれらの peripheral-ip 型を使わない。lenient MMIO の store も同じ schema v2 に入れ、boot ROM の追加と別に版を上げてはいない (どちらも未リリースの schema 2 である)。RP2350 と Pico 2 / XIAO RP2350 の SAU・RomFlash state は未リリースの schema 2 に含め、版を上げていない。STM32F411 と Nucleo-F411RE の schema は lenient の store で 1 から 2 になった。未リリースの schema 2 は STM32F411 の ADC/TIM と Nucleo の host_adc を含む。PL011 の RX FIFO と pending frame の FE/PE/BE、STM32F411 USART の pending/shift frame の PE/FE/NF、RP DMA channel の READ_ERROR / WRITE_ERROR latch も同じ未リリースの schema 2 に入れ、別に版を上げていない。SPI と I2C の転送状態・外付けデバイスを加え、STM32F411 と Nucleo-F411RE は schema 3、STM32F446 と Nucleo-F446RE は schema 2、STM32H743 と Nucleo-H743ZI2 は schema 5 に更新した (未リリースの schema 5 は SPI v3 の転送中にクロックを止めた時刻も含む)。Zephyr 対応で ST-LINK MCO の HSE、Cortex-M4 の MPU、動作条件の policy と警告を状態に加え、SoC 状態を埋め込む board も含めて各 crate の版を 1 つずつ上げた。STM32F103 / Blue Pill は schema 9、STM32F411 / Nucleo-F411RE は schema 6、STM32F446 / Nucleo-F446RE は schema 5、STM32G071 / Nucleo-G071RB は schema 6、STM32L476 / Nucleo-L476RG は schema 4、STM32H743 / Nucleo-H743ZI2 は schema 9 である。AVR の RxFrame は既に per-frame error を保存しているので schema 1 のままである。
 
 flash、SRAM、全周辺の in-flight 状態 (UART の線上キュー、DMA 転送、PIO FIFO、EEPROM 書き込み、IRQ pending、例外 entry の保留、WFE / WFI) と、結果を変える設定 (`fault_policy`、errata と chip variant、STM32 の HSE 周波数) は保存する。共有型の `PioBlock` は register map を RP2040 の既定値で skip するので、RP2350 は復元時に RP2350 の map を付け直す。AVR は公開境界で peripheral lag が 0 であることを要求し、bus の register shadow を live な値にそろえてから保存して、バイト列を正準にする。
 
