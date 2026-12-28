@@ -573,7 +573,9 @@ impl ArbitratedBus {
 
     /// Mark decoded XIP instructions stale after an SSI array modification.
     pub(crate) fn mark_flash_modified(&mut self) {
-        self.mark_all_stale();
+        if self.parked_flash.is_none() {
+            self.mark_all_stale();
+        }
     }
 
     /// Emptying the mapped slot makes every XIP alias miss the existing bus
@@ -589,8 +591,10 @@ impl ArbitratedBus {
                 self.inner.xip_mut(),
                 FlatMemory::new(0x1000_0000, 0, true),
             ));
+            // No XIP entry can refill while parked. Reopening preserves
+            // any pending flush, and restored caches start cold.
+            self.mark_all_stale();
         }
-        self.mark_all_stale();
     }
 
     /// A closed gate parks the only flash array and leaves an empty XIP slot.

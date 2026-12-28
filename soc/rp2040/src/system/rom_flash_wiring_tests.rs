@@ -332,10 +332,10 @@ fn mode_change_after_flash_load_preserves_image() {
     assert!(matches!(sys.boot_mode(), BootMode::DirectElf));
 }
 
-#[test]
-fn ssi_page_program_invalidates_executed_xip_instruction() {
-    let mut sys = rom_system();
-    sys.load_flash_bytes(0x1000_0000, &[0x00, 0xbf]).unwrap();
+const XIP: u32 = 0x1000_0000;
+const SRAM: u32 = 0x2000_0000;
+
+fn enable_xip(sys: &mut Rp2040System) {
     for (offset, value) in [
         (0x14, 2),
         (0x00, (31 << 16) | (3 << 8)),
@@ -343,66 +343,112 @@ fn ssi_page_program_invalidates_executed_xip_instruction() {
         (0x10, 1),
         (0x08, 1),
     ] {
-        write(&mut sys, 0x1800_0000 + offset, value);
+        write(sys, 0x1800_0000 + offset, value);
     }
-    sys.core0.cpu.pc = 0x1000_0000;
-    sys.step_one();
-    assert_eq!(sys.core0.cpu.pc, 0x1000_0002);
-    let flushes = sys.code_cache_flushes();
+}
 
-    let mut now = sys.current_tick.0;
-    fn ssi_write(sys: &mut Rp2040System, now: &mut u64, offset: u32, value: u32) {
-        *now += 1000;
-        assert!(sysctrl::write(
-            &mut sys.periph,
-            &mut sys.bus,
-            &mut sys.effects,
-            0x1800_0000 + offset,
-            value,
-            WriteKind::Normal,
-            *now,
-        ));
-    }
-    ssi_write(&mut sys, &mut now, 0x08, 0);
-    ssi_write(&mut sys, &mut now, 0x00, 7 << 16);
-    ssi_write(&mut sys, &mut now, 0xf4, 0);
-    ssi_write(&mut sys, &mut now, 0x08, 1);
-    now += 1000;
-    assert!(sysctrl::write(
+fn transfer(sys: &mut Rp2040System, byte: u8) {
+    write(sys, 0x1800_0060, byte.into());
+    sys.current_tick.0 += 1000;
+    let _ = sysctrl::read_timed(
         &mut sys.periph,
         &mut sys.bus,
-        &mut sys.effects,
         0x1800_0060,
-        0x06,
-        WriteKind::Normal,
-        now
-    ));
-    let _ = sysctrl::read_timed(&mut sys.periph, &mut sys.bus, 0x1800_0028, now + 1000);
-    assert!(sys.periph.qspi.flash.write_enabled(), "WREN did not latch");
-    now += 2000;
-    for byte in [0x02, 0x00, 0x00, 0x00, 0x00, 0xaf] {
-        assert!(sysctrl::write(
-            &mut sys.periph,
-            &mut sys.bus,
-            &mut sys.effects,
-            0x1800_0060,
-            byte,
-            WriteKind::Normal,
-            now
-        ));
-    }
-    let _ = sysctrl::read_timed(&mut sys.periph, &mut sys.bus, 0x1800_0028, now + 1000);
-    ssi_write(&mut sys, &mut now, 0x08, 0);
-    assert_eq!(sys.bus.flash().read16(0x1000_0000), Some(0xaf00));
-    assert!(sys.bus.is_code_dirty());
+        sys.current_tick.0,
+    );
+}
 
-    ssi_write(&mut sys, &mut now, 0x00, (31 << 16) | (3 << 8));
-    ssi_write(&mut sys, &mut now, 0xf4, (3 << 24) | (2 << 8) | (6 << 2));
-    ssi_write(&mut sys, &mut now, 0x08, 1);
-    sys.core0.cpu.pc = 0x1000_0000;
+fn modify_flash(sys: &mut Rp2040System, command: u8, data: &[u8], step: bool) {
+    write(sys, 0x1800_0008, 0);
+    if step {
+        sys.core0.cpu.pc = SRAM;
+        sys.step_one();
+    }
+    write(sys, 0x1800_0000, 7 << 16);
+    write(sys, 0x1800_00f4, 0);
+    write(sys, 0x1800_0008, 1);
+    transfer(sys, 0x06);
+    assert!(sys.periph.qspi.flash.write_enabled());
+    // Hold CS low across separately timed bytes.
+    write(sys, 0x4001_800c, 2 << 8);
+    for byte in [command, 0, 0x10, 0] {
+        transfer(sys, byte);
+    }
+    for &byte in data {
+        transfer(sys, byte);
+        if step {
+            sys.step_one();
+        }
+    }
+    write(sys, 0x4001_800c, 0);
+    write(sys, 0x1800_0008, 0);
+    enable_xip(sys);
+}
+
+#[test]
+fn ssi_page_program_preserves_cached_sram() {
+    let mut sys = rom_system();
+    enable_xip(&mut sys);
+    sys.core0.cpu.pc = SRAM;
     sys.step_one();
-    assert!(sys.code_cache_flushes() > flushes);
-    assert_eq!(sys.core0.cpu.r[7], sys.core0.cpu.sp_main);
+    let before = sys.code_cache_flushes();
+    modify_flash(&mut sys, 0x02, &[0x55; 256], true);
+    sys.step_one();
+    assert_eq!(&sys.bus.flash().as_slice()[0x1000..0x1100], &[0x55; 256]);
+    assert_eq!(sys.code_cache_flushes() - before, 1);
+    assert!(sys.core0.as_parts_mut().2.lookup(SRAM).is_some());
+}
+
+#[test]
+fn ssi_page_program_invalidates_executed_xip_instruction() {
+    for step in [false, true] {
+        let mut sys = rom_system();
+        let pc = XIP + 0x1000;
+        sys.load_flash_bytes(pc, &[0x00, 0xbf]).unwrap();
+        enable_xip(&mut sys);
+        sys.core0.cpu.pc = pc;
+        sys.step_one();
+        assert!(sys.core0.as_parts_mut().2.lookup(pc).is_some());
+        modify_flash(&mut sys, 0x02, &[0, 0xaf], step);
+        sys.core0.cpu.pc = pc;
+        sys.step_one();
+        assert_eq!(sys.core0.cpu.r[7], sys.core0.cpu.sp_main);
+    }
+}
+
+#[test]
+fn ssi_sector_erase_invalidates_executed_xip_instruction() {
+    for step in [false, true] {
+        let mut sys = rom_system();
+        // Erasing only the second half of BL changes its offset from 0 to 4094.
+        let pc = XIP + 0xffe;
+        sys.load_flash_bytes(pc, &[0x00, 0xf0, 0x00, 0xf8]).unwrap();
+        enable_xip(&mut sys);
+        sys.core0.cpu.pc = pc;
+        sys.step_one();
+        assert_eq!(sys.core0.cpu.pc, pc + 4);
+        assert!(sys.core0.as_parts_mut().2.lookup(pc).is_some());
+        modify_flash(&mut sys, 0x20, &[], step);
+        sys.core0.cpu.pc = pc;
+        sys.step_one();
+        assert_eq!(sys.core0.cpu.pc, pc + 4 + 4094);
+    }
+}
+
+#[test]
+fn mapped_flash_modification_flushes_both_cores() {
+    let mut sys = rom_system();
+    enable_xip(&mut sys);
+    sys.flush_dirty();
+    for core in [&mut sys.core0, &mut sys.core1] {
+        core.as_parts_mut().2.insert(XIP, DecodedInsn::Nop, 2);
+    }
+    sys.bus.mark_flash_modified();
+    sys.core0.cpu.pc = SRAM + 64;
+    sys.step_one();
+    for core in [&mut sys.core0, &mut sys.core1] {
+        assert!(core.as_parts_mut().2.lookup(XIP).is_none());
+    }
 }
 
 #[test]
