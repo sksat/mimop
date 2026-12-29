@@ -73,7 +73,7 @@ These limits are the same on all STM32 boards:
 | Timers | up-counting, compare, PWM, input capture, DMA on update and compare | down- and centre-aligned counting, slave mode, complementary outputs, break input, DMA on trigger and commutation |
 | SPI | master, DMA, interrupts | slave, I2S, hardware CRC, half-duplex, receive-only |
 | I2C | 7-bit master, DMA, interrupts | slave, 10-bit addresses, SMBus, PEC |
-| Flash | reading, wait states | writing and erasing |
+| Flash | reading, wait states | writing and erasing (works on the H743 and H753) |
 | Other | | RTC, watchdogs, CRC unit, USB, CAN |
 
 Exceeding a clock or voltage limit prints a warning and continues. Pass
@@ -95,3 +95,10 @@ Details per chip:
   HRTIM, external memory on FMC and memory-mapped QUADSPI.
   The caches hold no data of their own, so a missing cache flush before a DMA
   transfer goes unnoticed.
+- **Flash on the H743 and H753**: firmware can program and erase both banks,
+  lock and unlock them, use the FLASH interrupt and write-protect sectors.
+  Operations take the typical times of the datasheet, and code or data in a busy
+  bank waits until it is done. Programming a word twice without an erase makes it
+  unreadable (a double ECC error), which real chips may or may not do. Bank swap,
+  the CRC unit, option bytes other than write protection, and DMA into flash or
+  from a busy bank halt.

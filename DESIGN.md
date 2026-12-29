@@ -1753,7 +1753,7 @@ L476 を `mimop-icount` に link すると、F411 / F446 の busy_loop が `run_
 
 基板は `Mb1364<M>` の型引数で区別し、`Model::PART` から SoC の `Part` を選ぶ。H743 では暗号周辺回路を持たず、H753 だけが HASH と CRYP の状態、アドレス窓、割り込みと DMA 要求を持つ。GDB のターゲット記述とメモリマップは共通で、BMP から読めるデバイス ID はどちらも 0x450 である。line ID (0x1FF1_E8C0) は `H743` と `H753` で異なる。
 
-RM0433 Rev 9 Table 2 (p.103) で H753 だけにあるのは、HASH と CRYP のほか、secure access mode、RSS (root secure services)、flash の secure-only 領域である。後の 3 つはモデル化しない。H753 でも FLASH_OPTSR の SECURITY は 0、SCAR は 0 を返し、option byte の unlock と書き込みは理由を付けて停止する。RDP、PCROP、WRP は両機種に共通である (§5.1)。
+RM0433 Rev 9 Table 2 (p.103) で H753 だけにあるのは、HASH と CRYP のほか、secure access mode、RSS (root secure services)、flash の secure-only 領域である。後の 3 つはモデル化しない。H753 でも FLASH_OPTSR の SECURITY は 0 を返し、SCAR は領域なしを示す値を返す。これらの option byte を変えようとすると理由を付けて停止する。RDP、PCROP、WRP は両機種に共通である (§5.1)。
 
 **STM32H753 の HASH** (RM0433 §36): H753 のみ 0x4802_1400 に HASH を置く。32 bit 幅以外のアクセスは BusFault とする。SHA-1、MD5、SHA-224、SHA-256 と各 HMAC に対応し、DATATYPE による並べ替え後の上位 bit から NBLW を数える。CPU では次のブロックの最初の 1 語、DMA では FIFO の 16 語目で中間計算を開始する。DMA1/2 の DMAMUX1 要求 78 を使い、MDMA に専用トリガはない。ES0392 §2.2.28 の DMA 競合による入力破損は再現しない。IRQ 80 は RNG と共用し、HASH の DINIS と DCIS を IMR でマスクした論理和を使う。
 
@@ -1793,7 +1793,7 @@ mem_loop と mpu_loop の改善は、周辺の address の判定 `check_peripher
 | SRAM4 (D3) | 0x3800_0000 | 64 KiB |
 | backup SRAM | 0x3880_0000 | 4 KiB |
 
-D2 では 0x3002_0000 と 0x3004_0000 の境界をまたぐ非整列アクセス (CCR.UNALIGN_TRP = 0) と PT_LOAD を許す。保存形式は SoC・基板とも schema 12 とし、AXI GPV の設定、SYSCFG_PMCR、電源状態、WKUP の設定・フラグと前回の入力、MPU、PLL のラッチ、EXTI、TIM と未処理の DMA 要求、DMA1 / 2 と BDMA の転送位置・バッファ選択、MDMA の各 channel のレジスタと反復用のブロック長、DMAMUX1 / 2、LPUART1 の送受信状態と分周位相、FMC と RNG の状態、SPI / I2C の転送状態と attach した device を含める (schema 5 で SPI / I2C、schema 8 で動作条件の policy と警告、schema 10 で ETH の MAC・PHY・ケーブルと未配送のフレーム、schema 12 で package、QUADSPI と attach した flash を加えた)。D2 は従来どおり 128 / 128 / 32 KiB の 3 bank に分けて長さと内容を保存する。
+D2 では 0x3002_0000 と 0x3004_0000 の境界をまたぐ非整列アクセス (CCR.UNALIGN_TRP = 0) と PT_LOAD を許す。保存形式は SoC・基板とも schema 13 とし、AXI GPV の設定、SYSCFG_PMCR、電源状態、WKUP の設定・フラグと前回の入力、MPU、PLL のラッチ、EXTI、TIM と未処理の DMA 要求、DMA1 / 2 と BDMA の転送位置・バッファ選択、MDMA の各 channel のレジスタと反復用のブロック長、DMAMUX1 / 2、LPUART1 の送受信状態と分周位相、FMC と RNG の状態、SPI / I2C の転送状態と attach した device を含める (schema 5 で SPI / I2C、schema 8 で動作条件の policy と警告、schema 10 で ETH の MAC・PHY・ケーブルと未配送のフレーム、schema 12 で package、QUADSPI と attach した flash、schema 13 で flash の書き込みと消去の状態を加えた)。D2 は従来どおり 128 / 128 / 32 KiB の 3 bank に分けて長さと内容を保存する。
 
 ITCM、DTCM と AHB peripheral port は常時有効とし、ITCMCR / DTCMCR / AHBPCR の EN を落とす書き込みで停止する。電源投入時の RAM の不定値と ECC は再現せず、初期値を 0 とする。backup SRAM も通常の RAM として扱い、DBP による保護や電源断時の保持条件はモデル化しない。system reset (SYSRESETREQ と NRST) では全 RAM の内容を保持し、0 で埋めるのは電源投入に当たる ELF の読み込み時だけである。RM0433 には system reset で RAM が消えるという記述も、保持されるという記述もない (§2.1.7 が述べるのは、reset で多くの block の clock が止まり、SRAM と TCM は例外だということだけである)。保持する根拠は firmware の側にある。Hubris の measurement handoff は DTCM に置いた回数を reset をまたいで数えるので、消すと起動しない。D-cache は模擬しないため、実機なら write-back 前の line として失われる AXI SRAM などへの書き込みも残る。
 
@@ -1890,11 +1890,42 @@ BDMA の転送先と転送元は SRAM4、backup SRAM と D3 の周辺に限る�
 
 **package**: SoC の構成 `Config` は `Part`、`Package` (`Lqfp144` と `Tfbga240`)、発振器を持つ。package で変わるのは、GPIO の bonded な pad、SYSCFG_PKGR (LQFP144 は 2、TFBGA240 は 8)、SYSCFG_PMCR の reset 値である。RM0433 Rev 9 §12.3.1 では、PXn_C だけが出ていて PXn が出ていない対の PXnSO が 0 (switch は閉)、それ以外は 1 (開) から始まる。TFBGA240 は 4 組の対を両方とも出しているので、PMCR は 0x0F00_0000 である。pad の一覧は `STM32H753XIHx.xml` と照合する。基板は Nucleo (LQFP144) だけで、TFBGA240 は後述の Gimlet の試験が SoC を直接組み立てて使う。
 
+**flash の書き込みと消去 (2026-12-30、設計レビュー: gpt-6-sol)**: `flash_interface.rs` が 2 つの bank の controller を RM0433 Rev 9 §4 に従って模擬する。
+
+- lock: KEYR1 / 2 と OPTKEYR の手順を確かめ、誤った key、key の間に挟まった同じ bank の register への書き込み、32 bit 未満の書き込みは、system reset まで lock したままにして bus error とする (§4.5.1)。Cortex-M7 の Device への store なので imprecise な BusFault とし、CFSR.IMPRECISERR を立てて BFAR は書かない。FAULTMASK 中は pending のまま残り、SHCSR から消せる。
+- 書き込み: 256 bit の buffer に 8 / 16 / 32 bit の store をためる。32 byte そろうか FW を書くと、実行中と待ちの 2 段の queue に入る。PG が 0 なら PGSERR、同じ byte の 2 度書きは STRBERR、別の word への移動は INCERR になる。
+- 消去: 128 KiB の sector、bank、OPTCR.MER による両 bank を扱う。
+- 時間: DS12110 Rev 11 Table 140 の rev V の標準値を PSIZE ごとに使う (64 bit なら word 100 µs、sector 1 s、bank 5 s。bank 単体の値は表に無いので mass erase と同じとみなす)。期限は受け付けた時点の CPU clock で決め、途中で clock が変わっても直さない。
+- 内容は操作を受け付けた時点で最終値に変える。その bank を CPU が読む経路 (命令、データ、vector) は、queue が空になる時刻まで命令の完了を遅らせるので、途中の値は見えない。遅れは 1 命令の中で一度に進むため、`run_until` は指定した tick を超えて返ることがある。もう一方の bank は止まらずに読める。I-cache を模擬しないので、実機なら cache から動き続ける code も止まる。
+- 消去していない word に違う値を書くと、内容は AND になり、その word に 2 bit の ECC error を記録する。§4.3.9 は ECC が合わなくなる可能性を述べるだけで、ST は符号を公開していないので、最も悪い場合に固定した近似である。CPU が読むと BusFault になり、DBECCERR と ECC_FAR を残す。消去、ELF の読み込み、debugger の書き込みで消える。
+- sector の書き込み保護 (WPSN) は option byte の変更手順ごと扱う。変更にかかる時間は ST の資料に無いので 100 ms とした。ほかの option byte の変更、bank swap、CRC unit は停止する。bank swap と CRC は ES0392 が使わないよう求めている (§2.2.9、§2.2.18)。
+- DMA、BDMA、MDMA、Ethernet による flash への書き込みと、操作中の bank や ECC error のある word の読み出しは停止する。
+- 操作中に Stop / Standby に入る命令は、完了まで待つ (§4.6.2)。書きかけの buffer (WBNE) が残っていると実機は低電力に入れないので、停止して知らせる。
+- system reset は register と queue を初期化し、受け付けた書き込みと消去は完了したものとして残す。RM は中断した word や sector の内容を保証しない。中断した option byte の変更は元の値に戻る。
+
+Zephyr の driver は、FAULTMASK と CCR.BFHFNMIGN を立てて flash を読み、あとから DBECCERR を調べる。このため Cortex-M7 では BFHFNMIGN を実装し、実行優先度が負の間、load / store の precise な bus fault を配送せずに PRECISERR と BFAR だけ残す。M3 / M4 の SoC は従来どおり停止する。
+
+確認は次の 3 層で行う。SoC の `flash_program_contract.rs` は上の規則と、`step_one` と `run_until` の一致、操作中の保存と復元を検査する。基板の `hal_examples.rs` は変更しない stm32h7xx-hal の `examples/flash.rs` を走らせ、両 bank の内容と、sector 9 個と 1024 word の所要時間が Table 140 に合うことを確かめる。Zephyr test layer は `tests/drivers/flash/common` と `tests/drivers/flash/stm32` (書き込み保護と読み出し保護、register の封鎖) を H743ZI2 と H753ZI で走らせる。H743ZI2 の devicetree には storage の区画が無いので overlay で足し、`common` では bank の境界をまたがせる。
+
+flash に書かない firmware を遅くしないために、flash の検査を持つ実行経路は、MPU だけを検査する経路と型で分けた (`cpu_bus::Execution`)。bank が操作中、PG が 1、ECC error のある word が残る、のいずれかのときだけ使う。期限、割り込み線、この判定は controller を変更したときだけ計算し直す。Callgrind の命令数 (Ryzen 7 7840U、同じ container と firmware) を変更前の 5517cdf2 と比べると、H743 の 14 workload は 2 つが同じで、残りは減った。
+
+| H743 workload | 変化 |
+|---|---:|
+| busy_loop、fp64_loop の `run_until` | 0.0% |
+| mem_loop / mpu_loop の `run_until` | −2.9% / −3.0% |
+| i2c_loop / spi_loop | −4.3% / −5.9% |
+| mdma_loop | −32.9% |
+| freertos / hal_blinky | −2.4% / −3.5% |
+| stop_wake / clock400_systick | −7.6% / −18.6% |
+| busy_loop / mem_loop / mpu_loop の `step_one` | −9.0% / −8.3% / −23.9% |
+
+減ったのは、同時に行った、timer と MDMA の処理での不要な IRQ の走査の削除と、`step_one` の命令取得の変更による。共通の crate を使う F411 と F103 では、F411 の busy_loop の `step_one` が +0.36% で、ほかの増加は 0.1% 未満である。
+
 **QUADSPI** (RM0433 §23): `mimop-st-ip` の `quadspi.rs` が indirect mode の read と write、32 byte の FIFO、clock の停止と再開、割り込みを扱う。auto-polling、memory-mapped、DDR、dual flash、alternate byte、SIOO、timeout counter、DMA (DMAEN) は、設定した時点で理由を付けて停止する。実機なら bus が待たされる DR のアクセス (転送中に FIFO の byte 数が足りない読み出しと、FIFO に入りきらない書き込み) も停止する。待ち時間を CPU に反映しないので、値を作って続けると実機と違う結果になるためである。転送の完了後 (BUSY = 0) の読み出しは、RM0433 の QUADSPI_DR の記述では FIFO が空でも待たされないので、停止しない。足りない byte の値は RM0433 に規定がなく、0 を返す。FIFO が満杯になった read は 4 byte 空くと再開する。期限は HASH / CRYP と同じく SPI / I2C の期限の cache に合流させ、1 命令ごとの経路には項を足していない。package と QUADSPI を加える前 (87808fc5) と比べた Callgrind の Ir / tick は、stm32h743 の 14 workload のうち 11 個で同じ値、spi_loop で +0.35% (45.18 → 45.34)、mdma_loop で +0.21%、i2c_loop で −0.12% である (同じ firmware を ubuntu:24.04 の container で計測)。他の SoC の変化は 0.05% 以内だった。`attach_qspi_flash` は flash を pad につなぐ。AF が合っていない pad では応答せず、外付けの mux、reset、chip の選択は、GPIO の level の条件 (`gates`) として表す。転送の途中で条件が外れた flash は、そこで選択から外れる。
 
 RNG は HAL の DMA テスト用に RNGEN、DRDY、DR のポーリングを扱う。値は再現可能な疑似乱数で、エントロピー、生成時間、クロックとシードの異常は再現しない。
 
-SPI1〜6 と I2C1〜4 は CS の扱いも含めて §10.14 の「SPI と I2C」に従う。LPTIM / HRTIM、DMA2D、SAI、FDCAN、USB OTG、SDMMC、ADC、DAC、RTC、watchdog などは未モデルである。全窓は `soc/stm32h743/src/silicon_map.rs` に置く。strict では未モデルの周辺へのアクセスで停止し、lenient では対象の窓を SVD 由来の reset 値を持つ副作用のない register とする。system memory、OTP、option byte、未モデルの PPB や、実装済みの周辺で明示的に停止する操作 (flash の unlock、書き込み、消去など) は lenient の対象外である。
+SPI1〜6 と I2C1〜4 は CS の扱いも含めて §10.14 の「SPI と I2C」に従う。LPTIM / HRTIM、DMA2D、SAI、FDCAN、USB OTG、SDMMC、ADC、DAC、RTC、watchdog などは未モデルである。全窓は `soc/stm32h743/src/silicon_map.rs` に置く。strict では未モデルの周辺へのアクセスで停止し、lenient では対象の窓を SVD 由来の reset 値を持つ副作用のない register とする。system memory、OTP、option byte、未モデルの PPB や、実装済みの周辺で明示的に停止する操作 (flash の CRC unit や bank swap など) は lenient の対象外である。
 
 **基板**: UM2407 Rev 6 §§1–2 Table 1 pp.7–8 の STM32H743ZIT6 は LQFP144。SYSCFG_PKGR は 2 (RM0433 Rev 9 §12.3.11 pp.561–562 の表記は TQFP144、DS12110 Rev 11 §8.4 p.324)。 `mimop-nucleo-h743zi2` (`board/nucleo-h743zi2`) は MB1364 の既定配線 (UM2407 §§6〜7) を使う。LD1 (緑、PB0)、LD2 (黄、PE1)、LD3 (赤、PB14) はいずれも High で点灯する。`leds()` と `LedStates::Independent` は 3 個の点灯状態をこの順に返す。共通 GPIO API の 64 pin は PA〜PD である。B1 は押下時に PC13 を High にし、polling または EXTI13 (IRQ 40) で検出する。UART 0 は ST-LINK VCP (USART3、PD8 TX / PD9 RX、AF7) である。LPUART1 (PA9 / PA10 の AF3 または PB6 / PB7 の AF8) は SoC API で送受信する。HSE は ST-LINK の MCO 8 MHz を PH0 に入れる bypass (SB45 ON、SB3 / SB4 OFF)、LSE は 32.768 kHz 水晶とする。`with_st_link_mco(false)` または `--st-link-mco off` で HSE を切断できる。復元時は保存状態の設定を引き継ぐ。CLI は `--board nucleo-h743zi2` で選び、RTT は DTCM 128 KiB、AXI SRAM 512 KiB、SRAM1–3 288 KiB、SRAM4 64 KiB の順に走査する。ring buffer はどちらか 1 窓に収める。
 
@@ -1906,7 +1937,7 @@ SPI1〜6 と I2C1〜4 は CS の扱いも含めて §10.14 の「SPI と I2C」�
 
 bare-metal E2E は HSI 64 MHz での VCP、点滅と B1、B1 の立ち上がりによる EXTI15_10、HSI と PLL1 400 MHz での TIM2 の 1 ms 周期、HSE bypass から PLL1 400 / 480 MHz への切替後の SysTick による LD1 点滅と B1 の読み出し、VOS と flash latency 違反、CMSIS の cache 有効化と自己書き換え、USART3 RX 割り込み、strict / lenient、保存再開を通す。FPv5 の単精度と倍精度の演算結果は 16 進数で VCP に出力し、送信列全体を期待値と照合する。倍精度では `(a + b) * c / d` とその平方根の上位・下位各 32 bit を検査する。DMA2 の AXI SRAM → SRAM1 と DTCM 宛ての転送で TC / TE 割り込みを、DMA1 の要求 46 で VCP 出力を検査する。MDMA は 2 個の記述子で AXI SRAM → DTCM → SRAM1 と転送し、CTC 割り込みから VCP に出力する。BDMA では SRAM4 の同じデータを分数 PLL3Q 駆動の LPUART1 と backup SRAM に送り、後者を VCP に出力して両方の送信列を検査する。C では ST の GCC startup と SystemInit、CMSIS 6 の cache 操作、倍精度演算と newlib の exp(1) の出力を検査する。
 
-stm32h7xx-hal 0.16.0 は `blinky`、`gpio_with_input`、`serial`、`rcc`、`reset_reason` に加え、`vos0`、`blinky_timer`、`tick_timer` (TIM2 の 1 MHz 計数)、`exti_interrupt` (B1 を PC5 にも接続し PA1 を観測)、`dma` (SRAM4 → AXI SRAM)、`mdma` と `mdma_bursts` (各例の検査後の NOP ループまで実行)、`fractional-pll` を使う。最後の例は rev V で Q / R の分周比が 128 を超え、HAL の検査で止まる。P と FRACN の設定を P 出力だけの別 fixture と照合し、後者で PLL2P の約 12.288 MHz を検査する。`blinky` の半周期は HAL の SysTick の整数除算で 480 ms になる。`serial` は USART3 の PC10 / PC11 を使うので、VCP を通さず周辺で送信と echo を検査する。自作の `cache480` では cortex-m の SCB API で I / D cache を有効化する。CCSIDR に基づく DCISW のループを経て VOS0、480 MHz に切り替え、CCR、SysTick delay による LD1 のエッジ間隔と VCP 出力を検査する。
+stm32h7xx-hal 0.16.0 は `blinky`、`gpio_with_input`、`serial`、`rcc`、`reset_reason` に加え、`flash`、`vos0`、`blinky_timer`、`tick_timer` (TIM2 の 1 MHz 計数)、`exti_interrupt` (B1 を PC5 にも接続し PA1 を観測)、`dma` (SRAM4 → AXI SRAM)、`mdma` と `mdma_bursts` (各例の検査後の NOP ループまで実行)、`fractional-pll` を使う。最後の例は rev V で Q / R の分周比が 128 を超え、HAL の検査で止まる。P と FRACN の設定を P 出力だけの別 fixture と照合し、後者で PLL2P の約 12.288 MHz を検査する。`blinky` の半周期は HAL の SysTick の整数除算で 480 ms になる。`serial` は USART3 の PC10 / PC11 を使うので、VCP を通さず周辺で送信と echo を検査する。自作の `cache480` では cortex-m の SCB API で I / D cache を有効化する。CCSIDR に基づく DCISW のループを経て VOS0、480 MHz に切り替え、CCR、SysTick delay による LD1 のエッジ間隔と VCP 出力を検査する。
 
 embassy-stm32 0.6.0 の `blinky` と `blinky480` は HSI 64 MHz と HSE bypass 8 MHz → PLL1P 480 MHz (LDO、VOS0) で LD1 を点滅させる。TIM2 の入力はそれぞれ 64 / 240 MHz で、32,768 Hz 用の PSC は 1952 / 7323、10 ms の待ちは 328 カウントとなる。`button_exti` は PC13 の立ち上がりだけで LD1 を反転する。`usart` (blocking) と `usart_dma` (DMA1 stream 0 / 1、DMAMUX1 要求 46 / 45) は VCP で挨拶と echo を送る。AXI SRAM の RTT から defmt を復号し、LD1 のエッジ、VCP の frame 終了、defmt の時刻と WFE の早送り量を ELF fingerprint ごとに固定する。blocking 版では早送り量が 0 になる。
 
@@ -2959,7 +2990,7 @@ test 時に installed cross compiler で build する firmware は、別の buil
 
 対象は Pico、XIAO RP2040、Pico 2、XIAO RP2350 (M33)、Nucleo-F411RE / F446RE / G071RB / L476RG / H743ZI2 / H753ZI、Blue Pill。sample は hello_world、blinky、synchronization、philosophers、echo_bot と出力を要求しない minimal。blinky は printf に加え、起動後 0.5 秒と 1.5 秒の `mimop check` で led0 の gpio_oe と極性に応じた gpio_out (消灯・点灯) を検査する。kernel と arch/arm の既存 suite に FPU 共有 (Arm 用の PI_NUM_ITERATIONS=70000)、割り込みベクタ表、UART basic API、GPIO 1pin を加える。echo_bot と UART には `--input` で文字を送る。GPIO はループバック配線が不要な led0 を使う。
 
-build 不能・対象外の組は理由付きの `not_applicable` とする。Blue Pill は SRAM 20 KiB に common、mutex、workq が収まらず、M0+ と M3 は FPU がない。`known_failure` は失敗時に判定エラー・console・stderr に指定した正規表現が一致した場合だけ許し、成功したら記載の削除を求める。Blue Pill の arm_interrupt は未使用と見なした IRQ 40 (EXTI15_10) に EXTI driver の ISR が接続済みで、期待する spurious IRQ が発生しない。GPIO 1pin では Blue Pill の PC13 を open drain で High にしたときの読み戻しと、RP 系 4 board の edge・level 割り込み 11 件の callback 回数に既知の不一致がある。全組 (2026-12-20、a055d470) は 281 trial のうち 274 が通り (known_failure の 6 trial は記載どおりの失敗を確かめて通る)、7 が not_applicable で、Ryzen 7 7840U (16 thread) では一部の ELF を build しながら約 15 分かかった。この件数は H753ZI を加える前のものである。H753ZI は共通の組に加え、crypto の sample と AES、AES の GCM / CCM、HASH の ztest を走らせる。board ごとの結果と image の大きさは README の Zephyr 節に載せる。
+build 不能・対象外の組は理由付きの `not_applicable` とする。Blue Pill は SRAM 20 KiB に common、mutex、workq が収まらず、M0+ と M3 は FPU がない。`known_failure` は失敗時に判定エラー・console・stderr に指定した正規表現が一致した場合だけ許し、成功したら記載の削除を求める。Blue Pill の arm_interrupt は未使用と見なした IRQ 40 (EXTI15_10) に EXTI driver の ISR が接続済みで、期待する spurious IRQ が発生しない。GPIO 1pin では Blue Pill の PC13 を open drain で High にしたときの読み戻しと、RP 系 4 board の edge・level 割り込み 11 件の callback 回数に既知の不一致がある。全組 (2026-12-20、a055d470) は 281 trial のうち 274 が通り (known_failure の 6 trial は記載どおりの失敗を確かめて通る)、7 が not_applicable で、Ryzen 7 7840U (16 thread) では一部の ELF を build しながら約 15 分かかった。この件数は H753ZI を加える前のものである。H753ZI は共通の組に加え、crypto の sample と AES、AES の GCM / CCM、HASH の ztest を走らせる。H743ZI2 と H753ZI では flash driver の 3 case も走る (§10.19)。board ごとの結果と image の大きさは README の Zephyr 節に載せる。
 
 rpi_pico と nucleo_g071rb の Zephyr は MPU を既定で使わないので、`-DCONFIG_ARM_MPU=y` を付けた 2 case を pico (2026-12-23) と nucleo-g071rb (2026-12-24) に置く。`arch.arm_thread_swap.mpu` は CONFIG_USERSPACE が要る syscall の 2 test を含めて skip なしで通り、`kernel.mem_protect_protection.mpu` は read-only data と text への書き込み、data・stack・heap からの実行が fault になることを確かめる。同じ設定で stackprot と futex も両 board で通るが、確かめる機構が重なるので入れていない。両 board とも通らないのは、8 region では partition が足りない mem_protect/userspace、512 B の stack が 256 B の guard の分だけ減って溢れる kernel.semaphore、ARMv6-M の hard_fault の経路が stack overflow を分類しない arm_interrupt である。mem_protect/syscalls は、pico では 0xFFFF_FFF0 への access を未 map として停止するので通らず、同じ access が HardFault になる nucleo-g071rb では 9 test とも通る (case には入れていない)。
 

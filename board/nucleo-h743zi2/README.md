@@ -49,8 +49,8 @@ pass-through USART, SPI1–5 and I2C1–3 requests. USART3 uses request 45
 for RX and 46 for TX. BDMA uses DMAMUX2 for LPUART1, SPI6 and I2C4.
 Use SRAM4 at `0x38000000` for BDMA buffers.
 
-Place DMA1 and DMA2 buffers in AXI SRAM or SRAM1–4. Flash is readable.
-Either TCM causes a transfer error. Coherent memory can hide missing
+Place DMA1 and DMA2 buffers in AXI SRAM or SRAM1–4. DMA can read
+flash but not write it. Either TCM causes a transfer error. Coherent memory can hide missing
 cache maintenance.
 FMC registers allow ST's SystemInit to disable bank 1. External memory
 accesses and bank enables halt execution.

@@ -13,6 +13,8 @@ All crates in the workspace share one version and are released together.
 
 ### Added
 
+- STM32H743 and H753 firmware can program and erase the embedded flash: key sequences, the 256-bit write buffer, sector, bank and mass erase with datasheet timing, error flags, the FLASH interrupt and sector write protection. Code and data in a busy bank wait until it is done, and the other bank stays readable. The unmodified stm32h7xx-hal `flash` example and Zephyr's flash driver tests pass. Bank swap, the CRC unit, other option bytes and DMA writes to flash halt with a reason. The SoC and board state schemas move to version 13.
+- CCR.BFHFNMIGN on the Cortex-M7: at negative priority, precise bus faults of loads and stores are recorded but not taken.
 - `mimop run --uart PORT=ENDPOINT` connects a UART to another program through a pseudo-terminal, a TCP port on 127.0.0.1 or an output file, as raw bytes. `--speed` keeps a run at a multiple of wall-clock time. `--record-input` records what the peer sent, and the run prints the `--input` and `--timeout` that replay the session without it. `run` and `check` warn if a run ends before the scheduled input. In `mimop-wave`, `Session::push_host_input` applies input at the current boundary and records it.
 - `scripts/fprime-gds.sh` runs the F Prime ground system (GDS) against the emulated board (docs/operating-systems.md).
 - F Prime, NASA's flight software framework, runs on Zephyr in the emulator on Pico, Pico 2 and Nucleo-H743ZI2. `cli/tests/fprime.rs` sends commands at fixed virtual times and checks the events and telemetry in the UART frames. `scripts/fprime.sh` clones the pinned upstream commits, and `.github/workflows/fprime.yml` runs the tests nightly.
