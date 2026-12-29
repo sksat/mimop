@@ -45,3 +45,20 @@ test("pin names stay inside their boxes", async ({ page }) => {
     }
   }
 });
+
+for (const [board, width, height] of [["nucleo-h743zi2", 1024, 768], ["pico", 390, 844]] as const) {
+  test(`Connect stays outside the ${board} board and its controls`, async ({ page }) => {
+    await page.setViewportSize({ width, height });
+    await page.goto(`/?board=${board}`);
+    await expect(page.locator(".workbench:not([inert]) .board-reset")).toBeVisible();
+    const connect = await page.getByRole("button", { name: "Connect something" }).boundingBox();
+    const scroll = page.locator(".board-scroll");
+    const viewport = await scroll.boundingBox();
+    expect(viewport!.y + viewport!.height).toBeLessThanOrEqual(connect!.y);
+    await scroll.evaluate(el => { el.scrollTop = el.scrollHeight; });
+    for (const selector of [".pico-board-svg-wrapper", ".board-reset", ".pico-label-toggle:last-child"]) {
+      const box = await page.locator(selector).boundingBox();
+      expect(box!.y + box!.height).toBeLessThanOrEqual(connect!.y);
+    }
+  });
+}
