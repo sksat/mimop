@@ -157,10 +157,10 @@ export function ElfLoader({
           Loading {readingName ?? fileName}…
         </p>
       )}
-      {state === "no-firmware" && (
+      {!children && state === "no-firmware" && (
         <span className="elf-file-name">None</span>
       )}
-      {state !== "no-firmware" &&
+      {!children && state !== "no-firmware" &&
         state !== "loading" &&
         state !== "load-failed" &&
         fileName && <p className="elf-file-name">{fileName}</p>}

@@ -1,13 +1,16 @@
+import { firmwareMenu, shareMenu, connections } from "./app";
 import { expect, test, type Page } from "@playwright/test";
 
 async function loadS3(page: Page) {
-  await page.goto("/");
+  await page.goto("/?board=pico");
   await page.getByRole("combobox", { name: "Board" }).selectOption("pico");
+  await firmwareMenu(page);
   await page.getByRole("button", { name: /ADC and UART/i }).click();
   await expect(page.getByRole("button", { name: "Run", exact: true })).toBeEnabled();
 }
 
 async function setAdc0(page: Page, millivolts: string) {
+  await connections(page);
   const field = page.getByRole("spinbutton", { name: "ADC0 (GP26) mV" });
   await field.fill(millivolts);
   await field.press("Tab");
@@ -15,6 +18,7 @@ async function setAdc0(page: Page, millivolts: string) {
 
 test("Pico analog input drives firmware and exports recorded scenario", async ({ page }) => {
   await loadS3(page);
+  await connections(page);
   await page.getByText("Analog inputs", { exact: true }).click();
   await setAdc0(page, "2500");
   await expect(page.locator('[data-pin-label="GP26"] .board-adc-badge')).toHaveText("2.500V");
@@ -38,6 +42,7 @@ test("Pico analog input drives firmware and exports recorded scenario", async ({
 
 test("range slider commits pointer and keyboard gestures", async ({ page }) => {
   await loadS3(page);
+  await connections(page);
   await page.getByText("Analog inputs", { exact: true }).click();
   const slider = page.getByRole("slider", { name: "ADC0 (GP26) voltage" });
   // page.mouse uses viewport coordinates, so the panel below the board must be on screen.
@@ -67,10 +72,12 @@ test("range slider commits pointer and keyboard gestures", async ({ page }) => {
 test("shared sample restores analog level at tick zero", async ({ page, context, browser }) => {
   await loadS3(page);
   await context.grantPermissions(["clipboard-read", "clipboard-write"], { origin: new URL(page.url()).origin });
+  await connections(page);
   await page.getByText("Analog inputs", { exact: true }).click();
   await setAdc0(page, "2500");
   await expect(page.locator('[data-pin-label="GP26"] .board-adc-badge')).toHaveText("2.500V");
-  await page.getByRole("button", { name: "Share", exact: true }).click();
+  await shareMenu(page);
+  await page.getByRole("button", { name: "Copy link", exact: true }).click();
   const url = await page.evaluate(() => navigator.clipboard.readText());
   const openedContext = await browser.newContext();
   try {
@@ -78,6 +85,7 @@ test("shared sample restores analog level at tick zero", async ({ page, context,
     await opened.goto(url);
     await expect(opened.getByRole("status").filter({ hasText: "Opened from a shared link" })).toContainText("Analog inputs applied: ADC0 (GP26) 2.500 V");
     await expect(opened.locator('[data-pin-label="GP26"] .board-adc-badge')).toHaveText("2.500V");
+    await connections(opened);
     await opened.getByText("Analog inputs (1 set)").click();
     await expect(opened.getByRole("spinbutton", { name: "ADC0 (GP26) mV" })).toHaveValue("2500");
     await opened.getByText(/Recorded inputs \(1\)/).click();
@@ -91,12 +99,13 @@ test("shared sample restores analog level at tick zero", async ({ page, context,
 
 test("UNO, Pico 2 and XIAO RP2350 expose their analog channels", async ({ page }) => {
   async function openAnalogInputs() {
+    await connections(page);
     const list = page.locator("details.analog-input-list");
     if (!(await list.evaluate((element: HTMLDetailsElement) => element.open))) {
       await list.locator("summary").click();
     }
   }
-  await page.goto("/");
+  await page.goto("/?board=pico");
   await page.getByRole("combobox", { name: "Board" }).selectOption("arduino-uno");
   await openAnalogInputs();
   for (let channel = 0; channel < 6; channel++) {
@@ -119,6 +128,7 @@ test.describe("phone viewport", () => {
   test.use({ viewport: { width: 390, height: 844 } });
   test("analog controls fit without horizontal scrolling", async ({ page }) => {
     await loadS3(page);
+    await connections(page);
     await page.getByText("Analog inputs", { exact: true }).click();
     await expect(page.getByRole("spinbutton", { name: "ADC0 (GP26) mV" })).toBeVisible();
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);

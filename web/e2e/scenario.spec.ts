@@ -1,10 +1,11 @@
+import { shareMenu } from "./app";
 import { expect, test } from "@playwright/test";
 import { expectMonaco } from "./monaco";
 
 async function openScenario(page: import("@playwright/test").Page, board: string, example: string, sample: string) {
-  await page.goto("/");
+  await page.goto("/?board=pico");
   await page.getByLabel("Board").selectOption(board);
-  await page.getByRole("button", { name: /Scenarios/ }).click();
+  await page.getByRole("button", { name: "Scenario", exact: true }).click();
   await expectMonaco(page);
   await page.getByLabel("Example").selectOption(example);
   await page.getByRole("button", { name: "Load firmware sample" }).click();
@@ -76,6 +77,7 @@ test("scenario report and share controls fit a 390px viewport", async ({ page })
   await expect(page.locator(".scenario-report")).toBeVisible();
   await expect(page.getByRole("heading", { name: "Log" })).toBeVisible();
   await expect(page.getByRole("heading", { name: "Pending waits" })).toBeVisible();
+  await shareMenu(page);
   await expect(page.getByRole("checkbox", { name: "Include scenario" })).toBeVisible();
   for (const selector of ["#scenario-seed", "#scenario-limit", ".scenario-report"]) {
     const box = await page.locator(selector).boundingBox();
@@ -90,8 +92,8 @@ test("scenario report and share controls fit a 390px viewport", async ({ page })
 });
 
 test("a correct scenario shows no error in the editor", async ({ page }) => {
-  await page.goto("/");
-  await page.getByRole("button", { name: /Scenarios/ }).click();
+  await page.goto("/?board=pico");
+  await page.getByRole("button", { name: "Scenario", exact: true }).click();
   await expectMonaco(page);
   const example = page.getByLabel("Example");
   await expect(example.locator("option")).not.toHaveCount(1);

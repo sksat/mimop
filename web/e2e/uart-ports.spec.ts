@@ -1,3 +1,4 @@
+import { showTerminal } from "./app";
 import { openFile, run, pause, uartText, uartSend } from "./app";
 import { test, expect, type Page } from "@playwright/test";
 import path from "path";
@@ -24,7 +25,7 @@ async function loadDualUartFirmware(page: Page) {
 test.describe("WF-D: per-port UART panes", () => {
   test.beforeEach(async ({ page }) => {
     requireFirmware(DUAL_UART_ELF);
-    await page.goto("/");
+    await page.goto("/?board=pico");
     // Pico has two UARTs; clear any leftover board selection.
     await page.evaluate(() => localStorage.removeItem("mimop:board"));
     await page.reload();
@@ -35,7 +36,7 @@ test.describe("WF-D: per-port UART panes", () => {
     // Both panes are mounted up front, before any firmware runs — the
     // M3 stacked layout, as opposed to a tab or a port selector that
     // would leave UART1 undiscoverable until the user goes looking.
-    await expect(page.getByRole("heading", { name: "Output" })).toBeVisible();
+    await showTerminal(page);
     await expect(page.getByRole("button", { name: /^UART0\b/ })).toHaveAttribute("aria-expanded", "false");
     await expect(page.getByRole("button", { name: /^UART1\b/ })).toHaveAttribute("aria-expanded", "false");
   });
@@ -149,6 +150,7 @@ test.describe("WF-D: per-port UART panes", () => {
     requireFirmware(path.join(FIRMWARE_DIR, "blink_simple.elf"));
     await openFile(page, path.join(FIRMWARE_DIR, "blink_simple.elf"));
 
+    await showTerminal(page);
     await expect(page.getByText("0 ticks")).toBeVisible();
     await expect(page.getByRole("button", { name: /^UART0\b/ })).toHaveAttribute("aria-expanded", "false");
     await expect(page.getByRole("button", { name: /^UART1\b/ })).toHaveAttribute("aria-expanded", "false");
@@ -160,6 +162,7 @@ test.describe("WF-D: per-port UART panes", () => {
     await page.goto("/?board=arduino-uno");
     await expect(page.getByRole("combobox", { name: "Board" })).toHaveValue("arduino-uno");
 
+    await showTerminal(page);
     await expect(page.getByRole("button", { name: /^UART0\b/ })).toBeVisible();
     await expect(page.getByRole("button", { name: /^UART1\b/ })).toHaveCount(0);
   });

@@ -1,3 +1,4 @@
+import { firmwareMenu, loadExample } from "./app";
 import { expect, test } from "@playwright/test";
 import { existsSync } from "node:fs";
 import { readFile } from "node:fs/promises";
@@ -62,14 +63,17 @@ function unmodelledMmioElf() {
 }
 
 test("lenient MMIO records the first unmodelled register access", async ({ page }) => {
-  await page.goto("/");
+  await page.goto("/?board=pico");
   await page.getByRole("combobox", { name: "Board" }).selectOption("pico");
   await page.getByRole("group", { name: "Emulator controls" }).getByLabel("Firmware file").setInputFiles(unmodelledMmioElf());
   await expect(page.getByRole("status", { name: "Emulator state" })).toHaveText("Ready");
+  await page.getByRole("button", { name: "Settings" }).click();
   await page.getByText("Boot & MMIO", { exact: true }).click();
   await page.getByRole("combobox", { name: "MMIO policy" }).selectOption("lenient");
   await expect(page.getByRole("status", { name: "Emulator state" })).toHaveText("Ready");
+  await page.keyboard.press("Escape");
   for (let i = 0; i < 3; i++) await page.getByRole("button", { name: "Step", exact: true }).click();
+  await page.getByRole("button", { name: "Settings" }).click();
   const warnings = page.getByText(/MMIO warnings \([1-9]\d*\)/);
   await expect(warnings).toBeVisible();
   await warnings.click();
@@ -91,11 +95,11 @@ test("a matching synthetic ROM opens a v3 firmware link", async ({ page }) => {
 
 test("lenient MMIO reloads a sample and displays its live badge", async ({ page }) => {
   test.skip(!sampleAvailable, "Build the rp2040-blink sample to run this spec");
-  await page.goto("/");
+  await page.goto("/?board=pico");
   await page.getByRole("combobox", { name: "Board" }).selectOption("pico");
-  await page.getByRole("combobox", { name: "Try a sample" }).selectOption(sample!.id);
-  await page.getByRole("button", { name: "Load sample" }).click();
+  await loadExample(page, sample!.id);
   await expect(page.getByRole("status", { name: "Emulator state" })).toHaveText("Ready");
+  await page.getByRole("button", { name: "Settings" }).click();
   await page.getByText("Boot & MMIO", { exact: true }).click();
   await page.getByRole("combobox", { name: "MMIO policy" }).selectOption("lenient");
   await expect(page.getByRole("status", { name: "Emulator state" })).toHaveText("Ready");
@@ -105,18 +109,20 @@ test("lenient MMIO reloads a sample and displays its live badge", async ({ page 
 
 test("a RAM-only ELF under ROM boot explains how to load it", async ({ page }) => {
   test.skip(!sampleAvailable, "Build the rp2040-blink sample to run this spec");
-  await page.goto("/");
+  await page.goto("/?board=pico");
   await page.getByRole("combobox", { name: "Board" }).selectOption("pico");
+  await page.getByRole("button", { name: "Settings" }).click();
   await page.getByText("Boot & MMIO", { exact: true }).click();
   await page.getByLabel("Boot ROM file").setInputFiles(syntheticRom());
   await expect(page.getByText(/Unknown ROM/)).toBeVisible();
-  await page.getByRole("combobox", { name: "Try a sample" }).selectOption(sample!.id);
-  await page.getByRole("button", { name: "Load sample" }).click();
+  await page.keyboard.press("Escape");
+  await loadExample(page, sample!.id);
   await expect(page.getByRole("alert").filter({ hasText: "rp2040-blink" })).toContainText("switch Boot mode to Direct ELF");
 });
 
 test("v3 MMIO link applies settings without starting firmware", async ({ page }) => {
   await page.goto("/#v=3&board=pico&mmio=lenient&speed=unlimited");
+  await page.getByRole("button", { name: "Settings" }).click();
   await page.getByText("Boot & MMIO", { exact: true }).click();
   await expect(page.getByRole("combobox", { name: "MMIO policy" })).toHaveValue("lenient");
   await expect(page.getByRole("status", { name: "Emulator state" })).toHaveText("No firmware");
@@ -134,8 +140,9 @@ test("v3 ROM link waits for a matching ROM or direct choice", async ({ page }) =
 
 test("a user supplied RP2040 ROM is identified and applied", async ({ page }) => {
   test.skip(!process.env.MIMOP_RP2040_BOOTROM, "Set MIMOP_RP2040_BOOTROM to run this spec");
-  await page.goto("/");
+  await page.goto("/?board=pico");
   await page.getByRole("combobox", { name: "Board" }).selectOption("pico");
+  await page.getByRole("button", { name: "Settings" }).click();
   await page.getByText("Boot & MMIO", { exact: true }).click();
   await page.getByLabel("Boot ROM file").setInputFiles(process.env.MIMOP_RP2040_BOOTROM!);
   await expect(page.getByText(/SHA-256 [0-9a-f]{12}/)).toBeVisible();
@@ -146,27 +153,32 @@ test("synthetic RP2040 ROM reloads firmware and gates saved state restore", asyn
   await page.setViewportSize({ width: 390, height: 844 });
   const rom = syntheticRom();
   const prefix = createHash("sha256").update(rom.buffer).digest("hex").slice(0, 12);
-  await page.goto("/");
+  await page.goto("/?board=pico");
   await page.getByRole("combobox", { name: "Board" }).selectOption("pico");
+  await page.getByRole("button", { name: "Settings" }).click();
   await page.getByText("Boot & MMIO", { exact: true }).click();
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
   await page.getByLabel("Boot ROM file").setInputFiles(rom);
   await expect(page.getByText(/Unknown ROM/)).toBeVisible();
   await expect(page.getByText(`SHA-256 ${prefix}`, { exact: false })).toBeVisible();
+  await page.keyboard.press("Escape");
   await page.getByRole("group", { name: "Emulator controls" }).getByLabel("Firmware file").setInputFiles(flashElf());
   await expect(page.getByRole("status", { name: "Emulator state" })).toHaveText("Ready");
   await expect(page.locator(".tick-display .tick-value").first()).toHaveText("0");
   await expect(page.getByText("ROM boot (B2)")).toBeVisible();
+  await page.getByRole("button", { name: "Settings" }).click();
   await page.getByRole("combobox", { name: "Boot mode" }).selectOption("direct");
   await expect(page.getByRole("status", { name: "Emulator state" })).toHaveText("Ready");
   await expect(page.getByText("ROM boot (B2)")).toHaveCount(0);
   await page.getByLabel("Boot ROM file").setInputFiles(rom);
   await expect(page.getByText("ROM boot (B2)")).toBeVisible();
+  await page.keyboard.press("Escape");
   await page.getByRole("button", { name: "Step", exact: true }).click();
   const tickDisplay = page.locator(".tick-display .tick-value").first();
   await expect(tickDisplay).not.toHaveText("0");
   const tick = (await tickDisplay.textContent())?.trim();
   const downloadPromise = page.waitForEvent("download");
+  await firmwareMenu(page);
   await page.getByRole("button", { name: "Save state" }).click();
   const download = await downloadPromise;
   const stateFile = await download.path();
@@ -175,8 +187,9 @@ test("synthetic RP2040 ROM reloads firmware and gates saved state restore", asyn
   const other = await browser.newContext();
   try {
     const opened = await other.newPage();
-    await opened.goto("/");
+    await opened.goto("/?board=pico");
     await opened.getByRole("combobox", { name: "Board" }).selectOption("pico");
+    await firmwareMenu(opened);
     await opened.getByLabel("State file").setInputFiles(stateFile!);
     await expect(opened.getByRole("alert")).toContainText("saved with boot ROM");
     await expect(opened.locator(".tick-display .tick-value").first()).toHaveText("0");

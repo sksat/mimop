@@ -1,3 +1,4 @@
+import { shareMenu, loadExample } from "./app";
 import { existsSync, readFileSync } from "node:fs";
 import { expect, test, type Page } from "@playwright/test";
 
@@ -5,13 +6,12 @@ const board = "nucleo-h743zi2";
 
 test.beforeEach(async ({ page }) => {
   test.skip(!existsSync("public/firmware/h743-eth-ping.elf") && !process.env.CI, "Build samples with pnpm build:samples");
-  await page.goto("/");
+  await page.goto("/?board=pico");
   await page.getByRole("combobox", { name: "Board", exact: true }).selectOption(board);
 });
 
 async function loadSample(page: Page) {
-  await page.getByRole("combobox", { name: "Try a sample" }).selectOption("h743-eth-ping");
-  await page.getByRole("button", { name: "Load sample" }).click();
+  await loadExample(page, "h743-eth-ping");
   await expect(page.getByRole("status", { name: "Emulator state" })).toHaveText("Ready");
 }
 
@@ -70,8 +70,10 @@ test("only state links restore the cable and neither link restores frames", asyn
   await pauseWithCapture(page);
   await context.grantPermissions(["clipboard-read", "clipboard-write"], { origin: new URL(page.url()).origin });
   for (const state of [false, true]) {
+    await shareMenu(page);
     await page.getByRole("checkbox", { name: "Include current state" }).setChecked(state);
-    await page.getByRole("button", { name: "Share", exact: true }).click();
+    await shareMenu(page);
+    await page.getByRole("button", { name: "Copy link", exact: true }).click();
     await expect(page.getByRole("status", { name: "Share status" })).toContainText("Link copied");
     const clipboard = () => page.evaluate(() => navigator.clipboard.readText());
     await expect.poll(clipboard).toContain(state ? "#v=2&" : "#v=1&");
@@ -102,7 +104,7 @@ test("board RESET keeps the capture and toolbar Reset clears it", async ({ page 
 });
 
 test("scenario retains both directions and cable state", async ({ page }) => {
-  await page.getByRole("button", { name: /Scenarios/ }).click();
+  await page.getByRole("button", { name: "Scenario", exact: true }).click();
   await page.getByLabel("Example").selectOption("nucleo_eth_udp");
   await page.getByRole("button", { name: "Load firmware sample" }).click();
   await page.getByRole("button", { name: "Run scenario" }).click();

@@ -1,3 +1,4 @@
+import { firmwareMenu, shareMenu } from "./app";
 import { loadExample, run, pause, reset, uartText } from "./app";
 import { expect, test } from "@playwright/test";
 import { existsSync } from "node:fs";
@@ -12,7 +13,7 @@ const sample = manifest?.samples.find((entry) => entry.id === "rp2040-uart-echo"
 test.skip(!sample || !existsSync(path.join(firmwareDir, "rp2040-uart-echo.elf")), "Build the rp2040-uart-echo sample to run saved state tests");
 
 async function pauseWithState(page: import("@playwright/test").Page) {
-  await page.goto("/");
+  await page.goto("/?board=pico");
   await page.getByRole("combobox", { name: "Board" }).selectOption("pico");
   await loadExample(page, sample!.id);
   await expect(page.getByRole("status", { name: "Emulator state" })).toHaveText("Ready");
@@ -26,8 +27,10 @@ async function pauseWithState(page: import("@playwright/test").Page) {
 test("shared state resumes at the saved tick with sample firmware", async ({ page, context, browser }) => {
   const tick = await pauseWithState(page);
   await context.grantPermissions(["clipboard-read", "clipboard-write"], { origin: new URL(page.url()).origin });
+  await shareMenu(page);
   await page.getByRole("checkbox", { name: "Include current state" }).check();
-  await page.getByRole("button", { name: "Share", exact: true }).click();
+  await shareMenu(page);
+  await page.getByRole("button", { name: "Copy link", exact: true }).click();
   // Saving and compressing the state is asynchronous, unlike a plain link.
   await expect(page.getByRole("status", { name: "Share status" })).toContainText("Link copied");
   const url = await page.evaluate(() => navigator.clipboard.readText());
@@ -51,16 +54,19 @@ test("shared state resumes at the saved tick with sample firmware", async ({ pag
 test("state file restores after reload and rejects a different board", async ({ page }) => {
   const tick = await pauseWithState(page);
   const downloadPromise = page.waitForEvent("download");
+  await firmwareMenu(page);
   await page.getByRole("button", { name: "Save state" }).click();
   const download = await downloadPromise;
   expect(download.suggestedFilename()).toMatch(/^pico-tick\d+\.state$/);
   const file = await download.path();
   expect(file).not.toBeNull();
   await page.reload();
+  await firmwareMenu(page);
   await expect(page.getByRole("button", { name: "Load state" })).toHaveAttribute("aria-disabled", "false");
   await page.getByLabel("State file").setInputFiles(file!);
   await expect(page.locator(".tick-display .tick-value").first()).toHaveText(tick);
   await page.getByRole("combobox", { name: "Board" }).selectOption("pico2");
+  await firmwareMenu(page);
   await expect(page.getByRole("button", { name: "Load state" })).toHaveAttribute("aria-disabled", "false");
   await page.getByLabel("State file").setInputFiles(file!);
   await expect(page.getByRole("alert")).toContainText("This state was saved on Raspberry Pi Pico");
@@ -81,14 +87,17 @@ test("v2 state link resumes deterministically through the worker", async ({ page
   }
   async function savedBytes(p: import("@playwright/test").Page) {
     const downloadPromise = p.waitForEvent("download");
+    await firmwareMenu(p);
     await p.getByRole("button", { name: "Save state" }).click();
     const download = await downloadPromise;
     return readFile(await download.path());
   }
 
   await context.grantPermissions(["clipboard-read", "clipboard-write"], { origin: new URL(page.url()).origin });
+  await shareMenu(page);
   await page.getByRole("checkbox", { name: "Include current state" }).check();
-  await page.getByRole("button", { name: "Share", exact: true }).click();
+  await shareMenu(page);
+  await page.getByRole("button", { name: "Copy link", exact: true }).click();
   await expect(page.getByRole("status", { name: "Share status" })).toContainText("Link copied");
   const url = await page.evaluate(() => navigator.clipboard.readText());
   const stLength = new URL(url).hash.slice(1).split("&").find((part) => part.startsWith("st="))?.slice(3).length;

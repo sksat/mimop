@@ -1,11 +1,13 @@
 import type { Page } from "@playwright/test";
 
 export async function loadExample(page: Page, id: string) {
+  await firmwareMenu(page);
   await page.getByRole("combobox", { name: "Try a sample" }).selectOption(id);
   await page.getByRole("button", { name: "Load sample" }).click();
 }
 
 export async function openFile(page: Page, file: string) {
+  await firmwareMenu(page);
   const chooser = page.waitForEvent("filechooser");
   await page.getByRole("group", { name: "Emulator controls" })
     .getByRole("button", { name: "Open ELF…" }).click();
@@ -33,4 +35,27 @@ export async function uartSend(page: Page, port: number, text: string) {
   await input.fill(text);
   await input.press("Enter");
   return input;
+}
+
+export async function firmwareMenu(page: Page) {
+  if (!await page.locator("#firmware-menu").isVisible()) {
+    await page.getByRole("button", { name: "Firmware", exact: true }).click();
+  }
+}
+
+export async function shareMenu(page: Page) {
+  if (!await page.locator("#share-menu").isVisible()) {
+    await page.getByRole("button", { name: "Share", exact: true }).click();
+  }
+}
+
+export async function connections(page: Page) {
+  if (!await page.locator("#connections").isVisible()) {
+    await page.getByRole("button", { name: "Connect something" }).click();
+  }
+}
+
+export async function showTerminal(page: Page) {
+  const button = page.getByRole("button", { name: "Terminal", exact: true });
+  if (!await page.locator("#ports").isVisible()) await button.click();
 }

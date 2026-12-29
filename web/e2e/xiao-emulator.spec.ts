@@ -1,3 +1,4 @@
+import { firmwareMenu } from "./app";
 import { test, expect } from "@playwright/test";
 import path from "path";
 import { fileURLToPath } from "url";
@@ -30,6 +31,7 @@ test.describe("XIAO RP2040 Emulator", () => {
 
   test("loads ELF and enables controls", async ({ page }) => {
     const fileChooserPromise = page.waitForEvent("filechooser");
+    await firmwareMenu(page);
     await page.getByRole("group", { name: "Emulator controls" }).getByRole("button", { name: "Open ELF…" }).click();
     const fileChooser = await fileChooserPromise;
     await fileChooser.setFiles(path.join(FIRMWARE_DIR, "dma_uart_tx.elf"));
@@ -40,6 +42,7 @@ test.describe("XIAO RP2040 Emulator", () => {
 
   test("step advances tick", async ({ page }) => {
     const fileChooserPromise = page.waitForEvent("filechooser");
+    await firmwareMenu(page);
     await page.getByRole("group", { name: "Emulator controls" }).getByRole("button", { name: "Open ELF…" }).click();
     const fileChooser = await fileChooserPromise;
     await fileChooser.setFiles(path.join(FIRMWARE_DIR, "dma_uart_tx.elf"));
@@ -50,6 +53,7 @@ test.describe("XIAO RP2040 Emulator", () => {
 
   test("run and pause work", async ({ page }) => {
     const fileChooserPromise = page.waitForEvent("filechooser");
+    await firmwareMenu(page);
     await page.getByRole("group", { name: "Emulator controls" }).getByRole("button", { name: "Open ELF…" }).click();
     const fileChooser = await fileChooserPromise;
     await fileChooser.setFiles(path.join(FIRMWARE_DIR, "dma_uart_tx.elf"));
@@ -72,6 +76,7 @@ test.describe("XIAO RP2040 Emulator", () => {
 
   test("UART output displays", async ({ page }) => {
     const fileChooserPromise = page.waitForEvent("filechooser");
+    await firmwareMenu(page);
     await page.getByRole("group", { name: "Emulator controls" }).getByRole("button", { name: "Open ELF…" }).click();
     const fileChooser = await fileChooserPromise;
     await fileChooser.setFiles(path.join(FIRMWARE_DIR, "dma_uart_tx.elf"));
@@ -86,6 +91,7 @@ test.describe("XIAO RP2040 Emulator", () => {
   test("loading new ELF resets state", async ({ page }) => {
     // Load and run first firmware
     let fileChooserPromise = page.waitForEvent("filechooser");
+    await firmwareMenu(page);
     await page.getByRole("group", { name: "Emulator controls" }).getByRole("button", { name: "Open ELF…" }).click();
     let fileChooser = await fileChooserPromise;
     await fileChooser.setFiles(path.join(FIRMWARE_DIR, "dma_uart_tx.elf"));
@@ -100,6 +106,7 @@ test.describe("XIAO RP2040 Emulator", () => {
 
     // Load different firmware — should reset
     fileChooserPromise = page.waitForEvent("filechooser");
+    await firmwareMenu(page);
     await page.getByRole("group", { name: "Emulator controls" }).getByRole("button", { name: "Open ELF…" }).click();
     fileChooser = await fileChooserPromise;
     await fileChooser.setFiles(path.join(FIRMWARE_DIR, "minimal.elf"));
@@ -109,6 +116,7 @@ test.describe("XIAO RP2040 Emulator", () => {
 
   test("shows emulation speed while running", async ({ page }) => {
     const fileChooserPromise = page.waitForEvent("filechooser");
+    await firmwareMenu(page);
     await page.getByRole("group", { name: "Emulator controls" }).getByRole("button", { name: "Open ELF…" }).click();
     const fileChooser = await fileChooserPromise;
     await fileChooser.setFiles(path.join(FIRMWARE_DIR, "dma_uart_tx.elf"));
@@ -200,6 +208,7 @@ test.describe("XIAO RP2040 Board UI", () => {
     // blink_simple sets GPIO25 high — on XIAO that's the blue LED GPIO (active-low)
     // GPIO25 output HIGH means blue LED OFF (active-low)
     const fileChooserPromise = page.waitForEvent("filechooser");
+    await firmwareMenu(page);
     await page.getByRole("group", { name: "Emulator controls" }).getByRole("button", { name: "Open ELF…" }).click();
     const fileChooser = await fileChooserPromise;
     await fileChooser.setFiles(

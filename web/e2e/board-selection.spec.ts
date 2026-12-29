@@ -1,3 +1,4 @@
+import { firmwareMenu } from "./app";
 import { test, expect } from "@playwright/test";
 import path from "path";
 import { fileURLToPath } from "url";
@@ -11,7 +12,7 @@ const FIRMWARE_DIR = path.resolve(
 test.describe("Board Selection", () => {
   test.beforeEach(async ({ page }) => {
     // Clear localStorage to start with default board (Pico)
-    await page.goto("/");
+    await page.goto("/?board=pico");
     await page.evaluate(() => localStorage.clear());
     await page.reload();
     await expect(page.getByRole("heading", { name: "mimop" })).toBeVisible();
@@ -47,6 +48,7 @@ test.describe("Board Selection", () => {
   test("switching board resets emulator state", async ({ page }) => {
     // Load firmware on Pico
     const fileChooserPromise = page.waitForEvent("filechooser");
+    await firmwareMenu(page);
     await page.getByRole("group", { name: "Emulator controls" }).getByRole("button", { name: "Open ELF…" }).click();
     const fileChooser = await fileChooserPromise;
     await fileChooser.setFiles(path.join(FIRMWARE_DIR, "blink_simple.elf"));
@@ -69,6 +71,7 @@ test.describe("Board Selection", () => {
 
   test("selector remains enabled while running (key remount pattern)", async ({ page }) => {
     const fileChooserPromise = page.waitForEvent("filechooser");
+    await firmwareMenu(page);
     await page.getByRole("group", { name: "Emulator controls" }).getByRole("button", { name: "Open ELF…" }).click();
     const fileChooser = await fileChooserPromise;
     await fileChooser.setFiles(path.join(FIRMWARE_DIR, "blink_simple.elf"));
@@ -89,6 +92,7 @@ test.describe("Board Selection", () => {
 
     // Load UART firmware (board-agnostic)
     const fileChooserPromise = page.waitForEvent("filechooser");
+    await firmwareMenu(page);
     await page.getByRole("group", { name: "Emulator controls" }).getByRole("button", { name: "Open ELF…" }).click();
     const fileChooser = await fileChooserPromise;
     await fileChooser.setFiles(path.join(FIRMWARE_DIR, "dma_uart_tx.elf"));
@@ -117,7 +121,7 @@ test.describe("Board Selection", () => {
 });
 
 test("the address names the board and opens it elsewhere", async ({ page, browser }) => {
-  await page.goto("/");
+  await page.goto("/?board=pico");
   await expect(page).toHaveURL(/[?]board=pico$/);
   await page.getByRole("combobox", { name: "Board", exact: true }).selectOption("xiao-rp2350");
   await expect(page).toHaveURL(/[?]board=xiao-rp2350$/);

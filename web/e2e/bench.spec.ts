@@ -1,3 +1,4 @@
+import { firmwareMenu } from "./app";
 import { test, expect } from "@playwright/test";
 import path from "path";
 import { fileURLToPath } from "url";
@@ -7,17 +8,18 @@ const FIRMWARE_DIR = path.resolve(__dirname, "../../soc/rp2040/tests/firmware");
 
 test.describe("Browser benchmark", () => {
   test("measure emulation speed with blink_simple", async ({ page }) => {
-    await page.goto("/");
+    await page.goto("/?board=pico");
 
     // Load firmware
     const fileChooserPromise = page.waitForEvent("filechooser");
+    await firmwareMenu(page);
     await page.getByRole("group", { name: "Emulator controls" }).getByRole("button", { name: "Open ELF…" }).click();
     const fileChooser = await fileChooserPromise;
     await fileChooser.setFiles(path.join(FIRMWARE_DIR, "blink_simple.elf"));
 
-    // Ensure Unlimited speed
+    // Compare throughput without the real-time cap.
     const select = page.getByRole("combobox", { name: /speed/i });
-    await select.selectOption("unlimited");
+    await select.selectOption({ label: "Max" });
 
     // Run
     await page.getByRole("button", { name: "Run", exact: true }).click();

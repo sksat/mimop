@@ -1,3 +1,4 @@
+import { showTerminal } from "./app";
 import { openFile, run, pause } from "./app";
 import { test, expect } from "@playwright/test";
 import path from "path";
@@ -25,7 +26,7 @@ function requireFirmware(filePath: string): void {
 
 test.describe("RTT/defmt browser integration", () => {
   test.beforeEach(async ({ page }) => {
-    await page.goto("/");
+    await page.goto("/?board=pico");
     await page.evaluate(() => localStorage.removeItem("mimop:board"));
     await page.reload();
     await expect(
@@ -36,6 +37,9 @@ test.describe("RTT/defmt browser integration", () => {
   test("shows a quiet capability note for non-RTT firmware", async ({ page }) => {
     await openFile(page, path.join(FIRMWARE_DIR, "bare_blink.elf"));
 
+    await expect(page.getByRole("status", { name: "Emulator state" })).toHaveText("Ready");
+    await showTerminal(page);
+    await page.getByText("Port info").click();
     await expect(page.getByText("RTT: not used by this firmware (no _SEGGER_RTT symbol)")).toBeVisible();
     await expect(page.getByRole("status").filter({ hasText: "RTT" })).toHaveCount(0);
 
@@ -53,6 +57,9 @@ test.describe("RTT/defmt browser integration", () => {
 
     // First load non-RTT firmware to show a capability note
     await openFile(page, path.join(FIRMWARE_DIR, "bare_blink.elf"));
+    await expect(page.getByRole("status", { name: "Emulator state" })).toHaveText("Ready");
+    await showTerminal(page);
+    await page.getByText("Port info").click();
     await expect(page.getByText(/RTT: not used by this firmware/)).toBeVisible();
 
     // Now load defmt firmware — capability note should disappear
@@ -110,6 +117,9 @@ test.describe("RTT/defmt browser integration", () => {
     await expect(
       page.getByRole("button", { name: /^defmt$/ }),
     ).not.toBeVisible();
+    await expect(page.getByRole("status", { name: "Emulator state" })).toHaveText("Ready");
+    await showTerminal(page);
+    await page.getByText("Port info").click();
     await expect(page.getByText(/RTT: not used by this firmware/)).toBeVisible();
   });
 });

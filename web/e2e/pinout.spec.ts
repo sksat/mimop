@@ -10,7 +10,7 @@ async function selectBoard(page: Page, board: string) {
 for (const [device, width, common, smallest] of [["desktop", 1440, 11, 9], ["tablet", 820, 9, 8], ["phone", 390, 9.5, 7.5]] as const) {
   test(`pin names are readable on a ${device}`, async ({ page }) => {
     await page.setViewportSize({ width, height: 900 });
-    await page.goto("/");
+    await page.goto("/?board=pico");
     for (const board of BOARDS) {
       await selectBoard(page, board);
       const names = page.locator("[data-pin-name]");
@@ -28,7 +28,7 @@ for (const [device, width, common, smallest] of [["desktop", 1440, 11, 9], ["tab
 
 test("pin names stay inside their boxes", async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
-  await page.goto("/");
+  await page.goto("/?board=pico");
   for (const board of BOARDS.filter((name) => name !== "arduino-uno")) {
     await selectBoard(page, board);
     const names = page.locator("[data-pin-name]");

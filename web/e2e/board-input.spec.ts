@@ -1,9 +1,11 @@
+import { firmwareMenu, connections } from "./app";
 import { expect, test } from "@playwright/test";
 import { expectMonaco } from "./monaco";
 
 async function loadSample(page: import("@playwright/test").Page, board: string, title: string) {
-  await page.goto("/");
+  await page.goto("/?board=pico");
   await page.getByLabel("Board").selectOption(board);
+  await firmwareMenu(page);
   await page.getByRole("button", { name: new RegExp(title, "i") }).first().click();
   await expect(page.getByRole("button", { name: "Run", exact: true })).toBeEnabled();
   await page.getByRole("button", { name: "Run", exact: true }).click();
@@ -54,6 +56,7 @@ test.describe("phone viewport", () => {
   test.use({ viewport: { width: 390, height: 844 } });
   test("Pico pin list has touch sized controls without horizontal overflow", async ({ page }) => {
     await loadSample(page, "pico", "s6|GPIO.*mirror");
+    await connections(page);
     await page.getByText("Drive pins", { exact: true }).click();
     const gp3 = page.locator('.pin-input-list button[aria-label^="GP3:"]');
     await gp3.click();

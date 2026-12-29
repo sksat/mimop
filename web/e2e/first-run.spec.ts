@@ -31,11 +31,12 @@ async function dropFirmware(page: import("@playwright/test").Page, name: string)
 test.beforeEach(async ({ page }) => {
   await page.goto("/");
   await page.evaluate(() => localStorage.removeItem("mimop:board"));
-  await page.reload();
+  await page.goto("/");
 });
 
 test("mobile toolbar, bounded board, and debug keyboard flow", async ({ page, isMobile }) => {
   test.skip(!isMobile);
+  await page.getByRole("button", { name: "Change board" }).click();
   const toolbar = page.getByRole("group", { name: "Emulator controls" });
   const board = page.locator("[data-board-art]");
   const toolbarBox = await toolbar.boundingBox();
@@ -43,12 +44,13 @@ test("mobile toolbar, bounded board, and debug keyboard flow", async ({ page, is
   expect(toolbarBox).not.toBeNull();
   expect(boardBox).not.toBeNull();
   expect(toolbarBox!.y).toBeLessThan(boardBox!.y);
-  expect((await toolbar.getByRole("button", { name: "Open ELF…" }).boundingBox())!.y).toBeLessThan(boardBox!.y);
+  expect((await toolbar.getByRole("button", { name: "Firmware" }).boundingBox())!.y).toBeLessThan(boardBox!.y);
   const state = await toolbar.getByRole("status", { name: "Emulator state" }).boundingBox();
-  const readout = await toolbar.locator(".tick-display").boundingBox();
+  const readout = await page.locator(".timeline").boundingBox();
   const boardPicker = await toolbar.getByRole("combobox", { name: "Board" }).boundingBox();
   expect(state!.y + state!.height).toBeLessThanOrEqual(readout!.y);
-  expect(readout!.y + readout!.height).toBeLessThanOrEqual(boardPicker!.y);
+  expect(boardPicker!.y + boardPicker!.height).toBeLessThanOrEqual(state!.y);
+  expect(readout!.y + readout!.height).toBeLessThanOrEqual(boardBox!.y);
   // Tall enough for readable pin names, short enough to leave the page scrollable around it.
   expect(boardBox!.height).toBeLessThanOrEqual(page.viewportSize()!.height * 2 / 3);
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
@@ -56,22 +58,21 @@ test("mobile toolbar, bounded board, and debug keyboard flow", async ({ page, is
   await expect(page.getByRole("status", { name: "Emulator state" })).toHaveText("Ready");
   await page.getByRole("button", { name: "Run", exact: true }).click();
   await expect(page.getByRole("status", { name: "Emulator state" })).toHaveText("Running");
-  const toggle = page.getByRole("button", { name: "Debug" });
+  const toggle = page.getByRole("button", { name: "CPU" });
   await toggle.click();
-  await expect(page.getByRole("dialog", { name: "Debug snapshot" })).toBeVisible();
+  await expect(page.getByRole("complementary", { name: "Debug snapshot" })).toBeVisible();
   await expect(page.getByRole("button", { name: "Close debug drawer" })).toBeFocused();
   await page.keyboard.press("Escape");
   await expect(toggle).toBeFocused();
 });
 
 test("first run and persistent invalid file error", async ({ page }) => {
-  await expect(page.getByRole("status", { name: "Emulator state" })).toHaveText(
-    "No firmware",
-  );
-  await expect(page.getByRole("heading", { name: "Load firmware to start" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: /Run microcontroller/ })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Run Blink" })).toBeVisible();
   await expect(
     page.getByRole("button", { name: "Choose ELF file" }),
   ).toBeEnabled();
+  await page.getByRole("button", { name: "Other samples" }).click();
   await expect(
     page.getByRole("group", { name: "Emulator controls" })
       .getByRole("button", { name: "Open ELF…" }),
@@ -130,11 +131,13 @@ test("empty-state file button opens chooser from the keyboard", async ({ page })
 test("sample first run keeps focus and produces UART output", async ({ page }) => {
   test.skip(!existsSync(sampleManifest) && !process.env.CI, "Build samples with pnpm build:samples");
   expect(existsSync(sampleManifest)).toBe(true);
+  await page.getByRole("button", { name: "Other samples" }).click();
   const sample = page.getByRole("button", { name: /Dual UART echo/ });
   await sample.click();
   await expect(page.getByRole("status", { name: "Emulator state" })).toHaveText("Ready");
   expect(await page.evaluate(() => document.activeElement?.tagName)).not.toBe("BODY");
   await page.getByRole("button", { name: "Run", exact: true }).click();
+  if (page.viewportSize()!.width < 900) await page.getByRole("button", { name: "Terminal" }).click();
   await expect(page.getByRole("textbox", { name: "UART0 Output (output)" }))
     .toHaveValue(/port0 ready/, { timeout: 15000 });
   await page.getByRole("button", { name: "Pause" }).click();

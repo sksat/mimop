@@ -65,9 +65,12 @@ export function TerminalPanel({
       <UartTerminal output={terminals.rtt} height={uartHeight} label="RTT Output" hideEmpty />
       <UartTerminal output={terminals.defmt} height={uartHeight} label="defmt Output" hideEmpty />
       {rttAvailable === false && (
-        <p className="visually-hidden rtt-capability">
+        <details className="rtt-capability">
+          <summary>Port info</summary>
+          <p>
           RTT: not used by this firmware (no _SEGGER_RTT symbol)
-        </p>
+          </p>
+        </details>
       )}
       </div>
     </section>

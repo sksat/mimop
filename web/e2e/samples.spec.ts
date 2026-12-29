@@ -1,3 +1,4 @@
+import { firmwareMenu, showTerminal, loadExample } from "./app";
 import { expect, test } from "@playwright/test";
 import { existsSync } from "node:fs";
 import { readFile } from "node:fs/promises";
@@ -47,12 +48,12 @@ if (samples.length > 0) {
       await fetchReleased;
       await route.continue();
     });
-    await page.goto("/");
+    await page.goto("/?board=pico");
     await page.getByRole("combobox", { name: "Board" })
       .selectOption(sample.boards[0]);
-    await page.getByRole("combobox", { name: "Try a sample" }).selectOption(sample.id);
-    await page.getByRole("button", { name: "Load sample" }).click();
+    await loadExample(page, sample.id);
     await fetchStarted;
+    await firmwareMenu(page);
     await expect(page.getByRole("button", { name: "Open ELF…" }))
       .toHaveAttribute("aria-disabled", "true");
     await expect(page.getByRole("combobox", { name: "Try a sample" }))
@@ -90,13 +91,12 @@ for (const board of [
     entry.boards.includes(board),
   )) {
     test(`${board}: ${sample.id}`, async ({ page }) => {
-      await page.goto("/");
+      await page.goto("/?board=pico");
       await page.getByLabel("Board").selectOption(board);
       const status = page.getByRole("status", { name: "Emulator state" });
       await expect(page.getByRole("combobox", { name: "Board" })).toHaveValue(board);
       await expect(status).toHaveText("No firmware");
-      await page.getByRole("combobox", { name: "Try a sample" }).selectOption(sample.id);
-      await page.getByRole("button", { name: "Load sample" }).click();
+      await loadExample(page, sample.id);
       await expect(status).toHaveText("Ready");
       await page.getByRole("button", { name: "Run", exact: true }).click();
 
@@ -141,6 +141,7 @@ for (const board of [
       } else if (sample.id === "bluepill-uart-irq") {
         const led = page.locator(".led-status-text");
         await expect(led).toContainText("PC13: ON");
+        await showTerminal(page);
         await page.getByRole("button", { name: /^UART0/ }).click();
         const input = page.getByRole("textbox", { name: "Send to UART0" });
         await input.fill("echo");
@@ -212,6 +213,7 @@ for (const board of [
       await expect(page.locator(".elf-file-name")).toHaveText(
         `${sample.id}.elf`,
       );
+      await showTerminal(page);
       await expect(page.getByRole("button", { name: /UART0/ }))
         .toHaveAttribute("aria-expanded", "false");
       if (!sample.id.endsWith("blink")) {
@@ -226,7 +228,8 @@ for (const board of [
 test("samples load over plain HTTP", async ({ page }) => {
   // A LAN address is not a secure context, so browsers leave SubtleCrypto out.
   await page.addInitScript(() => Object.defineProperty(Crypto.prototype, "subtle", { value: undefined }));
-  await page.goto("/");
+  await page.goto("/?board=pico");
+  await firmwareMenu(page);
   await page.locator(".elf-sample-row").first().click();
   await expect(page.getByRole("status", { name: "Emulator state" })).toHaveText("Ready");
 });
@@ -238,7 +241,8 @@ test("a sample that differs from the manifest is refused", async ({ page }) => {
     body[body.length - 1] ^= 1;
     await route.fulfill({ response, body });
   });
-  await page.goto("/");
+  await page.goto("/?board=pico");
+  await firmwareMenu(page);
   await page.locator(".elf-sample-row").first().click();
   await expect(page.getByRole("alert").first()).toContainText("Rebuild samples");
 });

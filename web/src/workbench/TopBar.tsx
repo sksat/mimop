@@ -86,7 +86,7 @@ export function TopBar({
           />
           <div className="firmware-field">
             <button className="firmware-picker" aria-label="Firmware" popoverTarget="firmware-menu">
-              <small>Firmware</small><span>{fileName ?? "Open ELF…"}</span>
+              <small>Firmware</small><span className="elf-file-name">{fileName ?? "Open ELF…"}</span>
             </button>
             <ElfLoader
               inputRef={firmwareInputRef}

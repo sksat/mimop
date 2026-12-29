@@ -1,3 +1,4 @@
+import { shareMenu, connections, loadExample } from "./app";
 import { existsSync } from "node:fs";
 import { expect, test, type Locator, type Page } from "@playwright/test";
 
@@ -49,9 +50,10 @@ const panelName = "SPI / I2C devices";
 const eeprom = "24c02@0x50,scl=PB8,sda=PB9";
 
 async function openDevices(page: Page) {
-  await page.goto("/");
+  await page.goto("/?board=pico");
   await page.getByRole("combobox", { name: "Board" }).selectOption("nucleo-f411re");
   const panel = page.getByRole("group", { name: panelName });
+  await connections(page);
   await panel.getByText(panelName, { exact: true }).click();
   return panel;
 }
@@ -74,9 +76,11 @@ test("Nucleo firmware routes the I2C EEPROM and leaves SPI pins unmuxed", async 
   await expect(i2c).toContainText("pins not muxed");
 
   await page.getByRole("button", { name: "Run", exact: true }).click();
+  await connections(page);
   await expect(i2c).toContainText("routed");
   await page.getByRole("button", { name: "Pause", exact: true }).click();
   await expect(state).toHaveText("Paused");
+  await connections(page);
   await expect(i2c).toContainText("routed");
 
   const spi = "spi-echo,sck=PA5,mosi=PA7";
@@ -113,10 +117,10 @@ test.describe("F411RE EEPROM sample", () => {
     await context.grantPermissions(["clipboard-read", "clipboard-write"], { origin: new URL(page.url()).origin });
     await addDevice(panel, eeprom);
     await expect(panel.locator("code")).toHaveText(eeprom);
-    await page.getByRole("combobox", { name: "Try a sample" }).selectOption("nucleo-eeprom");
-    await page.getByRole("button", { name: "Load sample" }).click();
+    await loadExample(page, "nucleo-eeprom");
     await expect(page.getByRole("status", { name: "Emulator state" })).toHaveText("Ready");
-    await page.getByRole("button", { name: "Share", exact: true }).click();
+    await shareMenu(page);
+    await page.getByRole("button", { name: "Copy link", exact: true }).click();
     const url = await page.evaluate(() => navigator.clipboard.readText());
     expect(new URLSearchParams(new URL(url).hash.slice(1)).get("dev")).toBe(eeprom);
 
@@ -126,12 +130,14 @@ test.describe("F411RE EEPROM sample", () => {
       await opened.goto(url);
       await expect(opened.getByRole("status").filter({ hasText: "Opened from a shared link" })).toBeVisible();
       const restored = opened.getByRole("group", { name: panelName });
+      await connections(opened);
       await restored.getByText(panelName, { exact: true }).click();
       await expect(restored.locator("code")).toHaveText(eeprom);
       await expect(opened.getByRole("status", { name: "Emulator state" })).toHaveText("Ready");
       await opened.getByRole("button", { name: "Run", exact: true }).click();
       await expect(opened.getByRole("textbox", { name: "UART0 Output (output)" }))
         .toHaveValue("*\n", { timeout: 15000 });
+      await connections(opened);
       await expect(restored.getByText("routed", { exact: true })).toBeVisible();
     } finally {
       await openedContext.close();
@@ -144,6 +150,7 @@ test.describe("F411RE EEPROM sample", () => {
       if (source === "share link") {
         await page.goto(`/#v=3&board=nucleo-f411re&sample=nucleo-eeprom&dev=${encodeURIComponent(eeprom)}`);
         await expect(page.getByRole("status").filter({ hasText: "Opened from a shared link" })).toBeVisible();
+        await connections(page);
         await panel.getByText(panelName, { exact: true }).click();
       } else {
         await openDevices(page);
@@ -151,8 +158,7 @@ test.describe("F411RE EEPROM sample", () => {
           await addDevice(panel, eeprom);
           await expect(panel.locator("code")).toHaveText(eeprom);
         }
-        await page.getByRole("combobox", { name: "Try a sample" }).selectOption("nucleo-eeprom");
-        await page.getByRole("button", { name: "Load sample" }).click();
+        await loadExample(page, "nucleo-eeprom");
       }
       await expect(page.getByRole("status", { name: "Emulator state" })).toHaveText("Ready");
       await page.getByRole("button", { name: "Run", exact: true }).click();
@@ -160,6 +166,7 @@ test.describe("F411RE EEPROM sample", () => {
         .toHaveValue(source === "no device" ? "!\n" : "*\n", { timeout: 15000 });
       if (source !== "no device") {
         await expect(panel.locator("code")).toHaveText(eeprom);
+        await connections(page);
         await expect(panel.getByText("routed", { exact: true })).toBeVisible();
         await expect(page.locator('[data-pin-label="D15/PB8"] [data-linked="true"]')).toHaveText("SCL");
         await expect(page.locator('[data-pin-label="D14/PB9"] [data-linked="true"]')).toHaveText("SDA");

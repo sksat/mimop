@@ -14,6 +14,7 @@ test("first UART output opens the terminal and tools preserve the last line", as
   await page.goto("/?board=pico");
   await loadExample(page, "rp2040-uart-echo");
   const terminal = page.getByRole("button", { name: "Terminal", exact: true });
+  await expect(page.getByRole("button", { name: "Run", exact: true })).toBeEnabled();
   await expect(terminal).toHaveAttribute("aria-expanded", "false");
   await run(page);
   await expect(uartText(page, 1)).toHaveValue(/port1 ready/);
@@ -36,6 +37,7 @@ test("a manual collapse survives the first byte until the next load", async ({ p
   await page.goto("/?board=pico");
   await loadExample(page, "rp2040-uart-echo");
   const terminal = page.getByRole("button", { name: "Terminal", exact: true });
+  await expect(page.getByRole("button", { name: "Run", exact: true })).toBeEnabled();
   await terminal.click();
   await terminal.click();
   await run(page);

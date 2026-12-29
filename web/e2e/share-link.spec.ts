@@ -1,3 +1,4 @@
+import { firmwareMenu, shareMenu } from "./app";
 import { expect, test } from "@playwright/test";
 import { existsSync } from "node:fs";
 import { readFile } from "node:fs/promises";
@@ -43,17 +44,19 @@ for (const [board, id] of [
       if (!checkSpeedAndEmbeddedElf && source === "embedded ELF") continue;
       test(`shares a ${source} round trip`, async ({ page, context, browser }) => {
         if (!sample) throw Error(`Missing sample ${id}`);
-        await page.goto("/");
+        await page.goto("/?board=pico");
         await context.grantPermissions(["clipboard-read", "clipboard-write"], { origin: new URL(page.url()).origin });
         await page.getByRole("combobox", { name: "Board" }).selectOption(board);
         if (source === "bundled sample") {
+          await firmwareMenu(page);
           await page.getByRole("button", { name: new RegExp(sample.title) }).click();
         } else {
           await page.getByLabel("Firmware file").setInputFiles(path.join(firmwareDir, sample.file));
         }
         await expect(page.getByRole("status", { name: "Emulator state" })).toHaveText("Ready");
         await page.getByRole("combobox", { name: /^Speed/ }).selectOption("0.5");
-        await page.getByRole("button", { name: "Share", exact: true }).click();
+        await shareMenu(page);
+        await page.getByRole("button", { name: "Copy link", exact: true }).click();
         const url = await page.evaluate(() => navigator.clipboard.readText());
         const ctx = await browser.newContext();
         try {
@@ -76,15 +79,16 @@ for (const [board, id] of [
 test("invalid shared board leaves empty state usable", async ({ page }) => {
   await page.goto("/#v=1&board=nope");
   await expect(page.getByRole("alert")).toContainText("Unknown board");
-  await expect(page.getByRole("heading", { name: "Load firmware to start" })).toBeVisible();
+  await firmwareMenu(page);
+  await expect(page.getByRole("button", { name: "Open ELF…" })).toBeEnabled();
 });
 
 test("shares a scenario without starting it on open", async ({ page, context, browser }) => {
   test.skip(!available && !process.env.CI, "Build samples to run this spec");
   const source = 'export default async function (s) { await s.sleep("1ms"); }';
-  await page.goto("/");
+  await page.goto("/?board=pico");
   await context.grantPermissions(["clipboard-read", "clipboard-write"], { origin: new URL(page.url()).origin });
-  await page.getByRole("button", { name: /Scenarios/ }).click();
+  await page.getByRole("button", { name: "Scenario", exact: true }).click();
   await expectMonaco(page);
   await page.getByLabel("Example").selectOption("s1_ready_press");
   await page.getByRole("button", { name: "Load firmware sample" }).click();
@@ -93,8 +97,10 @@ test("shares a scenario without starting it on open", async ({ page, context, br
   await page.keyboard.press("ControlOrMeta+A");
   await page.keyboard.insertText(source);
   await expect(page.locator(".monaco-editor .view-lines")).toContainText(source);
+  await shareMenu(page);
   await expect(page.getByRole("checkbox", { name: "Include scenario" })).toBeChecked();
-  await page.getByRole("button", { name: "Share", exact: true }).click();
+  await shareMenu(page);
+  await page.getByRole("button", { name: "Copy link", exact: true }).click();
   const url = await page.evaluate(() => navigator.clipboard.readText());
   const openedContext = await browser.newContext();
   try {
@@ -121,10 +127,13 @@ test("share notice fits a narrow viewport and returns focus on dismissal", async
       writeText: () => Promise.reject(new Error("denied")),
     } });
   });
-  await page.goto("/");
-  await page.getByRole("button", { name: "Share", exact: true }).click();
+  await page.goto("/?board=pico");
+  await shareMenu(page);
+  await page.getByRole("button", { name: "Copy link", exact: true }).click();
   await expect(page.getByRole("status", { name: "Share status" })).toContainText("Copy failed");
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
   await page.getByRole("button", { name: "Dismiss share notice" }).click();
+  await expect(page.getByRole("button", { name: "Copy link", exact: true })).toBeFocused();
+  await page.keyboard.press("Escape");
   await expect(page.getByRole("button", { name: "Share", exact: true })).toBeFocused();
 });

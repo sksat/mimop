@@ -1,3 +1,4 @@
+import { showTerminal, loadExample } from "./app";
 import { expect, test } from "@playwright/test";
 import { existsSync } from "node:fs";
 
@@ -14,12 +15,12 @@ test.describe("Blue Pill blink", () => {
   test.skip(!existsSync("public/firmware/bluepill-blink.elf") && !process.env.CI, "Build samples with pnpm build:samples");
 
   test.beforeEach(async ({ page }) => {
-    await page.goto("/");
+    await page.goto("/?board=pico");
     await page.getByRole("combobox", { name: "Board" }).selectOption("blue-pill");
-    await page.getByRole("combobox", { name: "Try a sample" }).selectOption("bluepill-blink");
-    await page.getByRole("button", { name: "Load sample" }).click();
+    await loadExample(page, "bluepill-blink");
     await expect(page.getByRole("status", { name: "Emulator state" })).toHaveText("Ready");
     await expect(page.locator('[data-board-art="blue-pill"]')).toBeVisible();
+    await showTerminal(page);
     for (const port of [0, 1, 2]) {
       await expect(page.getByRole("button", { name: new RegExp(`^UART${port}`) })).toBeVisible();
     }
@@ -38,6 +39,7 @@ test.describe("Blue Pill blink", () => {
 
   test("fits three open terminals at 390 px", async ({ page }) => {
     await page.setViewportSize({ width: 390, height: 844 });
+    await showTerminal(page);
     for (const port of [0, 1, 2]) {
       await page.getByRole("button", { name: new RegExp(`^UART${port}`) }).click();
       await expect(page.getByLabel(`Send to UART${port}`)).toBeVisible();

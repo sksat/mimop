@@ -11,7 +11,7 @@ const FIRMWARE_DIR = path.resolve(
 
 test.describe("Emulator Web UI", () => {
   test.beforeEach(async ({ page }) => {
-    await page.goto("/");
+    await page.goto("/?board=pico");
     // Ensure Pico is selected (clear any leftover board selection)
     await page.evaluate(() => localStorage.removeItem("mimop:board"));
     await page.reload();
@@ -133,15 +133,15 @@ test.describe("Emulator Web UI", () => {
     await expect(page.getByText(/realtime/)).toBeVisible({ timeout: 3000 });
   });
 
-  test("speed selector is visible with default 'Unlimited'", async ({ page }) => {
+  test("speed selector is visible with default 1x", async ({ page }) => {
     const select = page.getByRole("combobox", { name: /speed/i });
     await expect(select).toBeVisible();
-    await expect(select).toHaveValue("unlimited");
+    await expect(select).toHaveValue("1");
   });
 
   test("changing speed selector updates value", async ({ page }) => {
     const select = page.getByRole("combobox", { name: /speed/i });
-    await select.selectOption("1");
-    await expect(select).toHaveValue("1");
+    await select.selectOption({ label: "Max" });
+    await expect(select).toHaveValue("unlimited");
   });
 });

@@ -1,3 +1,4 @@
+import { loadExample } from "./app";
 import { expect, test } from "@playwright/test";
 import { existsSync } from "node:fs";
 
@@ -10,10 +11,9 @@ for (const [board, sample, banner, led] of [
     test.skip(!existsSync(`public/firmware/${sample}.elf`) && !process.env.CI, "Build samples with pnpm build:samples");
 
     test.beforeEach(async ({ page }) => {
-      await page.goto("/");
+      await page.goto("/?board=pico");
       await page.getByRole("combobox", { name: "Board" }).selectOption(board);
-      await page.getByRole("combobox", { name: "Try a sample" }).selectOption(sample);
-      await page.getByRole("button", { name: "Load sample" }).click();
+      await loadExample(page, sample);
       await expect(page.getByRole("status", { name: "Emulator state" })).toHaveText("Ready");
       await expect(page.locator(`[data-board-art="${board}"]`)).toBeVisible();
       await expect(page.getByRole("button", { name: "B1 (user button)" })).toBeVisible();
@@ -25,8 +25,7 @@ for (const [board, sample, banner, led] of [
       await expect(page.getByRole("textbox", { name: "UART0 Output (output)" })).toHaveValue(banner, { timeout: 15000 });
       if (board === "nucleo-l476rg") {
         await page.getByRole("button", { name: "Pause", exact: true }).click();
-        await page.getByRole("combobox", { name: "Try a sample" }).selectOption("l476-uart-exti");
-        await page.getByRole("button", { name: "Load sample" }).click();
+        await loadExample(page, "l476-uart-exti");
         await expect(page.getByRole("status", { name: "Emulator state" })).toHaveText("Ready");
         await page.getByRole("button", { name: "Run", exact: true }).click();
         await expect(page.getByText("0 ticks", { exact: true })).toHaveCount(0);

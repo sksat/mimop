@@ -1,14 +1,14 @@
+import { loadExample } from "./app";
 import { expect, test } from "@playwright/test";
 import { existsSync } from "node:fs";
 
 const sampleBuilt = existsSync('public/firmware/nucleo-uart-irq.elf');
 test.skip(!sampleBuilt && !process.env.CI, 'Build samples with pnpm build:samples');
 test('Nucleo interrupt sample echoes UART and responds to B1', async ({ page }) => {
-  await page.goto('/');
+  await page.goto("/?board=pico");
   await page.getByRole('combobox', { name: 'Board' }).selectOption('nucleo-f411re');
   await expect(page.locator('[data-board-art="nucleo-f411re"]')).toBeVisible();
-  await page.getByRole('combobox', { name: 'Try a sample' }).selectOption('nucleo-uart-irq');
-  await page.getByRole('button', { name: 'Load sample' }).click();
+  await loadExample(page, 'nucleo-uart-irq');
   await expect(page.getByRole('status', { name: 'Emulator state' })).toHaveText('Ready');
   await page.getByRole('button', { name: 'Run', exact: true }).click();
   const output = page.getByRole('textbox', { name: 'UART0 Output (output)' });
@@ -34,10 +34,9 @@ test('Nucleo interrupt sample echoes UART and responds to B1', async ({ page }) 
 
 test("Nucleo fits a 390px viewport with board, B1, and LD2", async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
-  await page.goto("/");
+  await page.goto("/?board=pico");
   await page.getByRole("combobox", { name: "Board" }).selectOption("nucleo-f411re");
-  await page.getByRole("combobox", { name: "Try a sample" }).selectOption("nucleo-uart-irq");
-  await page.getByRole("button", { name: "Load sample" }).click();
+  await loadExample(page, "nucleo-uart-irq");
   await expect(page.getByRole("status", { name: "Emulator state" })).toHaveText("Ready");
   await expect(page.locator('[data-board-art="nucleo-f411re"]')).toBeVisible();
   await expect(page.getByRole("button", { name: "B1 (user button)" })).toBeVisible();
