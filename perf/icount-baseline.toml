@@ -326,7 +326,7 @@ firmware = "4d274e1ae1e618da"
 
 [workloads."stm32f411/busy_loop/step_one"]
 ticks = 500000
-ir = 138815350
+ir = 140219070
 firmware = "4d274e1ae1e618da"
 
 [workloads."stm32f411/cold_code/run_until"]
@@ -366,7 +366,7 @@ firmware = "8f1f8191c91aaa68"
 
 [workloads."stm32f411/mpu_loop/step_one"]
 ticks = 500000
-ir = 222565412
+ir = 221252183
 firmware = "8f1f8191c91aaa68"
 
 [workloads."stm32f411/spi_loop/run_until"]
@@ -386,7 +386,7 @@ firmware = "4d274e1ae1e618da"
 
 [workloads."stm32f446/busy_loop/step_one"]
 ticks = 500000
-ir = 140315351
+ir = 141719071
 firmware = "4d274e1ae1e618da"
 
 [workloads."stm32f446/embassy_blinky/run_until"]
@@ -406,7 +406,7 @@ firmware = "8f1f8191c91aaa68"
 
 [workloads."stm32f446/mpu_loop/step_one"]
 ticks = 500000
-ir = 224065413
+ir = 222752184
 firmware = "8f1f8191c91aaa68"
 
 [workloads."stm32g071/busy_loop/run_until"]
