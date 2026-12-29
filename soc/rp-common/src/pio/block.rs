@@ -205,7 +205,7 @@ pub struct PioCore<V: PioVersion> {
     /// SmConfig.side_set.optional when SIDESET_COUNT=0).
     pub side_en_hw: [bool; 4],
 
-    /// SoC-specific INTR-family register layout. Consumed by
+    /// Version-specific state occupies zero postcard bytes on RP2040.
     pub(super) ext: V::Ext,
 }
 

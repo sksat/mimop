@@ -1,4 +1,4 @@
-//! RP2040 PIO instruction decoder.
+//! PIO instruction decoding for RP2040 and RP2350.
 //!
 //! PIO instructions are 16 bits wide:
 //! - `bits[15:13]` = opcode (9 instruction types)

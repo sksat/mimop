@@ -47,8 +47,7 @@ pub(crate) const SM_SHIFTCTRL: u32 = 0x08;
 const SM_ADDR: u32 = 0x0C;
 pub(super) const SM_INSTR: u32 = 0x10;
 pub(crate) const SM_PINCTRL: u32 = 0x14;
-// Interrupt registers — offsets are SoC-specific (RP2040 vs RP2350)
-// and resolved through `PioVersion::MAP` rather than as `const`s.
+// The INTR family follows the V1 storage window and GPIOBASE.
 
 impl<V: PioVersion> PioCore<V> {
     /// Common CPU polling registers, shared with the general read decoder.
@@ -99,7 +98,7 @@ impl<V: PioVersion> PioCore<V> {
         }
     }
 
-    /// Read a PIO register. `offset` is relative to PIO base (0x000..0x144).
+    /// Register offsets are relative to the PIO base.
     pub fn read_reg(&self, offset: u32) -> u32 {
         if let Some(value) = self.read_poll_reg(offset) {
             return value;
@@ -510,8 +509,7 @@ impl<V: PioVersion> PioCore<V> {
         if let Some(ext) = V::extension(&self.ext) {
             V::port(&mut self.irq_flags, cycle).configure(ext.sm[sm_idx]);
         }
-        // Write triggers forced execution. Works even when SM is disabled
-        // (SDK uses this for pre-enable configuration like SET PINDIRS).
+        // SM_INSTR takes effect even when the machine is disabled.
         let raw = value as u16;
         let mut pending = GpioPending::new();
         let gpio_in = self.last_gpio_in();
@@ -525,13 +523,10 @@ impl<V: PioVersion> PioCore<V> {
             gpio_in,
             sm_idx as u8,
         );
-        // Commit any GPIO changes from forced execution immediately.
         self.commit_gpio(&pending);
-        // Handle RX drop (non-blocking PUSH to full FIFO)
         if matches!(result, super::execute::ExecResult::OkRxDrop) {
             self.fdebug |= 1 << sm_idx; // RXSTALL
         }
-        // If the forced instruction stalled, set FDEBUG bits and latch.
         if let super::execute::ExecResult::Stall(ref reason) = result {
             match reason {
                 super::execute::StallReason::PullEmpty => {
@@ -542,9 +537,7 @@ impl<V: PioVersion> PioCore<V> {
                 }
                 _ => {}
             }
-            // For IrqWait stalls: use ExecIrqWait so the retry path
-            // checks the flag without re-executing (which would re-set it)
-            // and does NOT advance PC on resume (forced instruction).
+            // Forced IRQ WAIT retries neither raise the flag again nor advance PC.
             if let super::execute::StallReason::IrqWait(irq_num) = reason {
                 self.sm[sm_idx].stall = Some(super::execute::StallReason::ExecIrqWait {
                     raw,
@@ -640,10 +633,7 @@ mod tests {
     use crate::write_kind::WriteKind;
     use mimop_core::time::Tick;
 
-    // Test-only aliases for the RP2040 INTR/IRQ* offsets. The PIO impl
-    // resolves these through `PioVersion::MAP`, but the tests below
-    // exercise the RP2040 default block and want to refer to the
-    // *concrete* RP2040 offsets — equivalent to the pre-hoist consts.
+    // V0 interrupt offsets overlap the V1 storage window.
     const INTR: u32 = RP2040_PIO_MAP.intr;
     const IRQ0_INTE: u32 = RP2040_PIO_MAP.irq0_inte;
     const IRQ0_INTF: u32 = RP2040_PIO_MAP.irq0_intf;
@@ -1584,7 +1574,7 @@ mod tests {
         assert!(pio.has_irq_enabled());
 
         // Writing to the RP2040 INTE offset on a 2350 block must NOT
-        // touch IRQ0_INTE — it falls into the unmapped-write bucket.
+        // touch IRQ0_INTE. Random storage access is disabled at reset.
         pio.write_reg(RP2040_PIO_MAP.irq0_inte, 0x0F0, WriteKind::Normal, Tick(0));
         assert_eq!(
             pio.read_reg(RP2350_PIO_MAP.irq0_inte),

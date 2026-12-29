@@ -122,7 +122,7 @@ pub struct SmConfig {
     pub jmp_pin: u8,
     /// EXECCTRL: STATUS_SEL (false = TX FIFO level < N, true = RX FIFO level < N).
     pub status_sel_rx: bool,
-    /// EXECCTRL: STATUS_N (FIFO level for MOV STATUS).
+    /// EXECCTRL: STATUS_N (FIFO threshold or V1 IRQ index).
     pub status_n: u8,
 }
 

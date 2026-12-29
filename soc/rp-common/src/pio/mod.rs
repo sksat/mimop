@@ -5,7 +5,7 @@ pub mod instruction;
 pub mod registers;
 
 // ---------------------------------------------------------------------------
-// PioRegMap — SoC-specific register layout (P0)
+// PioRegMap — SoC-specific register layout
 // ---------------------------------------------------------------------------
 
 /// SoC-specific PIO global register offsets.
@@ -14,7 +14,7 @@ pub mod registers;
 /// (0x010..0x030), IRQ/IRQ_FORCE/INPUT_SYNC_BYPASS (0x030..0x040),
 /// DBG_PADOUT/DBG_PADOE/DBG_CFGINFO (0x03C..0x048), INSTR_MEM
 /// (0x048..0x0C8) and the per-SM register file (0x0C8..0x128) are
-/// identical between RP2040 and RP2350, so they stay as fixed
+/// at the same offsets on RP2040 and RP2350, so they stay as fixed
 /// `const`s in [`registers`]. Only the *INTR family* registers shift,
 /// because RP2350 inserts the new `RXFx_PUTGETy` window (0x128..0x164)
 /// and the optional `GPIOBASE` register (0x168) ahead of `INTR`.
