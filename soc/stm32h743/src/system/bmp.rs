@@ -105,8 +105,11 @@ impl Target {
                     self.system.halt(0);
                     self.dfsr |= DFSR_HALTED;
                 } else if step && v & dhcsr::C_DEBUGEN != 0 {
-                    self.system.single_step(0);
-                    self.halt(DFSR_HALTED)
+                    let reason = self.system.single_step(0);
+                    self.halt(match reason {
+                        StopReason::Breakpoint(_) => DFSR_BKPT,
+                        _ => DFSR_HALTED,
+                    })
                 } else {
                     self.system.resume(0)
                 }
@@ -204,7 +207,9 @@ impl DapTarget for Target {
             return false;
         }
         let limit = Tick(self.system.tick.0.saturating_add(1000).min(self.limit));
-        if matches!(self.system.run_until_stop(limit), StopReason::Breakpoint(_)) {
+        if !self.regs.debug_enabled() {
+            self.system.run_until(limit);
+        } else if matches!(self.system.run_until_stop(limit), StopReason::Breakpoint(_)) {
             self.halt(DFSR_BKPT)
         }
         !DebugTarget::is_halted(&self.system, 0)

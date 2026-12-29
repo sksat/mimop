@@ -10,6 +10,37 @@ use std::io;
 mod mock_rsp;
 use mock_rsp::MockConn;
 #[test]
+fn firmware_bkpt_reports_sigtrap() {
+    let mut target = GdbTarget::new(common::program(&[0xbe42, 0x202a, 0xbe00]));
+    let mut conn = MockConn::default();
+    for packet in [
+        "qSupported:swbreak+",
+        "Hc1",
+        "c",
+        "pf",
+        "Pf=02010008",
+        "c",
+        "pf",
+        "D",
+    ] {
+        conn.send_packet(packet);
+    }
+    GdbStub::new(&mut conn as &mut dyn ConnectionExt<Error = io::Error>)
+        .run_blocking::<EventLoop<_, _>>(&mut target)
+        .unwrap();
+    let r = conn.responses();
+    for stop in [&r[2], &r[5]] {
+        assert!(
+            stop.starts_with("T05") && !stop.contains("swbreak"),
+            "{r:?}"
+        );
+    }
+    assert_eq!(r[3], "00010008");
+    assert_eq!(r[6], "04010008");
+    assert_eq!(target.sys.read_register(0, 0), Some(42));
+}
+
+#[test]
 fn h743_rsp() {
     let mut sys = common::program(&[0x2001, 0x2102, 0xe7fe]);
     assert!(sys.write_register(0, arm_reg::S0, 0x12345678));

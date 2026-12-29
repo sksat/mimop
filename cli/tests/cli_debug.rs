@@ -311,10 +311,19 @@ fn check_bmp(board: &str, chip: &str) {
     if Command::new("probe-rs").arg("--version").output().is_err() {
         return;
     }
-    let (_dir, path) = write_elf(FLASH);
+    let (dir, path) = write_elf(FLASH);
+    let image = dir.join("image.bin");
+    let bytes: Vec<u8> = (0..3000u32).map(|i| (i * 7) as u8).collect();
+    std::fs::write(&image, bytes).unwrap();
+    #[rustfmt::skip]
+    let download = [
+        "download", "--chip", chip, "--verify", "--binary-format", "bin",
+        "--base-address", "0x08020000", image.to_str().unwrap(),
+    ];
     for args in [
         &["info"][..],
         &["read", "--chip", chip, "b32", "0xe000ed00", "1"],
+        &download,
     ] {
         let mut server = Command::new(env!("CARGO_BIN_EXE_mimop"))
             .arg("run")
@@ -352,14 +361,13 @@ fn check_bmp(board: &str, chip: &str) {
             "{output:?} {log}"
         );
         let stdout = String::from_utf8_lossy(&output.stdout).to_lowercase();
-        assert!(
-            stdout.contains(if args[0] == "info" {
-                "ambaapb"
-            } else {
-                "411fc271"
-            }),
-            "{stdout}"
-        );
+        let expected = match args[0] {
+            "info" => "ambaapb",
+            "read" => "411fc271",
+            // `--verify` compares the flash.
+            _ => continue,
+        };
+        assert!(stdout.contains(expected), "{stdout}");
     }
 }
 

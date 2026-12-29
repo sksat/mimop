@@ -42,7 +42,7 @@ pub enum CpuError<P: MainlineProfile> {
     SvcCall {
         imm8: u8,
     },
-    /// BKPT instruction — diagnostic halt, typically ignored in functional tests.
+    /// Leave the PC on BKPT so the debugger can resume at a chosen address.
     Breakpoint {
         imm8: u8,
     },
@@ -2765,11 +2765,7 @@ fn execute_cold_body<Ctx, B: BusAccessor<Ctx>, P: MainlineProfile>(
             Err(CpuError::SvcCall { imm8 })
         }
 
-        DecodedInsn::Bkpt { imm8 } => {
-            // BKPT halts for the debugger. Reported via CpuError<P> for now;
-            // the test harness can treat this as an expected stop condition.
-            Err(CpuError::Breakpoint { imm8 })
-        }
+        DecodedInsn::Bkpt { imm8 } => Err(CpuError::Breakpoint { imm8 }),
 
         // --- Hints (mostly no-ops) ---
         DecodedInsn::Nop => {

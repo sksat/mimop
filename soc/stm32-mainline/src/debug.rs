@@ -18,6 +18,16 @@ macro_rules! impl_mainline_debug {
                     _ => self.cpu_read32(a).ok(),
                 }
             }
+            #[cold]
+            pub(super) fn debug_bkpt(&mut self) -> bool {
+                if !self.debug.trap() {
+                    return false;
+                }
+                // Undo the provisional retirement while preserving any fetch stall.
+                self.executed -= 1;
+                self.tick.0 -= 1;
+                true
+            }
             fn debug_pc(&self) -> u32 {
                 self.cpu.pc()
             }
