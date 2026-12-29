@@ -24,9 +24,21 @@ pub fn print_trace_line(sys: &Rp2040System, regs: bool) {
     }
 }
 
-/// Print the active RP2350 Arm core's PC and optional registers.
+/// Print the active RP2350 core's PC and optional registers.
 pub fn print_rp2350_trace_line(sys: &Rp2350System, regs: bool) {
     let CpuCore::Arm(core) = &sys.core0 else {
+        let snapshot = sys.cpu_registers();
+        eprint!(
+            "[{:>8}] PC=0x{:08X}",
+            sys.current_tick().0,
+            snapshot.pc_byte_addr()
+        );
+        if regs {
+            for r in snapshot.iter_entries() {
+                eprint!(" {}={:08X}", r.name, r.value.as_u64())
+            }
+        }
+        eprintln!();
         return;
     };
     if regs {

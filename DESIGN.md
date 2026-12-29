@@ -991,7 +991,7 @@ pub struct Rp2350System {
 
 enum CpuCore {
     Arm(ArmM33Core),      // Cortex-M33 + NVIC (52 IRQ, 4-bit priority)
-    RiscV(Hazard3Core),   // Hazard3 RV32IMAC + Xh3 + 独自割り込みコントローラ
+    RiscV(Box<Hart>),   // Hazard3 RV32IMAC + Xh3 + 独自割り込みコントローラ
 }
 ```
 
@@ -1109,7 +1109,7 @@ RP2350 の pico-sdk 対応で書いた `soc/rp2350/src/sysctrl/pll.rs`・`xosc.r
 
 ### 10.12 RISC-V テスト戦略 (Hazard3)
 
-R-1.5 で `cpu/hazard3` に単独の `mimop-hazard3` crate を置いた。範囲は RP2350 が構成する Hazard3 (86fc4e3、ECO 2f6e983 を含む) の命令セットと特権機能である。RV32IMAC、Zicsr、Zifencei、Zicntr、Zba/Zbb/Zbs/Zbkb、Zcb/Zcmp、Xh3bextm、Xh3irq (52 本、4 bit 優先度)、Xh3power、M/U-mode、PMP (動的 8 領域と RP2350 の固定 3 領域、32 B grain、Xh3pmpm) を実装した。`misa` は RP2350 と同じ `0x40901105` である。デバッグモードと trigger、RP2350 の SoC バス接続はまだない (R-3)。module は `config`、`cache`、`hart` (step)、`exec` (純粋な演算)、`csr`、`pmp`、`irq`、`decode` に分けた。
+R-1.5 で `cpu/hazard3` に単独の `mimop-hazard3` crate を置いた。範囲は RP2350 が構成する Hazard3 (86fc4e3、ECO 2f6e983 を含む) の命令セットと特権機能である。RV32IMAC、Zicsr、Zifencei、Zicntr、Zba/Zbb/Zbs/Zbkb、Zcb/Zcmp、Xh3bextm、Xh3irq (52 本、4 bit 優先度)、Xh3power、M/U-mode、PMP (動的 8 領域と RP2350 の固定 3 領域、32 B grain、Xh3pmpm) を実装した。`misa` は RP2350 と同じ `0x40901105` である。デバッグモードと trigger は未実装である。module は `config`、`cache`、`hart` (step)、`exec` (純粋な演算)、`csr`、`pmp`、`irq`、`decode` に分けた。
 
 命令検証は 4 層で行う。クラス別の TOML fixture、参照実装と比べる proptest (ALU/M、Zb*、Zcmp の push/pop 往復、PMP の照合、Xh3irq の増分計算)、riscv-tests、riscv-arch-test である。riscv-tests は git submodule `tests/riscv-tests/` (commit `9117a35d`、env は `6de71edb`) で固定し、clang の riscv32 target と `ld.lld` がある場合に `cargo test` から実行する。submodule がなければ skip する (`MIMOP_REQUIRE_FIRMWARE=1` では失敗)。rv32ui/um/ua/uc/mi に rv32uzba/zbb/zbs/zbkb を加えて 110 pass、2 skip、0 fail である。skip は非整列データアクセスの `rv32ui-ma_data` と、デバッグ trigger CSR の `rv32mi-breakpoint` の 2 つ。固定 source の `FENCE`/`FENCE.I` 予約フィールドと `minstreth` 書き込み直後の増分期待値は RTL と異なる。harness はその case だけを実行時の一時的なコンパイル入力から除き、submodule 自体は変更しない。Zcb/Zcmp の encoding は clang で組み立てた smoke test でも確かめる。
 
@@ -1119,7 +1119,15 @@ RTL/RP2350 との差異と接続時の契約: `mcycle`/`minstret` は稼働中�
 
 性能 (callgrind、`examples/step_loop`、Ir/step): R-1.5 前半の最後の commit では alu32 136、mixed16 117、loadstore 160、trap 160、amo 191 だった。後半の完了時は alu32 149、rp2350 (固定 PMP 領域あり) 152、mixed16 125、loadstore 174、trap 203、amo 207、bitmanip 160、zcmp 182、irq (割り込み受付、MEINEXT claim、mret) 439 である。alu32 の増分のうち約 5 Ir は fetch 側の PMP 判定、残りは hart 状態が大きくなったことによる生成コードの変化である。M-mode の高速経路は、特権と PMP CSR が変わったときにだけ更新する要約 flag を 1 回見るだけにした。固定領域があっても、32 bit 命令が grain 境界をまたぐ可能性がある pc でだけ PMP を引く。Xh3irq は優先度ごとの bit mask から `mip.meip` と MEINEXT 候補を求め、入力、enable、force、優先度、preempt 水準が変わったときにだけ再計算する。
 
-R-3 では RP2350 bus、IRQ、mixed-core SoC に接続し、ISA 非依存の SoC contract test と firmware E2E を追加する。reset 時の Xh3irq/Xh3power の状態と、unblock 信号の配線もそこで確定する。
+#### R-3 段階 A — DirectElf による単一コア実行
+
+`DirectElf` では ELF の `e_machine` で両コアの種類を決める。`EM_ARM` は Cortex-M33、`EM_RISCV` は Hazard3 とし、その他はロード時にエラーとする。Hazard3 では core 0 だけを M-mode で起動する。SRAM または XIP にロードしたイメージの先頭 4 KiB からブロックループを探し、RP2350 の RISC-V 用 `IMAGE_DEF` に `ENTRY_POINT` があれば初期 PC と SP を採る。なければ最も低いロード先アドレスから実行し、SP の初期化はプログラムに委ねる。ELF の `e_entry` と Arm のベクタテーブルは参照しない (データシート §5.9.3、§5.9.5)。実 ROM の処理は省略するため、指定のない汎用レジスタは 0、CSR はリセット値とする (`mtvec` は表 394 より `0x7ffc`)。
+
+命令フェッチには実行時の特権、データアクセスには `mstatus.MPRV` を反映した特権を用いる。ACCESSCTRL では CORE0 と、M-mode なら SP、U-mode なら NSP と NSU の許可を要する (§10.6.2)。Arm の PPB にはアクセスできない。排他アクセスは Arm と共通のグローバルモニタを経由する (§2.1.6)。SRAM の予約単位は 16 バイトであり、他コアや DMA の書き込みで予約が失われる。AMO は排他読み出しと排他書き込みの組であり、書き込み失敗時は次の step で再試行する。排他読み出しに対応しない領域では Store/AMO access fault (`mcause = 7`) となる。
+
+いずれかのコアが Hazard3 なら `run_until` の入口で `step_one` の反復を選ぶ。1 命令 1 tick は近似であり、実機のバス競合や AMO の所要クロック数は再現しない。状態保存は SoC と両ボードの schema 4 を用い、コア種別、汎用レジスタ、CSR、排他予約を保存する。復元時に PMP の照合条件と割り込み優先順位を再構築する。
+
+割り込みの配送、MTIME、ソフトウェア割り込み、doorbell、コア間イベント、休止、RISC-V の core 1 起動、ROM 経由の起動と関数呼び出し、デバッガによる制御には対応せず、理由を示して停止または拒否する。段階 B では周辺の割り込みレベルを Xh3irq に渡し、タイマと休止・起床をスケジューラに接続する。段階 A の試験では clang と ld.lld で組み立てた ELF を用い、SRAM と XIP からの実行、自己書き換え、排他アクセス、状態復元、Pico 2 の UART 出力を検証する。
 
 ### 10.13 Cortex-M コアの共有 crate (`mimop-cortex-m`)
 
@@ -3471,7 +3479,7 @@ Phase G は3つの独立した目標を支える debug/logging integration 群�
 - ATmega328P 側は GPIO / USART0 (TX/RX) / Timer0/1/2 / ADC / SPI / TWI / EEPROM / 外部割込 (INT0/1) / ピンチェンジ割込 (PCINT0/1/2) / アナログコンパレータ / ウォッチドッグ までを実装済み (§10.7)。Arduino UNO で標準的に使われる主要ペリフェラルが揃っており、外部 SPI/I2C/UART/GPIO デバイスに対応するファームウェアが動かせる状態にある。
 - 統合検証: ATmega328P については (1) ハンドアセンブリ firmware E2E と (2) 本物の Arduino C++ sketch を PlatformIO でビルドする E2E の二層で固定している (§13.2)。後者は uv 管理の PlatformIO で `[env:<sketch>]` ごとに sketch を分離し、Intel HEX を経由してエミュレータにロードする。これにより Arduino core / avr-libc / Arduino ライブラリ (Wire、EEPROM、`<avr/wdt.h>` 等) のパスまで含めて動作することを CI で継続的に検証する。
 - Phase S (axiomatic property-based spec、§13.7) は Phase A の拡張であり、S-0/S-1/S-3 は全系 (RP2040/RP2350/AVR) と並行可能。S-2 以降は各 ISA 実装 (B/R-1/AVR-1) のクリティカルパスに従属する。**S-3 (Layer 2 assert DSL) は S-1 に依存しないため先行可能。S-3 完了後に S-1 (Layer 1 runner) に進むと、S-1 実装中の Layer 1 runner が Layer 2 assert DSL を直接使えるメリットがある**。性能劣化を絶対に起こさないため、S-1 で既存 `soc/rp2040/tests/perf_regression.rs` の 2 層 gate (ratio 下限 + absolute floor in steps/sec) を既存値から一切下げないことを CI gate とする (詳細は §13.7 性能保証)。
-- 公開とリリース: 全 crate は同一 version で同時にリリースし、`mimop-testkit` (テスト専用) と `mimop-wasm` (Web 版専用) は crates.io に publish しない。crates.io の package には `src/`・README・LICENSE だけを入れ、テストと fixture は入れない (兄弟 crate の firmware を相対 path で参照し、pico-sdk 由来の BSD-3-Clause ファイルを含むため。`THIRD_PARTY_NOTICES.md`)。publish 順序の計算、package 内容の検査、tag 検査は `scripts/release.py` に置き、tag push で動く `.github/workflows/release.yml` が CLI バイナリ (Linux x86_64/aarch64、macOS aarch64、Windows x86_64) の GitHub Release と crates.io publish を行う。Web 版は `.github/workflows/pages.yml` が `main` から GitHub Pages (`/mimop/`) へ deploy する。手順は `docs/RELEASING.md`。RP2350 の Hazard3 (RISC-V) は R-1.5 の単独 CPU crate まで実装済みで、R-3 の SoC 統合は未着手。
+- 公開とリリース: 全 crate は同一 version で同時にリリースし、`mimop-testkit` (テスト専用) と `mimop-wasm` (Web 版専用) は crates.io に publish しない。crates.io の package には `src/`・README・LICENSE だけを入れ、テストと fixture は入れない (兄弟 crate の firmware を相対 path で参照し、pico-sdk 由来の BSD-3-Clause ファイルを含むため。`THIRD_PARTY_NOTICES.md`)。publish 順序の計算、package 内容の検査、tag 検査は `scripts/release.py` に置き、tag push で動く `.github/workflows/release.yml` が CLI バイナリ (Linux x86_64/aarch64、macOS aarch64、Windows x86_64) の GitHub Release と crates.io publish を行う。Web 版は `.github/workflows/pages.yml` が `main` から GitHub Pages (`/mimop/`) へ deploy する。手順は `docs/RELEASING.md`。RP2350 の Hazard3 (RISC-V) は R-3 段階 A まで実装済みである (§10.12)。
 
 重要なのは、性能最適化より先に、正しさを検証できるループを閉じることである。テスト基盤が整えば、AI Agent による実装も小さな差分に分解しやすくなる。
 
