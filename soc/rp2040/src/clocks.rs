@@ -6,6 +6,10 @@ use crate::timer::SYS_CLK_HZ;
 use crate::xosc::{XOSC_HZ, Xosc};
 use std::collections::HashMap;
 
+const CLK_USB_CTRL: u32 = 0x54;
+const CLK_USB_DIV: u32 = 0x58;
+const USB_DIV_INT: u32 = 3 << 8;
+
 #[derive(Debug, Clone, Default, serde::Serialize, serde::Deserialize)]
 pub struct Clocks {
     #[serde(with = "mimop_core::state::sorted_u32_map")]
@@ -21,6 +25,7 @@ impl Clocks {
     }
     pub fn read(&self, offset: u32) -> u32 {
         match offset {
+            CLK_USB_DIV => self.registers.get(&offset).copied().unwrap_or(1 << 8),
             0x38 => 1 << (self.read(0x30) & 3),
             0x44 => 1 << (self.read(0x3c) & 1),
             0x08 | 0x14 | 0x20 | 0x2c | 0x50 | 0x5c | 0x68 | 0x74 => 1,
@@ -34,10 +39,32 @@ impl Clocks {
         ) {
             return;
         }
+        let mask = match offset {
+            CLK_USB_DIV => USB_DIV_INT,
+            CLK_USB_CTRL => (1 << 20) | (3 << 16) | (3 << 10) | (7 << 5),
+            _ => u32::MAX,
+        };
         self.registers
-            .insert(offset, kind.apply(self.read(offset), value));
+            .insert(offset, kind.apply(self.read(offset), value) & mask);
     }
-    /// CPU and TIMER still use fixed SYS_CLK_HZ; only PL011 consumes this selection.
+    pub(crate) fn usb_48mhz(&self, sys: &Pll, usb: &Pll, stable: bool) -> bool {
+        const ENABLE: u32 = 1 << 11;
+        const KILL: u32 = 1 << 10;
+        let ctrl = self.read(CLK_USB_CTRL);
+        if ctrl & (ENABLE | KILL) != ENABLE {
+            return false;
+        }
+        let source = match (ctrl >> 5) & 7 {
+            0 => usb,
+            1 => sys,
+            _ => return false,
+        };
+        let div = match (self.read(CLK_USB_DIV) >> 8) & 3 {
+            0 => 65536,
+            n => n,
+        };
+        source.output_hz(stable) == Some(48_000_000 * u64::from(div))
+    }
     pub fn clk_peri_hz(&self, pll_sys: &Pll, pll_usb: &Pll, xosc: &Xosc, now: u64) -> Option<u64> {
         let ctrl = self.read(0x48);
         if ctrl & (1 << 11) == 0 {

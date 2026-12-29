@@ -236,3 +236,21 @@ fn pico_bootsel_press_and_release() {
     sys.set_bootsel(false);
     assert!(!sys.bootsel_pressed());
 }
+
+#[test]
+fn usb_port_drives_vbus_and_survives_state_restore() {
+    use mimop_core::{board_io::BoardInput, state::SaveState};
+    let mut board = PicoSystem::new();
+    let usb = board.usb().unwrap();
+    usb.set_cable(true);
+    usb.set_dtr(false);
+    usb.send(b"pending");
+    assert_ne!(board.soc().resolved_gpio.input() & (1 << 24), 0);
+    let state = board.save_state().unwrap();
+    let mut restored = PicoSystem::new();
+    restored.restore_state(&state).unwrap();
+    assert!(restored.usb().unwrap().cable_plugged());
+    assert!(state == restored.save_state().unwrap());
+    restored.usb().unwrap().set_cable(false);
+    assert_eq!(restored.soc().resolved_gpio.input() & (1 << 24), 0);
+}

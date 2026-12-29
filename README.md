@@ -82,7 +82,7 @@ rest differs:
 | Flash controller | ❌ | 🟡 | 🟡 | ❌ | ❌ | ❌ | ❌ | ✅ |
 | Watchdog | ✅ | ✅ | ✅ | ❌ | ❌ | ❌ | ❌ | ❌ |
 | Deep sleep | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ | 🟡 | 🟡 |
-| USB device | · | ❌ | ❌ | · | ❌ | ❌ | ❌ | ❌ |
+| USB device | · | 🟡 | ❌ | · | ❌ | ❌ | ❌ | ❌ |
 
 ✅ emulated, 🟡 partly emulated, ❌ not emulated yet, · not on this MCU
 

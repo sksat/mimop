@@ -8,14 +8,13 @@ use mimop_rp2040::system::Rp2040System;
 
 use crate::PicoSystem;
 
-const SCHEMA_VERSION: u32 = 3;
+const SCHEMA_VERSION: u32 = 4;
 const BOARD_ID: &str = "rp-pico";
 
 #[derive(serde::Serialize, serde::Deserialize)]
 struct PicoState {
     soc: Rp2040State,
     bootsel_pressed: bool,
-    usb_attached: bool,
     host_drive_mask: u64,
     host_drive_level: u64,
     host_adc: [Option<u32>; 4],
@@ -34,7 +33,6 @@ impl SaveState for PicoSystem {
             firmware_fingerprint,
             system,
             bootsel_pressed,
-            usb_attached,
             circuit,
             host_drive,
             host_adc,
@@ -57,7 +55,6 @@ impl SaveState for PicoSystem {
             &PicoState {
                 soc: system.to_state(),
                 bootsel_pressed: *bootsel_pressed,
-                usb_attached: *usb_attached,
                 host_drive_mask: host_drive.drive,
                 host_drive_level: host_drive.level,
                 host_adc: *host_adc,
@@ -76,7 +73,6 @@ impl SaveState for PicoSystem {
         let PicoState {
             soc,
             bootsel_pressed,
-            usb_attached,
             host_drive_mask,
             host_drive_level,
             host_adc,
@@ -95,7 +91,6 @@ impl SaveState for PicoSystem {
             firmware_fingerprint: header.firmware_fingerprint,
             system,
             bootsel_pressed,
-            usb_attached,
             circuit: None,
             host_drive: GpioDrive {
                 drive: host_drive_mask,
@@ -146,7 +141,7 @@ mod format_tests {
 
     #[test]
     fn default_payload_hash() {
-        assert_eq!(SCHEMA_VERSION, 3);
+        assert_eq!(SCHEMA_VERSION, 4);
         let bytes = PicoSystem::new().save_state().unwrap();
         let payload = state_payload_bytes(&bytes).unwrap();
         let hash = firmware_fingerprint(&payload)
@@ -154,7 +149,7 @@ mod format_tests {
             .map(|b| format!("{b:02x}"))
             .collect::<String>();
         assert_eq!(
-            hash, "02524f73ef13d7dab8882bc7a606f2780355707874993c931a850229789699b2",
+            hash, "89f75c5493fc897d4ed7622dfd67269affd100d8221998682c15654409f27725",
             "the saved-state payload changed. If the layout (fields, order, types) changed, bump SCHEMA_VERSION; then update this hash."
         );
     }

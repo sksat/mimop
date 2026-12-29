@@ -25,6 +25,10 @@ instead; see [Inspect and debug](debugging.md#when-a-run-halts).
 
 UART 0 on a Nucleo is the ST-LINK virtual COM port.
 
+On `pico` and `xiao-rp2040`, the Rust API `BoardInput::usb()` provides a
+full-speed host for the first CDC ACM serial port. The cable starts unplugged.
+USB host-mode firmware and USB boot are unsupported.
+
 ## Tools
 
 | | ATmega328P | RP2040 | RP2350 | Other STM32 | STM32 H743 / H753 |

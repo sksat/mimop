@@ -76,7 +76,7 @@ GPIO、UART、SPI、I2C、タイマー (割り込みと PWM を含む) は、す
 | Flash controller | ❌ | 🟡 | 🟡 | ❌ | ❌ | ❌ | ❌ | ✅ |
 | Watchdog | ✅ | ✅ | ✅ | ❌ | ❌ | ❌ | ❌ | ❌ |
 | Deep sleep | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ | 🟡 | 🟡 |
-| USB device | · | ❌ | ❌ | · | ❌ | ❌ | ❌ | ❌ |
+| USB device | · | 🟡 | ❌ | · | ❌ | ❌ | ❌ | ❌ |
 
 ✅ 対応、🟡 一部対応、❌ 未対応、· 非搭載
 

@@ -572,6 +572,9 @@ mod board_io_contract_tests {
 /// override another high layer, and release samples low without a pull model.
 /// Duplicate circuit button labels resolve to the first device in graph order.
 impl mimop_core::board_io::BoardInput for XiaoRp2040System {
+    fn usb(&mut self) -> Option<&mut dyn mimop_core::usb::UsbHost> {
+        Some(&mut self.system)
+    }
     fn fault_capabilities(&self) -> mimop_core::fault::FaultCapabilities {
         use mimop_core::fault::UartLineError::{Break, Framing, Parity};
         mimop_core::fault::FaultCapabilities {

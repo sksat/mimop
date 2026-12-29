@@ -130,9 +130,8 @@ fn usb_attach_and_external_gpio_coexist() {
     );
 }
 
-/// SSI and USB stubs are present in the system.
 #[test]
-fn ssi_and_usb_stubs_present() {
+fn ssi_stub_and_usb_controller_present() {
     let sys = PicoSystem::new();
 
     let ssi_found = sys
@@ -143,21 +142,11 @@ fn ssi_and_usb_stubs_present() {
         .any(|s| s.contains(0x18000000));
     assert!(ssi_found, "SSI stub should be in stubs list");
 
-    let usb_dpram_found = sys
-        .soc()
-        .periph
-        .stubs
-        .iter()
-        .any(|s| s.contains(0x50100000));
-    assert!(usb_dpram_found, "USB DPRAM stub should be in stubs list");
-
-    let usb_regs_found = sys
-        .soc()
-        .periph
-        .stubs
-        .iter()
-        .any(|s| s.contains(0x50110000));
-    assert!(usb_regs_found, "USBCTRL_REGS stub should be in stubs list");
+    use mimop_core::debug::DebugTarget;
+    let mut word = [0; 4];
+    assert_eq!(sys.soc().read_memory(0x5010_0000, &mut word), 4);
+    assert_eq!(sys.soc().read_memory(0x5011_0084, &mut word), 4);
+    assert_eq!(u32::from_le_bytes(word), 0x1f1f);
 }
 
 /// run_until without a circuit must behave exactly like a manual step_one

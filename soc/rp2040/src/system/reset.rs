@@ -163,10 +163,11 @@ impl Rp2040System {
             p.uart1.reset_keep_host_state();
         }
         if peripherals & (1 << 24) != 0 {
-            Self::reset_stub(p, 0x5011_0000);
+            p.reset_usb(now.0);
         }
         if domains & ((1 << 1) | (1 << 2)) != 0 || peripherals & ((1 << 12) | (1 << 13)) != 0 {
             p.update_uart_clock(now.0);
+            p.schedule_usb(now.0);
         }
         if domains & (1 << 15) != 0 {
             self.core0 = Core::new(true);
@@ -290,23 +291,11 @@ mod tests {
     #[test]
     fn usb_dpram_survives_resets_usbctrl() {
         let mut sys = Rp2040System::new();
-        let dpram = sys
-            .periph
-            .stubs
-            .iter_mut()
-            .find(|s| s.contains(0x5010_0000))
-            .unwrap();
-        dpram.write(0x5010_0000, 0x1234_5678);
+        sys.periph.usb.write_word(0x5010_0000, 0x1234_5678);
         sys.periph.psm.write(8, 1 << 3, WriteKind::Normal);
         sys.periph.watchdog.write(0, 1 << 31, WriteKind::Set, 0);
         sys.watchdog_reset();
-        let dpram = sys
-            .periph
-            .stubs
-            .iter()
-            .find(|s| s.contains(0x5010_0000))
-            .unwrap();
-        assert_eq!(dpram.read(0x5010_0000), 0x1234_5678);
+        assert_eq!(sys.periph.usb.word(0x5010_0000), Some(0x1234_5678));
     }
 
     #[test]

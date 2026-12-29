@@ -362,9 +362,7 @@ fn lenient_mode_still_halts_on_a_bus_hole() {
 
 #[test]
 fn usb_dpram_stays_on_the_modelled_path_in_both_policies() {
-    // DPRAM is modelled, including the alias decode `decode_mmio` applies
-    // to 0x5010_1000.. (unchanged here), so lenient mode must neither alter
-    // those accesses nor record them as unmodelled.
+    // §4.1.2.7 permits narrow accesses but no atomic DPRAM aliases.
     for policy in [MmioPolicy::Strict, MmioPolicy::Lenient] {
         let mut sys = system(policy);
         write32(&mut sys, USB_DPRAM, 0x1122_3344);
@@ -373,7 +371,14 @@ fn usb_dpram_stays_on_the_modelled_path_in_both_policies() {
 
         assert_eq!(read32(&mut sys, USB_DPRAM), 0x1122_aa44);
         assert_eq!(read32(&mut sys, USB_DPRAM + 0x0ffc), 0xaabb_ccdd);
-        assert_eq!(read32(&mut sys, USB_DPRAM + 0x1000), 0x1122_aa44);
+        write16(&mut sys, USB_DPRAM + 2, 0xbeef);
+        assert_eq!(read32(&mut sys, USB_DPRAM), 0xbeef_aa44);
+        assert_eq!(sys.read_memory(USB_DPRAM + 0x1000, &mut [0; 4]), 0);
+        write32(&mut sys, 0x4000_f000, 1 << 24);
+        write32(&mut sys, 0x5011_2094, 1 << 4);
+        assert_eq!(read32(&mut sys, 0x5011_0098), 1 << 4);
+        write32(&mut sys, 0x5011_3094, 1 << 4);
+        assert_eq!(read32(&mut sys, 0x5011_0098), 0);
         assert!(!sys.is_halted(), "{policy:?}");
         assert!(sys.lenient_mmio_warnings().is_empty(), "{policy:?}");
     }

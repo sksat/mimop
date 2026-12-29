@@ -17,6 +17,7 @@ mod state;
 use mimop_circuit::compile::CompileError;
 use mimop_circuit::graph::CircuitGraph;
 use mimop_circuit::runtime::{ExternalCircuit, RuntimeError};
+use mimop_core::usb::UsbHost;
 use mimop_rp2040::board::{BoardMeta, PinFunction, PinMapping};
 use mimop_rp2040::system::Rp2040System;
 
@@ -231,7 +232,6 @@ impl From<RuntimeError> for PicoCircuitError {
 pub struct PicoSystem {
     system: Rp2040System,
     bootsel_pressed: bool,
-    usb_attached: bool,
     circuit: Option<ExternalCircuit>,
     host_drive: mimop_core::board_io::GpioDrive,
     host_adc: [Option<u32>; 4],
@@ -278,7 +278,6 @@ impl PicoSystem {
             ))
             .expect("board default variant"),
             bootsel_pressed: false,
-            usb_attached: false,
             circuit: None,
             host_drive: mimop_core::board_io::GpioDrive::default(),
             host_adc: [None; 4],
@@ -295,7 +294,6 @@ impl PicoSystem {
             firmware_fingerprint: None,
             system,
             bootsel_pressed: false,
-            usb_attached: false,
             circuit: None,
             host_drive: mimop_core::board_io::GpioDrive::default(),
             host_adc: [None; 4],
@@ -317,7 +315,7 @@ impl PicoSystem {
 
     /// Whether VBUS sense (GPIO24) is currently asserted.
     pub fn usb_attached(&self) -> bool {
-        self.usb_attached
+        self.system.cable_plugged()
     }
 
     /// Set the BOOTSEL button state on the SoC's QSPI SS input.
@@ -329,7 +327,7 @@ impl PicoSystem {
     /// Set USB attach state. On Pico, VBUS sense is on GPIO24.
     /// Eagerly propagates to SoC via board GPIO input injection.
     pub fn set_usb_attached(&mut self, attached: bool) {
-        self.usb_attached = attached;
+        self.system.set_cable(attached);
         let mask = 1u32 << VBUS_SENSE_GPIO;
         let value = if attached { mask } else { 0 };
         self.system.update_board_gpio_input(mask, value);
@@ -675,10 +673,37 @@ mod board_io_contract_tests {
     }
 }
 
+impl UsbHost for PicoSystem {
+    fn cable_plugged(&self) -> bool {
+        self.usb_attached()
+    }
+    fn set_cable(&mut self, plugged: bool) {
+        self.set_usb_attached(plugged);
+    }
+    fn send(&mut self, bytes: &[u8]) {
+        self.system.send(bytes);
+    }
+    fn receive(&mut self) -> Vec<u8> {
+        self.system.receive()
+    }
+    fn set_dtr(&mut self, high: bool) {
+        self.system.set_dtr(high);
+    }
+    fn status(&self) -> mimop_core::usb::Status {
+        self.system.status()
+    }
+    fn extra_functions(&self) -> u8 {
+        self.system.extra_functions()
+    }
+}
+
 /// RP2040 inputs are OR-merged with board and circuit layers: low cannot
 /// override another high layer, and release samples low without a pull model.
 /// Duplicate circuit button labels resolve to the first device in graph order.
 impl mimop_core::board_io::BoardInput for PicoSystem {
+    fn usb(&mut self) -> Option<&mut dyn mimop_core::usb::UsbHost> {
+        Some(self)
+    }
     fn fault_capabilities(&self) -> mimop_core::fault::FaultCapabilities {
         use mimop_core::fault::UartLineError::{Break, Framing, Parity};
         mimop_core::fault::FaultCapabilities {

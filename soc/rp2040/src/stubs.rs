@@ -36,7 +36,7 @@ impl StubPeripheral {
     }
 
     /// Create a silent stub: read → 0, write → nop (no state stored).
-    /// For peripherals like SSI or USB controller where firmware may probe
+    /// For peripherals like SSI where firmware may probe
     /// registers but correct readback is not needed.
     pub fn new_silent(base: u32, size: u32) -> Self {
         Self {
@@ -111,27 +111,9 @@ pub fn ssi_stub() -> StubPeripheral {
     StubPeripheral::new_silent(0x18000000, 0x1000)
 }
 
-/// USB DPRAM stub (0x50100000, 4KB).
-/// Normal readback memory — firmware writes endpoint descriptors/buffers here.
-pub fn usb_dpram_stub() -> StubPeripheral {
-    StubPeripheral::new(0x50100000, 0x1000)
-}
-
-/// USB controller registers stub (USBCTRL_REGS at 0x50110000, 16KB).
-/// Silent: read → 0, write → nop. USB protocol deferred.
-pub fn usb_ctrl_regs_stub() -> StubPeripheral {
-    StubPeripheral::new_silent(0x50110000, 0x4000)
-}
-
 /// Create all SDK-critical stubs (excluding CLOCKS and IO_BANK0, which have dedicated types).
 pub fn create_all_stubs() -> Vec<StubPeripheral> {
-    vec![
-        pads_bank0_stub(),
-        rosc_stub(),
-        ssi_stub(),
-        usb_dpram_stub(),
-        usb_ctrl_regs_stub(),
-    ]
+    vec![pads_bank0_stub(), rosc_stub(), ssi_stub()]
 }
 
 #[cfg(test)]
@@ -150,7 +132,7 @@ mod tests {
     #[test]
     fn create_all_stubs_has_expected_count() {
         let stubs = create_all_stubs();
-        assert_eq!(stubs.len(), 5);
+        assert_eq!(stubs.len(), 3);
     }
 
     #[test]
@@ -170,26 +152,5 @@ mod tests {
             0,
             "silent stub should not store writes"
         );
-    }
-
-    #[test]
-    fn usb_dpram_stub_readback() {
-        let mut stub = usb_dpram_stub();
-        assert!(stub.contains(0x50100000));
-        assert!(stub.contains(0x50100FFF));
-        assert!(!stub.contains(0x50101000));
-        // DPRAM is normal readback memory (endpoint descriptors/buffers)
-        stub.write(0x50100000, 0x12345678);
-        assert_eq!(stub.read(0x50100000), 0x12345678);
-    }
-
-    #[test]
-    fn usb_ctrl_regs_stub_silent() {
-        let mut stub = usb_ctrl_regs_stub();
-        assert!(stub.contains(0x50110000));
-        assert!(stub.contains(0x50113FFF));
-        assert!(!stub.contains(0x50114000));
-        stub.write(0x50110000, 0xDEADBEEF);
-        assert_eq!(stub.read(0x50110000), 0, "USBCTRL_REGS should be silent");
     }
 }

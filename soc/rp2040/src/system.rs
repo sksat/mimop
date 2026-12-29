@@ -2,6 +2,7 @@ mod observe;
 mod protection;
 pub mod reset;
 mod sysctrl;
+mod usb;
 use std::collections::HashMap;
 
 use mimop_core::board::{FaultPolicy, LockupReport, UartRxAccept};
@@ -92,6 +93,7 @@ pub struct Peripherals {
     pub xosc: Xosc,
     pub pll_sys: Pll,
     pub pll_usb: Pll,
+    usb: usb::Link,
     pub watchdog: Watchdog,
     pub leniency: LeniencyBits,
     pub psm: Psm,
@@ -162,6 +164,7 @@ impl mimop_core::state::RestoreState for Peripherals {
             xosc,
             pll_sys,
             pll_usb,
+            usb,
             watchdog,
             leniency,
             psm,
@@ -172,7 +175,8 @@ impl mimop_core::state::RestoreState for Peripherals {
         macro_rules! check { ($($item:expr),+ $(,)?) => { $(mimop_core::state::RestoreState::validate_restored($item)?;)+ }; }
         check!(
             syscfg, tbman, sio, timer, adc, uart0, uart1, spi0, spi1, i2c0, i2c1, pio0, pio1, pwm,
-            rtc, io_bank0, clocks, xosc, pll_sys, pll_usb, watchdog, leniency, psm, resets, vreg
+            rtc, io_bank0, clocks, xosc, pll_sys, pll_usb, usb, watchdog, leniency, psm, resets,
+            vreg
         );
         for stub in stubs {
             mimop_core::state::RestoreState::validate_restored(stub)?;
@@ -207,6 +211,7 @@ impl mimop_core::state::RestoreState for Peripherals {
             xosc,
             pll_sys,
             pll_usb,
+            usb,
             watchdog,
             leniency,
             psm,
@@ -217,7 +222,8 @@ impl mimop_core::state::RestoreState for Peripherals {
         macro_rules! rebuild { ($($item:expr),+ $(,)?) => { $(mimop_core::state::RestoreState::rebuild_caches($item);)+ }; }
         rebuild!(
             syscfg, tbman, sio, timer, adc, uart0, uart1, spi0, spi1, i2c0, i2c1, pio0, pio1, pwm,
-            rtc, io_bank0, clocks, xosc, pll_sys, pll_usb, watchdog, leniency, psm, resets, vreg
+            rtc, io_bank0, clocks, xosc, pll_sys, pll_usb, usb, watchdog, leniency, psm, resets,
+            vreg
         );
         for stub in stubs {
             mimop_core::state::RestoreState::rebuild_caches(stub);
@@ -2674,6 +2680,7 @@ impl Rp2040System {
         system.bus.clear_code_lines();
         system.bus.take_code_dirty();
         system.refresh_system_deadline();
+        system.periph.schedule_usb(system.current_tick.0);
         Ok(system)
     }
 
@@ -2731,6 +2738,7 @@ impl Rp2040System {
                 clocks: Clocks::new(),
                 xosc: Xosc::new(),
                 pll_sys: Pll::new(0x4002_8000),
+                usb: usb::Link::default(),
                 pll_usb: Pll::new(0x4002_c000),
                 watchdog,
                 leniency: LeniencyBits::default(),
@@ -3402,6 +3410,12 @@ impl Rp2040System {
         self.settle_uart_irqs();
         self.settle_i2c_irqs();
         self.settle_adc_irqs();
+        if self.periph.usb.due <= current_tick.0 {
+            self.periph.step_usb(current_tick.0);
+        }
+        if self.periph.usb.irq {
+            self.set_irq_pending_both(usb::USBCTRL_IRQ);
+        }
         self.settle_pwm_irqs();
         self.settle_rtc_irqs();
         #[cfg(debug_assertions)]
@@ -4519,7 +4533,7 @@ impl Rp2040System {
             end = end.min(now.saturating_add(steps.saturating_sub(1)));
         }
 
-        end = end.min(self.next_system_deadline);
+        end = end.min(self.next_system_deadline).min(self.periph.usb.due);
         let pio_irq_routed =
             self.periph.pio0.has_irq_enabled() || self.periph.pio1.has_irq_enabled();
         let pio_due = [self.periph.pio0.next_due(), self.periph.pio1.next_due()];
@@ -4566,6 +4580,7 @@ impl Rp2040System {
     fn any_irq_line_asserted(&self) -> bool {
         let p = &self.periph;
         self.fifo_settle_requested()
+            || p.usb.irq
             || (p.timer.has_irq_enabled() && p.timer.debug_read(self.current_tick, 0x40) != 0)
             || (self.dma.has_irq_enabled() && (self.dma.ints0() | self.dma.ints1()) != 0)
             || (p.pio0.has_irq_enabled() && (p.pio0.read_reg(0x134) | p.pio0.read_reg(0x140)) != 0)
@@ -5196,6 +5211,10 @@ impl Rp2040System {
         }
         if flags & CPU_EFFECT_PSM_PROC0_RELEASE != 0 && self.periph.psm.done(15) {
             self.core0.set_running(true);
+        }
+        if flags & usb::HOST_MODE != 0 {
+            self.halted = true;
+            self.halt_reason = Some("unsupported: USBCTRL host mode".into());
         }
         if flags & CPU_EFFECT_ROM_USB_BOOT != 0
             && matches!(self.boot_mode, crate::bootrom::BootMode::RomFlash(_))
@@ -6335,6 +6354,7 @@ impl DebugTarget for Rp2040System {
         let image_loaded = self.image_loaded;
         // Preserve externally injected GPIO state — reset disconnects the
         // SoC, not the external wiring (board, circuit, test harness).
+        let usb = std::mem::take(&mut self.periph.usb);
         let ext_gpio = self.external_gpio_input;
         let board_gpio = self.board_gpio_input;
         let circuit_gpio = self.circuit_gpio_input;
@@ -6349,6 +6369,8 @@ impl DebugTarget for Rp2040System {
 
         *self = Rp2040System::with_errata(errata.config(variant, ERRATA))
             .expect("preserved RP2040 variant");
+        self.periph.usb = usb;
+        self.periph.reset_usb(0);
         self.boot_mode = boot_mode;
         self.image_loaded = image_loaded;
         self.periph.rom_flash = matches!(self.boot_mode, crate::bootrom::BootMode::RomFlash(_));
@@ -7726,7 +7748,9 @@ fn decode_mmio(address: u32) -> MmioRegion {
         };
     }
     // APB atomic-alias decode (XOR/SET/CLR at +0x1000/+0x2000/+0x3000).
-    let (write_kind, addr) = if (0x40000000..0x50200000).contains(&address) {
+    let (write_kind, addr) = if (0x40000000..0x50200000).contains(&address)
+        && !(0x5010_0000..0x5011_0000).contains(&address)
+    {
         WriteKind::from_apb_address(address)
     } else {
         (WriteKind::Normal, address)

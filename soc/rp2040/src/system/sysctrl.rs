@@ -47,6 +47,9 @@ pub(super) fn read_timed(
         }
         return Some(value);
     }
+    if super::usb::REGS.contains(&addr) {
+        return Some(periph.usb.read(addr, now));
+    }
     read(periph, addr, now)
 }
 
@@ -61,6 +64,12 @@ pub(super) fn read(periph: &Peripherals, addr: u32, now: u64) -> Option<u32> {
         } else {
             periph.qspi.peek(addr, periph.bootsel)
         });
+    }
+    if super::usb::DPRAM.contains(&addr) {
+        return periph.usb.word(addr);
+    }
+    if super::usb::REGS.contains(&addr) {
+        return Some(periph.usb.clone().read(addr, now));
     }
     if (0x4000_0000..0x4000_1000).contains(&addr) {
         return Some(match addr & 0xfff {
@@ -155,6 +164,9 @@ pub(super) fn write(
         stub.write(addr, kind.apply(stub.read(addr), value));
         return true;
     }
+    if super::usb::REGS.contains(&addr) || super::usb::DPRAM.contains(&addr) {
+        return periph.write_usb(addr, value, kind, now, effects);
+    }
     if Psm::contains(addr) {
         write_psm(periph, effects, addr, value, kind);
         if !periph.rom_flash && !periph.psm.done(15) {
@@ -173,6 +185,15 @@ pub(super) fn write(
         let before = periph.resets.read(0);
         periph.resets.write(addr & 0xfff, value, kind);
         let asserted = periph.resets.read(0) & !before;
+        if asserted & (1 << 13) != 0 {
+            periph.pll_usb = crate::pll::Pll::new(0x4002_c000);
+        }
+        if asserted & super::usb::RESET_USBCTRL != 0 {
+            periph.reset_usb(now);
+        } else {
+            periph.schedule_usb(now);
+        }
+        effects.batch_break = true;
         if periph.rom_flash && asserted & (1 << 6) != 0 {
             periph
                 .qspi
@@ -200,21 +221,29 @@ pub(super) fn write(
     if Clocks::contains(addr) {
         periph.clocks.write(addr & 0xfff, value, kind);
         periph.update_uart_clock(now);
+        periph.schedule_usb(now);
+        effects.batch_break = true;
         return true;
     }
     if Xosc::contains(addr) {
         periph.xosc.write(addr & 0xfff, value, kind, now);
         periph.update_uart_clock(now);
+        periph.schedule_usb(now);
+        effects.batch_break = true;
         return true;
     }
     if periph.pll_sys.contains(addr) {
         periph.pll_sys.write(addr & 0xfff, value, kind);
         periph.update_uart_clock(now);
+        periph.schedule_usb(now);
+        effects.batch_break = true;
         return true;
     }
     if periph.pll_usb.contains(addr) {
         periph.pll_usb.write(addr & 0xfff, value, kind);
         periph.update_uart_clock(now);
+        periph.schedule_usb(now);
+        effects.batch_break = true;
         return true;
     }
     if Watchdog::contains(addr) {

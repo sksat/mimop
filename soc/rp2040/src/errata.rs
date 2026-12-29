@@ -51,7 +51,7 @@ pub const ERRATA: &[ErratumInfo] = &[
         },
         source: "RP2040 datasheet B.5.1",
         fixed_by: "RP2040B2",
-        model: ModelStatus::NotModelled("USB controller is a stub"),
+        model: ModelStatus::NotModelled("USB erratum is not emulated"),
     },
     ErratumInfo {
         id: "RP2040-E3",
@@ -67,7 +67,7 @@ pub const ERRATA: &[ErratumInfo] = &[
         },
         source: "RP2040 datasheet B.5.2",
         fixed_by: "Software",
-        model: ModelStatus::NotModelled("USB controller is a stub"),
+        model: ModelStatus::NotModelled("USB erratum is not emulated"),
     },
     ErratumInfo {
         id: "RP2040-E4",
@@ -83,7 +83,7 @@ pub const ERRATA: &[ErratumInfo] = &[
         },
         source: "RP2040 datasheet B.5.3",
         fixed_by: "Software",
-        model: ModelStatus::NotModelled("USB controller is a stub"),
+        model: ModelStatus::NotModelled("USB erratum is not emulated"),
     },
     ErratumInfo {
         id: "RP2040-E5",
@@ -98,7 +98,7 @@ pub const ERRATA: &[ErratumInfo] = &[
         },
         source: "RP2040 datasheet B.5.4",
         fixed_by: "RP2040B2. Software workaround on RP2040B0, RP2040B1. The workaround isn’t present in the USB mass storage code in the bootrom. The software workaround requires use of GPIO15 during USB bus reset.",
-        model: ModelStatus::NotModelled("USB controller is a stub"),
+        model: ModelStatus::NotModelled("USB erratum is not emulated"),
     },
     ErratumInfo {
         id: "RP2040-E6",
@@ -261,7 +261,7 @@ pub const ERRATA: &[ErratumInfo] = &[
         },
         source: "RP2040 datasheet B.5.5",
         fixed_by: "Documentation, Software",
-        model: ModelStatus::NotModelled("USB controller is a stub"),
+        model: ModelStatus::NotModelled("USB erratum is not emulated"),
     },
     ErratumInfo {
         id: "RP2040-E16",
@@ -277,7 +277,7 @@ pub const ERRATA: &[ErratumInfo] = &[
         },
         source: "RP2040 datasheet B.5.6",
         fixed_by: "Documentation, Software. Not fixed in the RP2040 bootrom.",
-        model: ModelStatus::NotModelled("USB controller is a stub"),
+        model: ModelStatus::NotModelled("USB erratum is not emulated"),
     },
 ];
 
