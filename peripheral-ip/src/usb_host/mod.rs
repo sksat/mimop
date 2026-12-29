@@ -1,0 +1,366 @@
+//! Deterministic single-device full-speed host with a CDC ACM stream.
+//!
+//! Schedule in absolute 12 MHz bus bits. At a shared timestamp apply
+//! firmware changes before the poll. Never cache a skipped slot across
+//! a device change. Negative responses take effect at the poll and leave
+//! the rest of that slot idle. DATA and ACK commit at a separate deadline.
+//! Silent and NAK responses retry on the next turn, with no retry limit.
+//! The serial queues preserve bytes across resets and disconnects.
+use mimop_core::{
+    state::{RestoreState, StateError},
+    usb::*,
+};
+use serde::{Deserialize, Serialize};
+use std::collections::VecDeque;
+mod descriptor;
+use descriptor::Cdc;
+mod control;
+use control::*;
+#[cfg(test)]
+mod tests;
+
+// 100 ms attach debounce, 10 ms reset, 10 ms recovery. SOF starts
+// after reset. Address recovery occupies two whole frames.
+const FRAME: u64 = 12000;
+const DEBOUNCE: u64 = 100 * FRAME;
+const RESET: u64 = 10 * FRAME;
+// SOF: 35 bits plus gap. Reserve one worst-case slot per pipe,
+// control first, then ascending endpoint number (OUT wins ties).
+// Slots include stuffing margin. Unused time stays idle, no catch-up bursts.
+const FIRST: u64 = 40;
+const SLOT: u64 = 700;
+const COUNT: u8 = ((FRAME - FIRST) / SLOT) as u8;
+fn pipe(slot: u8) -> u8 {
+    if slot == 0 { 0 } else { 1 + (slot - 1) % 2 }
+}
+fn offset(slot: u8) -> u64 {
+    FIRST + SLOT * u64::from(slot)
+}
+
+fn duration(t: Token, a: Answer) -> u64 {
+    // Nominal bits without stuffing: token 35, handshake 19, two
+    // 2-bit turnarounds, DATA framing 35 plus payload.
+    let len = match (t.kind, a) {
+        (Kind::Setup(..), _) => 8,
+        (Kind::Out(_, p), _) | (_, Answer::Data(_, p)) => p.bytes().len(),
+        _ => 0,
+    };
+    93 + 8 * len as u64
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Status {
+    #[default]
+    Detached,
+    Debounce,
+    Reset,
+    Enumerating,
+    Ready,
+    NoCdc,
+    Malformed,
+    Stalled,
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+struct Flight {
+    at: u64,
+    token: Token,
+    answer: Answer,
+}
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Host {
+    status: Status,
+    frame: u64,
+    number: u16,
+    cursor: u8,
+    control_at: u64,
+    pending: Option<Flight>,
+    control: Control,
+    cdc: Option<Cdc>,
+    address: u8,
+    configuration: u8,
+    input_pid: Pid,
+    output_pid: Pid,
+    dtr_low: bool,
+    tx: VecDeque<u8>,
+    rx: VecDeque<u8>,
+}
+impl Host {
+    pub fn status(&self) -> Status {
+        self.status
+    }
+    /// Number of additional ACM functions to warn about at the session boundary.
+    pub fn extra_functions(&self) -> u8 {
+        self.cdc.map_or(0, |c| c.extra)
+    }
+    pub fn send(&mut self, bytes: &[u8]) {
+        self.tx.extend(bytes)
+    }
+    pub fn receive(&mut self) -> impl Iterator<Item = u8> + '_ {
+        self.rx.drain(..)
+    }
+    pub fn set_dtr(&mut self, high: bool) {
+        self.dtr_low = !high;
+        self.update_lines();
+    }
+    fn update_lines(&mut self) {
+        if self.status == Status::Ready
+            && self.control.request == Request::Idle
+            && self.control.lines == self.dtr_low
+        {
+            self.start(Request::Lines);
+        }
+    }
+    fn detach(&mut self) {
+        *self = Self {
+            tx: std::mem::take(&mut self.tx),
+            rx: std::mem::take(&mut self.rx),
+            dtr_low: self.dtr_low,
+            ..Default::default()
+        };
+    }
+    pub fn reset(&mut self, d: &mut impl UsbDevicePort, at: u64) {
+        self.detach();
+        if d.pull_up() {
+            d.bus_reset(at);
+            self.frame = at + RESET;
+            self.control_at = self.frame + 10 * FRAME;
+            self.status = Status::Reset;
+        }
+    }
+    fn slot(&self, i: u8) -> Option<Token> {
+        if !matches!(self.status, Status::Enumerating | Status::Ready) {
+            return None;
+        }
+        if i == 0 {
+            return self.control_token();
+        }
+        if self.status != Status::Ready {
+            return None;
+        }
+        let c = self.cdc?;
+        let input = (i == 1) == (c.input.ep < c.output.ep);
+        let (ep, kind) = if input {
+            (c.input.ep, Kind::In)
+        } else {
+            if self.tx.is_empty() {
+                return None;
+            }
+            let mut bytes = [0; 64];
+            let n = self.tx.len().min(c.output.size as usize);
+            for (b, x) in bytes.iter_mut().zip(&self.tx).take(n) {
+                *b = *x
+            }
+            (
+                c.output.ep,
+                Kind::Out(self.output_pid, Packet::new(&bytes[..n]).unwrap()),
+            )
+        };
+        Some(Token {
+            address: self.address,
+            ep,
+            kind,
+        })
+    }
+    /// Query again after every mutation, including firmware writes and stream input.
+    /// Service earlier events before changing the device.
+    /// SOF is always observable. Only remaining slots in this frame need inspection.
+    pub fn next_due(&self, d: &impl UsbDevicePort, now: u64) -> Option<u64> {
+        if !d.pull_up() {
+            return (self.status != Status::Detached).then_some(now);
+        }
+        if self.status == Status::Detached {
+            return Some(now);
+        }
+        if let Some(f) = self.pending {
+            return Some(f.at);
+        }
+        if self.cursor == 0 {
+            return Some(self.frame);
+        }
+        let elapsed = now.saturating_sub(self.frame + FIRST).div_ceil(SLOT);
+        let first = u64::from(self.cursor - 1)
+            .max(elapsed)
+            .min(u64::from(COUNT)) as u8;
+        // Beyond control the two bulk slots repeat. If both are inert
+        // nothing earlier than SOF can change their answers.
+        let end = if first == 0 { 3 } else { first + 2 };
+        for i in first..end.min(COUNT) {
+            let at = self.frame + offset(i);
+            if (i != 0 || at >= self.control_at)
+                && self.slot(pipe(i)).is_some_and(|t| !d.can_skip_nak(t))
+            {
+                return Some(at);
+            }
+        }
+        Some(self.frame + FRAME)
+    }
+    /// Inject loss at the pending handshake deadline. The next poll uses
+    /// the original PID and no bytes have reached the serial stream.
+    pub fn miss_ack(&mut self, d: &mut impl UsbDevicePort, at: u64) {
+        if self.pending.is_some_and(|f| f.at == at) {
+            self.pending = None;
+            d.handshake(at, false);
+        }
+    }
+    /// Dispatch one event returned by next_due.
+    pub fn step(&mut self, d: &mut impl UsbDevicePort, at: u64) {
+        if !d.pull_up() {
+            self.detach();
+            return;
+        }
+        match self.status {
+            Status::Detached => {
+                self.status = Status::Debounce;
+                self.frame = at + DEBOUNCE;
+                return;
+            }
+            Status::Debounce => {
+                self.reset(d, at);
+                return;
+            }
+            Status::Reset => {
+                self.status = Status::Enumerating;
+                self.start(Request::Probe);
+            }
+            _ => {}
+        }
+        if let Some(f) = self.pending.take() {
+            let ack = match f.answer {
+                Answer::Data(_, p) => p.bytes().len() <= self.limit(f.token.ep),
+                Answer::Ack => true,
+                _ => false,
+            };
+            d.handshake(at, ack);
+            if !ack {
+                self.status = Status::Malformed;
+                return;
+            }
+            self.complete(f);
+            return;
+        }
+        if self.cursor == 0 || at == self.frame + FRAME {
+            self.frame = at;
+            self.cursor = 1;
+            d.sof(at, self.number);
+            self.number = (self.number + 1) & 2047;
+            return;
+        }
+        let i = ((at - self.frame - FIRST) / SLOT) as u8;
+        self.cursor = i + 2;
+        let Some(token) = self.slot(pipe(i)) else {
+            return;
+        };
+        let answer = d.token(at, token);
+        match answer {
+            Answer::Stall => self.status = Status::Stalled,
+            Answer::Nak | Answer::Silent => {}
+            _ => {
+                self.pending = Some(Flight {
+                    at: at + duration(token, answer),
+                    token,
+                    answer,
+                })
+            }
+        }
+    }
+    fn matches_pending(&self, t: Token) -> bool {
+        let Some(next) = self.slot(pipe(self.cursor - 2)) else {
+            return false;
+        };
+        if let (Kind::Out(pid, p), Kind::Out(expected, q)) = (t.kind, next.kind)
+            && t.ep != 0
+        {
+            return t.ep == next.ep
+                && t.address == next.address
+                && pid == expected
+                && p.valid()
+                && !p.bytes().is_empty()
+                && q.bytes().starts_with(p.bytes());
+        }
+        t == next
+    }
+    fn limit(&self, ep: u8) -> usize {
+        if ep == 0 {
+            self.control.size as usize
+        } else {
+            self.cdc.map_or(0, |c| c.input.size as usize)
+        }
+    }
+    fn complete(&mut self, f: Flight) {
+        if f.token.ep == 0 {
+            if let Err(e) = self.control_done(f) {
+                self.status = e
+            }
+            return;
+        }
+        match (f.token.kind, f.answer) {
+            (Kind::In, Answer::Data(pid, p)) => {
+                if pid == self.input_pid {
+                    self.rx.extend(p.bytes());
+                    self.input_pid = pid.toggle();
+                }
+            }
+            (Kind::Out(_, p), Answer::Ack) => {
+                self.tx.drain(..p.bytes().len());
+                self.output_pid = self.output_pid.toggle();
+            }
+            _ => self.status = Status::Malformed,
+        }
+    }
+}
+impl RestoreState for Host {
+    fn validate_restored(&self) -> Result<(), StateError> {
+        let pipes = self.cdc.is_none_or(|c| {
+            [c.input, c.output]
+                .iter()
+                .all(|p| (1..16).contains(&p.ep) && matches!(p.size, 8 | 16 | 32 | 64))
+        });
+        let phase = match self.status {
+            Status::Detached | Status::Debounce | Status::Reset => {
+                self.cursor == 0
+                    && self.address == 0
+                    && self.cdc.is_none()
+                    && self.control == Control::default()
+            }
+            Status::Ready => {
+                self.cdc.is_some()
+                    && self.address == 1
+                    && matches!(self.control.request, Request::Idle | Request::Lines)
+            }
+            Status::NoCdc => self.cdc.is_none() && self.control.request == Request::Idle,
+            Status::Enumerating => self.control.request != Request::Idle,
+            _ => true,
+        };
+        let active = matches!(
+            self.status,
+            Status::Enumerating
+                | Status::Ready
+                | Status::Malformed
+                | Status::Stalled
+                | Status::NoCdc
+        );
+        if active != (self.cursor != 0)
+            || (self.cdc.is_some() && (self.address != 1 || self.configuration == 0))
+            || (self.pending.is_some()
+                && !matches!(self.status, Status::Enumerating | Status::Ready))
+            || !pipes
+            || !phase
+            || self.cursor > COUNT + 1
+            || self.number > 2047
+            || self.address > 1
+            || self.frame > u64::MAX - 100 * FRAME
+            || !self.valid_control()
+            || self.pending.is_some_and(|f| {
+                self.cursor < 2
+                    || self.frame + offset(self.cursor - 2) + duration(f.token, f.answer) != f.at
+                    || !self.matches_pending(f.token)
+                    || !matches!(f.answer, Answer::Ack | Answer::Data(..))
+                    || matches!(f.answer,Answer::Data(_,p) if !p.valid())
+            })
+        {
+            return Err(StateError::InvalidState("USB host".into()));
+        }
+        Ok(())
+    }
+    fn rebuild_caches(&mut self) {}
+}

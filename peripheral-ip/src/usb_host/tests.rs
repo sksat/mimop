@@ -1,0 +1,397 @@
+use super::*;
+use mimop_core::state::*;
+use proptest::prelude::*;
+fn config(n: u8) -> Vec<u8> {
+    let mut c = vec![
+        9,
+        2,
+        0,
+        0,
+        1 + n * 2,
+        3,
+        0,
+        128,
+        50,
+        9,
+        4,
+        0,
+        0,
+        0,
+        255,
+        0,
+        0,
+        0,
+    ];
+    for i in 0..n {
+        let k = 1 + 2 * i;
+        c.extend([
+            8,
+            11,
+            k,
+            2,
+            2,
+            2,
+            1,
+            0,
+            9,
+            4,
+            k,
+            0,
+            0,
+            2,
+            2,
+            1,
+            0,
+            5,
+            36,
+            6,
+            k,
+            k + 1,
+            9,
+            4,
+            k + 1,
+            0,
+            2,
+            10,
+            0,
+            0,
+            0,
+            7,
+            5,
+            0x80 + k + 1,
+            2,
+            64,
+            0,
+            0,
+            7,
+            5,
+            k,
+            2,
+            64,
+            0,
+            0,
+        ]);
+    }
+    c[2] = c.len() as u8;
+    c
+}
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct Script {
+    config: Vec<u8>,
+    plugged: bool,
+    stall: bool,
+    data: VecDeque<u8>,
+    requests: Vec<[u8; 8]>,
+    pid: Pid,
+    coding: Vec<u8>,
+    sent: Vec<u8>,
+    ready: bool,
+    resets: u32,
+    polls: Vec<(u64, u8)>,
+    zlp: bool,
+}
+impl Script {
+    fn new(n: u8) -> Self {
+        Self {
+            config: config(n),
+            plugged: true,
+            stall: false,
+            data: VecDeque::new(),
+            requests: vec![],
+            pid: Pid::Data0,
+            coding: vec![],
+            sent: vec![],
+            ready: false,
+            resets: 0,
+            polls: vec![],
+            zlp: false,
+        }
+    }
+}
+impl UsbDevicePort for Script {
+    fn pull_up(&self) -> bool {
+        self.plugged
+    }
+    fn bus_reset(&mut self, _: u64) {
+        self.resets += 1
+    }
+    fn sof(&mut self, _: u64, _: u16) {}
+    fn suspend(&mut self, _: u64) {}
+    fn resume(&mut self, _: u64) {}
+    fn can_skip_nak(&self, t: Token) -> bool {
+        t.ep == 2 && !self.ready
+    }
+    fn token(&mut self, at: u64, t: Token) -> Answer {
+        if self.stall {
+            return Answer::Stall;
+        }
+        if self.can_skip_nak(t) {
+            return Answer::Nak;
+        }
+        self.polls.push((at, t.ep));
+        match t.kind {
+            Kind::Setup(Pid::Data0, s) => {
+                self.requests.push(s);
+                self.pid = Pid::Data1;
+                let mut bytes = match s[3] {
+                    1 if s[1] == 6 => vec![18, 1, 0, 2, 0, 0, 0, 8, 1, 2, 3, 4, 5, 6, 7, 8, 9, 1],
+                    2 if s[1] == 6 => self.config.clone(),
+                    _ => vec![],
+                };
+                bytes.truncate(s[6] as usize);
+                self.data = bytes.into();
+                Answer::Ack
+            }
+            Kind::In if t.ep == 0 => {
+                let p = self.pid;
+                self.pid = p.toggle();
+                let b: Vec<_> = self.data.drain(..8.min(self.data.len())).collect();
+                if b.is_empty() && self.requests.last().unwrap()[0] == 128 {
+                    self.zlp = true
+                }
+                Answer::Data(p, Packet::new(&b).unwrap())
+            }
+            Kind::Out(Pid::Data1, b) if t.ep == 0 => {
+                self.coding.extend(b.bytes());
+                Answer::Ack
+            }
+            Kind::Out(Pid::Data0, b) if t.ep == 1 => {
+                self.sent.extend(b.bytes());
+                Answer::Ack
+            }
+            Kind::In if t.ep == 2 => Answer::Data(Pid::Data0, Packet::new(&[7; 64]).unwrap()),
+            _ => panic!("{t:?}"),
+        }
+    }
+    fn handshake(&mut self, _: u64, ack: bool) {
+        if ack && self.polls.last().unwrap().1 == 2 {
+            self.ready = false
+        }
+    }
+}
+fn run(h: &mut Host, d: &mut Script, n: usize) {
+    for _ in 0..n {
+        let Some(at) = h.next_due(d, 0) else { break };
+        h.step(d, at);
+    }
+}
+#[test]
+fn composite_and_exact_packets() {
+    let mut h = Host::default();
+    let mut d = Script::new(2);
+    h.send(&[42; 64]);
+    d.ready = true;
+    run(&mut h, &mut d, 150);
+    assert_eq!(h.status(), Status::Ready);
+    assert_eq!(h.extra_functions(), 1);
+    let sizes: Vec<_> = d
+        .requests
+        .iter()
+        .filter(|s| s[1] == 6 && s[3] == 2)
+        .map(|s| s[6])
+        .collect();
+    assert_eq!(sizes, [9, d.config.len() as u8]);
+    assert_eq!(d.coding, [0, 194, 1, 0, 0, 0, 8]);
+    assert!(d.requests.contains(&[0x21, 34, 1, 0, 1, 0, 0, 0]));
+    assert_eq!(d.sent, [42; 64]);
+    assert_eq!(h.receive().collect::<Vec<_>>(), [7; 64]);
+    h.set_dtr(false);
+    run(&mut h, &mut d, 10);
+    assert_eq!(d.requests.last().unwrap()[2], 0);
+}
+#[test]
+fn bad_descriptors_short_zlp_and_stall() {
+    for (i, want) in [
+        Status::NoCdc,
+        Status::Malformed,
+        Status::Malformed,
+        Status::Stalled,
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let mut d = Script::new(if i == 0 { 0 } else { 1 });
+        match i {
+            1 => d.config[9] = 0,
+            2 => d.config.truncate(16),
+            3 => d.stall = true,
+            _ => {}
+        }
+        let mut h = Host::default();
+        run(&mut h, &mut d, 140);
+        assert_eq!(h.status(), want);
+        if i == 2 {
+            assert!(d.zlp)
+        }
+    }
+}
+fn ready(h: &mut Host, d: &mut Script) {
+    for _ in 0..160 {
+        if h.status() == Status::Ready {
+            return;
+        }
+        run(h, d, 1);
+    }
+    panic!("enumeration stopped at {:?}", h.status());
+}
+#[test]
+fn reset_and_replug() {
+    let mut h = Host::default();
+    let mut d = Script::new(1);
+    ready(&mut h, &mut d);
+    for unplug in [false, true] {
+        d.ready = true;
+        run(&mut h, &mut d, 1);
+        assert!(h.pending.is_some());
+        let now = h.next_due(&d, 0).unwrap();
+        if unplug {
+            d.plugged = false;
+            h.step(&mut d, now);
+            assert_eq!(h.next_due(&d, now), None);
+            d.plugged = true;
+            h.step(&mut d, now);
+        } else {
+            h.reset(&mut d, now)
+        }
+        ready(&mut h, &mut d);
+        assert_eq!(h.status(), Status::Ready);
+    }
+    assert_eq!(d.resets, 3);
+}
+fn change_ready(host: &mut Host, dev: &mut Script, change: u64, skip: bool) {
+    loop {
+        let at = if skip {
+            host.next_due(dev, 0).unwrap()
+        } else {
+            expanded(host)
+        };
+        if at >= change {
+            break;
+        }
+        host.step(dev, at);
+    }
+    dev.ready = true;
+    let mut now = change;
+    let until = change + 3 * FRAME;
+    loop {
+        now = if skip {
+            host.next_due(dev, now).unwrap()
+        } else {
+            expanded(host)
+        };
+        if now >= until {
+            break;
+        }
+        host.step(dev, now);
+    }
+    host.step(dev, host.frame + FRAME);
+}
+proptest! {
+    #[test]
+    fn skip_matches_expanded_and_resume(when in 0u64..120000, cut in 0usize..130) {
+        let mut h = Host::default();
+        let mut d = Script::new(1);
+        h.send(&[5; 64]);
+        run(&mut h, &mut d, cut);
+        let meta = StateMeta {
+            id: "host", variant: &[], schema_version: 1, firmware_fingerprint: None,
+        };
+        let bytes = encode_state_with(meta, &h, StateCodec::Postcard).unwrap();
+        let mut copy: Host = decode_state(&bytes, "host", 1).unwrap().1;
+        copy.validate_restored().unwrap();
+        let mut other = d.clone();
+        run(&mut copy, &mut other, 120);
+        run(&mut h, &mut d, 120);
+        prop_assert_eq!(&h, &copy);
+        prop_assert_eq!(&d, &other);
+        prop_assert_eq!(h.status(), Status::Ready);
+        let change = h.next_due(&d, 0).unwrap() + when;
+        change_ready(&mut h, &mut d, change, true);
+        change_ready(&mut copy, &mut other, change, false);
+        prop_assert_eq!(h, copy);
+        prop_assert_eq!(d, other);
+    }
+}
+
+#[test]
+fn lost_ack_retries_same_pid_and_delivers_once() {
+    let mut h = Host::default();
+    let mut d = Script::new(1);
+    ready(&mut h, &mut d);
+    d.ready = true;
+    run(&mut h, &mut d, 1);
+    let first = h.pending.unwrap();
+    h.miss_ack(&mut d, first.at);
+    assert!(h.receive().next().is_none());
+    run(&mut h, &mut d, 1);
+    let retry = h.pending.unwrap();
+    assert_eq!(retry.answer, first.answer);
+    assert_eq!(retry.at - first.at, 1400);
+    run(&mut h, &mut d, 1);
+    assert_eq!(h.receive().count(), 64);
+}
+#[test]
+fn restore_checks_pending_out_prefix() {
+    let mut h = Host::default();
+    let mut d = Script::new(1);
+    ready(&mut h, &mut d);
+    h.send(b"abc");
+    run(&mut h, &mut d, 1);
+    h.send(b"d");
+    h.validate_restored().unwrap();
+    h.tx.pop_front();
+    assert!(h.validate_restored().is_err());
+    h.pending = None;
+    h.cursor = 255;
+    assert!(h.validate_restored().is_err());
+}
+
+// Independent reference for the configured idle script, whose sole
+// active pipe is bulk IN in the second slot of each sweep.
+fn expanded(h: &Host) -> u64 {
+    if let Some(f) = h.pending {
+        return f.at;
+    }
+    let mut at = h.frame + 40 + 700;
+    let mut i = 1;
+    while at + 700 <= h.frame + 12000 {
+        if i + 1 >= h.cursor && i % 2 == 0 {
+            return at;
+        }
+        at += 700;
+        i += 1;
+    }
+    h.frame + 12000
+}
+
+#[test]
+fn debounce_restarts_after_bounce_and_new_setup_replaces_data() {
+    let mut h = Host::default();
+    let mut d = Script::new(1);
+    h.step(&mut d, 0);
+    d.plugged = false;
+    h.step(&mut d, 100);
+    d.plugged = true;
+    h.step(&mut d, 200);
+    assert_eq!(h.next_due(&d, 200), Some(200 + DEBOUNCE));
+    for _ in 0..30 {
+        run(&mut h, &mut d, 1);
+        if !d.data.is_empty() && h.pending.is_none() {
+            break;
+        }
+    }
+    assert_eq!(d.data.len(), 8);
+    h.start(Request::Probe);
+    ready(&mut h, &mut d);
+    assert_eq!(d.requests[0], d.requests[1]);
+}
+
+#[test]
+fn first_function_follows_descriptor_order_and_respects_iad() {
+    let mut b = config(2);
+    b[18..].rotate_left(45);
+    let first = descriptor::parse(&b).unwrap().unwrap();
+    assert_eq!((first.interface, first.extra), (3, 1));
+    b[21] = 1;
+    assert_eq!(descriptor::parse(&b).unwrap().unwrap().interface, 1);
+}

@@ -16,6 +16,7 @@ pub mod pl011;
 pub mod pl022;
 pub mod spi_device;
 pub mod spi_nor;
+pub mod usb_host;
 
 /// MMIO register block interface. All MMIO peripherals implement this.
 pub trait MmioRegisterBlock {
