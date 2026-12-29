@@ -182,3 +182,19 @@ fn hardware_breakpoint_only_stops_its_own_core() {
     t.select_dp(1);
     assert_eq!(t.read_debug_reg(core_debug::FP_COMP_BASE), 0x40000001);
 }
+
+#[test]
+fn deadline_limits_debug_steps() {
+    let mut target = Target {
+        sys: Rp2040System::new(),
+        running: true,
+        limit: 0,
+        dfsr: [0; 2],
+        core1_fpb: Rp2040FpbUnit::new(),
+        selected: 0,
+    };
+    target.write_debug_reg(core_debug::DHCSR_ADDR, 0xa05f0003);
+    target.write_debug_reg(core_debug::DHCSR_ADDR, 0xa05f0005);
+    assert_eq!(target.sys.current_tick.0, 0);
+    assert!(!target.poll());
+}

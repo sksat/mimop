@@ -111,9 +111,14 @@ impl Target {
                     }
                     self.sys.resume(core);
                 } else if step {
-                    self.dfsr[self.selected] |= match self.sys.single_step(core) {
-                        mimop_core::debug::StopReason::Breakpoint(_) => core_debug::DFSR_BKPT,
-                        _ => core_debug::DFSR_HALTED,
+                    self.dfsr[self.selected] |= if self.sys.current_tick.0 < self.limit
+                        && matches!(
+                            self.sys.single_step(core),
+                            mimop_core::debug::StopReason::Breakpoint(_)
+                        ) {
+                        core_debug::DFSR_BKPT
+                    } else {
+                        core_debug::DFSR_HALTED
                     };
                     // Preserve the halt transition for the next resume.
                     self.sys.core_debug[self.selected]

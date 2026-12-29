@@ -245,3 +245,26 @@ fn ram_loader_erases_and_programs_a_flash_word() {
         assert_eq!(read(&mut t, 0, cr) & 1, 1);
     }
 }
+
+#[test]
+fn deadline_limits_poll_and_debug_steps() {
+    let mut t = target();
+    t.set_deadline(|tick, _| if tick == 0 { 100 } else { 3 });
+    write(&mut t, DHCSR_ADDR, 0xa05f0001);
+    while t.poll() {}
+    write(&mut t, DHCSR_ADDR, 0xa05f0003);
+    assert_eq!(reg(&mut t, 0), 2);
+    write(&mut t, DHCSR_ADDR, 0xa05f0005);
+    assert_eq!(reg(&mut t, 15), 0x08000102);
+}
+
+#[test]
+fn a_failed_system_returns_from_poll() {
+    let mut t = target();
+    write(&mut t, 0x2400_0000, 0xdead_dead);
+    set_reg(&mut t, 15, 0x2400_0000);
+    write(&mut t, DHCSR_ADDR, DHCSR_DBGKEY);
+    for _ in 0..4 {
+        t.poll();
+    }
+}

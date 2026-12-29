@@ -20,17 +20,26 @@ pub fn run_bmp_server(sys: Rp2040System, port: u16) -> Result<Rp2040System, Stri
 }
 
 pub fn listen(sys: Rp2040System, port: u16, until: Option<u64>) -> Result<Rp2040System, String> {
+    listen_limited(sys, port, until.is_some(), until.unwrap_or(u64::MAX))
+}
+
+pub fn listen_limited(
+    sys: Rp2040System,
+    port: u16,
+    keep_alive: bool,
+    limit: u64,
+) -> Result<Rp2040System, String> {
     mimop_bmp::listen(
         Target {
             sys,
             dfsr: [0; 2],
             core1_fpb: Rp2040FpbUnit::new(),
             selected: 0,
-            running: until.is_some(),
-            limit: until.unwrap_or(u64::MAX),
+            running: keep_alive,
+            limit,
         },
         port,
-        until.is_some(),
+        keep_alive,
     )
     .map(|t| t.sys)
 }

@@ -11,10 +11,13 @@ const FP_COUNT: usize = 8;
 const FP_COMP_LAST: u32 = FP_COMP_BASE + 4 * (FP_COUNT as u32 - 1);
 const FP_REV2: u32 = 1 << 28;
 const FP_CTRL_FIXED: u32 = FP_REV2 | (FP_COUNT as u32) << 4;
+/// Ticks to run between checks of the debugger connection.
+const POLL_TICKS: u64 = 1000;
 const DEBUG_HALT: u32 = dhcsr::C_DEBUGEN | dhcsr::C_HALT;
 
 pub struct Target {
     limit: u64,
+    deadline: Option<Box<dyn FnMut(u64, u64) -> u64>>,
     system: Stm32h743System,
     regs: CoreDebugRegs,
     enabled: bool,
@@ -27,6 +30,7 @@ impl Target {
         Self {
             system,
             limit: u64::MAX,
+            deadline: None,
             regs: CoreDebugRegs::new(),
             enabled: false,
             comp: [0; FP_COUNT],
@@ -34,6 +38,18 @@ impl Target {
             dfsr: 0,
         }
     }
+    /// Compute the absolute stop tick from each step boundary and its CPU clock.
+    pub fn set_deadline(&mut self, deadline: impl FnMut(u64, u64) -> u64 + 'static) {
+        self.deadline = Some(Box::new(deadline));
+    }
+
+    fn reached_limit(&mut self) -> bool {
+        if let Some(deadline) = &mut self.deadline {
+            self.limit = deadline(self.system.tick.0, u64::from(self.system.sys_clk_hz()));
+        }
+        self.system.tick.0 >= self.limit
+    }
+
     fn sync(&mut self) {
         // DDI0403E C1.11, rev 2. Duplicate comparators can share a single stop.
         for id in self.installed.drain(..) {
@@ -105,11 +121,9 @@ impl Target {
                     self.system.halt(0);
                     self.dfsr |= DFSR_HALTED;
                 } else if step && v & dhcsr::C_DEBUGEN != 0 {
-                    let reason = self.system.single_step(0);
-                    self.halt(match reason {
-                        StopReason::Breakpoint(_) => DFSR_BKPT,
-                        _ => DFSR_HALTED,
-                    })
+                    let trapped = !self.reached_limit()
+                        && matches!(self.system.single_step(0), StopReason::Breakpoint(_));
+                    self.halt(if trapped { DFSR_BKPT } else { DFSR_HALTED })
                 } else {
                     self.system.resume(0)
                 }
@@ -203,16 +217,27 @@ impl DapTarget for Target {
         self.halt(DFSR_VCATCH)
     }
     fn poll(&mut self) -> bool {
-        if self.system.tick.0 >= self.limit || DebugTarget::is_halted(&self.system, 0) {
-            return false;
+        let end = self.system.tick.0.saturating_add(POLL_TICKS);
+        while self.system.tick.0 < end
+            && !self.reached_limit()
+            && !DebugTarget::is_halted(&self.system, 0)
+            && self.system.halt.is_none()
+        {
+            let limit = end.min(self.limit);
+            if !self.regs.debug_enabled() {
+                self.system.run_until_clock_change(Tick(limit));
+                continue;
+            }
+            // A clock change moves the deadline, so re-evaluate it at every step boundary.
+            let limit = match self.deadline {
+                Some(_) => self.system.tick.0 + 1,
+                None => limit,
+            };
+            if let StopReason::Breakpoint(_) = self.system.run_until_stop(Tick(limit)) {
+                self.halt(DFSR_BKPT)
+            }
         }
-        let limit = Tick(self.system.tick.0.saturating_add(1000).min(self.limit));
-        if !self.regs.debug_enabled() {
-            self.system.run_until(limit);
-        } else if matches!(self.system.run_until_stop(limit), StopReason::Breakpoint(_)) {
-            self.halt(DFSR_BKPT)
-        }
-        !DebugTarget::is_halted(&self.system, 0)
+        !self.reached_limit() && !DebugTarget::is_halted(&self.system, 0)
     }
     fn warnings(&self) {
         for w in self.system.lenient_mmio_warnings() {
@@ -230,9 +255,20 @@ pub fn listen(
     port: u16,
     until: Option<u64>,
 ) -> Result<Stm32h743System, String> {
+    listen_limited(sys, port, until.is_some(), until.unwrap_or(u64::MAX), None)
+}
+
+pub fn listen_limited(
+    sys: Stm32h743System,
+    port: u16,
+    keep_alive: bool,
+    limit: u64,
+    deadline: Option<Box<dyn FnMut(u64, u64) -> u64>>,
+) -> Result<Stm32h743System, String> {
     let mut target = Target::new(sys);
-    target.limit = until.unwrap_or(u64::MAX);
-    mimop_bmp::listen(target, port, until.is_some()).map(|mut t| {
+    target.limit = limit;
+    target.deadline = deadline;
+    mimop_bmp::listen(target, port, keep_alive).map(|mut t| {
         t.enabled = false;
         t.sync();
         t.system
