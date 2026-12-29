@@ -506,13 +506,20 @@ jobs:
             web/bindings/pkg-scenario/
           retention-days: 1
 
+      - run: strip target/debug/mimop
+      - uses: actions/upload-artifact@v7.0.0
+        with:
+          name: sample-cli
+          path: target/debug/mimop
+          retention-days: 1
+
   # NOTE: the pnpm version below is duplicated in the `playwright` job. Both jobs
   # run `pnpm install --frozen-lockfile` against the same web/pnpm-lock.yaml, so
   # they must stay on the same version — update them together.
   frontend:
     name: Frontend (lint, vitest, build)
     runs-on: ubuntu-24.04 # pinned image — see the note above `jobs:`
-    needs: [wasm-build]
+    needs: [wasm-build, third-party-licenses]
     defaults:
       run:
         working-directory: web
@@ -539,13 +546,10 @@ jobs:
       - run: pnpm lint
       - run: pnpm exec tsc -p ../examples/scenarios/tsconfig.json
       # samples.manifest.test.ts requires the built samples under CI.
-      - uses: ./.github/actions/apt-install
+      - uses: actions/download-artifact@v8.0.1
         with:
-          packages: binutils-arm-none-eabi gcc-arm-none-eabi binutils-avr
-      - name: Initialise FreeRTOS-Kernel submodule
-        run: git submodule update --init third_party/freertos-kernel
-        working-directory: .
-      - run: pnpm build:samples
+          name: web-samples
+          path: web/public/firmware
       - run: pnpm test
       # Same build as .github/workflows/pages.yml, so a change that breaks the
       # GitHub Pages deployment fails here first.
@@ -554,7 +558,7 @@ jobs:
   playwright:
     name: Playwright E2E
     runs-on: ubuntu-24.04 # pinned image — see the note above `jobs:`
-    needs: [wasm-build, rust]
+    needs: [wasm-build, rust, third-party-licenses]
     defaults:
       run:
         working-directory: web
@@ -588,13 +592,17 @@ jobs:
           path: soc/rp2040/tests
       - name: Install Playwright browsers
         run: pnpm exec playwright install --with-deps chromium
-      - uses: ./.github/actions/apt-install
+      - uses: actions/download-artifact@v8.0.1
         with:
-          packages: binutils-arm-none-eabi gcc-arm-none-eabi binutils-avr
-      - name: Initialise FreeRTOS-Kernel submodule
-        run: git submodule update --init third_party/freertos-kernel
-        working-directory: .
-      - run: pnpm build:samples
+          name: web-samples
+          path: web/public/firmware
+      - uses: actions/download-artifact@v8.0.1
+        with:
+          name: sample-cli
+          path: target
+      - run: chmod +x ../target/mimop && node --test e2e/check-samples.mjs
+        env:
+          MIMOP_BIN: ../target/mimop
       - run: pnpm test:e2e
       - uses: actions/upload-artifact@v7.0.0
         if: failure()
@@ -649,12 +657,10 @@ jobs:
   # pages.yml). Generating both here catches a dependency whose license is
   # not accepted or that ships no license file before a release does.
   third-party-licenses:
-    name: Third-party license notices
+    name: Web samples and third-party license notices
     runs-on: ubuntu-24.04 # pinned image — see the note above `jobs:`
     steps:
       - uses: actions/checkout@v6.0.2
-      - name: Initialise FreeRTOS-Kernel submodule
-        run: git submodule update --init third_party/freertos-kernel
       - name: Read rust-toolchain.toml
         id: rust-toolchain
         run: |
@@ -675,12 +681,20 @@ jobs:
           cache: pnpm
           cache-dependency-path: web/pnpm-lock.yaml
       - run: pnpm -C web install --frozen-lockfile
+      - run: node --test web/scripts/test-sample-checks.mjs
+      - uses: ./.github/actions/web-samples
+      - uses: actions/upload-artifact@v7.0.0
+        with:
+          name: web-samples
+          path: web/public/firmware
+          if-no-files-found: error
+          retention-days: 1
       - name: Unit tests
         run: python3 -m unittest discover -s scripts/tests
       - name: CLI notices
         run: python3 scripts/third_party_licenses.py cli "$RUNNER_TEMP/cli.txt"
       - name: Web notices
-        run: python3 scripts/third_party_licenses.py web "$RUNNER_TEMP/web.txt"
+        run: python3 scripts/third_party_licenses.py web --embassy-cache target/embassy-notices "$RUNNER_TEMP/web.txt"
 
   cargo-deny:
     name: cargo-deny (licenses, advisories, bans, sources)

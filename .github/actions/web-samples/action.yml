@@ -1,0 +1,64 @@
+name: Build web samples
+description: Build firmware and prepare the SDK and source trees for license notices
+runs:
+  using: composite
+  steps:
+    - name: Fetch firmware submodules
+      shell: bash
+      run: |
+        for p in third_party/freertos-kernel third_party/zephyr third_party/zephyr-modules/cmsis_6 third_party/zephyr-modules/hal_rpi_pico; do
+          git submodule update --init --depth 1 "$p"
+        done
+    - name: Fetch hal_stm32 (sparse)
+      shell: bash
+      run: |
+        p=third_party/zephyr-modules/hal_stm32
+        sha=$(git rev-parse "HEAD:$p")
+        url=$(git config -f .gitmodules "submodule.$p.url")
+        git -C "$p" init -q
+        git -C "$p" remote add origin "$url"
+        git -C "$p" sparse-checkout set dts lib scripts zephyr stm32cube/common_ll \
+          stm32cube/stm32f4xx stm32cube/stm32h7xx
+        git -C "$p" fetch -q --depth 1 --filter=blob:none origin "$sha"
+        git -C "$p" checkout -q FETCH_HEAD
+    - uses: ./.github/actions/apt-install
+      with:
+        packages: cmake ninja-build gperf device-tree-compiler binutils-arm-none-eabi gcc-arm-none-eabi binutils-avr clang
+    - uses: actions/cache@v6.1.0
+      with:
+        path: ~/.cache/mimop/zephyr-sdk-1.0.1
+        key: zephyr-sdk-${{ runner.arch }}-${{ hashFiles('scripts/zephyr-sdk.sh') }}
+    - name: Install the Zephyr SDK and Python modules
+      shell: bash
+      run: |
+        scripts/zephyr-sdk.sh
+        python3 -m venv "$RUNNER_TEMP/zephyr-venv"
+        "$RUNNER_TEMP/zephyr-venv/bin/pip" install -r scripts/zephyr-requirements.txt
+        echo "MIMOP_ZEPHYR_SDK=$HOME/.cache/mimop/zephyr-sdk-1.0.1" >> "$GITHUB_ENV"
+        echo "MIMOP_ZEPHYR_PYTHON=$RUNNER_TEMP/zephyr-venv/bin/python" >> "$GITHUB_ENV"
+    - name: Fingerprint Zephyr gitlinks
+      id: pins
+      shell: bash
+      run: |
+        pins=$(git rev-parse HEAD:third_party/zephyr HEAD:third_party/zephyr-modules/{cmsis_6,hal_rpi_pico,hal_stm32} | sha256sum)
+        echo "digest=${pins%% *}" >> "$GITHUB_OUTPUT"
+    - uses: actions/cache@v6.1.0
+      with:
+        path: target/zephyr
+        key: zephyr-elf-web-${{ runner.arch }}-${{ steps.pins.outputs.digest }}-${{ hashFiles('scripts/zephyr-sdk.sh', 'scripts/zephyr-requirements.txt', 'testkit/src/os_layer.rs', 'testkit/src/zephyr*.rs', 'testkit/examples/zephyr_image.rs', 'web/scripts/build-samples.mjs') }}
+    - uses: actions/cache@v6.1.0
+      with:
+        path: target/web-embassy
+        key: web-embassy-${{ runner.arch }}-${{ hashFiles('rust-toolchain.toml', 'board/*/tests/firmware-embassy/Cargo.lock', 'soc/rp2040/tests/firmware-embassy/Cargo.lock') }}
+    - uses: actions/cache@v6.1.0
+      with:
+        path: target/embassy-notices
+        key: embassy-notices-0.9.0-${{ hashFiles('about.toml', 'about.hbs', 'scripts/third_party_licenses.py', 'board/*/tests/firmware-embassy/Cargo.*', 'soc/rp2040/tests/firmware-embassy/Cargo.*') }}
+    - name: Build sample firmware
+      shell: bash
+      env:
+        CARGO_PROFILE_DEV_DEBUG: "0"
+        CARGO_PROFILE_RELEASE_DEBUG: "0"
+      run: |
+        rustup target add thumbv6m-none-eabi thumbv7m-none-eabi thumbv7em-none-eabihf
+        pnpm -C web build:samples

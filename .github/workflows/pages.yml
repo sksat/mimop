@@ -54,8 +54,6 @@ jobs:
         with:
           # The commit CI just checked, not whatever main points at now.
           ref: ${{ github.event.workflow_run.head_sha || github.sha }}
-      - name: Initialise FreeRTOS-Kernel submodule
-        run: git submodule update --init third_party/freertos-kernel
       - name: Read rust-toolchain.toml
         id: rust-toolchain
         run: |
@@ -79,23 +77,21 @@ jobs:
           node-version-file: web/package.json
           cache: pnpm
           cache-dependency-path: web/pnpm-lock.yaml
+      - run: pnpm -C web install --frozen-lockfile
+      - uses: ./.github/actions/web-samples
       - name: Build
         working-directory: web
         env:
           # Shows the "Licenses" link; the next steps write the file it opens.
           VITE_THIRD_PARTY_LICENSES: "1"
-        run: |
-          pnpm install --frozen-lockfile
-          sudo apt-get update && sudo apt-get install -y binutils-arm-none-eabi gcc-arm-none-eabi binutils-avr
-          pnpm build:samples
-          pnpm build:pages
+        run: pnpm build:pages
       - uses: taiki-e/install-action@v2.52.5
         with:
           tool: cargo-about@0.9.0
       # License notices of the bundled Rust crates and npm packages; the
       # "Licenses" link in the UI points here.
       - name: Third-party license notices
-        run: python3 scripts/third_party_licenses.py web web/dist/THIRD-PARTY-LICENSES.txt
+        run: python3 scripts/third_party_licenses.py web --embassy-cache target/embassy-notices web/dist/THIRD-PARTY-LICENSES.txt
       - uses: actions/upload-pages-artifact@v5.0.0
         with:
           path: web/dist
