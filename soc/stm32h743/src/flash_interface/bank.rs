@@ -8,7 +8,11 @@ const STRB: u32 = 1 << 19;
 const INC: u32 = 1 << 21;
 const ECC: u32 = 1 << 26;
 const SECTOR: usize = 128 * 1024;
-const PG: u32 = 2;
+
+// DS12110 Rev 11 Table 140, typical microseconds by PSIZE (x8, x16, x32, x64).
+const WORD_PROGRAM_US: [u64; 4] = [290, 180, 130, 100];
+const SECTOR_ERASE_US: [u64; 4] = [2_000_000, 1_800_000, 1_100_000, 1_000_000];
+const MASS_ERASE_US: [u64; 4] = [13_000_000, 8_000_000, 6_000_000, 5_000_000];
 
 #[derive(Serialize, Deserialize, Clone, Debug, Default)]
 struct Buffer {
@@ -40,7 +44,7 @@ impl Default for Bank {
     fn default() -> Self {
         Self {
             key: Key::Locked,
-            cr: 0x31,
+            cr: LOCK | PSIZE,
             flags: 0,
             fa: 0,
             wpsn: 255,
@@ -63,7 +67,7 @@ impl Bank {
         };
     }
     pub fn status(&self) -> u32 {
-        self.flags | if self.busy() { 5 } else { 0 } | if self.partial() { 2 } else { 0 }
+        self.flags | if self.busy() { BSY | QW } else { 0 } | if self.partial() { WBNE } else { 0 }
     }
     pub fn partial(&self) -> bool {
         self.buffer.mask != 0
@@ -95,7 +99,7 @@ impl Bank {
             && self.buffer.base.is_multiple_of(32)
             && (!self.partial() || self.cr & PG != 0)
             && self.bad.iter().all(|&w| w < SIZE / 32)
-            && (self.cr & 1 == 0) == (self.key == Key::Unlocked)
+            && (self.cr & LOCK == 0) == (self.key == Key::Unlocked)
             && self.queue.len() <= 4
             && self.queue.iter().filter(|op| op.erase).count() <= 2
             && self.queue.iter().filter(|op| !op.erase).count() <= 2
@@ -151,20 +155,20 @@ impl Bank {
             ctx.stall = ctx.stall.max(first.end);
         }
     }
-    // DS12110 Table 140. Capture clock and parallelism at acceptance.
+    // Capture clock and parallelism at acceptance.
     fn schedule(&mut self, ctx: &mut Context, erase: bool, times: [u64; 4]) {
         if erase {
             self.wait_for_slot(ctx, true);
         }
         let start = self.end().unwrap_or(ctx.now).max(ctx.now).max(ctx.stall);
-        let us = times[(self.cr >> 4 & 3) as usize];
+        let us = times[((self.cr & PSIZE) >> PSIZE.trailing_zeros()) as usize];
         self.queue.push_back(Operation {
             erase,
             end: deadline(start, ctx.hz, us),
         });
     }
     pub fn erase(&mut self, ctx: &mut Context, all: bool) {
-        let sector = (self.cr >> 8 & 7) as usize;
+        let sector = ((self.cr & SNB) >> SNB.trailing_zeros()) as usize;
         for i in 0..8 {
             if (all || sector == i) && !self.protected(i) {
                 ctx.bytes[i * SECTOR..(i + 1) * SECTOR].fill(255);
@@ -173,15 +177,7 @@ impl Bank {
                 return;
             }
         }
-        self.schedule(
-            ctx,
-            true,
-            if all {
-                [13000000, 8000000, 6000000, 5000000]
-            } else {
-                [2000000, 1800000, 1100000, 1000000]
-            },
-        );
+        self.schedule(ctx, true, if all { MASS_ERASE_US } else { SECTOR_ERASE_US });
     }
     fn program(&mut self, ctx: &mut Context, forced: bool) {
         let buf = std::mem::take(&mut self.buffer);
@@ -197,7 +193,7 @@ impl Bank {
         for (byte, new) in old.iter_mut().zip(buf.data) {
             *byte &= new;
         }
-        self.schedule(ctx, false, [290, 180, 130, 100]);
+        self.schedule(ctx, false, WORD_PROGRAM_US);
     }
     pub fn store(&mut self, ctx: &mut Context, pos: usize, data: &[u8]) {
         if self.cr & PG == 0 || self.flags & (PGS | INC) != 0 {
@@ -228,34 +224,34 @@ impl Bank {
         }
     }
     pub fn lock(&mut self) {
-        self.cr = (self.cr & !PG) | 1;
+        self.cr = (self.cr & !PG) | LOCK;
         self.buffer = Buffer::default();
     }
     pub fn control(&mut self, ctx: &mut Context, v: u32, lanes: u32) -> Result<(), Error> {
         if self.key != Key::Unlocked {
             return Ok(());
         }
-        let cr = merge(self.cr, v, lanes, 0x1fef87ff);
-        if cr & 0x8000 != 0 {
+        let cr = merge(self.cr, v, lanes, CR_WRITABLE);
+        if cr & CRC_EN != 0 {
             return Err(Error::Unsupported("FLASH_CR CRC_EN"));
         }
-        if self.busy() && (cr ^ self.cr) & 0x30 != 0 {
+        if self.busy() && (cr ^ self.cr) & PSIZE != 0 {
             ctx.warning = Some("FLASH_CR PSIZE changed while busy");
         }
-        self.cr = cr & !0xc0;
-        if cr & 64 != 0 {
+        self.cr = cr & !(FW | START);
+        if cr & FW != 0 {
             self.program(ctx, true);
         }
         if cr & PG == 0 {
             self.buffer = Buffer::default();
         }
-        if cr & 128 != 0 {
-            if cr & 12 == 0 {
+        if cr & START != 0 {
+            if cr & (SER | BER) == 0 {
                 return Err(Error::Unsupported("FLASH_CR START without SER/BER"));
             }
-            self.erase(ctx, cr & 8 != 0);
+            self.erase(ctx, cr & BER != 0);
         }
-        if cr & 1 != 0 {
+        if cr & LOCK != 0 {
             self.key = Key::Locked;
             self.lock();
         }

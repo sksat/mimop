@@ -21,6 +21,55 @@ use bank::Bank;
 use mimop_core::time::Tick;
 use serde::{Deserialize, Serialize};
 
+// RM0433 §4.9. Offsets within each bank.
+const BANK_STRIDE: u32 = 0x100;
+const ACR: u32 = 0x00;
+const KEYR: u32 = 0x04;
+const OPTKEYR: u32 = 0x08;
+const CR: u32 = 0x0c;
+const SR: u32 = 0x10;
+const CCR: u32 = 0x14;
+const OPTCR: u32 = 0x18;
+const OPTSR_CUR: u32 = 0x1c;
+const OPTSR_PRG: u32 = 0x20;
+const OPTCCR: u32 = 0x24;
+const PRAR_CUR: u32 = 0x28;
+const PRAR_PRG: u32 = 0x2c;
+const SCAR_CUR: u32 = 0x30;
+const SCAR_PRG: u32 = 0x34;
+const WPSN_CUR: u32 = 0x38;
+const WPSN_PRG: u32 = 0x3c;
+const BOOT_CUR: u32 = 0x40;
+const BOOT_PRG: u32 = 0x44;
+const CRCCR: u32 = 0x50;
+const CRCDATAR: u32 = 0x5c;
+const ECC_FAR: u32 = 0x60;
+
+const LOCK: u32 = 1;
+const PG: u32 = 1 << 1;
+const SER: u32 = 1 << 2;
+const BER: u32 = 1 << 3;
+const PSIZE: u32 = 3 << 4;
+const FW: u32 = 1 << 6;
+const START: u32 = 1 << 7;
+const SNB: u32 = 7 << 8;
+const CRC_EN: u32 = 1 << 15;
+const IRQ_FLAGS: u32 = 0x1fff_0000;
+const INTERRUPTS: u32 = 0x1fef_0000;
+const CR_WRITABLE: u32 = LOCK | PG | SER | BER | PSIZE | FW | START | SNB | CRC_EN | INTERRUPTS;
+
+const OPTLOCK: u32 = 1;
+const OPTSTART: u32 = 1 << 1;
+const MER: u32 = 1 << 4;
+const SWAP_BANK: u32 = 1 << 31;
+
+const BSY: u32 = 1;
+const WBNE: u32 = 1 << 1;
+const QW: u32 = 1 << 2;
+const OPT_BUSY: u32 = 1;
+const LATENCY: u32 = 0xf;
+const WRHIGHFREQ: u32 = 3 << 4;
+
 const SIZE: usize = 1 << 20;
 
 #[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq)]
@@ -95,30 +144,36 @@ impl Default for FlashInterface {
 }
 impl FlashInterface {
     pub fn read(&self, offset: u32) -> Option<u32> {
-        let i = (offset >> 8) as usize;
+        let i = (offset / BANK_STRIDE) as usize;
         let b = self.banks.get(i)?;
-        Some(match offset & 255 {
-            0 => self.acr,
-            4 | 8 | 20 | 36 => 0,
-            12 => b.cr,
-            16 => b.status() | if self.pending.is_some() { 4 } else { 0 },
-            24 => u32::from(self.opt != Key::Unlocked),
-            28 => 0x6aad0 | u32::from(self.pending.is_some()),
-            32 => self.opts[0],
-            40 | 48 => 0xfff,
-            44 => self.protection[i][0],
-            52 => self.protection[i][1],
-            56 => b.wpsn,
-            60 => b.prg,
-            64 => 0x1ff00800,
-            68 => self.opts[1],
-            0x50..=0x5c => 0,
-            0x60 => b.fa as u32,
+        Some(match offset % BANK_STRIDE {
+            ACR => self.acr,
+            KEYR | OPTKEYR | CCR | OPTCCR => 0,
+            CR => b.cr,
+            SR => b.status() | if self.pending.is_some() { QW } else { 0 },
+            OPTCR => {
+                if self.opt != Key::Unlocked {
+                    OPTLOCK
+                } else {
+                    0
+                }
+            }
+            OPTSR_CUR => 0x6aad0 | if self.pending.is_some() { OPT_BUSY } else { 0 },
+            OPTSR_PRG => self.opts[0],
+            PRAR_CUR | SCAR_CUR => 0xfff,
+            PRAR_PRG => self.protection[i][0],
+            SCAR_PRG => self.protection[i][1],
+            WPSN_CUR => b.wpsn,
+            WPSN_PRG => b.prg,
+            BOOT_CUR => 0x1ff00800,
+            BOOT_PRG => self.opts[1],
+            CRCCR..=CRCDATAR => 0,
+            ECC_FAR => b.fa as u32,
             _ => return None,
         })
     }
     pub(crate) fn check(&self, vos: usize, hclk: u32) -> Result<(), &'static str> {
-        if hclk > limit_hz(vos, (self.acr & 15) as usize) {
+        if hclk > limit_hz(vos, (self.acr & LATENCY) as usize) {
             Err("FLASH_ACR latency below HCLK requirement")
         } else {
             Ok(())
@@ -128,7 +183,7 @@ impl FlashInterface {
         self.pending.is_some() || self.banks.iter().any(Bank::attention)
     }
     pub(crate) fn irq(&self) -> bool {
-        self.banks.iter().any(|b| b.flags & b.cr & 0x1fff0000 != 0)
+        self.banks.iter().any(|b| b.flags & b.cr & IRQ_FLAGS != 0)
     }
     pub(crate) fn next(&self) -> Option<Tick> {
         self.banks
@@ -224,33 +279,33 @@ impl FlashInterface {
         lanes: u32,
     ) -> Result<(), Error> {
         let b = &mut self.banks[i];
-        if let Err(e) = b.key.write(off == 4, v, lanes, [0x45670123, 0xcdef89ab]) {
+        if let Err(e) = b.key.write(off == KEYR, v, lanes, [0x45670123, 0xcdef89ab]) {
             b.lock();
             return Err(e);
         }
         self.opt
-            .write(off == 8, v, lanes, [0x08192a3b, 0x4c5d6e7f])?;
+            .write(off == OPTKEYR, v, lanes, [0x08192a3b, 0x4c5d6e7f])?;
         match off {
-            0 => {
-                let a = merge(self.acr, v, lanes, 63);
-                if self.next().is_some() && (a ^ self.acr) & 48 != 0 {
+            ACR => {
+                let a = merge(self.acr, v, lanes, LATENCY | WRHIGHFREQ);
+                if self.next().is_some() && (a ^ self.acr) & WRHIGHFREQ != 0 {
                     ctx.warning = Some("FLASH_ACR WRHIGHFREQ changed while busy");
                 }
                 self.acr = a;
             }
-            4 => b.cr &= !1,
-            12 => b.control(ctx, v, lanes)?,
-            20 => b.clear(v & lanes),
-            0x50..=0x5c => return Err(Error::Unsupported("FLASH CRC registers")),
+            KEYR => b.cr &= !LOCK,
+            CR => b.control(ctx, v, lanes)?,
+            CCR => b.clear(v & lanes),
+            CRCCR..=CRCDATAR => return Err(Error::Unsupported("FLASH CRC registers")),
             _ if self.opt != Key::Unlocked => {}
-            24 => {
-                if v & 1 != 0 {
+            OPTCR => {
+                if v & OPTLOCK != 0 {
                     self.opt = Key::Locked;
                 }
-                if v & 0x80000000 != 0 {
+                if v & SWAP_BANK != 0 {
                     return Err(Error::Unsupported("FLASH_OPTCR SWAP_BANK"));
                 }
-                if v & 2 != 0 {
+                if v & OPTSTART != 0 {
                     if self.opts[0] != 0x6aad0 {
                         return Err(Error::Unsupported("FLASH_OPTSR_PRG"));
                     }
@@ -272,13 +327,13 @@ impl FlashInterface {
                     ));
                 }
             }
-            32 => self.opts[0] = merge(self.opts[0], v, lanes, !1),
-            44 | 52 => {
-                let p = &mut self.protection[i][((off - 44) / 8) as usize];
+            OPTSR_PRG => self.opts[0] = merge(self.opts[0], v, lanes, !OPT_BUSY),
+            PRAR_PRG | SCAR_PRG => {
+                let p = &mut self.protection[i][usize::from(off == SCAR_PRG)];
                 *p = merge(*p, v, lanes, !0);
             }
-            60 => b.prg = merge(b.prg, v, lanes, 255),
-            68 => self.opts[1] = merge(self.opts[1], v, lanes, !0),
+            WPSN_PRG => b.prg = merge(b.prg, v, lanes, 255),
+            BOOT_PRG => self.opts[1] = merge(self.opts[1], v, lanes, !0),
             _ => {}
         }
         Ok(())
@@ -297,7 +352,8 @@ impl FlashInterface {
         hz: u32,
         write: Write,
     ) -> Result<Option<&'static str>, Error> {
-        let mass = matches!(write,Write::Register(off,v,_) if off&255==24 && v&16!=0)
+        let mass = matches!(write, Write::Register(off, v, _)
+            if off % BANK_STRIDE == OPTCR && v & MER != 0)
             && self.opt == Key::Unlocked
             && self.banks.iter().all(|b| b.key == Key::Unlocked);
         let mut warning = None;
@@ -310,8 +366,8 @@ impl FlashInterface {
                 warning: None,
             };
             match write {
-                Write::Register(off, v, lanes) if (off >> 8) as usize == i => {
-                    self.register(&mut ctx, i, off & 255, v, lanes)?
+                Write::Register(off, v, lanes) if (off / BANK_STRIDE) as usize == i => {
+                    self.register(&mut ctx, i, off % BANK_STRIDE, v, lanes)?
                 }
                 Write::Memory(pos, data) if pos / SIZE == i => {
                     self.banks[i].store(&mut ctx, pos % SIZE, data)
