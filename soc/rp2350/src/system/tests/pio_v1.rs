@@ -229,3 +229,19 @@ fn linked_irq_bounds_dual_quantum_and_inline_dma() {
         assert!(batch.save_state().unwrap() == reference.save_state().unwrap());
     }
 }
+
+#[test]
+fn disabled_sm_forced_instructions_sample_current_pads() {
+    let mut s = parked();
+    for base in [0, 16] {
+        sysbus_write32(&mut s, PIO1_BASE + 0x168, base);
+        s.set_external_gpio_input(1 << (base + 2));
+        // WAIT 1 JMPPIN + 2 uses the selected window even before the first SM clock.
+        sysbus_write32(&mut s, PIO1_BASE + 0xd8, 0x20e2);
+        assert!(s.periph.pio1.sm[0].stall.is_none());
+        s.set_external_gpio_input(1 << (base + 7));
+        // MOV X, PINS must see changes between forced instructions.
+        sysbus_write32(&mut s, PIO1_BASE + 0xd8, 0xa020);
+        assert_eq!(s.periph.pio1.sm[0].x, 1 << 7);
+    }
+}

@@ -1885,6 +1885,15 @@ fn sio_pad_input(periph: &Peripherals, offset: u32) -> Option<u32> {
     {
         return None;
     }
+    let levels = pad_levels(periph);
+    Some(if offset == 4 {
+        levels as u32
+    } else {
+        (levels >> 32) as u32
+    })
+}
+
+fn pad_levels(periph: &Peripherals) -> u64 {
     // Readback observes the current pad drive; silicon's two-cycle input
     // synchronizer is outside this model's instruction-level timing.
     // Resolve into scratch state so the hot resolve path stays untouched;
@@ -1892,11 +1901,9 @@ fn sio_pad_input(periph: &Peripherals, offset: u32) -> Option<u32> {
     let mut lo = GpioState::default();
     let mut hi = GpioState::default();
     resolve_gpio_with(periph, &mut lo, &mut hi, &mut ProfileCounters::default());
-    match offset {
-        0x004 => Some((lo.out() & lo.oe()) | (periph.sio.gpio.input() & !lo.oe())),
-        0x008 => Some(((hi.out() & hi.oe()) | (periph.sio.gpio_hi.input() & !hi.oe())) & 0xffff),
-        _ => None,
-    }
+    lo.set_input(periph.sio.gpio.input());
+    hi.set_input(periph.sio.gpio_hi.input());
+    u64::from(gpio_pin_level_lo_of(&lo)) | (u64::from(gpio_pin_level_lo_of(&hi) & 0xffff) << 32)
 }
 
 fn qspi_ss_high(periph: &Peripherals) -> bool {
@@ -7664,6 +7671,9 @@ impl<'a, L> SystemBus<'a, L> {
                 if (PIO_TXF0..=PIO_TXF3).contains(&offset) {
                     pio.write_reg(offset, value, write_kind, self.tick);
                 } else {
+                    if mimop_rp_common::pio::link::is_sm_instr(offset) {
+                        self.periph.sample_forced_pins(index);
+                    }
                     mimop_rp_common::pio::link::write_linked(
                         self.periph.pio_blocks_mut(),
                         index,

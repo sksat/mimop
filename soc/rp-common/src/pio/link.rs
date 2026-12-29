@@ -75,6 +75,19 @@ fn step<const WATCH_DMA: bool>(blocks: [&mut Block; 3], tick: Tick, pins: [u32; 
     wake
 }
 
+/// SM_INSTR samples pins independently of scheduled SM clock edges.
+pub fn is_sm_instr(offset: u32) -> bool {
+    (SM0_BASE..SM0_BASE + 4 * SM_STRIDE).contains(&offset)
+        && (offset - SM0_BASE) % SM_STRIDE == SM_INSTR
+}
+
+impl Block {
+    /// Supply the current GPIO window for a forced instruction.
+    pub fn sample_forced_pins(&mut self, pins: u32) {
+        self.last_gpio_in = pins;
+    }
+}
+
 /// Apply a bus write including synchronous neighbour operations at the write tick.
 pub fn write_linked(
     blocks: [&mut Block; 3],
@@ -104,9 +117,7 @@ pub fn write_linked(
             blocks[i].set_ctrl(enable, tick);
         }
     }
-    if (SM0_BASE..SM0_BASE + 4 * SM_STRIDE).contains(&offset)
-        && (offset - SM0_BASE) % SM_STRIDE == SM_INSTR
-    {
+    if is_sm_instr(offset) {
         let mut port = Sample::new(sample(&blocks, index));
         blocks[index].force(((offset - SM0_BASE) / SM_STRIDE) as usize, value, &mut port);
         if port.effects != 0 {

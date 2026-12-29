@@ -15,6 +15,13 @@ impl Peripherals {
     }
 
     #[cold]
+    pub(super) fn sample_forced_pins(&mut self, index: usize) {
+        let pins = pad_levels(self);
+        let block = &mut self.pio_blocks_mut()[index];
+        block.sample_forced_pins((pins >> block.gpiobase()) as u32);
+    }
+
+    #[cold]
     fn shifted_inputs(&self, lo: u32, hi: &GpioState) -> [u32; 3] {
         let pins = u64::from(lo) | (u64::from(gpio_pin_level_lo_of(hi)) << 32);
         self.blocks().map(|b| (pins >> b.gpiobase()) as u32)

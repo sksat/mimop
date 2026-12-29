@@ -194,7 +194,7 @@ pub struct PioCore<V: PioVersion> {
     /// Last GPIO input state seen by this PIO block.
     /// Updated on each `step()` call. Used by forced execution (SM_INSTR writes)
     /// so that WAIT/JMP PIN/IN PINS see the most recent GPIO state.
-    last_gpio_in: u32,
+    pub(super) last_gpio_in: u32,
 
     /// Raw PINCTRL.SIDESET_COUNT per SM (total bits including optional flag).
     /// Stored separately from SmConfig.side_set to allow correct recomputation
