@@ -52,7 +52,7 @@ impl Unit {
                 self.r[CALFACT] = (self.r[CALFACT] & !factor) | 512 << factor.trailing_zeros();
                 if cr & ADCALLIN != 0 {
                     self.r[CR] |= LINCALRDYW;
-                    self.linear = [1; 6];
+                    self.linear = LINEAR;
                 }
             }
             Phase::Idle => {}

@@ -49,7 +49,7 @@ impl Block {
             m::RNG_BASE => Rng,
             m::DBGMCU_BASE => Dbg,
             0x5100_0000..=0x510f_ffff => Axi,
-            0x1ff1_e800 => Signature,
+            0x1ff1_ec00 | 0x1ff1_e800 => Signature,
             _ => Hole,
         }
     }
@@ -235,7 +235,7 @@ fn peripheral_decode_sweep() {
     assert_eq!(
         hashes,
         [
-            11508067915590585465,
+            11040956011032562894,
             6125368799989922057,
             11753211815134533208,
             14695981039346656037,

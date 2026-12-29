@@ -35,3 +35,19 @@ fn h753_line_id() {
     assert_eq!(s.cpu_read32(0x1ff1e8c0), Ok(0x48373533));
     assert_eq!(s.peek(0x1ff1e8c1, 1), Some(0x35));
 }
+
+#[test]
+fn adc_factory_words() {
+    let mut b = bus();
+    for (offset, mv) in [(32, 620), (64, 820), (96, 1216)] {
+        assert_eq!(
+            b.read16(&(), 0x1ff1e800 + offset).unwrap() as u32,
+            mv * 65536 / 3300
+        );
+    }
+    for i in 0..3 {
+        for j in 0..6 {
+            assert_eq!(r(&mut b, 0x1ff1ec00 + i * 32 + j * 4), 1);
+        }
+    }
+}

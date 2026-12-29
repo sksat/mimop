@@ -106,7 +106,7 @@ impl Unit {
                 return 0;
             }
             let p = match (i, k) {
-                (2, 17..=19) => return [825, 620, 1216][k - 17],
+                (2, 17..=19) => return [825, TEMP_MV, VREF_MV][k - 17],
                 (2, _) => ADC3[k],
                 (1, 2) => Pf13,
                 (1, 6) => Pf14,
@@ -122,8 +122,14 @@ impl Unit {
         let raw = if self.r[DIFSEL] & (1 << ch) != 0 {
             (3300 + pos - negative(i, ch).map_or(0, mv)) * 32768 / 3300
         } else {
-            pos * 65536 / 3300
+            code(pos)
         };
         raw.min(65535) >> (16 - self.scan.bits)
     }
+}
+
+pub(crate) const TEMP_MV: u32 = 620;
+pub(crate) const VREF_MV: u32 = 1216;
+pub(crate) const fn code(mv: u32) -> u32 {
+    mv * 65536 / 3300
 }

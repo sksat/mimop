@@ -443,3 +443,4 @@ impl Unit {
             && self.linear[5] < 1024
     }
 }
+pub(crate) const LINEAR: [u32; 6] = [1; 6];
