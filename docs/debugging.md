@@ -36,6 +36,10 @@ gdb-multiarch fw.elf -ex 'set can-use-hw-watchpoints 0' -ex 'target remote :1234
 GDB works on the RP2040 and STM32 boards. There are no hardware watchpoints, so
 turn them off as above before you use `watch`.
 
+When the firmware executes `BKPT`, GDB reports `SIGTRAP` with the PC on that
+instruction. To skip it, use `set $pc = $pc + 2` and then `continue`. Continuing
+from the same address hits the instruction again.
+
 ## probe-rs and humility
 
 mimop can act as a Black Magic Probe for the RP2040 boards and the two
@@ -52,6 +56,10 @@ The RP2040 needs the chip description
 probe-rs cannot select an RP2040 core through a Black Magic Probe. For the
 Nucleo-H7 boards, leave it out and use `--chip STM32H743ZITx` or
 `--chip STM32H753ZITx`.
+
+With halting debug enabled, a firmware `BKPT` sets `DFSR.BKPT` and stops the
+core at the instruction. On the RP2040 and STM32G071, a `BKPT` without halting
+debug raises HardFault. The semihosting runner handles `BKPT #0xAB` before execution.
 
 With `--bmp-keep-alive` the firmware keeps running between clients. Tools that
 open a new connection for every command need this, such as humility, the debugger

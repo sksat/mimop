@@ -128,6 +128,9 @@ All crates in the workspace share one version and are released together.
 
 ### Fixed
 
+- Firmware `BKPT` now stops GDB with SIGTRAP on RP2040 and STM32 boards. With halting debug enabled over BMP, the core stops at the instruction and reports DFSR.BKPT. A debugger can set the PC and run the next function, including calls to the STM32H7 flash loader in RAM.
+- RP2040 and STM32G071 deliver HardFault for `BKPT` when halting debug is disabled and lock up if HardFault cannot preempt. The semihosting runner still intercepts `BKPT #0xAB`.
+
 - Arduino UNO: `SPM` and undefined opcodes halt with a reason. They used to run as `NOP`.
 - RP2040 and STM32G071: the Cortex-M0+ raises HardFault on `IT` instead of ignoring it, so code built for a larger core no longer runs with its conditions dropped.
 - STM32H743 and STM32H753: the write of ST's flash loader to the reserved `C2_AHB3ENR` is ignored instead of halting.
