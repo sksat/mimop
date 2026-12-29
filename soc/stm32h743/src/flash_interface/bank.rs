@@ -58,7 +58,7 @@ impl Default for Bank {
 
 impl Bank {
     pub fn reset(&mut self) {
-        // Accepted changes survive reset, including interrupted operations.
+        // Reload the programming register from the last committed option bytes.
         *self = Self {
             bad: std::mem::take(&mut self.bad),
             wpsn: self.wpsn,

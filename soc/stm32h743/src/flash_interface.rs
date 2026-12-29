@@ -218,11 +218,6 @@ impl Controller {
                 .is_none_or(|(end, w)| end > t && w.iter().all(|v| *v <= 255))
     }
     fn reset(&mut self) {
-        if let Some((_, wpsn)) = self.pending {
-            for (b, v) in self.banks.iter_mut().zip(wpsn) {
-                b.wpsn = v;
-            }
-        }
         for b in &mut self.banks {
             b.reset();
         }
@@ -303,6 +298,9 @@ impl Controller {
                             return Err(Error::Unsupported("FLASH_SCAR_PRG"));
                         }
                     }
+                    if self.banks.iter().all(|b| b.prg == b.wpsn) {
+                        return Ok(());
+                    }
                     // RM0433 §4.4 supplies no duration. Assume 100 ms for option programming.
                     self.pending = Some((
                         deadline(ctx.now, ctx.hz, 100000),
@@ -335,6 +333,9 @@ impl Controller {
         hz: u32,
         write: Write,
     ) -> Result<Option<&'static str>, Error> {
+        if self.pending.is_some() && matches!(write, Write::Register(..)) {
+            return Ok(Some("FLASH register write ignored while OPT_BUSY"));
+        }
         let mass = matches!(write, Write::Register(off, v, _)
             if off % BANK_STRIDE == OPTCR && v & MER != 0)
             && self.opt == Key::Unlocked
@@ -519,6 +520,7 @@ mod tests {
                         for key in [0x08192a3b, 0x4c5d6e7f] {
                             write(Write::Register(OPTKEYR, key, !0));
                         }
+                        write(Write::Register(base + WPSN_PRG, v, !0));
                         write(Write::Register(OPTCR, OPTSTART, !0));
                     }
                     5..=7 => {

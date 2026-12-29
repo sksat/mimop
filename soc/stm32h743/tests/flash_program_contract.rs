@@ -428,6 +428,79 @@ fn combined_force_erase_and_relock() {
     assert_eq!(r(&mut b, F + 60), 255);
 }
 #[test]
+fn option_reset_discards_pending_wpsn() {
+    let mut s = program(&[0xe7fe]);
+    let b = s.bus_mut();
+    options(b);
+    w(b, F + 60, 0xfe);
+    w(b, OPT, 2);
+    s.run_until(Tick(6400001));
+    let b = s.bus_mut();
+    w(b, F + 60, 0xff);
+    w(b, F + 0x13c, 0xfb);
+    w(b, OPT, 2);
+    assert_eq!(r(b, F + 28) & 1, 1);
+    s.reset().unwrap();
+    let b = s.bus_mut();
+    for (f, original) in [(F, 0xfe), (F + 256, 0xff)] {
+        assert_eq!(r(b, f + 56), original);
+        assert_eq!(r(b, f + 60), original);
+        assert_eq!(r(b, f + 16), 0);
+    }
+    assert_eq!(r(b, F + 28) & 1, 0);
+}
+
+#[test]
+fn option_start_without_changes_is_idle() {
+    let mut b = bus();
+    options(&mut b);
+    for value in [0xff, 0xfe] {
+        w(&mut b, F + 60, value);
+        if value == 0xfe {
+            w(&mut b, OPT, 2);
+            b.sync(Tick(6400000));
+        }
+        w(&mut b, OPT, 2);
+        assert_eq!(r(&mut b, F + 28) & 1, 0);
+        assert_eq!(r(&mut b, SR) | r(&mut b, SR + 256), 0);
+    }
+}
+
+#[test]
+fn option_busy_blocks_registers_until_original_deadline() {
+    let mut b = bus();
+    for f in [F, F + 256] {
+        unlock(&mut b, f);
+    }
+    options(&mut b);
+    w(&mut b, F + 60, 0xfe);
+    w(&mut b, OPT, 2);
+    b.sync(Tick(3200000));
+    for (reg, value) in [
+        (F, 7),
+        (CR + 256, 1),
+        (F + 4, 0),
+        (F + 60, 0xfc),
+        (F + 0x13c, 0xfb),
+        (OPT, 2),
+        (OPT, 16),
+        (OPT, 1),
+    ] {
+        let old = r(&mut b, reg);
+        w(&mut b, reg, value);
+        op_limit(&mut b, "OPT_BUSY");
+        assert_eq!(r(&mut b, reg), old);
+    }
+    b.sync(Tick(6399999));
+    assert_eq!(r(&mut b, F + 28) & 1, 1);
+    b.sync(Tick(6400000));
+    assert_eq!(r(&mut b, F + 28) & 1, 0);
+    assert_eq!(r(&mut b, SR) | r(&mut b, SR + 256), 0);
+    assert_eq!(r(&mut b, F + 56), 0xfe);
+    assert_eq!(r(&mut b, F + 0x138), 0xff);
+}
+
+#[test]
 fn option_commit_and_unsupported_changes() {
     for (reg, name) in [(32, "OPTSR"), (44, "PRAR"), (52, "SCAR"), (68, "BOOT")] {
         let mut b = bus();
