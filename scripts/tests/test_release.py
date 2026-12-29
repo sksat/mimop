@@ -204,7 +204,7 @@ class PackageContentsTest(unittest.TestCase):
 
 class IndexPathTest(unittest.TestCase):
     def test_sparse_index_paths(self):
-        self.assertEqual(release.sparse_index_path("mimop-core"), "es/si/mimop-core")
+        self.assertEqual(release.sparse_index_path("mimop-core"), "mi/mo/mimop-core")
         self.assertEqual(release.sparse_index_path("Abc"), "3/a/abc")
         self.assertEqual(release.sparse_index_path("ab"), "2/ab")
         self.assertEqual(release.sparse_index_path("a"), "1/a")
