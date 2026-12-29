@@ -30,6 +30,9 @@ const RESET: u64 = 10 * FRAME;
 // Slots include stuffing margin. Unused time stays idle, no catch-up bursts.
 const FIRST: u64 = 40;
 const SLOT: u64 = 700;
+// Pace writes twice per frame. TinyUSB can defer bulk IN near EOF
+// (RP2040 §B.5.5) and queues a ZLP after full packets.
+const OUT_PERIOD: u8 = 8;
 const COUNT: u8 = ((FRAME - FIRST) / SLOT) as u8;
 fn pipe(slot: u8) -> u8 {
     if slot == 0 { 0 } else { 1 + (slot - 1) % 2 }
@@ -135,7 +138,7 @@ impl Host {
             return None;
         }
         let c = self.cdc?;
-        let input = (i == 1) == (c.input.ep < c.output.ep);
+        let input = (pipe(i) == 1) == (c.input.ep < c.output.ep);
         if self.halted.contains(&if input {
             c.input.ep | DIRECTION_IN
         } else {
@@ -146,7 +149,7 @@ impl Host {
         let (ep, kind) = if input {
             (c.input.ep, Kind::In)
         } else {
-            if self.tx.is_empty() {
+            if (i - 1) % OUT_PERIOD >= 2 || self.tx.is_empty() {
                 return None;
             }
             let mut bytes = [0; 64];
@@ -185,13 +188,11 @@ impl Host {
         let first = u64::from(self.cursor - 1)
             .max(elapsed)
             .min(u64::from(COUNT)) as u8;
-        // Beyond control the two bulk slots repeat. If both are inert
-        // nothing earlier than SOF can change their answers.
-        let end = if first == 0 { 3 } else { first + 2 };
+        // One OUT period covers both pipes.
+        let end = first.max(1) + OUT_PERIOD;
         for i in first..end.min(COUNT) {
             let at = self.frame + offset(i);
-            if (i != 0 || at >= self.control_at)
-                && self.slot(pipe(i)).is_some_and(|t| !d.can_skip_nak(t))
+            if (i != 0 || at >= self.control_at) && self.slot(i).is_some_and(|t| !d.can_skip_nak(t))
             {
                 return Some(at);
             }
@@ -251,7 +252,7 @@ impl Host {
         }
         let i = ((at - self.frame - FIRST) / SLOT) as u8;
         self.cursor = i + 2;
-        let Some(token) = self.slot(pipe(i)) else {
+        let Some(token) = self.slot(i) else {
             return;
         };
         let answer = d.token(at, token);
@@ -285,7 +286,7 @@ impl Host {
         }
     }
     fn matches_pending(&self, t: Token) -> bool {
-        let Some(next) = self.slot(pipe(self.cursor - 2)) else {
+        let Some(next) = self.slot(self.cursor - 2) else {
             return false;
         };
         if let (Kind::Out(pid, p), Kind::Out(expected, q)) = (t.kind, next.kind)

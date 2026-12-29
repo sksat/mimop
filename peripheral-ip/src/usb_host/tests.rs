@@ -429,3 +429,17 @@ fn optional_requests_and_persistent_bulk_stalls() {
     assert_eq!(d.sent, b"queued");
     assert_eq!(h.input_pid, Pid::Data1);
 }
+
+#[test]
+fn leave_in_capacity_for_terminating_zero_length_packets() {
+    let mut host = Host::default();
+    let mut device = Script::new(1);
+    ready(&mut host, &mut device);
+    host.send(&[0; 128]);
+    for (first, second) in [(1, 2), (3, 4), (5, 6), (7, 8), (9, 10)] {
+        assert_eq!(host.slot(first).is_some(), matches!(first, 1 | 9));
+        assert_eq!(host.slot(second).unwrap().kind, Kind::In);
+    }
+    host.cursor = 4;
+    assert_eq!(host.next_due(&device, 0), Some(host.frame + offset(9)));
+}
