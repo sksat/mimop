@@ -206,6 +206,9 @@ impl Rp2350System {
             );
         }
         p.schedule_usb(now.0);
+        if peripherals & (0b111 << 11) != 0 {
+            p.refresh_pio_config();
+        }
         if proc0 && let CpuCore::Arm(core) = &mut self.core0 {
             *core = CpuState::default();
             if matches!(self.boot_mode, bootrom::BootMode::RomFlash(_)) {

@@ -1374,6 +1374,8 @@ pub struct Peripherals {
     pub pio0: PioBlock,
     pub pio1: PioBlock,
     pub pio2: PioBlock,
+    #[serde(skip)]
+    pio_config: pio_v1::PioConfig,
     /// HSTX (Phase R-4 HSTX step A, raw path). Control registers at
     /// `HSTX_CTRL_BASE`, FIFO at `HSTX_FIFO_BASE` (CPU + DMA), DREQ 52,
     /// output on GPIO12..19 via FUNCSEL 0. Stepped once per tick
@@ -1407,6 +1409,7 @@ impl mimop_core::state::RestoreState for Peripherals {
             apb_active: _,
             irq_poll: _,
             pwm_written: _,
+            pio_config: _,
             quiet_pwm: _,
             sysctrl,
             qmi,
@@ -1446,6 +1449,7 @@ impl mimop_core::state::RestoreState for Peripherals {
             apb_active: _,
             irq_poll: _,
             pwm_written: _,
+            pio_config: _,
             quiet_pwm,
             sysctrl,
             qmi: _,
@@ -1472,6 +1476,7 @@ impl mimop_core::state::RestoreState for Peripherals {
             sysctrl, sio, io_bank0, uart0, uart1, spi0, spi1, i2c0, i2c1, adc, pwm, timer0, timer1,
             pio0, pio1, pio2, hstx
         );
+        self.refresh_pio_config();
     }
 }
 
@@ -2866,6 +2871,7 @@ impl Rp2350System {
                 pio0: PioBlock::new(),
                 pio1: PioBlock::new(),
                 pio2: PioBlock::new(),
+                pio_config: Default::default(),
                 hstx: Hstx::new(),
                 quiet_pwm: (0, 0),
             },
@@ -7682,6 +7688,7 @@ impl<'a, L> SystemBus<'a, L> {
                         write_kind,
                         self.tick,
                     );
+                    self.periph.refresh_pio_config();
                 }
                 // PIO writes can change gpio_out / gpio_oe immediately
                 // (forced exec via SMx_INSTR, PINCTRL changes, CTRL.SM_DISABLE
@@ -16226,6 +16233,7 @@ impl Rp2350System {
         } = self;
         let Peripherals {
             irq_poll: _,
+            pio_config: _,
             apb_active,
             pwm_written,
             quiet_pwm,

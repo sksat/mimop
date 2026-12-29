@@ -3,7 +3,30 @@ use mimop_rp_common::pio::link;
 
 pub(super) const PUTGET: std::ops::Range<u32> = 0x128..0x168;
 
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub(super) struct PioConfig {
+    relocated: bool,
+    irq_enabled: bool,
+}
+
 impl Peripherals {
+    fn derive_pio_config(&self) -> PioConfig {
+        PioConfig {
+            relocated: self.blocks().iter().any(|b| b.gpiobase() != 0),
+            irq_enabled: self.blocks().iter().any(|b| b.has_irq_enabled()),
+        }
+    }
+
+    pub(super) fn refresh_pio_config(&mut self) {
+        self.pio_config = self.derive_pio_config();
+    }
+
+    #[inline]
+    fn pio_config(&self) -> PioConfig {
+        debug_assert_eq!(self.pio_config, self.derive_pio_config());
+        self.pio_config
+    }
+
     fn blocks(&self) -> [&PioBlock; 3] {
         [&self.pio0, &self.pio1, &self.pio2]
     }
@@ -11,7 +34,7 @@ impl Peripherals {
         [&mut self.pio0, &mut self.pio1, &mut self.pio2]
     }
     pub(super) fn relocated(&self) -> bool {
-        self.pio0.gpiobase() | self.pio1.gpiobase() | self.pio2.gpiobase() != 0
+        self.pio_config().relocated
     }
 
     #[cold]
@@ -79,7 +102,7 @@ impl QuietGpioResolve {
 impl Peripherals {
     #[inline]
     pub(super) fn pio_irq_enabled(&self) -> bool {
-        self.pio0.has_irq_enabled() | self.pio1.has_irq_enabled() | self.pio2.has_irq_enabled()
+        self.pio_config().irq_enabled
     }
 
     #[inline(never)]

@@ -245,3 +245,19 @@ fn disabled_sm_forced_instructions_sample_current_pads() {
         assert_eq!(s.periph.pio1.sm[0].x, 1 << 7);
     }
 }
+
+#[test]
+fn gpiobase_and_irq_force_follow_independent_block_resets_and_restore() {
+    let mut s = parked();
+    sysbus_write32(&mut s, PIO1_BASE + 0x168, 16);
+    sysbus_write32(&mut s, PIO2_BASE + 0x180, 1);
+    let saved = s.save_state().unwrap();
+    s.apply_reset_domains(0, 1 << 12);
+    assert!(!s.periph.relocated());
+    assert!(s.periph.pio_irq_enabled());
+    s.apply_reset_domains(0, 1 << 13);
+    assert!(!s.periph.pio_irq_enabled());
+    s.restore_state(&saved).unwrap();
+    assert!(s.periph.relocated());
+    assert!(s.periph.pio_irq_enabled());
+}
