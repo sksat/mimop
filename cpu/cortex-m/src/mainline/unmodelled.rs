@@ -28,37 +28,10 @@
 //! * LDRH / LDRSH with Rt = PC: "unallocated memory hints" (ARMv8-M ARM
 //!   C2.3), which execute as NOP on silicon but are deliberately left
 //!   undecoded (`decode_load_store_single`).
-//! * VLSTM / VLLDM (`1110 1100 001L Rn | 0000 1010 0000 0000`): Secure lazy
-//!   FP state save/restore. The decoder returns `Undefined` because the
-//!   pseudocode is `if !IsSecure() then UNDEFINED` and this model has no
-//!   Security Extension, but SoCs running Secure execute them
-//!   (e.g. libgcc's CMSE `__gnu_cmse_nonsecure_call`). Delivering
-//!   UNDEFINSTR would make that emulator gap look like a firmware bug, so
-//!   they stop the emulator instead.
-
-use super::profile::MainlineProfile;
-
 /// `true` if the 32-bit encoding `hw1:hw2` lies in an architecturally
 /// defined space the emulator does not model (see the module docs).
 pub fn is_unmodelled_defined(hw1: u16, hw2: u16) -> bool {
-    is_halfword_load_hint(hw1, hw2) || is_vlstm_vlldm(hw1, hw2)
-}
-
-/// [`is_unmodelled_defined`] restricted to the encodings `P` defines.
-/// VLSTM / VLLDM are ARMv8-M only, so on ARMv7-M they are plainly
-/// UNDEFINED (the CP10 P:U:W = 001 row, DDI 0403E A6.4) and must be
-/// delivered as UNDEFINSTR, not halt as an emulator gap. Profile-rejected
-/// encodings never reach this: none of them lies in a covered space.
-pub fn is_unmodelled_defined_for<P: MainlineProfile>(hw1: u16, hw2: u16) -> bool {
-    if P::ARCH.is_v7() {
-        is_halfword_load_hint(hw1, hw2)
-    } else {
-        is_unmodelled_defined(hw1, hw2)
-    }
-}
-
-pub(super) fn is_vlstm_vlldm(hw1: u16, hw2: u16) -> bool {
-    hw1 & 0xFFE0 == 0xEC20 && hw2 == 0x0A00
+    is_halfword_load_hint(hw1, hw2)
 }
 
 fn is_halfword_load_hint(hw1: u16, hw2: u16) -> bool {
@@ -69,22 +42,6 @@ fn is_halfword_load_hint(hw1: u16, hw2: u16) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn vlstm_and_vlldm_are_unmodelled() {
-        for (hw1, name) in [
-            (0xEC20, "vlstm r0"),
-            (0xEC2D, "vlstm sp"),
-            (0xEC31, "vlldm r1"),
-            (0xEC3D, "vlldm sp"),
-        ] {
-            assert!(is_unmodelled_defined(hw1, 0x0A00), "{name}");
-        }
-        // Not VLSTM/VLLDM: other P/U/W rows, CP11, nonzero low bits.
-        assert!(!is_unmodelled_defined(0xEC90, 0x0A04));
-        assert!(!is_unmodelled_defined(0xEC20, 0x0B00));
-        assert!(!is_unmodelled_defined(0xEC20, 0x0A01));
-    }
 
     #[test]
     fn dsp_encodings_are_not_unmodelled() {

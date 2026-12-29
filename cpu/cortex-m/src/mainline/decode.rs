@@ -884,6 +884,11 @@ pub enum DecodedInsn {
         opc2: u8, // 3 bits
     },
 
+    /// Secure VLSTM / VLLDM, with their own FP context gate.
+    Vlazy {
+        load: bool,
+        rn: u8,
+    },
     // --- FPv5-SP single-precision VFP subset (FPU PoC step F1) ---
     //
     // The F1-F5 single-precision core. CP11 (double-precision) variants of
@@ -1371,6 +1376,7 @@ pub enum InsnKind {
     Vldr64,
     Vstr64,
     Vldm,
+    Vlazy,
     Vstm,
     Vmov2,
     VcvtFixed,
@@ -1554,6 +1560,7 @@ impl DecodedInsn {
             DecodedInsn::VfnmsF32 { .. } => InsnKind::VfnmsF32,
             DecodedInsn::Vldr64 { .. } => InsnKind::Vldr64,
             DecodedInsn::Vstr64 { .. } => InsnKind::Vstr64,
+            DecodedInsn::Vlazy { .. } => InsnKind::Vlazy,
             DecodedInsn::Vldm { .. } => InsnKind::Vldm,
             DecodedInsn::Vstm { .. } => InsnKind::Vstm,
             DecodedInsn::Vmov2 { .. } => InsnKind::Vmov2,
@@ -1817,6 +1824,7 @@ impl DecodedInsn {
             | DecodedInsn::VfnmsF32 { .. }
             | DecodedInsn::Vldr64 { .. }
             | DecodedInsn::Vstr64 { .. }
+            | DecodedInsn::Vlazy { .. }
             | DecodedInsn::Vldm { .. }
             | DecodedInsn::Vstm { .. }
             | DecodedInsn::Vmov2 { .. }

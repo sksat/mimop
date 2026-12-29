@@ -4749,6 +4749,25 @@ fn fused_fp_ready_opens_and_reuses_context() {
 }
 
 #[test]
+fn fused_secure_transfers_recheck_the_fp_context() {
+    // VMOV S0,R0 / VLSTM R1 / VMOV S0,R2 / VLLDM R1 / repeat.
+    let code = [
+        0xee00, 0x0a10, 0xec21, 0x0a00, 0xee00, 0x2a10, 0xec31, 0x0a00, 0xe7f6,
+    ];
+    let make = || {
+        single(&code, |s| {
+            s.scs0.write(0xd88, 0x00f0_0000);
+            cpu(s, 0).reg.r[0] = 0x3f800000;
+            cpu(s, 0).reg.r[1] = 0x20030000;
+        })
+    };
+    check(make, 40);
+    let mut sys = make();
+    sys.run_until(Tick(100));
+    assert_eq!(sys.bus.sram().read32(0x20030000).unwrap(), 0x3f800000);
+}
+
+#[test]
 fn fused_fp_ready_after_lazy_save() {
     let code = fused_prefix(vec![0xeeb0, 0x0a60, 0xeeb0, 0x0a60, 0xe7fa]);
     let make = || {

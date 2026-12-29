@@ -86,9 +86,7 @@ pub struct Scs {
     /// is 0 → every coprocessor disabled. Enforcement (NOCP) lives in the
     /// executor (`cpu::coproc::cp_enabled`, VFP gate in `cpu::execute`).
     cpacr: u32,
-    /// FPCCR: only [`fpccr::WRITABLE`] (ASPEN / LSPEN and the lazy-save
-    /// state) is stored; the Security Extension fields are RAZ/WI (see
-    /// [`fpccr`]).
+    /// FPCCR stores the common lazy state and Secure TS.
     fpccr: u32,
     /// FPCAR (bits [31:3]): address of the S0 slot of the extended frame
     /// whose FP area a lazy entry reserved (`PreserveFPState` target).
@@ -139,6 +137,7 @@ pub const OFFSET_FPDSCR: u32 = 0xF3C;
 
 /// FPCCR bit definitions (ARMv8-M ARM FPCCR, Secure view of a Cortex-M33).
 ///
+/// TS includes S16-S31 and clears the saved registers.
 /// Modelled: ASPEN (bit 31, reset 1) gates the automatic CONTROL.FPCA
 /// set + FPDSCR → FPSCR load in `ExecuteFPCheck`; LSPEN (bit 30, reset 1)
 /// selects lazy FP context preservation (1) or eager stacking (0) at
@@ -150,12 +149,8 @@ pub const OFFSET_FPDSCR: u32 = 0xF3C;
 /// MONRDY is always captured as 0 (no DebugMonitor model).
 ///
 /// RAZ/WI:
-/// - S, SFRDY, TS, CLRONRETS, CLRONRET, LSPENS: Security Extension state
-///   (FP context security ownership / Non-secure clearing). The emulator
-///   has no security state, so these are RAZ/WI, matching the SHCSR
-///   SecureFault bits. Known difference: on RP2350 silicon (TrustZone,
-///   running Secure) FPCCR.S tracks the FP context's security state and
-///   reads 1 once a Secure FP context exists; here it always reads 0.
+/// - S, SFRDY, CLRONRETS, CLRONRET, LSPENS. Ownership is implicitly
+///   Secure. The S bit reads zero even with an active Secure context.
 pub use crate::cpu::mainline::fp_regs::{FPCAR_MASK, FPDSCR_MASK, fpccr};
 
 /// ICSR (0xE000_ED04) status fields. VECTACTIVE and RETTOBASE come from
@@ -522,8 +517,7 @@ impl Scs {
         self.cpacr
     }
 
-    /// FPCCR read value ([`fpccr::WRITABLE`] fields; the Security
-    /// Extension fields read 0).
+    /// FPCCR read value, including Secure TS.
     pub fn fpccr(&self) -> u32 {
         self.fpccr
     }
@@ -820,7 +814,7 @@ impl Scs {
             // implements (CP0/4/5/7/10/11) so firmware can enable them and
             // read the bits back. Unassigned fields are RAZ/WI.
             OFFSET_CPACR => self.cpacr = value & CPACR_IMPLEMENTED_MASK,
-            OFFSET_FPCCR => self.fpccr = value & fpccr::WRITABLE,
+            OFFSET_FPCCR => self.fpccr = value & (fpccr::WRITABLE | fpccr::TS),
             OFFSET_FPCAR => self.fpcar = value & FPCAR_MASK,
             OFFSET_FPDSCR => self.fpdscr = value & FPDSCR_MASK,
             // Anything else inside the 4KB SCS window is silently absorbed.
@@ -1158,9 +1152,9 @@ mod tests {
         // The lazy-save state (LSPACT and the USER / THREAD / *RDY /
         // SPLIMVIOL capture bits) is software R/W, as on silicon (an RTOS
         // may save / restore it); SFRDY and the other Security Extension
-        // bits (S, TS, CLRONRETS, CLRONRET, LSPENS) are RAZ/WI.
+        // bits (S, CLRONRETS, CLRONRET, LSPENS) are RAZ/WI.
         scs.write(OFFSET_FPCCR, 0xFFFF_FFFF);
-        assert_eq!(scs.read(OFFSET_FPCCR), 0xC000_077B);
+        assert_eq!(scs.read(OFFSET_FPCCR), 0xC400_077B);
         for bit in [
             fpccr::LSPACT,
             fpccr::USER,
@@ -1178,7 +1172,6 @@ mod tests {
         for bit in [
             fpccr::S,
             fpccr::SFRDY,
-            fpccr::TS,
             fpccr::CLRONRETS,
             fpccr::CLRONRET,
             fpccr::LSPENS,

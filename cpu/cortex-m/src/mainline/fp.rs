@@ -8,12 +8,8 @@
 //!   (odd `imm8` D-register lists, which transfer `imm8 DIV 2` D registers
 //!   but move the base by `imm8` words; the extra "format" word is neither
 //!   read nor written). VLSTM/VLLDM (Secure lazy FP state save/restore)
-//!   decode as `Undefined`: ARMv8-M decodes them `if !IsSecure() then
-//!   UNDEFINED`, and without a Security Extension model the core is never
-//!   Secure. A SoC running Secure executes them, so the executor
-//!   stops the emulator on them as an unmodelled instruction
-//!   (`mainline::unmodelled`) rather than delivering UNDEFINSTR. Every other row
-//!   is UNDEFINED.
+//!   require a Secure profile.
+
 //! * 64-bit transfers `VMOV Rt, Rt2, Dm` / `VMOV Rt, Rt2, Sm, Sm1` and the
 //!   reverse ([`DecodedInsn::Vmov2`]).
 //! * `VMOV.32 Dd[x], Rt` / `VMOV.32 Rt, Dd[x]`, which on a D16 bank is
@@ -131,12 +127,12 @@ pub(super) fn decode_ldst(hw1: u16, hw2: u16) -> DecodedInsn {
         };
     }
     if !p && !u && w {
-        // VLSTM (L = 0) / VLLDM (L = 1): `1110 1100 001L Rn | 0000 1010
-        // 0000 0000`. Secure-only (`if !IsSecure() then UNDEFINED`), and
-        // IsSecure() is FALSE without the Security Extension (the executor
-        // then halts on them as unmodelled, see `mainline::unmodelled`); the
-        // rest of the row is unallocated.
-        return undef(hw1);
+        // T1 only. Reject the unpredictable PC base.
+        return if dbit == 0 && hw2 == 0x0a00 && rn != 15 {
+            DecodedInsn::Vlazy { load, rn }
+        } else {
+            undef(hw1)
+        };
     }
     if p && !w {
         // VLDR / VSTR (offset form; Rn = PC is the literal form).

@@ -44,8 +44,7 @@ pub fn decode_for<P: MainlineProfile>(
     // VLSTM/VLLDM row is unallocated on Armv7-M (DDI 0403E A6.4).
     if P::FPU == FpExtension::None
         && hw1 & 0xec00 == 0xec00
-        && hw2
-            .is_some_and(|hw| hw & 0x0e00 == 0x0a00 && !super::unmodelled::is_vlstm_vlldm(hw1, hw))
+        && hw2.is_some_and(|hw| hw & 0x0e00 == 0x0a00 && !(hw1 & 0xffe0 == 0xec20 && hw == 0x0a00))
     {
         return Ok(DecodedInsn::CoprocStub {
             rt: None,
@@ -58,9 +57,10 @@ pub fn decode_for<P: MainlineProfile>(
         return Ok(insn);
     }
     let insn = decode::decode(hw1, hw2)?;
-    if (P::ARCH.is_v7()
-        && ((hw1 == 0xe97f && hw2 == Some(0xe97f))
-            || (hw2.is_none() && (hw1 & 0xff00) == 0x4700 && hw1 & 7 != 0)))
+    if (!P::SECURE && matches!(insn, DecodedInsn::Vlazy { .. }))
+        || (P::ARCH.is_v7()
+            && ((hw1 == 0xe97f && hw2 == Some(0xe97f))
+                || (hw2.is_none() && (hw1 & 0xff00) == 0x4700 && hw1 & 7 != 0)))
         || ((P::ARCH.is_v7() || P::FPU == FpExtension::FPv4Sp) && rejected_by_profile::<P>(&insn))
     {
         Ok(DecodedInsn::Undefined { halfword: hw1 })
@@ -437,6 +437,7 @@ fn rollback_free(insn: &DecodedInsn) -> bool {
         | DecodedInsn::Svc { .. }
         | DecodedInsn::TableBranch { .. }
         | DecodedInsn::Tt { .. }
+        | DecodedInsn::Vlazy { .. }
         | DecodedInsn::Undefined { .. }
         | DecodedInsn::VcvtF32ToIntRm { .. }
         | DecodedInsn::VcvtFixed { .. }
@@ -678,6 +679,7 @@ pub(crate) fn instruction_class(insn: &DecodedInsn) -> InstructionClass {
         | DecodedInsn::Mcrr { .. }
         | DecodedInsn::Mrrc { .. }
         | DecodedInsn::Cdp { .. }
+        | DecodedInsn::Vlazy { .. }
         | DecodedInsn::Undefined { .. } => InstructionClass::Exit,
     }
 }

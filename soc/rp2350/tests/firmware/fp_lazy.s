@@ -31,8 +31,7 @@
 @      +0x50 S0 the SVC handler read  +0x54 FPCCR after the FP insn
 @      +0x58 BusFault count           +0x5C CFSR seen by the BusFault handler
 @      +0x1C4..+0x200 thread S0-S15 after the return
-@   (S6, VLSTM / VLLDM, was removed: they now stop the emulator as an
-@    unmodelled instruction, see cpu::unmodelled and tests/fp_lazy.rs)
+@   S6 Secure CMSE caller frame across IRQ0 and a local FP call
 @   +0x7C 0x600D600D when every scenario ran
 @
 @ Nested / tail-chained NVIC IRQs (IRQ0 = 0x80, IRQ1 = 0x40, IRQ2 = 0xC0),
@@ -229,10 +228,32 @@ reset_handler:
     add     r0, r6, #0x288
     vstm    r0, {s0-s15}
 
+    bl      load_thread_fp
+    mov     r1, #10
+    str     r1, [r6, #MODE]
+    sub     sp, #72
+    vlstm   sp
+    bl      pend_irq0
+    mrs     r1, control
+    str     r1, [r4, #0x6c]
+    bl      fp_callee
+    vlldm   sp
+    add     sp, #72
+    vmrs    r1, fpscr
+    str     r1, [r4, #0x64]
+    add     r0, r4, #0x240
+    vstm    r0, {s0-s15}
     ldr     r1, =0x600D600D
     str     r1, [r4, #0x7C]
 all_done:
     b       all_done
+
+fp_callee:
+    movs    r0, #0
+    vmov    s0, r0
+    vmov    s15, r0
+    vmsr    fpscr, r0
+    bx      lr
 
 @ Thread FP context: S0-S15 = fp_init, FPSCR = N | RP (FPCA = 1).
 load_thread_fp:
@@ -419,7 +440,11 @@ irq0_handler:
     beq     irq0_s7
     cmp     r0, #8
     beq     irq0_s8
-    b       irq0_s9
+    cmp     r0, #10
+    bne     irq0_s9
+    ldr     r1, =REC
+    str     r0, [r1, #0x68]
+    pop     {r4-r7, pc}
 
 irq0_s7:
     ldr     r0, =FPCCR

@@ -286,15 +286,15 @@ fn decode_vmrs_vmsr_other_system_registers_are_undefined() {
 }
 
 #[test]
-fn decode_vlstm_vlldm_are_undefined_without_the_security_extension() {
-    // vlstm r0 / vlldm r1 / vlstm sp: ARMv8-M `if !IsSecure() then
-    // UNDEFINED`, and IsSecure() is FALSE without the Security Extension.
-    // The SBZ bits and CP11 / D = 1 shapes of the row are UNDEFINED too.
+fn decode_vlstm_vlldm_secure_encodings() {
+    for hw1 in [0xec20, 0xec31, 0xec2d, 0xec3d] {
+        assert!(!matches!(
+            decode(hw1, Some(0x0a00)).unwrap(),
+            DecodedInsn::Undefined { .. }
+        ));
+    }
     for (hw1, hw2) in [
-        (0xEC20, 0x0A00),
-        (0xEC31, 0x0A00),
-        (0xEC2D, 0x0A00),
-        (0xEC3D, 0x0A00),
+        (0xec2f, 0x0a00),
         (0xEC20, 0x0A01),
         (0xEC20, 0x0B00),
         (0xEC60, 0x0A00),
@@ -453,7 +453,7 @@ fn decode_fpv5_t1_data_processing() {
 fn cp10_cp11_t0_space_has_no_silent_stub_left() {
     // Across the whole T = 0 CP10/CP11 space (every hw1 prefix, all low
     // bytes of hw2 and a few Rt/Vd nibbles), no word is on the silent
-    // `CoprocStub` (VLSTM / VLLDM, the last ones, are UNDEFINED now).
+    // `CoprocStub`.
     for hw1 in (0xEC00u16..=0xEFFF).filter(|hw1| hw1 & 0xEC00 == 0xEC00) {
         for cp in [0x0A00u16, 0x0B00] {
             for hi in [0x0000u16, 0x7000, 0xF000] {

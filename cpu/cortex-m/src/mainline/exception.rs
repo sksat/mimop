@@ -77,6 +77,9 @@ const XPSR_STKALIGN_BIT: u32 = 1 << 9;
 /// FP lazy-save state needed by the CPU-only return path.
 pub trait LazyFpContext {
     fn lspact(&self) -> bool;
+    fn ts(&self) -> bool {
+        false
+    }
     fn set_lspact(&mut self, active: bool);
 }
 
@@ -156,6 +159,29 @@ pub fn push_exception_frame<Ctx, B: BusAccessor<Ctx>, P: MainlineProfile>(
     lazy_fp: bool,
     stkalign: bool,
 ) -> Result<Option<u32>, StackingFailure> {
+    push_exception_frame_with_ts(
+        state,
+        bus,
+        ctx,
+        exception_number,
+        vector,
+        lazy_fp,
+        stkalign,
+        false,
+    )
+}
+
+/// Secure FPCCR.TS extends the caller frame with S16-S31.
+pub fn push_exception_frame_with_ts<Ctx, B: BusAccessor<Ctx>, P: MainlineProfile>(
+    state: &mut GenericCpuState<P>,
+    bus: &mut B,
+    ctx: &Ctx,
+    exception_number: u16,
+    vector: u32,
+    lazy_fp: bool,
+    stkalign: bool,
+    ts: bool,
+) -> Result<Option<u32>, StackingFailure> {
     let frame_sp = state.sp();
     let on_main = state.sp_is_main();
 
@@ -180,7 +206,15 @@ pub fn push_exception_frame<Ctx, B: BusAccessor<Ctx>, P: MainlineProfile>(
     // the integer frame.
     //
     // Both frame sizes preserve SP[2] before the PushStack alignment mask.
-    let base_size: u32 = if fp_active { 104 } else { 32 };
+    // TS appends a 64-byte callee area above the reserved VPR slot.
+    let callee = P::SECURE && fp_active && ts;
+    let base_size: u32 = if callee {
+        168
+    } else if fp_active {
+        104
+    } else {
+        32
+    };
     let align_mask = if stkalign { 4 } else { 0 };
     let needs_padding = frame_sp & align_mask != 0;
     let new_sp = frame_sp.wrapping_sub(base_size) & !align_mask;
@@ -217,7 +251,7 @@ pub fn push_exception_frame<Ctx, B: BusAccessor<Ctx>, P: MainlineProfile>(
         exc_return,
         lazy_fp: lazy_area,
     };
-    let mut words = [0u32; 26];
+    let mut words = [0u32; 42];
     words[..8].copy_from_slice(&[
         state.r[0],
         state.r[1],
@@ -242,9 +276,16 @@ pub fn push_exception_frame<Ctx, B: BusAccessor<Ctx>, P: MainlineProfile>(
         words[8..24].copy_from_slice(&state.s[..16]);
         words[24] = state.fpscr;
         words[25] = 0; // reserved
+        if callee {
+            words[26..].copy_from_slice(&state.s[16..]);
+        }
     }
     store_words(bus, ctx, new_sp, &words[..written_words as usize]).map_err(fail)?;
 
+    if callee && !lazy {
+        state.s.fill(0);
+        state.fpscr = 0;
+    }
     // Commit the new stack pointer to whichever bank we just stacked on.
     if on_main {
         state.set_sp_main(new_sp);
@@ -391,9 +432,20 @@ pub fn exception_return<Ctx, B: BusAccessor<Ctx>, P: MainlineProfile>(
     // Atomic unstacking (fault step F2): preflight and read the whole
     // frame before committing anything, so an UNSTKERR leaves every
     // register, SP and the local monitor as they were.
-    let base_size: u32 = if extended { 104 } else { 32 };
-    let read_words = if restore_fp { 26 } else { 8 };
-    let mut words = [0u32; 26];
+    let callee = P::SECURE && extended && lazy_fp.ts();
+    let base_size: u32 = if callee {
+        168
+    } else if extended {
+        104
+    } else {
+        32
+    };
+    let read_words = if restore_fp {
+        base_size as usize / 4
+    } else {
+        8
+    };
+    let mut words = [0u32; 42];
     let frame = &mut words[..read_words];
     if !try_load_words(bus, ctx, frame_sp, frame) {
         load_words_slow(bus, ctx, frame_sp, frame)?;
@@ -425,9 +477,9 @@ pub fn exception_return<Ctx, B: BusAccessor<Ctx>, P: MainlineProfile>(
         lazy_fp.set_lspact(false);
     }
     if restore_fp {
-        // Restore S0-S15 from SP+0x20..+0x5C and FPSCR from SP+0x60. S16-S31
-        // are callee-saved and were never stacked, so they are intentionally
-        // left untouched (the handler "owns" them across the return).
+        if callee {
+            state.s[16..].copy_from_slice(&words[26..]);
+        }
         state.s[..16].copy_from_slice(&words[8..24]);
         // FPSCR reserved bits are RES0 (RAZ/WI), as for VMSR.
         state.fpscr = words[24] & super::softfp::FPSCR_MASK;

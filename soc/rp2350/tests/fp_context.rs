@@ -235,11 +235,7 @@ fn asm_firmware_fp_context_creation() {
     // R: reset values and masks through the CPU bus.
     assert_eq!(rec(0x00), 0xC000_0000, "FPCCR reset: ASPEN | LSPEN");
     assert_eq!(rec(0x04), 0, "FPDSCR reset");
-    assert_eq!(
-        rec(0x08),
-        0xC000_077B,
-        "FPCCR: lazy state R/W, Security Extension fields RAZ/WI"
-    );
+    assert_eq!(rec(0x08), 0xC400_077B, "FPCCR: lazy state and TS R/W");
     assert_eq!(rec(0x0C), 0x07C0_0000, "FPDSCR: AHP/DN/FZ/RMode");
     assert_eq!(rec(0x10), 0xFFFF_FFF8, "FPCAR: [2:0] RES0");
 

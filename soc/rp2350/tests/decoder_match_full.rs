@@ -30,6 +30,9 @@ fn profile_only_class(hw1: u16, hw2: Option<u16>) -> Option<&'static str> {
     let Some(hw2) = hw2 else {
         return ((hw1 & 0xff00) == 0x4700 && hw1 & 7 != 0).then_some("BXNS/BLXNS");
     };
+    if hw1 & 0xffe0 == 0xec20 && hw2 == 0x0a00 {
+        return Some("VLSTM/VLLDM");
+    }
     if hw1 == 0xe97f && hw2 == 0xe97f {
         return Some("SG");
     }
@@ -658,7 +661,7 @@ const STRUCTURAL_ALLOWLIST: &[(&str, usize)] = &[
     ("ubfx: lsb/width edge encodings (deferred [2b])", 913_408),
     (
         "vfp: FPv5-SP single-precision decode, spec pending (FPU PoC)",
-        1_615_718,
+        1_615_748,
     ),
 ];
 
@@ -693,10 +696,10 @@ fn structural_slice(insn: &DecodedInsn) -> Option<&'static str> {
         // 134,217,728 words) has no isa_spec coverage yet. The words the
         // decoder accepts are split into three pinned slices so any
         // decoder refinement moves an exact count; the remaining
-        // 15,161,498 words decode as `Undefined` and are not gap words:
+        // 15,161,468 words decode as `Undefined` and are not gap words:
         //
-        //   33,030,144 lossless + 84,410,368 stub + 1,615,718 vfp
-        //     + 15,161,498 Undefined = 134,217,728
+        //   33,030,144 lossless + 84,410,368 stub + 1,615,748 vfp
+        //     + 15,161,468 Undefined = 134,217,728
         //
         // * Non-FP (coproc ∉ {10, 11}) MCR/MRC/MCRR/MRRC/CDP and their `2`
         //   forms decode losslessly since Phase R-4 coproc Step 0 and run
@@ -709,8 +712,7 @@ fn structural_slice(insn: &DecodedInsn) -> Option<&'static str> {
         //   (16 values): (30 + 16) × 16 × 2 (T) = 1,472 hw1 prefixes × 14
         //   coprocessors × 4,096 = 84,410,368. VLSTM/VLLDM (hw1 =
         //   EC2x/EC3x, CP10: 32 × 4,096 = 131,072) left the stub: they are
-        //   UNDEFINED outside Secure state and no Security Extension is
-        //   modelled. Since the FPv5-SP-D16 completeness work every
+        //   Secure-only (30 T1 encodings). Since the FPv5-SP-D16 completeness work every
         //   CP10/CP11 word is a VFP variant or `Undefined` (the T = 1
         //   FpStub is gone).
         // * The FPv5-SP-D16 instructions (F1-F5, the 2/3-register groups
@@ -723,7 +725,7 @@ fn structural_slice(insn: &DecodedInsn) -> Option<&'static str> {
         //   The R-4 residual sweep then made 64-bit VMOV with Rt/Rt2 = SP
         //   (UNPREDICTABLE in T32) `Undefined`: −2,679 = (29 write + 28
         //   read Rt/Rt2 pairs involving SP) × 47 Dm/Sm:Sm1 operands →
-        //   1,615,718.
+        //   1,615,748.
         DecodedInsn::Mcr { .. }
         | DecodedInsn::Mrc { .. }
         | DecodedInsn::Mcrr { .. }
@@ -840,6 +842,7 @@ fn structural_slice(insn: &DecodedInsn) -> Option<&'static str> {
         | DecodedInsn::VfnmsF32 { .. }
         | DecodedInsn::Vldr64 { .. }
         | DecodedInsn::Vstr64 { .. }
+        | DecodedInsn::Vlazy { .. }
         | DecodedInsn::Vldm { .. }
         | DecodedInsn::Vstm { .. }
         | DecodedInsn::Vmov2 { .. }

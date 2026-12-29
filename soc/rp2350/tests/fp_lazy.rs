@@ -220,6 +220,7 @@ fn secure_context_opens_when_either_bit_is_missing() {
         assert_eq!(state(&sys).reg.fpscr, 0x02000000);
     }
 }
+
 #[test]
 fn secure_msr_sfpa_is_unprivileged() {
     for control in [0, 1] {
@@ -230,6 +231,7 @@ fn secure_msr_sfpa_is_unprivileged() {
         assert_eq!(state(&sys).reg.r[1], if control == 0 { 12 } else { 9 });
     }
 }
+
 #[test]
 fn basic_exception_restores_sfpa_independently_of_fpca() {
     let mut sys = setup(&[0xdf00], SFPA);
@@ -244,26 +246,162 @@ fn basic_exception_restores_sfpa_independently_of_fpca() {
 }
 
 #[test]
-fn vlstm_and_vlldm_stop_the_emulator_as_unmodelled() {
-    // The decoder refuses them (`if !IsSecure() then UNDEFINED`, and this
-    // model has no Security Extension), but RP2350 silicon runs Secure and
-    // executes them, so they halt as an unmodelled instruction instead of
-    // being delivered as a UsageFault the firmware never sees on silicon.
-    for insn in [VLSTM_R0, VLLDM_R0] {
-        let mut sys = setup(&[insn.0, insn.1], FPCA);
-        sys.scs0.write(SHCSR, USGFAULTENA);
-        state_mut(&mut sys).reg.r[0] = 0x2002_0000;
-        sys.scs0.activate_lazy_fp(AREA, fpccr::HFRDY);
-        assert!(!sys.step_one(), "{insn:x?}: must halt");
-        let reason = sys.halt_reason().unwrap();
-        assert!(
-            reason.contains("UnmodelledInstruction"),
-            "{insn:x?}: {reason}"
+fn ts_includes_callee_registers_and_clears_the_bank() {
+    for lazy in [0, fpccr::LSPEN] {
+        let mut sys = setup(
+            &[
+                VLSTM_R0.0,
+                VLSTM_R0.1,
+                VMOV_S0_S1.0,
+                VMOV_S0_S1.1,
+                VLLDM_R0.0,
+                VLLDM_R0.1,
+            ],
+            SFPA | FPCA,
         );
-        assert_eq!(sys.scs0.cfsr(), 0, "{insn:x?}: no UNDEFINSTR");
-        assert_eq!(state(&sys).reg.exception_number, 0, "{insn:x?}");
-        assert_eq!(mem(&sys, 0x2002_0000), 0, "nothing stored");
-        assert_eq!(mem(&sys, AREA), 0, "no PreserveFPState either");
+        sys.scs0.write(OFFSET_FPCCR, fpccr::TS | lazy);
+        state_mut(&mut sys).reg.r[0] = AREA;
+        let saved = state(&sys).reg.s;
+        step(&mut sys);
+        step(&mut sys);
+        assert_eq!(mem(&sys, AREA + 0x48), saved[16]);
+        assert_eq!(mem(&sys, AREA + 0x84), saved[31]);
+        assert_eq!(state(&sys).reg.s, [0; 32]);
+        assert_eq!(state(&sys).reg.fpscr, 0);
+        step(&mut sys);
+        assert_eq!(state(&sys).reg.s, saved);
+    }
+}
+
+#[test]
+fn ts_exception_frame_includes_s16_to_s31() {
+    for lazy in [0, fpccr::LSPEN] {
+        let mut sys = setup(&[0xdf00], SFPA | FPCA);
+        sys.scs0.write(OFFSET_FPCCR, fpccr::TS | lazy);
+        sys.bus
+            .sram_mut()
+            .load(handler(11), &[0xb0, 0xee, 0x60, 0x0a, 0x70, 0x47]);
+        let saved = state(&sys).reg.s;
+        step(&mut sys);
+        assert_eq!(state(&sys).reg.sp(), STACK_TOP - 168);
+        step(&mut sys);
+        assert_eq!(state(&sys).reg.s, [0; 32]);
+        assert_eq!(mem(&sys, STACK_TOP - 4), saved[31]);
+        step(&mut sys);
+        assert_eq!(state(&sys).reg.s, saved);
+        assert_eq!(state(&sys).reg.sp(), STACK_TOP);
+    }
+}
+
+fn transfer(insn: (u16, u16), control: u8, addr: u32) -> Rp2350System {
+    let mut sys = setup(&[insn.0, insn.1], control);
+    state_mut(&mut sys).reg.r[0] = addr;
+    sys.scs0.write(SHCSR, USGFAULTENA | BUSFAULTENA);
+    sys
+}
+
+#[test]
+fn secure_transfer_checks_in_order() {
+    for insn in [VLSTM_R0, VLLDM_R0] {
+        let mut sys = transfer(insn, FPCA, 3);
+        sys.scs0.write(0xd88, 0);
+        sys.scs0.activate_lazy_fp(AREA, 0);
+        step(&mut sys);
+        assert_eq!(state(&sys).reg.control(), FPCA);
+        assert!(lspact(&sys));
+        for (cpacr, expected) in [(0, CFSR_NOCP), (CPACR_FULL, 1 << 24)] {
+            let mut sys = transfer(insn, SFPA, 4);
+            sys.scs0.write(0xd88, cpacr);
+            step(&mut sys);
+            assert_eq!(sys.scs0.cfsr(), expected);
+            assert_eq!(state(&sys).reg.exception_number, 6);
+            assert_eq!(state(&sys).reg.control(), 0);
+            assert_ne!(mem(&sys, STACK_TOP - 4) & (1 << 20), 0);
+        }
+        let mut sys = transfer(insn, SFPA, 0x30000000);
+        sys.scs0.write(OFFSET_FPCCR, 0);
+        step(&mut sys);
+        assert_eq!(state(&sys).reg.exception_number, 5);
+        assert_eq!(mem(&sys, STACK_TOP - 8), CODE_BASE);
+        assert_eq!(state(&sys).reg.s[0], 0x40000000);
+    }
+}
+
+#[test]
+fn lazy_save_and_unaligned_cancel() {
+    let mut sys = setup(
+        &[VLSTM_R0.0, VLSTM_R0.1, VLLDM_R0.0, VLLDM_R0.1],
+        SFPA | FPCA | 1,
+    );
+    sys.scs0.write(SHCSR, BUSFAULTENA | USGFAULTENA);
+    state_mut(&mut sys).reg.r[0] = AREA;
+    step(&mut sys);
+    assert_eq!(state(&sys).reg.control(), SFPA | 1);
+    assert_eq!(sys.scs0.fpcar(), AREA);
+    assert_eq!(
+        sys.scs0.fpccr(),
+        fpccr::RESET
+            | fpccr::LSPACT
+            | fpccr::USER
+            | fpccr::THREAD
+            | fpccr::HFRDY
+            | fpccr::BFRDY
+            | fpccr::UFRDY
+    );
+    assert_eq!(mem(&sys, AREA), 0);
+    state_mut(&mut sys).reg.r[0] = 3;
+    step(&mut sys);
+    assert!(!lspact(&sys));
+    assert_eq!(state(&sys).reg.control(), SFPA | FPCA | 1);
+    assert_eq!(state(&sys).reg.fpscr, 0x00400000);
+}
+
+#[test]
+fn eager_round_trip_without_aspen() {
+    let mut sys = setup(
+        &[VLSTM_R0.0, VLSTM_R0.1, VLLDM_R0.0, VLLDM_R0.1],
+        SFPA | FPCA,
+    );
+    sys.scs0.write(OFFSET_FPCCR, 0);
+    state_mut(&mut sys).reg.r[0] = AREA;
+    let saved = state(&sys).reg.s;
+    step(&mut sys);
+    assert_eq!(state(&sys).reg.control(), SFPA);
+    assert_eq!(mem(&sys, AREA + 64), 0x00400000);
+    for i in 0..16 {
+        assert_eq!(mem(&sys, AREA + 4 * i), 0x40000000 + i);
+    }
+    state_mut(&mut sys).reg.s[..16].fill(0);
+    state_mut(&mut sys).reg.fpscr = 0;
+    step(&mut sys);
+    assert_eq!(state(&sys).reg.control(), SFPA | FPCA);
+    assert_eq!(state(&sys).reg.s, saved);
+    assert_eq!(state(&sys).reg.fpscr, 0x00400000);
+}
+
+#[test]
+fn vlstm_conflict_stops_before_alignment() {
+    let mut sys = transfer(VLSTM_R0, SFPA, 3);
+    sys.scs0.activate_lazy_fp(AREA, 0);
+    assert!(!sys.step_one());
+    assert!(sys.halt_reason().unwrap().contains("LSERR"));
+    assert_eq!(sys.scs0.cfsr(), 0);
+}
+
+#[test]
+fn late_frame_fault_keeps_the_instruction_restartable() {
+    for insn in [VLSTM_R0, VLLDM_R0] {
+        let addr = 0x2008_2000 - 0x80;
+        let mut sys = transfer(insn, SFPA | FPCA, addr);
+        sys.set_fault_policy(mimop_rp2350::system::FaultPolicy::HaltBeforeDelivery);
+        sys.scs0.write(OFFSET_FPCCR, fpccr::TS);
+        let saved = state(&sys).reg.s;
+        assert!(!sys.step_one());
+        assert_eq!(state(&sys).reg.pc(), CODE_BASE);
+        assert_eq!(state(&sys).reg.s, saved);
+        assert_eq!(state(&sys).reg.fpscr, 0x0040_0000);
+        assert_eq!(state(&sys).reg.control(), SFPA | FPCA);
+        assert_eq!(mem(&sys, addr), 0);
     }
 }
 
@@ -309,6 +447,10 @@ fn asm_firmware_lazy_fp_context_preservation() {
     let lazy = fpccr::ASPEN | fpccr::LSPEN | fpccr::LSPACT;
     let thread_capture = fpccr::THREAD | fpccr::HFRDY | fpccr::BFRDY | fpccr::UFRDY;
 
+    assert_eq!(thread_s(0x240), fp_init, "CMSE caller registers");
+    assert_eq!(rec(0x64), FPSCR_THR);
+    assert_eq!(rec(0x68), 10, "IRQ ran");
+    assert_eq!(rec(0x6c) & 12, 8, "basic frame restores SFPA");
     // S1: entry only reserved the area and recorded it.
     assert_eq!(rec(0x00), lazy | thread_capture, "FPCCR in the handler");
     assert_eq!(rec(0x04), rec(0x08) + 0x20, "FPCAR = frame + 0x20");

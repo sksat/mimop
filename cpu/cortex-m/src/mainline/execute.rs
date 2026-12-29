@@ -17,6 +17,8 @@ use super::{FpExtension, MainlineArch};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum CpuError<P: MainlineProfile> {
+    /// VLSTM encountered a pending lazy save. Exception 7 is unavailable.
+    SecureFaultLSERR,
     NonSecureExecution {
         target: u32,
     },
@@ -722,7 +724,7 @@ pub(crate) fn execute_fp_check<Ctx, B: BusAccessor<Ctx>, P: MainlineProfile>(
     Ok(())
 }
 
-/// ARMv8-M `PreserveFPState` (no Security Extension): store S0-S15 at
+/// ARMv8-M `PreserveFPState`: store S0-S15 at
 /// FPCAR..+0x3C and FPSCR at FPCAR+0x40 — the FP area of the extended
 /// frame a lazy exception entry reserved — then clear FPCCR.LSPACT.
 ///
@@ -734,11 +736,11 @@ pub(crate) fn execute_fp_check<Ctx, B: BusAccessor<Ctx>, P: MainlineProfile>(
 /// stores nothing ([`LazyFpFault::Bus`]); LSPACT then stays set and the
 /// system layer decides between retrying and abandoning the save
 /// (the SoC lazy-FP fault handler). The registers keep their
-/// values afterwards (architecturally UNKNOWN). The recorded privilege and
+/// values with TS clear and are zeroed with TS set. The recorded privilege and
 /// priority (FPCCR.USER / HFRDY) also select the MPU check of the stores
 /// ([`BusAccessor::set_access_mode`]; a denial is MemManage MLSPERR).
 fn preserve_fp_state<Ctx, B: BusAccessor<Ctx>, P: MainlineProfile>(
-    state: &CpuState<P>,
+    state: &mut CpuState<P>,
     bus: &mut B,
     ctx: &Ctx,
     fpccr_value: u32,
@@ -747,6 +749,7 @@ fn preserve_fp_state<Ctx, B: BusAccessor<Ctx>, P: MainlineProfile>(
     if !coproc_access::cp_enabled(coproc_access::read_cpacr(bus, ctx), 10, privileged) {
         return Err(CpuError::LazyFpSave(LazyFpFault::NoCp));
     }
+    let callee = P::SECURE && fpccr_value & fpccr::TS != 0;
     if fpccr_value & fpccr::SPLIMVIOL == 0 {
         let fpcar = bus.read_sysreg32(ctx, FPCAR_ADDR).unwrap_or(0) & FPCAR_MASK;
         // The FP area is written with the owner's privilege and recorded
@@ -756,9 +759,13 @@ fn preserve_fp_state<Ctx, B: BusAccessor<Ctx>, P: MainlineProfile>(
             privileged,
             negative_priority: fpccr_value & fpccr::HFRDY == 0,
         });
-        let stored = store_fp_area(state, bus, ctx, fpcar);
+        let stored = store_fp_area(state, bus, ctx, fpcar, callee);
         bus.set_access_mode(prev);
         stored.map_err(|e| CpuError::LazyFpSave(LazyFpFault::Bus(e)))?;
+    }
+    if callee {
+        state.s.fill(0);
+        state.fpscr = 0;
     }
     // A failed write leaves FPCCR unchanged; a bus without the SCS (bare
     // `MockBus`) never gets here (it reads LSPACT = 0).
@@ -773,12 +780,88 @@ fn store_fp_area<Ctx, B: BusAccessor<Ctx>, P: MainlineProfile>(
     bus: &mut B,
     ctx: &Ctx,
     fpcar: u32,
+    callee: bool,
 ) -> Result<(), BusError> {
     preflight_words(bus, ctx, fpcar, 17, BusAccessKind::Write)?;
+    if callee {
+        preflight_words(bus, ctx, fpcar.wrapping_add(0x48), 16, BusAccessKind::Write)?;
+    }
     for (i, &value) in state.s[..16].iter().enumerate() {
         bus.write32(ctx, fpcar.wrapping_add(4 * i as u32), value)?;
     }
-    bus.write32(ctx, fpcar.wrapping_add(0x40), state.fpscr)
+    bus.write32(ctx, fpcar.wrapping_add(0x40), state.fpscr)?;
+    if callee {
+        for (i, &value) in state.s[16..].iter().enumerate() {
+            bus.write32(ctx, fpcar.wrapping_add(0x48 + 4 * i as u32), value)?;
+        }
+    }
+    Ok(())
+}
+
+/// VLSTM and VLLDM operate on an existing Secure context. Neither invokes ExecuteFPCheck.
+fn secure_fp_transfer<Ctx, B: BusAccessor<Ctx>, P: MainlineProfile>(
+    state: &mut CpuState<P>,
+    bus: &mut B,
+    ctx: &Ctx,
+    rn: u8,
+    load: bool,
+) -> Result<bool, CpuError<P>> {
+    if state.control() & CONTROL_SFPA == 0 {
+        return Ok(true);
+    }
+    if !fpu_enabled(state, bus, ctx) {
+        return Err(CpuError::NoCoprocessor);
+    }
+    let flags = bus.read_sysreg32(ctx, FPCCR_ADDR)?;
+    let addr = state.read_reg(rn);
+    let callee = flags & fpccr::TS != 0;
+    if flags & fpccr::LSPACT != 0 {
+        if !load {
+            return Err(CpuError::SecureFaultLSERR);
+        }
+        bus.write32(ctx, FPCCR_ADDR, flags & !fpccr::LSPACT)?;
+    } else if !addr.is_multiple_of(8) {
+        return Err(BusError::Alignment {
+            address: addr,
+            width: AccessWidth::Word,
+        }
+        .into());
+    } else if load {
+        // Commit only after every load succeeds. The VPR slot is absent.
+        let mut regs = state.s;
+        load_words_slow(bus, ctx, addr, &mut regs[..16])?;
+        let fpscr = bus.read32(ctx, addr.wrapping_add(64))?;
+        if callee {
+            load_words_slow(bus, ctx, addr.wrapping_add(0x48), &mut regs[16..])?;
+        }
+        state.s = regs;
+        state.fpscr = fpscr & super::softfp::FPSCR_MASK;
+    } else if flags & fpccr::LSPEN != 0 {
+        bus.activate_lazy_fp(
+            ctx,
+            addr,
+            mimop_core::bus::LazyFpOwner {
+                privileged: coproc_access::is_privileged(state),
+                thread: state.mode() == ExecMode::Thread,
+                primask: state.primask,
+                basepri: state.basepri,
+                faultmask: state.faultmask,
+            },
+        )?;
+    } else {
+        store_fp_area(state, bus, ctx, addr, callee)?;
+        // With TS clear, InvalidateFPRegs permits retaining the caller values.
+        if callee {
+            state.s.fill(0);
+            state.fpscr = 0;
+        }
+    }
+    if load {
+        state.set_control_bits(CONTROL_FPCA);
+    } else {
+        state.clear_control_bits(CONTROL_FPCA);
+    }
+    Ok(true)
 }
 
 /// Whether an instruction belongs to the VFP subset that is gated by
@@ -1771,9 +1854,7 @@ pub(crate) fn execute_resolved<Ctx, B: BusAccessor<Ctx>, P: MainlineProfile>(
             let (hw1, hw2) = resolved.halfwords();
             // RP2350 Undefined encodings report a narrow decoded width even
             // when their fetched encoding was Thumb-32.
-            if decode::is_32bit_prefix(hw1)
-                && super::unmodelled::is_unmodelled_defined_for::<P>(hw1, hw2)
-            {
+            if decode::is_32bit_prefix(hw1) && super::unmodelled::is_unmodelled_defined(hw1, hw2) {
                 return Err(CpuError::UnmodelledInstruction { hw1, hw2 });
             }
         }
@@ -1942,7 +2023,9 @@ pub(crate) fn execute_resolved<Ctx, B: BusAccessor<Ctx>, P: MainlineProfile>(
     }
 
     #[cfg(debug_assertions)]
-    debug_assert!(is_vfp || (state.s, state.fpscr) == debug_fp);
+    debug_assert!(
+        is_vfp || matches!(insn, DecodedInsn::Vlazy { .. }) || (state.s, state.fpscr) == debug_fp
+    );
     Ok(flags)
 }
 
@@ -2942,6 +3025,7 @@ fn execute_cold_body<Ctx, B: BusAccessor<Ctx>, P: MainlineProfile>(
             Ok(true)
         }
 
+        DecodedInsn::Vlazy { load, rn } => secure_fp_transfer(state, bus, ctx, rn, load),
         DecodedInsn::Undefined { halfword } => Err(CpuError::UndefinedInstruction { halfword }),
         _ => unreachable!("handled by execute_hot_body, transfer_registers or execute_vfp_body"),
     }
@@ -4297,6 +4381,7 @@ mod tests {
         VfnmsF32 => [0xeed3_5a85, 0xee91_fa05, 0xeede_ea04, 0xee96_ea8f],
         Vldr64 => [0xed1b_ab65, 0xed9a_fbba, 0xed15_9be7, 0xed18_4b47],
         Vstr64 => [0xed82_fb45, 0xed0d_9b20, 0xed8e_1b36, 0xed8a_dbfa],
+        Vlazy => [0xec20_0a00, 0xec3d_0a00],
         Vldm => [0xecb0_7a01, 0xed76_4a0b, 0xecfe_7a0f, 0xed7d_4a17, 0xecb2_5b0f],
         Vstm => [0xecab_5b08, 0xec86_2a06, 0xec8b_5b13, 0xed26_0b05],
         Vmov2 => [0xec52_6a14, 0xec5b_ca13, 0xec46_ca30, 0xec51_cb1c],

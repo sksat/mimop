@@ -7,8 +7,7 @@
 //!   `(hw1 & 0xEC00) == 0xEC00`) that decodes as `Undefined` (UDF aside) —
 //!   typical gcc-compiled C must not hit an unimplemented integer encoding;
 //! * any **coprocessor/FP** word that decodes as `Undefined`, except the
-//!   documented [`is_d16_to_d31`] unwinder words and the Secure-only
-//!   [`is_vlstm_vlldm`] words;
+//!   documented [`is_d16_to_d31`] unwinder words;
 //! * any word that decodes as the silent no-op `CoprocStub`, except the
 //!   documented [`is_iwmmxt_unwinder`] words;
 //! * any disagreement between objdump's DSP-extension mnemonics
@@ -54,16 +53,6 @@ fn gcc_print(flags: &[&str], what: &str) -> Option<String> {
 /// (and unreachable: no frame on this target describes them).
 fn is_d16_to_d31(hw1: u16, hw2: u16) -> bool {
     matches!((hw1, hw2), (0xECD0, 0x0B20) | (0xECC0, 0x0B20))
-}
-
-/// VLSTM / VLLDM (`1110 1100 001L Rn | 0000 1010 0000 0000`, exact
-/// hw2): Secure lazy FP state save/restore in the soft-float libgcc's
-/// `__gnu_cmse_nonsecure_call`. ARMv8-M makes them UNDEFINED outside
-/// Secure state, and without a Security Extension model the core is never
-/// Secure, so they decode as `Undefined`; the executor then halts on them
-/// as an unmodelled instruction (`cpu::unmodelled`).
-fn is_vlstm_vlldm(hw1: u16, hw2: u16) -> bool {
-    hw1 & 0xFFE0 == 0xEC20 && hw2 == 0x0A00
 }
 
 /// iWMMXt LDC/STC{L,2} on coprocessor 1 (`wldrd`/`wstrd`/`wldrw`/`wstrw`,
@@ -172,19 +161,6 @@ fn parse_words_handles_every_objdump_line_shape() {
 
 #[test]
 fn allowlist_predicates_match_only_the_documented_words() {
-    // VLSTM sp / VLLDM sp (libgcc cmse) and the assembler's vlstm r0 / vlldm r1.
-    for (hw1, hw2) in [
-        (0xEC2D, 0x0A00),
-        (0xEC3D, 0x0A00),
-        (0xEC20, 0x0A00),
-        (0xEC31, 0x0A00),
-    ] {
-        assert!(is_vlstm_vlldm(hw1, hw2), "{hw1:04x} {hw2:04x}");
-        assert!(matches!(
-            decode(hw1, Some(hw2)).unwrap(),
-            DecodedInsn::Undefined { .. }
-        ));
-    }
     // iWMMXt unwinder words: ldcl/stcl p1 (objdump-undefined) and ldc2/stc2 p1.
     for (hw1, hw2) in [
         (0xECF0, 0xF102),
@@ -213,8 +189,6 @@ fn allowlist_predicates_match_only_the_documented_words() {
     ] {
         assert!(!is_iwmmxt_unwinder(hw1, hw2), "{hw1:04x} {hw2:04x}");
     }
-    assert!(!is_vlstm_vlldm(0xEC90, 0x0A04));
-    assert!(!is_vlstm_vlldm(0xEC20, 0x0B00));
     for (hw1, hw2) in [(0xECD0, 0x0B20), (0xECC0, 0x0B20)] {
         assert!(is_d16_to_d31(hw1, hw2));
         assert!(matches!(
@@ -343,11 +317,6 @@ fn libc_and_libgcc_words_all_decode() {
                 DecodedInsn::Undefined { .. } if coproc_space && is_d16_to_d31(hw1, lo) => {
                     *allowed
                         .entry(format!("UNDEF {mnemonic} (D16-D31 unwinder)"))
-                        .or_default() += 1;
-                }
-                DecodedInsn::Undefined { .. } if coproc_space && is_vlstm_vlldm(hw1, lo) => {
-                    *allowed
-                        .entry(format!("UNDEF {mnemonic} (Secure-only lazy FP)"))
                         .or_default() += 1;
                 }
                 DecodedInsn::Undefined { .. } => fail("UNDEF"),

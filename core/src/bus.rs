@@ -57,6 +57,16 @@ pub enum CpuAccessMode {
     VectorTable,
 }
 
+/// Context captured by a Secure lazy FP store for fault delivery.
+#[derive(Clone, Copy, Debug)]
+pub struct LazyFpOwner {
+    pub privileged: bool,
+    pub thread: bool,
+    pub primask: bool,
+    pub basepri: u8,
+    pub faultmask: bool,
+}
+
 /// Core bus access abstraction, generic over access context.
 /// `Ctx` is SoC-specific (e.g., RP2040 provides MasterId).
 pub trait BusAccessor<Ctx> {
@@ -84,6 +94,16 @@ pub trait BusAccessor<Ctx> {
     /// bypass the privilege check for architectural reads and skip MMIO bookkeeping.
     fn read_sysreg32(&mut self, ctx: &Ctx, address: u32) -> Result<u32, BusError> {
         self.read32(ctx, address)
+    }
+
+    /// Record VLSTM through the core-local exception controller.
+    fn activate_lazy_fp(
+        &mut self,
+        _ctx: &Ctx,
+        address: u32,
+        _owner: LazyFpOwner,
+    ) -> Result<(), BusError> {
+        Err(BusError::Unmapped { address })
     }
 
     fn write8(&mut self, ctx: &Ctx, address: u32, value: u8) -> Result<(), BusError>;

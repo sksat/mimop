@@ -81,7 +81,7 @@ use crate::cpu::CpuState;
 use crate::cpu::coproc::is_privileged;
 use crate::cpu::exception::{
     StackingFailure, StackingFault, enter_after_failed_stacking, enter_tail_chained,
-    push_exception_frame, vector_address,
+    push_exception_frame_with_ts, vector_address,
 };
 use crate::cpu::execute::{CpuError, LazyFpFault};
 use crate::cpu::state::ExecMode;
@@ -523,6 +523,7 @@ pub fn classify(err: &CpuError) -> Option<FaultCause> {
         | CpuError::UnmodelledInstruction { .. }
         | CpuError::Breakpoint { .. }
         | CpuError::CoprocessorFault { .. }
+        | CpuError::SecureFaultLSERR
         | CpuError::NonSecureExecution { .. } => None,
     }
 }
@@ -761,7 +762,16 @@ fn take_exception_inner<Ctx, B: BusAccessor<Ctx>>(
     // before the push commits the handler state.
     let capture =
         (lspen && state.control() & FPCA_BIT != 0).then(|| lazy_fp_capture(state, scs, nvic, exec));
-    match push_exception_frame(state, bus, ctx, target.number(), vector, lspen, true) {
+    match push_exception_frame_with_ts(
+        state,
+        bus,
+        ctx,
+        target.number(),
+        vector,
+        lspen,
+        true,
+        scs.fpccr() & fpccr::TS != 0,
+    ) {
         Ok(lazy) => {
             if let (Some(fpcar), Some(capture)) = (lazy, capture) {
                 record_lazy_fp(scs, fpcar, capture);
@@ -794,14 +804,41 @@ const FPCA_BIT: u8 = 0x04;
 /// DebugMonitor model). The stack limit of the stack the frame goes on is
 /// returned for the SPLIMVIOL check.
 fn lazy_fp_capture(state: &CpuState, scs: &Scs, nvic: &Nvic, exec: i16) -> (u32, u32) {
+    let bits = capture_fp_flags(
+        scs,
+        nvic,
+        exec,
+        is_privileged(state),
+        state.mode() == ExecMode::Thread,
+    );
+    (bits, state.sp_limit(state.sp_is_main()))
+}
+
+/// VLSTM uses ExecutionPriority but ignores stack limits even with Rn = SP.
+pub(crate) fn activate_vlstm(
+    scs: &mut Scs,
+    nvic: &Nvic,
+    address: u32,
+    owner: mimop_core::bus::LazyFpOwner,
+) {
+    let mask = IrqMask {
+        primask: owner.primask,
+        basepri: owner.basepri,
+        faultmask: owner.faultmask,
+    };
+    let exec = boost_mask(mask, scs, base_priority(scs, nvic));
+    let flags = capture_fp_flags(scs, nvic, exec, owner.privileged, owner.thread);
+    scs.activate_lazy_fp(address, flags);
+}
+fn capture_fp_flags(scs: &Scs, nvic: &Nvic, exec: i16, privileged: bool, thread: bool) -> u32 {
     let ready = |exc: Exception, enable: u32| {
         scs.shcsr_bit(enable) && exec > exception_priority(exc, scs, nvic)
     };
     let mut bits = 0;
-    if !is_privileged(state) {
+    if !privileged {
         bits |= fpccr::USER;
     }
-    if state.mode() == ExecMode::Thread {
+    if thread {
         bits |= fpccr::THREAD;
     }
     if exec > -1 {
@@ -816,7 +853,7 @@ fn lazy_fp_capture(state: &CpuState, scs: &Scs, nvic: &Nvic, exec: i16) -> (u32,
     if ready(Exception::UsageFault, shcsr::USGFAULTENA) {
         bits |= fpccr::UFRDY;
     }
-    (bits, state.sp_limit(state.sp_is_main()))
+    bits
 }
 
 /// Record the lazy save of the FP area at `fpcar` (ARMv8-M `UpdateFPCCR`

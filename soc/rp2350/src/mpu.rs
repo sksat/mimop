@@ -922,6 +922,15 @@ impl<'m, Ctx, B: BusAccessor<Ctx>, P: MpuPolicyStorage<'m, Ctx>> BusAccessor<Ctx
     }
 
     #[inline(always)]
+    fn activate_lazy_fp(
+        &mut self,
+        ctx: &Ctx,
+        address: u32,
+        owner: mimop_core::bus::LazyFpOwner,
+    ) -> Result<(), BusError> {
+        self.inner.activate_lazy_fp(ctx, address, owner)
+    }
+    #[inline(always)]
     fn read_sysreg32(&mut self, ctx: &Ctx, address: u32) -> Result<u32, BusError> {
         // PPB data reads bypass MPU regions even with the MPU enabled and
         // under an overridden (lazy FP) access mode. Preserve the ordinary

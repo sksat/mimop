@@ -255,6 +255,14 @@ impl<'a, 'm, M: Mode, L: CoreBusStorage<'a, ()>, P: MpuPolicyStorage<'m, ()>> Bu
         true
     }
 
+    fn activate_lazy_fp(
+        &mut self,
+        ctx: &(),
+        address: u32,
+        owner: mimop_core::bus::LazyFpOwner,
+    ) -> Result<(), BusError> {
+        self.inner.activate_lazy_fp(ctx, address, owner)
+    }
     fn read_sysreg32(&mut self, ctx: &(), address: u32) -> Result<u32, BusError> {
         self.inner.read_sysreg32(ctx, address)
     }

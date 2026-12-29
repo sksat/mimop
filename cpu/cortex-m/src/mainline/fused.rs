@@ -270,7 +270,9 @@ fn execute_resolved_slow<Ctx, B: BusAccessor<Ctx>, P: MainlineProfile>(
         || resolved.flags.has(InsnFlags::IT)
         || eval_condition((state.it_state >> 4) & 0xf, &state.apsr);
     let result = execute_resolved(state, bus, ctx, ports, resolved);
-    if executes && result.as_ref().is_ok_and(|f| f.has(InsnFlags::VFP)) {
+    if executes && matches!(resolved.insn, DecodedInsn::Vlazy { .. }) {
+        fused.fp_ready = false;
+    } else if executes && result.as_ref().is_ok_and(|f| f.has(InsnFlags::VFP)) {
         fused.fp_ready = P::FPU != FpExtension::None;
     }
     fused.record_result(result)

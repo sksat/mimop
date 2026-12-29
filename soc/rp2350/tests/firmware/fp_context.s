@@ -11,7 +11,7 @@
 @
 @   R  register reset values / masks through the CPU bus
 @      +0x00 FPCCR at reset            +0x04 FPDSCR at reset
-@      +0x08 FPCCR after writing ~0 (lazy state R/W, Security fields RAZ)
+@      +0x08 FPCCR after writing ~0 (lazy state R/W, TS R/W)
 @      +0x0C FPDSCR after writing ~0
 @      +0x10 FPCAR after writing ~0
 @   S1 ASPEN = 1: an SVC handler's first FP instruction opens a new FP

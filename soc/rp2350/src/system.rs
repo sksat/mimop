@@ -8251,6 +8251,17 @@ impl<'a, Ctx, L: CoreBusStorage<'a, Ctx>> BusAccessor<Ctx> for SystemBus<'a, L> 
     }
 
     #[inline(always)]
+    fn activate_lazy_fp(
+        &mut self,
+        ctx: &Ctx,
+        address: u32,
+        owner: mimop_core::bus::LazyFpOwner,
+    ) -> Result<(), BusError> {
+        let local = self.local.core_mut(ctx);
+        crate::sysexc::activate_vlstm(local.scs, local.nvic, address, owner);
+        Ok(())
+    }
+    #[inline(always)]
     fn read_sysreg32(&mut self, ctx: &Ctx, address: u32) -> Result<u32, BusError> {
         match address {
             0xE000_ED14 | 0xE000_ED88 | 0xE000_EF34 | 0xE000_EF38 | 0xE000_EF3C => {

@@ -19,9 +19,13 @@ pub use super::mainline::exception::{
     EXC_RETURN_THREAD_MSP_FP, EXC_RETURN_THREAD_PSP, EXC_RETURN_THREAD_PSP_FP, LazyFpContext,
     StackingFailure, StackingFault, enter_after_failed_stacking, enter_tail_chained,
     exc_return_for, exc_return_integrity, exception_return, is_exc_return, push_exception_frame,
+    push_exception_frame_with_ts,
 };
 
 impl LazyFpContext for Scs {
+    fn ts(&self) -> bool {
+        self.fpccr() & fpccr::TS != 0
+    }
     fn lspact(&self) -> bool {
         self.fpccr() & fpccr::LSPACT != 0
     }
@@ -74,8 +78,17 @@ pub fn exception_entry<Ctx, B: BusAccessor<Ctx>>(
     let vector = bus
         .read32(ctx, vector_address(scs, exception_number))
         .map_err(EntryError::VectorFetch)?;
-    push_exception_frame(state, bus, ctx, exception_number, vector, false, true)
-        .map_err(EntryError::Stacking)?;
+    push_exception_frame_with_ts(
+        state,
+        bus,
+        ctx,
+        exception_number,
+        vector,
+        false,
+        true,
+        scs.ts(),
+    )
+    .map_err(EntryError::Stacking)?;
     nvic.clear_pending(irq);
     nvic.set_active(irq);
     Ok(())
