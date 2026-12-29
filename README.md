@@ -83,6 +83,7 @@ rest differs:
 | Watchdog | ✅ | ✅ | ✅ | ❌ | ❌ | ❌ | ❌ | ❌ |
 | Deep sleep | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ | 🟡 | 🟡 |
 | USB device | · | 🟡 | ❌ | · | ❌ | ❌ | ❌ | ❌ |
+| USB host | · | ❌ | ❌ | · | · | ❌ | ❌ | ❌ |
 
 ✅ emulated, 🟡 partly emulated, ❌ not emulated yet, · not on this MCU
 
