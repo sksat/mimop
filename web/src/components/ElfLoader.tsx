@@ -8,6 +8,8 @@ interface ElfLoaderProps {
   inputRef?: RefObject<HTMLInputElement | null>;
   retryRef?: RefObject<HTMLButtonElement | null>;
   samples?: Sample[];
+  currentSample?: string;
+  retrySamples?: () => void;
   onLoadSample?: (sample: Sample) => Promise<void>;
   onOpenFile?: () => void;
   onFileChosen?: () => void;
@@ -29,6 +31,7 @@ export function ElfLoader({
   inputRef: sharedInputRef,
   retryRef,
   samples = [],
+  currentSample, retrySamples,
   onLoadSample,
   onOpenFile,
   onFileChosen,
@@ -51,7 +54,6 @@ export function ElfLoader({
   const [dragging, setDragging] = useState(false);
   const [readingName, setReadingName] = useState<string | null>(null);
   const [dropMessage, setDropMessage] = useState<string | null>(null);
-  const [selectedSample, setSelectedSample] = useState("");
   const dropTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const blocked =
     disabled || loadInProgress || state === "loading" || readingName !== null;
@@ -184,37 +186,23 @@ export function ElfLoader({
           Open ELF…
         </button>
       </div>
-      {samples.length > 0 && onLoadSample && (
-        <div className="elf-sample-picker">
-          <label>
-            <span className="visually-hidden">Try a sample</span>
-            <select
-              className="speed-select"
-              disabled={blocked}
-              value={selectedSample}
-              onChange={(event) => setSelectedSample(event.target.value)}
-            >
-              <option value="">Try a sample</option>
-              {samples.map((sample) => (
-                <option key={sample.id} value={sample.id}>
-                  {sample.title}
-                </option>
-              ))}
-            </select>
-          </label>
-          <button
-            type="button"
-            className="btn"
-            aria-disabled={blocked || !selectedSample}
-            onClick={() => {
-              if (blocked || !selectedSample) return;
-              const sample = samples.find((item) => item.id === selectedSample);
-              if (sample) void onLoadSample(sample);
-            }}
-          >
-            Load sample
-          </button>
-        </div>
+      {onLoadSample && (
+        <section className="elf-samples" aria-labelledby="samples-title">
+          <h2 id="samples-title">Samples</h2>
+          {samples.map(sample => (
+            <button type="button" key={sample.id} className="elf-sample-row"
+              data-sample-id={sample.id} aria-current={currentSample === sample.id}
+              aria-label={`${sample.title}: ${sample.description}`}
+              aria-disabled={blocked}
+              onClick={() => { if (!blocked) void onLoadSample(sample); }}>
+              <span className="elf-sample-title">{sample.title}</span>
+              <span className="elf-sample-description">{sample.description}</span>
+            </button>
+          ))}
+          {retrySamples && <p className="samples-note">
+            Samples could not be loaded. <button type="button" onClick={retrySamples}>Retry</button>
+          </p>}
+        </section>
       )}
       {children}
       </div>

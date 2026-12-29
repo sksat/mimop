@@ -2,8 +2,7 @@ import type { Page } from "@playwright/test";
 
 export async function loadExample(page: Page, id: string) {
   await firmwareMenu(page);
-  await page.getByRole("combobox", { name: "Try a sample" }).selectOption(id);
-  await page.getByRole("button", { name: "Load sample" }).click();
+  await page.locator(`#firmware-menu [data-sample-id="${id}"]`).click();
 }
 
 export async function openFile(page: Page, file: string) {

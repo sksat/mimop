@@ -15,7 +15,7 @@ const base = {
 };
 
 describe("ElfLoader", () => {
-  it("keeps focus on Load sample while its load completes", () => {
+  it("keeps focus on the sample row while its load completes", () => {
     const sample: Sample = {
       id: "blink",
       boards: ["pico"],
@@ -31,10 +31,7 @@ describe("ElfLoader", () => {
     const { rerender } = render(
       <ElfLoader {...base} samples={[sample]} onLoadSample={onLoadSample} />,
     );
-    fireEvent.change(screen.getByRole("combobox", { name: "Try a sample" }), {
-      target: { value: sample.id },
-    });
-    const button = screen.getByRole("button", { name: "Load sample" });
+    const button = screen.getByRole("button", { name: "Blink: Toggles LED" });
     button.focus();
     fireEvent.click(button);
     rerender(
@@ -62,7 +59,7 @@ describe("ElfLoader", () => {
     expect(button).toHaveFocus();
   });
 
-  it("selects a compact sample without loading until Load sample is activated", () => {
+  it("loads a sample in one click from a single list", () => {
     const samples: Sample[] = ["first", "second"].map((id) => ({
       id,
       boards: ["pico"],
@@ -76,14 +73,13 @@ describe("ElfLoader", () => {
     }));
     const onLoadSample = vi.fn();
     render(<ElfLoader {...base} samples={samples} onLoadSample={onLoadSample} />);
-    const picker = screen.getByRole("combobox", { name: "Try a sample" });
-    fireEvent.keyDown(picker, { key: "ArrowDown" });
-    fireEvent.change(picker, { target: { value: "second" } });
+    expect(screen.queryByRole("combobox")).toBeNull();
+    expect(screen.getAllByRole("button", { name: /second/ })).toHaveLength(1);
     expect(onLoadSample).not.toHaveBeenCalled();
-    fireEvent.click(screen.getByRole("button", { name: "Load sample" }));
+    fireEvent.click(screen.getByRole("button", { name: "second: second" }));
     expect(onLoadSample).toHaveBeenCalledWith(samples[1]);
   });
-  it("labels the sample selector once after firmware loads", () => {
+  it("marks the current sample after firmware loads", () => {
     const sample: Sample = {
       id: "blink",
       boards: ["pico"],
@@ -100,11 +96,13 @@ describe("ElfLoader", () => {
         {...base}
         state="ready"
         fileName="blink.elf"
+        currentSample="blink"
         samples={[sample]}
         onLoadSample={vi.fn()}
       />,
     );
-    expect(screen.getByRole("combobox", { name: "Try a sample" })).toBeVisible();
+    expect(screen.getByRole("heading", { name: "Samples" })).toBeVisible();
+    expect(screen.getByRole("button", { name: /Blink:/ })).toHaveAttribute("aria-current", "true");
   });
   it("opens a labelled file input from its button", () => {
     render(<ElfLoader {...base} />);

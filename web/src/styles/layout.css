@@ -50,7 +50,9 @@ dialog h2 { margin-top: 4px; }
 #firmware-menu { left: min(16vw, 100vw - min(460px, 94vw) - 8px); }
 #connections { inset: auto auto 56px 16px; }
 .state-controls, .share-control { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
-.elf-sample-picker, .state-controls, .elf-samples { margin-top: 12px; }
+.state-controls { margin-top: 14px; padding-top: 12px; border-top: 1px solid var(--line); }
+.elf-samples h2 { margin: 14px 0 0; font-size: 14px; }
+.elf-sample-row[aria-current=true] .elf-sample-title::after { content: " ✓" / ""; color: var(--run); }
 
 .elf-error, .elf-drop-message, .elf-loading, .retry-load {
   position: fixed; z-index: 5; top: 108px; left: 16px; margin: 0;

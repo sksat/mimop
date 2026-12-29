@@ -68,7 +68,9 @@ test("firmware, settings, sharing, connections, timeline and inspection tools", 
   const click = (name: string) => page.getByRole("button", { name, exact: true }).click();
   await expect(page.getByRole("combobox", { name: "Board", exact: true })).toBeVisible();
   await click("Firmware");
-  for (const name of ["Open ELF…", "Load sample", "Save state", "Load state"]) {
+  await expect(page.getByRole("heading", { name: "Samples" })).toBeVisible();
+  await expect(page.locator(".elf-sample-row").first()).toBeVisible();
+  for (const name of ["Open ELF…", "Save state", "Load state"]) {
     await expect(page.getByRole("button", { name })).toBeVisible();
   }
   await page.keyboard.press("Escape");

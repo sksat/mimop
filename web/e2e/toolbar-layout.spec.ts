@@ -31,7 +31,7 @@ for (const board of ["pico", "nucleo-h743zi2"]) {
       }
     };
     await firmwareMenu(page);
-    await expect(page.getByRole("combobox", { name: "Try a sample" })).toBeVisible();
+    await expect(page.getByRole("heading", { name: "Samples" })).toBeVisible();
     await page.keyboard.press("Escape");
     await check("no firmware");
     await firmwareMenu(page);

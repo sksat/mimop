@@ -56,8 +56,8 @@ if (samples.length > 0) {
     await firmwareMenu(page);
     await expect(page.getByRole("button", { name: "Open ELF…" }))
       .toHaveAttribute("aria-disabled", "true");
-    await expect(page.getByRole("combobox", { name: "Try a sample" }))
-      .toBeDisabled();
+    await expect(page.locator(".elf-sample-row").first()).toBeVisible();
+    await expect(page.locator('.elf-sample-row:not([aria-disabled="true"])')).toHaveCount(0);
     await page.evaluate(() => {
       const transfer = new DataTransfer();
       transfer.items.add(new File(["drop"], "dropped.elf"));

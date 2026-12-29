@@ -48,7 +48,9 @@ type TopBarProps = Pick<ReturnType<typeof useEmulatorWorker>,
   onBoardChange: (board: Board) => void;
   stopScenario: () => void;
   theme: ReactNode;
-  children: ReactNode;
+  currentSample?: string;
+  retrySamples?: () => void;
+  onChooseSample: () => void;
   setReadingFile: (reading: boolean) => void;
   runRef: RefObject<HTMLButtonElement | null>;
   retryRef: RefObject<HTMLButtonElement | null>;
@@ -60,7 +62,7 @@ type TopBarProps = Pick<ReturnType<typeof useEmulatorWorker>,
 export function TopBar({
   board, loadBusy, linkRomMissing, firmwareInputRef,
   onToolbarLoad, onFileChosen, scenarioBusy, onBoardChange,
-  theme, children, stopScenario, setReadingFile, runRef,
+  theme, currentSample, retrySamples, onChooseSample, stopScenario, setReadingFile, runRef,
   retryRef, shareRef, savedState, shareLink,
   uiState,
   fileName, loadError, loadErrorKind, running,
@@ -93,8 +95,10 @@ export function TopBar({
               inputRef={firmwareInputRef}
               retryRef={retryRef}
               samples={samples}
+              currentSample={currentSample}
+              retrySamples={retrySamples}
               onLoadSample={async (sample) => {
-                onToolbarLoad();
+                onChooseSample();
                 await loadSelectedSample(sample);
               }}
               onOpenFile={onToolbarLoad}
@@ -112,7 +116,6 @@ export function TopBar({
               onRetry={retry}
             >
               <StateControls loaded={loaded} wasmReady={wasmReady} running={running} scenarioRunning={scenarioBusy} loadInProgress={loadBusy} state={savedState} />
-              {children}
             </ElfLoader>
           </div>
           <div className="boot-status">

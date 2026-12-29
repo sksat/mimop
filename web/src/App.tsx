@@ -174,7 +174,8 @@ function Workbench({
   };
   const onChooseSample = () => {
     emptyFileChooser.current = false;
-    focusAfterEmptyLoad.current = true;
+    focusAfterEmptyLoad.current = !loaded;
+    setWelcome(false);
     document.getElementById("firmware-menu")?.hidePopover?.();
   };
   if (!emu.wasmReady) {
@@ -234,44 +235,10 @@ function Workbench({
         loadSelectedSample={sampleLoader.loadSelectedSample}
         loadFile={sampleLoader.loadFile}
         retry={sampleLoader.retry}
-      >
-        {(uiState === "no-firmware" || uiState === "load-failed") && (
-          <section className="firmware-empty" aria-label="Load firmware to start">
-            {samples.length > 0 && (
-              <div className="elf-samples" role="group" aria-label="Try a sample">
-                {samples.map((sample) => (
-                  <button
-                    key={sample.id}
-                    type="button"
-                    className="elf-sample-row"
-                    aria-label={`${sample.title}: ${sample.description}`}
-                    disabled={running || loadBusy || !!linkRomMissing}
-                    onClick={() => {
-                      onChooseSample();
-                      void loadSelectedSample(sample);
-                    }}
-                  >
-                    <span className="elf-sample-title">{sample.title}</span>
-                    <span className="elf-sample-description">{sample.description}</span>
-                  </button>
-                ))}
-              </div>
-            )}
-            {samplesError && (
-              <p className="samples-note">
-                Samples could not be loaded.{" "}
-                <button
-                  type="button"
-                  className="btn"
-                  onClick={retrySamples}
-                >
-                  Retry
-                </button>
-              </p>
-            )}
-          </section>
-        )}
-      </TopBar>
+        currentSample={source?.kind === "sample" ? source.sample.id : undefined}
+        retrySamples={samplesError ? retrySamples : undefined}
+        onChooseSample={onChooseSample}
+      />
       <dialog id="settings" aria-label="Settings">
         <form method="dialog"><button aria-label="Close settings">×</button></form>
         <h2>Settings</h2>

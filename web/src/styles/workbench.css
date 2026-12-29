@@ -431,10 +431,6 @@ body {
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation: none !important; transition: none !important; scroll-behavior: auto !important; }
 }
-.elf-sample-picker { display: flex; align-items: center; gap: 6px; min-width: 0; }
-.elf-sample-picker label { flex: 0 1 auto; min-width: 0; }
-.elf-sample-picker select { width: 100%; }
-.elf-sample-picker .btn { white-space: nowrap; }
 .tick-value { color: var(--muted); font-family: var(--font-mono); }
 .tick-count { margin-right: 12px; }
 .tick-count, .tick-speed { display: inline-block; white-space: nowrap; }
@@ -459,7 +455,7 @@ body {
 .speed-select { font-family: var(--font-ui); font-size: 14px; min-height: var(--ctl); }
 .elf-samples { width: 100%; }
 .elf-sample-row { width: 100%; min-height: 64px; padding: 12px 14px; display: flex; flex-direction: column; align-items: flex-start; gap: 4px; text-align: left; background: var(--sub); border: 1px solid var(--line-strong); border-radius: var(--r); color: var(--text); font-family: var(--font-ui); cursor: pointer; }
-.elf-sample-row:hover:not(:disabled) { background: var(--ctl-hover); border-color: var(--muted); }
+.elf-sample-row:hover:not([aria-disabled=true]) { background: var(--ctl-hover); border-color: var(--muted); }
 .elf-sample-title { font-size: 14px; font-weight: 600; }
 .elf-sample-description { font-size: 13px; line-height: 1.4; color: var(--muted); }
 .visually-hidden { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; border: 0; }

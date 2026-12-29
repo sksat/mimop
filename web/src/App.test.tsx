@@ -169,9 +169,7 @@ describe("workbench focus and terminal state", () => {
     const { rerender } = render(<App />);
     openFirmware();
     fireEvent.click(screen.getByRole("button", { name: "Choose ELF file" }));
-    const sample = screen.getByRole("combobox", { name: "Try a sample" });
-    fireEvent.change(sample, { target: { value: "rp2040-blink" } });
-    const load = screen.getByRole("button", { name: "Load sample" });
+    const load = screen.getByRole("button", { name: "Open ELF…" });
     load.focus();
     fireEvent.click(load);
     hookState.uiState = "loading";
@@ -196,7 +194,7 @@ describe("workbench focus and terminal state", () => {
   });
   it("places empty-state actions before the board in DOM order", () => {
     const { container } = render(<App />);
-    const empty = container.querySelector(".firmware-empty")!;
+    const empty = container.querySelector(".elf-samples")!;
     const board = container.querySelector(".workbench-sidebar")!;
     const output = container.querySelector(".uart-container")!;
     expect(
@@ -442,14 +440,14 @@ describe("workbench setup", () => {
       target: { files: [file] },
     });
     expect(screen.getByRole("button", { name: "Blink: Toggles LED" }))
-      .toBeDisabled();
+      .toHaveAttribute("aria-disabled", "true");
     expect(screen.getByRole("button", { name: "Choose ELF file" }))
       .toBeDisabled();
   });
   it("offers Blink, file, board and sample actions on first visit", () => {
     render(<App />);
     openFirmware();
-    const empty = screen.getByRole("region", { name: "Load firmware to start" });
+    const empty = screen.getByRole("region", { name: "Samples" });
     expect(screen.getByRole("button", { name: "Run Blink" })).toBeEnabled();
     expect(screen.getByRole("button", { name: "Change board" })).toBeEnabled();
     expect(screen.getByRole("button", { name: "Choose ELF file" })).toBeEnabled();
