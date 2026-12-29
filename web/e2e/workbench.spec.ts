@@ -1,0 +1,82 @@
+import { expect, test } from "@playwright/test";
+import { loadExample, run, pause, uartText } from "./app";
+
+test("Blink starts in one action with the compact tool column", async ({ page }) => {
+  await page.goto("/");
+  await page.getByRole("button", { name: "Run Blink" }).press("Enter");
+  await expect(page.getByRole("button", { name: "Pause" })).toBeFocused();
+  await expect(page.getByRole("combobox", { name: "Speed" })).toHaveValue("1");
+  await expect(page.locator(".dock")).toHaveCSS("width", "208px");
+  await expect(page.getByRole("button", { name: "Terminal", exact: true })).toHaveAttribute("aria-expanded", "false");
+});
+
+test("first UART output opens the terminal and tools preserve the last line", async ({ page }) => {
+  await page.goto("/?board=pico");
+  await loadExample(page, "rp2040-uart-echo");
+  const terminal = page.getByRole("button", { name: "Terminal", exact: true });
+  await expect(terminal).toHaveAttribute("aria-expanded", "false");
+  await run(page);
+  await expect(uartText(page, 1)).toHaveValue(/port1 ready/);
+  await expect(terminal).toHaveAttribute("aria-expanded", "true");
+  await pause(page);
+  const bottom = () => uartText(page, 1).evaluate(el => el.getBoundingClientRect().bottom);
+  const before = await bottom();
+  const cpu = page.getByRole("button", { name: "CPU", exact: true });
+  await cpu.click();
+  await expect(page.getByRole("tab", { name: "CPU" })).toBeVisible();
+  expect(await bottom()).toBe(before);
+  await page.keyboard.press("Escape");
+  await expect(cpu).toBeFocused();
+  await terminal.click();
+  await run(page);
+  await expect(terminal).toHaveAttribute("aria-expanded", "false");
+});
+
+test("a manual collapse survives the first byte until the next load", async ({ page }) => {
+  await page.goto("/?board=pico");
+  await loadExample(page, "rp2040-uart-echo");
+  const terminal = page.getByRole("button", { name: "Terminal", exact: true });
+  await terminal.click();
+  await terminal.click();
+  await run(page);
+  await expect(uartText(page)).toHaveValue(/port0 ready/);
+  await expect(terminal).toHaveAttribute("aria-expanded", "false");
+  await pause(page);
+  await loadExample(page, "rp2040-uart-echo");
+  await run(page);
+  await expect(terminal).toHaveAttribute("aria-expanded", "true");
+});
+
+test("firmware, settings, sharing, connections, timeline and inspection tools", async ({ page }) => {
+  await page.goto("/?board=pico");
+  const click = (name: string) => page.getByRole("button", { name, exact: true }).click();
+  await expect(page.getByRole("combobox", { name: "Board", exact: true })).toBeVisible();
+  await click("Firmware");
+  for (const name of ["Open ELF…", "Load sample", "Save state", "Load state"]) {
+    await expect(page.getByRole("button", { name })).toBeVisible();
+  }
+  await page.keyboard.press("Escape");
+  await click("Settings");
+  await expect(page.getByRole("dialog")).toContainText("MMIO");
+  await expect(page.getByRole("link", { name: "Source" })).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(page.getByRole("button", { name: "Settings" })).toBeFocused();
+  await click("Share");
+  await expect(page.getByLabel("Include current state")).toBeVisible();
+  await page.keyboard.press("Escape");
+  await click("Connect something");
+  await expect(page.getByText("Analog inputs", { exact: true })).toBeVisible();
+  await page.keyboard.press("Escape");
+  await page.locator(".recorded-inputs summary").click();
+  for (const name of ["Copy TOML", "Download .toml", "Open as scenario"]) {
+    await expect(page.getByRole("button", { name })).toBeVisible();
+  }
+  await page.locator(".recorded-inputs summary").click();
+  await click("Peripherals");
+  await page.getByRole("tab", { name: "DMA" }).click();
+  await page.getByRole("tab", { name: "PIO" }).click();
+  await click("More");
+  await expect(page.getByRole("tab", { name: "PROFILE" })).toBeVisible();
+  await click("Scenario");
+  await expect(page.getByRole("button", { name: "Run scenario" })).toBeVisible();
+});
