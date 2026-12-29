@@ -30,7 +30,7 @@ fn fixture_payload_round_trips_and_continues() {
     assert!(!BoardSystem::is_halted(&board));
 }
 
-// Run with MIMOP_BLESS_STATE=1 cargo test -p mimop_nucleo_f411re --test state_format -- --ignored.
+// Run with MIMOP_BLESS_STATE=1 cargo test -p mimop-nucleo-f411re --test state_format -- --ignored.
 #[test]
 #[ignore]
 fn bless_fixture() {

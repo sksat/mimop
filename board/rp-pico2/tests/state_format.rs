@@ -26,7 +26,7 @@ fn fixture_payload_round_trips_and_continues() {
     assert!(!BoardSystem::is_halted(&board));
 }
 
-// Run with MIMOP_BLESS_STATE=1 cargo test -p mimop_rp_pico2 --test state_format -- --ignored.
+// Run with MIMOP_BLESS_STATE=1 cargo test -p mimop-rp-pico2 --test state_format -- --ignored.
 // A layout change requires bumping the SoC schema version and every embedding board schema, then re-blessing.
 #[test]
 #[ignore]

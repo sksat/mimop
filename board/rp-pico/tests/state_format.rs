@@ -18,7 +18,7 @@ fn fixture_payload_round_trips_and_continues() {
         .map(|b| format!("{b:02x}"))
         .collect::<String>();
     assert_eq!(
-        hash, "e4dd18b2a10214095115f72ece89259f5826c5cb476f1a084bdcc72a010a828b",
+        hash, "5d784455f15b4c35c1bb7388761604078d1d8495dce35729c5bcee476f559d5f",
         "the saved-state payload changed. If the layout (fields, order, types) changed, bump the SoC and board SCHEMA_VERSION; then update this hash."
     );
     let limit = Tick(BoardSystem::current_tick(&board).0 + 100);
@@ -26,7 +26,7 @@ fn fixture_payload_round_trips_and_continues() {
     assert!(!BoardSystem::is_halted(&board));
 }
 
-// Run with MIMOP_BLESS_STATE=1 cargo test -p mimop_rp_pico --test state_format -- --ignored.
+// Run with MIMOP_BLESS_STATE=1 cargo test -p mimop-rp-pico --test state_format -- --ignored.
 // A layout change requires bumping the SoC schema version and every embedding board schema, then re-blessing.
 #[test]
 #[ignore]

@@ -69,7 +69,7 @@ impl Default for SpiNor {
     fn default() -> Self {
         Self {
             jedec_id: [0xef, 0x40, 0x15],
-            unique_id: [0x45, 0x53, 0x53, 0x49, 0x55, 0x4e, 0, 1],
+            unique_id: *b"MIMOP\0\0\x01",
             capacity: 2 * 1024 * 1024,
             unsupported_count: 0,
             last_unsupported: None,
