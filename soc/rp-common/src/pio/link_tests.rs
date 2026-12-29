@@ -53,3 +53,16 @@ fn simultaneous_remote_waits_consume_one_sample() {
     assert_eq!(p.each_ref().map(|b| b.sm[0].pc), [0, 1, 1]);
     assert_eq!(p[1].irq_flags, 0);
 }
+
+#[test]
+fn dma_wakes_only_on_a_rising_fifo_request() {
+    let mut p: [Block; 3] = Default::default();
+    p[1].instr_mem[0] = 0x8020; // PUSH
+    p[1].sm_config[0].wrap_top = 0;
+    p[1].set_ctrl(1, Tick(0));
+    p[2].instr_mem[0] = 0xc008;
+    p[2].set_ctrl(1, Tick(0));
+    assert!(step_due_linked_with_dreq(p.each_mut(), Tick(1), [0; 3]));
+    assert_eq!(p[1].irq_flags, 1);
+    assert!(!step_due_linked_with_dreq(p.each_mut(), Tick(2), [0; 3]));
+}

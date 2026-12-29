@@ -669,7 +669,7 @@ impl<V: PioVersion> PioCore<V> {
     }
 
     #[inline(always)]
-    fn step_single_fast(&mut self, i: usize, gpio_in: u32) -> bool {
+    pub(super) fn step_single_fast(&mut self, i: usize, gpio_in: u32) -> bool {
         if !self.try_fast_op(i) {
             return false;
         }
@@ -742,7 +742,7 @@ impl<V: PioVersion> PioCore<V> {
         V::commit(&mut self.irq_flags, effects);
     }
     #[inline(never)]
-    fn reference_sampled(&mut self, tick: Tick, gpio_in: u32, sample: u32) -> V::IrqOut {
+    pub(super) fn reference_sampled(&mut self, tick: Tick, gpio_in: u32, sample: u32) -> V::IrqOut {
         let mut cycle = V::sample(sample);
         self.last_gpio_in = gpio_in;
         let mut pending = GpioPending::new();

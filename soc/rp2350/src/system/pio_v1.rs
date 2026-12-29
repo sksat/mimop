@@ -20,10 +20,6 @@ impl Peripherals {
         self.blocks().map(|b| (pins >> b.gpiobase()) as u32)
     }
 
-    fn dreq_masks(&self) -> [u8; 3] {
-        self.blocks().map(PioBlock::dreq_mask)
-    }
-
     // DMA precedes PIO, so a rising DREQ wakes the next slot.
     #[inline]
     pub(super) fn step_pio(
@@ -40,14 +36,12 @@ impl Peripherals {
         } else {
             [pins; 3]
         };
-        let before = if idle_dma { self.dreq_masks() } else { [0; 3] };
-        link::step_due_linked(self.pio_blocks_mut(), tick, pins);
-        idle_dma
-            && self
-                .dreq_masks()
-                .into_iter()
-                .zip(before)
-                .any(|(new, old)| new & !old != 0)
+        if idle_dma {
+            link::step_due_linked_with_dreq(self.pio_blocks_mut(), tick, pins)
+        } else {
+            link::step_due_linked(self.pio_blocks_mut(), tick, pins);
+            false
+        }
     }
 }
 
