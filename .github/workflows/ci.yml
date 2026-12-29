@@ -308,6 +308,12 @@ jobs:
         run: uv sync --project soc/atmega328p/tests/firmware-pio
       - name: Initialise pico-sdk / pico-examples and FreeRTOS-Kernel submodules
         run: git submodule update --init third_party/pico-sdk third_party/pico-examples third_party/freertos-kernel
+      - name: Install probe-rs (for BMP E2E tests)
+        uses: taiki-e/install-action@v2.52.5
+        with:
+          tool: probe-rs-tools@0.31.0
+      - name: Verify MB1364 flash downloads
+        run: cargo test --release --locked -p mimop --test cli_debug mb1364_bmp_download -- --exact
       - name: SoC equivalence suites + public-API differential (release, profile)
         run: >-
           cargo test --release --locked

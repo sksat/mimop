@@ -294,16 +294,45 @@ fn unsupported_gdb_lists_boards() {
     }
 }
 
+const MB1364: [(&str, &str); 2] = [
+    ("nucleo-h743zi2", "STM32H743ZITx"),
+    ("nucleo-h753zi", "STM32H753ZITx"),
+];
+
 #[test]
 fn mb1364_bmp() {
-    for (board, chip) in [
-        ("nucleo-h743zi2", "STM32H743ZITx"),
-        ("nucleo-h753zi", "STM32H753ZITx"),
-    ] {
-        check_bmp(board, chip);
+    for (board, chip) in MB1364 {
+        check_bmp(
+            board,
+            &[
+                &["info"],
+                &["read", "--chip", chip, "b32", "0xe000ed00", "1"],
+            ],
+        );
     }
 }
-fn check_bmp(board: &str, chip: &str) {
+
+#[test]
+#[cfg_attr(
+    debug_assertions,
+    ignore = "H7 sector erase can exceed the probe-rs timeout in debug builds"
+)]
+fn mb1364_bmp_download() {
+    let dir = mimop_testkit::scratch::ScratchDir::new("mb1364-download");
+    let image = dir.join("image.bin");
+    let bytes: Vec<u8> = (0..3000u32).map(|i| (i * 7) as u8).collect();
+    std::fs::write(&image, bytes).unwrap();
+    for (board, chip) in MB1364 {
+        #[rustfmt::skip]
+        let download = [
+            "download", "--chip", chip, "--verify", "--binary-format", "bin",
+            "--base-address", "0x08020000", image.to_str().unwrap(),
+        ];
+        check_bmp(board, &[&download]);
+    }
+}
+
+fn check_bmp(board: &str, commands: &[&[&str]]) {
     use std::{
         io::{BufRead, BufReader},
         process::Stdio,
@@ -311,20 +340,8 @@ fn check_bmp(board: &str, chip: &str) {
     if Command::new("probe-rs").arg("--version").output().is_err() {
         return;
     }
-    let (dir, path) = write_elf(FLASH);
-    let image = dir.join("image.bin");
-    let bytes: Vec<u8> = (0..3000u32).map(|i| (i * 7) as u8).collect();
-    std::fs::write(&image, bytes).unwrap();
-    #[rustfmt::skip]
-    let download = [
-        "download", "--chip", chip, "--verify", "--binary-format", "bin",
-        "--base-address", "0x08020000", image.to_str().unwrap(),
-    ];
-    for args in [
-        &["info"][..],
-        &["read", "--chip", chip, "b32", "0xe000ed00", "1"],
-        &download,
-    ] {
+    let (_dir, path) = write_elf(FLASH);
+    for &args in commands {
         let mut server = Command::new(env!("CARGO_BIN_EXE_mimop"))
             .arg("run")
             .arg(&path)
