@@ -467,23 +467,14 @@ pub const CPSID: InstructionSpec<CpuState> = InstructionSpec {
     properties: CPSID_PROPERTIES,
 };
 
-// Catch-all hint spec covering the 251 reserved encodings in
-// 0xBF00..=0xBFFF that are *not* one of the 5 named hints
-// (NOP/YIELD/WFE/WFI/SEV). On ARMv6-M these reserved hint encodings
-// architecturally execute as NOP, and the RP2040 decoder reflects that
-// (`_ => DecodedInsn::Nop` in decode_16bit's hint table).
-//
-// Encoding: 0xBF00 base, hint at bits[7:0] (full byte). The
-// `match_guard` excludes the 5 named-hint encodings so they keep
-// matching their own specs (NOP keeps 0xBF00 — its mask is more
-// specific so the matcher's specificity tie-break would prefer it
-// anyway, but the guard makes the intent explicit and keeps
-// `validate_match_set` clean by leaving NOP_RESERVED's encoding region
-// strict-subset-disjoint from each named hint).
+// Unallocated hints: 0xBFn0 with n not one of the 5 named hints. They
+// execute as NOP. Encodings with bits[3:0] != 0 are UNDEFINED, because
+// Armv6-M has no IT instruction (DDI 0419C Table A5-7). The `match_guard`
+// leaves the named hints to their own specs.
 
 const NOP_RESERVED_FIELDS: &[OperandField] = &[OperandField {
     name: "hint",
-    bits: &[BitRange { lsb: 0, width: 8 }],
+    bits: &[BitRange { lsb: 4, width: 4 }],
 }];
 
 // NOP_RESERVED operand layout indices. Keep these in sync with the
@@ -498,7 +489,7 @@ const NOP_RESERVED_OP_INIT_PRIMASK: usize = 3;
 const NOP_RESERVED_OPERANDS: &[OperandDef] = &[
     OperandDef {
         name: "hint",
-        kind: OperandKind::Immediate { min: 0, max: 255 },
+        kind: OperandKind::Immediate { min: 0, max: 15 },
     },
     OperandDef {
         name: "init_wfe_requested",

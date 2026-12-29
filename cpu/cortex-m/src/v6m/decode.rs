@@ -861,6 +861,10 @@ fn decode_misc(hw: u16) -> DecodedInsn {
     // Hints (NOP, SEV, WFE, WFI, YIELD)
     if hw >> 8 == 0b10111111 {
         let hint = hw & 0xFF;
+        // The space of IT, which Armv6-M does not have (DDI 0419C Table A5-7).
+        if hint & 0x0F != 0 {
+            return DecodedInsn::Undefined { halfword: hw };
+        }
         return match hint {
             0x00 => DecodedInsn::Nop,
             0x10 => DecodedInsn::Yield,

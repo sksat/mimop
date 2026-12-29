@@ -154,13 +154,9 @@ const ALL_RP2040_SPECS: &[MatchEntry<CpuState>] = &[
     match_entry(&YIELD),
     match_entry(&WFE),
     match_entry(&SEV),
-    // NOP_RESERVED claims 0xBF00..0xBFFF (251 reserved hint encodings
-    // that decode as NOP). Guard excludes the 5 named hints so each
-    // keeps its own spec. Operand index uses the spec-side constant
-    // so reordering the operand list doesn't desync the guard.
+    // The guard excludes the 5 named hints so each keeps its own spec.
     match_entry_with_guard(&NOP_RESERVED, |ops: &[u64]| {
-        let hint = ops[mimop_rp2040::isa_spec::NOP_RESERVED_OP_HINT];
-        hint != 0x00 && hint != 0x10 && hint != 0x20 && hint != 0x30 && hint != 0x40
+        ops[mimop_rp2040::isa_spec::NOP_RESERVED_OP_HINT] > 4
     }),
     match_entry(&CPSID),
     match_entry(&CPSIE),
@@ -336,8 +332,8 @@ fn match_word_agrees_with_decoder_on_thumb16() {
     // Closed gaps (history):
     //   - Cpsid / Cpsie : closed by widening AIF mask to 4-bit operand
     //                     in `system_hint.rs`.
-    //   - Nop reserved  : closed by `NOP_RESERVED` covering the 251
-    //                     catch-all hint encodings in 0xBF00..0xBFFF.
+    //   - Nop reserved  : closed by `NOP_RESERVED` covering the
+    //                     unallocated hints.
     let expected: &[(InsnKind, usize, CoverageGapReason)] = &[
         (
             InsnKind::AddRegHigh,
