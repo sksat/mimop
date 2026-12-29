@@ -22,6 +22,8 @@ pub fn listen(sys: Rp2040System, port: u16, until: Option<u64>) -> Result<Rp2040
     mimop_bmp::listen(
         Target {
             sys,
+            dfsr: [0; 2],
+            selected: 0,
             running: until.is_some(),
             limit: until.unwrap_or(u64::MAX),
         },
@@ -34,8 +36,28 @@ struct Target {
     limit: u64,
     sys: Rp2040System,
     running: bool,
+    dfsr: [u32; 2],
+    selected: usize,
+}
+impl Target {
+    fn any_running(&self) -> bool {
+        !DebugTarget::is_halted(&self.sys, 0)
+            || (self.sys.core1.is_running() && !DebugTarget::is_halted(&self.sys, 1))
+    }
+
+    fn breakpoint(&mut self, core: usize) {
+        self.dfsr[core] |= core_debug::DFSR_BKPT;
+        self.sys.core_debug[core].write_dhcsr(
+            core_debug::DHCSR_DBGKEY | core_debug::dhcsr::C_DEBUGEN | core_debug::dhcsr::C_HALT,
+        );
+        self.running = self.any_running();
+    }
 }
 impl DapTarget for Target {
+    fn select_dp(&mut self, instance: u8) {
+        self.selected = usize::from(instance == 1);
+    }
+
     const DPIDR: u32 = DP_DPIDR;
     const TARGETID: u32 = DP_TARGETID;
     fn ap(i: u8) -> Option<Ap> {
@@ -56,20 +78,29 @@ impl DapTarget for Target {
         self.running = false;
     }
     fn poll(&mut self) -> bool {
-        if self.running {
-            for _ in 0..1000 {
-                if self.sys.current_tick.0 >= self.limit {
+        for _ in 0..1000 {
+            if !self.running || self.sys.current_tick.0 >= self.limit {
+                return false;
+            }
+            if !DebugTarget::is_halted(&self.sys, 0)
+                && self.sys.core_debug[0].debug_enabled()
+                && self.sys.fpb.matches(self.sys.core0.cpu.pc)
+            {
+                self.sys.halt(0);
+                self.breakpoint(0);
+                if !self.running {
                     return false;
                 }
-                // FPB breakpoint check (before executing the instruction)
-                if self.sys.fpb.matches(self.sys.core0.cpu.pc) {
-                    self.sys.halt(0);
-                    self.running = false;
-                    break;
-                }
-                if self.sys.step_one().is_none() {
-                    self.running = false;
-                    break;
+            }
+            if self.sys.step_one().is_none() || self.sys.is_halted() {
+                self.running = false;
+                return false;
+            }
+            for core in 0..2 {
+                if DebugTarget::is_halted(&self.sys, core as u8)
+                    && !self.sys.core_debug[core].is_c_halt()
+                {
+                    self.breakpoint(core);
                 }
             }
         }

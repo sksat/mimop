@@ -40,6 +40,7 @@ impl<T: DapTarget, R: Read, W: Write> BmpServer<T, R, W> {
             self.fail();
             return false;
         }
+        self.sys.select_dp((self.dap.current_targetsel >> 28) as u8);
         while !data.is_empty() {
             let n = data.len().min(4 - (addr as usize & 3));
             let (chunk, rest) = data.split_at_mut(n);

@@ -39,6 +39,8 @@ pub trait DapTarget: Sized {
     const DPIDR: u32;
     const TARGETID: u32;
     fn ap(index: u8) -> Option<Ap>;
+    /// Route a transfer through the DP instance selected by SWD TARGETSEL.
+    fn select_dp(&mut self, _instance: u8) {}
     fn memory(&mut self, _ap: u8) -> Option<&mut dyn mimop_core::debug::DebugTarget> {
         None
     }

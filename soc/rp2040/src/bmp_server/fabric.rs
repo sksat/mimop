@@ -10,35 +10,24 @@ impl Target {
     pub(super) fn read_debug_reg(&mut self, addr: u32) -> u32 {
         match addr {
             // VTOR (Vector Table Offset Register): 0xE000_ED08
-            0xE000_ED08 => self
-                .sys
-                .core0
-                .scs
-                .peek(0xE000_ED08, self.sys.current_tick().0)
-                .unwrap_or(0),
+            0xE000_ED08 => (if self.selected == 0 {
+                &self.sys.core0
+            } else {
+                &self.sys.core1
+            })
+            .scs
+            .peek(0xE000_ED08, self.sys.current_tick().0)
+            .unwrap_or(0),
             // AIRCR (Application Interrupt and Reset Control): 0xE000_ED0C
             // Return ENDIANNESS=0 (little-endian), VECTKEY placeholder
             0xE000_ED0C => 0xFA05_0000,
-            // DFSR (Debug Fault Status Register): 0xE000_ED30
-            // Bit 0: HALTED — C_HALT or C_STEP caused the halt
-            // Bit 1: BKPT — breakpoint caused the halt
-            0xE000_ED30 => {
-                if self.running {
-                    0
-                } else if self.sys.has_breakpoint_at(self.sys.core0.cpu.pc) {
-                    0x02 // BKPT
-                } else if DebugTarget::is_halted(&self.sys, 0) {
-                    0x01 // HALTED (C_HALT or C_STEP)
-                } else {
-                    0
-                }
-            }
+            core_debug::DFSR_ADDR => self.dfsr[self.selected],
             core_debug::DHCSR_ADDR => {
-                let halted = DebugTarget::is_halted(&self.sys, 0);
-                self.sys.core_debug[0].read_dhcsr(halted, false)
+                let halted = DebugTarget::is_halted(&self.sys, self.selected as u8);
+                self.sys.core_debug[self.selected].read_dhcsr(halted, false)
             }
-            core_debug::DCRDR_ADDR => self.sys.core_debug[0].read_dcrdr(),
-            core_debug::DEMCR_ADDR => self.sys.core_debug[0].read_demcr(),
+            core_debug::DCRDR_ADDR => self.sys.core_debug[self.selected].read_dcrdr(),
+            core_debug::DEMCR_ADDR => self.sys.core_debug[self.selected].read_demcr(),
             core_debug::FP_CTRL_ADDR => self.sys.fpb.read_ctrl(),
             a if (core_debug::FP_COMP_BASE..core_debug::FP_COMP_BASE + 32 * 4).contains(&a)
                 && (a & 3) == 0 =>
@@ -56,12 +45,10 @@ impl Target {
 
     pub(super) fn write_debug_reg(&mut self, addr: u32, value: u32) {
         match addr {
+            core_debug::DFSR_ADDR => self.dfsr[self.selected] &= !value,
             // VTOR: store via NVIC (which manages the vector table offset)
             0xE000_ED08 => {
-                self.sys
-                    .core0
-                    .scs
-                    .write(0xE000_ED08, value, self.sys.current_tick().0);
+                self.sys.write_ppb(self.selected, addr, value);
             }
             // AIRCR: handle system reset request
             0xE000_ED0C => {
@@ -102,60 +89,57 @@ impl Target {
             a if (0xE000_2000..=0xE000_2FFF).contains(&a) => {
                 self.handle_fpb_write(addr, value);
             }
-            // Other SCS registers (DFSR, SCR, etc.) are accepted but not
+            // Other SCS registers (SCR, etc.) are accepted but not
             // persisted — they are computed dynamically on read.
             _ => {}
         }
     }
 
     fn handle_core_debug_write(&mut self, addr: u32, value: u32) {
+        let core = self.selected as u8;
         match addr {
             core_debug::DHCSR_ADDR => {
-                let (halt_changed, step_requested) = self.sys.core_debug[0].write_dhcsr(value);
-
-                if step_requested {
-                    // C_STEP=1, C_HALT=0: single-step handles its own
-                    // resume internally — don't also process halt_changed.
-                    self.sys.single_step(0);
-                    self.sys.halt(0);
-                    self.running = false;
-                    // After step, the core re-enters Debug state. Set C_HALT
-                    // in CoreDebug so that the next DHCSR write with C_HALT=0
-                    // produces a 1→0 transition that triggers resume.
-                    self.sys.core_debug[0].write_dhcsr(0xA05F_0003);
-                } else if halt_changed {
-                    if value & 0x02 != 0 {
-                        // C_HALT set — halt the core
-                        self.sys.halt(0);
-                        self.running = false;
-                    } else {
-                        // C_HALT cleared (1→0) — resume execution
-                        self.sys.resume(0);
-                        self.running = true;
+                use core_debug::{DHCSR_DBGKEY, DHCSR_DBGKEY_MASK, dhcsr};
+                if value & DHCSR_DBGKEY_MASK != DHCSR_DBGKEY {
+                    return;
+                }
+                let regs = &mut self.sys.core_debug[self.selected];
+                let (changed, step) = regs.write_dhcsr(value);
+                if !regs.debug_enabled() {
+                    if !DebugTarget::is_halted(&self.sys, core) {
+                        return;
                     }
+                    self.sys.resume(core);
+                } else if step {
+                    self.dfsr[self.selected] |= match self.sys.single_step(core) {
+                        mimop_core::debug::StopReason::Breakpoint(_) => core_debug::DFSR_BKPT,
+                        _ => core_debug::DFSR_HALTED,
+                    };
+                    // Preserve the halt transition for the next resume.
+                    self.sys.core_debug[self.selected]
+                        .write_dhcsr(DHCSR_DBGKEY | dhcsr::C_DEBUGEN | dhcsr::C_HALT);
+                } else if regs.is_c_halt() {
+                    self.dfsr[self.selected] |= core_debug::DFSR_HALTED;
+                    self.sys.halt(core);
+                } else if changed {
+                    self.sys.resume(core);
+                } else {
+                    return;
                 }
-                // ARMv6-M: "If C_DEBUGEN is cleared to 0 while the PE is
-                // in Debug state, the PE exits Debug state."
-                if value & 0x01 == 0
-                    && (value & 0xFFFF_0000) == 0xA05F_0000
-                    && DebugTarget::is_halted(&self.sys, 0)
-                {
-                    self.sys.resume(0);
-                    self.running = true;
-                }
+                self.running = self.any_running();
             }
-            core_debug::DCRSR_ADDR => match self.sys.core_debug[0].write_dcrsr(value) {
+            core_debug::DCRSR_ADDR => match self.sys.core_debug[self.selected].write_dcrsr(value) {
                 DcrsrAction::ReadReg { reg } => {
-                    if let Some(val) = self.sys.read_register(0, reg) {
-                        self.sys.core_debug[0].set_dcrdr(val);
+                    if let Some(val) = self.sys.read_register(core, reg) {
+                        self.sys.core_debug[self.selected].set_dcrdr(val);
                     }
                 }
                 DcrsrAction::WriteReg { reg, value } => {
-                    self.sys.write_register(0, reg, value);
+                    self.sys.write_register(core, reg, value);
                 }
             },
-            core_debug::DCRDR_ADDR => self.sys.core_debug[0].write_dcrdr(value),
-            core_debug::DEMCR_ADDR => self.sys.core_debug[0].write_demcr(value),
+            core_debug::DCRDR_ADDR => self.sys.core_debug[self.selected].write_dcrdr(value),
+            core_debug::DEMCR_ADDR => self.sys.core_debug[self.selected].write_demcr(value),
             _ => {}
         }
     }

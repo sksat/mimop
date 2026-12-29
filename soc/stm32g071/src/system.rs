@@ -1207,7 +1207,7 @@ impl Stm32g071System {
         };
         self.fault(cause);
     }
-    fn finish_instruction(
+    fn finish_instruction<const BATCH: bool>(
         &mut self,
         result: Result<(), CpuError>,
         mpu_error: Option<&'static str>,
@@ -1219,6 +1219,13 @@ impl Stm32g071System {
         }
         let tail_chained = requested && self.requests();
         if let Err(e) = result {
+            if matches!(e, CpuError::Breakpoint { .. }) && self.debug.trap() {
+                // Batches derive the retirement count from elapsed ticks.
+                if !BATCH {
+                    self.executed -= 1;
+                }
+                return false;
+            }
             // A rejected MPU write stops the emulator under every fault policy.
             match mpu_error {
                 Some(message) => self.halt_mpu(message),
@@ -1228,6 +1235,7 @@ impl Stm32g071System {
         if self.bus.attention_pending() {
             self.service_bus_attention();
         }
+        self.tick.0 += 1;
         tail_chained
     }
     fn execute_cached(&mut self) -> bool {
@@ -1274,9 +1282,7 @@ impl Stm32g071System {
         self.executed += 1;
         let requested = self.cpu.has_requests();
         self.boundary_dirty |= touched || requested || before_mask != self.cpu.primask;
-        let tail_chained = self.finish_instruction(result, mpu_error, unsupported_scs, requested);
-        self.tick.0 += 1;
-        tail_chained
+        self.finish_instruction::<false>(result, mpu_error, unsupported_scs, requested)
     }
     fn execute_batch<const CHECKED: bool>(&mut self, end: u64) {
         if self.cache_epoch != self.bus.code_epoch() {
@@ -1371,9 +1377,13 @@ impl Stm32g071System {
             // A halt skips the closing boundary, so the bus must already be at
             // the tick where a single step leaves it.
             self.bus.set_quiet_tick(self.tick);
-            self.finish_instruction(result, mpu_error, unsupported_scs, self.cpu.has_requests());
+            self.finish_instruction::<true>(
+                result,
+                mpu_error,
+                unsupported_scs,
+                self.cpu.has_requests(),
+            );
             self.boundary_dirty = true;
-            self.tick.0 += 1;
         }
     }
     pub fn step_one(&mut self) -> bool {
@@ -1482,6 +1492,9 @@ impl Stm32g071System {
             self.batched_ticks += ticks;
             self.executed += ticks;
             self.batch_exits += 1;
+            if self.debug.trapped() {
+                break;
+            }
             self.service_boundary();
         }
     }

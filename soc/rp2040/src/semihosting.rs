@@ -149,14 +149,15 @@ mod tests {
         assert_eq!(s.core0.cpu.pc, PC + 0x1c);
     }
     #[test]
-    fn other_breakpoint_and_legacy_run_are_nops() {
-        let mut s = system(0xbeaa);
-        assert_eq!(s.semihost_pending(), None);
-        s.step_one();
-        assert_eq!(s.core0.cpu.pc, PC + 2);
-        let mut legacy = system(0xbeab);
-        legacy.run_until(Tick(1));
-        assert_eq!(legacy.core0.cpu.pc, PC + 2);
+    fn only_intercepted_bkpt_avoids_fault_delivery() {
+        for imm in [0xaa, 0xab] {
+            let mut s = system(0xbe00 | imm);
+            assert_eq!(s.semihost_pending(), (imm == 0xab).then_some(0));
+            s.set_fault_policy(mimop_core::board::FaultPolicy::HaltBeforeDelivery);
+            s.run_until(Tick(1));
+            assert!(s.halt_reason().unwrap().contains("Breakpoint"));
+            assert_eq!(s.core0.cpu.pc, PC);
+        }
     }
     #[test]
     fn sleeping_and_core1_selection() {

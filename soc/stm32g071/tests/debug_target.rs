@@ -37,3 +37,11 @@ fn peripheral_writes_inside_peek_window() {
     assert_eq!(s.read_memory_mut(0x5000_0014, &mut b), 4);
     assert_eq!(b[0], 0xa5);
 }
+
+#[test]
+fn bkpt_without_debugger_enters_hardfault() {
+    let mut s = program(&[0xbe00]);
+    s.step_one();
+    assert_eq!(s.cpu().ipsr, 3);
+    assert_eq!(s.peek(s.cpu().sp() + 24, 4), Some(PC));
+}

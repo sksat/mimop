@@ -30,12 +30,7 @@ use super::*;
 // - **WFI**: The executor raises a retired request and the RP2040 scheduler
 //   suspends execution until an actionable exception wakes it. The ISA spec
 //   runner only observes register state, so it cannot validate wake timing.
-// - **BKPT**: Same rationale as WFI. Architecturally `BKPT` raises a
-//   debug exception (or halts when no debugger is attached). The
-//   current `execute.rs` treats it as a NOP ("treated as NOP in
-//   Phase B" comment). Re-add alongside debug-exception support so
-//   we don't bake the placeholder semantics into the conformance
-//   suite.
+// - **BKPT**: The scheduler chooses debug halt or HardFault per core.
 // - **SVC**: The executor retires it as a request; exception entry is
 //   performed by the RP2040 scheduler. A CPU-only spec cannot check that
 //   system-level timing. Add a scheduler-aware spec when available.
@@ -68,7 +63,7 @@ fn prop_all_regs_unchanged(
     Ok(())
 }
 
-/// No-effect specs (NOP, YIELD, BKPT) must leave every architecturally
+/// No-effect specs (NOP, YIELD) must leave every architecturally
 /// observable system-level field unchanged. Without this check, a
 /// regression that confused NOP with SEV/CPSIE/etc. would still pass
 /// the GPR/flag/PC properties.
@@ -270,7 +265,7 @@ macro_rules! sys_properties {
     };
 }
 
-/// Property list for no-effect specs (NOP / YIELD / BKPT). Adds a
+/// Property list for no-effect specs (NOP / YIELD). Adds a
 /// "no system-state change" check so these can't silently masquerade
 /// as their state-mutating siblings.
 const NO_EFFECT_PROPERTIES: &[Property<CpuState>] = sys_properties!(Property {

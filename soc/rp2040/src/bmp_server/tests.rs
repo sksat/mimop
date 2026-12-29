@@ -7,6 +7,8 @@ fn make_server(input: &[u8]) -> BmpServer<Target, Cursor<Vec<u8>>, Vec<u8>> {
         Target {
             sys: Rp2040System::new(),
             running: false,
+            dfsr: [0; 2],
+            selected: 0,
             limit: u64::MAX,
         },
         Cursor::new(input.to_vec()),
@@ -73,4 +75,79 @@ fn get_voltage() {
     let mut server = make_server(b"");
     let resp = server.handle_command(b"GV");
     assert_eq!(resp, b"3300");
+}
+
+#[test]
+fn firmware_bkpt() {
+    let mut t = Target {
+        dfsr: [0; 2],
+        selected: 0,
+        sys: Rp2040System::new(),
+        running: false,
+        limit: 50,
+    };
+    t.write_debug_reg(core_debug::DHCSR_ADDR, 0xa05f0003);
+    t.sys
+        .write_memory(0x20000000, &[0, 0xbe, 42, 0x20, 1, 0xbe]);
+    for pc in [0x20000000, 0x20000002] {
+        assert!(t.sys.write_register(0, 15, pc));
+        t.write_debug_reg(core_debug::DFSR_ADDR, u32::MAX);
+        t.write_debug_reg(core_debug::DHCSR_ADDR, 0xa05f0001);
+        assert!(!t.poll());
+        assert_ne!(
+            t.read_debug_reg(core_debug::DHCSR_ADDR) & core_debug::dhcsr::S_HALT,
+            0
+        );
+        assert_eq!(
+            t.read_debug_reg(core_debug::DFSR_ADDR),
+            core_debug::DFSR_BKPT
+        );
+        assert_eq!(
+            t.sys.core0.cpu.pc,
+            if pc == 0x20000000 { pc } else { pc + 2 }
+        );
+    }
+    assert_eq!(t.sys.core0.cpu.r[0], 42);
+}
+
+#[test]
+fn targetsel_routes_bkpt_to_core1() {
+    let mut sys = Rp2040System::new();
+    sys.core0.cpu.pc = 0x20000000;
+    sys.write_memory(0x20000000, &[0xfe, 0xe7, 0x42, 0xbe]);
+    sys.launch_core1(0x20000003, 0x20030000, 0x20000000);
+    let mut s = BmpServer::new(
+        Target {
+            sys,
+            running: false,
+            limit: 32,
+            dfsr: [0; 2],
+            selected: 0,
+        },
+        Cursor::new(vec![]),
+        vec![],
+    );
+    s.handle_command(b"HL0000000c11002927");
+    s.handle_command(b"Hm00002300005202e000edf00000000403005fa0");
+    s.handle_command(b"Hm00002300005202e000ed3000000004ffffffff");
+    s.handle_command(b"Hm00002300005202e000edf00000000401005fa0");
+    s.poll();
+    assert_eq!(
+        s.handle_command(b"HM000023000052e000ed3000000004"),
+        b"02000000"
+    );
+    s.handle_command(b"Hm00002300005202e000edf4000000040f000000");
+    assert_eq!(
+        s.handle_command(b"HM000023000052e000edf800000004"),
+        b"02000020"
+    );
+    s.handle_command(b"HL0000000c01002927");
+    assert_eq!(
+        s.handle_command(b"HM000023000052e000ed3000000004"),
+        b"00000000"
+    );
+    assert_eq!(
+        s.handle_command(b"HM000023000052e000edf000000004"),
+        b"00000000"
+    );
 }

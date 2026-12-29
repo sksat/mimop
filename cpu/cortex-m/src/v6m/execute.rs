@@ -13,6 +13,7 @@ pub enum CpuError {
     UndefinedInstruction { halfword: u16 },
     ExecuteNever { address: u32 },
     InvalidState,
+    Breakpoint { imm8: u8 },
 }
 
 impl From<mimop_core::bus::BusError> for CpuError {
@@ -35,6 +36,7 @@ pub fn classify(error: &CpuError) -> FaultClass {
     use mimop_core::bus::BusError;
     match error {
         CpuError::UndefinedInstruction { .. }
+        | CpuError::Breakpoint { .. }
         | CpuError::InvalidState
         | CpuError::ExecuteNever { .. }
         | CpuError::BusError(
@@ -818,9 +820,7 @@ fn execute_insn<P: V6mProfile, Ctx, B: BusAccessor<Ctx>>(
             let value = state.read_reg(rn);
             write_special_reg(state, sysm, value);
         }
-        DecodedInsn::Breakpoint { .. } => {
-            // BKPT: treated as NOP in Phase B
-        }
+        DecodedInsn::Breakpoint { imm8 } => return Err(CpuError::Breakpoint { imm8 }),
 
         // === Hints (NOP-like) ===
         DecodedInsn::Nop | DecodedInsn::Yield => {}

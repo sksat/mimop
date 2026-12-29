@@ -2244,6 +2244,7 @@ pub struct Rp2040System {
     /// When set, the corresponding core skips execution in `step_one()`.
     // Debug halt is architectural while software breakpoint tables belong to the host.
     debug_halted: [bool; 2],
+    gdb_execution: bool,
     /// Per-core flag to skip breakpoint check for one iteration after resume.
     /// Set by `resume()` when the core is currently at a breakpoint address,
     /// so that `run_until_stop()` executes the instruction before re-checking.
@@ -2486,6 +2487,7 @@ impl Rp2040System {
             boot_protocol,
             rom_send,
             debug_halted,
+            gdb_execution: _,
             skip_bp_once: _, // host-side: debugger resume hint
             pending_exception_entry,
             breakpoints: _, // host-side: debugger re-applies software breakpoints
@@ -2768,6 +2770,7 @@ impl Rp2040System {
             boot_protocol: Core1BootProtocol::new(),
             rom_send: None,
             debug_halted: [false; 2],
+            gdb_execution: false,
             skip_bp_once: [false; 2],
             pending_exception_entry: [false; 2],
             breakpoints: HashMap::new(),
@@ -4836,6 +4839,13 @@ impl Rp2040System {
     }
 
     fn handle_cpu_error(&mut self, core_id: usize, e: execute::CpuError) {
+        if matches!(e, execute::CpuError::Breakpoint { .. })
+            && (self.gdb_execution || self.core_debug[core_id].debug_enabled())
+        {
+            self.halt(core_id as CoreId);
+            self.effects.batch_break = true;
+            return;
+        }
         let retried = self.retry_unmapped_cpu_step(core_id, e);
         if let Some(message) = self.effects.mpu_error.take() {
             self.invalid_mpu(core_id, message);
@@ -6145,6 +6155,13 @@ impl Rp2040System {
         self.halt_reason.as_deref()
     }
 
+    fn gdb_step(&mut self) -> Option<Tick> {
+        self.gdb_execution = true;
+        let result = self.step_one();
+        self.gdb_execution = false;
+        result
+    }
+
     /// Returns a debug summary useful for test failure messages.
     /// Includes PC, tick, halt status, and UART TX buffer contents.
     pub fn debug_summary(&self) -> String {
@@ -6319,12 +6336,14 @@ impl DebugTarget for Rp2040System {
         let saved_breakpoints = std::mem::take(&mut self.breakpoints);
 
         // Run one full system step
-        let result = if self.step_one().is_none() {
+        let result = if self.gdb_step().is_none() {
             StopReason::Error(
                 self.halt_reason
                     .clone()
                     .unwrap_or_else(|| "system halted".into()),
             )
+        } else if self.debug_halted[core_idx] {
+            StopReason::Breakpoint(self.read_register(core, 15).unwrap())
         } else {
             StopReason::SingleStep
         };
@@ -6607,12 +6626,18 @@ impl DebugTarget for Rp2040System {
                 return StopReason::HaltRequest;
             }
 
-            if self.step_one().is_none() {
+            if self.gdb_step().is_none() {
                 return StopReason::Error(
                     self.halt_reason
                         .clone()
                         .unwrap_or_else(|| "system halted".into()),
                 );
+            }
+            if !core0_stopped && self.debug_halted[0] {
+                return StopReason::Breakpoint(self.core0.cpu.pc);
+            }
+            if !core1_stopped && self.debug_halted[1] {
+                return StopReason::Breakpoint(self.core1.cpu.pc);
             }
         }
         // Final breakpoint check — catches hits that land on the tick-limit boundary.
@@ -8301,6 +8326,49 @@ mod tests {
         sys.step_one();
         assert!(sys.is_halted());
         assert_eq!(sys.lockup_report().unwrap().active_exception, 2);
+    }
+
+    #[test]
+    fn bkpt_escalates_then_locks_up() {
+        let mut sys = hardfault_system(&[0xbeab], &[0xbe00]);
+        sys.step_one();
+        assert_eq!(sys.core0.cpu.ipsr, 3);
+        assert_eq!(
+            sys.bus.sram().read32(sys.core0.cpu.sp() + 24),
+            Some(0x20000100)
+        );
+        sys.step_one();
+        assert_eq!(sys.lockup_report().unwrap().active_exception, 3);
+    }
+
+    #[test]
+    fn bkpt_debug_enable_is_per_core() {
+        for core in 0..2 {
+            let mut sys = hardfault_system(&[0xbe42], &[0xe7fe]);
+            sys.launch_core1(0x20000101, 0x20030000, 0x20000000);
+            sys.core_debug[core].write_dhcsr(0xa05f0001);
+            sys.step_one();
+            assert!(sys.debug_halted[core]);
+            assert_eq!(sys.read_register(core as u8, 15), Some(0x20000100));
+            assert_eq!(sys.read_register(1 - core as u8, 15), Some(0x20000200));
+        }
+    }
+
+    #[test]
+    fn gdb_bkpt_in_firmware() {
+        let mut sys = hardfault_system(&[0xbeab, 0x202a, 0xbe00], &[0xe7fe]);
+        assert_eq!(
+            sys.run_until_stop(Tick(5)),
+            StopReason::Breakpoint(0x20000100)
+        );
+        assert_eq!(sys.single_step(0), StopReason::Breakpoint(0x20000100));
+        assert!(sys.write_register(0, 15, 0x20000102));
+        sys.resume(0);
+        assert_eq!(
+            sys.run_until_stop(Tick(10)),
+            StopReason::Breakpoint(0x20000104)
+        );
+        assert_eq!(sys.core0.cpu.r[0], 42);
     }
 
     #[test]
