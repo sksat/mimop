@@ -94,10 +94,9 @@ these boards; see
 | | Pico 2, 150 MHz | 0.7x | 0.5x |
 | Polls a UART in a loop | Pico, 125 MHz | 0.5x | 0.3x |
 
-1x means as fast as the real chip. Firmware that sleeps runs much faster than
-that, because mimop skips to the next event. For firmware that computes all the
-time, the number depends on the clock it sets: twice the clock gives half the
-number.
+1x is real time. Firmware that sleeps runs much faster than that, because mimop
+skips to the next event. For firmware that computes all the time, the number
+depends on the clock it sets: twice the clock gives half the number.
 
 Measured with
 [`perf/speed.mjs`](https://github.com/sksat/mimop/blob/main/perf/speed.mjs) on a
