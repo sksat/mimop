@@ -18,6 +18,24 @@ LD1. The board's leds() method returns LD1 green PB0, LD2 yellow PE1 and
 LD3 red PB14 in order, all active high. RTT scans 128 KiB of DTCM first,
 then 512 KiB of AXI SRAM.
 
+### Analog inputs
+
+Each of the 28 analog pins has one channel number, whichever ADC converts it.
+Voltages range from 0 to 3.3 V, and unset inputs read zero.
+
+| Channel | Pin |
+|---|---|
+| 2–19 | The input with that number on ADC1: PF11, PA6, PC4, PB1, PF12, PA7, PC5, PB0, PC0, PC1, PC2, PC3, PA2, PA3, PA0, PA1, PA4, PA5 |
+| 22–29 | ADC3 inputs 2–9: PF9, PF7, PF5, PF3, PF10, PF8, PF6, PF4 |
+| 30, 31 | ADC2 inputs 2 and 6: PF13, PF14 |
+
+The Arduino pins A0–A5 are channels 15, 10, 13, 5, 12 and 26.
+Channels 12 and 13 are the package pins PC2_C and PC3_C. ADC3 converts them
+directly as its inputs 0 and 1, and ADC1 and ADC2 through the switches that
+SYSCFG_PMCR closes after reset.
+
+### Running firmware
+
 Run an ELF with `mimop run firmware.elf --board nucleo-h743zi2` or
 `mimop run firmware.elf --board nucleo-h753zi`.
 Link the vector table at `0x08000000`. Address zero is ITCM RAM. The board
@@ -45,8 +63,8 @@ so transfers wait for an enabled kernel source. SPI4–6 support up to 16 bits
 per frame and SPI1–3 support up to 32.
 
 DMA1 and DMA2 each have eight streams for memory copies and DMAMUX1
-pass-through USART, SPI1–5 and I2C1–3 requests. USART3 uses request 45
-for RX and 46 for TX. BDMA uses DMAMUX2 for LPUART1, SPI6 and I2C4.
+pass-through USART, SPI1–5, I2C1–3 and ADC requests. USART3 uses request 45
+for RX and 46 for TX. BDMA uses DMAMUX2 for LPUART1, SPI6, I2C4 and ADC3.
 Use SRAM4 at `0x38000000` for BDMA buffers.
 
 Place DMA1 and DMA2 buffers in AXI SRAM or SRAM1–4. DMA can read

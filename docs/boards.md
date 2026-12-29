@@ -137,10 +137,21 @@ Details per chip:
 - **G071** has no USART3/4, LPTIM, DAC, comparators or USB PD.
 - **H743 and H753** have GPIO A–K, nine UARTs, SPI1–6, I2C1–4, DMA1/2, BDMA,
   MDMA, Ethernet, QUADSPI in indirect mode, Stop, Standby and a
-  double-precision FPU. The H753 adds HASH and CRYP. Missing are ADC, LPTIM,
-  HRTIM, external memory on FMC and memory-mapped QUADSPI.
+  double-precision FPU. The H753 adds HASH and CRYP. Missing are LPTIM, HRTIM,
+  external memory on FMC and memory-mapped QUADSPI.
   The caches hold no data of their own, so a missing cache flush before a DMA
   transfer goes unnoticed.
+- **ADCs of the H743 and H753**: ADC1–3 convert regular and injected sequences at
+  8 to 16 bits, started by software, timers or EXTI pins, with DMA, oversampling,
+  offsets, analog watchdogs and differential inputs. Conversions take as long as
+  in the reference manual and are free of noise and error. Without DMA, read the
+  data register after each conversion: as on the chip, the end-of-sequence flag
+  appears only when the last result reaches that register. Dual mode, the
+  injected queue, DFSDM, and triggers from HRTIM or LPTIM halt. If a differential
+  input leaves its negative channel out of PCSEL, `mimop` warns and takes that
+  side as 0 V. ST's HAL does this on ADC3, and Zephyr on every ADC.
+  The [board notes](../board/nucleo-h743zi2/README.md#analog-inputs) list the
+  channel numbers for input files, scenarios and the web UI.
 - **Flash on the H743 and H753**: firmware can program and erase both banks,
   lock and unlock them, use the FLASH interrupt and write-protect sectors.
   Operations take the typical times of the datasheet, and code or data in a busy

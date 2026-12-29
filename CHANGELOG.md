@@ -13,6 +13,7 @@ All crates in the workspace share one version and are released together.
 
 ### Added
 
+- STM32H743 and H753: ADC1, ADC2 and ADC3 with regular and injected sequences, hardware triggers, DMA and BDMA, oversampling, analog watchdogs, differential inputs, calibration and the internal temperature, reference and battery channels. Host voltages reach the 28 analog pins of the Nucleo boards through input files, scenarios and the web UI. Unmodified stm32h7xx-hal, STM32Cube HAL, Embassy and Zephyr firmware reads the expected values. Dual mode, the injected queue and DFSDM halt with a reason. The SoC and board state schemas move to version 14.
 - RP2040: the USB device controller, with a host for the first CDC ACM serial port. Firmware that uses pico-sdk stdio over USB, TinyUSB or Embassy can exchange bytes through `BoardInput::usb()`. The command line and the web UI do not offer the port yet.
 - RP2350 Cortex-M33 executes Secure VLSTM and VLLDM, tracks CONTROL.SFPA across exceptions, and saves S16–S31 when FPCCR.TS is set.
 - STM32H743 and H753 firmware can program and erase the embedded flash: key sequences, the 256-bit write buffer, sector, bank and mass erase with datasheet timing, error flags, the FLASH interrupt and sector write protection. Code and data in a busy bank wait until it is done, and the other bank stays readable. The unmodified stm32h7xx-hal `flash` example and Zephyr's flash driver tests pass. Bank swap, the CRC unit, other option bytes and DMA writes to flash halt with a reason. The SoC and board state schemas move to version 13.

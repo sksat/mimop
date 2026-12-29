@@ -81,7 +81,7 @@ mimop also runs in a browser; see [Browser version](#browser-version).
 | SPI | ✅ | 🟡 | 🟡 | 🟡 | 🟡 | 🟡 | 🟡 | 🟡 |
 | I2C | 🟡 | 🟡 | 🟡 | 🟡 | 🟡 | 🟡 | 🟡 | 🟡 |
 | Timer / PWM | 🟡 | ✅ | ✅ | 🟡 | 🟡 | 🟡 | 🟡 | 🟡 |
-| ADC | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ❌ |
+| ADC | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
 | DMA | · | 🟡 | 🟡 | ✅ | ✅ | ✅ | ✅ | ✅ |
 | PIO | · | ✅ | 🟡 | · | · | · | · | · |
 | Ethernet | · | · | · | · | · | · | · | ✅ |

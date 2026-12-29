@@ -1797,7 +1797,7 @@ mem_loop と mpu_loop の改善は、周辺の address の判定 `check_peripher
 | SRAM4 (D3) | 0x3800_0000 | 64 KiB |
 | backup SRAM | 0x3880_0000 | 4 KiB |
 
-D2 では 0x3002_0000 と 0x3004_0000 の境界をまたぐ非整列アクセス (CCR.UNALIGN_TRP = 0) と PT_LOAD を許す。保存形式は SoC・基板とも schema 13 とし、AXI GPV の設定、SYSCFG_PMCR、電源状態、WKUP の設定・フラグと前回の入力、MPU、PLL のラッチ、EXTI、TIM と未処理の DMA 要求、DMA1 / 2 と BDMA の転送位置・バッファ選択、MDMA の各 channel のレジスタと反復用のブロック長、DMAMUX1 / 2、LPUART1 の送受信状態と分周位相、FMC と RNG の状態、SPI / I2C の転送状態と attach した device を含める (schema 5 で SPI / I2C、schema 8 で動作条件の policy と警告、schema 10 で ETH の MAC・PHY・ケーブルと未配送のフレーム、schema 12 で package、QUADSPI と attach した flash、schema 13 で flash の書き込みと消去の状態を加えた)。D2 は従来どおり 128 / 128 / 32 KiB の 3 bank に分けて長さと内容を保存する。
+D2 では 0x3002_0000 と 0x3004_0000 の境界をまたぐ非整列アクセス (CCR.UNALIGN_TRP = 0) と PT_LOAD を許す。保存形式は SoC・基板とも schema 14 とし、AXI GPV の設定、SYSCFG_PMCR、電源状態、WKUP の設定・フラグと前回の入力、MPU、PLL のラッチ、EXTI、TIM と未処理の DMA 要求、DMA1 / 2 と BDMA の転送位置・バッファ選択、MDMA の各 channel のレジスタと反復用のブロック長、DMAMUX1 / 2、LPUART1 の送受信状態と分周位相、FMC と RNG の状態、SPI / I2C の転送状態と attach した device を含める (schema 5 で SPI / I2C、schema 8 で動作条件の policy と警告、schema 10 で ETH の MAC・PHY・ケーブルと未配送のフレーム、schema 12 で package、QUADSPI と attach した flash、schema 13 で flash の書き込みと消去の状態を加えた)。D2 は従来どおり 128 / 128 / 32 KiB の 3 bank に分けて長さと内容を保存する。
 
 ITCM、DTCM と AHB peripheral port は常時有効とし、ITCMCR / DTCMCR / AHBPCR の EN を落とす書き込みで停止する。電源投入時の RAM の不定値と ECC は再現せず、初期値を 0 とする。backup SRAM も通常の RAM として扱い、DBP による保護や電源断時の保持条件はモデル化しない。system reset (SYSRESETREQ と NRST) では全 RAM の内容を保持し、0 で埋めるのは電源投入に当たる ELF の読み込み時だけである。RM0433 には system reset で RAM が消えるという記述も、保持されるという記述もない (§2.1.7 が述べるのは、reset で多くの block の clock が止まり、SRAM と TCM は例外だということだけである)。保持する根拠は firmware の側にある。Hubris の measurement handoff は DTCM に置いた回数を reset をまたいで数えるので、消すと起動しない。D-cache は模擬しないため、実機なら write-back 前の line として失われる AXI SRAM などへの書き込みも残る。
 
@@ -1858,6 +1858,21 @@ LSI と HSI48 は enable に ready が追従する。RCC_BDCR (§8.7) の書き�
 
 **USART の RTS / CTS** (RM0433 §48.5.20): nCTS が high の間は次の frame を始めず、送信中の frame は最後まで送る。nCTS の変化で CTSIF が立つ。nRTS は受信レジスタ (FIFO mode では FIFO) が満杯の間 high になり、AF に選んだ pad を駆動する。nCTS に pad が割り当てられていなければ low とみなす (実機の値を確かめていない仮定)。nCTS のレベルは pad から求め直せるので保存しない。`usart_v2` を共有するほかの SoC は RTSE / CTSE で従来どおり停止する。
 
+**ADC1〜3** (RM0433 Rev 9 §25、DS12110 Rev 11 §7.3.20、ES0392 Rev 16 §2.9。シリコンはリビジョン V): `soc/stm32h743/src/adc.rs` と `adc/` に置き、L476 や G071 の ADC とは共有しない。レジスタの配置、8 段の FIFO、最大 32 bit のデータ、clock の作り方、校正、オフセット、アナログウォッチドッグの意味がすべて違うためである。共有するのは timer のトリガーの表 (`mimop_st_ip::tim::trgo`) だけとする。
+
+- 時間: 内部の単位は ADC の半周期とする。リビジョン V では選んだ clock がさらに 2 で割られる。変換は、開始の遅延 2 周期、サンプリング、SAR の 0.5 + N/2 周期からなり、それぞれの終わりを 1 つの event にする。端数の clock 比では余りを次の段へ持ち越すので、長く動かしてもずれない。途中で clock が変わると残りの仕事量を換算し、止まると凍結する。電圧はサンプリングの終わりの値を使う。LDO の起動は 10 µs、ADCAL は 1280 周期、線形性の校正を含めると 165010 周期とする。
+- データ: 積算、オフセットの減算、右シフト (最近接へ丸め)、左シフトの順に処理し、RM の Table 217〜219 の数値行をすべてテストに写した。ウォッチドッグは、オフセットの前の値と比べる。
+- FIFO と EOC、EOS: FIFO を使うとき (OVRMOD = 0)、この 2 つの flag は変換の終わりではなく、いま DR に出ているデータを表す (§§25.4.24〜25)。DR を読むか EOC に 1 を書くと次のデータが DR に進み、EOC はすぐ立ち直る。EOS は、変換列の最後のデータが DR に出たときに立つ。したがって、DR を読まずに EOS を待つ firmware は先へ進まない。実機の STM32H743 でも、4 チャネルの変換で DR を 3 回読むか EOC を 3 回消すまで EOS が立たないことが、ST community の「STM32H743 ADC1 EOS flag will not be set until I read the DR」に報告されている。Zephyr の `adc_api` も、2 つのデータがたまったあとに割り込みが続けて起きることに頼っている。Figure 170 は読み出しのあと EOC が下がったままに描かれているが、時刻は目安と注記されているので採らない。DMA の要求は未読のデータに従い、ADSTART の解除や不連続変換は実際の変換の終わりに従う。FIFO は ADSTART では残り、ADC を無効にすると空になる。
+- DR の幅: RM §25.4.5 は word アクセスだけを挙げるが、ST HAL、Zephyr、Embassy、stm32h7xx-hal はどれも 16 bit 幅の DMA で DR を読むので、DR の読み出しに限って 8、16、32 bit を受け付ける。ほかのレジスタは word だけとする。
+- 差動入力では、正側と負側の両方のチャネルを PCSEL で選んでおく必要がある (§25.4.12)。ST HAL は ADC1 と ADC2 では両方を選ぶが、H743 の ADC3 では負側の対応表を持たず、代わりにチャネル 0 を選ぶ。Zephyr の `adc_stm32.c` は正側しか選ばない。選んでいない側は 0 V として変換し、動作条件の違反として報告する。
+- 書き込みの制限: RM が禁じる状態での設定の変更は無視し、値が変わるはずだったときだけ動作条件の違反として報告する (既定は警告、`--op-limits strict` で停止)。BOOST の上限を超える ADC clock も同じ扱いとする。ADRDY の前の ADSTART のような、順序を誤った指令では停止する。
+- 停止するもの: dual mode、DFSDM への転送、JAUTO、注入変換の queue、HRTIM / LPTIM / TRGO2 のトリガー、ADC2 の DAC 入力、予約値、RM が認めないオーバーサンプリングの組み合わせ。
+- 入力: pad ごとに電圧を持ち、PA0_C などの直結 pad は SYSCFG_PMCR の switch で PA0 などとつながる。何もつながない pad は 0 V とする。VDDA と VREF+ は 3.3 V、VBAT / 4 は 825 mV、温度センサーは 620 mV (30 ℃)、VREFINT は 1216 mV とし、工場校正値 (0x1FF1_E820、E840、E860、線形性の 0x1FF1_EC00〜) も同じ定数から作る。したがって firmware の計算は 30 ℃、3300 mV になる。
+- 接続: IRQ 18 (ADC1 / 2) と 127 (ADC3)、DMAMUX1 の要求 9、10、115、DMAMUX2 の要求 17。ADC3 は D3 を動かしたままの Stop でも、D3AMR.ADC3AMEN と SRAM4AMEN を設定すれば BDMA とともに動き続ける。単発の DMA が終わると変換を打ち切り、ADSTP まで要求を出さない。
+- 基板の入力: Nucleo-H743ZI2 / H753ZI は、アナログ入力の 28 本のピンに ADC によらない通し番号を付ける。2〜19 は ADC1、22〜29 は ADC3 の 2〜9、30 と 31 は ADC2 だけが読める PF13 と PF14 である (対応表は `board/nucleo-h743zi2/README.md`)。
+- 実ファームウェアの試験: STM32CubeH7 HAL (hal_stm32 の submodule)、stm32h7xx-hal の ADC の例 5 本、Embassy、Zephyr の `adc_api` (割り込みと DMA)、`adc_userspace`、`adc_dt`。Zephyr の `adc_error_cases` は、固定した版の基板の devicetree に `adc` の alias がないため build できない。
+- 速度: ADC を使わない負荷の命令数は、周辺の decode をメモリアクセスの経路から外したので、`perf/icount` で 9.3 % 減から 0.8 % 増に収まった。変換 1 回の処理は約 25,000 命令で、大半は期限のたびに行う全 UART の同期と IRQ の標本化が占める (ADC 自身は約 9 %)。CPU がメモリ上で計算を続ける間に ADC1 を連続変換させると、3276 cycle ごとの変換では命令数が 5 % 増え、最短の 40 cycle ごとの変換では 5 倍になる。
+
 **Ethernet** (RM0433 §58、LAN8742A DS00001989A、UM2407 Table 13): 3 層に分ける。`mimop-peripheral-ip` の `ethernet` が PHY (LAN8742A) と host 側の port、`mimop-st-ip` の `eth` が MAC / MTL / DMA / MDIO、`soc/stm32h743/src/bus/eth.rs` がクロック、リセット、pad、IRQ 61、メモリとの接続を持つ。pad の配線と PHY の address 0 は基板が与え、PHY の無い SoC 単体では frame も MDIO も通らない。
 
 - DMAMR.SWR は、ETH1MAC / TX / RX のクロック、EPIS = RMII、PA1 の AF11、PHY が出す REF_CLK がすべて揃って初めて解除に向かう。1 つでも欠けると実機と同じく立ったままになる。揃ってからの 4 HCLK は近似値である。
@@ -1886,7 +1901,7 @@ DMAMUX1 は C0〜7 を DMA1、C8〜15 を DMA2 に直結する。通過モード
 
 ハードウェア要求 (SWRM=0、TSEL)、CxMAR / CxMDR による転送後の書き込み、リスト全体の転送中の循環や TRGM の変更、65536 byte を超えるブロック、同一要求内の同じ channel の再起動、転送中の自 channel や RCC の AHB3ENR / AHB3RSTR への書き込みでは strict / lenient ともに channel 番号と対象フィールドを示して停止する。
 
-**BDMA と DMAMUX2** (RM0433 Rev 9 §§8.7.31、8.7.43 pp.435、458、§16.3 Table 118 p.673、§17.3.3 Table 128 p.700) は AHB4ENR.BDMAEN と AHB4RSTR.BDMARST (bit 21) を共有する。DMAMUX2 (0x5802_5800) の C0〜7 は BDMA (0x5802_5400) の同番号の channel (IRQ 129〜136) に要求をそのまま渡す。LPUART1 RX / TX は要求 9 / 10、SPI6 は 11 / 12、I2C4 は 13 / 14 (§10.14 の「SPI と I2C」)。I2C4 は PSIZE が 8 bit、どちらも PINC = 0 のときだけ受け付ける。要求 1〜8 (要求生成器)、15 / 16 (SAI4)、17 (ADC3) を使う channel の有効化では停止する。番号は stm32h7 0.15.1 の `stm32h743v/dmamux2/ccr.rs`、周辺との対応は stm32h7xx-hal の `src/dma/bdma.rs` と照合した。同期 (SE)、イベント生成 (EGE)、要求生成 (GE) は strict / lenient ともに停止し、DMAMUX2_OVR (IRQ 128) は発生しない。
+**BDMA と DMAMUX2** (RM0433 Rev 9 §§8.7.31、8.7.43 pp.435、458、§16.3 Table 118 p.673、§17.3.3 Table 128 p.700) は AHB4ENR.BDMAEN と AHB4RSTR.BDMARST (bit 21) を共有する。DMAMUX2 (0x5802_5800) の C0〜7 は BDMA (0x5802_5400) の同番号の channel (IRQ 129〜136) に要求をそのまま渡す。LPUART1 RX / TX は要求 9 / 10、SPI6 は 11 / 12、I2C4 は 13 / 14 (§10.14 の「SPI と I2C」)。I2C4 は PSIZE が 8 bit、どちらも PINC = 0 のときだけ受け付ける。要求 1〜8 (要求生成器)、15 / 16 (SAI4) を使う channel の有効化では停止する。番号は stm32h7 0.15.1 の `stm32h743v/dmamux2/ccr.rs`、周辺との対応は stm32h7xx-hal の `src/dma/bdma.rs` と照合した。同期 (SE)、イベント生成 (EGE)、要求生成 (GE) は strict / lenient ともに停止し、DMAMUX2_OVR (IRQ 128) は発生しない。
 
 BDMA の転送先と転送元は SRAM4、backup SRAM と D3 の周辺に限る。通常モードでは CNDTR が 0 になると EN を立てたまま要求の処理を止める。CNDTR の再設定にはソフトウェアで EN を落とす必要があり、ハードウェアが EN を落とすのは転送エラー時だけである (RM0433 Rev 9 §16.3.5)。範囲外では TEIF を立てて EN を落とし、TEIE があれば割り込みを出す。バス競合は扱わず、要求が続く間と MEM2MEM の転送中は同一 tick で処理する。DBM では各バッファの完了時に CT を反転して転送数を再ロードする。EN が立っている間、CM0AR / CM1AR は DBM の非選択側だけ更新できる。MEM2MEM と CIRC または DBM の併用では停止する。
 
@@ -1929,7 +1944,7 @@ flash に書かない firmware を遅くしないために、flash の検査を�
 
 RNG は HAL の DMA テスト用に RNGEN、DRDY、DR のポーリングを扱う。値は再現可能な疑似乱数で、エントロピー、生成時間、クロックとシードの異常は再現しない。
 
-SPI1〜6 と I2C1〜4 は CS の扱いも含めて §10.14 の「SPI と I2C」に従う。LPTIM / HRTIM、DMA2D、SAI、FDCAN、USB OTG、SDMMC、ADC、DAC、RTC、watchdog などは未モデルである。全窓は `soc/stm32h743/src/silicon_map.rs` に置く。strict では未モデルの周辺へのアクセスで停止し、lenient では対象の窓を SVD 由来の reset 値を持つ副作用のない register とする。system memory、OTP、option byte、未モデルの PPB や、実装済みの周辺で明示的に停止する操作 (flash の CRC unit や bank swap など) は lenient の対象外である。
+SPI1〜6 と I2C1〜4 は CS の扱いも含めて §10.14 の「SPI と I2C」に従う。LPTIM / HRTIM、DMA2D、SAI、FDCAN、USB OTG、SDMMC、DAC、RTC、watchdog などは未モデルである。全窓は `soc/stm32h743/src/silicon_map.rs` に置く。strict では未モデルの周辺へのアクセスで停止し、lenient では対象の窓を SVD 由来の reset 値を持つ副作用のない register とする。system memory、OTP、option byte、未モデルの PPB や、実装済みの周辺で明示的に停止する操作 (flash の CRC unit や bank swap など) は lenient の対象外である。
 
 **基板**: UM2407 Rev 6 §§1–2 Table 1 pp.7–8 の STM32H743ZIT6 は LQFP144。SYSCFG_PKGR は 2 (RM0433 Rev 9 §12.3.11 pp.561–562 の表記は TQFP144、DS12110 Rev 11 §8.4 p.324)。 `mimop-nucleo-h743zi2` (`board/nucleo-h743zi2`) は MB1364 の既定配線 (UM2407 §§6〜7) を使う。LD1 (緑、PB0)、LD2 (黄、PE1)、LD3 (赤、PB14) はいずれも High で点灯する。`leds()` と `LedStates::Independent` は 3 個の点灯状態をこの順に返す。共通 GPIO API の 64 pin は PA〜PD である。B1 は押下時に PC13 を High にし、polling または EXTI13 (IRQ 40) で検出する。UART 0 は ST-LINK VCP (USART3、PD8 TX / PD9 RX、AF7) である。LPUART1 (PA9 / PA10 の AF3 または PB6 / PB7 の AF8) は SoC API で送受信する。HSE は ST-LINK の MCO 8 MHz を PH0 に入れる bypass (SB45 ON、SB3 / SB4 OFF)、LSE は 32.768 kHz 水晶とする。`with_st_link_mco(false)` または `--st-link-mco off` で HSE を切断できる。復元時は保存状態の設定を引き継ぐ。CLI は `--board nucleo-h743zi2` で選び、RTT は DTCM 128 KiB、AXI SRAM 512 KiB、SRAM1–3 288 KiB、SRAM4 64 KiB の順に走査する。ring buffer はどちらか 1 窓に収める。
 
@@ -1993,12 +2008,13 @@ MPU 無効時の経路は、表示と例外の経路を MPU の状態で 1 度�
 - RM0433 Rev 9 §§12.3.2–5 pp.552–555 は EXTICR のポート選択を規定する。異なるレベルのポート間で切り替えただけではエッジが生じないと仮定した。
 - RM0433 Rev 9 §20.5.5 p.774 は SWIER 操作前に RTSR / FTSR の設定を指示する。両方が 0 の場合もソフトウェア要求が通るかは明記されず、現状は CPUIMR / CPUEMR だけで判定する。
 - RM0433 Rev 9 §§8.7.29、8.7.41 pp.433、455 は DMA1 / 2 それぞれの reset と clock が DMAMUX1 にも及ぶとする。片方の clock だけで全体を使えるか、単独 reset が対応する 8 本だけ、同時 reset が共通部まで初期化するかを確認する。
+- ADC の FIFO が空でないとき、EOC に 1 を書くとデータも 1 つ捨てられるか (ST community の報告による)、オーバーランで捨てた変換が列の最後だったときに EOS が立つか (現状は立てない) を確認する。
+- 差動入力の負側を PCSEL で選ばないとき、負側の電圧が実際にいくつになるかを確認する (現状は 0 V)。
 
 **stage 2 以降**:
 
 - DMAMUX1 の同期と要求生成、DMA1 / 2 の burst と FIFO の詰め替え、FMC の外部メモリ、RNG の割り込みと異常検出。
 - MDMA のハードウェア要求と転送後のマスクデータ書き込み。
-- kernel clock の選択は USART / LPUART のみを扱う。SPI と ADC は未モデルのため、D2CCIP1R の SPI123SEL / SPI45SEL と D3CCIPR の SPI6SEL / ADCSEL による切替は扱わない。
 - 版を固定した stm32h7xx-hal と embassy の例には MPU または BDMA を検証するものがない。stm32h7xx-hal で MPU を使う例は、未モデルの FMC の SDRAM か、別の基板 (STM32H747I-DISCO) の表示器を必要とする。Ethernet の例は MPU を使わない。BDMA の例 (`i2c4_bdma`) は I2C4 につないだ touch panel の応答を前提とし、まだ fixture にしていない。MPU は CMSIS の C と asm、BDMA は asm のみで検証する。
 - flash の書き込み・消去、option byte の書き換えと起動先への反映、RTC。
 - rev Y の別 silicon profile、性能の改善 (`fp64_loop` の倍精度演算の費用を下げること)。
