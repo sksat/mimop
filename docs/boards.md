@@ -55,7 +55,7 @@ On the RP2040 and RP2350, firmware writes flash by calling functions in the
 | | ATmega328P | RP2040 | RP2350 | STM32 G071 | STM32 F103 | STM32 F411, F446, L476 | STM32 H743, H753 |
 |---|---|---|---|---|---|---|---|
 | Core | AVR | Cortex-M0+ | Cortex-M33 | Cortex-M0+ | Cortex-M3 | Cortex-M4F | Cortex-M7 |
-| Missing instructions | `SPM` | none | `VLSTM`, `VLLDM` | none | none | none | none |
+| Missing instructions | `SPM` | none | none | none | none | none | none |
 | FPU | · | · | single | · | · | single | single and double |
 | DWT cycle counter | · | · | ❌ | · | ✅ | ✅ | ✅ |
 

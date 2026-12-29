@@ -4,9 +4,14 @@
 //! The words come from the GNU assembler, so they do not share a
 //! misreading of the manual with the decoder.
 
+use mimop_core::bus::BusAccessor;
+use mimop_cortex_m::mainline::cortex_m33::CortexM33CoprocFault;
 use mimop_cortex_m::mainline::decode::{DecodedInsn, is_32bit_prefix};
 use mimop_cortex_m::mainline::decode_cache::decode_for;
-use mimop_cortex_m::mainline::{CortexM3, CortexM4F, CortexM7, CortexM33};
+use mimop_cortex_m::mainline::execute::CpuError;
+use mimop_cortex_m::mainline::profile::MainlineProfile;
+use mimop_cortex_m::mainline::state::CpuState;
+use mimop_cortex_m::mainline::{CortexM3, CortexM4F, CortexM7, FpExtension, MainlineArch};
 use mimop_cortex_m::v6m;
 use std::collections::{BTreeMap, HashMap};
 use std::process::Command;
@@ -50,7 +55,7 @@ const NOT_REFUSED_ELSEWHERE: &[&str] = &[
 ];
 
 /// Instructions the emulator does not execute yet; it halts on them.
-const MISSING: &[(&str, &str)] = &[("Cortex-M33", "vlstm r0"), ("Cortex-M33", "vlldm r0")];
+const MISSING: &[(&str, &str)] = &[];
 
 /// Forms that mean the same to an emulator without caches or speculation,
 /// or are two names of one operation.
@@ -118,6 +123,30 @@ fn mainline(insn: DecodedInsn, hw2: Option<u16>) -> Outcome {
     }
 }
 
+/// The M33 of the RP2350 without its coprocessors. The `CortexM33` of the
+/// crate has no Security extension.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+struct SecureM33;
+
+impl MainlineProfile for SecureM33 {
+    const SECURE: bool = true;
+    const ARCH: MainlineArch = MainlineArch::V8MMainline;
+    const FPU: FpExtension = FpExtension::FPv5Sp;
+    type CoprocState = ();
+    type CoprocFaultKind = CortexM33CoprocFault;
+    type Ports<'a> = ();
+
+    fn coproc_execute<Ctx, B: BusAccessor<Ctx>>(
+        _: &mut CpuState<Self>,
+        _: &mut B,
+        _: &Ctx,
+        _: &mut (),
+        _: &DecodedInsn,
+    ) -> Result<bool, CpuError<Self>> {
+        unreachable!("the test only decodes")
+    }
+}
+
 type Decode = fn(u16, Option<u16>) -> Outcome;
 
 const CORES: &[(&str, Decode, &[&str])] = &[
@@ -145,8 +174,8 @@ const CORES: &[(&str, Decode, &[&str])] = &[
         &["v6m", "v7m", "dsp", "fpv4_sp", "fpv5_sp", "fpv5_dp"],
     ),
     (
-        "Cortex-M33",
-        |a, b| mainline(decode_for::<CortexM33>(a, b).unwrap(), b),
+        "Cortex-M33 (Secure)",
+        |a, b| mainline(decode_for::<SecureM33>(a, b).unwrap(), b),
         &["v6m", "v7m", "dsp", "fpv4_sp", "fpv5_sp", "v8m"],
     ),
 ];
