@@ -4,24 +4,43 @@ import { LedStatus } from "./BoardParts";
 import { NUCLEO64_PROFILES, nucleo64Headers } from "./nucleo64";
 import { Nucleo64Art } from "./Nucleo64Art";
 import { NUCLEO64_HEADERS, NUCLEO64_PLACE } from "./nucleo64Layout";
-import { NucleoFrame, NucleoPinNames } from "./NucleoPinout";
+import { NucleoFrame, NucleoPinNames, type NameColumn } from "./NucleoPinout";
 
-type HeaderNames = readonly { name: keyof typeof NUCLEO64_HEADERS; columns: readonly number[]; width: number; caption: readonly [number, number] }[];
+type HeaderName = keyof typeof NUCLEO64_HEADERS;
+type HeaderNames = readonly { name: HeaderName; columns: readonly NameColumn[]; width: number; caption: readonly [number, number] }[];
 
+const { x: LEFT, y: TOP, scale: SCALE } = NUCLEO64_PLACE;
+const PITCH = 2.54 * SCALE;
+const pinX = (name: HeaderName, column = 0) => LEFT + (NUCLEO64_HEADERS[name].x + column * 2.54) * SCALE;
+const pinY = (name: HeaderName, row = 0) => TOP + NUCLEO64_HEADERS[name].y * SCALE + row * PITCH;
+
+const OUTER = 46;
+const INNER = 60;
+const leftInner = pinX("CN6") + 10;
 // The right-hand names stop short of LD2, which has to stay visible.
+const rightInner = pinX("CN5") - 10 - INNER;
+// CN5 is half a pitch off CN10. The shared names go by CN5, as in UM1724 Figure 18.
+const cn10InnerRows = Array.from({ length: NUCLEO64_HEADERS.CN10.rows }, (_, row) =>
+  row <= NUCLEO64_HEADERS.CN5.rows ? pinY("CN5", row - 1) : pinY("CN10", row));
+
 const VIEWS: Record<"morpho" | "Arduino", HeaderNames> = {
   morpho: [
-    { name: "CN7", columns: [2, 64], width: 60, caption: [63, 464] },
-    { name: "CN10", columns: [276, 338], width: 60, caption: [337, 464] },
+    { name: "CN7", width: INNER, caption: [pinX("CN7", 0.5), pinY("CN7") - 10], columns: [
+      { x: pinX("CN7") - 10 - OUTER, width: OUTER },
+      { x: leftInner, line: [pinX("CN7", 1), pinX("CN6"), leftInner] },
+    ] },
+    { name: "CN10", width: INNER, caption: [pinX("CN10", 0.5), pinY("CN10") - 10], columns: [
+      { x: rightInner, rows: cn10InnerRows, line: [pinX("CN10"), pinX("CN5"), rightInner + INNER] },
+      { x: pinX("CN10", 1) + 10, width: OUTER },
+    ] },
   ],
   Arduino: [
-    { name: "CN6", columns: [75], width: 51, caption: [92, 239] },
-    { name: "CN8", columns: [75], width: 51, caption: [92, 464] },
-    { name: "CN5", columns: [264], width: 61, caption: [294, 190] },
-    { name: "CN9", columns: [264], width: 61, caption: [294, 464] },
+    { name: "CN6", columns: [{ x: leftInner }], width: INNER, caption: [leftInner + INNER / 2, pinY("CN6") - 9] },
+    { name: "CN8", columns: [{ x: leftInner }], width: INNER, caption: [leftInner + INNER / 2, pinY("CN8") - 9] },
+    { name: "CN5", columns: [{ x: rightInner }], width: INNER, caption: [rightInner + INNER / 2, pinY("CN5") - 9] },
+    { name: "CN9", columns: [{ x: rightInner }], width: INNER, caption: [rightInner + INNER / 2, pinY("CN9", 7) + 15.5] },
   ],
 };
-const PITCH = 2.54 * NUCLEO64_PLACE.scale;
 
 export interface Nucleo64BoardProps {
   ledOn: boolean | undefined;
@@ -40,8 +59,8 @@ export function Nucleo64Board({ board, ledOn, gpio, input }: Nucleo64BoardProps 
           {view && <g className="pico-board-labels">
             {VIEWS[view].map((place) => (
               <NucleoPinNames key={place.name} {...place} pins={headers[place.name]} buttonGpio={profile.buttonGpio}
-                top={NUCLEO64_PLACE.y + NUCLEO64_HEADERS[place.name].y * NUCLEO64_PLACE.scale}
-                pitch={PITCH} height={13.3} fontSize={12.5} gpio={gpio} input={input} />
+                top={pinY(place.name)}
+                pitch={PITCH} height={13.3} fontSize={13} gpio={gpio} input={input} />
             ))}
           </g>}
         </Nucleo64Art>

@@ -126,15 +126,15 @@ function Mb1360({ profile, on }: { profile: Nucleo64Profile; on: boolean }) {
       <Chips parts={MB1360_CHIPS} />
       <TactButton x={26.7} y={29.3} cap="#1583d6" /><TactButton x={43.3} y={29.3} cap="#17181a" />
       <Silk x={34} y={29.3} rotate={-90} size={1.9} bold>USER</Silk><Silk x={37.4} y={29.3} rotate={-90} size={1.9} bold>RESET</Silk>
-      {/* LD3 and LD4 are 2 mm further right on the board, where the pin names would cover them. */}
-      <Led x={50.3} y={28.9} on={false} color="#4dff5b" /><Silk x={50.3} y={27.2}>LD3</Silk>
-      <Led x={53.6} y={28.9} on={on} color="#4dff5b" className="nucleo-ld2" /><Silk x={53.6} y={27.2} bold>{profile.ledLabel}</Silk>
+      {/* LD3 and LD4 are 2 mm further right and 0.8 mm lower on the board, where the pin names would cover them. */}
+      <Led x={50.3} y={28.1} on={false} color="#4dff5b" /><Silk x={50.3} y={26.9}>LD3</Silk>
+      <Led x={53.6} y={28.1} on={on} color="#4dff5b" className="nucleo-ld2" /><Silk x={53.6} y={26.9} bold>{profile.ledLabel}</Silk>
       <Soic x={21.6} y={39} w={3.6} h={6.4} leads={3} rotate={90} /><rect x={20} y={34.8} width={3.2} height={2.2} fill="#c4c9ce" />
       <Header x={33.1} y={39.9} cols={2} rows={1} /><Jumper x={33.1} y={39.9} /><Silk x={34.4} y={43}>IDD</Silk>
       <Header x={42.5} y={36.8} cols={4} rows={2} /><Jumper x={50.12} y={36.8} vertical />
       <Silk x={39.6} y={38.7}>JP2</Silk>
       <rect x={43} y={41.2} width={3} height={3.4} fill="#2a2c30" />
-      <Silk className="pin-silk" x={18.4} y={50.9} anchor="start">MB1360</Silk><Silk x={29.6} y={48.8} size={1.9}>STM32 Nucleo-64</Silk>
+      <Silk className="pin-silk" x={18.4} y={50.9} anchor="start">MB1360</Silk><Silk x={31.6} y={48.8} size={1.9}>STM32 Nucleo-64</Silk>
       <rect x={21.6} y={53.4} width={1.6} height={2.8} fill="#b9a27a" stroke="#c4c9ce" strokeWidth="0.3" /><rect x={20.6} y={59.8} width={2} height={3} fill="#e4e7ea" stroke="#aab0b6" strokeWidth="0.2" />
       <Mcu x={34.9} y={58.2} name={profile.mcuName} core={profile.coreName} />
       <rect x={24.2} y={67.4} width={25.2} height={8.4} fill="#fff" stroke="var(--silk)" strokeWidth="0.25" />

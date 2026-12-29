@@ -9,6 +9,15 @@ function input(onButton = vi.fn(), enabled = true) {
   return { enabled, driven: new Map<number, "high" | "low">(), caps, onDrive: vi.fn(), onReset: vi.fn(), onButton };
 }
 
+/** The boxes of the names of a connector, in millimetres on the board. */
+function nameBoxes(container: HTMLElement, connector: string) {
+  return Array.from(container.querySelectorAll(`[data-connector="${connector}"] [data-pin-label] > rect:first-of-type`), (rect) => {
+    const [x, y, width, height] = ["x", "y", "width", "height"].map((name) => Number(rect.getAttribute(name)));
+    const mm = (value: number, origin: number) => (value - origin) / NUCLEO64_PLACE.scale;
+    return { left: mm(x, NUCLEO64_PLACE.x), right: mm(x + width, NUCLEO64_PLACE.x), middle: mm(y + height / 2, NUCLEO64_PLACE.y) };
+  });
+}
+
 describe.each([
   ["nucleo-f411re", "F411RE", "LD2", NUCLEO_MB1136_PINS, 16, 33, 32, 22],
   ["nucleo-l476rg", "L476RG", "LD2", NUCLEO_MB1136_PINS, 16, 33, 32, 22],
@@ -29,16 +38,33 @@ describe.each([
     expect(container.querySelector('.nucleo-ld2')?.getAttribute('style')).toContain('drop-shadow');
     expect(container.querySelector('[data-pin-label="D9/PC7"]')?.getAttribute('data-gpio-active')).toBe('true');
   });
-  it.each([["morpho", ["CN7", "CN10"], 2], ["Arduino", ["CN6", "CN8", "CN5", "CN9"], 1]] as const)("puts each %s name on the row of its pin", (view, names, cols) => {
+  it.each([["morpho", ["CN7", "CN10"]], ["Arduino", ["CN6", "CN8", "CN5", "CN9"]]] as const)("puts each %s name beside its pin", (view, names) => {
     const { container } = render(<Nucleo64Board board={board} ledOn={false} />);
     if (view === "Arduino") fireEvent.click(screen.getByRole("button", { name: "Show Arduino" }));
     for (const name of names) {
-      const boxes = Array.from(container.querySelectorAll(`[data-connector="${name}"] [data-pin-label] > rect:first-of-type`));
-      expect(boxes).toHaveLength(NUCLEO64_HEADERS[name].rows * cols);
+      const { x, y, cols, rows } = NUCLEO64_HEADERS[name];
+      const boxes = nameBoxes(container, name);
+      expect(boxes).toHaveLength(rows * cols);
       boxes.forEach((box, i) => {
-        const pinY = NUCLEO64_HEADERS[name].y + Math.floor(i / cols) * 2.54;
-        const middle = Number(box.getAttribute("y")) + Number(box.getAttribute("height")) / 2;
-        expect((middle - NUCLEO64_PLACE.y) / NUCLEO64_PLACE.scale).toBeCloseTo(pinY);
+        const row = Math.floor(i / cols);
+        // UM1724 Figure 18: CN10 shares its odd pins with CN5, half a pitch higher.
+        const shared = name === "CN10" && i % 2 === 0 && row <= NUCLEO64_HEADERS.CN5.rows;
+        expect(box.middle).toBeCloseTo(shared ? NUCLEO64_HEADERS.CN5.y + (row - 1) * 2.54 : y + row * 2.54);
+        const outside = cols === 1 ? x > 35 : i % 2 === 0;
+        if (outside) expect(box.right).toBeLessThan(x - 1.27);
+        else expect(box.left).toBeGreaterThan(x + (cols - 1) * 2.54 + 1.27);
+      });
+    }
+  });
+  it("joins the inner morpho names to their pins", () => {
+    const { container } = render(<Nucleo64Board board={board} ledOn={false} />);
+    for (const [name, column] of [["CN7", 1], ["CN10", 0]] as const) {
+      const lines = Array.from(container.querySelectorAll(`[data-connector="${name}"] polyline`));
+      expect(lines).toHaveLength(19);
+      lines.forEach((line, row) => {
+        const [px, py] = line.getAttribute("points")!.split(" ")[0].split(",").map(Number);
+        expect(px).toBeCloseTo(NUCLEO64_PLACE.x + (NUCLEO64_HEADERS[name].x + column * 2.54) * NUCLEO64_PLACE.scale);
+        expect(py).toBeCloseTo(NUCLEO64_PLACE.y + (NUCLEO64_HEADERS[name].y + row * 2.54) * NUCLEO64_PLACE.scale);
       });
     }
   });

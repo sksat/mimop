@@ -27,6 +27,8 @@ const SCALE = 7.8;
 const LEFT = 7;
 const TOP = 16;
 const PITCH = 2.54 * SCALE;
+const NAME_WIDTH = 78;
+const GAP = 11;
 
 export function Nucleo144Board({ id = "nucleo-h743zi2", ledMask = 0, gpio, input }: Props) {
   const board = MB1364[id];
@@ -35,7 +37,7 @@ export function Nucleo144Board({ id = "nucleo-h743zi2", ledMask = 0, gpio, input
     <NucleoFrame id={id} boardName={board.boardName} views={["Zio", "morpho"]} zoomable input={input}
       leds={board.leds.map(({ label, color }, i) => <LedStatus key={label} label={label} on={on(i)} color={light[color]} />)}>
       {(view) => (
-        <svg viewBox="0 0 560 1098" className="nucleo-144" role="img" aria-label={`${board.boardName} board`}>
+        <svg viewBox={view === "morpho" ? "-60 0 680 1098" : "0 0 560 1098"} className="nucleo-144" role="img" aria-label={`${board.boardName} board`}>
           <g transform={`translate(${LEFT} ${TOP}) scale(${SCALE})`}>
             <Nucleo144Art {...board} on={on} />
             {morphoHeaders.map(([name, x, y]) => <Header key={name} x={x} y={y} cols={2} rows={connectors[name].length / 2} kind="pads" />)}
@@ -45,11 +47,14 @@ export function Nucleo144Board({ id = "nucleo-h743zi2", ledMask = 0, gpio, input
           </g>
           {view && <g className="pico-board-labels">
             {(view === "morpho" ? morphoHeaders : zioHeaders).map(([name, x, y]) => {
-              const start = x < 35 ? 4 : 375;
+              const left = LEFT + x * SCALE - GAP - NAME_WIDTH;
+              const right = LEFT + (x + 2.54) * SCALE + GAP;
               const top = TOP + y * SCALE;
+              // The Zio captions go over the inner names, clear of the hole above CN7.
+              const captionX = view === "morpho" ? (left + right + NAME_WIDTH) / 2 : (x < 35 ? right : left) + NAME_WIDTH / 2;
               return <NucleoPinNames key={name} name={name} pins={connectors[name]} buttonGpio={board.buttonGpio}
-                columns={[start, start + 92]} width={89} top={top} pitch={PITCH} height={18.4} fontSize={17}
-                caption={[start + 90, top - 13]} gpio={gpio} input={input} />;
+                columns={[{ x: left }, { x: right }]} width={NAME_WIDTH} top={top} pitch={PITCH} height={18.4} fontSize={17}
+                caption={[captionX, top - 13]} gpio={gpio} input={input} />;
             })}
           </g>}
         </svg>

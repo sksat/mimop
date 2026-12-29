@@ -39,3 +39,19 @@ it("renders independent indicators, both header sets and momentary B1", () => {
   expect(container.textContent).toContain("LD3: ON");
   expect(container.textContent).toContain("LD2: OFF");
 });
+
+it.each(["Zio", "morpho"])("keeps the %s names off the pins", (view) => {
+  const { container } = render(<Nucleo144Board />);
+  if (view === "morpho") fireEvent.click(screen.getByRole("button", { name: "Show morpho" }));
+  const pinX = view === "morpho" ? { CN11: 3.3, CN12: 64.2 } : { CN8: 10.9, CN9: 10.9, CN7: 56.6, CN10: 56.6 };
+  for (const [name, x] of Object.entries(pinX)) {
+    const boxes = container.querySelectorAll(`[data-connector="${name}"] [data-pin-label] > rect:first-of-type`);
+    expect(boxes.length).toBeGreaterThan(0);
+    boxes.forEach((box, i) => {
+      const left = (Number(box.getAttribute("x")) - 7) / 7.8;
+      const right = left + Number(box.getAttribute("width")) / 7.8;
+      if (i % 2 === 0) expect(right).toBeLessThan(x - 1.27);
+      else expect(left).toBeGreaterThan(x + 2.54 + 1.27);
+    });
+  }
+});
