@@ -111,8 +111,8 @@ export function Controls({
       )}
       <div className="tick-display">
         <span className="tick-count">
-          <span className="tick-value">{tick.toLocaleString()}</span> ticks (
-          <span className="tick-value">{formatTime(tick, sysClkHz)}</span>)
+          <span className="tick-total"><span className="tick-value">{tick.toLocaleString()}</span> ticks</span><span className="tick-total"> (</span>
+          <span className="tick-value">{formatTime(tick, sysClkHz)}</span><span className="tick-total">)</span>
         </span>{" "}
         {speed !== undefined && (
           <span className="tick-speed">

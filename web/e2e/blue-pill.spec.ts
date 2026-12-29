@@ -1,4 +1,4 @@
-import { showTerminal, loadExample } from "./app";
+import { chooseBoard, showTerminal, loadExample } from "./app";
 import { expect, test } from "@playwright/test";
 import { existsSync } from "node:fs";
 
@@ -16,7 +16,7 @@ test.describe("Blue Pill blink", () => {
 
   test.beforeEach(async ({ page }) => {
     await page.goto("/?board=pico");
-    await page.getByRole("combobox", { name: "Board" }).selectOption("blue-pill");
+    await chooseBoard(page, "blue-pill");
     await loadExample(page, "bluepill-blink");
     await expect(page.getByRole("status", { name: "Emulator state" })).toHaveText("Ready");
     await expect(page.locator('[data-board-art="blue-pill"]')).toBeVisible();

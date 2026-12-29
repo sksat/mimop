@@ -1,4 +1,4 @@
-import { openFile, firmwareMenu } from "./app";
+import { boardButton, openFile, firmwareMenu } from "./app";
 import { test, expect } from "@playwright/test";
 import path from "path";
 import { fileURLToPath } from "url";
@@ -16,9 +16,7 @@ const FIRMWARE_DIR = path.resolve(
 test.describe("XIAO RP2040 Emulator", () => {
   test.beforeEach(async ({ page }) => {
     await page.goto("/?board=xiao-rp2040");
-    await expect(page.getByRole("combobox", { name: "Board" })).toHaveValue(
-      "xiao-rp2040",
-    );
+    await expect(boardButton(page)).toHaveAttribute("data-board", "xiao-rp2040");
   });
 
   test("shows initial UI with XIAO board", async ({ page }) => {
@@ -113,9 +111,7 @@ test.describe("XIAO RP2040 Emulator", () => {
 test.describe("XIAO RP2040 Board UI", () => {
   test.beforeEach(async ({ page }) => {
     await page.goto("/?board=xiao-rp2040");
-    await expect(page.getByRole("combobox", { name: "Board" })).toHaveValue(
-      "xiao-rp2040",
-    );
+    await expect(boardButton(page)).toHaveAttribute("data-board", "xiao-rp2040");
   });
 
   test("renders XIAO board SVG", async ({ page }) => {

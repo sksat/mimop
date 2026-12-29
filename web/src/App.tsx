@@ -341,7 +341,7 @@ function Workbench({
             chooseFile={onChooseFile}
             chooseBoard={() => {
               setWelcome(false);
-              requestAnimationFrame(() => document.getElementById("board-select")?.focus());
+              requestAnimationFrame(() => document.getElementById("board-select")?.click());
             }}
           />}
           <div className="board-scroll" inert={welcome && uiState === "no-firmware"}>

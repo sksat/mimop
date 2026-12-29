@@ -1,4 +1,4 @@
-import { showTerminal } from "./app";
+import { boardButton, showTerminal } from "./app";
 import { openFile, run, pause, uartText, uartSend } from "./app";
 import { test, expect, type Page } from "@playwright/test";
 import path from "path";
@@ -161,7 +161,7 @@ test.describe("WF-D: per-port UART panes", () => {
     page,
   }) => {
     await page.goto("/?board=arduino-uno");
-    await expect(page.getByRole("combobox", { name: "Board" })).toHaveValue("arduino-uno");
+    await expect(boardButton(page)).toHaveAttribute("data-board", "arduino-uno");
 
     await showTerminal(page);
     await expect(page.getByRole("button", { name: /^UART0\b/ })).toBeVisible();

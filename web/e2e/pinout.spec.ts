@@ -1,18 +1,16 @@
-import { expect, test, type Page } from "@playwright/test";
+import { chooseBoard } from "./app";
+import { expect, test } from "@playwright/test";
 
 const SECOND_VIEW = { "nucleo-f411re": "Show Arduino", "nucleo-g071rb": "Show Arduino", "nucleo-h743zi2": "Show morpho" };
 const BOARDS = ["pico", "pico2", "xiao-rp2040", "xiao-rp2350", "arduino-uno", "nucleo-f411re", "nucleo-g071rb", "blue-pill", "nucleo-h743zi2"];
 
-async function selectBoard(page: Page, board: string) {
-  await page.getByRole("combobox", { name: "Board", exact: true }).selectOption(board);
-}
 
 for (const [device, width, common, smallest] of [["desktop", 1440, 11, 9], ["tablet", 820, 9, 8], ["phone", 390, 9.5, 7.5]] as const) {
   test(`pin names are readable on a ${device}`, async ({ page }) => {
     await page.setViewportSize({ width, height: 900 });
     await page.goto("/?board=pico");
     for (const board of BOARDS) {
-      await selectBoard(page, board);
+      await chooseBoard(page, board);
       const names = page.locator("[data-pin-name]");
       await expect(names.first()).toBeVisible();
       const sizes = await names.evaluateAll((texts) => texts.map((text) => {
@@ -30,7 +28,7 @@ test("pin names stay inside their boxes", async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.goto("/?board=pico");
   for (const board of BOARDS.filter((name) => name !== "arduino-uno")) {
-    await selectBoard(page, board);
+    await chooseBoard(page, board);
     const names = page.locator("[data-pin-name]");
     await expect(names.first()).toBeVisible();
     const outside = () => names.evaluateAll((texts) => texts.filter((text) => {

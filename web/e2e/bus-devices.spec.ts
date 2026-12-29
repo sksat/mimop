@@ -1,4 +1,4 @@
-import { shareMenu, connections, loadExample } from "./app";
+import { chooseBoard, shareMenu, connections, loadExample } from "./app";
 import { existsSync } from "node:fs";
 import { expect, test, type Locator, type Page } from "@playwright/test";
 
@@ -51,7 +51,7 @@ const eeprom = "24c02@0x50,scl=PB8,sda=PB9";
 
 async function openDevices(page: Page) {
   await page.goto("/?board=pico");
-  await page.getByRole("combobox", { name: "Board" }).selectOption("nucleo-f411re");
+  await chooseBoard(page, "nucleo-f411re");
   const panel = page.getByRole("group", { name: panelName });
   await connections(page);
   await panel.getByText(panelName, { exact: true }).click();
@@ -105,7 +105,7 @@ test("invalid and ambiguous pin assignments preserve the device list", async ({ 
 
 test("switching to Pico removes the SPI / I2C devices section", async ({ page }) => {
   await openDevices(page);
-  await page.getByRole("combobox", { name: "Board" }).selectOption("pico");
+  await chooseBoard(page, "pico");
   await expect(page.getByText(panelName, { exact: true })).toHaveCount(0);
 });
 

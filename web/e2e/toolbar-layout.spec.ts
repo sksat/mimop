@@ -1,4 +1,4 @@
-import { firmwareMenu } from "./app";
+import { chooseBoard, firmwareMenu } from "./app";
 import { expect, test, type Page } from "@playwright/test";
 
 /** Pairs of toolbar items that share screen area, and items that leave the toolbar. */
@@ -23,7 +23,7 @@ function toolbarCollisions(page: Page) {
 for (const board of ["pico", "nucleo-h743zi2"]) {
   test(`toolbar items stay apart at every width on ${board}`, async ({ page }) => {
     await page.goto("/?board=pico");
-    await page.getByRole("combobox", { name: "Board", exact: true }).selectOption(board);
+    await chooseBoard(page, board);
     const check = async (state: string) => {
       for (const width of [390, 720, 768, 820, 900, 1000, 1100, 1280, 1440, 1920]) {
         await page.setViewportSize({ width, height: 900 });
@@ -43,6 +43,9 @@ for (const board of ["pico", "nucleo-h743zi2"]) {
     await page.getByRole("button", { name: "Run", exact: true }).click();
     await expect(page.getByRole("status", { name: "Emulator state" })).toHaveText("Running");
     await check("running");
+    await page.setViewportSize({ width: 1440, height: 900 });
+    expect(await page.locator(".emulator-state span:last-child").evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
+    expect(await page.locator(".share").evaluate(el => el.scrollWidth <= el.clientWidth && el.clientHeight < 44)).toBe(true);
     await firmwareMenu(page);
     await expect(page.locator(".elf-sample-row[aria-current=true]")).toHaveAttribute("aria-label", title!);
     await expect(page.locator('.elf-sample-row:not([aria-disabled=true])')).toHaveCount(0);

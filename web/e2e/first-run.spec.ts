@@ -1,3 +1,4 @@
+import { boardButton } from "./app";
 import { test, expect } from "@playwright/test";
 import path from "path";
 import { fileURLToPath } from "url";
@@ -38,6 +39,8 @@ test.beforeEach(async ({ page }) => {
 test("mobile toolbar, bounded board, and debug keyboard flow", async ({ page, isMobile }) => {
   test.skip(!isMobile);
   await page.getByRole("button", { name: "Change board" }).click();
+  await expect(page.getByRole("listbox", { name: "Boards" })).toBeVisible();
+  await page.keyboard.press("Escape");
   const toolbar = page.getByRole("group", { name: "Emulator controls" });
   const board = page.locator("[data-board-art]");
   const toolbarBox = await toolbar.boundingBox();
@@ -48,7 +51,7 @@ test("mobile toolbar, bounded board, and debug keyboard flow", async ({ page, is
   expect((await toolbar.getByRole("button", { name: "Firmware" }).boundingBox())!.y).toBeLessThan(boardBox!.y);
   const state = await toolbar.getByRole("status", { name: "Emulator state" }).boundingBox();
   const readout = await page.locator(".timeline").boundingBox();
-  const boardPicker = await toolbar.getByRole("combobox", { name: "Board" }).boundingBox();
+  const boardPicker = await boardButton(toolbar).boundingBox();
   expect(state!.y + state!.height).toBeLessThanOrEqual(readout!.y);
   expect(boardPicker!.y + boardPicker!.height).toBeLessThanOrEqual(state!.y);
   expect(readout!.y + readout!.height).toBeLessThanOrEqual(boardBox!.y);

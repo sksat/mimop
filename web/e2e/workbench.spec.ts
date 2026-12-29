@@ -1,5 +1,5 @@
 import { expect, test } from "@playwright/test";
-import { loadExample, run, pause, uartText } from "./app";
+import { boardButton, chooseBoard, loadExample, run, pause, uartText } from "./app";
 
 test("Blink starts in one action with the open terminal", async ({ page }) => {
   await page.goto("/");
@@ -67,7 +67,7 @@ test("a manual collapse survives the first byte until the next load", async ({ p
 test("firmware, settings, sharing, connections, timeline and inspection tools", async ({ page }) => {
   await page.goto("/?board=pico");
   const click = (name: string) => page.getByRole("button", { name, exact: true }).click();
-  await expect(page.getByRole("combobox", { name: "Board", exact: true })).toBeVisible();
+  await expect(boardButton(page)).toBeVisible();
   await click("Firmware");
   await expect(page.getByRole("heading", { name: "Samples" })).toBeVisible();
   await expect(page.locator(".elf-sample-row").first()).toBeVisible();
@@ -150,8 +150,8 @@ test("board changes keep the toolbar, timeline and dock on every frame", async (
     Object.assign(window, { finishCheck: () => { cancelAnimationFrame(frame); return failures; } });
   });
   for (const board of ["nucleo-h743zi2", "pico2", "pico"]) {
-    await page.locator("#board-select").selectOption(board);
-    await expect(page.locator(".workbench:not([inert]) #board-select")).toHaveValue(board);
+    await chooseBoard(page, board);
+    await expect(page.locator(".workbench:not([inert]) #board-select")).toHaveAttribute("data-board", board);
     await expect(page.getByRole("combobox", { name: "Speed" })).toHaveValue("0.5");
   }
   const failures = await page.evaluate(async () => {

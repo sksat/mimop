@@ -1,4 +1,4 @@
-import { loadExample } from "./app";
+import { chooseBoard, loadExample } from "./app";
 import { expect, test } from "@playwright/test";
 import { existsSync } from "node:fs";
 
@@ -12,7 +12,7 @@ for (const [board, sample, banner, led] of [
 
     test.beforeEach(async ({ page }) => {
       await page.goto("/?board=pico");
-      await page.getByRole("combobox", { name: "Board" }).selectOption(board);
+      await chooseBoard(page, board);
       await loadExample(page, sample);
       await expect(page.getByRole("status", { name: "Emulator state" })).toHaveText("Ready");
       await expect(page.locator(`[data-board-art="${board}"]`)).toBeVisible();

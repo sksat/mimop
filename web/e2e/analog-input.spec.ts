@@ -1,9 +1,9 @@
-import { firmwareMenu, shareMenu, connections } from "./app";
+import { chooseBoard, firmwareMenu, shareMenu, connections } from "./app";
 import { expect, test, type Page } from "@playwright/test";
 
 async function loadS3(page: Page) {
   await page.goto("/?board=pico");
-  await page.getByRole("combobox", { name: "Board" }).selectOption("pico");
+  await chooseBoard(page, "pico");
   await firmwareMenu(page);
   await page.getByRole("button", { name: /ADC and UART/i }).click();
   await expect(page.getByRole("button", { name: "Run", exact: true })).toBeEnabled();
@@ -106,17 +106,17 @@ test("UNO, Pico 2 and XIAO RP2350 expose their analog channels", async ({ page }
     }
   }
   await page.goto("/?board=pico");
-  await page.getByRole("combobox", { name: "Board" }).selectOption("arduino-uno");
+  await chooseBoard(page, "arduino-uno");
   await openAnalogInputs();
   for (let channel = 0; channel < 6; channel++) {
     await expect(page.getByRole("spinbutton", { name: `A${channel} mV` })).toBeVisible();
   }
-  await page.getByRole("combobox", { name: "Board" }).selectOption("pico2");
+  await chooseBoard(page, "pico2");
   await openAnalogInputs();
   for (const label of ["ADC0 (GP26)", "ADC1 (GP27)", "ADC2 (GP28)", "ADC3 (VSYS/3)"]) {
     await expect(page.getByRole("spinbutton", { name: `${label} mV` })).toBeVisible();
   }
-  await page.getByRole("combobox", { name: "Board" }).selectOption("xiao-rp2350");
+  await chooseBoard(page, "xiao-rp2350");
   await openAnalogInputs();
   for (const label of ["A0 (D0)", "A1 (D1)", "A2 (D2)"]) {
     await expect(page.getByRole("spinbutton", { name: `${label} mV` })).toBeVisible();

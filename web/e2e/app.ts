@@ -1,4 +1,4 @@
-import type { Page } from "@playwright/test";
+import type { Locator, Page } from "@playwright/test";
 
 export async function loadExample(page: Page, id: string) {
   await firmwareMenu(page);
@@ -57,4 +57,13 @@ export async function connections(page: Page) {
 export async function showTerminal(page: Page) {
   const button = page.getByRole("button", { name: "Terminal", exact: true });
   if (!await page.locator("#ports").isVisible()) await button.click();
+}
+
+export function boardButton(scope: Page | Locator) {
+  return scope.getByRole("button", { name: /^Board: / });
+}
+
+export async function chooseBoard(page: Page, id: string) {
+  await boardButton(page).click();
+  await page.getByRole("listbox", { name: "Boards" }).locator(`[data-board="${id}"]`).click();
 }

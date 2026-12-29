@@ -1,4 +1,4 @@
-import { firmwareMenu, shareMenu } from "./app";
+import { boardButton, chooseBoard, firmwareMenu, shareMenu } from "./app";
 import { expect, test } from "@playwright/test";
 import { existsSync } from "node:fs";
 import { readFile } from "node:fs/promises";
@@ -33,7 +33,7 @@ for (const [board, id] of [
     test("opens a sample link without running", async ({ page }) => {
       await page.goto(`/#v=1&board=${board}&sample=${id}${checkSpeedAndEmbeddedElf ? "&speed=0.5" : ""}`);
       if (hasBoardArt) await expect(page.locator(`[data-board-art="${board}"]`)).toBeVisible();
-      await expect(page.getByRole("combobox", { name: "Board" })).toHaveValue(board);
+      await expect(boardButton(page)).toHaveAttribute("data-board", board);
       await expect(page.getByRole("button", { name: "Run", exact: true })).toBeEnabled();
       await expect(page.getByRole("button", { name: "Pause" })).toHaveCount(0);
       await expect(page.getByRole("status").filter({ hasText: "Opened from a shared link" })).toBeVisible();
@@ -46,7 +46,7 @@ for (const [board, id] of [
         if (!sample) throw Error(`Missing sample ${id}`);
         await page.goto("/?board=pico");
         await context.grantPermissions(["clipboard-read", "clipboard-write"], { origin: new URL(page.url()).origin });
-        await page.getByRole("combobox", { name: "Board" }).selectOption(board);
+        await chooseBoard(page, board);
         if (source === "bundled sample") {
           await firmwareMenu(page);
           await page.getByRole("button", { name: new RegExp(sample.title) }).click();
@@ -63,7 +63,7 @@ for (const [board, id] of [
         try {
           const opened = await ctx.newPage();
           await opened.goto(url);
-          await expect(opened.getByRole("combobox", { name: "Board" })).toHaveValue(board);
+          await expect(boardButton(opened)).toHaveAttribute("data-board", board);
           if (hasBoardArt) await expect(opened.locator(`[data-board-art="${board}"]`)).toBeVisible();
           await expect(opened.getByRole("combobox", { name: /^Speed/ })).toHaveValue("0.5");
           await expect(opened.locator(".elf-file-name")).toHaveText(sample.file);

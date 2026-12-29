@@ -1,10 +1,10 @@
-import { firmwareMenu, connections } from "./app";
+import { chooseBoard, firmwareMenu, connections } from "./app";
 import { expect, test } from "@playwright/test";
 import { expectMonaco } from "./monaco";
 
 async function loadSample(page: import("@playwright/test").Page, board: string, title: string) {
   await page.goto("/?board=pico");
-  await page.getByLabel("Board").selectOption(board);
+  await chooseBoard(page, board);
   await firmwareMenu(page);
   await page.getByRole("button", { name: new RegExp(title, "i") }).first().click();
   await expect(page.getByRole("button", { name: "Run", exact: true })).toBeEnabled();

@@ -6,7 +6,7 @@ vi.mock("./components/Controls", { spy: true });
 import { act, render, screen, fireEvent, waitFor } from "@testing-library/react";
 import { describe, it, expect, beforeEach, vi } from "vitest";
 import App from "./App";
-import { BOARDS, BOARD_UART_PORTS } from "./boards";
+import { BOARDS, BOARD_UART_PORTS, getBoardInfo } from "./boards";
 import type { Board } from "./wasm";
 import type { RecordingState } from "./recording/log";
 import { initialScenarioClientState } from "./hooks/scenarioClient";
@@ -318,9 +318,7 @@ describe("App board routing", () => {
 
   it("offers xiao-rp2350 in the picker and swaps to its art", () => {
     const { container } = render(<App />);
-    fireEvent.change(screen.getByLabelText("Board"), {
-      target: { value: "xiao-rp2350" },
-    });
+    chooseBoard("xiao-rp2350");
     expect(boardArt(container)).toBe("xiao-rp2350");
   });
 
@@ -334,7 +332,7 @@ describe("App board routing", () => {
   ])("renders %s with B1 and the board LED", (id, led, usb) => {
     hookState.inputCaps = { gpioDriveLo: 0, gpioDriveHi: 0, buttons: ["B1"], adcChannels: 0, uartPorts: 1, ethernet: false, reset: true };
     const { container } = render(<App />);
-    fireEvent.change(screen.getByLabelText("Board"), { target: { value: id } });
+    chooseBoard(id);
     expect(boardArt(container)).toBe(id);
     expect(container.querySelector(".pico-board-svg")?.textContent).toContain(usb);
     expect(container.querySelector(".led-status-text")?.textContent).toContain(led);
@@ -345,8 +343,7 @@ describe("App board routing", () => {
     const outputs = ["first", "second", "third"];
     outputs.forEach((text, port) => hookState.terminals.uart[port].append(text));
     const { container } = render(<App />);
-    expect(screen.getByRole("option", { name: "Blue Pill (STM32F103C8)" })).toBeDefined();
-    fireEvent.change(screen.getByLabelText("Board"), { target: { value: "blue-pill" } });
+    chooseBoard("blue-pill");
     expect(boardArt(container)).toBe("blue-pill");
     outputs.forEach((output, port) => {
       expect(screen.getByLabelText(`UART${port} Output (output)`)).toHaveValue(output);
@@ -366,15 +363,10 @@ describe("App board routing", () => {
     const { container } = render(<App />);
     expect(boardArt(container)).toBe("rp-pico");
 
-    // Two <select>s are on screen (board picker + speed picker), so
-    // target the board one by its accessible name.
-    const picker = screen.getByLabelText("Board");
-    fireEvent.change(picker, { target: { value: "pico2" } });
+    chooseBoard("pico2");
     expect(boardArt(container)).toBe("rp-pico2");
 
-    fireEvent.change(screen.getByLabelText("Board"), {
-      target: { value: "arduino-uno" },
-    });
+    chooseBoard("arduino-uno");
     expect(boardArt(container)).toBeNull();
     expect(container.querySelector('[data-pin-label="D13"]')).not.toBeNull();
   });
@@ -382,7 +374,7 @@ describe("App board routing", () => {
   it("shows the selected board in the toolbar", () => {
     openOn("pico2");
     render(<App />);
-    expect(screen.getByRole("combobox", { name: "Board" })).toHaveValue("pico2");
+    expect(boardButton()).toHaveAttribute("data-board", "pico2");
   });
 
   it("renders every board in BOARDS without crashing", () => {
@@ -474,6 +466,7 @@ describe("workbench setup", () => {
     expect(screen.getByRole("button", { name: "Choose ELF file" })).toBeEnabled();
     expect(empty.querySelector(".elf-sample-row")).toHaveTextContent("Blink");
     expect(screen.getByRole("group", { name: "Emulator controls" })).toHaveTextContent("Open ELF…");
+    expect(screen.getByRole("button", { name: "Firmware" })).toHaveTextContent("None");
   });
 
   it("places setup, run, state and hint inside the toolbar", () => {
@@ -725,7 +718,7 @@ describe("incoming share links", () => {
     });
     history.replaceState(null, "", "/#v=1&board=pico2&sample=blink&speed=0.5");
     render(<App />);
-    await waitFor(() => expect(screen.getByRole("combobox", { name: "Board" })).toHaveValue("pico2"));
+    await waitFor(() => expect(boardButton()).toHaveAttribute("data-board", "pico2"));
     await waitFor(() => expect(hookState.loadSampleById).toHaveBeenCalledWith("blink"));
     expect(hookState.setTargetSpeed).toHaveBeenCalledWith(0.5);
     expect(screen.getByText(/Opened from a shared link/)).toHaveTextContent('sample "Blink"');
@@ -740,7 +733,7 @@ describe("incoming share links", () => {
     history.replaceState(null, "", "/#v=1&board=nope");
     render(<App />);
     await waitFor(() => expect(screen.getByRole("alert")).toHaveTextContent(/Unknown board/));
-    expect(screen.getByRole("combobox", { name: "Board" })).toHaveValue("arduino-uno");
+    expect(boardButton()).toHaveAttribute("data-board", "arduino-uno");
     openFirmware();
     expect(screen.getByRole("button", { name: "Open ELF…" })).toBeEnabled();
     expect(location.hash).toBe("");
@@ -755,13 +748,12 @@ describe("incoming share links", () => {
     });
     history.replaceState(null, "", "/#v=1&board=pico&sample=blink");
     render(<App />);
-    const board = () => screen.getByRole("combobox", { name: "Board" });
     await waitFor(() => expect(hookState.loadSampleById).toHaveBeenCalledOnce());
     expect(await screen.findByText(/Opened from a shared link/)).toBeVisible();
-    fireEvent.change(board(), { target: { value: "pico2" } });
-    expect(board()).toHaveValue("pico2");
-    fireEvent.change(board(), { target: { value: "pico" } });
-    expect(board()).toHaveValue("pico");
+    chooseBoard("pico2");
+    expect(boardButton()).toHaveAttribute("data-board", "pico2");
+    chooseBoard("pico");
+    expect(boardButton()).toHaveAttribute("data-board", "pico");
     expect(hookState.loadSampleById).toHaveBeenCalledOnce();
     expect(screen.queryByText(/Opened from a shared link/)).not.toBeInTheDocument();
   });
@@ -845,3 +837,13 @@ it("keeps the mimop heading accessible with an inline logo", () => {
   expect(logo.querySelector("svg rect")).toBeInTheDocument();
   expect(logo.querySelector("svg path")).toBeInTheDocument();
 });
+
+function boardButton() {
+  return screen.getByRole("button", { name: /^Board: / });
+}
+
+function chooseBoard(id: string) {
+  fireEvent.click(boardButton());
+  const option = screen.getByRole("option", { name: getBoardInfo(id as Board).displayName });
+  fireEvent.click(option);
+}

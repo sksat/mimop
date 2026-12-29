@@ -1,4 +1,4 @@
-import { shareMenu, loadExample } from "./app";
+import { chooseBoard, shareMenu, loadExample } from "./app";
 import { existsSync, readFileSync } from "node:fs";
 import { expect, test, type Page } from "@playwright/test";
 
@@ -7,7 +7,7 @@ const board = "nucleo-h743zi2";
 test.beforeEach(async ({ page }) => {
   test.skip(!existsSync("public/firmware/h743-eth-ping.elf") && !process.env.CI, "Build samples with pnpm build:samples");
   await page.goto("/?board=pico");
-  await page.getByRole("combobox", { name: "Board", exact: true }).selectOption(board);
+  await chooseBoard(page, board);
 });
 
 async function loadSample(page: Page) {
@@ -56,7 +56,7 @@ test("plug, capture ARP and unplug", async ({ page }) => {
   await page.getByRole("button", { name: "Unplug cable" }).click();
   await expect(terminal).toHaveValue(/link down/);
   await page.getByRole("button", { name: "Pause", exact: true }).click();
-  await page.getByRole("combobox", { name: "Board", exact: true }).selectOption("pico");
+  await chooseBoard(page, "pico");
   await expect(page.locator('details[aria-label="Ethernet"]')).toHaveCount(0);
 });
 

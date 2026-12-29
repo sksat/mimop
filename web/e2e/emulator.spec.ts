@@ -1,4 +1,4 @@
-import { openFile, run, pause, uartText } from "./app";
+import { boardButton, openFile, run, pause, uartText } from "./app";
 import { test, expect } from "@playwright/test";
 import path from "path";
 import { fileURLToPath } from "url";
@@ -20,7 +20,7 @@ test.describe("Emulator Web UI", () => {
 
   test("shows initial UI with WASM loaded", async ({ page }) => {
     await expect(page.getByRole("heading", { name: "mimop" })).toBeVisible();
-    await expect(page.getByRole("combobox", { name: "Board" })).toHaveValue("pico");
+    await expect(boardButton(page)).toHaveAttribute("data-board", "pico");
     await expect(page.getByRole("status", { name: "Emulator state" })).toHaveText("No firmware");
     await expect(page.getByText("0 ticks")).toBeVisible();
 

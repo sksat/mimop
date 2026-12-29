@@ -1,10 +1,10 @@
-import { shareMenu } from "./app";
+import { chooseBoard, shareMenu } from "./app";
 import { expect, test } from "@playwright/test";
 import { expectMonaco } from "./monaco";
 
 async function openScenario(page: import("@playwright/test").Page, board: string, example: string, sample: string) {
   await page.goto("/?board=pico");
-  await page.getByLabel("Board").selectOption(board);
+  await chooseBoard(page, board);
   await page.getByRole("button", { name: "Scenario", exact: true }).click();
   await expectMonaco(page);
   await page.getByLabel("Example").selectOption(example);

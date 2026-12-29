@@ -91,11 +91,6 @@ body {
   filter: var(--board-shadow);
 }
 
-/* White boards with printed names; the drawings use these two colours. */
-.nucleo-144 {
-  --pcb: #f2f5fa;
-  --silk: #1d3f86;
-}
 
 /* The pin names drawn over the board would leave half of these showing. */
 [data-pinout] .pin-silk {

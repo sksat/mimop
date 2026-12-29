@@ -1,4 +1,4 @@
-import { firmwareMenu, loadExample } from "./app";
+import { chooseBoard, firmwareMenu, loadExample } from "./app";
 import { expect, test } from "@playwright/test";
 import { existsSync } from "node:fs";
 import { readFile } from "node:fs/promises";
@@ -64,7 +64,7 @@ function unmodelledMmioElf() {
 
 test("lenient MMIO records the first unmodelled register access", async ({ page }) => {
   await page.goto("/?board=pico");
-  await page.getByRole("combobox", { name: "Board" }).selectOption("pico");
+  await chooseBoard(page, "pico");
   await page.getByRole("group", { name: "Emulator controls" }).getByLabel("Firmware file").setInputFiles(unmodelledMmioElf());
   await expect(page.getByRole("status", { name: "Emulator state" })).toHaveText("Ready");
   await page.getByRole("button", { name: "Settings" }).click();
@@ -96,7 +96,7 @@ test("a matching synthetic ROM opens a v3 firmware link", async ({ page }) => {
 test("lenient MMIO reloads a sample and displays its live badge", async ({ page }) => {
   test.skip(!sampleAvailable, "Build the rp2040-blink sample to run this spec");
   await page.goto("/?board=pico");
-  await page.getByRole("combobox", { name: "Board" }).selectOption("pico");
+  await chooseBoard(page, "pico");
   await loadExample(page, sample!.id);
   await expect(page.getByRole("status", { name: "Emulator state" })).toHaveText("Ready");
   await page.getByRole("button", { name: "Settings" }).click();
@@ -110,7 +110,7 @@ test("lenient MMIO reloads a sample and displays its live badge", async ({ page 
 test("a RAM-only ELF under ROM boot explains how to load it", async ({ page }) => {
   test.skip(!sampleAvailable, "Build the rp2040-blink sample to run this spec");
   await page.goto("/?board=pico");
-  await page.getByRole("combobox", { name: "Board" }).selectOption("pico");
+  await chooseBoard(page, "pico");
   await page.getByRole("button", { name: "Settings" }).click();
   await page.getByText("Boot & MMIO", { exact: true }).click();
   await page.getByLabel("Boot ROM file").setInputFiles(syntheticRom());
@@ -141,7 +141,7 @@ test("v3 ROM link waits for a matching ROM or direct choice", async ({ page }) =
 test("a user supplied RP2040 ROM is identified and applied", async ({ page }) => {
   test.skip(!process.env.MIMOP_RP2040_BOOTROM, "Set MIMOP_RP2040_BOOTROM to run this spec");
   await page.goto("/?board=pico");
-  await page.getByRole("combobox", { name: "Board" }).selectOption("pico");
+  await chooseBoard(page, "pico");
   await page.getByRole("button", { name: "Settings" }).click();
   await page.getByText("Boot & MMIO", { exact: true }).click();
   await page.getByLabel("Boot ROM file").setInputFiles(process.env.MIMOP_RP2040_BOOTROM!);
@@ -154,7 +154,7 @@ test("synthetic RP2040 ROM reloads firmware and gates saved state restore", asyn
   const rom = syntheticRom();
   const prefix = createHash("sha256").update(rom.buffer).digest("hex").slice(0, 12);
   await page.goto("/?board=pico");
-  await page.getByRole("combobox", { name: "Board" }).selectOption("pico");
+  await chooseBoard(page, "pico");
   await page.getByRole("button", { name: "Settings" }).click();
   await page.getByText("Boot & MMIO", { exact: true }).click();
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
@@ -188,7 +188,7 @@ test("synthetic RP2040 ROM reloads firmware and gates saved state restore", asyn
   try {
     const opened = await other.newPage();
     await opened.goto("/?board=pico");
-    await opened.getByRole("combobox", { name: "Board" }).selectOption("pico");
+    await chooseBoard(opened, "pico");
     await firmwareMenu(opened);
     await opened.getByLabel("State file").setInputFiles(stateFile!);
     await expect(opened.getByRole("alert")).toContainText("saved with boot ROM");

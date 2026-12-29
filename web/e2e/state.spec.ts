@@ -1,4 +1,4 @@
-import { firmwareMenu, shareMenu } from "./app";
+import { chooseBoard, firmwareMenu, shareMenu } from "./app";
 import { loadExample, run, pause, reset, uartText } from "./app";
 import { expect, test } from "@playwright/test";
 import { existsSync } from "node:fs";
@@ -14,7 +14,7 @@ test.skip(!sample || !existsSync(path.join(firmwareDir, "rp2040-uart-echo.elf"))
 
 async function pauseWithState(page: import("@playwright/test").Page) {
   await page.goto("/?board=pico");
-  await page.getByRole("combobox", { name: "Board" }).selectOption("pico");
+  await chooseBoard(page, "pico");
   await loadExample(page, sample!.id);
   await expect(page.getByRole("status", { name: "Emulator state" })).toHaveText("Ready");
   await run(page);
@@ -65,7 +65,7 @@ test("state file restores after reload and rejects a different board", async ({ 
   await expect(page.getByRole("button", { name: "Load state" })).toHaveAttribute("aria-disabled", "false");
   await page.getByLabel("State file").setInputFiles(file!);
   await expect(page.locator(".tick-display .tick-value").first()).toHaveText(tick);
-  await page.getByRole("combobox", { name: "Board" }).selectOption("pico2");
+  await chooseBoard(page, "pico2");
   await firmwareMenu(page);
   await expect(page.getByRole("button", { name: "Load state" })).toHaveAttribute("aria-disabled", "false");
   await page.getByLabel("State file").setInputFiles(file!);

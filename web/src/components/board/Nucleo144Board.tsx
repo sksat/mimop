@@ -1,3 +1,4 @@
+import type { CSSProperties } from "react";
 import type { GpioSnapshot } from "../../worker/protocol";
 import { LedStatus } from "./BoardParts";
 import { Nucleo144Art } from "./Nucleo144Art";
@@ -37,7 +38,7 @@ export function Nucleo144Board({ id = "nucleo-h743zi2", ledMask = 0, gpio, input
     <NucleoFrame id={id} boardName={board.boardName} views={["Zio", "morpho"]} zoomable input={input}
       leds={board.leds.map(({ label, color }, i) => <LedStatus key={label} label={label} on={on(i)} color={light[color]} />)}>
       {(view) => (
-        <svg viewBox={view === "morpho" ? "-60 0 680 1098" : "0 0 560 1098"} className="nucleo-144" role="img" aria-label={`${board.boardName} board`}>
+        <svg viewBox={view === "morpho" ? "-60 0 680 1098" : "0 0 560 1098"} className="nucleo-144" style={{ "--pcb": "#f2f5fa", "--silk": "#1d3f86" } as CSSProperties} role="img" aria-label={`${board.boardName} board`}>
           <g transform={`translate(${LEFT} ${TOP}) scale(${SCALE})`}>
             <Nucleo144Art {...board} on={on} />
             {morphoHeaders.map(([name, x, y]) => <Header key={name} x={x} y={y} cols={2} rows={connectors[name].length / 2} kind="pads" />)}

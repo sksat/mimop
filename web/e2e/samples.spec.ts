@@ -1,4 +1,4 @@
-import { firmwareMenu, showTerminal, loadExample } from "./app";
+import { boardButton, chooseBoard, firmwareMenu, showTerminal, loadExample } from "./app";
 import { expect, test } from "@playwright/test";
 import { existsSync } from "node:fs";
 import { readFile } from "node:fs/promises";
@@ -49,8 +49,7 @@ if (samples.length > 0) {
       await route.continue();
     });
     await page.goto("/?board=pico");
-    await page.getByRole("combobox", { name: "Board" })
-      .selectOption(sample.boards[0]);
+    await chooseBoard(page, sample.boards[0]);
     await loadExample(page, sample.id);
     await fetchStarted;
     await firmwareMenu(page);
@@ -92,10 +91,10 @@ for (const board of [
   )) {
     test(`${board}: ${sample.id}`, async ({ page }) => {
       await page.goto("/?board=pico");
-      await page.getByRole("combobox", { name: "Board", exact: true }).selectOption(board);
+      await chooseBoard(page, board);
       await page.locator(".workbench:not([inert])").waitFor();
       const status = page.getByRole("status", { name: "Emulator state" });
-      await expect(page.getByRole("combobox", { name: "Board" })).toHaveValue(board);
+      await expect(boardButton(page)).toHaveAttribute("data-board", board);
       await expect(status).toHaveText("No firmware");
       await loadExample(page, sample.id);
       await expect(status).toHaveText("Ready");
