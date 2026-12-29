@@ -4,6 +4,7 @@ mod tests;
 use mimop_core::arm::core_debug::{self, DcrsrAction};
 use mimop_core::debug::DebugTarget;
 
+use crate::core_debug::Rp2040FpbUnit;
 use crate::system::Rp2040System;
 /// RP2040 ARM DAP identifiers (same as probe_adapter.rs).
 const DP_DPIDR: u32 = 0x2BA0_1477;
@@ -23,6 +24,7 @@ pub fn listen(sys: Rp2040System, port: u16, until: Option<u64>) -> Result<Rp2040
         Target {
             sys,
             dfsr: [0; 2],
+            core1_fpb: Rp2040FpbUnit::new(),
             selected: 0,
             running: until.is_some(),
             limit: until.unwrap_or(u64::MAX),
@@ -33,6 +35,7 @@ pub fn listen(sys: Rp2040System, port: u16, until: Option<u64>) -> Result<Rp2040
     .map(|t| t.sys)
 }
 struct Target {
+    core1_fpb: Rp2040FpbUnit,
     limit: u64,
     sys: Rp2040System,
     running: bool,
@@ -75,6 +78,7 @@ impl DapTarget for Target {
     fn reset(&mut self) {
         self.sys.halt(0);
         self.sys.reset();
+        self.core1_fpb = Rp2040FpbUnit::new();
         self.running = false;
     }
     fn poll(&mut self) -> bool {
@@ -82,14 +86,24 @@ impl DapTarget for Target {
             if !self.running || self.sys.current_tick.0 >= self.limit {
                 return false;
             }
-            if !DebugTarget::is_halted(&self.sys, 0)
-                && self.sys.core_debug[0].debug_enabled()
-                && self.sys.fpb.matches(self.sys.core0.cpu.pc)
-            {
-                self.sys.halt(0);
-                self.breakpoint(0);
-                if !self.running {
-                    return false;
+            for core in 0..2 {
+                if (core == 1 && !self.sys.core1.is_running())
+                    || DebugTarget::is_halted(&self.sys, core as u8)
+                    || !self.sys.core_debug[core].debug_enabled()
+                {
+                    continue;
+                }
+                let (fpb, pc) = if core == 0 {
+                    (&self.sys.fpb, self.sys.core0.cpu.pc)
+                } else {
+                    (&self.core1_fpb, self.sys.core1.cpu.pc)
+                };
+                if fpb.matches(pc) {
+                    self.sys.halt(core as u8);
+                    self.breakpoint(core);
+                    if !self.running {
+                        return false;
+                    }
                 }
             }
             if self.sys.step_one().is_none() || self.sys.is_halted() {

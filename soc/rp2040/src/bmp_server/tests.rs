@@ -8,6 +8,7 @@ fn make_server(input: &[u8]) -> BmpServer<Target, Cursor<Vec<u8>>, Vec<u8>> {
             sys: Rp2040System::new(),
             running: false,
             dfsr: [0; 2],
+            core1_fpb: Rp2040FpbUnit::new(),
             selected: 0,
             limit: u64::MAX,
         },
@@ -81,6 +82,7 @@ fn get_voltage() {
 fn firmware_bkpt() {
     let mut t = Target {
         dfsr: [0; 2],
+        core1_fpb: Rp2040FpbUnit::new(),
         selected: 0,
         sys: Rp2040System::new(),
         running: false,
@@ -122,6 +124,7 @@ fn targetsel_routes_bkpt_to_core1() {
             running: false,
             limit: 32,
             dfsr: [0; 2],
+            core1_fpb: Rp2040FpbUnit::new(),
             selected: 0,
         },
         Cursor::new(vec![]),
@@ -150,4 +153,32 @@ fn targetsel_routes_bkpt_to_core1() {
         s.handle_command(b"HM000023000052e000edf000000004"),
         b"00000000"
     );
+}
+
+#[test]
+fn hardware_breakpoint_only_stops_its_own_core() {
+    let mut t = Target {
+        sys: Rp2040System::new(),
+        running: true,
+        dfsr: [0; 2],
+        core1_fpb: Rp2040FpbUnit::new(),
+        selected: 0,
+        limit: 32,
+    };
+    t.sys.core0.cpu.pc = 0x20000000;
+    t.sys.write_memory(0x20000000, &[0xfe, 0xe7]);
+    t.sys.launch_core1(0x20000001, 0x20030000, 0x20000000);
+    t.write_debug_reg(core_debug::DHCSR_ADDR, 0xa05f0001);
+    t.select_dp(1);
+    t.write_debug_reg(core_debug::DHCSR_ADDR, 0xa05f0001);
+    t.write_debug_reg(core_debug::FP_CTRL_ADDR, 3);
+    t.write_debug_reg(core_debug::FP_COMP_BASE, 0x40000001);
+    t.select_dp(0);
+    t.poll();
+    assert_eq!(t.dfsr, [0, core_debug::DFSR_BKPT]);
+    assert!(DebugTarget::is_halted(&t.sys, 1));
+    assert!(!DebugTarget::is_halted(&t.sys, 0));
+    assert_eq!(t.read_debug_reg(core_debug::FP_COMP_BASE), 0);
+    t.select_dp(1);
+    assert_eq!(t.read_debug_reg(core_debug::FP_COMP_BASE), 0x40000001);
 }

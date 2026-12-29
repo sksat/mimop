@@ -28,12 +28,12 @@ impl Target {
             }
             core_debug::DCRDR_ADDR => self.sys.core_debug[self.selected].read_dcrdr(),
             core_debug::DEMCR_ADDR => self.sys.core_debug[self.selected].read_demcr(),
-            core_debug::FP_CTRL_ADDR => self.sys.fpb.read_ctrl(),
+            core_debug::FP_CTRL_ADDR => self.selected_fpb().read_ctrl(),
             a if (core_debug::FP_COMP_BASE..core_debug::FP_COMP_BASE + 32 * 4).contains(&a)
                 && (a & 3) == 0 =>
             {
                 let idx = ((a - core_debug::FP_COMP_BASE) / 4) as usize;
-                self.sys.fpb.read_comp(idx).unwrap_or(0)
+                self.selected_fpb().read_comp(idx).unwrap_or(0)
             }
             _ => {
                 let mut buf = [0u8; 4];
@@ -144,12 +144,20 @@ impl Target {
         }
     }
 
+    fn selected_fpb(&mut self) -> &mut Rp2040FpbUnit {
+        if self.selected == 0 {
+            &mut self.sys.fpb
+        } else {
+            &mut self.core1_fpb
+        }
+    }
+
     fn handle_fpb_write(&mut self, addr: u32, value: u32) {
         match addr {
-            core_debug::FP_CTRL_ADDR => self.sys.fpb.write_ctrl(value),
+            core_debug::FP_CTRL_ADDR => self.selected_fpb().write_ctrl(value),
             a if a >= core_debug::FP_COMP_BASE => {
                 let idx = ((a - core_debug::FP_COMP_BASE) / 4) as usize;
-                self.sys.fpb.write_comp(idx, value);
+                self.selected_fpb().write_comp(idx, value);
             }
             _ => {}
         }

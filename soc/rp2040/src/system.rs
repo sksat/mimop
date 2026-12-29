@@ -2266,7 +2266,7 @@ pub struct Rp2040System {
     /// Per-core CoreDebug register state (DHCSR/DCRSR/DCRDR/DEMCR).
     /// Accessed via PPB MMIO at 0xE000_EDF0–0xE000_EDFC.
     pub core_debug: [crate::core_debug::CoreDebugRegs; 2],
-    /// FPB (Flash Patch / Breakpoint) unit — shared across cores.
+    /// Core 0 FPB. BMP keeps core 1 comparators local to the debug session.
     pub fpb: crate::core_debug::Rp2040FpbUnit,
     /// Saved boot parameters from the last `load_elf()` or `set_boot_params()` call.
     /// Used by `DebugTarget::reset()` to restore the reset vector without
