@@ -7,7 +7,7 @@ it("validates options and jumps to a failure site in the textarea fallback", () 
   const runScenario = vi.fn();
   function Harness() {
     const [source, setSource] = useState("");
-    return <ScenarioPanel
+    return <ScenarioPanel active
     board="pico"
     source={source}
     onSourceChange={setSource}
@@ -28,13 +28,11 @@ it("validates options and jumps to a failure site in the textarea fallback", () 
       diagnostics: [], types: null, error: null,
     }}
     runScenario={runScenario}
-    stopScenario={vi.fn()}
     compileScenario={vi.fn()}
     requestScenarioTypes={vi.fn()}
     />;
   }
   render(<Harness />);
-  fireEvent.click(screen.getByRole("button", { name: /Scenarios/ }));
   const textarea = screen.getByRole("textbox", { name: "Scenario source" }) as HTMLTextAreaElement;
   fireEvent.change(textarea, { target: { value: "first\n  second" } });
   fireEvent.click(screen.getByRole("button", { name: "Run scenario" }));
@@ -51,16 +49,15 @@ it("validates options and jumps to a failure site in the textarea fallback", () 
 });
 
 it("points to the firmware instructions for an example without a sample", async () => {
-  render(<ScenarioPanel
+  render(<ScenarioPanel active
     board="nucleo-h743zi2" source="" onSourceChange={vi.fn()} openShared={false}
     samples={[{
       id: "h743-eth-ping", boards: ["nucleo-h743zi2"], title: "Ethernet", description: "Ping",
       file: "eth_ping.elf", size: 1, sha256: "", license: "MPL-2.0", source: [],
     }]} loadSample={vi.fn()} loaded={false} running={false} sysClkHz={64_000_000} tick={0}
     scenario={{ status: "idle", result: null, diagnostics: [], types: null, error: null }}
-    runScenario={vi.fn()} stopScenario={vi.fn()} compileScenario={vi.fn()} requestScenarioTypes={vi.fn()}
+    runScenario={vi.fn()} compileScenario={vi.fn()} requestScenarioTypes={vi.fn()}
   />);
-  fireEvent.click(screen.getByRole("button", { name: /Scenarios/ }));
   await screen.findByRole("option", { name: "Nucleo Embassy Udp" });
   fireEvent.change(screen.getByLabelText("Example"), { target: { value: "nucleo_eth_udp" } });
   expect(await screen.findByRole("button", { name: "Load firmware sample" })).toBeInTheDocument();

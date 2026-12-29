@@ -82,3 +82,30 @@ test("firmware, settings, sharing, connections, timeline and inspection tools", 
   await click("Scenario");
   await expect(page.getByRole("button", { name: "Run scenario" })).toBeVisible();
 });
+
+for (const width of [390, 899, 900, 1024, 1199, 1200, 1280, 1440]) {
+  test(`tools and terminal at ${width}px`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 900 });
+    await page.goto("/?board=pico");
+    await page.getByRole("button", { name: "Terminal", exact: true }).click();
+    await expect(page.getByRole("button", { name: /^UART0/ })).toBeVisible();
+    const board = page.locator("[data-board-art]");
+    if (width < 900) {
+      await expect(board).toBeHidden();
+    } else {
+      await expect(board).toBeVisible();
+      await expect(page.locator(".dock")).toHaveCSS("width", width < 1200 ? "548px" : "600px");
+    }
+    const scenario = page.getByRole("button", { name: "Scenario", exact: true });
+    await scenario.press("Enter");
+    await expect(page.getByRole("button", { name: "Close scenario" })).toBeFocused();
+    await page.keyboard.press("Escape");
+    await expect(scenario).toBeFocused();
+    await expect(board).toBeVisible();
+    if (width < 1200) {
+      await page.getByRole("button", { name: "Settings" }).click();
+      await expect(page.getByRole("combobox", { name: "Speed" })).toHaveValue("1");
+      await expect(page.getByRole("button", { name: "Dark" })).toBeVisible();
+    }
+  });
+}

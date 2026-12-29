@@ -3,7 +3,7 @@ import type { Board } from "../wasm";
 import { ElfLoader } from "../components/ElfLoader";
 import { Controls } from "../components/Controls";
 import { StatusBar } from "../components/StatusBar";
-import { ThemePicker } from "../components/ThemePicker";
+
 import { BoardSelector } from "../components/board/Selector";
 import { ShareButton } from "../components/ShareButton";
 import { StateControls } from "../components/StateControls";
@@ -47,6 +47,7 @@ type TopBarProps = Pick<ReturnType<typeof useEmulatorWorker>,
   scenarioBusy: boolean;
   onBoardChange: (board: Board) => void;
   stopScenario: () => void;
+  theme: ReactNode;
   children: ReactNode;
   setReadingFile: (reading: boolean) => void;
   runRef: RefObject<HTMLButtonElement | null>;
@@ -59,7 +60,7 @@ type TopBarProps = Pick<ReturnType<typeof useEmulatorWorker>,
 export function TopBar({
   board, loadBusy, linkRomMissing, firmwareInputRef,
   onToolbarLoad, onFileChosen, scenarioBusy, onBoardChange,
-  children, stopScenario, setReadingFile, runRef,
+  theme, children, stopScenario, setReadingFile, runRef,
   retryRef, shareRef, savedState, shareLink,
   uiState,
   fileName, loadError, loadErrorKind, running,
@@ -142,7 +143,7 @@ export function TopBar({
             onSetTargetSpeed={setTargetSpeed}
           />
           {scenarioBusy && <button className="stop" onClick={stopScenario}>Stop scenario</button>}
-          <ThemePicker />
+          {theme}
           <button className="settings" aria-label="Settings" title="Settings"
             onClick={() => document.querySelector<HTMLDialogElement>("#settings")?.showModal()}>⚙</button>
           <button className="share" ref={shareRef} popoverTarget="share-menu">Share</button>

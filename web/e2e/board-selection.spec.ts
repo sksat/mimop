@@ -1,4 +1,4 @@
-import { firmwareMenu } from "./app";
+import { openFile } from "./app";
 import { test, expect } from "@playwright/test";
 import path from "path";
 import { fileURLToPath } from "url";
@@ -47,11 +47,7 @@ test.describe("Board Selection", () => {
 
   test("switching board resets emulator state", async ({ page }) => {
     // Load firmware on Pico
-    const fileChooserPromise = page.waitForEvent("filechooser");
-    await firmwareMenu(page);
-    await page.getByRole("group", { name: "Emulator controls" }).getByRole("button", { name: "Open ELF…" }).click();
-    const fileChooser = await fileChooserPromise;
-    await fileChooser.setFiles(path.join(FIRMWARE_DIR, "blink_simple.elf"));
+    await openFile(page, path.join(FIRMWARE_DIR, "blink_simple.elf"));
     await expect(page.getByRole("button", { name: "Run", exact: true })).toBeEnabled();
 
     // Run briefly
@@ -70,11 +66,7 @@ test.describe("Board Selection", () => {
   });
 
   test("selector remains enabled while running (key remount pattern)", async ({ page }) => {
-    const fileChooserPromise = page.waitForEvent("filechooser");
-    await firmwareMenu(page);
-    await page.getByRole("group", { name: "Emulator controls" }).getByRole("button", { name: "Open ELF…" }).click();
-    const fileChooser = await fileChooserPromise;
-    await fileChooser.setFiles(path.join(FIRMWARE_DIR, "blink_simple.elf"));
+    await openFile(page, path.join(FIRMWARE_DIR, "blink_simple.elf"));
 
     await page.getByRole("button", { name: "Run", exact: true }).click();
     await expect(page.getByText("Running")).toBeVisible();
@@ -91,11 +83,7 @@ test.describe("Board Selection", () => {
     await expect(page.getByRole("combobox", { name: "Board" })).toHaveValue("xiao-rp2040");
 
     // Load UART firmware (board-agnostic)
-    const fileChooserPromise = page.waitForEvent("filechooser");
-    await firmwareMenu(page);
-    await page.getByRole("group", { name: "Emulator controls" }).getByRole("button", { name: "Open ELF…" }).click();
-    const fileChooser = await fileChooserPromise;
-    await fileChooser.setFiles(path.join(FIRMWARE_DIR, "dma_uart_tx.elf"));
+    await openFile(page, path.join(FIRMWARE_DIR, "dma_uart_tx.elf"));
 
     await page.getByRole("button", { name: "Run", exact: true }).click();
 

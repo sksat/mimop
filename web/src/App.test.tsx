@@ -32,6 +32,7 @@ const hookState = {
   sampleError: null as string | null,
   samplesError: false,
   retrySamples: vi.fn(),
+  run: vi.fn(),
   pushUartRx: vi.fn(),
   loadSampleById: vi.fn(async () => ({ id: "blink", title: "Blink", file: "blink.elf" })),
   loadFile: vi.fn(),
@@ -77,7 +78,7 @@ vi.mock("./hooks/useEmulatorWorker", () => ({
     fileName: hookState.loaded ? "blink.elf" : null,
     loadError: null,
     loadErrorKind: null,
-    running: false,
+    running: hookState.uiState === "running",
     halted: false,
     haltReason: undefined,
     tick: hookState.tick,
@@ -114,7 +115,7 @@ vi.mock("./hooks/useEmulatorWorker", () => ({
     retryLoad: vi.fn(),
     beginSampleLoad: vi.fn(),
     failSampleLoad: vi.fn(),
-    run: vi.fn(),
+    run: hookState.run,
     pause: vi.fn(),
     step: vi.fn(),
     setTargetSpeed: hookState.setTargetSpeed,
@@ -773,4 +774,37 @@ it("opens a recorded scenario at the paused tick without persisting the board dr
   fireEvent.click(screen.getByRole("button", { name: "Open as scenario" }));
   expect(localStorage.getItem("mimop-scenario:pico")).toBe("saved draft");
   expect((screen.getByRole("textbox", { name: "Scenario source" }) as HTMLTextAreaElement).value).toContain("await at(4000n)");
+});
+
+it("opens on one byte and respects a manual collapse across Reset", () => {
+  openOn("pico");
+  render(<App />);
+  const terminal = screen.getByRole("button", { name: "Terminal", expanded: false });
+  expect(terminal).toHaveAttribute("aria-expanded", "false");
+  act(() => hookState.terminals.uart[1].append("a"));
+  expect(terminal).toHaveAttribute("aria-expanded", "true");
+  fireEvent.click(terminal);
+  act(() => {
+    hookState.terminals.reset(1);
+    hookState.terminals.uart[0].append("b");
+  });
+  expect(terminal).toHaveAttribute("aria-expanded", "false");
+});
+
+it("waits for the Blink load before starting once and focusing Pause", () => {
+  localStorage.clear();
+  hookState.run.mockClear();
+  const { rerender } = render(<App />);
+  fireEvent.click(screen.getByRole("button", { name: "Run Blink" }));
+  hookState.uiState = "loading";
+  rerender(<App />);
+  expect(hookState.run).not.toHaveBeenCalled();
+  hookState.loaded = true;
+  hookState.uiState = "ready";
+  rerender(<App />);
+  expect(hookState.run).toHaveBeenCalledOnce();
+  hookState.uiState = "running";
+  rerender(<App />);
+  expect(screen.getByRole("button", { name: "Pause" })).toHaveFocus();
+  expect(hookState.run).toHaveBeenCalledOnce();
 });

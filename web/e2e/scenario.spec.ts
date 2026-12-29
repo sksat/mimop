@@ -38,7 +38,10 @@ test("Pico example, failure site, compile diagnostics, and Stop", async ({ page 
   await replaceSource(page, 'import type { Scenario } from "mimop-scenario";\nexport default async function (s: Scenario<"pico">) { await s.sleep("9s"); }');
   await page.getByRole("button", { name: "Run scenario" }).click();
   await expect(page.getByRole("button", { name: "Stop scenario" })).toBeVisible();
+  await page.getByRole("button", { name: "Close scenario" }).click();
+  await expect(page.getByRole("status", { name: "Emulator state" })).toContainText(/scenario/i);
   await page.getByRole("button", { name: "Stop scenario" }).click();
+  await page.getByRole("button", { name: "Scenario", exact: true }).click();
   await expect(page.getByText("Stopped", { exact: true })).toBeVisible();
   await expect(page.getByRole("button", { name: "Run", exact: true })).toBeEnabled();
   await expect(page.getByRole("button", { name: "Reset", exact: true })).toBeEnabled();

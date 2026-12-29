@@ -12,7 +12,7 @@ interface Props {
   board: Board;
   source: string;
   onSourceChange: (source: string) => void;
-  active?: boolean;
+  active: boolean;
   openShared: boolean;
   openRequest?: number;
   samples: Sample[];
@@ -30,14 +30,12 @@ interface Props {
     error: string | null;
   };
   runScenario: (source: string, options: { seed: string; limitTicks?: number }) => void;
-  stopScenario: () => void;
   compileScenario: (source: string) => void;
   requestScenarioTypes: () => void;
 }
 
 export function ScenarioPanel(props: Props) {
-  const [expanded, setOpen] = useState(false);
-  const open = props.active ?? expanded;
+  const open = props.active;
   const { source, onSourceChange: setSource } = props;
   const [edited, setEdited] = useState(() => source !== "");
   const [selected, setSelected] = useState<ScenarioExample | null>(null);
@@ -77,11 +75,10 @@ export function ScenarioPanel(props: Props) {
     if (editorRef.current?.getValue() !== source) editorRef.current?.setValue(source);
   }, [source]);
 
-  useEffect(() => { if (props.openRequest) { setOpen(true); setEdited(true); } }, [props.openRequest]);
+  useEffect(() => { if (props.openRequest) { setEdited(true); } }, [props.openRequest]);
 
   useEffect(() => {
     if (props.openShared) {
-      setOpen(true);
       setEdited(true);
     }
   }, [props.openShared]);
@@ -169,9 +166,6 @@ export function ScenarioPanel(props: Props) {
   const runDisabled = !props.loaded || props.running || busy || seedValue === null || limitTicks === null;
 
   return <section className="scenario-panel" aria-label="Scenarios">
-    {props.active === undefined && <button type="button" className="scenario-toggle" aria-expanded={open} onClick={() => setOpen((value) => !value)}>
-      Scenarios <span aria-hidden="true">{open ? "▾" : "▸"}</span>
-    </button>}
     {open && <div className="scenario-body">
       <div className="scenario-row">
         <label htmlFor="scenario-example">Example</label>
@@ -182,8 +176,11 @@ export function ScenarioPanel(props: Props) {
         {selected && !selected.sampleId && <span className="scenario-guidance">This example needs its own firmware ELF. See the comment at the top.</span>}
         {pairedSample && props.loadedSampleId !== pairedSample.id && <button type="button" className="btn" disabled={busy || props.running} onClick={() => void props.loadSample(pairedSample)}>Load firmware sample</button>}
       </div>
-      <p className="scenario-guidance">Type diagnostics guide editing; execution strips types.</p>
-      <p className="scenario-guidance">Tab inserts a tab; press Ctrl+M (macOS: Ctrl+Shift+M) to move focus with Tab.</p>
+      <details className="scenario-guidance"><summary>Editor help</summary>
+        <p>Type diagnostics guide editing; execution strips types.</p>
+        <p>Tab inserts a tab; press Ctrl+M (macOS: Ctrl+Shift+M) to move focus with Tab.</p>
+        <p>Runs from reset. The board stays at the end state.</p>
+      </details>
       <div ref={hostRef} className="scenario-monaco" aria-hidden={!editorReady} />
       {!editorReady && <textarea ref={textareaRef} aria-label="Scenario source" className="scenario-textarea" spellCheck={false} value={source} onChange={(event) => { setEdited(true); setSource(event.target.value); }} />}
       <div className="scenario-row">
@@ -195,8 +192,7 @@ export function ScenarioPanel(props: Props) {
       {seedValue === null && <p role="alert">Seed must be a decimal u64.</p>}
       {limitTicks === null && <p role="alert">Limit must be a nonnegative time in ms or s.</p>}
       <div className="scenario-row">
-        {busy ? props.active === undefined && <button type="button" className="btn" onClick={props.stopScenario}>Stop scenario</button> : <button type="button" className="btn" disabled={runDisabled} onClick={() => { runSourceRef.current = source; props.runScenario(source, { seed: seedValue!, limitTicks: limitTicks ?? undefined }); }}>Run scenario</button>}
-        <span>Runs from reset; the board stays at the end state.</span>
+        {!busy && <button type="button" className="btn" disabled={runDisabled} onClick={() => { runSourceRef.current = source; props.runScenario(source, { seed: seedValue!, limitTicks: limitTicks ?? undefined }); }}>Run scenario</button>}
       </div>
       <ScenarioReport scenario={props.scenario} tick={props.tick} sysClkHz={props.sysClkHz} outcome={outcome} onJump={jump} />
     </div>}

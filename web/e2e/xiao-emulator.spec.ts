@@ -1,4 +1,4 @@
-import { firmwareMenu } from "./app";
+import { openFile, firmwareMenu } from "./app";
 import { test, expect } from "@playwright/test";
 import path from "path";
 import { fileURLToPath } from "url";
@@ -30,33 +30,21 @@ test.describe("XIAO RP2040 Emulator", () => {
   });
 
   test("loads ELF and enables controls", async ({ page }) => {
-    const fileChooserPromise = page.waitForEvent("filechooser");
-    await firmwareMenu(page);
-    await page.getByRole("group", { name: "Emulator controls" }).getByRole("button", { name: "Open ELF…" }).click();
-    const fileChooser = await fileChooserPromise;
-    await fileChooser.setFiles(path.join(FIRMWARE_DIR, "dma_uart_tx.elf"));
+    await openFile(page, path.join(FIRMWARE_DIR, "dma_uart_tx.elf"));
 
     await expect(page.getByRole("button", { name: "Run", exact: true })).toBeEnabled();
     await expect(page.getByRole("button", { name: "Step" })).toBeEnabled();
   });
 
   test("step advances tick", async ({ page }) => {
-    const fileChooserPromise = page.waitForEvent("filechooser");
-    await firmwareMenu(page);
-    await page.getByRole("group", { name: "Emulator controls" }).getByRole("button", { name: "Open ELF…" }).click();
-    const fileChooser = await fileChooserPromise;
-    await fileChooser.setFiles(path.join(FIRMWARE_DIR, "dma_uart_tx.elf"));
+    await openFile(page, path.join(FIRMWARE_DIR, "dma_uart_tx.elf"));
 
     await page.getByRole("button", { name: "Step" }).click();
     await expect(page.getByText("0 ticks")).not.toBeVisible();
   });
 
   test("run and pause work", async ({ page }) => {
-    const fileChooserPromise = page.waitForEvent("filechooser");
-    await firmwareMenu(page);
-    await page.getByRole("group", { name: "Emulator controls" }).getByRole("button", { name: "Open ELF…" }).click();
-    const fileChooser = await fileChooserPromise;
-    await fileChooser.setFiles(path.join(FIRMWARE_DIR, "dma_uart_tx.elf"));
+    await openFile(page, path.join(FIRMWARE_DIR, "dma_uart_tx.elf"));
 
     await page.getByRole("button", { name: "Run", exact: true }).click();
     await expect(page.getByText("Running")).toBeVisible();
@@ -75,11 +63,7 @@ test.describe("XIAO RP2040 Emulator", () => {
   });
 
   test("UART output displays", async ({ page }) => {
-    const fileChooserPromise = page.waitForEvent("filechooser");
-    await firmwareMenu(page);
-    await page.getByRole("group", { name: "Emulator controls" }).getByRole("button", { name: "Open ELF…" }).click();
-    const fileChooser = await fileChooserPromise;
-    await fileChooser.setFiles(path.join(FIRMWARE_DIR, "dma_uart_tx.elf"));
+    await openFile(page, path.join(FIRMWARE_DIR, "dma_uart_tx.elf"));
 
     await page.getByRole("button", { name: "Run", exact: true }).click();
 
@@ -115,11 +99,7 @@ test.describe("XIAO RP2040 Emulator", () => {
   });
 
   test("shows emulation speed while running", async ({ page }) => {
-    const fileChooserPromise = page.waitForEvent("filechooser");
-    await firmwareMenu(page);
-    await page.getByRole("group", { name: "Emulator controls" }).getByRole("button", { name: "Open ELF…" }).click();
-    const fileChooser = await fileChooserPromise;
-    await fileChooser.setFiles(path.join(FIRMWARE_DIR, "dma_uart_tx.elf"));
+    await openFile(page, path.join(FIRMWARE_DIR, "dma_uart_tx.elf"));
 
     await page.getByRole("button", { name: "Run", exact: true }).click();
 
@@ -207,13 +187,7 @@ test.describe("XIAO RP2040 Board UI", () => {
   }) => {
     // blink_simple sets GPIO25 high — on XIAO that's the blue LED GPIO (active-low)
     // GPIO25 output HIGH means blue LED OFF (active-low)
-    const fileChooserPromise = page.waitForEvent("filechooser");
-    await firmwareMenu(page);
-    await page.getByRole("group", { name: "Emulator controls" }).getByRole("button", { name: "Open ELF…" }).click();
-    const fileChooser = await fileChooserPromise;
-    await fileChooser.setFiles(
-      path.join(FIRMWARE_DIR, "blink_simple.elf"),
-    );
+    await openFile(page, path.join(FIRMWARE_DIR, "blink_simple.elf"));
 
     await page.getByRole("button", { name: "Run", exact: true }).click();
 

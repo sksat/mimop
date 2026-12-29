@@ -52,26 +52,24 @@ export function TerminalPanel({
         <span aria-hidden="true">{open ? "⌄" : "⌃"}</span>
       </button>
       <div id="ports" className="uart-container">
-      {uartPorts.map((port) => (
-        <UartTerminal
-          key={port}
-          label={`UART${port} Output`}
-          output={terminals.uart[port]}
-          height={uartHeight}
-          onSend={sendToPort.get(port)}
-          inputDisabled={scenarioBusy}
-        />
-      ))}
-      <UartTerminal output={terminals.rtt} height={uartHeight} label="RTT Output" hideEmpty />
-      <UartTerminal output={terminals.defmt} height={uartHeight} label="defmt Output" hideEmpty />
-      {rttAvailable === false && (
-        <details className="rtt-capability">
-          <summary>Port info</summary>
-          <p>
-          RTT: not used by this firmware (no _SEGGER_RTT symbol)
-          </p>
-        </details>
-      )}
+        {uartPorts.map((port) => (
+          <UartTerminal
+            key={port}
+            label={`UART${port} Output`}
+            output={terminals.uart[port]}
+            height={uartHeight}
+            onSend={sendToPort.get(port)}
+            inputDisabled={scenarioBusy}
+          />
+        ))}
+        <UartTerminal output={terminals.rtt} height={uartHeight} label="RTT Output" hideEmpty />
+        <UartTerminal output={terminals.defmt} height={uartHeight} label="defmt Output" hideEmpty />
+        {rttAvailable === false && (
+          <details className="rtt-capability">
+            <summary>Port info</summary>
+            <p>RTT: not used by this firmware (no _SEGGER_RTT symbol)</p>
+          </details>
+        )}
       </div>
     </section>
   );

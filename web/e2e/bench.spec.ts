@@ -1,4 +1,4 @@
-import { firmwareMenu } from "./app";
+import { openFile } from "./app";
 import { test, expect } from "@playwright/test";
 import path from "path";
 import { fileURLToPath } from "url";
@@ -11,11 +11,7 @@ test.describe("Browser benchmark", () => {
     await page.goto("/?board=pico");
 
     // Load firmware
-    const fileChooserPromise = page.waitForEvent("filechooser");
-    await firmwareMenu(page);
-    await page.getByRole("group", { name: "Emulator controls" }).getByRole("button", { name: "Open ELF…" }).click();
-    const fileChooser = await fileChooserPromise;
-    await fileChooser.setFiles(path.join(FIRMWARE_DIR, "blink_simple.elf"));
+    await openFile(page, path.join(FIRMWARE_DIR, "blink_simple.elf"));
 
     // Compare throughput without the real-time cap.
     const select = page.getByRole("combobox", { name: /speed/i });

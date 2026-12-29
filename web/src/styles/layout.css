@@ -94,7 +94,7 @@ summary { cursor: pointer; }
 .received { color: var(--run); }
 .uart-container { flex: 1; min-height: 0; display: flex; flex-direction: column; overflow: auto; }
 .uart-pane { display: flex; flex-direction: column; }
-.uart-pane:has([aria-expanded=true]) { flex: 1 0 130px; }
+.uart-pane:has([aria-expanded=true]) { flex: 1 0 106px; min-height: 0; }
 .uart-disclosure { text-align: left; display: flex; align-items: center; gap: 12px; border: none; border-radius: 0; }
 .uart-pane > div:not([hidden]) { background: var(--term-bg); display: flex; flex-direction: column; justify-content: end; flex: 1; min-height: 0; }
 .uart-output {
@@ -107,9 +107,10 @@ summary { cursor: pointer; }
 .uart-rx-row { padding: 4px; background: var(--panel); }
 @media (min-width: 900px) {
   .dock[data-active=false] .terminal { margin-top: 8px; }
-  .terminal[data-open=true] { flex: 1 0 200px; }
+  .terminal[data-open=true] { flex: 1 0 min(280px, 65%); }
   .terminal[data-open=false] .uart-container { display: none; }
   .dock:has([data-open=false]) .tool { flex: 1; }
+  .dock:has([data-open=false]) [role=separator] { visibility: hidden; }
   .workbench-main:has(.dock[data-active=false] [data-open=false]) { --rail: 208px; }
   .dock[data-active=false]:has([data-open=false]) { flex-direction: column-reverse; justify-content: flex-end; gap: 12px; }
   .dock[data-active=false]:has([data-open=false]) nav { flex-direction: column; padding: 0; background: transparent; box-shadow: none; }
@@ -176,4 +177,23 @@ summary { cursor: pointer; }
 @media (max-width: 580px) {
   .timeline strong { display: none; }
   .recorded-inputs summary { font-size: 11px; }
+}
+
+#settings .speed-field { display: none; }
+#settings .theme-picker { margin-block: 12px; }
+.rtt-capability { padding-inline: 12px; }
+.rtt-capability summary { padding-block: 6px; }
+.share-control label { display: flex; align-items: center; gap: 6px; }
+.share-control .notice { width: 100%; flex-wrap: wrap; }
+.share-control input[readonly] { width: 100%; }
+.debug-drawer-close { min-width: 34px; }
+@media (max-width: 1199px) {
+  #settings .speed-field { display: flex; align-items: center; gap: 12px; }
+  #settings .speed-field span { position: static; width: auto; height: auto; clip: auto; }
+}
+@media (max-width: 899px) {
+  .boot-status { grid-row: 2; }
+  .toolbar-field { position: relative; }
+  .workbench .toolbar-field select { position: absolute; inset: 0; height: 100%; padding: 12px 5px 0; }
+  .share-control label, .workbench-links a { min-height: 44px; display: flex; align-items: center; }
 }

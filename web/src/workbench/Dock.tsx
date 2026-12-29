@@ -39,7 +39,7 @@ export function Dock({ emu, view, select, children, terminal }: {
           aria-pressed={view === name}
           onClick={() => select(name === view ? "Board" : name)}>{name}</button>)}
     </nav>
-    <div className="tool" hidden={!active} style={{ height }}
+    <div className="tool" hidden={!active} style={{ height: height - 42 }}
       onKeyDown={event => {
         if (event.key === "Escape" && !event.defaultPrevented && view === "Scenario") close();
       }}>
@@ -47,10 +47,10 @@ export function Dock({ emu, view, select, children, terminal }: {
         debugSnapshotRaw={emu.debugSnapshotRaw}
         subscribeDebugSnapshot={emu.subscribeDebugSnapshot}
         unsubscribeDebugSnapshot={emu.unsubscribeDebugSnapshot} />}
-      {view === "Scenario" && <button className="scenario-close" onClick={close} aria-label="Close scenario">×</button>}
+      {view === "Scenario" && <button autoFocus className="scenario-close" onClick={close} aria-label="Close scenario">×</button>}
       {children}
     </div>
-    {active && <div role="separator" tabIndex={0} aria-label="Tool height" aria-valuenow={height}
+    {active && <div role="separator" tabIndex={0} aria-label="Tool height" aria-valuenow={height} aria-valuemin={160} aria-valuemax={Math.max(160, window.innerHeight - 290)}
       onKeyDown={e => {
         if (e.key === "ArrowDown" || e.key === "ArrowUp") {
           e.preventDefault();
@@ -60,7 +60,7 @@ export function Dock({ emu, view, select, children, terminal }: {
       onPointerDown={e => e.currentTarget.setPointerCapture(e.pointerId)}
       onPointerMove={e => {
         if (e.currentTarget.hasPointerCapture(e.pointerId)) {
-          resize(e.clientY - toolbar.current!.getBoundingClientRect().bottom);
+          resize(e.clientY - toolbar.current!.getBoundingClientRect().top);
         }
       }} />}
     {terminal}

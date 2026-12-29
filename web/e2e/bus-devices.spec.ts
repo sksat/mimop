@@ -165,8 +165,8 @@ test.describe("F411RE EEPROM sample", () => {
       await expect(page.getByRole("textbox", { name: "UART0 Output (output)" }))
         .toHaveValue(source === "no device" ? "!\n" : "*\n", { timeout: 15000 });
       if (source !== "no device") {
-        await expect(panel.locator("code")).toHaveText(eeprom);
         await connections(page);
+        await expect(panel.locator("code")).toHaveText(eeprom);
         await expect(panel.getByText("routed", { exact: true })).toBeVisible();
         await expect(page.locator('[data-pin-label="D15/PB8"] [data-linked="true"]')).toHaveText("SCL");
         await expect(page.locator('[data-pin-label="D14/PB9"] [data-linked="true"]')).toHaveText("SDA");

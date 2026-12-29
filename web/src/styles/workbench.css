@@ -487,8 +487,6 @@ body {
   cursor: pointer;
 }
 .scenario-panel { min-width: 0; background: var(--sub); border: 1px solid var(--line-strong); border-radius: var(--r); color: var(--text); }
-.scenario-toggle { width: 100%; padding: 10px 12px; text-align: left; background: transparent; border: 0; color: var(--text); font: 600 14px var(--font-ui); cursor: pointer; }
-.scenario-toggle span { float: right; }
 .scenario-body { display: flex; flex-direction: column; gap: 10px; min-width: 0; padding: 12px; border-top: 1px solid var(--line); font-size: 12px; }
 .scenario-row { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
 .scenario-row select, .scenario-row input { min-width: 0; max-width: 100%; padding: 6px; background: var(--panel); color: var(--text); border: 1px solid var(--line-strong); border-radius: var(--r); }
@@ -559,7 +557,7 @@ body {
 .boot-mmio-body ul { max-height: 12rem; overflow: auto; padding-left: 1.4rem; overflow-wrap: anywhere; }
 .rom-file-input { display: none !important; }
 .boot-badge { display: inline-block; margin: 3px 6px 3px 0; padding: 2px 7px; border: 1px solid var(--line); border-radius: 999px; font-size: 0.8rem; }
-.boot-status { grid-area: state; margin-left: auto; display: flex; flex-wrap: wrap; align-items: center; gap: 4px; min-width: 0; }
+.boot-status { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; min-width: 0; }
 
 @media (max-width: 719px) {
   .pin-input-list button, .pin-input-list summary, .board-reset { min-height: 44px; min-width: 44px; }

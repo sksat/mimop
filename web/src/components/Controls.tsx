@@ -61,9 +61,6 @@ export function Controls({
   onSetTargetSpeed,
   showHint = true,
 }: ControlsProps) {
-  const selectValue =
-    targetSpeed === "unlimited" ? "unlimited" : String(targetSpeed);
-
   // A pending load (file read, sample fetch, worker load) would replace
   // the firmware right after a Run/Step, so they wait for it too.
   const runStepBlocked = !loaded || halted || loadInProgress || scenarioRunning;
@@ -105,23 +102,7 @@ export function Controls({
           Reset
         </button>
       </div>
-      <label className="speed-field">
-        <span className="visually-hidden">Speed</span>
-        <select
-          className="speed-select"
-          value={selectValue}
-          onChange={(e) => {
-            const v = e.target.value;
-            onSetTargetSpeed(v === "unlimited" ? "unlimited" : Number(v));
-          }}
-        >
-          {SPEED_OPTIONS.map((opt) => (
-            <option key={opt.value} value={opt.value}>
-              {opt.label}
-            </option>
-          ))}
-        </select>
-      </label>
+      <SpeedPicker targetSpeed={targetSpeed} onSetTargetSpeed={onSetTargetSpeed} />
       {showHint && (!loaded || halted) && (
         <p id="run-step-hint" className="control-hint">
           {controlHint(halted, haltReason)}
@@ -139,5 +120,27 @@ export function Controls({
         )}
       </div>
     </div>
+  );
+}
+
+export function SpeedPicker({ targetSpeed, onSetTargetSpeed }: Pick<ControlsProps, "targetSpeed" | "onSetTargetSpeed">) {
+  return (
+      <label className="speed-field">
+        <span className="visually-hidden">Speed</span>
+        <select
+          className="speed-select"
+          value={targetSpeed}
+          onChange={(e) => {
+            const v = e.target.value;
+            onSetTargetSpeed(v === "unlimited" ? "unlimited" : Number(v));
+          }}
+        >
+          {SPEED_OPTIONS.map((opt) => (
+            <option key={opt.value} value={opt.value}>
+              {opt.label}
+            </option>
+          ))}
+        </select>
+      </label>
   );
 }
