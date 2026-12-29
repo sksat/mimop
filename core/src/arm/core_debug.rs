@@ -87,6 +87,10 @@ impl CoreDebugRegs {
         Self::default()
     }
 
+    pub fn debug_enabled(&self) -> bool {
+        self.c_debugen
+    }
+
     /// Whether C_HALT is currently set (debugger requested halt).
     pub fn is_c_halt(&self) -> bool {
         self.c_halt

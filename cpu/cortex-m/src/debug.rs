@@ -22,6 +22,13 @@ macro_rules! impl_cortex_m_debug {
                 // Halting debug completes WFI/WFE (DDI0403E B1.5.19).
                 self.wake_for_debug();
             }
+            fn finish_debug_execution(&mut self, reason: StopReason) -> StopReason {
+                if self.debug.end_execution() {
+                    self.debug_halt();
+                    return StopReason::Breakpoint(self.debug_pc());
+                }
+                self.stop_or(reason)
+            }
             fn stop_or(&self, reason: StopReason) -> StopReason {
                 self.halt_reason()
                     .map_or(reason, |s| StopReason::Error(s.into()))
@@ -70,6 +77,7 @@ macro_rules! impl_cortex_m_debug {
                         mimop_core::debug::arm_reg::SP,
                     )
                 };
+                self.debug.begin_execution();
                 let before = (self.debug_pc(), sp(self));
                 let advance = self.debug_boundary();
                 // Exception entry can complete a halting step (DDI0403E C1.5.1).
@@ -78,12 +86,13 @@ macro_rules! impl_cortex_m_debug {
                 }
                 // The pending step event also completes a newly executed WFI/WFE.
                 self.debug_halt();
-                self.stop_or(StopReason::SingleStep)
+                self.finish_debug_execution(StopReason::SingleStep)
             }
             fn run_until_stop(&mut self, limit: Tick) -> StopReason {
                 if self.debug.halted() || self.is_halted() {
                     return self.stop_or(StopReason::HaltRequest);
                 }
+                self.debug.begin_execution();
                 if !self.debug.has_breakpoints() {
                     self.run_until(limit);
                 } else {
@@ -96,16 +105,16 @@ macro_rules! impl_cortex_m_debug {
                         let pc = self.debug_pc();
                         if self.debug.should_stop(pc) {
                             self.debug_halt();
-                            return self.stop_or(StopReason::Breakpoint(pc));
+                            return self.finish_debug_execution(StopReason::Breakpoint(pc));
                         }
                         let Some(advance) = advance else { break };
                         self.debug.clear_skip();
-                        if !advance(self) {
+                        if !advance(self) || self.debug.trapped() {
                             break;
                         }
                     }
                 }
-                self.stop_or(StopReason::HaltRequest)
+                self.finish_debug_execution(StopReason::HaltRequest)
             }
             fn register_count(&self) -> RegisterId {
                 $count

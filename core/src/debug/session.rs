@@ -5,11 +5,28 @@ use std::collections::BTreeMap;
 #[derive(Default)]
 pub struct DebugState {
     halted: bool,
+    trapping: bool,
+    trapped: bool,
     points: BTreeMap<u32, BreakpointId>,
     next: u32,
     skip: Option<u32>,
 }
 impl DebugState {
+    /// Limit instruction traps to execution requested by the debugger.
+    pub fn begin_execution(&mut self) {
+        self.trapping = true;
+    }
+    pub fn trap(&mut self) -> bool {
+        self.trapped = self.trapping;
+        self.trapped
+    }
+    pub fn trapped(&self) -> bool {
+        self.trapped
+    }
+    pub fn end_execution(&mut self) -> bool {
+        self.trapping = false;
+        std::mem::take(&mut self.trapped)
+    }
     pub fn halted(&self) -> bool {
         self.halted
     }

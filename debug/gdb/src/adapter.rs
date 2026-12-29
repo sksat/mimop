@@ -58,6 +58,14 @@ impl<T: GdbDebuggee> GdbTarget<T> {
         }
     }
 
+    fn firmware_trap(tid: Tid) -> RunEvent {
+        // GDB silently resumes a swbreak stop if it has no breakpoint at the PC.
+        RunEvent::Stop(MultiThreadStopReason::SignalWithThread {
+            tid,
+            signal: Signal::SIGTRAP,
+        })
+    }
+
     /// Run the emulator until a stop condition, returning the GDB stop reason.
     ///
     /// Called from `BlockingEventLoop::wait_for_stop_reason`.
@@ -85,7 +93,7 @@ impl<T: GdbDebuggee> GdbTarget<T> {
                         RunEvent::Stop(MultiThreadStopReason::DoneStep)
                     }
                     mimop_core::debug::StopReason::Breakpoint(_) => {
-                        RunEvent::Stop(MultiThreadStopReason::SwBreak(core_to_tid(core)))
+                        Self::firmware_trap(core_to_tid(core))
                     }
                     mimop_core::debug::StopReason::Error(_) => {
                         RunEvent::Stop(MultiThreadStopReason::Terminated(Signal::SIGILL))
@@ -116,7 +124,11 @@ impl<T: GdbDebuggee> GdbTarget<T> {
                     } else {
                         core_to_tid(1)
                     };
-                    return RunEvent::Stop(MultiThreadStopReason::SwBreak(tid));
+                    return if self.gdb_breakpoints.contains_key(addr) {
+                        RunEvent::Stop(MultiThreadStopReason::SwBreak(tid))
+                    } else {
+                        Self::firmware_trap(tid)
+                    };
                 }
                 mimop_core::debug::StopReason::Error(_) => {
                     return RunEvent::Stop(MultiThreadStopReason::Terminated(Signal::SIGILL));
