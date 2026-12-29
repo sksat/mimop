@@ -11,6 +11,7 @@ struct Region {
     mask: u32,
 }
 
+#[derive(Debug, Clone)]
 pub(crate) struct Pmp {
     regions: [Region; 16],
     count: usize,

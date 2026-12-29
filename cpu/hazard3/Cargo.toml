@@ -16,11 +16,12 @@ categories = ["emulators", "embedded"]
 include = ["/src/**/*.rs", "/Cargo.toml", "/README.md", "/LICENSE"]
 
 [dependencies]
+serde = { workspace = true }
 mimop-core = { path = "../../core", version = "0.1.0" }
 
 [dev-dependencies]
+postcard = { workspace = true }
 mimop-testkit = { path = "../../testkit" }
 object = { version = "0.38", default-features = false, features = ["read", "elf"] }
-serde = { workspace = true }
 toml = { workspace = true }
 proptest = { workspace = true }

@@ -1,3 +1,4 @@
+#[derive(Debug, Clone)]
 pub(crate) struct IrqController {
     lines: u64,
     enable: u64,
@@ -12,6 +13,9 @@ pub(crate) struct IrqController {
 }
 
 impl IrqController {
+    pub(crate) fn lines(&self) -> u64 {
+        self.lines
+    }
     pub(crate) fn new(num_irqs: u8, bits: u8) -> Self {
         let num_irqs = usize::from(num_irqs.min(52));
         let mut by_priority = [0; 16];

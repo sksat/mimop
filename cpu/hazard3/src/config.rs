@@ -1,5 +1,5 @@
 /// Integration-specific constant CSR, PMP, and reset values.
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct Hazard3Config {
     pub num_irqs: u8,
     pub irq_priority_bits: u8,
@@ -21,7 +21,7 @@ pub struct Hazard3Config {
     pub pmp_hardwired: [Option<PmpHardwiredRegion>; 16],
 }
 /// A PMP entry whose address and permissions ignore CSR writes.
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct PmpHardwiredRegion {
     pub addr: u32,
     pub cfg: u8,

@@ -17,7 +17,7 @@ pub enum StepOutcome {
     AmoRetry,
     Sleeping,
 }
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum SleepMode {
     Awake,
     Wfi,
@@ -30,7 +30,7 @@ pub struct SleepState {
     pub powerdown: bool,
 }
 /// Privilege used by instruction execution or memory accesses.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum Priv {
     User,
     Machine,
@@ -43,6 +43,8 @@ enum Fault {
 }
 
 /// Architectural state for one Hazard3 hart.
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+#[serde(into = "HartState", try_from = "HartState")]
 pub struct Hart {
     pub(crate) cfg: Hazard3Config,
     x: [u32; 32],
@@ -75,7 +77,14 @@ pub struct Hart {
     reservation: Option<u32>,
     sleeping: SleepMode,
 }
+mod state;
+use state::HartState;
+
 impl Hart {
+    pub fn config(&self) -> &Hazard3Config {
+        &self.cfg
+    }
+
     fn zcmp_stack<Ctx, B: BusAccessor<Ctx>>(
         &mut self,
         bus: &mut B,
