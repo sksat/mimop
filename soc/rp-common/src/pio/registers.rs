@@ -45,7 +45,7 @@ pub(crate) const SM_CLKDIV: u32 = 0x00;
 pub(crate) const SM_EXECCTRL: u32 = 0x04;
 pub(crate) const SM_SHIFTCTRL: u32 = 0x08;
 const SM_ADDR: u32 = 0x0C;
-const SM_INSTR: u32 = 0x10;
+pub(super) const SM_INSTR: u32 = 0x10;
 pub(crate) const SM_PINCTRL: u32 = 0x14;
 // Interrupt registers — offsets are SoC-specific (RP2040 vs RP2350)
 // and resolved through `PioVersion::MAP` rather than as `const`s.

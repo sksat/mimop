@@ -79,6 +79,9 @@ pub const RP2350_PIO_MAP: PioRegMap = PioRegMap {
 #[cfg(test)]
 mod frozen;
 mod irq;
+pub mod link;
+#[cfg(test)]
+mod link_tests;
 mod v1;
 #[cfg(test)]
 mod v1_tests;
