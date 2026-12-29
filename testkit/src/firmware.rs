@@ -275,8 +275,8 @@ pub fn build_pico_sdk_rp2040(manifest_dir: &str) -> Option<SdkElfs> {
 }
 
 fn build_pico_sdk_examples(manifest_dir: &str, rp2040: bool) -> Option<SdkElfs> {
-    let (out, _lock) = build_sdk_project(manifest_dir, rp2040, "firmware-sdk")?;
-    let elfs = SdkElfs {
+    let board = if rp2040 { "pico" } else { "pico2" };
+    build_sdk_targets(manifest_dir, "firmware-sdk", board, &[], |out| SdkElfs {
         hello_serial: read_elf(&out.join("hello_serial.elf")),
         blink: read_elf(&out.join("blink.elf")),
         flash_program: read_elf(&out.join("flash_program.elf")),
@@ -286,8 +286,7 @@ fn build_pico_sdk_examples(manifest_dir: &str, rp2040: bool) -> Option<SdkElfs> 
         hello_adc: read_elf(&out.join("hello_adc.elf")),
         onboard_temperature: read_elf(&out.join("onboard_temperature.elf")),
         pwm_led_fade: read_elf(&out.join("pwm_led_fade.elf")),
-    };
-    Some(elfs)
+    })
 }
 
 pub struct UsbElfs {
@@ -296,26 +295,27 @@ pub struct UsbElfs {
 }
 
 pub fn build_rp2040_usb(manifest_dir: &str) -> Option<UsbElfs> {
-    build_usb(manifest_dir, true)
+    build_usb(manifest_dir, "pico")
 }
 
 pub fn build_rp2350_usb(manifest_dir: &str) -> Option<UsbElfs> {
-    build_usb(manifest_dir, false)
+    build_usb(manifest_dir, "pico2")
 }
 
-fn build_usb(manifest_dir: &str, rp2040: bool) -> Option<UsbElfs> {
-    let (out, _lock) = build_sdk_project(manifest_dir, rp2040, "firmware-usb")?;
-    Some(UsbElfs {
+fn build_usb(manifest_dir: &str, board: &str) -> Option<UsbElfs> {
+    build_sdk_targets(manifest_dir, "firmware-usb", board, &[], |out| UsbElfs {
         hello: read_elf(&out.join("hello_usb.elf")),
         dual_ports: read_elf(&out.join("cdc_dual_ports.elf")),
     })
 }
 
-fn build_sdk_project(
+fn build_sdk_targets<T>(
     manifest_dir: &str,
-    rp2040: bool,
     project: &str,
-) -> Option<(PathBuf, std::fs::File)> {
+    board: &str,
+    targets: &[&str],
+    read: impl FnOnce(&Path) -> T,
+) -> Option<T> {
     let workspace = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
     let sdk = pico_sdk_path();
     let examples = workspace.join("third_party/pico-examples");
@@ -356,9 +356,18 @@ fn build_sdk_project(
     let mut hasher = std::collections::hash_map::DefaultHasher::new();
     sdk.hash(&mut hasher);
     dir.hash(&mut hasher);
-    let platform = if rp2040 { "rp2040" } else { "rp2350" };
+    let platform = if board == "pico" {
+        "rp2040"
+    } else {
+        "rp2350-arm-s"
+    };
+    let cache_key = match board {
+        "pico" => "rp2040",
+        "pico2" => "rp2350",
+        other => other,
+    };
     let out = std::env::temp_dir().join(format!(
-        "mimop-pico-sdk-{platform}-{:016x}",
+        "mimop-pico-sdk-{cache_key}-{:016x}",
         hasher.finish()
     ));
     std::fs::create_dir_all(&out).unwrap();
@@ -391,36 +400,25 @@ fn build_sdk_project(
                 .arg(&dir)
                 .arg("-B")
                 .arg(&out)
-                .args(if rp2040 {
-                    [
-                        "-DPICO_PLATFORM=rp2040",
-                        "-DPICO_BOARD=pico",
-                        "-DPICO_NO_PICOTOOL=1",
-                        "-DCMAKE_BUILD_TYPE=Release",
-                    ]
-                } else {
-                    [
-                        "-DPICO_PLATFORM=rp2350-arm-s",
-                        "-DPICO_BOARD=pico2",
-                        "-DPICO_NO_PICOTOOL=1",
-                        "-DCMAKE_BUILD_TYPE=Release",
-                    ]
-                })
+                .arg(format!("-DPICO_PLATFORM={platform}"))
+                .arg(format!("-DPICO_BOARD={board}"))
+                .args(["-DPICO_NO_PICOTOOL=1", "-DCMAKE_BUILD_TYPE=Release"])
                 .env("PICO_SDK_PATH", &sdk),
         );
     }
     let jobs = std::env::var("MIMOP_FW_JOBS").unwrap_or_else(|_| "3".into());
+    let mut build = Command::new("cmake");
+    build.arg("--build").arg(&out).args(["-j", &jobs]);
+    if !targets.is_empty() {
+        build.arg("--target").args(targets);
+    }
     run_step(
         // A rebuild can re-run CMake's configure step (sources changed since
         // the cached build), and CMakeLists.txt reads PICO_SDK_PATH from the
         // environment, so the build step needs it as much as configure does.
-        Command::new("cmake")
-            .arg("--build")
-            .arg(&out)
-            .args(["-j", &jobs])
-            .env("PICO_SDK_PATH", &sdk),
+        build.env("PICO_SDK_PATH", &sdk),
     );
-    Some((out, lock))
+    Some(read(&out))
 }
 
 fn pinned_pico_sdk_path() -> PathBuf {
