@@ -130,6 +130,14 @@ mimop run fw.elf --uart 0=pty:/tmp/board
 既定値は 100,000 で、Pico では 1 ミリ秒未満にあたるため、通常は指定が必要です。
 対応するファイル形式は ELF、UF2、Intel HEX、バイナリです (STM32 のボードは ELF のみ)。
 
+`probe-rs run` で Nucleo-H743ZI2 のフラッシュに書き込み、defmt のログを表示する例です。
+
+![probe-rs がエミュレータ上のボードを消去して書き込み、ファームウェアの defmt のログを表示する](assets/demo/probe-rs.gif)
+
+シリアル端末から Zephyr のシェルを操作する例です。
+
+![picocom でエミュレータの UART に接続し、Zephyr のシェルでコマンドを実行する](assets/demo/zephyr-shell.gif)
+
 ## ドキュメント
 
 | | |

@@ -141,6 +141,14 @@ mimop run fw.elf --uart 0=pty:/tmp/board
 a millisecond on a Pico, so most runs need it. Firmware can be ELF, UF2, Intel HEX or a raw
 binary (the STM32 boards take ELF only).
 
+`probe-rs run` flashes an emulated Nucleo-H743ZI2 and prints its defmt log:
+
+![probe-rs erases and programs the emulated board, then prints the defmt log of the firmware](assets/demo/probe-rs.gif)
+
+The Zephyr shell in a serial terminal:
+
+![picocom connects to the emulated UART, and the Zephyr shell answers commands](assets/demo/zephyr-shell.gif)
+
 ## Documentation
 
 | | |
