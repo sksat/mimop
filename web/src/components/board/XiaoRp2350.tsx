@@ -20,15 +20,13 @@ interface XiaoRp2350BoardProps {
  * so they sit behind the die itself in paint order.
  */
 function xiaoUserLedTransform(svg: string): string {
-  const glowCircles =
-    '<circle cx="130" cy="228" r="12" fill="rgba(255,210,58,0.12)" />' +
-    '<circle cx="130" cy="228" r="8" fill="rgba(255,210,58,0.25)" />' +
-    '<circle cx="130" cy="228" r="5" fill="rgba(255,210,58,0.5)" />';
   const ledGlow =
     "fill:#ffe680;filter:drop-shadow(0 0 4px rgba(255,210,58,1)) drop-shadow(0 0 9px rgba(255,210,58,0.9)) drop-shadow(0 0 18px rgba(255,210,58,0.5))";
   return svg.replace(
-    '<circle class="xiao-user-led"',
-    `${glowCircles}<circle class="xiao-user-led" style="${ledGlow}"`,
+    /<circle class="xiao-user-led" (cx="[^"]+" cy="[^"]+")/,
+    (led, at) => [[12, 0.12], [8, 0.25], [5, 0.5]]
+      .map(([r, alpha]) => `<circle ${at} r="${r}" fill="rgba(255,210,58,${alpha})" />`)
+      .join("") + led.replace("<circle", `<circle style="${ledGlow}"`),
   );
 }
 
@@ -64,13 +62,13 @@ const XIAO_RP2350_CONFIG: BoardConfig = {
   ledLabel: "User LED (GP25)",
   ledSvgTransform: xiaoUserLedTransform,
   pinLayout: {
-    viewBox: "0 0 400 260",
-    startY: 50,
-    spacing: 26,
-    left: { x: 6, width: 72 },
-    right: { x: 322, width: 72 },
-    fontSize: 9,
-    labelHeight: 16,
+    viewBox: "0 0 400 268",
+    startY: 58,
+    spacing: 28.75,
+    left: { x: 3, width: 92 },
+    right: { x: 305, width: 92 },
+    fontSize: 16,
+    labelHeight: 23,
     showPinNumbers: false,
   },
   // Physical pins 1-7 (XiaoRp2350Meta::PIN_MAP entries 1..7).
