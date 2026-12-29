@@ -20,7 +20,7 @@ use super::irq::IrqPort;
 // Register offsets
 // ---------------------------------------------------------------------------
 
-const CTRL: u32 = 0x000;
+pub(crate) const CTRL: u32 = 0x000;
 const FSTAT: u32 = 0x004;
 const FDEBUG: u32 = 0x008;
 const FLEVEL: u32 = 0x00C;

@@ -1,11 +1,18 @@
 //! Three-block PIO ring. All due state machines observe the same IRQ sample.
 use super::{
     block::PioBlockV1 as Block,
-    registers::{SM_INSTR, SM_STRIDE, SM0_BASE},
+    registers::{CTRL, SM_INSTR, SM_STRIDE, SM0_BASE},
     v1::Sample,
 };
 use crate::write_kind::WriteKind;
 use mimop_core::time::Tick;
+
+const NEXTPREV_SM_ENABLE: u32 = 1 << 24;
+const NEXTPREV_SM_DISABLE: u32 = 1 << 25;
+const NEXTPREV_CLKDIV_RESTART: u32 = 1 << 26;
+const PREV_PIO_MASK_LSB: u32 = 16;
+const NEXT_PIO_MASK_LSB: u32 = 20;
+const CLKDIV_RESTART_LSB: u32 = 8;
 
 fn neighbours(i: usize) -> [usize; 3] {
     [i, (i + 2) % 3, (i + 1) % 3]
@@ -26,6 +33,7 @@ fn commit(blocks: [&mut Block; 3], effects: [u64; 3]) {
     }
 }
 
+/// Step due blocks together so all machines observe the pre-cycle flags.
 pub fn step_due_linked(blocks: [&mut Block; 3], tick: Tick, pins: [u32; 3]) {
     let mut effects = [0; 3];
     for i in 0..3 {
@@ -38,6 +46,7 @@ pub fn step_due_linked(blocks: [&mut Block; 3], tick: Tick, pins: [u32; 3]) {
     }
 }
 
+/// Apply a bus write including synchronous neighbour operations at the write tick.
 pub fn write_linked(
     blocks: [&mut Block; 3],
     index: usize,
@@ -46,22 +55,22 @@ pub fn write_linked(
     kind: WriteKind,
     tick: Tick,
 ) {
-    if offset == 0 {
+    if offset == CTRL {
         let ctrl = kind.apply(blocks[index].ctrl(), value);
         let [_, prev, next] = neighbours(index);
-        for (i, shift) in [(prev, 16), (next, 20)] {
+        for (i, shift) in [(prev, PREV_PIO_MASK_LSB), (next, NEXT_PIO_MASK_LSB)] {
             let mask = (ctrl >> shift) & 15;
             if mask == 0 {
                 continue;
             }
             let mut enable = blocks[i].ctrl();
-            if ctrl & (1 << 25) != 0 {
+            if ctrl & NEXTPREV_SM_DISABLE != 0 {
                 enable &= !mask;
-            } else if ctrl & (1 << 24) != 0 {
+            } else if ctrl & NEXTPREV_SM_ENABLE != 0 {
                 enable |= mask;
             }
-            if ctrl & (1 << 26) != 0 {
-                enable |= mask << 8;
+            if ctrl & NEXTPREV_CLKDIV_RESTART != 0 {
+                enable |= mask << CLKDIV_RESTART_LSB;
             }
             blocks[i].set_ctrl(enable, tick);
         }

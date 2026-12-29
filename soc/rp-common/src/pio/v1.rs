@@ -1,19 +1,28 @@
 use super::{execute::PioFifo, instruction::*};
 
 #[derive(Default, Clone, Debug, serde::Serialize, serde::Deserialize)]
+/// Saved V1 block configuration.
 pub struct Extension {
+    /// First system GPIO visible to this block.
     pub(super) gpiobase: u8,
+    /// Configuration indexed by state machine.
     pub(super) sm: [SmExtension; 4],
 }
 #[derive(Default, Clone, Copy, Debug, serde::Serialize, serde::Deserialize)]
+/// Saved V1 input, status and storage settings.
 pub struct SmExtension {
+    /// Number of visible input pins, with zero selecting all 32.
     pub(super) in_count: u8,
+    /// Select IRQ flags for MOV STATUS.
     pub(super) status_irq: bool,
+    /// Allow writes from ISR to RX storage.
     pub(super) put: bool,
+    /// Allow reads from RX storage to OSR.
     pub(super) get: bool,
 }
 
 impl SmExtension {
+    /// Check FIFO indices and depths against the selected storage mode.
     pub(super) fn valid(&self, f: &PioFifo) -> bool {
         let depths = (f.tx_depth_config(), f.rx_depth_config());
         self.in_count < 32
@@ -26,12 +35,15 @@ impl SmExtension {
     }
 }
 
+/// Immutable IRQ inputs and deferred updates for one block cycle.
 pub struct Sample {
     flags: u32,
+    /// Packed set and clear masks in local, previous and next order.
     pub(super) effects: u64,
     sm: SmExtension,
 }
 impl Sample {
+    /// Start a cycle with no pending updates.
     pub(super) fn new(flags: u32) -> Self {
         Self {
             flags,
@@ -42,12 +54,15 @@ impl Sample {
 }
 impl super::irq::IrqPort for Sample {
     const V1: bool = true;
+    /// Decode instructions specific to V1.
     fn configure(&mut self, sm: SmExtension) {
         self.sm = sm;
     }
+    /// Encode the random access modes for SHIFTCTRL.
     fn config(&self) -> SmExtension {
         self.sm
     }
+    /// Flush FIFO pointers on mode changes while preserving storage.
     fn raised(&self, i: u8) -> bool {
         i < 24 && self.flags & (1 << i) != 0
     }
