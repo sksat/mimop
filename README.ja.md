@@ -71,7 +71,7 @@ Hello from mimop!
 詳細と制限は [Board support](docs/boards.md) を参照してください。
 FreeRTOS、Zephyr、Tock、Hubris に対応するボードは [Operating systems](docs/operating-systems.md) に記載しています。
 
-## 速度
+## 実行速度
 
 | ファームウェアの動作 | ボード | ネイティブ | ブラウザ |
 |---|---|--:|--:|
@@ -86,7 +86,7 @@ FreeRTOS、Zephyr、Tock、Hubris に対応するボードは [Operating systems
 | | Pico 2, 150 MHz | 0.7x | 0.5x |
 | UART のポーリング | Pico, 125 MHz | 0.5x | 0.3x |
 
-1x は実機と同じ速度を表します。
+1x は実機と同じ実行速度を表します。
 スリープ中は次のイベントまで仮想時間を進めるため、待ち時間の長いファームウェアほど倍率が高くなります。
 計算を続けるファームウェアの倍率は、設定したクロック周波数に反比例します。
 
