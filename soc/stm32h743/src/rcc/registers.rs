@@ -51,6 +51,10 @@ pub const APB1HLPENR: u32 = 0x114;
 pub const APB2LPENR: u32 = 0x118;
 pub const APB4LPENR: u32 = 0x11c;
 
+/// Reserved on the single-core parts (RM0433 Rev 9 Table 84). ST's flash loader
+/// for the STM32H7x sets FLASHITFEN here on every part, so the write is ignored.
+pub const C2_AHB3ENR: u32 = 0x194;
+
 pub(super) fn canonical(offset: u32) -> u32 {
     if (0x130..=0x17c).contains(&offset) {
         offset - 0x60
@@ -88,7 +92,7 @@ pub(super) fn mask(offset: u32) -> Option<u32> {
         D3AMR => 0x3129_dea9,
         BDCR => 0x1833d,
         CSR => 1,
-        RSR => 0,
+        RSR | C2_AHB3ENR => 0,
         AHB3ENR => 0x15031,
         AHB1ENR | AHB1LPENR => 0x1e03_8023,
         AHB2ENR | AHB2LPENR => 0xe000_0271,

@@ -179,6 +179,16 @@ fn reset_causes_are_sticky_until_rmvf() {
     assert_eq!(s.cpu_read32(R + 0xd0), Ok(0x1420000));
 }
 
+/// The write of the flash loader that probe-rs takes from ST's CMSIS pack.
+#[test]
+fn second_core_flash_clock_enable_is_ignored() {
+    let mut b = bus();
+    w(&mut b, R + 0x194, 1 << 8);
+    assert_eq!(r(&mut b, R + 0x194), 0);
+    assert_eq!(b.take_unsupported(), None);
+    assert!(b.write32(&(), R + 0x198, 1).is_err());
+}
+
 #[test]
 fn freeze_configuration_storage() {
     let mut b = bus();

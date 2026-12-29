@@ -127,7 +127,11 @@ impl Rcc {
     pub fn read(&self, offset: u32) -> Option<u32> {
         let offset = canonical(offset);
         mask(offset)?;
-        Some(self.reg(offset))
+        Some(if offset == C2_AHB3ENR {
+            0
+        } else {
+            self.reg(offset)
+        })
     }
 
     pub(crate) fn write(
@@ -138,6 +142,9 @@ impl Rcc {
         dbp: bool,
     ) -> Result<(), &'static str> {
         let offset = canonical(offset);
+        if offset == C2_AHB3ENR {
+            return Ok(());
+        }
         let m = mask(offset).expect("decoded RCC register");
         let mut value = mimop_st_ip::merge(self.reg(offset), v, lanes, m);
         if offset == CIER && value != 0 {
