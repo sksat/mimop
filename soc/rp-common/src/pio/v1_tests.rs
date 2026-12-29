@@ -56,7 +56,7 @@ fn irq_wait_survives_restore_without_reasserting() {
 #[test]
 fn input_window_and_jmppin_wrap() {
     let mut p = Block::new();
-    p.ext.sm[0].in_count = 2;
+    write(&mut p, 0xd0, 2);
     p.sm_config[0].in_base = 31;
     p.sm_config[0].jmp_pin = 31;
     p.sm_config[0].out_count = 3;
@@ -80,8 +80,7 @@ fn storage_and_irq_status() {
     write(&mut p, 0xd8, 0x809a);
     assert_eq!(p.sm[0].osr, 123);
     assert_eq!(p.sm[0].osr_shift_count, 0);
-    p.ext.sm[0].status_irq = true;
-    p.sm_config[0].status_n = 6;
+    write(&mut p, 0xcc, 0x46);
     p.irq_flags = 64;
     write(&mut p, 0xd8, 0xa025);
     assert_eq!(p.sm[0].x, u32::MAX);
@@ -119,4 +118,51 @@ fn join_changes_flush_even_between_equal_depths() {
     assert_eq!(p.read_reg(0xd0), 0xc000);
     p.fifo[0].set_join(false, false);
     assert!(!p.valid_saved_state());
+}
+#[test]
+fn v1_register_layout() {
+    let mut p = Block::new();
+    assert_eq!(p.read_reg(0x44), 0x10200404);
+    write(&mut p, 0x168, u32::MAX);
+    assert_eq!(p.gpiobase(), 16);
+    assert_eq!(p.read_reg(0x168), 16);
+    p.write_reg(0x168, 16, WriteKind::Clr, Tick(1));
+    assert_eq!(p.gpiobase(), 0);
+    for offset in [0x170, 0x174, 0x17c, 0x180] {
+        write(&mut p, offset, u32::MAX);
+        assert_eq!(p.read_reg(offset), 0xffff);
+    }
+    write(&mut p, 0x34, 0xff);
+    assert_eq!(p.read_reg(0x16c), 0xfff0);
+    for status in [0x10, 0x22, 0x47, 0x57] {
+        write(&mut p, 0xcc, status);
+        assert_eq!(p.read_reg(0xcc), status);
+    }
+    write(&mut p, 0xd0, 0x3fff);
+    assert_eq!(p.read_reg(0xd0), 31);
+}
+#[test]
+fn storage_access_is_directional_and_keeps_words() {
+    let mut p = Block::new();
+    for i in 0..4 {
+        let shift = 0xd0 + 0x18 * i;
+        for j in 0..4 {
+            let offset = 0x128 + 16 * i + 4 * j;
+            let word = offset * 3;
+            write(&mut p, shift, 0x4000);
+            write(&mut p, offset, word);
+            assert_eq!(p.read_reg(offset), 0);
+            write(&mut p, shift + 8, 0x8098 + j);
+            assert_eq!(p.sm[i as usize].osr, word);
+            for mode in [0xc000, 0, 0x8000] {
+                write(&mut p, shift, mode);
+                write(&mut p, offset, 0xdead);
+                assert_eq!(p.read_reg(offset), if mode == 0x8000 { word } else { 0 });
+            }
+            p.sm[i as usize].isr = word + 1;
+            write(&mut p, shift + 8, 0x8018 + j);
+            assert_eq!(p.read_reg(offset), word + 1);
+        }
+    }
+    assert!(p.valid_saved_state());
 }

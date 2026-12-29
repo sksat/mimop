@@ -12453,13 +12453,9 @@ mod tests {
         );
     }
 
-    /// The RP2350-only register windows (RXFx_PUTGETy at 0x128..0x164 and
-    /// `GPIOBASE` at 0x168) are not wired in P0: writes are silently
-    /// absorbed and reads return 0. Pin that contract so future PIO work
-    /// (PUT/GET in P4, GPIOBASE wiring) starts from a known baseline rather
-    /// than from accidentally-aliased behaviour.
+    /// The reset FIFO mode hides random storage. GPIOBASE bit 4 is writable.
     #[test]
-    fn rp2350_putget_and_gpiobase_absorb_writes_and_read_zero() {
+    fn rp2350_default_putget_is_hidden_and_gpiobase_is_writable() {
         let mut sys = Rp2350System::new();
         let mut effects = BusEffects::default();
         let mut sb = SystemBus {
@@ -12485,12 +12481,11 @@ mod tests {
             assert_eq!(
                 sb.read32(&(), PIO0_BASE + off).unwrap(),
                 0,
-                "PUTGET word at +{off:#X} must absorb writes and read 0 in P0"
+                "PUTGET word at +{off:#X} must read zero in normal FIFO mode"
             );
         }
-        // GPIOBASE at 0x168 has the same absorb-and-zero contract until P4.
         sb.write32(&(), PIO0_BASE + 0x168, 16).unwrap();
-        assert_eq!(sb.read32(&(), PIO0_BASE + 0x168).unwrap(), 0);
+        assert_eq!(sb.read32(&(), PIO0_BASE + 0x168).unwrap(), 16);
     }
 
     /// CTRL writes via the SET alias (`base + 0x2000`) must OR into the

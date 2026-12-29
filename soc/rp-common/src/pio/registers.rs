@@ -121,17 +121,7 @@ impl<V: PioVersion> PioCore<V> {
             INPUT_SYNC_BYPASS => self.input_sync_bypass,
             DBG_PADOUT => self.gpio_out(),
             DBG_PADOE => self.gpio_oe(),
-            DBG_CFGINFO => {
-                // bits[31:16] = IMEM_SIZE (32), bits[11:8] = SM_COUNT (4),
-                // bits[5:0] = FIFO_DEPTH (4 per direction when not joined).
-                // NOTE: RP2350 DBG_CFGINFO also encodes a VERSION field that
-                // firmware uses to detect PIO v1 extensions, but its exact
-                // bit position is not yet pinned against the datasheet here
-                // (PioRegMap.version exists for when this is added). Returning
-                // the same value on both SoCs keeps the snapshot unchanged
-                // until VERSION's exact layout is verified.
-                (32 << 16) | (4 << 8) | 4
-            }
+            DBG_CFGINFO => ((V::MAP.version as u32) << 28) | (32 << 16) | (4 << 8) | 4,
             o if (INSTR_MEM_BASE..=INSTR_MEM_END).contains(&o)
                 && (o - INSTR_MEM_BASE).is_multiple_of(4) =>
             {
@@ -146,6 +136,11 @@ impl<V: PioVersion> PioCore<V> {
             }
             o => {
                 let map = V::MAP;
+                if let Some(e) = V::extension(&self.ext)
+                    && let Some(value) = e.read_window(&self.fifo, o)
+                {
+                    return value;
+                }
                 if o == map.intr {
                     self.read_intr()
                 } else if o == map.irq0_inte {
@@ -270,19 +265,23 @@ impl<V: PioVersion> PioCore<V> {
             }
             o => {
                 let map = V::MAP;
+                if let Some(e) = V::extension_mut(&mut self.ext) {
+                    e.write_window(&mut self.fifo, o, value, write_kind);
+                }
+                let mask = if V::Port::V1 { 0xffff } else { 0xfff };
                 if o == map.intr || o == map.irq0_ints || o == map.irq1_ints {
                     // INTR / IRQ*_INTS are read-only — absorb writes.
                 } else if o == map.irq0_inte {
-                    self.irq_inte[0] = effective(self.irq_inte[0]) & 0xFFF;
+                    self.irq_inte[0] = effective(self.irq_inte[0]) & mask;
                     self.refresh_irq_cache();
                 } else if o == map.irq0_intf {
-                    self.irq_intf[0] = effective(self.irq_intf[0]) & 0xFFF;
+                    self.irq_intf[0] = effective(self.irq_intf[0]) & mask;
                     self.refresh_irq_cache();
                 } else if o == map.irq1_inte {
-                    self.irq_inte[1] = effective(self.irq_inte[1]) & 0xFFF;
+                    self.irq_inte[1] = effective(self.irq_inte[1]) & mask;
                     self.refresh_irq_cache();
                 } else if o == map.irq1_intf {
-                    self.irq_intf[1] = effective(self.irq_intf[1]) & 0xFFF;
+                    self.irq_intf[1] = effective(self.irq_intf[1]) & mask;
                     self.refresh_irq_cache();
                 }
                 // Unknown offsets — silently ignored (matches prior fallthrough).
@@ -323,8 +322,7 @@ impl<V: PioVersion> PioCore<V> {
 
     fn read_intr(&self) -> u32 {
         let mut val = 0u32;
-        // bits[11:8] = SM3..SM0 (state machine IRQ flags 0-3)
-        for i in 0..4 {
+        for i in 0..if V::Port::V1 { 8 } else { 4 } {
             if self.irq_flags & (1 << i) != 0 {
                 val |= 1 << (8 + i);
             }
@@ -381,7 +379,12 @@ impl<V: PioVersion> PioCore<V> {
             val |= 1 << 31;
         }
         val |= (c.jmp_pin as u32 & 0x1F) << 24;
-        // STATUS_SEL bit 4, STATUS_N bits 3:0
+        if let Some(e) = V::extension(&self.ext) {
+            return val
+                | ((e.sm[sm_idx].status_irq as u32) << 6)
+                | ((c.status_sel_rx as u32) << 5)
+                | c.status_n as u32;
+        }
         val |= (c.status_sel_rx as u32) << 4;
         val |= c.status_n as u32 & 0xF;
         // OUT_EN_SEL, INLINE_OUT_EN, OUT_STICKY not yet implemented
@@ -404,7 +407,7 @@ impl<V: PioVersion> PioCore<V> {
         // bit16 = AUTOPUSH
         val |= (c.autopush as u32) << 16;
         if let Some(ext) = V::extension(&self.ext) {
-            val |= ext.sm[sm_idx].storage_bits();
+            val |= ext.sm[sm_idx].storage_bits() | ext.sm[sm_idx].in_count as u32;
         }
         val |= self.read_fjoin(sm_idx);
         val
@@ -559,8 +562,14 @@ impl<V: PioVersion> PioCore<V> {
         c.side_set_pindirs = (value >> 29) & 1 != 0;
         self.side_en_hw[sm_idx] = (value >> 30) & 1 != 0;
         c.jmp_pin = ((value >> 24) & 0x1F) as u8;
-        c.status_sel_rx = (value >> 4) & 1 != 0;
-        c.status_n = (value & 0xF) as u8;
+        if let Some(e) = V::extension_mut(&mut self.ext) {
+            e.sm[sm_idx].status_irq = value & 64 != 0;
+            c.status_sel_rx = value & 32 != 0;
+            c.status_n = (value & 31) as u8;
+        } else {
+            c.status_sel_rx = (value >> 4) & 1 != 0;
+            c.status_n = (value & 0xF) as u8;
+        }
 
         self.recompute_sideset(sm_idx);
     }
@@ -574,6 +583,7 @@ impl<V: PioVersion> PioCore<V> {
         c.autopull = (value >> 17) & 1 != 0;
         c.autopush = (value >> 16) & 1 != 0;
         if let Some(ext) = V::extension_mut(&mut self.ext) {
+            ext.sm[sm_idx].in_count = (value & 31) as u8;
             ext.sm[sm_idx].join(&mut self.fifo[sm_idx], value);
             return;
         }

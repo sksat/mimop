@@ -36,11 +36,9 @@ pub struct PioRegMap {
     /// IRQ1_INTS — IRQ 1 status.
     pub irq1_ints: u32,
     /// RP2350 only: `GPIOBASE` selector at 0x168. `None` on RP2040
-    /// (the register does not exist). P0 leaves this register unwired
-    /// even when `Some(_)`; the field exists so RP2350 mount sites can
-    /// be added in P4 without re-plumbing.
+    /// (the register does not exist).
     pub gpiobase: Option<u32>,
-    /// PIO version reported in `DBG_CFGINFO.VERSION` (`bits[7:0]`):
+    /// PIO version reported in `DBG_CFGINFO.VERSION` (`bits[31:28]`):
     /// 0 for RP2040 PIO v0, 1 for RP2350 PIO v1. Firmware reads this to
     /// detect the RP2350 extensions (PUT/GET, cross-PIO IRQs, GPIOBASE).
     pub version: u8,
@@ -84,3 +82,4 @@ mod irq;
 mod v1;
 #[cfg(test)]
 mod v1_tests;
+mod window;
