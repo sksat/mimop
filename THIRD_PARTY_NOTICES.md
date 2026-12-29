@@ -5,8 +5,8 @@ The repository also contains a small amount of third-party material, listed
 below with its license. None of it is compiled into the mimop crates or the
 `mimop` CLI binary.
 
-- The test firmware in this table is built only by the repository's test
-  suites. The crates.io packages ship only `src/`, `README.md` and `LICENSE`,
+- The web version ships selected test firmware as standalone ELFs.
+  The crates.io packages ship only `src/`, `README.md` and `LICENSE`,
   so they contain none of these files; `scripts/release.py check-package`
   enforces that in CI.
 - The board artwork is bundled into the web version (`web/`), which is not
@@ -18,7 +18,7 @@ licenses are checked by `cargo deny check` against the allow-list in
 each prebuilt `mimop` archive on GitHub Releases contains
 `THIRD-PARTY-LICENSES.txt` (every Rust crate linked into the binary, with
 full license texts), and the web version serves the same file for the crates
-in its wasm module and its npm packages (linked as "Licenses" in its header).
+in its wasm module, npm packages and sample firmware (linked as "Licenses" in its header).
 `scripts/third_party_licenses.py` generates both with cargo-about.
 
 ## FreeRTOS-Kernel (MIT; RP2040 SMP port MIT AND BSD-3-Clause)
@@ -26,7 +26,7 @@ in its wasm module and its npm packages (linked as "Licenses" in its header).
 `third_party/freertos-kernel/` is a git submodule of
 <https://github.com/FreeRTOS/FreeRTOS-Kernel> pinned to V11.3.3
 (commit `89592801dd8b73329a7583719b7e3567b50910e5`); mimop does not copy or
-modify its files. It is built only
+modify its files. It is built
 into test firmware to exercise scheduling, exceptions, and deterministic
 virtual time: the RP2040 single-core (`GCC/ARM_CM0` port) and dual-core SMP
 (`ThirdParty/GCC/RP2040` port) and RP2350 (`GCC/ARM_CM33_NTZ/non_secure` port)
@@ -34,6 +34,7 @@ end-to-end tests, and the RP2350 `freertos` workload of the instruction-count
 gate (`perf/icount`), which reuses the RP2350 test firmware.
 
 The STM32 board tests and instruction-count workloads also share firmware.
+The web bundle ships the Blue Pill, F411, F446 and G071 demos in this table.
 
 | Test firmware directory | FreeRTOS port | Workload |
 |---|---|---|
@@ -255,9 +256,10 @@ is in `third_party/pico-examples/LICENSE.TXT`.
 ## Zephyr RTOS and its modules (Apache-2.0; BSD-3-Clause)
 
 The Zephyr test layer (`cli/tests/zephyr.rs`) builds Zephyr samples and
-ztest suites from these git submodules. Their files are not copied or
-modified, are used only to build test firmware, and are not distributed in
-mimop binaries or published crates.
+ztest suites from these git submodules. The web bundle includes unmodified
+shell_module and philosophers samples, with CMSIS_6, the Pico or STM32
+(F4 and H7) HAL, picolibc and libgcc. The notices include the SDK's
+COPYING.picolibc (LicenseRef-picolibc) and GCC Runtime Library Exception 3.1.
 
 - `third_party/zephyr/`: <https://github.com/zephyrproject-rtos/zephyr.git>
   tag `v4.5.1` (commit `4e66dbffab0d56bca34990519c5d1cdcc98dcf36`),
@@ -459,6 +461,13 @@ fixture compiles the unmodified `irq_button`, `serial`, `serial_dma_us2`,
 `pll_config`, `pwm`, and `adc` examples against the matching crates.io release.
 The upstream Cargo.toml and README.md specify MIT OR Apache-2.0.
 mimop uses the MIT terms reproduced in the Embassy notice below.
+
+## Embassy web samples
+
+The web bundle includes STM32F1, F4 and L4 blink and F4 and G0 USART
+examples under the MIT terms below. The F446 and L476 board helpers,
+H743 blink and RP2040 hello are mimop code (MPL-2.0). The generated
+notices cover the firmware crates, including the RP2040 boot code.
 
 ## Embassy STM32L4 examples (MIT OR Apache-2.0)
 

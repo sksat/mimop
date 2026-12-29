@@ -102,5 +102,32 @@ class AllowListTest(unittest.TestCase):
                          tpl.ALLOWED_LICENSES)
 
 
+class FirmwareTest(unittest.TestCase):
+    def test_notices(self):
+        from unittest.mock import patch
+        with tempfile.TemporaryDirectory() as tmp:
+            sdk = pathlib.Path(tmp)
+            files = tpl.firmware_files(sdk)
+            for name in ("cmsis_6", "hal_rpi_pico", "stm32f4xx", "stm32h7xx",
+                         "COPYING.picolibc", "COPYING.RUNTIME", "zephyr/LICENSE"):
+                self.assertTrue(any(name in str(path) for path in files), name)
+            with self.assertRaisesRegex(tpl.LicenseError, "missing"):
+                tpl.firmware_notices(sdk)
+            with patch.object(tpl, "firmware_files", return_value=[tpl.REPO / "LICENSE"]), \
+                    patch.object(tpl, "cargo_about", return_value="crates") as about:
+                cache = sdk / "reports"
+                text = tpl.firmware_notices(sdk, cache)
+                self.assertEqual(tpl.firmware_notices(sdk, cache), text)
+                manifests = [call.args[0] for call in about.call_args_list]
+                self.assertEqual(len(manifests), 7)
+                self.assertEqual({p.parents[2].name for p in manifests}, {
+                    "blue-pill", "nucleo-f411re", "nucleo-f446re", "nucleo-g071rb",
+                    "nucleo-h743zi2", "nucleo-l476rg", "rp2040",
+                })
+                self.assertIn("Embassy project contributors", text)
+                self.assertIn("GCC Runtime Library Exception", text)
+                self.assertIn("Mozilla Public License", text)
+
+
 if __name__ == "__main__":
     unittest.main()

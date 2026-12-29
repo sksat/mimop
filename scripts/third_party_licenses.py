@@ -10,8 +10,8 @@ This script writes that file.
 Subcommands:
 
   cli OUT   Rust crates linked into the `mimop` binary (cli/Cargo.toml).
-  web OUT   Rust crates linked into mimop-wasm (web/bindings/Cargo.toml) and
-            the npm production dependencies bundled by Vite (web/).
+  web OUT   Rust crates linked into mimop-wasm (web/bindings/Cargo.toml),
+            npm production dependencies and bundled firmware.
 
 Rust crates go through cargo-about (about.toml + about.hbs at the repository
 root). npm packages come from `pnpm licenses list --prod --json`; a package
@@ -24,7 +24,9 @@ Requires cargo-about (and pnpm for `web`). Python 3.11+ stdlib only.
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
+import os
 import pathlib
 import re
 import subprocess
@@ -124,18 +126,23 @@ def render_npm(listing: dict) -> str:
 
 
 def cargo_about(manifest: pathlib.Path) -> str:
-    return subprocess.run(
+    if not manifest.is_file():
+        raise LicenseError(f"missing Cargo manifest: {manifest}")
+    result = subprocess.run(
         [
             "cargo", "about", "generate", "--locked",
+            *(["--offline"] if os.getenv("CARGO_NET_OFFLINE") == "true" else []),
             "-c", str(REPO / "about.toml"),
             "-m", str(manifest),
             str(REPO / "about.hbs"),
         ],
-        check=True,
         capture_output=True,
         text=True,
         cwd=REPO,
-    ).stdout
+    )
+    if result.returncode or not result.stdout.strip():
+        raise LicenseError(f"cargo-about failed for {manifest}: {result.stderr}")
+    return result.stdout
 
 
 def npm_licenses(web_dir: pathlib.Path) -> dict:
@@ -161,12 +168,74 @@ def cmd_cli(args) -> int:
     return 0
 
 
+def firmware_files(sdk: pathlib.Path) -> list[pathlib.Path]:
+    vendor = REPO / "third_party"
+    modules = vendor / "zephyr-modules"
+    licenses = sdk / "gnu/arm-zephyr-eabi/share/licenses"
+    return [
+        vendor / "zephyr/LICENSE",
+        modules / "cmsis_6/LICENSE",
+        modules / "hal_rpi_pico/LICENSE.TXT",
+        modules / "hal_stm32/LICENSE",
+        *(modules / f"hal_stm32/stm32cube/{series}/{part}/LICENSE.md"
+          for series in ("stm32f4xx", "stm32h7xx") for part in ("drivers", "soc")),
+        licenses / "picolibc/COPYING.picolibc",
+        licenses / "gcc/COPYING3",
+        licenses / "gcc/COPYING.RUNTIME",
+    ]
+
+
+def required_text(path: pathlib.Path) -> str:
+    if not path.is_file() or not path.stat().st_size:
+        raise LicenseError(f"missing or empty firmware notice input: {path}")
+    return path.read_text(encoding="utf-8")
+
+
+def embassy_report(manifest: pathlib.Path, cache: pathlib.Path | None) -> str:
+    if cache is None:
+        return cargo_about(manifest)
+    key = hashlib.sha256()
+    for path in (manifest, manifest.with_name("Cargo.lock"), REPO / "about.toml", REPO / "about.hbs"):
+        key.update(required_text(path).encode())
+    report = cache / f"{manifest.parents[2].name}-{key.hexdigest()}.txt"
+    if report.is_file():
+        return required_text(report)
+    text = cargo_about(manifest)
+    write(str(report), text)
+    return text
+
+
+def firmware_notices(sdk: pathlib.Path, cache: pathlib.Path | None = None) -> str:
+    out = ["Zephyr samples and runtime libraries",
+           "LicenseRef-picolibc refers to the terms collected in COPYING.picolibc.",
+           "libgcc is used under the GCC Runtime Library Exception, version 3.1."]
+    for path in firmware_files(sdk):
+        label = path.relative_to(REPO if path.is_relative_to(REPO) else sdk)
+        out.extend([RULE, str(label), required_text(path)])
+
+    notices = required_text(REPO / "THIRD_PARTY_NOTICES.md")
+    example = re.search(r"```text\n(Copyright \(c\) Embassy project contributors.*?)\n```", notices, re.S)
+    if not example:
+        raise LicenseError("missing Embassy MIT notice in THIRD_PARTY_NOTICES.md")
+    out.extend([RULE, "Embassy examples (MIT)", example[1]])
+    for board in ("board/blue-pill", "board/nucleo-f411re", "board/nucleo-f446re",
+                  "board/nucleo-g071rb", "board/nucleo-h743zi2", "board/nucleo-l476rg",
+                  "soc/rp2040"):
+        manifest = REPO / board / "tests/firmware-embassy/Cargo.toml"
+        out.extend([RULE, str(manifest.relative_to(REPO)), embassy_report(manifest, cache)])
+    return "\n\n".join(out)
+
+
 def cmd_web(args) -> int:
-    rust = cargo_about(REPO / "web" / "bindings" / "Cargo.toml")
-    npm = render_npm(npm_licenses(REPO / "web"))
+    sdk = os.getenv("MIMOP_ZEPHYR_SDK") or os.getenv("ZEPHYR_SDK_INSTALL_DIR")
+    if not sdk:
+        raise LicenseError("set MIMOP_ZEPHYR_SDK to the SDK installed by scripts/zephyr-sdk.sh")
     kernel_license = REPO / "third_party/freertos-kernel/LICENSE.md"
     if not kernel_license.is_file():
         raise LicenseError("FreeRTOS-Kernel submodule missing; run git submodule update --init third_party/freertos-kernel")
+    firmware = firmware_notices(pathlib.Path(sdk), args.embassy_cache)
+    rust = cargo_about(REPO / "web" / "bindings" / "Cargo.toml")
+    npm = render_npm(npm_licenses(REPO / "web"))
     text = (
         rust.rstrip()
         + "\n\n\nnpm packages bundled into the web version\n"
@@ -175,6 +244,7 @@ def cmd_web(args) -> int:
         + "\n\n\nFreeRTOS-Kernel (MIT)\n"
         + "=====================\n\n"
         + kernel_license.read_text(encoding="utf-8")
+        + "\n\n" + firmware
     )
     write(args.out, text)
     return 0
@@ -186,6 +256,8 @@ def main(argv: list[str]) -> int:
     for name, func in (("cli", cmd_cli), ("web", cmd_web)):
         p = sub.add_parser(name)
         p.add_argument("out", help="file to write")
+        if name == "web":
+            p.add_argument("--embassy-cache", type=pathlib.Path, help="cache cargo-about reports for the pinned CI toolchain")
         p.set_defaults(func=func)
     args = parser.parse_args(argv)
     try:
