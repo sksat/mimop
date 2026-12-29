@@ -161,7 +161,7 @@ pub struct PioCore<V: PioVersion> {
     /// Number of enabled state machines (0-4).
     // Cache: the enabled flags are architectural state.
     #[serde(skip)]
-    active_sm_count: u8,
+    pub(super) active_sm_count: u8,
 
     /// Shared IRQ flags (8 bits, flags 0-7).
     pub irq_flags: u8,

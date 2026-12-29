@@ -80,3 +80,17 @@ fn remote_set_wins_over_local_clear_only_on_the_same_cycle() {
     step_due_linked(p.each_mut(), Tick(2), [0; 3]);
     assert_eq!(p[0].irq_flags, 0);
 }
+
+#[test]
+fn shared_inputs_reach_only_due_machines_in_each_block() {
+    let mut p: [Block; 3] = Default::default();
+    for (i, b) in p.iter_mut().enumerate() {
+        b.instr_mem[0] = 0xa020; // MOV X, PINS
+        b.instr_mem[1] = 1;
+        b.set_ctrl(1, Tick(i as u64));
+    }
+    for tick in 1..=3 {
+        step_shared::<false>(p.each_mut(), Tick(tick), 1 << tick);
+    }
+    assert_eq!(p.each_ref().map(|b| b.sm[0].x), [2, 4, 8]);
+}

@@ -22,9 +22,16 @@ impl Peripherals {
     }
 
     #[cold]
-    fn shifted_inputs(&self, lo: u32, hi: &GpioState) -> [u32; 3] {
+    #[inline(never)]
+    fn step_shifted(&mut self, tick: Tick, lo: u32, hi: &GpioState, idle_dma: bool) -> bool {
         let pins = u64::from(lo) | (u64::from(gpio_pin_level_lo_of(hi)) << 32);
-        self.blocks().map(|b| (pins >> b.gpiobase()) as u32)
+        let pins = self.blocks().map(|b| (pins >> b.gpiobase()) as u32);
+        if idle_dma {
+            link::step_due_linked_with_dreq(self.pio_blocks_mut(), tick, pins)
+        } else {
+            link::step_due_linked(self.pio_blocks_mut(), tick, pins);
+            false
+        }
     }
 
     // DMA precedes PIO, so a rising DREQ wakes the next slot.
@@ -38,16 +45,12 @@ impl Peripherals {
         idle_dma: bool,
     ) -> bool {
         let pins = gpio_pin_level_lo_of(lo);
-        let pins = if relocated {
-            self.shifted_inputs(pins, hi)
+        if relocated {
+            self.step_shifted(tick, pins, hi, idle_dma)
+        } else if idle_dma {
+            link::step_shared::<true>(self.pio_blocks_mut(), tick, pins)
         } else {
-            [pins; 3]
-        };
-        if idle_dma {
-            link::step_due_linked_with_dreq(self.pio_blocks_mut(), tick, pins)
-        } else {
-            link::step_due_linked(self.pio_blocks_mut(), tick, pins);
-            false
+            link::step_shared::<false>(self.pio_blocks_mut(), tick, pins)
         }
     }
 }
