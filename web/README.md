@@ -2,8 +2,7 @@
 
 The browser version of [mimop](../README.md): pick a board, load a firmware
 ELF (or raw `.bin`), and watch the UART output, the board's LEDs/GPIO and the
-CPU state while it runs. The public deployment is
-<https://sksat.github.io/mimop/>.
+CPU state while it runs.
 
 The emulator itself is the Rust workspace compiled to WebAssembly by
 [`bindings/`](bindings/) (crate `mimop-wasm`). It runs inside a Web Worker

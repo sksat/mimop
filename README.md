@@ -3,21 +3,22 @@
 [![CI](https://github.com/sksat/mimop/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/sksat/mimop/actions/workflows/ci.yml)
 [![License: MPL-2.0](https://img.shields.io/badge/license-MPL--2.0-blue.svg)](https://github.com/sksat/mimop/blob/main/LICENSE)
 
-mimop runs microcontroller firmware without the board. Give it the ELF you
-would flash. It emulates the CPU, the peripherals and the board around them,
-on the command line or in a browser.
+mimop is a microcontroller emulator. It runs the firmware image you would flash
+to a Raspberry Pi Pico, an Arduino UNO or an STM32 Nucleo, on the command line or
+in a browser. Besides the CPU, it emulates the chip's peripherals and the LEDs
+and buttons on the board.
 
-- **See what firmware does.** Read its UART output and debug logs (RTT, defmt),
-  record pins as waveforms, or attach a debugger (GDB, probe-rs).
-- **Test it in CI.** Time is virtual, so the same firmware with the same inputs
-  gives the same result to the tick, on any machine.
-- **Connect it.** Open its UART from a serial program, or exchange Ethernet
-  frames with it.
-- **Trust what you see.** When firmware uses something mimop does not emulate,
-  the run stops and names it.
+- **Debugging.** Read UART output and debug logs (RTT, defmt), record pins as
+  waveforms, or attach GDB or probe-rs.
+- **Automated tests.** Time is virtual, so the same firmware with the same inputs
+  gives exactly the same result every time, also in CI.
+- **Connections.** Talk to the firmware from a serial terminal, or exchange
+  Ethernet frames with it.
+- **Clear limits.** If firmware uses a feature that mimop does not emulate, the
+  run stops and says which one.
 
-The name comes from *mimic* and *operation*. mimop is at an early stage (0.x):
-the library APIs will change.
+The name combines *mimic* and *operation*. mimop is still 0.x, so its command
+line and library APIs may change between versions.
 
 ## Quick start
 
@@ -85,15 +86,16 @@ these boards; see
 | Waits for Ethernet frames | Nucleo-H743ZI2, 64 MHz | 31x | 15x |
 | Blinks with a busy-wait delay | Arduino UNO, 16 MHz | 28x | 14x |
 | Drives WS2812 LEDs with PIO and DMA | Pico, 125 MHz | 1.5x | 0.9x |
-| Computes all the time | Pico, 125 MHz | 2.4x | 1.1x |
+| Computes on one core, never sleeping | Pico, 125 MHz | 2.4x | 1.1x |
 | | Nucleo-H743ZI2, 64 MHz | 3.5x | 2.0x |
-| Computes on both cores | Pico, 125 MHz | 1.1x | 0.6x |
+| Computes on both cores, never sleeping | Pico, 125 MHz | 1.1x | 0.6x |
 | | Pico 2, 150 MHz | 0.7x | 0.5x |
-| Polls a UART all the time | Pico, 125 MHz | 0.5x | 0.3x |
+| Polls a UART in a loop | Pico, 125 MHz | 0.5x | 0.3x |
 
-1x is as fast as the real chip. Waiting costs little, because mimop jumps to the
-next event. Computing costs the same per instruction, so firmware that doubles
-its clock halves its number.
+1x means as fast as the real chip. Firmware that sleeps runs much faster than
+that, because mimop skips to the next event. For firmware that computes all the
+time, the number depends on the clock it sets: twice the clock gives half the
+number.
 
 Measured with
 [`perf/speed.mjs`](https://github.com/sksat/mimop/blob/main/perf/speed.mjs) on a
