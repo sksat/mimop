@@ -1,0 +1,49 @@
+"""The English and Japanese READMEs must not drift apart in commands or numbers."""
+
+import re
+import unittest
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[2]
+
+
+def commands(text):
+    blocks = re.findall(r"```(?:sh|text)\n(.*?)```", text, re.S)
+    lines = "\n".join(blocks).splitlines()
+    return [line for line in lines if line and not line.startswith("#")]
+
+
+def table_values(text):
+    """Cells of the board and speed tables, without header rows and translated labels."""
+    boards_and_speed = "\n".join(text.split("\n## ")[2:4])
+    body = re.sub(r"^\|.*\|\n\|[-:| ]+\|$", "", boards_and_speed, flags=re.M)
+    return [
+        [cell.strip() for cell in row.split("|")][1:]
+        for row in re.findall(r"^\|(.*)\|$", body, re.M)
+    ]
+
+
+def links(text):
+    text = text.replace("https://github.com/sksat/mimop/blob/main/", "")
+    return set(re.findall(r"\]\(([^)]+)\)", text)) - {"README.md", "README.ja.md"}
+
+
+class ReadmeTranslationTest(unittest.TestCase):
+    def setUp(self):
+        self.en = (ROOT / "README.md").read_text(encoding="utf-8")
+        self.ja = (ROOT / "README.ja.md").read_text(encoding="utf-8")
+
+    def test_commands_match(self):
+        self.assertGreater(len(commands(self.en)), 10)
+        self.assertEqual(commands(self.en), commands(self.ja))
+
+    def test_table_values_match(self):
+        self.assertGreater(len(table_values(self.en)), 20)
+        self.assertEqual(table_values(self.en), table_values(self.ja))
+
+    def test_links_match(self):
+        self.assertEqual(links(self.en), links(self.ja))
+
+
+if __name__ == "__main__":
+    unittest.main()

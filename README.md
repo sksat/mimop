@@ -1,5 +1,7 @@
 # mimop
 
+English | [日本語](https://github.com/sksat/mimop/blob/main/README.ja.md)
+
 [![CI](https://github.com/sksat/mimop/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/sksat/mimop/actions/workflows/ci.yml)
 [![License: MPL-2.0](https://img.shields.io/badge/license-MPL--2.0-blue.svg)](https://github.com/sksat/mimop/blob/main/LICENSE)
 

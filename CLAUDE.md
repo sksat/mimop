@@ -58,7 +58,7 @@ Deterministic replay: all external inputs are recorded with virtual timestamps a
 
 ## User Documentation
 
-`README.md` is a short entrance: what mimop is, a quick start, one support matrix, speed, common commands. Do not grow it. Put details where the reader looks for them: `docs/debugging.md`, `docs/testing.md`, `docs/connecting.md`, `docs/operating-systems.md`, `docs/boards.md`. Test evidence and design rationale go to DESIGN.md, not to user documents. When support for a peripheral changes, update the matrix in README.md and `docs/boards.md`.
+`README.md` is a short entrance: what mimop is, a quick start, one support matrix, speed, common commands. Do not grow it. `README.ja.md` is its Japanese version: change both together (`scripts/tests/test_readme.py` compares commands and tables). Put details where the reader looks for them: `docs/debugging.md`, `docs/testing.md`, `docs/connecting.md`, `docs/operating-systems.md`, `docs/boards.md`. Test evidence and design rationale go to DESIGN.md, not to user documents. When support for a peripheral changes, update the matrix in README.md and `docs/boards.md`.
 
 ## CLI Tool (mimop)
 
