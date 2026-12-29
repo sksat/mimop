@@ -130,7 +130,7 @@ impl Stm32h743Bus {
             self.mdma_halt(i, "CxDAR active channel self-write");
             return;
         }
-        self.lines_dirty = true;
+        self.lines_dirty |= matches!(r, CR | IFCR);
         let c = &mut self.mdma.channels[i];
         let old = c.reg[r];
         let v = (old & !lanes) | (value & lanes);
@@ -459,5 +459,17 @@ mod tests {
             mdma.channels[15].reg[reg] = value;
             assert!(!mdma.valid(), "register {reg}");
         }
+    }
+}
+
+#[test]
+fn only_irq_controls_and_transfer_requests_require_resampling() {
+    let mut bus = Stm32h743Bus::new(None, false);
+    bus.take_line_change();
+    bus.sync(mimop_core::time::Tick(1));
+    assert!(!bus.take_line_change());
+    for r in [SAR, DAR, TCR, BNDTR, IFCR, CR] {
+        bus.write_mdma(64 + 4 * r as u32, 0, !0);
+        assert_eq!(bus.take_line_change(), matches!(r, IFCR | CR));
     }
 }

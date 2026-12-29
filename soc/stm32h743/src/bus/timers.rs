@@ -147,9 +147,8 @@ impl Stm32h743Bus {
             .min()
     }
     pub(super) fn sync_timers(&mut self, now: Tick) {
-        self.lines_dirty = true;
         for (i, t) in self.tim.iter_mut().enumerate() {
-            self.timer_requests.sync(i, t, now);
+            self.lines_dirty |= self.timer_requests.sync(i, t, now);
         }
         self.drive_timers();
         self.sample_ports();
