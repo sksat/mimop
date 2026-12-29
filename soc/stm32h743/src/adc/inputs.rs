@@ -91,18 +91,18 @@ impl Unit {
         if i == 1 && matches!(ch, 16 | 17) {
             return Err("unsupported ADC DAC input");
         }
-        if i == 2 && ch >= 17 && ccr & (1 << (41 - ch)) == 0 {
+        if i == 2 && ch >= 17 && ccr & [VBATEN, TSEN, VREFEN][ch - 17] == 0 {
             return Err("ADC internal channel disabled");
         }
         let mut needed = 1 << ch;
-        if self.r[48] & needed != 0 {
+        if self.r[DIFSEL] & needed != 0 {
             needed |= 1 << negative(i, ch).ok_or("ADC channel without negative pad")?;
         }
-        Ok(self.r[7] & needed != needed)
+        Ok(self.r[PCSEL] & needed != needed)
     }
     pub(super) fn sample(&self, i: usize, ch: usize, inputs: &Inputs) -> u32 {
         let mv = |k: usize| {
-            if self.r[7] & (1 << k) == 0 {
+            if self.r[PCSEL] & (1 << k) == 0 {
                 return 0;
             }
             let p = match (i, k) {
@@ -119,7 +119,7 @@ impl Unit {
                 .min(3300)
         };
         let pos = mv(ch);
-        let raw = if self.r[48] & (1 << ch) != 0 {
+        let raw = if self.r[DIFSEL] & (1 << ch) != 0 {
             (3300 + pos - negative(i, ch).map_or(0, mv)) * 32768 / 3300
         } else {
             pos * 65536 / 3300

@@ -17,6 +17,13 @@ impl Block {
             Self::Adc3 => (AHB4ENR, 24),
         }
     }
+
+    fn units(self) -> std::ops::Range<usize> {
+        match self {
+            Self::Adc12 => 0..2,
+            Self::Adc3 => 2..3,
+        }
+    }
 }
 
 mod clock;
@@ -31,6 +38,19 @@ use mimop_core::time::Tick;
 use registers::*;
 use sequencer::Scan;
 use serde::{Deserialize, Serialize};
+
+// RM0433 §25.4 and DS12110 §7.3.20. All phase lengths except LDORDY use half ADC cycles.
+const CAL_HALF_CYCLES: u32 = 2 * 1280;
+const LINEAR_CAL_HALF_CYCLES: u32 = 2 * 165010;
+const TRIGGER_HALF_CYCLES: u32 = 2 * 2;
+const PREEMPT_HALF_CYCLES: u32 = 2 * 3;
+const SAMPLE_HALF_CYCLES: [u32; 8] = [3, 5, 17, 33, 65, 129, 775, 1621];
+fn sar_half_cycles(bits: u32) -> u32 {
+    bits + 1
+}
+fn enable_half_cycles(bits: u32) -> u32 {
+    SAMPLE_HALF_CYCLES[0] + sar_half_cycles(bits)
+}
 
 /// CPU cycles per source cycles, before the revision V analog divider.
 pub type Ratio = (u64, u64);
@@ -79,10 +99,10 @@ struct Unit {
 impl Default for Unit {
     fn default() -> Self {
         let mut r = [0; 51];
-        r[CR] = DEEP;
-        r[CFG] = CAL;
-        for i in [9, 45, 47] {
-            r[i] = 0x3ffffff;
+        r[CR] = DEEPPWD;
+        r[CFGR] = JQDIS;
+        for i in [HTR1, HTR2, HTR3] {
+            r[i] = THRESHOLD_MASK;
         }
         Self {
             r,
@@ -114,14 +134,6 @@ impl Default for Adc {
         }
     }
 }
-impl Block {
-    fn units(self) -> std::ops::Range<usize> {
-        match self {
-            Self::Adc12 => 0..2,
-            Self::Adc3 => 2..3,
-        }
-    }
-}
 impl Adc {
     pub fn reset(&mut self, b: Block, now: Tick) {
         self.sync(now);
@@ -142,18 +154,16 @@ impl Adc {
         self.common[b as usize].clocks.bus
             && b.units().any(|i| {
                 let r = &self.units[i].r;
-                r[0] & r[1] != 0
+                r[ISR] & r[IER] != 0
             })
     }
-}
 
-impl Adc {
     /// Validate against the current RCC outputs in ADC12, ADC3 order before resuming.
     pub fn valid(&self, now: Tick, clocks: [Clocks; 2]) -> bool {
         self.now <= now.0
             && self.hz != 0
             && self.common.iter().zip(clocks).all(|(c, expected)| {
-                c.ccr & !0x1ffcf1f == 0
+                c.ccr & !CCR_MASK == 0
                     && c.clocks == expected
                     && [expected.kernel, expected.sclk]
                         .into_iter()
@@ -168,30 +178,30 @@ impl Adc {
 impl Unit {
     fn valid_phase(&self) -> bool {
         let cr = self.r[CR];
-        let ready = self.r[0] & LDO != 0;
+        let ready = self.r[ISR] & LDORDY != 0;
         if self.credit.0 >= self.credit.1
-            || cr & DEEP != 0 && cr & REG != 0
-            || ready != (cr & REG != 0 && self.phase != Phase::Ldo)
-            || cr & (CAL | 1) != 0 && !ready
-            || cr & 12 != 0 && cr & 1 == 0
-            || (cr & CAL != 0) != (self.phase == Phase::Calibration)
+            || cr & DEEPPWD != 0 && cr & ADVREGEN != 0
+            || ready != (cr & ADVREGEN != 0 && self.phase != Phase::Ldo)
+            || cr & (ADCAL | ADEN) != 0 && !ready
+            || cr & STARTS != 0 && cr & ADEN == 0
+            || (cr & ADCAL != 0) != (self.phase == Phase::Calibration)
         {
             return false;
         }
         let max = match self.phase {
             Phase::Idle => return self.remaining == 0 && self.credit == (0, 1),
-            Phase::Ldo if cr & REG != 0 => 1,
-            Phase::Enable if cr & 13 == 1 => 20,
-            Phase::Calibration if cr & 1 == 0 => {
-                if cr & 65536 != 0 {
-                    330020
+            Phase::Ldo if cr & ADVREGEN != 0 => 1,
+            Phase::Enable if cr & (ADEN | STARTS) == ADEN => enable_half_cycles(16),
+            Phase::Calibration if cr & ADEN == 0 => {
+                if cr & ADCALLIN != 0 {
+                    LINEAR_CAL_HALF_CYCLES
                 } else {
-                    2560
+                    CAL_HALF_CYCLES
                 }
             }
-            Phase::Latency => 6,
-            Phase::Sample => 1621,
-            Phase::Sar => 17,
+            Phase::Latency => PREEMPT_HALF_CYCLES,
+            Phase::Sample => SAMPLE_HALF_CYCLES[7],
+            Phase::Sar => sar_half_cycles(16),
             _ => return false,
         };
         (1..=max).contains(&self.remaining)

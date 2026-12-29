@@ -22,8 +22,8 @@ impl Adc {
     pub fn request(&self, i: usize) -> bool {
         self.units.get(i).is_some_and(|u| {
             self.common[i / 2].clocks.bus
-                && u.r[CFG] & 1 != 0
-                && u.r[0] & 16 == 0
+                && matches!(u.r[CFGR] & DMNGT, DMA_ONE_SHOT | DMA_CIRCULAR)
+                && u.r[ISR] & OVR == 0
                 && u.scan.len != 0
                 && !u.scan.frozen
         })
@@ -34,7 +34,7 @@ impl Adc {
     /// Call after synchronizing to the final DMA beat.
     pub fn dma_done(&mut self, i: usize) {
         if let Some(u) = self.units.get_mut(i)
-            && u.r[CFG] & 3 == 1
+            && u.r[CFGR] & DMNGT == DMA_ONE_SHOT
         {
             u.abort(0);
             // Unread results belong to the completed transfer. DR stays frozen.
@@ -46,46 +46,48 @@ impl Adc {
 impl Unit {
     fn last(&self, j: usize) -> u8 {
         if j == 0 {
-            (self.r[12] & 15) as u8
+            (self.r[SQR1] & SQR1_L) as u8
         } else {
-            (self.r[19] & 3) as u8
+            (self.r[JSQR] & JL) as u8
         }
     }
     fn channel(&self, j: usize, rank: u8) -> usize {
         let n = rank as usize + 1;
         let field = if j == 1 {
-            self.r[19] >> (3 + 6 * n)
+            self.r[JSQR] >> (3 + 6 * n)
         } else {
-            self.r[12 + n / 5] >> (6 * (n % 5))
+            self.r[SQR1 + n / 5] >> (6 * (n % 5))
         };
         (field & 31) as usize
     }
     pub(super) fn external(&self, j: usize) -> bool {
+        self.polarity(j) != 0
+    }
+    pub(super) fn polarity(&self, j: usize) -> u32 {
         if j == 0 {
-            self.r[CFG] & 0xc00 != 0
+            field(self.r[CFGR], EXTEN)
         } else {
-            self.r[19] & 0x180 != 0
+            field(self.r[JSQR], JEXTEN)
         }
     }
     pub(super) fn arm(&mut self, i: usize, c: &Common, cmd: u32) -> Write {
-        let cfg = self.r[CFG];
-        if i < 2 && c.ccr & 31 != 0 {
+        let cfg = self.r[CFGR];
+        if i < 2 && c.ccr & DUAL != 0 {
             return Err("unsupported ADC dual mode");
         }
-        if cfg & 3 == 2 {
+        if cfg & DMNGT == DFSDM {
             return Err("unsupported ADC DFSDM");
         }
-        if cfg & (1 << 25) != 0 {
+        if cfg & JAUTO != 0 {
             return Err("unsupported ADC JAUTO");
         }
-        if cfg & CAL == 0 {
+        if cfg & JQDIS == 0 {
             return Err("unsupported ADC injected queue");
         }
         self.check_format()?;
         self.scan.bits = self.bits()?;
         let mut missing = false;
-        for j in 0..2 {
-            let bit = 4 << j;
+        for (j, &bit) in START.iter().enumerate() {
             if cmd & bit == 0 {
                 continue;
             }
@@ -127,7 +129,11 @@ impl Unit {
     }
     pub(super) fn launch(&mut self, j: usize) {
         let busy = self.phase != Phase::Idle;
-        if j == 0 && self.external(0) && self.r[CFG] & 16384 != 0 && (busy || self.r[0] & 64 != 0) {
+        if j == 0
+            && self.external(0)
+            && self.r[CFGR] & AUTDLY != 0
+            && (busy || self.r[ISR] & JEOS != 0)
+        {
             self.scan.pending = true;
             self.scan.resume = true;
             return;
@@ -141,17 +147,24 @@ impl Unit {
                 return;
             }
         }
-        if j == 1 && self.r[4] & 1024 != 0 {
+        if j == 1 && self.r[CFGR2] & ROVSM != 0 {
             self.scan.sum[0] = 0;
             self.scan.count[0] = 0;
         }
         self.scan.group = j;
-        self.begin(Phase::Latency, if busy { 6 } else { 4 })
+        self.begin(
+            Phase::Latency,
+            if busy {
+                PREEMPT_HALF_CYCLES
+            } else {
+                TRIGGER_HALF_CYCLES
+            },
+        )
     }
     fn idle_or_resume(&mut self) {
         self.begin(Phase::Idle, 0);
         if self.scan.resume && !self.scan.wait {
-            if self.scan.pending && self.r[0] & 64 != 0 {
+            if self.scan.pending && self.r[ISR] & JEOS != 0 {
                 return;
             }
             self.scan.pending = false;
@@ -163,11 +176,8 @@ impl Unit {
     fn sampling(&mut self) {
         let j = self.scan.group;
         let ch = self.channel(j, self.scan.rank[j]);
-        let smp = self.r[5 + ch / 10] >> (3 * (ch % 10)) & 7;
-        self.begin(
-            Phase::Sample,
-            [3, 5, 17, 33, 65, 129, 775, 1621][smp as usize],
-        )
+        let smp = self.r[SMPR1 + ch / 10] >> (3 * (ch % 10)) & 7;
+        self.begin(Phase::Sample, SAMPLE_HALF_CYCLES[smp as usize])
     }
     pub(super) fn conversion(&mut self, i: usize, inputs: &Inputs) {
         let j = self.scan.group;
@@ -180,18 +190,18 @@ impl Unit {
             }
             Phase::Sample => {
                 if j == 0 {
-                    self.r[0] |= 2
+                    self.r[ISR] |= EOSMP
                 }
                 self.scan.sample = self.sample(i, ch, inputs);
-                self.begin(Phase::Sar, self.scan.bits + 1);
+                self.begin(Phase::Sar, sar_half_cycles(self.scan.bits));
                 return;
             }
             _ => {}
         }
-        let os = self.r[4];
-        let triggered = j == 0 && os & 513 == 513;
-        let target = if os & (1 << j) != 0 {
-            1 + (os >> 16 & 1023)
+        let os = self.r[CFGR2];
+        let triggered = j == 0 && os & (TROVS | ROVSE) == (TROVS | ROVSE);
+        let target = if os & [ROVSE, JOVSE][j] != 0 {
+            1 + field(os, OSVR)
         } else {
             1
         };
@@ -210,12 +220,12 @@ impl Unit {
         self.scan.sum[j] = 0;
         let end = rank == self.last(j);
         self.scan.rank[j] = if end { 0 } else { rank + 1 };
-        let cfg = self.r[CFG];
+        let cfg = self.r[CFGR];
         if j == 1 {
-            self.scan.last_jdr = 32 + rank as usize;
+            self.scan.last_jdr = JDR1 + rank as usize;
             self.r[self.scan.last_jdr] = value;
-            self.r[0] |= if end { 96 } else { 32 };
-            if end || cfg & (1 << 20) != 0 {
+            self.r[ISR] |= if end { JEOC | JEOS } else { JEOC };
+            if end || cfg & JDISCEN != 0 {
                 self.pause(j)
             } else {
                 self.sampling()
@@ -224,16 +234,16 @@ impl Unit {
         }
         self.push(value);
         if end {
-            self.r[0] |= 8
+            self.r[ISR] |= EOS
         }
         self.scan.subgroup += 1;
-        let disc = cfg & 65536 != 0 && u32::from(self.scan.subgroup) > (cfg >> 17 & 7);
+        let disc = cfg & DISCEN != 0 && u32::from(self.scan.subgroup) > field(cfg, DISCNUM);
         if end || disc || triggered {
             self.scan.subgroup = 0
         }
-        if triggered || disc || end && cfg & 0x12000 != 8192 {
+        if triggered || disc || end && cfg & (DISCEN | CONT) != CONT {
             self.pause(j)
-        } else if cfg & 16384 != 0 && self.r[0] & 4 != 0 {
+        } else if cfg & AUTDLY != 0 && self.r[ISR] & EOC != 0 {
             self.scan.wait = true;
             self.scan.resume = true;
             self.begin(Phase::Idle, 0)
@@ -243,12 +253,14 @@ impl Unit {
     }
     fn pause(&mut self, j: usize) {
         if !self.external(j) {
-            self.r[CR] &= !(4 << j)
+            self.r[CR] &= !START[j]
         }
         self.idle_or_resume()
     }
     pub(super) fn acknowledge(&mut self) {
-        if (self.scan.wait && self.r[0] & 4 == 0) || (self.scan.pending && self.r[0] & 64 == 0) {
+        if (self.scan.wait && self.r[ISR] & EOC == 0)
+            || (self.scan.pending && self.r[ISR] & JEOS == 0)
+        {
             self.scan.wait = false;
             if self.phase == Phase::Idle {
                 self.idle_or_resume()
@@ -256,48 +268,44 @@ impl Unit {
         }
     }
     fn push(&mut self, value: u32) {
-        if self.r[CFG] & 4096 != 0 {
+        if self.r[CFGR] & OVRMOD != 0 {
             if self.scan.len != 0 {
-                self.r[0] |= 16
+                self.r[ISR] |= OVR
             }
             self.scan.len = 0;
-        } else if self.scan.len == 8 || self.r[0] & 16 != 0 {
-            self.r[0] |= 16;
+        } else if self.scan.len == 8 || self.r[ISR] & OVR != 0 {
+            self.r[ISR] |= OVR;
             return;
         }
         self.scan.fifo[self.scan.len as usize] = value;
         self.scan.len += 1;
-        self.r[0] |= 4;
+        self.r[ISR] |= EOC;
     }
     pub(super) fn data_read(&mut self, k: usize) -> u32 {
-        if k == 16 {
+        if k == DR {
             if self.scan.len != 0 && !self.scan.frozen {
-                self.r[16] = self.scan.fifo[0];
+                self.r[DR] = self.scan.fifo[0];
                 self.scan.fifo.rotate_left(1);
                 self.scan.len -= 1;
             }
-            self.r[0] &= !4;
+            self.r[ISR] &= !EOC;
             self.acknowledge();
-        } else if k == self.scan.last_jdr && k >= 32 {
-            self.r[0] &= !32
+        } else if k == self.scan.last_jdr && k >= JDR1 {
+            self.r[ISR] &= !JEOC
         }
         self.r[k]
     }
-}
 
-impl Unit {
     pub(super) fn accepts(&self, j: usize) -> bool {
         if j == 0 && (self.scan.frozen || self.scan.resume) {
             return false;
         }
-        if self.r[CFG] & 16384 != 0 && self.r[0] & [4, 64][j] != 0 {
+        if self.r[CFGR] & AUTDLY != 0 && self.r[ISR] & [EOC, JEOS][j] != 0 {
             return false;
         }
         self.phase == Phase::Idle || self.scan.group != j
     }
-}
 
-impl Unit {
     pub(super) fn valid_scan(&self, i: usize, c: &Common) -> bool {
         let s = &self.scan;
         if s.group > 1
@@ -305,20 +313,20 @@ impl Unit {
             || s.rank[0] > 15
             || s.rank[1] > 3
             || s.subgroup > 15
-            || !matches!(s.last_jdr, 0 | 32..=35)
+            || !matches!(s.last_jdr, 0 | JDR1..=JDR4)
             || s.sample > 65535
             || !matches!(s.bits, 0 | 8 | 10 | 12 | 14 | 16)
-            || s.wait && (!s.resume || self.r[0] & 4 == 0)
+            || s.wait && (!s.resume || self.r[ISR] & EOC == 0)
             || s.pending && !s.resume
-            || s.resume && self.r[CR] & 4 == 0
+            || s.resume && self.r[CR] & ADSTART == 0
         {
             return false;
         }
-        for j in 0..2 {
+        for (j, &bit) in START.iter().enumerate() {
             if s.count[j] >= 1024 || s.sum[j] > u32::from(s.count[j]) * 65535 {
                 return false;
             }
-            if self.r[CR] & (4 << j) != 0
+            if self.r[CR] & bit != 0
                 && (self.bits() != Ok(s.bits)
                     || s.rank[j] > self.last(j)
                     || self.external(j) && self.source(j).is_err()
@@ -329,11 +337,9 @@ impl Unit {
             }
         }
         !matches!(self.phase, Phase::Latency | Phase::Sample | Phase::Sar)
-            || (self.r[CR] & (4 << s.group) != 0 && (s.group != 0 || !s.frozen))
+            || (self.r[CR] & START[s.group] != 0 && (s.group != 0 || !s.frozen))
     }
-}
 
-impl Unit {
     pub(super) fn sequence_boundary(&self) -> bool {
         self.phase == Phase::Sample
             && self.scan.group == 0

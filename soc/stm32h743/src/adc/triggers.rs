@@ -5,9 +5,9 @@ use mimop_st_ip::tim::trgo::{Edges, Source};
 impl Unit {
     fn selection(&self, j: usize) -> u32 {
         if j == 0 {
-            self.r[CFG] >> 5
+            field(self.r[CFGR], EXTSEL)
         } else {
-            self.r[19] >> 2
+            field(self.r[JSQR], JEXTSEL)
         }
     }
     pub(super) fn source(&self, j: usize) -> Result<Source, &'static str> {
@@ -15,7 +15,7 @@ impl Unit {
         // Exti11 represents the external pin slot, EXTI15 for JSQR.
         let cc = |t, ch| Cc(t as usize, ch);
         let tr = |t| Trgo(t as usize);
-        Ok(match (j, self.selection(j) & 31) {
+        Ok(match (j, self.selection(j)) {
             (0, k @ 0..=2) => cc(Tim1, k as usize),
             (0, 3) => cc(Tim2, 1),
             (0, 4) => tr(Tim3),
@@ -48,7 +48,7 @@ impl Unit {
         })
     }
     fn armed(&self, j: usize) -> Option<Source> {
-        (self.r[CR] & (4 << j) != 0 && self.external(j) && self.accepts(j))
+        (self.r[CR] & START[j] != 0 && self.external(j) && self.accepts(j))
             .then(|| self.source(j).ok())
             .flatten()
     }
@@ -91,7 +91,7 @@ impl Adc {
             }
             for j in [1, 0] {
                 if let Some(s) = u.armed(j)
-                    && edges(j, s) & (u.selection(j) >> 5) & 3 != 0
+                    && edges(j, s) & u.polarity(j) != 0
                 {
                     u.launch(j)
                 }
