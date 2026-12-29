@@ -60,7 +60,13 @@ fn speed_preserves_execution() {
                 .arg("run")
                 .arg(firmware)
                 .args(board)
-                .args(["--verbose", "--timeout", ticks, "--speed", speed])
+                .args([
+                    "--verbose",
+                    "--timeout",
+                    &format!("{ticks}tick"),
+                    "--speed",
+                    speed,
+                ])
                 .args(args)
                 .arg("--input")
                 .arg(&input)
@@ -387,7 +393,7 @@ fn recording_hint<'a>(log: &'a str, path: &str) -> &'a str {
     let prefix =
         format!("recorded input: {path} (repeat the run with it as --input and --timeout ");
     log.lines()
-        .find_map(|line| line.strip_prefix(&prefix)?.strip_suffix(')'))
+        .find_map(|line| line.strip_prefix(&prefix)?.strip_suffix("tick)"))
         .unwrap_or_else(|| panic!("{log}"))
 }
 
@@ -482,7 +488,7 @@ fn replay<W: Write>(endpoint: &str, speed: &str, open: impl Fn(&mut Run, &Scratc
                         "--input",
                         "rec.toml",
                         "--timeout",
-                        "1000000000000",
+                        "1000000000000tick",
                         "--uart",
                         "0=file:replay.bin",
                     ],
@@ -601,7 +607,7 @@ fn recording_hint_replays_late_input() {
             "--record-input",
             "rec.toml",
             "--timeout",
-            "200000",
+            "200000tick",
         ],
     )
     .finish(0);
@@ -615,7 +621,7 @@ fn recording_hint_replays_late_input() {
             "--input",
             "rec.toml",
             "--timeout",
-            tick,
+            &format!("{tick}tick"),
         ],
     )
     .finish(0);
@@ -850,7 +856,7 @@ fn waiting_and_nowait() {
             "--uart",
             "0=pty,nowait",
             "--timeout",
-            "10000",
+            "10000tick",
             "--speed",
             "max",
         ],
@@ -877,7 +883,7 @@ fn default_link_speed() {
             "--uart",
             "0=pty,nowait",
             "--timeout",
-            "4800000",
+            "4800000tick",
         ],
     )
     .finish(0);
@@ -944,7 +950,7 @@ fn final_slice_only_drains_tx() {
             "--speed",
             "max",
             "--timeout",
-            "125000",
+            "125000tick",
         ],
     );
     run.until("uart0: waiting");

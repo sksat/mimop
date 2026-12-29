@@ -156,7 +156,12 @@ fn run(dir: &Path, python: &Path, files: &Artifacts, id: &str) -> Result<(), Fai
         .parse::<u64>()?;
     let status = mimop()
         .current_dir(dir)
-        .args(["--input", "input.toml", "--timeout", &tick.to_string()])
+        .args([
+            "--input",
+            "input.toml",
+            "--timeout",
+            &format!("{}tick", tick),
+        ])
         .args(["--uart", "0=file:replay.bin"])
         .status()?;
     let bytes = fs::read(dir.join("live.bin"))?;

@@ -16,7 +16,7 @@ fn runs_nucleo_f446_hello() {
             "--board",
             "nucleo-f446re",
             "--timeout",
-            "100000",
+            "100000tick",
         ])
         .output()
         .unwrap();
@@ -58,7 +58,7 @@ fn embassy_defmt_over_rtt() {
             "nucleo-f446re",
             "--rtt",
             "--timeout",
-            "1000000",
+            "1000000tick",
         ])
         .output()
         .unwrap();

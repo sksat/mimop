@@ -18,7 +18,7 @@ fn run_image(image: &[u8], board: &str, timeout: &str, verbose: bool) -> std::pr
         "--board",
         board,
         "--timeout",
-        timeout,
+        &format!("{timeout}tick"),
     ]);
     if verbose {
         command.arg("--verbose");
@@ -121,7 +121,7 @@ fn pico2_watchdog_example_reboots_without_model_halt() {
             "--board",
             "pico2",
             "--timeout",
-            "24000000",
+            "24000000tick",
             "--verbose",
         ])
         .output()

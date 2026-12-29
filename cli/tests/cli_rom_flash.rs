@@ -48,7 +48,7 @@ fn rom_flash_lenient_state_round_trip() {
         "--save-state",
         middle,
         "--save-state-at",
-        "10",
+        "10tick",
     ]);
     assert!(
         first.status.success(),
@@ -79,7 +79,7 @@ fn rom_flash_lenient_state_round_trip() {
         "--save-state",
         resumed_path,
         "--save-state-at",
-        "20",
+        "20tick",
     ]);
     assert!(
         agreeing.status.success(),
@@ -95,7 +95,7 @@ fn rom_flash_lenient_state_round_trip() {
         "--save-state",
         resumed_path,
         "--save-state-at",
-        "20",
+        "20tick",
     ]);
     assert!(
         implicit.status.success(),
@@ -116,7 +116,7 @@ fn rom_flash_lenient_state_round_trip() {
         "--save-state",
         full,
         "--save-state-at",
-        "20",
+        "20tick",
     ]);
     assert!(
         full_run.status.success(),
@@ -168,7 +168,7 @@ fn rom_flash_state_requires_matching_rom() {
         "--save-state",
         middle,
         "--save-state-at",
-        "10",
+        "10tick",
     ]);
     assert!(
         first.status.success(),
@@ -208,7 +208,7 @@ fn rom_flash_state_requires_matching_rom() {
         "--save-state",
         resumed_path,
         "--save-state-at",
-        "20",
+        "20tick",
     ]);
     assert!(
         resumed_run.status.success(),
@@ -227,7 +227,7 @@ fn rom_flash_state_requires_matching_rom() {
         "--save-state",
         full,
         "--save-state-at",
-        "20",
+        "20tick",
     ]);
     assert!(
         full_run.status.success(),
@@ -258,7 +258,7 @@ fn rom_flash_state_requires_matching_rom() {
         "--save-state",
         direct.to_str().unwrap(),
         "--save-state-at",
-        "10",
+        "10tick",
     ]);
     assert!(
         direct_save.status.success(),
@@ -319,7 +319,7 @@ fn rom_flash_restore_uses_saved_stepping_for_supplied_rom() {
         "--save-state",
         state.to_str().unwrap(),
         "--save-state-at",
-        "10",
+        "10tick",
     ]);
     assert!(
         saved.status.success(),
@@ -448,7 +448,7 @@ fn explicit_direct_preserves_existing_firmware_output() {
     let firmware = dir.join("embassy.elf");
     std::fs::write(&firmware, &fw.hello).unwrap();
     let path = firmware.to_str().unwrap();
-    let args = ["run", path, "--board", "pico", "--timeout", "16500000"];
+    let args = ["run", path, "--board", "pico", "--timeout", "16500000tick"];
     let baseline = invoke(&args);
     let direct = invoke(&[
         "run",
@@ -456,7 +456,7 @@ fn explicit_direct_preserves_existing_firmware_output() {
         "--board",
         "pico",
         "--timeout",
-        "16500000",
+        "16500000tick",
         "--boot",
         "direct",
     ]);
@@ -491,7 +491,7 @@ fn real_rom_sdk_hello_when_supplied() {
             "--bootrom",
             rom.to_str().unwrap(),
             "--timeout",
-            "50000000",
+            "50000000tick",
             "--verbose",
         ])
         .output()
@@ -526,7 +526,7 @@ fn real_rom_sdk_hello_when_supplied() {
             "--load-addr",
             "0x20000000",
             "--timeout",
-            "50000000",
+            "50000000tick",
         ])
         .output()
         .unwrap();

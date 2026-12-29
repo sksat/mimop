@@ -201,7 +201,7 @@ fn real_rom_cli_save_and_resume() {
             "--save-state",
             state.to_str().unwrap(),
             "--save-state-at",
-            "10",
+            "10tick",
         ])
         .output()
         .unwrap();
@@ -316,7 +316,7 @@ fn real_rom_cli_hello_serial() {
             "--bootrom",
             rom.to_str().unwrap(),
             "--timeout",
-            "2000000",
+            "2000000tick",
             "--verbose",
         ])
         .output()
@@ -342,7 +342,7 @@ fn real_rom_cli_hello_serial() {
             "--save-state",
             direct_state.to_str().unwrap(),
             "--save-state-at",
-            "10",
+            "10tick",
         ])
         .output()
         .unwrap();

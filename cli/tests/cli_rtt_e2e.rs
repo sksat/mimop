@@ -10,7 +10,7 @@ fn build_firmware(fw_dir: &std::path::Path, bin_name: &str) -> Option<std::path:
     mimop_testkit::firmware::build_thumbv6m_firmware(fw_dir, bin_name)
 }
 
-/// Run `mimop run <elf> --rtt --timeout <ticks>` and capture stderr output.
+/// Run `mimop run <elf> --rtt --timeout <N>tick` and capture stderr output.
 fn run_mimop_rtt(elf: &std::path::Path, timeout_ticks: u64) -> String {
     let output = Command::new(env!("CARGO_BIN_EXE_mimop"))
         .args([
@@ -18,7 +18,7 @@ fn run_mimop_rtt(elf: &std::path::Path, timeout_ticks: u64) -> String {
             elf.to_str().expect("ELF path is not UTF-8"),
             "--rtt",
             "--timeout",
-            &timeout_ticks.to_string(),
+            &format!("{}tick", timeout_ticks),
         ])
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())

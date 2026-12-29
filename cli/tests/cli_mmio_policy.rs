@@ -315,7 +315,7 @@ fn semihosting_exit_halt_timeout_and_check_paths_print_warnings() {
             elf,
             "--semihosting",
             "--timeout",
-            "20",
+            "20tick",
             "--mmio",
             "lenient",
         ]);
@@ -329,7 +329,7 @@ fn semihosting_exit_halt_timeout_and_check_paths_print_warnings() {
             exit_elf,
             "--semihosting",
             "--timeout",
-            "20",
+            "20tick",
             "--mmio",
             "lenient",
         ];
@@ -342,7 +342,7 @@ fn semihosting_exit_halt_timeout_and_check_paths_print_warnings() {
     let runner = run(&[
         "test-runner",
         "--timeout",
-        "20",
+        "20tick",
         "--mmio",
         "lenient",
         exit_elf,

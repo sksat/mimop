@@ -161,7 +161,7 @@ fn semihosting_hello_cargo_runner() {
             assert!(output(&out).contains(marker), "{board}: {}", output(&out));
         }
         let out = Command::new(bin)
-            .args(["test-runner", "--board", board, "--timeout", "0"])
+            .args(["test-runner", "--board", board, "--timeout", "0tick"])
             .arg(&elf)
             .output()
             .unwrap();
@@ -178,7 +178,7 @@ fn semihosting_hello_cargo_runner() {
             "--fault-policy",
             "deliver",
             "--timeout",
-            "1000000",
+            "1000000tick",
         ])
         .arg(&halt_elf)
         .output()
@@ -203,7 +203,7 @@ fn semihosting_hello_cargo_runner() {
         output(&plain_run)
     );
     let timeout = Command::new(bin)
-        .args(["test-runner", "--timeout", "0"])
+        .args(["test-runner", "--timeout", "0tick"])
         .arg(&elf)
         .output()
         .unwrap();

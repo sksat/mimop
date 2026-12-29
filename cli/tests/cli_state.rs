@@ -29,7 +29,7 @@ fn restore_selects_board_from_header_and_rejects_mismatch() {
         "--save-state",
         state.to_str().unwrap(),
         "--timeout",
-        "60",
+        "60tick",
     ]);
     assert!(
         saved.status.success(),
@@ -41,7 +41,7 @@ fn restore_selects_board_from_header_and_rejects_mismatch() {
         "--load-state",
         state.to_str().unwrap(),
         "--timeout",
-        "80",
+        "80tick",
     ]);
     assert!(
         resumed.status.success(),
@@ -97,7 +97,7 @@ fn omitted_timeout_is_relative_to_restored_tick() {
         "--save-state",
         middle.to_str().unwrap(),
         "--timeout",
-        "60",
+        "60tick",
     ]);
     assert!(first.status.success());
     let first = run(&[
@@ -126,7 +126,7 @@ fn omitted_timeout_is_relative_to_restored_tick() {
         "--save-state",
         explicit.to_str().unwrap(),
         "--timeout",
-        "100060",
+        "100060tick",
     ]);
     assert!(
         second.status.success(),
@@ -172,9 +172,9 @@ fn save_then_resume_matches_uninterrupted_uart_and_registers() {
         "--save-state",
         middle,
         "--save-state-at",
-        "60",
+        "60tick",
         "--timeout",
-        "160",
+        "160tick",
         "--verbose",
         "--trace",
     ]);
@@ -191,7 +191,7 @@ fn save_then_resume_matches_uninterrupted_uart_and_registers() {
         "--save-state",
         final_state,
         "--timeout",
-        "160",
+        "160tick",
         "--verbose",
         "--trace",
     ]);
@@ -208,7 +208,7 @@ fn save_then_resume_matches_uninterrupted_uart_and_registers() {
         "--save-state",
         reference_state,
         "--timeout",
-        "160",
+        "160tick",
         "--verbose",
         "--trace",
     ]);
@@ -276,7 +276,7 @@ fn state_option_errors_are_clear() {
             " disagrees with state file board",
         ),
         (
-            vec!["run", "--load-state", state, "--timeout", "0"],
+            vec!["run", "--load-state", state, "--timeout", "0tick"],
             "earlier than restored tick",
         ),
         (
@@ -286,13 +286,13 @@ fn state_option_errors_are_clear() {
                 "--load-addr",
                 "0x20000100",
                 "--timeout",
-                "20",
+                "20tick",
                 "--save-state",
                 "unreached.state",
                 "--save-state-at",
-                "100",
+                "100tick",
             ],
-            "--save-state-at 100 was not reached",
+            "--save-state-at 100tick was not reached",
         ),
         (
             vec!["run", "--load-state", state, "--input", "missing.toml"],
@@ -376,9 +376,9 @@ fn arduino_uno_save_resume_matches_uninterrupted() {
         "--save-state",
         middle,
         "--save-state-at",
-        "50",
+        "50tick",
         "--timeout",
-        "150",
+        "150tick",
     ]);
     assert!(
         first.status.success(),
@@ -392,7 +392,7 @@ fn arduino_uno_save_resume_matches_uninterrupted() {
         "--save-state",
         final_state,
         "--timeout",
-        "150",
+        "150tick",
     ]);
     assert!(
         resumed.status.success(),
@@ -407,7 +407,7 @@ fn arduino_uno_save_resume_matches_uninterrupted() {
         "--save-state",
         reference_state,
         "--timeout",
-        "150",
+        "150tick",
     ]);
     assert!(
         reference.status.success(),
@@ -446,7 +446,7 @@ fn nucleo_f411re_save_resume_matches_uninterrupted() {
         "--save-state",
         middle.to_str().unwrap(),
         "--timeout",
-        "100",
+        "100tick",
     ]);
     assert!(
         first.status.success(),
@@ -460,7 +460,7 @@ fn nucleo_f411re_save_resume_matches_uninterrupted() {
         "--save-state",
         final_state.to_str().unwrap(),
         "--timeout",
-        "1000",
+        "1000tick",
     ]);
     assert!(
         resumed.status.success(),
@@ -475,7 +475,7 @@ fn nucleo_f411re_save_resume_matches_uninterrupted() {
         "--save-state",
         reference_state.to_str().unwrap(),
         "--timeout",
-        "1000",
+        "1000tick",
     ]);
     assert!(
         reference.status.success(),
@@ -523,7 +523,7 @@ fn check_nucleo_resume(board: &str, build: fn(&str, &str) -> Option<Vec<u8>>) {
         "--save-state",
         middle.to_str().unwrap(),
         "--timeout",
-        "100",
+        "100tick",
     ]);
     assert!(
         first.status.success(),
@@ -537,7 +537,7 @@ fn check_nucleo_resume(board: &str, build: fn(&str, &str) -> Option<Vec<u8>>) {
         "--save-state",
         final_state.to_str().unwrap(),
         "--timeout",
-        "1000",
+        "1000tick",
     ]);
     assert!(
         resumed.status.success(),
@@ -552,7 +552,7 @@ fn check_nucleo_resume(board: &str, build: fn(&str, &str) -> Option<Vec<u8>>) {
         "--save-state",
         reference_state.to_str().unwrap(),
         "--timeout",
-        "1000",
+        "1000tick",
     ]);
     assert!(
         reference.status.success(),
@@ -618,9 +618,9 @@ fn pico2_save_resume_matches_uninterrupted() {
         "--save-state",
         mid,
         "--save-state-at",
-        "60",
+        "60tick",
         "--timeout",
-        "160",
+        "160tick",
     ]);
     assert!(
         first.status.success(),
@@ -636,7 +636,7 @@ fn pico2_save_resume_matches_uninterrupted() {
         "--save-state",
         end,
         "--timeout",
-        "160",
+        "160tick",
     ]);
     assert!(
         second.status.success(),
@@ -651,7 +651,7 @@ fn pico2_save_resume_matches_uninterrupted() {
         "--save-state",
         reference,
         "--timeout",
-        "160",
+        "160tick",
     ]);
     assert!(
         full.status.success(),
@@ -692,9 +692,9 @@ fn xiao_board_save_resume_matches_uninterrupted() {
             "--save-state",
             mid.to_str().unwrap(),
             "--save-state-at",
-            "60",
+            "60tick",
             "--timeout",
-            "160",
+            "160tick",
         ]);
         let first = run(&first);
         assert!(
@@ -710,7 +710,7 @@ fn xiao_board_save_resume_matches_uninterrupted() {
             end.to_str().unwrap(),
             "--trace",
             "--timeout",
-            "160",
+            "160tick",
         ]);
         assert!(
             resumed.status.success(),
@@ -725,7 +725,7 @@ fn xiao_board_save_resume_matches_uninterrupted() {
             "--save-state",
             reference.to_str().unwrap(),
             "--timeout",
-            "160",
+            "160tick",
         ]);
         let full = run(&full);
         assert!(

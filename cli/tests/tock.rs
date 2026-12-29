@@ -19,7 +19,7 @@ fn run_case(env: &TockEnv, case: &Case, id: &str, board: &Board) -> Result<(), S
     } else {
         board.tick_hz
     };
-    cmd.args(["--board", id, "--timeout", &timeout.to_string()]);
+    cmd.args(["--board", id, "--timeout", &format!("{}tick", timeout)]);
     if !case.input.is_empty() {
         let mut events = String::from("version = 1\n");
         for input in &case.input {

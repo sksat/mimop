@@ -79,7 +79,7 @@ fn deliver_is_the_default_and_prints_the_lockup_report() {
     let (_dir, elf) = write_elf("default.elf");
     let elf = elf.to_str().unwrap();
     for extra in [&[][..], &["--fault-policy", "deliver"][..]] {
-        let mut args = vec!["run", elf, "--board", "pico2", "--timeout", "100"];
+        let mut args = vec!["run", elf, "--board", "pico2", "--timeout", "100tick"];
         args.extend_from_slice(extra);
         let (code, stderr) = run(&args);
         assert_eq!(code, 1, "{stderr}");
@@ -108,7 +108,7 @@ fn halt_policy_stops_before_delivery_without_a_lockup() {
         "--board",
         "xiao-rp2350",
         "--timeout",
-        "100",
+        "100tick",
         "--fault-policy",
         "halt",
     ]);
@@ -129,7 +129,7 @@ fn check_prints_the_lockup_report_on_failure() {
         "--board",
         "pico2",
         "--timeout",
-        "100",
+        "100tick",
         "--expect-no-halt",
     ]);
     assert_eq!(code, 1, "{stderr}");
@@ -147,7 +147,7 @@ fn rp2040_boards_deliver_and_halt() {
             "--board",
             board,
             "--timeout",
-            "100",
+            "100tick",
         ];
         let mut deliver = base.to_vec();
         deliver.extend(["--fault-policy", "deliver"]);

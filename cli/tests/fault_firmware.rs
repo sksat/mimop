@@ -11,7 +11,7 @@ fn run(elf: &Path, board: &str, script: &Path, timeout: &str, record: Option<&Pa
         "--input",
         script.to_str().unwrap(),
         "--timeout",
-        timeout,
+        &format!("{timeout}tick"),
     ]);
     if let Some(path) = record {
         command.args(["--record-input", path.to_str().unwrap()]);

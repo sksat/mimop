@@ -137,7 +137,7 @@ function report(elf, board, seed, limit, source, verbose = false) {
   const output = join(temp, 'report.json');
   writeFileSync(path, source);
   const args = ['run', elf, '--board', board, '--scenario', 'scenario.ts', '--seed', seed, '--scenario-report', output];
-  if (limit !== undefined) args.push('--timeout', String(limit));
+  if (limit !== undefined) args.push('--timeout', `${limit}tick`);
   const capture = (elf === built.get('eth_ping') || elf === built.get('udp_echo')) ? join(temp, 'scenario.pcap') : undefined;
   if (capture) args.push('--pcap', capture);
   if (verbose) args.push('--verbose');
@@ -420,7 +420,7 @@ for (const [name, board, seed] of [['eth_ping', 'nucleo-h743zi2', 29], ['s1', 'p
     assert.ok(interactive.uart.includes('B'), 'irq_demo must report the B1 press');
   }
   writeFileSync(join(temp, 'rec.toml'), toInputScriptToml(interactive.entries, { board, endTick: interactive.endTick, sysClkHz: interactive.sysClkHz }));
-  const replay = cli(['run', elf, '--board', board, '--input', 'rec.toml', '--record-input', 'out.toml', '--timeout', String(interactive.endTick), '--verbose',
+  const replay = cli(['run', elf, '--board', board, '--input', 'rec.toml', '--record-input', 'out.toml', '--timeout', `${interactive.endTick}tick`, '--verbose',
     ...(name === 'eth_ping' ? ['--pcap', 'replay.pcap'] : [])]);
   if (name === 'eth_ping' && replay.status === 0) compare(`${label} TOML pcap`, Buffer.from(pcap(interactive.frames)), readFileSync(join(temp, 'replay.pcap')));
   assert.equal(replay.status, 0, `${label} CLI replay: ${replay.error ?? replay.stderr}`);

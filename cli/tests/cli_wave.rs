@@ -84,12 +84,18 @@ fn pico_blink_recording_preserves_state_and_period() {
     };
     let dir = scratch("blink_fast");
     let vcd = dir.join("blink.vcd");
-    let plain = run(&["run", fw.to_str().unwrap(), "--timeout", "220", "--verbose"]);
+    let plain = run(&[
+        "run",
+        fw.to_str().unwrap(),
+        "--timeout",
+        "220tick",
+        "--verbose",
+    ]);
     let recorded = run(&[
         "run",
         fw.to_str().unwrap(),
         "--timeout",
-        "220",
+        "220tick",
         "--verbose",
         "--vcd",
         vcd.to_str().unwrap(),
@@ -129,7 +135,7 @@ fn input_observing_firmware_edges_follow_events_and_replay() {
     let vcd = dir.join("observed.vcd");
     let again = dir.join("again.vcd");
     std::fs::write(&script, "version = 1\n[[event]]\ntick = 100\ngpio = 0\nlevel = 'high'\n[[event]]\ntick = 200\ngpio = 0\nlevel = 'low'\n").unwrap();
-    let base = ["--timeout", "250", "--vcd-signals", "gpio25,gpio0.in"];
+    let base = ["--timeout", "250tick", "--vcd-signals", "gpio25,gpio0.in"];
     let mut args = vec!["run", fw.to_str().unwrap()];
     args.extend(base);
     args.extend([
@@ -207,7 +213,7 @@ fn input_recording_replays_byte_identical_vcd() {
         "--load-addr",
         "0x20000000",
         "--timeout",
-        "10",
+        "10tick",
         "--vcd-signals",
         "gpio0.in",
     ];
@@ -261,7 +267,7 @@ fn mapped_stimulus_matches_input_script() {
         "--load-addr",
         "0x20000000",
         "--timeout",
-        "10",
+        "10tick",
         "--vcd-signals",
         "gpio0.in",
     ];
@@ -318,7 +324,7 @@ fn arduino_d_label_and_adc_are_accepted() {
         "--load-addr",
         "0",
         "--timeout",
-        "5",
+        "5tick",
         "--input",
         script.to_str().unwrap(),
         "--vcd",
@@ -358,7 +364,7 @@ fn check_accepts_wave_inputs_before_assertions() {
         "--load-addr",
         "0x20000000",
         "--timeout",
-        "10",
+        "10tick",
         "--input",
         script.to_str().unwrap(),
         "--vcd",
@@ -426,7 +432,7 @@ fn run_input_reset_restarts_rp2040_and_avr_boards_and_rejects_others() {
             "--input",
             script.to_str().unwrap(),
             "--timeout",
-            "200000",
+            "200000tick",
         ]);
         assert!(
             out.status.success(),
@@ -448,7 +454,7 @@ fn run_input_reset_restarts_rp2040_and_avr_boards_and_rejects_others() {
             "--input",
             script.to_str().unwrap(),
             "--timeout",
-            "200000",
+            "200000tick",
         ]);
         assert!(
             out.status.success(),
@@ -488,7 +494,7 @@ fn gpio_in_is_recorded_after_firmware_load() {
         "--load-addr",
         "0x20000000",
         "--timeout",
-        "3",
+        "3tick",
         "--gpio-in",
         "1",
         "--vcd",
@@ -524,7 +530,7 @@ fn startup_button_label_is_in_applied_log() {
         "--load-addr",
         "0x20000000",
         "--timeout",
-        "3",
+        "3tick",
         "--circuit",
         circuit.to_str().unwrap(),
         "--press-button",
@@ -569,7 +575,7 @@ fn rp2350_boards_accept_exposed_adc_and_reject_unexposed_channels() {
                 "--board",
                 board,
                 "--timeout",
-                "1000",
+                "1000tick",
                 "--input",
                 script.to_str().unwrap(),
             ]);
@@ -622,7 +628,7 @@ fn pico_uart_echo_has_decodable_rx_and_tx() {
         "run",
         fw.to_str().unwrap(),
         "--timeout",
-        "300000",
+        "300000tick",
         "--input",
         script.to_str().unwrap(),
         "--vcd",
@@ -699,7 +705,7 @@ fn mapped_uart_stimulus_matches_input_script() {
         "version = 1\n[[event]]\ntick = 1000\nuart = 0\ntext = 'Q'\nbaud = 115200\n",
     )
     .unwrap();
-    let base = ["--timeout", "100000", "--vcd-signals", "uart0.*"];
+    let base = ["--timeout", "100000tick", "--vcd-signals", "uart0.*"];
     let mut args = vec!["run", fw.to_str().unwrap()];
     args.extend(base);
     args.extend([
@@ -764,7 +770,7 @@ fn recorded_gpio_vcd_replays_on_pico_and_pico2() {
             "--board",
             board,
             "--timeout",
-            "2100",
+            "2100tick",
             "--vcd-signals",
             "gpio0,gpio0.in",
         ];
@@ -828,7 +834,7 @@ fn recorded_multibyte_uart_vcd_replays_exact_edges() {
     let first = dir.join("first.vcd");
     let second = dir.join("second.vcd");
     std::fs::write(&script, "version = 1\n[[event]]\ntick = 1000\nuart = 0\ntext = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz'\nbaud = 115200\n").unwrap();
-    let common = ["--timeout", "700000", "--vcd-signals", "uart0.*"];
+    let common = ["--timeout", "700000tick", "--vcd-signals", "uart0.*"];
     let mut args = vec!["run", fw.to_str().unwrap()];
     args.extend(common);
     args.extend([
@@ -924,7 +930,7 @@ fn scheduled_inputs_match_fast_step_and_recording_paths_on_each_soc() {
             if mode == "step" {
                 args.extend(["--steps", "3000"]);
             } else {
-                args.extend(["--timeout", "2200"]);
+                args.extend(["--timeout", "2200tick"]);
             }
             if mode == "vcd" {
                 args.extend([

@@ -21,7 +21,7 @@ fn check_hello(board: &str, path: &std::path::Path, state: &std::path::Path) {
             "--board",
             board,
             "--timeout",
-            "100000",
+            "100000tick",
         ])
         .output()
         .unwrap();
@@ -54,7 +54,7 @@ fn check_hello(board: &str, path: &std::path::Path, state: &std::path::Path) {
             "--board",
             board,
             "--timeout",
-            "25000",
+            "25000tick",
             "--save-state",
             state.to_str().unwrap(),
         ])
@@ -71,7 +71,7 @@ fn check_hello(board: &str, path: &std::path::Path, state: &std::path::Path) {
             "--load-state",
             state.to_str().unwrap(),
             "--timeout",
-            "100000",
+            "100000tick",
         ])
         .output()
         .unwrap();

@@ -21,7 +21,7 @@ fn check_hello(board: &str) {
     let run = Command::new(env!("CARGO_BIN_EXE_mimop"))
         .arg("run")
         .arg(path)
-        .args(["--board", board, "--timeout", "20000"])
+        .args(["--board", board, "--timeout", "20000tick"])
         .output()
         .unwrap();
     assert!(
@@ -41,7 +41,7 @@ fn run_op_limits(command: &str, extra: &[&str]) -> Option<std::process::Output> 
         Command::new(env!("CARGO_BIN_EXE_mimop"))
             .arg(command)
             .arg(path)
-            .args(["--board", "blue-pill", "--timeout", "200000"])
+            .args(["--board", "blue-pill", "--timeout", "200000tick"])
             .args(extra)
             .output()
             .unwrap(),

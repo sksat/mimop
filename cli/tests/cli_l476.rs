@@ -16,7 +16,7 @@ fn runs_nucleo_l476_hello() {
             "--board",
             "nucleo-l476rg",
             "--timeout",
-            "100000",
+            "100000tick",
         ])
         .output()
         .unwrap();
@@ -45,7 +45,7 @@ fn rtt_streams_l476_hal_adc_log() {
             "nucleo-l476rg",
             "--rtt",
             "--timeout",
-            "400000",
+            "400000tick",
         ])
         .output()
         .unwrap();

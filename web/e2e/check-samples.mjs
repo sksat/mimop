@@ -8,7 +8,7 @@ import test from "node:test";
 
 function run(command, board, id, ticks, ...args) {
   return execFileSync(process.env.MIMOP_BIN ?? "../target/release/mimop", [
-    command, `public/firmware/${id}.elf`, "--board", board, "--timeout", String(ticks),
+    command, `public/firmware/${id}.elf`, "--board", board, "--timeout", `${ticks}tick`,
     ...args,
   ], { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
 }

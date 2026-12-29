@@ -110,7 +110,7 @@ fn rtt_output() {
         let out = Command::new(env!("CARGO_BIN_EXE_mimop"))
             .arg("run")
             .arg(path)
-            .args(["--rtt", "--board", board, "--timeout", "10000"])
+            .args(["--rtt", "--board", board, "--timeout", "10000tick"])
             .output()
             .unwrap();
         let log = String::from_utf8_lossy(&out.stderr);

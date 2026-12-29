@@ -17,7 +17,7 @@ fn run_embassy_hello_prints_first_line() {
             "--board",
             "pico",
             "--timeout",
-            "16500000",
+            "16500000tick",
         ])
         .output()
         .unwrap();

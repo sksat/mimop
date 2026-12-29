@@ -61,7 +61,7 @@ fn check_led(elf: &Path, id: &str, board: &Board) {
             "--board",
             id,
             "--timeout",
-            &ticks.to_string(),
+            &format!("{}tick", ticks),
             "--expect-no-halt",
             "--assert",
             &format!("(gpio_oe & {mask}) == {mask}"),
@@ -104,7 +104,7 @@ fn run_case(env: &ZephyrEnv, case: &Case, id: &str, board: &Board) -> Run {
     let ticks = (case.seconds * board.tick_hz as f64) as u64;
     cmd.arg("run")
         .arg(&elf)
-        .args(["--board", id, "--timeout", &ticks.to_string()]);
+        .args(["--board", id, "--timeout", &format!("{}tick", ticks)]);
     if !board.op_limits.is_empty() {
         cmd.args(["--op-limits", "warn"]);
     }

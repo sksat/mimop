@@ -29,7 +29,7 @@ describe("recording export", () => {
     expect(toScenarioTs(adc, { board: "nucleo-f411re", sysClkHz: 16000000, endTick: 0 })).toContain("s.adc(11).setMillivolts(1650);");
   });
   it("includes the exact recording end tick in TOML guidance", () => {
-    expect(toInputScriptToml([], { board: "pico", endTick: 250000, sysClkHz: 125000000 })).toContain("--input <file> --timeout 250000\n# Recording ended at tick 250000 (2ms)");
+    expect(toInputScriptToml([], { board: "pico", endTick: 250000, sysClkHz: 125000000 })).toContain("--input <file> --timeout 250000tick\n# Recording ended at tick 250000 (2ms)");
   });
   it("writes the pico scenario with one wait per tick", () => {
     expect(toScenarioTs(entries, { board: "pico", sysClkHz: 125000000, endTick: 250000, pinLabel: () => "GP2" })).toBe(`// Recorded in the mimop web UI on pico (125000000 Hz). Replays each input at its recorded tick.

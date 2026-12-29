@@ -89,7 +89,11 @@ fn startup_and_unplug() {
     requests(&dir, 5_000);
     let run = format!("run hello --board {BOARD} --pcap out");
     let read = || fs::read(dir.join("out")).unwrap();
-    cli(&dir, &format!("{run} --timeout 100 --save-state state"), 0);
+    cli(
+        &dir,
+        &format!("{run} --timeout 100tick --save-state state"),
+        0,
+    );
     cli(
         &dir,
         "run --load-state state --ethernet --pcap-in in --pcap-in-at 0ms --pcap out",
@@ -101,7 +105,7 @@ fn startup_and_unplug() {
         dir.join("events"),
         "version = 1\n[[event]]\ntick = 0\nethernet = 'plug'\n[[event]]\ntick = 100\nethernet = 'unplug'\n",
     ).unwrap();
-    let args = format!("{run} --input events --pcap-in in --pcap-in-at 0ms --timeout 1000");
+    let args = format!("{run} --input events --pcap-in in --pcap-in-at 0ms --timeout 1000tick");
     let err = cli(&dir, &args, 0);
     assert!(
         err.contains("1 packet(s) dropped: cable unplugged"),
@@ -124,7 +128,7 @@ fn startup_and_unplug() {
     fs::write(dir.join("empty"), &fast[..24]).unwrap();
     let err = cli(
         &dir,
-        &format!("{run} --pcap-in empty --pcap-in-at 0ms --timeout 100"),
+        &format!("{run} --pcap-in empty --pcap-in-at 0ms --timeout 100tick"),
         0,
     );
     assert!(err.contains("warning: empty: no packets to send"), "{err}");
@@ -195,8 +199,9 @@ fn embassy_echo() {
 
 fn echo_on_board(dir: &ScratchDir, board: &str) -> Vec<u8> {
     let run = |cmd: &str, extra: &str| {
-        let args =
-            format!("{cmd} echo --board {board} --timeout 810000000 --pcap out --verbose {extra}");
+        let args = format!(
+            "{cmd} echo --board {board} --timeout 810000000tick --pcap out --verbose {extra}"
+        );
         let err = cli(dir, &args, 0);
         assert!(
             err.contains("pcap: 2 frames from the firmware, 2 from the host"),
@@ -215,7 +220,7 @@ fn echo_on_board(dir: &ScratchDir, board: &str) -> Vec<u8> {
     let err = cli(
         dir,
         &format!(
-            "run echo --board {board} --timeout 810000000 --ethernet --input events --pcap-in in --pcap-in-at 2s --pcap out"
+            "run echo --board {board} --timeout 810000000tick --ethernet --input events --pcap-in in --pcap-in-at 2s --pcap out"
         ),
         0,
     );
@@ -248,7 +253,7 @@ fn before_link_up() {
     let err = cli(
         &dir,
         &format!(
-            "run echo --board {BOARD} --ethernet --timeout 30000000 --pcap-in in --pcap-in-at 0ms --pcap out"
+            "run echo --board {BOARD} --ethernet --timeout 30000000tick --pcap-in in --pcap-in-at 0ms --pcap out"
         ),
         0,
     );
@@ -276,12 +281,12 @@ fn restored_steps_match_fast() {
     requests(&dir, 5_000_000);
     cli(
         &dir,
-        &format!("run echo --board {BOARD} --ethernet --timeout 800000000 --save-state state"),
+        &format!("run echo --board {BOARD} --ethernet --timeout 800000000tick --save-state state"),
         0,
     );
     cli(
         &dir,
-        "run --load-state state --timeout 810000000 --pcap-in in --pcap-in-at 1ms --pcap in",
+        "run --load-state state --timeout 810000000tick --pcap-in in --pcap-in-at 1ms --pcap in",
         0,
     );
     replies(&fs::read(dir.join("in")).unwrap(), 1_000_000);
@@ -302,7 +307,7 @@ fn restored_steps_match_fast() {
         fs::read(dir.join("out")).unwrap()
     };
     let steps = 1_000_000;
-    let fast = replay(&format!("--timeout {}", 800_000_000 + steps));
+    let fast = replay(&format!("--timeout {}tick", 800_000_000 + steps));
     assert_eq!(fast, replay(&format!("--steps {steps}")));
     let packets = pcap::parse(&fast).unwrap();
     assert_eq!(packets.len(), 80);
@@ -338,7 +343,7 @@ mod interrupt {
             "--board",
             BOARD,
             "--timeout",
-            "18446744073709551615",
+            "18446744073709551615tick",
             "--ethernet",
             "--pcap",
             "out",
@@ -483,7 +488,11 @@ mod scenario {
         assert_eq!(frames[8].data, EMBASSY.echo_request(b"echo"));
         EMBASSY.check_echo(&frames[9].data, b"echo");
         let end = report(&dir)["end_tick"].as_u64().unwrap();
-        cli(&dir, &format!("{run} --input log.toml --timeout {end}"), 0);
+        cli(
+            &dir,
+            &format!("{run} --input log.toml --timeout {end}tick"),
+            0,
+        );
         assert_eq!(bytes, fs::read(dir.join("out")).unwrap());
     }
 
@@ -650,7 +659,11 @@ mod scenario {
             assert_eq!(udp.data, EMBASSY.echo_request(b"echo"));
             EMBASSY.check_echo(&echo.data, b"echo");
             let end = outcome["end_tick"].as_u64().unwrap();
-            cli(&dir, &format!("{run} --input log.toml --timeout {end}"), 0);
+            cli(
+                &dir,
+                &format!("{run} --input log.toml --timeout {end}tick"),
+                0,
+            );
             assert_eq!(bytes, fs::read(dir.join("out")).unwrap());
         }
     }

@@ -14,7 +14,7 @@ fn runs_nucleo_hal_serial() {
             "--board",
             "nucleo-f411re",
             "--timeout",
-            "250000",
+            "250000tick",
         ])
         .output()
         .unwrap();
@@ -41,7 +41,7 @@ fn runs_nucleo_embassy_blinky_with_rtt() {
             "nucleo-f411re",
             "--rtt",
             "--timeout",
-            "5000000",
+            "5000000tick",
         ])
         .output()
         .unwrap();
@@ -70,7 +70,7 @@ fn runs_nucleo_freertos_first_tasks() {
             "--board",
             "nucleo-f411re",
             "--timeout",
-            "120000",
+            "120000tick",
         ])
         .output()
         .unwrap();
@@ -98,7 +98,7 @@ fn runs_nucleo_firmware_and_checks_registers() {
             "--board",
             "nucleo-f411re",
             "--timeout",
-            "60000",
+            "60000tick",
         ])
         .output()
         .unwrap();
@@ -115,7 +115,7 @@ fn runs_nucleo_firmware_and_checks_registers() {
             "--board",
             "nucleo-f411re",
             "--timeout",
-            "220000",
+            "220000tick",
             "--assert",
             "r8 >= 10",
             "--assert",
@@ -135,7 +135,7 @@ fn runs_nucleo_firmware_and_checks_registers() {
             "--board",
             "nucleo-f411re",
             "--timeout",
-            "1000",
+            "1000tick",
             "--assert",
             "r8 >= 10",
         ])

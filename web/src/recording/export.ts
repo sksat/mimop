@@ -10,7 +10,7 @@ const quoted = (value: string) => JSON.stringify(value).replace(/[\u007f\u2028\u
 export function toInputScriptToml(entries: RecordedInput[], opts: { board: string; endTick?: number; sysClkHz?: number; liveBoot?: LiveBoot }): string {
   const endTick = opts.endTick ?? 0;
   const timed = endTick > 0;
-  const lines = [`# Recorded in the mimop web UI. Replay: mimop run <firmware> --board ${opts.board} --input <file>${replayFlags(opts.liveBoot)}${timed ? ` --timeout ${endTick}` : ""}`];
+  const lines = [`# Recorded in the mimop web UI. Replay: mimop run <firmware> --board ${opts.board} --input <file>${replayFlags(opts.liveBoot)}${timed ? ` --timeout ${endTick}tick` : ""}`];
   if (timed && opts.sysClkHz && opts.sysClkHz > 0) lines.push(`# Recording ended at tick ${endTick} (${formatTick(endTick, opts.sysClkHz)})`);
   lines.push("version = 1");
   for (const { tick, action } of entries) {

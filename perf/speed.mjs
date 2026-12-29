@@ -43,7 +43,7 @@ const median = (values) => values.sort((a, b) => a - b)[values.length >> 1];
 
 function wall(board, elf, ticks) {
   const start = performance.now();
-  const run = spawnSync(`${root}target/release/mimop`, ["run", elf, "--board", board, "--timeout", String(ticks)], { stdio: ["ignore", "ignore", "pipe"] });
+  const run = spawnSync(`${root}target/release/mimop`, ["run", elf, "--board", board, "--timeout", `${ticks}tick`], { stdio: ["ignore", "ignore", "pipe"] });
   if (run.status) throw new Error(run.stderr.toString());
   return performance.now() - start;
 }

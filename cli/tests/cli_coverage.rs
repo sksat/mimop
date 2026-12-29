@@ -270,7 +270,7 @@ fn pico_outputs_are_exact_and_repeatable() {
             "run",
             fw.to_str().unwrap(),
             "--timeout",
-            "100",
+            "100tick",
             "--coverage",
             lcov.to_str().unwrap(),
             "--coverage-json",
@@ -359,7 +359,7 @@ fn observed_and_plain_check_agree() {
         "check",
         fw.to_str().unwrap(),
         "--timeout",
-        "100",
+        "100tick",
         "--assert",
         "r0 > 0",
         "--verbose",
@@ -368,7 +368,7 @@ fn observed_and_plain_check_agree() {
         "check",
         fw.to_str().unwrap(),
         "--timeout",
-        "100",
+        "100tick",
         "--assert",
         "r0 > 0",
         "--coverage-json",
@@ -389,12 +389,18 @@ fn observed_and_plain_check_agree() {
     );
     assert_eq!(plain.stdout, observed.stdout);
     assert!(String::from_utf8_lossy(&observed.stderr).contains("rank  self ticks  self %"));
-    let plain_run = run(&["run", fw.to_str().unwrap(), "--timeout", "100", "--verbose"]);
+    let plain_run = run(&[
+        "run",
+        fw.to_str().unwrap(),
+        "--timeout",
+        "100tick",
+        "--verbose",
+    ]);
     let observed_run = run(&[
         "run",
         fw.to_str().unwrap(),
         "--timeout",
-        "100",
+        "100tick",
         "--verbose",
         "--coverage-json",
         coverage.to_str().unwrap(),
@@ -448,14 +454,14 @@ fn observed_run_preserves_uart_and_final_tick() {
         "run",
         fw.to_str().unwrap(),
         "--timeout",
-        "200000",
+        "200000tick",
         "--verbose",
     ]);
     let observed = run(&[
         "run",
         fw.to_str().unwrap(),
         "--timeout",
-        "200000",
+        "200000tick",
         "--verbose",
         "--coverage-json",
         coverage.to_str().unwrap(),
@@ -641,7 +647,7 @@ fn other_boards_export_observed_execution() {
                 "--board",
                 board,
                 "--timeout",
-                "500",
+                "500tick",
                 "--coverage-json",
                 coverage.to_str().unwrap(),
                 "--profile-folded",
@@ -685,7 +691,7 @@ fn timer_irq_profile_contains_exception_and_handler() {
         "--board",
         "pico",
         "--timeout",
-        "2000",
+        "2000tick",
         "--profile-folded",
         folded.to_str().unwrap(),
     ]);

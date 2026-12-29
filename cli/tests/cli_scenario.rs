@@ -206,7 +206,7 @@ fn fault_noise_example_records_and_replays() {
         &example("fault_noise.ts"),
         &[
             "--timeout",
-            timeout,
+            &format!("{timeout}tick"),
             "--verbose",
             "--record-input",
             record.to_str().unwrap(),
@@ -223,7 +223,7 @@ fn fault_noise_example_records_and_replays() {
         "--input",
         record.to_str().unwrap(),
         "--timeout",
-        timeout,
+        &format!("{timeout}tick"),
     ]);
     assert!(
         replay.status.success(),
@@ -289,7 +289,7 @@ fn explicit_zero_timeout_stops_scenario_at_initial_boundary() {
     let Some((_fw_dir, fw)) = build("s6") else {
         return;
     };
-    let output = run_example(&fw, &fixture("s6_too_tight.ts"), &["--timeout", "0"]);
+    let output = run_example(&fw, &fixture("s6_too_tight.ts"), &["--timeout", "0tick"]);
     assert_eq!(output.status.code(), Some(1));
     let stderr = String::from_utf8_lossy(&output.stderr);
     assert!(stderr.contains("RunLimit"), "{stderr}");
@@ -307,7 +307,7 @@ fn unbounded_wait_reports_source_and_no_deadline() {
         "export default async function (s) {\n  await s.wait(s.gpio(9).rise());\n}\n",
     )
     .unwrap();
-    let output = run_example(&fw, &source, &["--timeout", "20"]);
+    let output = run_example(&fw, &source, &["--timeout", "20tick"]);
     assert_eq!(output.status.code(), Some(1));
     let report = String::from_utf8_lossy(&output.stderr);
     assert!(report.contains("RunLimit"), "{report}");
@@ -380,7 +380,7 @@ fn determinism_vcd_and_replay() {
         "--input",
         replay.to_str().unwrap(),
         "--timeout",
-        &end.saturating_add(100_000).to_string(),
+        &format!("{}tick", end.saturating_add(100_000)),
     ]);
     assert_eq!(
         output_again.status.code(),
@@ -432,7 +432,7 @@ fn scenario_fault_recording_replays_uart_and_gpio() {
         "--input",
         recording.to_str().unwrap(),
         "--timeout",
-        &end.saturating_add(100_000).to_string(),
+        &format!("{}tick", end.saturating_add(100_000)),
         "--verbose",
     ]);
     assert!(

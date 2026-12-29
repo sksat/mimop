@@ -16,7 +16,7 @@ fn runs_nucleo_g071_hello() {
             "--board",
             "nucleo-g071rb",
             "--timeout",
-            "100000",
+            "100000tick",
         ])
         .output()
         .unwrap();

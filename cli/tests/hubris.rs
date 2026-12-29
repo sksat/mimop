@@ -97,7 +97,7 @@ fn run(env: &HubrisEnv, c: &Case) -> Result<(), String> {
                 "--mmio",
                 "strict",
                 "--timeout",
-                &ticks.to_string(),
+                &format!("{}tick", ticks),
                 flag,
             ])
             .arg(path);
