@@ -47,12 +47,13 @@ pub fn step_due_linked_with_dreq(blocks: [&mut Block; 3], tick: Tick, pins: [u32
 }
 
 /// All three blocks see GPIO0..31 when GPIOBASE is clear.
-#[inline]
+#[inline(always)]
 pub fn step_shared<const WATCH_DMA: bool>(blocks: [&mut Block; 3], tick: Tick, pins: u32) -> bool {
     step::<WATCH_DMA>(blocks, tick, pins, pins, pins)
 }
 
-#[inline]
+// Inlined so that the usual single due block costs one call per tick.
+#[inline(always)]
 fn step<const WATCH_DMA: bool>(
     [a, b, c]: [&mut Block; 3],
     tick: Tick,
@@ -61,60 +62,52 @@ fn step<const WATCH_DMA: bool>(
     pc: u32,
 ) -> bool {
     let mut wake = false;
-    let ea = if a.next_due_or_max() == tick.0 {
-        a.step_due::<WATCH_DMA>(tick, pa, c, b, &mut wake)
-    } else {
-        0
-    };
-    let eb = if b.next_due_or_max() == tick.0 {
-        b.step_due::<WATCH_DMA>(tick, pb, a, c, &mut wake)
-    } else {
-        0
-    };
-    let ec = if c.next_due_or_max() == tick.0 {
-        c.step_due::<WATCH_DMA>(tick, pc, b, a, &mut wake)
-    } else {
-        0
-    };
-    if ea | eb | ec != 0 {
-        commit([a, b, c], [ea, eb, ec]);
+    let mut effects = [0; 3];
+    if a.next_due_or_max() == tick.0 {
+        wake |= a.step_due::<WATCH_DMA>(tick, pa, c, b, &mut effects[0]);
+    }
+    if b.next_due_or_max() == tick.0 {
+        wake |= b.step_due::<WATCH_DMA>(tick, pb, a, c, &mut effects[1]);
+    }
+    if c.next_due_or_max() == tick.0 {
+        wake |= c.step_due::<WATCH_DMA>(tick, pc, b, a, &mut effects[2]);
+    }
+    if effects[0] | effects[1] | effects[2] != 0 {
+        commit([a, b, c], effects);
     }
     wake
 }
 
 impl Block {
-    #[inline]
+    #[inline(never)]
     fn step_due<const WATCH_DMA: bool>(
         &mut self,
         tick: Tick,
         pins: u32,
         prev: &Block,
         next: &Block,
-        wake: &mut bool,
-    ) -> u64 {
+        effects: &mut u64,
+    ) -> bool {
         debug_assert_eq!(self.cycle, Default::default());
-        let before = if WATCH_DMA { self.dreq_mask() } else { 0 };
-        // A sole enabled machine owns the deadline. Cached operations are IRQ-independent.
-        let effects = if self.active_sm_count == 1
-            && self.step_single_fast(self.ctrl().trailing_zeros() as usize, pins)
-        {
-            0
-        } else if self.active_sm_count == 0 {
-            // A disabled block has the sentinel deadline u64::MAX.
-            0
-        } else {
-            self.step_linked_reference(tick, pins, prev, next)
-        };
-        if WATCH_DMA {
-            *wake |= self.dreq_mask() & !before != 0;
+        // An idle block has the sentinel deadline.
+        if self.active_sm_count == 0 {
+            return false;
         }
-        effects
-    }
-
-    #[inline(never)]
-    fn step_linked_reference(&mut self, tick: Tick, pins: u32, prev: &Block, next: &Block) -> u64 {
+        // A sole enabled machine owns the deadline. Its fast operations touch
+        // neither IRQ flags nor FIFO levels.
+        let sole = (self.active_sm_count == 1).then(|| self.ctrl().trailing_zeros() as usize);
+        if let Some(i) = sole
+            && self.step_single_fast(i, pins)
+        {
+            return false;
+        }
+        let before = if WATCH_DMA { self.dreq_mask() } else { 0 };
         self.cycle.neighbours = [prev.irq_flags, next.irq_flags];
-        self.run_cycle(tick, pins)
+        *effects = match sole {
+            Some(i) => self.run_sole(i, pins),
+            None => self.step_several(tick, pins),
+        };
+        WATCH_DMA && self.dreq_mask() & !before != 0
     }
 }
 

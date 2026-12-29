@@ -578,17 +578,20 @@ pub fn execute_instruction<P: super::irq::IrqPort>(
             destination,
             op,
             source,
-        } => exec_mov(
-            irq_flags,
-            sm,
-            config,
-            fifo,
-            gpio_pending,
-            *destination,
-            *op,
-            *source,
-            gpio_in,
-        ),
+        } => {
+            exec_mov(
+                irq_flags,
+                sm,
+                config,
+                fifo,
+                gpio_pending,
+                *destination,
+                *op,
+                *source,
+                gpio_in,
+            );
+            ExecResult::Ok
+        }
         Opcode::Irq {
             clear,
             wait,
@@ -1008,6 +1011,8 @@ fn exec_pull(
     ExecResult::Ok
 }
 
+// Keeps its register use out of the dispatcher that every instruction passes.
+#[inline(never)]
 fn exec_mov<P: super::irq::IrqPort>(
     irq_flags: &P,
     sm: &mut SmState,
@@ -1018,7 +1023,7 @@ fn exec_mov<P: super::irq::IrqPort>(
     op: MovOp,
     source: MovSource,
     gpio_in: u32,
-) -> ExecResult {
+) {
     // Read source
     let raw = match source {
         MovSource::Pins => read_pins(irq_flags.input(gpio_in, config.in_base), config.in_base, 32),
@@ -1065,11 +1070,11 @@ fn exec_mov<P: super::irq::IrqPort>(
         MovDestination::Exec => {
             sm.stall = Some(StallReason::ExecStall(value as u16));
             advance_pc(sm, config);
-            return ExecResult::Ok;
+            return;
         }
         MovDestination::Pc => {
             sm.pc = (value & 0x1F) as u8;
-            return ExecResult::Ok; // Don't advance PC
+            return; // Don't advance PC
         }
         MovDestination::Isr => {
             sm.isr = value;
@@ -1082,7 +1087,6 @@ fn exec_mov<P: super::irq::IrqPort>(
     }
 
     advance_pc(sm, config);
-    ExecResult::Ok
 }
 
 fn exec_irq<P: super::irq::IrqPort>(

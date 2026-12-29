@@ -1,4 +1,4 @@
-use super::{GpioPending, PioBlockV1 as Block, Tick};
+use super::{GpioPending, PioBlockV1 as Block, PioCore, PioVersion, Tick, V0, V1};
 use crate::{pio::link::step_due_linked, write_kind::WriteKind};
 use proptest::prelude::*;
 
@@ -63,7 +63,104 @@ fn shuffled(p: &mut [Block; 3], tick: Tick, pins: [u32; 3], keys: [u8; 12]) {
     }
 }
 
+#[derive(Clone, Debug)]
+struct Machine {
+    words: [u16; 8],
+    kinds: [u8; 8],
+    exec: u32,
+    shift: u32,
+    pins: u32,
+    divider: u32,
+}
+
+fn machine() -> impl Strategy<Value = Machine> {
+    (
+        any::<[u16; 8]>(),
+        proptest::array::uniform8(0u8..5),
+        any::<[u32; 2]>(),
+        any::<u32>(),
+        0u32..3,
+        0x100u32..0x500,
+    )
+        .prop_map(
+            |(words, kinds, [exec, shift], pins, side, divider)| Machine {
+                words,
+                kinds,
+                exec,
+                shift,
+                pins: (pins & 0xfffff) | (1 << 20) | (1 << 26) | (side << 29),
+                divider,
+            },
+        )
+}
+
+/// Machines that mostly wait for transmit data, run delays or set pins, with
+/// data and forced instructions arriving between their steps.
+fn waiting_machines<V: PioVersion + Clone>(
+    machines: [Machine; 4],
+    enabled: u32,
+    events: Vec<(u8, u32)>,
+) -> Result<(), TestCaseError> {
+    let mut b = PioCore::<V>::default();
+    for (i, m) in machines.into_iter().enumerate() {
+        let start = 8 * i as u32;
+        for (j, (word, kind)) in m.words.into_iter().zip(m.kinds).enumerate() {
+            b.instr_mem[8 * i + j] = match kind {
+                0 | 1 => 0x6000 | (word & 0x1fff),
+                2 => 0x80a0 | (word & 0x1f40),
+                3 => 0xe000 | (word & 0x1fff),
+                _ => (word & 0x1f00) | start as u16,
+            };
+        }
+        let base = 0xc8 + i as u32 * 24;
+        let wrap = ((start + 7) << 12) | (start << 7);
+        for (offset, value) in [
+            (0, m.divider << 8),
+            (4, (m.exec & 0x6000_0000) | wrap),
+            (8, m.shift & 0x3e0a_0000),
+            (20, m.pins),
+            (16, start),
+        ] {
+            b.write_reg(base + offset, value, WriteKind::Normal, Tick(0));
+        }
+    }
+    b.set_ctrl(enabled, Tick(0));
+    let mut reference = b.clone();
+    for (kind, data) in events {
+        let tick = b.next_due().unwrap();
+        prop_assert_eq!(reference.next_due(), Some(tick));
+        b.step(tick, data);
+        reference.step_reference(tick, data);
+        for b in [&mut b, &mut reference] {
+            let sm = data & 3;
+            match kind {
+                0 => b.write_reg(0x10 + 4 * sm, data, WriteKind::Normal, tick),
+                1 => {
+                    let forced = 0xe000 | ((data >> 8) & 0x1fff);
+                    b.write_reg(0xd8 + 24 * sm, forced, WriteKind::Normal, tick);
+                }
+                _ => {}
+            }
+        }
+        prop_assert_eq!(
+            postcard::to_allocvec(&b).unwrap(),
+            postcard::to_allocvec(&reference).unwrap()
+        );
+    }
+    Ok(())
+}
+
 proptest! {
+    #[test]
+    fn waiting_machines_match_reference(
+        machines in proptest::array::uniform4(machine()),
+        enabled in 1u32..16,
+        events in proptest::collection::vec((0u8..12, any::<u32>()), 1..200),
+    ) {
+        waiting_machines::<V0>(machines.clone(), enabled, events.clone())?;
+        waiting_machines::<V1>(machines, enabled, events)?;
+    }
+
     #[test]
     fn step_matches_reference(
         mut b in block(),

@@ -98,6 +98,8 @@ enum FastOp {
     SetX(u8),
     SetY(u8),
     PullBlockRetry,
+    /// OUT waiting for autopull, with an optional side-set.
+    OutRetry,
 }
 
 #[inline]
@@ -109,6 +111,9 @@ fn fast_op(decoded: Option<PioInstruction>) -> FastOp {
     let Some(decoded) = decoded else {
         return FastOp::None;
     };
+    if matches!(decoded.opcode, Opcode::Out { .. }) {
+        return FastOp::OutRetry;
+    }
     if decoded.side_set.is_some() {
         return FastOp::None;
     }
@@ -560,11 +565,54 @@ impl<V: PioVersion> PioCore<V> {
         debug_assert_eq!(self.cycle, V::Cycle::default());
         if self.active_sm_count == 1 {
             let i = (self.ctrl & 0xf).trailing_zeros() as usize;
-            if self.sm_next_due[i] == tick.0 && self.step_single_fast(i, gpio_in) {
+            if self.sm_next_due[i] == tick.0 {
+                if !self.step_single_fast(i, gpio_in) {
+                    self.step_sole(i, gpio_in);
+                }
                 return;
             }
         }
-        self.step_reference(tick, gpio_in);
+        self.step_general(tick, gpio_in);
+    }
+
+    // The slow paths of `step` are tail calls, so its fast path saves no registers for them.
+    #[inline(never)]
+    fn step_sole(&mut self, i: usize, gpio_in: u32) {
+        let effects = self.run_sole(i, gpio_in);
+        V::commit(&mut self.irq_flags, effects);
+    }
+
+    #[inline(never)]
+    fn step_general(&mut self, tick: Tick, gpio_in: u32) {
+        let effects = self.step_several(tick, gpio_in);
+        V::commit(&mut self.irq_flags, effects);
+    }
+
+    /// Step a block with several enabled machines. Their clocks usually
+    /// differ, so most ticks have one due machine and no pin merge.
+    #[inline]
+    pub(super) fn step_several(&mut self, tick: Tick, gpio_in: u32) -> V::IrqOut {
+        let due = self.due_mask(tick);
+        if !due.is_power_of_two() {
+            return self.run_cycle(tick, gpio_in);
+        }
+        let i = due.trailing_zeros() as usize;
+        if self.try_fast_op(i) {
+            self.last_gpio_in = gpio_in;
+            self.schedule_next(i);
+            return V::effects(std::mem::take(&mut self.cycle));
+        }
+        self.run_sole(i, gpio_in)
+    }
+
+    #[inline(always)]
+    fn due_mask(&self, tick: Tick) -> u32 {
+        let due = tick.0;
+        let mask = ((self.sm_next_due[0] == due) as u32)
+            | (((self.sm_next_due[1] == due) as u32) << 1)
+            | (((self.sm_next_due[2] == due) as u32) << 2)
+            | (((self.sm_next_due[3] == due) as u32) << 3);
+        mask & self.ctrl & 0xf
     }
 
     /// Run one enabled SM through the inclusive deadline, stopping before
@@ -689,9 +737,10 @@ impl<V: PioVersion> PioCore<V> {
 
     #[inline(always)]
     fn try_fast_op(&mut self, i: usize) -> bool {
-        let sm = &self.sm[i];
+        let sm = &mut self.sm[i];
         if sm.delay_remaining != 0 {
-            return false;
+            sm.delay_remaining -= 1;
+            return true;
         }
         let pc = (sm.pc as usize) & 0x1f;
         let raw = self.instr_mem[pc];
@@ -728,9 +777,46 @@ impl<V: PioVersion> PioCore<V> {
             {
                 self.fdebug |= 1 << (24 + i);
             }
+            FastOp::OutRetry => return self.retry_autopull(i, entry.decoded),
             _ => return false,
         }
         true
+    }
+
+    /// Repeat an OUT that waits for autopull while the TX FIFO stays empty.
+    #[inline(never)]
+    fn retry_autopull(&mut self, i: usize, decoded: Option<PioInstruction>) -> bool {
+        let (sm, config) = (&self.sm[i], &self.sm_config[i]);
+        if sm.stall != Some(StallReason::PullEmpty)
+            || !config.autopull
+            || sm.osr_shift_count < config.effective_pull_threshold()
+            || !self.fifo[i].tx_empty()
+        {
+            return false;
+        }
+        self.fdebug |= 1 << (24 + i);
+        // A waiting instruction drives its side-set on every attempt.
+        if let Some(value) = decoded.and_then(|d| d.side_set) {
+            let mask = super::execute::pin_mask(config.sideset_base, config.side_set.count);
+            let value = u32::from(value).rotate_left(config.sideset_base.into()) & mask;
+            let pins = if config.side_set_pindirs {
+                &mut self.gpio_oe
+            } else {
+                &mut self.gpio_out
+            };
+            *pins = (*pins & !mask) | value;
+        }
+        true
+    }
+
+    /// Step the only due machine.
+    #[inline(always)]
+    pub(super) fn run_sole(&mut self, i: usize, gpio_in: u32) -> V::IrqOut {
+        self.last_gpio_in = gpio_in;
+        let mut pending = GpioPending::new();
+        self.step_sm(i, &mut pending, gpio_in);
+        self.commit_gpio(&pending);
+        V::effects(std::mem::take(&mut self.cycle))
     }
 
     /// Generic per-cycle scheduler used as a differential test oracle.
@@ -745,12 +831,7 @@ impl<V: PioVersion> PioCore<V> {
     pub(super) fn run_cycle(&mut self, tick: Tick, gpio_in: u32) -> V::IrqOut {
         self.last_gpio_in = gpio_in;
         let mut pending = GpioPending::new();
-        let due = tick.0;
-        let mut due_mask = ((self.sm_next_due[0] == due) as u32)
-            | (((self.sm_next_due[1] == due) as u32) << 1)
-            | (((self.sm_next_due[2] == due) as u32) << 2)
-            | (((self.sm_next_due[3] == due) as u32) << 3);
-        due_mask &= self.ctrl & 0xf;
+        let mut due_mask = self.due_mask(tick);
         while due_mask != 0 {
             let i = due_mask.trailing_zeros() as usize;
             due_mask &= due_mask - 1;
@@ -1140,11 +1221,17 @@ mod tests {
             }
             let end = Tick(block.next_due_or_max() + span);
             let mut reference = block.clone();
-            // The single-cycle path determines eligibility only. All expected
-            // state, including the pre-commit pad sample, comes from the interpreter.
+            // The single-cycle path determines eligibility only, less the delays
+            // and OUT retries that spans leave to it. All expected state,
+            // including the pre-commit pad sample, comes from the interpreter.
+            let spans = |b: &PioBlock| {
+                let sm = &b.sm[i];
+                let opcode = b.instr_mem[usize::from(sm.pc & 31)] >> 13;
+                sm.delay_remaining == 0 && opcode != 3 && b.clone().try_fast_op(i)
+            };
             while reference.next_due_or_max() <= end.0 {
                 let mut expected = 0;
-                while reference.next_due_or_max() <= end.0 && reference.clone().try_fast_op(i) {
+                while reference.next_due_or_max() <= end.0 && spans(&reference) {
                     step(&mut reference);
                     expected += 1;
                 }
@@ -1327,6 +1414,28 @@ mod tests {
             assert_eq!(block.last_gpio_in(), 0x1234_5678);
             assert_eq!(block.next_due(), Some(Tick(3)));
         }
+    }
+
+    #[test]
+    fn autopull_wait_takes_fast_path_and_keeps_driving_its_side_set() {
+        let mut block = PioBlock::new();
+        block.instr_mem[0] = 0x6021; // out x, 1 side 0
+        block.sm_config[0].autopull = true;
+        block.sm_config[0].side_set.count = 1;
+        block.sm_config[0].sideset_base = 5;
+        block.sm[0].osr_shift_count = 32;
+        block.set_ctrl(1, Tick(0));
+        block.step(Tick(1), 0);
+        assert_eq!(block.sm[0].stall, Some(StallReason::PullEmpty));
+
+        block.gpio_out = 0xff;
+        block.fdebug = 0;
+        assert!(block.try_fast_op(0));
+        assert_eq!(block.gpio_out, 0xdf);
+        assert_eq!(block.fdebug, 1 << 24);
+
+        block.fifo[0].tx_push(1);
+        assert!(!block.try_fast_op(0));
     }
 
     #[test]
