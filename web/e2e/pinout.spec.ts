@@ -1,5 +1,6 @@
 import { expect, test, type Page } from "@playwright/test";
 
+const SECOND_VIEW = { "nucleo-f411re": "Show Arduino", "nucleo-g071rb": "Show Arduino", "nucleo-h743zi2": "Show morpho" };
 const BOARDS = ["pico", "pico2", "xiao-rp2040", "xiao-rp2350", "arduino-uno", "nucleo-f411re", "nucleo-g071rb", "blue-pill", "nucleo-h743zi2"];
 
 async function selectBoard(page: Page, board: string) {
@@ -32,11 +33,15 @@ test("pin names stay inside their boxes", async ({ page }) => {
     await selectBoard(page, board);
     const names = page.locator("[data-pin-name]");
     await expect(names.first()).toBeVisible();
-    const outside = await names.evaluateAll((texts) => texts.filter((text) => {
+    const outside = () => names.evaluateAll((texts) => texts.filter((text) => {
       const box = text.parentElement!.querySelector("rect")!.getBoundingClientRect();
       const own = text.getBoundingClientRect();
       return own.left < box.left - 0.5 || own.right > box.right + 0.5;
     }).map((text) => text.textContent));
-    expect(outside, board).toEqual([]);
+    expect(await outside(), board).toEqual([]);
+    if (board in SECOND_VIEW) {
+      await page.getByRole("button", { name: SECOND_VIEW[board as keyof typeof SECOND_VIEW] }).click();
+      expect(await outside(), `${board} second header set`).toEqual([]);
+    }
   }
 });

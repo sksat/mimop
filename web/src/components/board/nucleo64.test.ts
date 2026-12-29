@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { NUCLEO64_PROFILES, nucleo64Profile } from "./nucleo64";
+import { NUCLEO64_PROFILES, nucleo64Headers, nucleo64Profile } from "./nucleo64";
 
 const f411 = NUCLEO64_PROFILES["nucleo-f411re"];
 
@@ -23,7 +23,7 @@ it("preserves F411RE drawing labels and B1 wiring", () => {
 it("matches the stock UM1724 Arduino connectors in drawing order", () => {
   const { leftPins, rightPins } = f411.pins;
   expect(leftPins.map(({ label, gpio }) => [label, gpio])).toEqual([
-    ["NC", undefined], ["IOREF", undefined], ["RESET", undefined], ["3V3", undefined],
+    ["NC", undefined], ["IOREF", undefined], ["NRST", undefined], ["3V3", undefined],
     ["5V", undefined], ["GND", undefined], ["GND", undefined], ["VIN", undefined],
     ["A0", 0], ["A1", 1], ["A2", 4], ["A3", 16], ["A4", 33], ["A5", 32],
   ]);
@@ -74,11 +74,10 @@ it("matches the UM2324 connectors in drawing order", () => {
     ["D15", 24], ["D14", 25], ["AVDD", undefined], ["GND", undefined],
     ["D13", 5], ["D12", 6], ["D11", 7], ["D10", 16], ["D9", 39], ["D8", 9],
     ["D7", 8], ["D6", 30], ["D5", 20], ["D4", 21], ["D3", 19], ["D2", 10],
-    ["D1/LPUART1_TX", 36], ["D0/LPUART1_RX", 37],
+    ["D1", 36], ["D0", 37],
   ]);
   for (const side of ["leftPins", "rightPins"] as const) {
-    expect(g071.pins[side].map(({ pin, color }) => [pin, color]))
-      .toEqual(f411.pins[side].map(({ pin, color }) => [pin, color]));
+    expect(g071.pins[side].map(({ pin }) => pin)).toEqual(f411.pins[side].map(({ pin }) => pin));
   }
 });
 
@@ -90,4 +89,29 @@ it("excludes internal G071 channels and unbonded port D pads", () => {
   const pins = Array.from({ length: 64 }, (_, pin) => pin);
   expect(pins.filter((pin) => !g071.bonded(pin))).toEqual([55, 58, 59, 60, 61, 62, 63]);
   for (const pin of [-1, 0.5, 64, NaN]) expect(g071.bonded(pin)).toBe(false);
+});
+
+it.each(Object.values(NUCLEO64_PROFILES))("gives $silkscreen the morpho pins of its manual, with the Arduino names", (profile) => {
+  const { CN7, CN10 } = nucleo64Headers(profile);
+  for (const [connector, plain] of [[CN7, profile.morpho.CN7], [CN10, profile.morpho.CN10]] as const) {
+    expect(connector.map((p) => p.pin)).toEqual(Array.from({ length: 38 }, (_, i) => i + 1));
+    expect(connector.map((p) => p.gpio)).toEqual(plain.map((p) => p.gpio));
+  }
+  const pads = [...CN7, ...CN10].flatMap((p) => p.gpio ?? []);
+  expect(new Set(pads).size).toBe(pads.length);
+  expect(pads.every((pin) => profile.bonded(pin))).toBe(true);
+  // Both boards bring every Arduino signal out here too.
+  const arduino = [...profile.pins.leftPins, ...profile.pins.rightPins].filter((p) => p.gpio !== undefined);
+  const byGpio = new Map([...CN7, ...CN10].map((p) => [p.gpio, p.label]));
+  expect(arduino.map((p) => byGpio.get(p.gpio))).toEqual(arduino.map((p) => p.label));
+});
+
+it("places the pins that differ between the boards", () => {
+  const pads = (board: keyof typeof NUCLEO64_PROFILES, connector: "CN7" | "CN10", pins: number[]) =>
+    pins.map((pin) => NUCLEO64_PROFILES[board].morpho[connector][pin - 1].label);
+  expect(pads("nucleo-f411re", "CN10", [11, 17, 18, 25, 28, 35, 37])).toEqual(["PA5", "PB6", "NC", "PB10", "PB14", "PA2", "PA3"]);
+  expect(pads("nucleo-l476rg", "CN10", [18])).toEqual(["PB11"]);
+  expect(pads("nucleo-g071rb", "CN10", [6, 11, 17, 18, 25, 28, 35, 37])).toEqual(["PA3", "PA5", "PB0", "PC0", "PB14", "PB10", "PC4", "PC5"]);
+  expect(pads("nucleo-f411re", "CN7", [9, 29, 34, 36, 38])).toEqual(["NC", "PH0", "PB0", "PC1", "PC0"]);
+  expect(pads("nucleo-g071rb", "CN7", [9, 29, 34, 36, 38])).toEqual(["PD0", "PF0", "PB1", "PB11", "PB12"]);
 });

@@ -1,6 +1,7 @@
 import { fireEvent, render, screen } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import { Nucleo64Board } from "./Nucleo64Board";
+import { NUCLEO64_HEADERS, NUCLEO64_PLACE } from "./nucleo64Layout";
 import { NUCLEO_MB1136_PINS, NUCLEO_MB1360_PINS } from "./pinTables";
 
 const caps = { buttons: ["B1"], ethernet: false, reset: true, gpioDriveLo: 0xffffffff, gpioDriveHi: 0xffffffff, adcChannels: 0, uartPorts: 1 };
@@ -20,17 +21,32 @@ describe.each([
     expect(container.querySelector('.pico-board-svg')?.textContent).toContain(`NUCLEO-${model}`);
     expect(container.querySelector('.pico-board-svg')?.textContent).toContain(`STM32${model}`);
     expect(container.querySelector('.board-badge')?.textContent).toBe(`ST Nucleo-${model}`);
-    expect(Array.from(container.querySelectorAll('[data-pin-label]')).map((x) => x.getAttribute('data-pin-label'))).toEqual([...pins.leftPins, ...pins.rightPins].map((p) => p.label));
+    expect(container.querySelectorAll('[data-pin-label]')).toHaveLength(76);
+    fireEvent.click(screen.getByRole("button", { name: "Show Arduino" }));
+    expect(Array.from(container.querySelectorAll('[data-pin-label]')).map((x) => x.getAttribute('data-pin-label')?.split("/")[0])).toEqual([...pins.leftPins, ...pins.rightPins].map((p) => p.label));
     expect(container.querySelector('.led-status-text')?.textContent).toContain(`${led}: ON`);
     expect(container.querySelector('.nucleo-ld2')?.getAttribute('style')).toContain('fill: rgb(77, 255, 91)');
     expect(container.querySelector('.nucleo-ld2')?.getAttribute('style')).toContain('drop-shadow');
-    expect(container.querySelector('[data-pin-label="D9"]')?.getAttribute('data-gpio-active')).toBe('true');
+    expect(container.querySelector('[data-pin-label="D9/PC7"]')?.getAttribute('data-gpio-active')).toBe('true');
+  });
+  it.each([["morpho", ["CN7", "CN10"], 2], ["Arduino", ["CN6", "CN8", "CN5", "CN9"], 1]] as const)("puts each %s name on the row of its pin", (view, names, cols) => {
+    const { container } = render(<Nucleo64Board board={board} ledOn={false} />);
+    if (view === "Arduino") fireEvent.click(screen.getByRole("button", { name: "Show Arduino" }));
+    for (const name of names) {
+      const boxes = Array.from(container.querySelectorAll(`[data-connector="${name}"] [data-pin-label] > rect:first-of-type`));
+      expect(boxes).toHaveLength(NUCLEO64_HEADERS[name].rows * cols);
+      boxes.forEach((box, i) => {
+        const pinY = NUCLEO64_HEADERS[name].y + Math.floor(i / cols) * 2.54;
+        const middle = Number(box.getAttribute("y")) + Number(box.getAttribute("height")) / 2;
+        expect((middle - NUCLEO64_PLACE.y) / NUCLEO64_PLACE.scale).toBeCloseTo(pinY);
+      });
+    }
   });
   it("shows applied ADC badges on the six Arduino header pins", () => {
     const analogByPin = new Map([[0, 1000], [1, 1100], [4, 1200], [a3, 1300], [a4, 1400], [a5, 1500]]);
     const { container } = render(<Nucleo64Board board={board} ledOn={false} input={{ ...input(), analogByPin }} />);
     for (const [label, millivolts] of [["A0", 1000], ["A1", 1100], ["A2", 1200], ["A3", 1300], ["A4", 1400], ["A5", 1500]] as const) {
-      expect(container.querySelector(`[data-pin-label="${label}"] .board-adc-badge`)?.textContent).toBe(`${(millivolts / 1000).toFixed(3)}V`);
+      expect(container.querySelector(`[data-pin-label^="${label}/"] .board-adc-badge`)?.textContent).toBe(`${(millivolts / 1000).toFixed(3)}V`);
     }
   });
   it("maps right labels to CN5 and CN9 physical pins", () => {
@@ -39,7 +55,7 @@ describe.each([
       ["D13", 6], ["D12", 5], ["D11", 4], ["D10", 3], ["D9", 2], ["D8", 1],
       ["D7", 8], ["D6", 7], ["D5", 6], ["D4", 5], ["D3", 4], ["D2", 3],
       ...(board === "nucleo-g071rb"
-        ? [["D1/LPUART1_TX", 2], ["D0/LPUART1_RX", 1]]
+        ? [["D1", 2], ["D0", 1]]
         : [["D1 (NC)", 2], ["D0 (NC)", 1]]),
     ]);
     expect(pins.rightPins.filter(({ label }) => label.includes("NC")).every(({ gpio }) => gpio === undefined)).toBe(true);
@@ -47,15 +63,15 @@ describe.each([
   it("drives the MCU pads wired to A3 and D10", () => {
     const props = input();
     const { container } = render(<Nucleo64Board board={board} ledOn={false} input={props} />);
-    fireEvent.click(container.querySelector('[data-pin-label="A3"]')!);
-    fireEvent.click(container.querySelector('[data-pin-label="D10"]')!);
+    fireEvent.click(container.querySelector('[data-pin-label^="A3/"]')!);
+    fireEvent.click(container.querySelector('[data-pin-label^="D10/"]')!);
     expect(props.onDrive.mock.calls).toEqual([[a3, "high"], [d10, "high"]]);
   });
   it("cycles a header pin through high, low, and release", () => {
     const onDrive = vi.fn();
     const props = { ...input(), onDrive };
     const { container, rerender } = render(<Nucleo64Board board={board} ledOn={false} input={props} />);
-    const d9 = container.querySelector('[data-pin-label="D9"]')!;
+    const d9 = container.querySelector('[data-pin-label="D9/PC7"]')!;
     fireEvent.click(d9);
     rerender(<Nucleo64Board board={board} ledOn={false} input={{ ...props, driven: new Map([[39, "high" as const]]) }} />);
     fireEvent.click(d9);

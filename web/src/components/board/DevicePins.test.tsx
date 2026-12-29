@@ -10,12 +10,12 @@ it("marks pending aliases and live canonical pins on Arduino headers", () => {
   const specs = ["24c02,scl=D15,sda=PB9"];
   const art = <Nucleo64Board board="nucleo-l476rg" ledOn={false} />;
   const view = render(<DevicePins.Provider value={devicePins(specs, [], "nucleo-l476rg")}>{art}</DevicePins.Provider>);
-  expect(view.container.querySelector('[data-pin-label="D15"]')).toHaveTextContent("SCL");
+  expect(view.container.querySelector('[data-pin-label="D15/PB8"]')).toHaveTextContent("SCL");
   view.rerender(<DevicePins.Provider value={devicePins(specs, [{
     index: 0, spec: specs[0], instance: "I2C1", selected: null, routed: false, everRouted: false,
     signals: [{ signal: "SDA", pin: "PB9", linked: true, reason: null }],
   }])}>{art}</DevicePins.Provider>);
-  expect(view.container.querySelector('[data-pin-label="D14"] [data-linked="true"]')).toHaveTextContent("SDA");
+  expect(view.container.querySelector('[data-pin-label="D14/PB9"] [data-linked="true"]')).toHaveTextContent("SDA");
 });
 
 it("matches canonical pads on Blue Pill and H743 headers", () => {

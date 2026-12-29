@@ -161,8 +161,8 @@ test.describe("F411RE EEPROM sample", () => {
       if (source !== "no device") {
         await expect(panel.locator("code")).toHaveText(eeprom);
         await expect(panel.getByText("routed", { exact: true })).toBeVisible();
-        await expect(page.locator('[data-pin-label="D15"] [data-linked="true"]')).toHaveText("SCL");
-        await expect(page.locator('[data-pin-label="D14"] [data-linked="true"]')).toHaveText("SDA");
+        await expect(page.locator('[data-pin-label="D15/PB8"] [data-linked="true"]')).toHaveText("SCL");
+        await expect(page.locator('[data-pin-label="D14/PB9"] [data-linked="true"]')).toHaveText("SDA");
       }
     });
   }

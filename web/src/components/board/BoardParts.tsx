@@ -59,6 +59,8 @@ function readPinState(
 
 interface HeaderPinProps {
   pin: PinDef;
+  /** The name to show when a voltage takes some of its room. */
+  shortName?: string;
   gpio?: GpioSnapshot;
   input?: BoardInputProps;
   x: number;
@@ -77,7 +79,7 @@ function fitFontSize(fontSize: number, chars: number, width: number) {
   return Math.min(fontSize, width / (chars * CHAR_WIDTH));
 }
 
-export function HeaderPin({ pin: p, gpio, input, x, y, width, height, fontSize, numberSide, tooltip }: HeaderPinProps) {
+export function HeaderPin({ pin: p, shortName = p.label, gpio, input, x, y, width, height, fontSize, numberSide, tooltip }: HeaderPinProps) {
   const mark = headerSignal(useContext(DevicePins), p.label, p.gpio);
   const state = readPinState(gpio, p.gpio);
   const active = state.out && state.oe;
@@ -97,7 +99,8 @@ export function HeaderPin({ pin: p, gpio, input, x, y, width, height, fontSize, 
   if (millivolts !== undefined) start += slot(6);
   const levelX = end;
   if (level) end -= slot(1);
-  const chars = p.label.length + (mark ? mark.signal.length + 1 : 0);
+  const name = millivolts === undefined ? p.label : shortName;
+  const chars = name.length + (mark ? mark.signal.length + 1 : 0);
   return (
     <g data-pin-label={p.label} data-gpio-active={active || undefined}
       pointerEvents={tooltip ? "all" : undefined}
@@ -109,7 +112,7 @@ export function HeaderPin({ pin: p, gpio, input, x, y, width, height, fontSize, 
       {mark && <rect {...box} fill="none" stroke={mark.linked ? "#00b87c" : "#ef7622"} strokeWidth={2} />}
       <text data-pin-name x={(start + end) / 2} y={y + 1} textAnchor="middle" dominantBaseline="middle"
         fill={PIN_TEXT_COLORS[p.color]} fontSize={fitFontSize(fontSize, chars, end - start)} fontFamily="monospace" fontWeight="600">
-        {p.label}{mark && <tspan data-linked={String(mark.linked)} fontSize="0.85em"> {mark.signal}</tspan>}
+        {name}{mark && <tspan data-linked={String(mark.linked)} fontSize="0.85em"> {mark.signal}</tspan>}
       </text>
       <PinBadge level={level} x={levelX} y={y + 1} textAnchor="end" dominantBaseline="middle" fontSize={small} />
       <AdcBadge millivolts={millivolts} x={voltageX} y={y + 1} textAnchor="start" fontSize={small} />

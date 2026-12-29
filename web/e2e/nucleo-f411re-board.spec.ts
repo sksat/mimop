@@ -5,9 +5,9 @@ test('renders pinout, badge, glow and high-bank overlay', async ({ page }) => {
   await expect(page.locator('[data-board-art="nucleo-f411re"]')).toBeVisible();
   await expect(page.locator('.pico-board-svg')).toContainText('NUCLEO-F411RE');
   await expect(page.locator('.board-badge')).toHaveText('ST Nucleo-F411RE');
-  await expect(page.locator('[data-pin-label="D9"]')).not.toHaveAttribute('data-gpio-active', 'true');
+  await expect(page.locator('[data-pin-label="D9/PC7"]')).not.toHaveAttribute('data-gpio-active', 'true');
   await page.getByRole('button', { name: 'Toggle D9' }).click();
-  await expect(page.locator('[data-pin-label="D9"]')).toHaveAttribute('data-gpio-active', 'true');
+  await expect(page.locator('[data-pin-label="D9/PC7"]')).toHaveAttribute('data-gpio-active', 'true');
   await page.getByRole('button', { name: 'Toggle LD2' }).click();
   await expect(page.locator('.nucleo-ld2')).toHaveAttribute('style', /fill: rgb\(77, 255, 91\)/);
   await expect(page.locator('.nucleo-ld2')).toHaveAttribute('style', /drop-shadow/);

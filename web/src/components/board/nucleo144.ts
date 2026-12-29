@@ -1,21 +1,6 @@
-export interface HeaderPosition {
-  pin: number;
-  label: string;
-  pad?: string;
-  gpio?: number;
-}
+import { header } from "./nucleoHeaders.ts";
 
 // Odd/even pairs in physical order, viewed from above (UM2407 Rev 6 Figure 16).
-function header(rows: string): HeaderPosition[] {
-  return rows.trim().split(/\s+/).map((entry, index) => {
-    const [label, signal] = entry.split("/");
-    const pad = signal ?? (/^P[A-H]\d+$/.test(label) ? label : undefined);
-    const gpio = pad && /^P[A-D]/.test(pad)
-      ? "ABCD".indexOf(pad[1]) * 16 + Number(pad.slice(2)) : undefined;
-    return { pin: index + 1, label, pad, gpio };
-  });
-}
-
 export const connectors = {
   // UM2407 Rev 6 Table 18. Table 14 and Figure 16 resolve footnote 3:
   // SB33 OFF / SB35 ON selects PB5 for D11, sharing D22. PA7 is the alternate.
