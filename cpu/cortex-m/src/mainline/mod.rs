@@ -29,7 +29,6 @@ pub mod profile;
 pub mod softfp;
 pub mod softfp64;
 pub mod state;
-pub mod unmodelled;
 mod uop;
 
 pub use cortex_m3::CortexM3;

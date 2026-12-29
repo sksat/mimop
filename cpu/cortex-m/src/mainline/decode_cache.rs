@@ -702,15 +702,6 @@ pub(crate) struct Entry {
 
 const _: () = assert!(size_of::<Entry>() <= 24);
 
-impl Entry {
-    /// The fetched encoding this entry decodes: `(hw1, hw2)`, with `hw2`
-    /// zero for a 16-bit instruction (both decoders store the tag).
-    #[inline(always)]
-    pub(crate) fn halfwords(&self) -> (u16, u16) {
-        (self.tag as u16, (self.tag >> 16) as u16)
-    }
-}
-
 /// Direct-mapped decode memo (see the module docs).
 #[derive(Clone)]
 pub struct DecodeCache<P: MainlineProfile> {

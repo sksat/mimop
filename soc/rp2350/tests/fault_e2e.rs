@@ -502,20 +502,22 @@ fn nocp_inside_it_block_enters_handler_with_itstate_cleared() {
 }
 
 #[test]
-fn unmodelled_defined_encodings_halt_instead_of_undefinstr() {
-    for (code, name) in [
-        (&[0xF8B0u16, 0xF000][..], "ldrh.w pc, [r0] (memory hint)"),
-        (&[0xF9B0, 0xF000][..], "ldrsh.w pc, [r0] (memory hint)"),
-    ] {
-        let mut sys = boot(code);
-        sys.scs0.write(0xD24, shcsr::USGFAULTENA);
-        assert!(!sys.step_one(), "{name}: must halt");
-        let reason = sys.halt_reason().unwrap();
-        assert!(reason.contains("UnmodelledInstruction"), "{name}: {reason}");
-        assert!(sys.lockup().is_none(), "{name}");
-        assert_eq!(sys.scs0.cfsr(), 0, "{name}: no UNDEFINSTR");
-        assert_eq!(sys.scs0.vectactive(), 0, "{name}");
-        assert_eq!(arm(&sys).reg.pc(), CODE, "{name}: did not retire");
+fn halfword_hints_retire_without_accessing_memory() {
+    for hw1 in [0xf830, 0xf930] {
+        for (first, second) in [
+            (hw1, 0xf001),
+            (hw1, 0xfc12),
+            (hw1 | 0x80, 0xffff),
+            (hw1 | 15, 0xf456),
+        ] {
+            let mut sys = boot(&[first, second]);
+            arm_mut(&mut sys).reg.r[0] = 0x3000_0000;
+            sys.scs0.write(0xD24, shcsr::USGFAULTENA);
+            assert!(sys.step_one());
+            assert_eq!(sys.scs0.cfsr(), 0);
+            assert_eq!(sys.scs0.vectactive(), 0);
+            assert_eq!(arm(&sys).reg.pc(), CODE + 4);
+        }
     }
 }
 
@@ -528,10 +530,7 @@ fn refused_dsp_encoding_is_delivered_as_undefinstr() {
     let mut sys = boot(&[0xFA90, 0xFD00]);
     sys.scs0.write(0xD24, shcsr::USGFAULTENA);
     sys.step_one();
-    assert!(
-        sys.halt_reason()
-            .is_none_or(|r| !r.contains("UnmodelledInstruction"))
-    );
+    assert!(sys.halt_reason().is_none());
     assert_eq!(sys.scs0.cfsr(), cfsr::UNDEFINSTR);
     assert_eq!(sys.scs0.vectactive(), 6, "UsageFault active");
 }

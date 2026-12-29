@@ -10,7 +10,7 @@ pub mod rp2350_profile;
 
 pub use cortex_m4f::CortexM4F;
 pub use mainline::state::ExecMode;
-pub use mainline::{decode, dsp, fp, softfp, unmodelled};
+pub use mainline::{decode, dsp, fp, softfp};
 pub use rp2350_profile::Rp2350M33;
 pub type Apsr = mainline::state::Apsr<Rp2350M33>;
 pub type Registers = mainline::state::Registers<Rp2350M33>;

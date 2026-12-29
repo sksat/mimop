@@ -688,6 +688,45 @@ thumb32_spec!(
     PLD_PROPERTIES
 );
 
+// PLD/PLDW and reserved signed halfword hints share the preload behavior.
+const HALF_HINT_FIELDS: &[OperandField] = &[
+    OperandField {
+        name: "SU",
+        bits: &[BitRange { lsb: 7, width: 2 }],
+    },
+    OperandField {
+        name: "Rn",
+        bits: &[BitRange { lsb: 0, width: 4 }],
+    },
+    OperandField {
+        name: "offset",
+        bits: &[BitRange { lsb: 16, width: 12 }],
+    },
+];
+const HALF_HINT_OPERANDS: &[OperandDef] = &[
+    OperandDef {
+        name: "SU",
+        kind: OperandKind::Immediate { min: 0, max: 3 },
+    },
+    OperandDef {
+        name: "Rn",
+        kind: OperandKind::Register { max: 15 },
+    },
+    OperandDef {
+        name: "offset",
+        kind: OperandKind::Immediate { min: 0, max: 4095 },
+    },
+];
+thumb32_spec!(
+    HALF_HINT,
+    "Halfword memory hints (Thumb-32)",
+    0xf000_f830,
+    HALF_HINT_FIELDS,
+    HALF_HINT_OPERANDS,
+    setup_pld,
+    PLD_PROPERTIES
+);
+
 /// Matcher wiring for this family. Co-located with the spec consts so a
 /// new spec without a `MatchEntry` is visible in the same diff (S-D1;
 /// a missing wiring once hid a 2.06M-word decoder-only gap).
@@ -707,6 +746,9 @@ pub const THUMB32_BRANCH_HINT_MATCH_ENTRIES: &[MatchEntry<CpuState>] = &[
         &B_COND_W,
         &[CoverageGapReason::ImmediateRangeNarrowing { operand: "cond" }],
     ),
+    match_entry_with_guard(&HALF_HINT, |ops| {
+        ops[0] & 1 != 0 || ops[1] == 15 || ops[2] < 64 || (0xc00..=0xcff).contains(&ops[2])
+    }),
     match_entry(&PLD_IMM),
     match_entry(&PLI_IMM),
     match_entry(&PLD_LIT),

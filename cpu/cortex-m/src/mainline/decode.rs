@@ -642,7 +642,7 @@ pub enum DecodedInsn {
         rt: u8,
         imm: i32,
     },
-    /// Preload hint (PLD / PLI). Functionally a NOP on the emulator. Kept
+    /// Memory hint (PLD / PLDW / PLI or reserved). Functionally a NOP on the emulator. Kept
     /// as an explicit variant so the decoder doesn't silently drop them on
     /// firmware that emits the hint encodings.
     PreloadHint,
@@ -2633,21 +2633,19 @@ fn decode_load_store_single(hw1: u16, hw2: u16) -> DecodedInsn {
 
     // Rt=15 with a byte-sized LOAD is the preload hint family (PLD / PLI) —
     // the encoding re-purposes the load-byte / load-signed-byte space as a
-    // hint by setting Rt to PC. Per ARMv8-M ARM C2.4.88/89, PLD/PLI are only
-    // defined for size=00 (byte). Halfword and word encodings with Rt=15
-    // are reserved, not hints.
-    if rt == 15 && l_bit == 1 && size == 0b00 {
-        return DecodedInsn::PreloadHint;
+    // hint by setting Rt to PC. C2.3.7 assigns the halfword hints only
+    // to literal, positive offset, negative offset and register forms.
+    if rt == 15 && l_bit == 1 {
+        let hint_form = rn == 15 || u_bit == 1 || hw2 & 0x0f00 == 0x0c00 || hw2 & 0x0fc0 == 0;
+        if size == 0 || (size == 1 && hint_form) {
+            return DecodedInsn::PreloadHint;
+        }
     }
 
     // Rt=15 is only valid for a word load (LDR.W PC, ... = LoadWritePC, an
     // interworking branch; the executor handles `op == Ldr && rt == 15`),
     // except LDRT (T4 with P:U:W = 110), where t == 15 is UNPREDICTABLE.
-    // Stores with Rt=15 are UNPREDICTABLE. LDRH/LDRSH with Rt=15 are
-    // "unallocated memory hints" in the ARM ARM (execute as NOP); they are
-    // deliberately left Undefined here, as before R-4 (no compiler emits
-    // them; decoding them would change pre-R-4 decoder behaviour without
-    // hardware evidence, THUMB32_COVERAGE.md policy kind 2).
+    // Stores with Rt=15 are UNPREDICTABLE.
     let word_load = s_bit == 0 && size == 0b10 && l_bit == 1;
     let ldrt = rn != 15 && u_bit == 0 && (hw2 & 0x0F00) == 0x0E00;
     if rt == 15 && (!word_load || ldrt) {
@@ -3737,6 +3735,31 @@ mod tests {
     }
 
     #[test]
+    fn halfword_hint_addressing_forms() {
+        for prefix in [0xf830, 0xf930] {
+            for rn in 0..16 {
+                for offset in 0..4096 {
+                    for u in [0, 0x80] {
+                        let hw1 = prefix | u | rn;
+                        let hw2 = 0xf000 | offset;
+                        let expected =
+                            if rn == 15 || u != 0 || matches!(offset,0..=63|0xc00..=0xcff) {
+                                DecodedInsn::PreloadHint
+                            } else {
+                                DecodedInsn::Undefined { halfword: hw1 }
+                            };
+                        assert_eq!(
+                            decode(hw1, Some(hw2)).unwrap(),
+                            expected,
+                            "{hw1:04x} {hw2:04x}"
+                        );
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
     fn decode_pld_immediate_is_preload_hint() {
         // PLD [R1, #0]: hw1 = 11111000 1 00 1 0001 = 0xF891,
         // hw2 = Rt=15 : imm12=0 = 0xF000
@@ -3747,8 +3770,8 @@ mod tests {
     #[test]
     fn decode_ldr_t3_word_rt_pc_is_load_write_pc() {
         // LDR.W PC, [R1] (Rt=15, size=word) is LoadWritePC — an
-        // interworking branch, not a preload hint (PLD/PLI only exist in
-        // the byte space). hw1 = 0xF8D1 (size=10 word, L=1), hw2 = 0xF000.
+        // interworking branch, not a memory hint. hw1 = 0xF8D1 (size=10 word),
+        // hw2 = 0xF000.
         let insn = decode(0xF8D1, Some(0xF000)).unwrap();
         assert_eq!(
             insn,
@@ -3798,14 +3821,6 @@ mod tests {
                 "{insn:?}"
             );
         }
-    }
-
-    #[test]
-    fn decode_ldrh_rt_pc_is_reserved() {
-        // Similarly for halfword: LDRH with Rt=15 is reserved, not PLD.
-        // hw1 = 0xF8B1 (size=01 halfword), hw2 = 0xF000.
-        let insn = decode(0xF8B1, Some(0xF000)).unwrap();
-        assert!(matches!(insn, DecodedInsn::Undefined { .. }));
     }
 
     #[test]

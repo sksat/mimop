@@ -427,13 +427,6 @@ fn secure_transfers_require_the_security_extension() {
                 Err(CpuError::UndefinedInstruction { halfword: hw1 })
             );
         }
-        let (hw1, hw2) = (0xF8B0, 0xF000); // LDRH.W PC, [R0]
-        let (mut state, mut bus) = with_bus::<CortexM4F>(&[hw1, hw2], 0);
-        let mut cache = DecodeCache::<CortexM4F>::new();
-        assert_eq!(
-            step(&mut state, &mut bus, cached, &mut cache),
-            Err(CpuError::UnmodelledInstruction { hw1, hw2 })
-        );
     }
 }
 

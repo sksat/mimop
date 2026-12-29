@@ -35,15 +35,6 @@ pub enum CpuError<P: MainlineProfile> {
     UndefinedInstruction {
         halfword: u16,
     },
-    /// An architecturally *defined* Thumb-32 encoding the emulator does not
-    /// model yet (DSP extension, LDRH/LDRSH-to-PC memory hints — see
-    /// [`super::unmodelled`]). An emulator stop (halt), never delivered
-    /// as UNDEFINSTR: real silicon would execute it. The instruction does
-    /// not retire.
-    UnmodelledInstruction {
-        hw1: u16,
-        hw2: u16,
-    },
     /// SVC instruction. Unlike every other variant this is returned *after*
     /// the SVC retired: PC already points at the next instruction and
     /// ITSTATE has advanced, so the system layer stacks the correct return
@@ -1848,16 +1839,6 @@ pub(crate) fn execute_resolved<Ctx, B: BusAccessor<Ctx>, P: MainlineProfile>(
     let debug_monitor = state.local_monitor;
 
     if should_execute {
-        // A defined encoding the emulator does not model: stop instead of
-        // delivering UNDEFINSTR (`super::unmodelled`).
-        if let DecodedInsn::Undefined { .. } = insn {
-            let (hw1, hw2) = resolved.halfwords();
-            // RP2350 Undefined encodings report a narrow decoded width even
-            // when their fetched encoding was Thumb-32.
-            if decode::is_32bit_prefix(hw1) && super::unmodelled::is_unmodelled_defined(hw1, hw2) {
-                return Err(CpuError::UnmodelledInstruction { hw1, hw2 });
-            }
-        }
         // Commit-on-success (fault step F2): instructions that can fail after
         // a write retain the snapshot and SP-limit checks. Multiword integer
         // transfers may write SP, but check_sp_writeback/check_sp_limit in
@@ -2963,7 +2944,7 @@ fn execute_cold_body<Ctx, B: BusAccessor<Ctx>, P: MainlineProfile>(
         }
 
         DecodedInsn::PreloadHint => {
-            // PLD/PLI are hints; no architectural effect on the emulator.
+            // Memory hints never access the bus.
             Ok(true)
         }
 

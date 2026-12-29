@@ -350,7 +350,9 @@ fn unpredictable_encodings_are_undefined() {
         ("REV.W Rd = SP", 0xFA91, 0xFD81),
         ("SSAT Rd = PC", 0xF301, 0x0F07),
         ("STR.W Rt = PC", 0xF8C0, 0xF004),
-        ("LDRH.W Rt = PC (unallocated hint)", 0xF8B0, 0xF004),
+        ("LDRHT Rt = PC", 0xF830, 0xFE04),
+        ("unallocated register offset", 0xf930, 0xf040),
+        ("LDRSH writeback Rt = PC", 0xf930, 0xfd00),
         ("32-bit CPS (not in M-profile)", 0xF3AF, 0x8600),
     ];
     let mut bad = Vec::new();

@@ -39,7 +39,7 @@
 //! BFARVALID) / IBUSERR. A bus error at an address where silicon *does*
 //! respond but the emulator has no model (unmodelled peripherals, XIP
 //! beyond the flash image, SIO aliases), and `ReadOnly`, stay emulator
-//! stops, as do `Breakpoint`, `Unimplemented`, `UnmodelledInstruction` and
+//! stops, as do `Breakpoint`, `Unimplemented`, `SecureFaultLSERR` and
 //! `DecodeError`. F3 adds `ExecuteNever` (instruction fetch from an XN
 //! region of the default memory map) → MemManage IACCVIOL (no MMFAR);
 //! `RcpFault` is not a synchronous fault — the system layer turns it into
@@ -469,9 +469,7 @@ pub fn address_has_no_slave(address: u32) -> bool {
 /// Map an executor error to an architectural exception cause. `None` means
 /// the error is an emulator/debug stop (halt as before): `Breakpoint`,
 /// `Unimplemented` (incl. DCP ops the emulator does not model),
-/// `UnmodelledInstruction` (defined encodings the emulator does not
-/// implement, currently the LDRH/LDRSH Rt=PC memory hints — never
-/// UNDEFINSTR), `DecodeError` (decoder-internal), `RcpFault` (delivered as
+/// `SecureFaultLSERR`, `DecodeError` (decoder-internal), `RcpFault` (delivered as
 /// NMI on both cores by the system layer, not through this function), and
 /// bus errors the emulator cannot attribute to the firmware (an
 /// address silicon would answer — see [`address_has_no_slave`] — or
@@ -520,7 +518,6 @@ pub fn classify(err: &CpuError) -> Option<FaultCause> {
         | CpuError::FetchError(_)
         | CpuError::DecodeError(_)
         | CpuError::Unimplemented(_)
-        | CpuError::UnmodelledInstruction { .. }
         | CpuError::Breakpoint { .. }
         | CpuError::CoprocessorFault { .. }
         | CpuError::SecureFaultLSERR
@@ -1383,13 +1380,7 @@ mod tests {
             )),
             None
         );
-        assert_eq!(
-            classify(&CpuError::UnmodelledInstruction {
-                hw1: 0xFA90,
-                hw2: 0xF000
-            }),
-            None
-        );
+        assert_eq!(classify(&CpuError::SecureFaultLSERR), None);
     }
 
     #[test]
