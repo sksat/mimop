@@ -21,6 +21,22 @@ pub struct ExecResult {
     pub skip_next: bool,
 }
 
+/// Why an instruction did not complete.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ExecError {
+    Bus(BusError),
+    /// `SPM`, or an opcode the ATmega328P does not define.
+    Unsupported {
+        opcode: u16,
+    },
+}
+
+impl From<BusError> for ExecError {
+    fn from(error: BusError) -> Self {
+        Self::Bus(error)
+    }
+}
+
 /// Execute a single decoded instruction.
 ///
 /// **Important**: The caller must advance `cpu.pc` by the instruction's word
@@ -37,7 +53,7 @@ pub fn execute<Ctx, B: BusAccessor<Ctx> + ?Sized>(
     ctx: &Ctx,
     flash: &[u8],
     insn: DecodedInsn,
-) -> Result<ExecResult, BusError> {
+) -> Result<ExecResult, ExecError> {
     execute_inline(cpu, bus, ctx, flash, insn)
 }
 
@@ -48,7 +64,7 @@ pub(crate) fn execute_inline<Ctx, B: BusAccessor<Ctx> + ?Sized>(
     ctx: &Ctx,
     flash: &[u8],
     insn: DecodedInsn,
-) -> Result<ExecResult, BusError> {
+) -> Result<ExecResult, ExecError> {
     let ok = |cycles: u8| {
         Ok(ExecResult {
             cycles,
@@ -758,7 +774,7 @@ pub(crate) fn execute_inline<Ctx, B: BusAccessor<Ctx> + ?Sized>(
             ok(4)
         }
 
-        DecodedInsn::Unknown { .. } => ok(1), // Treat unknown as NOP
+        DecodedInsn::Unknown { opcode } => Err(ExecError::Unsupported { opcode }),
     }
 }
 

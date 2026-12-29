@@ -11,7 +11,7 @@ use crate::analog_comparator::AvrAnalogComparator;
 use crate::bus::{Atmega328pBus, AvrBusCtx};
 use crate::cpu::decode::{self, Decoded, DecodedInsn};
 use crate::cpu::decode_cache::{self, Class, DecodeCache};
-use crate::cpu::execute::{self, ExecResult};
+use crate::cpu::execute::{self, ExecError, ExecResult};
 use crate::cpu::state::AvrCpuState;
 use crate::eeprom::AvrEeprom;
 use crate::extint::AvrExtInt;
@@ -339,6 +339,25 @@ impl Atmega328pSystem {
         Some(u32::from(word1) | (u32::from(word2) << 16))
     }
 
+    /// Stop on an instruction that did not complete. The caller has already
+    /// advanced PC past it.
+    #[cold]
+    fn halt_on(&mut self, error: ExecError) {
+        self.halted = true;
+        self.halt_reason = Some(match error {
+            ExecError::Bus(error) => format!("Bus error: {error:?}"),
+            ExecError::Unsupported { opcode } => {
+                self.cpu.pc -= 1;
+                let name = match opcode {
+                    0x95E8 | 0x95F8 => "SPM".into(),
+                    _ => format!("opcode 0x{opcode:04X}"),
+                };
+                let address = self.cpu.pc * 2;
+                format!("unsupported: {name} at byte address 0x{address:04X}")
+            }
+        });
+    }
+
     /// Execute one instruction.
     ///
     /// Fetch → decode → advance PC → execute → sync peripherals → advance tick.
@@ -433,8 +452,7 @@ impl Atmega328pSystem {
                 }
             }
             Err(e) => {
-                self.halted = true;
-                self.halt_reason = Some(format!("Bus error: {:?}", e));
+                self.halt_on(e);
                 None
             }
         }
@@ -630,8 +648,7 @@ impl Atmega328pSystem {
                 }
             }
             Err(e) => {
-                self.halted = true;
-                self.halt_reason = Some(format!("Bus error: {:?}", e));
+                self.halt_on(e);
                 None
             }
         }
@@ -681,7 +698,7 @@ impl Atmega328pSystem {
         bus: &mut Atmega328pBus,
         flash: &[u8],
         insn: DecodedInsn,
-    ) -> Result<ExecResult, mimop_core::bus::BusError> {
+    ) -> Result<ExecResult, ExecError> {
         match Self::cpu_io(cpu, insn) {
             Some(result) => Ok(result),
             None => execute::execute_inline(cpu, bus, &AvrBusCtx, flash, insn),
@@ -811,8 +828,7 @@ impl Atmega328pSystem {
                     Ok(result) => result,
                     Err(e) => {
                         // Eligibility excludes bus errors; retain a defensive stop.
-                        self.halted = true;
-                        self.halt_reason = Some(format!("Bus error: {:?}", e));
+                        self.halt_on(e);
                         break 'window WindowExit::Halted;
                     }
                 };
@@ -868,8 +884,7 @@ impl Atmega328pSystem {
                 Ok(result) => result,
                 Err(e) => {
                     // Eligibility excludes bus errors; retain a defensive stop.
-                    self.halted = true;
-                    self.halt_reason = Some(format!("Bus error: {:?}", e));
+                    self.halt_on(e);
                     return false;
                 }
             };
@@ -2203,6 +2218,32 @@ mod tests {
         sys.step_one();
         assert!(!sys.is_halted());
         assert!(sys.current_tick.0 > 0);
+    }
+
+    #[test]
+    fn unmodelled_instructions_halt_with_a_reason() {
+        type Run = fn(&mut Atmega328pSystem);
+        let runs: [Run; 3] = [
+            |sys| while sys.step_one().is_some() {},
+            |sys| while sys.step_one_reference().is_some() {},
+            |sys| sys.run_until(Tick(1000)),
+        ];
+        for (opcode, name) in [
+            (0x95E8u16, "SPM"),
+            (0x95F8, "SPM"),
+            (0x0001, "opcode 0x0001"),
+        ] {
+            for run in runs {
+                let mut sys = Atmega328pSystem::new();
+                sys.load_flash(2, &opcode.to_le_bytes());
+                run(&mut sys);
+                assert_eq!(
+                    sys.halt_reason(),
+                    Some(format!("unsupported: {name} at byte address 0x0002").as_str())
+                );
+                assert_eq!((sys.cpu.pc, sys.current_tick), (1, Tick(1)));
+            }
+        }
     }
 
     #[test]
