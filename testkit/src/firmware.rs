@@ -275,10 +275,53 @@ pub fn build_pico_sdk_rp2040(manifest_dir: &str) -> Option<SdkElfs> {
 }
 
 fn build_pico_sdk_examples(manifest_dir: &str, rp2040: bool) -> Option<SdkElfs> {
+    let (out, _lock) = build_sdk_project(manifest_dir, rp2040, "firmware-sdk")?;
+    let elfs = SdkElfs {
+        hello_serial: read_elf(&out.join("hello_serial.elf")),
+        blink: read_elf(&out.join("blink.elf")),
+        flash_program: read_elf(&out.join("flash_program.elf")),
+        hello_timer: read_elf(&out.join("hello_timer.elf")),
+        hello_watchdog: read_elf(&out.join("hello_watchdog.elf")),
+        uart_advanced: read_elf(&out.join("uart_advanced.elf")),
+        hello_adc: read_elf(&out.join("hello_adc.elf")),
+        onboard_temperature: read_elf(&out.join("onboard_temperature.elf")),
+        pwm_led_fade: read_elf(&out.join("pwm_led_fade.elf")),
+    };
+    Some(elfs)
+}
+
+pub struct UsbElfs {
+    pub hello: Vec<u8>,
+    pub dual_ports: Vec<u8>,
+}
+
+pub fn build_rp2040_usb(manifest_dir: &str) -> Option<UsbElfs> {
+    let (out, _lock) = build_sdk_project(manifest_dir, true, "firmware-usb")?;
+    Some(UsbElfs {
+        hello: read_elf(&out.join("hello_usb.elf")),
+        dual_ports: read_elf(&out.join("cdc_dual_ports.elf")),
+    })
+}
+
+fn build_sdk_project(
+    manifest_dir: &str,
+    rp2040: bool,
+    project: &str,
+) -> Option<(PathBuf, std::fs::File)> {
     let workspace = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
     let sdk = pico_sdk_path();
     let examples = workspace.join("third_party/pico-examples");
     let sdk = require_pico_sdk(&sdk)?;
+    if project == "firmware-usb"
+        && !sdk
+            .join("lib/tinyusb/examples/device/cdc_dual_ports/src/main.c")
+            .exists()
+    {
+        require_toolchain_or_skip(
+            "Missing third_party/pico-sdk/lib/tinyusb. Run git -C third_party/pico-sdk submodule update --init --depth 1 lib/tinyusb",
+        );
+        return None;
+    }
     if !examples.join("hello_world/serial/hello_serial.c").exists() {
         require_toolchain_or_skip(
             "pico-examples submodule not initialised; run \
@@ -291,7 +334,8 @@ fn build_pico_sdk_examples(manifest_dir: &str, rp2040: bool) -> Option<SdkElfs> 
     }
     let manifest = Path::new(manifest_dir);
     let candidates = [
-        manifest.join("tests/firmware-sdk"),
+        manifest.join("tests").join(project),
+        workspace.join("soc/rp2040/tests").join(project),
         manifest.join("../../soc/rp2350/tests/firmware-sdk"),
         manifest.join("../soc/rp2350/tests/firmware-sdk"),
     ];
@@ -368,19 +412,7 @@ fn build_pico_sdk_examples(manifest_dir: &str, rp2040: bool) -> Option<SdkElfs> 
             .args(["-j", &jobs])
             .env("PICO_SDK_PATH", &sdk),
     );
-    let elfs = SdkElfs {
-        hello_serial: read_elf(&out.join("hello_serial.elf")),
-        blink: read_elf(&out.join("blink.elf")),
-        flash_program: read_elf(&out.join("flash_program.elf")),
-        hello_timer: read_elf(&out.join("hello_timer.elf")),
-        hello_watchdog: read_elf(&out.join("hello_watchdog.elf")),
-        uart_advanced: read_elf(&out.join("uart_advanced.elf")),
-        hello_adc: read_elf(&out.join("hello_adc.elf")),
-        onboard_temperature: read_elf(&out.join("onboard_temperature.elf")),
-        pwm_led_fade: read_elf(&out.join("pwm_led_fade.elf")),
-    };
-    drop(lock);
-    Some(elfs)
+    Some((out, lock))
 }
 
 fn pinned_pico_sdk_path() -> PathBuf {
@@ -1636,6 +1668,7 @@ pub fn build_pio_hex(manifest_dir: &str, env_name: &str) -> Option<Vec<u8>> {
 
 /// ELFs built from the standalone RP2040 Embassy workspace.
 pub struct EmbassyElfs {
+    pub usb_serial: Vec<u8>,
     pub hello: Vec<u8>,
     pub uart_irq: Vec<u8>,
 }
@@ -1697,11 +1730,11 @@ pub fn build_embassy(manifest_dir: &str) -> Option<EmbassyElfs> {
             .args(["build", "--release", "--bins", "--locked", "--target-dir"])
             .arg(dir.join("target"))
             .current_dir(dir)
-            .env_remove("CARGO_TARGET_DIR")
-            .env_remove("CARGO_NET_OFFLINE"),
+            .env_remove("CARGO_TARGET_DIR"),
     );
     let elf_dir = dir.join("target/thumbv6m-none-eabi/release");
     Some(EmbassyElfs {
+        usb_serial: read_elf(&elf_dir.join("usb_serial")),
         hello: read_elf(&elf_dir.join("embassy_hello")),
         uart_irq: read_elf(&elf_dir.join("embassy_uart_irq")),
     })

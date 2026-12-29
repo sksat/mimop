@@ -184,9 +184,18 @@ jobs:
         run: cargo doc --workspace --no-deps
         env:
           RUSTDOCFLAGS: -D warnings
-      # cmake is preinstalled on ubuntu-24.04; pico-sdk and pico-examples submodules are non-recursive.
       - name: Initialise pico-sdk / pico-examples submodules
         run: git submodule update --init third_party/pico-sdk third_party/pico-examples
+      - name: Initialise pinned TinyUSB for RP2040 CDC firmware
+        run: |
+          cd third_party/pico-sdk
+          sha=$(git rev-parse HEAD:lib/tinyusb)
+          url=$(git config -f .gitmodules submodule.tinyusb.url)
+          git -C lib/tinyusb init -q
+          git -C lib/tinyusb remote add origin "$url"
+          git -C lib/tinyusb sparse-checkout set src hw/bsp/rp2040 examples/device/cdc_dual_ports
+          git -C lib/tinyusb fetch -q --depth 1 --filter=blob:none origin "$sha"
+          git -C lib/tinyusb checkout -q FETCH_HEAD
       - run: cargo test --workspace
         env:
           # Full debug info made the test build the largest user of runner
