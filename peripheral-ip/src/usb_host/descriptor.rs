@@ -1,4 +1,20 @@
 use super::*;
+pub(super) const DEVICE: u8 = 1;
+pub(super) const CONFIGURATION: u8 = 2;
+pub(super) const DEVICE_LENGTH: u8 = 18;
+pub(super) const CONFIG_LENGTH: u8 = 9;
+const INTERFACE: u8 = 4;
+const ENDPOINT: u8 = 5;
+const INTERFACE_ASSOCIATION: u8 = 11;
+const CS_INTERFACE: u8 = 0x24;
+const CDC_UNION: u8 = 6;
+const COMMUNICATIONS: u8 = 2;
+const ACM: u8 = 2;
+const CDC_DATA: u8 = 10;
+const BULK: u8 = 2;
+const TRANSFER_TYPE: u8 = 3;
+const ENDPOINT_NUMBER: u8 = 15;
+const RESERVED: u8 = 0x70;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub(super) struct Pipe {
@@ -22,11 +38,15 @@ struct Interface {
     output: Option<Pipe>,
 }
 pub(super) fn header(b: &[u8]) -> Result<usize, Status> {
-    if b.len() < 9 || b[0] != 9 || b[1] != 2 || b[5] == 0 {
+    if b.len() < CONFIG_LENGTH as usize
+        || b[0] != CONFIG_LENGTH
+        || b[1] != CONFIGURATION
+        || b[5] == 0
+    {
         return Err(Status::Malformed);
     }
     let len = u16::from_le_bytes([b[2], b[3]]) as usize;
-    if len < 9 {
+    if len < CONFIG_LENGTH as usize {
         return Err(Status::Malformed);
     }
     Ok(len)
@@ -41,7 +61,7 @@ pub(super) fn parse(b: &[u8]) -> Result<Option<Cdc>, Status> {
     let mut functions = Vec::new();
     let mut groups = [None; 256];
     let mut current = None;
-    let mut rest = &b[9..];
+    let mut rest = &b[CONFIG_LENGTH as usize..];
     while !rest.is_empty() {
         let n = rest[0] as usize;
         if n < 2 || n > rest.len() {
@@ -50,7 +70,7 @@ pub(super) fn parse(b: &[u8]) -> Result<Option<Cdc>, Status> {
         let (d, tail) = rest.split_at(n);
         rest = tail;
         match d[1] {
-            11 => {
+            INTERFACE_ASSOCIATION => {
                 if n < 8 || d[3] == 0 {
                     return Err(Status::Malformed);
                 }
@@ -65,15 +85,15 @@ pub(super) fn parse(b: &[u8]) -> Result<Option<Cdc>, Status> {
                 }
                 current = None;
             }
-            4 => {
+            INTERFACE => {
                 if n < 9 {
                     return Err(Status::Malformed);
                 }
                 current = (d[3] == 0).then_some(d[2]);
                 if let Some(i) = current {
                     let iface = Interface {
-                        acm: d[5..7] == [2, 2],
-                        data: d[5] == 10,
+                        acm: d[5..7] == [COMMUNICATIONS, ACM],
+                        data: d[5] == CDC_DATA,
                         iad: groups[i as usize],
                         ..Default::default()
                     };
@@ -85,7 +105,7 @@ pub(super) fn parse(b: &[u8]) -> Result<Option<Cdc>, Status> {
                     }
                 }
             }
-            36 if d.get(2) == Some(&6) => {
+            CS_INTERFACE if d.get(2) == Some(&CDC_UNION) => {
                 if let Some(i) = current {
                     let iface = interfaces.get_mut(&i).unwrap();
                     if iface.acm {
@@ -96,25 +116,25 @@ pub(super) fn parse(b: &[u8]) -> Result<Option<Cdc>, Status> {
                     }
                 }
             }
-            5 => {
+            ENDPOINT => {
                 if n < 7 {
                     return Err(Status::Malformed);
                 }
                 if let Some(i) = current {
                     let iface = interfaces.get_mut(&i).unwrap();
-                    if iface.data && d[3] & 3 == 2 {
+                    if iface.data && d[3] & TRANSFER_TYPE == BULK {
                         let p = Pipe {
-                            ep: d[2] & 15,
+                            ep: d[2] & ENDPOINT_NUMBER,
                             size: d[4],
                         };
                         if p.ep == 0
-                            || d[2] & 0x70 != 0
+                            || d[2] & RESERVED != 0
                             || d[5] != 0
                             || !matches!(p.size, 8 | 16 | 32 | 64)
                         {
                             return Err(Status::Malformed);
                         }
-                        let slot = if d[2] & 128 != 0 {
+                        let slot = if d[2] & DIRECTION_IN != 0 {
                             &mut iface.input
                         } else {
                             &mut iface.output
@@ -125,7 +145,7 @@ pub(super) fn parse(b: &[u8]) -> Result<Option<Cdc>, Status> {
                     }
                 }
             }
-            2 => return Err(Status::Malformed),
+            CONFIGURATION => return Err(Status::Malformed),
             _ => {}
         }
     }

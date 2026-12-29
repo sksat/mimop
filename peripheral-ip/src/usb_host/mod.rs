@@ -21,6 +21,7 @@ mod tests;
 
 // 100 ms attach debounce, 10 ms reset, 10 ms recovery. SOF starts
 // after reset. Address recovery occupies two whole frames.
+const DIRECTION_IN: u8 = 0x80;
 const FRAME: u64 = 12000;
 const DEBOUNCE: u64 = 100 * FRAME;
 const RESET: u64 = 10 * FRAME;
@@ -147,7 +148,7 @@ impl Host {
         let c = self.cdc?;
         let input = (i == 1) == (c.input.ep < c.output.ep);
         if self.halted.contains(&if input {
-            c.input.ep | 0x80
+            c.input.ep | DIRECTION_IN
         } else {
             c.output.ep
         }) {
@@ -268,7 +269,7 @@ impl Host {
         match answer {
             Answer::Stall if token.ep != 0 => {
                 self.halted.push_back(if token.kind == Kind::In {
-                    token.ep | 0x80
+                    token.ep | DIRECTION_IN
                 } else {
                     token.ep
                 });
@@ -380,7 +381,7 @@ impl RestoreState for Host {
             || self.halted.len() > 2
             || self.halted.iter().any(|&ep| {
                 self.cdc
-                    .is_none_or(|c| ep != c.output.ep && ep != c.input.ep | 0x80)
+                    .is_none_or(|c| ep != c.output.ep && ep != c.input.ep | DIRECTION_IN)
             })
             || self.halted.len() == 2 && self.halted[0] == self.halted[1]
             || !pipes

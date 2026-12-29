@@ -1,4 +1,14 @@
 use super::*;
+use descriptor::{CONFIG_LENGTH, CONFIGURATION, DEVICE, DEVICE_LENGTH};
+const CLASS_INTERFACE: u8 = 0x21;
+const RECIPIENT_ENDPOINT: u8 = 2;
+const CLEAR_FEATURE: u8 = 1;
+const ENDPOINT_HALT: u8 = 0;
+const SET_ADDRESS: u8 = 5;
+const GET_DESCRIPTOR: u8 = 6;
+const SET_CONFIGURATION: u8 = 9;
+const SET_LINE_CODING: u8 = 0x20;
+const SET_CONTROL_LINE_STATE: u8 = 0x22;
 
 const CODING: [u8; 7] = [0, 194, 1, 0, 0, 0, 8];
 
@@ -39,7 +49,7 @@ impl Host {
             if !success {
                 // Give the other pipe a turn before retrying recovery.
                 self.halted.push_back(ep);
-            } else if ep & 0x80 != 0 {
+            } else if ep & DIRECTION_IN != 0 {
                 self.input_pid = Pid::Data0;
             } else {
                 self.output_pid = Pid::Data0;
@@ -48,20 +58,20 @@ impl Host {
         self.start(Request::Idle);
         self.schedule_control();
     }
-    pub(super) fn start(&mut self, r: Request) {
+    pub(super) fn start(&mut self, request: Request) {
         use Request::*;
         let c = &mut self.control;
-        c.request = r;
+        c.request = request;
         c.phase = Phase::Setup;
         c.pid = Pid::Data1;
         c.bytes.clear();
-        c.length = match r {
+        c.length = match request {
             Probe => {
                 c.size = 8;
                 8
             }
-            Device => 18,
-            Header => 9,
+            Device => DEVICE_LENGTH.into(),
+            Header => CONFIG_LENGTH.into(),
             Config => c.length,
             Coding => 7,
             Lines => {
@@ -77,13 +87,40 @@ impl Host {
         let [lo, hi] = c.length.to_le_bytes();
         Some(match c.request {
             Idle => return None,
-            ClearHalt(ep) => [2, 1, 0, 0, ep, 0, 0, 0],
-            Probe | Device => [128, 6, 0, 1, 0, 0, lo, hi],
-            Address => [0, 5, 1, 0, 0, 0, 0, 0],
-            Header | Config => [128, 6, 0, 2, 0, 0, lo, hi],
-            Configure => [0, 9, self.configuration, 0, 0, 0, 0, 0],
-            Coding => [33, 32, 0, 0, self.cdc?.interface, 0, 7, 0],
-            Lines => [33, 34, u8::from(c.lines), 0, self.cdc?.interface, 0, 0, 0],
+            ClearHalt(ep) => [
+                RECIPIENT_ENDPOINT,
+                CLEAR_FEATURE,
+                ENDPOINT_HALT,
+                0,
+                ep,
+                0,
+                0,
+                0,
+            ],
+            Probe | Device => [DIRECTION_IN, GET_DESCRIPTOR, 0, DEVICE, 0, 0, lo, hi],
+            Address => [0, SET_ADDRESS, 1, 0, 0, 0, 0, 0],
+            Header | Config => [DIRECTION_IN, GET_DESCRIPTOR, 0, CONFIGURATION, 0, 0, lo, hi],
+            Configure => [0, SET_CONFIGURATION, self.configuration, 0, 0, 0, 0, 0],
+            Coding => [
+                CLASS_INTERFACE,
+                SET_LINE_CODING,
+                0,
+                0,
+                self.cdc?.interface,
+                0,
+                7,
+                0,
+            ],
+            Lines => [
+                CLASS_INTERFACE,
+                SET_CONTROL_LINE_STATE,
+                u8::from(c.lines),
+                0,
+                self.cdc?.interface,
+                0,
+                0,
+                0,
+            ],
         })
     }
     pub(super) fn control_token(&self) -> Option<Token> {
@@ -94,7 +131,9 @@ impl Host {
             Phase::Data if c.request == Request::Coding => {
                 Kind::Out(c.pid, Packet::new(&CODING).unwrap())
             }
-            Phase::Status if setup[0] & 128 != 0 => Kind::Out(Pid::Data1, Packet::default()),
+            Phase::Status if setup[0] & DIRECTION_IN != 0 => {
+                Kind::Out(Pid::Data1, Packet::default())
+            }
             _ => Kind::In,
         };
         Some(Token {
@@ -138,7 +177,7 @@ impl Host {
                 let next = match c.request {
                     Probe | Device => {
                         if b.len() != usize::from(c.length)
-                            || b[..2] != [18, 1]
+                            || b[..2] != [DEVICE_LENGTH, DEVICE]
                             || !matches!(b[7], 8 | 16 | 32 | 64)
                         {
                             return Err(Status::Malformed);
@@ -202,10 +241,10 @@ impl Host {
         let (length, address) = match c.request {
             Idle => (0, self.address),
             Probe => (8, 0),
-            Device => (18, 0),
+            Device => (DEVICE_LENGTH.into(), 0),
             Address => (0, 0),
-            Header => (9, 1),
-            Config if c.length >= 9 => (c.length, 1),
+            Header => (CONFIG_LENGTH.into(), 1),
+            Config if c.length >= CONFIG_LENGTH.into() => (c.length, 1),
             Config => return false,
             ClearHalt(ep) if self.halted.front() != Some(&ep) => return false,
             ClearHalt(_) | Configure | Lines => (0, 1),

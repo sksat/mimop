@@ -24,19 +24,8 @@ pub enum Variant {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct UnsupportedHostMode;
 
-const MAIN: usize = 0x40 / 4;
-const SIE: usize = 0x4c / 4;
-const STATUS: usize = 0x50 / 4;
-const DONE: usize = 0x58 / 4;
-const CPU: usize = 0x5c / 4;
-const ABORT: usize = 0x60 / 4;
-const ARM: usize = 0x68 / 4;
-const EVENTS: usize = 0x70 / 4;
-const WATCHDOG: usize = 0x114 / 4;
-const FIRED: u32 = 1 << 20;
-const ENABLE: u32 = 1 << 18;
-const CONNECTED: u32 = 1 << 16;
-const SUSPENDED: u32 = 16;
+mod registers;
+use registers::*;
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Controller {
@@ -44,7 +33,7 @@ pub struct Controller {
     #[serde(with = "mimop_core::state::array")]
     ram: [u8; 4096],
     #[serde(with = "mimop_core::state::array")]
-    r: [u32; 70],
+    registers: [u32; 70],
     cable: bool,
     clock: bool,
     vbus: bool,
@@ -56,19 +45,19 @@ pub struct Controller {
 }
 impl Controller {
     pub fn new(variant: Variant) -> Self {
-        let mut r = [0; 70];
-        r[0x84 / 4] = 0x1f1f;
-        r[0x6c / 4] = 0x100010;
+        let mut registers = [0; 70];
+        registers[USBPHY_TRIM] = USBPHY_TRIM_DM_PULLDN_TRIM | USBPHY_TRIM_DP_PULLDN_TRIM;
+        registers[NAK_POLL] = 0x100010;
         if variant == Variant::Rp2350 {
-            r[MAIN] = 4;
-            r[SIE] = 0x8000;
-            r[0x74 / 4] = 1;
-            r[0x88 / 4] = 248;
+            registers[MAIN_CTRL] = MAIN_CTRL_PHY_ISO;
+            registers[SIE_CTRL] = SIE_CTRL_PULLDOWN_EN;
+            registers[USB_MUXING] = USB_MUXING_TO_PHY;
+            registers[LINESTATE_TUNING] = 248;
         }
         Self {
             variant,
             ram: [0; 4096],
-            r,
+            registers,
             cable: false,
             clock: false,
             vbus: false,
@@ -82,7 +71,7 @@ impl Controller {
     pub fn variant(&self) -> Variant {
         self.variant
     }
-    fn newer(&self) -> bool {
+    fn is_rp2350(&self) -> bool {
         self.variant == Variant::Rp2350
     }
     pub fn reset(&mut self) {
@@ -103,21 +92,29 @@ impl Controller {
         self.vbus = vbus;
         self.refresh();
     }
-    fn level(&mut self, mask: u32, high: bool, irq: u32) {
-        if (self.r[STATUS] & mask != 0) != high {
-            self.r[STATUS] ^= mask;
+    fn update_status(&mut self, mask: u32, high: bool, irq: u32) {
+        if (self.registers[SIE_STATUS] & mask != 0) != high {
+            self.registers[SIE_STATUS] ^= mask;
             self.edges |= irq;
         }
     }
     fn refresh(&mut self) {
-        let p = self.r[0x78 / 4];
+        let p = self.registers[USB_PWR];
         let link = self.pull_up();
-        self.level(1, if p & 8 != 0 { p & 4 != 0 } else { self.vbus }, 0);
-        if !link && self.r[STATUS] & CONNECTED != 0 {
+        self.update_status(
+            SIE_STATUS_VBUS_DETECTED,
+            if p & USB_PWR_VBUS_DETECT_OVERRIDE_EN != 0 {
+                p & USB_PWR_VBUS_DETECT != 0
+            } else {
+                self.vbus
+            },
+            0,
+        );
+        if !link && self.registers[SIE_STATUS] & SIE_STATUS_CONNECTED != 0 {
             self.cancel();
-            self.level(SUSPENDED, true, 1 << 14);
+            self.update_status(SIE_STATUS_SUSPENDED, true, INTR_DEV_SUSPEND);
         }
-        self.level(CONNECTED, link, 1 << 13);
+        self.update_status(SIE_STATUS_CONNECTED, link, INTR_DEV_CONN_DIS);
     }
     fn cancel(&mut self) {
         self.pending = None;
@@ -132,117 +129,240 @@ impl Controller {
     pub fn advance(&mut self, at: u64) {
         if self.deadline.is_some_and(|limit| at >= limit) {
             self.deadline = None;
-            self.r[WATCHDOG] |= FIRED;
-            if self.r[WATCHDOG] & (1 << 19) != 0 {
+            self.registers[DEV_SM_WATCHDOG] |= DEV_SM_WATCHDOG_FIRED;
+            if self.registers[DEV_SM_WATCHDOG] & DEV_SM_WATCHDOG_RESET != 0 {
                 self.cancel();
             }
         }
     }
     fn raw(&self) -> u32 {
-        let mut bits = self.edges | ((self.r[WATCHDOG] & FIRED) << 2);
+        let mut bits = self.edges
+            | if self.registers[DEV_SM_WATCHDOG] & DEV_SM_WATCHDOG_FIRED != 0 {
+                INTR_DEV_SM_WATCHDOG_FIRED
+            } else {
+                0
+            };
         for (src, dst) in [
-            (18, 3),
-            (31, 5),
-            (27, 6),
-            (26, 7),
-            (25, 8),
-            (24, 9),
-            (29, 10),
-            (0, 11),
-            (19, 12),
-            (11, 15),
-            (17, 16),
-            (12, 20),
-            (23, 21),
+            (SIE_STATUS_TRANS_COMPLETE, INTR_TRANS_COMPLETE),
+            (SIE_STATUS_DATA_SEQ_ERROR, INTR_ERROR_DATA_SEQ),
+            (SIE_STATUS_RX_TIMEOUT, INTR_ERROR_RX_TIMEOUT),
+            (SIE_STATUS_RX_OVERFLOW, INTR_ERROR_RX_OVERFLOW),
+            (SIE_STATUS_BIT_STUFF_ERROR, INTR_ERROR_BIT_STUFF),
+            (SIE_STATUS_CRC_ERROR, INTR_ERROR_CRC),
+            (SIE_STATUS_STALL_REC, INTR_STALL),
+            (SIE_STATUS_VBUS_DETECTED, INTR_VBUS_DETECT),
+            (SIE_STATUS_BUS_RESET, INTR_BUS_RESET),
+            (SIE_STATUS_RESUME, INTR_DEV_RESUME_FROM_HOST),
+            (SIE_STATUS_SETUP_REC, INTR_SETUP_REQ),
+            (SIE_STATUS_RX_SHORT_PACKET, INTR_RX_SHORT_PACKET),
+            (SIE_STATUS_ENDPOINT_ERROR, INTR_ENDPOINT_ERROR),
         ] {
-            bits |= ((self.r[STATUS] >> src) & 1) << dst;
+            bits |= if self.registers[SIE_STATUS] & src != 0 {
+                dst
+            } else {
+                0
+            };
         }
-        for (reg, dst) in [(DONE, 4), (ABORT + 1, 18), (EVENTS, 19)] {
-            bits |= u32::from(self.r[reg] != 0) << dst;
+        for (reg, dst) in [
+            (BUFF_STATUS, INTR_BUFF_STATUS),
+            (EP_ABORT_DONE, INTR_ABORT_DONE),
+            (EP_STATUS_STALL_NAK, INTR_EP_STALL_NAK),
+        ] {
+            bits |= if self.registers[reg] != 0 { dst } else { 0 };
         }
         bits
     }
     fn ints(&self) -> u32 {
-        self.raw() & self.r[0x90 / 4] | self.r[0x94 / 4]
+        self.raw() & self.registers[INTE] | self.registers[INTF]
     }
     pub fn irq(&self) -> bool {
         self.ints() != 0
     }
     pub fn read(&mut self, offset: usize, at: u64) -> u32 {
         self.advance(at);
-        match offset {
-            0x108 if self.newer() => u32::from(self.pending.is_some()),
-            0x48 => {
-                self.edges &= !(1 << 17);
-                self.r[0x48 / 4]
+        if !offset.is_multiple_of(4) {
+            return 0;
+        }
+        match offset / 4 {
+            SM_STATE if self.is_rp2350() => u32::from(self.pending.is_some()),
+            SOF_RD => {
+                self.edges &= !(INTR_DEV_SOF);
+                self.registers[SOF_RD]
             }
-            0x8c => self.raw(),
-            0x98 => self.ints(),
-            0x100 if self.newer() => timestamp(at),
-            _ if offset.is_multiple_of(4) => self.r.get(offset / 4).copied().unwrap_or(0),
-            _ => 0,
+            INTR => self.raw(),
+            INTS => self.ints(),
+            SOF_TIMESTAMP_RAW if self.is_rp2350() => timestamp(at),
+            _ => self.registers.get(offset / 4).copied().unwrap_or(0),
         }
     }
     fn mask(&self, offset: usize) -> u32 {
-        match offset {
-            0 => 0xf007f,
-            4..=0x3c => 0x060f007f,
-            0x40 => {
-                if self.newer() {
-                    0x80000007
-                } else {
-                    0x80000003
-                }
+        match offset / 4 {
+            ADDR_ENDP => ADDR_ENDP_ENDPOINT | ADDR_ENDP_ADDRESS,
+            ADDR_ENDP1..=ADDR_ENDP15 => {
+                ADDR_ENDP1_INTEP_PREAMBLE
+                    | ADDR_ENDP1_INTEP_DIR
+                    | ADDR_ENDP1_ENDPOINT
+                    | ADDR_ENDP1_ADDRESS
             }
-            0x4c => {
-                if self.newer() {
-                    0xff0f8f4e
-                } else {
-                    0xff078f4e
-                }
+            MAIN_CTRL => {
+                MAIN_CTRL_SIM_TIMING
+                    | MAIN_CTRL_HOST_NDEVICE
+                    | MAIN_CTRL_CONTROLLER_EN
+                    | if self.is_rp2350() {
+                        MAIN_CTRL_PHY_ISO
+                    } else {
+                        0
+                    }
             }
-            0x54 => 0xfffe,
-            0x60 => u32::MAX,
-            0x68 => 3,
-            0x6c => {
-                if self.newer() {
-                    0x07ff03ff
-                } else {
-                    0x03ff03ff
-                }
+            SIE_CTRL => {
+                SIE_CTRL_EP0_INT_STALL
+                    | SIE_CTRL_EP0_DOUBLE_BUF
+                    | SIE_CTRL_EP0_INT_1BUF
+                    | SIE_CTRL_EP0_INT_2BUF
+                    | SIE_CTRL_EP0_INT_NAK
+                    | SIE_CTRL_DIRECT_EN
+                    | SIE_CTRL_DIRECT_DP
+                    | SIE_CTRL_DIRECT_DM
+                    | SIE_CTRL_TRANSCEIVER_PD
+                    | SIE_CTRL_RPU_OPT
+                    | SIE_CTRL_PULLUP_EN
+                    | SIE_CTRL_PULLDOWN_EN
+                    | SIE_CTRL_VBUS_EN
+                    | SIE_CTRL_KEEP_ALIVE_EN
+                    | SIE_CTRL_SOF_EN
+                    | SIE_CTRL_SOF_SYNC
+                    | SIE_CTRL_PREAMBLE_EN
+                    | SIE_CTRL_RECEIVE_DATA
+                    | SIE_CTRL_SEND_DATA
+                    | SIE_CTRL_SEND_SETUP
+                    | if self.is_rp2350() {
+                        SIE_CTRL_EP0_STOP_ON_SHORT_PACKET
+                    } else {
+                        0
+                    }
             }
-            0x74 => {
-                if self.newer() {
-                    0x8000001f
-                } else {
-                    15
-                }
+            INT_EP_CTRL => INT_EP_CTRL_INT_EP_ACTIVE,
+            EP_ABORT => u32::MAX,
+            EP_STALL_ARM => EP_STALL_ARM_EP0_IN | EP_STALL_ARM_EP0_OUT,
+            NAK_POLL => {
+                NAK_POLL_DELAY_FS
+                    | NAK_POLL_DELAY_LS
+                    | if self.is_rp2350() {
+                        NAK_POLL_STOP_EPX_ON_NAK
+                    } else {
+                        0
+                    }
             }
-            0x78 => 63,
-            0x7c => {
-                if self.newer() {
-                    0x0380ff77
-                } else {
-                    0xff77
-                }
+            USB_MUXING => {
+                USB_MUXING_SOFTCON
+                    | USB_MUXING_TO_DIGITAL_PAD
+                    | USB_MUXING_TO_EXTPHY
+                    | USB_MUXING_TO_PHY
+                    | if self.is_rp2350() {
+                        USB_MUXING_SWAP_DPDM | USB_MUXING_USBPHY_AS_GPIO
+                    } else {
+                        0
+                    }
             }
-            0x80 => {
-                if self.newer() {
-                    0x79fff
-                } else {
-                    0x9fff
-                }
+            USB_PWR => {
+                USB_PWR_OVERCURR_DETECT_EN
+                    | USB_PWR_OVERCURR_DETECT
+                    | USB_PWR_VBUS_DETECT_OVERRIDE_EN
+                    | USB_PWR_VBUS_DETECT
+                    | USB_PWR_VBUS_EN_OVERRIDE_EN
+                    | USB_PWR_VBUS_EN
             }
-            0x84 => 0x1f1f,
-            0x88 if self.newer() => 0xfff,
-            0x90 | 0x94 => {
-                if self.newer() {
-                    0xffffff
-                } else {
-                    0xfffff
-                }
+            USBPHY_DIRECT => {
+                USBPHY_DIRECT_TX_DIFFMODE
+                    | USBPHY_DIRECT_TX_FSSLEW
+                    | USBPHY_DIRECT_TX_PD
+                    | USBPHY_DIRECT_RX_PD
+                    | USBPHY_DIRECT_TX_DM
+                    | USBPHY_DIRECT_TX_DP
+                    | USBPHY_DIRECT_TX_DM_OE
+                    | USBPHY_DIRECT_TX_DP_OE
+                    | USBPHY_DIRECT_DM_PULLDN_EN
+                    | USBPHY_DIRECT_DM_PULLUP_EN
+                    | USBPHY_DIRECT_DM_PULLUP_HISEL
+                    | USBPHY_DIRECT_DP_PULLDN_EN
+                    | USBPHY_DIRECT_DP_PULLUP_EN
+                    | USBPHY_DIRECT_DP_PULLUP_HISEL
+                    | if self.is_rp2350() {
+                        USBPHY_DIRECT_RX_DM_OVERRIDE
+                            | USBPHY_DIRECT_RX_DP_OVERRIDE
+                            | USBPHY_DIRECT_RX_DD_OVERRIDE
+                    } else {
+                        0
+                    }
             }
-            0x114 if self.newer() => 0xfffff,
+            USBPHY_DIRECT_OVERRIDE => {
+                USBPHY_DIRECT_OVERRIDE_TX_DIFFMODE_OVERRIDE_EN
+                    | USBPHY_DIRECT_OVERRIDE_DM_PULLUP_OVERRIDE_EN
+                    | USBPHY_DIRECT_OVERRIDE_TX_FSSLEW_OVERRIDE_EN
+                    | USBPHY_DIRECT_OVERRIDE_TX_PD_OVERRIDE_EN
+                    | USBPHY_DIRECT_OVERRIDE_RX_PD_OVERRIDE_EN
+                    | USBPHY_DIRECT_OVERRIDE_TX_DM_OVERRIDE_EN
+                    | USBPHY_DIRECT_OVERRIDE_TX_DP_OVERRIDE_EN
+                    | USBPHY_DIRECT_OVERRIDE_TX_DM_OE_OVERRIDE_EN
+                    | USBPHY_DIRECT_OVERRIDE_TX_DP_OE_OVERRIDE_EN
+                    | USBPHY_DIRECT_OVERRIDE_DM_PULLDN_EN_OVERRIDE_EN
+                    | USBPHY_DIRECT_OVERRIDE_DP_PULLDN_EN_OVERRIDE_EN
+                    | USBPHY_DIRECT_OVERRIDE_DP_PULLUP_EN_OVERRIDE_EN
+                    | USBPHY_DIRECT_OVERRIDE_DM_PULLUP_HISEL_OVERRIDE_EN
+                    | USBPHY_DIRECT_OVERRIDE_DP_PULLUP_HISEL_OVERRIDE_EN
+                    | if self.is_rp2350() {
+                        USBPHY_DIRECT_OVERRIDE_RX_DM_OVERRIDE_EN
+                            | USBPHY_DIRECT_OVERRIDE_RX_DP_OVERRIDE_EN
+                            | USBPHY_DIRECT_OVERRIDE_RX_DD_OVERRIDE_EN
+                    } else {
+                        0
+                    }
+            }
+            USBPHY_TRIM => USBPHY_TRIM_DM_PULLDN_TRIM | USBPHY_TRIM_DP_PULLDN_TRIM,
+            LINESTATE_TUNING if self.is_rp2350() => {
+                LINESTATE_TUNING_SPARE_FIX
+                    | LINESTATE_TUNING_DEV_LS_WAKE_FIX
+                    | LINESTATE_TUNING_DEV_RX_ERR_QUIESCE
+                    | LINESTATE_TUNING_SIE_RX_CHATTER_SE0_FIX
+                    | LINESTATE_TUNING_SIE_RX_BITSTUFF_FIX
+                    | LINESTATE_TUNING_DEV_BUFF_CONTROL_DOUBLE_READ_FIX
+                    | LINESTATE_TUNING_MULTI_HUB_FIX
+                    | LINESTATE_TUNING_LINESTATE_DELAY
+                    | LINESTATE_TUNING_RCV_DELAY
+            }
+            INTE | INTF => {
+                INTR_EP_STALL_NAK
+                    | INTR_ABORT_DONE
+                    | INTR_DEV_SOF
+                    | INTR_SETUP_REQ
+                    | INTR_DEV_RESUME_FROM_HOST
+                    | INTR_DEV_SUSPEND
+                    | INTR_DEV_CONN_DIS
+                    | INTR_BUS_RESET
+                    | INTR_VBUS_DETECT
+                    | INTR_STALL
+                    | INTR_ERROR_CRC
+                    | INTR_ERROR_BIT_STUFF
+                    | INTR_ERROR_RX_OVERFLOW
+                    | INTR_ERROR_RX_TIMEOUT
+                    | INTR_ERROR_DATA_SEQ
+                    | INTR_BUFF_STATUS
+                    | INTR_TRANS_COMPLETE
+                    | INTR_HOST_SOF
+                    | INTR_HOST_RESUME
+                    | INTR_HOST_CONN_DIS
+                    | if self.is_rp2350() {
+                        INTR_EPX_STOPPED_ON_NAK
+                            | INTR_DEV_SM_WATCHDOG_FIRED
+                            | INTR_ENDPOINT_ERROR
+                            | INTR_RX_SHORT_PACKET
+                    } else {
+                        0
+                    }
+            }
+            DEV_SM_WATCHDOG if self.is_rp2350() => {
+                DEV_SM_WATCHDOG_ENABLE | DEV_SM_WATCHDOG_LIMIT | DEV_SM_WATCHDOG_RESET
+            }
             _ => 0,
         }
     }
@@ -252,49 +372,66 @@ impl Controller {
         value: u32,
         kind: WriteKind,
     ) -> Result<(), UnsupportedHostMode> {
-        if !offset.is_multiple_of(4) || offset > 0x114 {
+        if !offset.is_multiple_of(4) || offset / 4 > DEV_SM_WATCHDOG {
             return Ok(());
         }
         let i = offset / 4;
-        let old = self.r[i];
+        let old = self.registers[i];
         let x = kind.apply(old, value) & self.mask(offset);
-        match offset {
-            0x40 if x & 3 == 3 => return Err(UnsupportedHostMode),
-            0x50 => {
-                self.r[STATUS] &= !(value & 0xff8e1800);
-                if value & CONNECTED != 0 {
-                    self.edges &= !(1 << 13)
+        match offset / 4 {
+            MAIN_CTRL if x & HOST_ENABLED == HOST_ENABLED => return Err(UnsupportedHostMode),
+            SIE_STATUS => {
+                self.registers[SIE_STATUS] &= !(value
+                    & (SIE_STATUS_DATA_SEQ_ERROR
+                        | SIE_STATUS_ACK_REC
+                        | SIE_STATUS_STALL_REC
+                        | SIE_STATUS_NAK_REC
+                        | SIE_STATUS_RX_TIMEOUT
+                        | SIE_STATUS_RX_OVERFLOW
+                        | SIE_STATUS_BIT_STUFF_ERROR
+                        | SIE_STATUS_CRC_ERROR
+                        | SIE_STATUS_ENDPOINT_ERROR
+                        | SIE_STATUS_BUS_RESET
+                        | SIE_STATUS_TRANS_COMPLETE
+                        | SIE_STATUS_SETUP_REC
+                        | SIE_STATUS_RX_SHORT_PACKET
+                        | SIE_STATUS_RESUME));
+                if value & SIE_STATUS_CONNECTED != 0 {
+                    self.edges &= !(INTR_DEV_CONN_DIS)
                 }
-                if value & SUSPENDED != 0 {
-                    self.edges &= !(1 << 14)
+                if value & SIE_STATUS_SUSPENDED != 0 {
+                    self.edges &= !(INTR_DEV_SUSPEND)
                 }
             }
-            0x58 => {
+            BUFF_STATUS => {
                 let next = self.queued & value;
-                self.r[DONE] = (old & !value) | next;
-                self.r[CPU] = (self.r[CPU] ^ next) & self.r[DONE];
+                self.registers[BUFF_STATUS] = (old & !value) | next;
+                self.registers[BUFF_CPU_SHOULD_HANDLE] =
+                    (self.registers[BUFF_CPU_SHOULD_HANDLE] ^ next) & self.registers[BUFF_STATUS];
                 self.queued &= !value;
             }
-            0x60 => {
+            EP_ABORT => {
                 // Abort wins over a pending handshake. Ownership is safe at this write.
                 if self.pending.is_some_and(|p| p.aborted(x)) {
                     self.cancel();
                 }
-                self.r[i] = x;
-                self.r[i + 1] |= x & !old;
+                self.registers[i] = x;
+                self.registers[EP_ABORT_DONE] |= x & !old;
             }
-            0x114 if self.newer() => {
-                self.r[i] = x | (old & FIRED & !value);
-                if x & ENABLE == 0 {
+            DEV_SM_WATCHDOG if self.is_rp2350() => {
+                self.registers[i] = x | (old & DEV_SM_WATCHDOG_FIRED & !value);
+                if x & DEV_SM_WATCHDOG_ENABLE == 0 {
                     self.deadline = None;
                 }
             }
-            0x64 | 0x70 | 0x110 => self.r[i] &= !value,
-            0x10c => self.r[i] &= !((value | value >> 1) & 0x55555555).wrapping_mul(3),
+            EP_ABORT_DONE | EP_STATUS_STALL_NAK | EP_RX_ERROR => self.registers[i] &= !value,
+            EP_TX_ERROR => {
+                self.registers[i] &= !((value | value >> 1) & 0x55555555).wrapping_mul(3)
+            }
             _ if self.mask(offset) != 0 => {
-                self.r[i] = x;
-                if offset == 0x4c && value & 4096 != 0 && kind != WriteKind::Clr {
-                    self.level(SUSPENDED, false, 1 << 14);
+                self.registers[i] = x;
+                if i == SIE_CTRL && value & SIE_CTRL_RESUME != 0 && kind != WriteKind::Clr {
+                    self.update_status(SIE_STATUS_SUSPENDED, false, INTR_DEV_SUSPEND);
                 }
                 self.refresh();
             }
@@ -304,36 +441,61 @@ impl Controller {
     }
 }
 fn timestamp(at: u64) -> u32 {
-    ((at as u32) << 2) & 0x1fffff
+    ((at as u32) << 2) & TIMESTAMP_MASK
 }
 
 impl RestoreState for Controller {
     fn validate_restored(&self) -> Result<(), StateError> {
         let mut check = self.clone();
         check.refresh();
-        let valid = self.r.iter().enumerate().all(|(i, &x)| {
-            x & !match i * 4 {
-                0x48 => 2047,
-                0x50 => {
-                    if self.newer() {
-                        0xff8f1811
-                    } else {
-                        0xff0f0811
-                    }
+        let valid = self.registers.iter().enumerate().all(|(i, &x)| {
+            x & !match i {
+                SOF_RD => FRAME_NUMBER,
+                SIE_STATUS => {
+                    SIE_STATUS_DATA_SEQ_ERROR
+                        | SIE_STATUS_ACK_REC
+                        | SIE_STATUS_STALL_REC
+                        | SIE_STATUS_NAK_REC
+                        | SIE_STATUS_RX_TIMEOUT
+                        | SIE_STATUS_RX_OVERFLOW
+                        | SIE_STATUS_BIT_STUFF_ERROR
+                        | SIE_STATUS_CRC_ERROR
+                        | SIE_STATUS_BUS_RESET
+                        | SIE_STATUS_TRANS_COMPLETE
+                        | SIE_STATUS_SETUP_REC
+                        | SIE_STATUS_CONNECTED
+                        | SIE_STATUS_RESUME
+                        | SIE_STATUS_SUSPENDED
+                        | SIE_STATUS_VBUS_DETECTED
+                        | if self.is_rp2350() {
+                            SIE_STATUS_ENDPOINT_ERROR | SIE_STATUS_RX_SHORT_PACKET
+                        } else {
+                            0
+                        }
                 }
-                0x58 | 0x5c | 0x64 | 0x70 => u32::MAX,
-                0x114 if self.newer() => 0x1fffff,
-                0x104 if self.newer() => 0x1fffff,
-                0x10c | 0x110 if self.newer() => u32::MAX,
-                o => self.mask(o),
+                BUFF_STATUS | BUFF_CPU_SHOULD_HANDLE | EP_ABORT_DONE | EP_STATUS_STALL_NAK => {
+                    u32::MAX
+                }
+                DEV_SM_WATCHDOG if self.is_rp2350() => {
+                    DEV_SM_WATCHDOG_FIRED
+                        | DEV_SM_WATCHDOG_RESET
+                        | DEV_SM_WATCHDOG_ENABLE
+                        | DEV_SM_WATCHDOG_LIMIT
+                }
+                SOF_TIMESTAMP_LAST if self.is_rp2350() => TIMESTAMP_MASK,
+                EP_TX_ERROR | EP_RX_ERROR if self.is_rp2350() => u32::MAX,
+                o => self.mask(o * 4),
             } == 0
         });
         if !valid
-            || self.deadline.is_some() && (self.pending.is_none() || self.r[WATCHDOG] & ENABLE == 0)
+            || self.deadline.is_some()
+                && (self.pending.is_none()
+                    || self.registers[DEV_SM_WATCHDOG] & DEV_SM_WATCHDOG_ENABLE == 0)
             || check != *self
-            || self.r[MAIN] & 3 == 3
-            || self.edges & !0x26000 != 0
-            || (self.queued | self.r[CPU]) & !self.r[DONE] != 0
+            || self.registers[MAIN_CTRL] & HOST_ENABLED == HOST_ENABLED
+            || self.edges & !(INTR_DEV_SOF | INTR_DEV_SUSPEND | INTR_DEV_CONN_DIS) != 0
+            || (self.queued | self.registers[BUFF_CPU_SHOULD_HANDLE]) & !self.registers[BUFF_STATUS]
+                != 0
             || self
                 .pending
                 .is_some_and(|p| !self.pull_up() || !p.valid(self))
