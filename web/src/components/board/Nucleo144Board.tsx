@@ -39,7 +39,7 @@ function Connector({ name, x, y, show, gpio, input }: Props & {
         return (
           <HeaderPin key={pin} input={input} gpio={gpio}
             pin={{ pin, gpio: disabled ? undefined : index, label: text, color }}
-            x={start + col * 92} y={row} width={89} height={16} fontSize={12}
+            x={start + col * 92} y={row} width={89} height={17} fontSize={15}
             tooltip={`${name} pin ${pin} · ${disabled ?? text}`} />
         );
       })}

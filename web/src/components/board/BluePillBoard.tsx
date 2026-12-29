@@ -18,9 +18,9 @@ const config: BoardConfig = {
     spacing: 22,
     left: { x: 3, width: 92 },
     right: { x: 305, width: 92 },
-    bottom: { y: 497, startX: 158, spacing: 28, width: 26, fontSize: 10 },
-    fontSize: 12,
-    labelHeight: 19,
+    bottom: { y: 497, startX: 158, spacing: 28, width: 27, fontSize: 13 },
+    fontSize: 15,
+    labelHeight: 20,
     showPinNumbers: false,
   },
 };

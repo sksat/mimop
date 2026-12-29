@@ -49,7 +49,8 @@ test("mobile toolbar, bounded board, and debug keyboard flow", async ({ page, is
   const boardPicker = await toolbar.getByRole("combobox", { name: "Board" }).boundingBox();
   expect(state!.y + state!.height).toBeLessThanOrEqual(readout!.y);
   expect(readout!.y + readout!.height).toBeLessThanOrEqual(boardPicker!.y);
-  expect(boardBox!.height).toBeLessThanOrEqual(422);
+  // Tall enough for readable pin names, short enough to leave the page scrollable around it.
+  expect(boardBox!.height).toBeLessThanOrEqual(page.viewportSize()!.height * 2 / 3);
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
   await page.getByLabel("Firmware file").setInputFiles(firmware);
   await expect(page.getByRole("status", { name: "Emulator state" })).toHaveText("Ready");

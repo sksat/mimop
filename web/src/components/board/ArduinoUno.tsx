@@ -35,7 +35,7 @@ export function ArduinoUnoBoard({ ledOn, gpio, input }: ArduinoUnoBoardProps) {
         }}
       >
         <div className="uno-board-art">
-          <svg viewBox="0 0 160 280" width="100%" style={{ maxWidth: 280 }}>
+          <svg viewBox="0 0 160 280" width="100%">
             {/* Board body - vertical orientation, USB at top */}
             <rect
               x="6"
@@ -73,6 +73,8 @@ export function ArduinoUnoBoard({ ledOn, gpio, input }: ArduinoUnoBoardProps) {
                     stroke={active ? "#ffd23a" : "#555"}
                     strokeWidth={active ? "1" : "0.5"}
                   />
+                  <text data-pin-name x="22" y={50 + i * 16 + 7} fill="#e8f4f6" fontSize={7}
+                    fontFamily="monospace" fontWeight="600" pointerEvents="none">{`D${i}`}</text>
                   {pinEnabled(input, D_PINS_LOW[i]) && (
                     <PinBadge
                       level={input?.driven.get(D_PINS_LOW[i])}
@@ -103,6 +105,8 @@ export function ArduinoUnoBoard({ ledOn, gpio, input }: ArduinoUnoBoardProps) {
                     stroke={active ? "#ffd23a" : "#555"}
                     strokeWidth={active ? "1" : "0.5"}
                   />
+                  <text data-pin-name x="22" y={190 + i * 14 + 7} fill="#e8f4f6" fontSize={7}
+                    fontFamily="monospace" fontWeight="600" pointerEvents="none">{`D${8 + i}`}</text>
                   {pinEnabled(input, D_PINS_HIGH[i]) && (
                     <PinBadge
                       level={input?.driven.get(D_PINS_HIGH[i])}
@@ -134,6 +138,8 @@ export function ArduinoUnoBoard({ ledOn, gpio, input }: ArduinoUnoBoardProps) {
                     stroke={active ? "#ffd23a" : "#555"}
                     strokeWidth={active ? "1" : "0.5"}
                   />
+                  <text data-pin-name x="138" y={140 + i * 16 + 7} textAnchor="end" fill="#e8f4f6" fontSize={7}
+                    fontFamily="monospace" fontWeight="600" pointerEvents="none">{`A${i}`}</text>
                   {pinEnabled(input, A_PINS[i]) && (
                     <PinBadge
                       level={input?.driven.get(A_PINS[i])}
@@ -143,7 +149,7 @@ export function ArduinoUnoBoard({ ledOn, gpio, input }: ArduinoUnoBoardProps) {
                       fontSize={6}
                   />
                   )}
-                  <AdcBadge millivolts={input?.analogByPin?.get(A_PINS[i])} x={136} y={140 + i * 16 + 7} textAnchor="end" fontSize={6} />
+                  <AdcBadge millivolts={input?.analogByPin?.get(A_PINS[i])} x={127} y={140 + i * 16 + 5} textAnchor="end" fontSize={6} />
                 </g>
               );
             })}
@@ -170,7 +176,7 @@ export function ArduinoUnoBoard({ ledOn, gpio, input }: ArduinoUnoBoardProps) {
               y="147"
               textAnchor="middle"
               fill="#999"
-              fontSize="5.5"
+              fontSize="8"
               fontFamily="monospace"
             >
               ATmega
@@ -180,21 +186,21 @@ export function ArduinoUnoBoard({ ledOn, gpio, input }: ArduinoUnoBoardProps) {
               y="156"
               textAnchor="middle"
               fill="#999"
-              fontSize="5.5"
+              fontSize="8"
               fontFamily="monospace"
             >
               328P
             </text>
 
             {/* Crystal oscillator */}
-            <rect x="105" y="130" width="10" height="20" rx="2" fill="#bbb" stroke="#999" strokeWidth="0.5" />
-            <text x="110" y="160" textAnchor="middle" fill="#777" fontSize="4" fontFamily="monospace">
+            <rect x="107" y="100" width="10" height="20" rx="2" fill="#bbb" stroke="#999" strokeWidth="0.5" />
+            <text x="112" y="129" textAnchor="middle" fill="#b9d2d8" fontSize="6" fontFamily="monospace">
               16M
             </text>
 
             {/* Reset button */}
-            <rect x="28" y="95" width="14" height="10" rx="2" fill="#333" stroke="#555" strokeWidth="0.5" />
-            <text x="35" y="92" textAnchor="middle" fill="#777" fontSize="4" fontFamily="monospace">
+            <rect x="52" y="85" width="14" height="10" rx="2" fill="#333" stroke="#555" strokeWidth="0.5" />
+            <text x="59" y="82" textAnchor="middle" fill="#b9d2d8" fontSize="6" fontFamily="monospace">
               RST
             </text>
 
@@ -219,8 +225,8 @@ export function ArduinoUnoBoard({ ledOn, gpio, input }: ArduinoUnoBoardProps) {
               x="120"
               y="38"
               textAnchor="middle"
-              fill="#777"
-              fontSize="4.5"
+              fill="#b9d2d8"
+              fontSize="6"
               fontFamily="monospace"
             >
               L
@@ -228,7 +234,7 @@ export function ArduinoUnoBoard({ ledOn, gpio, input }: ArduinoUnoBoardProps) {
 
             {/* Power LED */}
             <circle cx="108" cy="45" r="3" fill="#2a4a2a" stroke="#444" strokeWidth="0.5" />
-            <text x="108" y="38" textAnchor="middle" fill="#666" fontSize="4" fontFamily="monospace">
+            <text x="108" y="38" textAnchor="middle" fill="#b9d2d8" fontSize="6" fontFamily="monospace">
               ON
             </text>
 

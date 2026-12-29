@@ -111,6 +111,7 @@ export function BoardRenderer({ ledOn, config, gpio, input }: BoardRendererProps
                     opacity="1"
                   />
                   <text
+                    data-pin-name
                     x={x}
                     y={layout.bottom!.y + layout.labelHeight * 0.42}
                     textAnchor="middle"

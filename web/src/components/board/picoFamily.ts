@@ -43,10 +43,10 @@ export const PICO_PIN_LAYOUT: BoardConfig["pinLayout"] = {
   viewBox: "0 0 720 1000",
   startY: 61.76,
   spacing: 46.59,
-  left: { x: 20, width: 128 },
-  right: { x: 573, width: 128 },
-  fontSize: 14,
-  labelHeight: 24,
+  left: { x: 4, width: 156 },
+  right: { x: 560, width: 156 },
+  fontSize: 25,
+  labelHeight: 36,
   showPinNumbers: true,
 };
 
@@ -56,11 +56,11 @@ export const PICO_PIN_LAYOUT: BoardConfig["pinLayout"] = {
  * board-edge pads, so it omits this.
  */
 export const PICO_DEBUG_PAD_LAYOUT = {
-  y: 978,
-  startX: 314,
-  spacing: 47,
-  width: 40,
-  fontSize: 9,
+  y: 974,
+  startX: 291,
+  spacing: 70,
+  width: 66,
+  fontSize: 20,
 } as const;
 
 /**

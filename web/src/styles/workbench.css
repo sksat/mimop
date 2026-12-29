@@ -202,6 +202,7 @@ body {
 }
 
 .pico-board-labels {
+  overflow: visible;
   position: absolute;
   inset: 0;
   width: 100%;
@@ -816,7 +817,7 @@ body {
 .debug-drawer-toggle { position: absolute; top: calc(100% + 4px); right: 0; }
 .control-hint { position: absolute; top: calc(100% + 44px); left: 0; margin: 0; color: var(--text-warning); }
 .workbench-toolbar:has(.control-hint, .elf-hint, .elf-drop-message) { margin-bottom: 68px; }
-.workbench-main { grid-template-columns: minmax(260px, 340px) minmax(0, 1fr); }
+.workbench-main { grid-template-columns: clamp(340px, 37vw, 440px) minmax(0, 1fr); }
 .workbench-controls { min-width: 0; }
 .firmware-empty { min-height: 220px; padding: 24px; background: var(--bg-panel); border: 1px solid var(--border-subtle); border-radius: var(--radius-md); }
 .firmware-empty h2 { margin: 0 0 8px; font-size: 20px; }
@@ -889,8 +890,7 @@ body {
   .firmware-empty { width: 100%; min-height: 0; }
   .workbench-sidebar { width: 100%; }
   .uart-container { width: 100%; min-width: 0; }
-  .pico-board-container { max-width: min(100%, 240px); margin-inline: auto; }
-  .pico-board-svg svg { max-height: 45vh; }
+  .pico-board-container { width: min(100%, 400px); margin-inline: auto; }
   .workbench-toolbar { gap: 8px; }
   .workbench-toolbar .btn, .workbench-toolbar select { min-height: 44px; min-width: 44px; }
   .pico-label-toggle, .uart-container button, .uart-container select, .uart-container input { min-height: 44px; }
@@ -1136,6 +1136,8 @@ body {
 
 .uno-board-art {
   position: relative;
+  width: min(100%, 320px);
+  margin-inline: auto;
 }
 
 .pin-input-list { margin-top: 8px; }

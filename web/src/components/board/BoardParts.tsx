@@ -70,14 +70,34 @@ interface HeaderPinProps {
   tooltip?: string;
 }
 
+/** Advance of the monospace fonts in use, in em. */
+const CHAR_WIDTH = 0.62;
+
+function fitFontSize(fontSize: number, chars: number, width: number) {
+  return Math.min(fontSize, width / (chars * CHAR_WIDTH));
+}
+
 export function HeaderPin({ pin: p, gpio, input, x, y, width, height, fontSize, numberSide, tooltip }: HeaderPinProps) {
   const mark = headerSignal(useContext(DevicePins), p.label, p.gpio);
-  const labelSize = mark ? Math.min(fontSize, (width - 6) / ((p.label.length + mark.signal.length + 1) * 0.62)) : fontSize;
   const state = readPinState(gpio, p.gpio);
   const active = state.out && state.oe;
   const title = [mark?.reason ?? mark?.signal, tooltip, pinTitle(input, p.gpio, p.label)].filter(Boolean).join(" · ");
   const box = { x, y: y - height / 2, width, height, rx: 4 };
-  const left = numberSide === "left";
+  const pad = 2;
+  const small = fontSize * 0.7;
+  const slot = (chars: number) => chars * CHAR_WIDTH * small + pad;
+  const numberSlot = numberSide && p.pin > 0 ? slot(2) : 0;
+  const millivolts = p.gpio === undefined ? undefined : input?.analogByPin?.get(p.gpio);
+  const level = pinEnabled(input, p.gpio) ? input?.driven.get(p.gpio!) : undefined;
+  // The name takes what the pin number, voltage and level badges leave.
+  let start = x + pad;
+  let end = x + width - pad;
+  if (numberSide === "left") end -= numberSlot; else start += numberSlot;
+  const voltageX = start;
+  if (millivolts !== undefined) start += slot(6);
+  const levelX = end;
+  if (level) end -= slot(1);
+  const chars = p.label.length + (mark ? mark.signal.length + 1 : 0);
   return (
     <g data-pin-label={p.label} data-gpio-active={active || undefined}
       pointerEvents={tooltip ? "all" : undefined}
@@ -87,18 +107,15 @@ export function HeaderPin({ pin: p, gpio, input, x, y, width, height, fontSize, 
       {active && <rect {...box} className="pico-board-gpio-active" fill="rgba(255, 220, 60, 0.55)"
         stroke="#ffd23a" strokeWidth="2" pointerEvents="none" />}
       {mark && <rect {...box} fill="none" stroke={mark.linked ? "#00b87c" : "#ef7622"} strokeWidth={2} />}
-      <text x={x + width / 2} y={y + 1} textAnchor="middle" dominantBaseline="middle"
-        fill={PIN_TEXT_COLORS[p.color]} fontSize={labelSize} fontFamily="monospace" fontWeight="600">
+      <text data-pin-name x={(start + end) / 2} y={y + 1} textAnchor="middle" dominantBaseline="middle"
+        fill={PIN_TEXT_COLORS[p.color]} fontSize={fitFontSize(fontSize, chars, end - start)} fontFamily="monospace" fontWeight="600">
         {p.label}{mark && <tspan data-linked={String(mark.linked)} fontSize="0.85em"> {mark.signal}</tspan>}
       </text>
-      {pinEnabled(input, p.gpio) && <PinBadge level={input?.driven.get(p.gpio!)}
-        x={x + width - 5} y={y + 1} textAnchor="end" dominantBaseline="middle" fontSize={fontSize * 0.7} />}
-      <AdcBadge millivolts={p.gpio === undefined ? undefined : input?.analogByPin?.get(p.gpio)}
-        x={x + 5} y={y + 1} textAnchor="start" fontSize={fontSize * 0.65} />
-      {numberSide && p.pin > 0 && <text x={left ? x + width + 4 : x - 4} y={y + 1}
-        textAnchor={left ? "end" : "start"} dominantBaseline="middle"
-        fill={left ? PIN_TEXT_COLORS[p.color] : "var(--text-primary)"}
-        fontSize={Math.round(fontSize * 0.78)} fontFamily="monospace" opacity="1">
+      <PinBadge level={level} x={levelX} y={y + 1} textAnchor="end" dominantBaseline="middle" fontSize={small} />
+      <AdcBadge millivolts={millivolts} x={voltageX} y={y + 1} textAnchor="start" fontSize={small} />
+      {numberSlot > 0 && <text x={numberSide === "left" ? x + width - pad : x + pad} y={y + 1}
+        textAnchor={numberSide === "left" ? "end" : "start"} dominantBaseline="middle"
+        fill={PIN_TEXT_COLORS[p.color]} fontSize={small} fontFamily="monospace">
         {p.pin}
       </text>}
     </g>
