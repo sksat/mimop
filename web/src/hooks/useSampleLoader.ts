@@ -17,6 +17,7 @@ export function useSampleLoader(board: Board, callbacks: LoaderCallbacks) {
     | { kind: "file"; name: string; bytes: Uint8Array }
     | null
   >(null);
+  const [pendingSampleId, setPendingSampleId] = useState<string>();
   const [samples, setSamples] = useState<Sample[]>([]);
   const [samplesError, setSamplesError] = useState(false);
   const [retryCount, setRetryCount] = useState(0);
@@ -43,6 +44,7 @@ export function useSampleLoader(board: Board, callbacks: LoaderCallbacks) {
 
   const loadSelectedSample = useCallback(async (sample: Sample) => {
     if (!beginSampleLoad(sample.file)) return false;
+    setPendingSampleId(sample.id);
     try {
       const bytes = await loadSample(sample);
       failedSample.current = null;
@@ -55,6 +57,8 @@ export function useSampleLoader(board: Board, callbacks: LoaderCallbacks) {
       failedSample.current = sample;
       failSampleLoad(sample.file, sample.title, error instanceof Error ? error.message : String(error));
       return false;
+    } finally {
+      setPendingSampleId(undefined);
     }
   }, [beginSampleLoad, failSampleLoad, loadElf]);
 
@@ -91,6 +95,7 @@ export function useSampleLoader(board: Board, callbacks: LoaderCallbacks) {
   return {
     samples,
     samplesError,
+    pendingSampleId,
     retrySamples,
     loadSelectedSample,
     loadSampleById,

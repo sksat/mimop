@@ -172,6 +172,8 @@ function Workbench({
     setBootRom, clearBootRom, busDevices, setBusDevices, capture, clearCapture,
     pendingEthernet, recording, sysClkHz, tick, scenario,
     loaded, resetAvailable, runScenario, compileScenario, requestScenarioTypes } = emu;
+  const currentSample = source?.kind === "sample" && source.sample.file === emu.fileName
+    ? source.sample.id : undefined;
   const inputEnabled = boardInput.enabled;
   const buttons = emu.inputCaps?.buttons ?? [];
   const openShared = incomingShare?.scn !== undefined;
@@ -247,7 +249,7 @@ function Workbench({
         loadSelectedSample={sampleLoader.loadSelectedSample}
         loadFile={sampleLoader.loadFile}
         retry={sampleLoader.retry}
-        currentSample={source?.kind === "sample" ? source.sample.id : undefined}
+        currentSample={sampleLoader.pendingSampleId ?? currentSample}
         retrySamples={samplesError ? retrySamples : undefined}
         onChooseSample={onChooseSample}
       />

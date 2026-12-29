@@ -34,6 +34,21 @@ describe("useSampleLoader", () => {
     vi.mocked(getSamplesForBoard).mockResolvedValue([sample]);
   });
 
+  it("marks the pending sample without replacing the share source on failure", async () => {
+    const { result } = renderHook(() => useSampleLoader("pico", callbacks));
+    await waitFor(() => expect(result.current.samples).toEqual([sample]));
+    act(() => result.current.rememberAttachedSample(sample));
+    let fail!: (error: Error) => void;
+    vi.mocked(loadSample).mockReturnValueOnce(new Promise((_, reject) => { fail = reject; }));
+    let pending!: Promise<boolean>;
+    act(() => { pending = result.current.loadSelectedSample({ ...sample, id: "next" }); });
+    expect(result.current.pendingSampleId).toBe("next");
+    expect(result.current.source).toEqual({ kind: "sample", sample });
+    await act(async () => { fail(new Error("offline")); await pending; });
+    expect(result.current.pendingSampleId).toBeUndefined();
+    expect(result.current.source).toEqual({ kind: "sample", sample });
+  });
+
   it("retries the failed sample and clears it after a file load", async () => {
     vi.mocked(loadSample)
       .mockRejectedValueOnce(new Error("network error"))
