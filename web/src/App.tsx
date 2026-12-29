@@ -1,3 +1,4 @@
+import { Timeline } from "./workbench/Timeline";
 import { Dock, type View } from "./workbench/Dock";
 import { PinInputList } from "./components/board/PinInputList";
 import { AnalogInputPanel } from "./components/board/AnalogInputPanel";
@@ -125,11 +126,12 @@ function Workbench({
     bootConfig: emu.bootConfig,
   });
   const shared = useApplySharedState(incomingToApply, emu, sampleLoader, showShared);
+  const run = emu.run;
   useEffect(() => {
     if (startBlink.current) {
       if (emu.uiState === "ready") {
         startBlink.current = false;
-        emu.run();
+        run();
         return;
       }
       if (emu.uiState === "load-failed" || emu.sampleError) startBlink.current = false;
@@ -142,7 +144,7 @@ function Workbench({
       focusAfterEmptyLoad.current = false;
       retryRef.current?.focus();
     }
-  }, [emu.uiState, emu.sampleError, emu.run]);
+  }, [emu.uiState, emu.sampleError, run]);
 
   const licenses = licensesUrl();
   const { samples, samplesError, retrySamples, loadSelectedSample, source } = sampleLoader;
@@ -276,7 +278,7 @@ function Workbench({
           </nav>
       </dialog>
       <section className="timeline" aria-label="Timeline">
-        <strong>Timeline</strong>
+        <Timeline tick={tick} sysClkHz={sysClkHz} terminals={emu.terminals} entries={recording?.entries ?? []} />
       <RecordedInputs
         board={board}
         recording={recording ?? initialRecording()}

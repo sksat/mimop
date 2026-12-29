@@ -1,3 +1,4 @@
+import { formatTime } from "./time";
 import type { SpeedTarget } from "../worker/protocol";
 import { SPEED_VALUES } from "../speed";
 import type { RefObject } from "react";
@@ -26,15 +27,6 @@ interface ControlsProps {
 const SPEED_OPTIONS = SPEED_VALUES.map((value) => ({
   value: String(value), label: value === "unlimited" ? "Max" : `${value}x`,
 }));
-
-// TODO: sysClkHz will vary per board once clock configuration is emulated
-function formatTime(ticks: number, sysClkHz: number): string {
-  const seconds = ticks / sysClkHz;
-  if (seconds < 1e-6) return `${(seconds * 1e9).toFixed(0)} ns`;
-  if (seconds < 1e-3) return `${(seconds * 1e6).toFixed(1)} µs`;
-  if (seconds < 1) return `${(seconds * 1e3).toFixed(2)} ms`;
-  return `${seconds.toFixed(3)} s`;
-}
 
 function formatSpeed(speed: number): string {
   if (speed >= 1) return `${speed.toFixed(1)}x`;
