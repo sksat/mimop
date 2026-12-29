@@ -838,3 +838,10 @@ it("uses decorative SVGs alongside the named controls", () => {
     expect(button.querySelector('svg[aria-hidden="true"]'), name).toBeInTheDocument();
   }
 });
+
+it("keeps the mimop heading accessible with an inline logo", () => {
+  render(<App />);
+  const logo = screen.getByRole("heading", { name: "mimop", level: 1 });
+  expect(logo.querySelector("svg rect")).toBeInTheDocument();
+  expect(logo.querySelector("svg path")).toBeInTheDocument();
+});

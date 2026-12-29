@@ -1,4 +1,6 @@
 :root {
+  --logo-ink:#14161A;
+  --logo-orange:#D9441A;
   --bg:#e7e8ea;
   --grid-bg:#e7e8ea;
   --mat:#e7e8ea;
@@ -45,6 +47,8 @@
   --r: 8px; --ctl: 34px;
 }
 :root[data-theme="dark"] {
+  --logo-ink:#F2F3F5;
+  --logo-orange:#FF6A2B;
   --bg:#151618;
   --grid-bg:#151618;
   --mat:#151618;

@@ -1,3 +1,4 @@
+import { Logo } from "../components/Logo";
 import { Icon } from "../components/Icon";
 import type { RefObject, ReactNode } from "react";
 import type { Board } from "../wasm";
@@ -82,7 +83,7 @@ export function TopBar({
         role="group"
         aria-label="Emulator controls"
       >
-        <h1>mimop</h1>
+        <h1 aria-label="mimop"><Logo /></h1>
         <div className="toolbar-setup">
           <BoardSelector
             board={board}
@@ -152,7 +153,7 @@ export function TopBar({
           {theme}
           <button className="settings" aria-label="Settings" title="Settings"
             onClick={() => document.querySelector<HTMLDialogElement>("#settings")?.showModal()}><Icon name="settings" /></button>
-          <button className="share" ref={shareRef} popoverTarget="share-menu"><Icon name="share" /> Share</button>
+          <button className="share" aria-label="Share" ref={shareRef} popoverTarget="share-menu"><Icon name="share" /><span> Share</span></button>
           <div className="popup" id="share-menu" popover="auto">
             <ShareButton {...shareLink} downloadState={savedState.save} />
           </div>
