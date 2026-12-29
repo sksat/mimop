@@ -288,6 +288,8 @@ pub struct RunArgs {
     pub vcd_signals: Option<String>,
     /// Input script (.toml or .json); repeat in source order. A UART event's
     /// explicit baud persists for later events on that port.
+    /// On nucleo-h743zi2 and nucleo-h753zi, adc accepts channels 2–19 and 22–31.
+    /// 2–19 follow ADC1, 22–29 select ADC3 inputs 2–9, and 30/31 select PF13/PF14.
     #[arg(long = "input")]
     pub input: Vec<PathBuf>,
     /// VCD input stimulus; repeat in source order.

@@ -516,3 +516,67 @@ fn scenario_devices_errors() {
         assert!(!out.status.success() && err.contains(message), "{err}");
     }
 }
+
+#[test]
+fn h7_adc_input_and_scenario() {
+    if !tool("arm-none-eabi-gcc") {
+        mimop_testkit::toolchain::require_toolchain_or_skip("ARM toolchain unavailable");
+        return;
+    }
+    let dir = scratch("h7-adc");
+    let elf = dir.join("adc.elf");
+    checked(
+        Command::new("arm-none-eabi-gcc")
+            .args([
+                "-mcpu=cortex-m7",
+                "-mthumb",
+                "-nostdlib",
+                "-Wl,-Ttext=0x08000000,-e,0x08000009",
+            ])
+            .arg(fixture("h7_adc.S"))
+            .arg("-o")
+            .arg(&elf),
+    );
+    for (flag, file, script) in [
+        (
+            "--input",
+            "input.toml",
+            "version = 1\n[[event]]\ntick = 0\nadc = 15\nvolts = 1.65\n[[event]]\ntick = 0\nadc = 22\nvolts = 0.825\n",
+        ),
+        (
+            "--scenario",
+            "adc.ts",
+            r#"import type { Scenario } from "mimop-scenario";
+ export default async function(s: Scenario<"nucleo-h743zi2">) {
+ s.adc(15).setVolts(1.65);
+ s.adc(22).setMillivolts(825);
+ await s.sleep("100us");
+ }"#,
+        ),
+    ] {
+        let path = dir.join(file);
+        std::fs::write(&path, script).unwrap();
+        checked(
+            Command::new(env!("CARGO_BIN_EXE_mimop"))
+                .arg("check")
+                .arg(&elf)
+                .args(["--board", "nucleo-h743zi2", flag])
+                .arg(path)
+                .args([
+                    "--timeout",
+                    "20000tick",
+                    "--expect-no-halt",
+                    "--assert",
+                    "r4 == 32768",
+                    "--assert",
+                    "r5 == 16384",
+                ]),
+        );
+    }
+}
+
+#[test]
+fn h7_adc_input_help() {
+    let out = run(&["run", "--help"]);
+    assert!(String::from_utf8_lossy(&out.stdout).contains("2–19 and 22–31"));
+}
