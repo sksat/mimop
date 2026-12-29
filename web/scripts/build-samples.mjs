@@ -3,16 +3,17 @@ import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import {
   copyFile,
-  access,
   mkdtemp,
   mkdir,
   readFile,
   rm,
   writeFile,
 } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { existsSync } from "node:fs";
+import { homedir, tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { missing, checkPaths } from "./sample-checks.mjs";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
 const output = path.join(root, "web/public/firmware");
@@ -93,6 +94,45 @@ const freertosTargets = {
     includes: () => [f103Freertos],
   },
 };
+
+const thumb6 = "thumbv6m-none-eabi";
+const thumb7f = "thumbv7em-none-eabihf";
+
+function embassy(board, target, bin, led) {
+  const rp = board === "rp2040";
+  const dir = `${rp ? "soc" : "board"}/${board}/tests/firmware-embassy`;
+  const helper = ["nucleo-f446re", "nucleo-l476rg", "nucleo-h743zi2"].includes(board);
+  const [name, title, description] = rp
+    ? ["hello", "Embassy hello", "UART0 prints embassy up, timing messages and done."]
+    : led
+      ? ["blink", "Embassy blink", `Watch ${led} blink.`]
+      : ["usart", "Embassy USART", "UART0 prints Hello Embassy World! Type Hi to see it echoed."];
+  return {
+    id: `embassy-${board}-${name}`,
+    boards: rp ? ["pico", "xiao-rp2040"] : [board],
+    title, description,
+    source: [`${dir}/Cargo.toml`, `${dir}/src/bin/${bin}.rs`, ...(helper ? [`${dir}/src/lib.rs`] : [])],
+    recipe: "embassy", dir, target, bin,
+    // The ported examples use Embassy's MIT option. Board helpers are mimop code.
+    license: rp ? "MPL-2.0 AND MIT AND BSD-3-Clause" : helper ? "MPL-2.0 AND MIT" : "MIT",
+  };
+}
+
+function zephyr(board, target, philosophers = false) {
+  const app = philosophers ? "samples/philosophers" : "samples/subsys/shell/shell_module";
+  const name = philosophers ? "philosophers" : "shell";
+  return {
+    id: `zephyr-${board}-${name}`,
+    boards: [board],
+    title: `Zephyr ${name}`,
+    description: philosophers
+      ? "Watch the philosophers report EATING on UART0."
+      : "Select CR on UART0, type kernel version and press Enter for Zephyr version 4.5.1.",
+    source: [`third_party/zephyr/${app}/src/main.c`],
+    recipe: "zephyr", target, app,
+    license: "Apache-2.0 AND BSD-3-Clause AND LicenseRef-picolibc AND (GPL-3.0-or-later WITH GCC-exception-3.1)",
+  };
+}
 
 const catalog = [
   {
@@ -229,7 +269,7 @@ const catalog = [
       ...["tasks.c", "list.c", "queue.c", "timers.c", "portable/GCC/ARM_CM0/port.c", "portable/GCC/ARM_CM0/portasm.c", "portable/MemMang/heap_4.c"].map((name) => kernel + name),
     ],
     recipe: "g071-freertos",
-    license: "MPL-2.0 AND MIT",
+    license: "MPL-2.0 AND MIT AND (GPL-3.0-or-later WITH GCC-exception-3.1)",
   },
   {
     id: "bluepill-blink",
@@ -268,6 +308,20 @@ const catalog = [
     recipe: "f103-freertos",
     license: "MPL-2.0 AND MIT",
   },
+  embassy("nucleo-f411re", thumb7f, "blinky", "LD2 (PA5)"),
+  embassy("nucleo-f446re", thumb7f, "blinky", "LD2 (PA5)"),
+  embassy("nucleo-l476rg", thumb7f, "blinky", "LD2 (PA5)"),
+  embassy("blue-pill", "thumbv7m-none-eabi", "blinky", "the PC13 LED"),
+  embassy("nucleo-h743zi2", thumb7f, "blinky", "LD1 (PB0)"),
+  embassy("nucleo-f411re", thumb7f, "usart"),
+  embassy("nucleo-g071rb", thumb6, "usart"),
+  embassy("rp2040", thumb6, "embassy_hello"),
+  zephyr("pico", "rpi_pico"),
+  zephyr("pico2", "rpi_pico2/rp2350a/m33"),
+  zephyr("nucleo-f411re", "nucleo_f411re"),
+  zephyr("nucleo-h743zi2", "nucleo_h743zi"),
+  zephyr("pico", "rpi_pico", true),
+  zephyr("nucleo-f411re", "nucleo_f411re", true),
   // Firmware paired with the scenario examples; listed last so the
   // general-purpose samples stay first in the picker.
   ...[
@@ -293,8 +347,43 @@ const catalog = [
   },
 ];
 
-function run(tool, args) {
-  const result = spawnSync(tool, args, { encoding: "utf8" });
+const cargoHome = path.resolve(process.env.CARGO_HOME || path.join(homedir(), ".cargo"));
+const roots = [homedir(), cargoHome, root];
+const sampleTarget = path.join(root, "target/web-embassy");
+
+function buildEmbassy({ id, dir, target, bin }) {
+  const lib = spawnSync("rustc", ["--print", "target-libdir", "--target", target], { encoding: "utf8" });
+  if (lib.status !== 0 || !existsSync(lib.stdout.trim())) {
+    missing(`${id}: missing Rust target ${target}. Run rustup target add ${target}`);
+    return;
+  }
+  // Append to each fixture's linker scripts instead of overriding its rustflags.
+  const flags = [...roots.map(prefix => `--remap-path-prefix=${prefix}=.`), "-C", "link-arg=--nmagic"];
+  run("cargo", ["build", "--locked", "--release", "--target-dir", sampleTarget,
+    "--bin", bin, "--config", `target.${target}.rustflags=${JSON.stringify(flags)}`],
+    { cwd: path.join(root, dir) });
+  return path.join(sampleTarget, target, "release", bin);
+}
+
+function buildZephyr({ id, target, app }) {
+  // Use the kernel timer on H743 because DWT lock registers are not modelled.
+  const options = target === "nucleo_h743zi" ? ["-DCONFIG_THREAD_RUNTIME_STATS_USE_TIMING_FUNCTIONS=n"] : [];
+  const result = spawnSync("cargo", ["run", "--locked", "--quiet", "-p", "mimop-testkit",
+    "--example", "zephyr_image", "--", target, app, ...options], { cwd: root, encoding: "utf8" });
+  if (result.error?.code === "ENOENT") {
+    missing(`${id}: install Rust and Cargo with rustup to build the Zephyr helper`);
+    return;
+  }
+  if (result.status === 77) {
+    missing(`${id}: ${result.stderr.trim()}`);
+    return;
+  }
+  if (result.status !== 0) throw result.error ?? Error(result.stderr);
+  return result.stdout.trim();
+}
+
+function run(tool, args, options) {
+  const result = spawnSync(tool, args, { ...options, encoding: "utf8" });
   if (result.error?.code === "ENOENT") {
     throw Error(
       `Missing tool: ${tool}. Install the ARM and AVR toolchains before building samples.`,
@@ -363,11 +452,21 @@ try {
     const elf = path.join(temp, `${id}.elf`);
     const src = source.map((file) => path.join(root, file));
     const obj = path.join(temp, `${id}.o`);
-    if (target) {
-      try { await access(path.join(root, kernel, "tasks.c")); }
-      catch { throw Error("FreeRTOS-Kernel submodule missing; run git submodule update --init third_party/freertos-kernel"); }
+    const file = `${id}.elf`;
+    const published = path.join(output, file);
+    if (target && !existsSync(path.join(root, kernel, "tasks.c"))) {
+      missing(`${id}: run git submodule update --init third_party/freertos-kernel`);
+      await rm(published, { force: true });
+      continue;
     }
-    if (recipe === "avr") {
+    let image = elf;
+    if (recipe === "embassy" || recipe === "zephyr") {
+      image = recipe === "embassy" ? buildEmbassy(item) : buildZephyr(item);
+      if (!image) {
+        await rm(published, { force: true });
+        continue;
+      }
+    } else if (recipe === "avr") {
       run("clang", [
         "--target=avr",
         "-mmcu=atmega328p",
@@ -429,12 +528,14 @@ try {
       run("arm-none-eabi-ld", ["-T", src[1], obj, "-o", elf]);
     }
 
+    const strip = recipe === "avr" ? "avr-strip" : "arm-none-eabi-strip";
+    run(strip, ["--strip-debug", ...(image === elf ? [] : ["--keep-section=.defmt", "-o", elf]), image]);
     const bytes = await readFile(elf);
+    checkPaths(bytes, roots);
     if (!hasLoadableCode(bytes)) {
       throw Error(`${id}.elf has no nonempty PT_LOAD segment`);
     }
-    const file = `${id}.elf`;
-    await copyFile(elf, path.join(output, file));
+    await copyFile(elf, published);
     samples.push({
       id,
       boards,

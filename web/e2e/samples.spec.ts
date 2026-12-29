@@ -101,10 +101,12 @@ for (const board of [
       await page.getByRole("button", { name: "Run", exact: true }).click();
 
       if (sample.id.endsWith("blink")) {
-        if (board.startsWith("nucleo-")) {
-          const banner = sample.id === "h743-blink" ? /clock400/
-            : sample.id === "g071-blink" ? /Hello from G071/ : /Hello, Nucleo!/;
-          await expect(page.getByRole("textbox", { name: "UART0 Output (output)" })).toHaveValue(banner, { timeout: 15000 });
+        if (board.startsWith("nucleo-") || sample.id.startsWith("embassy-")) {
+          if (!sample.id.startsWith("embassy-")) {
+            const banner = sample.id === "h743-blink" ? /clock400/
+              : sample.id === "g071-blink" ? /Hello from G071/ : /Hello, Nucleo!/;
+            await expect(page.getByRole("textbox", { name: "UART0 Output (output)" })).toHaveValue(banner, { timeout: 15000 });
+          }
           const led = page.locator(".led-status-text").first();
           await expect(led).toContainText(/\bON\b/, { timeout: 15000 });
           await expect(led).toContainText(/\bOFF\b/, { timeout: 15000 });
@@ -171,7 +173,10 @@ for (const board of [
         await page.getByRole("button", { name: "B1 (user button)" }).click();
         await expect(page.getByRole("textbox", { name: "UART0 Output (output)" })).toHaveValue("10", { timeout: 15000 });
       } else {
-        const expected = sample.id === "bluepill-adc" ? /A0=0x[0-9a-f]{3}\n/
+        const expected = sample.id.endsWith("-shell") ? /uart:~\$/
+          : sample.id.endsWith("-philosophers") ? /EATING/
+          : sample.id === "embassy-rp2040-hello" ? /embassy up/
+          : sample.id === "bluepill-adc" ? /A0=0x[0-9a-f]{3}\n/
           : sample.id === "bluepill-freertos" ? /^A 1\nQ 1\nB 1\nA 2\n/
           : sample.id.endsWith("-freertos") ? /A 1/
           : sample.id.endsWith("-uart-irq") ? /IRQ ready/

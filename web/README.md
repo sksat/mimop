@@ -78,7 +78,7 @@ LED lights when the pin drives low. UART0 is the USART1 console on PA9 TX
 and PA10 RX, which uses an external USB-serial adapter on hardware.
 UART1 uses USART2 on PA2/PA3 and UART2 uses USART3 on PB10/PB11 (TX/RX).
 
-The Blue Pill samples use UART0.
+The Blue Pill serial samples use UART0.
 
 - **PC13 blink and hello** prints `hello, blue pill` and toggles the LED every 250 ms.
 - **Interrupt UART echo** starts silently. Send text for an echo or drive A0 (PA0) low to toggle the LED.
@@ -283,6 +283,27 @@ to GitHub Pages. It builds with `VITE_THIRD_PARTY_LICENSES=1`, which adds the
 no such link, so set it whenever you also generate the notices into `dist/`
 (and do generate them when you redistribute a build). The app is fully
 static; it needs no special response headers (no `SharedArrayBuffer`).
+
+For the complete sample list, run these commands at the repository root
+with the ARM and AVR tools above, CMake, Ninja, gperf and dtc installed.
+
+```sh
+git submodule update --init third_party/freertos-kernel third_party/zephyr third_party/zephyr-modules
+rustup target add thumbv6m-none-eabi thumbv7m-none-eabi thumbv7em-none-eabihf
+scripts/zephyr-sdk.sh
+export MIMOP_ZEPHYR_SDK="${XDG_CACHE_HOME:-$HOME/.cache}/mimop/zephyr-sdk-1.0.1"
+python3 -m venv target/zephyr-venv
+export MIMOP_ZEPHYR_PYTHON="$PWD/target/zephyr-venv/bin/python"
+"$MIMOP_ZEPHYR_PYTHON" -m pip install -r scripts/zephyr-requirements.txt
+pnpm -C web build:samples
+cargo build --release --locked -p mimop
+(cd web && node e2e/check-samples.mjs)
+```
+
+Missing submodules, thumb targets or Zephyr tools skip the affected samples
+locally. CI requires all samples. Web notices require the SDK and submodules
+even after a partial build. In **Zephyr shell**, send `kernel version` on
+UART0 with a carriage return to see the version.
 
 Sample ELFs and `public/firmware/manifest.json` are build outputs from
 repository sources and installed toolchains. They are ignored by Git to

@@ -9,7 +9,7 @@ export interface Sample {
   file: string;
   size: number;
   sha256: string;
-  license: "MPL-2.0" | "MPL-2.0 AND MIT";
+  license: string;
   source: string[];
 }
 
@@ -40,7 +40,7 @@ function valid(value: unknown): value is Sample {
     sample.size > 0 &&
     text(sample.sha256) &&
     /^[a-f0-9]{64}$/.test(sample.sha256) &&
-    (sample.license === "MPL-2.0" || sample.license === "MPL-2.0 AND MIT") &&
+    text(sample.license) && sample.license.trim().length > 0 &&
     Array.isArray(sample.source) &&
     sample.source.every(text)
   );

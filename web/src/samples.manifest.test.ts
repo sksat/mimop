@@ -25,12 +25,37 @@ it.skipIf(!available && !process.env.CI)("built sample manifest and ELFs match",
     ["nucleo-h743zi2", "nucleo-h753zi"],
     ["blue-pill"],
   ];
+  const licenses = new Map<string, string>();
+  const requireSamples = (license: string, ...ids: string[]) => {
+    for (const id of ids) licenses.set(id, license);
+  };
+  requireSamples("MIT", "embassy-nucleo-f411re-blink", "embassy-blue-pill-blink",
+    "embassy-nucleo-f411re-usart", "embassy-nucleo-g071rb-usart");
+  requireSamples("MPL-2.0 AND MIT", "embassy-nucleo-f446re-blink",
+    "embassy-nucleo-l476rg-blink", "embassy-nucleo-h743zi2-blink",
+    "nucleo-freertos", "f446-freertos", "bluepill-freertos");
+  requireSamples("MPL-2.0 AND MIT AND (GPL-3.0-or-later WITH GCC-exception-3.1)", "g071-freertos");
+  requireSamples("MPL-2.0 AND MIT AND BSD-3-Clause", "embassy-rp2040-hello");
+  requireSamples("Apache-2.0 AND BSD-3-Clause AND LicenseRef-picolibc AND (GPL-3.0-or-later WITH GCC-exception-3.1)",
+    "zephyr-pico-shell", "zephyr-pico2-shell", "zephyr-nucleo-f411re-shell",
+    "zephyr-nucleo-h743zi2-shell", "zephyr-pico-philosophers", "zephyr-nucleo-f411re-philosophers");
+  if (process.env.CI) {
+    const ids = manifest.samples.map(sample => sample.id);
+    for (const id of licenses.keys()) expect(ids).toContain(id);
+    expect(new Set(manifest.samples.map(sample => sample.license)))
+      .toEqual(new Set(["MPL-2.0", ...licenses.values()]));
+  }
   for (const sample of manifest.samples) {
     const bytes = readFileSync(`public/firmware/${sample.file}`);
+    expect(bytes.includes(".debug_info"), sample.id).toBe(false);
+    if (sample.id.startsWith("embassy-") && sample.id !== "embassy-rp2040-hello") {
+      expect(bytes.includes("_SEGGER_RTT"), sample.id).toBe(true);
+      expect(bytes.includes(".defmt"), sample.id).toBe(true);
+    }
     expect(bytes.length, sample.id).toBe(sample.size);
     expect(createHash("sha256").update(bytes).digest("hex"), sample.id)
       .toBe(sample.sha256);
-    expect(sample.license, sample.id).toBe(sample.id.endsWith("-freertos") ? "MPL-2.0 AND MIT" : "MPL-2.0");
+    expect(sample.license, sample.id).toBe(licenses.get(sample.id) ?? "MPL-2.0");
     for (const board of sample.boards) {
       expect(BOARDS.map((entry) => entry.id)).toContain(board);
     }
@@ -44,7 +69,7 @@ it.skipIf(!available && !process.env.CI)("built sample manifest and ELFs match",
     expect(entries.some((sample) => sample.id.includes("uart")), family.join(","))
       .toBe(true);
   }
-  for (const id of ["scenario-s1", "scenario-s2", "scenario-s3", "scenario-s6", "scenario-uno", "nucleo-freertos", "f446-freertos", "g071-freertos", "f446-uart-irq", "g071-uart-exti", "h743-hello", "h743-blink", "h743-uart-exti", "bluepill-blink", "bluepill-adc", "bluepill-uart-irq", "bluepill-freertos"]) {
+  for (const id of ["scenario-s1", "scenario-s2", "scenario-s3", "scenario-s6", "scenario-uno", "f446-uart-irq", "g071-uart-exti", "h743-hello", "h743-blink", "h743-uart-exti", "bluepill-blink", "bluepill-adc", "bluepill-uart-irq"]) {
     expect(manifest.samples.map((sample) => sample.id)).toContain(id);
   }
 });

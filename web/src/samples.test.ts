@@ -23,11 +23,12 @@ describe("samples", () => {
       ok: true,
       json: async () => ({
         version: 1,
-        samples: [sample, { ...sample, file: "../bad.elf" }],
+        samples: [sample, { ...sample, file: "../bad.elf" },
+          ...["", "   ", null, 1, "Apache-2.0"].map(license => ({ ...sample, license }))],
       }),
     }));
     const { getSamplesForBoard } = await import("./samples");
-    expect(await getSamplesForBoard("pico")).toEqual([sample]);
+    expect(await getSamplesForBoard("pico")).toEqual([sample, { ...sample, license: "Apache-2.0" }]);
     expect(await getSamplesForBoard("arduino-uno")).toEqual([]);
     expect(fetch).toHaveBeenCalledTimes(1);
   });
