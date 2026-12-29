@@ -770,3 +770,131 @@ fn bfhfnmign_handlers() {
         assert_eq!(s.cpu_read32(BFAR), Ok(0x3008_0000));
     }
 }
+
+#[test]
+fn full_queue_stm() {
+    // VSTMIA r0, {s0-s15} and STM.W r0, {r0-r12, lr} (SP and PC are forbidden).
+    for (offset, fp) in [(0, true), (4, true), (8, false)] {
+        let mut s = program(if fp {
+            &[0xec80, 0x0a10]
+        } else {
+            &[0xe880, 0x5fff]
+        });
+        let b = s.bus_mut();
+        start(b, B);
+        fill(b, B + 32, 8);
+        for i in 0..offset / 4 {
+            w(b, B + 64 + i * 4, 9);
+        }
+        s.cpu_mut().r[0] = B + 64 + offset;
+        let values = if fp {
+            s.cpu_write32(0xe000ed88, 0xf00000).unwrap();
+            for i in 0..16 {
+                s.cpu_mut().s[i] = i as u32 + 1;
+            }
+            s.cpu().s[..16].to_vec()
+        } else {
+            let mut values = s.cpu().r[..13].to_vec();
+            values.push(s.cpu().r[14]);
+            values
+        };
+        let partial = offset == 4;
+        let mut batch = s.fork().unwrap();
+        assert!(s.step_one());
+        batch.run_until(Tick(1));
+        // A trailing partial word needs a free program slot too.
+        let done = if partial { 3 } else { 2 };
+        assert_eq!(s.current_tick(), Tick(done * 6400 + 1));
+        let state = s.save_state().unwrap();
+        let mut copy = s.fork().unwrap();
+        assert!(state == batch.save_state().unwrap());
+        assert!(state == copy.save_state().unwrap());
+        for n in done + 1..=4 {
+            assert_eq!(copy.bus().next_event(), Some(Tick(n * 6400)));
+            copy.bus_mut().sync(Tick(n * 6400));
+        }
+        assert_eq!(
+            r(copy.bus_mut(), SR + 256),
+            EOP | if partial { 2 } else { 0 }
+        );
+        if partial {
+            assert_eq!(r(copy.bus_mut(), B + 64), 9);
+            assert_eq!(r(copy.bus_mut(), B + 128), !0);
+            w(copy.bus_mut(), CR + 256, 0x72);
+            copy.bus_mut().sync(Tick(5 * 6400));
+        }
+        for (i, v) in values.into_iter().enumerate() {
+            assert_eq!(r(copy.bus_mut(), B + 64 + offset + 4 * i as u32), v, "r{i}");
+        }
+    }
+}
+
+#[test]
+fn full_queue_host_round_trip() {
+    for cpu in [false, true] {
+        let mut s = program(&[0xbf00, 0x6008]);
+        start(s.bus_mut(), B);
+        for i in 8..40 {
+            if cpu {
+                s.cpu_write32(B + 4 * i, i).unwrap();
+            } else {
+                w(s.bus_mut(), B + 4 * i, i);
+            }
+        }
+        s.cpu_mut().r[1] = B + 160;
+        let state = s.save_state().unwrap();
+        let mut restored = program(&[]);
+        restored.restore_state(&state).unwrap();
+        let mut copy = s.fork().unwrap();
+        for sys in [&mut s, &mut restored, &mut copy] {
+            assert!(sys.step_one());
+            assert_eq!(sys.current_tick(), Tick(1));
+            assert!(sys.step_one());
+            assert_eq!(sys.current_tick(), Tick(4 * 6400 + 1));
+            assert_eq!(sys.bus().next_event(), Some(Tick(5 * 6400)));
+        }
+        assert!(s.save_state().unwrap() == restored.save_state().unwrap());
+        assert!(s.save_state().unwrap() == copy.save_state().unwrap());
+    }
+}
+
+#[test]
+fn host_busy_read_does_not_stall_guest() {
+    for cpu in [false, true] {
+        let mut s = program(&[0xbf00]);
+        start(s.bus_mut(), B);
+        if cpu {
+            assert_eq!(s.cpu_read32(B), Ok(0x1234));
+        } else {
+            assert_eq!(r(s.bus_mut(), B), 0x1234);
+        }
+        let mut copy = s.fork().unwrap();
+        assert!(s.step_one());
+        copy.run_until(Tick(1));
+        assert_eq!(s.current_tick(), Tick(1));
+        assert!(s.save_state().unwrap() == copy.save_state().unwrap());
+    }
+}
+
+#[test]
+fn host_backlog_preserves_separate_force_and_erase_slots() {
+    let mut s = program(&[0x6008, 0x600a]); // STR r0, [r1]; STR r2, [r1]
+    let b = s.bus_mut();
+    start(b, B);
+    fill(b, B + 32, 8);
+    w(b, B + 64, 9);
+    // Keep PG set and erase sector zero, away from the buffered word.
+    for _ in 0..3 {
+        w(b, CR + 256, 0xb6);
+    }
+    s.cpu_mut().r[..3].copy_from_slice(&[0x72, CR + 256, 0xb6]);
+    let mut copy = s.fork().unwrap();
+    for sys in [&mut s, &mut copy] {
+        assert!(sys.step_one());
+        assert_eq!(sys.current_tick(), Tick(6401));
+        assert_eq!(sys.peek(B + 64, 4), Some(9));
+        assert!(sys.step_one());
+        assert_eq!(sys.current_tick(), Tick(2 * 6400 + 2 * 64000000 + 1));
+    }
+    assert!(s.save_state().unwrap() == copy.save_state().unwrap());
+}

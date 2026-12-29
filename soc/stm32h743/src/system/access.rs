@@ -258,14 +258,16 @@ impl Stm32h743System {
         let part = self.bus.part();
         let mut wrapper = CpuView::<_, true, _>::new(&mut self.bus, &mut self.scs, context);
         wrapper.tick = self.tick;
-        if let Some(store) = self.lenient_mmio.as_mut() {
+        let result = if let Some(store) = self.lenient_mmio.as_mut() {
             store.without_warning_records(|store| {
                 LenientBus::new(wrapper, store, self.cpu.pc(), self.tick.0, part)
                     .read32(&(), address)
             })
         } else {
             wrapper.read32(&(), address)
-        }
+        };
+        self.bus.flash_if.replace_stall(0);
+        result
     }
     /// Write a word through the CPU memory view.
     pub fn cpu_write32(&mut self, address: u32, value: u32) -> Result<(), BusError> {
@@ -288,6 +290,7 @@ impl Stm32h743System {
         } else {
             Self::write_bus(&mut wrapper, address, data)
         };
+        self.bus.flash_if.replace_stall(0);
         self.transfer_scs_op_limits();
         result
     }

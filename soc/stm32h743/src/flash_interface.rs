@@ -449,6 +449,11 @@ impl FlashInterface {
     pub(crate) fn repair(&mut self, pos: usize, len: usize) {
         self.mutate(|s| s.repair(pos, len));
     }
+    // Only a guest instruction can owe retirement time. Untimed accesses
+    // keep the scheduled operations but leave any enclosing stall intact.
+    pub(crate) fn replace_stall(&mut self, stall: u64) -> u64 {
+        std::mem::replace(&mut self.state.stall, stall)
+    }
     pub(crate) fn retire(&mut self, t: Tick) -> Tick {
         if self.state.stall == 0 {
             return t;

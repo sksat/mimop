@@ -5,7 +5,7 @@ use crate::{
     cpu_bus::{AccessContext, CpuView, Execution},
     scs::{CoreScs, Scs},
 };
-use mimop_core::bus::BusError;
+use mimop_core::bus::{AccessWidth, BusError};
 use mimop_cortex_m::mainline::{
     MainlineProfile,
     exc_return::{exc_return_integrity, is_exc_return},
@@ -74,7 +74,7 @@ fn vector<C: MainlineChip, B: MainlineBus<Chip = C>>(
     n: u16,
 ) -> Result<(u16, u32), String> {
     let address = scs.vtor().wrapping_add(u32::from(n) * 4);
-    match bus.read32(&(), address) {
+    match bus.cpu_load::<true>(address, AccessWidth::Word) {
         Ok(v) => Ok((n, v)),
         Err(error) => {
             scs.latch_vecttbl();
@@ -84,7 +84,7 @@ fn vector<C: MainlineChip, B: MainlineBus<Chip = C>>(
                 ));
             }
             let hf = scs.vtor() + 12;
-            bus.read32(&(), hf)
+            bus.cpu_load::<true>(hf, AccessWidth::Word)
                 .map(|v| (3, v))
                 .map_err(|e| format!("lockup: HardFault vector at {hf:#010x}: {e:?}"))
         }
@@ -257,7 +257,7 @@ pub fn return_from<C: MainlineChip, B: MainlineBus<Chip = C>>(
     match result {
         Ok(true) => {
             let stacked_ipsr = bus
-                .read32(&(), frame_sp.wrapping_add(28))
+                .cpu_load::<true>(frame_sp.wrapping_add(28), AccessWidth::Word)
                 .map_err(|error| format!("stacked xPSR at {frame_sp:#010x}: {error:?}"))?
                 & 0x1ff;
             // DDI 0403E B1.5.8 negates the pop and raises INVPC; as for the other

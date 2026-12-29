@@ -572,7 +572,10 @@ impl Stm32h743Bus {
     }
 
     fn read(&mut self, address: u32, width: AccessWidth) -> Result<u32, BusError> {
-        self.read_impl::<true>(address, width)
+        let stall = self.flash_if.replace_stall(0);
+        let result = self.read_impl::<true>(address, width);
+        self.flash_if.replace_stall(stall);
+        result
     }
     fn read_impl<const CHECK: bool>(
         &mut self,
@@ -660,7 +663,10 @@ impl Stm32h743Bus {
     }
 
     fn write(&mut self, address: u32, width: AccessWidth, value: u32) -> Result<(), BusError> {
-        self.write_impl::<false>(address, width, value)
+        let stall = self.flash_if.replace_stall(0);
+        let result = self.write_impl::<false>(address, width, value);
+        self.flash_if.replace_stall(stall);
+        result
     }
     fn write_impl<const CPU: bool>(
         &mut self,

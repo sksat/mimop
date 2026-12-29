@@ -100,9 +100,7 @@ impl Bank {
             && (!self.partial() || self.cr & PG != 0)
             && self.bad.iter().all(|&w| w < SIZE / 32)
             && (self.cr & LOCK == 0) == (self.key == Key::Unlocked)
-            && self.queue.len() <= 4
-            && self.queue.iter().filter(|op| op.erase).count() <= 2
-            && self.queue.iter().filter(|op| !op.erase).count() <= 2
+            // Untimed host writes can submit an arbitrary backlog.
             && self.queue.iter().all(|op| {
                 let ok = op.end > last;
                 last = op.end;
@@ -146,20 +144,22 @@ impl Bank {
             false
         }
     }
-    // A third request cannot occupy a slot before the first completes.
+    // At acceptance only the newest earlier request of this kind may remain.
+    // Several requests can arrive before time advances, even in one instruction.
     fn wait_for_slot(&self, ctx: &mut Context, erase: bool) {
-        let mut requests = self.queue.iter().filter(|op| op.erase == erase);
-        if let Some(first) = requests.next()
-            && requests.next().is_some()
+        if let Some(op) = self
+            .queue
+            .iter()
+            .rev()
+            .filter(|op| op.erase == erase)
+            .nth(1)
         {
-            ctx.stall = ctx.stall.max(first.end);
+            ctx.stall = ctx.stall.max(op.end);
         }
     }
     // Capture clock and parallelism at acceptance.
     fn schedule(&mut self, ctx: &mut Context, erase: bool, times: [u64; 4]) {
-        if erase {
-            self.wait_for_slot(ctx, true);
-        }
+        self.wait_for_slot(ctx, erase);
         let start = self.end().unwrap_or(ctx.now).max(ctx.now).max(ctx.stall);
         let us = times[((self.cr & PSIZE) >> PSIZE.trailing_zeros()) as usize];
         self.queue.push_back(Operation {
@@ -278,7 +278,7 @@ fn invalid_saved_operations() {
         erase: false,
         end: Tick(7),
     });
-    assert!(!b.valid(Tick(0)));
+    assert!(b.valid(Tick(0)));
     b.queue.clear();
     b.bad.insert(SIZE / 32);
     assert!(!b.valid(Tick(0)));
