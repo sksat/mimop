@@ -114,50 +114,39 @@ impl Rp2350System {
                 effects: &mut effects,
             },
         };
-        let previous = (h.csr_read_debug(0x341), h.csr_read_debug(0x342));
         let outcome = CACHE.with_borrow_mut(|cache| h.step(&mut bus, &(), cache));
-        let unsupported = bus.unsupported.get();
-        self.gpio_dirty = effects.gpio_dirty;
-        if let Some(reason) = unsupported {
+        self.gpio_dirty = bus.inner.effects.gpio_dirty;
+        if let Some(reason) = bus.unsupported.get() {
             return self.halt_riscv(id, pc, reason);
         }
-        if let StepOutcome::Trap { mcause } = outcome {
-            let target = h.pc();
-            if mcause == 2
-                || mcause == 3
-                || mcause >> 31 != 0
-                || target == pc
-                || previous == (Some(pc), Some(mcause))
-                || !(self.bus.xip().contains(target) || self.bus.sram().contains(target))
-            {
-                let cause = match mcause {
-                    1 => "instruction access fault",
-                    2 => "illegal instruction",
-                    3 => "debug breakpoint",
-                    5 => "load access fault",
-                    7 => "Store/AMO access fault",
-                    _ if mcause >> 31 != 0 => "interrupt",
-                    _ => "unhandled trap",
-                };
-                return self.halt_riscv(
-                    id,
-                    pc,
-                    format_args!("{cause} mcause={mcause} mtvec target={target:#010x}"),
-                );
-            }
+        if let StepOutcome::UnsupportedTriggerCsr { addr } = outcome {
+            return self.halt_riscv(id, pc, format_args!("unsupported trigger CSR {addr:#x}"));
         }
-        // A default handler can park on a branch to itself. Report the
-        // original exception, preserving intentional idle loops elsewhere.
-        if outcome == StepOutcome::Retired
-            && h.pc() == pc
-            && h.csr_read_debug(0x305).unwrap() & !3 == pc
-            && let (Some(fault_pc), Some(mcause)) = previous
-            && (self.bus.sram().contains(fault_pc) || self.bus.xip().contains(fault_pc))
+        // Direct ELF startup provides no ROM handler. Other vectors must
+        // pass the same PMP and ACCESSCTRL checks as the next M-mode fetch.
+        bus.fetch = h.privilege();
+        if let StepOutcome::Trap { mcause } = outcome
+            && (mcause >> 31 != 0
+                || h.pc() == h.config().mtvec_reset
+                || h.fetch_instruction(&mut bus, &()).is_none())
         {
+            let target = h.pc();
+            let cause = match mcause {
+                1 => "instruction access fault",
+                2 => "illegal instruction",
+                3 => "ebreak",
+                4 => "load address misaligned",
+                5 => "load access fault",
+                6 => "Store/AMO address misaligned",
+                7 => "Store/AMO access fault",
+                8 | 11 => "ecall",
+                _ if mcause >> 31 != 0 => "interrupt",
+                _ => "unhandled trap",
+            };
             return self.halt_riscv(
                 id,
-                fault_pc,
-                format_args!("trap loop mcause={mcause} handler={pc:#010x}"),
+                pc,
+                format_args!("{cause} mcause={mcause} mtvec target={target:#010x}"),
             );
         }
         if outcome == StepOutcome::Retired {

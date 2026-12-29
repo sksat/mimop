@@ -13,7 +13,13 @@ use mimop_core::bus::{AccessWidth, BusAccessKind, BusAccessor};
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum StepOutcome {
     Retired,
-    Trap { mcause: u32 },
+    Trap {
+        mcause: u32,
+    },
+    /// RP2350 implements these CSRs, so firmware must not see an illegal instruction.
+    UnsupportedTriggerCsr {
+        addr: u16,
+    },
     AmoRetry,
     Sleeping,
 }
@@ -39,6 +45,7 @@ pub enum Priv {
 #[derive(Debug, Clone, Copy)]
 enum Fault {
     Trap(u32),
+    UnsupportedTriggerCsr(u16),
     AmoRetry,
 }
 
@@ -319,6 +326,35 @@ impl Hart {
             self.minstret = advance(self.minstret, old_instret, written, 0xb02, 0xb82);
         }
     }
+    /// Fetch at the current PC without taking a trap. A system can check
+    /// handler accessibility without losing the original fault to a second trap.
+    #[inline]
+    pub fn fetch_instruction<Ctx, B: BusAccessor<Ctx>>(
+        &self,
+        bus: &mut B,
+        ctx: &Ctx,
+    ) -> Option<u32> {
+        if self.fetch_needs_pmp && !self.pmp.permits_fetch(self.pc, 2, self.privilege) {
+            return None;
+        }
+        let hw = bus.fetch16(ctx, self.pc).ok()? as u32;
+        if hw & 3 != 3 {
+            return Some(hw);
+        }
+        // An unlocked U-only region can still cause an M-mode partial
+        // match (hazard3_pmp.v:260-276). All regions are naturally aligned
+        // to at least the PMP grain, so only this boundary can straddle.
+        if (self.fetch_needs_pmp
+            || (self.fetch_boundary_needs_pmp
+                && self.pc.wrapping_add(2) & self.fetch_boundary_mask == 0))
+            && !self.pmp.permits_fetch(self.pc, 4, self.privilege)
+        {
+            return None;
+        }
+        let high = bus.fetch16(ctx, self.pc.wrapping_add(2)).ok()?;
+        Some(hw | ((high as u32) << 16))
+    }
+
     /// Execute one instruction or take an enabled interrupt. An AMO with a
     /// failed exclusive write retries on the next call without committing.
     pub fn step<Ctx, B: BusAccessor<Ctx>>(
@@ -344,42 +380,10 @@ impl Hart {
             self.cycle();
             return o;
         }
-        if self.fetch_needs_pmp && !self.pmp.permits_fetch(self.pc, 2, self.privilege) {
+        let Some(raw) = self.fetch_instruction(bus, ctx) else {
             let o = self.trap(1);
             self.cycle();
             return o;
-        }
-        let hw = match bus.fetch16(ctx, self.pc) {
-            Ok(v) => v,
-            Err(_) => {
-                let o = self.trap(1);
-                self.cycle();
-                return o;
-            }
-        };
-        let raw = if hw & 3 == 3 {
-            // An unlocked U-only region can still cause an M-mode partial
-            // match (hazard3_pmp.v:260-276). All regions are naturally aligned
-            // to at least the PMP grain, so only this boundary can straddle.
-            if (self.fetch_needs_pmp
-                || (self.fetch_boundary_needs_pmp
-                    && self.pc.wrapping_add(2) & self.fetch_boundary_mask == 0))
-                && !self.pmp.permits_fetch(self.pc, 4, self.privilege)
-            {
-                let o = self.trap(1);
-                self.cycle();
-                return o;
-            }
-            match bus.fetch16(ctx, self.pc.wrapping_add(2)) {
-                Ok(v) => (hw as u32) | ((v as u32) << 16),
-                Err(_) => {
-                    let o = self.trap(1);
-                    self.cycle();
-                    return o;
-                }
-            }
-        } else {
-            hw as u32
         };
         let d = cache.get(self.pc, raw);
         let oldpc = self.pc;
@@ -604,6 +608,9 @@ impl Hart {
                     if !self.csr_accessible(addr) {
                         return Err(Fault::Trap(2));
                     }
+                    if matches!(addr, 0x7a0..=0x7a2) {
+                        return Err(Fault::UnsupportedTriggerCsr(addr));
+                    }
                     let src = if matches!(
                         kind,
                         CsrKind::WriteImmediate | CsrKind::SetImmediate | CsrKind::ClearImmediate
@@ -705,6 +712,10 @@ impl Hart {
                 self.pc = next;
                 self.retire(written_counter, old_cycle, old_instret, old_inhibit);
                 StepOutcome::Retired
+            }
+            Err(Fault::UnsupportedTriggerCsr(addr)) => {
+                self.cycle();
+                StepOutcome::UnsupportedTriggerCsr { addr }
             }
             Err(Fault::AmoRetry) => {
                 self.cycle();

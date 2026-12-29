@@ -166,11 +166,7 @@ fn faults_and_stage_boundaries() {
         (".word 0x2033", "block"),
         (".word 0x102033", "unblock"),
         ("li t0,0x800\ncsrw mie,t0\ncsrsi mstatus,8", "interrupt"),
-        (".word 0xffffffff", "mcause=2"),
-        (
-            "la t0,bad\ncsrw mtvec,t0\n.balign 4\nbad: ecall",
-            "mcause=11",
-        ),
+        ("ecall", "mcause=11"),
     ] {
         let Some(mut s) = load(RAM, code) else { return };
         s.run_until(Tick(100));
@@ -290,25 +286,144 @@ fn watchdog_and_core1_release_stop_at_rom_boundary() {
 
 #[test]
 fn handled_fault_resumes_at_mepc() {
-    let Some(mut s) = load(
-        RAM,
-        ".option norvc
+    for (instruction, cause) in [
+        (".word 0xffffffff", 2),
+        ("ebreak", 3),
+        ("lw a0,1(zero)", 4),
+        ("lw a0,0(t2)", 5),
+        ("sw zero,1(zero)", 6),
+        ("sw zero,0(t2)", 7),
+        ("ecall", 11),
+    ] {
+        let Some(elf) = assemble(
+            RAM,
+            &format!(
+                ".option norvc
+ li t2,0xe0000000
  la t0,handler
  csrw mtvec,t0
- ecall
+ {instruction}
  li a0,42
  j done
- handler: csrr t1,mepc
+ handler: csrr a1,mcause
+ csrr t1,mepc
  addi t1,t1,4
  csrw mepc,t1
  mret
- done:",
-    ) else {
-        return;
-    };
-    s.run_until(Tick(20));
-    reg(&s, "a0", 42);
+ done:"
+            ),
+        ) else {
+            return;
+        };
+        let mut stepped = Rp2350System::new();
+        let mut run = Rp2350System::new();
+        stepped.load_elf(&elf).unwrap();
+        run.load_elf(&elf).unwrap();
+        for _ in 0..20 {
+            assert!(
+                stepped.step_one(),
+                "{instruction}: {:?}",
+                stepped.halt_reason()
+            );
+        }
+        run.run_until(Tick(20));
+        reg(&stepped, "a0", 42);
+        reg(&stepped, "a1", cause);
+        assert_eq!(stepped.save_state().unwrap(), run.save_state().unwrap());
+    }
 }
+
+#[test]
+fn user_exceptions_fetch_the_handler_with_machine_permissions() {
+    for (permission, instruction, cause) in [
+        (0x18, 0x00000073u32, 1),
+        (0x1b, 0x00000073, 8),
+        (0x1b, 0x7a002573, 2), // tselect is privileged even on hardware with triggers.
+    ] {
+        let Some(mut s) = load(
+            RAM,
+            &format!(
+                ".option norvc
+ la t0,handler
+ csrw mtvec,t0
+ li t0,0x40060000
+ li t1,0xacce00{permission:02x}
+ sw t1,0x18(t0)
+ li t0,0x3fffffff
+ csrw pmpaddr0,t0
+ li t0,31
+ csrw pmpcfg0,t0
+ li t0,0x10000000
+ csrw mepc,t0
+ csrw mstatus,zero
+ mret
+ handler: csrr a0,mcause
+ csrr a1,mepc"
+            ),
+        ) else {
+            return;
+        };
+        s.bus.xip_mut().load(FLASH, &instruction.to_le_bytes());
+        s.run_until(Tick(32));
+        assert!(!s.is_halted(), "{:?}", s.halt_reason());
+        reg(&s, "a0", cause);
+        reg(&s, "a1", FLASH);
+    }
+}
+
+#[test]
+fn undeliverable_illegal_instruction_keeps_original_diagnosis() {
+    for (setup, target) in [
+        ("", "0x00007ffc"),
+        ("li t0,0xe0000000\ncsrw mtvec,t0", "0xe0000000"),
+        (
+            "li t0,0x40060000\nli t1,0xacce0000\nsw t1,0x18(t0)\nli t0,0x10000000\ncsrw mtvec,t0",
+            "0x10000000",
+        ),
+        (
+            "li t0,0x04000003\ncsrw pmpaddr0,t0\nli t0,0x98\ncsrw pmpcfg0,t0\nli t0,0x10000000\ncsrw mtvec,t0",
+            "0x10000000",
+        ),
+    ] {
+        let Some(mut s) = load(RAM, &format!("{setup}\n.balign 32\n.word 0xffffffff")) else {
+            return;
+        };
+        s.run_until(Tick(32));
+        let msg = s.halt_reason().unwrap();
+        let pc = if setup.is_empty() { RAM } else { RAM + 32 };
+        for expected in [
+            "illegal instruction",
+            "mcause=2",
+            &format!("pc={pc:#010x}"),
+            &format!("mtvec target={target}"),
+        ] {
+            assert!(msg.contains(expected), "{msg}");
+        }
+    }
+}
+
+#[test]
+fn unsupported_trigger_csrs_do_not_reach_firmware() {
+    for csr in 0x7a0..=0x7a2 {
+        let Some(mut s) = load(
+            RAM,
+            &format!(
+                ".option norvc\nla t0,handler\ncsrw mtvec,t0\ncsrr a0,{csr}\nhandler: li a1,1"
+            ),
+        ) else {
+            return;
+        };
+        s.run_until(Tick(20));
+        assert!(
+            s.halt_reason()
+                .is_some_and(|msg| msg.contains("trigger") && msg.contains("pc=0x2000000c")),
+            "{:?}",
+            s.halt_reason()
+        );
+        reg(&s, "a1", 0);
+    }
+}
+
 #[test]
 fn mixed_arm_core0_uses_reference_even_with_dormant_hart() {
     use mimop_rp2350::system::ArchSel;
@@ -379,7 +494,7 @@ fn image_start_ignores_elf_entry_and_arm_metadata() {
 }
 
 #[test]
-fn trap_handler_spinning_at_vector_reports_original_fault() {
+fn firmware_can_park_at_the_trap_vector() {
     let Some(mut s) = load(
         RAM,
         ".option norvc\nla t0,handler\ncsrw mtvec,t0\necall\nhandler: j handler",
@@ -387,10 +502,8 @@ fn trap_handler_spinning_at_vector_reports_original_fault() {
         return;
     };
     s.run_until(Tick(64));
-    assert!(
-        s.halt_reason()
-            .is_some_and(|reason| reason.contains("mcause=11") && reason.contains("pc=0x2000"))
-    );
+    assert!(!s.is_halted(), "{:?}", s.halt_reason());
+    reg(&s, "pc", RAM + 16);
 }
 
 #[test]
