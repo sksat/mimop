@@ -564,6 +564,7 @@ fn one_shot_stops_requests_until_restart() {
         a.sync(Tick(144));
         assert!(a.request(0));
         a.dma_done(0);
+        assert_eq!(read_adc12(&mut a, ISR, 144) & (EOC | EOS), EOS);
         assert!(!a.request(0));
         assert_eq!(a.next_event(), None);
         assert_eq!(
@@ -1333,4 +1334,17 @@ fn one_shot_discards_unread_samples_but_preserves_dr() {
     start_regular(&mut a, 184);
     assert!(!a.request(0));
     assert_eq!(read_adc12(&mut a, DR, 208), 0);
+}
+
+#[test]
+fn stopping_a_scan_preserves_only_completed_ranks() {
+    let mut a = adc_with_half_scale_input(DMA_CIRCULAR, 0);
+    write_adc12(&mut a, SQR1, 2 | 1 << SQ2_POS, 120);
+    start_regular(&mut a, 120);
+    write_adc12(&mut a, CR, ADVREGEN | ADEN | ADSTART | ADSTP, 165);
+    assert_eq!(read_adc12(&mut a, DR, 200), 32768);
+    assert_eq!(read_adc12(&mut a, ISR, 200) & (EOC | EOS), EOC);
+    assert_eq!(read_adc12(&mut a, DR, 200), 0);
+    assert_eq!(read_adc12(&mut a, ISR, 200) & (EOC | EOS), 0);
+    assert!(!a.request(0));
 }

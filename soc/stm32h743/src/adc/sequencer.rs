@@ -282,7 +282,8 @@ impl Unit {
         }
     }
 
-    // RM0433 §§25.4.24, 25.4.26 and ADC_ISR specify availability in DR.
+    // RM0433 Rev 9 §§25.4.24–25 and ADC_ISR tie EOC to new data in DR
+    // and EOS to the last word becoming available there.
     // Despite Fig. 170, ST Community "STM32H743 ADC1 EOS flag will not be
     // set until I read the DR" (2020/2022) reports EOS on a four-rank scan
     // only after three DR reads or three EOC clears.
