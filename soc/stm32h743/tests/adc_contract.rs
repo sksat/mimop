@@ -485,20 +485,56 @@ fn missing_preselection_reports_and_samples_zero() {
 }
 
 #[test]
-fn fifo_survives_eoc_clear_and_restart() {
+fn eos_follows_the_fifo_head_on_reads_and_w1c() {
+    for clear in [false, true] {
+        let mut a = adc_with_half_scale_input(DMA_CIRCULAR, 0);
+        write_adc12(&mut a, SQR1, 3 | 1 << SQ2_POS, 120);
+        start_regular(&mut a, 120);
+        assert_eq!(read_adc12(&mut a, CR, 204) & ADSTART, 0);
+        for (rank, value) in [32768, 0, 32768, 32768].into_iter().enumerate() {
+            assert_eq!(a.peek(Adc12, DR, Tick(204)), Ok(value));
+            assert!(a.request(0));
+            assert_eq!(
+                read_adc12(&mut a, ISR, 204) & (EOC | EOS),
+                if rank == 3 { EOC | EOS } else { EOC }
+            );
+            if clear {
+                write_adc12(&mut a, ISR, EOC, 204);
+            } else {
+                assert_eq!(read_adc12(&mut a, DR, 204), value);
+            }
+        }
+        assert!(!a.request(0));
+        assert_eq!(read_adc12(&mut a, ISR, 204) & (EOC | EOS), EOS);
+        // HAL polling acknowledges EOC before GetValue reads DR.
+        assert_eq!(read_adc12(&mut a, DR, 204), 32768);
+    }
+}
+
+#[test]
+fn discarded_last_rank_cannot_raise_eos() {
+    let mut a = adc_with_half_scale_input(DMA_CIRCULAR, 0);
+    write_adc12(&mut a, SQR1, 8, 120);
+    start_regular(&mut a, 120);
+    assert_eq!(read_adc12(&mut a, ISR, 304) & (EOS | OVR), OVR);
+    for _ in 0..8 {
+        read_adc12(&mut a, DR, 304);
+    }
+    assert_eq!(read_adc12(&mut a, ISR, 304) & (EOS | EOC), 0);
+}
+
+#[test]
+fn restart_preserves_unread_words_until_disable() {
     let mut a = adc_with_half_scale_input(DMA_CIRCULAR, 0);
     write_adc12(&mut a, SQR1, 1 | 1 << SQ2_POS, 120);
     start_regular(&mut a, 120);
-    assert_eq!(a.peek(Adc12, DR, Tick(164)), Ok(32768));
     write_adc12(&mut a, ISR, EOC, 164);
-    assert!(a.request(0));
     start_regular(&mut a, 164);
-    assert_eq!(read_adc12(&mut a, DR, 208), 32768);
-    assert_eq!(read_adc12(&mut a, ISR, 208) & EOC, 0);
-    assert!(a.request(0));
     assert_eq!(read_adc12(&mut a, DR, 208), 0);
+    assert!(a.request(0));
     write_adc12(&mut a, CR, ADVREGEN | ADEN | ADDIS, 208);
     assert!(!a.request(0));
+    assert_eq!(read_adc12(&mut a, ISR, 208) & EOC, 0);
 }
 
 #[test]
@@ -551,6 +587,10 @@ fn discontinuous_scan_pauses_between_subgroups() {
     assert_eq!(read_adc12(&mut a, CR, 164) & ADSTART, 0);
     assert_eq!(read_adc12(&mut a, ISR, 164) & EOS, 0);
     start_regular(&mut a, 164);
+    // The subgroup has finished, but two older words precede the EOS word.
+    assert_eq!(read_adc12(&mut a, ISR, 188) & EOS, 0);
+    read_adc12(&mut a, DR, 188);
+    read_adc12(&mut a, DR, 188);
     assert_ne!(read_adc12(&mut a, ISR, 188) & EOS, 0);
 }
 

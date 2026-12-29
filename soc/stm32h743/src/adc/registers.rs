@@ -249,7 +249,11 @@ impl Adc {
         let locked = match k {
             ISR => {
                 u.r[ISR] &= !(v & lanes & INTERRUPTS);
-                u.acknowledge();
+                if v & lanes & EOC != 0 {
+                    u.take_head();
+                } else {
+                    u.acknowledge();
+                }
                 return Ok(None);
             }
             CR => {
@@ -378,7 +382,7 @@ impl Unit {
             self.r[CR] &= !ADEN;
             self.scan = Scan::default();
             self.r[DR] = 0;
-            self.r[ISR] &= !ADRDY;
+            self.r[ISR] &= !(ADRDY | EOC);
             self.begin(Phase::Idle, 0);
             return Ok(limit);
         }

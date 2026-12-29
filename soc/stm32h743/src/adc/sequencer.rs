@@ -12,13 +12,13 @@ pub(super) struct Scan {
     resume: bool,
     wait: bool,
     pending: bool,
-    fifo: [u32; 8],
+    fifo: [(u32, bool); 8],
     len: u8,
     frozen: bool,
     last_jdr: usize,
 }
 impl Adc {
-    /// Zero-based converter index. Single-transfer request, independent of EOC.
+    /// Zero-based converter index. Single-transfer request, for each unread word.
     pub fn request(&self, i: usize) -> bool {
         self.units.get(i).is_some_and(|u| {
             self.common[i / 2].clocks.bus
@@ -39,6 +39,7 @@ impl Adc {
             u.abort(0);
             // Unread results belong to the completed transfer. DR stays frozen.
             u.scan.len = 0;
+            u.r[ISR] &= !EOC;
             u.scan.frozen = true;
         }
     }
@@ -232,10 +233,7 @@ impl Unit {
             }
             return;
         }
-        self.push(value);
-        if end {
-            self.r[ISR] |= EOS
-        }
+        self.push(value, end);
         self.scan.subgroup += 1;
         let disc = cfg & DISCEN != 0 && u32::from(self.scan.subgroup) > field(cfg, DISCNUM);
         if end || disc || triggered {
@@ -267,7 +265,7 @@ impl Unit {
             }
         }
     }
-    fn push(&mut self, value: u32) {
+    fn push(&mut self, value: u32, end: bool) {
         if self.r[CFGR] & OVRMOD != 0 {
             if self.scan.len != 0 {
                 self.r[ISR] |= OVR
@@ -277,19 +275,42 @@ impl Unit {
             self.r[ISR] |= OVR;
             return;
         }
-        self.scan.fifo[self.scan.len as usize] = value;
+        self.scan.fifo[self.scan.len as usize] = (value, end);
         self.scan.len += 1;
-        self.r[ISR] |= EOC;
+        if self.scan.len == 1 {
+            self.present_head();
+        }
     }
+
+    // RM0433 §§25.4.24, 25.4.26 and ADC_ISR specify availability in DR.
+    // Despite Fig. 170, ST Community "STM32H743 ADC1 EOS flag will not be
+    // set until I read the DR" (2020/2022) reports EOS on a four-rank scan
+    // only after three DR reads or three EOC clears.
+    fn present_head(&mut self) {
+        if self.scan.len == 0 {
+            self.r[ISR] &= !EOC;
+        } else {
+            self.r[ISR] |= EOC;
+            if self.scan.fifo[0].1 {
+                self.r[ISR] |= EOS;
+            }
+        }
+    }
+
+    pub(super) fn take_head(&mut self) {
+        if self.scan.len != 0 {
+            // PollForConversion can acknowledge the last word before GetValue.
+            self.r[DR] = self.scan.fifo[0].0;
+            self.scan.fifo.rotate_left(1);
+            self.scan.len -= 1;
+            self.present_head();
+        }
+        self.acknowledge();
+    }
+
     pub(super) fn data_read(&mut self, k: usize) -> u32 {
         if k == DR {
-            if self.scan.len != 0 && !self.scan.frozen {
-                self.r[DR] = self.scan.fifo[0];
-                self.scan.fifo.rotate_left(1);
-                self.scan.len -= 1;
-            }
-            self.r[ISR] &= !EOC;
-            self.acknowledge();
+            self.take_head();
         } else if k == self.scan.last_jdr && k >= JDR1 {
             self.r[ISR] &= !JEOC
         }
@@ -310,6 +331,8 @@ impl Unit {
         let s = &self.scan;
         if s.group > 1
             || s.len > 8
+            || (s.len != 0) != (self.r[ISR] & EOC != 0)
+            || s.frozen && s.len != 0
             || s.rank[0] > 15
             || s.rank[1] > 3
             || s.subgroup > 15
