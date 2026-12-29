@@ -107,7 +107,7 @@ Embassy、FreeRTOS、Zephyr、Tock、F Prime、Hubris に対応するボード�
 
 測定には [`perf/speed.mjs`](perf/speed.mjs) を使用しました。環境は Ryzen 7 7840U のノート PC、ブラウザは Chromium 145 です。
 
-## よく使うコマンド
+## CLI usage
 
 ```sh
 # Pico (125 MHz) の仮想時間で 1 秒分の UART 出力を表示する

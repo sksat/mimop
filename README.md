@@ -118,7 +118,7 @@ Measured with
 [`perf/speed.mjs`](https://github.com/sksat/mimop/blob/main/perf/speed.mjs) on a
 Ryzen 7 7840U laptop, with Chromium 145 as the browser.
 
-## Common commands
+## CLI usage
 
 ```sh
 # Print UART output for one virtual second on a Pico (125 MHz)
