@@ -56,13 +56,7 @@ impl Adc {
             _ => {
                 let (i, k) = decode(b, o)?;
                 let u = &mut self.units[i];
-                if k == 16 {
-                    u.r[0] &= !4
-                }
-                if (32..=35).contains(&k) {
-                    u.r[0] &= !32
-                }
-                Ok(u.r[k])
+                Ok(u.data_read(k))
             }
         }
     }
@@ -94,14 +88,18 @@ impl Adc {
         let cr = u.r[CR];
         let reg = cr & 4 != 0;
         let inj = cr & 8 != 0;
+        if k == 19 && !inj && u.r[CFG] & CAL == 0 && (v ^ u.r[19]) & lanes & mask(k) != 0 {
+            return Err("unsupported ADC injected queue");
+        }
         let locked = match k {
             0 => {
                 u.r[0] &= !(v & lanes & 2047);
+                u.acknowledge();
                 return Ok(None);
             }
             CR => {
                 let mut next = u.clone();
-                let limit = next.command(c, self.hz, v & lanes, lanes)?;
+                let limit = next.command(i, c, self.hz, v & lanes, lanes)?;
                 *u = next;
                 return Ok(limit);
             }
@@ -154,7 +152,7 @@ impl Unit {
             _ => Err("reserved ADC RES"),
         }
     }
-    fn command(&mut self, c: &Common, hz: u32, v: u32, lanes: u32) -> Write {
+    fn command(&mut self, i: usize, c: &Common, hz: u32, v: u32, lanes: u32) -> Write {
         let old = self.r[CR];
         let mut locked = if old & (1 | CAL) != 0 {
             DEEP | REG | 65536 | 1 << 30
@@ -201,9 +199,21 @@ impl Unit {
                 return Ok(Some(Limit::Locked));
             }
             self.r[CR] &= !1;
+            self.scan = Scan::default();
+            self.r[16] = 0;
             self.r[0] &= !1;
             self.begin(Phase::Idle, 0);
             return Ok(limit);
+        }
+        for j in 0..2 {
+            if v & (16 << j) != 0 {
+                if old & (4 << j) == 0 {
+                    limit = Some(Limit::Locked)
+                } else {
+                    self.abort(j);
+                    self.r[CR] &= !(4 << j)
+                }
+            }
         }
         let cmd = v & !old & (CAL | 13);
         if cmd & 12 != 0 && (old & 1 == 0 || self.phase == Phase::Enable) {
@@ -233,7 +243,7 @@ impl Unit {
                 self.r[CR] |= 1;
                 self.begin(Phase::Enable, 4 + self.bits()?)
             } else {
-                return Err("ADC sequencer unavailable");
+                limit = limit.or(self.arm(i, c, cmd)?);
             }
         }
         Ok(limit)

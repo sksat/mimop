@@ -41,7 +41,7 @@ impl Unit {
         let left = self.remaining as u128 * n as u128 - a as u128 * n as u128 / b as u128;
         left.div_ceil(d.into()).try_into().ok()
     }
-    fn finish(&mut self) {
+    fn finish(&mut self, i: usize, inputs: &Inputs) {
         match self.phase {
             Phase::Ldo => self.r[0] |= LDO,
             Phase::Enable => self.r[0] |= 1,
@@ -56,10 +56,11 @@ impl Unit {
                 }
             }
             Phase::Idle => {}
+            _ => return self.conversion(i, inputs),
         }
         self.begin(Phase::Idle, 0);
     }
-    fn advance(&mut self, c: &Common, hz: u32, ticks: u64) {
+    fn advance(&mut self, c: &Common, hz: u32, ticks: u64, i: usize, inputs: &Inputs) {
         let Some((n, d)) = self.rate(c, hz) else {
             return;
         };
@@ -86,7 +87,7 @@ impl Unit {
         num %= den as u128;
         while whole >= self.remaining as u128 {
             whole -= self.remaining as u128;
-            self.finish();
+            self.finish(i, inputs);
             if self.phase == Phase::Idle {
                 return;
             }
@@ -110,7 +111,13 @@ impl Adc {
             return;
         }
         for (i, u) in self.units.iter_mut().enumerate() {
-            u.advance(&self.common[i / 2], self.hz, now.0 - self.now);
+            u.advance(
+                &self.common[i / 2],
+                self.hz,
+                now.0 - self.now,
+                i,
+                &self.inputs,
+            );
         }
         self.now = now.0;
     }

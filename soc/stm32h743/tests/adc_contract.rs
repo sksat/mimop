@@ -227,3 +227,326 @@ fn dual_data() {
     );
 }
 halt!(hole, cold(), 44, 0, "unknown ADC register");
+fn configured(cfg: u32, os: u32) -> Adc {
+    let mut a = ready();
+    w(&mut a, 28, 0xfffff, 120);
+    w(&mut a, 12, Q | cfg, 120);
+    w(&mut a, 16, os, 120);
+    a.set_pad(Pad::Pa0C, Some(1650), Tick(120));
+    a
+}
+fn start(a: &mut Adc, t: u64) {
+    w(a, 8, P | 5, t)
+}
+#[test]
+fn table217() {
+    for (off, rows) in [
+        (
+            0x8000,
+            [[32767, 16383, 32767], [0, 0, 0], [-32768, -16384, -32768]],
+        ),
+        (
+            0x8020,
+            [
+                [32735, 16367, 32735],
+                [-32, -16, -32],
+                [-32800, -16400, -32768],
+            ],
+        ),
+        (
+            0x7ff0,
+            [[32783, 16391, 32767], [16, 8, 16], [-32752, -16376, -32752]],
+        ),
+    ] {
+        for (mv, row) in [3300, 1650, 0].into_iter().zip(rows) {
+            for (mode, expected) in row.into_iter().enumerate() {
+                let mut a = configured(0, if mode == 1 { 2048 } else { 0 });
+                a.set_pad(Pad::Pa0C, Some(mv), Tick(120));
+                w(&mut a, 96, off | if mode == 2 { Q } else { 0 }, 120);
+                start(&mut a, 120);
+                assert_eq!(r(&mut a, 64, 144) as i32, expected);
+            }
+        }
+    }
+}
+#[test]
+fn tables218_219() {
+    for (res, step) in [(0, 1), (5, 4), (6, 16), (3, 64), (7, 256)] {
+        for mode in 0..8 {
+            for j in 0..2 {
+                let mut a = configured((res << 2) | (mode << 22), 0);
+                for o in [36, 180, 188] {
+                    w(&mut a, o, 32768 - step, 120)
+                }
+                for o in [160, 164] {
+                    w(&mut a, o, 1, 120)
+                }
+                w(&mut a, 96, 32768, 120);
+                w(&mut a, 4, 0x380, 120);
+                w(&mut a, 8, P | 1 | (4 << j), 120);
+                assert_eq!(
+                    r(&mut a, 0, 144) & 0x380,
+                    768 | if mode & (2 << j) != 0 { 128 } else { 0 }
+                );
+                assert!(a.irq(Adc12));
+            }
+        }
+    }
+}
+#[test]
+fn figure182() {
+    // 1024 full-scale samples less a known offset give the figure's accumulator.
+    for (shift, expected) in [(0, 0x3ffe258), (10, 0xfff9)] {
+        let mut a = configured(0, 1 | (1023 << 16) | (shift << 5));
+        a.set_pad(Pad::Pa0C, Some(3300), Tick(120));
+        w(&mut a, 96, 65535 * 1024 - 0x3ffe258, 120);
+        start(&mut a, 120);
+        assert_eq!(r(&mut a, 0, 20603) & 4, 0);
+        assert_eq!(r(&mut a, 64, 20604), expected);
+    }
+}
+#[test]
+fn sampling_boundary() {
+    let mut a = configured(0, 0);
+    start(&mut a, 120);
+    a.set_pad(Pad::Pa0C, Some(3300), Tick(126));
+    a.set_pad(Pad::Pa0C, None, Tick(127));
+    assert_eq!(r(&mut a, 0, 127) & 6, 2);
+    assert_eq!(r(&mut a, 64, 144), 65535);
+}
+#[test]
+fn differential_switch() {
+    let mut a = powered();
+    a.set_pad(Pad::Pa0, Some(3300), Tick(100));
+    a.set_switches(true, false, false, false, Tick(100));
+    w(&mut a, 192, 2, 100);
+    w(&mut a, 28, 3, 100);
+    w(&mut a, 48, 64, 100);
+    w(&mut a, 8, P | 1, 100);
+    start(&mut a, 120);
+    assert_eq!(r(&mut a, 64, 144), 0);
+    a.set_switches(false, false, false, false, Tick(144));
+    start(&mut a, 144);
+    assert_eq!(r(&mut a, 64, 168), 32768);
+}
+#[test]
+fn pcsel() {
+    let mut a = configured(0, 0);
+    w(&mut a, 28, 0, 120);
+    assert_eq!(
+        a.write(Adc12, 8, P | 5, !0, Tick(120)),
+        Ok(Some(Limit::MissingPcsel))
+    );
+    assert_eq!(r(&mut a, 64, 144), 0);
+}
+#[test]
+fn fifo_and_eoc() {
+    let mut a = configured(3, 0);
+    w(&mut a, 48, 1 | 1 << 12, 120);
+    start(&mut a, 120);
+    assert_eq!(a.peek(Adc12, 64, Tick(164)), Ok(32768));
+    w(&mut a, 0, 4, 164);
+    assert!(a.request(0));
+    start(&mut a, 164);
+    assert_eq!(r(&mut a, 64, 208), 32768);
+    assert_eq!(r(&mut a, 0, 208) & 4, 0);
+    assert!(a.request(0));
+    assert_eq!(r(&mut a, 64, 208), 0);
+    w(&mut a, 8, P | 3, 208);
+    assert!(!a.request(0));
+}
+#[test]
+fn overrun() {
+    for mode in [0, 4096] {
+        let mut a = configured(8195 | mode, 0);
+        start(&mut a, 120);
+        a.set_pad(Pad::Pa0C, None, Tick(144));
+        let end = if mode == 0 { 304 } else { 164 };
+        assert_eq!(r(&mut a, 0, end - 1) & 16, 0);
+        assert_ne!(r(&mut a, 0, end) & 16, 0);
+        assert!(!a.request(0));
+        assert_eq!(r(&mut a, 64, end), if mode == 0 { 32768 } else { 0 });
+        w(&mut a, 0, 16, end);
+        assert_eq!(a.request(0), mode == 0);
+    }
+}
+#[test]
+fn one_shot() {
+    for cont in [0, 8192] {
+        let mut a = configured(cont | 1, 0);
+        start(&mut a, 120);
+        a.sync(Tick(144));
+        assert!(a.request(0));
+        a.dma_done(0);
+        assert!(!a.request(0));
+        assert_eq!(a.next_event(), None);
+        assert_eq!(r(&mut a, 8, 200) & 4, if cont != 0 { 4 } else { 0 });
+        if cont != 0 {
+            w(&mut a, 8, P | 21, 200)
+        }
+        start(&mut a, 200);
+        a.sync(Tick(224));
+        assert!(a.request(0));
+    }
+}
+#[test]
+fn discontinuous() {
+    let mut a = configured(3 << 16, 0);
+    w(&mut a, 48, 2, 120);
+    start(&mut a, 120);
+    assert_eq!(r(&mut a, 8, 164) & 4, 0);
+    assert_eq!(r(&mut a, 0, 164) & 8, 0);
+    start(&mut a, 164);
+    assert_ne!(r(&mut a, 0, 188) & 8, 0);
+}
+#[test]
+fn figure172() {
+    let mut a = configured(0x6000, 0);
+    start(&mut a, 120);
+    a.sync(Tick(200));
+    assert_eq!(a.next_event(), None);
+    w(&mut a, 0, 4, 200);
+    assert_eq!(r(&mut a, 0, 220) & 4, 4);
+    assert_eq!(r(&mut a, 64, 220), 32768);
+    assert_eq!(a.next_event(), Some(Tick(223)));
+}
+#[test]
+fn figures184_185() {
+    for (os, end) in [(1, 236), (1025, 256), (1027, 316)] {
+        let mut a = configured(0, os | 3 << 16);
+        start(&mut a, 120);
+        w(&mut a, 8, P | 13, 150);
+        assert_eq!(r(&mut a, 0, end - 1) & 4, 0);
+        assert_eq!(r(&mut a, 64, end), 4 * 32768);
+        assert_eq!(
+            r(&mut a, 128, end),
+            if os == 1027 { 4 * 32768 } else { 32768 }
+        );
+    }
+}
+#[test]
+fn injected_ranks() {
+    let mut a = configured(0, 0);
+    w(&mut a, 76, 3 | 1 << 15 | 1 << 27, 120);
+    w(&mut a, 8, P | 9, 120);
+    assert_eq!(r(&mut a, 0, 204) & 0x62, 0x60);
+    for (o, v) in [(128, 32768), (132, 0), (136, 32768), (140, 0)] {
+        assert_eq!(r(&mut a, o, 204), v)
+    }
+    assert_eq!(r(&mut a, 0, 204) & 0x60, 64);
+}
+macro_rules! reject {
+    ($name:ident,$cfg:expr,$os:expr,$msg:literal) => {
+        halt!($name, configured($cfg, $os), 8, P | 5, $msg);
+    };
+}
+reject!(dfsdm, 2, 0, "unsupported ADC DFSDM");
+reject!(jauto, 1 << 25, 0, "unsupported ADC JAUTO");
+reject!(ovss, 0, 11 << 5, "unsupported ADC OVSS");
+reject!(table220, 0, 3, "unsupported ADC oversampling combination");
+reject!(rshift, 8, 2048, "unsupported ADC offset format");
+reject!(continuous_disc, 0x12000, 0, "ADC CONT with DISCEN");
+halt!(
+    ssate,
+    {
+        let mut a = configured(0, 2048);
+        w(&mut a, 96, Q | 1, 120);
+        a
+    },
+    8,
+    P | 5,
+    "unsupported ADC offset format"
+);
+halt!(
+    queue,
+    {
+        let mut a = ready();
+        w(&mut a, 12, 0, 120);
+        a
+    },
+    76,
+    1,
+    "unsupported ADC injected queue"
+);
+halt!(
+    dual,
+    {
+        let mut a = powered();
+        w(&mut a, 776, 1, 100);
+        w(&mut a, 8, P | 1, 100);
+        a
+    },
+    8,
+    P | 5,
+    "unsupported ADC dual mode"
+);
+halt!(
+    channel,
+    {
+        let mut a = ready();
+        w(&mut a, 48, 20 << 6, 120);
+        a
+    },
+    8,
+    P | 5,
+    "ADC channel out of range"
+);
+halt!(
+    negative,
+    {
+        let mut a = powered();
+        w(&mut a, 192, 1, 100);
+        w(&mut a, 8, P | 1, 100);
+        a
+    },
+    8,
+    P | 5,
+    "ADC channel without negative pad"
+);
+#[test]
+fn dac() {
+    let mut a = cold();
+    w(&mut a, 264, P, 0);
+    w(&mut a, 264, P | 1, 100);
+    w(&mut a, 304, 16 << 6, 120);
+    assert_eq!(
+        a.write(Adc12, 264, P | 5, !0, Tick(120)),
+        Err("unsupported ADC DAC input")
+    );
+}
+#[test]
+fn internal() {
+    for ch in 17..20 {
+        for enabled in [false, true] {
+            let mut a = cold();
+            for (o, v, t) in [
+                (776, if enabled { 1 << (41 - ch) } else { 0 }, 0),
+                (8, P, 0),
+                (8, P | 1, 100),
+                (28, 1 << ch, 120),
+                (48, ch << 6, 120),
+            ] {
+                assert_eq!(a.write(Adc3, o, v, !0, Tick(t)), Ok(None));
+            }
+            let result = a.write(Adc3, 8, P | 5, !0, Tick(120));
+            if enabled {
+                assert_eq!(result, Ok(None));
+                assert_eq!(
+                    a.read(Adc3, 64, Tick(144)),
+                    Ok([825, 620, 1216][ch as usize - 17] * 65536 / 3300)
+                )
+            } else {
+                assert_eq!(result, Err("ADC internal channel disabled"))
+            }
+        }
+    }
+}
+#[test]
+fn burst() {
+    let mut a = configured(8195, 0);
+    start(&mut a, 120);
+    a.sync(Tick(204));
+    assert!(a.burst_request(0));
+    r(&mut a, 64, 204);
+    assert!(!a.burst_request(0));
+}

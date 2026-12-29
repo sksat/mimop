@@ -1,0 +1,129 @@
+//! DS12110 pin descriptions and RM0433 §25.4.4 connectivity.
+use super::*;
+use Pad::*;
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Pad {
+    Pa0C,
+    Pa1C,
+    Pc2C,
+    Pc3C,
+    Pa0,
+    Pa1,
+    Pc2,
+    Pc3,
+    Pa2,
+    Pa3,
+    Pa4,
+    Pa5,
+    Pa6,
+    Pa7,
+    Pb0,
+    Pb1,
+    Pc0,
+    Pc1,
+    Pc4,
+    Pc5,
+    Pf3,
+    Pf4,
+    Pf5,
+    Pf6,
+    Pf7,
+    Pf8,
+    Pf9,
+    Pf10,
+    Pf11,
+    Pf12,
+    Pf13,
+    Pf14,
+    Ph2,
+    Ph3,
+    Ph4,
+    Ph5,
+}
+const ADC1: [Pad; 20] = [
+    Pa0C, Pa1C, Pf11, Pa6, Pc4, Pb1, Pf12, Pa7, Pc5, Pb0, Pc0, Pc1, Pc2, Pc3, Pa2, Pa3, Pa0, Pa1,
+    Pa4, Pa5,
+];
+const ADC3: [Pad; 17] = [
+    Pc2C, Pc3C, Pf9, Pf7, Pf5, Pf3, Pf10, Pf8, Pf6, Pf4, Pc0, Pc1, Pc2, Ph2, Ph3, Ph4, Ph5,
+];
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub(super) struct Inputs {
+    #[serde(with = "mimop_core::state::array")]
+    pads: [Option<u32>; 36],
+    closed: [bool; 4],
+}
+impl Default for Inputs {
+    fn default() -> Self {
+        Self {
+            pads: [None; 36],
+            closed: [true; 4],
+        }
+    }
+}
+impl Adc {
+    pub fn set_pad(&mut self, pad: Pad, mv: Option<u32>, now: Tick) {
+        self.sync(now);
+        self.inputs.pads[pad as usize] = mv
+    }
+    /// True closes the corresponding analog switch.
+    pub fn set_switches(&mut self, pa0: bool, pa1: bool, pc2: bool, pc3: bool, now: Tick) {
+        self.sync(now);
+        self.inputs.closed = [pa0, pa1, pc2, pc3];
+    }
+}
+fn negative(i: usize, ch: usize) -> Option<usize> {
+    match ch {
+        1 => Some(0),
+        2..=5 => Some(ch + 4),
+        10 | 11 => Some(ch + 1),
+        12 | 18 if i != 2 => Some(ch + 1),
+        16 if i == 0 => Some(17),
+        13..=15 if i == 2 => Some(ch + 1),
+        _ => None,
+    }
+}
+impl Unit {
+    pub(super) fn check_input(&self, i: usize, ch: usize, ccr: u32) -> Result<bool, &'static str> {
+        if ch >= 20 {
+            return Err("ADC channel out of range");
+        }
+        if i == 1 && matches!(ch, 16 | 17) {
+            return Err("unsupported ADC DAC input");
+        }
+        if i == 2 && ch >= 17 && ccr & (1 << (41 - ch)) == 0 {
+            return Err("ADC internal channel disabled");
+        }
+        let mut needed = 1 << ch;
+        if self.r[48] & needed != 0 {
+            needed |= 1 << negative(i, ch).ok_or("ADC channel without negative pad")?;
+        }
+        Ok(self.r[7] & needed != needed)
+    }
+    pub(super) fn sample(&self, i: usize, ch: usize, inputs: &Inputs) -> u32 {
+        let mv = |k: usize| {
+            if self.r[7] & (1 << k) == 0 {
+                return 0;
+            }
+            let p = match (i, k) {
+                (2, 17..=19) => return [825, 620, 1216][k - 17],
+                (2, _) => ADC3[k],
+                (1, 2) => Pf13,
+                (1, 6) => Pf14,
+                _ => ADC1[k],
+            } as usize;
+            let joined = p < 8 && inputs.closed[p % 4];
+            inputs.pads[p]
+                .or_else(|| if joined { inputs.pads[p ^ 4] } else { None })
+                .unwrap_or(0)
+                .min(3300)
+        };
+        let pos = mv(ch);
+        let raw = if self.r[48] & (1 << ch) != 0 {
+            (3300 + pos - negative(i, ch).map_or(0, mv)) * 32768 / 3300
+        } else {
+            pos * 65536 / 3300
+        };
+        raw.min(65535) >> (16 - self.scan.bits)
+    }
+}

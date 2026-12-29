@@ -15,6 +15,12 @@ impl Block {
 }
 
 mod clock;
+mod data;
+mod inputs;
+mod sequencer;
+use inputs::Inputs;
+pub use inputs::Pad;
+use sequencer::Scan;
 mod registers;
 use mimop_core::time::Tick;
 use registers::*;
@@ -48,9 +54,13 @@ enum Phase {
     Ldo,
     Calibration,
     Enable,
+    Latency,
+    Sample,
+    Sar,
 }
 #[derive(Clone, Debug, Serialize, Deserialize)]
 struct Unit {
+    scan: Scan,
     #[serde(with = "mimop_core::state::array")]
     r: [u32; 51],
     linear: [u32; 6],
@@ -70,6 +80,7 @@ impl Default for Unit {
         Self {
             r,
             linear: [0; 6],
+            scan: Scan::default(),
             phase: Phase::Idle,
             remaining: 0,
             credit: (0, 1),
@@ -79,6 +90,7 @@ impl Default for Unit {
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Adc {
+    inputs: Inputs,
     units: [Unit; 3],
     common: [Common; 2],
     now: u64,
@@ -91,6 +103,7 @@ impl Default for Adc {
             common: Default::default(),
             now: 0,
             hz: 64_000_000,
+            inputs: Inputs::default(),
         }
     }
 }
