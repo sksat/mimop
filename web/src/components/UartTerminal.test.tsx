@@ -1,5 +1,5 @@
 import { TerminalPort } from "../terminal/session";
-import { act, render, screen, fireEvent } from "@testing-library/react";
+import { act, render, screen, fireEvent, waitFor } from "@testing-library/react";
 import { describe, it, expect, vi } from "vitest";
 import { UartTerminal } from "./UartTerminal";
 
@@ -22,7 +22,7 @@ describe("output disclosure", () => {
     rerender(<UartTerminal output={port} onSend={onSend} />);
     expect(screen.getByRole("textbox", { name: "Send to UART0" })).toHaveValue("draft");
   });
-  it("starts empty and collapsed, then expands on first output", () => {
+  it("starts empty and collapsed, then expands on first output", async () => {
     const port = seeded("");
     render(<UartTerminal output={port} onSend={vi.fn()} />);
     const toggle = screen.getByRole("button", { name: /UART0/ });
@@ -31,10 +31,10 @@ describe("output disclosure", () => {
     expect(screen.queryByRole("textbox", { name: /output/ })).not.toBeInTheDocument();
     act(() => port.append("hello\n"));
     expect(toggle).toHaveAttribute("aria-expanded", "true");
-    expect(screen.getByRole("textbox", { name: "UART0 Output (output)" })).toHaveValue("hello\n");
+    await waitFor(() => expect(screen.getByRole("textbox", { name: "UART0 Output (output)" })).toHaveValue("hello\n"));
   });
 
-  it("keeps a user-collapsed port closed, counts unread lines, and clears on expand", () => {
+  it("keeps a user-collapsed port closed, counts unread lines, and clears on expand", async () => {
     const port = seeded("first\n");
     render(<UartTerminal output={port} />);
     const toggle = screen.getByRole("button", { name: /UART0/ });
@@ -44,7 +44,26 @@ describe("output disclosure", () => {
     expect(screen.getByText(/New output: 2 lines/)).toBeVisible();
     fireEvent.click(toggle);
     expect(screen.queryByText(/New output:/)).not.toBeInTheDocument();
-    expect(screen.getByRole("textbox", { name: "UART0 Output (output)" })).toHaveValue("first\nsecond\nthird\n");
+    await waitFor(() => expect(screen.getByRole("textbox", { name: "UART0 Output (output)" })).toHaveValue("first\nsecond\nthird\n"));
+  });
+
+  it("lays out the text once per frame however many chunks arrive", async () => {
+    const port = seeded("start\n");
+    render(<UartTerminal output={port} />);
+    const box = screen.getByRole("textbox", { name: "UART0 Output (output)" });
+    const height = vi.fn(() => 500);
+    Object.defineProperty(box, "scrollHeight", { configurable: true, get: height });
+    act(() => { for (let i = 0; i < 100; i++) port.append("x"); });
+    expect(height).not.toHaveBeenCalled();
+    await waitFor(() => expect(box).toHaveValue("start\n" + "x".repeat(100)));
+    expect(height).toHaveBeenCalledTimes(1);
+  });
+
+  it("drops output still waiting for a frame when the session resets", async () => {
+    const port = seeded("old\n");
+    render(<UartTerminal output={port} />);
+    act(() => { port.append("late\n"); port.reset(1); port.append("new\n"); });
+    await waitFor(() => expect(screen.getByRole("textbox", { name: "UART0 Output (output)" })).toHaveValue("new\n"));
   });
 
   it("counts one line split across three worker updates", async () => {
@@ -67,7 +86,7 @@ describe("output disclosure", () => {
     expect(screen.getByRole("button", { name: /UART0/ })).not.toHaveTextContent(/New output:/);
   });
 
-  it("preserves a scrolled-up position and marks new output unread", () => {
+  it("preserves a scrolled-up position and marks new output unread", async () => {
     const port = seeded("first\n");
     render(<UartTerminal output={port} />);
     const box = screen.getByRole("textbox", { name: "UART0 Output (output)" });
@@ -78,6 +97,7 @@ describe("output disclosure", () => {
     box.scrollTop = 100;
     fireEvent.scroll(box);
     act(() => port.append("second\n"));
+    await waitFor(() => expect(box).toHaveValue("first\nsecond\n"));
     expect(box.scrollTop).toBe(100);
     expect(screen.getByText(/New output: 1 line/)).toBeVisible();
     box.scrollTop = 400;
@@ -303,7 +323,7 @@ describe("UartTerminal", () => {
     expect(screen.getByLabelText("Line ending")).toBeInTheDocument();
   });
 
-  it("still shows new output through the memo boundary", () => {
+  it("still shows new output through the memo boundary", async () => {
     // WF-D: the component is wrapped in `memo`. The regression that
     // buys is a terminal frozen on stale text — e.g. if someone ever
     // adds a custom comparator that forgets `output`. Cheap to assert,
@@ -313,9 +333,9 @@ describe("UartTerminal", () => {
     expect(screen.getByLabelText("UART0 Output (output)")).toHaveValue("first");
 
     act(() => port.append(" second"));
-    expect(screen.getByLabelText("UART0 Output (output)")).toHaveValue(
+    await waitFor(() => expect(screen.getByLabelText("UART0 Output (output)")).toHaveValue(
       "first second",
-    );
+    ));
   });
 
   it("keeps the RX input draft across a parent re-render", () => {

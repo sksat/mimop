@@ -504,7 +504,7 @@ describe("WF-D: stacked UART panes", () => {
     }
   });
 
-  it("does not redraw the board or controls on UART traffic", () => {
+  it("does not redraw the board or controls on UART traffic", async () => {
     openOn("pico");
     render(<App />);
     expect(PicoBoard).toHaveBeenCalled();
@@ -513,7 +513,7 @@ describe("WF-D: stacked UART panes", () => {
     vi.mocked(Controls).mockClear();
     act(() => hookState.terminals.uart[0].append("first"));
     act(() => hookState.terminals.uart[0].append(" second"));
-    expect(screen.getByLabelText("UART0 Output (output)")).toHaveValue("first second");
+    await waitFor(() => expect(screen.getByLabelText("UART0 Output (output)")).toHaveValue("first second"));
     expect(PicoBoard).not.toHaveBeenCalled();
     expect(Controls).not.toHaveBeenCalled();
   });

@@ -72,9 +72,29 @@ function UartTerminalImpl({
     const initial = output.text();
     let prefix = output.truncated ? TRUNCATED.length : 0;
     let trailingCR = initial.endsWith("\r");
+    let pending = "";
+    let frame: number | undefined;
     el.value = (prefix ? TRUNCATED : "") + initial;
-    return output.subscribe(chunk => {
+    // Reading the scroll height lays out the whole text, so do it once per frame.
+    const flush = () => {
+      frame = undefined;
+      const top = el.scrollTop;
+      el.setRangeText(pending, el.textLength, el.textLength, "preserve");
+      pending = "";
+      if (output.truncated) {
+        el.setRangeText(TRUNCATED, 0, Math.max(prefix, el.textLength - output.limit), "preserve");
+        prefix = TRUNCATED.length;
+      }
+      el.scrollTop = atBottom.current ? el.scrollHeight : top;
+    };
+    const cancel = () => {
+      if (frame !== undefined) cancelAnimationFrame(frame);
+      frame = undefined;
+      pending = "";
+    };
+    const unsubscribe = output.subscribe(chunk => {
       if (chunk === null) {
+        cancel();
         el.value = "";
         prefix = 0;
         trailingCR = false;
@@ -84,14 +104,14 @@ function UartTerminalImpl({
       // Textareas normalize CRLF even when the pair spans worker messages.
       const text = trailingCR && chunk.startsWith("\n") ? chunk.slice(1) : chunk;
       trailingCR = chunk.endsWith("\r");
-      const top = el.scrollTop;
-      el.setRangeText(text, el.textLength, el.textLength, "preserve");
-      if (output.truncated) {
-        el.setRangeText(TRUNCATED, 0, Math.max(prefix, el.textLength - output.limit), "preserve");
-        prefix = TRUNCATED.length;
-      }
-      el.scrollTop = atBottom.current ? el.scrollHeight : top;
+      // A hidden tab gets no frames.
+      pending = (pending + text).slice(-output.limit);
+      frame ??= requestAnimationFrame(flush);
     });
+    return () => {
+      unsubscribe();
+      cancel();
+    };
   }, [output, visible]);
 
   useLayoutEffect(() => {
