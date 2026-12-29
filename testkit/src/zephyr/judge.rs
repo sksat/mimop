@@ -43,6 +43,9 @@ pub struct Case {
     pub cmake_args: Vec<String>,
     /// Devicetree overlay in `tests/zephyr/overlays`.
     pub overlay: Option<String>,
+    /// Board-specific replacements for the default overlay.
+    #[serde(default)]
+    pub overlay_on: BTreeMap<String, String>,
     pub seconds: f64,
     #[serde(default)]
     pub ztest: bool,
@@ -57,6 +60,15 @@ pub struct Case {
     pub not_applicable: BTreeMap<String, String>,
     #[serde(default)]
     pub known_failure: BTreeMap<String, KnownFailure>,
+}
+
+impl Case {
+    pub fn overlay_for(&self, id: &str) -> Option<&str> {
+        self.overlay_on
+            .get(id)
+            .or(self.overlay.as_ref())
+            .map(String::as_str)
+    }
 }
 
 #[derive(Deserialize)]

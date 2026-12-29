@@ -36,6 +36,7 @@ fn load_manifest() -> Manifest {
             .boards
             .iter()
             .flatten()
+            .chain(case.overlay_on.keys())
             .chain(case.not_applicable.keys())
             .chain(case.known_failure.keys())
             .chain(case.skip_on.iter().flat_map(|group| &group.boards))
@@ -82,8 +83,8 @@ fn check_led(elf: &Path, id: &str, board: &Board) {
 fn run_case(env: &ZephyrEnv, case: &Case, id: &str, board: &Board) -> Run {
     let mut cmake_args = case.cmake_args.clone();
     let overlay: Vec<_> = case
-        .overlay
-        .iter()
+        .overlay_for(id)
+        .into_iter()
         .map(|name| manifest_path().with_file_name("overlays").join(name))
         .collect();
     for path in &overlay {

@@ -180,3 +180,15 @@ fn known_summary_failure_cannot_hide_skip_drift() {
     case.skip.push("s.other".into());
     assert!(judge(&case, "b", &board, &run).is_err());
 }
+
+#[test]
+fn board_overlay() {
+    let c: Case =
+        toml::from_str("name='flash'\napp='app'\nseconds=1.0\noverlay_on.a='storage.overlay'")
+            .unwrap();
+    assert_eq!(c.overlay_for("a"), Some("storage.overlay"));
+    assert_eq!(c.overlay_for("b"), None);
+    let c: Case =
+        toml::from_str("name='crypto'\napp='app'\nseconds=1.0\noverlay='crypto.overlay'").unwrap();
+    assert_eq!(c.overlay_for("b"), Some("crypto.overlay"));
+}

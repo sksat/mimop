@@ -439,3 +439,37 @@ expect = [
     ".*: CTR mode ENCRYPT - Match",
     ".*: CTR mode DECRYPT - Match",
 ]
+
+[[case]]
+name = "drivers.flash.common"
+boards = ["nucleo-h743zi2", "nucleo-h753zi"]
+app = "tests/drivers/flash/common"
+overlay_on.nucleo-h743zi2 = "h743_flash.overlay"
+seconds = 20.0
+ztest = true
+# Internal flash has neither a packet limit nor a supply GPIO.
+skip = [
+    "flash_driver.test_flash_write_read_over_the_packet_limit",
+    "flash_driver.test_supply_gpios_control",
+]
+
+[[case]]
+name = "drivers.flash.stm32.h7"
+boards = ["nucleo-h743zi2", "nucleo-h753zi"]
+app = "tests/drivers/flash/stm32"
+overlay_on.nucleo-h743zi2 = "h743_flash.overlay"
+cmake_args = [
+    "-DCONFIG_FLASH_STM32_READOUT_PROTECTION=y",
+    "-DCONFIG_FLASH_STM32_WRITE_PROTECT=y",
+]
+seconds = 4.0
+ztest = true
+
+[[case]]
+name = "drivers.flash.stm32.h7.block_registers"
+boards = ["nucleo-h743zi2", "nucleo-h753zi"]
+app = "tests/drivers/flash/stm32"
+overlay_on.nucleo-h743zi2 = "h743_flash.overlay"
+cmake_args = ["-DCONFIG_FLASH_STM32_BLOCK_REGISTERS=y"]
+seconds = 1.0
+ztest = true
