@@ -193,3 +193,13 @@ fn exec_irq_wait_does_not_reissue_after_acknowledgement() {
     assert_eq!(p.sm[0].pc, 1);
     assert!(p.sm[0].stall.is_none());
 }
+
+#[test]
+fn storage_mode_polls_as_an_empty_and_full_rx_fifo() {
+    let mut p = Block::new();
+    write(&mut p, 0xd0, 0x4000);
+    write(&mut p, 0x128, 123);
+    assert_eq!(p.poll_peek(4), Some(0x0f00_0f01));
+    assert_eq!(p.poll_peek(12), Some(0));
+    assert_eq!(p.poll_peek(0x128), None);
+}

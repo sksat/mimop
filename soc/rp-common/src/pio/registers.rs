@@ -77,6 +77,8 @@ impl<V: PioVersion> PioCore<V> {
 
     /// Value of a pollable register (see [`Self::is_poll_register`]), equal to
     /// what `cpu_read(offset)` returns, without side effects.
+    // Keep the FIFO-wide reductions out of callers that validate a polling lap.
+    #[inline(never)]
     pub fn poll_peek(&self, offset: u32) -> Option<u32> {
         if Self::is_poll_register(offset) {
             self.read_poll_reg(offset)
