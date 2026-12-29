@@ -1,6 +1,6 @@
 //! RM0433 §25.4. Regular and injected ranks share one sampling/SAR engine.
 use super::*;
-#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub(super) struct Scan {
     pub bits: u32,
     rank: [u8; 2],
@@ -79,9 +79,6 @@ impl Unit {
         if cfg & CAL == 0 {
             return Err("unsupported ADC injected queue");
         }
-        if cfg & 0x12000 == 0x12000 {
-            return Err("ADC CONT with DISCEN");
-        }
         self.check_format()?;
         self.scan.bits = self.bits()?;
         let mut missing = false;
@@ -108,7 +105,7 @@ impl Unit {
         }
         Ok(missing.then_some(Limit::MissingPcsel))
     }
-    fn clear_rank(&mut self, j: usize) {
+    pub(super) fn clear_rank(&mut self, j: usize) {
         self.scan.rank[j] = 0;
         self.scan.sum[j] = 0;
         self.scan.count[j] = 0;
@@ -232,7 +229,7 @@ impl Unit {
         if end || disc || triggered {
             self.scan.subgroup = 0
         }
-        if triggered || disc || end && cfg & 8192 == 0 {
+        if triggered || disc || end && cfg & 0x12000 != 8192 {
             self.pause(j)
         } else if cfg & 16384 != 0 && self.r[0] & 4 != 0 {
             self.scan.wait = true;
@@ -331,5 +328,14 @@ impl Unit {
         }
         !matches!(self.phase, Phase::Latency | Phase::Sample | Phase::Sar)
             || (self.r[CR] & (4 << s.group) != 0 && (s.group != 0 || !s.frozen))
+    }
+}
+
+impl Unit {
+    pub(super) fn sequence_boundary(&self) -> bool {
+        self.phase == Phase::Sample
+            && self.scan.group == 0
+            && self.scan.rank[0] == 0
+            && self.scan.count[0] == 0
     }
 }

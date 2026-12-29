@@ -85,9 +85,21 @@ impl Unit {
         };
         whole += num / den as u128;
         num %= den as u128;
+        let mut boundary: Option<(Self, u128)> = None;
         while whole >= self.remaining as u128 {
             whole -= self.remaining as u128;
             self.finish(i, inputs);
+            // Inputs and clocks are constant throughout a sync. Once even the FIFO
+            // and sticky flags repeat, whole scans have no observable side effects.
+            if whole > 65536 && self.sequence_boundary() {
+                if let Some((previous, at)) = &boundary
+                    && previous == self
+                {
+                    whole %= at - whole;
+                } else {
+                    boundary = Some((self.clone(), whole))
+                }
+            }
             if self.phase == Phase::Idle {
                 return;
             }

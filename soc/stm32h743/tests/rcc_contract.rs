@@ -439,3 +439,24 @@ fn adc_sources_and_gates() {
         w(&mut b, R + 24, 0);
     }
 }
+
+#[test]
+fn adc_pll_outputs() {
+    use mimop_stm32h743::adc::Block::Adc12;
+    let mut b = bus();
+    for (o, v) in [
+        (0xd8, 32),
+        (40, (32 << 12) | (32 << 20)),
+        (44, 0x1ff0440),
+        (56, 199 | (3 << 9)),
+        (64, 199 | (7 << 24)),
+        (0, 0x14000001),
+    ] {
+        w(&mut b, R + o, v)
+    }
+    assert_eq!(b.rcc().adc_ratio(Adc12), Ok(Some((16, 25))));
+    w(&mut b, R + 0x58, 1 << 16);
+    assert_eq!(b.rcc().adc_ratio(Adc12), Ok(Some((32, 25))));
+    w(&mut b, R + 0x80, 32);
+    assert_eq!(b.rcc().adc_ratio(Adc12), Ok(None));
+}

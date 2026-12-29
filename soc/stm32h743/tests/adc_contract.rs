@@ -445,7 +445,12 @@ reject!(jauto, 1 << 25, 0, "unsupported ADC JAUTO");
 reject!(ovss, 0, 11 << 5, "unsupported ADC OVSS");
 reject!(table220, 0, 3, "unsupported ADC oversampling combination");
 reject!(rshift, 8, 2048, "unsupported ADC offset format");
-reject!(continuous_disc, 0x12000, 0, "ADC CONT with DISCEN");
+#[test]
+fn continuous_disc() {
+    let mut a = configured(0x32000, 0);
+    start(&mut a, 120);
+    assert_eq!(r(&mut a, 8, 144) & 4, 0);
+}
 halt!(
     ssate,
     {
@@ -724,37 +729,258 @@ fn running(n: u64, d: u64, os: u32) -> Adc {
     a
 }
 proptest! {
+    #[test]
+    fn every_tick(n in 1..21u64, d in 1..12u64, os in 0..8u32, end in 150..1500u64) {
+        let mut a = running(n, d, 1 | os << 16);
+        let mut b = a.clone();
+        for t in 121..=end {
+            a.sync(Tick(t))
+        }
+        while let Some(t) = b.next_event().filter(|t| t.0 <= end) {
+            b.sync(t)
+        }
+        b.sync(Tick(end));
+        prop_assert_eq!(
+            serde_json::to_vec(&a).unwrap(),
+            serde_json::to_vec(&b).unwrap()
+        );
+    }
+    #[test]
+    fn restore(n in 1..11u64, d in 1..11u64, mid in 120..700u64) {
+        let mut a = running(n, d, 1027 | 3 << 16);
+        let mut b = a.clone();
+        w(&mut a, 8, P | 13, 120);
+        w(&mut b, 8, P | 13, 120);
+        b.sync(Tick(mid));
+        let mut b: Adc = serde_json::from_slice(&serde_json::to_vec(&b).unwrap()).unwrap();
+        let clocks = [
+            Clocks {
+                kernel: Some((n, d)),
+                ..C
+            },
+            C,
+        ];
+        prop_assert!(b.valid(Tick(mid), clocks));
+        a.sync(Tick(1001));
+        b.sync(Tick(1001));
+        prop_assert_eq!(
+            serde_json::to_vec(&a).unwrap(),
+            serde_json::to_vec(&b).unwrap()
+        );
+    }
+    #[test]
+    fn reachable(ops in prop::collection::vec((0..18usize, any::<u32>(), 0..50u64), 1..100)) {
+        let mut a = configured(8195, 0);
+        let mut t = 120;
+        start(&mut a, t);
+        for (op, v, delta) in ops {
+            t += delta;
+            let now = Tick(t);
+            match op {
+                0..=6 => {
+                    let _ = a.write(Adc12, 8, P | [1, 5, 9, 13, 17, 33, 3][op], !0, now);
+                }
+                7 => {
+                    a.sync(now);
+                    a.dma_done(0)
+                }
+                8 => {
+                    r(&mut a, 64, t);
+                }
+                9 => a.exti_edge(11, 1, now),
+                10 => a.set_pad(Pad::Pa0C, Some(v), now),
+                _ => {
+                    let _ = a.write(Adc12, [0, 12, 16, 28, 48, 76, 96][op - 11], v, !0, now);
+                }
+            }
+            prop_assert!(a.valid(now, [C; 2]));
+        }
+    }
+}
+
 #[test]
-fn every_tick(n in 1..21u64,d in 1..12u64,os in 0..8u32,end in 150..1500u64){
-let mut a=running(n,d,1|os<<16);let mut b=a.clone();
-for t in 121..=end{a.sync(Tick(t))}
-while let Some(t)=b.next_event().filter(|t|t.0<=end){b.sync(t)}
-b.sync(Tick(end));prop_assert_eq!(serde_json::to_vec(&a).unwrap(),serde_json::to_vec(&b).unwrap());
+fn svd_reset_exceptions() {
+    let xml = include_str!("../../../third_party/cmsis-svd-stm32/stm32h7/STM32H743.svd");
+    let doc = roxmltree::Document::parse(xml).unwrap();
+    let mut a = cold();
+    let adc = doc
+        .descendants()
+        .find(|n| {
+            n.has_tag_name("peripheral")
+                && n.children()
+                    .any(|c| c.has_tag_name("name") && c.text() == Some("ADC3"))
+        })
+        .unwrap();
+    for reg in adc.descendants().filter(|n| n.has_tag_name("register")) {
+        let field = |tag: &str| {
+            u32::from_str_radix(
+                reg.children()
+                    .find(|c| c.has_tag_name(tag))
+                    .unwrap()
+                    .text()
+                    .unwrap()
+                    .trim_start_matches("0x"),
+                16,
+            )
+            .unwrap()
+        };
+        let o = field("addressOffset");
+        // RM0433 §25.6 overrides the SVD's older power, queue and threshold defaults.
+        assert_eq!(
+            a.read(Adc3, o, Tick(0)).unwrap() != field("resetValue"),
+            matches!(o, 8 | 12 | 32 | 36 | 180 | 188)
+        );
+    }
 }
 #[test]
-fn restore(n in 1..11u64,d in 1..11u64,mid in 120..700u64){
-let mut a=running(n,d,1027|3<<16);let mut b=a.clone();
-w(&mut a,8,P|13,120);w(&mut b,8,P|13,120);
-b.sync(Tick(mid));let mut b:Adc=serde_json::from_slice(&serde_json::to_vec(&b).unwrap()).unwrap();
-let clocks=[Clocks{kernel:Some((n,d)),..C},C];prop_assert!(b.valid(Tick(mid),clocks));
-a.sync(Tick(1001));b.sync(Tick(1001));
-prop_assert_eq!(serde_json::to_vec(&a).unwrap(),serde_json::to_vec(&b).unwrap());
+fn full_sequence() {
+    let mut a = configured(0, 0);
+    w(&mut a, 48, 15, 120);
+    w(&mut a, 60, 1 << 6, 120);
+    start(&mut a, 120);
+    for n in 0..16 {
+        let t = 144 + 20 * n;
+        assert_eq!(r(&mut a, 64, t), if n == 15 { 0 } else { 32768 });
+        assert_eq!(r(&mut a, 0, t) & 8, if n == 15 { 8 } else { 0 });
+    }
 }
 #[test]
-fn reachable(ops in prop::collection::vec((0..18usize,any::<u32>(),0..50u64),1..100)){
-let mut a=configured(8195,0);let mut t=120;
-start(&mut a,t);
-for (op,v,delta) in ops{
-t+=delta;let now=Tick(t);
-match op{
-0..=6=>{let _=a.write(Adc12,8,P|[1,5,9,13,17,33,3][op],!0,now);}
-7=>{a.sync(now);a.dma_done(0)}
-8=>{r(&mut a,64,t);}
-9=>a.exti_edge(11,1,now),
-10=>a.set_pad(Pad::Pa0C,Some(v),now),
-_=>{let _=a.write(Adc12,[0,12,16,28,48,76,96][op-11],v,!0,now);}
+fn active_locks_and_lanes() {
+    let mut a = configured(0, 0);
+    start(&mut a, 120);
+    for o in [4, 12, 16, 20, 28, 48, 96, 192, 196, 776] {
+        let v = r(&mut a, o, 121);
+        w(&mut a, o, v, 121);
+        let change = match o {
+            4 | 12 => 4,
+            776 => 65536,
+            _ => 1,
+        };
+        assert_eq!(
+            a.write(Adc12, o, v ^ change, !0, Tick(121)),
+            Ok(Some(Limit::Locked))
+        );
+        assert_eq!(r(&mut a, o, 121), v);
+    }
+    assert_eq!(a.write(Adc12, 8, 16, 255, Tick(122)), Ok(None));
+    assert_eq!(r(&mut a, 8, 122), P | 1);
+    assert_eq!(a.next_event(), None);
 }
-prop_assert!(a.valid(now,[C;2]));
+#[test]
+fn signed_shift_and_priority() {
+    let mut a = configured(7 << 2, 7 << 28);
+    w(&mut a, 100, 0xff00, 120);
+    w(&mut a, 104, 0x100, 120);
+    start(&mut a, 120);
+    assert_eq!(r(&mut a, 64, 136) as i32, -127 << 7);
 }
+#[test]
+fn large_continuous_jump() {
+    for cfg in [8192, 12288] {
+        let mut a = configured(cfg, 0);
+        start(&mut a, 120);
+        a.sync(Tick(u64::MAX));
+        assert!(a.valid(Tick(u64::MAX), [C; 2]));
+        assert_eq!(r(&mut a, 0, u64::MAX) & 28, 28);
+    }
 }
+#[test]
+fn reconfigure_between_discontinuous_starts() {
+    let mut a = configured(65536, 0);
+    w(&mut a, 48, 1 | (1 << 12), 120);
+    start(&mut a, 120);
+    assert_eq!(r(&mut a, 64, 144), 32768);
+    w(&mut a, 48, 1 | (1 << 12) | (1 << 6), 144);
+    w(&mut a, 48, 1 | (1 << 12), 144);
+    start(&mut a, 144);
+    assert_eq!(r(&mut a, 64, 168), 32768);
+}
+#[test]
+fn deep_power_down_disables_ldo() {
+    let mut a = powered();
+    w(&mut a, 8, 3 * P, 100);
+    assert_eq!(r(&mut a, 8, 100), 2 * P);
+    assert_eq!(r(&mut a, 0, 100) & 4096, 0);
+}
+#[test]
+fn live_injected_format() {
+    let mut a = configured(0, 2);
+    w(&mut a, 8, P | 9, 120);
+    assert_eq!(
+        a.write(Adc12, 16, 2 | 15 << 5, !0, Tick(121)),
+        Err("unsupported ADC OVSS")
+    );
+    assert_eq!(r(&mut a, 16, 121), 2);
+}
+#[test]
+fn adc2_common_status_and_reset() {
+    let mut a = cold();
+    a.set_pad(Pad::Pf13, Some(3300), Tick(0));
+    a.reset(Adc12, Tick(0));
+    for (o, v, t) in [
+        (8, P, 0),
+        (8, P | 1, 100),
+        (28, 4, 120),
+        (48, 128, 120),
+        (4, 4, 120),
+        (8, P | 5, 120),
+    ] {
+        w(&mut a, 256 + o, v, t)
+    }
+    assert_eq!(r(&mut a, 768, 144), 15 << 16);
+    assert!(a.irq(Adc12));
+    assert_eq!(r(&mut a, 320, 144), 65535);
+    assert!(!a.irq(Adc12));
+}
+
+#[test]
+fn synchronous_bringup_without_pll() {
+    for (mode, div) in [(1, 1), (2, 2), (3, 4)] {
+        let mut a = cold();
+        a.set_clocks(Adc12, Clocks { kernel: None, ..C }, Tick(0));
+        w(&mut a, 776, mode << 16, 0);
+        w(&mut a, 8, 0, 0);
+        w(&mut a, 8, P, 0);
+        w(&mut a, 12, Q | 6 << 2, 100);
+        w(&mut a, 8, P | Q, 100);
+        let calibrated = 100 + 2560 * div;
+        w(&mut a, 0, 1, calibrated);
+        w(&mut a, 8, P | 1, calibrated);
+        let ready = calibrated + 16 * div;
+        assert_eq!(r(&mut a, 0, ready) & 1, 1);
+        w(&mut a, 0, 1, ready);
+        w(&mut a, 28, 1, ready);
+        start(&mut a, ready);
+        assert_eq!(r(&mut a, 0, ready + 20 * div) & 12, 12);
+    }
+}
+
+#[test]
+fn factory_linear_load_and_injected_start() {
+    let mut a = ready();
+    let mut cr = P | 1;
+    for i in (0..6).rev() {
+        w(&mut a, 200, i + 20, 120);
+        cr |= 1 << (22 + i);
+        w(&mut a, 8, cr, 120);
+        assert_eq!(r(&mut a, 8, 120), cr);
+    }
+    w(&mut a, 28, 1 << 3, 120);
+    w(&mut a, 76, 3 << 9, 120);
+    a.set_pad(Pad::Pa6, Some(3300), Tick(120));
+    w(&mut a, 8, cr | 8, 120);
+    assert_eq!(r(&mut a, 128, 144), 65535);
+    assert_eq!(r(&mut a, 8, 144), cr);
+}
+#[test]
+fn asynchronous_prescalers() {
+    for (code, div) in [1, 2, 4, 6, 8, 10, 12, 16, 32, 64, 128, 256]
+        .into_iter()
+        .enumerate()
+    {
+        let mut a = powered();
+        w(&mut a, 776, (code as u32) << 18, 100);
+        w(&mut a, 8, P | 1, 100);
+        assert_eq!(a.next_event(), Some(Tick(100 + 20 * div)));
+    }
 }

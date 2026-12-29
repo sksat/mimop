@@ -133,7 +133,25 @@ impl Adc {
             _ if reg || inj => !0,
             _ => 0,
         };
-        Ok(update(&mut u.r[k], v, lanes & mask(k), locked))
+        let old = u.r[k];
+        let report = update(&mut u.r[k], v, lanes & mask(k), locked);
+        // A replacement sequence cannot inherit a partial discontinuous scan.
+        if old != u.r[k] {
+            if k == 4
+                && inj
+                && let Err(reason) = u.check_format()
+            {
+                u.r[k] = old;
+                return Err(reason);
+            }
+            match k {
+                12..=15 => u.clear_rank(0),
+                19 => u.clear_rank(1),
+                4 if !reg => u.clear_rank(0),
+                _ => {}
+            }
+        }
+        Ok(report)
     }
 }
 fn update(dst: &mut u32, v: u32, mask: u32, locked: u32) -> Option<Limit> {
@@ -166,6 +184,10 @@ impl Unit {
             locked |= 768
         }
         let mut limit = update(&mut self.r[CR], v, lanes & 0x7fc10300, locked);
+        // §25.4.6 gives entry into deep power-down priority over ADVREGEN.
+        if old & DEEP == 0 && self.r[CR] & DEEP != 0 {
+            self.r[CR] &= !REG;
+        }
         let cr = self.r[CR];
         let changed = (old ^ cr) & LINEAR;
         if changed.count_ones() > 1 {

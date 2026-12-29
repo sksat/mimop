@@ -1,4 +1,9 @@
 //! STM32H743/H753 revision V ADC (RM0433 §25).
+//!
+//! Offsets are relative to the block (ADC2 at +0x100, common at +0x300).
+//! Pass CPU ticks in chronological order. Synchronize before inspecting IRQ
+//! or DMA levels. A stopped source freezes an active conversion.
+//! ADC1, ADC2 and ADC3 have request indices 0, 1 and 2.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Block {
     Adc12,
@@ -17,16 +22,17 @@ impl Block {
 mod clock;
 mod data;
 mod inputs;
+mod registers;
 mod sequencer;
 mod triggers;
 use inputs::Inputs;
 pub use inputs::Pad;
-use sequencer::Scan;
-mod registers;
 use mimop_core::time::Tick;
 use registers::*;
+use sequencer::Scan;
 use serde::{Deserialize, Serialize};
 
+/// CPU cycles per source cycles, before the revision V analog divider.
 pub type Ratio = (u64, u64);
 #[derive(Clone, Copy, Default, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Clocks {
@@ -59,7 +65,7 @@ enum Phase {
     Sample,
     Sar,
 }
-#[derive(Clone, Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 struct Unit {
     scan: Scan,
     #[serde(with = "mimop_core::state::array")]
