@@ -264,6 +264,13 @@ impl BoardSystem for NucleoG071rbSystem {
     ) -> Result<bool, String> {
         Ok(self.system.step_one_observed(obs))
     }
+    fn stops_at_clock_changes(&self) -> bool {
+        true
+    }
+    fn run_until_clock_change(&mut self, limit: Tick) {
+        let hz = self.sys_clk_hz();
+        while self.current_tick() < limit && self.sys_clk_hz() == hz && self.step_one() {}
+    }
     fn run_until(&mut self, limit: Tick) {
         self.system.run_until(limit);
     }
