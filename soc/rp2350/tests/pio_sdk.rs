@@ -78,3 +78,69 @@ fn uart_rx_intr() {
     }
     assert_eq!(results[0], results[1]);
 }
+
+fn check_fixture(
+    board: &str,
+    name: &str,
+    pins: u64,
+    expected: &str,
+    make: impl Fn() -> Rp2350System,
+) {
+    let Some(elf) = build_rp2350_pio(env!("CARGO_MANIFEST_DIR"), board, name) else {
+        return;
+    };
+    let mut results = Vec::new();
+    for batched in [false, true] {
+        let mut sys = make();
+        sys.load_elf(&elf).unwrap();
+        sys.set_external_gpio_input(pins);
+        let mut text = Vec::new();
+        while text.len() < expected.len() && sys.current_tick().0 < 5_000_000 {
+            advance(&mut sys, batched, 25_000);
+            text.extend(sys.periph.uart0.drain_tx());
+        }
+        assert_eq!(String::from_utf8_lossy(&text), expected);
+        if batched {
+            assert!(sys.batched_ticks() > 0);
+        }
+        results.push((
+            text,
+            sys.current_tick(),
+            format!("{:?}", sys.core0),
+            sys.resolved_gpio,
+            sys.resolved_gpio_hi,
+        ));
+    }
+    assert_eq!(results[0], results[1]);
+}
+
+#[test]
+fn pio_v1() {
+    check_fixture(
+        "pico2",
+        "pio_v1",
+        3 << 10,
+        concat!(
+            "version\r\nsync\r\nrestart\r\n",
+            "irq prev\r\nirq next\r\nwait prev\r\nwait next\r\n",
+            "jmppin\r\nin_count\r\npindirs\r\n",
+            "put\r\nget\r\nscratch\r\nstatus\r\n",
+            "irq0 4-7\r\nirq1 4-7\r\n",
+        ),
+        Rp2350System::new,
+    );
+}
+
+#[test]
+fn gpio_base() {
+    use mimop_rp_common::errata::{Package, Rp2350Stepping, Stepping};
+    use mimop_rp2350::errata::{ChipVariant, ErrataConfig};
+    let variant = ChipVariant::new(Stepping::Rp2350(Rp2350Stepping::A4), Package::Qfn80).unwrap();
+    check_fixture(
+        "weact_studio_rp2350b_core",
+        "gpio_base",
+        1 << 47,
+        "base 16\r\nout 32\r\nin 47\r\n",
+        || Rp2350System::with_errata(ErrataConfig::new(variant)).unwrap(),
+    );
+}

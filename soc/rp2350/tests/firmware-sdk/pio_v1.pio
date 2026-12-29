@@ -1,0 +1,34 @@
+.pio_version 1
+
+; Simultaneous set beats clear. Either sign of skew loses one flag.
+.program low_block
+    irq prev 0
+    irq clear 1
+stop:
+    jmp stop
+
+.program high_block
+    irq clear 0
+    irq next 1
+stop:
+    jmp stop
+
+; Single instructions for SDK forced execution on a disabled SM.
+.program probe
+.fifo putget
+public prev_flag:
+    wait 1 irq prev 0
+public next_flag:
+    wait 1 irq next 1
+public offset_pin:
+    wait 1 jmppin + 2
+public sample:
+    mov isr, pins
+public drive:
+    mov pindirs, ~null
+public store:
+    mov rxfifo[2], isr
+public load:
+    mov osr, rxfifo[2]
+public flag:
+    mov isr, status

@@ -1,0 +1,8 @@
+.pio_version 1
+.program high_bank
+    set pindirs, 1
+    set pins, 1
+    mov isr, pins
+    push
+stop:
+    jmp stop
