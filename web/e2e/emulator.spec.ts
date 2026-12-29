@@ -1,3 +1,4 @@
+import { openFile, run, pause, uartText } from "./app";
 import { test, expect } from "@playwright/test";
 import path from "path";
 import { fileURLToPath } from "url";
@@ -29,10 +30,7 @@ test.describe("Emulator Web UI", () => {
   });
 
   test("loads ELF and enables controls", async ({ page }) => {
-    const fileChooserPromise = page.waitForEvent("filechooser");
-    await page.getByRole("group", { name: "Emulator controls" }).getByRole("button", { name: "Open ELF…" }).click();
-    const fileChooser = await fileChooserPromise;
-    await fileChooser.setFiles(path.join(FIRMWARE_DIR, "blink_simple.elf"));
+    await openFile(page, path.join(FIRMWARE_DIR, "blink_simple.elf"));
 
     await expect(page.getByRole("button", { name: "Run", exact: true })).toBeEnabled();
     await expect(page.getByRole("button", { name: "Step" })).toBeEnabled();
@@ -41,10 +39,7 @@ test.describe("Emulator Web UI", () => {
   });
 
   test("step advances tick", async ({ page }) => {
-    const fileChooserPromise = page.waitForEvent("filechooser");
-    await page.getByRole("group", { name: "Emulator controls" }).getByRole("button", { name: "Open ELF…" }).click();
-    const fileChooser = await fileChooserPromise;
-    await fileChooser.setFiles(path.join(FIRMWARE_DIR, "blink_simple.elf"));
+    await openFile(page, path.join(FIRMWARE_DIR, "blink_simple.elf"));
 
     await page.getByRole("button", { name: "Step" }).click();
 
@@ -53,12 +48,9 @@ test.describe("Emulator Web UI", () => {
   });
 
   test("run executes blink and turns LED on", async ({ page }) => {
-    const fileChooserPromise = page.waitForEvent("filechooser");
-    await page.getByRole("group", { name: "Emulator controls" }).getByRole("button", { name: "Open ELF…" }).click();
-    const fileChooser = await fileChooserPromise;
-    await fileChooser.setFiles(path.join(FIRMWARE_DIR, "blink_simple.elf"));
+    await openFile(page, path.join(FIRMWARE_DIR, "blink_simple.elf"));
 
-    await page.getByRole("button", { name: "Run", exact: true }).click();
+    await run(page);
 
     // Should show Running status and Pause button
     await expect(page.getByText("Running")).toBeVisible();
@@ -69,15 +61,12 @@ test.describe("Emulator Web UI", () => {
   });
 
   test("pause stops execution", async ({ page }) => {
-    const fileChooserPromise = page.waitForEvent("filechooser");
-    await page.getByRole("group", { name: "Emulator controls" }).getByRole("button", { name: "Open ELF…" }).click();
-    const fileChooser = await fileChooserPromise;
-    await fileChooser.setFiles(path.join(FIRMWARE_DIR, "blink_simple.elf"));
+    await openFile(page, path.join(FIRMWARE_DIR, "blink_simple.elf"));
 
-    await page.getByRole("button", { name: "Run", exact: true }).click();
+    await run(page);
     await expect(page.getByText("Running")).toBeVisible();
 
-    await page.getByRole("button", { name: "Pause" }).click();
+    await pause(page);
     await expect(page.getByRole("status", { name: "Emulator state" })).toHaveText("Paused");
     await expect(page.getByRole("button", { name: "Run", exact: true })).toBeVisible();
 
@@ -89,50 +78,38 @@ test.describe("Emulator Web UI", () => {
   });
 
   test("UART output displays for dma_uart_tx firmware", async ({ page }) => {
-    const fileChooserPromise = page.waitForEvent("filechooser");
-    await page.getByRole("group", { name: "Emulator controls" }).getByRole("button", { name: "Open ELF…" }).click();
-    const fileChooser = await fileChooserPromise;
-    await fileChooser.setFiles(path.join(FIRMWARE_DIR, "dma_uart_tx.elf"));
+    await openFile(page, path.join(FIRMWARE_DIR, "dma_uart_tx.elf"));
 
-    await page.getByRole("button", { name: "Run", exact: true }).click();
+    await run(page);
 
     // Wait for UART output to appear.
     // UI-7 added an RX input textbox — target the output textarea by its accessible name.
-    const textarea = page.getByRole("textbox", { name: "UART0 Output (output)" });
+    const textarea = uartText(page);
     await expect(textarea).toHaveValue(/hello/, { timeout: 5000 });
   });
 
   test("loading new ELF resets state", async ({ page }) => {
     // Load and run blink
-    let fileChooserPromise = page.waitForEvent("filechooser");
-    await page.getByRole("group", { name: "Emulator controls" }).getByRole("button", { name: "Open ELF…" }).click();
-    let fileChooser = await fileChooserPromise;
-    await fileChooser.setFiles(path.join(FIRMWARE_DIR, "blink_simple.elf"));
-    await page.getByRole("button", { name: "Run", exact: true }).click();
+    await openFile(page, path.join(FIRMWARE_DIR, "blink_simple.elf"));
+    await run(page);
     await expect(page.locator(".led-status-text").getByText("ON")).toBeVisible({ timeout: 5000 });
-    await page.getByRole("button", { name: "Pause" }).click();
+    await pause(page);
     // Wait for Paused state so ElfLoader is re-enabled
     await expect(page.getByRole("status", { name: "Emulator state" })).toHaveText("Paused");
 
     // Load different firmware — should reset
-    fileChooserPromise = page.waitForEvent("filechooser");
-    await page.getByRole("group", { name: "Emulator controls" }).getByRole("button", { name: "Open ELF…" }).click();
-    fileChooser = await fileChooserPromise;
-    await fileChooser.setFiles(path.join(FIRMWARE_DIR, "dma_uart_tx.elf"));
+    await openFile(page, path.join(FIRMWARE_DIR, "dma_uart_tx.elf"));
 
     await expect(page.getByText("0 ticks")).toBeVisible();
     await expect(page.locator(".led-status-text").getByText("OFF")).toBeVisible();
   });
 
   test("blink_toggle LED toggles between ON and OFF", async ({ page }) => {
-    const fileChooserPromise = page.waitForEvent("filechooser");
-    await page.getByRole("group", { name: "Emulator controls" }).getByRole("button", { name: "Open ELF…" }).click();
-    const fileChooser = await fileChooserPromise;
-    await fileChooser.setFiles(
+    await openFile(page,
       path.join(FIRMWARE_DIR, "blink_toggle.elf"),
     );
 
-    await page.getByRole("button", { name: "Run", exact: true }).click();
+    await run(page);
 
     const ledStatus = page.locator(".led-status-text");
 
@@ -148,12 +125,9 @@ test.describe("Emulator Web UI", () => {
   });
 
   test("shows emulation speed while running", async ({ page }) => {
-    const fileChooserPromise = page.waitForEvent("filechooser");
-    await page.getByRole("group", { name: "Emulator controls" }).getByRole("button", { name: "Open ELF…" }).click();
-    const fileChooser = await fileChooserPromise;
-    await fileChooser.setFiles(path.join(FIRMWARE_DIR, "blink_simple.elf"));
+    await openFile(page, path.join(FIRMWARE_DIR, "blink_simple.elf"));
 
-    await page.getByRole("button", { name: "Run", exact: true }).click();
+    await run(page);
 
     // Speed indicator should appear after ~500ms measurement interval
     await expect(page.getByText(/realtime/)).toBeVisible({ timeout: 3000 });

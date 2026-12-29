@@ -1,3 +1,4 @@
+import { loadExample, run, pause, reset, uartText } from "./app";
 import { expect, test } from "@playwright/test";
 import { existsSync } from "node:fs";
 import { readFile } from "node:fs/promises";
@@ -13,12 +14,11 @@ test.skip(!sample || !existsSync(path.join(firmwareDir, "rp2040-uart-echo.elf"))
 async function pauseWithState(page: import("@playwright/test").Page) {
   await page.goto("/");
   await page.getByRole("combobox", { name: "Board" }).selectOption("pico");
-  await page.getByRole("combobox", { name: "Try a sample" }).selectOption(sample!.id);
-  await page.getByRole("button", { name: "Load sample" }).click();
+  await loadExample(page, sample!.id);
   await expect(page.getByRole("status", { name: "Emulator state" })).toHaveText("Ready");
-  await page.getByRole("button", { name: "Run", exact: true }).click();
-  await expect(page.getByLabel("UART0 Output (output)")).toHaveValue(/port0 ready/i);
-  await page.getByRole("button", { name: "Pause" }).click();
+  await run(page);
+  await expect(uartText(page)).toHaveValue(/port0 ready/i);
+  await pause(page);
   await expect(page.getByRole("button", { name: "Run", exact: true })).toBeVisible();
   return (await page.locator(".tick-display .tick-value").first().textContent())!.trim();
 }
@@ -38,12 +38,12 @@ test("shared state resumes at the saved tick with sample firmware", async ({ pag
     await opened.goto(url);
     await expect(opened.getByRole("status").filter({ hasText: "saved state at tick" })).toBeVisible();
     await expect(opened.locator(".tick-display .tick-value").first()).toHaveText(tick);
-    await expect(opened.getByLabel("UART0 Output (output)")).toHaveValue("");
+    await expect(uartText(opened)).toHaveValue("");
     await expect(opened.getByRole("button", { name: "Reset", exact: true })).toHaveAttribute("aria-disabled", "false");
-    await opened.getByRole("button", { name: "Run", exact: true }).click();
+    await run(opened);
     await expect.poll(async () => (await opened.locator(".tick-display .tick-value").first().textContent())?.trim()).not.toBe(tick);
     // The attached sample is what Reset reloads.
-    await opened.getByRole("button", { name: "Reset", exact: true }).click();
+    await reset(opened);
     await expect(opened.locator(".tick-display .tick-value").first()).toHaveText("0");
   } finally { await other.close(); }
 });
@@ -71,7 +71,6 @@ test("v2 state link resumes deterministically through the worker", async ({ page
   const steps = 40;
   await pauseWithState(page);
   const tickDisplay = (p: import("@playwright/test").Page) => p.locator(".tick-display .tick-value").first();
-  const uartOutput = (p: import("@playwright/test").Page) => p.getByLabel("UART0 Output (output)");
   const ledStatus = (p: import("@playwright/test").Page) => p.locator(".led-status-text").first();
   async function advance(p: import("@playwright/test").Page) {
     for (let index = 0; index < steps; index++) {
@@ -97,11 +96,11 @@ test("v2 state link resumes deterministically through the worker", async ({ page
   test.info().annotations.push({ type: "st-length", description: String(stLength) });
   expect(stLength!).toBeLessThan(40 * 1024);
 
-  const initialUart = await uartOutput(page).inputValue();
+  const initialUart = await uartText(page).inputValue();
   await advance(page);
   const expected = {
     tick: (await tickDisplay(page).textContent())?.trim(),
-    uart: (await uartOutput(page).inputValue()).slice(initialUart.length),
+    uart: (await uartText(page).inputValue()).slice(initialUart.length),
     led: (await ledStatus(page).textContent())?.trim(),
     bytes: await savedBytes(page),
   };
@@ -113,7 +112,7 @@ test("v2 state link resumes deterministically through the worker", async ({ page
     await expect(opened.getByRole("status").filter({ hasText: "saved state at tick" })).toBeVisible();
     await advance(opened);
     expect((await tickDisplay(opened).textContent())?.trim()).toBe(expected.tick);
-    expect(await uartOutput(opened).inputValue()).toBe(expected.uart);
+    expect(await uartText(opened).inputValue()).toBe(expected.uart);
     expect((await ledStatus(opened).textContent())?.trim()).toBe(expected.led);
     expect(await savedBytes(opened)).toEqual(expected.bytes);
   } finally { await other.close(); }
