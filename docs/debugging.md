@@ -3,13 +3,17 @@
 `mimop run --help` lists every option.
 
 A run ends after 100,000 ticks of the chip's clock (less than a millisecond on a
-Pico) unless you pass `--timeout`. The examples below use it where it matters.
+Pico) unless you pass `--timeout`. Use a duration such as `500us`, `200ms` or
+`1.5s` for virtual time. It follows changes to the chip’s clock. Use `100tick`
+or `100ticks` for an absolute clock position. Tick positions must be integers.
+Execution stops at the first step boundary at or after the limit. GDB controls
+execution itself, so `--gdb` and `--timeout` cannot be combined.
 
 ## Output and traces
 
 ```sh
-mimop run fw.elf --verbose --timeout 200000000   # UART output and a summary
-mimop run fw.elf --rtt --timeout 200000000       # RTT and defmt, up channel 0
+mimop run fw.elf --verbose --timeout 1.6s   # UART output and a summary
+mimop run fw.elf --rtt --timeout 1.6s       # RTT and defmt, up channel 0
 mimop run fw.elf --trace --steps 100             # program counter of each step
 mimop run fw.elf --trace-regs --steps 100        # all registers
 ```
@@ -19,7 +23,7 @@ RTT works on every board except the Arduino UNO.
 ## Waveforms
 
 ```sh
-mimop run fw.elf --vcd out.vcd --vcd-signals 'gpio25,uart0.*' --timeout 12500000
+mimop run fw.elf --vcd out.vcd --vcd-signals 'gpio25,uart0.*' --timeout 100ms
 ```
 
 GTKWave and PulseView open the file. Pins are sampled between instructions, and
@@ -79,7 +83,7 @@ Both need an ELF; coverage also needs its debug information.
 
 ```sh
 mimop run fw.elf --coverage coverage.info --profile-folded stacks.folded \
-    --profile-top 10 --timeout 200000000
+    --profile-top 10 --timeout 1.6s
 genhtml coverage.info --output-directory coverage-html
 inferno-flamegraph stacks.folded > flamegraph.svg
 ```
@@ -90,13 +94,17 @@ emulator's own counters.
 ## Save and restore
 
 ```sh
-mimop run fw.elf --timeout 200000 --save-state boot.state
-mimop run --load-state boot.state --timeout 400000
+mimop run fw.elf --timeout 1.6ms --save-state boot.state
+mimop run --load-state boot.state --timeout 1.6ms
 ```
 
-A state holds the whole board, including flash and RAM. After a restore,
-`--timeout` still counts from the original start; without it the run gets another
-100000 ticks. Loading, input, VCD and debugger options do not work together with
+A state holds the whole board, including flash and RAM. Add `--save-state-at 1ms`
+to stop and save at a specific point within the run. Both `--save-state-at` and
+`--timeout` count durations from reset on a fresh run or from the restored state
+with `--load-state`. For example, `--timeout 2s` gives a restored run two more
+virtual seconds. Warm resets and watchdog resets leave the deadline unchanged.
+Tick positions remain absolute across restores. The default budget after a
+restore is another 100,000 cycles. Loading, input, VCD and debugger options do not work together with
 `--load-state`.
 
 ## When a run halts

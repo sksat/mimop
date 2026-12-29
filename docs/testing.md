@@ -15,8 +15,8 @@ All of them give the same result on every run.
 ## Check a run
 
 ```sh
-mimop check fw.elf --timeout 200000000 --expect-uart-contains ready
-mimop check fw.elf --timeout 200000000 --assert 'r0 == 42' --expect-no-halt
+mimop check fw.elf --timeout 1.6s --expect-uart-contains ready
+mimop check fw.elf --timeout 1.6s --assert 'r0 == 42' --expect-no-halt
 mimop check fw.elf --fixture path/to/fixture.toml
 ```
 
@@ -46,7 +46,7 @@ rustflags = ["-C", "link-arg=-Tlink.x"]
 | 0 | Success |
 | 1–255 | The status that the firmware passed |
 | 101 | The firmware halted, for example in `panic-probe` |
-| 124 | Time limit (10 virtual seconds; change it with `--timeout TICKS`) |
+| 124 | Time limit (10 virtual seconds; change it with `--timeout 15s`) |
 | 2 | Wrong options, or the file could not be loaded |
 
 Firmware can also exit with 2, 101 or 124. A line that starts with `error:`,
@@ -67,15 +67,14 @@ level = "high"
 ```
 
 ```sh
-mimop run fw.elf --input events.toml --timeout 12500000
-mimop run fw.elf --timeout 12500000 --stimulus capture.vcd --stimulus-map D0=GP2 --stimulus-map D1=uart0@115200
+mimop run fw.elf --input events.toml --timeout 100ms
+mimop run fw.elf --timeout 100ms --stimulus capture.vcd --stimulus-map D0=GP2 --stimulus-map D1=uart0@115200
 ```
 
 `--stimulus` plays back a waveform, for example from a logic analyser.
 `--record-input rec.toml` stores what a run received, as a file for `--input`.
 
-Times are converted with the clock at reset. If the firmware changes its clock,
-use `tick` in place of `t`. The Nucleo-H7 boards do not need this.
+An event at `t = "2ms"` follows clock changes. Use `tick = 100` for an exact clock position.
 
 ## Faults
 

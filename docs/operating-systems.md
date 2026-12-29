@@ -29,7 +29,7 @@ Build for the Zephyr board that matches, and run the ELF:
 
 ```sh
 west build -b rpi_pico samples/hello_world
-mimop run build/zephyr/zephyr.elf --board pico --timeout 125000000
+mimop run build/zephyr/zephyr.elf --board pico --timeout 1s
 ```
 
 | `--board` | Zephyr board |
@@ -73,7 +73,7 @@ fprime-gds -n --dictionary DICTIONARY.json --communication-selection uart \
 Run `final.elf` from `target/<name>/dist/default/` of a `cargo xtask dist` build:
 
 ```sh
-mimop run final.elf --board nucleo-h743zi2 --timeout 1000000000
+mimop run final.elf --board nucleo-h743zi2 --timeout 3s
 ```
 
 Its debugger, humility, [can attach](debugging.md#probe-rs-and-humility).

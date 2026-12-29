@@ -91,8 +91,8 @@ firmware was loaded or Reset: pin drives, analog voltages, resets, and the UART 
 Each entry shows the tick at which it was applied. Pause the emulator to
 export: the export ends at the paused tick. **Copy TOML** and
 **Download .toml** export the list for
-`mimop run firmware.elf --board <board> --input inputs.toml --timeout <tick>`
-(the file header gives the tick). **Open as scenario** puts a TypeScript
+`mimop run firmware.elf --board <board> --input inputs.toml --timeout 250000tick`
+(use the exact value in the file header). **Open as scenario** puts a TypeScript
 scenario in the scenario editor without replacing your saved scenario draft
 (Ctrl+Z restores the previous text). The scenario waits until each recorded
 tick and then applies the same input, so running it replays the session

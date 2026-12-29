@@ -24,7 +24,7 @@ To repeat a session without the other program, record it:
 
 ```sh
 mimop run fw.elf --uart 0=pty:/tmp/board --record-input rec.toml
-mimop run fw.elf --input rec.toml --timeout TICK    # the first run prints TICK
+mimop run fw.elf --input rec.toml --timeout 250000tick    # use the value printed by the first run
 ```
 
 - The baud rate set on the other side does not matter. Bytes arrive at the rate
@@ -54,7 +54,7 @@ The two Nucleo-H7 boards have an Ethernet port. The cable is unplugged unless yo
 pass `--ethernet`.
 
 ```sh
-mimop run fw.elf --board nucleo-h743zi2 --ethernet --pcap out.pcap --timeout 900000000
+mimop run fw.elf --board nucleo-h743zi2 --ethernet --pcap out.pcap --timeout 3s
 tshark -r out.pcap
 ```
 
@@ -74,6 +74,6 @@ sent earlier are lost, and the run ends with a warning that counts them. To
 avoid waiting in every run, boot once and restore:
 
 ```sh
-mimop run fw.elf --board nucleo-h743zi2 --ethernet --timeout 800000000 --save-state up.state
-mimop run --load-state up.state --pcap-in in.pcap --pcap-in-at 1ms --pcap out.pcap --timeout 802000000
+mimop run fw.elf --board nucleo-h743zi2 --ethernet --timeout 2.5s --save-state up.state
+mimop run --load-state up.state --pcap-in in.pcap --pcap-in-at 1ms --pcap out.pcap --timeout 5ms
 ```

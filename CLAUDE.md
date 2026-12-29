@@ -66,13 +66,13 @@ Use `mimop` CLI for firmware execution, debugging, and test automation. Prefer t
 
 ```bash
 # Run firmware and see UART output
-cargo run -p mimop -- run firmware.elf --verbose --timeout 5000
+cargo run -p mimop -- run firmware.elf --verbose --timeout 40us
 
 # Step-by-step trace
 cargo run -p mimop -- run firmware.elf --trace --steps 100
 
 # CI assertion check (Phase S-3 Layer 2 assert DSL; see DESIGN.md §13.7)
-cargo run -p mimop -- check firmware.elf --timeout 5000 \
+cargo run -p mimop -- check firmware.elf --timeout 40us \
     --assert 'r0 == 42' --expect-no-halt
 
 # Or drive a list of assertions from a TOML fixture file:

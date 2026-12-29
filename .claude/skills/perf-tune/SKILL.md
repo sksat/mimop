@@ -33,10 +33,10 @@ description: |
 2. perf record で計測データを取得（`--timeout` を十分大きくしてサンプル数を確保）:
    ```bash
    perf record -F 9999 -g --call-graph dwarf -o perf.data -- \
-     target/profiling/mimop run soc/rp2040/tests/firmware/blink_simple.elf --timeout 200000000
+     target/profiling/mimop run soc/rp2040/tests/firmware/blink_simple.elf --timeout 1.6s
    ```
    - `-F 9999`: サンプリング周波数を高く設定
-   - **`--timeout` は仮想 tick 数**（壁時計 ms ではない）。2億 tick ≈ 数秒の実行
+   - `--timeout 1.6s` は Pico の仮想時間で 2 億 tick に相当する。
      ≈ 4万サンプル。5万 tick では 3ms で終わってしまいサンプル不足になる
    - 最低100サンプル以上を目標にする（dwarf コールグラフは ~8KB/サンプルなので
      perf.data のサイズにも注意）
@@ -118,7 +118,7 @@ description: |
 5. **board/CLI 層の最適化は SoC criterion ベンチに乗らない**ことに注意
    （ベンチは `Rp2040System` を直接呼ぶ）。その場合は CLI wall-clock で計測する:
    `git stash` で before を3回、戻して after を3回、
-   `target/profiling/mimop run ... --timeout 1000000000`（≈20秒）の中央値を比較。
+   `target/profiling/mimop run ... --timeout 8s`（≈20秒）の中央値を比較。
 
 ### Phase 5: リバート判断
 

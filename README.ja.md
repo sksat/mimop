@@ -33,7 +33,7 @@ cargo install --path cli --locked
 rustup target add thumbv6m-none-eabi
 cd examples/rp2040-rtt-hello
 cargo build --release
-mimop run target/thumbv6m-none-eabi/release/rp2040-rtt-hello --rtt --timeout 20000000
+mimop run target/thumbv6m-none-eabi/release/rp2040-rtt-hello --rtt --timeout 200ms
 ```
 
 ```text
@@ -143,23 +143,23 @@ pnpm dev
 
 ```sh
 # Pico (125 MHz) の仮想時間で 1 秒分の UART 出力を表示する
-mimop run fw.elf --board pico --timeout 125000000
+mimop run fw.elf --board pico --timeout 1s
 
 # "ready" が出力されなければ失敗にする
-mimop check fw.elf --board pico --timeout 125000000 --expect-uart-contains ready
+mimop check fw.elf --board pico --timeout 1s --expect-uart-contains ready
 
 # ピンと UART 0 を波形に記録する
-mimop run fw.elf --vcd out.vcd --vcd-signals 'gpio25,uart0.*' --timeout 12500000
+mimop run fw.elf --vcd out.vcd --vcd-signals 'gpio25,uart0.*' --timeout 100ms
 
 # GDB の接続を待つ
-mimop run fw.elf --gdb 1234 --timeout 12500000000
+mimop run fw.elf --gdb 1234
 
 # UART をシリアル端末に接続する
 mimop run fw.elf --uart 0=pty:/tmp/board
 ```
 
-`--timeout` の単位はチップのクロック数です。
-既定値は 100,000 で、Pico では 1 ミリ秒未満にあたるため、通常は指定が必要です。
+`--timeout` には仮想時間（`1s`）または起動時からの通算クロック数（`125000000tick`）を指定します。
+既定値は 100,000 クロックで、Pico では 1 ミリ秒未満にあたるため、通常は指定が必要です。
 対応するファイル形式は ELF、UF2、Intel HEX、バイナリです (STM32 のボードは ELF のみ)。
 
 `probe-rs run` で Nucleo-H743ZI2 のフラッシュに書き込み、defmt のログを表示する例です。

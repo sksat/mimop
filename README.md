@@ -40,7 +40,7 @@ cargo install --path cli --locked
 rustup target add thumbv6m-none-eabi
 cd examples/rp2040-rtt-hello
 cargo build --release
-mimop run target/thumbv6m-none-eabi/release/rp2040-rtt-hello --rtt --timeout 20000000
+mimop run target/thumbv6m-none-eabi/release/rp2040-rtt-hello --rtt --timeout 200ms
 ```
 
 ```text
@@ -163,24 +163,24 @@ need the cross toolchains; see
 
 ```sh
 # Print UART output for one virtual second on a Pico (125 MHz)
-mimop run fw.elf --board pico --timeout 125000000
+mimop run fw.elf --board pico --timeout 1s
 
 # Fail unless the firmware prints "ready"
-mimop check fw.elf --board pico --timeout 125000000 --expect-uart-contains ready
+mimop check fw.elf --board pico --timeout 1s --expect-uart-contains ready
 
 # Record a pin and UART 0 as a waveform
-mimop run fw.elf --vcd out.vcd --vcd-signals 'gpio25,uart0.*' --timeout 12500000
+mimop run fw.elf --vcd out.vcd --vcd-signals 'gpio25,uart0.*' --timeout 100ms
 
 # Wait for GDB
-mimop run fw.elf --gdb 1234 --timeout 12500000000
+mimop run fw.elf --gdb 1234
 
 # Talk to the firmware from a serial terminal
 mimop run fw.elf --uart 0=pty:/tmp/board
 ```
 
-`--timeout` counts ticks of the chip's clock. The default of 100,000 is less than
-a millisecond on a Pico, so most runs need it. Firmware can be ELF, UF2, Intel HEX or a raw
-binary (the STM32 boards take ELF only).
+`--timeout` accepts a duration (`1s`) or an absolute cycle count (`125000000tick`).
+The default of 100,000 cycles is under 1 ms on a Pico. Firmware can be ELF,
+UF2, Intel HEX or a raw binary (the STM32 boards take ELF only).
 
 `probe-rs run` flashes an emulated Nucleo-H743ZI2 and prints its defmt log:
 
