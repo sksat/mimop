@@ -49,7 +49,9 @@ impl Leniency {
                 "ADC converts at 48 MHz clk_adc timing regardless of CLOCKS configuration"
             }
             Self::PwmDreqUnmodelled => "DMA channel waits on an unmodelled PWM_WRAP DREQ",
-            Self::AccessctrlEnforcement => "ACCESSCTRL enforcement is incomplete on Arm and DMA",
+            Self::AccessctrlEnforcement => {
+                "ACCESSCTRL enforcement is incomplete on Arm and DMA, PIO links and PIO GPIO inputs"
+            }
             Self::SauAccessEnforcement => "SAU attribution is not enforced on memory accesses",
             Self::XipCacheUnmodelled => "XIP reads bypass the hardware cache",
             Self::DeterministicTrng => "TRNG entropy words come from a deterministic generator",

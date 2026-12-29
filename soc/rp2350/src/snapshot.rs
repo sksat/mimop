@@ -283,6 +283,8 @@ pub struct DmaSnapshot {
 /// the rest of the snapshot.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct PioBlockSnapshot {
+    /// System pin corresponding to bit zero of the block-relative pad words.
+    pub gpiobase: u8,
     /// `CTRL` register (SM_ENABLE bits + restart bits seen as 0 on read).
     pub ctrl: u32,
     /// `FSTAT` register (TX/RX full/empty flags per SM).
@@ -321,6 +323,7 @@ impl PioBlockSnapshot {
                 block.sm_snapshot(2),
                 block.sm_snapshot(3),
             ],
+            gpiobase: block.gpiobase(),
             gpio_out: block.gpio_out(),
             gpio_oe: block.gpio_oe(),
         }
@@ -585,6 +588,7 @@ pub fn pio_snapshot_json(sys: &Rp2350System) -> String {
                 "intr": blk.intr,
                 "ints0": blk.ints0,
                 "ints1": blk.ints1,
+                "gpiobase":blk.gpiobase,
                 "gpio_out": blk.gpio_out,
                 "gpio_oe": blk.gpio_oe,
                 "sms": sms,
@@ -1700,7 +1704,8 @@ mod tests {
         assert_eq!(
             blk_keys,
             [
-                "ctrl", "flevel", "fstat", "gpio_oe", "gpio_out", "intr", "ints0", "ints1", "sms",
+                "ctrl", "flevel", "fstat", "gpio_oe", "gpio_out", "gpiobase", "intr", "ints0",
+                "ints1", "sms",
             ]
         );
 

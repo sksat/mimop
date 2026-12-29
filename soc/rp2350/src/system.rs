@@ -6,6 +6,7 @@
 mod block_bus;
 mod dual_quantum;
 mod observe;
+mod pio_v1;
 mod riscv;
 use mimop_core::board::UartRxAccept;
 use mimop_core::bus::{AccessWidth, BusAccessKind, BusAccessor, BusError};
@@ -1147,23 +1148,14 @@ fn quiet_tick_tail<const INLINE_DMA: bool, const PWM: bool, L>(
                     );
                     inner.effects.gpio_dirty = false;
                 }
-                let pins = gpio_pin_level_lo_of(resolved_gpio);
-                // DMA precedes PIO. Only a rising DREQ can wake an idle slot,
-                // even when the slot just went idle on this same tick.
-                for pio in [
-                    &mut inner.periph.pio0,
-                    &mut inner.periph.pio1,
-                    &mut inner.periph.pio2,
-                ] {
-                    if pio.next_due_or_max() != tick.0 {
-                        continue;
-                    }
-                    let idle = inline_dma && *batch_dma_next == u64::MAX;
-                    let before = if idle { pio.dreq_mask() } else { 0 };
-                    pio.step(tick, pins);
-                    if idle && pio.dreq_mask() & !before != 0 {
-                        *batch_dma_next = tick.0 + 1;
-                    }
+                if inner.periph.step_pio(
+                    tick,
+                    resolved_gpio,
+                    resolved_gpio_hi,
+                    quiet_gpio.as_ref().unwrap().relocated,
+                    inline_dma && *batch_dma_next == u64::MAX,
+                ) {
+                    *batch_dma_next = tick.0 + 1;
                 }
                 *next_pio = pio_next_due(inner.periph);
                 #[cfg(feature = "profile")]
@@ -1379,14 +1371,6 @@ pub struct Peripherals {
     pub timer0: Timer,
     pub timer1: Timer,
     /// PIO blocks 0/1/2 (RP2350 has three; RP2040 has two).
-    ///
-    /// Phase R-4 PIO P0 step 2: register-level R/W only — MMIO at
-    /// 0x5020_0000 / 0x5030_0000 / 0x5040_0000 (each 4 KB block plus
-    /// the three peripheral atomic aliases at +0x1000 / +0x2000 /
-    /// +0x3000) is wired through `decode_mmio` so CPU writes reach
-    /// CTRL, INSTR_MEM, TXFx, INTR/IRQ family etc. State-machine
-    /// execution, GPIO output merge, DREQ pacing and IRQ→NVIC routing
-    /// are future work (PIO P1+); `step_one` does not drive PIO yet.
     pub pio0: PioBlock,
     pub pio1: PioBlock,
     pub pio2: PioBlock,
@@ -1755,10 +1739,7 @@ fn gpio_pin_level_lo_of(resolved_gpio: &GpioState) -> u32 {
 ///   is encoded at bit `i` of the hi `GpioState` (matches the SIO
 ///   `GPIO_HI_*` register layout — bit 0 == GPIO32).
 ///
-/// PIO P1 limitation: PIO views only the lo bank (GPIO0-31). With
-/// the default `GPIOBASE=0`, the 32 PIO pin slots map 1:1 to
-/// GPIO0-31. FUNCSEL=PIO* on a hi-bank pin is currently ignored
-/// (left undriven) — wiring PIO through `GPIOBASE` lands in P4.
+/// Each PIO block sees GPIO0–31 or GPIO16–47 according to GPIOBASE.
 ///
 /// Note: a single `step_one` tick may invoke this up to twice when a
 /// PIO block is due AND CPU/DMA has dirtied the SIO bank in the same
@@ -1841,6 +1822,14 @@ fn resolve_gpio_inner<const PWM: bool>(
     profile: &mut ProfileCounters,
 ) {
     profile.inc_gpio_resolves();
+    if periph.relocated() {
+        let pwm = if PWM { quiet_pwm_masks(periph) } else { (0, 0) };
+        return QuietGpioResolve::fixed(periph, pwm).settle_shifted(
+            periph,
+            resolved_gpio,
+            resolved_gpio_hi,
+        );
+    }
     let sio_out = periph.sio.gpio.out();
     let sio_oe = periph.sio.gpio.oe();
     let pio0_out = periph.pio0.gpio_out();
@@ -1884,7 +1873,6 @@ fn resolve_gpio_inner<const PWM: bool>(
     resolved_gpio.set_out(lo_out);
     resolved_gpio.set_oe(lo_oe);
 
-    // Hi-bank PIO remains pending GPIOBASE support; PWM uses its own mapping.
     let hi_sio_mask = (periph.io_bank0.func_mask(FUNCSEL_SIO) >> 32) as u32 & 0xFFFF;
     let pwm_hi = ((pwm_mask & pwm_oe) >> 32) as u32 & 0xffff;
     resolved_gpio_hi
@@ -1893,7 +1881,8 @@ fn resolve_gpio_inner<const PWM: bool>(
 }
 
 fn sio_pad_input(periph: &Peripherals, offset: u32) -> Option<u32> {
-    if !matches!(offset, 0x004 | 0x008) || !periph.sio.host_input_active() {
+    if !matches!(offset, 0x004 | 0x008) || (!periph.sio.host_input_active() && !periph.relocated())
+    {
         return None;
     }
     // Readback observes the current pad drive; silicon's two-cycle input
@@ -2056,6 +2045,7 @@ struct QuietGpioResolve {
     pio_masks: [u32; 3],
     hi_out: u32,
     hi_oe: u32,
+    relocated: bool,
     primed: bool,
 }
 
@@ -2068,6 +2058,9 @@ impl QuietGpioResolve {
         gpio_hi: &mut GpioState,
         profile: &mut ProfileCounters,
     ) {
+        if self.relocated {
+            return;
+        }
         let due = [&p.pio0, &p.pio1, &p.pio2].map(|block| block.next_due_or_max() <= reached.0);
         let (block, mask) = match due {
             [true, false, false] => (&mut p.pio0, self.pio_masks[0]),
@@ -2102,11 +2095,14 @@ impl QuietGpioResolve {
         if PWM {
             debug_assert_quiet_pwm(periph, now);
         }
+        Self::fixed(periph, if PWM { periph.quiet_pwm } else { (0, 0) })
+    }
+    fn fixed(periph: &Peripherals, (pwm_out, pwm_oe): (u64, u64)) -> Self {
         let hstx_pins = ((1u32 << HSTX_PIN_COUNT) - 1) << HSTX_FIRST_GPIO;
         let sio_mask = periph.io_bank0.func_mask(FUNCSEL_SIO) as u32;
         let hstx_mask = (periph.io_bank0.func_mask(FUNCSEL_HSTX) as u32) & hstx_pins;
         let hi_sio_mask = (periph.io_bank0.func_mask(FUNCSEL_SIO) >> 32) as u32 & 0xFFFF;
-        let (pwm_out, pwm_oe) = if PWM { periph.quiet_pwm } else { (0, 0) };
+
         Self {
             base_out: (periph.sio.gpio.out() & sio_mask)
                 | (((periph.hstx.pad_n() as u32) << HSTX_FIRST_GPIO) & hstx_mask)
@@ -2119,6 +2115,7 @@ impl QuietGpioResolve {
             ],
             hi_out: (periph.sio.gpio_hi.out() & hi_sio_mask) | (pwm_out >> 32) as u32,
             hi_oe: (periph.sio.gpio_hi.oe() & hi_sio_mask) | (pwm_oe >> 32) as u32,
+            relocated: periph.relocated(),
             primed: false,
         }
     }
@@ -2139,6 +2136,9 @@ impl QuietGpioResolve {
         // Count the same post-PIO resolve as step_one, even when its output
         // writes can be skipped. The first call also picks up host pokes.
         profile.inc_gpio_resolves();
+        if self.relocated {
+            return self.settle_shifted(periph, gpio, gpio_hi);
+        }
         let out = self.base_out
             | (periph.pio0.gpio_out() & self.pio_masks[0])
             | (periph.pio1.gpio_out() & self.pio_masks[1])
@@ -2651,19 +2651,14 @@ fn step_due_pio_and_settle_gpio_with(
             resolve_gpio_with(periph, resolved_gpio, resolved_gpio_hi, profile);
             *gpio_dirty = false;
         }
-        let pio_gpio_in = gpio_pin_level_lo_of(resolved_gpio);
-        if pio0_due {
-            periph.pio0.step(tick, pio_gpio_in);
-            *gpio_dirty = true;
-        }
-        if pio1_due {
-            periph.pio1.step(tick, pio_gpio_in);
-            *gpio_dirty = true;
-        }
-        if pio2_due {
-            periph.pio2.step(tick, pio_gpio_in);
-            *gpio_dirty = true;
-        }
+        periph.step_pio(
+            tick,
+            resolved_gpio,
+            resolved_gpio_hi,
+            periph.relocated(),
+            false,
+        );
+        *gpio_dirty = true;
     }
     if *gpio_dirty {
         #[cfg(feature = "profile")]
@@ -6915,12 +6910,9 @@ impl<'a> BusAccessor<()> for SimpleBusOnly<'a> {
 /// the memory fabric.
 struct Rp2350DmaBus<'a> {
     bus: &'a mut SimpleBus,
-    /// USBCTRL, UART0/1, SPI0/1, I2C0/1, PIO0-2 and HSTX are reachable. PIO: DMA may push to
-    /// `TXFx` (offsets 0x010..0x01C) and pop `RXFx` (0x020..0x02C);
-    /// everything else inside the PIO MMIO window is invisible to DMA —
-    /// the route methods only allow the FIFO offsets, matching the RP2040
-    /// DMA bus policy for PIO. HSTX: DMA may only push the FIFO register
-    /// (HSTX_FIFO + 4).
+    /// USBCTRL, UART0/1, SPI0/1, I2C0/1, PIO0-2 and HSTX are reachable. PIO exposes
+    /// FIFO data and random RX storage to DMA. HSTX: DMA may only push the FIFO
+    /// register (HSTX_FIFO + 4).
     periph: &'a mut Peripherals,
     /// Current tick — PIO `write_reg` needs it for the CTRL path; for the
     /// TXF window it is unused but the API requires a value.
@@ -7055,13 +7047,10 @@ impl Rp2350DmaBus<'_> {
         false
     }
 
-    /// DMA read policy: USBCTRL, UART0/1, SPI0/1, I2C0/1, ADC/PWM and PIO RXF FIFOs are reachable.
+    /// DMA read policy: USBCTRL, UART0/1, SPI0/1, I2C0/1, ADC/PWM and PIO RXF and PUTGET are reachable.
     ///
     /// - UART DR (offset 0x000): destructive `read_dr` (pops RX FIFO).
-    /// - PIO RXFx (offsets 0x020..0x02C): destructive RX pop via
-    ///   `read_reg_mut`. Any other PIO offset (CTRL / INSTR_MEM / FSTAT /
-    ///   SMx_*) is *invisible* to DMA — masters never read those over the
-    ///   bus on real silicon either.
+    /// - RXF pops a word. PUTGET reads storage without consuming it.
     /// - Everything else (SIO / SCS / PPB / DMA / TIMER / unmapped) is
     ///   invisible → `None`.
     fn route_read32(&mut self, address: u32) -> Option<u32> {
@@ -7092,13 +7081,9 @@ impl Rp2350DmaBus<'_> {
                 }
             }
             MmioRegion::Pio { index, offset, .. } => {
-                // DMA-as-master can only pop the RXF window. Any other
-                // offset is silently invisible — matches the RP2040 DMA
-                // bus, which exposes only the FIFO mailboxes to the DMA.
-                // (Word-aligned check is defensive; DMA reads always come
-                // in word-aligned because read_addr is u32 and the bus
-                // dispatcher only routes 32-bit reads here.)
-                if !(PIO_RXF0..=PIO_RXF3).contains(&offset) || !offset.is_multiple_of(4) {
+                if !(pio_v1::PUTGET.contains(&offset) || (PIO_RXF0..=PIO_RXF3).contains(&offset))
+                    || !offset.is_multiple_of(4)
+                {
                     return None;
                 }
                 let pio = match index {
@@ -7113,7 +7098,7 @@ impl Rp2350DmaBus<'_> {
     }
 
     /// DMA write policy (emulator model limitation, not hardware): only
-    /// USBCTRL, UART0/1, SPI0/1, I2C0/1, ADC/PWM (all registers), the PIO TXF registers and the HSTX FIFO
+    /// USBCTRL, UART0/1, SPI0/1, I2C0/1, ADC/PWM (all registers), PIO TXF and PUTGET and the HSTX FIFO
     /// data register are reachable. On silicon the DMA is a full bus master
     /// and could also write e.g. HSTX_CTRL; here such writes are a DMA bus
     /// error.
@@ -7183,23 +7168,22 @@ impl Rp2350DmaBus<'_> {
                 offset,
                 write_kind,
             } => {
-                // DMA-as-master can only push the TXF window. Any other
-                // PIO offset (CTRL / INSTR_MEM / SMx_* / IRQ family) is
-                // dropped — those are CPU-only on real silicon and giving
-                // DMA permission to poke them would be a footgun. The
-                // `WriteKind` is forced to `Normal`: TXF is FIFO data, not
-                // a bit-field register, so SET/CLR/XOR aliases are
-                // meaningless (same call shape as UART DR above).
-                if !(PIO_TXF0..=PIO_TXF3).contains(&offset) || !offset.is_multiple_of(4) {
+                if !(pio_v1::PUTGET.contains(&offset) || (PIO_TXF0..=PIO_TXF3).contains(&offset))
+                    || !offset.is_multiple_of(4)
+                {
                     return false;
                 }
-                let _ = write_kind; // explicitly ignored for FIFO data
+                let kind = if pio_v1::PUTGET.contains(&offset) {
+                    write_kind
+                } else {
+                    WriteKind::Normal
+                };
                 let pio = match index {
                     0 => &mut self.periph.pio0,
                     1 => &mut self.periph.pio1,
                     _ => &mut self.periph.pio2,
                 };
-                pio.write_reg(offset, value, WriteKind::Normal, self.tick);
+                pio.write_reg(offset, value, kind, self.tick);
                 true
             }
             // HSTX FIFO data register: FIFO data, alias kind ignored.
@@ -7691,7 +7675,18 @@ impl<'a, L> SystemBus<'a, L> {
                 };
                 self.effects.mmio_accessed =
                     mmio_before | !pio.cpu_access_stays_local(offset & !3, true);
-                pio.write_reg(offset, value, write_kind, self.tick);
+                if (PIO_TXF0..=PIO_TXF3).contains(&offset) {
+                    pio.write_reg(offset, value, write_kind, self.tick);
+                } else {
+                    mimop_rp_common::pio::link::write_linked(
+                        self.periph.pio_blocks_mut(),
+                        index,
+                        offset,
+                        value,
+                        write_kind,
+                        self.tick,
+                    );
+                }
                 // PIO writes can change gpio_out / gpio_oe immediately
                 // (forced exec via SMx_INSTR, PINCTRL changes, CTRL.SM_DISABLE
                 // dropping outputs). Be conservative and mark dirty until
@@ -8464,6 +8459,7 @@ mod spi_i2c_tests;
 
 #[cfg(test)]
 mod tests {
+    mod pio_v1;
     #[test]
     fn qmi_aux_dma_tx_reaches_external_flash() {
         use super::*;
@@ -12279,11 +12275,6 @@ mod tests {
     }
 
     // -----------------------------------------------------------------------
-    // Phase R-4 PIO P0 step 2: PIO0/1/2 register-level R/W via SystemBus.
-    //
-    // These tests prove the mount only — PIO state-machine execution,
-    // GPIO output merge, DREQ pacing and IRQ→NVIC routing land in P1+.
-    // -----------------------------------------------------------------------
 
     /// `decode_mmio` must classify each PIO block (base, +0x1000 XOR,
     /// +0x2000 SET, +0x3000 CLR) and must not let PIO addresses leak
@@ -12532,9 +12523,6 @@ mod tests {
         );
     }
 
-    /// PIO mount must not affect `step_one` — the SM execution and
-    /// next_due wiring are scheduled in P1; a freshly-constructed
-    /// system must still step cleanly with the (unused) PIO blocks.
     #[test]
     fn step_one_succeeds_with_pio_mounted() {
         let mut sys = Rp2350System::new();
@@ -13290,7 +13278,7 @@ mod tests {
     /// `Rp2350DmaBus` allows TXF push but rejects CTRL / INSTR_MEM /
     /// SMx_* writes. Catches accidental MMIO-wide DMA exposure.
     #[test]
-    fn dma_bus_to_pio_only_allows_txf_push() {
+    fn dma_bus_to_pio_allows_txf_push_and_rejects_control() {
         let mut sys = Rp2350System::new();
         let tick = sys.current_tick;
         {
@@ -13325,11 +13313,11 @@ mod tests {
         assert_eq!(sys.periph.pio0.fifo[0].tx_pop(), Some(0xDEAD_BEEF));
     }
 
-    /// `Rp2350DmaBus` allows RXF pop but rejects everything else for reads
+    /// `Rp2350DmaBus` allows RXF pop but rejects control registers
     /// (e.g. CTRL/FSTAT/SMx_*). Pushes a value into RXF via the block API
     /// and confirms the DMA bus pops it destructively.
     #[test]
-    fn dma_bus_from_pio_only_allows_rxf_pop() {
+    fn dma_bus_from_pio_pops_rxf() {
         let mut sys = Rp2350System::new();
         sys.periph.pio0.fifo[1].rx_push(0xC0FFEE00);
         let tick = sys.current_tick;
