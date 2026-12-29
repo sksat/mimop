@@ -172,9 +172,6 @@ pub struct Registers<P: MainlineProfile> {
     /// Reset value 0 (NZCV cleared, RMode = RN, flush-to-zero off,
     /// default-NaN off). Only the implemented bits (`softfp::FPSCR_MASK`)
     /// are ever set: VMSR and the exception-return restore mask the rest.
-    /// FPDSCR is not modelled: a new FP context (first FP instruction of a
-    /// handler) keeps the current FPSCR instead of loading FPDSCR's
-    /// AHP/DN/FZ/RMode defaults (KNOWN LIMITATION).
     pub fpscr: u32,
 }
 

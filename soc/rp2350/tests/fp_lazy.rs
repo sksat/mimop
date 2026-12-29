@@ -25,6 +25,7 @@ const STACK_TOP: u32 = 0x2008_0000;
 const AREA: u32 = 0x2003_0000;
 const CPACR_FULL: u32 = 0x00F0_0000;
 const CPACR_PRIV_ONLY: u32 = 0x0050_0000;
+const SFPA: u8 = 8;
 const FPCA: u8 = 1 << 2;
 const SHCSR: u32 = 0xD24;
 const BUSFAULTENA: u32 = 1 << 17;
@@ -129,7 +130,7 @@ fn first_fp_instruction_saves_the_deferred_context_then_opens_its_own() {
 #[test]
 fn lspact_is_honoured_even_with_fpca_set() {
     // ExecuteFPCheck tests LSPACT before (and independently of) FPCA.
-    let mut sys = setup(&[VMOV_S0_S1.0, VMOV_S0_S1.1], FPCA);
+    let mut sys = setup(&[VMOV_S0_S1.0, VMOV_S0_S1.1], FPCA | SFPA);
     sys.scs0.activate_lazy_fp(AREA, fpccr::HFRDY);
     step(&mut sys);
     assert_eq!(mem(&sys, AREA), 0x4000_0000);
@@ -207,6 +208,39 @@ fn lazy_save_bus_error_with_hfrdy_clear_locks_up() {
 fn fpccr_lspen_round_trips_through_the_reset_value() {
     let sys = Rp2350System::new();
     assert_eq!(sys.scs0.read(OFFSET_FPCCR), fpccr::ASPEN | fpccr::LSPEN);
+}
+
+#[test]
+fn secure_context_opens_when_either_bit_is_missing() {
+    for control in [0, FPCA, SFPA] {
+        let mut sys = setup(&[VMOV_S0_S1.0, VMOV_S0_S1.1], control);
+        sys.scs0.write(OFFSET_FPDSCR, 0x02000000);
+        step(&mut sys);
+        assert_eq!(state(&sys).reg.control(), FPCA | SFPA);
+        assert_eq!(state(&sys).reg.fpscr, 0x02000000);
+    }
+}
+#[test]
+fn secure_msr_sfpa_is_unprivileged() {
+    for control in [0, 1] {
+        let mut sys = setup(&[0xf380, 0x8814, 0xf3ef, 0x8114], control);
+        state_mut(&mut sys).reg.r[0] = 12;
+        step(&mut sys);
+        step(&mut sys);
+        assert_eq!(state(&sys).reg.r[1], if control == 0 { 12 } else { 9 });
+    }
+}
+#[test]
+fn basic_exception_restores_sfpa_independently_of_fpca() {
+    let mut sys = setup(&[0xdf00], SFPA);
+    sys.bus
+        .sram_mut()
+        .load(handler(11), &0x4770u16.to_le_bytes());
+    step(&mut sys);
+    assert_eq!(state(&sys).reg.control(), 0);
+    assert_ne!(mem(&sys, STACK_TOP - 4) & (1 << 20), 0);
+    step(&mut sys);
+    assert_eq!(state(&sys).reg.control(), SFPA);
 }
 
 #[test]
@@ -365,4 +399,13 @@ fn asm_firmware_lazy_fp_context_preservation() {
     assert_eq!(r2(0x70) & fpccr::LSPACT, 0, "IRQ2's save cleared LSPACT");
     assert_eq!(r2(0x74), FPSCR_THR, "thread FPSCR restored");
     assert_eq!(s16(0x288), fp_init, "thread S0-S15 restored");
+}
+
+#[test]
+fn debugger_round_trips_sfpa() {
+    use mimop_core::debug::arm_reg::CONTROL;
+    use mimop_rp2350::cpu::mainline::debug_regs::{read_debug_register, write_debug_register};
+    let mut sys = setup(&[], 0);
+    assert!(write_debug_register(state_mut(&mut sys), CONTROL, 0xff));
+    assert_eq!(read_debug_register(state(&sys), CONTROL), Some(15));
 }

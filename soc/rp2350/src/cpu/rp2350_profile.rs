@@ -49,6 +49,7 @@ impl SecurityState for Rp2350CoprocState {
 }
 
 impl MainlineProfile for Rp2350M33 {
+    const SECURE: bool = true;
     const ARCH: MainlineArch = MainlineArch::V8MMainline;
     const FPU: FpExtension = FpExtension::FPv5Sp;
     type CoprocState = Rp2350CoprocState;

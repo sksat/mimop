@@ -672,18 +672,23 @@ pub(crate) fn fpu_enabled<Ctx, B: BusAccessor<Ctx>, P: MainlineProfile>(
 
 /// CONTROL.FPCA (bit 2): an FP context is active.
 pub(crate) const CONTROL_FPCA: u8 = 0x04;
+pub(crate) const CONTROL_SFPA: u8 = 8;
+
+pub(crate) const fn fp_context_mask<P: MainlineProfile>() -> u8 {
+    CONTROL_FPCA | if P::SECURE { CONTROL_SFPA } else { 0 }
+}
 /// FPCCR / FPCAR / FPDSCR (SCB), read over the bus like CPACR and CCR.
 pub(crate) const FPCCR_ADDR: u32 = 0xE000_EF34;
 const FPCAR_ADDR: u32 = 0xE000_EF38;
 const FPDSCR_ADDR: u32 = 0xE000_EF3C;
 
 /// ARMv8-M `ExecuteFPCheck` for an FP instruction that passed the CPACR
-/// gate (no Security Extension, so no SFPA / FPDSCR_NS / FPCCR.S):
+/// gate:
 ///
 /// 1. FPCCR.LSPACT = 1: an exception entry deferred saving the
 ///    interrupted context's FP registers — store them now
 ///    ([`preserve_fp_state`]) before this instruction changes anything.
-/// 2. CONTROL.FPCA = 0 and FPCCR.ASPEN = 1: open a new FP context —
+/// 2. Incomplete active bits and FPCCR.ASPEN = 1: open a new FP context —
 ///    CONTROL.FPCA = 1 and `FPSCR = FPDSCR` (AHP / DN / FZ / RMode from
 ///    FPDSCR; NZCV, IDC and the cumulative flags start at 0 since FPDSCR
 ///    has no such bits). With ASPEN = 0 nothing changes: FPCA stays 0 (so
@@ -708,10 +713,11 @@ pub(crate) fn execute_fp_check<Ctx, B: BusAccessor<Ctx>, P: MainlineProfile>(
     if fpccr & fpccr::LSPACT != 0 {
         preserve_fp_state(state, bus, ctx, fpccr)?;
     }
-    if state.control() & CONTROL_FPCA == 0 && fpccr & fpccr::ASPEN != 0 {
+    let active = fp_context_mask::<P>();
+    if state.control() & active != active && fpccr & fpccr::ASPEN != 0 {
         let fpdscr = bus.read_sysreg32(ctx, FPDSCR_ADDR).unwrap_or(0);
         state.fpscr = fpdscr & FPDSCR_MASK;
-        state.set_control_bits(CONTROL_FPCA);
+        state.set_control_bits(active);
     }
     Ok(())
 }
@@ -990,9 +996,7 @@ fn read_special_reg<P: MainlineProfile>(state: &CpuState<P>, sysm: u8) -> u32 {
 /// current value is zero). The SoC's implemented priority width determines
 /// the RES0 bits of BASEPRI.
 fn write_special_reg<P: MainlineProfile>(state: &mut CpuState<P>, sysm: u8, mask: u8, value: u32) {
-    // DDI0403E B5.2.3 / ARMv8-M MSR: only the APSR is writable from
-    // unprivileged Thread mode; other writes are ignored without a fault.
-    if sysm > 3 && !super::coproc_access::is_privileged(state) {
+    if sysm > 3 && !(sysm == 20 && P::SECURE) && !super::coproc_access::is_privileged(state) {
         return;
     }
     if state.coproc.enabled() && sysm >= 0x80 {
@@ -1046,23 +1050,19 @@ fn write_special_reg<P: MainlineProfile>(state: &mut CpuState<P>, sysm: u8, mask
             }
         }
         20 => {
-            // set_control also masks FPCA on profiles without an FPU.
-            // CONTROL. Per ARMv8-M (MSR pseudocode): nPRIV (bit0) is written
-            // in any mode; SPSEL (bit1) only in Thread mode; FPCA (bit2) IS
-            // writable from Rn when the FP extension is present (software uses
-            // this to set/clear the active FP context). SFPA (bit3) is Secure
-            // and, with no TrustZone, is preserved. So FPCA must follow Rn<2>,
-            // NOT be clobbered (the old `& 0x03` always-clear) nor preserved
-            // (which would prevent firmware from clearing it).
-            if state.mode() == ExecMode::Handler {
-                // SPSEL write ignored in Handler; write nPRIV+FPCA, keep SPSEL/SFPA.
-                let value = (state.control() & 0x0A) | (value as u8 & 0x05);
-                state.set_control(value);
+            // Only SFPA is writable from unprivileged Secure Thread mode.
+            let mut mask = if !coproc_access::is_privileged(state) {
+                0
+            } else if state.mode() == ExecMode::Handler {
+                5
             } else {
-                // Thread mode: write nPRIV/SPSEL/FPCA (bits 0-2), keep SFPA.
-                let value = (state.control() & 0x08) | (value as u8 & 0x07);
-                state.set_control(value);
+                7
+            };
+            if P::SECURE {
+                mask |= CONTROL_SFPA;
             }
+            let control = (state.control() & !mask) | (value as u8 & mask);
+            state.set_control(control);
             if P::ARCH.is_v7() {
                 let value = state.control() & 0x07;
                 state.set_control(value);

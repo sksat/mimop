@@ -100,7 +100,7 @@ fn new_context_uses_the_fpdscr_reset_value() {
 
 #[test]
 fn active_context_keeps_its_fpscr() {
-    let mut sys = setup(&[VMOV_S0_S1.0, VMOV_S0_S1.1], DIRTY_FPSCR, FPCA);
+    let mut sys = setup(&[VMOV_S0_S1.0, VMOV_S0_S1.1], DIRTY_FPSCR, FPCA | 8);
     sys.scs0.write(OFFSET_FPDSCR, AHP | DN | FZ | RZ);
     step(&mut sys);
     assert_eq!(state(&sys).reg.fpscr, DIRTY_FPSCR, "FPCA=1: no new context");

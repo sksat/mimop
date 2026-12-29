@@ -371,9 +371,9 @@ fn exec(insn: (u16, u16), fpscr: u32, d: u32, n: u32, m: u32) -> (u32, u32) {
     st.reg.set_sp_main(STACK_TOP);
     st.reg.set_lr(0xFFFF_FFFF);
     st.reg.fpscr = fpscr;
-    // CONTROL.FPCA = 1: the FP context (and so this FPSCR) is already
+    // CONTROL.FPCA = CONTROL.SFPA = 1: the FP context (and so this FPSCR) is already
     // active, so the instruction does not open a new one from FPDSCR.
-    st.reg.set_control_bits(1 << 2);
+    st.reg.set_control_bits(0x0c);
     st.reg.s[0] = d;
     st.reg.s[1] = n;
     st.reg.s[2] = m;

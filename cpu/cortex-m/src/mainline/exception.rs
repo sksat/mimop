@@ -190,6 +190,9 @@ pub fn push_exception_frame<Ctx, B: BusAccessor<Ctx>, P: MainlineProfile>(
     let written_words = if lazy { 8 } else { base_size / 4 };
     let return_pc = state.pc();
     let mut stacked_xpsr = state.xpsr() & !XPSR_STKALIGN_BIT;
+    if P::SECURE && state.control() & super::execute::CONTROL_SFPA != 0 {
+        stacked_xpsr |= 1 << 20;
+    }
     if needs_padding {
         stacked_xpsr |= XPSR_STKALIGN_BIT;
     }
@@ -276,7 +279,7 @@ fn commit_handler_entry<P: MainlineProfile>(
     // The handler runs with no active FP context until it itself touches a
     // VFP instruction; the interrupted context's FP-active state is now
     // recorded purely in EXC_RETURN.FType. ARMv8-M ARM B3.19.
-    state.clear_control_bits(CONTROL_FPCA_BIT);
+    state.clear_control_bits(super::execute::fp_context_mask::<P>());
 
     // Branch to the handler; EPSR.T comes from the vector's bit 0.
     state.set_pc(vector & !1);
@@ -410,6 +413,13 @@ pub fn exception_return<Ctx, B: BusAccessor<Ctx>, P: MainlineProfile>(
     state.set_lr(lr);
     state.set_pc(return_pc & !1);
     state.restore_xpsr(xpsr);
+    if P::SECURE {
+        if xpsr & (1 << 20) != 0 {
+            state.set_control_bits(super::execute::CONTROL_SFPA);
+        } else {
+            state.clear_control_bits(super::execute::CONTROL_SFPA);
+        }
+    }
 
     if lazy_pending {
         lazy_fp.set_lspact(false);

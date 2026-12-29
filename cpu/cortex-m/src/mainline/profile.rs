@@ -24,6 +24,8 @@ pub trait SecurityState {
 impl SecurityState for () {}
 
 pub trait MainlineProfile: 'static + Copy + Debug + Eq + Default {
+    /// The profile implements the Security Extension and executes in Secure state.
+    const SECURE: bool = false;
     const ARCH: MainlineArch;
     const FPU: FpExtension;
     type CoprocState: Clone + Debug + PartialEq + Eq + Default + SecurityState;

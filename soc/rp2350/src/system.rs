@@ -5594,7 +5594,7 @@ impl Rp2350System {
             });
             let mut window = crate::cpu::fetch_window::CachedFetchWindow::EMPTY;
             // Once a VFP instruction retires, CP10 permits this core, LSPACT
-            // is clear, and FPCA is set or ASPEN is clear. SCS writes,
+            // is clear, and both FP active bits are set or ASPEN is clear. SCS writes,
             // exceptions, privilege changes and lazy saves exit this loop;
             // the fact is discarded at each new loop entry.
             let mut fused = crate::cpu::execute::FusedState::new();

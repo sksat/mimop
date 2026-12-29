@@ -36,7 +36,14 @@ pub fn write_debug_register<P: MainlineProfile>(
         PRIMASK => r.primask = value & 1 != 0,
         BASEPRI => r.basepri = value as u8 & super::BASEPRI_MASK,
         FAULTMASK => r.faultmask = value & 1 != 0,
-        CONTROL => r.set_control(value as u8 & if fp { 7 } else { 3 }),
+        CONTROL => r.set_control(
+            value as u8
+                & if fp {
+                    3 | super::execute::fp_context_mask::<P>()
+                } else {
+                    3
+                },
+        ),
         FPSCR if fp => r.fpscr = value & softfp::FPSCR_MASK,
         S0..=S31 if fp => r.s[(id - S0) as usize] = value,
         _ => return false,

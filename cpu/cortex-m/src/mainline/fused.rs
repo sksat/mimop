@@ -12,12 +12,12 @@
 use super::FpExtension;
 use super::decode::{self, DecodeError, DecodedInsn};
 use super::decode_cache::{DecodeCache, Decoder, Entry, InsnFlags, MASK};
-#[cfg(debug_assertions)]
-use super::execute::{CONTROL_FPCA, FPCCR_ADDR, IntRegisters};
 use super::execute::{
     CpuError, FusedOutcome, FusedState, eval_condition, execute_fp_check, execute_hot_body,
     execute_insn, execute_resolved, execute_vfp_body, fetch, fpu_enabled, in_it_block, it_advance,
 };
+#[cfg(debug_assertions)]
+use super::execute::{FPCCR_ADDR, IntRegisters, fp_context_mask};
 use super::fetch_policy::FetchPolicy;
 #[cfg(debug_assertions)]
 use super::fp_regs::fpccr;
@@ -211,7 +211,10 @@ fn execute_ready_vfp<Ctx, B: BusAccessor<Ctx>, P: MainlineProfile>(
         debug_assert!(fpu_enabled(state, bus, ctx));
         let fpccr = bus.read_sysreg32(ctx, FPCCR_ADDR).unwrap_or(fpccr::ASPEN);
         debug_assert_eq!(fpccr & fpccr::LSPACT, 0);
-        debug_assert!(state.control() & CONTROL_FPCA != 0 || fpccr & fpccr::ASPEN == 0);
+        debug_assert!(
+            state.control() & fp_context_mask::<P>() == fp_context_mask::<P>()
+                || fpccr & fpccr::ASPEN == 0
+        );
     }
     execute_vfp_body(state, bus, ctx, ports, insn)
 }
