@@ -1,5 +1,6 @@
 //! RM0433 §2.3. Raw transfers are naturally aligned. The Mainline CPU
 //! view can split unaligned accesses only inside one Normal window.
+mod adc;
 mod bdma;
 mod decode;
 use decode::Block;
@@ -59,6 +60,7 @@ fn read_bytes(bytes: &[u8], offset: usize, count: usize) -> u32 {
 
 #[cfg_attr(test, derive(Debug))]
 enum Target {
+    Adc(crate::adc::Block),
     Memory(usize, usize),
     Eth(u32),
     Dma(usize),
@@ -107,6 +109,7 @@ impl<T> std::ops::DerefMut for CacheAligned<T> {
 
 #[derive(serde::Serialize, serde::Deserialize, Debug, Clone)]
 pub struct Stm32h743Bus {
+    adc: Box<adc::Port>,
     qspi: Box<quadspi::Port>,
     // The Option tag is the part discriminator (H743=0, H753=1).
     security: Option<Box<Security>>,
@@ -188,6 +191,9 @@ impl std::ops::DerefMut for GpioMut<'_> {
 }
 impl Drop for GpioMut<'_> {
     fn drop(&mut self) {
+        if self.bus.adc.pads || self.bus.adc.watched != 0 {
+            self.bus.sample_ports()
+        }
         if let Some(old) = self.mux {
             self.remux(old);
         }
@@ -249,6 +255,7 @@ impl Stm32h743Bus {
             mux: Default::default(),
             fmc: Default::default(),
             package,
+            adc: Box::default(),
             qspi: Box::default(),
             security: (config.part == crate::Part::H753).then(Box::default),
             rng: Default::default(),
@@ -287,6 +294,7 @@ impl Stm32h743Bus {
         if let Some(hz) = config.lse_hz {
             bus = bus.with_lse(hz);
         }
+        bus.refresh_adc();
         bus.bind_links();
         bus
     }
@@ -407,6 +415,9 @@ impl Stm32h743Bus {
         let dma = self.rcc.dma_clocks() != 0 || self.rcc.bdma_enabled();
         loop {
             let mut due = self.output_due().unwrap_or(now).min(now);
+            if let Some(t) = self.adc_deadline() {
+                due = due.min(t)
+            }
             let flash_due = self.flash_if.next();
             if let Some(t) = flash_due {
                 due = due.min(t);
@@ -434,6 +445,7 @@ impl Stm32h743Bus {
                     }
                 }
             }
+            self.advance_adc(due);
             if flash_due == Some(due) {
                 self.flash_if.advance(due);
                 self.lines_dirty = true;
@@ -479,6 +491,7 @@ impl Stm32h743Bus {
 
     pub(super) fn sync_d3_step(&mut self, at: Tick, service: bool) {
         self.now = at;
+        self.advance_adc(at);
         if self.links.spi[SpiId::Spi6 as usize]
             .next_event()
             .is_some_and(|due| due <= at)
@@ -505,7 +518,8 @@ impl Stm32h743Bus {
     }
 
     pub fn irq_line(&self, irq: usize) -> bool {
-        (irq == 4 && self.flash_if.irq())
+        self.adc_irq(irq)
+            || (irq == 4 && self.flash_if.irq())
             || self.exti.irq(irq)
             || self.tim_irq(irq)
             || (matches!(irq, 79 | 80) && self.security_line(irq))
@@ -622,6 +636,7 @@ impl Stm32h743Bus {
                 }
                 self.pwr.read(offset).unwrap()
             }
+            Target::Adc(b) => self.read_adc(b, address),
             Target::Flash => {
                 if matches!(offset & 255, 0x50..=0x5c) {
                     self.attention
@@ -750,7 +765,9 @@ impl Stm32h743Bus {
                 .write(offset, shifted, lanes, self.pwr.backup_writable())
                 .and_then(|_| self.refresh())
                 .and_then(|_| self.check_limits()),
+            Target::Adc(b) => self.write_adc(b, address, shifted),
             Target::Pwr => self.pwr.write(offset, shifted, lanes).and_then(|_| {
+                self.refresh_adc();
                 if offset == 0x28 {
                     self.pwr.sample_wakeup(&self.gpio, true);
                 }
@@ -780,7 +797,10 @@ impl Stm32h743Bus {
                     shifted,
                     lanes,
                 )
-                .inspect(|_| self.refresh_eth())
+                .inspect(|_| {
+                    self.refresh_adc();
+                    self.refresh_eth()
+                })
                 .and_then(|_| self.check_limits())
             }
             Target::Gpio(i) if self.rcc.gpio_enabled(i) => {
@@ -897,6 +917,7 @@ impl Stm32h743Bus {
         self.refresh_eth();
         self.refresh_security();
         self.refresh_qspi();
+        self.refresh_adc();
         self.bind_links();
         // RCC can change peripheral outputs, but only GPIO reset changes the mux.
         if mux_reset {

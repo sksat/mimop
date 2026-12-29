@@ -99,3 +99,14 @@ impl Adc {
         }
     }
 }
+
+impl Adc {
+    pub(crate) fn watches_pads(&self) -> bool {
+        self.sources().any(|s| s == Source::Exti11)
+    }
+    pub(crate) fn watch_mask(&self) -> u16 {
+        self.sources()
+            .filter_map(Source::timer)
+            .fold(0, |mask, (i, _)| mask | 1 << i)
+    }
+}

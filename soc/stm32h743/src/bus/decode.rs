@@ -5,6 +5,7 @@ use super::*;
 #[derive(Clone, Copy)]
 pub(super) enum Block {
     Hole,
+    Adc(crate::adc::Block),
     Tim(TimId),
     Spi(SpiId),
     I2c(I2cId),
@@ -97,6 +98,8 @@ const fn page(start: u32) -> [Block; 256] {
             UART7_BASE => Usart(UsartId::Uart7),
             UART8_BASE => Usart(UsartId::Uart8),
             LPUART1_BASE => Usart(UsartId::Lpuart1),
+            0x4002_2000 => Adc(crate::adc::Block::Adc12),
+            0x5802_6000 => Adc(crate::adc::Block::Adc3),
             DMA1_BASE => Dma(0),
             DMA2_BASE => Dma(1),
             DMAMUX1_BASE => Mux,
@@ -165,6 +168,8 @@ impl Stm32h743Bus {
             {
                 Target::Security(HASH)
             }
+            // RM0433 §25.4.5. Word-only AHB interface.
+            Block::Adc(b) if len == 4 => Target::Adc(b),
             Block::Rng if offset <= 8 => Target::Rng,
             Block::Rcc if self.rcc.read(offset).is_some() => Target::Rcc,
             Block::Pwr if self.pwr.read(offset).is_some() => Target::Pwr,
@@ -210,9 +215,9 @@ fn apb_decode_matches_only_instance_bases() {
 
 #[test]
 fn peripheral_decode_sweep() {
-    // FNV-1a fingerprints from the original chained decoder, plus C2_AHB3ENR at
-    // 0x58024594. Each accepted address includes its width and full target, so
-    // holes and aliases matter.
+    // FNV-1a fingerprints from the original chained decoder, plus the
+    // ADCs and C2_AHB3ENR at 0x58024594. Each accepted address includes its
+    // width and full target, so holes and aliases matter.
     let bus = Stm32h743Bus::new(None, false);
     let hashes = [0x1ff, 0x400, 0x480, 0x500, 0x510, 0x520, 0x580, 0x5c0].map(|window| {
         let base = window << 20;
@@ -236,12 +241,12 @@ fn peripheral_decode_sweep() {
         hashes,
         [
             11040956011032562894,
-            6125368799989922057,
+            2528491463823347113,
             11753211815134533208,
             14695981039346656037,
             9822214828889278748,
             1785114099124131138,
-            15461773848542430266,
+            16411902575541244778,
             5475700978508926192
         ]
     );

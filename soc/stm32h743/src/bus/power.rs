@@ -36,6 +36,7 @@ impl Stm32h743Bus {
         self.power = mode;
         self.refresh_security();
         self.refresh_qspi();
+        self.refresh_adc();
         self.bind_stop_usarts();
         self.deadline.set(None);
         Ok(())
@@ -114,6 +115,7 @@ impl Stm32h743Bus {
 
     pub(super) fn d3_peripheral_deadline(&self) -> Option<Tick> {
         [
+            self.adc.next,
             self.usart[UsartId::Lpuart1 as usize].next_event(),
             self.links.spi[SpiId::Spi6 as usize].next_event(),
             self.links.i2c[I2cId::I2c4 as usize].next_event(),

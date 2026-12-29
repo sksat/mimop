@@ -34,7 +34,7 @@ mod sequencer;
 mod triggers;
 use inputs::Inputs;
 pub use inputs::Pad;
-pub(crate) use inputs::{TEMP_MV, VREF_MV, code};
+pub(crate) use inputs::{TEMP_MV, VREF_MV, code, switches};
 use mimop_core::time::Tick;
 pub(crate) use registers::LINEAR;
 use registers::*;

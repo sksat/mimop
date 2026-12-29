@@ -489,6 +489,7 @@ impl Stm32h743System {
             self.bus.refresh_eth();
             self.bus.refresh_security();
             self.bus.refresh_qspi();
+            self.bus.refresh_adc();
         } else if let Err(reason) = self.bus.enter_cstop() {
             self.sleep.kind = None;
             self.halt = Some(format!("unsupported: {reason} at PC {pc:#010x}"));
@@ -524,6 +525,10 @@ impl Stm32h743System {
             self.bus.refresh_eth();
             self.bus.refresh_security();
             self.bus.refresh_qspi();
+            self.bus.refresh_adc();
+            if self.bus.adc_changes_in_sleep() {
+                self.bus.service_dma();
+            }
         } else {
             self.scs.resume_systick(self.tick.0);
             if let Err(reason) = self.bus.exit_stop() {
@@ -610,6 +615,11 @@ impl Stm32h743System {
         }
         self.bus.sample_links(&mut self.scs.nvic);
         if changed {
+            if self.bus.take_adc_change() {
+                for irq in [18, 127] {
+                    self.scs.nvic.set_line(irq, self.bus.adc_irq(irq));
+                }
+            }
             if self.bus.flash_if.take_line_change() {
                 self.scs.nvic.set_line(4, self.bus.flash_if.irq());
             }

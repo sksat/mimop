@@ -86,7 +86,7 @@ impl Exti {
             _ => b.pending &= !bits,
         }
     }
-    pub(crate) fn sample(&mut self, port: usize, levels: u16, mux: &[u32; 4]) {
+    pub(crate) fn sample(&mut self, port: usize, levels: u16, mux: &[u32; 4]) -> u16 {
         // Keeping each port's baseline avoids a synthetic edge on an EXTICR change.
         let old = std::mem::replace(&mut self.previous[port], levels);
         let b = &mut self.banks[0];
@@ -104,6 +104,7 @@ impl Exti {
             }
             edges &= !bit;
         }
+        old ^ levels
     }
     pub(crate) fn take_event(&mut self) -> bool {
         std::mem::take(&mut self.event)

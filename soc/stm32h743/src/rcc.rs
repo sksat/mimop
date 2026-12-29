@@ -610,6 +610,9 @@ impl Rcc {
     pub(crate) fn link_reset(&self, (en, bit): (u32, u32)) -> bool {
         self.reg(en - (APB2ENR - APB2RSTR)) & (1 << bit) != 0
     }
+    pub(crate) fn sleep_gate(&self, (en, bit): (u32, u32)) -> bool {
+        self.reg(en + (AHB1LPENR - AHB1ENR)) & (1 << bit) != 0
+    }
     pub(crate) fn link_enabled(&self, gate: (u32, u32)) -> bool {
         self.reg(gate.0) & (1 << gate.1) != 0 && !self.link_reset(gate)
     }

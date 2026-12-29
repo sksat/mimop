@@ -62,7 +62,8 @@ impl Stm32h743Bus {
         }
     }
     pub(crate) fn clocks_change_in_sleep(&self) -> bool {
-        self.rcc.eth_changes_in_sleep()
+        self.adc_changes_in_sleep()
+            || self.rcc.eth_changes_in_sleep()
             || self.rcc.qspi_changes_in_sleep()
             || self.security.is_some()
                 && [HASH, CRYP]

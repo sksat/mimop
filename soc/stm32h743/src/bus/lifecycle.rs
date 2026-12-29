@@ -9,13 +9,15 @@ impl Stm32h743Bus {
 
     pub(crate) fn fresh(&self) -> Self {
         let (hz, bypass) = self.rcc.input();
-        Self::with_config(crate::Config {
+        let mut fresh = Self::with_config(crate::Config {
             part: self.part(),
             package: self.package,
             hse_hz: hz,
             hse_bypass: bypass,
             lse_hz: self.rcc.lse_hz,
-        })
+        });
+        fresh.adc.model.inherit_pads(&self.adc.model);
+        fresh
     }
 
     // Reset cannot retract completed output,
@@ -32,6 +34,7 @@ impl Stm32h743Bus {
         self.pwr.system_reset(standby);
         self.cccsr = 0;
         self.pmcr = syscfg::pmcr_reset(self.package);
+        self.reset_adc();
         self.axi = Default::default();
         self.exticr = [0; 4];
         self.dma = Default::default();
@@ -115,6 +118,7 @@ impl Stm32h743Bus {
             .chain(self.links.deadline())
             .chain(self.eth.deadline())
             .chain(self.flash_if.next())
+            .chain(self.adc_deadline())
             .chain(self.output_due())
             .min();
         self.deadline.set(Some(t));
@@ -136,7 +140,8 @@ impl Stm32h743Bus {
         if self.security.as_ref().is_some_and(|h| {
             !h.hash.valid(tick.0, self.security_div(HASH))
                 || !h.cryp.valid(tick.0, self.security_div(CRYP))
-        }) || !self.flash_if.valid(tick)
+        }) || !self.valid_adc(tick)
+            || !self.flash_if.valid(tick)
             || self.now != tick
             || !self.valid_qspi(tick)
             || !self.eth.valid(tick)

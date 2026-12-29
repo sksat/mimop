@@ -249,6 +249,7 @@ impl Stm32h743System {
         }
         self.bus
             .peek(address, width)
+            .or_else(|| self.bus.peek_adc(address, width, self.tick))
             .or_else(|| self.bus.peek_signature(address, width))
     }
     /// Read a word through the CPU memory view.
@@ -293,5 +294,20 @@ impl Stm32h743System {
         self.bus.flash_if.replace_stall(0);
         self.transfer_scs_op_limits();
         result
+    }
+}
+
+impl Stm32h743System {
+    /// Set the external voltage at the current CPU tick.
+    pub fn set_adc_pad(
+        &mut self,
+        pad: crate::adc::Pad,
+        mv: Option<u32>,
+    ) -> Result<(), &'static str> {
+        self.bus.advance_to(self.tick);
+        self.bus_mut().set_adc_pad(pad, mv)
+    }
+    pub fn adc_pad(&self, pad: crate::adc::Pad) -> Option<u32> {
+        self.bus.adc_pad(pad)
     }
 }

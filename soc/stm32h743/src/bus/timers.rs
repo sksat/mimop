@@ -147,11 +147,27 @@ impl Stm32h743Bus {
             .min()
     }
     pub(super) fn sync_timers(&mut self, now: Tick) {
-        for (i, t) in self.tim.iter_mut().enumerate() {
-            self.lines_dirty |= self.timer_requests.sync(i, t, now);
+        if self.adc.watched == 0 {
+            for (i, t) in self.tim.iter_mut().enumerate() {
+                self.lines_dirty |= self.timer_requests.sync(i, t, now)
+            }
+        } else {
+            self.sync_watched_timers(now)
         }
         self.drive_timers();
         self.sample_ports();
+    }
+    fn sync_watched_timers(&mut self, now: Tick) {
+        for (i, t) in self.tim.iter_mut().enumerate() {
+            if self.adc.watched & (1 << i) != 0 {
+                let (changed, edges) = self.timer_requests.sync_edges(i, t, now);
+                self.lines_dirty |= changed;
+                self.adc.model.timer_edges(i, edges, now);
+            } else {
+                self.lines_dirty |= self.timer_requests.sync(i, t, now);
+            }
+        }
+        self.adc_changed();
     }
     pub(super) fn sample_ports(&mut self) {
         if self.dirty_ports != 0 {
@@ -175,23 +191,50 @@ impl Stm32h743Bus {
                 continue;
             }
             let levels = self.gpio[port].pad_levels();
-            self.exti.sample(port, levels, &self.exticr);
+            let changed = self.exti.sample(port, levels, &self.exticr);
+            if self.adc.pads {
+                for line in [11, 15] {
+                    let bit = 1 << line;
+                    if changed & bit != 0
+                        && (self.exticr[line / 4] >> (4 * (line % 4))) & 15 == port as u32
+                    {
+                        self.adc.model.exti_edge(
+                            line as u32,
+                            if levels & bit != 0 { 1 } else { 2 },
+                            self.now,
+                        );
+                        self.adc_changed();
+                    }
+                }
+            }
             if self.power.deep() {
                 continue;
             }
             for &(p, pin, i, ch) in &self.routes.pins {
-                if p == port
-                    && self.timer_requests.capture(
-                        i,
-                        &mut self.tim[i],
-                        ch,
-                        levels & (1 << pin) != 0,
-                        self.now,
-                    ) != 0
-                {
+                if p != port {
+                    continue;
+                }
+                let captured = self.timer_requests.capture(
+                    i,
+                    &mut self.tim[i],
+                    ch,
+                    levels & (1 << pin) != 0,
+                    self.now,
+                );
+                if captured != 0 {
+                    if self.adc.watched & (1 << i) != 0 {
+                        self.adc.model.timer_edges(
+                            i,
+                            self.tim[i].capture_edges(captured),
+                            self.now,
+                        );
+                    }
                     self.deadline.set(None);
                 }
             }
+        }
+        if self.adc.watched != 0 {
+            self.adc_changed()
         }
     }
     pub(crate) fn take_line_change(&mut self) -> bool {
@@ -211,6 +254,11 @@ impl Stm32h743Bus {
         self.deadline.set(None);
         self.lines_dirty = true;
         let i = id as usize;
+        let before = (self.adc.watched & (1 << i) != 0).then(|| {
+            let t = &mut self.tim[i];
+            t.sync(self.now);
+            t.trigger_levels()
+        });
         if let Some(reason) =
             self.timer_requests
                 .write(i, &mut self.tim[i], offset, value, lanes, self.now)
@@ -218,6 +266,14 @@ impl Stm32h743Bus {
             return Err(reason.trim_start_matches("unsupported: "));
         }
 
+        if let Some(before) = before {
+            self.adc.model.timer_edges(
+                i,
+                self.tim[i].write_edges(before, offset, value & lanes),
+                self.now,
+            );
+            self.adc_changed();
+        }
         self.drive_timers();
         if matches!(offset, tim::reg::CCER | tim::reg::CCMR1 | tim::reg::CCMR2) {
             self.prime_inputs();

@@ -133,3 +133,19 @@ pub(crate) const VREF_MV: u32 = 1216;
 pub(crate) const fn code(mv: u32) -> u32 {
     mv * 65536 / 3300
 }
+pub(crate) fn switches(pmcr: u32) -> [bool; 4] {
+    [24, 25, 26, 27].map(|i| pmcr & (1 << i) == 0)
+}
+impl Adc {
+    pub(crate) fn pad(&self, p: Pad) -> Option<u32> {
+        self.inputs.pads[p as usize]
+    }
+    pub(crate) fn inherit_pads(&mut self, old: &Self) {
+        self.inputs.pads = old.inputs.pads
+    }
+    pub(crate) fn valid_inputs(&self, pmcr: u32, hz: u32) -> bool {
+        self.hz == hz
+            && self.inputs.closed == switches(pmcr)
+            && self.inputs.pads.iter().flatten().all(|&v| v <= 3300)
+    }
+}

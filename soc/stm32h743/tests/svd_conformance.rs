@@ -278,6 +278,10 @@ fn check_part(part: Part) {
             }
             assert_eq!(part.decode(a), None);
             w(&mut b, R + en, 1 << bit);
+        } else if n.starts_with("ADC") {
+            assert_eq!(part.decode(a), None);
+            w(&mut b, R + 0xd8, 32);
+            w(&mut b, R + 0xe0, 1 << 24);
         } else if !matches!(
             n,
             "AXI" | "EXTI" | "RCC" | "PWR" | "SYSCFG" | "Flash" | "DBGMCU"
@@ -357,7 +361,16 @@ fn check_part(part: Part) {
             } else {
                 o
             };
-            let expected = if o == 0x1c && UsartId::ALL.into_iter().any(|id| id.base() == a) {
+            // RM0433 §25.6 supersedes the six older SVD defaults per converter.
+            let expected = if matches!(n, "ADC1" | "ADC2" | "ADC3") {
+                match o {
+                    8 => 1 << 29,
+                    12 => 1 << 31,
+                    32 => 0,
+                    36 | 180 | 188 => 0x03ff_ffff,
+                    _ => number(reg, "resetValue"),
+                }
+            } else if o == 0x1c && UsartId::ALL.into_iter().any(|id| id.base() == a) {
                 // RM0433 §§48.8.9, 49.7.7 pp.2089,2145. CTS reflects the inverted pad level even at reset.
                 number(reg, "resetValue") | 1 << 10
             } else if n == "AXI" {
@@ -378,6 +391,9 @@ fn check_part(part: Part) {
                 r(&mut b, a + o)
             };
             assert_eq!(actual, expected, "{n}.{k}");
+            if n.ends_with("_Common") && matches!(o, 12 | 16) {
+                halt(&mut b, "ADC dual data");
+            }
             if n == "CRYP" {
                 let access = match o {
                     0 => None,
@@ -479,6 +495,6 @@ fn check_part(part: Part) {
     let security_registers = if part == Part::H753 { 72 + 36 } else { 0 };
     assert_eq!(
         count - security_registers,
-        47 + 647 + 104 + 28 + 24 + 3 + 1 + 42 + 20 + 12 + 209 + 1 + 6 * 14 + 4 * 11 + 13
+        47 + 647 + 104 + 28 + 24 + 3 + 1 + 42 + 20 + 12 + 209 + 1 + 6 * 14 + 4 * 11 + 13 + 107
     );
 }

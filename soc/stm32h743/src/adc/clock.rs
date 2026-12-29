@@ -27,7 +27,7 @@ impl Unit {
     fn rate(&self, c: &Common, hz: u32) -> Option<Ratio> {
         match self.phase {
             Phase::Idle => None,
-            Phase::Ldo => (hz != 0).then_some((hz.into(), 100_000)),
+            Phase::Ldo => (c.clocks.bus && hz != 0).then_some((hz.into(), 100_000)),
             _ => c.rate().ok(),
         }
     }

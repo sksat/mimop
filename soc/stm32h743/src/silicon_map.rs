@@ -171,7 +171,8 @@ impl crate::Part {
             "MDMA" | "LPUART1" | "BDMA" | "DMAMUX2" | "DMA1" | "DMA2" | "DMAMUX1" | "FMC"
             | "QUADSPI" | "CRYP" | "HASH" | "RNG" | "EXTI" | "SYSCFG" | "RCC" | "Flash" | "PWR"
             | "DBGMCU" => None,
-            n if n.starts_with("SPI")
+            n if n.starts_with("ADC")
+                || n.starts_with("SPI")
                 || n.starts_with("I2C")
                 || n.starts_with("TIM")
                 || n.starts_with("GPIO")
