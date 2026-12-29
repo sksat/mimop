@@ -452,3 +452,44 @@ fn wfe_step_equivalence() {
         assert!(fast.soc().sleep_ff_ticks() > 0);
     }
 }
+
+#[test]
+fn adc() {
+    let Some(f) = firmware() else { return };
+    let mut b = boot(&f.adc);
+    b.set_adc_voltage(10, 0.825).unwrap();
+    b.set_adc_voltage(11, 2.475).unwrap();
+    use mimop_core::state::SaveState;
+    let mut step = boot(&f.adc);
+    step.set_adc_voltage(10, 0.825).unwrap();
+    step.set_adc_voltage(11, 2.475).unwrap();
+    for _ in 0..2_000_000 {
+        assert!(step.step_one(), "{}", step.debug_summary());
+    }
+    run(&mut b, 700_000);
+    let mut replay = Board::new();
+    replay.restore_state(&b.save_state().unwrap()).unwrap();
+    run(&mut b, 2_000_000);
+    run(&mut replay, 2_000_000);
+    assert_eq!(step.snapshot(), b.snapshot());
+    assert_eq!(replay.snapshot(), b.snapshot());
+    assert_eq!(step.take_vcp_tx(), replay.take_vcp_tx());
+    let bytes: Vec<_> = b.take_vcp_tx().iter().map(|f| f.data as u8).collect();
+    assert_eq!(
+        bytes,
+        [
+            16384u16,
+            49152,
+            16384,
+            49152,
+            16384,
+            49152,
+            (620u32 * 65536 / 3300) as u16,
+            (1216u32 * 65536 / 3300) as u16
+        ]
+        .map(u16::to_le_bytes)
+        .concat(),
+        "{}",
+        b.debug_summary()
+    );
+}
