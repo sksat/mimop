@@ -19,8 +19,8 @@ and buttons on the board.
 - **Clear limits.** If firmware uses a feature that mimop does not emulate, the
   run stops and says which one.
 
-The name combines *mimic* and *operation*. mimop is still 0.x, so its command
-line and library APIs may change between versions.
+The name combines *mimic* and *operation*. The current version is 0.x: the
+command line and library APIs may change incompatibly.
 
 ## Quick start
 

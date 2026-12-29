@@ -6,18 +6,18 @@
 [![License: MPL-2.0](https://img.shields.io/badge/license-MPL--2.0-blue.svg)](LICENSE)
 
 mimop はマイコンのエミュレータです。
-Raspberry Pi Pico、Arduino UNO、STM32 Nucleo などに書き込むファームウェアを、そのままコマンドラインやブラウザで動かせます。
+Raspberry Pi Pico、Arduino UNO、STM32 Nucleo などのファームウェアを、変更せずにコマンドラインやブラウザで実行できます。
 CPU だけでなく、チップの周辺回路と、ボード上の LED やボタンもエミュレートします。
 
-- **デバッグ**：UART の出力やデバッグログ (RTT、defmt) を読み、ピンの動きを波形に記録できます。GDB と probe-rs もつなげます。
-- **自動テスト**：時間は仮想なので、同じファームウェアに同じ入力を与えれば、結果は毎回完全に一致します。CI でも変わりません。
-- **外部との接続**：シリアル端末からファームウェアとやり取りしたり、Ethernet のフレームを送受信したりできます。
-- **未対応の機能の明示**：エミュレートしていない機能をファームウェアが使うと、実行を止めて、どの機能かを表示します。
+- **デバッグ**：UART の出力やデバッグログ (RTT、defmt) を読み、ピンの変化を波形として記録できます。GDB と probe-rs も接続できます。
+- **自動テスト**：仮想時間で実行するため、ファームウェアと入力が同じなら結果は常に一致します。CI でも同じ結果になります。
+- **外部との接続**：シリアル端末からの UART の入出力と、Ethernet フレームの送受信に対応しています。
+- **未対応の機能の明示**：ファームウェアが未対応の機能を使うと実行を停止し、その機能の名前を表示します。
 
 名前の由来は *mimic* + *operation* です。
-まだ 0.x なので、コマンドラインとライブラリの API はバージョン間で変わることがあります。
+現在のバージョンは 0.x です。コマンドラインとライブラリの API には、互換性のない変更が入ることがあります。
 
-## 使ってみる
+## Quick start
 
 Rust 1.90 以降が必要です。
 
@@ -26,7 +26,7 @@ git clone https://github.com/sksat/mimop
 cd mimop
 cargo install --path cli --locked
 
-# Raspberry Pi Pico 用の小さなファームウェアをビルドして動かす
+# Raspberry Pi Pico 用のサンプルをビルドして実行する
 rustup target add thumbv6m-none-eabi
 cd examples/rp2040-rtt-hello
 cargo build --release
@@ -37,7 +37,7 @@ mimop run target/thumbv6m-none-eabi/release/rp2040-rtt-hello --rtt --timeout 200
 Hello from mimop!
 ```
 
-ブラウザ版の動かし方は [web/README.md](web/README.md) にあります。
+ブラウザ版の起動方法は [web/README.md](web/README.md) を参照してください。
 
 ## 対応ボード
 
@@ -51,8 +51,8 @@ Hello from mimop!
 | STM32G071 | `nucleo-g071rb` |
 | STM32H743, H753 | `nucleo-h743zi2`, `nucleo-h753zi` |
 
-GPIO、UART、SPI、I2C と、割り込みと PWM を含むタイマーは、どのボードでも使えます。
-それ以外はチップによって違います。
+すべてのボードで、GPIO、UART、SPI、I2C、タイマー (割り込みと PWM を含む) に対応しています。
+そのほかの機能の対応状況は次のとおりです。
 
 | | RP2040 | RP2350 | ATmega328P | F103 | F411 / F446 | L476 | G071 | H743 / H753 |
 |---|:-:|:-:|:-:|:-:|:-:|:-:|:-:|:-:|
@@ -66,31 +66,31 @@ GPIO、UART、SPI、I2C と、割り込みと PWM を含むタイマーは、ど
 | Stop と Standby | · | · | ❌ | ❌ | ❌ | 🟡 | ❌ | 🟡 |
 | USB デバイス | ❌ | ❌ | · | ❌ | ❌ | ❌ | · | ❌ |
 
-✅ 対応、🟡 一部対応、❌ 未対応、· チップにその機能がない
+✅ 対応、🟡 一部対応、❌ 未対応、· チップに非搭載
 
-細かい違いと制限は [Board support](docs/boards.md) にまとめています。
-FreeRTOS、Zephyr、Tock、Hubris が動くボードは [Operating systems](docs/operating-systems.md) を見てください。
+詳細と制限は [Board support](docs/boards.md) を参照してください。
+FreeRTOS、Zephyr、Tock、Hubris に対応するボードは [Operating systems](docs/operating-systems.md) に記載しています。
 
 ## 速度
 
 | ファームウェアの動作 | ボード | ネイティブ | ブラウザ |
 |---|---|--:|--:|
-| スリープを挟みながら LED を点滅 | Nucleo-F411RE, 16 MHz | 360x | 190x |
-| FreeRTOS のタスクを実行 | Pico 2, 150 MHz | 680x | 370x |
-| Ethernet のフレームを待つ | Nucleo-H743ZI2, 64 MHz | 31x | 15x |
-| 空ループで待ちながら LED を点滅 | Arduino UNO, 16 MHz | 28x | 14x |
-| PIO と DMA で WS2812 の LED を駆動 | Pico, 125 MHz | 1.5x | 0.9x |
-| 1 コアで休まず計算 | Pico, 125 MHz | 2.4x | 1.1x |
+| LED の点滅 (スリープで待機) | Nucleo-F411RE, 16 MHz | 360x | 190x |
+| FreeRTOS のタスク実行 | Pico 2, 150 MHz | 680x | 370x |
+| Ethernet フレームの受信待ち | Nucleo-H743ZI2, 64 MHz | 31x | 15x |
+| LED の点滅 (ビジーウェイトで待機) | Arduino UNO, 16 MHz | 28x | 14x |
+| PIO と DMA による WS2812 の駆動 | Pico, 125 MHz | 1.5x | 0.9x |
+| 1 コアでの連続計算 | Pico, 125 MHz | 2.4x | 1.1x |
 | | Nucleo-H743ZI2, 64 MHz | 3.5x | 2.0x |
-| 2 コアで休まず計算 | Pico, 125 MHz | 1.1x | 0.6x |
+| 2 コアでの連続計算 | Pico, 125 MHz | 1.1x | 0.6x |
 | | Pico 2, 150 MHz | 0.7x | 0.5x |
-| ループで UART を監視 | Pico, 125 MHz | 0.5x | 0.3x |
+| UART のポーリング | Pico, 125 MHz | 0.5x | 0.3x |
 
-1x が実機と同じ速さです。
-スリープするファームウェアは、次に何かが起きる時刻まで mimop が時間を飛ばすので、実機よりずっと速く動きます。
-計算し続けるファームウェアでは、設定したクロックで倍率が決まり、クロックが 2 倍なら倍率は半分になります。
+1x は実機と同じ速度を表します。
+スリープ中は次のイベントまで仮想時間を進めるため、待ち時間の長いファームウェアほど倍率が高くなります。
+計算を続けるファームウェアの倍率は、設定したクロック周波数に反比例します。
 
-[`perf/speed.mjs`](perf/speed.mjs) を使い、Ryzen 7 7840U のノート PC と Chromium 145 で測りました。
+測定には [`perf/speed.mjs`](perf/speed.mjs) を使用しました。環境は Ryzen 7 7840U のノート PC、ブラウザは Chromium 145 です。
 
 ## よく使うコマンド
 
@@ -107,17 +107,17 @@ mimop run fw.elf --vcd out.vcd --vcd-signals 'gpio25,uart0.*' --timeout 12500000
 # GDB の接続を待つ
 mimop run fw.elf --gdb 1234 --timeout 12500000000
 
-# シリアル端末からファームウェアとやり取りする
+# UART をシリアル端末に接続する
 mimop run fw.elf --uart 0=pty:/tmp/board
 ```
 
-`--timeout` はチップのクロック数で指定します。
-既定の 100,000 は Pico では 1 ミリ秒に満たないので、ほとんどの場合は指定が必要です。
-ELF、UF2、Intel HEX、バイナリを読み込めます (STM32 のボードは ELF だけです)。
+`--timeout` の単位はチップのクロック数です。
+既定値は 100,000 で、Pico では 1 ミリ秒未満にあたるため、通常は指定が必要です。
+対応するファイル形式は ELF、UF2、Intel HEX、バイナリです (STM32 のボードは ELF のみ)。
 
 ## ドキュメント
 
-DESIGN.md 以外は英語です。
+DESIGN.md を除き、英語で書かれています。
 
 | | |
 |---|---|
@@ -129,9 +129,9 @@ DESIGN.md 以外は英語です。
 | [Contributing](CONTRIBUTING.md) | ビルド、テスト、リポジトリ内の crate |
 | [DESIGN.md](DESIGN.md) | アーキテクチャと仕様 (日本語) |
 
-セキュリティの問題は [SECURITY.md](SECURITY.md) の手順で報告してください。
+セキュリティ上の問題の報告方法は [SECURITY.md](SECURITY.md) を参照してください。
 
 ## ライセンス
 
 [Mozilla Public License 2.0](LICENSE) です。
-ほかのプロジェクトに由来するものは [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) に記載しています。
+ほかのプロジェクトに由来するコードとデータは [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) に記載しています。
