@@ -183,10 +183,7 @@ test.describe("WF-D: per-port UART panes", () => {
   test("shows only UART0 for the single-USART Arduino UNO", async ({
     page,
   }) => {
-    await page.evaluate(() =>
-      localStorage.setItem("essiun:board", "arduino-uno"),
-    );
-    await page.reload();
+    await page.goto("/?board=arduino-uno");
     await expect(page.getByRole("combobox", { name: "Board" })).toHaveValue("arduino-uno");
 
     await expect(page.getByRole("button", { name: /^UART0\b/ })).toBeVisible();

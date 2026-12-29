@@ -115,3 +115,14 @@ test.describe("Board Selection", () => {
     await expect(page.locator(".pico-board-labels").getByText("GP0")).toBeVisible();
   });
 });
+
+test("the address names the board and opens it elsewhere", async ({ page, browser }) => {
+  await page.goto("/");
+  await expect(page).toHaveURL(/[?]board=pico$/);
+  await page.getByRole("combobox", { name: "Board", exact: true }).selectOption("xiao-rp2350");
+  await expect(page).toHaveURL(/[?]board=xiao-rp2350$/);
+  const other = await (await browser.newContext()).newPage();
+  await other.goto(page.url());
+  await expect(other.getByRole("combobox", { name: "Board", exact: true })).toHaveValue("xiao-rp2350");
+  await other.context().close();
+});

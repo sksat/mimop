@@ -5,8 +5,11 @@ import {
   BOARD_UART_PORTS,
   MAX_UART_PORTS,
   getBoardInfo,
+  initialBoard,
   loadSavedBoard,
   saveBoard,
+  showBoardInUrl,
+  urlWithoutBoard,
   uartPortsForBoard,
 } from "./boards";
 
@@ -158,6 +161,28 @@ describe("uartPortsForBoard", () => {
     // Function to iterate.
     expect(uartPortsForBoard("constructor")).toEqual([0]);
     expect(uartPortsForBoard("toString")).toEqual([0]);
+  });
+});
+
+describe("the board in the URL", () => {
+  beforeEach(() => {
+    localStorage.clear();
+    history.replaceState(null, "", "/");
+  });
+
+  it("wins over the saved board, unless it names no known board", () => {
+    saveBoard("pico2");
+    history.replaceState(null, "", "/?board=blue-pill");
+    expect(initialBoard()).toBe("blue-pill");
+    history.replaceState(null, "", "/?board=not-a-board");
+    expect(initialBoard()).toBe("pico2");
+  });
+
+  it("changes nothing else in the address", () => {
+    history.replaceState(null, "", "/?q=1#v=1&board=pico");
+    showBoardInUrl("xiao-rp2350");
+    expect(location.search + location.hash).toBe("?q=1&board=xiao-rp2350#v=1&board=pico");
+    expect(urlWithoutBoard(location.href)).toBe(`${location.origin}/?q=1#v=1&board=pico`);
   });
 });
 

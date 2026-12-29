@@ -125,7 +125,9 @@ vi.mock("./hooks/useEmulatorWorker", () => ({
   }),
 }));
 
-const STORAGE_KEY = "essiun:board";
+function openOn(board: Board) {
+  history.replaceState(null, "", `?board=${board}`);
+}
 
 function boardArt(container: HTMLElement): string | null {
   return (
@@ -247,6 +249,7 @@ describe("workbench focus and terminal state", () => {
 describe("App board routing", () => {
   beforeEach(() => {
     localStorage.clear();
+    history.replaceState(null, "", "/");
   });
 
   it("renders the Pico 1 art for the default board", () => {
@@ -257,7 +260,7 @@ describe("App board routing", () => {
   it("renders the dedicated Pico 2 art, not the Pico 1 art", () => {
     // UI-9 regression: `pico` and `pico2` used to share `PicoBoard`, so
     // switching boards left the workbench looking identical.
-    localStorage.setItem(STORAGE_KEY, "pico2");
+    openOn("pico2");
     const { container } = render(<App />);
     expect(boardArt(container)).toBe("rp-pico2");
     expect(
@@ -266,7 +269,7 @@ describe("App board routing", () => {
   });
 
   it("renders the XIAO art for xiao-rp2040", () => {
-    localStorage.setItem(STORAGE_KEY, "xiao-rp2040");
+    openOn("xiao-rp2040");
     const { container } = render(<App />);
     expect(boardArt(container)).toBe("xiao-rp2040");
   });
@@ -274,7 +277,7 @@ describe("App board routing", () => {
   it("renders the dedicated XIAO RP2350 art, not the XIAO RP2040 art", () => {
     // UI-10: `xiao-rp2350` used to route to `null` because the board
     // profile could not run firmware, leaving the sidebar empty.
-    localStorage.setItem(STORAGE_KEY, "xiao-rp2350");
+    openOn("xiao-rp2350");
     const { container } = render(<App />);
     expect(boardArt(container)).toBe("xiao-rp2350");
     expect(container.querySelector(".pico-board-svg")?.textContent).toContain(
@@ -323,7 +326,7 @@ describe("App board routing", () => {
   });
 
   it("renders the Arduino UNO art for arduino-uno", () => {
-    localStorage.setItem(STORAGE_KEY, "arduino-uno");
+    openOn("arduino-uno");
     const { container } = render(<App />);
     // The UNO board has its own hand-rolled markup (no BoardRenderer and
     // therefore no data-board-art), so assert on a pin unique to it.
@@ -349,7 +352,7 @@ describe("App board routing", () => {
   });
 
   it("shows the selected board in the toolbar", () => {
-    localStorage.setItem(STORAGE_KEY, "pico2");
+    openOn("pico2");
     render(<App />);
     expect(screen.getByRole("combobox", { name: "Board" })).toHaveValue("pico2");
   });
@@ -359,7 +362,7 @@ describe("App board routing", () => {
     // picker with no art wired up (which previously fell through to the
     // Arduino UNO instead of failing).
     for (const b of BOARDS) {
-      localStorage.setItem(STORAGE_KEY, b.id);
+      openOn(b.id);
       const { container, unmount } = render(<App />);
       expect(container.querySelector(".workbench-sidebar")?.children.length)
         .toBeGreaterThan(0);
@@ -404,7 +407,7 @@ describe("App board routing", () => {
       Board,
       string | null,
     ][]) {
-      localStorage.setItem(STORAGE_KEY, id);
+      openOn(id);
       const { container, unmount } = render(<App />);
       expect(boardArt(container), `board art for ${id}`).toBe(art);
       if (art === null) {
@@ -462,6 +465,7 @@ describe("workbench setup", () => {
 describe("WF-D: stacked UART panes", () => {
   beforeEach(() => {
     localStorage.clear();
+    history.replaceState(null, "", "/");
   });
 
   function paneLabels(): string[] {
@@ -473,7 +477,7 @@ describe("WF-D: stacked UART panes", () => {
     // M3: stacked panes, not tabs and not a port selector. Both of the
     // rejected shapes leave a printing UART hidden behind a click, and
     // "nothing was printed" is indistinguishable from a firmware bug.
-    localStorage.setItem(STORAGE_KEY, "pico");
+    openOn("pico");
     render(<App />);
     expect(paneLabels()).toEqual([
       "UART0",
@@ -482,7 +486,7 @@ describe("WF-D: stacked UART panes", () => {
   });
 
   it("mounts only UART0 on a single-USART board", () => {
-    localStorage.setItem(STORAGE_KEY, "arduino-uno");
+    openOn("arduino-uno");
     render(<App />);
     expect(paneLabels()).toEqual(["UART0"]);
   });
@@ -492,7 +496,7 @@ describe("WF-D: stacked UART panes", () => {
     // count, so adding a port to a board cannot leave its output with
     // nowhere to display.
     for (const b of BOARDS) {
-      localStorage.setItem(STORAGE_KEY, b.id);
+      openOn(b.id);
       const { unmount } = render(<App />);
       expect(paneLabels(), `panes for ${b.id}`).toEqual(
         BOARD_UART_PORTS[b.id].map((p) => `UART${p}`),
@@ -502,7 +506,7 @@ describe("WF-D: stacked UART panes", () => {
   });
 
   it("routes each port's output to its own pane", () => {
-    localStorage.setItem(STORAGE_KEY, "pico");
+    openOn("pico");
     hookState.uartOutputs = ["zero-side", "one-side"];
     render(<App />);
     expect(screen.getByLabelText("UART0 Output (output)")).toHaveValue(
@@ -514,7 +518,7 @@ describe("WF-D: stacked UART panes", () => {
   });
 
   it("gives every UART pane an RX input", () => {
-    localStorage.setItem(STORAGE_KEY, "pico");
+    openOn("pico");
     render(<App />);
     fireEvent.click(screen.getByRole("button", { name: /UART0/ }));
     fireEvent.click(screen.getByRole("button", { name: /UART1/ }));
@@ -528,7 +532,7 @@ describe("WF-D: stacked UART panes", () => {
     // `pushUartRx(0, …)` for every pane, both make typing into the
     // UART1 pane inject into UART0's RX FIFO — silently, since the
     // firmware just sees bytes on the wrong port.
-    localStorage.setItem(STORAGE_KEY, "pico");
+    openOn("pico");
     render(<App />);
     fireEvent.click(screen.getByRole("button", { name: /UART1/ }));
 
@@ -549,7 +553,7 @@ describe("WF-D: stacked UART panes", () => {
   });
 
   it("sends UART0 input to port 0", () => {
-    localStorage.setItem(STORAGE_KEY, "pico");
+    openOn("pico");
     render(<App />);
     fireEvent.click(screen.getByRole("button", { name: /UART0/ }));
 
@@ -564,7 +568,7 @@ describe("WF-D: stacked UART panes", () => {
   });
 
   it("shrinks the output boxes when two UARTs share the column", () => {
-    localStorage.setItem(STORAGE_KEY, "pico");
+    openOn("pico");
     const { unmount } = render(<App />);
     fireEvent.click(screen.getByRole("button", { name: /UART0/ }));
     fireEvent.click(screen.getByRole("button", { name: /UART1/ }));
@@ -577,7 +581,7 @@ describe("WF-D: stacked UART panes", () => {
 
     // A single-UART board keeps the historical 200px — the shrink is
     // there to fit the stack, not a blanket restyle.
-    localStorage.setItem(STORAGE_KEY, "arduino-uno");
+    openOn("arduino-uno");
     render(<App />);
     fireEvent.click(screen.getByRole("button", { name: /UART0/ }));
     expect(screen.getByLabelText("UART0 Output (output)")).toHaveStyle({
@@ -589,7 +593,7 @@ describe("WF-D: stacked UART panes", () => {
     // RTT is host-side observation; the device has no symmetric receive
     // path, so it must not sprout a Send box just because its
     // neighbours have one.
-    localStorage.setItem(STORAGE_KEY, "pico");
+    openOn("pico");
     hookState.rttOutput = "rtt says hi";
     render(<App />);
 
@@ -679,7 +683,7 @@ describe("incoming share links", () => {
     expect(screen.queryByRole("button", { name: "Pause" })).not.toBeInTheDocument();
   });
   it("keeps the saved board and empty state for an invalid link", async () => {
-    localStorage.setItem(STORAGE_KEY, "arduino-uno");
+    localStorage.setItem("essiun:board", "arduino-uno");
     history.replaceState(null, "", "/#v=1&board=nope");
     render(<App />);
     await waitFor(() => expect(screen.getByRole("alert")).toHaveTextContent(/Unknown board/));
@@ -711,7 +715,7 @@ describe("incoming share links", () => {
 
 
 it("wires acknowledged board drive state into the recorded inputs", () => {
-  localStorage.setItem(STORAGE_KEY, "pico");
+  openOn("pico");
   hookState.loaded = true;
   hookState.inputCaps = { gpioDriveLo: 1 << 3, gpioDriveHi: 0, buttons: [], adcChannels: 0, uartPorts: 0, ethernet: false, reset: true };
   hookState.recording = { status: "recording", truncated: false, driven: {}, analog: {}, ethernet: false, entries: [] };
@@ -726,7 +730,7 @@ it("wires acknowledged board drive state into the recorded inputs", () => {
 });
 
 it("opens a recorded scenario at the paused tick without persisting the board draft", () => {
-  localStorage.setItem(STORAGE_KEY, "pico");
+  openOn("pico");
   localStorage.setItem("essiun-scenario:pico", "saved draft");
   hookState.loaded = true;
   hookState.scenarioAvailable = true;

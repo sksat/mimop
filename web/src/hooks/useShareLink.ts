@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { getBoardInfo } from "../boards";
+import { getBoardInfo, urlWithoutBoard } from "../boards";
 import { flushSync } from "react-dom";
 import type { Board } from "../wasm";
 import type { SpeedTarget } from "../worker/protocol";
@@ -103,7 +103,7 @@ export function useShareLink({ board, source, loaded, fileName, targetSpeed, sce
         delete state.rom;
         savedTick = saved.tick;
       }
-      const url = buildShareUrl(location.href, await encodeShareFragment(state));
+      const url = buildShareUrl(urlWithoutBoard(location.href), await encodeShareFragment(state));
       try {
         if (!navigator.clipboard?.writeText) throw new Error("Clipboard unavailable");
         await navigator.clipboard.writeText(url);

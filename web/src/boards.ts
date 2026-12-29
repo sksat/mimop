@@ -106,6 +106,7 @@ export function uartPortsForBoard(board: string): readonly number[] {
 }
 
 const STORAGE_KEY = "essiun:board";
+const URL_PARAM = "board";
 
 /** First entry of BOARDS is the default / fallback board. */
 const DEFAULT_BOARD: Board = BOARDS[0].id;
@@ -126,6 +127,25 @@ export function loadSavedBoard(): Board {
     // localStorage unavailable (e.g. Safari private mode)
   }
   return DEFAULT_BOARD;
+}
+
+/** The board named in the URL wins over the last one used here, so that a copied address opens the same board. */
+export function initialBoard(): Board {
+  const linked = new URLSearchParams(location.search).get(URL_PARAM);
+  return isKnownBoard(linked) ? linked : loadSavedBoard();
+}
+
+export function showBoardInUrl(board: Board): void {
+  const url = new URL(location.href);
+  if (url.searchParams.get(URL_PARAM) === board) return;
+  url.searchParams.set(URL_PARAM, board);
+  history.replaceState(history.state, "", url);
+}
+
+export function urlWithoutBoard(href: string): string {
+  const url = new URL(href);
+  url.searchParams.delete(URL_PARAM);
+  return url.href;
 }
 
 export function saveBoard(board: Board): void {

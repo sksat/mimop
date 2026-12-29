@@ -7,8 +7,9 @@ import type { Board } from "./wasm";
 import {
   BOARD_UART_PORTS,
   getBoardInfo,
-  loadSavedBoard,
+  initialBoard,
   saveBoard,
+  showBoardInUrl,
 } from "./boards";
 import { ElfLoader } from "./components/ElfLoader";
 import { Controls } from "./components/Controls";
@@ -576,7 +577,8 @@ function licensesUrl(): string | undefined {
 }
 
 export default function App() {
-  const [board, setBoard] = useState<Board>(loadSavedBoard);
+  const [board, setBoard] = useState<Board>(initialBoard);
+  useEffect(() => showBoardInUrl(board), [board]);
   const bootSession = useBootSettings(board);
   const licenses = licensesUrl();
   const incoming = useIncomingShare(board, useCallback((linkedBoard: Board) => {

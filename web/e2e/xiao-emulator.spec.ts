@@ -14,11 +14,7 @@ const FIRMWARE_DIR = path.resolve(
  */
 test.describe("XIAO RP2040 Emulator", () => {
   test.beforeEach(async ({ page }) => {
-    await page.goto("/");
-    await page.evaluate(() =>
-      localStorage.setItem("essiun:board", "xiao-rp2040"),
-    );
-    await page.reload();
+    await page.goto("/?board=xiao-rp2040");
     await expect(page.getByRole("combobox", { name: "Board" })).toHaveValue(
       "xiao-rp2040",
     );
@@ -128,11 +124,7 @@ test.describe("XIAO RP2040 Emulator", () => {
  */
 test.describe("XIAO RP2040 Board UI", () => {
   test.beforeEach(async ({ page }) => {
-    await page.goto("/");
-    await page.evaluate(() =>
-      localStorage.setItem("essiun:board", "xiao-rp2040"),
-    );
-    await page.reload();
+    await page.goto("/?board=xiao-rp2040");
     await expect(page.getByRole("combobox", { name: "Board" })).toHaveValue(
       "xiao-rp2040",
     );
