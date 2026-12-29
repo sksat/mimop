@@ -1,6 +1,7 @@
 //! RM0433 §2.3. Only the block identity is static. Register availability
 //! can depend on device state and must be checked on each access.
 use super::*;
+use mimop_core::bus::width_bytes;
 
 #[derive(Clone, Copy)]
 pub(super) enum Block {
@@ -119,35 +120,29 @@ const fn page(start: u32) -> [Block; 256] {
 }
 
 impl Stm32h743Bus {
-    // Shipping HAL and Zephyr firmware uses narrow DR reads despite RM0433
-    // §25.4.5 listing only words. Only the low lane pops a conversion.
-    pub(super) fn check_read(&self, address: u32, width: AccessWidth) -> Result<Target, BusError> {
-        self.check(
-            address,
-            if matches!(address, 0x4002_2040 | 0x4002_2140 | 0x5802_6040) {
-                AccessWidth::Word
-            } else {
-                width
-            },
-        )
-    }
+    #[inline(never)]
     pub(super) fn check(&self, address: u32, width: AccessWidth) -> Result<Target, BusError> {
-        let len = access_lanes(address, width).0 as u32;
+        Ok(match self.check_memory(address, width)? {
+            Some(_) => Target::Memory,
+            None => self.check_peripheral(address, width_bytes(width))?,
+        })
+    }
+    #[inline(always)]
+    pub(super) fn check_memory(
+        &self,
+        address: u32,
+        width: AccessWidth,
+    ) -> Result<Option<(usize, usize)>, BusError> {
+        let len = width_bytes(width);
         if !address.is_multiple_of(len) {
             return Err(BusError::Alignment { address, width });
         }
-        if let Some((i, index)) = m::window(address, len) {
-            return Ok(Target::Memory(i, index));
-        }
-        self.check_peripheral(address, len)
+        Ok(m::window(address, len))
     }
 
-    /// Kept out of line: loads and stores to memory dominate, and the list of
-    /// peripherals must not shape the code of that path. The gain depends on how
-    /// LLVM allocates registers: re-measure mem_loop, mpu_loop and mdma_loop of
-    /// mimop-icount when the list or the callers change.
-    #[inline(never)]
-    fn check_peripheral(&self, address: u32, len: u32) -> Result<Target, BusError> {
+    /// Never returns [`Target::Memory`].
+    #[inline(always)]
+    pub(super) fn check_peripheral(&self, address: u32, len: u32) -> Result<Target, BusError> {
         let offset = address & 0x3fc;
         let unmapped = BusError::Unmapped { address };
         Ok(match Block::lookup(address) {
@@ -180,8 +175,14 @@ impl Stm32h743Bus {
             {
                 Target::Security(HASH)
             }
-            // RM0433 §25.4.5. Word-only AHB interface.
-            Block::Adc(b) if len == 4 => Target::Adc(b),
+            // RM0433 §25.4.5 lists word accesses only, but shipping HAL and
+            // Zephyr firmware reads DR through narrower DMA transfers. Only the
+            // low lane pops a conversion.
+            Block::Adc(b)
+                if len == 4 || matches!(address, 0x4002_2040 | 0x4002_2140 | 0x5802_6040) =>
+            {
+                Target::Adc(b)
+            }
             Block::Rng if offset <= 8 => Target::Rng,
             Block::Rcc if self.rcc.read(offset).is_some() => Target::Rcc,
             Block::Pwr if self.pwr.read(offset).is_some() => Target::Pwr,
@@ -238,7 +239,11 @@ fn peripheral_decode_sweep() {
             for width in [AccessWidth::Byte, AccessWidth::HalfWord, AccessWidth::Word] {
                 match bus.check(address, width) {
                     Ok(target) => {
-                        for byte in format!("{address:x}/{width:?}/{target:?}\n").bytes() {
+                        let target = match bus.check_memory(address, width) {
+                            Ok(Some((i, index))) => format!("Memory({i}, {index})"),
+                            _ => format!("{target:?}"),
+                        };
+                        for byte in format!("{address:x}/{width:?}/{target}\n").bytes() {
                             hash = (hash ^ u64::from(byte)).wrapping_mul(0x100000001b3);
                         }
                     }
@@ -253,12 +258,12 @@ fn peripheral_decode_sweep() {
         hashes,
         [
             11040956011032562894,
-            2528491463823347113,
+            17250314182866647171,
             11753211815134533208,
             14695981039346656037,
             9822214828889278748,
             1785114099124131138,
-            16411902575541244778,
+            9776235583023456699,
             5475700978508926192
         ]
     );

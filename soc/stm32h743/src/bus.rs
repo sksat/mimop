@@ -61,7 +61,7 @@ fn read_bytes(bytes: &[u8], offset: usize, count: usize) -> u32 {
 #[cfg_attr(test, derive(Debug))]
 enum Target {
     Adc(crate::adc::Block),
-    Memory(usize, usize),
+    Memory,
     Eth(u32),
     Dma(usize),
     Mux,
@@ -596,16 +596,24 @@ impl Stm32h743Bus {
         address: u32,
         width: AccessWidth,
     ) -> Result<u32, BusError> {
-        let t = self.check_read(address, width)?;
+        let Some((i, index)) = self.check_memory(address, width)? else {
+            return self.read_peripheral(address, width);
+        };
+        if CHECK && i == 0 && !self.flash_if.access(index) {
+            self.lines_dirty = true;
+            return Err(BusError::Unmapped { address });
+        }
+        let n = access_lanes(address, width).0;
+        Ok(read_bytes(&self.memory[i], index, n))
+    }
+    /// Out of line with [`Self::write_peripheral`]: loads and stores to memory
+    /// dominate, and the list of peripherals must not shape their code.
+    #[inline(never)]
+    fn read_peripheral(&mut self, address: u32, width: AccessWidth) -> Result<u32, BusError> {
         let (n, lanes) = access_lanes(address, width);
         let offset = address & 0x3fc;
-        let word = match t {
+        let word = match self.check_peripheral(address, n as u32)? {
             Target::Signature(bytes) => return Ok(read_bytes(bytes, 0, n)),
-            Target::Memory(0, index) if CHECK && !self.flash_if.access(index) => {
-                self.lines_dirty = true;
-                return Err(BusError::Unmapped { address });
-            }
-            Target::Memory(i, index) => return Ok(read_bytes(&self.memory[i], index, n)),
             Target::Exti => {
                 self.sample_ports();
                 self.exti.read(offset).unwrap()
@@ -689,11 +697,30 @@ impl Stm32h743Bus {
         width: AccessWidth,
         value: u32,
     ) -> Result<(), BusError> {
-        let t = self.check(address, width)?;
+        let Some((i, index)) = self.check_memory(address, width)? else {
+            return self.write_peripheral::<CPU>(address, width, value);
+        };
+        let n = access_lanes(address, width).0;
+        if i == 0 {
+            return self.flash_write::<CPU>(
+                address,
+                FlashWrite::Memory(index, &value.to_le_bytes()[..n]),
+            );
+        }
+        self.memory[i][index..index + n].copy_from_slice(&value.to_le_bytes()[..n]);
+        Ok(())
+    }
+    #[inline(never)]
+    fn write_peripheral<const CPU: bool>(
+        &mut self,
+        address: u32,
+        width: AccessWidth,
+        value: u32,
+    ) -> Result<(), BusError> {
         let (n, lanes) = access_lanes(address, width);
         let offset = address & 0x3fc;
         let shifted = value << ((address & 3) * 8);
-        let result = match t {
+        let result = match self.check_peripheral(address, n as u32)? {
             Target::Spi(id) if self.rcc.link_enabled(id.gate()) => {
                 self.access_spi(id, offset, lanes, Some(shifted));
                 if offset != crate::spi::reg::TXDR {
@@ -709,16 +736,6 @@ impl Stm32h743Bus {
                 Ok(())
             }
             Target::Signature(_) => return Err(BusError::Unmapped { address }),
-            Target::Memory(0, index) => {
-                return self.flash_write::<CPU>(
-                    address,
-                    FlashWrite::Memory(index, &value.to_le_bytes()[..n]),
-                );
-            }
-            Target::Memory(i, index) => {
-                self.memory[i][index..index + n].copy_from_slice(&value.to_le_bytes()[..n]);
-                Ok(())
-            }
             Target::Exti => {
                 self.sample_ports();
                 self.exti.write(offset, shifted, lanes);
@@ -765,6 +782,7 @@ impl Stm32h743Bus {
                 .write(offset, shifted, lanes, self.pwr.backup_writable())
                 .and_then(|_| self.refresh())
                 .and_then(|_| self.check_limits()),
+            Target::Adc(_) if n != 4 => return Err(BusError::Unmapped { address }),
             Target::Adc(b) => self.write_adc(b, address, shifted),
             Target::Pwr => self.pwr.write(offset, shifted, lanes).and_then(|_| {
                 self.refresh_adc();
@@ -985,12 +1003,13 @@ impl BusAccessor<()> for Stm32h743Bus {
         kind: BusAccessKind,
     ) -> Result<(), BusError> {
         if kind == BusAccessKind::Read {
-            return self.check_read(address, width).map(|_| ());
+            return self.check(address, width).map(|_| ());
         }
         match self.check(address, width)? {
             Target::Signature(_) if kind == BusAccessKind::Write => {
                 Err(BusError::Unmapped { address })
             }
+            Target::Adc(_) if width != AccessWidth::Word => Err(BusError::Unmapped { address }),
             _ => Ok(()),
         }
     }
