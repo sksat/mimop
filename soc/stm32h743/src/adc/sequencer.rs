@@ -297,3 +297,39 @@ impl Unit {
         self.phase == Phase::Idle || self.scan.group != j
     }
 }
+
+impl Unit {
+    pub(super) fn valid_scan(&self, i: usize, c: &Common) -> bool {
+        let s = &self.scan;
+        if s.group > 1
+            || s.len > 8
+            || s.rank[0] > 15
+            || s.rank[1] > 3
+            || s.subgroup > 15
+            || !matches!(s.last_jdr, 0 | 32..=35)
+            || s.sample > 65535
+            || !matches!(s.bits, 0 | 8 | 10 | 12 | 14 | 16)
+            || s.wait && (!s.resume || self.r[0] & 4 == 0)
+            || s.pending && !s.resume
+            || s.resume && self.r[CR] & 4 == 0
+        {
+            return false;
+        }
+        for j in 0..2 {
+            if s.count[j] >= 1024 || s.sum[j] > u32::from(s.count[j]) * 65535 {
+                return false;
+            }
+            if self.r[CR] & (4 << j) != 0
+                && (self.bits() != Ok(s.bits)
+                    || s.rank[j] > self.last(j)
+                    || self.external(j) && self.source(j).is_err()
+                    || (0..=self.last(j))
+                        .any(|rank| self.check_input(i, self.channel(j, rank), c.ccr).is_err()))
+            {
+                return false;
+            }
+        }
+        !matches!(self.phase, Phase::Latency | Phase::Sample | Phase::Sar)
+            || (self.r[CR] & (4 << s.group) != 0 && (s.group != 0 || !s.frozen))
+    }
+}

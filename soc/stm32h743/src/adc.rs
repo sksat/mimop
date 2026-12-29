@@ -140,3 +140,54 @@ impl Adc {
             })
     }
 }
+
+impl Adc {
+    /// Validate against the current RCC outputs in ADC12, ADC3 order before resuming.
+    pub fn valid(&self, now: Tick, clocks: [Clocks; 2]) -> bool {
+        self.now <= now.0
+            && self.hz != 0
+            && self.common.iter().zip(clocks).all(|(c, expected)| {
+                c.ccr & !0x1ffcf1f == 0
+                    && c.clocks == expected
+                    && [expected.kernel, expected.sclk]
+                        .into_iter()
+                        .flatten()
+                        .all(|(n, d)| n != 0 && d != 0)
+            })
+            && self.units.iter().enumerate().all(|(i, u)| {
+                u.valid_registers() && u.valid_phase() && u.valid_scan(i, &self.common[i / 2])
+            })
+    }
+}
+impl Unit {
+    fn valid_phase(&self) -> bool {
+        let cr = self.r[CR];
+        let ready = self.r[0] & LDO != 0;
+        if self.credit.0 >= self.credit.1
+            || cr & DEEP != 0 && cr & REG != 0
+            || ready != (cr & REG != 0 && self.phase != Phase::Ldo)
+            || cr & (CAL | 1) != 0 && !ready
+            || cr & 12 != 0 && cr & 1 == 0
+            || (cr & CAL != 0) != (self.phase == Phase::Calibration)
+        {
+            return false;
+        }
+        let max = match self.phase {
+            Phase::Idle => return self.remaining == 0 && self.credit == (0, 1),
+            Phase::Ldo if cr & REG != 0 => 1,
+            Phase::Enable if cr & 13 == 1 => 20,
+            Phase::Calibration if cr & 1 == 0 => {
+                if cr & 65536 != 0 {
+                    330020
+                } else {
+                    2560
+                }
+            }
+            Phase::Latency => 6,
+            Phase::Sample => 1621,
+            Phase::Sar => 17,
+            _ => return false,
+        };
+        (1..=max).contains(&self.remaining)
+    }
+}

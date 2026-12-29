@@ -249,3 +249,18 @@ impl Unit {
         Ok(limit)
     }
 }
+
+impl Unit {
+    pub(super) fn valid_registers(&self) -> bool {
+        self.r.iter().enumerate().all(|(k, v)| {
+            let allowed = match k {
+                0 => LDO | 1023,
+                CR => mask(CR) & !0x32,
+                16 | 32..=35 => !0,
+                _ => mask(k),
+            };
+            v & !allowed == 0
+        }) && self.linear.iter().all(|&v| v < 1 << 30)
+            && self.linear[5] < 1024
+    }
+}

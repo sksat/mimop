@@ -629,3 +629,132 @@ fn pending_trigger_waits_for_jeos() {
     w(&mut a, 0, 64, 160);
     assert_eq!(r(&mut a, 64, 180), 32768);
 }
+#[test]
+fn clock_stop_and_change() {
+    let mut a = cold();
+    w(&mut a, 28, 1, 0);
+    w(&mut a, 8, P, 0);
+    a.set_cpu_hz(20_000_000, Tick(50));
+    assert_eq!(a.next_event(), Some(Tick(150)));
+    a.set_cpu_hz(10_000_000, Tick(150));
+    for (cmd, len) in [(Q, 2560), (1, 20), (5, 4), (0, 3), (0, 17)] {
+        let now = if cmd == Q {
+            150
+        } else {
+            a.next_event().unwrap().0
+        };
+        if cmd != 0 {
+            w(&mut a, 8, P | cmd, now)
+        } else {
+            a.sync(Tick(now))
+        }
+        a.set_clocks(Adc12, Clocks { kernel: None, ..C }, Tick(now + 1));
+        assert_eq!(a.next_event(), None);
+        a.set_clocks(
+            Adc12,
+            Clocks {
+                kernel: Some((2, 1)),
+                ..C
+            },
+            Tick(now + 51),
+        );
+        assert_eq!(a.next_event(), Some(Tick(now + 51 + 2 * (len - 1))));
+        let due = a.next_event().unwrap();
+        a.set_clocks(Adc12, C, Tick(due.0 - 2));
+    }
+}
+#[test]
+fn no_drift() {
+    let mut a = configured(8192, 0);
+    a.set_clocks(
+        Adc12,
+        Clocks {
+            kernel: Some((7, 3)),
+            ..C
+        },
+        Tick(120),
+    );
+    start(&mut a, 120);
+    for n in 1..=100000 {
+        for _ in 0..if n == 1 { 2 } else { 1 } {
+            a.sync(a.next_event().unwrap())
+        }
+        let end = Tick(120 + ((4 + 20 * n) * 7u64).div_ceil(3));
+        assert_eq!(a.next_event(), Some(end));
+        a.sync(end);
+    }
+}
+#[test]
+fn horizon() {
+    let mut a = configured(8192, 0);
+    start(&mut a, u64::MAX - 24);
+    a.sync(Tick(u64::MAX));
+    assert_eq!(a.next_event(), None);
+    assert!(a.valid(Tick(u64::MAX), [C; 2]));
+}
+#[test]
+fn reject_corruption() {
+    let mut a = configured(0, 0);
+    start(&mut a, 120);
+    assert!(!a.valid(Tick(119), [C; 2]));
+    assert!(!a.valid(Tick(120), [Clocks::default(); 2]));
+    for (field, value) in [("remaining", 0), ("remaining", 330021)] {
+        let mut v = serde_json::to_value(&a).unwrap();
+        v["units"][0][field] = value.into();
+        assert!(
+            !serde_json::from_value::<Adc>(v)
+                .unwrap()
+                .valid(Tick(120), [C; 2])
+        );
+    }
+}
+use proptest::prelude::*;
+fn running(n: u64, d: u64, os: u32) -> Adc {
+    let mut a = configured(8195, os);
+    a.set_cpu_hz(1_000_000, Tick(120));
+    a.set_clocks(
+        Adc12,
+        Clocks {
+            kernel: Some((n, d)),
+            ..C
+        },
+        Tick(120),
+    );
+    start(&mut a, 120);
+    a
+}
+proptest! {
+#[test]
+fn every_tick(n in 1..21u64,d in 1..12u64,os in 0..8u32,end in 150..1500u64){
+let mut a=running(n,d,1|os<<16);let mut b=a.clone();
+for t in 121..=end{a.sync(Tick(t))}
+while let Some(t)=b.next_event().filter(|t|t.0<=end){b.sync(t)}
+b.sync(Tick(end));prop_assert_eq!(serde_json::to_vec(&a).unwrap(),serde_json::to_vec(&b).unwrap());
+}
+#[test]
+fn restore(n in 1..11u64,d in 1..11u64,mid in 120..700u64){
+let mut a=running(n,d,1027|3<<16);let mut b=a.clone();
+w(&mut a,8,P|13,120);w(&mut b,8,P|13,120);
+b.sync(Tick(mid));let mut b:Adc=serde_json::from_slice(&serde_json::to_vec(&b).unwrap()).unwrap();
+let clocks=[Clocks{kernel:Some((n,d)),..C},C];prop_assert!(b.valid(Tick(mid),clocks));
+a.sync(Tick(1001));b.sync(Tick(1001));
+prop_assert_eq!(serde_json::to_vec(&a).unwrap(),serde_json::to_vec(&b).unwrap());
+}
+#[test]
+fn reachable(ops in prop::collection::vec((0..18usize,any::<u32>(),0..50u64),1..100)){
+let mut a=configured(8195,0);let mut t=120;
+start(&mut a,t);
+for (op,v,delta) in ops{
+t+=delta;let now=Tick(t);
+match op{
+0..=6=>{let _=a.write(Adc12,8,P|[1,5,9,13,17,33,3][op],!0,now);}
+7=>{a.sync(now);a.dma_done(0)}
+8=>{r(&mut a,64,t);}
+9=>a.exti_edge(11,1,now),
+10=>a.set_pad(Pad::Pa0C,Some(v),now),
+_=>{let _=a.write(Adc12,[0,12,16,28,48,76,96][op-11],v,!0,now);}
+}
+prop_assert!(a.valid(now,[C;2]));
+}
+}
+}
