@@ -49,18 +49,7 @@ fn duration(t: Token, a: Answer) -> u64 {
     93 + 8 * len as u64
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-pub enum Status {
-    #[default]
-    Detached,
-    Debounce,
-    Reset,
-    Enumerating,
-    Ready,
-    NoCdc,
-    Malformed,
-    Stalled,
-}
+pub use mimop_core::usb::Status;
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 struct Flight {
     at: u64,

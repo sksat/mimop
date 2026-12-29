@@ -45,6 +45,9 @@ impl std::error::Error for InputError {}
 
 /// Host stimuli applied at the current virtual tick and visible to the next instruction.
 pub trait BoardInput {
+    fn usb(&mut self) -> Option<&mut dyn crate::usb::UsbHost> {
+        None
+    }
     /// The Ethernet connector, on boards that have one.
     fn ethernet(&mut self) -> Option<&mut dyn crate::ethernet::EthernetHost> {
         None

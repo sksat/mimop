@@ -87,3 +87,27 @@ pub trait UsbDevicePort {
 #[cfg(test)]
 #[path = "usb_tests.rs"]
 mod tests;
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Status {
+    #[default]
+    Detached,
+    Debounce,
+    Reset,
+    Enumerating,
+    Ready,
+    NoCdc,
+    Malformed,
+    Stalled,
+}
+
+/// Serial side of a single full-speed host. Queues survive disconnects.
+pub trait UsbHost {
+    fn cable_plugged(&self) -> bool;
+    fn set_cable(&mut self, plugged: bool);
+    fn send(&mut self, bytes: &[u8]);
+    fn receive(&mut self) -> Vec<u8>;
+    fn set_dtr(&mut self, high: bool);
+    fn status(&self) -> Status;
+    fn extra_functions(&self) -> u8;
+}
