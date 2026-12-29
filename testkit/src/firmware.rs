@@ -309,6 +309,13 @@ fn build_usb(manifest_dir: &str, board: &str) -> Option<UsbElfs> {
     })
 }
 
+/// Build a single RP2350 PIO fixture with its board-specific SDK headers.
+pub fn build_rp2350_pio(manifest_dir: &str, board: &str, target: &str) -> Option<Vec<u8>> {
+    build_sdk_targets(manifest_dir, "firmware-sdk", board, &[target], |out| {
+        read_elf(&out.join(format!("{target}.elf")))
+    })
+}
+
 fn build_sdk_targets<T>(
     manifest_dir: &str,
     project: &str,
@@ -393,7 +400,7 @@ fn build_sdk_targets<T>(
             }
         }
     }
-    if !cache.exists() {
+    if !cache.exists() || !targets.is_empty() {
         run_step(
             Command::new("cmake")
                 .arg("-S")
