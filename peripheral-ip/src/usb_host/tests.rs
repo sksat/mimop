@@ -395,3 +395,37 @@ fn first_function_follows_descriptor_order_and_respects_iad() {
     b[21] = 1;
     assert_eq!(descriptor::parse(&b).unwrap().unwrap().interface, 1);
 }
+#[test]
+fn optional_requests_and_persistent_bulk_stalls() {
+    let mut h = Host::default();
+    let mut d = Script::new(1);
+    for _ in 0..150 {
+        d.stall = matches!(h.control.request, Request::Coding | Request::Lines);
+        run(&mut h, &mut d, 1);
+    }
+    assert_eq!(h.status(), Status::Ready);
+    h.output_pid = Pid::Data1;
+    h.send(b"queued");
+    d.ready = true;
+    for _ in 0..60 {
+        let at = h.next_due(&d, 0).unwrap();
+        d.stall = at >= h.frame + FIRST
+            && at < h.frame + FRAME
+            && (at - h.frame - FIRST).is_multiple_of(SLOT)
+            && pipe(((at - h.frame - FIRST) / SLOT) as u8) == 1;
+        h.step(&mut d, at);
+        h.validate_restored().unwrap();
+    }
+    assert_eq!(h.receive().count(), 64);
+    assert!(
+        d.requests
+            .iter()
+            .filter(|s| **s == [2, 1, 0, 0, 1, 0, 0, 0])
+            .count()
+            > 1
+    );
+    d.stall = false;
+    run(&mut h, &mut d, 20);
+    assert_eq!(d.sent, b"queued");
+    assert_eq!(h.input_pid, Pid::Data1);
+}

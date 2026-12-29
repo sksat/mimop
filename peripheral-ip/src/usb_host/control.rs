@@ -14,6 +14,7 @@ pub(super) enum Request {
     Configure,
     Coding,
     Lines,
+    ClearHalt(u8),
 }
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 enum Phase {
@@ -33,6 +34,20 @@ pub(super) struct Control {
     length: u16,
 }
 impl Host {
+    pub(super) fn finish_clear(&mut self, success: bool) {
+        if let Some(ep) = self.halted.pop_front() {
+            if !success {
+                // Give the other pipe a turn before retrying recovery.
+                self.halted.push_back(ep);
+            } else if ep & 0x80 != 0 {
+                self.input_pid = Pid::Data0;
+            } else {
+                self.output_pid = Pid::Data0;
+            }
+        }
+        self.start(Request::Idle);
+        self.schedule_control();
+    }
     pub(super) fn start(&mut self, r: Request) {
         use Request::*;
         let c = &mut self.control;
@@ -62,6 +77,7 @@ impl Host {
         let [lo, hi] = c.length.to_le_bytes();
         Some(match c.request {
             Idle => return None,
+            ClearHalt(ep) => [2, 1, 0, 0, ep, 0, 0, 0],
             Probe | Device => [128, 6, 0, 1, 0, 0, lo, hi],
             Address => [0, 5, 1, 0, 0, 0, 0, 0],
             Header | Config => [128, 6, 0, 2, 0, 0, lo, hi],
@@ -162,6 +178,10 @@ impl Host {
                             Idle
                         }
                     }
+                    ClearHalt(_) => {
+                        self.finish_clear(true);
+                        return Ok(());
+                    }
                     Coding => Lines,
                     Lines => {
                         self.status = Status::Ready;
@@ -170,7 +190,7 @@ impl Host {
                     Idle => return Err(Status::Malformed),
                 };
                 self.start(next);
-                self.update_lines();
+                self.schedule_control();
             }
             _ => return Err(Status::Malformed),
         }
@@ -187,7 +207,8 @@ impl Host {
             Header => (9, 1),
             Config if c.length >= 9 => (c.length, 1),
             Config => return false,
-            Configure | Lines => (0, 1),
+            ClearHalt(ep) if self.halted.front() != Some(&ep) => return false,
+            ClearHalt(_) | Configure | Lines => (0, 1),
             Coding => (7, 1),
         };
         if c.request == Idle {
@@ -200,7 +221,11 @@ impl Host {
         {
             return false;
         }
-        if matches!(c.request, Config | Configure | Coding | Lines) != (self.configuration != 0) {
+        if matches!(
+            c.request,
+            Config | Configure | Coding | Lines | ClearHalt(_)
+        ) != (self.configuration != 0)
+        {
             return false;
         }
         let n = c.bytes.len();

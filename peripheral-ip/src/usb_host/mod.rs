@@ -80,6 +80,7 @@ pub struct Host {
     configuration: u8,
     input_pid: Pid,
     output_pid: Pid,
+    halted: VecDeque<u8>,
     dtr_low: bool,
     tx: VecDeque<u8>,
     rx: VecDeque<u8>,
@@ -100,9 +101,15 @@ impl Host {
     }
     pub fn set_dtr(&mut self, high: bool) {
         self.dtr_low = !high;
-        self.update_lines();
+        self.schedule_control();
     }
-    fn update_lines(&mut self) {
+    fn schedule_control(&mut self) {
+        if self.control.request == Request::Idle
+            && let Some(&endpoint) = self.halted.front()
+        {
+            self.start(Request::ClearHalt(endpoint));
+            return;
+        }
         if self.status == Status::Ready
             && self.control.request == Request::Idle
             && self.control.lines == self.dtr_low
@@ -139,6 +146,13 @@ impl Host {
         }
         let c = self.cdc?;
         let input = (i == 1) == (c.input.ep < c.output.ep);
+        if self.halted.contains(&if input {
+            c.input.ep | 0x80
+        } else {
+            c.output.ep
+        }) {
+            return None;
+        }
         let (ep, kind) = if input {
             (c.input.ep, Kind::In)
         } else {
@@ -252,7 +266,24 @@ impl Host {
         };
         let answer = d.token(at, token);
         match answer {
-            Answer::Stall => self.status = Status::Stalled,
+            Answer::Stall if token.ep != 0 => {
+                self.halted.push_back(if token.kind == Kind::In {
+                    token.ep | 0x80
+                } else {
+                    token.ep
+                });
+                self.schedule_control();
+            }
+            Answer::Stall => match self.control.request {
+                Request::Coding => self.start(Request::Lines),
+                Request::Lines => {
+                    self.status = Status::Ready;
+                    self.start(Request::Idle);
+                    self.schedule_control();
+                }
+                Request::ClearHalt(_) => self.finish_clear(false),
+                _ => self.status = Status::Stalled,
+            },
             Answer::Nak | Answer::Silent => {}
             _ => {
                 self.pending = Some(Flight {
@@ -325,7 +356,10 @@ impl RestoreState for Host {
             Status::Ready => {
                 self.cdc.is_some()
                     && self.address == 1
-                    && matches!(self.control.request, Request::Idle | Request::Lines)
+                    && matches!(
+                        self.control.request,
+                        Request::Idle | Request::Lines | Request::ClearHalt(_)
+                    )
             }
             Status::NoCdc => self.cdc.is_none() && self.control.request == Request::Idle,
             Status::Enumerating => self.control.request != Request::Idle,
@@ -343,6 +377,12 @@ impl RestoreState for Host {
             || (self.cdc.is_some() && (self.address != 1 || self.configuration == 0))
             || (self.pending.is_some()
                 && !matches!(self.status, Status::Enumerating | Status::Ready))
+            || self.halted.len() > 2
+            || self.halted.iter().any(|&ep| {
+                self.cdc
+                    .is_none_or(|c| ep != c.output.ep && ep != c.input.ep | 0x80)
+            })
+            || self.halted.len() == 2 && self.halted[0] == self.halted[1]
             || !pipes
             || !phase
             || self.cursor > COUNT + 1
