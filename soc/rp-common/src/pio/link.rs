@@ -61,9 +61,21 @@ fn step<const WATCH_DMA: bool>(
     pc: u32,
 ) -> bool {
     let mut wake = false;
-    let ea = a.step_due::<WATCH_DMA>(tick, pa, c, b, &mut wake);
-    let eb = b.step_due::<WATCH_DMA>(tick, pb, a, c, &mut wake);
-    let ec = c.step_due::<WATCH_DMA>(tick, pc, b, a, &mut wake);
+    let ea = if a.next_due_or_max() == tick.0 {
+        a.step_due::<WATCH_DMA>(tick, pa, c, b, &mut wake)
+    } else {
+        0
+    };
+    let eb = if b.next_due_or_max() == tick.0 {
+        b.step_due::<WATCH_DMA>(tick, pb, a, c, &mut wake)
+    } else {
+        0
+    };
+    let ec = if c.next_due_or_max() == tick.0 {
+        c.step_due::<WATCH_DMA>(tick, pc, b, a, &mut wake)
+    } else {
+        0
+    };
     if ea | eb | ec != 0 {
         commit([a, b, c], [ea, eb, ec]);
     }
@@ -81,9 +93,6 @@ impl Block {
         wake: &mut bool,
     ) -> u64 {
         debug_assert_eq!(self.cycle, Default::default());
-        if self.next_due_or_max() != tick.0 {
-            return 0;
-        }
         let before = if WATCH_DMA { self.dreq_mask() } else { 0 };
         // A sole enabled machine owns the deadline. Cached operations are IRQ-independent.
         let effects = if self.active_sm_count == 1

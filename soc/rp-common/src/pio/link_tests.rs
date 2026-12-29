@@ -94,3 +94,10 @@ fn shared_inputs_reach_only_due_machines_in_each_block() {
     }
     assert_eq!(p.each_ref().map(|b| b.sm[0].x), [2, 4, 8]);
 }
+
+#[test]
+fn disabled_blocks_ignore_the_sentinel_deadline() {
+    let mut p: [Block; 3] = Default::default();
+    assert!(!step_shared::<true>(p.each_mut(), Tick(u64::MAX), 123));
+    assert_eq!(p.each_ref().map(|b| b.last_gpio_in), [0; 3]);
+}
