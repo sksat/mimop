@@ -3,7 +3,7 @@ mimop_cortex_m::impl_cortex_m_debug!([] Stm32g071System, v6m, mimop_core::debug:
 impl Stm32g071System {
     fn debug_boundary(&mut self) -> impl FnOnce(&mut Self) -> bool + use<> {
         let reset = self.service_boundary();
-        move |s| reset || s.after_boundary()
+        move |s| reset || s.after_boundary::<true>()
     }
     fn debug_read_word(&mut self, a: u32) -> Option<u32> {
         self.peek(a, 4).or_else(|| self.cpu_read32(a).ok())
@@ -27,4 +27,25 @@ impl Stm32g071System {
 }
 impl mimop_gdb::GdbDebuggee for Stm32g071System {
     type Profile = mimop_gdb::ArmV6M;
+}
+
+#[test]
+fn bkpt_precedes_exception_arriving_during_instruction() {
+    use mimop_core::debug::DebugTarget;
+    let mut s = Stm32g071System::new(None);
+    let pc = 0x0800_0100;
+    s.cpu.pc = pc;
+    assert!(s.write_register(0, 13, 0x2000_1000));
+    assert_eq!(s.write_memory(pc, &0xbe00u16.to_le_bytes()), 2);
+    assert_eq!(
+        s.write_memory(0x0800_0038, &0x0800_0201u32.to_le_bytes()),
+        4
+    );
+    s.debug.begin_execution();
+    let advance = s.debug_boundary();
+    s.cpu_write32(0xe000_ed04, 1 << 28).unwrap();
+    advance(&mut s);
+    assert!(s.debug.trapped());
+    assert_eq!((s.cpu.pc, s.cpu.ipsr), (pc, 0));
+    assert_ne!(s.cpu_read32(0xe000_ed04).unwrap() & (1 << 28), 0);
 }

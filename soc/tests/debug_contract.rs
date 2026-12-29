@@ -249,3 +249,32 @@ fn firmware_bkpt_is_resumable() {
         assert_eq!((s.executed_instructions(), s.current_tick()), (2, Tick(2)));
     }
 }
+
+#[test]
+fn firmware_bkpt_preserves_pending_exception() {
+    use mimop_core::debug::arm_reg::{PRIMASK, XPSR};
+    const ICSR: u32 = 0xe000_ed04;
+    const PENDSVSET: u32 = 1 << 28;
+    for (step, comparator) in [(true, false), (false, false), (false, true)] {
+        let mut s = program(&[0xbe42]);
+        install_handler(&mut s);
+        // Keep PendSV pending across the opening boundary so BKPT executes.
+        assert!(s.write_register(0, PRIMASK, 1));
+        assert_eq!(s.write_memory(ICSR, &PENDSVSET.to_le_bytes()), 4);
+        if comparator {
+            s.set_breakpoint(PC + 2).unwrap();
+        }
+        let stop = if step {
+            s.halt(0);
+            s.single_step(0)
+        } else {
+            s.run_until_stop(Tick(100))
+        };
+        assert_eq!(stop, Breakpoint(PC));
+        assert_eq!(s.read_register(0, 15), Some(PC));
+        assert_eq!(s.read_register(0, XPSR).unwrap() & 0x1ff, 0);
+        let mut b = [0; 4];
+        assert_eq!(s.read_memory_mut(ICSR, &mut b), 4);
+        assert_ne!(u32::from_le_bytes(b) & PENDSVSET, 0);
+    }
+}

@@ -1390,10 +1390,10 @@ impl Stm32g071System {
         if self.service_boundary() {
             return self.halt.is_none();
         }
-        self.after_boundary()
+        self.after_boundary::<false>()
     }
     #[inline(always)]
-    fn after_boundary(&mut self) -> bool {
+    fn after_boundary<const DEBUG: bool>(&mut self) -> bool {
         if self.halt.is_some() {
             return false;
         }
@@ -1401,6 +1401,9 @@ impl Stm32g071System {
             self.tick.0 += 1;
         } else {
             self.execute_cached();
+            if DEBUG && self.debug.trapped() {
+                return false;
+            }
         }
         self.service_boundary();
         self.halt.is_none()

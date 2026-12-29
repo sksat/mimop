@@ -8355,6 +8355,28 @@ mod tests {
     }
 
     #[test]
+    fn gdb_bkpt_preserves_pending_exception() {
+        for step in [true, false] {
+            let mut sys = hardfault_system(&[0xbe42], &[0xe7fe]);
+            assert!(sys.write_ppb(0, 0xe000_ed04, 1 << 28));
+            let stop = if step {
+                sys.halt(0);
+                sys.single_step(0)
+            } else {
+                sys.run_until_stop(Tick(5))
+            };
+            assert_eq!(stop, StopReason::Breakpoint(0x2000_0100));
+            assert_eq!((sys.core0.cpu.pc, sys.core0.cpu.ipsr), (0x2000_0100, 0));
+            assert!(
+                sys.core0
+                    .scs
+                    .scb
+                    .is_pending(mimop_cortex_m::v6m::scs::Exception::PendSv)
+            );
+        }
+    }
+
+    #[test]
     fn gdb_bkpt_in_firmware() {
         let mut sys = hardfault_system(&[0xbeab, 0x202a, 0xbe00], &[0xe7fe]);
         assert_eq!(
