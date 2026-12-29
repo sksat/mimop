@@ -123,3 +123,23 @@ path = "../../../../third_party/stm32h7xx-hal/examples/i2c.rs"
 [[bin]]
 name = "i2c4_bdma"
 path = "../../../../third_party/stm32h7xx-hal/examples/i2c4_bdma.rs"
+
+[[bin]]
+name = "adc"
+path = "../../../../third_party/stm32h7xx-hal/examples/adc.rs"
+
+[[bin]]
+name = "adc_dma"
+path = "../../../../third_party/stm32h7xx-hal/examples/adc_dma.rs"
+
+[[bin]]
+name = "adc12"
+path = "../../../../third_party/stm32h7xx-hal/examples/adc12.rs"
+
+[[bin]]
+name = "adc12_parallel"
+path = "../../../../third_party/stm32h7xx-hal/examples/adc12_parallel.rs"
+
+[[bin]]
+name = "temperature"
+path = "../../../../third_party/stm32h7xx-hal/examples/temperature.rs"

@@ -9,5 +9,5 @@ MEMORY {
 /* DMA1 cannot access the default DTCM section (RM0433 §2.1). */
 SECTIONS {
     .sram4.buffers (NOLOAD) : { *(.sram4.buffers) } > SRAM4
-    .axisram.buffers (NOLOAD) : { *(.axisram.buffers) } > AXI
+    .axisram.buffers (NOLOAD) : { *(.axisram.buffers .axisram) } > AXI
 } INSERT AFTER .uninit;

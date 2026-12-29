@@ -500,7 +500,8 @@ mimop binaries or published crates.
 <https://github.com/stm32-rs/stm32h7xx-hal> pinned to tag `v0.16.0`
 (commit `6c76647ed912a8606b18adcbaa6d90a854b088c2`). The Nucleo-H743ZI2
 tests build `blinky`, `serial`, `gpio_with_input`, `rcc`, `reset_reason`,
-`vos0`, `blinky_timer`, `tick_timer`, `exti_interrupt`, `dma` and `fractional-pll`
+`vos0`, `blinky_timer`, `tick_timer`, `exti_interrupt`, `dma`, `fractional-pll`,
+`adc`, `adc12`, `adc12_parallel`, `adc_dma` and `temperature`
 directly from the submodule as test firmware only. The examples are not
 included in any published crate. The upstream license is in
 `third_party/stm32h7xx-hal/LICENSE-0BSD.txt`.

@@ -633,3 +633,79 @@ fn flash() {
         assert!(bytes[offset + 16384..].iter().all(|&v| v == 255));
     }
 }
+
+#[test]
+fn adc_step_equivalence() {
+    use mimop_core::board_io::BoardInput;
+    let Some(f) = firmware() else { return };
+    let mut fast = boot(&f.adc);
+    fast.set_adc_voltage(10, 1.65).unwrap();
+    // After calibration the example polls ADC1 in a loop. Change the
+    // voltage across the checkpoint so a stale DR cannot satisfy the test.
+    run(&mut fast, 12_000_000);
+    assert_eq!(fast.soc().peek(0x4002_2040, 4), Some(32768));
+    fast.set_adc_voltage(10, 0.825).unwrap();
+    let mut step = replay_from(&fast);
+    for _ in 0..300_000 {
+        assert!(step.step_one(), "{}", step.debug_summary());
+    }
+    run(&mut fast, 12_300_000);
+    assert_eq!(fast.soc().peek(0x4002_2040, 4), Some(16384));
+    assert_eq!(step.current_tick(), fast.current_tick());
+    same_run(&fast, step);
+}
+
+#[test]
+fn adc_readings() {
+    use mimop_core::board_io::BoardInput;
+    let Some(f) = firmware() else { return };
+    const ADC1: u32 = 0x4002_2000;
+    const ADC2: u32 = ADC1 + 0x100;
+    const ADC3: u32 = 0x5802_6000;
+    for (elf, inputs, expected) in [
+        (
+            &f.adc12,
+            &[(12, 0.825), (13, 2.475)][..],
+            &[(ADC1, 16384), (ADC2, 49152)][..],
+        ),
+        (
+            &f.adc12_parallel,
+            &[(18, 2.475), (19, 0.825)],
+            &[(ADC1, 49152), (ADC2, 16384)],
+        ),
+        (&f.temperature, &[], &[(ADC3, 620 * 65536 / 3300)]),
+    ] {
+        let mut b = boot(elf);
+        for &(ch, v) in inputs {
+            b.set_adc_voltage(ch, v).unwrap();
+        }
+        run(&mut b, 20_000_000);
+        for &(base, value) in expected {
+            assert_eq!(
+                b.soc().peek(base + 0x40, 4),
+                Some(value),
+                "{base:x} {}",
+                b.debug_summary()
+            );
+        }
+    }
+}
+
+#[test]
+fn adc_dma() {
+    use mimop_core::board_io::BoardInput;
+    let Some(f) = firmware() else { return };
+    let mut b = boot(&f.adc_dma);
+    b.set_adc_voltage(10, 1.65).unwrap();
+    // 2 MHz ADC at 400 MHz SYSCLK, 165010 calibration clocks and
+    // 32768 conversions of 32.5 + 8.5 clocks (RM0433 §25.4).
+    run(&mut b, 310_000_000);
+    for address in (0x2400_0000..0x2401_0000).step_by(4) {
+        assert_eq!(
+            b.soc().peek(address, 4),
+            Some(0x8000_8000),
+            "{address:x} {}",
+            b.debug_summary()
+        );
+    }
+}
