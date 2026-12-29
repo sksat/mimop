@@ -14,7 +14,7 @@ export function Silk({ x, y, size = 1.5, anchor = "middle", bold, rotate, classN
 }
 
 export function Hole({ x, y, r = 1.6 }: { x: number; y: number; r?: number }) {
-  return <circle cx={x} cy={y} r={r} fill="var(--bg-panel, #16202b)" stroke="#b9c3cf" strokeWidth="0.2" />;
+  return <circle cx={x} cy={y} r={r} fill="#222228" stroke="#b9c3cf" strokeWidth="0.2" />;
 }
 
 /** A pin header whose first pin is at (x, y). `pads` is an unpopulated footprint. */

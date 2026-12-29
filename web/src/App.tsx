@@ -1,3 +1,4 @@
+import { ThemePicker } from "./components/ThemePicker";
 import { EthernetPanel } from "./components/EthernetPanel";
 import { DevicePins } from "./components/board/DevicePins";
 import { devicePins } from "./devices/busDevices";
@@ -593,6 +594,7 @@ export default function App() {
           <span aria-hidden="true">&gt;</span> mimop
         </h1>
         <div className="workbench-header-right">
+          <ThemePicker />
           <nav className="workbench-links" aria-label="Project links">
             <a href={SOURCE_URL} target="_blank" rel="noreferrer">
               Source

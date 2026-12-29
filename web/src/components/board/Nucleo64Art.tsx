@@ -17,7 +17,7 @@ function Common({ cuts, children }: { cuts: readonly (readonly [number, number])
     <>
       <path d={OUTLINE} fill="var(--pcb)" stroke="#aab6c4" strokeWidth="0.3" />
       {cuts.map(([from, to]) =>
-        <rect key={from} x={from} y="24.5" width={to - from} height="1" rx={from === 0 || to === 70 ? 0 : 0.5} fill="var(--bg-panel, #16202b)" />)}
+        <rect key={from} x={from} y="24.5" width={to - from} height="1" rx={from === 0 || to === 70 ? 0 : 0.5} fill="#222228" />)}
       <Hole x={10.87} y={27.9} /><Hole x={59.13} y={29.2} /><Hole x={43.9} y={79.9} />
       {Object.entries(NUCLEO64_HEADERS).map(([name, place]) => <Header key={name} {...place} kind={place.cols === 1 ? "female" : "male"} />)}
       {LEFT_NAMES.map((name, i) => <Silk className="pin-silk" key={i} x={12.6} y={42.4 + i * 2.54 + (i > 7 ? 2.54 : 0)} anchor="start">{name}</Silk>)}

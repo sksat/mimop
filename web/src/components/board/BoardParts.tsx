@@ -133,9 +133,9 @@ export function HeaderPin({ pin: p, analogPin = p.gpio, shortName = p.label, gpi
   );
 }
 
-export function LedStatus({ label, on, color = "var(--led-green-on)" }: { label: string; on: boolean; color?: string }) {
+export function LedStatus({ label, on, color = "var(--run)" }: { label: string; on: boolean; color?: string }) {
   return (
-    <div className="led-status-text" style={{ color: on ? color : "var(--text-muted)" }}>
+    <div className="led-status-text" style={{ color: on ? color : "var(--muted)" }}>
       <span>{label}: </span>
       <span>{on ? "ON" : "OFF"}</span>
     </div>

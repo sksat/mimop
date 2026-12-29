@@ -3,10 +3,7 @@ import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { PIN_COLORS, PIN_NUMBER_COLORS, PIN_TEXT_COLORS } from "../components/board/pinColors";
 
-const css = readFileSync("src/styles/workbench.css", "utf8");
-const root = css.match(/:root\s*\{([^}]+)\}/)?.[1] ?? "";
-const tokens = Object.fromEntries([...root.matchAll(/--([\w-]+):\s*(#[\da-fA-F]{3,6})\s*;/g)].map((match) => [match[1], match[2]]));
-
+const css = readFileSync("src/styles/theme.css", "utf8");
 function luminance(hex: string): number {
   const full = hex.length === 4 ? hex.slice(1).split("").map((c) => c + c) : hex.slice(1).match(/../g)!;
   const rgb = full.map((value) => {
@@ -20,22 +17,31 @@ function contrast(fg: string, bg: string): number {
   return (values[0] + 0.05) / (values[1] + 0.05);
 }
 
-describe("chrome contrast", () => {
+describe.each(["light", "dark"])("%s theme", (mode) => {
+  const block = css.split(mode === "light" ? ":root {" : ':root[data-theme="dark"] {')[1].split("}")[0];
+  const tokens = Object.fromEntries([...block.matchAll(/--([\w-]+):\s*(#[\da-fA-F]{6});/g)]
+    .map((match) => [match[1], match[2]]));
+  const surfaces = ["bg", "panel", "sub"];
   const pairs = [
-    ...["text-primary", "text-secondary", "text-muted"].flatMap((fg) =>
-      ["bg-workbench", "bg-surface", "bg-panel"].map((bg) => [fg, bg])),
-    ["text-primary", "bg-button"], ["accent-green", "bg-button"],
-    ["accent-orange", "bg-button"], ["text-warning", "bg-warning"],
-    ["text-error", "bg-error"], ["text-info", "bg-info"],
-    ["uart-output-text", "uart-output-bg"],
-    ["uart-placeholder", "uart-input-bg"],
-    ["led-green-on", "bg-workbench"],
+    ...["text", "muted", "run", "halt", "drive", "dbg"].flatMap(fg =>
+      [...surfaces, "field", "ctl-bg"].map(bg => [fg, bg])),
+    ["text", "ctl-hover"], ["accent-text", "accent-weak"],
+    ["go-fg", "go"], ["hold-fg", "hold"], ["term-fg", "term-bg"],
   ];
-  it.each(pairs)("%s on %s is at least 4.5:1", (fg, bg) => {
-    expect(tokens[fg]).toBeDefined();
-    expect(tokens[bg]).toBeDefined();
+  it.each(pairs)("%s on %s reaches 4.5:1", (fg, bg) => {
     expect(contrast(tokens[fg], tokens[bg])).toBeGreaterThanOrEqual(4.5);
   });
+  const edges = [
+    ...["line-strong", "go-edge", "hold-edge", "accent"].flatMap(fg => surfaces.map(bg => [fg, bg])),
+    ["line-strong", "field"], ["line-strong", "ctl-bg"], ["line-strong", "term-bg"],
+    ["muted", "ctl-hover"],
+  ];
+  it.each(edges)("%s boundary against %s reaches 3:1", (fg, bg) => {
+    expect(contrast(tokens[fg], tokens[bg])).toBeGreaterThanOrEqual(3);
+  });
+});
+
+describe("board contrast", () => {
   it("pin numbers are at least 4.5:1", () => {
     expect(contrast(PIN_NUMBER_COLORS.text, PIN_NUMBER_COLORS.box)).toBeGreaterThanOrEqual(4.5);
   });
