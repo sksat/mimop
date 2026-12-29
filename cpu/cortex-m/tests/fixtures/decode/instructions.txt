@@ -1,0 +1,501 @@
+# One line per instruction form: halfwords, then the assembly they encode.
+# ../../decode_coverage.rs runs them through the decoders. When
+# arm-none-eabi-as is installed it also assembles every line and compares.
+
+[v6m]
+46c0  nop
+bf10  yield
+bf20  wfe
+bf30  wfi
+bf40  sev
+b672  cpsid i
+b662  cpsie i
+df01  svc #1
+be01  bkpt #1
+0088  lsls r0, r1, #2
+0888  lsrs r0, r1, #2
+1088  asrs r0, r1, #2
+1888  adds r0, r1, r2
+1a88  subs r0, r1, r2
+1c48  adds r0, r1, #1
+1e48  subs r0, r1, #1
+2001  movs r0, #1
+2801  cmp r0, #1
+30c8  adds r0, #200
+38c8  subs r0, #200
+4008  ands r0, r1
+4048  eors r0, r1
+4088  lsls r0, r1
+40c8  lsrs r0, r1
+4108  asrs r0, r1
+4148  adcs r0, r1
+4188  sbcs r0, r1
+41c8  rors r0, r1
+4208  tst r0, r1
+4248  rsbs r0, r1, #0
+4288  cmp r0, r1
+42c8  cmn r0, r1
+4308  orrs r0, r1
+4348  muls r0, r1, r0
+4388  bics r0, r1
+43c8  mvns r0, r1
+4440  add r0, r8
+4540  cmp r0, r8
+4640  mov r0, r8
+4770  bx lr
+4780  blx r0
+4801  ldr r0, [pc, #4]
+5088  str r0, [r1, r2]
+5288  strh r0, [r1, r2]
+5488  strb r0, [r1, r2]
+5688  ldrsb r0, [r1, r2]
+5888  ldr r0, [r1, r2]
+5a88  ldrh r0, [r1, r2]
+5c88  ldrb r0, [r1, r2]
+5e88  ldrsh r0, [r1, r2]
+6048  str r0, [r1, #4]
+6848  ldr r0, [r1, #4]
+7108  strb r0, [r1, #4]
+7908  ldrb r0, [r1, #4]
+8088  strh r0, [r1, #4]
+8888  ldrh r0, [r1, #4]
+9001  str r0, [sp, #4]
+9801  ldr r0, [sp, #4]
+a801  add r0, sp, #4
+b002  add sp, #8
+b082  sub sp, #8
+b501  push {r0, lr}
+bd01  pop {r0, pc}
+b208  sxth r0, r1
+b248  sxtb r0, r1
+b288  uxth r0, r1
+b2c8  uxtb r0, r1
+ba08  rev r0, r1
+ba48  rev16 r0, r1
+bac8  revsh r0, r1
+c006  stmia r0!, {r1, r2}
+c806  ldmia r0!, {r1, r2}
+d0fe  beq .
+e7fe  b .
+f7ff fffe  bl .
+f3bf 8f5f  dmb
+f3bf 8f4f  dsb
+f3bf 8f6f  isb
+f3ef 8010  mrs r0, primask
+f380 8810  msr primask, r0
+a001  add r0, pc, #4
+f380 8814  msr control, r0
+
+[v7m]
+b110  cbz r0, .+8
+b910  cbnz r0, .+8
+b671  cpsid f
+b661  cpsie f
+f3af 8000  nop.w
+f3af 8001  yield.w
+f3af 8002  wfe.w
+f3af 8003  wfi.w
+f3af 8004  sev.w
+f3af 80f1  dbg #1
+f3bf 8f2f  clrex
+f3bf 8f40  ssbb
+f3bf 8f44  pssbb
+f3af 8014  csdb
+ea01 0008  and.w r0, r1, r8
+f011 00ff  ands r0, r1, #255
+f021 00ff  bic r0, r1, #255
+ea41 00c8  orr r0, r1, r8, lsl #3
+ea61 0002  orn r0, r1, r2
+f061 0001  orn r0, r1, #1
+ea81 00f8  eor r0, r1, r8, ror #3
+eb01 0038  add.w r0, r1, r8, rrx
+eb41 0008  adc.w r0, r1, r8
+eb61 0008  sbc.w r0, r1, r8
+eba1 0008  sub.w r0, r1, r8
+ebc1 0002  rsb r0, r1, r2
+f1c1 0005  rsb r0, r1, #5
+ea10 0f08  tst.w r0, r8
+ea90 0f01  teq r0, r1
+f090 0f01  teq r0, #1
+eb10 0f08  cmn.w r0, r8
+f5b0 7f80  cmp.w r0, #256
+ea6f 0008  mvn.w r0, r8
+f06f 0001  mvn r0, #1
+f04f 10ff  mov.w r0, #0xff00ff
+f240 40d2  movw r0, #1234
+f2c0 40d2  movt r0, #1234
+f201 40d2  addw r0, r1, #1234
+f2a1 40d2  subw r0, r1, #1234
+f2af 000c  adr.w r0, .-8
+fa01 f008  lsl.w r0, r1, r8
+fa21 f008  lsr.w r0, r1, r8
+fa41 f008  asr.w r0, r1, r8
+fa61 f008  ror.w r0, r1, r8
+ea4f 00f1  ror r0, r1, #3
+ea4f 0031  rrx r0, r1
+f301 0003  ssat r0, #4, r1
+f321 0083  ssat r0, #4, r1, asr #2
+f381 0004  usat r0, #4, r1
+f341 0082  sbfx r0, r1, #2, #3
+f3c1 0082  ubfx r0, r1, #2, #3
+f361 0084  bfi r0, r1, #2, #3
+f36f 0084  bfc r0, #2, #3
+fab1 f081  clz r0, r1
+fa91 f0a1  rbit r0, r1
+fa98 f088  rev.w r0, r8
+fa98 f098  rev16.w r0, r8
+fa98 f0b8  revsh.w r0, r8
+fa4f f088  sxtb.w r0, r8
+fa0f f088  sxth.w r0, r8
+fa5f f088  uxtb.w r0, r8
+fa1f f098  uxth.w r0, r8, ror #8
+fb01 f002  mul r0, r1, r2
+fb01 3002  mla r0, r1, r2, r3
+fb01 3012  mls r0, r1, r2, r3
+fb82 0103  smull r0, r1, r2, r3
+fba2 0103  umull r0, r1, r2, r3
+fbc2 0103  smlal r0, r1, r2, r3
+fbe2 0103  umlal r0, r1, r2, r3
+fb91 f0f2  sdiv r0, r1, r2
+fbb1 f0f2  udiv r0, r1, r2
+f8d1 03e8  ldr.w r0, [r1, #1000]
+f851 0c04  ldr r0, [r1, #-4]
+f851 0b04  ldr r0, [r1], #4
+f851 0f04  ldr r0, [r1, #4]!
+f851 0028  ldr.w r0, [r1, r8, lsl #2]
+f8df 0064  ldr.w r0, [pc, #100]
+f891 03e8  ldrb.w r0, [r1, #1000]
+f8b1 03e8  ldrh.w r0, [r1, #1000]
+f991 03e8  ldrsb r0, [r1, #1000]
+f9b1 03e8  ldrsh r0, [r1, #1000]
+f911 0b04  ldrsb r0, [r1], #4
+f931 0d04  ldrsh r0, [r1, #-4]!
+f8c1 03e8  str.w r0, [r1, #1000]
+f801 0d04  strb r0, [r1, #-4]!
+f821 0b04  strh r0, [r1], #4
+e9d2 0102  ldrd r0, r1, [r2, #8]
+e8f2 0102  ldrd r0, r1, [r2], #8
+e9df 0102  ldrd r0, r1, [pc, #8]
+e9e2 0102  strd r0, r1, [r2, #8]!
+f851 0e04  ldrt r0, [r1, #4]
+f811 0e04  ldrbt r0, [r1, #4]
+f831 0e04  ldrht r0, [r1, #4]
+f911 0e04  ldrsbt r0, [r1, #4]
+f931 0e04  ldrsht r0, [r1, #4]
+f841 0e04  strt r0, [r1, #4]
+f801 0e04  strbt r0, [r1, #4]
+f821 0e04  strht r0, [r1, #4]
+e851 0f01  ldrex r0, [r1, #4]
+e8d1 0f4f  ldrexb r0, [r1]
+e8d1 0f5f  ldrexh r0, [r1]
+e842 1001  strex r0, r1, [r2, #4]
+e8c2 1f40  strexb r0, r1, [r2]
+e8c2 1f50  strexh r0, r1, [r2]
+e8b0 0102  ldm.w r0!, {r1, r8}
+e930 0102  ldmdb r0!, {r1, r8}
+e8a0 0102  stm.w r0!, {r1, r8}
+e920 0102  stmdb r0!, {r1, r8}
+e92d 41f0  push.w {r4-r8, lr}
+e8bd 81f0  pop.w {r4-r8, pc}
+e8d0 f001  tbb [r0, r1]
+e8d0 f011  tbh [r0, r1, lsl #1]
+f43f affe  beq.w .
+f000 bffe  b.w .+4096
+f890 f004  pld [r0, #4]
+f810 fc04  pld [r0, #-4]
+f810 f001  pld [r0, r1]
+f89f f004  pld [pc, #4]
+f990 f004  pli [r0, #4]
+f910 f001  pli [r0, r1]
+f3ef 8011  mrs r0, basepri
+f380 8811  msr basepri, r0
+f380 8812  msr basepri_max, r0
+f3ef 8013  mrs r0, faultmask
+f8d0 f000  ldr pc, [r0]
+f85d fb04  ldr pc, [sp], #4
+ee12 1083  cdp p0, #1, c1, c2, c3, #4
+ee21 0072  mcr p0, #1, r0, c1, c2, #3
+ee31 0072  mrc p0, #1, r0, c1, c2, #3
+ec41 0012  mcrr p0, #1, r0, r1, c2
+ec51 0012  mrrc p0, #1, r0, r1, c2
+ed90 1000  ldc p0, c1, [r0]
+ed80 1000  stc p0, c1, [r0]
+bf08  it eq; moveq r0, r1
+bf1a  itte ne; movne r0, r1; movne r1, r2; moveq r2, r3
+
+[dsp]
+fa81 f002  sadd8 r0, r1, r2
+fa91 f002  sadd16 r0, r1, r2
+fac1 f002  ssub8 r0, r1, r2
+fad1 f002  ssub16 r0, r1, r2
+faa1 f002  sasx r0, r1, r2
+fae1 f002  ssax r0, r1, r2
+fa81 f012  qadd8 r0, r1, r2
+fa91 f012  qadd16 r0, r1, r2
+fac1 f012  qsub8 r0, r1, r2
+fad1 f012  qsub16 r0, r1, r2
+faa1 f012  qasx r0, r1, r2
+fae1 f012  qsax r0, r1, r2
+fa81 f022  shadd8 r0, r1, r2
+fa91 f022  shadd16 r0, r1, r2
+fac1 f022  shsub8 r0, r1, r2
+fad1 f022  shsub16 r0, r1, r2
+faa1 f022  shasx r0, r1, r2
+fae1 f022  shsax r0, r1, r2
+fa81 f042  uadd8 r0, r1, r2
+fa91 f042  uadd16 r0, r1, r2
+fac1 f042  usub8 r0, r1, r2
+fad1 f042  usub16 r0, r1, r2
+faa1 f042  uasx r0, r1, r2
+fae1 f042  usax r0, r1, r2
+fa81 f052  uqadd8 r0, r1, r2
+fa91 f052  uqadd16 r0, r1, r2
+fac1 f052  uqsub8 r0, r1, r2
+fad1 f052  uqsub16 r0, r1, r2
+faa1 f052  uqasx r0, r1, r2
+fae1 f052  uqsax r0, r1, r2
+fa81 f062  uhadd8 r0, r1, r2
+fa91 f062  uhadd16 r0, r1, r2
+fac1 f062  uhsub8 r0, r1, r2
+fad1 f062  uhsub16 r0, r1, r2
+faa1 f062  uhasx r0, r1, r2
+fae1 f062  uhsax r0, r1, r2
+fa82 f081  qadd r0, r1, r2
+fa82 f0a1  qsub r0, r1, r2
+fa82 f091  qdadd r0, r1, r2
+fa82 f0b1  qdsub r0, r1, r2
+faa1 f082  sel r0, r1, r2
+eac1 00c2  pkhbt r0, r1, r2, lsl #3
+eac1 00e2  pkhtb r0, r1, r2, asr #3
+f321 0003  ssat16 r0, #4, r1
+f3a1 0004  usat16 r0, #4, r1
+fa41 f082  sxtab r0, r1, r2
+fa01 f082  sxtah r0, r1, r2
+fa51 f082  uxtab r0, r1, r2
+fa11 f082  uxtah r0, r1, r2
+fa21 f082  sxtab16 r0, r1, r2
+fa31 f082  uxtab16 r0, r1, r2
+fa2f f081  sxtb16 r0, r1
+fa3f f081  uxtb16 r0, r1
+fb71 f002  usad8 r0, r1, r2
+fb71 3002  usada8 r0, r1, r2, r3
+fbe2 0163  umaal r0, r1, r2, r3
+f380 8c00  msr apsr_nzcvqg, r0
+f380 8400  msr apsr_g, r0
+fb31 f002  smulwb r0, r1, r2
+fb31 3002  smlawb r0, r1, r2, r3
+fb11 f002  smulbb r0, r1, r2
+fb11 3002  smlabb r0, r1, r2, r3
+fbc2 0183  smlalbb r0, r1, r2, r3
+fb11 f012  smulbt r0, r1, r2
+fb11 3012  smlabt r0, r1, r2, r3
+fbc2 0193  smlalbt r0, r1, r2, r3
+fb31 f012  smulwt r0, r1, r2
+fb31 3012  smlawt r0, r1, r2, r3
+fb11 f022  smultb r0, r1, r2
+fb11 3022  smlatb r0, r1, r2, r3
+fbc2 01a3  smlaltb r0, r1, r2, r3
+fb11 f032  smultt r0, r1, r2
+fb11 3032  smlatt r0, r1, r2, r3
+fbc2 01b3  smlaltt r0, r1, r2, r3
+fb21 f002  smuad r0, r1, r2
+fb41 f002  smusd r0, r1, r2
+fb21 3002  smlad r0, r1, r2, r3
+fb41 3002  smlsd r0, r1, r2, r3
+fbc2 01c3  smlald r0, r1, r2, r3
+fbd2 01c3  smlsld r0, r1, r2, r3
+fb21 f012  smuadx r0, r1, r2
+fb41 f012  smusdx r0, r1, r2
+fb21 3012  smladx r0, r1, r2, r3
+fb41 3012  smlsdx r0, r1, r2, r3
+fbc2 01d3  smlaldx r0, r1, r2, r3
+fbd2 01d3  smlsldx r0, r1, r2, r3
+fb51 f002  smmul r0, r1, r2
+fb51 3002  smmla r0, r1, r2, r3
+fb61 3002  smmls r0, r1, r2, r3
+fb51 f012  smmulr r0, r1, r2
+fb51 3012  smmlar r0, r1, r2, r3
+fb61 3012  smmlsr r0, r1, r2, r3
+
+[fpv4_sp]
+ed90 0a01  vldr s0, [r0, #4]
+ed80 0a01  vstr s0, [r0, #4]
+ed90 0b02  vldr d0, [r0, #8]
+ed80 0b02  vstr d0, [r0, #8]
+ecb0 0a04  vldmia r0!, {s0-s3}
+ed30 0a04  vldmdb r0!, {s0-s3}
+eca0 0a04  vstmia r0!, {s0-s3}
+ed20 0a04  vstmdb r0!, {s0-s3}
+ecb0 0b08  vldmia r0!, {d0-d3}
+ed2d 0a04  vpush {s0-s3}
+ecbd 0a04  vpop {s0-s3}
+ed2d 0b08  vpush {d0-d3}
+ecbd 0b08  vpop {d0-d3}
+ee00 0a10  vmov s0, r0
+ee10 0a10  vmov r0, s0
+ec41 0a10  vmov s0, s1, r0, r1
+ec51 0a10  vmov r0, r1, s0, s1
+ec41 0b10  vmov d0, r0, r1
+ec51 0b10  vmov r0, r1, d0
+eef1 0a10  vmrs r0, fpscr
+eef1 fa10  vmrs apsr_nzcv, fpscr
+eee1 0a10  vmsr fpscr, r0
+ee30 0a81  vadd.f32 s0, s1, s2
+ee30 0ac1  vsub.f32 s0, s1, s2
+ee20 0a81  vmul.f32 s0, s1, s2
+ee20 0ac1  vnmul.f32 s0, s1, s2
+ee80 0a81  vdiv.f32 s0, s1, s2
+ee00 0a81  vmla.f32 s0, s1, s2
+ee00 0ac1  vmls.f32 s0, s1, s2
+ee10 0ac1  vnmla.f32 s0, s1, s2
+ee10 0a81  vnmls.f32 s0, s1, s2
+eea0 0a81  vfma.f32 s0, s1, s2
+eea0 0ac1  vfms.f32 s0, s1, s2
+ee90 0ac1  vfnma.f32 s0, s1, s2
+ee90 0a81  vfnms.f32 s0, s1, s2
+eeb0 0ae0  vabs.f32 s0, s1
+eeb1 0a60  vneg.f32 s0, s1
+eeb1 0ae0  vsqrt.f32 s0, s1
+eeb4 0a60  vcmp.f32 s0, s1
+eeb4 0ae0  vcmpe.f32 s0, s1
+eeb0 0a60  vmov.f32 s0, s1
+eeb5 0a40  vcmp.f32 s0, #0
+eeb5 0ac0  vcmpe.f32 s0, #0
+eeb7 0a00  vmov.f32 s0, #1.0
+eebd 0ae0  vcvt.s32.f32 s0, s1
+eebc 0ae0  vcvt.u32.f32 s0, s1
+eebd 0a60  vcvtr.s32.f32 s0, s1
+eebc 0a60  vcvtr.u32.f32 s0, s1
+eeb8 0ae0  vcvt.f32.s32 s0, s1
+eeb8 0a60  vcvt.f32.u32 s0, s1
+eebe 0a46  vcvt.s16.f32 s0, s0, #4
+eebf 0a46  vcvt.u16.f32 s0, s0, #4
+eebe 0ace  vcvt.s32.f32 s0, s0, #4
+eebf 0ace  vcvt.u32.f32 s0, s0, #4
+eeba 0a46  vcvt.f32.s16 s0, s0, #4
+eebb 0a46  vcvt.f32.u16 s0, s0, #4
+eeba 0ace  vcvt.f32.s32 s0, s0, #4
+eebb 0ace  vcvt.f32.u32 s0, s0, #4
+eeb3 0a60  vcvtb.f16.f32 s0, s1
+eeb3 0ae0  vcvtt.f16.f32 s0, s1
+eeb2 0a60  vcvtb.f32.f16 s0, s1
+eeb2 0ae0  vcvtt.f32.f16 s0, s1
+
+[fpv5_sp]
+fe00 0a81  vseleq.f32 s0, s1, s2
+fe10 0a81  vselvs.f32 s0, s1, s2
+fe20 0a81  vselge.f32 s0, s1, s2
+fe30 0a81  vselgt.f32 s0, s1, s2
+fe80 0a81  vmaxnm.f32 s0, s1, s2
+fe80 0ac1  vminnm.f32 s0, s1, s2
+eeb6 0ae0  vrintz.f32 s0, s1
+eeb6 0a60  vrintr.f32 s0, s1
+eeb7 0a60  vrintx.f32 s0, s1
+feb8 0a60  vrinta.f32 s0, s1
+feb9 0a60  vrintn.f32 s0, s1
+feba 0a60  vrintp.f32 s0, s1
+febb 0a60  vrintm.f32 s0, s1
+febc 0ae0  vcvta.s32.f32 s0, s1
+febc 0a60  vcvta.u32.f32 s0, s1
+febd 0ae0  vcvtn.s32.f32 s0, s1
+febd 0a60  vcvtn.u32.f32 s0, s1
+febe 0ae0  vcvtp.s32.f32 s0, s1
+febe 0a60  vcvtp.u32.f32 s0, s1
+febf 0ae0  vcvtm.s32.f32 s0, s1
+febf 0a60  vcvtm.u32.f32 s0, s1
+
+[fpv5_dp]
+ee00 0b10  vmov.32 d0[0], r0
+ee20 0b10  vmov.32 d0[1], r0
+ee10 0b10  vmov.32 r0, d0[0]
+ee30 0b10  vmov.32 r0, d0[1]
+ee31 0b02  vadd.f64 d0, d1, d2
+ee31 0b42  vsub.f64 d0, d1, d2
+ee21 0b02  vmul.f64 d0, d1, d2
+ee21 0b42  vnmul.f64 d0, d1, d2
+ee81 0b02  vdiv.f64 d0, d1, d2
+ee01 0b02  vmla.f64 d0, d1, d2
+ee01 0b42  vmls.f64 d0, d1, d2
+ee11 0b42  vnmla.f64 d0, d1, d2
+ee11 0b02  vnmls.f64 d0, d1, d2
+eea1 0b02  vfma.f64 d0, d1, d2
+eea1 0b42  vfms.f64 d0, d1, d2
+ee91 0b42  vfnma.f64 d0, d1, d2
+ee91 0b02  vfnms.f64 d0, d1, d2
+eeb0 0bc1  vabs.f64 d0, d1
+eeb1 0b41  vneg.f64 d0, d1
+eeb1 0bc1  vsqrt.f64 d0, d1
+eeb4 0b41  vcmp.f64 d0, d1
+eeb4 0bc1  vcmpe.f64 d0, d1
+eeb0 0b41  vmov.f64 d0, d1
+eeb5 0b40  vcmp.f64 d0, #0
+eeb5 0bc0  vcmpe.f64 d0, #0
+eeb7 0b00  vmov.f64 d0, #1.0
+eebd 0bc1  vcvt.s32.f64 s0, d1
+eebc 0bc1  vcvt.u32.f64 s0, d1
+eebd 0b41  vcvtr.s32.f64 s0, d1
+eebc 0b41  vcvtr.u32.f64 s0, d1
+eeb8 0be0  vcvt.f64.s32 d0, s1
+eeb8 0b60  vcvt.f64.u32 d0, s1
+eebe 0b46  vcvt.s16.f64 d0, d0, #4
+eebf 0b46  vcvt.u16.f64 d0, d0, #4
+eebe 0bce  vcvt.s32.f64 d0, d0, #4
+eebf 0bce  vcvt.u32.f64 d0, d0, #4
+eeba 0b46  vcvt.f64.s16 d0, d0, #4
+eebb 0b46  vcvt.f64.u16 d0, d0, #4
+eeba 0bce  vcvt.f64.s32 d0, d0, #4
+eebb 0bce  vcvt.f64.u32 d0, d0, #4
+fe01 0b02  vseleq.f64 d0, d1, d2
+fe11 0b02  vselvs.f64 d0, d1, d2
+fe21 0b02  vselge.f64 d0, d1, d2
+fe31 0b02  vselgt.f64 d0, d1, d2
+fe81 0b02  vmaxnm.f64 d0, d1, d2
+fe81 0b42  vminnm.f64 d0, d1, d2
+eeb6 0bc1  vrintz.f64 d0, d1
+eeb6 0b41  vrintr.f64 d0, d1
+eeb7 0b41  vrintx.f64 d0, d1
+feb8 0b41  vrinta.f64 d0, d1
+feb9 0b41  vrintn.f64 d0, d1
+feba 0b41  vrintp.f64 d0, d1
+febb 0b41  vrintm.f64 d0, d1
+febc 0bc1  vcvta.s32.f64 s0, d1
+febc 0b41  vcvta.u32.f64 s0, d1
+febd 0bc1  vcvtn.s32.f64 s0, d1
+febd 0b41  vcvtn.u32.f64 s0, d1
+febe 0bc1  vcvtp.s32.f64 s0, d1
+febe 0b41  vcvtp.u32.f64 s0, d1
+febf 0bc1  vcvtm.s32.f64 s0, d1
+febf 0b41  vcvtm.u32.f64 s0, d1
+eeb7 0ae0  vcvt.f64.f32 d0, s1
+eeb7 0bc1  vcvt.f32.f64 s0, d1
+eeb3 0b41  vcvtb.f16.f64 s0, d1
+eeb3 0bc1  vcvtt.f16.f64 s0, d1
+eeb2 0b60  vcvtb.f64.f16 d0, s1
+eeb2 0be0  vcvtt.f64.f16 d0, s1
+
+[v8m]
+e8d1 0faf  lda r0, [r1]
+e8d1 0f8f  ldab r0, [r1]
+e8d1 0f9f  ldah r0, [r1]
+e8c1 0faf  stl r0, [r1]
+e8c1 0f8f  stlb r0, [r1]
+e8c1 0f9f  stlh r0, [r1]
+e8d1 0fef  ldaex r0, [r1]
+e8d1 0fcf  ldaexb r0, [r1]
+e8d1 0fdf  ldaexh r0, [r1]
+e8c2 1fe0  stlex r0, r1, [r2]
+e8c2 1fc0  stlexb r0, r1, [r2]
+e8c2 1fd0  stlexh r0, r1, [r2]
+e841 f000  tt r0, r1
+e841 f040  ttt r0, r1
+e841 f080  tta r0, r1
+e841 f0c0  ttat r0, r1
+e97f e97f  sg
+4774  bxns lr
+4784  blxns r0
+f3ef 800a  mrs r0, msplim
+f380 880b  msr psplim, r0
+f3ef 8088  mrs r0, msp_ns
+f380 8894  msr control_ns, r0
+ec20 0a00  vlstm r0
+ec30 0a00  vlldm r0
