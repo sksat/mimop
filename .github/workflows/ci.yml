@@ -41,6 +41,7 @@ jobs:
         run: |
           git submodule update --init third_party/freertos-kernel third_party/stm32f4xx-hal third_party/stm32f1xx-hal third_party/stm32g0xx-hal third_party/stm32l4xx-hal third_party/stm32h7xx-hal third_party/cmsis-device-h7 third_party/cmsis-6
           git submodule update --init --recursive cpu/hazard3/tests/riscv-tests
+      - uses: ./.github/actions/cube-h7
       # The SVD archive checks out to ~760 MB for every STM32 family;
       # the tests read only the F411, F446, F103, G071, L476, H743 and H753 files.
       - name: Fetch cmsis-svd-stm32 (sparse)
@@ -263,6 +264,7 @@ jobs:
       - uses: ./.github/actions/free-disk
       - name: Initialise FreeRTOS-Kernel and HAL submodules
         run: git submodule update --init third_party/freertos-kernel third_party/stm32f4xx-hal third_party/stm32f1xx-hal third_party/stm32g0xx-hal third_party/stm32l4xx-hal third_party/stm32h7xx-hal third_party/cmsis-device-h7 third_party/cmsis-6
+      - uses: ./.github/actions/cube-h7
       - name: Read rust-toolchain.toml
         id: rust-toolchain
         run: |
@@ -350,7 +352,7 @@ jobs:
       - name: STM32H743 and STM32H753 MB1364 equivalence and E2E (release)
         run: |
           cargo test --release --locked -p mimop-stm32h743 --test batch_equivalence --test state_restore
-          cargo test --release --locked -p mimop-nucleo-h743zi2 --test board_e2e --test hal_examples --test embassy_examples --test fp64_loop --test freertos_e2e --test eth_firmware --test crypto_firmware
+          cargo test --release --locked -p mimop-nucleo-h743zi2 --test cube_adc --test board_e2e --test hal_examples --test embassy_examples --test fp64_loop --test freertos_e2e --test eth_firmware --test crypto_firmware
           cargo test --release --locked -p mimop --test cli_ethernet
 
       - name: STM32L476 and Nucleo-L476RG equivalence and E2E (release)

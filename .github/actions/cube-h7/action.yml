@@ -1,0 +1,15 @@
+name: STM32CubeH7 drivers
+description: Fetch the pinned HAL sources for the H743 CMSIS fixture
+runs:
+  using: composite
+  steps:
+    - shell: bash
+      run: |
+        p=third_party/zephyr-modules/hal_stm32
+        sha=$(git rev-parse "HEAD:$p")
+        url=$(git config -f .gitmodules "submodule.$p.url")
+        git -C "$p" init -q
+        git -C "$p" remote add origin "$url"
+        git -C "$p" sparse-checkout set stm32cube/stm32h7xx/drivers
+        git -C "$p" fetch -q --depth 1 --filter=blob:none origin "$sha"
+        git -C "$p" checkout -q FETCH_HEAD

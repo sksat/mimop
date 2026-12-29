@@ -490,6 +490,9 @@ mimop binaries or published crates.
 - Arm [CMSIS_6](https://github.com/ARM-software/CMSIS_6) v6.4.0 provides
   the Cortex-M7 core headers and cache routines.
   See `third_party/cmsis-6/LICENSE`.
+- The ADC test also builds the STM32CubeH7 HAL from the Zephyr hal_stm32
+  pin above under the BSD-3-Clause terms in
+  `third_party/zephyr-modules/hal_stm32/stm32cube/stm32h7xx/drivers/LICENSE.md`.
 
 ## stm32h7xx-hal (0BSD)
 
