@@ -118,12 +118,7 @@ impl<'a, B: BoardSystem + BoardControl + BoardInput + BoardSignals + ?Sized> Run
             config,
         )
     }
-    pub fn with_session(board: &'a mut B, session: Session<'a>, mut config: RunConfig) -> Self {
-        config.limit_ticks = Some(
-            config
-                .limit_ticks
-                .unwrap_or_else(|| board.sys_clk_hz().saturating_mul(10)),
-        );
+    pub fn with_session(board: &'a mut B, session: Session<'a>, config: RunConfig) -> Self {
         Self {
             board,
             session: Some(session),
@@ -234,8 +229,8 @@ impl<'a> ScenarioRun<'a> {
     }
     pub(crate) fn start_driver<B, D, F, H>(
         board: &mut B,
-        session: Session<'a>,
-        mut config: RunConfig,
+        mut session: Session<'a>,
+        config: RunConfig,
         driver: F,
         hook: H,
     ) -> Self
@@ -245,12 +240,10 @@ impl<'a> ScenarioRun<'a> {
         F: FnOnce(Rc<RefCell<rust_api::Shared>>) -> D,
         H: FnOnce(&mut Session<'a>, &mut B) -> Result<(), String>,
     {
-        config.limit_ticks = Some(
-            config
-                .limit_ticks
-                .unwrap_or_else(|| board.sys_clk_hz().saturating_mul(10)),
-        );
         let tick = board.current_tick().0;
+        if config.limit_ticks.is_none() && !session.has_duration() {
+            session.set_duration(board, 10_000_000_000_000_000_000);
+        }
         let hz = board.sys_clk_hz();
         let caps = board.input_capabilities();
         let ethernet = caps.ethernet;
@@ -627,7 +620,11 @@ impl<'a> ScenarioRun<'a> {
                 ));
                 break;
             }
-            if board.current_tick().0 >= self.config.limit_ticks.unwrap() {
+            let limit = self
+                .config
+                .limit_ticks
+                .unwrap_or_else(|| self.session.deadline());
+            if board.current_tick().0 >= limit {
                 self.shared.borrow_mut().engine.fail(Failure::new(
                     FailureKind::RunLimit,
                     board.current_tick().0,
@@ -666,7 +663,7 @@ impl<'a> ScenarioRun<'a> {
                 }
             }
             let tick = board.current_tick().0;
-            if tick > self.config.limit_ticks.unwrap() {
+            if tick > limit {
                 self.shared.borrow_mut().engine.fail(Failure::new(
                     FailureKind::RunLimit,
                     tick,

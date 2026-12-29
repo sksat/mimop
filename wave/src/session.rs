@@ -49,6 +49,7 @@ pub struct SessionReport {
 /// Drives a borrowed board while owning its input and waveform state.
 pub struct Session<'a> {
     pub(crate) timeline: Option<Timeline>,
+    deadline_atto: Option<u128>,
     timed_schedule: bool,
     pub(crate) ethernet: crate::ethernet::Ethernet<'a>,
     opts: SessionOptions,
@@ -74,6 +75,7 @@ impl<'a> Session<'a> {
             opts,
             interrupt: None,
             timeline: None,
+            deadline_atto: None,
             timed_schedule: false,
             ethernet: Default::default(),
             schedule: None,
@@ -90,6 +92,31 @@ impl<'a> Session<'a> {
             pushed_inputs: 0,
         }
     }
+    /// Start tracking clock boundaries and return the current time in attoseconds.
+    pub fn track_time<B: BoardSystem + ?Sized>(&mut self, board: &B) -> u128 {
+        let tick = board.current_tick().0;
+        self.timeline
+            .get_or_insert_with(|| Timeline::new(tick, board.sys_clk_hz()))
+            .time_at(tick)
+    }
+
+    /// Cap subsequent runs relative to this boundary, in attoseconds.
+    pub fn set_duration<B: BoardSystem + ?Sized>(&mut self, board: &B, duration: u128) {
+        let end = self.track_time(board).saturating_add(duration);
+        self.deadline_atto = Some(self.deadline_atto.map_or(end, |old| old.min(end)));
+    }
+
+    pub fn has_duration(&self) -> bool {
+        self.deadline_atto.is_some()
+    }
+
+    /// Provisional stop tick, valid until the next clock change.
+    pub fn deadline(&self) -> u64 {
+        self.deadline_atto.map_or(u64::MAX, |end| {
+            self.timeline.as_ref().unwrap().due_tick(end)
+        })
+    }
+
     pub fn set_interrupt(&mut self, flag: Arc<AtomicBool>) {
         self.interrupt = Some(flag);
     }
@@ -463,7 +490,7 @@ impl<'a> Session<'a> {
         board: &mut B,
         limit: u64,
     ) -> Result<(), String> {
-        while board.current_tick().0 < limit && !board.is_halted() {
+        while board.current_tick().0 < limit.min(self.deadline()) && !board.is_halted() {
             if self.interrupted() {
                 return Ok(());
             }
@@ -473,7 +500,11 @@ impl<'a> Session<'a> {
                 }
             } else {
                 self.apply_due(board)?;
-                let mut stop = self.next_stop().unwrap_or(limit).min(limit);
+                let mut stop = self
+                    .next_stop()
+                    .unwrap_or(limit)
+                    .min(limit)
+                    .min(self.deadline());
                 let before = board.current_tick();
                 if self.interrupt.is_some() {
                     stop = stop.min(before.0.saturating_add(crate::ethernet::MAX_CHUNK));
@@ -588,6 +619,23 @@ mod tests {
         Packet {
             ns,
             data: vec![id; 14],
+        }
+    }
+    #[test]
+    fn duration_crosses_clock_changes_inside_batch() {
+        for step_mode in [false, true] {
+            for batch in [1, 5, 100] {
+                let mut b = board(100);
+                b.variable = true;
+                b.tick = 10;
+                let mut session = Session::new(SessionOptions { step_mode });
+                session.set_duration(&b, 7_500_000_000_000);
+                while b.tick < session.deadline() {
+                    let stop = b.tick + batch;
+                    session.run_until(&mut b, stop).unwrap();
+                }
+                assert_eq!(b.tick, 22);
+            }
         }
     }
     #[test]
@@ -1447,6 +1495,7 @@ mod tests {
         let mut b = board(100);
         let mut vcd = Vec::new();
         let mut s = Session::new(SessionOptions { step_mode: true });
+        s.set_duration(&b, 4_000_000_000_000);
         s.set_schedule(
             InputSchedule::new(
                 vec![vec![InputEvent {
@@ -1467,6 +1516,7 @@ mod tests {
         b.tx = b"after".to_vec();
         s.step_boundary(&mut b).unwrap();
         assert_eq!(b.resets, vec![2]);
+        assert_eq!(s.deadline(), 4);
         assert_eq!(s.uart_tx(0), b"beforeafter");
         assert_eq!(s.applied_log().entries[0].applied_tick, 2);
         let report = s.finish(&mut b).unwrap();
