@@ -757,7 +757,6 @@ fn adc3_internal_channels_require_matching_enable() {
                 ),
                 (CR, ADVREGEN, 0),
                 (CR, ADVREGEN | ADEN, 100),
-                (PCSEL, 1 << ch, 120),
                 (SQR1, ch << SQ1_POS, 120),
             ] {
                 assert_eq!(a.write(Adc3, o, v, !0, Tick(t)), Ok(None));

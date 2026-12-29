@@ -98,15 +98,15 @@ impl Unit {
         if self.r[DIFSEL] & needed != 0 {
             needed |= 1 << negative(i, ch).ok_or("ADC channel without negative pad")?;
         }
-        Ok(self.r[PCSEL] & needed != needed)
+        // RM0433 §25.4.12 gates the pad switch. ADC3 internal sources
+        // have no I/O switch and are connected by ADC_CCR alone.
+        Ok(!(i == 2 && ch >= 17) && self.r[PCSEL] & needed != needed)
     }
     pub(super) fn sample(&self, i: usize, ch: usize, inputs: &Inputs) -> u32 {
         let mv = |k: usize| {
-            if self.r[PCSEL] & (1 << k) == 0 {
-                return 0;
-            }
             let p = match (i, k) {
                 (2, 17..=19) => return [825, TEMP_MV, VREF_MV][k - 17],
+                _ if self.r[PCSEL] & (1 << k) == 0 => return 0,
                 (2, _) => ADC3[k],
                 (1, 2) => Pf13,
                 (1, 6) => Pf14,
