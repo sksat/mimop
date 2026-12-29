@@ -65,6 +65,7 @@ impl mimop_core::state::RestoreState for Stm32h743State {
         for timer in &mut self.bus.tim {
             timer.rebuild_caches();
         }
+        self.bus.flash_if.rebuild_caches();
         self.bus.rebuild_links();
         self.bus.rebuild_routes_restored();
         self.bus.lines_dirty = true;

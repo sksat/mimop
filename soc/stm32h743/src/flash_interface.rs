@@ -116,7 +116,7 @@ fn deadline(now: Tick, hz: u32, us: u64) -> Tick {
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone)]
-pub struct FlashInterface {
+struct Controller {
     acr: u32,
     banks: [Bank; 2],
     opt: Key,
@@ -125,10 +125,8 @@ pub struct FlashInterface {
     protection: [[u32; 2]; 2],
     #[serde(skip)]
     stall: u64,
-    #[serde(skip)]
-    pub(crate) imprecise: bool,
 }
-impl Default for FlashInterface {
+impl Default for Controller {
     fn default() -> Self {
         Self {
             acr: 0x37,
@@ -138,12 +136,11 @@ impl Default for FlashInterface {
             opts: [0x6aad0, 0x1ff00800],
             protection: [[0xfff; 2]; 2],
             stall: 0,
-            imprecise: false,
         }
     }
 }
-impl FlashInterface {
-    pub fn read(&self, offset: u32) -> Option<u32> {
+impl Controller {
+    fn read(&self, offset: u32) -> Option<u32> {
         let i = (offset / BANK_STRIDE) as usize;
         let b = self.banks.get(i)?;
         Some(match offset % BANK_STRIDE {
@@ -172,37 +169,36 @@ impl FlashInterface {
             _ => return None,
         })
     }
-    pub(crate) fn check(&self, vos: usize, hclk: u32) -> Result<(), &'static str> {
+    fn check(&self, vos: usize, hclk: u32) -> Result<(), &'static str> {
         if hclk > limit_hz(vos, (self.acr & LATENCY) as usize) {
             Err("FLASH_ACR latency below HCLK requirement")
         } else {
             Ok(())
         }
     }
-    pub(crate) fn attention(&self) -> bool {
-        self.pending.is_some() || self.banks.iter().any(Bank::attention)
+    fn summary(&self) -> Summary {
+        Summary {
+            attention: self.pending.is_some() || self.banks.iter().any(Bank::attention),
+            irq: self.banks.iter().any(|b| b.flags & b.cr & IRQ_FLAGS != 0),
+            next: self
+                .banks
+                .iter()
+                .filter_map(Bank::next)
+                .chain(self.pending.map(|p| p.0))
+                .min(),
+        }
     }
-    pub(crate) fn irq(&self) -> bool {
-        self.banks.iter().any(|b| b.flags & b.cr & IRQ_FLAGS != 0)
-    }
-    pub(crate) fn next(&self) -> Option<Tick> {
-        self.banks
-            .iter()
-            .filter_map(Bank::next)
-            .chain(self.pending.map(|p| p.0))
-            .min()
-    }
-    pub(crate) fn end(&self) -> Option<Tick> {
+    fn end(&self) -> Option<Tick> {
         self.banks
             .iter()
             .filter_map(Bank::end)
             .chain(self.pending.map(|p| p.0))
             .max()
     }
-    pub(crate) fn partial(&self) -> bool {
+    fn partial(&self) -> bool {
         self.banks.iter().any(Bank::partial)
     }
-    pub(crate) fn advance(&mut self, t: Tick) {
+    fn advance(&mut self, t: Tick) {
         for b in &mut self.banks {
             b.advance(t);
         }
@@ -215,13 +211,13 @@ impl FlashInterface {
             self.pending = None;
         }
     }
-    pub(crate) fn valid(&self, t: Tick) -> bool {
+    fn valid(&self, t: Tick) -> bool {
         self.banks.iter().all(|b| b.valid(t))
             && self
                 .pending
                 .is_none_or(|(end, w)| end > t && w.iter().all(|v| *v <= 255))
     }
-    pub(crate) fn reset(&mut self) {
+    fn reset(&mut self) {
         if let Some((_, wpsn)) = self.pending {
             for (b, v) in self.banks.iter_mut().zip(wpsn) {
                 b.wpsn = v;
@@ -235,7 +231,7 @@ impl FlashInterface {
             ..Self::default()
         };
     }
-    pub(crate) fn repair(&mut self, pos: usize, len: usize) {
+    fn repair(&mut self, pos: usize, len: usize) {
         for (i, b) in self.banks.iter_mut().enumerate() {
             let start = pos.saturating_sub(i * SIZE);
             let end = (pos + len).saturating_sub(i * SIZE).min(SIZE);
@@ -244,7 +240,7 @@ impl FlashInterface {
             }
         }
     }
-    pub(crate) fn readable(&self, mut pos: usize, mut n: usize) -> bool {
+    fn readable(&self, mut pos: usize, mut n: usize) -> bool {
         while n > 0 {
             let b = &self.banks[pos / SIZE];
             let offset = pos % SIZE;
@@ -256,19 +252,6 @@ impl FlashInterface {
             pos += len;
         }
         true
-    }
-    pub(crate) fn access(&mut self, pos: usize) -> bool {
-        let b = &mut self.banks[pos / SIZE];
-        if let Some(t) = b.end().max(self.pending.map(|p| p.0)) {
-            self.stall = self.stall.max(t.0);
-        }
-        b.read(pos % SIZE)
-    }
-    pub(crate) fn retire(&mut self, t: Tick) -> Tick {
-        match std::mem::take(&mut self.stall) {
-            0 => t,
-            end => Tick(t.0.max(end.saturating_add(1))),
-        }
     }
     fn register(
         &mut self,
@@ -288,7 +271,7 @@ impl FlashInterface {
         match off {
             ACR => {
                 let a = merge(self.acr, v, lanes, LATENCY | WRHIGHFREQ);
-                if self.next().is_some() && (a ^ self.acr) & WRHIGHFREQ != 0 {
+                if self.summary().next.is_some() && (a ^ self.acr) & WRHIGHFREQ != 0 {
                     ctx.warning = Some("FLASH_ACR WRHIGHFREQ changed while busy");
                 }
                 self.acr = a;
@@ -344,8 +327,8 @@ pub(crate) enum Write<'a> {
     Register(u32, u32, u32),
     Memory(usize, &'a [u8]),
 }
-impl FlashInterface {
-    pub(crate) fn write(
+impl Controller {
+    fn write(
         &mut self,
         flash: &mut [u8],
         now: Tick,
@@ -383,6 +366,106 @@ impl FlashInterface {
         Ok(warning)
     }
 }
+#[derive(Debug, Clone, Default)]
+struct Summary {
+    attention: bool,
+    irq: bool,
+    next: Option<Tick>,
+}
+
+#[derive(Serialize, Deserialize, Debug, Clone, Default)]
+#[serde(transparent)]
+pub struct FlashInterface {
+    state: Controller,
+    #[serde(skip)]
+    summary: Summary,
+    #[serde(skip)]
+    line_dirty: bool,
+    #[serde(skip)]
+    pub(crate) imprecise: bool,
+}
+
+impl FlashInterface {
+    // Errors can still lock a bank or change flags.
+    fn mutate<T>(&mut self, change: impl FnOnce(&mut Controller) -> T) -> T {
+        let result = change(&mut self.state);
+        let summary = self.state.summary();
+        self.line_dirty |= self.summary.irq != summary.irq;
+        self.summary = summary;
+        result
+    }
+    pub(crate) fn rebuild_caches(&mut self) {
+        self.summary = self.state.summary();
+        self.line_dirty = true;
+    }
+    pub(crate) fn take_line_change(&mut self) -> bool {
+        std::mem::take(&mut self.line_dirty)
+    }
+    pub(crate) fn attention(&self) -> bool {
+        self.summary.attention
+    }
+    pub(crate) fn next(&self) -> Option<Tick> {
+        self.summary.next
+    }
+    pub(crate) fn irq(&self) -> bool {
+        self.summary.irq
+    }
+    pub(crate) fn end(&self) -> Option<Tick> {
+        self.state.end()
+    }
+    pub(crate) fn partial(&self) -> bool {
+        self.state.partial()
+    }
+    pub(crate) fn valid(&self, t: Tick) -> bool {
+        self.state.valid(t)
+    }
+    pub(crate) fn check(&self, vos: usize, hclk: u32) -> Result<(), &'static str> {
+        self.state.check(vos, hclk)
+    }
+    pub fn read(&self, offset: u32) -> Option<u32> {
+        self.state.read(offset)
+    }
+    pub(crate) fn readable(&self, pos: usize, n: usize) -> bool {
+        !self.attention() || self.state.readable(pos, n)
+    }
+    pub(crate) fn access(&mut self, pos: usize) -> bool {
+        if !self.attention() {
+            return true;
+        }
+        let b = &self.state.banks[pos / SIZE];
+        if let Some(t) = b.end().max(self.state.pending.map(|p| p.0)) {
+            self.state.stall = self.state.stall.max(t.0);
+        }
+        b.clean(pos % SIZE, 1) || self.mutate(|s| s.banks[pos / SIZE].read(pos % SIZE))
+    }
+    pub(crate) fn advance(&mut self, t: Tick) {
+        self.mutate(|s| s.advance(t));
+    }
+    pub(crate) fn reset(&mut self) {
+        self.imprecise = false;
+        self.mutate(Controller::reset);
+    }
+    pub(crate) fn repair(&mut self, pos: usize, len: usize) {
+        self.mutate(|s| s.repair(pos, len));
+    }
+    pub(crate) fn retire(&mut self, t: Tick) -> Tick {
+        if self.state.stall == 0 {
+            return t;
+        }
+        let end = std::mem::take(&mut self.state.stall);
+        Tick(t.0.max(end.saturating_add(1)))
+    }
+    pub(crate) fn write(
+        &mut self,
+        flash: &mut [u8],
+        now: Tick,
+        hz: u32,
+        write: Write,
+    ) -> Result<Option<&'static str>, Error> {
+        self.mutate(|s| s.write(flash, now, hz, write))
+    }
+}
+
 #[test]
 fn inclusive_latency_limits() {
     // Some flash limits exceed the independent VOS clock ceiling.
@@ -397,12 +480,68 @@ fn inclusive_latency_limits() {
     {
         for latency in 0..16 {
             let hz = row[latency.min(row.len() - 1)] * 1_000_000;
-            let flash = FlashInterface {
+            let flash = Controller {
                 acr: latency as u32,
                 ..Default::default()
             };
             assert_eq!(flash.check(vos, hz), Ok(()), "VOS{vos} WS{latency}");
             assert!(flash.check(vos, hz + 1).is_err(), "VOS{vos} WS{latency}");
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use proptest::prelude::*;
+
+    proptest! {
+        #[test]
+        fn summaries_follow_controller(
+            ops in prop::collection::vec((0..12u8, any::<bool>(), any::<u32>()), 1..100)
+        ) {
+            let mut f = FlashInterface::default();
+            let mut bytes = vec![255; 2 * SIZE];
+            let mut now = Tick(0);
+            for (op, second, v) in ops {
+                let base = u32::from(second) * BANK_STRIDE;
+                let pos = usize::from(second) * SIZE;
+                let mut write = |w| { let _ = f.write(&mut bytes, now, 1_000_000, w); };
+                match op {
+                    0 => f.reset(),
+                    1 => {
+                        now.0 += u64::from(v % 2_000_000);
+                        f.advance(now);
+                    }
+                    2 => f.repair(pos, 32),
+                    3 => { f.access(pos); }
+                    4 => {
+                        for key in [0x08192a3b, 0x4c5d6e7f] {
+                            write(Write::Register(OPTKEYR, key, !0));
+                        }
+                        write(Write::Register(OPTCR, OPTSTART, !0));
+                    }
+                    5..=7 => {
+                        for key in [0x45670123, 0xcdef89ab] {
+                            write(Write::Register(base + KEYR, key, !0));
+                        }
+                        let mode = if op == 5 { SER | START } else { PG };
+                        write(Write::Register(base + CR, mode | INTERRUPTS, !0));
+                    }
+                    8 => write(Write::Register(base + CR, v, !0)),
+                    9 => write(Write::Register(base + CCR, v, !0)),
+                    _ => {
+                        for offset in (0..32).step_by(4) {
+                            let _ = f.write(&mut bytes, now, 1_000_000,
+                                Write::Memory(pos + offset, &v.to_le_bytes()));
+                        }
+                    }
+                }
+                let expected = f.state.summary();
+                prop_assert_eq!(f.attention(), expected.attention);
+                prop_assert_eq!(f.next(), expected.next);
+                prop_assert_eq!(f.irq(), expected.irq);
+            }
         }
     }
 }

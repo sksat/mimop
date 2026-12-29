@@ -2306,6 +2306,7 @@ dependencies = [
  "mimop-peripheral-ip",
  "mimop-st-ip",
  "mimop-stm32-mainline",
+ "proptest",
  "roxmltree",
  "serde",
  "serde_json",

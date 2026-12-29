@@ -584,8 +584,11 @@ impl Stm32h743System {
         }
         self.bus.sample_links(&mut self.scs.nvic);
         if changed {
-            self.scs.nvic.set_line(4, self.bus.flash_if.irq());
-            if std::mem::take(&mut self.bus.flash_if.imprecise) {
+            if self.bus.flash_if.take_line_change() {
+                self.scs.nvic.set_line(4, self.bus.flash_if.irq());
+            }
+            if self.bus.flash_if.imprecise {
+                self.bus.flash_if.imprecise = false;
                 self.imprecise_fault(pc);
             }
             if self.bus.take_eth_line_change() {
