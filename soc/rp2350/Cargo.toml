@@ -9,7 +9,7 @@ repository.workspace = true
 homepage.workspace = true
 readme.workspace = true
 documentation = "https://docs.rs/mimop-rp2350"
-description = "RP2350 SoC emulator (dual Cortex-M33) for the mimop emulator; the Hazard3 RISC-V cores are not yet supported"
+description = "RP2350 SoC model for the mimop microcontroller emulator"
 keywords = ["rp2350", "raspberry-pi-pico", "cortex-m33", "cortex-m", "emulator"]
 categories = ["emulators", "embedded"]
 # Ship the library sources only. Tests, benches and fixtures stay in the

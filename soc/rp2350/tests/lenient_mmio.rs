@@ -505,11 +505,11 @@ fn lenient_step_one_and_run_until_agree_arm() {
     assert_eq!(stepped.current_tick(), batched.current_tick());
     let stepped_cpu = match &stepped.core0 {
         CpuCore::Arm(state) => format!("{state:?}"),
-        CpuCore::RiscV => unreachable!(),
+        CpuCore::RiscV(_) => unreachable!(),
     };
     let batched_cpu = match &batched.core0 {
         CpuCore::Arm(state) => format!("{state:?}"),
-        CpuCore::RiscV => unreachable!(),
+        CpuCore::RiscV(_) => unreachable!(),
     };
     assert_eq!(stepped_cpu, batched_cpu);
     let expected_warnings = [

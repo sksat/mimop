@@ -84,7 +84,7 @@ fn non_secure_exc_return_and_fnc_return_halt_explicitly() {
 fn pc(core: &CpuCore) -> u32 {
     match core {
         CpuCore::Arm(state) => state.reg.pc(),
-        CpuCore::RiscV => panic!("expected Arm"),
+        CpuCore::RiscV(_) => panic!("expected Arm"),
     }
 }
 

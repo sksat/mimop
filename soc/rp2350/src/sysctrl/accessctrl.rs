@@ -1,6 +1,6 @@
 //! ACCESSCTRL configuration, RP2350 datasheet §10.6. Chip reset clears it;
 //! the CFGRESET command clears configuration without clearing LOCK.
-//! Bus access permissions are not enforced by the current emulator.
+//! Hazard3 checks bus permissions in system::riscv. Arm and DMA do not.
 use mimop_rp_common::write_kind::WriteKind;
 const RESET: [u32; 64] = [
     0x04, 0x00, 0x00, 0x00, 0x00, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff,

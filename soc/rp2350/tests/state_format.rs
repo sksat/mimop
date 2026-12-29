@@ -3,7 +3,7 @@ use mimop_rp2350::system::Rp2350System;
 
 #[test]
 fn default_payload_hash() {
-    assert_eq!(mimop_rp2350::state::RP2350_STATE_SCHEMA_VERSION, 3);
+    assert_eq!(mimop_rp2350::state::RP2350_STATE_SCHEMA_VERSION, 4);
     let bytes = Rp2350System::new().save_state().unwrap();
     let payload = state_payload_bytes(&bytes).unwrap();
     let hash = firmware_fingerprint(&payload)
@@ -18,7 +18,7 @@ fn default_payload_hash() {
 
 #[test]
 fn exercised_payload_hash() {
-    assert_eq!(mimop_rp2350::state::RP2350_STATE_SCHEMA_VERSION, 3);
+    assert_eq!(mimop_rp2350::state::RP2350_STATE_SCHEMA_VERSION, 4);
     let mut system = Rp2350System::new();
     let base = 0x2000_0100;
     system.bus.sram_mut().load(base, &[0x40, 0x1c, 0xfd, 0xe7]);
@@ -41,7 +41,7 @@ fn exercised_payload_hash() {
 
 #[test]
 fn lenient_payload_hash() {
-    assert_eq!(mimop_rp2350::state::RP2350_STATE_SCHEMA_VERSION, 3);
+    assert_eq!(mimop_rp2350::state::RP2350_STATE_SCHEMA_VERSION, 4);
     let mut system = Rp2350System::new();
     system.set_mmio_policy(mimop_core::board::MmioPolicy::Lenient);
     system
@@ -99,4 +99,31 @@ fn scr_is_per_core_and_survives_restore_until_reset() {
     restored.launch_core1(0x2000_0001, 0x2007_0000, 0);
     assert_eq!(restored.scs0.read(0xd10), 0x12);
     assert_eq!(restored.scs1.read(0xd10), 0);
+}
+
+#[test]
+fn hazard3_payload_hash() {
+    use mimop_rp2350::system::{Arch, ArchSel, CpuCore};
+    let mut s = Rp2350System::with_arch(ArchSel {
+        core0: Arch::RiscV,
+        core1: Arch::RiscV,
+    });
+    let CpuCore::RiscV(h) = &mut s.core0 else {
+        unreachable!()
+    };
+    h.set_pc(0x2000_0000);
+    h.set_reg(10, 0x2000_1000);
+    s.bus
+        .sram_mut()
+        .load(0x2000_0000, &0x100525afu32.to_le_bytes());
+    assert!(s.step_one());
+    let bytes = s.save_state().unwrap();
+    let hash = firmware_fingerprint(&state_payload_bytes(&bytes).unwrap())
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect::<String>();
+    assert_eq!(
+        hash,
+        "07929c6aff4f878f821ad252c8d5743300e0499e2396e4940789f372dda14464"
+    );
 }

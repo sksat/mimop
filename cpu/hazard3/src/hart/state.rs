@@ -22,7 +22,7 @@ pub(super) struct HartState {
     inhibit: u32,
     mcycle: u64,
     minstret: u64,
-    reservation: Option<u32>,
+    reservation: Option<(u32, Priv)>,
     sleeping: SleepMode,
 
     pmp_addr: [u32; 16],
@@ -81,7 +81,7 @@ impl TryFrom<HartState> for Hart {
             || s.cfg.irq_priority_bits > 4
             || s.x[0] != 0
             || s.pc & 1 != 0
-            || s.reservation.is_some_and(|a| a & 15 != 0)
+            || s.reservation.is_some_and(|(a, _)| a & 15 != 0)
         {
             return Err("invalid Hazard3 state");
         }

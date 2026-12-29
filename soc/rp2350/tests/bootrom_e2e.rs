@@ -50,7 +50,7 @@ fn run_lookup(code: u16, mask: u16, entry: bool) -> u32 {
     );
     match &sys.core0 {
         CpuCore::Arm(state) => state.reg.r[0],
-        CpuCore::RiscV => panic!("ARM core required"),
+        CpuCore::RiscV(_) => panic!("ARM core required"),
     }
 }
 

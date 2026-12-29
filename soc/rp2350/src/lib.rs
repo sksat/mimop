@@ -1,10 +1,8 @@
 //! RP2350 SoC emulator.
 //!
 //! The RP2350 is a dual-architecture SoC whose cores can each boot as an
-//! ARM Cortex-M33 or a RISC-V Hazard3. This crate emulates the ARM
-//! configuration (two Cortex-M33 cores). The Hazard3 RISC-V core is **not
-//! implemented yet**: selecting `Arch::RiscV` for a core only installs a
-//! placeholder that executes nothing (DESIGN.md §14.4, phases R-1.5 / R-3).
+//! ARM Cortex-M33 or a RISC-V Hazard3. Direct ELF loading supports
+//! single-core Hazard3 execution from SRAM and XIP.
 //! See DESIGN.md §10.9 for the architecture overview.
 
 pub mod bootrom;

@@ -312,6 +312,11 @@ impl Rp2350System {
             self.decode_cache = DecodeCache::new();
             self.clear_block_cache();
         }
+        if proc0 && let CpuCore::RiscV(h) = &self.core0 {
+            self.halt_riscv(0, h.pc(), "watchdog ROM boot unsupported");
+        } else if proc1 && let CpuCore::RiscV(h) = &self.core1 {
+            self.halt_riscv(1, h.pc(), "core1 reset release unsupported");
+        }
         // SRAM0-9 and external flash storage survive subsystem reset.
         self.irq_lines = [0; 2];
         // Preserve the MMIO batch break so a ROM reset ends its window.
@@ -450,7 +455,7 @@ mod tests {
     fn arm(sys: &Rp2350System, core: usize) -> &CpuState {
         match if core == 0 { &sys.core0 } else { &sys.core1 } {
             CpuCore::Arm(state) => state,
-            CpuCore::RiscV => panic!("test requires Arm"),
+            CpuCore::RiscV(_) => panic!("test requires Arm"),
         }
     }
 

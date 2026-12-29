@@ -1,18 +1,12 @@
 //! RP2350 SoC top-level system.
 //!
-//! Dual-architecture: each core slot holds either ARM Cortex-M33 or
-//! RISC-V Hazard3, selected at construction time via `ArchSel`.
-//! See DESIGN.md §10.9.
-//!
-//! Phase R-2 vertical slice: single-core ARM execution over the real bus
-//! (rp-common `SimpleBus`), SIO GPIO, IO_BANK0 FUNCSEL resolution,
-//! UART0/1 routing, and TIMER0/1 (without NVIC routing) — enough to run
-//! LED-blink / UART firmware. NVIC, DMA, PIO and the RISC-V core arrive
-//! in later R-steps; TIMER IRQ wiring lands in R-2-B alongside NVIC.
+//! Direct ELF images select the architecture of both sockets.
+//! See DESIGN.md §§10.9 and 10.12.
 
 mod block_bus;
 mod dual_quantum;
 mod observe;
+mod riscv;
 use mimop_core::board::UartRxAccept;
 use mimop_core::bus::{AccessWidth, BusAccessKind, BusAccessor, BusError};
 use mimop_core::lenient_mmio::{LenientBus, LenientMmio, MmioPolicy};
@@ -1326,21 +1320,14 @@ impl Default for ArchSel {
 
 /// CPU core slot — either ARM Cortex-M33 or RISC-V Hazard3.
 ///
-/// ARM variant holds the Cortex-M33 CPU state (Phase R-1).
-/// RISC-V variant is still a placeholder (Phase R-1.5).
-///
-/// `large_enum_variant` is allowed deliberately: the ARM variant grew past
-/// clippy's threshold when the FPv5-SP S0-S31 register file (128 bytes) was
-/// added to `CpuState` in FPU PoC step F0. Boxing `CpuState` would touch
-/// every `CpuCore::Arm(..)` match site and is out of scope for the FPU
-/// foundation step; revisit if the RISC-V variant gains comparable state.
+/// Keep the Arm state inline for the quiet execution loops.
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 #[allow(clippy::large_enum_variant)]
 pub enum CpuCore {
     /// ARM Cortex-M33 (ARMv8-M, Thumb-2, NVIC with 52 IRQ / 4-bit priority).
     Arm(crate::cpu::CpuState),
     /// RISC-V Hazard3 (RV32IMAC + Xh3, custom interrupt controller).
-    RiscV,
+    RiscV(Box<mimop_hazard3::Hart>),
 }
 
 /// Peripheral instances reached through the per-instruction bus view.
@@ -2820,11 +2807,11 @@ impl Rp2350System {
         let errata = crate::errata::ErrataSet::resolve(&config, crate::errata::ERRATA)?;
         let core0 = match arch.core0 {
             Arch::Arm => CpuCore::Arm(crate::cpu::CpuState::default()),
-            Arch::RiscV => CpuCore::RiscV,
+            Arch::RiscV => riscv::core(0, &errata),
         };
         let core1 = match arch.core1 {
             Arch::Arm => CpuCore::Arm(crate::cpu::CpuState::default()),
-            Arch::RiscV => CpuCore::RiscV,
+            Arch::RiscV => riscv::core(1, &errata),
         };
         let mut bus = SimpleBus::with_map(&RP2350_MEMORY_MAP);
         bootrom::install_variant(&mut bus, config.variant);
@@ -2932,7 +2919,7 @@ impl Rp2350System {
     pub fn arch_sel(&self) -> ArchSel {
         let of = |core: &CpuCore| match core {
             CpuCore::Arm(_) => Arch::Arm,
-            CpuCore::RiscV => Arch::RiscV,
+            CpuCore::RiscV(_) => Arch::RiscV,
         };
         ArchSel {
             core0: of(&self.core0),
@@ -3110,7 +3097,15 @@ impl Rp2350System {
             }
             return Ok(result);
         }
+        if riscv::machine(elf_data)? == Arch::RiscV {
+            return self.load_riscv(elf_data);
+        }
         let mut result = mimop_rp_common::elf::load_elf(&mut self.bus, elf_data)?;
+        if self.arch_sel() != ArchSel::default() {
+            self.core0 = CpuCore::Arm(Default::default());
+            self.core1 = CpuCore::Arm(Default::default());
+            self.core1_running = false;
+        }
         self.image_loaded = true;
         if let Some(store) = &mut self.lenient_mmio {
             store.clear_all();
@@ -3134,16 +3129,13 @@ impl Rp2350System {
             vtor: result.vtor,
             msplim,
         });
-        match &mut self.core0 {
-            CpuCore::Arm(state) => {
-                state.reg.set_pc(result.entry_point);
-                state.reg.set_sp_main(result.initial_sp);
-                // No stack limit in the new image means the reset value, not
-                // a limit inherited from a previously loaded image.
-                state.reg.msplim = msplim.unwrap_or(0);
-            }
-            CpuCore::RiscV => {}
-        }
+        let CpuCore::Arm(state) = &mut self.core0 else {
+            unreachable!()
+        };
+        state.reg.set_pc(result.entry_point);
+        state.reg.set_sp_main(result.initial_sp);
+        // Do not inherit a stack limit from a previous image.
+        state.reg.msplim = msplim.unwrap_or(0);
         Ok(result)
     }
 
@@ -3282,6 +3274,11 @@ impl Rp2350System {
     }
 
     pub fn debug_reset(&mut self) {
+        if let CpuCore::RiscV(h) = &self.core0 {
+            let pc = h.pc();
+            self.halt_riscv(0, pc, "debug reset unsupported");
+            return;
+        }
         if let bootrom::BootMode::RomFlash(rom) = self.boot_mode.clone() {
             self.reset_rom_cores(&rom);
         } else {
@@ -3433,8 +3430,7 @@ impl Rp2350System {
     pub fn launch_core1(&mut self, entry: u32, sp: u32, vtor: u32) {
         // Reset CPU1 → fresh M33 reset state with the supplied PC/SP.
         let CpuCore::Arm(state) = &mut self.core1 else {
-            self.halted = true;
-            self.halt_reason = Some("launch_core1: core1 is RISC-V (unsupported in MVP)".into());
+            self.halt_riscv(1, entry, "core1 launch unsupported");
             return;
         };
         let observe = state.observe.take();
@@ -3824,11 +3820,7 @@ impl Rp2350System {
                 &mut self.core1
             };
             let CpuCore::Arm(state) = core else {
-                self.halted = true;
-                self.halt_reason = Some(format!(
-                    "core{core_id} is RISC-V (execution not implemented, R-1.5)"
-                ));
-                return false;
+                return self.step_riscv(core_id);
             };
             let (nvic, scs, mpu) = if core_id == 0 {
                 (&mut self.nvic0, &mut self.scs0, &mut self.mpu0)
@@ -4041,10 +4033,10 @@ impl Rp2350System {
         pc_before: u32,
         it_before: u8,
     ) -> bool {
-        let state = if core_id == 0 {
-            &mut self.core0
+        let (state, peer) = if core_id == 0 {
+            (&mut self.core0, &self.core1)
         } else {
-            &mut self.core1
+            (&mut self.core1, &self.core0)
         };
         let CpuCore::Arm(state) = state else {
             unreachable!("checked above")
@@ -4075,6 +4067,10 @@ impl Rp2350System {
         // SEV: broadcast event to both cores (per ARMv8-M ARM B5).
         if state.sev_requested {
             state.sev_requested = false;
+            if let CpuCore::RiscV(h) = peer {
+                let pc = h.pc();
+                return self.halt_riscv(1 - core_id, pc, "SEV to h3.unblock unsupported");
+            }
             self.global_monitor.signal_event(0);
             self.global_monitor.signal_event(1);
             self.wfe_sleeping[0] = false;
@@ -4812,6 +4808,7 @@ impl Rp2350System {
             &mut self.core1
         };
         let CpuCore::Arm(state) = core else {
+            self.check_riscv_interrupt(core_id);
             return;
         };
         let (nvic, scs) = if core_id == 0 {
@@ -5046,7 +5043,7 @@ impl Rp2350System {
 
     #[cold]
     #[inline(never)]
-    fn run_until_lenient(&mut self, limit: Tick) {
+    fn run_until_reference(&mut self, limit: Tick) {
         while self.current_tick < limit && !self.halted {
             self.step_one();
         }
@@ -5060,8 +5057,13 @@ impl Rp2350System {
     /// `step_one` stays the reference path;
     /// `tests/batch_equivalence.rs` checks the two agree tick by tick.
     pub fn run_until(&mut self, limit: Tick) {
-        if self.lenient_mmio.is_some() {
-            return self.run_until_lenient(limit);
+        if self.lenient_mmio.is_some()
+            || !matches!(
+                (&self.core0, &self.core1),
+                (CpuCore::Arm(_), CpuCore::Arm(_))
+            )
+        {
+            return self.run_until_reference(limit);
         }
         // A nonzero line already refuses a window; inside one, UART MIS can
         // change only at a bounded wire event or at MMIO that breaks it.
@@ -6350,24 +6352,22 @@ impl Rp2350System {
                 self.current_tick.0,
                 self.halted
             ),
-            CpuCore::RiscV => "core0: RISC-V (not implemented)".to_string(),
+            CpuCore::RiscV(h) => format!(
+                "core0: RISC-V pc={:#010x} sp={:#010x} a0={:#010x} | tick={} halted={}",
+                h.pc(),
+                h.reg(2),
+                h.reg(10),
+                self.current_tick.0,
+                self.halted
+            ),
         }
     }
 
-    /// CPU register snapshot (core 0) for CLI / debug / Web UI.
-    ///
-    /// Returns the ARM register file when core 0 is configured for Cortex-M33
-    /// (the only architecture currently implemented). RISC-V core 0 falls
-    /// back to [`mimop_core::board::UnimplementedRegisters`] — the
-    /// Phase S-3 assertion DSL can still run against a RISC-V board, just
-    /// without any matching variables. Not a hot path; called once per
-    /// snapshot fetch.
+    /// CPU register snapshot (core 0) for CLI and Web UI.
     pub fn cpu_registers(&self) -> Box<dyn mimop_core::board::Registers> {
         match &self.core0 {
             CpuCore::Arm(state) => Box::new(state.reg.clone()),
-            CpuCore::RiscV => Box::new(mimop_core::board::UnimplementedRegisters {
-                arch_name: "RISC-V Hazard3 (stub)",
-            }),
+            CpuCore::RiscV(h) => Box::new(crate::snapshot::RiscVSnapshot::from(h.as_ref())),
         }
     }
 }
@@ -9927,8 +9927,8 @@ mod tests {
             core0: Arch::RiscV,
             core1: Arch::RiscV,
         });
-        assert!(matches!(sys.core0, CpuCore::RiscV));
-        assert!(matches!(sys.core1, CpuCore::RiscV));
+        assert!(matches!(sys.core0, CpuCore::RiscV(_)));
+        assert!(matches!(sys.core1, CpuCore::RiscV(_)));
     }
 
     #[test]
@@ -9958,7 +9958,7 @@ mod tests {
             core1: Arch::RiscV,
         });
         assert!(matches!(sys.core0, CpuCore::Arm(_)));
-        assert!(matches!(sys.core1, CpuCore::RiscV));
+        assert!(matches!(sys.core1, CpuCore::RiscV(_)));
     }
 
     #[test]
@@ -16214,6 +16214,13 @@ impl Rp2350System {
             }
             bootrom::BootMode::DirectElf
         };
+        if !riscv::valid_core(&state.core0, 0, &state.errata)
+            || !riscv::valid_core(&state.core1, 1, &state.errata)
+        {
+            return Err(StateError::InvalidState(
+                "RP2350 Hazard3 configuration".into(),
+            ));
+        }
         let arch = ArchSel {
             core0: if matches!(state.core0, CpuCore::Arm(_)) {
                 Arch::Arm

@@ -88,19 +88,27 @@ fn load_elf_fully_resets_board_state() {
 }
 
 #[test]
-fn riscv_elf_is_rejected_until_hazard3_lands() {
-    // Take a real ARM blink ELF and flip its e_machine to EM_RISCV (243,
-    // bytes 18..20 of the ELF header) — toolchain-free stand-in for a
-    // Hazard3 binary. The board must refuse it with a message naming
-    // RISC-V and the pending phase, instead of misapplying the Cortex-M
-    // reset sequence.
-    let mut elf = require_elf!("blink_sio");
-    elf[18..20].copy_from_slice(&243u16.to_le_bytes());
-
-    let mut sys = Pico2System::new();
-    let err = sys.load_elf(&elf).expect_err("RISC-V ELF must be rejected");
-    assert!(err.contains("RISC-V"), "got: {err}");
-    assert!(err.contains("R-1.5"), "got: {err}");
+fn elf_machine_selects_both_cores_on_reload() {
+    #[path = "../../../soc/rp2350/tests/hazard3/firmware.rs"]
+    mod firmware;
+    use mimop_rp_pico2::rp2350::system::{Arch, ArchSel};
+    let Some(elf) = firmware::assemble(0x2000_0000, "li a0,42") else {
+        return;
+    };
+    let mut board = Pico2System::new();
+    board.load_elf(&elf).unwrap();
+    assert_eq!(
+        board.soc().arch_sel(),
+        ArchSel {
+            core0: Arch::RiscV,
+            core1: Arch::RiscV
+        }
+    );
+    assert!(board.step_one());
+    assert_eq!(board.cpu_registers().get("a0").unwrap().as_u64(), 42);
+    board.load_elf(&require_elf!("blink_sio")).unwrap();
+    assert_eq!(board.soc().arch_sel(), ArchSel::default());
+    assert!(board.step_one());
 }
 
 /// Run a `gpioc_ops`-style firmware to its `done` loop (r0 = 0x600D600D)

@@ -31,7 +31,22 @@ fn fixture_payload_round_trips_and_continues() {
 #[test]
 #[ignore]
 fn bless_fixture() {
+    #[path = "../../../soc/rp2350/tests/hazard3/firmware.rs"]
+    mod firmware;
     assert_eq!(std::env::var("MIMOP_BLESS_STATE").as_deref(), Ok("1"));
+    let mut board = Pico2System::new();
+    let rv = firmware::assemble(0x2000_0000, "li a0,41\naddi a0,a0,1")
+        .expect("RISC-V clang required to bless fixture");
+    board.load_elf(&rv).unwrap();
+    assert!(board.step_one());
+    std::fs::write(
+        concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/tests/fixtures/state/hazard3.state"
+        ),
+        board.save_state().unwrap(),
+    )
+    .unwrap();
     let mut board = Pico2System::new();
     let fw = mimop_testkit::firmware::build_m33_asm(
         concat!(env!("CARGO_MANIFEST_DIR"), "/../../soc/rp2350"),
@@ -75,5 +90,19 @@ fn measure_two_million_ticks() {
         "rp-pico2: tick={}, raw={raw}, codec2={}, save={save:?}, restore={restore:?}",
         BoardSystem::current_tick(&board).0,
         bytes.len()
+    );
+}
+
+#[test]
+fn hazard3_fixture_continues() {
+    let mut board = Pico2System::new();
+    board
+        .restore_state(include_bytes!("fixtures/state/hazard3.state"))
+        .unwrap();
+    assert_eq!(board.cpu_registers().arch_name(), "RISC-V Hazard3");
+    assert!(board.step_one());
+    assert_eq!(
+        board.cpu_registers().get("a0"),
+        Some(mimop_core::board::RegValue::U32(42))
     );
 }

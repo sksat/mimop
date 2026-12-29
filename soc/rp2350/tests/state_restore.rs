@@ -155,7 +155,7 @@ fn failed_restore_is_atomic() {
         mimop_core::state::StateMeta {
             id: "mimop-rp2350",
             variant: &[],
-            schema_version: 3,
+            schema_version: 4,
             firmware_fingerprint: None,
         },
         &source.to_state().unwrap(),

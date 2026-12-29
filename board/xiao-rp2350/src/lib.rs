@@ -710,7 +710,7 @@ mod tests {
         });
         // Invalid ELF: the load fails, but the reset path must keep ArchSel.
         let _ = sys.load_elf(&[]);
-        assert!(matches!(sys.system.core0, CpuCore::RiscV));
+        assert!(matches!(sys.system.core0, CpuCore::RiscV(_)));
         assert!(matches!(sys.system.core1, CpuCore::Arm(_)));
     }
 

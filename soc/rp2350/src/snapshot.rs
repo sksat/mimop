@@ -11,13 +11,9 @@
 //! Secure-state shadow registers (PSP_S/PSP_NS, MSPLIM, …) belong to
 //! TrustZone-M (Phase R-5) and are intentionally **out of scope** here.
 //!
-//! The system-level snapshot understands the RP2350 dual-architecture
-//! `CpuCore` enum: each core slot is either ARM (full snapshot) or a
-//! RISC-V placeholder (R-1.5). NVIC/per-core scheduling state are not
-//! yet exposed by `Rp2350System`, so only what currently exists is
-//! captured — the structure is shaped so those fields can be added
-//! incrementally without breaking call sites.
+//! Each core carries registers for its selected architecture.
 
+use mimop_core::board::{RegEntry, RegValue, Registers as BoardRegisters};
 use mimop_core::time::Tick;
 use mimop_rp_common::dma::DmaChannelSnapshot;
 use mimop_rp_common::gpio::GpioState;
@@ -136,7 +132,72 @@ impl From<&CpuState> for CpuSnapshot {
     }
 }
 
-/// Per-core snapshot. RISC-V cores carry no register state yet (R-1.5).
+/// Hazard3 integer and trap registers.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RiscVSnapshot {
+    pub x: [u32; 32],
+    pub pc: u32,
+    pub mepc: u32,
+    pub mcause: u32,
+}
+
+impl From<&mimop_hazard3::Hart> for RiscVSnapshot {
+    fn from(h: &mimop_hazard3::Hart) -> Self {
+        Self {
+            x: std::array::from_fn(|i| h.reg(i)),
+            pc: h.pc(),
+            mepc: h.csr_read_debug(0x341).unwrap(),
+            mcause: h.csr_read_debug(0x342).unwrap(),
+        }
+    }
+}
+
+impl BoardRegisters for RiscVSnapshot {
+    fn arch_name(&self) -> &'static str {
+        "RISC-V Hazard3"
+    }
+    fn pc_byte_addr(&self) -> u32 {
+        self.pc
+    }
+    fn get(&self, name: &str) -> Option<RegValue> {
+        let name = name.to_ascii_lowercase();
+        if let Some(i) = name.strip_prefix('x') {
+            return self
+                .x
+                .get(i.parse::<usize>().ok()?)
+                .copied()
+                .map(RegValue::U32);
+        }
+        if name == "fp" {
+            return Some(RegValue::U32(self.x[8]));
+        }
+        self.iter_entries()
+            .into_iter()
+            .find(|r| r.name == name)
+            .map(|r| r.value)
+    }
+    fn iter_entries(&self) -> Vec<RegEntry> {
+        const ABI: [&str; 32] = [
+            "zero", "ra", "sp", "gp", "tp", "t0", "t1", "t2", "s0", "s1", "a0", "a1", "a2", "a3",
+            "a4", "a5", "a6", "a7", "s2", "s3", "s4", "s5", "s6", "s7", "s8", "s9", "s10", "s11",
+            "t3", "t4", "t5", "t6",
+        ];
+        ABI.into_iter()
+            .zip(self.x)
+            .chain([
+                ("pc", self.pc),
+                ("mepc", self.mepc),
+                ("mcause", self.mcause),
+            ])
+            .map(|(name, value)| RegEntry {
+                name,
+                value: RegValue::U32(value),
+            })
+            .collect()
+    }
+}
+
+/// Per-core snapshot.
 ///
 /// `large_enum_variant` allowed: the ARM variant carries a `CpuSnapshot`
 /// that grew past clippy's threshold once the FPv5-SP S0-S31 register file
@@ -159,8 +220,7 @@ pub enum CoreSnapshot {
         /// global monitor lives in [`Snapshot::global_monitor`].
         local_monitor: Option<crate::cpu::state::ExclusiveTag>,
     },
-    /// RISC-V Hazard3 core slot (placeholder until R-1.5).
-    RiscV,
+    RiscV(RiscVSnapshot),
 }
 
 impl CoreSnapshot {
@@ -168,7 +228,7 @@ impl CoreSnapshot {
     pub fn as_arm(&self) -> Option<&CpuSnapshot> {
         match self {
             CoreSnapshot::Arm { cpu, .. } => Some(cpu),
-            CoreSnapshot::RiscV => None,
+            CoreSnapshot::RiscV(_) => None,
         }
     }
 
@@ -181,7 +241,7 @@ impl CoreSnapshot {
                 dcp: cpu.coproc.dcp,
                 local_monitor: cpu.local_monitor,
             },
-            CpuCore::RiscV => CoreSnapshot::RiscV,
+            CpuCore::RiscV(h) => CoreSnapshot::RiscV(h.as_ref().into()),
         }
     }
 }
@@ -658,8 +718,12 @@ impl SnapshotRecorder {
                             ));
                         }
                     }
-                    CoreSnapshot::RiscV => {
-                        out.push_str(&format!("  {}: RISC-V (not implemented)\n", name));
+                    CoreSnapshot::RiscV(regs) => {
+                        out.push_str(&format!("  {name}: RISC-V"));
+                        for r in regs.iter_entries() {
+                            out.push_str(&format!(" {}={:#010x}", r.name, r.value.as_u64()));
+                        }
+                        out.push('\n');
                     }
                 }
             }
@@ -725,7 +789,7 @@ mod tests {
     fn arm_cpu(sys: &mut Rp2350System) -> &mut CpuState {
         match &mut sys.core0 {
             CpuCore::Arm(cpu) => cpu,
-            CpuCore::RiscV => panic!("core0 is RISC-V"),
+            CpuCore::RiscV(_) => panic!("core0 is RISC-V"),
         }
     }
 
@@ -937,7 +1001,7 @@ mod tests {
                 assert!(*wfe_requested);
                 assert!(*sev_requested);
             }
-            CoreSnapshot::RiscV => panic!("expected ARM core"),
+            CoreSnapshot::RiscV(_) => panic!("expected ARM core"),
         }
     }
 
@@ -957,7 +1021,7 @@ mod tests {
                 assert!(!dcp[0].engaged());
                 assert!(dcp[1].engaged());
             }
-            CoreSnapshot::RiscV => panic!("expected ARM core"),
+            CoreSnapshot::RiscV(_) => panic!("expected ARM core"),
         }
     }
 
@@ -998,7 +1062,7 @@ mod tests {
             CoreSnapshot::Arm { local_monitor, .. } => {
                 assert_eq!(*local_monitor, Some(tag))
             }
-            CoreSnapshot::RiscV => panic!("expected ARM core"),
+            CoreSnapshot::RiscV(_) => panic!("expected ARM core"),
         }
     }
 
@@ -1141,15 +1205,15 @@ mod tests {
     }
 
     #[test]
-    fn capture_records_riscv_core_as_placeholder() {
+    fn capture_records_riscv_core() {
         let sys = Rp2350System::with_arch(ArchSel {
             core0: Arch::RiscV,
             core1: Arch::RiscV,
         });
         let mut snaps = SnapshotRecorder::new();
         snaps.capture(&sys, "rv");
-        assert!(matches!(snaps[0].core0, CoreSnapshot::RiscV));
-        assert!(matches!(snaps[0].core1, CoreSnapshot::RiscV));
+        assert!(matches!(snaps[0].core0, CoreSnapshot::RiscV(_)));
+        assert!(matches!(snaps[0].core1, CoreSnapshot::RiscV(_)));
         assert!(snaps[0].cpu0().is_none());
     }
 
@@ -1248,7 +1312,7 @@ mod tests {
     }
 
     #[test]
-    fn dump_shows_riscv_placeholder() {
+    fn dump_shows_riscv_registers() {
         let sys = Rp2350System::with_arch(ArchSel {
             core0: Arch::RiscV,
             core1: Arch::Arm,
@@ -1257,6 +1321,7 @@ mod tests {
         snaps.capture(&sys, "rv");
         let out = snaps.dump();
         assert!(out.contains("core0: RISC-V"));
+        assert!(out.contains(" a0="));
         assert!(out.contains("core1: PC="));
     }
 

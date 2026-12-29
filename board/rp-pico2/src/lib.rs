@@ -260,8 +260,6 @@ impl BoardSystem for Pico2System {
     }
 
     fn cpu_registers(&self) -> Box<dyn mimop_core::board::Registers> {
-        // A RISC-V core 0 yields an empty stub at the SoC layer; see
-        // [`Rp2350System::cpu_registers`].
         self.system.cpu_registers()
     }
 
@@ -426,7 +424,7 @@ mod tests {
     }
 
     #[test]
-    fn pico2_cpu_registers_riscv_core0_is_stub() {
+    fn pico2_cpu_registers_riscv_core0() {
         use mimop_core::board::BoardSystem;
         use mimop_rp2350::system::{Arch, ArchSel};
         let sys = Pico2System::with_arch(ArchSel {
@@ -434,10 +432,9 @@ mod tests {
             core1: Arch::Arm,
         });
         let regs = sys.cpu_registers();
-        // RISC-V cores are not emulated; core 0 falls back to the stub.
-        assert_eq!(regs.arch_name(), "RISC-V Hazard3 (stub)");
+        assert_eq!(regs.arch_name(), "RISC-V Hazard3");
         assert!(regs.get("r0").is_none());
-        assert!(regs.iter_entries().is_empty());
+        assert!(regs.get("a0").is_some());
     }
 
     #[test]
@@ -717,7 +714,7 @@ mod tests {
         });
         // Invalid ELF: load fails, but even the reset path must keep ArchSel.
         let _ = sys.load_elf(&[]);
-        assert!(matches!(sys.system.core0, CpuCore::RiscV));
+        assert!(matches!(sys.system.core0, CpuCore::RiscV(_)));
         assert!(matches!(sys.system.core1, CpuCore::Arm(_)));
     }
 

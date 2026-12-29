@@ -135,9 +135,7 @@ pub const ERRATA: &[ErratumInfo] = &[
         },
         source: "RP2350 datasheet D.6.2",
         fixed_by: "Documentation",
-        model: ModelStatus::Partial(
-            "PMP bit order modelled in mimop-hazard3; RP2350 RISC-V core is not integrated yet",
-        ),
+        model: ModelStatus::Partial("PMP bit order modelled for Hazard3 DirectElf"),
     },
     ErratumInfo {
         id: "RP2350-E7",
@@ -153,7 +151,7 @@ pub const ERRATA: &[ErratumInfo] = &[
         },
         source: "RP2350 datasheet D.6.3",
         fixed_by: "Documentation",
-        model: ModelStatus::NotModelled("Hazard3 RISC-V core not integrated"),
+        model: ModelStatus::NotModelled("Hazard3 interrupt delivery not modelled"),
     },
     ErratumInfo {
         id: "RP2350-E8",
@@ -510,7 +508,7 @@ pub const ERRATA: &[ErratumInfo] = &[
         },
         source: "RP2350 datasheet D.6.5",
         fixed_by: "Documentation",
-        model: ModelStatus::NotModelled("Hazard3 RISC-V core not integrated"),
+        model: ModelStatus::NotModelled("Hazard3 cm.popret exception erratum not modelled"),
     },
 ];
 

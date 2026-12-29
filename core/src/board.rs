@@ -666,8 +666,8 @@ pub trait Registers: std::fmt::Debug {
     fn pc_byte_addr(&self) -> u32;
 }
 
-/// Empty [`Registers`] stub used by `Rp2350System::cpu_registers` when
-/// core 0 is configured as RISC-V. Every `get()` returns `None` and
+/// Empty [`Registers`] stub for architectures without a register adapter.
+/// Every `get()` returns `None` and
 /// `iter_entries()` is empty, so the assertion DSL can run without panicking — a
 /// `--assert 'r0 == 42'` will fail with "unknown variable 'r0'" rather
 /// than crashing the process.

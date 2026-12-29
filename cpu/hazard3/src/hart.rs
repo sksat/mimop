@@ -71,10 +71,10 @@ pub struct Hart {
     pub(crate) inhibit: u32,
     pub(crate) mcycle: u64,
     pub(crate) minstret: u64,
-    /// Hazard3's local monitor is one bit; the reserved 16-byte granule
-    /// stands in for the RP2350 global exclusive monitor (datasheet 2.1.6),
-    /// which a plain bus without exclusive tracking does not provide.
-    reservation: Option<u32>,
+    /// Hazard3 has a one-bit local monitor. Retain the granule and effective
+    /// privilege for the RP2350 matching rules (§2.1.6), including buses
+    /// without a global monitor.
+    reservation: Option<(u32, Priv)>,
     sleeping: SleepMode,
 }
 mod state;
@@ -553,10 +553,12 @@ impl Hart {
                                 .read_exclusive_status(ctx, addr, AccessWidth::Word)
                                 .map_err(|_| Fault::Trap(5))?;
                             self.set_reg(rd as usize, v);
-                            self.reservation = ok.then_some(addr & !15)
+                            self.reservation =
+                                ok.then_some((addr & !15, self.effective_data_privilege))
                         }
                         AtomicKind::Sc => {
-                            let reserved = self.reservation == Some(addr & !15);
+                            let reserved = self.reservation
+                                == Some((addr & !15, self.effective_data_privilege));
                             self.reservation = None;
                             bus.probe(ctx, addr, AccessWidth::Word, BusAccessKind::Write)
                                 .map_err(|_| Fault::Trap(7))?;

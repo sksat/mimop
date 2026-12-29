@@ -6,11 +6,7 @@
 //! vector from word 1. Region geometry comes from the bus, so the same
 //! loader serves RP2040 and RP2350.
 //!
-//! ARM-only for now: the reset sequence above is Cortex-M-specific, so
-//! `e_machine` is validated to be `EM_ARM`. RP2350's RISC-V cores
-//! (Hazard3, Phase R-1.5) boot at the entry point without a vector
-//! table — when that lands, this grows a per-architecture entry instead
-//! of silently misloading a RISC-V ELF.
+//! The RISC-V path loads memory without a Cortex-M reset sequence.
 
 use object::LittleEndian;
 use object::read::elf::{ElfFile32, FileHeader};
@@ -22,11 +18,7 @@ use crate::memory::FlatMemory;
 pub enum ElfError {
     ParseError(String),
     NoLoadSegments,
-    /// The ELF targets a machine this loader cannot boot (only `EM_ARM`
-    /// is supported until the RISC-V core lands in Phase R-1.5).
-    UnsupportedMachine {
-        e_machine: u16,
-    },
+    UnsupportedMachine { e_machine: u16 },
 }
 
 impl std::fmt::Display for ElfError {
@@ -36,10 +28,9 @@ impl std::fmt::Display for ElfError {
             ElfError::NoLoadSegments => write!(f, "ELF contains no LOAD segments"),
             ElfError::UnsupportedMachine { e_machine } => write!(
                 f,
-                "unsupported ELF machine type {e_machine} (expected EM_ARM = 40{}). \
-                 RISC-V firmware needs the Hazard3 core (Phase R-1.5, not yet implemented)",
+                "unsupported ELF machine type {e_machine}{}",
                 if *e_machine == object::elf::EM_RISCV {
-                    " — this is a RISC-V (EM_RISCV) binary"
+                    " (RISC-V requires RP2350 DirectElf)"
                 } else {
                     ""
                 }
@@ -80,12 +71,25 @@ fn region_for(bus: &mut SimpleBus, paddr: u32) -> Option<&mut FlatMemory> {
 /// Load an ELF binary into the bus memory regions and run the Cortex-M
 /// reset sequence against the vector table at the lowest loaded address.
 pub fn load_elf(bus: &mut SimpleBus, elf_data: &[u8]) -> Result<ElfLoadResult, ElfError> {
+    load(bus, elf_data, object::elf::EM_ARM)
+}
+
+/// Load RISC-V firmware at its physical addresses. The SoC supplies the
+/// optional boot metadata. The default PC is the lowest loaded address.
+pub fn load_riscv_segments(
+    bus: &mut SimpleBus,
+    elf_data: &[u8],
+) -> Result<ElfLoadResult, ElfError> {
+    load(bus, elf_data, object::elf::EM_RISCV)
+}
+
+fn load(bus: &mut SimpleBus, elf_data: &[u8], machine: u16) -> Result<ElfLoadResult, ElfError> {
     let elf = ElfFile32::<LittleEndian>::parse(elf_data)
         .map_err(|e| ElfError::ParseError(format!("ELF parse error: {}", e)))?;
     let header = elf.elf_header();
     let endian = LittleEndian;
     let e_machine = header.e_machine.get(endian);
-    if e_machine != object::elf::EM_ARM {
+    if e_machine != machine {
         return Err(ElfError::UnsupportedMachine { e_machine });
     }
     let segments = header
@@ -106,7 +110,10 @@ pub fn load_elf(bus: &mut SimpleBus, elf_data: &[u8]) -> Result<ElfLoadResult, E
         if filesz == 0 {
             continue;
         }
-        if offset + filesz > elf_data.len() {
+        if offset
+            .checked_add(filesz)
+            .is_none_or(|end| end > elf_data.len())
+        {
             return Err(ElfError::ParseError(format!(
                 "segment at offset 0x{:X} extends past end of file",
                 offset
@@ -114,6 +121,11 @@ pub fn load_elf(bus: &mut SimpleBus, elf_data: &[u8]) -> Result<ElfLoadResult, E
         }
         let data = &elf_data[offset..offset + filesz];
 
+        if machine == object::elf::EM_RISCV && bus.rom().contains(paddr) {
+            return Err(ElfError::ParseError(
+                "RISC-V ROM boot is unsupported".into(),
+            ));
+        }
         let Some(region) = region_for(bus, paddr) else {
             // Skip segments that don't map to memory we handle.
             continue;
@@ -136,6 +148,15 @@ pub fn load_elf(bus: &mut SimpleBus, elf_data: &[u8]) -> Result<ElfLoadResult, E
         return Err(ElfError::NoLoadSegments);
     }
 
+    if machine == object::elf::EM_RISCV {
+        return Ok(ElfLoadResult {
+            entry_point: lowest_paddr.unwrap(),
+            initial_sp: 0,
+            vtor: 0,
+            segments_loaded,
+            bytes_loaded,
+        });
+    }
     // Cortex-M reset sequence: SP from word 0, reset vector from word 1
     // of the vector table (lowest loaded address).
     let vtor = lowest_paddr.unwrap();
@@ -233,8 +254,8 @@ mod tests {
         let msg = err.to_string();
         assert!(msg.contains("RISC-V"), "message must name RISC-V: {msg}");
         assert!(
-            msg.contains("R-1.5"),
-            "message must point at the phase: {msg}"
+            msg.contains("DirectElf"),
+            "message must identify the supported loader: {msg}"
         );
     }
 

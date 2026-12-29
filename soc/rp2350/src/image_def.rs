@@ -1,7 +1,7 @@
 //! RP2350 flash-image metadata (`IMAGE_DEF`) discovery.
 //!
 //! The boot ROM's flash image boot searches the first 4 KiB of XIP for a
-//! closed block loop containing an executable ARM/RP2350 `IMAGE_DEF`, and
+//! closed block loop containing an executable `IMAGE_DEF` for the selected CPU, and
 //! takes the initial PC/SP/VTOR from it (datasheet §5.1.12, §5.1.5.2,
 //! §5.9.1–5.9.5). The ELF program headers do not describe boot state:
 //! pico-sdk's `e_entry` deliberately re-enters through the boot ROM vector
@@ -149,19 +149,19 @@ fn item_u32(xip: &[u8], item: Item) -> Option<u32> {
     read_u32(xip, item.start + 4)
 }
 
-fn arm_rp2350_exe(xip: &[u8], item: Item) -> bool {
+fn rp2350_exe(xip: &[u8], item: Item, cpu: u16) -> bool {
     let Some(flags) = item_u16(xip, item) else {
         return false;
     };
     flags & IMAGE_TYPE_MASK == IMAGE_TYPE_EXE
-        && (flags & EXE_CPU_MASK) >> EXE_CPU_SHIFT == EXE_CPU_ARM
+        && (flags & EXE_CPU_MASK) >> EXE_CPU_SHIFT == cpu
         && (flags & EXE_CHIP_MASK) >> EXE_CHIP_SHIFT == EXE_CHIP_RP2350
 }
 
 /// Walk a closed block loop starting at `first`, returning the last
 /// bootable IMAGE_DEF's boot state. A loop that does not return to `first`
 /// is discarded in full (datasheet §5.1.5.2).
-fn boot_target_from_loop(xip: &[u8], first: usize) -> Option<BootTarget> {
+fn image_from_loop(xip: &[u8], first: usize, cpu: u16) -> Option<ImageDefBoot> {
     let mut cursor = first;
     let mut seen = Vec::new();
     let mut image: Option<ImageDefBoot> = None;
@@ -181,7 +181,7 @@ fn boot_target_from_loop(xip: &[u8], first: usize) -> Option<BootTarget> {
         let (items, link) = parse_block(xip, cursor)?;
         if items
             .iter()
-            .any(|item| item.kind == ITEM_IMAGE_TYPE && arm_rp2350_exe(xip, *item))
+            .any(|item| item.kind == ITEM_IMAGE_TYPE && rp2350_exe(xip, *item, cpu))
         {
             let vector = items
                 .iter()
@@ -209,7 +209,11 @@ fn boot_target_from_loop(xip: &[u8], first: usize) -> Option<BootTarget> {
     if !closed && cursor != first {
         return None;
     }
-    let image = image?;
+    image
+}
+
+fn boot_target_from_loop(xip: &[u8], first: usize) -> Option<BootTarget> {
+    let image = image_from_loop(xip, first, EXE_CPU_ARM)?;
     let vtor = image.vector.unwrap_or(XIP_BASE);
     if let Some(entry) = image.entry {
         return Some(BootTarget {
@@ -248,6 +252,19 @@ pub fn boot_target(xip: &[u8]) -> Option<BootTarget> {
 /// earlier load left in XIP: the shared loader does not clear flash, and a
 /// stale IMAGE_DEF must not hijack a later RAM-only or shorter image.
 pub fn boot_target_in_elf(elf_data: &[u8], xip_size: usize) -> Option<BootTarget> {
+    boot_target(&image_bytes(elf_data, XIP_BASE, xip_size)?)
+}
+
+pub(crate) fn riscv_entry(elf_data: &[u8], base: u32, size: usize) -> Option<(u32, u32)> {
+    const EXE_CPU_RISCV: u16 = 1;
+    let bytes = image_bytes(elf_data, base, size)?;
+    let image = (0..bytes.len().min(SEARCH_WINDOW))
+        .step_by(4)
+        .find_map(|off| image_from_loop(&bytes, off, EXE_CPU_RISCV))?;
+    image.entry.map(|e| (e.pc, e.sp))
+}
+
+fn image_bytes(elf_data: &[u8], base: u32, xip_size: usize) -> Option<Vec<u8>> {
     let elf = ElfFile32::<LittleEndian>::parse(elf_data).ok()?;
     let segments = elf
         .elf_header()
@@ -262,7 +279,7 @@ pub fn boot_target_in_elf(elf_data: &[u8], xip_size: usize) -> Option<BootTarget
         }
         let filesz = phdr.p_filesz.get(LittleEndian) as usize;
         let paddr = phdr.p_paddr.get(LittleEndian);
-        let Some(start) = paddr.checked_sub(XIP_BASE).map(|offset| offset as usize) else {
+        let Some(start) = paddr.checked_sub(base).map(|offset| offset as usize) else {
             continue;
         };
         let Some(end) = start.checked_add(filesz) else {
@@ -281,7 +298,7 @@ pub fn boot_target_in_elf(elf_data: &[u8], xip_size: usize) -> Option<BootTarget
     for (start, data) in xip_segments {
         xip[start..start + data.len()].copy_from_slice(data);
     }
-    boot_target(&xip)
+    Some(xip)
 }
 
 #[cfg(test)]

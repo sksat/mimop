@@ -542,15 +542,15 @@ fn cpu_registers_returns_arm_snapshot_with_full_schema() {
 }
 
 #[test]
-fn cpu_registers_riscv_core0_falls_back_to_stub() {
+fn cpu_registers_riscv_core0() {
     use mimop_rp2350::system::{Arch, ArchSel, Rp2350System};
     let sys = Rp2350System::with_arch(ArchSel {
         core0: Arch::RiscV,
         core1: Arch::Arm,
     });
     let regs = sys.cpu_registers();
-    assert_eq!(regs.arch_name(), "RISC-V Hazard3 (stub)");
-    assert!(regs.iter_entries().is_empty());
+    assert_eq!(regs.arch_name(), "RISC-V Hazard3");
+    assert!(regs.get("a0").is_some());
     assert!(regs.get("r0").is_none());
 }
 
