@@ -62,6 +62,7 @@ function Workbench({
   pendingLink: boolean;
 }) {
   const emu = useEmulatorWorker(board, bootSession, pendingLink);
+  const [reserveNotice] = useState(Boolean(pendingLink || incomingShare || incomingError));
   const initializing = pendingLink || !emu.wasmReady;
   const [slow, setSlow] = useState(false);
   useEffect(() => {
@@ -231,7 +232,11 @@ function Workbench({
         sysClkHz={emu.sysClkHz}
         speed={emu.speed}
         targetSpeed={emu.targetSpeed}
-        run={emu.run}
+        run={() => {
+          if (incomingError) onDismissIncomingError();
+          if (incomingShare) shared.dismiss();
+          run();
+        }}
         pause={emu.pause}
         step={emu.step}
         reset={emu.reset}
@@ -282,7 +287,7 @@ function Workbench({
         />
       </section>
       <main className="workbench-main" data-view={view}>
-        <section className="board-surface">
+        <section className="board-surface" data-linked={reserveNotice}>
           <div className="notices">
             <Notices
               board={board}

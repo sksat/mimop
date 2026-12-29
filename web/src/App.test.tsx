@@ -732,6 +732,8 @@ describe("incoming share links", () => {
     expect(location.hash).toBe("");
     expect(screen.getByRole("button", { name: "Run" })).toBeEnabled();
     expect(screen.queryByRole("button", { name: "Pause" })).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Run" }));
+    expect(screen.queryByText(/Opened from a shared link/)).not.toBeInTheDocument();
   });
   it("keeps the saved board and empty state for an invalid link", async () => {
     localStorage.setItem("mimop:board", "arduino-uno");

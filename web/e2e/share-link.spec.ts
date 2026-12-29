@@ -76,6 +76,20 @@ for (const [board, id] of [
   });
 }
 
+test("a shared link notice clears on Run without covering or moving the board", async ({ page }) => {
+  await page.goto("/#v=1&board=pico&sample=rp2040-blink");
+  const notice = page.getByText(/Opened from a shared link/);
+  await expect(notice).toBeVisible();
+  const board = page.locator("[data-board-art]");
+  const before = await board.boundingBox();
+  const box = await page.locator(".notices .notice").boundingBox();
+  expect(box!.y + box!.height).toBeLessThanOrEqual(before!.y);
+  await page.getByRole("button", { name: "Run", exact: true }).click();
+  await expect(notice).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Pause" })).toBeVisible();
+  expect(await board.boundingBox()).toEqual(before);
+});
+
 test("invalid shared board leaves empty state usable", async ({ page }) => {
   await page.goto("/#v=1&board=nope");
   await expect(page.getByRole("alert")).toContainText("Unknown board");
