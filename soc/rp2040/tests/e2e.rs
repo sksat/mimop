@@ -3818,8 +3818,8 @@ fn exception_entry_bus_error_halts() {
     // Code at 0x20000000: NOP; B . (just something to run)
     load_instructions(&mut sys, 0x20000000, &[0xBF00, 0xE7FE]);
 
-    // Set SP to an address outside SRAM — stacking will fail
-    sys.core0.cpu.sp_main = 0x00000100; // ROM/unmapped — writes fail
+    // Put the frame in a bus hole. ROM silently discards writes (§2.6.1).
+    sys.core0.cpu.sp_main = 0x0001_0100;
 
     // Set up vector table and enable IRQ 0
     let vtor = 0x20010000u32;

@@ -656,6 +656,7 @@ impl ArbitratedBus {
     }
 }
 
+// §2.6.1. ROM accepts and discards writes, including TinyUSB's EP0 store at zero.
 impl BusAccessor<MasterId> for ArbitratedBus {
     fn read8(&mut self, ctx: &MasterId, address: u32) -> Result<u8, BusError> {
         self.inner.read8(ctx, address)
@@ -673,6 +674,9 @@ impl BusAccessor<MasterId> for ArbitratedBus {
         if !self.check_sram_write(address, ctx) {
             return Ok(()); // Contention — write suppressed
         }
+        if address < RP2040_MEMORY_MAP.rom_size as u32 {
+            return Ok(());
+        }
         self.inner.write8(ctx, address, value)?;
         if self.code_lines.hits(address, 1) {
             self.mark_stale_range(address, 1);
@@ -683,6 +687,9 @@ impl BusAccessor<MasterId> for ArbitratedBus {
     fn write16(&mut self, ctx: &MasterId, address: u32, value: u16) -> Result<(), BusError> {
         if !self.check_sram_write(address, ctx) {
             return Ok(()); // Contention — write suppressed
+        }
+        if address <= RP2040_MEMORY_MAP.rom_size as u32 - 2 {
+            return Ok(());
         }
         self.inner.write16(ctx, address, value)?;
         if self.code_lines.hits(address, 2) {
@@ -695,6 +702,9 @@ impl BusAccessor<MasterId> for ArbitratedBus {
         if !self.check_sram_write(address, ctx) {
             return Ok(()); // Contention — write suppressed
         }
+        if address <= RP2040_MEMORY_MAP.rom_size as u32 - 4 {
+            return Ok(());
+        }
         self.inner.write32(ctx, address, value)?;
         if self.code_lines.hits(address, 4) {
             self.mark_stale_range(address, 4);
@@ -706,6 +716,17 @@ impl BusAccessor<MasterId> for ArbitratedBus {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn rom_writes_do_not_fault_or_change_contents() {
+        let mut bus = ArbitratedBus::new();
+        bus.rom_mut().load(0, &0x12345678u32.to_le_bytes());
+        bus.write32(&MasterId::Cpu0, 0, 0).unwrap();
+        bus.write16(&MasterId::Cpu1, 2, 0).unwrap();
+        bus.write8(&MasterId::Dma, 1, 0).unwrap();
+        assert_eq!(bus.read32(&MasterId::Cpu0, 0), Ok(0x12345678));
+        assert!(bus.write32(&MasterId::Cpu0, 0x4000, 0).is_err());
+    }
 
     #[test]
     fn store_ranges_cover_written_lines() {
