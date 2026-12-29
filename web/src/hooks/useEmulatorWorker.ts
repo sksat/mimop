@@ -1,5 +1,6 @@
+import { TerminalSession } from "../terminal/session";
 import { decodeFrames, FrameLog } from "../ethernet/frames";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import type { Board } from "../wasm";
 import type { InputCapabilities } from "../recording/types";
 import { initialRecording, recordingReducer } from "../recording/log";
@@ -103,26 +104,7 @@ export function useEmulatorWorker(board: Board, bootSession?: BootSession) {
   const [sysClkHz, setSysClkHz] = useState(125_000_000);
   const [speed, setSpeed] = useState<number | undefined>(undefined);
   const [targetSpeed, setTargetSpeedState] = useState<SpeedTarget>("unlimited");
-  /**
-   * WF-D: one discrete `useState` per UART port, deliberately not a
-   * `Record<number, string>` or a single array in state.
-   *
-   * A record/array would be replaced wholesale on every append, so a
-   * byte arriving on UART1 would hand UART0's terminal a new prop
-   * identity too and re-render it. With separate slots the untouched
-   * port's string is referentially identical across the update, which
-   * is what lets the memoised `UartTerminal` skip the render.
-   *
-   * The slot count is `MAX_UART_PORTS`; `boards.test.ts` pins
-   * `BOARD_UART_PORTS` below it so no board can ask for a port that has
-   * nowhere to land.
-   */
-  const [uart0Output, setUart0Output] = useState("");
-  const [uart1Output, setUart1Output] = useState("");
-  const [uart2Output, setUart2Output] = useState("");
-  const [uartEpoch, setUartEpoch] = useState(0);
-  const [rttOutput, setRttOutput] = useState("");
-  const [hasDefmt, setHasDefmt] = useState(false);
+  const [terminals] = useState(() => new TerminalSession());
   const [rttAvailable, setRttAvailable] = useState<boolean | null>(null);
   const [ledOn, setLedOn] = useState<boolean | undefined>(undefined);
   const [ledMask, setLedMask] = useState<number>();
@@ -182,60 +164,6 @@ export function useEmulatorWorker(board: Board, bootSession?: BootSession) {
   );
 
   /**
-   * WF-D: port-indexed view of the discrete per-port state. `port` is
-   * the index, so `uartOutputs[1]` is UART1 regardless of which ports
-   * the current board exposes; a board without UART1 simply never
-   * produces events for that slot and it stays `""`.
-   *
-   * Memoised so the array identity only changes when one of the strings
-   * does — a consumer that spreads it into a dependency list does not
-   * re-run on every unrelated state update of the hook.
-   */
-  const uartOutputs = useMemo<readonly string[]>(
-    () => [uart0Output, uart1Output, uart2Output],
-    [uart0Output, uart1Output, uart2Output],
-  );
-
-  /**
-   * WF-D: route one `uart` event to its port's state slot.
-   *
-   * The `default` arm warns instead of dropping quietly. It is
-   * unreachable while the worker only drains `BOARD_UART_PORTS` (all
-   * entries `< MAX_UART_PORTS`), but "device output disappeared" is the
-   * single hardest symptom to diagnose from a screenshot, so the one
-   * case that could cause it says so on the console.
-   */
-  const appendUartOutput = useCallback((port: number, data: string) => {
-    switch (port) {
-      case 0:
-        setUart0Output((prev) => prev + data);
-        break;
-      case 1:
-        setUart1Output((prev) => prev + data);
-        break;
-      case 2:
-        setUart2Output((prev) => prev + data);
-        break;
-      default:
-        console.warn(
-          `useEmulatorWorker: dropped ${data.length} B of UART output for unhandled port ${port}`,
-        );
-    }
-  }, []);
-
-  /**
-   * WF-D: clear every port's terminal. Used by `loadElf` — the previous
-   * firmware's output must not bleed into the next one on any port, the
-   * mirror image of the worker's `discardAllUartTx()` / RX-queue reset.
-   */
-  const resetSessionOutput = useCallback(() => {
-    clearCapture();
-    setUart0Output("");
-    setUart1Output("");
-    setUart2Output("");
-  }, [clearCapture]);
-
-  /**
    * WF-G: the UART generation this hook expects to see on `uart` events.
    *
    * `loadElf` clears the terminals synchronously and then posts
@@ -254,6 +182,10 @@ export function useEmulatorWorker(board: Board, bootSession?: BootSession) {
    * identity check at the top of `onmessage` is what rejects those.
    */
   const uartEpochRef = useRef(0);
+  const resetSessionOutput = useCallback(() => {
+    clearCapture();
+    terminals.reset(uartEpochRef.current);
+  }, [clearCapture, terminals]);
 
   const workerRef = useRef<InstanceType<typeof EmulatorWorker> | null>(null);
 
@@ -284,9 +216,7 @@ export function useEmulatorWorker(board: Board, bootSession?: BootSession) {
     setRunning(false);
     setTick(0);
     uartEpochRef.current = 0;
-    setUartEpoch(0);
     resetSessionOutput();
-    setRttOutput("");
     setWorkerGeneration((n) => n + 1);
   }, [resetSessionOutput, clearReady]);
 
@@ -312,10 +242,7 @@ export function useEmulatorWorker(board: Board, bootSession?: BootSession) {
     setHaltReason(undefined);
     setTick(0);
     uartEpochRef.current += 1;
-    setUartEpoch(uartEpochRef.current);
     resetSessionOutput();
-    setRttOutput("");
-    setHasDefmt(false);
     setRttAvailable(null);
     setDebugSnapshotRaw(null);
     setGpio(undefined);
@@ -330,6 +257,7 @@ export function useEmulatorWorker(board: Board, bootSession?: BootSession) {
     workerRef.current = worker;
     // WF-G: a new worker's UART generation starts at 0 (see uartEpochRef).
     uartEpochRef.current = 0;
+    terminals.reset(0);
 
     worker.onmessage = (e: MessageEvent<WorkerEvent>) => {
       // WF-H: drop anything from a worker this hook has retired. A board
@@ -363,7 +291,7 @@ export function useEmulatorWorker(board: Board, bootSession?: BootSession) {
             recoveringRef.current = false;
             if (lastGoodLoadRef.current) {
               uartEpochRef.current = 1;
-              setUartEpoch(1);
+              terminals.reset(1);
               loadKindRef.current = "recovery";
               // A failed reload must surface as a load error, not leave
               // the workbench in Loading.
@@ -437,10 +365,7 @@ export function useEmulatorWorker(board: Board, bootSession?: BootSession) {
           lastGoodLoadRef.current = event.firmware !== null ? pendingRestoreFirmwareRef.current : null;
           pendingRestoreFirmwareRef.current = null;
           uartEpochRef.current = event.epoch;
-          setUartEpoch(event.epoch);
           resetSessionOutput();
-          setRttOutput("");
-          setHasDefmt(false);
           setRttAvailable(event.rtt);
           setLoaded(true);
           loadingRef.current = false;
@@ -462,9 +387,7 @@ export function useEmulatorWorker(board: Board, bootSession?: BootSession) {
         case "scenario_started":
           if (!dispatchScenario({ type: "message", event, epoch: uartEpochRef.current, compileRequestId: compileRequestRef.current })) break;
           uartEpochRef.current = event.epoch;
-          setUartEpoch(event.epoch);
           resetSessionOutput();
-          setRttOutput("");
           setTick(0);
           break;
         case "scenario_progress":
@@ -481,9 +404,7 @@ export function useEmulatorWorker(board: Board, bootSession?: BootSession) {
           clearScenarioStopTimer();
           if (event.epoch > uartEpochRef.current) {
             uartEpochRef.current = event.epoch;
-            setUartEpoch(event.epoch);
             resetSessionOutput();
-            setRttOutput("");
           }
           setTick(event.tick);
           break;
@@ -497,9 +418,7 @@ export function useEmulatorWorker(board: Board, bootSession?: BootSession) {
           clearScenarioStopTimer();
           if (event.epoch > uartEpochRef.current) {
             uartEpochRef.current = event.epoch;
-            setUartEpoch(event.epoch);
             resetSessionOutput();
-            setRttOutput("");
           }
           break;
         case "scenario_fatal":
@@ -586,7 +505,8 @@ export function useEmulatorWorker(board: Board, bootSession?: BootSession) {
             typeof event.epoch !== "number" ||
             event.epoch < uartEpochRef.current
           ) break;
-          appendUartOutput(event.port, event.data);
+          if (terminals.uart[event.port]) terminals.uart[event.port].append(event.data);
+          else console.warn(`useEmulatorWorker: dropped ${event.data.length} B of UART output for unhandled port ${event.port}`);
           break;
         case "rtt":
           // Same WF-G guard as `uart`: a load or reset clears the RTT
@@ -595,8 +515,7 @@ export function useEmulatorWorker(board: Board, bootSession?: BootSession) {
             typeof event.epoch !== "number" ||
             event.epoch < uartEpochRef.current
           ) break;
-          setRttOutput((prev) => prev + event.data);
-          if (event.format === "defmt") setHasDefmt(true);
+          terminals[event.format === "defmt" ? "defmt" : "rtt"].append(event.data);
           break;
         case "step_done":
           setTick(event.tick);
@@ -626,7 +545,7 @@ export function useEmulatorWorker(board: Board, bootSession?: BootSession) {
   // The worker is intentionally recreated only for a board switch or forced recovery.
   // Boot callbacks use refs and state setters, so later renders do not require a new worker.
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [board, workerGeneration, setWarning, appendUartOutput, setLoadBusy, resetSessionOutput, forceStopScenario, clearCapture, log]);
+  }, [board, workerGeneration, setWarning, terminals, setLoadBusy, resetSessionOutput, forceStopScenario, clearCapture, log]);
 
   const beginFileRead = useCallback(() => {
     if (loadInProgressRef.current || running || scenarioBusy()) return false;
@@ -655,10 +574,7 @@ export function useEmulatorWorker(board: Board, bootSession?: BootSession) {
     // WF-G: close the previous UART generation before clearing, so any
     // event still in flight from it is recognisably stale on arrival.
     uartEpochRef.current += 1;
-    setUartEpoch((epoch) => epoch + 1);
     resetSessionOutput();
-    setRttOutput("");
-    setHasDefmt(false);
     setRttAvailable(null);
     setWarning(null);
     setError(null);
@@ -936,12 +852,7 @@ export function useEmulatorWorker(board: Board, bootSession?: BootSession) {
     sysClkHz,
     speed,
     targetSpeed,
-    /** WF-D: per-port UART TX output, indexed by port number. */
-    uartOutputs,
-    /** Reset terminal disclosure state for each load or reset. */
-    uartEpoch,
-    rttOutput,
-    hasDefmt,
+    terminals,
     rttAvailable,
     warning,
     ledOn,

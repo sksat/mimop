@@ -1,13 +1,8 @@
-import { memo, useEffect, useMemo, useRef, useState } from "react";
+import { memo, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
+import type { TerminalPort } from "../terminal/session";
 
-const MAX_LENGTH = 100_000;
+const TRUNCATED = "...(truncated)\n";
 
-/**
- * UI-7: line-ending appended to every transmitted line. Matches the
- * conventions of most terminal emulators. `"none"` sends the raw text
- * only — useful for firmware that echoes each byte and terminates on
- * its own protocol byte (e.g. `\0`).
- */
 export type UartLineEnding = "lf" | "cr" | "crlf" | "none";
 
 const LINE_ENDING_LITERAL: Record<UartLineEnding, string> = {
@@ -18,7 +13,7 @@ const LINE_ENDING_LITERAL: Record<UartLineEnding, string> = {
 };
 
 interface UartTerminalProps {
-  output: string;
+  output: TerminalPort;
   label?: string;
   /**
    * UI-7: optional TX callback. When provided, the component renders a
@@ -47,7 +42,7 @@ interface UartTerminalProps {
    * caller that knows the port count owns the decision.
    */
   height?: number;
-  uartEpoch?: number;
+  hideEmpty?: boolean;
 }
 
 const DEFAULT_HEIGHT = 200;
@@ -59,76 +54,52 @@ function UartTerminalImpl({
   inputDisabled = false,
   defaultLineEnding = "lf",
   height = DEFAULT_HEIGHT,
-  uartEpoch,
+  hideEmpty,
 }: UartTerminalProps) {
   const textareaRef = useRef<HTMLTextAreaElement>(null);
-  const [expanded, setExpanded] = useState(output.length > 0);
-  const [unreadLines, setUnreadLines] = useState(0);
-  const [hasUnread, setHasUnread] = useState(false);
-  const userCollapsed = useRef(false);
+  const summary = useSyncExternalStore(output.observe, output.snapshot);
+  const { hasOutput, hasUnread, unreadLines } = summary;
+  const [choice, setChoice] = useState<{ epoch: number; open: boolean }>();
+  const expanded = choice?.epoch === summary.epoch ? choice.open : hasOutput;
   const atBottom = useRef(true);
-  const previousOutput = useRef(output);
-  const previousEpoch = useRef(uartEpoch);
-  useEffect(() => {
-    if (previousEpoch.current === uartEpoch) return;
-    previousEpoch.current = uartEpoch;
-    userCollapsed.current = false;
-    atBottom.current = true;
-    previousOutput.current = "";
-    // eslint-disable-next-line react-hooks/set-state-in-effect
-    setExpanded(false);
-    setUnreadLines(0);
-    setHasUnread(false);
-  }, [uartEpoch]);
-
-  const suffix = labelId(label);
-  const paneId = `uart-pane-${suffix}`;
+  const paneId = `uart-pane-${labelId(label)}`;
   const portName = label.replace(/ Output$/, "");
+  const visible = !hideEmpty || hasOutput;
 
-  // Output arrives asynchronously from the worker; disclosure and unread
-  // state must follow each new chunk without waiting for a user action.
-  useEffect(() => {
-    const previous = previousOutput.current;
-    previousOutput.current = output;
-    if (!output) {
-      if (previous) {
-        userCollapsed.current = false;
-        atBottom.current = true;
-        // eslint-disable-next-line react-hooks/set-state-in-effect
-        setExpanded(false);
-        setUnreadLines(0);
-        setHasUnread(false);
-      }
-      return;
-    }
-    if (output === previous) {
-      const el = textareaRef.current;
-      if (el && expanded && atBottom.current) el.scrollTop = el.scrollHeight;
-      return;
-    }
-    if (!previous && !userCollapsed.current) setExpanded(true);
-    if (
-      (userCollapsed.current && !expanded) ||
-      (expanded && !atBottom.current)
-    ) {
-      const added = output.startsWith(previous)
-        ? output.slice(previous.length)
-        : output;
-      setUnreadLines((count) => count + (added.match(/\n/g) ?? []).length);
-      setHasUnread(true);
-    }
+  useLayoutEffect(() => {
     const el = textareaRef.current;
-    if (el && expanded && atBottom.current) {
-      el.scrollTop = el.scrollHeight;
-    }
-  }, [output, expanded]);
+    if (!el) return;
+    const initial = output.text();
+    let prefix = output.truncated ? TRUNCATED.length : 0;
+    let trailingCR = initial.endsWith("\r");
+    el.value = (prefix ? TRUNCATED : "") + initial;
+    return output.subscribe(chunk => {
+      if (chunk === null) {
+        el.value = "";
+        prefix = 0;
+        trailingCR = false;
+        atBottom.current = true;
+        return;
+      }
+      // Textareas normalize CRLF even when the pair spans worker messages.
+      const text = trailingCR && chunk.startsWith("\n") ? chunk.slice(1) : chunk;
+      trailingCR = chunk.endsWith("\r");
+      const top = el.scrollTop;
+      el.setRangeText(text, el.textLength, el.textLength, "preserve");
+      if (output.truncated) {
+        el.setRangeText(TRUNCATED, 0, Math.max(prefix, el.textLength - output.limit), "preserve");
+        prefix = TRUNCATED.length;
+      }
+      el.scrollTop = atBottom.current ? el.scrollHeight : top;
+    });
+  }, [output, visible]);
 
-  const displayed =
-    output.length > MAX_LENGTH
-      ? "...(truncated)\n" + output.slice(-MAX_LENGTH)
-      : output;
+  useLayoutEffect(() => {
+    const el = textareaRef.current;
+    if (el && expanded && atBottom.current) el.scrollTop = el.scrollHeight;
+  }, [expanded, visible]);
 
-  const outputAriaLabel = useMemo(() => `${label} (output)`, [label]);
+  if (!visible) return null;
 
   return (
     <div className="uart-pane">
@@ -138,17 +109,13 @@ function UartTerminalImpl({
         aria-expanded={expanded}
         aria-controls={paneId}
         onClick={() => {
-          userCollapsed.current = expanded;
-          setExpanded(!expanded);
+          setChoice({ epoch: summary.epoch, open: !expanded });
           atBottom.current = true;
-          if (!expanded) {
-            setUnreadLines(0);
-            setHasUnread(false);
-          }
+          output.follow(!expanded);
         }}
       >
         <span className="uart-label">{portName}</span>
-        {!output && <span className="uart-empty">No output yet</span>}
+        {!hasOutput && <span className="uart-empty">No output yet</span>}
         {hasUnread && (
           <span className="uart-unread">
             New output
@@ -166,16 +133,12 @@ function UartTerminalImpl({
           ref={textareaRef}
           className="uart-output"
           readOnly
-          value={displayed}
-          aria-label={outputAriaLabel}
+          aria-label={`${label} (output)`}
           onScroll={(event) => {
             const el = event.currentTarget;
             atBottom.current =
               el.scrollHeight - el.clientHeight - el.scrollTop <= 2;
-            if (atBottom.current) {
-              setUnreadLines(0);
-              setHasUnread(false);
-            }
+            output.follow(atBottom.current);
           }}
           style={{ height }}
         />
@@ -192,18 +155,6 @@ function UartTerminalImpl({
   );
 }
 
-/**
- * WF-D: memoised so a byte arriving on one UART does not re-render the
- * other port's terminal.
- *
- * This is only worth anything because the surrounding wiring keeps the
- * props referentially stable: `useEmulatorWorker` holds discrete state
- * per port (an untouched port's `output` string is identical across the
- * update) and the workbench builds one `onSend` closure per port once,
- * outside render. Either of those regressing to a fresh identity per
- * render would make `memo` a pure cost — see the isolation test in
- * `UartTerminal.test.tsx`.
- */
 export const UartTerminal = memo(UartTerminalImpl);
 
 /**

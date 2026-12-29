@@ -39,7 +39,57 @@ function simulateEvent(event: WorkerEvent) {
   });
 }
 
+import { useApplySharedState } from "./useApplySharedState";
+import type { SharedState } from "../share/link";
+
 describe("useEmulatorWorker", () => {
+  it.each([
+    ["firmware", 2], ["Reset", 2], ["Load state", 2],
+    ["scenario start", 2], ["scenario stop", 2], ["board", 0],
+    ["shared settings", 1], ["shared ELF", 2], ["shared state", 2],
+  ] as const)("%s leaves terminal epoch %i", async (operation, expected) => {
+    const bytes = new Uint8Array([1]);
+    const { result, rerender } = renderHook(({ board, share }: { board: Board; share?: SharedState }) => {
+      const emu = useEmulatorWorker(board);
+      useApplySharedState(share, emu, { loadFile: emu.loadElf, loadSampleById: async () => false });
+      return emu;
+    }, { initialProps: { board: "pico" } as { board: Board; share?: SharedState } });
+    simulateEvent({ type: "init_done", sysClkHz: 125_000_000, inputs: emptyInputs });
+    act(() => result.current.loadElf(bytes));
+    simulateEvent({ type: "load_done", rtt: false });
+    const start = () => {
+      act(() => result.current.runScenario("", { seed: "0" }));
+      simulateEvent({ type: "scenario_started", epoch: 2 });
+    };
+    if (operation === "scenario stop") start();
+    simulateEvent({ type: "uart", port: 0, data: "old", epoch: result.current.terminals.uart[0].snapshot().epoch });
+    const apply = (fields: Partial<SharedState>) =>
+      rerender({ board: "pico", share: { board: "pico", v: 2, ...fields } });
+    switch (operation) {
+      case "firmware": act(() => result.current.loadElf(bytes)); break;
+      case "Reset": act(() => result.current.reset()); break;
+      case "board": rerender({ board: "pico2" }); break;
+      case "scenario start": start(); break;
+      case "scenario stop":
+        act(() => result.current.stopScenario());
+        simulateEvent({ type: "scenario_stopped", epoch: 2, tick: 10 });
+        break;
+      case "shared settings": apply({ speed: "unlimited" }); break;
+      case "shared ELF": apply({ elf: { bytes, name: "a.elf" } }); break;
+      case "shared state":
+      case "Load state":
+        if (operation === "shared state") apply({ state: bytes });
+        else act(() => { void result.current.restoreState(bytes); });
+        expect(mockWorker.postMessage).toHaveBeenLastCalledWith(expect.objectContaining({ type: "restore_state" }));
+        expect(result.current.terminals.uart[0].text()).toBe("old");
+        await act(async () => simulateEvent({ type: "state_restored", epoch: 2, tick: 42, firmware: null, rtt: null }));
+    }
+    const { uart, rtt, defmt } = result.current.terminals;
+    for (const port of [...uart, rtt, defmt]) expect(port.snapshot().epoch).toBe(expected);
+    expect(uart[0].text()).toBe(["shared settings", "scenario stop"].includes(operation) ? "old" : "");
+  });
+
+
   it("replays tab settings only to a matching SoC on init and reflects boot events", () => {
     const info = { soc: "rp2040" as const, sha256: "a".repeat(64), known: null, version: 3, stepping: "B2" };
     const bytes = new Uint8Array([7]);
@@ -297,8 +347,8 @@ describe("useEmulatorWorker", () => {
       epoch: undefined as unknown as number,
     });
     simulateEvent({ type: "warning", message: "old", epoch: 0 });
-    expect(result.current.uartOutputs[0]).toBe("");
-    expect(result.current.rttOutput).toBe("");
+    expect(result.current.terminals.uart[0].text()).toBe("");
+    expect(result.current.terminals.rtt.text()).toBe("");
     expect(result.current.warning).toBeNull();
     simulateEvent({ type: "warning", message: "current", epoch: 1 });
     expect(result.current.warning).toBe("current");
@@ -350,17 +400,17 @@ describe("useEmulatorWorker", () => {
     expect(result.current.tick).toBe(42);
     act(() => result.current.reset());
     expect(mockWorker.postMessage).toHaveBeenLastCalledWith({ type: "reset" });
-    expect(result.current.uartOutputs[0]).toBe("");
-    expect(result.current.rttOutput).toBe("");
+    expect(result.current.terminals.uart[0].text()).toBe("");
+    expect(result.current.terminals.rtt.text()).toBe("");
     expect(result.current.fileName).toBe("good.elf");
     // Run / Step stay disabled until the reload is confirmed, like a load.
     expect(result.current.loaded).toBe(false);
     expect(result.current.uiState).toBe("loading");
     simulateEvent({ type: "uart", port: 0, data: "stale", epoch: 1 });
-    expect(result.current.uartOutputs[0]).toBe("");
+    expect(result.current.terminals.uart[0].text()).toBe("");
     // RTT drained before the reset is just as stale as UART bytes.
     simulateEvent({ type: "rtt", data: "stale RTT", format: "raw", epoch: 1 });
-    expect(result.current.rttOutput).toBe("");
+    expect(result.current.terminals.rtt.text()).toBe("");
     simulateEvent({ type: "load_done", rtt: false });
     expect(result.current.uiState).toBe("ready");
     expect(result.current.tick).toBe(0);
@@ -654,23 +704,17 @@ describe("useEmulatorWorker", () => {
     simulateEvent({ type: "init_done", sysClkHz: 125_000_000, inputs: emptyInputs });
 
     simulateEvent({ type: "uart", port: 0, data: "hello", epoch: 0 });
-    expect(result.current.uartOutputs[0]).toBe("hello");
+    expect(result.current.terminals.uart[0].text()).toBe("hello");
 
     simulateEvent({ type: "uart", port: 0, data: " world", epoch: 0 });
-    expect(result.current.uartOutputs[0]).toBe("hello world");
+    expect(result.current.terminals.uart[0].text()).toBe("hello world");
   });
 
   // ---- WF-D: per-port UART output ----
 
   it("exposes exactly MAX_UART_PORTS output slots", () => {
-    // The hook's discrete `useState` slots are the physical realisation
-    // of MAX_UART_PORTS, and boards.test.ts validates BOARD_UART_PORTS
-    // against that same constant. Without this assertion, raising the
-    // constant to admit another UART would let boards.test.ts bless a
-    // port the hook has nowhere to store — output drained by the worker
-    // and then silently dropped.
     const { result } = renderHook(() => useEmulatorWorker("pico"));
-    expect(result.current.uartOutputs).toHaveLength(MAX_UART_PORTS);
+    expect(result.current.terminals.uart).toHaveLength(MAX_UART_PORTS);
   });
 
   it("isolates Blue Pill USART3 and clears it on reload", () => {
@@ -678,9 +722,9 @@ describe("useEmulatorWorker", () => {
     simulateEvent({ type: "ready" });
     simulateEvent({ type: "init_done", sysClkHz: 8_000_000, inputs: emptyInputs });
     simulateEvent({ type: "uart", port: 2, data: "three", epoch: 0 });
-    expect(result.current.uartOutputs).toEqual(["", "", "three"]);
+    expect(result.current.terminals.uart.map(port => port.text())).toEqual(["", "", "three"]);
     act(() => result.current.loadElf(new Uint8Array([1])));
-    expect(result.current.uartOutputs).toEqual(["", "", ""]);
+    expect(result.current.terminals.uart.map(port => port.text())).toEqual(["", "", ""]);
   });
 
   it("accumulates UART1 output in its own slot", () => {
@@ -691,7 +735,7 @@ describe("useEmulatorWorker", () => {
     simulateEvent({ type: "uart", port: 1, data: "one", epoch: 0 });
     simulateEvent({ type: "uart", port: 1, data: "-two", epoch: 0 });
 
-    expect(result.current.uartOutputs[1]).toBe("one-two");
+    expect(result.current.terminals.uart[1].text()).toBe("one-two");
   });
 
   it("keeps ports isolated — UART1 traffic never lands in UART0", () => {
@@ -702,26 +746,21 @@ describe("useEmulatorWorker", () => {
     simulateEvent({ type: "uart", port: 0, data: "zero", epoch: 0 });
     simulateEvent({ type: "uart", port: 1, data: "one", epoch: 0 });
 
-    expect(result.current.uartOutputs[0]).toBe("zero");
-    expect(result.current.uartOutputs[1]).toBe("one");
+    expect(result.current.terminals.uart[0].text()).toBe("zero");
+    expect(result.current.terminals.uart[1].text()).toBe("one");
   });
 
-  it("leaves the other port's string referentially identical", () => {
-    // WF-D: the reason for discrete useState per port rather than a
-    // Record/array in state. A record would be rebuilt on every append,
-    // handing the untouched port's terminal a new prop identity and
-    // re-rendering it — which is exactly what memoising UartTerminal is
-    // supposed to avoid.
+  it("leaves the other port referentially identical", () => {
     const { result } = renderHook(() => useEmulatorWorker("pico"));
     simulateEvent({ type: "ready" });
     simulateEvent({ type: "init_done", sysClkHz: 125_000_000, inputs: emptyInputs });
 
     simulateEvent({ type: "uart", port: 0, data: "stable", epoch: 0 });
-    const port0Before = result.current.uartOutputs[0];
+    const port0Before = result.current.terminals.uart[0];
 
     simulateEvent({ type: "uart", port: 1, data: "churn", epoch: 0 });
 
-    expect(result.current.uartOutputs[0]).toBe(port0Before);
+    expect(result.current.terminals.uart[0]).toBe(port0Before);
   });
 
   it("warns instead of silently dropping output for an unhandled port", () => {
@@ -738,8 +777,8 @@ describe("useEmulatorWorker", () => {
 
       expect(warn).toHaveBeenCalledWith(expect.stringContaining("port 7"));
       // And it must not have been misrouted into a real port's pane.
-      expect(result.current.uartOutputs[0]).toBe("");
-      expect(result.current.uartOutputs[1]).toBe("");
+      expect(result.current.terminals.uart[0].text()).toBe("");
+      expect(result.current.terminals.uart[1].text()).toBe("");
     } finally {
       warn.mockRestore();
     }
@@ -808,8 +847,8 @@ describe("useEmulatorWorker", () => {
     // WF-D: every port's terminal clears, not just UART0 — a stale
     // UART1 tail surviving the load would look like the new firmware
     // printing something it never printed.
-    expect(result.current.uartOutputs[0]).toBe("");
-    expect(result.current.uartOutputs[1]).toBe("");
+    expect(result.current.terminals.uart[0].text()).toBe("");
+    expect(result.current.terminals.uart[1].text()).toBe("");
   });
 
   // ---- WF-G: stale UART events across a firmware reload ----
@@ -833,12 +872,12 @@ describe("useEmulatorWorker", () => {
     simulateEvent({ type: "uart", port: 0, data: "stale tail", epoch: 0 });
     simulateEvent({ type: "uart", port: 1, data: "stale uart1", epoch: 0 });
 
-    expect(result.current.uartOutputs[0]).toBe("");
-    expect(result.current.uartOutputs[1]).toBe("");
+    expect(result.current.terminals.uart[0].text()).toBe("");
+    expect(result.current.terminals.uart[1].text()).toBe("");
 
     // Post-reload output carries the new generation and is kept.
     simulateEvent({ type: "uart", port: 0, data: "fresh", epoch: 1 });
-    expect(result.current.uartOutputs[0]).toBe("fresh");
+    expect(result.current.terminals.uart[0].text()).toBe("fresh");
   });
 
   it("keeps accepting output after two consecutive loads", () => {
@@ -853,10 +892,10 @@ describe("useEmulatorWorker", () => {
     act(() => result.current.loadElf(new Uint8Array([2])));
 
     simulateEvent({ type: "uart", port: 0, data: "first load", epoch: 1 });
-    expect(result.current.uartOutputs[0]).toBe("");
+    expect(result.current.terminals.uart[0].text()).toBe("");
 
     simulateEvent({ type: "uart", port: 0, data: "second load", epoch: 2 });
-    expect(result.current.uartOutputs[0]).toBe("second load");
+    expect(result.current.terminals.uart[0].text()).toBe("second load");
   });
 
   it("resets the expected generation when the worker is replaced", () => {
@@ -876,7 +915,7 @@ describe("useEmulatorWorker", () => {
     simulateEvent({ type: "init_done", sysClkHz: 16_000_000, inputs: emptyInputs });
 
     simulateEvent({ type: "uart", port: 0, data: "new board", epoch: 0 });
-    expect(result.current.uartOutputs[0]).toBe("new board");
+    expect(result.current.terminals.uart[0].text()).toBe("new board");
   });
 
   it("ignores events from the replaced worker after a board switch", () => {
@@ -911,10 +950,10 @@ describe("useEmulatorWorker", () => {
     late({ type: "error", message: "old worker error" });
     late({ type: "ready" });
 
-    expect(result.current.uartOutputs[0]).toBe("");
-    expect(result.current.uartOutputs[1]).toBe("");
-    expect(result.current.rttOutput).toBe("");
-    expect(result.current.hasDefmt).toBe(false);
+    expect(result.current.terminals.uart[0].text()).toBe("");
+    expect(result.current.terminals.uart[1].text()).toBe("");
+    expect(result.current.terminals.rtt.text()).toBe("");
+    expect(result.current.terminals.defmt.snapshot().hasOutput).toBe(false);
     expect(result.current.error).toBeNull();
     expect(result.current.sysClkHz).toBe(16_000_000);
     // A stale `ready` must not re-init the new worker with the old board.
@@ -923,8 +962,8 @@ describe("useEmulatorWorker", () => {
     // The live worker is unaffected by the guard.
     simulateEvent({ type: "uart", port: 0, data: "uno", epoch: 0 });
     simulateEvent({ type: "rtt", data: "uno rtt", format: "raw", epoch: 0 });
-    expect(result.current.uartOutputs[0]).toBe("uno");
-    expect(result.current.rttOutput).toBe("uno rtt");
+    expect(result.current.terminals.uart[0].text()).toBe("uno");
+    expect(result.current.terminals.rtt.text()).toBe("uno rtt");
   });
 
   it("terminates worker on unmount", () => {

@@ -479,21 +479,15 @@ function Workbench({
             {uartPorts.map((port) => (
               <UartTerminal
                 key={port}
-                uartEpoch={emu.uartEpoch}
                 label={`UART${port} Output`}
-                output={emu.uartOutputs[port] ?? ""}
+                output={emu.terminals.uart[port]}
                 height={uartHeight}
                 onSend={sendToPort.get(port)}
                 inputDisabled={scenarioBusy}
               />
             ))}
-            {emu.rttOutput && (
-              <UartTerminal
-                output={emu.rttOutput}
-                height={uartHeight}
-                label={emu.hasDefmt ? "defmt Output" : "RTT Output"}
-              />
-            )}
+            <UartTerminal output={emu.terminals.rtt} height={uartHeight} label="RTT Output" hideEmpty />
+            <UartTerminal output={emu.terminals.defmt} height={uartHeight} label="defmt Output" hideEmpty />
             {emu.rttAvailable === false && (
               <p className="rtt-capability">
                 RTT: not used by this firmware (no _SEGGER_RTT symbol)

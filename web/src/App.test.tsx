@@ -1,4 +1,9 @@
-import { render, screen, fireEvent, waitFor } from "@testing-library/react";
+import { TerminalSession } from "./terminal/session";
+import { PicoBoard } from "./components/board/Pico";
+import { Controls } from "./components/Controls";
+vi.mock("./components/board/Pico", { spy: true });
+vi.mock("./components/Controls", { spy: true });
+import { act, render, screen, fireEvent, waitFor } from "@testing-library/react";
 import { describe, it, expect, beforeEach, vi } from "vitest";
 import App from "./App";
 import { BOARDS, BOARD_UART_PORTS } from "./boards";
@@ -13,6 +18,7 @@ import { initialScenarioClientState } from "./hooks/scenarioClient";
  * resets it so a test's overrides never leak into the next one.
  */
 const hookState = {
+  terminals: new TerminalSession(),
   loaded: false,
   inputCaps: undefined as { gpioDriveLo: number; gpioDriveHi: number; buttons: string[]; adcChannels: number; uartPorts: number; ethernet: boolean; reset: boolean } | undefined,
   recording: undefined as RecordingState | undefined,
@@ -20,10 +26,7 @@ const hookState = {
   tick: 0,
   sendBoardInput: vi.fn(),
   uiState: null as string | null,
-  uartEpoch: 0,
   rttAvailable: null as boolean | null,
-  uartOutputs: ["", ""] as readonly string[],
-  rttOutput: "",
   error: null as string | null,
   warning: null as string | null,
   sampleError: null as string | null,
@@ -58,6 +61,7 @@ vi.mock("./hooks/useSampleLoader", () => ({
 // stub the hook with a ready, idle emulator.
 vi.mock("./hooks/useEmulatorWorker", () => ({
   useEmulatorWorker: () => ({
+    terminals: hookState.terminals,
     wasmReady: true,
     loaded: hookState.loaded,
     inputCaps: hookState.inputCaps,
@@ -80,11 +84,7 @@ vi.mock("./hooks/useEmulatorWorker", () => ({
     sysClkHz: 125_000_000,
     speed: undefined,
     targetSpeed: "unlimited" as const,
-    uartOutputs: hookState.uartOutputs,
-    uartEpoch: hookState.uartEpoch,
     rttAvailable: hookState.rttAvailable,
-    rttOutput: hookState.rttOutput,
-    hasDefmt: false,
     ledOn: false,
     ledRgb: undefined,
     gpio: undefined,
@@ -144,10 +144,8 @@ beforeEach(() => {
   hookState.tick = 0;
   hookState.sendBoardInput = vi.fn();
   hookState.uiState = null;
-  hookState.uartEpoch = 0;
   hookState.rttAvailable = null;
-  hookState.uartOutputs = ["", ""];
-  hookState.rttOutput = "";
+  hookState.terminals = new TerminalSession();
   hookState.error = null;
   hookState.warning = null;
   hookState.sampleError = null;
@@ -210,7 +208,7 @@ describe("workbench focus and terminal state", () => {
     fireEvent.change(screen.getByRole("combobox", { name: "Line ending" }), {
       target: { value: "crlf" },
     });
-    hookState.uartEpoch = 1;
+    act(() => hookState.terminals.reset(1));
     rerender(<App />);
     expect(screen.getByRole("button", { name: /UART0/ })).toHaveAttribute(
       "aria-expanded",
@@ -315,12 +313,13 @@ describe("App board routing", () => {
   });
 
   it("selects Blue Pill with three independent UART panes", () => {
-    hookState.uartOutputs = ["first", "second", "third"];
+    const outputs = ["first", "second", "third"];
+    outputs.forEach((text, port) => hookState.terminals.uart[port].append(text));
     const { container } = render(<App />);
     expect(screen.getByRole("option", { name: "Blue Pill (STM32F103C8)" })).toBeDefined();
     fireEvent.change(screen.getByLabelText("Board"), { target: { value: "blue-pill" } });
     expect(boardArt(container)).toBe("blue-pill");
-    hookState.uartOutputs.forEach((output, port) => {
+    outputs.forEach((output, port) => {
       expect(screen.getByLabelText(`UART${port} Output (output)`)).toHaveValue(output);
     });
   });
@@ -505,9 +504,24 @@ describe("WF-D: stacked UART panes", () => {
     }
   });
 
+  it("does not redraw the board or controls on UART traffic", () => {
+    openOn("pico");
+    render(<App />);
+    expect(PicoBoard).toHaveBeenCalled();
+    expect(Controls).toHaveBeenCalled();
+    vi.mocked(PicoBoard).mockClear();
+    vi.mocked(Controls).mockClear();
+    act(() => hookState.terminals.uart[0].append("first"));
+    act(() => hookState.terminals.uart[0].append(" second"));
+    expect(screen.getByLabelText("UART0 Output (output)")).toHaveValue("first second");
+    expect(PicoBoard).not.toHaveBeenCalled();
+    expect(Controls).not.toHaveBeenCalled();
+  });
+
   it("routes each port's output to its own pane", () => {
     openOn("pico");
-    hookState.uartOutputs = ["zero-side", "one-side"];
+    const outputs = ["zero-side", "one-side"];
+    outputs.forEach((text, port) => hookState.terminals.uart[port].append(text));
     render(<App />);
     expect(screen.getByLabelText("UART0 Output (output)")).toHaveValue(
       "zero-side",
@@ -594,7 +608,7 @@ describe("WF-D: stacked UART panes", () => {
     // path, so it must not sprout a Send box just because its
     // neighbours have one.
     openOn("pico");
-    hookState.rttOutput = "rtt says hi";
+    hookState.terminals.rtt.append("rtt says hi");
     render(<App />);
 
     expect(screen.getByLabelText("RTT Output (output)")).toHaveValue(

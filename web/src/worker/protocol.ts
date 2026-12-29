@@ -1,3 +1,4 @@
+import type { TerminalChunk } from "../terminal/session";
 import type { BusDeviceInfo } from "../devices/busDevices";
 /** Target emulation speed: a multiplier (e.g. 1.0 = realtime) or "unlimited". */
 import type { InputCapabilities, RecordedAction, RecordedInput } from "../recording/types";
@@ -201,9 +202,9 @@ export type WorkerEvent =
    * `uart` and `rtt` alike) are instead rejected by the hook's
    * worker-identity check in `onmessage`.
    */
-  | { type: "uart"; port: number; data: string; epoch: number }
+  | { type: "uart"; port: number; data: TerminalChunk; epoch: number }
   /** Same `epoch` as `uart`: RTT drained before a load/reset is stale. */
-  | { type: "rtt"; data: string; format: "defmt" | "raw"; epoch: number }
+  | { type: "rtt"; data: TerminalChunk; format: "defmt" | "raw"; epoch: number }
   | {
       type: "step_done";
       tick: number;
