@@ -6,7 +6,14 @@ use mimop_stm32_mainline::{
 
 impl PollBus for Stm32h743Bus {
     type Chip = crate::chip::Stm32h743;
+    #[inline(always)]
     fn peek(&self, address: u32, width: usize) -> Option<u32> {
+        if width == 4
+            && !self.flash_if.attention()
+            && let Some(word) = self.flash_word(address)
+        {
+            return Some(word);
+        }
         if !(1..=4).contains(&width) {
             return None;
         }

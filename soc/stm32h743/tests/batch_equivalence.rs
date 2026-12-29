@@ -194,3 +194,13 @@ fn flash_poll_and_store_boundaries() {
     s.cpu_mut().r[1] = 0x08000800;
     check_poll(&s, 8, 0);
 }
+
+#[test]
+fn poll_branch_in_last_flash_halfword() {
+    let mut s = program(&[]);
+    // LDR r1, [r0] followed by a branch back to the load.
+    s.bus_mut().load_flash(0x1f_fffc, &[0x01, 0x68, 0xfd, 0xe7]);
+    s.cpu_mut().set_pc(0x081f_fffc);
+    s.cpu_mut().r[0] = 0x5802_4400;
+    check_poll(&s, 500, 400);
+}

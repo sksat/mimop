@@ -8,7 +8,7 @@ use mimop_cortex_m::mainline::{
     MainlineProfile,
     decode_cache::{DecodeCache, InsnFlags},
     execute::FusedState,
-    fetch_policy::DirectFetch,
+    fetch_policy::FetchPolicy,
     state::{CpuState, ExecMode},
 };
 
@@ -227,6 +227,18 @@ impl<B: MainlineBus> BusAccessor<()> for Probe<'_, B> {
     }
 }
 
+// Execute exactly the bytes that matched the warmed cache entry.
+struct LapFetch(u32);
+
+impl<B: MainlineBus> FetchPolicy<(), Probe<'_, B>> for LapFetch {
+    fn word(&mut self, _: &Probe<'_, B>, _: &(), _: u32) -> Option<u32> {
+        Some(self.0)
+    }
+    fn halfword(&mut self, _: &Probe<'_, B>, _: &(), _: u32) -> Option<u16> {
+        None
+    }
+}
+
 /// Return the number of instruction ticks that can be skipped.
 #[cold]
 #[inline(never)]
@@ -265,10 +277,16 @@ where
     let mut lap = None;
     for i in 0..16 {
         let pc = sim.pc();
-        let Some(hw1) = bus.peek(pc, 2).map(|v| v as u16) else {
-            break;
+        let (hw1, hw2) = if let Some(word) = bus.peek(pc, 4) {
+            (word as u16, Some((word >> 16) as u16))
+        } else {
+            // A narrow instruction may occupy the last readable halfword.
+            let Some(hw1) = bus.peek(pc, 2) else { break };
+            (
+                hw1 as u16,
+                bus.peek(pc.wrapping_add(2), 2).map(|v| v as u16),
+            )
         };
-        let hw2 = bus.peek(pc.wrapping_add(2), 2).map(|v| v as u16);
         if !cache.contains_fetched(pc, hw1, hw2) {
             break;
         }
@@ -281,7 +299,7 @@ where
                 &(),
                 &mut (),
                 cache,
-                &mut DirectFetch,
+                &mut LapFetch(u32::from(hw1) | u32::from(hw2.unwrap_or(0)) << 16),
                 &mut FusedState::new(),
             );
         if outcome.is_fault()
