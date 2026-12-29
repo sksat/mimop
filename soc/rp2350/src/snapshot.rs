@@ -275,12 +275,8 @@ pub struct DmaSnapshot {
 /// pre-FUNCSEL outputs (distinct from `Snapshot::gpio` which is the
 /// resolved post-mux view).
 ///
-/// Deliberately omitted from this compact view (read directly via
-/// `PioBlock::read_reg` when needed): the RP2350-only `GPIOBASE` (0x168)
-/// and `RXFx_PUTGETy` mailbox (0x128..0x164), and `INSTR_MEM` (32 × u16
-/// per block — see `PioSnapshot` for the latter's rationale). These are
-/// rare-touch state whose per-tick cost in `SnapshotRecorder` would dwarf
-/// the rest of the snapshot.
+/// GPIOBASE maps the relative pad words to system pins. RX storage and
+/// instruction memory remain available through MMIO to keep snapshots small.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct PioBlockSnapshot {
     /// System pin corresponding to bit zero of the block-relative pad words.

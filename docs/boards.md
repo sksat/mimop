@@ -98,8 +98,9 @@ On the RP2040 and RP2350, firmware writes flash by calling functions in the
   ROM function or the second core.
 - On the Cortex-M33, pico-sdk 2.3.1 firmware runs unmodified. The Embassy
   `usb_serial` example also runs with the `rp235xa` feature.
-- PIO runs the RP2040 instruction set. The RP2350 additions (new instructions,
-  `GPIOBASE` for GPIO 16–47, random access to the RX FIFO) are missing.
+- All three PIO blocks support version 1 instructions, linked interrupts,
+  synchronized starts, random RX FIFO access and `GPIOBASE` for GPIO16–47.
+  ACCESSCTRL permissions do not isolate PIO blocks or mask GPIO inputs.
 - The double-precision coprocessor covers part of its operations. HSTX lacks
   TMDS encoding.
 - SPI and I2C work as master only. UART flow control (RTS and CTS) has no effect.
