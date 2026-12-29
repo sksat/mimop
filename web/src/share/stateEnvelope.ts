@@ -38,7 +38,7 @@ export function peekStateEnvelope(bytes: Uint8Array): StateEnvelopeHeader {
     const length = new DataView(value.buffer, value.byteOffset, 8).getBigUint64(0, true);
     return length > BigInt(Number.MAX_SAFE_INTEGER) ? Infinity : Number(length);
   };
-  if (new TextDecoder().decode(take(8)) !== "ESSIUNST") throw new StateEnvelopeError("Bad state envelope magic.");
+  if (new TextDecoder().decode(take(8)) !== "MIMOPSAV") throw new StateEnvelopeError("Bad state envelope magic.");
   const version = u16();
   if (version !== 2) throw new StateEnvelopeError(`Unsupported state envelope version ${version}.`);
   const codec = u8();

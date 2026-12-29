@@ -1,5 +1,5 @@
 export function stateEnvelope(id = "rp-pico", codec = 1, payload = new Uint8Array([7])): Uint8Array {
-  const bytes: number[] = [...new TextEncoder().encode("ESSIUNST"), 2, 0, codec, 1, 0, 0, 0];
+  const bytes: number[] = [...new TextEncoder().encode("MIMOPSAV"), 2, 0, codec, 1, 0, 0, 0];
   const field = (value: string) => { const data = [...new TextEncoder().encode(value)]; bytes.push(data.length, 0, ...data); };
   field(id);
   field("");

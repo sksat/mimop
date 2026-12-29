@@ -3,7 +3,7 @@
 use serde::{Serialize, de::DeserializeOwned};
 use sha2::{Digest, Sha256};
 
-const MAGIC: &[u8; 8] = b"ESSIUNST";
+const MAGIC: &[u8; 8] = b"MIMOPSAV";
 const VERSION: u16 = 2;
 const CODEC_POSTCARD: u8 = 1;
 const CODEC_ZSTD: u8 = 2;
