@@ -32,6 +32,7 @@ test.beforeEach(async ({ page }) => {
   await page.goto("/");
   await page.evaluate(() => localStorage.removeItem("mimop:board"));
   await page.goto("/");
+  await page.locator(".workbench:not([inert])").waitFor();
 });
 
 test("mobile toolbar, bounded board, and debug keyboard flow", async ({ page, isMobile }) => {

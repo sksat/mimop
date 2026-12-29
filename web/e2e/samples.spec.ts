@@ -92,7 +92,8 @@ for (const board of [
   )) {
     test(`${board}: ${sample.id}`, async ({ page }) => {
       await page.goto("/?board=pico");
-      await page.getByLabel("Board").selectOption(board);
+      await page.getByRole("combobox", { name: "Board", exact: true }).selectOption(board);
+      await page.locator(".workbench:not([inert])").waitFor();
       const status = page.getByRole("status", { name: "Emulator state" });
       await expect(page.getByRole("combobox", { name: "Board" })).toHaveValue(board);
       await expect(status).toHaveText("No firmware");

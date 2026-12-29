@@ -6,7 +6,7 @@ function toolbarCollisions(page: Page) {
   return page.getByRole("group", { name: "Emulator controls" }).evaluate((toolbar) => {
     const items = [...toolbar.querySelectorAll<HTMLElement>(
       "button, select, h1, .elf-drop-message, .tick-display, .emulator-state, .boot-badge",
-    )].filter(element => !element.closest("[popover]")).map((element) => ({ name: element.textContent!.slice(0, 24), box: element.getBoundingClientRect() }))
+    )].filter(element => !element.closest("[popover]")).map((element) => ({ name: element.getAttribute("aria-label") ?? element.textContent!.trim().slice(0, 24), box: element.getBoundingClientRect() }))
       .filter(({ box }) => box.width > 1 && box.height > 1);
     const bounds = toolbar.getBoundingClientRect();
     const slack = 0.5;
@@ -35,12 +35,18 @@ for (const board of ["pico", "nucleo-h743zi2"]) {
     await page.keyboard.press("Escape");
     await check("no firmware");
     await firmwareMenu(page);
-    await page.locator(".elf-sample-row").first().click();
+    const sample = page.locator(".elf-sample-row").first();
+    const title = await sample.getAttribute("aria-label");
+    await sample.click();
     await expect(page.getByRole("status", { name: "Emulator state" })).toHaveText("Ready");
     await check("ready");
     await page.getByRole("button", { name: "Run", exact: true }).click();
     await expect(page.getByRole("status", { name: "Emulator state" })).toHaveText("Running");
     await check("running");
+    await firmwareMenu(page);
+    await expect(page.locator(".elf-sample-row[aria-current=true]")).toHaveAttribute("aria-label", title!);
+    await expect(page.locator('.elf-sample-row:not([aria-disabled=true])')).toHaveCount(0);
+    await expect(page.getByRole("button", { name: "Save state" })).toBeInViewport();
   });
 }
 

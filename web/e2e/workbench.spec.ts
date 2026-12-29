@@ -3,6 +3,7 @@ import { loadExample, run, pause, uartText } from "./app";
 
 test("Blink starts in one action with the open terminal", async ({ page }) => {
   await page.goto("/");
+  await expect(page.getByRole("button", { name: "Run Blink" })).toBeEnabled();
   await page.getByRole("button", { name: "Run Blink" }).press("Enter");
   await expect(page.getByRole("button", { name: "Pause" })).toBeFocused();
   await expect(page.getByRole("combobox", { name: "Speed" })).toHaveValue("1");
@@ -17,7 +18,7 @@ test("first UART output keeps the layout stable and tools preserve the last line
       const { x, y, width, height } = document.querySelector(selector)!.getBoundingClientRect();
       return { x, y, width, height };
     }));
-  await expect(page.locator(".terminal-toggle")).toBeVisible();
+  await expect(page.locator(".workbench:not([inert]) .terminal-toggle")).toBeVisible();
   const initial = await geometry();
   await loadExample(page, "rp2040-uart-echo");
   const terminal = page.getByRole("button", { name: "Terminal", exact: true });
@@ -129,6 +130,7 @@ for (const width of [390, 899, 900, 1024, 1199, 1200, 1280, 1440]) {
 test("board changes keep the toolbar, timeline and dock on every frame", async ({ page }) => {
   await page.goto("/?board=pico");
   await expect(page.locator(".workbench:not([inert]) .dock")).toBeVisible();
+  await page.getByRole("combobox", { name: "Speed" }).selectOption("0.5");
   await page.evaluate(() => {
     const measure = () => [".workbench-toolbar", ".timeline", ".dock", ".dock nav", ".terminal-toggle"]
       .map(selector => {
@@ -150,6 +152,7 @@ test("board changes keep the toolbar, timeline and dock on every frame", async (
   for (const board of ["nucleo-h743zi2", "pico2", "pico"]) {
     await page.locator("#board-select").selectOption(board);
     await expect(page.locator(".workbench:not([inert]) #board-select")).toHaveValue(board);
+    await expect(page.getByRole("combobox", { name: "Speed" })).toHaveValue("0.5");
   }
   const failures = await page.evaluate(async () => {
     await new Promise(requestAnimationFrame);

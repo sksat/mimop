@@ -35,7 +35,7 @@ body {
 }
 
 .theme-picker button + button {
-  margin-left: -1px;
+  border-left: 0;
 }
 
 .theme-picker button:first-child {
@@ -398,7 +398,9 @@ body {
 .status-loading .state-led { color: var(--drive); animation: led-pulse 1s ease-in-out infinite; }
 .status-halted, .status-load-failed { color: var(--halt); }
 .status-halted .state-led, .status-load-failed .state-led { background: var(--halt); color: var(--halt); }
-.elf-samples { display: flex; flex-direction: column; gap: 8px; }
+.elf-samples { display: flex; flex-direction: column; gap: 8px; max-height: 38dvh; overflow-y: auto; }
+.elf-samples > * { flex: none; }
+.elf-samples button:focus-visible { outline-offset: -3px; }
 .uart-disclosure .uart-label { font-family: var(--font-ui); font-weight: 600; }
 .uart-empty, .rtt-capability { color: var(--muted); font: 12px var(--font-ui); }
 .uart-unread { margin-left: auto; color: var(--text); font: 600 12px var(--font-ui); }

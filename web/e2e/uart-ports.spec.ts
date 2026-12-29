@@ -150,7 +150,8 @@ test.describe("WF-D: per-port UART panes", () => {
     requireFirmware(path.join(FIRMWARE_DIR, "blink_simple.elf"));
     await openFile(page, path.join(FIRMWARE_DIR, "blink_simple.elf"));
 
-    await showTerminal(page);
+    await expect(page.getByRole("status", { name: "Emulator state" })).toHaveText("Ready");
+    await expect(page.getByRole("button", { name: "Terminal", exact: true })).toHaveAttribute("aria-expanded", "true");
     await expect(page.getByText("0 ticks")).toBeVisible();
     await expect(page.getByRole("button", { name: /^UART0\b/ })).toHaveAttribute("aria-expanded", "false");
     await expect(page.getByRole("button", { name: /^UART1\b/ })).toHaveAttribute("aria-expanded", "false");

@@ -43,7 +43,7 @@
 .theme-picker { order: 4; margin-left: auto; }
 .theme-picker button[aria-pressed=true] { box-shadow: inset 0 0 0 1.5px var(--line-strong); }
 .settings { order: 5; font-size: 19px; padding: 3px 9px; }
-.share { order: 6; }
+.share { order: 6; white-space: nowrap; }
 .popup, dialog, .recorded-inputs-body {
   background: var(--panel); color: var(--text); padding: 16px; border: 1px solid var(--line);
   box-shadow: var(--pop-shadow); border-radius: var(--panel-r); width: min(460px, 94vw);
@@ -127,6 +127,7 @@ summary { cursor: pointer; }
   .speed-field, .tick-display { display: none; }
   .workbench-toolbar { padding-inline: 8px; gap: 5px; }
   .theme-picker button { padding: 3px; font-size: 12px; }
+  .control-buttons button, .share { padding-inline: 8px; }
 }
 @media (max-width: 899px) {
   :root { --ctl: 44px; }
@@ -141,6 +142,7 @@ summary { cursor: pointer; }
   .control-buttons { grid-column: 1/4; }
   .control-buttons button { padding: 5px; font-size: 12px; }
   .boot-status { grid-column: 4/6; font-size: 12px; flex-direction: column; gap: 0; }
+  .emulator-state { max-width: 100%; }
   .boot-status .boot-badge { margin: 0; white-space: nowrap; }
   .stop { grid-column: 1/4; grid-row: 2; z-index: 1; }
   .toolbar-run:has(.stop) .control-buttons { visibility: hidden; }

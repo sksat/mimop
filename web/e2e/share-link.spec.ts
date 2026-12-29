@@ -51,6 +51,7 @@ for (const [board, id] of [
           await firmwareMenu(page);
           await page.getByRole("button", { name: new RegExp(sample.title) }).click();
         } else {
+          await expect(page.getByLabel("Firmware file")).toBeEnabled();
           await page.getByLabel("Firmware file").setInputFiles(path.join(firmwareDir, sample.file));
         }
         await expect(page.getByRole("status", { name: "Emulator state" })).toHaveText("Ready");
