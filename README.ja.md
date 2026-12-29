@@ -61,7 +61,7 @@ Hello from mimop!
 GPIO、UART、SPI、I2C、タイマー (割り込みと PWM を含む) は、すべての MCU で使えます。
 そのほかの機能の対応状況は次のとおりです。
 
-| | ATmega328P | RP2040 | RP2350 | STM32<br>G071 | STM32<br>F103 | STM32<br>F411 / F446 | STM32<br>L476 | STM32<br>H743 / H753 |
+| | ATmega328P | RP2040 | RP2350 | STM32 G071 | STM32 F103 | STM32 F411 / F446 | STM32 L476 | STM32 H743 / H753 |
 |---|:-:|:-:|:-:|:-:|:-:|:-:|:-:|:-:|
 | CPU | AVR | 2× Cortex-M0+ | 2× Cortex-M33<br>2× Hazard3 ❌ | Cortex-M0+ | Cortex-M3 | Cortex-M4F | Cortex-M4F | Cortex-M7 |
 | Instruction set | 🟡 | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
