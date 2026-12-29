@@ -22,7 +22,7 @@ describe.each([
     expect(container.querySelector('.board-badge')?.textContent).toBe(`ST Nucleo-${model}`);
     expect(Array.from(container.querySelectorAll('[data-pin-label]')).map((x) => x.getAttribute('data-pin-label'))).toEqual([...pins.leftPins, ...pins.rightPins].map((p) => p.label));
     expect(container.querySelector('.led-status-text')?.textContent).toContain(`${led}: ON`);
-    expect(container.querySelector('.nucleo-ld2')?.getAttribute('style')).toContain('fill:#a8ff78');
+    expect(container.querySelector('.nucleo-ld2')?.getAttribute('style')).toContain('fill: rgb(77, 255, 91)');
     expect(container.querySelector('.nucleo-ld2')?.getAttribute('style')).toContain('drop-shadow');
     expect(container.querySelector('[data-pin-label="D9"]')?.getAttribute('data-gpio-active')).toBe('true');
   });

@@ -9,7 +9,7 @@ test('renders pinout, badge, glow and high-bank overlay', async ({ page }) => {
   await page.getByRole('button', { name: 'Toggle D9' }).click();
   await expect(page.locator('[data-pin-label="D9"]')).toHaveAttribute('data-gpio-active', 'true');
   await page.getByRole('button', { name: 'Toggle LD2' }).click();
-  await expect(page.locator('.nucleo-ld2')).toHaveAttribute('style', /fill:#a8ff78/);
+  await expect(page.locator('.nucleo-ld2')).toHaveAttribute('style', /fill: rgb\(77, 255, 91\)/);
   await expect(page.locator('.nucleo-ld2')).toHaveAttribute('style', /drop-shadow/);
 });
 test('B1 presses and releases, including when input disables', async ({ page }) => {

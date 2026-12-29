@@ -4,6 +4,7 @@ import { NUCLEO_MB1136_PINS, NUCLEO_MB1360_PINS } from "./pinTables.ts";
 
 export interface Nucleo64Profile extends Stm32Profile {
   pins: NonNullable<Stm32Profile["pins"]>;
+  pcb: "MB1136" | "MB1360";
   silkscreen: string;
   mcuName: string;
   coreName: string;
@@ -14,6 +15,7 @@ export interface Nucleo64Profile extends Stm32Profile {
 }
 
 const mb1136 = {
+  pcb: "MB1136",
   coreName: "Cortex-M4F",
   ledLabel: "LD2",
   usbLabel: "ST-LINK mini-USB",
@@ -25,7 +27,7 @@ const mb1136 = {
     // F411RE and F446RE LQFP64 lack PB11 and bond only PD2 on port D.
     return Number.isInteger(pin) && pin >= 0 && ((pin < 48 && pin !== 27) || pin === 50);
   },
-};
+} as const;
 
 export const NUCLEO64_PROFILES = {
   "nucleo-f411re": {
@@ -52,6 +54,7 @@ export const NUCLEO64_PROFILES = {
     },
   },
   "nucleo-g071rb": {
+    pcb: "MB1360",
     boardName: "ST Nucleo-G071RB",
     silkscreen: "NUCLEO-G071RB",
     mcuName: "STM32G071RB",

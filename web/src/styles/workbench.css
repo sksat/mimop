@@ -191,12 +191,28 @@ body {
   filter: drop-shadow(0 4px 12px rgba(0, 0, 0, 0.4));
 }
 
+/* White boards with printed names; the drawings use these two colours. */
+.nucleo-144 {
+  --pcb: #f2f5fa;
+  --silk: #1d3f86;
+}
+
+/* The pin names drawn over the board would leave half of these showing. */
+[data-pinout] .pin-silk {
+  display: none;
+}
+
+/* The board is nearly twice as tall as wide, so its height sets the size. */
+.pico-board-svg svg.nucleo-144 {
+  max-height: max(80vh, 640px);
+}
+
 /* Keep dense double-row headers readable within the mobile sidebar. */
 .nucleo-zoom {
   max-height: min(65vh, 540px);
   overflow: auto;
 }
-.nucleo-zoom .pico-board-svg svg {
+.nucleo-zoom .pico-board-svg svg.nucleo-144 {
   width: 700px;
   max-height: none;
 }

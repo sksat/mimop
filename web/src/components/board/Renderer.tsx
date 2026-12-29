@@ -9,8 +9,8 @@ interface PinLayout {
   viewBox: string;
   startY: number;
   spacing: number;
-  left: { x: number; width: number };
-  right: { x: number; width: number };
+  left: { x: number; width: number; startY?: number };
+  right: { x: number; width: number; startY?: number };
   fontSize: number;
   labelHeight: number;
   showPinNumbers: boolean;
@@ -24,7 +24,9 @@ interface PinLayout {
 }
 
 export interface BoardConfig {
-  svgRaw: string;
+  svgRaw?: string;
+  /** Takes the place of `svgRaw` for boards drawn as components. */
+  art?: React.ReactNode;
   /**
    * UI-9: stable identifier for *which board art* is on screen, surfaced
    * as `data-board-art` on the container. Boards that share a renderer
@@ -63,8 +65,9 @@ export function BoardRenderer({ ledOn, config, gpio, input }: BoardRendererProps
   const layout = config.pinLayout;
 
   const boardSvgHtml = useMemo(() => {
-    if (ledOn !== true || !config.ledSvgTransform) return config.svgRaw;
-    return config.ledSvgTransform(config.svgRaw);
+    const raw = config.svgRaw ?? "";
+    if (ledOn !== true || !config.ledSvgTransform) return raw;
+    return config.ledSvgTransform(raw);
   }, [ledOn, config]);
 
   const toggleLabels = useCallback(() => {
@@ -73,11 +76,10 @@ export function BoardRenderer({ ledOn, config, gpio, input }: BoardRendererProps
 
   return (
     <div className="pico-board-container" data-board-art={config.artId}>
-      <div className="pico-board-svg-wrapper">
-        <div
-          className="pico-board-svg"
-          dangerouslySetInnerHTML={{ __html: boardSvgHtml }}
-        />
+      <div className="pico-board-svg-wrapper" data-pinout={showLabels || undefined}>
+        {config.art
+          ? <div className="pico-board-svg">{config.art}</div>
+          : <div className="pico-board-svg" dangerouslySetInnerHTML={{ __html: boardSvgHtml }} />}
 
         {showLabels && (
           <svg
@@ -88,7 +90,8 @@ export function BoardRenderer({ ledOn, config, gpio, input }: BoardRendererProps
             {(["left", "right"] as const).map(side =>
               config[side === "left" ? "leftPins" : "rightPins"].map((pin, i) =>
                 <HeaderPin key={side + i} pin={pin} gpio={gpio} input={input}
-                  {...layout[side]} y={layout.startY + i * layout.spacing}
+                  x={layout[side].x} width={layout[side].width}
+                  y={(layout[side].startY ?? layout.startY) + i * layout.spacing}
                   height={layout.labelHeight} fontSize={layout.fontSize}
                   numberSide={layout.showPinNumbers ? side : undefined} />
               )
