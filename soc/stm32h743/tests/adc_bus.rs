@@ -711,3 +711,29 @@ fn circular_dr_widths() {
         }
     }
 }
+
+#[test]
+fn queued_eos_survives_batch_and_restore() {
+    let mut fast = enabled();
+    fast.cpu_write32(A + 4, 4).unwrap(); // EOCIE
+    fast.cpu_write32(A + 0x30, 3).unwrap();
+    fast.cpu_write32(A + 8, ON | 5).unwrap();
+    let mut step = fast.fork().unwrap();
+    for tick in [705, 746] {
+        fast.run_until(Tick(tick));
+        while step.current_tick() < Tick(tick) {
+            assert!(step.step_one());
+        }
+        assert!(fast.save_state().unwrap() == step.save_state().unwrap());
+    }
+    // Software can observe a completed scan before its EOS reaches DR.
+    assert_eq!(fast.peek(A + 8, 4).unwrap() & 4, 0);
+    let mut copy = fast.fork().unwrap();
+    for expected in [4, 4, 4, 12] {
+        assert_eq!(copy.cpu_read32(A).unwrap() & 12, expected);
+        assert!(copy.bus().irq_line(18));
+        copy.cpu_read32(A + 64).unwrap();
+    }
+    assert!(!copy.bus().irq_line(18));
+    assert_eq!(copy.cpu_read32(A).unwrap() & 12, 8);
+}
