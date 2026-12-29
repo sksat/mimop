@@ -70,13 +70,17 @@ impl Adc {
         if o == 0x308 {
             let locked = b.units().fold(0, |bits, i| {
                 let cr = self.units[i].r[CR];
-                bits | if cr & 4 != 0 {
+                // Embassy enables internal sources after ADEN. Relax §25.7
+                // for those bits only, until either group starts.
+                let sources = 7 << 22;
+                let locked = if cr & 4 != 0 {
                     !0
                 } else if cr & (CAL | 1) != 0 {
-                    !0xc000
+                    !(0xc000 | sources)
                 } else {
                     0
-                }
+                };
+                bits | locked | if cr & 8 != 0 { sources } else { 0 }
             });
             return Ok(update(&mut c.ccr, v, lanes & 0x1ffcf1f, locked));
         }

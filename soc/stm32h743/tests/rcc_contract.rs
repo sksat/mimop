@@ -434,8 +434,11 @@ fn adc_sources_and_gates() {
             );
         }
         assert_eq!(b.rcc().adc_sclk(block), Some((1, 1)));
+        w(&mut b, R + 24, 9); // HPRE /4 still selects sys_ck /2
+        assert_eq!(b.rcc().adc_sclk(block), Some((2, 1)));
+        // D1CPRE /2 and HPRE /4 give equal CPU and ADC source rates.
         w(&mut b, R + 24, 0x809);
-        assert_eq!(b.rcc().adc_sclk(block), Some((2, 2)));
+        assert_eq!(b.rcc().adc_sclk(block), Some((1, 1)));
         w(&mut b, R + 24, 0);
     }
 }

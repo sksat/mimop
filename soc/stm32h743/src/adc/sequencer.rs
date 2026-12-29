@@ -37,6 +37,8 @@ impl Adc {
             && u.r[CFG] & 3 == 1
         {
             u.abort(0);
+            // Unread results belong to the completed transfer. DR stays frozen.
+            u.scan.len = 0;
             u.scan.frozen = true;
         }
     }

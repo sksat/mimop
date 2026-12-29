@@ -38,7 +38,7 @@ pub type Ratio = (u64, u64);
 pub struct Clocks {
     pub bus: bool,
     pub kernel: Option<Ratio>,
-    /// Unreduced SYSCLK divisors from Rcc::adc_sclk.
+    /// Synchronous clock ratio from Rcc::adc_sclk.
     pub sclk: Option<Ratio>,
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

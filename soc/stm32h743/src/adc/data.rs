@@ -3,7 +3,7 @@ use super::*;
 impl Unit {
     pub(super) fn check_format(&self) -> Result<(), &'static str> {
         let os = self.r[4];
-        if os >> 5 & 15 > 10 {
+        if os >> 5 & 15 > 11 {
             return Err("unsupported ADC OVSS");
         }
         // Table 220 takes precedence over the forced-mode descriptions.

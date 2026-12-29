@@ -15,10 +15,6 @@ impl Common {
         let (n, d) = source
             .filter(|&(n, d)| n > 0 && d > 0 && self.clocks.bus)
             .ok_or("ADC clock stopped")?;
-        // Conservative CKMODE policy, stricter than §25.7 CCR on rev V.
-        if mode == 1 && n != 1 {
-            return Err("ADC CKMODE=1 requires HPRE=1");
-        }
         Ok((n.saturating_mul(div), d))
     }
 }

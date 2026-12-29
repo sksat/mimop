@@ -740,10 +740,12 @@ impl Rcc {
         };
         Ok(rate.map(|r| self.kernel_ratio(r)))
     }
-    /// RM0433 §25. Keep the SYSCLK divisor in the numerator for CKMODE=1 validation.
+    /// RM0433 Figure 58 note 1 and §25.4.3. Any HPRE division selects sys_ck/2.
     pub fn adc_sclk(&self, block: crate::adc::Block) -> Option<(u64, u64)> {
         let cfg = self.reg(D1CFGR);
-        self.link_enabled(block.gate())
-            .then_some((if ahb(cfg) == 1 { 1 } else { 2 }, ahb(cfg >> 8).into()))
+        self.link_enabled(block.gate()).then_some(reduced(
+            if ahb(cfg) == 1 { 1 } else { 2 },
+            ahb(cfg >> 8).into(),
+        ))
     }
 }

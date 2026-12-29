@@ -189,25 +189,21 @@ halt!(
     P | 1,
     "reserved ADC PRESC"
 );
-halt!(
-    hpre,
-    {
-        let mut a = powered();
-        w(&mut a, 776, 65536, 100);
-        a.set_clocks(
-            Adc12,
-            Clocks {
-                sclk: Some((2, 1)),
-                ..C
-            },
-            Tick(100),
-        );
-        a
-    },
-    8,
-    P | 1,
-    "ADC CKMODE=1 requires HPRE=1"
-);
+#[test]
+fn revision_v_ckmode_one_accepts_divided_sclk() {
+    let mut a = powered();
+    w(&mut a, 776, 65536, 100);
+    a.set_clocks(
+        Adc12,
+        Clocks {
+            sclk: Some((2, 1)),
+            ..C
+        },
+        Tick(100),
+    );
+    w(&mut a, 8, P | 1, 100);
+    assert_eq!(a.next_event(), Some(Tick(140)));
+}
 halt!(
     clock,
     {
@@ -442,7 +438,7 @@ macro_rules! reject {
 }
 reject!(dfsdm, 2, 0, "unsupported ADC DFSDM");
 reject!(jauto, 1 << 25, 0, "unsupported ADC JAUTO");
-reject!(ovss, 0, 11 << 5, "unsupported ADC OVSS");
+reject!(reserved_ovss, 0, 12 << 5, "unsupported ADC OVSS");
 reject!(table220, 0, 3, "unsupported ADC oversampling combination");
 reject!(rshift, 8, 2048, "unsupported ADC offset format");
 #[test]
@@ -983,4 +979,43 @@ fn asynchronous_prescalers() {
         w(&mut a, 8, P | 1, 100);
         assert_eq!(a.next_event(), Some(Tick(100 + 20 * div)));
     }
+}
+
+#[test]
+fn oversampling_shifts_right_eleven_bits() {
+    let mut a = configured(0, 1 | 11 << 5 | 1 << 16);
+    start(&mut a, 120);
+    assert_eq!(r(&mut a, 64, 164), 32);
+}
+#[test]
+fn internal_sources_can_change_while_enabled_until_either_group_starts() {
+    for command in [4, 8] {
+        let mut a = configured(0, 0);
+        let sources = 7 << 22;
+        w(&mut a, 776, sources, 120);
+        assert_eq!(r(&mut a, 776, 120), sources);
+        w(&mut a, 8, P | 1 | command, 120);
+        assert_eq!(
+            a.write(Adc12, 776, 0, !0, Tick(120)),
+            Ok(Some(Limit::Locked))
+        );
+        assert_eq!(r(&mut a, 776, 120), sources);
+        w(&mut a, 776, 0, 144);
+        assert_eq!(r(&mut a, 776, 144), 0);
+    }
+}
+#[test]
+fn one_shot_discards_unread_samples_but_preserves_dr() {
+    let mut a = configured(8193, 0);
+    start(&mut a, 120);
+    assert_eq!(r(&mut a, 64, 144), 32768);
+    a.sync(Tick(184));
+    assert!(a.request(0));
+    a.dma_done(0);
+    assert_eq!(r(&mut a, 64, 184), 32768);
+    w(&mut a, 8, P | 21, 184);
+    a.set_pad(Pad::Pa0C, None, Tick(184));
+    start(&mut a, 184);
+    assert!(!a.request(0));
+    assert_eq!(r(&mut a, 64, 208), 0);
 }
