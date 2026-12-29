@@ -1,11 +1,6 @@
 /// PIO register interface (MMIO).
 ///
 /// Maps PIO register offsets to PioBlock operations.
-/// Each PIO block (PIO0 at 0x50200000, PIO1 at 0x50300000 on RP2040;
-/// PIO0/1/2 at 0x5020_0000/0x5030_0000/0x5040_0000 on RP2350) has an
-/// identical *layout shape* — the only divergence is the INTR family
-/// offsets, captured in [`super::PioRegMap`] and consumed below via
-/// the `PioBlock::regmap` field.
 ///
 /// PIO blocks handle their own +0x1000/+0x2000/+0x3000 SET/CLR/XOR aliases
 /// (they are outside the normal APB alias range 0x40000000-0x50200000).
@@ -15,7 +10,9 @@ use mimop_core::time::Tick;
 
 use crate::write_kind::WriteKind;
 
-use super::block::PioBlock;
+#[cfg(test)]
+use super::block::{PioBlock, PioBlockV1};
+use super::block::{PioCore, PioVersion};
 use super::execute::GpioPending;
 
 // ---------------------------------------------------------------------------
@@ -50,9 +47,9 @@ const SM_ADDR: u32 = 0x0C;
 const SM_INSTR: u32 = 0x10;
 pub(crate) const SM_PINCTRL: u32 = 0x14;
 // Interrupt registers — offsets are SoC-specific (RP2040 vs RP2350)
-// and resolved through `PioBlock::regmap` rather than as `const`s.
+// and resolved through `PioVersion::MAP` rather than as `const`s.
 
-impl PioBlock {
+impl<V: PioVersion> PioCore<V> {
     /// Common CPU polling registers, shared with the general read decoder.
     #[inline]
     fn read_poll_reg(&self, offset: u32) -> Option<u32> {
@@ -147,7 +144,7 @@ impl PioBlock {
                 self.read_sm_reg(sm_idx, reg)
             }
             o => {
-                let map = self.regmap;
+                let map = V::MAP;
                 if o == map.intr {
                     self.read_intr()
                 } else if o == map.irq0_inte {
@@ -271,7 +268,7 @@ impl PioBlock {
                 self.write_sm_reg(sm_idx, reg, value, write_kind, current_tick);
             }
             o => {
-                let map = self.regmap;
+                let map = V::MAP;
                 if o == map.intr || o == map.irq0_ints || o == map.irq1_ints {
                     // INTR / IRQ*_INTS are read-only — absorb writes.
                 } else if o == map.irq0_inte {
@@ -619,7 +616,7 @@ mod tests {
     use mimop_core::time::Tick;
 
     // Test-only aliases for the RP2040 INTR/IRQ* offsets. The PIO impl
-    // resolves these through `PioBlock::regmap`, but the tests below
+    // resolves these through `PioVersion::MAP`, but the tests below
     // exercise the RP2040 default block and want to refer to the
     // *concrete* RP2040 offsets — equivalent to the pre-hoist consts.
     const INTR: u32 = RP2040_PIO_MAP.intr;
@@ -1549,7 +1546,7 @@ mod tests {
 
     #[test]
     fn rp2350_block_intr_uses_2350_offsets() {
-        let mut pio = PioBlock::with_regmap(&RP2350_PIO_MAP);
+        let mut pio = PioBlockV1::new();
         // INTR write absorbed; reads compose from FIFO/IRQ state.
         // Reset state has all four TX FIFOs not-full → TXNFULL bits[7:4]=0xF.
         assert_eq!(pio.read_reg(RP2350_PIO_MAP.intr) & 0xF0, 0xF0);
@@ -1578,7 +1575,7 @@ mod tests {
 
     #[test]
     fn rp2350_block_irq1_intf_force_visible_in_ints() {
-        let mut pio = PioBlock::with_regmap(&RP2350_PIO_MAP);
+        let mut pio = PioBlockV1::new();
         pio.write_reg(RP2350_PIO_MAP.irq1_intf, 0x005, WriteKind::Normal, Tick(0));
         assert_eq!(pio.read_reg(RP2350_PIO_MAP.irq1_intf), 0x005);
         // INTF bits appear directly in INTS without INTE gating.

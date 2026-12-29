@@ -138,13 +138,13 @@ impl Rp2350System {
                 .reset_selected(peripherals & (1 << 9) != 0, peripherals & (1 << 10) != 0);
         }
         if peripherals & (1 << 11) != 0 {
-            p.pio0 = PioBlock::with_regmap(&RP2350_PIO_MAP);
+            p.pio0 = PioBlock::new();
         }
         if peripherals & (1 << 12) != 0 {
-            p.pio1 = PioBlock::with_regmap(&RP2350_PIO_MAP);
+            p.pio1 = PioBlock::new();
         }
         if peripherals & (1 << 13) != 0 {
-            p.pio2 = PioBlock::with_regmap(&RP2350_PIO_MAP);
+            p.pio2 = PioBlock::new();
         }
         if peripherals & (1 << 14) != 0 {
             s.pll_sys = Default::default();

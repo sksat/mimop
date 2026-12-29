@@ -3,7 +3,7 @@
 
 use mimop_core::state::SaveState;
 use mimop_core::time::Tick;
-use mimop_rp_common::pio::block::PioBlock;
+use mimop_rp_common::pio::block::PioBlockV1 as PioBlock;
 use mimop_rp_common::write_kind::WriteKind;
 use mimop_rp2350::bootrom::{BootMode, BootRom, ROM_SIZE};
 use mimop_rp2350::snapshot::SnapshotRecorder;

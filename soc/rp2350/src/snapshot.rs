@@ -17,7 +17,7 @@ use mimop_core::board::{RegEntry, RegValue, Registers as BoardRegisters};
 use mimop_core::time::Tick;
 use mimop_rp_common::dma::DmaChannelSnapshot;
 use mimop_rp_common::gpio::GpioState;
-use mimop_rp_common::pio::block::{PioBlock, PioSmSnapshot};
+use mimop_rp_common::pio::block::{PioBlockV1 as PioBlock, PioSmSnapshot};
 
 use crate::cpu::state::{Apsr, CpuState, ExecMode, Registers};
 use crate::system::{CpuCore, Rp2350System};
@@ -305,7 +305,7 @@ pub struct PioBlockSnapshot {
 
 impl PioBlockSnapshot {
     fn capture(block: &PioBlock) -> Self {
-        let map = block.regmap;
+        let map = mimop_rp_common::pio::RP2350_PIO_MAP;
         Self {
             // CTRL/FSTAT/FLEVEL live at fixed offsets shared by RP2040/RP2350.
             ctrl: block.read_reg(0x000),

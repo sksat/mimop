@@ -2103,6 +2103,7 @@ dependencies = [
  "mimop-core",
  "mimop-peripheral-ip",
  "object 0.38.1",
+ "postcard",
  "proptest",
  "serde",
 ]

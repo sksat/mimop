@@ -10,7 +10,7 @@
 //! Its Ir comparison (0.5%) only warns in CI today; only its path guards block.
 
 use mimop_core::time::Tick;
-use mimop_rp_common::pio::block::PioBlock;
+use mimop_rp_common::pio::block::PioBlockV1 as PioBlock;
 use mimop_rp2350::mpu::{ctrl, reg};
 use mimop_rp2350::system::{CpuCore, Rp2350System};
 use mimop_testkit::firmware;

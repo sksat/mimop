@@ -25,7 +25,9 @@ use mimop_rp_common::io_bank::{
     FUNCSEL_PIO0, FUNCSEL_PIO1, FUNCSEL_PIO2, FUNCSEL_PWM, FUNCSEL_SIO, IoBank0,
 };
 use mimop_rp_common::lenient_mmio::RpPolicy;
-use mimop_rp_common::pio::{RP2350_PIO_MAP, block::PioBlock};
+#[cfg(test)]
+use mimop_rp_common::pio::RP2350_PIO_MAP;
+use mimop_rp_common::pio::block::PioBlockV1 as PioBlock;
 use mimop_rp_common::pwm::{Pwm, PwmLayout};
 use mimop_rp_common::uart::rx_enqueue_to_accept as uart_enqueue_to_accept;
 use mimop_rp_common::write_kind::WriteKind;
@@ -2859,9 +2861,9 @@ impl Rp2350System {
                 pwm: Pwm::with_layout(PwmLayout::RP2350),
                 timer0: Timer::new(),
                 timer1: Timer::new(),
-                pio0: PioBlock::with_regmap(&RP2350_PIO_MAP),
-                pio1: PioBlock::with_regmap(&RP2350_PIO_MAP),
-                pio2: PioBlock::with_regmap(&RP2350_PIO_MAP),
+                pio0: PioBlock::new(),
+                pio1: PioBlock::new(),
+                pio2: PioBlock::new(),
                 hstx: Hstx::new(),
                 quiet_pwm: (0, 0),
             },
@@ -9598,7 +9600,7 @@ mod tests {
     #[test]
     fn direct_pio_writes_match_legacy_decode_for_every_alias_offset() {
         fn seeded() -> PioBlock {
-            let mut pio = PioBlock::with_regmap(&RP2350_PIO_MAP);
+            let mut pio = PioBlock::new();
             for (i, word) in pio.instr_mem.iter_mut().enumerate() {
                 *word = (0xa55a_u16).rotate_left(i as u32);
             }
@@ -9754,7 +9756,7 @@ mod tests {
             effects: &mut effects,
         };
         for (index, base) in [(0, PIO0_BASE), (1, PIO1_BASE), (2, PIO2_BASE)] {
-            let mut old = PioBlock::with_regmap(&RP2350_PIO_MAP);
+            let mut old = PioBlock::new();
             old.fifo[0].tx_push(0x1234_5678);
             old.fifo[1].rx_push(0x8765_4321);
             old.fdebug = 0x0102_0408;
@@ -9794,7 +9796,7 @@ mod tests {
     #[test]
     fn pio_poll_value_matches_cpu_reads_for_every_alias_offset() {
         fn seeded() -> PioBlock {
-            let mut pio = PioBlock::with_regmap(&RP2350_PIO_MAP);
+            let mut pio = PioBlock::new();
             pio.fifo[0].tx_push(0x1234_5678);
             pio.fifo[1].rx_push(0x8765_4321);
             pio.fdebug = 0x0102_0408;
@@ -16503,13 +16505,6 @@ impl Rp2350System {
         mimop_core::state::RestoreState::validate_restored(&system.scs0.ns_mpu)?;
         mimop_core::state::RestoreState::validate_restored(&system.scs1.ns_mpu)?;
         mimop_core::state::RestoreState::validate_restored(&system.dma)?;
-        for pio in [
-            &mut system.periph.pio0,
-            &mut system.periph.pio1,
-            &mut system.periph.pio2,
-        ] {
-            pio.regmap = &RP2350_PIO_MAP;
-        }
         mimop_core::state::RestoreState::rebuild_caches(&mut system.periph);
         mimop_core::state::RestoreState::rebuild_caches(&mut system.mpu0);
         mimop_core::state::RestoreState::rebuild_caches(&mut system.mpu1);

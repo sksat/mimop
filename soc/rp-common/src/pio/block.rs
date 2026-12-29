@@ -11,10 +11,6 @@
 /// GPIO changes atomically after all have executed. This matches hardware
 /// behavior where pin changes are visible simultaneously.
 ///
-/// The SoC-specific INTR family register offsets live in [`PioRegMap`];
-/// each `PioBlock` stores a reference to its map (RP2040 default, or
-/// `RP2350_PIO_MAP` via [`PioBlock::with_regmap`]).
-///
 /// Reference: RP2040 Datasheet §3; RP2350 Datasheet §11.
 use mimop_core::time::Tick;
 
@@ -130,10 +126,29 @@ fn fast_op(decoded: Option<PioInstruction>) -> FastOp {
     }
 }
 
+pub trait PioVersion {
+    type Ext: Default + Clone + std::fmt::Debug + serde::Serialize + serde::de::DeserializeOwned;
+    const MAP: PioRegMap;
+}
+#[derive(Clone, Debug)]
+pub struct V0;
+#[derive(Clone, Debug)]
+pub struct V1;
+impl PioVersion for V0 {
+    type Ext = ();
+    const MAP: PioRegMap = RP2040_PIO_MAP;
+}
+impl PioVersion for V1 {
+    type Ext = ();
+    const MAP: PioRegMap = super::RP2350_PIO_MAP;
+}
+pub type PioBlock = PioCore<V0>;
+pub type PioBlockV1 = PioCore<V1>;
 /// A single PIO block (PIO0 or PIO1).
 #[derive(Clone, serde::Serialize, serde::Deserialize)]
 #[cfg_attr(test, derive(Debug))]
-pub struct PioBlock {
+#[serde(bound = "")]
+pub struct PioCore<V: PioVersion> {
     /// Shared instruction memory (32 x 16-bit words).
     pub instr_mem: [u16; 32],
 
@@ -206,28 +221,20 @@ pub struct PioBlock {
     pub side_en_hw: [bool; 4],
 
     /// SoC-specific INTR-family register layout. Consumed by
-    /// [`super::registers`] to decode INTR / IRQ0_INT* / IRQ1_INT*.
-    /// Defaults to [`RP2040_PIO_MAP`]; RP2350 mounts pass
-    /// [`super::RP2350_PIO_MAP`] via [`Self::with_regmap`].
-    #[serde(skip, default = "rp2040_regmap")]
-    pub regmap: &'static PioRegMap,
+    pub(super) ext: V::Ext,
 }
 
 fn cold_decoded_cache() -> [DecodedCacheEntry; 32] {
     [DecodedCacheEntry::EMPTY; 32]
 }
 
-fn rp2040_regmap() -> &'static PioRegMap {
-    &RP2040_PIO_MAP
-}
-
-impl Default for PioBlock {
+impl<V: PioVersion> Default for PioCore<V> {
     fn default() -> Self {
         Self::new()
     }
 }
 
-impl PioBlock {
+impl<V: PioVersion> PioCore<V> {
     /// Rebuild all scheduler and decode caches after loading architectural state.
     pub fn restore_caches(&mut self) {
         self.decoded_cache = cold_decoded_cache();
@@ -255,15 +262,7 @@ impl PioBlock {
             })
     }
 
-    /// Construct a PIO block with the RP2040 INTR register layout.
-    /// Backwards-compatible default — RP2040 call sites stay unchanged.
     pub fn new() -> Self {
-        Self::with_regmap(&RP2040_PIO_MAP)
-    }
-
-    /// Construct a PIO block bound to `regmap`. RP2350 PIO0/1/2 pass
-    /// [`super::RP2350_PIO_MAP`]; RP2040 PIO0/1 use [`Self::new`].
-    pub fn with_regmap(regmap: &'static PioRegMap) -> Self {
         Self {
             instr_mem: [0; 32],
             sm: Default::default(),
@@ -286,7 +285,7 @@ impl PioBlock {
             last_gpio_in: 0,
             sideset_count_hw: [0; 4],
             side_en_hw: [false; 4],
-            regmap,
+            ext: Default::default(),
         }
     }
 
@@ -1007,7 +1006,7 @@ pub struct PioSmSnapshot {
 // Tests
 // ===========================================================================
 
-impl mimop_core::state::RestoreState for PioBlock {
+impl<V: PioVersion> mimop_core::state::RestoreState for PioCore<V> {
     fn validate_restored(&self) -> Result<(), mimop_core::state::StateError> {
         if self.valid_saved_state() {
             Ok(())

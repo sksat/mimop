@@ -1,19 +1,4 @@
 //! PIO (Programmable I/O) block — shared by RP2040 and RP2350.
-//!
-//! Phase R-4 / PIO P0: hoisted from `mimop_rp2040::pio` so RP2350
-//! (PIO0/1/2) can mount the same `PioBlock` without duplicating ~7000
-//! lines of state-machine, FIFO, and register code. Only the *INTR
-//! family* register offsets diverge between RP2040 and RP2350 — that
-//! divergence is captured by [`PioRegMap`] and consumed by the shared
-//! [`registers`] implementation.
-//!
-//! Scope of P0: register-level R/W (CTRL, FSTAT, FDEBUG, FLEVEL,
-//! TXF/RXF, INSTR_MEM, SMx_*, INTR/IRQ0_*/IRQ1_*) is parameterised by
-//! [`PioRegMap`]. PIO execution (`PioBlock::step`), GPIO output merge,
-//! DREQ pacing, IRQ→NVIC settling and RP2350-only extensions
-//! (RXFx_PUTGETy, GPIOBASE, PUT/GET, cross-PIO IRQs) are out of scope
-//! for P0 and deferred to P1+.
-
 pub mod block;
 pub mod execute;
 pub mod instruction;
@@ -34,10 +19,6 @@ pub mod registers;
 /// because RP2350 inserts the new `RXFx_PUTGETy` window (0x128..0x164)
 /// and the optional `GPIOBASE` register (0x168) ahead of `INTR`.
 ///
-/// The map is keyed by `&'static PioRegMap`, selected at construction
-/// time via [`block::PioBlock::with_regmap`]. The two stock maps are
-/// [`RP2040_PIO_MAP`] (default; preserves all existing call sites) and
-/// [`RP2350_PIO_MAP`].
 #[derive(Debug, Clone, Copy)]
 pub struct PioRegMap {
     /// INTR — raw interrupt status (read-only).
@@ -96,3 +77,6 @@ pub const RP2350_PIO_MAP: PioRegMap = PioRegMap {
     gpiobase: Some(0x168),
     version: 1,
 };
+
+#[cfg(test)]
+mod frozen;
