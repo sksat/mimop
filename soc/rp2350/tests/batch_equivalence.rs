@@ -2484,6 +2484,8 @@ fn pio_cpu_access(code: &[u16], address: u32, routed: bool, sm_enabled: bool) ->
         sys.periph
             .pio0
             .write_reg(0x170, 1 << 8, WriteKind::Normal, Tick(0));
+        // Direct fixture writes bypass the MMIO refresh of PIO interrupt routing.
+        mimop_core::state::RestoreState::rebuild_caches(&mut sys.periph);
     }
     sys
 }
