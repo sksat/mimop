@@ -17,6 +17,7 @@ use mimop_core::time::Tick;
 use super::execute::{ExecResult, GpioPending, PioFifo, SmConfig, SmState, StallReason};
 use super::instruction::{Opcode, PioInstruction, SetDestination, SideSetConfig, decode};
 use super::{PioRegMap, RP2040_PIO_MAP};
+use super::{irq::IrqPort, v1::Extension};
 
 // ---------------------------------------------------------------------------
 // Clock divider
@@ -128,6 +129,13 @@ fn fast_op(decoded: Option<PioInstruction>) -> FastOp {
 
 pub trait PioVersion {
     type Ext: Default + Clone + std::fmt::Debug + serde::Serialize + serde::de::DeserializeOwned;
+    type Port: IrqPort;
+    fn extension(_: &Self::Ext) -> Option<&Extension> {
+        None
+    }
+    fn extension_mut(_: &mut Self::Ext) -> Option<&mut Extension> {
+        None
+    }
     const MAP: PioRegMap;
 }
 #[derive(Clone, Debug)]
@@ -135,11 +143,19 @@ pub struct V0;
 #[derive(Clone, Debug)]
 pub struct V1;
 impl PioVersion for V0 {
+    type Port = u8;
     type Ext = ();
     const MAP: PioRegMap = RP2040_PIO_MAP;
 }
 impl PioVersion for V1 {
-    type Ext = ();
+    type Port = super::v1::Sample;
+    type Ext = Extension;
+    fn extension(e: &Extension) -> Option<&Extension> {
+        Some(e)
+    }
+    fn extension_mut(e: &mut Extension) -> Option<&mut Extension> {
+        Some(e)
+    }
     const MAP: PioRegMap = super::RP2350_PIO_MAP;
 }
 pub type PioBlock = PioCore<V0>;
@@ -248,8 +264,22 @@ impl<V: PioVersion> PioCore<V> {
 
     /// Validate FIFO geometry before the execution engine can index it.
     pub fn valid_saved_state(&self) -> bool {
-        self.fifo.iter().all(PioFifo::valid_saved_state)
-            && self.sm.iter().all(|sm| sm.pc < 32)
+        (if let Some(e) = V::extension(&self.ext) {
+            matches!(e.gpiobase, 0 | 16)
+                && (0..4).all(|i| {
+                    e.sm[i].valid(&self.fifo[i])
+                        && self.sm_config[i].status_n < 32
+                        && match self.sm[i].stall {
+                            Some(
+                                StallReason::IrqWait(n)
+                                | StallReason::ExecIrqWait { irq_num: n, .. },
+                            ) => n < 24,
+                            _ => true,
+                        }
+                })
+        } else {
+            self.fifo.iter().all(PioFifo::valid_saved_state)
+        }) && self.sm.iter().all(|sm| sm.pc < 32)
             && self.sm_config.iter().all(|config| {
                 config.wrap_top < 32
                     && config.wrap_bottom < 32
@@ -532,7 +562,11 @@ impl<V: PioVersion> PioCore<V> {
         if slot.key == key {
             return slot.decoded;
         }
-        let decoded = decode(raw, side_set);
+        let decoded = if V::Port::V1 {
+            super::instruction::decode_v1(raw, side_set)
+        } else {
+            decode(raw, side_set)
+        };
         *slot = DecodedCacheEntry {
             key,
             decoded,
@@ -551,13 +585,19 @@ impl<V: PioVersion> PioCore<V> {
     /// `gpio_in`: current resolved GPIO input state for this tick.
     #[inline]
     pub fn step(&mut self, tick: Tick, gpio_in: u32) {
+        let mut port = V::Port::new(self.irq_flags.into());
+        self.step_port(tick, gpio_in, &mut port);
+        port.commit(&mut self.irq_flags);
+    }
+    #[inline]
+    pub(super) fn step_port(&mut self, tick: Tick, gpio_in: u32, port: &mut V::Port) {
         if self.active_sm_count == 1 {
             let i = (self.ctrl & 0xf).trailing_zeros() as usize;
             if self.sm_next_due[i] == tick.0 && self.step_single_fast(i, gpio_in) {
                 return;
             }
         }
-        self.step_reference(tick, gpio_in);
+        self.reference_port(tick, gpio_in, port);
     }
 
     /// Run one enabled SM through the inclusive deadline, stopping before
@@ -730,6 +770,12 @@ impl<V: PioVersion> PioCore<V> {
     #[doc(hidden)]
     #[inline(never)]
     pub fn step_reference(&mut self, tick: Tick, gpio_in: u32) {
+        let mut port = V::Port::new(self.irq_flags.into());
+        self.reference_port(tick, gpio_in, &mut port);
+        port.commit(&mut self.irq_flags);
+    }
+    #[inline(never)]
+    fn reference_port(&mut self, tick: Tick, gpio_in: u32, port: &mut V::Port) {
         self.last_gpio_in = gpio_in;
         let mut pending = GpioPending::new();
         let due = tick.0;
@@ -741,7 +787,7 @@ impl<V: PioVersion> PioCore<V> {
         while due_mask != 0 {
             let i = due_mask.trailing_zeros() as usize;
             due_mask &= due_mask - 1;
-            self.step_sm(i, &mut pending, gpio_in);
+            self.step_sm(i, &mut pending, gpio_in, port);
         }
 
         // Atomic GPIO commit: apply all accumulated pin changes at once
@@ -757,7 +803,16 @@ impl<V: PioVersion> PioCore<V> {
     ///
     /// After the cycle completes, schedule_next() determines the next due tick.
     #[inline(never)]
-    fn step_sm(&mut self, sm_idx: usize, pending: &mut GpioPending, gpio_in: u32) {
+    fn step_sm(
+        &mut self,
+        sm_idx: usize,
+        pending: &mut GpioPending,
+        gpio_in: u32,
+        port: &mut V::Port,
+    ) {
+        if let Some(ext) = V::extension(&self.ext) {
+            port.configure(ext.sm[sm_idx]);
+        }
         // --- Phase 1: Consume delay cycle ---
         if self.sm[sm_idx].delay_remaining > 0 {
             self.sm[sm_idx].delay_remaining -= 1;
@@ -777,7 +832,7 @@ impl<V: PioVersion> PioCore<V> {
                         &self.sm_config[sm_idx],
                         raw,
                         &mut self.fifo[sm_idx],
-                        &mut self.irq_flags,
+                        port,
                         pending,
                         gpio_in,
                         sm_idx as u8,
@@ -823,7 +878,7 @@ impl<V: PioVersion> PioCore<V> {
                 }
                 StallReason::IrqWait(irq_num) => {
                     let irq_num = *irq_num;
-                    if (self.irq_flags >> irq_num) & 1 == 0 {
+                    if !port.raised(irq_num) {
                         // Flag cleared — resume: advance PC and apply delay
                         // from the original IRQ instruction (PC still points to it).
                         self.sm[sm_idx].stall = None;
@@ -845,7 +900,7 @@ impl<V: PioVersion> PioCore<V> {
                 }
                 StallReason::ExecIrqWait { irq_num, .. } => {
                     let irq_num = *irq_num;
-                    if (self.irq_flags >> irq_num) & 1 == 0 {
+                    if !port.raised(irq_num) {
                         // Flag cleared — forced IRQ WAIT resolved.
                         // Do NOT advance PC (forced instruction).
                         self.sm[sm_idx].stall = None;
@@ -895,7 +950,7 @@ impl<V: PioVersion> PioCore<V> {
             config,
             &decoded,
             &mut self.fifo[sm_idx],
-            &mut self.irq_flags,
+            port,
             pending,
             gpio_in,
             sm_idx as u8,

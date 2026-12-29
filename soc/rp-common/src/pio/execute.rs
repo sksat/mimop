@@ -183,7 +183,7 @@ impl SmConfig {
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub struct PioFifo {
     tx: [u32; 8],
-    rx: [u32; 8],
+    pub(super) rx: [u32; 8],
     tx_read: usize,
     tx_write: usize,
     tx_count: usize,
@@ -226,8 +226,10 @@ impl PioFifo {
 
     /// Reject indices and depths that would make a later FIFO access panic.
     pub fn valid_saved_state(&self) -> bool {
-        matches!((self.tx_depth, self.rx_depth), (4, 4) | (8, 0) | (0, 8))
-            && self.tx_read < self.tx_depth.max(1)
+        matches!((self.tx_depth, self.rx_depth), (4, 4) | (8, 0) | (0, 8)) && self.valid_indices()
+    }
+    pub(super) fn valid_indices(&self) -> bool {
+        self.tx_read < self.tx_depth.max(1)
             && self.tx_write < self.tx_depth.max(1)
             && self.rx_read < self.rx_depth.max(1)
             && self.rx_write < self.rx_depth.max(1)
@@ -377,7 +379,11 @@ impl PioFifo {
         self.rx_depth
     }
 
-    /// Clear both FIFOs.
+    pub(super) fn reset_depths(&mut self, tx: usize, rx: usize) {
+        self.tx_depth = tx;
+        self.rx_depth = rx;
+        self.clear();
+    }
     pub fn clear(&mut self) {
         self.tx_read = 0;
         self.tx_write = 0;
@@ -522,17 +528,29 @@ pub enum ExecResult {
 /// should retry the same instruction on the next eligible tick.
 /// The caller should apply `delay` cycles from the instruction after successful execution.
 #[inline]
-pub fn execute_instruction(
+pub fn execute_instruction<P: super::irq::IrqPort>(
     sm: &mut SmState,
     config: &SmConfig,
     instr: &PioInstruction,
     fifo: &mut PioFifo,
-    irq_flags: &mut u8,
+    irq_flags: &mut P,
     gpio_pending: &mut GpioPending,
     gpio_in: u32,
     sm_index: u8,
 ) -> ExecResult {
     match &instr.opcode {
+        Opcode::RxMove { get, index } => {
+            let i = usize::from(index.unwrap_or(sm.y as u8) & 3);
+            let mode = irq_flags.config();
+            if *get && mode.get {
+                sm.osr = fifo.rx[i];
+                sm.osr_shift_count = 0;
+            } else if !*get && mode.put {
+                fifo.rx[i] = sm.isr;
+            }
+            advance_pc(sm, config);
+            ExecResult::Ok
+        }
         Opcode::Jmp { condition, address } => exec_jmp(sm, config, *condition, *address, gpio_in),
         Opcode::Wait {
             polarity,
@@ -542,7 +560,14 @@ pub fn execute_instruction(
         } => exec_wait(
             sm, config, *polarity, *source, *index, *relative, irq_flags, gpio_in, sm_index,
         ),
-        Opcode::In { source, bit_count } => exec_in(sm, config, fifo, *source, *bit_count, gpio_in),
+        Opcode::In { source, bit_count } => exec_in(
+            sm,
+            config,
+            fifo,
+            *source,
+            *bit_count,
+            irq_flags.input(gpio_in, config.in_base),
+        ),
         Opcode::Out {
             destination,
             bit_count,
@@ -554,6 +579,7 @@ pub fn execute_instruction(
             op,
             source,
         } => exec_mov(
+            irq_flags,
             sm,
             config,
             fifo,
@@ -589,18 +615,22 @@ pub fn execute_instruction(
 /// If the forced instruction stalls, it is latched internally and retried
 /// until completion. The caller (C3 block scheduler) must handle this via
 /// `SmState::stall`.
-pub fn exec_forced(
+pub fn exec_forced<P: super::irq::IrqPort>(
     sm: &mut SmState,
     config: &SmConfig,
     raw_instr: u16,
     fifo: &mut PioFifo,
-    irq_flags: &mut u8,
+    irq_flags: &mut P,
     gpio_pending: &mut GpioPending,
     gpio_in: u32,
     sm_index: u8,
 ) -> ExecResult {
     // Decode with the SM's side-set config, but ignore delay/side-set
-    let decoded = match decode(raw_instr, config.side_set) {
+    let decoded = match if P::V1 {
+        decode_v1(raw_instr, config.side_set)
+    } else {
+        decode(raw_instr, config.side_set)
+    } {
         Some(d) => d,
         None => return ExecResult::Ok, // Invalid instruction: NOP
     };
@@ -712,14 +742,14 @@ fn exec_jmp(
     ExecResult::Ok
 }
 
-fn exec_wait(
+fn exec_wait<P: super::irq::IrqPort>(
     sm: &mut SmState,
     config: &SmConfig,
     polarity: bool,
     source: WaitSource,
     index: u8,
     relative: bool,
-    irq_flags: &mut u8,
+    irq_flags: &mut P,
     gpio_in: u32,
     sm_index: u8,
 ) -> ExecResult {
@@ -730,7 +760,9 @@ fn exec_wait(
             let level = (gpio_in >> pin) & 1 != 0;
             level == polarity
         }
+        WaitSource::JmpPin => ((gpio_in >> ((config.jmp_pin + index) & 31)) & 1 != 0) == polarity,
         WaitSource::Pin => {
+            let gpio_in = irq_flags.input(gpio_in, config.in_base);
             // Mapped through IN_BASE: pin = (IN_BASE + index) % 32
             let pin = (config.in_base.wrapping_add(index)) & 0x1F;
             let level = (gpio_in >> pin) & 1 != 0;
@@ -739,13 +771,15 @@ fn exec_wait(
         WaitSource::Irq => {
             let irq_num = if relative {
                 resolve_irq_relative(index, sm_index)
+            } else if P::V1 {
+                index
             } else {
-                index & 0x07
+                index & 7
             };
-            let flag = (*irq_flags >> irq_num) & 1 != 0;
+            let flag = irq_flags.raised(irq_num);
             if flag && polarity {
                 // WAIT 1 IRQ: clear the flag when condition is met
-                *irq_flags &= !(1 << irq_num);
+                irq_flags.clear(irq_num);
                 true
             } else {
                 !flag && !polarity
@@ -974,7 +1008,8 @@ fn exec_pull(
     ExecResult::Ok
 }
 
-fn exec_mov(
+fn exec_mov<P: super::irq::IrqPort>(
+    irq_flags: &P,
     sm: &mut SmState,
     config: &SmConfig,
     fifo: &mut PioFifo,
@@ -986,10 +1021,13 @@ fn exec_mov(
 ) -> ExecResult {
     // Read source
     let raw = match source {
-        MovSource::Pins => read_pins(gpio_in, config.in_base, 32),
+        MovSource::Pins => read_pins(irq_flags.input(gpio_in, config.in_base), config.in_base, 32),
         MovSource::X => sm.x,
         MovSource::Y => sm.y,
         MovSource::Null => 0,
+        MovSource::Status if irq_flags.config().status_irq => {
+            0u32.wrapping_sub(irq_flags.raised(config.status_n) as u32)
+        }
         MovSource::Status => {
             // MOV STATUS: TX/RX FIFO level comparison
             let level = if config.status_sel_rx {
@@ -1016,6 +1054,9 @@ fn exec_mov(
 
     // Write destination
     match destination {
+        MovDestination::PinDirs => {
+            gpio_pending.set_pindirs(config.out_base, config.out_count, value)
+        }
         MovDestination::Pins => {
             gpio_pending.set_pins(config.out_base, config.out_count, value);
         }
@@ -1044,10 +1085,10 @@ fn exec_mov(
     ExecResult::Ok
 }
 
-fn exec_irq(
+fn exec_irq<P: super::irq::IrqPort>(
     sm: &mut SmState,
     config: &SmConfig,
-    irq_flags: &mut u8,
+    irq_flags: &mut P,
     clear: bool,
     wait: bool,
     relative: bool,
@@ -1056,16 +1097,18 @@ fn exec_irq(
 ) -> ExecResult {
     let irq_num = if relative {
         resolve_irq_relative(index, sm_index)
+    } else if P::V1 {
+        index
     } else {
-        index & 0x07
+        index & 7
     };
 
     if clear {
         // Clear the IRQ flag
-        *irq_flags &= !(1 << irq_num);
+        irq_flags.clear(irq_num);
     } else {
         // Set the IRQ flag
-        *irq_flags |= 1 << irq_num;
+        irq_flags.set(irq_num);
         if wait {
             // Wait for the flag to be cleared (by another SM or CPU)
             // Since we just set it, it's not cleared yet → stall.

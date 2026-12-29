@@ -1,0 +1,122 @@
+use super::{block::PioBlockV1 as Block, instruction::*};
+use crate::write_kind::WriteKind;
+use mimop_core::time::Tick;
+
+fn write(p: &mut Block, offset: u32, value: u32) {
+    p.write_reg(offset, value, WriteKind::Normal, Tick(0));
+}
+#[test]
+fn v1_only_encodings() {
+    let ss = SideSetConfig::none();
+    for raw in [
+        0x20e3, 0xa061, 0x8010, 0x809b, 0xc00f, 0xc01e, 0x20cf, 0x20df,
+    ] {
+        assert!(decode(raw, ss).is_none());
+        assert_eq!(encode(&decode_v1(raw, ss).unwrap(), ss), raw);
+    }
+    for raw in [0x8011, 0x809c, 0x8030, 0x20e4, 0xc080] {
+        assert!(decode_v1(raw, ss).is_none());
+    }
+}
+#[test]
+fn irq_snapshot_and_set_priority() {
+    let mut p = Block::new();
+    p.instr_mem[..4].copy_from_slice(&[0xc007, 0x20c7, 0x20c7, 0xc047]);
+    for i in 0..4 {
+        p.sm[i].pc = i as u8;
+    }
+    p.set_ctrl(15, Tick(0));
+    p.step(Tick(1), 0);
+    assert_eq!(p.irq_flags, 128);
+    assert_eq!((p.sm[1].pc, p.sm[2].pc), (1, 2));
+    p.step(Tick(2), 0);
+    assert_eq!((p.sm[1].pc, p.sm[2].pc), (2, 3));
+    assert_eq!(p.irq_flags, 0);
+}
+#[test]
+fn irq_wait_survives_restore_without_reasserting() {
+    for forced in [false, true] {
+        let mut p = Block::new();
+        p.instr_mem[0] = 0xc027;
+        p.set_ctrl(1, Tick(0));
+        if forced {
+            write(&mut p, 0xd8, 0xc027);
+        }
+        p.step(Tick(1), 0);
+        assert_eq!(p.irq_flags, 128);
+        let mut q: Block = postcard::from_bytes(&postcard::to_allocvec(&p).unwrap()).unwrap();
+        q.restore_caches();
+        write(&mut q, 0x30, 128);
+        q.step(Tick(2), 0);
+        assert_eq!(q.irq_flags, 0);
+        assert_eq!(q.sm[0].pc, u8::from(!forced));
+        assert!(q.sm[0].stall.is_none());
+    }
+}
+#[test]
+fn input_window_and_jmppin_wrap() {
+    let mut p = Block::new();
+    p.ext.sm[0].in_count = 2;
+    p.sm_config[0].in_base = 31;
+    p.sm_config[0].jmp_pin = 31;
+    p.sm_config[0].out_count = 3;
+    p.instr_mem[..5].copy_from_slice(&[0xa020, 0x4000, 0x2022, 0x20e3, 0xa061]);
+    p.set_ctrl(1, Tick(0));
+    for t in 1..=5 {
+        p.step(Tick(t), u32::MAX);
+    }
+    assert_eq!(p.sm[0].x, 3);
+    assert_eq!(p.sm[0].isr, 3);
+    assert_eq!(p.sm[0].pc, 5);
+    assert_eq!(p.gpio_oe(), 3);
+}
+#[test]
+fn storage_and_irq_status() {
+    let mut p = Block::new();
+    p.sm[0].isr = 123;
+    p.sm[0].y = 6;
+    write(&mut p, 0xd0, 0xc000);
+    write(&mut p, 0xd8, 0x8010);
+    write(&mut p, 0xd8, 0x809a);
+    assert_eq!(p.sm[0].osr, 123);
+    assert_eq!(p.sm[0].osr_shift_count, 0);
+    p.ext.sm[0].status_irq = true;
+    p.sm_config[0].status_n = 6;
+    p.irq_flags = 64;
+    write(&mut p, 0xd8, 0xa025);
+    assert_eq!(p.sm[0].x, u32::MAX);
+}
+#[test]
+fn join_changes_flush_even_between_equal_depths() {
+    let mut p = Block::new();
+    for (join, depths) in [
+        (0, (4, 4)),
+        (1 << 30, (8, 0)),
+        (2 << 30, (0, 8)),
+        (3 << 30, (0, 0)),
+        (0x8000, (4, 0)),
+        (0x4000, (4, 0)),
+        (0xc000, (4, 0)),
+    ] {
+        write(&mut p, 0xd0, join);
+        assert_eq!(p.read_reg(0xd0), join);
+        assert_eq!(p.read_reg(0xc), 0);
+        assert!(p.valid_saved_state());
+        let f = &p.fifo[0];
+        assert_eq!((f.tx_depth_config(), f.rx_depth_config()), depths);
+        if depths.1 == 0 {
+            assert_eq!(p.read_reg(4) & 0x101, 0x101);
+            assert_eq!(p.read_reg(0x16c) & 1, 0);
+            assert_eq!(p.dreq_mask() & 16, 0);
+        }
+        if depths.0 != 0 {
+            p.fifo[0].tx_push(1);
+            write(&mut p, 0xd0, join | 7);
+            assert_eq!(p.fifo[0].tx_level(), 1);
+        }
+    }
+    write(&mut p, 0xd0, 0xc000c000);
+    assert_eq!(p.read_reg(0xd0), 0xc000);
+    p.fifo[0].set_join(false, false);
+    assert!(!p.valid_saved_state());
+}

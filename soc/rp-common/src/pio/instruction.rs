@@ -82,6 +82,10 @@ pub enum Opcode {
         destination: SetDestination,
         data: u8,
     },
+    RxMove {
+        get: bool,
+        index: Option<u8>,
+    },
 }
 
 // --- JMP condition codes (bits[7:5]) ---
@@ -107,7 +111,7 @@ pub enum WaitSource {
     Gpio = 0,
     Pin = 1,
     Irq = 2,
-    // 3 = reserved
+    JmpPin = 3,
 }
 
 // --- IN source (bits[7:5]) ---
@@ -147,11 +151,11 @@ pub enum MovDestination {
     Pins = 0,
     X = 1,
     Y = 2,
-    // 3 = reserved
     Exec = 4,
     Pc = 5,
     Isr = 6,
     Osr = 7,
+    PinDirs = 3,
 }
 
 // --- MOV operation (bits[4:3]) ---
@@ -209,6 +213,20 @@ pub fn decode(raw: u16, sideset_config: SideSetConfig) -> Option<PioInstruction>
     })
 }
 
+pub fn decode_v1(raw: u16, config: SideSetConfig) -> Option<PioInstruction> {
+    decode(raw, config).or_else(|| {
+        let opcode = super::v1::opcode(raw)?;
+        let (delay, side_set) = decode_delay_sideset(raw, config);
+        Some(PioInstruction {
+            opcode,
+            delay,
+            side_set,
+        })
+    })
+}
+fn irq_operand(i: u8) -> u8 {
+    if i >= 16 { 24 | (i & 7) } else { i }
+}
 /// Encode a PioInstruction back to a 16-bit word.
 pub fn encode(instr: &PioInstruction, sideset_config: SideSetConfig) -> u16 {
     let opcode_bits = encode_opcode(&instr.opcode);
@@ -400,7 +418,7 @@ fn encode_opcode(opcode: &Opcode) -> u16 {
         Opcode::Wait { .. } => 0x2000,
         Opcode::In { .. } => 0x4000,
         Opcode::Out { .. } => 0x6000,
-        Opcode::Push { .. } => 0x8000,
+        Opcode::RxMove { .. } | Opcode::Push { .. } => 0x8000,
         Opcode::Pull { .. } => 0x8000,
         Opcode::Mov { .. } => 0xA000,
         Opcode::Irq { .. } => 0xC000,
@@ -410,6 +428,9 @@ fn encode_opcode(opcode: &Opcode) -> u16 {
 
 fn encode_operands(opcode: &Opcode) -> u16 {
     match opcode {
+        Opcode::RxMove { get, index } => {
+            0x10 | ((*get as u16) << 7) | index.map_or(0, |i| 8 | i as u16)
+        }
         Opcode::Jmp { condition, address } => ((*condition as u8) << 5 | (*address & 0x1F)) as u16,
         Opcode::Wait {
             polarity,
@@ -420,7 +441,7 @@ fn encode_operands(opcode: &Opcode) -> u16 {
             let pol = if *polarity { 1u8 } else { 0 };
             let rel = if *relative { 1u8 } else { 0 };
             if *source == WaitSource::Irq {
-                ((pol << 7) | ((*source as u8) << 5) | (rel << 4) | (*index & 0x07)) as u16
+                ((pol << 7) | ((*source as u8) << 5) | (rel << 4) | irq_operand(*index)) as u16
             } else {
                 ((pol << 7) | ((*source as u8) << 5) | (*index & 0x1F)) as u16
             }
@@ -460,7 +481,7 @@ fn encode_operands(opcode: &Opcode) -> u16 {
             let flags = (if *clear { 1u8 } else { 0 } << 6)
                 | (if *wait { 1u8 } else { 0 } << 5)
                 | (if *relative { 1u8 } else { 0 } << 4)
-                | (*index & 0x07);
+                | irq_operand(*index);
             flags as u16
         }
         Opcode::Set { destination, data } => ((*destination as u8) << 5 | (*data & 0x1F)) as u16,
@@ -531,7 +552,7 @@ fn mov_destination_from_u8(v: u8) -> Option<MovDestination> {
     }
 }
 
-fn mov_op_from_u8(v: u8) -> Option<MovOp> {
+pub(super) fn mov_op_from_u8(v: u8) -> Option<MovOp> {
     match v {
         0 => Some(MovOp::None),
         1 => Some(MovOp::Invert),
@@ -540,7 +561,7 @@ fn mov_op_from_u8(v: u8) -> Option<MovOp> {
     }
 }
 
-fn mov_source_from_u8(v: u8) -> Option<MovSource> {
+pub(super) fn mov_source_from_u8(v: u8) -> Option<MovSource> {
     match v {
         0 => Some(MovSource::Pins),
         1 => Some(MovSource::X),

@@ -14,6 +14,7 @@ use crate::write_kind::WriteKind;
 use super::block::{PioBlock, PioBlockV1};
 use super::block::{PioCore, PioVersion};
 use super::execute::GpioPending;
+use super::irq::IrqPort;
 
 // ---------------------------------------------------------------------------
 // Register offsets
@@ -402,8 +403,9 @@ impl<V: PioVersion> PioCore<V> {
         val |= (c.autopull as u32) << 17;
         // bit16 = AUTOPUSH
         val |= (c.autopush as u32) << 16;
-        // bits[15:14] = FJOIN_RX, FJOIN_TX (from fifo join state)
-        // We store join state in fifo; reconstruct from depths
+        if let Some(ext) = V::extension(&self.ext) {
+            val |= ext.sm[sm_idx].storage_bits();
+        }
         val |= self.read_fjoin(sm_idx);
         val
     }
@@ -412,6 +414,7 @@ impl<V: PioVersion> PioCore<V> {
         let tx_d = self.fifo[sm_idx].tx_depth_config();
         let rx_d = self.fifo[sm_idx].rx_depth_config();
         match (tx_d, rx_d) {
+            (0, 0) if V::Port::V1 => 3 << 30,
             (8, _) => 1 << 30, // FJOIN_TX
             (_, 8) => 1 << 31, // FJOIN_RX
             _ => 0,
@@ -484,50 +487,9 @@ impl<V: PioVersion> PioCore<V> {
             }
             SM_ADDR => {} // Read-only (PC)
             SM_INSTR => {
-                // Write triggers forced execution. Works even when SM is disabled
-                // (SDK uses this for pre-enable configuration like SET PINDIRS).
-                let raw = value as u16;
-                let mut pending = GpioPending::new();
-                let gpio_in = self.last_gpio_in();
-                let result = super::execute::exec_forced(
-                    &mut self.sm[sm_idx],
-                    &self.sm_config[sm_idx],
-                    raw,
-                    &mut self.fifo[sm_idx],
-                    &mut self.irq_flags,
-                    &mut pending,
-                    gpio_in,
-                    sm_idx as u8,
-                );
-                // Commit any GPIO changes from forced execution immediately.
-                self.commit_gpio(&pending);
-                // Handle RX drop (non-blocking PUSH to full FIFO)
-                if matches!(result, super::execute::ExecResult::OkRxDrop) {
-                    self.fdebug |= 1 << sm_idx; // RXSTALL
-                }
-                // If the forced instruction stalled, set FDEBUG bits and latch.
-                if let super::execute::ExecResult::Stall(ref reason) = result {
-                    match reason {
-                        super::execute::StallReason::PullEmpty => {
-                            self.fdebug |= 1 << (24 + sm_idx); // TXSTALL
-                        }
-                        super::execute::StallReason::PushFull => {
-                            self.fdebug |= 1 << sm_idx; // RXSTALL
-                        }
-                        _ => {}
-                    }
-                    // For IrqWait stalls: use ExecIrqWait so the retry path
-                    // checks the flag without re-executing (which would re-set it)
-                    // and does NOT advance PC on resume (forced instruction).
-                    if let super::execute::StallReason::IrqWait(irq_num) = reason {
-                        self.sm[sm_idx].stall = Some(super::execute::StallReason::ExecIrqWait {
-                            raw,
-                            irq_num: *irq_num,
-                        });
-                    } else {
-                        self.sm[sm_idx].stall = Some(super::execute::StallReason::ExecStall(raw));
-                    }
-                }
+                let mut port = V::Port::new(self.irq_flags.into());
+                self.force(sm_idx, value, &mut port);
+                port.commit(&mut self.irq_flags);
             }
             SM_PINCTRL => {
                 let v = if write_kind == WriteKind::Normal {
@@ -541,6 +503,55 @@ impl<V: PioVersion> PioCore<V> {
         }
     }
 
+    pub(super) fn force(&mut self, sm_idx: usize, value: u32, port: &mut V::Port) {
+        if let Some(ext) = V::extension(&self.ext) {
+            port.configure(ext.sm[sm_idx]);
+        }
+        // Write triggers forced execution. Works even when SM is disabled
+        // (SDK uses this for pre-enable configuration like SET PINDIRS).
+        let raw = value as u16;
+        let mut pending = GpioPending::new();
+        let gpio_in = self.last_gpio_in();
+        let result = super::execute::exec_forced(
+            &mut self.sm[sm_idx],
+            &self.sm_config[sm_idx],
+            raw,
+            &mut self.fifo[sm_idx],
+            port,
+            &mut pending,
+            gpio_in,
+            sm_idx as u8,
+        );
+        // Commit any GPIO changes from forced execution immediately.
+        self.commit_gpio(&pending);
+        // Handle RX drop (non-blocking PUSH to full FIFO)
+        if matches!(result, super::execute::ExecResult::OkRxDrop) {
+            self.fdebug |= 1 << sm_idx; // RXSTALL
+        }
+        // If the forced instruction stalled, set FDEBUG bits and latch.
+        if let super::execute::ExecResult::Stall(ref reason) = result {
+            match reason {
+                super::execute::StallReason::PullEmpty => {
+                    self.fdebug |= 1 << (24 + sm_idx); // TXSTALL
+                }
+                super::execute::StallReason::PushFull => {
+                    self.fdebug |= 1 << sm_idx; // RXSTALL
+                }
+                _ => {}
+            }
+            // For IrqWait stalls: use ExecIrqWait so the retry path
+            // checks the flag without re-executing (which would re-set it)
+            // and does NOT advance PC on resume (forced instruction).
+            if let super::execute::StallReason::IrqWait(irq_num) = reason {
+                self.sm[sm_idx].stall = Some(super::execute::StallReason::ExecIrqWait {
+                    raw,
+                    irq_num: *irq_num,
+                });
+            } else {
+                self.sm[sm_idx].stall = Some(super::execute::StallReason::ExecStall(raw));
+            }
+        }
+    }
     fn write_execctrl(&mut self, sm_idx: usize, value: u32) {
         let c = &mut self.sm_config[sm_idx];
         c.wrap_top = ((value >> 12) & 0x1F) as u8;
@@ -562,6 +573,10 @@ impl<V: PioVersion> PioCore<V> {
         c.in_shift_right = (value >> 18) & 1 != 0;
         c.autopull = (value >> 17) & 1 != 0;
         c.autopush = (value >> 16) & 1 != 0;
+        if let Some(ext) = V::extension_mut(&mut self.ext) {
+            ext.sm[sm_idx].join(&mut self.fifo[sm_idx], value);
+            return;
+        }
         // FJOIN_RX (bit31), FJOIN_TX (bit30)
         let join_rx = (value >> 31) & 1 != 0;
         let join_tx = (value >> 30) & 1 != 0;
