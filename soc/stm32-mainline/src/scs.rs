@@ -104,6 +104,7 @@ pub trait CoreScs:
         None
     }
     const REQUIRES_STKALIGN: bool;
+    const SUPPORTS_BFHFNMIGN: bool = false;
     /// Whether the core can enter lazy FP state preservation (and therefore
     /// `CpuAccessMode::LazyFp`).
     const LAZY_FP: bool;
@@ -702,6 +703,11 @@ impl<C: MainlineChip> Scs<C> {
     pub fn vtor(&self) -> u32 {
         self.vtor
     }
+    /// Allow instruction data faults to be ignored at negative priority.
+    pub fn bfhfnmign(&self) -> bool {
+        C::Core::SUPPORTS_BFHFNMIGN && self.ccr & (1 << 8) != 0
+    }
+
     /// Supply exception return configuration.
     #[doc(hidden)]
     pub fn ccr(&self) -> u32 {
@@ -959,7 +965,7 @@ impl<C: MainlineChip> Scs<C> {
                 if C::Core::REQUIRES_STKALIGN && value & 0x200 == 0 {
                     self.unsupported = Some("unsupported: CCR.STKALIGN=0");
                 }
-                if value & (1 << 8) != 0 {
+                if !C::Core::SUPPORTS_BFHFNMIGN && value & (1 << 8) != 0 {
                     self.unsupported = Some("unsupported: CCR.BFHFNMIGN=1");
                 }
                 self.ccr = (value & 0x31b) | C::Core::extra_ccr_bits(value);

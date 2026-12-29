@@ -35,6 +35,10 @@ pub trait PollBus {
 pub trait MainlineBus: BusAccessor<()> + PollBus {
     /// A controller may need the checked CPU path independently of MPU state.
     const TIMED_FLASH: bool = false;
+    /// Data driven by a slave despite a precise read error.
+    fn ignored_load(&self, _address: u32, _width: AccessWidth) -> u32 {
+        0
+    }
     fn flash_attention(&self) -> bool {
         false
     }

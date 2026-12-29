@@ -92,7 +92,8 @@ fn cmsis_cache_enable_uses_reported_geometry() {
     assert_eq!(scs.read(CCR), Ok(0x4021b));
     assert_eq!(scs.take_unsupported(), None);
     scs.write(CCR, 0x300).unwrap();
-    assert_eq!(scs.take_unsupported(), Some("unsupported: CCR.BFHFNMIGN=1"));
+    assert_eq!(scs.take_unsupported(), None);
+    assert_eq!(scs.ccr() & 0x100, 0x100);
     scs.write(CCR, 0).unwrap();
     assert_eq!(scs.take_unsupported(), Some("unsupported: CCR.STKALIGN=0"));
 }

@@ -552,3 +552,114 @@ fn ecc_first_address_and_loader_repair() {
     assert_eq!(r(&mut b, A), 0xa0a0a0a0);
     assert_eq!(r(&mut b, A + 32), 0xa0a0a002);
 }
+
+const CCR: u32 = 0xe000_ed14;
+#[test]
+fn bfhfnmign_transfers_and_restore() {
+    for ecc in [false, true] {
+        // STR CCR, LDM, STM, VLDR, VSTR, LDR, STR
+        let mut s = program(&[
+            0x603e, 0xc806, 0xc306, 0xed94, 0x0b00, 0xed83, 0x0b00, 0x682a, 0x602a,
+        ]);
+        if ecc {
+            s.bus_mut().load_flash(0x140000, &[0x7f; 32]);
+            start(s.bus_mut(), B);
+            s.reset().unwrap();
+        }
+        let hole = 0x3008_0000;
+        let src = if ecc { B } else { hole };
+        s.cpu_write32(0xe000ed88, 0xf00000).unwrap();
+        s.cpu_mut().faultmask = true;
+        s.cpu_mut().r[..8].copy_from_slice(&[
+            src,
+            1,
+            2,
+            hole,
+            src,
+            if ecc { B + 1 } else { hole },
+            0x300,
+            CCR,
+        ]);
+        s.cpu_mut().s[..2].fill(1);
+        let mut batch = program(&[]);
+        batch.restore_state(&s.save_state().unwrap()).unwrap();
+        for _ in 0..7 {
+            assert!(s.step_one(), "{:?}", s.halt_reason());
+        }
+        batch.run_until(Tick(1));
+        let state = batch.save_state().unwrap();
+        batch = program(&[]);
+        batch.restore_state(&state).unwrap();
+        batch.run_until(Tick(7));
+        assert!(s.save_state().unwrap() == batch.save_state().unwrap());
+        let value = if ecc { 0x1234 } else { 0 };
+        assert_eq!(
+            &s.cpu().r[..4],
+            &[src + 8, value, if ecc { 0x34000012 } else { 0 }, hole + 8]
+        );
+        assert_eq!(&s.cpu().s[..2], &[value; 2]);
+        assert_eq!(s.cpu_read32(SHCSR + 4), Ok(0));
+        if ecc {
+            assert_ne!(r(s.bus_mut(), SR + 256) & (1 << 26), 0);
+            assert_eq!(r(s.bus_mut(), F + 0x160), 0x2000);
+        }
+    }
+}
+#[test]
+fn bfhfnmign_limits() {
+    for case in ["disabled", "fetch", "mpu", "unaligned", "vector", "normal"] {
+        let mut s = program(&[0x6801]);
+        s.bus_mut().load_flash(0x140000, &[1; 32]);
+        start(s.bus_mut(), B);
+        s.reset().unwrap();
+        s.cpu_mut().faultmask = case != "normal";
+        s.cpu_mut().r[0] = B;
+        if case != "disabled" {
+            s.cpu_write32(CCR, if case == "unaligned" { 0x308 } else { 0x300 })
+                .unwrap();
+        }
+        match case {
+            "fetch" => s.cpu_mut().set_pc(B),
+            "unaligned" => s.cpu_mut().r[0] += 1,
+            "mpu" => {
+                s.cpu_write32(0xe000ed9c, B | 16).unwrap();
+                s.cpu_write32(0xe000eda0, 9).unwrap();
+                s.cpu_write32(0xe000ed94, 7).unwrap();
+            }
+            "vector" => {
+                s.cpu_write32(0xe000ed08, B).unwrap();
+                s.cpu_write32(0xe000ed04, 1 << 31).unwrap();
+            }
+            "normal" => {
+                assert!(s.step_one());
+                assert_eq!(s.cpu_read32(SHCSR + 4), Ok(0x8200));
+                continue;
+            }
+            _ => (),
+        }
+        assert!(!s.step_one(), "{case}");
+        assert!(
+            s.halt_reason().unwrap().to_lowercase().contains("lock"),
+            "{case} {:?}",
+            s.halt_reason()
+        );
+    }
+}
+
+#[test]
+fn bfhfnmign_handlers() {
+    for nmi in [false, true] {
+        let mut s = program(&[0x6801]);
+        s.bus_mut().load_flash(0x200, &0x6802u16.to_le_bytes());
+        s.cpu_mut().r[..3].copy_from_slice(&[0x30080000, 1, 2]);
+        s.cpu_write32(CCR, 0x300).unwrap();
+        if nmi {
+            s.cpu_write32(0xe000ed04, 1 << 31).unwrap();
+        } else {
+            assert!(s.step_one());
+        }
+        assert!(s.step_one(), "{:?}", s.halt_reason());
+        assert_eq!(s.cpu().exception_number, if nmi { 2 } else { 3 });
+        assert_eq!(s.cpu().r[2], 0);
+    }
+}

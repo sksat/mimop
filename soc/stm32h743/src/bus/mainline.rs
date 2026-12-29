@@ -116,6 +116,13 @@ impl MainlineBus for Stm32h743Bus {
         Some(read_bytes(&self.memory[i], index, 2) as u16)
     }
     const TIMED_FLASH: bool = true;
+    fn ignored_load(&self, address: u32, width: AccessWidth) -> u32 {
+        let n = mimop_core::bus::width_bytes(width);
+        match m::window(address, n) {
+            Some((0, index)) => read_bytes(&self.memory[0], index, n as usize),
+            _ => 0,
+        }
+    }
     fn flash_attention(&self) -> bool {
         self.flash_if.attention()
     }

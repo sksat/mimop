@@ -186,17 +186,13 @@ impl Stm32h743System {
         Ok(())
     }
     fn checked_execution(&self) -> bool {
-        self.scs.mpu_enabled() || self.bus.flash_attention()
+        self.scs.mpu_enabled() || self.bus.flash_attention() || self.scs.bfhfnmign()
     }
     fn negative_priority(&self) -> bool {
         mimop_stm32_mainline::exception::negative_priority(&self.cpu, &self.scs)
     }
     fn access_context<const CHECK: bool>(&self) -> AccessContext {
-        AccessContext {
-            mode: self.cpu.mode(),
-            control: self.cpu.control(),
-            negative_priority: CHECK && self.negative_priority(),
-        }
+        AccessContext::current::<CHECK, _>(&self.cpu, &self.scs)
     }
     /// Execute one instruction and service due peripheral events.
     pub fn step_one(&mut self) -> bool {

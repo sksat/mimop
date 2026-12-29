@@ -18,6 +18,7 @@ pub struct AccessContext {
     pub mode: ExecMode,
     pub control: u8,
     pub negative_priority: bool,
+    ignore_data_faults: bool,
 }
 
 impl AccessContext {
@@ -25,10 +26,12 @@ impl AccessContext {
         cpu: &CpuState<C::Profile>,
         scs: &Scs<C>,
     ) -> Self {
+        let negative_priority = CHECK && crate::exception::negative_priority(cpu, scs);
         Self {
             mode: cpu.mode(),
             control: cpu.control(),
-            negative_priority: CHECK && crate::exception::negative_priority(cpu, scs),
+            negative_priority,
+            ignore_data_faults: negative_priority && scs.bfhfnmign(),
         }
     }
 
@@ -38,6 +41,7 @@ impl AccessContext {
             mode: ExecMode::Thread,
             control: u8::from(!privileged),
             negative_priority,
+            ignore_data_faults: false,
         }
     }
 
@@ -244,7 +248,30 @@ impl<'a, B: MainlineBus, const CHECK: bool, P: Copy + Into<AccessContext>>
             AccessWidth::Word => self.bus.write32(&(), aligned, updated),
         }
     }
+    // ARMv7-M B3.2.8. Only instruction data transfers qualify, including
+    // their preflight probes. Exception frames and debugger views use fixed contexts.
+    fn ignores(&self, error: &BusError) -> bool {
+        CHECK
+            && <B::Chip as MainlineChip>::Core::SUPPORTS_BFHFNMIGN
+            && self.privileged.into().ignore_data_faults
+            && matches!(
+                self.mode,
+                CpuAccessMode::Current | CpuAccessMode::Unprivileged
+            )
+            && matches!(
+                error,
+                BusError::Unmapped { .. }
+                    | BusError::ReadOnly { .. }
+                    | BusError::PrivilegeViolation { .. }
+            )
+    }
     fn read(&mut self, address: u32, width: AccessWidth) -> Result<u32, BusError> {
+        match self.read_data(address, width) {
+            Err(e) if self.ignores(&e) => Ok(self.bus.ignored_load(address, width)),
+            result => result,
+        }
+    }
+    fn read_data(&mut self, address: u32, width: AccessWidth) -> Result<u32, BusError> {
         self.check(address, width, Access::Read)?;
         if B::ordinary_memory(address) {
             return self.read_inner(address, width);
@@ -290,6 +317,12 @@ impl<'a, B: MainlineBus, const CHECK: bool, P: Copy + Into<AccessContext>>
         self.bus.cpu_load::<CHECK>(address, width)
     }
     fn write(&mut self, address: u32, width: AccessWidth, value: u32) -> Result<(), BusError> {
+        match self.write_data(address, width, value) {
+            Err(e) if self.ignores(&e) => Ok(()),
+            result => result,
+        }
+    }
+    fn write_data(&mut self, address: u32, width: AccessWidth, value: u32) -> Result<(), BusError> {
         self.check(address, width, Access::Write)?;
         if CHECK
             && B::TIMED_FLASH
@@ -385,7 +418,7 @@ impl<B: MainlineBus, const CHECK: bool, P: Copy + Into<AccessContext>> BusAccess
         self.checked()
     }
     fn fetch16(&mut self, _: &(), a: u32) -> Result<u16, BusError> {
-        if self.checked() {
+        if CHECK {
             self.check(a, AccessWidth::HalfWord, Access::Execute)?;
             return self.read_inner(a, AccessWidth::HalfWord).map(|v| v as u16);
         }
@@ -401,6 +434,23 @@ impl<B: MainlineBus, const CHECK: bool, P: Copy + Into<AccessContext>> BusAccess
         std::mem::replace(&mut self.mode, mode)
     }
     fn probe(&self, _: &(), a: u32, w: AccessWidth, kind: BusAccessKind) -> Result<(), BusError> {
+        match self.probe_data(a, w, kind) {
+            Err(e) if self.ignores(&e) => Ok(()),
+            result => result,
+        }
+    }
+    fn probe_unaligned(
+        &self,
+        ctx: &(),
+        a: u32,
+        w: AccessWidth,
+        kind: BusAccessKind,
+    ) -> Result<(), BusError> {
+        self.probe(ctx, a, w, kind)
+    }
+}
+impl<B: MainlineBus, const CHECK: bool, P: Copy + Into<AccessContext>> CpuView<'_, B, CHECK, P> {
+    fn probe_data(&self, a: u32, w: AccessWidth, kind: BusAccessKind) -> Result<(), BusError> {
         self.check(
             a,
             w,
@@ -459,14 +509,5 @@ impl<B: MainlineBus, const CHECK: bool, P: Copy + Into<AccessContext>> BusAccess
         } else {
             self.bus.probe(&(), a, w, kind)
         }
-    }
-    fn probe_unaligned(
-        &self,
-        ctx: &(),
-        a: u32,
-        w: AccessWidth,
-        kind: BusAccessKind,
-    ) -> Result<(), BusError> {
-        self.probe(ctx, a, w, kind)
     }
 }

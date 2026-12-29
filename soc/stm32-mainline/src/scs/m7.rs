@@ -56,6 +56,7 @@ impl CoreScs for CortexM7r1p1Scs {
     fn mpu_mut(&mut self) -> &mut Self::Mpu {
         &mut self.mpu
     }
+    const SUPPORTS_BFHFNMIGN: bool = true;
     const CCR_RESET: u32 = 0x0004_0200;
     const VTOR_MASK: u32 = 0xffff_ff80; // PM0253 TBLOFF[31:7]
     fp_context!();
