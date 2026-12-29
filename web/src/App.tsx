@@ -1,3 +1,4 @@
+import { Icon } from "./components/Icon";
 import { SpeedPicker } from "./components/Controls";
 import { ThemePicker } from "./components/ThemePicker";
 import { useSyncExternalStore } from "react";
@@ -251,7 +252,7 @@ function Workbench({
         onChooseSample={onChooseSample}
       />
       <dialog id="settings" aria-label="Settings">
-        <form method="dialog"><button aria-label="Close settings">×</button></form>
+        <form method="dialog"><button aria-label="Close settings"><Icon name="close" /></button></form>
         <h2>Settings</h2>
         {isPhone && <ThemePicker />}
         <SpeedPicker targetSpeed={emu.targetSpeed} onSetTargetSpeed={emu.setTargetSpeed} />
@@ -317,7 +318,7 @@ function Workbench({
               dismissWarning={emu.dismissWarning}
             />
           </div>
-          <button className="connect" popoverTarget="connections">Connect something</button>
+          <button className="connect" popoverTarget="connections"><Icon name="connect" /> Connect something</button>
           <div id="connections" className="popup" popover="auto">
             <BusDevices board={board} {...settingsControls} {...busDevices} specs={bootConfig.devices} onChange={setBusDevices} />
             <PinInputList board={board} input={emu.inputCaps ? boardInput : undefined} />

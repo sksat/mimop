@@ -829,3 +829,12 @@ it("waits for the Blink load before starting once and focusing Pause", () => {
   expect(screen.getByRole("button", { name: "Pause" })).toHaveFocus();
   expect(hookState.run).toHaveBeenCalledOnce();
 });
+
+it("uses decorative SVGs alongside the named controls", () => {
+  openOn("pico");
+  render(<App />);
+  for (const name of ["Step", "Reset", "Share", "Settings", "Connect something", "Firmware"]) {
+    const button = screen.getByRole("button", { name });
+    expect(button.querySelector('svg[aria-hidden="true"]'), name).toBeInTheDocument();
+  }
+});

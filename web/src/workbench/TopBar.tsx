@@ -1,3 +1,4 @@
+import { Icon } from "../components/Icon";
 import type { RefObject, ReactNode } from "react";
 import type { Board } from "../wasm";
 import { ElfLoader } from "../components/ElfLoader";
@@ -90,6 +91,7 @@ export function TopBar({
           />
           <div className="firmware-field">
             <button className="firmware-picker" aria-label="Firmware" popoverTarget="firmware-menu">
+              <Icon name="down" />
               <small>Firmware</small><span className="elf-file-name">{fileName ?? "Open ELF…"}</span>
             </button>
             <ElfLoader
@@ -149,8 +151,8 @@ export function TopBar({
           {scenarioBusy && <button className="stop" onClick={stopScenario}>Stop scenario</button>}
           {theme}
           <button className="settings" aria-label="Settings" title="Settings"
-            onClick={() => document.querySelector<HTMLDialogElement>("#settings")?.showModal()}>⚙</button>
-          <button className="share" ref={shareRef} popoverTarget="share-menu">Share</button>
+            onClick={() => document.querySelector<HTMLDialogElement>("#settings")?.showModal()}><Icon name="settings" /></button>
+          <button className="share" ref={shareRef} popoverTarget="share-menu"><Icon name="share" /> Share</button>
           <div className="popup" id="share-menu" popover="auto">
             <ShareButton {...shareLink} downloadState={savedState.save} />
           </div>

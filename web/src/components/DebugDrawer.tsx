@@ -1,3 +1,4 @@
+import { Icon } from "./Icon";
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { DebugSnapshotEnvelope } from "../worker/protocol";
 import { parseDebugSnapshot } from "./debugSnapshot";
@@ -115,7 +116,7 @@ export function DebugDrawer({
           onClick={onClose}
           aria-label="Close debug drawer"
         >
-          &times;
+          <Icon name="close" />
         </button>
       </div>
       <nav className="debug-drawer-tabs" role="tablist">

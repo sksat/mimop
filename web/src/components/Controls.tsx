@@ -1,3 +1,4 @@
+import { Icon } from "./Icon";
 import { formatTime } from "./time";
 import type { SpeedTarget } from "../worker/protocol";
 import { SPEED_VALUES } from "../speed";
@@ -70,7 +71,7 @@ export function Controls({
       <div className="control-buttons">
         {running ? (
           <button ref={runRef} className="btn btn-pause" onClick={onPause} disabled={scenarioRunning}>
-            Pause
+            <Icon name="pause" /> Pause
           </button>
         ) : (
           <button
@@ -80,7 +81,7 @@ export function Controls({
             disabled={runStepBlocked}
             aria-describedby={runStepBlocked ? "run-step-hint" : undefined}
           >
-            Run
+            <Icon name="run" /> Run
           </button>
         )}
         <button
@@ -89,7 +90,7 @@ export function Controls({
           disabled={runStepBlocked || running}
           aria-describedby={runStepBlocked ? "run-step-hint" : undefined}
         >
-          Step
+          <Icon name="step" /> Step
         </button>
         <button
           className="btn"
@@ -99,7 +100,7 @@ export function Controls({
           aria-disabled={!loaded || !resetAvailable || loadInProgress || scenarioRunning}
           title={!resetAvailable ? "Load matching firmware to enable Reset" : undefined}
         >
-          Reset
+          <Icon name="reset" /> Reset
         </button>
       </div>
       <SpeedPicker targetSpeed={targetSpeed} onSetTargetSpeed={onSetTargetSpeed} />

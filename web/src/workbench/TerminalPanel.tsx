@@ -1,3 +1,4 @@
+import { Icon } from "../components/Icon";
 import { useMemo, useState, useSyncExternalStore } from "react";
 import { BOARD_UART_PORTS } from "../boards";
 import type { Board } from "../wasm";
@@ -48,7 +49,7 @@ export function TerminalPanel({
       <button className="terminal-toggle" aria-expanded={open} aria-controls="ports"
         aria-label="Terminal" onClick={() => setOpen(!open)}>
         Terminal {received && <span className="received">●</span>}
-        <span aria-hidden="true">{open ? "⌄" : "⌃"}</span>
+        <Icon name="down" />
       </button>
       <div id="ports" className="uart-container">
         {uartPorts.map((port) => (

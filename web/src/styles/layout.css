@@ -19,12 +19,13 @@
   background: transparent; color: var(--text); font-size: 14px; white-space: nowrap; text-overflow: ellipsis; overflow: hidden;
 }
 .firmware-picker { position: relative; padding-right: 22px; width: 210px; }
+.icon { vertical-align: middle; flex: none; }
+.firmware-picker .icon { position: absolute; right: 5px; top: calc(50% - 8px); }
+.terminal-toggle .icon { margin-left: auto; }
+.terminal-toggle[aria-expanded=false] .icon { transform: rotate(180deg); }
 .firmware-picker small { font-size: inherit; }
-.firmware-picker::after { content: "⌄"; position: absolute; right: 8px; top: 7px; font-size: 16px; }
 .control-buttons { display: flex; gap: 6px; }
 .control-buttons button { padding: 5px 12px; white-space: nowrap; }
-.btn-run::before { content: "▶ " / ""; }
-.btn-pause::before { content: "Ⅱ " / ""; }
 .boot-status { order: 1; flex-wrap: nowrap; margin: 0; }
 .emulator-state { display: flex; align-items: center; gap: 6px; min-width: 0; white-space: nowrap; }
 .emulator-state span:last-child { overflow: hidden; text-overflow: ellipsis; }
@@ -73,7 +74,6 @@ summary { cursor: pointer; }
 .workbench-sidebar:has([data-board-art*="nucleo"]) { width: min(100%, 816px, 88cqh); min-width: 478px; }
 .connect, .ethernet, .notices { position: absolute; z-index: 1; }
 .connect { left: 10px; bottom: 8px; }
-.connect::before { content: "＋ " / ""; }
 .ethernet:not(:empty) { top: 12px; right: 12px; max-width: 90%; max-height: 70%; overflow: auto; padding: 10px; background: var(--panel); border-radius: var(--r); box-shadow: var(--thing-shadow); }
 .board-surface[data-linked=true] { --notice-height: 80px; padding-top: var(--notice-height); }
 .board-surface[data-linked=true] .notices { max-height: calc(var(--notice-height) - 8px); }
@@ -95,7 +95,6 @@ summary { cursor: pointer; }
 .scenario-row:first-child { padding-right: 44px; }
 .terminal { display: flex; flex-direction: column; min-height: 0; }
 .terminal-toggle { display: flex; align-items: center; gap: 8px; min-height: 40px; font-weight: 600; background: var(--panel); border: none; }
-.terminal-toggle span:last-child { margin-left: auto; }
 .received { color: var(--run); }
 .uart-container { flex: 1; min-height: 0; display: flex; flex-direction: column; overflow: auto; }
 .uart-pane { display: flex; flex-direction: column; }

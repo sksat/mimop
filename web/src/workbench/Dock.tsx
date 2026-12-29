@@ -1,3 +1,4 @@
+import { Icon } from "../components/Icon";
 import { useRef, useState, type ReactNode } from "react";
 import { DebugDrawer, type DebugTab } from "../components/DebugDrawer";
 import type { useEmulatorWorker } from "../hooks/useEmulatorWorker";
@@ -47,7 +48,7 @@ export function Dock({ emu, view, select, children, terminal }: {
         debugSnapshotRaw={emu.debugSnapshotRaw}
         subscribeDebugSnapshot={emu.subscribeDebugSnapshot}
         unsubscribeDebugSnapshot={emu.unsubscribeDebugSnapshot} />}
-      {view === "Scenario" && <button autoFocus className="scenario-close" onClick={close} aria-label="Close scenario">×</button>}
+      {view === "Scenario" && <button autoFocus className="scenario-close" onClick={close} aria-label="Close scenario"><Icon name="close" /></button>}
       {children}
     </div>
     {active && <div role="separator" tabIndex={0} aria-label="Tool height" aria-valuenow={height} aria-valuemin={160} aria-valuemax={Math.max(160, window.innerHeight - 290)}
