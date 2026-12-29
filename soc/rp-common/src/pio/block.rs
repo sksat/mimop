@@ -2620,3 +2620,7 @@ mod tests {
         );
     }
 }
+
+#[cfg(test)]
+#[path = "properties.rs"]
+mod properties;
