@@ -34,9 +34,7 @@ impl Stm32h743Bus {
             Some(13 | 14) if cr & (3 << 8) == 0 => return Ok(()),
             Some(13 | 14) => "I2C4 BDMA peripheral width",
             Some(15 | 16) => "SAI4 BDMA request",
-            Some(17) if cr & (PINC | DIR | 3 << 8) != 2 << 8 => {
-                "ADC3 BDMA requires fixed word reads"
-            }
+            Some(17) if cr & (PINC | DIR) != 0 => "ADC3 BDMA requires fixed reads",
             Some(17) if self.bdma.read(control(i) + 8) != 0x5802_6040 => {
                 "ADC3 BDMA requires ADC3_DR"
             }

@@ -149,7 +149,7 @@ impl Stm32h743Bus {
         let request = self.mux.selected_request(8 * c + s)?;
         if let Some(unit) = adc_unit(request) {
             let stream = &self.dma[c].streams[s];
-            if dir != 0 || stream.peripheral_size() != Some(4) {
+            if dir != 0 || stream.peripheral_size().is_none() {
                 return None;
             }
             let running = self.power == PowerState::Run
@@ -193,9 +193,9 @@ impl Stm32h743Bus {
                     let stream = &self.dma[c].streams[s];
                     let reason = if adc_unit(request).is_some()
                         && stream.direction() != 2
-                        && (stream.direction() != 0 || stream.peripheral_size() != Some(4))
+                        && (stream.direction() != 0 || stream.peripheral_size().is_none())
                     {
-                        "unsupported: ADC DMA requires word reads from DR".to_owned()
+                        "unsupported: ADC DMA requires reads from DR".to_owned()
                     } else if trigger_or_commutation(request)
                         && self.dma[c].streams[s].direction() != 2
                     {
@@ -221,7 +221,7 @@ impl Stm32h743Bus {
                     .is_none_or(|(dr, _)| dr != s.par)
                     || s.cr & bit::CR_PINC != 0
                 {
-                    return Err("ADC DMA requires fixed word reads from DR");
+                    return Err("ADC DMA requires fixed reads from DR");
                 }
                 if s.cr & (bit::CR_PBURST | bit::CR_MBURST) != 0
                     && !self.supports_burst(controller, index)
@@ -320,6 +320,17 @@ impl DmaPort for Stm32h743Bus {
     const DMA1_M2M: bool = true;
     fn supports_packing(&self, c: usize, s: usize) -> bool {
         let stream = &self.dma[c].streams[s];
+        if self
+            .mux
+            .selected_request(c * 8 + s)
+            .and_then(adc_unit)
+            .is_some()
+        {
+            // Contiguous memory advances by PSIZE for each packed sample.
+            return stream.direction() == 0
+                && stream.cr & bit::CR_MINC != 0
+                && stream.fcr & bit::FCR_DMDIS != 0;
+        }
         self.security.is_some()
             && matches!(self.mux.selected_request(8 * c + s), Some(76..=78))
             && stream.direction() < 2
@@ -340,7 +351,7 @@ impl DmaPort for Stm32h743Bus {
                 && stream.cr & bit::CR_PBURST <= 1 << 21
                 && stream.cr & bit::CR_MBURST <= 1 << 23
                 && stream.ndtr.is_multiple_of(4)
-                && stream.peripheral_size() == Some(4)
+                && stream.peripheral_size().is_some()
                 && stream.fcr & bit::FCR_FTH == bit::FCR_FTH;
         }
         self.security.is_some()

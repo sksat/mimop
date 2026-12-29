@@ -119,6 +119,18 @@ const fn page(start: u32) -> [Block; 256] {
 }
 
 impl Stm32h743Bus {
+    // Shipping HAL and Zephyr firmware uses narrow DR reads despite RM0433
+    // §25.4.5 listing only words. Only the low lane pops a conversion.
+    pub(super) fn check_read(&self, address: u32, width: AccessWidth) -> Result<Target, BusError> {
+        self.check(
+            address,
+            if matches!(address, 0x4002_2040 | 0x4002_2140 | 0x5802_6040) {
+                AccessWidth::Word
+            } else {
+                width
+            },
+        )
+    }
     pub(super) fn check(&self, address: u32, width: AccessWidth) -> Result<Target, BusError> {
         let len = access_lanes(address, width).0 as u32;
         if !address.is_multiple_of(len) {

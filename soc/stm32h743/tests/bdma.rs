@@ -112,7 +112,7 @@ fn mux_errors() {
     for (id, name) in [
         (1, "generator"),
         (15, "SAI4"),
-        (17, "ADC3 BDMA requires fixed word reads"),
+        (17, "ADC3 BDMA requires ADC3_DR"),
     ] {
         let mut b = bus();
         enable(&mut b);

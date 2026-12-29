@@ -596,7 +596,7 @@ impl Stm32h743Bus {
         address: u32,
         width: AccessWidth,
     ) -> Result<u32, BusError> {
-        let t = self.check(address, width)?;
+        let t = self.check_read(address, width)?;
         let (n, lanes) = access_lanes(address, width);
         let offset = address & 0x3fc;
         let word = match t {
@@ -984,6 +984,9 @@ impl BusAccessor<()> for Stm32h743Bus {
         width: AccessWidth,
         kind: BusAccessKind,
     ) -> Result<(), BusError> {
+        if kind == BusAccessKind::Read {
+            return self.check_read(address, width).map(|_| ());
+        }
         match self.check(address, width)? {
             Target::Signature(_) if kind == BusAccessKind::Write => {
                 Err(BusError::Unmapped { address })

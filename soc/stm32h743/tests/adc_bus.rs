@@ -43,7 +43,7 @@ fn clocks_irq_and_reset() {
         w(&mut b, R + rst, bit);
         w(&mut b, R + rst, 0);
         assert_eq!(r(&mut b, a + 8), 1 << 29);
-        assert!(b.read16(&(), a + 64).is_err());
+        assert!(b.read16(&(), a + 66).is_err());
         assert_eq!(b.take_unsupported(), None);
     }
 }
@@ -289,17 +289,23 @@ fn autonomous_bdma_and_adc_wakeup() {
 
 #[test]
 fn fifo_burst() {
-    for burst in [1, 2] {
+    for (burst, sizes, expected) in [
+        (1, 0x5000, 32768),
+        (2, 0x5000, 32768),
+        (1, 0x4800, 0x80008000),
+        (1, 0x4000, 0xffffffff),
+    ] {
         let mut b = bus();
         ready(&mut b, A, 8193);
-        b.set_adc_pad(Pad::Pa0C, Some(1650)).unwrap();
+        b.set_adc_pad(Pad::Pa0C, Some(if sizes == 0x4000 { 3300 } else { 1650 }))
+            .unwrap();
         for (a, v) in [
             (0x40020800, 9),
             (0x40020014, 4),
             (0x40020018, A + 64),
             (0x4002001c, 0x24000000),
             (0x40020024, 7),
-            (0x40020010, 0x5401 | burst << 21),
+            (0x40020010, 0x401 | sizes | burst << 21),
         ] {
             w(&mut b, a, v)
         }
@@ -313,8 +319,8 @@ fn fifo_burst() {
         b.sync(Tick(770));
         assert_eq!(b.take_unsupported(), None);
         assert_eq!(r(&mut b, 0x40020014), 0);
-        for j in 0..4 {
-            assert_eq!(r(&mut b, 0x24000000 + 4 * j), 32768)
+        for j in 0..(1 << ((sizes >> 11) & 3)) {
+            assert_eq!(r(&mut b, 0x24000000 + 4 * j), expected)
         }
     }
 }
@@ -575,7 +581,7 @@ fn clearing_overrun_reasserts_dma_without_another_conversion() {
     assert_eq!(b.next_event(), None);
 }
 #[test]
-fn invalid_adc_stream_width_names_endpoint() {
+fn invalid_adc_stream_direction_names_endpoint() {
     let mut b = bus();
     ready(&mut b, A, 1);
     for (a, v) in [
@@ -583,7 +589,7 @@ fn invalid_adc_stream_width_names_endpoint() {
         (0x40020014, 1),
         (0x40020018, A + 64),
         (0x4002001c, 0x24000000),
-        (0x40020010, 0x2801),
+        (0x40020010, 0x2841),
     ] {
         w(&mut b, a, v)
     }
@@ -639,4 +645,69 @@ fn timer_edges_while_busy_are_discarded() {
     assert_eq!(r(&mut b, A) & 4, 0);
     b.sync(Tick(724));
     assert_ne!(r(&mut b, A) & 4, 0);
+}
+
+#[test]
+fn dr_low_lane_only() {
+    for a in [A, A + 256, C] {
+        for size in [1, 2, 4] {
+            let mut b = bus();
+            ready(&mut b, a, 0);
+            b.set_adc_pad(if a == C { Pad::Pc2C } else { Pad::Pa0C }, Some(3300))
+                .unwrap();
+            w(&mut b, a + 8, ON | 5);
+            b.sync(Tick(684));
+            let dr = a + 64;
+            assert!(b.read8(&(), dr + 1).is_err());
+            assert!(b.read16(&(), a).is_err());
+            assert!(b.write16(&(), dr, 0).is_err());
+            assert_ne!(r(&mut b, a) & 4, 0);
+            let value = match size {
+                1 => u32::from(b.read8(&(), dr).unwrap()),
+                2 => u32::from(b.read16(&(), dr).unwrap()),
+                _ => r(&mut b, dr),
+            };
+            assert_eq!(value, if size == 1 { 255 } else { 65535 });
+            assert_eq!(r(&mut b, a) & 4, 0);
+        }
+    }
+}
+
+#[test]
+fn circular_dr_widths() {
+    for (d, m, id) in [
+        (0x40020010, 0x40020800, 115),
+        (0x40020410, 0x40020820, 115),
+        (0x58025408, 0x58025800, 17),
+    ] {
+        for n in 0..3 {
+            let mut b = bus();
+            ready(&mut b, C, 8195);
+            w(&mut b, R + 0xd8, 35);
+            b.set_adc_pad(Pad::Pc2C, Some(3300)).unwrap();
+            let ram = 0x38000000;
+            let mode = if id == 17 {
+                0xa1 | (n * 0x500)
+            } else {
+                0x501 | (n * 0x2800)
+            };
+            for (a, v) in [
+                (m, id),
+                (d + 4, 2),
+                (d + 8, C + 64),
+                (d + 12, ram),
+                (d, mode),
+                (C + 8, ON | 5),
+            ] {
+                w(&mut b, a, v)
+            }
+            b.sync(Tick(708));
+            assert_eq!(b.take_unsupported(), None);
+            assert_eq!(r(&mut b, ram), [0xffff, 0xffffffff, 0xffff][n as usize]);
+            b.set_adc_pad(Pad::Pc2C, Some(0)).unwrap();
+            b.sync(Tick(790));
+            assert_eq!(r(&mut b, ram), 0);
+            assert_eq!(r(&mut b, d + 4), 2, "{d:x} {n}");
+        }
+    }
 }
