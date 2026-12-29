@@ -105,11 +105,17 @@ fn run_case(env: &ZephyrEnv, case: &Case, id: &str, board: &Board) -> Run {
     cmd.arg("run")
         .arg(&elf)
         .args(["--board", id, "--timeout", &format!("{}tick", ticks)]);
-    if !board.op_limits.is_empty() {
+    if !board.op_limits.is_empty() || !case.op_limits.is_empty() {
         cmd.args(["--op-limits", "warn"]);
     }
-    if !case.input.is_empty() {
+    if !case.input.is_empty() || !case.analog.is_empty() {
         let mut events = String::from("version = 1\n");
+        for pin in &case.analog {
+            events.push_str(&format!(
+                "[[event]]\ntick = 0\nadc = {}\nvolts = {:?}\n",
+                pin.adc, pin.volts
+            ));
+        }
         for input in &case.input {
             events.push_str(&format!(
                 "[[event]]\ntick = {}\nuart = 0\ntext = {}\nbaud = 115200\n",

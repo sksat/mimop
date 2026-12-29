@@ -473,3 +473,53 @@ overlay_on.nucleo-h743zi2 = "h743_flash.overlay"
 cmake_args = ["-DCONFIG_FLASH_STM32_BLOCK_REGISTERS=y"]
 seconds = 1.0
 ztest = true
+
+[[case]]
+name = "adc.api"
+app = "tests/drivers/adc/adc_api"
+# test_adc.c skips priority sequences without CONFIG_ADC_SEQUENCE_PRIORITY.
+skip = ["adc_basic.test_task_different_priorities_sequences"]
+boards = ["nucleo-h743zi2", "nucleo-h753zi"]
+seconds = 1.0
+ztest = true
+
+[[case]]
+name = "adc.dma"
+app = "tests/drivers/adc/adc_api"
+# test_adc.c skips priority sequences without CONFIG_ADC_SEQUENCE_PRIORITY.
+skip = ["adc_basic.test_task_different_priorities_sequences"]
+boards = ["nucleo-h743zi2", "nucleo-h753zi"]
+seconds = 1.0
+ztest = true
+cmake_args = ["-DEXTRA_CONF_FILE=overlay-dma-stm32.conf"]
+
+[[case]]
+# This suite exercises ADC syscalls through its own test driver.
+name = "adc.userspace"
+app = "tests/drivers/adc/adc_userspace"
+boards = ["nucleo-h743zi2", "nucleo-h753zi"]
+seconds = 1.0
+ztest = true
+
+[[case]]
+name = "adc.error_cases"
+app = "tests/drivers/adc/adc_error_cases"
+boards = ["nucleo-h743zi2", "nucleo-h753zi"]
+seconds = 1.0
+ztest = true
+[case.not_applicable]
+nucleo-h743zi2 = "adc_error_cases requires DT_ALIAS(adc), absent from the pinned board DTS"
+nucleo-h753zi = "adc_error_cases requires DT_ALIAS(adc), absent from the pinned board DTS"
+
+# RM0433 §25.4.12: adc_stm32 selects PF3 but omits PF4 (PCSEL9).
+# The open negative switch contributes 0 V, so the 12-bit offset-binary
+# result is (3.3 + 1.65 - 0) / 6.6 * 4096, even with PF4 driven.
+[[case]]
+name = "adc.dt"
+app = "samples/drivers/adc/adc_dt"
+boards = ["nucleo-h753zi"]
+seconds = 1.2
+analog = [{ adc = 25, volts = 1.65 }, { adc = 29, volts = 0.825 }]
+op_limits = ["ADC channel missing from PCSEL (at 0x58026008)"]
+expect = ["channel 5: 3072", "channel 5: 3072"]
+forbid = ["Could not read"]

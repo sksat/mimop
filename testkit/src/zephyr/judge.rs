@@ -28,6 +28,13 @@ pub struct Board {
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
+pub struct AnalogInput {
+    pub adc: u8,
+    pub volts: f64,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct Case {
     pub name: String,
     pub app: String,
@@ -55,6 +62,10 @@ pub struct Case {
     pub forbid: Vec<String>,
     #[serde(default)]
     pub input: Vec<Input>,
+    #[serde(default)]
+    pub analog: Vec<AnalogInput>,
+    #[serde(default)]
+    pub op_limits: Vec<String>,
     pub boards: Option<Vec<String>>,
     #[serde(default)]
     pub not_applicable: BTreeMap<String, String>,
@@ -171,7 +182,7 @@ fn evaluate(case: &Case, id: &str, board: &Board, run: &Run) -> Result<(), Strin
         &run.stderr,
         "warning: operating condition: ",
         "operating-limit",
-        &board.op_limits,
+        &[board.op_limits.as_slice(), &case.op_limits].concat(),
     )?;
     if case.ztest {
         let mut allowed = case.skip.clone();
