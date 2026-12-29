@@ -29,7 +29,7 @@ use mimop_cortex_m::mainline::{
 };
 use mimop_stm32_mainline::bus::{MainlineBus, PollBus};
 use mimop_stm32_mainline::{
-    cpu_bus::{AccessContext, CpuView},
+    cpu_bus::{AccessContext, CpuView, Execution},
     path_counters::PathCounters,
     system::{self, Exit},
 };
@@ -50,6 +50,7 @@ pub struct Stm32h743System {
     scs: Scs,
     sleep: SleepState,
     boundary_dirty: bool,
+    execution: Execution,
     halt: Option<String>,
     poll_ff_backoff: Backoff,
     path_counters: PathCounters,
@@ -112,6 +113,7 @@ impl Stm32h743System {
             fault_policy: FaultPolicy::Deliver,
             sleep: SleepState::default(),
             boundary_dirty: true,
+            execution: Execution::Plain,
             poll_ff_backoff: Backoff::default(),
             op_limit_policy: OpLimitPolicy::default(),
             op_limit_warnings: Default::default(),
@@ -185,9 +187,6 @@ impl Stm32h743System {
         self.cpu.set_pc(vector & !1);
         Ok(())
     }
-    fn checked_execution(&self) -> bool {
-        self.scs.mpu_enabled() || self.bus.flash_attention() || self.scs.bfhfnmign()
-    }
     fn negative_priority(&self) -> bool {
         mimop_stm32_mainline::exception::negative_priority(&self.cpu, &self.scs)
     }
@@ -211,16 +210,16 @@ impl Stm32h743System {
             self.service_boundary();
             return self.halt.is_none();
         }
-        if self.checked_execution() {
-            self.execute::<true>()
-        } else {
-            self.execute::<false>()
+        match self.execution {
+            Execution::Plain => self.execute::<false, false>(),
+            Execution::Checked => self.execute::<true, false>(),
+            Execution::Flash => self.execute::<true, true>(),
         }
     }
-    fn execute<const CHECK: bool>(&mut self) -> bool {
+    fn execute<const CHECK: bool, const FLASH: bool>(&mut self) -> bool {
         let pc = self.cpu.pc();
         let context = self.access_context::<CHECK>();
-        let mut wrapper = CpuView::<_, CHECK, _>::new(&mut self.bus, &mut self.scs, context);
+        let mut wrapper = CpuView::<_, CHECK, _, FLASH>::new(&mut self.bus, &mut self.scs, context);
         wrapper.tick = self.tick;
         let mut fused = FusedState::new();
         let outcome = crate::cpu::execute::execute_one_cached_classified::<false, _, _, _>(
@@ -229,7 +228,7 @@ impl Stm32h743System {
             &(),
             &mut (),
             &mut self.cache,
-            &mut DirectFetch,
+            &mut crate::cpu_bus::FlashFetch,
             &mut fused,
         );
         let result = fused.finish(outcome);
@@ -242,7 +241,7 @@ impl Stm32h743System {
             || (self.cpu.mode() == ExecMode::Handler
                 && mimop_cortex_m::mainline::exc_return::is_exc_return(self.cpu.pc()));
         self.tick = Tick(self.tick.0 + 1);
-        if CHECK {
+        if FLASH {
             self.tick = self.bus.flash_if.retire(self.tick);
         }
         self.executed += 1;
@@ -313,10 +312,10 @@ impl Stm32h743System {
                 self.service_boundary();
                 continue;
             }
-            resumed = if self.checked_execution() {
-                self.run_checked_batch(batch_limit)
-            } else {
-                self.run_unchecked_batch(batch_limit)
+            resumed = match self.execution {
+                Execution::Plain => self.run_unchecked_batch(batch_limit),
+                Execution::Checked => self.run_checked_batch::<false>(batch_limit),
+                Execution::Flash => self.run_checked_batch::<true>(batch_limit),
             };
         }
     }
@@ -326,24 +325,24 @@ impl Stm32h743System {
     #[inline(never)]
     fn run_unchecked_batch(&mut self, limit: Tick) -> bool {
         let privileged = self.cpu.mode() == ExecMode::Handler || self.cpu.control() & 1 == 0;
-        self.run_batch::<false, _, _>(limit, crate::cpu_bus::FlashFetch, privileged)
+        self.run_batch::<false, false, _, _>(limit, crate::cpu_bus::FlashFetch, privileged)
     }
 
     #[inline(never)]
-    fn run_checked_batch(&mut self, limit: Tick) -> bool {
+    fn run_checked_batch<const FLASH: bool>(&mut self, limit: Tick) -> bool {
         let context = self.access_context::<true>();
-        self.run_batch::<true, _, _>(limit, crate::cpu_bus::FlashFetch, context)
+        self.run_batch::<true, FLASH, _, _>(limit, crate::cpu_bus::FlashFetch, context)
     }
 
     /// Only a paused poll can resume without boundary arbitration.
-    fn run_batch<const CHECK: bool, F, P: Copy + Into<AccessContext>>(
+    fn run_batch<const CHECK: bool, const FLASH: bool, F, P: Copy + Into<AccessContext>>(
         &mut self,
         limit: Tick,
         mut fetch: F,
         context: P,
     ) -> bool
     where
-        F: for<'a> FetchPolicy<(), CpuView<'a, Stm32h743Bus, CHECK, P>>,
+        F: for<'a> FetchPolicy<(), CpuView<'a, Stm32h743Bus, CHECK, P, FLASH>>,
     {
         let before = self.executed;
         let mut fused = FusedState::new();
@@ -368,7 +367,8 @@ impl Stm32h743System {
             InsnFlags::EXIT
         };
         let (pc, cold, paused) = {
-            let mut wrapper = CpuView::<_, CHECK, _>::new(&mut self.bus, &mut self.scs, context);
+            let mut wrapper =
+                CpuView::<_, CHECK, _, FLASH>::new(&mut self.bus, &mut self.scs, context);
             wrapper.poll_hint_ends_batch = try_poll;
             let (pc, cold) = loop {
                 let pc = self.cpu.pc();
@@ -383,7 +383,7 @@ impl Stm32h743System {
                     &mut fused,
                 );
                 self.tick = Tick(self.tick.0 + 1);
-                if CHECK {
+                if FLASH {
                     self.tick = wrapper.bus.flash_if.retire(self.tick);
                 }
                 self.executed += 1;
@@ -537,6 +537,14 @@ impl Stm32h743System {
         self.sample_irq_lines(self.cpu.pc());
         self.sleep.observe_pending(&self.scs);
         self.boundary_dirty = self.scs.any_pending();
+        // With no eligible pending source, only the event register or
+        // a Standby reset can wake the core.
+        if !self.boundary_dirty
+            && self.bus.power != PowerState::Standby
+            && !(self.sleep.kind == Some(SleepKind::Wfe) && self.sleep.event)
+        {
+            return;
+        }
         if self.halt.is_some() || !self.wake() || !self.boundary_dirty {
             return;
         }
@@ -609,6 +617,9 @@ impl Stm32h743System {
                 self.scs.nvic.set_line(irq, self.bus.tim_irq(irq));
             }
         }
+        // Host mutations force a boundary. Guest writes to SCS or FLASH and
+        // peripheral deadlines also pass through here before the next dispatch.
+        self.execution = Execution::select(&self.bus, &self.scs);
         self.scs.nvic.repend_held();
         if self.bus.attention_pending() {
             self.service_bus_attention(pc);
@@ -634,13 +645,13 @@ impl Stm32h743System {
 
     #[cold]
     #[inline(never)]
-    fn retry_unmapped_step<const CHECK: bool>(
+    fn retry_unmapped_step<const CHECK: bool, const FLASH: bool>(
         &mut self,
         pc: u32,
     ) -> Result<(), CpuError<mimop_cortex_m::mainline::CortexM7>> {
         let context = self.access_context::<CHECK>();
         let part = self.bus.part();
-        let mut inner = CpuView::<_, CHECK, _>::new(&mut self.bus, &mut self.scs, context);
+        let mut inner = CpuView::<_, CHECK, _, FLASH>::new(&mut self.bus, &mut self.scs, context);
         inner.tick = Tick(self.tick.0 - 1);
         let mut wrapper = LenientBus::new(
             inner,
@@ -672,10 +683,10 @@ impl Stm32h743System {
         if matches!(&error, CpuError::BusError(BusError::Unmapped { address }) if !(0x08000000..0x08200000).contains(address))
             && self.lenient_mmio.is_some()
         {
-            if self.checked_execution() {
-                self.retry_unmapped_step::<true>(pc)
-            } else {
-                self.retry_unmapped_step::<false>(pc)
+            match Execution::select(&self.bus, &self.scs) {
+                Execution::Plain => self.retry_unmapped_step::<false, false>(pc),
+                Execution::Checked => self.retry_unmapped_step::<true, false>(pc),
+                Execution::Flash => self.retry_unmapped_step::<true, true>(pc),
             }
         } else {
             Err(error)

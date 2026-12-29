@@ -44,11 +44,11 @@ pub trait MainlineBus: BusAccessor<()> + PollBus {
     }
     /// Exclude controller-only poll addresses from unchecked batches.
     #[inline(always)]
-    fn poll_hint<const CHECK: bool>(&self, address: u32, width: AccessWidth) -> bool {
+    fn poll_hint<const FLASH: bool>(&self, address: u32, width: AccessWidth) -> bool {
         self.is_poll_register(address, width)
     }
     #[inline(always)]
-    fn cpu_load<const CHECK: bool>(
+    fn cpu_load<const FLASH: bool>(
         &mut self,
         address: u32,
         width: AccessWidth,
@@ -73,7 +73,7 @@ pub trait MainlineBus: BusAccessor<()> + PollBus {
         }
     }
     #[inline(always)]
-    fn cpu_fetch<const CHECK: bool>(&self, a: u32) -> Option<u16> {
+    fn cpu_fetch<const FLASH: bool>(&self, a: u32) -> Option<u16> {
         self.fetch16_fast(&(), a)
     }
     /// Primary flash base.

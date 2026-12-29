@@ -19,6 +19,7 @@ impl Stm32h743System {
             sleep,
             op_limit_policy,
             op_limit_warnings,
+            execution: _,
             boundary_dirty: _,  // Restore forces boundary resampling.
             poll_ff_backoff: _, // performance-only polling hint
         } = self;

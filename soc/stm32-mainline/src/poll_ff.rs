@@ -46,7 +46,7 @@ pub fn is_poll_register<B: MainlineBus>(bus: &B, address: u32, width: AccessWidt
     cpu_poll_hint::<true, _>(bus, address, width)
 }
 
-pub(crate) fn cpu_poll_hint<const CHECK: bool, B: MainlineBus>(
+pub(crate) fn cpu_poll_hint<const FLASH: bool, B: MainlineBus>(
     bus: &B,
     address: u32,
     width: AccessWidth,
@@ -60,7 +60,7 @@ pub(crate) fn cpu_poll_hint<const CHECK: bool, B: MainlineBus>(
         let bytes = mimop_core::bus::width_bytes(width);
         return bus.is_poll_register(target & !(bytes - 1), width);
     }
-    bus.poll_hint::<CHECK>(address, width)
+    bus.poll_hint::<FLASH>(address, width)
 }
 
 /// Retry delays for failed proofs, local to one execution stream.

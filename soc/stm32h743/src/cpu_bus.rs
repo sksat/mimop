@@ -5,21 +5,31 @@ pub type CpuBus<'a> = mimop_stm32_mainline::cpu_bus::CpuBus<'a, Stm32h743Bus>;
 
 // Busy or faulty words, the last halfword and executable RAM
 // use the normal split fetch so the second halfword can fault independently.
-type BatchBus<'a, const CHECK: bool, P> =
-    mimop_stm32_mainline::cpu_bus::CpuView<'a, Stm32h743Bus, CHECK, P>;
+type BatchBus<'a, const CHECK: bool, P, const FLASH: bool> =
+    mimop_stm32_mainline::cpu_bus::CpuView<'a, Stm32h743Bus, CHECK, P, FLASH>;
 pub(crate) struct FlashFetch;
-impl<const CHECK: bool, P: Copy + Into<mimop_stm32_mainline::cpu_bus::AccessContext>>
-    mimop_cortex_m::mainline::fetch_policy::FetchPolicy<(), BatchBus<'_, CHECK, P>> for FlashFetch
+impl<
+    const CHECK: bool,
+    P: Copy + Into<mimop_stm32_mainline::cpu_bus::AccessContext>,
+    const FLASH: bool,
+> mimop_cortex_m::mainline::fetch_policy::FetchPolicy<(), BatchBus<'_, CHECK, P, FLASH>>
+    for FlashFetch
 {
-    fn word(&mut self, bus: &BatchBus<'_, CHECK, P>, _: &(), addr: u32) -> Option<u32> {
+    fn word(&mut self, bus: &BatchBus<'_, CHECK, P, FLASH>, _: &(), addr: u32) -> Option<u32> {
         if addr & 1 != 0
-            || CHECK && (!bus.fetch_permitted(addr) || !bus.bus.flash_fetch_ready(addr))
+            || CHECK && !bus.fetch_permitted(addr)
+            || FLASH && !bus.bus.flash_fetch_ready(addr)
         {
             return None;
         }
         bus.bus.flash_word(addr)
     }
-    fn halfword(&mut self, bus: &BatchBus<'_, CHECK, P>, ctx: &(), addr: u32) -> Option<u16> {
+    fn halfword(
+        &mut self,
+        bus: &BatchBus<'_, CHECK, P, FLASH>,
+        ctx: &(),
+        addr: u32,
+    ) -> Option<u16> {
         use mimop_core::bus::BusAccessor;
         bus.fetch16_fast(ctx, addr)
     }

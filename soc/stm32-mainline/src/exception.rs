@@ -2,7 +2,7 @@
 use crate::{
     MainlineChip,
     bus::MainlineBus,
-    cpu_bus::{AccessContext, CpuView},
+    cpu_bus::{AccessContext, CpuView, Execution},
     scs::{CoreScs, Scs},
 };
 use mimop_core::bus::BusError;
@@ -119,15 +119,21 @@ pub fn take<C: MainlineChip, B: MainlineBus<Chip = C>>(
     let (lazy, capture) = C::Core::prepare_entry(cpu, scs, exec);
     // Entry and return sample CCR independently (DDI 0403E B1.5.6/B1.5.8).
     let stkalign = scs.stkalign();
-    let result = if scs.mpu_enabled() || B::TIMED_FLASH && bus.flash_attention() {
+    let execution = Execution::select(bus, scs);
+    let result = if execution == Execution::Plain {
+        let mut wrapper = CpuView::<_, false>::new(bus, scs, true);
+        push_exception_frame(cpu, &mut wrapper, &(), n, handler, lazy, stkalign)
+    } else {
         // DDI 0403E B1.5.6 PushStack uses the interrupted context.
         let privileged = cpu.mode() == ExecMode::Handler || cpu.control() & 1 == 0;
         let context = AccessContext::fixed(privileged, exec < 0);
-        let mut wrapper = CpuView::<_, true, _>::new(bus, scs, context);
-        push_exception_frame(cpu, &mut wrapper, &(), n, handler, lazy, stkalign)
-    } else {
-        let mut wrapper = CpuView::<_, false>::new(bus, scs, true);
-        push_exception_frame(cpu, &mut wrapper, &(), n, handler, lazy, stkalign)
+        if execution == Execution::Flash {
+            let mut wrapper = CpuView::<_, true, _, true>::new(bus, scs, context);
+            push_exception_frame(cpu, &mut wrapper, &(), n, handler, lazy, stkalign)
+        } else {
+            let mut wrapper = CpuView::<_, true, _, false>::new(bus, scs, context);
+            push_exception_frame(cpu, &mut wrapper, &(), n, handler, lazy, stkalign)
+        }
     };
     match result {
         Ok(fpcar) => {
@@ -227,16 +233,22 @@ pub fn return_from<C: MainlineChip, B: MainlineBus<Chip = C>>(
     } else {
         cpu.sp_main()
     };
-    let result = if scs.mpu_enabled() || B::TIMED_FLASH && bus.flash_attention() {
+    let execution = Execution::select(bus, scs);
+    let result = if execution == Execution::Plain {
+        let mut wrapper = CpuView::<_, false>::new(bus, scs, true);
+        exception_return(cpu, &mut wrapper, &(), &mut lazy, value, stkalign)
+    } else {
         // DDI 0403E B1.5.8 PopStack samples the return context.
         let privileged = value & 8 == 0 || cpu.control() & 1 == 0;
         let negative = negative_priority(cpu, scs);
         let context = AccessContext::fixed(privileged, negative);
-        let mut wrapper = CpuView::<_, true, _>::new(bus, scs, context);
-        exception_return(cpu, &mut wrapper, &(), &mut lazy, value, stkalign)
-    } else {
-        let mut wrapper = CpuView::<_, false>::new(bus, scs, true);
-        exception_return(cpu, &mut wrapper, &(), &mut lazy, value, stkalign)
+        if execution == Execution::Flash {
+            let mut wrapper = CpuView::<_, true, _, true>::new(bus, scs, context);
+            exception_return(cpu, &mut wrapper, &(), &mut lazy, value, stkalign)
+        } else {
+            let mut wrapper = CpuView::<_, true, _, false>::new(bus, scs, context);
+            exception_return(cpu, &mut wrapper, &(), &mut lazy, value, stkalign)
+        }
     };
     C::Core::finish_pop(scs, lazy);
     if current == 2 {

@@ -11,6 +11,27 @@ use mimop_core::time::Tick;
 use mimop_cortex_m::mainline::pmsav7::Access;
 use mimop_cortex_m::mainline::state::{CpuState, ExecMode};
 
+/// Select once at a boundary so ordinary MPU checks need no flash hooks.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Execution {
+    Plain,
+    Checked,
+    Flash,
+}
+
+impl Execution {
+    #[inline]
+    pub fn select<B: MainlineBus>(bus: &B, scs: &Scs<B::Chip>) -> Self {
+        if B::TIMED_FLASH && bus.flash_attention() {
+            Self::Flash
+        } else if scs.mpu_enabled() || scs.bfhfnmign() {
+            Self::Checked
+        } else {
+            Self::Plain
+        }
+    }
+}
+
 /// Snapshot at an instruction boundary. With the MPU off, only PPB
 /// accesses need to resolve CONTROL.nPRIV against the execution mode.
 #[derive(Clone, Copy)]
@@ -59,7 +80,7 @@ impl From<bool> for AccessContext {
 /// CPU memory view with PPB and bit-band mapping.
 pub type CpuBus<'a, B> = CpuView<'a, B, true>;
 /// CHECK=false is reserved for execution dispatched with the MPU disabled.
-pub struct CpuView<'a, B: MainlineBus, const CHECK: bool, P = bool> {
+pub struct CpuView<'a, B: MainlineBus, const CHECK: bool, P = bool, const FLASH: bool = CHECK> {
     /// Memory and peripheral bus.
     pub bus: &'a mut B,
     /// System control register block.
@@ -83,8 +104,8 @@ pub struct CpuView<'a, B: MainlineBus, const CHECK: bool, P = bool> {
     /// batch may resume after the proof without a full boundary.
     pub poll_paused: bool,
 }
-impl<'a, B: MainlineBus, const CHECK: bool, P: Copy + Into<AccessContext>>
-    CpuView<'a, B, CHECK, P>
+impl<'a, B: MainlineBus, const CHECK: bool, P: Copy + Into<AccessContext>, const FLASH: bool>
+    CpuView<'a, B, CHECK, P, FLASH>
 {
     /// Speculative word fetch must fall back to separate halfwords on denial.
     #[inline]
@@ -283,7 +304,7 @@ impl<'a, B: MainlineBus, const CHECK: bool, P: Copy + Into<AccessContext>>
             self.needs_boundary = true;
         } else if self.poll_hint_ends_batch
             && result.is_ok()
-            && crate::poll_ff::cpu_poll_hint::<CHECK, _>(self.bus, address, width)
+            && crate::poll_ff::cpu_poll_hint::<FLASH, _>(self.bus, address, width)
         {
             // Raised through needs_boundary so the hot loop keeps its single
             // MEM-path test.
@@ -314,7 +335,7 @@ impl<'a, B: MainlineBus, const CHECK: bool, P: Copy + Into<AccessContext>>
         if let Some((target, bit)) = Self::alias(address) {
             return self.read_alias(target, bit, width);
         }
-        self.bus.cpu_load::<CHECK>(address, width)
+        self.bus.cpu_load::<FLASH>(address, width)
     }
     fn write(&mut self, address: u32, width: AccessWidth, value: u32) -> Result<(), BusError> {
         match self.write_data(address, width, value) {
@@ -324,7 +345,7 @@ impl<'a, B: MainlineBus, const CHECK: bool, P: Copy + Into<AccessContext>>
     }
     fn write_data(&mut self, address: u32, width: AccessWidth, value: u32) -> Result<(), BusError> {
         self.check(address, width, Access::Write)?;
-        if CHECK
+        if FLASH
             && B::TIMED_FLASH
             && address.wrapping_sub(B::FLASH_STORE_BASE) < B::FLASH_STORE_SIZE
         {
@@ -368,8 +389,8 @@ impl<'a, B: MainlineBus, const CHECK: bool, P: Copy + Into<AccessContext>>
         self.bus.cpu_store(address, width, value)
     }
 }
-impl<B: MainlineBus, const CHECK: bool, P: Copy + Into<AccessContext>> BusAccessor<()>
-    for CpuView<'_, B, CHECK, P>
+impl<B: MainlineBus, const CHECK: bool, P: Copy + Into<AccessContext>, const FLASH: bool>
+    BusAccessor<()> for CpuView<'_, B, CHECK, P, FLASH>
 {
     fn read8(&mut self, _: &(), a: u32) -> Result<u8, BusError> {
         self.read(a, AccessWidth::Byte).map(|v| v as u8)
@@ -428,7 +449,7 @@ impl<B: MainlineBus, const CHECK: bool, P: Copy + Into<AccessContext>> BusAccess
         // DirectFetch checks each halfword, including a wide instruction's
         // second half. A denial falls back to fetch16 for fault reporting.
         self.check(a, AccessWidth::HalfWord, Access::Execute).ok()?;
-        self.bus.cpu_fetch::<CHECK>(a)
+        self.bus.cpu_fetch::<FLASH>(a)
     }
     fn set_access_mode(&mut self, mode: CpuAccessMode) -> CpuAccessMode {
         std::mem::replace(&mut self.mode, mode)
@@ -449,7 +470,9 @@ impl<B: MainlineBus, const CHECK: bool, P: Copy + Into<AccessContext>> BusAccess
         self.probe(ctx, a, w, kind)
     }
 }
-impl<B: MainlineBus, const CHECK: bool, P: Copy + Into<AccessContext>> CpuView<'_, B, CHECK, P> {
+impl<B: MainlineBus, const CHECK: bool, P: Copy + Into<AccessContext>, const FLASH: bool>
+    CpuView<'_, B, CHECK, P, FLASH>
+{
     fn probe_data(&self, a: u32, w: AccessWidth, kind: BusAccessKind) -> Result<(), BusError> {
         self.check(
             a,

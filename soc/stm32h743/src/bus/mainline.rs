@@ -78,9 +78,9 @@ impl PollBus for Stm32h743Bus {
 
 impl MainlineBus for Stm32h743Bus {
     // Consuming data registers are never probed.
-    fn poll_hint<const CHECK: bool>(&self, address: u32, _: AccessWidth) -> bool {
+    fn poll_hint<const FLASH: bool>(&self, address: u32, _: AccessWidth) -> bool {
         let base = address & !0x3ff;
-        CHECK && matches!(address & !3, 0x5200_2010 | 0x5200_2110)
+        FLASH && matches!(address & !3, 0x5200_2010 | 0x5200_2110)
             || matches!(
                 address & !3,
                 m::RCC_BASE | 0x5802_4410 | 0x5802_4804 | 0x5802_4818
@@ -95,18 +95,18 @@ impl MainlineBus for Stm32h743Bus {
             || matches!(address & !3, 0x4002_8200 | 0x4002_9000 | 0x4002_900c)
     }
 
-    fn cpu_load<const CHECK: bool>(
+    fn cpu_load<const FLASH: bool>(
         &mut self,
         address: u32,
         width: AccessWidth,
     ) -> Result<u32, BusError> {
-        self.read_impl::<CHECK>(address, width)
+        self.read_impl::<FLASH>(address, width)
     }
     fn cpu_store(&mut self, address: u32, width: AccessWidth, value: u32) -> Result<(), BusError> {
         self.write_impl::<true>(address, width, value)
     }
-    fn cpu_fetch<const CHECK: bool>(&self, a: u32) -> Option<u16> {
-        if CHECK {
+    fn cpu_fetch<const FLASH: bool>(&self, a: u32) -> Option<u16> {
+        if FLASH {
             return self.fetch16_fast(&(), a);
         }
         if a & 1 != 0 {
