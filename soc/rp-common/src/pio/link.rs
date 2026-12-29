@@ -2,7 +2,6 @@
 use super::{
     block::PioBlockV1 as Block,
     registers::{CTRL, SM_INSTR, SM_STRIDE, SM0_BASE},
-    v1::Sample,
 };
 use crate::write_kind::WriteKind;
 use mimop_core::time::Tick;
@@ -18,9 +17,10 @@ fn neighbours(i: usize) -> [usize; 3] {
     [i, (i + 2) % 3, (i + 1) % 3]
 }
 
-fn sample(blocks: &[&mut Block; 3], i: usize) -> u32 {
-    let [own, prev, next] = neighbours(i).map(|j| u32::from(blocks[j].irq_flags));
-    own | (prev << 8) | (next << 16)
+fn sample_neighbours(blocks: &mut [&mut Block; 3], i: usize) {
+    let [_, prev, next] = neighbours(i);
+    debug_assert_eq!(blocks[i].cycle, Default::default());
+    blocks[i].cycle.neighbours = [blocks[prev].irq_flags, blocks[next].irq_flags];
 }
 
 #[cold]
@@ -47,7 +47,7 @@ pub fn step_due_linked_with_dreq(blocks: [&mut Block; 3], tick: Tick, pins: [u32
 }
 
 #[inline]
-fn step<const WATCH_DMA: bool>(blocks: [&mut Block; 3], tick: Tick, pins: [u32; 3]) -> bool {
+fn step<const WATCH_DMA: bool>(mut blocks: [&mut Block; 3], tick: Tick, pins: [u32; 3]) -> bool {
     let mut effects = [0; 3];
     let mut wake = false;
     for i in 0..3 {
@@ -62,8 +62,8 @@ fn step<const WATCH_DMA: bool>(blocks: [&mut Block; 3], tick: Tick, pins: [u32; 
         if !(enabled.is_power_of_two()
             && b.step_single_fast(enabled.trailing_zeros() as usize, pins[i]))
         {
-            let flags = sample(&blocks, i);
-            effects[i] = blocks[i].reference_sampled(tick, pins[i], flags);
+            sample_neighbours(&mut blocks, i);
+            effects[i] = blocks[i].run_cycle(tick, pins[i]);
         }
         if WATCH_DMA && blocks[i].dreq_mask() & !before != 0 {
             wake = true;
@@ -90,7 +90,7 @@ impl Block {
 
 /// Apply a bus write including synchronous neighbour operations at the write tick.
 pub fn write_linked(
-    blocks: [&mut Block; 3],
+    mut blocks: [&mut Block; 3],
     index: usize,
     offset: u32,
     value: u32,
@@ -118,11 +118,11 @@ pub fn write_linked(
         }
     }
     if is_sm_instr(offset) {
-        let mut port = Sample::new(sample(&blocks, index));
-        blocks[index].force(((offset - SM0_BASE) / SM_STRIDE) as usize, value, &mut port);
-        if port.effects != 0 {
+        sample_neighbours(&mut blocks, index);
+        let pending = blocks[index].force(((offset - SM0_BASE) / SM_STRIDE) as usize, value);
+        if pending != 0 {
             let mut effects = [0; 3];
-            effects[index] = port.effects;
+            effects[index] = pending;
             commit(blocks, effects);
         }
     } else {

@@ -10,11 +10,9 @@ pub trait PioVersion {
     /// IRQ interface exposed to executing machines.
     type Port: IrqPort;
     /// IRQ context shared by machines during one tick.
-    type Cycle;
+    type Cycle: Default + Clone + std::fmt::Debug + PartialEq;
     /// Deferred flag updates returned to the caller.
     type IrqOut: Default;
-    /// Capture the flags visible at the start of a tick.
-    fn sample(flags: u32) -> Self::Cycle;
     /// Borrow the live flags or the sampled cycle port.
     fn port<'a>(flags: &'a mut u8, cycle: &'a mut Self::Cycle) -> &'a mut Self::Port;
     /// Extract pending updates after all machines have stepped.
@@ -42,7 +40,6 @@ impl PioVersion for V0 {
     type Port = u8;
     type Cycle = ();
     type IrqOut = ();
-    fn sample(_: u32) {}
     fn port<'a>(flags: &'a mut u8, _: &'a mut ()) -> &'a mut u8 {
         flags
     }
@@ -55,10 +52,8 @@ impl PioVersion for V1 {
     type Port = Sample;
     type Cycle = Sample;
     type IrqOut = u64;
-    fn sample(flags: u32) -> Sample {
-        Sample::new(flags)
-    }
-    fn port<'a>(_: &'a mut u8, cycle: &'a mut Sample) -> &'a mut Sample {
+    fn port<'a>(flags: &'a mut u8, cycle: &'a mut Sample) -> &'a mut Sample {
+        cycle.local = *flags;
         cycle
     }
     fn effects(cycle: Sample) -> u64 {

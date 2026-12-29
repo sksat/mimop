@@ -174,7 +174,7 @@ fn sampled_step_emits_effects_without_changing_flags() {
     p.instr_mem[1] = 0xc04f;
     p.sm[1].pc = 1;
     p.set_ctrl(3, Tick(0));
-    assert_eq!(p.step_sampled(Tick(1), 0, 0), (1 << 19) | (1 << 39));
+    assert_eq!(p.run_cycle(Tick(1), 0), (1 << 19) | (1 << 39));
     assert_eq!(p.irq_flags, 0);
 }
 

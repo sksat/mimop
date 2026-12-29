@@ -1,8 +1,5 @@
 use super::{GpioPending, PioBlockV1 as Block, Tick};
-use crate::{
-    pio::{link::step_due_linked, v1::Sample},
-    write_kind::WriteKind,
-};
+use crate::{pio::link::step_due_linked, write_kind::WriteKind};
 use proptest::prelude::*;
 
 fn block() -> impl Strategy<Value = Block> {
@@ -49,14 +46,10 @@ fn shuffled(p: &mut [Block; 3], tick: Tick, pins: [u32; 3], keys: [u8; 12]) {
             continue;
         }
         let targets = [i, (i + 2) % 3, (i + 1) % 3];
-        let mut port = Sample::new(u32::from_le_bytes([
-            p[i].irq_flags,
-            p[targets[1]].irq_flags,
-            p[targets[2]].irq_flags,
-            0,
-        ]));
+        p[i].cycle.neighbours = [p[targets[1]].irq_flags, p[targets[2]].irq_flags];
         p[i].last_gpio_in = pins[i];
-        p[i].step_sm(j, &mut pending[i][j], pins[i], &mut port);
+        p[i].step_sm(j, &mut pending[i][j], pins[i]);
+        let port = std::mem::take(&mut p[i].cycle);
         for (lane, t) in targets.into_iter().enumerate() {
             set[t] |= (port.effects >> (8 * lane)) as u8;
             clear[t] |= (port.effects >> (24 + 8 * lane)) as u8;

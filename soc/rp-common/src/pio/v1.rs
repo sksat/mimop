@@ -8,7 +8,7 @@ pub struct Extension {
     /// Configuration indexed by state machine.
     pub(super) sm: [SmExtension; 4],
 }
-#[derive(Default, Clone, Copy, Debug, serde::Serialize, serde::Deserialize)]
+#[derive(Default, Clone, Copy, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 /// Saved V1 input, status and storage settings.
 pub struct SmExtension {
     /// Number of visible input pins, with zero selecting all 32.
@@ -36,35 +36,26 @@ impl SmExtension {
 }
 
 /// Immutable IRQ inputs and deferred updates for one block cycle.
+#[derive(Default, Clone, Debug, PartialEq)]
 pub struct Sample {
-    flags: u32,
+    pub(super) local: u8,
+    pub(super) neighbours: [u8; 2],
     /// Packed set and clear masks in local, previous and next order.
     pub(super) effects: u64,
     sm: SmExtension,
 }
-impl Sample {
-    /// Start a cycle with no pending updates.
-    pub(super) fn new(flags: u32) -> Self {
-        Self {
-            flags,
-            effects: 0,
-            sm: SmExtension::default(),
-        }
-    }
-}
 impl super::irq::IrqPort for Sample {
     const V1: bool = true;
-    /// Decode instructions specific to V1.
     fn configure(&mut self, sm: SmExtension) {
         self.sm = sm;
     }
-    /// Encode the random access modes for SHIFTCTRL.
     fn config(&self) -> SmExtension {
         self.sm
     }
-    /// Flush FIFO pointers on mode changes while preserving storage.
     fn raised(&self, i: u8) -> bool {
-        i < 24 && self.flags & (1 << i) != 0
+        let [prev, next] = self.neighbours;
+        let flags = u32::from_le_bytes([self.local, prev, next, 0]);
+        i < 24 && flags & (1 << i) != 0
     }
     fn set(&mut self, i: u8) {
         self.effects |= 1 << i;

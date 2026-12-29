@@ -66,3 +66,17 @@ fn dma_wakes_only_on_a_rising_fifo_request() {
     assert_eq!(p[1].irq_flags, 1);
     assert!(!step_due_linked_with_dreq(p.each_mut(), Tick(2), [0; 3]));
 }
+
+#[test]
+fn remote_set_wins_over_local_clear_only_on_the_same_cycle() {
+    let mut p: [Block; 3] = Default::default();
+    p[2].instr_mem[0] = 0xc018;
+    p[0].instr_mem[0] = 0xc040;
+    p[0].sm_config[0].wrap_top = 0;
+    p[0].set_ctrl(1, Tick(0));
+    p[2].set_ctrl(1, Tick(0));
+    step_due_linked(p.each_mut(), Tick(1), [0; 3]);
+    assert_eq!(p[0].irq_flags, 1);
+    step_due_linked(p.each_mut(), Tick(2), [0; 3]);
+    assert_eq!(p[0].irq_flags, 0);
+}

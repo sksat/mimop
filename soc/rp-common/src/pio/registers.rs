@@ -489,9 +489,9 @@ impl<V: PioVersion> PioCore<V> {
             }
             SM_ADDR => {} // Read-only (PC)
             SM_INSTR => {
-                let mut port = V::sample(self.irq_flags.into());
-                self.force(sm_idx, value, &mut port);
-                V::commit(&mut self.irq_flags, V::effects(port));
+                debug_assert_eq!(self.cycle, V::Cycle::default());
+                let effects = self.force(sm_idx, value);
+                V::commit(&mut self.irq_flags, effects);
             }
             SM_PINCTRL => {
                 let v = if write_kind == WriteKind::Normal {
@@ -505,9 +505,9 @@ impl<V: PioVersion> PioCore<V> {
         }
     }
 
-    pub(super) fn force(&mut self, sm_idx: usize, value: u32, cycle: &mut V::Cycle) {
+    pub(super) fn force(&mut self, sm_idx: usize, value: u32) -> V::IrqOut {
         if let Some(ext) = V::extension(&self.ext) {
-            V::port(&mut self.irq_flags, cycle).configure(ext.sm[sm_idx]);
+            V::port(&mut self.irq_flags, &mut self.cycle).configure(ext.sm[sm_idx]);
         }
         // SM_INSTR takes effect even when the machine is disabled.
         let raw = value as u16;
@@ -518,7 +518,7 @@ impl<V: PioVersion> PioCore<V> {
             &self.sm_config[sm_idx],
             raw,
             &mut self.fifo[sm_idx],
-            V::port(&mut self.irq_flags, cycle),
+            V::port(&mut self.irq_flags, &mut self.cycle),
             &mut pending,
             gpio_in,
             sm_idx as u8,
@@ -547,7 +547,9 @@ impl<V: PioVersion> PioCore<V> {
                 self.sm[sm_idx].stall = Some(super::execute::StallReason::ExecStall(raw));
             }
         }
+        V::effects(std::mem::take(&mut self.cycle))
     }
+
     fn write_execctrl(&mut self, sm_idx: usize, value: u32) {
         let c = &mut self.sm_config[sm_idx];
         c.wrap_top = ((value >> 12) & 0x1F) as u8;
