@@ -13,6 +13,7 @@ struct Mb1364State {
     devices: Vec<(crate::BusDeviceSpec, u8)>,
     soc: Stm32h743State,
     host_drive_mask: u64,
+    host_adc: [Option<u32>; crate::ADC_PADS.len()],
     host_drive_level: u64,
     button_pressed: bool,
     next_rx_start: u64,
@@ -31,6 +32,7 @@ impl<M: Model> SaveState for Mb1364<M> {
                 devices: self.devices.clone(),
                 soc: self.system.to_state()?,
                 host_drive_mask: self.host_drive.drive,
+                host_adc: self.host_adc,
                 host_drive_level: self.host_drive.level,
                 button_pressed: self.button_pressed,
                 next_rx_start: self.next_rx_start,
@@ -54,6 +56,11 @@ impl<M: Model> SaveState for Mb1364<M> {
         if !matches!(state.soc.hse_hz(), None | Some(crate::HSE_HZ)) {
             return Err(StateError::InvalidState("Nucleo HSE frequency".into()));
         }
+        if state.host_adc.iter().flatten().any(|&mv| mv > 3300) {
+            return Err(StateError::InvalidState(
+                "Nucleo ADC voltage exceeds 3300 mV".into(),
+            ));
+        }
         let system = Stm32h743System::from_state(state.soc)?;
         if system.bus().ethernet_pads() != Some(crate::RMII) {
             return Err(StateError::InvalidState("Nucleo RMII wiring".into()));
@@ -62,6 +69,7 @@ impl<M: Model> SaveState for Mb1364<M> {
             model: std::marker::PhantomData,
             devices: state.devices,
             system,
+            host_adc: state.host_adc,
             host_drive: GpioDrive {
                 drive: state.host_drive_mask,
                 level: state.host_drive_level,
@@ -102,4 +110,16 @@ fn rejects_tfbga240() {
     assert!(
         matches!(board.restore_state(&bytes), Err(StateError::InvalidState(msg)) if msg.contains("package"))
     );
+}
+
+#[test]
+fn rejects_invalid_host_voltage() {
+    let mut b = crate::NucleoH743zi2System::new();
+    b.host_adc[0] = Some(3301);
+    let invalid = b.save_state().unwrap();
+    b.host_adc[0] = None;
+    assert!(
+        matches!(b.restore_state(&invalid),Err(StateError::InvalidState(msg)) if msg.contains("3300"))
+    );
+    assert_eq!(b.host_adc[0], None);
 }

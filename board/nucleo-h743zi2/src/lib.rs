@@ -1,4 +1,6 @@
 //! Nucleo-H743ZI2 and Nucleo-H753ZI MB1364 (UM2407 §§6–7).
+mod adc;
+pub use adc::ADC_PADS;
 mod devices;
 use mimop_core::assert_dsl::MemWidth;
 use mimop_core::board::{
@@ -71,6 +73,7 @@ pub struct Mb1364<M: Model> {
     devices: Vec<(BusDeviceSpec, u8)>,
     system: Stm32h743System,
     host_drive: GpioDrive,
+    host_adc: [Option<u32>; ADC_PADS.len()],
     button_pressed: bool,
     next_rx_start: u64,
     firmware_fingerprint: Option<[u8; 32]>,
@@ -98,6 +101,7 @@ impl<M: Model> Mb1364<M> {
                 LSE_HZ,
             ),
             host_drive: GpioDrive::default(),
+            host_adc: [None; ADC_PADS.len()],
             button_pressed: false,
             next_rx_start: 0,
             firmware_fingerprint: None,
@@ -552,11 +556,22 @@ impl<M: Model> BoardInput for Mb1364<M> {
         InputCapabilities {
             gpio_drive_mask: u64::MAX,
             buttons: vec!["B1".into()],
-            adc_channels: 0,
+            adc_channels: ADC_PADS.iter().fold(0, |mask, &(ch, _)| mask | (1 << ch)),
             paced_uart_ports: 1,
             ethernet: true,
             reset: true,
         }
+    }
+    fn set_adc_voltage(&mut self, channel: u8, volts: f64) -> Result<(), InputError> {
+        let i = adc::index(channel)
+            .filter(|_| volts.is_finite())
+            .ok_or_else(|| InputError::InvalidArgument(format!("ADC {channel} voltage {volts}")))?;
+        let mv = Some((volts.clamp(0., 3.3) * 1000.).round() as u32);
+        self.system
+            .set_adc_pad(ADC_PADS[i].1, mv)
+            .map_err(|e| InputError::InvalidArgument(e.into()))?;
+        self.host_adc[i] = mv;
+        Ok(())
     }
     fn drive_gpio(&mut self, pin: u8, level: Option<bool>) -> Result<(), InputError> {
         if pin >= 64 {
@@ -605,6 +620,9 @@ impl<M: Model> BoardInput for Mb1364<M> {
     }
 }
 impl<M: Model> BoardSignals for Mb1364<M> {
+    fn host_adc_millivolts(&self, channel: u8) -> Option<u32> {
+        self.host_adc[adc::index(channel)?]
+    }
     fn gpio_pad_levels(&self) -> Option<u64> {
         Some(
             PORTS

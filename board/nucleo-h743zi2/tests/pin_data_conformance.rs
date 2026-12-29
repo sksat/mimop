@@ -300,3 +300,48 @@ fn bus_signals_and_af_numbers_match_xml() {
         assert_eq!(actual, expected, "{signal}");
     }
 }
+
+#[test]
+fn analog_package_pins_match_positive_inputs() {
+    use mimop_stm32h743::adc::Pad::*;
+    for mcu in ["STM32H743ZITx", "STM32H753ZITx"] {
+        let Some(xml) = source(&format!("mcu/{mcu}.xml")) else {
+            return;
+        };
+        let doc = Document::parse(&xml).unwrap();
+        let mut expected = BTreeMap::new();
+        for pin in doc.descendants().filter(|p| p.has_tag_name("Pin")) {
+            let name = pin.attribute("Name").unwrap();
+            for signal in pin.children().filter_map(|s| s.attribute("Name")) {
+                let channel = match signal {
+                    "ADC3_INP0" => 12,
+                    "ADC3_INP1" => 13,
+                    "ADC2_INP2" => 30,
+                    "ADC2_INP6" => 31,
+                    _ if signal.starts_with("ADC1_INP") => signal[8..].parse::<u8>().unwrap(),
+                    _ if signal.starts_with("ADC3_INP") => {
+                        let n = signal[8..].parse::<u8>().unwrap();
+                        if n > 9 {
+                            continue;
+                        }
+                        20 + n
+                    }
+                    _ => continue,
+                };
+                assert!(expected.insert(channel, name.to_owned()).is_none());
+            }
+        }
+        let actual: BTreeMap<_, _> = mimop_nucleo_h743zi2::ADC_PADS
+            .iter()
+            .map(|&(ch, pad)| {
+                let name = match pad {
+                    Pc2C => "PC2_C".into(),
+                    Pc3C => "PC3_C".into(),
+                    _ => format!("{pad:?}").to_ascii_uppercase(),
+                };
+                (ch, name)
+            })
+            .collect();
+        assert_eq!(actual, expected, "{mcu}");
+    }
+}

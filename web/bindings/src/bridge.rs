@@ -1660,8 +1660,8 @@ mod tests {
             ("nucleo-f446re", 0xffff, 3300),
             ("nucleo-g071rb", 0x7_8fff, 3300),
             ("nucleo-l476rg", 0x1_fffe, 3300),
-            ("nucleo-h743zi2", 0, 3300),
-            ("nucleo-h753zi", 0, 3300),
+            ("nucleo-h743zi2", 0xffcf_fffc, 3300),
+            ("nucleo-h753zi", 0xffcf_fffc, 3300),
             ("blue-pill", 0x03ff, 3300),
         ] {
             let mut sys = WebSystem::new(name).unwrap();
