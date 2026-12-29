@@ -189,6 +189,9 @@ impl Stm32l476System {
         let exit = result.is_err() || control_exit;
         if exit {
             self.handle_exit(result, pc);
+            if self.debug.trapped() {
+                return false;
+            }
         }
         let systick_due = self.scs.systick_deadline() <= self.tick.0;
         if systick_due {
@@ -267,7 +270,7 @@ impl Stm32l476System {
         }
         self.bus.set_now(self.tick);
         let mut resumed = false;
-        while self.tick < limit && self.halt.is_none() {
+        while self.tick < limit && self.halt.is_none() && !self.debug.trapped() {
             // Sleep entry and event deadlines already arbitrate wakeup.
             // Host changes invalidate that decision through boundary_dirty.
             if !std::mem::take(&mut resumed) && (self.boundary_dirty || self.bus.power.stopped()) {
@@ -544,6 +547,9 @@ impl Stm32l476System {
         result: Result<(), CpuError<mimop_cortex_m::mainline::CortexM4F>>,
         pc: u32,
     ) {
+        if matches!(result, Err(CpuError::Breakpoint { .. })) && self.debug_bkpt() {
+            return;
+        }
         if let Err(error) = result
             && let Err(error) = self.retry_unmapped_error(error, pc)
         {

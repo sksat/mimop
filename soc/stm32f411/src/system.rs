@@ -286,6 +286,9 @@ impl<C: F4Chip> Stm32f4System<C> {
         self.executed += 1;
         if result.is_err() || control_exit {
             self.handle_exit(result, pc);
+            if self.debug.trapped() {
+                return false;
+            }
         }
         if self.scs.systick_deadline() <= self.tick.0 {
             self.scs.consume_systick(self.tick.0);
@@ -319,7 +322,7 @@ impl<C: F4Chip> Stm32f4System<C> {
         }
         self.bus.set_now(self.tick);
         let mut resumed = false;
-        while self.tick < limit && self.halt.is_none() {
+        while self.tick < limit && self.halt.is_none() && !self.debug.trapped() {
             if !std::mem::take(&mut resumed) {
                 let _ = self.service_boundary();
                 if self.halt.is_some() {
@@ -677,6 +680,9 @@ impl<C: F4Chip> Stm32f4System<C> {
         result: Result<(), CpuError<mimop_cortex_m::mainline::CortexM4F>>,
         pc: u32,
     ) {
+        if matches!(result, Err(CpuError::Breakpoint { .. })) && self.debug_bkpt() {
+            return;
+        }
         if let Err(error) = result
             && self.handle_error(error, pc)
         {

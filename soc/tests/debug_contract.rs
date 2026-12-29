@@ -229,3 +229,23 @@ fn step_into_vector_at_current_pc() {
     );
     assert_eq!(s.executed_instructions(), 0);
 }
+
+#[test]
+fn firmware_bkpt_is_resumable() {
+    for comparator in [false, true] {
+        let mut s = program(&[0x2007, 0xbe42, 0x3001, 0xbeab]);
+        if comparator {
+            s.set_breakpoint(PC + 8).unwrap();
+        }
+        assert_eq!(s.run_until_stop(Tick(100)), Breakpoint(PC + 2));
+        assert!(DebugTarget::is_halted(&s, 0));
+        assert_eq!(s.read_register(0, 15), Some(PC + 2));
+        assert_eq!(s.single_step(0), Breakpoint(PC + 2));
+        assert_eq!((s.executed_instructions(), s.current_tick()), (1, Tick(1)));
+        assert!(s.write_register(0, 15, PC + 4));
+        s.resume(0);
+        assert_eq!(s.run_until_stop(Tick(100)), Breakpoint(PC + 6));
+        assert_eq!(s.read_register(0, 0), Some(8));
+        assert_eq!((s.executed_instructions(), s.current_tick()), (2, Tick(2)));
+    }
+}
