@@ -37,7 +37,7 @@ mimop run target/thumbv6m-none-eabi/release/rp2040-rtt-hello --rtt --timeout 200
 Hello from mimop!
 ```
 
-ブラウザ版の起動方法は [web/README.md](web/README.md) を参照してください。
+ブラウザでも実行できます。[ブラウザ版](#ブラウザ版) を参照してください。
 
 ## 対応ボード
 
@@ -108,6 +108,33 @@ Embassy、FreeRTOS、Zephyr、Tock、F Prime、Hubris に対応するボード�
 計算を続けるファームウェアの倍率は、設定したクロック周波数に反比例します。
 
 測定には [`perf/speed.mjs`](perf/speed.mjs) を使用しました。環境は Ryzen 7 7840U のノート PC、ブラウザは Chromium 145 です。
+
+## ブラウザ版
+
+ブラウザ版は、WebAssembly にコンパイルした同じエミュレータを、ボードの図の上で操作できる Web アプリです。
+上の表のすべてのボードに対応しています。
+処理はすべてページ内で行い、開いたファームウェアを外部に送信しません。
+
+- **ファームウェア**：手元の ELF を開くか、サンプルを選びます。サンプルには Embassy、FreeRTOS、文字を入力して操作できる Zephyr のシェルなどがあります。
+- **ボード**：LED の点灯を図に表示します。ボタンやピンをクリックするとレベルが変わり、ADC の入力電圧はスライダーで設定できます。
+- **外部デバイス**：STM32 のボードに SPI フラッシュと I2C EEPROM を接続できます。Nucleo-H743ZI2 と H753ZI では Ethernet も接続でき、フレームを pcap で保存できます。
+- **シナリオ**：時刻を指定した入力と検査を TypeScript で記述します。手動で行った入力をシナリオに変換することもできます。同じファイルを CLI でも実行できます。
+- **共有**：ボード、ファームウェア、シナリオ、一時停止した時点の状態を 1 つのリンクに含められます。手元の ELF は、リンクに収まる大きさのものに限ります。
+
+GDB、probe-rs、波形ファイルは CLI でのみ使用できます。
+
+公開しているサイトはまだないため、ローカルで起動します。
+[wasm-pack](https://github.com/rustwasm/wasm-pack) 0.14、clang、Node.js 24 以降、pnpm 10 が必要です。
+
+```sh
+./web/bindings/build-wasm.sh
+cd web
+pnpm install --frozen-lockfile
+pnpm dev
+```
+
+起動したら <http://localhost:5173> を開きます。
+サンプルのビルドにはクロスコンパイル用のツールチェーンが必要です。手順は [web/README.md](web/README.md) を参照してください。
 
 ## CLI usage
 

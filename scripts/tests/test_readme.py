@@ -25,7 +25,8 @@ def table_values(text):
 
 def links(text):
     text = text.replace("https://github.com/sksat/mimop/blob/main/", "")
-    return set(re.findall(r"\]\(([^)]+)\)", text)) - {"README.md", "README.ja.md"}
+    # Anchors follow the translated headings.
+    return set(re.findall(r"\]\(([^)#][^)]*)\)", text)) - {"README.md", "README.ja.md"}
 
 
 class ReadmeTranslationTest(unittest.TestCase):

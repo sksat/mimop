@@ -42,8 +42,7 @@ mimop run target/thumbv6m-none-eabi/release/rp2040-rtt-hello --rtt --timeout 200
 Hello from mimop!
 ```
 
-To use the browser version, follow
-[web/README.md](https://github.com/sksat/mimop/blob/main/web/README.md).
+mimop also runs in a browser; see [Browser version](#browser-version).
 
 ## Boards
 
@@ -119,6 +118,41 @@ depends on the clock it sets: twice the clock gives half the number.
 Measured with
 [`perf/speed.mjs`](https://github.com/sksat/mimop/blob/main/perf/speed.mjs) on a
 Ryzen 7 7840U laptop, with Chromium 145 as the browser.
+
+## Browser version
+
+The browser version runs the same emulator, compiled to WebAssembly, on a drawing
+of the board. It emulates every board in the table above and runs entirely in the
+page: the firmware you open is not uploaded anywhere.
+
+- **Firmware.** Open your own ELF, or pick a sample. The samples include Embassy,
+  FreeRTOS and a Zephyr shell that you can type into.
+- **Board.** LEDs light up on the drawing. Click a button or a pin to change its
+  level, and set the voltage of an ADC input with a slider.
+- **Devices.** Connect an SPI flash or an I2C EEPROM to the STM32 boards. On the
+  Nucleo-H743ZI2 and H753ZI you can also plug in Ethernet and save the frames as
+  a pcap file.
+- **Scenarios.** Write timed inputs and checks in TypeScript, or turn the inputs
+  you made by hand into a scenario. The CLI runs the same file.
+- **Sharing.** A link can carry the board, the firmware, the scenario and the
+  paused state. An ELF of your own has to be small enough to fit in the link.
+
+GDB, probe-rs and waveform files are available only on the command line.
+
+There is no hosted version yet. To run it locally you need
+[wasm-pack](https://github.com/rustwasm/wasm-pack) 0.14, clang, Node.js 24 or later
+and pnpm 10:
+
+```sh
+./web/bindings/build-wasm.sh
+cd web
+pnpm install --frozen-lockfile
+pnpm dev
+```
+
+Then open <http://localhost:5173>. The samples are built separately, because they
+need the cross toolchains; see
+[web/README.md](https://github.com/sksat/mimop/blob/main/web/README.md).
 
 ## CLI usage
 
