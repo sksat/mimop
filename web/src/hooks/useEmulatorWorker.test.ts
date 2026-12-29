@@ -31,6 +31,7 @@ vi.mock("../worker/emulator.worker?worker", () => {
   };
 });
 
+import { useBootSettings } from "./useBootSettings";
 import { useEmulatorWorker } from "./useEmulatorWorker";
 
 function simulateEvent(event: WorkerEvent) {
@@ -93,7 +94,7 @@ describe("useEmulatorWorker", () => {
   it("replays tab settings only to a matching SoC on init and reflects boot events", () => {
     const info = { soc: "rp2040" as const, sha256: "a".repeat(64), known: null, version: 3, stepping: "B2" };
     const bytes = new Uint8Array([7]);
-    const session = { devices: [], mmio: "lenient" as const, rom: { bytes, info }, apply: vi.fn() };
+    const session = { speed: 1, setSpeed: vi.fn(), devices: [], mmio: "lenient" as const, rom: { bytes, info }, apply: vi.fn() };
     const { result, rerender } = renderHook(({ board }: { board: Board }) => useEmulatorWorker(board, session), { initialProps: { board: "pico" as Board } });
     simulateEvent({ type: "init_done", sysClkHz: 125_000_000, inputs: emptyInputs });
     expect(mockWorker.postMessage).toHaveBeenCalledWith({ type: "set_mmio_policy", policy: "lenient" });
@@ -215,7 +216,7 @@ describe("useEmulatorWorker", () => {
   it("accepts initial and replay boot acknowledgments during scenario recovery", () => {
     const info = { soc: "rp2040" as const, sha256: "a".repeat(64), known: null, version: 3, stepping: "B2" };
     const bytes = new Uint8Array([7]);
-    const session = { devices: [], mmio: "lenient" as const, rom: { bytes, info }, apply: vi.fn() };
+    const session = { speed: 1, setSpeed: vi.fn(), devices: [], mmio: "lenient" as const, rom: { bytes, info }, apply: vi.fn() };
     const { result } = renderHook(() => useEmulatorWorker("pico", session));
     const strict = { type: "boot_config" as const, epoch: 0, config: { mmio: "strict" as const, devices: [], bootRom: null }, live: { mode: "direct" as const, mmio: "strict" as const } };
     const lenient = { ...strict, config: { mmio: "lenient" as const, devices: [], bootRom: null } };
@@ -244,7 +245,7 @@ describe("useEmulatorWorker", () => {
   });
 
   it("drops stale boot config after normal replay completes", () => {
-    const session = { devices: [], mmio: "lenient" as const, rom: null, apply: vi.fn() };
+    const session = { speed: 1, setSpeed: vi.fn(), devices: [], mmio: "lenient" as const, rom: null, apply: vi.fn() };
     const { result } = renderHook(() => useEmulatorWorker("pico", session));
     simulateEvent({ type: "ready" });
     simulateEvent({ type: "init_done", sysClkHz: 125_000_000, inputs: emptyInputs });
@@ -810,6 +811,24 @@ describe("useEmulatorWorker", () => {
     expect(result.current.error).toBe("something broke");
   });
 
+  it("replays the selected speed on worker replacement and board remount", () => {
+    const session = renderHook(() => useBootSettings());
+    const first = renderHook((board: Board) => useEmulatorWorker(board, session.result.current),
+      { initialProps: "pico" as Board });
+    act(() => first.result.current.setTargetSpeed(0.5));
+    const check = () => {
+      simulateEvent({ type: "ready" });
+      simulateEvent({ type: "init_done", sysClkHz: 125000000, inputs: emptyInputs });
+      expect(mockWorker.postMessage).toHaveBeenCalledWith({ type: "set_speed", target: 0.5 });
+    };
+    first.rerender("pico2");
+    check();
+    first.unmount();
+    const next = renderHook(() => useEmulatorWorker("pico", session.result.current));
+    check();
+    expect(next.result.current.targetSpeed).toBe(0.5);
+  });
+
   it("sends set_speed command", () => {
     const { result } = renderHook(() => useEmulatorWorker("pico"));
     simulateEvent({ type: "ready" });
@@ -1316,7 +1335,7 @@ describe("useEmulatorWorker", () => {
 
 it("replays devices, accepts live status and surfaces rejected edits", () => {
   const devices = ["24c02@0x50,scl=PB6,sda=PB7"];
-  const { result } = renderHook(() => useEmulatorWorker("blue-pill", { mmio: "strict", rom: null, apply: vi.fn(), devices }));
+  const { result } = renderHook(() => useEmulatorWorker("blue-pill", { speed: 1, setSpeed: vi.fn(), mmio: "strict", rom: null, apply: vi.fn(), devices }));
   simulateEvent({ type: "init_done", sysClkHz: 1, inputs: emptyInputs });
   expect(mockWorker.postMessage).toHaveBeenCalledWith({ type: "set_bus_devices", specs: devices });
   const live = { mode: "direct", mmio: "strict" } as const;

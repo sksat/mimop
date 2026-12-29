@@ -103,7 +103,8 @@ export function useEmulatorWorker(board: Board, bootSession?: BootSession) {
   const [tick, setTick] = useState(0);
   const [sysClkHz, setSysClkHz] = useState(125_000_000);
   const [speed, setSpeed] = useState<number | undefined>(undefined);
-  const [targetSpeed, setTargetSpeedState] = useState<SpeedTarget>(1);
+  const [targetSpeed, setTargetSpeedState] = useState<SpeedTarget>(bootSession?.speed ?? 1);
+  const selectedSpeed = useRef(targetSpeed);
   const [loadId, setLoadId] = useState(0);
   const [terminals] = useState(() => new TerminalSession());
   const [rttAvailable, setRttAvailable] = useState<boolean | null>(null);
@@ -281,7 +282,7 @@ export function useEmulatorWorker(board: Board, bootSession?: BootSession) {
           send({ type: "init", board });
           break;
         case "init_done":
-          send({ type: "set_speed", target: 1 });
+          send({ type: "set_speed", target: selectedSpeed.current });
           boot.init(board);
           setInputCaps(event.inputs);
           if (!recoveringRef.current) {
@@ -705,6 +706,8 @@ export function useEmulatorWorker(board: Board, bootSession?: BootSession) {
   }, []);
 
   const setTargetSpeed = useCallback((target: SpeedTarget) => {
+    selectedSpeed.current = target;
+    bootSessionRef.current?.setSpeed(target);
     setTargetSpeedState(target);
     send({ type: "set_speed", target });
   }, []);

@@ -8,7 +8,7 @@ const info = { soc: "rp2040" as const, sha256: "a".repeat(64), known: null, vers
 const romLink = { v: 3, board: "pico", boot: "rom", rom: info.sha256 } as SharedState;
 function setup(link: SharedState, config: BootConfig = { mmio: "strict", devices: [], bootRom: null }, rom: { bytes: Uint8Array; info: typeof info } | null = null) {
   const emu = { wasmReady: true, bootConfigReady: true, bootConfig: config, acceptedDeviceSpecs: null as { requested: string[]; canonical: string[] } | null, busDevices: { supported: true, devices: [], error: null as string | null, errorFor: null as string[] | null }, setBusDevices: vi.fn(), setMmioPolicy: vi.fn(), setBootRom: vi.fn(), clearBootRom: vi.fn() };
-  const session = { devices: [], mmio: "strict" as const, rom, apply: vi.fn() };
+  const session = { speed: 1, setSpeed: vi.fn(), devices: [], mmio: "strict" as const, rom, apply: vi.fn() };
   const hook = renderHook(() => useSharedBootGate(link, emu, session));
   return { ...hook, emu, session };
 }
@@ -131,7 +131,7 @@ it("asks for a link's devices even when the panel shows an earlier error", () =>
   const link: SharedState = { v: 3, board: "blue-pill", devices: ["24c02@0x50,scl=PB6,sda=PB7"] };
   const config: BootConfig = { mmio: "strict", bootRom: null, devices: [] };
   const emu = { wasmReady: true, bootConfigReady: true, bootConfig: config, acceptedDeviceSpecs: null as { requested: string[]; canonical: string[] } | null, busDevices: { supported: true, devices: [], error: "unknown pin PZ9" as string | null, errorFor: ["24c02,scl=PZ9,sda=PB7"] as string[] | null }, setBusDevices: vi.fn(), setMmioPolicy: vi.fn(), setBootRom: vi.fn(), clearBootRom: vi.fn() };
-  const session = { devices: [], mmio: "strict" as const, rom: null, apply: vi.fn() };
+  const session = { speed: 1, setSpeed: vi.fn(), devices: [], mmio: "strict" as const, rom: null, apply: vi.fn() };
   const { result, rerender } = renderHook(() => useSharedBootGate(link, emu, session));
   expect(emu.setBusDevices).toHaveBeenCalledWith(link.devices);
   rerender();

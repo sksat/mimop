@@ -11,7 +11,7 @@ describe("useBootChannel", () => {
     const bytes = new Uint8Array([1, 2]);
     const apply = vi.fn();
     const send = vi.fn();
-    const session = { current: { devices: [], mmio: "lenient", rom: { bytes, info }, apply } as BootSession };
+    const session = { current: { speed: 1, setSpeed: vi.fn(), devices: [], mmio: "lenient", rom: { bytes, info }, apply } as BootSession };
     const { result } = renderHook(() => useBootChannel(send, session));
     act(() => result.current.init("pico"));
     expect(send).toHaveBeenCalledWith({ type: "set_mmio_policy", policy: "lenient" });
