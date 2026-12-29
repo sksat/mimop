@@ -1,12 +1,12 @@
 //! F Prime command and telemetry over the board's binary console UART.
-use essiun_core::{assert_dsl::MemWidth, board::*, board_io::*};
-use essiun_testkit::fprime::{judge::*, *};
-use essiun_wave::{
+use libtest_mimic::{Arguments, Failed, Trial};
+use mimop_core::{assert_dsl::MemWidth, board::*, board_io::*};
+use mimop_testkit::fprime::{judge::*, *};
+use mimop_wave::{
     input::InputScript,
     replay::InputSchedule,
     session::{Session, SessionOptions},
 };
-use libtest_mimic::{Arguments, Failed, Trial};
 use object::{Object, ObjectSegment, ObjectSymbol, SymbolKind};
 use std::{
     path::Path,
@@ -123,19 +123,19 @@ impl Run<'_> {
     fn execute(&self, id: &str, replay: bool) -> Result<(), String> {
         let run = |slice, baseline| match id {
             "pico2" => self.drive(
-                essiun_rp_pico2::Pico2System::new(),
+                mimop_rp_pico2::Pico2System::new(),
                 150_000_000,
                 slice,
                 baseline,
             ),
             "pico" => self.drive(
-                essiun_rp_pico::PicoSystem::new(),
+                mimop_rp_pico::PicoSystem::new(),
                 125_000_000,
                 slice,
                 baseline,
             ),
             "nucleo-h743zi2" => self.drive(
-                essiun_nucleo_h743zi2::Mb1364::<essiun_nucleo_h743zi2::H743zi2>::new(),
+                mimop_nucleo_h743zi2::Mb1364::<mimop_nucleo_h743zi2::H743zi2>::new(),
                 480_000_000,
                 slice,
                 baseline,
@@ -219,7 +219,7 @@ fn main() {
     if let Err(reason) = &env {
         eprintln!("fprime cases ignored: {reason}");
     }
-    let names = std::env::var("ESSIUN_FPRIME_CASES").ok();
+    let names = std::env::var("MIMOP_FPRIME_CASES").ok();
     let selected: Vec<_> = names
         .iter()
         .flat_map(|s| s.split(',').map(str::trim))

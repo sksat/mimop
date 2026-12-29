@@ -27,5 +27,5 @@ async fn main(_spawner: embassy_executor::Spawner) {
     r.apb2_pre = APBPrescaler::DIV2;
     r.apb3_pre = APBPrescaler::DIV2;
     r.apb4_pre = APBPrescaler::DIV2;
-    essiun_test_fw_h743_embassy::blink(config).await
+    mimop_test_fw_h743_embassy::blink(config).await
 }

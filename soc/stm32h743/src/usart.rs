@@ -4,7 +4,7 @@ use crate::{
     memory_map::*,
     rcc::registers::{APB1LENR, APB1LRSTR, APB2ENR, APB2RSTR, APB4ENR, APB4RSTR},
 };
-pub use essiun_st_ip::usart_v2::*;
+pub use mimop_st_ip::usart_v2::*;
 pub type Usart = UsartV2<Instance>;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]

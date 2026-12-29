@@ -5,7 +5,7 @@
 @ pico_double/double_aeabi_dcp.S and the single-precision wrappers of
 @ pico_float/float_aeabi_dcp.S, all taken from the pinned
 @ third_party/pico-sdk and assembled (soft-float ABI) by
-@ essiun_testkit::firmware::build_pico_sdk_dcp. The wrappers are called by
+@ mimop_testkit::firmware::build_pico_sdk_dcp. The wrappers are called by
 @ their __wrap_ names (WRAPPER_FUNC_NAME), which an SDK build reaches
 @ through the linker's --wrap option.
 @

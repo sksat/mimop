@@ -4,9 +4,9 @@
 //! independently of the CPU. Trace emission is out of scope here (tested at
 //! the system/e2e level).
 
-use essiun_core::time::Tick;
-use essiun_core::trace::{TraceFilter, TraceRecorder};
-use essiun_testkit::peripheral::{
+use mimop_core::time::Tick;
+use mimop_core::trace::{TraceFilter, TraceRecorder};
+use mimop_testkit::peripheral::{
     PeripheralAdapter, PeripheralTestCaseBuilder, TestInput, run_peripheral_test_with_adapter,
 };
 
@@ -16,7 +16,7 @@ use essiun_testkit::peripheral::{
 
 mod timer_tests {
     use super::*;
-    use essiun_rp2040::timer::Timer;
+    use mimop_rp2040::timer::Timer;
 
     const TIMER_BASE: u32 = 0x40054000;
     const TICKS_PER_US: u64 = 125;
@@ -65,7 +65,7 @@ mod timer_tests {
         }
     }
 
-    fn run_timer_test(tc: &essiun_testkit::peripheral::PeripheralTestCase) {
+    fn run_timer_test(tc: &mimop_testkit::peripheral::PeripheralTestCase) {
         let mut adapter = TimerAdapter::new();
         let mut recorder = TraceRecorder::new(TraceFilter::all());
 
@@ -231,7 +231,7 @@ mod timer_tests {
 
 mod uart_tests {
     use super::*;
-    use essiun_rp2040::uart::Uart;
+    use mimop_rp2040::uart::Uart;
 
     const UART0_BASE: u32 = 0x40034000;
 
@@ -296,7 +296,7 @@ mod uart_tests {
         }
     }
 
-    fn run_uart_test(tc: &essiun_testkit::peripheral::PeripheralTestCase) {
+    fn run_uart_test(tc: &mimop_testkit::peripheral::PeripheralTestCase) {
         let mut adapter = UartAdapter::new();
         let mut recorder = TraceRecorder::new(TraceFilter::all());
 
@@ -440,7 +440,7 @@ mod uart_tests {
 
 mod nvic_tests {
     use super::*;
-    use essiun_rp2040::nvic::Nvic;
+    use mimop_rp2040::nvic::Nvic;
 
     // NVIC registers (absolute PPB addresses)
     const ISER: u32 = 0xE000E100;
@@ -474,7 +474,7 @@ mod nvic_tests {
         }
     }
 
-    fn run_nvic_test(tc: &essiun_testkit::peripheral::PeripheralTestCase) {
+    fn run_nvic_test(tc: &mimop_testkit::peripheral::PeripheralTestCase) {
         let mut adapter = NvicAdapter::new();
         let mut recorder = TraceRecorder::new(TraceFilter::all());
 

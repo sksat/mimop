@@ -1,6 +1,6 @@
 //! DS12110 alternate functions for STM32H743ZI (LQFP144).
 use crate::gpio::PortId;
-use essiun_core::bus_device::BusSignal;
+use mimop_core::bus_device::BusSignal;
 
 pub fn bus_af(port: PortId, pin: usize, signal: BusSignal, instance: u8) -> Option<u32> {
     use BusSignal::*;

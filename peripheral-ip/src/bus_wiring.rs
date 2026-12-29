@@ -3,7 +3,7 @@ use crate::{
     i2c_device::{I2cDeviceModel, I2cLink, I2cPort, I2cRoute},
     spi_device::{Attachment, SpiDeviceModel, SpiPort, SpiRoute},
 };
-use essiun_core::bus_device::{
+use mimop_core::bus_device::{
     BusDeviceInfo,
     BusDeviceModel::*,
     BusDeviceSpec,

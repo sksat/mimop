@@ -13,8 +13,8 @@ impl HubrisEnv {
         let workspace = workspace_root(dir);
         let tree = RustTree::detect(&workspace, "hubris", &["thumbv7em-none-eabihf"]).inspect_err(
             |reason| {
-                if std::env::var("ESSIUN_REQUIRE_HUBRIS").as_deref() == Ok("1") {
-                    panic!("ESSIUN_REQUIRE_HUBRIS=1 but {reason}")
+                if std::env::var("MIMOP_REQUIRE_HUBRIS").as_deref() == Ok("1") {
+                    panic!("MIMOP_REQUIRE_HUBRIS=1 but {reason}")
                 }
             },
         )?;

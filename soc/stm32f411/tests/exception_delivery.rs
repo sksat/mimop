@@ -1,5 +1,5 @@
-use essiun_core::time::Tick;
-use essiun_stm32f411::system::Stm32f411System;
+use mimop_core::time::Tick;
+use mimop_stm32f411::system::Stm32f411System;
 
 fn machine() -> Stm32f411System {
     let mut s = Stm32f411System::new(None);
@@ -52,7 +52,7 @@ fn svc_enters_without_a_tick_for_entry_and_primask_escalates() {
 
 #[test]
 fn undefined_instruction_delivers_or_escalates_and_policy_halts() {
-    use essiun_core::board::FaultPolicy;
+    use mimop_core::board::FaultPolicy;
     for (enabled, expected) in [(true, 6), (false, 3)] {
         let mut s = machine();
         s.bus_mut().load_flash(0x40, &0xde00u16.to_le_bytes());
@@ -613,7 +613,7 @@ fn pendsv_is_taken_at_next_boundary_and_returns() {
 
 #[test]
 fn systick_matches_every_chunk_size() {
-    fn run(chunk: u64) -> (essiun_stm32f411::snapshot::Stm32f411Snapshot, u32) {
+    fn run(chunk: u64) -> (mimop_stm32f411::snapshot::Stm32f411Snapshot, u32) {
         let mut s = machine();
         s.cpu_write32(0xe000_e014, 7).unwrap();
         s.cpu_write32(0xe000_e010, 7).unwrap();

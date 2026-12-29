@@ -1,6 +1,6 @@
 //! STM32G0 ADC register and conversion engine (RM0444 §15).
 use crate::tim::TimId;
-use essiun_st_ip::{merge, tim::trgo::Source};
+use mimop_st_ip::{merge, tim::trgo::Source};
 
 // RM0444 §15, CFGR1.EXTSEL (TIM4 is absent on G071).
 fn source(cfg: u32) -> Result<Source, &'static str> {
@@ -39,7 +39,7 @@ const EOC: u32 = 1 << 2;
 
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct Adc {
-    #[serde(with = "essiun_core::state::array")]
+    #[serde(with = "mimop_core::state::array")]
     regs: [u32; CCR + 1],
     voltages: [Option<u32>; 19],
     regulator_ready: u64,

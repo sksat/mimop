@@ -10,7 +10,7 @@ const quoted = (value: string) => JSON.stringify(value).replace(/[\u007f\u2028\u
 export function toInputScriptToml(entries: RecordedInput[], opts: { board: string; endTick?: number; sysClkHz?: number; liveBoot?: LiveBoot }): string {
   const endTick = opts.endTick ?? 0;
   const timed = endTick > 0;
-  const lines = [`# Recorded in the essiun web UI. Replay: essiun run <firmware> --board ${opts.board} --input <file>${replayFlags(opts.liveBoot)}${timed ? ` --timeout ${endTick}` : ""}`];
+  const lines = [`# Recorded in the mimop web UI. Replay: mimop run <firmware> --board ${opts.board} --input <file>${replayFlags(opts.liveBoot)}${timed ? ` --timeout ${endTick}` : ""}`];
   if (timed && opts.sysClkHz && opts.sysClkHz > 0) lines.push(`# Recording ended at tick ${endTick} (${formatTick(endTick, opts.sysClkHz)})`);
   lines.push("version = 1");
   for (const { tick, action } of entries) {
@@ -51,9 +51,9 @@ export function formatTick(tick: number, hz: number): string {
 
 export function toScenarioTs(entries: RecordedInput[], opts: { board: string; sysClkHz: number; endTick: number; pinLabel?: (pin: number) => string | undefined; liveBoot?: LiveBoot }): string {
   const lines = [
-    `// Recorded in the essiun web UI on ${opts.board} (${opts.sysClkHz} Hz). Replays each input at its recorded tick.`,
-    `// Replay with: essiun run <firmware> --board ${opts.board} --scenario <file>${replayFlags(opts.liveBoot)}`,
-    'import type { Scenario } from "essiun-scenario";',
+    `// Recorded in the mimop web UI on ${opts.board} (${opts.sysClkHz} Hz). Replays each input at its recorded tick.`,
+    `// Replay with: mimop run <firmware> --board ${opts.board} --scenario <file>${replayFlags(opts.liveBoot)}`,
+    'import type { Scenario } from "mimop-scenario";',
     `export default async function (s: Scenario<${quoted(opts.board)}>) {`,
     `  const HZ = ${opts.sysClkHz}n;`,
     "  // Inputs land on the first step boundary at or after the tick (DESIGN.md §13.5).",

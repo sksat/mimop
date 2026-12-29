@@ -9,13 +9,13 @@ use crate::{
     tim::{Tim, TimId},
     usart::{Usart, UsartId},
 };
-use essiun_core::{
+use mimop_core::{
     bus::{AccessWidth, BusAccessKind, BusAccessor, BusError},
     op_limits::BusAttention,
     time::Tick,
 };
-use essiun_st_ip::serial::TxFrame;
-use essiun_st_ip::{
+use mimop_st_ip::serial::TxFrame;
+use mimop_st_ip::{
     dma_channel::{self, ChannelDma, ChannelDmaPort, DmaPortError, DmaStart},
     dmamux::Dmamux,
 };
@@ -77,7 +77,7 @@ pub struct Stm32g071Bus {
     serial: SerialBuses,
     pub usart: [Usart; 3],
     pub tim: [Tim; 9],
-    timer_requests: essiun_st_ip::tim::TimDmaRequests<9>,
+    timer_requests: mimop_st_ip::tim::TimDmaRequests<9>,
     tim_extra: [[u32; 7]; 9],
     tim_g0_cr1: [u32; 9],
     tim_g0_ccmr: [[u32; 2]; 9],
@@ -88,7 +88,7 @@ pub struct Stm32g071Bus {
     pub adc: Adc,
     pub exti: Exti,
     pin_tx: [[Vec<TxFrame>; 16]; 5],
-    #[serde(with = "essiun_core::state::array")]
+    #[serde(with = "mimop_core::state::array")]
     flash_if: [u32; 33],
     flash_key_phase: u8,
     flash_key_failed: bool,
@@ -173,7 +173,7 @@ impl Stm32g071Bus {
         self.serial.rebuild_caches();
         self.refresh_links();
         for tim in &mut self.tim {
-            essiun_core::state::RestoreState::rebuild_caches(tim);
+            mimop_core::state::RestoreState::rebuild_caches(tim);
         }
         self.update_timer_pads_configured();
         self.route_timer_outputs();
@@ -399,7 +399,7 @@ impl Stm32g071Bus {
         let edge = self
             .exti
             .sample(self.gpio.each_ref().map(GpioPort::pad_levels));
-        if edge != 0 && self.adc.trigger() == Some(essiun_st_ip::tim::trgo::Source::Exti11) {
+        if edge != 0 && self.adc.trigger() == Some(mimop_st_ip::tim::trgo::Source::Exti11) {
             self.adc_edge(edge);
         }
     }
@@ -444,7 +444,7 @@ impl Stm32g071Bus {
         port: PortId,
         pin: usize,
         data: u16,
-        error: essiun_core::fault::UartLineError,
+        error: mimop_core::fault::UartLineError,
         at: Tick,
     ) -> bool {
         let Some(i) = self.routed_rx(port, pin) else {
@@ -534,7 +534,7 @@ impl Stm32g071Bus {
         self.pad_dirty = true;
         self.serial.select(&self.gpio);
         self.sample_pad_inputs();
-        if self.adc.trigger() == Some(essiun_st_ip::tim::trgo::Source::Exti11) {
+        if self.adc.trigger() == Some(mimop_st_ip::tim::trgo::Source::Exti11) {
             self.sample_exti_edges();
         }
         for u in &mut self.usart {
@@ -1269,7 +1269,7 @@ impl Stm32g071Bus {
                     if off >= 0x50 {
                         let slot = ((off - 0x50) / 4) as usize;
                         let old = self.tim_extra[i][slot];
-                        let n = essiun_st_ip::merge(old, shifted, lanes, id.extra_mask(off));
+                        let n = mimop_st_ip::merge(old, shifted, lanes, id.extra_mask(off));
                         self.tim_extra[i][slot] = n;
                         if n != old && n != 0 {
                             self.attention.set_unsupported(format!(
@@ -1290,7 +1290,7 @@ impl Stm32g071Bus {
                     } else {
                         if off == 0 {
                             self.tim_g0_cr1[i] =
-                                essiun_st_ip::merge(self.tim_g0_cr1[i], shifted, lanes, 1 << 11);
+                                mimop_st_ip::merge(self.tim_g0_cr1[i], shifted, lanes, 1 << 11);
                         }
                         if matches!(off, 0x18 | 0x1c) {
                             let index = ((off - 0x18) / 4) as usize;
@@ -1302,7 +1302,7 @@ impl Stm32g071Bus {
                             } else {
                                 0
                             };
-                            self.tim_g0_ccmr[i][index] = essiun_st_ip::merge(
+                            self.tim_g0_ccmr[i][index] = mimop_st_ip::merge(
                                 self.tim_g0_ccmr[i][index],
                                 shifted,
                                 lanes,
@@ -1366,7 +1366,7 @@ impl Stm32g071Bus {
                         .selected_request(ch)
                         .and_then(crate::dma_map::timer_request)
                         && self.dma.read(8 + ch as u32 * 20 + 8) & !3
-                            == TimId::ALL[timer].base() + essiun_st_ip::tim::reg::DMAR
+                            == TimId::ALL[timer].base() + mimop_st_ip::tim::reg::DMAR
                     {
                         self.attention.set_unsupported(
                             "unsupported STM32G071 TIM DMAR burst register".into(),
@@ -1392,7 +1392,7 @@ impl Stm32g071Bus {
                 if o == 0 {
                     let old = self.flash_if[0];
                     self.flash_if[0] =
-                        essiun_st_ip::merge(old, shifted, lanes, Self::flash_writable_mask(0));
+                        mimop_st_ip::merge(old, shifted, lanes, Self::flash_writable_mask(0));
                     if self.rcc.hclk_hz() > 24_000_000 && self.flash_if[0] & 7 == 0
                         || self.rcc.hclk_hz() > 48_000_000 && self.flash_if[0] & 7 < 2
                     {
@@ -1420,7 +1420,7 @@ impl Stm32g071Bus {
                     }
                 }
                 if o == 0x14 && self.flash_if[5] & (1 << 31) == 0 {
-                    self.flash_if[5] = essiun_st_ip::merge(
+                    self.flash_if[5] = mimop_st_ip::merge(
                         self.flash_if[5],
                         shifted,
                         lanes,
@@ -1435,7 +1435,7 @@ impl Stm32g071Bus {
             Target::Pwr(o) => {
                 if self.rcc.gate(rcc::reg::APBENR1, 28) && (o / 4) < 20 {
                     let idx = (o / 4) as usize;
-                    self.pwr[idx] = essiun_st_ip::merge(
+                    self.pwr[idx] = mimop_st_ip::merge(
                         self.pwr[idx],
                         shifted,
                         lanes,
@@ -1456,7 +1456,7 @@ impl Stm32g071Bus {
             Target::Syscfg(o) => {
                 if self.rcc.gate(rcc::reg::APBENR2, 0) {
                     if o & !3 == 0 {
-                        self.syscfg = essiun_st_ip::merge(
+                        self.syscfg = mimop_st_ip::merge(
                             self.syscfg,
                             shifted,
                             lanes,
@@ -1468,7 +1468,7 @@ impl Stm32g071Bus {
                             );
                         }
                     } else if o & !3 == 0x18 {
-                        self.syscfg2 = essiun_st_ip::merge(
+                        self.syscfg2 = mimop_st_ip::merge(
                             self.syscfg2,
                             shifted,
                             lanes,
@@ -1479,7 +1479,7 @@ impl Stm32g071Bus {
             }
             Target::Dbg(o) => {
                 let i = (o / 4) as usize;
-                self.dbgmcu[i] = essiun_st_ip::merge(
+                self.dbgmcu[i] = mimop_st_ip::merge(
                     self.dbgmcu[i],
                     shifted,
                     lanes,
@@ -1677,7 +1677,7 @@ impl ChannelDmaPort<7> for Stm32g071Bus {
             .selected_request(ch)
             .and_then(crate::dma_map::timer_request)
             .is_some_and(|(timer, _)| {
-                par & !3 == TimId::ALL[timer].base() + essiun_st_ip::tim::reg::DMAR
+                par & !3 == TimId::ALL[timer].base() + mimop_st_ip::tim::reg::DMAR
             })
         {
             self.attention

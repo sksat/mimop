@@ -1,6 +1,6 @@
 use super::profile::MainlineProfile;
 use super::state::{CpuState, ExecMode};
-use essiun_core::bus::BusAccessor;
+use mimop_core::bus::BusAccessor;
 
 /// CPACR MMIO address (SCB, ARMv8-M). Read through the bus so the executor
 /// stays decoupled from the SCS object — the SystemBus routes this offset to

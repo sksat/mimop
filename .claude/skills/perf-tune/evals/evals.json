@@ -3,7 +3,7 @@
   "evals": [
     {
       "id": 1,
-      "prompt": "essiun のエミュレーション速度が遅い気がする。ボトルネックを調べて改善してほしい",
+      "prompt": "mimop のエミュレーション速度が遅い気がする。ボトルネックを調べて改善してほしい",
       "expected_output": "flamegraph でプロファイルを取り、ホットスポットを特定し、TDD で1つずつ最適化を実施。criterion ベンチマークと perf regression テストで before/after を計測する",
       "files": [],
       "assertions": [
@@ -18,11 +18,11 @@
     {
       "id": 2,
       "prompt": "criterion ベンチマークの結果が前より遅くなった気がする。パフォーマンス回帰してないか確認して",
-      "expected_output": "cargo bench --bench step でベンチマーク実行、cargo test --release -p essiun-rp2040 --test perf_regression で回帰テスト実行。結果を報告し、回帰があれば原因調査",
+      "expected_output": "cargo bench --bench step でベンチマーク実行、cargo test --release -p mimop-rp2040 --test perf_regression で回帰テスト実行。結果を報告し、回帰があれば原因調査",
       "files": [],
       "assertions": [
         {"text": "cargo bench --bench step の実行手順がある", "type": "contains_concept"},
-        {"text": "cargo test --release -p essiun-rp2040 --test perf_regression の実行手順がある", "type": "contains_concept"},
+        {"text": "cargo test --release -p mimop-rp2040 --test perf_regression の実行手順がある", "type": "contains_concept"},
         {"text": "閾値（budget_ms または min_steps_per_sec）の確認手順がある", "type": "contains_concept"},
         {"text": "回帰発見時の対処方針（プロファイリング等）がある", "type": "contains_concept"}
       ]

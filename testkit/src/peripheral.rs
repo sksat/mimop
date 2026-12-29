@@ -1,6 +1,6 @@
-use essiun_core::event::{Event, EventKind};
-use essiun_core::time::{Tick, TickDelta};
-use essiun_core::trace::TraceRecorder;
+use mimop_core::event::{Event, EventKind};
+use mimop_core::time::{Tick, TickDelta};
+use mimop_core::trace::TraceRecorder;
 use serde::{Deserialize, Serialize};
 
 /// External input that can be injected during a test at a specific point in time.
@@ -368,7 +368,7 @@ macro_rules! peripheral_test {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use essiun_core::trace::TraceFilter;
+    use mimop_core::trace::TraceFilter;
 
     #[test]
     fn builder_creates_test_case() {

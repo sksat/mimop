@@ -1,5 +1,5 @@
-use essiun_core::time::Tick;
-use essiun_stm32l476::{
+use mimop_core::time::Tick;
+use mimop_stm32l476::{
     rcc::{Rcc, reg::*},
     usart::UsartId::*,
 };

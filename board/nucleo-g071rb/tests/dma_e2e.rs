@@ -1,8 +1,8 @@
-use essiun_core::assert_dsl::MemWidth;
-use essiun_core::board::{BoardControl, BoardSystem, UartRxAccept};
-use essiun_core::time::Tick;
-use essiun_nucleo_g071rb::NucleoG071rbSystem;
-use essiun_testkit::firmware::build_m0plus_asm;
+use mimop_core::assert_dsl::MemWidth;
+use mimop_core::board::{BoardControl, BoardSystem, UartRxAccept};
+use mimop_core::time::Tick;
+use mimop_nucleo_g071rb::NucleoG071rbSystem;
+use mimop_testkit::firmware::build_m0plus_asm;
 
 #[test]
 fn firmware_dma_tx_irq_and_rx_echo() {

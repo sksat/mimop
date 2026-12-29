@@ -1,11 +1,11 @@
 //! Blue Pill board state.
 use crate::BluePillSystem;
 use crate::PinWiring;
-use essiun_core::{
+use mimop_core::{
     board_io::GpioDrive,
     state::{SaveState, StateCodec, StateError, decode_state, encode_state_with},
 };
-use essiun_stm32f103::{state::Stm32f103State, system::Stm32f103System};
+use mimop_stm32f103::{state::Stm32f103State, system::Stm32f103System};
 
 const BOARD_ID: &str = "blue-pill";
 const SCHEMA_VERSION: u32 = 9;
@@ -31,7 +31,7 @@ impl SaveState for BluePillSystem {
             next_rx_start,
         } = self;
         encode_state_with(
-            essiun_core::state::StateMeta {
+            mimop_core::state::StateMeta {
                 id: BOARD_ID,
                 variant: &[],
                 schema_version: SCHEMA_VERSION,
@@ -90,7 +90,7 @@ impl BluePillSystem {
 #[cfg(test)]
 mod format_tests {
     use super::*;
-    use essiun_core::state::{firmware_fingerprint, state_payload_bytes};
+    use mimop_core::state::{firmware_fingerprint, state_payload_bytes};
 
     #[test]
     fn default_payload_hash() {
@@ -111,7 +111,7 @@ mod format_tests {
         let mut source = BluePillSystem::new();
         source.set_firmware_fingerprint(Some([7; 32]));
         let bytes = source.save_state().unwrap();
-        let header = essiun_core::state::peek_state_header(&bytes).unwrap();
+        let header = mimop_core::state::peek_state_header(&bytes).unwrap();
         assert_eq!(header.firmware_fingerprint, Some([7; 32]));
         let mut restored = BluePillSystem::new();
         restored.restore_state(&bytes).unwrap();

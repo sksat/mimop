@@ -1,8 +1,8 @@
-use essiun_core::board_io::BoardInput;
+use mimop_core::board_io::BoardInput;
 mod common;
 use common::*;
-use essiun_core::state::SaveState;
-use essiun_stm32h743::{
+use mimop_core::state::SaveState;
+use mimop_stm32h743::{
     gpio::PortId,
     i2c::{I2cDeviceModel, I2cId::*},
     spi::{SpiDeviceModel, SpiId::*},
@@ -150,7 +150,7 @@ fn device_resolution() {
     let spi = devices.last().unwrap();
     assert_eq!(spi.instance, "SPI1");
     assert_eq!(
-        spi.spec.pin(essiun_core::bus_device::BusSignal::Sck),
+        spi.spec.pin(mimop_core::bus_device::BusSignal::Sck),
         Some("PA5")
     );
     assert!(
@@ -186,7 +186,7 @@ fn device_resolution() {
 
 #[test]
 fn pin_routed_firmware() {
-    let Some(elf) = essiun_testkit::firmware::build_h743_asm(env!("CARGO_MANIFEST_DIR"), "routed")
+    let Some(elf) = mimop_testkit::firmware::build_h743_asm(env!("CARGO_MANIFEST_DIR"), "routed")
     else {
         return;
     };
@@ -245,7 +245,7 @@ fn pin_routed_firmware() {
 
 #[test]
 fn losing_sda_before_stop_discards_the_page() {
-    let Some(elf) = essiun_testkit::firmware::build_h743_asm(env!("CARGO_MANIFEST_DIR"), "routed")
+    let Some(elf) = mimop_testkit::firmware::build_h743_asm(env!("CARGO_MANIFEST_DIR"), "routed")
     else {
         return;
     };
@@ -274,7 +274,7 @@ fn losing_sda_before_stop_discards_the_page() {
 
 #[test]
 fn reload_drops_wired_devices() {
-    let Some(elf) = essiun_testkit::firmware::build_h743_asm(env!("CARGO_MANIFEST_DIR"), "routed")
+    let Some(elf) = mimop_testkit::firmware::build_h743_asm(env!("CARGO_MANIFEST_DIR"), "routed")
     else {
         return;
     };

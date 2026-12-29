@@ -1,12 +1,12 @@
-use essiun_core::{
+use mimop_core::{
     board::{BoardControl, BoardSystem},
     board_io::{BoardInput, BoardSignals},
     state::{SaveState, peek_state_header},
     time::Tick,
 };
-use essiun_nucleo_f446re::NucleoF446reSystem as Board;
-use essiun_stm32f446::gpio::PortId;
-use essiun_testkit::firmware;
+use mimop_nucleo_f446re::NucleoF446reSystem as Board;
+use mimop_stm32f446::gpio::PortId;
+use mimop_testkit::firmware;
 
 const DIR: &str = env!("CARGO_MANIFEST_DIR");
 
@@ -48,7 +48,7 @@ fn board_identity_and_sram() {
     assert_eq!(header.id, board.board_name());
     assert_eq!(header.schema_version, 5);
     assert_eq!(board.fork().unwrap().save_state().unwrap(), bytes);
-    let mut other = essiun_nucleo_f411re::NucleoF411reSystem::new();
+    let mut other = mimop_nucleo_f411re::NucleoF411reSystem::new();
     assert!(other.restore_state(&bytes).is_err());
     assert!(board.restore_state(&other.save_state().unwrap()).is_err());
 }
@@ -141,7 +141,7 @@ fn pll_180_requires_overdrive() {
     let mut board = boot(&elf);
     board
         .soc_mut()
-        .set_op_limit_policy(essiun_core::board::OpLimitPolicy::Strict);
+        .set_op_limit_policy(mimop_core::board::OpLimitPolicy::Strict);
     board.run_until(Tick(1000));
     assert!(
         board
@@ -222,8 +222,7 @@ fn st_link_mco_drives_hse() {
 
 #[test]
 fn mpu_loop() {
-    let Some(elf) =
-        essiun_testkit::firmware::build_f446_asm(env!("CARGO_MANIFEST_DIR"), "mpu_loop")
+    let Some(elf) = mimop_testkit::firmware::build_f446_asm(env!("CARGO_MANIFEST_DIR"), "mpu_loop")
     else {
         return;
     };

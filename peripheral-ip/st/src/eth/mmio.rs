@@ -4,8 +4,8 @@ use super::{
     interrupts::FBE,
     reg::{self, *},
 };
-use essiun_core::time::Tick;
-use essiun_peripheral_ip::ethernet::{EthernetPort, Lan8742a};
+use mimop_core::time::Tick;
+use mimop_peripheral_ip::ethernet::{EthernetPort, Lan8742a};
 
 impl Eth {
     pub fn poll_value(&self, off: u32) -> Option<u32> {

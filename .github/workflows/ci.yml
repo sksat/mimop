@@ -139,7 +139,7 @@ jobs:
       # pico_cxx_options/new_delete.cpp, which needs <cassert>; apt does not pull
       # it in with gcc-arm-none-eabi. clang-20/lld-20: riscv-arch-test needs
       # Zaamo and CSR names that the default clang 18 rejects (see
-      # ESSIUN_ACT_CLANG below); `clang` stays 18 for every other build.
+      # MIMOP_ACT_CLANG below); `clang` stays 18 for every other build.
       - name: Install ARM, AVR, Clang, LLD and LLDB toolchains
         uses: ./.github/actions/apt-install
         with:
@@ -193,11 +193,11 @@ jobs:
           # disk; line tables keep panic backtraces readable.
           CARGO_PROFILE_DEV_DEBUG: line-tables-only
           CARGO_PROFILE_TEST_DEBUG: line-tables-only
-          ESSIUN_REQUIRE_FIRMWARE: "1"
-          ESSIUN_REQUIRE_SVD: "1"
-          ESSIUN_REQUIRE_PIN_DATA: "1"
+          MIMOP_REQUIRE_FIRMWARE: "1"
+          MIMOP_REQUIRE_SVD: "1"
+          MIMOP_REQUIRE_PIN_DATA: "1"
           # Default clang 18 cannot assemble ACT4; signatures need stable ELF layout.
-          ESSIUN_ACT_CLANG: clang-20
+          MIMOP_ACT_CLANG: clang-20
       - name: Build RP2040 test firmware ELFs
         run: make -j -C soc/rp2040/tests/firmware
       - name: Build AVR test firmware ELFs
@@ -248,7 +248,7 @@ jobs:
     timeout-minutes: 45
     env:
       PROPTEST_CASES: "256"
-      ESSIUN_REQUIRE_FIRMWARE: "1"
+      MIMOP_REQUIRE_FIRMWARE: "1"
     steps:
       - uses: actions/checkout@v6.0.2
       - uses: ./.github/actions/free-disk
@@ -302,46 +302,46 @@ jobs:
       - name: SoC equivalence suites + public-API differential (release, profile)
         run: >-
           cargo test --release --locked
-          -p essiun-rp2040 -p essiun-rp2350 -p essiun-atmega328p
-          -p essiun-rp-pico -p essiun-rp-pico2 -p essiun-xiao-rp2040 -p essiun-arduino-uno
-          --features essiun-rp2040/profile,essiun-rp2350/profile
+          -p mimop-rp2040 -p mimop-rp2350 -p mimop-atmega328p
+          -p mimop-rp-pico -p mimop-rp-pico2 -p mimop-xiao-rp2040 -p mimop-arduino-uno
+          --features mimop-rp2040/profile,mimop-rp2350/profile
           --test batch_equivalence --test fast_path_equivalence --test pio_pbt --test api_differential --test sdk_e2e
           --test freertos_e2e --test freertos_smp_e2e
       # Absolute throughput depends on runner speed, so only ratios and gains gate CI.
       - name: RP2040 and RP2350 performance ratios (release)
         env:
-          ESSIUN_PERF_RATIO_ONLY: "1"
+          MIMOP_PERF_RATIO_ONLY: "1"
         run: >-
-          cargo test --release --locked -p essiun-rp2040 -p essiun-rp2350
-          --features essiun-rp2040/profile,essiun-rp2350/profile
+          cargo test --release --locked -p mimop-rp2040 -p mimop-rp2350
+          --features mimop-rp2040/profile,mimop-rp2350/profile
           --test perf_regression -- --nocapture
       - name: PIO step vs step_reference unit tests (release)
-        # `essiun-core/profile` matches the SoC tests for essiun-core, but a
+        # `mimop-core/profile` matches the SoC tests for mimop-core, but a
         # one-package build still unifies dependency features differently,
         # so a few deps rebuild (~15 s locally); acceptable for this step.
-        run: cargo test --release --locked -p essiun-rp-common --features essiun-core/profile --lib pio
+        run: cargo test --release --locked -p mimop-rp-common --features mimop-core/profile --lib pio
       - name: STM32F103 and Blue Pill equivalence and E2E (release)
-        run: cargo test --release --locked -p essiun-stm32f103 -p essiun-blue-pill --test cpu_slice --test batch_equivalence --test board_e2e --test hal_examples --test embassy_examples
+        run: cargo test --release --locked -p mimop-stm32f103 -p mimop-blue-pill --test cpu_slice --test batch_equivalence --test board_e2e --test hal_examples --test embassy_examples
       - name: STM32F411 and Nucleo-F411RE equivalence and E2E (release)
-        run: cargo test --release --locked -p essiun-stm32f411 -p essiun-nucleo-f411re --test cpu_slice --test board_e2e --test api_differential --test hal_examples --test embassy_examples
+        run: cargo test --release --locked -p mimop-stm32f411 -p mimop-nucleo-f411re --test cpu_slice --test board_e2e --test api_differential --test hal_examples --test embassy_examples
       - name: STM32F446 and Nucleo-F446RE equivalence and E2E (release)
         run: |
-          cargo test --release --locked -p essiun-stm32f446 --test batch_equivalence --test state_restore
-          cargo test --release --locked -p essiun-nucleo-f446re --test board_e2e --test hal_examples --test freertos_e2e
+          cargo test --release --locked -p mimop-stm32f446 --test batch_equivalence --test state_restore
+          cargo test --release --locked -p mimop-nucleo-f446re --test board_e2e --test hal_examples --test freertos_e2e
       - name: STM32G071 and Nucleo-G071RB equivalence and E2E (release)
         run: |
-          cargo test --release --locked -p essiun-stm32g071 --test batch_equivalence
-          cargo test --release --locked -p essiun-nucleo-g071rb --test board_e2e --test hal_examples --test embassy_examples --test freertos_e2e
+          cargo test --release --locked -p mimop-stm32g071 --test batch_equivalence
+          cargo test --release --locked -p mimop-nucleo-g071rb --test board_e2e --test hal_examples --test embassy_examples --test freertos_e2e
       - name: STM32H743 and STM32H753 MB1364 equivalence and E2E (release)
         run: |
-          cargo test --release --locked -p essiun-stm32h743 --test batch_equivalence --test state_restore
-          cargo test --release --locked -p essiun-nucleo-h743zi2 --test board_e2e --test hal_examples --test embassy_examples --test fp64_loop --test freertos_e2e --test eth_firmware --test crypto_firmware
-          cargo test --release --locked -p essiun --test cli_ethernet
+          cargo test --release --locked -p mimop-stm32h743 --test batch_equivalence --test state_restore
+          cargo test --release --locked -p mimop-nucleo-h743zi2 --test board_e2e --test hal_examples --test embassy_examples --test fp64_loop --test freertos_e2e --test eth_firmware --test crypto_firmware
+          cargo test --release --locked -p mimop --test cli_ethernet
 
       - name: STM32L476 and Nucleo-L476RG equivalence and E2E (release)
         run: |
-          cargo test --release --locked -p essiun-stm32l476 --test batch_equivalence --test low_power_contract --test dma_contract --test adc_contract
-          cargo test --release --locked -p essiun-nucleo-l476rg --test board_e2e --test state_restore --test hal_examples --test embassy_examples --test freertos_e2e
+          cargo test --release --locked -p mimop-stm32l476 --test batch_equivalence --test low_power_contract --test dma_contract --test adc_contract
+          cargo test --release --locked -p mimop-nucleo-l476rg --test board_e2e --test state_restore --test hal_examples --test embassy_examples --test freertos_e2e
 
   # Zephyr samples and ztest suites on every Arm board (cli/tests/zephyr.rs,
   # DESIGN.md "Zephyr test layer"). Zephyr and its modules are submodules
@@ -412,15 +412,15 @@ jobs:
         with:
           packages: binutils-arm-none-eabi gcc-arm-none-eabi binutils-avr valgrind
       - run: valgrind --version
-      - run: cargo build --locked --profile profiling -p essiun-icount
-      - run: target/profiling/essiun-icount build-firmware --out "$RUNNER_TEMP/icount-fw"
+      - run: cargo build --locked --profile profiling -p mimop-icount
+      - run: target/profiling/mimop-icount build-firmware --out "$RUNNER_TEMP/icount-fw"
       - name: Instruction-count gate (Ir non-blocking)
         id: gate
         continue-on-error: true
         run: |
           set -o pipefail
           mkdir -p "$RUNNER_TEMP/icount-out"
-          target/profiling/essiun-icount gate --fw-dir "$RUNNER_TEMP/icount-fw" --baseline perf/icount-baseline.toml --out-dir "$RUNNER_TEMP/icount-out" 2>&1 | tee "$RUNNER_TEMP/icount-gate.log"
+          target/profiling/mimop-icount gate --fw-dir "$RUNNER_TEMP/icount-fw" --baseline perf/icount-baseline.toml --out-dir "$RUNNER_TEMP/icount-out" 2>&1 | tee "$RUNNER_TEMP/icount-gate.log"
       # Blocking: a workload that fell off its fast path (`::error::<id> path
       # guard: ...`) fails CI even while Ir regressions only warn. Exit code 2
       # means a workload run failed before the report, so its path was never
@@ -488,14 +488,14 @@ jobs:
         working-directory: board/nucleo-h743zi2/tests/firmware-embassy-eth
       # Each embassy-net run takes ~312 s in plain dev, ~23 s at opt-level 1
       # and ~13 s in release. The optimized dev build takes ~85 s and avoids thin LTO.
-      - name: Build essiun CLI (dev) for scenario-equivalence
-        run: cargo build --locked -p essiun
+      - name: Build mimop CLI (dev) for scenario-equivalence
+        run: cargo build --locked -p mimop
         env:
           CARGO_PROFILE_DEV_OPT_LEVEL: "1"
       - run: pnpm test:scenario-equivalence
         env:
-          ESSIUN_REQUIRE_FIRMWARE: "1"
-          ESSIUN_BIN: ${{ github.workspace }}/target/debug/essiun
+          MIMOP_REQUIRE_FIRMWARE: "1"
+          MIMOP_BIN: ${{ github.workspace }}/target/debug/mimop
         working-directory: web
       - uses: actions/upload-artifact@v7.0.0
         with:
@@ -634,7 +634,7 @@ jobs:
         run: python3 scripts/release.py check-package
       # Packages every publishable crate and verifies it builds from the
       # packaged tarball, resolving inter-crate deps in dependency order.
-      # essiun-wasm and essiun-testkit are skipped (publish = false).
+      # mimop-wasm and mimop-testkit are skipped (publish = false).
       # target/package is removed first: a tarball left there by an earlier
       # run (e.g. restored from cache) makes cargo 1.90's local overlay
       # registry fail with "no hash listed for <crate>".

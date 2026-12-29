@@ -1,6 +1,6 @@
 use crate::common::*;
-use essiun_st_ip::eth::reg::*;
-use essiun_stm32h743::{
+use mimop_st_ip::eth::reg::*;
+use mimop_stm32h743::{
     bus::eth::Rmii,
     gpio::{Pad, PortId::*},
 };

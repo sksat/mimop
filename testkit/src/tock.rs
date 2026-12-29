@@ -102,7 +102,7 @@ pub fn led_scenario(id: &str, board: &Board) -> String {
     let min = (board.tick_hz * 99).div_ceil(400);
     let max = board.tick_hz * 101 / 400;
     format!(
-        r#"import type {{ Scenario }} from "essiun-scenario";
+        r#"import type {{ Scenario }} from "mimop-scenario";
 
 export default async function (s: Scenario<"{id}">) {{
   const led = s.gpio("{pin}");
@@ -185,8 +185,8 @@ pub struct TockEnv {
 impl TockEnv {
     pub fn detect(dir: &str) -> Result<Self, String> {
         Self::probe(dir).inspect_err(|reason| {
-            if std::env::var("ESSIUN_REQUIRE_TOCK").as_deref() == Ok("1") {
-                panic!("ESSIUN_REQUIRE_TOCK=1 but {reason}")
+            if std::env::var("MIMOP_REQUIRE_TOCK").as_deref() == Ok("1") {
+                panic!("MIMOP_REQUIRE_TOCK=1 but {reason}")
             }
         })
     }
@@ -199,9 +199,9 @@ impl TockEnv {
         let kernel = RustTree::detect(&workspace, "tock", &targets)?;
         let lib = RustTree::detect(&workspace, "libtock-rs", &targets)?;
         let elf2tab =
-            PathBuf::from(std::env::var_os("ESSIUN_ELF2TAB").unwrap_or_else(|| "elf2tab".into()));
+            PathBuf::from(std::env::var_os("MIMOP_ELF2TAB").unwrap_or_else(|| "elf2tab".into()));
         let version = tool_output(Command::new(&elf2tab).arg("--version"))
-            .ok_or("need elf2tab 0.13.0 on PATH or ESSIUN_ELF2TAB")?;
+            .ok_or("need elf2tab 0.13.0 on PATH or MIMOP_ELF2TAB")?;
         if version.split_whitespace().nth(1) != Some("0.13.0") {
             return Err(format!("need elf2tab 0.13.0, got {version}"));
         }

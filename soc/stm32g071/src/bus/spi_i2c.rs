@@ -6,8 +6,8 @@ use crate::{
     spi::{self, SpiDeviceModel, SpiId, SpiLinks, SpiPads, SpiPort, SpiRoute},
 };
 use Serial::*;
-use essiun_core::state::RestoreState;
-use essiun_peripheral_ip::bus_wiring::RouteError;
+use mimop_core::state::RestoreState;
+use mimop_peripheral_ip::bus_wiring::RouteError;
 
 #[derive(Clone, serde::Serialize, serde::Deserialize)]
 pub(super) struct SerialBuses {
@@ -20,7 +20,7 @@ pub(super) struct SerialBuses {
     #[serde(skip)]
     pub(super) has_routes: bool,
     #[serde(skip)]
-    cs: essiun_st_ip::spi_cs::ChipSelects,
+    cs: mimop_st_ip::spi_cs::ChipSelects,
     spi_ports: [SpiPort; 2],
     i2c_ports: [I2cPort; 2],
 }
@@ -262,7 +262,7 @@ impl Stm32g071Bus {
     fn bus_route(
         ports: &[GpioPort],
         key: u16,
-        signal: essiun_core::bus_device::BusSignal,
+        signal: mimop_core::bus_device::BusSignal,
         id: u8,
     ) -> Result<(), RouteError> {
         let (index, pin) = (usize::from(key) / 16, usize::from(key) % 16);
@@ -279,7 +279,7 @@ impl Stm32g071Bus {
     pub fn bus_route_error(
         &self,
         key: u16,
-        signal: essiun_core::bus_device::BusSignal,
+        signal: mimop_core::bus_device::BusSignal,
         id: u8,
     ) -> Option<String> {
         Self::bus_route(&self.gpio, key, signal, id)
@@ -290,7 +290,7 @@ impl Stm32g071Bus {
         if !self.serial.has_routes {
             return;
         }
-        use essiun_core::bus_device::BusSignal::*;
+        use mimop_core::bus_device::BusSignal::*;
         let linked = |id: usize, key: u16, signal| {
             Self::bus_route(&self.gpio, key, signal, id as u8 + 1).is_ok()
         };
@@ -394,7 +394,7 @@ impl Stm32g071Bus {
             return;
         };
         if let Some((id, tx)) = dma_map::serial_request(req) {
-            use essiun_st_ip::dma_channel::{bit::*, reg::*};
+            use mimop_st_ip::dma_channel::{bit::*, reg::*};
             let off = CHANNEL_BASE + CHANNEL_STRIDE * ch as u32;
             let ccr = self.dma.read(off);
             if self.dma.read(off + 8) != id.data(tx)
@@ -409,10 +409,10 @@ impl Stm32g071Bus {
             self.attention
                 .set_unsupported("unsupported STM32G071 TIM DMA request".into());
         } else if let Some((timer, _)) = dma_map::timer_request(req) {
-            use essiun_st_ip::dma_channel::reg::*;
+            use mimop_st_ip::dma_channel::reg::*;
             let off = CHANNEL_BASE + CHANNEL_STRIDE * ch as u32;
             if self.dma.read(off + 8) & !3
-                == crate::tim::TimId::ALL[timer].base() + essiun_st_ip::tim::reg::DMAR
+                == crate::tim::TimId::ALL[timer].base() + mimop_st_ip::tim::reg::DMAR
             {
                 self.attention
                     .set_unsupported("unsupported STM32G071 TIM DMA burst register".into());

@@ -1,10 +1,10 @@
 mod common;
 
-use essiun_core::{
+use mimop_core::{
     bus::{BusAccessor, BusError},
     lenient_mmio::{LenientBus, LenientMmio},
 };
-use essiun_stm32f103::{
+use mimop_stm32f103::{
     bus::Stm32f103Bus, lenient_policy::Stm32Policy, lenient_reset_values::RESET_VALUES,
 };
 
@@ -43,7 +43,7 @@ fn bit_band_and_byte_lanes_share_the_same_word() {
 
 #[test]
 fn firmware_bkp_access() {
-    use essiun_core::board::MmioPolicy;
+    use mimop_core::board::MmioPolicy;
     let mut s = common::program(&[0x6008, 0x680a]);
     s.cpu_mut().r[1] = 0x40006c00;
     s.cpu_mut().r[0] = 42;

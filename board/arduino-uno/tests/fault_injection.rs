@@ -1,8 +1,8 @@
-use essiun_arduino_uno::ArduinoUnoSystem;
-use essiun_core::board::BoardSystem;
-use essiun_core::board_io::BoardInput;
-use essiun_core::fault::Fault;
-use essiun_core::state::SaveState;
+use mimop_arduino_uno::ArduinoUnoSystem;
+use mimop_core::board::BoardSystem;
+use mimop_core::board_io::BoardInput;
+use mimop_core::fault::Fault;
+use mimop_core::state::SaveState;
 
 #[test]
 fn next_lds_observes_sram_flip_after_restore() {

@@ -1,5 +1,5 @@
 use clap::Args;
-use essiun_rp_common::errata::{
+use mimop_rp_common::errata::{
     ChipVariant, ErrataConfig, ErrataSet, ErratumInfo, ErratumOverride, ModelStatus, Package,
     Stepping,
 };
@@ -44,8 +44,8 @@ fn board_name(board: Board) -> &'static str {
 
 pub fn table(board: Board) -> Option<&'static [ErratumInfo]> {
     match board {
-        Board::Pico | Board::XiaoRp2040 => Some(essiun_rp2040::errata::ERRATA),
-        Board::Pico2 | Board::XiaoRp2350 => Some(essiun_rp2350::errata::ERRATA),
+        Board::Pico | Board::XiaoRp2040 => Some(mimop_rp2040::errata::ERRATA),
+        Board::Pico2 | Board::XiaoRp2350 => Some(mimop_rp2350::errata::ERRATA),
         Board::ArduinoUno
         | Board::NucleoF411re
         | Board::NucleoF446re
@@ -72,10 +72,10 @@ pub fn resolve(
         };
     };
     let default = match board {
-        Board::Pico => essiun_rp_pico::DEFAULT_VARIANT,
-        Board::XiaoRp2040 => essiun_xiao_rp2040::DEFAULT_VARIANT,
-        Board::Pico2 => essiun_rp_pico2::DEFAULT_VARIANT,
-        Board::XiaoRp2350 => essiun_xiao_rp2350::DEFAULT_VARIANT,
+        Board::Pico => mimop_rp_pico::DEFAULT_VARIANT,
+        Board::XiaoRp2040 => mimop_xiao_rp2040::DEFAULT_VARIANT,
+        Board::Pico2 => mimop_rp_pico2::DEFAULT_VARIANT,
+        Board::XiaoRp2350 => mimop_xiao_rp2350::DEFAULT_VARIANT,
         Board::ArduinoUno
         | Board::NucleoF411re
         | Board::NucleoF446re
@@ -97,9 +97,9 @@ pub fn resolve(
     let variant = ChipVariant::new(stepping, args.package.unwrap_or(default.package))
         .map_err(|e| e.to_string())?;
     for override_ in &args.overrides {
-        if !essiun_rp2040::errata::ERRATA
+        if !mimop_rp2040::errata::ERRATA
             .iter()
-            .chain(essiun_rp2350::errata::ERRATA.iter())
+            .chain(mimop_rp2350::errata::ERRATA.iter())
             .any(|entry| entry.id == override_.id)
         {
             return Err(format!("unknown erratum {}", override_.id));
@@ -120,7 +120,7 @@ pub fn print_active(board: Board, config: &ErrataConfig, set: ErrataSet) {
     );
     eprintln!("active errata:");
     for (i, entry) in table(board).unwrap().iter().enumerate() {
-        if set.has(essiun_rp_common::errata::ErratumIndex(i as u8)) {
+        if set.has(mimop_rp_common::errata::ErratumIndex(i as u8)) {
             eprintln!("  {} [{}]", entry.id, model_label(entry.model));
         }
     }

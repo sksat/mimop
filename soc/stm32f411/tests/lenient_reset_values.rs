@@ -1,4 +1,4 @@
-use essiun_stm32f411::lenient_reset_values::RESET_VALUES;
+use mimop_stm32f411::lenient_reset_values::RESET_VALUES;
 
 fn reset_value(address: u32) -> Option<u32> {
     RESET_VALUES

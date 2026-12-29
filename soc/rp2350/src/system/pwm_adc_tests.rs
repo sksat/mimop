@@ -166,7 +166,7 @@ fn adc_atomic_alias_preserves_unrelated_sticky_status() {
     assert_ne!(sys.periph.adc.debug_read(8) & (1 << 11), 0);
     assert!(sys.periph.apb_write(adc, 1 << 11, Tick(1500)));
     assert_eq!(sys.periph.adc.debug_read(8) & (1 << 11), 0);
-    assert_eq!(essiun_rp_common::adc::w1c_mask(0), 1 << 10);
+    assert_eq!(mimop_rp_common::adc::w1c_mask(0), 1 << 10);
 }
 
 #[test]

@@ -1,7 +1,7 @@
-use essiun_blue_pill::BluePillSystem as Board;
-use essiun_core::{board::BoardSystem, board_io::BoardInput, state::SaveState, time::Tick};
-use essiun_stm32f103::gpio::PortId;
-use essiun_testkit::firmware::build_m3_asm;
+use mimop_blue_pill::BluePillSystem as Board;
+use mimop_core::{board::BoardSystem, board_io::BoardInput, state::SaveState, time::Tick};
+use mimop_stm32f103::gpio::PortId;
+use mimop_testkit::firmware::build_m3_asm;
 
 const A: [u32; 3] = [1024, 2048, 4095];
 const B: [u32; 3] = [620, 620, 4095];

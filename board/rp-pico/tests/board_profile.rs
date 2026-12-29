@@ -1,6 +1,6 @@
-use essiun_rp_pico::PicoMeta;
-use essiun_rp_pico::PicoSystem;
-use essiun_rp2040::board::{BoardMeta, PinFunction};
+use mimop_rp_pico::PicoMeta;
+use mimop_rp_pico::PicoSystem;
+use mimop_rp2040::board::{BoardMeta, PinFunction};
 use std::collections::HashSet;
 
 #[test]

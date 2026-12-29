@@ -1,11 +1,11 @@
-use essiun_core::{bus::BusAccessor, time::Tick};
-use essiun_stm32g071::bus::Stm32g071Bus;
-use essiun_stm32g071::tim::{Tim, TimId};
+use mimop_core::{bus::BusAccessor, time::Tick};
+use mimop_stm32g071::bus::Stm32g071Bus;
+use mimop_stm32g071::tim::{Tim, TimId};
 
 #[test]
 fn tim2_ti1_reset_mode_captures_period_before_reset() {
     // RM0444 TIM2 PWM input: SMS=100 resets CNT on TI1FP1 after CCR1 captures it.
-    use essiun_stm32g071::tim::reg;
+    use mimop_stm32g071::tim::reg;
     let mut tim = Tim::new(TimId::Two);
     tim.set_clock(true, 1, Tick(0));
     tim.write(reg::ARR, u32::MAX, u32::MAX, Tick(0));
@@ -25,7 +25,7 @@ fn tim2_ti1_reset_mode_captures_period_before_reset() {
 
 #[test]
 fn tim2_reset_trigger_uses_ti1fp1_polarity_without_capture_enable() {
-    use essiun_stm32g071::tim::reg;
+    use mimop_stm32g071::tim::reg;
     for (polarity, first, second) in [(0, true, false), (1 << 1, false, true), (0xa, true, true)] {
         let mut tim = Tim::new(TimId::Two);
         tim.set_clock(true, 1, Tick(0));
@@ -52,7 +52,7 @@ fn tim2_reset_trigger_uses_ti1fp1_polarity_without_capture_enable() {
 
 #[test]
 fn tim2_reset_trigger_sets_tif_and_respects_urs_for_uif() {
-    use essiun_stm32g071::tim::reg;
+    use mimop_stm32g071::tim::reg;
     for urs in [false, true] {
         let mut tim = Tim::new(TimId::Two);
         tim.set_clock(true, 1, Tick(0));
@@ -70,7 +70,7 @@ fn tim2_reset_trigger_sets_tif_and_respects_urs_for_uif() {
 
 #[test]
 fn tim2_reset_trigger_transfers_arr_and_psc_preloads() {
-    use essiun_stm32g071::tim::reg;
+    use mimop_stm32g071::tim::reg;
     let mut tim = Tim::new(TimId::Two);
     tim.set_clock(true, 1, Tick(0));
     tim.write(reg::ARR, 100, u32::MAX, Tick(0));
@@ -91,7 +91,7 @@ fn tim2_reset_trigger_transfers_arr_and_psc_preloads() {
 
 #[test]
 fn tim2_reset_trigger_transfers_output_compare_preload() {
-    use essiun_stm32g071::tim::reg;
+    use mimop_stm32g071::tim::reg;
     let mut tim = Tim::new(TimId::Two);
     tim.set_clock(true, 1, Tick(0));
     tim.write(reg::ARR, 100, u32::MAX, Tick(0));
@@ -112,7 +112,7 @@ fn tim2_reset_trigger_transfers_output_compare_preload() {
 
 #[test]
 fn tim2_falling_capture_latches_counter_before_reset() {
-    use essiun_stm32g071::tim::reg;
+    use mimop_stm32g071::tim::reg;
     let mut tim = Tim::new(TimId::Two);
     tim.set_clock(true, 1, Tick(0));
     tim.write(reg::ARR, 100, u32::MAX, Tick(0));
@@ -129,8 +129,8 @@ fn tim2_falling_capture_latches_counter_before_reset() {
 
 #[test]
 fn tim2_bus_routes_reset_trigger_without_capture_channel() {
-    use essiun_stm32g071::gpio::PortId;
-    use essiun_stm32g071::tim::reg;
+    use mimop_stm32g071::gpio::PortId;
+    use mimop_stm32g071::tim::reg;
     let mut bus = Stm32g071Bus::new(None);
     let tim2 = TimId::Two.base();
     bus.write32(&(), RCC + 0x34, 1).unwrap();
@@ -337,7 +337,7 @@ fn tim3_pwm_drives_pa6_edges() {
 
 #[test]
 fn tim3_capture_samples_pa6_pad() {
-    use essiun_stm32g071::gpio::PortId;
+    use mimop_stm32g071::gpio::PortId;
     let mut b = Stm32g071Bus::new(None);
     b.write32(&(), RCC + 0x34, 1).unwrap();
     b.write32(&(), RCC + 0x3c, 1 << 1).unwrap();

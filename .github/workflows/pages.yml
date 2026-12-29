@@ -1,10 +1,10 @@
 name: Pages
 
 # Builds the web version (web/ + web/bindings) and deploys it to GitHub Pages
-# at https://sksat.github.io/essiun/ after CI passes on a push to main.
+# at https://sksat.github.io/mimop/ after CI passes on a push to main.
 #
 # One-time setup: Settings -> Pages -> Build and deployment -> Source =
-# "GitHub Actions" (docs/RELEASING.md). The vite base path (/essiun/) is set
+# "GitHub Actions" (docs/RELEASING.md). The vite base path (/mimop/) is set
 # by `pnpm build:pages`; change it there if the site moves to a custom domain.
 #
 # The wasm build steps mirror the `wasm-build` job of ci.yml, and the pnpm /
@@ -43,7 +43,7 @@ jobs:
     # Secrets and variables -> Actions -> Variables). Applies to manual runs
     # too, so landing this workflow never publishes the site by itself.
     if: >-
-      github.repository == 'sksat/essiun' &&
+      github.repository == 'sksat/mimop' &&
       vars.PAGES_DEPLOY_ENABLED == 'true' &&
       (github.event_name == 'workflow_dispatch' ||
        (github.event.workflow_run.conclusion == 'success' &&
@@ -103,7 +103,7 @@ jobs:
   deploy:
     name: Deploy
     needs: build
-    if: github.repository == 'sksat/essiun'
+    if: github.repository == 'sksat/mimop'
     runs-on: ubuntu-24.04
     permissions:
       pages: write

@@ -465,9 +465,9 @@ New-spec checklist (everything lands in two files):
    **same file's** `*_MATCH_ENTRIES` — wiring is visible in the same diff.
 3. Add one line to `spec_runner_tests! { new_spec: NEW_SPEC, cases: 512; }`
    (store specs: `, bus: NEW_SPEC_BUS_PROPERTIES`).
-4. Gates: `cargo test -p essiun-rp2350` (validate + runner + Thumb-16
+4. Gates: `cargo test -p mimop-rp2350` (validate + runner + Thumb-16
    sweep + non-ambiguity), then the Thumb-32 sweep:
-   `cargo test -p essiun-rp2350 --release --test decoder_match_full -- --ignored`
+   `cargo test -p mimop-rp2350 --release --test decoder_match_full -- --ignored`
 
 Snapshot update recipe: when a gap closes, the sweep fails and prints a
 per-kind delta plus a **paste-ready actual table** — copy the rows into

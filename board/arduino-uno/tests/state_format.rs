@@ -1,7 +1,7 @@
-use essiun_arduino_uno::ArduinoUnoSystem;
-use essiun_core::board::BoardSystem;
-use essiun_core::state::{SaveState, state_payload_bytes};
-use essiun_core::time::Tick;
+use mimop_arduino_uno::ArduinoUnoSystem;
+use mimop_core::board::BoardSystem;
+use mimop_core::state::{SaveState, state_payload_bytes};
+use mimop_core::time::Tick;
 
 const FIXTURE: &[u8] = include_bytes!("fixtures/state/exercised.state");
 
@@ -13,7 +13,7 @@ fn fixture_payload_round_trips_and_continues() {
         state_payload_bytes(FIXTURE).unwrap(),
         state_payload_bytes(&board.save_state().unwrap()).unwrap()
     );
-    let hash = essiun_core::state::firmware_fingerprint(&state_payload_bytes(FIXTURE).unwrap())
+    let hash = mimop_core::state::firmware_fingerprint(&state_payload_bytes(FIXTURE).unwrap())
         .iter()
         .map(|b| format!("{b:02x}"))
         .collect::<String>();
@@ -26,12 +26,12 @@ fn fixture_payload_round_trips_and_continues() {
     assert!(!BoardSystem::is_halted(&board));
 }
 
-// Run with ESSIUN_BLESS_STATE=1 cargo test -p essiun_arduino_uno --test state_format -- --ignored.
+// Run with MIMOP_BLESS_STATE=1 cargo test -p mimop_arduino_uno --test state_format -- --ignored.
 // A layout change requires bumping the SoC schema version and every embedding board schema, then re-blessing.
 #[test]
 #[ignore]
 fn bless_fixture() {
-    assert_eq!(std::env::var("ESSIUN_BLESS_STATE").as_deref(), Ok("1"));
+    assert_eq!(std::env::var("MIMOP_BLESS_STATE").as_deref(), Ok("1"));
     let mut board = ArduinoUnoSystem::new();
     board.soc_mut().load_flash(0, &0xcfffu16.to_le_bytes());
     BoardSystem::run_until(&mut board, Tick(100));

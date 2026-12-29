@@ -10,28 +10,28 @@
 //! | User LED and series resistor from 3V3 to PC13, lit when sinking current | Blue Pill schematic, PC13 LED circuit |
 //! | NRST pushbutton resets the board, no user button or on-board VCP | Blue Pill schematic, reset and USB circuits |
 //! | BOOT0 and BOOT1 jumpers low for main flash boot | Blue Pill schematic, boot headers and RM0008 §3.4 |
-//! | PA0–15, PB0–15, PC13–15 and PD0–1, numbered in 16-pin banks | DS5319 Table 5, LQFP48 column and essiun STM32 numbering |
+//! | PA0–15, PB0–15, PC13–15 and PD0–1, numbered in 16-pin banks | DS5319 Table 5, LQFP48 column and mimop STM32 numbering |
 //! | Console port 0 uses an external USB-serial adapter on USART1 PA9 TX / PA10 RX | DS5319 Table 5, RM0008 §9.3 default routing and CLI port 0 convention |
 //! | Ports 1 and 2 use USART2 PA2/PA3 and USART3 PB10/PB11 (TX/RX) | DS5319 Table 5 and RM0008 §9.3 default routing |
 pub mod state;
 
 mod devices;
-use essiun_core::assert_dsl::MemWidth;
-use essiun_core::board::{
+use mimop_core::assert_dsl::MemWidth;
+use mimop_core::board::{
     BoardControl, BoardSystem, FaultPolicy, GpioSnapshot, LedStates, LoadResult, UartRxAccept,
 };
-use essiun_core::board_io::{
+use mimop_core::board_io::{
     BoardInput, BoardSignals, GpioDrive, InputCapabilities, InputError, UartLineConfig, UartParity,
 };
-use essiun_core::bus_device::{BusDeviceInfo, BusDeviceSpec};
-use essiun_core::rtt_poller::{RttCapability, RttMemory, RttScanRange};
-use essiun_core::time::Tick;
-use essiun_stm32f103::PinWiring;
-use essiun_stm32f103::gpio::{PinDrive, PinMode, PortId, reg as gpio_reg};
-use essiun_stm32f103::system::Stm32f103System;
-use essiun_stm32f103::usart::{UsartId, bit as usart_bit, reg as usart_reg};
-use essiun_stm32f103::{af, memory_map};
-use essiun_stm32f103::{
+use mimop_core::bus_device::{BusDeviceInfo, BusDeviceSpec};
+use mimop_core::rtt_poller::{RttCapability, RttMemory, RttScanRange};
+use mimop_core::time::Tick;
+use mimop_stm32f103::PinWiring;
+use mimop_stm32f103::gpio::{PinDrive, PinMode, PortId, reg as gpio_reg};
+use mimop_stm32f103::system::Stm32f103System;
+use mimop_stm32f103::usart::{UsartId, bit as usart_bit, reg as usart_reg};
+use mimop_stm32f103::{af, memory_map};
+use mimop_stm32f103::{
     i2c::{I2cDeviceModel, I2cId, I2cPort},
     spi::{SpiDeviceModel, SpiId, SpiPort},
 };
@@ -177,7 +177,7 @@ impl BluePillSystem {
         }
     }
     /// Capture a side-effect-free SoC state view.
-    pub fn snapshot(&self) -> essiun_stm32f103::snapshot::Stm32f103Snapshot {
+    pub fn snapshot(&self) -> mimop_stm32f103::snapshot::Stm32f103Snapshot {
         self.system.snapshot()
     }
     /// Floating PC13 reads low at reset but cannot sink LED current.
@@ -238,7 +238,7 @@ impl BoardSystem for BluePillSystem {
         self.system = system;
         self.devices.clear();
         self.next_rx_start = [0; 3];
-        self.firmware_fingerprint = Some(essiun_core::state::firmware_fingerprint(data));
+        self.firmware_fingerprint = Some(mimop_core::state::firmware_fingerprint(data));
         self.apply_inputs();
         Ok(LoadResult {
             segments_loaded: loaded.segments_loaded,
@@ -252,7 +252,7 @@ impl BoardSystem for BluePillSystem {
 
     fn step_one_observed(
         &mut self,
-        obs: &mut dyn essiun_core::exec_observe::ExecObserver,
+        obs: &mut dyn mimop_core::exec_observe::ExecObserver,
     ) -> Result<bool, String> {
         Ok(self.system.step_one_observed(obs))
     }
@@ -329,7 +329,7 @@ impl BoardSystem for BluePillSystem {
     fn board_name(&self) -> &'static str {
         "blue-pill"
     }
-    fn cpu_registers(&self) -> Box<dyn essiun_core::board::Registers> {
+    fn cpu_registers(&self) -> Box<dyn mimop_core::board::Registers> {
         Box::new(self.system.cpu().reg.clone())
     }
     fn read_memory(&self, addr: u64, width: MemWidth) -> Option<u64> {
@@ -344,21 +344,21 @@ impl BoardSystem for BluePillSystem {
         self.system.set_fault_policy(policy);
         Ok(())
     }
-    fn set_mmio_policy(&mut self, policy: essiun_core::board::MmioPolicy) -> Result<(), String> {
+    fn set_mmio_policy(&mut self, policy: mimop_core::board::MmioPolicy) -> Result<(), String> {
         self.system.set_mmio_policy(policy);
         Ok(())
     }
-    fn mmio_policy(&self) -> Option<essiun_core::board::MmioPolicy> {
+    fn mmio_policy(&self) -> Option<mimop_core::board::MmioPolicy> {
         Some(self.system.mmio_policy())
     }
     fn set_op_limit_policy(
         &mut self,
-        policy: essiun_core::board::OpLimitPolicy,
+        policy: mimop_core::board::OpLimitPolicy,
     ) -> Result<(), String> {
         self.system.set_op_limit_policy(policy);
         Ok(())
     }
-    fn op_limit_policy(&self) -> Option<essiun_core::board::OpLimitPolicy> {
+    fn op_limit_policy(&self) -> Option<mimop_core::board::OpLimitPolicy> {
         Some(self.system.op_limit_policy())
     }
     fn op_limit_warnings(&self) -> Vec<String> {
@@ -427,7 +427,7 @@ impl BoardControl for BluePillSystem {
         &mut self,
         index: u8,
         byte: u8,
-        error: essiun_core::fault::UartLineError,
+        error: mimop_core::fault::UartLineError,
     ) -> UartRxAccept {
         self.push_uart_rx_paced_with_error(index, byte, Some(error))
     }
@@ -437,7 +437,7 @@ impl BluePillSystem {
         &mut self,
         index: u8,
         byte: u8,
-        error: Option<essiun_core::fault::UartLineError>,
+        error: Option<mimop_core::fault::UartLineError>,
     ) -> UartRxAccept {
         let Some(pins) = UARTS.get(index as usize) else {
             return UartRxAccept::UnknownPort;
@@ -484,16 +484,16 @@ impl BluePillSystem {
     }
 }
 impl BoardInput for BluePillSystem {
-    fn fault_capabilities(&self) -> essiun_core::fault::FaultCapabilities {
-        use essiun_core::fault::UartLineError::{Break, Framing, Noise, Parity};
-        essiun_core::fault::FaultCapabilities {
-            registers: vec![(0, essiun_core::fault::arm_register_names())],
-            flash: vec![essiun_core::fault::MemRegion {
+    fn fault_capabilities(&self) -> mimop_core::fault::FaultCapabilities {
+        use mimop_core::fault::UartLineError::{Break, Framing, Noise, Parity};
+        mimop_core::fault::FaultCapabilities {
+            registers: vec![(0, mimop_core::fault::arm_register_names())],
+            flash: vec![mimop_core::fault::MemRegion {
                 name: "FLASH".into(),
                 base: memory_map::FLASH_BASE.into(),
                 len: memory_map::FLASH_SIZE.into(),
             }],
-            sram: vec![essiun_core::fault::MemRegion {
+            sram: vec![mimop_core::fault::MemRegion {
                 name: "SRAM".into(),
                 base: Stm32f103System::SRAM_FAULT_BASE,
                 len: Stm32f103System::SRAM_FAULT_LEN,
@@ -507,19 +507,19 @@ impl BoardInput for BluePillSystem {
     }
     fn inject_fault(
         &mut self,
-        fault: &essiun_core::fault::Fault,
-    ) -> Result<(), essiun_core::board_io::InputError> {
+        fault: &mimop_core::fault::Fault,
+    ) -> Result<(), mimop_core::board_io::InputError> {
         match fault {
-            essiun_core::fault::Fault::RegXor { core, reg, xor } => {
+            mimop_core::fault::Fault::RegXor { core, reg, xor } => {
                 self.system.inject_reg_xor(*core, reg, *xor)
             }
-            essiun_core::fault::Fault::FlashXor { addr, xor } => {
+            mimop_core::fault::Fault::FlashXor { addr, xor } => {
                 self.system.inject_flash_xor(*addr, *xor)
             }
-            essiun_core::fault::Fault::SramXor { addr, xor } => {
+            mimop_core::fault::Fault::SramXor { addr, xor } => {
                 self.system.inject_sram_xor(*addr, *xor)
             }
-            _ => Err(essiun_core::board_io::InputError::Unsupported(
+            _ => Err(mimop_core::board_io::InputError::Unsupported(
                 fault.kind_name().into(),
             )),
         }

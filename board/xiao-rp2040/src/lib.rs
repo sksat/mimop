@@ -1,4 +1,4 @@
-//! Seeeduino XIAO RP2040 board profile for the essiun RP2040 emulator.
+//! Seeeduino XIAO RP2040 board profile for the mimop RP2040 emulator.
 //!
 //! This crate provides `XiaoRp2040System`, a board-level wrapper around `Rp2040System`
 //! with XIAO-specific fixed wiring: 3-color LED (active-low) on GPIO17/16/25,
@@ -8,17 +8,17 @@
 //! NOT by the shared `BoardMeta` trait — different boards implement these
 //! differently (e.g., Pico has single LED on GPIO25, XIAO has 3 + NeoPixel).
 
-pub use essiun_circuit as circuit;
-pub use essiun_core::time::Tick;
-pub use essiun_rp2040 as rp2040;
+pub use mimop_circuit as circuit;
+pub use mimop_core::time::Tick;
+pub use mimop_rp2040 as rp2040;
 
 mod state;
 
-use essiun_circuit::compile::CompileError;
-use essiun_circuit::graph::CircuitGraph;
-use essiun_circuit::runtime::{ExternalCircuit, RuntimeError};
-use essiun_rp2040::board::{BoardMeta, PinFunction, PinMapping};
-use essiun_rp2040::system::Rp2040System;
+use mimop_circuit::compile::CompileError;
+use mimop_circuit::graph::CircuitGraph;
+use mimop_circuit::runtime::{ExternalCircuit, RuntimeError};
+use mimop_rp2040::board::{BoardMeta, PinFunction, PinMapping};
+use mimop_rp2040::system::Rp2040System;
 
 /// Red LED GPIO (active-low).
 const LED_RED_GPIO: u8 = 17;
@@ -136,7 +136,7 @@ pub struct XiaoRp2040System {
     system: Rp2040System,
     bootsel_pressed: bool,
     circuit: Option<ExternalCircuit>,
-    host_drive: essiun_core::board_io::GpioDrive,
+    host_drive: mimop_core::board_io::GpioDrive,
     host_adc: [Option<u32>; 4],
     button_labels: Vec<(String, usize)>,
     firmware_fingerprint: Option<[u8; 32]>,
@@ -145,8 +145,8 @@ pub struct XiaoRp2040System {
 /// Default XIAO RP2040 silicon: RP2040 B2 in its sole QFN56 package.
 /// B2 has been the production stepping since 2021; early RP2040 boards shipped
 /// B0/B1, selectable with `--stepping`. Vendors do not publish per-unit stepping.
-pub const DEFAULT_VARIANT: essiun_rp_common::errata::ChipVariant =
-    essiun_rp_common::errata::ChipVariant::rp2040_default();
+pub const DEFAULT_VARIANT: mimop_rp_common::errata::ChipVariant =
+    mimop_rp_common::errata::ChipVariant::rp2040_default();
 
 impl XiaoRp2040System {
     /// SHA-256 of the exact firmware image bytes passed to the loader.
@@ -160,15 +160,15 @@ impl XiaoRp2040System {
     }
 
     /// Construct this board with a selected RP2040 boot path.
-    pub fn with_boot_mode(mode: essiun_rp2040::bootrom::BootMode) -> Result<Self, String> {
+    pub fn with_boot_mode(mode: mimop_rp2040::bootrom::BootMode) -> Result<Self, String> {
         let mut board = Self::new();
         board.system.set_boot_mode(mode)?;
         Ok(board)
     }
 
     pub fn with_errata(
-        config: essiun_rp_common::errata::ErrataConfig,
-    ) -> Result<Self, essiun_rp_common::errata::ErrataError> {
+        config: mimop_rp_common::errata::ErrataConfig,
+    ) -> Result<Self, mimop_rp_common::errata::ErrataError> {
         let system = Rp2040System::with_errata(config)?;
         let mut board = Self::new();
         board.system = system;
@@ -176,13 +176,13 @@ impl XiaoRp2040System {
     }
     pub fn new() -> Self {
         Self {
-            system: Rp2040System::with_errata(essiun_rp_common::errata::ErrataConfig::new(
+            system: Rp2040System::with_errata(mimop_rp_common::errata::ErrataConfig::new(
                 DEFAULT_VARIANT,
             ))
             .expect("board default variant"),
             bootsel_pressed: false,
             circuit: None,
-            host_drive: essiun_core::board_io::GpioDrive::default(),
+            host_drive: mimop_core::board_io::GpioDrive::default(),
             host_adc: [None; 4],
             firmware_fingerprint: None,
             button_labels: Vec::new(),
@@ -247,7 +247,7 @@ impl XiaoRp2040System {
             .devices
             .iter()
             .enumerate()
-            .filter(|(_, d)| d.device_type == essiun_circuit::device::DeviceType::PushButton)
+            .filter(|(_, d)| d.device_type == mimop_circuit::device::DeviceType::PushButton)
             .map(|(i, d)| (d.label.clone(), i))
             .collect();
         self.circuit = Some(circuit);
@@ -304,9 +304,9 @@ impl XiaoRp2040System {
     pub fn load_elf(
         &mut self,
         elf_data: &[u8],
-    ) -> Result<essiun_rp2040::elf::ElfLoadResult, essiun_rp2040::elf::ElfError> {
+    ) -> Result<mimop_rp2040::elf::ElfLoadResult, mimop_rp2040::elf::ElfError> {
         self.system.load_elf(elf_data).inspect(|_| {
-            self.firmware_fingerprint = Some(essiun_core::state::firmware_fingerprint(elf_data))
+            self.firmware_fingerprint = Some(mimop_core::state::firmware_fingerprint(elf_data))
         })
     }
 
@@ -355,7 +355,7 @@ impl XiaoRp2040System {
     /// Replaces the whole host drive word; circuit inputs remain a separate
     /// OR-merged layer.
     pub fn set_gpio_input(&mut self, value: u32) {
-        self.host_drive = essiun_core::board_io::GpioDrive {
+        self.host_drive = mimop_core::board_io::GpioDrive {
             drive: (1u64 << 30) - 1,
             level: u64::from(value) & ((1u64 << 30) - 1),
         };
@@ -369,11 +369,11 @@ impl Default for XiaoRp2040System {
     }
 }
 
-impl essiun_core::board::BoardSystem for XiaoRp2040System {
-    fn load_elf(&mut self, data: &[u8]) -> Result<essiun_core::board::LoadResult, String> {
+impl mimop_core::board::BoardSystem for XiaoRp2040System {
+    fn load_elf(&mut self, data: &[u8]) -> Result<mimop_core::board::LoadResult, String> {
         let result = self.system.load_elf(data).map_err(|e| format!("{e:?}"))?;
-        self.firmware_fingerprint = Some(essiun_core::state::firmware_fingerprint(data));
-        Ok(essiun_core::board::LoadResult {
+        self.firmware_fingerprint = Some(mimop_core::state::firmware_fingerprint(data));
+        Ok(mimop_core::board::LoadResult {
             segments_loaded: result.segments_loaded,
             bytes_loaded: result.bytes_loaded,
             entry_point: result.entry_point,
@@ -386,7 +386,7 @@ impl essiun_core::board::BoardSystem for XiaoRp2040System {
 
     fn step_one_observed(
         &mut self,
-        obs: &mut dyn essiun_core::exec_observe::ExecObserver,
+        obs: &mut dyn mimop_core::exec_observe::ExecObserver,
     ) -> Result<bool, String> {
         let tick = self.system.step_one_observed(obs);
         if let Some(circuit) = &mut self.circuit {
@@ -407,21 +407,21 @@ impl essiun_core::board::BoardSystem for XiaoRp2040System {
         XiaoRp2040System::halt_reason(self)
     }
 
-    fn set_fault_policy(&mut self, policy: essiun_core::board::FaultPolicy) -> Result<(), String> {
+    fn set_fault_policy(&mut self, policy: mimop_core::board::FaultPolicy) -> Result<(), String> {
         self.system.set_fault_policy(policy);
         Ok(())
     }
 
-    fn fault_policy(&self) -> Option<essiun_core::board::FaultPolicy> {
+    fn fault_policy(&self) -> Option<mimop_core::board::FaultPolicy> {
         Some(self.system.fault_policy())
     }
 
-    fn set_mmio_policy(&mut self, policy: essiun_core::board::MmioPolicy) -> Result<(), String> {
+    fn set_mmio_policy(&mut self, policy: mimop_core::board::MmioPolicy) -> Result<(), String> {
         self.system.set_mmio_policy(policy);
         Ok(())
     }
 
-    fn mmio_policy(&self) -> Option<essiun_core::board::MmioPolicy> {
+    fn mmio_policy(&self) -> Option<mimop_core::board::MmioPolicy> {
         Some(self.system.mmio_policy())
     }
 
@@ -437,7 +437,7 @@ impl essiun_core::board::BoardSystem for XiaoRp2040System {
         self.system.lenient_mmio_warnings()
     }
 
-    fn lockup_report(&self) -> Option<essiun_core::board::LockupReport> {
+    fn lockup_report(&self) -> Option<mimop_core::board::LockupReport> {
         self.system.lockup_report()
     }
 
@@ -457,16 +457,16 @@ impl essiun_core::board::BoardSystem for XiaoRp2040System {
         }
     }
 
-    fn led_states(&self) -> essiun_core::board::LedStates {
-        essiun_core::board::LedStates::Rgb {
+    fn led_states(&self) -> mimop_core::board::LedStates {
+        mimop_core::board::LedStates::Rgb {
             red: self.led_red_on(),
             green: self.led_green_on(),
             blue: self.led_blue_on(),
         }
     }
 
-    fn gpio_output_state(&self) -> essiun_core::board::GpioSnapshot {
-        essiun_core::board::GpioSnapshot::<u32> {
+    fn gpio_output_state(&self) -> mimop_core::board::GpioSnapshot {
+        mimop_core::board::GpioSnapshot::<u32> {
             output: self.system.resolved_gpio.out(),
             output_enable: self.system.resolved_gpio.oe(),
             pin_count: 30,
@@ -487,25 +487,25 @@ impl essiun_core::board::BoardSystem for XiaoRp2040System {
         "xiao-rp2040"
     }
 
-    fn cpu_registers(&self) -> Box<dyn essiun_core::board::Registers> {
+    fn cpu_registers(&self) -> Box<dyn mimop_core::board::Registers> {
         self.system.cpu_registers()
     }
 
-    fn read_memory(&self, addr: u64, width: essiun_core::assert_dsl::MemWidth) -> Option<u64> {
+    fn read_memory(&self, addr: u64, width: mimop_core::assert_dsl::MemWidth) -> Option<u64> {
         self.system.read_memory_u64(addr, width)
     }
 
-    fn rtt_capability(&mut self) -> Option<essiun_core::rtt_poller::RttCapability<'_>> {
+    fn rtt_capability(&mut self) -> Option<mimop_core::rtt_poller::RttCapability<'_>> {
         // Scan window and accessor are advertised together. `Rp2040System`
         // implements RttMemory via the DebugTarget blanket impl.
-        Some(essiun_core::rtt_poller::RttCapability {
-            scan_range: essiun_core::rtt_poller::RttScanRange::rp2040(),
+        Some(mimop_core::rtt_poller::RttCapability {
+            scan_range: mimop_core::rtt_poller::RttScanRange::rp2040(),
             memory: &mut self.system,
         })
     }
 }
 
-impl essiun_core::board::BoardControl for XiaoRp2040System {
+impl mimop_core::board::BoardControl for XiaoRp2040System {
     fn push_uart_rx(&mut self, index: u8, byte: u8) {
         match index {
             0 => self.system.periph.uart0.inject_rx(byte),
@@ -514,15 +514,15 @@ impl essiun_core::board::BoardControl for XiaoRp2040System {
         }
     }
 
-    fn push_uart_rx_paced(&mut self, index: u8, byte: u8) -> essiun_core::board::UartRxAccept {
+    fn push_uart_rx_paced(&mut self, index: u8, byte: u8) -> mimop_core::board::UartRxAccept {
         self.system.push_uart_rx_paced(index, byte)
     }
     fn push_uart_rx_paced_error(
         &mut self,
         index: u8,
         byte: u8,
-        error: essiun_core::fault::UartLineError,
-    ) -> essiun_core::board::UartRxAccept {
+        error: mimop_core::fault::UartLineError,
+    ) -> mimop_core::board::UartRxAccept {
         self.system.push_uart_rx_paced_error(index, byte, error)
     }
 
@@ -534,7 +534,7 @@ impl essiun_core::board::BoardControl for XiaoRp2040System {
 #[cfg(test)]
 mod board_io_contract_tests {
     use super::*;
-    use essiun_core::board_io::{BoardInput, BoardSignals, GpioDrive, InputError};
+    use mimop_core::board_io::{BoardInput, BoardSignals, GpioDrive, InputError};
 
     #[test]
     fn host_drive_and_release_are_sampled_and_reported() {
@@ -571,20 +571,20 @@ mod board_io_contract_tests {
 /// RP2040 inputs are OR-merged with board and circuit layers: low cannot
 /// override another high layer, and release samples low without a pull model.
 /// Duplicate circuit button labels resolve to the first device in graph order.
-impl essiun_core::board_io::BoardInput for XiaoRp2040System {
-    fn fault_capabilities(&self) -> essiun_core::fault::FaultCapabilities {
-        use essiun_core::fault::UartLineError::{Break, Framing, Parity};
-        essiun_core::fault::FaultCapabilities {
+impl mimop_core::board_io::BoardInput for XiaoRp2040System {
+    fn fault_capabilities(&self) -> mimop_core::fault::FaultCapabilities {
+        use mimop_core::fault::UartLineError::{Break, Framing, Parity};
+        mimop_core::fault::FaultCapabilities {
             registers: vec![
-                (0, essiun_core::fault::arm_register_names()),
-                (1, essiun_core::fault::arm_register_names()),
+                (0, mimop_core::fault::arm_register_names()),
+                (1, mimop_core::fault::arm_register_names()),
             ],
-            flash: vec![essiun_core::fault::MemRegion {
+            flash: vec![mimop_core::fault::MemRegion {
                 name: "FLASH".into(),
                 base: 0x1000_0000,
                 len: self.system.bus.flash().size() as u64,
             }],
-            sram: vec![essiun_core::fault::MemRegion {
+            sram: vec![mimop_core::fault::MemRegion {
                 name: "SRAM".into(),
                 base: Rp2040System::SRAM_FAULT_BASE,
                 len: Rp2040System::SRAM_FAULT_LEN,
@@ -599,36 +599,36 @@ impl essiun_core::board_io::BoardInput for XiaoRp2040System {
     }
     fn inject_fault(
         &mut self,
-        fault: &essiun_core::fault::Fault,
-    ) -> Result<(), essiun_core::board_io::InputError> {
+        fault: &mimop_core::fault::Fault,
+    ) -> Result<(), mimop_core::board_io::InputError> {
         match fault {
-            essiun_core::fault::Fault::RegXor { core, reg, xor } => {
+            mimop_core::fault::Fault::RegXor { core, reg, xor } => {
                 self.system.inject_reg_xor(*core, reg, *xor)
             }
-            essiun_core::fault::Fault::FlashXor { addr, xor } => {
+            mimop_core::fault::Fault::FlashXor { addr, xor } => {
                 self.system.inject_flash_xor(*addr, *xor)
             }
-            essiun_core::fault::Fault::SramXor { addr, xor } => {
+            mimop_core::fault::Fault::SramXor { addr, xor } => {
                 self.system.inject_sram_xor(*addr, *xor)
             }
-            essiun_core::fault::Fault::WatchdogReset => {
+            mimop_core::fault::Fault::WatchdogReset => {
                 self.system.inject_watchdog_reset();
                 if let Some(circuit) = &mut self.circuit {
                     circuit.propagate_output(u64::from(self.system.pin_levels()));
                 }
                 Ok(())
             }
-            essiun_core::fault::Fault::DmaBusError { channel, kind } => {
+            mimop_core::fault::Fault::DmaBusError { channel, kind } => {
                 self.system.dma.inject_bus_error(*channel, *kind)
             }
-            _ => Err(essiun_core::board_io::InputError::Unsupported(
+            _ => Err(mimop_core::board_io::InputError::Unsupported(
                 fault.kind_name().into(),
             )),
         }
     }
 
-    fn input_capabilities(&self) -> essiun_core::board_io::InputCapabilities {
-        essiun_core::board_io::InputCapabilities {
+    fn input_capabilities(&self) -> mimop_core::board_io::InputCapabilities {
+        mimop_core::board_io::InputCapabilities {
             gpio_drive_mask: (1u64 << 30) - 1,
             buttons: std::iter::once("bootsel".to_string())
                 .chain(self.button_labels.iter().map(|(label, _)| label.clone()))
@@ -639,7 +639,7 @@ impl essiun_core::board_io::BoardInput for XiaoRp2040System {
             reset: true,
         }
     }
-    fn reset(&mut self) -> Result<(), essiun_core::board_io::InputError> {
+    fn reset(&mut self) -> Result<(), mimop_core::board_io::InputError> {
         self.system.run_pin_reset();
         if let Some(circuit) = &mut self.circuit {
             circuit.propagate_output(u64::from(self.system.pin_levels()));
@@ -650,9 +650,9 @@ impl essiun_core::board_io::BoardInput for XiaoRp2040System {
         &mut self,
         pin: u8,
         level: Option<bool>,
-    ) -> Result<(), essiun_core::board_io::InputError> {
+    ) -> Result<(), mimop_core::board_io::InputError> {
         if pin >= 30 {
-            return Err(essiun_core::board_io::InputError::InvalidArgument(format!(
+            return Err(mimop_core::board_io::InputError::InvalidArgument(format!(
                 "GPIO {pin}"
             )));
         }
@@ -679,7 +679,7 @@ impl essiun_core::board_io::BoardInput for XiaoRp2040System {
         &mut self,
         name: &str,
         pressed: bool,
-    ) -> Result<(), essiun_core::board_io::InputError> {
+    ) -> Result<(), mimop_core::board_io::InputError> {
         if name.eq_ignore_ascii_case("bootsel") {
             self.set_bootsel(pressed);
             return Ok(());
@@ -691,9 +691,9 @@ impl essiun_core::board_io::BoardInput for XiaoRp2040System {
                 self.release_button(*index)
             };
             return result
-                .map_err(|e| essiun_core::board_io::InputError::InvalidArgument(format!("{e:?}")));
+                .map_err(|e| mimop_core::board_io::InputError::InvalidArgument(format!("{e:?}")));
         }
-        Err(essiun_core::board_io::InputError::InvalidArgument(format!(
+        Err(mimop_core::board_io::InputError::InvalidArgument(format!(
             "button {name}"
         )))
     }
@@ -701,9 +701,9 @@ impl essiun_core::board_io::BoardInput for XiaoRp2040System {
         &mut self,
         channel: u8,
         volts: f64,
-    ) -> Result<(), essiun_core::board_io::InputError> {
+    ) -> Result<(), mimop_core::board_io::InputError> {
         if channel > 3 || !volts.is_finite() || volts < 0.0 || volts > u32::MAX as f64 / 1000.0 {
-            return Err(essiun_core::board_io::InputError::InvalidArgument(format!(
+            return Err(mimop_core::board_io::InputError::InvalidArgument(format!(
                 "ADC {channel} voltage {volts}"
             )));
         }
@@ -714,24 +714,24 @@ impl essiun_core::board_io::BoardInput for XiaoRp2040System {
     }
 }
 
-impl essiun_core::board_io::BoardSignals for XiaoRp2040System {
+impl mimop_core::board_io::BoardSignals for XiaoRp2040System {
     fn gpio_pad_levels(&self) -> Option<u64> {
         Some(u64::from(self.system.pin_levels()))
     }
-    fn external_gpio_drive(&self) -> essiun_core::board_io::GpioDrive {
+    fn external_gpio_drive(&self) -> mimop_core::board_io::GpioDrive {
         self.host_drive
     }
     fn host_adc_millivolts(&self, channel: u8) -> Option<u32> {
         self.host_adc.get(channel as usize).copied().flatten()
     }
-    fn uart_tx_line_config(&self, port: u8) -> Option<essiun_core::board_io::UartLineConfig> {
+    fn uart_tx_line_config(&self, port: u8) -> Option<mimop_core::board_io::UartLineConfig> {
         match port {
             0 => self.system.periph.uart0.tx_line_config(),
             1 => self.system.periph.uart1.tx_line_config(),
             _ => None,
         }
     }
-    fn uart_rx_line_config(&self, port: u8) -> Option<essiun_core::board_io::UartLineConfig> {
+    fn uart_rx_line_config(&self, port: u8) -> Option<mimop_core::board_io::UartLineConfig> {
         match port {
             0 => self.system.periph.uart0.rx_line_config(),
             1 => self.system.periph.uart1.rx_line_config(),
@@ -739,7 +739,7 @@ impl essiun_core::board_io::BoardSignals for XiaoRp2040System {
         }
     }
     fn pin_by_name(&self, name: &str) -> Option<u8> {
-        if let Some(pin) = essiun_core::board_io::default_pin_by_name(name) {
+        if let Some(pin) = mimop_core::board_io::default_pin_by_name(name) {
             return (pin < 30).then_some(pin);
         }
         let n = name.trim().to_ascii_lowercase();
@@ -762,8 +762,8 @@ impl essiun_core::board_io::BoardSignals for XiaoRp2040System {
 #[cfg(test)]
 mod board_io_detail_tests {
     use super::*;
-    use essiun_core::board::{BoardControl, BoardSystem};
-    use essiun_core::board_io::{BoardInput, BoardSignals, InputError, UartParity};
+    use mimop_core::board::{BoardControl, BoardSystem};
+    use mimop_core::board_io::{BoardInput, BoardSignals, InputError, UartParity};
 
     #[test]
     fn drive_survives_firmware_reload() {
@@ -819,8 +819,8 @@ mod board_io_detail_tests {
     }
     #[test]
     fn run_pin_reset_restarts_execution_and_preserves_host_drive() {
-        use essiun_circuit::device::DeviceType;
-        use essiun_circuit::graph::{CircuitGraph, Connection, DeviceInstance};
+        use mimop_circuit::device::DeviceType;
+        use mimop_circuit::graph::{CircuitGraph, Connection, DeviceInstance};
         let mut board = XiaoRp2040System::new();
         board
             .soc_mut()
@@ -892,30 +892,30 @@ mod board_io_detail_tests {
     }
 }
 
-impl essiun_core::rtt_poller::RttMemory for XiaoRp2040System {
+impl mimop_core::rtt_poller::RttMemory for XiaoRp2040System {
     fn read_memory(&self, addr: u32, buf: &mut [u8]) -> usize {
-        essiun_core::rtt_poller::RttMemory::read_memory(self.soc(), addr, buf)
+        mimop_core::rtt_poller::RttMemory::read_memory(self.soc(), addr, buf)
     }
     fn write_memory(&mut self, addr: u32, data: &[u8]) -> usize {
-        essiun_core::rtt_poller::RttMemory::write_memory(self.soc_mut(), addr, data)
+        mimop_core::rtt_poller::RttMemory::write_memory(self.soc_mut(), addr, data)
     }
 }
-impl essiun_core::semihosting::SemihostTarget for XiaoRp2040System {
-    fn semihost_pending(&self) -> Option<essiun_core::debug::CoreId> {
-        essiun_core::semihosting::SemihostTarget::semihost_pending(self.soc())
+impl mimop_core::semihosting::SemihostTarget for XiaoRp2040System {
+    fn semihost_pending(&self) -> Option<mimop_core::debug::CoreId> {
+        mimop_core::semihosting::SemihostTarget::semihost_pending(self.soc())
     }
-    fn semihost_args(&self, core: essiun_core::debug::CoreId) -> (u32, u32) {
-        essiun_core::semihosting::SemihostTarget::semihost_args(self.soc(), core)
+    fn semihost_args(&self, core: mimop_core::debug::CoreId) -> (u32, u32) {
+        mimop_core::semihosting::SemihostTarget::semihost_args(self.soc(), core)
     }
-    fn semihost_complete(&mut self, core: essiun_core::debug::CoreId, r0: u32) {
-        essiun_core::semihosting::SemihostTarget::semihost_complete(self.soc_mut(), core, r0);
+    fn semihost_complete(&mut self, core: mimop_core::debug::CoreId, r0: u32) {
+        mimop_core::semihosting::SemihostTarget::semihost_complete(self.soc_mut(), core, r0);
     }
 }
 
 #[cfg(test)]
 mod semihosting_tests {
     use super::*;
-    use essiun_core::{
+    use mimop_core::{
         board::BoardSystem,
         semihosting::{Semihost, SemihostStop, run_semihosting_until},
     };

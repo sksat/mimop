@@ -1,5 +1,5 @@
 [package]
-name = "essiun-test-fw-f103-embassy"
+name = "mimop-test-fw-f103-embassy"
 version = "0.1.0"
 publish = false
 edition = "2024"

@@ -1,5 +1,5 @@
 //! Performance regression tests.
-//! Set `ESSIUN_PERF_RATIO_ONLY=1` to report host-dependent steps/sec floors
+//! Set `MIMOP_PERF_RATIO_ONLY=1` to report host-dependent steps/sec floors
 //! without enforcing them. Release ratio and gain gates still apply.
 //!
 //! Thresholds use two layers:
@@ -13,12 +13,12 @@
 //! Scenario gates compare firmware with a SRAM `B .` loop using `step_one`
 //! for both. Batch gains compare `run_until` with `step_one` on the same firmware.
 //!
-//! Run with: `cargo test --release -p essiun-rp2040 --test perf_regression`
-//!       or: `cargo test -p essiun-rp2040 --test perf_regression` (debug, relaxed floors)
+//! Run with: `cargo test --release -p mimop-rp2040 --test perf_regression`
+//!       or: `cargo test -p mimop-rp2040 --test perf_regression` (debug, relaxed floors)
 
-use essiun_core::time::{Tick, TickDelta};
-use essiun_rp2040::system::Rp2040System;
-use essiun_testkit::firmware;
+use mimop_core::time::{Tick, TickDelta};
+use mimop_rp2040::system::Rp2040System;
+use mimop_testkit::firmware;
 use std::sync::{LazyLock, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
@@ -165,7 +165,7 @@ fn measure_batch_pair(elf: &Option<Vec<u8>>, steps: u64) -> Option<(f64, f64)> {
 }
 
 fn ratio_only() -> bool {
-    std::env::var("ESSIUN_PERF_RATIO_ONLY").as_deref() == Ok("1")
+    std::env::var("MIMOP_PERF_RATIO_ONLY").as_deref() == Ok("1")
 }
 
 /// Absolute floor with debug/release awareness.
@@ -188,7 +188,7 @@ fn assert_perf(
     hint: &str,
 ) {
     let Some(elf) = elf else {
-        essiun_testkit::toolchain::require_toolchain_or_skip(
+        mimop_testkit::toolchain::require_toolchain_or_skip(
             "arm-none-eabi toolchain not available",
         );
         return;
@@ -263,7 +263,7 @@ fn batch_gain_blink_simple() {
     let _serial = serialize_perf_test();
     let steps = 2_000_000;
     let Some((per_tick, batched)) = measure_batch_pair(&BLINK_SIMPLE_ELF, steps) else {
-        essiun_testkit::toolchain::require_toolchain_or_skip(
+        mimop_testkit::toolchain::require_toolchain_or_skip(
             "arm-none-eabi toolchain not available",
         );
         return;
@@ -290,7 +290,7 @@ fn batch_gain_pio_blink() {
     let _serial = serialize_perf_test();
     let steps = 1_000_000;
     let Some((per_tick, batched)) = measure_batch_pair(&PIO_BLINK_ELF, steps) else {
-        essiun_testkit::toolchain::require_toolchain_or_skip(
+        mimop_testkit::toolchain::require_toolchain_or_skip(
             "arm-none-eabi toolchain not available",
         );
         return;
@@ -310,7 +310,7 @@ fn check_pio_firmware_gain(name: &str, elf: &LazyLock<Option<Vec<u8>>>) {
     let _serial = serialize_perf_test();
     let steps = 1_000_000;
     let Some((per_tick, batched)) = measure_batch_pair(elf, steps) else {
-        essiun_testkit::toolchain::require_toolchain_or_skip(&format!(
+        mimop_testkit::toolchain::require_toolchain_or_skip(&format!(
             "{name}: arm-none-eabi toolchain not available"
         ));
         return;
@@ -345,7 +345,7 @@ fn batch_gain_dualcore_idle() {
     let _serial = serialize_perf_test();
     let steps = 1_000_000;
     let Some((per_tick, batched)) = measure_batch_pair(&DUALCORE_IDLE_ELF, steps) else {
-        essiun_testkit::toolchain::require_toolchain_or_skip(
+        mimop_testkit::toolchain::require_toolchain_or_skip(
             "arm-none-eabi toolchain not available",
         );
         return;
@@ -391,7 +391,7 @@ fn batch_gain_arith_loop() {
     let _serial = serialize_perf_test();
     let steps = 1_000_000;
     let Some((per_tick, batched)) = measure_batch_pair(&ARITH_LOOP_ELF, steps) else {
-        essiun_testkit::toolchain::require_toolchain_or_skip(
+        mimop_testkit::toolchain::require_toolchain_or_skip(
             "arm-none-eabi toolchain not available",
         );
         return;

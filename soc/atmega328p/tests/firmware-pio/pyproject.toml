@@ -1,5 +1,5 @@
 [project]
-name = "essiun-avr-firmware-tests"
+name = "mimop-avr-firmware-tests"
 version = "0.0.0"
 requires-python = ">=3.10"
 dependencies = [

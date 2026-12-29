@@ -21,10 +21,10 @@
 //! where the runner's `write_instruction_word` already put them. Single
 //! source of truth, no drift possible.
 
-use essiun_core::isa_spec::spec_validator;
-use essiun_rp2350::cpu::state::CpuState;
-use essiun_rp2350::isa_spec::*;
-use essiun_testkit::properties::{RUNNER_RAM_BASE, RunConfig, run_with, run_with_bus};
+use mimop_core::isa_spec::spec_validator;
+use mimop_rp2350::cpu::state::CpuState;
+use mimop_rp2350::isa_spec::*;
+use mimop_testkit::properties::{RUNNER_RAM_BASE, RunConfig, run_with, run_with_bus};
 
 /// Fresh CPU state with PC pointing into the runner's RAM window, SP at
 /// the top of the window, and `it_state = 0` (Cortex-M33 IT block

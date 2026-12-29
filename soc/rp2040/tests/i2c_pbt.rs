@@ -3,7 +3,7 @@
 
 use proptest::prelude::*;
 
-use essiun_rp2040::i2c::I2c;
+use mimop_rp2040::i2c::I2c;
 
 // Register offsets.
 const IC_DATA_CMD: u32 = 0x10;

@@ -1,5 +1,5 @@
-use essiun_testkit::scratch::ScratchDir;
-use essiun_wave::input::{Action, InputScript};
+use mimop_testkit::scratch::ScratchDir;
+use mimop_wave::input::{Action, InputScript};
 use std::{
     fs,
     io::{BufRead, BufReader, Read, Write},
@@ -55,7 +55,7 @@ fn speed_preserves_execution() {
     ] {
         let run = |speed| {
             let start = Instant::now();
-            let output = Command::new(env!("CARGO_BIN_EXE_essiun"))
+            let output = Command::new(env!("CARGO_BIN_EXE_mimop"))
                 .current_dir(dir.path())
                 .arg("run")
                 .arg(firmware)
@@ -92,7 +92,7 @@ fn speed_preserves_execution() {
 #[test]
 fn rejects_invalid_speed() {
     for speed in ["0", "-1", "NaN", "inf", "fast"] {
-        let output = Command::new(env!("CARGO_BIN_EXE_essiun"))
+        let output = Command::new(env!("CARGO_BIN_EXE_mimop"))
             .args(["run", "idle.bin", &format!("--speed={speed}")])
             .output()
             .unwrap();
@@ -111,7 +111,7 @@ fn rejects_other_run_loops() {
             #[cfg(feature = "scenario")]
             "--scenario=test.ts",
         ] {
-            let output = Command::new(env!("CARGO_BIN_EXE_essiun"))
+            let output = Command::new(env!("CARGO_BIN_EXE_mimop"))
                 .args([command, "idle.bin", "--speed", "1", option])
                 .output()
                 .unwrap();
@@ -140,7 +140,7 @@ fn uart_validation() {
         #[cfg(feature = "scenario")]
         ("run", "0=file:x", "--scenario=x", "--scenario"),
     ] {
-        let out = Command::new(env!("CARGO_BIN_EXE_essiun"))
+        let out = Command::new(env!("CARGO_BIN_EXE_mimop"))
             .args([cmd, "idle.bin", "--uart", spec])
             .args(extra.split_whitespace())
             .output()
@@ -170,7 +170,7 @@ impl Drop for Run {
 
 impl Run {
     fn start(dir: &ScratchDir, args: &[&str]) -> Self {
-        let mut child = Command::new(env!("CARGO_BIN_EXE_essiun"))
+        let mut child = Command::new(env!("CARGO_BIN_EXE_mimop"))
             .current_dir(dir.path())
             .args(["run", "echo.elf", "--verbose"])
             .args(args)
@@ -568,7 +568,7 @@ fn warns_about_unreached_input() {
             "--steps",
         ),
     ] {
-        let out = Command::new(env!("CARGO_BIN_EXE_essiun"))
+        let out = Command::new(env!("CARGO_BIN_EXE_mimop"))
             .current_dir(dir.path())
             .args([cmd, "echo.elf", "--input", "in.toml"])
             .args(extra)
@@ -627,7 +627,7 @@ fn recording_hint_replays_late_input() {
 #[test]
 fn file_keeps_check_output() {
     let dir = pico();
-    let out = Command::new(env!("CARGO_BIN_EXE_essiun"))
+    let out = Command::new(env!("CARGO_BIN_EXE_mimop"))
         .current_dir(dir.path())
         .args([
             "check",

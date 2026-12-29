@@ -32,7 +32,7 @@ jobs:
         run: sudo apt-get update && sudo apt-get install -y cmake ninja-build gperf device-tree-compiler
       - uses: actions/cache@v6.1.0
         with:
-          path: ~/.cache/essiun/zephyr-sdk-1.0.1
+          path: ~/.cache/mimop/zephyr-sdk-1.0.1
           key: zephyr-sdk-${{ runner.arch }}-${{ hashFiles('scripts/zephyr-sdk.sh') }}
       - name: Install the Zephyr SDK, F Prime and Python modules
         run: |
@@ -40,9 +40,9 @@ jobs:
           python3 -m venv "$RUNNER_TEMP/fprime-venv"
           "$RUNNER_TEMP/fprime-venv/bin/pip" install -r scripts/fprime-gds-requirements.txt
           scripts/fprime.sh --out "$RUNNER_TEMP/fprime"
-          echo "ESSIUN_ZEPHYR_SDK=$HOME/.cache/essiun/zephyr-sdk-1.0.1" >> "$GITHUB_ENV"
-          echo "ESSIUN_ZEPHYR_PYTHON=$RUNNER_TEMP/fprime-venv/bin/python" >> "$GITHUB_ENV"
-          echo "ESSIUN_FPRIME=$RUNNER_TEMP/fprime" >> "$GITHUB_ENV"
+          echo "MIMOP_ZEPHYR_SDK=$HOME/.cache/mimop/zephyr-sdk-1.0.1" >> "$GITHUB_ENV"
+          echo "MIMOP_ZEPHYR_PYTHON=$RUNNER_TEMP/fprime-venv/bin/python" >> "$GITHUB_ENV"
+          echo "MIMOP_FPRIME=$RUNNER_TEMP/fprime" >> "$GITHUB_ENV"
       - name: Read rust-toolchain.toml
         id: rust-toolchain
         run: |
@@ -54,6 +54,6 @@ jobs:
       - uses: Swatinem/rust-cache@v2.9.1
         with:
           key: fprime
-      - run: cargo test --release --locked -p essiun --test fprime
+      - run: cargo test --release --locked -p mimop --test fprime
         env:
-          ESSIUN_REQUIRE_FPRIME: "1"
+          MIMOP_REQUIRE_FPRIME: "1"

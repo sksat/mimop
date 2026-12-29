@@ -10,19 +10,19 @@ use crate::{
     poll_ff::{self, Backoff},
     sleep::SleepKind,
 };
-use essiun_core::lenient_mmio::{LenientBus, LenientMmio};
-use essiun_core::{
+use mimop_core::lenient_mmio::{LenientBus, LenientMmio};
+use mimop_core::{
     board::{FaultPolicy, MmioPolicy, OpLimitPolicy},
     bus::{BusAccessor, BusError},
     time::Tick,
 };
-use essiun_cortex_m::mainline::{
+use mimop_cortex_m::mainline::{
     decode_cache::InsnFlags,
     execute::{CpuError, FusedState},
     fetch_policy::DirectFetch,
     state::ExecMode,
 };
-use essiun_stm32_mainline::{
+use mimop_stm32_mainline::{
     cpu_bus::{AccessContext, CpuBus, CpuView},
     lenient_policy::Stm32Policy,
     path_counters::PathCounters,
@@ -36,7 +36,7 @@ pub type Stm32f411System = Stm32f4System<Stm32f411>;
 /// Single-core STM32F4 machine.
 pub struct Stm32f4System<C: F4Chip> {
     cpu: CpuState,
-    debug: essiun_core::debug::DebugState,
+    debug: mimop_core::debug::DebugState,
     cache: DecodeCache,
     bus: Stm32f4Bus<C>,
     lenient_mmio: Option<Box<LenientMmio>>,
@@ -51,7 +51,7 @@ pub struct Stm32f4System<C: F4Chip> {
     boundary_dirty: bool,
     poll_ff_backoff: Backoff,
     op_limit_policy: OpLimitPolicy,
-    op_limit_warnings: essiun_core::op_limits::OpLimitRecorder,
+    op_limit_warnings: mimop_core::op_limits::OpLimitRecorder,
 }
 impl<C: F4Chip> Stm32f4System<C> {
     pub fn inject_reg_xor(
@@ -59,9 +59,9 @@ impl<C: F4Chip> Stm32f4System<C> {
         core: u8,
         reg: &str,
         xor: u32,
-    ) -> Result<(), essiun_core::board_io::InputError> {
-        use essiun_core::board_io::InputError;
-        let mask = essiun_core::fault::register_xor_mask(reg, false)
+    ) -> Result<(), mimop_core::board_io::InputError> {
+        use mimop_core::board_io::InputError;
+        let mask = mimop_core::fault::register_xor_mask(reg, false)
             .ok_or_else(|| InputError::InvalidArgument(format!("register {reg}")))?;
         if core != 0 || xor == 0 || xor & !mask != 0 {
             return Err(InputError::InvalidArgument(format!(
@@ -97,8 +97,8 @@ impl<C: F4Chip> Stm32f4System<C> {
         &mut self,
         addr: u64,
         xor: u8,
-    ) -> Result<(), essiun_core::board_io::InputError> {
-        use essiun_core::board_io::InputError;
+    ) -> Result<(), mimop_core::board_io::InputError> {
+        use mimop_core::board_io::InputError;
         if xor == 0 || addr < 0x0800_0000 || addr - 0x0800_0000 >= u64::from(C::FLASH_SIZE) {
             return Err(InputError::InvalidArgument(format!(
                 "flash XOR at {addr:#x}"
@@ -124,9 +124,9 @@ impl<C: F4Chip> Stm32f4System<C> {
         &mut self,
         addr: u64,
         xor: u8,
-    ) -> Result<(), essiun_core::board_io::InputError> {
-        use essiun_core::board_io::InputError;
-        use essiun_core::bus::BusAccessor;
+    ) -> Result<(), mimop_core::board_io::InputError> {
+        use mimop_core::board_io::InputError;
+        use mimop_core::bus::BusAccessor;
         if !(Self::SRAM_FAULT_BASE..Self::SRAM_FAULT_BASE + Self::SRAM_FAULT_LEN).contains(&addr)
             || xor == 0
         {
@@ -281,7 +281,7 @@ impl<C: F4Chip> Stm32f4System<C> {
             || self.cpu.wfe_requested
             || self.cpu.sev_requested
             || (self.cpu.mode() == ExecMode::Handler
-                && essiun_cortex_m::mainline::exc_return::is_exc_return(self.cpu.pc()));
+                && mimop_cortex_m::mainline::exc_return::is_exc_return(self.cpu.pc()));
         self.tick = Tick(self.tick.0 + 1);
         self.executed += 1;
         if result.is_err() || control_exit {
@@ -627,7 +627,7 @@ impl<C: F4Chip> Stm32f4System<C> {
     fn retry_unmapped_step<const CHECK: bool>(
         &mut self,
         pc: u32,
-    ) -> Result<(), CpuError<essiun_cortex_m::mainline::CortexM4F>> {
+    ) -> Result<(), CpuError<mimop_cortex_m::mainline::CortexM4F>> {
         let context = AccessContext::current::<CHECK, _>(&self.cpu, &self.scs);
         let mut inner = CpuView::<_, CHECK, _>::new(&mut self.bus, &mut self.scs, context);
         inner.tick = Tick(self.tick.0 - 1);
@@ -655,9 +655,9 @@ impl<C: F4Chip> Stm32f4System<C> {
     #[inline(never)]
     fn retry_unmapped_error(
         &mut self,
-        error: CpuError<essiun_cortex_m::mainline::CortexM4F>,
+        error: CpuError<mimop_cortex_m::mainline::CortexM4F>,
         pc: u32,
-    ) -> Result<(), CpuError<essiun_cortex_m::mainline::CortexM4F>> {
+    ) -> Result<(), CpuError<mimop_cortex_m::mainline::CortexM4F>> {
         if matches!(&error, CpuError::BusError(BusError::Unmapped { .. }))
             && self.lenient_mmio.is_some()
         {
@@ -674,7 +674,7 @@ impl<C: F4Chip> Stm32f4System<C> {
     #[cold]
     fn handle_exit(
         &mut self,
-        result: Result<(), CpuError<essiun_cortex_m::mainline::CortexM4F>>,
+        result: Result<(), CpuError<mimop_cortex_m::mainline::CortexM4F>>,
         pc: u32,
     ) {
         if let Err(error) = result
@@ -683,7 +683,7 @@ impl<C: F4Chip> Stm32f4System<C> {
             return;
         }
         if self.cpu.mode() == ExecMode::Handler
-            && essiun_cortex_m::mainline::exc_return::is_exc_return(self.cpu.pc())
+            && mimop_cortex_m::mainline::exc_return::is_exc_return(self.cpu.pc())
         {
             if let Err(reason) =
                 exception::return_from(&mut self.cpu, &mut self.bus, &mut self.scs, pc)
@@ -743,7 +743,7 @@ impl<C: F4Chip> Stm32f4System<C> {
     #[inline(never)]
     fn handle_error(
         &mut self,
-        error: CpuError<essiun_cortex_m::mainline::CortexM4F>,
+        error: CpuError<mimop_cortex_m::mainline::CortexM4F>,
         pc: u32,
     ) -> bool {
         let Err(error) = self.retry_unmapped_error(error, pc) else {
@@ -933,7 +933,7 @@ impl<C: F4Chip> Stm32f4System<C> {
         port: crate::gpio::PortId,
         pin: usize,
         data: u16,
-        error: essiun_core::fault::UartLineError,
+        error: mimop_core::fault::UartLineError,
         at: Tick,
     ) -> bool {
         let accepted = self.bus.push_rx_error_on_pin(port, pin, data, error, at);
@@ -1062,10 +1062,8 @@ fn fresh_cpu() -> CpuState {
 
 impl<C: F4Chip> Stm32f4System<C> {
     /// Capture state at a public execution boundary.
-    pub fn to_state(
-        &self,
-    ) -> Result<crate::state::Stm32f4State<C>, essiun_core::state::StateError> {
-        use essiun_core::state::StateError;
+    pub fn to_state(&self) -> Result<crate::state::Stm32f4State<C>, mimop_core::state::StateError> {
+        use mimop_core::state::StateError;
         let Self {
             cpu,
             debug: _, // Host session survives restores but is never serialized.
@@ -1111,14 +1109,14 @@ impl<C: F4Chip> Stm32f4System<C> {
     /// Validate memory geometry and restore deadline caches to dirty.
     pub fn from_state(
         state: crate::state::Stm32f4State<C>,
-    ) -> Result<Self, essiun_core::state::StateError> {
-        use essiun_core::state::StateError;
+    ) -> Result<Self, mimop_core::state::StateError> {
+        use mimop_core::state::StateError;
         if state.hse_hz != state.bus.rcc().hse_hz() {
             return Err(StateError::InvalidState(
                 "inconsistent HSE frequency".into(),
             ));
         }
-        if essiun_core::state::RestoreState::validate_restored(&state.bus).is_err() {
+        if mimop_core::state::RestoreState::validate_restored(&state.bus).is_err() {
             return Err(StateError::InvalidState(format!(
                 "{} memory geometry",
                 C::NAME.to_ascii_uppercase()
@@ -1126,7 +1124,7 @@ impl<C: F4Chip> Stm32f4System<C> {
         }
         if let Some(mpu) = state.scs.mpu() {
             mpu.validate()
-                .map_err(|reason| essiun_core::state::StateError::InvalidState(reason.into()))?;
+                .map_err(|reason| mimop_core::state::StateError::InvalidState(reason.into()))?;
         }
         system::validate_monitor(&state.cpu)?;
         system::validate_nvic(&state.scs)?;
@@ -1138,7 +1136,7 @@ impl<C: F4Chip> Stm32f4System<C> {
             .map(Box::new);
         system.cpu = state.cpu;
         system.bus = state.bus;
-        essiun_core::state::RestoreState::rebuild_caches(&mut system.bus);
+        mimop_core::state::RestoreState::rebuild_caches(&mut system.bus);
         system.scs = state.scs;
         system.tick = state.tick;
         system.halt = state.halt;
@@ -1148,24 +1146,24 @@ impl<C: F4Chip> Stm32f4System<C> {
         system.sleep = state.sleep;
         system.op_limit_policy = state.op_limit_policy;
         system.op_limit_warnings =
-            essiun_core::op_limits::OpLimitRecorder::from_state(state.op_limit_warnings);
+            mimop_core::op_limits::OpLimitRecorder::from_state(state.op_limit_warnings);
         system.boundary_dirty = true;
         Ok(system)
     }
 
     /// Fork architectural state; host pad edge recording starts disabled in the copy.
-    pub fn fork(&self) -> Result<Self, essiun_core::state::StateError> {
+    pub fn fork(&self) -> Result<Self, mimop_core::state::StateError> {
         Self::from_state(self.to_state()?)
     }
 }
 
-impl<C: F4Chip> essiun_core::state::SaveState for Stm32f4System<C> {
+impl<C: F4Chip> mimop_core::state::SaveState for Stm32f4System<C> {
     fn save_state_with(
         &self,
-        codec: essiun_core::state::StateCodec,
-    ) -> Result<Vec<u8>, essiun_core::state::StateError> {
-        essiun_core::state::encode_state_with(
-            essiun_core::state::StateMeta {
+        codec: mimop_core::state::StateCodec,
+    ) -> Result<Vec<u8>, mimop_core::state::StateError> {
+        mimop_core::state::encode_state_with(
+            mimop_core::state::StateMeta {
                 id: C::STATE_ID,
                 variant: &[],
                 schema_version: C::STATE_SCHEMA_VERSION,
@@ -1175,9 +1173,9 @@ impl<C: F4Chip> essiun_core::state::SaveState for Stm32f4System<C> {
             codec,
         )
     }
-    fn restore_state(&mut self, bytes: &[u8]) -> Result<(), essiun_core::state::StateError> {
+    fn restore_state(&mut self, bytes: &[u8]) -> Result<(), mimop_core::state::StateError> {
         let (_, state) =
-            essiun_core::state::decode_state(bytes, C::STATE_ID, C::STATE_SCHEMA_VERSION)?;
+            mimop_core::state::decode_state(bytes, C::STATE_ID, C::STATE_SCHEMA_VERSION)?;
         let mut restored = Self::from_state(state)?;
         restored.debug = std::mem::take(&mut self.debug);
         restored.debug.clear_skip();
@@ -1201,7 +1199,7 @@ mod tests {
         sys.bus.load_sram(0, &bytes);
         sys.cpu.set_pc(SRAM);
         sys.cpu.r[7] = SRAM | 1;
-        sys.run_until(essiun_core::time::Tick(code.len() as u64));
+        sys.run_until(mimop_core::time::Tick(code.len() as u64));
         assert_eq!(sys.cpu.pc(), SRAM);
         let cache = &sys.cache;
         for (i, &op) in code.iter().enumerate() {
@@ -1212,7 +1210,7 @@ mod tests {
 
     #[test]
     fn pending_bus_halt_round_trips() {
-        use essiun_core::state::SaveState;
+        use mimop_core::state::SaveState;
 
         let mut source = Stm32f411System::new(None);
         source

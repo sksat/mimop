@@ -1,5 +1,5 @@
 [package]
-name = "essiun-wave"
+name = "mimop-wave"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -8,8 +8,8 @@ authors.workspace = true
 repository.workspace = true
 homepage.workspace = true
 readme = "README.md"
-description = "Deterministic waveform and input-event tools for essiun"
-documentation = "https://docs.rs/essiun-wave"
+description = "Deterministic waveform and input-event tools for mimop"
+documentation = "https://docs.rs/mimop-wave"
 keywords = ["vcd", "waveform", "emulator", "simulation", "testing"]
 categories = ["emulators", "simulation", "development-tools::testing"]
 # Ship the library sources only; tests and fixtures stay in the repository.
@@ -17,7 +17,7 @@ categories = ["emulators", "simulation", "development-tools::testing"]
 include = ["/src/**/*.rs", "/Cargo.toml", "/README.md", "/LICENSE"]
 
 [dependencies]
-essiun-core = { path = "../core", version = "0.1.0" }
+mimop-core = { path = "../core", version = "0.1.0" }
 serde = { workspace = true }
 serde_json = { workspace = true, features = ["float_roundtrip"] }
 toml = { workspace = true }

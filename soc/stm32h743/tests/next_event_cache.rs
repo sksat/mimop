@@ -1,7 +1,7 @@
 mod common;
 use common::*;
-use essiun_core::time::Tick;
-use essiun_stm32h743::usart::UsartId::{self, Usart3};
+use mimop_core::time::Tick;
+use mimop_stm32h743::usart::UsartId::{self, Usart3};
 #[test]
 fn deadlines_follow_frame_changes_and_reset() {
     let mut s = program(&[0xe7fe]);

@@ -1,5 +1,5 @@
-// Pico s6.c: essiun run s6.elf --scenario examples/scenarios/s6_mirror_monitor.ts
-import type { Scenario } from "essiun-scenario";
+// Pico s6.c: mimop run s6.elf --scenario examples/scenarios/s6_mirror_monitor.ts
+import type { Scenario } from "mimop-scenario";
 export default async function (s: Scenario<"pico">) {
   const rng = s.rng("pulses");
   s.monitor.implies(s.gpio(3).rise(), s.gpio(4).rise(), "10ms");

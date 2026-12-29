@@ -2,14 +2,14 @@ use std::process::Command;
 
 #[test]
 fn runs_nucleo_f446_hello() {
-    let Some(elf) = essiun_testkit::firmware::build_f446_asm(env!("CARGO_MANIFEST_DIR"), "hello")
+    let Some(elf) = mimop_testkit::firmware::build_f446_asm(env!("CARGO_MANIFEST_DIR"), "hello")
     else {
         return;
     };
-    let scratch = essiun_testkit::scratch::ScratchDir::new("cli-f446-hello");
+    let scratch = mimop_testkit::scratch::ScratchDir::new("cli-f446-hello");
     let path = scratch.join("hello.elf");
     std::fs::write(&path, elf).unwrap();
-    let output = Command::new(env!("CARGO_BIN_EXE_essiun"))
+    let output = Command::new(env!("CARGO_BIN_EXE_mimop"))
         .args([
             "run",
             path.to_str().unwrap(),
@@ -26,7 +26,7 @@ fn runs_nucleo_f446_hello() {
         String::from_utf8_lossy(&output.stderr)
     );
     assert_eq!(output.stdout, b"Hello, Nucleo!\r\n");
-    let trace = Command::new(env!("CARGO_BIN_EXE_essiun"))
+    let trace = Command::new(env!("CARGO_BIN_EXE_mimop"))
         .args([
             "run",
             path.to_str().unwrap(),
@@ -44,13 +44,13 @@ fn runs_nucleo_f446_hello() {
 
 #[test]
 fn embassy_defmt_over_rtt() {
-    let Some(fw) = essiun_testkit::firmware::build_f446_embassy(env!("CARGO_MANIFEST_DIR")) else {
+    let Some(fw) = mimop_testkit::firmware::build_f446_embassy(env!("CARGO_MANIFEST_DIR")) else {
         return;
     };
-    let scratch = essiun_testkit::scratch::ScratchDir::new("cli-f446-rtt");
+    let scratch = mimop_testkit::scratch::ScratchDir::new("cli-f446-rtt");
     let path = scratch.join("blinky.elf");
     std::fs::write(&path, fw.blinky).unwrap();
-    let output = Command::new(env!("CARGO_BIN_EXE_essiun"))
+    let output = Command::new(env!("CARGO_BIN_EXE_mimop"))
         .args([
             "run",
             path.to_str().unwrap(),

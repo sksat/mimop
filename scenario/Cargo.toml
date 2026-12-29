@@ -1,5 +1,5 @@
 [package]
-name = "essiun-scenario"
+name = "mimop-scenario"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -8,8 +8,8 @@ authors.workspace = true
 repository.workspace = true
 homepage.workspace = true
 readme = "README.md"
-description = "Deterministic scenario executor (waits, inputs, monitors) for essiun boards, with an optional TypeScript front end"
-documentation = "https://docs.rs/essiun-scenario"
+description = "Deterministic scenario executor (waits, inputs, monitors) for mimop boards, with an optional TypeScript front end"
+documentation = "https://docs.rs/mimop-scenario"
 keywords = ["emulator", "testing", "scenario", "microcontroller", "simulation"]
 categories = ["emulators", "simulation", "development-tools::testing"]
 # Ship the library sources only; tests and fixtures stay in the repository.
@@ -22,8 +22,8 @@ default = []
 ts = ["dep:oxc", "dep:rquickjs", "dep:oxc_sourcemap", "dep:libm"]
 
 [dependencies]
-essiun-core = { path = "../core", version = "0.1.0" }
-essiun-wave = { path = "../wave", version = "0.1.0" }
+mimop-core = { path = "../core", version = "0.1.0" }
+mimop-wave = { path = "../wave", version = "0.1.0" }
 regex = "1"
 serde = { workspace = true }
 serde_json = { workspace = true }
@@ -36,8 +36,8 @@ libm = { version = "=0.2.16", optional = true, default-features = false }
 
 [dev-dependencies]
 proptest = { workspace = true }
-essiun-rp-pico = { path = "../board/rp-pico", version = "0.1.0" }
-essiun-arduino-uno = { path = "../board/arduino-uno", version = "0.1.0" }
-essiun-rp-pico2 = { path = "../board/rp-pico2", version = "0.1.0" }
-essiun-rp-common = { path = "../soc/rp-common", version = "0.1.0" }
-essiun-nucleo-f411re = { path = "../board/nucleo-f411re", version = "0.1.0" }
+mimop-rp-pico = { path = "../board/rp-pico", version = "0.1.0" }
+mimop-arduino-uno = { path = "../board/arduino-uno", version = "0.1.0" }
+mimop-rp-pico2 = { path = "../board/rp-pico2", version = "0.1.0" }
+mimop-rp-common = { path = "../soc/rp-common", version = "0.1.0" }
+mimop-nucleo-f411re = { path = "../board/nucleo-f411re", version = "0.1.0" }

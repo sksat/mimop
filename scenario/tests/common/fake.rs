@@ -1,10 +1,10 @@
-use essiun_core::assert_dsl::MemWidth;
-use essiun_core::board::{
+use mimop_core::assert_dsl::MemWidth;
+use mimop_core::board::{
     BoardControl, BoardSystem, GpioSnapshot, LedStates, LoadResult, Registers, UartRxAccept,
 };
-use essiun_core::board_io::{BoardInput, BoardSignals, GpioDrive, InputCapabilities, InputError};
-use essiun_core::ethernet::{EthernetFrame, EthernetHost, LostFrames, PushError};
-use essiun_core::time::Tick;
+use mimop_core::board_io::{BoardInput, BoardSignals, GpioDrive, InputCapabilities, InputError};
+use mimop_core::ethernet::{EthernetFrame, EthernetHost, LostFrames, PushError};
+use mimop_core::time::Tick;
 #[derive(Default)]
 pub struct Fake {
     pub plugged: bool,

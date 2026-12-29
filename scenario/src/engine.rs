@@ -3,7 +3,7 @@
 pub use crate::frames::FramePattern;
 use crate::report::{Failure, FailureKind, PendingWait, ScenarioOutcome, SourceSite};
 use crate::rng::{Rng, Streams};
-use essiun_wave::input::Action;
+use mimop_wave::input::Action;
 use regex::Regex;
 use std::collections::VecDeque;
 use std::rc::Rc;

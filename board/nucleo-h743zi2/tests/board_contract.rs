@@ -1,11 +1,11 @@
-use essiun_core::board::{BoardControl, BoardSystem, LedStates};
-use essiun_core::board_io::{BoardInput, BoardSignals};
-use essiun_core::bus::BusAccessor;
-use essiun_nucleo_h743zi2::NucleoH743zi2System;
+use mimop_core::board::{BoardControl, BoardSystem, LedStates};
+use mimop_core::board_io::{BoardInput, BoardSignals};
+use mimop_core::bus::BusAccessor;
+use mimop_nucleo_h743zi2::NucleoH743zi2System;
 
 #[test]
 fn observed_step_matches_plain_step_and_reports_retirement() {
-    use essiun_core::exec_observe::{ExecEvent, RecordingObserver};
+    use mimop_core::exec_observe::{ExecEvent, RecordingObserver};
     let mut image = vec![0xff; 0x100];
     image[..4].copy_from_slice(&0x2000_9000u32.to_le_bytes());
     image[4..8].copy_from_slice(&0x0800_0041u32.to_le_bytes());
@@ -70,8 +70,8 @@ fn fixed_wiring() {
 
 #[test]
 fn vcp_requires_af7_at_frame_completion() {
-    use essiun_core::board::UartRxAccept;
-    use essiun_core::time::Tick;
+    use mimop_core::board::UartRxAccept;
+    use mimop_core::time::Tick;
     let mut b = NucleoH743zi2System::new();
     let s = b.soc_mut();
     s.bus_mut()
@@ -98,7 +98,7 @@ fn vcp_requires_af7_at_frame_completion() {
 
 #[test]
 fn fault_capabilities_cover_the_same_ram_windows_as_injection() {
-    use essiun_core::fault::Fault;
+    use mimop_core::fault::Fault;
     let mut b = NucleoH743zi2System::new();
     let caps = b.fault_capabilities();
     for addr in [
@@ -122,7 +122,7 @@ fn fitted_lse_crystal() {
 
 #[test]
 fn rtt_prefers_dtcm_then_scans_sram_and_updates_the_ring() {
-    use essiun_core::rtt_poller::{RttPoller, RttPollerConfig};
+    use mimop_core::rtt_poller::{RttPoller, RttPollerConfig};
     for (addr, dtcm) in [
         (0x2407_ff00, false),
         (0x2407_ff00, true),
@@ -141,7 +141,7 @@ fn rtt_prefers_dtcm_then_scans_sram_and_updates_the_ring() {
                 continue;
             }
             let ring: u32 = cb + 64;
-            let mut header = essiun_core::rtt::RTT_ID.to_vec();
+            let mut header = mimop_core::rtt::RTT_ID.to_vec();
             for word in [1, 0, 0, ring, 8, 1, 0, 0] {
                 header.extend(word.to_le_bytes());
             }
@@ -160,8 +160,8 @@ fn rtt_prefers_dtcm_then_scans_sram_and_updates_the_ring() {
 
 #[test]
 fn attached_devices_round_trip() {
-    use essiun_core::state::SaveState;
-    use essiun_stm32h743::{
+    use mimop_core::state::SaveState;
+    use mimop_stm32h743::{
         gpio::PortId,
         i2c::{I2cDeviceModel, I2cId},
         spi::{SpiDeviceModel, SpiId},

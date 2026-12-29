@@ -179,7 +179,7 @@ fn dma_requires_the_matching_dr() {
 
 #[test]
 fn restore_during_frame_and_address() {
-    use essiun_core::state::SaveState;
+    use mimop_core::state::SaveState;
     let mut sys = System::new(None);
     sys.bus_mut()
         .load_flash(0, &[0, 0, 2, 32, 9, 0, 0, 8, 254, 231]);
@@ -345,7 +345,7 @@ fn memory_access_preserves_in_flight_deadline() {
 
 #[test]
 fn invalid_nor_capacity_leaves_target_unchanged() {
-    use essiun_core::state::SaveState;
+    use mimop_core::state::SaveState;
     let mut source = System::new(None);
     let mut model = SpiDeviceModel::nor();
     let SpiDeviceModel::Nor { flash, .. } = &mut model else {
@@ -358,7 +358,7 @@ fn invalid_nor_capacity_leaves_target_unchanged() {
     let before = target.save_state().unwrap();
     assert!(matches!(
         target.restore_state(&bytes),
-        Err(essiun_core::state::StateError::InvalidState(_))
+        Err(mimop_core::state::StateError::InvalidState(_))
     ));
     assert!(target.save_state().unwrap() == before);
 }
@@ -385,7 +385,7 @@ fn floating_cs_is_released_until_driven_low() {
 #[test]
 fn routed_spi_frame_boundary() {
     use PortId::{A, B};
-    use essiun_core::{bus_device::BusSignal::*, state::RestoreState};
+    use mimop_core::{bus_device::BusSignal::*, state::RestoreState};
     for (pin, signal) in [(3, Sck), (4, Miso), (5, Mosi)] {
         assert_eq!(Chip::bus_af(B, pin, signal, 1), Some(5));
         assert_eq!(Chip::bus_af(B, pin, signal, 3), Some(6));
@@ -421,7 +421,7 @@ fn routed_spi_frame_boundary() {
 
 #[test]
 fn routed_i2c_restore_and_reset() {
-    use essiun_core::state::SaveState;
+    use mimop_core::state::SaveState;
     let mut sys = System::new(None);
     sys.bus_mut()
         .load_flash(0, &[0, 0, 2, 32, 9, 0, 0, 8, 254, 231]);

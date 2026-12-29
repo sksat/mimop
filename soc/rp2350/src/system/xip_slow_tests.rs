@@ -1,6 +1,6 @@
 use super::host_input_contract_tests::test_bus;
 use super::*;
-use essiun_core::rtt_poller::RttMemory;
+use mimop_core::rtt_poller::RttMemory;
 
 fn park_xip_for_test(sys: &mut Rp2350System) {
     sys.periph.qmi = Some(crate::qmi::Qmi::with_capacity(sys.bus.xip().size()));
@@ -14,7 +14,7 @@ fn park_xip_for_test(sys: &mut Rp2350System) {
         &mut sys.bus,
         0x34,
         0x0400_0001,
-        essiun_peripheral_ip::spi_nor::LineLevels::default(),
+        mimop_peripheral_ip::spi_nor::LineLevels::default(),
     );
     assert_eq!(
         sys.periph.qmi.as_ref().unwrap().read_path(),
@@ -151,7 +151,7 @@ fn parked_xip_host_reads_flash() {
     assert_eq!(sys.read_memory(0x1000_0010, &mut bytes), 4);
     assert_eq!(bytes, [0x89, 0xab, 0xcd, 0xef]);
     assert_eq!(
-        sys.read_memory_u64(0x1000_0010, essiun_core::assert_dsl::MemWidth::U32),
+        sys.read_memory_u64(0x1000_0010, mimop_core::assert_dsl::MemWidth::U32),
         Some(0xefcd_ab89)
     );
     assert_eq!(sys.read_memory(0x1400_0010, &mut bytes), 4);

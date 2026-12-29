@@ -1,6 +1,6 @@
-use essiun_core::ethernet::{EthernetHost, LostFrames};
-use essiun_core::{board::BoardSystem, state::SaveState, time::Tick};
-use essiun_nucleo_h743zi2::NucleoH743zi2System as Board;
+use mimop_core::ethernet::{EthernetHost, LostFrames};
+use mimop_core::{board::BoardSystem, state::SaveState, time::Tick};
+use mimop_nucleo_h743zi2::NucleoH743zi2System as Board;
 
 #[test]
 fn host_losses() {
@@ -69,7 +69,7 @@ fn strap_and_cable() {
 }
 #[test]
 fn firmware_load_lifetime() {
-    let Some(elf) = essiun_testkit::firmware::build_h743_asm(env!("CARGO_MANIFEST_DIR"), "hello")
+    let Some(elf) = mimop_testkit::firmware::build_h743_asm(env!("CARGO_MANIFEST_DIR"), "hello")
     else {
         return;
     };
@@ -85,7 +85,7 @@ fn firmware_load_lifetime() {
 
 #[test]
 fn capture_before_link_up() {
-    use essiun_wave::{
+    use mimop_wave::{
         input::{Action, EthernetInput},
         pcap::{self, Packet},
         session::Session,

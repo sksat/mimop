@@ -1,7 +1,7 @@
 mod common;
 
-use essiun_core::{state::SaveState, time::Tick};
-use essiun_stm32f103::system::Stm32f103System;
+use mimop_core::{state::SaveState, time::Tick};
+use mimop_stm32f103::system::Stm32f103System;
 
 #[test]
 fn continue_mid_sleep() {
@@ -30,7 +30,7 @@ fn continue_mid_sleep() {
 
 #[test]
 fn pending_gpio_lock_survives_restore() {
-    use essiun_stm32f103::memory_map::{GPIOA_BASE, RCC_BASE};
+    use mimop_stm32f103::memory_map::{GPIOA_BASE, RCC_BASE};
     let mut s = common::program(&[0xe7fe]);
     s.cpu_write32(RCC_BASE + 0x18, 1 << 2).unwrap();
     let lock = GPIOA_BASE + 0x18;
@@ -46,7 +46,7 @@ fn pending_gpio_lock_survives_restore() {
 
 #[test]
 fn pwr_retains_configuration_while_gated() {
-    use essiun_stm32f103::memory_map::{PWR_BASE, RCC_BASE};
+    use mimop_stm32f103::memory_map::{PWR_BASE, RCC_BASE};
     let mut s = common::program(&[0xe7fe]);
     let enable = RCC_BASE + 0x1c;
     s.cpu_write32(enable, 1 << 28).unwrap();

@@ -7,9 +7,9 @@
 //! * `rcp_ops.S` — crt0 bring-up plus every non-faulting RCP assertion
 //!   (built at test time, skipped when the toolchain is missing).
 
-use essiun_rp2350::cpu::CpuState;
-use essiun_rp2350::cpu::rcp::{RCP_FALSE, RCP_TRUE, RcpCoreState, prng_output, prng_step};
-use essiun_rp2350::system::{CpuCore, FaultPolicy, Rp2350System};
+use mimop_rp2350::cpu::CpuState;
+use mimop_rp2350::cpu::rcp::{RCP_FALSE, RCP_TRUE, RcpCoreState, prng_output, prng_step};
+use mimop_rp2350::system::{CpuCore, FaultPolicy, Rp2350System};
 
 const CODE_BASE: u32 = 0x2000_0000;
 const STACK_TOP: u32 = 0x2008_0000;
@@ -175,7 +175,7 @@ fn cp7_disabled_is_no_coprocessor_even_with_salt_invalid() {
     // NOCP UsageFault (escalated to HardFault: UsageFault is disabled at
     // reset) rather than an RCP fault: the access check comes first.
     assert!(sys.step_one(), "{:?}", sys.halt_reason());
-    assert_eq!(sys.scs0.cfsr(), essiun_rp2350::scs::cfsr::NOCP);
+    assert_eq!(sys.scs0.cfsr(), mimop_rp2350::scs::cfsr::NOCP);
     assert_eq!(sys.scs0.vectactive(), 3, "HardFault taken");
     let sp = core0(&mut sys).reg.sp_main();
     assert_eq!(
@@ -397,7 +397,7 @@ fn rcp_fault_pends_nmi_on_both_cores_and_the_level_re_enters_after_return() {
     assert_eq!(sys.rcp.cores, rcp_cores, "RCP state unchanged");
     assert_eq!(
         sys.rcp.fault,
-        Some(essiun_rp2350::cpu::rcp::RcpFaultKind::CountMismatch)
+        Some(mimop_rp2350::cpu::rcp::RcpFaultKind::CountMismatch)
     );
     // No fault status: NMI is not a fault exception.
     assert_eq!((sys.scs0.cfsr(), sys.scs0.hfsr()), (0, 0));
@@ -480,7 +480,7 @@ fn bootrom_style_rcp_panic_nmi_handler_stalls() {
     assert_eq!(sys.scs0.vectactive(), 2);
     assert_eq!(
         sys.rcp.fault,
-        Some(essiun_rp2350::cpu::rcp::RcpFaultKind::Panic)
+        Some(mimop_rp2350::cpu::rcp::RcpFaultKind::Panic)
     );
     assert!(!sys.step_one());
     let reason = sys.halt_reason().unwrap();
@@ -510,7 +510,7 @@ fn rcp_nmi_ignores_primask_and_faultmask() {
 
 #[test]
 fn rcp_firmware_runs_clean() {
-    let Some(elf) = essiun_testkit::firmware::build_pico_sdk_rp2350_firmware(
+    let Some(elf) = mimop_testkit::firmware::build_pico_sdk_rp2350_firmware(
         env!("CARGO_MANIFEST_DIR"),
         "rcp_ops",
     ) else {

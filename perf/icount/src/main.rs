@@ -1,6 +1,6 @@
 //! CLI for building fixtures, measuring one workload, and running the gate.
 
-use essiun_icount::{
+use mimop_icount::{
     BUILD_RUSTC,
     baseline::{Baseline, Entry},
     callgrind, gate, workloads,
@@ -13,7 +13,7 @@ use std::{
     thread,
 };
 
-const USAGE: &str = "Usage: essiun-icount <command> [options]
+const USAGE: &str = "Usage: mimop-icount <command> [options]
 
 Commands:
   list
@@ -81,7 +81,7 @@ fn measured_symbol_diagnostic(exe: &Path) -> String {
             let text = String::from_utf8_lossy(&out.stdout);
             let hits: Vec<&str> = text
                 .lines()
-                .filter(|l| l.contains("essiun_icount_measured"))
+                .filter(|l| l.contains("mimop_icount_measured"))
                 .collect();
             format!("nm {}: {:?}", exe.display(), hits)
         }
@@ -107,7 +107,7 @@ fn measure_one(
         .arg("--collect-atstart=no")
         // The wildcard also matches a decorated name (e.g. a linker-local alias)
         // should a toolchain emit one for the measured entry point.
-        .arg("--toggle-collect=*essiun_icount_measured*")
+        .arg("--toggle-collect=*mimop_icount_measured*")
         .arg(format!("--callgrind-out-file={}", file.display()))
         .arg(exe)
         .arg("run")
@@ -377,7 +377,7 @@ fn gate_command(args: &[String]) -> Result<i32, String> {
                 row.id
             ),
             gate::Status::Improved => println!(
-                "::notice::{} improved; run essiun-icount gate --fw-dir {} --baseline {} --out-dir {} --update --only {} (in the pinned container), or copy icount-baseline.toml from icount-report",
+                "::notice::{} improved; run mimop-icount gate --fw-dir {} --baseline {} --out-dir {} --update --only {} (in the pinned container), or copy icount-baseline.toml from icount-report",
                 row.id,
                 fw.display(),
                 baseline.display(),

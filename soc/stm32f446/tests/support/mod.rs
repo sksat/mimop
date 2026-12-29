@@ -1,4 +1,4 @@
-use essiun_stm32f446::{Stm32f446System as System, memory_map::*};
+use mimop_stm32f446::{Stm32f446System as System, memory_map::*};
 
 pub fn machine(code: &[u16]) -> System {
     let mut s = System::new(None);

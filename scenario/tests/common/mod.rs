@@ -1,5 +1,5 @@
-use essiun_arduino_uno::ArduinoUnoSystem;
-use essiun_rp_pico::PicoSystem;
+use mimop_arduino_uno::ArduinoUnoSystem;
+use mimop_rp_pico::PicoSystem;
 
 pub fn pico() -> PicoSystem {
     let mut board = PicoSystem::new();

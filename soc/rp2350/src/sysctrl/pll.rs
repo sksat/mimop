@@ -1,6 +1,6 @@
 //! RP2350 PLL registers, datasheet §8.9.
 use super::xosc::XOSC_HZ;
-use essiun_rp_common::write_kind::WriteKind;
+use mimop_rp_common::write_kind::WriteKind;
 
 pub const SYS_BASE: u32 = 0x4005_0000;
 pub const USB_BASE: u32 = 0x4005_8000;

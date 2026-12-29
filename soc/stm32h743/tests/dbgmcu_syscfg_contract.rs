@@ -80,8 +80,8 @@ fn compensation_requires_csi_and_survives_clock_gating() {
 
 #[test]
 fn gpv_and_pmcr_storage() {
-    use essiun_core::state::SaveState;
-    use essiun_stm32h743::system::Stm32h743System;
+    use mimop_core::state::SaveState;
+    use mimop_stm32h743::system::Stm32h743System;
     let mut sys = Stm32h743System::new(None);
     let b = sys.bus_mut();
     w(b, R + 0xf4, 2);
@@ -127,7 +127,7 @@ fn gpv_and_pmcr_storage() {
     for a in [0x5100800c, 0x51018108, 0x510ffffc] {
         assert!(other.bus_mut().read32(&(), a).is_err());
         assert!(
-            essiun_stm32h743::silicon_map::unmodelled_reason(a)
+            mimop_stm32h743::silicon_map::unmodelled_reason(a)
                 .unwrap()
                 .contains("AXI")
         );

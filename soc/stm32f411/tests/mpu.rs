@@ -1,4 +1,4 @@
-use essiun_stm32f411::system::Stm32f411System as System;
+use mimop_stm32f411::system::Stm32f411System as System;
 
 fn new() -> System {
     System::new(None)
@@ -6,12 +6,12 @@ fn new() -> System {
 
 #[path = "../../stm32-mainline/tests/support/m4_mpu.rs"]
 mod contract;
-use essiun_stm32f411::memory_map::FLASH_SIZE;
+use mimop_stm32f411::memory_map::FLASH_SIZE;
 const UNMODELLED: u32 = 0x4000_3400;
 
 #[test]
 fn negative_execution_priority() {
-    use essiun_stm32_mainline::exception::{execution_priority, negative_priority};
+    use mimop_stm32_mainline::exception::{execution_priority, negative_priority};
     let mut s = new();
     for group in 0..8 {
         s.scs_mut()

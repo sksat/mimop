@@ -1,9 +1,9 @@
-use essiun_nucleo_l476rg::{
+use mimop_nucleo_l476rg::{
     BUTTON_PIN, BUTTON_SIGNAL, FIXED_PINS, LED_LABEL, LED_PIN, LED_SIGNAL, MCU_PACKAGE,
     MCU_USER_NAME, VCP_RX_LABEL, VCP_RX_PIN, VCP_RX_SIGNAL, VCP_TX_LABEL, VCP_TX_PIN,
     VCP_TX_SIGNAL,
 };
-use essiun_stm32l476::{
+use mimop_stm32l476::{
     af,
     gpio::{GpioPortInstance, PortId},
 };
@@ -24,7 +24,7 @@ fn source(name: &str) -> Option<String> {
             if error.kind() == std::io::ErrorKind::NotFound
                 && !root.join(".git").exists()
                 && !root.join("LICENSE").exists()
-                && std::env::var_os("ESSIUN_REQUIRE_PIN_DATA").as_deref()
+                && std::env::var_os("MIMOP_REQUIRE_PIN_DATA").as_deref()
                     != Some(std::ffi::OsStr::new("1")) =>
         {
             None
@@ -181,7 +181,7 @@ fn lqfp64_bonding() {
 
 #[test]
 fn timer_and_serial_muxes_match_package() {
-    use essiun_stm32l476::af::{SERIAL, TIMERS};
+    use mimop_stm32l476::af::{SERIAL, TIMERS};
     let Some(xml) = source("mcu/STM32L476R(C-E-G)Tx.xml") else {
         return;
     };
@@ -276,7 +276,7 @@ fn adc_inputs_match_package() {
     let mut expected = BTreeMap::new();
     for id in 1..=3 {
         for ch in 0..=18 {
-            if let Some((port, pin)) = essiun_stm32l476::adc::pad(id, ch) {
+            if let Some((port, pin)) = mimop_stm32l476::adc::pad(id, ch) {
                 expected.insert((id, ch), format!("P{port:?}{pin}"));
             }
         }
@@ -286,7 +286,7 @@ fn adc_inputs_match_package() {
 
 #[test]
 fn bus_alternate_functions_match_package() {
-    use essiun_core::bus_device::BusSignal::*;
+    use mimop_core::bus_device::BusSignal::*;
     let Some(package) = source("mcu/STM32L476R(C-E-G)Tx.xml") else {
         return;
     };
@@ -348,7 +348,7 @@ fn bus_alternate_functions_match_package() {
                 (Sda, "I2C", "SDA"),
             ] {
                 for id in 1..=3 {
-                    if let Some(af) = essiun_stm32l476::af::bus_af(port, pin, signal, id) {
+                    if let Some(af) = mimop_stm32l476::af::bus_af(port, pin, signal, id) {
                         assert!(bonded.contains(gpio.as_str()), "unbonded bus pad {gpio}");
                         model.insert((gpio.clone(), format!("{bus}{id}_{name}"), af));
                     }

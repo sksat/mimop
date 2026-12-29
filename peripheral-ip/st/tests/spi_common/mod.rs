@@ -1,9 +1,9 @@
-use essiun_core::{state::RestoreState, time::Tick};
-use essiun_peripheral_ip::spi_device::{SpiDeviceModel, SpiPort};
-use essiun_st_ip::spi::{Controller, Generation, bit::*, reg::*};
+use mimop_core::{state::RestoreState, time::Tick};
+use mimop_peripheral_ip::spi_device::{SpiDeviceModel, SpiPort};
+use mimop_st_ip::spi::{Controller, Generation, bit::*, reg::*};
 
 pub const MASTER: u32 = CR1_MSTR | CR1_SSM | CR1_SSI | CR1_SPE;
-use essiun_st_ip::spi_v2::bit::{CR2_DS_8BIT, CR2_DS_MASK, CR2_FRXTH, CR2_LDMARX, CR2_LDMATX};
+use mimop_st_ip::spi_v2::bit::{CR2_DS_8BIT, CR2_DS_MASK, CR2_FRXTH, CR2_LDMARX, CR2_LDMATX};
 pub fn loopback() -> SpiPort {
     let mut port = SpiPort::default();
     port.attach(SpiDeviceModel::Loopback, None);

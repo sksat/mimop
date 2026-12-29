@@ -1,7 +1,7 @@
 //! RP2350 USBCTRL registers and USB DPRAM.
 
 use super::reg_spec::{self, RegSpec};
-use essiun_rp_common::write_kind::WriteKind;
+use mimop_rp_common::write_kind::WriteKind;
 
 pub const REGS_BASE: u32 = 0x5011_0000;
 pub const DPRAM_BASE: u32 = 0x5010_0000;
@@ -237,9 +237,9 @@ const USB_SPECS: &[RegSpec] = &[
 
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct Usb {
-    #[serde(with = "essiun_core::state::array")]
+    #[serde(with = "mimop_core::state::array")]
     regs: [u32; 0x118 / 4],
-    #[serde(with = "essiun_core::state::array")]
+    #[serde(with = "mimop_core::state::array")]
     dpram: [u32; 1024],
     pub enabled: bool,
 }

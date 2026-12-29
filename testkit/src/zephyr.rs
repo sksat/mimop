@@ -7,7 +7,7 @@
 //!
 //! Same contract as [`crate::firmware`]: a missing submodule, SDK, Python
 //! module or build tool skips (the caller gets the reason) unless
-//! `ESSIUN_REQUIRE_ZEPHYR=1`, which panics; a present environment whose build
+//! `MIMOP_REQUIRE_ZEPHYR=1`, which panics; a present environment whose build
 //! fails always panics with the command and the log tail.
 //!
 //! Build outputs are cached under `<target>/zephyr/<slug>-<key>/`. Untracked
@@ -71,21 +71,21 @@ pub struct ZephyrOptions<'a> {
 }
 
 fn required() -> bool {
-    std::env::var("ESSIUN_REQUIRE_ZEPHYR").as_deref() == Ok("1")
+    std::env::var("MIMOP_REQUIRE_ZEPHYR").as_deref() == Ok("1")
 }
 
 impl ZephyrEnv {
     /// Detect the environment. `Err` carries the reason the build is not
-    /// possible here; under `ESSIUN_REQUIRE_ZEPHYR=1` this panics instead.
+    /// possible here; under `MIMOP_REQUIRE_ZEPHYR=1` this panics instead.
     pub fn detect(manifest_dir: &str) -> Result<Self, String> {
         Self::detect_inner(manifest_dir).map_err(|reason| {
             let reason = format!(
                 "{reason}; see DESIGN.md (Zephyr test layer): git submodule update --init \
                  third_party/zephyr third_party/zephyr-modules, scripts/zephyr-sdk.sh, \
-                 ESSIUN_ZEPHYR_SDK and ESSIUN_ZEPHYR_PYTHON"
+                 MIMOP_ZEPHYR_SDK and MIMOP_ZEPHYR_PYTHON"
             );
             if required() {
-                panic!("ESSIUN_REQUIRE_ZEPHYR=1 but {reason}");
+                panic!("MIMOP_REQUIRE_ZEPHYR=1 but {reason}");
             }
             reason
         })
@@ -104,16 +104,16 @@ impl ZephyrEnv {
         if let Some(missing) = modules.iter().find(|m| !m.join("zephyr").is_dir()) {
             return Err(format!("{} is not initialised", missing.display()));
         }
-        let sdk = std::env::var_os("ESSIUN_ZEPHYR_SDK")
+        let sdk = std::env::var_os("MIMOP_ZEPHYR_SDK")
             .or_else(|| std::env::var_os("ZEPHYR_SDK_INSTALL_DIR"))
             .map(PathBuf::from)
-            .ok_or("ESSIUN_ZEPHYR_SDK (Zephyr SDK 1.0.1) is not set")?;
+            .ok_or("MIMOP_ZEPHYR_SDK (Zephyr SDK 1.0.1) is not set")?;
         let gcc = sdk.join("gnu/arm-zephyr-eabi/bin/arm-zephyr-eabi-gcc");
         let gcc_version = tool_output(Command::new(&gcc).arg("--version"))
             .ok_or_else(|| format!("{} does not run", gcc.display()))?;
         let sdk_version = std::fs::read_to_string(sdk.join("sdk_version"))
             .map_err(|e| format!("{}: {e}", sdk.join("sdk_version").display()))?;
-        let python = std::env::var_os("ESSIUN_ZEPHYR_PYTHON")
+        let python = std::env::var_os("MIMOP_ZEPHYR_PYTHON")
             .map(PathBuf::from)
             .unwrap_or_else(|| "python3".into());
         let probe = format!("import {}", PYTHON_MODULES.join(", "));

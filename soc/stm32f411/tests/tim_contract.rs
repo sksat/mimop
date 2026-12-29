@@ -1,5 +1,5 @@
-use essiun_core::{bus::BusAccessor, time::Tick};
-use essiun_stm32f411::{
+use mimop_core::{bus::BusAccessor, time::Tick};
+use mimop_stm32f411::{
     bus::Stm32f411Bus,
     tim::{Tim, TimId, reg},
 };
@@ -501,7 +501,7 @@ fn tim1_shared_lines_or_each_timer_source() {
 
 #[test]
 fn tim1_software_events_reach_nvic_lines_at_system_boundary() {
-    use essiun_stm32f411::system::Stm32f411System;
+    use mimop_stm32f411::system::Stm32f411System;
 
     for (flag, irq) in [(1 << 7, 24), (1 << 6, 26), (1 << 5, 26)] {
         let mut s = Stm32f411System::new(None);

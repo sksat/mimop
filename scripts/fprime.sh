@@ -19,7 +19,7 @@ while (($#)); do
         *) echo "unknown argument: $1" >&2; usage; exit 2 ;;
     esac
 done
-out=${out:-"${XDG_CACHE_HOME:-$HOME/.cache}/essiun/fprime-${fprime_sha:0:12}-${zephyr_sha:0:12}"}
+out=${out:-"${XDG_CACHE_HOME:-$HOME/.cache}/mimop/fprime-${fprime_sha:0:12}-${zephyr_sha:0:12}"}
 while [[ "$out" == */ && "$out" != / ]]; do out=${out%/}; done
 
 leftovers=()
@@ -78,4 +78,4 @@ else
     mv -T -- "$work" "$out"
     trap - EXIT
 fi
-echo "export ESSIUN_FPRIME=$out"
+echo "export MIMOP_FPRIME=$out"

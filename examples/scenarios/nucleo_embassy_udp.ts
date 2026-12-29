@@ -1,7 +1,7 @@
-// essiun run udp_echo --board nucleo-h743zi2 --scenario examples/scenarios/nucleo_embassy_udp.ts
+// mimop run udp_echo --board nucleo-h743zi2 --scenario examples/scenarios/nucleo_embassy_udp.ts
 // Build udp_echo with cargo build --release in board/nucleo-h743zi2/tests/firmware-embassy-eth.
 // The ELF is in target/thumbv7em-none-eabihf/release/ there.
-import type { Scenario } from "essiun-scenario";
+import type { Scenario } from "mimop-scenario";
 
 export default async function (s: Scenario<"nucleo-h743zi2" | "nucleo-h753zi">) {
   const host = { mac: "02:00:00:00:00:02", ip: "192.168.1.1", port: 4660 };

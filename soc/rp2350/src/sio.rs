@@ -57,7 +57,7 @@
 //! implemented. The Cortex-M33 has hardware divide, so RP2040's SIO
 //! divider has no RP2350 counterpart at all.
 
-use essiun_rp_common::gpio::GpioState;
+use mimop_rp_common::gpio::GpioState;
 
 /// Capacity of each inter-core FIFO direction. The hardware spec (and the
 /// RP2040 sibling implementation) both fix this at 4 words.
@@ -382,12 +382,12 @@ impl Sio {
     }
 }
 
-impl essiun_core::state::RestoreState for InterCoreFifo {
-    fn validate_restored(&self) -> Result<(), essiun_core::state::StateError> {
+impl mimop_core::state::RestoreState for InterCoreFifo {
+    fn validate_restored(&self) -> Result<(), mimop_core::state::StateError> {
         if self.valid_saved_state() {
             Ok(())
         } else {
-            Err(essiun_core::state::StateError::InvalidState(
+            Err(mimop_core::state::StateError::InvalidState(
                 "InterCoreFifo state".into(),
             ))
         }

@@ -1,5 +1,5 @@
 use super::*;
-use essiun_stm32_mainline::{
+use mimop_stm32_mainline::{
     bus::MainlineBus,
     elf::{ElfError, ElfTarget},
 };

@@ -1,5 +1,5 @@
-use essiun_core::bus::{BusAccessor, BusError};
-use essiun_stm32f103::{bus::Stm32f103Bus, memory_map::*};
+use mimop_core::bus::{BusAccessor, BusError};
+use mimop_stm32f103::{bus::Stm32f103Bus, memory_map::*};
 #[test]
 fn c8_extents_and_boot_alias() {
     let mut b = Stm32f103Bus::new(None);
@@ -28,11 +28,11 @@ fn c8_extents_and_boot_alias() {
 
 #[test]
 fn restore_preserves_swj_wire_deadlines_and_exti_baseline() {
-    use essiun_core::{
+    use mimop_core::{
         state::{RestoreState, StateMeta, decode_state, encode_state},
         time::Tick,
     };
-    use essiun_stm32f103::gpio::{PinDrive, PortId::A};
+    use mimop_stm32f103::gpio::{PinDrive, PortId::A};
     let mut b = Stm32f103Bus::new(None);
     for (address, value) in [
         (RCC_BASE + 24, 0x4005),

@@ -1,10 +1,10 @@
-pub use essiun_core::debug::DebugState;
+pub use mimop_core::debug::DebugState;
 
 /// Mainline STM32s share the ELF loader's writable memory windows, including aliases.
 #[macro_export]
 macro_rules! impl_mainline_debug {
     ([$($bounds:tt)*] $system:ty, $count:expr) => {
-        essiun_cortex_m::impl_cortex_m_debug!([$($bounds)*] $system, mainline, $count);
+        mimop_cortex_m::impl_cortex_m_debug!([$($bounds)*] $system, mainline, $count);
         impl $($bounds)* $system {
             pub(super) fn debug_read_mapped_word(&mut self, a: u32) -> Option<u32> {
                 match a {

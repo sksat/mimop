@@ -1,8 +1,8 @@
 //! RP2040 architectural state; the payload schema version is tracked separately.
 
-use essiun_core::board::{FaultPolicy, LockupReport};
-use essiun_core::time::Tick;
-use essiun_rp_common::errata::{ChipVariant, ErrataSet};
+use mimop_core::board::{FaultPolicy, LockupReport};
+use mimop_core::time::Tick;
+use mimop_rp_common::errata::{ChipVariant, ErrataSet};
 
 use crate::bus::ArbitratedBus;
 use crate::core::Core;
@@ -24,7 +24,7 @@ pub struct Rp2040State {
     pub(crate) image_loaded: bool,
     pub(crate) core0: Core,
     pub(crate) core1: Core,
-    pub(crate) lenient_mmio: Option<essiun_core::lenient_mmio::LenientMmioState>,
+    pub(crate) lenient_mmio: Option<mimop_core::lenient_mmio::LenientMmioState>,
     pub(crate) bus: ArbitratedBus,
     pub(crate) periph: Peripherals,
     pub(crate) dma: DmaController,
@@ -38,7 +38,7 @@ pub struct Rp2040State {
     pub(crate) fault_policy: FaultPolicy,
     pub(crate) lockup_report: Option<LockupReport>,
     pub(crate) halt_reason: Option<String>,
-    pub(crate) boot_protocol: essiun_rp_common::multicore::Core1BootProtocol,
+    pub(crate) boot_protocol: mimop_rp_common::multicore::Core1BootProtocol,
     pub(crate) rom_send: Option<RomSend>,
     pub(crate) pending_exception_entry: [bool; 2],
     pub(crate) debug_halted: [bool; 2],
@@ -58,10 +58,10 @@ impl Rp2040State {
 impl crate::system::Rp2040System {
     pub fn state_boot_rom_sha256(
         bytes: &[u8],
-    ) -> Result<Option<[u8; 32]>, essiun_core::state::StateError> {
-        let (_, state) = essiun_core::state::decode_state::<crate::state::Rp2040State>(
+    ) -> Result<Option<[u8; 32]>, mimop_core::state::StateError> {
+        let (_, state) = mimop_core::state::decode_state::<crate::state::Rp2040State>(
             bytes,
-            "essiun-rp2040",
+            "mimop-rp2040",
             RP2040_STATE_SCHEMA_VERSION,
         )?;
         Ok(state.boot_rom_sha256)
@@ -70,9 +70,9 @@ impl crate::system::Rp2040System {
 
 #[cfg(test)]
 mod tests {
-    use essiun_core::board::MmioPolicy;
-    use essiun_core::state::SaveState;
-    use essiun_core::state::StateError;
+    use mimop_core::board::MmioPolicy;
+    use mimop_core::state::SaveState;
+    use mimop_core::state::StateError;
 
     #[test]
     fn state_boot_requirement_peek() {
@@ -97,7 +97,7 @@ mod tests {
     #[test]
     fn rejects_wrong_io_bank_geometry() {
         let mut state = crate::system::Rp2040System::new().to_state();
-        state.periph.io_bank0 = essiun_rp_common::io_bank::IoBank0::new(0x4001_4000, 29);
+        state.periph.io_bank0 = mimop_rp_common::io_bank::IoBank0::new(0x4001_4000, 29);
         assert!(matches!(
             crate::system::Rp2040System::from_state(state, None),
             Err(StateError::InvalidState(_))
@@ -131,7 +131,7 @@ mod tests {
         original
             .load_flash_bytes(0x1000_0100, &[0x12, 0x34])
             .unwrap();
-        original.run_until(essiun_core::time::Tick(100));
+        original.run_until(mimop_core::time::Tick(100));
         assert!(!original.is_halted());
         let bytes = original.save_state().unwrap();
         let mut restored = crate::system::Rp2040System::new();
@@ -140,8 +140,8 @@ mod tests {
         assert_eq!(restored.save_state().unwrap(), bytes);
         assert!(matches!(restored.boot_mode(), BootMode::RomFlash(_)));
         assert!(restored.set_boot_mode(BootMode::DirectElf).is_err());
-        original.run_until(essiun_core::time::Tick(200));
-        restored.run_until(essiun_core::time::Tick(200));
+        original.run_until(mimop_core::time::Tick(200));
+        restored.run_until(mimop_core::time::Tick(200));
         assert_eq!(
             restored.save_state().unwrap(),
             original.save_state().unwrap()
@@ -156,7 +156,7 @@ mod tests {
             .set_boot_mode(BootMode::RomFlash(rom.clone()))
             .unwrap();
         system.set_mmio_policy(MmioPolicy::Lenient);
-        system.run_until(essiun_core::time::Tick(10));
+        system.run_until(mimop_core::time::Tick(10));
         system
             .bus
             .sram_mut()
@@ -191,8 +191,8 @@ mod tests {
         assert_eq!(fork.lenient_mmio_warnings().len(), 2);
         assert_eq!(restored.lenient_mmio_warnings(), warnings);
         assert_eq!(restored.save_state().unwrap(), bytes);
-        original.run_until(essiun_core::time::Tick(100));
-        restored.run_until(essiun_core::time::Tick(100));
+        original.run_until(mimop_core::time::Tick(100));
+        restored.run_until(mimop_core::time::Tick(100));
         assert_eq!(
             restored.save_state().unwrap(),
             original.save_state().unwrap()
@@ -327,10 +327,10 @@ mod tests {
 
 #[cfg(test)]
 mod lenient_state_tests {
-    use essiun_core::lenient_mmio::{
+    use mimop_core::lenient_mmio::{
         LenientMmioState, LenientMmioWarningState, MmioAccessDirection, MmioPolicy,
     };
-    use essiun_core::state::{SaveState, StateError, StateMeta, encode_state};
+    use mimop_core::state::{SaveState, StateError, StateMeta, encode_state};
 
     #[test]
     fn corrupt_lenient_records_leave_target_unchanged() {
@@ -363,7 +363,7 @@ mod lenient_state_tests {
             let variant = postcard::to_allocvec(&state.variant).unwrap();
             let bytes = encode_state(
                 StateMeta {
-                    id: "essiun-rp2040",
+                    id: "mimop-rp2040",
                     variant: &variant,
                     schema_version: super::RP2040_STATE_SCHEMA_VERSION,
                     firmware_fingerprint: None,
@@ -391,7 +391,7 @@ mod lenient_state_tests {
         let variant = postcard::to_allocvec(&state.variant).unwrap();
         let bytes = encode_state(
             StateMeta {
-                id: "essiun-rp2040",
+                id: "mimop-rp2040",
                 variant: &variant,
                 schema_version: super::RP2040_STATE_SCHEMA_VERSION,
                 firmware_fingerprint: None,

@@ -1,6 +1,6 @@
-use essiun_core::state::SaveState;
-use essiun_core::time::Tick;
-use essiun_rp2040::system::Rp2040System;
+use mimop_core::state::SaveState;
+use mimop_core::time::Tick;
+use mimop_rp2040::system::Rp2040System;
 use proptest::prelude::*;
 
 fn loop_firmware() -> Rp2040System {
@@ -55,9 +55,9 @@ fn pending_irq_firmware() -> Rp2040System {
 
 #[test]
 fn variant_and_e1_override_continue_after_restore() {
-    use essiun_rp_common::errata::{Package, Rp2040Stepping, Stepping};
-    use essiun_rp2040::bus::WriteKind;
-    use essiun_rp2040::errata::{ChipVariant, ErrataConfig, Override, RP2040_E1};
+    use mimop_rp_common::errata::{Package, Rp2040Stepping, Stepping};
+    use mimop_rp2040::bus::WriteKind;
+    use mimop_rp2040::errata::{ChipVariant, ErrataConfig, Override, RP2040_E1};
     let variant = ChipVariant::new(Stepping::Rp2040(Rp2040Stepping::B0), Package::Qfn56).unwrap();
     let make = || {
         let mut sys = Rp2040System::with_errata(
@@ -120,7 +120,7 @@ fn sram_loop_continues_after_restore() {
 
 #[test]
 fn debug_halt_survives_restore() {
-    use essiun_core::debug::DebugTarget;
+    use mimop_core::debug::DebugTarget;
     // The watchdog's PAUSE_DBG view and the core run state follow the debug
     // halt; a restore that dropped the halt alone would resume a core whose
     // peripherals still treat it as halted.
@@ -227,8 +227,8 @@ fn continuation(make: impl Fn() -> Rp2040System, split: u64, end: u64, stepped: 
         reference.current_tick, restored.current_tick,
         "tick at split {split}"
     );
-    let mut reference_snapshots = essiun_rp2040::snapshot::SnapshotRecorder::new();
-    let mut restored_snapshots = essiun_rp2040::snapshot::SnapshotRecorder::new();
+    let mut reference_snapshots = mimop_rp2040::snapshot::SnapshotRecorder::new();
+    let mut restored_snapshots = mimop_rp2040::snapshot::SnapshotRecorder::new();
     reference_snapshots.capture(&reference, "end");
     restored_snapshots.capture(&restored, "end");
     assert_eq!(
@@ -340,12 +340,12 @@ fn firmware_continuations() {
     ];
     for (name, c, end) in fixtures {
         let elf = if c {
-            essiun_testkit::firmware::build_c(env!("CARGO_MANIFEST_DIR"), name)
+            mimop_testkit::firmware::build_c(env!("CARGO_MANIFEST_DIR"), name)
         } else {
-            essiun_testkit::firmware::build_asm(env!("CARGO_MANIFEST_DIR"), name)
+            mimop_testkit::firmware::build_asm(env!("CARGO_MANIFEST_DIR"), name)
         };
         let Some(elf) = elf else {
-            essiun_testkit::toolchain::require_toolchain_or_skip(
+            mimop_testkit::toolchain::require_toolchain_or_skip(
                 "ARM firmware toolchain unavailable",
             );
             return;

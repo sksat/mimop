@@ -1,6 +1,6 @@
 //! Output reference, output stage, and transition deadline (RM0383 §§12–14).
 use super::{Tim, TimInstance, reg};
-use essiun_core::time::Tick;
+use mimop_core::time::Tick;
 
 impl<I: TimInstance> Tim<I> {
     pub(super) fn rebuild_ocref_mask(&mut self) {

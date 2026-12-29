@@ -1,10 +1,10 @@
-use essiun_core::board::{BoardControl, BoardSystem};
-use essiun_core::state::SaveState;
-use essiun_core::time::Tick;
-use essiun_nucleo_f446re::NucleoF446reSystem as Board;
-use essiun_stm32f446 as soc;
-use essiun_testkit::firmware::build_f446_freertos as build_freertos;
-use essiun_testkit::firmware_pins::{KnownBuild, check};
+use mimop_core::board::{BoardControl, BoardSystem};
+use mimop_core::state::SaveState;
+use mimop_core::time::Tick;
+use mimop_nucleo_f446re::NucleoF446reSystem as Board;
+use mimop_stm32f446 as soc;
+use mimop_testkit::firmware::build_f446_freertos as build_freertos;
+use mimop_testkit::firmware_pins::{KnownBuild, check};
 use soc::{gpio::PortId, snapshot::Stm32f446Snapshot as Snapshot};
 use std::sync::OnceLock;
 

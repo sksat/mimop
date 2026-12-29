@@ -1,9 +1,9 @@
 //! XiaoRp2350System board state.
 use crate::XiaoRp2350System;
-use essiun_core::board_io::GpioDrive;
-use essiun_core::state::{SaveState, StateCodec, StateError, decode_state, encode_state_with};
-use essiun_rp2350::state::Rp2350State;
-use essiun_rp2350::system::Rp2350System;
+use mimop_core::board_io::GpioDrive;
+use mimop_core::state::{SaveState, StateCodec, StateError, decode_state, encode_state_with};
+use mimop_rp2350::state::Rp2350State;
+use mimop_rp2350::system::Rp2350System;
 
 const BOARD_ID: &str = "xiao-rp2350";
 const SCHEMA_VERSION: u32 = 3;
@@ -32,9 +32,9 @@ impl SaveState for XiaoRp2350System {
             host_adc,
         } = self;
         encode_state_with(
-            essiun_core::state::StateMeta {
+            mimop_core::state::StateMeta {
                 id: BOARD_ID,
-                variant: &essiun_core::state::variant_bytes(&system.variant())?,
+                variant: &mimop_core::state::variant_bytes(&system.variant())?,
                 schema_version: SCHEMA_VERSION,
                 firmware_fingerprint: *firmware_fingerprint,
             },
@@ -57,8 +57,8 @@ impl SaveState for XiaoRp2350System {
             host_adc,
         } = state;
         let rom = match self.system.boot_mode() {
-            essiun_rp2350::bootrom::BootMode::RomFlash(rom) => Some(rom),
-            essiun_rp2350::bootrom::BootMode::DirectElf => None,
+            mimop_rp2350::bootrom::BootMode::RomFlash(rom) => Some(rom),
+            mimop_rp2350::bootrom::BootMode::DirectElf => None,
         };
         let system = Rp2350System::from_state_with_rom(soc, rom)?;
         *self = Self {
@@ -79,9 +79,9 @@ impl XiaoRp2350System {
         let bytes = self.save_state()?;
         let mut fork = Self::with_errata(self.system.errata_config())
             .map_err(|e| StateError::InvalidState(e.to_string()))?;
-        if let essiun_rp2350::bootrom::BootMode::RomFlash(rom) = self.system.boot_mode() {
+        if let mimop_rp2350::bootrom::BootMode::RomFlash(rom) = self.system.boot_mode() {
             fork.system
-                .set_boot_mode(essiun_rp2350::bootrom::BootMode::RomFlash(rom.clone()))
+                .set_boot_mode(mimop_rp2350::bootrom::BootMode::RomFlash(rom.clone()))
                 .map_err(StateError::InvalidState)?;
         }
         fork.restore_state(&bytes)?;
@@ -92,7 +92,7 @@ impl XiaoRp2350System {
 #[cfg(test)]
 mod format_tests {
     use super::*;
-    use essiun_core::state::{firmware_fingerprint, state_payload_bytes};
+    use mimop_core::state::{firmware_fingerprint, state_payload_bytes};
 
     #[test]
     fn default_payload_hash() {
@@ -113,11 +113,11 @@ mod format_tests {
         let mut source = XiaoRp2350System::new();
         source.set_firmware_fingerprint(Some([7; 32]));
         let bytes = source.save_state().unwrap();
-        let header = essiun_core::state::peek_state_header(&bytes).unwrap();
+        let header = mimop_core::state::peek_state_header(&bytes).unwrap();
         assert_eq!(header.firmware_fingerprint, Some([7; 32]));
         assert_eq!(
             header.variant,
-            essiun_core::state::variant_bytes(&source.system.variant()).unwrap()
+            mimop_core::state::variant_bytes(&source.system.variant()).unwrap()
         );
         let mut restored = XiaoRp2350System::new();
         restored.restore_state(&bytes).unwrap();
@@ -134,11 +134,11 @@ mod format_tests {
             .bus
             .sram_mut()
             .load(base, &[0x40, 0x1c, 0xfd, 0xe7]);
-        if let essiun_rp2350::system::CpuCore::Arm(cpu) = &mut board.system.core0 {
+        if let mimop_rp2350::system::CpuCore::Arm(cpu) = &mut board.system.core0 {
             cpu.reg.set_pc(base);
             cpu.reg.set_sp_main(0x2008_0000);
         }
-        board.system.run_until(essiun_core::time::Tick(100));
+        board.system.run_until(mimop_core::time::Tick(100));
         let bytes = board.save_state().unwrap();
         let hash = firmware_fingerprint(&state_payload_bytes(&bytes).unwrap())
             .iter()

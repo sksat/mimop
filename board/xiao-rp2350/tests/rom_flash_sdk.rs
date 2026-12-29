@@ -1,10 +1,10 @@
-use essiun_core::board::BoardSystem;
-use essiun_core::time::Tick;
-use essiun_rp_common::errata::{Package, Rp2350Stepping, Stepping};
-use essiun_rp2350::bootrom::{BootMode, BootRom};
-use essiun_rp2350::errata::{ChipVariant, ErrataConfig};
-use essiun_testkit::firmware::{PICO_SDK_HELLO_SERIAL_LINE, build_pico_sdk_rp2350};
-use essiun_xiao_rp2350::XiaoRp2350System;
+use mimop_core::board::BoardSystem;
+use mimop_core::time::Tick;
+use mimop_rp_common::errata::{Package, Rp2350Stepping, Stepping};
+use mimop_rp2350::bootrom::{BootMode, BootRom};
+use mimop_rp2350::errata::{ChipVariant, ErrataConfig};
+use mimop_testkit::firmware::{PICO_SDK_HELLO_SERIAL_LINE, build_pico_sdk_rp2350};
+use mimop_xiao_rp2350::XiaoRp2350System;
 
 fn board_with_rom(rom: BootRom) -> XiaoRp2350System {
     let stepping = match rom.version() {
@@ -20,7 +20,7 @@ fn board_with_rom(rom: BootRom) -> XiaoRp2350System {
 }
 
 fn synthetic_board(elf: &[u8]) -> XiaoRp2350System {
-    let mut bytes = essiun_rp2350::bootrom::ROM_IMAGE.to_vec();
+    let mut bytes = mimop_rp2350::bootrom::ROM_IMAGE.to_vec();
     bytes[..4].copy_from_slice(&0x2008_2000u32.to_le_bytes());
     bytes[4..8].copy_from_slice(&0x601u32.to_le_bytes());
     bytes[0x600..0x602].copy_from_slice(&0xe7feu16.to_le_bytes());
@@ -66,7 +66,7 @@ fn synthetic_rom_blink_has_led_edges() {
 
 #[test]
 fn stock_sdk_hello_serial_matches_direct_elf_after_real_rom() {
-    let Some(path) = essiun_testkit::bootrom::supplied_rp2350_rom() else {
+    let Some(path) = mimop_testkit::bootrom::supplied_rp2350_rom() else {
         return;
     };
     let Some(fw) = build_pico_sdk_rp2350(env!("CARGO_MANIFEST_DIR")) else {
@@ -118,7 +118,7 @@ fn blink_edges(mut board: XiaoRp2350System) -> Vec<(u64, bool)> {
 
 #[test]
 fn stock_sdk_blink_edges_match_direct_elf_after_real_rom() {
-    let Some(path) = essiun_testkit::bootrom::supplied_rp2350_rom() else {
+    let Some(path) = mimop_testkit::bootrom::supplied_rp2350_rom() else {
         return;
     };
     let Some(fw) = build_pico_sdk_rp2350(env!("CARGO_MANIFEST_DIR")) else {

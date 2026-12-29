@@ -1,7 +1,7 @@
 mod common;
 use common::*;
-use essiun_core::{state::SaveState, time::Tick};
-use essiun_stm32h743::{Part, system::Stm32h743System as System};
+use mimop_core::{state::SaveState, time::Tick};
+use mimop_stm32h743::{Part, system::Stm32h743System as System};
 const C: u32 = 0x48021000;
 #[test]
 fn combined_deadline_and_hpre() {
@@ -75,7 +75,7 @@ fn dma_backpressure_irq_and_restore() {
 }
 #[test]
 fn sleep_and_stop() {
-    use essiun_stm32h743::{gpio::PortId, sleep::PowerState};
+    use mimop_stm32h743::{gpio::PortId, sleep::PowerState};
     for (deep, lpen) in [(false, true), (false, false), (true, true)] {
         let mut s = program_on(System::with_part(Part::H753, None), &[0xbf30, 0xe7fe]);
         for (a, v) in [

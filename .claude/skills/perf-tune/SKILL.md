@@ -1,7 +1,7 @@
 ---
 name: perf-tune
 description: |
-  essiun エミュレータのパフォーマンスチューニングワークフロー。
+  mimop エミュレータのパフォーマンスチューニングワークフロー。
   flamegraph でボトルネックを特定し、TDD で1つずつ最適化し、
   criterion ベンチマークと perf regression テストで効果を計測する。
   「パフォーマンスチューニング」「速度改善」「ボトルネック調査」
@@ -9,7 +9,7 @@ description: |
   発話で使うこと。perf/flamegraph/criterion に関する質問でも発火する。
 ---
 
-# essiun パフォーマンスチューニング
+# mimop パフォーマンスチューニング
 
 ## 原則
 
@@ -23,17 +23,17 @@ description: |
 ### Phase 1: プロファイル
 
 **重要**: criterion ベンチマークバイナリを直接 perf にかけるとサンプルが `ld-linux` に誤帰属される。
-必ず **essiun** (CLI) を profiling プロファイルでビルドし、ファームウェア実行をプロファイルすること。
+必ず **mimop** (CLI) を profiling プロファイルでビルドし、ファームウェア実行をプロファイルすること。
 
 1. profiling プロファイルでビルド（`debug = true` + 最適化あり）:
    ```bash
-   cargo build --profile profiling -p essiun
+   cargo build --profile profiling -p mimop
    ```
 
 2. perf record で計測データを取得（`--timeout` を十分大きくしてサンプル数を確保）:
    ```bash
    perf record -F 9999 -g --call-graph dwarf -o perf.data -- \
-     target/profiling/essiun run soc/rp2040/tests/firmware/blink_simple.elf --timeout 200000000
+     target/profiling/mimop run soc/rp2040/tests/firmware/blink_simple.elf --timeout 200000000
    ```
    - `-F 9999`: サンプリング周波数を高く設定
    - **`--timeout` は仮想 tick 数**（壁時計 ms ではない）。2億 tick ≈ 数秒の実行
@@ -52,14 +52,14 @@ description: |
    LTO + codegen-units=1 により関数は `step_one` にインライン化されるが、
    perf report は DWARF 情報から `(inlined)` としてインライン元を正しく表示する。
    **注意**: `--sort=sym` だけだとインライン関数が見えない。`--sort=dso,sym` を使うこと。
-   **注意**: essiun は `default = ["profile"]` でプロファイルカウンタが有効。
+   **注意**: mimop は `default = ["profile"]` でプロファイルカウンタが有効。
    CLI の perf プロファイルには ~2-3% のカウンタオーバーヘッドが乗る
    （criterion ベンチ・perf_regression テストには乗らない）。
 
 4. flamegraph を生成（オプション）:
    ```bash
    perf script -i perf.data | inferno-collapse-perf | \
-     inferno-flamegraph --title "essiun profile" > /tmp/essiun-flamegraph.svg
+     inferno-flamegraph --title "mimop profile" > /tmp/mimop-flamegraph.svg
    ```
 
 5. ホットスポットの分析結果を報告する。
@@ -69,7 +69,7 @@ description: |
 
 - **criterion バイナリを直接 perf にかけない**: criterion のフォーク/イテレーション制御が perf のアドレスマッピングを壊し、サンプルが `ld-linux-x86-64.so.2` に誤帰属される
 - **`cargo flamegraph --bench` も同様の問題**: gnuplot サブプロセス等が計測に混入する
-- **正しい方法**: `essiun` の `run` コマンドでファームウェアを実行し、そのプロセスを perf で計測する
+- **正しい方法**: `mimop` の `run` コマンドでファームウェアを実行し、そのプロセスを perf で計測する
 - **サンプル数**: 57 サンプルでもインライン関数レベルの self% は十分信頼できる（±2-3%程度の誤差）
 
 ### Phase 2: 最適化対象の選定
@@ -92,7 +92,7 @@ description: |
 2. **最適化不変条件テスト**: 最適化の fast-path が正しく機能することを検証するテストを追加する（後述）
 3. **Red 確認**: テストがコンパイルエラーまたは失敗することを確認
 4. **実装**: 最小限の変更で最適化を実装
-5. **Green 確認**: `cargo test -p essiun-rp2040` で全テスト pass を確認
+5. **Green 確認**: `cargo test -p mimop-rp2040` で全テスト pass を確認
 6. **fmt/clippy**: `cargo fmt && cargo clippy` を実行
 
 ### Phase 4: 計測
@@ -104,7 +104,7 @@ description: |
 
 2. **perf regression テスト**を実行:
    ```bash
-   cargo test --release -p essiun-rp2040 --test perf_regression
+   cargo test --release -p mimop-rp2040 --test perf_regression
    ```
 
 3. 計測結果をユーザーに報告する。以下の形式で:
@@ -118,7 +118,7 @@ description: |
 5. **board/CLI 層の最適化は SoC criterion ベンチに乗らない**ことに注意
    （ベンチは `Rp2040System` を直接呼ぶ）。その場合は CLI wall-clock で計測する:
    `git stash` で before を3回、戻して after を3回、
-   `target/profiling/essiun run ... --timeout 1000000000`（≈20秒）の中央値を比較。
+   `target/profiling/mimop run ... --timeout 1000000000`（≈20秒）の中央値を比較。
 
 ### Phase 5: リバート判断
 

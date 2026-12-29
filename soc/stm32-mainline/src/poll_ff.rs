@@ -1,10 +1,10 @@
 //! Conservative single-core polling-lap proof for run_until.
 use crate::{MainlineChip, bus::MainlineBus, scs::Scs};
-use essiun_core::{
+use mimop_core::{
     bus::{AccessWidth, BusAccessKind, BusAccessor, BusError},
     time::Tick,
 };
-use essiun_cortex_m::mainline::{
+use mimop_cortex_m::mainline::{
     MainlineProfile,
     decode_cache::{DecodeCache, InsnFlags},
     execute::FusedState,
@@ -32,7 +32,7 @@ pub fn poll_value<B: MainlineBus>(
     if B::BIT_BAND && (0x4200_0000..0x4400_0000).contains(&address) {
         let alias = address - 0x4200_0000;
         let target = 0x4000_0000 + (alias >> 5);
-        let bytes = essiun_core::bus::width_bytes(width);
+        let bytes = mimop_core::bus::width_bytes(width);
         let aligned = target & !(bytes - 1);
         let bit = (target - aligned) * 8 + ((alias >> 2) & 7);
         let (word, valid) = bus.poll_value(aligned, width, now)?;
@@ -49,7 +49,7 @@ pub fn is_poll_register<B: MainlineBus>(bus: &B, address: u32, width: AccessWidt
     if B::BIT_BAND && (0x4200_0000..0x4400_0000).contains(&address) {
         let alias = address - 0x4200_0000;
         let target = 0x4000_0000 + (alias >> 5);
-        let bytes = essiun_core::bus::width_bytes(width);
+        let bytes = mimop_core::bus::width_bytes(width);
         return bus.is_poll_register(target & !(bytes - 1), width);
     }
     bus.is_poll_register(address, width)
@@ -131,7 +131,7 @@ struct Probe<'a, B: MainlineBus> {
 }
 impl<B: MainlineBus> Probe<'_, B> {
     fn read(&mut self, a: u32, w: AccessWidth) -> Result<u32, BusError> {
-        let size = essiun_core::bus::width_bytes(w) as usize;
+        let size = mimop_core::bus::width_bytes(w) as usize;
         if let Some(value) = self.bus.peek(a, size) {
             return Ok(value);
         }
@@ -195,7 +195,7 @@ impl<B: MainlineBus> BusAccessor<()> for Probe<'_, B> {
         if kind == BusAccessKind::Read
             && (self
                 .bus
-                .peek(a, essiun_core::bus::width_bytes(w) as usize)
+                .peek(a, mimop_core::bus::width_bytes(w) as usize)
                 .is_some()
                 || sram_alias
                 || poll_value(self.bus, self.scs, a, w, self.now).is_some())
@@ -267,7 +267,7 @@ where
         probe.now = Tick(now.0 + i);
         let had_read = probe.read.is_some();
         let outcome =
-            essiun_cortex_m::mainline::fused::execute_one_cached_classified::<false, _, _, _>(
+            mimop_cortex_m::mainline::fused::execute_one_cached_classified::<false, _, _, _>(
                 &mut sim,
                 &mut probe,
                 &(),
@@ -283,7 +283,7 @@ where
             || sim.wfe_requested
             || sim.wfi_requested
             || sim.sev_requested
-            || essiun_cortex_m::mainline::exc_return::is_exc_return(sim.pc())
+            || mimop_cortex_m::mainline::exc_return::is_exc_return(sim.pc())
         {
             break;
         }

@@ -1,15 +1,15 @@
 use std::sync::OnceLock;
 use std::time::Instant;
 
-use essiun_core::board::{BoardControl, BoardSystem};
-use essiun_core::board_io::BoardInput;
-use essiun_core::defmt_bridge::DefmtDecoder;
-use essiun_core::rtt_poller::{RttPoller, RttScanRange};
-use essiun_core::time::Tick;
-use essiun_nucleo_f411re::NucleoF411reSystem;
-use essiun_stm32f411::gpio::PortId;
-use essiun_testkit::firmware::{F411EmbassyElfs, build_f411_embassy};
-use essiun_testkit::firmware_pins::{KnownBuild, check as check_pin};
+use mimop_core::board::{BoardControl, BoardSystem};
+use mimop_core::board_io::BoardInput;
+use mimop_core::defmt_bridge::DefmtDecoder;
+use mimop_core::rtt_poller::{RttPoller, RttScanRange};
+use mimop_core::time::Tick;
+use mimop_nucleo_f411re::NucleoF411reSystem;
+use mimop_stm32f411::gpio::PortId;
+use mimop_testkit::firmware::{F411EmbassyElfs, build_f411_embassy};
+use mimop_testkit::firmware_pins::{KnownBuild, check as check_pin};
 
 const PIN_EMBASSY_USART_BUFFERED: &[KnownBuild<'_>] = &[
     KnownBuild {
@@ -213,9 +213,9 @@ fn firmware() -> Option<&'static F411EmbassyElfs> {
 
 #[derive(Debug, PartialEq, Eq)]
 struct Trace {
-    snapshot: essiun_stm32f411::snapshot::Stm32f411Snapshot,
-    edges: Vec<essiun_stm32f411::bus::PadEdge>,
-    frames: Vec<essiun_stm32f411::usart::TxFrame>,
+    snapshot: mimop_stm32f411::snapshot::Stm32f411Snapshot,
+    edges: Vec<mimop_stm32f411::bus::PadEdge>,
+    frames: Vec<mimop_stm32f411::usart::TxFrame>,
     lines: Vec<String>,
     sleep_ticks: u64,
 }
@@ -236,7 +236,7 @@ fn replay(
     }
     let range = board.rtt_capability().unwrap().scan_range;
     assert_eq!(range, RttScanRange::stm32f411re());
-    let mut poller = RttPoller::with_config(essiun_core::rtt_poller::RttPollerConfig {
+    let mut poller = RttPoller::with_config(mimop_core::rtt_poller::RttPollerConfig {
         symbol_addr: None,
         sram_base: range.sram_base,
         sram_size: range.sram_size,
@@ -365,7 +365,7 @@ fn embassy_blinky() {
         .filter(|e| e.port == PortId::A && e.pin == 5)
         .collect();
     assert!(led.len() >= 14, "{led:?}");
-    let psc = u64::from(t.snapshot.tim[3].peek(essiun_stm32f411::tim::reg::PSC));
+    let psc = u64::from(t.snapshot.tim[3].peek(mimop_stm32f411::tim::reg::PSC));
     assert_eq!(psc, 16_000_000 / 32_768 - 1);
     // The timer's PSC converts Embassy's ceiling-rounded 300 ms (9,831 ticks)
     // to HCLK ticks. Alarm IRQ, executor wake and GPIO store cost under 4,096.
@@ -412,7 +412,7 @@ fn embassy_button_exti() {
     assert!(t.sleep_ticks > 0);
     assert_eq!(
         t.snapshot.sleep,
-        Some(essiun_stm32f411::sleep::SleepKind::Wfe)
+        Some(mimop_stm32f411::sleep::SleepKind::Wfe)
     );
     let pressed = t.lines.iter().position(|s| s.contains("Pressed!")).unwrap();
     let released = t
@@ -515,7 +515,7 @@ fn embassy_usart_dma() {
     let mut board = NucleoF411reSystem::new();
     board.load_elf(&fw.usart_dma).unwrap();
     let range = board.rtt_capability().unwrap().scan_range;
-    let mut poller = RttPoller::with_config(essiun_core::rtt_poller::RttPollerConfig {
+    let mut poller = RttPoller::with_config(mimop_core::rtt_poller::RttPollerConfig {
         symbol_addr: None,
         sram_base: range.sram_base,
         sram_size: range.sram_size,
@@ -582,8 +582,8 @@ fn ws2812_trace(
     elf: &[u8],
     stepped_prefix: usize,
 ) -> (
-    Vec<essiun_stm32f411::bus::PadEdge>,
-    essiun_stm32f411::snapshot::Stm32f411Snapshot,
+    Vec<mimop_stm32f411::bus::PadEdge>,
+    mimop_stm32f411::snapshot::Stm32f411Snapshot,
 ) {
     let mut board = NucleoF411reSystem::new();
     board.load_elf(elf).unwrap();

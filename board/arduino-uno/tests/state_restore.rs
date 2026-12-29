@@ -1,5 +1,5 @@
-use essiun_arduino_uno::ArduinoUnoSystem;
-use essiun_core::{
+use mimop_arduino_uno::ArduinoUnoSystem;
+use mimop_core::{
     board::{BoardControl, BoardSystem},
     board_io::{BoardInput, BoardSignals},
     state::SaveState,

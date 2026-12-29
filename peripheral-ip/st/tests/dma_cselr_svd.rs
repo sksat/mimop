@@ -1,4 +1,4 @@
-use essiun_st_ip::dma_cselr::OFFSET;
+use mimop_st_ip::dma_cselr::OFFSET;
 #[test]
 fn channel_layout() {
     let path = concat!(
@@ -9,7 +9,7 @@ fn channel_layout() {
         Ok(xml) => xml,
         Err(e)
             if e.kind() == std::io::ErrorKind::NotFound
-                && std::env::var("ESSIUN_REQUIRE_SVD").as_deref() != Ok("1") =>
+                && std::env::var("MIMOP_REQUIRE_SVD").as_deref() != Ok("1") =>
         {
             return;
         }

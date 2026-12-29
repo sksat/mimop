@@ -1,10 +1,10 @@
 use crate::NucleoG071rbSystem;
-use essiun_core::{
+use mimop_core::{
     board_io::GpioDrive,
     state::{SaveState, StateCodec, StateError, decode_state, encode_state_with},
 };
-use essiun_peripheral_ip::bus_wiring::PinWiring;
-use essiun_stm32g071::{state::Stm32g071State, system::Stm32g071System};
+use mimop_peripheral_ip::bus_wiring::PinWiring;
+use mimop_stm32g071::{state::Stm32g071State, system::Stm32g071System};
 
 const BOARD_ID: &str = "nucleo-g071rb";
 const SCHEMA_VERSION: u32 = 7;
@@ -23,7 +23,7 @@ struct NucleoG071rbState {
 impl SaveState for NucleoG071rbSystem {
     fn save_state_with(&self, codec: StateCodec) -> Result<Vec<u8>, StateError> {
         encode_state_with(
-            essiun_core::state::StateMeta {
+            mimop_core::state::StateMeta {
                 id: BOARD_ID,
                 variant: &[],
                 schema_version: SCHEMA_VERSION,

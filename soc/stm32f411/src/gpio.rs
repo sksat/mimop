@@ -1,7 +1,7 @@
-//! GPIO IP engine lives in `essiun_st_ip::gpio`; this module holds F411 instance data.
-pub use essiun_st_ip::gpio::*;
+//! GPIO IP engine lives in `mimop_st_ip::gpio`; this module holds F411 instance data.
+pub use mimop_st_ip::gpio::*;
 
-pub type GpioPort = essiun_st_ip::gpio::GpioPort<PortId>;
+pub type GpioPort = mimop_st_ip::gpio::GpioPort<PortId>;
 
 // F411 instance data.
 /// Available GPIO port.

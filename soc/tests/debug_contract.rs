@@ -1,5 +1,5 @@
 use super::{FLASH_END, PC, program};
-use essiun_core::{
+use mimop_core::{
     debug::{DebugTarget, StopReason::*},
     state::SaveState,
     time::Tick,
@@ -91,7 +91,7 @@ fn debug_entry_completes_wfi_and_wfe() {
 fn machine_halt_is_an_error() {
     let mut s = program(&[0x6808]); // ldr r0, [r1]
     s.cpu_mut().r[1] = 0x6000_0000;
-    s.set_fault_policy(essiun_core::board::FaultPolicy::HaltBeforeDelivery);
+    s.set_fault_policy(mimop_core::board::FaultPolicy::HaltBeforeDelivery);
     assert!(matches!(s.run_until_stop(Tick(10)), Error(_)));
     assert_eq!(s.single_step(0), Error(s.halt_reason().unwrap().into()));
 }
@@ -137,13 +137,13 @@ fn primask_defers_external_irq() {
     let mut s = program(&[0xbf00, 0xe7fe]);
     install_handler(&mut s);
     s.halt(0);
-    assert!(s.write_register(0, essiun_core::debug::arm_reg::PRIMASK, 1));
+    assert!(s.write_register(0, mimop_core::debug::arm_reg::PRIMASK, 1));
     for a in [0xe000e100, 0xe000e200] {
         assert_eq!(s.write_memory(a, &1u32.to_le_bytes()), 4);
     }
     assert_eq!(s.single_step(0), SingleStep);
     assert_eq!(s.read_register(0, 15), Some(PC + 2));
-    assert!(s.write_register(0, essiun_core::debug::arm_reg::PRIMASK, 0));
+    assert!(s.write_register(0, mimop_core::debug::arm_reg::PRIMASK, 0));
     assert_eq!(s.single_step(0), SingleStep);
     assert_eq!(s.read_register(0, 15), Some(HANDLER));
 }
@@ -162,7 +162,7 @@ fn step_pending_exception() {
         let mut s = program(&[0x3001, 0xe7fd]);
         install_handler(&mut s);
         s.halt(0);
-        assert!(s.write_register(0, essiun_core::debug::arm_reg::PRIMASK, masked as u32));
+        assert!(s.write_register(0, mimop_core::debug::arm_reg::PRIMASK, masked as u32));
         assert_eq!(s.write_memory(0xe000ed04, &(1u32 << 28).to_le_bytes()), 4);
         assert_eq!(s.single_step(0), SingleStep);
         assert_eq!(
@@ -213,16 +213,16 @@ fn step_into_vector_at_current_pc() {
         4
     );
     s.halt(0);
-    let sp = s.read_register(0, essiun_core::debug::arm_reg::SP).unwrap();
+    let sp = s.read_register(0, mimop_core::debug::arm_reg::SP).unwrap();
     assert_eq!(s.write_memory(0xe000ed04, &(1u32 << 28).to_le_bytes()), 4);
     assert_eq!(s.single_step(0), SingleStep);
     assert_eq!(s.read_register(0, 15), Some(PC));
     assert_eq!(
-        s.read_register(0, essiun_core::debug::arm_reg::SP),
+        s.read_register(0, mimop_core::debug::arm_reg::SP),
         Some(sp - 32)
     );
     assert_eq!(
-        s.read_register(0, essiun_core::debug::arm_reg::XPSR)
+        s.read_register(0, mimop_core::debug::arm_reg::XPSR)
             .unwrap()
             & 0x1ff,
         14

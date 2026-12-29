@@ -1,4 +1,4 @@
-use essiun_core::time::Tick;
+use mimop_core::time::Tick;
 
 /// RP2040 TIMER peripheral (0x40054000).
 ///

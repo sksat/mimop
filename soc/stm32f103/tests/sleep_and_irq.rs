@@ -1,6 +1,6 @@
-use essiun_core::time::Tick;
-use essiun_stm32f103::gpio::PortId;
-use essiun_stm32f103::system::Stm32f103System;
+use mimop_core::time::Tick;
+use mimop_stm32f103::gpio::PortId;
+use mimop_stm32f103::system::Stm32f103System;
 
 fn machine(program: &[u16]) -> Stm32f103System {
     let mut s = Stm32f103System::new(None);
@@ -187,7 +187,7 @@ fn usart2_rxne_line_drops_after_handler_reads_dr_at_same_tick_across_chunks() {
         assert!(s.push_rx_on_pin(PortId::A, 3, b'Z' as u16, Tick(2)));
         let due = s
             .bus()
-            .usart(essiun_stm32f103::usart::UsartId::Two)
+            .usart(mimop_stm32f103::usart::UsartId::Two)
             .frame_ticks()
             .unwrap()
             + 2;
@@ -213,7 +213,7 @@ fn usart2_rxne_line_drops_after_handler_reads_dr_at_same_tick_across_chunks() {
     assert!(stepped.push_rx_on_pin(PortId::A, 3, b'Z' as u16, Tick(2)));
     let due = stepped
         .bus()
-        .usart(essiun_stm32f103::usart::UsartId::Two)
+        .usart(mimop_stm32f103::usart::UsartId::Two)
         .frame_ticks()
         .unwrap()
         + 2;

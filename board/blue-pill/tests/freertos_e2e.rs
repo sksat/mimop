@@ -1,9 +1,9 @@
-use essiun_blue_pill::BluePillSystem;
-use essiun_core::board::{BoardControl, BoardSystem};
-use essiun_core::state::SaveState;
-use essiun_core::time::Tick;
-use essiun_stm32f103::gpio::PortId;
-use essiun_testkit::firmware_pins::{KnownBuild, check};
+use mimop_blue_pill::BluePillSystem;
+use mimop_core::board::{BoardControl, BoardSystem};
+use mimop_core::state::SaveState;
+use mimop_core::time::Tick;
+use mimop_stm32f103::gpio::PortId;
+use mimop_testkit::firmware_pins::{KnownBuild, check};
 use std::sync::OnceLock;
 
 const MARKERS: u32 = 0x2000_4000;
@@ -64,7 +64,7 @@ mod word {
 }
 static ELF: OnceLock<Option<Vec<u8>>> = OnceLock::new();
 fn firmware() -> Option<&'static Vec<u8>> {
-    ELF.get_or_init(|| essiun_testkit::firmware::build_f103_freertos(env!("CARGO_MANIFEST_DIR")))
+    ELF.get_or_init(|| mimop_testkit::firmware::build_f103_freertos(env!("CARGO_MANIFEST_DIR")))
         .as_ref()
 }
 fn marker(board: &BluePillSystem, word: u32) -> u32 {
@@ -73,9 +73,9 @@ fn marker(board: &BluePillSystem, word: u32) -> u32 {
 const INPUT: [(u64, u8); 3] = [(50_000, b'o'), (65_000, b'k'), (80_000, b'\n')];
 #[derive(Debug, PartialEq, Eq)]
 struct Trace {
-    snapshot: essiun_stm32f103::snapshot::Stm32f103Snapshot,
-    frames: Vec<essiun_stm32f103::usart::TxFrame>,
-    edges: Vec<essiun_stm32f103::bus::PadEdge>,
+    snapshot: mimop_stm32f103::snapshot::Stm32f103Snapshot,
+    frames: Vec<mimop_stm32f103::usart::TxFrame>,
+    edges: Vec<mimop_stm32f103::bus::PadEdge>,
     markers: Vec<u32>,
 }
 fn take_trace(board: &mut BluePillSystem) -> Trace {

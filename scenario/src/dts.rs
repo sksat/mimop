@@ -1,7 +1,7 @@
 //! Stable TypeScript declarations for board-specific scenario APIs.
-use essiun_core::board::BoardSystem;
-use essiun_core::board_io::{BoardInput, BoardSignals};
-use essiun_core::fault::{FaultCapabilities, UartLineError};
+use mimop_core::board::BoardSystem;
+use mimop_core::board_io::{BoardInput, BoardSignals};
+use mimop_core::fault::{FaultCapabilities, UartLineError};
 
 #[derive(Clone, Debug)]
 pub struct BoardTypeInfo {
@@ -133,7 +133,7 @@ fn pin_union(pins: &[(String, u8)], gpio_count: u8) -> String {
 pub fn generate(boards: &[BoardTypeInfo]) -> String {
     let mut boards = boards.to_vec();
     boards.sort_by(|a, b| a.name.cmp(&b.name));
-    let mut out = String::from("declare module \"essiun-scenario\" {\n");
+    let mut out = String::from("declare module \"mimop-scenario\" {\n");
     out.push_str(r#"  /**
    * On boards supporting pin-routed devices, the CLI attaches `export const devices: DeviceSpec[]` after firmware load.
    * Use model[@0xNN],key=PIN,... with optional spi=N or i2c=N.

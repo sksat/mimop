@@ -1,16 +1,16 @@
 #[path = "common/fake.rs"]
 mod fake;
-use essiun_core::fault::{DmaBusErrorKind, UartLineError};
-use essiun_scenario::report::FailureKind;
-use essiun_scenario::rust_api::{FramePattern, frame, gpio, ticks, uart};
-use essiun_scenario::{Progress, RunConfig, ScenarioRun, run};
-use essiun_wave::session::Session;
 use fake::Fake;
+use mimop_core::fault::{DmaBusErrorKind, UartLineError};
+use mimop_scenario::report::FailureKind;
+use mimop_scenario::rust_api::{FramePattern, frame, gpio, ticks, uart};
+use mimop_scenario::{Progress, RunConfig, ScenarioRun, run};
+use mimop_wave::session::Session;
 
 #[test]
 fn rust_fault_api_checks_capabilities_and_seeded_log() {
     fn injected(seed: u64) -> Vec<String> {
-        let mut board = essiun_rp_pico::PicoSystem::new();
+        let mut board = mimop_rp_pico::PicoSystem::new();
         let result = run(
             &mut board,
             RunConfig {
@@ -32,7 +32,7 @@ fn rust_fault_api_checks_capabilities_and_seeded_log() {
     assert_eq!(injected(4), injected(4));
     assert_ne!(injected(4), injected(5));
 
-    let mut pico = essiun_rp_pico::PicoSystem::new();
+    let mut pico = mimop_rp_pico::PicoSystem::new();
     let rejected = run(
         &mut pico,
         RunConfig {
@@ -45,7 +45,7 @@ fn rust_fault_api_checks_capabilities_and_seeded_log() {
         },
     );
     assert_eq!(rejected.failure.unwrap().kind, FailureKind::ScriptError);
-    let mut uno = essiun_arduino_uno::ArduinoUnoSystem::new();
+    let mut uno = mimop_arduino_uno::ArduinoUnoSystem::new();
     let rejected = run(
         &mut uno,
         RunConfig {
@@ -62,7 +62,7 @@ fn rust_fault_api_checks_capabilities_and_seeded_log() {
 
 #[test]
 fn rust_register_and_flash_faults_are_recorded_and_validated() {
-    let mut board = essiun_rp_pico::PicoSystem::new();
+    let mut board = mimop_rp_pico::PicoSystem::new();
     let result = run(
         &mut board,
         RunConfig {
@@ -94,8 +94,8 @@ fn rust_register_and_flash_faults_are_recorded_and_validated() {
 
 #[test]
 fn rust_fault_api_records_each_supported_kind() {
-    let mut board = essiun_rp_pico::PicoSystem::new();
-    let kind = essiun_rp_common::write_kind::WriteKind::Normal;
+    let mut board = mimop_rp_pico::PicoSystem::new();
+    let kind = mimop_rp_common::write_kind::WriteKind::Normal;
     board.soc_mut().dma.write_reg(0, 0x2000_0200, kind);
     board.soc_mut().dma.write_reg(4, 0x2000_0300, kind);
     board.soc_mut().dma.write_reg(8, 20, kind);
@@ -129,7 +129,7 @@ fn rust_fault_api_records_each_supported_kind() {
             "{kind}"
         );
     }
-    let mut uno = essiun_arduino_uno::ArduinoUnoSystem::new();
+    let mut uno = mimop_arduino_uno::ArduinoUnoSystem::new();
     let result = run(
         &mut uno,
         RunConfig {
@@ -152,7 +152,7 @@ fn rust_fault_api_records_each_supported_kind() {
 
 #[test]
 fn uno_rust_scenario_records_reset_at_boundary() {
-    use essiun_arduino_uno::ArduinoUnoSystem;
+    use mimop_arduino_uno::ArduinoUnoSystem;
     let mut board = ArduinoUnoSystem::new();
     board.soc_mut().load_flash(0, &0xcfffu16.to_le_bytes());
     let outcome = run(
@@ -310,9 +310,9 @@ fn completed_main_reports_dropped_uart_retry() {
 }
 #[test]
 fn future_file_input_does_not_delay_completed_main() {
-    use essiun_scenario::Runner;
-    use essiun_wave::input::{Action, At, InputEvent, Level, PinRef};
-    use essiun_wave::replay::InputSchedule;
+    use mimop_scenario::Runner;
+    use mimop_wave::input::{Action, At, InputEvent, Level, PinRef};
+    use mimop_wave::replay::InputSchedule;
 
     let mut board = Fake::default();
     let mut runner = Runner::new(
@@ -464,8 +464,8 @@ fn sleep_completing_at_run_limit_passes() {
 }
 #[test]
 fn initial_recording_hook_sees_script_inputs_and_finish_returns_session_report() {
-    use essiun_scenario::Runner;
-    use essiun_wave::signal::SignalKind;
+    use mimop_scenario::Runner;
+    use mimop_wave::signal::SignalKind;
     let mut board = Fake::default();
     let mut runner = Runner::new(
         &mut board,
@@ -582,7 +582,7 @@ fn run_limit_lists_pending_wait() {
     assert!(
         format!(
             "{}",
-            essiun_scenario::report::ScenarioOutcome {
+            mimop_scenario::report::ScenarioOutcome {
                 failure: Some(failure),
                 ..outcome
             }
@@ -625,7 +625,7 @@ fn simultaneous_waiters_resume_and_apply_inputs_in_order() {
 }
 #[test]
 fn level_wait_returns_level_event() {
-    use essiun_scenario::engine::EventKind;
+    use mimop_scenario::engine::EventKind;
     let mut board = Fake::default();
     let outcome = run(
         &mut board,
@@ -662,7 +662,7 @@ fn zero_time_resumption_guard_fails_at_runner_boundary() {
     assert_eq!(board.tick, 0);
 }
 
-fn matching(byte: u8) -> essiun_scenario::engine::Condition {
+fn matching(byte: u8) -> mimop_scenario::engine::Condition {
     frame(FramePattern(vec![(12, vec![byte, byte]), (23, vec![byte])]))
 }
 
@@ -723,7 +723,7 @@ fn frame_boundary_and_reply() {
         if budget == u64::MAX {
             continue;
         }
-        let packets = essiun_wave::pcap::parse(&bytes).unwrap();
+        let packets = mimop_wave::pcap::parse(&bytes).unwrap();
         assert_eq!(
             packets
                 .iter()
@@ -754,7 +754,7 @@ fn late_frame_history() {
 #[test]
 fn ethernet_rejections() {
     let out = run(
-        &mut essiun_rp_pico::PicoSystem::new(),
+        &mut mimop_rp_pico::PicoSystem::new(),
         Default::default(),
         |s| async move {
             assert_eq!(s.ethernet().err().unwrap().message, "unsupported Ethernet");
@@ -790,7 +790,7 @@ fn ethernet_rejections() {
 #[test]
 fn link_down_loss_is_reported_once() {
     let mut board = Fake::default();
-    let mut runner = essiun_scenario::Runner::new(&mut board, Default::default());
+    let mut runner = mimop_scenario::Runner::new(&mut board, Default::default());
     let out = runner.run(|s| async move {
         s.ethernet()?.plug()?;
         s.ethernet()?.send([1; 14])

@@ -16,9 +16,9 @@
 //! execute-permitted memory and are masked away. Otherwise the two-halfword
 //! path runs, keeping the second halfword's fault and address.
 
-use essiun_core::bus::BusAccessor;
-use essiun_rp_common::bus::SimpleBus;
-use essiun_rp_common::memory::FlatMemory;
+use mimop_core::bus::BusAccessor;
+use mimop_rp_common::bus::SimpleBus;
+use mimop_rp_common::memory::FlatMemory;
 
 #[derive(Clone, Copy)]
 #[repr(usize)]

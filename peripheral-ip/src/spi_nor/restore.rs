@@ -1,5 +1,5 @@
 use super::{Phase, SpiNor};
-use essiun_core::state::{RestoreState, StateError};
+use mimop_core::state::{RestoreState, StateError};
 
 impl SpiNor {
     pub(crate) fn selected(&self) -> bool {

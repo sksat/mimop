@@ -1,12 +1,12 @@
-# essiun web frontend
+# mimop web frontend
 
-The browser version of [essiun](../README.md): pick a board, load a firmware
+The browser version of [mimop](../README.md): pick a board, load a firmware
 ELF (or raw `.bin`), and watch the UART output, the board's LEDs/GPIO and the
 CPU state while it runs. The public deployment is
-<https://sksat.github.io/essiun/>.
+<https://sksat.github.io/mimop/>.
 
 The emulator itself is the Rust workspace compiled to WebAssembly by
-[`bindings/`](bindings/) (crate `essiun-wasm`). It runs inside a Web Worker
+[`bindings/`](bindings/) (crate `mimop-wasm`). It runs inside a Web Worker
 (`src/worker/emulator.worker.ts`) so the UI thread stays responsive; the UI
 is React + TypeScript built with Vite.
 
@@ -92,7 +92,7 @@ firmware was loaded or Reset: pin drives, analog voltages, resets, and the UART 
 Each entry shows the tick at which it was applied. Pause the emulator to
 export: the export ends at the paused tick. **Copy TOML** and
 **Download .toml** export the list for
-`essiun run firmware.elf --board <board> --input inputs.toml --timeout <tick>`
+`mimop run firmware.elf --board <board> --input inputs.toml --timeout <tick>`
 (the file header gives the tick). **Open as scenario** puts a TypeScript
 scenario in the scenario editor without replacing your saved scenario draft
 (Ctrl+Z restores the previous text). The scenario waits until each recorded
@@ -144,7 +144,7 @@ Firmware links (v1 and v3) start with the cable unplugged, and state links
 (v2) restore the cable with an empty capture.
 While paused, **Save state** downloads a `.state` file that can be reopened with
 **Load state**. Files use the same envelope as the CLI:
-`essiun run --load-state file.state --board pico`. Load state is available on an
+`mimop run --load-state file.state --board pico`. Load state is available on an
 empty emulator once it is ready. A file for another board names both boards and
 requires switching boards first. Restoring always leaves the emulator paused
 and clears the terminal display. When firmware matching the saved fingerprint
@@ -215,8 +215,8 @@ link can read it, and links may persist in browser history or chat logs.
 
 | Path | Contents |
 |---|---|
-| `bindings/` | `essiun-wasm` crate (wasm-bindgen bridge) and `build-wasm.sh` |
-| `bindings/pkg/` | wasm-pack output for the browser (generated, imported as `essiun-wasm`) |
+| `bindings/` | `mimop-wasm` crate (wasm-bindgen bridge) and `build-wasm.sh` |
+| `bindings/pkg/` | wasm-pack output for the browser (generated, imported as `mimop-wasm`) |
 | `bindings/pkg-node/` | wasm-pack output for Node.js (generated, used by vitest and `bench_wasm.mjs`) |
 | `src/` | React app: `components/` (board views, UART terminal, debug drawer), `hooks/`, `worker/` |
 | `e2e/` | Playwright end-to-end tests |
@@ -269,9 +269,9 @@ with `cargo build --release` in `soc/rp2040/tests/firmware-rtt` and
 ```sh
 pnpm build:samples  # needs arm-none-eabi-gcc/as/ld, clang (AVR target) and avr-ld
 pnpm build          # production build into dist/, served from /
-pnpm build:pages    # same, with base path /essiun/ for GitHub Pages
+pnpm build:pages    # same, with base path /mimop/ for GitHub Pages
 pnpm preview        # serve a `pnpm build` dist/ at http://localhost:4173/
-pnpm preview:pages  # serve a `pnpm build:pages` dist/ at http://localhost:4173/essiun/
+pnpm preview:pages  # serve a `pnpm build:pages` dist/ at http://localhost:4173/mimop/
 ```
 
 `.github/workflows/pages.yml` runs after CI passes on a push to `main`: it
@@ -313,4 +313,4 @@ storage is available.
 
 The default `bindings/pkg/` package contains the emulator. `bindings/pkg-scenario/` is the same crate built with the `scenario` feature: it adds the Rust scenario executor (oxc + QuickJS-ng, the same code as the CLI) and is loaded only when scenarios are used. The browser's QuickJS stack limit is 64 KiB instead of the CLI's 1 MiB (on wasm the larger limit is not enforced and the host stack overflows first), so too-deep recursion fails with the same `ScriptError` at a smaller depth. `Math` transcendental functions use the pure-Rust `libm` crate in both builds; the `**` operator still uses QuickJS's C `pow` and can differ in the last bit. `pkg-node/` and `pkg-scenario-node/` are their Node builds. Building the scenario package requires clang with the wasm32 target (QuickJS is C).
 
-`pnpm test:scenario-equivalence` runs the example scenarios and a few failing ones through the CLI and through `pkg-scenario-node` with a fixed and a seeded pseudo-random sequence of slice budgets and requires identical outcome JSON and UART0 output (the CLI's stdout against the bridge's streamed UART), then compares compile diagnostics for rejected TypeScript. For Ethernet, the UI's pcap must match the CLI's `--pcap` byte for byte. Frames from an interactive session must match those from replay. The cases include deep recursion, a sweep of `Math` functions, and smoke runs on Pico 2, both XIAO boards, Nucleo-F411RE, Nucleo-F446RE, Nucleo-L476RG, Nucleo-G071RB, Nucleo-H743ZI2, Nucleo-H753ZI, and Blue Pill. The two embassy-net cases use only the seeded schedule. The script builds the fixtures with the ARM/AVR toolchains, the embassy-net firmware with Cargo (`thumbv7em-none-eabihf`), and the CLI with `cargo run --release` (set `ESSIUN_BIN` to reuse a built `essiun`).
+`pnpm test:scenario-equivalence` runs the example scenarios and a few failing ones through the CLI and through `pkg-scenario-node` with a fixed and a seeded pseudo-random sequence of slice budgets and requires identical outcome JSON and UART0 output (the CLI's stdout against the bridge's streamed UART), then compares compile diagnostics for rejected TypeScript. For Ethernet, the UI's pcap must match the CLI's `--pcap` byte for byte. Frames from an interactive session must match those from replay. The cases include deep recursion, a sweep of `Math` functions, and smoke runs on Pico 2, both XIAO boards, Nucleo-F411RE, Nucleo-F446RE, Nucleo-L476RG, Nucleo-G071RB, Nucleo-H743ZI2, Nucleo-H753ZI, and Blue Pill. The two embassy-net cases use only the seeded schedule. The script builds the fixtures with the ARM/AVR toolchains, the embassy-net firmware with Cargo (`thumbv7em-none-eabihf`), and the CLI with `cargo run --release` (set `MIMOP_BIN` to reuse a built `mimop`).

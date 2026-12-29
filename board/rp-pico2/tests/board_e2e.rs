@@ -4,14 +4,14 @@
 //! web bridge consume. Firmware sources live in
 //! `soc/rp2350/tests/firmware/` (shared with the SoC-level E2E).
 
-use essiun_core::board::{BoardSystem, LedStates};
-use essiun_rp_pico2::Pico2System;
+use mimop_core::board::{BoardSystem, LedStates};
+use mimop_rp_pico2::Pico2System;
 
 fn build(name: &str) -> Option<Vec<u8>> {
     if name == "gpioc_ops" {
-        essiun_testkit::firmware::build_pico_sdk_rp2350_firmware(env!("CARGO_MANIFEST_DIR"), name)
+        mimop_testkit::firmware::build_pico_sdk_rp2350_firmware(env!("CARGO_MANIFEST_DIR"), name)
     } else {
-        essiun_testkit::firmware::build_m33_asm(env!("CARGO_MANIFEST_DIR"), name)
+        mimop_testkit::firmware::build_m33_asm(env!("CARGO_MANIFEST_DIR"), name)
     }
 }
 
@@ -105,12 +105,12 @@ fn riscv_elf_is_rejected_until_hazard3_lands() {
 
 /// Run a `gpioc_ops`-style firmware to its `done` loop (r0 = 0x600D600D)
 /// through the board API and return the `gpio_output_state` snapshot.
-fn run_gpioc_firmware(name: &str) -> Option<(essiun_core::board::GpioSnapshot, bool)> {
+fn run_gpioc_firmware(name: &str) -> Option<(mimop_core::board::GpioSnapshot, bool)> {
     let elf = build(name)?;
     let mut sys = Pico2System::new();
     sys.load_elf(&elf).expect("ELF load via BoardSystem");
     let done = |sys: &Pico2System| match &sys.soc().core0 {
-        essiun_rp_pico2::rp2350::system::CpuCore::Arm(state) => state.reg.r[0] == 0x600D_600D,
+        mimop_rp_pico2::rp2350::system::CpuCore::Arm(state) => state.reg.r[0] == 0x600D_600D,
         _ => unreachable!("core0 is ARM"),
     };
     for _ in 0..400 {

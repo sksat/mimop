@@ -134,7 +134,7 @@ impl Stm32l476System {
         port: crate::gpio::PortId,
         pin: usize,
         data: u16,
-        error: essiun_core::fault::UartLineError,
+        error: mimop_core::fault::UartLineError,
         at: Tick,
     ) -> bool {
         self.boundary_dirty = true;

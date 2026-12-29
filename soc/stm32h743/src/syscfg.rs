@@ -47,14 +47,14 @@ pub(crate) fn write(
     lanes: u32,
 ) -> Result<(), &'static str> {
     if offset == 4 {
-        *pmcr = essiun_st_ip::merge(*pmcr, value, lanes, PMCR_MASK);
+        *pmcr = mimop_st_ip::merge(*pmcr, value, lanes, PMCR_MASK);
     }
     if matches!(offset, 8 | 12 | 16 | 20) {
         let slot = &mut exticr[(offset as usize - 8) / 4];
-        *slot = essiun_st_ip::merge(*slot, value, lanes, 0xffff);
+        *slot = mimop_st_ip::merge(*slot, value, lanes, 0xffff);
     }
     if offset == 0x20 {
-        *cccsr = essiun_st_ip::merge(*cccsr, value, lanes, 0x10003);
+        *cccsr = mimop_st_ip::merge(*cccsr, value, lanes, 0x10003);
     }
     if offset == 0x2c && lanes & 1 != 0 {
         if value & 1 != 0 && pwr.vos() > 1 {

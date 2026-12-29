@@ -1,5 +1,5 @@
 use super::*;
-essiun_cortex_m::impl_cortex_m_debug!([] Stm32g071System, v6m, essiun_core::debug::arm_reg::CONTROL + 1);
+mimop_cortex_m::impl_cortex_m_debug!([] Stm32g071System, v6m, mimop_core::debug::arm_reg::CONTROL + 1);
 impl Stm32g071System {
     fn debug_boundary(&mut self) -> impl FnOnce(&mut Self) -> bool + use<> {
         let reset = self.service_boundary();
@@ -25,6 +25,6 @@ impl Stm32g071System {
         self.cache_epoch = self.bus.code_epoch();
     }
 }
-impl essiun_gdb::GdbDebuggee for Stm32g071System {
-    type Profile = essiun_gdb::ArmV6M;
+impl mimop_gdb::GdbDebuggee for Stm32g071System {
+    type Profile = mimop_gdb::ArmV6M;
 }

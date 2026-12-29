@@ -2,7 +2,7 @@ use super::decode::DecodedInsn;
 use super::execute::CpuError;
 use super::state::CpuState;
 use super::{FpExtension, MainlineArch};
-use essiun_core::bus::BusAccessor;
+use mimop_core::bus::BusAccessor;
 use std::fmt::Debug;
 
 /// Static Mainline implementation profile. ISA options (FPU, DSP,

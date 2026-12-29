@@ -7,7 +7,7 @@
 //! runner's MSB-first assembly; the runner test also catches a missing flash
 //! write. AVR's H and S flags need explicit coverage beyond Cortex-M flags.
 
-use essiun_atmega328p::isa_spec::{
+use mimop_atmega328p::isa_spec::{
     AVR_ADC, AVR_ADD, AVR_ADIW, AVR_AND, AVR_ANDI, AVR_ASR, AVR_BCLR, AVR_BLD, AVR_BRBC, AVR_BRBS,
     AVR_BREAK, AVR_BSET, AVR_BST, AVR_CALL, AVR_CBI, AVR_COM, AVR_CP, AVR_CPC, AVR_CPI, AVR_CPSE,
     AVR_DEC, AVR_EOR, AVR_FMUL, AVR_FMULS, AVR_FMULSU, AVR_ICALL, AVR_IJMP, AVR_IN, AVR_INC,
@@ -19,9 +19,9 @@ use essiun_atmega328p::isa_spec::{
     AVR_ST_X_INC, AVR_ST_Y_DEC, AVR_ST_Y_INC, AVR_ST_Z_DEC, AVR_ST_Z_INC, AVR_STD_Y, AVR_STD_Z,
     AVR_STS, AVR_SUB, AVR_SUBI, AVR_SWAP, AVR_WDR, AvrTestState,
 };
-use essiun_core::bus::{BusAccessor, MockBus};
-use essiun_core::isa_spec::{BitRange, OperandField, spec_validator};
-use essiun_testkit::properties::{RUNNER_RAM_BASE, RUNNER_RAM_SIZE, RunConfig, run_with};
+use mimop_core::bus::{BusAccessor, MockBus};
+use mimop_core::isa_spec::{BitRange, OperandField, spec_validator};
+use mimop_testkit::properties::{RUNNER_RAM_BASE, RUNNER_RAM_SIZE, RunConfig, run_with};
 
 #[test]
 fn avr_add_spec_validates() {
@@ -148,7 +148,7 @@ fn avr_and_runner_256_cases() {
 /// sweep over the 4 (C, H) polarity combinations to get real coverage.
 #[test]
 fn avr_and_preserves_c_and_h_from_arbitrary_initial_flags() {
-    use essiun_atmega328p::cpu::state::{SREG_C, SREG_H};
+    use mimop_atmega328p::cpu::state::{SREG_C, SREG_H};
     for (c_init, h_init) in [(false, false), (false, true), (true, false), (true, true)] {
         let init = move || {
             let mut s = AvrTestState::new();
@@ -195,7 +195,7 @@ fn avr_or_runner_256_cases() {
 /// property silently passes when pre and post both default to false.
 #[test]
 fn avr_eor_or_preserve_c_and_h_from_arbitrary_initial_flags() {
-    use essiun_atmega328p::cpu::state::{SREG_C, SREG_H};
+    use mimop_atmega328p::cpu::state::{SREG_C, SREG_H};
     for spec in [&AVR_EOR, &AVR_OR] {
         for (c_init, h_init) in [(false, false), (false, true), (true, false), (true, true)] {
             let init = move || {
@@ -232,7 +232,7 @@ fn avr_mov_runner_256_cases() {
 /// catching a regression where MOV accidentally clears SREG on copy.
 #[test]
 fn avr_mov_preserves_all_sreg_flags() {
-    use essiun_atmega328p::cpu::state::{
+    use mimop_atmega328p::cpu::state::{
         SREG_C, SREG_H, SREG_I, SREG_N, SREG_S, SREG_T, SREG_V, SREG_Z,
     };
     for flag in [
@@ -270,7 +270,7 @@ fn avr_cp_runner_256_cases() {
 /// to 1 and re-run 64 cases per combo.
 #[test]
 fn avr_cp_preserves_t_and_i_from_arbitrary_initial_flags() {
-    use essiun_atmega328p::cpu::state::{SREG_I, SREG_T};
+    use mimop_atmega328p::cpu::state::{SREG_I, SREG_T};
     for (t_init, i_init) in [(false, false), (false, true), (true, false), (true, true)] {
         let init = move || {
             let mut s = AvrTestState::new();
@@ -424,7 +424,7 @@ fn avr_swap_runner_256_cases() {
 /// here with a specific bit identified.
 #[test]
 fn avr_swap_preserves_all_sreg_flags() {
-    use essiun_atmega328p::cpu::state::{
+    use mimop_atmega328p::cpu::state::{
         SREG_C, SREG_H, SREG_I, SREG_N, SREG_S, SREG_T, SREG_V, SREG_Z,
     };
     for flag in [
@@ -460,7 +460,7 @@ fn avr_inc_runner_256_cases() {
 /// "unchanged" checks aren't masked by default-zero SREG.
 #[test]
 fn avr_inc_preserves_c_and_h_from_arbitrary_initial_flags() {
-    use essiun_atmega328p::cpu::state::{SREG_C, SREG_H};
+    use mimop_atmega328p::cpu::state::{SREG_C, SREG_H};
     for (c_init, h_init) in [(false, false), (false, true), (true, false), (true, true)] {
         let init = move || {
             let mut s = AvrTestState::new();
@@ -492,7 +492,7 @@ fn avr_dec_runner_256_cases() {
 /// DEC must preserve C and H. Same polarity sweep as INC.
 #[test]
 fn avr_dec_preserves_c_and_h_from_arbitrary_initial_flags() {
-    use essiun_atmega328p::cpu::state::{SREG_C, SREG_H};
+    use mimop_atmega328p::cpu::state::{SREG_C, SREG_H};
     for (c_init, h_init) in [(false, false), (false, true), (true, false), (true, true)] {
         let init = move || {
             let mut s = AvrTestState::new();
@@ -567,7 +567,7 @@ fn avr_ldi_runner_256_cases() {
 /// flag individually to detect a bug that flips the wrong bit.
 #[test]
 fn avr_ldi_preserves_all_sreg_flags() {
-    use essiun_atmega328p::cpu::state::{
+    use mimop_atmega328p::cpu::state::{
         SREG_C, SREG_H, SREG_I, SREG_N, SREG_S, SREG_T, SREG_V, SREG_Z,
     };
     for flag in [
@@ -604,7 +604,7 @@ fn avr_andi_runner_256_cases() {
 /// zero-SREG.
 #[test]
 fn avr_andi_ori_preserve_c_and_h_from_arbitrary_initial_flags() {
-    use essiun_atmega328p::cpu::state::{SREG_C, SREG_H};
+    use mimop_atmega328p::cpu::state::{SREG_C, SREG_H};
     for spec in [&AVR_ANDI, &AVR_ORI] {
         for (c_init, h_init) in [(false, false), (false, true), (true, false), (true, true)] {
             let init = move || {
@@ -650,7 +650,7 @@ fn avr_cpi_runner_256_cases() {
 /// CPI preserves T and I regardless of initial state. Sweep polarities.
 #[test]
 fn avr_cpi_preserves_t_and_i_from_arbitrary_initial_flags() {
-    use essiun_atmega328p::cpu::state::{SREG_I, SREG_T};
+    use mimop_atmega328p::cpu::state::{SREG_I, SREG_T};
     for (t_init, i_init) in [(false, false), (false, true), (true, false), (true, true)] {
         let init = move || {
             let mut s = AvrTestState::new();
@@ -764,7 +764,7 @@ fn avr_adiw_runner_256_cases() {
 /// trivially against the default zero-SREG state.
 #[test]
 fn avr_adiw_preserves_h_t_i_from_arbitrary_initial_flags() {
-    use essiun_atmega328p::cpu::state::{SREG_H, SREG_I, SREG_T};
+    use mimop_atmega328p::cpu::state::{SREG_H, SREG_I, SREG_T};
     for flag in [SREG_H, SREG_T, SREG_I] {
         let init = move || {
             let mut s = AvrTestState::new();
@@ -794,7 +794,7 @@ fn avr_sbiw_runner_256_cases() {
 
 #[test]
 fn avr_sbiw_preserves_h_t_i_from_arbitrary_initial_flags() {
-    use essiun_atmega328p::cpu::state::{SREG_H, SREG_I, SREG_T};
+    use mimop_atmega328p::cpu::state::{SREG_H, SREG_I, SREG_T};
     for flag in [SREG_H, SREG_T, SREG_I] {
         let init = move || {
             let mut s = AvrTestState::new();

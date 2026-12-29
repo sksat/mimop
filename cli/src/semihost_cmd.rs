@@ -10,7 +10,7 @@ use crate::{
     run::{Board, CliBoard, FaultPolicyArg, MmioPolicyArg, OpLimitPolicyArg, RunArgs, StLinkMco},
 };
 use clap::Args;
-use essiun_core::{
+use mimop_core::{
     semihosting::{Semihost, SemihostBoard, SemihostStop, run_semihosting_until},
     time::Tick,
 };
@@ -280,10 +280,10 @@ fn execute(
         }};
     }
     match board {
-        Board::Pico => board!(essiun_rp_pico::PicoSystem),
-        Board::Pico2 => board!(essiun_rp_pico2::Pico2System),
-        Board::XiaoRp2040 => board!(essiun_xiao_rp2040::XiaoRp2040System),
-        Board::XiaoRp2350 => board!(essiun_xiao_rp2350::XiaoRp2350System),
+        Board::Pico => board!(mimop_rp_pico::PicoSystem),
+        Board::Pico2 => board!(mimop_rp_pico2::Pico2System),
+        Board::XiaoRp2040 => board!(mimop_xiao_rp2040::XiaoRp2040System),
+        Board::XiaoRp2350 => board!(mimop_xiao_rp2350::XiaoRp2350System),
         Board::ArduinoUno
         | Board::NucleoF411re
         | Board::NucleoF446re
@@ -445,7 +445,7 @@ mod tests {
     }
     #[test]
     fn exit_mapping() {
-        use essiun_core::semihosting::ExitRequest;
+        use mimop_core::semihosting::ExitRequest;
         assert_eq!(
             ExitRequest {
                 reason: 0x20026,
@@ -492,7 +492,7 @@ mod parser_tests {
     #[test]
     fn arguments_after_elf_are_raw() {
         let parsed = Cli::try_parse_from([
-            "essiun",
+            "mimop",
             "test-runner",
             "x.elf",
             "--help",
@@ -507,7 +507,7 @@ mod parser_tests {
             ["x.elf", "--help", "--timeout", "1", "--verbose"]
         );
         let parsed =
-            Cli::try_parse_from(["essiun", "test-runner", "--timeout", "0", "x.elf"]).unwrap();
+            Cli::try_parse_from(["mimop", "test-runner", "--timeout", "0", "x.elf"]).unwrap();
         let Command::TestRunner(args) = parsed.command;
         assert_eq!(args.timeout, Some(0));
     }

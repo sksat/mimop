@@ -1,5 +1,5 @@
-use essiun_atmega328p::system::Atmega328pSystem;
-use essiun_atmega328p::{
+use mimop_atmega328p::system::Atmega328pSystem;
+use mimop_atmega328p::{
     adc::AvrAdc,
     analog_comparator::AvrAnalogComparator,
     eeprom::AvrEeprom,
@@ -9,8 +9,8 @@ use essiun_atmega328p::{
     usart::AvrUsart,
     watchdog::AvrWatchdog,
 };
-use essiun_core::assert_dsl::MemWidth;
-use essiun_core::bus::BusAccessor;
+use mimop_core::assert_dsl::MemWidth;
+use mimop_core::bus::BusAccessor;
 use proptest::prelude::*;
 
 const DIR: &str = env!("CARGO_MANIFEST_DIR");
@@ -46,7 +46,7 @@ fn compare_varied_slices(
             }
             steps += 1;
         }
-        batched.run_until(essiun_core::time::Tick(limit));
+        batched.run_until(mimop_core::time::Tick(limit));
         assert_eq!(
             reference.debug_state_fingerprint(),
             batched.debug_state_fingerprint(),
@@ -67,10 +67,10 @@ fn compare_varied_slices(
 
 #[test]
 fn cpu_windows_cover_timer_busy_loops() {
-    let mut timer0 = irq_loop(essiun_atmega328p::timer::TIMER0_OVF_VECT);
+    let mut timer0 = irq_loop(mimop_atmega328p::timer::TIMER0_OVF_VECT);
     timer0.timer0.tccrb = 3; // prescaler 64
     timer0.timer0.timsk = 1;
-    let mut timer0_ref = irq_loop(essiun_atmega328p::timer::TIMER0_OVF_VECT);
+    let mut timer0_ref = irq_loop(mimop_atmega328p::timer::TIMER0_OVF_VECT);
     timer0_ref.timer0.tccrb = 3;
     timer0_ref.timer0.timsk = 1;
     let slices = [7, 300, 16_000, 3, 1000, 16_000, 16_000, 16_000];
@@ -82,11 +82,11 @@ fn cpu_windows_cover_timer_busy_loops() {
         result.window_insns()
     );
 
-    let mut timer1 = irq_loop(essiun_atmega328p::timer::TIMER1_COMPA_VECT);
+    let mut timer1 = irq_loop(mimop_atmega328p::timer::TIMER1_COMPA_VECT);
     timer1.timer1.tccrb = 0x09; // CTC, prescaler 1
     timer1.timer1.ocra = 1999;
     timer1.timer1.timsk = 2;
-    let mut timer1_ref = irq_loop(essiun_atmega328p::timer::TIMER1_COMPA_VECT);
+    let mut timer1_ref = irq_loop(mimop_atmega328p::timer::TIMER1_COMPA_VECT);
     timer1_ref.timer1.tccrb = 0x09;
     timer1_ref.timer1.ocra = 1999;
     timer1_ref.timer1.timsk = 2;
@@ -102,10 +102,10 @@ fn cpu_windows_cover_timer_busy_loops() {
 #[test]
 fn platformio_cpu_windows_cover_busy_firmware() {
     for name in ["timer1_ctc", "compute_bench"] {
-        let Some(hex) = essiun_testkit::firmware::build_pio_hex(DIR, name) else {
+        let Some(hex) = mimop_testkit::firmware::build_pio_hex(DIR, name) else {
             continue;
         };
-        let image = essiun_core::hex::parse(std::str::from_utf8(&hex).unwrap()).unwrap();
+        let image = mimop_core::hex::parse(std::str::from_utf8(&hex).unwrap()).unwrap();
         let mut a = Atmega328pSystem::new();
         let mut b = Atmega328pSystem::new();
         for block in &image.blocks {
@@ -129,8 +129,8 @@ fn adc_conversion_windows_and_completion_boundaries() {
     for free_running in [false, true] {
         for irq in [false, true] {
             for limit in [49, 50, 51, 75, 76, 77, 200, 1000] {
-                let mut a = irq_loop(essiun_atmega328p::adc::ADC_VECT);
-                let mut b = irq_loop(essiun_atmega328p::adc::ADC_VECT);
+                let mut a = irq_loop(mimop_atmega328p::adc::ADC_VECT);
+                let mut b = irq_loop(mimop_atmega328p::adc::ADC_VECT);
                 for sys in [&mut a, &mut b] {
                     sys.adc.set_channel_raw(0, 0x2ab);
                     sys.adc.io_write(
@@ -172,12 +172,12 @@ fn noninterrupting_completions_do_not_end_windows() {
                 for byte in 0..4 {
                     assert_eq!(
                         sys.usart0.inject_rx_after_frame(byte),
-                        essiun_atmega328p::usart::RxEnqueue::Accepted
+                        mimop_atmega328p::usart::RxEnqueue::Accepted
                     );
                 }
             }
         }
-        idle.run_until(essiun_core::time::Tick(1000));
+        idle.run_until(mimop_core::time::Tick(1000));
         let (active, _) = compare_varied_slices(reference, active, &[1000], |_, _, _| {});
         assert_eq!(active.window_insns(), idle.window_insns());
     }
@@ -199,7 +199,7 @@ fn queued_rx_interrupt_and_mmio_boundaries() {
                 for byte in 0..4 {
                     assert_eq!(
                         sys.usart0.inject_rx_after_frame(byte),
-                        essiun_atmega328p::usart::RxEnqueue::Accepted
+                        mimop_atmega328p::usart::RxEnqueue::Accepted
                     );
                 }
             }
@@ -211,8 +211,8 @@ fn queued_rx_interrupt_and_mmio_boundaries() {
 
 #[test]
 fn adc_and_rx_mmio_flush_and_interrupt_enable() {
-    let mut a = irq_loop(essiun_atmega328p::adc::ADC_VECT);
-    let mut b = irq_loop(essiun_atmega328p::adc::ADC_VECT);
+    let mut a = irq_loop(mimop_atmega328p::adc::ADC_VECT);
+    let mut b = irq_loop(mimop_atmega328p::adc::ADC_VECT);
     for sys in [&mut a, &mut b] {
         sys.cpu.pc = 64;
         sys.cpu.sreg = 0x80;
@@ -259,7 +259,7 @@ fn adc_and_rx_mmio_flush_and_interrupt_enable() {
 
 #[test]
 fn adc_compute_runs_mostly_in_windows() {
-    let Some(elf) = essiun_testkit::firmware::build_avr_asm(DIR, "adc_compute") else {
+    let Some(elf) = mimop_testkit::firmware::build_avr_asm(DIR, "adc_compute") else {
         return;
     };
     let mut a = Atmega328pSystem::new();
@@ -287,9 +287,9 @@ fn adc_compute_runs_mostly_in_windows() {
 
 #[test]
 fn adc_deadline_matches_reference_without_toolchain() {
-    let mut a = irq_loop(essiun_atmega328p::adc::ADC_VECT);
+    let mut a = irq_loop(mimop_atmega328p::adc::ADC_VECT);
     a.adc.io_write(0x7a, 0xcf); // ADEN, ADSC, ADIE, prescaler 128
-    let mut b = irq_loop(essiun_atmega328p::adc::ADC_VECT);
+    let mut b = irq_loop(mimop_atmega328p::adc::ADC_VECT);
     b.adc.io_write(0x7a, 0xcf);
     let (result, _) = compare_varied_slices(a, b, &[7, 300, 16000, 3, 1000], |_, _, _| {});
     assert!(result.cpu.r[20] > 0);
@@ -297,8 +297,8 @@ fn adc_deadline_matches_reference_without_toolchain() {
 
 #[test]
 fn analog_comparator_observation_matches_reference_without_toolchain() {
-    let mut a = irq_loop(essiun_atmega328p::analog_comparator::ANALOG_COMP_VECT);
-    let mut b = irq_loop(essiun_atmega328p::analog_comparator::ANALOG_COMP_VECT);
+    let mut a = irq_loop(mimop_atmega328p::analog_comparator::ANALOG_COMP_VECT);
+    let mut b = irq_loop(mimop_atmega328p::analog_comparator::ANALOG_COMP_VECT);
     for sys in [&mut a, &mut b] {
         sys.ac.set_ain0_mv(1000);
         sys.ac.set_ain1_mv(2000);
@@ -342,8 +342,8 @@ fn timer_event_at_window_edge_matches_reference_without_toolchain() {
 
 #[test]
 fn timed_usart_rx_deadline_matches_reference_without_toolchain() {
-    let mut a = irq_loop(essiun_atmega328p::usart::USART_RX_VECT);
-    let mut b = irq_loop(essiun_atmega328p::usart::USART_RX_VECT);
+    let mut a = irq_loop(mimop_atmega328p::usart::USART_RX_VECT);
+    let mut b = irq_loop(mimop_atmega328p::usart::USART_RX_VECT);
     for sys in [&mut a, &mut b] {
         sys.usart0.io_write(0xc1, 0x90); // RXEN and RXCIE
         sys.set_uart_rx_baud_override(Some(1_000_000));
@@ -358,8 +358,8 @@ fn timed_usart_rx_deadline_matches_reference_without_toolchain() {
 
 #[test]
 fn eeprom_ready_deadline_matches_reference_without_toolchain() {
-    let mut a = irq_loop(essiun_atmega328p::eeprom::EE_READY_VECT);
-    let mut b = irq_loop(essiun_atmega328p::eeprom::EE_READY_VECT);
+    let mut a = irq_loop(mimop_atmega328p::eeprom::EE_READY_VECT);
+    let mut b = irq_loop(mimop_atmega328p::eeprom::EE_READY_VECT);
     for sys in [&mut a, &mut b] {
         sys.eeprom.set_write_cycles(200);
         sys.eeprom.io_write(0x40, 0x55);
@@ -379,10 +379,10 @@ fn cached_two_word_second_word_patch_matches_reference() {
         word(sys, 1, 0x0100);
         word(sys, 2, 0xcffd); // RJMP -3
         sys.bus
-            .write8(&essiun_atmega328p::bus::AvrBusCtx, 0x0100, 0x11)
+            .write8(&mimop_atmega328p::bus::AvrBusCtx, 0x0100, 0x11)
             .unwrap();
         sys.bus
-            .write8(&essiun_atmega328p::bus::AvrBusCtx, 0x0101, 0x22)
+            .write8(&mimop_atmega328p::bus::AvrBusCtx, 0x0101, 0x22)
             .unwrap();
     }
     let (b, _) = compare_varied_slices(a, b, &[7, 300, 16_000, 3, 1000], |i, a, b| {
@@ -603,7 +603,7 @@ fn compare_slices(mut reference: Atmega328pSystem, mut batched: Atmega328pSystem
                 break;
             }
         }
-        batched.run_until(essiun_core::time::Tick(limit));
+        batched.run_until(mimop_core::time::Tick(limit));
         assert_eq!(
             reference.debug_state_fingerprint(),
             batched.debug_state_fingerprint(),
@@ -653,7 +653,7 @@ fn run_until_assembled_slice_equivalence() {
         "wdt_reset_contract",
         "twi_sensor",
     ] {
-        let Some(elf) = essiun_testkit::firmware::build_avr_asm(DIR, name) else {
+        let Some(elf) = mimop_testkit::firmware::build_avr_asm(DIR, name) else {
             continue;
         };
         let mut a = Atmega328pSystem::new();
@@ -690,10 +690,10 @@ fn run_until_platformio_slice_equivalence() {
         "timer1_ctc",
         "usart_spam",
     ] {
-        let Some(hex) = essiun_testkit::firmware::build_pio_hex(DIR, name) else {
+        let Some(hex) = mimop_testkit::firmware::build_pio_hex(DIR, name) else {
             continue;
         };
-        let image = essiun_core::hex::parse(std::str::from_utf8(&hex).unwrap()).unwrap();
+        let image = mimop_core::hex::parse(std::str::from_utf8(&hex).unwrap()).unwrap();
         let mut a = Atmega328pSystem::new();
         let mut b = Atmega328pSystem::new();
         for block in &image.blocks {
@@ -776,7 +776,7 @@ fn run_until_timer_event_on_either_side_of_slice_boundary() {
                 break;
             }
         }
-        b.run_until(essiun_core::time::Tick(limit));
+        b.run_until(mimop_core::time::Tick(limit));
         assert_eq!(
             a.debug_state_fingerprint(),
             b.debug_state_fingerprint(),
@@ -800,7 +800,7 @@ proptest! {
         while a.current_tick.0 < limit && !a.is_halted() {
             if a.step_one_reference().is_none() { break; }
         }
-        b.run_until(essiun_core::time::Tick(limit));
+        b.run_until(mimop_core::time::Tick(limit));
         prop_assert_eq!(a.debug_state_fingerprint(), b.debug_state_fingerprint());
     }
 }
@@ -833,7 +833,7 @@ fn assembled_firmware_reference_equivalence() {
         "wdt_recovery",
         "wdt_reset_contract",
     ] {
-        let Some(elf) = essiun_testkit::firmware::build_avr_asm(DIR, name) else {
+        let Some(elf) = mimop_testkit::firmware::build_avr_asm(DIR, name) else {
             continue;
         };
         let mut a = Atmega328pSystem::new();
@@ -869,10 +869,10 @@ fn platformio_reference_equivalence() {
         "timer1_ctc",
         "usart_spam",
     ] {
-        let Some(hex) = essiun_testkit::firmware::build_pio_hex(DIR, name) else {
+        let Some(hex) = mimop_testkit::firmware::build_pio_hex(DIR, name) else {
             continue;
         };
-        let image = essiun_core::hex::parse(std::str::from_utf8(&hex).unwrap()).unwrap();
+        let image = mimop_core::hex::parse(std::str::from_utf8(&hex).unwrap()).unwrap();
         let mut a = Atmega328pSystem::new();
         let mut b = Atmega328pSystem::new();
         for block in &image.blocks {
@@ -889,14 +889,14 @@ fn platformio_reference_equivalence() {
 
 #[test]
 fn interrupt_eeprom_and_watchdog_traces() {
-    use essiun_atmega328p::twi::MemSlave;
+    use mimop_atmega328p::twi::MemSlave;
     for name in [
         "int0_eeprom_counter",
         "wdt_recovery",
         "wdt_reset_contract",
         "twi_sensor",
     ] {
-        let Some(elf) = essiun_testkit::firmware::build_avr_asm(DIR, name) else {
+        let Some(elf) = mimop_testkit::firmware::build_avr_asm(DIR, name) else {
             continue;
         };
         let mut a = Atmega328pSystem::new();
@@ -1193,7 +1193,7 @@ fn window_io_edges() {
             &[0, 0x9300, 0x47],
             |s| {
                 // Record TCNT0 on ISR entry so late delivery stays observable.
-                let vector = essiun_atmega328p::timer::TIMER0_COMPA_VECT as usize * 2;
+                let vector = mimop_atmega328p::timer::TIMER0_COMPA_VECT as usize * 2;
                 word(s, vector, 0x9120);
                 word(s, vector + 1, 0x46);
                 word(s, vector + 2, 0x9518);
@@ -1423,7 +1423,7 @@ fn short_io_register_addressing() {
 #[test]
 fn compute_firmware_with_slice_inputs() {
     for name in ["adc_compute", "millis_compute"] {
-        let Some(elf) = essiun_testkit::firmware::build_avr_asm(DIR, name) else {
+        let Some(elf) = mimop_testkit::firmware::build_avr_asm(DIR, name) else {
             continue;
         };
         let make = || {

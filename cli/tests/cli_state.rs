@@ -2,7 +2,7 @@ use std::path::Path;
 use std::process::{Command, Output};
 
 fn run(args: &[&str]) -> Output {
-    Command::new(env!("CARGO_BIN_EXE_essiun"))
+    Command::new(env!("CARGO_BIN_EXE_mimop"))
         .args(args)
         .output()
         .unwrap()
@@ -17,7 +17,7 @@ fn firmware(path: &Path) {
 
 #[test]
 fn restore_selects_board_from_header_and_rejects_mismatch() {
-    let dir = essiun_testkit::scratch::ScratchDir::new("cli-state-board-header");
+    let dir = mimop_testkit::scratch::ScratchDir::new("cli-state-board-header");
     let fw = dir.path().join("loop.bin");
     let state = dir.path().join("loop.state");
     firmware(&fw);
@@ -65,7 +65,7 @@ fn restore_selects_board_from_header_and_rejects_mismatch() {
 
 #[test]
 fn restore_rejects_firmware_only_options() {
-    let dir = essiun_testkit::scratch::ScratchDir::new("cli-state-options");
+    let dir = mimop_testkit::scratch::ScratchDir::new("cli-state-options");
     let state = dir.path().join("unused.state");
     for (flag, value) in [
         ("--load-addr", "0x20000000"),
@@ -83,7 +83,7 @@ fn restore_rejects_firmware_only_options() {
 
 #[test]
 fn omitted_timeout_is_relative_to_restored_tick() {
-    let dir = essiun_testkit::scratch::ScratchDir::new("cli-state-relative-timeout");
+    let dir = mimop_testkit::scratch::ScratchDir::new("cli-state-relative-timeout");
     let fw = dir.path().join("loop.bin");
     let middle = dir.path().join("middle.state");
     let implicit = dir.path().join("implicit.state");
@@ -112,10 +112,10 @@ fn omitted_timeout_is_relative_to_restored_tick() {
         "{}",
         String::from_utf8_lossy(&first.stderr)
     );
-    let header = essiun_core::state::peek_state_header(&std::fs::read(&middle).unwrap()).unwrap();
+    let header = mimop_core::state::peek_state_header(&std::fs::read(&middle).unwrap()).unwrap();
     assert_eq!(
         header.firmware_fingerprint,
-        Some(essiun_core::state::firmware_fingerprint(
+        Some(mimop_core::state::firmware_fingerprint(
             &std::fs::read(&fw).unwrap()
         ))
     );
@@ -141,11 +141,11 @@ fn omitted_timeout_is_relative_to_restored_tick() {
 
 #[test]
 fn restored_default_timeout_overflow_is_reported() {
-    use essiun_core::state::SaveState;
-    let dir = essiun_testkit::scratch::ScratchDir::new("cli-state-overflow");
+    use mimop_core::state::SaveState;
+    let dir = mimop_testkit::scratch::ScratchDir::new("cli-state-overflow");
     let state = dir.path().join("late.state");
-    let mut board = essiun_rp_pico::PicoSystem::new();
-    board.soc_mut().current_tick = essiun_core::time::Tick(u64::MAX - 50);
+    let mut board = mimop_rp_pico::PicoSystem::new();
+    board.soc_mut().current_tick = mimop_core::time::Tick(u64::MAX - 50);
     std::fs::write(&state, board.save_state().unwrap()).unwrap();
     let result = run(&["run", "--load-state", state.to_str().unwrap()]);
     assert!(!result.status.success());
@@ -154,7 +154,7 @@ fn restored_default_timeout_overflow_is_reported() {
 
 #[test]
 fn save_then_resume_matches_uninterrupted_uart_and_registers() {
-    let dir = essiun_testkit::scratch::ScratchDir::new("cli-state-continuation");
+    let dir = mimop_testkit::scratch::ScratchDir::new("cli-state-continuation");
     let fw = dir.path().join("uart.bin");
     let middle = dir.path().join("middle.state");
     let final_state = dir.path().join("final.state");
@@ -249,7 +249,7 @@ fn save_then_resume_matches_uninterrupted_uart_and_registers() {
 
 #[test]
 fn state_option_errors_are_clear() {
-    let dir = essiun_testkit::scratch::ScratchDir::new("cli-state-errors");
+    let dir = mimop_testkit::scratch::ScratchDir::new("cli-state-errors");
     let fw = dir.path().join("loop.bin");
     let state = dir.path().join("state.bin");
     firmware(&fw);
@@ -350,7 +350,7 @@ fn state_option_errors_are_clear() {
 
 #[test]
 fn arduino_uno_save_resume_matches_uninterrupted() {
-    let dir = essiun_testkit::scratch::ScratchDir::new("cli-state-avr");
+    let dir = mimop_testkit::scratch::ScratchDir::new("cli-state-avr");
     let fw = dir.path().join("uart.bin");
     let middle = dir.path().join("middle.state");
     let final_state = dir.path().join("final.state");
@@ -425,12 +425,12 @@ fn arduino_uno_save_resume_matches_uninterrupted() {
 
 #[test]
 fn nucleo_f411re_save_resume_matches_uninterrupted() {
-    let dir = essiun_testkit::scratch::ScratchDir::new("cli-state-nucleo");
-    let Some(elf) = essiun_testkit::firmware::build_m4_asm(
+    let dir = mimop_testkit::scratch::ScratchDir::new("cli-state-nucleo");
+    let Some(elf) = mimop_testkit::firmware::build_m4_asm(
         concat!(env!("CARGO_MANIFEST_DIR"), "/../board/nucleo-f411re"),
         "hello",
     ) else {
-        essiun_testkit::toolchain::require_toolchain_or_skip("Cortex-M4 toolchain unavailable");
+        mimop_testkit::toolchain::require_toolchain_or_skip("Cortex-M4 toolchain unavailable");
         return;
     };
     let fw = dir.path().join("hello.elf");
@@ -487,8 +487,8 @@ fn nucleo_f411re_save_resume_matches_uninterrupted() {
     assert_eq!(output, reference.stdout);
     let resumed_bytes = std::fs::read(final_state).unwrap();
     let reference_bytes = std::fs::read(reference_state).unwrap();
-    let lhs = essiun_core::state::state_payload_bytes(&resumed_bytes).unwrap();
-    let rhs = essiun_core::state::state_payload_bytes(&reference_bytes).unwrap();
+    let lhs = mimop_core::state::state_payload_bytes(&resumed_bytes).unwrap();
+    let rhs = mimop_core::state::state_payload_bytes(&reference_bytes).unwrap();
     assert!(
         lhs == rhs,
         "saved-state payload differs after Nucleo resume"
@@ -497,16 +497,16 @@ fn nucleo_f411re_save_resume_matches_uninterrupted() {
 
 #[test]
 fn nucleo_g071rb_save_resume_matches_uninterrupted() {
-    check_nucleo_resume("nucleo-g071rb", essiun_testkit::firmware::build_m0plus_asm);
+    check_nucleo_resume("nucleo-g071rb", mimop_testkit::firmware::build_m0plus_asm);
 }
 
 #[test]
 fn nucleo_l476rg_save_resume_matches_uninterrupted() {
-    check_nucleo_resume("nucleo-l476rg", essiun_testkit::firmware::build_l476_asm);
+    check_nucleo_resume("nucleo-l476rg", mimop_testkit::firmware::build_l476_asm);
 }
 
 fn check_nucleo_resume(board: &str, build: fn(&str, &str) -> Option<Vec<u8>>) {
-    let dir = essiun_testkit::scratch::ScratchDir::new(&format!("cli-state-{board}"));
+    let dir = mimop_testkit::scratch::ScratchDir::new(&format!("cli-state-{board}"));
     let Some(elf) = build(env!("CARGO_MANIFEST_DIR"), "hello") else {
         return;
     };
@@ -565,8 +565,8 @@ fn check_nucleo_resume(board: &str, build: fn(&str, &str) -> Option<Vec<u8>>) {
     let resumed_bytes = std::fs::read(final_state).unwrap();
     let reference_bytes = std::fs::read(reference_state).unwrap();
     assert_eq!(
-        essiun_core::state::state_payload_bytes(&resumed_bytes).unwrap(),
-        essiun_core::state::state_payload_bytes(&reference_bytes).unwrap()
+        mimop_core::state::state_payload_bytes(&resumed_bytes).unwrap(),
+        mimop_core::state::state_payload_bytes(&reference_bytes).unwrap()
     );
 }
 
@@ -600,7 +600,7 @@ fn pico2_elf(path: &Path) {
 
 #[test]
 fn pico2_save_resume_matches_uninterrupted() {
-    let dir = essiun_testkit::scratch::ScratchDir::new("cli-state-pico2");
+    let dir = mimop_testkit::scratch::ScratchDir::new("cli-state-pico2");
     let fw = dir.path().join("loop.elf");
     let mid = dir.path().join("mid.state");
     let end = dir.path().join("end.state");
@@ -672,7 +672,7 @@ fn pico2_save_resume_matches_uninterrupted() {
 #[test]
 fn xiao_board_save_resume_matches_uninterrupted() {
     for (board, is_rp2350) in [("xiao-rp2040", false), ("xiao-rp2350", true)] {
-        let dir = essiun_testkit::scratch::ScratchDir::new("cli-state-xiao");
+        let dir = mimop_testkit::scratch::ScratchDir::new("cli-state-xiao");
         let fw = dir
             .path()
             .join(if is_rp2350 { "loop.elf" } else { "loop.bin" });

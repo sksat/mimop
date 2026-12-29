@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Fetch an official RP2040 mask ROM release image for `--boot rom-flash`.
-# The image is never committed or redistributed with essiun; both the release
+# The image is never committed or redistributed with mimop; both the release
 # ELF and the extracted 16 KiB image are checked against pinned SHA-256 values
 # (the image hashes are the KNOWN_RP2040_ROMS table in soc/rp2040/src/bootrom.rs).
 set -euo pipefail
@@ -35,7 +35,7 @@ case "$stepping" in
     *) echo "unknown stepping: $stepping (expected b0, b1 or b2)" >&2; exit 2 ;;
 esac
 cat >&2 <<'MSG'
-The RP2040 boot ROM contains bootrom/mufplib.S and mufplib-double.S, which Raspberry Pi licenses solely for use on a Raspberry Pi RP2040 device. Copyright owner Mark Owen also offers them under GPLv2. You are responsible for choosing a licence that permits running the image in an emulator, for example obtaining it under GPLv2. The image must not be committed or redistributed with essiun.
+The RP2040 boot ROM contains bootrom/mufplib.S and mufplib-double.S, which Raspberry Pi licenses solely for use on a Raspberry Pi RP2040 device. Copyright owner Mark Owen also offers them under GPLv2. You are responsible for choosing a licence that permits running the image in an emulator, for example obtaining it under GPLv2. The image must not be committed or redistributed with mimop.
 MSG
 if [[ "$accept" != true ]]; then
     echo "Pass --accept-mufplib-licence to acknowledge this condition." >&2
@@ -48,7 +48,7 @@ done
 if [[ -z "$objcopy" ]]; then
     echo 'arm-none-eabi-objcopy or llvm-objcopy is required' >&2; exit 2
 fi
-cache="${XDG_CACHE_HOME:-$HOME/.cache}/essiun"
+cache="${XDG_CACHE_HOME:-$HOME/.cache}/mimop"
 out=${out:-"$cache/rp2040-bootrom-$stepping.bin"}
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
@@ -60,4 +60,4 @@ mkdir -p "$(dirname "$out")"
 cp "$work/rom.bin" "$out"
 echo "boot ROM: $out"
 echo "SHA-256: $bin_sha"
-echo "Use: essiun run FIRMWARE --board pico --boot rom-flash --bootrom $out"
+echo "Use: mimop run FIRMWARE --board pico --boot rom-flash --bootrom $out"

@@ -12,7 +12,7 @@ use super::execute::{
 use super::execute_int::{execute_dual, load_dual_at};
 use super::state::{CpuState, Registers};
 use super::{MainlineProfile, fp, softfp};
-use essiun_core::bus::BusAccessor;
+use mimop_core::bus::BusAccessor;
 
 // A block has at most one external direct target. Zero is the back edge,
 // and the index just past the body is the (distinct) fallthrough.

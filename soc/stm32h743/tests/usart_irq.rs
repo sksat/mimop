@@ -1,8 +1,8 @@
 mod common;
 
 use common::{R, U, program, serial};
-use essiun_core::{state::SaveState, time::Tick};
-use essiun_stm32h743::{
+use mimop_core::{state::SaveState, time::Tick};
+use mimop_stm32h743::{
     system::Stm32h743System,
     usart::{
         UsartId::{self, Lpuart1, Usart3},
@@ -122,7 +122,7 @@ fn restore_samples_a_register_change_before_the_next_instruction() {
 
 #[test]
 fn held_cts_survives_restore_and_release_wakes_wfi() {
-    use essiun_stm32h743::gpio::PortId;
+    use mimop_stm32h743::gpio::PortId;
     let mut s = sleeper(Usart3, 0);
     s.cpu_write32(R + 0xe0, 8).unwrap();
     s.cpu_write32(0x58020c24, 7 << 12).unwrap();

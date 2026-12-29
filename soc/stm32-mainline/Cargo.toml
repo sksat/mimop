@@ -1,5 +1,5 @@
 [package]
-name = "essiun-stm32-mainline"
+name = "mimop-stm32-mainline"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -8,8 +8,8 @@ authors.workspace = true
 repository.workspace = true
 homepage.workspace = true
 readme.workspace = true
-documentation = "https://docs.rs/essiun-stm32-mainline"
-description = "Shared ARMv7-M SoC glue for essiun’s STM32 models, including CPU bus and lenient MMIO, NVIC, SCS, exceptions, sleep, polling, ELF loading and execution observation"
+documentation = "https://docs.rs/mimop-stm32-mainline"
+description = "Shared ARMv7-M SoC glue for mimop’s STM32 models, including CPU bus and lenient MMIO, NVIC, SCS, exceptions, sleep, polling, ELF loading and execution observation"
 keywords = ["stm32", "cortex-m", "nvic", "emulator", "embedded"]
 categories = ["emulators", "embedded"]
 # Ship the library sources only. The SoC-level contract tests that exercise
@@ -18,7 +18,7 @@ categories = ["emulators", "embedded"]
 include = ["/src/**/*.rs", "/Cargo.toml", "/README.md", "/LICENSE"]
 
 [dependencies]
-essiun-core = { path = "../../core", version = "0.1.0" }
-essiun-cortex-m = { path = "../../cpu/cortex-m", version = "0.1.0" }
+mimop-core = { path = "../../core", version = "0.1.0" }
+mimop-cortex-m = { path = "../../cpu/cortex-m", version = "0.1.0" }
 serde = { workspace = true }
 object = { version = "0.38", default-features = false, features = ["read", "elf", "std"] }

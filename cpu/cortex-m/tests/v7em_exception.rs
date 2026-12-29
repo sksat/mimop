@@ -1,9 +1,9 @@
-use essiun_core::bus::{BusAccessor, MockBus};
-use essiun_cortex_m::mainline::MainlineProfile;
-use essiun_cortex_m::mainline::exc_return::{exc_return_integrity, is_exc_return};
-use essiun_cortex_m::mainline::state::ExecMode;
-use essiun_cortex_m::mainline::state::{CpuState, ExclusiveTag, Registers};
-use essiun_cortex_m::mainline::{CortexM4F, CortexM7, CortexM33, exception};
+use mimop_core::bus::{BusAccessor, MockBus};
+use mimop_cortex_m::mainline::MainlineProfile;
+use mimop_cortex_m::mainline::exc_return::{exc_return_integrity, is_exc_return};
+use mimop_cortex_m::mainline::state::ExecMode;
+use mimop_cortex_m::mainline::state::{CpuState, ExclusiveTag, Registers};
+use mimop_cortex_m::mainline::{CortexM4F, CortexM7, CortexM33, exception};
 
 const BASE: u32 = 0x2000_0000;
 const HANDLER: u32 = BASE + 0x201;

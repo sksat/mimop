@@ -1,6 +1,6 @@
-use essiun_core::{board::BoardSystem, board_io::BoardSignals, state::SaveState, time::Tick};
-use essiun_nucleo_g071rb::NucleoG071rbSystem as Board;
-use essiun_testkit::firmware::build_m0plus_asm;
+use mimop_core::{board::BoardSystem, board_io::BoardSignals, state::SaveState, time::Tick};
+use mimop_nucleo_g071rb::NucleoG071rbSystem as Board;
+use mimop_testkit::firmware::build_m0plus_asm;
 
 fn boot() -> Option<Board> {
     let elf = build_m0plus_asm(env!("CARGO_MANIFEST_DIR"), "tim_dma_pwm")?;

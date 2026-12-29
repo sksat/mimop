@@ -1,5 +1,5 @@
 //! RM0008 Rev 21 medium-density register contracts against the family-wide SVD.
-use essiun_stm32f103::{
+use mimop_stm32f103::{
     afio::{self, Afio},
     dbgmcu::{self, Dbgmcu},
     exti::{self, Exti},
@@ -61,7 +61,7 @@ fn register_contracts() {
         Ok(xml) => xml,
         Err(e)
             if e.kind() == std::io::ErrorKind::NotFound
-                && std::env::var("ESSIUN_REQUIRE_SVD").as_deref() != Ok("1") =>
+                && std::env::var("MIMOP_REQUIRE_SVD").as_deref() != Ok("1") =>
         {
             return;
         }
@@ -101,7 +101,7 @@ fn register_contracts() {
             }
             let actual = match block {
                 "ADC1" | "ADC2" => {
-                    use essiun_stm32f103::{
+                    use mimop_stm32f103::{
                         adc::{Adc, reg::*},
                         memory_map::*,
                     };
@@ -134,8 +134,8 @@ fn register_contracts() {
                     (o, adc.peek(o), adc.writable_mask(o))
                 }
                 "DMA1" => {
-                    use essiun_st_ip::dma_channel::{ChannelDma, reg::*};
-                    use essiun_stm32f103::memory_map::DMA1_BASE;
+                    use mimop_st_ip::dma_channel::{ChannelDma, reg::*};
+                    use mimop_stm32f103::memory_map::DMA1_BASE;
                     assert_eq!(base, DMA1_BASE);
                     let o = match name {
                         "ISR" => ISR,
@@ -160,7 +160,7 @@ fn register_contracts() {
                     )
                 }
                 _ if block.starts_with("TIM") => {
-                    use essiun_stm32f103::tim::{Tim, TimId, reg};
+                    use mimop_stm32f103::tim::{Tim, TimId, reg};
                     let id = TimId::ALL.into_iter().find(|id| id.base() == base).unwrap();
                     let timer = Tim::new(id);
                     let o = match name.split('_').next().unwrap() {
@@ -261,7 +261,7 @@ fn register_contracts() {
                     let (o, v, _) = contract!(
                         usart,
                         Usart,
-                        Usart::new().read(offset, essiun_core::time::Tick(0)),
+                        Usart::new().read(offset, mimop_core::time::Tick(0)),
                         SR,
                         DR,
                         BRR,

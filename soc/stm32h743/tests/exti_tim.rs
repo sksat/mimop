@@ -1,7 +1,7 @@
 mod common;
 use common::*;
-use essiun_core::{state::SaveState, time::Tick};
-use essiun_stm32h743::gpio::PortId;
+use mimop_core::{state::SaveState, time::Tick};
+use mimop_stm32h743::gpio::PortId;
 const X: u32 = 0x58000000;
 const T: u32 = 0x40000000;
 const G: u32 = 0x58020000;

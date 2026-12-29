@@ -10,9 +10,9 @@ const ASCR: u32 = 0x2c;
 // RM0351 Debug support: REV_ID 0x1000/0x1001/0x1003/0x1007 denote revisions 1–4.
 const DBGMCU_IDCODE: u32 = 0x1007_6415;
 
-use essiun_core::bus::{AccessWidth, BusAccessKind, BusAccessor, BusError, width_bytes};
-use essiun_st_ip::merge;
-use essiun_stm32_mainline::bus::MainlineBus;
+use mimop_core::bus::{AccessWidth, BusAccessKind, BusAccessor, BusError, width_bytes};
+use mimop_st_ip::merge;
+use mimop_stm32_mainline::bus::MainlineBus;
 
 #[derive(Clone, Copy)]
 enum Target {

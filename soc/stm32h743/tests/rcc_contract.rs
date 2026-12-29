@@ -224,7 +224,7 @@ fn pll_range_selects_vco_at_shared_endpoint() {
 
 #[test]
 fn fractional_edge_and_pll_kernel_clocks() {
-    use essiun_stm32h743::usart::UsartId::Usart3;
+    use mimop_stm32h743::usart::UsartId::Usart3;
     for i in 0..3 {
         let mut b = bus();
         pll(&mut b);
@@ -292,7 +292,7 @@ fn protected_pll_fields() {
 
 #[test]
 fn concurrent_plls_and_exact_independent_ratios() {
-    use essiun_stm32h743::{
+    use mimop_stm32h743::{
         rcc::Output,
         usart::UsartId::{Usart1, Usart3},
     };
@@ -333,7 +333,7 @@ fn concurrent_plls_and_exact_independent_ratios() {
 
 #[test]
 fn disabled_outputs_are_checked_at_use() {
-    use essiun_stm32h743::rcc::Output;
+    use mimop_stm32h743::rcc::Output;
     let mut b = bus();
     pll(&mut b);
     w(&mut b, R + 40, 0x4042);
@@ -352,8 +352,8 @@ fn disabled_outputs_are_checked_at_use() {
 
 #[test]
 fn saved_pll_distinguishes_latched_and_staged_fraction() {
-    use essiun_core::state::SaveState;
-    use essiun_stm32h743::rcc::Output;
+    use mimop_core::state::SaveState;
+    use mimop_stm32h743::rcc::Output;
     let mut s = program(&[0xe7fe]);
     // HSI / 32 gives a 2 MHz reference for PLL3.
     for (offset, value) in [

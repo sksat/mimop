@@ -1,5 +1,5 @@
 mod i2c_support;
-use essiun_st_ip::i2c_v2::I2cV2;
+use mimop_st_ip::i2c_v2::I2cV2;
 #[test]
 fn v2_masks() {
     let mut c = I2cV2::default();

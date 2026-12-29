@@ -4,8 +4,8 @@ use crate::{
     scs::{OP_LIMITS_PENDING, Scs},
     sleep::{SleepKind, SleepState},
 };
-use essiun_core::{bus::BusError, state::StateError};
-use essiun_cortex_m::mainline::{
+use mimop_core::{bus::BusError, state::StateError};
+use mimop_cortex_m::mainline::{
     MainlineProfile,
     execute::CpuError,
     state::{CpuState, ExecMode},
@@ -87,7 +87,7 @@ pub fn take_control<C: MainlineChip>(
     scs: &mut Scs<C>,
     sleep: &mut SleepState<C>,
     pc: u32,
-    op_limits: &mut essiun_core::op_limits::BusAttention,
+    op_limits: &mut mimop_core::op_limits::BusAttention,
 ) -> Option<Exit> {
     if let Some(reason) = scs.take_control_slot() {
         if reason == OP_LIMITS_PENDING {
@@ -120,7 +120,7 @@ pub fn take_control<C: MainlineChip>(
 #[inline(never)]
 fn forward_op_limits<C: MainlineChip>(
     scs: &mut Scs<C>,
-    op_limits: &mut essiun_core::op_limits::BusAttention,
+    op_limits: &mut mimop_core::op_limits::BusAttention,
 ) {
     op_limits.extend_op_limits(scs.take_op_limits());
 }

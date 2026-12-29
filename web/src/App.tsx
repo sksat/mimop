@@ -561,8 +561,8 @@ function Workbench({
   );
 }
 
-/** essiun is MPL-2.0; the source of this build is the public repository. */
-const SOURCE_URL = "https://github.com/sksat/essiun";
+/** mimop is MPL-2.0; the source of this build is the public repository. */
+const SOURCE_URL = "https://github.com/sksat/mimop";
 /**
  * Notices of the third-party code in this bundle (Rust crates in the wasm,
  * npm packages), or `undefined` when this build does not ship them. A build
@@ -596,7 +596,7 @@ export default function App() {
     <div className="workbench">
       <div className="workbench-header">
         <h1 className="workbench-title">
-          <span aria-hidden="true">&gt;</span> essiun
+          <span aria-hidden="true">&gt;</span> mimop
         </h1>
         <div className="workbench-header-right">
           <nav className="workbench-links" aria-label="Project links">

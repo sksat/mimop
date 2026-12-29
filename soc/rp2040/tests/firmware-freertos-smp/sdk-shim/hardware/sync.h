@@ -1,6 +1,6 @@
 /* SPDX-License-Identifier: MPL-2.0 */
-#ifndef ESSIUN_SYNC_H
-#define ESSIUN_SYNC_H
+#ifndef MIMOP_SYNC_H
+#define MIMOP_SYNC_H
 #include "pico.h"
 typedef volatile uint32_t spin_lock_t;
 #define PICO_SPINLOCK_ID_OS1 14

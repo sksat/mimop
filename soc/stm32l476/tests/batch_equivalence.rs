@@ -1,6 +1,6 @@
 mod common;
-use essiun_core::{state::SaveState, time::Tick};
-use essiun_stm32l476::memory_map::*;
+use mimop_core::{state::SaveState, time::Tick};
+use mimop_stm32l476::memory_map::*;
 #[test]
 fn pll_switch_and_systick() {
     // r0=RCC, r1=PLLCFGR, r2=CR, r3=SW, r4=FLASH_ACR, r5=LATENCY+cache, r6=PWR, r7=VOS.
@@ -63,7 +63,7 @@ fn poll_and_sleep_fast_forward_respect_deadlines() {
 
 #[test]
 fn stop0_pll_restart() {
-    use essiun_stm32l476::gpio::PortId;
+    use mimop_stm32l476::gpio::PortId;
     let mut s = common::program(&[0xe7fe, 0xbf30, 0xe7fe]);
     s.cpu_mut().primask = true;
     for (a, v) in [
@@ -145,7 +145,7 @@ fn polling_without_interrupts_observes_the_first_timer_transition() {
 
 #[test]
 fn sliced_wfe_rechecks_host_edges_and_exact_deadlines() {
-    use essiun_stm32l476::gpio::PortId;
+    use mimop_stm32l476::gpio::PortId;
     let mut s = common::program(&[0xbf20, 0x2001, 0xbf30, 0xe7fe]);
     s.cpu_mut().primask = true;
     for (a, v) in [
@@ -180,7 +180,7 @@ fn sliced_wfe_rechecks_host_edges_and_exact_deadlines() {
 
 #[test]
 fn usart_isr_laps_stop_for_rxne_and_rdr_clears_the_line() {
-    use essiun_stm32l476::usart::UsartId;
+    use mimop_stm32l476::usart::UsartId;
     // RM0351 USART_ISR.RXNE is stable until frame completion or RDR access.
     let mut s = common::program(&[0x6801, 0x0689, 0xd5fc, 0x6882, 0xe7fe]);
     s.cpu_mut().r[0] = USART2_BASE + 0x1c;

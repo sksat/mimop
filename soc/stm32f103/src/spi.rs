@@ -1,12 +1,12 @@
 //! Medium-density SPI v1. No I2S or CR2.FRF.
 use crate::rcc::{Clocks, PeripheralId};
-pub use essiun_peripheral_ip::spi_device::{SpiDeviceModel, SpiLinks, SpiPort, SpiRoute};
+pub use mimop_peripheral_ip::spi_device::{SpiDeviceModel, SpiLinks, SpiPort, SpiRoute};
 pub type SpiPads = (
     crate::gpio::Pad,
     Option<crate::gpio::Pad>,
     Option<crate::gpio::Pad>,
 );
-pub use essiun_st_ip::spi::*;
+pub use mimop_st_ip::spi::*;
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum SpiId {
     One,

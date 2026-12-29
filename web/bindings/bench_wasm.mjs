@@ -5,7 +5,7 @@ import { createRequire } from "node:module";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const require = createRequire(import.meta.url);
-const { EmulatorBridge } = require(resolve(here, "pkg-node", "essiun_wasm.js"));
+const { EmulatorBridge } = require(resolve(here, "pkg-node", "mimop_wasm.js"));
 // usage: node bench_wasm.mjs [board] [elf] [ticks] [warmup runs = 1] [ticks per run_slice = 4000000]
 const [board = "pico", firmware = resolve(here, "../../soc/rp2040/tests/firmware/blink_simple.elf"), budgetArg, warmupArg = "1", sliceArg = "4000000"] = process.argv.slice(2);
 const budget = budgetArg === undefined ? 1_000_000 : Number(budgetArg);

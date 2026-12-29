@@ -1,6 +1,6 @@
 mod common;
-use essiun_core::{bus::BusAccessor, time::Tick};
-use essiun_stm32f103::{bus::Stm32f103Bus, gpio::PortId::A, memory_map::*};
+use mimop_core::{bus::BusAccessor, time::Tick};
+use mimop_stm32f103::{bus::Stm32f103Bus, gpio::PortId::A, memory_map::*};
 const D: u32 = 0x40020000;
 fn configure(b: &mut Stm32f103Bus, ch: u32, par: u32, mar: u32, n: u32, ccr: u32) {
     let c = D + 8 + (ch - 1) * 20;
@@ -76,7 +76,7 @@ fn tx_level_consumed_once_and_circular_rx_survives_large_step() {
 
 #[test]
 fn apb1_fixed_requests_and_immediate_rx() {
-    use essiun_stm32f103::gpio::PortId::B;
+    use mimop_stm32f103::gpio::PortId::B;
     for (u, tx, rx, p, pin) in [(USART2_BASE, 7, 6, A, 2), (USART3_BASE, 2, 3, B, 10)] {
         let mut b = Stm32f103Bus::new(None);
         b.load_sram(0, b"Z");
@@ -104,7 +104,7 @@ fn apb1_fixed_requests_and_immediate_rx() {
 
 #[test]
 fn paused_memory_copy_restore_and_request_validation() {
-    use essiun_core::state::SaveState;
+    use mimop_core::state::SaveState;
     let mut s = common::program(&[0xe7fe]);
     s.cpu_write32(RCC_BASE + 20, 1).unwrap();
     s.bus_mut().load_flash(0x300, b"abcd");
@@ -146,7 +146,7 @@ fn paused_memory_copy_restore_and_request_validation() {
 
 #[test]
 fn gated_rx_request_survives_restore_until_acknowledged() {
-    use essiun_core::state::SaveState;
+    use mimop_core::state::SaveState;
     let mut s = common::program(&[0xe7fe]);
     for (a, v) in [
         (RCC_BASE + 20, 1),

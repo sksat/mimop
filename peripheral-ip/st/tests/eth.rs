@@ -1,6 +1,6 @@
-use essiun_core::time::Tick;
-use essiun_peripheral_ip::ethernet::{EthernetPort, Lan8742a};
-use essiun_st_ip::eth::{Eth, Memory, reg::*};
+use mimop_core::time::Tick;
+use mimop_peripheral_ip::ethernet::{EthernetPort, Lan8742a};
+use mimop_st_ip::eth::{Eth, Memory, reg::*};
 
 const HZ: u64 = 200_000_000;
 const START: u64 = HZ / 10;
@@ -85,7 +85,7 @@ impl Rig {
         assert!(self.eth.valid());
     }
 
-    fn clocks(&mut self, hz: u64, div: u64, ready: impl Into<essiun_st_ip::eth::MacClocks>) {
+    fn clocks(&mut self, hz: u64, div: u64, ready: impl Into<mimop_st_ip::eth::MacClocks>) {
         self.eth
             .set_clocks(
                 self.t,
@@ -1059,7 +1059,7 @@ fn tx_clock_loss_freezes_wire_until_resume() {
     a.desc(TX, [1024, 0, 60, 0xb0000000]);
     a.tx(1, 0);
     a.step(FRAME / 2);
-    let gated = essiun_st_ip::eth::MacClocks {
+    let gated = mimop_st_ip::eth::MacClocks {
         tx: false,
         rx: true,
     };

@@ -3,7 +3,7 @@ use crate::signal::Value;
 use crate::time::fs_to_tick_ceil;
 use crate::uart_line::UartLineDecoder;
 use crate::vcd::reader::VcdCapture;
-use essiun_core::board_io::{UartLineConfig, UartParity};
+use mimop_core::board_io::{UartLineConfig, UartParity};
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Target {
     Pin(String),
@@ -379,19 +379,19 @@ mod tests {
     fn sigrok_pin_event() {
         let c=VcdCapture::parse("$timescale 1 us $end $scope module libsigrok $end $var wire 1 ! GPIO3 $end $upscope $end $enddefinitions $end #0 $dumpvars 0! $end #2 1!").unwrap();
         let result = convert(&c, &[], 125_000_000, &|n| {
-            essiun_core::board_io::default_pin_by_name(n)
+            mimop_core::board_io::default_pin_by_name(n)
         })
         .unwrap();
         assert_eq!(result.events.len(), 2);
     }
     #[test]
-    fn essiun_host_drive_takes_precedence_over_pad() {
+    fn mimop_host_drive_takes_precedence_over_pad() {
         let c=VcdCapture::parse("$timescale 1 ns $end $scope module pico $end $var wire 1 ! gpio0 $end $var wire 1 \" gpio0_in $end $upscope $end $enddefinitions $end #0 $dumpvars 1! z\" $end #8 0! 0\" #16 1! z\"").unwrap();
         let result = convert(
             &c,
             &[],
             125_000_000,
-            &essiun_core::board_io::default_pin_by_name,
+            &mimop_core::board_io::default_pin_by_name,
         )
         .unwrap();
         assert_eq!(result.summary.len(), 1);

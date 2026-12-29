@@ -1,5 +1,5 @@
-#ifndef ESSIUN_RVMODEL_MACROS_H
-#define ESSIUN_RVMODEL_MACROS_H
+#ifndef MIMOP_RVMODEL_MACROS_H
+#define MIMOP_RVMODEL_MACROS_H
 #define RVMODEL_DATA_SECTION
 #define STANDARD_SM_SUPPORTED
 #define RVMODEL_ACCESS_FAULT_ADDRESS 0x90000000
@@ -21,20 +21,20 @@
 /* Shared storage keeps the data and stack layout identical in both ELFs. */
 .pushsection .data
 .balign 4
-essiun_dump_char:
+mimop_dump_char:
 .word 0
 .popsection
 
-#ifdef ESSIUN_ACT_QEMU
+#ifdef MIMOP_ACT_QEMU
 /* The signature build uses DUT macros, while retaining ACT's signature
  * layout. Each semihost trap triple is 16-byte aligned for QEMU. */
 #undef RVTEST_SAIL_MACROS
 /* Tests keep the signature pointer in sp (x2), so the character buffer for
  * SYS_WRITEC lives in its own word outside the signature region. */
-.macro ESSIUN_QEMU_DUMP
+.macro MIMOP_QEMU_DUMP
   la t0, begin_signature
   la t1, end_signature
-  la t6, essiun_dump_char
+  la t6, mimop_dump_char
 1:
   bgeu t0, t1, 4f
   lw t2, 0(t0)
@@ -77,7 +77,7 @@ essiun_dump_char:
   j 1b
 4:
 .endm
-.macro ESSIUN_QEMU_EXIT code
+.macro MIMOP_QEMU_EXIT code
   li a1, \code
   li a0, 0x18
   .option push
@@ -88,20 +88,20 @@ essiun_dump_char:
   srai x0, x0, 7
   .option pop
 .endm
-#define RVMODEL_HALT_PASS ESSIUN_QEMU_DUMP; ESSIUN_QEMU_EXIT 0x20026
-#define RVMODEL_HALT_FAIL ESSIUN_QEMU_DUMP; ESSIUN_QEMU_EXIT 0x20023
+#define RVMODEL_HALT_PASS MIMOP_QEMU_DUMP; MIMOP_QEMU_EXIT 0x20026
+#define RVMODEL_HALT_FAIL MIMOP_QEMU_DUMP; MIMOP_QEMU_EXIT 0x20023
 #define RVMODEL_IO_WRITE_STR(_R1, _R2, _R3, _STR_PTR) \
   li a0, 4; mv a1, _STR_PTR; \
   .option push; .option norvc; .balign 16; \
   slli x0, x0, 31; ebreak; srai x0, x0, 7; .option pop
 #else
-#define ESSIUN_ACT_EXIT 0x10010000
-#define ESSIUN_ACT_UART 0x10000000
-#define RVMODEL_HALT_PASS li t0, ESSIUN_ACT_EXIT; sw zero, 0(t0); 1: j 1b
-#define RVMODEL_HALT_FAIL li t0, ESSIUN_ACT_EXIT; li t1, 1; sw t1, 0(t0); 1: j 1b
+#define MIMOP_ACT_EXIT 0x10010000
+#define MIMOP_ACT_UART 0x10000000
+#define RVMODEL_HALT_PASS li t0, MIMOP_ACT_EXIT; sw zero, 0(t0); 1: j 1b
+#define RVMODEL_HALT_FAIL li t0, MIMOP_ACT_EXIT; li t1, 1; sw t1, 0(t0); 1: j 1b
 #define RVMODEL_IO_WRITE_STR(_R1, _R2, _R3, _STR_PTR) \
 1: lbu _R1, 0(_STR_PTR); beqz _R1, 2f; \
-   li _R2, ESSIUN_ACT_UART; sb _R1, 0(_R2); \
+   li _R2, MIMOP_ACT_UART; sb _R1, 0(_R2); \
    addi _STR_PTR, _STR_PTR, 1; j 1b; 2:
 #endif
 #endif

@@ -1,7 +1,7 @@
 use crate::pace::{Pacer, Speed};
 use crate::run::{CliBoard, RunArgs};
 use crate::uart_link::{Link, Spec};
-use essiun_wave::session::Session;
+use mimop_wave::session::Session;
 use std::time::{Duration, Instant};
 
 pub fn validate(

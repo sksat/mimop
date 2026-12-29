@@ -1,5 +1,5 @@
-use essiun_core::bus::BusAccessor;
-use essiun_stm32f103::{
+use mimop_core::bus::BusAccessor;
+use mimop_stm32f103::{
     bus::Stm32f103Bus,
     flash_interface::{FlashInterface, bit::*, reg::*},
     memory_map::*,

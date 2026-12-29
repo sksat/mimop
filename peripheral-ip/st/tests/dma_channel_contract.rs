@@ -1,4 +1,4 @@
-use essiun_st_ip::dma_channel::{self as dma, ChannelDma, ChannelDmaPort, DmaPortError};
+use mimop_st_ip::dma_channel::{self as dma, ChannelDma, ChannelDmaPort, DmaPortError};
 use proptest::prelude::*;
 
 struct Port<const M: usize> {

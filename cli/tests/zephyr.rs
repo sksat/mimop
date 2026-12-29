@@ -1,25 +1,25 @@
-//! Zephyr samples and ztest suites as essiun test cases.
+//! Zephyr samples and ztest suites as mimop test cases.
 //!
 //! `tests/zephyr/cases.toml` declares the boards and cases. Each (case,
 //! board) pair is one trial: the application is built from the pinned
-//! `third_party/zephyr` sources (see `essiun_testkit::zephyr`), run with
-//! `essiun run --timeout`, and checked for clean exit and expected UART output. Plain `run` is
+//! `third_party/zephyr` sources (see `mimop_testkit::zephyr`), run with
+//! `mimop run --timeout`, and checked for clean exit and expected UART output. Plain `run` is
 //! used rather than `--scenario` because the scenario runner steps one
 //! instruction at a time, which makes a ztest suite about a hundred times
 //! slower; Zephyr idles in WFI once a test finishes, so running to the
 //! timeout costs little.
 //!
 //! Without the Zephyr environment every trial is ignored with the reason;
-//! `ESSIUN_REQUIRE_ZEPHYR=1` turns that into a failure.
+//! `MIMOP_REQUIRE_ZEPHYR=1` turns that into a failure.
 //!
-//! Select exact names with `ESSIUN_ZEPHYR_CASES=hello_world,kernel.semaphore`
-//! or the all-board smoke subset with `ESSIUN_ZEPHYR_SET=smoke`.
-//! `ESSIUN_ZEPHYR_SHARD=2/3` keeps every third trial from the second, for CI jobs
+//! Select exact names with `MIMOP_ZEPHYR_CASES=hello_world,kernel.semaphore`
+//! or the all-board smoke subset with `MIMOP_ZEPHYR_SET=smoke`.
+//! `MIMOP_ZEPHYR_SHARD=2/3` keeps every third trial from the second, for CI jobs
 //! that split the matrix. These intersect with each other and the single
 //! positional name filter.
 
-use essiun_testkit::zephyr::*;
 use libtest_mimic::{Arguments, Failed, Trial};
+use mimop_testkit::zephyr::*;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::Arc;
@@ -55,7 +55,7 @@ fn check_led(elf: &Path, id: &str, board: &Board) {
     let mask = 1u64 << board.led_pin;
     for (ticks, on) in [(board.tick_hz / 2, false), (3 * board.tick_hz / 2, true)] {
         let level = if on != board.active_low { mask } else { 0 };
-        let mut check = Command::new(env!("CARGO_BIN_EXE_essiun"));
+        let mut check = Command::new(env!("CARGO_BIN_EXE_mimop"));
         check.arg("check").arg(elf).args([
             "--board",
             id,
@@ -98,8 +98,8 @@ fn run_case(env: &ZephyrEnv, case: &Case, id: &str, board: &Board) -> Run {
     if case.check_led {
         check_led(&elf, id, board);
     }
-    let scratch = essiun_testkit::scratch::ScratchDir::new("zephyr-case");
-    let mut cmd = Command::new(env!("CARGO_BIN_EXE_essiun"));
+    let scratch = mimop_testkit::scratch::ScratchDir::new("zephyr-case");
+    let mut cmd = Command::new(env!("CARGO_BIN_EXE_mimop"));
     let ticks = (case.seconds * board.tick_hz as f64) as u64;
     cmd.arg("run")
         .arg(&elf)
@@ -151,12 +151,12 @@ fn main() {
         .with_ignored_flag(env.is_err()),
     );
     let env = env.map(Arc::new);
-    let smoke = match std::env::var("ESSIUN_ZEPHYR_SET").as_deref() {
+    let smoke = match std::env::var("MIMOP_ZEPHYR_SET").as_deref() {
         Ok("smoke") => true,
         Err(_) => false,
         Ok(other) => panic!("unknown Zephyr set {other}"),
     };
-    let names = std::env::var("ESSIUN_ZEPHYR_CASES").ok();
+    let names = std::env::var("MIMOP_ZEPHYR_CASES").ok();
     let selected: Vec<_> = names
         .iter()
         .flat_map(|s| s.split(',').map(str::trim))
@@ -200,9 +200,9 @@ fn main() {
             );
         }
     }
-    if let Ok(shard) = std::env::var("ESSIUN_ZEPHYR_SHARD") {
+    if let Ok(shard) = std::env::var("MIMOP_ZEPHYR_SHARD") {
         let (index, count) = parse_shard(&shard)
-            .unwrap_or_else(|| panic!("ESSIUN_ZEPHYR_SHARD must be K/N with 1 <= K <= N: {shard}"));
+            .unwrap_or_else(|| panic!("MIMOP_ZEPHYR_SHARD must be K/N with 1 <= K <= N: {shard}"));
         trials = trials.into_iter().skip(index).step_by(count).collect();
     }
     if let Err(reason) = &env {

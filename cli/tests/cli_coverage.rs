@@ -2,21 +2,21 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
 fn run(args: &[&str]) -> Output {
-    Command::new(env!("CARGO_BIN_EXE_essiun"))
+    Command::new(env!("CARGO_BIN_EXE_mimop"))
         .args(args)
         .output()
         .unwrap()
 }
 
-fn fixture_from(name: &str) -> Option<(essiun_testkit::scratch::ScratchDir, PathBuf)> {
+fn fixture_from(name: &str) -> Option<(mimop_testkit::scratch::ScratchDir, PathBuf)> {
     if ["arm-none-eabi-as", "arm-none-eabi-ld"]
         .iter()
         .any(|tool| Command::new(tool).arg("--version").output().is_err())
     {
-        essiun_testkit::toolchain::require_toolchain_or_skip("ARM toolchain unavailable");
+        mimop_testkit::toolchain::require_toolchain_or_skip("ARM toolchain unavailable");
         return None;
     }
-    let dir = essiun_testkit::scratch::ScratchDir::new(&format!("cli-coverage-{name}"));
+    let dir = mimop_testkit::scratch::ScratchDir::new(&format!("cli-coverage-{name}"));
     let root = Path::new(env!("CARGO_MANIFEST_DIR"));
     let obj = dir.join("loop.o");
     let elf = dir.join("loop.elf");
@@ -48,7 +48,7 @@ fn fixture_from(name: &str) -> Option<(essiun_testkit::scratch::ScratchDir, Path
     Some((dir, elf))
 }
 
-fn fixture() -> Option<(essiun_testkit::scratch::ScratchDir, PathBuf)> {
+fn fixture() -> Option<(mimop_testkit::scratch::ScratchDir, PathBuf)> {
     fixture_from("coverage_loop")
 }
 
@@ -57,7 +57,7 @@ fn entry_loop_counts_one_function_entry() {
     let Some((_firmware_dir, fw)) = fixture_from("coverage_entry_loop") else {
         return;
     };
-    let dir = essiun_testkit::scratch::ScratchDir::new("cli-coverage-entry-loop");
+    let dir = mimop_testkit::scratch::ScratchDir::new("cli-coverage-entry-loop");
     let lcov = dir.join("entry.lcov");
     let coverage = dir.join("entry.json");
     let out = run(&[
@@ -103,7 +103,7 @@ fn pico_branch_call_graph_has_exact_counts_and_weights() {
     let Some((_firmware_dir, fw)) = fixture_from("coverage_branch_call") else {
         return;
     };
-    let dir = essiun_testkit::scratch::ScratchDir::new("cli-coverage-branch-call");
+    let dir = mimop_testkit::scratch::ScratchDir::new("cli-coverage-branch-call");
     let lcov = dir.join("branch.lcov");
     let folded = dir.join("branch.folded");
     let profile = dir.join("branch.profile.json");
@@ -175,11 +175,11 @@ fn pico_branch_call_graph_has_exact_counts_and_weights() {
 #[test]
 fn avr_branch_call_graph_has_exact_counts_and_weights() {
     let Some(firmware) =
-        essiun_testkit::firmware::build_avr_asm(env!("CARGO_MANIFEST_DIR"), "coverage_branch_call")
+        mimop_testkit::firmware::build_avr_asm(env!("CARGO_MANIFEST_DIR"), "coverage_branch_call")
     else {
         return;
     };
-    let dir = essiun_testkit::scratch::ScratchDir::new("cli-coverage-avr-branch-call");
+    let dir = mimop_testkit::scratch::ScratchDir::new("cli-coverage-avr-branch-call");
     let elf = dir.join("branch.elf");
     let coverage = dir.join("branch.json");
     let folded = dir.join("branch.folded");
@@ -259,7 +259,7 @@ fn pico_outputs_are_exact_and_repeatable() {
     let Some((_firmware_dir, fw)) = fixture() else {
         return;
     };
-    let dir = essiun_testkit::scratch::ScratchDir::new("cli-coverage-output");
+    let dir = mimop_testkit::scratch::ScratchDir::new("cli-coverage-output");
     let mut outputs = Vec::new();
     for index in 0..2 {
         let lcov = dir.join(format!("{index}.lcov"));
@@ -352,7 +352,7 @@ fn pico_outputs_are_exact_and_repeatable() {
 #[test]
 fn observed_and_plain_check_agree() {
     let Some((_dir, fw)) = fixture() else { return };
-    let dir = essiun_testkit::scratch::ScratchDir::new("cli-coverage-equivalence");
+    let dir = mimop_testkit::scratch::ScratchDir::new("cli-coverage-equivalence");
     let coverage = dir.join("coverage.json");
     let vcd = dir.join("coverage.vcd");
     let plain = run(&[
@@ -442,7 +442,7 @@ fn observed_run_preserves_uart_and_final_tick() {
     let Some((_dir, fw)) = fixture_from("reset_banner") else {
         return;
     };
-    let dir = essiun_testkit::scratch::ScratchDir::new("cli-coverage-uart-equivalence");
+    let dir = mimop_testkit::scratch::ScratchDir::new("cli-coverage-uart-equivalence");
     let coverage = dir.join("coverage.json");
     let plain = run(&[
         "run",
@@ -484,7 +484,7 @@ fn observed_run_preserves_uart_and_final_tick() {
 
 #[test]
 fn incompatible_options_and_raw_binary_are_rejected() {
-    let dir = essiun_testkit::scratch::ScratchDir::new("cli-coverage-errors");
+    let dir = mimop_testkit::scratch::ScratchDir::new("cli-coverage-errors");
     let raw = dir.join("raw.bin");
     std::fs::write(&raw, [0xfe, 0xe7]).unwrap();
     let output = dir.join("out.json");
@@ -540,7 +540,7 @@ fn incompatible_options_and_raw_binary_are_rejected() {
 #[test]
 fn lcov_without_dwarf_suggests_address_coverage() {
     let Some((_dir, fw)) = fixture() else { return };
-    let dir = essiun_testkit::scratch::ScratchDir::new("cli-coverage-no-dwarf");
+    let dir = mimop_testkit::scratch::ScratchDir::new("cli-coverage-no-dwarf");
     let stripped = dir.join("stripped.elf");
     let result = Command::new("arm-none-eabi-objcopy")
         .arg("--strip-debug")
@@ -583,43 +583,43 @@ fn other_boards_export_observed_execution() {
     let cases = [
         (
             "arduino-uno",
-            essiun_testkit::firmware::build_avr_asm as fn(&str, &str) -> Option<Vec<u8>>,
+            mimop_testkit::firmware::build_avr_asm as fn(&str, &str) -> Option<Vec<u8>>,
             "uart_hello",
             "done",
         ),
         (
             "pico2",
-            essiun_testkit::firmware::build_m33_asm,
+            mimop_testkit::firmware::build_m33_asm,
             "uart_hi",
             "reset_handler",
         ),
         (
             "nucleo-f411re",
-            essiun_testkit::firmware::build_m4_asm,
+            mimop_testkit::firmware::build_m4_asm,
             "hello",
             "reset",
         ),
         (
             "nucleo-g071rb",
-            essiun_testkit::firmware::build_m0plus_asm,
+            mimop_testkit::firmware::build_m0plus_asm,
             "hello",
             "reset",
         ),
         (
             "nucleo-l476rg",
-            essiun_testkit::firmware::build_l476_asm,
+            mimop_testkit::firmware::build_l476_asm,
             "hello",
             "reset",
         ),
         (
             "nucleo-h743zi2",
-            essiun_testkit::firmware::build_h743_asm,
+            mimop_testkit::firmware::build_h743_asm,
             "hello",
             "reset",
         ),
         (
             "nucleo-h753zi",
-            essiun_testkit::firmware::build_h753_asm,
+            mimop_testkit::firmware::build_h753_asm,
             "hello",
             "reset",
         ),
@@ -628,7 +628,7 @@ fn other_boards_export_observed_execution() {
         let Some(firmware) = build(root, name) else {
             continue;
         };
-        let dir = essiun_testkit::scratch::ScratchDir::new(&format!("cli-coverage-{board}"));
+        let dir = mimop_testkit::scratch::ScratchDir::new(&format!("cli-coverage-{board}"));
         let elf = dir.join("firmware.elf");
         std::fs::write(&elf, firmware).unwrap();
         let mut previous = None;
@@ -671,11 +671,11 @@ fn other_boards_export_observed_execution() {
 #[test]
 fn timer_irq_profile_contains_exception_and_handler() {
     let Some(firmware) =
-        essiun_testkit::firmware::build_asm(env!("CARGO_MANIFEST_DIR"), "timer_irq")
+        mimop_testkit::firmware::build_asm(env!("CARGO_MANIFEST_DIR"), "timer_irq")
     else {
         return;
     };
-    let dir = essiun_testkit::scratch::ScratchDir::new("cli-coverage-timer-irq");
+    let dir = mimop_testkit::scratch::ScratchDir::new("cli-coverage-timer-irq");
     let elf = dir.join("timer_irq.elf");
     let folded = dir.join("timer_irq.folded");
     std::fs::write(&elf, firmware).unwrap();
@@ -708,7 +708,7 @@ fn repeated_irq_unwinds_to_thread_without_stack_growth() {
     let Some((_firmware_dir, fw)) = fixture_from("coverage_repeat_irq") else {
         return;
     };
-    let dir = essiun_testkit::scratch::ScratchDir::new("cli-coverage-repeat-irq");
+    let dir = mimop_testkit::scratch::ScratchDir::new("cli-coverage-repeat-irq");
     let folded = dir.join("repeat.folded");
     let profile = dir.join("repeat.profile.json");
     let out = run(&[
@@ -769,11 +769,11 @@ fn repeated_irq_unwinds_to_thread_without_stack_growth() {
 #[test]
 fn pico_dual_core_profiles_distinct_core1_function() {
     let Some(firmware) =
-        essiun_testkit::firmware::build_asm(env!("CARGO_MANIFEST_DIR"), "multicore_simple")
+        mimop_testkit::firmware::build_asm(env!("CARGO_MANIFEST_DIR"), "multicore_simple")
     else {
         return;
     };
-    let dir = essiun_testkit::scratch::ScratchDir::new("cli-coverage-dual-core");
+    let dir = mimop_testkit::scratch::ScratchDir::new("cli-coverage-dual-core");
     let elf = dir.join("dual.elf");
     let folded = dir.join("dual.folded");
     let profile = dir.join("dual.profile.json");

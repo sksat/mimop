@@ -89,12 +89,12 @@ jobs:
           key: hubris-${{ steps.pins.outputs.hubris }}-${{ hashFiles('cli/tests/hubris/**', 'testkit/src/hubris.rs', 'testkit/src/os_layer.rs') }}
       - run: |
           if [[ "${{ inputs.smoke }}" == true ]]; then
-            export ESSIUN_TOCK_SET=smoke
+            export MIMOP_TOCK_SET=smoke
           fi
-          cargo test --release --locked -p essiun --test tock
+          cargo test --release --locked -p mimop --test tock
         env:
-          ESSIUN_REQUIRE_TOCK: "1"
+          MIMOP_REQUIRE_TOCK: "1"
       - if: ${{ !inputs.smoke }}
-        run: cargo test --release --locked -p essiun --test hubris -- --test-threads 1
+        run: cargo test --release --locked -p mimop --test hubris -- --test-threads 1
         env:
-          ESSIUN_REQUIRE_HUBRIS: "1"
+          MIMOP_REQUIRE_HUBRIS: "1"

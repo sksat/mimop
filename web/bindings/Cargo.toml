@@ -1,5 +1,5 @@
 [package]
-name = "essiun-wasm"
+name = "mimop-wasm"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -7,7 +7,7 @@ license.workspace = true
 authors.workspace = true
 repository.workspace = true
 homepage.workspace = true
-description = "WebAssembly / browser bindings for the essiun microcontroller emulator"
+description = "WebAssembly / browser bindings for the mimop microcontroller emulator"
 # Consumed via wasm-pack -> npm, not published to crates.io.
 publish = false
 
@@ -15,38 +15,38 @@ publish = false
 crate-type = ["cdylib", "rlib"]
 
 [features]
-scenario = ["dep:essiun-scenario", "dep:serde_json"]
+scenario = ["dep:mimop-scenario", "dep:serde_json"]
 
 [dependencies]
-essiun-core = { path = "../../core", version = "0.1.0" }
-essiun-rp-common = { path = "../../soc/rp-common", version = "0.1.0" }
-essiun-rp2350 = { path = "../../soc/rp2350", version = "0.1.0" }
+mimop-core = { path = "../../core", version = "0.1.0" }
+mimop-rp-common = { path = "../../soc/rp-common", version = "0.1.0" }
+mimop-rp2350 = { path = "../../soc/rp2350", version = "0.1.0" }
 postcard.workspace = true
-essiun-rp2040 = { path = "../../soc/rp2040", version = "0.1.0" }
-essiun-rp-pico = { path = "../../board/rp-pico", version = "0.1.0" }
-essiun-rp-pico2 = { path = "../../board/rp-pico2", version = "0.1.0" }
-essiun-xiao-rp2040 = { path = "../../board/xiao-rp2040", version = "0.1.0" }
-essiun-xiao-rp2350 = { path = "../../board/xiao-rp2350", version = "0.1.0" }
-essiun-atmega328p = { path = "../../soc/atmega328p", version = "0.1.0" }
-essiun-arduino-uno = { path = "../../board/arduino-uno", version = "0.1.0" }
-essiun-nucleo-f411re = { path = "../../board/nucleo-f411re", version = "0.1.0" }
-essiun-nucleo-f446re = { path = "../../board/nucleo-f446re", version = "0.1.0" }
-essiun-nucleo-g071rb = { path = "../../board/nucleo-g071rb", version = "0.1.0" }
-essiun-nucleo-l476rg = { path = "../../board/nucleo-l476rg", version = "0.1.0" }
-essiun-nucleo-h743zi2 = { path = "../../board/nucleo-h743zi2", version = "0.1.0" }
-essiun-blue-pill = { path = "../../board/blue-pill", version = "0.1.0" }
-essiun-circuit = { path = "../../circuit", version = "0.1.0" }
+mimop-rp2040 = { path = "../../soc/rp2040", version = "0.1.0" }
+mimop-rp-pico = { path = "../../board/rp-pico", version = "0.1.0" }
+mimop-rp-pico2 = { path = "../../board/rp-pico2", version = "0.1.0" }
+mimop-xiao-rp2040 = { path = "../../board/xiao-rp2040", version = "0.1.0" }
+mimop-xiao-rp2350 = { path = "../../board/xiao-rp2350", version = "0.1.0" }
+mimop-atmega328p = { path = "../../soc/atmega328p", version = "0.1.0" }
+mimop-arduino-uno = { path = "../../board/arduino-uno", version = "0.1.0" }
+mimop-nucleo-f411re = { path = "../../board/nucleo-f411re", version = "0.1.0" }
+mimop-nucleo-f446re = { path = "../../board/nucleo-f446re", version = "0.1.0" }
+mimop-nucleo-g071rb = { path = "../../board/nucleo-g071rb", version = "0.1.0" }
+mimop-nucleo-l476rg = { path = "../../board/nucleo-l476rg", version = "0.1.0" }
+mimop-nucleo-h743zi2 = { path = "../../board/nucleo-h743zi2", version = "0.1.0" }
+mimop-blue-pill = { path = "../../board/blue-pill", version = "0.1.0" }
+mimop-circuit = { path = "../../circuit", version = "0.1.0" }
 ihex = "3.0"
 object = { version = "0.38", default-features = false, features = ["read", "elf"] }
 wasm-bindgen = "0.2"
 console_error_panic_hook = "0.1"
-essiun-scenario = { path = "../../scenario", features = ["ts"], optional = true }
-essiun-wave = { path = "../../wave" }
+mimop-scenario = { path = "../../scenario", features = ["ts"], optional = true }
+mimop-wave = { path = "../../wave" }
 serde_json = { version = "1", optional = true }
 
 [dev-dependencies]
 crc32fast.workspace = true
-essiun-testkit = { path = "../../testkit" }
+mimop-testkit = { path = "../../testkit" }
 wasm-bindgen-test = "0.3"
 # UI-6: gpio_snapshot_json shape tests parse the emitted JSON to guard
 # against key-order drift. Kept dev-only to avoid inflating the WASM

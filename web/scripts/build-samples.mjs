@@ -353,7 +353,7 @@ const toolchains = Object.fromEntries(
   }),
 );
 
-const temp = await mkdtemp(path.join(tmpdir(), "essiun-samples-"));
+const temp = await mkdtemp(path.join(tmpdir(), "mimop-samples-"));
 try {
   await mkdir(output, { recursive: true });
   const samples = [];

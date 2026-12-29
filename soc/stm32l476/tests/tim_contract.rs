@@ -1,6 +1,6 @@
 mod common;
-use essiun_core::time::Tick;
-use essiun_stm32l476::{gpio::PortId, memory_map::*};
+use mimop_core::time::Tick;
+use mimop_stm32l476::{gpio::PortId, memory_map::*};
 #[test]
 fn apb_div4_doubles_timer_clock() {
     for (base, bit, irq) in [

@@ -1,6 +1,6 @@
 //! Lenient MMIO for the STM32F411 peripheral map.
 use crate::{chip::Stm32f411, silicon_map};
-use essiun_stm32_mainline::lenient_policy::{PeripheralBlock, SiliconMap};
+use mimop_stm32_mainline::lenient_policy::{PeripheralBlock, SiliconMap};
 
 impl SiliconMap for Stm32f411 {
     fn unmodelled_block(target: u32) -> Option<PeripheralBlock> {
@@ -14,7 +14,7 @@ impl SiliconMap for Stm32f411 {
 
 /// Lenient MMIO policy over the STM32F411 silicon map.
 #[cfg(test)]
-type Stm32Policy = essiun_stm32_mainline::lenient_policy::Stm32Policy<Stm32f411>;
+type Stm32Policy = mimop_stm32_mainline::lenient_policy::Stm32Policy<Stm32f411>;
 
 #[test]
 fn peripheral_alias_matches_cpu_bus() {

@@ -29,8 +29,8 @@ def pkg(name, deps=(), dev_deps=(), publish=None, **meta):
         "manifest_path": f"/ws/{name}/Cargo.toml",
         "description": f"{name} crate",
         "license": "MPL-2.0",
-        "repository": "https://github.com/sksat/essiun",
-        "homepage": "https://github.com/sksat/essiun",
+        "repository": "https://github.com/sksat/mimop",
+        "homepage": "https://github.com/sksat/mimop",
         "documentation": f"https://docs.rs/{name}",
         "readme": "../README.md",
         "keywords": ["emulator"],
@@ -41,27 +41,27 @@ def pkg(name, deps=(), dev_deps=(), publish=None, **meta):
 
 
 WORKSPACE = [
-    pkg("essiun", deps=["essiun-core", "essiun-rp-pico", "essiun-arduino-uno"]),
-    pkg("essiun-rp-pico", deps=["essiun-rp2040", "essiun-core", "essiun-circuit"],
-        dev_deps=["essiun-testkit"]),
-    pkg("essiun-rp2040", deps=["essiun-core", "essiun-rp-common", "essiun-peripheral-ip"],
-        dev_deps=["essiun-testkit"]),
-    pkg("essiun-rp-common", deps=["essiun-core", "essiun-peripheral-ip"]),
-    pkg("essiun-arduino-uno", deps=["essiun-core", "essiun-atmega328p"]),
-    pkg("essiun-atmega328p", deps=["essiun-core"]),
-    pkg("essiun-peripheral-ip"),
-    pkg("essiun-circuit"),
-    pkg("essiun-core"),
-    pkg("essiun-testkit", deps=["essiun-core"], publish=[]),
-    pkg("essiun-wasm", deps=["essiun-core", "essiun-rp-pico"], publish=[]),
+    pkg("mimop", deps=["mimop-core", "mimop-rp-pico", "mimop-arduino-uno"]),
+    pkg("mimop-rp-pico", deps=["mimop-rp2040", "mimop-core", "mimop-circuit"],
+        dev_deps=["mimop-testkit"]),
+    pkg("mimop-rp2040", deps=["mimop-core", "mimop-rp-common", "mimop-peripheral-ip"],
+        dev_deps=["mimop-testkit"]),
+    pkg("mimop-rp-common", deps=["mimop-core", "mimop-peripheral-ip"]),
+    pkg("mimop-arduino-uno", deps=["mimop-core", "mimop-atmega328p"]),
+    pkg("mimop-atmega328p", deps=["mimop-core"]),
+    pkg("mimop-peripheral-ip"),
+    pkg("mimop-circuit"),
+    pkg("mimop-core"),
+    pkg("mimop-testkit", deps=["mimop-core"], publish=[]),
+    pkg("mimop-wasm", deps=["mimop-core", "mimop-rp-pico"], publish=[]),
 ]
 
 
 class PublishOrderTest(unittest.TestCase):
     def test_excludes_publish_false_crates(self):
         order = release.publish_order(WORKSPACE)
-        self.assertNotIn("essiun-testkit", order)
-        self.assertNotIn("essiun-wasm", order)
+        self.assertNotIn("mimop-testkit", order)
+        self.assertNotIn("mimop-wasm", order)
 
     def test_every_dependency_precedes_its_dependent(self):
         order = release.publish_order(WORKSPACE)
@@ -79,11 +79,11 @@ class PublishOrderTest(unittest.TestCase):
         # Leaves first (alphabetical within a layer), then SoC-common, SoCs,
         # boards, and the CLI last; input order must not matter.
         expected = [
-            "essiun-circuit", "essiun-core", "essiun-peripheral-ip",
-            "essiun-atmega328p", "essiun-rp-common",
-            "essiun-arduino-uno", "essiun-rp2040",
-            "essiun-rp-pico",
-            "essiun",
+            "mimop-circuit", "mimop-core", "mimop-peripheral-ip",
+            "mimop-atmega328p", "mimop-rp-common",
+            "mimop-arduino-uno", "mimop-rp2040",
+            "mimop-rp-pico",
+            "mimop",
         ]
         self.assertEqual(release.publish_order(WORKSPACE), expected)
         self.assertEqual(release.publish_order(list(reversed(WORKSPACE))), expected)
@@ -141,18 +141,18 @@ class TagTest(unittest.TestCase):
 
     def test_workspace_version_requires_single_version(self):
         self.assertEqual(release.workspace_version(WORKSPACE), "0.1.0")
-        skewed = WORKSPACE + [pkg("essiun-extra", version="0.2.0")]
+        skewed = WORKSPACE + [pkg("mimop-extra", version="0.2.0")]
         with self.assertRaises(release.ReleaseError):
             release.workspace_version(skewed)
 
     def test_workspace_version_ignores_unpublished_crates(self):
-        ws = WORKSPACE + [pkg("essiun-private", version="9.9.9", publish=[])]
+        ws = WORKSPACE + [pkg("mimop-private", version="9.9.9", publish=[])]
         self.assertEqual(release.workspace_version(ws), "0.1.0")
 
 
 class MetadataLintTest(unittest.TestCase):
     def test_complete_metadata_passes(self):
-        self.assertEqual(release.lint_metadata(pkg("essiun-core")), [])
+        self.assertEqual(release.lint_metadata(pkg("mimop-core")), [])
 
     def test_missing_fields_are_reported(self):
         for field in ["description", "license", "repository", "readme", "documentation"]:
@@ -180,7 +180,7 @@ class PackageContentsTest(unittest.TestCase):
             "Cargo.toml", "Cargo.toml.orig", "Cargo.lock", ".cargo_vcs_info.json",
             "README.md", "LICENSE", "src/lib.rs", "src/cpu/mod.rs", "src/ts/prelude.js",
         ]
-        self.assertEqual(release.check_package_files("essiun-x", files), [])
+        self.assertEqual(release.check_package_files("mimop-x", files), [])
 
     def test_tests_and_vendored_files_are_rejected(self):
         for bad in [
@@ -193,18 +193,18 @@ class PackageContentsTest(unittest.TestCase):
         ]:
             with self.subTest(file=bad):
                 problems = release.check_package_files(
-                    "essiun-x", ["Cargo.toml", "LICENSE", "README.md", "src/lib.rs", bad])
+                    "mimop-x", ["Cargo.toml", "LICENSE", "README.md", "src/lib.rs", bad])
                 self.assertEqual(len(problems), 1, problems)
 
     def test_package_must_ship_license_and_readme(self):
-        problems = release.check_package_files("essiun-x", ["Cargo.toml", "src/lib.rs"])
+        problems = release.check_package_files("mimop-x", ["Cargo.toml", "src/lib.rs"])
         self.assertTrue(any("LICENSE" in p for p in problems))
         self.assertTrue(any("README.md" in p for p in problems))
 
 
 class IndexPathTest(unittest.TestCase):
     def test_sparse_index_paths(self):
-        self.assertEqual(release.sparse_index_path("essiun-core"), "es/si/essiun-core")
+        self.assertEqual(release.sparse_index_path("mimop-core"), "es/si/mimop-core")
         self.assertEqual(release.sparse_index_path("Abc"), "3/a/abc")
         self.assertEqual(release.sparse_index_path("ab"), "2/ab")
         self.assertEqual(release.sparse_index_path("a"), "1/a")
@@ -297,9 +297,9 @@ Intro text.
 ### Added
 - first release
 
-[Unreleased]: https://github.com/sksat/essiun/compare/v0.2.0...HEAD
-[0.2.0]: https://github.com/sksat/essiun/compare/v0.1.0...v0.2.0
-[0.1.0]: https://github.com/sksat/essiun/releases/tag/v0.1.0
+[Unreleased]: https://github.com/sksat/mimop/compare/v0.2.0...HEAD
+[0.2.0]: https://github.com/sksat/mimop/compare/v0.1.0...v0.2.0
+[0.1.0]: https://github.com/sksat/mimop/releases/tag/v0.1.0
 """
 
 

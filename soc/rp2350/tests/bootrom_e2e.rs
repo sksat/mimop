@@ -2,8 +2,8 @@
 //! `rom_func_lookup_inline` loads a well-known halfword pointer from ROM and
 //! calls it with `(code, mask)` (pico-sdk `pico_bootrom`).
 
-use essiun_rp2350::bootrom;
-use essiun_rp2350::system::{CpuCore, Rp2350System};
+use mimop_rp2350::bootrom;
+use mimop_rp2350::system::{CpuCore, Rp2350System};
 
 fn run_lookup(code: u16, mask: u16, entry: bool) -> u32 {
     let mut sys = Rp2350System::new();

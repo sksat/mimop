@@ -1,18 +1,18 @@
 //! CLI RTT/defmt E2E tests.
 //!
-//! Verifies that `essiun run --rtt` correctly polls the RTT control block
+//! Verifies that `mimop run --rtt` correctly polls the RTT control block
 //! and outputs decoded text (raw RTT or defmt) to stderr.
 
 use std::process::{Command, Stdio};
 
 /// Build firmware in the given standalone workspace.
 fn build_firmware(fw_dir: &std::path::Path, bin_name: &str) -> Option<std::path::PathBuf> {
-    essiun_testkit::firmware::build_thumbv6m_firmware(fw_dir, bin_name)
+    mimop_testkit::firmware::build_thumbv6m_firmware(fw_dir, bin_name)
 }
 
-/// Run `essiun run <elf> --rtt --timeout <ticks>` and capture stderr output.
-fn run_essiun_rtt(elf: &std::path::Path, timeout_ticks: u64) -> String {
-    let output = Command::new(env!("CARGO_BIN_EXE_essiun"))
+/// Run `mimop run <elf> --rtt --timeout <ticks>` and capture stderr output.
+fn run_mimop_rtt(elf: &std::path::Path, timeout_ticks: u64) -> String {
+    let output = Command::new(env!("CARGO_BIN_EXE_mimop"))
         .args([
             "run",
             elf.to_str().expect("ELF path is not UTF-8"),
@@ -23,7 +23,7 @@ fn run_essiun_rtt(elf: &std::path::Path, timeout_ticks: u64) -> String {
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .output()
-        .expect("failed to start essiun CLI");
+        .expect("failed to start mimop CLI");
     String::from_utf8_lossy(&output.stderr).to_string()
 }
 
@@ -34,14 +34,14 @@ fn cli_rtt_outputs_hello() {
     let elf = match build_firmware(&fw_dir, "rtt_hello") {
         Some(e) => e,
         None => {
-            essiun_testkit::toolchain::require_toolchain_or_skip(
+            mimop_testkit::toolchain::require_toolchain_or_skip(
                 "missing thumbv6m-none-eabi rust-std for RTT firmware",
             );
             return;
         }
     };
 
-    let stderr = run_essiun_rtt(&elf, 20_000_000);
+    let stderr = run_mimop_rtt(&elf, 20_000_000);
 
     eprintln!("CLI RTT stderr:\n{}", stderr);
 
@@ -59,14 +59,14 @@ fn cli_defmt_decodes_output() {
     let elf = match build_firmware(&fw_dir, "defmt_hello") {
         Some(e) => e,
         None => {
-            essiun_testkit::toolchain::require_toolchain_or_skip(
+            mimop_testkit::toolchain::require_toolchain_or_skip(
                 "missing thumbv6m-none-eabi rust-std for defmt firmware",
             );
             return;
         }
     };
 
-    let stderr = run_essiun_rtt(&elf, 20_000_000);
+    let stderr = run_mimop_rtt(&elf, 20_000_000);
 
     eprintln!("CLI defmt stderr:\n{}", stderr);
 

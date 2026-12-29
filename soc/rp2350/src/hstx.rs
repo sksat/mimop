@@ -103,8 +103,8 @@
 
 use std::collections::VecDeque;
 
-use essiun_core::time::Tick;
-use essiun_rp_common::write_kind::WriteKind;
+use mimop_core::time::Tick;
+use mimop_rp_common::write_kind::WriteKind;
 
 /// HSTX_CTRL register block (APB, with the usual atomic aliases).
 pub const HSTX_CTRL_BASE: u32 = 0x400C_0000;
@@ -726,12 +726,12 @@ impl Hstx {
     }
 }
 
-impl essiun_core::state::RestoreState for Hstx {
-    fn validate_restored(&self) -> Result<(), essiun_core::state::StateError> {
+impl mimop_core::state::RestoreState for Hstx {
+    fn validate_restored(&self) -> Result<(), mimop_core::state::StateError> {
         if self.valid_saved_state() {
             Ok(())
         } else {
-            Err(essiun_core::state::StateError::InvalidState(
+            Err(mimop_core::state::StateError::InvalidState(
                 "Hstx state".into(),
             ))
         }

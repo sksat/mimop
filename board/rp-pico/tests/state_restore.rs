@@ -1,11 +1,11 @@
-use essiun_core::board::{BoardControl, BoardSystem, UartRxAccept};
-use essiun_core::board_io::{BoardInput, BoardSignals};
-use essiun_core::debug::DebugTarget;
-use essiun_core::fault::Fault;
-use essiun_core::state::{SaveState, StateError};
-use essiun_core::time::Tick;
-use essiun_rp_pico::PicoSystem;
-use essiun_xiao_rp2040::XiaoRp2040System;
+use mimop_core::board::{BoardControl, BoardSystem, UartRxAccept};
+use mimop_core::board_io::{BoardInput, BoardSignals};
+use mimop_core::debug::DebugTarget;
+use mimop_core::fault::Fault;
+use mimop_core::state::{SaveState, StateError};
+use mimop_core::time::Tick;
+use mimop_rp_pico::PicoSystem;
+use mimop_xiao_rp2040::XiaoRp2040System;
 
 fn board() -> PicoSystem {
     let mut board = PicoSystem::new();
@@ -26,7 +26,7 @@ fn board() -> PicoSystem {
 
 #[test]
 fn uart_error_pending_wire_restores_and_step_matches_batch() {
-    use essiun_core::fault::UartLineError;
+    use mimop_core::fault::UartLineError;
     let mut stepped = PicoSystem::new();
     stepped
         .soc_mut()
@@ -117,9 +117,9 @@ fn injected_data_is_seen_by_next_load() {
 
 #[test]
 fn pico_variant_and_override_continue_after_restore() {
-    use essiun_rp_common::errata::{Package, Rp2040Stepping, Stepping};
-    use essiun_rp2040::bus::WriteKind;
-    use essiun_rp2040::errata::{ChipVariant, ErrataConfig, Override, RP2040_E1};
+    use mimop_rp_common::errata::{Package, Rp2040Stepping, Stepping};
+    use mimop_rp2040::bus::WriteKind;
+    use mimop_rp2040::errata::{ChipVariant, ErrataConfig, Override, RP2040_E1};
     let variant = ChipVariant::new(Stepping::Rp2040(Rp2040Stepping::B0), Package::Qfn56).unwrap();
     let mut original = PicoSystem::with_errata(
         ErrataConfig::new(variant).with_override("RP2040-E1", Override::ForceOff),
@@ -234,7 +234,7 @@ fn board_identity_and_failure_are_atomic() {
 #[test]
 fn attached_circuit_is_rejected() {
     let mut pico = board();
-    pico.load_circuit(&essiun_rp_pico::circuit::graph::CircuitGraph {
+    pico.load_circuit(&mimop_rp_pico::circuit::graph::CircuitGraph {
         devices: vec![],
         connections: vec![],
     })

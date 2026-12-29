@@ -1,10 +1,10 @@
-use essiun_core::{
+use mimop_core::{
     board::{FaultPolicy, MmioPolicy},
     debug::DebugTarget,
     state::SaveState,
     time::Tick,
 };
-use essiun_stm32g071::system::Stm32g071System as System;
+use mimop_stm32g071::system::Stm32g071System as System;
 
 #[path = "../../tests/pmsav6_contract.rs"]
 mod pmsav6_contract;
@@ -49,14 +49,14 @@ fn assert_step(s: &mut System) {
 fn assert_invalid_write(s: &mut System, a: u32, v: u32) {
     assert!(matches!(
         s.cpu_write32(a, v),
-        Err(essiun_core::bus::BusError::AccessViolation { .. })
+        Err(mimop_core::bus::BusError::AccessViolation { .. })
     ));
 }
 
 fn assert_reserved_write(s: &mut System, a: u32) {
     assert!(matches!(
         s.cpu_write32(a, 42),
-        Err(essiun_core::bus::BusError::Unmapped { .. })
+        Err(mimop_core::bus::BusError::Unmapped { .. })
     ));
 }
 
@@ -113,7 +113,7 @@ fn raw_access_ignores_regions() {
 
 #[test]
 fn observed_frame_faults_enter_hardfault() {
-    use essiun_core::exec_observe::{ExecEvent, RecordingObserver};
+    use mimop_core::exec_observe::{ExecEvent, RecordingObserver};
     for tail in [false, true] {
         let mut s = program(&[0xdf00]);
         if tail {

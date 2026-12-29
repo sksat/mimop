@@ -1,10 +1,10 @@
 use std::{fs, path::PathBuf};
 
 use clap::Args;
-use essiun_wave::input::{Action, At, EthernetInput, InputEvent};
-use essiun_wave::replay::InputSchedule;
-use essiun_wave::session::{CaptureCounts, Session};
-use essiun_wave::{pcap, time::parse_time_fs};
+use mimop_wave::input::{Action, At, EthernetInput, InputEvent};
+use mimop_wave::replay::InputSchedule;
+use mimop_wave::session::{CaptureCounts, Session};
+use mimop_wave::{pcap, time::parse_time_fs};
 
 use crate::run::CliBoard;
 

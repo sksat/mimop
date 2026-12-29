@@ -1,6 +1,6 @@
 #[path = "../../stm32f411/tests/support/spi_i2c_svd.rs"]
 mod spi_i2c_svd;
-use essiun_stm32f446::{
+use mimop_stm32f446::{
     dbgmcu::Dbgmcu, nvic, pwr::Pwr, rcc::Rcc, silicon_map::PERIPHERAL_BASES, tim::TimId,
 };
 use roxmltree::Node;
@@ -101,7 +101,7 @@ fn die_map_and_registers() {
             assert_eq!(mask, expected, "{block}.{name} writable");
         }
     }
-    use essiun_stm32f446::{
+    use mimop_stm32f446::{
         chip::{F4Chip, Stm32f446},
         i2c::I2cId,
     };

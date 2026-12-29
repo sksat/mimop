@@ -1,9 +1,9 @@
 //! RM0390 §6.3. Reset and writable fields differ from the F411 even at shared offsets.
-use essiun_stm32f411::rcc::Registers;
-pub type Rcc = essiun_stm32f411::rcc::F4Rcc<crate::Stm32f446>;
-pub use essiun_stm32f411::rcc::{Clocks, PeripheralId, PllConfigError};
+use mimop_stm32f411::rcc::Registers;
+pub type Rcc = mimop_stm32f411::rcc::F4Rcc<crate::Stm32f446>;
+pub use mimop_stm32f411::rcc::{Clocks, PeripheralId, PllConfigError};
 pub mod reg {
-    pub use essiun_stm32f411::rcc::reg::*;
+    pub use mimop_stm32f411::rcc::reg::*;
     pub const AHB3RSTR: u32 = 0x18;
     pub const AHB3ENR: u32 = 0x38;
     pub const AHB3LPENR: u32 = 0x58;

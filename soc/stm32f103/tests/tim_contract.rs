@@ -1,6 +1,6 @@
 mod common;
-use essiun_core::{bus::BusAccessor, time::Tick};
-use essiun_stm32f103::{bus::Stm32f103Bus, gpio::PortId::*, memory_map::*};
+use mimop_core::{bus::BusAccessor, time::Tick};
+use mimop_stm32f103::{bus::Stm32f103Bus, gpio::PortId::*, memory_map::*};
 
 #[test]
 fn apb_gate_reset_and_vectors() {

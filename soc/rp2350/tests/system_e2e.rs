@@ -5,10 +5,10 @@
 //! Unlike `firmware_e2e.rs` (CPU + MockBus), these tests exercise the
 //! system integration path: the same firmware a Pico 2 board would run.
 
-use essiun_rp2350::system::Rp2350System;
+use mimop_rp2350::system::Rp2350System;
 
 fn build(name: &str) -> Option<Vec<u8>> {
-    essiun_testkit::firmware::build_m33_asm(env!("CARGO_MANIFEST_DIR"), name)
+    mimop_testkit::firmware::build_m33_asm(env!("CARGO_MANIFEST_DIR"), name)
 }
 
 macro_rules! require_elf {
@@ -16,7 +16,7 @@ macro_rules! require_elf {
         match build($name) {
             Some(elf) => elf,
             None => {
-                essiun_testkit::toolchain::require_toolchain_or_skip(
+                mimop_testkit::toolchain::require_toolchain_or_skip(
                     "arm-none-eabi toolchain not available",
                 );
                 return;
@@ -114,7 +114,7 @@ fn load_thumb_stream(sys: &mut Rp2350System, base: u32, halfwords: &[u16]) {
         bytes.extend_from_slice(&hw.to_le_bytes());
     }
     sys.bus.sram_mut().load(base, &bytes);
-    let essiun_rp2350::system::CpuCore::Arm(state) = &mut sys.core0 else {
+    let mimop_rp2350::system::CpuCore::Arm(state) = &mut sys.core0 else {
         panic!("ARM core required");
     };
     state.reg.set_pc(base);
@@ -136,7 +136,7 @@ fn dcp_access_does_not_halt_system_step() {
         0x2000_0000,
         &[0xEC43, 0x3410, 0xEE10, 0x3410, 0xBF00],
     );
-    let essiun_rp2350::system::CpuCore::Arm(state) = &mut sys.core0 else {
+    let mimop_rp2350::system::CpuCore::Arm(state) = &mut sys.core0 else {
         unreachable!()
     };
     state.reg.r[3] = 0xDEAD_BEEF;
@@ -144,7 +144,7 @@ fn dcp_access_does_not_halt_system_step() {
     assert!(sys.step_one(), "WXUP halted: {:?}", sys.halt_reason());
     // RXVD r3: X flags in r3[31:28] = sign only.
     assert!(sys.step_one(), "RXVD halted: {:?}", sys.halt_reason());
-    let essiun_rp2350::system::CpuCore::Arm(state) = &sys.core0 else {
+    let mimop_rp2350::system::CpuCore::Arm(state) = &sys.core0 else {
         unreachable!()
     };
     assert_eq!(
@@ -172,7 +172,7 @@ fn cpacr_write_via_str_does_not_halt() {
     //   Encoding STR r1,[r0,#0] = 0x6001.
     let mut sys = Rp2350System::new();
     load_thumb_stream(&mut sys, 0x2000_0000, &[0x6001, 0xBF00]);
-    let essiun_rp2350::system::CpuCore::Arm(state) = &mut sys.core0 else {
+    let mimop_rp2350::system::CpuCore::Arm(state) = &mut sys.core0 else {
         unreachable!()
     };
     state.reg.r[0] = 0xE000_ED88;
@@ -247,7 +247,7 @@ fn boot_protocol_launches_core1_via_fifo_writes() {
         .sram_mut()
         .load(0x2000_2004, &0x2000_3001u32.to_le_bytes());
 
-    let essiun_rp2350::system::CpuCore::Arm(s0) = &mut sys.core0 else {
+    let mimop_rp2350::system::CpuCore::Arm(s0) = &mut sys.core0 else {
         unreachable!()
     };
     s0.reg.set_pc(0x2000_0000);
@@ -262,10 +262,10 @@ fn boot_protocol_launches_core1_via_fifo_writes() {
     for _ in 0..16 {
         assert!(sys.step_one(), "halted: {:?}", sys.halt_reason());
     }
-    let essiun_rp2350::system::CpuCore::Arm(s0) = &sys.core0 else {
+    let mimop_rp2350::system::CpuCore::Arm(s0) = &sys.core0 else {
         unreachable!()
     };
-    let essiun_rp2350::system::CpuCore::Arm(s1) = &sys.core1 else {
+    let mimop_rp2350::system::CpuCore::Arm(s1) = &sys.core1 else {
         unreachable!()
     };
     assert_eq!(s0.reg.pc(), 0x2000_0000, "core0 stays in B .");
@@ -317,7 +317,7 @@ fn boot_protocol_bad_word_gets_a_zero_reply_and_the_sdk_retry_launches() {
         assert_eq!(push(&mut sys, w), w);
     }
     assert!(sys.core1_is_running());
-    let essiun_rp2350::system::CpuCore::Arm(s1) = &sys.core1 else {
+    let mimop_rp2350::system::CpuCore::Arm(s1) = &sys.core1 else {
         unreachable!()
     };
     assert_eq!(s1.reg.pc(), 0x2000_3000);
@@ -337,7 +337,7 @@ fn fifo_roundtrip_after_launch_pends_sio_irq() {
     sys.bus
         .sram_mut()
         .load(0x2000_2004, &0x2000_3001u32.to_le_bytes());
-    let essiun_rp2350::system::CpuCore::Arm(s0) = &mut sys.core0 else {
+    let mimop_rp2350::system::CpuCore::Arm(s0) = &mut sys.core0 else {
         unreachable!()
     };
     s0.reg.set_pc(0x2000_0000);
@@ -353,7 +353,7 @@ fn fifo_roundtrip_after_launch_pends_sio_irq() {
     // Step once so settle_sio_fifo_irqs samples the level.
     assert!(sys.step_one());
     assert!(
-        sys.nvic0.is_pending(essiun_rp2350::sio::SIO_IRQ_FIFO),
+        sys.nvic0.is_pending(mimop_rp2350::sio::SIO_IRQ_FIFO),
         "SIO_IRQ_FIFO must be pending on core0 after core1 push"
     );
 
@@ -361,7 +361,7 @@ fn fifo_roundtrip_after_launch_pends_sio_irq() {
     assert_eq!(sys.periph.sio.read(0, 0x058), 0xCAFE_BABE);
     assert!(sys.step_one());
     assert!(
-        !sys.nvic0.is_pending(essiun_rp2350::sio::SIO_IRQ_FIFO),
+        !sys.nvic0.is_pending(mimop_rp2350::sio::SIO_IRQ_FIFO),
         "SIO_IRQ_FIFO must drop once FIFO drains"
     );
 }
@@ -376,14 +376,14 @@ fn core1_dormant_does_not_step() {
     sys.bus
         .sram_mut()
         .load(0x2000_4000, &[0xBF, 0x00, 0x00, 0xBE]);
-    let essiun_rp2350::system::CpuCore::Arm(s1) = &mut sys.core1 else {
+    let mimop_rp2350::system::CpuCore::Arm(s1) = &mut sys.core1 else {
         unreachable!()
     };
     s1.reg.set_pc(0x2000_4000);
     // Park core0 on a `B .` so the system step doesn't halt for an
     // unrelated reason while we observe core1's PC.
     sys.bus.sram_mut().load(0x2000_0000, &[0xFE, 0xE7]);
-    let essiun_rp2350::system::CpuCore::Arm(s0) = &mut sys.core0 else {
+    let mimop_rp2350::system::CpuCore::Arm(s0) = &mut sys.core0 else {
         unreachable!()
     };
     s0.reg.set_pc(0x2000_0000);
@@ -392,7 +392,7 @@ fn core1_dormant_does_not_step() {
     for _ in 0..8 {
         assert!(sys.step_one(), "halted: {:?}", sys.halt_reason());
     }
-    let essiun_rp2350::system::CpuCore::Arm(s1) = &sys.core1 else {
+    let mimop_rp2350::system::CpuCore::Arm(s1) = &sys.core1 else {
         unreachable!()
     };
     assert_eq!(
@@ -452,7 +452,7 @@ fn boot_protocol_via_real_str_instructions() {
     }
     sys.bus.sram_mut().load(0x2000_0000, &bytes);
 
-    let essiun_rp2350::system::CpuCore::Arm(s0) = &mut sys.core0 else {
+    let mimop_rp2350::system::CpuCore::Arm(s0) = &mut sys.core0 else {
         unreachable!()
     };
     s0.reg.set_pc(0x2000_0000);
@@ -482,7 +482,7 @@ fn boot_protocol_via_real_str_instructions() {
     for _ in 0..8 {
         assert!(sys.step_one(), "halted: {:?}", sys.halt_reason());
     }
-    let essiun_rp2350::system::CpuCore::Arm(s0) = &sys.core0 else {
+    let mimop_rp2350::system::CpuCore::Arm(s0) = &sys.core0 else {
         unreachable!()
     };
     assert_eq!(s0.reg.pc(), 0x2000_0018, "core0 parked on B .");
@@ -501,8 +501,8 @@ fn boot_protocol_via_real_str_instructions() {
 
 #[test]
 fn cpu_registers_returns_arm_snapshot_with_full_schema() {
-    use essiun_core::board::RegValue;
-    use essiun_rp2350::system::CpuCore;
+    use mimop_core::board::RegValue;
+    use mimop_rp2350::system::CpuCore;
     let mut sys = Rp2350System::new();
     if let CpuCore::Arm(state) = &mut sys.core0 {
         state.reg.r[1] = 0x1111_1111;
@@ -543,7 +543,7 @@ fn cpu_registers_returns_arm_snapshot_with_full_schema() {
 
 #[test]
 fn cpu_registers_riscv_core0_falls_back_to_stub() {
-    use essiun_rp2350::system::{Arch, ArchSel, Rp2350System};
+    use mimop_rp2350::system::{Arch, ArchSel, Rp2350System};
     let sys = Rp2350System::with_arch(ArchSel {
         core0: Arch::RiscV,
         core1: Arch::Arm,

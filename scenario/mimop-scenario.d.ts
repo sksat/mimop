@@ -1,4 +1,4 @@
-declare module "essiun-scenario" {
+declare module "mimop-scenario" {
   /**
    * On boards supporting pin-routed devices, the CLI attaches `export const devices: DeviceSpec[]` after firmware load.
    * Use model[@0xNN],key=PIN,... with optional spi=N or i2c=N.

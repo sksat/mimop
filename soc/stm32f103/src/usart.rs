@@ -1,5 +1,5 @@
 //! USART v1 instances and F1-only writable fields (RM0008 Rev 21 §27.6).
-pub use essiun_st_ip::usart::*;
+pub use mimop_st_ip::usart::*;
 /// USART instance on the SoC bus.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum UsartId {

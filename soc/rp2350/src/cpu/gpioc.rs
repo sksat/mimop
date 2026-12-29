@@ -46,7 +46,7 @@
 //! step after the core retires the instruction, so no observer can see the
 //! half-updated state (both writes set the same `gpio_dirty` flag).
 
-use essiun_core::bus::{BusAccessor, BusError};
+use mimop_core::bus::{BusAccessor, BusError};
 
 use super::coproc::{CoprocRequest, CoprocResponse};
 
@@ -361,7 +361,7 @@ mod tests {
     use crate::cpu::execute::{CpuError, execute_one};
     use crate::cpu::state::{CpuState, Registers};
     use crate::sio::Sio;
-    use essiun_core::bus::MockBus;
+    use mimop_core::bus::MockBus;
     use proptest::prelude::*;
 
     const CODE: u32 = 0x2000_0000;

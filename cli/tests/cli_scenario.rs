@@ -3,8 +3,8 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 use std::time::Instant;
 
-use essiun_wave::signal::{SignalKind, Value};
-use essiun_wave::vcd::reader::VcdCapture;
+use mimop_wave::signal::{SignalKind, Value};
+use mimop_wave::vcd::reader::VcdCapture;
 
 fn root() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR"))
@@ -17,8 +17,8 @@ fn example(name: &str) -> PathBuf {
 }
 /// Unique per call: tests run in parallel and several build the same
 /// firmware, so a shared directory lets one test read a half-written ELF.
-fn scratch(name: &str) -> essiun_testkit::scratch::ScratchDir {
-    essiun_testkit::scratch::ScratchDir::new(&format!("scenario-{name}"))
+fn scratch(name: &str) -> mimop_testkit::scratch::ScratchDir {
+    mimop_testkit::scratch::ScratchDir::new(&format!("scenario-{name}"))
 }
 fn tool(name: &str) -> bool {
     Command::new(name).arg("--version").output().is_ok()
@@ -32,12 +32,12 @@ fn checked(command: &mut Command) {
         String::from_utf8_lossy(&output.stderr)
     );
 }
-fn build(name: &str) -> Option<(essiun_testkit::scratch::ScratchDir, PathBuf)> {
+fn build(name: &str) -> Option<(mimop_testkit::scratch::ScratchDir, PathBuf)> {
     let dir = scratch(name);
     let elf = dir.join(format!("{name}.elf"));
     if name == "uno" {
         if !tool("clang") || !tool("avr-ld") {
-            essiun_testkit::toolchain::require_toolchain_or_skip("AVR toolchain unavailable");
+            mimop_testkit::toolchain::require_toolchain_or_skip("AVR toolchain unavailable");
             return None;
         }
         let probe = Command::new("clang")
@@ -55,7 +55,7 @@ fn build(name: &str) -> Option<(essiun_testkit::scratch::ScratchDir, PathBuf)> {
             .output()
             .unwrap();
         if !probe.status.success() {
-            essiun_testkit::toolchain::require_toolchain_or_skip("clang AVR target unavailable");
+            mimop_testkit::toolchain::require_toolchain_or_skip("clang AVR target unavailable");
             return None;
         }
         checked(
@@ -75,7 +75,7 @@ fn build(name: &str) -> Option<(essiun_testkit::scratch::ScratchDir, PathBuf)> {
             .iter()
             .any(|t| !tool(t))
         {
-            essiun_testkit::toolchain::require_toolchain_or_skip("ARM toolchain unavailable");
+            mimop_testkit::toolchain::require_toolchain_or_skip("ARM toolchain unavailable");
             return None;
         }
         let c_obj = dir.join(format!("{name}.o"));
@@ -114,7 +114,7 @@ fn build(name: &str) -> Option<(essiun_testkit::scratch::ScratchDir, PathBuf)> {
     Some((dir, elf))
 }
 fn run(args: &[&str]) -> Output {
-    Command::new(env!("CARGO_BIN_EXE_essiun"))
+    Command::new(env!("CARGO_BIN_EXE_mimop"))
         .args(args)
         .output()
         .unwrap()
@@ -158,8 +158,8 @@ fn scenario_types_matches_golden() {
     assert!(output.status.success());
     assert_eq!(
         output.stdout,
-        std::fs::read(root().join("../scenario/essiun-scenario.d.ts")).unwrap(),
-        "regenerate with: cargo run -p essiun -- scenario-types > scenario/essiun-scenario.d.ts"
+        std::fs::read(root().join("../scenario/mimop-scenario.d.ts")).unwrap(),
+        "regenerate with: cargo run -p mimop -- scenario-types > scenario/mimop-scenario.d.ts"
     );
 }
 #[test]
@@ -177,7 +177,7 @@ fn examples_pass() {
         let output = run_example(&fw, &example(script), &[]);
         passed(&output);
     }
-    let Some(elf) = essiun_testkit::firmware::build_m4_asm(
+    let Some(elf) = mimop_testkit::firmware::build_m4_asm(
         root().join("../board/nucleo-f411re").to_str().unwrap(),
         "irq_demo",
     ) else {
@@ -478,8 +478,8 @@ fn typecheck_examples_if_available() {
     // Opt-in: the frontend CI job type-checks these examples with the web
     // workspace's TypeScript; a global `tsc` (present on CI runners) lacks
     // the example's type packages.
-    let Ok(tsc) = std::env::var("ESSIUN_TSC") else {
-        eprintln!("skipping: set ESSIUN_TSC to type-check the scenario examples");
+    let Ok(tsc) = std::env::var("MIMOP_TSC") else {
+        eprintln!("skipping: set MIMOP_TSC to type-check the scenario examples");
         return;
     };
     if !tool(&tsc) {

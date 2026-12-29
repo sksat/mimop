@@ -12,10 +12,10 @@ pub mod reg;
 
 pub use dma::Memory;
 use dma::{Ring, Transmit};
-use essiun_core::time::Tick;
-use essiun_peripheral_ip::ethernet::{EthernetFrame, EthernetPort, Lan8742a};
 use filter::Packet;
 use interrupts::RI;
+use mimop_core::time::Tick;
+use mimop_peripheral_ip::ethernet::{EthernetFrame, EthernetPort, Lan8742a};
 use reg::*;
 use serde::{Deserialize, Serialize};
 use std::collections::VecDeque;

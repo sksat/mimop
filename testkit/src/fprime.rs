@@ -50,11 +50,11 @@ impl FprimeEnv {
     pub fn detect(manifest_dir: &str) -> Result<Self, String> {
         Self::detect_inner(manifest_dir).map_err(|reason| {
             let reason = format!(
-                "{reason}. Run scripts/fprime.sh, export ESSIUN_FPRIME and run \
-                 $ESSIUN_ZEPHYR_PYTHON -m pip install -r scripts/fprime-requirements.txt"
+                "{reason}. Run scripts/fprime.sh, export MIMOP_FPRIME and run \
+                 $MIMOP_ZEPHYR_PYTHON -m pip install -r scripts/fprime-requirements.txt"
             );
-            if std::env::var("ESSIUN_REQUIRE_FPRIME").as_deref() == Ok("1") {
-                panic!("ESSIUN_REQUIRE_FPRIME=1 but {reason}");
+            if std::env::var("MIMOP_REQUIRE_FPRIME").as_deref() == Ok("1") {
+                panic!("MIMOP_REQUIRE_FPRIME=1 but {reason}");
             }
             reason
         })
@@ -62,10 +62,10 @@ impl FprimeEnv {
 
     fn detect_inner(manifest_dir: &str) -> Result<Self, String> {
         let zephyr = ZephyrEnv::detect(manifest_dir)?;
-        let root = std::env::var_os("ESSIUN_FPRIME")
+        let root = std::env::var_os("MIMOP_FPRIME")
             .filter(|s| !s.is_empty())
-            .ok_or("ESSIUN_FPRIME is not set")?;
-        let root = std::fs::canonicalize(root).map_err(|e| format!("ESSIUN_FPRIME: {e}"))?;
+            .ok_or("MIMOP_FPRIME is not set")?;
+        let root = std::fs::canonicalize(root).map_err(|e| format!("MIMOP_FPRIME: {e}"))?;
         let mut identity = format!("python={}\n", zephyr.python.display());
         let mut versions = vec![];
         for (name, key) in [("fprime", "fprime_sha"), ("fprime-zephyr", "zephyr_sha")] {
@@ -100,7 +100,7 @@ impl FprimeEnv {
             .python
             .parent()
             .filter(|p| !p.as_os_str().is_empty())
-            .ok_or("set ESSIUN_ZEPHYR_PYTHON to the venv python path")?;
+            .ok_or("set MIMOP_ZEPHYR_PYTHON to the venv python path")?;
         for tool in [
             "fpp-to-cpp",
             "fpp-depend",
@@ -198,7 +198,7 @@ for name in sys.argv[1:]:
                 "-DFPRIME_SUB_BUILD_JOBS=4".into(),
             ],
         };
-        // Stop discovery before Git reaches the enclosing essiun worktree.
+        // Stop discovery before Git reaches the enclosing mimop worktree.
         let ceiling = app.parent().unwrap().to_str().unwrap();
         let options = ZephyrOptions {
             slug: Some(&format!("fprime-{board}")),

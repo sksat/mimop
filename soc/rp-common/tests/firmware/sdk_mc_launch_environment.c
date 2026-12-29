@@ -1,6 +1,6 @@
 // The two hardware_irq entry points multicore_launch_core1_raw calls.
 // hardware_irq's irq.c would pull in the SDK's IRQ runtime (vector table
-// ownership, user IRQ claims), so these are written for essiun with the same
+// ownership, user IRQ claims), so these are written for mimop with the same
 // NVIC effect: clear a stale pending bit before enabling (ICPR, ISER) and
 // disable through ICER.
 #include "hardware/irq.h"

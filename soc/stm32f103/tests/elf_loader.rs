@@ -1,4 +1,4 @@
-use essiun_stm32f103::{elf::ElfError, system::Stm32f103System as System};
+use mimop_stm32f103::{elf::ElfError, system::Stm32f103System as System};
 
 const INITIAL_SP: u32 = 0x2000_5000;
 const INVALID_SEGMENT: u32 = 0x0800_fffc;

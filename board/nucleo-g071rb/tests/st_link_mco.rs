@@ -1,4 +1,4 @@
-use essiun_nucleo_g071rb::NucleoG071rbSystem as Board;
+use mimop_nucleo_g071rb::NucleoG071rbSystem as Board;
 const CR: u32 = 0x4002_1000;
 #[test]
 fn default_sb17_open() {

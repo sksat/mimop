@@ -1,8 +1,8 @@
-use essiun_core::bus::{BusAccessor, BusError, MockBus};
-use essiun_cortex_m::mainline::MainlineProfile;
-use essiun_cortex_m::mainline::decode_cache::DecodeCache;
-use essiun_cortex_m::mainline::execute::{CpuError, execute_one, execute_one_cached};
-use essiun_cortex_m::mainline::state::{CpuState, Registers};
+use mimop_core::bus::{BusAccessor, BusError, MockBus};
+use mimop_cortex_m::mainline::MainlineProfile;
+use mimop_cortex_m::mainline::decode_cache::DecodeCache;
+use mimop_cortex_m::mainline::execute::{CpuError, execute_one, execute_one_cached};
+use mimop_cortex_m::mainline::state::{CpuState, Registers};
 
 pub const BASE: u32 = 0x2000_0000;
 

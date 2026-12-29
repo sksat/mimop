@@ -25,9 +25,9 @@
 //! - Walks Cortex-M Mainline fixtures (no equivalent dir for RP2040 / AVR
 //!   yet).
 
-use essiun_core::isa_spec::matcher::{matches_any_prepared, prepare_matcher};
-use essiun_rp2350::isa_spec::RP2350_MATCH_ENTRY_FAMILIES;
-use essiun_testkit::cpu_fixture::load_cpu_tests;
+use mimop_core::isa_spec::matcher::{matches_any_prepared, prepare_matcher};
+use mimop_rp2350::isa_spec::RP2350_MATCH_ENTRY_FAMILIES;
+use mimop_testkit::cpu_fixture::load_cpu_tests;
 use std::path::PathBuf;
 
 /// Build a u32 from a 1- or 2-halfword instruction sequence. Returns
@@ -203,7 +203,7 @@ fn every_toml_fixture_word_is_accepted_by_some_spec() {
 ///   (where the main gate then checks it).
 #[test]
 fn spec_pending_fixture_words_decode_and_have_no_spec_yet() {
-    use essiun_rp2350::cpu::decode::{DecodedInsn, decode};
+    use mimop_rp2350::cpu::decode::{DecodedInsn, decode};
 
     let entries: Vec<_> = RP2350_MATCH_ENTRY_FAMILIES
         .iter()

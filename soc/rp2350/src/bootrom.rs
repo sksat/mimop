@@ -19,7 +19,7 @@
 //!
 //! Unimplemented Arm functions resolve to distinct BKPT stubs for diagnostics.
 
-use essiun_rp_common::bus::SimpleBus;
+use mimop_rp_common::bus::SimpleBus;
 
 /// Size of the RP2350 boot ROM window (datasheet §10.9).
 pub const ROM_SIZE: usize = 32 * 1024;
@@ -315,10 +315,10 @@ pub const ROM_IMAGE: [u8; ROM_SIZE] = build_rom();
 /// Install the HLE image. The region is read-only to the CPU; loading at
 /// construction time keeps every ELF load path unchanged.
 pub fn install(bus: &mut SimpleBus) {
-    install_variant(bus, essiun_rp_common::errata::ChipVariant::rp2350_default());
+    install_variant(bus, mimop_rp_common::errata::ChipVariant::rp2350_default());
 }
 
-pub fn install_variant(bus: &mut SimpleBus, variant: essiun_rp_common::errata::ChipVariant) {
+pub fn install_variant(bus: &mut SimpleBus, variant: mimop_rp_common::errata::ChipVariant) {
     bus.rom_mut().load(0, &ROM_IMAGE);
     bus.rom_mut().load(0x13, &[variant.bootrom_version()]);
 }
@@ -476,7 +476,7 @@ mod tests {
 
     #[test]
     fn hand_encodings_match_arm_assembler_when_available() {
-        let dir = essiun_testkit::scratch::ScratchDir::new("bootrom");
+        let dir = mimop_testkit::scratch::ScratchDir::new("bootrom");
         let src = dir.join("rom.s");
         let obj = dir.join("rom.o");
         let bin = dir.join("rom.bin");
@@ -700,7 +700,7 @@ mod identity_tests {
     #[test]
     fn watchdog_restart_uses_rom_vectors_and_state_round_trips() {
         use crate::system::CpuCore;
-        use essiun_core::state::SaveState;
+        use mimop_core::state::SaveState;
         let mut sys = crate::system::Rp2350System::new();
         sys.set_boot_mode(BootMode::RomFlash(BootRom::new(image()).unwrap()))
             .unwrap();
@@ -717,7 +717,7 @@ mod identity_tests {
         sys.periph.sysctrl.psm.write(
             8,
             (1 << 23) | (1 << 24),
-            essiun_rp_common::write_kind::WriteKind::Normal,
+            mimop_rp_common::write_kind::WriteKind::Normal,
         );
         sys.inject_watchdog_reset();
         for core in [&sys.core0, &sys.core1] {
@@ -732,13 +732,13 @@ mod identity_tests {
 
     #[test]
     fn supplied_pinned_rom_is_identified() {
-        let Some(path) = essiun_testkit::bootrom::supplied_rp2350_rom() else {
+        let Some(path) = mimop_testkit::bootrom::supplied_rp2350_rom() else {
             return;
         };
         let rom = BootRom::new(std::fs::read(path).unwrap()).unwrap();
         let version = rom.version();
         assert_eq!(rom.identify().unwrap().version, version);
-        use essiun_rp_common::errata::{Package, Rp2350Stepping, Stepping};
+        use mimop_rp_common::errata::{Package, Rp2350Stepping, Stepping};
         let stepping = match version {
             2 => Rp2350Stepping::A2,
             3 => Rp2350Stepping::A3,

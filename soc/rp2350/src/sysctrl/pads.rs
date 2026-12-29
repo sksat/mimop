@@ -1,13 +1,13 @@
 //! RP2350 PADS_BANK0 and PADS_QSPI register blocks.
 
-use essiun_rp_common::write_kind::WriteKind;
+use mimop_rp_common::write_kind::WriteKind;
 
 pub const BANK0_BASE: u32 = 0x4003_8000;
 pub const QSPI_BASE: u32 = 0x4004_0000;
 
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct Pads {
-    #[serde(with = "essiun_core::state::array")]
+    #[serde(with = "mimop_core::state::array")]
     pub bank0: [u32; 51],
     qspi: [u32; 7],
     pub input_read_lo: bool,

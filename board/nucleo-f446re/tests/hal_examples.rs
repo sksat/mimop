@@ -1,13 +1,13 @@
 use std::sync::OnceLock;
 use std::time::Instant;
 
-use essiun_core::board::BoardSystem;
-use essiun_core::time::Tick;
-use essiun_nucleo_f446re::NucleoF446reSystem as Board;
-use essiun_stm32f446 as soc;
-use essiun_stm32f446::gpio::PortId;
-use essiun_testkit::firmware::{F446Elfs, build_f446_hal};
-use essiun_testkit::firmware_pins::{KnownBuild, check as check_pin};
+use mimop_core::board::BoardSystem;
+use mimop_core::time::Tick;
+use mimop_nucleo_f446re::NucleoF446reSystem as Board;
+use mimop_stm32f446 as soc;
+use mimop_stm32f446::gpio::PortId;
+use mimop_testkit::firmware::{F446Elfs, build_f446_hal};
+use mimop_testkit::firmware_pins::{KnownBuild, check as check_pin};
 use soc::snapshot::Stm32f446Snapshot as Snapshot;
 
 // The HAL splits 48 million ticks across three 24-bit SysTick reloads.

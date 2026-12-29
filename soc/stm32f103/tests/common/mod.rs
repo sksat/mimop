@@ -1,4 +1,4 @@
-use essiun_stm32f103::system::Stm32f103System;
+use mimop_stm32f103::system::Stm32f103System;
 
 pub fn program(words: &[u16]) -> Stm32f103System {
     let mut s = Stm32f103System::new(None);

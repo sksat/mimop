@@ -1,5 +1,5 @@
 [package]
-name = "essiun-test-fw-h743-hal-eth"
+name = "mimop-test-fw-h743-hal-eth"
 version = "0.1.0"
 edition = "2021"
 publish = false

@@ -4,13 +4,13 @@
 //! The SDK pops a reply after every word of `0, 0, 1, VTOR, SP, ENTRY` and
 //! advances only when the reply equals the word, ENTRY included, so core 0
 //! returns from the launch only if the emulated boot ROM echoes all six
-//! (`essiun_rp2350::multicore`). The firmware first pushes a stale word to
+//! (`mimop_rp2350::multicore`). The firmware first pushes a stale word to
 //! exercise the ROM's restart reply (0) and the SDK's drain-before-0.
 
-use essiun_rp_common::errata::{Package, Rp2350Stepping, Stepping};
-use essiun_rp2350::bootrom::{BootMode, BootRom};
-use essiun_rp2350::errata::{ChipVariant, ErrataConfig};
-use essiun_rp2350::system::{CpuCore, Rp2350System};
+use mimop_rp_common::errata::{Package, Rp2350Stepping, Stepping};
+use mimop_rp2350::bootrom::{BootMode, BootRom};
+use mimop_rp2350::errata::{ChipVariant, ErrataConfig};
+use mimop_rp2350::system::{CpuCore, Rp2350System};
 
 const MARK: u32 = 0x2001_0000;
 const RESULT: u32 = 0x2003_FF00;
@@ -22,9 +22,9 @@ fn mem(sys: &mut Rp2350System, addr: u32) -> u32 {
 
 #[test]
 fn pico_sdk_multicore_launch_core1_raw_launches_core1_and_returns() {
-    let Some(elf) = essiun_testkit::firmware::build_pico_sdk_mc_launch(
+    let Some(elf) = mimop_testkit::firmware::build_pico_sdk_mc_launch(
         env!("CARGO_MANIFEST_DIR"),
-        essiun_testkit::firmware::PicoSdkPlatform::Rp2350,
+        mimop_testkit::firmware::PicoSdkPlatform::Rp2350,
     ) else {
         return;
     };
@@ -81,16 +81,16 @@ fn pico_sdk_multicore_launch_core1_raw_launches_core1_and_returns() {
 
 #[test]
 fn pico_sdk_multicore_launch_uses_real_rom_core1_handshake() {
-    let Some(path) = essiun_testkit::bootrom::supplied_rp2350_rom() else {
+    let Some(path) = mimop_testkit::bootrom::supplied_rp2350_rom() else {
         return;
     };
-    let Some(mc_elf) = essiun_testkit::firmware::build_pico_sdk_mc_launch(
+    let Some(mc_elf) = mimop_testkit::firmware::build_pico_sdk_mc_launch(
         env!("CARGO_MANIFEST_DIR"),
-        essiun_testkit::firmware::PicoSdkPlatform::Rp2350,
+        mimop_testkit::firmware::PicoSdkPlatform::Rp2350,
     ) else {
         return;
     };
-    let Some(fw) = essiun_testkit::firmware::build_pico_sdk_rp2350(env!("CARGO_MANIFEST_DIR"))
+    let Some(fw) = mimop_testkit::firmware::build_pico_sdk_rp2350(env!("CARGO_MANIFEST_DIR"))
     else {
         return;
     };
@@ -104,9 +104,9 @@ fn pico_sdk_multicore_launch_uses_real_rom_core1_handshake() {
     let variant = ChipVariant::new(Stepping::Rp2350(stepping), Package::Qfn60).unwrap();
     let mut sys = Rp2350System::with_errata(ErrataConfig::new(variant)).unwrap();
     sys.set_boot_mode(BootMode::RomFlash(rom)).unwrap();
-    let mc = essiun_rp_common::elf::load_elf(&mut sys.bus, &mc_elf).unwrap();
+    let mc = mimop_rp_common::elf::load_elf(&mut sys.bus, &mc_elf).unwrap();
     let sdk_target =
-        essiun_rp2350::image_def::boot_target_in_elf(&fw.hello_serial, 4 * 1024 * 1024).unwrap();
+        mimop_rp2350::image_def::boot_target_in_elf(&fw.hello_serial, 4 * 1024 * 1024).unwrap();
     sys.load_elf(&fw.hello_serial).unwrap();
     // The existing SDK multicore fixture is linked into SRAM and has no
     // IMAGE_DEF. A stock SDK block supplies the ROM metadata while its entry

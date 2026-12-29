@@ -1,7 +1,7 @@
-use essiun_stm32h743::Part;
+use mimop_stm32h743::Part;
 mod common;
 use common::*;
-use essiun_stm32h743::{silicon_map::PERIPHERAL_BASES, usart::UsartId};
+use mimop_stm32h743::{silicon_map::PERIPHERAL_BASES, usart::UsartId};
 use roxmltree::Node;
 fn field<'a>(node: Node<'a, '_>, key: &str) -> Option<&'a str> {
     node.children().find(|n| n.has_tag_name(key))?.text()
@@ -79,14 +79,14 @@ fn check_part(part: Part) {
     let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(format!(
         "../../third_party/cmsis-svd-stm32/stm32h7/STM32{part:?}.svd"
     ));
-    if !path.exists() && std::env::var("ESSIUN_REQUIRE_SVD").as_deref() != Ok("1") {
+    if !path.exists() && std::env::var("MIMOP_REQUIRE_SVD").as_deref() != Ok("1") {
         return;
     }
     let xml = std::fs::read_to_string(path).unwrap();
     let doc = roxmltree::Document::parse(&xml).unwrap();
     let peripherals = || doc.descendants().filter(|n| n.has_tag_name("peripheral"));
     let extra = if part == Part::H753 {
-        essiun_stm32h743::silicon_map::H753_BASES
+        mimop_stm32h743::silicon_map::H753_BASES
     } else {
         &[]
     };
@@ -96,8 +96,8 @@ fn check_part(part: Part) {
     let mut count = 0;
     let mut reset = bus();
     let mut irq_words = [0u32; 5];
-    use essiun_stm32_mainline::nvic::NvicGeometry;
-    use essiun_stm32h743::{chip::Stm32h743, lenient_reset_values::RESET_VALUES};
+    use mimop_stm32_mainline::nvic::NvicGeometry;
+    use mimop_stm32h743::{chip::Stm32h743, lenient_reset_values::RESET_VALUES};
     let cpu = doc.descendants().find(|n| n.has_tag_name("cpu")).unwrap();
     assert_eq!(number(cpu, "nvicPrioBits"), Stm32h743::PRIORITY_BITS);
     assert_eq!(field(cpu, "revision"), Some("r0p1"));
@@ -127,7 +127,7 @@ fn check_part(part: Part) {
         if n.starts_with("Ethernet_") {
             for reg in x.descendants().filter(|r| r.has_tag_name("register")) {
                 let address = a + number(reg, "addressOffset");
-                let implemented = essiun_st_ip::eth::Eth::implemented(address - 0x40028000);
+                let implemented = mimop_st_ip::eth::Eth::implemented(address - 0x40028000);
                 assert_eq!(part.decode(address).is_none(), implemented, "{address:#x}");
                 assert_eq!(b.read32(&(), address).is_ok(), implemented, "{address:#x}");
             }
@@ -210,7 +210,7 @@ fn check_part(part: Part) {
             w(&mut b, R + 0xf0, 48);
             w(&mut b, R + 244, 8);
         } else if n.starts_with("SPI") || n.starts_with("I2C") {
-            use essiun_stm32h743::{i2c::I2cId, spi::SpiId};
+            use mimop_stm32h743::{i2c::I2cId, spi::SpiId};
             let (base, (en, bit), (sel, shift), irqs) = if n.starts_with("SPI") {
                 let id = SpiId::ALL.into_iter().find(|id| id.name() == n).unwrap();
                 (
@@ -466,7 +466,7 @@ fn check_part(part: Part) {
             count += 1;
         }
     }
-    let mut system = essiun_stm32h743::system::Stm32h743System::with_part(part, None);
+    let mut system = mimop_stm32h743::system::Stm32h743System::with_part(part, None);
     for (i, word) in irq_words.into_iter().enumerate() {
         let address = 0xe000e100 + i as u32 * 4;
         system.cpu_write32(address, !0).unwrap();

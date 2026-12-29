@@ -1,6 +1,6 @@
-use essiun_core::{board::BoardSystem, board_io::BoardSignals, state::SaveState, time::Tick};
-use essiun_nucleo_l476rg::NucleoL476rgSystem as Board;
-use essiun_testkit::firmware::build_l476_asm;
+use mimop_core::{board::BoardSystem, board_io::BoardSignals, state::SaveState, time::Tick};
+use mimop_nucleo_l476rg::NucleoL476rgSystem as Board;
+use mimop_testkit::firmware::build_l476_asm;
 
 fn boot() -> Option<Board> {
     let e = build_l476_asm(env!("CARGO_MANIFEST_DIR"), "tim_dma_pwm")?;

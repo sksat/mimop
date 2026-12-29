@@ -1,11 +1,11 @@
 //! STM32F4 integration and the STM32F411 silicon tables.
 use crate::{af, dma_map, gpio::PortId, rcc, tim::TimId, usart::UsartId};
-use essiun_stm32_mainline::{MainlineChip, lenient_policy::SiliconMap};
+use mimop_stm32_mainline::{MainlineChip, lenient_policy::SiliconMap};
 
 /// Static integration of the shared Cortex-M4F machine with one STM32F4 die.
 /// The register bank and interrupt geometry are part of the save-state format.
 pub trait F4Chip:
-    MainlineChip<Profile = essiun_cortex_m::mainline::CortexM4F> + SiliconMap + Clone + std::fmt::Debug
+    MainlineChip<Profile = mimop_cortex_m::mainline::CortexM4F> + SiliconMap + Clone + std::fmt::Debug
 {
     /// Chip type name used in state diagnostics.
     const NAME: &'static str;
@@ -77,9 +77,9 @@ pub trait F4Chip:
 pub struct Stm32f411;
 
 impl MainlineChip for Stm32f411 {
-    type Profile = essiun_cortex_m::mainline::CortexM4F;
+    type Profile = mimop_cortex_m::mainline::CortexM4F;
     type Irqs = crate::nvic::Stm32f411Irqs;
-    type Core = essiun_stm32_mainline::scs::CortexM4r0p1Scs;
+    type Core = mimop_stm32_mainline::scs::CortexM4r0p1Scs;
     // RM0383 clock tree, SysTick = AHB/8.
     const SYSTICK_REFERENCE_DIVIDER: u32 = 8;
     // Preserve the F411 model’s 12.5 MHz HCLK/8 calibration despite RM0383 §10.1.2 listing 10500.
@@ -90,7 +90,7 @@ impl MainlineChip for Stm32f411 {
 
 impl F4Chip for Stm32f411 {
     const NAME: &'static str = "Stm32f411";
-    const STATE_ID: &'static str = "essiun-stm32f411";
+    const STATE_ID: &'static str = "mimop-stm32f411";
     const STATE_SCHEMA_VERSION: u32 = crate::state::STM32F411_STATE_SCHEMA_VERSION;
     const FLASH_SIZE: u32 = crate::memory_map::FLASH_SIZE;
     const SRAM_SIZE: u32 = crate::memory_map::SRAM_SIZE;

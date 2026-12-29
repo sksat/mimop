@@ -1,5 +1,5 @@
-use essiun_core::state::{SaveState, firmware_fingerprint, peek_state_header, state_payload_bytes};
-use essiun_nucleo_g071rb::NucleoG071rbSystem;
+use mimop_core::state::{SaveState, firmware_fingerprint, peek_state_header, state_payload_bytes};
+use mimop_nucleo_g071rb::NucleoG071rbSystem;
 
 #[test]
 fn default_header_and_payload_hash() {

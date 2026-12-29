@@ -1,6 +1,6 @@
-use essiun_core::board_io::BoardSignals;
-use essiun_nucleo_f446re::NucleoF446reSystem;
-use essiun_stm32f446::{Stm32f446 as Chip, af::Signal, chip::F4Chip, gpio::PortId};
+use mimop_core::board_io::BoardSignals;
+use mimop_nucleo_f446re::NucleoF446reSystem;
+use mimop_stm32f446::{Stm32f446 as Chip, af::Signal, chip::F4Chip, gpio::PortId};
 use std::collections::BTreeMap;
 const PACKAGE: &str = "mcu/STM32F446R(C-E)Tx.xml";
 const MODES: &str = "mcu/IP/GPIO-STM32F446_gpio_v1_0_Modes.xml";

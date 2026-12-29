@@ -1,5 +1,5 @@
-use essiun_core::state::RestoreState;
-use essiun_st_ip::dma_cselr::DmaCselr;
+use mimop_core::state::RestoreState;
+use mimop_st_ip::dma_cselr::DmaCselr;
 
 #[test]
 fn seven_zero_based_channels_and_byte_lanes() {

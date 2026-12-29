@@ -1,6 +1,6 @@
-# essiun-wave
+# mimop-wave
 
-SoC-independent timed input, VCD recording, and VCD stimulus conversion for essiun.
+SoC-independent timed input, VCD recording, and VCD stimulus conversion for mimop.
 
 `input` parses TOML/JSON events; `replay` orders and applies them; `session` drives a board. `record`, `signal`, `uart_line`, and `vcd` handle sampled and synthesized waveforms; `stimulus` converts captured VCD signals into input events.
 

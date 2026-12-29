@@ -2,8 +2,8 @@
 mod common;
 #[path = "common/fake.rs"]
 mod fake;
-use essiun_scenario::{RunConfig, report::ScenarioOutcome, ts::run_ts};
 use fake::Fake;
+use mimop_scenario::{RunConfig, report::ScenarioOutcome, ts::run_ts};
 
 const CONFIG: RunConfig = RunConfig {
     seed: 1,
@@ -171,18 +171,18 @@ fn frame_monitors_reject_violations() {
         ));
         assert_eq!(
             out.failure.unwrap().kind,
-            essiun_scenario::report::FailureKind::MonitorViolation
+            mimop_scenario::report::FailureKind::MonitorViolation
         );
     }
 }
 
 #[test]
 fn cable_log_includes_initial_and_final_sends() {
-    use essiun_scenario::{
+    use mimop_scenario::{
         runner::Progress,
         ts::{TsRun, compile},
     };
-    use essiun_wave::session::{FrameSource, Session};
+    use mimop_wave::session::{FrameSource, Session};
     let mut b = Fake::default();
     let script = compile(
         r#"export default async function(s){
@@ -256,7 +256,7 @@ fn wait_ignores_frame_during_sleep() {
     let failure = out.failure.unwrap();
     assert_eq!(
         failure.kind,
-        essiun_scenario::report::FailureKind::WaitTimeout
+        mimop_scenario::report::FailureKind::WaitTimeout
     );
     assert_eq!(failure.recent_frames[0].tick, 2);
     assert_eq!(failure.recent_frames[0].head, "02".repeat(64));

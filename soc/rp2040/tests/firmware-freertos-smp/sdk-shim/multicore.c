@@ -1,4 +1,4 @@
-// essiun-written (MPL-2.0) stand-in for the pico-sdk multicore subset the
+// mimop-written (MPL-2.0) stand-in for the pico-sdk multicore subset the
 // FreeRTOS RP2040 SMP port calls. The core 1 launch follows the boot ROM's
 // FIFO protocol as documented in the RP2040 datasheet, section 2.8.2.
 #include "pico/multicore.h"

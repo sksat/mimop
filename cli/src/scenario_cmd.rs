@@ -1,9 +1,9 @@
-use essiun_scenario::dts::{self, BoardTypeInfo};
-use essiun_scenario::report::ScenarioOutcome;
-use essiun_scenario::runner::{RunConfig, Runner};
-use essiun_scenario::ts;
-use essiun_wave::session::{Session, SessionReport};
-use essiun_wave::signal;
+use mimop_scenario::dts::{self, BoardTypeInfo};
+use mimop_scenario::report::ScenarioOutcome;
+use mimop_scenario::runner::{RunConfig, Runner};
+use mimop_scenario::ts;
+use mimop_wave::session::{Session, SessionReport};
+use mimop_wave::signal;
 
 use crate::run::{self, Board, CliBoard, RunArgs};
 
@@ -58,7 +58,7 @@ pub fn validate(args: &RunArgs) -> Result<(), String> {
 
 pub fn source(
     args: &RunArgs,
-    devices: &mut Vec<essiun_core::bus_device::BusDeviceSpec>,
+    devices: &mut Vec<mimop_core::bus_device::BusDeviceSpec>,
 ) -> Result<Option<ts::CompiledScript>, String> {
     let Some(path) = &args.scenario else {
         return Ok(None);
@@ -112,7 +112,7 @@ pub fn drive<'a>(
         Ok(())
     });
     for (tick, message) in &outcome.log {
-        let time = essiun_scenario::time::format_tick(*tick, outcome.sys_clk_hz);
+        let time = mimop_scenario::time::format_tick(*tick, outcome.sys_clk_hz);
         for line in message.split('\n') {
             eprintln!("[{time}] {line}");
         }

@@ -1,7 +1,7 @@
-use essiun_core::bus::MockBus;
-use essiun_rp2040::cpu::execute::execute_one;
-use essiun_rp2040::cpu::state::{CpuState, Registers};
-use essiun_testkit::cpu_fixture::{self, ApsrFlags, CpuTestCase, load_cpu_tests};
+use mimop_core::bus::MockBus;
+use mimop_rp2040::cpu::execute::execute_one;
+use mimop_rp2040::cpu::state::{CpuState, Registers};
+use mimop_testkit::cpu_fixture::{self, ApsrFlags, CpuTestCase, load_cpu_tests};
 use std::fs;
 use std::path::Path;
 

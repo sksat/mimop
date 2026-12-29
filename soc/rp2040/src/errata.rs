@@ -1,9 +1,9 @@
 //! RP2040 datasheet errata registry.
-use essiun_rp_common::errata::{
+use mimop_rp_common::errata::{
     Affects, DefectKind, ErratumIndex, ErratumInfo, ModelStatus, Rp2040Stepping, Stepping,
 };
 
-pub use essiun_rp_common::errata::{ChipVariant, ErrataConfig, ErrataError, ErrataSet, Override};
+pub use mimop_rp_common::errata::{ChipVariant, ErrataConfig, ErrataError, ErrataSet, Override};
 pub const RP2040_E1: ErratumIndex = ErratumIndex(0);
 pub const RP2040_E2: ErratumIndex = ErratumIndex(1);
 pub const RP2040_E3: ErratumIndex = ErratumIndex(2);
@@ -286,7 +286,7 @@ const _: () = assert!(ERRATA.len() <= 64);
 #[cfg(test)]
 mod tests {
     use super::*;
-    use essiun_rp_common::errata::{Package, Rp2040Stepping, Stepping};
+    use mimop_rp_common::errata::{Package, Rp2040Stepping, Stepping};
     #[test]
     fn every_index_names_exactly_one_entry() {
         let indices = [

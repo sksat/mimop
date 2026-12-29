@@ -333,12 +333,12 @@ impl<const N: usize, const M: usize> ChannelDma<N, M> {
     }
 }
 
-impl<const N: usize, const M: usize> essiun_core::state::RestoreState for ChannelDma<N, M> {
-    fn validate_restored(&self) -> Result<(), essiun_core::state::StateError> {
+impl<const N: usize, const M: usize> mimop_core::state::RestoreState for ChannelDma<N, M> {
+    fn validate_restored(&self) -> Result<(), mimop_core::state::StateError> {
         if self.valid_saved_state() {
             Ok(())
         } else {
-            Err(essiun_core::state::StateError::InvalidState(
+            Err(mimop_core::state::StateError::InvalidState(
                 "ChannelDma state".into(),
             ))
         }

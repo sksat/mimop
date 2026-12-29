@@ -1,9 +1,9 @@
 //! Stock pico-sdk 2.3.1 examples through the rp-pico2 board API.
-use essiun_core::board::BoardSystem;
-use essiun_core::board_io::BoardInput;
-use essiun_core::time::Tick;
-use essiun_rp_pico2::Pico2System;
-use essiun_testkit::firmware::{
+use mimop_core::board::BoardSystem;
+use mimop_core::board_io::BoardInput;
+use mimop_core::time::Tick;
+use mimop_rp_pico2::Pico2System;
+use mimop_testkit::firmware::{
     PICO_SDK_HELLO_SERIAL_LINE, PICO_SDK_HELLO_TIMER_PREFIX, SdkElfs, build_pico_sdk_rp2350,
 };
 use std::sync::OnceLock;

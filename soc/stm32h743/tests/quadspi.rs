@@ -1,8 +1,8 @@
 mod common;
 use common::{Bus, BusAccessor, R, bus, pll, program, r, w};
-use essiun_core::{state::SaveState, time::Tick};
-use essiun_peripheral_ip::spi_nor::SpiNor;
-use essiun_stm32h743::{Part, bus::QspiWiring, gpio::PortId::*};
+use mimop_core::{state::SaveState, time::Tick};
+use mimop_peripheral_ip::spi_nor::SpiNor;
+use mimop_stm32h743::{Part, bus::QspiWiring, gpio::PortId::*};
 const Q: u32 = 0x52005000;
 const EN: u32 = 1 << 14;
 const ID: u32 = 0x0500019f;

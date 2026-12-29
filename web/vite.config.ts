@@ -9,8 +9,8 @@ export default defineConfig({
   plugins: [react()],
   resolve: {
     alias: {
-      "essiun-wasm": wasmPkgPath,
-      "essiun-wasm-scenario": scenarioPkgPath,
+      "mimop-wasm": wasmPkgPath,
+      "mimop-wasm-scenario": scenarioPkgPath,
     },
   },
   server: {

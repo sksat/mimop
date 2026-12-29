@@ -1,8 +1,8 @@
-use essiun_core::board::BoardSystem;
-use essiun_core::board_io::{BoardInput, BoardSignals};
-use essiun_core::time::Tick;
-use essiun_nucleo_g071rb::NucleoG071rbSystem;
-use essiun_testkit::firmware::build_m0plus_asm;
+use mimop_core::board::BoardSystem;
+use mimop_core::board_io::{BoardInput, BoardSignals};
+use mimop_core::time::Tick;
+use mimop_nucleo_g071rb::NucleoG071rbSystem;
+use mimop_testkit::firmware::build_m0plus_asm;
 
 #[test]
 fn firmware_b1_falling_irq_reports_pending_sides_and_toggles_led() {

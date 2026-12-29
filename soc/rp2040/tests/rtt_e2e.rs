@@ -7,15 +7,15 @@
 //! to avoid critical-section feature flag conflicts with the main workspace.
 //! The tests build it on demand.
 
-use essiun_core::debug::DebugTarget;
-use essiun_core::rtt;
-use essiun_core::time::Tick;
-use essiun_rp2040::system::Rp2040System;
+use mimop_core::debug::DebugTarget;
+use mimop_core::rtt;
+use mimop_core::time::Tick;
+use mimop_rp2040::system::Rp2040System;
 
 /// Build and load RTT test firmware ELF by binary name.
 fn load_rtt_firmware(name: &str) -> Option<Vec<u8>> {
     let fw_dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/firmware-rtt");
-    let elf = essiun_testkit::firmware::build_thumbv6m_firmware(&fw_dir, name)?;
+    let elf = mimop_testkit::firmware::build_thumbv6m_firmware(&fw_dir, name)?;
     Some(std::fs::read(&elf).unwrap_or_else(|e| panic!("failed to read {}: {e}", elf.display())))
 }
 
@@ -53,7 +53,7 @@ macro_rules! require_rtt_fw {
         match load_rtt_firmware($name) {
             Some(data) => data,
             None => {
-                essiun_testkit::toolchain::require_toolchain_or_skip(&format!(
+                mimop_testkit::toolchain::require_toolchain_or_skip(&format!(
                     "missing thumbv6m-none-eabi rust-std for {}",
                     $name
                 ));
@@ -134,7 +134,7 @@ fn rtt_overflow_does_not_corrupt() {
 /// Build and load defmt test firmware ELF by binary name.
 fn load_defmt_firmware(name: &str) -> Option<Vec<u8>> {
     let fw_dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/firmware-defmt");
-    let elf = essiun_testkit::firmware::build_thumbv6m_firmware(&fw_dir, name)?;
+    let elf = mimop_testkit::firmware::build_thumbv6m_firmware(&fw_dir, name)?;
     Some(std::fs::read(&elf).unwrap_or_else(|e| panic!("failed to read {}: {e}", elf.display())))
 }
 
@@ -143,7 +143,7 @@ macro_rules! require_defmt_fw {
         match load_defmt_firmware($name) {
             Some(data) => data,
             None => {
-                essiun_testkit::toolchain::require_toolchain_or_skip(&format!(
+                mimop_testkit::toolchain::require_toolchain_or_skip(&format!(
                     "missing thumbv6m-none-eabi rust-std for {}",
                     $name
                 ));

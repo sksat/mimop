@@ -46,8 +46,8 @@ edition = "2024"
 rust-version = "1.90"
 license = "MPL-2.0"
 authors = ["sksat <sksat@sksat.net>"]
-repository = "https://github.com/sksat/essiun"
-homepage = "https://github.com/sksat/essiun"
+repository = "https://github.com/sksat/mimop"
+homepage = "https://github.com/sksat/mimop"
 readme = "README.md"
 
 [workspace.dependencies]

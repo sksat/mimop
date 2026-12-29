@@ -8,7 +8,7 @@ use rtt_target::{rprintln, rtt_init_print};
 #[cortex_m_rt::entry]
 fn main() -> ! {
     rtt_init_print!();
-    rprintln!("Hello from essiun!");
+    rprintln!("Hello from mimop!");
 
     loop {
         cortex_m::asm::wfe();

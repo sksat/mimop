@@ -1,5 +1,5 @@
 use super::{PC, program};
-use essiun_core::debug::DebugTarget;
+use mimop_core::debug::DebugTarget;
 #[test]
 fn registers() {
     let mut s = program(&[0xbf00]);

@@ -4,7 +4,7 @@ use crate::decode::{AtomicKind, CsrKind, Insn, LoadKind, StoreKind};
 use crate::exec;
 use crate::irq::IrqController;
 use crate::pmp::Pmp;
-use essiun_core::bus::{AccessWidth, BusAccessKind, BusAccessor};
+use mimop_core::bus::{AccessWidth, BusAccessKind, BusAccessor};
 
 /// An instruction result. Traps set `mepc` to the instruction start and
 /// redirect `pc`; retry leaves architectural state and `pc` unchanged.
@@ -714,7 +714,7 @@ impl Hart {
 #[cfg(test)]
 mod properties {
     use super::*;
-    use essiun_core::bus::MockBus;
+    use mimop_core::bus::MockBus;
     use proptest::prelude::*;
     proptest! {
         #[test]

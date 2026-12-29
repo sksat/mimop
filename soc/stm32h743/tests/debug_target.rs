@@ -1,6 +1,6 @@
 mod common;
 use common::program;
-use essiun_core::debug::DebugTarget;
+use mimop_core::debug::DebugTarget;
 const PC: u32 = 0x08000100;
 const FLASH_END: u32 = 0x081fffff;
 #[path = "../../tests/debug_contract.rs"]
@@ -53,7 +53,7 @@ fn sized_nvic_writes() {
 
 #[test]
 fn probe_consumes_usart_data() {
-    use essiun_stm32h743::usart::{
+    use mimop_stm32h743::usart::{
         UsartId::Usart3,
         bit::{CR1_RE, CR1_UE},
         reg,

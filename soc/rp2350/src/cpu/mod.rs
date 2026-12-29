@@ -1,10 +1,10 @@
 pub mod coproc;
-pub use essiun_cortex_m::mainline::cortex_m4f;
+pub use mimop_cortex_m::mainline::cortex_m4f;
 pub mod dcp;
 pub mod exception;
 pub(crate) mod fetch_window;
 pub mod gpioc;
-pub use essiun_cortex_m::mainline;
+pub use mimop_cortex_m::mainline;
 pub mod rcp;
 pub mod rp2350_profile;
 

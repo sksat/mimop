@@ -9,7 +9,7 @@
 //! when RE is disabled; delivery requires UE, RE and the gate at start and finish.
 use crate::merge;
 pub use crate::serial::TxFrame;
-use essiun_core::time::Tick;
+use mimop_core::time::Tick;
 use std::collections::VecDeque;
 
 /// RM0444 USART/LPUART register offsets.
@@ -847,10 +847,10 @@ impl<I: UsartV2Instance> UsartV2<I> {
     pub fn push_rx_error(
         &mut self,
         data: u16,
-        error: essiun_core::fault::UartLineError,
+        error: mimop_core::fault::UartLineError,
         at: Tick,
     ) -> bool {
-        use essiun_core::fault::UartLineError;
+        use mimop_core::fault::UartLineError;
         let (data, errors) = match error {
             UartLineError::Framing => (data, bit::ISR_FE),
             UartLineError::Noise => (data, bit::ISR_NE),
@@ -989,12 +989,12 @@ impl<I: UsartV2Instance> UsartV2<I> {
         self.clock_enabled = clock;
     }
 }
-impl<I: UsartV2Instance> essiun_core::state::RestoreState for UsartV2<I> {
-    fn validate_restored(&self) -> Result<(), essiun_core::state::StateError> {
+impl<I: UsartV2Instance> mimop_core::state::RestoreState for UsartV2<I> {
+    fn validate_restored(&self) -> Result<(), mimop_core::state::StateError> {
         if self.valid_saved_state() {
             Ok(())
         } else {
-            Err(essiun_core::state::StateError::InvalidState(
+            Err(mimop_core::state::StateError::InvalidState(
                 "UsartV2 state".into(),
             ))
         }

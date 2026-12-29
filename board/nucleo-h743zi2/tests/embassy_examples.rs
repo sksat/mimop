@@ -1,17 +1,17 @@
-use essiun_core::{
+use mimop_core::{
     board::{BoardControl, BoardSystem},
     board_io::BoardInput,
     defmt_bridge::DefmtDecoder,
     rtt_poller::{RttPoller, RttPollerConfig},
     time::Tick,
 };
-use essiun_nucleo_h743zi2::NucleoH743zi2System as Board;
-use essiun_stm32h743::{
+use mimop_nucleo_h743zi2::NucleoH743zi2System as Board;
+use mimop_stm32h743::{
     sleep::SleepKind,
     tim::{TimId, reg},
     usart::TxFrame,
 };
-use essiun_testkit::{
+use mimop_testkit::{
     firmware::{H743EmbassyElfs, build_h743_embassy},
     firmware_pins::{KnownBuild, check},
 };

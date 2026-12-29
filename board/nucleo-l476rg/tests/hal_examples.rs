@@ -1,13 +1,13 @@
-use essiun_core::{
+use mimop_core::{
     board::{BoardControl, BoardSystem},
     board_io::{BoardInput, BoardSignals},
     state::SaveState,
     time::Tick,
 };
-use essiun_nucleo_l476rg::NucleoL476rgSystem as Board;
-use essiun_stm32l476::spi::{SpiDeviceModel, SpiId::Spi1};
-use essiun_stm32l476::{gpio::PortId, memory_map::*};
-use essiun_testkit::firmware::{L476HalElfs, build_l476_hal};
+use mimop_nucleo_l476rg::NucleoL476rgSystem as Board;
+use mimop_stm32l476::spi::{SpiDeviceModel, SpiId::Spi1};
+use mimop_stm32l476::{gpio::PortId, memory_map::*};
+use mimop_testkit::firmware::{L476HalElfs, build_l476_hal};
 use std::sync::OnceLock;
 
 fn boot(select: impl FnOnce(&L476HalElfs) -> &[u8]) -> Option<Board> {
@@ -154,7 +154,7 @@ fn pwm_step_prefix_matches_batch() {
 
 #[test]
 fn adc_pc0_reports_host_voltage() {
-    use essiun_core::rtt_poller::{RttPoller, RttPollerConfig};
+    use mimop_core::rtt_poller::{RttPoller, RttPollerConfig};
     let Some(mut b) = boot(|f| &f.adc) else {
         return;
     };
@@ -199,7 +199,7 @@ fn bus_spi_dma_rxtx() {
         return;
     };
     b.attach_spi_device(Spi1, SpiDeviceModel::Loopback, None);
-    let text = essiun_testkit::firmware::replay_rtt_text(&mut b, 100_000);
+    let text = mimop_testkit::firmware::replay_rtt_text(&mut b, 100_000);
     assert!(
         text.contains("buf pre: 0x[f0, aa, 0, ff, f]\nbuf post: 0x[f0, aa, 0, ff, f]"),
         "{text}"

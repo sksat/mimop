@@ -9,12 +9,12 @@
 // per-file selective `use` lists.
 #![allow(unused_imports)]
 
-pub use essiun_core::bus::{BusAccessor, MockBus};
-pub use essiun_core::isa_spec::spec_validator;
-pub use essiun_rp2040::cpu::execute::execute_one;
-pub use essiun_rp2040::cpu::state::CpuState;
-pub use essiun_rp2040::isa_spec::*;
-pub use essiun_testkit::properties::{RUNNER_RAM_BASE, RunConfig, run_with, run_with_bus};
+pub use mimop_core::bus::{BusAccessor, MockBus};
+pub use mimop_core::isa_spec::spec_validator;
+pub use mimop_rp2040::cpu::execute::execute_one;
+pub use mimop_rp2040::cpu::state::CpuState;
+pub use mimop_rp2040::isa_spec::*;
+pub use mimop_testkit::properties::{RUNNER_RAM_BASE, RunConfig, run_with, run_with_bus};
 
 /// Fresh CPU state with PC pointing into the runner's RAM window and
 /// SP set to the top of the same window. The runner has already

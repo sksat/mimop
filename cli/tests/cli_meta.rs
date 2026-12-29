@@ -1,14 +1,14 @@
-//! Top-level `essiun --help` / `--version` output. The release workflow
-//! smoke-tests every prebuilt binary with `essiun --version`, and the help
-//! text is the first thing a `cargo install essiun` user sees.
+//! Top-level `mimop --help` / `--version` output. The release workflow
+//! smoke-tests every prebuilt binary with `mimop --version`, and the help
+//! text is the first thing a `cargo install mimop` user sees.
 
 use std::process::Command;
 
-fn essiun(args: &[&str]) -> (bool, String) {
-    let out = Command::new(env!("CARGO_BIN_EXE_essiun"))
+fn mimop(args: &[&str]) -> (bool, String) {
+    let out = Command::new(env!("CARGO_BIN_EXE_mimop"))
         .args(args)
         .output()
-        .expect("failed to spawn essiun");
+        .expect("failed to spawn mimop");
     (
         out.status.success(),
         String::from_utf8_lossy(&out.stdout).into_owned(),
@@ -17,18 +17,18 @@ fn essiun(args: &[&str]) -> (bool, String) {
 
 #[test]
 fn version_flag_prints_crate_version() {
-    let (ok, stdout) = essiun(&["--version"]);
-    assert!(ok, "essiun --version failed");
+    let (ok, stdout) = mimop(&["--version"]);
+    assert!(ok, "mimop --version failed");
     assert_eq!(
         stdout.trim(),
-        format!("essiun {}", env!("CARGO_PKG_VERSION"))
+        format!("mimop {}", env!("CARGO_PKG_VERSION"))
     );
 }
 
 #[test]
 fn help_names_every_supported_soc() {
-    let (ok, stdout) = essiun(&["--help"]);
-    assert!(ok, "essiun --help failed");
+    let (ok, stdout) = mimop(&["--help"]);
+    assert!(ok, "mimop --help failed");
     for soc in [
         "RP2040",
         "RP2350",
@@ -50,8 +50,8 @@ fn help_names_every_supported_soc() {
 #[test]
 fn run_help_lists_every_input_format() {
     // Intel HEX is accepted on every board (cli/src/run.rs `is_ihex`).
-    let (ok, stdout) = essiun(&["run", "--help"]);
-    assert!(ok, "essiun run --help failed");
+    let (ok, stdout) = mimop(&["run", "--help"]);
+    assert!(ok, "mimop run --help failed");
     for format in ["ELF", "raw binary", "UF2", "Intel HEX"] {
         assert!(
             stdout.contains(format),
@@ -62,8 +62,8 @@ fn run_help_lists_every_input_format() {
 
 #[test]
 fn run_help_marks_board_support_for_debug_options() {
-    let (ok, stdout) = essiun(&["run", "--help"]);
-    assert!(ok, "essiun run --help failed");
+    let (ok, stdout) = mimop(&["run", "--help"]);
+    assert!(ok, "mimop run --help failed");
     for flag in ["--gdb", "--rtt", "--bmp"] {
         // The option's entry: its `--flag` line up to the next blank line.
         let section: String = stdout

@@ -2,16 +2,16 @@
     "version": "2.0.0",
     "tasks": [
         {
-            "label": "essiun: Build Firmware",
+            "label": "mimop: Build Firmware",
             "type": "shell",
             "command": "cargo build --release",
             "group": "build",
             "problemMatcher": "$rustc"
         },
         {
-            "label": "essiun: Start GDB Server",
+            "label": "mimop: Start GDB Server",
             "type": "shell",
-            "command": "cargo run -p essiun -- run ${workspaceFolder}/target/thumbv6m-none-eabi/release/rp2040-rtt-hello --gdb 3333",
+            "command": "cargo run -p mimop -- run ${workspaceFolder}/target/thumbv6m-none-eabi/release/rp2040-rtt-hello --gdb 3333",
             "options": {
                 "cwd": "${workspaceFolder}/../.."
             },
@@ -28,17 +28,17 @@
             }
         },
         {
-            "label": "essiun: Build & Start GDB Server",
+            "label": "mimop: Build & Start GDB Server",
             "dependsOn": [
-                "essiun: Build Firmware",
-                "essiun: Start GDB Server"
+                "mimop: Build Firmware",
+                "mimop: Start GDB Server"
             ],
             "dependsOrder": "sequence"
         },
         {
-            "label": "essiun: Start BMP Server",
+            "label": "mimop: Start BMP Server",
             "type": "shell",
-            "command": "cargo run -p essiun -- run ${workspaceFolder}/target/thumbv6m-none-eabi/release/rp2040-rtt-hello --bmp 4444",
+            "command": "cargo run -p mimop -- run ${workspaceFolder}/target/thumbv6m-none-eabi/release/rp2040-rtt-hello --bmp 4444",
             "options": {
                 "cwd": "${workspaceFolder}/../.."
             },
@@ -55,10 +55,10 @@
             }
         },
         {
-            "label": "essiun: Build & Start BMP Server",
+            "label": "mimop: Build & Start BMP Server",
             "dependsOn": [
-                "essiun: Build Firmware",
-                "essiun: Start BMP Server"
+                "mimop: Build Firmware",
+                "mimop: Start BMP Server"
             ],
             "dependsOrder": "sequence"
         }

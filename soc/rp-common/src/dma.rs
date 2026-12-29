@@ -15,9 +15,9 @@
 ///
 /// Reference: RP2040 Datasheet Table 125; RP2350 Datasheet Table 1259.
 use crate::write_kind::WriteKind;
-use essiun_core::board_io::InputError;
-use essiun_core::fault::DmaBusErrorKind;
-use essiun_core::time::Tick;
+use mimop_core::board_io::InputError;
+use mimop_core::fault::DmaBusErrorKind;
+use mimop_core::time::Tick;
 
 // ---------------------------------------------------------------------------
 // Constants
@@ -149,12 +149,12 @@ const CTRL_WRITE_ERROR: u32 = 1 << 29;
 const CTRL_READ_ERROR: u32 = 1 << 30;
 const CTRL_AHB_ERROR: u32 = 1 << 31;
 
-impl<const N: usize> essiun_core::state::RestoreState for DmaControllerN<N> {
-    fn validate_restored(&self) -> Result<(), essiun_core::state::StateError> {
+impl<const N: usize> mimop_core::state::RestoreState for DmaControllerN<N> {
+    fn validate_restored(&self) -> Result<(), mimop_core::state::StateError> {
         if self.valid_saved_state() {
             Ok(())
         } else {
-            Err(essiun_core::state::StateError::InvalidState(
+            Err(mimop_core::state::StateError::InvalidState(
                 "DmaControllerN<const N: usize> state".into(),
             ))
         }
@@ -347,7 +347,7 @@ pub struct DmaSettleState {
 /// channel-bitmaps fit there.
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub struct DmaControllerN<const N: usize> {
-    #[serde(with = "essiun_core::state::array")]
+    #[serde(with = "mimop_core::state::array")]
     channels: [DmaChannel; N],
     /// Busy channels; channel number is the bit index.
     busy_mask: u32,
@@ -1264,7 +1264,7 @@ mod tests {
     }
 
     fn bus_error_contract<const N: usize>() {
-        use essiun_core::fault::DmaBusErrorKind;
+        use mimop_core::fault::DmaBusErrorKind;
         let map = reg_map::<N>();
         for kind in [DmaBusErrorKind::Read, DmaBusErrorKind::Write] {
             let mut dma = DmaControllerN::<N>::new().with_errata(true, true);
@@ -1311,7 +1311,7 @@ mod tests {
 
     #[test]
     fn injected_error_preserves_settle_invariants_at_busy_boundaries() {
-        use essiun_core::fault::DmaBusErrorKind;
+        use mimop_core::fault::DmaBusErrorKind;
         for count in 1..=8 {
             for steps in 0..count {
                 for abort in [false, true] {
@@ -2409,7 +2409,7 @@ mod tests {
 
     #[test]
     fn next_due_reports_active() {
-        use essiun_core::time::Tick;
+        use mimop_core::time::Tick;
         let mut dma = make_dma();
         assert_eq!(dma.next_due(Tick(100)), None);
 
@@ -2612,7 +2612,7 @@ mod tests {
 
     #[test]
     fn busy_mask_multi_channel_lifecycle() {
-        use essiun_core::time::Tick;
+        use mimop_core::time::Tick;
         let mut dma = make_dma();
         assert_eq!(dma.next_due(Tick(0)), None, "no channels active initially");
 

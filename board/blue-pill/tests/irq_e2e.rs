@@ -1,14 +1,14 @@
-use essiun_blue_pill::BluePillSystem;
-use essiun_core::{
+use mimop_blue_pill::BluePillSystem;
+use mimop_core::{
     board::{BoardControl, BoardSystem, UartRxAccept},
     board_io::{BoardInput, BoardSignals},
     time::Tick,
 };
-use essiun_stm32f103::gpio::PortId;
+use mimop_stm32f103::gpio::PortId;
 
 #[test]
 fn echo_and_falling_edges_wake_wfi() {
-    let Some(elf) = essiun_testkit::firmware::build_m3_asm(env!("CARGO_MANIFEST_DIR"), "irq_demo")
+    let Some(elf) = mimop_testkit::firmware::build_m3_asm(env!("CARGO_MANIFEST_DIR"), "irq_demo")
     else {
         return;
     };

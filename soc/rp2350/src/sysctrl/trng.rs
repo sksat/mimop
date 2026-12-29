@@ -1,6 +1,6 @@
 //! Deterministic TRNG stand-in, datasheet §12.12. This is not hardware entropy.
 //! Register and generator state reset with the TRNG RESETS bit or chip reset.
-use essiun_rp_common::write_kind::WriteKind;
+use mimop_rp_common::write_kind::WriteKind;
 
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct Trng {
@@ -60,8 +60,8 @@ impl Trng {
         }
     }
 }
-impl essiun_core::state::RestoreState for Trng {
-    fn validate_restored(&self) -> Result<(), essiun_core::state::StateError> {
+impl mimop_core::state::RestoreState for Trng {
+    fn validate_restored(&self) -> Result<(), mimop_core::state::StateError> {
         Ok(())
     }
     fn rebuild_caches(&mut self) {}

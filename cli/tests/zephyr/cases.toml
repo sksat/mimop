@@ -1,8 +1,8 @@
-# Zephyr samples and ztest suites run as essiun test cases (cli/tests/zephyr.rs).
+# Zephyr samples and ztest suites run as mimop test cases (cli/tests/zephyr.rs).
 #
 # Every case is built from the pinned third_party/zephyr sources for each
 # board in [boards] (or the case's `boards` allow-list) and run with
-# `essiun run --timeout`. `expect` regexes must match the console (UART 0)
+# `mimop run --timeout`. `expect` regexes must match the console (UART 0)
 # in order; `forbid` regexes must not match anywhere. `{hello}` expands to
 # the board's `hello` string. `not_applicable` boards are not built (the
 # reason is shown as the ignore message). A known failure must fail with
@@ -129,8 +129,8 @@ expect = ['Philosopher [0-5] .*EATING', 'Philosopher [0-5] .*EATING', 'Philosoph
 name = "echo_bot"
 app = "samples/drivers/uart/echo_bot"
 seconds = 1.0
-input = [{ at = 0.5, text = "ping essiun\r" }]
-expect = ["^Hello! I'm your echo bot\\.$", '^Echo: ping essiun$']
+input = [{ at = 0.5, text = "ping mimop\r" }]
+expect = ["^Hello! I'm your echo bot\\.$", '^Echo: ping mimop$']
 
 # Every skipped summary row must be listed by its suite-qualified name.
 [[case]]

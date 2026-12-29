@@ -110,7 +110,7 @@ registers! {
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
-pub(super) struct Registers(#[serde(with = "essiun_core::state::array")] [u32; RESET.len()]);
+pub(super) struct Registers(#[serde(with = "mimop_core::state::array")] [u32; RESET.len()]);
 impl Registers {
     pub(super) fn valid(&self) -> bool {
         OFFSETS

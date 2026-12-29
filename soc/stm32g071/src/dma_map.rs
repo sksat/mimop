@@ -54,7 +54,7 @@ pub const TIM17_CH1: u8 = 47;
 pub const TIM17_UP: u8 = 49;
 
 pub fn timer_request(id: u8) -> Option<(usize, u8)> {
-    use essiun_st_ip::tim::dma_request::{CC1, CC2, CC3, CC4, UP};
+    use mimop_st_ip::tim::dma_request::{CC1, CC2, CC3, CC4, UP};
     let result = match id {
         TIM1_CH1 => (0, CC1),
         TIM1_CH2 => (0, CC2),

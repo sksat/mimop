@@ -1,8 +1,8 @@
-use essiun_core::{
+use mimop_core::{
     assert_dsl::MemWidth, board::BoardSystem, board_io::BoardInput, state::SaveState, time::Tick,
 };
-use essiun_nucleo_l476rg::NucleoL476rgSystem as Board;
-use essiun_testkit::firmware::build_l476_asm;
+use mimop_nucleo_l476rg::NucleoL476rgSystem as Board;
+use mimop_testkit::firmware::build_l476_asm;
 
 fn boot() -> Option<Board> {
     let elf = build_l476_asm(env!("CARGO_MANIFEST_DIR"), "adc_scan_trgo")?;

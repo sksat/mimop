@@ -4,7 +4,7 @@ use super::{
     xosc::{XOSC_HZ, Xosc},
 };
 use crate::timer::SYS_CLK_HZ;
-use essiun_rp_common::write_kind::WriteKind;
+use mimop_rp_common::write_kind::WriteKind;
 
 pub const BASE: u32 = 0x4001_0000;
 // Ordered by register offset / 4 through INTS (0xd0). RO fields are absent
@@ -138,7 +138,7 @@ pub const FC0_SLOW: u32 = 1 << 20;
 
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct Clocks {
-    #[serde(with = "essiun_core::state::array")]
+    #[serde(with = "mimop_core::state::array")]
     regs: [u32; 53],
     fc0_started_at: Option<u64>,
     fc0_result: u32,

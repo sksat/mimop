@@ -1,7 +1,7 @@
 //! RM0008 §11, reset HSI and ADCPRE=/2 unless specified.
 mod common;
-use essiun_core::{bus::BusAccessor, state::SaveState, time::Tick};
-use essiun_stm32f103::{bus::Stm32f103Bus as Bus, memory_map::*};
+use mimop_core::{bus::BusAccessor, state::SaveState, time::Tick};
+use mimop_stm32f103::{bus::Stm32f103Bus as Bus, memory_map::*};
 const A: u32 = 0x40012400;
 const B: u32 = A + 0x400;
 const SW: u32 = 0x5e0001;
@@ -254,7 +254,7 @@ fn prescalers_sample_times_and_gate_pause() {
 
 #[test]
 fn exti11_pad_and_tim2_input_capture() {
-    use essiun_stm32f103::gpio::PortId;
+    use mimop_stm32f103::gpio::PortId;
     let mut b = Bus::new(None);
     setup(&mut b);
     write(&mut b, GPIOA_BASE, 4);

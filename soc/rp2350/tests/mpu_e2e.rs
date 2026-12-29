@@ -16,12 +16,12 @@
 //! an unprivileged task on PSP, per-task region switching, XN SRAM and
 //! LDRT / STRT from privileged code.
 
-use essiun_rp2350::cpu::CpuState;
-use essiun_rp2350::cpu::state::ExecMode;
-use essiun_rp2350::mpu::{Mpu, ctrl, reg};
-use essiun_rp2350::scs::{cfsr, fpccr, hfsr, shcsr};
-use essiun_rp2350::sysexc::FaultCause;
-use essiun_rp2350::system::{CpuCore, Rp2350System};
+use mimop_rp2350::cpu::CpuState;
+use mimop_rp2350::cpu::state::ExecMode;
+use mimop_rp2350::mpu::{Mpu, ctrl, reg};
+use mimop_rp2350::scs::{cfsr, fpccr, hfsr, shcsr};
+use mimop_rp2350::sysexc::FaultCause;
+use mimop_rp2350::system::{CpuCore, Rp2350System};
 use object::{Object, ObjectSymbol};
 use std::collections::HashMap;
 
@@ -751,9 +751,9 @@ const REC: u32 = 0x2003_E000;
 
 #[test]
 fn asm_firmware_mpu_scenarios() {
-    let Some(elf) = essiun_testkit::firmware::build_m33_asm(env!("CARGO_MANIFEST_DIR"), "mpu")
+    let Some(elf) = mimop_testkit::firmware::build_m33_asm(env!("CARGO_MANIFEST_DIR"), "mpu")
     else {
-        essiun_testkit::toolchain::require_toolchain_or_skip(
+        mimop_testkit::toolchain::require_toolchain_or_skip(
             "arm-none-eabi toolchain not available",
         );
         return;

@@ -8,8 +8,8 @@
 use std::fmt;
 use std::sync::Arc;
 
-use essiun_core::arm::core_debug::{self, DcrsrAction};
-use essiun_core::debug::DebugTarget;
+use mimop_core::arm::core_debug::{self, DcrsrAction};
+use mimop_core::debug::DebugTarget;
 use probe_rs::architecture::arm::ap::memory_ap::amba_ahb3::CSW;
 use probe_rs::architecture::arm::ap::{AddressIncrement, BASE, CFG, DRW, DataSize, IDR, TAR};
 use probe_rs::architecture::arm::dp::{Ctrl, DPIDR, DpRegisterAddress, SelectV1};
@@ -288,7 +288,7 @@ impl EmulatorProbe {
 
 impl DebugProbe for EmulatorProbe {
     fn get_name(&self) -> &str {
-        "essiun emulator probe"
+        "mimop emulator probe"
     }
 
     fn speed_khz(&self) -> u32 {
@@ -498,7 +498,7 @@ mod tests {
     fn emulator_probe_basic_construction() {
         let sys = Rp2040System::new();
         let probe = EmulatorProbe::new(sys);
-        assert_eq!(probe.get_name(), "essiun emulator probe");
+        assert_eq!(probe.get_name(), "mimop emulator probe");
         assert_eq!(probe.speed_khz(), 1_000);
         assert!(probe.has_arm_interface());
     }

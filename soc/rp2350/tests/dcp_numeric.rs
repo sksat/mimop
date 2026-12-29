@@ -29,8 +29,8 @@ mod dcp_oracle;
 
 use std::cmp::Ordering;
 
-use essiun_rp2350::cpu::coproc::CoprocResponse;
-use essiun_rp2350::cpu::dcp::{DcpInsn, DcpOp, DcpState, execute};
+use mimop_rp2350::cpu::coproc::CoprocResponse;
+use mimop_rp2350::cpu::dcp::{DcpInsn, DcpOp, DcpState, execute};
 use proptest::prelude::*;
 
 const FRAC: u64 = (1 << 52) - 1;
@@ -320,10 +320,10 @@ fn sequence(op: Op) -> Vec<Step> {
 
 /// Keep the hand-transcribed sequences tied to the pinned pico-sdk submodule.
 /// This guard needs the submodule but no toolchain; without the submodule it
-/// skips locally and fails under `ESSIUN_REQUIRE_FIRMWARE=1`.
+/// skips locally and fails under `MIMOP_REQUIRE_FIRMWARE=1`.
 #[test]
 fn sequence_matches_sdk_canned_macros() {
-    let Some(path) = essiun_testkit::firmware::pico_sdk_source(
+    let Some(path) = mimop_testkit::firmware::pico_sdk_source(
         "src/rp2_common/hardware_dcp/include/hardware/dcp_canned.inc.S",
     ) else {
         return;
@@ -352,7 +352,7 @@ fn sequence_matches_sdk_canned_macros() {
 /// instructions must retain the pinned SDK's register assignment and order.
 #[test]
 fn instrumented_expansions_match_sdk_canned_macros() {
-    let Some(path) = essiun_testkit::firmware::pico_sdk_source(
+    let Some(path) = mimop_testkit::firmware::pico_sdk_source(
         "src/rp2_common/hardware_dcp/include/hardware/dcp_canned.inc.S",
     ) else {
         return;

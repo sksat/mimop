@@ -1,5 +1,5 @@
 use crate::run::CliBoard;
-use essiun_wave::{
+use mimop_wave::{
     input::Action,
     session::{HOST_SOURCE, Session},
 };
@@ -379,7 +379,7 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn bounded_output() {
-        let dir = essiun_testkit::scratch::ScratchDir::new("backpressure");
+        let dir = mimop_testkit::scratch::ScratchDir::new("backpressure");
         let path = dir.join("slave");
         let mut link = Link {
             socket: Some(Socket::Pty(pty::Pty::open(0, Some(&path)).unwrap())),
@@ -405,7 +405,7 @@ mod tests {
     #[test]
     fn unread_output_at_the_end() {
         for size in [7, 256 * 1024] {
-            let dir = essiun_testkit::scratch::ScratchDir::new("unread");
+            let dir = mimop_testkit::scratch::ScratchDir::new("unread");
             let path = dir.join("slave");
             let mut link = Link {
                 socket: Some(Socket::Pty(pty::Pty::open(0, Some(&path)).unwrap())),
@@ -424,7 +424,7 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn slow_reader_at_the_end() {
-        let dir = essiun_testkit::scratch::ScratchDir::new("slow");
+        let dir = mimop_testkit::scratch::ScratchDir::new("slow");
         let path = dir.join("slave");
         let mut link = Link {
             socket: Some(Socket::Pty(pty::Pty::open(0, Some(&path)).unwrap())),

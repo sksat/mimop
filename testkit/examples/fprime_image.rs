@@ -1,6 +1,6 @@
 //! Build the F Prime test deployment for a board and print the directory with
 //! `zephyr.elf` and `dictionary.json` (used by scripts/fprime-gds.sh).
-use essiun_testkit::{
+use mimop_testkit::{
     fprime::{FprimeEnv, judge::Manifest},
     os_layer::workspace_root,
 };

@@ -393,8 +393,8 @@ impl DreqSource for Spi {
     }
 }
 
-impl essiun_core::state::RestoreState for Spi {
-    fn validate_restored(&self) -> Result<(), essiun_core::state::StateError> {
+impl mimop_core::state::RestoreState for Spi {
+    fn validate_restored(&self) -> Result<(), mimop_core::state::StateError> {
         if self.tx_fifo.len() <= FIFO_DEPTH
             && self.rx_fifo.len() <= FIFO_DEPTH
             && self.cpsr & !CPSR_MASK == 0
@@ -402,7 +402,7 @@ impl essiun_core::state::RestoreState for Spi {
         {
             Ok(())
         } else {
-            Err(essiun_core::state::StateError::InvalidState(
+            Err(mimop_core::state::StateError::InvalidState(
                 "Spi FIFO or register state".into(),
             ))
         }

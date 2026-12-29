@@ -9,7 +9,7 @@ mod contract;
 mod fpu;
 #[test]
 fn probe_cpuid() {
-    use essiun_core::debug::DebugTarget;
+    use mimop_core::debug::DebugTarget;
     let mut s = program(&[0xbf00]);
     let mut b = [0; 4];
     assert_eq!(s.read_memory_mut(0xe000ed00, &mut b), 4);

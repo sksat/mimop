@@ -1,6 +1,6 @@
 //! STM32L476.svd USART and LPUART field masks. No FIFO or PRESC.
 use crate::{memory_map as m, rcc::reg::*};
-pub use essiun_st_ip::usart_v2::*;
+pub use mimop_st_ip::usart_v2::*;
 pub type Usart = UsartV2<UsartId>;
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum UsartId {

@@ -5,14 +5,14 @@ use soc::{
 use std::sync::OnceLock;
 use std::time::Instant;
 
-use essiun_core::board::BoardSystem;
-use essiun_core::state::SaveState;
-use essiun_core::time::Tick;
-use essiun_nucleo_f411re::NucleoF411reSystem as Board;
-use essiun_stm32f411 as soc;
-use essiun_stm32f411::gpio::PortId;
-use essiun_testkit::firmware::{F411HalElfs, build_f411_hal};
-use essiun_testkit::firmware_pins::{KnownBuild, check as check_pin};
+use mimop_core::board::BoardSystem;
+use mimop_core::state::SaveState;
+use mimop_core::time::Tick;
+use mimop_nucleo_f411re::NucleoF411reSystem as Board;
+use mimop_stm32f411 as soc;
+use mimop_stm32f411::gpio::PortId;
+use mimop_testkit::firmware::{F411HalElfs, build_f411_hal};
+use mimop_testkit::firmware_pins::{KnownBuild, check as check_pin};
 use soc::snapshot::Stm32f411Snapshot as Snapshot;
 
 const SYST_OVERHEAD: u64 = 64;
@@ -192,11 +192,11 @@ fn hal_delay_timer_blinky() {
     assert!(trace.snapshot.flash_acr & 0xf >= 1);
     assert_eq!(trace.snapshot.pwr.read(0, true) >> 14 & 3, 2);
     assert_eq!(
-        trace.snapshot.tim[4].peek(essiun_stm32f411::tim::reg::PSC),
+        trace.snapshot.tim[4].peek(mimop_stm32f411::tim::reg::PSC),
         47
     );
     assert_eq!(
-        trace.snapshot.tim[4].peek(essiun_stm32f411::tim::reg::ARR),
+        trace.snapshot.tim[4].peek(mimop_stm32f411::tim::reg::ARR),
         2_999_999
     );
     pin(
@@ -330,7 +330,7 @@ fn bus_i2c_scanner() {
     b.load_elf(&f.i2c_scanner).unwrap();
     b.attach_i2c_device(I2cId::One, I2cDeviceModel::eeprom24(0x50, 256, 8, 1));
     b.attach_i2c_device(I2cId::One, I2cDeviceModel::register_file(0x3c));
-    let text = essiun_testkit::firmware::replay_rtt_text(&mut b, 500_000);
+    let text = mimop_testkit::firmware::replay_rtt_text(&mut b, 500_000);
     check_pin(
         "scanner",
         &f.i2c_scanner,
@@ -341,5 +341,5 @@ fn bus_i2c_scanner() {
         }],
         &[("length", text.len() as u64)],
     );
-    essiun_testkit::firmware::assert_i2c_scan(&text, &[0x3c, 0x50]);
+    mimop_testkit::firmware::assert_i2c_scan(&text, &[0x3c, 0x50]);
 }

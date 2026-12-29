@@ -130,7 +130,7 @@ impl Stm32h743Bus {
     /// Kept out of line: loads and stores to memory dominate, and the list of
     /// peripherals must not shape the code of that path. The gain depends on how
     /// LLVM allocates registers: re-measure mem_loop, mpu_loop and mdma_loop of
-    /// essiun-icount when the list or the callers change.
+    /// mimop-icount when the list or the callers change.
     #[inline(never)]
     fn check_peripheral(&self, address: u32, len: u32) -> Result<Target, BusError> {
         let offset = address & 0x3fc;
@@ -145,7 +145,7 @@ impl Stm32h743Bus {
             Block::Mux2 if matches!(offset, 0..=0x1c | 0x80 | 0x84 | 0x100..=0x11c | 0x140 | 0x144) => {
                 Target::Mux2
             }
-            Block::Dma(i) if offset <= essiun_st_ip::dma::reg::STREAM_LAST => Target::Dma(i),
+            Block::Dma(i) if offset <= mimop_st_ip::dma::reg::STREAM_LAST => Target::Dma(i),
             Block::Mux if matches!(offset, 0..=0x3c | 0x80 | 0x84 | 0x100..=0x11c | 0x140 | 0x144) => {
                 Target::Mux
             }
@@ -154,14 +154,14 @@ impl Stm32h743Bus {
             Block::Cryp
                 if self.security.is_some()
                     && len == 4
-                    && essiun_st_ip::cryp::implemented(offset) =>
+                    && mimop_st_ip::cryp::implemented(offset) =>
             {
                 Target::Security(CRYP)
             }
             Block::Hash
                 if self.security.is_some()
                     && len == 4
-                    && essiun_st_ip::hash::implemented(offset) =>
+                    && mimop_st_ip::hash::implemented(offset) =>
             {
                 Target::Security(HASH)
             }

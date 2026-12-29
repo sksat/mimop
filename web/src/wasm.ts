@@ -1,5 +1,5 @@
-import init, { EmulatorBridge } from "essiun-wasm";
-import wasmUrl from "essiun-wasm/essiun_wasm_bg.wasm?url";
+import init, { EmulatorBridge } from "mimop-wasm";
+import wasmUrl from "mimop-wasm/mimop_wasm_bg.wasm?url";
 
 export type Board =
   | "pico"

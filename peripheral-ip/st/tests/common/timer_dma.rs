@@ -1,5 +1,5 @@
 use super::*;
-use essiun_core::{state::SaveState, time::Tick};
+use mimop_core::{state::SaveState, time::Tick};
 
 const T: u32 = 0x4000_0000;
 const CCR: u32 = T + 52;

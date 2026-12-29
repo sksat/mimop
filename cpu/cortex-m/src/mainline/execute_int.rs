@@ -15,7 +15,7 @@
 //! masters' writes; a local-check failure never reaches the bus.
 
 use super::profile::MainlineProfile;
-use essiun_core::bus::{AccessWidth, BusAccessKind, BusAccessor, BusError};
+use mimop_core::bus::{AccessWidth, BusAccessKind, BusAccessor, BusError};
 
 use super::decode::{AccessSize, DecodedInsn, ExtendOp, LongMulOp, MulOp, ReverseOp, ShiftType};
 use super::execute::{

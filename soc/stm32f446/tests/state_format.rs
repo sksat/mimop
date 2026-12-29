@@ -1,5 +1,5 @@
-use essiun_core::state::{SaveState, firmware_fingerprint, state_payload_bytes};
-use essiun_stm32f446::{
+use mimop_core::state::{SaveState, firmware_fingerprint, state_payload_bytes};
+use mimop_stm32f446::{
     Stm32f446System as System, sleep::SleepKind, state::STM32F446_STATE_SCHEMA_VERSION,
 };
 
@@ -36,7 +36,7 @@ fn exercised_payload_hash() {
     flash[0x40..0x42].copy_from_slice(&0xe7feu16.to_le_bytes());
     system.bus_mut().load_flash(0, &flash);
     system.reset().unwrap();
-    system.run_until(essiun_core::time::Tick(100));
+    system.run_until(mimop_core::time::Tick(100));
     check(
         &system,
         "738c875532043c60872bd43f08cef7cb42bfd2be27bd30c6b874cd55fa047445",
@@ -52,7 +52,7 @@ fn lenient_payload_hash() {
     flash[0x40..0x42].copy_from_slice(&0x6008u16.to_le_bytes());
     system.bus_mut().load_flash(0, &flash);
     system.reset().unwrap();
-    system.set_mmio_policy(essiun_core::board::MmioPolicy::Lenient);
+    system.set_mmio_policy(mimop_core::board::MmioPolicy::Lenient);
     system.cpu_mut().r[0] = 0x1234_5678;
     system.cpu_mut().r[1] = 0x4000_2800;
     assert!(system.step_one());

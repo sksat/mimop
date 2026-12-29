@@ -1,6 +1,6 @@
 //! Architectural observation outside the STM32 execution path.
-use essiun_core::{exec_observe::ExecObserver, time::Tick};
-use essiun_cortex_m::{
+use mimop_core::{exec_observe::ExecObserver, time::Tick};
+use mimop_cortex_m::{
     mainline::{MainlineProfile, state::CpuState},
     observe_frame::{ObserveCursor, Transition},
 };

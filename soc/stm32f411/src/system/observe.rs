@@ -3,8 +3,8 @@ use super::Stm32f4System;
 #[cfg(test)]
 use super::Stm32f411System;
 use crate::chip::F4Chip;
-use essiun_core::exec_observe::ExecObserver;
-use essiun_stm32_mainline::observe::ObservedStep;
+use mimop_core::exec_observe::ExecObserver;
+use mimop_stm32_mainline::observe::ObservedStep;
 
 impl<C: F4Chip> Stm32f4System<C> {
     /// Execute one step and derive boundary entry and instruction retirement.

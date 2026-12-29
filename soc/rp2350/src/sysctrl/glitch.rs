@@ -1,5 +1,5 @@
 //! GLITCH_DETECTOR control, datasheet §10.9. Chip reset clears the detector.
-use essiun_rp_common::write_kind::WriteKind;
+use mimop_rp_common::write_kind::WriteKind;
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct Glitch {
     regs: [u32; 6],
@@ -26,8 +26,8 @@ impl Glitch {
         }
     }
 }
-impl essiun_core::state::RestoreState for Glitch {
-    fn validate_restored(&self) -> Result<(), essiun_core::state::StateError> {
+impl mimop_core::state::RestoreState for Glitch {
+    fn validate_restored(&self) -> Result<(), mimop_core::state::StateError> {
         Ok(())
     }
     fn rebuild_caches(&mut self) {}

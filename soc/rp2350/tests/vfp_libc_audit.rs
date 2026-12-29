@@ -22,7 +22,7 @@
 use std::collections::BTreeMap;
 use std::process::Command;
 
-use essiun_rp2350::cpu::decode::{DecodedInsn, InsnKind, decode};
+use mimop_rp2350::cpu::decode::{DecodedInsn, InsnKind, decode};
 
 /// `vldmia r0, {d16-d31}` / `vstmia r0, {d16-d31}` — must stay UNDEFINED.
 const D16_TO_D31: [(u16, u16); 2] = [(0xECD0, 0x0B20), (0xECC0, 0x0B20)];
@@ -85,7 +85,7 @@ fn hardfp_libc_libm_libgcc_fp_words_all_decode() {
         library("-print-libgcc-file-name"),
     ];
     if libs.iter().any(Option::is_none) {
-        essiun_testkit::toolchain::require_toolchain_or_skip(
+        mimop_testkit::toolchain::require_toolchain_or_skip(
             "arm-none-eabi hard-float multilib unavailable",
         );
         return;
@@ -97,7 +97,7 @@ fn hardfp_libc_libm_libgcc_fp_words_all_decode() {
     for lib in libs.iter().flatten() {
         let Some(disasm) = tool_output(Command::new("arm-none-eabi-objdump").arg("-d").arg(lib))
         else {
-            essiun_testkit::toolchain::require_toolchain_or_skip(
+            mimop_testkit::toolchain::require_toolchain_or_skip(
                 "arm-none-eabi-objdump unavailable",
             );
             return;

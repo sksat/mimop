@@ -1,7 +1,7 @@
 //! STM32G071 timer instances (RM0444 TIM chapters; SVD register masks).
 use crate::{memory_map as m, rcc};
-pub use essiun_st_ip::tim::{TimCapabilities, TimInstance, reg};
-pub type Tim = essiun_st_ip::tim::Tim<TimId>;
+pub use mimop_st_ip::tim::{TimCapabilities, TimInstance, reg};
+pub type Tim = mimop_st_ip::tim::Tim<TimId>;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum TimId {

@@ -1,7 +1,7 @@
 mod common;
 use common::*;
-use essiun_core::{state::SaveState, time::Tick};
-use essiun_stm32h743::{gpio::PortId, sleep::PowerState, system::Stm32h743System as System};
+use mimop_core::{state::SaveState, time::Tick};
+use mimop_stm32h743::{gpio::PortId, sleep::PowerState, system::Stm32h743System as System};
 const SCR: u32 = 0xe000_ed10;
 const NVIC_ISER0: u32 = 0xe000_e100;
 const NVIC_ISER4: u32 = NVIC_ISER0 + 16;
@@ -245,7 +245,7 @@ fn run_d3_stop_is_event_driven_and_replayable() {
 
 #[test]
 fn usart_uesm_hsi_wakes_stop_at_wire_start() {
-    use essiun_stm32h743::usart::UsartId::Usart3;
+    use mimop_stm32h743::usart::UsartId::Usart3;
     const USART3_CR3: u32 = U + 8;
     const NVIC_ISER1: u32 = 0xe000_e104;
     let mut s = stop(false);
@@ -271,7 +271,7 @@ fn usart_uesm_hsi_wakes_stop_at_wire_start() {
 
 #[test]
 fn lpuart1_uesm_wakes_system_stop() {
-    use essiun_stm32h743::usart::UsartId::Lpuart1;
+    use mimop_stm32h743::usart::UsartId::Lpuart1;
 
     const START_TICK: u64 = 200;
     const RXNE_TICK: u64 = START_TICK + 38_400;
@@ -304,7 +304,7 @@ fn lpuart1_uesm_wakes_system_stop() {
 
 #[test]
 fn run_d3_stop_lpuart1_rx_wakes_without_system_stop() {
-    use essiun_stm32h743::usart::UsartId::Lpuart1;
+    use mimop_stm32h743::usart::UsartId::Lpuart1;
 
     const START_TICK: u64 = 200;
     const RXNE_TICK: u64 = START_TICK + 188;
@@ -343,7 +343,7 @@ fn run_d3_stop_lpuart1_rx_wakes_without_system_stop() {
 }
 
 fn configure_usart3_uesm(s: &mut System) {
-    use essiun_stm32h743::usart::UsartId::Usart3;
+    use mimop_stm32h743::usart::UsartId::Usart3;
 
     s.cpu_write32(RCC_CFGR + 0x44, 3).unwrap();
     serial(s, 7);
@@ -359,7 +359,7 @@ fn assert_systems_same(a: &mut System, b: &mut System) {
 
 #[test]
 fn run_d3_stop_usart3_wakes_at_wire_start() {
-    use essiun_stm32h743::usart::UsartId::Usart3;
+    use mimop_stm32h743::usart::UsartId::Usart3;
 
     let mut step = stop(false);
     let mut run = stop(false);
@@ -384,7 +384,7 @@ fn run_d3_stop_usart3_wakes_at_wire_start() {
 
 #[test]
 fn stop_wake_paths_match_step_one_and_run_until() {
-    use essiun_stm32h743::usart::UsartId::{Lpuart1, Usart3};
+    use mimop_stm32h743::usart::UsartId::{Lpuart1, Usart3};
 
     // (a) EXTI IRQ wake from system Stop.
     let mut step = stop(false);
@@ -461,7 +461,7 @@ fn stop_wake_paths_match_step_one_and_run_until() {
 
 #[test]
 fn run_d3_stop_restores_mid_transfer() {
-    use essiun_stm32h743::usart::UsartId::Lpuart1;
+    use mimop_stm32h743::usart::UsartId::Lpuart1;
 
     const FRAME_START_TICK: u64 = 200;
     const MID_FRAME_TICK: u64 = 250;
@@ -518,8 +518,8 @@ fn falling_wakeup_uses_standby_pulls_and_external_drive() {
 #[test]
 fn run_wakeup_masks_and_clear() {
     for policy in [
-        essiun_core::board::MmioPolicy::Strict,
-        essiun_core::board::MmioPolicy::Lenient,
+        mimop_core::board::MmioPolicy::Strict,
+        mimop_core::board::MmioPolicy::Lenient,
     ] {
         let mut s = program(&[0xe7fe]);
         s.set_mmio_policy(policy);
@@ -553,7 +553,7 @@ fn retirement_tick_pending_skips_unsupported_entry() {
 
 #[test]
 fn stop_shifts_usart_deadlines_and_rebinds_independent_kernel() {
-    use essiun_stm32h743::usart::UsartId::Usart3;
+    use mimop_stm32h743::usart::UsartId::Usart3;
     let mut s = stop(false);
     s.cpu_write32(R + 0x54, 3).unwrap();
     serial(&mut s, 9);
@@ -570,7 +570,7 @@ fn stop_shifts_usart_deadlines_and_rebinds_independent_kernel() {
 
 #[test]
 fn stop_firmware_keeps_hsidiv_and_checks_flash_latency_on_wake() {
-    use essiun_core::board::OpLimitPolicy;
+    use mimop_core::board::OpLimitPolicy;
     for (div, policy) in [0, 1]
         .into_iter()
         .flat_map(|div| [OpLimitPolicy::Warn, OpLimitPolicy::Strict].map(|policy| (div, policy)))
@@ -615,7 +615,7 @@ fn stop_firmware_keeps_hsidiv_and_checks_flash_latency_on_wake() {
 
 #[test]
 fn bdma_changes_clock_during_wfi() {
-    use essiun_stm32h743::usart::UsartId::Lpuart1;
+    use mimop_stm32h743::usart::UsartId::Lpuart1;
     const RCC_AHB4ENR: u32 = R + 0xe0;
     const RCC_D1CFGR: u32 = R + 0x18;
     const USART_CR3_DMAR: u32 = 1 << 6;

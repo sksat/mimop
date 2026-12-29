@@ -3,98 +3,98 @@
 //! Builds AVR assembly firmware using clang and runs it on the emulator.
 //! Skips gracefully if clang with AVR support is not available.
 
-use essiun_atmega328p::system::Atmega328pSystem;
-use essiun_core::bus::BusAccessor;
+use mimop_atmega328p::system::Atmega328pSystem;
+use mimop_core::bus::BusAccessor;
 use std::sync::LazyLock;
 
 const MANIFEST_DIR: &str = env!("CARGO_MANIFEST_DIR");
 
 static BLINK_ELF: LazyLock<Option<Vec<u8>>> =
-    LazyLock::new(|| essiun_testkit::firmware::build_avr_asm(MANIFEST_DIR, "blink"));
+    LazyLock::new(|| mimop_testkit::firmware::build_avr_asm(MANIFEST_DIR, "blink"));
 
 static UART_HELLO_ELF: LazyLock<Option<Vec<u8>>> =
-    LazyLock::new(|| essiun_testkit::firmware::build_avr_asm(MANIFEST_DIR, "uart_hello"));
+    LazyLock::new(|| mimop_testkit::firmware::build_avr_asm(MANIFEST_DIR, "uart_hello"));
 
 static TIMER0_IRQ_ELF: LazyLock<Option<Vec<u8>>> =
-    LazyLock::new(|| essiun_testkit::firmware::build_avr_asm(MANIFEST_DIR, "timer0_irq"));
+    LazyLock::new(|| mimop_testkit::firmware::build_avr_asm(MANIFEST_DIR, "timer0_irq"));
 
 static TIMER1_IRQ_ELF: LazyLock<Option<Vec<u8>>> =
-    LazyLock::new(|| essiun_testkit::firmware::build_avr_asm(MANIFEST_DIR, "timer1_irq"));
+    LazyLock::new(|| mimop_testkit::firmware::build_avr_asm(MANIFEST_DIR, "timer1_irq"));
 
 static TIMER2_IRQ_ELF: LazyLock<Option<Vec<u8>>> =
-    LazyLock::new(|| essiun_testkit::firmware::build_avr_asm(MANIFEST_DIR, "timer2_irq"));
+    LazyLock::new(|| mimop_testkit::firmware::build_avr_asm(MANIFEST_DIR, "timer2_irq"));
 
 static UART_ECHO_ELF: LazyLock<Option<Vec<u8>>> =
-    LazyLock::new(|| essiun_testkit::firmware::build_avr_asm(MANIFEST_DIR, "uart_echo"));
+    LazyLock::new(|| mimop_testkit::firmware::build_avr_asm(MANIFEST_DIR, "uart_echo"));
 
 static POINTER_CHAIN_ELF: LazyLock<Option<Vec<u8>>> =
-    LazyLock::new(|| essiun_testkit::firmware::build_avr_asm(MANIFEST_DIR, "pointer_chain"));
+    LazyLock::new(|| mimop_testkit::firmware::build_avr_asm(MANIFEST_DIR, "pointer_chain"));
 
 static CALL_CHAIN_ELF: LazyLock<Option<Vec<u8>>> =
-    LazyLock::new(|| essiun_testkit::firmware::build_avr_asm(MANIFEST_DIR, "call_chain"));
+    LazyLock::new(|| mimop_testkit::firmware::build_avr_asm(MANIFEST_DIR, "call_chain"));
 
 static MULTIBYTE_ARITH_ELF: LazyLock<Option<Vec<u8>>> =
-    LazyLock::new(|| essiun_testkit::firmware::build_avr_asm(MANIFEST_DIR, "multibyte_arith"));
+    LazyLock::new(|| mimop_testkit::firmware::build_avr_asm(MANIFEST_DIR, "multibyte_arith"));
 
 static LPM_TABLE_ELF: LazyLock<Option<Vec<u8>>> =
-    LazyLock::new(|| essiun_testkit::firmware::build_avr_asm(MANIFEST_DIR, "lpm_table"));
+    LazyLock::new(|| mimop_testkit::firmware::build_avr_asm(MANIFEST_DIR, "lpm_table"));
 
 static PUSH_POP_ELF: LazyLock<Option<Vec<u8>>> =
-    LazyLock::new(|| essiun_testkit::firmware::build_avr_asm(MANIFEST_DIR, "push_pop"));
+    LazyLock::new(|| mimop_testkit::firmware::build_avr_asm(MANIFEST_DIR, "push_pop"));
 
 static LDS_STS_ELF: LazyLock<Option<Vec<u8>>> =
-    LazyLock::new(|| essiun_testkit::firmware::build_avr_asm(MANIFEST_DIR, "lds_sts"));
+    LazyLock::new(|| mimop_testkit::firmware::build_avr_asm(MANIFEST_DIR, "lds_sts"));
 
 static BIT_OPS_ELF: LazyLock<Option<Vec<u8>>> =
-    LazyLock::new(|| essiun_testkit::firmware::build_avr_asm(MANIFEST_DIR, "bit_ops"));
+    LazyLock::new(|| mimop_testkit::firmware::build_avr_asm(MANIFEST_DIR, "bit_ops"));
 
 static PAIR_ARITH_ELF: LazyLock<Option<Vec<u8>>> =
-    LazyLock::new(|| essiun_testkit::firmware::build_avr_asm(MANIFEST_DIR, "pair_arith"));
+    LazyLock::new(|| mimop_testkit::firmware::build_avr_asm(MANIFEST_DIR, "pair_arith"));
 
 static RETI_RESTORE_ELF: LazyLock<Option<Vec<u8>>> =
-    LazyLock::new(|| essiun_testkit::firmware::build_avr_asm(MANIFEST_DIR, "reti_restore"));
+    LazyLock::new(|| mimop_testkit::firmware::build_avr_asm(MANIFEST_DIR, "reti_restore"));
 
 static MUL_CHAIN_ELF: LazyLock<Option<Vec<u8>>> =
-    LazyLock::new(|| essiun_testkit::firmware::build_avr_asm(MANIFEST_DIR, "mul_chain"));
+    LazyLock::new(|| mimop_testkit::firmware::build_avr_asm(MANIFEST_DIR, "mul_chain"));
 
 static MULS_CHAIN_ELF: LazyLock<Option<Vec<u8>>> =
-    LazyLock::new(|| essiun_testkit::firmware::build_avr_asm(MANIFEST_DIR, "muls_chain"));
+    LazyLock::new(|| mimop_testkit::firmware::build_avr_asm(MANIFEST_DIR, "muls_chain"));
 
 static MULSU_CHAIN_ELF: LazyLock<Option<Vec<u8>>> =
-    LazyLock::new(|| essiun_testkit::firmware::build_avr_asm(MANIFEST_DIR, "mulsu_chain"));
+    LazyLock::new(|| mimop_testkit::firmware::build_avr_asm(MANIFEST_DIR, "mulsu_chain"));
 
 static ADC_UART_ELF: LazyLock<Option<Vec<u8>>> =
-    LazyLock::new(|| essiun_testkit::firmware::build_avr_asm(MANIFEST_DIR, "adc_uart"));
+    LazyLock::new(|| mimop_testkit::firmware::build_avr_asm(MANIFEST_DIR, "adc_uart"));
 
 static TWI_SENSOR_ELF: LazyLock<Option<Vec<u8>>> =
-    LazyLock::new(|| essiun_testkit::firmware::build_avr_asm(MANIFEST_DIR, "twi_sensor"));
+    LazyLock::new(|| mimop_testkit::firmware::build_avr_asm(MANIFEST_DIR, "twi_sensor"));
 
 static INT0_EEPROM_COUNTER_ELF: LazyLock<Option<Vec<u8>>> =
-    LazyLock::new(|| essiun_testkit::firmware::build_avr_asm(MANIFEST_DIR, "int0_eeprom_counter"));
+    LazyLock::new(|| mimop_testkit::firmware::build_avr_asm(MANIFEST_DIR, "int0_eeprom_counter"));
 
 static WDT_RECOVERY_ELF: LazyLock<Option<Vec<u8>>> =
-    LazyLock::new(|| essiun_testkit::firmware::build_avr_asm(MANIFEST_DIR, "wdt_recovery"));
+    LazyLock::new(|| mimop_testkit::firmware::build_avr_asm(MANIFEST_DIR, "wdt_recovery"));
 
 static WDT_RESET_CONTRACT_ELF: LazyLock<Option<Vec<u8>>> =
-    LazyLock::new(|| essiun_testkit::firmware::build_avr_asm(MANIFEST_DIR, "wdt_reset_contract"));
+    LazyLock::new(|| mimop_testkit::firmware::build_avr_asm(MANIFEST_DIR, "wdt_reset_contract"));
 
 static ARDUINO_BLINK_HEX: LazyLock<Option<Vec<u8>>> =
-    LazyLock::new(|| essiun_testkit::firmware::build_pio_hex(MANIFEST_DIR, "blink"));
+    LazyLock::new(|| mimop_testkit::firmware::build_pio_hex(MANIFEST_DIR, "blink"));
 
 static ANALOG_SERIAL_HEX: LazyLock<Option<Vec<u8>>> =
-    LazyLock::new(|| essiun_testkit::firmware::build_pio_hex(MANIFEST_DIR, "analog_serial"));
+    LazyLock::new(|| mimop_testkit::firmware::build_pio_hex(MANIFEST_DIR, "analog_serial"));
 
 static WIRE_SENSOR_HEX: LazyLock<Option<Vec<u8>>> =
-    LazyLock::new(|| essiun_testkit::firmware::build_pio_hex(MANIFEST_DIR, "wire_sensor"));
+    LazyLock::new(|| mimop_testkit::firmware::build_pio_hex(MANIFEST_DIR, "wire_sensor"));
 
 static EEPROM_INT_HEX: LazyLock<Option<Vec<u8>>> =
-    LazyLock::new(|| essiun_testkit::firmware::build_pio_hex(MANIFEST_DIR, "eeprom_int"));
+    LazyLock::new(|| mimop_testkit::firmware::build_pio_hex(MANIFEST_DIR, "eeprom_int"));
 
 static WDT_SAFETY_HEX: LazyLock<Option<Vec<u8>>> =
-    LazyLock::new(|| essiun_testkit::firmware::build_pio_hex(MANIFEST_DIR, "wdt_safety"));
+    LazyLock::new(|| mimop_testkit::firmware::build_pio_hex(MANIFEST_DIR, "wdt_safety"));
 
 static COMPUTE_BENCH_HEX: LazyLock<Option<Vec<u8>>> =
-    LazyLock::new(|| essiun_testkit::firmware::build_pio_hex(MANIFEST_DIR, "compute_bench"));
+    LazyLock::new(|| mimop_testkit::firmware::build_pio_hex(MANIFEST_DIR, "compute_bench"));
 
 fn compute_bench_checksum(seed: u16) -> u16 {
     let mut values = [0u16; 64];
@@ -129,7 +129,7 @@ fn compute_bench_checksum(seed: u16) -> u16 {
 #[test]
 fn arduino_compute_bench_checksums() {
     let Some(hex) = COMPUTE_BENCH_HEX.as_ref() else {
-        essiun_testkit::toolchain::require_toolchain_or_skip("PlatformIO not available");
+        mimop_testkit::toolchain::require_toolchain_or_skip("PlatformIO not available");
         return;
     };
     let mut sys = Atmega328pSystem::new();
@@ -164,7 +164,7 @@ macro_rules! require_hex {
         match $hex.as_ref() {
             Some(data) => data.as_slice(),
             None => {
-                essiun_testkit::toolchain::require_toolchain_or_skip("PlatformIO not available");
+                mimop_testkit::toolchain::require_toolchain_or_skip("PlatformIO not available");
                 return;
             }
         }
@@ -176,7 +176,7 @@ macro_rules! require_elf {
         match $elf.as_ref() {
             Some(data) => data.as_slice(),
             None => {
-                essiun_testkit::toolchain::require_toolchain_or_skip(
+                mimop_testkit::toolchain::require_toolchain_or_skip(
                     "clang with AVR support not available",
                 );
                 return;
@@ -474,7 +474,7 @@ fn uart_echo_multiple_bytes() {
 /// Load Intel HEX data into an Atmega328pSystem.
 fn load_hex(sys: &mut Atmega328pSystem, hex_data: &[u8]) {
     let text = std::str::from_utf8(hex_data).expect("HEX not UTF-8");
-    let image = essiun_core::hex::parse(text).expect("HEX parse error");
+    let image = mimop_core::hex::parse(text).expect("HEX parse error");
     for block in &image.blocks {
         sys.load_flash(block.address as usize, &block.bytes);
     }
@@ -671,19 +671,19 @@ fn pointer_chain_lds_sts_ldd_chain() {
     // Verify SRAM contents written by the X-pointer block
     assert_eq!(
         sys.bus
-            .read8(&essiun_atmega328p::bus::AvrBusCtx, 0x0100)
+            .read8(&mimop_atmega328p::bus::AvrBusCtx, 0x0100)
             .unwrap(),
         0x10
     );
     assert_eq!(
         sys.bus
-            .read8(&essiun_atmega328p::bus::AvrBusCtx, 0x0101)
+            .read8(&mimop_atmega328p::bus::AvrBusCtx, 0x0101)
             .unwrap(),
         0x20
     );
     assert_eq!(
         sys.bus
-            .read8(&essiun_atmega328p::bus::AvrBusCtx, 0x0102)
+            .read8(&mimop_atmega328p::bus::AvrBusCtx, 0x0102)
             .unwrap(),
         0x30
     );
@@ -691,19 +691,19 @@ fn pointer_chain_lds_sts_ldd_chain() {
     // Verify SRAM contents written by the Z-pointer block
     assert_eq!(
         sys.bus
-            .read8(&essiun_atmega328p::bus::AvrBusCtx, 0x0200)
+            .read8(&mimop_atmega328p::bus::AvrBusCtx, 0x0200)
             .unwrap(),
         0xAA
     );
     assert_eq!(
         sys.bus
-            .read8(&essiun_atmega328p::bus::AvrBusCtx, 0x0201)
+            .read8(&mimop_atmega328p::bus::AvrBusCtx, 0x0201)
             .unwrap(),
         0xBB
     );
     assert_eq!(
         sys.bus
-            .read8(&essiun_atmega328p::bus::AvrBusCtx, 0x0202)
+            .read8(&mimop_atmega328p::bus::AvrBusCtx, 0x0202)
             .unwrap(),
         0xCC
     );
@@ -900,13 +900,13 @@ fn lds_sts_round_trip() {
     // SRAM contents should match what STS wrote
     assert_eq!(
         sys.bus
-            .read8(&essiun_atmega328p::bus::AvrBusCtx, 0x0150)
+            .read8(&mimop_atmega328p::bus::AvrBusCtx, 0x0150)
             .unwrap(),
         0xDE
     );
     assert_eq!(
         sys.bus
-            .read8(&essiun_atmega328p::bus::AvrBusCtx, 0x0151)
+            .read8(&mimop_atmega328p::bus::AvrBusCtx, 0x0151)
             .unwrap(),
         0xAD
     );
@@ -995,21 +995,21 @@ fn pair_arith_adiw_sbiw_x_stride() {
     // Verify all three writes landed at the expected stride
     assert_eq!(
         sys.bus
-            .read8(&essiun_atmega328p::bus::AvrBusCtx, 0x0100)
+            .read8(&mimop_atmega328p::bus::AvrBusCtx, 0x0100)
             .unwrap(),
         0xAA,
         "SRAM[0x0100] should be 0xAA from the first ST X"
     );
     assert_eq!(
         sys.bus
-            .read8(&essiun_atmega328p::bus::AvrBusCtx, 0x0104)
+            .read8(&mimop_atmega328p::bus::AvrBusCtx, 0x0104)
             .unwrap(),
         0xBB,
         "SRAM[0x0104] should be 0xBB after ADIW +4"
     );
     assert_eq!(
         sys.bus
-            .read8(&essiun_atmega328p::bus::AvrBusCtx, 0x0108)
+            .read8(&mimop_atmega328p::bus::AvrBusCtx, 0x0108)
             .unwrap(),
         0xCC,
         "SRAM[0x0108] should be 0xCC after second ADIW +4"
@@ -1266,7 +1266,7 @@ fn adc_uart_reads_and_prints_hex() {
 
 #[test]
 fn twi_sensor_reads_and_dumps_hex() {
-    use essiun_atmega328p::twi::MemSlave;
+    use mimop_atmega328p::twi::MemSlave;
 
     let elf = require_elf!(TWI_SENSOR_ELF);
     let mut sys = Atmega328pSystem::new();
@@ -1413,7 +1413,7 @@ fn watchdog_firmware_observes_reset_io_and_retained_sram() {
             sys.wdt.set_timeout_cycles(i, 2000);
         }
         if batched {
-            sys.run_until(essiun_core::time::Tick(5000));
+            sys.run_until(mimop_core::time::Tick(5000));
         } else {
             while sys.current_tick.0 < 5000 {
                 assert!(sys.step_one().is_some());
@@ -1507,7 +1507,7 @@ fn wdt_recovery_observes_wdrf_set_then_cleared() {
     }
     sys.load_elf(elf).expect("ELF load failed");
 
-    let wdrf_mask = 1 << essiun_atmega328p::watchdog::MCUSR_WDRF;
+    let wdrf_mask = 1 << mimop_atmega328p::watchdog::MCUSR_WDRF;
     let mut saw_wdrf_set = false;
     let mut saw_wdrf_cleared_after_set = false;
 
@@ -1553,7 +1553,7 @@ fn wdt_recovery_observes_wdrf_set_then_cleared() {
 // here as missing or corrupted "ABCD" bytes on TX.
 #[test]
 fn arduino_wire_sensor_reads_and_prints() {
-    use essiun_atmega328p::twi::MemSlave;
+    use mimop_atmega328p::twi::MemSlave;
 
     let hex = require_hex!(WIRE_SENSOR_HEX);
     let mut sys = Atmega328pSystem::new();
@@ -1645,8 +1645,8 @@ fn arduino_wdt_safety_reset_loop() {
 
 #[test]
 fn millis_compute_keeps_both_timers_running_with_cpu_windows() {
-    use essiun_core::{assert_dsl::MemWidth, time::Tick};
-    let Some(elf) = essiun_testkit::firmware::build_avr_asm(MANIFEST_DIR, "millis_compute") else {
+    use mimop_core::{assert_dsl::MemWidth, time::Tick};
+    let Some(elf) = mimop_testkit::firmware::build_avr_asm(MANIFEST_DIR, "millis_compute") else {
         return;
     };
     let mut sys = Atmega328pSystem::new();
@@ -1664,8 +1664,8 @@ fn millis_compute_keeps_both_timers_running_with_cpu_windows() {
 #[test]
 #[ignore = "Timer16 CTC sets OCF1A twice per period (match + clear edge); see timer.rs tick_edge WGM=4"]
 fn millis_compute_timer1_has_hardware_correct_ctc_count() {
-    use essiun_core::{assert_dsl::MemWidth, time::Tick};
-    let Some(elf) = essiun_testkit::firmware::build_avr_asm(MANIFEST_DIR, "millis_compute") else {
+    use mimop_core::{assert_dsl::MemWidth, time::Tick};
+    let Some(elf) = mimop_testkit::firmware::build_avr_asm(MANIFEST_DIR, "millis_compute") else {
         return;
     };
     let mut sys = Atmega328pSystem::new();

@@ -1,6 +1,6 @@
 //! ROSC registers, datasheet §8.3. The PSM starts ROSC before releasing the cores.
 //! RANDOMBIT is deterministic and must not be used as entropy.
-use essiun_rp_common::write_kind::WriteKind;
+use mimop_rp_common::write_kind::WriteKind;
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct Rosc {
     regs: Vec<u32>,
@@ -51,8 +51,8 @@ impl Rosc {
         }
     }
 }
-impl essiun_core::state::RestoreState for Rosc {
-    fn validate_restored(&self) -> Result<(), essiun_core::state::StateError> {
+impl mimop_core::state::RestoreState for Rosc {
+    fn validate_restored(&self) -> Result<(), mimop_core::state::StateError> {
         Ok(())
     }
     fn rebuild_caches(&mut self) {}

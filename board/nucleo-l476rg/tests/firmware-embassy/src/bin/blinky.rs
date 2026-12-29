@@ -14,7 +14,7 @@ use {defmt_rtt as _, panic_probe as _};
 
 #[embassy_executor::main]
 async fn main(_spawner: Spawner) {
-    let p = essiun_test_fw_l476_embassy::init();
+    let p = mimop_test_fw_l476_embassy::init();
     info!("Hello World!");
 
     let mut led = Output::new(p.PA5, Level::High, Speed::Low);

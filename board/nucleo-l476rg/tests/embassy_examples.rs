@@ -1,13 +1,13 @@
-use essiun_core::{
+use mimop_core::{
     board::BoardSystem,
     board_io::BoardInput,
     defmt_bridge::DefmtDecoder,
     rtt_poller::{RttPoller, RttPollerConfig},
     time::Tick,
 };
-use essiun_nucleo_l476rg::NucleoL476rgSystem as Board;
-use essiun_stm32l476::gpio::PortId;
-use essiun_testkit::firmware::{L476EmbassyElfs, build_l476_embassy};
+use mimop_nucleo_l476rg::NucleoL476rgSystem as Board;
+use mimop_stm32l476::gpio::PortId;
+use mimop_testkit::firmware::{L476EmbassyElfs, build_l476_embassy};
 use std::sync::OnceLock;
 
 fn firmware() -> Option<&'static L476EmbassyElfs> {

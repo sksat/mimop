@@ -1,7 +1,7 @@
 //! Architectural observation outside the STM32 execution path.
 use super::Stm32l476System;
-use essiun_core::exec_observe::ExecObserver;
-use essiun_stm32_mainline::observe::ObservedStep;
+use mimop_core::exec_observe::ExecObserver;
+use mimop_stm32_mainline::observe::ObservedStep;
 
 impl Stm32l476System {
     /// Execute one step and derive boundary entry and instruction retirement.

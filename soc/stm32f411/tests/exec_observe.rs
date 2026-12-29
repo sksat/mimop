@@ -1,6 +1,6 @@
-use essiun_core::exec_observe::{ExecEvent, NoObserver, RecordingObserver};
-use essiun_core::state::SaveState;
-use essiun_stm32f411::system::Stm32f411System;
+use mimop_core::exec_observe::{ExecEvent, NoObserver, RecordingObserver};
+use mimop_core::state::SaveState;
+use mimop_stm32f411::system::Stm32f411System;
 
 const BASE: u32 = 0x0800_0040;
 

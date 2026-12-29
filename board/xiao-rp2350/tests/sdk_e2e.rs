@@ -1,11 +1,11 @@
 //! Stock pico-sdk 2.3.1 examples through the xiao-rp2350 board API.
-use essiun_core::board::BoardSystem;
-use essiun_core::board_io::BoardInput;
-use essiun_core::time::Tick;
-use essiun_testkit::firmware::{
+use mimop_core::board::BoardSystem;
+use mimop_core::board_io::BoardInput;
+use mimop_core::time::Tick;
+use mimop_testkit::firmware::{
     PICO_SDK_HELLO_SERIAL_LINE, PICO_SDK_HELLO_TIMER_PREFIX, SdkElfs, build_pico_sdk_rp2350,
 };
-use essiun_xiao_rp2350::XiaoRp2350System;
+use mimop_xiao_rp2350::XiaoRp2350System;
 use std::sync::OnceLock;
 
 const TICKS_PER_US: u64 = 150;

@@ -1,5 +1,5 @@
-use essiun_rp2040::board::{BoardMeta, PinFunction};
-use essiun_xiao_rp2040::XiaoRp2040Meta;
+use mimop_rp2040::board::{BoardMeta, PinFunction};
+use mimop_xiao_rp2040::XiaoRp2040Meta;
 use std::collections::HashSet;
 
 #[test]

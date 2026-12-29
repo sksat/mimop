@@ -4,12 +4,12 @@ use crate::report::{Failure, FailureKind, ScenarioOutcome, SourceSite};
 use crate::rng::Rng;
 use crate::runner::{BoundaryDriver, Progress, RunConfig, Runner, ScenarioRun};
 use crate::rust_api::Shared;
-use essiun_core::board::{BoardControl, BoardSystem};
-use essiun_core::board_io::{BoardInput, BoardSignals};
-use essiun_core::ethernet::{FRAME_LENGTH, PushError};
-use essiun_core::fault::{DmaBusErrorKind, Fault, UartLineError};
-use essiun_wave::input::{Action, EthernetInput, Level, PinRef};
-use essiun_wave::session::Session;
+use mimop_core::board::{BoardControl, BoardSystem};
+use mimop_core::board_io::{BoardInput, BoardSignals};
+use mimop_core::ethernet::{FRAME_LENGTH, PushError};
+use mimop_core::fault::{DmaBusErrorKind, Fault, UartLineError};
+use mimop_wave::input::{Action, EthernetInput, Level, PinRef};
+use mimop_wave::session::Session;
 use rquickjs::function::Func;
 use rquickjs::loader::{ImportAttributes, Loader, Resolver};
 use rquickjs::{Context, Ctx, Exception, Function, Object, Persistent, Runtime, Value as JsValue};
@@ -812,7 +812,7 @@ impl<'a> TsRun<'a> {
     pub fn keep_cable_frames(&mut self) {
         self.0.keep_cable_frames();
     }
-    pub fn take_cable_frames(&mut self) -> Vec<essiun_wave::session::CableFrame> {
+    pub fn take_cable_frames(&mut self) -> Vec<mimop_wave::session::CableFrame> {
         self.0.take_cable_frames()
     }
     pub fn session(&self) -> &Session<'a> {
@@ -824,7 +824,7 @@ impl<'a> TsRun<'a> {
     pub fn finish<B: BoardSystem + BoardControl + BoardInput + BoardSignals + ?Sized>(
         self,
         board: &mut B,
-    ) -> Result<essiun_wave::session::SessionReport, String> {
+    ) -> Result<mimop_wave::session::SessionReport, String> {
         self.0.finish(board)
     }
 }

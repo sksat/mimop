@@ -1,4 +1,4 @@
-use essiun_stm32g071::{elf::ElfError, system::Stm32g071System as System};
+use mimop_stm32g071::{elf::ElfError, system::Stm32g071System as System};
 
 const INITIAL_SP: u32 = 0x2000_8000;
 

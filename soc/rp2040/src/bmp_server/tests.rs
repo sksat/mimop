@@ -1,7 +1,7 @@
 use super::*;
 use std::io::Cursor;
 
-use essiun_bmp::BmpServer;
+use mimop_bmp::BmpServer;
 fn make_server(input: &[u8]) -> BmpServer<Target, Cursor<Vec<u8>>, Vec<u8>> {
     BmpServer::new(
         Target {
@@ -17,7 +17,7 @@ fn make_server(input: &[u8]) -> BmpServer<Target, Cursor<Vec<u8>>, Vec<u8>> {
 fn handshake() {
     let mut server = make_server(b"");
     let resp = server.handle_command(b"GA");
-    assert!(resp.starts_with(b"essiun"));
+    assert!(resp.starts_with(b"mimop"));
 }
 
 #[test]

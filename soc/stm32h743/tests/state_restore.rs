@@ -1,7 +1,7 @@
 mod common;
 
-use essiun_core::{state::SaveState, time::Tick};
-use essiun_stm32h743::system::Stm32h743System;
+use mimop_core::{state::SaveState, time::Tick};
+use mimop_stm32h743::system::Stm32h743System;
 
 #[test]
 fn continue_mid_sleep() {
@@ -30,8 +30,8 @@ fn continue_mid_sleep() {
 
 #[test]
 fn resume_serial_fp_cache_and_lenient_state() {
-    use essiun_core::board::MmioPolicy;
-    use essiun_stm32h743::usart::UsartId::Usart3;
+    use mimop_core::board::MmioPolicy;
+    use mimop_stm32h743::usart::UsartId::Usart3;
     let mut s = common::program(&[0x6008, 0xe7fe]);
     s.set_mmio_policy(MmioPolicy::Lenient);
     s.cpu_mut().r[..2].copy_from_slice(&[42, 0x40002418]);

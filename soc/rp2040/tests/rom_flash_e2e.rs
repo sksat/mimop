@@ -1,8 +1,8 @@
-use essiun_core::state::SaveState;
-use essiun_core::time::Tick;
-use essiun_rp2040::bootrom::{BootMode, BootRom, ROM_SIZE};
-use essiun_rp2040::system::Rp2040System;
-use essiun_testkit::firmware::{
+use mimop_core::state::SaveState;
+use mimop_core::time::Tick;
+use mimop_rp2040::bootrom::{BootMode, BootRom, ROM_SIZE};
+use mimop_rp2040::system::Rp2040System;
+use mimop_testkit::firmware::{
     PICO_SDK_HELLO_SERIAL_LINE, PicoSdkPlatform, PicoSdkProject, build_pico_sdk_freestanding,
     build_pico_sdk_rp2040,
 };
@@ -86,7 +86,7 @@ fn rom_flash_load_accepts_missing_boot2_without_changing_reset_state() {
 
 #[test]
 fn b2_mask_rom_power_on_to_uart_when_supplied() {
-    let Some(path) = essiun_testkit::bootrom::supplied_rp2040_rom() else {
+    let Some(path) = mimop_testkit::bootrom::supplied_rp2040_rom() else {
         return;
     };
     let rom = BootRom::new(std::fs::read(path).unwrap()).unwrap();
@@ -130,7 +130,7 @@ fn b2_mask_rom_power_on_to_uart_when_supplied() {
 
 #[test]
 fn b2_mask_rom_blank_flash_halts_in_usb_boot_when_supplied() {
-    let Some(path) = essiun_testkit::bootrom::supplied_rp2040_rom() else {
+    let Some(path) = mimop_testkit::bootrom::supplied_rp2040_rom() else {
         return;
     };
     let rom = BootRom::new(std::fs::read(path).unwrap()).unwrap();
@@ -148,7 +148,7 @@ fn b2_mask_rom_blank_flash_halts_in_usb_boot_when_supplied() {
 
 #[test]
 fn b2_mask_rom_flash_program_sdk_example_when_supplied() {
-    let Some(path) = essiun_testkit::bootrom::supplied_rp2040_rom() else {
+    let Some(path) = mimop_testkit::bootrom::supplied_rp2040_rom() else {
         return;
     };
     let Some(fw) = build_pico_sdk_rp2040(env!("CARGO_MANIFEST_DIR")) else {
@@ -224,7 +224,7 @@ fn b2_mask_rom_flash_program_sdk_example_when_supplied() {
     }
 }
 
-fn synthetic_boot2_system(fw: &essiun_testkit::firmware::SdkElfs, app: &[u8]) -> Rp2040System {
+fn synthetic_boot2_system(fw: &mimop_testkit::firmware::SdkElfs, app: &[u8]) -> Rp2040System {
     let mut sys = Rp2040System::new();
     sys.set_boot_mode(BootMode::RomFlash(synthetic_rom()))
         .unwrap();
@@ -298,7 +298,7 @@ fn synthetic_boot2_drivers_reach_identical_fixed_state() {
 
 #[test]
 fn real_rom_drivers_reach_identical_fixed_state_when_supplied() {
-    let Some(path) = essiun_testkit::bootrom::supplied_rp2040_rom() else {
+    let Some(path) = mimop_testkit::bootrom::supplied_rp2040_rom() else {
         return;
     };
     let Some(fw) = build_pico_sdk_rp2040(env!("CARGO_MANIFEST_DIR")) else {
@@ -448,7 +448,7 @@ fn synthetic_boot2_state_continues_through_ssi_and_xip() {
 
 #[test]
 fn real_rom_state_continues_through_rom_boot2_and_xip_when_supplied() {
-    let Some(path) = essiun_testkit::bootrom::supplied_rp2040_rom() else {
+    let Some(path) = mimop_testkit::bootrom::supplied_rp2040_rom() else {
         eprintln!("real ROM continuation skipped: ROM not supplied");
         return;
     };

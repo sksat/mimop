@@ -7,7 +7,7 @@
 //! RETI: pop PC, set SREG.I (handled by executor).
 
 use crate::cpu::state::{AvrCpuState, SREG_I};
-use essiun_core::bus::{BusAccessor, BusError};
+use mimop_core::bus::{BusAccessor, BusError};
 
 /// Minimum interrupt entry latency in cycles (4 for ATmega328P).
 pub const IRQ_LATENCY_CYCLES: u8 = 4;
@@ -42,7 +42,7 @@ pub fn enter_interrupt<Ctx>(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use essiun_core::bus::MockBus;
+    use mimop_core::bus::MockBus;
 
     #[test]
     fn interrupt_entry_pushes_pc_and_jumps() {

@@ -1,5 +1,5 @@
-use essiun_core::{bus::BusAccessor, time::Tick};
-use essiun_stm32g071::{dma_map, gpio::PortId, system::Stm32g071System};
+use mimop_core::{bus::BusAccessor, time::Tick};
+use mimop_stm32g071::{dma_map, gpio::PortId, system::Stm32g071System};
 
 fn machine() -> Stm32g071System {
     let mut s = Stm32g071System::new(None);
@@ -133,7 +133,7 @@ fn sevonpend_wakes_wfe_for_new_masked_irq() {
 
 #[test]
 fn sevonpend_wakes_wfe_for_masked_systick() {
-    use essiun_cortex_m::v6m::scs::Exception;
+    use mimop_cortex_m::v6m::scs::Exception;
     let mut s = Stm32g071System::new(None);
     let mut image = vec![0xff; 0x100];
     image[..4].copy_from_slice(&0x2000_9000u32.to_le_bytes());

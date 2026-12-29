@@ -3,7 +3,7 @@
 //! Scope: the stack-frame mechanics shared by every exception — external
 //! IRQs and the synchronous system exceptions, whose arbitration, priority
 //! and escalation live in the SoC system layer (RP2350:
-//! `essiun_rp2350::sysexc`) — the basic 8-word stack frame (plus the FP
+//! `mimop_rp2350::sysexc`) — the basic 8-word stack frame (plus the FP
 //! extended frame, see below), `EXC_RETURN` semantics for Thread+MSP and
 //! Handler+MSP returns, IPSR.exception_number updated, mode switched to
 //! Handler. PSP returns are decoded (so a firmware that legitimately came
@@ -65,7 +65,7 @@ use super::execute::{load_words_slow, store_words, try_load_words};
 use super::profile::MainlineProfile;
 use super::state::{CpuState as GenericCpuState, ExecMode};
 use super::{FpExtension, MainlineArch};
-use essiun_core::bus::{BusAccessor, BusError};
+use mimop_core::bus::{BusAccessor, BusError};
 
 /// CONTROL bit 2: FPCA (floating-point context active).
 const CONTROL_FPCA_BIT: u8 = 0x04;
@@ -492,7 +492,7 @@ mod tests {
     use super::super::exc_return::EXC_RETURN_FTYPE_BIT;
     use super::super::state::Registers;
     use super::*;
-    use essiun_core::bus::MockBus;
+    use mimop_core::bus::MockBus;
 
     #[derive(Default)]
     struct TestFpContext {

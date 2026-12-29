@@ -1,6 +1,6 @@
 //! Fixed request wiring (RM0008 Table 78). Channel indices here are zero based.
 use super::*;
-use essiun_st_ip::dma_channel::{self, ChannelDmaPort, DmaPortError, DmaStart, bit::*, reg::*};
+use mimop_st_ip::dma_channel::{self, ChannelDmaPort, DmaPortError, DmaStart, bit::*, reg::*};
 
 fn is_dmar(address: u32) -> bool {
     matches!(Stm32f103Bus::decode(address), Some(Target::Tim(_, offset)) if offset & !3 == tim_reg::DMAR)
@@ -74,7 +74,7 @@ impl Stm32f103Bus {
 
     fn timer_request(&self, ch: usize) -> bool {
         use TimId::*;
-        use essiun_st_ip::tim::dma_request::{CC1, CC2, CC3, CC4, UP};
+        use mimop_st_ip::tim::dma_request::{CC1, CC2, CC3, CC4, UP};
         let pulse = |id: TimId, mask| self.timer_requests.is_requested(id.index(), mask);
         match ch + 1 {
             1 => pulse(Two, CC3) || pulse(Four, CC1),

@@ -1,5 +1,5 @@
 [package]
-name = "essiun-coverage"
+name = "mimop-coverage"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -8,15 +8,15 @@ authors.workspace = true
 repository.workspace = true
 homepage.workspace = true
 readme = "README.md"
-description = "Deterministic firmware coverage (lcov) and virtual-time profiler (folded stacks) for essiun"
-documentation = "https://docs.rs/essiun-coverage"
+description = "Deterministic firmware coverage (lcov) and virtual-time profiler (folded stacks) for mimop"
+documentation = "https://docs.rs/mimop-coverage"
 keywords = ["coverage", "lcov", "profiler", "flamegraph", "emulator"]
 categories = ["emulators", "development-tools::testing"]
 # Ship the library sources only; tests and fixtures stay in the repository.
 include = ["/src/**/*.rs", "/Cargo.toml", "/README.md", "/LICENSE"]
 
 [dependencies]
-essiun-core = { path = "../core", version = "0.1.0" }
+mimop-core = { path = "../core", version = "0.1.0" }
 object = { version = "0.38", default-features = false, features = ["read", "elf"] }
 addr2line = { version = "0.27.1", default-features = false, features = ["std"] }
 rustc-demangle = "0.1.28"

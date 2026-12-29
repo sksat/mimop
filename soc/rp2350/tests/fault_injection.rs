@@ -1,6 +1,6 @@
-use essiun_core::board_io::InputError;
-use essiun_core::state::SaveState;
-use essiun_rp2350::system::{Arch, ArchSel, CpuCore, Rp2350System};
+use mimop_core::board_io::InputError;
+use mimop_core::state::SaveState;
+use mimop_rp2350::system::{Arch, ArchSel, CpuCore, Rp2350System};
 
 #[test]
 fn register_xor_is_seen_by_next_instruction_and_rejects_riscv() {

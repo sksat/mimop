@@ -1,46 +1,45 @@
 //! Run-until must agree with the single-tick reference at dense boundaries.
 //! These cases cover CPU-only stretches and the paths that must interrupt them.
 
-use essiun_core::state::SaveState;
-use essiun_core::time::Tick;
-use essiun_rp_common::pio::block::PioBlock;
-use essiun_rp_common::write_kind::WriteKind;
-use essiun_rp2350::bootrom::{BootMode, BootRom, ROM_SIZE};
-use essiun_rp2350::snapshot::SnapshotRecorder;
-use essiun_rp2350::system::{CpuCore, Rp2350System};
-use essiun_testkit::firmware::{SdkElfs, build_pico_sdk_rp2350};
+use mimop_core::state::SaveState;
+use mimop_core::time::Tick;
+use mimop_rp_common::pio::block::PioBlock;
+use mimop_rp_common::write_kind::WriteKind;
+use mimop_rp2350::bootrom::{BootMode, BootRom, ROM_SIZE};
+use mimop_rp2350::snapshot::SnapshotRecorder;
+use mimop_rp2350::system::{CpuCore, Rp2350System};
+use mimop_testkit::firmware::{SdkElfs, build_pico_sdk_rp2350};
 use std::hash::{Hash, Hasher};
 use std::sync::OnceLock;
 
 fn rom_flash_sdk(multicore: bool) -> Option<Rp2350System> {
-    let path = essiun_testkit::bootrom::supplied_rp2350_rom()?;
+    let path = mimop_testkit::bootrom::supplied_rp2350_rom()?;
     let fw = sdk_firmware()?;
     let rom = BootRom::new(std::fs::read(path).unwrap()).unwrap();
     let stepping = match rom.version() {
-        2 => essiun_rp_common::errata::Rp2350Stepping::A2,
-        3 => essiun_rp_common::errata::Rp2350Stepping::A3,
-        4 => essiun_rp_common::errata::Rp2350Stepping::A4,
+        2 => mimop_rp_common::errata::Rp2350Stepping::A2,
+        3 => mimop_rp_common::errata::Rp2350Stepping::A3,
+        4 => mimop_rp_common::errata::Rp2350Stepping::A4,
         _ => panic!("unsupported ROM version"),
     };
-    let variant = essiun_rp2350::errata::ChipVariant::new(
-        essiun_rp_common::errata::Stepping::Rp2350(stepping),
-        essiun_rp_common::errata::Package::Qfn60,
+    let variant = mimop_rp2350::errata::ChipVariant::new(
+        mimop_rp_common::errata::Stepping::Rp2350(stepping),
+        mimop_rp_common::errata::Package::Qfn60,
     )
     .unwrap();
     let mut sys =
-        Rp2350System::with_errata(essiun_rp2350::errata::ErrataConfig::new(variant)).unwrap();
+        Rp2350System::with_errata(mimop_rp2350::errata::ErrataConfig::new(variant)).unwrap();
     sys.set_boot_mode(BootMode::RomFlash(rom)).unwrap();
     if multicore {
-        let mc = essiun_testkit::firmware::build_pico_sdk_mc_launch(
+        let mc = mimop_testkit::firmware::build_pico_sdk_mc_launch(
             env!("CARGO_MANIFEST_DIR"),
-            essiun_testkit::firmware::PicoSdkPlatform::Rp2350,
+            mimop_testkit::firmware::PicoSdkPlatform::Rp2350,
         )?;
-        let entry = essiun_rp_common::elf::load_elf(&mut sys.bus, &mc)
+        let entry = mimop_rp_common::elf::load_elf(&mut sys.bus, &mc)
             .unwrap()
             .entry_point;
         let target =
-            essiun_rp2350::image_def::boot_target_in_elf(&fw.hello_serial, 4 * 1024 * 1024)
-                .unwrap();
+            mimop_rp2350::image_def::boot_target_in_elf(&fw.hello_serial, 4 * 1024 * 1024).unwrap();
         sys.load_elf(&fw.hello_serial).unwrap();
         let mut patched = false;
         for offset in (0..4096).step_by(4) {
@@ -609,7 +608,7 @@ fn pwm_wrap_deadline_enters_hand_assembled_handlers() {
 
 #[test]
 fn pwm_wrap_handler_rewrites_cc_from_both_irq_banks() {
-    let Some(elf) = essiun_testkit::firmware::build_m33_c(env!("CARGO_MANIFEST_DIR"), "pwm_fade")
+    let Some(elf) = mimop_testkit::firmware::build_m33_c(env!("CARGO_MANIFEST_DIR"), "pwm_fade")
     else {
         return;
     };
@@ -654,11 +653,11 @@ fn pwm_wrap_handler_rewrites_cc_from_both_irq_banks() {
 /// The A4 default with both DMA errata forced off, so the erratum-free branches
 /// of the settle path are compared against `step_one` too.
 fn parked_loop_dma_errata_off() -> Rp2350System {
-    let config = essiun_rp2350::errata::ErrataConfig::new(
-        essiun_rp_common::errata::ChipVariant::rp2350_default(),
+    let config = mimop_rp2350::errata::ErrataConfig::new(
+        mimop_rp_common::errata::ChipVariant::rp2350_default(),
     )
-    .with_override("RP2350-E5", essiun_rp2350::errata::Override::ForceOff)
-    .with_override("RP2350-E8", essiun_rp2350::errata::Override::ForceOff);
+    .with_override("RP2350-E5", mimop_rp2350::errata::Override::ForceOff)
+    .with_override("RP2350-E8", mimop_rp2350::errata::Override::ForceOff);
     park(Rp2350System::with_errata(config).unwrap())
 }
 
@@ -676,7 +675,7 @@ fn park(mut sys: Rp2350System) -> Rp2350System {
 #[test]
 fn spi_dma_loopback_matches_each_tick() {
     let Some(elf) =
-        essiun_testkit::firmware::build_m33_c(env!("CARGO_MANIFEST_DIR"), "spi_dma_loopback")
+        mimop_testkit::firmware::build_m33_c(env!("CARGO_MANIFEST_DIR"), "spi_dma_loopback")
     else {
         return;
     };
@@ -1094,7 +1093,7 @@ fn fused_cache_aliases_and_same_encoding() {
     fn make() -> Rp2350System {
         let mut sys = parked_loop();
         // b.w to each other's slot in the decode cache.
-        const { assert!(2 * essiun_rp2350::cpu::decode_cache::ENTRIES == 0x8000) };
+        const { assert!(2 * mimop_rp2350::cpu::decode_cache::ENTRIES == 0x8000) };
         sys.bus
             .sram_mut()
             .load(0x2000_0000, &0xf007u16.to_le_bytes());
@@ -1135,12 +1134,12 @@ fn cpu_only_and_mmio_firmware() {
     compare_every_tick(parked_loop);
     for name in ["blink_sio", "blink_sio_mpu", "gpioc_ops", "fault_f3"] {
         let Some(elf) = (if name == "gpioc_ops" {
-            essiun_testkit::firmware::build_pico_sdk_rp2350_firmware(
+            mimop_testkit::firmware::build_pico_sdk_rp2350_firmware(
                 env!("CARGO_MANIFEST_DIR"),
                 name,
             )
         } else {
-            essiun_testkit::firmware::build_m33_asm(env!("CARGO_MANIFEST_DIR"), name)
+            mimop_testkit::firmware::build_m33_asm(env!("CARGO_MANIFEST_DIR"), name)
         }) else {
             continue;
         };
@@ -1166,7 +1165,7 @@ fn cpu_only_and_mmio_firmware() {
 
 #[test]
 fn irq_firmware_and_active_dma_pio() {
-    if let Some(elf) = essiun_testkit::firmware::build_m33_asm(env!("CARGO_MANIFEST_DIR"), "wfi_f3")
+    if let Some(elf) = mimop_testkit::firmware::build_m33_asm(env!("CARGO_MANIFEST_DIR"), "wfi_f3")
     {
         let mut a = Rp2350System::new();
         let mut b = Rp2350System::new();
@@ -1222,9 +1221,9 @@ fn dma_unpaced_memory_transfer_fuses() {
 
 #[test]
 fn dma_ws2812_firmware_fuses() {
-    let Some(elf) = essiun_testkit::firmware::build_m33_c(env!("CARGO_MANIFEST_DIR"), "dma_ws2812")
+    let Some(elf) = mimop_testkit::firmware::build_m33_c(env!("CARGO_MANIFEST_DIR"), "dma_ws2812")
     else {
-        essiun_testkit::toolchain::require_toolchain_or_skip("dma_ws2812: toolchain unavailable");
+        mimop_testkit::toolchain::require_toolchain_or_skip("dma_ws2812: toolchain unavailable");
         return;
     };
     let make = || {
@@ -1642,9 +1641,9 @@ fn check_pio(make: impl Fn() -> Rp2350System) {
 #[test]
 fn pio_poll_firmware_stays_in_batch() {
     for name in ["pio_ws2812", "pio_uart_tx", "pio_blink"] {
-        let Some(elf) = essiun_testkit::firmware::build_m33_c(env!("CARGO_MANIFEST_DIR"), name)
+        let Some(elf) = mimop_testkit::firmware::build_m33_c(env!("CARGO_MANIFEST_DIR"), name)
         else {
-            essiun_testkit::toolchain::require_toolchain_or_skip(&format!(
+            mimop_testkit::toolchain::require_toolchain_or_skip(&format!(
                 "{name}: toolchain unavailable"
             ));
             continue;
@@ -1875,7 +1874,7 @@ fn poll_ff_rx_not_empty_and_far_pio_deadline_match_step_one() {
 }
 
 fn mpu_region(sys: &mut Rp2350System, n: u32, base: u32, limit: u32, ap: u32, xn: bool) {
-    use essiun_rp2350::mpu::{ctrl, reg};
+    use mimop_rp2350::mpu::{ctrl, reg};
     sys.mpu0.write(reg::MAIR0, 0x44);
     sys.mpu0.write(reg::RNR, n);
     sys.mpu0.write(reg::RBAR, base | (ap << 1) | xn as u32);
@@ -2201,7 +2200,7 @@ fn poll_ff_timer_irq_mid_skip() {
 
 #[test]
 fn poll_ff_systick_irq_mid_skip() {
-    use essiun_rp2350::systick::{SYST_CSR, SYST_RVR, csr};
+    use mimop_rp2350::systick::{SYST_CSR, SYST_RVR, csr};
     for rvr in [63u32, 200, 999, 1500] {
         let make = move || {
             let mut sys = single(&POLL_WORD, |sys| {
@@ -3095,7 +3094,7 @@ fn uart_clock_refresh_breaks_poll_window_once() {
     let make = || {
         let mut sys = parked_loop();
         for (addr, value) in [(0x4004_800c, 1), (0x4004_8000, 0x00fa_baa0)] {
-            essiun_rp2350::sysctrl::write(&mut sys.periph, addr, value, WriteKind::Normal, 0);
+            mimop_rp2350::sysctrl::write(&mut sys.periph, addr, value, WriteKind::Normal, 0);
         }
         assert_eq!(sys.periph.sysctrl.xosc.stable_at(), Some(3200));
         for _ in 0..3180 {
@@ -3114,7 +3113,7 @@ fn uart_clock_refresh_breaks_poll_window_once() {
 
 #[test]
 fn destructive_reads_exit_poll_window() {
-    use essiun_rp2350::systick::{SYST_CSR, SYST_RVR, csr};
+    use mimop_rp2350::systick::{SYST_CSR, SYST_RVR, csr};
     for (addr, ldr) in [
         (0x4007_0000, 0x6801),
         (0x4007_0001, 0x7801),
@@ -3411,7 +3410,7 @@ fn load(code: &[u16], at: u32, sys: &mut Rp2350System) {
     sys.bus.sram_mut().load(at, &bytes);
 }
 
-fn cpu(sys: &mut Rp2350System, core: usize) -> &mut essiun_rp2350::cpu::CpuState {
+fn cpu(sys: &mut Rp2350System, core: usize) -> &mut mimop_rp2350::cpu::CpuState {
     let c = if core == 0 {
         &mut sys.core0
     } else {
@@ -3423,7 +3422,7 @@ fn cpu(sys: &mut Rp2350System, core: usize) -> &mut essiun_rp2350::cpu::CpuState
     state
 }
 
-fn nvic(sys: &mut Rp2350System, core: usize) -> &mut essiun_rp2350::nvic::Nvic {
+fn nvic(sys: &mut Rp2350System, core: usize) -> &mut mimop_rp2350::nvic::Nvic {
     if core == 0 {
         &mut sys.nvic0
     } else {
@@ -3431,7 +3430,7 @@ fn nvic(sys: &mut Rp2350System, core: usize) -> &mut essiun_rp2350::nvic::Nvic {
     }
 }
 
-fn scs(sys: &mut Rp2350System, core: usize) -> &mut essiun_rp2350::scs::Scs {
+fn scs(sys: &mut Rp2350System, core: usize) -> &mut mimop_rp2350::scs::Scs {
     if core == 0 {
         &mut sys.scs0
     } else {
@@ -3546,7 +3545,7 @@ fn dual_core_batch_path_is_taken() {
     assert_eq!(reg(&mut sys, 1, 4), 5_000, "core1 ran every tick");
     check(|| dual(&COUNTER, &COUNTER, |_| {}), 300);
     if let Some(elf) =
-        essiun_testkit::firmware::build_m33_asm(env!("CARGO_MANIFEST_DIR"), "dualcore_idle")
+        mimop_testkit::firmware::build_m33_asm(env!("CARGO_MANIFEST_DIR"), "dualcore_idle")
     {
         let make = || {
             let mut sys = Rp2350System::new();
@@ -3578,14 +3577,14 @@ fn fused_core1_rcp_uses_its_own_port() {
     let mut sys = make();
     sys.run_until(Tick(16));
     assert!(sys.fused_dual_ticks() > 0);
-    assert_eq!(reg(&mut sys, 1, 3), essiun_rp2350::cpu::rcp::RCP_TRUE);
+    assert_eq!(reg(&mut sys, 1, 3), mimop_rp2350::cpu::rcp::RCP_TRUE);
 }
 
 // Check launch boundaries, several hash/FIFO rounds, and the driver's warmup.
 fn dual_core_compute_firmware(name: &str, pio: bool) {
     use object::{Object, ObjectSymbol};
 
-    let Some(elf) = essiun_testkit::firmware::build_m33_c(env!("CARGO_MANIFEST_DIR"), name) else {
+    let Some(elf) = mimop_testkit::firmware::build_m33_c(env!("CARGO_MANIFEST_DIR"), name) else {
         return;
     };
     let file = object::File::parse(elf.as_slice()).unwrap();
@@ -3881,7 +3880,7 @@ fn both_cores_sleep_woken_by_irq_and_sev() {
 /// wakes).
 #[test]
 fn core1_systick_bounds_the_window() {
-    use essiun_rp2350::systick::{SYST_CSR, SYST_RVR, csr};
+    use mimop_rp2350::systick::{SYST_CSR, SYST_RVR, csr};
     // wfi; b <wfi>
     const WFI_LOOP: [u16; 2] = [0xBF30, 0xE7FD];
     for asleep in [false, true] {
@@ -3971,7 +3970,7 @@ fn core1_window_preconditions() {
         .into_iter()
         .chain([0x6811, 0x6019, 0xE7F2])
         .collect();
-    let fifo_irq = essiun_rp2350::sio::SIO_IRQ_FIFO;
+    let fifo_irq = mimop_rp2350::sio::SIO_IRQ_FIFO;
     for core in 0..2 {
         let observed = |poke: &dyn Fn(&mut Rp2350System)| {
             let (c0, c1) = if core == 0 {
@@ -4255,7 +4254,7 @@ fn fused_lazy_fp_save_and_fault() {
                 s.scs0.write(0xd88, 0x00f0_0000);
                 s.scs0.activate_lazy_fp(
                     if valid_area { 0x2003_0000 } else { 0x3000_0000 },
-                    essiun_rp2350::scs::fpccr::HFRDY,
+                    mimop_rp2350::scs::fpccr::HFRDY,
                 );
                 cpu(s, 0).reg.s[1] = 0x3f80_0000;
             });
@@ -4267,7 +4266,7 @@ fn fused_lazy_fp_save_and_fault() {
         probe.run_until(Tick(32));
         assert!(probe.fused_ticks() >= 12);
         if valid_area {
-            assert_eq!(probe.scs0.fpccr() & essiun_rp2350::scs::fpccr::LSPACT, 0);
+            assert_eq!(probe.scs0.fpccr() & mimop_rp2350::scs::fpccr::LSPACT, 0);
         }
     }
 }
@@ -4322,8 +4321,8 @@ fn dual_core_vfp_and_divide_sysregs() {
 
 #[test]
 fn fused_systick_lazy_fp_exception() {
-    use essiun_rp2350::scs::fpccr;
-    use essiun_rp2350::systick::{SYST_CSR, SYST_RVR, csr};
+    use mimop_rp2350::scs::fpccr;
+    use mimop_rp2350::systick::{SYST_CSR, SYST_RVR, csr};
     // VMOV S0,R0; ADDS R4,#1; B back to VMOV (E7FB = -10 bytes).
     for lazy in [false, true] {
         let make = || {
@@ -4391,7 +4390,7 @@ fn fused_scs_store_changes_next_instruction() {
 
 #[test]
 fn quiet_instruction_fetched_from_mmio() {
-    use essiun_rp2350::mpu::{ctrl, reg};
+    use mimop_rp2350::mpu::{ctrl, reg};
     let make = || {
         single(&fused_prefix(vec![0x4700]), |sys| {
             // BX to SIO CPUID. Its low halfword on core 0 decodes as LSLS r0,r0,#0.
@@ -4419,11 +4418,11 @@ fn fused_mpu_unprivileged_sysreg_reads() {
                 vec![0xfbb1, 0xf2f0, 0xe7fe]
             };
             let mut sys = single(&fused_prefix(tail), |s| {
-                use essiun_rp2350::mpu::reg;
+                use mimop_rp2350::mpu::reg;
                 s.mpu0.write(reg::MAIR0, 0x44);
                 s.mpu0.write(reg::RBAR, 0x2000_0006);
                 s.mpu0.write(reg::RLAR, 0x2000_03e1);
-                s.mpu0.write(reg::CTRL, essiun_rp2350::mpu::ctrl::ENABLE);
+                s.mpu0.write(reg::CTRL, mimop_rp2350::mpu::ctrl::ENABLE);
                 s.scs0.write(0xd88, 0x00f0_0000);
                 cpu(s, 0).set_control_bits(1);
                 cpu(s, 0).reg.r[0] = 0;
@@ -4448,9 +4447,9 @@ fn fused_mpu_unprivileged_sysreg_reads() {
 #[test]
 fn fp_loop_elf_stays_fused() {
     let Some(elf) =
-        essiun_testkit::firmware::build_m33_c_hardfp(env!("CARGO_MANIFEST_DIR"), "fp_loop")
+        mimop_testkit::firmware::build_m33_c_hardfp(env!("CARGO_MANIFEST_DIR"), "fp_loop")
     else {
-        essiun_testkit::toolchain::require_toolchain_or_skip(
+        mimop_testkit::toolchain::require_toolchain_or_skip(
             "fp_loop: hard-float toolchain unavailable",
         );
         return;
@@ -4470,9 +4469,9 @@ fn fp_loop_elf_stays_fused() {
 #[test]
 fn multiword_loop_elf_stays_fused() {
     let Some(elf) =
-        essiun_testkit::firmware::build_m33_c(env!("CARGO_MANIFEST_DIR"), "multiword_loop")
+        mimop_testkit::firmware::build_m33_c(env!("CARGO_MANIFEST_DIR"), "multiword_loop")
     else {
-        essiun_testkit::toolchain::require_toolchain_or_skip(
+        mimop_testkit::toolchain::require_toolchain_or_skip(
             "multiword_loop: M33 toolchain unavailable",
         );
         return;
@@ -4543,8 +4542,8 @@ fn fused_multiword_faults_match_step_one() {
 
 #[test]
 fn fused_multiword_mpu_boundary() {
-    use essiun_rp2350::mpu::{ctrl, reg as mr};
-    use essiun_rp2350::scs::cfsr;
+    use mimop_rp2350::mpu::{ctrl, reg as mr};
+    use mimop_rp2350::scs::cfsr;
     // The first word is in region 1; the second is in region 2.
     for (name, code, base, denied) in [
         ("ldm", vec![0xc930], 0x2001_001c, true),
@@ -4640,7 +4639,7 @@ fn fused_multiword_mpu_boundary() {
 
 #[test]
 fn fused_multiword_unaligned_sp_matches_step_one() {
-    use essiun_rp2350::scs::cfsr;
+    use mimop_rp2350::scs::cfsr;
     for code in [vec![0xb430, 0xe7fe], vec![0xbc30, 0xe7fe]] {
         let make = || {
             let mut s = single(&fused_prefix(code.clone()), |s| {
@@ -4660,8 +4659,8 @@ fn fused_multiword_unaligned_sp_matches_step_one() {
 
 #[test]
 fn fused_stm_mpu_registers_change_next_fetch() {
-    use essiun_rp2350::mpu::{ctrl, reg as mr};
-    use essiun_rp2350::scs::cfsr;
+    use mimop_rp2350::mpu::{ctrl, reg as mr};
+    use mimop_rp2350::scs::cfsr;
     let make = || {
         let mut s = single(&fused_prefix(vec![0xc130, 0x3401, 0xe7fe]), |s| {
             let c = cpu(s, 0);
@@ -4756,7 +4755,7 @@ fn fused_fp_ready_after_lazy_save() {
         single(&code, |s| {
             s.scs0.write(0xd88, 0x00f0_0000);
             s.scs0
-                .activate_lazy_fp(0x2003_0000, essiun_rp2350::scs::fpccr::HFRDY);
+                .activate_lazy_fp(0x2003_0000, mimop_rp2350::scs::fpccr::HFRDY);
             cpu(s, 0).reg.s[1] = 0x3f80_0000;
         })
     };
@@ -4764,7 +4763,7 @@ fn fused_fp_ready_after_lazy_save() {
     let mut probe = make();
     probe.run_until(Tick(100));
     assert!(probe.fused_ticks() > 80);
-    assert_eq!(probe.scs0.fpccr() & essiun_rp2350::scs::fpccr::LSPACT, 0);
+    assert_eq!(probe.scs0.fpccr() & mimop_rp2350::scs::fpccr::LSPACT, 0);
 }
 
 #[test]
@@ -4924,7 +4923,7 @@ fn fused_memory_and_exclusive_instructions() {
 
 #[test]
 fn fused_mpu_control_write_changes_next_fetch() {
-    use essiun_rp2350::mpu::ctrl;
+    use mimop_rp2350::mpu::ctrl;
     let make = || {
         let mut sys = single(&fused_prefix(vec![0x6008, 0xe7fe]), |s| {
             cpu(s, 0).reg.r[0] = ctrl::ENABLE;
@@ -4986,7 +4985,7 @@ fn fused_stack_limit_ignored_under_faultmask_reads_ccr() {
 
 #[test]
 fn fused_faultmask_suppresses_new_mpu_without_hfnmiena() {
-    use essiun_rp2350::mpu::ctrl;
+    use mimop_rp2350::mpu::ctrl;
     let make = || {
         let mut code = fused_prefix(vec![0xb671]); // cpsid f
         code.extend([0x3401; 12]);
@@ -5006,7 +5005,7 @@ fn fused_faultmask_suppresses_new_mpu_without_hfnmiena() {
 
 #[test]
 fn fused_mpu_region_write_changes_next_fetch() {
-    use essiun_rp2350::mpu::{ctrl, reg};
+    use mimop_rp2350::mpu::{ctrl, reg};
     let make = || {
         let mut sys = single(&fused_prefix(vec![0x6008, 0xe7fe]), |s| {
             cpu(s, 0).reg.r[0] = 0x2000_0001; // XN for region 0
@@ -5035,7 +5034,7 @@ fn fused_mpu_region_write_changes_next_fetch() {
 
 #[test]
 fn fused_msr_control_drops_privilege_before_load() {
-    use essiun_rp2350::mpu::{ctrl, reg};
+    use mimop_rp2350::mpu::{ctrl, reg};
     let make = || {
         let mut sys = single(&fused_prefix(vec![0xf382, 0x8814, 0x6808, 0xe7fe]), |s| {
             cpu(s, 0).reg.r[1] = 0x2002_0000;
@@ -5062,7 +5061,7 @@ fn fused_msr_control_drops_privilege_before_load() {
 
 #[test]
 fn fused_faultmask_with_mpu_already_enabled() {
-    use essiun_rp2350::mpu::{ctrl, reg};
+    use mimop_rp2350::mpu::{ctrl, reg};
     let make = || {
         let mut sys = single(&fused_prefix(vec![0xb671, 0x6812, 0xe7fe]), |s| {
             cpu(s, 0).reg.r[2] = 0xe000_ed04; // ICSR
@@ -5183,7 +5182,7 @@ fn fused_table_branch_mmio_read_exits() {
 
 #[test]
 fn fused_systick_deadline_is_exact() {
-    use essiun_rp2350::systick::{SYST_CSR, SYST_RVR, csr};
+    use mimop_rp2350::systick::{SYST_CSR, SYST_RVR, csr};
     let make = || {
         let mut sys = single(&COUNTER, |s| {
             s.scs0.systick_write(SYST_RVR, 63, 0);
@@ -5203,7 +5202,7 @@ fn fused_systick_deadline_is_exact() {
 
 #[test]
 fn fused_pio_window_ends_at_systick_deadline() {
-    use essiun_rp2350::systick::{SYST_CSR, SYST_RVR, csr};
+    use mimop_rp2350::systick::{SYST_CSR, SYST_RVR, csr};
     let make = || {
         let mut sys = single(&COUNTER, |s| {
             s.scs0.systick_write(SYST_RVR, 63, 0);
@@ -5263,7 +5262,7 @@ fn single_core_batch_path_is_taken() {
         check(make, 100);
     }
     if let Some(elf) =
-        essiun_testkit::firmware::build_m33_asm(env!("CARGO_MANIFEST_DIR"), "blink_sio")
+        mimop_testkit::firmware::build_m33_asm(env!("CARGO_MANIFEST_DIR"), "blink_sio")
     {
         let mut sys = Rp2350System::new();
         sys.load_elf(&elf).unwrap();
@@ -5325,7 +5324,7 @@ fn enabled_pending_irq_in_either_nvic_word_refuses_window() {
 /// and is not settled, as in `step_one`.
 #[test]
 fn halting_cpu_error_inside_batch() {
-    use essiun_rp2350::system::FaultPolicy;
+    use mimop_rp2350::system::FaultPolicy;
     // nop x20; udf #0
     let faulting: Vec<u16> = [0xBF00u16; 20].into_iter().chain([0xDE00]).collect();
     for (core1_runs, core) in [(false, 0usize), (true, 0), (true, 1)] {
@@ -5552,7 +5551,7 @@ fn fused_dual_counts_exiting_tick_once() {
 
 #[test]
 fn fused_dual_mpu_policy() {
-    use essiun_rp2350::mpu::{ctrl, reg as mr};
+    use mimop_rp2350::mpu::{ctrl, reg as mr};
     for protected in 0..2 {
         for negative in [false, true] {
             let make = || {
@@ -5643,7 +5642,7 @@ fn fused_dual_lazy_fp() {
                         &mut s.scs1
                     };
                     scs.write(0xd88, 0x00f0_0000);
-                    scs.activate_lazy_fp(0x2003_0000, essiun_rp2350::scs::fpccr::HFRDY);
+                    scs.activate_lazy_fp(0x2003_0000, mimop_rp2350::scs::fpccr::HFRDY);
                     cpu(s, fp_core).reg.s[1] = 0x3f80_0000;
                 },
             )
@@ -5653,7 +5652,7 @@ fn fused_dual_lazy_fp() {
         s.run_until(Tick(40));
         assert!(s.fused_dual_ticks() > 10);
         let scs = if fp_core == 0 { &s.scs0 } else { &s.scs1 };
-        assert_eq!(scs.fpccr() & essiun_rp2350::scs::fpccr::LSPACT, 0);
+        assert_eq!(scs.fpccr() & mimop_rp2350::scs::fpccr::LSPACT, 0);
     }
 }
 
@@ -5727,7 +5726,7 @@ fn fused_dual_core0_halt_skips_core1() {
         let halt = fused_prefix(vec![0xbe00]); // BKPT halts even under Deliver.
         let store = fused_prefix(vec![0x6008, 0xe7fe]);
         dual(&halt, &store, |s| {
-            s.set_fault_policy(essiun_rp2350::system::FaultPolicy::Deliver);
+            s.set_fault_policy(mimop_rp2350::system::FaultPolicy::Deliver);
             cpu(s, 1).reg.r[0] = 42;
             cpu(s, 1).reg.r[1] = 0x2001_0000;
         })
@@ -5748,7 +5747,7 @@ fn fused_dual_core1_halt_keeps_core0_store() {
         let halt = fused_prefix(vec![0xbe00]);
         let store = fused_prefix(vec![0x6008, 0xe7fe]);
         dual(&store, &halt, |s| {
-            s.set_fault_policy(essiun_rp2350::system::FaultPolicy::Deliver);
+            s.set_fault_policy(mimop_rp2350::system::FaultPolicy::Deliver);
             cpu(s, 0).reg.r[0] = 42;
             cpu(s, 0).reg.r[1] = 0x2001_0000;
         })
@@ -5780,7 +5779,7 @@ fn fetch_window_sees_repeated_instruction_rewrites() {
 
 #[test]
 fn fetch_window_crosses_per_core_region_boundaries() {
-    use essiun_rp2350::mpu::{ctrl, reg as mr};
+    use mimop_rp2350::mpu::{ctrl, reg as mr};
     for dual_core in [false, true] {
         for xn in [false, true] {
             let make = || {
@@ -5830,7 +5829,7 @@ fn fetch_window_crosses_per_core_region_boundaries() {
 
 #[test]
 fn wide_fetch_crosses_mpu_region_boundary() {
-    use essiun_rp2350::{
+    use mimop_rp2350::{
         mpu::{ctrl, reg as mr},
         scs::cfsr,
     };
@@ -5918,7 +5917,7 @@ fn fused_fp_ready_memory_fault_and_initial_gate_rollback() {
 
 #[test]
 fn narrow_branch_at_last_executable_halfword() {
-    use essiun_rp2350::mpu::{ctrl, reg};
+    use mimop_rp2350::mpu::{ctrl, reg};
     for mpu_cut in [false, true] {
         let make = || {
             single(&[], |s| {
@@ -6028,7 +6027,7 @@ fn data_access_memory_edges() {
     assert_eq!(reg(&mut s, 0, 7), 0x3210);
 
     let s = run(&[0xe9d3, 0x6700, 0xe7fe]); // misaligned ldrd
-    assert_ne!(s.scs0.cfsr() & essiun_rp2350::scs::cfsr::UNALIGNED, 0);
+    assert_ne!(s.scs0.cfsr() & mimop_rp2350::scs::cfsr::UNALIGNED, 0);
 
     // This pins the current halt on a ROM store, a known gap. Real hardware
     // would raise a precise BusFault or ignore the write. Update the
@@ -6061,7 +6060,7 @@ fn compare_far_targets(make: impl Fn() -> Rp2350System, d: u64) {
 fn watchdog_expiry_bounds_quiet_windows() {
     const DEADLINE: u64 = 10 * 150;
     let arm = |sys: &mut Rp2350System| {
-        use essiun_rp2350::sysctrl;
+        use mimop_rp2350::sysctrl;
         sysctrl::write(&mut sys.periph, 0x400d_8004, 10, WriteKind::Normal, 0);
         sysctrl::write(&mut sys.periph, 0x4010_8030, 1, WriteKind::Set, 0);
         sysctrl::write(&mut sys.periph, 0x400d_8000, 1 << 30, WriteKind::Set, 0);
@@ -6103,7 +6102,7 @@ fn watchdog_reset_restarts_core1_identically_in_batch() {
     const DEADLINE: u64 = 1500;
     let make = || {
         dual(&COUNTER, &COUNTER, |sys| {
-            use essiun_rp2350::sysctrl;
+            use mimop_rp2350::sysctrl;
             sysctrl::write(&mut sys.periph, 0x4001_8008, 1 << 24, WriteKind::Normal, 0);
             sysctrl::write(&mut sys.periph, 0x400d_8004, 10, WriteKind::Normal, 0);
             sysctrl::write(&mut sys.periph, 0x4010_8030, 1, WriteKind::Set, 0);
@@ -6241,7 +6240,7 @@ fn long_window_dual_wfi_timer_irq_matches_step_one() {
 /// exception-stacked). The ref-clock variant uses a shorter reload to keep
 /// the stepped reference quick in debug builds.
 fn systick_busy_loop(clksource: bool) -> (Rp2350System, u64) {
-    use essiun_rp2350::systick::{SYST_CSR, SYST_RVR, csr};
+    use mimop_rp2350::systick::{SYST_CSR, SYST_RVR, csr};
     let rvr = if clksource { 9_999 } else { 199 };
     let mut sys = single(&COUNTER, |sys| {
         cpu(sys, 0).reg.r[5] = 0;
@@ -6271,7 +6270,7 @@ fn long_window_systick_busy_loop_matches_step_one() {
 
 #[test]
 fn long_window_paced_uart_arrival_matches_step_one() {
-    use essiun_core::board::UartRxAccept;
+    use mimop_core::board::UartRxAccept;
     let mut sys = single(&COUNTER, |_| {});
     sys.periph.uart0.write(0x030, 0x201); // UARTEN | RXE
     sys.set_uart_rx_baud_override(0, Some(115_200));
@@ -6389,7 +6388,7 @@ fn uart_mis_asserted_before_first_window_matches_step_one() {
 
 #[test]
 fn sdk_uart_rx_handler_echo_matches_step_one() {
-    let Some(fw) = essiun_testkit::firmware::build_pico_sdk_rp2350(env!("CARGO_MANIFEST_DIR"))
+    let Some(fw) = mimop_testkit::firmware::build_pico_sdk_rp2350(env!("CARGO_MANIFEST_DIR"))
     else {
         return;
     };
@@ -6422,7 +6421,7 @@ fn sdk_uart_rx_handler_echo_matches_step_one() {
 /// dropping `due = due.min(rx_due)` moves the transfer (and its SRAM write).
 #[test]
 fn long_window_uart_rx_dreq_dma_matches_step_one() {
-    use essiun_core::board::UartRxAccept;
+    use mimop_core::board::UartRxAccept;
     let build = || {
         let mut sys = single(&COUNTER, |_| {});
         sys.periph.uart0.write(0x030, 0x201); // UARTEN | RXE
@@ -6776,7 +6775,7 @@ const CALL_TREE: [u16; 16] = [
 
 #[test]
 fn blocks_call_recursive_psp_frame() {
-    use essiun_rp2350::systick::{SYST_CSR, SYST_RVR, csr};
+    use mimop_rp2350::systick::{SYST_CSR, SYST_RVR, csr};
     const PSP: u32 = 0x2003_0000;
     // Each call saves its depth in a local slot and reloads it after recursion.
     let code = [
@@ -6836,7 +6835,7 @@ fn rearming_alarm(s: &mut Rp2350System, first_us: u32) {
 
 #[test]
 fn blocks_call_tree_irq_deadlines() {
-    use essiun_rp2350::systick::{SYST_CSR, SYST_RVR, csr};
+    use mimop_rp2350::systick::{SYST_CSR, SYST_RVR, csr};
     for reload in [5, 11, 23, 37] {
         // Every period (RVR + 1) divides 456. Observe r3 before exception return restores it.
         let mut s = block_case(
@@ -6903,7 +6902,7 @@ fn blocks_call_blx_alternating_targets() {
 
 #[test]
 fn blocks_chain_mpu_store() {
-    use essiun_rp2350::scs::cfsr;
+    use mimop_rp2350::scs::cfsr;
     let mut capped = vec![0x3401; 17];
     capped.extend([0x6008, 0xe7ec]);
     let callee = [
@@ -6964,7 +6963,7 @@ fn blocks_call_it_predicated_calls_and_returns() {
 
 #[test]
 fn blocks_call_thread_high_targets() {
-    use essiun_rp2350::scs::cfsr;
+    use mimop_rp2350::scs::cfsr;
     // single() lacks RomFlash's Security Extension, so Handler-mode
     // 0xffff_ffa0..=0xffff_ffbf cannot trigger the non-secure return path.
     for bx in [0x4770, 0x4718] {
@@ -6996,7 +6995,7 @@ fn blocks_call_thread_high_targets() {
 
 #[test]
 fn blocks_call_even_stack_targets() {
-    use essiun_rp2350::scs::cfsr;
+    use mimop_rp2350::scs::cfsr;
     // Only the PC slot is even, so reading r4's slot as PC would miss INVSTATE.
     for (tail, stack) in [
         (&[0xbd00][..], &[0, 0x2000][..]),
@@ -7098,7 +7097,7 @@ fn blocks_call_handler_exception_return() {
 
 #[test]
 fn blocks_call_faults() {
-    use essiun_rp2350::scs::cfsr;
+    use mimop_rp2350::scs::cfsr;
     // A nine-word PUSH crosses the limit while the eight-word fault frame fits.
     for (tail, fault) in [
         (&[0xe92d, 0x40ff][..], cfsr::STKOF),
@@ -7452,7 +7451,7 @@ fn blocks_reenter_delay_after_it_groups_and_a_short_call() {
 
 #[test]
 fn blocks_countdown_systick_matches_step_one() {
-    use essiun_rp2350::systick::{SYST_CSR, SYST_RVR, csr};
+    use mimop_rp2350::systick::{SYST_CSR, SYST_RVR, csr};
     // blink_sio delay with a handler that preserves the interrupted r2 in r5.
     let make = || {
         single(&[0xf240, 0x02c8, 0x3a01, 0xd1fd, 0x3401, 0xe7f9], |s| {
@@ -7470,7 +7469,7 @@ fn blocks_countdown_systick_matches_step_one() {
 
 #[test]
 fn blocks_it_systick_resumes_mid_group() {
-    use essiun_rp2350::systick::{SYST_CSR, SYST_RVR, csr};
+    use mimop_rp2350::systick::{SYST_CSR, SYST_RVR, csr};
     // The first 32-tick period ends four instructions into a seven-tick loop.
     let make = || {
         single(
@@ -7794,7 +7793,7 @@ fn blocks_mpu_store() {
             16,
         );
         assert_eq!(
-            s.scs0.cfsr() & essiun_rp2350::scs::cfsr::DACCVIOL != 0,
+            s.scs0.cfsr() & mimop_rp2350::scs::cfsr::DACCVIOL != 0,
             denied
         );
         assert_eq!(s.bus.sram().as_slice()[0x100], if denied { 0 } else { 123 });
@@ -7817,7 +7816,7 @@ fn blocks_unprivileged_store_keeps_mpu_override() {
     );
     // One ADD before the fault, then the zero-filled handler runs as a block.
     assert_eq!(s.block_ticks(), 1 + 8);
-    assert_ne!(s.scs0.cfsr() & essiun_rp2350::scs::cfsr::DACCVIOL, 0);
+    assert_ne!(s.scs0.cfsr() & mimop_rp2350::scs::cfsr::DACCVIOL, 0);
 }
 
 #[test]
@@ -7899,7 +7898,7 @@ fn blocks_memory_loop_irq_and_wfi() {
 
 #[test]
 fn blocks_alignment_fault_inside_mixed_block() {
-    use essiun_rp2350::scs::cfsr;
+    use mimop_rp2350::scs::cfsr;
     for transfer in [
         &[0xc90c][..],
         &[0xc10c],
@@ -8006,7 +8005,7 @@ fn blocks_ready_fp_and_nocp() {
             // Only the zero-filled handler is runnable with CP10 disabled.
             let s = block_case(make, 12);
             assert_eq!(s.block_ticks(), 8);
-            assert_ne!(s.scs0.cfsr() & essiun_rp2350::scs::cfsr::NOCP, 0);
+            assert_ne!(s.scs0.cfsr() & mimop_rp2350::scs::cfsr::NOCP, 0);
         }
     }
     // VCMP, VMRS APSR_nzcv, BNE.
@@ -8327,7 +8326,7 @@ fn blocks_sleep_and_events() {
 
 #[test]
 fn blocks_irq_deadlines_and_handler_bl() {
-    use essiun_rp2350::systick::{SYST_CSR, SYST_RVR, csr};
+    use mimop_rp2350::systick::{SYST_CSR, SYST_RVR, csr};
     for (systick, code) in [
         (true, &ALU_LOOP[..]),
         (false, &ALU_LOOP[..]),
@@ -8545,7 +8544,7 @@ fn blocks_cross_pio_before_fault_or_code_write() {
         );
         assert!(s.block_ticks() >= 32);
         assert_eq!(
-            s.scs0.cfsr() & essiun_rp2350::scs::cfsr::UNALIGNED != 0,
+            s.scs0.cfsr() & mimop_rp2350::scs::cfsr::UNALIGNED != 0,
             op == 0xc960
         );
     }
@@ -8710,7 +8709,7 @@ fn blocks_stop_during_pio_delay() {
         );
         assert!(s.block_ticks() >= 15);
         assert_eq!(
-            s.scs0.cfsr() & essiun_rp2350::scs::cfsr::UNALIGNED != 0,
+            s.scs0.cfsr() & mimop_rp2350::scs::cfsr::UNALIGNED != 0,
             op == 0xc960
         );
         assert_eq!(reg(&mut s, 0, 3), 1);
@@ -8925,7 +8924,7 @@ fn dma_lag_exception_entry() {
 
 #[test]
 fn dma_lag_systick() {
-    use essiun_rp2350::systick::{SYST_CSR, SYST_RVR, csr};
+    use mimop_rp2350::systick::{SYST_CSR, SYST_RVR, csr};
     let make = || {
         let mut s = lagging_copy(0x2000_3000);
         load(&COUNTER, 0x2000_0000, &mut s);
@@ -9225,7 +9224,7 @@ fn dual_one_awake_dma_lag_irq() {
 
 #[test]
 fn dual_one_awake_dma_lag_systick() {
-    use essiun_rp2350::systick::{SYST_CSR, SYST_RVR, csr};
+    use mimop_rp2350::systick::{SYST_CSR, SYST_RVR, csr};
     let mut s = check_core1_dma_lag(|| {
         let mut s = dual_one_awake_copy(0x2000_3000);
         load(&[0x3501, 0x4770], 0x2000_0200, &mut s);
@@ -9653,7 +9652,7 @@ fn quantum_random(seed: &mut u32) -> u32 {
 }
 
 fn quantum_firmware(name: &str, horizon: u64) {
-    use essiun_testkit::firmware::{build_m33_asm, build_m33_c};
+    use mimop_testkit::firmware::{build_m33_asm, build_m33_c};
     let dir = env!("CARGO_MANIFEST_DIR");
     let elf = if name == "dualcore_idle" {
         build_m33_asm(dir, name)
@@ -9845,7 +9844,7 @@ fn dual_quantum_fifo_handshake() {
 
 #[test]
 fn systick_wfe_loop_matches_step_one() {
-    use essiun_rp2350::systick::{SYST_CSR, SYST_RVR, csr};
+    use mimop_rp2350::systick::{SYST_CSR, SYST_RVR, csr};
     for mpu in [false, true] {
         for unprivileged in [false, true] {
             for dual_core in [false, true] {
@@ -9948,7 +9947,7 @@ fn sevonpend_shared_timer_alarm() {
 
 #[test]
 fn sevonpend_masked_systick() {
-    use essiun_rp2350::systick::{SYST_CSR, SYST_RVR, csr};
+    use mimop_rp2350::systick::{SYST_CSR, SYST_RVR, csr};
     let make = || {
         dual(&COUNTER, &[0xbf20, 0xe7fe], |s| {
             cpu(s, 1).reg.primask = true;
@@ -10051,13 +10050,13 @@ fn primask_keeps_wfe_asleep_until_peer_sev() {
 
 #[test]
 fn sleeponexit_periodic_systick_matches_step_one() {
-    use essiun_rp2350::systick::{SYST_CSR, SYST_RVR, csr};
+    use mimop_rp2350::systick::{SYST_CSR, SYST_RVR, csr};
     for peer in [false, true] {
         let make = || {
             let thread = [0x6001, 0x3501, 0xe7fd];
             let setup = |s: &mut Rp2350System| {
                 cpu(s, 0).reg.r[0] = 0xe000_ed10;
-                cpu(s, 0).reg.r[1] = essiun_rp2350::scs::scr::SLEEPONEXIT;
+                cpu(s, 0).reg.r[1] = mimop_rp2350::scs::scr::SLEEPONEXIT;
                 s.scs0.systick_write(SYST_RVR, 31, 0);
                 s.scs0
                     .systick_write(SYST_CSR, csr::ENABLE | csr::TICKINT | csr::CLKSOURCE, 0);

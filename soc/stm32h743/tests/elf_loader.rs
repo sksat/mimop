@@ -1,5 +1,5 @@
-use essiun_core::state::SaveState;
-use essiun_stm32h743::{elf::ElfError, memory_map::*, system::Stm32h743System};
+use mimop_core::state::SaveState;
+use mimop_stm32h743::{elf::ElfError, memory_map::*, system::Stm32h743System};
 fn image(base: u32) -> Vec<u8> {
     let mut elf = vec![0; 116];
     elf[..7].copy_from_slice(b"\x7fELF\x01\x01\x01");
@@ -115,7 +115,7 @@ fn one_load_segment_spans_all_d2_banks() {
 
 #[test]
 fn package_survives_load_and_restore() {
-    use essiun_stm32h743::{Config, Package, Part};
+    use mimop_stm32h743::{Config, Package, Part};
     let mut s = Stm32h743System::with_config(Config {
         part: Part::H753,
         package: Package::Tfbga240,

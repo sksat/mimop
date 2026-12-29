@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
-//! essiun test code for Tock process isolation.
+//! mimop test code for Tock process isolation.
 
 #![no_main]
 #![no_std]

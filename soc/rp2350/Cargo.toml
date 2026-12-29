@@ -1,5 +1,5 @@
 [package]
-name = "essiun-rp2350"
+name = "mimop-rp2350"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -8,8 +8,8 @@ authors.workspace = true
 repository.workspace = true
 homepage.workspace = true
 readme.workspace = true
-documentation = "https://docs.rs/essiun-rp2350"
-description = "RP2350 SoC emulator (dual Cortex-M33) for the essiun emulator; the Hazard3 RISC-V cores are not yet supported"
+documentation = "https://docs.rs/mimop-rp2350"
+description = "RP2350 SoC emulator (dual Cortex-M33) for the mimop emulator; the Hazard3 RISC-V cores are not yet supported"
 keywords = ["rp2350", "raspberry-pi-pico", "cortex-m33", "cortex-m", "emulator"]
 categories = ["emulators", "embedded"]
 # Ship the library sources only. Tests, benches and fixtures stay in the
@@ -22,15 +22,15 @@ include = ["/src/**/*.rs", "/Cargo.toml", "/README.md", "/LICENSE"]
 # Enable instruction-level ProfileCounters increments on the step_one
 # hot path. Off by default — the counters always exist and `profile_json`
 # always returns a populated schema, but the per-step increments compile
-# to no-ops without this feature. Mirrors `essiun-rp2040`.
-profile = ["essiun-core/profile"]
+# to no-ops without this feature. Mirrors `mimop-rp2040`.
+profile = ["mimop-core/profile"]
 
 [dependencies]
-essiun-core = { path = "../../core", version = "0.1.0" }
-essiun-cortex-m = { path = "../../cpu/cortex-m", version = "0.1.0" }
-essiun-peripheral-ip = { path = "../../peripheral-ip", version = "0.1.0" }
-essiun-rp-common = { path = "../rp-common", version = "0.1.0" }
-essiun-hazard3 = { path = "../../cpu/hazard3", version = "0.1.0" }
+mimop-core = { path = "../../core", version = "0.1.0" }
+mimop-cortex-m = { path = "../../cpu/cortex-m", version = "0.1.0" }
+mimop-peripheral-ip = { path = "../../peripheral-ip", version = "0.1.0" }
+mimop-rp-common = { path = "../rp-common", version = "0.1.0" }
+mimop-hazard3 = { path = "../../cpu/hazard3", version = "0.1.0" }
 object = { version = "0.38", default-features = false, features = ["read", "elf"] }
 sha2 = { workspace = true }
 serde_json = { workspace = true }
@@ -38,8 +38,8 @@ serde = { workspace = true }
 postcard = { workspace = true }
 
 [dev-dependencies]
-essiun-cortex-m = { path = "../../cpu/cortex-m", version = "0.1.0", features = ["test-support"] }
-essiun-testkit = { path = "../../testkit" }
+mimop-cortex-m = { path = "../../cpu/cortex-m", version = "0.1.0", features = ["test-support"] }
+mimop-testkit = { path = "../../testkit" }
 proptest = { workspace = true }
 num-bigint = "0.5"
 toml = { workspace = true }

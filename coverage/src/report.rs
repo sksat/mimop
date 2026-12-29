@@ -58,7 +58,7 @@ pub fn top(collector: &Collector, limit: usize) -> String {
 mod tests {
     use super::*;
     use crate::{CodeImage, FirmwareInfo, Isa, Symbols};
-    use essiun_core::exec_observe::ExecObserver;
+    use mimop_core::exec_observe::ExecObserver;
 
     #[test]
     fn formats_exact_top_table() {

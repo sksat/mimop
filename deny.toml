@@ -1,13 +1,13 @@
 # cargo-deny configuration — license / supply-chain gate for release.
 # Run: cargo deny check
-# All essiun crates and every dependency must resolve to a license in the
-# allow-list below. essiun itself ships under MPL-2.0.
+# All mimop crates and every dependency must resolve to a license in the
+# allow-list below. mimop itself ships under MPL-2.0.
 
 [licenses]
 # Confidence required when inferring a license from a LICENSE file.
 confidence-threshold = 0.8
 # Licenses explicitly allowed in the dependency tree. Every entry is an
-# OSI-approved permissive license, or MPL-2.0 (essiun's own license).
+# OSI-approved permissive license, or MPL-2.0 (mimop's own license).
 allow = [
     "MIT",
     "Apache-2.0",
@@ -34,8 +34,8 @@ ignore = [
     # never in a default build. Not a security vulnerability.
     "RUSTSEC-2025-0141",
     # chrono is unmaintained (advisory published 2026). It is pulled in only
-    # transitively: essiun-core -> defmt-decoder 1.1.0 -> cbor-edn -> chrono.
-    # essiun never handles dates or times through it. Not a security
+    # transitively: mimop-core -> defmt-decoder 1.1.0 -> cbor-edn -> chrono.
+    # mimop never handles dates or times through it. Not a security
     # vulnerability; drop this entry once defmt-decoder no longer depends on
     # chrono.
     "RUSTSEC-2026-0543",

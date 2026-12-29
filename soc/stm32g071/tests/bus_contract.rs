@@ -1,5 +1,5 @@
-use essiun_core::bus::{AccessWidth, BusAccessKind, BusAccessor, BusError};
-use essiun_stm32g071::bus::Stm32g071Bus;
+use mimop_core::bus::{AccessWidth, BusAccessKind, BusAccessor, BusError};
+use mimop_stm32g071::bus::Stm32g071Bus;
 
 #[test]
 fn dma2_is_unmapped_on_g071() {
@@ -150,7 +150,7 @@ fn pwr_and_syscfg_reset_restore_power_on_state() {
 
 #[test]
 fn peek_does_not_consume_usart_rx_data() {
-    use essiun_core::time::Tick;
+    use mimop_core::time::Tick;
     let mut b = Stm32g071Bus::new(None);
     b.write32(&(), 0x4002_103c, 1 << 17).unwrap();
     b.write32(&(), 0x4000_440c, 16).unwrap();

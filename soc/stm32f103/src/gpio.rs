@@ -1,5 +1,5 @@
 //! LQFP48 bonding (DS5319 Table 5) and GPIO reset state (RM0008 Rev 21 §9.2).
-pub use essiun_st_ip::{gpio::PinDrive, gpio_f1::*};
+pub use mimop_st_ip::{gpio::PinDrive, gpio_f1::*};
 pub type GpioPort = GpioF1Port<PortId>;
 /// Available GPIO port.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]

@@ -1,5 +1,5 @@
-// Pico s3.c: essiun run s3.elf --scenario examples/scenarios/s3_adc_uart.ts
-import type { Scenario } from "essiun-scenario";
+// Pico s3.c: mimop run s3.elf --scenario examples/scenarios/s3_adc_uart.ts
+import type { Scenario } from "mimop-scenario";
 export default async function (s: Scenario<"pico">) {
   await s.wait(s.uart(0).line("ready"), { within: "1s" });
   await Promise.all([

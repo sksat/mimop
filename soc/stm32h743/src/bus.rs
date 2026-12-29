@@ -8,7 +8,7 @@ pub mod eth;
 pub mod fmc;
 mod mdma;
 pub mod rng;
-use essiun_st_ip::{dma::Dma, dmamux::Dmamux};
+use mimop_st_ip::{dma::Dma, dmamux::Dmamux};
 mod lifecycle;
 mod power;
 use crate::sleep::PowerState;
@@ -33,11 +33,11 @@ use crate::{
     usart::{self, Usart, UsartId},
 };
 use crate::{i2c::I2cId, spi::SpiId};
-use essiun_core::{
+use mimop_core::{
     bus::{AccessWidth, BusAccessKind, BusAccessor, BusError},
     time::Tick,
 };
-use essiun_stm32_mainline::bus::PollBus;
+use mimop_stm32_mainline::bus::PollBus;
 
 fn access_lanes(address: u32, width: AccessWidth) -> (usize, u32) {
     let byte_count = match width {
@@ -129,7 +129,7 @@ pub struct Stm32h743Bus {
     #[serde(skip)]
     dma_servicing: bool,
     pub(crate) tim: [Tim; 14],
-    timer_requests: essiun_st_ip::tim::TimDmaRequests<14>,
+    timer_requests: mimop_st_ip::tim::TimDmaRequests<14>,
     #[serde(skip)]
     routes: timers::Routes,
     #[serde(skip)]
@@ -154,7 +154,7 @@ pub struct Stm32h743Bus {
     pd8_tx: Option<Vec<usart::TxFrame>>,
     now: Tick,
     #[serde(rename = "unsupported")]
-    attention: essiun_core::op_limits::BusAttention,
+    attention: mimop_core::op_limits::BusAttention,
     #[serde(skip)]
     deadline: std::cell::Cell<Option<Option<Tick>>>,
 }
@@ -556,7 +556,7 @@ impl Stm32h743Bus {
         self.attention.pending()
     }
 
-    pub(crate) fn attention_mut(&mut self) -> &mut essiun_core::op_limits::BusAttention {
+    pub(crate) fn attention_mut(&mut self) -> &mut mimop_core::op_limits::BusAttention {
         &mut self.attention
     }
 

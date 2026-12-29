@@ -1,6 +1,6 @@
 //! Instruction-boundary semihosting hook for the ARM cores.
 use crate::system::Rp2040System;
-use essiun_core::{
+use mimop_core::{
     debug::{CoreId, DebugTarget},
     semihosting::SemihostTarget,
 };
@@ -66,7 +66,7 @@ impl SemihostTarget for Rp2040System {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use essiun_core::{
+    use mimop_core::{
         rtt_poller::RttMemory,
         semihosting::{Action, Semihost},
         time::Tick,

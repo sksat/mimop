@@ -1,11 +1,11 @@
-use essiun_blue_pill::BluePillSystem;
-use essiun_core::{
+use mimop_blue_pill::BluePillSystem;
+use mimop_core::{
     board::{BoardSystem, LedStates},
     board_io::{BoardInput, BoardSignals},
     time::Tick,
 };
-use essiun_stm32f103::{gpio::PortId, usart::UsartId};
-use essiun_testkit::{
+use mimop_stm32f103::{gpio::PortId, usart::UsartId};
+use mimop_testkit::{
     firmware::build_m3_asm,
     firmware_pins::{KnownBuild, check},
 };
@@ -202,7 +202,7 @@ fn adc_monitor_tracks_pa0() {
 
 #[test]
 fn pwm_and_dma_replay() {
-    use essiun_core::state::SaveState;
+    use mimop_core::state::SaveState;
     for name in ["tim_pwm", "dma_uart", "adc_demo"] {
         let Some(elf) = build_m3_asm(env!("CARGO_MANIFEST_DIR"), name) else {
             return;

@@ -1,6 +1,6 @@
 //! F411 pin alternate functions (DS10314 Table 9).
 use crate::{gpio::PortId, usart::UsartId};
-pub use essiun_core::bus_device::BusSignal;
+pub use mimop_core::bus_device::BusSignal;
 #[derive(Clone, Copy, PartialEq, Eq)]
 /// USART signal direction.
 pub enum Signal {

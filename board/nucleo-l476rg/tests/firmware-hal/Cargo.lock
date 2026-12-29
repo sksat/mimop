@@ -117,20 +117,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "essiun-test-fw-l476-hal"
-version = "0.1.0"
-dependencies = [
- "cortex-m",
- "cortex-m-rt",
- "nb 1.1.0",
- "panic-halt",
- "panic-rtt-target",
- "panic-semihosting",
- "rtt-target",
- "stm32l4xx-hal",
-]
-
-[[package]]
 name = "fugit"
 version = "0.3.9"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -144,6 +130,20 @@ name = "gcd"
 version = "2.3.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "1d758ba1b47b00caf47f24925c0074ecb20d6dfcffe7f6d53395c0465674841a"
+
+[[package]]
+name = "mimop-test-fw-l476-hal"
+version = "0.1.0"
+dependencies = [
+ "cortex-m",
+ "cortex-m-rt",
+ "nb 1.1.0",
+ "panic-halt",
+ "panic-rtt-target",
+ "panic-semihosting",
+ "rtt-target",
+ "stm32l4xx-hal",
+]
 
 [[package]]
 name = "nb"

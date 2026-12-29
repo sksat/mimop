@@ -12,9 +12,9 @@
 //! `fp_context.s` firmware, which programs the registers through the CPU
 //! bus and observes the behaviour across SVC handlers.
 
-use essiun_rp2350::cpu::CpuState;
-use essiun_rp2350::scs::{OFFSET_FPCCR, OFFSET_FPDSCR, fpccr};
-use essiun_rp2350::system::{CpuCore, FaultPolicy, Rp2350System};
+use mimop_rp2350::cpu::CpuState;
+use mimop_rp2350::scs::{OFFSET_FPCCR, OFFSET_FPDSCR, fpccr};
+use mimop_rp2350::system::{CpuCore, FaultPolicy, Rp2350System};
 use object::{Object, ObjectSymbol};
 use std::collections::HashMap;
 
@@ -213,9 +213,9 @@ fn symbols(elf: &[u8]) -> HashMap<String, u32> {
 #[test]
 fn asm_firmware_fp_context_creation() {
     let Some(elf) =
-        essiun_testkit::firmware::build_m33_asm(env!("CARGO_MANIFEST_DIR"), "fp_context")
+        mimop_testkit::firmware::build_m33_asm(env!("CARGO_MANIFEST_DIR"), "fp_context")
     else {
-        essiun_testkit::toolchain::require_toolchain_or_skip(
+        mimop_testkit::toolchain::require_toolchain_or_skip(
             "arm-none-eabi toolchain not available",
         );
         return;

@@ -2,8 +2,8 @@
 //! decode path (SystemBus route_read32 / route_write32) for both SPI blocks,
 //! including the SSPDR side-effect read and IRQ settling into the NVIC.
 
-use essiun_rp2040::spi::{SPI0_BASE, SPI1_BASE};
-use essiun_rp2040::system::Rp2040System;
+use mimop_rp2040::spi::{SPI0_BASE, SPI1_BASE};
+use mimop_rp2040::system::Rp2040System;
 
 /// Load Thumb halfwords into SRAM and set PC/SP.
 fn load(sys: &mut Rp2040System, pc: u32, code: &[u16]) {

@@ -8,10 +8,10 @@ use crate::pcap::{Packet, Writer};
 use crate::replay::{AppliedLog, ApplyOutcome, ResolvedEvent, apply};
 use crate::session::{PACKET_SOURCE, Session};
 use crate::time::Timeline;
-use essiun_core::board::{BoardControl, BoardSystem};
-use essiun_core::board_io::{BoardInput, BoardSignals, InputError};
-use essiun_core::ethernet::EthernetHost;
-use essiun_core::time::Tick;
+use mimop_core::board::{BoardControl, BoardSystem};
+use mimop_core::board_io::{BoardInput, BoardSignals, InputError};
+use mimop_core::ethernet::EthernetHost;
+use mimop_core::time::Tick;
 use std::borrow::Cow;
 use std::io::Write;
 

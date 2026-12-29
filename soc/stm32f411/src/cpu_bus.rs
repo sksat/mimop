@@ -1,7 +1,7 @@
 use crate::bus::Stm32f411Bus;
 
 /// CPU memory view with PPB and bit-band mapping.
-pub type CpuBus<'a> = essiun_stm32_mainline::cpu_bus::CpuBus<'a, Stm32f411Bus>;
+pub type CpuBus<'a> = mimop_stm32_mainline::cpu_bus::CpuBus<'a, Stm32f411Bus>;
 
 #[cfg(test)]
 #[path = "../../stm32-mainline/tests/support/sram.rs"]
@@ -12,7 +12,7 @@ mod tests {
     use super::*;
     use crate::memory_map as m;
     use crate::scs::Scs;
-    use essiun_core::{bus::BusAccessor, time::Tick};
+    use mimop_core::{bus::BusAccessor, time::Tick};
 
     #[test]
     fn architectural_sysreg_read_keeps_batch_bookkeeping_clear() {

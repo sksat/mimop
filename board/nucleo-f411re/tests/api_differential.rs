@@ -1,7 +1,7 @@
-use essiun_core::board_io::BoardInput;
-use essiun_core::state::SaveState;
-use essiun_nucleo_f411re::NucleoF411reSystem;
-use essiun_testkit::board_diff::{self, Config, Op};
+use mimop_core::board_io::BoardInput;
+use mimop_core::state::SaveState;
+use mimop_nucleo_f411re::NucleoF411reSystem;
+use mimop_testkit::board_diff::{self, Config, Op};
 use proptest::prelude::*;
 
 #[derive(Clone, Debug)]
@@ -13,7 +13,7 @@ enum Ext {
 fn button(
     board: &mut NucleoF411reSystem,
     pressed: &Ext,
-    _: &mut Vec<essiun_core::debug::BreakpointId>,
+    _: &mut Vec<mimop_core::debug::BreakpointId>,
     fast: bool,
 ) {
     match pressed {
@@ -32,7 +32,7 @@ fn config() -> Option<Config<NucleoF411reSystem, Ext>> {
     let dir = env!("CARGO_MANIFEST_DIR");
     Some(Config {
         make: NucleoF411reSystem::new,
-        firmware: vec![essiun_testkit::firmware::build_m4_asm(dir, "hello")?],
+        firmware: vec![mimop_testkit::firmware::build_m4_asm(dir, "hello")?],
         ports: 1,
         probes: (0x2000_0000..0x2000_0020).collect(),
         final_ranges: vec![(0x2000_0000, 0x2000_0040)],

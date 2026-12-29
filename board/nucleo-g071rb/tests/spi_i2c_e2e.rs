@@ -1,12 +1,12 @@
-use essiun_core::board_io::BoardInput;
-use essiun_core::{assert_dsl::MemWidth, board::BoardSystem, state::SaveState, time::Tick};
-use essiun_nucleo_g071rb::NucleoG071rbSystem as Board;
-use essiun_stm32g071::{
+use mimop_core::board_io::BoardInput;
+use mimop_core::{assert_dsl::MemWidth, board::BoardSystem, state::SaveState, time::Tick};
+use mimop_nucleo_g071rb::NucleoG071rbSystem as Board;
+use mimop_stm32g071::{
     gpio::PortId,
     i2c::{I2cDeviceModel, I2cId::I2c1},
     spi::{SpiDeviceModel, SpiId::Spi1},
 };
-use essiun_testkit::firmware::build_m0plus_asm;
+use mimop_testkit::firmware::build_m0plus_asm;
 
 #[test]
 fn serial_firmware() {
@@ -161,8 +161,7 @@ fn device_resolution() {
 
 #[test]
 fn pin_routed_firmware() {
-    let Some(elf) =
-        essiun_testkit::firmware::build_m0plus_asm(env!("CARGO_MANIFEST_DIR"), "routed")
+    let Some(elf) = mimop_testkit::firmware::build_m0plus_asm(env!("CARGO_MANIFEST_DIR"), "routed")
     else {
         return;
     };
@@ -219,8 +218,7 @@ fn pin_routed_firmware() {
 
 #[test]
 fn losing_sda_before_stop_discards_the_page() {
-    let Some(elf) =
-        essiun_testkit::firmware::build_m0plus_asm(env!("CARGO_MANIFEST_DIR"), "routed")
+    let Some(elf) = mimop_testkit::firmware::build_m0plus_asm(env!("CARGO_MANIFEST_DIR"), "routed")
     else {
         return;
     };

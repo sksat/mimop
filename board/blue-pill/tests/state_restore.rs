@@ -1,10 +1,10 @@
-use essiun_blue_pill::BluePillSystem;
-use essiun_core::{board::BoardSystem, state::SaveState, time::Tick};
-use essiun_stm32f103::gpio::PortId;
+use mimop_blue_pill::BluePillSystem;
+use mimop_core::{board::BoardSystem, state::SaveState, time::Tick};
+use mimop_stm32f103::gpio::PortId;
 
 #[test]
 fn resume_mid_frame_and_mid_blink() {
-    let Some(elf) = essiun_testkit::firmware::build_m3_asm(env!("CARGO_MANIFEST_DIR"), "hello")
+    let Some(elf) = mimop_testkit::firmware::build_m3_asm(env!("CARGO_MANIFEST_DIR"), "hello")
     else {
         return;
     };
@@ -34,13 +34,13 @@ fn resume_mid_frame_and_mid_blink() {
 
 #[test]
 fn three_independent_uart_wires_survive_restore() {
-    use essiun_core::{
+    use mimop_core::{
         board::{BoardControl, UartRxAccept},
         board_io::{BoardInput, BoardSignals},
     };
-    use essiun_stm32f103::memory_map::{USART1_BASE, USART2_BASE, USART3_BASE};
+    use mimop_stm32f103::memory_map::{USART1_BASE, USART2_BASE, USART3_BASE};
 
-    let Some(elf) = essiun_testkit::firmware::build_m3_asm(env!("CARGO_MANIFEST_DIR"), "clock72")
+    let Some(elf) = mimop_testkit::firmware::build_m3_asm(env!("CARGO_MANIFEST_DIR"), "clock72")
     else {
         return;
     };

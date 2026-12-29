@@ -1,5 +1,5 @@
 //! ARMv7-M NVIC register state (DDI 0403E B3.4).
-use essiun_core::bus::BusError;
+use mimop_core::bus::BusError;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use std::{fmt::Debug, ops::Index, ops::IndexMut};
 
@@ -61,10 +61,10 @@ impl<const N: usize> NvicPriorities for [u8; N] {
     const LEN: usize = N;
     const ZERO: Self = [0; N];
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        essiun_core::state::array::serialize(self, serializer)
+        mimop_core::state::array::serialize(self, serializer)
     }
     fn deserialize<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        essiun_core::state::array::deserialize(deserializer)
+        mimop_core::state::array::deserialize(deserializer)
     }
 }
 

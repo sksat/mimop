@@ -1,12 +1,12 @@
 use common::*;
-use essiun_core::{
+use mimop_core::{
     assert_dsl::MemWidth,
     board::BoardSystem,
     board_io::{BoardInput, BoardSignals},
     state::SaveState,
     time::Tick,
 };
-use essiun_stm32h743::sleep::PowerState;
+use mimop_stm32h743::sleep::PowerState;
 mod common;
 
 const COUNT: u64 = 0x2400_0040;
@@ -61,7 +61,7 @@ fn firmware_stop_wakes_twice_with_exact_ticks() {
 #[test]
 fn firmware_stop_wake_matches_step_one_and_run_until() {
     let Some(elf) =
-        essiun_testkit::firmware::build_h743_asm(env!("CARGO_MANIFEST_DIR"), "stop_wake")
+        mimop_testkit::firmware::build_h743_asm(env!("CARGO_MANIFEST_DIR"), "stop_wake")
     else {
         return;
     };

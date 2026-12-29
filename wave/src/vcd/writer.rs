@@ -174,7 +174,7 @@ impl<W: Write> VcdWriter<W> {
         }
         writeln!(
             out,
-            "$version essiun {} $end\n$timescale {}{} $end\n$scope module {board} $end",
+            "$version mimop {} $end\n$timescale {}{} $end\n$scope module {board} $end",
             env!("CARGO_PKG_VERSION"),
             scale.number,
             scale.unit

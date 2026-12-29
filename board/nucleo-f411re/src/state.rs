@@ -1,11 +1,11 @@
 //! Nucleo-64 STM32F4 board state.
 use crate::{Nucleo64F4, NucleoProfile};
-use essiun_core::{
+use mimop_core::{
     board_io::GpioDrive,
     state::{SaveState, StateCodec, StateError, decode_state, encode_state_with},
 };
-use essiun_peripheral_ip::bus_wiring::PinWiring;
-use essiun_stm32f411::{state::Stm32f4State, system::Stm32f4System};
+use mimop_peripheral_ip::bus_wiring::PinWiring;
+use mimop_stm32f411::{state::Stm32f4State, system::Stm32f4System};
 
 #[derive(serde::Serialize, serde::Deserialize)]
 struct NucleoState<S> {
@@ -15,7 +15,7 @@ struct NucleoState<S> {
     host_adc: [Option<u32>; 16],
     button_pressed: bool,
     next_rx_start: u64,
-    devices: Vec<(essiun_core::bus_device::BusDeviceSpec, u8)>,
+    devices: Vec<(mimop_core::bus_device::BusDeviceSpec, u8)>,
 }
 
 impl<B: NucleoProfile> SaveState for Nucleo64F4<B> {
@@ -30,7 +30,7 @@ impl<B: NucleoProfile> SaveState for Nucleo64F4<B> {
             devices,
         } = self;
         encode_state_with(
-            essiun_core::state::StateMeta {
+            mimop_core::state::StateMeta {
                 id: B::ID,
                 variant: &[],
                 schema_version: B::SCHEMA_VERSION,
@@ -91,11 +91,11 @@ impl<B: NucleoProfile> Nucleo64F4<B> {
 mod format_tests {
     use super::*;
     use crate::{NucleoF411re, NucleoF411reSystem};
-    use essiun_core::state::{firmware_fingerprint, state_payload_bytes};
+    use mimop_core::state::{firmware_fingerprint, state_payload_bytes};
 
     #[test]
     fn inconsistent_device_state_is_rejected_atomically() {
-        use essiun_core::board_io::BoardInput;
+        use mimop_core::board_io::BoardInput;
         let mut source = NucleoF411reSystem::new();
         source
             .attach_bus_device(&"24c02,scl=PB8,sda=PB9".parse().unwrap())
@@ -129,7 +129,7 @@ mod format_tests {
         let mut source = NucleoF411reSystem::new();
         source.set_firmware_fingerprint(Some([7; 32]));
         let bytes = source.save_state().unwrap();
-        let header = essiun_core::state::peek_state_header(&bytes).unwrap();
+        let header = mimop_core::state::peek_state_header(&bytes).unwrap();
         assert_eq!(header.firmware_fingerprint, Some([7; 32]));
         let mut restored = NucleoF411reSystem::new();
         restored.restore_state(&bytes).unwrap();

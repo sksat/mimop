@@ -1,9 +1,9 @@
-use essiun_nucleo_g071rb::{
+use mimop_nucleo_g071rb::{
     BUTTON_PIN, BUTTON_SIGNAL, FIXED_PINS, LED_LABEL, LED_PIN, LED_SIGNAL, MCU_PACKAGE,
     MCU_USER_NAME, VCP_RX_LABEL, VCP_RX_PIN, VCP_RX_SIGNAL, VCP_TX_LABEL, VCP_TX_PIN,
     VCP_TX_SIGNAL,
 };
-use essiun_stm32g071::{
+use mimop_stm32g071::{
     bus::Stm32g071Bus,
     gpio::{GpioPortInstance, PortId},
 };
@@ -24,7 +24,7 @@ fn source(name: &str) -> Option<String> {
             if error.kind() == std::io::ErrorKind::NotFound
                 && !root.join(".git").exists()
                 && !root.join("LICENSE").exists()
-                && std::env::var_os("ESSIUN_REQUIRE_PIN_DATA").as_deref()
+                && std::env::var_os("MIMOP_REQUIRE_PIN_DATA").as_deref()
                     != Some(std::ffi::OsStr::new("1")) =>
         {
             None
@@ -206,7 +206,7 @@ fn nucleo_ioc_matches_board_wiring() {
 
 #[test]
 fn bus_alternate_functions_match_package() {
-    use essiun_core::bus_device::BusSignal::*;
+    use mimop_core::bus_device::BusSignal::*;
     let Some(package) = source("mcu/STM32G071R(6-8-B)Tx.xml") else {
         return;
     };
@@ -268,7 +268,7 @@ fn bus_alternate_functions_match_package() {
                 (Sda, "I2C", "SDA"),
             ] {
                 for id in 1..=2 {
-                    if let Some(af) = essiun_stm32g071::af::bus_af(port, pin, signal, id) {
+                    if let Some(af) = mimop_stm32g071::af::bus_af(port, pin, signal, id) {
                         assert!(bonded.contains(gpio.as_str()), "unbonded bus pad {gpio}");
                         model.insert((gpio.clone(), format!("{bus}{id}_{name}"), af));
                     }

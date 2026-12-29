@@ -1,10 +1,10 @@
-use essiun_core::board::{BoardControl, BoardSystem};
-use essiun_core::board_io::BoardInput;
-use essiun_core::time::Tick;
-use essiun_nucleo_g071rb::NucleoG071rbSystem;
-use essiun_stm32g071::gpio::PortId;
-use essiun_testkit::firmware::{G071HalElfs, build_g071_hal};
-use essiun_testkit::firmware_pins::{KnownBuild, check};
+use mimop_core::board::{BoardControl, BoardSystem};
+use mimop_core::board_io::BoardInput;
+use mimop_core::time::Tick;
+use mimop_nucleo_g071rb::NucleoG071rbSystem;
+use mimop_stm32g071::gpio::PortId;
+use mimop_testkit::firmware::{G071HalElfs, build_g071_hal};
+use mimop_testkit::firmware_pins::{KnownBuild, check};
 use std::sync::OnceLock;
 
 static FIRMWARE: OnceLock<Option<G071HalElfs>> = OnceLock::new();
@@ -150,9 +150,9 @@ fn hal_pwm_registers_before_breakpoint() {
     let mut b = board(&fw.pwm);
     b.run_until(Tick(10_000));
     let tim = &b.soc().bus().tim[0];
-    assert_eq!(tim.peek(essiun_stm32g071::tim::reg::ARR), 1599);
-    assert_eq!(tim.peek(essiun_stm32g071::tim::reg::CCR1), 799);
-    assert_eq!(tim.peek(essiun_stm32g071::tim::reg::CCR2), 399);
+    assert_eq!(tim.peek(mimop_stm32g071::tim::reg::ARR), 1599);
+    assert_eq!(tim.peek(mimop_stm32g071::tim::reg::CCR1), 799);
+    assert_eq!(tim.peek(mimop_stm32g071::tim::reg::CCR2), 399);
     pin(
         "g071 hal pwm",
         &fw.pwm,
@@ -162,8 +162,8 @@ fn hal_pwm_registers_before_breakpoint() {
 
 #[test]
 fn bus_i2c() {
-    use essiun_core::state::SaveState;
-    use essiun_stm32g071::i2c::{I2cDeviceModel, I2cId::I2c1, bit::*, reg};
+    use mimop_core::state::SaveState;
+    use mimop_stm32g071::i2c::{I2cDeviceModel, I2cId::I2c1, bit::*, reg};
     let Some(f) = firmware() else { return };
     let mut b = board(&f.i2c);
     b.attach_i2c_device(I2c1, I2cDeviceModel::register_file(0x3c));

@@ -1,8 +1,8 @@
 use crate::input::{Action, At, EthernetInput, InputEvent, InputScript, Level, PinRef};
 use crate::time::{Timeline, fs_to_tick_ceil};
-use essiun_core::board::{BoardControl, UartRxAccept};
-use essiun_core::board_io::{BoardInput, BoardSignals, InputCapabilities, InputError};
-use essiun_core::fault::Fault;
+use mimop_core::board::{BoardControl, UartRxAccept};
+use mimop_core::board_io::{BoardInput, BoardSignals, InputCapabilities, InputError};
+use mimop_core::fault::Fault;
 use std::collections::VecDeque;
 #[derive(Debug, Clone, PartialEq)]
 pub struct ResolvedEvent {
@@ -29,7 +29,7 @@ impl InputSchedule {
     pub fn validate(
         &self,
         caps: &InputCapabilities,
-        fault_caps: &essiun_core::fault::FaultCapabilities,
+        fault_caps: &mimop_core::fault::FaultCapabilities,
         names: &[String],
         board: &str,
         gpio_in: bool,
@@ -200,7 +200,7 @@ pub fn apply<B: BoardInput + BoardControl + BoardSignals + ?Sized>(
         Action::Adc { channel, volts } => board.set_adc_voltage(*channel, *volts)?,
         Action::Reset => board.reset()?,
         Action::Ethernet(input) => {
-            use essiun_core::ethernet::PushError;
+            use mimop_core::ethernet::PushError;
             let host = board
                 .ethernet()
                 .ok_or_else(|| InputError::Unsupported("Ethernet".into()))?;
@@ -234,14 +234,14 @@ fn apply_paced<B: BoardInput + BoardControl + BoardSignals + ?Sized>(
     port: u8,
     bytes: &[u8],
     baud: Option<u32>,
-    error: Option<essiun_core::fault::UartLineError>,
+    error: Option<mimop_core::fault::UartLineError>,
 ) -> Result<(), InputError> {
     if port >= 8 || board.input_capabilities().paced_uart_ports & (1 << port) == 0 {
         return Err(InputError::Unsupported(format!("paced UART {port}")));
     }
     if let Some(kind) = error {
-        if (kind == essiun_core::fault::UartLineError::Break && !bytes.is_empty())
-            || (kind != essiun_core::fault::UartLineError::Break && bytes.is_empty())
+        if (kind == mimop_core::fault::UartLineError::Break && !bytes.is_empty())
+            || (kind != mimop_core::fault::UartLineError::Break && bytes.is_empty())
         {
             return Err(InputError::InvalidArgument("UART error bytes".into()));
         }
@@ -258,7 +258,7 @@ fn apply_paced<B: BoardInput + BoardControl + BoardSignals + ?Sized>(
         board.set_uart_rx_baud_override(port, Some(baud))
     }
     let break_byte = [0u8];
-    let wire_bytes = if error == Some(essiun_core::fault::UartLineError::Break) {
+    let wire_bytes = if error == Some(mimop_core::fault::UartLineError::Break) {
         &break_byte[..]
     } else {
         bytes
@@ -284,7 +284,7 @@ fn apply_paced<B: BoardInput + BoardControl + BoardSignals + ?Sized>(
                     action: match error {
                         Some(error) => Action::Fault(Fault::UartRx {
                             port,
-                            bytes: if error == essiun_core::fault::UartLineError::Break {
+                            bytes: if error == mimop_core::fault::UartLineError::Break {
                                 Vec::new()
                             } else {
                                 wire_bytes[i..].to_vec()
@@ -358,7 +358,7 @@ impl AppliedLog {
                 }
                 Action::Fault(Fault::UartRx {
                     port: *port,
-                    bytes: if *error == essiun_core::fault::UartLineError::Break {
+                    bytes: if *error == mimop_core::fault::UartLineError::Break {
                         Vec::new()
                     } else {
                         out.delivered.iter().map(|(b, _)| *b).collect()
@@ -397,7 +397,7 @@ pub(crate) fn source_label(source: usize, index: usize) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use essiun_core::fault::Fault;
+    use mimop_core::fault::Fault;
     #[test]
     fn new_faults_record_resolved_arguments() {
         let mut log = AppliedLog::default();
@@ -511,10 +511,10 @@ mod tests {
                 )
                 .is_err()
         );
-        let caps = essiun_core::fault::FaultCapabilities {
+        let caps = mimop_core::fault::FaultCapabilities {
             registers: vec![],
             flash: vec![],
-            sram: vec![essiun_core::fault::MemRegion {
+            sram: vec![mimop_core::fault::MemRegion {
                 name: "SRAM".into(),
                 base: 0x2000_0000,
                 len: 1,
@@ -662,7 +662,7 @@ mod continuation_tests {
 #[cfg(test)]
 mod recording_tests {
     use super::*;
-    use essiun_core::board_io::{GpioDrive, InputCapabilities, UartLineConfig};
+    use mimop_core::board_io::{GpioDrive, InputCapabilities, UartLineConfig};
     struct Fake {
         gpio: GpioDrive,
     }
@@ -714,7 +714,7 @@ mod recording_tests {
         let mut schedule = InputSchedule::new(
             vec![source],
             125_000_000,
-            &essiun_core::board_io::default_pin_by_name,
+            &mimop_core::board_io::default_pin_by_name,
         )
         .unwrap();
         let mut fake = Fake {
@@ -740,14 +740,14 @@ mod recording_tests {
 #[cfg(test)]
 mod paced_uart_tests {
     use super::*;
-    use essiun_core::board_io::InputCapabilities;
-    use essiun_core::fault::UartLineError;
+    use mimop_core::board_io::InputCapabilities;
+    use mimop_core::fault::UartLineError;
     struct Full {
         pushes: usize,
     }
     impl BoardInput for Full {
-        fn fault_capabilities(&self) -> essiun_core::fault::FaultCapabilities {
-            essiun_core::fault::FaultCapabilities {
+        fn fault_capabilities(&self) -> mimop_core::fault::FaultCapabilities {
+            mimop_core::fault::FaultCapabilities {
                 registers: vec![],
                 flash: vec![],
                 uart_rx_errors: vec![(0, vec![UartLineError::Framing])],
@@ -852,7 +852,7 @@ mod paced_uart_tests {
     }
     #[test]
     fn fault_capabilities_reject_wrong_port_and_error_kind() {
-        let caps = essiun_core::fault::FaultCapabilities {
+        let caps = mimop_core::fault::FaultCapabilities {
             registers: vec![],
             flash: vec![],
             uart_rx_errors: vec![(0, vec![UartLineError::Framing])],

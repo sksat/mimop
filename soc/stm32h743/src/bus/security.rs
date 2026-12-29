@@ -1,6 +1,6 @@
 //! H753 AHB2 security engines share one scheduler entry.
 use super::*;
-use essiun_st_ip::{
+use mimop_st_ip::{
     cryp::Cryp,
     dma::{Stream, bit},
     hash::Hash,

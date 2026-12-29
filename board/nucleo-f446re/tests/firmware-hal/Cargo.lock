@@ -145,16 +145,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "essiun-test-fw-f446-hal"
-version = "0.1.0"
-dependencies = [
- "cortex-m",
- "cortex-m-rt",
- "panic-halt",
- "stm32f4xx-hal",
-]
-
-[[package]]
 name = "fugit"
 version = "0.3.9"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -190,6 +180,16 @@ name = "micromath"
 version = "2.2.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "0b8215034f6bc076597465737e237afa33ca92c0f16c76647268a6953a4b7fcf"
+
+[[package]]
+name = "mimop-test-fw-f446-hal"
+version = "0.1.0"
+dependencies = [
+ "cortex-m",
+ "cortex-m-rt",
+ "panic-halt",
+ "stm32f4xx-hal",
+]
 
 [[package]]
 name = "nb"

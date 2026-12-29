@@ -226,7 +226,7 @@ export type WorkerEvent =
 /**
  * UI-5: integrated debug snapshot envelope (schema_version = 1).
  *
- * Mirrors the JSON produced by `essiun_core::board::BoardSystem::snapshot_all_json`.
+ * Mirrors the JSON produced by `mimop_core::board::BoardSystem::snapshot_all_json`.
  * Optional sections use the trait's default `{}` payload; consumers must
  * treat every nested field as potentially missing so future SoCs (or a
  * board without DMA/PIO) can degrade gracefully.

@@ -1,8 +1,8 @@
 //! STM32F4 SPI instances in bus order.
-pub use essiun_peripheral_ip::spi_device::{
+pub use mimop_peripheral_ip::spi_device::{
     Attachment, SpiDeviceModel, SpiLinks, SpiPort, SpiRoute,
 };
-pub use essiun_st_ip::spi::*;
+pub use mimop_st_ip::spi::*;
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum SpiId {
     One,

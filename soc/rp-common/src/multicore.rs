@@ -25,8 +25,8 @@
 //! the expected word, and 0 when the sequence restarts (a 0, or a non-1
 //! word where the ROM waits for the 1). The FIFO-visible protocol is
 //! identical on both SoCs, so this state machine has no per-SoC
-//! parameters; the SoC crates re-export it as `essiun_rp2040::multicore`
-//! / `essiun_rp2350::multicore`.
+//! parameters; the SoC crates re-export it as `mimop_rp2040::multicore`
+//! / `mimop_rp2350::multicore`.
 //!
 //! We don't emulate the ROM code. While core 1 is dormant the SoC system
 //! layer intercepts core 0's FIFO writes, feeds them into

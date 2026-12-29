@@ -12,9 +12,9 @@
 //! spans several instructions and the fixture format is single-instruction
 //! (and pins ITSTATE = 0).
 
-use essiun_core::bus::MockBus;
-use essiun_rp2350::cpu::execute::execute_one;
-use essiun_rp2350::cpu::state::{Apsr, CpuState, Registers};
+use mimop_core::bus::MockBus;
+use mimop_rp2350::cpu::execute::execute_one;
+use mimop_rp2350::cpu::state::{Apsr, CpuState, Registers};
 
 const BASE: u32 = 0x2000_0000;
 const IT_EQ: u16 = 0xBF08;

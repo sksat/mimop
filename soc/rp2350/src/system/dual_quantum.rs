@@ -12,7 +12,7 @@
 
 use super::*;
 use crate::exclusive::Reservation;
-use essiun_rp_common::memory::FlatMemory;
+use mimop_rp_common::memory::FlatMemory;
 use std::{cell::Cell, ops::Range};
 
 const SLOTS: usize = 2048;
@@ -586,7 +586,7 @@ mod tests {
 
     #[test]
     fn reset_and_restore_forget_contention() {
-        use essiun_core::state::SaveState;
+        use mimop_core::state::SaveState;
         let mut sys = Rp2350System::new();
         let saved = sys.save_state().unwrap();
         for reset in [true, false] {

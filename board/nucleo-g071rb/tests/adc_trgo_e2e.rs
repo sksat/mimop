@@ -1,8 +1,8 @@
-use essiun_core::{
+use mimop_core::{
     assert_dsl::MemWidth, board::BoardSystem, board_io::BoardInput, state::SaveState, time::Tick,
 };
-use essiun_nucleo_g071rb::NucleoG071rbSystem as Board;
-use essiun_testkit::firmware::build_m0plus_asm;
+use mimop_nucleo_g071rb::NucleoG071rbSystem as Board;
+use mimop_testkit::firmware::build_m0plus_asm;
 fn boot() -> Option<Board> {
     let e = build_m0plus_asm(env!("CARGO_MANIFEST_DIR"), "adc_scan_trgo")?;
     let mut b = Board::new();

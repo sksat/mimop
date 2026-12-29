@@ -1,8 +1,8 @@
-use essiun_core::board::{BoardControl, BoardSystem, UartRxAccept};
-use essiun_core::board_io::BoardSignals;
-use essiun_core::time::Tick;
-use essiun_nucleo_g071rb::NucleoG071rbSystem;
-use essiun_testkit::firmware::build_m0plus_asm;
+use mimop_core::board::{BoardControl, BoardSystem, UartRxAccept};
+use mimop_core::board_io::BoardSignals;
+use mimop_core::time::Tick;
+use mimop_nucleo_g071rb::NucleoG071rbSystem;
+use mimop_testkit::firmware::build_m0plus_asm;
 
 #[test]
 fn firmware_lpuart_vcp_9600_baud_and_echo() {

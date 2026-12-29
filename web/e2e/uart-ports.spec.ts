@@ -43,9 +43,9 @@ test.describe("WF-D: per-port UART panes", () => {
     requireFirmware(DUAL_UART_ELF);
     await page.goto("/");
     // Pico has two UARTs; clear any leftover board selection.
-    await page.evaluate(() => localStorage.removeItem("essiun:board"));
+    await page.evaluate(() => localStorage.removeItem("mimop:board"));
     await page.reload();
-    await expect(page.getByRole("heading", { name: "essiun" })).toBeVisible();
+    await expect(page.getByRole("heading", { name: "mimop" })).toBeVisible();
   });
 
   test("shows a pane for each of the Pico's two UARTs", async ({ page }) => {

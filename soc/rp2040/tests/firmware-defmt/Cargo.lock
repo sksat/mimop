@@ -115,7 +115,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "essiun-test-fw-defmt"
+name = "mimop-test-fw-defmt"
 version = "0.1.0"
 dependencies = [
  "cortex-m",

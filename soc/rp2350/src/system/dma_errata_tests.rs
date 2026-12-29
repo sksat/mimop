@@ -1,6 +1,6 @@
 use super::*;
 use crate::errata::{ChipVariant, ErrataConfig, Override};
-use essiun_rp_common::errata::{Package, Rp2350Stepping, Stepping};
+use mimop_rp_common::errata::{Package, Rp2350Stepping, Stepping};
 
 const DMA: u32 = 0x5000_0000;
 const SRC: u32 = 0x2000_0100;

@@ -1,7 +1,7 @@
-use essiun_core::{board::BoardSystem, board_io::BoardInput, state::SaveState, time::Tick};
-use essiun_nucleo_f446re::NucleoF446reSystem as Board;
-use essiun_stm32f446::gpio::PortId;
-use essiun_testkit::firmware::build_f446_asm;
+use mimop_core::{board::BoardSystem, board_io::BoardInput, state::SaveState, time::Tick};
+use mimop_nucleo_f446re::NucleoF446reSystem as Board;
+use mimop_stm32f446::gpio::PortId;
+use mimop_testkit::firmware::build_f446_asm;
 
 const A: [u64; 3] = [1024, 2048, 4095];
 const B: [u64; 3] = [620, 620, 4095];

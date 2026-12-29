@@ -19,7 +19,7 @@ fn test_bus<'a>(sys: &'a mut Rp2350System, effects: &'a mut BusEffects) -> Syste
 
 #[test]
 fn otp_data_apertures_read_rows_at_bus_width() {
-    use essiun_core::bus::BusAccessor;
+    use mimop_core::bus::BusAccessor;
 
     let mut sys = Rp2350System::new();
     sys.periph.sysctrl.rom.start_rom_boot();
@@ -39,7 +39,7 @@ fn otp_data_apertures_read_rows_at_bus_width() {
 
 #[test]
 fn rom_flash_mmio_pages_respect_register_boundaries() {
-    use essiun_core::bus::BusAccessor;
+    use mimop_core::bus::BusAccessor;
 
     fn sweep(bus: &mut dyn BusAccessor<()>, policy: MmioPolicy) {
         let pages = [
@@ -143,19 +143,19 @@ fn rom_flash_mmio_pages_respect_register_boundaries() {
         assert_eq!(bus.read32(&(), 0xe000_edd8), Ok(7));
     }
 
-    let Some(path) = essiun_testkit::bootrom::supplied_rp2350_rom() else {
+    let Some(path) = mimop_testkit::bootrom::supplied_rp2350_rom() else {
         return;
     };
     let rom = bootrom::BootRom::new(std::fs::read(path).unwrap()).unwrap();
     let stepping = match rom.version() {
-        2 => essiun_rp_common::errata::Rp2350Stepping::A2,
-        3 => essiun_rp_common::errata::Rp2350Stepping::A3,
-        4 => essiun_rp_common::errata::Rp2350Stepping::A4,
+        2 => mimop_rp_common::errata::Rp2350Stepping::A2,
+        3 => mimop_rp_common::errata::Rp2350Stepping::A3,
+        4 => mimop_rp_common::errata::Rp2350Stepping::A4,
         _ => panic!("unsupported ROM version"),
     };
     let variant = crate::errata::ChipVariant::new(
-        essiun_rp_common::errata::Stepping::Rp2350(stepping),
-        essiun_rp_common::errata::Package::Qfn60,
+        mimop_rp_common::errata::Stepping::Rp2350(stepping),
+        mimop_rp_common::errata::Package::Qfn60,
     )
     .unwrap();
     let mut sys = Rp2350System::with_errata(crate::errata::ErrataConfig::new(variant)).unwrap();
@@ -186,7 +186,7 @@ fn rom_flash_mmio_pages_respect_register_boundaries() {
 
 #[test]
 fn direct_elf_shared_bus_routes_hazard3_and_samples_bootsel() {
-    use essiun_core::bus::BusAccessor;
+    use mimop_core::bus::BusAccessor;
     let mut sys = Rp2350System::with_arch(ArchSel {
         core0: Arch::RiscV,
         core1: Arch::RiscV,
@@ -212,7 +212,7 @@ fn direct_elf_shared_bus_routes_hazard3_and_samples_bootsel() {
 
 #[test]
 fn direct_elf_state_and_reset_domains() {
-    use essiun_core::{bus::BusAccessor, state::SaveState};
+    use mimop_core::{bus::BusAccessor, state::SaveState};
     let mut sys = Rp2350System::new();
     let mut effects = BusEffects::default();
     let mut bus = test_bus(&mut sys, &mut effects);
@@ -259,7 +259,7 @@ fn direct_elf_state_and_reset_domains() {
 
 #[test]
 fn direct_elf_proc1_release_returns_to_fifo_boot() {
-    use essiun_core::bus::BusAccessor;
+    use mimop_core::bus::BusAccessor;
     let mut sys = Rp2350System::new();
     sys.core1_running = true;
     for address in [0x4001_a004, 0x4001_b004] {
@@ -280,7 +280,7 @@ fn direct_elf_proc1_release_returns_to_fifo_boot() {
 
 #[test]
 fn ictr_reports_52_irqs_read_only_in_both_views() {
-    use essiun_core::bus::BusAccessor;
+    use mimop_core::bus::BusAccessor;
     let mut sys = Rp2350System::new();
     let mut effects = BusEffects::default();
     let mut bus = test_bus(&mut sys, &mut effects);

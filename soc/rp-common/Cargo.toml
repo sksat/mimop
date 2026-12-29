@@ -1,5 +1,5 @@
 [package]
-name = "essiun-rp-common"
+name = "mimop-rp-common"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -8,8 +8,8 @@ authors.workspace = true
 repository.workspace = true
 homepage.workspace = true
 readme.workspace = true
-documentation = "https://docs.rs/essiun-rp-common"
-description = "Shared RP-series (RP2040/RP2350) emulation support for essiun (ELF loading, common bus pieces)"
+documentation = "https://docs.rs/mimop-rp-common"
+description = "Shared RP-series (RP2040/RP2350) emulation support for mimop (ELF loading, common bus pieces)"
 keywords = ["rp2040", "rp2350", "raspberry-pi-pico", "emulator", "embedded"]
 categories = ["emulators", "embedded"]
 # Ship the library sources only. Tests, benches and fixtures stay in the
@@ -19,8 +19,8 @@ categories = ["emulators", "embedded"]
 include = ["/src/**/*.rs", "/Cargo.toml", "/README.md", "/LICENSE"]
 
 [dependencies]
-essiun-core = { path = "../../core", version = "0.1.0" }
-essiun-peripheral-ip = { path = "../../peripheral-ip", version = "0.1.0" }
+mimop-core = { path = "../../core", version = "0.1.0" }
+mimop-peripheral-ip = { path = "../../peripheral-ip", version = "0.1.0" }
 object = { version = "0.38", default-features = false, features = ["read", "elf", "std"] }
 serde = { workspace = true }
 

@@ -16,8 +16,8 @@ use std::collections::VecDeque;
 
 use proptest::prelude::*;
 
-use essiun_peripheral_ip::pl011::RxEnqueue;
-use essiun_rp2040::uart::Uart;
+use mimop_peripheral_ip::pl011::RxEnqueue;
+use mimop_rp2040::uart::Uart;
 
 /// One step of a randomised host/firmware interleaving.
 #[derive(Debug, Clone)]

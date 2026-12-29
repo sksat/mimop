@@ -1,5 +1,5 @@
-use essiun_core::exec_observe::ExecObserver;
-use essiun_coverage::{CodeImage, Collector, FirmwareInfo, Isa, Symbols, folded, json, report};
+use mimop_core::exec_observe::ExecObserver;
+use mimop_coverage::{CodeImage, Collector, FirmwareInfo, Isa, Symbols, folded, json, report};
 use proptest::prelude::*;
 
 fn firmware(isa: Isa, words: &[u16]) -> FirmwareInfo {
@@ -227,7 +227,7 @@ fn recursive_stack_counts_inclusive_ticks_once_and_keeps_exception_time() {
 }
 
 fn lined_firmware() -> FirmwareInfo {
-    use essiun_coverage::lines::{LineRow, LineTable};
+    use mimop_coverage::lines::{LineRow, LineTable};
 
     let mut firmware = firmware(Isa::Avr, &vec![0; 1_000]);
     firmware.lines = Some(LineTable {
@@ -246,8 +246,8 @@ fn lined_firmware() -> FirmwareInfo {
 
 #[test]
 fn summary_uses_lcov_line_aggregation() {
-    use essiun_coverage::lines::{LineRow, LineTable};
-    use essiun_coverage::{Summary, lcov};
+    use mimop_coverage::lines::{LineRow, LineTable};
+    use mimop_coverage::{Summary, lcov};
 
     let mut firmware = firmware(Isa::Avr, &[0, 0, 0, 0]);
     firmware.lines = Some(LineTable {
@@ -298,7 +298,7 @@ fn summary_uses_lcov_line_aggregation() {
 
 #[test]
 fn identical_streams_have_identical_exports() {
-    use essiun_coverage::lcov;
+    use mimop_coverage::lcov;
 
     let mut first = Collector::new(lined_firmware());
     let mut second = Collector::new(lined_firmware());
@@ -322,7 +322,7 @@ fn identical_streams_have_identical_exports() {
 
 #[test]
 fn large_stream_scales() {
-    use essiun_coverage::lcov;
+    use mimop_coverage::lcov;
     use std::time::{Duration, Instant};
 
     let start = Instant::now();

@@ -1,16 +1,16 @@
-use essiun_core::{
+use mimop_core::{
     board::{BoardControl, BoardSystem, UartRxAccept},
     board_io::{BoardInput, BoardSignals},
     time::Tick,
 };
-use essiun_nucleo_l476rg::NucleoL476rgSystem as Board;
-use essiun_stm32l476::{
+use mimop_nucleo_l476rg::NucleoL476rgSystem as Board;
+use mimop_stm32l476::{
     gpio::PortId,
     sleep::{PowerState, StopMode},
 };
 
 fn boot(name: &str) -> Option<Board> {
-    let elf = essiun_testkit::firmware::build_l476_asm(env!("CARGO_MANIFEST_DIR"), name)?;
+    let elf = mimop_testkit::firmware::build_l476_asm(env!("CARGO_MANIFEST_DIR"), name)?;
     let mut b = Board::new();
     b.load_elf(&elf).unwrap();
     Some(b)
@@ -49,7 +49,7 @@ fn pll80_requires_four_wait_states() {
         return;
     };
     b.soc_mut()
-        .set_op_limit_policy(essiun_core::board::OpLimitPolicy::Strict);
+        .set_op_limit_policy(mimop_core::board::OpLimitPolicy::Strict);
     b.run_until(Tick(1000));
     assert!(
         b.halt_reason().is_some_and(|r| r.contains("LATENCY")),
@@ -166,9 +166,8 @@ fn st_link_mco_drives_hse() {
 
 #[test]
 fn mpu_loop() {
-    use essiun_core::state::SaveState;
-    let Some(elf) =
-        essiun_testkit::firmware::build_l476_asm(env!("CARGO_MANIFEST_DIR"), "mpu_loop")
+    use mimop_core::state::SaveState;
+    let Some(elf) = mimop_testkit::firmware::build_l476_asm(env!("CARGO_MANIFEST_DIR"), "mpu_loop")
     else {
         return;
     };

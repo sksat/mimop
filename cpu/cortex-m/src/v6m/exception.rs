@@ -2,7 +2,7 @@
 //! The embedding SoC supplies bus access and owns virtual time, debug halt,
 //! and reset. `fault` resolves architectural escalation after return failure.
 
-use essiun_core::bus::BusAccessor;
+use mimop_core::bus::BusAccessor;
 
 use super::V6mProfile;
 use super::pmsav6::Access;
@@ -13,7 +13,7 @@ use super::state::{CpuState, ExecMode};
 /// ARMv6-M B1.5 exception entry/return failure; bus faults stay emulator stops.
 pub enum ExceptionError {
     /// Frame or vector access failed on the SoC bus.
-    Bus(essiun_core::bus::BusError),
+    Bus(mimop_core::bus::BusError),
     /// EXC_RETURN, frame mode, or nesting state is invalid.
     InvalidReturn,
     /// Restored architectural state is invalid.
@@ -56,8 +56,8 @@ impl std::fmt::Display for Lockup {
     }
 }
 
-impl From<essiun_core::bus::BusError> for ExceptionError {
-    fn from(value: essiun_core::bus::BusError) -> Self {
+impl From<mimop_core::bus::BusError> for ExceptionError {
+    fn from(value: mimop_core::bus::BusError) -> Self {
         Self::Bus(value)
     }
 }
@@ -437,7 +437,7 @@ pub use super::exc_return::{
 mod tests {
     use super::super::CortexM0Plus;
     use super::*;
-    use essiun_core::bus::MockBus;
+    use mimop_core::bus::MockBus;
 
     type CpuState = super::CpuState<CortexM0Plus>;
     type Registers = super::super::Registers<CortexM0Plus>;
@@ -765,7 +765,7 @@ mod tests {
 mod protected {
     use super::super::{CortexM0Plus, pmsav6::Pmsa};
     use super::*;
-    use essiun_core::bus::MockBus;
+    use mimop_core::bus::MockBus;
     type Cpu = CpuState<CortexM0Plus>;
     type System = Scs<26, Pmsa<8>>;
     use Exception::*;

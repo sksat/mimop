@@ -20,8 +20,8 @@
 //! and the tests assert CFSR.NOCP, HFSR.FORCED and the stacked PC of the
 //! faulting instruction.
 
-use essiun_rp2350::scs::{cfsr, hfsr};
-use essiun_rp2350::system::{CpuCore, Rp2350System};
+use mimop_rp2350::scs::{cfsr, hfsr};
+use mimop_rp2350::system::{CpuCore, Rp2350System};
 
 const CODE_BASE: u32 = 0x2000_0000;
 const STACK_TOP: u32 = 0x2008_0000;

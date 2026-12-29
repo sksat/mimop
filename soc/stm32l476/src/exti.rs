@@ -1,5 +1,5 @@
 //! RM0351 Rev 9 EXTI and SYSCFG_EXTICR. Serial wake lines bypass the GPIO edge latches.
-use essiun_st_ip::merge;
+use mimop_st_ip::merge;
 pub mod reg {
     pub const IMR1: u32 = 0;
     pub const EMR1: u32 = 4;

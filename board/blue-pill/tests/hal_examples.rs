@@ -1,19 +1,19 @@
 mod common;
 
-use essiun_blue_pill::BluePillSystem;
-use essiun_core::{
+use mimop_blue_pill::BluePillSystem;
+use mimop_core::{
     board::{BoardControl, BoardSystem},
     board_io::BoardInput,
     state::SaveState,
     time::Tick,
 };
-use essiun_stm32f103::gpio::PortId;
-use essiun_stm32f103::{
+use mimop_stm32f103::gpio::PortId;
+use mimop_stm32f103::{
     i2c::{I2cDeviceModel, I2cId},
     spi::{SpiDeviceModel, SpiId},
 };
-use essiun_testkit::firmware::{F103HalElfs, build_f103_hal};
-use essiun_testkit::firmware_pins::{KnownBuild, check as check_pin};
+use mimop_testkit::firmware::{F103HalElfs, build_f103_hal};
+use mimop_testkit::firmware_pins::{KnownBuild, check as check_pin};
 use std::sync::OnceLock;
 
 fn firmware() -> Option<&'static F103HalElfs> {
@@ -220,10 +220,10 @@ fn exti() {
     assert_eq!(led.len(), 2);
     assert!(led[0].1 && !led[1].1);
     assert!(led[0].0.abs_diff(10000) < 100 && led[1].0.abs_diff(20000) < 100);
-    essiun_testkit::firmware_pins::check(
+    mimop_testkit::firmware_pins::check(
         "exti",
         elf,
-        &[essiun_testkit::firmware_pins::KnownBuild {
+        &[mimop_testkit::firmware_pins::KnownBuild {
             fingerprint: "1b9c916a37900d0e",
             toolchain: "rustc 1.90.0 (1159e78c4 2025-09-14), any CARGO_HOME (no registry paths loaded)",
             values: &[("high", 10025), ("low", 20025)],
@@ -234,8 +234,8 @@ fn exti() {
 
 #[test]
 fn bus_spi_setup() {
-    use essiun_core::bus::BusAccessor;
-    use essiun_stm32f103::{memory_map::GPIOA_BASE, spi::bit::*};
+    use mimop_core::bus::BusAccessor;
+    use mimop_stm32f103::{memory_map::GPIOA_BASE, spi::bit::*};
     let Some(f) = firmware() else { return };
     let mut b = load(&f.spi);
     run(&mut b, 5000);
@@ -319,7 +319,7 @@ fn bus_i2c_scanner() {
     let mut b = load(&f.i2c_scanner);
     b.attach_i2c_device(I2cId::One, I2cDeviceModel::eeprom24(0x50, 256, 8, 1));
     b.attach_i2c_device(I2cId::One, I2cDeviceModel::register_file(0x3c));
-    let text = essiun_testkit::firmware::replay_rtt_text(&mut b, 500_000);
+    let text = mimop_testkit::firmware::replay_rtt_text(&mut b, 500_000);
     check_pin(
         "scanner",
         &f.i2c_scanner,
@@ -330,5 +330,5 @@ fn bus_i2c_scanner() {
         }],
         &[("length", text.len() as u64)],
     );
-    essiun_testkit::firmware::assert_i2c_scan(&text, &[0x3c, 0x50]);
+    mimop_testkit::firmware::assert_i2c_scan(&text, &[0x3c, 0x50]);
 }

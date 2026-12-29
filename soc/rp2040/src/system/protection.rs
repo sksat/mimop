@@ -1,7 +1,7 @@
 use super::*;
-use essiun_cortex_m::v6m::pmsav6::Pmsa;
-use essiun_cortex_m::v6m::protection::{ProtectedBus, ProtectedPort};
 use execute::CpuError;
+use mimop_cortex_m::v6m::pmsav6::Pmsa;
+use mimop_cortex_m::v6m::protection::{ProtectedBus, ProtectedPort};
 
 impl Rp2040System {
     pub(super) fn protection_bits(&self) -> u8 {

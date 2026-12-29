@@ -1,6 +1,6 @@
 //! STM32F103 architectural state; the payload schema version is tracked separately.
 use crate::{bus::Stm32f103Bus, cpu::CpuState, scs::Scs, sleep::SleepState};
-use essiun_core::{
+use mimop_core::{
     board::FaultPolicy,
     op_limits::{OpLimitPolicy, OpLimitState},
     time::Tick,
@@ -11,7 +11,7 @@ pub const STM32F103_STATE_SCHEMA_VERSION: u32 = 9;
 #[derive(serde::Serialize, serde::Deserialize)]
 pub struct Stm32f103State {
     pub(crate) cpu: CpuState,
-    pub(crate) lenient_mmio: Option<essiun_core::lenient_mmio::LenientMmioState>,
+    pub(crate) lenient_mmio: Option<mimop_core::lenient_mmio::LenientMmioState>,
     pub(crate) bus: Stm32f103Bus,
     pub(crate) scs: Scs,
     pub(crate) tick: Tick,
@@ -24,11 +24,11 @@ pub struct Stm32f103State {
     pub(crate) op_limit_warnings: OpLimitState,
 }
 
-impl essiun_core::state::RestoreState for Stm32f103State {
-    fn validate_restored(&self) -> Result<(), essiun_core::state::StateError> {
+impl mimop_core::state::RestoreState for Stm32f103State {
+    fn validate_restored(&self) -> Result<(), mimop_core::state::StateError> {
         self.bus.validate_restored()?;
-        essiun_stm32_mainline::system::validate_nvic(&self.scs)?;
-        essiun_stm32_mainline::system::validate_monitor(&self.cpu)
+        mimop_stm32_mainline::system::validate_nvic(&self.scs)?;
+        mimop_stm32_mainline::system::validate_monitor(&self.cpu)
     }
 
     fn rebuild_caches(&mut self) {
@@ -38,10 +38,10 @@ impl essiun_core::state::RestoreState for Stm32f103State {
 
 #[cfg(test)]
 mod lenient_state_tests {
-    use essiun_core::lenient_mmio::{
+    use mimop_core::lenient_mmio::{
         LenientMmioState, LenientMmioWarningState, MmioAccessDirection, MmioPolicy,
     };
-    use essiun_core::state::{SaveState, StateError, StateMeta, encode_state};
+    use mimop_core::state::{SaveState, StateError, StateMeta, encode_state};
 
     #[test]
     fn corrupt_lenient_records_leave_target_unchanged() {
@@ -74,7 +74,7 @@ mod lenient_state_tests {
             let variant = Vec::new();
             let bytes = encode_state(
                 StateMeta {
-                    id: "essiun-stm32f103",
+                    id: "mimop-stm32f103",
                     variant: &variant,
                     schema_version: super::STM32F103_STATE_SCHEMA_VERSION,
                     firmware_fingerprint: None,
@@ -102,7 +102,7 @@ mod lenient_state_tests {
         let variant = Vec::new();
         let bytes = encode_state(
             StateMeta {
-                id: "essiun-stm32f103",
+                id: "mimop-stm32f103",
                 variant: &variant,
                 schema_version: super::STM32F103_STATE_SCHEMA_VERSION,
                 firmware_fingerprint: None,

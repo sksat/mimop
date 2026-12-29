@@ -1,11 +1,11 @@
-use essiun_core::assert_dsl::MemWidth;
-use essiun_core::board::BoardSystem;
-use essiun_core::board_io::BoardInput;
-use essiun_core::debug::{BreakpointId, DebugTarget};
-use essiun_core::state::SaveState;
-use essiun_core::time::Tick;
-use essiun_rp_pico::PicoSystem;
-use essiun_testkit::board_diff::{self, Config, Op};
+use mimop_core::assert_dsl::MemWidth;
+use mimop_core::board::BoardSystem;
+use mimop_core::board_io::BoardInput;
+use mimop_core::debug::{BreakpointId, DebugTarget};
+use mimop_core::state::SaveState;
+use mimop_core::time::Tick;
+use mimop_rp_pico::PicoSystem;
+use mimop_testkit::board_diff::{self, Config, Op};
 use proptest::prelude::*;
 use std::sync::atomic::{AtomicU64, Ordering};
 
@@ -142,15 +142,15 @@ fn extra(b: &PicoSystem) -> String {
 fn config() -> Option<Config<PicoSystem, Ext>> {
     let dir = env!("CARGO_MANIFEST_DIR");
     let files = [
-        essiun_testkit::firmware::build_asm(dir, "blink_toggle")?,
-        essiun_testkit::firmware::build_c(dir, "arith_loop")?,
-        essiun_testkit::firmware::build_c(dir, "uart_dual_echo")?,
-        essiun_testkit::firmware::build_c(dir, "pio_uart_tx")?,
-        essiun_testkit::firmware::build_asm(dir, "dualcore_idle")?,
-        essiun_testkit::firmware::build_c(dir, "dma_memcpy_loop")?,
-        essiun_testkit::firmware::build_c(dir, "dma_uart_tx_loop")?,
-        essiun_testkit::firmware::build_asm(dir, "rtt_counter")?,
-        essiun_testkit::firmware::build_asm(dir, "uart_rx_irq")?,
+        mimop_testkit::firmware::build_asm(dir, "blink_toggle")?,
+        mimop_testkit::firmware::build_c(dir, "arith_loop")?,
+        mimop_testkit::firmware::build_c(dir, "uart_dual_echo")?,
+        mimop_testkit::firmware::build_c(dir, "pio_uart_tx")?,
+        mimop_testkit::firmware::build_asm(dir, "dualcore_idle")?,
+        mimop_testkit::firmware::build_c(dir, "dma_memcpy_loop")?,
+        mimop_testkit::firmware::build_c(dir, "dma_uart_tx_loop")?,
+        mimop_testkit::firmware::build_asm(dir, "rtt_counter")?,
+        mimop_testkit::firmware::build_asm(dir, "uart_rx_irq")?,
     ];
     Some(Config {
         make: PicoSystem::new,
@@ -376,8 +376,8 @@ fn breakpoint_and_halt_across_slices() {
         (0, 0, 0, 0)
     );
     assert_eq!(
-        essiun_core::board::BoardSystem::current_tick(&r.fast),
-        essiun_core::board::BoardSystem::current_tick(&r.reference)
+        mimop_core::board::BoardSystem::current_tick(&r.fast),
+        mimop_core::board::BoardSystem::current_tick(&r.reference)
     );
 
     let halted = board_diff::replay(
@@ -401,8 +401,8 @@ fn breakpoint_and_halt_across_slices() {
         (0, 0, 0, 0)
     );
     assert_eq!(
-        essiun_core::board::BoardSystem::current_tick(&halted.fast),
-        essiun_core::board::BoardSystem::current_tick(&halted.reference)
+        mimop_core::board::BoardSystem::current_tick(&halted.fast),
+        mimop_core::board::BoardSystem::current_tick(&halted.reference)
     );
 
     let r = board_diff::replay(
@@ -424,8 +424,8 @@ fn breakpoint_and_halt_across_slices() {
         ],
     );
     assert_eq!(
-        essiun_core::board::BoardSystem::current_tick(&r.fast),
-        essiun_core::board::BoardSystem::current_tick(&r.reference)
+        mimop_core::board::BoardSystem::current_tick(&r.fast),
+        mimop_core::board::BoardSystem::current_tick(&r.reference)
     );
     assert_eq!(
         (

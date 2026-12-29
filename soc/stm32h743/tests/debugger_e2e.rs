@@ -1,10 +1,10 @@
 mod common;
-use essiun_core::debug::{DebugTarget, arm_reg};
-use essiun_gdb::{EventLoop, GdbTarget};
 use gdbstub::{
     conn::{Connection, ConnectionExt},
     stub::GdbStub,
 };
+use mimop_core::debug::{DebugTarget, arm_reg};
+use mimop_gdb::{EventLoop, GdbTarget};
 use std::io;
 #[path = "../../tests/mock_rsp.rs"]
 mod mock_rsp;
@@ -77,7 +77,7 @@ fn real_gdb() {
             Ok(None)
         }
     }
-    if std::env::var_os("ESSIUN_H743_GDB_PIPE").is_some() {
+    if std::env::var_os("MIMOP_H743_GDB_PIPE").is_some() {
         // Keep the first store immediately after the breakpoint step.
         let mut target = GdbTarget::new(common::program(&[
             0x4901, 0x3001, 0x6008, 0xe7fc, 0, 0x2000,
@@ -88,8 +88,7 @@ fn real_gdb() {
         return;
     }
     let mut cmd = Command::new("arm-none-eabi-gdb");
-    cmd.env("ESSIUN_H743_GDB_PIPE", "1")
-        .args(["-nx", "--batch"]);
+    cmd.env("MIMOP_H743_GDB_PIPE", "1").args(["-nx", "--batch"]);
     let exe = std::env::current_exe().unwrap();
     for ex in [
         &format!(

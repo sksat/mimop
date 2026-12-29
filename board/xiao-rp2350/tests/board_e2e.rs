@@ -7,13 +7,13 @@
 //! instruction. Firmware sources are shared with the SoC-level E2E in
 //! `soc/rp2350/tests/firmware/`.
 
-use essiun_core::assert_dsl::MemWidth;
-use essiun_core::board::{BoardSystem, LedStates};
-use essiun_core::time::Tick;
-use essiun_xiao_rp2350::XiaoRp2350System;
+use mimop_core::assert_dsl::MemWidth;
+use mimop_core::board::{BoardSystem, LedStates};
+use mimop_core::time::Tick;
+use mimop_xiao_rp2350::XiaoRp2350System;
 
 fn build(name: &str) -> Option<Vec<u8>> {
-    essiun_testkit::firmware::build_m33_asm(env!("CARGO_MANIFEST_DIR"), name)
+    mimop_testkit::firmware::build_m33_asm(env!("CARGO_MANIFEST_DIR"), name)
 }
 
 macro_rules! require_elf {
@@ -21,7 +21,7 @@ macro_rules! require_elf {
         match build($name) {
             Some(elf) => elf,
             None => {
-                essiun_testkit::toolchain::require_toolchain_or_skip(
+                mimop_testkit::toolchain::require_toolchain_or_skip(
                     "arm-none-eabi toolchain not available",
                 );
                 return;

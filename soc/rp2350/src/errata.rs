@@ -1,11 +1,11 @@
 //! RP2350 datasheet errata registry.
-use essiun_rp_common::errata::{
+use mimop_rp_common::errata::{
     Affects, DefectKind, ErratumIndex, ErratumInfo, ModelStatus, Package, Rp2350Stepping, Stepping,
 };
 
-pub use essiun_rp_common::errata::{ChipVariant, ErrataConfig, ErrataError, ErrataSet, Override};
-pub fn hazard3_config(hartid: u32, errata: &ErrataSet) -> essiun_hazard3::Hazard3Config {
-    let mut config = essiun_hazard3::Hazard3Config::rp2350(hartid);
+pub use mimop_rp_common::errata::{ChipVariant, ErrataConfig, ErrataError, ErrataSet, Override};
+pub fn hazard3_config(hartid: u32, errata: &ErrataSet) -> mimop_hazard3::Hazard3Config {
+    let mut config = mimop_hazard3::Hazard3Config::rp2350(hartid);
     config.pmp_standard_permissions = !errata.has(RP2350_E6);
     config
 }
@@ -136,7 +136,7 @@ pub const ERRATA: &[ErratumInfo] = &[
         source: "RP2350 datasheet D.6.2",
         fixed_by: "Documentation",
         model: ModelStatus::Partial(
-            "PMP bit order modelled in essiun-hazard3; RP2350 RISC-V core is not integrated yet",
+            "PMP bit order modelled in mimop-hazard3; RP2350 RISC-V core is not integrated yet",
         ),
     },
     ErratumInfo {
@@ -690,7 +690,7 @@ mod tests {
 
     #[test]
     fn resolved_set_round_trips_through_config() {
-        use essiun_rp_common::errata::{Package, Rp2350Stepping, Stepping};
+        use mimop_rp_common::errata::{Package, Rp2350Stepping, Stepping};
         for (stepping, overrides) in [
             (Rp2350Stepping::A4, vec![]),
             (

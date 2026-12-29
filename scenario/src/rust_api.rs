@@ -4,11 +4,11 @@ pub use crate::engine::FramePattern;
 use crate::engine::{Condition, Engine, Event, ReadyResult, State};
 use crate::report::{Failure, FailureKind, SourceSite};
 use crate::rng::Rng;
-use essiun_core::board_io::InputCapabilities;
-use essiun_core::ethernet::{FRAME_LENGTH, PushError};
-use essiun_core::fault::{DmaBusErrorKind, Fault, FaultCapabilities, UartLineError};
-use essiun_wave::input::EthernetInput as EthernetAction;
-use essiun_wave::input::{Action, Level, PinRef};
+use mimop_core::board_io::InputCapabilities;
+use mimop_core::ethernet::{FRAME_LENGTH, PushError};
+use mimop_core::fault::{DmaBusErrorKind, Fault, FaultCapabilities, UartLineError};
+use mimop_wave::input::EthernetInput as EthernetAction;
+use mimop_wave::input::{Action, Level, PinRef};
 use std::cell::RefCell;
 use std::collections::BTreeMap;
 use std::future::Future;
@@ -733,10 +733,10 @@ pub fn run<B, F, Fut>(
     script: F,
 ) -> crate::report::ScenarioOutcome
 where
-    B: essiun_core::board::BoardSystem
-        + essiun_core::board::BoardControl
-        + essiun_core::board_io::BoardInput
-        + essiun_core::board_io::BoardSignals
+    B: mimop_core::board::BoardSystem
+        + mimop_core::board::BoardControl
+        + mimop_core::board_io::BoardInput
+        + mimop_core::board_io::BoardSignals
         + ?Sized,
     F: FnOnce(Scenario) -> Fut,
     Fut: Future<Output = Result<(), Failure>> + 'static,

@@ -1,4 +1,4 @@
-use essiun_stm32g071::{gpio::PortId, system::Stm32g071System as System};
+use mimop_stm32g071::{gpio::PortId, system::Stm32g071System as System};
 mod common;
 #[path = "../../../peripheral-ip/st/tests/common/timer_dma.rs"]
 mod contract;
@@ -50,7 +50,7 @@ fn setup(capture: bool, par: u32) -> System {
 
 #[test]
 fn dmamux_timer_ids_match_rm0444_table_59() {
-    use essiun_stm32g071::dma_map::*;
+    use mimop_stm32g071::dma_map::*;
     assert_eq!(TIM1_CH1, 20);
     assert_eq!(TIM1_UP, 25);
     assert_eq!(TIM2_CH1, 26);
@@ -66,11 +66,11 @@ fn dmamux_timer_ids_match_rm0444_table_59() {
 #[test]
 fn timer_dma_reaches_ccr_table() {
     let mut s = setup(false, TIM2_CCR1);
-    s.cpu_write32(DMAMUX, u32::from(essiun_stm32g071::dma_map::TIM2_UP))
+    s.cpu_write32(DMAMUX, u32::from(mimop_stm32g071::dma_map::TIM2_UP))
         .unwrap();
     s.cpu_write32(TIM2 + 0x0c, 1 << 8).unwrap();
     s.cpu_write32(TIM2, 1).unwrap();
-    s.run_until(essiun_core::time::Tick(4));
+    s.run_until(mimop_core::time::Tick(4));
     assert_eq!(s.cpu_read32(TIM2_CCR1), Ok(3));
 }
 
@@ -80,6 +80,6 @@ fn timer_dma_request_without_accepting_channel_expires() {
     s.cpu_write32(DMAMUX, 31).unwrap();
     s.cpu_write32(TIM2 + 0x0c, 1 << 8).unwrap();
     s.cpu_write32(TIM2, 1).unwrap();
-    s.run_until(essiun_core::time::Tick(4));
+    s.run_until(mimop_core::time::Tick(4));
     assert!(s.halt_reason().is_none(), "{:?}", s.halt_reason());
 }

@@ -1,6 +1,6 @@
 mod common;
-use essiun_core::{board::MmioPolicy, state::SaveState, time::Tick};
-use essiun_stm32l476::memory_map::*;
+use mimop_core::{board::MmioPolicy, state::SaveState, time::Tick};
+use mimop_stm32l476::memory_map::*;
 #[test]
 fn live_fetch_and_bitband_share_sram2() {
     let mut s = common::program(&[0xe7fe]);

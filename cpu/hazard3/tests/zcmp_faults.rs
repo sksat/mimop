@@ -1,6 +1,6 @@
 mod support;
-use essiun_core::bus::{AccessWidth, BusAccessKind, BusAccessor, BusError};
-use essiun_hazard3::{DecodeCache, Hart, Hazard3Config, Priv, StepOutcome};
+use mimop_core::bus::{AccessWidth, BusAccessKind, BusAccessor, BusError};
+use mimop_hazard3::{DecodeCache, Hart, Hazard3Config, Priv, StepOutcome};
 use support::Ram;
 
 struct FaultBus {

@@ -1,6 +1,6 @@
 //! Bus capabilities required by Mainline execution and polling.
 use crate::MainlineChip;
-use essiun_core::{
+use mimop_core::{
     bus::{AccessWidth, BusAccessor},
     time::Tick,
 };
@@ -128,7 +128,7 @@ mod tests {
         cpu_bus::CpuBus,
         scs::{CortexM4r0p1Scs, Scs, tests::TestChip},
     };
-    use essiun_core::bus::{BusAccessKind, BusError, CpuAccessMode};
+    use mimop_core::bus::{BusAccessKind, BusError, CpuAccessMode};
 
     struct Bus<const BAND: bool> {
         ram: Vec<u8>,
@@ -281,7 +281,7 @@ mod tests {
 
     #[test]
     fn m4f_register_transfers_match_with_and_without_sram_access() {
-        use essiun_cortex_m::mainline::{CortexM4F, execute::execute_one, state::CpuState};
+        use mimop_cortex_m::mainline::{CortexM4F, execute::execute_one, state::CpuState};
         type B = Bus<true>;
         let run = |fast| {
             let mut bus = B::new(fast);

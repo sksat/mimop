@@ -25,10 +25,10 @@ function requireFirmware(filePath: string): void {
 test.describe("RTT/defmt browser integration", () => {
   test.beforeEach(async ({ page }) => {
     await page.goto("/");
-    await page.evaluate(() => localStorage.removeItem("essiun:board"));
+    await page.evaluate(() => localStorage.removeItem("mimop:board"));
     await page.reload();
     await expect(
-      page.getByRole("heading", { name: "essiun" }),
+      page.getByRole("heading", { name: "mimop" }),
     ).toBeVisible();
   });
 

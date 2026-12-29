@@ -1,8 +1,8 @@
-use essiun_core::debug::DebugTarget;
-use essiun_core::state::SaveState;
-use essiun_core::time::Tick;
-use essiun_rp2040::bus::WriteKind;
-use essiun_rp2040::system::Rp2040System;
+use mimop_core::debug::DebugTarget;
+use mimop_core::state::SaveState;
+use mimop_core::time::Tick;
+use mimop_rp2040::bus::WriteKind;
+use mimop_rp2040::system::Rp2040System;
 
 const CODE: u32 = 0x2000_0000;
 
@@ -130,7 +130,7 @@ fn both_paths(make: impl Fn() -> Rp2040System, ticks: u64, check: impl Fn(&Rp204
 #[test]
 fn exception_stack_rewrites_cached_code() {
     const TARGET: u32 = CODE + 0x100;
-    const ALIAS: u32 = TARGET + 2 * essiun_cortex_m::v6m::decode_cache::ENTRIES as u32;
+    const ALIAS: u32 = TARGET + 2 * mimop_cortex_m::v6m::decode_cache::ENTRIES as u32;
     for evict in [false, true] {
         both_paths(
             || {

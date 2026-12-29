@@ -1,5 +1,5 @@
-use essiun_core::bus::MockBus;
-use essiun_cortex_m::mainline::{CortexM3, exception::*, state::CpuState};
+use mimop_core::bus::MockBus;
+use mimop_cortex_m::mainline::{CortexM3, exception::*, state::CpuState};
 
 const BASE: u32 = 0x2000_0000;
 const SP: u32 = BASE + 0x804;

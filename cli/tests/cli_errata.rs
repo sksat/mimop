@@ -1,7 +1,7 @@
 use std::process::Command;
 
 fn cli(args: &[&str]) -> (i32, String) {
-    let output = Command::new(env!("CARGO_BIN_EXE_essiun"))
+    let output = Command::new(env!("CARGO_BIN_EXE_mimop"))
         .args(args)
         .output()
         .unwrap();
@@ -82,7 +82,7 @@ fn test_runner_rejects_variant_mismatch_before_loading_firmware() {
 
 #[test]
 fn run_and_check_accept_variant_flags_and_print_resolved_state() {
-    let dir = essiun_testkit::scratch::ScratchDir::new("errata");
+    let dir = mimop_testkit::scratch::ScratchDir::new("errata");
     let path = dir.join("firmware.bin");
     std::fs::write(&path, 0xe7feu16.to_le_bytes()).unwrap();
     let path = path.to_str().unwrap();
@@ -170,7 +170,7 @@ fn tiny_rp2350_elf() -> Vec<u8> {
 
 #[test]
 fn stepping_changes_sysinfo_chip_id_in_check() {
-    let dir = essiun_testkit::scratch::ScratchDir::new("errata");
+    let dir = mimop_testkit::scratch::ScratchDir::new("errata");
     let path = dir.join("firmware.elf");
     std::fs::write(&path, tiny_rp2350_elf()).unwrap();
     let path = path.to_str().unwrap();

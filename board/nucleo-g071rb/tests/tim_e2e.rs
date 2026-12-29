@@ -1,8 +1,8 @@
-use essiun_core::board::BoardSystem;
-use essiun_core::board_io::BoardSignals;
-use essiun_core::time::Tick;
-use essiun_nucleo_g071rb::NucleoG071rbSystem;
-use essiun_testkit::firmware::build_m0plus_asm;
+use mimop_core::board::BoardSystem;
+use mimop_core::board_io::BoardSignals;
+use mimop_core::time::Tick;
+use mimop_nucleo_g071rb::NucleoG071rbSystem;
+use mimop_testkit::firmware::build_m0plus_asm;
 
 #[test]
 fn firmware_pwm_and_update_irq_drive_exact_pad_edges() {

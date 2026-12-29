@@ -1,5 +1,5 @@
 //! RM0433 §2.3 device windows, ordered by STM32H743.svd base address.
-use essiun_stm32_mainline::lenient_policy::PeripheralBlock;
+use mimop_stm32_mainline::lenient_policy::PeripheralBlock;
 pub const PERIPHERAL_BASES: &[(u32, &str)] = &[
     (0x4000_0000, "TIM2"),
     (0x4000_0400, "TIM3"),
@@ -208,8 +208,8 @@ impl crate::Part {
     pub fn unmodelled_reason(self, address: u32) -> Option<String> {
         let (name, base) = feature(self, address)?;
         // A narrow transfer to HASH is a precise AHB fault (RM0433 §36.6).
-        if name == "CRYP" && essiun_st_ip::cryp::implemented((address - base) & !3)
-            || name == "HASH" && essiun_st_ip::hash::implemented((address - base) & !3)
+        if name == "CRYP" && mimop_st_ip::cryp::implemented((address - base) & !3)
+            || name == "HASH" && mimop_st_ip::hash::implemented((address - base) & !3)
         {
             return None;
         }

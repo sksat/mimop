@@ -122,7 +122,7 @@ mod tests {
 
     #[test]
     fn stale_links() {
-        let dir = essiun_testkit::scratch::ScratchDir::new("links");
+        let dir = mimop_testkit::scratch::ScratchDir::new("links");
         let path = dir.join("peer");
         let slave = dir.join("slave");
         let other = dir.join("other");

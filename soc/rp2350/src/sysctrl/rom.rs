@@ -3,7 +3,7 @@ use super::{
     accessctrl::Accessctrl, glitch::Glitch, otp::Otp, powman::Powman, rosc::Rosc, sha256::Sha256,
     trng::Trng,
 };
-use essiun_rp_common::write_kind::WriteKind;
+use mimop_rp_common::write_kind::WriteKind;
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct PendingRomAction {
@@ -148,8 +148,8 @@ impl RomMmio {
         }
     }
 }
-impl essiun_core::state::RestoreState for RomMmio {
-    fn validate_restored(&self) -> Result<(), essiun_core::state::StateError> {
+impl mimop_core::state::RestoreState for RomMmio {
+    fn validate_restored(&self) -> Result<(), mimop_core::state::StateError> {
         Ok(())
     }
     fn rebuild_caches(&mut self) {

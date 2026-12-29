@@ -3,9 +3,9 @@
 //! The ELF `e_entry` here is deliberately unrelated to either boot path:
 //! pico-sdk's `_entry_point` re-enters through the boot ROM vector table.
 
-use essiun_rp2350::image_def::XIP_BASE;
-use essiun_rp2350::leniency::Leniency;
-use essiun_rp2350::system::{CpuCore, Rp2350System};
+use mimop_rp2350::image_def::XIP_BASE;
+use mimop_rp2350::leniency::Leniency;
+use mimop_rp2350::system::{CpuCore, Rp2350System};
 
 fn minimal_elf(image: &[u8], paddr: u32, e_entry: u32) -> Vec<u8> {
     let mut elf = Vec::new();

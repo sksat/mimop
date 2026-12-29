@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Release helper for the essiun workspace (Python 3 stdlib only).
+"""Release helper for the mimop workspace (Python 3 stdlib only).
 
 Subcommands:
 
@@ -50,7 +50,7 @@ REQUIRED_FIELDS = ("description", "license", "repository", "readme", "documentat
 
 KEYWORD_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_+-]{0,19}$")
 
-# Files a published essiun crate may contain. Tests, benches and fixtures are
+# Files a published mimop crate may contain. Tests, benches and fixtures are
 # deliberately kept out: they reference firmware sources across crate
 # boundaries (../../rp-common/tests/firmware/...) and include third-party
 # pico-sdk excerpts (see THIRD_PARTY_NOTICES.md), neither of which belongs in
@@ -58,7 +58,7 @@ KEYWORD_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_+-]{0,19}$")
 ALLOWED_PACKAGE_FILE = re.compile(
     r"^(Cargo\.toml|Cargo\.toml\.orig|Cargo\.lock|\.cargo_vcs_info\.json"
     # src/**/*.js: JavaScript the embedded scenario engine loads with
-    # include_str! (essiun-scenario), so it is source, not a fixture.
+    # include_str! (mimop-scenario), so it is source, not a fixture.
     r"|README\.md|LICENSE|src/.+\.(?:rs|js))$"
 )
 REQUIRED_PACKAGE_FILES = ("LICENSE", "README.md")
@@ -249,7 +249,7 @@ def cargo_metadata() -> list[dict]:
 
 def published_versions(name: str) -> set[str]:
     url = f"https://index.crates.io/{sparse_index_path(name)}"
-    req = urllib.request.Request(url, headers={"User-Agent": "essiun-release-script"})
+    req = urllib.request.Request(url, headers={"User-Agent": "mimop-release-script"})
     try:
         with urllib.request.urlopen(req, timeout=30) as resp:
             return parse_index_versions(resp.read().decode())

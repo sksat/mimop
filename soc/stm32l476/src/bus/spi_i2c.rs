@@ -5,7 +5,7 @@ use crate::{
     i2c::{I2c, I2cDeviceModel, I2cPort, I2cRoute},
     spi::{Spi, SpiDeviceModel, SpiLinks, SpiPads, SpiPort, SpiRoute},
 };
-use essiun_peripheral_ip::bus_wiring::RouteError;
+use mimop_peripheral_ip::bus_wiring::RouteError;
 
 #[derive(Clone, serde::Serialize, serde::Deserialize)]
 pub(super) struct Links {
@@ -16,7 +16,7 @@ pub(super) struct Links {
     #[serde(skip)]
     has_routes: bool,
     #[serde(skip)]
-    cs: essiun_st_ip::spi_cs::ChipSelects,
+    cs: mimop_st_ip::spi_cs::ChipSelects,
     spi_ports: [SpiPort; 3],
     i2c_ports: [I2cPort; 3],
     // The IP latches each phase deadline. Stop freezes HCLK even mid-phase.
@@ -169,7 +169,7 @@ impl Stm32l476Bus {
     fn bus_route(
         ports: &[GpioPort],
         key: u16,
-        signal: essiun_core::bus_device::BusSignal,
+        signal: mimop_core::bus_device::BusSignal,
         id: u8,
     ) -> Result<(), RouteError> {
         let (index, pin) = (usize::from(key) / 16, usize::from(key) % 16);
@@ -186,7 +186,7 @@ impl Stm32l476Bus {
     pub fn bus_route_error(
         &self,
         key: u16,
-        signal: essiun_core::bus_device::BusSignal,
+        signal: mimop_core::bus_device::BusSignal,
         id: u8,
     ) -> Option<String> {
         Self::bus_route(&self.gpio, key, signal, id)
@@ -197,7 +197,7 @@ impl Stm32l476Bus {
         if !self.links.has_routes {
             return;
         }
-        use essiun_core::bus_device::BusSignal::*;
+        use mimop_core::bus_device::BusSignal::*;
         let linked = |id: usize, key: u16, signal| {
             Self::bus_route(&self.gpio, key, signal, id as u8 + 1).is_ok()
         };

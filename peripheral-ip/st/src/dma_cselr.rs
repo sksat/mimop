@@ -1,5 +1,5 @@
 //! STM32L4 channel request selection (RM0351 Rev 9, DMA_CSELR).
-use essiun_core::state::{RestoreState, StateError};
+use mimop_core::state::{RestoreState, StateError};
 
 pub const OFFSET: u32 = 0xa8;
 const MASK: u32 = 0x0fff_ffff;

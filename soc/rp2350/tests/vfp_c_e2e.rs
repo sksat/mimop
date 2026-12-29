@@ -11,7 +11,7 @@
 //! separately). Skips when the arm-none-eabi toolchain (with its hard-float
 //! multilib) is unavailable.
 
-use essiun_rp2350::system::{CpuCore, Rp2350System};
+use mimop_rp2350::system::{CpuCore, Rp2350System};
 
 const OUT: u32 = 0x2003_0000;
 const MARKER_BASE: u32 = 0xC0FF_EE00;
@@ -60,9 +60,9 @@ fn expected() -> Vec<u32> {
 #[test]
 fn fpv5_c_firmware_matches_host_reference() {
     let Some(elf) =
-        essiun_testkit::firmware::build_m33_c_hardfp(env!("CARGO_MANIFEST_DIR"), "fpv5_ops_c")
+        mimop_testkit::firmware::build_m33_c_hardfp(env!("CARGO_MANIFEST_DIR"), "fpv5_ops_c")
     else {
-        essiun_testkit::toolchain::require_toolchain_or_skip(
+        mimop_testkit::toolchain::require_toolchain_or_skip(
             "arm-none-eabi-gcc (hard-float multilib) unavailable",
         );
         return;
@@ -159,12 +159,12 @@ fn fpscr_expected() -> Vec<u32> {
 
 #[test]
 fn fpscr_c_firmware_rounding_modes_and_flags() {
-    let Some(elf) = essiun_testkit::firmware::build_m33_c_hardfp_with_libs(
+    let Some(elf) = mimop_testkit::firmware::build_m33_c_hardfp_with_libs(
         env!("CARGO_MANIFEST_DIR"),
         "fpscr_c",
         &["-lm"],
     ) else {
-        essiun_testkit::toolchain::require_toolchain_or_skip(
+        mimop_testkit::toolchain::require_toolchain_or_skip(
             "arm-none-eabi-gcc (hard-float multilib) unavailable",
         );
         return;

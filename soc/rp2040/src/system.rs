@@ -4,20 +4,20 @@ pub mod reset;
 mod sysctrl;
 use std::collections::HashMap;
 
-use essiun_core::board::{FaultPolicy, LockupReport, UartRxAccept};
-use essiun_core::bus::{AccessWidth, BusAccessKind, BusAccessor, BusError};
-use essiun_core::debug::{BreakpointId, CoreId, DebugTarget, RegisterId, StopReason};
-use essiun_core::lenient_mmio::{LenientBus, LenientMmio, MmioPolicy};
-use essiun_core::profile::ProfileCounters;
-use essiun_core::time::Tick;
-use essiun_cortex_m::v6m::fault::{self, FaultOutcome, SvcOutcome};
-use essiun_cortex_m::v6m::protection::{
+use mimop_core::board::{FaultPolicy, LockupReport, UartRxAccept};
+use mimop_core::bus::{AccessWidth, BusAccessKind, BusAccessor, BusError};
+use mimop_core::debug::{BreakpointId, CoreId, DebugTarget, RegisterId, StopReason};
+use mimop_core::lenient_mmio::{LenientBus, LenientMmio, MmioPolicy};
+use mimop_core::profile::ProfileCounters;
+use mimop_core::time::Tick;
+use mimop_cortex_m::v6m::fault::{self, FaultOutcome, SvcOutcome};
+use mimop_cortex_m::v6m::protection::{
     TransferRollback, execute_checked, in_scs_fallback, ppb_fallback,
 };
-use essiun_cortex_m::v6m::scs::Exception;
-use essiun_peripheral_ip::pl011::UART_REF_CLK_HZ;
-use essiun_rp_common::lenient_mmio::RpPolicy;
-use essiun_rp_common::uart::rx_enqueue_to_accept as uart_enqueue_to_accept;
+use mimop_cortex_m::v6m::scs::Exception;
+use mimop_peripheral_ip::pl011::UART_REF_CLK_HZ;
+use mimop_rp_common::lenient_mmio::RpPolicy;
+use mimop_rp_common::uart::rx_enqueue_to_accept as uart_enqueue_to_accept;
 
 use crate::adc::{ADC_BASE, ADC_SIZE, Adc};
 use crate::bus::{ArbitratedBus, MasterId, WriteKind};
@@ -102,8 +102,8 @@ pub struct Peripherals {
 
 macro_rules! restore_noop {
     ($($component:ty),+ $(,)?) => {
-        $(impl essiun_core::state::RestoreState for $component {
-            fn validate_restored(&self) -> Result<(), essiun_core::state::StateError> { Ok(()) }
+        $(impl mimop_core::state::RestoreState for $component {
+            fn validate_restored(&self) -> Result<(), mimop_core::state::StateError> { Ok(()) }
             fn rebuild_caches(&mut self) {}
         })+
     };
@@ -125,17 +125,17 @@ restore_noop!(
     LeniencyBits
 );
 
-impl essiun_core::state::RestoreState for Sio {
-    fn validate_restored(&self) -> Result<(), essiun_core::state::StateError> {
-        essiun_core::state::RestoreState::validate_restored(&self.fifo)
+impl mimop_core::state::RestoreState for Sio {
+    fn validate_restored(&self) -> Result<(), mimop_core::state::StateError> {
+        mimop_core::state::RestoreState::validate_restored(&self.fifo)
     }
     fn rebuild_caches(&mut self) {
-        essiun_core::state::RestoreState::rebuild_caches(&mut self.fifo);
+        mimop_core::state::RestoreState::rebuild_caches(&mut self.fifo);
     }
 }
 
-impl essiun_core::state::RestoreState for Peripherals {
-    fn validate_restored(&self) -> Result<(), essiun_core::state::StateError> {
+impl mimop_core::state::RestoreState for Peripherals {
+    fn validate_restored(&self) -> Result<(), mimop_core::state::StateError> {
         let Self {
             qspi,
             syscfg,
@@ -169,13 +169,13 @@ impl essiun_core::state::RestoreState for Peripherals {
             vreg,
             uart_clock_refresh_at: _,
         } = self;
-        macro_rules! check { ($($item:expr),+ $(,)?) => { $(essiun_core::state::RestoreState::validate_restored($item)?;)+ }; }
+        macro_rules! check { ($($item:expr),+ $(,)?) => { $(mimop_core::state::RestoreState::validate_restored($item)?;)+ }; }
         check!(
             syscfg, tbman, sio, timer, adc, uart0, uart1, spi0, spi1, i2c0, i2c1, pio0, pio1, pwm,
             rtc, io_bank0, clocks, xosc, pll_sys, pll_usb, watchdog, leniency, psm, resets, vreg
         );
         for stub in stubs {
-            essiun_core::state::RestoreState::validate_restored(stub)?;
+            mimop_core::state::RestoreState::validate_restored(stub)?;
         }
         qspi.validate_restored(crate::bus::RP2040_MEMORY_MAP.xip_size)?;
         Ok(())
@@ -214,13 +214,13 @@ impl essiun_core::state::RestoreState for Peripherals {
             vreg,
             uart_clock_refresh_at: _,
         } = self;
-        macro_rules! rebuild { ($($item:expr),+ $(,)?) => { $(essiun_core::state::RestoreState::rebuild_caches($item);)+ }; }
+        macro_rules! rebuild { ($($item:expr),+ $(,)?) => { $(mimop_core::state::RestoreState::rebuild_caches($item);)+ }; }
         rebuild!(
             syscfg, tbman, sio, timer, adc, uart0, uart1, spi0, spi1, i2c0, i2c1, pio0, pio1, pwm,
             rtc, io_bank0, clocks, xosc, pll_sys, pll_usb, watchdog, leniency, psm, resets, vreg
         );
         for stub in stubs {
-            essiun_core::state::RestoreState::rebuild_caches(stub);
+            mimop_core::state::RestoreState::rebuild_caches(stub);
         }
     }
 }
@@ -388,7 +388,7 @@ fn dma_transfer_stays_local(
     periph: &Peripherals,
     dma: &DmaController,
     channel: usize,
-    transfer: &essiun_rp_common::dma::DmaTransfer,
+    transfer: &mimop_rp_common::dma::DmaTransfer,
 ) -> bool {
     let memory = |address: u32, width: u32, is_write| {
         (address.is_multiple_of(width) && address.wrapping_sub(0x2000_0000) <= 264 * 1024 - width)
@@ -2184,7 +2184,7 @@ fn poll_fast_forward<const INLINE_DMA: bool>(
 /// Top-level RP2040 system emulator.
 ///
 /// Owns all subsystems and coordinates scheduling using `find_earliest_due`
-/// from essiun-core for deterministic tie-breaking.
+/// from mimop-core for deterministic tie-breaking.
 pub struct Rp2040System {
     /// Chip-level resets clear values but retain warnings. Per-block RESETS
     /// bits do not clear values; that reset granularity is not modelled here.
@@ -2292,16 +2292,16 @@ impl Default for Rp2040System {
     }
 }
 
-impl essiun_core::state::SaveState for Rp2040System {
+impl mimop_core::state::SaveState for Rp2040System {
     fn save_state_with(
         &self,
-        codec: essiun_core::state::StateCodec,
-    ) -> Result<Vec<u8>, essiun_core::state::StateError> {
-        essiun_core::state::encode_state_with(
-            essiun_core::state::StateMeta {
-                id: "essiun-rp2040",
+        codec: mimop_core::state::StateCodec,
+    ) -> Result<Vec<u8>, mimop_core::state::StateError> {
+        mimop_core::state::encode_state_with(
+            mimop_core::state::StateMeta {
+                id: "mimop-rp2040",
                 variant: &postcard::to_allocvec(&self.variant)
-                    .map_err(|e| essiun_core::state::StateError::Codec(e.to_string()))?,
+                    .map_err(|e| mimop_core::state::StateError::Codec(e.to_string()))?,
                 schema_version: crate::state::RP2040_STATE_SCHEMA_VERSION,
                 firmware_fingerprint: None,
             },
@@ -2310,10 +2310,10 @@ impl essiun_core::state::SaveState for Rp2040System {
         )
     }
 
-    fn restore_state(&mut self, bytes: &[u8]) -> Result<(), essiun_core::state::StateError> {
-        let (header, state) = essiun_core::state::decode_state::<crate::state::Rp2040State>(
+    fn restore_state(&mut self, bytes: &[u8]) -> Result<(), mimop_core::state::StateError> {
+        let (header, state) = mimop_core::state::decode_state::<crate::state::Rp2040State>(
             bytes,
-            "essiun-rp2040",
+            "mimop-rp2040",
             crate::state::RP2040_STATE_SCHEMA_VERSION,
         )?;
         let boot_rom = match &self.boot_mode {
@@ -2322,9 +2322,9 @@ impl essiun_core::state::SaveState for Rp2040System {
         };
         let new = Self::from_state(state, boot_rom)?;
         let variant = postcard::to_allocvec(&new.variant)
-            .map_err(|e| essiun_core::state::StateError::Codec(e.to_string()))?;
+            .map_err(|e| mimop_core::state::StateError::Codec(e.to_string()))?;
         if variant != header.variant {
-            return Err(essiun_core::state::StateError::InvalidState(
+            return Err(mimop_core::state::StateError::InvalidState(
                 "variant header mismatch".into(),
             ));
         }
@@ -2339,9 +2339,9 @@ impl Rp2040System {
         core: u8,
         reg: &str,
         xor: u32,
-    ) -> Result<(), essiun_core::board_io::InputError> {
-        use essiun_core::board_io::InputError;
-        let mask = essiun_core::fault::register_xor_mask(reg, false)
+    ) -> Result<(), mimop_core::board_io::InputError> {
+        use mimop_core::board_io::InputError;
+        let mask = mimop_core::fault::register_xor_mask(reg, false)
             .ok_or_else(|| InputError::InvalidArgument(format!("register {reg}")))?;
         if xor == 0 || xor & !mask != 0 {
             return Err(InputError::InvalidArgument(format!("register XOR {reg}")));
@@ -2393,8 +2393,8 @@ impl Rp2040System {
         &mut self,
         addr: u64,
         xor: u8,
-    ) -> Result<(), essiun_core::board_io::InputError> {
-        use essiun_core::board_io::InputError;
+    ) -> Result<(), mimop_core::board_io::InputError> {
+        use mimop_core::board_io::InputError;
         if xor == 0 || addr < 0x1000_0000 || addr - 0x1000_0000 >= self.bus.flash().size() as u64 {
             return Err(InputError::InvalidArgument(format!(
                 "flash XOR at {addr:#x}"
@@ -2423,8 +2423,8 @@ impl Rp2040System {
         &mut self,
         addr: u64,
         xor: u8,
-    ) -> Result<(), essiun_core::board_io::InputError> {
-        use essiun_core::board_io::InputError;
+    ) -> Result<(), mimop_core::board_io::InputError> {
+        use mimop_core::board_io::InputError;
         let addr = u32::try_from(addr)
             .map_err(|_| InputError::InvalidArgument(format!("SRAM address {addr:#x}")))?;
         if !(Self::SRAM_FAULT_BASE..Self::SRAM_FAULT_BASE + Self::SRAM_FAULT_LEN)
@@ -2544,8 +2544,8 @@ impl Rp2040System {
     pub fn from_state(
         mut state: crate::state::Rp2040State,
         boot_rom: Option<&crate::bootrom::BootRom>,
-    ) -> Result<Self, essiun_core::state::StateError> {
-        use essiun_core::state::StateError;
+    ) -> Result<Self, mimop_core::state::StateError> {
+        use mimop_core::state::StateError;
         let mut system = Self::new();
         system.image_loaded = state.image_loaded;
         let rom_flash_boot = state.boot_rom_sha256.is_some();
@@ -2587,7 +2587,7 @@ impl Rp2040System {
         system.lenient_mmio = state
             .lenient_mmio
             .map(|state| {
-                essiun_rp_common::lenient_mmio::from_state(
+                mimop_rp_common::lenient_mmio::from_state(
                     state,
                     crate::lenient_reset_values::RESET_VALUES,
                     crate::silicon_map::slave_for_address,
@@ -2630,7 +2630,7 @@ impl Rp2040System {
             || (rom_flash_boot
                 && system.bus.xip().size() != 0
                 && system.periph.qspi.readiness()
-                    != essiun_peripheral_ip::dw_apb_ssi::XipReadiness::Ready)
+                    != mimop_peripheral_ip::dw_apb_ssi::XipReadiness::Ready)
             || (!rom_flash_boot && system.bus.xip().size() != map.xip_size)
             || (rom_flash_boot
                 && system.periph.sio.gpio_hi_in != system.periph.qspi.hi_in(system.periph.bootsel))
@@ -2647,7 +2647,7 @@ impl Rp2040System {
             || system.periph.sysinfo_variant != system.variant
             || !matches!(
                 system.variant.stepping,
-                essiun_rp_common::errata::Stepping::Rp2040(_)
+                mimop_rp_common::errata::Stepping::Rp2040(_)
             )
             || system.periph.stubs.len() != expected_stubs.len()
             || !system
@@ -2660,9 +2660,9 @@ impl Rp2040System {
         {
             return Err(StateError::InvalidState("RP2040 state geometry".into()));
         }
-        essiun_core::state::RestoreState::validate_restored(&system.periph)?;
-        essiun_core::state::RestoreState::rebuild_caches(&mut system.periph);
-        essiun_core::state::RestoreState::rebuild_caches(&mut system.dma);
+        mimop_core::state::RestoreState::validate_restored(&system.periph)?;
+        mimop_core::state::RestoreState::rebuild_caches(&mut system.periph);
+        mimop_core::state::RestoreState::rebuild_caches(&mut system.dma);
         for core in [&system.core0, &system.core1] {
             core.scs
                 .mpu()
@@ -2678,7 +2678,7 @@ impl Rp2040System {
     }
 
     /// Fork the emulator, retaining host software breakpoints and the resume hint.
-    pub fn fork(&self) -> Result<Self, essiun_core::state::StateError> {
+    pub fn fork(&self) -> Result<Self, mimop_core::state::StateError> {
         let boot_rom = match &self.boot_mode {
             crate::bootrom::BootMode::RomFlash(rom) => Some(rom),
             crate::bootrom::BootMode::DirectElf => None,
@@ -5556,7 +5556,7 @@ impl Rp2040System {
     }
 
     /// CPU register snapshot (core 0) for CLI/debug output.
-    pub fn cpu_registers(&self) -> Box<dyn essiun_core::board::Registers> {
+    pub fn cpu_registers(&self) -> Box<dyn mimop_core::board::Registers> {
         Box::new(self.core0.cpu.reg.clone())
     }
 
@@ -5567,9 +5567,9 @@ impl Rp2040System {
     pub fn read_memory_u64(
         &self,
         addr: u64,
-        width: essiun_core::assert_dsl::MemWidth,
+        width: mimop_core::assert_dsl::MemWidth,
     ) -> Option<u64> {
-        use essiun_core::debug::DebugTarget;
+        use mimop_core::debug::DebugTarget;
         if addr > u32::MAX as u64 {
             return None;
         }
@@ -5905,7 +5905,7 @@ impl Rp2040System {
     /// Queue a byte on UART `index`'s RX wire, paced at the firmware-
     /// programmed baud rate (WF-E). See [`BoardControl::push_uart_rx_paced`].
     ///
-    /// [`BoardControl::push_uart_rx_paced`]: essiun_core::board::BoardControl::push_uart_rx_paced
+    /// [`BoardControl::push_uart_rx_paced`]: mimop_core::board::BoardControl::push_uart_rx_paced
     pub fn push_uart_rx_paced(&mut self, index: u8, byte: u8) -> UartRxAccept {
         let now = self.current_tick.0;
         self.periph.refresh_uart_clock_if_due(now);
@@ -5921,9 +5921,9 @@ impl Rp2040System {
         &mut self,
         index: u8,
         byte: u8,
-        error: essiun_core::fault::UartLineError,
+        error: mimop_core::fault::UartLineError,
     ) -> UartRxAccept {
-        if error == essiun_core::fault::UartLineError::Noise {
+        if error == mimop_core::fault::UartLineError::Noise {
             return UartRxAccept::UnsupportedError;
         }
         let now = self.current_tick.0;
@@ -6416,7 +6416,7 @@ impl DebugTarget for Rp2040System {
             1 => &self.core1.cpu,
             _ => return None,
         };
-        essiun_cortex_m::v6m::debug_regs::read_debug_register(cpu, reg)
+        mimop_cortex_m::v6m::debug_regs::read_debug_register(cpu, reg)
     }
 
     fn write_register(&mut self, core: CoreId, reg: RegisterId, value: u32) -> bool {
@@ -6425,7 +6425,7 @@ impl DebugTarget for Rp2040System {
             1 => &mut self.core1.cpu,
             _ => return false,
         };
-        let ok = essiun_cortex_m::v6m::debug_regs::write_debug_register(cpu, reg, value);
+        let ok = mimop_cortex_m::v6m::debug_regs::write_debug_register(cpu, reg, value);
         self.refresh_protection();
         ok
     }
@@ -6821,7 +6821,7 @@ impl<'a, const INLINE: bool> DmaBus<'a, INLINE> {
                 } else {
                     write_kind.apply(
                         self.periph.adc.debug_read(offset)
-                            & !essiun_rp_common::adc::w1c_mask(offset),
+                            & !mimop_rp_common::adc::w1c_mask(offset),
                         value,
                     )
                 };
@@ -7378,7 +7378,7 @@ impl<'a> SystemBus<'a> {
                 } else {
                     write_kind.apply(
                         self.periph.adc.debug_read(offset)
-                            & !essiun_rp_common::adc::w1c_mask(offset),
+                            & !mimop_rp_common::adc::w1c_mask(offset),
                         value,
                     )
                 };
@@ -7506,7 +7506,7 @@ impl<'a> SystemBus<'a> {
 }
 
 impl<'a> BusAccessor<MasterId> for SystemBus<'a> {
-    fn read8(&mut self, ctx: &MasterId, address: u32) -> Result<u8, essiun_core::bus::BusError> {
+    fn read8(&mut self, ctx: &MasterId, address: u32) -> Result<u8, mimop_core::bus::BusError> {
         self.profile.inc_bus_reads();
         // Memory is the common case; peripherals bypass its region scan.
         if Self::is_memory_candidate(address)
@@ -7519,10 +7519,10 @@ impl<'a> BusAccessor<MasterId> for SystemBus<'a> {
             let byte_idx = address & 3;
             return Ok((word >> (byte_idx * 8)) as u8);
         }
-        Err(essiun_core::bus::BusError::Unmapped { address })
+        Err(mimop_core::bus::BusError::Unmapped { address })
     }
 
-    fn read16(&mut self, ctx: &MasterId, address: u32) -> Result<u16, essiun_core::bus::BusError> {
+    fn read16(&mut self, ctx: &MasterId, address: u32) -> Result<u16, mimop_core::bus::BusError> {
         self.profile.inc_bus_reads();
         if Self::is_memory_candidate(address)
             && let Ok(v) = self.bus.read16(ctx, address)
@@ -7533,10 +7533,10 @@ impl<'a> BusAccessor<MasterId> for SystemBus<'a> {
             let hw_idx = (address >> 1) & 1;
             return Ok((word >> (hw_idx * 16)) as u16);
         }
-        Err(essiun_core::bus::BusError::Unmapped { address })
+        Err(mimop_core::bus::BusError::Unmapped { address })
     }
 
-    fn read32(&mut self, ctx: &MasterId, address: u32) -> Result<u32, essiun_core::bus::BusError> {
+    fn read32(&mut self, ctx: &MasterId, address: u32) -> Result<u32, mimop_core::bus::BusError> {
         self.profile.inc_bus_reads();
         if Self::is_memory_candidate(address)
             && let Ok(v) = self.bus.read32(ctx, address)
@@ -7546,7 +7546,7 @@ impl<'a> BusAccessor<MasterId> for SystemBus<'a> {
         if let Some(v) = self.route_read32(address) {
             return Ok(v);
         }
-        Err(essiun_core::bus::BusError::Unmapped { address })
+        Err(mimop_core::bus::BusError::Unmapped { address })
     }
 
     fn write8(
@@ -7554,7 +7554,7 @@ impl<'a> BusAccessor<MasterId> for SystemBus<'a> {
         ctx: &MasterId,
         address: u32,
         value: u8,
-    ) -> Result<(), essiun_core::bus::BusError> {
+    ) -> Result<(), mimop_core::bus::BusError> {
         self.profile.inc_bus_writes();
         if Self::is_memory_candidate(address) && self.bus.write8(ctx, address, value).is_ok() {
             return Ok(());
@@ -7573,7 +7573,7 @@ impl<'a> BusAccessor<MasterId> for SystemBus<'a> {
                 return Ok(());
             }
         }
-        Err(essiun_core::bus::BusError::Unmapped { address })
+        Err(mimop_core::bus::BusError::Unmapped { address })
     }
 
     fn write16(
@@ -7581,7 +7581,7 @@ impl<'a> BusAccessor<MasterId> for SystemBus<'a> {
         ctx: &MasterId,
         address: u32,
         value: u16,
-    ) -> Result<(), essiun_core::bus::BusError> {
+    ) -> Result<(), mimop_core::bus::BusError> {
         self.profile.inc_bus_writes();
         if Self::is_memory_candidate(address) && self.bus.write16(ctx, address, value).is_ok() {
             return Ok(());
@@ -7600,7 +7600,7 @@ impl<'a> BusAccessor<MasterId> for SystemBus<'a> {
                 return Ok(());
             }
         }
-        Err(essiun_core::bus::BusError::Unmapped { address })
+        Err(mimop_core::bus::BusError::Unmapped { address })
     }
 
     fn write32(
@@ -7608,7 +7608,7 @@ impl<'a> BusAccessor<MasterId> for SystemBus<'a> {
         ctx: &MasterId,
         address: u32,
         value: u32,
-    ) -> Result<(), essiun_core::bus::BusError> {
+    ) -> Result<(), mimop_core::bus::BusError> {
         self.profile.inc_bus_writes();
         if Self::is_memory_candidate(address) && self.bus.write32(ctx, address, value).is_ok() {
             return Ok(());
@@ -7616,7 +7616,7 @@ impl<'a> BusAccessor<MasterId> for SystemBus<'a> {
         if self.route_write32(address, value) {
             return Ok(());
         }
-        Err(essiun_core::bus::BusError::Unmapped { address })
+        Err(mimop_core::bus::BusError::Unmapped { address })
     }
 }
 
@@ -7840,7 +7840,7 @@ mod tests {
         sys.bus.sram_mut().load(SRAM, &bytes);
         sys.core0.cpu.pc = SRAM;
         sys.core0.cpu.r[7] = SRAM | 1;
-        sys.run_until(essiun_core::time::Tick(code.len() as u64));
+        sys.run_until(mimop_core::time::Tick(code.len() as u64));
         assert_eq!(sys.core0.cpu.pc, SRAM);
         let cache = sys.core0.as_parts_mut().2;
         for i in 0..code.len() {
@@ -7915,8 +7915,8 @@ mod tests {
 
     #[test]
     fn dma_bus_fault_visible_through_mmio_and_saved_state() {
-        use essiun_core::fault::DmaBusErrorKind;
-        use essiun_core::state::SaveState;
+        use mimop_core::fault::DmaBusErrorKind;
+        use mimop_core::state::SaveState;
         let mut sys = super::Rp2040System::new();
         sys.dma
             .write_reg(0x10, 1 | (63 << 15) | (1 << 21), super::WriteKind::Normal);
@@ -7945,8 +7945,8 @@ mod tests {
 
     #[test]
     fn dma_error_saved_state_at_each_busy_point() {
-        use essiun_core::fault::DmaBusErrorKind;
-        use essiun_core::state::SaveState;
+        use mimop_core::fault::DmaBusErrorKind;
+        use mimop_core::state::SaveState;
         for committed in 0..7 {
             let mut sys = super::Rp2040System::new();
             sys.dma
@@ -8003,14 +8003,14 @@ mod tests {
             !sys.core0
                 .scs
                 .scb
-                .is_pending(essiun_cortex_m::v6m::scs::Exception::SysTick)
+                .is_pending(mimop_cortex_m::v6m::scs::Exception::SysTick)
         );
         sys.step_one();
         assert!(
             sys.core0
                 .scs
                 .scb
-                .is_pending(essiun_cortex_m::v6m::scs::Exception::SysTick)
+                .is_pending(mimop_cortex_m::v6m::scs::Exception::SysTick)
                 || sys.core0.cpu.ipsr == 15
         );
     }
@@ -8086,7 +8086,7 @@ mod tests {
             !sys.core0
                 .scs
                 .scb
-                .is_pending(essiun_cortex_m::v6m::scs::Exception::SysTick)
+                .is_pending(mimop_cortex_m::v6m::scs::Exception::SysTick)
         );
     }
 
@@ -8103,7 +8103,7 @@ mod tests {
                 .core0
                 .scs
                 .scb
-                .is_pending(essiun_cortex_m::v6m::scs::Exception::SysTick)
+                .is_pending(mimop_cortex_m::v6m::scs::Exception::SysTick)
         );
 
         let mut reloaded = systick_sleep_system(true);
@@ -8118,7 +8118,7 @@ mod tests {
                 .core0
                 .scs
                 .scb
-                .is_pending(essiun_cortex_m::v6m::scs::Exception::SysTick)
+                .is_pending(mimop_cortex_m::v6m::scs::Exception::SysTick)
         );
     }
 
@@ -8137,7 +8137,7 @@ mod tests {
             !sys.core0
                 .scs
                 .scb
-                .is_pending(essiun_cortex_m::v6m::scs::Exception::SysTick)
+                .is_pending(mimop_cortex_m::v6m::scs::Exception::SysTick)
         );
         assert_eq!(sys.next_system_deadline, 6);
     }
@@ -8154,7 +8154,7 @@ mod tests {
                 !sys.core0
                     .scs
                     .scb
-                    .is_pending(essiun_cortex_m::v6m::scs::Exception::SysTick)
+                    .is_pending(mimop_cortex_m::v6m::scs::Exception::SysTick)
             );
         }
         sys.step_one();
@@ -8162,7 +8162,7 @@ mod tests {
             sys.core0
                 .scs
                 .scb
-                .is_pending(essiun_cortex_m::v6m::scs::Exception::SysTick)
+                .is_pending(mimop_cortex_m::v6m::scs::Exception::SysTick)
         );
     }
 
@@ -8207,7 +8207,7 @@ mod tests {
         sys.core0
             .scs
             .scb
-            .set_pending(essiun_cortex_m::v6m::scs::Exception::SvCall);
+            .set_pending(mimop_cortex_m::v6m::scs::Exception::SvCall);
         sys.bus
             .restore_bank_state([None, None, None, None, Some(MasterId::Cpu1), None]);
         sys.enter_pending_exception(0);
@@ -8273,7 +8273,7 @@ mod tests {
         sys.core0
             .scs
             .scb
-            .set_pending(essiun_cortex_m::v6m::scs::Exception::Nmi);
+            .set_pending(mimop_cortex_m::v6m::scs::Exception::Nmi);
         sys.step_one();
         assert!(sys.is_halted());
         assert_eq!(sys.lockup_report().unwrap().active_exception, 2);
@@ -8307,7 +8307,7 @@ mod tests {
         sys.core0
             .scs
             .scb
-            .set_pending(essiun_cortex_m::v6m::scs::Exception::PendSv);
+            .set_pending(mimop_cortex_m::v6m::scs::Exception::PendSv);
         sys.step_one();
         assert_eq!(sys.core0.cpu.ipsr, 11);
     }
@@ -8330,7 +8330,7 @@ mod tests {
             sys.core0
                 .scs
                 .scb
-                .set_pending(essiun_cortex_m::v6m::scs::Exception::SysTick);
+                .set_pending(mimop_cortex_m::v6m::scs::Exception::SysTick);
             sys.step_one();
             assert_eq!(sys.core0.cpu.ipsr, 15);
             sys.step_one();
@@ -8391,7 +8391,7 @@ mod tests {
                 sys.core0
                     .scs
                     .scb
-                    .set_active(essiun_cortex_m::v6m::scs::Exception::SysTick);
+                    .set_active(mimop_cortex_m::v6m::scs::Exception::SysTick);
             }
             sys.core0.cpu.r[0] = 0xffff_fff9;
             sys.step_one();
@@ -8425,14 +8425,14 @@ mod tests {
             sys.core1
                 .scs
                 .scb
-                .is_pending(essiun_cortex_m::v6m::scs::Exception::SysTick)
+                .is_pending(mimop_cortex_m::v6m::scs::Exception::SysTick)
         );
     }
 
     #[test]
     fn debug_halt_pauses_systick() {
         let mut sys = systick_sleep_system(true);
-        essiun_core::debug::DebugTarget::halt(&mut sys, 0);
+        mimop_core::debug::DebugTarget::halt(&mut sys, 0);
         assert_eq!(sys.next_system_deadline, u64::MAX);
         for _ in 0..10 {
             sys.step_one();
@@ -8441,9 +8441,9 @@ mod tests {
             !sys.core0
                 .scs
                 .scb
-                .is_pending(essiun_cortex_m::v6m::scs::Exception::SysTick)
+                .is_pending(mimop_cortex_m::v6m::scs::Exception::SysTick)
         );
-        essiun_core::debug::DebugTarget::resume(&mut sys, 0);
+        mimop_core::debug::DebugTarget::resume(&mut sys, 0);
         assert_eq!(sys.next_system_deadline, 13);
     }
 
@@ -8454,15 +8454,15 @@ mod tests {
             sys.step_one();
         }
         assert_eq!(sys.current_tick.0, 3);
-        essiun_core::debug::DebugTarget::halt(&mut sys, 0);
+        mimop_core::debug::DebugTarget::halt(&mut sys, 0);
         sys.step_one();
         assert!(
             !sys.core0
                 .scs
                 .scb
-                .is_pending(essiun_cortex_m::v6m::scs::Exception::SysTick)
+                .is_pending(mimop_cortex_m::v6m::scs::Exception::SysTick)
         );
-        essiun_core::debug::DebugTarget::resume(&mut sys, 0);
+        mimop_core::debug::DebugTarget::resume(&mut sys, 0);
         assert_eq!(sys.next_system_deadline, 5);
     }
 
@@ -8557,7 +8557,7 @@ mod tests {
         sys.core0
             .scs
             .scb
-            .set_active(essiun_cortex_m::v6m::scs::Exception::HardFault);
+            .set_active(mimop_cortex_m::v6m::scs::Exception::HardFault);
         sys.bus
             .sram_mut()
             .load(sp + 24, &0x2000_0100u32.to_le_bytes());
@@ -8578,11 +8578,11 @@ mod tests {
         sys.core0
             .scs
             .scb
-            .set_active(essiun_cortex_m::v6m::scs::Exception::Nmi);
+            .set_active(mimop_cortex_m::v6m::scs::Exception::Nmi);
         sys.core0
             .scs
             .scb
-            .set_active(essiun_cortex_m::v6m::scs::Exception::HardFault);
+            .set_active(mimop_cortex_m::v6m::scs::Exception::HardFault);
         sys.bus
             .sram_mut()
             .load(sp + 24, &0x2000_0100u32.to_le_bytes());
@@ -8822,7 +8822,7 @@ mod tests {
             pio.fifo[1].rx_push(0x8765_4321);
             pio.fdebug = 0x0102_0408;
             pio.sm[0].delay_remaining = 3;
-            pio.sm[0].stall = Some(essiun_rp_common::pio::execute::StallReason::PullEmpty);
+            pio.sm[0].stall = Some(mimop_rp_common::pio::execute::StallReason::PullEmpty);
         }
         let (_cpu, nvic, _cache) = sys.core0.as_parts_mut();
         let mut bus = SystemBus {
@@ -8842,7 +8842,7 @@ mod tests {
             old.fifo[1].rx_push(0x8765_4321);
             old.fdebug = 0x0102_0408;
             old.sm[0].delay_remaining = 3;
-            old.sm[0].stall = Some(essiun_rp_common::pio::execute::StallReason::PullEmpty);
+            old.sm[0].stall = Some(mimop_rp_common::pio::execute::StallReason::PullEmpty);
             for raw in (0..0x4000u32).step_by(4) {
                 let address = base + raw;
                 let MmioRegion::Pio {
@@ -11067,7 +11067,7 @@ mod tests {
 
     #[test]
     fn rom_flash_debug_read_peeks_ssi_registers_and_dr() {
-        use essiun_core::debug::DebugTarget;
+        use mimop_core::debug::DebugTarget;
 
         let mut sys = Rp2040System::new();
         let mut rom = vec![0; crate::bootrom::ROM_SIZE];
@@ -11177,7 +11177,7 @@ mod tests {
             effects: &mut sys.effects,
         };
         for address in [0x6000_0000, 0x6000_0001] {
-            let expected = essiun_core::bus::BusError::Unmapped { address };
+            let expected = mimop_core::bus::BusError::Unmapped { address };
             assert_eq!(bus.read8(&MasterId::Cpu0, address), Err(expected.clone()));
             assert_eq!(bus.read16(&MasterId::Cpu0, address), Err(expected.clone()));
             assert_eq!(bus.read32(&MasterId::Cpu0, address), Err(expected.clone()));
@@ -11343,7 +11343,7 @@ mod tests {
     }
     #[test]
     fn sysinfo_tracks_selected_stepping() {
-        use essiun_rp_common::errata::{Package, Rp2040Stepping, Stepping};
+        use mimop_rp_common::errata::{Package, Rp2040Stepping, Stepping};
         for (step, revision, rom_byte) in [
             (Rp2040Stepping::B0, 1, 1),
             (Rp2040Stepping::B1, 1, 2),
@@ -11364,7 +11364,7 @@ mod tests {
 #[cfg(test)]
 mod reg_xor_exception_boundary_tests {
     use super::Rp2040System;
-    use essiun_core::board_io::InputError;
+    use mimop_core::board_io::InputError;
 
     #[test]
     fn rejects_during_deferred_exception_entry() {

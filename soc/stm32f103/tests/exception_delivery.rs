@@ -1,7 +1,7 @@
 mod common;
 
-use essiun_core::time::Tick;
-use essiun_stm32f103::system::Stm32f103System;
+use mimop_core::time::Tick;
+use mimop_stm32f103::system::Stm32f103System;
 
 fn machine() -> Stm32f103System {
     let mut s = common::program(&[0xe7fe]);
@@ -28,7 +28,7 @@ fn svc_enters_without_a_tick_for_entry_and_primask_escalates() {
 
 #[test]
 fn undefined_instruction_delivers_or_escalates_and_policy_halts() {
-    use essiun_core::board::FaultPolicy;
+    use mimop_core::board::FaultPolicy;
     for (enabled, expected) in [(true, 6), (false, 3)] {
         let mut s = machine();
         s.bus_mut().load_flash(0x100, &0xde00u16.to_le_bytes());
@@ -97,7 +97,7 @@ fn stkalign_sampled_independently_on_entry_and_return() {
 
 #[test]
 fn observed_svc_retires_before_entry() {
-    use essiun_core::exec_observe::{ExecEvent, RecordingObserver};
+    use mimop_core::exec_observe::{ExecEvent, RecordingObserver};
     let mut sys = common::program(&[0xdf00]);
     let mut obs = RecordingObserver::default();
     assert!(sys.step_one_observed(&mut obs));

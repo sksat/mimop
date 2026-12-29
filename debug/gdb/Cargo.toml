@@ -1,5 +1,5 @@
 [package]
-name = "essiun-gdb"
+name = "mimop-gdb"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -8,14 +8,14 @@ authors.workspace = true
 repository.workspace = true
 homepage.workspace = true
 readme.workspace = true
-documentation = "https://docs.rs/essiun-gdb"
-description = "Cortex-M GDB remote serial protocol adapter for essiun"
+documentation = "https://docs.rs/mimop-gdb"
+description = "Cortex-M GDB remote serial protocol adapter for mimop"
 keywords = ["gdb", "cortex-m", "emulator", "embedded"]
 categories = ["emulators", "embedded"]
 include = ["/src/**/*.rs", "/Cargo.toml", "/README.md", "/LICENSE"]
 
 [dependencies]
-essiun-core = { path = "../../core", version = "0.1.0" }
+mimop-core = { path = "../../core", version = "0.1.0" }
 gdbstub = "0.7.10"
 
 [dev-dependencies]

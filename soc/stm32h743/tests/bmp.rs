@@ -1,7 +1,7 @@
 mod common;
-use essiun_bmp::{DapTarget, serve};
-use essiun_core::arm::core_debug::*;
-use essiun_stm32h743::system::bmp::Target;
+use mimop_bmp::{DapTarget, serve};
+use mimop_core::arm::core_debug::*;
+use mimop_stm32h743::system::bmp::Target;
 
 fn target() -> Target {
     Target::new(common::program(&[0x3001, 0xe7fd]))

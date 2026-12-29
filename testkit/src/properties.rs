@@ -1,13 +1,13 @@
 //! Property-based instruction spec test runner (DESIGN.md §13.7).
 //!
-//! Drives proptest against [`essiun_core::isa_spec::InstructionSpec<S>`].
+//! Drives proptest against [`mimop_core::isa_spec::InstructionSpec<S>`].
 //! ISA-neutral: SoC test crates import this and pass their own `S` type.
 //!
 //! # Runner flow
 //!
 //! For each iteration the runner:
 //! 1. Validates the spec (eagerly, at the top of [`run`]) via
-//!    [`essiun_core::isa_spec::spec_validator::validate`] so malformed
+//!    [`mimop_core::isa_spec::spec_validator::validate`] so malformed
 //!    specs fail loudly instead of producing confusing property failures.
 //! 2. Generates random operand values according to `spec.operands`
 //!    (domain-constrained: register indices bounded by
@@ -40,8 +40,8 @@
 //! the most significant bits of the logical operand. `run_with` lets the
 //! SoC initialize PC/SP in a fresh state before the spec's `setup` runs.
 
-use essiun_core::bus::{BusAccessor, MockBus};
-use essiun_core::isa_spec::{
+use mimop_core::bus::{BusAccessor, MockBus};
+use mimop_core::isa_spec::{
     BusProperty, CpuSnapshot, InstructionSpec, OperandKind, spec_validator::validate,
 };
 
@@ -344,7 +344,7 @@ fn write_instruction_word(bus: &mut MockBus, pc: u32, word: u32, width_bytes: u8
 #[cfg(test)]
 mod tests {
     use super::*;
-    use essiun_core::isa_spec::{
+    use mimop_core::isa_spec::{
         BitRange, Encoding, InstructionSpec, OperandDef, OperandField, PropFailure, Property,
         PropertyCheck,
     };
@@ -354,7 +354,7 @@ mod tests {
         called: bool,
     }
 
-    impl essiun_core::isa_spec::CpuSnapshot for DummyState {
+    impl mimop_core::isa_spec::CpuSnapshot for DummyState {
         fn pc_byte_addr(&self) -> u64 {
             0
         }

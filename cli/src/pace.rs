@@ -1,4 +1,4 @@
-use essiun_wave::time::Timeline;
+use mimop_wave::time::Timeline;
 use std::time::Duration;
 
 #[derive(Clone, Copy, Debug)]

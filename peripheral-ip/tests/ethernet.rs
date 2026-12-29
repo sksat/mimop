@@ -1,5 +1,5 @@
-use essiun_core::time::Tick;
-use essiun_peripheral_ip::ethernet::{EthernetFrame, EthernetPort, Lan8742a, PushError};
+use mimop_core::time::Tick;
+use mimop_peripheral_ip::ethernet::{EthernetFrame, EthernetPort, Lan8742a, PushError};
 
 #[test]
 fn cable_bounds_padding_and_history() {
@@ -195,7 +195,7 @@ fn alternate_interrupts_require_inactive_source_and_write_one() {
 
 #[test]
 fn restored_reset_preserves_remaining_ticks_and_host_queue() {
-    use essiun_core::state::{StateMeta, decode_state, encode_state};
+    use mimop_core::state::{StateMeta, decode_state, encode_state};
     let mut p = Lan8742a::new(0, 25_000_000);
     p.reset(Tick(0));
     p.set_plugged(true, Tick(500));

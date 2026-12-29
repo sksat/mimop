@@ -1,6 +1,6 @@
 /* SPDX-License-Identifier: MPL-2.0 */
-#ifndef ESSIUN_IRQ_H
-#define ESSIUN_IRQ_H
+#ifndef MIMOP_IRQ_H
+#define MIMOP_IRQ_H
 #include "pico.h"
 #define SIO_IRQ_PROC0 15u
 static inline void irq_set_priority(uint n, uint8_t priority) { volatile uint32_t *p = (volatile uint32_t *)0xe000e400u + (n >> 2); *p = (*p & ~(0xffu << (8u * (n & 3u)))) | ((uint32_t)priority << (8u * (n & 3u))); }

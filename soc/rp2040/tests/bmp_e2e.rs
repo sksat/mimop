@@ -1,6 +1,6 @@
 //! BMP remote server E2E tests.
 //!
-//! Tests that probe-rs can connect to essiun's BMP server and
+//! Tests that probe-rs can connect to mimop's BMP server and
 //! enumerate the emulated ARM debug port and access ports.
 //!
 //! # Serialization scope (WF-H)
@@ -57,7 +57,7 @@ static TEST_MUTEX: Mutex<()> = Mutex::new(());
 /// Path of the intentionally persistent cross-process lock file taken by
 /// [`serialize`]; test binaries must share the same file.
 fn bmp_e2e_lock_path() -> PathBuf {
-    std::env::temp_dir().join("essiun-bmp_e2e.lock")
+    std::env::temp_dir().join("mimop-bmp_e2e.lock")
 }
 
 /// Held for the duration of one BMP E2E test; see [`serialize`].
@@ -169,11 +169,11 @@ fn start_bmp_server_with_firmware(
     fw_dir: &std::path::Path,
     bin_name: &str,
 ) -> Option<(std::process::Child, u16)> {
-    let elf_path = essiun_testkit::firmware::build_thumbv6m_firmware(fw_dir, bin_name)?;
+    let elf_path = mimop_testkit::firmware::build_thumbv6m_firmware(fw_dir, bin_name)?;
 
-    let essiun = essiun_testkit::cli_bin::essiun_cli();
+    let mimop = mimop_testkit::cli_bin::mimop_cli();
 
-    eprintln!("essiun binary: {:?}", essiun);
+    eprintln!("mimop binary: {:?}", mimop);
     eprintln!("firmware: {:?}", elf_path);
 
     for attempt in 1..=PORT_RETRIES {
@@ -185,8 +185,8 @@ fn start_bmp_server_with_firmware(
         // mid-session, with the failure showing up as an unexplained
         // probe-rs timeout. A reader thread per stream would fix that, but
         // it is a lot of machinery for output no assertion looks at; to see
-        // it, run the same `essiun run --bmp <port>` command by hand.
-        let mut child = Command::new(&essiun)
+        // it, run the same `mimop run --bmp <port>` command by hand.
+        let mut child = Command::new(&mimop)
             .args(["run", elf_path.to_str()?, "--bmp", &port.to_string()])
             .stdout(Stdio::null())
             .stderr(Stdio::null())
@@ -206,7 +206,7 @@ fn start_bmp_server_with_firmware(
                 // spawn above), so the exit status is all we can report here.
                 eprintln!(
                     "BMP server on port {} exited early with status: {:?} (attempt {}/{}); \
-                     rerun `essiun run <elf> --bmp <port>` by hand to see its output",
+                     rerun `mimop run <elf> --bmp <port>` by hand to see its output",
                     port, status, attempt, PORT_RETRIES
                 );
             }
@@ -240,11 +240,11 @@ fn serialize_holds_a_cross_process_file_lock() {
 fn probe_rs_info_discovers_dp_and_ap() {
     let _guard = serialize();
     if !probe_rs_available() {
-        essiun_testkit::toolchain::require_toolchain_or_skip("probe-rs not available");
+        mimop_testkit::toolchain::require_toolchain_or_skip("probe-rs not available");
         return;
     }
-    if !essiun_testkit::firmware::thumbv6m_rust_std_installed() {
-        essiun_testkit::toolchain::require_toolchain_or_skip(
+    if !mimop_testkit::firmware::thumbv6m_rust_std_installed() {
+        mimop_testkit::toolchain::require_toolchain_or_skip(
             "missing thumbv6m-none-eabi rust-std for BMP firmware",
         );
         return;
@@ -314,11 +314,11 @@ fn probe_rs_info_discovers_dp_and_ap() {
 fn probe_rs_run_downloads_and_executes() {
     let _guard = serialize();
     if !probe_rs_available() {
-        essiun_testkit::toolchain::require_toolchain_or_skip("probe-rs not available");
+        mimop_testkit::toolchain::require_toolchain_or_skip("probe-rs not available");
         return;
     }
-    if !essiun_testkit::firmware::thumbv6m_rust_std_installed() {
-        essiun_testkit::toolchain::require_toolchain_or_skip(
+    if !mimop_testkit::firmware::thumbv6m_rust_std_installed() {
+        mimop_testkit::toolchain::require_toolchain_or_skip(
             "missing thumbv6m-none-eabi rust-std for BMP firmware",
         );
         return;
@@ -336,8 +336,8 @@ fn probe_rs_run_downloads_and_executes() {
 
     // Find chip description file
     let manifest_dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
-    let chip_yaml = manifest_dir.join("essiun-bmp-chip.yaml");
-    assert!(chip_yaml.exists(), "essiun-bmp-chip.yaml not found");
+    let chip_yaml = manifest_dir.join("mimop-bmp-chip.yaml");
+    assert!(chip_yaml.exists(), "mimop-bmp-chip.yaml not found");
 
     let probe_arg = format!("1d50:6018:127.0.0.1:{}", port);
     let output = Command::new("timeout")
@@ -354,7 +354,7 @@ fn probe_rs_run_downloads_and_executes() {
             "--chip-description-path",
             chip_yaml.to_str().unwrap(),
             "--chip",
-            "essiun-rp2040",
+            "mimop-rp2040",
             "--protocol",
             "swd",
             "--no-location",
@@ -401,11 +401,11 @@ fn probe_rs_run_downloads_and_executes() {
 fn probe_rs_run_defmt_output() {
     let _guard = serialize();
     if !probe_rs_available() {
-        essiun_testkit::toolchain::require_toolchain_or_skip("probe-rs not available");
+        mimop_testkit::toolchain::require_toolchain_or_skip("probe-rs not available");
         return;
     }
-    if !essiun_testkit::firmware::thumbv6m_rust_std_installed() {
-        essiun_testkit::toolchain::require_toolchain_or_skip(
+    if !mimop_testkit::firmware::thumbv6m_rust_std_installed() {
+        mimop_testkit::toolchain::require_toolchain_or_skip(
             "missing thumbv6m-none-eabi rust-std for BMP firmware",
         );
         return;
@@ -422,8 +422,8 @@ fn probe_rs_run_defmt_output() {
     };
 
     let manifest_dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
-    let chip_yaml = manifest_dir.join("essiun-bmp-chip.yaml");
-    assert!(chip_yaml.exists(), "essiun-bmp-chip.yaml not found");
+    let chip_yaml = manifest_dir.join("mimop-bmp-chip.yaml");
+    assert!(chip_yaml.exists(), "mimop-bmp-chip.yaml not found");
 
     let probe_arg = format!("1d50:6018:127.0.0.1:{}", port);
     let output = Command::new("timeout")
@@ -440,7 +440,7 @@ fn probe_rs_run_defmt_output() {
             "--chip-description-path",
             chip_yaml.to_str().unwrap(),
             "--chip",
-            "essiun-rp2040",
+            "mimop-rp2040",
             "--protocol",
             "swd",
             "--no-location",
@@ -486,11 +486,11 @@ fn probe_rs_run_defmt_output() {
 fn probe_rs_attach_reads_rtt() {
     let _guard = serialize();
     if !probe_rs_available() {
-        essiun_testkit::toolchain::require_toolchain_or_skip("probe-rs not available");
+        mimop_testkit::toolchain::require_toolchain_or_skip("probe-rs not available");
         return;
     }
-    if !essiun_testkit::firmware::thumbv6m_rust_std_installed() {
-        essiun_testkit::toolchain::require_toolchain_or_skip(
+    if !mimop_testkit::firmware::thumbv6m_rust_std_installed() {
+        mimop_testkit::toolchain::require_toolchain_or_skip(
             "missing thumbv6m-none-eabi rust-std for BMP firmware",
         );
         return;
@@ -507,8 +507,8 @@ fn probe_rs_attach_reads_rtt() {
     };
 
     let manifest_dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
-    let chip_yaml = manifest_dir.join("essiun-bmp-chip.yaml");
-    assert!(chip_yaml.exists(), "essiun-bmp-chip.yaml not found");
+    let chip_yaml = manifest_dir.join("mimop-bmp-chip.yaml");
+    assert!(chip_yaml.exists(), "mimop-bmp-chip.yaml not found");
 
     let fw_elf =
         manifest_dir.join("tests/firmware-rtt/target/thumbv6m-none-eabi/release/rtt_hello");
@@ -530,7 +530,7 @@ fn probe_rs_attach_reads_rtt() {
             "--chip-description-path",
             chip_yaml.to_str().unwrap(),
             "--chip",
-            "essiun-rp2040",
+            "mimop-rp2040",
             "--protocol",
             "swd",
             "--no-location",

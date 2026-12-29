@@ -5,7 +5,7 @@
 //! concerns (address routing, APB alias, IRQ/DREQ wiring) are handled in
 //! `system.rs`.
 
-pub use essiun_peripheral_ip::dw_apb_i2c::{I2c, IC_DATA_CMD};
+pub use mimop_peripheral_ip::dw_apb_i2c::{I2c, IC_DATA_CMD};
 
 /// I2C0 base address on RP2040.
 pub const I2C0_BASE: u32 = 0x4004_4000;

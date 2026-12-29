@@ -1,14 +1,14 @@
 use std::process::{Command, Output};
 use std::sync::OnceLock;
 
-use essiun_testkit::firmware::{PICO_SDK_HELLO_SERIAL_LINE, SdkElfs, build_pico_sdk_rp2040};
-use essiun_testkit::scratch::ScratchDir;
+use mimop_testkit::firmware::{PICO_SDK_HELLO_SERIAL_LINE, SdkElfs, build_pico_sdk_rp2040};
+use mimop_testkit::scratch::ScratchDir;
 
 static FIRMWARE: OnceLock<Option<SdkElfs>> = OnceLock::new();
 
 fn invoke(args: &[&str]) -> Output {
-    Command::new(env!("CARGO_BIN_EXE_essiun"))
-        .env_remove("ESSIUN_RP2040_BOOTROM")
+    Command::new(env!("CARGO_BIN_EXE_mimop"))
+        .env_remove("MIMOP_RP2040_BOOTROM")
         .args(args)
         .output()
         .unwrap()
@@ -143,7 +143,7 @@ fn rom_flash_state_requires_matching_rom() {
     image[4..8].copy_from_slice(&0x101u32.to_le_bytes());
     image[0x10..0x14].copy_from_slice(b"Mu\x01\x03");
     image[0x100..0x102].copy_from_slice(&[0xfe, 0xe7]);
-    let expected_hash = essiun_rp2040::bootrom::BootRom::new(&image)
+    let expected_hash = mimop_rp2040::bootrom::BootRom::new(&image)
         .unwrap()
         .sha256_hex()
         .to_string();
@@ -181,15 +181,15 @@ fn rom_flash_state_requires_matching_rom() {
     let missing = invoke(&["run", "--load-state", middle]);
     assert!(!missing.status.success());
     assert!(String::from_utf8_lossy(&missing.stderr).contains(&expected_hash));
-    let missing_env_rom = Command::new(env!("CARGO_BIN_EXE_essiun"))
-        .env("ESSIUN_RP2040_BOOTROM", dir.join("missing-rom.bin"))
+    let missing_env_rom = Command::new(env!("CARGO_BIN_EXE_mimop"))
+        .env("MIMOP_RP2040_BOOTROM", dir.join("missing-rom.bin"))
         .args(["run", "--load-state", middle])
         .output()
         .unwrap();
     assert!(!missing_env_rom.status.success());
     let missing_env_stderr = String::from_utf8_lossy(&missing_env_rom.stderr);
     assert!(missing_env_stderr.contains(&expected_hash));
-    assert!(missing_env_stderr.contains("ESSIUN_RP2040_BOOTROM"));
+    assert!(missing_env_stderr.contains("MIMOP_RP2040_BOOTROM"));
     let mismatch = invoke(&[
         "run",
         "--load-state",
@@ -238,8 +238,8 @@ fn rom_flash_state_requires_matching_rom() {
         std::fs::read(resumed).unwrap(),
         std::fs::read(uninterrupted).unwrap()
     );
-    let from_env = Command::new(env!("CARGO_BIN_EXE_essiun"))
-        .env("ESSIUN_RP2040_BOOTROM", rp)
+    let from_env = Command::new(env!("CARGO_BIN_EXE_mimop"))
+        .env("MIMOP_RP2040_BOOTROM", rp)
         .args(["run", "--load-state", middle, "--steps", "1"])
         .output()
         .unwrap();
@@ -274,8 +274,8 @@ fn rom_flash_state_requires_matching_rom() {
     ]);
     assert!(!direct_restore.status.success());
     assert!(String::from_utf8_lossy(&direct_restore.stderr).contains("DirectElf"));
-    let direct_with_env = Command::new(env!("CARGO_BIN_EXE_essiun"))
-        .env("ESSIUN_RP2040_BOOTROM", dir.join("missing-rom.bin"))
+    let direct_with_env = Command::new(env!("CARGO_BIN_EXE_mimop"))
+        .env("MIMOP_RP2040_BOOTROM", dir.join("missing-rom.bin"))
         .args([
             "run",
             "--load-state",
@@ -354,14 +354,14 @@ fn boot_flags_and_errors() {
     for subcommand in ["run", "check"] {
         let missing = invoke(&[subcommand, fw, "--boot", "rom-flash"]);
         assert_eq!(missing.status.code(), Some(2));
-        assert!(String::from_utf8_lossy(&missing.stderr).contains("ESSIUN_RP2040_BOOTROM"));
+        assert!(String::from_utf8_lossy(&missing.stderr).contains("MIMOP_RP2040_BOOTROM"));
         let wrong = invoke(&[subcommand, fw, "--boot", "rom-flash", "--bootrom", rp]);
         assert_eq!(wrong.status.code(), Some(2));
         assert!(
             String::from_utf8_lossy(&wrong.stderr).contains("wrong size: 4 bytes (expected 16384)")
         );
-        let from_env = Command::new(env!("CARGO_BIN_EXE_essiun"))
-            .env("ESSIUN_RP2040_BOOTROM", rp)
+        let from_env = Command::new(env!("CARGO_BIN_EXE_mimop"))
+            .env("MIMOP_RP2040_BOOTROM", rp)
             .args([
                 subcommand,
                 fw,
@@ -441,7 +441,7 @@ fn boot_flags_and_errors() {
 
 #[test]
 fn explicit_direct_preserves_existing_firmware_output() {
-    let Some(fw) = essiun_testkit::firmware::build_embassy(env!("CARGO_MANIFEST_DIR")) else {
+    let Some(fw) = mimop_testkit::firmware::build_embassy(env!("CARGO_MANIFEST_DIR")) else {
         return;
     };
     let dir = ScratchDir::new("rom-cli-direct");
@@ -468,7 +468,7 @@ fn explicit_direct_preserves_existing_firmware_output() {
 
 #[test]
 fn real_rom_sdk_hello_when_supplied() {
-    let Some(rom) = essiun_testkit::bootrom::supplied_rp2040_rom() else {
+    let Some(rom) = mimop_testkit::bootrom::supplied_rp2040_rom() else {
         return;
     };
     let Some(fw) = FIRMWARE
@@ -480,7 +480,7 @@ fn real_rom_sdk_hello_when_supplied() {
     let dir = ScratchDir::new("rom-cli-real");
     let firmware = dir.join("hello.elf");
     std::fs::write(&firmware, &fw.hello_serial).unwrap();
-    let output = Command::new(env!("CARGO_BIN_EXE_essiun"))
+    let output = Command::new(env!("CARGO_BIN_EXE_mimop"))
         .args([
             "run",
             firmware.to_str().unwrap(),
@@ -513,7 +513,7 @@ fn real_rom_sdk_hello_when_supplied() {
     );
     let ram = dir.join("ram.bin");
     std::fs::write(&ram, [0u8; 4]).unwrap();
-    let fallback = Command::new(env!("CARGO_BIN_EXE_essiun"))
+    let fallback = Command::new(env!("CARGO_BIN_EXE_mimop"))
         .args([
             "run",
             ram.to_str().unwrap(),

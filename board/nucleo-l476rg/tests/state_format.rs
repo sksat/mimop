@@ -1,5 +1,5 @@
-use essiun_core::state::{SaveState, firmware_fingerprint, peek_state_header, state_payload_bytes};
-use essiun_nucleo_l476rg::NucleoL476rgSystem;
+use mimop_core::state::{SaveState, firmware_fingerprint, peek_state_header, state_payload_bytes};
+use mimop_nucleo_l476rg::NucleoL476rgSystem;
 
 #[test]
 fn default_header_and_payload_hash() {

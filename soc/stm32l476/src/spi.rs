@@ -1,9 +1,9 @@
 //! RM0351 SPI instances and their dedicated NVIC lines.
 use crate::{memory_map::*, rcc::reg::*};
-pub use essiun_peripheral_ip::spi_device::{
+pub use mimop_peripheral_ip::spi_device::{
     Attachment, SpiDeviceModel, SpiLinks, SpiPort, SpiRoute,
 };
-pub use essiun_st_ip::spi_v2::*;
+pub use mimop_st_ip::spi_v2::*;
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum SpiId {
     Spi1,

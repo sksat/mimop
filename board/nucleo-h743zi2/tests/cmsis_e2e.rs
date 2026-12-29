@@ -1,9 +1,9 @@
-use essiun_core::{board::BoardSystem, time::Tick};
-use essiun_nucleo_h743zi2::NucleoH743zi2System as Board;
+use mimop_core::{board::BoardSystem, time::Tick};
+use mimop_nucleo_h743zi2::NucleoH743zi2System as Board;
 
 #[test]
 fn system_init_cache_and_fp64() {
-    let Some(elf) = essiun_testkit::firmware::build_h743_cmsis(env!("CARGO_MANIFEST_DIR")) else {
+    let Some(elf) = mimop_testkit::firmware::build_h743_cmsis(env!("CARGO_MANIFEST_DIR")) else {
         return;
     };
     let mut b = Board::new();

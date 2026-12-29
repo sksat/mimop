@@ -13,13 +13,13 @@ All crates in the workspace share one version and are released together.
 
 ### Added
 
-- `essiun run --uart PORT=ENDPOINT` connects a UART to another program through a pseudo-terminal, a TCP port on 127.0.0.1 or an output file, as raw bytes. `--speed` keeps a run at a multiple of wall-clock time. `--record-input` records what the peer sent, and the run prints the `--input` and `--timeout` that replay the session without it. `run` and `check` warn if a run ends before the scheduled input. In `essiun-wave`, `Session::push_host_input` applies input at the current boundary and records it.
+- `mimop run --uart PORT=ENDPOINT` connects a UART to another program through a pseudo-terminal, a TCP port on 127.0.0.1 or an output file, as raw bytes. `--speed` keeps a run at a multiple of wall-clock time. `--record-input` records what the peer sent, and the run prints the `--input` and `--timeout` that replay the session without it. `run` and `check` warn if a run ends before the scheduled input. In `mimop-wave`, `Session::push_host_input` applies input at the current boundary and records it.
 - `scripts/fprime-gds.sh` runs the F Prime ground system (GDS) against the emulated board (README).
 - F Prime, NASA's flight software framework, runs on Zephyr in the emulator on Pico, Pico 2 and Nucleo-H743ZI2. `cli/tests/fprime.rs` sends commands at fixed virtual times and checks the events and telemetry in the UART frames. `scripts/fprime.sh` clones the pinned upstream commits, and `.github/workflows/fprime.yml` runs the tests nightly.
-- `essiun run` and `check` connect the Ethernet port of the Nucleo-H743ZI2 and H753ZI: `--ethernet` plugs in the cable, `--pcap FILE` captures both directions, and `--pcap-in FILE --pcap-in-at TIME` sends the frames of a pcap file at virtual times that hold across clock changes. Input scripts gain `ethernet = "plug"`, `"unplug"` and `"frame"`. In the library crates, `InputCapabilities` gains `ethernet`, `Action` gains `Ethernet`, `BoardInput::ethernet` returns the port and `BoardSystem::run_until_clock_change` stops at clock changes on boards whose `stops_at_clock_changes` is true. On these boards `t` in input scripts now holds across clock changes. The run warns about sent frames that never reached the firmware, for example because the link was not up.
+- `mimop run` and `check` connect the Ethernet port of the Nucleo-H743ZI2 and H753ZI: `--ethernet` plugs in the cable, `--pcap FILE` captures both directions, and `--pcap-in FILE --pcap-in-at TIME` sends the frames of a pcap file at virtual times that hold across clock changes. Input scripts gain `ethernet = "plug"`, `"unplug"` and `"frame"`. In the library crates, `InputCapabilities` gains `ethernet`, `Action` gains `Ethernet`, `BoardInput::ethernet` returns the port and `BoardSystem::run_until_clock_change` stops at clock changes on boards whose `stops_at_clock_changes` is true. On these boards `t` in input scripts now holds across clock changes. The run warns about sent frames that never reached the firmware, for example because the link was not up.
 - The web UI plugs in the Ethernet cable of the Nucleo-H743ZI2 and H753ZI, lists the frames of both directions and saves them as pcap. The sample "Ethernet: ARP, ping and echo" and the example scenario `nucleo_eth_udp.ts` show both sides of a connection. The WASM bridge gains `set_ethernet_cable`, `ethernet_cable` and `drain_ethernet_frames`.
-- TypeScript scenarios play the Ethernet peer of the Nucleo-H743ZI2 and H753ZI: `s.ethernet` plugs and unplugs the cable, sends frames and matches firmware frames for `s.wait`, `s.count` and monitors, and `s.net` builds and parses Ethernet, ARP, IPv4 and UDP on every board. A failed run lists the last firmware frames. `essiun run --scenario` prints the warnings of the outcome. In the Rust scenario API, `Ctx::ethernet` does the same with raw bytes, and `Session::observe_frames` in `essiun-wave` returns the frames of both directions.
-- Ctrl-C during `essiun run` or `check` with `--pcap`, `--vcd` or `--record-input` finishes the files and exits with status 130.
+- TypeScript scenarios play the Ethernet peer of the Nucleo-H743ZI2 and H753ZI: `s.ethernet` plugs and unplugs the cable, sends frames and matches firmware frames for `s.wait`, `s.count` and monitors, and `s.net` builds and parses Ethernet, ARP, IPv4 and UDP on every board. A failed run lists the last firmware frames. `mimop run --scenario` prints the warnings of the outcome. In the Rust scenario API, `Ctx::ethernet` does the same with raw bytes, and `Session::observe_frames` in `mimop-wave` returns the frames of both directions.
+- Ctrl-C during `mimop run` or `check` with `--pcap`, `--vcd` or `--record-input` finishes the files and exits with status 130.
 - The Cortex-M0+ MPU (PMSAv6, 8 regions per core) and unprivileged execution on RP2040, including faults on exception entry and return. Tock 2.3 runs its apps on Pico. Firmware that leaves the MPU off runs no protection checks; DESIGN.md §6 has the measured native and WASM speeds, which vary by a few percent either way. The saved-state schema of RP2040, Pico and XIAO RP2040 is now 3, so states saved by earlier builds are rejected.
 - Nucleo-H753ZI (`--board nucleo-h753zi`) shares the MB1364 board profile with H743ZI2 and adds STM32H753 HASH and CRYP with interrupts and DMA. Tests cover Zephyr crypto, Embassy firmware and the Hubris demos and kernel suites on both H7 boards. State schema 11 distinguishes the two parts.
 - STM32H743 / H753 QUADSPI in indirect mode, with W25Q flashes that Rust code attaches (`attach_qspi_flash`), and the TFBGA240 package (`Config`, `Package`) next to LQFP144. `SpiNor::w25q256jv` adds a 32 MiB part with 4-byte-address commands. The unmodified Hubris image of Oxide's Gimlet board starts all its tasks and sends its FPGA bitstream; the FPGA is not modelled. The SoC and board state schemas move to version 12, so earlier states are rejected.
@@ -27,12 +27,12 @@ All crates in the workspace share one version and are released together.
 - `--gdb` on Nucleo-F411RE, F446RE, L476RG, G071RB, H743ZI2, H753ZI and Blue Pill. GDB sees the board's register set (d0-d15 and fpscr on the FPU boards, basepri and faultmask on Armv7-M), RAM and flash, and the core and peripheral registers, including CPUID, the MPU, DWT and FPB. Breakpoints on an exception handler's first instruction fire, and a step that takes a pending exception stops at the handler entry. Hardware watchpoints are not offered; GDB's software watchpoints (`set can-use-hw-watchpoints 0`) work.
 - `--bmp` on Nucleo-H743ZI2 and Nucleo-H753ZI: probe-rs and Hubris's humility attach through the Black Magic Probe remote protocol (SW-DP, AHB-APs, the debug APB, ST and Cortex-M7 ROM tables, FPB rev 2). `--bmp-keep-alive` accepts one client after another, as humility reconnects for each command. humility needs a one-line patch to select SWD (README).
 - `--rtt` on Pico 2, XIAO RP2350, Nucleo-G071RB, Nucleo-H743ZI2 and Nucleo-H753ZI, and the H7 scan covers SRAM1–4. Boards are chosen by `rtt_capability()`. Only up channels are read; down-channel input is not supported on any board.
-- New crates `essiun-gdb` (the Cortex-M gdbstub target shared by RP2040 and the STM32 boards) and `essiun-bmp` (the BMP remote server, generic over a `DapTarget`).
+- New crates `mimop-gdb` (the Cortex-M gdbstub target shared by RP2040 and the STM32 boards) and `mimop-bmp` (the BMP remote server, generic over a `DapTarget`).
 
 - Pin-routed SPI and I2C devices on Blue Pill and Nucleo-F411RE, F446RE, G071RB, L476RG, H743ZI2 and H753ZI. `run` and `check` accept repeated `--device` options and report each device at the end of a run, warning only if its signals were never routed together. In `check`, fixture `device` arrays append in fixture order after command-line devices. Both commands attach TypeScript scenario devices declared with `export const devices: DeviceSpec[]` last. The web “SPI / I2C devices” panel explains each unrouted signal, marks the device pins on the board drawing and shares wiring through the v3 share-link `dev` parameter.
-- Cortex-M7 profile in `essiun-cortex-m` with Armv7E-M, FPv5-D16 single-precision instructions and bit-exact double-precision arithmetic.
+- Cortex-M7 profile in `mimop-cortex-m` with Armv7E-M, FPv5-D16 single-precision instructions and bit-exact double-precision arithmetic.
 - The Cortex-M7 profile uses the shared Armv7-M Mainline PMSAv7 MPU with 16 regions, MemManage faults and escalation to HardFault.
-- STM32H743ZI rev V SoC (`essiun-stm32h743`) and Nucleo-H743ZI2 board (`essiun-nucleo-h743zi2`) with fractional PLL1–3, CPU clocks up to 480 MHz, GPIO A–K, EXTI interrupts and events, TIM1–8 and TIM12–17, eight USART/UART instances and USART3 virtual COM.
+- STM32H743ZI rev V SoC (`mimop-stm32h743`) and Nucleo-H743ZI2 board (`mimop-nucleo-h743zi2`) with fractional PLL1–3, CPU clocks up to 480 MHz, GPIO A–K, EXTI interrupts and events, TIM1–8 and TIM12–17, eight USART/UART instances and USART3 virtual COM.
 - STM32H743 LPUART1 with selectable kernel clock and fractional baud rates. DMAMUX2 routes LPUART1 RX/TX to BDMA, which also supports D3 memory copies.
 - Software-requested STM32H743 MDMA transfers include TCM access, data packing, repeated blocks and linked lists.
 - STM32H743 Ethernet: the MAC, its DMA and MDIO, and the Nucleo-H743ZI2's LAN8742A PHY. Unmodified Hubris and embassy-net drivers exchange frames, and the stm32h7xx-hal example initialises the MAC and PHY and follows the link. `NucleoH743zi2System` gains `plug_ethernet`, `unplug_ethernet`, `push_ethernet_frame` and `take_ethernet_frames`; the cable starts unplugged. The SoC and board state schemas move to version 10.
@@ -43,20 +43,20 @@ All crates in the workspace share one version and are released together.
 - STM32H743 icount workloads cover FPv5-D16 arithmetic and conversions (`fp64_loop`), DTCM accesses with the MPU off and on (`mem_loop` and `mpu_loop`) and 1 KiB AXI SRAM to DTCM transfers (`mdma_loop`).
 - CLI support for `--board nucleo-h743zi2`, including RTT in DTCM and AXI SRAM, fault injection and lenient MMIO.
 - Nucleo-H743ZI2 in the web UI with a Nucleo-144 board profile, Zio and morpho headers, three independent LEDs and three firmware samples.
-- STM32F446RE SoC (`essiun-stm32f446`) and Nucleo-F446RE board (`essiun-nucleo-f446re`) with 180 MHz overdrive, USART2 virtual COM, RTT, lenient MMIO and versioned state save/restore. Available in the CLI (`--board nucleo-f446re`); the web UI does not offer it yet. `essiun-stm32f411` and `essiun-nucleo-f411re` become generic over the F4 chip (`F4Chip`, `Stm32f4System<C>`, `Nucleo64F4<B: NucleoProfile>`); the F411 type names remain as aliases.
-- STM32G071RB SoC (`essiun-stm32g071`, Cortex-M0+) and the Nucleo-G071RB board (`essiun-nucleo-g071rb`, `--board nucleo-g071rb`): RCC/PLL, GPIO, EXTI, USART1/2, LPUART1, TIM1/2/3/6/7/14/15/16/17, DMA1 + DMAMUX, ADC1 and SysTick. The board supports versioned state save/restore, lenient MMIO and register, memory, and VCP RX fault injection. `essiun-st-ip` gains the G0 USART v2 / LPUART engine (`usart_v2`), the channel DMA engine (`dma_channel`), DMAMUX (`dmamux`) and the GPIO BRR capability.
-- STM32L476RG SoC (`essiun-stm32l476`, Cortex-M4F) and the Nucleo-L476RG board (`essiun-nucleo-l476rg`, `--board nucleo-l476rg`): MSI/HSI16/PLL/PLLSAI1/PLLSAI2 clocking with VOS and flash-latency checks, GPIO, EXTI, USART1–3, LPUART1, TIM1–8 and TIM15–17, DMA1/2 with CSELR request selection, ADC1–3 and Stop 0/1/2 with GPIO and serial wakeup. The board supports RTT, versioned state save/restore, lenient MMIO and fault injection, and the web UI offers it with UART hello and B1 interrupt samples. `essiun-st-ip` gains the L4 DMA request selector (`dma_cselr`), and `essiun-st-ip` / `essiun-stm32-mainline` gain hooks for Stop-mode clock gating, USART v2 kernel clock ratios and chip SRAM aliases.
-- SPI and I2C on STM32F411, STM32F446, STM32F103, STM32G071 and STM32L476 (F411 SPI1–5, F446 SPI1–4, F103/G071 SPI1–2, L476 SPI1–3; I2C1–3, or I2C1–2 on F103/G071), with DMA requests, EV/ER (G071: combined) interrupts and virtual-time frame and bit timing. Previously these blocks halted in strict MMIO. `essiun-st-ip` gains four register generations: `spi` (F1/F4 SPI v1), `spi_v2` (G0/L4 FIFO SPI), `i2c` (F1/F4 I2C v1) and `i2c_v2` (G0/L4 NBYTES/RELOAD/AUTOEND), plus `spi_cs` for GPIO chip selects. All are seven-bit, single-master only; slave mode, I2S, SPI CRC, half-duplex, receive-only and TI mode, and I2C 10-bit addressing, SMBus, PEC and general call halt as unsupported. F446 FMPI2C1 remains unmodelled.
-- `essiun-peripheral-ip` gains `spi_device` (`SpiPort`; loopback, echo, register file and W25Q NOR models) and `i2c_device` (`I2cPort`; 24Cxx EEPROM and register file models). The models are serializable, so attached devices are saved with the emulator state.
+- STM32F446RE SoC (`mimop-stm32f446`) and Nucleo-F446RE board (`mimop-nucleo-f446re`) with 180 MHz overdrive, USART2 virtual COM, RTT, lenient MMIO and versioned state save/restore. Available in the CLI (`--board nucleo-f446re`); the web UI does not offer it yet. `mimop-stm32f411` and `mimop-nucleo-f411re` become generic over the F4 chip (`F4Chip`, `Stm32f4System<C>`, `Nucleo64F4<B: NucleoProfile>`); the F411 type names remain as aliases.
+- STM32G071RB SoC (`mimop-stm32g071`, Cortex-M0+) and the Nucleo-G071RB board (`mimop-nucleo-g071rb`, `--board nucleo-g071rb`): RCC/PLL, GPIO, EXTI, USART1/2, LPUART1, TIM1/2/3/6/7/14/15/16/17, DMA1 + DMAMUX, ADC1 and SysTick. The board supports versioned state save/restore, lenient MMIO and register, memory, and VCP RX fault injection. `mimop-st-ip` gains the G0 USART v2 / LPUART engine (`usart_v2`), the channel DMA engine (`dma_channel`), DMAMUX (`dmamux`) and the GPIO BRR capability.
+- STM32L476RG SoC (`mimop-stm32l476`, Cortex-M4F) and the Nucleo-L476RG board (`mimop-nucleo-l476rg`, `--board nucleo-l476rg`): MSI/HSI16/PLL/PLLSAI1/PLLSAI2 clocking with VOS and flash-latency checks, GPIO, EXTI, USART1–3, LPUART1, TIM1–8 and TIM15–17, DMA1/2 with CSELR request selection, ADC1–3 and Stop 0/1/2 with GPIO and serial wakeup. The board supports RTT, versioned state save/restore, lenient MMIO and fault injection, and the web UI offers it with UART hello and B1 interrupt samples. `mimop-st-ip` gains the L4 DMA request selector (`dma_cselr`), and `mimop-st-ip` / `mimop-stm32-mainline` gain hooks for Stop-mode clock gating, USART v2 kernel clock ratios and chip SRAM aliases.
+- SPI and I2C on STM32F411, STM32F446, STM32F103, STM32G071 and STM32L476 (F411 SPI1–5, F446 SPI1–4, F103/G071 SPI1–2, L476 SPI1–3; I2C1–3, or I2C1–2 on F103/G071), with DMA requests, EV/ER (G071: combined) interrupts and virtual-time frame and bit timing. Previously these blocks halted in strict MMIO. `mimop-st-ip` gains four register generations: `spi` (F1/F4 SPI v1), `spi_v2` (G0/L4 FIFO SPI), `i2c` (F1/F4 I2C v1) and `i2c_v2` (G0/L4 NBYTES/RELOAD/AUTOEND), plus `spi_cs` for GPIO chip selects. All are seven-bit, single-master only; slave mode, I2S, SPI CRC, half-duplex, receive-only and TI mode, and I2C 10-bit addressing, SMBus, PEC and general call halt as unsupported. F446 FMPI2C1 remains unmodelled.
+- `mimop-peripheral-ip` gains `spi_device` (`SpiPort`; loopback, echo, register file and W25Q NOR models) and `i2c_device` (`I2cPort`; 24Cxx EEPROM and register file models). The models are serializable, so attached devices are saved with the emulator state.
 - STM32F411/F446/F103/G071/L476 SoCs and their boards gain `attach_spi_device(id, model, cs)`, `attach_i2c_device(id, model)`, `spi_port(id)` and `i2c_port(id)`. These low-level APIs attach to a controller independently of pin routing. An optional GPIO pin acts as an active-low SPI chip select. Attach devices after `load_elf`; MCU resets keep them.
 - The instruction-count gate gains `spi_loop` and `i2c_loop` workloads on STM32F411 (SPI/I2C v1) and STM32G071 (SPI/I2C v2).
-- SPI1–6 and I2C1–4 on STM32H743 and Nucleo-H743ZI2, with kernel clock selection (SPI123SEL, SPI45SEL, SPI6SEL, I2C123SEL, I2C4SEL), DMA1/2 requests through DMAMUX1, SPI6/I2C4 requests through DMAMUX2 and BDMA, and EV/ER interrupts. Previously these blocks halted in strict MMIO. `essiun-st-ip` gains `spi_v3`, the H7 SPI generation: TSIZE and endless transfers with CSTART/CSUSP/EOT/TXTF/TXC, FTHLV packets, frames of 4–32 bits (4–16 on SPI4–6), 16- or 8-byte FIFOs and MASRX. SPI v1/v2 share its frame timing and byte packing. With CFG2.SSOE, the SPI drives its NSS pads and selects devices attached with a chip select on that pad. Slave, receive-only, half-duplex, CRC, TI mode, TSER reload and I2S halt as unsupported. Devices with a 17–32-bit frame see two exchanges. RCC_D3AMR is stored.
+- SPI1–6 and I2C1–4 on STM32H743 and Nucleo-H743ZI2, with kernel clock selection (SPI123SEL, SPI45SEL, SPI6SEL, I2C123SEL, I2C4SEL), DMA1/2 requests through DMAMUX1, SPI6/I2C4 requests through DMAMUX2 and BDMA, and EV/ER interrupts. Previously these blocks halted in strict MMIO. `mimop-st-ip` gains `spi_v3`, the H7 SPI generation: TSIZE and endless transfers with CSTART/CSUSP/EOT/TXTF/TXC, FTHLV packets, frames of 4–32 bits (4–16 on SPI4–6), 16- or 8-byte FIFOs and MASRX. SPI v1/v2 share its frame timing and byte packing. With CFG2.SSOE, the SPI drives its NSS pads and selects devices attached with a chip select on that pad. Slave, receive-only, half-duplex, CRC, TI mode, TSER reload and I2S halt as unsupported. Devices with a 17–32-bit frame see two exchanges. RCC_D3AMR is stored.
 - The STM32H743 attach API matches the other STM32 SoCs (`attach_spi_device`, `attach_i2c_device`, `spi_port`, `i2c_port`), and the instruction-count gate gains STM32H743 `spi_loop` and `i2c_loop`. DMA1/2 LISR/HISR, SPI SR and I2C ISR polls are fast-forwarded.
 - STM32F103C8 (Cortex-M3) and Blue Pill support in the CLI (`--board blue-pill`), web bindings and scenarios (`"blue-pill"`), with 72 MHz PLL operation, GPIO/AFIO, EXTI, USART1–3 and SysTick.
-- Deterministic one-shot SRAM, watchdog, UART RX line-error, and RP DMA bus-error fault requests in input scripts and Rust/TypeScript scenarios, with applied-tick recording for replay (`essiun faults --board` lists what each board accepts).
-- Deterministic firmware coverage and virtual-time profiling: `essiun run|check --coverage` (lcov from DWARF), `--coverage-json` (retired count per instruction), `--profile-folded` (folded stacks weighted in virtual ticks), `--profile-json` (self and inclusive ticks), and `--profile-top N` (per-core stderr table), on every board. `FNDA` counts function entries, excluding loops back to the entry. The folded flag is `--profile-folded` because `--profile` is the existing boolean `ProfileCounters` flag. `test-runner` does not offer these outputs because it runs many firmware cases; `--scenario` is rejected. New `essiun-coverage` crate and `BoardSystem::step_one_observed` / `ExecObserver` API.
-- RP2350 RomFlash boot on Pico 2 and XIAO RP2350 with pinned A2/A3/A4 mask ROM images, Secure-only SAU/IDAU/TT, blank OTP, QMI and SPI NOR flash, real ROM core 1 launch and reset paths, and state save/restore (unreleased schema 2). The ROM is supplied through `--bootrom` or `ESSIUN_RP2350_BOOTROM` and checked by SHA-256 on restore.
-- RP2040 RomFlash boot with `--boot rom-flash` and a user-supplied official boot ROM via `--bootrom` or `ESSIUN_RP2040_BOOTROM`, including DW_apb_ssi, SPI NOR flash, and the XIP gate. RomFlash states store only the ROM SHA-256 and require the same ROM with `--load-state`.
+- Deterministic one-shot SRAM, watchdog, UART RX line-error, and RP DMA bus-error fault requests in input scripts and Rust/TypeScript scenarios, with applied-tick recording for replay (`mimop faults --board` lists what each board accepts).
+- Deterministic firmware coverage and virtual-time profiling: `mimop run|check --coverage` (lcov from DWARF), `--coverage-json` (retired count per instruction), `--profile-folded` (folded stacks weighted in virtual ticks), `--profile-json` (self and inclusive ticks), and `--profile-top N` (per-core stderr table), on every board. `FNDA` counts function entries, excluding loops back to the entry. The folded flag is `--profile-folded` because `--profile` is the existing boolean `ProfileCounters` flag. `test-runner` does not offer these outputs because it runs many firmware cases; `--scenario` is rejected. New `mimop-coverage` crate and `BoardSystem::step_one_observed` / `ExecObserver` API.
+- RP2350 RomFlash boot on Pico 2 and XIAO RP2350 with pinned A2/A3/A4 mask ROM images, Secure-only SAU/IDAU/TT, blank OTP, QMI and SPI NOR flash, real ROM core 1 launch and reset paths, and state save/restore (unreleased schema 2). The ROM is supplied through `--bootrom` or `MIMOP_RP2350_BOOTROM` and checked by SHA-256 on restore.
+- RP2040 RomFlash boot with `--boot rom-flash` and a user-supplied official boot ROM via `--bootrom` or `MIMOP_RP2040_BOOTROM`, including DW_apb_ssi, SPI NOR flash, and the XIP gate. RomFlash states store only the ROM SHA-256 and require the same ROM with `--load-state`.
 - Versioned emulator state save/restore and `SaveState`/`fork` library APIs; CLI `--save-state`, `--save-state-at`, and `--load-state`.
 - `fork()` now returns `Result<Self, StateError>` for every SoC and board.
 - `--mmio strict|lenient` for RP2040, RP2350, STM32F411, STM32F446, STM32F103 and STM32L476. Strict remains the
@@ -82,17 +82,17 @@ All crates in the workspace share one version and are released together.
 - `Rp2350System::leniencies()` reports where the RP2350 model is more
   permissive than silicon. The CLI prints this as `model leniency:` with
   `--verbose`, and `--trace` now works on RP2350 boards. New public modules:
-  `essiun_rp2350::{bootrom, image_def, leniency, sysctrl}`.
+  `mimop_rp2350::{bootrom, image_def, leniency, sysctrl}`.
 - `scripts/fetch-pico-sdk.sh` fetches the pinned pico-sdk and checks its commit.
 - Warm reset input for TypeScript and Rust scenarios.
 - Arm semihosting Cargo runner, `run`/`check --semihosting`, and on-target test examples.
 - TypeScript scenarios through CLI `--scenario`, backed by the unpublished
-  `essiun-scenario` crate.
-- `essiun-cortex-m`: shared Cortex-M CPU cores. It holds the ARMv6-M
+  `mimop-scenario` crate.
+- `mimop-cortex-m`: shared Cortex-M CPU cores. It holds the ARMv6-M
   (Cortex-M0+) state, decoder, decode cache and executor, generic over a
   static `V6mProfile`; exception entry / return, NVIC and the fused loops stay
   in the SoC crates.
-- `essiun-st-ip`: STMicroelectronics peripheral IP engines shared by STM32
+- `mimop-st-ip`: STMicroelectronics peripheral IP engines shared by STM32
   SoC crates (USART v1, MODER-type GPIO, timers, stream DMA). The engines are
   generic over an instance trait (`TimInstance`, `GpioPortInstance`) whose
   static capability table the SoC crate supplies.
@@ -111,10 +111,10 @@ All crates in the workspace share one version and are released together.
 - STM32 SoCs with a PMSAv7 MPU cache grants per address window and use the multiword SRAM path with the MPU on. Hubris on Nucleo-H743ZI2 takes about 46% fewer host instructions in steady state; faults and saved states are unchanged.
 - STM32 SoC and board saved-state schemas now include SPI/I2C transfers, attached devices, pin routing and routing history. Earlier states are incompatible. With the timer DMA and H743 low-power change below, and the ST-LINK MCO HSE, Cortex-M4 MPU and operating-limit policy and warnings that the Zephyr support adds, the SoC/board versions become 9/9 for F103, 6/6 for F411, 5/5 for F446, 6/6 for G071, 4/4 for L476, and 8/8 for H743.
 - STM32H743 register behaviour now follows RM0433 Rev 9 and PM0253 Rev 6. SYST_CALIB changes from 60000 to `0x3E8`, EXTI SWIER self-clears and DMAMUX1 DMAREQ_ID/SYNC_ID/SIG_ID use 7/3/3 bits. A running PLL retains its fraction when FRACEN clears and latches FRACR on the next rising edge. AHBSCR resets to `0x800` and BOOT_CURR/BOOT_PRGR to `0x1FF0_0800`.
-- `essiun_rp2040::cpu::{state, decode, decode_cache, execute}` now re-export
-  `essiun_cortex_m::v6m`; `CpuState`, `Registers` and `Apsr` are aliases of
+- `mimop_rp2040::cpu::{state, decode, decode_cache, execute}` now re-export
+  `mimop_cortex_m::v6m`; `CpuState`, `Registers` and `Apsr` are aliases of
   the generic types for the Cortex-M0+ profile. Existing paths keep working.
-- `essiun_stm32f411::{usart, gpio, tim, dma}` now re-export `essiun_st_ip`;
+- `mimop_stm32f411::{usart, gpio, tim, dma}` now re-export `mimop_st_ip`;
   `Tim` and `GpioPort` are aliases of the generic engines for `TimId` /
   `PortId`. Existing paths and the `TimId` / `UsartId` / `PortId` methods keep
   working. Breaking: `TimCapabilities` no longer has `apb2` (use
@@ -140,12 +140,12 @@ Initial public release.
 
 ### Added
 
-- **RP2040 emulation** (`essiun-rp2040`): dual Cortex-M0+ (ARMv6-M), NVIC,
+- **RP2040 emulation** (`mimop-rp2040`): dual Cortex-M0+ (ARMv6-M), NVIC,
   SIO with inter-core FIFO and spinlocks, core1 boot-ROM launch handshake,
   UART, SPI, I2C, TIMER, PWM, ADC, RTC, DMA with DREQ pacing, and PIO.
   `SVC` is not executed yet and faults halt the emulator instead of entering
   HardFault.
-- **RP2350 emulation** (`essiun-rp2350`), ARM configuration only: dual
+- **RP2350 emulation** (`mimop-rp2350`), ARM configuration only: dual
   Cortex-M33 with Thumb-2, DSP extension and single-precision FPU, the
   ARMv8-M exception model (faults, NMI, SysTick, BASEPRI/FAULTMASK, WFI/WFE),
   global exclusive monitor, SIO, IO_BANK0, UART0/1, TIMER0/1, 16-channel DMA,
@@ -153,24 +153,24 @@ Initial public release.
   pacing), HSTX raw path, and the GPIO / RCP / DCP (subset) coprocessors.
   Hazard3 RISC-V cores, the RP2350-only PIO features, TrustZone and MPU are
   not implemented yet.
-- **ATmega328P emulation** (`essiun-atmega328p`): AVR CPU, GPIO, USART0,
+- **ATmega328P emulation** (`mimop-atmega328p`): AVR CPU, GPIO, USART0,
   Timer0/1/2, ADC, SPI, TWI, EEPROM, external and pin-change interrupts,
   analog comparator, and watchdog.
 - **Board profiles**: Raspberry Pi Pico, Raspberry Pi Pico 2, Seeeduino XIAO
   RP2040, Seeeduino XIAO RP2350, and Arduino UNO.
-- **External circuit model** (`essiun-circuit`): GPIO connection graph with
+- **External circuit model** (`mimop-circuit`): GPIO connection graph with
   LED and push-button devices.
-- **`essiun` crate**: library facade re-exporting the SoC, board and circuit crates, plus the CLI (binary `essiun`): `run` and `check` subcommands, ELF /
+- **`mimop` crate**: library facade re-exporting the SoC, board and circuit crates, plus the CLI (binary `mimop`): `run` and `check` subcommands, ELF /
   raw binary / UF2 / Intel HEX input, instruction traces, a register / memory
   assertion DSL with TOML fixtures, and, for RP2040 boards, a GDB remote
   protocol server, SEGGER RTT and defmt log decoding, and a Black Magic
   Probe–compatible remote server for `probe-rs`.
-- **Web version**: React + Vite UI on top of the `essiun-wasm` bindings,
-  deployed to <https://sksat.github.io/essiun/>, with links to the source
+- **Web version**: React + Vite UI on top of the `mimop-wasm` bindings,
+  deployed to <https://sksat.github.io/mimop/>, with links to the source
   and to the third-party license notices.
-- Prebuilt `essiun` binaries on GitHub Releases, each shipping
+- Prebuilt `mimop` binaries on GitHub Releases, each shipping
   `THIRD-PARTY-LICENSES.txt` for the Rust crates linked into it.
 - Deterministic virtual-time scheduling throughout, so runs are reproducible.
 
-[Unreleased]: https://github.com/sksat/essiun/compare/v0.1.0...HEAD
-[0.1.0]: https://github.com/sksat/essiun/releases/tag/v0.1.0
+[Unreleased]: https://github.com/sksat/mimop/compare/v0.1.0...HEAD
+[0.1.0]: https://github.com/sksat/mimop/releases/tag/v0.1.0

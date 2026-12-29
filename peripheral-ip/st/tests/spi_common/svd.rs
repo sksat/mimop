@@ -1,5 +1,5 @@
-use essiun_core::time::Tick;
-use essiun_st_ip::spi::{Controller, Generation, reg::*};
+use mimop_core::time::Tick;
+use mimop_st_ip::spi::{Controller, Generation, reg::*};
 pub fn check<I: Generation>(chip: &str, count: u8, make: impl Fn(u8) -> Controller<I>) {
     let path = format!(
         "{}/../../third_party/cmsis-svd-stm32/stm32{}/STM32{chip}.svd",
@@ -60,7 +60,7 @@ pub fn check<I: Generation>(chip: &str, count: u8, make: impl Fn(u8) -> Controll
             // RM0444 §34.7.2 and RM0351 §42.6.2 reset DS to 0111.
             let reset = if I::FIFO && offset == CR2 {
                 assert_eq!(reset, 0);
-                essiun_st_ip::spi_v2::bit::CR2_DS_8BIT
+                mimop_st_ip::spi_v2::bit::CR2_DS_8BIT
             } else {
                 reset
             };

@@ -1,7 +1,8 @@
 use super::{task_elf, task_entry, task_names};
-use essiun_core::{board::MmioPolicy, exec_observe::ExecObserver, time::Tick};
-use essiun_peripheral_ip::spi_nor::SpiNor;
-use essiun_stm32h743::{
+use libtest_mimic::Failed;
+use mimop_core::{board::MmioPolicy, exec_observe::ExecObserver, time::Tick};
+use mimop_peripheral_ip::spi_nor::SpiNor;
+use mimop_stm32h743::{
     Config, Package, Part,
     bus::QspiWiring,
     gpio::{
@@ -12,7 +13,6 @@ use essiun_stm32h743::{
     spi::{SpiDeviceModel, SpiId::Spi2},
     system::Stm32h743System,
 };
-use libtest_mimic::Failed;
 use object::{Object, ObjectSymbol};
 use serde::Deserialize;
 use std::path::Path;

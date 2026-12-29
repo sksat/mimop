@@ -1,9 +1,9 @@
 # Third-party notices
 
-essiun itself is licensed under the [Mozilla Public License 2.0](LICENSE).
+mimop itself is licensed under the [Mozilla Public License 2.0](LICENSE).
 The repository also contains a small amount of third-party material, listed
-below with its license. None of it is compiled into the essiun crates or the
-`essiun` CLI binary.
+below with its license. None of it is compiled into the mimop crates or the
+`mimop` CLI binary.
 
 - The test firmware in this table is built only by the repository's test
   suites. The crates.io packages ship only `src/`, `README.md` and `LICENSE`,
@@ -15,7 +15,7 @@ below with its license. None of it is compiled into the essiun crates or the
 Rust and npm dependencies are not vendored in this repository. Their
 licenses are checked by `cargo deny check` against the allow-list in
 [`deny.toml`](deny.toml). The artifacts that bundle them carry their notices:
-each prebuilt `essiun` archive on GitHub Releases contains
+each prebuilt `mimop` archive on GitHub Releases contains
 `THIRD-PARTY-LICENSES.txt` (every Rust crate linked into the binary, with
 full license texts), and the web version serves the same file for the crates
 in its wasm module and its npm packages (linked as "Licenses" in its header).
@@ -25,7 +25,7 @@ in its wasm module and its npm packages (linked as "Licenses" in its header).
 
 `third_party/freertos-kernel/` is a git submodule of
 <https://github.com/FreeRTOS/FreeRTOS-Kernel> pinned to V11.3.3
-(commit `89592801dd8b73329a7583719b7e3567b50910e5`); essiun does not copy or
+(commit `89592801dd8b73329a7583719b7e3567b50910e5`); mimop does not copy or
 modify its files. It is built only
 into test firmware to exercise scheduling, exceptions, and deterministic
 virtual time: the RP2040 single-core (`GCC/ARM_CM0` port) and dual-core SMP
@@ -46,7 +46,7 @@ The STM32 board tests and instruction-count workloads also share firmware.
 The sources in these board directories and in
 `soc/rp2040/tests/firmware-freertos/`,
 `soc/rp2040/tests/firmware-freertos-smp/` and
-`soc/rp2350/tests/firmware-freertos/` are written for essiun under MPL-2.0;
+`soc/rp2350/tests/firmware-freertos/` are written for mimop under MPL-2.0;
 FreeRTOS headers and kernel sources they include retain the upstream MIT
 license. The Raspberry Pi SMP port in
 `third_party/freertos-kernel/portable/ThirdParty/GCC/RP2040/` is
@@ -80,7 +80,7 @@ SOFTWARE.
 The official `bootrom-combined.bin` assets from the
 [`pico-bootrom-rp2350`](https://github.com/raspberrypi/pico-bootrom-rp2350)
 A2, A3 and A4 release tags are fetched by `scripts/fetch-rp2350-bootrom.sh`.
-They are not committed or redistributed with essiun. SHA-256 values are:
+They are not committed or redistributed with mimop. SHA-256 values are:
 
 - A2: `196c503fbb17b2ad21a1f496574786af698f9376af9a5f79e5e75293c9e12191`
 - A3: `da42e8038df6c4b10c5b399283ff378212eefa9fdaa71238c8692c60ee5e148c`
@@ -132,7 +132,7 @@ and `scripts/fetch-rp2040-bootrom.sh` lets users download one of the official
 B0/B1/B2 release images (`<tag>.elf` assets of the repository's `b0`, `b1` and
 `b2` releases), checking the release ELF and the extracted 16 KiB image against
 pinned SHA-256 values. Both scripts require the user to acknowledge the mufplib
-licence below first; neither image is committed or redistributed by essiun.
+licence below first; neither image is committed or redistributed by mimop.
 The repository's `LICENSE.TXT`, verbatim, is:
 
 ```text
@@ -186,12 +186,12 @@ OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
 `third_party/pico-sdk/` is a git submodule of
 <https://github.com/raspberrypi/pico-sdk.git> pinned to tag `2.3.1` (commit
-`079c6f39023649b154152db30f1d781e884879bc`), licensed BSD-3-Clause; essiun
+`079c6f39023649b154152db30f1d781e884879bc`), licensed BSD-3-Clause; mimop
 does not copy or modify its files, and its nested submodules are not needed.
 It is used only by test firmware:
 
 - The RP2350 SDK tests build the pico-examples below with the SDK's CMake.
-- Freestanding test firmware (`essiun_testkit::firmware::build_pico_sdk_freestanding`)
+- Freestanding test firmware (`mimop_testkit::firmware::build_pico_sdk_freestanding`)
   compiles SDK sources and headers straight from the submodule, without the
   SDK's CMake or runtime: `multicore.c` and `pico/multicore.h` for the
   RP2040 and RP2350 `multicore_sdk_e2e` firmware; `hardware/dcp_instr.inc.S`,
@@ -257,7 +257,7 @@ is in `third_party/pico-examples/LICENSE.TXT`.
 The Zephyr test layer (`cli/tests/zephyr.rs`) builds Zephyr samples and
 ztest suites from these git submodules. Their files are not copied or
 modified, are used only to build test firmware, and are not distributed in
-essiun binaries or published crates.
+mimop binaries or published crates.
 
 - `third_party/zephyr/`: <https://github.com/zephyrproject-rtos/zephyr.git>
   tag `v4.5.1` (commit `4e66dbffab0d56bca34990519c5d1cdcc98dcf36`),
@@ -293,7 +293,7 @@ Apache-2.0, which is installed from PyPI with its dependencies
 
 The Hubris and Tock test layers (`cli/tests/hubris.rs`, `cli/tests/tock.rs`)
 build firmware from these git submodules. Their files are used only to build
-test firmware and are not distributed in essiun binaries or published crates.
+test firmware and are not distributed in mimop binaries or published crates.
 The Tock layer applies the small patches kept under `cli/tests/tock/patches/`
 to a temporary clone; the submodule itself is not modified.
 
@@ -327,7 +327,7 @@ courtesy.
 `cpu/hazard3/tests/riscv-tests/` is a git submodule of
 <https://github.com/riscv-software-src/riscv-tests> pinned to commit
 `9117a35d5a906a1380d50d4d6b87be5e6d29be82` (its own `env` submodule at
-`6de71edb142be36319e380ce782c3d1830c65d68`); essiun does not copy or modify
+`6de71edb142be36319e380ce782c3d1830c65d68`); mimop does not copy or modify
 its files. The Hazard3 test harness (`cpu/hazard3/tests/riscv_tests.rs`)
 applies its few source adaptations at build time. The complete license texts
 are `LICENSE` and `env/LICENSE` in the submodule. The submodule is not part of
@@ -338,11 +338,11 @@ the published crate (`cpu/hazard3/Cargo.toml`'s `include` allow-list).
 `cpu/hazard3/tests/riscv-arch-test/` is a git submodule of
 <https://github.com/riscv-non-isa/riscv-arch-test> pinned to tag
 `cert-docs-2026-12-03-01-14-fc35bc8` (commit
-`fc35bc884ca3ffde47f4ee64528386530a5130a5`); essiun does not copy or modify
+`fc35bc884ca3ffde47f4ee64528386530a5130a5`); mimop does not copy or modify
 its files. Its code is licensed under Apache-2.0 or BSD-3-Clause per file
 (`COPYING.APACHE` and `COPYING.BSD` in the submodule). The DUT configuration
 under `cpu/hazard3/tests/arch-test/` (`rvmodel_macros.h`, `rvtest_config.h`,
-`link.ld`) is written for essiun and follows the macro interface the suite
+`link.ld`) is written for mimop and follows the macro interface the suite
 defines; the reference signatures in `cpu/hazard3/tests/arch-test/refs/` are
 outputs of running the suite's tests on QEMU (`refs/provenance.txt`). Neither
 the submodule nor these files are part of the published crate
@@ -352,7 +352,7 @@ the submodule nor these files are part of the published crate
 
 `third_party/cmsis-svd-stm32/` is a git submodule of
 <https://github.com/modm-io/cmsis-svd-stm32> pinned to commit
-`e79021accd49bf19bd0b16065f5471fb073ff3ac`; essiun does not copy or modify
+`e79021accd49bf19bd0b16065f5471fb073ff3ac`; mimop does not copy or modify
 its files. The repository archives STMicroelectronics' SVD files, licensed
 Apache-2.0 (`LICENSE.md` in the submodule, and the SPDX header of each SVD).
 Only `stm32f4/STM32F411.svd` (device version 1.9; the submodule's
@@ -369,7 +369,7 @@ MMIO. The submodule is not part of any crate or build artifact.
 
 `third_party/stm32-open-pin-data/` is a git submodule of
 <https://github.com/STMicroelectronics/STM32_open_pin_data> pinned to tag
-`STM32CubeMX-DB.6.0.190` (commit `45c04599e2e0a788c5ed9b6218dc5a28a36041f7`). essiun does not copy or modify
+`STM32CubeMX-DB.6.0.190` (commit `45c04599e2e0a788c5ed9b6218dc5a28a36041f7`). mimop does not copy or modify
 its files. The STM32G071 pin conformance tests read only
 `mcu/STM32G071R(6-8-B)Tx.xml` and
 `boards/M01_Nucleo_NUCLEO-G071RB_STM32G071RB_Board_AllConfig.ioc`; the
@@ -448,7 +448,7 @@ The upstream license is in `third_party/stm32f4xx-hal/LICENSE-0BSD.txt`.
 `third_party/stm32g0xx-hal/` is a git submodule pinned to tag `0.2.0`
 (commit `86b0ef9`). Its `blinky`, `blinky_timer`, `button`, `uart`, and `pwm`
 examples are compiled directly as G071 test firmware. The upstream license
-files are `LICENSE-MIT` and `LICENSE-APACHE`; essiun uses the MIT terms
+files are `LICENSE-MIT` and `LICENSE-APACHE`; mimop uses the MIT terms
 reproduced in the Embassy notice below.
 
 ## stm32l4xx-hal (MIT OR Apache-2.0)
@@ -458,7 +458,7 @@ reproduced in the Embassy notice below.
 fixture compiles the unmodified `irq_button`, `serial`, `serial_dma_us2`,
 `pll_config`, `pwm`, and `adc` examples against the matching crates.io release.
 The upstream Cargo.toml and README.md specify MIT OR Apache-2.0.
-essiun uses the MIT terms reproduced in the Embassy notice below.
+mimop uses the MIT terms reproduced in the Embassy notice below.
 
 ## Embassy STM32L4 examples (MIT OR Apache-2.0)
 
@@ -473,7 +473,7 @@ the MIT terms reproduced below.
 
 The Nucleo-H743ZI2 CMSIS test firmware uses the following git submodules.
 Their code is used only to build test firmware and is not distributed in
-essiun binaries or published crates.
+mimop binaries or published crates.
 
 - STMicroelectronics [cmsis_device_h7](https://github.com/STMicroelectronics/cmsis_device_h7)
   v1.10.8 provides the device headers, GCC startup and SystemInit.
@@ -516,7 +516,7 @@ SHA-256 and Nucleo-F411RE pin or button polarity changes.
 `board/nucleo-f446re/tests/firmware-embassy/src/bin/` ports `blinky` and
 `usart` from the same commit and directory; each port records its source
 SHA-256 and its Nucleo-F446RE pin and 180 MHz clock changes. The upstream
-examples are dual licensed under MIT OR Apache-2.0; essiun uses them under
+examples are dual licensed under MIT OR Apache-2.0; mimop uses them under
 the MIT terms. The text below is verbatim from Embassy's `LICENSE-MIT` at
 that commit:
 

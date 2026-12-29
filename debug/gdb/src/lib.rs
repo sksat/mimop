@@ -1,7 +1,7 @@
 //! Cortex-M GDB RSP and LLDB integration (DESIGN.md §9.2).
 use core::{marker::PhantomData, num::NonZeroUsize};
-use essiun_core::debug::{DebugTarget, arm_reg};
 use gdbstub::arch::{Arch, BreakpointKind, RegId, Registers};
+use mimop_core::debug::{DebugTarget, arm_reg};
 mod profile;
 pub use profile::*;
 mod adapter;
@@ -11,7 +11,7 @@ mod tests;
 
 pub trait GdbDebuggee: DebugTarget {
     type Profile: CortexMProfile;
-    fn core_active(&self, core: essiun_core::debug::CoreId) -> bool {
+    fn core_active(&self, core: mimop_core::debug::CoreId) -> bool {
         core < self.core_count()
     }
 }
@@ -155,8 +155,8 @@ pub mod signals {
 }
 
 /// Map a `StopReason` to a GDB signal number.
-pub fn stop_reason_to_signal(reason: &essiun_core::debug::StopReason) -> u8 {
-    use essiun_core::debug::StopReason;
+pub fn stop_reason_to_signal(reason: &mimop_core::debug::StopReason) -> u8 {
+    use mimop_core::debug::StopReason;
     match reason {
         StopReason::HaltRequest => signals::SIGINT,
         StopReason::Breakpoint(_) => signals::SIGTRAP,

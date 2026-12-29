@@ -18,7 +18,7 @@ export function parseLimit(value: string, sysClkHz: number): number | null | und
 
 export function readDraft(board: string): string {
   try {
-    return localStorage.getItem(`essiun-scenario:${board}`) ?? "";
+    return localStorage.getItem(`mimop-scenario:${board}`) ?? "";
   } catch {
     return "";
   }
@@ -26,7 +26,7 @@ export function readDraft(board: string): string {
 
 export function writeDraft(board: string, source: string): void {
   try {
-    localStorage.setItem(`essiun-scenario:${board}`, source);
+    localStorage.setItem(`mimop-scenario:${board}`, source);
   } catch {
     // Storage is optional.
   }

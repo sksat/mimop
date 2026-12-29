@@ -1,6 +1,6 @@
 // FPSCR fidelity E2E (Phase R-4 FPU): rounding modes, cumulative exception
 // flags, FZ, DN and AHP driven from C. Compiled by
-// essiun_testkit::firmware::build_m33_c_hardfp_with_libs(.., ["-lm"]) with
+// mimop_testkit::firmware::build_m33_c_hardfp_with_libs(.., ["-lm"]) with
 //   -O2 -mfloat-abi=hard -mfpu=fpv5-sp-d16 -mfp16-format=ieee -fno-math-errno
 // and linked against newlib's hard-float libm for <fenv.h> (fesetround /
 // fegetround / feclearexcept / fetestexcept are VMRS/VMSR sequences on

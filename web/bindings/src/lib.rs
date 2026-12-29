@@ -195,8 +195,8 @@ impl EmulatorBridge {
             return Err(input_js_error("scenario is running"));
         }
         let policy = match policy {
-            "strict" => essiun_core::board::MmioPolicy::Strict,
-            "lenient" => essiun_core::board::MmioPolicy::Lenient,
+            "strict" => mimop_core::board::MmioPolicy::Strict,
+            "lenient" => mimop_core::board::MmioPolicy::Lenient,
             _ => return Err(input_js_error("MMIO policy must be strict or lenient")),
         };
         self.system
@@ -228,8 +228,8 @@ impl EmulatorBridge {
 
     pub fn mmio_policy(&self) -> Option<String> {
         self.system.mmio_policy_live().map(|policy| match policy {
-            essiun_core::board::MmioPolicy::Strict => "strict".to_owned(),
-            essiun_core::board::MmioPolicy::Lenient => "lenient".to_owned(),
+            mimop_core::board::MmioPolicy::Strict => "strict".to_owned(),
+            mimop_core::board::MmioPolicy::Lenient => "lenient".to_owned(),
         })
     }
 
@@ -326,7 +326,7 @@ impl EmulatorBridge {
         for frame in frames.into_iter().chain(self.system.take_frames()) {
             bytes.extend(frame.ns.to_le_bytes());
             bytes.push(u8::from(
-                frame.source == essiun_wave::session::FrameSource::Host,
+                frame.source == mimop_wave::session::FrameSource::Host,
             ));
             bytes.extend((frame.data.len() as u16).to_le_bytes());
             bytes.extend(frame.data);
@@ -711,7 +711,7 @@ impl EmulatorBridge {
     /// UI-5: integrated debug snapshot envelope as a JSON string. The
     /// envelope merges `profile` + `dma` + `pio` + `cpu` +
     /// `capabilities` under a `schema_version` gate, produced by
-    /// `essiun_core::board::BoardSystem::snapshot_all_json`. Worker
+    /// `mimop_core::board::BoardSystem::snapshot_all_json`. Worker
     /// throttles calls via a subscribe/unsubscribe protocol; it is not
     /// a hot path.
     pub fn snapshot_all_json(&self) -> String {
@@ -746,7 +746,7 @@ mod tests {
     #[test]
     fn attached_firmware_requires_restored_fingerprint() {
         let Some(elf) =
-            essiun_testkit::firmware::build_asm(env!("CARGO_MANIFEST_DIR"), "rtt_counter")
+            mimop_testkit::firmware::build_asm(env!("CARGO_MANIFEST_DIR"), "rtt_counter")
         else {
             return;
         };
@@ -800,8 +800,7 @@ mod tests {
     #[cfg(feature = "scenario")]
     #[test]
     fn normal_mutations_are_refused_during_scenario() {
-        let Some(elf) =
-            essiun_testkit::firmware::build_c(env!("CARGO_MANIFEST_DIR"), "dma_uart_tx")
+        let Some(elf) = mimop_testkit::firmware::build_c(env!("CARGO_MANIFEST_DIR"), "dma_uart_tx")
         else {
             return;
         };
@@ -844,8 +843,7 @@ mod tests {
     #[cfg(feature = "scenario")]
     #[test]
     fn rejected_script_leaves_the_board_untouched() {
-        let Some(elf) =
-            essiun_testkit::firmware::build_c(env!("CARGO_MANIFEST_DIR"), "dma_uart_tx")
+        let Some(elf) = mimop_testkit::firmware::build_c(env!("CARGO_MANIFEST_DIR"), "dma_uart_tx")
         else {
             return;
         };
@@ -865,7 +863,7 @@ mod tests {
     #[test]
     fn scenario_start_keeps_rtt_and_does_not_poll_during_the_run() {
         let Some(elf) =
-            essiun_testkit::firmware::build_asm(env!("CARGO_MANIFEST_DIR"), "rtt_counter")
+            mimop_testkit::firmware::build_asm(env!("CARGO_MANIFEST_DIR"), "rtt_counter")
         else {
             return;
         };
@@ -912,7 +910,7 @@ mod tests {
 
     #[test]
     fn blue_pill_console_is_port_zero() {
-        let Some(elf) = essiun_testkit::firmware::build_m3_asm(env!("CARGO_MANIFEST_DIR"), "hello")
+        let Some(elf) = mimop_testkit::firmware::build_m3_asm(env!("CARGO_MANIFEST_DIR"), "hello")
         else {
             return;
         };

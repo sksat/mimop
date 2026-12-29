@@ -39,7 +39,7 @@ pub trait DapTarget: Sized {
     const DPIDR: u32;
     const TARGETID: u32;
     fn ap(index: u8) -> Option<Ap>;
-    fn memory(&mut self, _ap: u8) -> Option<&mut dyn essiun_core::debug::DebugTarget> {
+    fn memory(&mut self, _ap: u8) -> Option<&mut dyn mimop_core::debug::DebugTarget> {
         None
     }
     fn read(&mut self, ap: u8, addr: u32, data: &mut [u8]) -> bool {

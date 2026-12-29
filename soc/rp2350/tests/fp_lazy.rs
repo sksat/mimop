@@ -12,9 +12,9 @@
 //! Layer 1 drives single instructions on the full system with the lazy
 //! state set up directly; layer 2 runs the `fp_lazy.s` firmware.
 
-use essiun_rp2350::cpu::CpuState;
-use essiun_rp2350::scs::{OFFSET_FPCCR, OFFSET_FPDSCR, fpccr};
-use essiun_rp2350::system::{CpuCore, Rp2350System};
+use mimop_rp2350::cpu::CpuState;
+use mimop_rp2350::scs::{OFFSET_FPCCR, OFFSET_FPDSCR, fpccr};
+use mimop_rp2350::system::{CpuCore, Rp2350System};
 use object::{Object, ObjectSymbol};
 use std::collections::HashMap;
 
@@ -252,9 +252,9 @@ fn symbols(elf: &[u8]) -> HashMap<String, u32> {
 
 #[test]
 fn asm_firmware_lazy_fp_context_preservation() {
-    let Some(elf) = essiun_testkit::firmware::build_m33_asm(env!("CARGO_MANIFEST_DIR"), "fp_lazy")
+    let Some(elf) = mimop_testkit::firmware::build_m33_asm(env!("CARGO_MANIFEST_DIR"), "fp_lazy")
     else {
-        essiun_testkit::toolchain::require_toolchain_or_skip(
+        mimop_testkit::toolchain::require_toolchain_or_skip(
             "arm-none-eabi toolchain not available",
         );
         return;

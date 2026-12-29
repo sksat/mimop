@@ -1,13 +1,13 @@
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
-use essiun_core::board_io::{UartLineConfig, UartParity};
-use essiun_wave::signal::{SignalKind, Value};
-use essiun_wave::uart_line::UartLineDecoder;
-use essiun_wave::vcd::reader::VcdCapture;
+use mimop_core::board_io::{UartLineConfig, UartParity};
+use mimop_wave::signal::{SignalKind, Value};
+use mimop_wave::uart_line::UartLineDecoder;
+use mimop_wave::vcd::reader::VcdCapture;
 
-fn scratch(name: &str) -> essiun_testkit::scratch::ScratchDir {
-    essiun_testkit::scratch::ScratchDir::new(&format!("wave-cli-{name}"))
+fn scratch(name: &str) -> mimop_testkit::scratch::ScratchDir {
+    mimop_testkit::scratch::ScratchDir::new(&format!("wave-cli-{name}"))
 }
 fn firmware(dir: &Path, avr: bool) -> PathBuf {
     let file = dir.join(if avr { "idle-avr.bin" } else { "idle-arm.bin" });
@@ -23,7 +23,7 @@ fn firmware(dir: &Path, avr: bool) -> PathBuf {
     file
 }
 fn run(args: &[&str]) -> Output {
-    Command::new(env!("CARGO_BIN_EXE_essiun"))
+    Command::new(env!("CARGO_BIN_EXE_mimop"))
         .args(args)
         .output()
         .unwrap()
@@ -31,7 +31,7 @@ fn run(args: &[&str]) -> Output {
 fn tick(capture: &VcdCapture, time: u64) -> u64 {
     (u128::from(time) * capture.timescale_fs * 125_000_000 / 1_000_000_000_000_000) as u64
 }
-fn build_fixture(name: &str) -> Option<(essiun_testkit::scratch::ScratchDir, PathBuf)> {
+fn build_fixture(name: &str) -> Option<(mimop_testkit::scratch::ScratchDir, PathBuf)> {
     if Command::new("arm-none-eabi-as")
         .arg("--version")
         .output()
@@ -41,7 +41,7 @@ fn build_fixture(name: &str) -> Option<(essiun_testkit::scratch::ScratchDir, Pat
             .output()
             .is_err()
     {
-        essiun_testkit::toolchain::require_toolchain_or_skip("ARM toolchain unavailable");
+        mimop_testkit::toolchain::require_toolchain_or_skip("ARM toolchain unavailable");
         return None;
     }
     let dir = scratch(name);
@@ -436,7 +436,7 @@ fn run_input_reset_restarts_rp2040_and_avr_boards_and_rejects_others() {
         assert_eq!(out.stdout, b"B\nB\n", "{board}");
     }
     if let Some(avr_elf) =
-        essiun_testkit::firmware::build_avr_asm(env!("CARGO_MANIFEST_DIR"), "uart_hello")
+        mimop_testkit::firmware::build_avr_asm(env!("CARGO_MANIFEST_DIR"), "uart_hello")
     {
         let avr_fw = dir.join("uart_hello.elf");
         std::fs::write(&avr_fw, avr_elf).unwrap();
@@ -457,7 +457,7 @@ fn run_input_reset_restarts_rp2040_and_avr_boards_and_rejects_others() {
         );
         assert_eq!(out.stdout, b"Hello\nHello\n");
     } else {
-        essiun_testkit::toolchain::require_toolchain_or_skip("AVR toolchain unavailable");
+        mimop_testkit::toolchain::require_toolchain_or_skip("AVR toolchain unavailable");
     }
     for board in ["pico2", "xiao-rp2350"] {
         let out = run(&[
@@ -506,7 +506,7 @@ fn gpio_in_is_recorded_after_firmware_load() {
     // --gpio-in sets the whole input word: zero bits are driven low, not released.
     assert!(String::from_utf8_lossy(&std::fs::read(vcd).unwrap()).contains("$dumpvars\n1!\n0\""));
     let applied =
-        essiun_wave::input::InputScript::from_toml(&std::fs::read_to_string(script).unwrap())
+        mimop_wave::input::InputScript::from_toml(&std::fs::read_to_string(script).unwrap())
             .unwrap();
     assert_eq!(applied.events.len(), 30, "one event per RP2040 GPIO");
 }
@@ -538,19 +538,18 @@ fn startup_button_label_is_in_applied_log() {
         String::from_utf8_lossy(&out.stderr)
     );
     let applied =
-        essiun_wave::input::InputScript::from_toml(&std::fs::read_to_string(script).unwrap())
+        mimop_wave::input::InputScript::from_toml(&std::fs::read_to_string(script).unwrap())
             .unwrap();
     assert!(
-        matches!(&applied.events[0].action, essiun_wave::input::Action::Button { name, pressed: true } if name == "SW")
+        matches!(&applied.events[0].action, mimop_wave::input::Action::Button { name, pressed: true } if name == "SW")
     );
 }
 
 #[test]
 fn rp2350_boards_accept_exposed_adc_and_reject_unexposed_channels() {
-    let Some(elf) =
-        essiun_testkit::firmware::build_m33_asm(env!("CARGO_MANIFEST_DIR"), "blink_sio")
+    let Some(elf) = mimop_testkit::firmware::build_m33_asm(env!("CARGO_MANIFEST_DIR"), "blink_sio")
     else {
-        essiun_testkit::toolchain::require_toolchain_or_skip("ARM toolchain unavailable");
+        mimop_testkit::toolchain::require_toolchain_or_skip("ARM toolchain unavailable");
         return;
     };
     let dir = scratch("rp2350-adc");
@@ -604,9 +603,9 @@ fn rp2350_boards_accept_exposed_adc_and_reject_unexposed_channels() {
 
 #[test]
 fn pico_uart_echo_has_decodable_rx_and_tx() {
-    let Some(elf) = essiun_testkit::firmware::build_c(env!("CARGO_MANIFEST_DIR"), "uart_dual_echo")
+    let Some(elf) = mimop_testkit::firmware::build_c(env!("CARGO_MANIFEST_DIR"), "uart_dual_echo")
     else {
-        essiun_testkit::toolchain::require_toolchain_or_skip("ARM toolchain unavailable");
+        mimop_testkit::toolchain::require_toolchain_or_skip("ARM toolchain unavailable");
         return;
     };
     let dir = scratch("uart");
@@ -684,9 +683,9 @@ fn pico_uart_echo_has_decodable_rx_and_tx() {
 
 #[test]
 fn mapped_uart_stimulus_matches_input_script() {
-    let Some(elf) = essiun_testkit::firmware::build_c(env!("CARGO_MANIFEST_DIR"), "uart_dual_echo")
+    let Some(elf) = mimop_testkit::firmware::build_c(env!("CARGO_MANIFEST_DIR"), "uart_dual_echo")
     else {
-        essiun_testkit::toolchain::require_toolchain_or_skip("ARM toolchain unavailable");
+        mimop_testkit::toolchain::require_toolchain_or_skip("ARM toolchain unavailable");
         return;
     };
     let dir = scratch("uart_stimulus");
@@ -746,9 +745,9 @@ fn recorded_gpio_vcd_replays_on_pico_and_pico2() {
         let dir = scratch(&format!("gpio_vcd_replay_{board}"));
         let fw = if board == "pico2" {
             let Some(elf) =
-                essiun_testkit::firmware::build_m33_asm(env!("CARGO_MANIFEST_DIR"), "blink_sio")
+                mimop_testkit::firmware::build_m33_asm(env!("CARGO_MANIFEST_DIR"), "blink_sio")
             else {
-                essiun_testkit::toolchain::require_toolchain_or_skip("M33 toolchain unavailable");
+                mimop_testkit::toolchain::require_toolchain_or_skip("M33 toolchain unavailable");
                 continue;
             };
             let path = dir.join("blink.elf");
@@ -817,9 +816,9 @@ fn recorded_gpio_vcd_replays_on_pico_and_pico2() {
 
 #[test]
 fn recorded_multibyte_uart_vcd_replays_exact_edges() {
-    let Some(elf) = essiun_testkit::firmware::build_c(env!("CARGO_MANIFEST_DIR"), "uart_dual_echo")
+    let Some(elf) = mimop_testkit::firmware::build_c(env!("CARGO_MANIFEST_DIR"), "uart_dual_echo")
     else {
-        essiun_testkit::toolchain::require_toolchain_or_skip("ARM toolchain unavailable");
+        mimop_testkit::toolchain::require_toolchain_or_skip("ARM toolchain unavailable");
         return;
     };
     let dir = scratch("uart_multibyte_roundtrip");
@@ -873,7 +872,7 @@ fn scheduled_inputs_match_fast_step_and_recording_paths_on_each_soc() {
         ("pico", build_fixture("input_observer")),
         (
             "pico2",
-            essiun_testkit::firmware::build_m33_asm(env!("CARGO_MANIFEST_DIR"), "blink_sio").map(
+            mimop_testkit::firmware::build_m33_asm(env!("CARGO_MANIFEST_DIR"), "blink_sio").map(
                 |bytes| {
                     let dir = scratch("fast_pico2");
                     let path = dir.join("fw.elf");
@@ -884,7 +883,7 @@ fn scheduled_inputs_match_fast_step_and_recording_paths_on_each_soc() {
         ),
         (
             "arduino-uno",
-            essiun_testkit::firmware::build_avr_asm(
+            mimop_testkit::firmware::build_avr_asm(
                 env!("CARGO_MANIFEST_DIR"),
                 "int0_eeprom_counter",
             )
@@ -898,7 +897,7 @@ fn scheduled_inputs_match_fast_step_and_recording_paths_on_each_soc() {
     ];
     for (board, fw) in configs {
         let Some((_fw_dir, fw)) = fw else {
-            essiun_testkit::toolchain::require_toolchain_or_skip(&format!(
+            mimop_testkit::toolchain::require_toolchain_or_skip(&format!(
                 "{board}: toolchain unavailable"
             ));
             continue;
@@ -984,18 +983,18 @@ fn steps_without_vcd_applies_tick_zero_before_first_step() {
         String::from_utf8_lossy(&result.stderr)
     );
     let recorded =
-        essiun_wave::input::InputScript::from_toml(&std::fs::read_to_string(applied).unwrap())
+        mimop_wave::input::InputScript::from_toml(&std::fs::read_to_string(applied).unwrap())
             .unwrap();
-    assert_eq!(recorded.events[0].at, essiun_wave::input::At::Tick(0));
+    assert_eq!(recorded.events[0].at, mimop_wave::input::At::Tick(0));
 }
 
 #[test]
 fn session_split_limits_match_step_mode_with_real_firmware() {
-    use essiun_core::board::{BoardControl, BoardSystem};
-    use essiun_core::board_io::{BoardInput, BoardSignals};
-    use essiun_wave::input::{Action, At, InputEvent, Level, PinRef};
-    use essiun_wave::replay::InputSchedule;
-    use essiun_wave::session::{Session, SessionOptions};
+    use mimop_core::board::{BoardControl, BoardSystem};
+    use mimop_core::board_io::{BoardInput, BoardSignals};
+    use mimop_wave::input::{Action, At, InputEvent, Level, PinRef};
+    use mimop_wave::replay::InputSchedule;
+    use mimop_wave::session::{Session, SessionOptions};
 
     fn check<B: BoardSystem + BoardControl + BoardInput + BoardSignals>(
         make: impl Fn() -> B,
@@ -1049,19 +1048,19 @@ fn session_split_limits_match_step_mode_with_real_firmware() {
 
     if let Some((_fw_dir, fw)) = build_fixture("input_observer") {
         check(
-            essiun_rp_pico::PicoSystem::new,
+            mimop_rp_pico::PicoSystem::new,
             &std::fs::read(fw).unwrap(),
             0,
         );
     }
     if let Some(fw) =
-        essiun_testkit::firmware::build_m33_asm(env!("CARGO_MANIFEST_DIR"), "blink_sio")
+        mimop_testkit::firmware::build_m33_asm(env!("CARGO_MANIFEST_DIR"), "blink_sio")
     {
-        check(essiun_rp_pico2::Pico2System::new, &fw, 0);
+        check(mimop_rp_pico2::Pico2System::new, &fw, 0);
     }
     if let Some(fw) =
-        essiun_testkit::firmware::build_avr_asm(env!("CARGO_MANIFEST_DIR"), "int0_eeprom_counter")
+        mimop_testkit::firmware::build_avr_asm(env!("CARGO_MANIFEST_DIR"), "int0_eeprom_counter")
     {
-        check(essiun_arduino_uno::ArduinoUnoSystem::new, &fw, 17);
+        check(mimop_arduino_uno::ArduinoUnoSystem::new, &fw, 17);
     }
 }

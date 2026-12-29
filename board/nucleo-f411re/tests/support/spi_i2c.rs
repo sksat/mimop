@@ -1,4 +1,4 @@
-use essiun_core::{
+use mimop_core::{
     board::BoardSystem, board_io::BoardInput, bus::BusAccessor, state::SaveState, time::Tick,
 };
 
@@ -9,7 +9,7 @@ const BYTE: u64 = 9 * SCL;
 
 #[test]
 fn serial_firmware() {
-    let Some(elf) = essiun_testkit::firmware::build_m4_asm(
+    let Some(elf) = mimop_testkit::firmware::build_m4_asm(
         concat!(env!("CARGO_MANIFEST_DIR"), "/../nucleo-f411re"),
         "spi_i2c_demo",
     ) else {
@@ -203,7 +203,7 @@ fn device_resolution() {
 
 #[test]
 fn pin_routed_firmware() {
-    let Some(elf) = essiun_testkit::firmware::build_m4_asm(
+    let Some(elf) = mimop_testkit::firmware::build_m4_asm(
         concat!(env!("CARGO_MANIFEST_DIR"), "/../nucleo-f411re"),
         "routed",
     ) else {

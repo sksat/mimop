@@ -1,4 +1,4 @@
-use essiun_stm32f411::flash_interface::{FlashInterface, bit, reg};
+use mimop_stm32f411::flash_interface::{FlashInterface, bit, reg};
 #[test]
 fn control_key_order_and_relock() {
     let mut f = FlashInterface::new();

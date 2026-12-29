@@ -1,7 +1,7 @@
 mod common;
 
-use essiun_core::time::Tick;
-use essiun_stm32f103::{gpio::PortId, memory_map as m};
+use mimop_core::time::Tick;
+use mimop_stm32f103::{gpio::PortId, memory_map as m};
 
 #[test]
 fn blink_and_tx() {

@@ -8,9 +8,9 @@
 //! writes the fabric snoops, what an out-of-SRAM exclusive does, and how
 //! the SIO spinlock window decodes for CPU loads and stores.
 
-use essiun_core::rtt_poller::RttMemory;
-use essiun_rp2350::exclusive::Reservation;
-use essiun_rp2350::system::{CpuCore, Rp2350System};
+use mimop_core::rtt_poller::RttMemory;
+use mimop_rp2350::exclusive::Reservation;
+use mimop_rp2350::system::{CpuCore, Rp2350System};
 
 const CODE0: u32 = 0x2000_0000;
 const CODE1: u32 = 0x2000_0100;
@@ -37,7 +37,7 @@ fn load(sys: &mut Rp2350System, addr: u32, hws: &[u16]) {
     sys.bus.sram_mut().load(addr, &bytes);
 }
 
-fn arm(sys: &mut Rp2350System, core: u32) -> &mut essiun_rp2350::cpu::CpuState {
+fn arm(sys: &mut Rp2350System, core: u32) -> &mut mimop_rp2350::cpu::CpuState {
     let slot = if core == 0 {
         &mut sys.core0
     } else {
@@ -303,9 +303,9 @@ fn symbols(elf: &[u8]) -> std::collections::HashMap<String, u32> {
 fn pico_sdk_spin_locks_are_mutually_exclusive_across_cores() {
     const ITERS: u32 = 200;
     let Some(elf) =
-        essiun_testkit::firmware::build_m33_asm(env!("CARGO_MANIFEST_DIR"), "spinlock_mc")
+        mimop_testkit::firmware::build_m33_asm(env!("CARGO_MANIFEST_DIR"), "spinlock_mc")
     else {
-        essiun_testkit::toolchain::require_toolchain_or_skip(
+        mimop_testkit::toolchain::require_toolchain_or_skip(
             "arm-none-eabi toolchain not available",
         );
         return;
@@ -374,7 +374,7 @@ fn pico_sdk_spin_locks_are_mutually_exclusive_across_cores() {
 /// header, so an SDK bump that changes the sequence fails here.
 #[test]
 fn instrumented_spin_lock_sequence_matches_sdk() {
-    let Some(path) = essiun_testkit::firmware::pico_sdk_source(
+    let Some(path) = mimop_testkit::firmware::pico_sdk_source(
         "src/rp2_common/hardware_sync_spin_lock/include/hardware/sync/spin_lock.h",
     ) else {
         return;

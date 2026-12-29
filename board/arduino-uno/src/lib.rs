@@ -1,4 +1,4 @@
-//! Arduino UNO board profile for the essiun ATmega328P emulator.
+//! Arduino UNO board profile for the mimop ATmega328P emulator.
 //!
 //! This crate provides `ArduinoUnoSystem`, a board-level wrapper around
 //! `Atmega328pSystem` with UNO-specific fixed wiring: LED on D13 (PB5),
@@ -6,11 +6,11 @@
 
 pub mod state;
 
-use essiun_atmega328p::system::Atmega328pSystem;
-use essiun_core::board::{
+use mimop_atmega328p::system::Atmega328pSystem;
+use mimop_core::board::{
     BoardControl, BoardSystem, GpioSnapshot, LedStates, LoadResult, MmioPolicy, UartRxAccept,
 };
-use essiun_core::time::Tick;
+use mimop_core::time::Tick;
 
 /// Arduino UNO D13 LED pin: PB5 = linear pin 5.
 const LED_PIN: u8 = 5;
@@ -19,7 +19,7 @@ const LED_PIN: u8 = 5;
 /// (D13 LED on PB5). The 16 MHz clock is fixed by the SoC crate.
 pub struct ArduinoUnoSystem {
     system: Atmega328pSystem,
-    host_drive: essiun_core::board_io::GpioDrive,
+    host_drive: mimop_core::board_io::GpioDrive,
     host_adc: [Option<u32>; 6],
     firmware_fingerprint: Option<[u8; 32]>,
     mmio_policy: MmioPolicy,
@@ -39,7 +39,7 @@ impl ArduinoUnoSystem {
     pub fn new() -> Self {
         let mut board = Self {
             system: Atmega328pSystem::new(),
-            host_drive: essiun_core::board_io::GpioDrive::default(),
+            host_drive: mimop_core::board_io::GpioDrive::default(),
             host_adc: [None; 6],
             firmware_fingerprint: None,
             mmio_policy: MmioPolicy::Strict,
@@ -91,7 +91,7 @@ impl BoardSystem for ArduinoUnoSystem {
         self.host_adc = [None; 6];
         self.apply_host_drive();
         let (segments_loaded, bytes_loaded) = self.system.load_elf(data)?;
-        self.firmware_fingerprint = Some(essiun_core::state::firmware_fingerprint(data));
+        self.firmware_fingerprint = Some(mimop_core::state::firmware_fingerprint(data));
         Ok(LoadResult {
             segments_loaded,
             bytes_loaded,
@@ -105,7 +105,7 @@ impl BoardSystem for ArduinoUnoSystem {
 
     fn step_one_observed(
         &mut self,
-        obs: &mut dyn essiun_core::exec_observe::ExecObserver,
+        obs: &mut dyn mimop_core::exec_observe::ExecObserver,
     ) -> Result<bool, String> {
         Ok(self.system.step_one_observed(obs).is_some())
     }
@@ -163,11 +163,11 @@ impl BoardSystem for ArduinoUnoSystem {
         "arduino-uno"
     }
 
-    fn cpu_registers(&self) -> Box<dyn essiun_core::board::Registers> {
+    fn cpu_registers(&self) -> Box<dyn mimop_core::board::Registers> {
         Box::new(self.system.cpu.clone())
     }
 
-    fn read_memory(&self, addr: u64, width: essiun_core::assert_dsl::MemWidth) -> Option<u64> {
+    fn read_memory(&self, addr: u64, width: mimop_core::assert_dsl::MemWidth) -> Option<u64> {
         self.system.read_memory_u64(addr, width)
     }
 
@@ -179,7 +179,7 @@ impl BoardSystem for ArduinoUnoSystem {
             self.host_adc = [None; 6];
             self.apply_host_drive();
             let bytes_loaded = load_ihex(&mut self.system, data)?;
-            self.firmware_fingerprint = Some(essiun_core::state::firmware_fingerprint(data));
+            self.firmware_fingerprint = Some(mimop_core::state::firmware_fingerprint(data));
             Ok(LoadResult {
                 segments_loaded: 1,
                 bytes_loaded,
@@ -248,7 +248,7 @@ impl BoardControl for ArduinoUnoSystem {
         &mut self,
         index: u8,
         byte: u8,
-        error: essiun_core::fault::UartLineError,
+        error: mimop_core::fault::UartLineError,
     ) -> UartRxAccept {
         if index == 0 {
             self.system.push_uart_rx_error_timed(byte, error)
@@ -270,7 +270,7 @@ impl BoardControl for ArduinoUnoSystem {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use essiun_core::board_io::{BoardInput, BoardSignals};
+    use mimop_core::board_io::{BoardInput, BoardSignals};
 
     /// UCSR0B (0xC1) bit 4 = RXEN0.
     fn enable_rx(sys: &mut ArduinoUnoSystem) {
@@ -363,7 +363,7 @@ mod tests {
 
     #[test]
     fn lenient_mmio_is_accepted_as_the_existing_io_register_behaviour() {
-        use essiun_core::board::MmioPolicy;
+        use mimop_core::board::MmioPolicy;
 
         let mut sys = ArduinoUnoSystem::new();
         assert_eq!(sys.mmio_policy(), Some(MmioPolicy::Strict));
@@ -471,7 +471,7 @@ mod tests {
 #[cfg(test)]
 mod board_io_contract_tests {
     use super::*;
-    use essiun_core::board_io::{BoardInput, BoardSignals, GpioDrive, InputError};
+    use mimop_core::board_io::{BoardInput, BoardSignals, GpioDrive, InputError};
 
     #[test]
     fn host_drive_and_release_are_sampled_and_reported() {
@@ -515,20 +515,20 @@ mod board_io_contract_tests {
     }
 }
 
-impl essiun_core::board_io::BoardInput for ArduinoUnoSystem {
-    fn fault_capabilities(&self) -> essiun_core::fault::FaultCapabilities {
-        use essiun_core::fault::UartLineError::{Break, Framing, Parity};
-        essiun_core::fault::FaultCapabilities {
-            registers: vec![(0, essiun_core::fault::avr_register_names())],
-            flash: vec![essiun_core::fault::MemRegion {
+impl mimop_core::board_io::BoardInput for ArduinoUnoSystem {
+    fn fault_capabilities(&self) -> mimop_core::fault::FaultCapabilities {
+        use mimop_core::fault::UartLineError::{Break, Framing, Parity};
+        mimop_core::fault::FaultCapabilities {
+            registers: vec![(0, mimop_core::fault::avr_register_names())],
+            flash: vec![mimop_core::fault::MemRegion {
                 name: "FLASH".into(),
                 base: 0,
-                len: essiun_atmega328p::system::FLASH_SIZE as u64,
+                len: mimop_atmega328p::system::FLASH_SIZE as u64,
             }],
-            sram: vec![essiun_core::fault::MemRegion {
+            sram: vec![mimop_core::fault::MemRegion {
                 name: "SRAM".into(),
-                base: essiun_atmega328p::bus::Atmega328pBus::SRAM_FAULT_BASE,
-                len: essiun_atmega328p::bus::Atmega328pBus::SRAM_FAULT_LEN,
+                base: mimop_atmega328p::bus::Atmega328pBus::SRAM_FAULT_BASE,
+                len: mimop_atmega328p::bus::Atmega328pBus::SRAM_FAULT_LEN,
             }],
             uart_rx_errors: vec![(0, vec![Framing, Parity, Break])],
             watchdog_reset: true,
@@ -537,30 +537,30 @@ impl essiun_core::board_io::BoardInput for ArduinoUnoSystem {
     }
     fn inject_fault(
         &mut self,
-        fault: &essiun_core::fault::Fault,
-    ) -> Result<(), essiun_core::board_io::InputError> {
+        fault: &mimop_core::fault::Fault,
+    ) -> Result<(), mimop_core::board_io::InputError> {
         match fault {
-            essiun_core::fault::Fault::RegXor { core, reg, xor } => {
+            mimop_core::fault::Fault::RegXor { core, reg, xor } => {
                 self.system.inject_reg_xor(*core, reg, *xor)
             }
-            essiun_core::fault::Fault::FlashXor { addr, xor } => {
+            mimop_core::fault::Fault::FlashXor { addr, xor } => {
                 self.system.inject_flash_xor(*addr, *xor)
             }
-            essiun_core::fault::Fault::SramXor { addr, xor } => {
+            mimop_core::fault::Fault::SramXor { addr, xor } => {
                 self.system.bus.inject_sram_xor(*addr, *xor)
             }
-            essiun_core::fault::Fault::WatchdogReset => {
+            mimop_core::fault::Fault::WatchdogReset => {
                 self.system.wdt_system_reset();
                 Ok(())
             }
-            _ => Err(essiun_core::board_io::InputError::Unsupported(
+            _ => Err(mimop_core::board_io::InputError::Unsupported(
                 fault.kind_name().into(),
             )),
         }
     }
 
-    fn input_capabilities(&self) -> essiun_core::board_io::InputCapabilities {
-        essiun_core::board_io::InputCapabilities {
+    fn input_capabilities(&self) -> mimop_core::board_io::InputCapabilities {
+        mimop_core::board_io::InputCapabilities {
             gpio_drive_mask: (1u64 << 23) - 1,
             buttons: Vec::new(),
             adc_channels: 0b11_1111,
@@ -573,9 +573,9 @@ impl essiun_core::board_io::BoardInput for ArduinoUnoSystem {
         &mut self,
         pin: u8,
         level: Option<bool>,
-    ) -> Result<(), essiun_core::board_io::InputError> {
+    ) -> Result<(), mimop_core::board_io::InputError> {
         if pin >= 23 {
-            return Err(essiun_core::board_io::InputError::InvalidArgument(format!(
+            return Err(mimop_core::board_io::InputError::InvalidArgument(format!(
                 "GPIO {pin}"
             )));
         }
@@ -597,7 +597,7 @@ impl essiun_core::board_io::BoardInput for ArduinoUnoSystem {
         self.apply_host_drive();
         Ok(())
     }
-    fn reset(&mut self) -> Result<(), essiun_core::board_io::InputError> {
+    fn reset(&mut self) -> Result<(), mimop_core::board_io::InputError> {
         self.system.external_reset();
         Ok(())
     }
@@ -605,9 +605,9 @@ impl essiun_core::board_io::BoardInput for ArduinoUnoSystem {
         &mut self,
         channel: u8,
         volts: f64,
-    ) -> Result<(), essiun_core::board_io::InputError> {
+    ) -> Result<(), mimop_core::board_io::InputError> {
         if channel > 5 || !volts.is_finite() || volts < 0.0 || volts > u32::MAX as f64 / 1000.0 {
-            return Err(essiun_core::board_io::InputError::InvalidArgument(format!(
+            return Err(mimop_core::board_io::InputError::InvalidArgument(format!(
                 "ADC {channel} voltage {volts}"
             )));
         }
@@ -618,7 +618,7 @@ impl essiun_core::board_io::BoardInput for ArduinoUnoSystem {
     }
 }
 
-impl essiun_core::board_io::BoardSignals for ArduinoUnoSystem {
+impl mimop_core::board_io::BoardSignals for ArduinoUnoSystem {
     fn gpio_pad_levels(&self) -> Option<u64> {
         let gpio = &self.system.gpio;
         Some(
@@ -627,24 +627,24 @@ impl essiun_core::board_io::BoardSignals for ArduinoUnoSystem {
                 | (u64::from(gpio.portd.read_pin()) << 15),
         )
     }
-    fn external_gpio_drive(&self) -> essiun_core::board_io::GpioDrive {
+    fn external_gpio_drive(&self) -> mimop_core::board_io::GpioDrive {
         self.host_drive
     }
     fn host_adc_millivolts(&self, channel: u8) -> Option<u32> {
         self.host_adc.get(channel as usize).copied().flatten()
     }
-    fn uart_tx_line_config(&self, port: u8) -> Option<essiun_core::board_io::UartLineConfig> {
+    fn uart_tx_line_config(&self, port: u8) -> Option<mimop_core::board_io::UartLineConfig> {
         (port == 0)
             .then(|| self.system.usart0.tx_line_config())
             .flatten()
     }
-    fn uart_rx_line_config(&self, port: u8) -> Option<essiun_core::board_io::UartLineConfig> {
+    fn uart_rx_line_config(&self, port: u8) -> Option<mimop_core::board_io::UartLineConfig> {
         (port == 0)
             .then(|| self.system.usart0.rx_line_config())
             .flatten()
     }
     fn pin_by_name(&self, name: &str) -> Option<u8> {
-        if let Some(pin) = essiun_core::board_io::default_pin_by_name(name) {
+        if let Some(pin) = mimop_core::board_io::default_pin_by_name(name) {
             return (pin < 23).then_some(pin);
         }
         let n = name.trim().to_ascii_lowercase();
@@ -683,8 +683,8 @@ impl essiun_core::board_io::BoardSignals for ArduinoUnoSystem {
 #[cfg(test)]
 mod board_io_detail_tests {
     use super::*;
-    use essiun_core::board::{BoardControl, BoardSystem};
-    use essiun_core::board_io::{BoardInput, BoardSignals, UartParity};
+    use mimop_core::board::{BoardControl, BoardSystem};
+    use mimop_core::board_io::{BoardInput, BoardSignals, UartParity};
 
     #[test]
     fn firmware_samples_host_input_on_next_instruction() {
@@ -766,7 +766,7 @@ mod board_io_detail_tests {
         assert!(board.input_capabilities().buttons.is_empty());
         assert!(matches!(
             board.set_button("bootsel", true),
-            Err(essiun_core::board_io::InputError::Unsupported(_))
+            Err(mimop_core::board_io::InputError::Unsupported(_))
         ));
     }
 
@@ -783,11 +783,11 @@ mod board_io_detail_tests {
         assert_eq!(board.soc().adc.observable_result(), 1023);
         assert!(matches!(
             board.set_adc_voltage(6, 1.0),
-            Err(essiun_core::board_io::InputError::InvalidArgument(_))
+            Err(mimop_core::board_io::InputError::InvalidArgument(_))
         ));
         assert!(matches!(
             board.set_adc_voltage(0, f64::INFINITY),
-            Err(essiun_core::board_io::InputError::InvalidArgument(_))
+            Err(mimop_core::board_io::InputError::InvalidArgument(_))
         ));
     }
 }

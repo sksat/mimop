@@ -133,11 +133,11 @@ test("v3 ROM link waits for a matching ROM or direct choice", async ({ page }) =
 });
 
 test("a user supplied RP2040 ROM is identified and applied", async ({ page }) => {
-  test.skip(!process.env.ESSIUN_RP2040_BOOTROM, "Set ESSIUN_RP2040_BOOTROM to run this spec");
+  test.skip(!process.env.MIMOP_RP2040_BOOTROM, "Set MIMOP_RP2040_BOOTROM to run this spec");
   await page.goto("/");
   await page.getByRole("combobox", { name: "Board" }).selectOption("pico");
   await page.getByText("Boot & MMIO", { exact: true }).click();
-  await page.getByLabel("Boot ROM file").setInputFiles(process.env.ESSIUN_RP2040_BOOTROM!);
+  await page.getByLabel("Boot ROM file").setInputFiles(process.env.MIMOP_RP2040_BOOTROM!);
   await expect(page.getByText(/SHA-256 [0-9a-f]{12}/)).toBeVisible();
   await expect(page.getByRole("combobox", { name: "Boot mode" })).toHaveValue("rom");
 });

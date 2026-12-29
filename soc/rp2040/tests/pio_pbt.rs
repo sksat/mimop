@@ -4,9 +4,9 @@ use proptest::prelude::*;
 
 mod block_oracle {
     use super::*;
-    use essiun_core::time::Tick;
-    use essiun_rp2040::pio::block::PioBlock;
-    use essiun_rp2040::pio::instruction::SideSetConfig;
+    use mimop_core::time::Tick;
+    use mimop_rp2040::pio::block::PioBlock;
+    use mimop_rp2040::pio::instruction::SideSetConfig;
 
     fn word() -> impl Strategy<Value = u16> {
         prop_oneof![
@@ -194,7 +194,7 @@ mod block_oracle {
 
 mod pio_decoder {
     use super::*;
-    use essiun_rp2040::pio::instruction::{SideSetConfig, decode, encode};
+    use mimop_rp2040::pio::instruction::{SideSetConfig, decode, encode};
 
     proptest! {
         #[test]
@@ -257,7 +257,7 @@ mod pio_decoder {
 
 mod pio_fifo {
     use super::*;
-    use essiun_rp2040::pio::execute::PioFifo;
+    use mimop_rp2040::pio::execute::PioFifo;
 
     // Action enum for FIFO sequence testing
     #[derive(Debug, Clone)]
@@ -366,10 +366,10 @@ mod pio_fifo {
 
 mod pio_execute {
     use super::*;
-    use essiun_rp2040::pio::execute::{
+    use mimop_rp2040::pio::execute::{
         ExecResult, GpioPending, PioFifo, SmConfig, SmState, execute_instruction,
     };
-    use essiun_rp2040::pio::instruction::{SideSetConfig, decode};
+    use mimop_rp2040::pio::instruction::{SideSetConfig, decode};
 
     fn arb_sm_state() -> impl Strategy<Value = SmState> {
         (

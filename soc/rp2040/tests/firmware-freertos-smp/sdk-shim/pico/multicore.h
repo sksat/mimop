@@ -1,6 +1,6 @@
 /* SPDX-License-Identifier: MPL-2.0 */
-#ifndef ESSIUN_MULTICORE_H
-#define ESSIUN_MULTICORE_H
+#ifndef MIMOP_MULTICORE_H
+#define MIMOP_MULTICORE_H
 #include "hardware/irq.h"
 #include "hardware/sync.h"
 typedef struct { volatile uint32_t cpuid; uint32_t pad[19]; volatile uint32_t fifo_st, fifo_wr, fifo_rd; } sio_hw_t;

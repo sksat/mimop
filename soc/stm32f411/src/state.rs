@@ -4,12 +4,12 @@ use crate::{
     chip::{F4Chip, Stm32f411},
     cpu::CpuState,
 };
-use essiun_core::{
+use mimop_core::{
     board::FaultPolicy,
     op_limits::{OpLimitPolicy, OpLimitState},
     time::Tick,
 };
-use essiun_stm32_mainline::{scs::Scs, sleep::SleepState};
+use mimop_stm32_mainline::{scs::Scs, sleep::SleepState};
 
 pub type Stm32f411State = Stm32f4State<Stm32f411>;
 
@@ -19,7 +19,7 @@ pub const STM32F411_STATE_SCHEMA_VERSION: u32 = 6;
 #[serde(bound = "")]
 pub struct Stm32f4State<C: F4Chip> {
     pub(crate) cpu: CpuState,
-    pub(crate) lenient_mmio: Option<essiun_core::lenient_mmio::LenientMmioState>,
+    pub(crate) lenient_mmio: Option<mimop_core::lenient_mmio::LenientMmioState>,
     pub(crate) bus: Stm32f4Bus<C>,
     pub(crate) scs: Scs<C>,
     pub(crate) tick: Tick,
@@ -40,10 +40,10 @@ impl<C: F4Chip> Stm32f4State<C> {
 
 #[cfg(test)]
 mod lenient_state_tests {
-    use essiun_core::lenient_mmio::{
+    use mimop_core::lenient_mmio::{
         LenientMmioState, LenientMmioWarningState, MmioAccessDirection, MmioPolicy,
     };
-    use essiun_core::state::{SaveState, StateError, StateMeta, encode_state};
+    use mimop_core::state::{SaveState, StateError, StateMeta, encode_state};
 
     #[test]
     fn corrupt_lenient_records_leave_target_unchanged() {
@@ -76,7 +76,7 @@ mod lenient_state_tests {
             let variant = Vec::new();
             let bytes = encode_state(
                 StateMeta {
-                    id: "essiun-stm32f411",
+                    id: "mimop-stm32f411",
                     variant: &variant,
                     schema_version: super::STM32F411_STATE_SCHEMA_VERSION,
                     firmware_fingerprint: None,
@@ -104,7 +104,7 @@ mod lenient_state_tests {
         let variant = Vec::new();
         let bytes = encode_state(
             StateMeta {
-                id: "essiun-stm32f411",
+                id: "mimop-stm32f411",
                 variant: &variant,
                 schema_version: super::STM32F411_STATE_SCHEMA_VERSION,
                 firmware_fingerprint: None,

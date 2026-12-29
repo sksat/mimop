@@ -1,6 +1,6 @@
 //! Implemented silicon peripheral blocks from STM32F411.svd and RM0383 Table 1.
 use crate::{memory_map as m, tim::TimId};
-use essiun_stm32_mainline::lenient_policy::PeripheralBlock;
+use mimop_stm32_mainline::lenient_policy::PeripheralBlock;
 
 /// SVD peripheral bases used to cross-check the RM0383 bus map.
 pub const PERIPHERAL_BASES: &[(u32, &str)] = &[
@@ -78,7 +78,7 @@ pub(crate) fn unmodelled_silicon(address: u32) -> bool {
     unmodelled_slave(address)
         || (0x0808_0000..0x0820_0000).contains(&address)
         || (0x1fff_0000..0x2000_0000).contains(&address)
-        || essiun_stm32_mainline::scs::unmodelled_m4_ppb(address)
+        || mimop_stm32_mainline::scs::unmodelled_m4_ppb(address)
         || (m::DBGMCU_BASE..m::DBGMCU_BASE + 0x400).contains(&address)
 }
 

@@ -23,8 +23,8 @@
 //! reset FPCCR.LSPEN = 1 (`tests/fp_lazy.rs`), eagerly at entry with
 //! LSPEN = 0. See `fp_context_preserved_across_timer_irq` below.
 
-use essiun_core::time::Tick;
-use essiun_rp2350::system::{CpuCore, Rp2350System};
+use mimop_core::time::Tick;
+use mimop_rp2350::system::{CpuCore, Rp2350System};
 
 const CODE_BASE: u32 = 0x2000_0000;
 const STACK_TOP: u32 = 0x2008_0000;
@@ -358,7 +358,7 @@ fn assert_nocp_delivered(sys: &mut Rp2350System, what: &str) {
     assert!(sys.step_one(), "{what}: the NOCP fault itself is delivered");
     assert_eq!(
         sys.scs0.cfsr(),
-        essiun_rp2350::scs::cfsr::NOCP,
+        mimop_rp2350::scs::cfsr::NOCP,
         "{what}: CFSR.NOCP"
     );
     assert_eq!(sys.scs0.vectactive(), 3, "{what}: escalated to HardFault");
@@ -1439,8 +1439,8 @@ fn fp_context_preserved_across_timer_irq() {
             unreachable!()
         };
         match state.reg.mode() {
-            essiun_rp2350::cpu::state::ExecMode::Handler => entered_handler = true,
-            essiun_rp2350::cpu::state::ExecMode::Thread if entered_handler => {
+            mimop_rp2350::cpu::state::ExecMode::Handler => entered_handler = true,
+            mimop_rp2350::cpu::state::ExecMode::Thread if entered_handler => {
                 returned = true;
                 break;
             }

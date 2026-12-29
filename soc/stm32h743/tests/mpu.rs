@@ -1,7 +1,7 @@
 mod common;
 use common::*;
-use essiun_core::{state::SaveState, time::Tick};
-use essiun_stm32h743::system::Stm32h743System as System;
+use mimop_core::{state::SaveState, time::Tick};
+use mimop_stm32h743::system::Stm32h743System as System;
 const CTRL: u32 = 0xe000ed94;
 const CFSR: u32 = 0xe000ed28;
 const RAM: u32 = 0x24000000;
@@ -173,8 +173,8 @@ fn cube_background() {
 
 #[test]
 fn fast_paths_and_privilege_overrides() {
-    use essiun_core::bus::{AccessWidth, BusAccessKind, BusError, CpuAccessMode};
-    use essiun_stm32h743::{cpu_bus::CpuBus, scs::Scs};
+    use mimop_core::bus::{AccessWidth, BusAccessKind, BusError, CpuAccessMode};
+    use mimop_stm32h743::{cpu_bus::CpuBus, scs::Scs};
     let mut b = bus();
     let mut scs = Scs::new();
     scs.write(CTRL + 8, RAM).unwrap();
@@ -229,7 +229,7 @@ fn faultmask_bypasses_mpu_unless_hfnmiena() {
     s.cpu_write32(CTRL, 7).unwrap();
     assert_eq!(
         s.cpu_read32(RAM),
-        Err(essiun_core::bus::BusError::AccessViolation { address: RAM })
+        Err(mimop_core::bus::BusError::AccessViolation { address: RAM })
     );
 }
 
@@ -276,8 +276,8 @@ fn checked_batch_drops_privilege() {
 
 #[test]
 fn m7_external_ppb_requires_privilege_even_with_mpu_disabled() {
-    use essiun_core::bus::BusError;
-    use essiun_stm32h743::{cpu_bus::CpuBus, scs::Scs};
+    use mimop_core::bus::BusError;
+    use mimop_stm32h743::{cpu_bus::CpuBus, scs::Scs};
     let mut b = bus();
     let mut scs = Scs::new();
     let mut cpu = CpuBus::new(&mut b, &mut scs, false);
@@ -368,7 +368,7 @@ fn step_one_observes_direct_scs_writes() {
     assert_eq!(s.cpu_read32(CFSR), Ok(1));
 }
 include!("../../stm32-mainline/tests/support/mpu_limits.rs");
-use essiun_stm32h743::memory_map::FLASH_SIZE;
+use mimop_stm32h743::memory_map::FLASH_SIZE;
 const CODE: u32 = 0x08000100;
 include!("../../stm32-mainline/tests/support/mpu_windows.rs");
 const UNMODELLED: u32 = 0x40002400;

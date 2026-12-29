@@ -73,7 +73,7 @@ core1_entry:
     str     r1, [r0]
 1:  b       1b
 
-@ essiun's own implementation of the boot ROM core 1 launch protocol in the
+@ mimop's own implementation of the boot ROM core 1 launch protocol in the
 @ RP2350 datasheet ("Launching code on processor core 1"), standing in for
 @ the SDK's multicore_launch_core1_raw. Each word waits for the ROM echo and
 @ a mismatch restarts the sequence; a zero word drains core0's RX FIFO and

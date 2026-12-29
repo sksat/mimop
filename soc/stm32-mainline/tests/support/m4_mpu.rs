@@ -1,5 +1,5 @@
 use super::{System, new};
-use essiun_core::{state::SaveState, time::Tick};
+use mimop_core::{state::SaveState, time::Tick};
 
 const TYPE: u32 = 0xe000_ed90;
 const CTRL: u32 = TYPE + 4;
@@ -185,7 +185,7 @@ fn systick_poll_proof_requires_disabled_mpu() {
 
 #[test]
 fn previous_schema_is_rejected_before_reading_payload() {
-    use essiun_core::state::{StateError, StateMeta, encode_state, peek_state_header};
+    use mimop_core::state::{StateError, StateMeta, encode_state, peek_state_header};
     let mut s = new();
     let header = peek_state_header(&s.save_state().unwrap()).unwrap();
     let expected = header.schema_version;

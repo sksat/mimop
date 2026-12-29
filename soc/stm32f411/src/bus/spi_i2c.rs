@@ -6,8 +6,8 @@ use crate::{
     i2c::{I2c, I2cDeviceModel, I2cId, I2cPort, I2cRoute},
     spi::{Spi, SpiDeviceModel, SpiId, SpiLinks, SpiPads, SpiPort, SpiRoute},
 };
-use essiun_core::state::{RestoreState, StateError};
-use essiun_peripheral_ip::bus_wiring::RouteError;
+use mimop_core::state::{RestoreState, StateError};
+use mimop_peripheral_ip::bus_wiring::RouteError;
 
 #[derive(Clone, serde::Serialize, serde::Deserialize)]
 pub(super) struct SerialPorts {
@@ -246,7 +246,7 @@ impl<C: F4Chip> Stm32f4Bus<C> {
     fn bus_route(
         ports: &[GpioPort],
         key: u16,
-        signal: essiun_core::bus_device::BusSignal,
+        signal: mimop_core::bus_device::BusSignal,
         id: u8,
     ) -> Result<(), RouteError> {
         let (index, pin) = (usize::from(key) / 16, usize::from(key) % 16);
@@ -263,7 +263,7 @@ impl<C: F4Chip> Stm32f4Bus<C> {
     pub fn bus_route_error(
         &self,
         key: u16,
-        signal: essiun_core::bus_device::BusSignal,
+        signal: mimop_core::bus_device::BusSignal,
         id: u8,
     ) -> Option<String> {
         Self::bus_route(&self.gpio, key, signal, id)

@@ -5,8 +5,8 @@
 //! LSE cancels trimming. Calibration has no effect on the nominal rate.
 //! STOPWUCK selects the restart source. HSIASFS is storage only.
 use crate::usart::UsartId;
-use essiun_core::time::Tick;
-use essiun_st_ip::merge;
+use mimop_core::time::Tick;
+use mimop_st_ip::merge;
 pub mod reg {
     pub const CR: u32 = 0x0;
     pub const ICSCR: u32 = 0x4;
@@ -148,7 +148,7 @@ const SOURCES: [(u32, u32, u64); 7] = [
 
 #[derive(Clone, serde::Serialize, serde::Deserialize)]
 pub struct Rcc {
-    #[serde(with = "essiun_core::state::array")]
+    #[serde(with = "mimop_core::state::array")]
     regs: [u32; 38],
     pub(crate) lse_present: bool,
     pub(crate) hse_hz: Option<u32>,

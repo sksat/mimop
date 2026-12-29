@@ -1,13 +1,13 @@
 use std::process::Command;
 
-use essiun_testkit::scratch::ScratchDir;
+use mimop_testkit::scratch::ScratchDir;
 
 #[test]
 fn picotool_style_uf2_accepts_arm_secure_and_skips_absolute_workaround() {
     let dir = ScratchDir::new("rp2350-cli-picotool-uf2");
     let rom = dir.join("rom.bin");
     let uf2 = dir.join("app.uf2");
-    let mut bytes = essiun_rp2350::bootrom::ROM_IMAGE.to_vec();
+    let mut bytes = mimop_rp2350::bootrom::ROM_IMAGE.to_vec();
     bytes[..4].copy_from_slice(&0x2008_2000u32.to_le_bytes());
     bytes[4..8].copy_from_slice(&0x601u32.to_le_bytes());
     bytes[0x600..0x602].copy_from_slice(&0xe7feu16.to_le_bytes());
@@ -29,7 +29,7 @@ fn picotool_style_uf2_accepts_arm_secure_and_skips_absolute_workaround() {
     data.extend_from_slice(&block(0x10ff_ff00, 0xe48b_ff57));
     std::fs::write(&uf2, &data).unwrap();
     let run = || {
-        Command::new(env!("CARGO_BIN_EXE_essiun"))
+        Command::new(env!("CARGO_BIN_EXE_mimop"))
             .args([
                 "run",
                 uf2.to_str().unwrap(),
@@ -64,8 +64,8 @@ fn validates_rp2350_rom_flash_arguments() {
     let image = dir.join("image.bin");
     std::fs::write(&image, [0xff; 4]).unwrap();
     for board in ["pico2", "xiao-rp2350"] {
-        let output = Command::new(env!("CARGO_BIN_EXE_essiun"))
-            .env_remove("ESSIUN_RP2350_BOOTROM")
+        let output = Command::new(env!("CARGO_BIN_EXE_mimop"))
+            .env_remove("MIMOP_RP2350_BOOTROM")
             .args([
                 "run",
                 image.to_str().unwrap(),
@@ -77,15 +77,15 @@ fn validates_rp2350_rom_flash_arguments() {
             .output()
             .unwrap();
         assert_eq!(output.status.code(), Some(2));
-        assert!(String::from_utf8_lossy(&output.stderr).contains("ESSIUN_RP2350_BOOTROM"));
+        assert!(String::from_utf8_lossy(&output.stderr).contains("MIMOP_RP2350_BOOTROM"));
     }
     let rom = dir.join("rom.bin");
-    let mut bytes = vec![0; essiun_rp2350::bootrom::ROM_SIZE];
+    let mut bytes = vec![0; mimop_rp2350::bootrom::ROM_SIZE];
     bytes[..4].copy_from_slice(&0xf000_0000u32.to_le_bytes());
     bytes[4..8].copy_from_slice(&0xa1u32.to_le_bytes());
     bytes[0x10..0x14].copy_from_slice(b"Mu\x02\x04");
     std::fs::write(&rom, bytes).unwrap();
-    let mismatch = Command::new(env!("CARGO_BIN_EXE_essiun"))
+    let mismatch = Command::new(env!("CARGO_BIN_EXE_mimop"))
         .args([
             "run",
             image.to_str().unwrap(),
@@ -114,7 +114,7 @@ fn validates_rp2350_rom_flash_arguments() {
     block[16..20].copy_from_slice(&4u32.to_le_bytes());
     block[508..512].copy_from_slice(&0x0ab1_6f30u32.to_le_bytes());
     std::fs::write(&uf2, block).unwrap();
-    let rejected = Command::new(env!("CARGO_BIN_EXE_essiun"))
+    let rejected = Command::new(env!("CARGO_BIN_EXE_mimop"))
         .args([
             "run",
             uf2.to_str().unwrap(),
@@ -135,7 +135,7 @@ fn validates_rp2350_rom_flash_arguments() {
     block[12..16].copy_from_slice(&0x1000_0000u32.to_le_bytes());
     let flash_uf2 = dir.join("flash.uf2");
     std::fs::write(&flash_uf2, block).unwrap();
-    let accepted = Command::new(env!("CARGO_BIN_EXE_essiun"))
+    let accepted = Command::new(env!("CARGO_BIN_EXE_mimop"))
         .args([
             "run",
             flash_uf2.to_str().unwrap(),
@@ -157,7 +157,7 @@ fn validates_rp2350_rom_flash_arguments() {
         String::from_utf8_lossy(&accepted.stderr)
     );
     assert!(String::from_utf8_lossy(&accepted.stderr).contains("unknown RP2350 boot ROM SHA-256"));
-    let riscv = Command::new(env!("CARGO_BIN_EXE_essiun"))
+    let riscv = Command::new(env!("CARGO_BIN_EXE_mimop"))
         .args([
             "run",
             image.to_str().unwrap(),
@@ -177,14 +177,14 @@ fn validates_rp2350_rom_flash_arguments() {
 
 #[test]
 fn real_rom_cli_save_and_resume() {
-    let Some(rom) = essiun_testkit::bootrom::supplied_rp2350_rom() else {
+    let Some(rom) = mimop_testkit::bootrom::supplied_rp2350_rom() else {
         return;
     };
     let dir = ScratchDir::new("rp2350-cli-state");
     let image = dir.join("image.bin");
     let state = dir.join("state.bin");
     std::fs::write(&image, [0xff; 4]).unwrap();
-    let output = Command::new(env!("CARGO_BIN_EXE_essiun"))
+    let output = Command::new(env!("CARGO_BIN_EXE_mimop"))
         .args([
             "run",
             image.to_str().unwrap(),
@@ -210,7 +210,7 @@ fn real_rom_cli_save_and_resume() {
         "{}",
         String::from_utf8_lossy(&output.stderr)
     );
-    let resume = Command::new(env!("CARGO_BIN_EXE_essiun"))
+    let resume = Command::new(env!("CARGO_BIN_EXE_mimop"))
         .args([
             "run",
             "--load-state",
@@ -229,8 +229,8 @@ fn real_rom_cli_save_and_resume() {
         "{}",
         String::from_utf8_lossy(&resume.stderr)
     );
-    let from_env = Command::new(env!("CARGO_BIN_EXE_essiun"))
-        .env("ESSIUN_RP2350_BOOTROM", &rom)
+    let from_env = Command::new(env!("CARGO_BIN_EXE_mimop"))
+        .env("MIMOP_RP2350_BOOTROM", &rom)
         .args([
             "run",
             "--load-state",
@@ -246,8 +246,8 @@ fn real_rom_cli_save_and_resume() {
         String::from_utf8_lossy(&from_env.stderr)
     );
 
-    let missing = Command::new(env!("CARGO_BIN_EXE_essiun"))
-        .env_remove("ESSIUN_RP2350_BOOTROM")
+    let missing = Command::new(env!("CARGO_BIN_EXE_mimop"))
+        .env_remove("MIMOP_RP2350_BOOTROM")
         .args([
             "run",
             "--load-state",
@@ -263,13 +263,13 @@ fn real_rom_cli_save_and_resume() {
 
 #[test]
 fn xiao_real_rom_cli_accepts_flash_binary() {
-    let Some(rom) = essiun_testkit::bootrom::supplied_rp2350_rom() else {
+    let Some(rom) = mimop_testkit::bootrom::supplied_rp2350_rom() else {
         return;
     };
     let dir = ScratchDir::new("xiao-rp2350-cli-flash");
     let image = dir.join("image.bin");
     std::fs::write(&image, [0xff; 4]).unwrap();
-    let output = Command::new(env!("CARGO_BIN_EXE_essiun"))
+    let output = Command::new(env!("CARGO_BIN_EXE_mimop"))
         .args([
             "run",
             image.to_str().unwrap(),
@@ -295,17 +295,17 @@ fn xiao_real_rom_cli_accepts_flash_binary() {
 
 #[test]
 fn real_rom_cli_hello_serial() {
-    let Some(rom) = essiun_testkit::bootrom::supplied_rp2350_rom() else {
+    let Some(rom) = mimop_testkit::bootrom::supplied_rp2350_rom() else {
         return;
     };
-    let Some(fw) = essiun_testkit::firmware::build_pico_sdk_rp2350(env!("CARGO_MANIFEST_DIR"))
+    let Some(fw) = mimop_testkit::firmware::build_pico_sdk_rp2350(env!("CARGO_MANIFEST_DIR"))
     else {
         return;
     };
     let dir = ScratchDir::new("rp2350-cli-hello");
     let image = dir.join("hello.elf");
     std::fs::write(&image, fw.hello_serial).unwrap();
-    let output = Command::new(env!("CARGO_BIN_EXE_essiun"))
+    let output = Command::new(env!("CARGO_BIN_EXE_mimop"))
         .args([
             "run",
             image.to_str().unwrap(),
@@ -329,11 +329,11 @@ fn real_rom_cli_hello_serial() {
     assert!(
         output
             .stdout
-            .starts_with(essiun_testkit::firmware::PICO_SDK_HELLO_SERIAL_LINE)
+            .starts_with(mimop_testkit::firmware::PICO_SDK_HELLO_SERIAL_LINE)
     );
     assert!(String::from_utf8_lossy(&output.stderr).contains("RP2350-A4"));
     let direct_state = dir.join("direct.state");
-    let direct = Command::new(env!("CARGO_BIN_EXE_essiun"))
+    let direct = Command::new(env!("CARGO_BIN_EXE_mimop"))
         .args([
             "run",
             image.to_str().unwrap(),
@@ -351,7 +351,7 @@ fn real_rom_cli_hello_serial() {
         "{}",
         String::from_utf8_lossy(&direct.stderr)
     );
-    let rejected = Command::new(env!("CARGO_BIN_EXE_essiun"))
+    let rejected = Command::new(env!("CARGO_BIN_EXE_mimop"))
         .args([
             "run",
             "--load-state",

@@ -2,7 +2,7 @@
 // sketch. Exercises the full Arduino core path: Timer0 millis() (driven by
 // init()), USART0 (Serial.begin / Serial.println), and the ADC (analogRead).
 //
-// The companion essiun E2E test injects 2.5 V on A0 with a 5 V reference,
+// The companion mimop E2E test injects 2.5 V on A0 with a 5 V reference,
 // so analogRead(A0) is expected to yield code 512 (= 0x200), and
 // Serial.println(v, HEX) is expected to emit the ASCII string "200\r\n"
 // per iteration.

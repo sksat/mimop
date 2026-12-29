@@ -1,6 +1,6 @@
-use essiun_atmega328p::system::Atmega328pSystem;
-use essiun_core::exec_observe::{ExecEvent, NoObserver, RecordingObserver};
-use essiun_core::state::SaveState;
+use mimop_atmega328p::system::Atmega328pSystem;
+use mimop_core::exec_observe::{ExecEvent, NoObserver, RecordingObserver};
+use mimop_core::state::SaveState;
 
 fn machine() -> Atmega328pSystem {
     let mut sys = Atmega328pSystem::new();
@@ -68,8 +68,7 @@ fn interrupt_entry_reports_vector_and_byte_return_pc() {
     sys.load_flash(0, &0x0000u16.to_le_bytes());
     sys.load_flash(4, &0x9518u16.to_le_bytes());
     sys.cpu.sp = 0x08ff;
-    sys.cpu
-        .set_flag(essiun_atmega328p::cpu::state::SREG_I, true);
+    sys.cpu.set_flag(mimop_atmega328p::cpu::state::SREG_I, true);
     sys.extint.io_write(0x3d, 1);
     let mut obs = RecordingObserver::default();
     assert!(sys.step_one_observed(&mut obs).is_some());
@@ -99,8 +98,7 @@ fn reti_reports_committed_return() {
     sys.load_flash(0, &0x0000u16.to_le_bytes());
     sys.load_flash(4, &0x9518u16.to_le_bytes());
     sys.cpu.sp = 0x08ff;
-    sys.cpu
-        .set_flag(essiun_atmega328p::cpu::state::SREG_I, true);
+    sys.cpu.set_flag(mimop_atmega328p::cpu::state::SREG_I, true);
     sys.extint.io_write(0x3d, 1);
     let mut obs = RecordingObserver::default();
     sys.step_one_observed(&mut obs);

@@ -49,7 +49,7 @@
 //! NSACR (the emulator runs everything as Secure), NOCP / UNDEFINSTR
 //! UsageFault delivery.
 
-use essiun_core::bus::{BusAccessor, BusError};
+use mimop_core::bus::{BusAccessor, BusError};
 
 use super::dcp;
 use super::decode::DecodedInsn;
@@ -391,7 +391,7 @@ mod tests {
     use super::*;
     use crate::cpu::execute::execute_one;
     use crate::cpu::state::Registers;
-    use essiun_core::bus::{BusError, MockBus};
+    use mimop_core::bus::{BusError, MockBus};
 
     const BUS_BASE: u32 = 0x2000_0000;
 

@@ -1,12 +1,12 @@
-use essiun_core::exec_observe::ExecObserver;
-use essiun_coverage::{Collector, FirmwareInfo, folded, json, lcov};
+use mimop_core::exec_observe::ExecObserver;
+use mimop_coverage::{Collector, FirmwareInfo, folded, json, lcov};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::{fs, process::Command};
 
 static NEXT: AtomicUsize = AtomicUsize::new(0);
 fn tool(name: &str) -> bool {
     let found = Command::new(name).arg("--version").output().is_ok();
-    if !found && std::env::var("ESSIUN_REQUIRE_FIRMWARE").as_deref() == Ok("1") {
+    if !found && std::env::var("MIMOP_REQUIRE_FIRMWARE").as_deref() == Ok("1") {
         panic!("required firmware tool missing: {name}");
     }
     found
@@ -17,7 +17,7 @@ fn fixture(source: &str, assembler: &str, args: &[&str]) -> Option<Vec<u8>> {
         return None;
     }
     let dir = std::env::temp_dir().join(format!(
-        "essiun-coverage-{}-{}-{}",
+        "mimop-coverage-{}-{}-{}",
         std::process::id(),
         assembler,
         NEXT.fetch_add(1, Ordering::Relaxed)

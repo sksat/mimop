@@ -3,7 +3,7 @@
 //! These test board-specific behavior: 3-color LED observation (active-low),
 //! NeoPixel power/data observation, BOOTSEL state, and GPIO layer interaction.
 
-use essiun_xiao_rp2040::XiaoRp2040System;
+use mimop_xiao_rp2040::XiaoRp2040System;
 
 /// Configure a GPIO pin as SIO function, enable output, and set output value.
 fn setup_gpio_output(sys: &mut XiaoRp2040System, gpio: u8, high: bool) {
@@ -230,8 +230,8 @@ fn xiao_external_gpio_input() {
 
 #[test]
 fn snapshot_all_json_reports_xiao_rp2040_board_with_default_dma_pio() {
-    use essiun_core::board::BoardSystem;
-    let sys = essiun_xiao_rp2040::XiaoRp2040System::new();
+    use mimop_core::board::BoardSystem;
+    let sys = mimop_xiao_rp2040::XiaoRp2040System::new();
     let json = sys.snapshot_all_json();
     let v: serde_json::Value = serde_json::from_str(&json).expect("valid envelope JSON");
 
@@ -248,8 +248,8 @@ fn snapshot_all_json_reports_xiao_rp2040_board_with_default_dma_pio() {
 
 #[test]
 fn rtt_capability_advertises_rp2040_window_and_working_memory() {
-    use essiun_core::board::BoardSystem;
-    use essiun_core::rtt_poller::RttScanRange;
+    use mimop_core::board::BoardSystem;
+    use mimop_core::rtt_poller::RttScanRange;
 
     let mut sys = XiaoRp2040System::new();
     let cap = sys

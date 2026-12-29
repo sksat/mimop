@@ -29,7 +29,7 @@ fn reset_gate_and_alias() {
 
 #[test]
 fn package_registers_and_bonded_inputs_survive_resets() {
-    use essiun_stm32h743::{Config, Package, Part, gpio::PortId, system::Stm32h743System};
+    use mimop_stm32h743::{Config, Package, Part, gpio::PortId, system::Stm32h743System};
     const S: u32 = 0x5800_0400;
     for (package, pkg, pmcr) in [
         (Package::Lqfp144, 2, 0x0300_0000),

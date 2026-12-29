@@ -1,17 +1,17 @@
 use std::process::Command;
 use std::sync::OnceLock;
 
-use essiun_testkit::firmware::{
+use mimop_testkit::firmware::{
     PICO_SDK_HELLO_SERIAL_LINE, PICO_SDK_HELLO_TIMER_PREFIX, SdkElfs, build_pico_sdk_rp2350,
 };
 
 static FIRMWARE: OnceLock<Option<SdkElfs>> = OnceLock::new();
 
 fn run_image(image: &[u8], board: &str, timeout: &str, verbose: bool) -> std::process::Output {
-    let dir = essiun_testkit::scratch::ScratchDir::new("sdk-cli");
+    let dir = mimop_testkit::scratch::ScratchDir::new("sdk-cli");
     let path = dir.join("firmware.elf");
     std::fs::write(&path, image).unwrap();
-    let mut command = Command::new(env!("CARGO_BIN_EXE_essiun"));
+    let mut command = Command::new(env!("CARGO_BIN_EXE_mimop"));
     command.args([
         "run",
         path.to_str().unwrap(),
@@ -81,11 +81,11 @@ fn rp2350_sdk_trace_pc() {
     else {
         return;
     };
-    let dir = essiun_testkit::scratch::ScratchDir::new("sdk-trace");
+    let dir = mimop_testkit::scratch::ScratchDir::new("sdk-trace");
     let path = dir.join("firmware.elf");
     std::fs::write(&path, &fw.hello_serial).unwrap();
     for board in ["pico2", "xiao-rp2350"] {
-        let trace = Command::new(env!("CARGO_BIN_EXE_essiun"))
+        let trace = Command::new(env!("CARGO_BIN_EXE_mimop"))
             .args([
                 "run",
                 path.to_str().unwrap(),
@@ -111,10 +111,10 @@ fn pico2_watchdog_example_reboots_without_model_halt() {
     else {
         return;
     };
-    let dir = essiun_testkit::scratch::ScratchDir::new("sdk-watchdog-cli");
+    let dir = mimop_testkit::scratch::ScratchDir::new("sdk-watchdog-cli");
     let path = dir.join("hello_watchdog.elf");
     std::fs::write(&path, &fw.hello_watchdog).unwrap();
-    let output = Command::new(env!("CARGO_BIN_EXE_essiun"))
+    let output = Command::new(env!("CARGO_BIN_EXE_mimop"))
         .args([
             "run",
             path.to_str().unwrap(),

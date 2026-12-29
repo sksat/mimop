@@ -16,9 +16,9 @@
 //!
 //! Encodings from `arm-none-eabi-as -mcpu=cortex-m33 -mthumb`.
 
-use essiun_core::bus::MockBus;
-use essiun_rp2350::cpu::execute::{CpuError, execute_one};
-use essiun_rp2350::cpu::state::{CpuState, ExecMode, Registers};
+use mimop_core::bus::MockBus;
+use mimop_rp2350::cpu::execute::{CpuError, execute_one};
+use mimop_rp2350::cpu::state::{CpuState, ExecMode, Registers};
 
 const BASE: u32 = 0x2000_0000;
 const DATA: u32 = 0x2000_1000;
@@ -256,7 +256,7 @@ fn bare_bus_fetch_from_default_xn_region_is_an_access_violation() {
         assert_eq!(
             execute_one(&mut state, &mut bus, &()),
             Err(CpuError::FetchError(
-                essiun_core::bus::BusError::AccessViolation { address: pc }
+                mimop_core::bus::BusError::AccessViolation { address: pc }
             ))
         );
         assert!(bus.access_log().is_empty(), "{pc:#x}: no bus access");

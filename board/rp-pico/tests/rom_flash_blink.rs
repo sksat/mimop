@@ -1,7 +1,7 @@
-use essiun_core::time::Tick;
-use essiun_rp_pico::PicoSystem;
-use essiun_rp2040::bootrom::{BootMode, BootRom};
-use essiun_testkit::firmware::{build_pico_sdk_rp2040, elf_to_uf2};
+use mimop_core::time::Tick;
+use mimop_rp_pico::PicoSystem;
+use mimop_rp2040::bootrom::{BootMode, BootRom};
+use mimop_testkit::firmware::{build_pico_sdk_rp2040, elf_to_uf2};
 
 fn transitions(mut board: PicoSystem) -> Vec<(u64, bool)> {
     let mut result = Vec::new();
@@ -40,7 +40,7 @@ fn transitions(mut board: PicoSystem) -> Vec<(u64, bool)> {
 
 #[test]
 fn stock_sdk_blink_uf2_matches_direct_elf_with_real_rom() {
-    let Some(path) = essiun_testkit::bootrom::supplied_rp2040_rom() else {
+    let Some(path) = mimop_testkit::bootrom::supplied_rp2040_rom() else {
         return;
     };
     let Some(fw) = build_pico_sdk_rp2040(env!("CARGO_MANIFEST_DIR")) else {

@@ -89,7 +89,7 @@ impl Stm32f103Bus {
                 if src.timer().is_some_and(|(t, _)| t == i))
         })
     }
-    pub(super) fn timer_edges(&mut self, i: usize, e: essiun_st_ip::tim::trgo::Edges) {
+    pub(super) fn timer_edges(&mut self, i: usize, e: mimop_st_ip::tim::trgo::Edges) {
         self.trigger_adc(|src, _, _| matches!(src, Trigger::Timer(s) if s.edges(i, e) & 1 != 0));
     }
     pub(super) fn adc_compare_deadline(&self) -> Option<Tick> {

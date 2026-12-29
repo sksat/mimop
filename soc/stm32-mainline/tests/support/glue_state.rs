@@ -1,9 +1,9 @@
 //! Included via `#[path]` by `soc/stm32f411/tests/state_format.rs` and
-//! `soc/stm32f103/tests/state_format.rs`. `cargo test -p essiun-stm32-mainline`
+//! `soc/stm32f103/tests/state_format.rs`. `cargo test -p mimop-stm32-mainline`
 //! does not build this module. Each includer must provide `System` and `SleepKind` in `super`.
 
 use super::System;
-use essiun_core::time::Tick;
+use mimop_core::time::Tick;
 
 pub fn enter_hardfault(system: &mut System) {
     // IRQ6's UDF escalates to HardFault while UsageFault is disabled. Nest

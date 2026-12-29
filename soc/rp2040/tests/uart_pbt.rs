@@ -2,7 +2,7 @@
 
 use proptest::prelude::*;
 
-use essiun_rp2040::uart::Uart;
+use mimop_rp2040::uart::Uart;
 
 #[derive(Debug, Clone)]
 enum UartAction {

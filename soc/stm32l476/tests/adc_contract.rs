@@ -1,5 +1,5 @@
-use essiun_core::{bus::BusAccessor, time::Tick};
-use essiun_stm32l476::{bus::Stm32l476Bus, memory_map::*};
+use mimop_core::{bus::BusAccessor, time::Tick};
+use mimop_stm32l476::{bus::Stm32l476Bus, memory_map::*};
 const A: u32 = ADC1_BASE;
 const CCR: u32 = ADC_COMMON_BASE + 8;
 const REG: u32 = 1 << 28;

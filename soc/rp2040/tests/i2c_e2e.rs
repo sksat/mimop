@@ -3,8 +3,8 @@
 //! including the IC_DATA_CMD side-effect read/write and IRQ settling into the
 //! NVIC.
 
-use essiun_rp2040::i2c::{I2C0_BASE, I2C1_BASE};
-use essiun_rp2040::system::Rp2040System;
+use mimop_rp2040::i2c::{I2C0_BASE, I2C1_BASE};
+use mimop_rp2040::system::Rp2040System;
 
 // DW_apb_i2c register offsets used by the tests.
 const IC_DATA_CMD: u32 = 0x10;

@@ -1,6 +1,6 @@
-use essiun_blue_pill::BluePillSystem;
-use essiun_stm32f103::gpio::PortId;
-use essiun_testkit::firmware_pins::{KnownBuild, check};
+use mimop_blue_pill::BluePillSystem;
+use mimop_stm32f103::gpio::PortId;
+use mimop_testkit::firmware_pins::{KnownBuild, check};
 
 /// Panic locations contain registry paths in PT_LOAD. Both builds have the
 /// same timing, including when rustc maps the registry to the CI path.

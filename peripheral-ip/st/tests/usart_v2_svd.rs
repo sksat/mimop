@@ -1,4 +1,4 @@
-use essiun_st_ip::usart_v2::{UsartV2, UsartV2Capabilities, UsartV2Instance, reg};
+use mimop_st_ip::usart_v2::{UsartV2, UsartV2Capabilities, UsartV2Instance, reg};
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 enum Id {
     Full,

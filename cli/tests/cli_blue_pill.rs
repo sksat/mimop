@@ -11,14 +11,14 @@ fn bluepill_alias_runs_hello() {
 }
 
 fn check_hello(board: &str) {
-    let Some(elf) = essiun_testkit::firmware::build_m3_asm(env!("CARGO_MANIFEST_DIR"), "hello")
+    let Some(elf) = mimop_testkit::firmware::build_m3_asm(env!("CARGO_MANIFEST_DIR"), "hello")
     else {
         return;
     };
-    let scratch = essiun_testkit::scratch::ScratchDir::new("cli-blue-pill");
+    let scratch = mimop_testkit::scratch::ScratchDir::new("cli-blue-pill");
     let path = scratch.join("hello.elf");
     std::fs::write(&path, elf).unwrap();
-    let run = Command::new(env!("CARGO_BIN_EXE_essiun"))
+    let run = Command::new(env!("CARGO_BIN_EXE_mimop"))
         .arg("run")
         .arg(path)
         .args(["--board", board, "--timeout", "20000"])
@@ -33,12 +33,12 @@ fn check_hello(board: &str) {
 }
 
 fn run_op_limits(command: &str, extra: &[&str]) -> Option<std::process::Output> {
-    let elf = essiun_testkit::firmware::build_m3_asm(env!("CARGO_MANIFEST_DIR"), "op_limits")?;
-    let scratch = essiun_testkit::scratch::ScratchDir::new("cli-blue-pill-op-limits");
+    let elf = mimop_testkit::firmware::build_m3_asm(env!("CARGO_MANIFEST_DIR"), "op_limits")?;
+    let scratch = mimop_testkit::scratch::ScratchDir::new("cli-blue-pill-op-limits");
     let path = scratch.join("op_limits.elf");
     std::fs::write(&path, elf).unwrap();
     Some(
-        Command::new(env!("CARGO_BIN_EXE_essiun"))
+        Command::new(env!("CARGO_BIN_EXE_mimop"))
             .arg(command)
             .arg(path)
             .args(["--board", "blue-pill", "--timeout", "200000"])
@@ -85,7 +85,7 @@ fn op_limit_warn_records_each_violation_once_and_keeps_running() {
 
 #[test]
 fn restored_op_limit_warnings_are_not_reprinted() {
-    let dir = essiun_testkit::scratch::ScratchDir::new("cli-blue-pill-restore");
+    let dir = mimop_testkit::scratch::ScratchDir::new("cli-blue-pill-restore");
     let state = dir.join("warn.state");
     let Some(saved) = run_op_limits("run", &["--save-state", state.to_str().unwrap()]) else {
         return;
@@ -96,7 +96,7 @@ fn restored_op_limit_warnings_are_not_reprinted() {
         String::from_utf8_lossy(&saved.stderr)
     );
     assert!(String::from_utf8_lossy(&saved.stderr).contains("warning: operating condition:"));
-    let resumed = Command::new(env!("CARGO_BIN_EXE_essiun"))
+    let resumed = Command::new(env!("CARGO_BIN_EXE_mimop"))
         .args(["run", "--load-state"])
         .arg(state)
         .args(["--steps", "2"])

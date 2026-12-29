@@ -11,15 +11,15 @@
 //! - Full diff against `decode_one()` (next step).
 //! - Coverage across all 200+ RP2350 specs (next step).
 
-use essiun_core::isa_spec::matcher::{
+use mimop_core::isa_spec::matcher::{
     MatchEntry, match_entry, match_entry_with_guard, match_word, validate_match_set,
 };
-use essiun_rp2350::isa_spec::{
+use mimop_rp2350::isa_spec::{
     ADD_W, ADD_W_LSL, CMP_IMM_W, CMP_IMM_W_ROT, MOV_IMM_W, MOV_IMM_W_ROT, SUBS_W,
 };
 
 /// Spec set that exposes the "operand-domain partition" challenge.
-const POC_SPECS: &[MatchEntry<essiun_rp2350::cpu::state::CpuState>] = &[
+const POC_SPECS: &[MatchEntry<mimop_rp2350::cpu::state::CpuState>] = &[
     // ADDS / SUBS distinguished by op4 bits — no guard needed.
     match_entry(&ADD_W),
     match_entry(&SUBS_W),
@@ -58,7 +58,7 @@ fn match_set_is_unambiguous() {
 /// flag it as ambiguous.
 #[test]
 fn operand_domain_partition_is_unambiguous_without_guards() {
-    let pair: &[MatchEntry<essiun_rp2350::cpu::state::CpuState>] =
+    let pair: &[MatchEntry<mimop_rp2350::cpu::state::CpuState>] =
         &[match_entry(&CMP_IMM_W), match_entry(&CMP_IMM_W_ROT)];
     let errors = validate_match_set(pair);
     assert!(

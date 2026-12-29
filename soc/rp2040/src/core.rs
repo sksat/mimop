@@ -12,9 +12,9 @@
 
 use crate::cpu::decode_cache::DecodeCache;
 use crate::cpu::state::CpuState;
-use essiun_cortex_m::v6m::scs::Scs;
+use mimop_cortex_m::v6m::scs::Scs;
 
-pub type RpScs = Scs<32, essiun_cortex_m::v6m::pmsav6::Pmsa<8>>;
+pub type RpScs = Scs<32, mimop_cortex_m::v6m::pmsav6::Pmsa<8>>;
 
 /// Instruction that suspended execution.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]

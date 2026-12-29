@@ -1,5 +1,5 @@
 Tock release-2.3.0 suggests this UART0 alternative immediately below
-the selection. essiun does not model the default USB CDC console.
+the selection. mimop does not model the default USB CDC console.
 
 diff --git a/boards/raspberry_pi_pico/src/main.rs b/boards/raspberry_pi_pico/src/main.rs
 --- a/boards/raspberry_pi_pico/src/main.rs

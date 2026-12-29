@@ -12,7 +12,7 @@ impl Drop for Server {
 }
 pub fn start(path: &Path, board: &str) -> (Server, String) {
     let mut server = Server(
-        Command::new(env!("CARGO_BIN_EXE_essiun"))
+        Command::new(env!("CARGO_BIN_EXE_mimop"))
             .arg("run")
             .arg(path)
             .args([

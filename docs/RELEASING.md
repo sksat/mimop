@@ -1,13 +1,13 @@
 # リリース手順
 
-essiun の公開とリリースの手順をまとめる。前半は公開前に 1 度だけ行う設定、後半は各リリースで行う手順である。
+mimop の公開とリリースの手順をまとめる。前半は公開前に 1 度だけ行う設定、後半は各リリースで行う手順である。
 
 リリースで動く仕組みは次の 3 つ。
 
 | 仕組み | 契機 | 実行内容 |
 |---|---|---|
 | `.github/workflows/release.yml` | `v*` tag の push | tag と version の検査、CLI バイナリ 4 種のビルド、GitHub Release の作成、crates.io への publish |
-| `.github/workflows/pages.yml` | repository variable `PAGES_DEPLOY_ENABLED=true` のときだけ、`main` への push で CI が成功した後 (`workflow_run`) または手動実行 | WASM と Web UI をビルドし GitHub Pages (<https://sksat.github.io/essiun/>) へ deploy |
+| `.github/workflows/pages.yml` | repository variable `PAGES_DEPLOY_ENABLED=true` のときだけ、`main` への push で CI が成功した後 (`workflow_run`) または手動実行 | WASM と Web UI をビルドし GitHub Pages (<https://sksat.github.io/mimop/>) へ deploy |
 | `scripts/release.py` | 上記 workflow と手元 | publish 順序の計算、tag 検査、metadata lint、package 内容の検査、CHANGELOG 抽出、再開可能な publish |
 | `scripts/third_party_licenses.py` | 上記 workflow と CI | バイナリと Web 版に同梱する第三者 license 文書 `THIRD-PARTY-LICENSES.txt` の生成 (cargo-about) |
 
@@ -15,15 +15,15 @@ essiun の公開とリリースの手順をまとめる。前半は公開前に 
 
 ## publish する crate と順序
 
-workspace の全 crate は同じ version を持ち、同時にリリースする。`publish = false` の `essiun-testkit` (テスト専用) と `essiun-wasm` (Web 版専用) は crates.io に出さない。
+workspace の全 crate は同じ version を持ち、同時にリリースする。`publish = false` の `mimop-testkit` (テスト専用) と `mimop-wasm` (Web 版専用) は crates.io に出さない。
 
 publish 順は `python3 scripts/release.py order` が `cargo metadata` の依存関係から計算する (依存の深さ順、同じ深さの中では名前順)。0.1.0 時点の順序は次の通り。
 
-1. `essiun-circuit`, `essiun-core`, `essiun-peripheral-ip`
-2. `essiun-atmega328p`, `essiun-rp-common`
-3. `essiun-arduino-uno`, `essiun-rp2040`, `essiun-rp2350`
-4. `essiun-rp-pico`, `essiun-rp-pico2`, `essiun-xiao-rp2040`, `essiun-xiao-rp2350`
-5. `essiun`
+1. `mimop-circuit`, `mimop-core`, `mimop-peripheral-ip`
+2. `mimop-atmega328p`, `mimop-rp-common`
+3. `mimop-arduino-uno`, `mimop-rp2040`, `mimop-rp2350`
+4. `mimop-rp-pico`, `mimop-rp-pico2`, `mimop-xiao-rp2040`, `mimop-xiao-rp2350`
+5. `mimop`
 
 versioned な dev-dependency (`version` を書いた dev-dependency) は package の manifest に残り、crates.io は upload 時にその crate の存在を要求する。そのため `order` は versioned dev-dependency も依存として順序に含め、path だけの dev-dependency (cargo が package 時に削除する) は無視する。
 
@@ -47,13 +47,13 @@ CLI バイナリと Web 版 (wasm + npm package) は第三者の Rust crate を�
 
 - [ ] 履歴に秘密情報が無いことを確認する (例: `gitleaks detect --source .`)。repository を public にすると全 commit が公開される。
 - [ ] `main` の CI が green であることを確認する。
-- [ ] `Release` workflow を `main` で手動実行し、4 platform のビルドと smoke test (`essiun --version`) が通ることを確認する。Windows と macOS のビルドはこの手動実行で初めて検証される。
+- [ ] `Release` workflow を `main` で手動実行し、4 platform のビルドと smoke test (`mimop --version`) が通ることを確認する。Windows と macOS のビルドはこの手動実行で初めて検証される。
   - GitHub-hosted の arm64 Linux runner (`ubuntu-24.04-arm`) は plan によっては private repository で使えない。private のうちは aarch64-linux の job が queue されたまま、または失敗することがあるので、その場合はほかの 3 platform だけ確認し、public 化した後にもう一度手動実行して aarch64-linux を確認する。
 
 ### 2. GitHub repository の設定
 
 - [ ] Settings → General → Danger Zone → Change visibility → **Public**
-- [ ] Settings → Pages → Build and deployment → Source = **GitHub Actions**。続けて Settings → Secrets and variables → Actions → Variables で `PAGES_DEPLOY_ENABLED` を `true` にする (これが無い間は `pages.yml` は何も build / deploy しない)。その後 `Pages` workflow を手動実行するか `main` へ push し、<https://sksat.github.io/essiun/> が表示されることを確認する。custom domain を使う場合は `web/package.json` の `build:pages` の `--base=/essiun/` を `/` に変える。
+- [ ] Settings → Pages → Build and deployment → Source = **GitHub Actions**。続けて Settings → Secrets and variables → Actions → Variables で `PAGES_DEPLOY_ENABLED` を `true` にする (これが無い間は `pages.yml` は何も build / deploy しない)。その後 `Pages` workflow を手動実行するか `main` へ push し、<https://sksat.github.io/mimop/> が表示されることを確認する。custom domain を使う場合は `web/package.json` の `build:pages` の `--base=/mimop/` を `/` に変える。
 - [ ] Settings → Advanced Security (または Code security) → **Private vulnerability reporting** を Enable。`SECURITY.md` はこの経路を案内している。併せて Dependabot alerts も有効にする。
 - [ ] Settings → Rules → Rulesets で `main` 用の branch ruleset を作る。
   - Restrict deletions、Block force pushes
@@ -71,7 +71,7 @@ crates.io の Trusted Publishing は、crate が crates.io に既に存在しな
 
 - [ ] crates.io (GitHub アカウントでログイン) → Account Settings → API Tokens で token を作る。
   - Scopes: `publish-new`、`publish-update`
-  - Crates: `essiun` と `essiun-*` (pattern を 2 つ登録する。`essiun-*` は `essiun` 自体に一致しない)
+  - Crates: `mimop` と `mimop-*` (pattern を 2 つ登録する。`mimop-*` は `mimop` 自体に一致しない)
   - Expiration: 初回 release の数日後
 - [ ] GitHub の environment `crates-io` に secret `CARGO_REGISTRY_TOKEN` として登録する (repository secret ではなく environment secret にする)。
 
@@ -87,7 +87,7 @@ crates.io の Trusted Publishing は、crate が crates.io に既に存在しな
   old=0.1.0 new=X.Y.Z
   sed -i "s/^version = \"$old\"/version = \"$new\"/" Cargo.toml
   grep -rl "version = \"$old\"" --include=Cargo.toml . | grep -v '^./examples/' \
-    | xargs sed -i "s/\(essiun-[a-z0-9-]* = { path = [^}]*version = \"\)$old\"/\1$new\"/"
+    | xargs sed -i "s/\(mimop-[a-z0-9-]* = { path = [^}]*version = \"\)$old\"/\1$new\"/"
   cargo update --workspace
   python3 scripts/release.py version   # X.Y.Z が 1 つだけ表示されること
   ```
@@ -113,13 +113,13 @@ crates.io の Trusted Publishing は、crate が crates.io に既に存在しな
 
   ```sh
   git switch main && git pull --ff-only
-  git tag -s vX.Y.Z -m "essiun vX.Y.Z"
+  git tag -s vX.Y.Z -m "mimop vX.Y.Z"
   git push origin vX.Y.Z
   ```
 
 - [ ] `Release` workflow の進行を見る。
   1. `verify`: tag が workspace version と一致すること、tag の commit が `main` 上にあること、CHANGELOG の該当節に日付があること、metadata・package 内容・`cargo publish --workspace --dry-run` を検査する。
-  2. `build`: Linux x86_64 / aarch64、macOS aarch64、Windows x86_64 の `essiun` を `--locked` でビルドし、`essiun --version` で smoke test してから archive にする。
+  2. `build`: Linux x86_64 / aarch64、macOS aarch64、Windows x86_64 の `mimop` を `--locked` でビルドし、`mimop --version` で smoke test してから archive にする。
   3. `github-release`: archive と `SHA256SUMS` を添付し、CHANGELOG の該当節を本文にして GitHub Release を作る。`-` を含む tag (`v0.2.0-rc.1` 等) は prerelease になる。
   4. `publish-crates`: environment `crates-io` の承認を待ち、`scripts/release.py publish --execute --no-verify` で上の順に publish する。crates.io に既にある version は skip する。
 
@@ -132,17 +132,17 @@ crates.io の Trusted Publishing は、crate が crates.io に既に存在しな
 ### 4. リリース後の確認
 
 - [ ] crates.io で 13 crate すべてが新しい version になっている (`python3 scripts/release.py publish` を `--execute` なしで実行すると、全 crate が `skip` と表示される)。
-- [ ] docs.rs で各 crate の document build が成功している (`https://docs.rs/crate/essiun-core/X.Y.Z/builds` など)。
-- [ ] 素の環境で `cargo install essiun --locked` が通り、`essiun --version` が `essiun X.Y.Z` を表示する。
-- [ ] GitHub Release の archive を 1 つ download し、`sha256sum -c SHA256SUMS --ignore-missing` が通り、展開した `essiun --version` が動く。archive に `THIRD-PARTY-LICENSES.txt` が入っている。
-- [ ] <https://sksat.github.io/essiun/> で board を選び、firmware (例: README の Quick start でビルドする `rp2040-rtt-hello`、または `soc/rp2040/tests/firmware/blink_simple.elf`) を load して動く。header の "Licenses" link が `THIRD-PARTY-LICENSES.txt` を開く。
+- [ ] docs.rs で各 crate の document build が成功している (`https://docs.rs/crate/mimop-core/X.Y.Z/builds` など)。
+- [ ] 素の環境で `cargo install mimop --locked` が通り、`mimop --version` が `mimop X.Y.Z` を表示する。
+- [ ] GitHub Release の archive を 1 つ download し、`sha256sum -c SHA256SUMS --ignore-missing` が通り、展開した `mimop --version` が動く。archive に `THIRD-PARTY-LICENSES.txt` が入っている。
+- [ ] <https://sksat.github.io/mimop/> で board を選び、firmware (例: README の Quick start でビルドする `rp2040-rtt-hello`、または `soc/rp2040/tests/firmware/blink_simple.elf`) を load して動く。header の "Licenses" link が `THIRD-PARTY-LICENSES.txt` を開く。
 - [ ] README の badge (CI、crates.io、docs.rs) が正しく表示される。
 
 ### 5. 初回 release (0.1.0) の後だけ行うこと
 
 - [ ] crates.io で 13 crate それぞれの Settings → Trusted Publishing → Add に次を登録する。
   - Publisher: GitHub
-  - Repository owner: `sksat`、Repository name: `essiun`
+  - Repository owner: `sksat`、Repository name: `mimop`
   - Workflow filename: `release.yml`
   - Environment: `crates-io`
 - [ ] GitHub の repository variable `CRATES_IO_TRUSTED_PUBLISHING` を `true` にする (Settings → Secrets and variables → Actions → Variables)。以後 `publish-crates` は `rust-lang/crates-io-auth-action` で OIDC から短命 token を得る。

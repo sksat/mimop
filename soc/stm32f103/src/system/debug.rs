@@ -1,5 +1,5 @@
 use super::*;
-essiun_stm32_mainline::impl_mainline_debug!([] Stm32f103System, essiun_core::debug::arm_reg::CONTROL + 1);
+mimop_stm32_mainline::impl_mainline_debug!([] Stm32f103System, mimop_core::debug::arm_reg::CONTROL + 1);
 impl Stm32f103System {
     fn debug_boundary(&mut self) -> impl FnOnce(&mut Self) -> bool + use<> {
         if self.boundary_dirty || self.sleep.kind.is_some() {
@@ -14,6 +14,6 @@ impl Stm32f103System {
         self.sleep.wake_for_debug();
     }
 }
-impl essiun_gdb::GdbDebuggee for Stm32f103System {
-    type Profile = essiun_gdb::ArmV7M;
+impl mimop_gdb::GdbDebuggee for Stm32f103System {
+    type Profile = mimop_gdb::ArmV7M;
 }

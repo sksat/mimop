@@ -44,7 +44,7 @@ pub fn check(test: &str, elf: &[u8], known: &[KnownBuild<'_>], observed: &[(&str
     }
     eprintln!("] }},");
     assert_ne!(
-        std::env::var("ESSIUN_REQUIRE_PINNED_FIRMWARE").as_deref(),
+        std::env::var("MIMOP_REQUIRE_PINNED_FIRMWARE").as_deref(),
         Ok("1"),
         "{test}: unknown firmware fingerprint {fingerprint}"
     );
@@ -77,7 +77,7 @@ mod tests {
 
     #[test]
     fn unknown_build_is_allowed_without_strict_mode() {
-        if std::env::var("ESSIUN_REQUIRE_PINNED_FIRMWARE").as_deref() != Ok("1") {
+        if std::env::var("MIMOP_REQUIRE_PINNED_FIRMWARE").as_deref() != Ok("1") {
             check("test", &elf(), &[], &[("edge", 7)]);
         }
     }

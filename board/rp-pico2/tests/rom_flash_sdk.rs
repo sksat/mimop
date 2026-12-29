@@ -1,15 +1,15 @@
-use essiun_core::board::BoardSystem;
-use essiun_core::state::SaveState;
-use essiun_core::time::Tick;
-use essiun_rp_common::errata::{Package, Rp2350Stepping, Stepping};
-use essiun_rp_pico2::Pico2System;
-use essiun_rp2350::bootrom::{BootMode, BootRom};
-use essiun_rp2350::errata::{ChipVariant, ErrataConfig};
-use essiun_rp2350::qmi::ReadPath;
-use essiun_testkit::firmware::{PICO_SDK_HELLO_SERIAL_LINE, build_pico_sdk_rp2350};
+use mimop_core::board::BoardSystem;
+use mimop_core::state::SaveState;
+use mimop_core::time::Tick;
+use mimop_rp_common::errata::{Package, Rp2350Stepping, Stepping};
+use mimop_rp_pico2::Pico2System;
+use mimop_rp2350::bootrom::{BootMode, BootRom};
+use mimop_rp2350::errata::{ChipVariant, ErrataConfig};
+use mimop_rp2350::qmi::ReadPath;
+use mimop_testkit::firmware::{PICO_SDK_HELLO_SERIAL_LINE, build_pico_sdk_rp2350};
 
 fn synthetic_rom() -> BootRom {
-    let mut bytes = essiun_rp2350::bootrom::ROM_IMAGE.to_vec();
+    let mut bytes = mimop_rp2350::bootrom::ROM_IMAGE.to_vec();
     bytes[..4].copy_from_slice(&0x2008_2000u32.to_le_bytes());
     bytes[4..8].copy_from_slice(&0x601u32.to_le_bytes());
     bytes[0x600..0x602].copy_from_slice(&0xe7feu16.to_le_bytes());
@@ -112,7 +112,7 @@ fn synthetic_rom_reset_mmio_fast_paths_match_step_one() {
                 .bus
                 .sram_mut()
                 .load(base + 12, &value.to_le_bytes());
-            let essiun_rp2350::system::CpuCore::Arm(core) = &mut board.system.core0 else {
+            let mimop_rp2350::system::CpuCore::Arm(core) = &mut board.system.core0 else {
                 panic!()
             };
             core.reg.set_pc(base);
@@ -132,7 +132,7 @@ fn synthetic_rom_reset_mmio_fast_paths_match_step_one() {
 
 #[test]
 fn real_rom_app_entry_state_matches_test_handoff() {
-    let Some(path) = essiun_testkit::bootrom::supplied_rp2350_rom() else {
+    let Some(path) = mimop_testkit::bootrom::supplied_rp2350_rom() else {
         return;
     };
     let Some(fw) = build_pico_sdk_rp2350(env!("CARGO_MANIFEST_DIR")) else {
@@ -150,9 +150,9 @@ fn real_rom_app_entry_state_matches_test_handoff() {
     let mut board = Pico2System::with_errata(ErrataConfig::new(variant)).unwrap();
     board.system.set_boot_mode(BootMode::RomFlash(rom)).unwrap();
     board.load_elf(&fw.hello_serial).unwrap();
-    let target = essiun_rp2350::image_def::boot_target(board.system.bus.xip().as_slice()).unwrap();
+    let target = mimop_rp2350::image_def::boot_target(board.system.bus.xip().as_slice()).unwrap();
     for _ in 0..100_000 {
-        if let essiun_rp2350::system::CpuCore::Arm(core) = &board.system.core0
+        if let mimop_rp2350::system::CpuCore::Arm(core) = &board.system.core0
             && core.reg.pc() == target.pc
         {
             break;
@@ -182,7 +182,7 @@ fn real_rom_app_entry_state_matches_test_handoff() {
     };
     assert_eq!(qmi_state(&mut board), qmi_state(&mut handoff));
     let core_state = |board: &mut Pico2System| {
-        let essiun_rp2350::system::CpuCore::Arm(core) = &board.system.core0 else {
+        let mimop_rp2350::system::CpuCore::Arm(core) = &board.system.core0 else {
             panic!()
         };
         (
@@ -210,7 +210,7 @@ fn real_rom_app_entry_state_matches_test_handoff() {
 
 #[test]
 fn stock_sdk_hello_serial_matches_direct_elf_after_real_rom() {
-    let Some(path) = essiun_testkit::bootrom::supplied_rp2350_rom() else {
+    let Some(path) = mimop_testkit::bootrom::supplied_rp2350_rom() else {
         return;
     };
     let Some(fw) = build_pico_sdk_rp2350(env!("CARGO_MANIFEST_DIR")) else {
@@ -231,7 +231,7 @@ fn stock_sdk_hello_serial_matches_direct_elf_after_real_rom() {
 
 #[test]
 fn rom_launch_uses_plain_xip_for_hello_serial() {
-    let Some(path) = essiun_testkit::bootrom::supplied_rp2350_rom() else {
+    let Some(path) = mimop_testkit::bootrom::supplied_rp2350_rom() else {
         return;
     };
     let Some(fw) = build_pico_sdk_rp2350(env!("CARGO_MANIFEST_DIR")) else {
@@ -266,7 +266,7 @@ fn rom_launch_uses_plain_xip_for_hello_serial() {
 
 #[test]
 fn rom_flash_state_at_scan_app_and_reboot_continues_identically() {
-    let Some(path) = essiun_testkit::bootrom::supplied_rp2350_rom() else {
+    let Some(path) = mimop_testkit::bootrom::supplied_rp2350_rom() else {
         return;
     };
     let Some(fw) = build_pico_sdk_rp2350(env!("CARGO_MANIFEST_DIR")) else {
@@ -343,7 +343,7 @@ fn blink_edges(mut board: Pico2System) -> Vec<(u64, bool)> {
 
 #[test]
 fn stock_sdk_blink_edges_match_direct_elf_after_real_rom() {
-    let Some(path) = essiun_testkit::bootrom::supplied_rp2350_rom() else {
+    let Some(path) = mimop_testkit::bootrom::supplied_rp2350_rom() else {
         return;
     };
     let Some(fw) = build_pico_sdk_rp2350(env!("CARGO_MANIFEST_DIR")) else {
@@ -385,7 +385,7 @@ fn stock_sdk_blink_edges_match_direct_elf_after_real_rom() {
 #[test]
 #[ignore = "timing measurement"]
 fn measure_first_blink_edge_offset() {
-    let Some(path) = essiun_testkit::bootrom::supplied_rp2350_rom() else {
+    let Some(path) = mimop_testkit::bootrom::supplied_rp2350_rom() else {
         return;
     };
     let Some(fw) = build_pico_sdk_rp2350(env!("CARGO_MANIFEST_DIR")) else {

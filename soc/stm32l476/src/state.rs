@@ -1,6 +1,6 @@
 //! STM32L476 architectural state; the payload schema version is tracked separately.
 use crate::{bus::Stm32l476Bus, cpu::CpuState, scs::Scs, sleep::SleepState};
-use essiun_core::{
+use mimop_core::{
     board::FaultPolicy,
     op_limits::{OpLimitPolicy, OpLimitState},
     time::Tick,
@@ -11,7 +11,7 @@ pub const STM32L476_STATE_SCHEMA_VERSION: u32 = 4;
 #[derive(serde::Serialize, serde::Deserialize)]
 pub struct Stm32l476State {
     pub(crate) cpu: CpuState,
-    pub(crate) lenient_mmio: Option<essiun_core::lenient_mmio::LenientMmioState>,
+    pub(crate) lenient_mmio: Option<mimop_core::lenient_mmio::LenientMmioState>,
     pub(crate) bus: Stm32l476Bus,
     pub(crate) scs: Scs,
     pub(crate) tick: Tick,
@@ -35,13 +35,13 @@ impl Stm32l476State {
     }
 }
 
-impl essiun_core::state::RestoreState for Stm32l476State {
-    fn validate_restored(&self) -> Result<(), essiun_core::state::StateError> {
+impl mimop_core::state::RestoreState for Stm32l476State {
+    fn validate_restored(&self) -> Result<(), mimop_core::state::StateError> {
         self.scs
             .mpu()
             .expect("L476 MPU")
             .validate()
-            .map_err(|reason| essiun_core::state::StateError::InvalidState(reason.into()))?;
+            .map_err(|reason| mimop_core::state::StateError::InvalidState(reason.into()))?;
         self.bus.validate_restored()?;
         let n = self.scs.nvic.snapshot();
         if (self.bus.power == crate::sleep::PowerState::Run) != self.sleep.kind.is_none()
@@ -58,11 +58,11 @@ impl essiun_core::state::RestoreState for Stm32l476State {
                         .any(|(&w, m)| w & !m != 0)
                 })
         {
-            return Err(essiun_core::state::StateError::InvalidState(
+            return Err(mimop_core::state::StateError::InvalidState(
                 "STM32L476 clock or NVIC state".into(),
             ));
         }
-        essiun_stm32_mainline::system::validate_monitor(&self.cpu)
+        mimop_stm32_mainline::system::validate_monitor(&self.cpu)
     }
 
     fn rebuild_caches(&mut self) {
@@ -72,10 +72,10 @@ impl essiun_core::state::RestoreState for Stm32l476State {
 
 #[cfg(test)]
 mod lenient_state_tests {
-    use essiun_core::lenient_mmio::{
+    use mimop_core::lenient_mmio::{
         LenientMmioState, LenientMmioWarningState, MmioAccessDirection, MmioPolicy,
     };
-    use essiun_core::state::{SaveState, StateError, StateMeta, encode_state};
+    use mimop_core::state::{SaveState, StateError, StateMeta, encode_state};
 
     #[test]
     fn corrupt_lenient_records_leave_target_unchanged() {
@@ -108,10 +108,10 @@ mod lenient_state_tests {
             let variant = Vec::new();
             let bytes = encode_state(
                 StateMeta {
-                    id: "essiun-stm32l476",
+                    id: "mimop-stm32l476",
                     variant: &variant,
                     schema_version: super::STM32L476_STATE_SCHEMA_VERSION,
-                    firmware_fingerprint: Some(essiun_core::state::firmware_fingerprint(
+                    firmware_fingerprint: Some(mimop_core::state::firmware_fingerprint(
                         &state.bus.flash,
                     )),
                 },
@@ -138,10 +138,10 @@ mod lenient_state_tests {
         let variant = Vec::new();
         let bytes = encode_state(
             StateMeta {
-                id: "essiun-stm32l476",
+                id: "mimop-stm32l476",
                 variant: &variant,
                 schema_version: super::STM32L476_STATE_SCHEMA_VERSION,
-                firmware_fingerprint: Some(essiun_core::state::firmware_fingerprint(
+                firmware_fingerprint: Some(mimop_core::state::firmware_fingerprint(
                     &state.bus.flash,
                 )),
             },
@@ -161,7 +161,7 @@ mod lenient_state_tests {
 #[cfg(test)]
 mod integrity {
     use crate::system::Stm32l476System;
-    use essiun_core::state::{SaveState, StateMeta, encode_state, firmware_fingerprint};
+    use mimop_core::state::{SaveState, StateMeta, encode_state, firmware_fingerprint};
     #[test]
     fn malformed_payload_is_rejected_before_swap() {
         let mut target = Stm32l476System::new(false);
@@ -177,7 +177,7 @@ mod integrity {
             }
             let bytes = encode_state(
                 StateMeta {
-                    id: "essiun-stm32l476",
+                    id: "mimop-stm32l476",
                     variant: &[],
                     schema_version: super::STM32L476_STATE_SCHEMA_VERSION,
                     firmware_fingerprint: Some(fingerprint),

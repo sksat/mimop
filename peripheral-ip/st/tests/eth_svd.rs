@@ -1,5 +1,5 @@
-use essiun_core::time::Tick;
-use essiun_st_ip::eth::{Eth, reg::*};
+use mimop_core::time::Tick;
+use mimop_st_ip::eth::{Eth, reg::*};
 fn child<'a>(n: roxmltree::Node<'a, '_>, key: &str) -> Option<&'a str> {
     n.children().find(|c| c.has_tag_name(key))?.text()
 }

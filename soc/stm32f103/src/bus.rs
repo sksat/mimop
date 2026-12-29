@@ -21,11 +21,11 @@ use crate::{
     tim::{Tim, TimId, reg as tim_reg},
     usart::{self, Usart, UsartId},
 };
-use essiun_core::{
+use mimop_core::{
     bus::{AccessWidth, BusAccessKind, BusAccessor, BusError},
     time::Tick,
 };
-use essiun_st_ip::dma_channel::ChannelDma;
+use mimop_st_ip::dma_channel::ChannelDma;
 use std::cell::Cell;
 use std::ops::{Deref, DerefMut};
 
@@ -86,7 +86,7 @@ pub struct Stm32f103Bus {
     flash_if: FlashInterface,
     gpio: [GpioPort; 5],
     tim: [Tim; 4],
-    timer_requests: essiun_st_ip::tim::TimDmaRequests<4>,
+    timer_requests: mimop_st_ip::tim::TimDmaRequests<4>,
     #[serde(skip)]
     timer_outputs: [[bool; 4]; 4],
     #[serde(skip)]
@@ -125,7 +125,7 @@ pub struct Stm32f103Bus {
     pwr: Pwr,
     exti: Exti,
     #[serde(rename = "unsupported")]
-    attention: essiun_core::op_limits::BusAttention,
+    attention: mimop_core::op_limits::BusAttention,
     now: Tick,
     #[serde(skip)]
     read_generation: u64,
@@ -295,7 +295,7 @@ impl Stm32f103Bus {
     }
 }
 
-impl essiun_stm32_mainline::bus::PollBus for Stm32f103Bus {
+impl mimop_stm32_mainline::bus::PollBus for Stm32f103Bus {
     type Chip = crate::chip::Stm32f103;
     fn peek(&self, address: u32, width: usize) -> Option<u32> {
         self.peek(address, width)
@@ -519,7 +519,7 @@ impl Stm32f103Bus {
         port: PortId,
         pin: usize,
         data: u16,
-        error: essiun_core::fault::UartLineError,
+        error: mimop_core::fault::UartLineError,
         at: Tick,
     ) -> bool {
         let Some(id) = self.routed(port, pin, crate::af::Signal::Rx) else {
@@ -780,7 +780,7 @@ impl Stm32f103Bus {
         self.attention.pending()
     }
 
-    pub(crate) fn attention_mut(&mut self) -> &mut essiun_core::op_limits::BusAttention {
+    pub(crate) fn attention_mut(&mut self) -> &mut mimop_core::op_limits::BusAttention {
         &mut self.attention
     }
     pub fn take_op_limits(&mut self) -> Vec<(String, String)> {
@@ -1178,7 +1178,7 @@ impl Stm32f103Bus {
     }
 }
 
-impl essiun_stm32_mainline::bus::MainlineBus for Stm32f103Bus {
+impl mimop_stm32_mainline::bus::MainlineBus for Stm32f103Bus {
     const FLASH_BASE: u32 = m::FLASH_BASE;
     const FLASH_SIZE: u32 = m::FLASH_SIZE;
     const SRAM_BASE: u32 = m::SRAM_BASE;
@@ -1247,8 +1247,8 @@ impl BusAccessor<()> for Stm32f103Bus {
 
 macro_rules! restore_noop {
     ($($component:ty),+ $(,)?) => {
-        $(impl essiun_core::state::RestoreState for $component {
-            fn validate_restored(&self) -> Result<(), essiun_core::state::StateError> { Ok(()) }
+        $(impl mimop_core::state::RestoreState for $component {
+            fn validate_restored(&self) -> Result<(), mimop_core::state::StateError> { Ok(()) }
             fn rebuild_caches(&mut self) {}
         })+
     };
@@ -1256,8 +1256,8 @@ macro_rules! restore_noop {
 
 restore_noop!(Rcc, FlashInterface, Dbgmcu, Afio, Pwr, Exti);
 
-impl essiun_core::state::RestoreState for Stm32f103Bus {
-    fn validate_restored(&self) -> Result<(), essiun_core::state::StateError> {
+impl mimop_core::state::RestoreState for Stm32f103Bus {
+    fn validate_restored(&self) -> Result<(), mimop_core::state::StateError> {
         self.dma.validate_restored()?;
         if !self
             .tim
@@ -1280,7 +1280,7 @@ impl essiun_core::state::RestoreState for Stm32f103Bus {
                 .zip(PortId::ALL)
                 .all(|(p, id)| p.valid_saved_state(id))
         {
-            return Err(essiun_core::state::StateError::InvalidState(
+            return Err(mimop_core::state::StateError::InvalidState(
                 "Stm32f103Bus state".into(),
             ));
         }

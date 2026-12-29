@@ -26,7 +26,7 @@ while (($#)); do
     esac
 done
 cat >&2 <<'MSG'
-bootrom/mufplib.S and mufplib-double.S are licensed by Raspberry Pi solely for use on a Raspberry Pi RP2040 device. Copyright owner Mark Owen also offers them under GPLv2. You are responsible for choosing a licence that permits running the image in an emulator, for example obtaining it under GPLv2. The resulting image must not be committed or redistributed with essiun.
+bootrom/mufplib.S and mufplib-double.S are licensed by Raspberry Pi solely for use on a Raspberry Pi RP2040 device. Copyright owner Mark Owen also offers them under GPLv2. You are responsible for choosing a licence that permits running the image in an emulator, for example obtaining it under GPLv2. The resulting image must not be committed or redistributed with mimop.
 MSG
 if [[ "$accept" != true ]]; then
     echo "Pass --accept-mufplib-licence to acknowledge this condition." >&2
@@ -36,7 +36,7 @@ if [[ "$download" == true ]]; then
     if [[ -n "${ARM_GCC9_ROOT:-}" ]]; then
         echo "choose ARM_GCC9_ROOT or --download-toolchain, not both" >&2; exit 2
     fi
-    cache="${XDG_CACHE_HOME:-$HOME/.cache}/essiun"
+    cache="${XDG_CACHE_HOME:-$HOME/.cache}/mimop"
     mkdir -p "$cache"
     archive="$cache/$archive_name"
     if [[ ! -f "$archive" ]]; then

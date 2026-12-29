@@ -1,9 +1,9 @@
-use essiun_core::assert_dsl::MemWidth;
-use essiun_core::board::BoardSystem;
-use essiun_core::board_io::{BoardInput, BoardSignals};
-use essiun_core::time::Tick;
-use essiun_nucleo_g071rb::NucleoG071rbSystem;
-use essiun_testkit::firmware::build_m0plus_asm;
+use mimop_core::assert_dsl::MemWidth;
+use mimop_core::board::BoardSystem;
+use mimop_core::board_io::{BoardInput, BoardSignals};
+use mimop_core::time::Tick;
+use mimop_nucleo_g071rb::NucleoG071rbSystem;
+use mimop_testkit::firmware::build_m0plus_asm;
 
 #[test]
 fn firmware_calibrates_and_reports_oversampled_external_and_vrefint() {

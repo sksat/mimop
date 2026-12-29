@@ -19,8 +19,8 @@
 //! The RCP-fault → NMI-on-both-cores path is covered with hand-assembled
 //! streams in `rcp_e2e.rs`.
 
-use essiun_rp2350::scs::{cfsr, hfsr, shcsr};
-use essiun_rp2350::system::{CpuCore, Rp2350System};
+use mimop_rp2350::scs::{cfsr, hfsr, shcsr};
+use mimop_rp2350::system::{CpuCore, Rp2350System};
 use object::{Object, ObjectSymbol};
 use std::collections::HashMap;
 
@@ -28,7 +28,7 @@ const REC: u32 = 0x2003_E000;
 const LOG0: u32 = 0x2003_E100;
 const LOG1: u32 = 0x2003_E120;
 
-fn arm(sys: &Rp2350System) -> &essiun_rp2350::cpu::CpuState {
+fn arm(sys: &Rp2350System) -> &mimop_rp2350::cpu::CpuState {
     let CpuCore::Arm(state) = &sys.core0 else {
         unreachable!("core0 is ARM")
     };
@@ -48,9 +48,9 @@ fn symbols(elf: &[u8]) -> HashMap<String, u32> {
 
 #[test]
 fn asm_firmware_f3_scenarios() {
-    let Some(elf) = essiun_testkit::firmware::build_m33_asm(env!("CARGO_MANIFEST_DIR"), "fault_f3")
+    let Some(elf) = mimop_testkit::firmware::build_m33_asm(env!("CARGO_MANIFEST_DIR"), "fault_f3")
     else {
-        essiun_testkit::toolchain::require_toolchain_or_skip(
+        mimop_testkit::toolchain::require_toolchain_or_skip(
             "arm-none-eabi toolchain not available",
         );
         return;
@@ -136,9 +136,9 @@ fn asm_firmware_f3_scenarios() {
 
 #[test]
 fn asm_firmware_wfi_timer_wake_and_icsr() {
-    let Some(elf) = essiun_testkit::firmware::build_m33_asm(env!("CARGO_MANIFEST_DIR"), "wfi_f3")
+    let Some(elf) = mimop_testkit::firmware::build_m33_asm(env!("CARGO_MANIFEST_DIR"), "wfi_f3")
     else {
-        essiun_testkit::toolchain::require_toolchain_or_skip(
+        mimop_testkit::toolchain::require_toolchain_or_skip(
             "arm-none-eabi toolchain not available",
         );
         return;
@@ -222,9 +222,9 @@ fn asm_firmware_wfi_timer_wake_and_icsr() {
 
 #[test]
 fn asm_firmware_two_task_context_switch() {
-    let Some(elf) = essiun_testkit::firmware::build_m33_asm(env!("CARGO_MANIFEST_DIR"), "ctxsw_f3")
+    let Some(elf) = mimop_testkit::firmware::build_m33_asm(env!("CARGO_MANIFEST_DIR"), "ctxsw_f3")
     else {
-        essiun_testkit::toolchain::require_toolchain_or_skip(
+        mimop_testkit::toolchain::require_toolchain_or_skip(
             "arm-none-eabi toolchain not available",
         );
         return;

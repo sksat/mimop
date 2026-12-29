@@ -31,7 +31,7 @@ export function createMonacoEditor(host: HTMLElement, value: string): ScenarioEd
   return {
     setValue(next) {
       if (model.getValue() !== next) {
-        editor.executeEdits("essiun", [{ range: model.getFullModelRange(), text: next }]);
+        editor.executeEdits("mimop", [{ range: model.getFullModelRange(), text: next }]);
         editor.pushUndoStop();
       }
     },
@@ -64,7 +64,7 @@ export function createMonacoEditor(host: HTMLElement, value: string): ScenarioEd
       library?.dispose();
       library = monaco.typescript.typescriptDefaults.addExtraLib(
         dts,
-        "file:///essiun-scenario.d.ts",
+        "file:///mimop-scenario.d.ts",
       );
     },
     dispose() {

@@ -105,7 +105,7 @@ export function uartPortsForBoard(board: string): readonly number[] {
     : [0];
 }
 
-const STORAGE_KEY = "essiun:board";
+const STORAGE_KEY = "mimop:board";
 const URL_PARAM = "board";
 
 /** First entry of BOARDS is the default / fallback board. */

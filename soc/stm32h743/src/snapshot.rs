@@ -4,10 +4,10 @@ use crate::{
     system::Stm32h743System,
     usart::UsartId,
 };
-use essiun_core::board::FaultPolicy;
-use essiun_core::time::Tick;
-use essiun_cortex_m::mainline::state::ExecMode;
-use essiun_cortex_m::v6m::systick;
+use mimop_core::board::FaultPolicy;
+use mimop_core::time::Tick;
+use mimop_cortex_m::mainline::state::ExecMode;
+use mimop_cortex_m::v6m::systick;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CpuSnapshot {
@@ -50,7 +50,7 @@ pub struct ScsSnapshot {
     pub cfsr: u32,
     pub hfsr: u32,
     pub dfsr: u32,
-    pub mpu: essiun_cortex_m::mainline::pmsav7::Pmsa<16>,
+    pub mpu: mimop_cortex_m::mainline::pmsav7::Pmsa<16>,
     pub mmfar: u32,
     pub bfar: u32,
     pub afsr: u32,
@@ -111,12 +111,12 @@ pub struct Stm32h743Snapshot {
     pub rcc: crate::rcc::Clocks,
     pub exticr: [u32; 4],
     pub exti: crate::exti::Exti,
-    pub dma: [essiun_st_ip::dma::Dma; 2],
+    pub dma: [mimop_st_ip::dma::Dma; 2],
     /// Channel words from CxISR through CxMDR, including the reserved slot.
     pub mdma: [[u32; 14]; 16],
-    pub bdma: essiun_st_ip::dma_channel::ChannelDma<8, 8>,
-    pub dmamux2: essiun_st_ip::dmamux::Dmamux<8, 8>,
-    pub dmamux1: essiun_st_ip::dmamux::Dmamux<16, 8>,
+    pub bdma: mimop_st_ip::dma_channel::ChannelDma<8, 8>,
+    pub dmamux2: mimop_st_ip::dmamux::Dmamux<8, 8>,
+    pub dmamux1: mimop_st_ip::dmamux::Dmamux<16, 8>,
     pub fmc: crate::bus::fmc::Fmc,
     pub rng: crate::bus::rng::Rng,
     pub tim: [crate::tim::Tim; 14],

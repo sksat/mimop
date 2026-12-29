@@ -1,9 +1,9 @@
 //! External circuit integration tests for PicoSystem.
 
-use essiun_circuit::device::DeviceType;
-use essiun_circuit::graph::{CircuitGraph, Connection, DeviceInstance};
-use essiun_circuit::runtime::DeviceState;
-use essiun_rp_pico::{PicoCircuitError, PicoSystem};
+use mimop_circuit::device::DeviceType;
+use mimop_circuit::graph::{CircuitGraph, Connection, DeviceInstance};
+use mimop_circuit::runtime::DeviceState;
+use mimop_rp_pico::{PicoCircuitError, PicoSystem};
 
 fn led(label: &str) -> DeviceInstance {
     DeviceInstance {
@@ -125,7 +125,7 @@ fn button_press_mid_run_affects_gpio_input() {
     sys.load_circuit(&graph).unwrap();
 
     // Run a few steps without pressing — GPIO10 should stay low
-    sys.run_until(essiun_core::time::Tick(5));
+    sys.run_until(mimop_core::time::Tick(5));
     assert_eq!(
         sys.soc().pin_levels() & (1 << 10),
         0,
@@ -140,7 +140,7 @@ fn button_press_mid_run_affects_gpio_input() {
     );
 
     // Continue running — button should remain pressed
-    sys.run_until(essiun_core::time::Tick(10));
+    sys.run_until(mimop_core::time::Tick(10));
     assert_ne!(
         sys.soc().pin_levels() & (1 << 10),
         0,
@@ -155,7 +155,7 @@ fn button_press_mid_run_affects_gpio_input() {
     );
 
     // Continue running — should stay low
-    sys.run_until(essiun_core::time::Tick(15));
+    sys.run_until(mimop_core::time::Tick(15));
     assert_eq!(
         sys.soc().pin_levels() & (1 << 10),
         0,
@@ -290,7 +290,7 @@ fn no_circuit_step_one_works() {
 #[test]
 fn no_circuit_run_until_works() {
     let mut sys = PicoSystem::new();
-    sys.run_until(essiun_core::time::Tick(10));
+    sys.run_until(mimop_core::time::Tick(10));
 }
 
 #[test]
@@ -303,7 +303,7 @@ fn run_until_with_observer_sees_pico_system() {
     sys.load_circuit(&graph).unwrap();
 
     let mut observed = false;
-    sys.run_until_with(essiun_core::time::Tick(3), |pico| {
+    sys.run_until_with(mimop_core::time::Tick(3), |pico| {
         // Observer should be able to query circuit
         assert!(pico.circuit().is_some());
         observed = true;

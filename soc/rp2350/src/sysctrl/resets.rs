@@ -1,5 +1,5 @@
 //! RP2350 RESETS, datasheet §7.5.3.
-use essiun_rp_common::write_kind::WriteKind;
+use mimop_rp_common::write_kind::WriteKind;
 
 pub const BASE: u32 = 0x4002_0000;
 pub const MASK: u32 = 0x1fff_ffff;

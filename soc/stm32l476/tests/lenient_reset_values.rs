@@ -33,13 +33,13 @@ fn generated_table_matches_pinned_svd() {
 
 #[test]
 fn gpio_speed_defaults_match_silicon() {
-    use essiun_stm32l476::gpio::{GpioPortInstance, PortId};
+    use mimop_stm32l476::gpio::{GpioPortInstance, PortId};
     for port in PortId::ALL {
         let expected = if port == PortId::A { 0x0c00_0000 } else { 0 };
         assert_eq!(port.capabilities().ospeedr, expected);
-        let reset = essiun_stm32l476::lenient_reset_values::RESET_VALUES
+        let reset = mimop_stm32l476::lenient_reset_values::RESET_VALUES
             .iter()
-            .find(|(addr, _)| *addr == port.base() + essiun_stm32l476::gpio::reg::OSPEEDR)
+            .find(|(addr, _)| *addr == port.base() + mimop_stm32l476::gpio::reg::OSPEEDR)
             .map_or(0, |(_, value)| *value);
         assert_eq!(reset, expected);
     }

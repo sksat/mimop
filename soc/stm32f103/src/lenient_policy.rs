@@ -1,6 +1,6 @@
 //! Lenient MMIO for the STM32F103 peripheral map.
 use crate::{chip::Stm32f103, silicon_map};
-use essiun_stm32_mainline::lenient_policy::{PeripheralBlock, SiliconMap, Stm32Policy as Policy};
+use mimop_stm32_mainline::lenient_policy::{PeripheralBlock, SiliconMap, Stm32Policy as Policy};
 
 impl SiliconMap for Stm32f103 {
     fn unmodelled_block(target: u32) -> Option<PeripheralBlock> {

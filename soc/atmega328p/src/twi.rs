@@ -958,12 +958,12 @@ mod tests {
     }
 }
 
-impl essiun_core::state::RestoreState for AvrTwi {
-    fn validate_restored(&self) -> Result<(), essiun_core::state::StateError> {
+impl mimop_core::state::RestoreState for AvrTwi {
+    fn validate_restored(&self) -> Result<(), mimop_core::state::StateError> {
         if self.valid_saved_state() {
             Ok(())
         } else {
-            Err(essiun_core::state::StateError::InvalidState(
+            Err(mimop_core::state::StateError::InvalidState(
                 "AvrTwi state".into(),
             ))
         }
@@ -974,7 +974,7 @@ impl essiun_core::state::RestoreState for AvrTwi {
 #[cfg(test)]
 mod restore_validation_tests {
     use super::*;
-    use essiun_core::state::RestoreState;
+    use mimop_core::state::RestoreState;
 
     #[test]
     fn rejects_zero_action_countdown() {

@@ -1,5 +1,5 @@
 use clap::Args;
-use essiun_core::board_io::BoardInput;
+use mimop_core::board_io::BoardInput;
 
 use crate::run::Board;
 
@@ -13,22 +13,20 @@ pub struct FaultsArgs {
 
 pub fn cmd_faults(args: &FaultsArgs) -> i32 {
     let caps = match args.board {
-        Board::Pico => essiun_rp_pico::PicoSystem::new().fault_capabilities(),
-        Board::XiaoRp2040 => essiun_xiao_rp2040::XiaoRp2040System::new().fault_capabilities(),
-        Board::Pico2 => essiun_rp_pico2::Pico2System::new().fault_capabilities(),
-        Board::XiaoRp2350 => essiun_xiao_rp2350::XiaoRp2350System::new().fault_capabilities(),
-        Board::ArduinoUno => essiun_arduino_uno::ArduinoUnoSystem::new().fault_capabilities(),
-        Board::NucleoF411re => essiun_nucleo_f411re::NucleoF411reSystem::new().fault_capabilities(),
-        Board::NucleoF446re => essiun_nucleo_f446re::NucleoF446reSystem::new().fault_capabilities(),
+        Board::Pico => mimop_rp_pico::PicoSystem::new().fault_capabilities(),
+        Board::XiaoRp2040 => mimop_xiao_rp2040::XiaoRp2040System::new().fault_capabilities(),
+        Board::Pico2 => mimop_rp_pico2::Pico2System::new().fault_capabilities(),
+        Board::XiaoRp2350 => mimop_xiao_rp2350::XiaoRp2350System::new().fault_capabilities(),
+        Board::ArduinoUno => mimop_arduino_uno::ArduinoUnoSystem::new().fault_capabilities(),
+        Board::NucleoF411re => mimop_nucleo_f411re::NucleoF411reSystem::new().fault_capabilities(),
+        Board::NucleoF446re => mimop_nucleo_f446re::NucleoF446reSystem::new().fault_capabilities(),
         Board::NucleoH743zi2 => {
-            essiun_nucleo_h743zi2::NucleoH743zi2System::new().fault_capabilities()
+            mimop_nucleo_h743zi2::NucleoH743zi2System::new().fault_capabilities()
         }
-        Board::NucleoH753zi => {
-            essiun_nucleo_h743zi2::NucleoH753ziSystem::new().fault_capabilities()
-        }
-        Board::NucleoG071rb => essiun_nucleo_g071rb::NucleoG071rbSystem::new().fault_capabilities(),
-        Board::NucleoL476rg => essiun_nucleo_l476rg::NucleoL476rgSystem::new().fault_capabilities(),
-        Board::BluePill => essiun_blue_pill::BluePillSystem::new().fault_capabilities(),
+        Board::NucleoH753zi => mimop_nucleo_h743zi2::NucleoH753ziSystem::new().fault_capabilities(),
+        Board::NucleoG071rb => mimop_nucleo_g071rb::NucleoG071rbSystem::new().fault_capabilities(),
+        Board::NucleoL476rg => mimop_nucleo_l476rg::NucleoL476rgSystem::new().fault_capabilities(),
+        Board::BluePill => mimop_blue_pill::BluePillSystem::new().fault_capabilities(),
     };
     if args.json {
         println!("{}", serde_json::to_string_pretty(&caps).unwrap());

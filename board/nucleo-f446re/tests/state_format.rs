@@ -1,11 +1,11 @@
-use essiun_core::{
+use mimop_core::{
     board::BoardSystem,
     board_io::BoardInput,
     state::{SaveState, firmware_fingerprint, state_payload_bytes},
     time::Tick,
 };
-use essiun_nucleo_f411re::NucleoProfile;
-use essiun_nucleo_f446re::{NucleoF446re, NucleoF446reSystem as Board};
+use mimop_nucleo_f411re::NucleoProfile;
+use mimop_nucleo_f446re::{NucleoF446re, NucleoF446reSystem as Board};
 
 fn check(board: &Board, expected: &str) {
     assert_eq!(NucleoF446re::SCHEMA_VERSION, 5);

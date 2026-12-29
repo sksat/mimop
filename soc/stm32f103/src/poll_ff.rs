@@ -1,10 +1,10 @@
-pub(crate) use essiun_stm32_mainline::poll_ff::{Backoff, fast_forward};
+pub(crate) use mimop_stm32_mainline::poll_ff::{Backoff, fast_forward};
 
 #[cfg(test)]
 mod tests {
     use crate::{bus::Stm32f103Bus, scs::Scs};
-    use essiun_core::{bus::AccessWidth, time::Tick};
-    use essiun_stm32_mainline::poll_ff::poll_value;
+    use mimop_core::{bus::AccessWidth, time::Tick};
+    use mimop_stm32_mainline::poll_ff::poll_value;
 
     #[test]
     fn systick_countflag_one_is_not_pollable() {

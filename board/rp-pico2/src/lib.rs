@@ -1,4 +1,4 @@
-//! Raspberry Pi Pico 2 board profile for the essiun RP2350 emulator.
+//! Raspberry Pi Pico 2 board profile for the mimop RP2350 emulator.
 //!
 //! This crate provides `Pico2System`, a board-level wrapper around `Rp2350System`
 //! with Pico 2-specific fixed wiring: LED on GPIO25, 40-pin header, USB-C.
@@ -7,13 +7,13 @@
 
 pub mod state;
 
-pub use essiun_core::time::Tick;
-pub use essiun_rp2350 as rp2350;
+pub use mimop_core::time::Tick;
+pub use mimop_rp2350 as rp2350;
 
-use essiun_core::board::{
+use mimop_core::board::{
     BoardControl, BoardSystem, GpioSnapshot, LedStates, LoadResult, UartRxAccept,
 };
-use essiun_rp2350::system::{ArchSel, Rp2350System};
+use mimop_rp2350::system::{ArchSel, Rp2350System};
 
 /// GPIO25 — onboard LED (same pin as Pico 1).
 const LED_GPIO: u8 = 25;
@@ -23,7 +23,7 @@ const HOST_DRIVE_MASK: u64 = (1u64 << 30) - 1;
 /// [`Rp2350System`] and adds the GPIO25 LED.
 pub struct Pico2System {
     pub system: Rp2350System,
-    host_drive: essiun_core::board_io::GpioDrive,
+    host_drive: mimop_core::board_io::GpioDrive,
     host_adc: [Option<u32>; 4],
     firmware_fingerprint: Option<[u8; 32]>,
 }
@@ -32,8 +32,8 @@ pub struct Pico2System {
 /// Both boards use RP2350A (RP2350B is QFN80). RP2350 datasheet Appendix C
 /// lists A4 ROM and CHIP_ID revision 3; 2024 launch units shipped A2 and can
 /// be selected with `--stepping a2`. Vendors do not publish per-unit stepping.
-pub const DEFAULT_VARIANT: essiun_rp_common::errata::ChipVariant =
-    essiun_rp_common::errata::ChipVariant::rp2350_default();
+pub const DEFAULT_VARIANT: mimop_rp_common::errata::ChipVariant =
+    mimop_rp_common::errata::ChipVariant::rp2350_default();
 
 impl Pico2System {
     /// SHA-256 of the exact firmware image bytes passed to the loader.
@@ -47,14 +47,14 @@ impl Pico2System {
     }
 
     pub fn with_errata(
-        config: essiun_rp_common::errata::ErrataConfig,
-    ) -> Result<Self, essiun_rp_common::errata::ErrataError> {
+        config: mimop_rp_common::errata::ErrataConfig,
+    ) -> Result<Self, mimop_rp_common::errata::ErrataError> {
         let system = Rp2350System::with_errata(config)?;
         let mut board = Self::new();
         board.system = system;
         Ok(board)
     }
-    pub fn with_boot_mode(mode: essiun_rp2350::bootrom::BootMode) -> Result<Self, String> {
+    pub fn with_boot_mode(mode: mimop_rp2350::bootrom::BootMode) -> Result<Self, String> {
         let mut board = Self::new();
         board.system.set_boot_mode(mode)?;
         Ok(board)
@@ -62,11 +62,11 @@ impl Pico2System {
 
     pub fn new() -> Self {
         Self {
-            system: Rp2350System::with_errata(essiun_rp_common::errata::ErrataConfig::new(
+            system: Rp2350System::with_errata(mimop_rp_common::errata::ErrataConfig::new(
                 DEFAULT_VARIANT,
             ))
             .expect("board default variant"),
-            host_drive: essiun_core::board_io::GpioDrive::default(),
+            host_drive: mimop_core::board_io::GpioDrive::default(),
             host_adc: [None; 4],
             firmware_fingerprint: None,
         }
@@ -82,10 +82,10 @@ impl Pico2System {
             firmware_fingerprint: None,
             system: Rp2350System::with_arch_and_errata(
                 arch,
-                essiun_rp_common::errata::ErrataConfig::new(DEFAULT_VARIANT),
+                mimop_rp_common::errata::ErrataConfig::new(DEFAULT_VARIANT),
             )
             .expect("board default variant"),
-            host_drive: essiun_core::board_io::GpioDrive::default(),
+            host_drive: mimop_core::board_io::GpioDrive::default(),
             host_adc: [None; 4],
         }
     }
@@ -129,7 +129,7 @@ impl BoardSystem for Pico2System {
             }
         }
         let result = self.system.load_elf(data).map_err(|e| format!("{e}"))?;
-        self.firmware_fingerprint = Some(essiun_core::state::firmware_fingerprint(data));
+        self.firmware_fingerprint = Some(mimop_core::state::firmware_fingerprint(data));
         Ok(LoadResult {
             segments_loaded: result.segments_loaded,
             bytes_loaded: result.bytes_loaded,
@@ -143,7 +143,7 @@ impl BoardSystem for Pico2System {
 
     fn step_one_observed(
         &mut self,
-        obs: &mut dyn essiun_core::exec_observe::ExecObserver,
+        obs: &mut dyn mimop_core::exec_observe::ExecObserver,
     ) -> Result<bool, String> {
         Ok(self.system.step_one_observed(obs))
     }
@@ -160,21 +160,21 @@ impl BoardSystem for Pico2System {
         self.system.halt_reason()
     }
 
-    fn set_fault_policy(&mut self, policy: essiun_core::board::FaultPolicy) -> Result<(), String> {
+    fn set_fault_policy(&mut self, policy: mimop_core::board::FaultPolicy) -> Result<(), String> {
         self.system.set_fault_policy(policy);
         Ok(())
     }
 
-    fn fault_policy(&self) -> Option<essiun_core::board::FaultPolicy> {
+    fn fault_policy(&self) -> Option<mimop_core::board::FaultPolicy> {
         Some(self.system.fault_policy())
     }
 
-    fn set_mmio_policy(&mut self, policy: essiun_core::board::MmioPolicy) -> Result<(), String> {
+    fn set_mmio_policy(&mut self, policy: mimop_core::board::MmioPolicy) -> Result<(), String> {
         self.system.set_mmio_policy(policy);
         Ok(())
     }
 
-    fn mmio_policy(&self) -> Option<essiun_core::board::MmioPolicy> {
+    fn mmio_policy(&self) -> Option<mimop_core::board::MmioPolicy> {
         Some(self.system.mmio_policy())
     }
 
@@ -190,7 +190,7 @@ impl BoardSystem for Pico2System {
         self.system.lenient_mmio_warnings()
     }
 
-    fn lockup_report(&self) -> Option<essiun_core::board::LockupReport> {
+    fn lockup_report(&self) -> Option<mimop_core::board::LockupReport> {
         self.system.lockup_report()
     }
 
@@ -234,18 +234,18 @@ impl BoardSystem for Pico2System {
     }
 
     fn profile_json(&self) -> String {
-        // Without the `essiun-rp2350/profile` feature the increments compile
+        // Without the `mimop-rp2350/profile` feature the increments compile
         // to no-ops, so the JSON is the all-zero baseline; with the feature on
         // it carries live counts.
         self.system.profile.to_json()
     }
 
     fn dma_snapshot_json(&self) -> String {
-        essiun_rp2350::snapshot::dma_snapshot_json(&self.system)
+        mimop_rp2350::snapshot::dma_snapshot_json(&self.system)
     }
 
     fn pio_snapshot_json(&self) -> String {
-        essiun_rp2350::snapshot::pio_snapshot_json(&self.system)
+        mimop_rp2350::snapshot::pio_snapshot_json(&self.system)
     }
 
     fn board_name(&self) -> &'static str {
@@ -259,17 +259,17 @@ impl BoardSystem for Pico2System {
         r#"{"dma_channels":16,"pio_blocks":3,"pio_sms_per_block":4}"#.to_string()
     }
 
-    fn cpu_registers(&self) -> Box<dyn essiun_core::board::Registers> {
+    fn cpu_registers(&self) -> Box<dyn mimop_core::board::Registers> {
         // A RISC-V core 0 yields an empty stub at the SoC layer; see
         // [`Rp2350System::cpu_registers`].
         self.system.cpu_registers()
     }
 
-    fn read_memory(&self, addr: u64, width: essiun_core::assert_dsl::MemWidth) -> Option<u64> {
+    fn read_memory(&self, addr: u64, width: mimop_core::assert_dsl::MemWidth) -> Option<u64> {
         self.system.read_memory_u64(addr, width)
     }
 
-    fn rtt_capability(&mut self) -> Option<essiun_core::rtt_poller::RttCapability<'_>> {
+    fn rtt_capability(&mut self) -> Option<mimop_core::rtt_poller::RttCapability<'_>> {
         // Scan window and accessor are advertised together, so the bridge
         // can never report "RTT available" while one half is missing.
         // `RttScanRange::rp2350()` (520 KB SRAM at 0x2000_0000, datasheet
@@ -277,8 +277,8 @@ impl BoardSystem for Pico2System {
         // poller; an RP2040-sized 264 KB window would miss control blocks.
         // `Rp2350System` implements `RttMemory` directly, not via the
         // `DebugTarget` blanket (see soc/rp2350/src/system.rs).
-        Some(essiun_core::rtt_poller::RttCapability {
-            scan_range: essiun_core::rtt_poller::RttScanRange::rp2350(),
+        Some(mimop_core::rtt_poller::RttCapability {
+            scan_range: mimop_core::rtt_poller::RttScanRange::rp2350(),
             memory: &mut self.system,
         })
     }
@@ -300,8 +300,8 @@ impl BoardControl for Pico2System {
         &mut self,
         index: u8,
         byte: u8,
-        error: essiun_core::fault::UartLineError,
-    ) -> essiun_core::board::UartRxAccept {
+        error: mimop_core::fault::UartLineError,
+    ) -> mimop_core::board::UartRxAccept {
         self.system.push_uart_rx_paced_error(index, byte, error)
     }
 
@@ -316,7 +316,7 @@ mod tests {
 
     #[test]
     fn load_reset_preserves_variant_and_override() {
-        use essiun_rp_common::errata::{
+        use mimop_rp_common::errata::{
             ChipVariant, ErrataConfig, Override, Package, Rp2350Stepping, Stepping,
         };
         let variant =
@@ -331,7 +331,7 @@ mod tests {
         assert_eq!(board.system.current_tick(), Tick(0));
         assert_eq!(board.system.periph.sysctrl.sysinfo.read(0), 0x2000_4927);
         assert_eq!(board.system.bus.rom().read8(0x13), Some(2));
-        assert!(!board.system.errata().has(essiun_rp2350::errata::RP2350_E8));
+        assert!(!board.system.errata().has(mimop_rp2350::errata::RP2350_E8));
         assert_eq!(board.system.errata_config().variant, variant);
     }
 
@@ -385,10 +385,10 @@ mod tests {
 
     #[test]
     fn pico2_cpu_registers_exposes_real_arm_schema() {
-        use essiun_core::board::{BoardSystem, RegValue};
+        use mimop_core::board::{BoardSystem, RegValue};
         let mut sys = Pico2System::new();
         // Seed a few core/FPU registers so we can verify bit-exact pass-through.
-        if let essiun_rp2350::system::CpuCore::Arm(state) = &mut sys.system.core0 {
+        if let mimop_rp2350::system::CpuCore::Arm(state) = &mut sys.system.core0 {
             state.reg.r[0] = 0x1234_5678;
             state.reg.set_sp_main(0x2004_0000);
             state.reg.set_pc(0x2000_1000);
@@ -427,8 +427,8 @@ mod tests {
 
     #[test]
     fn pico2_cpu_registers_riscv_core0_is_stub() {
-        use essiun_core::board::BoardSystem;
-        use essiun_rp2350::system::{Arch, ArchSel};
+        use mimop_core::board::BoardSystem;
+        use mimop_rp2350::system::{Arch, ArchSel};
         let sys = Pico2System::with_arch(ArchSel {
             core0: Arch::RiscV,
             core1: Arch::Arm,
@@ -463,7 +463,7 @@ mod tests {
 
     #[test]
     fn dma_snapshot_json_reflects_register_writes() {
-        use essiun_rp_common::write_kind::WriteKind;
+        use mimop_rp_common::write_kind::WriteKind;
         let mut sys = Pico2System::new();
         // Channel 0 READ_ADDR = 0xDEAD_BEEF — must surface through the
         // BoardSystem JSON path.
@@ -520,7 +520,7 @@ mod tests {
 
     #[test]
     fn pio_snapshot_json_reflects_sm_enable_and_pc() {
-        use essiun_core::time::Tick;
+        use mimop_core::time::Tick;
         let mut sys = Pico2System::new();
         sys.system.periph.pio0.sm[2].pc = 19;
         sys.system.periph.pio0.set_ctrl(0b0100, Tick(0)); // enable SM2
@@ -548,7 +548,7 @@ mod tests {
         // Bind to the trait object so the trait method (not an inherent
         // shadow) is the call site — protects against accidental future
         // shadowing in `impl Pico2System`.
-        use essiun_core::board::BoardSystem;
+        use mimop_core::board::BoardSystem;
         let sys = Pico2System::new();
         let board: &dyn BoardSystem = &sys;
         let dma: serde_json::Value =
@@ -561,8 +561,8 @@ mod tests {
 
     #[test]
     fn rtt_capability_is_wired_and_round_trips_sram() {
-        use essiun_core::board::BoardSystem;
-        use essiun_core::rtt_poller::RttScanRange;
+        use mimop_core::board::BoardSystem;
+        use mimop_core::rtt_poller::RttScanRange;
         let mut sys = Pico2System::new();
         let cap = sys
             .rtt_capability()
@@ -584,7 +584,7 @@ mod tests {
     fn rtt_capability_covers_the_full_rp2350_sram() {
         // Regression: the advertised window must reach the upper SRAM half
         // (0x2004_0000+), not stop at the RP2040-shaped 264 KB boundary.
-        use essiun_core::board::BoardSystem;
+        use mimop_core::board::BoardSystem;
         let mut sys = Pico2System::new();
         let range = sys
             .rtt_capability()
@@ -597,7 +597,7 @@ mod tests {
 
     #[test]
     fn profile_json_is_no_longer_empty_dict() {
-        use essiun_core::board::BoardSystem;
+        use mimop_core::board::BoardSystem;
         let sys = Pico2System::new();
         let json = sys.profile_json();
         assert_ne!(
@@ -621,7 +621,7 @@ mod tests {
         // The web bridge / CLI hold a `&mut dyn BoardSystem`; protect
         // against any future inherent shadowing that would hide the trait
         // method from trait-object callers.
-        use essiun_core::board::BoardSystem;
+        use mimop_core::board::BoardSystem;
         let mut sys = Pico2System::new();
         let board: &mut dyn BoardSystem = &mut sys;
         assert!(board.rtt_capability().is_some());
@@ -629,7 +629,7 @@ mod tests {
 
     #[test]
     fn snapshot_all_json_envelope_shape_for_pico2() {
-        use essiun_core::board::BoardSystem;
+        use mimop_core::board::BoardSystem;
         let sys = Pico2System::new();
         let json = sys.snapshot_all_json();
         let v: serde_json::Value = serde_json::from_str(&json).expect("valid envelope JSON");
@@ -684,7 +684,7 @@ mod tests {
         // Byte-prefix golden so a preserve_order flip surfaces here
         // instead of silently drifting the wire schema. Pico2 at reset:
         // tick=0, all DMA/PIO/CPU sections identity-shaped.
-        use essiun_core::board::BoardSystem;
+        use mimop_core::board::BoardSystem;
         let sys = Pico2System::new();
         let json = sys.snapshot_all_json();
         assert!(
@@ -700,7 +700,7 @@ mod tests {
         // Web bridge stores boards behind `Box<dyn WebBoard>` — protect
         // against future inherent shadowing that would hide the trait
         // impl from trait-object callers.
-        use essiun_core::board::BoardSystem;
+        use mimop_core::board::BoardSystem;
         let sys = Pico2System::new();
         let board: &dyn BoardSystem = &sys;
         let v: serde_json::Value =
@@ -710,7 +710,7 @@ mod tests {
 
     #[test]
     fn load_elf_preserves_arch_selection() {
-        use essiun_rp2350::system::{Arch, CpuCore};
+        use mimop_rp2350::system::{Arch, CpuCore};
         let mut sys = Pico2System::with_arch(ArchSel {
             core0: Arch::RiscV,
             core1: Arch::Arm,
@@ -723,7 +723,7 @@ mod tests {
 
     #[test]
     fn fault_policy_is_selectable_and_survives_load_elf() {
-        use essiun_core::board::{BoardSystem, FaultPolicy};
+        use mimop_core::board::{BoardSystem, FaultPolicy};
         let mut sys = Pico2System::new();
         let board: &mut dyn BoardSystem = &mut sys;
         assert_eq!(board.fault_policy(), Some(FaultPolicy::Deliver));
@@ -737,7 +737,7 @@ mod tests {
 
     #[test]
     fn mmio_policy_is_selectable_and_survives_load_elf() {
-        use essiun_core::board::{BoardSystem, MmioPolicy};
+        use mimop_core::board::{BoardSystem, MmioPolicy};
         let mut sys = Pico2System::new();
         let board: &mut dyn BoardSystem = &mut sys;
         assert_eq!(board.mmio_policy(), Some(MmioPolicy::Strict));
@@ -751,8 +751,8 @@ mod tests {
 
     #[test]
     fn lockup_report_through_the_trait() {
-        use essiun_core::board::BoardSystem;
-        use essiun_rp2350::system::CpuCore;
+        use mimop_core::board::BoardSystem;
+        use mimop_rp2350::system::CpuCore;
         let mut sys = Pico2System::new();
         // UDF in SRAM; VTOR = 0 (zeroed boot ROM): the escalated HardFault
         // enters vector 0 with T = 0 and locks up on INVSTATE.
@@ -788,11 +788,11 @@ mod tests {
 #[cfg(test)]
 mod board_io_contract_tests {
     use super::*;
-    use essiun_core::board_io::{BoardInput, BoardSignals, GpioDrive, InputError};
+    use mimop_core::board_io::{BoardInput, BoardSignals, GpioDrive, InputError};
 
     #[test]
     fn register_fault_capabilities_follow_core_architecture() {
-        use essiun_rp2350::system::Arch;
+        use mimop_rp2350::system::Arch;
 
         for (arch, expected_cores) in [
             (ArchSel::default(), vec![0, 1]),
@@ -825,7 +825,7 @@ mod board_io_contract_tests {
                 expected_cores
             );
             for (_, names) in registers {
-                assert_eq!(names, essiun_core::fault::arm_register_names());
+                assert_eq!(names, mimop_core::fault::arm_register_names());
             }
         }
     }
@@ -868,17 +868,17 @@ mod board_io_contract_tests {
     }
 }
 
-impl essiun_core::board_io::BoardInput for Pico2System {
-    fn fault_capabilities(&self) -> essiun_core::fault::FaultCapabilities {
-        use essiun_core::fault::UartLineError::{Break, Framing, Parity};
-        essiun_core::fault::FaultCapabilities {
+impl mimop_core::board_io::BoardInput for Pico2System {
+    fn fault_capabilities(&self) -> mimop_core::fault::FaultCapabilities {
+        use mimop_core::fault::UartLineError::{Break, Framing, Parity};
+        mimop_core::fault::FaultCapabilities {
             registers: self.system.fault_register_capabilities(),
-            flash: vec![essiun_core::fault::MemRegion {
+            flash: vec![mimop_core::fault::MemRegion {
                 name: "FLASH".into(),
                 base: 0x1000_0000,
                 len: self.system.bus.xip().size() as u64,
             }],
-            sram: vec![essiun_core::fault::MemRegion {
+            sram: vec![mimop_core::fault::MemRegion {
                 name: "SRAM".into(),
                 base: Rp2350System::SRAM_FAULT_BASE,
                 len: Rp2350System::SRAM_FAULT_LEN,
@@ -893,33 +893,33 @@ impl essiun_core::board_io::BoardInput for Pico2System {
     }
     fn inject_fault(
         &mut self,
-        fault: &essiun_core::fault::Fault,
-    ) -> Result<(), essiun_core::board_io::InputError> {
+        fault: &mimop_core::fault::Fault,
+    ) -> Result<(), mimop_core::board_io::InputError> {
         match fault {
-            essiun_core::fault::Fault::RegXor { core, reg, xor } => {
+            mimop_core::fault::Fault::RegXor { core, reg, xor } => {
                 self.system.inject_reg_xor(*core, reg, *xor)
             }
-            essiun_core::fault::Fault::FlashXor { addr, xor } => {
+            mimop_core::fault::Fault::FlashXor { addr, xor } => {
                 self.system.inject_flash_xor(*addr, *xor)
             }
-            essiun_core::fault::Fault::SramXor { addr, xor } => {
+            mimop_core::fault::Fault::SramXor { addr, xor } => {
                 self.system.inject_sram_xor(*addr, *xor)
             }
-            essiun_core::fault::Fault::WatchdogReset => {
+            mimop_core::fault::Fault::WatchdogReset => {
                 self.system.inject_watchdog_reset();
                 Ok(())
             }
-            essiun_core::fault::Fault::DmaBusError { channel, kind } => {
+            mimop_core::fault::Fault::DmaBusError { channel, kind } => {
                 self.system.dma.inject_bus_error(*channel, *kind)
             }
-            _ => Err(essiun_core::board_io::InputError::Unsupported(
+            _ => Err(mimop_core::board_io::InputError::Unsupported(
                 fault.kind_name().into(),
             )),
         }
     }
 
-    fn input_capabilities(&self) -> essiun_core::board_io::InputCapabilities {
-        essiun_core::board_io::InputCapabilities {
+    fn input_capabilities(&self) -> mimop_core::board_io::InputCapabilities {
+        mimop_core::board_io::InputCapabilities {
             gpio_drive_mask: HOST_DRIVE_MASK,
             buttons: Vec::new(),
             adc_channels: 0b1111,
@@ -932,9 +932,9 @@ impl essiun_core::board_io::BoardInput for Pico2System {
         &mut self,
         pin: u8,
         level: Option<bool>,
-    ) -> Result<(), essiun_core::board_io::InputError> {
+    ) -> Result<(), mimop_core::board_io::InputError> {
         if pin >= 64 || HOST_DRIVE_MASK & (1u64 << pin) == 0 {
-            return Err(essiun_core::board_io::InputError::InvalidArgument(format!(
+            return Err(mimop_core::board_io::InputError::InvalidArgument(format!(
                 "GPIO {pin}"
             )));
         }
@@ -961,9 +961,9 @@ impl essiun_core::board_io::BoardInput for Pico2System {
         &mut self,
         channel: u8,
         volts: f64,
-    ) -> Result<(), essiun_core::board_io::InputError> {
+    ) -> Result<(), mimop_core::board_io::InputError> {
         if channel >= 4 || !volts.is_finite() || volts < 0.0 || volts > u32::MAX as f64 / 1000.0 {
-            return Err(essiun_core::board_io::InputError::InvalidArgument(format!(
+            return Err(mimop_core::board_io::InputError::InvalidArgument(format!(
                 "ADC {channel} voltage {volts}"
             )));
         }
@@ -974,7 +974,7 @@ impl essiun_core::board_io::BoardInput for Pico2System {
     }
 }
 
-impl essiun_core::board_io::BoardSignals for Pico2System {
+impl mimop_core::board_io::BoardSignals for Pico2System {
     fn gpio_pad_levels(&self) -> Option<u64> {
         let lo = &self.system.resolved_gpio;
         let hi = &self.system.resolved_gpio_hi;
@@ -983,20 +983,20 @@ impl essiun_core::board_io::BoardSignals for Pico2System {
                 | (u64::from(((hi.out() & hi.oe()) | (hi.input() & !hi.oe())) & 0xffff) << 32),
         )
     }
-    fn external_gpio_drive(&self) -> essiun_core::board_io::GpioDrive {
+    fn external_gpio_drive(&self) -> mimop_core::board_io::GpioDrive {
         self.host_drive
     }
     fn host_adc_millivolts(&self, channel: u8) -> Option<u32> {
         self.host_adc.get(channel as usize).copied().flatten()
     }
-    fn uart_tx_line_config(&self, port: u8) -> Option<essiun_core::board_io::UartLineConfig> {
+    fn uart_tx_line_config(&self, port: u8) -> Option<mimop_core::board_io::UartLineConfig> {
         match port {
             0 => self.system.periph.uart0.tx_line_config(),
             1 => self.system.periph.uart1.tx_line_config(),
             _ => None,
         }
     }
-    fn uart_rx_line_config(&self, port: u8) -> Option<essiun_core::board_io::UartLineConfig> {
+    fn uart_rx_line_config(&self, port: u8) -> Option<mimop_core::board_io::UartLineConfig> {
         match port {
             0 => self.system.periph.uart0.rx_line_config(),
             1 => self.system.periph.uart1.rx_line_config(),
@@ -1004,15 +1004,15 @@ impl essiun_core::board_io::BoardSignals for Pico2System {
         }
     }
     fn pin_by_name(&self, name: &str) -> Option<u8> {
-        essiun_core::board_io::default_pin_by_name(name).filter(|pin| *pin < 30)
+        mimop_core::board_io::default_pin_by_name(name).filter(|pin| *pin < 30)
     }
 }
 
 #[cfg(test)]
 mod board_io_detail_tests {
     use super::*;
-    use essiun_core::board::{BoardControl, BoardSystem};
-    use essiun_core::board_io::{BoardInput, BoardSignals, InputError, UartParity};
+    use mimop_core::board::{BoardControl, BoardSystem};
+    use mimop_core::board_io::{BoardInput, BoardSignals, InputError, UartParity};
 
     #[test]
     fn firmware_samples_host_input_on_next_instruction() {
@@ -1031,7 +1031,7 @@ mod board_io_detail_tests {
             .bus
             .sram_mut()
             .load(pc + 8, &0xD000_0004u32.to_le_bytes());
-        let essiun_rp2350::system::CpuCore::Arm(core) = &mut board.soc_mut().core0 else {
+        let mimop_rp2350::system::CpuCore::Arm(core) = &mut board.soc_mut().core0 else {
             unreachable!()
         };
         core.reg.set_pc(pc);
@@ -1039,7 +1039,7 @@ mod board_io_detail_tests {
         board.drive_gpio(2, Some(true)).unwrap();
         BoardSystem::step_one(&mut board);
         BoardSystem::step_one(&mut board);
-        let essiun_rp2350::system::CpuCore::Arm(core) = &board.soc().core0 else {
+        let mimop_rp2350::system::CpuCore::Arm(core) = &board.soc().core0 else {
             unreachable!()
         };
         assert_ne!(core.reg.r[1] & 4, 0);
@@ -1123,30 +1123,30 @@ mod board_io_detail_tests {
     }
 }
 
-impl essiun_core::rtt_poller::RttMemory for Pico2System {
+impl mimop_core::rtt_poller::RttMemory for Pico2System {
     fn read_memory(&self, addr: u32, buf: &mut [u8]) -> usize {
-        essiun_core::rtt_poller::RttMemory::read_memory(self.soc(), addr, buf)
+        mimop_core::rtt_poller::RttMemory::read_memory(self.soc(), addr, buf)
     }
     fn write_memory(&mut self, addr: u32, data: &[u8]) -> usize {
-        essiun_core::rtt_poller::RttMemory::write_memory(self.soc_mut(), addr, data)
+        mimop_core::rtt_poller::RttMemory::write_memory(self.soc_mut(), addr, data)
     }
 }
-impl essiun_core::semihosting::SemihostTarget for Pico2System {
-    fn semihost_pending(&self) -> Option<essiun_core::debug::CoreId> {
-        essiun_core::semihosting::SemihostTarget::semihost_pending(self.soc())
+impl mimop_core::semihosting::SemihostTarget for Pico2System {
+    fn semihost_pending(&self) -> Option<mimop_core::debug::CoreId> {
+        mimop_core::semihosting::SemihostTarget::semihost_pending(self.soc())
     }
-    fn semihost_args(&self, core: essiun_core::debug::CoreId) -> (u32, u32) {
-        essiun_core::semihosting::SemihostTarget::semihost_args(self.soc(), core)
+    fn semihost_args(&self, core: mimop_core::debug::CoreId) -> (u32, u32) {
+        mimop_core::semihosting::SemihostTarget::semihost_args(self.soc(), core)
     }
-    fn semihost_complete(&mut self, core: essiun_core::debug::CoreId, r0: u32) {
-        essiun_core::semihosting::SemihostTarget::semihost_complete(self.soc_mut(), core, r0);
+    fn semihost_complete(&mut self, core: mimop_core::debug::CoreId, r0: u32) {
+        mimop_core::semihosting::SemihostTarget::semihost_complete(self.soc_mut(), core, r0);
     }
 }
 
 #[cfg(test)]
 mod semihosting_tests {
     use super::*;
-    use essiun_core::{
+    use mimop_core::{
         board::BoardSystem,
         semihosting::{Semihost, SemihostStop, run_semihosting_until},
     };
@@ -1154,12 +1154,12 @@ mod semihosting_tests {
     fn board_driver_steps_then_intercepts() {
         let mut board = Pico2System::new();
         let pc = 0x2000_0100;
-        essiun_core::rtt_poller::RttMemory::write_memory(
+        mimop_core::rtt_poller::RttMemory::write_memory(
             board.soc_mut(),
             pc,
             &[0x00, 0xbf, 0xab, 0xbe],
         );
-        let essiun_rp2350::system::CpuCore::Arm(cpu) = &mut board.soc_mut().core0 else {
+        let mimop_rp2350::system::CpuCore::Arm(cpu) = &mut board.soc_mut().core0 else {
             panic!("ARM expected")
         };
         cpu.reg.set_pc(pc);
@@ -1176,8 +1176,8 @@ mod semihosting_tests {
 #[cfg(test)]
 mod incremental_mmio_warning_tests {
     use super::*;
-    use essiun_core::board::{BoardSystem, MmioPolicy};
-    use essiun_rp2350::system::CpuCore;
+    use mimop_core::board::{BoardSystem, MmioPolicy};
+    use mimop_rp2350::system::CpuCore;
 
     #[test]
     fn board_warning_count_and_slice_match_full_list() {

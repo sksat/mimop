@@ -1,7 +1,7 @@
-use essiun_cortex_m::mainline::decode::{DecodedInsn, decode};
-use essiun_cortex_m::mainline::decode_cache::{DecodeCache, decode_for};
-use essiun_cortex_m::mainline::execute::{CpuError, execute_one, execute_one_cached};
-use essiun_cortex_m::mainline::{CortexM3, CortexM4F, CortexM7, CortexM33, MainlineProfile};
+use mimop_cortex_m::mainline::decode::{DecodedInsn, decode};
+use mimop_cortex_m::mainline::decode_cache::{DecodeCache, decode_for};
+use mimop_cortex_m::mainline::execute::{CpuError, execute_one, execute_one_cached};
+use mimop_cortex_m::mainline::{CortexM3, CortexM4F, CortexM7, CortexM33, MainlineProfile};
 
 #[path = "support/profile_bus.rs"]
 mod profile_bus;
@@ -453,7 +453,7 @@ fn m7_identification_registers() {
     assert!(CortexM7::FPU.has_double());
 }
 
-/// cargo test --release -j 4 -p essiun-cortex-m --test v7em_profile -- --ignored
+/// cargo test --release -j 4 -p mimop-cortex-m --test v7em_profile -- --ignored
 #[cfg(not(debug_assertions))]
 #[test]
 #[ignore = "full coprocessor space"]

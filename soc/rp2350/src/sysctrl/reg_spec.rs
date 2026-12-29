@@ -1,6 +1,6 @@
 //! Shared register-spec helpers for spec-table based blocks.
 
-use essiun_rp_common::write_kind::WriteKind;
+use mimop_rp_common::write_kind::WriteKind;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) struct RegSpec {

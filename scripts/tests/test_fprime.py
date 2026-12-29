@@ -87,7 +87,7 @@ class FPrimeFetch(unittest.TestCase):
         (self.root / f"{self.out.name}.tmp.file").touch()
         result = self.run_script("--out", self.out)
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertEqual(result.stdout, f"export ESSIUN_FPRIME={self.out}\n")
+        self.assertEqual(result.stdout, f"export MIMOP_FPRIME={self.out}\n")
         self.assertEqual(len(result.stderr.splitlines()), 1)
         self.assertIn("interrupted or concurrent", result.stderr)
         self.assertIn("can be deleted when no other run is active", result.stderr)
@@ -103,7 +103,7 @@ class FPrimeFetch(unittest.TestCase):
         for _ in range(2):
             result = self.run_script("--out", self.out)
             self.assertEqual(result.returncode, 0, result.stderr)
-            self.assertEqual(result.stdout, f"export ESSIUN_FPRIME={self.out}\n")
+            self.assertEqual(result.stdout, f"export MIMOP_FPRIME={self.out}\n")
         self.script = SCRIPT
         result = self.run_script("--out", self.out)
         self.assertEqual(result.returncode, 1)

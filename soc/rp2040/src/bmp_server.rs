@@ -1,8 +1,8 @@
 mod fabric;
 #[cfg(test)]
 mod tests;
-use essiun_core::arm::core_debug::{self, DcrsrAction};
-use essiun_core::debug::DebugTarget;
+use mimop_core::arm::core_debug::{self, DcrsrAction};
+use mimop_core::debug::DebugTarget;
 
 use crate::system::Rp2040System;
 /// RP2040 ARM DAP identifiers (same as probe_adapter.rs).
@@ -13,13 +13,13 @@ const MEM_AP_IDR: u32 = 0x0477_0001;
 const MEM_AP_BASE: u32 = 1;
 const MEM_AP_CFG: u32 = 0;
 
-use essiun_bmp::{Ap, DapTarget};
+use mimop_bmp::{Ap, DapTarget};
 pub fn run_bmp_server(sys: Rp2040System, port: u16) -> Result<Rp2040System, String> {
     listen(sys, port, None)
 }
 
 pub fn listen(sys: Rp2040System, port: u16, until: Option<u64>) -> Result<Rp2040System, String> {
-    essiun_bmp::listen(
+    mimop_bmp::listen(
         Target {
             sys,
             running: until.is_some(),

@@ -32,7 +32,7 @@ pub struct IoBank0 {
     #[serde(skip)]
     func_mask: [u64; 32],
     /// Generic readback for non-FUNCSEL registers.
-    #[serde(with = "essiun_core::state::sorted_u32_map")]
+    #[serde(with = "mimop_core::state::sorted_u32_map")]
     registers: HashMap<u32, u32>,
 }
 
@@ -136,12 +136,12 @@ impl IoBank0 {
     }
 }
 
-impl essiun_core::state::RestoreState for IoBank0 {
-    fn validate_restored(&self) -> Result<(), essiun_core::state::StateError> {
+impl mimop_core::state::RestoreState for IoBank0 {
+    fn validate_restored(&self) -> Result<(), mimop_core::state::StateError> {
         if self.funcsel.len() <= 64 && self.funcsel.iter().all(|&f| f <= 31) {
             Ok(())
         } else {
-            Err(essiun_core::state::StateError::InvalidState(
+            Err(mimop_core::state::StateError::InvalidState(
                 "IoBank0 state".into(),
             ))
         }

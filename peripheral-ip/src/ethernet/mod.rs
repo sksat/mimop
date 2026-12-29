@@ -2,8 +2,8 @@
 
 use std::collections::VecDeque;
 
-pub use essiun_core::ethernet::{EthernetFrame, PushError};
-use essiun_core::{
+pub use mimop_core::ethernet::{EthernetFrame, PushError};
+use mimop_core::{
     ethernet::{FRAME_LENGTH, LostFrames},
     time::Tick,
 };

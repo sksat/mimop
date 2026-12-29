@@ -1,6 +1,6 @@
 //! Voltage scaling and low-power run (RM0351 Rev 9 §5).
-use essiun_core::time::Tick;
-use essiun_st_ip::merge;
+use mimop_core::time::Tick;
+use mimop_st_ip::merge;
 pub mod reg {
     pub const CR1: u32 = 0;
     pub const CR2: u32 = 4;

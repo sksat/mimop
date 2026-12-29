@@ -1,6 +1,6 @@
 mod spi_common;
-use essiun_core::time::Tick;
-use essiun_st_ip::spi::{Spi, SpiPeer, SpiV1Capabilities, bit::*, reg::*};
+use mimop_core::time::Tick;
+use mimop_st_ip::spi::{Spi, SpiPeer, SpiV1Capabilities, bit::*, reg::*};
 use spi_common::MASTER;
 #[test]
 fn frame_timing_and_irq_after_restore() {

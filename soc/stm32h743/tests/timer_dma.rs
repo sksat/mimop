@@ -1,4 +1,4 @@
-use essiun_stm32h743::{gpio::PortId, system::Stm32h743System as System};
+use mimop_stm32h743::{gpio::PortId, system::Stm32h743System as System};
 mod common;
 #[path = "../../../peripheral-ip/st/tests/common/timer_dma.rs"]
 mod contract;
@@ -74,7 +74,7 @@ fn basic_timer_pulses_both_controllers_once() {
         }
     }
     s.cpu_write32(t + 20, 1).unwrap();
-    s.run_until(essiun_core::time::Tick(4));
+    s.run_until(mimop_core::time::Tick(4));
     for i in 0..2 {
         assert_eq!(s.cpu_read32(UP + i * 1024 + 4), Ok(1));
         assert_eq!(s.cpu_read32(MEM + 4 + i * 4), Ok(27));
@@ -98,6 +98,6 @@ fn timer_request_preserves_tcm_access_limits() {
     let mut s = setup(false, 0x20000000);
     s.cpu_write32(0x4000000c, 256).unwrap();
     s.cpu_write32(0x40000014, 1).unwrap();
-    s.run_until(essiun_core::time::Tick(1));
+    s.run_until(mimop_core::time::Tick(1));
     assert_ne!(s.cpu_read32(STATUS).unwrap() & 8, 0);
 }

@@ -1,7 +1,7 @@
 mod common;
 use common::*;
-use essiun_core::{state::SaveState, time::Tick};
-use essiun_stm32h743::{
+use mimop_core::{state::SaveState, time::Tick};
+use mimop_stm32h743::{
     i2c::{I2cDeviceModel, I2cId},
     memory_map::*,
     spi::{
@@ -264,7 +264,7 @@ fn fractional_pll_ratios() {
 }
 #[test]
 fn cs_and_devices_survive_restore_and_reset() {
-    use essiun_stm32h743::gpio::PortId;
+    use mimop_stm32h743::gpio::PortId;
     let mut s = program(&[0xe7fe]);
     let id = SpiId::Spi6;
     let g = GPIOA_BASE + 6 * 1024;
@@ -377,8 +377,8 @@ fn bdma_wrong_par_does_not_acknowledge() {
 }
 #[test]
 fn poll_windows_and_consuming_registers() {
-    use essiun_core::bus::AccessWidth::Word;
-    use essiun_stm32_mainline::bus::PollBus;
+    use mimop_core::bus::AccessWidth::Word;
+    use mimop_stm32_mainline::bus::PollBus;
     let mut b = bus();
     w(&mut b, R + 244, 160);
     frame(&mut b, SPI6_BASE);
@@ -446,7 +446,7 @@ fn bdma_step_and_bulk_agree_mid_frame() {
 
 #[test]
 fn spi1_nss_selects_pa4_only_during_transaction() {
-    use essiun_stm32h743::gpio::PortId;
+    use mimop_stm32h743::gpio::PortId;
     let mut b = bus();
     pll(&mut b);
     w(&mut b, R, 0x1050001);
@@ -472,12 +472,12 @@ fn spi1_nss_selects_pa4_only_during_transaction() {
 fn route_nss(
     b: &mut Bus,
     id: SpiId,
-    port: essiun_stm32h743::gpio::PortId,
+    port: mimop_stm32h743::gpio::PortId,
     pin: usize,
     af: u32,
     cfg: u32,
 ) {
-    use essiun_stm32h743::spi::bit::*;
+    use mimop_stm32h743::spi::bit::*;
     let (en, bit) = id.gate();
     w(b, R + en, 1 << bit);
     if id.index() < 3 {
@@ -493,7 +493,7 @@ fn route_nss(
 
 #[test]
 fn routed_nss_selects_through_last_frame_on_every_pad() {
-    for &(port, pin, af, id) in essiun_stm32h743::spi::NSS_PINS {
+    for &(port, pin, af, id) in mimop_stm32h743::spi::NSS_PINS {
         let mut b = bus();
         route_nss(&mut b, id, port, pin, af, 0);
         b.attach_spi_device(id, SpiDeviceModel::Loopback, Some((port, pin)));
@@ -515,7 +515,7 @@ fn routed_nss_selects_through_last_frame_on_every_pad() {
 
 #[test]
 fn spi6_active_high_endless_nss_survives_restore_until_suspend_or_disable() {
-    use essiun_stm32h743::{gpio::PortId::G, spi::bit::*};
+    use mimop_stm32h743::{gpio::PortId::G, spi::bit::*};
     let mut s = program(&[0xe7fe]);
     let b = s.bus_mut();
     let a = SPI6_BASE;
@@ -545,7 +545,7 @@ fn spi6_active_high_endless_nss_survives_restore_until_suspend_or_disable() {
 
 #[test]
 fn software_management_and_mux_change_release_nss() {
-    use essiun_stm32h743::{gpio::PortId::B, spi::bit::*};
+    use mimop_stm32h743::{gpio::PortId::B, spi::bit::*};
     let mut b = bus();
     route_nss(&mut b, SpiId::Spi2, B, 12, 5, 0);
     let high = |b: &Bus| b.gpio(B).pad_levels() & (1 << 12) != 0;
@@ -606,7 +606,7 @@ fn stop_preserves_in_flight_spi_and_i2c_phases() {
 
 #[test]
 fn routed_spi_frame_boundary() {
-    use essiun_stm32h743::gpio::PortId::E;
+    use mimop_stm32h743::gpio::PortId::E;
     for (tick, pin, received, previous) in [
         (16, 2, 0, 0x65),
         (15, 2, 0xff, 0),

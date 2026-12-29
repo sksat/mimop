@@ -3,7 +3,7 @@
 //! Validates that the example project's VSCode configuration is
 //! valid JSON, internally consistent (launch.json preLaunchTask
 //! references match tasks.json labels), and that background task
-//! patterns match the actual essiun server output strings.
+//! patterns match the actual mimop server output strings.
 
 use std::path::Path;
 
@@ -218,7 +218,7 @@ fn bmp_port_consistent_between_launch_and_tasks() {
 
 #[test]
 fn chip_yaml_exists_in_example() {
-    let chip = example_dir().join("essiun-bmp-chip.yaml");
+    let chip = example_dir().join("mimop-bmp-chip.yaml");
     assert!(chip.exists(), "missing {}", chip.display());
 }
 
@@ -240,8 +240,8 @@ fn example_firmware_builds() {
 #[test]
 fn memory_x_flash_origin_matches_chip_yaml() {
     let memory_x = std::fs::read_to_string(example_dir().join("memory.x")).expect("read memory.x");
-    let chip_yaml = std::fs::read_to_string(example_dir().join("essiun-bmp-chip.yaml"))
-        .expect("read chip yaml");
+    let chip_yaml =
+        std::fs::read_to_string(example_dir().join("mimop-bmp-chip.yaml")).expect("read chip yaml");
 
     // Parse FLASH origin from memory.x: "FLASH : ORIGIN = 0x10000000"
     let flash_origin = memory_x

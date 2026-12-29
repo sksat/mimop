@@ -63,7 +63,7 @@ pub(crate) fn decode(offset: u32) -> Option<Register> {
     }
 }
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
-pub(crate) struct Axi(#[serde(with = "essiun_core::state::array")] pub [u8; REGS.len()]);
+pub(crate) struct Axi(#[serde(with = "mimop_core::state::array")] pub [u8; REGS.len()]);
 impl Default for Axi {
     fn default() -> Self {
         Self([0; REGS.len()])
@@ -78,7 +78,7 @@ impl Axi {
     }
     pub fn write(&mut self, r: Register, value: u32, lanes: u32) {
         if let Register::Config(i) = r {
-            self.0[i] = essiun_st_ip::merge(self.0[i].into(), value, lanes, REGS[i].1.into()) as u8;
+            self.0[i] = mimop_st_ip::merge(self.0[i].into(), value, lanes, REGS[i].1.into()) as u8;
         }
     }
     pub fn valid(&self) -> bool {

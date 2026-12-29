@@ -1,4 +1,4 @@
-use essiun_core::board_io::{UartLineConfig, UartParity};
+use mimop_core::board_io::{UartLineConfig, UartParity};
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DecodedByte {
     pub start_tick: u64,
@@ -168,7 +168,7 @@ impl UartLineDecoder {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use essiun_core::board_io::{UartLineConfig, UartParity};
+    use mimop_core::board_io::{UartLineConfig, UartParity};
     use proptest::prelude::*;
     proptest! { #[test] fn round_trip(
         bytes in proptest::collection::vec(any::<u8>(), 1..10),

@@ -1,5 +1,5 @@
 use super::*;
-essiun_stm32_mainline::impl_mainline_debug!([] Stm32l476System, essiun_core::debug::arm_reg::S31 + 1);
+mimop_stm32_mainline::impl_mainline_debug!([] Stm32l476System, mimop_core::debug::arm_reg::S31 + 1);
 impl Stm32l476System {
     fn debug_boundary(&mut self) -> impl FnOnce(&mut Self) -> bool + use<> {
         let check = self.scs.mpu_enabled();
@@ -28,6 +28,6 @@ impl Stm32l476System {
         }
     }
 }
-impl essiun_gdb::GdbDebuggee for Stm32l476System {
-    type Profile = essiun_gdb::ArmV7EMFpu;
+impl mimop_gdb::GdbDebuggee for Stm32l476System {
+    type Profile = mimop_gdb::ArmV7EMFpu;
 }

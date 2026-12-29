@@ -25,8 +25,8 @@ mod xosc;
 use crate::leniency::{Leniency, LeniencyBits};
 use crate::system::Peripherals;
 use crate::timer::SYS_CLK_HZ;
-use essiun_peripheral_ip::pl011::UART_REF_CLK_HZ;
-use essiun_rp_common::write_kind::WriteKind;
+use mimop_peripheral_ip::pl011::UART_REF_CLK_HZ;
+use mimop_rp_common::write_kind::WriteKind;
 
 pub use self::{
     bootram::Bootram,
@@ -73,8 +73,8 @@ pub struct SysCtrl {
 
 macro_rules! restore_noop {
     ($($component:ty),+ $(,)?) => {
-        $(impl essiun_core::state::RestoreState for $component {
-            fn validate_restored(&self) -> Result<(), essiun_core::state::StateError> { Ok(()) }
+        $(impl mimop_core::state::RestoreState for $component {
+            fn validate_restored(&self) -> Result<(), mimop_core::state::StateError> { Ok(()) }
             fn rebuild_caches(&mut self) {}
         })+
     };
@@ -96,8 +96,8 @@ restore_noop!(
     LeniencyBits
 );
 
-impl essiun_core::state::RestoreState for SysCtrl {
-    fn validate_restored(&self) -> Result<(), essiun_core::state::StateError> {
+impl mimop_core::state::RestoreState for SysCtrl {
+    fn validate_restored(&self) -> Result<(), mimop_core::state::StateError> {
         let Self {
             rom,
             clocks,
@@ -119,7 +119,7 @@ impl essiun_core::state::RestoreState for SysCtrl {
             clk_sys_programmed: _,
             uart_clock_refresh_at: _,
         } = self;
-        macro_rules! check { ($($item:expr),+ $(,)?) => { $(essiun_core::state::RestoreState::validate_restored($item)?;)+ }; }
+        macro_rules! check { ($($item:expr),+ $(,)?) => { $(mimop_core::state::RestoreState::validate_restored($item)?;)+ }; }
         check!(
             rom, clocks, resets, xosc, pll_sys, pll_usb, ticks, pads, io_qspi, bootram, sysinfo,
             syscfg, watchdog, psm, usb, leniency
@@ -148,7 +148,7 @@ impl essiun_core::state::RestoreState for SysCtrl {
             clk_sys_programmed: _,
             uart_clock_refresh_at: _,
         } = self;
-        macro_rules! rebuild { ($($item:expr),+ $(,)?) => { $(essiun_core::state::RestoreState::rebuild_caches($item);)+ }; }
+        macro_rules! rebuild { ($($item:expr),+ $(,)?) => { $(mimop_core::state::RestoreState::rebuild_caches($item);)+ }; }
         rebuild!(
             rom, clocks, resets, xosc, pll_sys, pll_usb, ticks, pads, io_qspi, bootram, sysinfo,
             syscfg, watchdog, psm, usb, leniency
@@ -787,7 +787,7 @@ mod tests {
         let mut sys = Rp2350System::new();
         assert!(!sys.leniencies().contains(&Leniency::FixedSysClock));
         stock_setup(&mut sys.periph, 0);
-        sys.current_tick = essiun_core::time::Tick(4000);
+        sys.current_tick = mimop_core::time::Tick(4000);
         assert!(!sys.leniencies().contains(&Leniency::FixedSysClock));
         write(&mut sys.periph, 0x4003_8000, 0, WriteKind::Normal, 4000);
         assert!(!sys.leniencies().contains(&Leniency::FixedSysClock));
@@ -807,7 +807,7 @@ mod tests {
     fn tick_rate_lenient_only_for_non_microsecond_generators() {
         let mut sys = Rp2350System::new();
         stock_setup(&mut sys.periph, 0);
-        sys.current_tick = essiun_core::time::Tick(4000);
+        sys.current_tick = mimop_core::time::Tick(4000);
         {
             let p = &mut sys.periph;
             for i in 0..6 {

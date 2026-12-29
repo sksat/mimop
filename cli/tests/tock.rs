@@ -1,15 +1,15 @@
 //! Tock kernel and libtock-rs examples.
-use essiun_testkit::os_layer::*;
-use essiun_testkit::tock::*;
 use libtest_mimic::{Arguments, Failed, Trial};
+use mimop_testkit::os_layer::*;
+use mimop_testkit::tock::*;
 use std::process::Command;
 use std::sync::Arc;
 
 fn run_case(env: &TockEnv, case: &Case, id: &str, board: &Board) -> Result<(), String> {
-    let scratch = essiun_testkit::scratch::ScratchDir::new("tock-case");
+    let scratch = mimop_testkit::scratch::ScratchDir::new("tock-case");
     let elf = scratch.join("image.elf");
     env.build(board, &case.app, &elf);
-    let mut cmd = Command::new(env!("CARGO_BIN_EXE_essiun"));
+    let mut cmd = Command::new(env!("CARGO_BIN_EXE_mimop"));
     cmd.arg("run").arg(&elf);
     let timeout = if case.check_led {
         let scenario = scratch.join("led.ts");
@@ -58,12 +58,12 @@ fn main() {
     let env = TockEnv::detect(env!("CARGO_MANIFEST_DIR"));
     let mut trials = vec![];
     let env = env.map(Arc::new);
-    let smoke = match std::env::var("ESSIUN_TOCK_SET").as_deref() {
+    let smoke = match std::env::var("MIMOP_TOCK_SET").as_deref() {
         Ok("smoke") => true,
         Err(_) => false,
         Ok(other) => panic!("unknown Tock set {other}"),
     };
-    let names = std::env::var("ESSIUN_TOCK_CASES").ok();
+    let names = std::env::var("MIMOP_TOCK_CASES").ok();
     let selected: Vec<_> = names
         .iter()
         .flat_map(|s| s.split(',').map(str::trim))

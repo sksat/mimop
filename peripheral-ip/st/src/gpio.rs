@@ -309,11 +309,11 @@ impl<P: GpioPortInstance> GpioPort<P> {
     }
 }
 
-impl<P> essiun_core::state::RestoreState for GpioPort<P>
+impl<P> mimop_core::state::RestoreState for GpioPort<P>
 where
     P: GpioPortInstance,
 {
-    fn validate_restored(&self) -> Result<(), essiun_core::state::StateError> {
+    fn validate_restored(&self) -> Result<(), mimop_core::state::StateError> {
         Ok(())
     }
     fn rebuild_caches(&mut self) {}

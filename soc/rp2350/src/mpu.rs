@@ -55,7 +55,7 @@
 //! context's unless [`BusAccessor::set_access_mode`] overrides it (LDRT /
 //! STRT, lazy FP save, vector-table reads).
 
-use essiun_core::bus::{
+use mimop_core::bus::{
     AccessWidth, BusAccessKind, BusAccessor, BusError, CpuAccessMode, width_bytes,
 };
 
@@ -510,7 +510,7 @@ impl<'m, Ctx, B: WindowFetch<Ctx>, P: MpuPolicyStorage<'m, Ctx>> WindowFetch<Ctx
     fn fetch_memory(
         &self,
         memory: crate::cpu::fetch_window::Memory,
-    ) -> &essiun_rp_common::memory::FlatMemory {
+    ) -> &mimop_rp_common::memory::FlatMemory {
         self.inner.fetch_memory(memory)
     }
 
@@ -1102,12 +1102,12 @@ impl<'m, Ctx, B: BusAccessor<Ctx>, P: MpuPolicyStorage<'m, Ctx>> BusAccessor<Ctx
     }
 }
 
-impl essiun_core::state::RestoreState for Mpu {
-    fn validate_restored(&self) -> Result<(), essiun_core::state::StateError> {
+impl mimop_core::state::RestoreState for Mpu {
+    fn validate_restored(&self) -> Result<(), mimop_core::state::StateError> {
         if self.valid_saved_state() {
             Ok(())
         } else {
-            Err(essiun_core::state::StateError::InvalidState(
+            Err(mimop_core::state::StateError::InvalidState(
                 "Mpu state".into(),
             ))
         }
@@ -1120,7 +1120,7 @@ impl essiun_core::state::RestoreState for Mpu {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use essiun_core::bus::MockBus;
+    use mimop_core::bus::MockBus;
     use proptest::prelude::*;
 
     /// MAIR0 attr 0 = Normal memory (0x44: outer/inner non-cacheable),

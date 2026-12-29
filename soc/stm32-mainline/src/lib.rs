@@ -5,7 +5,7 @@
 //! and CPU control decisions. Each SoC retains its interrupt geometry,
 //! bus decode, peripheral classification and scheduling.
 
-use essiun_cortex_m::mainline::MainlineProfile;
+use mimop_cortex_m::mainline::MainlineProfile;
 
 pub mod bus;
 pub mod cpu_bus;

@@ -1,12 +1,12 @@
-use essiun_core::board::{BoardControl, BoardSystem};
-use essiun_core::board_io::{BoardInput, BoardSignals};
-use essiun_core::bus::BusAccessor;
-use essiun_core::state::{SaveState, StateError};
-use essiun_nucleo_g071rb::NucleoG071rbSystem;
+use mimop_core::board::{BoardControl, BoardSystem};
+use mimop_core::board_io::{BoardInput, BoardSignals};
+use mimop_core::bus::BusAccessor;
+use mimop_core::state::{SaveState, StateError};
+use mimop_nucleo_g071rb::NucleoG071rbSystem;
 
 #[test]
 fn observed_step_matches_plain_step_and_reports_retirement() {
-    use essiun_core::exec_observe::{ExecEvent, RecordingObserver};
+    use mimop_core::exec_observe::{ExecEvent, RecordingObserver};
     let mut image = vec![0xff; 0x100];
     image[..4].copy_from_slice(&0x2000_9000u32.to_le_bytes());
     image[4..8].copy_from_slice(&0x0800_0041u32.to_le_bytes());
@@ -86,7 +86,7 @@ fn um2324_fixed_wires_and_state_round_trip() {
     ));
     assert!(matches!(
         board.push_uart_rx_paced(1, b'x'),
-        essiun_core::board::UartRxAccept::UnknownPort
+        mimop_core::board::UartRxAccept::UnknownPort
     ));
 }
 
@@ -104,14 +104,14 @@ fn usart2_rx_is_routed_from_pa3_af1() {
     bus.write32(&(), 0x4000_4400, 5).unwrap();
     assert!(matches!(
         board.push_uart_rx_paced(0, b'X'),
-        essiun_core::board::UartRxAccept::Accepted {
+        mimop_core::board::UartRxAccept::Accepted {
             due_tick: Some(1390)
         }
     ));
     board
         .soc_mut()
         .bus_mut()
-        .set_tick(essiun_core::time::Tick(1390));
+        .set_tick(mimop_core::time::Tick(1390));
     assert_ne!(
         board.soc().bus().peek(0x4000_441c, 4).unwrap() & (1 << 5),
         0

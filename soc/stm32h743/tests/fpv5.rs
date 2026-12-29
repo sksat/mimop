@@ -1,5 +1,5 @@
 mod common;
-use essiun_core::time::Tick;
+use mimop_core::time::Tick;
 #[test]
 fn vrinta_vseleq_vmaxnm() {
     let mut s = common::program(&[

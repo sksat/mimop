@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.24.2)
 find_package(Zephyr REQUIRED HINTS $ENV{ZEPHYR_BASE})
-project(essiun-fprime C CXX)
+project(mimop-fprime C CXX)
 
 # __FILE__ in assertions must be independent of checkout and staging paths.
 # GCC uses the last matching map first (fprime also prefixes fprime-zephyr).

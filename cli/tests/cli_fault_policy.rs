@@ -1,4 +1,4 @@
-//! `essiun run --fault-policy deliver|halt` and the lockup report printed
+//! `mimop run --fault-policy deliver|halt` and the lockup report printed
 //! on halt.
 //!
 //! The firmware is a hand-built ELF (no toolchain needed): one PT_LOAD
@@ -56,18 +56,18 @@ fn udf_elf() -> Vec<u8> {
     elf
 }
 
-fn write_elf(name: &str) -> (essiun_testkit::scratch::ScratchDir, PathBuf) {
-    let dir = essiun_testkit::scratch::ScratchDir::new("cli-fault");
+fn write_elf(name: &str) -> (mimop_testkit::scratch::ScratchDir, PathBuf) {
+    let dir = mimop_testkit::scratch::ScratchDir::new("cli-fault");
     let path = dir.join(name);
     std::fs::write(&path, udf_elf()).unwrap();
     (dir, path)
 }
 
 fn run(args: &[&str]) -> (i32, String) {
-    let out = Command::new(env!("CARGO_BIN_EXE_essiun"))
+    let out = Command::new(env!("CARGO_BIN_EXE_mimop"))
         .args(args)
         .output()
-        .expect("run essiun");
+        .expect("run mimop");
     (
         out.status.code().unwrap_or(-1),
         String::from_utf8_lossy(&out.stderr).into_owned(),

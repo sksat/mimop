@@ -5,7 +5,7 @@ use super::execute::CpuError;
 use super::profile::MainlineProfile;
 use super::state::CpuState;
 use super::{FpExtension, MainlineArch};
-use essiun_core::bus::BusAccessor;
+use mimop_core::bus::BusAccessor;
 
 /// Coprocessor-less Cortex-M33 profile (Armv8-M Mainline, DDI 0553).
 /// SoCs with vendor coprocessors, such as RP2350, define their own profile.

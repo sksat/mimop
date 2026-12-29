@@ -3,13 +3,13 @@
 #[macro_export]
 macro_rules! impl_cortex_m_debug {
     ([$($bounds:tt)*] $system:ty, $arch:ident, $count:expr) => {
-        use essiun_core::debug::{BreakpointId, CoreId, DebugTarget, RegisterId, StopReason};
+        use mimop_core::debug::{BreakpointId, CoreId, DebugTarget, RegisterId, StopReason};
         impl $($bounds)* $system {
             pub(super) fn write_bus(
-                bus: &mut impl essiun_core::bus::BusAccessor<()>,
+                bus: &mut impl mimop_core::bus::BusAccessor<()>,
                 address: u32,
                 data: &[u8],
-            ) -> Result<(), essiun_core::bus::BusError> {
+            ) -> Result<(), mimop_core::bus::BusError> {
                 match *data {
                     [v] => bus.write8(&(), address, v),
                     [a, b] => bus.write16(&(), address, u16::from_le_bytes([a, b])),
@@ -67,7 +67,7 @@ macro_rules! impl_cortex_m_debug {
                 let sp = |s: &Self| {
                     $crate::$arch::debug_regs::read_debug_register(
                         &s.cpu,
-                        essiun_core::debug::arm_reg::SP,
+                        mimop_core::debug::arm_reg::SP,
                     )
                 };
                 let before = (self.debug_pc(), sp(self));

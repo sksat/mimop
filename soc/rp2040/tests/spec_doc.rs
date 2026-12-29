@@ -1,5 +1,5 @@
 //! Phase S-6 PoC: render a sample of RP2040 Thumb-16 specs through the
-//! `essiun_testkit::spec_doc` Markdown generator. Verifies the generator
+//! `mimop_testkit::spec_doc` Markdown generator. Verifies the generator
 //! handles real production specs (split bit-ranges, environment operands,
 //! macro-generated specs) end-to-end.
 //!
@@ -8,8 +8,8 @@
 //! listed). The `--nocapture` runs print the actual Markdown so a human
 //! can sanity-check the rendering.
 
-use essiun_rp2040::isa_spec::{ADDS_REG3, B_COND, B_UNCOND, BL, REV, SUBS_REG3, SXTB, UXTH};
-use essiun_testkit::spec_doc::{format_spec_family_md, format_spec_md};
+use mimop_rp2040::isa_spec::{ADDS_REG3, B_COND, B_UNCOND, BL, REV, SUBS_REG3, SXTB, UXTH};
+use mimop_testkit::spec_doc::{format_spec_family_md, format_spec_md};
 
 #[test]
 fn renders_single_spec_with_expected_structure() {

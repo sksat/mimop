@@ -333,7 +333,7 @@ impl Rp2350System {
 mod tests {
     use super::*;
     use crate::errata::{ChipVariant, ErrataConfig, Override};
-    use essiun_rp_common::errata::{Package, Rp2350Stepping, Stepping};
+    use mimop_rp_common::errata::{Package, Rp2350Stepping, Stepping};
 
     #[test]
     fn pwm_and_io_bank_resets_materialize_lazy_window() {

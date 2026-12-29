@@ -1,4 +1,4 @@
-use essiun_rp2350::lenient_reset_values::RESET_VALUES;
+use mimop_rp2350::lenient_reset_values::RESET_VALUES;
 
 fn reset_value(address: u32) -> Option<u32> {
     RESET_VALUES

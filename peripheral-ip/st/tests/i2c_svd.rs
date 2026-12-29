@@ -1,5 +1,5 @@
 mod i2c_support;
-use essiun_st_ip::i2c::I2c;
+use mimop_st_ip::i2c::I2c;
 #[test]
 fn v1_masks() {
     for part in ["F411", "F446", "F103"] {

@@ -4,20 +4,20 @@
 //! 1. Mock connection tests — in-process, no TCP, no external tools.
 //!    Pre-load RSP commands into a buffer, run `GdbStub::run_blocking`,
 //!    verify responses and target state.
-//! 2. Real debugger tests — spawn essiun CLI as GDB server, connect with
+//! 2. Real debugger tests — spawn mimop CLI as GDB server, connect with
 //!    arm-none-eabi-gdb or lldb. Skip gracefully if toolchain absent.
 
 use std::cell::RefCell;
 use std::collections::VecDeque;
 use std::rc::Rc;
 
-use essiun_core::debug::DebugTarget;
-use essiun_rp2040::debugger::GdbTarget;
-use essiun_rp2040::system::Rp2040System;
 use gdbstub::common::Signal;
 use gdbstub::conn::{Connection, ConnectionExt};
 use gdbstub::stub::{GdbStub, MultiThreadStopReason, run_blocking};
 use gdbstub::target::Target;
+use mimop_core::debug::DebugTarget;
+use mimop_rp2040::debugger::GdbTarget;
+use mimop_rp2040::system::Rp2040System;
 
 // ---------------------------------------------------------------------------
 // Mock Connection
@@ -146,7 +146,7 @@ fn run_gdb_session(mut target: GdbTarget, conn: MockConn) -> (Vec<String>, GdbTa
                 <Self::Connection as Connection>::Error,
             >,
         > {
-            use essiun_rp2040::debugger::RunEvent;
+            use mimop_rp2040::debugger::RunEvent;
             let poll_incoming = || conn.peek().map(|b| b.is_some()).unwrap_or(true);
             match target.run_until_event(poll_incoming) {
                 RunEvent::Stop(reason) => Ok(run_blocking::Event::TargetStopped(reason)),
@@ -489,10 +489,10 @@ mod real_debugger {
             .port()
     }
 
-    /// Start the essiun GDB server as a subprocess.
+    /// Start the mimop GDB server as a subprocess.
     /// Waits until the TCP port is accepting connections.
     fn start_gdb_server(elf: &Path, port: u16) -> Option<Child> {
-        let bin = essiun_testkit::cli_bin::essiun_cli();
+        let bin = mimop_testkit::cli_bin::mimop_cli();
 
         let child = Command::new(&bin)
             .args(["run", &elf.to_string_lossy(), "--gdb", &port.to_string()])
@@ -553,7 +553,7 @@ mod real_debugger {
             || !has_tool("arm-none-eabi-as")
             || !has_tool("arm-none-eabi-ld")
         {
-            essiun_testkit::toolchain::require_toolchain_or_skip(
+            mimop_testkit::toolchain::require_toolchain_or_skip(
                 "missing gdb-multiarch/arm-none-eabi-gdb or arm-none-eabi-as/ld",
             );
             return;
@@ -610,7 +610,7 @@ mod real_debugger {
             || !has_tool("arm-none-eabi-as")
             || !has_tool("arm-none-eabi-ld")
         {
-            essiun_testkit::toolchain::require_toolchain_or_skip(
+            mimop_testkit::toolchain::require_toolchain_or_skip(
                 "missing gdb-multiarch/arm-none-eabi-gdb or arm-none-eabi-as/ld",
             );
             return;
@@ -666,7 +666,7 @@ mod real_debugger {
             || !has_tool("arm-none-eabi-as")
             || !has_tool("arm-none-eabi-ld")
         {
-            essiun_testkit::toolchain::require_toolchain_or_skip(
+            mimop_testkit::toolchain::require_toolchain_or_skip(
                 "missing gdb-multiarch/arm-none-eabi-gdb or arm-none-eabi-as/ld",
             );
             return;
@@ -719,7 +719,7 @@ mod real_debugger {
             || !has_tool("arm-none-eabi-as")
             || !has_tool("arm-none-eabi-ld")
         {
-            essiun_testkit::toolchain::require_toolchain_or_skip(
+            mimop_testkit::toolchain::require_toolchain_or_skip(
                 "missing gdb-multiarch/arm-none-eabi-gdb or arm-none-eabi-as/ld",
             );
             return;
@@ -843,7 +843,7 @@ mod real_debugger {
     #[test]
     fn real_lldb_connect_and_read_registers() {
         if !has_tool("lldb") || !has_tool("arm-none-eabi-as") || !has_tool("arm-none-eabi-ld") {
-            essiun_testkit::toolchain::require_toolchain_or_skip(
+            mimop_testkit::toolchain::require_toolchain_or_skip(
                 "missing lldb or arm-none-eabi-as/ld",
             );
             return;
@@ -888,7 +888,7 @@ mod real_debugger {
     #[test]
     fn real_lldb_single_step() {
         if !has_tool("lldb") || !has_tool("arm-none-eabi-as") || !has_tool("arm-none-eabi-ld") {
-            essiun_testkit::toolchain::require_toolchain_or_skip(
+            mimop_testkit::toolchain::require_toolchain_or_skip(
                 "missing lldb or arm-none-eabi-as/ld",
             );
             return;
@@ -931,7 +931,7 @@ mod real_debugger {
     #[test]
     fn real_lldb_breakpoint_and_continue() {
         if !has_tool("lldb") || !has_tool("arm-none-eabi-as") || !has_tool("arm-none-eabi-ld") {
-            essiun_testkit::toolchain::require_toolchain_or_skip(
+            mimop_testkit::toolchain::require_toolchain_or_skip(
                 "missing lldb or arm-none-eabi-as/ld",
             );
             return;
@@ -983,7 +983,7 @@ mod real_debugger {
     #[test]
     fn real_lldb_target_description_registers() {
         if !has_tool("lldb") || !has_tool("arm-none-eabi-as") || !has_tool("arm-none-eabi-ld") {
-            essiun_testkit::toolchain::require_toolchain_or_skip(
+            mimop_testkit::toolchain::require_toolchain_or_skip(
                 "missing lldb or arm-none-eabi-as/ld",
             );
             return;

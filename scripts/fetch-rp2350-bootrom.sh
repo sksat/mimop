@@ -25,9 +25,9 @@ case "$stepping" in
 esac
 cat >&2 <<'MSG'
 RP2350 boot ROM attribution: Copyright 2020 (c) 2020 Raspberry Pi (Trading) Ltd.
-The pico-bootrom-rp2350 repository and its pico-sdk, armulet and sweet-b submodules are BSD-3-Clause licensed (sweet-b: Copyright (c) 2020 Western Digital Corporation or its affiliates). See THIRD_PARTY_NOTICES.md for the full notice. The ROM image is not redistributed with essiun.
+The pico-bootrom-rp2350 repository and its pico-sdk, armulet and sweet-b submodules are BSD-3-Clause licensed (sweet-b: Copyright (c) 2020 Western Digital Corporation or its affiliates). See THIRD_PARTY_NOTICES.md for the full notice. The ROM image is not redistributed with mimop.
 MSG
-out=${out:-"${XDG_CACHE_HOME:-$HOME/.cache}/essiun/rp2350-bootrom-$stepping.bin"}
+out=${out:-"${XDG_CACHE_HOME:-$HOME/.cache}/mimop/rp2350-bootrom-$stepping.bin"}
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 curl --fail --location --silent --show-error --output "$work/bootrom-combined.bin" "https://github.com/raspberrypi/pico-bootrom-rp2350/releases/download/${stepping^^}/bootrom-combined.bin"
@@ -36,4 +36,4 @@ mkdir -p "$(dirname "$out")"
 cp "$work/bootrom-combined.bin" "$out"
 echo "boot ROM: $out"
 echo "SHA-256: $bin_sha"
-echo "essiun run FIRMWARE --board pico2 --boot rom-flash --bootrom $out"
+echo "mimop run FIRMWARE --board pico2 --boot rom-flash --bootrom $out"

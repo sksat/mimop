@@ -1,4 +1,4 @@
-import type { Ethernet, Scenario } from "essiun-scenario";
+import type { Ethernet, Scenario } from "mimop-scenario";
 
 declare function helper(port: Ethernet): void;
 declare const pico: Scenario<"pico">;

@@ -1,9 +1,9 @@
 //! External circuit integration tests for XiaoRp2040System.
 
-use essiun_circuit::device::DeviceType;
-use essiun_circuit::graph::{CircuitGraph, Connection, DeviceInstance};
-use essiun_circuit::runtime::DeviceState;
-use essiun_xiao_rp2040::{XiaoRp2040CircuitError, XiaoRp2040System};
+use mimop_circuit::device::DeviceType;
+use mimop_circuit::graph::{CircuitGraph, Connection, DeviceInstance};
+use mimop_circuit::runtime::DeviceState;
+use mimop_xiao_rp2040::{XiaoRp2040CircuitError, XiaoRp2040System};
 
 fn led(label: &str) -> DeviceInstance {
     DeviceInstance {
@@ -120,13 +120,13 @@ fn button_press_mid_run_affects_gpio_input() {
     };
     sys.load_circuit(&graph).unwrap();
 
-    sys.run_until(essiun_core::time::Tick(5));
+    sys.run_until(mimop_core::time::Tick(5));
     assert_eq!(sys.soc().pin_levels() & (1 << 10), 0);
 
     sys.press_button(0).unwrap();
     assert_ne!(sys.soc().pin_levels() & (1 << 10), 0);
 
-    sys.run_until(essiun_core::time::Tick(10));
+    sys.run_until(mimop_core::time::Tick(10));
     assert_ne!(sys.soc().pin_levels() & (1 << 10), 0);
 
     sys.release_button(0).unwrap();
@@ -255,7 +255,7 @@ fn no_circuit_step_one_works() {
 #[test]
 fn no_circuit_run_until_works() {
     let mut sys = XiaoRp2040System::new();
-    sys.run_until(essiun_core::time::Tick(10));
+    sys.run_until(mimop_core::time::Tick(10));
 }
 
 #[test]
@@ -268,7 +268,7 @@ fn run_until_with_observer_sees_system() {
     sys.load_circuit(&graph).unwrap();
 
     let mut observed = false;
-    sys.run_until_with(essiun_core::time::Tick(3), |xiao| {
+    sys.run_until_with(mimop_core::time::Tick(3), |xiao| {
         assert!(xiao.circuit().is_some());
         observed = true;
     });

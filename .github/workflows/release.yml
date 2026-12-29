@@ -40,7 +40,7 @@ env:
 jobs:
   verify:
     name: Verify tag and packages
-    if: github.repository == 'sksat/essiun'
+    if: github.repository == 'sksat/mimop'
     runs-on: ubuntu-24.04
     outputs:
       version: ${{ steps.version.outputs.version }}
@@ -89,7 +89,7 @@ jobs:
       - uses: taiki-e/install-action@v2.52.5
         with:
           tool: cargo-about@0.9.0
-      # The essiun binary statically links third-party crates whose licenses
+      # The mimop binary statically links third-party crates whose licenses
       # (MIT/Apache/BSD notices, MPL-2.0 source availability) must travel
       # with it; every archive ships this file.
       - name: Third-party license notices
@@ -108,7 +108,7 @@ jobs:
   build:
     name: Build ${{ matrix.target }}
     needs: verify
-    if: github.repository == 'sksat/essiun'
+    if: github.repository == 'sksat/mimop'
     strategy:
       fail-fast: true
       matrix:
@@ -134,17 +134,17 @@ jobs:
         with:
           toolchain: ${{ steps.rust-toolchain.outputs.channel }}
           targets: ${{ matrix.target }}
-      - name: Build essiun
+      - name: Build mimop
         shell: bash
-        run: cargo build --release --locked -p essiun --target "${{ matrix.target }}"
+        run: cargo build --release --locked -p mimop --target "${{ matrix.target }}"
       - name: Smoke test
         shell: bash
         env:
           VERSION: ${{ needs.verify.outputs.version }}
         run: |
-          out=$("target/${{ matrix.target }}/release/essiun" --version)
+          out=$("target/${{ matrix.target }}/release/mimop" --version)
           echo "$out"
-          test "$out" = "essiun $VERSION"
+          test "$out" = "mimop $VERSION"
       - uses: actions/download-artifact@v8.0.1
         with:
           name: third-party-licenses
@@ -155,14 +155,14 @@ jobs:
           VERSION: ${{ needs.verify.outputs.version }}
         run: |
           set -euo pipefail
-          name="essiun-v${VERSION}-${{ matrix.target }}"
+          name="mimop-v${VERSION}-${{ matrix.target }}"
           mkdir -p "dist/$name"
           cp README.md LICENSE CHANGELOG.md licenses/THIRD-PARTY-LICENSES.txt "dist/$name/"
           if [[ "${{ matrix.target }}" == *windows* ]]; then
-            cp "target/${{ matrix.target }}/release/essiun.exe" "dist/$name/"
+            cp "target/${{ matrix.target }}/release/mimop.exe" "dist/$name/"
             (cd dist && 7z a -tzip "$name.zip" "$name" > /dev/null)
           else
-            cp "target/${{ matrix.target }}/release/essiun" "dist/$name/"
+            cp "target/${{ matrix.target }}/release/mimop" "dist/$name/"
             tar -C dist -czf "dist/$name.tar.gz" "$name"
           fi
           rm -rf "dist/$name"
@@ -177,7 +177,7 @@ jobs:
   github-release:
     name: GitHub Release
     needs: build
-    if: github.repository == 'sksat/essiun' && github.ref_type == 'tag'
+    if: github.repository == 'sksat/mimop' && github.ref_type == 'tag'
     runs-on: ubuntu-24.04
     permissions:
       contents: write
@@ -203,14 +203,14 @@ jobs:
           if [[ "$GITHUB_REF_NAME" == *-* ]]; then prerelease=(--prerelease); fi
           gh release create "$GITHUB_REF_NAME" dist/* \
             --verify-tag \
-            --title "essiun ${GITHUB_REF_NAME}" \
+            --title "mimop ${GITHUB_REF_NAME}" \
             --notes-file "$RUNNER_TEMP/notes.md" \
             "${prerelease[@]}"
 
   publish-crates:
     name: Publish to crates.io
     needs: github-release
-    if: github.repository == 'sksat/essiun' && github.ref_type == 'tag'
+    if: github.repository == 'sksat/mimop' && github.ref_type == 'tag'
     runs-on: ubuntu-24.04
     timeout-minutes: 180
     environment: crates-io

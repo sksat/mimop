@@ -1,6 +1,6 @@
-use essiun_core::bus::{BusAccessor, BusError};
-use essiun_core::time::Tick;
-use essiun_stm32f411::{bus::Stm32f411Bus, memory_map as m, system::Stm32f411System};
+use mimop_core::bus::{BusAccessor, BusError};
+use mimop_core::time::Tick;
+use mimop_stm32f411::{bus::Stm32f411Bus, memory_map as m, system::Stm32f411System};
 
 #[test]
 fn fast_fetch_matches_memory_edges() {
@@ -86,7 +86,7 @@ fn sram_and_peripheral_bitband() {
 
 #[test]
 fn usart_frames_follow_af_routing_at_completion() {
-    use essiun_stm32f411::gpio::PortId;
+    use mimop_stm32f411::gpio::PortId;
     let mut bus = Stm32f411Bus::new(None);
     bus.write32(&(), m::RCC_BASE + 0x30, 1).unwrap();
     bus.write32(&(), m::RCC_BASE + 0x40, 1 << 17).unwrap();
@@ -143,7 +143,7 @@ use common::program;
 #[test]
 fn fp_access_and_divide_trap_use_scs_settings() {
     let mut no_fp = program(&[0xee30, 0x0a00]);
-    no_fp.set_fault_policy(essiun_core::board::FaultPolicy::HaltBeforeDelivery);
+    no_fp.set_fault_policy(mimop_core::board::FaultPolicy::HaltBeforeDelivery);
     assert!(!no_fp.step_one());
     assert!(no_fp.halt_reason().unwrap().contains("NoCoprocessor"));
     let mut fp = program(&[0xee30, 0x0a00]);
@@ -157,7 +157,7 @@ fn fp_access_and_divide_trap_use_scs_settings() {
     assert!(no_trap.step_one());
     assert_eq!(no_trap.cpu().r[0], 0);
     let mut trap = program(&[0xfb91, 0xf0f2]);
-    trap.set_fault_policy(essiun_core::board::FaultPolicy::HaltBeforeDelivery);
+    trap.set_fault_policy(mimop_core::board::FaultPolicy::HaltBeforeDelivery);
     trap.cpu_mut().r[1] = 17;
     trap.cpu_write32(0xe000_ed14, 0x200 | (1 << 4)).unwrap();
     assert!(!trap.step_one());
@@ -172,7 +172,7 @@ fn pend_reset_request_and_fault_are_visible() {
     assert!(pend.step_one());
     assert_ne!(pend.snapshot().scs.icsr & (1 << 28), 0);
     let mut fault = program(&[0x6808]); // ldr r0,[r1,#0]
-    fault.set_fault_policy(essiun_core::board::FaultPolicy::HaltBeforeDelivery);
+    fault.set_fault_policy(mimop_core::board::FaultPolicy::HaltBeforeDelivery);
     fault.cpu_mut().r[1] = 0x6000_0000;
     assert!(!fault.step_one());
     let reason = fault.halt_reason().unwrap();
@@ -213,7 +213,7 @@ fn repeated_sysresetreq_reaches_run_limit_and_matches_steps() {
 
 #[test]
 fn sysresetreq_keeps_undrained_pin_output_and_wire_input() {
-    use essiun_stm32f411::{
+    use mimop_stm32f411::{
         gpio::PortId,
         usart::{UsartId, bit, reg},
     };
@@ -270,14 +270,14 @@ fn halted_run_until_does_not_advance_future_frames() {
     assert_eq!(sys.bus().next_event(), Some(Tick(11)));
     assert!(
         sys.bus_mut()
-            .take_tx_on_pin(essiun_stm32f411::gpio::PortId::A, 2)
+            .take_tx_on_pin(mimop_stm32f411::gpio::PortId::A, 2)
             .is_empty()
     );
 }
 
 #[test]
 fn cpu_firmware_enables_gpio_and_toggles_pa5() {
-    use essiun_stm32f411::gpio::{PinDrive, PortId};
+    use mimop_stm32f411::gpio::{PinDrive, PortId};
     let mut sys = Stm32f411System::new(None);
     let mut image = vec![0xff; 0x60];
     image[..4].copy_from_slice(&0x2002_0000u32.to_le_bytes());
@@ -335,7 +335,7 @@ fn cpu_firmware_enables_gpio_and_toggles_pa5() {
 
 #[test]
 fn unprivileged_ppb_and_shpr_byte_lanes() {
-    use essiun_stm32f411::{cpu_bus::CpuBus, scs::Scs};
+    use mimop_stm32f411::{cpu_bus::CpuBus, scs::Scs};
     let mut bus = Stm32f411Bus::new(None);
     let mut scs = Scs::new();
     let mut cpu_bus = CpuBus::new(&mut bus, &mut scs, true);
@@ -355,7 +355,7 @@ fn unprivileged_ppb_and_shpr_byte_lanes() {
 
 #[test]
 fn firmware_sends_hi_on_usart2_pa2_with_exact_ticks() {
-    use essiun_stm32f411::gpio::PortId;
+    use mimop_stm32f411::gpio::PortId;
     let mut image = vec![0xff; 0x140];
     image[..4].copy_from_slice(&0x2002_0000u32.to_le_bytes());
     image[4..8].copy_from_slice(&0x0800_0009u32.to_le_bytes());
@@ -449,7 +449,7 @@ fn firmware_sends_hi_on_usart2_pa2_with_exact_ticks() {
 
 #[test]
 fn wrong_pin_mode_blocks_tx_and_rx_routing() {
-    use essiun_stm32f411::gpio::PortId;
+    use mimop_stm32f411::gpio::PortId;
     let mut bus = Stm32f411Bus::new(None);
     bus.write32(&(), m::RCC_BASE + 0x30, 1).unwrap();
     bus.write32(&(), m::RCC_BASE + 0x40, 1 << 17).unwrap();
@@ -469,7 +469,7 @@ fn wrong_pin_mode_blocks_tx_and_rx_routing() {
 
 #[test]
 fn frame_due_at_halt_tick_is_kept_when_run_until_is_called_again() {
-    use essiun_stm32f411::gpio::PortId;
+    use mimop_stm32f411::gpio::PortId;
     let mut insns = vec![0xbf00; 19];
     insns.push(0xbf30);
     let mut sys = program(&insns);
@@ -503,7 +503,7 @@ fn configured_usart_program(words: &[u16]) -> Stm32f411System {
 
 #[test]
 fn txe_and_tc_polling_match_step_one_with_queued_frames() {
-    use essiun_stm32f411::gpio::PortId;
+    use mimop_stm32f411::gpio::PortId;
     // r2 = USART2; poll TXE before each DR write, then poll TC.
     let words = [
         0x6810, 0x0600, 0xd5fc, 0x6051, // first byte
@@ -537,7 +537,7 @@ fn txe_and_tc_polling_match_step_one_with_queued_frames() {
 
 #[test]
 fn serial_frame_due_exactly_at_batch_limit_is_routed() {
-    use essiun_stm32f411::gpio::PortId;
+    use mimop_stm32f411::gpio::PortId;
     let make = || {
         let mut sys = configured_usart_program(&[0xbf00; 20]);
         sys.cpu_write32(m::USART2_BASE + 4, u32::from(b'Q'))
@@ -563,7 +563,7 @@ fn serial_frame_due_exactly_at_batch_limit_is_routed() {
 fn unsupported_exception_and_debug_instructions_halt() {
     for (insn, reason) in [(0xdf01, "SvcCall"), (0xbe01, "Breakpoint")] {
         let mut sys = program(&[insn]);
-        sys.set_fault_policy(essiun_core::board::FaultPolicy::HaltBeforeDelivery);
+        sys.set_fault_policy(mimop_core::board::FaultPolicy::HaltBeforeDelivery);
         assert!(!sys.step_one());
         assert!(
             sys.halt_reason().unwrap().contains(reason),
@@ -618,7 +618,7 @@ fn reset_masks_initial_stack_pointer_low_bits() {
 
 #[test]
 fn architectural_sysreg_reads_bypass_ppb_privilege() {
-    use essiun_stm32f411::{cpu_bus::CpuBus, scs::Scs};
+    use mimop_stm32f411::{cpu_bus::CpuBus, scs::Scs};
     let mut bus = Stm32f411Bus::new(None);
     let mut scs = Scs::new();
     scs.write(0xe000_ed88, 0x00f0_0000).unwrap();
@@ -656,7 +656,7 @@ fn unprivileged_fp_and_divide_obey_system_registers() {
         assert_eq!(f32::from_bits(fp.cpu().s[0]), 3.0);
         for trap in [false, true] {
             let mut div = program(&[0xf380, 0x8814, 0xfb91, 0xf0f2]);
-            div.set_fault_policy(essiun_core::board::FaultPolicy::HaltBeforeDelivery);
+            div.set_fault_policy(mimop_core::board::FaultPolicy::HaltBeforeDelivery);
             div.cpu_mut().r[0] = 1;
             div.cpu_mut().r[1] = 17;
             if trap {
@@ -682,7 +682,7 @@ fn unprivileged_fp_and_divide_obey_system_registers() {
 fn unprivileged_unaligned_sram_traps_but_explicit_ppb_read_is_denied() {
     for fused in [false, true] {
         let mut unaligned = program(&[0xf380, 0x8814, 0x6808]);
-        unaligned.set_fault_policy(essiun_core::board::FaultPolicy::HaltBeforeDelivery);
+        unaligned.set_fault_policy(mimop_core::board::FaultPolicy::HaltBeforeDelivery);
         unaligned.cpu_mut().r[0] = 1;
         unaligned.cpu_mut().r[1] = m::SRAM_BASE + 1;
         unaligned.cpu_write32(0xe000_ed14, 0x208).unwrap();
@@ -698,7 +698,7 @@ fn unprivileged_unaligned_sram_traps_but_explicit_ppb_read_is_denied() {
             unaligned.halt_reason()
         );
         let mut ppb = program(&[0xf380, 0x8814, 0x6808]);
-        ppb.set_fault_policy(essiun_core::board::FaultPolicy::HaltBeforeDelivery);
+        ppb.set_fault_policy(mimop_core::board::FaultPolicy::HaltBeforeDelivery);
         ppb.cpu_mut().r[0] = 1;
         ppb.cpu_mut().r[1] = 0xe000_ed88;
         if fused {
@@ -713,18 +713,18 @@ fn unprivileged_unaligned_sram_traps_but_explicit_ppb_read_is_denied() {
 
 #[test]
 fn device_unaligned_loads_and_stores_fault_before_side_effects() {
-    use essiun_stm32f411::{cpu_bus::CpuBus, scs::Scs};
+    use mimop_stm32f411::{cpu_bus::CpuBus, scs::Scs};
     let mut bus = Stm32f411Bus::new(None);
     bus.write32(&(), m::RCC_BASE + 0x40, 1 << 17).unwrap();
     let mut scs = Scs::new();
     let cpu_bus = CpuBus::new(&mut bus, &mut scs, true);
     for width in [
-        essiun_core::bus::AccessWidth::HalfWord,
-        essiun_core::bus::AccessWidth::Word,
+        mimop_core::bus::AccessWidth::HalfWord,
+        mimop_core::bus::AccessWidth::Word,
     ] {
         for kind in [
-            essiun_core::bus::BusAccessKind::Read,
-            essiun_core::bus::BusAccessKind::Write,
+            mimop_core::bus::BusAccessKind::Read,
+            mimop_core::bus::BusAccessKind::Write,
         ] {
             assert!(matches!(
                 cpu_bus.probe(&(), m::USART2_BASE + 5, width, kind),
@@ -736,7 +736,7 @@ fn device_unaligned_loads_and_stores_fault_before_side_effects() {
 
 #[test]
 fn unaligned_device_instructions_fault_in_both_loops() {
-    use essiun_stm32f411::usart::{UsartId, bit, reg};
+    use mimop_stm32f411::usart::{UsartId, bit, reg};
     for fused in [false, true] {
         for (insn, address) in [
             (0x6808, m::USART2_BASE + 5),
@@ -745,7 +745,7 @@ fn unaligned_device_instructions_fault_in_both_loops() {
             (0x8008, m::USART2_BASE + 5),
         ] {
             let mut sys = program(&[insn]);
-            sys.set_fault_policy(essiun_core::board::FaultPolicy::HaltBeforeDelivery);
+            sys.set_fault_policy(mimop_core::board::FaultPolicy::HaltBeforeDelivery);
             sys.cpu_write32(m::RCC_BASE + 0x40, 1 << 17).unwrap();
             sys.cpu_write32(m::USART2_BASE + reg::CR1, bit::CR1_UE | bit::CR1_RE)
                 .unwrap();
@@ -836,7 +836,7 @@ fn fpccr_change_between_fp_instructions_matches_steps() {
 fn cpacr_revocation_ends_fused_fp_batch() {
     for fused in [false, true] {
         let mut sys = program(&[0xee30, 0x0a00, 0x6008, 0xee30, 0x0a00]);
-        sys.set_fault_policy(essiun_core::board::FaultPolicy::HaltBeforeDelivery);
+        sys.set_fault_policy(mimop_core::board::FaultPolicy::HaltBeforeDelivery);
         sys.cpu_write32(0xe000_ed88, 0x00f0_0000).unwrap();
         sys.cpu_mut().r[1] = 0xe000_ed88;
         sys.cpu_mut().r[0] = 0;
@@ -862,7 +862,7 @@ fn cpacr_revocation_ends_fused_fp_batch() {
 fn sysresetreq_clears_fp_batch_fact_before_reboot() {
     fn make() -> Stm32f411System {
         let mut sys = program(&[0xee30, 0x0a00, 0x6008]);
-        sys.set_fault_policy(essiun_core::board::FaultPolicy::HaltBeforeDelivery);
+        sys.set_fault_policy(mimop_core::board::FaultPolicy::HaltBeforeDelivery);
         sys.cpu_write32(0xe000_ed88, 0x00f0_0000).unwrap();
         sys.cpu_mut().r[0] = 0x05fa_0004;
         sys.cpu_mut().r[1] = 0xe000_ed0c;
@@ -881,7 +881,7 @@ fn sysresetreq_clears_fp_batch_fact_before_reboot() {
 
 #[test]
 fn byte_bitband_write_does_not_write_neighboring_usart_dr_lane() {
-    use essiun_stm32f411::{
+    use mimop_stm32f411::{
         cpu_bus::CpuBus,
         scs::Scs,
         usart::{UsartId, bit, reg},
@@ -926,7 +926,7 @@ fn reset_keeps_flash_and_clears_cpu_scs_and_peripherals() {
 
 #[test]
 fn bitband_subword_aliases_select_one_bit() {
-    use essiun_stm32f411::{cpu_bus::CpuBus, scs::Scs};
+    use mimop_stm32f411::{cpu_bus::CpuBus, scs::Scs};
     let mut bus = Stm32f411Bus::new(None);
     let mut scs = Scs::new();
     let mut cpu_bus = CpuBus::new(&mut bus, &mut scs, true);

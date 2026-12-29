@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { EmulatorBridge } from "../../bindings/pkg-node/essiun_wasm";
+import { EmulatorBridge } from "../../bindings/pkg-node/mimop_wasm";
 import { addDevice, removeDevice, deviceExamples, parseBusDevices, deviceFlags } from "./busDevices";
 
 const device = { index: 0, spec: "24c02@0x50,scl=PB8,sda=PB9", instance: "I2C1", routed: false, everRouted: false, selected: null };

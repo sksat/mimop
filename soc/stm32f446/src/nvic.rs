@@ -1,5 +1,5 @@
 //! RM0390 Table 38 extends through FMPI2C1 error at position 96.
-use essiun_stm32_mainline::nvic::NvicGeometry;
+use mimop_stm32_mainline::nvic::NvicGeometry;
 
 /// External interrupt slots including reserved positions.
 pub const IRQ_COUNT: usize = 97;
@@ -16,5 +16,5 @@ impl NvicGeometry for Stm32f446Irqs {
     const PRIORITY_BITS: u32 = 4;
     const IMPLEMENTED: &'static [u32] = &IMPLEMENTED;
 }
-pub type Nvic = essiun_stm32_mainline::nvic::Nvic<Stm32f446Irqs>;
-pub type NvicState = essiun_stm32_mainline::nvic::NvicState<Stm32f446Irqs>;
+pub type Nvic = mimop_stm32_mainline::nvic::Nvic<Stm32f446Irqs>;
+pub type NvicState = mimop_stm32_mainline::nvic::NvicState<Stm32f446Irqs>;

@@ -1,5 +1,5 @@
 [package]
-name = "essiun-xiao-rp2350"
+name = "mimop-xiao-rp2350"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -8,8 +8,8 @@ authors.workspace = true
 repository.workspace = true
 homepage.workspace = true
 readme.workspace = true
-documentation = "https://docs.rs/essiun-xiao-rp2350"
-description = "Seeeduino XIAO RP2350 board profile for the essiun RP2350 emulator"
+documentation = "https://docs.rs/mimop-xiao-rp2350"
+description = "Seeeduino XIAO RP2350 board profile for the mimop RP2350 emulator"
 keywords = ["xiao", "rp2350", "seeeduino", "emulator", "board"]
 categories = ["emulators", "embedded"]
 # Ship the library sources only. Tests, benches and fixtures stay in the
@@ -19,15 +19,15 @@ categories = ["emulators", "embedded"]
 include = ["/src/**/*.rs", "/Cargo.toml", "/README.md", "/LICENSE"]
 
 [features]
-# Forward to `essiun-rp2350/profile`; same rationale as `essiun-rp-pico2`.
-profile = ["essiun-rp2350/profile"]
+# Forward to `mimop-rp2350/profile`; same rationale as `mimop-rp-pico2`.
+profile = ["mimop-rp2350/profile"]
 
 [dependencies]
 serde = { workspace = true }
-essiun-rp-common = { path = "../../soc/rp-common", version = "0.1.0" }
-essiun-core = { path = "../../core", version = "0.1.0" }
-essiun-rp2350 = { path = "../../soc/rp2350", version = "0.1.0" }
+mimop-rp-common = { path = "../../soc/rp-common", version = "0.1.0" }
+mimop-core = { path = "../../core", version = "0.1.0" }
+mimop-rp2350 = { path = "../../soc/rp2350", version = "0.1.0" }
 
 [dev-dependencies]
-essiun-testkit = { path = "../../testkit" }
+mimop-testkit = { path = "../../testkit" }
 serde_json = { workspace = true }

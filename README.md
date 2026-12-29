@@ -1,19 +1,19 @@
-# essiun
+# mimop
 
-[![CI](https://github.com/sksat/essiun/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/sksat/essiun/actions/workflows/ci.yml)
-[![crates.io](https://img.shields.io/crates/v/essiun.svg)](https://crates.io/crates/essiun)
-[![docs.rs](https://img.shields.io/docsrs/essiun-core)](https://docs.rs/essiun-core)
-[![License: MPL-2.0](https://img.shields.io/badge/license-MPL--2.0-blue.svg)](https://github.com/sksat/essiun/blob/main/LICENSE)
+[![CI](https://github.com/sksat/mimop/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/sksat/mimop/actions/workflows/ci.yml)
+[![crates.io](https://img.shields.io/crates/v/mimop.svg)](https://crates.io/crates/mimop)
+[![docs.rs](https://img.shields.io/docsrs/mimop-core)](https://docs.rs/mimop-core)
+[![License: MPL-2.0](https://img.shields.io/badge/license-MPL--2.0-blue.svg)](https://github.com/sksat/mimop/blob/main/LICENSE)
 
 A multi-architecture microcontroller emulator written in Rust. It runs as a
 native CLI and in the browser via WebAssembly.
 
-essiun emulates real microcontroller boards at the instruction level. All
+mimop emulates real microcontroller boards at the instruction level. All
 timing is virtual, so a run is deterministic: the same firmware and the same
 inputs produce the same trace every time. That makes it usable as a CI test
 harness for firmware as well as an interactive tool.
 
-**Try it in the browser: <https://sksat.github.io/essiun/>** (load an ELF or
+**Try it in the browser: <https://sksat.github.io/mimop/>** (load an ELF or
 try a bundled sample, watch UART / RTT output and the board's LEDs/GPIO, and
 use Reset to restart firmware). The [Quick start](#quick-start) below also
 builds firmware you can load there.
@@ -21,7 +21,7 @@ builds firmware you can load there.
 > **Status: early development (0.x).** The emulated hardware is incomplete
 > (see the support matrix below) and the Rust APIs of the library crates will
 > change between minor versions. The design document,
-> [DESIGN.md](https://github.com/sksat/essiun/blob/main/DESIGN.md), is written
+> [DESIGN.md](https://github.com/sksat/mimop/blob/main/DESIGN.md), is written
 > in Japanese and is the primary source of truth for architecture and
 > specifications.
 
@@ -56,7 +56,7 @@ silicon yet (hardware-in-the-loop testing is planned).
   128 ms XOSC delay embassy-rp configures. Flash/ROM-function APIs, USB,
   multicore and async DMA UART are untested or unsupported (boot2 and the
   boot ROM are not executed); RP2350 Embassy firmware is not yet supported.
-  `essiun run --verbose` lists where the model was more lenient than
+  `mimop run --verbose` lists where the model was more lenient than
   silicon (for example, ungated RESETS).
 
 - CPU: ARMv6-M Thumb instructions, unprivileged Thread mode and an 8-region
@@ -424,70 +424,70 @@ silicon yet (hardware-in-the-loop testing is planned).
 ### Prebuilt binaries
 
 Download an archive for your platform from
-[GitHub Releases](https://github.com/sksat/essiun/releases) (Linux
+[GitHub Releases](https://github.com/sksat/mimop/releases) (Linux
 x86_64/aarch64, macOS aarch64, Windows x86_64). Each release lists SHA-256
 checksums in `SHA256SUMS`.
 
 ### From crates.io
 
 ```sh
-cargo install essiun --locked
+cargo install mimop --locked
 ```
 
-This installs the `essiun` binary. The minimum supported Rust version is 1.90.
+This installs the `mimop` binary. The minimum supported Rust version is 1.90.
 
 For RP2040 flash boot through the real mask ROM, fetch an official release
 image (read the licence note the script prints first; the image is not
-distributed with essiun) and pass it with `--bootrom`:
+distributed with mimop) and pass it with `--bootrom`:
 
 ```bash
 scripts/fetch-rp2040-bootrom.sh --accept-mufplib-licence --stepping b2
-essiun run firmware.elf --board pico --boot rom-flash \
-    --bootrom ~/.cache/essiun/rp2040-bootrom-b2.bin
+mimop run firmware.elf --board pico --boot rom-flash \
+    --bootrom ~/.cache/mimop/rp2040-bootrom-b2.bin
 ```
 
 For Pico 2 or XIAO RP2350, fetch an official A2/A3/A4 ROM (the script checks
-its SHA-256; essiun does not distribute the image):
+its SHA-256; mimop does not distribute the image):
 
 ```bash
 scripts/fetch-rp2350-bootrom.sh --stepping a4
-essiun run firmware.elf --board pico2 --boot rom-flash \
-    --bootrom ~/.cache/essiun/rp2350-bootrom-a4.bin
+mimop run firmware.elf --board pico2 --boot rom-flash \
+    --bootrom ~/.cache/mimop/rp2350-bootrom-a4.bin
 ```
 
 Use `--board xiao-rp2350` for the XIAO. You can set
-`ESSIUN_RP2350_BOOTROM` instead of passing `--bootrom`. The ROM must match
+`MIMOP_RP2350_BOOTROM` instead of passing `--bootrom`. The ROM must match
 `--stepping` (default A4 for RP2350, B2 for RP2040).
 
 ### From source
 
 ```sh
-git clone https://github.com/sksat/essiun
-cd essiun
+git clone https://github.com/sksat/mimop
+cd mimop
 cargo install --path cli --locked
 ```
 
 ## Quick start
 
 Build the RTT "hello" example and run it in the emulator. It needs a Rust
-toolchain with the `thumbv6m-none-eabi` target and the `essiun` binary
+toolchain with the `thumbv6m-none-eabi` target and the `mimop` binary
 (see [Install](#install)):
 
 ```sh
-git clone https://github.com/sksat/essiun
-cd essiun/examples/rp2040-rtt-hello
+git clone https://github.com/sksat/mimop
+cd mimop/examples/rp2040-rtt-hello
 rustup target add thumbv6m-none-eabi
 cargo build --release
-essiun run target/thumbv6m-none-eabi/release/rp2040-rtt-hello --rtt --timeout 20000000
+mimop run target/thumbv6m-none-eabi/release/rp2040-rtt-hello --rtt --timeout 20000000
 ```
 
 Expected output:
 
 ```
-Hello from essiun!
+Hello from mimop!
 ```
 
-The same ELF also runs in the [web version](https://sksat.github.io/essiun/):
+The same ELF also runs in the [web version](https://sksat.github.io/mimop/):
 choose "Raspberry Pi Pico", load the file, press Run, and the text appears in
 the "RTT Output" pane.
 
@@ -503,59 +503,59 @@ and XIAO RP2040, and RP2350A A4 on Pico 2 and XIAO RP2350.
 
 ```sh
 # Run firmware and see UART output (--timeout is in virtual ticks)
-essiun run firmware.elf --verbose --timeout 200000000
+mimop run firmware.elf --verbose --timeout 200000000
 
 # Step-by-step trace
-essiun run firmware.elf --trace --steps 100
+mimop run firmware.elf --trace --steps 100
 
 # Opt in to plain-register fallbacks for unmodelled peripherals (default: strict)
-essiun run firmware.elf --mmio lenient
+mimop run firmware.elf --mmio lenient
 
 # Select a target board (default: pico)
-essiun run firmware.elf --board arduino-uno
-essiun run firmware.elf --board nucleo-f411re
-essiun run firmware.elf --board nucleo-f446re
-essiun run firmware.elf --board nucleo-l476rg
-essiun run firmware.elf --board nucleo-h743zi2
-essiun run firmware.elf --board nucleo-h753zi
-essiun run firmware.elf --board blue-pill
+mimop run firmware.elf --board arduino-uno
+mimop run firmware.elf --board nucleo-f411re
+mimop run firmware.elf --board nucleo-f446re
+mimop run firmware.elf --board nucleo-l476rg
+mimop run firmware.elf --board nucleo-h743zi2
+mimop run firmware.elf --board nucleo-h753zi
+mimop run firmware.elf --board blue-pill
 
 # Wire external SPI/I2C devices to STM32 pins (repeatable). A device only
 # talks while the firmware muxes those pins to the matching controller.
 # Unrouted signals produce a warning on stderr at the end of the run.
 # In check fixtures, device = ["24c02@0x50,scl=PB8,sda=PB9"] appends
 # devices after the command-line options, in fixture order.
-essiun run firmware.elf --board nucleo-f411re \
+mimop run firmware.elf --board nucleo-f411re \
     --device w25q16,sck=PA5,miso=PA6,mosi=PA7,cs=PB6 \
     --device 24c02@0x50,scl=PB8,sda=PB9
 
 # Save at a tick boundary, then resume from the board recorded in the state file
-essiun run firmware.elf --save-state boot.state --save-state-at 200000
-essiun run --load-state boot.state --timeout 400000
+mimop run firmware.elf --save-state boot.state --save-state-at 200000
+mimop run --load-state boot.state --timeout 400000
 
 # Select silicon and override an erratum (--chip-rev is an alias for --stepping)
-essiun run firmware.elf --board pico2 --stepping a2 --package qfn60 --erratum RP2350-E8=off
+mimop run firmware.elf --board pico2 --stepping a2 --package qfn60 --erratum RP2350-E8=off
 
 # Inspect the board's errata registry
-essiun errata --board pico2
+mimop errata --board pico2
 
 # Debug with GDB / LLDB (RP2040 and STM32 boards). Hardware watchpoints
 # are not offered: use `set can-use-hw-watchpoints 0` in GDB before `watch`.
-essiun run firmware.elf --gdb 1234
+mimop run firmware.elf --gdb 1234
 
 # probe-rs (Black Magic Probe remote protocol; RP2040, Nucleo-H743ZI2 and Nucleo-H753ZI)
-essiun run firmware.elf --bmp 2345
+mimop run firmware.elf --bmp 2345
 
 # Read RTT / defmt logs (every board except Arduino UNO; up channels only,
 # RTT down-channel input is not supported)
-essiun run firmware.elf --rtt
+mimop run firmware.elf --rtt
 
 # CI assertion check
-essiun check firmware.elf --timeout 200000000 \
+mimop check firmware.elf --timeout 200000000 \
     --assert 'r0 == 42' --expect-no-halt
 
 # Or drive assertions from a TOML fixture
-essiun check firmware.elf --fixture path/to/fixture.toml
+mimop check firmware.elf --fixture path/to/fixture.toml
 ```
 
 Lenient registers are plain storage only: they have no side effects, interrupt
@@ -566,7 +566,7 @@ DMA stays strict, and the debugger and `check --assert mem32[...]` do not see
 lenient values. Warnings are printed once per register at the end of the run.
 
 ELF, raw binary (`--load-addr`), UF2 and Intel HEX input formats are
-supported. Run `essiun run --help` for every option.
+supported. Run `mimop run --help` for every option.
 
 `--save-state FILE` also saves when an ordinary run stops. With `--load-state`,
 `--timeout` is an absolute tick; if omitted, the run gets 100000 ticks after the
@@ -577,11 +577,11 @@ with `--load-state`; the [Ethernet](#ethernet) options can. An explicit `--board
 ### Waveforms and timed input
 
 ```sh
-essiun run fw.elf --vcd out.vcd --vcd-signals 'gpio25,uart0.*' --timeout 12500000
-essiun run fw.elf --input events.toml
-essiun run fw.elf --stimulus capture.vcd --stimulus-map D0=GP2 --stimulus-map D1=uart0@115200
-essiun run fw.elf --input events.toml --record-input rec.toml
-essiun check fw.elf --input events.toml --vcd out.vcd --vcd-signals 'gpio25,uart0.*'
+mimop run fw.elf --vcd out.vcd --vcd-signals 'gpio25,uart0.*' --timeout 12500000
+mimop run fw.elf --input events.toml
+mimop run fw.elf --stimulus capture.vcd --stimulus-map D0=GP2 --stimulus-map D1=uart0@115200
+mimop run fw.elf --input events.toml --record-input rec.toml
+mimop check fw.elf --input events.toml --vcd out.vcd --vcd-signals 'gpio25,uart0.*'
 ```
 
 ```toml
@@ -595,7 +595,7 @@ level = "high"
 
 Faults are one-shot entries in the same `--input` file (there is no separate
 `--fault` option). Each applies at the first step boundary at or after `t`;
-`essiun faults --board <board>` lists what a board accepts, and
+`mimop faults --board <board>` lists what a board accepts, and
 `run --verbose` prints `fault applied at tick N: ...` for each one.
 
 ```toml
@@ -649,7 +649,7 @@ corresponding PulseView import options.
 bytes in both directions. Repeat it for more ports.
 
 ```sh
-essiun run fw.elf --uart 0=pty:/tmp/board --record-input rec.toml
+mimop run fw.elf --uart 0=pty:/tmp/board --record-input rec.toml
 # in another terminal
 python -m serial.tools.miniterm /tmp/board 115200
 ```
@@ -666,9 +666,9 @@ python -m serial.tools.miniterm /tmp/board 115200
   sending side counts as gone, so keep the connection open until the reply is in.
 - When the run ends, a connected peer has up to 1 s to read the rest. What it
   leaves is reported as dropped.
-- `LINK` is removed at the end. If essiun is killed the link stays behind, and
+- `LINK` is removed at the end. If mimop is killed the link stays behind, and
   the next run with the same `LINK` replaces it. Stop a peer that keeps retrying
-  before you kill essiun: the old link can come to name another terminal.
+  before you kill mimop: the old link can come to name another terminal.
 - Such a run keeps virtual time at wall-clock time. `--speed 2` or `--speed max`
   changes that, also without `--uart`. If the emulation is slower than that, it
   runs late, with a warning.
@@ -677,7 +677,7 @@ python -m serial.tools.miniterm /tmp/board 115200
   not matter. Pico, Pico 2, both XIAOs and Blue Pill take input on all their
   UARTs, the other boards on port 0.
 - `--record-input` stores the bytes with the virtual time at which the firmware
-  got them. `essiun run fw.elf --input rec.toml --timeout TICK` then repeats the
+  got them. `mimop run fw.elf --input rec.toml --timeout TICK` then repeats the
   session exactly, without the peer. The run prints its `TICK` when it ends;
   without `--timeout` the replay would stop after the default 100000 ticks. Add
   `--uart 0=file:out.bin` to keep the output.
@@ -710,7 +710,7 @@ text2pcap -q -F pcap - in.pcap <<'EOF'
 EOF
 
 # Send the first frame 2 virtual seconds into the run
-essiun run echo.elf --board nucleo-h743zi2 --ethernet \
+mimop run echo.elf --board nucleo-h743zi2 --ethernet \
     --pcap-in in.pcap --pcap-in-at 2s --pcap out.pcap --timeout 900000000
 tshark -r out.pcap
 ```
@@ -746,8 +746,8 @@ Boot once and restore to save time. `--timeout` is an absolute tick, so it has
 to lie after the saved one:
 
 ```sh
-essiun run echo.elf --board nucleo-h743zi2 --ethernet --timeout 800000000 --save-state up.state
-essiun run --load-state up.state --pcap-in in.pcap --pcap-in-at 1ms \
+mimop run echo.elf --board nucleo-h743zi2 --ethernet --timeout 800000000 --save-state up.state
+mimop run --load-state up.state --pcap-in in.pcap --pcap-in-at 1ms \
     --pcap out.pcap --timeout 802000000
 ```
 
@@ -768,7 +768,7 @@ A [TypeScript scenario](#scenarios-typescript) can answer the firmware. It moves
 the cable, waits for frames and sends its own:
 
 ```ts
-import type { Scenario } from "essiun-scenario";
+import type { Scenario } from "mimop-scenario";
 
 export default async function (s: Scenario<"nucleo-h743zi2">) {
   const host = { mac: "02:00:00:00:00:02", ip: "192.168.1.1", port: 4001 };
@@ -816,7 +816,7 @@ Write a default-exported async function. For example, a Pico firmware that
 prints `ready`, reads GPIO2, then raises GPIO25 and prints `pressed`:
 
 ```ts
-import type { Scenario } from "essiun-scenario";
+import type { Scenario } from "mimop-scenario";
 export default async function (s: Scenario<"pico">) {
   await s.wait(s.uart(0).line("ready"), { within: "1s" });
   s.gpio(2).set(true);
@@ -826,16 +826,16 @@ export default async function (s: Scenario<"pico">) {
 ```
 
 ```sh
-essiun run fw.elf --scenario s.ts
-essiun run fw.elf --scenario s.ts --seed 42 --scenario-report result.json --vcd out.vcd
-essiun scenario-types > essiun-scenario.d.ts
-essiun faults --board pico
-essiun run fw.elf --scenario noise.ts --record-input replay.toml
+mimop run fw.elf --scenario s.ts
+mimop run fw.elf --scenario s.ts --seed 42 --scenario-report result.json --vcd out.vcd
+mimop scenario-types > mimop-scenario.d.ts
+mimop faults --board pico
+mimop run fw.elf --scenario noise.ts --record-input replay.toml
 ```
 
-For editor type checking, map the `essiun-scenario` module to the generated
+For editor type checking, map the `mimop-scenario` module to the generated
 declaration in `tsconfig.json` `compilerOptions.paths`; see
-[the example tsconfig](examples/scenarios/tsconfig.json). `essiun check` also
+[the example tsconfig](examples/scenarios/tsconfig.json). `mimop check` also
 accepts `--scenario` and evaluates its usual assertions after the scenario.
 Exit codes are 0 for pass, 1 for a scenario or assertion failure, and 2 for
 invalid input such as a TypeScript compile error or incompatible flags.
@@ -877,7 +877,7 @@ Stock [Zephyr](https://zephyrproject.org/) v4.5.1 runs unmodified on every
 Arm board. Zephyr and the modules the boards need are git submodules
 (`third_party/zephyr`, `third_party/zephyr-modules`) pinned to the release
 and to the revisions its `west.yml` names, and its samples and ztest suites
-are essiun test cases (`cli/tests/zephyr/cases.toml`, DESIGN.md "Zephyr test
+are mimop test cases (`cli/tests/zephyr/cases.toml`, DESIGN.md "Zephyr test
 layer"). Operating-limit warnings that stock Zephyr triggers on
 Nucleo-F411RE, Nucleo-H743ZI2, Nucleo-H753ZI and Blue Pill are expected; they do not stop
 the run.
@@ -886,8 +886,8 @@ the run.
 eval "$(scripts/zephyr-sdk.sh)"                  # Zephyr SDK 1.0.1, SHA-256 checked
 python3 -m venv /tmp/zv && /tmp/zv/bin/pip install -r scripts/zephyr-requirements.txt
 git submodule update --init third_party/zephyr third_party/zephyr-modules
-ESSIUN_ZEPHYR_PYTHON=/tmp/zv/bin/python cargo test --release -p essiun --test zephyr
-ESSIUN_ZEPHYR_CASES=hello_world,blinky cargo test --release -p essiun --test zephyr   # a subset
+MIMOP_ZEPHYR_PYTHON=/tmp/zv/bin/python cargo test --release -p mimop --test zephyr
+MIMOP_ZEPHYR_CASES=hello_world,blinky cargo test --release -p mimop --test zephyr   # a subset
 ```
 
 Push and pull-request CI runs `hello_world` and `kernel.semaphore` on every
@@ -968,13 +968,13 @@ test cases (`cli/tests/fprime/cases.toml`) send commands at fixed virtual
 times and compare every event that comes back.
 
 This has run only in the emulator, not yet on real boards. The upstream
-example, fprime-zephyr-reference, does not run on essiun, because it talks over
-USB CDC and essiun has no USB device. This deployment uses a hardware UART and
+example, fprime-zephyr-reference, does not run on mimop, because it talks over
+USB CDC and mimop has no USB device. This deployment uses a hardware UART and
 F Prime's own framing instead;
 [DESIGN.md](DESIGN.md) lists all differences.
 
 `scripts/fprime.sh` clones nasa/fprime and fprime-zephyr at pinned commits
-into `~/.cache/essiun`. The rest of the setup is Zephyr's, with a larger
+into `~/.cache/mimop`. The rest of the setup is Zephyr's, with a larger
 Python environment:
 
 ```sh
@@ -982,9 +982,9 @@ eval "$(scripts/zephyr-sdk.sh)"
 eval "$(scripts/fprime.sh)"
 python3 -m venv /tmp/fp && /tmp/fp/bin/pip install -r scripts/fprime-requirements.txt
 git submodule update --init third_party/zephyr third_party/zephyr-modules
-ESSIUN_ZEPHYR_PYTHON=/tmp/fp/bin/python cargo test --release -p essiun --test fprime
-ESSIUN_FPRIME_CASES=boot,commands ESSIUN_ZEPHYR_PYTHON=/tmp/fp/bin/python \
-  cargo test --release -p essiun --test fprime   # a subset
+MIMOP_ZEPHYR_PYTHON=/tmp/fp/bin/python cargo test --release -p mimop --test fprime
+MIMOP_FPRIME_CASES=boot,commands MIMOP_ZEPHYR_PYTHON=/tmp/fp/bin/python \
+  cargo test --release -p mimop --test fprime   # a subset
 ```
 
 | Board (`--board`) | FLASH | RAM |
@@ -1006,7 +1006,7 @@ the setup above, add it to the virtual environment and start both:
 
 ```sh
 /tmp/fp/bin/pip install -r scripts/fprime-gds-requirements.txt
-ESSIUN_ZEPHYR_PYTHON=/tmp/fp/bin/python scripts/fprime-gds.sh pico2
+MIMOP_ZEPHYR_PYTHON=/tmp/fp/bin/python scripts/fprime-gds.sh pico2
 ```
 
 The GDS opens its page, http://127.0.0.1:5000/, in the browser: send commands
@@ -1023,11 +1023,11 @@ where the GDS logs and the recorded input are. Options after the board go to
   shows an uploaded file or sequence as `FINISHED`, 100%, although the board
   drops it. A large upload also overruns the UART receive buffer
   (`RxOverrun` events).
-- The GDS can be restarted while essiun runs, and essiun can be restarted on the
+- The GDS can be restarted while mimop runs, and mimop can be restarted on the
   same `pty:LINK` while the GDS stays open. The script stops both together, so
   start the two commands yourself for that. While the link is missing, the GDS
   retries without a pause and keeps one CPU core busy.
-- For another F Prime deployment, use the two commands in the script: `essiun
+- For another F Prime deployment, use the two commands in the script: `mimop
   run --uart 0=pty:LINK` and `fprime-gds -n --dictionary DICTIONARY.json
   --communication-selection uart --uart-device LINK --uart-skip-port-check`.
   `--framing-selection` has to match the deployment. To run two GDS at a time,
@@ -1041,7 +1041,7 @@ installed.
 
 Tock 2.3 runs four cases on Pico, Nucleo-F446RE and Pico 2. `console` checks
 startup output, `process_console` lists processes, and `leds` checks three
-consecutive LED intervals within 1% of 250 ms. The essiun-owned `mpu_probe`
+consecutive LED intervals within 1% of 250 ms. The mimop-owned `mpu_probe`
 reads kernel RAM and expects an MPU fault report. The libtock-rs apps build
 with the committed `cli/tests/tock/libtock-rs.Cargo.lock` and `--locked`.
 
@@ -1074,27 +1074,27 @@ complete bitstream and starts over, because CDONE stays low. There is no
 Initialize `third_party/tock`, `third_party/libtock-rs` and `third_party/hubris`
 without recursion and install each tree’s Rust toolchain and targets as in
 [the workflow](.github/workflows/tock-hubris.yml). Tock also needs make
-and elf2tab 0.13.0 on PATH or at `ESSIUN_ELF2TAB`. Allow about 7 GB of
+and elf2tab 0.13.0 on PATH or at `MIMOP_ELF2TAB`. Allow about 7 GB of
 scratch space per concurrent Hubris build.
 
 ```sh
-ESSIUN_REQUIRE_TOCK=1 cargo test --release --locked -p essiun --test tock
-ESSIUN_REQUIRE_HUBRIS=1 cargo test --release --locked -p essiun --test hubris
+MIMOP_REQUIRE_TOCK=1 cargo test --release --locked -p mimop --test tock
+MIMOP_REQUIRE_HUBRIS=1 cargo test --release --locked -p mimop --test hubris
 ```
 
 Without the require flags, missing tools or sources cause ignored trials.
 Hubris trials are also ignored in debug builds, where they take about two hours.
-Set `ESSIUN_HUMILITY` to a humility binary (with the patch below) to also
+Set `MIMOP_HUMILITY` to a humility binary (with the patch below) to also
 run `humility tasks`, `registers` and `probe` against both Hubris demos. CI
 does not run this check.
-Use `ESSIUN_TOCK_SET=smoke` for the PR console subset or
-`ESSIUN_TOCK_CASES=process_console,leds` to select cases by name.
+Use `MIMOP_TOCK_SET=smoke` for the PR console subset or
+`MIMOP_TOCK_CASES=process_console,leds` to select cases by name.
 Nightly and manual runs cover both layers.
 
 ### humility
 
 [humility](https://github.com/oxidecomputer/humility), Hubris's debugger,
-attaches through probe-rs, so it can use essiun's Black Magic Probe server on
+attaches through probe-rs, so it can use mimop's Black Magic Probe server on
 Nucleo-H743ZI2 and Nucleo-H753ZI. Both share device ID 0x450. The server models the SW-DP, AP0/AP1
 AHB-APs and the AP2 debug APB, the ST and Cortex-M7 ROM tables, DBGMCU, the
 core debug registers and the FPB. humility opens a new connection for every
@@ -1103,7 +1103,7 @@ another and keeps running the firmware between them (until `--timeout`, if
 given). It runs until killed and prints no final summary.
 
 ```sh
-essiun run final.elf --board nucleo-h743zi2 --bmp 2345 --bmp-keep-alive &
+mimop run final.elf --board nucleo-h743zi2 --bmp 2345 --bmp-keep-alive &
 humility -a build-demo-stm32h743-nucleo-image-default.zip -p 1d50:6018:127.0.0.1:2345 tasks
 ```
 
@@ -1112,7 +1112,7 @@ Hubris `cargo xtask dist` build. With humility at `5c0dc256` (2026-12),
 `tasks`, `registers`, `ringbuf`, `readvar`, `stackmargin` and `probe` work.
 probe-rs's Black Magic Probe driver has no default wire protocol and humility
 does not choose one, so humility needs this change to attach to any BMP,
-including essiun's:
+including mimop's:
 
 ```diff
 --- a/humility-probes-core/src/lib.rs
@@ -1128,13 +1128,13 @@ including essiun's:
 
 ## Running on-target tests with `cargo test` (semihosting)
 
-Install the `essiun` binary in `PATH`, then put this in the firmware project's `.cargo/config.toml`:
+Install the `mimop` binary in `PATH`, then put this in the firmware project's `.cargo/config.toml`:
 
 ```toml
 [build]
 target = "thumbv6m-none-eabi"
 [target.thumbv6m-none-eabi]
-runner = "essiun test-runner --board pico"
+runner = "mimop test-runner --board pico"
 rustflags = ["-C", "link-arg=-Tlink.x"]
 ```
 
@@ -1144,11 +1144,11 @@ For RP2350 Arm firmware, use the M33 target and runner:
 [build]
 target = "thumbv8m.main-none-eabihf"
 [target.thumbv8m.main-none-eabihf]
-runner = "essiun test-runner --board pico2"
+runner = "mimop test-runner --board pico2"
 rustflags = ["-C", "link-arg=-Tlink.x"]
 ```
 
-Run `cargo test`. CLI users can also use `essiun run --semihosting` and `essiun check --semihosting`. Use `--board pico2`, `xiao-rp2040`, or `xiao-rp2350` for those Arm boards. `cortex-m-semihosting` output and exit, SYS_EXIT_EXTENDED status subcodes (including the raw [exit42 example](examples/semihosting-hello/tests/exit42.rs)), and `defmt-test` over `defmt-rtt` work. Add `-C link-arg=-Tdefmt.x` and `DEFMT_LOG=info` for defmt. The command line returned by `SYS_GET_CMDLINE` is the ELF file name followed by runner arguments separated by spaces; arguments with whitespace or quotes are double quoted, with backslashes and quotes escaped.
+Run `cargo test`. CLI users can also use `mimop run --semihosting` and `mimop check --semihosting`. Use `--board pico2`, `xiao-rp2040`, or `xiao-rp2350` for those Arm boards. `cortex-m-semihosting` output and exit, SYS_EXIT_EXTENDED status subcodes (including the raw [exit42 example](examples/semihosting-hello/tests/exit42.rs)), and `defmt-test` over `defmt-rtt` work. Add `-C link-arg=-Tdefmt.x` and `DEFMT_LOG=info` for defmt. The command line returned by `SYS_GET_CMDLINE` is the ELF file name followed by runner arguments separated by spaces; arguments with whitespace or quotes are double quoted, with backslashes and quotes escaped.
 
 | Exit status | Meaning |
 | --- | --- |
@@ -1174,10 +1174,10 @@ Host file access is unavailable and stdin returns EOF. UART0 bytes are printed a
 
 ## Web version
 
-The browser UI lives in [`web/`](https://github.com/sksat/essiun/tree/main/web)
-(React + Vite) and drives the emulator through the `essiun-wasm` bindings in
-`web/bindings/`. It is deployed to <https://sksat.github.io/essiun/> from
-`main`. See [web/README.md](https://github.com/sksat/essiun/blob/main/web/README.md)
+The browser UI lives in [`web/`](https://github.com/sksat/mimop/tree/main/web)
+(React + Vite) and drives the emulator through the `mimop-wasm` bindings in
+`web/bindings/`. It is deployed to <https://sksat.github.io/mimop/> from
+`main`. See [web/README.md](https://github.com/sksat/mimop/blob/main/web/README.md)
 for local development.
 
 ## Firmware coverage and profiling
@@ -1186,7 +1186,7 @@ for local development.
 and virtual-time profiles:
 
 ```bash
-essiun run firmware.elf --coverage coverage.info --coverage-json hits.json \
+mimop run firmware.elf --coverage coverage.info --coverage-json hits.json \
   --profile-folded stacks.folded --profile-json profile.json --profile-top 10
 genhtml coverage.info --output-directory coverage-html
 flamegraph.pl stacks.folded > flamegraph.svg
@@ -1201,32 +1201,32 @@ name because `--profile` prints the separate emulator counters.
 
 | Crate | Description |
 |---|---|
-| [`essiun-core`](https://crates.io/crates/essiun-core) | Architecture-agnostic emulation core (scheduler, bus fabric, board API) |
-| [`essiun-coverage`](https://crates.io/crates/essiun-coverage) | Firmware coverage and virtual-time profiling |
-| [`essiun-wave`](https://crates.io/crates/essiun-wave) | Waveform capture and export |
-| [`essiun-peripheral-ip`](https://crates.io/crates/essiun-peripheral-ip) | Reusable peripheral IP models (PL011 UART, PL022 SSP, DW_apb_i2c) and SPI/I2C device models (loopback, echo, register file, W25Q NOR, 24Cxx EEPROM) |
-| [`essiun-st-ip`](https://crates.io/crates/essiun-st-ip) | Reusable STMicroelectronics peripheral IP models (USART v1/v2, GPIO, TIM, stream and channel DMA, DMAMUX, SPI v1/v2/v3, I2C v1/v2) |
-| [`essiun-circuit`](https://crates.io/crates/essiun-circuit) | External circuit / GPIO connection graph |
-| [`essiun-rp-common`](https://crates.io/crates/essiun-rp-common) | Shared RP2040/RP2350 support |
-| [`essiun-rp2040`](https://crates.io/crates/essiun-rp2040) / [`essiun-rp2350`](https://crates.io/crates/essiun-rp2350) / [`essiun-atmega328p`](https://crates.io/crates/essiun-atmega328p) | SoC emulators |
-| [`essiun-stm32-mainline`](https://crates.io/crates/essiun-stm32-mainline) | Shared STM32 Mainline (Cortex-M3/M4/M7) SoC glue: NVIC, SCS, exception delivery, CPU bus view |
-| [`essiun-stm32f411`](https://crates.io/crates/essiun-stm32f411) | STM32F411 Cortex-M4F SoC emulator |
-| [`essiun-stm32f446`](https://crates.io/crates/essiun-stm32f446) | STM32F446 Cortex-M4F SoC emulator |
-| [`essiun-stm32h743`](https://crates.io/crates/essiun-stm32h743) | STM32H743 and STM32H753 Cortex-M7 SoC emulator |
-| [`essiun-stm32f103`](https://crates.io/crates/essiun-stm32f103) | STM32F103 Cortex-M3 SoC emulator |
-| [`essiun-stm32g071`](https://crates.io/crates/essiun-stm32g071) | STM32G071 Cortex-M0+ SoC emulator |
-| [`essiun-stm32l476`](https://crates.io/crates/essiun-stm32l476) | STM32L476 Cortex-M4F SoC emulator |
-| [`essiun-rp-pico`](https://crates.io/crates/essiun-rp-pico) / [`essiun-rp-pico2`](https://crates.io/crates/essiun-rp-pico2) / [`essiun-xiao-rp2040`](https://crates.io/crates/essiun-xiao-rp2040) / [`essiun-xiao-rp2350`](https://crates.io/crates/essiun-xiao-rp2350) / [`essiun-arduino-uno`](https://crates.io/crates/essiun-arduino-uno) | Board profiles |
-| [`essiun-nucleo-f411re`](https://crates.io/crates/essiun-nucleo-f411re) | Nucleo-F411RE board profile |
-| [`essiun-nucleo-f446re`](https://crates.io/crates/essiun-nucleo-f446re) | Nucleo-F446RE board profile |
-| [`essiun-nucleo-h743zi2`](https://crates.io/crates/essiun-nucleo-h743zi2) | Nucleo-H743ZI2 and Nucleo-H753ZI board profiles |
-| [`essiun-blue-pill`](https://crates.io/crates/essiun-blue-pill) | Blue Pill board profile |
-| [`essiun-nucleo-g071rb`](https://crates.io/crates/essiun-nucleo-g071rb) | Nucleo-G071RB board profile |
-| [`essiun-nucleo-l476rg`](https://crates.io/crates/essiun-nucleo-l476rg) | Nucleo-L476RG board profile |
-| [`essiun`](https://crates.io/crates/essiun) | Library facade over all crates, plus the `essiun` command-line runner, debugger, and test harness |
-| `essiun-testkit` | Shared test helpers and fixtures (not published) |
-| [`essiun-scenario`](scenario/) | Deterministic scenario runner and optional TypeScript front end (not published) |
-| `essiun-wasm` | WebAssembly / browser bindings (not published to crates.io) |
+| [`mimop-core`](https://crates.io/crates/mimop-core) | Architecture-agnostic emulation core (scheduler, bus fabric, board API) |
+| [`mimop-coverage`](https://crates.io/crates/mimop-coverage) | Firmware coverage and virtual-time profiling |
+| [`mimop-wave`](https://crates.io/crates/mimop-wave) | Waveform capture and export |
+| [`mimop-peripheral-ip`](https://crates.io/crates/mimop-peripheral-ip) | Reusable peripheral IP models (PL011 UART, PL022 SSP, DW_apb_i2c) and SPI/I2C device models (loopback, echo, register file, W25Q NOR, 24Cxx EEPROM) |
+| [`mimop-st-ip`](https://crates.io/crates/mimop-st-ip) | Reusable STMicroelectronics peripheral IP models (USART v1/v2, GPIO, TIM, stream and channel DMA, DMAMUX, SPI v1/v2/v3, I2C v1/v2) |
+| [`mimop-circuit`](https://crates.io/crates/mimop-circuit) | External circuit / GPIO connection graph |
+| [`mimop-rp-common`](https://crates.io/crates/mimop-rp-common) | Shared RP2040/RP2350 support |
+| [`mimop-rp2040`](https://crates.io/crates/mimop-rp2040) / [`mimop-rp2350`](https://crates.io/crates/mimop-rp2350) / [`mimop-atmega328p`](https://crates.io/crates/mimop-atmega328p) | SoC emulators |
+| [`mimop-stm32-mainline`](https://crates.io/crates/mimop-stm32-mainline) | Shared STM32 Mainline (Cortex-M3/M4/M7) SoC glue: NVIC, SCS, exception delivery, CPU bus view |
+| [`mimop-stm32f411`](https://crates.io/crates/mimop-stm32f411) | STM32F411 Cortex-M4F SoC emulator |
+| [`mimop-stm32f446`](https://crates.io/crates/mimop-stm32f446) | STM32F446 Cortex-M4F SoC emulator |
+| [`mimop-stm32h743`](https://crates.io/crates/mimop-stm32h743) | STM32H743 and STM32H753 Cortex-M7 SoC emulator |
+| [`mimop-stm32f103`](https://crates.io/crates/mimop-stm32f103) | STM32F103 Cortex-M3 SoC emulator |
+| [`mimop-stm32g071`](https://crates.io/crates/mimop-stm32g071) | STM32G071 Cortex-M0+ SoC emulator |
+| [`mimop-stm32l476`](https://crates.io/crates/mimop-stm32l476) | STM32L476 Cortex-M4F SoC emulator |
+| [`mimop-rp-pico`](https://crates.io/crates/mimop-rp-pico) / [`mimop-rp-pico2`](https://crates.io/crates/mimop-rp-pico2) / [`mimop-xiao-rp2040`](https://crates.io/crates/mimop-xiao-rp2040) / [`mimop-xiao-rp2350`](https://crates.io/crates/mimop-xiao-rp2350) / [`mimop-arduino-uno`](https://crates.io/crates/mimop-arduino-uno) | Board profiles |
+| [`mimop-nucleo-f411re`](https://crates.io/crates/mimop-nucleo-f411re) | Nucleo-F411RE board profile |
+| [`mimop-nucleo-f446re`](https://crates.io/crates/mimop-nucleo-f446re) | Nucleo-F446RE board profile |
+| [`mimop-nucleo-h743zi2`](https://crates.io/crates/mimop-nucleo-h743zi2) | Nucleo-H743ZI2 and Nucleo-H753ZI board profiles |
+| [`mimop-blue-pill`](https://crates.io/crates/mimop-blue-pill) | Blue Pill board profile |
+| [`mimop-nucleo-g071rb`](https://crates.io/crates/mimop-nucleo-g071rb) | Nucleo-G071RB board profile |
+| [`mimop-nucleo-l476rg`](https://crates.io/crates/mimop-nucleo-l476rg) | Nucleo-L476RG board profile |
+| [`mimop`](https://crates.io/crates/mimop) | Library facade over all crates, plus the `mimop` command-line runner, debugger, and test harness |
+| `mimop-testkit` | Shared test helpers and fixtures (not published) |
+| [`mimop-scenario`](scenario/) | Deterministic scenario runner and optional TypeScript front end (not published) |
+| `mimop-wasm` | WebAssembly / browser bindings (not published to crates.io) |
 
 ## Design principles
 
@@ -1239,24 +1239,24 @@ name because `--profile` prints the separate emulator counters.
 
 ## Contributing
 
-See [CONTRIBUTING.md](https://github.com/sksat/essiun/blob/main/CONTRIBUTING.md).
-Security issues: see [SECURITY.md](https://github.com/sksat/essiun/blob/main/SECURITY.md).
-Release history: [CHANGELOG.md](https://github.com/sksat/essiun/blob/main/CHANGELOG.md).
+See [CONTRIBUTING.md](https://github.com/sksat/mimop/blob/main/CONTRIBUTING.md).
+Security issues: see [SECURITY.md](https://github.com/sksat/mimop/blob/main/SECURITY.md).
+Release history: [CHANGELOG.md](https://github.com/sksat/mimop/blob/main/CHANGELOG.md).
 
 ## License
 
 Licensed under the
-[Mozilla Public License 2.0](https://github.com/sksat/essiun/blob/main/LICENSE)
+[Mozilla Public License 2.0](https://github.com/sksat/mimop/blob/main/LICENSE)
 (MPL-2.0).
 
 Test firmware uses the pinned Raspberry Pi pico-sdk submodule (BSD-3-Clause)
 and keeps only short instrumented SDK instruction sequences, listed in
-[THIRD_PARTY_NOTICES.md](https://github.com/sksat/essiun/blob/main/THIRD_PARTY_NOTICES.md).
+[THIRD_PARTY_NOTICES.md](https://github.com/sksat/mimop/blob/main/THIRD_PARTY_NOTICES.md).
 The web UI uses CC0 board artwork.
 None of that material is part of the published crates. The prebuilt binaries
 and the web version bundle third-party Rust crates (and npm packages, for the
 web version); their license texts ship as `THIRD-PARTY-LICENSES.txt` in each
 release archive and at
-<https://sksat.github.io/essiun/THIRD-PARTY-LICENSES.txt>.
+<https://sksat.github.io/mimop/THIRD-PARTY-LICENSES.txt>.
 
 The pico-sdk submodule is needed by RP2040/RP2350 multicore SDK, DCP/RCP/GPIOC test firmware, and the RP2040 firmware Makefile. The pico-examples submodule is needed by RP2350 SDK tests. Initialise them with `git submodule update --init third_party/pico-sdk third_party/pico-examples` (no recursive update needed).

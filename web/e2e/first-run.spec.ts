@@ -30,7 +30,7 @@ async function dropFirmware(page: import("@playwright/test").Page, name: string)
 
 test.beforeEach(async ({ page }) => {
   await page.goto("/");
-  await page.evaluate(() => localStorage.removeItem("essiun:board"));
+  await page.evaluate(() => localStorage.removeItem("mimop:board"));
   await page.reload();
 });
 

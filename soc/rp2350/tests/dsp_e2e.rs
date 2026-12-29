@@ -13,7 +13,7 @@
 mod dsp_ref;
 
 use dsp_ref::*;
-use essiun_rp2350::system::{CpuCore, Rp2350System};
+use mimop_rp2350::system::{CpuCore, Rp2350System};
 use object::{Object, ObjectSymbol};
 use std::collections::HashMap;
 
@@ -152,9 +152,9 @@ fn symbols(elf: &[u8]) -> HashMap<String, u32> {
 
 #[test]
 fn gcc_o2_dsp_intrinsics_run_on_rp2350() {
-    let Some(elf) = essiun_testkit::firmware::build_m33_c(env!("CARGO_MANIFEST_DIR"), "dsp_c")
+    let Some(elf) = mimop_testkit::firmware::build_m33_c(env!("CARGO_MANIFEST_DIR"), "dsp_c")
     else {
-        essiun_testkit::toolchain::require_toolchain_or_skip(
+        mimop_testkit::toolchain::require_toolchain_or_skip(
             "arm-none-eabi toolchain not available",
         );
         return;

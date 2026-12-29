@@ -2,7 +2,7 @@
 //! The SoC selects it at an instruction boundary, so the unchecked path of a
 //! core that leaves the MPU off never sees it.
 
-use essiun_core::bus::{AccessWidth, BusAccessor, BusError};
+use mimop_core::bus::{AccessWidth, BusAccessor, BusError};
 
 use super::decode::{self, DecodedInsn};
 use super::decode_cache::{DecodeCache, DecodeCacheEntry, Slot};

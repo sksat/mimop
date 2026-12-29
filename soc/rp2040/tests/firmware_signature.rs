@@ -2,7 +2,7 @@
 //! and the Layer 2 assertion DSL.
 //!
 //! Each test loads a fixture from `tests/fixtures/firmware_signature/`,
-//! builds the corresponding firmware ELF via `essiun_testkit::firmware::*`,
+//! builds the corresponding firmware ELF via `mimop_testkit::firmware::*`,
 //! runs it on a freshly constructed `Rp2040System`, and evaluates the
 //! fixture's assertion list against a `BoardAssertContext`. Compare
 //! with the equivalent hand-rolled assertions in `tests/e2e.rs` — the
@@ -11,10 +11,10 @@
 
 use std::path::PathBuf;
 
-use essiun_core::board::BoardSystem;
-use essiun_core::time::Tick;
-use essiun_rp2040::system::Rp2040System;
-use essiun_testkit::firmware_fixture::{
+use mimop_core::board::BoardSystem;
+use mimop_core::time::Tick;
+use mimop_rp2040::system::Rp2040System;
+use mimop_testkit::firmware_fixture::{
     BoardAssertContext, FixtureFile, evaluate_all, parse_assertions,
 };
 
@@ -24,15 +24,15 @@ use essiun_testkit::firmware_fixture::{
 
 /// `BoardSystem` implementation for raw `Rp2040System` so test bodies
 /// can reuse `testkit::firmware_fixture::BoardAssertContext` without
-/// pulling in the `essiun-rp-pico` board crate from a plain SoC test.
+/// pulling in the `mimop-rp-pico` board crate from a plain SoC test.
 struct RawRp2040(Rp2040System);
 
-impl essiun_core::board_io::BoardInput for RawRp2040 {}
+impl mimop_core::board_io::BoardInput for RawRp2040 {}
 
 impl BoardSystem for RawRp2040 {
-    fn load_elf(&mut self, data: &[u8]) -> Result<essiun_core::board::LoadResult, String> {
+    fn load_elf(&mut self, data: &[u8]) -> Result<mimop_core::board::LoadResult, String> {
         let r = self.0.load_elf(data).map_err(|e| e.to_string())?;
-        Ok(essiun_core::board::LoadResult {
+        Ok(mimop_core::board::LoadResult {
             segments_loaded: r.segments_loaded,
             bytes_loaded: r.bytes_loaded,
             entry_point: r.entry_point,
@@ -63,11 +63,11 @@ impl BoardSystem for RawRp2040 {
             _ => Vec::new(),
         }
     }
-    fn led_states(&self) -> essiun_core::board::LedStates {
-        essiun_core::board::LedStates::None
+    fn led_states(&self) -> mimop_core::board::LedStates {
+        mimop_core::board::LedStates::None
     }
-    fn gpio_output_state(&self) -> essiun_core::board::GpioSnapshot {
-        essiun_core::board::GpioSnapshot {
+    fn gpio_output_state(&self) -> mimop_core::board::GpioSnapshot {
+        mimop_core::board::GpioSnapshot {
             output: u64::from(self.0.resolved_gpio.out()),
             output_enable: u64::from(self.0.resolved_gpio.oe()),
             pin_count: 30,
@@ -79,10 +79,10 @@ impl BoardSystem for RawRp2040 {
     fn profile_json(&self) -> String {
         "{}".to_string()
     }
-    fn cpu_registers(&self) -> Box<dyn essiun_core::board::Registers> {
+    fn cpu_registers(&self) -> Box<dyn mimop_core::board::Registers> {
         self.0.cpu_registers()
     }
-    fn read_memory(&self, addr: u64, width: essiun_core::assert_dsl::MemWidth) -> Option<u64> {
+    fn read_memory(&self, addr: u64, width: mimop_core::assert_dsl::MemWidth) -> Option<u64> {
         self.0.read_memory_u64(addr, width)
     }
 }
@@ -100,7 +100,7 @@ fn fixture_path(name: &str) -> PathBuf {
 }
 
 fn build_firmware(name: &str) -> Option<Vec<u8>> {
-    essiun_testkit::firmware::build_asm(env!("CARGO_MANIFEST_DIR"), name)
+    mimop_testkit::firmware::build_asm(env!("CARGO_MANIFEST_DIR"), name)
 }
 
 /// Drive a single fixture through the Phase S-3 runner:
@@ -117,7 +117,7 @@ fn run_fixture(name: &str) {
     let elf_data = match build_firmware(&fixture.firmware) {
         Some(d) => d,
         None => {
-            essiun_testkit::toolchain::require_toolchain_or_skip(&format!(
+            mimop_testkit::toolchain::require_toolchain_or_skip(&format!(
                 "{name}: arm-none-eabi toolchain not available"
             ));
             return;
@@ -128,7 +128,7 @@ fn run_fixture(name: &str) {
     BoardSystem::load_elf(&mut board, &elf_data)
         .unwrap_or_else(|e| panic!("{name}: load_elf failed: {e}"));
 
-    essiun_testkit::firmware_fixture::run_board_per_fixture(&mut board, &fixture)
+    mimop_testkit::firmware_fixture::run_board_per_fixture(&mut board, &fixture)
         .unwrap_or_else(|e| panic!("{name}: {e}"));
 
     let ctx = BoardAssertContext::new(&board);

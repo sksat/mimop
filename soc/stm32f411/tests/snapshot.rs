@@ -1,5 +1,5 @@
-use essiun_core::time::Tick;
-use essiun_stm32f411::system::Stm32f411System;
+use mimop_core::time::Tick;
+use mimop_stm32f411::system::Stm32f411System;
 
 fn machine() -> Stm32f411System {
     let mut s = Stm32f411System::new(None);

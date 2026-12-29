@@ -1,5 +1,5 @@
-use essiun_core::{bus::BusAccessor, time::Tick};
-use essiun_stm32f103::{
+use mimop_core::{bus::BusAccessor, time::Tick};
+use mimop_stm32f103::{
     bus::Stm32f103Bus,
     gpio::{PinDrive::*, PortId::*},
     memory_map::*,
@@ -110,7 +110,7 @@ fn eventout_conflict_follows_remap() {
 
 #[test]
 fn partial_swj_write_preserves_other_effective_bits() {
-    use essiun_stm32f103::afio::{Afio, reg::MAPR};
+    use mimop_stm32f103::afio::{Afio, reg::MAPR};
     let mut afio = Afio::new();
     afio.write(MAPR, 2 << 24, !0);
     assert!(afio.write(MAPR, 1 << 24, 1 << 24).is_some());

@@ -1,4 +1,4 @@
-//! Temporary directories for tests. `ESSIUN_KEEP_SCRATCH=1` preserves them for debugging.
+//! Temporary directories for tests. `MIMOP_KEEP_SCRATCH=1` preserves them for debugging.
 
 use std::path::{Path, PathBuf};
 
@@ -12,12 +12,12 @@ impl ScratchDir {
     pub fn new(prefix: &str) -> Self {
         Self::with_keep(
             prefix,
-            std::env::var("ESSIUN_KEEP_SCRATCH").is_ok_and(|value| value == "1"),
+            std::env::var("MIMOP_KEEP_SCRATCH").is_ok_and(|value| value == "1"),
         )
     }
 
     fn with_keep(prefix: &str, keep: bool) -> Self {
-        let name = format!("essiun-{prefix}-");
+        let name = format!("mimop-{prefix}-");
         let dir = tempfile::Builder::new()
             .prefix(&name)
             .tempdir()

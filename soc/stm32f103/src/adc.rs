@@ -1,5 +1,5 @@
 //! Independent STM32F1 converters (RM0008 §11). Deadlines are HCLK ticks.
-use essiun_core::time::Tick;
+use mimop_core::time::Tick;
 use serde::{Deserialize, Serialize};
 pub mod reg {
     pub const SR: u32 = 0x00;
@@ -56,7 +56,7 @@ pub(crate) enum Trigger {
     Compare(usize, usize),
     Exti(u8),
     Software,
-    Timer(essiun_st_ip::tim::trgo::Source),
+    Timer(mimop_st_ip::tim::trgo::Source),
     UnsupportedInjectedTrgo,
 }
 use Trigger::*;
@@ -194,7 +194,7 @@ impl Adc {
                 _ => UnsupportedInjectedTrgo,
             })
         } else if !injected && cr & EXTTRIG != 0 {
-            use essiun_st_ip::tim::trgo::Source::*;
+            use mimop_st_ip::tim::trgo::Source::*;
             Some(match cr >> 17 & 7 {
                 ch @ 0..=2 => Timer(Cc(0, ch as usize)),
                 3 => Timer(Cc(1, 1)),

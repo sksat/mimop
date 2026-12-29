@@ -28,9 +28,9 @@ case "$(uname -m)" in
     *) echo "unsupported host architecture: $(uname -m)" >&2; exit 2 ;;
 esac
 [[ "$(uname -s)" == Linux ]] || { echo "only Linux hosts are supported" >&2; exit 2; }
-out=${out:-"${XDG_CACHE_HOME:-$HOME/.cache}/essiun/zephyr-sdk-$version"}
+out=${out:-"${XDG_CACHE_HOME:-$HOME/.cache}/mimop/zephyr-sdk-$version"}
 if [[ -x "$out/gnu/arm-zephyr-eabi/bin/arm-zephyr-eabi-gcc" && "$(cat "$out/sdk_version" 2>/dev/null)" == "$version" ]]; then
-    echo "export ESSIUN_ZEPHYR_SDK=$out"
+    echo "export MIMOP_ZEPHYR_SDK=$out"
     exit 0
 fi
 base=https://github.com/zephyrproject-rtos/sdk-ng/releases/download/v$version
@@ -51,4 +51,4 @@ tar -xJf "$work/$arm" -C "$work/root/zephyr-sdk-$version/gnu"
 mkdir -p "$(dirname "$out")"
 rm -rf "$out"
 mv "$work/root/zephyr-sdk-$version" "$out"
-echo "export ESSIUN_ZEPHYR_SDK=$out"
+echo "export MIMOP_ZEPHYR_SDK=$out"

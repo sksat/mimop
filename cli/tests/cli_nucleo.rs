@@ -1,13 +1,13 @@
 use std::process::Command;
 #[test]
 fn runs_nucleo_hal_serial() {
-    let Some(fw) = essiun_testkit::firmware::build_f411_hal(env!("CARGO_MANIFEST_DIR")) else {
+    let Some(fw) = mimop_testkit::firmware::build_f411_hal(env!("CARGO_MANIFEST_DIR")) else {
         return;
     };
-    let scratch = essiun_testkit::scratch::ScratchDir::new("cli-nucleo-hal-serial");
+    let scratch = mimop_testkit::scratch::ScratchDir::new("cli-nucleo-hal-serial");
     let path = scratch.join("serial.elf");
     std::fs::write(&path, fw.serial).unwrap();
-    let run = Command::new(env!("CARGO_BIN_EXE_essiun"))
+    let run = Command::new(env!("CARGO_BIN_EXE_mimop"))
         .args([
             "run",
             path.to_str().unwrap(),
@@ -27,13 +27,13 @@ fn runs_nucleo_hal_serial() {
 }
 #[test]
 fn runs_nucleo_embassy_blinky_with_rtt() {
-    let Some(fw) = essiun_testkit::firmware::build_f411_embassy(env!("CARGO_MANIFEST_DIR")) else {
+    let Some(fw) = mimop_testkit::firmware::build_f411_embassy(env!("CARGO_MANIFEST_DIR")) else {
         return;
     };
-    let scratch = essiun_testkit::scratch::ScratchDir::new("cli-nucleo-embassy-rtt");
+    let scratch = mimop_testkit::scratch::ScratchDir::new("cli-nucleo-embassy-rtt");
     let path = scratch.join("blinky.elf");
     std::fs::write(&path, fw.blinky).unwrap();
-    let run = Command::new(env!("CARGO_BIN_EXE_essiun"))
+    let run = Command::new(env!("CARGO_BIN_EXE_mimop"))
         .args([
             "run",
             path.to_str().unwrap(),
@@ -57,14 +57,13 @@ fn runs_nucleo_embassy_blinky_with_rtt() {
 }
 #[test]
 fn runs_nucleo_freertos_first_tasks() {
-    let Some(elf) = essiun_testkit::firmware::build_f411_freertos(env!("CARGO_MANIFEST_DIR"))
-    else {
+    let Some(elf) = mimop_testkit::firmware::build_f411_freertos(env!("CARGO_MANIFEST_DIR")) else {
         return;
     };
-    let scratch = essiun_testkit::scratch::ScratchDir::new("cli-nucleo-freertos");
+    let scratch = mimop_testkit::scratch::ScratchDir::new("cli-nucleo-freertos");
     let path = scratch.join("freertos.elf");
     std::fs::write(&path, elf).unwrap();
-    let run = Command::new(env!("CARGO_BIN_EXE_essiun"))
+    let run = Command::new(env!("CARGO_BIN_EXE_mimop"))
         .args([
             "run",
             path.to_str().unwrap(),
@@ -85,14 +84,14 @@ fn runs_nucleo_freertos_first_tasks() {
 }
 #[test]
 fn runs_nucleo_firmware_and_checks_registers() {
-    let Some(elf) = essiun_testkit::firmware::build_m4_asm(env!("CARGO_MANIFEST_DIR"), "hello")
+    let Some(elf) = mimop_testkit::firmware::build_m4_asm(env!("CARGO_MANIFEST_DIR"), "hello")
     else {
         return;
     };
-    let scratch = essiun_testkit::scratch::ScratchDir::new("cli-nucleo");
+    let scratch = mimop_testkit::scratch::ScratchDir::new("cli-nucleo");
     let path = scratch.join("hello.elf");
     std::fs::write(&path, elf).unwrap();
-    let run = Command::new(env!("CARGO_BIN_EXE_essiun"))
+    let run = Command::new(env!("CARGO_BIN_EXE_mimop"))
         .args([
             "run",
             path.to_str().unwrap(),
@@ -109,7 +108,7 @@ fn runs_nucleo_firmware_and_checks_registers() {
         String::from_utf8_lossy(&run.stderr)
     );
     assert_eq!(run.stdout, b"Hello, Nucleo!\r\n");
-    let check = Command::new(env!("CARGO_BIN_EXE_essiun"))
+    let check = Command::new(env!("CARGO_BIN_EXE_mimop"))
         .args([
             "check",
             path.to_str().unwrap(),
@@ -129,7 +128,7 @@ fn runs_nucleo_firmware_and_checks_registers() {
         "{}",
         String::from_utf8_lossy(&check.stderr)
     );
-    let too_short = Command::new(env!("CARGO_BIN_EXE_essiun"))
+    let too_short = Command::new(env!("CARGO_BIN_EXE_mimop"))
         .args([
             "check",
             path.to_str().unwrap(),
@@ -143,7 +142,7 @@ fn runs_nucleo_firmware_and_checks_registers() {
         .output()
         .unwrap();
     assert!(!too_short.status.success());
-    let trace = Command::new(env!("CARGO_BIN_EXE_essiun"))
+    let trace = Command::new(env!("CARGO_BIN_EXE_mimop"))
         .args([
             "run",
             path.to_str().unwrap(),
@@ -167,7 +166,7 @@ fn runs_nucleo_firmware_and_checks_registers() {
             .count(),
         5
     );
-    let regs = Command::new(env!("CARGO_BIN_EXE_essiun"))
+    let regs = Command::new(env!("CARGO_BIN_EXE_mimop"))
         .args([
             "run",
             path.to_str().unwrap(),
@@ -186,7 +185,7 @@ fn runs_nucleo_firmware_and_checks_registers() {
 #[test]
 fn bus_device_options() {
     let run = |args: &[&str], ok: bool, expected: &str| {
-        let result = Command::new(env!("CARGO_BIN_EXE_essiun"))
+        let result = Command::new(env!("CARGO_BIN_EXE_mimop"))
             .args(args)
             .output()
             .unwrap();
@@ -205,11 +204,11 @@ fn bus_device_options() {
         false,
         "cannot be used with",
     );
-    let Some(elf) = essiun_testkit::firmware::build_m4_asm(env!("CARGO_MANIFEST_DIR"), "hello")
+    let Some(elf) = mimop_testkit::firmware::build_m4_asm(env!("CARGO_MANIFEST_DIR"), "hello")
     else {
         return;
     };
-    let scratch = essiun_testkit::scratch::ScratchDir::new("cli-device");
+    let scratch = mimop_testkit::scratch::ScratchDir::new("cli-device");
     let path = scratch.join("hello.elf");
     std::fs::write(&path, elf).unwrap();
     let path = path.to_str().unwrap();
@@ -252,18 +251,18 @@ fn bus_device_options() {
 #[test]
 fn eeprom_uart() {
     let Some(elf) =
-        essiun_testkit::firmware::build_m4_asm(env!("CARGO_MANIFEST_DIR"), "eeprom_uart")
+        mimop_testkit::firmware::build_m4_asm(env!("CARGO_MANIFEST_DIR"), "eeprom_uart")
     else {
         return;
     };
     let release =
-        essiun_testkit::firmware::build_m4_asm(env!("CARGO_MANIFEST_DIR"), "eeprom_release")
+        mimop_testkit::firmware::build_m4_asm(env!("CARGO_MANIFEST_DIR"), "eeprom_release")
             .unwrap();
-    let tmp = essiun_testkit::scratch::ScratchDir::new("cli-eeprom");
+    let tmp = mimop_testkit::scratch::ScratchDir::new("cli-eeprom");
     std::fs::write(tmp.join("fw.elf"), elf).unwrap();
     std::fs::write(tmp.join("release.elf"), release).unwrap();
     let run = |args: &[&str]| {
-        let out = Command::new(env!("CARGO_BIN_EXE_essiun"))
+        let out = Command::new(env!("CARGO_BIN_EXE_mimop"))
             .current_dir(tmp.join("."))
             .args(args)
             .args(["--board", "nucleo-f411re"])
@@ -356,7 +355,7 @@ fn eeprom_uart() {
     {
         std::fs::write(
             tmp.join("test.ts"),
-            r#"import type { Scenario } from "essiun-scenario";
+            r#"import type { Scenario } from "mimop-scenario";
  export default async function(s: Scenario<"nucleo-f411re">) {
  await s.wait(s.uart(0).line("*"), {within:"100ms"});
  }"#,
@@ -365,14 +364,14 @@ fn eeprom_uart() {
         run(&["run", "fw.elf", "--device", spec, "--scenario", "test.ts"]);
         std::fs::write(
             tmp.join("test.ts"),
-            r#"import type { DeviceSpec, Scenario } from "essiun-scenario";
+            r#"import type { DeviceSpec, Scenario } from "mimop-scenario";
 export const devices: DeviceSpec[] = ["24c02,scl=PB8,sda=PB9"];
 export default async function (s: Scenario<"nucleo-f411re">) {
   await s.wait(s.uart(0).line("*"), { within: "100ms" });
 }"#,
         )
         .unwrap();
-        let out = Command::new(env!("CARGO_BIN_EXE_essiun"))
+        let out = Command::new(env!("CARGO_BIN_EXE_mimop"))
             .current_dir(tmp.join("."))
             .args(["run", "--load-state", "released", "--scenario", "test.ts"])
             .output()

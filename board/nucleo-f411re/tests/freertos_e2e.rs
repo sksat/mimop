@@ -1,10 +1,10 @@
-use essiun_core::board::{BoardControl, BoardSystem};
-use essiun_core::state::SaveState;
-use essiun_core::time::Tick;
-use essiun_nucleo_f411re::NucleoF411reSystem as Board;
-use essiun_stm32f411 as soc;
-use essiun_testkit::firmware::build_f411_freertos as build_freertos;
-use essiun_testkit::firmware_pins::{KnownBuild, check};
+use mimop_core::board::{BoardControl, BoardSystem};
+use mimop_core::state::SaveState;
+use mimop_core::time::Tick;
+use mimop_nucleo_f411re::NucleoF411reSystem as Board;
+use mimop_stm32f411 as soc;
+use mimop_testkit::firmware::build_f411_freertos as build_freertos;
+use mimop_testkit::firmware_pins::{KnownBuild, check};
 use soc::{gpio::PortId, snapshot::Stm32f411Snapshot as Snapshot};
 use std::sync::OnceLock;
 

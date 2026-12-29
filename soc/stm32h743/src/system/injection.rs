@@ -5,9 +5,9 @@ impl Stm32h743System {
         core: u8,
         reg: &str,
         xor: u32,
-    ) -> Result<(), essiun_core::board_io::InputError> {
-        use essiun_core::board_io::InputError;
-        let mask = essiun_core::fault::register_xor_mask(reg, false)
+    ) -> Result<(), mimop_core::board_io::InputError> {
+        use mimop_core::board_io::InputError;
+        let mask = mimop_core::fault::register_xor_mask(reg, false)
             .ok_or_else(|| InputError::InvalidArgument(format!("register {reg}")))?;
         if core != 0 || xor == 0 || xor & !mask != 0 {
             return Err(InputError::InvalidArgument(format!(
@@ -43,8 +43,8 @@ impl Stm32h743System {
         &mut self,
         addr: u64,
         xor: u8,
-    ) -> Result<(), essiun_core::board_io::InputError> {
-        use essiun_core::board_io::InputError;
+    ) -> Result<(), mimop_core::board_io::InputError> {
+        use mimop_core::board_io::InputError;
         if xor == 0
             || addr < 0x0800_0000
             || addr - 0x0800_0000 >= u64::from(crate::memory_map::FLASH_SIZE)
@@ -71,7 +71,7 @@ impl Stm32h743System {
     pub const SRAM_FAULT_LEN: u64 = Stm32h743Bus::SRAM_SIZE as u64;
 
     /// DTCM is the default target. Explicit addresses use the same windows as the bus.
-    pub fn sram_fault_regions() -> Vec<essiun_core::fault::MemRegion> {
+    pub fn sram_fault_regions() -> Vec<mimop_core::fault::MemRegion> {
         use crate::memory_map::WINDOWS;
         [
             (2, "DTCM"),
@@ -84,7 +84,7 @@ impl Stm32h743System {
         .into_iter()
         .map(|(index, name)| {
             let (base, len) = WINDOWS[index];
-            essiun_core::fault::MemRegion {
+            mimop_core::fault::MemRegion {
                 name: name.into(),
                 base: base.into(),
                 len: len.into(),
@@ -97,9 +97,9 @@ impl Stm32h743System {
         &mut self,
         addr: u64,
         xor: u8,
-    ) -> Result<(), essiun_core::board_io::InputError> {
-        use essiun_core::board_io::InputError;
-        use essiun_core::bus::BusAccessor;
+    ) -> Result<(), mimop_core::board_io::InputError> {
+        use mimop_core::board_io::InputError;
+        use mimop_core::bus::BusAccessor;
         if u32::try_from(addr)
             .ok()
             .and_then(|a| crate::memory_map::window(a, 1))

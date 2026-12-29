@@ -1,12 +1,12 @@
-pub(crate) use essiun_stm32_mainline::poll_ff::{Backoff, fast_forward};
+pub(crate) use mimop_stm32_mainline::poll_ff::{Backoff, fast_forward};
 
 #[cfg(test)]
 mod tests {
     use crate::{bus::Stm32f411Bus, scs::Scs};
-    use essiun_core::bus::BusAccessor;
-    use essiun_core::{bus::AccessWidth, time::Tick};
-    use essiun_stm32_mainline::poll_ff::is_poll_register;
-    use essiun_stm32_mainline::poll_ff::poll_value;
+    use mimop_core::bus::BusAccessor;
+    use mimop_core::{bus::AccessWidth, time::Tick};
+    use mimop_stm32_mainline::poll_ff::is_poll_register;
+    use mimop_stm32_mainline::poll_ff::poll_value;
 
     use crate::{cpu_bus::CpuBus, memory_map as m};
 

@@ -46,7 +46,7 @@ fn example(name: &str, board: &str, args: &[&str]) -> std::process::Output {
             "CARGO_TARGET_THUMBV6M_NONE_EABI_RUNNER",
             format!(
                 "{} test-runner --board {board}",
-                env!("CARGO_BIN_EXE_essiun")
+                env!("CARGO_BIN_EXE_mimop")
             ),
         )
         .output()
@@ -141,7 +141,7 @@ fn semihosting_hello_cargo_runner() {
     };
     let elf = find_elf("hello-");
     let fail_elf = find_elf("fail-");
-    let bin = env!("CARGO_BIN_EXE_essiun");
+    let bin = env!("CARGO_BIN_EXE_mimop");
     let exit42_elf = find_elf("exit42-");
     let halt_elf = find_elf("halt-");
     let exception_elf = find_elf("exception-");
@@ -303,7 +303,7 @@ fn defmt_test_cargo_runner() {
 
 #[test]
 fn direct_cli_errors() {
-    let bin = env!("CARGO_BIN_EXE_essiun");
+    let bin = env!("CARGO_BIN_EXE_mimop");
     let unsupported = Command::new(bin)
         .args(["test-runner", "--board", "arduino-uno", "missing.elf"])
         .output()
@@ -351,7 +351,7 @@ fn thumbv8m_cargo_runner() {
         .env("CARGO_TARGET_DIR", &target_dir)
         .env(
             "CARGO_TARGET_THUMBV8M_MAIN_NONE_EABIHF_RUNNER",
-            format!("{} test-runner --board pico2", env!("CARGO_BIN_EXE_essiun")),
+            format!("{} test-runner --board pico2", env!("CARGO_BIN_EXE_mimop")),
         )
         .env_remove("RUSTFLAGS")
         .env_remove("CARGO_ENCODED_RUSTFLAGS")
@@ -372,7 +372,7 @@ fn thumbv8m_cargo_runner() {
                         && p.extension().is_none()
                 })
                 .unwrap();
-            let out = Command::new(env!("CARGO_BIN_EXE_essiun"))
+            let out = Command::new(env!("CARGO_BIN_EXE_mimop"))
                 .args(["test-runner", "--board", board])
                 .arg(elf)
                 .output()
@@ -391,7 +391,7 @@ fn thumbv8m_cargo_runner() {
 
 #[test]
 fn device_rejections() {
-    let tmp = essiun_testkit::scratch::ScratchDir::new("device-rejections");
+    let tmp = mimop_testkit::scratch::ScratchDir::new("device-rejections");
     let spec = "24c02,scl=PB8,sda=PB9";
     std::fs::write(
         tmp.join("f.toml"),
@@ -399,7 +399,7 @@ fn device_rejections() {
     )
     .unwrap();
     let reject = |args: &[&str], message: &str| {
-        let out = Command::new(env!("CARGO_BIN_EXE_essiun"))
+        let out = Command::new(env!("CARGO_BIN_EXE_mimop"))
             .current_dir(tmp.join("."))
             .args(args)
             .output()

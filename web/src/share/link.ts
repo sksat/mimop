@@ -114,7 +114,7 @@ export async function decodeShareFragment(hash: string): Promise<SharedState> {
   }
   if (version !== "1" && version !== "2" && version !== "3") {
     if (version && /^\d+$/.test(version) && Number(version) > 3) {
-      throw new ShareLinkError("This link was made by a newer version of essiun.");
+      throw new ShareLinkError("This link was made by a newer version of mimop.");
     }
     throw new ShareLinkError("Missing or unsupported share link version.");
   }

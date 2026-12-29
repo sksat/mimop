@@ -1,7 +1,7 @@
-use essiun_core::board::BoardSystem;
-use essiun_core::state::{SaveState, state_payload_bytes};
-use essiun_core::time::Tick;
-use essiun_rp_pico2::Pico2System;
+use mimop_core::board::BoardSystem;
+use mimop_core::state::{SaveState, state_payload_bytes};
+use mimop_core::time::Tick;
+use mimop_rp_pico2::Pico2System;
 
 const FIXTURE: &[u8] = include_bytes!("fixtures/state/exercised.state");
 
@@ -13,7 +13,7 @@ fn fixture_payload_round_trips_and_continues() {
         state_payload_bytes(FIXTURE).unwrap(),
         state_payload_bytes(&board.save_state().unwrap()).unwrap()
     );
-    let hash = essiun_core::state::firmware_fingerprint(&state_payload_bytes(FIXTURE).unwrap())
+    let hash = mimop_core::state::firmware_fingerprint(&state_payload_bytes(FIXTURE).unwrap())
         .iter()
         .map(|b| format!("{b:02x}"))
         .collect::<String>();
@@ -26,14 +26,14 @@ fn fixture_payload_round_trips_and_continues() {
     assert!(!BoardSystem::is_halted(&board));
 }
 
-// Run with ESSIUN_BLESS_STATE=1 cargo test -p essiun_rp_pico2 --test state_format -- --ignored.
+// Run with MIMOP_BLESS_STATE=1 cargo test -p mimop_rp_pico2 --test state_format -- --ignored.
 // A layout change requires bumping the SoC schema version and every embedding board schema, then re-blessing.
 #[test]
 #[ignore]
 fn bless_fixture() {
-    assert_eq!(std::env::var("ESSIUN_BLESS_STATE").as_deref(), Ok("1"));
+    assert_eq!(std::env::var("MIMOP_BLESS_STATE").as_deref(), Ok("1"));
     let mut board = Pico2System::new();
-    let fw = essiun_testkit::firmware::build_m33_asm(
+    let fw = mimop_testkit::firmware::build_m33_asm(
         concat!(env!("CARGO_MANIFEST_DIR"), "/../../soc/rp2350"),
         "dualcore_idle",
     )
@@ -56,7 +56,7 @@ fn bless_fixture() {
 #[ignore]
 fn measure_two_million_ticks() {
     let mut board = Pico2System::new();
-    let fw = essiun_testkit::firmware::build_m33_asm(
+    let fw = mimop_testkit::firmware::build_m33_asm(
         concat!(env!("CARGO_MANIFEST_DIR"), "/../../soc/rp2350"),
         "dualcore_idle",
     )

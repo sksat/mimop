@@ -1,29 +1,29 @@
 //! Nucleo-H743ZI2 and Nucleo-H753ZI MB1364 (UM2407 §§6–7).
 mod devices;
-use essiun_core::assert_dsl::MemWidth;
-use essiun_core::board::{
+use mimop_core::assert_dsl::MemWidth;
+use mimop_core::board::{
     BoardControl, BoardSystem, FaultPolicy, GpioSnapshot, LedStates, LoadResult, UartRxAccept,
 };
-use essiun_core::board_io::{
+use mimop_core::board_io::{
     BoardInput, BoardSignals, GpioDrive, InputCapabilities, InputError, UartLineConfig, UartParity,
 };
-use essiun_core::bus_device::{BusDeviceInfo, BusDeviceSpec};
-use essiun_core::rtt_poller::{RttCapability, RttMemory, RttScanRange};
-use essiun_core::time::Tick;
-use essiun_stm32h743::{Package, Part, PinWiring};
-use essiun_stm32h743::{
+use mimop_core::bus_device::{BusDeviceInfo, BusDeviceSpec};
+use mimop_core::rtt_poller::{RttCapability, RttMemory, RttScanRange};
+use mimop_core::time::Tick;
+use mimop_stm32h743::{Package, Part, PinWiring};
+use mimop_stm32h743::{
     i2c::{I2cDeviceModel, I2cId, I2cPort},
     spi::{SpiDeviceModel, SpiId, SpiPort},
 };
 mod state;
-use essiun_stm32h743::gpio::{PortId, reg as gpio_reg};
-use essiun_stm32h743::memory_map::{FLASH_BASE, FLASH_SIZE};
-use essiun_stm32h743::system::Stm32h743System;
-use essiun_stm32h743::usart::{UsartId, bit as usart_bit, reg as usart_reg};
+use mimop_stm32h743::gpio::{PortId, reg as gpio_reg};
+use mimop_stm32h743::memory_map::{FLASH_BASE, FLASH_SIZE};
+use mimop_stm32h743::system::Stm32h743System;
+use mimop_stm32h743::usart::{UsartId, bit as usart_bit, reg as usart_reg};
 
-use essiun_core::ethernet::{EthernetHost, LostFrames};
-use essiun_stm32h743::bus::eth::Rmii;
-pub use essiun_stm32h743::bus::eth::{EthernetFrame, PushError};
+use mimop_core::ethernet::{EthernetHost, LostFrames};
+use mimop_stm32h743::bus::eth::Rmii;
+pub use mimop_stm32h743::bus::eth::{EthernetFrame, PushError};
 
 // UM2407 Table 13 p.30. MDIO/MDC, TX_EN/TXD0/TXD1 and CRS_DV/RXD0/RXD1.
 pub const RMII: Rmii = Rmii {
@@ -143,10 +143,10 @@ impl<M: Model> Mb1364<M> {
     pub fn soc_mut(&mut self) -> &mut Stm32h743System {
         &mut self.system
     }
-    pub fn take_vcp_tx(&mut self) -> Vec<essiun_stm32h743::usart::TxFrame> {
+    pub fn take_vcp_tx(&mut self) -> Vec<mimop_stm32h743::usart::TxFrame> {
         self.system.bus_mut().take_pd8_tx()
     }
-    pub fn snapshot(&self) -> essiun_stm32h743::snapshot::Stm32h743Snapshot {
+    pub fn snapshot(&self) -> mimop_stm32h743::snapshot::Stm32h743Snapshot {
         self.system.snapshot()
     }
     pub fn firmware_fingerprint(&self) -> Option<[u8; 32]> {
@@ -250,7 +250,7 @@ impl<M: Model> BoardSystem for Mb1364<M> {
         let loaded = self.system.load_elf(data).map_err(|e| e.to_string())?;
         self.system.bus_mut().observe_pd8();
         self.next_rx_start = 0;
-        self.firmware_fingerprint = Some(essiun_core::state::firmware_fingerprint(data));
+        self.firmware_fingerprint = Some(mimop_core::state::firmware_fingerprint(data));
         self.apply_inputs();
         Ok(LoadResult {
             segments_loaded: loaded.segments_loaded,
@@ -263,7 +263,7 @@ impl<M: Model> BoardSystem for Mb1364<M> {
     }
     fn step_one_observed(
         &mut self,
-        obs: &mut dyn essiun_core::exec_observe::ExecObserver,
+        obs: &mut dyn mimop_core::exec_observe::ExecObserver,
     ) -> Result<bool, String> {
         Ok(self.system.step_one_observed(obs))
     }
@@ -347,7 +347,7 @@ impl<M: Model> BoardSystem for Mb1364<M> {
     fn board_name(&self) -> &'static str {
         M::BOARD_ID
     }
-    fn cpu_registers(&self) -> Box<dyn essiun_core::board::Registers> {
+    fn cpu_registers(&self) -> Box<dyn mimop_core::board::Registers> {
         Box::new(self.system.cpu().reg.clone())
     }
     fn read_memory(&self, addr: u64, width: MemWidth) -> Option<u64> {
@@ -362,21 +362,21 @@ impl<M: Model> BoardSystem for Mb1364<M> {
         self.system.set_fault_policy(policy);
         Ok(())
     }
-    fn set_mmio_policy(&mut self, policy: essiun_core::board::MmioPolicy) -> Result<(), String> {
+    fn set_mmio_policy(&mut self, policy: mimop_core::board::MmioPolicy) -> Result<(), String> {
         self.system.set_mmio_policy(policy);
         Ok(())
     }
-    fn mmio_policy(&self) -> Option<essiun_core::board::MmioPolicy> {
+    fn mmio_policy(&self) -> Option<mimop_core::board::MmioPolicy> {
         Some(self.system.mmio_policy())
     }
     fn set_op_limit_policy(
         &mut self,
-        policy: essiun_core::board::OpLimitPolicy,
+        policy: mimop_core::board::OpLimitPolicy,
     ) -> Result<(), String> {
         self.system.set_op_limit_policy(policy);
         Ok(())
     }
-    fn op_limit_policy(&self) -> Option<essiun_core::board::OpLimitPolicy> {
+    fn op_limit_policy(&self) -> Option<mimop_core::board::OpLimitPolicy> {
         Some(self.system.op_limit_policy())
     }
     fn op_limit_warnings(&self) -> Vec<String> {
@@ -395,15 +395,15 @@ impl<M: Model> BoardSystem for Mb1364<M> {
 
 const EXTRA_SRAM: [RttScanRange; 3] = [
     RttScanRange {
-        sram_base: essiun_stm32h743::memory_map::AXI_SRAM_BASE,
+        sram_base: mimop_stm32h743::memory_map::AXI_SRAM_BASE,
         sram_size: 512 * 1024,
     },
     RttScanRange {
-        sram_base: essiun_stm32h743::memory_map::SRAM1_BASE,
+        sram_base: mimop_stm32h743::memory_map::SRAM1_BASE,
         sram_size: 288 * 1024,
     },
     RttScanRange {
-        sram_base: essiun_stm32h743::memory_map::SRAM4_BASE,
+        sram_base: mimop_stm32h743::memory_map::SRAM4_BASE,
         sram_size: 64 * 1024,
     },
 ];
@@ -433,7 +433,7 @@ impl<M: Model> RttMemory for Mb1364<M> {
 
     fn write_memory(&mut self, addr: u32, data: &[u8]) -> usize {
         let count = rtt_span(addr, data.len());
-        use essiun_core::bus::BusAccessor;
+        use mimop_core::bus::BusAccessor;
         let bus = self.system.bus_mut();
         for (i, byte) in data[..count].iter().enumerate() {
             bus.write8(&(), addr + i as u32, *byte).unwrap();
@@ -454,7 +454,7 @@ impl<M: Model> BoardControl for Mb1364<M> {
         &mut self,
         index: u8,
         byte: u8,
-        error: essiun_core::fault::UartLineError,
+        error: mimop_core::fault::UartLineError,
     ) -> UartRxAccept {
         self.push_uart_rx_paced_with_error(index, byte, Some(error))
     }
@@ -464,7 +464,7 @@ impl<M: Model> Mb1364<M> {
         &mut self,
         index: u8,
         byte: u8,
-        error: Option<essiun_core::fault::UartLineError>,
+        error: Option<mimop_core::fault::UartLineError>,
     ) -> UartRxAccept {
         if index != 0 {
             return UartRxAccept::UnknownPort;
@@ -524,10 +524,10 @@ impl<M: Model> BoardInput for Mb1364<M> {
     fn ethernet(&mut self) -> Option<&mut dyn EthernetHost> {
         Some(self)
     }
-    fn fault_capabilities(&self) -> essiun_core::fault::FaultCapabilities {
-        use essiun_core::fault::{FaultCapabilities, MemRegion, UartLineError::*};
+    fn fault_capabilities(&self) -> mimop_core::fault::FaultCapabilities {
+        use mimop_core::fault::{FaultCapabilities, MemRegion, UartLineError::*};
         FaultCapabilities {
-            registers: vec![(0, essiun_core::fault::arm_register_names())],
+            registers: vec![(0, mimop_core::fault::arm_register_names())],
             flash: vec![MemRegion {
                 name: "FLASH".into(),
                 base: FLASH_BASE.into(),
@@ -539,8 +539,8 @@ impl<M: Model> BoardInput for Mb1364<M> {
             dma_channels: 0,
         }
     }
-    fn inject_fault(&mut self, fault: &essiun_core::fault::Fault) -> Result<(), InputError> {
-        use essiun_core::fault::Fault;
+    fn inject_fault(&mut self, fault: &mimop_core::fault::Fault) -> Result<(), InputError> {
+        use mimop_core::fault::Fault;
         match fault {
             Fault::RegXor { core, reg, xor } => self.system.inject_reg_xor(*core, reg, *xor),
             Fault::FlashXor { addr, xor } => self.system.inject_flash_xor(*addr, *xor),

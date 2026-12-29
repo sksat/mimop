@@ -32,8 +32,8 @@
 //! IRQ wiring (NVIC) is deferred to phase R-2-B. For now the peripheral
 //! reports fired alarms as a bitmask and exposes INTS for inspection.
 
-use essiun_core::time::Tick;
-use essiun_rp_common::write_kind::WriteKind;
+use mimop_core::time::Tick;
+use mimop_rp_common::write_kind::WriteKind;
 
 /// TIMER0 base address (RP2350 datasheet §12.8).
 pub const TIMER0_BASE: u32 = 0x400b_0000;

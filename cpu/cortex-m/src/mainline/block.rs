@@ -21,7 +21,7 @@ use super::state::CpuState;
 use super::uop::{self, Uop, UopClass};
 pub use cache::BlockCache;
 use cache::{SLOTS, Slot};
-use essiun_core::bus::BusAccessor;
+use mimop_core::bus::BusAccessor;
 
 pub const MAX_BLOCK_INSNS: usize = 16;
 pub const MAX_BLOCK_BYTES: usize = MAX_BLOCK_INSNS * 4;
@@ -1253,7 +1253,7 @@ fn execute_indirect_end<const MIXED: bool, Ctx, B: BlockMemory<Ctx, MIXED>, P: M
 mod tests {
     use super::super::{CortexM3, CortexM4F, state::ExecMode, test_profile::TestProfile};
     use super::*;
-    use essiun_core::bus::{AccessWidth, BusAccessKind, BusError, MockBus, width_bytes};
+    use mimop_core::bus::{AccessWidth, BusAccessKind, BusError, MockBus, width_bytes};
     use proptest::prelude::*;
 
     fn differential(block: &Block, initial: &CpuState<TestProfile>, max_budget: u64) {

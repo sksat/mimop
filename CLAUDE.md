@@ -4,7 +4,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## Project Overview
 
-essiun is a browser-based multi-architecture microcontroller emulator written in Rust, compiled to WebAssembly. Supports RP2040 (Raspberry Pi Pico, Seeeduino XIAO RP2040) and AVR/ATmega328P (Arduino UNO). The design document ([DESIGN.md](DESIGN.md), written in Japanese) is the primary source of truth for architecture and specifications.
+mimop is a browser-based multi-architecture microcontroller emulator written in Rust, compiled to WebAssembly. Supports RP2040 (Raspberry Pi Pico, Seeeduino XIAO RP2040) and AVR/ATmega328P (Arduino UNO). The design document ([DESIGN.md](DESIGN.md), written in Japanese) is the primary source of truth for architecture and specifications.
 
 ## Development Principles
 
@@ -56,45 +56,45 @@ All layers share a common virtual-time-stamped event sequence format. Property-b
 
 Deterministic replay: all external inputs are recorded with virtual timestamps and can be replayed to verify determinism.
 
-## CLI Tool (essiun)
+## CLI Tool (mimop)
 
-Use `essiun` CLI for firmware execution, debugging, and test automation. Prefer this over writing one-off test code when working with real firmware.
+Use `mimop` CLI for firmware execution, debugging, and test automation. Prefer this over writing one-off test code when working with real firmware.
 
 ```bash
 # Run firmware and see UART output
-cargo run -p essiun -- run firmware.elf --verbose --timeout 5000
+cargo run -p mimop -- run firmware.elf --verbose --timeout 5000
 
 # Step-by-step trace
-cargo run -p essiun -- run firmware.elf --trace --steps 100
+cargo run -p mimop -- run firmware.elf --trace --steps 100
 
 # CI assertion check (Phase S-3 Layer 2 assert DSL; see DESIGN.md §13.7)
-cargo run -p essiun -- check firmware.elf --timeout 5000 \
+cargo run -p mimop -- check firmware.elf --timeout 5000 \
     --assert 'r0 == 42' --expect-no-halt
 
 # Or drive a list of assertions from a TOML fixture file:
-cargo run -p essiun -- check firmware.elf --fixture path/to/fixture.toml
+cargo run -p mimop -- check firmware.elf --fixture path/to/fixture.toml
 ```
 
 Supports ELF, raw binary (`--load-addr`), and UF2 input formats. Use `--board` to select the target board:
 
 ```bash
 # RP2040 (default)
-cargo run -p essiun -- run firmware.elf --board pico
+cargo run -p mimop -- run firmware.elf --board pico
 
 # Run the RP2040 B2 ROM and flash boot path
-cargo run -p essiun -- run firmware.elf --board pico --boot rom-flash --bootrom path/to/bootrom-b2.bin
+cargo run -p mimop -- run firmware.elf --board pico --boot rom-flash --bootrom path/to/bootrom-b2.bin
 
 # Run the RP2350 A4 ROM and flash boot path on Pico 2 or XIAO RP2350
-cargo run -p essiun -- run firmware.elf --board pico2 --boot rom-flash --bootrom path/to/rp2350-bootrom-a4.bin
+cargo run -p mimop -- run firmware.elf --board pico2 --boot rom-flash --bootrom path/to/rp2350-bootrom-a4.bin
 
 # Reproduce a silicon variant and override one erratum
-cargo run -p essiun -- run firmware.elf --board pico2 --stepping A2 --package qfn80 --erratum RP2350-E2=off
+cargo run -p mimop -- run firmware.elf --board pico2 --stepping A2 --package qfn80 --erratum RP2350-E2=off
 
 # AVR / Arduino UNO
-cargo run -p essiun -- run firmware.elf --board arduino-uno
+cargo run -p mimop -- run firmware.elf --board arduino-uno
 
 # STM32F411RE / Nucleo-F411RE
-cargo run -p essiun -- run firmware.elf --board nucleo-f411re
+cargo run -p mimop -- run firmware.elf --board nucleo-f411re
 ```
 
 ## Code Quality Checks

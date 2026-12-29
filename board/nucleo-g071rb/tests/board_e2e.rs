@@ -1,7 +1,7 @@
-use essiun_core::board::BoardSystem;
-use essiun_core::time::Tick;
-use essiun_nucleo_g071rb::NucleoG071rbSystem;
-use essiun_testkit::firmware::build_m0plus_asm;
+use mimop_core::board::BoardSystem;
+use mimop_core::time::Tick;
+use mimop_nucleo_g071rb::NucleoG071rbSystem;
+use mimop_testkit::firmware::build_m0plus_asm;
 use proptest::prelude::*;
 
 fn hello() -> Option<Vec<u8>> {
@@ -18,7 +18,7 @@ fn hello_uart_and_systick_led() {
     board.run_until(Tick(100_000));
     assert!(!board.is_halted(), "{:?}", board.halt_reason());
     assert_eq!(board.drain_uart_tx(0), b"Hello from G071\r\n");
-    let line = essiun_core::board_io::BoardSignals::uart_tx_line_config(&board, 0).unwrap();
+    let line = mimop_core::board_io::BoardSignals::uart_tx_line_config(&board, 0).unwrap();
     assert_eq!(
         (
             line.bit_ticks_num,

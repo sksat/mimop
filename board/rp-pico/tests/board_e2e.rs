@@ -5,12 +5,12 @@
 
 use std::sync::LazyLock;
 
-use essiun_core::board::BoardSystem;
-use essiun_core::time::Tick;
-use essiun_rp_pico::PicoSystem;
+use mimop_core::board::BoardSystem;
+use mimop_core::time::Tick;
+use mimop_rp_pico::PicoSystem;
 
 static BLINK_SIMPLE_ELF: LazyLock<Option<Vec<u8>>> = LazyLock::new(|| {
-    essiun_testkit::firmware::build_asm(env!("CARGO_MANIFEST_DIR"), "blink_simple")
+    mimop_testkit::firmware::build_asm(env!("CARGO_MANIFEST_DIR"), "blink_simple")
 });
 
 /// Blinky: configure GPIO25 as SIO output, drive high, step, check LED.
@@ -168,7 +168,7 @@ fn run_until_no_circuit_matches_manual_stepping() {
     let elf_data = match BLINK_SIMPLE_ELF.as_ref() {
         Some(d) => d,
         None => {
-            essiun_testkit::toolchain::require_toolchain_or_skip(
+            mimop_testkit::toolchain::require_toolchain_or_skip(
                 "arm-none-eabi toolchain not available",
             );
             return;
@@ -244,7 +244,7 @@ fn snapshot_all_json_reports_pico_board_with_default_dma_pio() {
 
 #[test]
 fn rtt_capability_advertises_rp2040_window_and_working_memory() {
-    use essiun_core::rtt_poller::RttScanRange;
+    use mimop_core::rtt_poller::RttScanRange;
 
     let mut sys = PicoSystem::new();
     let cap = sys

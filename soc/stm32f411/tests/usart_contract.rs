@@ -1,5 +1,5 @@
-use essiun_core::time::Tick;
-use essiun_stm32f411::usart::{Usart, bit, reg};
+use mimop_core::time::Tick;
+use mimop_stm32f411::usart::{Usart, bit, reg};
 #[test]
 fn transmit_timeline_and_divider_latching() {
     let mut u = Usart::new();

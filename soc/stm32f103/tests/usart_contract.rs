@@ -1,5 +1,5 @@
-use essiun_core::{bus::BusAccessor, time::Tick};
-use essiun_stm32f103::{bus::Stm32f103Bus, gpio::PortId::*, memory_map::*};
+use mimop_core::{bus::BusAccessor, time::Tick};
+use mimop_stm32f103::{bus::Stm32f103Bus, gpio::PortId::*, memory_map::*};
 #[test]
 fn divider_latched_per_frame_and_f1_masks() {
     let mut b = Stm32f103Bus::new(None);
@@ -28,7 +28,7 @@ fn divider_latched_per_frame_and_f1_masks() {
 
 #[test]
 fn apb1_routes_require_bonded_inputs() {
-    use essiun_core::fault::UartLineError;
+    use mimop_core::fault::UartLineError;
     let mut b = Stm32f103Bus::new(None);
     for (a, v) in [
         (RCC_BASE + 24, 0x7d),

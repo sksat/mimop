@@ -1,9 +1,9 @@
-use essiun_core::board::{FaultPolicy, MmioPolicy};
-use essiun_core::debug::DebugTarget;
-use essiun_core::time::Tick;
-use essiun_rp2040::bootrom::{BootMode, BootRom, ROM_SIZE};
-use essiun_rp2040::bus::WriteKind;
-use essiun_rp2040::system::Rp2040System;
+use mimop_core::board::{FaultPolicy, MmioPolicy};
+use mimop_core::debug::DebugTarget;
+use mimop_core::time::Tick;
+use mimop_rp2040::bootrom::{BootMode, BootRom, ROM_SIZE};
+use mimop_rp2040::bus::WriteKind;
+use mimop_rp2040::system::Rp2040System;
 
 const PC: u32 = 0x2000_0000;
 const TBMAN: u32 = 0x4006_c000;
@@ -514,7 +514,7 @@ fn watchdog_reset_restores_documented_values_but_keeps_warnings() {
     assert_eq!(read32(&mut sys, TBMAN), 5);
     assert_eq!(sys.lenient_mmio_warnings().len(), 1);
     assert_eq!(sys.mmio_policy(), MmioPolicy::Lenient);
-    use essiun_core::state::SaveState;
+    use mimop_core::state::SaveState;
     let bytes = sys.save_state().unwrap();
     let mut restored = system(MmioPolicy::Strict);
     restored.restore_state(&bytes).unwrap();
@@ -662,7 +662,7 @@ fn debugger_peek_and_poke_do_not_access_the_lenient_store() {
 
 #[test]
 fn lenient_state_round_trips_and_forks() {
-    use essiun_core::state::SaveState;
+    use mimop_core::state::SaveState;
     let mut sys = system(MmioPolicy::Lenient);
     let before_warning = sys.save_state().unwrap();
     let mut early_restored = system(MmioPolicy::Strict);
@@ -685,7 +685,7 @@ fn lenient_state_round_trips_and_forks() {
 
 #[test]
 fn lenient_saved_run_matches_uninterrupted_run() {
-    use essiun_core::state::SaveState;
+    use mimop_core::state::SaveState;
     let mut uninterrupted = lenient_equivalence_system();
     let mut split = lenient_equivalence_system();
     uninterrupted.run_until(Tick(20));
@@ -707,7 +707,7 @@ fn lenient_saved_run_matches_uninterrupted_run() {
 
 #[test]
 fn strict_state_restores_as_strict() {
-    use essiun_core::state::SaveState;
+    use mimop_core::state::SaveState;
     let strict = system(MmioPolicy::Strict);
     let bytes = strict.save_state().unwrap();
     let mut restored = system(MmioPolicy::Lenient);

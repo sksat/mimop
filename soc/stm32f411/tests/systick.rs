@@ -1,5 +1,5 @@
-use essiun_core::{state::SaveState, time::Tick};
-use essiun_stm32f411::system::Stm32f411System;
+use mimop_core::{state::SaveState, time::Tick};
+use mimop_stm32f411::system::Stm32f411System;
 
 const CSR: u32 = 0xe000_e010;
 const RVR: u32 = 0xe000_e014;
@@ -68,8 +68,8 @@ fn tickint_pends_at_same_tick_for_all_batch_sizes() {
 
 #[test]
 fn privileged_word_only_and_polling_trace_matches() {
-    use essiun_core::bus::{BusAccessor, BusError};
-    use essiun_stm32f411::{bus::Stm32f411Bus, cpu_bus::CpuBus, scs::Scs};
+    use mimop_core::bus::{BusAccessor, BusError};
+    use mimop_stm32f411::{bus::Stm32f411Bus, cpu_bus::CpuBus, scs::Scs};
     let mut bus = Stm32f411Bus::new(None);
     let mut scs = Scs::new();
     let mut view = CpuBus::new(&mut bus, &mut scs, false);

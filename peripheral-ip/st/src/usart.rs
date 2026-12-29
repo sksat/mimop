@@ -34,7 +34,7 @@ pub mod reg {
     pub const GTPR: u32 = 0x18;
 }
 
-use essiun_core::time::Tick;
+use mimop_core::time::Tick;
 use std::collections::VecDeque;
 /// USART control and status fields (RM0383 §19.6).
 pub mod bit {
@@ -504,10 +504,10 @@ impl Usart {
     pub fn push_rx_error(
         &mut self,
         data: u16,
-        error: essiun_core::fault::UartLineError,
+        error: mimop_core::fault::UartLineError,
         at: Tick,
     ) -> bool {
-        use essiun_core::fault::UartLineError;
+        use mimop_core::fault::UartLineError;
         let (data, errors) = match error {
             UartLineError::Framing => (data, bit::SR_FE),
             // RM0383 §19.6.4 CR1.PCE: check parity only when enabled.
@@ -569,12 +569,12 @@ impl Usart {
     }
 }
 
-impl essiun_core::state::RestoreState for Usart {
-    fn validate_restored(&self) -> Result<(), essiun_core::state::StateError> {
+impl mimop_core::state::RestoreState for Usart {
+    fn validate_restored(&self) -> Result<(), mimop_core::state::StateError> {
         if self.valid_saved_state() {
             Ok(())
         } else {
-            Err(essiun_core::state::StateError::InvalidState(
+            Err(mimop_core::state::StateError::InvalidState(
                 "Usart state".into(),
             ))
         }
@@ -585,7 +585,7 @@ impl essiun_core::state::RestoreState for Usart {
 #[cfg(test)]
 mod line_error_tests {
     use super::*;
-    use essiun_core::fault::UartLineError;
+    use mimop_core::fault::UartLineError;
 
     #[test]
     fn error_flags_clear_after_sr_then_dr_and_irq_gates_follow_rm0383() {

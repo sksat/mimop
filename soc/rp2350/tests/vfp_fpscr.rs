@@ -4,7 +4,7 @@
 //! Three layers:
 //!
 //! 1. `softfp_*` proptests: the emulator's soft-float
-//!    (`essiun_rp2350::cpu::softfp`) against the independent exact-rational
+//!    (`mimop_rp2350::cpu::softfp`) against the independent exact-rational
 //!    transcription of the Armv8-M pseudocode in `cpu/cortex-m/tests/support/fp_ref.rs`, over
 //!    random operands (biased towards specials, denormals, the
 //!    overflow/underflow boundaries and short significands that produce
@@ -22,10 +22,10 @@
 #[path = "../../../cpu/cortex-m/tests/support/fp_ref.rs"]
 mod fp_ref;
 
-use essiun_rp2350::cpu::CpuState;
-use essiun_rp2350::cpu::softfp::{self, Rounding};
-use essiun_rp2350::system::{CpuCore, Rp2350System};
 use fp_ref::Rnd;
+use mimop_rp2350::cpu::CpuState;
+use mimop_rp2350::cpu::softfp::{self, Rounding};
+use mimop_rp2350::system::{CpuCore, Rp2350System};
 use proptest::prelude::*;
 
 const CODE_BASE: u32 = 0x2000_0000;

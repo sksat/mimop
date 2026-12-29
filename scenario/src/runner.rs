@@ -4,10 +4,10 @@ use crate::engine::{Engine, Event, EventKind};
 use crate::frames::{FrameHistory, frame_head};
 use crate::report::{Failure, FailureKind, InputRecord, RecentGpioEdge, ScenarioOutcome};
 use crate::rust_api::{self, Scenario, Task};
-use essiun_core::board::{BoardControl, BoardSystem};
-use essiun_core::board_io::{BoardInput, BoardSignals};
-use essiun_wave::input::{Action, EthernetInput};
-use essiun_wave::session::{
+use mimop_core::board::{BoardControl, BoardSystem};
+use mimop_core::board_io::{BoardInput, BoardSignals};
+use mimop_wave::input::{Action, EthernetInput};
+use mimop_wave::session::{
     CableFrame, SCENARIO_SOURCE, Session, SessionOptions, SessionReport, UART_PORTS,
 };
 use std::cell::RefCell;
@@ -752,8 +752,8 @@ impl<'a> ScenarioRun<'a> {
 mod tests {
     use super::*;
     use crate::rust_api::{gpio, ticks};
-    fn pico() -> essiun_rp_pico::PicoSystem {
-        let mut board = essiun_rp_pico::PicoSystem::new();
+    fn pico() -> mimop_rp_pico::PicoSystem {
+        let mut board = mimop_rp_pico::PicoSystem::new();
         let pc = 0x2000_0000u32;
         let code = [
             0x4804u16, 0x2104, 0x6842, 0x420a, 0xd0fc, 0x4903, 0x6241, 0x6141, 0xe7f8, 0x46c0,

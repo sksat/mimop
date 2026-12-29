@@ -1,8 +1,8 @@
-# essiun-coverage
+# mimop-coverage
 
-Deterministic firmware coverage and virtual-time profiling for essiun.
+Deterministic firmware coverage and virtual-time profiling for mimop.
 
-`Collector` implements `essiun_core::exec_observe::ExecObserver` and is fed by `BoardSystem::step_one_observed`. It counts every retired instruction per byte address (exact) and keeps a per-core shadow call stack built from decoded call instructions (Thumb `BL`/`BLX`, AVR `CALL`/`RCALL`/`ICALL`/`EICALL`), return addresses and exception entries (best effort).
+`Collector` implements `mimop_core::exec_observe::ExecObserver` and is fed by `BoardSystem::step_one_observed`. It counts every retired instruction per byte address (exact) and keeps a per-core shadow call stack built from decoded call instructions (Thumb `BL`/`BLX`, AVR `CALL`/`RCALL`/`ICALL`/`EICALL`), return addresses and exception entries (best effort).
 
 Exports:
 
@@ -12,4 +12,4 @@ Exports:
 - `json::profile`: flat per-function `self_ticks`, `inclusive_ticks`, and retired counts. Inclusive time sums each weighted stack containing the function once, including recursive stacks. Exception frames contribute to interrupted functions' inclusive time while those functions remain in the stack.
 - `report::top`: per-core table of the N functions with the most exclusive ticks, including self and inclusive percentages of total core ticks.
 
-All outputs are sorted and depend only on the ELF and the event stream. The CLI exposes them as `essiun run|check --coverage`, `--coverage-json`, `--profile-folded`, `--profile-json`, and `--profile-top N` (printed to stderr). `--profile` remains the separate boolean `ProfileCounters` flag. `test-runner` has no coverage/profile output because it runs many firmware cases; `--scenario` is rejected with these flags. See [DESIGN.md §11.8](../DESIGN.md).
+All outputs are sorted and depend only on the ELF and the event stream. The CLI exposes them as `mimop run|check --coverage`, `--coverage-json`, `--profile-folded`, `--profile-json`, and `--profile-top N` (printed to stderr). `--profile` remains the separate boolean `ProfileCounters` flag. `test-runner` has no coverage/profile output because it runs many firmware cases; `--scenario` is rejected with these flags. See [DESIGN.md §11.8](../DESIGN.md).

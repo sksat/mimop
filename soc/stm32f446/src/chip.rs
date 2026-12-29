@@ -1,8 +1,8 @@
 //! STM32F446 silicon tables.
 use crate::{af::Signal, gpio::PortId, rcc, tim::TimId, usart::UsartId};
-use essiun_stm32_mainline::MainlineChip;
-pub use essiun_stm32f411::chip::F4Chip;
-use essiun_stm32f411::{
+use mimop_stm32_mainline::MainlineChip;
+pub use mimop_stm32f411::chip::F4Chip;
+use mimop_stm32f411::{
     af, dma_map,
     rcc::{AuxPll, Registers},
 };
@@ -11,9 +11,9 @@ use essiun_stm32f411::{
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Stm32f446;
 impl MainlineChip for Stm32f446 {
-    type Profile = essiun_cortex_m::mainline::CortexM4F;
+    type Profile = mimop_cortex_m::mainline::CortexM4F;
     type Irqs = crate::nvic::Stm32f446Irqs;
-    type Core = essiun_stm32_mainline::scs::CortexM4r0p1Scs;
+    type Core = mimop_stm32_mainline::scs::CortexM4r0p1Scs;
     const SYSTICK_REFERENCE_DIVIDER: u32 = 8;
     // RM0390 §10.1.2 specifies a fixed calibration independent of SYSCLK.
     const SYSTICK_CALIB: u32 = 18750;
@@ -27,7 +27,7 @@ const OD: u32 = ODEN | ODSWEN;
 
 impl F4Chip for Stm32f446 {
     const NAME: &'static str = "Stm32f446";
-    const STATE_ID: &'static str = "essiun-stm32f446";
+    const STATE_ID: &'static str = "mimop-stm32f446";
     const STATE_SCHEMA_VERSION: u32 = crate::state::STM32F446_STATE_SCHEMA_VERSION;
     // RM0390 §2.3, F446RE memory map. SRAM2 immediately follows SRAM1.
     const FLASH_SIZE: u32 = 512 * 1024;

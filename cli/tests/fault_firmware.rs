@@ -2,7 +2,7 @@ use std::path::Path;
 use std::process::{Command, Output};
 
 fn run(elf: &Path, board: &str, script: &Path, timeout: &str, record: Option<&Path>) -> Output {
-    let mut command = Command::new(env!("CARGO_BIN_EXE_essiun"));
+    let mut command = Command::new(env!("CARGO_BIN_EXE_mimop"));
     command.args([
         "run",
         elf.to_str().unwrap(),
@@ -28,11 +28,11 @@ fn run(elf: &Path, board: &str, script: &Path, timeout: &str, record: Option<&Pa
 #[test]
 fn pico_crc_protocol_distinguishes_line_errors_from_corruption_and_replays() {
     let Some(firmware) =
-        essiun_testkit::firmware::build_c(env!("CARGO_MANIFEST_DIR"), "crc_uart_link")
+        mimop_testkit::firmware::build_c(env!("CARGO_MANIFEST_DIR"), "crc_uart_link")
     else {
         return;
     };
-    let dir = essiun_testkit::scratch::ScratchDir::new("crc-uart-fault");
+    let dir = mimop_testkit::scratch::ScratchDir::new("crc-uart-fault");
     let elf = dir.path().join("crc_uart_link.elf");
     let input = dir.path().join("input.toml");
     let record = dir.path().join("record.toml");
@@ -65,11 +65,11 @@ fn pico_crc_protocol_distinguishes_line_errors_from_corruption_and_replays() {
 #[test]
 fn uno_watchdog_recovers_guard_corruption_after_its_period_and_replays() {
     let Some(firmware) =
-        essiun_testkit::firmware::build_avr_asm(env!("CARGO_MANIFEST_DIR"), "wdt_hang_recover")
+        mimop_testkit::firmware::build_avr_asm(env!("CARGO_MANIFEST_DIR"), "wdt_hang_recover")
     else {
         return;
     };
-    let dir = essiun_testkit::scratch::ScratchDir::new("avr-wdt-guard");
+    let dir = mimop_testkit::scratch::ScratchDir::new("avr-wdt-guard");
     let elf = dir.path().join("wdt_hang_recover.elf");
     let input = dir.path().join("input.toml");
     let record = dir.path().join("record.toml");

@@ -1,9 +1,9 @@
 //! FreeRTOS ARM_CM33_NTZ integration on RP2350 virtual time.
-use essiun_core::time::Tick;
-use essiun_rp2350::leniency::Leniency;
-use essiun_rp2350::system::Rp2350System;
-use essiun_testkit::firmware::build_rp2350_freertos;
-use essiun_testkit::firmware_pins::{KnownBuild, check};
+use mimop_core::time::Tick;
+use mimop_rp2350::leniency::Leniency;
+use mimop_rp2350::system::Rp2350System;
+use mimop_testkit::firmware::build_rp2350_freertos;
+use mimop_testkit::firmware_pins::{KnownBuild, check};
 use object::{Object, ObjectSymbol};
 use std::sync::OnceLock;
 
@@ -243,7 +243,7 @@ struct Snapshot {
 }
 
 fn snapshot(sys: &Rp2350System, heap: (u32, u32)) -> Snapshot {
-    let essiun_rp2350::system::CpuCore::Arm(st) = &sys.core0 else {
+    let mimop_rp2350::system::CpuCore::Arm(st) = &sys.core0 else {
         panic!("ARM core")
     };
     let r = &st.reg;
@@ -329,7 +329,7 @@ fn discover(elf: &[u8]) -> Brackets {
         let next_systick = sys.scs0.systick.next_fire();
         let sleeping = sys.is_wfi_sleeping(0);
         let ipsr = match &sys.core0 {
-            essiun_rp2350::system::CpuCore::Arm(st) => st.reg.exception_number,
+            mimop_rp2350::system::CpuCore::Arm(st) => st.reg.exception_number,
             _ => unreachable!(),
         };
         sys.step_one();
@@ -339,7 +339,7 @@ fn discover(elf: &[u8]) -> Brackets {
             edge = Some(tick);
         }
         let next_ipsr = match &sys.core0 {
-            essiun_rp2350::system::CpuCore::Arm(st) => st.reg.exception_number,
+            mimop_rp2350::system::CpuCore::Arm(st) => st.reg.exception_number,
             _ => unreachable!(),
         };
         if ipsr == 0 && next_ipsr == 16 && timer0.is_none() {
@@ -494,7 +494,7 @@ fn replay(elf: &[u8], mode: ReplayMode, brackets: &Brackets) -> Replay {
                 out.tick_edges
                     .push((tick, word(&sys, marker::TICK_EDGES + count as u32 - 1)));
             }
-            let essiun_rp2350::system::CpuCore::Arm(st) = &sys.core0 else {
+            let mimop_rp2350::system::CpuCore::Arm(st) = &sys.core0 else {
                 unreachable!()
             };
             if st.reg.exception_number == 0 && st.reg.control() & 2 != 0 {

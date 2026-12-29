@@ -10,7 +10,7 @@ use crate::tbman::Tbman;
 use crate::vreg::Vreg;
 use crate::watchdog::Watchdog;
 use crate::xosc::Xosc;
-use essiun_peripheral_ip::dw_apb_ssi::XipReadiness;
+use mimop_peripheral_ip::dw_apb_ssi::XipReadiness;
 
 pub(super) fn read_timed(
     periph: &mut Peripherals,

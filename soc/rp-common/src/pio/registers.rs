@@ -11,7 +11,7 @@
 /// (they are outside the normal APB alias range 0x40000000-0x50200000).
 ///
 /// Reference: RP2040 Datasheet §3.7; RP2350 Datasheet §11.7.
-use essiun_core::time::Tick;
+use mimop_core::time::Tick;
 
 use crate::write_kind::WriteKind;
 
@@ -616,7 +616,7 @@ mod tests {
     use super::super::{RP2040_PIO_MAP, RP2350_PIO_MAP};
     use super::*;
     use crate::write_kind::WriteKind;
-    use essiun_core::time::Tick;
+    use mimop_core::time::Tick;
 
     // Test-only aliases for the RP2040 INTR/IRQ* offsets. The PIO impl
     // resolves these through `PioBlock::regmap`, but the tests below

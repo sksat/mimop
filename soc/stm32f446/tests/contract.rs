@@ -1,10 +1,10 @@
-use essiun_core::{
+use mimop_core::{
     board::MmioPolicy,
     state::{SaveState, StateError},
     time::Tick,
 };
-use essiun_stm32f411::system::Stm32f411System;
-use essiun_stm32f446::{
+use mimop_stm32f411::system::Stm32f411System;
+use mimop_stm32f446::{
     af::Signal::{Rx, Tx},
     chip::{F4Chip, Stm32f446 as Chip},
     gpio::PortId::{A, B},
@@ -189,7 +189,7 @@ fn power_sequence() {
 
 fn clock(hse: bool, mhz: u32, vos: u32, overdrive: bool, ws: u32) -> System {
     let mut s = boot(hse.then_some(8_000_000), 0x6008); // str r0, [r1]
-    s.set_op_limit_policy(essiun_core::board::OpLimitPolicy::Strict);
+    s.set_op_limit_policy(mimop_core::board::OpLimitPolicy::Strict);
     s.cpu_write32(RCC + 0x40, 1 << 28).unwrap();
     let scale = vos << 14;
     s.cpu_write32(PWR, scale).unwrap();
@@ -318,17 +318,17 @@ fn state_identity_and_roundtrip() {
     let f411 = other.save_state().unwrap();
     assert!(
         matches!(s.restore_state(&f411), Err(StateError::IdMismatch { expected, .. })
-            if expected == "essiun-stm32f446")
+            if expected == "mimop-stm32f446")
     );
     assert!(
         matches!(other.restore_state(&bytes), Err(StateError::IdMismatch { actual, .. })
-            if actual == "essiun-stm32f446")
+            if actual == "mimop-stm32f446")
     );
 }
 
 #[test]
 fn hello() {
-    let Some(elf) = essiun_testkit::firmware::build_m4_asm(env!("CARGO_MANIFEST_DIR"), "hello")
+    let Some(elf) = mimop_testkit::firmware::build_m4_asm(env!("CARGO_MANIFEST_DIR"), "hello")
     else {
         return;
     };

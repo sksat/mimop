@@ -74,6 +74,6 @@ void reset_handler(void) {
     PIO0_CTRL = 0x01;
 
     for (;;) {
-        pio_uart_puts("Hello from PIO UART TX on the essiun emulator!\r\n");
+        pio_uart_puts("Hello from PIO UART TX on the mimop emulator!\r\n");
     }
 }

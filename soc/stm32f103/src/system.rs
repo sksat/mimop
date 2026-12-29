@@ -15,19 +15,19 @@ use crate::{
     i2c::{I2cDeviceModel, I2cId, I2cPort},
     spi::{SpiDeviceModel, SpiId, SpiPort},
 };
-use essiun_core::lenient_mmio::{LenientBus, LenientMmio};
-use essiun_core::{
+use mimop_core::lenient_mmio::{LenientBus, LenientMmio};
+use mimop_core::{
     board::{FaultPolicy, MmioPolicy, OpLimitPolicy},
     bus::{BusAccessor, BusError},
     time::Tick,
 };
-use essiun_cortex_m::mainline::{
+use mimop_cortex_m::mainline::{
     decode_cache::InsnFlags,
     execute::{CpuError, FusedState},
     fetch_policy::DirectFetch,
     state::ExecMode,
 };
-use essiun_stm32_mainline::{
+use mimop_stm32_mainline::{
     path_counters::PathCounters,
     system::{self, Exit},
 };
@@ -35,7 +35,7 @@ use essiun_stm32_mainline::{
 /// Single-core STM32F103 machine.
 pub struct Stm32f103System {
     cpu: CpuState,
-    debug: essiun_core::debug::DebugState,
+    debug: mimop_core::debug::DebugState,
     cache: DecodeCache,
     bus: Stm32f103Bus,
     lenient_mmio: Option<Box<LenientMmio>>,
@@ -50,7 +50,7 @@ pub struct Stm32f103System {
     boundary_dirty: bool,
     poll_ff_backoff: Backoff,
     op_limit_policy: OpLimitPolicy,
-    op_limit_warnings: essiun_core::op_limits::OpLimitRecorder,
+    op_limit_warnings: mimop_core::op_limits::OpLimitRecorder,
 }
 impl Stm32f103System {
     /// Instance connection bypasses AF checks. Optional GPIO CS is active low.
@@ -95,9 +95,9 @@ impl Stm32f103System {
         core: u8,
         reg: &str,
         xor: u32,
-    ) -> Result<(), essiun_core::board_io::InputError> {
-        use essiun_core::board_io::InputError;
-        let mask = essiun_core::fault::register_xor_mask(reg, false)
+    ) -> Result<(), mimop_core::board_io::InputError> {
+        use mimop_core::board_io::InputError;
+        let mask = mimop_core::fault::register_xor_mask(reg, false)
             .ok_or_else(|| InputError::InvalidArgument(format!("register {reg}")))?;
         if core != 0 || xor == 0 || xor & !mask != 0 {
             return Err(InputError::InvalidArgument(format!(
@@ -133,8 +133,8 @@ impl Stm32f103System {
         &mut self,
         addr: u64,
         xor: u8,
-    ) -> Result<(), essiun_core::board_io::InputError> {
-        use essiun_core::board_io::InputError;
+    ) -> Result<(), mimop_core::board_io::InputError> {
+        use mimop_core::board_io::InputError;
         if xor == 0
             || addr < 0x0800_0000
             || addr - 0x0800_0000 >= u64::from(crate::memory_map::FLASH_SIZE)
@@ -163,9 +163,9 @@ impl Stm32f103System {
         &mut self,
         addr: u64,
         xor: u8,
-    ) -> Result<(), essiun_core::board_io::InputError> {
-        use essiun_core::board_io::InputError;
-        use essiun_core::bus::BusAccessor;
+    ) -> Result<(), mimop_core::board_io::InputError> {
+        use mimop_core::board_io::InputError;
+        use mimop_core::bus::BusAccessor;
         if !(Self::SRAM_FAULT_BASE..Self::SRAM_FAULT_BASE + Self::SRAM_FAULT_LEN).contains(&addr)
             || xor == 0
         {
@@ -313,7 +313,7 @@ impl Stm32f103System {
             || self.cpu.wfe_requested
             || self.cpu.sev_requested
             || (self.cpu.mode() == ExecMode::Handler
-                && essiun_cortex_m::mainline::exc_return::is_exc_return(self.cpu.pc()));
+                && mimop_cortex_m::mainline::exc_return::is_exc_return(self.cpu.pc()));
         self.tick = Tick(self.tick.0 + 1);
         self.executed += 1;
         let exit = result.is_err() || control_exit;
@@ -547,7 +547,7 @@ impl Stm32f103System {
     fn retry_unmapped_step(
         &mut self,
         pc: u32,
-    ) -> Result<(), CpuError<essiun_cortex_m::mainline::CortexM3>> {
+    ) -> Result<(), CpuError<mimop_cortex_m::mainline::CortexM3>> {
         let privileged = self.cpu.mode() == ExecMode::Handler || self.cpu.control() & 1 == 0;
         let mut inner = CpuBus::new(&mut self.bus, &mut self.scs, privileged);
         inner.tick = Tick(self.tick.0 - 1);
@@ -575,9 +575,9 @@ impl Stm32f103System {
     #[inline(never)]
     fn retry_unmapped_error(
         &mut self,
-        error: CpuError<essiun_cortex_m::mainline::CortexM3>,
+        error: CpuError<mimop_cortex_m::mainline::CortexM3>,
         pc: u32,
-    ) -> Result<(), CpuError<essiun_cortex_m::mainline::CortexM3>> {
+    ) -> Result<(), CpuError<mimop_cortex_m::mainline::CortexM3>> {
         if matches!(&error, CpuError::BusError(BusError::Unmapped { .. }))
             && self.lenient_mmio.is_some()
         {
@@ -590,7 +590,7 @@ impl Stm32f103System {
     #[cold]
     fn handle_exit(
         &mut self,
-        result: Result<(), CpuError<essiun_cortex_m::mainline::CortexM3>>,
+        result: Result<(), CpuError<mimop_cortex_m::mainline::CortexM3>>,
         pc: u32,
     ) {
         if let Err(error) = result
@@ -618,7 +618,7 @@ impl Stm32f103System {
             return;
         }
         if self.cpu.mode() == ExecMode::Handler
-            && essiun_cortex_m::mainline::exc_return::is_exc_return(self.cpu.pc())
+            && mimop_cortex_m::mainline::exc_return::is_exc_return(self.cpu.pc())
         {
             if let Err(reason) =
                 exception::return_from(&mut self.cpu, &mut self.bus, &mut self.scs, pc)
@@ -808,7 +808,7 @@ impl Stm32f103System {
         port: crate::gpio::PortId,
         pin: usize,
         data: u16,
-        error: essiun_core::fault::UartLineError,
+        error: mimop_core::fault::UartLineError,
         at: Tick,
     ) -> bool {
         self.boundary_dirty = true;
@@ -896,8 +896,8 @@ fn fresh_cpu() -> CpuState {
 
 impl Stm32f103System {
     /// Capture state at a public execution boundary.
-    pub fn to_state(&self) -> Result<crate::state::Stm32f103State, essiun_core::state::StateError> {
-        use essiun_core::state::StateError;
+    pub fn to_state(&self) -> Result<crate::state::Stm32f103State, mimop_core::state::StateError> {
+        use mimop_core::state::StateError;
         let Self {
             cpu,
             debug: _, // Host session survives restores but is never serialized.
@@ -943,8 +943,8 @@ impl Stm32f103System {
     /// Validate architectural state before rebuilding the derived pad routing.
     pub fn from_state(
         mut state: crate::state::Stm32f103State,
-    ) -> Result<Self, essiun_core::state::StateError> {
-        use essiun_core::state::RestoreState;
+    ) -> Result<Self, mimop_core::state::StateError> {
+        use mimop_core::state::RestoreState;
         state.validate_restored()?;
         state.rebuild_caches();
         let mut system = Self::new(state.hse_hz);
@@ -970,25 +970,25 @@ impl Stm32f103System {
         system.sleep = state.sleep;
         system.op_limit_policy = state.op_limit_policy;
         system.op_limit_warnings =
-            essiun_core::op_limits::OpLimitRecorder::from_state(state.op_limit_warnings);
+            mimop_core::op_limits::OpLimitRecorder::from_state(state.op_limit_warnings);
         system.boundary_dirty = true;
         Ok(system)
     }
 
     /// Fork architectural state; host pad edge recording starts disabled in the copy.
-    pub fn fork(&self) -> Result<Self, essiun_core::state::StateError> {
+    pub fn fork(&self) -> Result<Self, mimop_core::state::StateError> {
         Self::from_state(self.to_state()?)
     }
 }
 
-impl essiun_core::state::SaveState for Stm32f103System {
+impl mimop_core::state::SaveState for Stm32f103System {
     fn save_state_with(
         &self,
-        codec: essiun_core::state::StateCodec,
-    ) -> Result<Vec<u8>, essiun_core::state::StateError> {
-        essiun_core::state::encode_state_with(
-            essiun_core::state::StateMeta {
-                id: "essiun-stm32f103",
+        codec: mimop_core::state::StateCodec,
+    ) -> Result<Vec<u8>, mimop_core::state::StateError> {
+        mimop_core::state::encode_state_with(
+            mimop_core::state::StateMeta {
+                id: "mimop-stm32f103",
                 variant: &[],
                 schema_version: crate::state::STM32F103_STATE_SCHEMA_VERSION,
                 firmware_fingerprint: None,
@@ -997,10 +997,10 @@ impl essiun_core::state::SaveState for Stm32f103System {
             codec,
         )
     }
-    fn restore_state(&mut self, bytes: &[u8]) -> Result<(), essiun_core::state::StateError> {
-        let (_, state) = essiun_core::state::decode_state(
+    fn restore_state(&mut self, bytes: &[u8]) -> Result<(), mimop_core::state::StateError> {
+        let (_, state) = mimop_core::state::decode_state(
             bytes,
-            "essiun-stm32f103",
+            "mimop-stm32f103",
             crate::state::STM32F103_STATE_SCHEMA_VERSION,
         )?;
         let mut restored = Self::from_state(state)?;

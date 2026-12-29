@@ -1,6 +1,6 @@
-use essiun_core::{board::BoardSystem, time::Tick};
-use essiun_nucleo_h743zi2::NucleoH753ziSystem;
-use essiun_testkit::firmware::build_h753_embassy_crypto;
+use mimop_core::{board::BoardSystem, time::Tick};
+use mimop_nucleo_h743zi2::NucleoH753ziSystem;
+use mimop_testkit::firmware::build_h753_embassy_crypto;
 
 #[test]
 fn embassy_crypto() {

@@ -1,6 +1,6 @@
 //! Small dependency-free profiling loop. Usage: step_loop WORKLOAD --steps N.
-use essiun_core::bus::MockBus;
-use essiun_hazard3::{DecodeCache, Hart, Hazard3Config};
+use mimop_core::bus::MockBus;
+use mimop_hazard3::{DecodeCache, Hart, Hazard3Config};
 fn main() {
     let args: Vec<String> = std::env::args().collect();
     if args.iter().any(|arg| arg == "--list") {

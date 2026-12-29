@@ -275,8 +275,8 @@ impl I2cPort {
     }
 }
 
-impl essiun_core::state::RestoreState for I2cPort {
-    fn validate_restored(&self) -> Result<(), essiun_core::state::StateError> {
+impl mimop_core::state::RestoreState for I2cPort {
+    fn validate_restored(&self) -> Result<(), mimop_core::state::StateError> {
         let valid = self.devices.iter().all(|d| {
             d.address() < 128
                 && match d {
@@ -312,7 +312,7 @@ impl essiun_core::state::RestoreState for I2cPort {
         {
             Ok(())
         } else {
-            Err(essiun_core::state::StateError::InvalidState(
+            Err(mimop_core::state::StateError::InvalidState(
                 "I2C port state".into(),
             ))
         }
@@ -326,7 +326,7 @@ mod tests {
 
     #[test]
     fn lost_link_aborts_page_even_if_restored_before_stop() {
-        use essiun_core::state::RestoreState;
+        use mimop_core::state::RestoreState;
         let mut p = I2cPort::default();
         p.attach_routed(
             I2cDeviceModel::eeprom24(80, 256, 8, 1),

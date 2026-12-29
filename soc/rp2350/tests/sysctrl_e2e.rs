@@ -1,9 +1,9 @@
-use essiun_core::assert_dsl::MemWidth;
-use essiun_core::time::Tick;
-use essiun_rp_common::write_kind::WriteKind;
-use essiun_rp2350::leniency::Leniency;
-use essiun_rp2350::sysctrl;
-use essiun_rp2350::system::{CpuCore, Rp2350System};
+use mimop_core::assert_dsl::MemWidth;
+use mimop_core::time::Tick;
+use mimop_rp_common::write_kind::WriteKind;
+use mimop_rp2350::leniency::Leniency;
+use mimop_rp2350::sysctrl;
+use mimop_rp2350::system::{CpuCore, Rp2350System};
 
 const BASE: u32 = 0x2000_0000;
 
@@ -107,9 +107,9 @@ fn tick_rate_leniency_tracks_timer_generator_rate() {
 #[test]
 fn sdk_style_thumb_firmware_completes_clock_startup() {
     let Some(elf) =
-        essiun_testkit::firmware::build_m33_asm(env!("CARGO_MANIFEST_DIR"), "sysctrl_sdk")
+        mimop_testkit::firmware::build_m33_asm(env!("CARGO_MANIFEST_DIR"), "sysctrl_sdk")
     else {
-        essiun_testkit::toolchain::require_toolchain_or_skip(
+        mimop_testkit::toolchain::require_toolchain_or_skip(
             "arm-none-eabi toolchain not available",
         );
         return;
@@ -214,7 +214,7 @@ fn sdk_system_clock_sequence_reaches_uart() {
     sys.periph.uart0.write(0x02c, 0x60);
     sys.periph.uart0.write(0x030, 0x301);
     assert_eq!(sys.periph.uart0.rx_frame_ticks(), Some(160));
-    let mut snapshots = essiun_rp2350::snapshot::SnapshotRecorder::new();
+    let mut snapshots = mimop_rp2350::snapshot::SnapshotRecorder::new();
     snapshots.capture(&sys, "clocked");
     assert_eq!(
         snapshots.find_first("clocked").unwrap().sysctrl,

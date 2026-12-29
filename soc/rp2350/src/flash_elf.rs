@@ -1,7 +1,7 @@
 //! Flash-only ELF loading for execution through the RP2350 mask ROM.
 
-use essiun_rp_common::bus::SimpleBus;
-use essiun_rp_common::elf::{ElfError, ElfLoadResult};
+use mimop_rp_common::bus::SimpleBus;
+use mimop_rp_common::elf::{ElfError, ElfLoadResult};
 use object::LittleEndian;
 use object::elf::{FileHeader32, PT_LOAD};
 use object::read::elf::{FileHeader, ProgramHeader};

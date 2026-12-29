@@ -200,7 +200,7 @@ impl Rp2040System {
         if p.rom_flash {
             p.sio.gpio_hi_in = p.qspi.hi_in(p.bootsel);
             self.bus.set_xip_gate(
-                p.qspi.readiness() == essiun_peripheral_ip::dw_apb_ssi::XipReadiness::Ready,
+                p.qspi.readiness() == mimop_peripheral_ip::dw_apb_ssi::XipReadiness::Ready,
             );
         }
         if domains & (1 << 16) != 0 {
@@ -256,8 +256,8 @@ impl Rp2040System {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use essiun_core::arm::core_debug::dhcsr;
-    use essiun_core::bus::BusAccessor;
+    use mimop_core::arm::core_debug::dhcsr;
+    use mimop_core::bus::BusAccessor;
 
     #[test]
     fn watchdog_keeps_debug_domain_but_run_pin_clears_it() {

@@ -1,6 +1,6 @@
 mod common;
 use common::*;
-use essiun_core::{
+use mimop_core::{
     board_io::{BoardInput, BoardSignals},
     state::SaveState,
 };

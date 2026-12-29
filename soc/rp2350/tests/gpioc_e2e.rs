@@ -12,7 +12,7 @@
 //!   halfwords come from `arm-none-eabi-as -mcpu=cortex-m33 -mthumb` on the
 //!   mnemonic in the adjacent comment.
 
-use essiun_rp2350::system::{CpuCore, Rp2350System};
+use mimop_rp2350::system::{CpuCore, Rp2350System};
 
 const CODE_BASE: u32 = 0x2000_0000;
 const CPACR_OFFSET: u32 = 0xD88; // SCS offset of CPACR (0xE000_ED88)
@@ -22,20 +22,20 @@ const DONE: u32 = 0x600D_600D;
 
 fn build(name: &str) -> Option<Vec<u8>> {
     if name == "gpioc_ops" {
-        essiun_testkit::firmware::build_pico_sdk_rp2350_firmware(env!("CARGO_MANIFEST_DIR"), name)
+        mimop_testkit::firmware::build_pico_sdk_rp2350_firmware(env!("CARGO_MANIFEST_DIR"), name)
     } else {
-        essiun_testkit::firmware::build_m33_asm(env!("CARGO_MANIFEST_DIR"), name)
+        mimop_testkit::firmware::build_m33_asm(env!("CARGO_MANIFEST_DIR"), name)
     }
 }
 
-fn arm(sys: &Rp2350System) -> &essiun_rp2350::cpu::CpuState {
+fn arm(sys: &Rp2350System) -> &mimop_rp2350::cpu::CpuState {
     let CpuCore::Arm(state) = &sys.core0 else {
         unreachable!("core0 is ARM")
     };
     state
 }
 
-fn arm_mut(sys: &mut Rp2350System) -> &mut essiun_rp2350::cpu::CpuState {
+fn arm_mut(sys: &mut Rp2350System) -> &mut mimop_rp2350::cpu::CpuState {
     let CpuCore::Arm(state) = &mut sys.core0 else {
         unreachable!("core0 is ARM")
     };
@@ -271,11 +271,11 @@ fn reserved_gpioc_opcode_faults_as_undefined() {
     assert!(!sys.step_one(), "INVSTATE in HardFault locks up");
     let lockup = sys.lockup().expect("structured lockup reason");
     assert_eq!(lockup.active_exception, 3);
-    assert_eq!(lockup.cause, essiun_rp2350::sysexc::FaultCause::InvState);
+    assert_eq!(lockup.cause, mimop_rp2350::sysexc::FaultCause::InvState);
     let cfsr = sys.scs0.cfsr();
     assert_eq!(
         cfsr,
-        essiun_rp2350::scs::cfsr::UNDEFINSTR | essiun_rp2350::scs::cfsr::INVSTATE
+        mimop_rp2350::scs::cfsr::UNDEFINSTR | mimop_rp2350::scs::cfsr::INVSTATE
     );
     let reason = sys.halt_reason().unwrap_or("");
     assert!(reason.contains("lockup"), "got: {reason}");

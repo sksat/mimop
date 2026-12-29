@@ -1,7 +1,7 @@
-use essiun_arduino_uno::ArduinoUnoSystem;
-use essiun_core::board::{BoardControl, UartRxAccept};
-use essiun_core::fault::UartLineError;
-use essiun_core::state::SaveState;
+use mimop_arduino_uno::ArduinoUnoSystem;
+use mimop_core::board::{BoardControl, UartRxAccept};
+use mimop_core::fault::UartLineError;
+use mimop_core::state::SaveState;
 
 #[test]
 fn noise_is_an_unsupported_line_error() {

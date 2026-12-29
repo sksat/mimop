@@ -1,4 +1,4 @@
-//! ST Nucleo-F411RE board profile for the essiun STM32F411 emulator.
+//! ST Nucleo-F411RE board profile for the mimop STM32F411 emulator.
 //!
 //! Fixed wiring (UM1724): LD2 on PA5 (active high), B1 on PC13 (active low,
 //! external pull-up), and the ST-LINK VCP on USART2 PA2 (TX) / PA3 (RX)
@@ -10,22 +10,22 @@
 //! are left out of the board input and signal APIs.
 mod devices;
 pub mod state;
-use essiun_core::bus_device::{BusDeviceInfo, BusDeviceSpec};
-use essiun_peripheral_ip::bus_wiring::PinWiring;
+use mimop_core::bus_device::{BusDeviceInfo, BusDeviceSpec};
+use mimop_peripheral_ip::bus_wiring::PinWiring;
 
-use essiun_core::assert_dsl::MemWidth;
-use essiun_core::board::{
+use mimop_core::assert_dsl::MemWidth;
+use mimop_core::board::{
     BoardControl, BoardSystem, FaultPolicy, GpioSnapshot, LedStates, LoadResult, UartRxAccept,
 };
-use essiun_core::board_io::{
+use mimop_core::board_io::{
     BoardInput, BoardSignals, GpioDrive, InputCapabilities, InputError, UartLineConfig, UartParity,
 };
-use essiun_core::rtt_poller::{RttCapability, RttMemory, RttScanRange};
-use essiun_core::time::Tick;
-use essiun_stm32f411::chip::{F4Chip, Stm32f411};
-use essiun_stm32f411::gpio::{PortId, reg as gpio_reg};
-use essiun_stm32f411::usart::{UsartId, bit as usart_bit, reg as usart_reg};
-use essiun_stm32f411::{
+use mimop_core::rtt_poller::{RttCapability, RttMemory, RttScanRange};
+use mimop_core::time::Tick;
+use mimop_stm32f411::chip::{F4Chip, Stm32f411};
+use mimop_stm32f411::gpio::{PortId, reg as gpio_reg};
+use mimop_stm32f411::usart::{UsartId, bit as usart_bit, reg as usart_reg};
+use mimop_stm32f411::{
     i2c::{I2cDeviceModel, I2cId, I2cPort},
     spi::{SpiDeviceModel, SpiId, SpiPort},
     system::Stm32f4System,
@@ -88,7 +88,7 @@ impl<B: NucleoProfile> Nucleo64F4<B> {
     }
 
     const RTT_RANGE: RttScanRange = RttScanRange {
-        sram_base: essiun_stm32f411::memory_map::SRAM_BASE,
+        sram_base: mimop_stm32f411::memory_map::SRAM_BASE,
         sram_size: B::Chip::SRAM_SIZE,
     };
 
@@ -156,7 +156,7 @@ impl<B: NucleoProfile> Nucleo64F4<B> {
         }
     }
     /// Capture a side-effect-free SoC state view.
-    pub fn snapshot(&self) -> essiun_stm32f411::snapshot::Stm32f4Snapshot<B::Chip> {
+    pub fn snapshot(&self) -> mimop_stm32f411::snapshot::Stm32f4Snapshot<B::Chip> {
         self.system.snapshot()
     }
     /// LD2 is active high on PA5 (UM1724).
@@ -219,7 +219,7 @@ impl<B: NucleoProfile> BoardSystem for Nucleo64F4<B> {
         self.system.set_op_limit_policy(op_limit_policy);
         self.next_rx_start = 0;
         let loaded = self.system.load_elf(data).map_err(|e| e.to_string())?;
-        self.firmware_fingerprint = Some(essiun_core::state::firmware_fingerprint(data));
+        self.firmware_fingerprint = Some(mimop_core::state::firmware_fingerprint(data));
         self.apply_inputs();
         Ok(LoadResult {
             segments_loaded: loaded.segments_loaded,
@@ -233,7 +233,7 @@ impl<B: NucleoProfile> BoardSystem for Nucleo64F4<B> {
 
     fn step_one_observed(
         &mut self,
-        obs: &mut dyn essiun_core::exec_observe::ExecObserver,
+        obs: &mut dyn mimop_core::exec_observe::ExecObserver,
     ) -> Result<bool, String> {
         Ok(self.system.step_one_observed(obs))
     }
@@ -308,7 +308,7 @@ impl<B: NucleoProfile> BoardSystem for Nucleo64F4<B> {
     fn board_name(&self) -> &'static str {
         B::ID
     }
-    fn cpu_registers(&self) -> Box<dyn essiun_core::board::Registers> {
+    fn cpu_registers(&self) -> Box<dyn mimop_core::board::Registers> {
         Box::new(self.system.cpu().reg.clone())
     }
     fn read_memory(&self, addr: u64, width: MemWidth) -> Option<u64> {
@@ -323,21 +323,21 @@ impl<B: NucleoProfile> BoardSystem for Nucleo64F4<B> {
         self.system.set_fault_policy(policy);
         Ok(())
     }
-    fn set_mmio_policy(&mut self, policy: essiun_core::board::MmioPolicy) -> Result<(), String> {
+    fn set_mmio_policy(&mut self, policy: mimop_core::board::MmioPolicy) -> Result<(), String> {
         self.system.set_mmio_policy(policy);
         Ok(())
     }
-    fn mmio_policy(&self) -> Option<essiun_core::board::MmioPolicy> {
+    fn mmio_policy(&self) -> Option<mimop_core::board::MmioPolicy> {
         Some(self.system.mmio_policy())
     }
     fn set_op_limit_policy(
         &mut self,
-        policy: essiun_core::board::OpLimitPolicy,
+        policy: mimop_core::board::OpLimitPolicy,
     ) -> Result<(), String> {
         self.system.set_op_limit_policy(policy);
         Ok(())
     }
-    fn op_limit_policy(&self) -> Option<essiun_core::board::OpLimitPolicy> {
+    fn op_limit_policy(&self) -> Option<mimop_core::board::OpLimitPolicy> {
         Some(self.system.op_limit_policy())
     }
     fn op_limit_warnings(&self) -> Vec<String> {
@@ -404,7 +404,7 @@ impl<B: NucleoProfile> BoardControl for Nucleo64F4<B> {
         &mut self,
         index: u8,
         byte: u8,
-        error: essiun_core::fault::UartLineError,
+        error: mimop_core::fault::UartLineError,
     ) -> UartRxAccept {
         self.push_uart_rx_paced_with_error(index, byte, Some(error))
     }
@@ -414,7 +414,7 @@ impl<B: NucleoProfile> Nucleo64F4<B> {
         &mut self,
         index: u8,
         byte: u8,
-        error: Option<essiun_core::fault::UartLineError>,
+        error: Option<mimop_core::fault::UartLineError>,
     ) -> UartRxAccept {
         if index != 0 {
             return UartRxAccept::UnknownPort;
@@ -461,16 +461,16 @@ impl<B: NucleoProfile> BoardInput for Nucleo64F4<B> {
     fn bus_devices(&self) -> Vec<BusDeviceInfo> {
         self.wired_info()
     }
-    fn fault_capabilities(&self) -> essiun_core::fault::FaultCapabilities {
-        use essiun_core::fault::UartLineError::{Break, Framing, Noise, Parity};
-        essiun_core::fault::FaultCapabilities {
-            registers: vec![(0, essiun_core::fault::arm_register_names())],
-            flash: vec![essiun_core::fault::MemRegion {
+    fn fault_capabilities(&self) -> mimop_core::fault::FaultCapabilities {
+        use mimop_core::fault::UartLineError::{Break, Framing, Noise, Parity};
+        mimop_core::fault::FaultCapabilities {
+            registers: vec![(0, mimop_core::fault::arm_register_names())],
+            flash: vec![mimop_core::fault::MemRegion {
                 name: "FLASH".into(),
                 base: 0x0800_0000,
                 len: 512 * 1024,
             }],
-            sram: vec![essiun_core::fault::MemRegion {
+            sram: vec![mimop_core::fault::MemRegion {
                 name: "SRAM".into(),
                 base: Stm32f4System::<B::Chip>::SRAM_FAULT_BASE,
                 len: Stm32f4System::<B::Chip>::SRAM_FAULT_LEN,
@@ -482,19 +482,19 @@ impl<B: NucleoProfile> BoardInput for Nucleo64F4<B> {
     }
     fn inject_fault(
         &mut self,
-        fault: &essiun_core::fault::Fault,
-    ) -> Result<(), essiun_core::board_io::InputError> {
+        fault: &mimop_core::fault::Fault,
+    ) -> Result<(), mimop_core::board_io::InputError> {
         match fault {
-            essiun_core::fault::Fault::RegXor { core, reg, xor } => {
+            mimop_core::fault::Fault::RegXor { core, reg, xor } => {
                 self.system.inject_reg_xor(*core, reg, *xor)
             }
-            essiun_core::fault::Fault::FlashXor { addr, xor } => {
+            mimop_core::fault::Fault::FlashXor { addr, xor } => {
                 self.system.inject_flash_xor(*addr, *xor)
             }
-            essiun_core::fault::Fault::SramXor { addr, xor } => {
+            mimop_core::fault::Fault::SramXor { addr, xor } => {
                 self.system.inject_sram_xor(*addr, *xor)
             }
-            _ => Err(essiun_core::board_io::InputError::Unsupported(
+            _ => Err(mimop_core::board_io::InputError::Unsupported(
                 fault.kind_name().into(),
             )),
         }
@@ -661,7 +661,7 @@ mod rtt_tests {
 #[cfg(test)]
 mod mmio_tests {
     use super::*;
-    use essiun_core::board::MmioPolicy;
+    use mimop_core::board::MmioPolicy;
 
     #[test]
     fn board_forwards_mmio_policy_and_warning_records() {

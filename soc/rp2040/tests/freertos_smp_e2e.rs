@@ -1,9 +1,9 @@
 //! Upstream FreeRTOS RP2040 SMP port on deterministic virtual time.
-use essiun_core::state::SaveState;
-use essiun_core::time::Tick;
-use essiun_rp2040::system::Rp2040System;
-use essiun_testkit::firmware::{M0Project, build_m0_project};
-use essiun_testkit::firmware_pins::{KnownBuild, check};
+use mimop_core::state::SaveState;
+use mimop_core::time::Tick;
+use mimop_rp2040::system::Rp2040System;
+use mimop_testkit::firmware::{M0Project, build_m0_project};
+use mimop_testkit::firmware_pins::{KnownBuild, check};
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 use std::time::Instant;
@@ -49,7 +49,7 @@ fn firmware() -> Option<&'static Vec<u8>> {
             let old = root.join("tests/firmware-freertos");
             let kernel = root.join("../../third_party/freertos-kernel");
             if !kernel.join("tasks.c").exists() {
-                essiun_testkit::toolchain::require_toolchain_or_skip(
+                mimop_testkit::toolchain::require_toolchain_or_skip(
                     "FreeRTOS-Kernel submodule not initialised; run \
                      `git submodule update --init third_party/freertos-kernel`",
                 );

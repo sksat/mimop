@@ -1,6 +1,6 @@
-use essiun_core::{board::BoardSystem, board_io::BoardInput, time::Tick};
-use essiun_nucleo_f411re::NucleoF411reSystem;
-use essiun_stm32f411::{gpio::PortId, snapshot::Stm32f411Snapshot, usart::TxFrame};
+use mimop_core::{board::BoardSystem, board_io::BoardInput, time::Tick};
+use mimop_nucleo_f411re::NucleoF411reSystem;
+use mimop_stm32f411::{gpio::PortId, snapshot::Stm32f411Snapshot, usart::TxFrame};
 
 fn run(elf: &[u8], chunk: Option<u64>) -> (Stm32f411Snapshot, Vec<TxFrame>, [u32; 4], u64, u64) {
     let mut board = NucleoF411reSystem::new();
@@ -42,7 +42,7 @@ fn run(elf: &[u8], chunk: Option<u64>) -> (Stm32f411Snapshot, Vec<TxFrame>, [u32
 
 #[test]
 fn adc_dma_scan_poll_and_uart_are_partition_invariant() {
-    let Some(elf) = essiun_testkit::firmware::build_m4_asm(env!("CARGO_MANIFEST_DIR"), "adc_demo")
+    let Some(elf) = mimop_testkit::firmware::build_m4_asm(env!("CARGO_MANIFEST_DIR"), "adc_demo")
     else {
         return;
     };

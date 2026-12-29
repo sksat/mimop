@@ -12,7 +12,7 @@
 //!
 //! Each test loads a fixture from `tests/fixtures/firmware_signature/`,
 //! builds the corresponding AVR assembly under `tests/firmware/` via
-//! `essiun_testkit::firmware::build_avr_asm` (clang `--target=avr` +
+//! `mimop_testkit::firmware::build_avr_asm` (clang `--target=avr` +
 //! `avr-ld`), runs it on a freshly constructed `Atmega328pSystem`, and
 //! evaluates the fixture's `[[assertion]]` list against a
 //! `BoardAssertContext`. Each fixture pins one composition pattern; the
@@ -21,20 +21,20 @@
 
 use std::path::PathBuf;
 
-use essiun_atmega328p::system::Atmega328pSystem;
-use essiun_core::board::{BoardSystem, GpioSnapshot, LedStates, LoadResult, Registers};
-use essiun_core::time::Tick;
-use essiun_testkit::firmware_fixture::{
+use mimop_atmega328p::system::Atmega328pSystem;
+use mimop_core::board::{BoardSystem, GpioSnapshot, LedStates, LoadResult, Registers};
+use mimop_core::time::Tick;
+use mimop_testkit::firmware_fixture::{
     BoardAssertContext, FixtureFile, evaluate_all, parse_assertions,
 };
 
 /// `BoardSystem` implementation for raw `Atmega328pSystem` so test
 /// bodies can reuse the testkit's fixture runner without pulling in
-/// the `essiun-arduino-uno` board crate (which would create a cyclic
+/// the `mimop-arduino-uno` board crate (which would create a cyclic
 /// dev-dependency: arduino-uno depends on atmega328p).
 struct RawAtmega328p(Atmega328pSystem);
 
-impl essiun_core::board_io::BoardInput for RawAtmega328p {}
+impl mimop_core::board_io::BoardInput for RawAtmega328p {}
 
 impl BoardSystem for RawAtmega328p {
     fn load_elf(&mut self, data: &[u8]) -> Result<LoadResult, String> {
@@ -107,7 +107,7 @@ impl BoardSystem for RawAtmega328p {
         Box::new(self.0.cpu.clone())
     }
 
-    fn read_memory(&self, addr: u64, width: essiun_core::assert_dsl::MemWidth) -> Option<u64> {
+    fn read_memory(&self, addr: u64, width: mimop_core::assert_dsl::MemWidth) -> Option<u64> {
         self.0.read_memory_u64(addr, width)
     }
 }
@@ -121,7 +121,7 @@ fn fixture_path(name: &str) -> PathBuf {
 }
 
 fn build_firmware(name: &str) -> Option<Vec<u8>> {
-    essiun_testkit::firmware::build_avr_asm(env!("CARGO_MANIFEST_DIR"), name)
+    mimop_testkit::firmware::build_avr_asm(env!("CARGO_MANIFEST_DIR"), name)
 }
 
 /// Run a fixture through the assertion runner:
@@ -139,7 +139,7 @@ fn run_fixture(name: &str) {
     let elf_data = match build_firmware(&fixture.firmware) {
         Some(d) => d,
         None => {
-            essiun_testkit::toolchain::require_toolchain_or_skip(&format!(
+            mimop_testkit::toolchain::require_toolchain_or_skip(&format!(
                 "{name}: clang --target=avr / avr-ld not available"
             ));
             return;
@@ -150,7 +150,7 @@ fn run_fixture(name: &str) {
     BoardSystem::load_elf(&mut board, &elf_data)
         .unwrap_or_else(|e| panic!("{name}: load_elf failed: {e}"));
 
-    essiun_testkit::firmware_fixture::run_board_per_fixture(&mut board, &fixture)
+    mimop_testkit::firmware_fixture::run_board_per_fixture(&mut board, &fixture)
         .unwrap_or_else(|e| panic!("{name}: {e}"));
 
     let ctx = BoardAssertContext::new(&board);

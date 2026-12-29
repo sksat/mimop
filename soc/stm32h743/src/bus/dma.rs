@@ -1,7 +1,7 @@
 //! RM0433 Rev 9 §2.1 Table 3 pp.104–105, §17.3.1 Table 123 p.696.
 //! Serial requests are levels. Timer requests last one DMA pass.
 use super::*;
-use essiun_st_ip::dma::{self, Dma, DmaPort, DmaPortError, DmaStart, bit, reg};
+use mimop_st_ip::dma::{self, Dma, DmaPort, DmaPortError, DmaStart, bit, reg};
 
 pub(crate) const IRQS: [usize; 16] = [
     11, 12, 13, 14, 15, 16, 17, 47, 56, 57, 58, 59, 60, 68, 69, 70,
@@ -10,7 +10,7 @@ pub(crate) const IRQS: [usize; 16] = [
 // stm32-metapac 21 STM32H743ZI. TIM4_CH4 and TIM15_CH2 have no line.
 fn timer(request: u8) -> Option<(TimId, u8)> {
     use TimId::*;
-    use essiun_st_ip::tim::dma_request::{CC1, UP};
+    use mimop_st_ip::tim::dma_request::{CC1, UP};
     Some(match request {
         11..=14 => (Tim1, 1 << (request - 10)),
         15 => (Tim1, UP),

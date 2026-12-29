@@ -1,5 +1,5 @@
 mod support;
-use essiun_hazard3::{DecodeCache, Hart, Hazard3Config};
+use mimop_hazard3::{DecodeCache, Hart, Hazard3Config};
 use std::{path::Path, process::Command};
 const RISCV_TESTS_COMMIT: &str = "9117a35d5a906a1380d50d4d6b87be5e6d29be82";
 // Not toolchain-gated: these ISA cases need features this Hazard3 configuration lacks.
@@ -34,14 +34,14 @@ fn rtl_compatible_source(name: &str, source: &str) -> String {
 }
 #[test]
 fn riscv_tests() {
-    let override_root = std::env::var("ESSIUN_RISCV_TESTS_DIR").ok();
+    let override_root = std::env::var("MIMOP_RISCV_TESTS_DIR").ok();
     let root = Path::new(
         override_root
             .as_deref()
             .unwrap_or(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/riscv-tests")),
     );
     if !(root.join("isa/rv32ui/add.S").exists() && root.join("env/p/riscv_test.h").exists()) {
-        essiun_testkit::toolchain::require_toolchain_or_skip(&format!(
+        mimop_testkit::toolchain::require_toolchain_or_skip(&format!(
             "riscv-tests checkout missing at {} (expected {RISCV_TESTS_COMMIT}); \
              run `git submodule update --init --recursive cpu/hazard3/tests/riscv-tests`",
             root.display()
@@ -84,12 +84,12 @@ fn riscv_tests() {
             .output()
             .is_ok_and(|o| o.status.success())
     {
-        essiun_testkit::toolchain::require_toolchain_or_skip(
+        mimop_testkit::toolchain::require_toolchain_or_skip(
             "missing clang riscv32 target or ld.lld",
         );
         return;
     }
-    let temp = essiun_testkit::scratch::ScratchDir::new("riscv");
+    let temp = mimop_testkit::scratch::ScratchDir::new("riscv");
     let mut passed = 0;
     let mut skipped = 0;
     let mut failed = Vec::new();

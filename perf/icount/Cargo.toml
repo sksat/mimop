@@ -1,5 +1,5 @@
 [package]
-name = "essiun-icount"
+name = "mimop-icount"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -11,17 +11,17 @@ readme.workspace = true
 publish = false
 
 [dependencies]
-essiun-core = { path = "../../core" }
-essiun-rp2040 = { path = "../../soc/rp2040" }
-essiun-rp2350 = { path = "../../soc/rp2350" }
-essiun-stm32g071 = { path = "../../soc/stm32g071" }
-essiun-stm32l476 = { path = "../../soc/stm32l476" }
-essiun-stm32f103 = { path = "../../soc/stm32f103" }
-essiun-stm32f411 = { path = "../../soc/stm32f411" }
-essiun-stm32f446 = { path = "../../soc/stm32f446" }
-essiun-stm32h743 = { path = "../../soc/stm32h743" }
-essiun-atmega328p = { path = "../../soc/atmega328p" }
-essiun-testkit = { path = "../../testkit" }
+mimop-core = { path = "../../core" }
+mimop-rp2040 = { path = "../../soc/rp2040" }
+mimop-rp2350 = { path = "../../soc/rp2350" }
+mimop-stm32g071 = { path = "../../soc/stm32g071" }
+mimop-stm32l476 = { path = "../../soc/stm32l476" }
+mimop-stm32f103 = { path = "../../soc/stm32f103" }
+mimop-stm32f411 = { path = "../../soc/stm32f411" }
+mimop-stm32f446 = { path = "../../soc/stm32f446" }
+mimop-stm32h743 = { path = "../../soc/stm32h743" }
+mimop-atmega328p = { path = "../../soc/atmega328p" }
+mimop-testkit = { path = "../../testkit" }
 serde = { workspace = true }
 serde_json = { workspace = true }
 toml = { workspace = true }

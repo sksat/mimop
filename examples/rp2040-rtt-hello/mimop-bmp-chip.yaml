@@ -1,17 +1,17 @@
-# Custom chip definition for essiun RP2040 emulator.
+# Custom chip definition for mimop RP2040 emulator.
 # No flash algorithm — firmware is loaded directly via ELF.
 # No vendor sequence — avoids RP2040 multidrop DP access during reset.
 #
-# Usage: probe-rs run --chip-description-path rp2040/essiun-rp2040.yaml --chip essiun-rp2040 ...
+# Usage: probe-rs run --chip-description-path rp2040/mimop-rp2040.yaml --chip mimop-rp2040 ...
 
-name: essiun-rp2040
+name: mimop-rp2040
 manufacturer:
   id: 0x3b
   cc: 0x04
 generated_from_pack: false
 pack_file_release: null
 variants:
-- name: essiun-rp2040
+- name: mimop-rp2040
   cores:
   - name: core0
     type: armv6m

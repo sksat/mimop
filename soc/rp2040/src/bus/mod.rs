@@ -1,10 +1,10 @@
 // Memory/bus primitives shared across the RP family (X-B1).
-pub use essiun_rp_common::bus::{MemoryMap, SimpleBus};
-pub use essiun_rp_common::memory;
-pub use essiun_rp_common::memory::FlatMemory;
-pub use essiun_rp_common::write_kind::{self, WriteKind};
+pub use mimop_rp_common::bus::{MemoryMap, SimpleBus};
+pub use mimop_rp_common::memory;
+pub use mimop_rp_common::memory::FlatMemory;
+pub use mimop_rp_common::write_kind::{self, WriteKind};
 
-use essiun_core::bus::{BusAccessor, BusError};
+use mimop_core::bus::{BusAccessor, BusError};
 
 /// Bus master identifier for RP2040.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]

@@ -3,8 +3,8 @@ use crate::{
     dma_map::{self, Request::*},
     usart::reg::{RDR, TDR},
 };
-use essiun_core::bus::AccessWidth;
-use essiun_st_ip::{
+use mimop_core::bus::AccessWidth;
+use mimop_st_ip::{
     dma_channel::{self, ChannelDmaPort, DmaPortError, DmaStart, bit::*, reg::*},
     dma_cselr::OFFSET,
 };

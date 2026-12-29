@@ -1,5 +1,5 @@
 [package]
-name = "essiun-atmega328p"
+name = "mimop-atmega328p"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -8,8 +8,8 @@ authors.workspace = true
 repository.workspace = true
 homepage.workspace = true
 readme.workspace = true
-documentation = "https://docs.rs/essiun-atmega328p"
-description = "ATmega328P (AVR) SoC emulator for the essiun microcontroller emulator"
+documentation = "https://docs.rs/mimop-atmega328p"
+description = "ATmega328P (AVR) SoC emulator for the mimop microcontroller emulator"
 keywords = ["avr", "atmega328p", "arduino", "emulator", "embedded"]
 categories = ["emulators", "embedded"]
 # Ship the library sources only. Tests, benches and fixtures stay in the
@@ -20,9 +20,9 @@ include = ["/src/**/*.rs", "/Cargo.toml", "/README.md", "/LICENSE"]
 
 [dependencies]
 serde = { workspace = true }
-essiun-core = { path = "../../core", version = "0.1.0" }
+mimop-core = { path = "../../core", version = "0.1.0" }
 object = { version = "0.38", default-features = false, features = ["read", "elf"] }
 
 [dev-dependencies]
-essiun-testkit = { path = "../../testkit" }
+mimop-testkit = { path = "../../testkit" }
 proptest = { workspace = true }

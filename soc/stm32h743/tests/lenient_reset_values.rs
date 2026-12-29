@@ -5,7 +5,7 @@ fn generated_table_matches_pinned_svd() {
     let repo = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     let sdk = repo.join("third_party/pico-sdk");
     let svd = repo.join("third_party/cmsis-svd-stm32");
-    let required = std::env::var("ESSIUN_REQUIRE_SVD").as_deref() == Ok("1");
+    let required = std::env::var("MIMOP_REQUIRE_SVD").as_deref() == Ok("1");
     if !required
         && ["STM32H743.svd", "STM32H753.svd"]
             .iter()
@@ -44,14 +44,14 @@ fn generated_table_matches_pinned_svd() {
 
 #[test]
 fn crypto_windows_are_h753_only() {
-    use essiun_stm32h743::{Part, system::Stm32h743System};
+    use mimop_stm32h743::{Part, system::Stm32h743System};
     for part in [Part::H743, Part::H753] {
         let mut sys = Stm32h743System::with_part(part, None);
         assert_eq!(sys.cpu_read32(0x48021400).is_ok(), part == Part::H753);
         let a = 0x48021000;
         assert_eq!(sys.cpu_read32(a).is_ok(), part == Part::H753);
         assert_eq!(part.decode(a), None);
-        sys.set_mmio_policy(essiun_core::board::MmioPolicy::Lenient);
+        sys.set_mmio_policy(mimop_core::board::MmioPolicy::Lenient);
         assert_eq!(sys.cpu_read32(a).is_ok(), part == Part::H753);
     }
 }

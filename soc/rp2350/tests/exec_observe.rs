@@ -1,7 +1,7 @@
-use essiun_core::board::FaultPolicy;
-use essiun_core::exec_observe::{ExecEvent, NoObserver, RecordingObserver};
-use essiun_core::state::SaveState;
-use essiun_rp2350::system::{CpuCore, Rp2350System};
+use mimop_core::board::FaultPolicy;
+use mimop_core::exec_observe::{ExecEvent, NoObserver, RecordingObserver};
+use mimop_core::state::SaveState;
+use mimop_rp2350::system::{CpuCore, Rp2350System};
 
 const BASE: u32 = 0x2000_0100;
 
@@ -233,11 +233,11 @@ fn watchdog_reset_discards_both_selected_core_stacks() {
     sys.periph
         .sysctrl
         .psm
-        .write(8, 1 << 23, essiun_rp_common::write_kind::WriteKind::Normal);
+        .write(8, 1 << 23, mimop_rp_common::write_kind::WriteKind::Normal);
     sys.periph.sysctrl.watchdog.write(
         0,
         1 << 31,
-        essiun_rp_common::write_kind::WriteKind::Normal,
+        mimop_rp_common::write_kind::WriteKind::Normal,
         0,
     );
     let mut obs = RecordingObserver::default();

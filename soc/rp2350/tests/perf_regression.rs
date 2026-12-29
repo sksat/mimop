@@ -3,17 +3,17 @@
 //! fast-forwarding and the fused block cache. Batch tests compare
 //! `run_until` with `step_one` on the same workload. The block cache
 //! overflow gate compares two working sets under `run_until` alone.
-//! Set `ESSIUN_PERF_RATIO_ONLY=1` to report host-dependent steps/sec floors
+//! Set `MIMOP_PERF_RATIO_ONLY=1` to report host-dependent steps/sec floors
 //! without enforcing them. Release ratio and gain gates still apply.
 //!
 //! `blink_sio` itself has no gate here: `perf/icount` measures both drivers.
 //! Its Ir comparison (0.5%) only warns in CI today; only its path guards block.
 
-use essiun_core::time::Tick;
-use essiun_rp_common::pio::block::PioBlock;
-use essiun_rp2350::mpu::{ctrl, reg};
-use essiun_rp2350::system::{CpuCore, Rp2350System};
-use essiun_testkit::firmware;
+use mimop_core::time::Tick;
+use mimop_rp_common::pio::block::PioBlock;
+use mimop_rp2350::mpu::{ctrl, reg};
+use mimop_rp2350::system::{CpuCore, Rp2350System};
+use mimop_testkit::firmware;
 use std::sync::{LazyLock, Mutex, MutexGuard};
 use std::time::Instant;
 
@@ -98,7 +98,7 @@ fn measure_step_one_pair(
 }
 
 fn ratio_only() -> bool {
-    std::env::var("ESSIUN_PERF_RATIO_ONLY").as_deref() == Ok("1")
+    std::env::var("MIMOP_PERF_RATIO_ONLY").as_deref() == Ok("1")
 }
 
 /// Debug builds are ~20x slower; relax the floor accordingly (same policy
@@ -154,7 +154,7 @@ fn blink_sio_with_mpu(elf: &[u8], setup: MpuSetup) -> Rp2350System {
 fn throughput_blink_sio_mpu_enabled_2m() {
     let _serial = serialize_perf_test();
     let Some(elf) = BLINK_SIO_ELF.as_ref() else {
-        essiun_testkit::toolchain::require_toolchain_or_skip(
+        mimop_testkit::toolchain::require_toolchain_or_skip(
             "arm-none-eabi toolchain not available",
         );
         return;
@@ -291,7 +291,7 @@ fn perf_block_cache_overflow() {
 fn create_aliasing_blocks_system(thrash: bool) -> Rp2350System {
     const N: u32 = 1023;
     let a = 0x2000_0000u32;
-    let b = a + 2 * essiun_rp2350::cpu::decode_cache::ENTRIES as u32;
+    let b = a + 2 * mimop_rp2350::cpu::decode_cache::ENTRIES as u32;
     let mut sys = Rp2350System::new();
     for (base, op, next) in [
         (a, 0x3001u16, b),
@@ -378,7 +378,7 @@ fn measure_elf_sps(elf: &[u8], steps: u64, batched: bool) -> f64 {
 fn batch_gain_dualcore_idle() {
     let _serial = serialize_perf_test();
     let Some(elf) = DUALCORE_IDLE_ELF.as_ref() else {
-        essiun_testkit::toolchain::require_toolchain_or_skip(
+        mimop_testkit::toolchain::require_toolchain_or_skip(
             "arm-none-eabi toolchain not available",
         );
         return;
@@ -404,7 +404,7 @@ fn batch_gain_dualcore_idle() {
 fn batch_gain_arith_loop() {
     let _serial = serialize_perf_test();
     let Some(elf) = ARITH_LOOP_ELF.as_ref() else {
-        essiun_testkit::toolchain::require_toolchain_or_skip(
+        mimop_testkit::toolchain::require_toolchain_or_skip(
             "arm-none-eabi toolchain not available",
         );
         return;

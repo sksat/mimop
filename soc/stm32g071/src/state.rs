@@ -1,11 +1,11 @@
 use crate::bus::Stm32g071Bus;
-use essiun_core::{
+use mimop_core::{
     board::{FaultPolicy, OpLimitPolicy},
     lenient_mmio::LenientMmioState,
     op_limits::OpLimitState,
     time::Tick,
 };
-use essiun_cortex_m::v6m::{CortexM0Plus, CpuState, pmsav6::Pmsa, scs::Scs};
+use mimop_cortex_m::v6m::{CortexM0Plus, CpuState, pmsav6::Pmsa, scs::Scs};
 
 pub const STM32G071_STATE_SCHEMA_VERSION: u32 = 7;
 

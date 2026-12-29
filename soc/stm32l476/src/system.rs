@@ -14,19 +14,19 @@ use crate::{
     scs::Scs,
     sleep::{SleepKind, SleepState},
 };
-use essiun_core::lenient_mmio::{LenientBus, LenientMmio};
-use essiun_core::{
+use mimop_core::lenient_mmio::{LenientBus, LenientMmio};
+use mimop_core::{
     board::{FaultPolicy, MmioPolicy, OpLimitPolicy},
     bus::{BusAccessor, BusError},
     time::Tick,
 };
-use essiun_cortex_m::mainline::{
+use mimop_cortex_m::mainline::{
     decode_cache::InsnFlags,
     execute::{CpuError, FusedState},
     fetch_policy::DirectFetch,
     state::ExecMode,
 };
-use essiun_stm32_mainline::{
+use mimop_stm32_mainline::{
     cpu_bus::{AccessContext, CpuView},
     path_counters::PathCounters,
     system::{self, Exit},
@@ -35,7 +35,7 @@ use essiun_stm32_mainline::{
 /// Single-core STM32L476 machine.
 pub struct Stm32l476System {
     cpu: CpuState,
-    debug: essiun_core::debug::DebugState,
+    debug: mimop_core::debug::DebugState,
     cache: DecodeCache,
     bus: Stm32l476Bus,
     lenient_mmio: Option<Box<LenientMmio>>,
@@ -50,7 +50,7 @@ pub struct Stm32l476System {
     boundary_dirty: bool,
     poll_ff_backoff: Backoff,
     op_limit_policy: OpLimitPolicy,
-    op_limit_warnings: essiun_core::op_limits::OpLimitRecorder,
+    op_limit_warnings: mimop_core::op_limits::OpLimitRecorder,
 }
 impl Stm32l476System {
     /// Create a machine with the board LSE presence flag.
@@ -183,7 +183,7 @@ impl Stm32l476System {
             || self.cpu.wfe_requested
             || self.cpu.sev_requested
             || (self.cpu.mode() == ExecMode::Handler
-                && essiun_cortex_m::mainline::exc_return::is_exc_return(self.cpu.pc()));
+                && mimop_cortex_m::mainline::exc_return::is_exc_return(self.cpu.pc()));
         self.tick = Tick(self.tick.0 + 1);
         self.executed += 1;
         let exit = result.is_err() || control_exit;
@@ -494,7 +494,7 @@ impl Stm32l476System {
     fn retry_unmapped_step<const CHECK: bool>(
         &mut self,
         pc: u32,
-    ) -> Result<(), CpuError<essiun_cortex_m::mainline::CortexM4F>> {
+    ) -> Result<(), CpuError<mimop_cortex_m::mainline::CortexM4F>> {
         let context = AccessContext::current::<CHECK, _>(&self.cpu, &self.scs);
         let mut inner = CpuView::<_, CHECK, _>::new(&mut self.bus, &mut self.scs, context);
         inner.tick = Tick(self.tick.0 - 1);
@@ -522,9 +522,9 @@ impl Stm32l476System {
     #[inline(never)]
     fn retry_unmapped_error(
         &mut self,
-        error: CpuError<essiun_cortex_m::mainline::CortexM4F>,
+        error: CpuError<mimop_cortex_m::mainline::CortexM4F>,
         pc: u32,
-    ) -> Result<(), CpuError<essiun_cortex_m::mainline::CortexM4F>> {
+    ) -> Result<(), CpuError<mimop_cortex_m::mainline::CortexM4F>> {
         if matches!(&error, CpuError::BusError(BusError::Unmapped { .. }))
             && self.lenient_mmio.is_some()
         {
@@ -541,7 +541,7 @@ impl Stm32l476System {
     #[cold]
     fn handle_exit(
         &mut self,
-        result: Result<(), CpuError<essiun_cortex_m::mainline::CortexM4F>>,
+        result: Result<(), CpuError<mimop_cortex_m::mainline::CortexM4F>>,
         pc: u32,
     ) {
         if let Err(error) = result
@@ -563,7 +563,7 @@ impl Stm32l476System {
             // As on F411, unimplemented PPB registers
             // are silicon gaps, never eligible for lenient peripheral storage.
             if let Some(reason) =
-                system::silicon_halt(&error, pc, essiun_stm32_mainline::scs::unmodelled_m4_ppb)
+                system::silicon_halt(&error, pc, mimop_stm32_mainline::scs::unmodelled_m4_ppb)
             {
                 self.halt = Some(reason);
                 return;
@@ -585,7 +585,7 @@ impl Stm32l476System {
             return;
         }
         if self.cpu.mode() == ExecMode::Handler
-            && essiun_cortex_m::mainline::exc_return::is_exc_return(self.cpu.pc())
+            && mimop_cortex_m::mainline::exc_return::is_exc_return(self.cpu.pc())
         {
             if let Err(reason) =
                 exception::return_from(&mut self.cpu, &mut self.bus, &mut self.scs, pc)
@@ -660,7 +660,7 @@ mod tests {
 
     #[test]
     fn pending_bus_halt_round_trips() {
-        use essiun_core::state::SaveState;
+        use mimop_core::state::SaveState;
 
         let mut source = Stm32l476System::new(false);
         source

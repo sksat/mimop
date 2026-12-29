@@ -1,4 +1,4 @@
-use essiun_stm32f103::{gpio::PortId, system::Stm32f103System as System};
+use mimop_stm32f103::{gpio::PortId, system::Stm32f103System as System};
 mod common;
 #[path = "../../../peripheral-ip/st/tests/common/timer_dma.rs"]
 mod contract;
@@ -35,11 +35,11 @@ fn shared_request() {
     let mut s = setup(false, MEM + 16);
     s.cpu_write32(0x4000040c, 1 << 11).unwrap();
     s.cpu_write32(0x40000414, 8).unwrap();
-    s.run_until(essiun_core::time::Tick(1));
+    s.run_until(mimop_core::time::Tick(1));
     assert_eq!(s.cpu_read32(MEM + 16), Ok(3));
     s.cpu_write32(0x4000000c, 256).unwrap();
     s.cpu_write32(0x40000014, 1).unwrap();
-    s.run_until(essiun_core::time::Tick(2));
+    s.run_until(mimop_core::time::Tick(2));
     assert_eq!(s.cpu_read32(MEM + 16), Ok(1));
 }
 #[test]
@@ -64,7 +64,7 @@ fn memory_copy_cannot_target_timer_registers() {
     ] {
         s.cpu_write32(a, v).unwrap();
     }
-    s.run_until(essiun_core::time::Tick(1));
+    s.run_until(mimop_core::time::Tick(1));
     assert_eq!(s.cpu_read32(0x40000034), Ok(0));
     assert_ne!(s.cpu_read32(STATUS).unwrap() & (8 << 4), 0);
 }
@@ -87,7 +87,7 @@ fn tim1_ch2_requests_channel_3() {
     ] {
         s.cpu_write32(a, v).unwrap();
     }
-    s.run_until(essiun_core::time::Tick(2));
+    s.run_until(mimop_core::time::Tick(2));
     assert!(s.halt_reason().is_none(), "{:?}", s.halt_reason());
     assert_eq!(s.cpu_read32(MEM + 16), Ok(7));
 }

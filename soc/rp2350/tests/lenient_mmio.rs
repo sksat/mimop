@@ -1,12 +1,12 @@
 //! Opt-in lenient MMIO on RP2350: real APB/AHB slaves that the model does
 //! not decode act as plain registers, while address holes keep faulting.
 
-use essiun_core::board::{FaultPolicy, MmioPolicy};
-use essiun_core::time::Tick;
-use essiun_rp_common::write_kind::WriteKind;
-use essiun_rp2350::cpu::CpuState;
-use essiun_rp2350::leniency::Leniency;
-use essiun_rp2350::system::{CpuCore, Rp2350System};
+use mimop_core::board::{FaultPolicy, MmioPolicy};
+use mimop_core::time::Tick;
+use mimop_rp_common::write_kind::WriteKind;
+use mimop_rp2350::cpu::CpuState;
+use mimop_rp2350::leniency::Leniency;
+use mimop_rp2350::system::{CpuCore, Rp2350System};
 
 const PC: u32 = 0x2000_0000;
 /// `TBMAN_BASE` in pico-sdk `addressmap.h`: an APB slave with no model.
@@ -420,7 +420,7 @@ fn watchdog_reset_restores_documented_values_but_keeps_policy_and_warnings() {
     assert_eq!(read32(&mut sys, TBMAN), 1);
     assert_eq!(sys.lenient_mmio_warnings().len(), 1);
     assert_eq!(sys.mmio_policy(), MmioPolicy::Lenient);
-    use essiun_core::state::SaveState;
+    use mimop_core::state::SaveState;
     let bytes = sys.save_state().unwrap();
     let mut restored = system(MmioPolicy::Strict);
     restored.restore_state(&bytes).unwrap();
@@ -558,7 +558,7 @@ fn switching_policy_back_to_strict_restores_the_original_halt() {
 
 #[test]
 fn lenient_state_round_trips_and_forks() {
-    use essiun_core::state::SaveState;
+    use mimop_core::state::SaveState;
     let mut sys = system(MmioPolicy::Lenient);
     let before_warning = sys.save_state().unwrap();
     let mut early_restored = system(MmioPolicy::Strict);
@@ -581,7 +581,7 @@ fn lenient_state_round_trips_and_forks() {
 
 #[test]
 fn lenient_saved_run_matches_uninterrupted_run() {
-    use essiun_core::state::SaveState;
+    use mimop_core::state::SaveState;
     let mut uninterrupted = lenient_equivalence_system_arm();
     let mut split = lenient_equivalence_system_arm();
     uninterrupted.run_until(Tick(20));
@@ -603,7 +603,7 @@ fn lenient_saved_run_matches_uninterrupted_run() {
 
 #[test]
 fn strict_state_restores_as_strict() {
-    use essiun_core::state::SaveState;
+    use mimop_core::state::SaveState;
     let strict = system(MmioPolicy::Strict);
     let bytes = strict.save_state().unwrap();
     let mut restored = system(MmioPolicy::Lenient);

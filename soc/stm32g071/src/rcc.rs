@@ -1,5 +1,5 @@
 //! STM32G0 clock tree and gates (RM0444 RCC chapter).
-use essiun_st_ip::merge;
+use mimop_st_ip::merge;
 
 pub mod reg {
     pub const CR: u32 = 0;

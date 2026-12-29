@@ -36,7 +36,7 @@
 //!   cycles): if `(INT + FRAC/256 + 1)` is smaller than 96, the model paces at
 //!   96 cycles (the converter cannot be over-run).
 
-use essiun_core::time::Tick;
+use mimop_core::time::Tick;
 
 /// ADC clock frequency (Hz). `clk_adc` is nominally 48 MHz on RP2040.
 const ADC_CLK_HZ: u64 = 48_000_000;
@@ -708,12 +708,12 @@ impl Adc {
     }
 }
 
-impl essiun_core::state::RestoreState for Adc {
-    fn validate_restored(&self) -> Result<(), essiun_core::state::StateError> {
+impl mimop_core::state::RestoreState for Adc {
+    fn validate_restored(&self) -> Result<(), mimop_core::state::StateError> {
         if self.valid_saved_state() {
             Ok(())
         } else {
-            Err(essiun_core::state::StateError::InvalidState(
+            Err(mimop_core::state::StateError::InvalidState(
                 "Adc state".into(),
             ))
         }

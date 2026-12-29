@@ -20,7 +20,7 @@ pub struct Nvic<const N: usize> {
     // A whole-NVIC restore can drop latches without a clear call, so any
     // future restore path must set this conservatively.
     latch_dropped: bool,
-    #[serde(with = "essiun_core::state::array")]
+    #[serde(with = "mimop_core::state::array")]
     priority: [u8; N], // 2-bit priority per IRQ (stored in upper 2 bits of byte)
     vtor: u32,
 }

@@ -1,6 +1,6 @@
-use essiun_core::time::Tick;
-use essiun_rp2350::bootrom::{BootMode, BootRom, ROM_SIZE};
-use essiun_rp2350::system::{CpuCore, Rp2350System};
+use mimop_core::time::Tick;
+use mimop_rp2350::bootrom::{BootMode, BootRom, ROM_SIZE};
+use mimop_rp2350::system::{CpuCore, Rp2350System};
 
 fn system_with_store(address: u32, value: u32) -> Rp2350System {
     let mut rom = vec![0; ROM_SIZE];
@@ -42,7 +42,7 @@ fn programming_and_glitch_halts_are_visible_in_step_and_batch() {
             stepped.periph.sysctrl.rom.glitch.write(
                 0,
                 0,
-                essiun_rp_common::write_kind::WriteKind::Normal,
+                mimop_rp_common::write_kind::WriteKind::Normal,
             );
         }
         for _ in 0..10 {
@@ -57,7 +57,7 @@ fn programming_and_glitch_halts_are_visible_in_step_and_batch() {
             batched.periph.sysctrl.rom.glitch.write(
                 0,
                 0,
-                essiun_rp_common::write_kind::WriteKind::Normal,
+                mimop_rp_common::write_kind::WriteKind::Normal,
             );
         }
         batched.run_until(Tick(10));

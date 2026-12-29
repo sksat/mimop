@@ -3,8 +3,8 @@
 use super::{
     IC_DATA_CMD, MmioRegion, Peripherals, SPI_DR_OFFSET, WriteKind, i2c_offset_has_read_side_effect,
 };
-use essiun_core::time::Tick;
-use essiun_peripheral_ip::{dw_apb_i2c::I2c, pl022::Spi};
+use mimop_core::time::Tick;
+use mimop_peripheral_ip::{dw_apb_i2c::I2c, pl022::Spi};
 
 impl Peripherals {
     fn spi_mut(&mut self, index: usize) -> &mut Spi {
@@ -109,7 +109,7 @@ impl Peripherals {
                     value
                 } else {
                     write_kind.apply(
-                        self.adc.debug_read(offset) & !essiun_rp_common::adc::w1c_mask(offset),
+                        self.adc.debug_read(offset) & !mimop_rp_common::adc::w1c_mask(offset),
                         value,
                     )
                 };
@@ -196,7 +196,7 @@ impl Peripherals {
                     if offset == 0x0c {
                         0
                     } else {
-                        self.adc.debug_read(offset) & !essiun_rp_common::adc::w1c_mask(offset)
+                        self.adc.debug_read(offset) & !mimop_rp_common::adc::w1c_mask(offset)
                     }
                 }
                 MmioRegion::Pwm { offset, .. } => {

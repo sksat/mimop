@@ -71,7 +71,7 @@ impl Exti {
             [0x1000000, 0, 0xc0000],
         ];
         let bits = value & lanes & configurable;
-        let merge = |old, mask| essiun_st_ip::merge(old, value, lanes, mask);
+        let merge = |old, mask| mimop_st_ip::merge(old, value, lanes, mask);
         match reg {
             0 => b.rising = merge(b.rising, configurable),
             1 => b.falling = merge(b.falling, configurable),

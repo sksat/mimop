@@ -23,6 +23,6 @@ def test_round_trip(fprime_test_api):
     versions = [f"CdhCore.version.{name}" for name in ("FrameworkVersion", "ProjectVersion", "LibraryVersions")]
     command(api, "CdhCore.version.VERSION", ["ALL"], versions)
     command(api, "CdhCore.cmdDisp.CMD_NO_OP", [], ["CdhCore.cmdDisp.NoOpReceived"])
-    received = api.get_event_pred("CdhCore.cmdDisp.NoOpStringReceived", ["essiun"])
-    command(api, "CdhCore.cmdDisp.CMD_NO_OP_STRING", ["essiun"], [received])
+    received = api.get_event_pred("CdhCore.cmdDisp.NoOpStringReceived", ["mimop"])
+    command(api, "CdhCore.cmdDisp.CMD_NO_OP_STRING", ["mimop"], [received])
     assert api.await_telemetry("CdhCore.cmdDisp.CommandsDispatched", 3, start=0, timeout=30)

@@ -1,4 +1,4 @@
-use essiun_core::time::Tick;
+use mimop_core::time::Tick;
 use serde::{Deserialize, Serialize};
 
 mod mmd;

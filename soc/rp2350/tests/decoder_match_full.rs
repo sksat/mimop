@@ -10,17 +10,17 @@
 //!    and the hand-written decoder either both accept or both reject;
 //!    the explained (decoder-only) gap is snapshotted by `InsnKind`.
 
-use essiun_core::isa_spec::matcher::{
+use mimop_core::isa_spec::matcher::{
     CoverageGapReason, GapClass, MatchEntry, classify_gap_word, match_word, matches_any_prepared,
     prepare_matcher, validate_match_set, verify_match_entry_annotations,
 };
-use essiun_cortex_m::mainline::CortexM3;
-use essiun_rp2350::cpu::decode::{DecodedInsn, InsnKind, decode, is_32bit_prefix};
-use essiun_rp2350::cpu::dsp::DspInsn;
-use essiun_rp2350::cpu::mainline::decode_cache::decode_for;
-use essiun_rp2350::cpu::state::CpuState;
-use essiun_rp2350::cpu::{CortexM4F, Rp2350M33};
-use essiun_rp2350::isa_spec::*;
+use mimop_cortex_m::mainline::CortexM3;
+use mimop_rp2350::cpu::decode::{DecodedInsn, InsnKind, decode, is_32bit_prefix};
+use mimop_rp2350::cpu::dsp::DspInsn;
+use mimop_rp2350::cpu::mainline::decode_cache::decode_for;
+use mimop_rp2350::cpu::state::CpuState;
+use mimop_rp2350::cpu::{CortexM4F, Rp2350M33};
+use mimop_rp2350::isa_spec::*;
 
 /// Encoding classes from DDI 0553B.g C2.2.1/C2.2.2/C2.3 (load
 /// acquire/store release, TT, SG, BXNS/BLXNS, special-register moves,
@@ -194,7 +194,7 @@ fn all_rp2350_specs() -> Vec<MatchEntry<CpuState>> {
 #[test]
 #[ignore = "exhaustive sweep diagnostic; run with --release --ignored --nocapture"]
 fn thumb32_dataproc_gap_breakdown() {
-    use essiun_rp2350::cpu::decode::DataProcOp;
+    use mimop_rp2350::cpu::decode::DataProcOp;
     let all = all_rp2350_specs();
     let prepared = prepare_matcher(&all);
     let prefixes: Vec<u16> = (0u16..=0xFFFF).filter(|&hw| is_32bit_prefix(hw)).collect();
@@ -260,7 +260,7 @@ fn thumb32_dataproc_gap_breakdown() {
 #[test]
 #[ignore = "exhaustive sweep diagnostic; run with --release --ignored --nocapture"]
 fn thumb32_dataproc_reg_shift_gap() {
-    use essiun_rp2350::cpu::decode::{DataProcOp, ImmShift};
+    use mimop_rp2350::cpu::decode::{DataProcOp, ImmShift};
     let all = all_rp2350_specs();
     let prepared = prepare_matcher(&all);
     let prefixes: Vec<u16> = (0u16..=0xFFFF).filter(|&hw| is_32bit_prefix(hw)).collect();
@@ -463,7 +463,7 @@ fn thumb32_loadstore_offset_bisect() {
 ///
 /// Marked `#[ignore]`: the sweep takes ~1–2 min in release. Run it on
 /// demand or in nightly CI:
-///   `cargo test -p essiun-rp2350 --release --test decoder_match_full \
+///   `cargo test -p mimop-rp2350 --release --test decoder_match_full \
 ///        match_word_agrees_with_decoder_on_thumb32 -- --ignored --nocapture`
 #[test]
 #[ignore = "exhaustive ~402M-word Thumb-32 sweep; run with --release --ignored"]
@@ -943,9 +943,9 @@ fn full_match_set_is_unambiguous() {
 #[test]
 fn all_spec_names_are_unique() {
     let entries = all_rp2350_specs();
-    let specs: Vec<&essiun_core::isa_spec::InstructionSpec<CpuState>> =
+    let specs: Vec<&mimop_core::isa_spec::InstructionSpec<CpuState>> =
         entries.iter().map(|e| e.spec).collect();
-    let errors = essiun_core::isa_spec::spec_validator::validate_unique_spec_names(&specs);
+    let errors = mimop_core::isa_spec::spec_validator::validate_unique_spec_names(&specs);
     if errors.is_empty() {
         return;
     }
@@ -962,7 +962,7 @@ fn all_spec_names_are_unique() {
 fn all_entries_have_consistent_mask_pattern() {
     let entries = all_rp2350_specs();
     let errors =
-        essiun_core::isa_spec::spec_validator::validate_match_entry_mask_pattern_consistency(
+        mimop_core::isa_spec::spec_validator::validate_match_entry_mask_pattern_consistency(
             &entries,
         );
     if errors.is_empty() {

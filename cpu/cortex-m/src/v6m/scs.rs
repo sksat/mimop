@@ -624,7 +624,7 @@ fn mpu_fallback_only() {
 
 #[test]
 fn no_mpu_preserves_postcard_layout() {
-    use essiun_core::state::variant_bytes;
+    use mimop_core::state::variant_bytes;
     let scs = Scs::<32>::new(8, 19_999);
     assert_eq!(
         variant_bytes(&scs).unwrap(),

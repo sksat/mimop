@@ -18,7 +18,7 @@ pub struct Clocks {
 
 #[derive(serde::Serialize, serde::Deserialize, Debug, Clone)]
 pub struct Rcc {
-    #[serde(with = "essiun_core::state::array")]
+    #[serde(with = "mimop_core::state::array")]
     regs: [u32; 72],
     hse: Option<u32>,
     pub(crate) lse_hz: Option<u32>,
@@ -139,7 +139,7 @@ impl Rcc {
     ) -> Result<(), &'static str> {
         let offset = canonical(offset);
         let m = mask(offset).expect("decoded RCC register");
-        let mut value = essiun_st_ip::merge(self.reg(offset), v, lanes, m);
+        let mut value = mimop_st_ip::merge(self.reg(offset), v, lanes, m);
         if offset == CIER && value != 0 {
             return Err("RCC_CIER clock interrupts");
         }

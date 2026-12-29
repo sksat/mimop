@@ -1,5 +1,5 @@
-use essiun_core::state::{RestoreState, StateMeta, decode_state, encode_state};
-use essiun_peripheral_ip::{
+use mimop_core::state::{RestoreState, StateMeta, decode_state, encode_state};
+use mimop_peripheral_ip::{
     i2c_device::{I2cDeviceModel, I2cPort, I2cRoute},
     spi_device::{SpiDeviceModel, SpiLinks, SpiPort, SpiRoute},
 };

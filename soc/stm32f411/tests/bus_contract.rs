@@ -1,16 +1,16 @@
 fn route_pa2(bus: &mut Stm32f411Bus) {
-    use essiun_stm32f411::gpio::PortId;
+    use mimop_stm32f411::gpio::PortId;
     bus.write32(&(), m::RCC_BASE + 0x30, 1).unwrap();
     bus.write32(&(), m::GPIOA_BASE, 0xa800_0020).unwrap();
     bus.write32(&(), m::GPIOA_BASE + 0x20, 7 << 8).unwrap();
     assert!(bus.take_tx_on_pin(PortId::A, 2).is_empty());
 }
 
-use essiun_core::bus::BusAccessor;
-use essiun_stm32f411::{bus::Stm32f411Bus, memory_map as m};
+use mimop_core::bus::BusAccessor;
+use mimop_stm32f411::{bus::Stm32f411Bus, memory_map as m};
 #[test]
 fn gpio_reset_keeps_external_pc13_level() {
-    use essiun_stm32f411::gpio::{PortId, reg};
+    use mimop_stm32f411::gpio::{PortId, reg};
     let mut b = Stm32f411Bus::new(None);
     b.gpio_mut(PortId::C).set_external(13, Some(true));
     b.write32(&(), m::RCC_BASE + 0x30, 1 << 2).unwrap();
@@ -49,7 +49,7 @@ fn subword_sram_and_gpio_lanes() {
 
 #[test]
 fn usart_gate_and_apb_divider_from_rcc() {
-    use essiun_core::time::Tick;
+    use mimop_core::time::Tick;
 
     let mut b = Stm32f411Bus::new(None);
     route_pa2(&mut b);
@@ -62,15 +62,15 @@ fn usart_gate_and_apb_divider_from_rcc() {
     b.write32(&(), m::USART2_BASE + 4, 0x41).unwrap();
     b.set_now(Tick(400));
     assert_eq!(
-        b.take_tx_on_pin(essiun_stm32f411::gpio::PortId::A, 2)[0].end,
+        b.take_tx_on_pin(mimop_stm32f411::gpio::PortId::A, 2)[0].end,
         Tick(400)
     );
 }
 
 #[test]
 fn rcc_gate_stalls_queued_usart_tx() {
-    use essiun_core::time::Tick;
-    use essiun_stm32f411::usart::{bit, reg};
+    use mimop_core::time::Tick;
+    use mimop_stm32f411::usart::{bit, reg};
     let mut b = Stm32f411Bus::new(None);
     route_pa2(&mut b);
     b.write32(&(), m::RCC_BASE + 0x40, 1 << 17).unwrap();
@@ -86,7 +86,7 @@ fn rcc_gate_stalls_queued_usart_tx() {
     b.set_now(Tick(150));
     b.write32(&(), m::RCC_BASE + 0x40, 0).unwrap();
     b.set_now(Tick(300));
-    let completed = b.take_tx_on_pin(essiun_stm32f411::gpio::PortId::A, 2);
+    let completed = b.take_tx_on_pin(mimop_stm32f411::gpio::PortId::A, 2);
     assert_eq!(
         completed
             .iter()
@@ -98,15 +98,15 @@ fn rcc_gate_stalls_queued_usart_tx() {
     b.write32(&(), m::RCC_BASE + 0x40, 1 << 17).unwrap();
     b.set_now(Tick(400));
     assert_eq!(
-        b.take_tx_on_pin(essiun_stm32f411::gpio::PortId::A, 2)[0].end,
+        b.take_tx_on_pin(mimop_stm32f411::gpio::PortId::A, 2)[0].end,
         Tick(400)
     );
 }
 
 #[test]
 fn usart_dr_writes_require_data_lanes() {
-    use essiun_core::time::Tick;
-    use essiun_stm32f411::usart::{bit, reg};
+    use mimop_core::time::Tick;
+    use mimop_stm32f411::usart::{bit, reg};
 
     let mut b = Stm32f411Bus::new(None);
     route_pa2(&mut b);
@@ -128,20 +128,20 @@ fn usart_dr_writes_require_data_lanes() {
     b.write8(&(), dr, 0xa5).unwrap();
     b.set_now(Tick(220));
     assert_eq!(
-        b.take_tx_on_pin(essiun_stm32f411::gpio::PortId::A, 2)[0].data,
+        b.take_tx_on_pin(mimop_stm32f411::gpio::PortId::A, 2)[0].data,
         0xa5
     );
     b.write16(&(), dr, 0x1ab).unwrap();
     b.set_now(Tick(330));
     assert_eq!(
-        b.take_tx_on_pin(essiun_stm32f411::gpio::PortId::A, 2)[0].data,
+        b.take_tx_on_pin(mimop_stm32f411::gpio::PortId::A, 2)[0].data,
         0x1ab
     );
 }
 
 #[test]
 fn probe_matches_real_access_errors_for_all_widths() {
-    use essiun_core::bus::{AccessWidth, BusAccessKind};
+    use mimop_core::bus::{AccessWidth, BusAccessKind};
     for address in [
         0,
         m::FLASH_BASE,
@@ -202,7 +202,7 @@ fn reserved_mmio_offsets_read_zero_and_ignore_writes() {
 
 #[test]
 fn mutable_rcc_accessor_propagates_clock_changes() {
-    use essiun_core::time::Tick;
+    use mimop_core::time::Tick;
 
     let mut b = Stm32f411Bus::new(None);
     route_pa2(&mut b);
@@ -213,7 +213,7 @@ fn mutable_rcc_accessor_propagates_clock_changes() {
     b.write32(&(), m::USART2_BASE + 4, 0x41).unwrap();
     b.set_now(Tick(400));
     assert_eq!(
-        b.take_tx_on_pin(essiun_stm32f411::gpio::PortId::A, 2)[0].end,
+        b.take_tx_on_pin(mimop_stm32f411::gpio::PortId::A, 2)[0].end,
         Tick(400)
     );
 }
@@ -245,8 +245,8 @@ fn subword_lckr_read_aborts_lock_handshake() {
 
 #[test]
 fn usart_reset_keeps_completed_output_and_wire_input() {
-    use essiun_core::time::Tick;
-    use essiun_stm32f411::usart::{UsartId, bit, reg};
+    use mimop_core::time::Tick;
+    use mimop_stm32f411::usart::{UsartId, bit, reg};
     let mut b = Stm32f411Bus::new(None);
     route_pa2(&mut b);
     b.write32(&(), m::RCC_BASE + 0x40, 1 << 17).unwrap();
@@ -258,7 +258,7 @@ fn usart_reset_keeps_completed_output_and_wire_input() {
     b.set_now(Tick(1000));
     b.write32(&(), m::RCC_BASE + 0x20, 1 << 17).unwrap();
     assert_eq!(
-        b.take_tx_on_pin(essiun_stm32f411::gpio::PortId::A, 2)[0].data,
+        b.take_tx_on_pin(mimop_stm32f411::gpio::PortId::A, 2)[0].data,
         0x41
     );
     b.write32(&(), m::RCC_BASE + 0x20, 0).unwrap();
@@ -271,10 +271,10 @@ fn usart_reset_keeps_completed_output_and_wire_input() {
 
 #[test]
 fn every_rcc_peripheral_id_targets_its_own_block() {
-    use essiun_stm32f411::{gpio::PortId, rcc::PeripheralId, usart::UsartId};
+    use mimop_stm32f411::{gpio::PortId, rcc::PeripheralId, usart::UsartId};
     for id in PeripheralId::ALL {
         match id.block() {
-            essiun_stm32f411::rcc::PeripheralBlock::Dma(index) => {
+            mimop_stm32f411::rcc::PeripheralBlock::Dma(index) => {
                 assert_eq!(
                     id,
                     if index == 0 {
@@ -284,34 +284,34 @@ fn every_rcc_peripheral_id_targets_its_own_block() {
                     }
                 );
             }
-            essiun_stm32f411::rcc::PeripheralBlock::Gpio(port) => {
+            mimop_stm32f411::rcc::PeripheralBlock::Gpio(port) => {
                 assert_eq!(port.peripheral_id(), id);
             }
-            essiun_stm32f411::rcc::PeripheralBlock::Spi(spi) => assert_eq!(spi.peripheral_id(), id),
-            essiun_stm32f411::rcc::PeripheralBlock::I2c(i2c) => assert_eq!(i2c.peripheral_id(), id),
-            essiun_stm32f411::rcc::PeripheralBlock::Usart(usart) => {
+            mimop_stm32f411::rcc::PeripheralBlock::Spi(spi) => assert_eq!(spi.peripheral_id(), id),
+            mimop_stm32f411::rcc::PeripheralBlock::I2c(i2c) => assert_eq!(i2c.peripheral_id(), id),
+            mimop_stm32f411::rcc::PeripheralBlock::Usart(usart) => {
                 assert_eq!(usart.peripheral_id(), id);
             }
-            essiun_stm32f411::rcc::PeripheralBlock::Syscfg => {
+            mimop_stm32f411::rcc::PeripheralBlock::Syscfg => {
                 assert_eq!(id, PeripheralId::Syscfg);
             }
-            essiun_stm32f411::rcc::PeripheralBlock::Adc1 => {
+            mimop_stm32f411::rcc::PeripheralBlock::Adc1 => {
                 assert_eq!(id, PeripheralId::Adc1);
             }
-            essiun_stm32f411::rcc::PeripheralBlock::Pwr => {
+            mimop_stm32f411::rcc::PeripheralBlock::Pwr => {
                 assert_eq!(id, PeripheralId::Pwr);
             }
-            essiun_stm32f411::rcc::PeripheralBlock::Tim(tim) => {
+            mimop_stm32f411::rcc::PeripheralBlock::Tim(tim) => {
                 assert!(matches!(
                     tim,
-                    essiun_stm32f411::tim::TimId::One
-                        | essiun_stm32f411::tim::TimId::Two
-                        | essiun_stm32f411::tim::TimId::Three
-                        | essiun_stm32f411::tim::TimId::Four
-                        | essiun_stm32f411::tim::TimId::Five
-                        | essiun_stm32f411::tim::TimId::Nine
-                        | essiun_stm32f411::tim::TimId::Ten
-                        | essiun_stm32f411::tim::TimId::Eleven
+                    mimop_stm32f411::tim::TimId::One
+                        | mimop_stm32f411::tim::TimId::Two
+                        | mimop_stm32f411::tim::TimId::Three
+                        | mimop_stm32f411::tim::TimId::Four
+                        | mimop_stm32f411::tim::TimId::Five
+                        | mimop_stm32f411::tim::TimId::Nine
+                        | mimop_stm32f411::tim::TimId::Ten
+                        | mimop_stm32f411::tim::TimId::Eleven
                 ));
             }
         }
@@ -324,7 +324,7 @@ fn every_rcc_peripheral_id_targets_its_own_block() {
 
 #[test]
 fn flash_alias_probe_and_program_error() {
-    use essiun_core::bus::{AccessWidth, BusAccessKind, BusError};
+    use mimop_core::bus::{AccessWidth, BusAccessKind, BusError};
     let mut b = Stm32f411Bus::new(None);
     b.load_flash(0, &[1, 2, 3, 4]);
     assert_eq!(b.read32(&(), 0), Ok(0x0403_0201));

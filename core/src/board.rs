@@ -81,7 +81,7 @@ pub trait BoardSystem {
     /// DMA controller state as a JSON string. Default: empty `"{}"` for
     /// boards without a DMA snapshot exporter (AVR and RP2040).
     /// RP2350 boards override to expose the 16-channel + IRQ view
-    /// defined by `essiun_rp2350::snapshot::dma_snapshot_json`.
+    /// defined by `mimop_rp2350::snapshot::dma_snapshot_json`.
     ///
     /// Not a hot path — called ad hoc by Web UI / CLI inspectors.
     fn dma_snapshot_json(&self) -> String {
@@ -90,7 +90,7 @@ pub trait BoardSystem {
 
     /// PIO state as a JSON string. Default: empty `"{}"`. RP2350 boards
     /// override to expose the 3 blocks × 4 SM view defined by
-    /// `essiun_rp2350::snapshot::pio_snapshot_json`. Bulky `instr_mem`
+    /// `mimop_rp2350::snapshot::pio_snapshot_json`. Bulky `instr_mem`
     /// is intentionally excluded from the per-call snapshot.
     fn pio_snapshot_json(&self) -> String {
         "{}".to_string()
@@ -109,7 +109,7 @@ pub trait BoardSystem {
     /// SoC-specific peripherals worth advertising (RP2350 DMA/PIO
     /// counts) override to return a JSON object literal.
     ///
-    /// Kept as `String` rather than a typed struct so `essiun-core`
+    /// Kept as `String` rather than a typed struct so `mimop-core`
     /// stays free of a `serde_json` dependency; the value must be a
     /// syntactically-valid JSON object body embedded verbatim in the
     /// envelope by [`BoardSystem::snapshot_all_json`].
@@ -150,7 +150,7 @@ pub trait BoardSystem {
     ///
     /// Enforcing it structurally — returning a validated JSON value type
     /// instead of `String` — would mean pulling a JSON serialiser into
-    /// `essiun-core`, which is deliberately kept free of `serde_json`
+    /// `mimop-core`, which is deliberately kept free of `serde_json`
     /// (see [`BoardSystem::snapshot_capabilities_json`]). Revisit only if
     /// that dependency policy changes.
     fn snapshot_all_json(&self) -> String {
@@ -391,9 +391,9 @@ impl std::fmt::Display for LockupReport {
 /// - USB attach varies (GPIO24 on Pico, CYW43 WL_GPIO2 on Pico W)
 /// - These require board-owned state that doesn't fit a shared SoC-level trait
 ///
-/// Lives in `essiun-core` (not `essiun-rp2040`) because board profiles
+/// Lives in `mimop-core` (not `mimop-rp2040`) because board profiles
 /// are SoC-agnostic — RP2350 boards need the same vocabulary without pulling in
-/// the RP2040 SoC crate. `essiun_rp2040::board` re-exports it unchanged.
+/// the RP2040 SoC crate. `mimop_rp2040::board` re-exports it unchanged.
 pub trait BoardMeta {
     const NAME: &'static str;
     /// Informational only — actual XIP size is hardcoded in SoC bus (2MB).

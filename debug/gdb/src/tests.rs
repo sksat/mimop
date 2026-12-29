@@ -126,7 +126,7 @@ fn gdb_reg_mapping() {
 
 #[test]
 fn stop_reason_signals() {
-    use essiun_core::debug::StopReason;
+    use mimop_core::debug::StopReason;
     assert_eq!(
         stop_reason_to_signal(&StopReason::HaltRequest),
         signals::SIGINT

@@ -7,10 +7,10 @@
 //!
 //! All encodings were produced with `arm-none-eabi-as -mcpu=cortex-m33`.
 
-use essiun_core::bus::{BusError, MockBus};
-use essiun_rp2350::cpu::decode::{DecodedInsn, decode};
-use essiun_rp2350::cpu::execute::{CpuError, execute_one};
-use essiun_rp2350::cpu::state::{CpuState, ExclusiveTag, ExecMode, Registers};
+use mimop_core::bus::{BusError, MockBus};
+use mimop_rp2350::cpu::decode::{DecodedInsn, decode};
+use mimop_rp2350::cpu::execute::{CpuError, execute_one};
+use mimop_rp2350::cpu::state::{CpuState, ExclusiveTag, ExecMode, Registers};
 
 const BASE: u32 = 0x2000_0000;
 const DATA: u32 = 0x2000_1000;
@@ -454,7 +454,7 @@ fn legal_boundary_encodings_decode() {
 /// them retry: no increment may be lost.
 #[test]
 fn dual_core_ldrex_strex_increment_loses_no_updates() {
-    use essiun_rp2350::system::{CpuCore, Rp2350System};
+    use mimop_rp2350::system::{CpuCore, Rp2350System};
     const N: u32 = 100;
     const COUNTER: u32 = 0x2000_4000;
     // loop: LDREX r1,[r0] ; ADDS r1,#1 ; STREX r2,r1,[r0] ; CMP r2,#0 ;

@@ -27,7 +27,7 @@ pub struct StateHeader {
     pub codec_id: u8,
     pub payload_len: u64,
     pub decompressed_len: u64,
-    pub essiun_version: String,
+    pub mimop_version: String,
     /// SHA-256 of the firmware image file bytes passed to the loader. This is provenance only:
     /// restore does not check it because the payload contains flash and RAM. Distinct files that
     /// load identical memory have different fingerprints.
@@ -64,7 +64,7 @@ pub enum StateError {
 impl std::fmt::Display for StateError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            Self::BadMagic => write!(f, "not an essiun state file (invalid magic)"),
+            Self::BadMagic => write!(f, "not a mimop state file (invalid magic)"),
             Self::UnknownEnvelopeVersion(version) => write!(
                 f,
                 "state envelope version {version} is not supported (expected {VERSION})"
@@ -248,7 +248,7 @@ fn parse_header(bytes: &[u8]) -> Result<(StateHeader, &[u8]), StateError> {
     let variant_len = u16::from_le_bytes(take(bytes, &mut pos, 2)?.try_into().unwrap()) as usize;
     let variant = take(bytes, &mut pos, variant_len)?.to_vec();
     let version_len = u16::from_le_bytes(take(bytes, &mut pos, 2)?.try_into().unwrap()) as usize;
-    let essiun_version = std::str::from_utf8(take(bytes, &mut pos, version_len)?)
+    let mimop_version = std::str::from_utf8(take(bytes, &mut pos, version_len)?)
         .map_err(|_| StateError::InvalidHeader)?
         .to_owned();
     let firmware_fingerprint = match take(bytes, &mut pos, 1)?[0] {
@@ -282,7 +282,7 @@ fn parse_header(bytes: &[u8]) -> Result<(StateHeader, &[u8]), StateError> {
             codec_id: codec,
             payload_len,
             decompressed_len,
-            essiun_version,
+            mimop_version,
             firmware_fingerprint,
         },
         payload,
@@ -402,7 +402,7 @@ mod tests {
         assert_eq!(header.id, "rp2040");
         assert_eq!(header.variant, b"B2");
         assert_eq!(header.firmware_fingerprint, Some([7; 32]));
-        assert_eq!(header.essiun_version, env!("CARGO_PKG_VERSION"));
+        assert_eq!(header.mimop_version, env!("CARGO_PKG_VERSION"));
         assert_eq!(header.codec_id, CODEC_ZSTD);
         assert_eq!(header.decompressed_len, 4);
         assert_eq!(peek_state_header(&bytes).unwrap(), header);

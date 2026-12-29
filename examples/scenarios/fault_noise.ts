@@ -1,5 +1,5 @@
-// Pico s1.c: essiun run s1.elf --scenario examples/scenarios/fault_noise.ts --record-input replay.toml
-import type { Scenario } from "essiun-scenario";
+// Pico s1.c: mimop run s1.elf --scenario examples/scenarios/fault_noise.ts --record-input replay.toml
+import type { Scenario } from "mimop-scenario";
 
 export default async function (s: Scenario<"pico">) {
   await s.wait(s.uart(0).line("ready"), { within: "1s" });

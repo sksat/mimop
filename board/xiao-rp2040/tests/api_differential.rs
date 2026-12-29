@@ -1,9 +1,9 @@
-use essiun_circuit::device::DeviceType;
-use essiun_circuit::graph::{CircuitGraph, Connection, DeviceInstance};
-use essiun_core::board_io::BoardInput;
-use essiun_core::debug::DebugTarget;
-use essiun_testkit::board_diff::{self, Config, Op};
-use essiun_xiao_rp2040::XiaoRp2040System;
+use mimop_circuit::device::DeviceType;
+use mimop_circuit::graph::{CircuitGraph, Connection, DeviceInstance};
+use mimop_core::board_io::BoardInput;
+use mimop_core::debug::DebugTarget;
+use mimop_testkit::board_diff::{self, Config, Op};
+use mimop_xiao_rp2040::XiaoRp2040System;
 use proptest::prelude::*;
 use std::sync::atomic::{AtomicU64, Ordering};
 
@@ -53,7 +53,7 @@ fn graph() -> CircuitGraph {
     }
 }
 
-fn ext(b: &mut XiaoRp2040System, op: &Ext, _: &mut Vec<essiun_core::debug::BreakpointId>, _: bool) {
+fn ext(b: &mut XiaoRp2040System, op: &Ext, _: &mut Vec<mimop_core::debug::BreakpointId>, _: bool) {
     match *op {
         Ext::Load => {
             b.load_circuit(&graph()).unwrap();
@@ -103,9 +103,9 @@ fn extra(b: &XiaoRp2040System) -> String {
 fn config() -> Option<Config<XiaoRp2040System, Ext>> {
     let dir = env!("CARGO_MANIFEST_DIR");
     let files = [
-        essiun_testkit::firmware::build_asm(dir, "blink_simple")?,
-        essiun_testkit::firmware::build_c(dir, "arith_loop")?,
-        essiun_testkit::firmware::build_c(dir, "uart_dual_echo")?,
+        mimop_testkit::firmware::build_asm(dir, "blink_simple")?,
+        mimop_testkit::firmware::build_c(dir, "arith_loop")?,
+        mimop_testkit::firmware::build_c(dir, "uart_dual_echo")?,
     ];
     Some(Config {
         make: XiaoRp2040System::new,

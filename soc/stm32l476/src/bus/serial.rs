@@ -48,7 +48,7 @@ impl Stm32l476Bus {
         port: PortId,
         pin: usize,
         data: u16,
-        error: essiun_core::fault::UartLineError,
+        error: mimop_core::fault::UartLineError,
         at: Tick,
     ) -> bool {
         let at = at.max(self.now);

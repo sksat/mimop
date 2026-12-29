@@ -1,7 +1,7 @@
-use essiun_core::assert_dsl::MemWidth;
-use essiun_core::board::BoardSystem;
-use essiun_core::board_io::{BoardInput, InputError};
-use essiun_core::fault::{DmaBusErrorKind, Fault};
+use mimop_core::assert_dsl::MemWidth;
+use mimop_core::board::BoardSystem;
+use mimop_core::board_io::{BoardInput, InputError};
+use mimop_core::fault::{DmaBusErrorKind, Fault};
 
 #[test]
 fn dma_fault_capabilities_and_idle_rejection() {
@@ -9,13 +9,13 @@ fn dma_fault_capabilities_and_idle_rejection() {
         channel: 0,
         kind: DmaBusErrorKind::Read,
     };
-    let mut board = essiun_rp_pico::PicoSystem::new();
+    let mut board = mimop_rp_pico::PicoSystem::new();
     assert_eq!(board.fault_capabilities().dma_channels, 12);
     assert!(
         matches!(board.inject_fault(&fault), Err(InputError::InvalidArgument(s)) if s == "channel 0 is idle")
     );
-    let mut uno = essiun_arduino_uno::ArduinoUnoSystem::new();
-    let mut stm = essiun_nucleo_f411re::NucleoF411reSystem::new();
+    let mut uno = mimop_arduino_uno::ArduinoUnoSystem::new();
+    let mut stm = mimop_nucleo_f411re::NucleoF411reSystem::new();
     assert_eq!(uno.fault_capabilities().dma_channels, 0);
     assert_eq!(stm.fault_capabilities().dma_channels, 0);
     assert!(matches!(
@@ -27,13 +27,13 @@ fn dma_fault_capabilities_and_idle_rejection() {
         Err(InputError::Unsupported(_))
     ));
 }
-use essiun_core::state::SaveState;
-use essiun_core::time::Tick;
+use mimop_core::state::SaveState;
+use mimop_core::time::Tick;
 use std::process::Command;
 
 #[test]
 fn pico_fault_capabilities_json() {
-    let out = Command::new(env!("CARGO_BIN_EXE_essiun"))
+    let out = Command::new(env!("CARGO_BIN_EXE_mimop"))
         .args(["faults", "--board", "pico", "--json"])
         .output()
         .unwrap();
@@ -53,7 +53,7 @@ fn pico_fault_capabilities_json() {
 
 #[test]
 fn faults_lists_dma_bus_error() {
-    let out = Command::new(env!("CARGO_BIN_EXE_essiun"))
+    let out = Command::new(env!("CARGO_BIN_EXE_mimop"))
         .args(["faults", "--board", "pico2"])
         .output()
         .unwrap();
@@ -65,7 +65,7 @@ fn faults_lists_dma_bus_error() {
 
 #[test]
 fn faults_lists_registers_and_canonical_flash() {
-    let out = Command::new(env!("CARGO_BIN_EXE_essiun"))
+    let out = Command::new(env!("CARGO_BIN_EXE_mimop"))
         .args(["faults", "--board", "pico"])
         .output()
         .unwrap();
@@ -78,7 +78,7 @@ fn faults_lists_registers_and_canonical_flash() {
 
 #[test]
 fn input_reg_xor_is_recorded_with_resolved_core() {
-    let dir = essiun_testkit::scratch::ScratchDir::new("cli-reg-fault");
+    let dir = mimop_testkit::scratch::ScratchDir::new("cli-reg-fault");
     let fw = dir.path().join("loop.bin");
     let input = dir.path().join("reg.toml");
     let record = dir.path().join("record.toml");
@@ -88,7 +88,7 @@ fn input_reg_xor_is_recorded_with_resolved_core() {
         "version=1\n[[event]]\ntick=2\nfault='reg-xor'\nreg='r0'\nxor=2\n[[event]]\ntick=3\nfault='flash-xor'\naddr=268435712\nxor=1\n",
     )
     .unwrap();
-    let out = Command::new(env!("CARGO_BIN_EXE_essiun"))
+    let out = Command::new(env!("CARGO_BIN_EXE_mimop"))
         .args([
             "run",
             fw.to_str().unwrap(),
@@ -112,11 +112,11 @@ fn input_reg_xor_is_recorded_with_resolved_core() {
     assert!(String::from_utf8_lossy(&out.stderr).contains("reg-xor core=0 reg=r0 xor=0x00000002"));
     assert!(String::from_utf8_lossy(&out.stderr).contains("flash-xor addr=0x10000100 xor=0x01"));
     let recorded =
-        essiun_wave::input::InputScript::from_toml(&std::fs::read_to_string(record).unwrap())
+        mimop_wave::input::InputScript::from_toml(&std::fs::read_to_string(record).unwrap())
             .unwrap();
     assert_eq!(
         recorded.events[0].action,
-        essiun_wave::input::Action::Fault(Fault::RegXor {
+        mimop_wave::input::Action::Fault(Fault::RegXor {
             core: 0,
             reg: "r0".into(),
             xor: 2
@@ -124,7 +124,7 @@ fn input_reg_xor_is_recorded_with_resolved_core() {
     );
     assert_eq!(
         recorded.events[1].action,
-        essiun_wave::input::Action::Fault(Fault::FlashXor {
+        mimop_wave::input::Action::Fault(Fault::FlashXor {
             addr: 0x1000_0100,
             xor: 1
         })
@@ -235,45 +235,45 @@ fn board_register_flash_contract<B: BoardSystem + BoardInput + SaveState>(
 #[test]
 fn all_boards_register_and_flash_contract() {
     board_register_flash_contract(
-        essiun_rp_pico::PicoSystem::new(),
-        essiun_rp_pico::PicoSystem::new(),
+        mimop_rp_pico::PicoSystem::new(),
+        mimop_rp_pico::PicoSystem::new(),
     );
     board_register_flash_contract(
-        essiun_xiao_rp2040::XiaoRp2040System::new(),
-        essiun_xiao_rp2040::XiaoRp2040System::new(),
+        mimop_xiao_rp2040::XiaoRp2040System::new(),
+        mimop_xiao_rp2040::XiaoRp2040System::new(),
     );
     board_register_flash_contract(
-        essiun_rp_pico2::Pico2System::new(),
-        essiun_rp_pico2::Pico2System::new(),
+        mimop_rp_pico2::Pico2System::new(),
+        mimop_rp_pico2::Pico2System::new(),
     );
     board_register_flash_contract(
-        essiun_xiao_rp2350::XiaoRp2350System::new(),
-        essiun_xiao_rp2350::XiaoRp2350System::new(),
+        mimop_xiao_rp2350::XiaoRp2350System::new(),
+        mimop_xiao_rp2350::XiaoRp2350System::new(),
     );
     board_register_flash_contract(
-        essiun_nucleo_f411re::NucleoF411reSystem::new(),
-        essiun_nucleo_f411re::NucleoF411reSystem::new(),
+        mimop_nucleo_f411re::NucleoF411reSystem::new(),
+        mimop_nucleo_f411re::NucleoF411reSystem::new(),
     );
     board_register_flash_contract(
-        essiun_nucleo_h743zi2::NucleoH743zi2System::new(),
-        essiun_nucleo_h743zi2::NucleoH743zi2System::new(),
+        mimop_nucleo_h743zi2::NucleoH743zi2System::new(),
+        mimop_nucleo_h743zi2::NucleoH743zi2System::new(),
     );
     board_register_flash_contract(
-        essiun_nucleo_h743zi2::NucleoH753ziSystem::new(),
-        essiun_nucleo_h743zi2::NucleoH753ziSystem::new(),
+        mimop_nucleo_h743zi2::NucleoH753ziSystem::new(),
+        mimop_nucleo_h743zi2::NucleoH753ziSystem::new(),
     );
 }
 
 #[test]
 fn avr_flash_is_program_memory_and_survives_restore() {
-    let mut board = essiun_arduino_uno::ArduinoUnoSystem::new();
+    let mut board = mimop_arduino_uno::ArduinoUnoSystem::new();
     let before = board.save_state().unwrap();
     board
         .inject_fault(&Fault::FlashXor { addr: 0, xor: 1 })
         .unwrap();
     let bytes = board.save_state().unwrap();
     assert_ne!(bytes, before);
-    let mut restored = essiun_arduino_uno::ArduinoUnoSystem::new();
+    let mut restored = mimop_arduino_uno::ArduinoUnoSystem::new();
     restored.restore_state(&bytes).unwrap();
     assert_eq!(restored.save_state().unwrap(), bytes);
     assert!(
@@ -290,57 +290,57 @@ fn avr_flash_is_program_memory_and_survives_restore() {
 #[test]
 fn all_boards_accept_only_declared_sram() {
     board_sram_contract(
-        essiun_rp_pico::PicoSystem::new(),
-        essiun_rp_pico::PicoSystem::new(),
+        mimop_rp_pico::PicoSystem::new(),
+        mimop_rp_pico::PicoSystem::new(),
         0x2000_0000,
         0x42000,
         &[0, 0x1000_0000, 0x4000_0000, 0x2004_2000, u64::MAX],
     );
     board_sram_contract(
-        essiun_xiao_rp2040::XiaoRp2040System::new(),
-        essiun_xiao_rp2040::XiaoRp2040System::new(),
+        mimop_xiao_rp2040::XiaoRp2040System::new(),
+        mimop_xiao_rp2040::XiaoRp2040System::new(),
         0x2000_0000,
         0x42000,
         &[0, 0x1000_0000, 0x4000_0000, 0x2004_2000],
     );
     board_sram_contract(
-        essiun_rp_pico2::Pico2System::new(),
-        essiun_rp_pico2::Pico2System::new(),
+        mimop_rp_pico2::Pico2System::new(),
+        mimop_rp_pico2::Pico2System::new(),
         0x2000_0000,
         0x82000,
         &[0, 0x1000_0000, 0x4000_0000, 0x2008_2000],
     );
     board_sram_contract(
-        essiun_xiao_rp2350::XiaoRp2350System::new(),
-        essiun_xiao_rp2350::XiaoRp2350System::new(),
+        mimop_xiao_rp2350::XiaoRp2350System::new(),
+        mimop_xiao_rp2350::XiaoRp2350System::new(),
         0x2000_0000,
         0x82000,
         &[0, 0x1000_0000, 0x4000_0000, 0x2008_2000],
     );
     board_sram_contract(
-        essiun_arduino_uno::ArduinoUnoSystem::new(),
-        essiun_arduino_uno::ArduinoUnoSystem::new(),
+        mimop_arduino_uno::ArduinoUnoSystem::new(),
+        mimop_arduino_uno::ArduinoUnoSystem::new(),
         0x100,
         0x800,
         &[0, 0xff, 0x900, 0x1000],
     );
     board_sram_contract(
-        essiun_nucleo_f411re::NucleoF411reSystem::new(),
-        essiun_nucleo_f411re::NucleoF411reSystem::new(),
+        mimop_nucleo_f411re::NucleoF411reSystem::new(),
+        mimop_nucleo_f411re::NucleoF411reSystem::new(),
         0x2000_0000,
         0x20000,
         &[0, 0x0800_0000, 0x4000_0000, 0x2002_0000],
     );
     board_sram_contract(
-        essiun_nucleo_h743zi2::NucleoH743zi2System::new(),
-        essiun_nucleo_h743zi2::NucleoH743zi2System::new(),
+        mimop_nucleo_h743zi2::NucleoH743zi2System::new(),
+        mimop_nucleo_h743zi2::NucleoH743zi2System::new(),
         0x2000_0000,
         0x20000,
         &[0x10000, 0x0800_0000, 0x4000_0000, 0x2002_0000],
     );
     board_sram_contract(
-        essiun_nucleo_h743zi2::NucleoH753ziSystem::new(),
-        essiun_nucleo_h743zi2::NucleoH753ziSystem::new(),
+        mimop_nucleo_h743zi2::NucleoH753ziSystem::new(),
+        mimop_nucleo_h743zi2::NucleoH753ziSystem::new(),
         0x2000_0000,
         0x20000,
         &[0x10000, 0x0800_0000, 0x4000_0000, 0x2002_0000],
@@ -349,7 +349,7 @@ fn all_boards_accept_only_declared_sram() {
 
 #[test]
 fn raw_firmware_observes_timed_fault_and_recorded_replay() {
-    let dir = essiun_testkit::scratch::ScratchDir::new("cli-fault");
+    let dir = mimop_testkit::scratch::ScratchDir::new("cli-fault");
     let fw = dir.path().join("loop.bin");
     let input = dir.path().join("fault.toml");
     let record = dir.path().join("record.toml");
@@ -360,7 +360,7 @@ fn raw_firmware_observes_timed_fault_and_recorded_replay() {
     )
     .unwrap();
     let run = |script: &std::path::Path, record_path: Option<&std::path::Path>| {
-        let mut command = Command::new(env!("CARGO_BIN_EXE_essiun"));
+        let mut command = Command::new(env!("CARGO_BIN_EXE_mimop"));
         command.args([
             "check",
             fw.to_str().unwrap(),
@@ -386,15 +386,15 @@ fn raw_firmware_observes_timed_fault_and_recorded_replay() {
     );
     let text = std::fs::read_to_string(&record).unwrap();
     assert!(text.contains("sram-xor"));
-    let parsed = essiun_wave::input::InputScript::from_toml(&text).unwrap();
-    assert_eq!(parsed.events[0].at, essiun_wave::input::At::Tick(2));
+    let parsed = mimop_wave::input::InputScript::from_toml(&text).unwrap();
+    assert_eq!(parsed.events[0].at, mimop_wave::input::At::Tick(2));
     let second = run(&record, None);
     assert!(
         second.status.success(),
         "{}",
         String::from_utf8_lossy(&second.stderr)
     );
-    let direct = Command::new(env!("CARGO_BIN_EXE_essiun"))
+    let direct = Command::new(env!("CARGO_BIN_EXE_mimop"))
         .args([
             "run",
             fw.to_str().unwrap(),
@@ -416,7 +416,7 @@ fn raw_firmware_observes_timed_fault_and_recorded_replay() {
 
 #[test]
 fn run_verbose_reports_applied_fault_once() {
-    let dir = essiun_testkit::scratch::ScratchDir::new("cli-fault-verbose");
+    let dir = mimop_testkit::scratch::ScratchDir::new("cli-fault-verbose");
     let fw = dir.path().join("loop.bin");
     let input = dir.path().join("fault.toml");
     std::fs::write(&fw, [0x01, 0x20, 0xfd, 0xe7]).unwrap();
@@ -426,7 +426,7 @@ fn run_verbose_reports_applied_fault_once() {
     )
     .unwrap();
     for flag in ["--verbose", "--trace"] {
-        let output = Command::new(env!("CARGO_BIN_EXE_essiun"))
+        let output = Command::new(env!("CARGO_BIN_EXE_mimop"))
             .args([
                 "run",
                 fw.to_str().unwrap(),

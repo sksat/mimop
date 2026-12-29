@@ -1110,573 +1110,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "essiun"
-version = "0.1.0"
-dependencies = [
- "clap",
- "essiun-arduino-uno",
- "essiun-atmega328p",
- "essiun-blue-pill",
- "essiun-circuit",
- "essiun-core",
- "essiun-coverage",
- "essiun-gdb",
- "essiun-nucleo-f411re",
- "essiun-nucleo-f446re",
- "essiun-nucleo-g071rb",
- "essiun-nucleo-h743zi2",
- "essiun-nucleo-l476rg",
- "essiun-peripheral-ip",
- "essiun-rp-common",
- "essiun-rp-pico",
- "essiun-rp-pico2",
- "essiun-rp2040",
- "essiun-rp2350",
- "essiun-scenario",
- "essiun-stm32f103",
- "essiun-stm32f411",
- "essiun-stm32f446",
- "essiun-stm32g071",
- "essiun-stm32h743",
- "essiun-stm32l476",
- "essiun-testkit",
- "essiun-wave",
- "essiun-xiao-rp2040",
- "essiun-xiao-rp2350",
- "gdbstub",
- "libtest-mimic",
- "object 0.38.1",
- "postcard",
- "rustix",
- "serde",
- "serde_json",
- "signal-hook",
- "toml 0.8.23",
-]
-
-[[package]]
-name = "essiun-arduino-uno"
-version = "0.1.0"
-dependencies = [
- "essiun-atmega328p",
- "essiun-core",
- "essiun-testkit",
- "ihex",
- "proptest",
- "serde",
- "serde_json",
-]
-
-[[package]]
-name = "essiun-atmega328p"
-version = "0.1.0"
-dependencies = [
- "essiun-core",
- "essiun-testkit",
- "object 0.38.1",
- "proptest",
- "serde",
-]
-
-[[package]]
-name = "essiun-blue-pill"
-version = "0.1.0"
-dependencies = [
- "essiun-core",
- "essiun-stm32f103",
- "essiun-testkit",
- "roxmltree",
- "serde",
-]
-
-[[package]]
-name = "essiun-bmp"
-version = "0.1.0"
-dependencies = [
- "essiun-core",
-]
-
-[[package]]
-name = "essiun-circuit"
-version = "0.1.0"
-dependencies = [
- "proptest",
- "serde",
- "serde_json",
-]
-
-[[package]]
-name = "essiun-core"
-version = "0.1.0"
-dependencies = [
- "crc32fast",
- "defmt-decoder",
- "postcard",
- "proptest",
- "ruzstd 0.9.1",
- "serde",
- "sha2 0.11.3",
- "toml 1.0.6+spec-1.1.0",
-]
-
-[[package]]
-name = "essiun-cortex-m"
-version = "0.1.0"
-dependencies = [
- "essiun-core",
- "essiun-testkit",
- "num-bigint 0.5.1",
- "proptest",
- "serde",
- "toml 1.0.6+spec-1.1.0",
-]
-
-[[package]]
-name = "essiun-coverage"
-version = "0.1.0"
-dependencies = [
- "addr2line",
- "essiun-core",
- "object 0.38.1",
- "proptest",
- "rustc-demangle",
- "rustc-hash",
- "serde",
- "serde_json",
-]
-
-[[package]]
-name = "essiun-gdb"
-version = "0.1.0"
-dependencies = [
- "essiun-core",
- "gdbstub",
- "roxmltree",
-]
-
-[[package]]
-name = "essiun-hazard3"
-version = "0.1.0"
-dependencies = [
- "essiun-core",
- "essiun-testkit",
- "object 0.38.1",
- "proptest",
- "serde",
- "toml 1.0.6+spec-1.1.0",
-]
-
-[[package]]
-name = "essiun-icount"
-version = "0.1.0"
-dependencies = [
- "essiun-atmega328p",
- "essiun-core",
- "essiun-rp2040",
- "essiun-rp2350",
- "essiun-stm32f103",
- "essiun-stm32f411",
- "essiun-stm32f446",
- "essiun-stm32g071",
- "essiun-stm32h743",
- "essiun-stm32l476",
- "essiun-testkit",
- "serde",
- "serde_json",
- "toml 1.0.6+spec-1.1.0",
-]
-
-[[package]]
-name = "essiun-nucleo-f411re"
-version = "0.1.0"
-dependencies = [
- "essiun-core",
- "essiun-cortex-m",
- "essiun-peripheral-ip",
- "essiun-stm32f411",
- "essiun-testkit",
- "proptest",
- "roxmltree",
- "serde",
-]
-
-[[package]]
-name = "essiun-nucleo-f446re"
-version = "0.1.0"
-dependencies = [
- "essiun-core",
- "essiun-nucleo-f411re",
- "essiun-stm32f446",
- "essiun-testkit",
- "roxmltree",
-]
-
-[[package]]
-name = "essiun-nucleo-g071rb"
-version = "0.1.0"
-dependencies = [
- "essiun-core",
- "essiun-cortex-m",
- "essiun-peripheral-ip",
- "essiun-stm32g071",
- "essiun-testkit",
- "proptest",
- "roxmltree",
- "serde",
-]
-
-[[package]]
-name = "essiun-nucleo-h743zi2"
-version = "0.1.0"
-dependencies = [
- "essiun-core",
- "essiun-stm32h743",
- "essiun-testkit",
- "essiun-wave",
- "roxmltree",
- "serde",
-]
-
-[[package]]
-name = "essiun-nucleo-l476rg"
-version = "0.1.0"
-dependencies = [
- "essiun-core",
- "essiun-peripheral-ip",
- "essiun-stm32l476",
- "essiun-testkit",
- "proptest",
- "roxmltree",
- "serde",
-]
-
-[[package]]
-name = "essiun-peripheral-ip"
-version = "0.1.0"
-dependencies = [
- "essiun-core",
- "proptest",
- "serde",
-]
-
-[[package]]
-name = "essiun-rp-common"
-version = "0.1.0"
-dependencies = [
- "essiun-core",
- "essiun-peripheral-ip",
- "object 0.38.1",
- "proptest",
- "serde",
-]
-
-[[package]]
-name = "essiun-rp-pico"
-version = "0.1.0"
-dependencies = [
- "essiun-circuit",
- "essiun-core",
- "essiun-rp-common",
- "essiun-rp2040",
- "essiun-testkit",
- "essiun-xiao-rp2040",
- "proptest",
- "serde",
- "serde_json",
-]
-
-[[package]]
-name = "essiun-rp-pico2"
-version = "0.1.0"
-dependencies = [
- "essiun-core",
- "essiun-rp-common",
- "essiun-rp2350",
- "essiun-testkit",
- "proptest",
- "serde",
- "serde_json",
-]
-
-[[package]]
-name = "essiun-rp2040"
-version = "0.1.0"
-dependencies = [
- "crc32fast",
- "criterion",
- "essiun-bmp",
- "essiun-core",
- "essiun-cortex-m",
- "essiun-gdb",
- "essiun-peripheral-ip",
- "essiun-rp-common",
- "essiun-testkit",
- "gdbstub",
- "object 0.38.1",
- "postcard",
- "probe-rs",
- "proptest",
- "serde",
- "sha2 0.10.9",
-]
-
-[[package]]
-name = "essiun-rp2350"
-version = "0.1.0"
-dependencies = [
- "essiun-core",
- "essiun-cortex-m",
- "essiun-hazard3",
- "essiun-peripheral-ip",
- "essiun-rp-common",
- "essiun-testkit",
- "num-bigint 0.5.1",
- "object 0.38.1",
- "postcard",
- "proptest",
- "serde",
- "serde_json",
- "sha2 0.11.3",
- "toml 1.0.6+spec-1.1.0",
-]
-
-[[package]]
-name = "essiun-scenario"
-version = "0.1.0"
-dependencies = [
- "essiun-arduino-uno",
- "essiun-core",
- "essiun-nucleo-f411re",
- "essiun-rp-common",
- "essiun-rp-pico",
- "essiun-rp-pico2",
- "essiun-wave",
- "libm",
- "oxc",
- "oxc_sourcemap",
- "proptest",
- "regex",
- "rquickjs",
- "serde",
- "serde_json",
-]
-
-[[package]]
-name = "essiun-st-ip"
-version = "0.1.0"
-dependencies = [
- "aes",
- "aes-gcm",
- "cbc",
- "ccm",
- "cipher",
- "ctr",
- "des",
- "essiun-core",
- "essiun-peripheral-ip",
- "hmac",
- "md-5 0.11.0",
- "postcard",
- "proptest",
- "roxmltree",
- "serde",
- "serde_json",
- "sha1 0.11.0",
- "sha2 0.11.3",
-]
-
-[[package]]
-name = "essiun-stm32-mainline"
-version = "0.1.0"
-dependencies = [
- "essiun-core",
- "essiun-cortex-m",
- "object 0.38.1",
- "serde",
-]
-
-[[package]]
-name = "essiun-stm32f103"
-version = "0.1.0"
-dependencies = [
- "essiun-core",
- "essiun-cortex-m",
- "essiun-gdb",
- "essiun-peripheral-ip",
- "essiun-st-ip",
- "essiun-stm32-mainline",
- "essiun-testkit",
- "gdbstub",
- "proptest",
- "roxmltree",
- "serde",
-]
-
-[[package]]
-name = "essiun-stm32f411"
-version = "0.1.0"
-dependencies = [
- "essiun-core",
- "essiun-cortex-m",
- "essiun-gdb",
- "essiun-peripheral-ip",
- "essiun-st-ip",
- "essiun-stm32-mainline",
- "essiun-testkit",
- "proptest",
- "roxmltree",
- "serde",
-]
-
-[[package]]
-name = "essiun-stm32f446"
-version = "0.1.0"
-dependencies = [
- "essiun-core",
- "essiun-cortex-m",
- "essiun-stm32-mainline",
- "essiun-stm32f411",
- "essiun-testkit",
- "roxmltree",
-]
-
-[[package]]
-name = "essiun-stm32g071"
-version = "0.1.0"
-dependencies = [
- "essiun-core",
- "essiun-cortex-m",
- "essiun-gdb",
- "essiun-peripheral-ip",
- "essiun-st-ip",
- "essiun-testkit",
- "gdbstub",
- "object 0.38.1",
- "postcard",
- "proptest",
- "roxmltree",
- "serde",
-]
-
-[[package]]
-name = "essiun-stm32h743"
-version = "0.1.0"
-dependencies = [
- "essiun-bmp",
- "essiun-core",
- "essiun-cortex-m",
- "essiun-gdb",
- "essiun-peripheral-ip",
- "essiun-st-ip",
- "essiun-stm32-mainline",
- "gdbstub",
- "roxmltree",
- "serde",
- "serde_json",
-]
-
-[[package]]
-name = "essiun-stm32l476"
-version = "0.1.0"
-dependencies = [
- "essiun-core",
- "essiun-cortex-m",
- "essiun-gdb",
- "essiun-peripheral-ip",
- "essiun-st-ip",
- "essiun-stm32-mainline",
- "roxmltree",
- "serde",
-]
-
-[[package]]
-name = "essiun-testkit"
-version = "0.1.0"
-dependencies = [
- "crc32fast",
- "essiun-core",
- "object 0.38.1",
- "proptest",
- "regex",
- "serde",
- "serde_json",
- "sha2 0.11.3",
- "tempfile",
- "toml 1.0.6+spec-1.1.0",
-]
-
-[[package]]
-name = "essiun-wasm"
-version = "0.1.0"
-dependencies = [
- "console_error_panic_hook",
- "crc32fast",
- "essiun-arduino-uno",
- "essiun-atmega328p",
- "essiun-blue-pill",
- "essiun-circuit",
- "essiun-core",
- "essiun-nucleo-f411re",
- "essiun-nucleo-f446re",
- "essiun-nucleo-g071rb",
- "essiun-nucleo-h743zi2",
- "essiun-nucleo-l476rg",
- "essiun-rp-common",
- "essiun-rp-pico",
- "essiun-rp-pico2",
- "essiun-rp2040",
- "essiun-rp2350",
- "essiun-scenario",
- "essiun-testkit",
- "essiun-wave",
- "essiun-xiao-rp2040",
- "essiun-xiao-rp2350",
- "ihex",
- "object 0.38.1",
- "postcard",
- "serde_json",
- "wasm-bindgen",
- "wasm-bindgen-test",
-]
-
-[[package]]
-name = "essiun-wave"
-version = "0.1.0"
-dependencies = [
- "essiun-core",
- "proptest",
- "serde",
- "serde_json",
- "toml 1.0.6+spec-1.1.0",
-]
-
-[[package]]
-name = "essiun-xiao-rp2040"
-version = "0.1.0"
-dependencies = [
- "essiun-circuit",
- "essiun-core",
- "essiun-rp-common",
- "essiun-rp2040",
- "essiun-testkit",
- "proptest",
- "serde",
- "serde_json",
-]
-
-[[package]]
-name = "essiun-xiao-rp2350"
-version = "0.1.0"
-dependencies = [
- "essiun-core",
- "essiun-rp-common",
- "essiun-rp2350",
- "essiun-testkit",
- "serde",
- "serde_json",
-]
-
-[[package]]
 name = "fallible-iterator"
 version = "0.3.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2410,6 +1843,573 @@ dependencies = [
  "proc-macro2",
  "quote",
  "syn 2.0.117",
+]
+
+[[package]]
+name = "mimop"
+version = "0.1.0"
+dependencies = [
+ "clap",
+ "gdbstub",
+ "libtest-mimic",
+ "mimop-arduino-uno",
+ "mimop-atmega328p",
+ "mimop-blue-pill",
+ "mimop-circuit",
+ "mimop-core",
+ "mimop-coverage",
+ "mimop-gdb",
+ "mimop-nucleo-f411re",
+ "mimop-nucleo-f446re",
+ "mimop-nucleo-g071rb",
+ "mimop-nucleo-h743zi2",
+ "mimop-nucleo-l476rg",
+ "mimop-peripheral-ip",
+ "mimop-rp-common",
+ "mimop-rp-pico",
+ "mimop-rp-pico2",
+ "mimop-rp2040",
+ "mimop-rp2350",
+ "mimop-scenario",
+ "mimop-stm32f103",
+ "mimop-stm32f411",
+ "mimop-stm32f446",
+ "mimop-stm32g071",
+ "mimop-stm32h743",
+ "mimop-stm32l476",
+ "mimop-testkit",
+ "mimop-wave",
+ "mimop-xiao-rp2040",
+ "mimop-xiao-rp2350",
+ "object 0.38.1",
+ "postcard",
+ "rustix",
+ "serde",
+ "serde_json",
+ "signal-hook",
+ "toml 0.8.23",
+]
+
+[[package]]
+name = "mimop-arduino-uno"
+version = "0.1.0"
+dependencies = [
+ "ihex",
+ "mimop-atmega328p",
+ "mimop-core",
+ "mimop-testkit",
+ "proptest",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "mimop-atmega328p"
+version = "0.1.0"
+dependencies = [
+ "mimop-core",
+ "mimop-testkit",
+ "object 0.38.1",
+ "proptest",
+ "serde",
+]
+
+[[package]]
+name = "mimop-blue-pill"
+version = "0.1.0"
+dependencies = [
+ "mimop-core",
+ "mimop-stm32f103",
+ "mimop-testkit",
+ "roxmltree",
+ "serde",
+]
+
+[[package]]
+name = "mimop-bmp"
+version = "0.1.0"
+dependencies = [
+ "mimop-core",
+]
+
+[[package]]
+name = "mimop-circuit"
+version = "0.1.0"
+dependencies = [
+ "proptest",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "mimop-core"
+version = "0.1.0"
+dependencies = [
+ "crc32fast",
+ "defmt-decoder",
+ "postcard",
+ "proptest",
+ "ruzstd 0.9.1",
+ "serde",
+ "sha2 0.11.3",
+ "toml 1.0.6+spec-1.1.0",
+]
+
+[[package]]
+name = "mimop-cortex-m"
+version = "0.1.0"
+dependencies = [
+ "mimop-core",
+ "mimop-testkit",
+ "num-bigint 0.5.1",
+ "proptest",
+ "serde",
+ "toml 1.0.6+spec-1.1.0",
+]
+
+[[package]]
+name = "mimop-coverage"
+version = "0.1.0"
+dependencies = [
+ "addr2line",
+ "mimop-core",
+ "object 0.38.1",
+ "proptest",
+ "rustc-demangle",
+ "rustc-hash",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "mimop-gdb"
+version = "0.1.0"
+dependencies = [
+ "gdbstub",
+ "mimop-core",
+ "roxmltree",
+]
+
+[[package]]
+name = "mimop-hazard3"
+version = "0.1.0"
+dependencies = [
+ "mimop-core",
+ "mimop-testkit",
+ "object 0.38.1",
+ "proptest",
+ "serde",
+ "toml 1.0.6+spec-1.1.0",
+]
+
+[[package]]
+name = "mimop-icount"
+version = "0.1.0"
+dependencies = [
+ "mimop-atmega328p",
+ "mimop-core",
+ "mimop-rp2040",
+ "mimop-rp2350",
+ "mimop-stm32f103",
+ "mimop-stm32f411",
+ "mimop-stm32f446",
+ "mimop-stm32g071",
+ "mimop-stm32h743",
+ "mimop-stm32l476",
+ "mimop-testkit",
+ "serde",
+ "serde_json",
+ "toml 1.0.6+spec-1.1.0",
+]
+
+[[package]]
+name = "mimop-nucleo-f411re"
+version = "0.1.0"
+dependencies = [
+ "mimop-core",
+ "mimop-cortex-m",
+ "mimop-peripheral-ip",
+ "mimop-stm32f411",
+ "mimop-testkit",
+ "proptest",
+ "roxmltree",
+ "serde",
+]
+
+[[package]]
+name = "mimop-nucleo-f446re"
+version = "0.1.0"
+dependencies = [
+ "mimop-core",
+ "mimop-nucleo-f411re",
+ "mimop-stm32f446",
+ "mimop-testkit",
+ "roxmltree",
+]
+
+[[package]]
+name = "mimop-nucleo-g071rb"
+version = "0.1.0"
+dependencies = [
+ "mimop-core",
+ "mimop-cortex-m",
+ "mimop-peripheral-ip",
+ "mimop-stm32g071",
+ "mimop-testkit",
+ "proptest",
+ "roxmltree",
+ "serde",
+]
+
+[[package]]
+name = "mimop-nucleo-h743zi2"
+version = "0.1.0"
+dependencies = [
+ "mimop-core",
+ "mimop-stm32h743",
+ "mimop-testkit",
+ "mimop-wave",
+ "roxmltree",
+ "serde",
+]
+
+[[package]]
+name = "mimop-nucleo-l476rg"
+version = "0.1.0"
+dependencies = [
+ "mimop-core",
+ "mimop-peripheral-ip",
+ "mimop-stm32l476",
+ "mimop-testkit",
+ "proptest",
+ "roxmltree",
+ "serde",
+]
+
+[[package]]
+name = "mimop-peripheral-ip"
+version = "0.1.0"
+dependencies = [
+ "mimop-core",
+ "proptest",
+ "serde",
+]
+
+[[package]]
+name = "mimop-rp-common"
+version = "0.1.0"
+dependencies = [
+ "mimop-core",
+ "mimop-peripheral-ip",
+ "object 0.38.1",
+ "proptest",
+ "serde",
+]
+
+[[package]]
+name = "mimop-rp-pico"
+version = "0.1.0"
+dependencies = [
+ "mimop-circuit",
+ "mimop-core",
+ "mimop-rp-common",
+ "mimop-rp2040",
+ "mimop-testkit",
+ "mimop-xiao-rp2040",
+ "proptest",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "mimop-rp-pico2"
+version = "0.1.0"
+dependencies = [
+ "mimop-core",
+ "mimop-rp-common",
+ "mimop-rp2350",
+ "mimop-testkit",
+ "proptest",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "mimop-rp2040"
+version = "0.1.0"
+dependencies = [
+ "crc32fast",
+ "criterion",
+ "gdbstub",
+ "mimop-bmp",
+ "mimop-core",
+ "mimop-cortex-m",
+ "mimop-gdb",
+ "mimop-peripheral-ip",
+ "mimop-rp-common",
+ "mimop-testkit",
+ "object 0.38.1",
+ "postcard",
+ "probe-rs",
+ "proptest",
+ "serde",
+ "sha2 0.10.9",
+]
+
+[[package]]
+name = "mimop-rp2350"
+version = "0.1.0"
+dependencies = [
+ "mimop-core",
+ "mimop-cortex-m",
+ "mimop-hazard3",
+ "mimop-peripheral-ip",
+ "mimop-rp-common",
+ "mimop-testkit",
+ "num-bigint 0.5.1",
+ "object 0.38.1",
+ "postcard",
+ "proptest",
+ "serde",
+ "serde_json",
+ "sha2 0.11.3",
+ "toml 1.0.6+spec-1.1.0",
+]
+
+[[package]]
+name = "mimop-scenario"
+version = "0.1.0"
+dependencies = [
+ "libm",
+ "mimop-arduino-uno",
+ "mimop-core",
+ "mimop-nucleo-f411re",
+ "mimop-rp-common",
+ "mimop-rp-pico",
+ "mimop-rp-pico2",
+ "mimop-wave",
+ "oxc",
+ "oxc_sourcemap",
+ "proptest",
+ "regex",
+ "rquickjs",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "mimop-st-ip"
+version = "0.1.0"
+dependencies = [
+ "aes",
+ "aes-gcm",
+ "cbc",
+ "ccm",
+ "cipher",
+ "ctr",
+ "des",
+ "hmac",
+ "md-5 0.11.0",
+ "mimop-core",
+ "mimop-peripheral-ip",
+ "postcard",
+ "proptest",
+ "roxmltree",
+ "serde",
+ "serde_json",
+ "sha1 0.11.0",
+ "sha2 0.11.3",
+]
+
+[[package]]
+name = "mimop-stm32-mainline"
+version = "0.1.0"
+dependencies = [
+ "mimop-core",
+ "mimop-cortex-m",
+ "object 0.38.1",
+ "serde",
+]
+
+[[package]]
+name = "mimop-stm32f103"
+version = "0.1.0"
+dependencies = [
+ "gdbstub",
+ "mimop-core",
+ "mimop-cortex-m",
+ "mimop-gdb",
+ "mimop-peripheral-ip",
+ "mimop-st-ip",
+ "mimop-stm32-mainline",
+ "mimop-testkit",
+ "proptest",
+ "roxmltree",
+ "serde",
+]
+
+[[package]]
+name = "mimop-stm32f411"
+version = "0.1.0"
+dependencies = [
+ "mimop-core",
+ "mimop-cortex-m",
+ "mimop-gdb",
+ "mimop-peripheral-ip",
+ "mimop-st-ip",
+ "mimop-stm32-mainline",
+ "mimop-testkit",
+ "proptest",
+ "roxmltree",
+ "serde",
+]
+
+[[package]]
+name = "mimop-stm32f446"
+version = "0.1.0"
+dependencies = [
+ "mimop-core",
+ "mimop-cortex-m",
+ "mimop-stm32-mainline",
+ "mimop-stm32f411",
+ "mimop-testkit",
+ "roxmltree",
+]
+
+[[package]]
+name = "mimop-stm32g071"
+version = "0.1.0"
+dependencies = [
+ "gdbstub",
+ "mimop-core",
+ "mimop-cortex-m",
+ "mimop-gdb",
+ "mimop-peripheral-ip",
+ "mimop-st-ip",
+ "mimop-testkit",
+ "object 0.38.1",
+ "postcard",
+ "proptest",
+ "roxmltree",
+ "serde",
+]
+
+[[package]]
+name = "mimop-stm32h743"
+version = "0.1.0"
+dependencies = [
+ "gdbstub",
+ "mimop-bmp",
+ "mimop-core",
+ "mimop-cortex-m",
+ "mimop-gdb",
+ "mimop-peripheral-ip",
+ "mimop-st-ip",
+ "mimop-stm32-mainline",
+ "roxmltree",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "mimop-stm32l476"
+version = "0.1.0"
+dependencies = [
+ "mimop-core",
+ "mimop-cortex-m",
+ "mimop-gdb",
+ "mimop-peripheral-ip",
+ "mimop-st-ip",
+ "mimop-stm32-mainline",
+ "roxmltree",
+ "serde",
+]
+
+[[package]]
+name = "mimop-testkit"
+version = "0.1.0"
+dependencies = [
+ "crc32fast",
+ "mimop-core",
+ "object 0.38.1",
+ "proptest",
+ "regex",
+ "serde",
+ "serde_json",
+ "sha2 0.11.3",
+ "tempfile",
+ "toml 1.0.6+spec-1.1.0",
+]
+
+[[package]]
+name = "mimop-wasm"
+version = "0.1.0"
+dependencies = [
+ "console_error_panic_hook",
+ "crc32fast",
+ "ihex",
+ "mimop-arduino-uno",
+ "mimop-atmega328p",
+ "mimop-blue-pill",
+ "mimop-circuit",
+ "mimop-core",
+ "mimop-nucleo-f411re",
+ "mimop-nucleo-f446re",
+ "mimop-nucleo-g071rb",
+ "mimop-nucleo-h743zi2",
+ "mimop-nucleo-l476rg",
+ "mimop-rp-common",
+ "mimop-rp-pico",
+ "mimop-rp-pico2",
+ "mimop-rp2040",
+ "mimop-rp2350",
+ "mimop-scenario",
+ "mimop-testkit",
+ "mimop-wave",
+ "mimop-xiao-rp2040",
+ "mimop-xiao-rp2350",
+ "object 0.38.1",
+ "postcard",
+ "serde_json",
+ "wasm-bindgen",
+ "wasm-bindgen-test",
+]
+
+[[package]]
+name = "mimop-wave"
+version = "0.1.0"
+dependencies = [
+ "mimop-core",
+ "proptest",
+ "serde",
+ "serde_json",
+ "toml 1.0.6+spec-1.1.0",
+]
+
+[[package]]
+name = "mimop-xiao-rp2040"
+version = "0.1.0"
+dependencies = [
+ "mimop-circuit",
+ "mimop-core",
+ "mimop-rp-common",
+ "mimop-rp2040",
+ "mimop-testkit",
+ "proptest",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "mimop-xiao-rp2350"
+version = "0.1.0"
+dependencies = [
+ "mimop-core",
+ "mimop-rp-common",
+ "mimop-rp2350",
+ "mimop-testkit",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]

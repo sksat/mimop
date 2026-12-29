@@ -1,5 +1,5 @@
-use essiun_nucleo_h743zi2::{FIXED_PINS, HSE_HZ};
-use essiun_stm32h743::{Package, gpio::PortId};
+use mimop_nucleo_h743zi2::{FIXED_PINS, HSE_HZ};
+use mimop_stm32h743::{Package, gpio::PortId};
 use roxmltree::Document;
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -17,7 +17,7 @@ fn source(name: &str) -> Option<String> {
             if error.kind() == std::io::ErrorKind::NotFound
                 && !root.join(".git").exists()
                 && !root.join("LICENSE").exists()
-                && std::env::var_os("ESSIUN_REQUIRE_PIN_DATA").as_deref()
+                && std::env::var_os("MIMOP_REQUIRE_PIN_DATA").as_deref()
                     != Some(std::ffi::OsStr::new("1")) =>
         {
             None
@@ -128,7 +128,7 @@ fn check_package(mcu: &str, package: Package, board: Option<&str>) {
 
 #[test]
 fn spi_nss_routes_match_package_and_alternate_functions() {
-    use essiun_stm32h743::spi::NSS_PINS;
+    use mimop_stm32h743::spi::NSS_PINS;
     let Some(xml) = source("mcu/STM32H743ZITx.xml") else {
         return;
     };
@@ -211,7 +211,7 @@ fn bus_signals_and_af_numbers_match_xml() {
             }
         }
     }
-    let pads = essiun_nucleo_h743zi2::RMII;
+    let pads = mimop_nucleo_h743zi2::RMII;
     for ((port, n), name) in [
         (pads.ref_clk, "ETH_REF_CLK"),
         (pads.mdio[0], "ETH_MDIO"),
@@ -244,9 +244,9 @@ fn bus_signals_and_af_numbers_match_xml() {
         }
     }
 
-    use essiun_core::bus_device::BusSignal::*;
+    use mimop_core::bus_device::BusSignal::*;
     let mut bus = BTreeSet::new();
-    use essiun_stm32h743::usart::{CTS_PINS, RTS_PINS};
+    use mimop_stm32h743::usart::{CTS_PINS, RTS_PINS};
     for (signal, pins) in [("CTS", CTS_PINS), ("RTS", RTS_PINS)] {
         for &(port, pin, af, id) in pins {
             bus.insert((
@@ -264,7 +264,7 @@ fn bus_signals_and_af_numbers_match_xml() {
             ] {
                 for &signal in signals {
                     for n in 1..=count {
-                        if let Some(af) = essiun_stm32h743::af::bus_af(port, pin, signal, n) {
+                        if let Some(af) = mimop_stm32h743::af::bus_af(port, pin, signal, n) {
                             let name = format!("{kind}{n}_{signal:?}").to_ascii_uppercase();
                             bus.insert((format!("P{port:?}{pin}"), name, af));
                         }
@@ -281,7 +281,7 @@ fn bus_signals_and_af_numbers_match_xml() {
     let doc = Document::parse(&xml).unwrap();
     for (name, pads) in ["CLK", "BK1_NCS", "BK1_IO0", "BK1_IO1", "BK1_IO2", "BK1_IO3"]
         .into_iter()
-        .zip(essiun_stm32h743::af::QUADSPI)
+        .zip(mimop_stm32h743::af::QUADSPI)
     {
         let signal = format!("QUADSPI_{name}");
         let expected: BTreeSet<_> = doc

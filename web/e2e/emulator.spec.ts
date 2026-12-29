@@ -12,13 +12,13 @@ test.describe("Emulator Web UI", () => {
   test.beforeEach(async ({ page }) => {
     await page.goto("/");
     // Ensure Pico is selected (clear any leftover board selection)
-    await page.evaluate(() => localStorage.removeItem("essiun:board"));
+    await page.evaluate(() => localStorage.removeItem("mimop:board"));
     await page.reload();
-    await expect(page.getByRole("heading", { name: "essiun" })).toBeVisible();
+    await expect(page.getByRole("heading", { name: "mimop" })).toBeVisible();
   });
 
   test("shows initial UI with WASM loaded", async ({ page }) => {
-    await expect(page.getByRole("heading", { name: "essiun" })).toBeVisible();
+    await expect(page.getByRole("heading", { name: "mimop" })).toBeVisible();
     await expect(page.getByRole("combobox", { name: "Board" })).toHaveValue("pico");
     await expect(page.getByRole("status", { name: "Emulator state" })).toHaveText("No firmware");
     await expect(page.getByText("0 ticks")).toBeVisible();

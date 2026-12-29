@@ -3,10 +3,10 @@
 //! These test realistic scenarios: multi-instruction programs, peripheral interaction,
 //! Timer IRQ handling, SIO HW divider, UART TX, GPIO control, and SRAM bank contention.
 
-use essiun_core::board::FaultPolicy;
-use essiun_core::time::Tick;
-use essiun_rp2040::bus::WriteKind;
-use essiun_rp2040::system::Rp2040System;
+use mimop_core::board::FaultPolicy;
+use mimop_core::time::Tick;
+use mimop_rp2040::bus::WriteKind;
+use mimop_rp2040::system::Rp2040System;
 
 /// Assert that the system has not halted, with debug context on failure.
 fn assert_not_halted(sys: &Rp2040System, test_name: &str) {
@@ -697,11 +697,11 @@ fn elf_load_and_execute() {
 }
 
 fn build_firmware(name: &str) -> Option<Vec<u8>> {
-    essiun_testkit::firmware::build_asm(env!("CARGO_MANIFEST_DIR"), name)
+    mimop_testkit::firmware::build_asm(env!("CARGO_MANIFEST_DIR"), name)
 }
 
 fn build_firmware_c(name: &str) -> Option<Vec<u8>> {
-    essiun_testkit::firmware::build_c(env!("CARGO_MANIFEST_DIR"), name)
+    mimop_testkit::firmware::build_c(env!("CARGO_MANIFEST_DIR"), name)
 }
 
 #[test]
@@ -709,7 +709,7 @@ fn elf_toolchain_firmware() {
     let elf_data = match build_firmware("store42") {
         Some(d) => d,
         None => {
-            essiun_testkit::toolchain::require_toolchain_or_skip(
+            mimop_testkit::toolchain::require_toolchain_or_skip(
                 "arm-none-eabi toolchain not available",
             );
             return;
@@ -738,7 +738,7 @@ fn elf_blink_simple() {
     let elf_data = match build_firmware("blink_simple") {
         Some(d) => d,
         None => {
-            essiun_testkit::toolchain::require_toolchain_or_skip(
+            mimop_testkit::toolchain::require_toolchain_or_skip(
                 "arm-none-eabi toolchain not available",
             );
             return;
@@ -772,7 +772,7 @@ fn elf_timer_irq() {
     let elf_data = match build_firmware("timer_irq") {
         Some(d) => d,
         None => {
-            essiun_testkit::toolchain::require_toolchain_or_skip(
+            mimop_testkit::toolchain::require_toolchain_or_skip(
                 "arm-none-eabi toolchain not available",
             );
             return;
@@ -804,7 +804,7 @@ fn elf_bare_blink_c() {
     let elf_data = match build_firmware_c("bare_blink") {
         Some(d) => d,
         None => {
-            essiun_testkit::toolchain::require_toolchain_or_skip("arm-none-eabi-gcc not available");
+            mimop_testkit::toolchain::require_toolchain_or_skip("arm-none-eabi-gcc not available");
             return;
         }
     };
@@ -832,7 +832,7 @@ fn elf_bare_blink_c() {
 }
 
 fn build_firmware_rs(bin_name: &str) -> Option<Vec<u8>> {
-    essiun_testkit::firmware::build_rs(env!("CARGO_MANIFEST_DIR"), bin_name)
+    mimop_testkit::firmware::build_rs(env!("CARGO_MANIFEST_DIR"), bin_name)
 }
 
 #[test]
@@ -842,7 +842,7 @@ fn elf_rust_blink() {
     let elf_data = match build_firmware_rs("blink") {
         Some(d) => d,
         None => {
-            essiun_testkit::toolchain::require_toolchain_or_skip(
+            mimop_testkit::toolchain::require_toolchain_or_skip(
                 "missing thumbv6m-none-eabi rust-std for firmware-rs",
             );
             return;
@@ -874,7 +874,7 @@ fn elf_rust_timer_irq() {
     let elf_data = match build_firmware_rs("timer_irq") {
         Some(d) => d,
         None => {
-            essiun_testkit::toolchain::require_toolchain_or_skip(
+            mimop_testkit::toolchain::require_toolchain_or_skip(
                 "missing thumbv6m-none-eabi rust-std for firmware-rs",
             );
             return;
@@ -904,7 +904,7 @@ fn elf_rust_uart_hello() {
     let elf_data = match build_firmware_rs("uart_hello") {
         Some(d) => d,
         None => {
-            essiun_testkit::toolchain::require_toolchain_or_skip(
+            mimop_testkit::toolchain::require_toolchain_or_skip(
                 "missing thumbv6m-none-eabi rust-std for firmware-rs",
             );
             return;
@@ -928,7 +928,7 @@ fn elf_rust_timer_periodic() {
     let elf_data = match build_firmware_rs("timer_periodic") {
         Some(d) => d,
         None => {
-            essiun_testkit::toolchain::require_toolchain_or_skip(
+            mimop_testkit::toolchain::require_toolchain_or_skip(
                 "missing thumbv6m-none-eabi rust-std for firmware-rs",
             );
             return;
@@ -954,7 +954,7 @@ fn elf_rust_multi_gpio() {
     let elf_data = match build_firmware_rs("multi_gpio") {
         Some(d) => d,
         None => {
-            essiun_testkit::toolchain::require_toolchain_or_skip(
+            mimop_testkit::toolchain::require_toolchain_or_skip(
                 "missing thumbv6m-none-eabi rust-std for firmware-rs",
             );
             return;
@@ -1000,7 +1000,7 @@ fn elf_rust_hw_divider() {
     let elf_data = match build_firmware_rs("hw_divider") {
         Some(d) => d,
         None => {
-            essiun_testkit::toolchain::require_toolchain_or_skip(
+            mimop_testkit::toolchain::require_toolchain_or_skip(
                 "missing thumbv6m-none-eabi rust-std for firmware-rs",
             );
             return;
@@ -1030,7 +1030,7 @@ fn elf_rust_uart_counter() {
     let elf_data = match build_firmware_rs("uart_counter") {
         Some(d) => d,
         None => {
-            essiun_testkit::toolchain::require_toolchain_or_skip(
+            mimop_testkit::toolchain::require_toolchain_or_skip(
                 "missing thumbv6m-none-eabi rust-std for firmware-rs",
             );
             return;
@@ -1080,7 +1080,7 @@ fn elf_rust_gpio_uart_status() {
     let elf_data = match build_firmware_rs("gpio_uart_status") {
         Some(d) => d,
         None => {
-            essiun_testkit::toolchain::require_toolchain_or_skip(
+            mimop_testkit::toolchain::require_toolchain_or_skip(
                 "missing thumbv6m-none-eabi rust-std for firmware-rs",
             );
             return;
@@ -1138,7 +1138,7 @@ fn elf_hal_blink() {
     let elf_data = match build_firmware_rs("hal_blink") {
         Some(d) => d,
         None => {
-            essiun_testkit::toolchain::require_toolchain_or_skip(
+            mimop_testkit::toolchain::require_toolchain_or_skip(
                 "missing thumbv6m-none-eabi rust-std for firmware-rs",
             );
             return;
@@ -1170,7 +1170,7 @@ fn elf_hal_uart_hello() {
     let elf_data = match build_firmware_rs("hal_uart_hello") {
         Some(d) => d,
         None => {
-            essiun_testkit::toolchain::require_toolchain_or_skip(
+            mimop_testkit::toolchain::require_toolchain_or_skip(
                 "missing thumbv6m-none-eabi rust-std for firmware-rs",
             );
             return;
@@ -1194,7 +1194,7 @@ fn elf_hal_peripherals_take() {
     let elf_data = match build_firmware_rs("hal_peripherals_take") {
         Some(d) => d,
         None => {
-            essiun_testkit::toolchain::require_toolchain_or_skip(
+            mimop_testkit::toolchain::require_toolchain_or_skip(
                 "missing thumbv6m-none-eabi rust-std for firmware-rs",
             );
             return;
@@ -1243,7 +1243,7 @@ fn elf_hal_gpio_input_output() {
     let elf_data = match build_firmware_rs("hal_gpio_input_output") {
         Some(d) => d,
         None => {
-            essiun_testkit::toolchain::require_toolchain_or_skip(
+            mimop_testkit::toolchain::require_toolchain_or_skip(
                 "missing thumbv6m-none-eabi rust-std for firmware-rs",
             );
             return;
@@ -1329,7 +1329,7 @@ fn elf_hal_timer_read() {
     let elf_data = match build_firmware_rs("hal_timer_read") {
         Some(d) => d,
         None => {
-            essiun_testkit::toolchain::require_toolchain_or_skip(
+            mimop_testkit::toolchain::require_toolchain_or_skip(
                 "missing thumbv6m-none-eabi rust-std for firmware-rs",
             );
             return;
@@ -1387,7 +1387,7 @@ fn elf_dma_memcpy() {
     let elf_data = match build_firmware_c("dma_memcpy") {
         Some(d) => d,
         None => {
-            essiun_testkit::toolchain::require_toolchain_or_skip("arm-none-eabi-gcc not available");
+            mimop_testkit::toolchain::require_toolchain_or_skip("arm-none-eabi-gcc not available");
             return;
         }
     };
@@ -1418,7 +1418,7 @@ fn elf_dma_uart_tx() {
     let elf_data = match build_firmware_c("dma_uart_tx") {
         Some(d) => d,
         None => {
-            essiun_testkit::toolchain::require_toolchain_or_skip("arm-none-eabi-gcc not available");
+            mimop_testkit::toolchain::require_toolchain_or_skip("arm-none-eabi-gcc not available");
             return;
         }
     };
@@ -1453,7 +1453,7 @@ fn elf_uart_dual_echo() {
     let elf_data = match build_firmware_c("uart_dual_echo") {
         Some(d) => d,
         None => {
-            essiun_testkit::toolchain::require_toolchain_or_skip("arm-none-eabi-gcc not available");
+            mimop_testkit::toolchain::require_toolchain_or_skip("arm-none-eabi-gcc not available");
             return;
         }
     };
@@ -1516,7 +1516,7 @@ fn elf_pio_blink() {
     let elf_data = match build_firmware_c("pio_blink") {
         Some(d) => d,
         None => {
-            essiun_testkit::toolchain::require_toolchain_or_skip("arm-none-eabi-gcc not available");
+            mimop_testkit::toolchain::require_toolchain_or_skip("arm-none-eabi-gcc not available");
             return;
         }
     };
@@ -1582,7 +1582,7 @@ fn elf_pio_loopback() {
     let elf_data = match build_firmware_c("pio_loopback") {
         Some(d) => d,
         None => {
-            essiun_testkit::toolchain::require_toolchain_or_skip("arm-none-eabi-gcc not available");
+            mimop_testkit::toolchain::require_toolchain_or_skip("arm-none-eabi-gcc not available");
             return;
         }
     };
@@ -1615,7 +1615,7 @@ fn elf_dma_pio_tx() {
     let elf_data = match build_firmware_c("dma_pio_tx") {
         Some(d) => d,
         None => {
-            essiun_testkit::toolchain::require_toolchain_or_skip("arm-none-eabi-gcc not available");
+            mimop_testkit::toolchain::require_toolchain_or_skip("arm-none-eabi-gcc not available");
             return;
         }
     };
@@ -1950,7 +1950,7 @@ fn firmware_multicore_simple() {
     let elf_data = match build_firmware("multicore_simple") {
         Some(d) => d,
         None => {
-            essiun_testkit::toolchain::require_toolchain_or_skip(
+            mimop_testkit::toolchain::require_toolchain_or_skip(
                 "arm-none-eabi toolchain not available",
             );
             return;
@@ -2524,7 +2524,7 @@ fn fifo_overflow_does_not_trigger_event() {
     let effect = sys.periph.sio.write(0, 0x054, 999);
     assert_eq!(
         effect,
-        essiun_rp2040::sio::SioWriteEffect::None,
+        mimop_rp2040::sio::SioWriteEffect::None,
         "FIFO overflow should NOT trigger event"
     );
 
@@ -2826,7 +2826,7 @@ fn wfe_sleeping_core_wakes_on_irq() {
     // The core should now be in Handler mode (entered IRQ handler)
     assert_eq!(
         sys.core0.cpu.mode,
-        essiun_rp2040::cpu::ExecMode::Handler,
+        mimop_rp2040::cpu::ExecMode::Handler,
         "Core 0 should be in Handler mode after IRQ entry"
     );
 
@@ -2894,7 +2894,7 @@ fn wfe_sleeping_core1_wakes_on_irq() {
     assert!(!sys.is_wfe_sleeping(1), "Core 1 should wake on pending IRQ");
     assert_eq!(
         sys.core1.cpu.mode,
-        essiun_rp2040::cpu::ExecMode::Handler,
+        mimop_rp2040::cpu::ExecMode::Handler,
         "Core 1 should be in Handler mode"
     );
 
@@ -3051,7 +3051,7 @@ fn wfe_in_handler_passes_through_due_to_exception_entry_event() {
     sys.step_one();
     assert_eq!(
         sys.core0.cpu.mode,
-        essiun_rp2040::cpu::ExecMode::Handler,
+        mimop_rp2040::cpu::ExecMode::Handler,
         "should be in Handler mode"
     );
 
@@ -3070,7 +3070,7 @@ fn wfe_in_handler_passes_through_due_to_exception_entry_event() {
     );
     assert_eq!(
         sys.core0.cpu.mode,
-        essiun_rp2040::cpu::ExecMode::Thread,
+        mimop_rp2040::cpu::ExecMode::Thread,
         "should return to Thread mode"
     );
 }
@@ -3125,7 +3125,7 @@ fn wfe_irq_wake_exception_return_advances_past_wfe() {
     assert!(!sys.is_wfe_sleeping(0), "should wake");
     assert_eq!(
         sys.core0.cpu.mode,
-        essiun_rp2040::cpu::ExecMode::Handler,
+        mimop_rp2040::cpu::ExecMode::Handler,
         "should enter Handler mode"
     );
 
@@ -3136,7 +3136,7 @@ fn wfe_irq_wake_exception_return_advances_past_wfe() {
     // After exception return: PC should be at WFE+2 (MOVS R6, #33), NOT back at WFE
     assert_eq!(
         sys.core0.cpu.mode,
-        essiun_rp2040::cpu::ExecMode::Thread,
+        mimop_rp2040::cpu::ExecMode::Thread,
         "should return to Thread mode"
     );
     // MOVS R6, #33 should have executed (or be about to execute)
@@ -3198,7 +3198,7 @@ fn masked_wfe_irq(sevonpend: bool) -> Rp2040System {
     assert!(sys.is_wfe_sleeping(0));
     sys.core0.scs.nvic.write_reg(0xE000E200, 1);
     sys.step_one();
-    assert_eq!(sys.core0.cpu.mode, essiun_rp2040::cpu::ExecMode::Thread);
+    assert_eq!(sys.core0.cpu.mode, mimop_rp2040::cpu::ExecMode::Thread);
     sys
 }
 
@@ -3862,7 +3862,7 @@ fn exception_return_bus_error_halts() {
     let code_base = 0x20000000u32;
     // BX LR = 0x4770
     load_instructions(&mut sys, code_base, &[0x4770, 0xE7FE]);
-    sys.core0.cpu.mode = essiun_rp2040::cpu::state::ExecMode::Handler;
+    sys.core0.cpu.mode = mimop_rp2040::cpu::state::ExecMode::Handler;
     sys.core0.cpu.lr = 0xFFFFFFF9; // EXC_RETURN: return to Thread mode using MSP
 
     // Set MSP to unmapped address — unstacking will fail
@@ -4045,7 +4045,7 @@ fn nested_irq_preemption_and_return() {
     sys.step_one(); // check_pending_irqs → exception_entry for IRQ0
     assert_eq!(
         sys.core0.cpu.mode,
-        essiun_rp2040::cpu::state::ExecMode::Handler,
+        mimop_rp2040::cpu::state::ExecMode::Handler,
         "Should be in Handler mode"
     );
     sys.step_one(); // execute MOVS R5, #10
@@ -4059,14 +4059,14 @@ fn nested_irq_preemption_and_return() {
     assert_eq!(sys.core0.cpu.r[6], 99, "IRQ1 handler should set R6=99");
     assert_eq!(
         sys.core0.cpu.mode,
-        essiun_rp2040::cpu::state::ExecMode::Handler
+        mimop_rp2040::cpu::state::ExecMode::Handler
     );
 
     // Return from IRQ1 (BX LR)
     sys.step_one(); // BX LR → exception_return from IRQ1
     assert_eq!(
         sys.core0.cpu.mode,
-        essiun_rp2040::cpu::state::ExecMode::Handler,
+        mimop_rp2040::cpu::state::ExecMode::Handler,
         "Should still be in Handler mode (IRQ0 still active)"
     );
     assert!(
@@ -4089,7 +4089,7 @@ fn nested_irq_preemption_and_return() {
     sys.step_one();
     assert_eq!(
         sys.core0.cpu.mode,
-        essiun_rp2040::cpu::state::ExecMode::Thread,
+        mimop_rp2040::cpu::state::ExecMode::Thread,
         "Should return to Thread mode after all handlers"
     );
     assert!(
@@ -4105,9 +4105,9 @@ fn nested_exception_return_to_thread_faults_without_unstacking() {
     let handler = 0x2000_1000;
     let frame_sp = 0x2004_0000;
     load_instructions(&mut sys, handler, &[0x4770]);
-    sys.core0.cpu.mode = essiun_rp2040::cpu::state::ExecMode::Handler;
+    sys.core0.cpu.mode = mimop_rp2040::cpu::state::ExecMode::Handler;
     sys.core0.cpu.ipsr = 17;
-    sys.core0.cpu.lr = essiun_rp2040::cpu::exception::EXC_RETURN_THREAD_MSP;
+    sys.core0.cpu.lr = mimop_rp2040::cpu::exception::EXC_RETURN_THREAD_MSP;
     sys.core0.cpu.sp_main = frame_sp;
     sys.core0.cpu.r[0] = 0x55;
     sys.core0.scs.nvic.set_active(0);
@@ -4122,7 +4122,7 @@ fn nested_exception_return_to_thread_faults_without_unstacking() {
     assert!(sys.halt_reason().unwrap().contains("InvalidReturn"));
     assert_eq!(
         sys.core0.cpu.mode,
-        essiun_rp2040::cpu::state::ExecMode::Handler
+        mimop_rp2040::cpu::state::ExecMode::Handler
     );
     assert_eq!(sys.core0.cpu.ipsr, 17);
     assert_eq!(sys.core0.cpu.sp_main, frame_sp);
@@ -4184,7 +4184,7 @@ fn same_priority_irq_does_not_preempt_handler() {
     sys.step_one(); // exception_entry IRQ0
     assert_eq!(
         sys.core0.cpu.mode,
-        essiun_rp2040::cpu::state::ExecMode::Handler
+        mimop_rp2040::cpu::state::ExecMode::Handler
     );
     sys.step_one(); // MOVS R5, #10
     assert_eq!(sys.core0.cpu.r[5], 10);
@@ -4215,7 +4215,7 @@ fn same_priority_irq_does_not_preempt_handler() {
     sys.step_one(); // exception_entry IRQ1
     assert_eq!(
         sys.core0.cpu.mode,
-        essiun_rp2040::cpu::state::ExecMode::Handler
+        mimop_rp2040::cpu::state::ExecMode::Handler
     );
     sys.step_one(); // MOVS R6, #99
     assert_eq!(
@@ -5041,7 +5041,7 @@ fn paced_uart_rx_becomes_visible_after_one_frame_time() {
 
     let accept = sys.push_uart_rx_paced(0, b'Z');
     let due = match accept {
-        essiun_core::board::UartRxAccept::Accepted { due_tick } => due_tick.unwrap(),
+        mimop_core::board::UartRxAccept::Accepted { due_tick } => due_tick.unwrap(),
         other => panic!("byte should have been accepted, got {other:?}"),
     };
     // ~86.8 µs at 115200 baud, expressed in 125 MHz ticks.
@@ -5110,7 +5110,7 @@ fn paced_uart_rx_bulk_push_arrives_one_frame_apart() {
 /// reportable reason instead of silently vanishing.
 #[test]
 fn paced_uart_rx_reports_why_a_cold_boot_paste_is_dropped() {
-    use essiun_core::board::UartRxAccept;
+    use mimop_core::board::UartRxAccept;
 
     let mut sys = Rp2040System::new();
     // Nothing configured at all: the receiver is off.
@@ -5149,7 +5149,7 @@ fn paced_uart_rx_honours_the_baud_override() {
     sys.set_uart_rx_baud_override(0, Some(9600));
     let accept = sys.push_uart_rx_paced(0, b'A');
     let due = match accept {
-        essiun_core::board::UartRxAccept::Accepted { due_tick } => due_tick.unwrap(),
+        mimop_core::board::UartRxAccept::Accepted { due_tick } => due_tick.unwrap(),
         other => panic!("byte should have been accepted, got {other:?}"),
     };
     // 10 bits at 9600 baud on a 125 MHz tick clock.

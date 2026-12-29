@@ -8,12 +8,12 @@ use crate::nvic::Nvic;
 use crate::scs::Scs;
 use crate::system::*;
 use crate::{image_def, sysexc::Lockup};
-use essiun_core::board::FaultPolicy;
-use essiun_core::time::Tick;
-use essiun_rp_common::bus::SimpleBus;
-use essiun_rp_common::dma::DmaControllerN;
-use essiun_rp_common::gpio::GpioState;
-use essiun_rp_common::multicore::Core1BootProtocol;
+use mimop_core::board::FaultPolicy;
+use mimop_core::time::Tick;
+use mimop_rp_common::bus::SimpleBus;
+use mimop_rp_common::dma::DmaControllerN;
+use mimop_rp_common::gpio::GpioState;
+use mimop_rp_common::multicore::Core1BootProtocol;
 
 pub const RP2350_STATE_SCHEMA_VERSION: u32 = 3;
 
@@ -26,7 +26,7 @@ pub struct Rp2350State {
     pub(crate) e19_watchdog_hang: bool,
     pub(crate) core0: CpuCore,
     pub(crate) core1: CpuCore,
-    pub(crate) lenient_mmio: Option<essiun_core::lenient_mmio::LenientMmioState>,
+    pub(crate) lenient_mmio: Option<mimop_core::lenient_mmio::LenientMmioState>,
     pub(crate) bus: SimpleBus,
     pub(crate) periph: Peripherals,
     pub(crate) dma: DmaControllerN<16>,
@@ -63,10 +63,10 @@ impl Rp2350State {
 impl crate::system::Rp2350System {
     pub fn state_boot_rom_sha256(
         bytes: &[u8],
-    ) -> Result<Option<[u8; 32]>, essiun_core::state::StateError> {
-        let (_, state) = essiun_core::state::decode_state::<crate::state::Rp2350State>(
+    ) -> Result<Option<[u8; 32]>, mimop_core::state::StateError> {
+        let (_, state) = mimop_core::state::decode_state::<crate::state::Rp2350State>(
             bytes,
-            "essiun-rp2350",
+            "mimop-rp2350",
             RP2350_STATE_SCHEMA_VERSION,
         )?;
         Ok(state.boot_rom_sha256)
@@ -76,7 +76,7 @@ impl crate::system::Rp2350System {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use essiun_core::state::{SaveState, StateError};
+    use mimop_core::state::{SaveState, StateError};
 
     #[test]
     fn state_boot_requirement_peek() {
@@ -208,7 +208,7 @@ mod tests {
     #[test]
     fn rejects_invalid_geometry() {
         let mut state = Rp2350System::new().to_state().unwrap();
-        state.periph.io_bank0 = essiun_rp_common::io_bank::IoBank0::new(0x4002_8000, 47);
+        state.periph.io_bank0 = mimop_rp_common::io_bank::IoBank0::new(0x4002_8000, 47);
         assert!(matches!(
             Rp2350System::from_state(state),
             Err(StateError::InvalidState(_))
@@ -218,17 +218,15 @@ mod tests {
     #[test]
     fn header_variant_mismatch_is_atomic() {
         let source = Rp2350System::new();
-        let other = essiun_rp_common::errata::ChipVariant::new(
-            essiun_rp_common::errata::Stepping::Rp2350(
-                essiun_rp_common::errata::Rp2350Stepping::A2,
-            ),
-            essiun_rp_common::errata::Package::Qfn60,
+        let other = mimop_rp_common::errata::ChipVariant::new(
+            mimop_rp_common::errata::Stepping::Rp2350(mimop_rp_common::errata::Rp2350Stepping::A2),
+            mimop_rp_common::errata::Package::Qfn60,
         )
         .unwrap();
         let header_variant = postcard::to_allocvec(&other).unwrap();
-        let bytes = essiun_core::state::encode_state(
-            essiun_core::state::StateMeta {
-                id: "essiun-rp2350",
+        let bytes = mimop_core::state::encode_state(
+            mimop_core::state::StateMeta {
+                id: "mimop-rp2350",
                 variant: &header_variant,
                 schema_version: 1,
                 firmware_fingerprint: None,
@@ -245,10 +243,10 @@ mod tests {
 
 #[cfg(test)]
 mod lenient_state_tests {
-    use essiun_core::lenient_mmio::{
+    use mimop_core::lenient_mmio::{
         LenientMmioState, LenientMmioWarningState, MmioAccessDirection, MmioPolicy,
     };
-    use essiun_core::state::{SaveState, StateError, StateMeta, encode_state};
+    use mimop_core::state::{SaveState, StateError, StateMeta, encode_state};
 
     #[test]
     fn corrupt_lenient_records_leave_target_unchanged() {
@@ -281,7 +279,7 @@ mod lenient_state_tests {
             let variant = postcard::to_allocvec(&state.variant).unwrap();
             let bytes = encode_state(
                 StateMeta {
-                    id: "essiun-rp2350",
+                    id: "mimop-rp2350",
                     variant: &variant,
                     schema_version: super::RP2350_STATE_SCHEMA_VERSION,
                     firmware_fingerprint: None,
@@ -309,7 +307,7 @@ mod lenient_state_tests {
         let variant = postcard::to_allocvec(&state.variant).unwrap();
         let bytes = encode_state(
             StateMeta {
-                id: "essiun-rp2350",
+                id: "mimop-rp2350",
                 variant: &variant,
                 schema_version: super::RP2350_STATE_SCHEMA_VERSION,
                 firmware_fingerprint: None,

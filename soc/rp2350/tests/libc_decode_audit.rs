@@ -21,7 +21,7 @@
 //! Skips gracefully when `arm-none-eabi-gcc` / `arm-none-eabi-objdump` are
 //! not installed. Runtime is well under a second of objdump per multilib.
 
-use essiun_rp2350::cpu::decode::{DecodedInsn, decode, is_32bit_prefix};
+use mimop_rp2350::cpu::decode::{DecodedInsn, decode, is_32bit_prefix};
 use std::collections::BTreeMap;
 use std::process::Command;
 
@@ -279,7 +279,7 @@ fn libc_and_libgcc_words_all_decode() {
             gcc_print(flags, "-print-file-name=libc.a"),
             gcc_print(flags, "-print-libgcc-file-name"),
         ) else {
-            essiun_testkit::toolchain::require_toolchain_or_skip(&format!(
+            mimop_testkit::toolchain::require_toolchain_or_skip(&format!(
                 "{label}: arm-none-eabi-gcc / multilib not available"
             ));
             continue;
@@ -290,7 +290,7 @@ fn libc_and_libgcc_words_all_decode() {
             .arg(&libgcc)
             .output()
         else {
-            essiun_testkit::toolchain::require_toolchain_or_skip(&format!(
+            mimop_testkit::toolchain::require_toolchain_or_skip(&format!(
                 "{label}: arm-none-eabi-objdump not available"
             ));
             continue;
@@ -363,7 +363,7 @@ fn libc_and_libgcc_words_all_decode() {
     }
 
     if audited == 0 {
-        essiun_testkit::toolchain::require_toolchain_or_skip(
+        mimop_testkit::toolchain::require_toolchain_or_skip(
             "arm-none-eabi toolchain not available",
         );
         return;

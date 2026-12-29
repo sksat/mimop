@@ -2,8 +2,8 @@
 
 use proptest::prelude::*;
 
-use essiun_atmega328p::bus::{Atmega328pBus, AvrBusCtx};
-use essiun_core::bus::BusAccessor;
+use mimop_atmega328p::bus::{Atmega328pBus, AvrBusCtx};
+use mimop_core::bus::BusAccessor;
 
 const CTX: AvrBusCtx = AvrBusCtx;
 

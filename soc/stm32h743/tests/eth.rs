@@ -1,11 +1,11 @@
 mod common;
 use common::*;
-use essiun_core::{state::SaveState, time::Tick};
-use essiun_st_ip::eth::reg::*;
+use mimop_core::{state::SaveState, time::Tick};
+use mimop_st_ip::eth::reg::*;
 #[path = "common/eth.rs"]
 mod ethernet;
-use essiun_stm32h743::gpio::PortId::A;
 use ethernet::*;
+use mimop_stm32h743::gpio::PortId::A;
 
 fn advance(b: &mut Bus, n: u64) {
     b.sync(Tick(b.now().0 + n));
@@ -144,7 +144,7 @@ fn tx_pll_and_pads() {
     }
 }
 
-use essiun_stm32h743::{sleep::PowerState, system::Stm32h743System as System};
+use mimop_stm32h743::{sleep::PowerState, system::Stm32h743System as System};
 
 fn sleeping() -> System {
     let mut s = program(&[0xbf30, 0xe7fe]);
@@ -279,7 +279,7 @@ fn disconnected_mdio_writes_and_phy_power_down() {
 
 #[test]
 fn timestamp_enable_is_never_lenient() {
-    use essiun_core::board::MmioPolicy;
+    use mimop_core::board::MmioPolicy;
     for policy in [MmioPolicy::Strict, MmioPolicy::Lenient] {
         let mut s = program(&[0x6008, 0xe7fe]);
         s.set_mmio_policy(policy);
@@ -393,7 +393,7 @@ fn sleep_clocks() {
         );
         assert_eq!(s.snapshot().eth.macmdioar & 1, 1 - (bits & 1));
         if bits & 1 == 0 {
-            use essiun_core::debug::DebugTarget;
+            use mimop_core::debug::DebugTarget;
             assert!(copy.bus().next_event().is_none());
             copy.halt(0);
             assert_eq!(copy.snapshot().power, PowerState::Run);

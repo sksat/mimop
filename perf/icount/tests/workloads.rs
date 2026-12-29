@@ -1,6 +1,6 @@
 #[test]
 fn tiny_native_runs() {
-    let ids = essiun_icount::workloads::ids();
+    let ids = mimop_icount::workloads::ids();
     for id in [
         "rp2040/pwm_fade/run_until",
         "rp2350/pwm_fade/run_until",
@@ -10,8 +10,8 @@ fn tiny_native_runs() {
     ] {
         assert!(ids.iter().any(|candidate| candidate == id), "{id}");
     }
-    let out = essiun_testkit::scratch::ScratchDir::new("icount-test");
-    if let Err(e) = essiun_icount::workloads::build_all(out.path()) {
+    let out = mimop_testkit::scratch::ScratchDir::new("icount-test");
+    if let Err(e) = mimop_icount::workloads::build_all(out.path()) {
         if e.contains("missing toolchain")
             || e.contains("missing FreeRTOS-Kernel submodule")
             || e.contains("missing third_party/stm32f4xx-hal submodule")
@@ -19,7 +19,7 @@ fn tiny_native_runs() {
             || e.contains("missing third_party/stm32l4xx-hal submodule")
             || e.contains("missing third_party/stm32h7xx-hal submodule")
         {
-            essiun_testkit::toolchain::require_toolchain_or_skip(&e);
+            mimop_testkit::toolchain::require_toolchain_or_skip(&e);
             return;
         }
         panic!("{e}");
@@ -62,11 +62,11 @@ fn tiny_native_runs() {
                 | "rp2350/dma_uart_tx_loop/run_until"
                 | "rp2350/dma_memcpy_loop/run_until"
         ) {
-            essiun_icount::workloads::WARMUP
+            mimop_icount::workloads::WARMUP
         } else {
             1000
         };
-        let result = essiun_icount::workloads::run(&id, out.path(), amount, warmup).unwrap();
+        let result = mimop_icount::workloads::run(&id, out.path(), amount, warmup).unwrap();
         if id.contains("dma_uart_tx_loop")
             || id == "rp2350/dma_memcpy_loop/run_until"
             || matches!(
@@ -87,7 +87,7 @@ fn tiny_native_runs() {
 
 #[test]
 fn stm32_workload_contract() {
-    let ids = essiun_icount::workloads::ids();
+    let ids = mimop_icount::workloads::ids();
     for id in [
         "stm32f103/busy_loop/run_until",
         "stm32f103/busy_loop/step_one",
@@ -127,8 +127,8 @@ fn stm32_workload_contract() {
     ] {
         assert!(ids.iter().any(|candidate| candidate == id), "{id}");
     }
-    let out = essiun_testkit::scratch::ScratchDir::new("icount-stm32-test");
-    if let Err(e) = essiun_icount::workloads::build_all(out.path()) {
+    let out = mimop_testkit::scratch::ScratchDir::new("icount-stm32-test");
+    if let Err(e) = mimop_icount::workloads::build_all(out.path()) {
         if e.contains("missing toolchain")
             || e.contains("missing FreeRTOS-Kernel submodule")
             || e.contains("missing third_party/stm32f4xx-hal submodule")
@@ -136,7 +136,7 @@ fn stm32_workload_contract() {
             || e.contains("missing third_party/stm32l4xx-hal submodule")
             || e.contains("missing third_party/stm32h7xx-hal submodule")
         {
-            essiun_testkit::toolchain::require_toolchain_or_skip(&e);
+            mimop_testkit::toolchain::require_toolchain_or_skip(&e);
             return;
         }
         panic!("{e}");
@@ -211,7 +211,7 @@ fn stm32_workload_contract() {
             60.0,
         ),
     ] {
-        let result = essiun_icount::workloads::run(id, out.path(), 2_000, 200_000).unwrap();
+        let result = mimop_icount::workloads::run(id, out.path(), 2_000, 200_000).unwrap();
         if id.contains("tim_dma_pwm") || id.contains("adc_scan_trgo") || id.contains("stop_wake") {
             eprintln!(
                 "{id}: {:.2}% {} {}",
@@ -232,7 +232,7 @@ fn stm32_workload_contract() {
 
 #[test]
 fn g071_workload_contract() {
-    let ids = essiun_icount::workloads::ids();
+    let ids = mimop_icount::workloads::ids();
     for id in [
         "stm32g071/busy_loop/run_until",
         "stm32g071/busy_loop/step_one",
@@ -248,8 +248,8 @@ fn g071_workload_contract() {
 
 #[test]
 fn l476_workload_contract() {
-    use essiun_icount::workloads::{WARMUP, run};
-    let out = essiun_testkit::scratch::ScratchDir::new("icount-l476");
+    use mimop_icount::workloads::{WARMUP, run};
+    let out = mimop_testkit::scratch::ScratchDir::new("icount-l476");
     let dir = out.path().join("stm32l476");
     std::fs::create_dir_all(&dir).unwrap();
     for (name, source, driver) in [
@@ -264,7 +264,7 @@ fn l476_workload_contract() {
         ("embassy_blinky", "blinky", "run_until"),
         ("hal_serial", "serial", "run_until"),
     ] {
-        use essiun_testkit::firmware;
+        use mimop_testkit::firmware;
         let manifest = env!("CARGO_MANIFEST_DIR");
         let elf = match source {
             "freertos" => firmware::build_l476_freertos(manifest),
@@ -291,9 +291,9 @@ fn l476_workload_contract() {
 // Keep the MPU and DMA path guards runnable with just the ARM toolchain.
 #[test]
 fn loop_paths() {
-    use essiun_icount::workloads::{Path, run};
-    use essiun_testkit::firmware::*;
-    let out = essiun_testkit::scratch::ScratchDir::new("icount-loops");
+    use mimop_icount::workloads::{Path, run};
+    use mimop_testkit::firmware::*;
+    let out = mimop_testkit::scratch::ScratchDir::new("icount-loops");
     let manifest = env!("CARGO_MANIFEST_DIR");
     type Builder = fn(&str, &str) -> Option<Vec<u8>>;
     for (soc, name, build) in [
@@ -333,9 +333,9 @@ fn loop_paths() {
 
 #[test]
 fn spi_i2c_workload_contract() {
-    use essiun_icount::workloads::{WARMUP, run};
-    use essiun_testkit::firmware::{build_h743_asm, build_m0plus_asm, build_m4_asm};
-    let out = essiun_testkit::scratch::ScratchDir::new("icount-spi-i2c");
+    use mimop_icount::workloads::{WARMUP, run};
+    use mimop_testkit::firmware::{build_h743_asm, build_m0plus_asm, build_m4_asm};
+    let out = mimop_testkit::scratch::ScratchDir::new("icount-spi-i2c");
     for soc in ["stm32f411", "stm32g071", "stm32h743"] {
         let dir = out.path().join(soc);
         std::fs::create_dir_all(&dir).unwrap();
@@ -364,9 +364,9 @@ fn spi_i2c_workload_contract() {
 
 #[test]
 fn cold_code() {
-    use essiun_icount::workloads::{Path, WARMUP, ids, run};
-    use essiun_testkit::firmware::{build_asm, build_m0plus_asm, build_m4_asm};
-    let out = essiun_testkit::scratch::ScratchDir::new("icount-cold-code");
+    use mimop_icount::workloads::{Path, WARMUP, ids, run};
+    use mimop_testkit::firmware::{build_asm, build_m0plus_asm, build_m4_asm};
+    let out = mimop_testkit::scratch::ScratchDir::new("icount-cold-code");
     let ids = ids();
     for soc in ["rp2040", "stm32f411", "stm32g071"] {
         let id = format!("{soc}/cold_code/run_until");
@@ -381,19 +381,19 @@ fn cold_code() {
         };
         let loaded = match soc {
             "rp2040" => {
-                essiun_rp2040::system::Rp2040System::new()
+                mimop_rp2040::system::Rp2040System::new()
                     .load_elf(&elf)
                     .unwrap()
                     .bytes_loaded
             }
             "stm32f411" => {
-                essiun_stm32f411::system::Stm32f411System::new(None)
+                mimop_stm32f411::system::Stm32f411System::new(None)
                     .load_elf(&elf)
                     .unwrap()
                     .bytes_loaded
             }
             _ => {
-                essiun_stm32g071::system::Stm32g071System::new(None)
+                mimop_stm32g071::system::Stm32g071System::new(None)
                     .load_elf(&elf)
                     .unwrap()
                     .bytes_loaded

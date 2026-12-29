@@ -5,8 +5,8 @@ use crate::{
     cpu_bus::{AccessContext, CpuView},
     scs::{CoreScs, Scs},
 };
-use essiun_core::bus::BusError;
-use essiun_cortex_m::mainline::{
+use mimop_core::bus::BusError;
+use mimop_cortex_m::mainline::{
     MainlineProfile,
     exc_return::{exc_return_integrity, is_exc_return},
     exception::{
@@ -138,7 +138,7 @@ pub fn take<C: MainlineChip, B: MainlineBus<Chip = C>>(
         Err(failure) => {
             let (primary, status) = if matches!(
                 failure.fault,
-                essiun_cortex_m::mainline::exception::StackingFault::Bus(
+                mimop_cortex_m::mainline::exception::StackingFault::Bus(
                     BusError::AccessViolation { .. }
                 )
             ) {
@@ -333,7 +333,7 @@ pub fn classify_after_access_check<P: MainlineProfile>(
     error: &CpuError<P>,
 ) -> Option<(u16, u32, Option<u32>)> {
     match error {
-        CpuError::LazyFpSave(essiun_cortex_m::mainline::execute::LazyFpFault::Bus(
+        CpuError::LazyFpSave(mimop_cortex_m::mainline::execute::LazyFpFault::Bus(
             BusError::AccessViolation { .. },
         )) => Some((4, 1 << 5, None)),
         CpuError::BusError(BusError::AccessViolation { address }) => {
@@ -359,5 +359,5 @@ pub fn classify_after_access_check<P: MainlineProfile>(
 /// memory map (DDI 0403E B3.1 Table B3-1), so fetches there are MemManage
 /// IACCVIOL whether or not a slave decodes the address.
 pub fn default_map_xn(address: u32) -> bool {
-    essiun_cortex_m::mainline::pmsav7::default_map_xn(address)
+    mimop_cortex_m::mainline::pmsav7::default_map_xn(address)
 }

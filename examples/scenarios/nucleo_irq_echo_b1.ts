@@ -1,5 +1,5 @@
-// Nucleo-F411RE irq_demo.s: essiun run irq_demo.elf --board nucleo-f411re --scenario examples/scenarios/nucleo_irq_echo_b1.ts
-import type { Scenario } from "essiun-scenario";
+// Nucleo-F411RE irq_demo.s: mimop run irq_demo.elf --board nucleo-f411re --scenario examples/scenarios/nucleo_irq_echo_b1.ts
+import type { Scenario } from "mimop-scenario";
 
 export default async function (s: Scenario<"nucleo-f411re">) {
   // At 16 MHz, the 11-byte banner takes about 1 ms at 115200 baud.

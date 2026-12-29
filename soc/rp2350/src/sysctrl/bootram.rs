@@ -1,12 +1,12 @@
 //! RP2350 BOOTRAM, including write-once registers and BOOTLOCK claims.
 
-use essiun_rp_common::write_kind::WriteKind;
+use mimop_rp_common::write_kind::WriteKind;
 
 pub const BASE: u32 = 0x400e_0000;
 
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct Bootram {
-    #[serde(with = "essiun_core::state::array")]
+    #[serde(with = "mimop_core::state::array")]
     ram: [u32; 256],
     write_once: [u32; 2],
     bootlock_claimed: u8,

@@ -1,6 +1,6 @@
 use crate::engine::{Event, EventKind};
 use crate::report::RecentFrame;
-use essiun_wave::session::{CableFrame, FrameSource};
+use mimop_wave::session::{CableFrame, FrameSource};
 use std::fmt::Write;
 use std::rc::Rc;
 

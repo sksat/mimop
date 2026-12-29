@@ -1,6 +1,6 @@
-use essiun_core::state::SaveState;
-use essiun_rp_pico2::Pico2System;
-use essiun_testkit::board_diff::{self, Config, Op};
+use mimop_core::state::SaveState;
+use mimop_rp_pico2::Pico2System;
+use mimop_testkit::board_diff::{self, Config, Op};
 use proptest::prelude::*;
 use std::sync::atomic::{AtomicU64, Ordering};
 
@@ -13,7 +13,7 @@ enum Ext {
     SaveRestore,
 }
 
-fn ext(b: &mut Pico2System, op: &Ext, _: &mut Vec<essiun_core::debug::BreakpointId>, fast: bool) {
+fn ext(b: &mut Pico2System, op: &Ext, _: &mut Vec<mimop_core::debug::BreakpointId>, fast: bool) {
     match *op {
         Ext::WriteSram(v) => {
             if let Some(cap) = b.rtt_capability() {
@@ -32,20 +32,20 @@ fn ext(b: &mut Pico2System, op: &Ext, _: &mut Vec<essiun_core::debug::Breakpoint
     }
 }
 
-use essiun_core::board::BoardSystem;
+use mimop_core::board::BoardSystem;
 
 fn config() -> Option<Config<Pico2System, Ext>> {
     let dir = env!("CARGO_MANIFEST_DIR");
     let files = [
-        essiun_testkit::firmware::build_m33_asm(dir, "blink_sio")?,
-        essiun_testkit::firmware::build_m33_c(dir, "arith_loop")?,
-        essiun_testkit::firmware::build_m33_asm(dir, "uart_hi")?,
-        essiun_testkit::firmware::build_m33_c(dir, "pio_uart_tx")?,
-        essiun_testkit::firmware::build_m33_asm(dir, "dualcore_idle")?,
-        essiun_testkit::firmware::build_m33_c(dir, "dma_memcpy_loop")?,
-        essiun_testkit::firmware::build_m33_c(dir, "dma_uart_tx_loop")?,
-        essiun_testkit::firmware::build_m33_asm(dir, "rtt_counter")?,
-        essiun_testkit::firmware::build_m33_asm(dir, "uart_echo")?,
+        mimop_testkit::firmware::build_m33_asm(dir, "blink_sio")?,
+        mimop_testkit::firmware::build_m33_c(dir, "arith_loop")?,
+        mimop_testkit::firmware::build_m33_asm(dir, "uart_hi")?,
+        mimop_testkit::firmware::build_m33_c(dir, "pio_uart_tx")?,
+        mimop_testkit::firmware::build_m33_asm(dir, "dualcore_idle")?,
+        mimop_testkit::firmware::build_m33_c(dir, "dma_memcpy_loop")?,
+        mimop_testkit::firmware::build_m33_c(dir, "dma_uart_tx_loop")?,
+        mimop_testkit::firmware::build_m33_asm(dir, "rtt_counter")?,
+        mimop_testkit::firmware::build_m33_asm(dir, "uart_echo")?,
     ];
     Some(Config {
         make: Pico2System::new,
@@ -229,7 +229,7 @@ fn dma_active_paths() {
         (0, 0, 0, 0)
     );
     let dma: serde_json::Value =
-        serde_json::from_str(&essiun_core::board::BoardSystem::dma_snapshot_json(&r.fast)).unwrap();
+        serde_json::from_str(&mimop_core::board::BoardSystem::dma_snapshot_json(&r.fast)).unwrap();
     assert_eq!(dma["channels"][0]["busy"], true);
     // UART DR writes escape the inline-DMA window; there is no escape counter.
     let uart = board_diff::replay(

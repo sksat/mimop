@@ -4,7 +4,7 @@
 //! concerns (address routing, APB alias, IRQ/DREQ wiring) are handled in
 //! `system.rs`.
 
-pub use essiun_peripheral_ip::pl022::Spi;
+pub use mimop_peripheral_ip::pl022::Spi;
 
 /// SPI0 base address on RP2040.
 pub const SPI0_BASE: u32 = 0x4003_C000;

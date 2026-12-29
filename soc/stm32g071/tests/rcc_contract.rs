@@ -1,7 +1,7 @@
-use essiun_core::bus::BusAccessor;
-use essiun_stm32g071::bus::Stm32g071Bus;
-use essiun_stm32g071::rcc::{Rcc, reg};
-use essiun_stm32g071::system::Stm32g071System;
+use mimop_core::bus::BusAccessor;
+use mimop_stm32g071::bus::Stm32g071Bus;
+use mimop_stm32g071::rcc::{Rcc, reg};
+use mimop_stm32g071::system::Stm32g071System;
 
 #[test]
 fn power_on_reset_registers_and_rmvf() {

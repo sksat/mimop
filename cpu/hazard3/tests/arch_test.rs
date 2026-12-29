@@ -1,5 +1,5 @@
-use essiun_core::bus::{AccessWidth, BusAccessKind, BusAccessor, BusError};
-use essiun_hazard3::{DecodeCache, Hart, Hazard3Config};
+use mimop_core::bus::{AccessWidth, BusAccessKind, BusAccessor, BusError};
+use mimop_hazard3::{DecodeCache, Hart, Hazard3Config};
 use object::{Object, ObjectSegment, ObjectSymbol};
 use std::{
     collections::{HashMap, VecDeque},
@@ -94,7 +94,7 @@ fn config_dir() -> PathBuf {
     base().join("arch-test")
 }
 fn clang() -> String {
-    std::env::var("ESSIUN_ACT_CLANG").unwrap_or_else(|_| "clang".to_owned())
+    std::env::var("MIMOP_ACT_CLANG").unwrap_or_else(|_| "clang".to_owned())
 }
 fn clang_major_version(output: &str) -> Option<u32> {
     output
@@ -110,7 +110,7 @@ fn clang_major_version(output: &str) -> Option<u32> {
 fn available() -> bool {
     let root = checkout();
     if !root.join("tests/env/riscv_arch_test.h").exists() {
-        essiun_testkit::toolchain::require_toolchain_or_skip("riscv-arch-test submodule missing");
+        mimop_testkit::toolchain::require_toolchain_or_skip("riscv-arch-test submodule missing");
         return false;
     }
     if root.join(".git").exists() {
@@ -130,21 +130,21 @@ fn available() -> bool {
     let compiler = clang();
     let version = Command::new(&compiler).arg("--version").output();
     let Some(version) = version.ok().filter(|o| o.status.success()) else {
-        essiun_testkit::toolchain::require_toolchain_or_skip(&format!(
-            "missing ACT compiler {compiler}; set ESSIUN_ACT_CLANG to clang 20 or newer"
+        mimop_testkit::toolchain::require_toolchain_or_skip(&format!(
+            "missing ACT compiler {compiler}; set MIMOP_ACT_CLANG to clang 20 or newer"
         ));
         return false;
     };
     let version_line = String::from_utf8_lossy(&version.stdout);
     let major = clang_major_version(&version_line);
     if major.is_none_or(|v| v < 20) {
-        essiun_testkit::toolchain::require_toolchain_or_skip(&format!(
-            "ACT compiler {compiler} is {} (minimum clang 20: ACT4 needs zaamo in -march and new CSR names); set ESSIUN_ACT_CLANG",
+        mimop_testkit::toolchain::require_toolchain_or_skip(&format!(
+            "ACT compiler {compiler} is {} (minimum clang 20: ACT4 needs zaamo in -march and new CSR names); set MIMOP_ACT_CLANG",
             version_line.lines().next().unwrap_or("unknown version")
         ));
         return false;
     }
-    let temp = essiun_testkit::scratch::ScratchDir::new("act-toolchain");
+    let temp = mimop_testkit::scratch::ScratchDir::new("act-toolchain");
     let source = temp.join("probe.S");
     fs::write(&source, ".globl _start\n_start: nop\n").expect("write ACT linker probe");
     let linked = Command::new(&compiler)
@@ -159,8 +159,8 @@ fn available() -> bool {
         .arg(temp.join("probe.elf"))
         .output();
     if !linked.is_ok_and(|o| o.status.success()) {
-        essiun_testkit::toolchain::require_toolchain_or_skip(&format!(
-            "ACT compiler {compiler} cannot link riscv32 with -fuse-ld=lld; set ESSIUN_ACT_CLANG"
+        mimop_testkit::toolchain::require_toolchain_or_skip(&format!(
+            "ACT compiler {compiler} cannot link riscv32 with -fuse-ld=lld; set MIMOP_ACT_CLANG"
         ));
         return false;
     }
@@ -218,7 +218,7 @@ fn constraint_holds(name: &str, value: &str) -> bool {
 fn selected() -> (Vec<Case>, usize) {
     let mut selected = Vec::new();
     let mut deselected = 0;
-    let filter = std::env::var("ESSIUN_ACT_FILTER").unwrap_or_default();
+    let filter = std::env::var("MIMOP_ACT_FILTER").unwrap_or_default();
     for group in GROUPS {
         let dir = checkout().join("tests").join(group);
         let mut sources: Vec<_> = fs::read_dir(&dir)
@@ -363,7 +363,7 @@ fn build(case: &Case, out: &Path, signature: bool, result: Option<&Path>) -> Res
     .arg(format!("-DTEST_FILE=\"{name}\""))
     .arg("-DXLEN=32");
     if signature {
-        cmd.args(["-DSIGNATURE", "-DESSIUN_ACT_QEMU"]);
+        cmd.args(["-DSIGNATURE", "-DMIMOP_ACT_QEMU"]);
     } else if let Some(result) = result {
         cmd.arg("-DRVTEST_SELFCHECK")
             .arg(format!("-DSIGNATURE_FILE=\"{}\"", result.display()));
@@ -525,7 +525,7 @@ impl BusAccessor<()> for Bus {
     }
 }
 fn run(case: &Case) -> Result<(), String> {
-    let temp = essiun_testkit::scratch::ScratchDir::new("act");
+    let temp = mimop_testkit::scratch::ScratchDir::new("act");
     let reference = config_dir()
         .join("refs")
         .join(&case.relative)
@@ -644,7 +644,7 @@ fn signature_and_selfcheck_layout_match() {
         .iter()
         .find(|c| c.relative.to_string_lossy() == "rv32i/Zaamo/Zaamo-amoadd.w-00.S")
         .unwrap();
-    let temp = essiun_testkit::scratch::ScratchDir::new("act");
+    let temp = mimop_testkit::scratch::ScratchDir::new("act");
     let reference = config_dir()
         .join("refs")
         .join(&case.relative)
@@ -680,7 +680,7 @@ fn validate_arch_test_build() {
     assert!(available());
     let (cases, _) = selected();
     for case in cases {
-        let temp = essiun_testkit::scratch::ScratchDir::new("act");
+        let temp = mimop_testkit::scratch::ScratchDir::new("act");
         let sig_elf = temp.join("case.sig.elf");
         build(&case, &sig_elf, true, None).unwrap();
         let bytes = fs::read(sig_elf).unwrap();
@@ -717,7 +717,7 @@ fn validate_arch_test_build() {
 fn regenerate_arch_test_references() {
     assert!(available(), "ACT toolchain required");
     let qemu =
-        std::env::var("ESSIUN_ACT_QEMU").expect("ESSIUN_ACT_QEMU=<qemu-system-riscv32> required");
+        std::env::var("MIMOP_ACT_QEMU").expect("MIMOP_ACT_QEMU=<qemu-system-riscv32> required");
     let (cases, _) = selected();
     let version = Command::new(&qemu)
         .arg("--version")
@@ -748,7 +748,7 @@ fn regenerate_arch_test_references() {
         if !case.needs_signature {
             continue;
         }
-        let temp = essiun_testkit::scratch::ScratchDir::new("act");
+        let temp = mimop_testkit::scratch::ScratchDir::new("act");
         let elf = temp.join("case.sig.elf");
         build(&case, &elf, true, None).unwrap();
         // QEMU sends semihosting console output to stderr when stdin is not a

@@ -1,5 +1,5 @@
 [package]
-name = "essiun-core"
+name = "mimop-core"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -8,8 +8,8 @@ authors.workspace = true
 repository.workspace = true
 homepage.workspace = true
 readme.workspace = true
-documentation = "https://docs.rs/essiun-core"
-description = "Architecture-agnostic emulation core (virtual-time scheduler, bus fabric, board observation API) for the essiun microcontroller emulator"
+documentation = "https://docs.rs/mimop-core"
+description = "Architecture-agnostic emulation core (virtual-time scheduler, bus fabric, board observation API) for the mimop microcontroller emulator"
 keywords = ["emulator", "microcontroller", "embedded", "simulation", "mcu"]
 categories = ["emulators", "embedded", "simulation"]
 # Ship the library sources only. Tests, benches and fixtures stay in the

@@ -13,7 +13,7 @@ use crate::{
     usart::AvrUsart,
     watchdog::AvrWatchdog,
 };
-use essiun_core::time::Tick;
+use mimop_core::time::Tick;
 
 pub const ATMEGA328P_STATE_SCHEMA_VERSION: u32 = 1;
 
@@ -46,7 +46,7 @@ pub struct Atmega328pStateV1 {
 
 #[cfg(test)]
 mod tests {
-    use essiun_core::state::StateError;
+    use mimop_core::state::StateError;
 
     #[test]
     fn rejects_wrong_flash_geometry() {

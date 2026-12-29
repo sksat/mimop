@@ -1,5 +1,5 @@
 use super::*;
-use essiun_core::state::StateError;
+use mimop_core::state::StateError;
 
 impl Stm32h743Bus {
     pub fn load_flash(&mut self, offset: usize, bytes: &[u8]) {

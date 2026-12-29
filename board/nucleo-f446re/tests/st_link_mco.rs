@@ -1,5 +1,5 @@
-use essiun_core::{board::BoardSystem, state::SaveState};
-use essiun_nucleo_f446re::NucleoF446reSystem as Board;
+use mimop_core::{board::BoardSystem, state::SaveState};
+use mimop_nucleo_f446re::NucleoF446reSystem as Board;
 
 const CR: u32 = 0x4002_3800;
 const CFGR: u32 = CR + 8;
@@ -37,7 +37,7 @@ fn restore_adopts_mco() {
 
 #[test]
 fn load_and_reset_preserve_mco() {
-    let Some(elf) = essiun_testkit::firmware::build_f446_asm(env!("CARGO_MANIFEST_DIR"), "hello")
+    let Some(elf) = mimop_testkit::firmware::build_f446_asm(env!("CARGO_MANIFEST_DIR"), "hello")
     else {
         return;
     };
@@ -53,7 +53,7 @@ fn load_and_reset_preserve_mco() {
 #[test]
 fn reject_non_mco_frequency() {
     let mut source = Board::new();
-    *source.soc_mut() = essiun_stm32f446::system::Stm32f446System::new(Some(12_000_000));
+    *source.soc_mut() = mimop_stm32f446::system::Stm32f446System::new(Some(12_000_000));
     let mut board = Board::new();
     assert!(board.restore_state(&source.save_state().unwrap()).is_err());
     check_clock(&mut board, true);

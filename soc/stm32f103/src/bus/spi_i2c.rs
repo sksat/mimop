@@ -5,8 +5,8 @@ use crate::{
     i2c::{self, I2c, I2cDeviceModel, I2cId, I2cPort, I2cRoute},
     spi::{self, Spi, SpiDeviceModel, SpiId, SpiLinks, SpiPads, SpiPort, SpiRoute},
 };
-use essiun_core::state::{RestoreState, StateError};
-use essiun_peripheral_ip::bus_wiring::RouteError;
+use mimop_core::state::{RestoreState, StateError};
+use mimop_peripheral_ip::bus_wiring::RouteError;
 
 #[derive(Clone, Copy)]
 pub(super) enum Instance {
@@ -70,7 +70,7 @@ pub(super) struct Devices {
     #[serde(skip)]
     has_routes: bool,
     #[serde(skip)]
-    cs: essiun_st_ip::spi_cs::ChipSelects,
+    cs: mimop_st_ip::spi_cs::ChipSelects,
     spi_ports: [SpiPort; 2],
     i2c_ports: [I2cPort; 2],
 }
@@ -249,7 +249,7 @@ impl Stm32f103Bus {
         ports: &[GpioPort],
         afio: &crate::afio::Afio,
         key: u16,
-        signal: essiun_core::bus_device::BusSignal,
+        signal: mimop_core::bus_device::BusSignal,
         id: u8,
     ) -> Result<(), RouteError> {
         let (index, pin) = (usize::from(key) / 16, usize::from(key) % 16);
@@ -260,7 +260,7 @@ impl Stm32f103Bus {
     pub fn bus_route_error(
         &self,
         key: u16,
-        signal: essiun_core::bus_device::BusSignal,
+        signal: mimop_core::bus_device::BusSignal,
         id: u8,
     ) -> Option<String> {
         Self::bus_route(&self.gpio, &self.afio, key, signal, id)
@@ -271,7 +271,7 @@ impl Stm32f103Bus {
         if !self.devices.has_routes {
             return;
         }
-        use essiun_core::bus_device::BusSignal::*;
+        use mimop_core::bus_device::BusSignal::*;
         let linked = |id: usize, key: u16, signal| {
             Self::bus_route(&self.gpio, &self.afio, key, signal, id as u8 + 1).is_ok()
         };

@@ -1,6 +1,6 @@
 mod common;
 use common::*;
-use essiun_core::board::{BoardControl, UartRxAccept};
+use mimop_core::board::{BoardControl, UartRxAccept};
 #[test]
 fn usart3_beats_systick_by_one_priority_bit() {
     let Some(mut b) = boot("irq") else { return };

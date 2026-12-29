@@ -22,9 +22,9 @@ mod dcp_oracle;
 use std::cmp::Ordering;
 use std::process::Command;
 
-use essiun_rp2350::cpu::CpuState;
-use essiun_rp2350::cpu::dcp::{DcpState, SDK_ENCODINGS};
-use essiun_rp2350::system::{CpuCore, Rp2350System};
+use mimop_rp2350::cpu::CpuState;
+use mimop_rp2350::cpu::dcp::{DcpState, SDK_ENCODINGS};
+use mimop_rp2350::system::{CpuCore, Rp2350System};
 
 const IN_BASE: u32 = 0x2000_8000;
 const OUT_BASE: u32 = 0x2001_8000;
@@ -59,7 +59,7 @@ fn has_tool(name: &str) -> bool {
 #[test]
 fn sdk_macro_encodings_match_the_assembler() {
     if !has_tool("arm-none-eabi-as") || !has_tool("arm-none-eabi-objcopy") {
-        essiun_testkit::toolchain::require_toolchain_or_skip(
+        mimop_testkit::toolchain::require_toolchain_or_skip(
             "arm-none-eabi toolchain not available",
         );
         return;
@@ -83,11 +83,11 @@ fn sdk_macro_encodings_match_the_assembler() {
         src += &format!("{name}{args}\n");
     }
     let Some(include) =
-        essiun_testkit::firmware::pico_sdk_source("src/rp2_common/hardware_dcp/include")
+        mimop_testkit::firmware::pico_sdk_source("src/rp2_common/hardware_dcp/include")
     else {
         return;
     };
-    let dir = essiun_testkit::scratch::ScratchDir::new("dcp-enc");
+    let dir = mimop_testkit::scratch::ScratchDir::new("dcp-enc");
     let (s, o, bin) = (dir.join("t.S"), dir.join("t.o"), dir.join("t.bin"));
     std::fs::write(&s, src).unwrap();
     let ok = Command::new("arm-none-eabi-as")
@@ -189,7 +189,7 @@ fn nzcv(apsr: u32) -> u32 {
 #[test]
 fn dcp_firmware_uses_the_sdk_verbatim_save_restore() {
     let Some(elf) =
-        essiun_testkit::firmware::build_pico_sdk_dcp(env!("CARGO_MANIFEST_DIR"), "dcp_ops")
+        mimop_testkit::firmware::build_pico_sdk_dcp(env!("CARGO_MANIFEST_DIR"), "dcp_ops")
     else {
         return;
     };
@@ -208,7 +208,7 @@ fn dcp_firmware_uses_the_sdk_verbatim_save_restore() {
 #[test]
 fn dcp_firmware_matches_the_oracle() {
     let Some(elf) =
-        essiun_testkit::firmware::build_pico_sdk_dcp(env!("CARGO_MANIFEST_DIR"), "dcp_ops")
+        mimop_testkit::firmware::build_pico_sdk_dcp(env!("CARGO_MANIFEST_DIR"), "dcp_ops")
     else {
         return;
     };
@@ -431,7 +431,7 @@ fn run_chunk_b(elf: &[u8], recs: &[RecB], out: &mut Vec<u32>) -> u64 {
 fn dcp_step_b_firmware_matches_the_oracle() {
     use dcp_oracle as o;
     let Some(elf) =
-        essiun_testkit::firmware::build_pico_sdk_dcp(env!("CARGO_MANIFEST_DIR"), "dcp_ops_b")
+        mimop_testkit::firmware::build_pico_sdk_dcp(env!("CARGO_MANIFEST_DIR"), "dcp_ops_b")
     else {
         return;
     };

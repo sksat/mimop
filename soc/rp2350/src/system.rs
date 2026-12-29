@@ -13,28 +13,28 @@
 mod block_bus;
 mod dual_quantum;
 mod observe;
-use essiun_core::board::UartRxAccept;
-use essiun_core::bus::{AccessWidth, BusAccessKind, BusAccessor, BusError};
-use essiun_core::lenient_mmio::{LenientBus, LenientMmio, MmioPolicy};
-use essiun_core::profile::ProfileCounters;
-use essiun_core::rtt_poller::RttMemory;
-use essiun_core::time::Tick;
-use essiun_peripheral_ip::dw_apb_i2c::{I2c, IC_DATA_CMD};
-use essiun_peripheral_ip::pl022::Spi;
-use essiun_rp_common::adc::{Adc, AdcLayout};
-use essiun_rp_common::bus::{MemoryMap, SimpleBus};
-use essiun_rp_common::dma::{DmaControllerN, DmaTransfer};
-use essiun_rp_common::elf::{ElfError, ElfLoadResult};
-use essiun_rp_common::errata::Package;
-use essiun_rp_common::gpio::GpioState;
-use essiun_rp_common::io_bank::{
+use mimop_core::board::UartRxAccept;
+use mimop_core::bus::{AccessWidth, BusAccessKind, BusAccessor, BusError};
+use mimop_core::lenient_mmio::{LenientBus, LenientMmio, MmioPolicy};
+use mimop_core::profile::ProfileCounters;
+use mimop_core::rtt_poller::RttMemory;
+use mimop_core::time::Tick;
+use mimop_peripheral_ip::dw_apb_i2c::{I2c, IC_DATA_CMD};
+use mimop_peripheral_ip::pl022::Spi;
+use mimop_rp_common::adc::{Adc, AdcLayout};
+use mimop_rp_common::bus::{MemoryMap, SimpleBus};
+use mimop_rp_common::dma::{DmaControllerN, DmaTransfer};
+use mimop_rp_common::elf::{ElfError, ElfLoadResult};
+use mimop_rp_common::errata::Package;
+use mimop_rp_common::gpio::GpioState;
+use mimop_rp_common::io_bank::{
     FUNCSEL_PIO0, FUNCSEL_PIO1, FUNCSEL_PIO2, FUNCSEL_PWM, FUNCSEL_SIO, IoBank0,
 };
-use essiun_rp_common::lenient_mmio::RpPolicy;
-use essiun_rp_common::pio::{RP2350_PIO_MAP, block::PioBlock};
-use essiun_rp_common::pwm::{Pwm, PwmLayout};
-use essiun_rp_common::uart::rx_enqueue_to_accept as uart_enqueue_to_accept;
-use essiun_rp_common::write_kind::WriteKind;
+use mimop_rp_common::lenient_mmio::RpPolicy;
+use mimop_rp_common::pio::{RP2350_PIO_MAP, block::PioBlock};
+use mimop_rp_common::pwm::{Pwm, PwmLayout};
+use mimop_rp_common::uart::rx_enqueue_to_accept as uart_enqueue_to_accept;
+use mimop_rp_common::write_kind::WriteKind;
 
 use crate::bootrom;
 use crate::cpu::coproc::CoprocPorts;
@@ -1215,7 +1215,7 @@ const SIO_BASE: u32 = 0xD000_0000;
 const SIO_END: u32 = 0xD000_1000;
 /// PL011 register block size.
 const UART_SIZE: u32 = 0x1000;
-// FUNCSEL_SIO / FUNCSEL_PIO0/1/2 come from `essiun_rp_common::io_bank` so the
+// FUNCSEL_SIO / FUNCSEL_PIO0/1/2 come from `mimop_rp_common::io_bank` so the
 // values stay consistent between RP2040 and RP2350.
 
 // ---------------------------------------------------------------------------
@@ -1348,7 +1348,7 @@ pub enum CpuCore {
 /// Grouped behind a single `&mut` in `SystemBus` / `Rp2350DmaBus`
 /// because `step_core` rebuilds the bus view for every instruction and
 /// each separate `&mut` field costs a store on that hot path (same
-/// reasoning as `essiun_rp2040::system::Peripherals`).
+/// reasoning as `mimop_rp2040::system::Peripherals`).
 ///
 /// `dma` deliberately stays OUT of this struct: DMA is both a peripheral
 /// and a bus master, so `step_dma` borrows `&mut dma` disjointly from the
@@ -1403,24 +1403,24 @@ pub struct Peripherals {
     pub qmi: Option<crate::qmi::Qmi>,
 }
 
-impl essiun_core::state::RestoreState for crate::timer::Timer {
-    fn validate_restored(&self) -> Result<(), essiun_core::state::StateError> {
+impl mimop_core::state::RestoreState for crate::timer::Timer {
+    fn validate_restored(&self) -> Result<(), mimop_core::state::StateError> {
         Ok(())
     }
     fn rebuild_caches(&mut self) {}
 }
 
-impl essiun_core::state::RestoreState for Sio {
-    fn validate_restored(&self) -> Result<(), essiun_core::state::StateError> {
-        essiun_core::state::RestoreState::validate_restored(&self.fifo)
+impl mimop_core::state::RestoreState for Sio {
+    fn validate_restored(&self) -> Result<(), mimop_core::state::StateError> {
+        mimop_core::state::RestoreState::validate_restored(&self.fifo)
     }
     fn rebuild_caches(&mut self) {
-        essiun_core::state::RestoreState::rebuild_caches(&mut self.fifo);
+        mimop_core::state::RestoreState::rebuild_caches(&mut self.fifo);
     }
 }
 
-impl essiun_core::state::RestoreState for Peripherals {
-    fn validate_restored(&self) -> Result<(), essiun_core::state::StateError> {
+impl mimop_core::state::RestoreState for Peripherals {
+    fn validate_restored(&self) -> Result<(), mimop_core::state::StateError> {
         let Self {
             apb_active: _,
             pwm_written: _,
@@ -1444,7 +1444,7 @@ impl essiun_core::state::RestoreState for Peripherals {
             pio2,
             hstx,
         } = self;
-        macro_rules! check { ($($item:expr),+ $(,)?) => { $(essiun_core::state::RestoreState::validate_restored($item)?;)+ }; }
+        macro_rules! check { ($($item:expr),+ $(,)?) => { $(mimop_core::state::RestoreState::validate_restored($item)?;)+ }; }
         check!(
             sysctrl, sio, io_bank0, uart0, uart1, spi0, spi1, i2c0, i2c1, adc, pwm, timer0, timer1,
             pio0, pio1, pio2, hstx
@@ -1452,7 +1452,7 @@ impl essiun_core::state::RestoreState for Peripherals {
         if let Some(qmi) = qmi
             && qmi.flash.capacity != RP2350_MEMORY_MAP.xip_size
         {
-            return Err(essiun_core::state::StateError::InvalidState(
+            return Err(mimop_core::state::StateError::InvalidState(
                 "QMI flash size mismatch".into(),
             ));
         }
@@ -1482,7 +1482,7 @@ impl essiun_core::state::RestoreState for Peripherals {
             pio2,
             hstx,
         } = self;
-        macro_rules! rebuild { ($($item:expr),+ $(,)?) => { $(essiun_core::state::RestoreState::rebuild_caches($item);)+ }; }
+        macro_rules! rebuild { ($($item:expr),+ $(,)?) => { $(mimop_core::state::RestoreState::rebuild_caches($item);)+ }; }
         *quiet_pwm = (0, 0);
         rebuild!(
             sysctrl, sio, io_bank0, uart0, uart1, spi0, spi1, i2c0, i2c1, adc, pwm, timer0, timer1,
@@ -1710,7 +1710,7 @@ pub struct Rp2350System {
     /// no-ops unless the crate is built with `--features profile`. Exposed
     /// as `pub` so the Pico 2 / XIAO RP2350 board crates can route
     /// `profile_json()` through `self.system.profile.to_json()` without
-    /// extra accessors. Mirrors `essiun_rp2040::system::Rp2040System::profile`.
+    /// extra accessors. Mirrors `mimop_rp2040::system::Rp2040System::profile`.
     pub profile: ProfileCounters,
 }
 
@@ -1723,9 +1723,9 @@ pub struct Rp2350System {
 /// RCP port) always halt.
 ///
 /// The type is shared with the board layer
-/// ([`essiun_core::board::FaultPolicy`]) so board crates and the CLI
+/// ([`mimop_core::board::FaultPolicy`]) so board crates and the CLI
 /// (`--fault-policy`) select it through `BoardSystem::set_fault_policy`.
-pub use essiun_core::board::FaultPolicy;
+pub use mimop_core::board::FaultPolicy;
 
 /// Sample the lo-bank pads from the resolved GPIO state.
 #[inline(always)]
@@ -1978,7 +1978,7 @@ mod qspi_ss_tests {
             &mut sys.bus,
             0x14,
             0xa0fe,
-            essiun_peripheral_ip::spi_nor::LineLevels::default(),
+            mimop_peripheral_ip::spi_nor::LineLevels::default(),
         );
         assert_eq!(sys.bus.xip().size(), 0);
         assert!(sys.step_one());
@@ -2015,7 +2015,7 @@ mod qspi_ss_tests {
         core.reg.set_pc(0x1000_0000);
 
         let qmi = sys.periph.qmi.as_mut().unwrap();
-        let lines = essiun_peripheral_ip::spi_nor::LineLevels::default();
+        let lines = mimop_peripheral_ip::spi_nor::LineLevels::default();
         for command in [&[0x06u8][..], &[0x02u8, 0, 0, 0, 0][..]] {
             qmi.write_mapped(&mut sys.bus, 0, 5, lines);
             for &byte in command {
@@ -2680,9 +2680,9 @@ impl Rp2350System {
         core: u8,
         reg: &str,
         xor: u32,
-    ) -> Result<(), essiun_core::board_io::InputError> {
-        use essiun_core::board_io::InputError;
-        let mask = essiun_core::fault::register_xor_mask(reg, false)
+    ) -> Result<(), mimop_core::board_io::InputError> {
+        use mimop_core::board_io::InputError;
+        let mask = mimop_core::fault::register_xor_mask(reg, false)
             .ok_or_else(|| InputError::InvalidArgument(format!("register {reg}")))?;
         if xor == 0 || xor & !mask != 0 {
             return Err(InputError::InvalidArgument(format!("register XOR {reg}")));
@@ -2725,8 +2725,8 @@ impl Rp2350System {
         &mut self,
         addr: u64,
         xor: u8,
-    ) -> Result<(), essiun_core::board_io::InputError> {
-        use essiun_core::board_io::InputError;
+    ) -> Result<(), mimop_core::board_io::InputError> {
+        use mimop_core::board_io::InputError;
         if xor == 0 || addr < 0x1000_0000 || addr - 0x1000_0000 >= self.bus.xip().size() as u64 {
             return Err(InputError::InvalidArgument(format!(
                 "flash XOR at {addr:#x}"
@@ -2758,8 +2758,8 @@ impl Rp2350System {
         &mut self,
         addr: u64,
         xor: u8,
-    ) -> Result<(), essiun_core::board_io::InputError> {
-        use essiun_core::board_io::InputError;
+    ) -> Result<(), mimop_core::board_io::InputError> {
+        use mimop_core::board_io::InputError;
         let addr = u32::try_from(addr)
             .map_err(|_| InputError::InvalidArgument(format!("SRAM address {addr:#x}")))?;
         if !(Self::SRAM_FAULT_BASE..Self::SRAM_FAULT_BASE + Self::SRAM_FAULT_LEN)
@@ -2946,7 +2946,7 @@ impl Rp2350System {
         [(0, arch.core0), (1, arch.core1)]
             .into_iter()
             .filter(|(_, selected)| *selected == Arch::Arm)
-            .map(|(core, _)| (core, essiun_core::fault::arm_register_names()))
+            .map(|(core, _)| (core, mimop_core::fault::arm_register_names()))
             .collect()
     }
 
@@ -2957,7 +2957,7 @@ impl Rp2350System {
     /// Queue a byte on UART `index`'s RX wire, paced at the firmware-
     /// programmed baud rate (WF-E). See [`BoardControl::push_uart_rx_paced`].
     ///
-    /// [`BoardControl::push_uart_rx_paced`]: essiun_core::board::BoardControl::push_uart_rx_paced
+    /// [`BoardControl::push_uart_rx_paced`]: mimop_core::board::BoardControl::push_uart_rx_paced
     pub fn push_uart_rx_paced(&mut self, index: u8, byte: u8) -> UartRxAccept {
         let now = self.current_tick.0;
         self.periph.refresh_uart_clock_if_due(now);
@@ -2973,9 +2973,9 @@ impl Rp2350System {
         &mut self,
         index: u8,
         byte: u8,
-        error: essiun_core::fault::UartLineError,
+        error: mimop_core::fault::UartLineError,
     ) -> UartRxAccept {
-        if error == essiun_core::fault::UartLineError::Noise {
+        if error == mimop_core::fault::UartLineError::Noise {
             return UartRxAccept::UnsupportedError;
         }
         let now = self.current_tick.0;
@@ -3013,10 +3013,10 @@ impl Rp2350System {
         self.lockup.as_ref()
     }
 
-    /// Board-level [`essiun_core::board::LockupReport`] of [`Self::lockup`]:
+    /// Board-level [`mimop_core::board::LockupReport`] of [`Self::lockup`]:
     /// the cause plus the locked-up core's CFSR / HFSR and, when their
     /// VALID bits are set, BFAR / MMFAR.
-    pub fn lockup_report(&self) -> Option<essiun_core::board::LockupReport> {
+    pub fn lockup_report(&self) -> Option<mimop_core::board::LockupReport> {
         use crate::scs::cfsr;
         let lockup = self.lockup.as_ref()?;
         let scs = if lockup.core == 0 {
@@ -3029,7 +3029,7 @@ impl Rp2350System {
             Some(crate::sysexc::Exception::Irq(n)) => format!("IRQ{n}"),
             Some(e) => e.name().to_string(),
         };
-        Some(essiun_core::board::LockupReport {
+        Some(mimop_core::board::LockupReport {
             core: lockup.core,
             cause: lockup.cause.to_string(),
             active_exception: lockup.active_exception,
@@ -3110,7 +3110,7 @@ impl Rp2350System {
             }
             return Ok(result);
         }
-        let mut result = essiun_rp_common::elf::load_elf(&mut self.bus, elf_data)?;
+        let mut result = mimop_rp_common::elf::load_elf(&mut self.bus, elf_data)?;
         self.image_loaded = true;
         if let Some(store) = &mut self.lenient_mmio {
             store.clear_all();
@@ -6301,7 +6301,7 @@ impl Rp2350System {
     pub fn read_memory_u64(
         &self,
         addr: u64,
-        width: essiun_core::assert_dsl::MemWidth,
+        width: mimop_core::assert_dsl::MemWidth,
     ) -> Option<u64> {
         let base = u32::try_from(addr).ok()?;
         let n = width.byte_count() as usize;
@@ -6358,14 +6358,14 @@ impl Rp2350System {
     ///
     /// Returns the ARM register file when core 0 is configured for Cortex-M33
     /// (the only architecture currently implemented). RISC-V core 0 falls
-    /// back to [`essiun_core::board::UnimplementedRegisters`] — the
+    /// back to [`mimop_core::board::UnimplementedRegisters`] — the
     /// Phase S-3 assertion DSL can still run against a RISC-V board, just
     /// without any matching variables. Not a hot path; called once per
     /// snapshot fetch.
-    pub fn cpu_registers(&self) -> Box<dyn essiun_core::board::Registers> {
+    pub fn cpu_registers(&self) -> Box<dyn mimop_core::board::Registers> {
         match &self.core0 {
             CpuCore::Arm(state) => Box::new(state.reg.clone()),
-            CpuCore::RiscV => Box::new(essiun_core::board::UnimplementedRegisters {
+            CpuCore::RiscV => Box::new(mimop_core::board::UnimplementedRegisters {
                 arch_name: "RISC-V Hazard3 (stub)",
             }),
         }
@@ -6394,13 +6394,13 @@ impl Default for Rp2350System {
 /// `DebugTarget::write_memory` semantics.
 ///
 /// **RTT scan range (UI-4.5)**: RP2350 callers construct an
-/// [`essiun_core::rtt_poller::RttPollerConfig`] with `sram_base = 0x2000_0000`
+/// [`mimop_core::rtt_poller::RttPollerConfig`] with `sram_base = 0x2000_0000`
 /// and `sram_size = 520 * 1024` (the full 520 KB SRAM window the SoC
 /// exposes). Both the no-symbol SRAM scan and the symbol-driven
 /// validation walk that range, so RTT control blocks placed in the
 /// upper SRAM half (>= 0x2004_2000) are no longer silently dropped. The
 /// RP2350 board crates surface the range via
-/// [`essiun_core::board::BoardSystem::rtt_capability`], bundled with a
+/// [`mimop_core::board::BoardSystem::rtt_capability`], bundled with a
 /// `&mut Rp2350System` (UI-4.5 (c)); the SoC itself only provides the
 /// [`RttMemory`] read/write byte access.
 impl RttMemory for Rp2350System {
@@ -7089,7 +7089,7 @@ impl Rp2350DmaBus<'_> {
                         self.bus,
                         4,
                         value,
-                        essiun_peripheral_ip::spi_nor::LineLevels::default(),
+                        mimop_peripheral_ip::spi_nor::LineLevels::default(),
                     );
                     true
                 } else {
@@ -7220,7 +7220,7 @@ impl<Ctx, B: WindowFetch<Ctx>, P> WindowFetch<Ctx> for LenientBus<'_, B, P> {
     fn fetch_window(&self, ctx: &Ctx, pc: u32) -> FetchWindow {
         self.inner.fetch_window(ctx, pc)
     }
-    fn fetch_memory(&self, memory: Memory) -> &essiun_rp_common::memory::FlatMemory {
+    fn fetch_memory(&self, memory: Memory) -> &mimop_rp_common::memory::FlatMemory {
         self.inner.fetch_memory(memory)
     }
     #[cfg(test)]
@@ -7660,7 +7660,7 @@ impl<'a, L> SystemBus<'a, L> {
                         self.bus,
                         4,
                         value,
-                        essiun_peripheral_ip::spi_nor::LineLevels::default(),
+                        mimop_peripheral_ip::spi_nor::LineLevels::default(),
                     );
                     true
                 } else {
@@ -7677,16 +7677,15 @@ impl<'a, L> SystemBus<'a, L> {
                         } else {
                             write_kind.apply(qmi.read(offset), value)
                         };
-                        let lines = essiun_peripheral_ip::spi_nor::LineLevels(std::array::from_fn(
-                            |lane| {
+                        let lines =
+                            mimop_peripheral_ip::spi_nor::LineLevels(std::array::from_fn(|lane| {
                                 let pad = self.periph.sysctrl.pads.read_qspi(12 + lane as u32 * 4);
                                 match pad & 0x0c {
-                                    0x08 => essiun_peripheral_ip::spi_nor::LineLevel::PullUp,
-                                    0x04 => essiun_peripheral_ip::spi_nor::LineLevel::PullDown,
-                                    _ => essiun_peripheral_ip::spi_nor::LineLevel::Floating,
+                                    0x08 => mimop_peripheral_ip::spi_nor::LineLevel::PullUp,
+                                    0x04 => mimop_peripheral_ip::spi_nor::LineLevel::PullDown,
+                                    _ => mimop_peripheral_ip::spi_nor::LineLevel::Floating,
                                 }
-                            },
-                        ));
+                            }));
                         qmi.write_mapped(self.bus, offset, value, lines);
                         return true;
                     }
@@ -7814,7 +7813,7 @@ impl<'a, L> SystemBus<'a, L> {
 
 impl<Ctx, L> WindowFetch<Ctx> for SystemBus<'_, L> {
     #[inline(always)]
-    fn fetch_memory(&self, memory: Memory) -> &essiun_rp_common::memory::FlatMemory {
+    fn fetch_memory(&self, memory: Memory) -> &mimop_rp_common::memory::FlatMemory {
         self.bus.memory(memory as usize)
     }
 
@@ -8313,7 +8312,7 @@ impl<'a, Ctx, L: CoreBusStorage<'a, Ctx>> BusAccessor<Ctx> for SystemBus<'a, L> 
         self.monitor.exclusive_read(
             self.local.core(ctx).core_id,
             address,
-            essiun_core::bus::width_bytes(width) as u8,
+            mimop_core::bus::width_bytes(width) as u8,
         );
         Ok(value)
     }
@@ -8332,7 +8331,7 @@ impl<'a, Ctx, L: CoreBusStorage<'a, Ctx>> BusAccessor<Ctx> for SystemBus<'a, L> 
         value: u32,
     ) -> Result<bool, BusError> {
         BusAccessor::<Ctx>::probe(self, ctx, address, width, BusAccessKind::Write)?;
-        let size = essiun_core::bus::width_bytes(width) as u8;
+        let size = mimop_core::bus::width_bytes(width) as u8;
         let verdict = self
             .monitor
             .exclusive_write(self.local.core(ctx).core_id, address, size);
@@ -8374,7 +8373,7 @@ mod tests {
             &mut sys.bus,
             0,
             5,
-            essiun_peripheral_ip::spi_nor::LineLevels::default(),
+            mimop_peripheral_ip::spi_nor::LineLevels::default(),
         );
         assert!(dreq_asserted(&sys.periph, 50));
         let mut dma_bus = Rp2350DmaBus {
@@ -8388,15 +8387,15 @@ mod tests {
             &mut sys.bus,
             0,
             1,
-            essiun_peripheral_ip::spi_nor::LineLevels::default(),
+            mimop_peripheral_ip::spi_nor::LineLevels::default(),
         );
         assert!(sys.periph.qmi.as_ref().unwrap().flash.write_enabled());
     }
 
     #[test]
     fn dma_bus_fault_visible_through_mmio_and_saved_state() {
-        use essiun_core::fault::DmaBusErrorKind;
-        use essiun_core::state::SaveState;
+        use mimop_core::fault::DmaBusErrorKind;
+        use mimop_core::state::SaveState;
         let mut sys = super::Rp2350System::new();
         sys.dma
             .write_reg(0x10, 1 | (63 << 17) | (1 << 23), super::WriteKind::Normal);
@@ -8651,7 +8650,7 @@ mod tests {
 
     #[test]
     fn fast_words_require_mpu_bypass() {
-        use essiun_core::bus::CpuAccessMode;
+        use mimop_core::bus::CpuAccessMode;
         let mut sys = Rp2350System::new();
         let mut effects = BusEffects::default();
         for enabled in [false, true] {
@@ -8720,9 +8719,9 @@ mod tests {
                 for privileged in [false, true] {
                     for negative in [false, true] {
                         for mode in [
-                            essiun_core::bus::CpuAccessMode::Current,
-                            essiun_core::bus::CpuAccessMode::Unprivileged,
-                            essiun_core::bus::CpuAccessMode::LazyFp {
+                            mimop_core::bus::CpuAccessMode::Current,
+                            mimop_core::bus::CpuAccessMode::Unprivileged,
+                            mimop_core::bus::CpuAccessMode::LazyFp {
                                 privileged: false,
                                 negative_priority: true,
                             },
@@ -8989,7 +8988,7 @@ mod tests {
 
     #[test]
     fn seeded_mixed_code_matches_steps_across_restore() {
-        use essiun_core::state::SaveState;
+        use mimop_core::state::SaveState;
         let mut seed = 0x562b_23d1u32;
         let mut random = || {
             seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
@@ -9635,7 +9634,7 @@ mod tests {
             pio.fifo[1].rx_push(0x8765_4321);
             pio.fdebug = 0x0102_0408;
             pio.sm[0].delay_remaining = 3;
-            pio.sm[0].stall = Some(essiun_rp_common::pio::execute::StallReason::PullEmpty);
+            pio.sm[0].stall = Some(mimop_rp_common::pio::execute::StallReason::PullEmpty);
         }
         let mut effects = BusEffects::default();
         let mut bus = SystemBus {
@@ -9658,7 +9657,7 @@ mod tests {
             old.fifo[1].rx_push(0x8765_4321);
             old.fdebug = 0x0102_0408;
             old.sm[0].delay_remaining = 3;
-            old.sm[0].stall = Some(essiun_rp_common::pio::execute::StallReason::PullEmpty);
+            old.sm[0].stall = Some(mimop_rp_common::pio::execute::StallReason::PullEmpty);
             for raw in (0..PIO_WINDOW).step_by(4) {
                 let address = base + raw;
                 let MmioRegion::Pio {
@@ -12635,7 +12634,7 @@ mod tests {
     /// and GPIO5, both pads must go high in the same tick.
     #[test]
     fn pio0_side_set_drives_additional_pin() {
-        use essiun_rp_common::pio::instruction::SideSetConfig;
+        use mimop_rp_common::pio::instruction::SideSetConfig;
 
         let mut sys = Rp2350System::new();
         park_core0_b_dot(&mut sys);
@@ -13269,7 +13268,7 @@ mod tests {
         // The RTT control block lives in SRAM. UI-4 requires the SoC's
         // RttMemory impl to round-trip arbitrary byte sequences against the
         // canonical SRAM range (0x2000_0000..0x2008_2000 for RP2350's 520KB).
-        use essiun_core::rtt_poller::RttMemory;
+        use mimop_core::rtt_poller::RttMemory;
         let mut sys = Rp2350System::new();
 
         let addr = 0x2000_1000u32;
@@ -13288,7 +13287,7 @@ mod tests {
         // A 48-byte host write covers three 16-byte granules; core0's
         // reservation on the middle one must be cleared (not just the
         // first/last granule of the write).
-        use essiun_core::rtt_poller::RttMemory;
+        use mimop_core::rtt_poller::RttMemory;
         let mut sys = Rp2350System::new();
         assert!(sys.global_monitor.exclusive_read(0, 0x2000_2010, 4));
         assert_eq!(sys.write_memory(0x2000_2000, &[0u8; 48]), 48);
@@ -13301,12 +13300,12 @@ mod tests {
         // decode MMIO at all, so a peek of SPINLOCK0..31 returns nothing and
         // leaves SPINLOCK_ST untouched. If MMIO peeks are added later they
         // must go through `Sio::debug_read`, not `Sio::read`.
-        use essiun_core::rtt_poller::RttMemory;
+        use mimop_core::rtt_poller::RttMemory;
         let sys = Rp2350System::new();
         let mut buf = [0u8; 0x80];
         assert_eq!(sys.read_memory(0xD000_0100, &mut buf), 0);
         assert_eq!(
-            sys.read_memory_u64(0xD000_0100, essiun_core::assert_dsl::MemWidth::U32),
+            sys.read_memory_u64(0xD000_0100, mimop_core::assert_dsl::MemWidth::U32),
             None
         );
         assert_eq!(sys.periph.sio.spinlock_state(), 0);
@@ -13317,7 +13316,7 @@ mod tests {
         // RP2350 SRAM ends at 0x2008_2000 (520KB). A write straddling the
         // top boundary must short-circuit cleanly — RttPoller relies on a
         // partial return count (no panic).
-        use essiun_core::rtt_poller::RttMemory;
+        use mimop_core::rtt_poller::RttMemory;
         let mut sys = Rp2350System::new();
 
         // Last 4 bytes of SRAM start at 0x2008_2000 - 4 = 0x2008_1FFC.
@@ -13334,7 +13333,7 @@ mod tests {
 
     #[test]
     fn rtt_memory_unmapped_returns_zero() {
-        use essiun_core::rtt_poller::RttMemory;
+        use mimop_core::rtt_poller::RttMemory;
         let mut sys = Rp2350System::new();
         // A gap between XIP and SRAM (e.g. 0x1800_0000) is unmapped.
         let mut buf = [0u8; 4];
@@ -13352,8 +13351,8 @@ mod tests {
         // accepts an RTT control block + ring buffer placed in the
         // RP2350 upper SRAM half (>= 0x2004_2000). Before UI-4.5 the
         // RP2040-default 264KB window would silently drop these.
-        use essiun_core::rtt::RTT_ID;
-        use essiun_core::rtt_poller::{RttMemory, RttPoller, RttPollerConfig};
+        use mimop_core::rtt::RTT_ID;
+        use mimop_core::rtt_poller::{RttMemory, RttPoller, RttPollerConfig};
 
         let mut sys = Rp2350System::new();
         let cb_addr = 0x2007_8000u32;
@@ -13674,7 +13673,7 @@ mod tests {
 
     #[test]
     fn restored_pio2_uses_rp2350_mmio_layout() {
-        use essiun_core::state::SaveState;
+        use mimop_core::state::SaveState;
         let mut sys = Rp2350System::new();
         let addr = PIO2_BASE + RP2350_PIO_MAP.irq0_intf;
         sysbus_write32(&mut sys, addr, 0x11);
@@ -15475,21 +15474,21 @@ mod host_input_contract_tests {
 
     #[test]
     fn rom_psm_proc1_force_off_holds_and_restarts_core1() {
-        let Some(path) = essiun_testkit::bootrom::supplied_rp2350_rom() else {
+        let Some(path) = mimop_testkit::bootrom::supplied_rp2350_rom() else {
             return;
         };
         let rom = bootrom::BootRom::new(std::fs::read(path).unwrap()).unwrap();
         let reset_pc = rom.reset_pc();
         let reset_sp = rom.initial_sp_word() & !3;
         let stepping = match rom.version() {
-            2 => essiun_rp_common::errata::Rp2350Stepping::A2,
-            3 => essiun_rp_common::errata::Rp2350Stepping::A3,
-            4 => essiun_rp_common::errata::Rp2350Stepping::A4,
+            2 => mimop_rp_common::errata::Rp2350Stepping::A2,
+            3 => mimop_rp_common::errata::Rp2350Stepping::A3,
+            4 => mimop_rp_common::errata::Rp2350Stepping::A4,
             _ => panic!("unsupported ROM version"),
         };
         let variant = crate::errata::ChipVariant::new(
-            essiun_rp_common::errata::Stepping::Rp2350(stepping),
-            essiun_rp_common::errata::Package::Qfn60,
+            mimop_rp_common::errata::Stepping::Rp2350(stepping),
+            mimop_rp_common::errata::Package::Qfn60,
         )
         .unwrap();
         let mut sys = Rp2350System::with_errata(crate::errata::ErrataConfig::new(variant)).unwrap();
@@ -15533,7 +15532,7 @@ mod host_input_contract_tests {
 
     #[test]
     fn rom_flash_load_elf_clears_lenient_registers() {
-        let Some(fw) = essiun_testkit::firmware::build_pico_sdk_rp2350(env!("CARGO_MANIFEST_DIR"))
+        let Some(fw) = mimop_testkit::firmware::build_pico_sdk_rp2350(env!("CARGO_MANIFEST_DIR"))
         else {
             return;
         };
@@ -15552,7 +15551,7 @@ mod host_input_contract_tests {
             0x400f_0000,
             0x1234_5678,
             u32::MAX,
-            essiun_core::lenient_mmio::MmioWriteKind::Normal,
+            mimop_core::lenient_mmio::MmioWriteKind::Normal,
         );
         assert_eq!(store.read(0x400f_0000), 0x1234_5678);
         sys.load_elf(&fw.hello_serial).unwrap();
@@ -15561,20 +15560,20 @@ mod host_input_contract_tests {
 
     #[test]
     fn rom_psm_proc1_write_releases_core1_during_run_until() {
-        let Some(path) = essiun_testkit::bootrom::supplied_rp2350_rom() else {
+        let Some(path) = mimop_testkit::bootrom::supplied_rp2350_rom() else {
             return;
         };
         let rom = bootrom::BootRom::new(std::fs::read(path).unwrap()).unwrap();
         let reset_pc = rom.reset_pc();
         let stepping = match rom.version() {
-            2 => essiun_rp_common::errata::Rp2350Stepping::A2,
-            3 => essiun_rp_common::errata::Rp2350Stepping::A3,
-            4 => essiun_rp_common::errata::Rp2350Stepping::A4,
+            2 => mimop_rp_common::errata::Rp2350Stepping::A2,
+            3 => mimop_rp_common::errata::Rp2350Stepping::A3,
+            4 => mimop_rp_common::errata::Rp2350Stepping::A4,
             _ => panic!("unsupported ROM version"),
         };
         let variant = crate::errata::ChipVariant::new(
-            essiun_rp_common::errata::Stepping::Rp2350(stepping),
-            essiun_rp_common::errata::Package::Qfn60,
+            mimop_rp_common::errata::Stepping::Rp2350(stepping),
+            mimop_rp_common::errata::Package::Qfn60,
         )
         .unwrap();
         let mut sys = Rp2350System::with_errata(crate::errata::ErrataConfig::new(variant)).unwrap();
@@ -15613,7 +15612,7 @@ mod host_input_contract_tests {
 
     #[test]
     fn rom_mmio_actions_match_batch_at_writing_tick() {
-        use essiun_core::state::SaveState;
+        use mimop_core::state::SaveState;
         let mut bytes = vec![0; bootrom::ROM_SIZE];
         bytes[..4].copy_from_slice(&0x2008_2000u32.to_le_bytes());
         bytes[4..8].copy_from_slice(&0x101u32.to_le_bytes());
@@ -15672,7 +15671,7 @@ mod host_input_contract_tests {
 
     #[test]
     fn rom_sysresetreq_after_cpu_only_batch_matches_step_one() {
-        use essiun_core::state::SaveState;
+        use mimop_core::state::SaveState;
 
         let mut bytes = vec![0; bootrom::ROM_SIZE];
         bytes[..4].copy_from_slice(&0x2008_2000u32.to_le_bytes());
@@ -15727,8 +15726,8 @@ mod host_input_contract_tests {
                     bus,
                     0x34,
                     0x0400_0001,
-                    essiun_peripheral_ip::spi_nor::LineLevels(
-                        [essiun_peripheral_ip::spi_nor::LineLevel::Floating; 4],
+                    mimop_peripheral_ip::spi_nor::LineLevels(
+                        [mimop_peripheral_ip::spi_nor::LineLevel::Floating; 4],
                     ),
                 );
             }
@@ -15767,7 +15766,7 @@ mod host_input_contract_tests {
             assert_eq!(bus.read32(&(), lock - 4).unwrap(), 0xfd);
         }
         assert_eq!(
-            sys.read_memory_u64(lock as u64, essiun_core::assert_dsl::MemWidth::U32),
+            sys.read_memory_u64(lock as u64, mimop_core::assert_dsl::MemWidth::U32),
             Some(0)
         );
         assert_eq!(sys.periph.sysctrl.bootram.read((lock - 4) & 0xfff), 0xfd);
@@ -15929,7 +15928,7 @@ mod host_input_contract_tests {
     #[test]
     fn variant_registers_rom_and_e2_alias() {
         use crate::errata::{ChipVariant, ErrataConfig, Override};
-        use essiun_rp_common::errata::{Package, Rp2350Stepping, Stepping};
+        use mimop_rp_common::errata::{Package, Rp2350Stepping, Stepping};
         for (step, revision, rom_byte) in [
             (Rp2350Stepping::A2, 2, 2),
             (Rp2350Stepping::A3, 3, 3),
@@ -15956,16 +15955,16 @@ mod host_input_contract_tests {
     }
 }
 
-impl essiun_core::state::SaveState for Rp2350System {
+impl mimop_core::state::SaveState for Rp2350System {
     fn save_state_with(
         &self,
-        codec: essiun_core::state::StateCodec,
-    ) -> Result<Vec<u8>, essiun_core::state::StateError> {
-        essiun_core::state::encode_state_with(
-            essiun_core::state::StateMeta {
-                id: "essiun-rp2350",
+        codec: mimop_core::state::StateCodec,
+    ) -> Result<Vec<u8>, mimop_core::state::StateError> {
+        mimop_core::state::encode_state_with(
+            mimop_core::state::StateMeta {
+                id: "mimop-rp2350",
                 variant: &postcard::to_allocvec(&self.variant)
-                    .map_err(|e| essiun_core::state::StateError::Codec(e.to_string()))?,
+                    .map_err(|e| mimop_core::state::StateError::Codec(e.to_string()))?,
                 schema_version: crate::state::RP2350_STATE_SCHEMA_VERSION,
                 firmware_fingerprint: None,
             },
@@ -15974,10 +15973,10 @@ impl essiun_core::state::SaveState for Rp2350System {
         )
     }
 
-    fn restore_state(&mut self, bytes: &[u8]) -> Result<(), essiun_core::state::StateError> {
-        let (header, state) = essiun_core::state::decode_state::<crate::state::Rp2350State>(
+    fn restore_state(&mut self, bytes: &[u8]) -> Result<(), mimop_core::state::StateError> {
+        let (header, state) = mimop_core::state::decode_state::<crate::state::Rp2350State>(
             bytes,
-            "essiun-rp2350",
+            "mimop-rp2350",
             crate::state::RP2350_STATE_SCHEMA_VERSION,
         )?;
         let boot_rom = match &self.boot_mode {
@@ -15986,9 +15985,9 @@ impl essiun_core::state::SaveState for Rp2350System {
         };
         let new = Self::from_state_with_rom(state, boot_rom)?;
         let variant = postcard::to_allocvec(&new.variant)
-            .map_err(|e| essiun_core::state::StateError::Codec(e.to_string()))?;
+            .map_err(|e| mimop_core::state::StateError::Codec(e.to_string()))?;
         if variant != header.variant {
-            return Err(essiun_core::state::StateError::InvalidState(
+            return Err(mimop_core::state::StateError::InvalidState(
                 "variant header mismatch".into(),
             ));
         }
@@ -15998,7 +15997,7 @@ impl essiun_core::state::SaveState for Rp2350System {
 }
 
 impl Rp2350System {
-    pub fn to_state(&self) -> Result<crate::state::Rp2350State, essiun_core::state::StateError> {
+    pub fn to_state(&self) -> Result<crate::state::Rp2350State, mimop_core::state::StateError> {
         let Self {
             variant,
             errata,
@@ -16103,7 +16102,7 @@ impl Rp2350System {
         let boot_rom_sha256 = match boot_mode {
             bootrom::BootMode::RomFlash(rom) => {
                 *bus.rom_mut() =
-                    essiun_rp_common::memory::FlatMemory::new(RP2350_MEMORY_MAP.rom_base, 0, true);
+                    mimop_rp_common::memory::FlatMemory::new(RP2350_MEMORY_MAP.rom_base, 0, true);
                 Some(rom.sha256())
             }
             bootrom::BootMode::DirectElf => None,
@@ -16147,15 +16146,15 @@ impl Rp2350System {
 
     pub fn from_state(
         state: crate::state::Rp2350State,
-    ) -> Result<Self, essiun_core::state::StateError> {
+    ) -> Result<Self, mimop_core::state::StateError> {
         Self::from_state_with_rom(state, None)
     }
 
     pub fn from_state_with_rom(
         mut state: crate::state::Rp2350State,
         boot_rom: Option<&bootrom::BootRom>,
-    ) -> Result<Self, essiun_core::state::StateError> {
-        use essiun_core::state::StateError;
+    ) -> Result<Self, mimop_core::state::StateError> {
+        use mimop_core::state::StateError;
         let rom_mode = if let Some(expected) = state.boot_rom_sha256 {
             let expected_hex: String = expected.iter().map(|b| format!("{b:02x}")).collect();
             let rom = boot_rom.ok_or_else(|| {
@@ -16182,7 +16181,7 @@ impl Rp2350System {
                     "RP2350 RomFlash state components".into(),
                 ));
             }
-            *state.bus.rom_mut() = essiun_rp_common::memory::FlatMemory::new(
+            *state.bus.rom_mut() = mimop_rp_common::memory::FlatMemory::new(
                 RP2350_MEMORY_MAP.rom_base,
                 crate::bootrom::ROM_SIZE,
                 true,
@@ -16236,7 +16235,7 @@ impl Rp2350System {
         system.lenient_mmio = state
             .lenient_mmio
             .map(|state| {
-                essiun_rp_common::lenient_mmio::from_state(
+                mimop_rp_common::lenient_mmio::from_state(
                     state,
                     crate::lenient_reset_values::RESET_VALUES,
                     crate::silicon_map::slave_for_address,
@@ -16299,12 +16298,12 @@ impl Rp2350System {
             qmi.validate_restored(&system.bus)
                 .map_err(StateError::InvalidState)?;
         }
-        essiun_core::state::RestoreState::validate_restored(&system.periph)?;
-        essiun_core::state::RestoreState::validate_restored(&system.mpu0)?;
-        essiun_core::state::RestoreState::validate_restored(&system.mpu1)?;
-        essiun_core::state::RestoreState::validate_restored(&system.scs0.ns_mpu)?;
-        essiun_core::state::RestoreState::validate_restored(&system.scs1.ns_mpu)?;
-        essiun_core::state::RestoreState::validate_restored(&system.dma)?;
+        mimop_core::state::RestoreState::validate_restored(&system.periph)?;
+        mimop_core::state::RestoreState::validate_restored(&system.mpu0)?;
+        mimop_core::state::RestoreState::validate_restored(&system.mpu1)?;
+        mimop_core::state::RestoreState::validate_restored(&system.scs0.ns_mpu)?;
+        mimop_core::state::RestoreState::validate_restored(&system.scs1.ns_mpu)?;
+        mimop_core::state::RestoreState::validate_restored(&system.dma)?;
         for pio in [
             &mut system.periph.pio0,
             &mut system.periph.pio1,
@@ -16312,17 +16311,17 @@ impl Rp2350System {
         ] {
             pio.regmap = &RP2350_PIO_MAP;
         }
-        essiun_core::state::RestoreState::rebuild_caches(&mut system.periph);
-        essiun_core::state::RestoreState::rebuild_caches(&mut system.mpu0);
-        essiun_core::state::RestoreState::rebuild_caches(&mut system.mpu1);
-        essiun_core::state::RestoreState::rebuild_caches(&mut system.scs0.ns_mpu);
-        essiun_core::state::RestoreState::rebuild_caches(&mut system.scs1.ns_mpu);
-        essiun_core::state::RestoreState::rebuild_caches(&mut system.dma);
+        mimop_core::state::RestoreState::rebuild_caches(&mut system.periph);
+        mimop_core::state::RestoreState::rebuild_caches(&mut system.mpu0);
+        mimop_core::state::RestoreState::rebuild_caches(&mut system.mpu1);
+        mimop_core::state::RestoreState::rebuild_caches(&mut system.scs0.ns_mpu);
+        mimop_core::state::RestoreState::rebuild_caches(&mut system.scs1.ns_mpu);
+        mimop_core::state::RestoreState::rebuild_caches(&mut system.dma);
         Ok(system)
     }
 
     /// Fork architectural state; host HSTX trace recording starts disabled in the copy.
-    pub fn fork(&self) -> Result<Self, essiun_core::state::StateError> {
+    pub fn fork(&self) -> Result<Self, mimop_core::state::StateError> {
         let rom = match &self.boot_mode {
             bootrom::BootMode::RomFlash(rom) => Some(rom),
             bootrom::BootMode::DirectElf => None,

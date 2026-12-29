@@ -1,11 +1,11 @@
-use essiun_core::board::MmioPolicy;
-use essiun_core::bus_device::BusDeviceSpec;
-use essiun_rp_common::errata::{Rp2040Stepping, Rp2350Stepping, Stepping};
+use mimop_core::board::MmioPolicy;
+use mimop_core::bus_device::BusDeviceSpec;
+use mimop_rp_common::errata::{Rp2040Stepping, Rp2350Stepping, Stepping};
 
 #[derive(Clone)]
 pub(crate) enum WebBootRom {
-    Rp2040(essiun_rp2040::bootrom::BootRom),
-    Rp2350(essiun_rp2350::bootrom::BootRom),
+    Rp2040(mimop_rp2040::bootrom::BootRom),
+    Rp2350(mimop_rp2350::bootrom::BootRom),
 }
 
 #[derive(Clone, Default)]

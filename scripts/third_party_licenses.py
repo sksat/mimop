@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
-"""Generate the third-party license notices shipped with essiun binaries.
+"""Generate the third-party license notices shipped with mimop binaries.
 
-The prebuilt `essiun` CLI archives and the web version statically bundle
+The prebuilt `mimop` CLI archives and the web version statically bundle
 third-party code (Rust crates, and for the web version also npm packages).
 Their licenses (MIT, Apache-2.0, BSD, MPL-2.0, ...) require the copyright and
 license text, and for MPL-2.0 where to get the source, to go with every copy.
@@ -9,8 +9,8 @@ This script writes that file.
 
 Subcommands:
 
-  cli OUT   Rust crates linked into the `essiun` binary (cli/Cargo.toml).
-  web OUT   Rust crates linked into essiun-wasm (web/bindings/Cargo.toml) and
+  cli OUT   Rust crates linked into the `mimop` binary (cli/Cargo.toml).
+  web OUT   Rust crates linked into mimop-wasm (web/bindings/Cargo.toml) and
             the npm production dependencies bundled by Vite (web/).
 
 Rust crates go through cargo-about (about.toml + about.hbs at the repository

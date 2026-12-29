@@ -1,5 +1,5 @@
 mod support;
-use essiun_hazard3::{DecodeCache, Hart, Hazard3Config, StepOutcome};
+use mimop_hazard3::{DecodeCache, Hart, Hazard3Config, StepOutcome};
 use std::process::Command;
 
 #[test]
@@ -15,12 +15,12 @@ fn clang_assembled_zcb_zcmp() {
             .output()
             .is_ok_and(|o| o.status.success())
     {
-        essiun_testkit::toolchain::require_toolchain_or_skip(
+        mimop_testkit::toolchain::require_toolchain_or_skip(
             "missing clang RISC-V Zcb/Zcmp assembler or ld.lld",
         );
         return;
     }
-    let dir = essiun_testkit::scratch::ScratchDir::new("zcmp-smoke");
+    let dir = mimop_testkit::scratch::ScratchDir::new("zcmp-smoke");
     let source = dir.join("smoke.S");
     let elf = dir.join("smoke.elf");
     std::fs::write(

@@ -1,4 +1,4 @@
-use essiun_core::time::Tick;
+use mimop_core::time::Tick;
 
 use crate::core::{RpScs, SleepKind};
 use crate::cpu::state::{Apsr, CpuState, ExecMode};
@@ -42,10 +42,10 @@ pub struct Snapshot {
     pub syscfg: crate::syscfg::Syscfg,
     pub xip_mapped: bool,
     /// Construction-time silicon and errata selection affect later behaviour.
-    pub variant: essiun_rp_common::errata::ChipVariant,
-    pub errata: essiun_rp_common::errata::ErrataSet,
+    pub variant: mimop_rp_common::errata::ChipVariant,
+    pub errata: mimop_rp_common::errata::ErrataSet,
     /// DMA state used by CHAIN_TO, CHAN_ABORT, and zero-count completion.
-    pub dma: essiun_rp_common::dma::DmaSettleState,
+    pub dma: mimop_rp_common::dma::DmaSettleState,
     pub dma_last_writer: Option<u8>,
     pub cpu: CpuSnapshot,
     pub core0: CoreSnapshot,

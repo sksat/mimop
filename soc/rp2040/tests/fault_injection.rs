@@ -1,5 +1,5 @@
-use essiun_core::state::SaveState;
-use essiun_rp2040::system::Rp2040System;
+use mimop_core::state::SaveState;
+use mimop_rp2040::system::Rp2040System;
 
 #[test]
 fn register_xor_is_seen_by_next_instruction() {

@@ -8,7 +8,7 @@ use std::collections::HashMap;
 
 #[derive(Debug, Clone, Default, serde::Serialize, serde::Deserialize)]
 pub struct Clocks {
-    #[serde(with = "essiun_core::state::sorted_u32_map")]
+    #[serde(with = "mimop_core::state::sorted_u32_map")]
     registers: HashMap<u32, u32>,
 }
 

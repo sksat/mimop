@@ -1,6 +1,6 @@
 //! G071 GPIO instance data; register behavior is shared with F411.
-pub use essiun_st_ip::gpio::*;
-pub type GpioPort = essiun_st_ip::gpio::GpioPort<PortId>;
+pub use mimop_st_ip::gpio::*;
+pub type GpioPort = mimop_st_ip::gpio::GpioPort<PortId>;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum PortId {

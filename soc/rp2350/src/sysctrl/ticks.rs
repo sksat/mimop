@@ -1,6 +1,6 @@
 //! RP2350 TICKS generators, datasheet §8.7.
 use crate::timer::SYS_CLK_HZ;
-use essiun_rp_common::write_kind::WriteKind;
+use mimop_rp_common::write_kind::WriteKind;
 
 pub const BASE: u32 = 0x4010_8000;
 #[derive(Debug, Clone, PartialEq, Eq, Default, serde::Serialize, serde::Deserialize)]

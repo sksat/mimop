@@ -1,5 +1,5 @@
 use super::{CpuState, V6mProfile};
-use essiun_core::debug::RegisterId;
+use mimop_core::debug::RegisterId;
 pub fn read_debug_register<P: V6mProfile>(cpu: &CpuState<P>, reg: RegisterId) -> Option<u32> {
     match reg {
         0..=12 => Some(cpu.r[reg as usize]),

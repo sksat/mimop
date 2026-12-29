@@ -19,11 +19,11 @@
 mod dsp_ref;
 
 use dsp_ref::*;
-use essiun_core::bus::MockBus;
-use essiun_cortex_m::mainline::CortexM33;
-use essiun_cortex_m::mainline::decode::{DecodedInsn, decode};
-use essiun_cortex_m::mainline::execute::execute_one;
-use essiun_cortex_m::mainline::state::{CpuState as GenericCpuState, Registers};
+use mimop_core::bus::MockBus;
+use mimop_cortex_m::mainline::CortexM33;
+use mimop_cortex_m::mainline::decode::{DecodedInsn, decode};
+use mimop_cortex_m::mainline::execute::execute_one;
+use mimop_cortex_m::mainline::state::{CpuState as GenericCpuState, Registers};
 type CpuState = GenericCpuState<CortexM33>;
 use proptest::prelude::*;
 

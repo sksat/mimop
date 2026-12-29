@@ -1,4 +1,4 @@
-use essiun_rp_common::errata::*;
+use mimop_rp_common::errata::*;
 
 #[test]
 fn variants_and_overrides_are_checked() {

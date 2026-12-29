@@ -15,14 +15,14 @@ name = "commands"
 seconds = 3
 input = [
     { at = "1500ms", command = "CdhCore.cmdDisp.CMD_NO_OP" },
-    { at = "1800ms", command = "CdhCore.cmdDisp.CMD_NO_OP_STRING", args = ["essiun"] },
+    { at = "1800ms", command = "CdhCore.cmdDisp.CMD_NO_OP_STRING", args = ["mimop"] },
     { at = "2100ms", command = "CdhCore.cmdDisp.CMD_TEST_CMD_1", args = [-7, 2.5, 200] },
     { at = "2400ms", command = "CdhCore.version.VERSION", args = ["PROJECT"] },
 ]
 # The guarded VERSION handler logs before dispatch returns.
 expect = [
     ["OpCodeDispatched", "CMD_NO_OP", 0], ["NoOpReceived"], ["OpCodeCompleted", "CMD_NO_OP"],
-    ["OpCodeDispatched", "CMD_NO_OP_STRING", 0], ["NoOpStringReceived", "essiun"], ["OpCodeCompleted", "CMD_NO_OP_STRING"],
+    ["OpCodeDispatched", "CMD_NO_OP_STRING", 0], ["NoOpStringReceived", "mimop"], ["OpCodeCompleted", "CMD_NO_OP_STRING"],
     ["OpCodeDispatched", "CMD_TEST_CMD_1", 0], ["TestCmd1Args", -7, 2.5, 200], ["OpCodeCompleted", "CMD_TEST_CMD_1"],
     # GIT_CEILING_DIRECTORIES hides the enclosing repository, so F Prime uses FALLBACK_VERSION.
     ["CdhCore.version.ProjectVersion", "v4.3.0"], ["OpCodeDispatched", "CdhCore.version.VERSION", 3], ["OpCodeCompleted", "CdhCore.version.VERSION"],

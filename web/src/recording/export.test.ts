@@ -32,9 +32,9 @@ describe("recording export", () => {
     expect(toInputScriptToml([], { board: "pico", endTick: 250000, sysClkHz: 125000000 })).toContain("--input <file> --timeout 250000\n# Recording ended at tick 250000 (2ms)");
   });
   it("writes the pico scenario with one wait per tick", () => {
-    expect(toScenarioTs(entries, { board: "pico", sysClkHz: 125000000, endTick: 250000, pinLabel: () => "GP2" })).toBe(`// Recorded in the essiun web UI on pico (125000000 Hz). Replays each input at its recorded tick.
-// Replay with: essiun run <firmware> --board pico --scenario <file>
-import type { Scenario } from "essiun-scenario";
+    expect(toScenarioTs(entries, { board: "pico", sysClkHz: 125000000, endTick: 250000, pinLabel: () => "GP2" })).toBe(`// Recorded in the mimop web UI on pico (125000000 Hz). Replays each input at its recorded tick.
+// Replay with: mimop run <firmware> --board pico --scenario <file>
+import type { Scenario } from "mimop-scenario";
 export default async function (s: Scenario<"pico">) {
   const HZ = 125000000n;
   // Inputs land on the first step boundary at or after the tick (DESIGN.md §13.5).
@@ -55,7 +55,7 @@ export default async function (s: Scenario<"pico">) {
   });
 
   it("writes replayable TOML with escaped strings and UART text comments", () => {
-    expect(toInputScriptToml([{ tick: 0, action: { kind: "button", name: 'a"\\b', pressed: false } }, { tick: 1, action: { kind: "uart", port: 0, bytes: [104, 105, 10] } }], { board: "pico" })).toBe(`# Recorded in the essiun web UI. Replay: essiun run <firmware> --board pico --input <file>
+    expect(toInputScriptToml([{ tick: 0, action: { kind: "button", name: 'a"\\b', pressed: false } }, { tick: 1, action: { kind: "uart", port: 0, bytes: [104, 105, 10] } }], { board: "pico" })).toBe(`# Recorded in the mimop web UI. Replay: mimop run <firmware> --board pico --input <file>
 version = 1
 
 [[event]]

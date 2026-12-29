@@ -1,13 +1,13 @@
-use essiun_core::bus::BusAccessor;
-use essiun_core::time::Tick;
-use essiun_rp2350::system::Rp2350System;
+use mimop_core::bus::BusAccessor;
+use mimop_core::time::Tick;
+use mimop_rp2350::system::Rp2350System;
 
 #[test]
 fn cpu_programs_spi0_loopback_dma_tx_and_rx() {
     let Some(elf) =
-        essiun_testkit::firmware::build_m33_c(env!("CARGO_MANIFEST_DIR"), "spi_dma_loopback")
+        mimop_testkit::firmware::build_m33_c(env!("CARGO_MANIFEST_DIR"), "spi_dma_loopback")
     else {
-        essiun_testkit::toolchain::require_toolchain_or_skip("ARM toolchain unavailable");
+        mimop_testkit::toolchain::require_toolchain_or_skip("ARM toolchain unavailable");
         return;
     };
     let mut sys = Rp2350System::new();

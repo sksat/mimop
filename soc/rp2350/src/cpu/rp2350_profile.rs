@@ -6,7 +6,7 @@ use super::mainline::profile::{MainlineProfile, SecurityState};
 use super::mainline::state::CpuState;
 use super::mainline::{FpExtension, MainlineArch};
 use super::rcp;
-use essiun_core::bus::BusAccessor;
+use mimop_core::bus::BusAccessor;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, serde::Serialize, serde::Deserialize)]
 pub struct Rp2350M33;

@@ -1,5 +1,5 @@
-use essiun_stm32f411::dbgmcu::Dbgmcu;
-use essiun_stm32f411::dbgmcu::reg;
+use mimop_stm32f411::dbgmcu::Dbgmcu;
+use mimop_stm32f411::dbgmcu::reg;
 #[test]
 fn id_and_masks() {
     let mut d = Dbgmcu::new();

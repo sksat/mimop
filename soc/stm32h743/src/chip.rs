@@ -1,11 +1,11 @@
 //! PM0253 Cortex-M7 binding required by the shared bus traits.
-use essiun_stm32_mainline::{MainlineChip, nvic::NvicGeometry};
+use mimop_stm32_mainline::{MainlineChip, nvic::NvicGeometry};
 
 #[derive(Debug, Clone, Copy)]
 pub struct Stm32h743;
 impl MainlineChip for Stm32h743 {
-    type Profile = essiun_cortex_m::mainline::CortexM7;
-    type Core = essiun_stm32_mainline::scs::CortexM7r1p1Scs;
+    type Profile = mimop_cortex_m::mainline::CortexM7;
+    type Core = mimop_stm32_mainline::scs::CortexM7r1p1Scs;
     type Irqs = Self;
     const SUPPORTS_DEEP_SLEEP: bool = true;
     const MPU_REGIONS: usize = 16;

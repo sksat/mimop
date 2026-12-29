@@ -47,15 +47,15 @@ jobs:
         run: sudo apt-get update && sudo apt-get install -y cmake ninja-build gperf device-tree-compiler
       - uses: actions/cache@v6.1.0
         with:
-          path: ~/.cache/essiun/zephyr-sdk-1.0.1
+          path: ~/.cache/mimop/zephyr-sdk-1.0.1
           key: zephyr-sdk-${{ runner.arch }}-${{ hashFiles('scripts/zephyr-sdk.sh') }}
       - name: Install the Zephyr SDK and Python modules
         run: |
           scripts/zephyr-sdk.sh
           python3 -m venv "$RUNNER_TEMP/zephyr-venv"
           "$RUNNER_TEMP/zephyr-venv/bin/pip" install -r scripts/zephyr-requirements.txt
-          echo "ESSIUN_ZEPHYR_SDK=$HOME/.cache/essiun/zephyr-sdk-1.0.1" >> "$GITHUB_ENV"
-          echo "ESSIUN_ZEPHYR_PYTHON=$RUNNER_TEMP/zephyr-venv/bin/python" >> "$GITHUB_ENV"
+          echo "MIMOP_ZEPHYR_SDK=$HOME/.cache/mimop/zephyr-sdk-1.0.1" >> "$GITHUB_ENV"
+          echo "MIMOP_ZEPHYR_PYTHON=$RUNNER_TEMP/zephyr-venv/bin/python" >> "$GITHUB_ENV"
       - name: Read rust-toolchain.toml
         id: rust-toolchain
         run: |
@@ -78,9 +78,9 @@ jobs:
           key: zephyr-elf-${{ inputs.smoke && 'smoke' || 'full' }}-${{ matrix.shard }}-${{ steps.pins.outputs.digest }}-${{ hashFiles('cli/tests/zephyr/cases.toml', 'cli/tests/zephyr/overlays/*', 'scripts/zephyr-sdk.sh', 'scripts/zephyr-requirements.txt', 'testkit/src/os_layer.rs', 'testkit/src/zephyr*.rs', 'testkit/src/zephyr/*.rs') }}
       - run: |
           if [[ "${{ inputs.smoke }}" == true ]]; then
-            export ESSIUN_ZEPHYR_SET=smoke
+            export MIMOP_ZEPHYR_SET=smoke
           fi
-          cargo test --release --locked -p essiun --test zephyr
+          cargo test --release --locked -p mimop --test zephyr
         env:
-          ESSIUN_REQUIRE_ZEPHYR: "1"
-          ESSIUN_ZEPHYR_SHARD: ${{ matrix.shard }}
+          MIMOP_REQUIRE_ZEPHYR: "1"
+          MIMOP_ZEPHYR_SHARD: ${{ matrix.shard }}

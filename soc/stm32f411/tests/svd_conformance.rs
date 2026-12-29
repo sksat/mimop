@@ -1,7 +1,7 @@
 #[path = "support/spi_i2c_svd.rs"]
 mod spi_i2c_svd;
-use essiun_core::time::Tick;
-use essiun_stm32f411::{
+use mimop_core::time::Tick;
+use mimop_stm32f411::{
     adc::Adc,
     dbgmcu::Dbgmcu,
     dma::Dma,
@@ -56,7 +56,7 @@ fn silicon_slave_table_matches_svd() {
             )
         })
         .collect();
-    use essiun_stm32f411::{
+    use mimop_stm32f411::{
         chip::{F4Chip, Stm32f411},
         i2c::I2cId,
     };
@@ -330,7 +330,7 @@ fn offsets_resets_and_writable_field_masks() {
     let xml = match std::fs::read_to_string(path) {
         Ok(x) => x,
         Err(e) => {
-            if std::env::var("ESSIUN_REQUIRE_FIRMWARE").as_deref() == Ok("1") {
+            if std::env::var("MIMOP_REQUIRE_FIRMWARE").as_deref() == Ok("1") {
                 panic!("SVD required: {e}")
             }
             eprintln!(
@@ -514,7 +514,7 @@ fn offsets_resets_and_writable_field_masks() {
 
 #[test]
 fn nvic_implemented_positions_match_svd_interrupts() {
-    use essiun_stm32f411::nvic::{IMPLEMENTED, IRQ_COUNT};
+    use mimop_stm32f411::nvic::{IMPLEMENTED, IRQ_COUNT};
     let path = concat!(
         env!("CARGO_MANIFEST_DIR"),
         "/../../third_party/cmsis-svd-stm32/stm32f4/STM32F411.svd"

@@ -45,11 +45,11 @@
 //! other ADDS forms (imm3, imm8, SP-relative), so adding more
 //! ADDS_REG3 TOML cases in the future will automatically pick them up.
 
-use essiun_core::bus::MockBus;
-use essiun_rp2040::cpu::execute::execute_one;
-use essiun_rp2040::cpu::state::CpuState;
-use essiun_rp2040::isa_spec::ADDS_REG3;
-use essiun_testkit::cpu_fixture::{self, CpuTestCase, load_cpu_tests};
+use mimop_core::bus::MockBus;
+use mimop_rp2040::cpu::execute::execute_one;
+use mimop_rp2040::cpu::state::CpuState;
+use mimop_rp2040::isa_spec::ADDS_REG3;
+use mimop_testkit::cpu_fixture::{self, CpuTestCase, load_cpu_tests};
 
 const BUS_BASE: u32 = 0x2000_0000;
 const BUS_SIZE: usize = 0x4000;
@@ -109,7 +109,7 @@ fn fixture_reg(state: &cpu_fixture::CpuState, idx: usize) -> Option<u32> {
 /// SP, registers, and flags. Unspecified fields keep their defaults.
 fn build_pre_state(tc: &CpuTestCase) -> (CpuState, MockBus) {
     let mut state = CpuState {
-        reg: essiun_rp2040::cpu::state::Registers {
+        reg: mimop_rp2040::cpu::state::Registers {
             sp_main: 0x2004_0000,
             ..Default::default()
         },
@@ -281,7 +281,7 @@ fn adds_reg3_operand_layout_is_stable() {
 /// `prop_result` must return `Err` for this case.
 #[test]
 fn property_check_rejects_bad_toml_expected() {
-    use essiun_testkit::cpu_fixture as fixture;
+    use mimop_testkit::cpu_fixture as fixture;
 
     let tc = CpuTestCase {
         name: "synthetic bad ADDS R0, R1, R2".to_string(),

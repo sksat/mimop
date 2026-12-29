@@ -1,5 +1,5 @@
 # cargo-about configuration: generates the third-party license notices that
-# ship with the prebuilt `essiun` binaries and the web version
+# ship with the prebuilt `mimop` binaries and the web version
 # (scripts/third_party_licenses.py). Keep `accepted` in sync with the
 # `[licenses] allow` list in deny.toml.
 accepted = [

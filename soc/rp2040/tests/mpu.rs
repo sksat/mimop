@@ -1,10 +1,10 @@
-use essiun_core::{
+use mimop_core::{
     board::{FaultPolicy, MmioPolicy},
     debug::DebugTarget,
     state::SaveState,
     time::Tick,
 };
-use essiun_rp2040::{core::RpScs, cpu::CpuState, system::Rp2040System as System};
+use mimop_rp2040::{core::RpScs, cpu::CpuState, system::Rp2040System as System};
 
 #[path = "../../tests/pmsav6_contract.rs"]
 mod pmsav6_contract;
@@ -133,7 +133,7 @@ fn cpu_mpu_registers_are_independent() {
 
 #[test]
 fn dma_ignores_cpu_regions() {
-    use essiun_rp2040::bus::WriteKind;
+    use mimop_rp2040::bus::WriteKind;
     let mut s = program(&[0xe7fe]);
     region(&mut s, 0, PC, RW);
     enable(&mut s, 1);
@@ -215,7 +215,7 @@ fn disabled_mpu_is_programmed_under_both_mmio_policies() {
 
 #[test]
 fn mpu_loop_firmware_stays_unprivileged() {
-    let Some(elf) = essiun_testkit::firmware::build_asm(env!("CARGO_MANIFEST_DIR"), "mpu_loop")
+    let Some(elf) = mimop_testkit::firmware::build_asm(env!("CARGO_MANIFEST_DIR"), "mpu_loop")
     else {
         return;
     };
@@ -263,7 +263,7 @@ fn restore_unprivileged_ppb_and_core1_mpu() {
 
 #[test]
 fn restore_rejects_invalid_mpu() {
-    use essiun_core::state::{StateCodec, StateError};
+    use mimop_core::state::{StateCodec, StateError};
     let mut s = program(&[]);
     let base = 0x2345_6700u32;
     region(&mut s, 0, base, RW);

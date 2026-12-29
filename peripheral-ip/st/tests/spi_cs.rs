@@ -1,5 +1,5 @@
-use essiun_peripheral_ip::spi_device::{SpiDeviceModel, SpiPort};
-use essiun_st_ip::spi_cs::ChipSelects;
+use mimop_peripheral_ip::spi_device::{SpiDeviceModel, SpiPort};
+use mimop_st_ip::spi_cs::ChipSelects;
 
 #[test]
 fn only_changed_attached_pins_are_published() {

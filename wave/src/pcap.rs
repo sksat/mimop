@@ -1,6 +1,6 @@
 //! Classic pcap files with Ethernet frames, as far as replay and capture need them.
 
-use essiun_core::ethernet::FRAME_LENGTH;
+use mimop_core::ethernet::FRAME_LENGTH;
 use std::io::{self, Write};
 
 const NS: u64 = 1_000_000_000;

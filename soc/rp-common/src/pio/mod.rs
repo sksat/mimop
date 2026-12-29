@@ -1,6 +1,6 @@
 //! PIO (Programmable I/O) block — shared by RP2040 and RP2350.
 //!
-//! Phase R-4 / PIO P0: hoisted from `essiun_rp2040::pio` so RP2350
+//! Phase R-4 / PIO P0: hoisted from `mimop_rp2040::pio` so RP2350
 //! (PIO0/1/2) can mount the same `PioBlock` without duplicating ~7000
 //! lines of state-machine, FIFO, and register code. Only the *INTR
 //! family* register offsets diverge between RP2040 and RP2350 — that

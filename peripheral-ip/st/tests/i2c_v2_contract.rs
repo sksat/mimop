@@ -1,8 +1,8 @@
 #[path = "i2c_support/trace.rs"]
 mod trace;
-use essiun_core::{state::RestoreState, time::Tick};
-use essiun_peripheral_ip::i2c_device::*;
-use essiun_st_ip::i2c_v2::{I2cV2, bit::*, reg::*};
+use mimop_core::{state::RestoreState, time::Tick};
+use mimop_peripheral_ip::i2c_device::*;
+use mimop_st_ip::i2c_v2::{I2cV2, bit::*, reg::*};
 use trace::Trace;
 const TARGET: u32 = 0x50 << 1;
 const ONE_BYTE: u32 = 1 << CR2_NBYTES_SHIFT;

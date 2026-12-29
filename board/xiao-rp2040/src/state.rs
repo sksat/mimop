@@ -1,10 +1,10 @@
 //! XIAO RP2040 board state. Circuit devices have mutable runtime state, so attached circuits are rejected.
 
-use essiun_core::board_io::GpioDrive;
-use essiun_core::state::{SaveState, StateCodec, StateError, decode_state, encode_state_with};
-use essiun_rp2040::bootrom::BootMode;
-use essiun_rp2040::state::Rp2040State;
-use essiun_rp2040::system::Rp2040System;
+use mimop_core::board_io::GpioDrive;
+use mimop_core::state::{SaveState, StateCodec, StateError, decode_state, encode_state_with};
+use mimop_rp2040::bootrom::BootMode;
+use mimop_rp2040::state::Rp2040State;
+use mimop_rp2040::system::Rp2040System;
 
 use crate::XiaoRp2040System;
 
@@ -46,9 +46,9 @@ impl SaveState for XiaoRp2040System {
         // Button labels describe circuit devices; without a circuit they have no meaning.
         debug_assert!(button_labels.is_empty());
         encode_state_with(
-            essiun_core::state::StateMeta {
+            mimop_core::state::StateMeta {
                 id: BOARD_ID,
-                variant: &essiun_core::state::variant_bytes(&system.variant())?,
+                variant: &mimop_core::state::variant_bytes(&system.variant())?,
                 schema_version: SCHEMA_VERSION,
                 firmware_fingerprint: *firmware_fingerprint,
             },
@@ -122,8 +122,8 @@ impl XiaoRp2040System {
 #[cfg(test)]
 mod format_tests {
     use super::*;
-    use essiun_core::state::{firmware_fingerprint, state_payload_bytes};
-    use essiun_rp2040::bootrom::BootRom;
+    use mimop_core::state::{firmware_fingerprint, state_payload_bytes};
+    use mimop_rp2040::bootrom::BootRom;
 
     #[test]
     fn fork_preserves_rom_flash_boot_mode() {
@@ -158,11 +158,11 @@ mod format_tests {
         let mut source = XiaoRp2040System::new();
         source.set_firmware_fingerprint(Some([7; 32]));
         let bytes = source.save_state().unwrap();
-        let header = essiun_core::state::peek_state_header(&bytes).unwrap();
+        let header = mimop_core::state::peek_state_header(&bytes).unwrap();
         assert_eq!(header.firmware_fingerprint, Some([7; 32]));
         assert_eq!(
             header.variant,
-            essiun_core::state::variant_bytes(&source.system.variant()).unwrap()
+            mimop_core::state::variant_bytes(&source.system.variant()).unwrap()
         );
         let mut restored = XiaoRp2040System::new();
         restored.restore_state(&bytes).unwrap();
@@ -180,7 +180,7 @@ mod format_tests {
             .sram_mut()
             .load(base, &[0x40, 0x1c, 0xfd, 0xe7]);
         board.system.core0.cpu.pc = base;
-        board.system.run_until(essiun_core::time::Tick(100));
+        board.system.run_until(mimop_core::time::Tick(100));
         let bytes = board.save_state().unwrap();
         let hash = firmware_fingerprint(&state_payload_bytes(&bytes).unwrap())
             .iter()

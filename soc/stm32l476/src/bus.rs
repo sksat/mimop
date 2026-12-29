@@ -21,11 +21,11 @@ use crate::{
     tim::{Tim, TimId},
     usart::{TxFrame, Usart, UsartId},
 };
-use essiun_core::{
+use mimop_core::{
     state::{RestoreState, StateError},
     time::Tick,
 };
-use essiun_st_ip::{dma_channel::ChannelDma, dma_cselr::DmaCselr, tim::TimDmaRequests};
+use mimop_st_ip::{dma_channel::ChannelDma, dma_cselr::DmaCselr, tim::TimDmaRequests};
 use std::cell::Cell;
 
 // STM32L476.svd CR, APB1_FZR1/2, APB2_FZR. No debugger advances virtual time while halted.
@@ -56,7 +56,7 @@ pub struct Stm32l476Bus {
     usart: [Usart; 4],
     pin_tx: [[Vec<TxFrame>; 16]; 8],
     #[serde(rename = "unsupported")]
-    attention: essiun_core::op_limits::BusAttention,
+    attention: mimop_core::op_limits::BusAttention,
     #[serde(skip, default = "Dirty::all")]
     dirty: Dirty,
     #[serde(skip)]
@@ -325,7 +325,7 @@ impl Stm32l476Bus {
         let old = self.exti.line11();
         self.exti.sample(self.syscfg.levels(levels), rebase);
         if !rebase && !self.power.stopped() && old != self.exti.line11() {
-            use essiun_st_ip::tim::trgo::{Source, pad_edge};
+            use mimop_st_ip::tim::trgo::{Source, pad_edge};
             self.adc.trigger(self.now, |s| {
                 if s == Source::Exti11 {
                     pad_edge(old, !old)
@@ -380,7 +380,7 @@ impl Stm32l476Bus {
         self.attention.pending()
     }
 
-    pub(crate) fn attention_mut(&mut self) -> &mut essiun_core::op_limits::BusAttention {
+    pub(crate) fn attention_mut(&mut self) -> &mut mimop_core::op_limits::BusAttention {
         &mut self.attention
     }
 

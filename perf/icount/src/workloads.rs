@@ -1,19 +1,19 @@
 //! Firmware workloads and their emulated drivers. Each run warms up before
 //! entering the symbol that bounds Callgrind collection.
 
-use essiun_atmega328p::system::Atmega328pSystem;
-use essiun_core::time::Tick;
-use essiun_rp2040::system::Rp2040System;
-use essiun_rp2350::system::Rp2350System;
-use essiun_stm32f103::system::Stm32f103System;
-use essiun_stm32f411::system::Stm32f411System;
-use essiun_stm32f446::system::Stm32f446System;
-use essiun_stm32g071::system::Stm32g071System;
-use essiun_stm32h743::system::Stm32h743System;
-use essiun_stm32l476::gpio::PortId;
-use essiun_stm32l476::system::Stm32l476System;
-use essiun_testkit::elf_fingerprint as fingerprint;
-use essiun_testkit::firmware;
+use mimop_atmega328p::system::Atmega328pSystem;
+use mimop_core::time::Tick;
+use mimop_rp2040::system::Rp2040System;
+use mimop_rp2350::system::Rp2350System;
+use mimop_stm32f103::system::Stm32f103System;
+use mimop_stm32f411::system::Stm32f411System;
+use mimop_stm32f446::system::Stm32f446System;
+use mimop_stm32g071::system::Stm32g071System;
+use mimop_stm32h743::system::Stm32h743System;
+use mimop_stm32l476::gpio::PortId;
+use mimop_stm32l476::system::Stm32l476System;
+use mimop_testkit::elf_fingerprint as fingerprint;
+use mimop_testkit::firmware;
 use serde::{Deserialize, Serialize};
 use std::path::Path as FilePath;
 use std::process::Command;
@@ -1185,10 +1185,10 @@ impl WorkloadState {
                     s.run_until(Tick(next));
                     if self.stop2_wake && next.is_multiple_of(WAKE_PERIOD) {
                         s.bus_mut()
-                            .gpio_mut(essiun_stm32h743::gpio::PortId::C)
+                            .gpio_mut(mimop_stm32h743::gpio::PortId::C)
                             .set_external(13, Some(false));
                         s.bus_mut()
-                            .gpio_mut(essiun_stm32h743::gpio::PortId::C)
+                            .gpio_mut(mimop_stm32h743::gpio::PortId::C)
                             .set_external(13, Some(true));
                         s.sample_gpio_inputs();
                     }
@@ -1314,7 +1314,7 @@ impl WorkloadState {
 /// Drive the measured region; Callgrind toggles collection on this symbol.
 #[inline(never)]
 #[unsafe(no_mangle)]
-pub extern "Rust" fn essiun_icount_measured(state: &mut WorkloadState) {
+pub extern "Rust" fn mimop_icount_measured(state: &mut WorkloadState) {
     let state = std::hint::black_box(state);
     state.drive(state.amount);
     std::hint::black_box(state.tick());
@@ -1350,7 +1350,7 @@ pub fn run(id: &str, fw_dir: &FilePath, amount: u64, warmup: u64) -> Result<RunR
         "stm32g071" => {
             let mut s = Stm32g071System::new(None);
             s.load_elf(&elf).map_err(|e| format!("{e:?}"))?;
-            use essiun_stm32g071::{
+            use mimop_stm32g071::{
                 i2c::{I2cDeviceModel, I2cId},
                 spi::{SpiDeviceModel, SpiId},
             };
@@ -1369,7 +1369,7 @@ pub fn run(id: &str, fw_dir: &FilePath, amount: u64, warmup: u64) -> Result<RunR
         "stm32f411" => {
             let mut s = Stm32f411System::new(None);
             s.load_elf(&elf).map_err(|e| format!("{e:?}"))?;
-            use essiun_stm32f411::{
+            use mimop_stm32f411::{
                 i2c::{I2cDeviceModel, I2cId},
                 spi::{SpiDeviceModel, SpiId},
             };
@@ -1393,7 +1393,7 @@ pub fn run(id: &str, fw_dir: &FilePath, amount: u64, warmup: u64) -> Result<RunR
         "stm32h743" => {
             let mut s = Stm32h743System::with_oscillators(Some(8_000_000), true, 32_768);
             s.load_elf(&elf).map_err(|e| format!("{e:?}"))?;
-            use essiun_stm32h743::{
+            use mimop_stm32h743::{
                 i2c::{I2cDeviceModel, I2cId},
                 spi::{SpiDeviceModel, SpiId},
             };
@@ -1442,7 +1442,7 @@ pub fn run(id: &str, fw_dir: &FilePath, amount: u64, warmup: u64) -> Result<RunR
     }
     let start = state.tick();
     let before = state.path_count(path);
-    essiun_icount_measured(&mut state);
+    mimop_icount_measured(&mut state);
     let elapsed = state.tick() - start;
     if state.halted() {
         return Err(format!("{id}: halted during measurement"));

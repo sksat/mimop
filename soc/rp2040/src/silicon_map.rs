@@ -5,7 +5,7 @@
 //! SIO is excluded because it has no aliases; ROM, SRAM, flash, XIP SRAM, and
 //! PPB are not peripheral slaves.
 
-pub use essiun_rp_common::lenient_mmio::PeripheralSlave;
+pub use mimop_rp_common::lenient_mmio::PeripheralSlave;
 
 pub const SLAVE_SLOT_SIZE: u32 = 0x4000;
 

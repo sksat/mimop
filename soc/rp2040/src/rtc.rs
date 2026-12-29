@@ -42,7 +42,7 @@
 //!   so the model preserves DOTW across SEC rollovers and only updates it via
 //!   SETUP_1 + CTRL.LOAD or an alarm match.
 
-use essiun_core::time::Tick;
+use mimop_core::time::Tick;
 
 /// RTC base address on RP2040.
 pub const RTC_BASE: u32 = 0x4005_c000;

@@ -4,12 +4,12 @@ use crate::{
     MainlineChip,
     nvic::{Nvic, NvicGeometry},
 };
-use essiun_core::bus::BusError;
-use essiun_cortex_m::mainline::exception::LazyFpContext;
-use essiun_cortex_m::mainline::pmsav7::{Access, Pmsa};
-use essiun_cortex_m::mainline::state::{CpuState, ExecMode};
-use essiun_cortex_m::mainline::{CortexM3, CortexM4F, MainlineProfile};
-use essiun_cortex_m::v6m::systick::{self, SysTick};
+use mimop_core::bus::BusError;
+use mimop_cortex_m::mainline::exception::LazyFpContext;
+use mimop_cortex_m::mainline::pmsav7::{Access, Pmsa};
+use mimop_cortex_m::mainline::state::{CpuState, ExecMode};
+use mimop_cortex_m::mainline::{CortexM3, CortexM4F, MainlineProfile};
+use mimop_cortex_m::v6m::systick::{self, SysTick};
 use serde::{Deserialize, Serialize};
 
 const BASE: u32 = 0xe000_e000;
@@ -722,8 +722,8 @@ impl<C: MainlineChip> Scs<C> {
     /// Exception delivery can bypass take_control and the normal bus policy boundary.
     pub fn apply_exception_limits(
         &mut self,
-        recorder: &mut essiun_core::op_limits::OpLimitRecorder,
-        policy: essiun_core::board::OpLimitPolicy,
+        recorder: &mut mimop_core::op_limits::OpLimitRecorder,
+        policy: mimop_core::board::OpLimitPolicy,
         tick: u64,
         pc: u32,
         halt: &mut Option<String>,

@@ -1,8 +1,8 @@
-use essiun_arduino_uno::ArduinoUnoSystem;
-use essiun_core::board::BoardSystem;
-use essiun_core::board_io::{BoardInput, BoardSignals};
-use essiun_core::state::SaveState;
-use essiun_testkit::board_diff::{self, Config, Op};
+use mimop_arduino_uno::ArduinoUnoSystem;
+use mimop_core::board::BoardSystem;
+use mimop_core::board_io::{BoardInput, BoardSignals};
+use mimop_core::state::SaveState;
+use mimop_testkit::board_diff::{self, Config, Op};
 use proptest::prelude::*;
 use std::sync::atomic::{AtomicU64, Ordering};
 
@@ -18,7 +18,7 @@ enum Ext {
 fn ext(
     b: &mut ArduinoUnoSystem,
     op: &Ext,
-    _: &mut Vec<essiun_core::debug::BreakpointId>,
+    _: &mut Vec<mimop_core::debug::BreakpointId>,
     fast: bool,
 ) {
     match *op {
@@ -83,11 +83,11 @@ fn ext_strategy() -> impl Strategy<Value = Ext> {
 fn config() -> Option<Config<ArduinoUnoSystem, Ext>> {
     let dir = env!("CARGO_MANIFEST_DIR");
     let files = [
-        essiun_testkit::firmware::build_avr_asm(dir, "uart_echo")?,
-        essiun_testkit::firmware::build_avr_asm(dir, "timer0_irq")?,
-        essiun_testkit::firmware::build_avr_asm(dir, "blink")?,
-        essiun_testkit::firmware::build_avr_asm(dir, "int0_eeprom_counter")?,
-        essiun_testkit::firmware::build_avr_asm(dir, "adc_uart")?,
+        mimop_testkit::firmware::build_avr_asm(dir, "uart_echo")?,
+        mimop_testkit::firmware::build_avr_asm(dir, "timer0_irq")?,
+        mimop_testkit::firmware::build_avr_asm(dir, "blink")?,
+        mimop_testkit::firmware::build_avr_asm(dir, "int0_eeprom_counter")?,
+        mimop_testkit::firmware::build_avr_asm(dir, "adc_uart")?,
     ];
     Some(Config {
         make: ArduinoUnoSystem::new,

@@ -1,7 +1,7 @@
 //! Peripheral bit-band and plain-register fallback.
 //! ARMv7-M bit-banding (DDI 0403E B3.4, PM0214, PM0056),
 //! STM32 peripheral aliases (RM0383 §2.2.2 and RM0008 Rev 21 §3.3).
-use essiun_core::lenient_mmio::{LenientMmio, LenientPolicy, MmioAccessDirection, MmioWriteKind};
+use mimop_core::lenient_mmio::{LenientMmio, LenientPolicy, MmioAccessDirection, MmioWriteKind};
 
 /// Device identity used to group diagnostics by register.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

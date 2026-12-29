@@ -2,8 +2,8 @@ use super::*;
 
 impl Stm32l476System {
     /// Capture state at a public execution boundary.
-    pub fn to_state(&self) -> Result<crate::state::Stm32l476State, essiun_core::state::StateError> {
-        use essiun_core::state::StateError;
+    pub fn to_state(&self) -> Result<crate::state::Stm32l476State, mimop_core::state::StateError> {
+        use mimop_core::state::StateError;
         let Self {
             cpu,
             debug: _, // Host session survives restores but is never serialized.
@@ -54,8 +54,8 @@ impl Stm32l476System {
     /// Validate the full state before replacing the running machine.
     pub fn from_state(
         mut state: crate::state::Stm32l476State,
-    ) -> Result<Self, essiun_core::state::StateError> {
-        use essiun_core::state::RestoreState;
+    ) -> Result<Self, mimop_core::state::StateError> {
+        use mimop_core::state::RestoreState;
         state.validate_restored()?;
         state.rebuild_caches();
         let mut system = Self::new(state.lse_present);
@@ -81,28 +81,28 @@ impl Stm32l476System {
         system.sleep = state.sleep;
         system.op_limit_policy = state.op_limit_policy;
         system.op_limit_warnings =
-            essiun_core::op_limits::OpLimitRecorder::from_state(state.op_limit_warnings);
+            mimop_core::op_limits::OpLimitRecorder::from_state(state.op_limit_warnings);
         system.boundary_dirty = true;
         Ok(system)
     }
 
     /// Fork architectural state at the current tick.
-    pub fn fork(&self) -> Result<Self, essiun_core::state::StateError> {
+    pub fn fork(&self) -> Result<Self, mimop_core::state::StateError> {
         Self::from_state(self.to_state()?)
     }
 }
 
-impl essiun_core::state::SaveState for Stm32l476System {
+impl mimop_core::state::SaveState for Stm32l476System {
     fn save_state_with(
         &self,
-        codec: essiun_core::state::StateCodec,
-    ) -> Result<Vec<u8>, essiun_core::state::StateError> {
-        essiun_core::state::encode_state_with(
-            essiun_core::state::StateMeta {
-                id: "essiun-stm32l476",
+        codec: mimop_core::state::StateCodec,
+    ) -> Result<Vec<u8>, mimop_core::state::StateError> {
+        mimop_core::state::encode_state_with(
+            mimop_core::state::StateMeta {
+                id: "mimop-stm32l476",
                 variant: &[],
                 schema_version: crate::state::STM32L476_STATE_SCHEMA_VERSION,
-                firmware_fingerprint: Some(essiun_core::state::firmware_fingerprint(
+                firmware_fingerprint: Some(mimop_core::state::firmware_fingerprint(
                     &self.bus.flash,
                 )),
             },
@@ -110,17 +110,17 @@ impl essiun_core::state::SaveState for Stm32l476System {
             codec,
         )
     }
-    fn restore_state(&mut self, bytes: &[u8]) -> Result<(), essiun_core::state::StateError> {
-        let (header, state) = essiun_core::state::decode_state::<crate::state::Stm32l476State>(
+    fn restore_state(&mut self, bytes: &[u8]) -> Result<(), mimop_core::state::StateError> {
+        let (header, state) = mimop_core::state::decode_state::<crate::state::Stm32l476State>(
             bytes,
-            "essiun-stm32l476",
+            "mimop-stm32l476",
             crate::state::STM32L476_STATE_SCHEMA_VERSION,
         )?;
         if !header.variant.is_empty()
             || header.firmware_fingerprint
-                != Some(essiun_core::state::firmware_fingerprint(&state.bus.flash))
+                != Some(mimop_core::state::firmware_fingerprint(&state.bus.flash))
         {
-            return Err(essiun_core::state::StateError::InvalidState(
+            return Err(mimop_core::state::StateError::InvalidState(
                 "STM32L476 firmware fingerprint".into(),
             ));
         }

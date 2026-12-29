@@ -9,26 +9,26 @@
 //! `rtt_capability()`); this file only routes.
 
 use crate::boot_config::{BootRomInfo, SessionConfig, WebBootRom, stepping_name};
-use essiun_arduino_uno::ArduinoUnoSystem;
-use essiun_blue_pill::BluePillSystem;
-use essiun_core::board::{BoardControl, BoardSystem, LedStates, MmioPolicy, UartRxAccept};
-use essiun_core::board_io::BoardInput;
-use essiun_core::board_io::BoardSignals;
-use essiun_core::bus_device::{BusDeviceSpec, MAX_BUS_DEVICES};
-use essiun_core::defmt_bridge::DefmtDecoder;
-use essiun_core::rtt_poller::{RttCapability, RttMemory, RttPoller, RttPollerConfig, RttScanRange};
-use essiun_core::state::{SaveState, StateCodec, firmware_fingerprint, peek_state_header};
-use essiun_nucleo_f411re::NucleoF411reSystem;
-use essiun_nucleo_f446re::NucleoF446reSystem;
-use essiun_nucleo_g071rb::NucleoG071rbSystem;
-use essiun_nucleo_h743zi2::{NucleoH743zi2System, NucleoH753ziSystem};
-use essiun_nucleo_l476rg::NucleoL476rgSystem;
-use essiun_rp_common::errata::{ChipVariant, ErrataConfig};
-use essiun_rp_pico::PicoSystem;
-use essiun_rp_pico2::Pico2System;
-use essiun_wave::session::FrameTap;
-use essiun_xiao_rp2040::XiaoRp2040System;
-use essiun_xiao_rp2350::XiaoRp2350System;
+use mimop_arduino_uno::ArduinoUnoSystem;
+use mimop_blue_pill::BluePillSystem;
+use mimop_core::board::{BoardControl, BoardSystem, LedStates, MmioPolicy, UartRxAccept};
+use mimop_core::board_io::BoardInput;
+use mimop_core::board_io::BoardSignals;
+use mimop_core::bus_device::{BusDeviceSpec, MAX_BUS_DEVICES};
+use mimop_core::defmt_bridge::DefmtDecoder;
+use mimop_core::rtt_poller::{RttCapability, RttMemory, RttPoller, RttPollerConfig, RttScanRange};
+use mimop_core::state::{SaveState, StateCodec, firmware_fingerprint, peek_state_header};
+use mimop_nucleo_f411re::NucleoF411reSystem;
+use mimop_nucleo_f446re::NucleoF446reSystem;
+use mimop_nucleo_g071rb::NucleoG071rbSystem;
+use mimop_nucleo_h743zi2::{NucleoH743zi2System, NucleoH753ziSystem};
+use mimop_nucleo_l476rg::NucleoL476rgSystem;
+use mimop_rp_common::errata::{ChipVariant, ErrataConfig};
+use mimop_rp_pico::PicoSystem;
+use mimop_rp_pico2::Pico2System;
+use mimop_wave::session::FrameTap;
+use mimop_xiao_rp2040::XiaoRp2040System;
+use mimop_xiao_rp2350::XiaoRp2350System;
 
 /// Board fingerprint accessors are inherent methods; the bridge needs them
 /// through `dyn WebBoard`.
@@ -80,10 +80,10 @@ macro_rules! web_boot_state {
     )* };
 }
 web_boot_state!(
-    PicoSystem => essiun_rp2040::bootrom::BootMode::RomFlash, Rp2040,
-    XiaoRp2040System => essiun_rp2040::bootrom::BootMode::RomFlash, Rp2040,
-    Pico2System => essiun_rp2350::bootrom::BootMode::RomFlash, Rp2350,
-    XiaoRp2350System => essiun_rp2350::bootrom::BootMode::RomFlash, Rp2350,
+    PicoSystem => mimop_rp2040::bootrom::BootMode::RomFlash, Rp2040,
+    XiaoRp2040System => mimop_rp2040::bootrom::BootMode::RomFlash, Rp2040,
+    Pico2System => mimop_rp2350::bootrom::BootMode::RomFlash, Rp2350,
+    XiaoRp2350System => mimop_rp2350::bootrom::BootMode::RomFlash, Rp2350,
 );
 impl WebBootState for ArduinoUnoSystem {
     fn web_boot_rom(&self) -> Option<WebBootRom> {
@@ -295,16 +295,16 @@ impl WebSystem {
         }
         let mut board: Box<dyn WebBoard> = match name {
             "pico" => {
-                return rp_board!(PicoSystem, essiun_rp_pico::DEFAULT_VARIANT, WebBootRom::Rp2040(rom) => essiun_rp2040::bootrom::BootMode::RomFlash(rom.clone()));
+                return rp_board!(PicoSystem, mimop_rp_pico::DEFAULT_VARIANT, WebBootRom::Rp2040(rom) => mimop_rp2040::bootrom::BootMode::RomFlash(rom.clone()));
             }
             "xiao-rp2040" => {
-                return rp_board!(XiaoRp2040System, essiun_xiao_rp2040::DEFAULT_VARIANT, WebBootRom::Rp2040(rom) => essiun_rp2040::bootrom::BootMode::RomFlash(rom.clone()));
+                return rp_board!(XiaoRp2040System, mimop_xiao_rp2040::DEFAULT_VARIANT, WebBootRom::Rp2040(rom) => mimop_rp2040::bootrom::BootMode::RomFlash(rom.clone()));
             }
             "pico2" => {
-                return rp_board!(Pico2System, essiun_rp_pico2::DEFAULT_VARIANT, WebBootRom::Rp2350(rom) => essiun_rp2350::bootrom::BootMode::RomFlash(rom.clone()));
+                return rp_board!(Pico2System, mimop_rp_pico2::DEFAULT_VARIANT, WebBootRom::Rp2350(rom) => mimop_rp2350::bootrom::BootMode::RomFlash(rom.clone()));
             }
             "xiao-rp2350" => {
-                return rp_board!(XiaoRp2350System, essiun_xiao_rp2350::DEFAULT_VARIANT, WebBootRom::Rp2350(rom) => essiun_rp2350::bootrom::BootMode::RomFlash(rom.clone()));
+                return rp_board!(XiaoRp2350System, mimop_xiao_rp2350::DEFAULT_VARIANT, WebBootRom::Rp2350(rom) => mimop_rp2350::bootrom::BootMode::RomFlash(rom.clone()));
             }
             "arduino-uno" => Box::new(ArduinoUnoSystem::new()),
             "nucleo-f411re" => Box::new(NucleoF411reSystem::new()),
@@ -351,10 +351,7 @@ impl WebSystem {
         self.board.save_state_with(codec).map_err(|e| e.to_string())
     }
 
-    fn checked_state_header(
-        &self,
-        bytes: &[u8],
-    ) -> Result<essiun_core::state::StateHeader, String> {
+    fn checked_state_header(&self, bytes: &[u8]) -> Result<mimop_core::state::StateHeader, String> {
         if bytes.len() > MAX_WEB_STATE_BYTES {
             return Err("web state exceeds 8 MiB limit".into());
         }
@@ -399,7 +396,7 @@ impl WebSystem {
     pub fn set_boot_rom(&mut self, bytes: Vec<u8>) -> Result<BootRomInfo, String> {
         let rom = match self.name.as_str() {
             "pico" | "xiao-rp2040" => {
-                use essiun_rp2040::bootrom::{BootRom, BootRomError, ROM_SIZE};
+                use mimop_rp2040::bootrom::{BootRom, BootRomError, ROM_SIZE};
                 let rom = BootRom::new(bytes).map_err(|e| match e {
                     BootRomError::WrongSize(size) => {
                         format!("boot ROM has wrong size: {size} bytes (expected {ROM_SIZE})")
@@ -417,7 +414,7 @@ impl WebSystem {
                 WebBootRom::Rp2040(rom)
             }
             "pico2" | "xiao-rp2350" => {
-                use essiun_rp2350::bootrom::{BootRom, BootRomError, ROM_SIZE};
+                use mimop_rp2350::bootrom::{BootRom, BootRomError, ROM_SIZE};
                 let rom = BootRom::new(bytes).map_err(|e| match e {
                     BootRomError::WrongSize(size) => {
                         format!("boot ROM has wrong size: {size} bytes (expected {ROM_SIZE})")
@@ -587,12 +584,12 @@ impl WebSystem {
             (Some(sha), Some(family)) => {
                 let hex: String = sha.iter().map(|byte| format!("{byte:02x}")).collect();
                 let catalog = if family == "rp2040" {
-                    essiun_rp2040::bootrom::KNOWN_RP2040_ROMS
+                    mimop_rp2040::bootrom::KNOWN_RP2040_ROMS
                         .iter()
                         .find(|rom| rom.sha256 == hex)
                         .map(|rom| rom.name)
                 } else {
-                    essiun_rp2350::bootrom::KNOWN_RP2350_ROMS
+                    mimop_rp2350::bootrom::KNOWN_RP2350_ROMS
                         .iter()
                         .find(|rom| rom.sha256 == hex)
                         .map(|rom| rom.name)
@@ -641,7 +638,7 @@ impl WebSystem {
         json
     }
 
-    pub fn ethernet(&mut self) -> Option<&mut dyn essiun_core::ethernet::EthernetHost> {
+    pub fn ethernet(&mut self) -> Option<&mut dyn mimop_core::ethernet::EthernetHost> {
         self.board.ethernet()
     }
 
@@ -672,7 +669,7 @@ impl WebSystem {
             .map_err(|e| e.to_string())
     }
 
-    pub(crate) fn take_frames(&mut self) -> Vec<essiun_wave::session::CableFrame> {
+    pub(crate) fn take_frames(&mut self) -> Vec<mimop_wave::session::CableFrame> {
         self.tap
             .as_mut()
             .map(|tap| tap.take(self.board.as_mut()))
@@ -759,7 +756,7 @@ impl WebSystem {
     }
 
     pub fn run_slice(&mut self, max_ticks: u64) {
-        let limit = essiun_core::time::Tick(self.current_tick() + max_ticks);
+        let limit = mimop_core::time::Tick(self.current_tick() + max_ticks);
         if let Some(tap) = &mut self.tap {
             tap.run(self.board.as_mut(), limit);
         } else {
@@ -1073,7 +1070,7 @@ mod tests {
     use super::*;
 
     fn synthetic_rp2040(version: u8, fill: u8) -> Vec<u8> {
-        let mut bytes = vec![fill; essiun_rp2040::bootrom::ROM_SIZE];
+        let mut bytes = vec![fill; mimop_rp2040::bootrom::ROM_SIZE];
         bytes[..4].copy_from_slice(&0x2004_2000u32.to_le_bytes());
         bytes[4..8].copy_from_slice(&0x101u32.to_le_bytes());
         bytes[0x10..0x14].copy_from_slice(&[b'M', b'u', 1, version]);
@@ -1082,7 +1079,7 @@ mod tests {
     }
 
     fn synthetic_rp2350(version: u8) -> Vec<u8> {
-        let mut bytes = vec![0; essiun_rp2350::bootrom::ROM_SIZE];
+        let mut bytes = vec![0; mimop_rp2350::bootrom::ROM_SIZE];
         bytes[..4].copy_from_slice(&0x2008_2000u32.to_le_bytes());
         bytes[4..8].copy_from_slice(&0x101u32.to_le_bytes());
         bytes[0x10..0x14].copy_from_slice(&[b'M', b'u', 2, version]);
@@ -1184,7 +1181,7 @@ mod tests {
             ("spi-regs,sck=PB3,miso=PB4,mosi=PB5".into(), "ambiguous"),
             ("24c02,scl=PB8,sda=PZ9".into(), "unknown or unbonded pin"),
             (
-                format!("{EEPROM}\n").repeat(essiun_core::bus_device::MAX_BUS_DEVICES + 1),
+                format!("{EEPROM}\n").repeat(mimop_core::bus_device::MAX_BUS_DEVICES + 1),
                 "at most",
             ),
         ] {
@@ -1533,7 +1530,7 @@ mod tests {
     #[test]
     fn loaded_fingerprint_survives_restore() {
         let Some(elf) =
-            essiun_testkit::firmware::build_asm(env!("CARGO_MANIFEST_DIR"), "blink_simple")
+            mimop_testkit::firmware::build_asm(env!("CARGO_MANIFEST_DIR"), "blink_simple")
         else {
             return;
         };
@@ -1552,8 +1549,8 @@ mod tests {
 
     #[test]
     fn uart_continuation_matches_after_restore() {
-        let pico = essiun_testkit::firmware::build_c(env!("CARGO_MANIFEST_DIR"), "uart_dual_echo");
-        let uno = essiun_testkit::firmware::build_avr_asm(env!("CARGO_MANIFEST_DIR"), "uart_hello");
+        let pico = mimop_testkit::firmware::build_c(env!("CARGO_MANIFEST_DIR"), "uart_dual_echo");
+        let uno = mimop_testkit::firmware::build_avr_asm(env!("CARGO_MANIFEST_DIR"), "uart_hello");
         for (name, image) in [("pico", pico), ("arduino-uno", uno)] {
             let Some(image) = image else { continue };
             let mut a = WebSystem::new(name).unwrap();
@@ -2133,7 +2130,7 @@ mod tests {
 
     // --- Firmware integration tests ---
 
-    use essiun_testkit::firmware;
+    use mimop_testkit::firmware;
     use std::sync::LazyLock;
 
     const MANIFEST_DIR: &str = env!("CARGO_MANIFEST_DIR");
@@ -2187,7 +2184,7 @@ mod tests {
             match $elf.as_ref() {
                 Some(data) => data.as_slice(),
                 None => {
-                    essiun_testkit::toolchain::require_toolchain_or_skip(
+                    mimop_testkit::toolchain::require_toolchain_or_skip(
                         "arm-none-eabi toolchain not available",
                     );
                     return;
@@ -2568,7 +2565,7 @@ mod tests {
         // `BoardSystem::snapshot_all_json` splices each board's
         // `snapshot_capabilities_json` / `dma_snapshot_json` /
         // `pio_snapshot_json` / `profile_json` into the envelope verbatim
-        // as `String`s; `essiun-core` has no JSON parser to check them
+        // as `String`s; `mimop-core` has no JSON parser to check them
         // with (see the trait doc). This is the one place every board's
         // envelope goes through a real parser, so a board-level override
         // that emits malformed JSON fails here rather than as a silent

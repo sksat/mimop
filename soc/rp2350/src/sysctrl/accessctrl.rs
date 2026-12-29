@@ -1,7 +1,7 @@
 //! ACCESSCTRL configuration, RP2350 datasheet §10.6. Chip reset clears it;
 //! the CFGRESET command clears configuration without clearing LOCK.
 //! Bus access permissions are not enforced by the current emulator.
-use essiun_rp_common::write_kind::WriteKind;
+use mimop_rp_common::write_kind::WriteKind;
 const RESET: [u32; 64] = [
     0x04, 0x00, 0x00, 0x00, 0x00, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff,
     0xff, 0xfc, 0xfc, 0xfc, 0xfc, 0xfc, 0xb8, 0xb8, 0xff, 0xfc, 0xfc, 0xfc, 0xfc, 0xfc, 0xfc, 0xfc,
@@ -45,8 +45,8 @@ impl Accessctrl {
         }
     }
 }
-impl essiun_core::state::RestoreState for Accessctrl {
-    fn validate_restored(&self) -> Result<(), essiun_core::state::StateError> {
+impl mimop_core::state::RestoreState for Accessctrl {
+    fn validate_restored(&self) -> Result<(), mimop_core::state::StateError> {
         Ok(())
     }
     fn rebuild_caches(&mut self) {}

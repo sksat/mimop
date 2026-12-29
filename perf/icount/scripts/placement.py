@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Wall-time A/B of essiun-icount workloads across several function placements.
+"""Wall-time A/B of mimop-icount workloads across several function placements.
 
 A single link of the emulator is one sample of the code layout: the fused
 loops are sensitive to alignment and micro-op cache placement (DESIGN.md
@@ -40,14 +40,14 @@ def build(args):
         for seed in seeds:
             # `cargo rustc` passes the flags to the final crate only, so the
             # dependencies are reused and only the (thin-LTO) link is redone.
-            cmd = ["cargo", "rustc", "--locked", "--profile", "profiling", "-p", "essiun-icount",
-                   "--bin", "essiun-icount", "-j", str(args.jobs), "--",
+            cmd = ["cargo", "rustc", "--locked", "--profile", "profiling", "-p", "mimop-icount",
+                   "--bin", "mimop-icount", "-j", str(args.jobs), "--",
                    "-C", f"link-arg=-fuse-ld={args.linker}"] + shuffle_arg(args.linker, seed)
             print("+", name, seed, " ".join(cmd), file=sys.stderr, flush=True)
             subprocess.run(cmd, cwd=tree, check=True)
             # Cargo resolves a relative CARGO_TARGET_DIR against its cwd (the tree).
             target = Path(tree) / os.environ.get("CARGO_TARGET_DIR", "target")
-            shutil.copy2(target / "profiling" / "essiun-icount", out / f"{name}-{seed}")
+            shutil.copy2(target / "profiling" / "mimop-icount", out / f"{name}-{seed}")
     (out / "meta.json").write_text(json.dumps({"trees": list(trees), "seeds": seeds}))
 
 

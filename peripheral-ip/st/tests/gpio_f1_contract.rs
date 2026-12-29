@@ -1,5 +1,5 @@
-use essiun_st_ip::gpio::PinDrive::*;
-use essiun_st_ip::gpio_f1::{
+use mimop_st_ip::gpio::PinDrive::*;
+use mimop_st_ip::gpio_f1::{
     GpioF1Port, GpioF1PortCapabilities, GpioF1PortInstance, PinMode, bit::LCKR_LCKK as KEY, reg::*,
 };
 use proptest::prelude::*;

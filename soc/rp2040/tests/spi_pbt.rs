@@ -3,7 +3,7 @@
 
 use proptest::prelude::*;
 
-use essiun_rp2040::spi::Spi;
+use mimop_rp2040::spi::Spi;
 
 // Register offsets.
 const CR0: u32 = 0x00;

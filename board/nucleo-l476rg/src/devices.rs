@@ -1,6 +1,6 @@
 use super::*;
-use essiun_core::bus_device::BusSignal;
-use essiun_stm32l476::gpio::{Pad, pad_key};
+use mimop_core::bus_device::BusSignal;
+use mimop_stm32l476::gpio::{Pad, pad_key};
 
 impl PinWiring for NucleoL476rgSystem {
     type Pad = Pad;
@@ -37,7 +37,7 @@ impl PinWiring for NucleoL476rgSystem {
             .bus_route_error(Self::pad_key(pad), signal, id)
     }
     fn route_label(&self, (port, pin): Pad, signal: BusSignal, n: u8) -> Option<String> {
-        essiun_stm32l476::af::bus_af(port, pin, signal, n).map(|af| format!("AF{af}"))
+        mimop_stm32l476::af::bus_af(port, pin, signal, n).map(|af| format!("AF{af}"))
     }
 
     fn pad_key(pad: Pad) -> u16 {

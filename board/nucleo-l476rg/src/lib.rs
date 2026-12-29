@@ -4,21 +4,21 @@ mod serial;
 mod state;
 mod wiring;
 
-use essiun_core::assert_dsl::MemWidth;
-use essiun_core::board::{
+use mimop_core::assert_dsl::MemWidth;
+use mimop_core::board::{
     BoardControl, BoardSystem, FaultPolicy, GpioSnapshot, LedStates, LoadResult, UartRxAccept,
 };
-use essiun_core::board_io::{
+use mimop_core::board_io::{
     BoardInput, BoardSignals, GpioDrive, InputCapabilities, InputError, UartLineConfig, UartParity,
 };
-use essiun_core::bus_device::{BusDeviceInfo, BusDeviceSpec};
-use essiun_core::rtt_poller::{RttCapability, RttMemory, RttScanRange};
-use essiun_core::time::Tick;
-use essiun_peripheral_ip::bus_wiring::PinWiring;
-use essiun_stm32l476::gpio::{PortId, reg as gpio_reg};
-use essiun_stm32l476::memory_map as m;
-use essiun_stm32l476::system::Stm32l476System;
-use essiun_stm32l476::usart::{UsartId, bit as usart_bit, reg as usart_reg};
+use mimop_core::bus_device::{BusDeviceInfo, BusDeviceSpec};
+use mimop_core::rtt_poller::{RttCapability, RttMemory, RttScanRange};
+use mimop_core::time::Tick;
+use mimop_peripheral_ip::bus_wiring::PinWiring;
+use mimop_stm32l476::gpio::{PortId, reg as gpio_reg};
+use mimop_stm32l476::memory_map as m;
+use mimop_stm32l476::system::Stm32l476System;
+use mimop_stm32l476::usart::{UsartId, bit as usart_bit, reg as usart_reg};
 pub use wiring::*;
 
 const SRAM: RttScanRange = RttScanRange {
@@ -74,14 +74,14 @@ impl NucleoL476rgSystem {
         &mut self,
         port: PortId,
         pin: usize,
-    ) -> Vec<essiun_stm32l476::usart::TxFrame> {
+    ) -> Vec<mimop_stm32l476::usart::TxFrame> {
         self.system.bus_mut().take_tx_on_pin(port, pin)
     }
     pub fn push_rx_on_pin(&mut self, port: PortId, pin: usize, data: u16) -> bool {
         self.system
             .push_rx_on_pin(port, pin, data, self.system.current_tick())
     }
-    pub fn snapshot(&self) -> essiun_stm32l476::snapshot::Stm32l476Snapshot {
+    pub fn snapshot(&self) -> mimop_stm32l476::snapshot::Stm32l476Snapshot {
         self.system.snapshot()
     }
     pub fn firmware_fingerprint(&self) -> Option<[u8; 32]> {
@@ -131,13 +131,13 @@ impl BoardSystem for NucleoL476rgSystem {
         // A reset-vector error occurs after the new bus replaces the old one.
         if matches!(
             result,
-            Ok(_) | Err(essiun_stm32l476::elf::ElfError::Reset(_))
+            Ok(_) | Err(mimop_stm32l476::elf::ElfError::Reset(_))
         ) {
             self.devices.clear();
         }
         let loaded = result.map_err(|e| e.to_string())?;
         self.next_rx_start = 0;
-        self.firmware_fingerprint = Some(essiun_core::state::firmware_fingerprint(data));
+        self.firmware_fingerprint = Some(mimop_core::state::firmware_fingerprint(data));
         self.apply_inputs();
         Ok(LoadResult {
             segments_loaded: loaded.segments_loaded,
@@ -150,7 +150,7 @@ impl BoardSystem for NucleoL476rgSystem {
     }
     fn step_one_observed(
         &mut self,
-        obs: &mut dyn essiun_core::exec_observe::ExecObserver,
+        obs: &mut dyn mimop_core::exec_observe::ExecObserver,
     ) -> Result<bool, String> {
         Ok(self.system.step_one_observed(obs))
     }
@@ -230,7 +230,7 @@ impl BoardSystem for NucleoL476rgSystem {
     fn board_name(&self) -> &'static str {
         "nucleo-l476rg"
     }
-    fn cpu_registers(&self) -> Box<dyn essiun_core::board::Registers> {
+    fn cpu_registers(&self) -> Box<dyn mimop_core::board::Registers> {
         Box::new(self.system.cpu().reg.clone())
     }
     fn read_memory(&self, addr: u64, width: MemWidth) -> Option<u64> {
@@ -245,21 +245,21 @@ impl BoardSystem for NucleoL476rgSystem {
         self.system.set_fault_policy(policy);
         Ok(())
     }
-    fn set_mmio_policy(&mut self, policy: essiun_core::board::MmioPolicy) -> Result<(), String> {
+    fn set_mmio_policy(&mut self, policy: mimop_core::board::MmioPolicy) -> Result<(), String> {
         self.system.set_mmio_policy(policy);
         Ok(())
     }
-    fn mmio_policy(&self) -> Option<essiun_core::board::MmioPolicy> {
+    fn mmio_policy(&self) -> Option<mimop_core::board::MmioPolicy> {
         Some(self.system.mmio_policy())
     }
     fn set_op_limit_policy(
         &mut self,
-        policy: essiun_core::board::OpLimitPolicy,
+        policy: mimop_core::board::OpLimitPolicy,
     ) -> Result<(), String> {
         self.system.set_op_limit_policy(policy);
         Ok(())
     }
-    fn op_limit_policy(&self) -> Option<essiun_core::board::OpLimitPolicy> {
+    fn op_limit_policy(&self) -> Option<mimop_core::board::OpLimitPolicy> {
         Some(self.system.op_limit_policy())
     }
     fn op_limit_warnings(&self) -> Vec<String> {
@@ -312,10 +312,10 @@ impl BoardInput for NucleoL476rgSystem {
         self.wired_info()
     }
 
-    fn fault_capabilities(&self) -> essiun_core::fault::FaultCapabilities {
-        use essiun_core::fault::{FaultCapabilities, MemRegion, UartLineError::*};
+    fn fault_capabilities(&self) -> mimop_core::fault::FaultCapabilities {
+        use mimop_core::fault::{FaultCapabilities, MemRegion, UartLineError::*};
         FaultCapabilities {
-            registers: vec![(0, essiun_core::fault::arm_register_names())],
+            registers: vec![(0, mimop_core::fault::arm_register_names())],
             flash: vec![MemRegion {
                 name: "FLASH".into(),
                 base: m::FLASH_BASE.into(),
@@ -343,8 +343,8 @@ impl BoardInput for NucleoL476rgSystem {
             dma_channels: 0,
         }
     }
-    fn inject_fault(&mut self, fault: &essiun_core::fault::Fault) -> Result<(), InputError> {
-        use essiun_core::fault::Fault;
+    fn inject_fault(&mut self, fault: &mimop_core::fault::Fault) -> Result<(), InputError> {
+        use mimop_core::fault::Fault;
         match fault {
             Fault::RegXor { core, reg, xor } => self.system.inject_reg_xor(*core, reg, *xor),
             Fault::FlashXor { addr, xor } => self.system.inject_flash_xor(*addr, *xor),
@@ -477,7 +477,7 @@ impl BoardSignals for NucleoL476rgSystem {
     }
 }
 
-use essiun_stm32l476::{
+use mimop_stm32l476::{
     i2c::{I2cDeviceModel, I2cId, I2cPort},
     spi::{SpiDeviceModel, SpiId, SpiPort},
 };
@@ -487,7 +487,7 @@ impl NucleoL476rgSystem {
         &mut self,
         id: SpiId,
         model: SpiDeviceModel,
-        cs: Option<(essiun_stm32l476::gpio::PortId, usize)>,
+        cs: Option<(mimop_stm32l476::gpio::PortId, usize)>,
     ) -> usize {
         self.system.attach_spi_device(id, model, cs)
     }

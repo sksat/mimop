@@ -1,9 +1,9 @@
-use essiun_core::bus::MockBus;
-use essiun_rp_common::errata::{Package, Rp2350Stepping, Stepping};
-use essiun_rp2350::bootrom::{BootMode, BootRom};
-use essiun_rp2350::cpu::CpuState;
-use essiun_rp2350::cpu::ExecMode;
-use essiun_rp2350::cpu::execute::{CpuError, execute_one};
+use mimop_core::bus::MockBus;
+use mimop_rp_common::errata::{Package, Rp2350Stepping, Stepping};
+use mimop_rp2350::bootrom::{BootMode, BootRom};
+use mimop_rp2350::cpu::CpuState;
+use mimop_rp2350::cpu::ExecMode;
+use mimop_rp2350::cpu::execute::{CpuError, execute_one};
 
 #[test]
 fn secure_cpu_banks_ns_sysm_and_handles_bxns() {
@@ -47,8 +47,8 @@ fn secure_cpu_banks_ns_sysm_and_handles_bxns() {
         Err(CpuError::NonSecureExecution { target }) if target == base + 0x40
     ));
 }
-use essiun_rp2350::errata::{ChipVariant, ErrataConfig};
-use essiun_rp2350::system::{CpuCore, Rp2350System};
+use mimop_rp2350::errata::{ChipVariant, ErrataConfig};
+use mimop_rp2350::system::{CpuCore, Rp2350System};
 
 #[test]
 fn non_secure_exc_return_and_fnc_return_halt_explicitly() {
@@ -137,7 +137,7 @@ fn run(version: u8, path: std::path::PathBuf, target: u32, wait: std::ops::Range
         core1_waiting,
         "A{version} core1 did not wait in RCP salt loop"
     );
-    sys.run_until(essiun_core::time::Tick(4_000_000));
+    sys.run_until(mimop_core::time::Tick(4_000_000));
     assert_eq!(
         sys.halt_reason(),
         Some("USB BOOTSEL boot (nsboot) is not modelled"),
@@ -148,7 +148,7 @@ fn run(version: u8, path: std::path::PathBuf, target: u32, wait: std::ops::Range
 
 #[test]
 fn real_rom_secure_self_checks() {
-    let Some(path) = essiun_testkit::bootrom::supplied_rp2350_rom() else {
+    let Some(path) = mimop_testkit::bootrom::supplied_rp2350_rom() else {
         return;
     };
     let selected_version = BootRom::new(std::fs::read(&path).unwrap())
@@ -162,8 +162,8 @@ fn real_rom_secure_self_checks() {
     }
     // Optional sibling images extend the selected ROM's version coverage.
     for (version, name, target, wait) in [
-        (2, "ESSIUN_RP2350_BOOTROM_A2", 0x3760, 0x100..=0x11a),
-        (3, "ESSIUN_RP2350_BOOTROM_A3", 0x3864, 0x1e0..=0x1f2),
+        (2, "MIMOP_RP2350_BOOTROM_A2", 0x3760, 0x100..=0x11a),
+        (3, "MIMOP_RP2350_BOOTROM_A3", 0x3864, 0x1e0..=0x1f2),
     ] {
         if version == selected_version {
             continue;
@@ -178,7 +178,7 @@ fn real_rom_secure_self_checks() {
 
 #[test]
 fn real_rom_reaches_flash_boot() {
-    let Some(path) = essiun_testkit::bootrom::supplied_rp2350_rom() else {
+    let Some(path) = mimop_testkit::bootrom::supplied_rp2350_rom() else {
         return;
     };
     let supplied_version = BootRom::new(std::fs::read(&path).unwrap())
@@ -200,7 +200,7 @@ fn real_rom_reaches_flash_boot() {
         ),
         (
             3,
-            std::env::var_os("ESSIUN_RP2350_BOOTROM_A3")
+            std::env::var_os("MIMOP_RP2350_BOOTROM_A3")
                 .map(std::path::PathBuf::from)
                 .unwrap_or_default(),
             0x3dbc,
@@ -209,7 +209,7 @@ fn real_rom_reaches_flash_boot() {
         ),
         (
             2,
-            std::env::var_os("ESSIUN_RP2350_BOOTROM_A2")
+            std::env::var_os("MIMOP_RP2350_BOOTROM_A2")
                 .map(std::path::PathBuf::from)
                 .unwrap_or_default(),
             0x3d6c,
@@ -285,7 +285,7 @@ fn real_rom_reaches_flash_boot() {
 
 #[test]
 fn real_rom_bootsel_halts_explicitly() {
-    let Some(path) = essiun_testkit::bootrom::supplied_rp2350_rom() else {
+    let Some(path) = mimop_testkit::bootrom::supplied_rp2350_rom() else {
         return;
     };
     let supplied_version = BootRom::new(std::fs::read(&path).unwrap())
@@ -301,14 +301,14 @@ fn real_rom_bootsel_halts_explicitly() {
         (supplied_version, path, supplied_stepping),
         (
             3,
-            std::env::var_os("ESSIUN_RP2350_BOOTROM_A3")
+            std::env::var_os("MIMOP_RP2350_BOOTROM_A3")
                 .map(std::path::PathBuf::from)
                 .unwrap_or_default(),
             Rp2350Stepping::A3,
         ),
         (
             2,
-            std::env::var_os("ESSIUN_RP2350_BOOTROM_A2")
+            std::env::var_os("MIMOP_RP2350_BOOTROM_A2")
                 .map(std::path::PathBuf::from)
                 .unwrap_or_default(),
             Rp2350Stepping::A2,
@@ -339,15 +339,15 @@ fn real_rom_bootsel_halts_explicitly() {
 
 #[test]
 fn real_rom_scans_sdk_image_and_enters_secure_arm() {
-    let Some(path) = essiun_testkit::bootrom::supplied_rp2350_rom() else {
+    let Some(path) = mimop_testkit::bootrom::supplied_rp2350_rom() else {
         return;
     };
-    let Some(images) = essiun_testkit::firmware::build_pico_sdk_rp2350(env!("CARGO_MANIFEST_DIR"))
+    let Some(images) = mimop_testkit::firmware::build_pico_sdk_rp2350(env!("CARGO_MANIFEST_DIR"))
     else {
         return;
     };
     let elf = &images.hello_serial;
-    let expected = essiun_rp2350::image_def::boot_target_in_elf(elf, 4 * 1024 * 1024).unwrap();
+    let expected = mimop_rp2350::image_def::boot_target_in_elf(elf, 4 * 1024 * 1024).unwrap();
     let rom = BootRom::new(std::fs::read(path).unwrap()).unwrap();
     let stepping = match rom.version() {
         2 => Rp2350Stepping::A2,
@@ -386,10 +386,10 @@ fn real_rom_scans_sdk_image_and_enters_secure_arm() {
 
 #[test]
 fn real_rom_sdk_hello_serial_reaches_first_uart_byte() {
-    let Some(path) = essiun_testkit::bootrom::supplied_rp2350_rom() else {
+    let Some(path) = mimop_testkit::bootrom::supplied_rp2350_rom() else {
         return;
     };
-    let Some(images) = essiun_testkit::firmware::build_pico_sdk_rp2350(env!("CARGO_MANIFEST_DIR"))
+    let Some(images) = mimop_testkit::firmware::build_pico_sdk_rp2350(env!("CARGO_MANIFEST_DIR"))
     else {
         return;
     };
@@ -403,8 +403,7 @@ fn real_rom_sdk_hello_serial_reaches_first_uart_byte() {
     let variant = ChipVariant::new(Stepping::Rp2350(stepping), Package::Qfn60).unwrap();
     let mut sys = Rp2350System::with_errata(ErrataConfig::new(variant)).unwrap();
     let target =
-        essiun_rp2350::image_def::boot_target_in_elf(&images.hello_serial, 4 * 1024 * 1024)
-            .unwrap();
+        mimop_rp2350::image_def::boot_target_in_elf(&images.hello_serial, 4 * 1024 * 1024).unwrap();
     sys.set_boot_mode(BootMode::RomFlash(rom)).unwrap();
     sys.load_elf(&images.hello_serial).unwrap();
     let mut entry = None;
@@ -423,7 +422,7 @@ fn real_rom_sdk_hello_serial_reaches_first_uart_byte() {
             assert_eq!(bytes[0], b'H');
             assert!(
                 sys.leniencies()
-                    .contains(&essiun_rp2350::leniency::Leniency::XipCacheUnmodelled)
+                    .contains(&mimop_rp2350::leniency::Leniency::XipCacheUnmodelled)
             );
             eprintln!(
                 "{stepping:?}: app entry {:?}, first UART byte after {steps} steps, {} ticks",
@@ -441,7 +440,7 @@ fn real_rom_sdk_hello_serial_reaches_first_uart_byte() {
 
 #[test]
 fn rom_flash_watchdog_and_debug_reset_restore_secure_rom_cores() {
-    let Some(path) = essiun_testkit::bootrom::supplied_rp2350_rom() else {
+    let Some(path) = mimop_testkit::bootrom::supplied_rp2350_rom() else {
         return;
     };
     let rom = BootRom::new(std::fs::read(path).unwrap()).unwrap();
@@ -457,7 +456,7 @@ fn rom_flash_watchdog_and_debug_reset_restore_secure_rom_cores() {
     sys.periph.sysctrl.psm.write(
         8,
         (1 << 23) | (1 << 24),
-        essiun_rp_common::write_kind::WriteKind::Normal,
+        mimop_rp_common::write_kind::WriteKind::Normal,
     );
     if let CpuCore::Arm(state) = &mut sys.core0 {
         state.reg.set_pc(0x2000_0100);
@@ -478,21 +477,21 @@ fn rom_flash_watchdog_and_debug_reset_restore_secure_rom_cores() {
         }
         assert!(sys.scs0.sau.is_some());
         assert!(sys.scs1.sau.is_some());
-        assert_eq!(sys.scs0.ns_mpu.read(essiun_rp2350::mpu::reg::CTRL), 0);
-        assert_eq!(sys.scs1.ns_mpu.read(essiun_rp2350::mpu::reg::CTRL), 0);
+        assert_eq!(sys.scs0.ns_mpu.read(mimop_rp2350::mpu::reg::CTRL), 0);
+        assert_eq!(sys.scs1.ns_mpu.read(mimop_rp2350::mpu::reg::CTRL), 0);
         assert!(sys.core1_is_running());
     }
 }
 
 #[test]
 fn rom_flash_watchdog_full_psm_resets_rom_domains_but_keeps_flash_array() {
-    let Some(path) = essiun_testkit::bootrom::supplied_rp2350_rom() else {
+    let Some(path) = mimop_testkit::bootrom::supplied_rp2350_rom() else {
         return;
     };
     let rom = BootRom::new(std::fs::read(path).unwrap()).unwrap();
     for software_trigger in [false, true] {
         let mut sys = system_with_rom(rom.clone());
-        let normal = essiun_rp_common::write_kind::WriteKind::Normal;
+        let normal = mimop_rp_common::write_kind::WriteKind::Normal;
         sys.periph.sysctrl.psm.write(8, 1, normal);
         sys.periph
             .sysctrl
@@ -508,10 +507,10 @@ fn rom_flash_watchdog_full_psm_resets_rom_domains_but_keeps_flash_array() {
         sys.bus.xip_mut().load(0x1000_0100, &[0x42]);
         for scs in [&mut sys.scs0, &mut sys.scs1] {
             scs.sau.as_mut().unwrap().write(0xdd0, 1);
-            scs.ns_mpu.write(essiun_rp2350::mpu::reg::CTRL, 1);
+            scs.ns_mpu.write(mimop_rp2350::mpu::reg::CTRL, 1);
         }
         for mpu in [&mut sys.mpu0, &mut sys.mpu1] {
-            mpu.write(essiun_rp2350::mpu::reg::CTRL, 1);
+            mpu.write(mimop_rp2350::mpu::reg::CTRL, 1);
         }
         if software_trigger {
             sys.bus
@@ -524,12 +523,12 @@ fn rom_flash_watchdog_full_psm_resets_rom_domains_but_keeps_flash_array() {
                 state.reg.set_pc(0x2000_0100);
                 state.reg.set_sp_main(0x2008_0000);
             }
-            sys.mpu0.write(essiun_rp2350::mpu::reg::CTRL, 0);
-            sys.mpu1.write(essiun_rp2350::mpu::reg::CTRL, 0);
+            sys.mpu0.write(mimop_rp2350::mpu::reg::CTRL, 0);
+            sys.mpu1.write(mimop_rp2350::mpu::reg::CTRL, 0);
             sys.periph.sysctrl.watchdog.write(
                 0,
                 1 << 31,
-                essiun_rp_common::write_kind::WriteKind::Set,
+                mimop_rp_common::write_kind::WriteKind::Set,
                 sys.current_tick.0,
             );
             for _ in 0..4 {
@@ -550,15 +549,15 @@ fn rom_flash_watchdog_full_psm_resets_rom_domains_but_keeps_flash_array() {
         }
         for scs in [&sys.scs0, &sys.scs1] {
             assert_eq!(scs.sau.as_ref().unwrap().read(0xdd0), 0);
-            assert_eq!(scs.ns_mpu.read(essiun_rp2350::mpu::reg::CTRL), 0);
+            assert_eq!(scs.ns_mpu.read(mimop_rp2350::mpu::reg::CTRL), 0);
         }
         for mpu in [&sys.mpu0, &sys.mpu1] {
-            assert_eq!(mpu.read(essiun_rp2350::mpu::reg::CTRL), 0);
+            assert_eq!(mpu.read(mimop_rp2350::mpu::reg::CTRL), 0);
         }
         assert_eq!(sys.periph.sysctrl.rom.powman.read(0xd0), 0x1234_5678);
         assert_eq!(
             sys.periph.qmi.as_mut().unwrap().read(0x14),
-            essiun_rp2350::qmi::Qmi::default().read(0x14)
+            mimop_rp2350::qmi::Qmi::default().read(0x14)
         );
         assert_eq!(sys.bus.xip().read8(0x1000_0100), Some(0x42));
     }
@@ -566,10 +565,10 @@ fn rom_flash_watchdog_full_psm_resets_rom_domains_but_keeps_flash_array() {
 
 #[test]
 fn rom_flash_aircr_sysresetreq_resets_only_requesting_core() {
-    let Some(path) = essiun_testkit::bootrom::supplied_rp2350_rom() else {
+    let Some(path) = mimop_testkit::bootrom::supplied_rp2350_rom() else {
         return;
     };
-    let Some(fw) = essiun_testkit::firmware::build_pico_sdk_rp2350(env!("CARGO_MANIFEST_DIR"))
+    let Some(fw) = mimop_testkit::firmware::build_pico_sdk_rp2350(env!("CARGO_MANIFEST_DIR"))
     else {
         return;
     };
@@ -577,7 +576,7 @@ fn rom_flash_aircr_sysresetreq_resets_only_requesting_core() {
     let mut sys = system_with_rom(rom.clone());
     sys.load_elf(&fw.hello_serial).unwrap();
     let target =
-        essiun_rp2350::image_def::boot_target_in_elf(&fw.hello_serial, 4 * 1024 * 1024).unwrap();
+        mimop_rp2350::image_def::boot_target_in_elf(&fw.hello_serial, 4 * 1024 * 1024).unwrap();
     for _ in 0..100_000 {
         if pc(&sys.core0) == target.pc {
             break;
@@ -595,7 +594,7 @@ fn rom_flash_aircr_sysresetreq_resets_only_requesting_core() {
     bytes.extend_from_slice(&0xe000_ed0cu32.to_le_bytes());
     bytes.extend_from_slice(&0x05fa_0004u32.to_le_bytes());
     sys.bus.sram_mut().load(0x2000_0100, &bytes);
-    sys.mpu0.write(essiun_rp2350::mpu::reg::CTRL, 0);
+    sys.mpu0.write(mimop_rp2350::mpu::reg::CTRL, 0);
     let CpuCore::Arm(core0) = &mut sys.core0 else {
         unreachable!()
     };
@@ -609,7 +608,7 @@ fn rom_flash_aircr_sysresetreq_resets_only_requesting_core() {
     assert_ne!(pc(&sys.core1), rom.reset_pc());
     assert!(!sys.scs0.sysresetreq);
 
-    sys.mpu1.write(essiun_rp2350::mpu::reg::CTRL, 0);
+    sys.mpu1.write(mimop_rp2350::mpu::reg::CTRL, 0);
     let CpuCore::Arm(core1) = &mut sys.core1 else {
         unreachable!()
     };
@@ -627,32 +626,32 @@ fn rom_flash_aircr_sysresetreq_resets_only_requesting_core() {
 
 #[test]
 fn rom_flash_leniencies_follow_actual_trng_use() {
-    let Some(path) = essiun_testkit::bootrom::supplied_rp2350_rom() else {
+    let Some(path) = mimop_testkit::bootrom::supplied_rp2350_rom() else {
         return;
     };
     let rom = BootRom::new(std::fs::read(path).unwrap()).unwrap();
     let mut sys = system_with_rom(rom);
     assert!(
         !sys.leniencies()
-            .contains(&essiun_rp2350::leniency::Leniency::RomLookupIgnoresSecurity)
+            .contains(&mimop_rp2350::leniency::Leniency::RomLookupIgnoresSecurity)
     );
     assert!(
         !sys.leniencies()
-            .contains(&essiun_rp2350::leniency::Leniency::DeterministicTrng)
+            .contains(&mimop_rp2350::leniency::Leniency::DeterministicTrng)
     );
-    essiun_rp2350::sysctrl::read_mut(&mut sys.periph, 0x400f_0114, 0).unwrap();
+    mimop_rp2350::sysctrl::read_mut(&mut sys.periph, 0x400f_0114, 0).unwrap();
     assert!(
         sys.leniencies()
-            .contains(&essiun_rp2350::leniency::Leniency::DeterministicTrng)
+            .contains(&mimop_rp2350::leniency::Leniency::DeterministicTrng)
     );
 }
 
 #[test]
 fn real_rom_watchdog_reboots_flash_image() {
-    let Some(path) = essiun_testkit::bootrom::supplied_rp2350_rom() else {
+    let Some(path) = mimop_testkit::bootrom::supplied_rp2350_rom() else {
         return;
     };
-    let Some(fw) = essiun_testkit::firmware::build_pico_sdk_rp2350(env!("CARGO_MANIFEST_DIR"))
+    let Some(fw) = mimop_testkit::firmware::build_pico_sdk_rp2350(env!("CARGO_MANIFEST_DIR"))
     else {
         return;
     };
@@ -668,12 +667,12 @@ fn real_rom_watchdog_reboots_flash_image() {
     sys.periph.sysctrl.psm.write(
         8,
         (1 << 23) | (1 << 24),
-        essiun_rp_common::write_kind::WriteKind::Normal,
+        mimop_rp_common::write_kind::WriteKind::Normal,
     );
     sys.inject_watchdog_reset();
     assert_eq!(pc(&sys.core0), rom.reset_pc());
     let target =
-        essiun_rp2350::image_def::boot_target_in_elf(&fw.hello_serial, 4 * 1024 * 1024).unwrap();
+        mimop_rp2350::image_def::boot_target_in_elf(&fw.hello_serial, 4 * 1024 * 1024).unwrap();
     for steps in 0..200_000 {
         if pc(&sys.core0) == target.pc {
             eprintln!(
@@ -694,10 +693,10 @@ fn real_rom_watchdog_reboots_flash_image() {
 
 #[test]
 fn real_rom_sdk_flash_program_uses_flash_rom_functions() {
-    let Some(path) = essiun_testkit::bootrom::supplied_rp2350_rom() else {
+    let Some(path) = mimop_testkit::bootrom::supplied_rp2350_rom() else {
         return;
     };
-    let Some(fw) = essiun_testkit::firmware::build_pico_sdk_rp2350(env!("CARGO_MANIFEST_DIR"))
+    let Some(fw) = mimop_testkit::firmware::build_pico_sdk_rp2350(env!("CARGO_MANIFEST_DIR"))
     else {
         return;
     };
@@ -714,7 +713,7 @@ fn real_rom_sdk_flash_program_uses_flash_rom_functions() {
     sys.load_elf(&fw.flash_program).unwrap();
     let mut output = Vec::new();
     while sys.current_tick.0 < 100_000_000 {
-        sys.run_until(essiun_core::time::Tick(sys.current_tick.0 + 150_000));
+        sys.run_until(mimop_core::time::Tick(sys.current_tick.0 + 150_000));
         output.extend(sys.periph.uart0.drain_tx());
         if sys.is_halted() {
             // The CPU may stop while the last UART frame is still on the wire.
@@ -746,7 +745,7 @@ fn real_rom_sdk_flash_program_uses_flash_rom_functions() {
 
 #[test]
 fn real_rom_erased_flash_falls_back_to_nsboot() {
-    let Some(path) = essiun_testkit::bootrom::supplied_rp2350_rom() else {
+    let Some(path) = mimop_testkit::bootrom::supplied_rp2350_rom() else {
         return;
     };
     let supplied_version = BootRom::new(std::fs::read(&path).unwrap())
@@ -762,14 +761,14 @@ fn real_rom_erased_flash_falls_back_to_nsboot() {
         (supplied_version, path, supplied_stepping),
         (
             3,
-            std::env::var_os("ESSIUN_RP2350_BOOTROM_A3")
+            std::env::var_os("MIMOP_RP2350_BOOTROM_A3")
                 .map(std::path::PathBuf::from)
                 .unwrap_or_default(),
             Rp2350Stepping::A3,
         ),
         (
             2,
-            std::env::var_os("ESSIUN_RP2350_BOOTROM_A2")
+            std::env::var_os("MIMOP_RP2350_BOOTROM_A2")
                 .map(std::path::PathBuf::from)
                 .unwrap_or_default(),
             Rp2350Stepping::A2,

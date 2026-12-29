@@ -1,7 +1,7 @@
-use essiun_blue_pill::BluePillSystem;
-use essiun_core::board_io::BoardInput;
-use essiun_core::{board::BoardSystem, state::SaveState, time::Tick};
-use essiun_stm32f103::{
+use mimop_blue_pill::BluePillSystem;
+use mimop_core::board_io::BoardInput;
+use mimop_core::{board::BoardSystem, state::SaveState, time::Tick};
+use mimop_stm32f103::{
     gpio::PortId,
     i2c::{I2cDeviceModel, I2cId},
     memory_map::*,
@@ -23,7 +23,7 @@ fn board(elf: &[u8]) -> BluePillSystem {
 #[test]
 fn polling_interrupt_and_dma_replay() {
     let Some(elf) =
-        essiun_testkit::firmware::build_m3_asm(env!("CARGO_MANIFEST_DIR"), "spi_i2c_demo")
+        mimop_testkit::firmware::build_m3_asm(env!("CARGO_MANIFEST_DIR"), "spi_i2c_demo")
     else {
         return;
     };
@@ -78,7 +78,7 @@ fn polling_interrupt_and_dma_replay() {
 #[test]
 fn frame_and_eeprom_stop_ticks() {
     let Some(elf) =
-        essiun_testkit::firmware::build_m3_asm(env!("CARGO_MANIFEST_DIR"), "spi_i2c_demo")
+        mimop_testkit::firmware::build_m3_asm(env!("CARGO_MANIFEST_DIR"), "spi_i2c_demo")
     else {
         return;
     };
@@ -133,7 +133,7 @@ fn device_resolution() {
     let spi = devices.last().unwrap();
     assert_eq!(spi.instance, "SPI1");
     assert_eq!(
-        spi.spec.pin(essiun_core::bus_device::BusSignal::Sck),
+        spi.spec.pin(mimop_core::bus_device::BusSignal::Sck),
         Some("PA5")
     );
     assert!(
@@ -165,7 +165,7 @@ fn device_resolution() {
 
 #[test]
 fn pin_routed_firmware() {
-    let Some(elf) = essiun_testkit::firmware::build_m3_asm(env!("CARGO_MANIFEST_DIR"), "routed")
+    let Some(elf) = mimop_testkit::firmware::build_m3_asm(env!("CARGO_MANIFEST_DIR"), "routed")
     else {
         return;
     };
@@ -290,7 +290,7 @@ fn remap_requires_swj_release_and_matching_pad_modes() {
 
 #[test]
 fn losing_sda_before_stop_discards_the_page() {
-    let Some(elf) = essiun_testkit::firmware::build_m3_asm(env!("CARGO_MANIFEST_DIR"), "routed")
+    let Some(elf) = mimop_testkit::firmware::build_m3_asm(env!("CARGO_MANIFEST_DIR"), "routed")
     else {
         return;
     };

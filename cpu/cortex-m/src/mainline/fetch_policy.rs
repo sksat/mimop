@@ -1,4 +1,4 @@
-use essiun_core::bus::BusAccessor;
+use mimop_core::bus::BusAccessor;
 
 pub trait FetchPolicy<Ctx, B> {
     /// Live executable bytes starting at `addr`, clipped to `max_len` and

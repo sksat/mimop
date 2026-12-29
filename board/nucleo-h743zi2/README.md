@@ -18,8 +18,8 @@ LD1. The board's leds() method returns LD1 green PB0, LD2 yellow PE1 and
 LD3 red PB14 in order, all active high. RTT scans 128 KiB of DTCM first,
 then 512 KiB of AXI SRAM.
 
-Run an ELF with `essiun run firmware.elf --board nucleo-h743zi2` or
-`essiun run firmware.elf --board nucleo-h753zi`.
+Run an ELF with `mimop run firmware.elf --board nucleo-h743zi2` or
+`mimop run firmware.elf --board nucleo-h753zi`.
 Link the vector table at `0x08000000`. Address zero is ITCM RAM. The board
 starts on the 64 MHz HSI and supports PLL1 up to 480 MHz at VOS0.
 

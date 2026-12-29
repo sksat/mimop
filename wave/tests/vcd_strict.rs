@@ -1,5 +1,5 @@
-use essiun_wave::signal::{SignalKind, Value};
-use essiun_wave::vcd::writer::VcdWriter;
+use mimop_wave::signal::{SignalKind, Value};
+use mimop_wave::vcd::writer::VcdWriter;
 use std::collections::HashSet;
 
 fn validate(text: &str) {

@@ -1,5 +1,5 @@
-use essiun_core::{board::BoardSystem, state::SaveState};
-use essiun_nucleo_l476rg::NucleoL476rgSystem as Board;
+use mimop_core::{board::BoardSystem, state::SaveState};
+use mimop_nucleo_l476rg::NucleoL476rgSystem as Board;
 
 const CR: u32 = 0x4002_1000;
 const CFGR: u32 = CR + 8;
@@ -10,7 +10,7 @@ fn check_clock(board: &mut Board, enabled: bool) {
     let soc = board.soc_mut();
     let cr = soc.cpu_read32(CR).unwrap();
     soc.cpu_write32(CR, cr | (1 << 8)).unwrap();
-    soc.bus_mut().sync(essiun_core::time::Tick(8));
+    soc.bus_mut().sync(mimop_core::time::Tick(8));
     soc.cpu_write32(CFGR, HSI).unwrap();
     assert_eq!(soc.cpu_read32(CFGR).unwrap() >> 2 & 3, HSI);
     let cr = soc.cpu_read32(CR).unwrap();
@@ -42,7 +42,7 @@ fn restore_adopts_mco() {
 
 #[test]
 fn load_and_reset_preserve_mco() {
-    let Some(elf) = essiun_testkit::firmware::build_l476_asm(env!("CARGO_MANIFEST_DIR"), "hello")
+    let Some(elf) = mimop_testkit::firmware::build_l476_asm(env!("CARGO_MANIFEST_DIR"), "hello")
     else {
         return;
     };
@@ -59,7 +59,7 @@ fn load_and_reset_preserve_mco() {
 fn reject_non_mco_frequency() {
     let mut source = Board::new();
     *source.soc_mut() =
-        essiun_stm32l476::system::Stm32l476System::with_oscillators(true, Some(12_000_000));
+        mimop_stm32l476::system::Stm32l476System::with_oscillators(true, Some(12_000_000));
     let mut board = Board::new();
     assert!(board.restore_state(&source.save_state().unwrap()).is_err());
     check_clock(&mut board, true);

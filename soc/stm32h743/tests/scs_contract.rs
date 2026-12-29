@@ -39,10 +39,10 @@ fn unsupported_operations_stop_before_next_instruction() {
         for lenient in [false, true] {
             let mut s = common::program(&[op, 0x2242]);
             if lenient {
-                s.set_mmio_policy(essiun_core::board::MmioPolicy::Lenient);
+                s.set_mmio_policy(mimop_core::board::MmioPolicy::Lenient);
             }
             s.cpu_mut().r[1] = addr;
-            s.run_until(essiun_core::time::Tick(2));
+            s.run_until(mimop_core::time::Tick(2));
             assert!(
                 s.halt_reason().is_some_and(|r| r.contains(name)),
                 "{:?}",
@@ -68,7 +68,7 @@ fn cmsis_cache_enable() {
         0xf3bf, 0x8f6f, 0x232a, 0xe7fe,
     ]);
     s.cpu_mut().r[..2].copy_from_slice(&[0xe000ed00, 0xe000ef00]);
-    s.run_until(essiun_core::time::Tick(4000));
+    s.run_until(mimop_core::time::Tick(4000));
     assert!(!s.is_halted(), "{:?}", s.halt_reason());
     assert_eq!(s.cpu().r[7], 128 * 4);
     assert_eq!(s.cpu().r[3], 42);
@@ -107,7 +107,7 @@ fn invalid_set_way_halts() {
         for value in [2, 1, 16, 1 << 12, 1 << 29] {
             let mut s = common::program(&[0x6008, 0xe7fe]);
             s.cpu_mut().r[..2].copy_from_slice(&[value, 0xe000_e000 + offset]);
-            s.run_until(essiun_core::time::Tick(2));
+            s.run_until(mimop_core::time::Tick(2));
             assert!(s.halt_reason().is_some_and(|r| r.contains("set/way")));
         }
     }

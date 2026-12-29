@@ -1,5 +1,5 @@
-use essiun_core::{bus::BusAccessor, time::Tick};
-use essiun_stm32f411::{
+use mimop_core::{bus::BusAccessor, time::Tick};
+use mimop_stm32f411::{
     bus::Stm32f411Bus,
     gpio::{PinDrive, PortId},
     memory_map as m,

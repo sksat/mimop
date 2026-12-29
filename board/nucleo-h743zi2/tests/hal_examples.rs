@@ -1,6 +1,6 @@
-use essiun_core::{board::BoardSystem, state::SaveState, time::Tick};
-use essiun_nucleo_h743zi2::NucleoH743zi2System as Board;
-use essiun_stm32h743::{
+use mimop_core::{board::BoardSystem, state::SaveState, time::Tick};
+use mimop_nucleo_h743zi2::NucleoH743zi2System as Board;
+use mimop_stm32h743::{
     gpio::{PortId, reg},
     i2c::{I2cDeviceModel, I2cId::*},
     spi::{
@@ -9,8 +9,8 @@ use essiun_stm32h743::{
     },
     usart::UsartId,
 };
-use essiun_testkit::firmware::{H743HalElfs, build_h743_hal};
-use essiun_testkit::firmware_pins::{KnownBuild, check};
+use mimop_testkit::firmware::{H743HalElfs, build_h743_hal};
+use mimop_testkit::firmware_pins::{KnownBuild, check};
 use std::sync::OnceLock;
 
 fn firmware() -> Option<&'static H743HalElfs> {
@@ -173,7 +173,7 @@ fn blinky_timer() {
 
 #[test]
 fn exti_interrupt() {
-    use essiun_core::board_io::BoardInput;
+    use mimop_core::board_io::BoardInput;
     let Some(f) = firmware() else { return };
     let mut b = boot(&f.exti_interrupt);
     // A jumper from B1 (PC13) to the example's second input (PC5).
@@ -193,7 +193,7 @@ fn exti_interrupt() {
 
 #[test]
 fn fractional_pll() {
-    use essiun_stm32h743::rcc::Output;
+    use mimop_stm32h743::rcc::Output;
     let Some(f) = firmware() else { return };
     // The example programs P and FRACN before rejecting Q and R dividers >128.
     let mut original = boot(&f.fractional_pll);
@@ -529,7 +529,7 @@ fn bus_i2c4_bdma() {
     let wfi_pc = b.soc().cpu().pc();
     assert_eq!(
         b.soc().snapshot().power,
-        essiun_stm32h743::sleep::PowerState::StopRunD3
+        mimop_stm32h743::sleep::PowerState::StopRunD3
     );
     same_run(&b, copy);
     let I2cDeviceModel::RegisterFile { regs, .. } = &b.i2c_port(I2c4).devices()[0] else {
@@ -561,7 +561,7 @@ fn bus_i2c4_bdma() {
     assert_eq!(b.soc().cpu().exception_number, 16 + 95);
     assert_eq!(
         b.soc().snapshot().power,
-        essiun_stm32h743::sleep::PowerState::Run
+        mimop_stm32h743::sleep::PowerState::Run
     );
     // RUN_D3 kept the system in Run, so no STOPF.
     assert_eq!(b.soc_mut().cpu_read32(0x5802_4810).unwrap() & 32, 0);

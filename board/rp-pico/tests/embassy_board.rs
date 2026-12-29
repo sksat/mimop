@@ -1,12 +1,12 @@
 //! The board's firmware entry point and UART observation match the CLI path.
 
-use essiun_core::board::BoardSystem;
-use essiun_core::time::Tick;
-use essiun_rp_pico::PicoSystem;
+use mimop_core::board::BoardSystem;
+use mimop_core::time::Tick;
+use mimop_rp_pico::PicoSystem;
 
 #[test]
 fn embassy_hello_starts_at_application_table_and_prints() {
-    let Some(fw) = essiun_testkit::firmware::build_embassy(env!("CARGO_MANIFEST_DIR")) else {
+    let Some(fw) = mimop_testkit::firmware::build_embassy(env!("CARGO_MANIFEST_DIR")) else {
         return;
     };
     let mut board = PicoSystem::new();

@@ -1,5 +1,5 @@
-use essiun_core::state::{SaveState, firmware_fingerprint, peek_state_header, state_payload_bytes};
-use essiun_nucleo_h743zi2::NucleoH743zi2System;
+use mimop_core::state::{SaveState, firmware_fingerprint, peek_state_header, state_payload_bytes};
+use mimop_nucleo_h743zi2::NucleoH743zi2System;
 
 #[test]
 fn default_header_and_payload_hash() {
@@ -19,7 +19,7 @@ fn default_header_and_payload_hash() {
 
 #[test]
 fn rejects_schema_eleven_before_decoding_payload() {
-    use essiun_core::state::{StateError, StateMeta, encode_state};
+    use mimop_core::state::{StateError, StateMeta, encode_state};
     let bytes = encode_state(
         StateMeta {
             id: "nucleo-h743zi2",
@@ -42,7 +42,7 @@ fn rejects_schema_eleven_before_decoding_payload() {
 #[test]
 fn rejects_other_part_atomically() {
     let mut a = NucleoH743zi2System::new();
-    let mut b = essiun_nucleo_h743zi2::NucleoH753ziSystem::new();
+    let mut b = mimop_nucleo_h743zi2::NucleoH753ziSystem::new();
     let first = a.save_state().unwrap();
     let second = b.save_state().unwrap();
     let header = peek_state_header(&second).unwrap();
@@ -50,7 +50,7 @@ fn rejects_other_part_atomically() {
     assert_eq!(header.schema_version, 12);
     assert!(matches!(
         a.restore_state(&second),
-        Err(essiun_core::state::StateError::IdMismatch { .. })
+        Err(mimop_core::state::StateError::IdMismatch { .. })
     ));
     assert!(b.restore_state(&first).is_err());
     assert_eq!(a.save_state().unwrap(), first);

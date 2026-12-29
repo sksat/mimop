@@ -6,7 +6,7 @@
 //! VTOR, SP, ENTRY` over the SIO FIFO, echoing every accepted word (ENTRY
 //! included) and answering 0 when the sequence restarts. The RP2040 ROM
 //! runs the same loop, so the handshake state machine lives in
-//! [`essiun_rp_common::multicore`] and is re-exported here; see that
+//! [`mimop_rp_common::multicore`] and is re-exported here; see that
 //! module for the protocol.
 //!
 //! The RP2350 glue is in `crate::system`: while core 1 is dormant, core 0's
@@ -22,7 +22,7 @@
 //! Doorbells, TMDS and interp0/1 are out of scope here (SIO spinlocks: see
 //! `crate::sio`).
 
-pub use essiun_rp_common::multicore::{BootAction, Core1BootProtocol};
+pub use mimop_rp_common::multicore::{BootAction, Core1BootProtocol};
 
 #[cfg(test)]
 mod tests {
@@ -32,7 +32,7 @@ mod tests {
     /// diverging copy): a full handshake through the re-export launches.
     #[test]
     fn reexported_protocol_is_the_shared_rp_common_one() {
-        let mut proto: essiun_rp_common::multicore::Core1BootProtocol = Core1BootProtocol::new();
+        let mut proto: mimop_rp_common::multicore::Core1BootProtocol = Core1BootProtocol::new();
         for w in [0, 0, 1, 0x2000_2000, 0x2008_0000] {
             assert_eq!(proto.process(w), BootAction::Reply(w));
         }

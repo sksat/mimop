@@ -1,12 +1,12 @@
-use essiun_core::board::{BoardControl, BoardSystem};
-use essiun_core::board_io::BoardInput;
-use essiun_core::defmt_bridge::DefmtDecoder;
-use essiun_core::rtt_poller::RttPoller;
-use essiun_core::time::Tick;
-use essiun_nucleo_g071rb::NucleoG071rbSystem;
-use essiun_stm32g071::gpio::PortId;
-use essiun_testkit::firmware::{G071EmbassyElfs, build_g071_embassy};
-use essiun_testkit::firmware_pins::{KnownBuild, check};
+use mimop_core::board::{BoardControl, BoardSystem};
+use mimop_core::board_io::BoardInput;
+use mimop_core::defmt_bridge::DefmtDecoder;
+use mimop_core::rtt_poller::RttPoller;
+use mimop_core::time::Tick;
+use mimop_nucleo_g071rb::NucleoG071rbSystem;
+use mimop_stm32g071::gpio::PortId;
+use mimop_testkit::firmware::{G071EmbassyElfs, build_g071_embassy};
+use mimop_testkit::firmware_pins::{KnownBuild, check};
 use std::sync::OnceLock;
 
 static FIRMWARE: OnceLock<Option<G071EmbassyElfs>> = OnceLock::new();
@@ -81,7 +81,7 @@ fn run(
     }
     board.load_elf(elf).unwrap();
     let range = board.rtt_capability().unwrap().scan_range;
-    let mut poller = RttPoller::with_config(essiun_core::rtt_poller::RttPollerConfig {
+    let mut poller = RttPoller::with_config(mimop_core::rtt_poller::RttPollerConfig {
         symbol_addr: None,
         sram_base: range.sram_base,
         sram_size: range.sram_size,
@@ -282,7 +282,7 @@ fn embassy_input_capture_starts_pwm() {
     let mut board = NucleoG071rbSystem::new();
     board.load_elf(&fw.input_capture).unwrap();
     let range = board.rtt_capability().unwrap().scan_range;
-    let mut poller = RttPoller::with_config(essiun_core::rtt_poller::RttPollerConfig {
+    let mut poller = RttPoller::with_config(mimop_core::rtt_poller::RttPollerConfig {
         symbol_addr: None,
         sram_base: range.sram_base,
         sram_size: range.sram_size,
@@ -302,7 +302,7 @@ fn embassy_input_capture_starts_pwm() {
             lines.extend(decoder.decode(&bytes));
         }
     }
-    assert!(board.soc().bus().tim[0].peek(essiun_stm32g071::tim::reg::CR1) & 1 != 0);
+    assert!(board.soc().bus().tim[0].peek(mimop_stm32g071::tim::reg::CR1) & 1 != 0);
     assert!(lines.iter().any(|s| s.contains("1000")), "{lines:?}");
     let capture = lines.iter().find(|s| s.contains(" INFO 1000 ")).unwrap();
     pin(
@@ -318,7 +318,7 @@ fn embassy_pwm_input_decodes_loopback() {
     let mut board = NucleoG071rbSystem::new();
     board.load_elf(&fw.pwm_input).unwrap();
     let range = board.rtt_capability().unwrap().scan_range;
-    let mut poller = RttPoller::with_config(essiun_core::rtt_poller::RttPollerConfig {
+    let mut poller = RttPoller::with_config(mimop_core::rtt_poller::RttPollerConfig {
         symbol_addr: None,
         sram_base: range.sram_base,
         sram_size: range.sram_size,

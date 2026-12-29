@@ -1,40 +1,40 @@
 use std::path::PathBuf;
 
 use clap::{Args, ValueEnum};
-use essiun_arduino_uno::ArduinoUnoSystem;
-use essiun_blue_pill::BluePillSystem;
-use essiun_circuit::graph::CircuitGraph;
-use essiun_circuit::runtime::ExternalCircuit;
-use essiun_core::board::BoardControl as BoardControlTrait;
-use essiun_core::board::BoardSystem as BoardSystemTrait;
-use essiun_core::board::Registers;
-use essiun_core::board::{FaultPolicy, LockupReport, MmioPolicy, OpLimitPolicy};
-use essiun_core::board_io::{BoardInput, BoardSignals};
-use essiun_core::hex as ihex_parser;
-use essiun_core::profile::ProfileCounters;
-use essiun_core::state::SaveState;
-use essiun_core::time::Tick;
-use essiun_coverage::{Collector, FirmwareInfo, folded, json, lcov, report};
-use essiun_nucleo_f411re::NucleoF411reSystem;
-use essiun_nucleo_f446re::NucleoF446reSystem;
-use essiun_nucleo_g071rb::NucleoG071rbSystem;
-use essiun_nucleo_h743zi2::{NucleoH743zi2System, NucleoH753ziSystem};
-use essiun_nucleo_l476rg::NucleoL476rgSystem;
-use essiun_rp_pico::PicoSystem;
-use essiun_rp_pico2::Pico2System;
-use essiun_rp2040::bootrom::{BootMode, BootRom, BootRomError, ROM_SIZE};
-use essiun_rp2040::system::Rp2040System;
-use essiun_rp2350::bootrom::{
+use mimop_arduino_uno::ArduinoUnoSystem;
+use mimop_blue_pill::BluePillSystem;
+use mimop_circuit::graph::CircuitGraph;
+use mimop_circuit::runtime::ExternalCircuit;
+use mimop_core::board::BoardControl as BoardControlTrait;
+use mimop_core::board::BoardSystem as BoardSystemTrait;
+use mimop_core::board::Registers;
+use mimop_core::board::{FaultPolicy, LockupReport, MmioPolicy, OpLimitPolicy};
+use mimop_core::board_io::{BoardInput, BoardSignals};
+use mimop_core::hex as ihex_parser;
+use mimop_core::profile::ProfileCounters;
+use mimop_core::state::SaveState;
+use mimop_core::time::Tick;
+use mimop_coverage::{Collector, FirmwareInfo, folded, json, lcov, report};
+use mimop_nucleo_f411re::NucleoF411reSystem;
+use mimop_nucleo_f446re::NucleoF446reSystem;
+use mimop_nucleo_g071rb::NucleoG071rbSystem;
+use mimop_nucleo_h743zi2::{NucleoH743zi2System, NucleoH753ziSystem};
+use mimop_nucleo_l476rg::NucleoL476rgSystem;
+use mimop_rp_pico::PicoSystem;
+use mimop_rp_pico2::Pico2System;
+use mimop_rp2040::bootrom::{BootMode, BootRom, BootRomError, ROM_SIZE};
+use mimop_rp2040::system::Rp2040System;
+use mimop_rp2350::bootrom::{
     BootMode as Rp2350BootMode, BootRom as Rp2350BootRom, BootRomError as Rp2350BootRomError,
     ROM_SIZE as RP2350_ROM_SIZE,
 };
-use essiun_wave::input::{Action, At, InputEvent, InputScript, Level, PinRef};
-use essiun_wave::replay::{InputSchedule, apply};
-use essiun_wave::session::{Session, SessionOptions};
-use essiun_wave::vcd::reader::VcdCapture;
-use essiun_wave::{signal, stimulus};
-use essiun_xiao_rp2040::XiaoRp2040System;
-use essiun_xiao_rp2350::XiaoRp2350System;
+use mimop_wave::input::{Action, At, InputEvent, InputScript, Level, PinRef};
+use mimop_wave::replay::{InputSchedule, apply};
+use mimop_wave::session::{Session, SessionOptions};
+use mimop_wave::vcd::reader::VcdCapture;
+use mimop_wave::{signal, stimulus};
+use mimop_xiao_rp2040::XiaoRp2040System;
+use mimop_xiao_rp2350::XiaoRp2350System;
 
 use crate::errata_cmd::{self, VariantArgs};
 use crate::output;
@@ -203,9 +203,9 @@ pub struct RunArgs {
         long,
         value_name = "SPEC",
         conflicts_with = "load_state",
-        value_parser = clap::value_parser!(essiun_core::bus_device::BusDeviceSpec)
+        value_parser = clap::value_parser!(mimop_core::bus_device::BusDeviceSpec)
     )]
-    pub device: Vec<essiun_core::bus_device::BusDeviceSpec>,
+    pub device: Vec<mimop_core::bus_device::BusDeviceSpec>,
 
     /// Board to emulate
     #[arg(long, value_enum)]
@@ -477,7 +477,7 @@ pub(crate) trait CliBoard:
         Err("--boot rom-flash is not supported for this board".into())
     }
 
-    fn as_rp2350(&self) -> Option<&essiun_rp2350::system::Rp2350System> {
+    fn as_rp2350(&self) -> Option<&mimop_rp2350::system::Rp2350System> {
         None
     }
 
@@ -582,7 +582,7 @@ impl CliBoard for PicoSystem {
     }
     fn bmp_session(&mut self, port: u16, until: Option<u64>) -> Result<(), String> {
         let loaded = std::mem::replace(self.soc_mut(), Rp2040System::new());
-        *self.soc_mut() = essiun_rp2040::bmp_server::listen(loaded, port, until)?;
+        *self.soc_mut() = mimop_rp2040::bmp_server::listen(loaded, port, until)?;
         Ok(())
     }
 
@@ -678,7 +678,7 @@ impl CliBoard for XiaoRp2040System {
     }
     fn bmp_session(&mut self, port: u16, until: Option<u64>) -> Result<(), String> {
         let loaded = std::mem::replace(self.soc_mut(), Rp2040System::new());
-        *self.soc_mut() = essiun_rp2040::bmp_server::listen(loaded, port, until)?;
+        *self.soc_mut() = mimop_rp2040::bmp_server::listen(loaded, port, until)?;
         Ok(())
     }
 
@@ -741,7 +741,7 @@ impl CliBoard for Pico2System {
     fn set_rp2350_boot_mode(&mut self, mode: Rp2350BootMode) -> Result<(), String> {
         self.soc_mut().set_boot_mode(mode)
     }
-    fn as_rp2350(&self) -> Option<&essiun_rp2350::system::Rp2350System> {
+    fn as_rp2350(&self) -> Option<&mimop_rp2350::system::Rp2350System> {
         Some(self.soc())
     }
     fn set_firmware_fingerprint(&mut self, fingerprint: Option<[u8; 32]>) {
@@ -784,7 +784,7 @@ impl CliBoard for XiaoRp2350System {
     fn set_rp2350_boot_mode(&mut self, mode: Rp2350BootMode) -> Result<(), String> {
         self.soc_mut().set_boot_mode(mode)
     }
-    fn as_rp2350(&self) -> Option<&essiun_rp2350::system::Rp2350System> {
+    fn as_rp2350(&self) -> Option<&mimop_rp2350::system::Rp2350System> {
         Some(self.soc())
     }
     fn set_firmware_fingerprint(&mut self, fingerprint: Option<[u8; 32]>) {
@@ -901,35 +901,35 @@ macro_rules! stm32_cli_board {
     };
 }
 stm32_cli_board!(NucleoF411reSystem, "Nucleo-F411RE", || {
-    essiun_stm32f411::system::Stm32f411System::new(None)
+    mimop_stm32f411::system::Stm32f411System::new(None)
 });
 stm32_cli_board!(NucleoF446reSystem, "Nucleo-F446RE", || {
-    essiun_stm32f446::system::Stm32f446System::new(None)
+    mimop_stm32f446::system::Stm32f446System::new(None)
 });
 stm32_cli_board!(
     NucleoH743zi2System,
     "Nucleo-H743ZI2",
-    || { essiun_stm32h743::system::Stm32h743System::new(None) },
-    essiun_stm32h743::system::bmp::listen
+    || { mimop_stm32h743::system::Stm32h743System::new(None) },
+    mimop_stm32h743::system::bmp::listen
 );
 stm32_cli_board!(
     NucleoH753ziSystem,
     "Nucleo-H753ZI",
-    || { essiun_stm32h743::system::Stm32h743System::with_part(essiun_stm32h743::Part::H753, None) },
-    essiun_stm32h743::system::bmp::listen
+    || { mimop_stm32h743::system::Stm32h743System::with_part(mimop_stm32h743::Part::H753, None) },
+    mimop_stm32h743::system::bmp::listen
 );
 stm32_cli_board!(BluePillSystem, "Blue Pill", || {
-    essiun_stm32f103::system::Stm32f103System::new(None)
+    mimop_stm32f103::system::Stm32f103System::new(None)
 });
 stm32_cli_board!(NucleoL476rgSystem, "Nucleo-L476RG", || {
-    essiun_stm32l476::system::Stm32l476System::new(true)
+    mimop_stm32l476::system::Stm32l476System::new(true)
 });
 
 impl CliBoard for NucleoG071rbSystem {
     fn gdb_session(&mut self, port: u16) -> Result<(), String> {
         run_gdb_server(
             self.soc_mut(),
-            || essiun_stm32g071::system::Stm32g071System::new(None),
+            || mimop_stm32g071::system::Stm32g071System::new(None),
             port,
         )
     }
@@ -1012,8 +1012,8 @@ fn resolve_boot_mode(args: &RunArgs, board: Board) -> Result<BootMode, String> {
     let path = args
         .bootrom
         .clone()
-        .or_else(|| std::env::var_os("ESSIUN_RP2040_BOOTROM").map(PathBuf::from))
-        .ok_or("--boot rom-flash requires --bootrom <file> or ESSIUN_RP2040_BOOTROM")?;
+        .or_else(|| std::env::var_os("MIMOP_RP2040_BOOTROM").map(PathBuf::from))
+        .ok_or("--boot rom-flash requires --bootrom <file> or MIMOP_RP2040_BOOTROM")?;
     Ok(BootMode::RomFlash(load_boot_rom(&path, args.verbose)?))
 }
 
@@ -1040,7 +1040,7 @@ fn load_rp2350_boot_rom(path: &std::path::Path, verbose: bool) -> Result<Rp2350B
 }
 
 fn load_rp2350_rom_flash(
-    sys: &mut essiun_rp2350::system::Rp2350System,
+    sys: &mut mimop_rp2350::system::Rp2350System,
     data: &[u8],
     args: &RunArgs,
 ) -> Result<(), String> {
@@ -1098,7 +1098,7 @@ fn load_rp2350_rom_flash(
 }
 
 fn load_rp2350_flash_bytes(
-    sys: &mut essiun_rp2350::system::Rp2350System,
+    sys: &mut mimop_rp2350::system::Rp2350System,
     address: u32,
     data: &[u8],
 ) -> Result<(), String> {
@@ -1242,7 +1242,7 @@ fn apply_startup_inputs(args: &RunArgs, board: &mut dyn CliBoard) -> Result<(), 
 /// `AssertContext` queries against the live system after execution.
 /// `cmd_run` discards the board.
 #[cfg(feature = "scenario")]
-pub type ScenarioResult = Option<essiun_scenario::report::ScenarioOutcome>;
+pub type ScenarioResult = Option<mimop_scenario::report::ScenarioOutcome>;
 #[cfg(not(feature = "scenario"))]
 pub type ScenarioResult = Option<()>;
 
@@ -1501,7 +1501,7 @@ fn execute_inner(args: &RunArgs, failure: &mut RunFailure) -> Result<Execution, 
         None
     };
     let board = if let Some(bytes) = &state_bytes {
-        let header = essiun_core::state::peek_state_header(bytes).map_err(|e| e.to_string())?;
+        let header = mimop_core::state::peek_state_header(bytes).map_err(|e| e.to_string())?;
         let from_file = Board::value_variants()
             .iter()
             .copied()
@@ -1553,10 +1553,11 @@ fn execute_inner(args: &RunArgs, failure: &mut RunFailure) -> Result<Execution, 
             board,
             Board::Pico | Board::XiaoRp2040 | Board::Pico2 | Board::XiaoRp2350
         ) {
-        let header = essiun_core::state::peek_state_header(state_bytes.as_ref().unwrap())
+        let header = mimop_core::state::peek_state_header(state_bytes.as_ref().unwrap())
             .map_err(|e| e.to_string())?;
-        let variant: essiun_rp_common::errata::ChipVariant = postcard::from_bytes(&header.variant)
-            .map_err(|e| format!("invalid RP2040 variant in state header: {e}"))?;
+        let variant: mimop_rp_common::errata::ChipVariant =
+            postcard::from_bytes(&header.variant)
+                .map_err(|e| format!("invalid RP2040 variant in state header: {e}"))?;
         Some(VariantArgs {
             stepping: Some(variant.stepping),
             package: Some(variant.package),
@@ -1580,8 +1581,8 @@ fn execute_inner(args: &RunArgs, failure: &mut RunFailure) -> Result<Execution, 
             let path = args
                 .bootrom
                 .clone()
-                .or_else(|| std::env::var_os("ESSIUN_RP2350_BOOTROM").map(PathBuf::from))
-                .ok_or("--boot rom-flash requires --bootrom <file> or ESSIUN_RP2350_BOOTROM")?;
+                .or_else(|| std::env::var_os("MIMOP_RP2350_BOOTROM").map(PathBuf::from))
+                .ok_or("--boot rom-flash requires --bootrom <file> or MIMOP_RP2350_BOOTROM")?;
             sys.set_rp2350_boot_mode(Rp2350BootMode::RomFlash(load_rp2350_boot_rom(
                 &path,
                 args.verbose,
@@ -1611,24 +1612,24 @@ fn execute_inner(args: &RunArgs, failure: &mut RunFailure) -> Result<Execution, 
                 _ => return Err("--bootrom is supported only for RP2040 and RP2350 states".into()),
             }
         } else if matches!(board, Board::Pico | Board::XiaoRp2040)
-            && let Some(path) = std::env::var_os("ESSIUN_RP2040_BOOTROM").map(PathBuf::from)
+            && let Some(path) = std::env::var_os("MIMOP_RP2040_BOOTROM").map(PathBuf::from)
         {
             let result = load_boot_rom(&path, args.verbose)
                 .and_then(|rom| sys.set_rp2040_boot_mode(BootMode::RomFlash(rom)));
             if let Err(reason) = result {
                 env_rom_error = Some(format!(
-                    "ESSIUN_RP2040_BOOTROM {} was not used: {reason}",
+                    "MIMOP_RP2040_BOOTROM {} was not used: {reason}",
                     path.display()
                 ));
             }
         } else if matches!(board, Board::Pico2 | Board::XiaoRp2350)
-            && let Some(path) = std::env::var_os("ESSIUN_RP2350_BOOTROM").map(PathBuf::from)
+            && let Some(path) = std::env::var_os("MIMOP_RP2350_BOOTROM").map(PathBuf::from)
         {
             let result = load_rp2350_boot_rom(&path, args.verbose)
                 .and_then(|rom| sys.set_rp2350_boot_mode(Rp2350BootMode::RomFlash(rom)));
             if let Err(reason) = result {
                 env_rom_error = Some(format!(
-                    "ESSIUN_RP2350_BOOTROM {} was not used: {reason}",
+                    "MIMOP_RP2350_BOOTROM {} was not used: {reason}",
                     path.display()
                 ));
             }
@@ -1749,7 +1750,7 @@ fn execute_inner(args: &RunArgs, failure: &mut RunFailure) -> Result<Execution, 
     // `BoardSystem::load_firmware` (1-arg, host-independent) also exists.
     if args.load_state.is_none() {
         CliBoard::load_firmware(&mut *sys, &data, args)?;
-        sys.set_firmware_fingerprint(Some(essiun_core::state::firmware_fingerprint(&data)));
+        sys.set_firmware_fingerprint(Some(mimop_core::state::firmware_fingerprint(&data)));
     }
 
     for spec in devices {
@@ -1931,7 +1932,7 @@ fn execute_inner(args: &RunArgs, failure: &mut RunFailure) -> Result<Execution, 
         print_applied_faults(args, &report.applied);
         write_recorded_input(args, &report.applied)?;
         if outcome.failure.as_ref().is_some_and(|f| {
-            f.kind == essiun_scenario::report::FailureKind::RunLimit && f.message == "interrupted"
+            f.kind == mimop_scenario::report::FailureKind::RunLimit && f.message == "interrupted"
         }) {
             *failure = RunFailure {
                 exit_code: crate::interrupt::EXIT_CODE,
@@ -2121,7 +2122,7 @@ fn execute_inner(args: &RunArgs, failure: &mut RunFailure) -> Result<Execution, 
     Ok((sys, result, None))
 }
 
-fn print_applied_faults(args: &RunArgs, applied: &essiun_wave::replay::AppliedLog) {
+fn print_applied_faults(args: &RunArgs, applied: &mimop_wave::replay::AppliedLog) {
     if !(args.verbose || args.trace || args.trace_regs) {
         return;
     }
@@ -2130,7 +2131,7 @@ fn print_applied_faults(args: &RunArgs, applied: &essiun_wave::replay::AppliedLo
         let Action::Fault(fault) = &entry.action else {
             continue;
         };
-        if matches!(fault, essiun_core::fault::Fault::UartRx { .. }) && entry.delivered.is_empty() {
+        if matches!(fault, mimop_core::fault::Fault::UartRx { .. }) && entry.delivered.is_empty() {
             continue;
         }
         if !seen.insert((entry.source, entry.index)) {
@@ -2151,7 +2152,7 @@ fn print_applied_faults(args: &RunArgs, applied: &essiun_wave::replay::AppliedLo
 
 fn write_recorded_input(
     args: &RunArgs,
-    applied: &essiun_wave::replay::AppliedLog,
+    applied: &mimop_wave::replay::AppliedLog,
 ) -> Result<(), String> {
     if let Some(path) = &args.record_input {
         let script = applied.to_script();
@@ -2180,10 +2181,10 @@ fn collect_circuit_devices(
                 .get(i)
                 .map_or("?".to_string(), |d| d.label.clone());
             let snapshot = match state {
-                essiun_circuit::runtime::DeviceState::Led { on } => {
+                mimop_circuit::runtime::DeviceState::Led { on } => {
                     DeviceStateSnapshot::Led { on: *on }
                 }
-                essiun_circuit::runtime::DeviceState::PushButton { pressed } => {
+                mimop_circuit::runtime::DeviceState::PushButton { pressed } => {
                     DeviceStateSnapshot::PushButton { pressed: *pressed }
                 }
             };
@@ -2222,7 +2223,7 @@ where
 
 /// Load Intel HEX data into AVR flash. Returns total bytes loaded.
 fn load_ihex(
-    sys: &mut essiun_atmega328p::system::Atmega328pSystem,
+    sys: &mut mimop_atmega328p::system::Atmega328pSystem,
     data: &[u8],
 ) -> Result<usize, String> {
     let image = parse_ihex_with(data, |addr, bytes| {
@@ -2371,7 +2372,7 @@ fn setup_cortex_m_reset(sys: &mut Rp2040System) -> Result<(), String> {
     // XIP base, if any, came from this image. A valid table at the XIP base
     // wins over XIP + 256; the latter still serves application-only images
     // linked behind a boot2 slot they do not carry.
-    let table = essiun_rp2040::boot2::select_vector_table(
+    let table = mimop_rp2040::boot2::select_vector_table(
         &sys.bus,
         true,
         &[0x1000_0000, 0x1000_0100, 0x0000_0000, 0x2000_0000],
@@ -2425,7 +2426,7 @@ pub fn cmd_run(args: &RunArgs) -> i32 {
                             || reason.contains("0xAB"))
                     {
                         eprintln!(
-                            "hint: BKPT 0xAB is a semihosting call; rerun with --semihosting (or use essiun test-runner)"
+                            "hint: BKPT 0xAB is a semihosting call; rerun with --semihosting (or use mimop test-runner)"
                         );
                     }
                 }
@@ -2444,13 +2445,13 @@ pub fn cmd_run(args: &RunArgs) -> i32 {
     }
 }
 
-fn run_gdb_server<T: essiun_gdb::GdbDebuggee>(
+fn run_gdb_server<T: mimop_gdb::GdbDebuggee>(
     soc: &mut T,
     fresh: impl FnOnce() -> T,
     port: u16,
 ) -> Result<(), String> {
-    use essiun_gdb::{EventLoop, GdbTarget};
     use gdbstub::stub::{DisconnectReason, GdbStub};
+    use mimop_gdb::{EventLoop, GdbTarget};
     use std::net::TcpListener;
 
     let addr = format!("127.0.0.1:{}", port);
@@ -2525,7 +2526,7 @@ mod startup_input_tests {
 mod reset_tests {
     use super::*;
     use clap::Parser;
-    use essiun_rp2040::boot2::boot2_crc32;
+    use mimop_rp2040::boot2::boot2_crc32;
 
     #[derive(Parser)]
     struct TestArgs {
@@ -2544,13 +2545,13 @@ mod reset_tests {
         block
     }
 
-    fn rp2350_rom_flash_sys() -> essiun_rp2350::system::Rp2350System {
+    fn rp2350_rom_flash_sys() -> mimop_rp2350::system::Rp2350System {
         let mut bytes = vec![0; RP2350_ROM_SIZE];
         bytes[..4].copy_from_slice(&0x2008_0000u32.to_le_bytes());
         bytes[4..8].copy_from_slice(&0x101u32.to_le_bytes());
         bytes[0x10..0x14].copy_from_slice(b"Mu\x02\x04");
         bytes[0x100..0x102].copy_from_slice(&0xe7feu16.to_le_bytes());
-        let mut sys = essiun_rp2350::system::Rp2350System::new();
+        let mut sys = mimop_rp2350::system::Rp2350System::new();
         sys.set_boot_mode(Rp2350BootMode::RomFlash(Rp2350BootRom::new(bytes).unwrap()))
             .unwrap();
         sys

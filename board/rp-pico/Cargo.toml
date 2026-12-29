@@ -1,5 +1,5 @@
 [package]
-name = "essiun-rp-pico"
+name = "mimop-rp-pico"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -8,8 +8,8 @@ authors.workspace = true
 repository.workspace = true
 homepage.workspace = true
 readme.workspace = true
-documentation = "https://docs.rs/essiun-rp-pico"
-description = "Raspberry Pi Pico board profile for the essiun RP2040 emulator"
+documentation = "https://docs.rs/mimop-rp-pico"
+description = "Raspberry Pi Pico board profile for the mimop RP2040 emulator"
 keywords = ["raspberry-pi-pico", "rp2040", "emulator", "board", "embedded"]
 categories = ["emulators", "embedded"]
 # Ship the library sources only. Tests, benches and fixtures stay in the
@@ -19,17 +19,17 @@ categories = ["emulators", "embedded"]
 include = ["/src/**/*.rs", "/Cargo.toml", "/README.md", "/LICENSE"]
 
 [features]
-profile = ["essiun-rp2040/profile"]
+profile = ["mimop-rp2040/profile"]
 
 [dependencies]
-essiun-rp-common = { path = "../../soc/rp-common", version = "0.1.0" }
-essiun-rp2040 = { path = "../../soc/rp2040", version = "0.1.0" }
-essiun-core = { path = "../../core", version = "0.1.0" }
-essiun-circuit = { path = "../../circuit", version = "0.1.0" }
+mimop-rp-common = { path = "../../soc/rp-common", version = "0.1.0" }
+mimop-rp2040 = { path = "../../soc/rp2040", version = "0.1.0" }
+mimop-core = { path = "../../core", version = "0.1.0" }
+mimop-circuit = { path = "../../circuit", version = "0.1.0" }
 serde = { workspace = true }
 
 [dev-dependencies]
-essiun-testkit = { path = "../../testkit" }
+mimop-testkit = { path = "../../testkit" }
 proptest = { workspace = true }
 serde_json = { workspace = true }
-essiun-xiao-rp2040 = { path = "../xiao-rp2040" }
+mimop-xiao-rp2040 = { path = "../xiao-rp2040" }

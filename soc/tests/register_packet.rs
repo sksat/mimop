@@ -1,6 +1,6 @@
 mod mock_rsp;
-use essiun_gdb::{EventLoop, GdbTarget};
 use gdbstub::{conn::ConnectionExt, stub::GdbStub};
+use mimop_gdb::{EventLoop, GdbTarget};
 use mock_rsp::MockConn;
 use std::io;
 #[test]

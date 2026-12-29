@@ -11,7 +11,7 @@ impl<T: DapTarget, R: Read, W: Write> BmpServer<T, R, W> {
 
         match (cmd[0], cmd[1]) {
             // GA — Handshake: return version string
-            (b'G', b'A') => b"essiun BMP emulator v0.1".to_vec(),
+            (b'G', b'A') => b"mimop BMP emulator v0.1".to_vec(),
 
             // HC — High-level check: return protocol version
             // V3: ADIv5 always available (no GetAccelerators check needed)

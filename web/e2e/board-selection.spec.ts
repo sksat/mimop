@@ -14,7 +14,7 @@ test.describe("Board Selection", () => {
     await page.goto("/");
     await page.evaluate(() => localStorage.clear());
     await page.reload();
-    await expect(page.getByRole("heading", { name: "essiun" })).toBeVisible();
+    await expect(page.getByRole("heading", { name: "mimop" })).toBeVisible();
   });
 
   test("defaults to Pico board", async ({ page }) => {

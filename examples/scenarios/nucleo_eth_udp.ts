@@ -1,5 +1,5 @@
-// essiun run eth_ping.elf --board nucleo-h743zi2 --scenario examples/scenarios/nucleo_eth_udp.ts
-import type { Scenario } from "essiun-scenario";
+// mimop run eth_ping.elf --board nucleo-h743zi2 --scenario examples/scenarios/nucleo_eth_udp.ts
+import type { Scenario } from "mimop-scenario";
 
 export default async function (s: Scenario<"nucleo-h743zi2" | "nucleo-h753zi">) {
   const host = { mac: "02:00:00:00:00:02", ip: "192.168.1.1", port: 4001 };

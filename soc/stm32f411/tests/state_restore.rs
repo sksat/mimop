@@ -1,9 +1,9 @@
-use essiun_core::{
+use mimop_core::{
     bus::BusAccessor,
     state::{SaveState, StateError},
     time::Tick,
 };
-use essiun_stm32f411::{memory_map as m, system::Stm32f411System};
+use mimop_stm32f411::{memory_map as m, system::Stm32f411System};
 use proptest::prelude::*;
 
 fn machine(program: &[u16]) -> Stm32f411System {
@@ -130,8 +130,8 @@ fn failed_restore_is_atomic() {
     let before = target.save_state().unwrap();
     let mut bad = source.clone();
     bad[20] ^= 1;
-    let wrong_id = essiun_core::state::encode_state(
-        essiun_core::state::StateMeta {
+    let wrong_id = mimop_core::state::encode_state(
+        mimop_core::state::StateMeta {
             id: "other",
             variant: &[],
             schema_version: 1,
@@ -140,9 +140,9 @@ fn failed_restore_is_atomic() {
         &0u8,
     )
     .unwrap();
-    let wrong_schema = essiun_core::state::encode_state(
-        essiun_core::state::StateMeta {
-            id: "essiun-stm32f411",
+    let wrong_schema = mimop_core::state::encode_state(
+        mimop_core::state::StateMeta {
+            id: "mimop-stm32f411",
             variant: &[],
             schema_version: 3,
             firmware_fingerprint: None,
@@ -242,8 +242,8 @@ fn dma_and_usart_mid_frame_continue() {
 #[test]
 fn assembled_m4_firmware_continues_when_available() {
     let directory = concat!(env!("CARGO_MANIFEST_DIR"), "/../../board/nucleo-f411re");
-    let Some(bytes) = essiun_testkit::firmware::build_m4_asm(directory, "hello") else {
-        essiun_testkit::toolchain::require_toolchain_or_skip("Cortex-M4 toolchain unavailable");
+    let Some(bytes) = mimop_testkit::firmware::build_m4_asm(directory, "hello") else {
+        mimop_testkit::toolchain::require_toolchain_or_skip("Cortex-M4 toolchain unavailable");
         return;
     };
     for split in [1, 37, 1000] {

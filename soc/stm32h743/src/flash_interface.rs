@@ -1,7 +1,7 @@
 //! RM0433 §4. ACR is shared between banks. WRHIGHFREQ is retained for readback.
 //! RM0433 Rev 9 §4.9.4 p.202. CR1 resets locked with PSIZE=11.
 //! Programming and erase are outside the read-only flash model.
-use essiun_st_ip::merge;
+use mimop_st_ip::merge;
 
 /// RM0433 Rev 9 §4.3.8 Table 17 p.160. LATENCY=2 spans two ranges because WRHIGHFREQ is readback-only.
 pub fn limit_hz(vos: usize, latency: usize) -> u32 {

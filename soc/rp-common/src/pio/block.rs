@@ -16,7 +16,7 @@
 /// `RP2350_PIO_MAP` via [`PioBlock::with_regmap`]).
 ///
 /// Reference: RP2040 Datasheet §3; RP2350 Datasheet §11.
-use essiun_core::time::Tick;
+use mimop_core::time::Tick;
 
 use super::execute::{ExecResult, GpioPending, PioFifo, SmConfig, SmState, StallReason};
 use super::instruction::{Opcode, PioInstruction, SetDestination, SideSetConfig, decode};
@@ -362,7 +362,7 @@ impl PioBlock {
                 self.clkdiv[i].accum = 0;
                 if old_enable & (1 << i) != 0 {
                     let period = self.clkdiv[i].period_ticks();
-                    self.sm_next_due[i] = (current_tick + essiun_core::time::TickDelta(period)).0;
+                    self.sm_next_due[i] = (current_tick + mimop_core::time::TickDelta(period)).0;
                 }
             }
         }
@@ -378,7 +378,7 @@ impl PioBlock {
                 // SM just enabled: schedule first execution
                 self.sm[i].enabled = true;
                 let period = self.clkdiv[i].period_ticks();
-                self.sm_next_due[i] = (current_tick + essiun_core::time::TickDelta(period)).0;
+                self.sm_next_due[i] = (current_tick + mimop_core::time::TickDelta(period)).0;
                 self.active_sm_count += 1;
             } else if !is_enabled && was_enabled {
                 // SM just disabled: stop scheduling but preserve state
@@ -644,13 +644,13 @@ impl PioBlock {
         };
         let div = &mut self.clkdiv[i];
         if div.frac == 0 {
-            let period = essiun_core::time::TickDelta(div.period_ticks());
+            let period = mimop_core::time::TickDelta(div.period_ticks());
             while due <= end && apply() {
                 due += period;
             }
         } else {
             while due <= end && apply() {
-                due += essiun_core::time::TickDelta(div.period_ticks());
+                due += mimop_core::time::TickDelta(div.period_ticks());
             }
         }
         if cycles != 0 {
@@ -675,7 +675,7 @@ impl PioBlock {
         } else {
             div.period_ticks()
         };
-        let next = (Tick(self.sm_next_due[i]) + essiun_core::time::TickDelta(period)).0;
+        let next = (Tick(self.sm_next_due[i]) + mimop_core::time::TickDelta(period)).0;
         self.sm_next_due[i] = next;
         self.next_due_cached = next;
         true
@@ -942,7 +942,7 @@ impl PioBlock {
         debug_assert!(self.ctrl & (1 << sm_idx) != 0);
         let current_due = self.sm_next_due[sm_idx];
         let period = self.clkdiv[sm_idx].period_ticks();
-        let next = (Tick(current_due) + essiun_core::time::TickDelta(period)).0;
+        let next = (Tick(current_due) + mimop_core::time::TickDelta(period)).0;
         self.sm_next_due[sm_idx] = next;
         if self.active_sm_count == 1 {
             self.next_due_cached = next;
@@ -954,7 +954,7 @@ impl PioBlock {
     /// Reschedule a SM with a new period from current_tick.
     /// Called when CLKDIV is changed while the SM is running.
     pub(crate) fn reschedule_sm(&mut self, sm_idx: usize, current_tick: Tick, period: u64) {
-        self.sm_next_due[sm_idx] = (current_tick + essiun_core::time::TickDelta(period)).0;
+        self.sm_next_due[sm_idx] = (current_tick + mimop_core::time::TickDelta(period)).0;
         self.refresh_next_due();
     }
 
@@ -1007,12 +1007,12 @@ pub struct PioSmSnapshot {
 // Tests
 // ===========================================================================
 
-impl essiun_core::state::RestoreState for PioBlock {
-    fn validate_restored(&self) -> Result<(), essiun_core::state::StateError> {
+impl mimop_core::state::RestoreState for PioBlock {
+    fn validate_restored(&self) -> Result<(), mimop_core::state::StateError> {
         if self.valid_saved_state() {
             Ok(())
         } else {
-            Err(essiun_core::state::StateError::InvalidState(
+            Err(mimop_core::state::StateError::InvalidState(
                 "PioBlock state".into(),
             ))
         }

@@ -1,7 +1,7 @@
 mod common;
-use essiun_core::{state::SaveState, time::Tick};
-use essiun_st_ip::dma_channel::bit::*;
-use essiun_stm32l476::{
+use mimop_core::{state::SaveState, time::Tick};
+use mimop_st_ip::dma_channel::bit::*;
+use mimop_stm32l476::{
     dma_map::{Request, request},
     gpio::PortId,
     memory_map::*,

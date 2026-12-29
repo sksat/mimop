@@ -1,6 +1,6 @@
 //! POWMAN register subset, datasheet §6.4. Registers reset on power-on;
 //! scratch and boot words persist through the low-power reset domains.
-use essiun_rp_common::write_kind::WriteKind;
+use mimop_rp_common::write_kind::WriteKind;
 const RESET: [u32; 60] = [
     0x00000000, 0x00008050, 0x00000000, 0x000000b0, 0x000000b4, 0x000000b0, 0x00000000, 0x000000b1,
     0x000000b0, 0x000000b1, 0x00000203, 0x00000000, 0x00000000, 0x001011f0, 0x0000000f, 0x00000040,
@@ -54,8 +54,8 @@ impl Powman {
         }
     }
 }
-impl essiun_core::state::RestoreState for Powman {
-    fn validate_restored(&self) -> Result<(), essiun_core::state::StateError> {
+impl mimop_core::state::RestoreState for Powman {
+    fn validate_restored(&self) -> Result<(), mimop_core::state::StateError> {
         Ok(())
     }
     fn rebuild_caches(&mut self) {}

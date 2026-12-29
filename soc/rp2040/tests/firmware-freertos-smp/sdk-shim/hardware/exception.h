@@ -1,6 +1,6 @@
 /* SPDX-License-Identifier: MPL-2.0 */
-#ifndef ESSIUN_EXCEPTION_H
-#define ESSIUN_EXCEPTION_H
+#ifndef MIMOP_EXCEPTION_H
+#define MIMOP_EXCEPTION_H
 #include "pico.h"
 #define SVCALL_EXCEPTION 11u
 #define PENDSV_EXCEPTION 14u

@@ -1,6 +1,6 @@
-# Contributing to essiun
+# Contributing to mimop
 
-Thanks for your interest in essiun! Bug reports, firmware that misbehaves in
+Thanks for your interest in mimop! Bug reports, firmware that misbehaves in
 the emulator, and pull requests are all welcome.
 
 Before starting on a larger change (a new peripheral, a new SoC, an
@@ -10,7 +10,7 @@ for the architecture and lists the remaining work per phase in §14.
 
 ## Development principles
 
-- **Tests first.** essiun is developed test-first and specification-driven:
+- **Tests first.** mimop is developed test-first and specification-driven:
   write the test (or fixture) that defines the expected behaviour, see it
   fail, then implement. Pull requests that add behaviour without tests will
   be asked to add them.
@@ -78,7 +78,7 @@ pnpm test:e2e                   # Playwright; run `pnpm exec playwright install 
 Many integration tests build small firmware images at test time. When a
 toolchain is missing, the tests that need it **skip** (they print a message
 and pass) rather than fail, so a plain `cargo test` works everywhere. CI sets
-`ESSIUN_REQUIRE_FIRMWARE=1` so missing toolchains fail the suite. A
+`MIMOP_REQUIRE_FIRMWARE=1` so missing toolchains fail the suite. A
 change that touches those areas should be tested with the toolchains
 installed:
 
@@ -95,12 +95,12 @@ Some exhaustive or slow tests are `#[ignore]`d and run explicitly, e.g. the
 RP2350 Thumb-32 decoder sweep:
 
 ```sh
-cargo test --release -p essiun-rp2350 --test decoder_match_full -- --ignored
+cargo test --release -p mimop-rp2350 --test decoder_match_full -- --ignored
 ```
 
 If you change instruction decoding, please run it. If you touch the step
 loop, also check that the release-mode `perf_regression` tests of
-`essiun-rp2040` and `essiun-rp2350` stay above their floors. CI enforces
+`mimop-rp2040` and `mimop-rp2350` stay above their floors. CI enforces
 their ratios in release, but not the absolute steps/s floors.
 
 ## Commits and pull requests
@@ -167,9 +167,9 @@ binutils, and with the FreeRTOS-Kernel submodule initialised
 `rp2350/freertos` workload builds it), run:
 
 ```sh
-cargo build --locked --profile profiling -p essiun-icount
-target/profiling/essiun-icount build-firmware --out target/icount-fw
-target/profiling/essiun-icount gate --fw-dir target/icount-fw --baseline perf/icount-baseline.toml --out-dir target/icount-out
+cargo build --locked --profile profiling -p mimop-icount
+target/profiling/mimop-icount build-firmware --out target/icount-fw
+target/profiling/mimop-icount gate --fw-dir target/icount-fw --baseline perf/icount-baseline.toml --out-dir target/icount-out
 ```
 
 Exact baseline parity requires the CI Valgrind, glibc, Rust compiler, and
@@ -178,12 +178,12 @@ bytes; a mismatch means the firmware must be built with the CI toolchains too.
 Use ubuntu:24.04 with the worktree mounted:
 
 ```sh
-cargo build --locked --profile profiling -p essiun-icount
+cargo build --locked --profile profiling -p mimop-icount
 podman run --rm -v "$PWD:$PWD" -w "$PWD" ubuntu:24.04 bash -c '
   apt-get update -qq &&
   DEBIAN_FRONTEND=noninteractive apt-get install -y -qq valgrind binutils-arm-none-eabi gcc-arm-none-eabi binutils-avr clang >/dev/null &&
-  target/profiling/essiun-icount build-firmware --out target/icount-fw &&
-  target/profiling/essiun-icount gate --fw-dir target/icount-fw --baseline perf/icount-baseline.toml --out-dir target/icount-out'
+  target/profiling/mimop-icount build-firmware --out target/icount-fw &&
+  target/profiling/mimop-icount gate --fw-dir target/icount-fw --baseline perf/icount-baseline.toml --out-dir target/icount-out'
 ```
 
 The host-built binary works in this container when it needs glibc <= 2.39.

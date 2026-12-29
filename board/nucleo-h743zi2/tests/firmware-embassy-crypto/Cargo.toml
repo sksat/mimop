@@ -1,12 +1,12 @@
 [package]
-name = "essiun-test-fw-h753-embassy-crypto"
+name = "mimop-test-fw-h753-embassy-crypto"
 version = "0.1.0"
 publish = false
 edition = "2024"
 [workspace]
 
 [[bin]]
-name = "essiun-test-fw-h753-embassy-crypto"
+name = "mimop-test-fw-h753-embassy-crypto"
 path = "src/main.rs"
 test = false
 bench = false

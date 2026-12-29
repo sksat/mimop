@@ -11,9 +11,9 @@
 //! seeded straight into the register file, and checks results bit-exactly
 //! (NaN payloads, -0.0).
 
-use essiun_rp2350::cpu::CpuState;
-use essiun_rp2350::cpu::decode::{DecodedInsn, FpRounding, InsnKind, decode};
-use essiun_rp2350::system::{CpuCore, FaultPolicy, Rp2350System};
+use mimop_rp2350::cpu::CpuState;
+use mimop_rp2350::cpu::decode::{DecodedInsn, FpRounding, InsnKind, decode};
+use mimop_rp2350::system::{CpuCore, FaultPolicy, Rp2350System};
 
 const CODE_BASE: u32 = 0x2000_0000;
 const STACK_TOP: u32 = 0x2008_0000;

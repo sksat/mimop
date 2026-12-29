@@ -1,5 +1,5 @@
-// Pico s2.c: essiun run s2.elf --scenario examples/scenarios/s2_debounce.ts
-import type { Scenario, Rng } from "essiun-scenario";
+// Pico s2.c: mimop run s2.elf --scenario examples/scenarios/s2_debounce.ts
+import type { Scenario, Rng } from "mimop-scenario";
 async function bouncingPress(s: Scenario<"pico">, pin: number, rng: Rng) {
   for (let i = 0; i < 8; i++) {
     s.gpio(pin).set(rng.bool());

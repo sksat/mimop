@@ -1,7 +1,7 @@
-use essiun_atmega328p::system::Atmega328pSystem;
-use essiun_atmega328p::timer::TimerBase;
-use essiun_core::state::{SaveState, StateError};
-use essiun_core::time::Tick;
+use mimop_atmega328p::system::Atmega328pSystem;
+use mimop_atmega328p::timer::TimerBase;
+use mimop_core::state::{SaveState, StateError};
+use mimop_core::time::Tick;
 
 fn advance(system: &mut Atmega328pSystem, target: u64, stepped: bool) {
     if stepped {
@@ -98,8 +98,8 @@ fn failed_restore_is_atomic() {
     corrupt[20] ^= 1;
     assert!(target.restore_state(&corrupt).is_err());
     assert_eq!(target.save_state().unwrap(), before);
-    let other = essiun_core::state::encode_state(
-        essiun_core::state::StateMeta {
+    let other = mimop_core::state::encode_state(
+        mimop_core::state::StateMeta {
             id: "wrong",
             variant: &[],
             schema_version: 1,
@@ -121,7 +121,7 @@ fn peripheral_program() -> Atmega328pSystem {
     system.usart0.io_write(0xc4, 0); // UBRR written, even though value is reset value.
     assert_eq!(
         system.usart0.inject_rx_after_frame(b'R'),
-        essiun_atmega328p::usart::RxEnqueue::Accepted
+        mimop_atmega328p::usart::RxEnqueue::Accepted
     );
     system.usart0.io_write(0xc6, b'T');
     system.eeprom.set_write_cycles(80);
@@ -164,7 +164,7 @@ fn peripheral_in_flight_state_continues() {
 fn custom_twi_model_is_rejected_on_both_sides() {
     let bytes = loop_program().save_state().unwrap();
     let mut system = loop_program();
-    system.set_twi_bus(Box::new(essiun_atmega328p::twi::EmptyBus));
+    system.set_twi_bus(Box::new(mimop_atmega328p::twi::EmptyBus));
     assert!(matches!(
         system.save_state(),
         Err(StateError::Unsupported(_))
@@ -178,9 +178,9 @@ fn custom_twi_model_is_rejected_on_both_sides() {
 #[test]
 fn built_avr_firmware_continues_when_available() {
     let Some(bytes) =
-        essiun_testkit::firmware::build_avr_asm(env!("CARGO_MANIFEST_DIR"), "uart_echo")
+        mimop_testkit::firmware::build_avr_asm(env!("CARGO_MANIFEST_DIR"), "uart_echo")
     else {
-        essiun_testkit::toolchain::require_toolchain_or_skip("AVR toolchain unavailable");
+        mimop_testkit::toolchain::require_toolchain_or_skip("AVR toolchain unavailable");
         return;
     };
     let make = || {

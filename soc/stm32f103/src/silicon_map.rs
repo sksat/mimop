@@ -1,6 +1,6 @@
 //! Medium-density silicon blocks (RM0008 Rev 21 Table 3, DS5319 Table 2).
 use crate::memory_map as m;
-use essiun_stm32_mainline::lenient_policy::PeripheralBlock;
+use mimop_stm32_mainline::lenient_policy::PeripheralBlock;
 /// SVD names and peripheral base addresses, including unmodelled slaves.
 pub const PERIPHERAL_BASES: &[(u32, &str)] = &[
     (m::TIM2_BASE, "TIM2"),

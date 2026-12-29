@@ -1,7 +1,7 @@
-use essiun_core::bus::BusAccessor;
-use essiun_rp2040::bus::{MasterId, RP2040_MEMORY_MAP, SimpleBus};
-use essiun_rp2040::cpu::execute::execute_one;
-use essiun_rp2040::cpu::state::{CpuState, Registers};
+use mimop_core::bus::BusAccessor;
+use mimop_rp2040::bus::{MasterId, RP2040_MEMORY_MAP, SimpleBus};
+use mimop_rp2040::cpu::execute::execute_one;
+use mimop_rp2040::cpu::state::{CpuState, Registers};
 
 fn setup_cpu_bus() -> (CpuState, SimpleBus) {
     let bus = SimpleBus::with_map(&RP2040_MEMORY_MAP);
@@ -166,7 +166,7 @@ fn rom_instructions_execute() {
 
 #[test]
 fn run_all_toml_fixtures_on_simplebus() {
-    use essiun_testkit::cpu_fixture::{self, ApsrFlags, load_cpu_tests};
+    use mimop_testkit::cpu_fixture::{self, ApsrFlags, load_cpu_tests};
     use std::fs;
     use std::path::Path;
 

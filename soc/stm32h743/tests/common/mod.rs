@@ -1,6 +1,6 @@
 #![allow(dead_code)]
-pub use essiun_core::bus::BusAccessor;
-pub use essiun_stm32h743::bus::Stm32h743Bus as Bus;
+pub use mimop_core::bus::BusAccessor;
+pub use mimop_stm32h743::bus::Stm32h743Bus as Bus;
 pub const R: u32 = 0x58024400;
 pub const P: u32 = 0x58024800;
 pub const F: u32 = 0x52002000;
@@ -28,7 +28,7 @@ pub fn pll(b: &mut Bus) {
     w(b, R + 24, 8);
     w(b, R + 28, 0x440);
 }
-use essiun_stm32h743::system::Stm32h743System;
+use mimop_stm32h743::system::Stm32h743System;
 
 pub fn program(words: &[u16]) -> Stm32h743System {
     program_on(Stm32h743System::new(None), words)

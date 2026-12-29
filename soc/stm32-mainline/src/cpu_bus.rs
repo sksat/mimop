@@ -6,10 +6,10 @@ use crate::{
     bus::MainlineBus,
     scs::{CoreScs, MpuBank, Scs},
 };
-use essiun_core::bus::{AccessWidth, BusAccessKind, BusAccessor, BusError, CpuAccessMode};
-use essiun_core::time::Tick;
-use essiun_cortex_m::mainline::pmsav7::Access;
-use essiun_cortex_m::mainline::state::{CpuState, ExecMode};
+use mimop_core::bus::{AccessWidth, BusAccessKind, BusAccessor, BusError, CpuAccessMode};
+use mimop_core::time::Tick;
+use mimop_cortex_m::mainline::pmsav7::Access;
+use mimop_cortex_m::mainline::state::{CpuState, ExecMode};
 
 /// Snapshot at an instruction boundary. With the MPU off, only PPB
 /// accesses need to resolve CONTROL.nPRIV against the execution mode.
@@ -109,7 +109,7 @@ impl<'a, B: MainlineBus, const CHECK: bool, P: Copy + Into<AccessContext>>
         CHECK && self.scs.mpu_enabled()
     }
     fn check(&self, address: u32, width: AccessWidth, access: Access) -> Result<(), BusError> {
-        self.check_span(address, essiun_core::bus::width_bytes(width), access)
+        self.check_span(address, mimop_core::bus::width_bytes(width), access)
     }
     fn check_span(&self, address: u32, len: u32, access: Access) -> Result<(), BusError> {
         if CHECK
@@ -211,7 +211,7 @@ impl<'a, B: MainlineBus, const CHECK: bool, P: Copy + Into<AccessContext>>
         Some((target + (offset >> 5), (offset >> 2) & 7))
     }
     fn alias_lane(target: u32, bit: u32, width: AccessWidth) -> (u32, u32) {
-        let bytes = essiun_core::bus::width_bytes(width);
+        let bytes = mimop_core::bus::width_bytes(width);
         let aligned = target & !(bytes - 1);
         (aligned, 1 << ((target - aligned) * 8 + bit))
     }
@@ -411,7 +411,7 @@ impl<B: MainlineBus, const CHECK: bool, P: Copy + Into<AccessContext>> BusAccess
                 BusAccessKind::Write => Access::Write,
             },
         )?;
-        let bytes = essiun_core::bus::width_bytes(w);
+        let bytes = mimop_core::bus::width_bytes(w);
         if !a.is_multiple_of(bytes) && !B::normal_memory(a, bytes) {
             return Err(BusError::Alignment {
                 address: a,

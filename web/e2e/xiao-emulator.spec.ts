@@ -21,7 +21,7 @@ test.describe("XIAO RP2040 Emulator", () => {
   });
 
   test("shows initial UI with XIAO board", async ({ page }) => {
-    await expect(page.getByRole("heading", { name: "essiun" })).toBeVisible();
+    await expect(page.getByRole("heading", { name: "mimop" })).toBeVisible();
     await expect(page.getByRole("status", { name: "Emulator state" })).toHaveText("No firmware");
     await expect(page.getByText("0 ticks")).toBeVisible();
     await expect(page.getByRole("button", { name: "Run", exact: true })).toBeDisabled();

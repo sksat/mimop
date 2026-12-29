@@ -2,10 +2,10 @@
 //!
 //! Loads a TOML fixture file describing a firmware test case plus a
 //! list of Layer 2 assertion expressions, then runs them against a
-//! live [`essiun_core::board::BoardSystem`]. The same schema is shared
+//! live [`mimop_core::board::BoardSystem`]. The same schema is shared
 //! with the CLI `--fixture` flag (`cli/src/assert_cmd.rs`), so a fixture
 //! can be exercised both from `cargo test` and from
-//! `essiun check --fixture path.toml`.
+//! `mimop check --fixture path.toml`.
 //!
 //! This module only handles parsing + evaluation. It deliberately does
 //! *not* own the board: callers (which know which concrete SoC to use)
@@ -13,9 +13,9 @@
 //! `board = "pico"` strings to `PicoSystem::new()` etc. happens in the
 //! test that consumes the fixture.
 
-use essiun_core::assert_dsl::{self, AssertContext, Expr, MemWidth, Value};
-use essiun_core::board::BoardSystem;
-use essiun_core::time::Tick;
+use mimop_core::assert_dsl::{self, AssertContext, Expr, MemWidth, Value};
+use mimop_core::board::BoardSystem;
+use mimop_core::time::Tick;
 
 use serde::Deserialize;
 
@@ -32,13 +32,13 @@ use serde::Deserialize;
 pub struct FixtureFile {
     /// Firmware file path, relative to the fixture file's directory.
     /// Consumers may interpret this as an ELF, raw binary, or a symbolic
-    /// name for a firmware built by `essiun_testkit::firmware::*`.
+    /// name for a firmware built by `mimop_testkit::firmware::*`.
     pub firmware: String,
     #[serde(
         default,
-        deserialize_with = "essiun_core::bus_device::deserialize_specs"
+        deserialize_with = "mimop_core::bus_device::deserialize_specs"
     )]
-    pub device: Vec<essiun_core::bus_device::BusDeviceSpec>,
+    pub device: Vec<mimop_core::bus_device::BusDeviceSpec>,
 
     /// Board profile (`"pico"`, `"arduino-uno"`, etc.). Consumers decide
     /// the mapping from string to concrete board type.
@@ -167,7 +167,7 @@ pub fn evaluate_all<'a>(
 /// any test that works in one path works in the other.
 pub struct BoardAssertContext<'a> {
     board: &'a dyn BoardSystem,
-    registers: Box<dyn essiun_core::board::Registers>,
+    registers: Box<dyn mimop_core::board::Registers>,
     halted: bool,
     tick: u64,
     gpio_out: u64,
@@ -213,7 +213,7 @@ impl<'a> AssertContext for BoardAssertContext<'a> {
 /// the supplied board accordingly. Exactly one of the two fields must
 /// be set; otherwise the fixture is rejected with an error.
 pub fn run_board_per_fixture(
-    board: &mut (impl BoardSystem + essiun_core::board_io::BoardInput),
+    board: &mut (impl BoardSystem + mimop_core::board_io::BoardInput),
     fixture: &FixtureFile,
 ) -> Result<(), String> {
     for spec in &fixture.device {

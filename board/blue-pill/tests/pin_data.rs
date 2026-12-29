@@ -1,6 +1,6 @@
 //! DS5319 Table 5 and RM0008 §9.3 default routes against CubeMX's LQFP48 data.
-use essiun_blue_pill::PACKAGE_PINS;
-use essiun_stm32f103::{
+use mimop_blue_pill::PACKAGE_PINS;
+use mimop_stm32f103::{
     af::{self, Signal},
     afio::Afio,
     gpio::PortId::{self, A, B},
@@ -19,7 +19,7 @@ fn lqfp48_bonding_positions_and_default_signals() {
         Ok(xml) => xml,
         Err(e)
             if e.kind() == std::io::ErrorKind::NotFound
-                && std::env::var("ESSIUN_REQUIRE_PIN_DATA").as_deref() != Ok("1") =>
+                && std::env::var("MIMOP_REQUIRE_PIN_DATA").as_deref() != Ok("1") =>
         {
             eprintln!("skipping pin data check: missing {path}");
             return;
@@ -50,7 +50,7 @@ fn lqfp48_bonding_positions_and_default_signals() {
         assert!(positions.contains(&entry), "{entry:?}");
     }
 
-    use essiun_core::bus_device::BusSignal::*;
+    use mimop_core::bus_device::BusSignal::*;
     let mut bus = BTreeSet::new();
     for port in PortId::ALL {
         for pin in 0..16 {

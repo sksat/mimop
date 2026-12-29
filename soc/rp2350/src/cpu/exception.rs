@@ -3,10 +3,10 @@
 //! belong to the RP2350 system layer.
 //!
 //! Profile-generic frame stacking, FP lazy-save handling, and atomic
-//! unstacking live in [`essiun_cortex_m::mainline::exception`]; this module
+//! unstacking live in [`mimop_cortex_m::mainline::exception`]; this module
 //! re-exports those helpers for the RP2350 facade.
 
-use essiun_core::bus::{BusAccessor, BusError};
+use mimop_core::bus::{BusAccessor, BusError};
 
 use super::state::CpuState;
 #[cfg(test)]
@@ -85,7 +85,7 @@ pub fn exception_entry<Ctx, B: BusAccessor<Ctx>>(
 mod tests {
     use super::*;
     use crate::cpu::state::Registers;
-    use essiun_core::bus::MockBus;
+    use mimop_core::bus::MockBus;
 
     fn setup_for_irq() -> (CpuState, MockBus, Nvic, Scs) {
         let mut bus = MockBus::new(0x2000_0000, 0x4_2000);

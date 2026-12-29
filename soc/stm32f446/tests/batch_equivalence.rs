@@ -1,6 +1,6 @@
 mod support;
-use essiun_core::{state::SaveState, time::Tick};
-use essiun_stm32f446::{Stm32f446System as System, gpio::PortId, memory_map::*};
+use mimop_core::{state::SaveState, time::Tick};
+use mimop_stm32f446::{Stm32f446System as System, gpio::PortId, memory_map::*};
 use support::{machine, pll_r_poll};
 
 fn compare(a: &mut System, b: &mut System, splits: &[u64]) {

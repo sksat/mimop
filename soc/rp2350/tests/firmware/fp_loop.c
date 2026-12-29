@@ -1,6 +1,6 @@
 // FP-heavy CPU workload (hard-float FPv5-SP): VLDR/VSTR, VMLA/VFMA,
 // VMUL/VADD/VDIV, VCMP + VMRS, VCVT and VMOV in a steady loop.
-// Built with essiun_testkit::firmware::build_m33_c_hardfp; the startup
+// Built with mimop_testkit::firmware::build_m33_c_hardfp; the startup
 // enables CP10/CP11 before calling reset_main.
 
 #define N 32

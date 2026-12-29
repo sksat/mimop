@@ -1,12 +1,12 @@
 mod common;
 
-use essiun_core::board::{BoardControl, BoardSystem};
-use essiun_core::board_io::{BoardInput, BoardSignals};
-use essiun_scenario::RunConfig;
-use essiun_scenario::report::{FailureKind, ScenarioOutcome};
-use essiun_scenario::runner::{Progress, Runner, ScenarioRun};
-use essiun_scenario::rust_api::{gpio, ticks};
-use essiun_wave::session::{Session, SessionOptions, SessionReport};
+use mimop_core::board::{BoardControl, BoardSystem};
+use mimop_core::board_io::{BoardInput, BoardSignals};
+use mimop_scenario::RunConfig;
+use mimop_scenario::report::{FailureKind, ScenarioOutcome};
+use mimop_scenario::runner::{Progress, Runner, ScenarioRun};
+use mimop_scenario::rust_api::{gpio, ticks};
+use mimop_wave::session::{Session, SessionOptions, SessionReport};
 use proptest::prelude::*;
 
 fn config(limit: u64) -> RunConfig {
@@ -59,13 +59,13 @@ impl Resumable for ScenarioRun<'_> {
     }
 }
 #[cfg(feature = "ts")]
-impl Resumable for essiun_scenario::ts::TsRun<'_> {
+impl Resumable for mimop_scenario::ts::TsRun<'_> {
     fn resume<B: BoardSystem + BoardControl + BoardInput + BoardSignals + ?Sized>(
         &mut self,
         board: &mut B,
         budget: u64,
     ) -> Progress {
-        essiun_scenario::ts::TsRun::resume(self, board, budget)
+        mimop_scenario::ts::TsRun::resume(self, board, budget)
     }
 }
 #[derive(Clone, Copy, Debug)]
@@ -117,7 +117,7 @@ fn rust_case<B: BoardSystem + BoardControl + BoardInput + BoardSignals + ?Sized>
                     std::future::pending::<()>().await;
                 }
                 Case::ScriptError => {
-                    return Err(essiun_scenario::report::Failure::new(
+                    return Err(mimop_scenario::report::Failure::new(
                         FailureKind::ScriptError,
                         s.now(),
                         "script error",
@@ -300,9 +300,9 @@ fn ts_continuation_case(budgets: &[u64]) -> (serde_json::Value, String) {
     let mut board = common::pico();
     board.soc_mut().periph.uart0.write(0x030, 1 | (1 << 9));
     let source = "export default async function(s) { s.uart(0).send('x'.repeat(513), {baud:125000000}); await s.sleep('240ns'); }";
-    let compiled = essiun_scenario::ts::compile(source, "continuation.ts").unwrap();
+    let compiled = mimop_scenario::ts::compile(source, "continuation.ts").unwrap();
     let run =
-        essiun_scenario::ts::TsRun::start(&mut board, session(), config(100), compiled, |_, _| {
+        mimop_scenario::ts::TsRun::start(&mut board, session(), config(100), compiled, |_, _| {
             Ok(())
         });
     let (outcome, run) = drive(&mut board, run, budgets);
@@ -336,9 +336,9 @@ fn ts_case<B: BoardSystem + BoardControl + BoardInput + BoardSignals + ?Sized>(
     limit: u64,
     budgets: &[u64],
 ) -> (serde_json::Value, String) {
-    let compiled = essiun_scenario::ts::compile(source, "resume.ts").unwrap();
+    let compiled = mimop_scenario::ts::compile(source, "resume.ts").unwrap();
     let run =
-        essiun_scenario::ts::TsRun::start(board, session(), config(limit), compiled, |_, _| Ok(()));
+        mimop_scenario::ts::TsRun::start(board, session(), config(limit), compiled, |_, _| Ok(()));
     let (outcome, run) = drive(board, run, budgets);
     result(outcome, run.finish(board).unwrap())
 }
@@ -410,9 +410,9 @@ fn existing_ts_runner_uses_identical_result_path() {
     let source = "export default async function(s) { s.gpio(2).set(true); await s.wait(s.gpio(25).rise(), {within:'64ns'}); await s.sleep('72ns'); }";
     let mut board = common::pico();
     let mut runner = Runner::with_session(&mut board, session(), config(100));
-    let compiled = essiun_scenario::ts::compile(source, "resume.ts").unwrap();
+    let compiled = mimop_scenario::ts::compile(source, "resume.ts").unwrap();
     let outcome =
-        essiun_scenario::ts::run_compiled_with_runner(&mut runner, compiled, |_, _| Ok(()));
+        mimop_scenario::ts::run_compiled_with_runner(&mut runner, compiled, |_, _| Ok(()));
     let report = runner.finish().unwrap();
     assert_eq!(
         result(outcome, report),
@@ -431,7 +431,7 @@ fn fault_requests_match_across_resume_budgets() {
 #[cfg(feature = "ts")]
 #[test]
 fn compile_diagnostics_serialize() {
-    let error = essiun_scenario::ts::compile("export default function() {", "bad.ts").unwrap_err();
+    let error = mimop_scenario::ts::compile("export default function() {", "bad.ts").unwrap_err();
     let json = serde_json::to_value(&error).unwrap();
     assert_eq!(json["diagnostics"][0]["line"], 1);
     assert!(json["diagnostics"][0]["message"].is_string());

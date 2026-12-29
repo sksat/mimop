@@ -42,7 +42,7 @@ impl Fmc {
             _ => 0,
         };
         let old = self.0[i];
-        let new = essiun_st_ip::merge(old, v, lanes, mask);
+        let new = mimop_st_ip::merge(old, v, lanes, mask);
         if matches!(i, 0 | 2 | 4 | 6) && new & !old & 1 != 0
             || i == 0 && new >> 31 != 0
             || i == 8 && new & 4 != 0

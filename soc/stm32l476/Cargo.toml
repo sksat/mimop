@@ -1,5 +1,5 @@
 [package]
-name = "essiun-stm32l476"
+name = "mimop-stm32l476"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -8,8 +8,8 @@ authors.workspace = true
 repository.workspace = true
 homepage.workspace = true
 readme = "README.md"
-documentation = "https://docs.rs/essiun-stm32l476"
-description = "STM32L476 SoC emulator (Cortex-M4F) for the essiun microcontroller emulator"
+documentation = "https://docs.rs/mimop-stm32l476"
+description = "STM32L476 SoC emulator (Cortex-M4F) for the mimop microcontroller emulator"
 keywords = ["stm32", "stm32l476", "emulator", "embedded"]
 categories = ["emulators", "embedded"]
 # Ship the library sources only. Tests stay in the repository: they read
@@ -18,13 +18,13 @@ categories = ["emulators", "embedded"]
 include = ["/src/**/*.rs", "/Cargo.toml", "/README.md", "/LICENSE"]
 
 [dependencies]
-essiun-gdb = { path = "../../debug/gdb", version = "0.1.0" }
-essiun-peripheral-ip = { path = "../../peripheral-ip", version = "0.1.0" }
+mimop-gdb = { path = "../../debug/gdb", version = "0.1.0" }
+mimop-peripheral-ip = { path = "../../peripheral-ip", version = "0.1.0" }
 serde = { workspace = true }
-essiun-core = { path = "../../core", version = "0.1.0" }
-essiun-st-ip = { path = "../../peripheral-ip/st", version = "0.1.0" }
-essiun-stm32-mainline = { path = "../stm32-mainline", version = "0.1.0" }
-essiun-cortex-m = { path = "../../cpu/cortex-m", version = "0.1.0" }
+mimop-core = { path = "../../core", version = "0.1.0" }
+mimop-st-ip = { path = "../../peripheral-ip/st", version = "0.1.0" }
+mimop-stm32-mainline = { path = "../stm32-mainline", version = "0.1.0" }
+mimop-cortex-m = { path = "../../cpu/cortex-m", version = "0.1.0" }
 
 [dev-dependencies]
 roxmltree = "0.21.2"

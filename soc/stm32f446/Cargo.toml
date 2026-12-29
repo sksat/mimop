@@ -1,5 +1,5 @@
 [package]
-name = "essiun-stm32f446"
+name = "mimop-stm32f446"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -8,8 +8,8 @@ authors.workspace = true
 repository.workspace = true
 homepage.workspace = true
 readme.workspace = true
-documentation = "https://docs.rs/essiun-stm32f446"
-description = "STM32F446 SoC emulator (Cortex-M4F) for the essiun microcontroller emulator"
+documentation = "https://docs.rs/mimop-stm32f446"
+description = "STM32F446 SoC emulator (Cortex-M4F) for the mimop microcontroller emulator"
 keywords = ["stm32", "stm32f446", "emulator", "embedded"]
 categories = ["emulators", "embedded"]
 # Ship the library sources only. Tests stay in the repository: they read
@@ -18,11 +18,11 @@ categories = ["emulators", "embedded"]
 include = ["/src/**/*.rs", "/Cargo.toml", "/README.md", "/LICENSE"]
 
 [dependencies]
-essiun-stm32f411 = { path = "../stm32f411", version = "0.1.0" }
-essiun-stm32-mainline = { path = "../stm32-mainline", version = "0.1.0" }
-essiun-cortex-m = { path = "../../cpu/cortex-m", version = "0.1.0" }
+mimop-stm32f411 = { path = "../stm32f411", version = "0.1.0" }
+mimop-stm32-mainline = { path = "../stm32-mainline", version = "0.1.0" }
+mimop-cortex-m = { path = "../../cpu/cortex-m", version = "0.1.0" }
 
 [dev-dependencies]
-essiun-core = { path = "../../core", version = "0.1.0" }
+mimop-core = { path = "../../core", version = "0.1.0" }
 roxmltree = "0.21.2"
-essiun-testkit = { path = "../../testkit" }
+mimop-testkit = { path = "../../testkit" }

@@ -23,7 +23,7 @@ impl Dbgmcu {
 
     pub(crate) fn write(&mut self, offset: u32, value: u32, lanes: u32) {
         if let Some((i, m)) = Self::slot(offset) {
-            self.0[i] = essiun_st_ip::merge(self.0[i], value, lanes, m)
+            self.0[i] = mimop_st_ip::merge(self.0[i], value, lanes, m)
         }
     }
 }

@@ -5,10 +5,10 @@ use super::{CoreBusStorage, MpuCheckedBus, SystemBus};
 use crate::cpu::mainline::block::BlockMemory;
 use crate::exclusive::Reservation;
 use crate::mpu::MpuPolicyStorage;
-use essiun_core::bus::{
+use mimop_core::bus::{
     AccessWidth, BusAccessKind, BusAccessor, BusError, CpuAccessMode, width_bytes,
 };
-use essiun_rp_common::memory::FlatMemory;
+use mimop_rp_common::memory::FlatMemory;
 use std::{cell::Cell, ops::Range};
 
 pub(super) trait Mode: Copy {

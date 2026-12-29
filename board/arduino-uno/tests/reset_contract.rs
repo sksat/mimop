@@ -1,8 +1,8 @@
-use essiun_arduino_uno::ArduinoUnoSystem;
-use essiun_core::board::BoardSystem;
-use essiun_core::board_io::BoardInput;
-use essiun_core::time::Tick;
-use essiun_testkit::board_diff::require_firmware_or_skip;
+use mimop_arduino_uno::ArduinoUnoSystem;
+use mimop_core::board::BoardSystem;
+use mimop_core::board_io::BoardInput;
+use mimop_core::time::Tick;
+use mimop_testkit::board_diff::require_firmware_or_skip;
 
 type Sample = (u64, u64, u64, Vec<u8>);
 
@@ -36,7 +36,7 @@ fn trace(board: &mut ArduinoUnoSystem, origin: u64, fast: bool) -> Vec<Sample> {
 fn reset_translates_firmware_uart_and_gpio_traces() {
     let dir = env!("CARGO_MANIFEST_DIR");
     for firmware in ["timer0_irq", "uart_hello"] {
-        let Some(elf) = essiun_testkit::firmware::build_avr_asm(dir, firmware) else {
+        let Some(elf) = mimop_testkit::firmware::build_avr_asm(dir, firmware) else {
             require_firmware_or_skip("arduino-uno firmware toolchain unavailable");
             return;
         };

@@ -2,7 +2,7 @@
 //!
 //! This module provides the IR (intermediate representation) for describing
 //! CPU instruction semantics as a list of properties. The IR is ISA-neutral
-//! and used by the proptest-based runner in `essiun-testkit::properties`.
+//! and used by the proptest-based runner in `mimop-testkit::properties`.
 //!
 //! # Design goals (from DESIGN.md §13.7)
 //!
@@ -23,8 +23,8 @@
 //! # Example skeleton (see `soc/rp2040/src/isa_spec/` for live code)
 //!
 //! ```ignore
-//! use essiun_core::isa_spec::{Encoding, InstructionSpec, OperandDef, Property};
-//! use essiun_rp2040::cpu::state::CpuState;
+//! use mimop_core::isa_spec::{Encoding, InstructionSpec, OperandDef, Property};
+//! use mimop_rp2040::cpu::state::CpuState;
 //!
 //! pub const ADDS_REG3: InstructionSpec<CpuState> = InstructionSpec {
 //!     name: "ADDS (register, 3-operand)",

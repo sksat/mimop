@@ -1,6 +1,6 @@
 mod common;
 use common::*;
-use essiun_core::{state::SaveState, time::Tick};
+use mimop_core::{state::SaveState, time::Tick};
 const M: u32 = 0x52000000;
 const C: u32 = M + 64;
 const A: u32 = 0x24000000;

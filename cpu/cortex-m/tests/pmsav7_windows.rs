@@ -1,4 +1,4 @@
-use essiun_cortex_m::mainline::pmsav7::{Access, Access::*, Pmsa};
+use mimop_cortex_m::mainline::pmsav7::{Access, Access::*, Pmsa};
 use proptest::prelude::*;
 
 type M = Pmsa<16>;

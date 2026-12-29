@@ -1,14 +1,14 @@
-use essiun_arduino_uno::ArduinoUnoSystem;
-use essiun_core::{
+use mimop_arduino_uno::ArduinoUnoSystem;
+use mimop_core::{
     board::{BoardControl, BoardSystem, UartRxAccept},
     board_io::BoardInput,
     fault::UartLineError,
     state::SaveState,
     time::Tick,
 };
-use essiun_rp_common::write_kind::WriteKind;
-use essiun_rp_pico::PicoSystem;
-use essiun_wave::{
+use mimop_rp_common::write_kind::WriteKind;
+use mimop_rp_pico::PicoSystem;
+use mimop_wave::{
     input::InputScript,
     replay::InputSchedule,
     session::{Session, SessionOptions},
@@ -115,18 +115,18 @@ fn run_pico_dma(script: &str, steps: bool) -> (Vec<u8>, String) {
     dma.write_reg(
         0,
         0x2000_0200,
-        essiun_rp_common::write_kind::WriteKind::Normal,
+        mimop_rp_common::write_kind::WriteKind::Normal,
     );
     dma.write_reg(
         4,
         0x2000_0300,
-        essiun_rp_common::write_kind::WriteKind::Normal,
+        mimop_rp_common::write_kind::WriteKind::Normal,
     );
-    dma.write_reg(8, 20, essiun_rp_common::write_kind::WriteKind::Normal);
+    dma.write_reg(8, 20, mimop_rp_common::write_kind::WriteKind::Normal);
     dma.write_reg(
         0xc,
         1 | (1 << 4) | (1 << 5) | (63 << 15),
-        essiun_rp_common::write_kind::WriteKind::Normal,
+        mimop_rp_common::write_kind::WriteKind::Normal,
     );
     let parsed = InputScript::from_toml(script).unwrap();
     let schedule = InputSchedule::new(vec![parsed.events], board.sys_clk_hz(), &|_| None).unwrap();
@@ -221,7 +221,7 @@ fn rp_noise_rejection_names_unsupported_error() {
         serde_json::from_str::<UartRxAccept>(&serde_json::to_string(&rejection).unwrap()).unwrap(),
         rejection
     );
-    let mut pico2 = essiun_rp_pico2::Pico2System::new();
+    let mut pico2 = mimop_rp_pico2::Pico2System::new();
     assert_eq!(
         pico2.push_uart_rx_paced_error(0, b'N', UartLineError::Noise),
         UartRxAccept::UnsupportedError
@@ -241,8 +241,8 @@ fn unsupported_board_port_and_error_kind_are_rejected() {
             false,
         )
     };
-    let nucleo = essiun_nucleo_f411re::NucleoF411reSystem::new();
-    let pico = essiun_rp_pico::PicoSystem::new();
+    let nucleo = mimop_nucleo_f411re::NucleoF411reSystem::new();
+    let pico = mimop_rp_pico::PicoSystem::new();
     assert!(
         check(
             &nucleo,
@@ -291,22 +291,22 @@ fn pico_wfi_fault(script: &str, step_mode: bool, uart: bool, limit: u64) -> (Vec
         soc.dma.write_reg(
             0,
             0x2000_0400,
-            essiun_rp_common::write_kind::WriteKind::Normal,
+            mimop_rp_common::write_kind::WriteKind::Normal,
         );
         soc.dma.write_reg(
             4,
             0x2000_0500,
-            essiun_rp_common::write_kind::WriteKind::Normal,
+            mimop_rp_common::write_kind::WriteKind::Normal,
         );
         soc.dma
-            .write_reg(8, 20, essiun_rp_common::write_kind::WriteKind::Normal);
+            .write_reg(8, 20, mimop_rp_common::write_kind::WriteKind::Normal);
         soc.dma.write_reg(
             0xc,
             1 | (1 << 4) | (1 << 5) | (63 << 15),
-            essiun_rp_common::write_kind::WriteKind::Normal,
+            mimop_rp_common::write_kind::WriteKind::Normal,
         );
         soc.dma
-            .write_reg(0x404, 1, essiun_rp_common::write_kind::WriteKind::Normal);
+            .write_reg(0x404, 1, mimop_rp_common::write_kind::WriteKind::Normal);
     }
     let parsed = InputScript::from_toml(script).unwrap();
     let schedule = InputSchedule::new(vec![parsed.events], board.sys_clk_hz(), &|_| None).unwrap();
@@ -368,7 +368,7 @@ fn pico_wfi_uart_error_interrupt_matches_step_and_batch() {
 }
 
 fn pico2_wfi_dma_fault(step_mode: bool, limit: u64) -> (Vec<u8>, String, u16) {
-    let mut board = essiun_rp_pico2::Pico2System::new();
+    let mut board = mimop_rp_pico2::Pico2System::new();
     let soc = board.soc_mut();
     soc.bus
         .sram_mut()
@@ -377,14 +377,14 @@ fn pico2_wfi_dma_fault(step_mode: bool, limit: u64) -> (Vec<u8>, String, u16) {
     soc.bus
         .sram_mut()
         .load(0x2000_0200 + 4 * 26, &0x2000_0301u32.to_le_bytes());
-    let essiun_rp2350::system::CpuCore::Arm(cpu) = &mut soc.core0 else {
+    let mimop_rp2350::system::CpuCore::Arm(cpu) = &mut soc.core0 else {
         panic!()
     };
     cpu.reg.set_pc(0x2000_0100);
     cpu.reg.set_sp_main(0x2007_0000);
     soc.scs0.write(0xD08, 0x2000_0200);
     soc.nvic0.write_reg(0x100, 1 << 10);
-    let kind = essiun_rp_common::write_kind::WriteKind::Normal;
+    let kind = mimop_rp_common::write_kind::WriteKind::Normal;
     soc.dma.write_reg(0, 0x2000_0400, kind);
     soc.dma.write_reg(4, 0x2000_0500, kind);
     soc.dma.write_reg(8, 20, kind);

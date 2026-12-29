@@ -5,10 +5,10 @@ use crate::{
     system::Stm32f4System,
     usart::UsartId,
 };
-use essiun_core::board::FaultPolicy;
-use essiun_core::time::Tick;
-use essiun_cortex_m::mainline::state::ExecMode;
-use essiun_cortex_m::v6m::systick;
+use mimop_core::board::FaultPolicy;
+use mimop_core::time::Tick;
+use mimop_cortex_m::mainline::state::ExecMode;
+use mimop_cortex_m::v6m::systick;
 
 pub type Stm32f411Snapshot = Stm32f4Snapshot<Stm32f411>;
 pub type ScsSnapshot = F4ScsSnapshot<crate::nvic::Stm32f411Irqs>;
@@ -32,7 +32,7 @@ pub struct CpuSnapshot {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct F4ScsSnapshot<G: essiun_stm32_mainline::nvic::NvicGeometry> {
+pub struct F4ScsSnapshot<G: mimop_stm32_mainline::nvic::NvicGeometry> {
     pub vtor: u32,
     pub aircr_prigroup: u32,
     pub scr: u32,

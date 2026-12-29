@@ -637,7 +637,7 @@ describe("App source and license links", () => {
     render(<App />);
     expect(
       screen.getByRole("link", { name: "Source" }).getAttribute("href"),
-    ).toBe("https://github.com/sksat/essiun");
+    ).toBe("https://github.com/sksat/mimop");
   });
 
   // Only builds that also write THIRD-PARTY-LICENSES.txt into dist/ (the
@@ -683,7 +683,7 @@ describe("incoming share links", () => {
     expect(screen.queryByRole("button", { name: "Pause" })).not.toBeInTheDocument();
   });
   it("keeps the saved board and empty state for an invalid link", async () => {
-    localStorage.setItem("essiun:board", "arduino-uno");
+    localStorage.setItem("mimop:board", "arduino-uno");
     history.replaceState(null, "", "/#v=1&board=nope");
     render(<App />);
     await waitFor(() => expect(screen.getByRole("alert")).toHaveTextContent(/Unknown board/));
@@ -731,7 +731,7 @@ it("wires acknowledged board drive state into the recorded inputs", () => {
 
 it("opens a recorded scenario at the paused tick without persisting the board draft", () => {
   openOn("pico");
-  localStorage.setItem("essiun-scenario:pico", "saved draft");
+  localStorage.setItem("mimop-scenario:pico", "saved draft");
   hookState.loaded = true;
   hookState.scenarioAvailable = true;
   hookState.tick = 4000;
@@ -739,6 +739,6 @@ it("opens a recorded scenario at the paused tick without persisting the board dr
   render(<App />);
   fireEvent.click(screen.getByText(/Recorded inputs \(1\)/));
   fireEvent.click(screen.getByRole("button", { name: "Open as scenario" }));
-  expect(localStorage.getItem("essiun-scenario:pico")).toBe("saved draft");
+  expect(localStorage.getItem("mimop-scenario:pico")).toBe("saved draft");
   expect((screen.getByRole("textbox", { name: "Scenario source" }) as HTMLTextAreaElement).value).toContain("await at(4000n)");
 });

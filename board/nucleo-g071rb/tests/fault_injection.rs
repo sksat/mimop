@@ -1,11 +1,11 @@
-use essiun_core::{
+use mimop_core::{
     board::{BoardControl, BoardSystem, UartRxAccept},
     board_io::BoardInput,
     fault::{Fault, UartLineError},
     state::SaveState,
     time::Tick,
 };
-use essiun_nucleo_g071rb::NucleoG071rbSystem;
+use mimop_nucleo_g071rb::NucleoG071rbSystem;
 
 #[test]
 fn capability_ranges_and_unsupported_faults() {
@@ -44,7 +44,7 @@ fn capability_ranges_and_unsupported_faults() {
 
 #[test]
 fn pending_vcp_line_error_survives_restore() {
-    let Some(elf) = essiun_testkit::firmware::build_m0plus_asm(env!("CARGO_MANIFEST_DIR"), "dma")
+    let Some(elf) = mimop_testkit::firmware::build_m0plus_asm(env!("CARGO_MANIFEST_DIR"), "dma")
     else {
         return;
     };

@@ -7,12 +7,12 @@
 //! an external poke (one per settle source), host GPIO / debug-halt pokes,
 //! sub-word MMIO writes, and dual core.
 
-use essiun_core::debug::DebugTarget;
-use essiun_core::time::Tick;
-use essiun_rp2040::bus::WriteKind;
-use essiun_rp2040::rtc::RTC_BASE;
-use essiun_rp2040::snapshot::SnapshotRecorder;
-use essiun_rp2040::system::Rp2040System;
+use mimop_core::debug::DebugTarget;
+use mimop_core::time::Tick;
+use mimop_rp2040::bus::WriteKind;
+use mimop_rp2040::rtc::RTC_BASE;
+use mimop_rp2040::snapshot::SnapshotRecorder;
+use mimop_rp2040::system::Rp2040System;
 use proptest::prelude::*;
 
 const PROBES: [u32; 4] = [0x2001_0000, 0x2001_0004, 0x2001_0008, 0x2000_0100];
@@ -574,8 +574,8 @@ fn dma_irq_completion_with_both_cores_asleep() {
 #[test]
 fn dma_firmware_fuses() {
     for name in ["dma_ws2812", "dma_memcpy_loop"] {
-        let Some(elf) = essiun_testkit::firmware::build_c(env!("CARGO_MANIFEST_DIR"), name) else {
-            essiun_testkit::toolchain::require_toolchain_or_skip(&format!(
+        let Some(elf) = mimop_testkit::firmware::build_c(env!("CARGO_MANIFEST_DIR"), name) else {
+            mimop_testkit::toolchain::require_toolchain_or_skip(&format!(
                 "{name}: toolchain unavailable"
             ));
             continue;
@@ -941,9 +941,8 @@ fn asm_firmware() {
         "dualcore_idle",
         "dualcore_contention",
     ] {
-        let Some(elf) = essiun_testkit::firmware::build_asm(env!("CARGO_MANIFEST_DIR"), name)
-        else {
-            essiun_testkit::toolchain::require_toolchain_or_skip(&format!(
+        let Some(elf) = mimop_testkit::firmware::build_asm(env!("CARGO_MANIFEST_DIR"), name) else {
+            mimop_testkit::toolchain::require_toolchain_or_skip(&format!(
                 "{name}: toolchain unavailable"
             ));
             continue;
@@ -972,12 +971,12 @@ fn c_firmware() {
         "dma_pio_uart",
     ] {
         let Some(elf) = (if name == "sdk_mc_launch" {
-            essiun_testkit::firmware::build_pico_sdk_mc_launch(
+            mimop_testkit::firmware::build_pico_sdk_mc_launch(
                 env!("CARGO_MANIFEST_DIR"),
-                essiun_testkit::firmware::PicoSdkPlatform::Rp2040,
+                mimop_testkit::firmware::PicoSdkPlatform::Rp2040,
             )
         } else {
-            essiun_testkit::firmware::build_c(env!("CARGO_MANIFEST_DIR"), name)
+            mimop_testkit::firmware::build_c(env!("CARGO_MANIFEST_DIR"), name)
         }) else {
             continue;
         };
@@ -1515,7 +1514,7 @@ fn paced_uart_arrival() {
             uart.write(0x30, 0x301); // UARTCR: UARTEN | TXE | RXE
             uart.set_rx_baud_override(Some(1_000_000 + 250_000 * index as u32));
         }
-        use essiun_core::board::UartRxAccept;
+        use mimop_core::board::UartRxAccept;
         for (index, byte) in [(0, b'X'), (0, b'Y'), (1, b'Z')] {
             assert!(matches!(
                 sys.push_uart_rx_paced(index, byte),
@@ -1870,8 +1869,7 @@ fn pwm_wrap_deadline_enters_hand_assembled_handler() {
 
 #[test]
 fn pwm_wrap_handler_rewrites_cc_across_windows() {
-    let Some(elf) = essiun_testkit::firmware::build_c(env!("CARGO_MANIFEST_DIR"), "pwm_fade")
-    else {
+    let Some(elf) = mimop_testkit::firmware::build_c(env!("CARGO_MANIFEST_DIR"), "pwm_fade") else {
         return;
     };
     let make = || {
@@ -2013,7 +2011,7 @@ fn batch_path_is_taken() {
         sys.batched_ticks()
     );
     if let Some(elf) =
-        essiun_testkit::firmware::build_asm(env!("CARGO_MANIFEST_DIR"), "blink_simple")
+        mimop_testkit::firmware::build_asm(env!("CARGO_MANIFEST_DIR"), "blink_simple")
     {
         let mut sys = elf_system(&elf);
         sys.run_until(Tick(100_000));
@@ -2097,12 +2095,12 @@ fn fused_core0_transitions_match_step_one() {
 fn fused_firmware_path_is_taken() {
     for name in ["blink_toggle", "arith_loop"] {
         let elf = if name == "arith_loop" {
-            essiun_testkit::firmware::build_c(env!("CARGO_MANIFEST_DIR"), name)
+            mimop_testkit::firmware::build_c(env!("CARGO_MANIFEST_DIR"), name)
         } else {
-            essiun_testkit::firmware::build_asm(env!("CARGO_MANIFEST_DIR"), name)
+            mimop_testkit::firmware::build_asm(env!("CARGO_MANIFEST_DIR"), name)
         };
         let Some(elf) = elf else {
-            essiun_testkit::toolchain::require_toolchain_or_skip(&format!(
+            mimop_testkit::toolchain::require_toolchain_or_skip(&format!(
                 "{name}: toolchain unavailable"
             ));
             continue;
@@ -2210,7 +2208,7 @@ fn fused_exception_returns_match_step_one() {
 #[test]
 fn fused_decode_cache_eviction_matches_step_one() {
     // B +0 advances four bytes, using every second cache slot.
-    const LAP: usize = essiun_cortex_m::v6m::decode_cache::ENTRIES / 2;
+    const LAP: usize = mimop_cortex_m::v6m::decode_cache::ENTRIES / 2;
     const END: u64 = LAP as u64 + 200;
     let make = || {
         let mut sys = parked_loop();
@@ -2236,7 +2234,7 @@ fn clock_divided_pio_sm() {
         let mut sys = settled(parked_loop());
         let now = sys.current_tick;
         let pio = &mut sys.periph.pio0;
-        let w = |pio: &mut essiun_rp2040::pio::block::PioBlock, off: u32, v: u32| {
+        let w = |pio: &mut mimop_rp2040::pio::block::PioBlock, off: u32, v: u32| {
             pio.write_reg(off, v, WriteKind::Normal, now)
         };
         w(pio, 0x048, 0xE001); // set pins, 1
@@ -2488,7 +2486,7 @@ fn dual_core_batch_path_is_taken() {
         sys.fused_dual_ticks()
     );
     if let Some(elf) =
-        essiun_testkit::firmware::build_asm(env!("CARGO_MANIFEST_DIR"), "dualcore_idle")
+        mimop_testkit::firmware::build_asm(env!("CARGO_MANIFEST_DIR"), "dualcore_idle")
     {
         let mut sys = elf_system(&elf);
         sys.run_until(Tick(100_000));
@@ -3105,8 +3103,8 @@ fn alarm_arrival_in_instruction_heavy_loop_matches_each_tick() {
 #[test]
 fn pio_poll_firmware_stays_in_batch() {
     for name in ["pio_ws2812", "pio_uart_tx"] {
-        let Some(elf) = essiun_testkit::firmware::build_c(env!("CARGO_MANIFEST_DIR"), name) else {
-            essiun_testkit::toolchain::require_toolchain_or_skip(&format!(
+        let Some(elf) = mimop_testkit::firmware::build_c(env!("CARGO_MANIFEST_DIR"), name) else {
+            mimop_testkit::toolchain::require_toolchain_or_skip(&format!(
                 "{name}: toolchain unavailable"
             ));
             continue;
@@ -3850,9 +3848,9 @@ fn poll_ff_inline_dma_stop_at_window_end() {
 
 #[test]
 fn poll_ff_dma_pio_uart_firmware_matches_step_one_and_skips() {
-    let Some(elf) = essiun_testkit::firmware::build_c(env!("CARGO_MANIFEST_DIR"), "dma_pio_uart")
+    let Some(elf) = mimop_testkit::firmware::build_c(env!("CARGO_MANIFEST_DIR"), "dma_pio_uart")
     else {
-        essiun_testkit::toolchain::require_toolchain_or_skip("dma_pio_uart: toolchain unavailable");
+        mimop_testkit::toolchain::require_toolchain_or_skip("dma_pio_uart: toolchain unavailable");
         return;
     };
     compare(
@@ -4297,9 +4295,9 @@ fn poll_ff_fifo_st_wof_roe_clear_matches_step_one_and_skips() {
 #[test]
 fn poll_ff_fifo_wait_firmware_matches_step_one_and_skips() {
     let Some(elf) =
-        essiun_testkit::firmware::build_c(env!("CARGO_MANIFEST_DIR"), "dualcore_fifo_wait")
+        mimop_testkit::firmware::build_c(env!("CARGO_MANIFEST_DIR"), "dualcore_fifo_wait")
     else {
-        essiun_testkit::toolchain::require_toolchain_or_skip(
+        mimop_testkit::toolchain::require_toolchain_or_skip(
             "dualcore_fifo_wait: toolchain unavailable",
         );
         return;
@@ -4477,7 +4475,7 @@ fn fused_dual_compute_sleep_fault_and_return() {
             dual(&[0xe7fe], &[0xbf00, 0xbf00, insn, 0xe7fe], |s| {
                 s.core1.cpu.lr = 0xffff_fff9;
                 s.core1.cpu.sp_main = 0x2002_0000;
-                s.core1.cpu.mode = essiun_rp2040::cpu::state::ExecMode::Handler;
+                s.core1.cpu.mode = mimop_rp2040::cpu::state::ExecMode::Handler;
                 s.core1.cpu.ipsr = 16;
                 s.core1.scs.nvic.set_active(0);
                 let frame: [u32; 8] = [1, 2, 3, 4, 5, 6, CORE1_CODE + 6, 0x0100_0000];
@@ -4541,11 +4539,11 @@ fn fused_dual_icsr_reads_bind_own_ipsr() {
             s.core0.cpu.r[1] = 0xE000_ED04;
             s.core0.cpu.r[2] = 0x2001_0000;
             s.core0.cpu.ipsr = 15;
-            s.core0.cpu.mode = essiun_rp2040::cpu::state::ExecMode::Handler;
+            s.core0.cpu.mode = mimop_rp2040::cpu::state::ExecMode::Handler;
             s.core0
                 .scs
                 .scb
-                .set_active(essiun_cortex_m::v6m::scs::Exception::SysTick);
+                .set_active(mimop_cortex_m::v6m::scs::Exception::SysTick);
         });
         s.step_one();
         s
@@ -4668,9 +4666,9 @@ fn fused_dual_firmware_path() {
         "dualcore_pio",
     ] {
         let elf = if matches!(name, "dualcore_compute" | "dualcore_pio") {
-            essiun_testkit::firmware::build_c(env!("CARGO_MANIFEST_DIR"), name)
+            mimop_testkit::firmware::build_c(env!("CARGO_MANIFEST_DIR"), name)
         } else {
-            essiun_testkit::firmware::build_asm(env!("CARGO_MANIFEST_DIR"), name)
+            mimop_testkit::firmware::build_asm(env!("CARGO_MANIFEST_DIR"), name)
         };
         let Some(elf) = elf else { continue };
         if matches!(name, "dualcore_compute" | "dualcore_pio") {
@@ -5816,8 +5814,8 @@ fn timer_busy_wait_sleeping_core1_matches_step_one_and_skips() {
 #[test]
 fn timer_busy_wait_firmware_matches_step_one_and_skips() {
     for name in ["timer_busy_wait", "timer_busy_wait64"] {
-        let Some(elf) = essiun_testkit::firmware::build_c(env!("CARGO_MANIFEST_DIR"), name) else {
-            essiun_testkit::toolchain::require_toolchain_or_skip(&format!(
+        let Some(elf) = mimop_testkit::firmware::build_c(env!("CARGO_MANIFEST_DIR"), name) else {
+            mimop_testkit::toolchain::require_toolchain_or_skip(&format!(
                 "{name}: toolchain unavailable"
             ));
             continue;
@@ -5989,12 +5987,9 @@ fn timer_dual_core_latency_reads_match_step_one() {
 
 #[test]
 fn uart_fifo_timeout_and_threshold_irqs_match_single_step() {
-    let Some(elf) =
-        essiun_testkit::firmware::build_asm(env!("CARGO_MANIFEST_DIR"), "uart_fifo_irq")
+    let Some(elf) = mimop_testkit::firmware::build_asm(env!("CARGO_MANIFEST_DIR"), "uart_fifo_irq")
     else {
-        essiun_testkit::toolchain::require_toolchain_or_skip(
-            "uart_fifo_irq: toolchain unavailable",
-        );
+        mimop_testkit::toolchain::require_toolchain_or_skip("uart_fifo_irq: toolchain unavailable");
         return;
     };
     for count in [6usize, 18] {
@@ -6325,7 +6320,7 @@ fn dual_one_awake_core1_dma() {
 const MPU_CTRL: u32 = 0xe000_ed94;
 
 fn assert_protected_state(reference: &Rp2040System, candidate: &Rp2040System) {
-    use essiun_core::state::{SaveState, StateCodec};
+    use mimop_core::state::{SaveState, StateCodec};
     let limit = reference.current_tick;
     assert_same(reference, candidate, &format!("protected limit {limit:?}"));
     assert!(
@@ -6435,7 +6430,7 @@ fn protected_dual_limits() {
 
 #[test]
 fn protected_mmio_fetch_limits() {
-    use essiun_rp2040::bootrom::{BootMode, BootRom, ROM_SIZE};
+    use mimop_rp2040::bootrom::{BootMode, BootRom, ROM_SIZE};
 
     let mut image = vec![0; ROM_SIZE];
     image[..4].copy_from_slice(&0x2004_2000u32.to_le_bytes());
@@ -6588,7 +6583,7 @@ proptest! {
         code.push(0xe7fe);
         load(&code, 0x2000_0000, &mut s);
         s.core0.cpu.r[1] = 0x2001_0000 + subregion * 32;
-        s.set_fault_policy(essiun_core::board::FaultPolicy::HaltBeforeDelivery);
+        s.set_fault_policy(mimop_core::board::FaultPolicy::HaltBeforeDelivery);
         let attr = ap << 24 | u32::from(srd) << 8 | 15;
         for (a, v) in [(MPU_CTRL + 8, 0x2001_0010), (MPU_CTRL + 12, attr), (MPU_CTRL, 5)] {
             assert!(s.write_ppb(0, a, v));
@@ -6606,7 +6601,7 @@ proptest! {
         halt in any::<bool>(),
         first in 3u64..12, second in 13u64..26, end in 90u64..400,
     ) {
-        use essiun_core::{
+        use mimop_core::{
             board::FaultPolicy,
             state::{SaveState, StateCodec},
         };

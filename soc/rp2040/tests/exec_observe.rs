@@ -1,7 +1,7 @@
-use essiun_core::board::FaultPolicy;
-use essiun_core::exec_observe::{ExecEvent, NoObserver, RecordingObserver};
-use essiun_core::state::SaveState;
-use essiun_rp2040::system::Rp2040System;
+use mimop_core::board::FaultPolicy;
+use mimop_core::exec_observe::{ExecEvent, NoObserver, RecordingObserver};
+use mimop_core::state::SaveState;
+use mimop_rp2040::system::Rp2040System;
 
 const BASE: u32 = 0x2000_0100;
 
@@ -81,7 +81,7 @@ fn exception_entry_reports_committed_handler_and_return_pc() {
     sys.core0
         .scs
         .scb
-        .set_pending(essiun_cortex_m::v6m::scs::Exception::SysTick);
+        .set_pending(mimop_cortex_m::v6m::scs::Exception::SysTick);
     let mut obs = RecordingObserver::default();
     assert!(sys.step_one_observed(&mut obs).is_some());
     assert_eq!(
@@ -118,7 +118,7 @@ fn push_before_systick_uses_committed_stacked_pc() {
     sys.core0
         .scs
         .scb
-        .set_pending(essiun_cortex_m::v6m::scs::Exception::SysTick);
+        .set_pending(mimop_cortex_m::v6m::scs::Exception::SysTick);
     let mut obs = RecordingObserver::default();
     sys.step_one_observed(&mut obs);
     assert_eq!(
@@ -150,13 +150,13 @@ fn exception_return_precedes_pending_entry() {
     sys.core0
         .scs
         .scb
-        .set_pending(essiun_cortex_m::v6m::scs::Exception::SysTick);
+        .set_pending(mimop_cortex_m::v6m::scs::Exception::SysTick);
     let mut obs = RecordingObserver::default();
     sys.step_one_observed(&mut obs);
     sys.core0
         .scs
         .scb
-        .set_pending(essiun_cortex_m::v6m::scs::Exception::PendSv);
+        .set_pending(mimop_cortex_m::v6m::scs::Exception::PendSv);
     sys.step_one_observed(&mut obs);
     assert!(obs.events.windows(2).any(|pair| matches!(pair,
         [ExecEvent::ExceptionReturn { return_pc, .. }, ExecEvent::ExceptionEntry { exception: 14, return_pc: entry_pc, .. }]
@@ -228,7 +228,7 @@ fn sleeping_core_enters_exception_without_retiring_an_instruction() {
     sys.core0
         .scs
         .scb
-        .set_pending(essiun_cortex_m::v6m::scs::Exception::SysTick);
+        .set_pending(mimop_cortex_m::v6m::scs::Exception::SysTick);
     assert!(sys.step_one_observed(&mut obs).is_some());
     assert_eq!(
         obs.events,
@@ -263,7 +263,7 @@ fn self_branch_retires_before_irq_with_same_return_pc() {
     sys.core0
         .scs
         .scb
-        .set_pending(essiun_cortex_m::v6m::scs::Exception::SysTick);
+        .set_pending(mimop_cortex_m::v6m::scs::Exception::SysTick);
     let mut obs = RecordingObserver::default();
     assert!(sys.step_one_observed(&mut obs).is_some());
     assert_eq!(

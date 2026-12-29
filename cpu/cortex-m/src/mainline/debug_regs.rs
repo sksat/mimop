@@ -1,6 +1,6 @@
 //! Register access shared by mainline M-profile debuggers.
 use super::{FpExtension, MainlineProfile, softfp, state::CpuState};
-use essiun_core::debug::{RegisterId, arm_reg::*};
+use mimop_core::debug::{RegisterId, arm_reg::*};
 
 pub fn read_debug_register<P: MainlineProfile>(cpu: &CpuState<P>, id: RegisterId) -> Option<u32> {
     let r = &cpu.reg;

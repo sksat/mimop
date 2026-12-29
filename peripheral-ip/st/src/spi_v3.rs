@@ -4,7 +4,7 @@
 //! FIFOs. IFCR owns the latched status flags independently of that reset.
 pub use crate::spi::SpiPeer;
 use crate::{merge, spi::engine};
-use essiun_core::{
+use mimop_core::{
     state::{RestoreState, StateError},
     time::Tick,
 };

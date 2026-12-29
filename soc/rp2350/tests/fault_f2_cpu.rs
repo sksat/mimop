@@ -22,11 +22,11 @@
 //!
 //! Encodings from `arm-none-eabi-as -mcpu=cortex-m33 -mthumb`.
 
-use essiun_core::bus::{AccessWidth, BusAccessKind, BusAccessor, BusError, MockBus};
-use essiun_rp2350::cpu::coproc::CoprocPorts;
-use essiun_rp2350::cpu::decode_cache::DecodeCache;
-use essiun_rp2350::cpu::execute::{CpuError, execute_one, execute_one_cached};
-use essiun_rp2350::cpu::state::{CpuState, ExecMode, Registers};
+use mimop_core::bus::{AccessWidth, BusAccessKind, BusAccessor, BusError, MockBus};
+use mimop_rp2350::cpu::coproc::CoprocPorts;
+use mimop_rp2350::cpu::decode_cache::DecodeCache;
+use mimop_rp2350::cpu::execute::{CpuError, execute_one, execute_one_cached};
+use mimop_rp2350::cpu::state::{CpuState, ExecMode, Registers};
 
 const BASE: u32 = 0x2000_0000;
 const SIZE: u32 = 0x4_2000;

@@ -1,6 +1,6 @@
 /* SPDX-License-Identifier: MPL-2.0 */
-#ifndef ESSIUN_PICO_H
-#define ESSIUN_PICO_H
+#ifndef MIMOP_PICO_H
+#define MIMOP_PICO_H
 #include <stdint.h>
 #include <stdbool.h>
 #include <stddef.h>

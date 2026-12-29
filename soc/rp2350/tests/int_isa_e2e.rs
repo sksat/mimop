@@ -8,7 +8,7 @@
 //! by testkit (`build_m33_c`). Skips when the arm-none-eabi toolchain is
 //! missing.
 
-use essiun_rp2350::system::{CpuCore, Rp2350System};
+use mimop_rp2350::system::{CpuCore, Rp2350System};
 use object::{Object, ObjectSymbol};
 use std::collections::HashMap;
 
@@ -161,7 +161,7 @@ fn codegen_coverage_is_tolerant_of_objdump_spelling() {
 }
 
 fn report_codegen_coverage(elf: &[u8]) {
-    let dir = essiun_testkit::scratch::ScratchDir::new("int-isa");
+    let dir = mimop_testkit::scratch::ScratchDir::new("int-isa");
     let path = dir.join("firmware.elf");
     std::fs::write(&path, elf).expect("write temp ELF");
     let out = std::process::Command::new("arm-none-eabi-objdump")
@@ -169,7 +169,7 @@ fn report_codegen_coverage(elf: &[u8]) {
         .arg(&path)
         .output();
     let Ok(out) = out else {
-        essiun_testkit::toolchain::require_toolchain_or_skip(
+        mimop_testkit::toolchain::require_toolchain_or_skip(
             "arm-none-eabi-objdump unavailable for codegen coverage report",
         );
         return;
@@ -196,9 +196,9 @@ fn report_codegen_coverage(elf: &[u8]) {
 
 #[test]
 fn gcc_o2_integer_code_runs_on_rp2350() {
-    let Some(elf) = essiun_testkit::firmware::build_m33_c(env!("CARGO_MANIFEST_DIR"), "int_isa_c")
+    let Some(elf) = mimop_testkit::firmware::build_m33_c(env!("CARGO_MANIFEST_DIR"), "int_isa_c")
     else {
-        essiun_testkit::toolchain::require_toolchain_or_skip(
+        mimop_testkit::toolchain::require_toolchain_or_skip(
             "arm-none-eabi toolchain not available",
         );
         return;

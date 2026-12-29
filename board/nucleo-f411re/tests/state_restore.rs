@@ -1,10 +1,10 @@
-use essiun_core::{
+use mimop_core::{
     board::{BoardControl, BoardSystem},
     board_io::{BoardInput, BoardSignals},
     state::SaveState,
     time::Tick,
 };
-use essiun_nucleo_f411re::NucleoF411reSystem;
+use mimop_nucleo_f411re::NucleoF411reSystem;
 
 #[test]
 fn host_inputs_round_trip() {
@@ -31,11 +31,11 @@ fn firmware_continuity(
     name: &str,
     checkpoint: Option<u64>,
 ) -> (
-    essiun_stm32f411::snapshot::Stm32f411Snapshot,
-    Vec<essiun_stm32f411::bus::PadEdge>,
-    Vec<essiun_stm32f411::usart::TxFrame>,
+    mimop_stm32f411::snapshot::Stm32f411Snapshot,
+    Vec<mimop_stm32f411::bus::PadEdge>,
+    Vec<mimop_stm32f411::usart::TxFrame>,
 ) {
-    use essiun_stm32f411::gpio::PortId;
+    use mimop_stm32f411::gpio::PortId;
     let end = if name == "capture_demo" {
         58_000
     } else if name == "adc_demo" {
@@ -122,7 +122,7 @@ fn adc_pwm_and_capture_firmware_continue_after_many_restores() {
             &[100, 4_999, 5_000, 5_001, 20_000, 40_000, 40_001][..],
         ),
     ] {
-        let Some(elf) = essiun_testkit::firmware::build_m4_asm(env!("CARGO_MANIFEST_DIR"), name)
+        let Some(elf) = mimop_testkit::firmware::build_m4_asm(env!("CARGO_MANIFEST_DIR"), name)
         else {
             continue;
         };

@@ -1,4 +1,4 @@
-use essiun_core::lenient_mmio::{
+use mimop_core::lenient_mmio::{
     LenientMmio, LenientMmioWarning, MmioAccessDirection, MmioPolicy, MmioWriteKind,
 };
 

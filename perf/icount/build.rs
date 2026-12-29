@@ -6,5 +6,5 @@ fn main() {
         .expect("rustc -V");
     assert!(output.status.success(), "rustc -V failed");
     let version = String::from_utf8(output.stdout).expect("rustc version UTF-8");
-    println!("cargo:rustc-env=ESSIUN_BUILD_RUSTC={}", version.trim());
+    println!("cargo:rustc-env=MIMOP_BUILD_RUSTC={}", version.trim());
 }

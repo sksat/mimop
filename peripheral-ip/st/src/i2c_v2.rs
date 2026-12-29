@@ -9,7 +9,7 @@
 pub use crate::i2c::I2cPeer;
 use crate::{i2c::Phase, merge};
 use Phase::*;
-use essiun_core::{
+use mimop_core::{
     state::{RestoreState, StateError},
     time::Tick,
 };

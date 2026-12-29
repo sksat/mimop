@@ -1,5 +1,5 @@
-use essiun_nucleo_f411re::NucleoF411reSystem as Board;
-use essiun_stm32f411::{
+use mimop_nucleo_f411re::NucleoF411reSystem as Board;
+use mimop_stm32f411::{
     gpio::PortId,
     i2c::{I2cDeviceModel, I2cId},
     spi::{SpiDeviceModel, SpiId},
@@ -8,8 +8,8 @@ include!("../../nucleo-f411re/tests/support/spi_i2c.rs");
 
 #[test]
 fn fixture_devices() {
-    use essiun_testkit::firmware_fixture::{FixtureFile, run_board_per_fixture};
-    let Some(elf) = essiun_testkit::firmware::build_m4_asm(env!("CARGO_MANIFEST_DIR"), "routed")
+    use mimop_testkit::firmware_fixture::{FixtureFile, run_board_per_fixture};
+    let Some(elf) = mimop_testkit::firmware::build_m4_asm(env!("CARGO_MANIFEST_DIR"), "routed")
     else {
         return;
     };

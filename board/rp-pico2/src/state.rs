@@ -1,9 +1,9 @@
 //! Pico2System board state.
 use crate::Pico2System;
-use essiun_core::board_io::GpioDrive;
-use essiun_core::state::{SaveState, StateCodec, StateError, decode_state, encode_state_with};
-use essiun_rp2350::state::Rp2350State;
-use essiun_rp2350::system::Rp2350System;
+use mimop_core::board_io::GpioDrive;
+use mimop_core::state::{SaveState, StateCodec, StateError, decode_state, encode_state_with};
+use mimop_rp2350::state::Rp2350State;
+use mimop_rp2350::system::Rp2350System;
 
 const BOARD_ID: &str = "rp-pico2";
 const SCHEMA_VERSION: u32 = 3;
@@ -32,9 +32,9 @@ impl SaveState for Pico2System {
             host_adc,
         } = self;
         encode_state_with(
-            essiun_core::state::StateMeta {
+            mimop_core::state::StateMeta {
                 id: BOARD_ID,
-                variant: &essiun_core::state::variant_bytes(&system.variant())?,
+                variant: &mimop_core::state::variant_bytes(&system.variant())?,
                 schema_version: SCHEMA_VERSION,
                 firmware_fingerprint: *firmware_fingerprint,
             },
@@ -57,8 +57,8 @@ impl SaveState for Pico2System {
             host_adc,
         } = state;
         let rom = match self.system.boot_mode() {
-            essiun_rp2350::bootrom::BootMode::RomFlash(rom) => Some(rom),
-            essiun_rp2350::bootrom::BootMode::DirectElf => None,
+            mimop_rp2350::bootrom::BootMode::RomFlash(rom) => Some(rom),
+            mimop_rp2350::bootrom::BootMode::DirectElf => None,
         };
         let system = Rp2350System::from_state_with_rom(soc, rom)?;
         *self = Self {
@@ -79,9 +79,9 @@ impl Pico2System {
         let bytes = self.save_state()?;
         let mut fork = Self::with_errata(self.system.errata_config())
             .map_err(|e| StateError::InvalidState(e.to_string()))?;
-        if let essiun_rp2350::bootrom::BootMode::RomFlash(rom) = self.system.boot_mode() {
+        if let mimop_rp2350::bootrom::BootMode::RomFlash(rom) = self.system.boot_mode() {
             fork.system
-                .set_boot_mode(essiun_rp2350::bootrom::BootMode::RomFlash(rom.clone()))
+                .set_boot_mode(mimop_rp2350::bootrom::BootMode::RomFlash(rom.clone()))
                 .map_err(StateError::InvalidState)?;
         }
         fork.restore_state(&bytes)?;
@@ -92,13 +92,13 @@ impl Pico2System {
 #[cfg(test)]
 mod format_tests {
     use super::*;
-    use essiun_core::state::{firmware_fingerprint, state_payload_bytes};
+    use mimop_core::state::{firmware_fingerprint, state_payload_bytes};
 
     #[test]
     fn rom_flash_fork_preserves_selected_stepping() {
-        use essiun_rp_common::errata::{Package, Rp2350Stepping, Stepping};
-        use essiun_rp2350::bootrom::{BootMode, BootRom, ROM_SIZE};
-        use essiun_rp2350::errata::{ChipVariant, ErrataConfig};
+        use mimop_rp_common::errata::{Package, Rp2350Stepping, Stepping};
+        use mimop_rp2350::bootrom::{BootMode, BootRom, ROM_SIZE};
+        use mimop_rp2350::errata::{ChipVariant, ErrataConfig};
         let variant =
             ChipVariant::new(Stepping::Rp2350(Rp2350Stepping::A2), Package::Qfn60).unwrap();
         let mut board = Pico2System::with_errata(ErrataConfig::new(variant)).unwrap();
@@ -135,11 +135,11 @@ mod format_tests {
         let mut source = Pico2System::new();
         source.set_firmware_fingerprint(Some([7; 32]));
         let bytes = source.save_state().unwrap();
-        let header = essiun_core::state::peek_state_header(&bytes).unwrap();
+        let header = mimop_core::state::peek_state_header(&bytes).unwrap();
         assert_eq!(header.firmware_fingerprint, Some([7; 32]));
         assert_eq!(
             header.variant,
-            essiun_core::state::variant_bytes(&source.system.variant()).unwrap()
+            mimop_core::state::variant_bytes(&source.system.variant()).unwrap()
         );
         let mut restored = Pico2System::new();
         restored.restore_state(&bytes).unwrap();

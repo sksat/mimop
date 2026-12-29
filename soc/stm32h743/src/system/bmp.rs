@@ -1,7 +1,7 @@
 //! Target-local ARMv7-M debug fabric. Only CPU-visible SCS state belongs in snapshots.
 use super::Stm32h743System;
-use essiun_bmp::{Ap, DapTarget};
-use essiun_core::{
+use mimop_bmp::{Ap, DapTarget};
+use mimop_core::{
     arm::core_debug::*,
     debug::{BreakpointId, DebugTarget, StopReason, arm_reg},
     time::Tick,
@@ -227,7 +227,7 @@ pub fn listen(
 ) -> Result<Stm32h743System, String> {
     let mut target = Target::new(sys);
     target.limit = until.unwrap_or(u64::MAX);
-    essiun_bmp::listen(target, port, until.is_some()).map(|mut t| {
+    mimop_bmp::listen(target, port, until.is_some()).map(|mut t| {
         t.enabled = false;
         t.sync();
         t.system

@@ -3,10 +3,10 @@
 use std::sync::OnceLock;
 use std::time::Instant;
 
-use essiun_core::time::Tick;
-use essiun_rp2350::leniency::Leniency;
-use essiun_rp2350::system::{CpuCore, Rp2350System};
-use essiun_testkit::firmware::{
+use mimop_core::time::Tick;
+use mimop_rp2350::leniency::Leniency;
+use mimop_rp2350::system::{CpuCore, Rp2350System};
+use mimop_testkit::firmware::{
     PICO_SDK_HELLO_SERIAL_LINE, PICO_SDK_HELLO_TIMER_PREFIX, SdkElfs, build_pico_sdk_rp2350,
 };
 

@@ -1,8 +1,8 @@
-use essiun_core::board::{BoardSystem, FaultPolicy};
-use essiun_core::board_io::{BoardInput, BoardSignals};
-use essiun_core::time::Tick;
-use essiun_nucleo_f411re::NucleoF411reSystem;
-use essiun_stm32f411::gpio::PortId;
+use mimop_core::board::{BoardSystem, FaultPolicy};
+use mimop_core::board_io::{BoardInput, BoardSignals};
+use mimop_core::time::Tick;
+use mimop_nucleo_f411re::NucleoF411reSystem;
+use mimop_stm32f411::gpio::PortId;
 use proptest::prelude::*;
 
 #[test]
@@ -187,7 +187,7 @@ fn freertos_style_lazy_fp_pendsv_switches_psp_contexts() {
     }
 }
 fn firmware(name: &str) -> Option<Vec<u8>> {
-    essiun_testkit::firmware::build_m4_asm(env!("CARGO_MANIFEST_DIR"), name)
+    mimop_testkit::firmware::build_m4_asm(env!("CARGO_MANIFEST_DIR"), name)
 }
 const SYST_ENABLE: u32 = 1;
 const USART_TE: u32 = 1 << 3;
@@ -202,9 +202,9 @@ const END: u64 = 180_000;
 
 #[derive(Debug, PartialEq, Eq)]
 struct Trace {
-    frames: Vec<essiun_stm32f411::usart::TxFrame>,
-    edges: Vec<essiun_stm32f411::bus::PadEdge>,
-    snapshot: essiun_stm32f411::snapshot::Stm32f411Snapshot,
+    frames: Vec<mimop_stm32f411::usart::TxFrame>,
+    edges: Vec<mimop_stm32f411::bus::PadEdge>,
+    snapshot: mimop_stm32f411::snapshot::Stm32f411Snapshot,
     te_tick: u64,
     systick_tick: u64,
 }
@@ -261,7 +261,7 @@ fn run(elf: &[u8], chunk: Option<u64>) -> Trace {
 
 #[test]
 fn hello_uart_systick_button_and_full_run_equivalence() {
-    use essiun_testkit::firmware_pins::{KnownBuild, check};
+    use mimop_testkit::firmware_pins::{KnownBuild, check};
     let Some(elf) = firmware("hello") else { return };
     let reference = run(&elf, Some(0));
     for chunk in [1, 7, 139, 1_000, 4_096] {
@@ -301,7 +301,7 @@ fn hello_uart_systick_button_and_full_run_equivalence() {
             .unwrap();
         let config = board.uart_tx_line_config(0).unwrap();
         assert_eq!(config.data_bits, data_bits);
-        assert_eq!(config.parity, essiun_core::board_io::UartParity::Even);
+        assert_eq!(config.parity, mimop_core::board_io::UartParity::Even);
     }
     let period = u64::from(reference.snapshot.scs.systick_rvr) + 1;
     assert!(reference.edges.len() >= 10);
@@ -453,7 +453,7 @@ fn firmware_sysresetreq_keeps_external_button_and_host_pin_levels() {
 
 #[test]
 fn routed_rx_immediate_and_paced_and_host_drive_survives_load() {
-    use essiun_core::board::{BoardControl, UartRxAccept};
+    use mimop_core::board::{BoardControl, UartRxAccept};
     let Some(elf) = firmware("hello") else {
         return;
     };
@@ -491,7 +491,7 @@ fn routed_rx_immediate_and_paced_and_host_drive_survives_load() {
 
 #[test]
 fn paced_host_rx_between_run_chunks_matches_step_one() {
-    use essiun_core::board::{BoardControl, UartRxAccept};
+    use mimop_core::board::{BoardControl, UartRxAccept};
     let Some(elf) = firmware("hello") else {
         return;
     };
@@ -545,7 +545,7 @@ fn paced_host_rx_between_run_chunks_matches_step_one() {
 
 #[test]
 fn paced_rx_keeps_wire_order_across_board_reset() {
-    use essiun_core::board::{BoardControl, UartRxAccept};
+    use mimop_core::board::{BoardControl, UartRxAccept};
     let Some(elf) = firmware("hello") else {
         return;
     };
@@ -606,9 +606,9 @@ fn st_link_mco_drives_hse() {
 
 #[test]
 fn mpu_loop() {
-    use essiun_core::state::SaveState;
-    use essiun_nucleo_f411re::NucleoF411reSystem as Board;
-    let Some(elf) = essiun_testkit::firmware::build_m4_asm(env!("CARGO_MANIFEST_DIR"), "mpu_loop")
+    use mimop_core::state::SaveState;
+    use mimop_nucleo_f411re::NucleoF411reSystem as Board;
+    let Some(elf) = mimop_testkit::firmware::build_m4_asm(env!("CARGO_MANIFEST_DIR"), "mpu_loop")
     else {
         return;
     };

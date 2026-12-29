@@ -1,8 +1,8 @@
-use essiun_core::bus::BusAccessor;
-use essiun_core::debug::DebugTarget;
-use essiun_rp2040::bus::{MasterId, WriteKind};
-use essiun_rp2040::errata::{ChipVariant, ErrataConfig, Override, RP2040_E1};
-use essiun_rp2040::system::Rp2040System;
+use mimop_core::bus::BusAccessor;
+use mimop_core::debug::DebugTarget;
+use mimop_rp2040::bus::{MasterId, WriteKind};
+use mimop_rp2040::errata::{ChipVariant, ErrataConfig, Override, RP2040_E1};
+use mimop_rp2040::system::Rp2040System;
 
 fn without_e1() -> Rp2040System {
     Rp2040System::with_errata(
@@ -157,10 +157,10 @@ fn debugger_pause_freezes_and_resume_preserves_remaining_count() {
     sys.refresh_system_deadline();
     sys.periph.watchdog.write(0, 1 << 30, WriteKind::Set, 0);
     sys.refresh_system_deadline();
-    sys.run_until(essiun_core::time::Tick(126));
+    sys.run_until(mimop_core::time::Tick(126));
     DebugTarget::halt(&mut sys, 0);
     let remaining = sys.periph.watchdog.read(0, 126) & 0x00ff_ffff;
-    sys.run_until(essiun_core::time::Tick(2_000));
+    sys.run_until(mimop_core::time::Tick(2_000));
     assert_eq!(sys.periph.watchdog.read(8, 2_000), 0);
     assert_eq!(sys.periph.watchdog.read(0, 2_000) & 0x00ff_ffff, remaining);
     assert!(DebugTarget::is_halted(&sys, 0));
@@ -182,7 +182,7 @@ fn watchdog_runs_when_debug_pause_bit_is_clear() {
     sys.periph.watchdog.write(0, 1 << 30, WriteKind::Set, 0);
     sys.refresh_system_deadline();
     DebugTarget::halt(&mut sys, 0);
-    sys.run_until(essiun_core::time::Tick(300));
+    sys.run_until(mimop_core::time::Tick(300));
     assert_eq!(sys.periph.watchdog.read(8, sys.current_tick.0), 1);
     assert!(DebugTarget::is_halted(&sys, 0));
 }
@@ -195,7 +195,7 @@ fn core1_debug_pause_freezes_watchdog() {
     sys.periph.watchdog.write(0, 1 << 30, WriteKind::Set, 0);
     sys.refresh_system_deadline();
     DebugTarget::halt(&mut sys, 1);
-    sys.run_until(essiun_core::time::Tick(300));
+    sys.run_until(mimop_core::time::Tick(300));
     assert_eq!(sys.periph.watchdog.read(8, sys.current_tick.0), 0);
     assert_eq!(
         sys.periph.watchdog.read(0, sys.current_tick.0) & 0x00ff_ffff,
@@ -371,7 +371,7 @@ fn reset_translates_firmware_timer_gpio_uart_trace() {
     for watchdog in [false, true] {
         let mut sys = timed_uart_gpio_program(0);
         let reset_tick = 20_000;
-        sys.run_until(essiun_core::time::Tick(reset_tick));
+        sys.run_until(mimop_core::time::Tick(reset_tick));
         if watchdog {
             sys.periph
                 .watchdog
@@ -397,7 +397,7 @@ fn off_grid_run_pin_timer_phase_deviation_stays_below_one_us() {
     let reference = trace_events(&mut timed_uart_gpio_program(2), 15_000);
     let mut sys = timed_uart_gpio_program(2);
     let reset_tick = 20_037;
-    sys.run_until(essiun_core::time::Tick(reset_tick));
+    sys.run_until(mimop_core::time::Tick(reset_tick));
     sys.run_pin_reset();
     assert_eq!(sys.periph.uart0.drain_tx(), b"A");
     let after = trace_events(&mut sys, 15_000);

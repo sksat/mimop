@@ -1,4 +1,4 @@
-name = "essiun-hash"
+name = "mimop-hash"
 target = "thumbv7em-none-eabihf"
 board = "nucleo-h753zi"
 chip = "../../chips/stm32h7"
@@ -28,7 +28,7 @@ uses = ["rcc", "gpios", "system_flash"]
 task-slots = ["jefe"]
 
 [tasks.hash]
-name = "essiun-hash"
+name = "mimop-hash"
 priority = 2
 start = true
 uses = ["hash"]

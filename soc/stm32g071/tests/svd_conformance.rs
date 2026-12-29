@@ -1,14 +1,14 @@
-use essiun_core::bus::BusAccessor;
-use essiun_stm32g071::bus::Stm32g071Bus;
+use mimop_core::bus::BusAccessor;
+use mimop_stm32g071::bus::Stm32g071Bus;
 use roxmltree::Document;
 
 #[test]
 fn modelled_bases_match_pinned_svd() {
     let xml = include_str!("../../../third_party/cmsis-svd-stm32/stm32g0/STM32G071.svd");
     let doc = Document::parse(xml).unwrap();
-    for (name, base) in essiun_stm32g071::memory_map::MODELLED
+    for (name, base) in mimop_stm32g071::memory_map::MODELLED
         .iter()
-        .chain(essiun_stm32g071::memory_map::UNIMPLEMENTED)
+        .chain(mimop_stm32g071::memory_map::UNIMPLEMENTED)
     {
         let node = doc
             .descendants()
@@ -38,9 +38,9 @@ fn modelled_bases_match_pinned_svd() {
         else {
             continue;
         };
-        let all = essiun_stm32g071::memory_map::MODELLED
+        let all = mimop_stm32g071::memory_map::MODELLED
             .iter()
-            .chain(essiun_stm32g071::memory_map::UNIMPLEMENTED);
+            .chain(mimop_stm32g071::memory_map::UNIMPLEMENTED);
         if name == "DMA2" {
             // The pinned G071 SVD includes a DMA2 block absent from this die.
             assert_eq!(
@@ -148,7 +148,7 @@ fn selected_register_offsets_and_resets_match_svd() {
 
 #[test]
 fn irq_numbers_match_svd() {
-    use essiun_stm32g071::memory_map as m;
+    use mimop_stm32g071::memory_map as m;
     let doc = Document::parse(include_str!(
         "../../../third_party/cmsis-svd-stm32/stm32g0/STM32G071.svd"
     ))
@@ -192,7 +192,7 @@ fn irq_numbers_match_svd() {
 
 #[test]
 fn every_known_unimplemented_base_halts_with_its_name() {
-    for &(name, base) in essiun_stm32g071::memory_map::UNIMPLEMENTED {
+    for &(name, base) in mimop_stm32g071::memory_map::UNIMPLEMENTED {
         let mut b = Stm32g071Bus::new(None);
         b.read32(&(), base).unwrap();
         assert_eq!(
@@ -205,7 +205,7 @@ fn every_known_unimplemented_base_halts_with_its_name() {
 
 #[test]
 fn gpio_register_masks_offsets_and_resets_match_svd() {
-    use essiun_stm32g071::gpio::{GpioPort, PortId};
+    use mimop_stm32g071::gpio::{GpioPort, PortId};
     let doc = Document::parse(include_str!(
         "../../../third_party/cmsis-svd-stm32/stm32g0/STM32G071.svd"
     ))
@@ -364,7 +364,7 @@ fn exti_register_offsets_resets_and_masks_match_svd() {
 
 #[test]
 fn rcc_all_register_offsets_resets_and_masks_match_svd() {
-    use essiun_stm32g071::rcc::Rcc;
+    use mimop_stm32g071::rcc::Rcc;
     let doc = Document::parse(include_str!(
         "../../../third_party/cmsis-svd-stm32/stm32g0/STM32G071.svd"
     ))

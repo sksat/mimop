@@ -1,13 +1,13 @@
-pub(crate) use essiun_stm32_mainline::poll_ff::{Backoff, fast_forward};
+pub(crate) use mimop_stm32_mainline::poll_ff::{Backoff, fast_forward};
 
 #[cfg(test)]
 mod tests {
     use crate::{bus::Stm32l476Bus, memory_map::*, scs::Scs};
-    use essiun_core::{
+    use mimop_core::{
         bus::{AccessWidth::Word, BusAccessor},
         time::Tick,
     };
-    use essiun_stm32_mainline::poll_ff::{is_poll_register, poll_value};
+    use mimop_stm32_mainline::poll_ff::{is_poll_register, poll_value};
 
     #[test]
     fn idempotent_registers_match_real_reads() {

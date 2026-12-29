@@ -1,7 +1,7 @@
-use essiun_core::board_io::BoardInput;
-use essiun_core::{board::BoardSystem, state::SaveState, time::Tick};
-use essiun_nucleo_l476rg::NucleoL476rgSystem as Board;
-use essiun_stm32l476::{
+use mimop_core::board_io::BoardInput;
+use mimop_core::{board::BoardSystem, state::SaveState, time::Tick};
+use mimop_nucleo_l476rg::NucleoL476rgSystem as Board;
+use mimop_stm32l476::{
     gpio::PortId,
     i2c::{I2cDeviceModel, I2cId::I2c1},
     memory_map::*,
@@ -11,7 +11,7 @@ use essiun_stm32l476::{
 #[test]
 fn register_file_and_eeprom() {
     let Some(elf) =
-        essiun_testkit::firmware::build_l476_asm(env!("CARGO_MANIFEST_DIR"), "spi_i2c_demo")
+        mimop_testkit::firmware::build_l476_asm(env!("CARGO_MANIFEST_DIR"), "spi_i2c_demo")
     else {
         return;
     };
@@ -153,7 +153,7 @@ fn device_resolution() {
 
 #[test]
 fn pin_routed_firmware() {
-    let Some(elf) = essiun_testkit::firmware::build_l476_asm(env!("CARGO_MANIFEST_DIR"), "routed")
+    let Some(elf) = mimop_testkit::firmware::build_l476_asm(env!("CARGO_MANIFEST_DIR"), "routed")
     else {
         return;
     };
@@ -210,7 +210,7 @@ fn pin_routed_firmware() {
 
 #[test]
 fn losing_sda_before_stop_discards_the_page() {
-    let Some(elf) = essiun_testkit::firmware::build_l476_asm(env!("CARGO_MANIFEST_DIR"), "routed")
+    let Some(elf) = mimop_testkit::firmware::build_l476_asm(env!("CARGO_MANIFEST_DIR"), "routed")
     else {
         return;
     };

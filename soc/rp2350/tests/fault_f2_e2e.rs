@@ -18,9 +18,9 @@
 //!
 //! The firmware tests skip when the arm-none-eabi toolchain is missing.
 
-use essiun_rp2350::scs::{cfsr, hfsr, shcsr};
-use essiun_rp2350::sysexc::FaultCause;
-use essiun_rp2350::system::{CpuCore, FaultPolicy, Rp2350System};
+use mimop_rp2350::scs::{cfsr, hfsr, shcsr};
+use mimop_rp2350::sysexc::FaultCause;
+use mimop_rp2350::system::{CpuCore, FaultPolicy, Rp2350System};
 use object::{Object, ObjectSymbol};
 use std::collections::HashMap;
 
@@ -31,14 +31,14 @@ const EXC_RETURN_THREAD_MSP: u32 = 0xFFFF_FFF9;
 const T_BIT: u32 = 1 << 24;
 const FAULTS_ENA: u32 = shcsr::USGFAULTENA | shcsr::BUSFAULTENA;
 
-fn arm(sys: &Rp2350System) -> &essiun_rp2350::cpu::CpuState {
+fn arm(sys: &Rp2350System) -> &mimop_rp2350::cpu::CpuState {
     let CpuCore::Arm(state) = &sys.core0 else {
         unreachable!("core0 is ARM")
     };
     state
 }
 
-fn arm_mut(sys: &mut Rp2350System) -> &mut essiun_rp2350::cpu::CpuState {
+fn arm_mut(sys: &mut Rp2350System) -> &mut mimop_rp2350::cpu::CpuState {
     let CpuCore::Arm(state) = &mut sys.core0 else {
         unreachable!("core0 is ARM")
     };
@@ -95,9 +95,9 @@ fn record(sys: &Rp2350System, i: u32) -> Record {
 
 #[test]
 fn asm_firmware_f2_fault_scenarios() {
-    let Some(elf) = essiun_testkit::firmware::build_m33_asm(env!("CARGO_MANIFEST_DIR"), "fault_f2")
+    let Some(elf) = mimop_testkit::firmware::build_m33_asm(env!("CARGO_MANIFEST_DIR"), "fault_f2")
     else {
-        essiun_testkit::toolchain::require_toolchain_or_skip(
+        mimop_testkit::toolchain::require_toolchain_or_skip(
             "arm-none-eabi toolchain not available",
         );
         return;
@@ -231,9 +231,9 @@ fn asm_firmware_f2_fault_scenarios() {
 #[test]
 fn c_hardfault_handler_reads_bfar() {
     let Some(elf) =
-        essiun_testkit::firmware::build_m33_c(env!("CARGO_MANIFEST_DIR"), "fault_bfar_c")
+        mimop_testkit::firmware::build_m33_c(env!("CARGO_MANIFEST_DIR"), "fault_bfar_c")
     else {
-        essiun_testkit::toolchain::require_toolchain_or_skip(
+        mimop_testkit::toolchain::require_toolchain_or_skip(
             "arm-none-eabi toolchain not available",
         );
         return;
@@ -343,7 +343,7 @@ fn halt_before_delivery_covers_the_f2_causes() {
     sys.scs0.push_active(11);
     {
         let s = arm_mut(&mut sys);
-        s.reg.set_mode(essiun_rp2350::cpu::ExecMode::Handler);
+        s.reg.set_mode(mimop_rp2350::cpu::ExecMode::Handler);
         s.reg.exception_number = 11;
         s.reg.set_lr(EXC_RETURN_THREAD_MSP);
         s.reg.set_sp_main(0x3000_0000);
@@ -365,7 +365,7 @@ fn deliver_unstacking_fault_on_the_full_system() {
     sys.scs0.push_active(11);
     {
         let s = arm_mut(&mut sys);
-        s.reg.set_mode(essiun_rp2350::cpu::ExecMode::Handler);
+        s.reg.set_mode(mimop_rp2350::cpu::ExecMode::Handler);
         s.reg.exception_number = 11;
         s.reg.set_lr(EXC_RETURN_THREAD_MSP);
         s.reg.set_sp_main(0x3000_0000);
@@ -478,7 +478,7 @@ fn stack_in_space_silicon_answers_halts_instead_of_stkerr_or_unstkerr() {
     sys.scs0.push_active(11);
     {
         let s = arm_mut(&mut sys);
-        s.reg.set_mode(essiun_rp2350::cpu::ExecMode::Handler);
+        s.reg.set_mode(mimop_rp2350::cpu::ExecMode::Handler);
         s.reg.exception_number = 11;
         s.reg.set_lr(EXC_RETURN_THREAD_MSP);
         s.reg.set_sp_main(0x1070_0000); // XIP beyond the flash image

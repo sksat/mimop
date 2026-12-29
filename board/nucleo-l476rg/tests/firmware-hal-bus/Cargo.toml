@@ -1,5 +1,5 @@
 [package]
-name = "essiun-test-fw-l476-hal-bus"
+name = "mimop-test-fw-l476-hal-bus"
 version = "0.1.0"
 edition = "2021"
 publish = false

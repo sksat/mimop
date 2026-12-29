@@ -1,7 +1,7 @@
 //! RP2350 IO_QSPI register block.
 
 use super::reg_spec::{self, RegSpec};
-use essiun_rp_common::write_kind::WriteKind;
+use mimop_rp_common::write_kind::WriteKind;
 
 pub const BASE: u32 = 0x4003_0000;
 
@@ -171,7 +171,7 @@ const IO_QSPI_SPECS: &[RegSpec] = &[
 
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct IoQspi {
-    #[serde(with = "essiun_core::state::array")]
+    #[serde(with = "mimop_core::state::array")]
     regs: [u32; 0x240 / 4],
 }
 

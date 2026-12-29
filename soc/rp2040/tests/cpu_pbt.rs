@@ -18,7 +18,7 @@ use proptest::prelude::*;
 
 mod decoder {
     use super::*;
-    use essiun_rp2040::cpu::decode::{DecodedInsn, decode, is_32bit_prefix};
+    use mimop_rp2040::cpu::decode::{DecodedInsn, decode, is_32bit_prefix};
 
     proptest! {
         #[test]
@@ -61,7 +61,7 @@ mod decoder {
 
 mod hw_divider {
     use super::*;
-    use essiun_rp2040::sio::Sio;
+    use mimop_rp2040::sio::Sio;
 
     proptest! {
         #[test]

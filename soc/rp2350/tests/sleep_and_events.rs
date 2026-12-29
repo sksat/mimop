@@ -1,8 +1,8 @@
-use essiun_core::state::SaveState;
-use essiun_core::time::Tick;
-use essiun_rp2350::leniency::Leniency;
-use essiun_rp2350::scs::scr::{SEVONPEND, SLEEPDEEP, SLEEPONEXIT};
-use essiun_rp2350::system::{CpuCore, Rp2350System};
+use mimop_core::state::SaveState;
+use mimop_core::time::Tick;
+use mimop_rp2350::leniency::Leniency;
+use mimop_rp2350::scs::scr::{SEVONPEND, SLEEPDEEP, SLEEPONEXIT};
+use mimop_rp2350::system::{CpuCore, Rp2350System};
 
 const WFE: u16 = 0xbf20;
 const SCR: u32 = 0xd10;
@@ -27,7 +27,7 @@ fn machine(core: usize, program: &[u16]) -> Rp2350System {
     s
 }
 
-fn nvic(s: &mut Rp2350System, core: usize) -> &mut essiun_rp2350::nvic::Nvic {
+fn nvic(s: &mut Rp2350System, core: usize) -> &mut mimop_rp2350::nvic::Nvic {
     if core == 0 {
         &mut s.nvic0
     } else {
@@ -154,7 +154,7 @@ fn restore_preserves_unconsumed_edges() {
     assert!(restored.event_register(0) && restored.event_register(1));
 }
 
-fn cpu(s: &mut Rp2350System, core: usize) -> &mut essiun_rp2350::cpu::CpuState {
+fn cpu(s: &mut Rp2350System, core: usize) -> &mut mimop_rp2350::cpu::CpuState {
     let CpuCore::Arm(cpu) = (if core == 0 {
         &mut s.core0
     } else {
@@ -165,7 +165,7 @@ fn cpu(s: &mut Rp2350System, core: usize) -> &mut essiun_rp2350::cpu::CpuState {
     cpu
 }
 
-fn scs(s: &mut Rp2350System, core: usize) -> &mut essiun_rp2350::scs::Scs {
+fn scs(s: &mut Rp2350System, core: usize) -> &mut mimop_rp2350::scs::Scs {
     if core == 0 { &mut s.scs0 } else { &mut s.scs1 }
 }
 
@@ -287,7 +287,7 @@ fn timer_alarm_between_cpsid_and_cpsie_requires_sevonpend() {
 
 #[test]
 fn sleeponexit_until_third_systick() {
-    use essiun_rp2350::systick::{SYST_CSR, SYST_RVR, csr};
+    use mimop_rp2350::systick::{SYST_CSR, SYST_RVR, csr};
     for core in 0..2 {
         let mut s = irq_machine(core, &[0x6001, 0x3501, 0xe7fd]);
         let reg = &mut cpu(&mut s, core).reg;
@@ -377,7 +377,7 @@ fn sleeponexit_pending_irq_wakes_on_return_even_with_primask() {
 
 #[test]
 fn debugger_reservation_loss_wakes_only_wfe() {
-    use essiun_core::rtt_poller::RttMemory;
+    use mimop_core::rtt_poller::RttMemory;
     for sleep in [WFE, 0xbf30] {
         let mut s = machine(0, &[0xe850, 0x1f00, sleep, 0xe7fe]);
         cpu(&mut s, 0).reg.r[0] = 0x2000_4000;
@@ -427,7 +427,7 @@ fn deep_sleeponexit_requires_sleep_entry() {
 
 #[test]
 fn restore_and_fork_across_timer_wake() {
-    const WAKE: u64 = essiun_rp2350::timer::SYS_CLK_HZ / 1_000_000;
+    const WAKE: u64 = mimop_rp2350::timer::SYS_CLK_HZ / 1_000_000;
     for core in 0..2 {
         for on_exit in [false, true] {
             let mut s = if on_exit {

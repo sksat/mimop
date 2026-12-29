@@ -4,10 +4,10 @@
 //! The SDK pops a reply after every word of `0, 0, 1, VTOR, SP, ENTRY` and
 //! advances only when the reply equals the word, ENTRY included, so core 0
 //! returns from the launch only if the emulated boot ROM echoes all six
-//! (`essiun_rp2040::multicore`). The firmware first pushes a stale word to
+//! (`mimop_rp2040::multicore`). The firmware first pushes a stale word to
 //! exercise the ROM's restart reply (0) and the SDK's drain-before-0.
 
-use essiun_rp2040::system::Rp2040System;
+use mimop_rp2040::system::Rp2040System;
 
 const MARK: u32 = 0x2001_0000;
 const RESULT: u32 = 0x2003_FF00;
@@ -19,9 +19,9 @@ fn mem(sys: &Rp2040System, addr: u32) -> u32 {
 
 #[test]
 fn pico_sdk_multicore_launch_core1_raw_launches_core1_and_returns() {
-    let Some(elf) = essiun_testkit::firmware::build_pico_sdk_mc_launch(
+    let Some(elf) = mimop_testkit::firmware::build_pico_sdk_mc_launch(
         env!("CARGO_MANIFEST_DIR"),
-        essiun_testkit::firmware::PicoSdkPlatform::Rp2040,
+        mimop_testkit::firmware::PicoSdkPlatform::Rp2040,
     ) else {
         return;
     };

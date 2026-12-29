@@ -174,7 +174,7 @@ fn direct_mask_write_reaches_nvic_before_first_batch_window() {
         assert_eq!(sys.irq_lines[0] & (1u64 << 33), 0);
         assert_ne!(sys.periph.uart0.read(0x03c) & (1 << 5), 0);
         sys.periph.uart0.write(0x038, 1 << 5);
-        let end = essiun_core::time::Tick(sys.current_tick().0 + 1);
+        let end = mimop_core::time::Tick(sys.current_tick().0 + 1);
         if batched {
             sys.run_until(end);
         } else {

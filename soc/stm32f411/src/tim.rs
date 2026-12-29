@@ -1,8 +1,8 @@
-//! Timer IP engine lives in `essiun_st_ip::tim`; this module holds F411 instance data.
+//! Timer IP engine lives in `mimop_st_ip::tim`; this module holds F411 instance data.
 use crate::memory_map as map;
-pub use essiun_st_ip::tim::*;
+pub use mimop_st_ip::tim::*;
 
-pub type Tim = essiun_st_ip::tim::Tim<TimId>;
+pub type Tim = mimop_st_ip::tim::Tim<TimId>;
 
 // F411 instance data.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]

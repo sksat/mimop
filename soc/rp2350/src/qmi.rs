@@ -3,9 +3,9 @@
 //! The flat XIP array is exposed only when the configured transaction is
 //! equivalent to a read of that array for every address and protocol state.
 
-use essiun_peripheral_ip::spi_nor::{LineLevel, LineLevels, SpiNor};
-use essiun_rp_common::bus::SimpleBus;
-use essiun_rp_common::memory::FlatMemory;
+use mimop_peripheral_ip::spi_nor::{LineLevel, LineLevels, SpiNor};
+use mimop_rp_common::bus::SimpleBus;
+use mimop_rp_common::memory::FlatMemory;
 use std::collections::VecDeque;
 
 pub const BASE: u32 = 0x400d_0000;
@@ -815,7 +815,7 @@ mod tests {
     #[test]
     fn unvalidated_format_parks_xip_until_plain_mode_returns() {
         let mut q = Qmi::default();
-        let mut bus = essiun_rp_common::bus::SimpleBus::with_map(&crate::system::RP2350_MEMORY_MAP);
+        let mut bus = mimop_rp_common::bus::SimpleBus::with_map(&crate::system::RP2350_MEMORY_MAP);
         bus.xip_mut().load(0x1000_0000, &[0x42]);
         q.write_mapped(&mut bus, 0x14, 0xa0ff, LineLevels::default());
         assert_eq!(q.read_path(), ReadPath::Slow);
@@ -829,7 +829,7 @@ mod tests {
     #[test]
     fn controller_reset_restores_plain_xip_storage() {
         let mut q = Qmi::with_capacity(4 * 1024 * 1024);
-        let mut bus = essiun_rp_common::bus::SimpleBus::with_map(&crate::system::RP2350_MEMORY_MAP);
+        let mut bus = mimop_rp_common::bus::SimpleBus::with_map(&crate::system::RP2350_MEMORY_MAP);
         q.write_mapped(&mut bus, 0x14, 0xff, LineLevels::default());
         assert_eq!(q.read_path(), ReadPath::Slow);
         assert_eq!(bus.xip().size(), 0);

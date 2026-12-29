@@ -1,9 +1,9 @@
 #![cfg(feature = "ts")]
-use essiun_scenario::ts::compile;
+use mimop_scenario::ts::compile;
 
 #[test]
 fn strips_types_and_keeps_default_entry() {
-    let source = r#"import type { Scenario } from 'essiun-scenario';
+    let source = r#"import type { Scenario } from 'mimop-scenario';
 interface X { n: number }; type Y = X;
 export default async function (s: Scenario<'pico'>) { const f = <T>(v: T) => v; const x = f(1 as number) satisfies number; return x!; }"#;
     let js = compile(source, "test.ts").unwrap().js;
@@ -34,7 +34,7 @@ fn syntax_error_has_source_position() {
 }
 #[test]
 fn elides_type_only_bindings_and_accepts_arrow() {
-    let js=compile("import { Scenario } from 'essiun-scenario'; export default async (s: Scenario<'pico'>) => { return 1; };", "arrow.ts").unwrap().js;
+    let js=compile("import { Scenario } from 'mimop-scenario'; export default async (s: Scenario<'pico'>) => { return 1; };", "arrow.ts").unwrap().js;
     assert!(!js.contains("import"), "{js}");
     assert!(js.contains("__scenario_main"));
 }

@@ -1,6 +1,6 @@
 //! Frame-level SPI peers. Values use wire order, most significant bit first.
 use crate::spi_nor::{LineLevels, SpiNor};
-use essiun_core::state::{RestoreState, StateError};
+use mimop_core::state::{RestoreState, StateError};
 use serde::{Deserialize, Serialize};
 
 pub trait SpiDevice {
@@ -409,7 +409,7 @@ mod tests {
 #[cfg(test)]
 mod restore_tests {
     use super::*;
-    use essiun_core::state::RestoreState;
+    use mimop_core::state::RestoreState;
 
     #[test]
     fn selection_and_storage_must_match() {

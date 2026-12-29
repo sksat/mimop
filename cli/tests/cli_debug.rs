@@ -55,8 +55,8 @@ fn debug_elf(load_addr: u32, extra: &[(u32, &[u8])]) -> Vec<u8> {
     elf
 }
 
-fn write_elf(load_addr: u32) -> (essiun_testkit::scratch::ScratchDir, PathBuf) {
-    let dir = essiun_testkit::scratch::ScratchDir::new("cli-debug");
+fn write_elf(load_addr: u32) -> (mimop_testkit::scratch::ScratchDir, PathBuf) {
+    let dir = mimop_testkit::scratch::ScratchDir::new("cli-debug");
     let path = dir.join("loop.elf");
     std::fs::write(&path, debug_elf(load_addr, &[])).unwrap();
     (dir, path)
@@ -72,7 +72,7 @@ fn rtt_capabilities() {
         ("arduino-uno", FLASH),
     ] {
         let (_dir, path) = write_elf(addr);
-        let result = Command::new(env!("CARGO_BIN_EXE_essiun"))
+        let result = Command::new(env!("CARGO_BIN_EXE_mimop"))
             .arg("run")
             .arg(&path)
             .args(["--rtt", "--board", board, "--steps", "2"])
@@ -104,10 +104,10 @@ fn rtt_output() {
         }
         block.extend(message);
         block.resize(48 + 32, 0);
-        let dir = essiun_testkit::scratch::ScratchDir::new("cli-rtt");
+        let dir = mimop_testkit::scratch::ScratchDir::new("cli-rtt");
         let path = dir.join("rtt.elf");
         std::fs::write(&path, debug_elf(code, &[(ram, &block)])).unwrap();
-        let out = Command::new(env!("CARGO_BIN_EXE_essiun"))
+        let out = Command::new(env!("CARGO_BIN_EXE_mimop"))
             .arg("run")
             .arg(path)
             .args(["--rtt", "--board", board, "--timeout", "10000"])
@@ -137,7 +137,7 @@ fn stm32_gdb() {
     }
 }
 fn exercise_rsp(mut conn: std::net::TcpStream, board: &str) {
-    use essiun_gdb::{ArmV6M, ArmV7EMFpu, ArmV7M, CortexMProfile};
+    use mimop_gdb::{ArmV6M, ArmV7EMFpu, ArmV7M, CortexMProfile};
     use std::io::{Read, Write};
     conn.set_read_timeout(Some(std::time::Duration::from_secs(5)))
         .unwrap();
@@ -250,7 +250,7 @@ fn check_gdb(board: &str) {
         process::Stdio,
     };
     let (_dir, path) = write_elf(FLASH);
-    let mut server = Command::new(env!("CARGO_BIN_EXE_essiun"))
+    let mut server = Command::new(env!("CARGO_BIN_EXE_mimop"))
         .arg("run")
         .arg(path)
         .args(["--board", board, "--gdb", "0", "--verbose"])
@@ -281,7 +281,7 @@ fn check_gdb(board: &str) {
 #[test]
 fn unsupported_gdb_lists_boards() {
     let (_dir, path) = write_elf(0x20000100);
-    let result = Command::new(env!("CARGO_BIN_EXE_essiun"))
+    let result = Command::new(env!("CARGO_BIN_EXE_mimop"))
         .arg("run")
         .arg(path)
         .args(["--board", "pico2", "--gdb", "0"])
@@ -316,7 +316,7 @@ fn check_bmp(board: &str, chip: &str) {
         &["info"][..],
         &["read", "--chip", chip, "b32", "0xe000ed00", "1"],
     ] {
-        let mut server = Command::new(env!("CARGO_BIN_EXE_essiun"))
+        let mut server = Command::new(env!("CARGO_BIN_EXE_mimop"))
             .arg("run")
             .arg(&path)
             .args(["--board", board, "--bmp", "0", "--verbose"])

@@ -1,6 +1,6 @@
-use essiun_core::time::Tick;
+use mimop_core::time::Tick;
 
-use essiun_stm32h743::system::Stm32h743System;
+use mimop_stm32h743::system::Stm32h743System;
 
 fn machine(program: &[u16]) -> Stm32h743System {
     let mut s = Stm32h743System::new(None);

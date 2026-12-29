@@ -6,7 +6,7 @@
 //!
 //! * Toolchain **absent** (a required binary is not on `PATH`, or a
 //!   required multilib is not installed) → `None` locally; with
-//!   `ESSIUN_REQUIRE_FIRMWARE=1`, the shared toolchain helper panics.
+//!   `MIMOP_REQUIRE_FIRMWARE=1`, the shared toolchain helper panics.
 //! * Toolchain **present but the build fails** (compile, assemble or link
 //!   error) → **panic** with the failing command and the tool's stderr. A
 //!   broken firmware source must fail the test, never silently pass as a
@@ -264,7 +264,7 @@ pub const PICO_SDK_HELLO_TIMER_PREFIX: &[u8] = b"Hello Timer!\r\n";
 /// later test binaries can reuse it. Builds are locked across test processes;
 /// later calls reuse CMake's incremental build. Missing or incompatible SDK
 /// or toolchain returns `None` locally, or panics with
-/// `ESSIUN_REQUIRE_FIRMWARE=1`. A build failure always panics.
+/// `MIMOP_REQUIRE_FIRMWARE=1`. A build failure always panics.
 pub fn build_pico_sdk_rp2350(manifest_dir: &str) -> Option<SdkElfs> {
     build_pico_sdk_examples(manifest_dir, false)
 }
@@ -306,7 +306,7 @@ fn build_pico_sdk_examples(manifest_dir: &str, rp2040: bool) -> Option<SdkElfs> 
     dir.hash(&mut hasher);
     let platform = if rp2040 { "rp2040" } else { "rp2350" };
     let out = std::env::temp_dir().join(format!(
-        "essiun-pico-sdk-{platform}-{:016x}",
+        "mimop-pico-sdk-{platform}-{:016x}",
         hasher.finish()
     ));
     std::fs::create_dir_all(&out).unwrap();
@@ -357,7 +357,7 @@ fn build_pico_sdk_examples(manifest_dir: &str, rp2040: bool) -> Option<SdkElfs> 
                 .env("PICO_SDK_PATH", &sdk),
         );
     }
-    let jobs = std::env::var("ESSIUN_FW_JOBS").unwrap_or_else(|_| "3".into());
+    let jobs = std::env::var("MIMOP_FW_JOBS").unwrap_or_else(|_| "3".into());
     run_step(
         // A rebuild can re-run CMake's configure step (sources changed since
         // the cached build), and CMakeLists.txt reads PICO_SDK_PATH from the
@@ -464,7 +464,7 @@ mod sdk_version_tests {
 
     #[test]
     fn missing_sdk_is_unavailable() {
-        assert!(pico_sdk_version_error(Path::new("/nonexistent/essiun-pico-sdk")).is_some());
+        assert!(pico_sdk_version_error(Path::new("/nonexistent/mimop-pico-sdk")).is_some());
     }
 
     #[test]
@@ -1615,7 +1615,7 @@ pub fn build_pio_hex(manifest_dir: &str, env_name: &str) -> Option<Vec<u8>> {
     let pio_dir = dir.join(".pio");
     std::fs::create_dir_all(&pio_dir)
         .unwrap_or_else(|e| panic!("cannot create {}: {e}", pio_dir.display()));
-    let lock_path = pio_dir.join("essiun-build.lock");
+    let lock_path = pio_dir.join("mimop-build.lock");
     let lock = std::fs::OpenOptions::new()
         .create(true)
         .truncate(false)
@@ -2172,7 +2172,7 @@ pub fn build_h743_hal_eth(manifest_dir: &str) -> Option<Vec<u8>> {
 pub fn build_h753_embassy_crypto(manifest_dir: &str) -> Option<Vec<u8>> {
     Some(read_elf(
         &build_h743_bins(manifest_dir, "firmware-embassy-crypto")?
-            .join("essiun-test-fw-h753-embassy-crypto"),
+            .join("mimop-test-fw-h753-embassy-crypto"),
     ))
 }
 
@@ -2387,7 +2387,7 @@ pub fn assert_i2c_scan(text: &str, addresses: &[u8]) {
     assert_eq!(text, expected);
 }
 
-pub fn replay_rtt_text<B: essiun_core::board::BoardSystem + essiun_core::state::SaveState>(
+pub fn replay_rtt_text<B: mimop_core::board::BoardSystem + mimop_core::state::SaveState>(
     board: &mut B,
     end: u64,
 ) -> String {
@@ -2399,8 +2399,8 @@ pub fn replay_rtt_text<B: essiun_core::board::BoardSystem + essiun_core::state::
     batched
 }
 
-fn run_rtt_text(board: &mut impl essiun_core::board::BoardSystem, end: u64, step: bool) -> String {
-    use essiun_core::{
+fn run_rtt_text(board: &mut impl mimop_core::board::BoardSystem, end: u64, step: bool) -> String {
+    use mimop_core::{
         rtt_poller::{RttPoller, RttPollerConfig},
         time::Tick,
     };

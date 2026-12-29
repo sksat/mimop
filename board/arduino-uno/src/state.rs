@@ -1,7 +1,7 @@
 //! Version 1 Arduino UNO board state.
 use crate::ArduinoUnoSystem;
-use essiun_atmega328p::{state::Atmega328pStateV1, system::Atmega328pSystem};
-use essiun_core::{
+use mimop_atmega328p::{state::Atmega328pStateV1, system::Atmega328pSystem};
+use mimop_core::{
     board_io::GpioDrive,
     state::{SaveState, StateCodec, StateError, decode_state, encode_state_with},
 };
@@ -27,7 +27,7 @@ impl SaveState for ArduinoUnoSystem {
             host_adc,
         } = self;
         encode_state_with(
-            essiun_core::state::StateMeta {
+            mimop_core::state::StateMeta {
                 id: BOARD_ID,
                 variant: &[],
                 schema_version: SCHEMA_VERSION,
@@ -73,7 +73,7 @@ impl ArduinoUnoSystem {
 #[cfg(test)]
 mod policy_tests {
     use super::*;
-    use essiun_core::board::{BoardSystem, MmioPolicy};
+    use mimop_core::board::{BoardSystem, MmioPolicy};
 
     #[test]
     fn policy_is_host_setting_outside_state_payload() {
@@ -94,7 +94,7 @@ mod policy_tests {
 #[cfg(test)]
 mod format_tests {
     use super::*;
-    use essiun_core::state::{firmware_fingerprint, state_payload_bytes};
+    use mimop_core::state::{firmware_fingerprint, state_payload_bytes};
 
     #[test]
     fn default_payload_hash() {
@@ -115,7 +115,7 @@ mod format_tests {
         let mut source = ArduinoUnoSystem::new();
         source.set_firmware_fingerprint(Some([7; 32]));
         let bytes = source.save_state().unwrap();
-        let header = essiun_core::state::peek_state_header(&bytes).unwrap();
+        let header = mimop_core::state::peek_state_header(&bytes).unwrap();
         assert_eq!(header.firmware_fingerprint, Some([7; 32]));
         let mut restored = ArduinoUnoSystem::new();
         restored.restore_state(&bytes).unwrap();

@@ -1,9 +1,9 @@
-use essiun_core::board_io::BoardInput;
-use essiun_core::fault::Fault;
-use essiun_core::time::Tick;
-use essiun_rp_common::write_kind::WriteKind;
-use essiun_rp_pico2::Pico2System;
-use essiun_rp2350::system::CpuCore;
+use mimop_core::board_io::BoardInput;
+use mimop_core::fault::Fault;
+use mimop_core::time::Tick;
+use mimop_rp_common::write_kind::WriteKind;
+use mimop_rp_pico2::Pico2System;
+use mimop_rp2350::system::CpuCore;
 
 fn arm_pc(board: &Pico2System, core: usize) -> (u32, u32) {
     let state = if core == 0 {
@@ -19,8 +19,7 @@ fn arm_pc(board: &Pico2System, core: usize) -> (u32, u32) {
 
 #[test]
 fn selected_watchdog_domains_restart_cores_and_retain_sram() {
-    let Some(elf) =
-        essiun_testkit::firmware::build_m33_asm(env!("CARGO_MANIFEST_DIR"), "blink_sio")
+    let Some(elf) = mimop_testkit::firmware::build_m33_asm(env!("CARGO_MANIFEST_DIR"), "blink_sio")
     else {
         return;
     };

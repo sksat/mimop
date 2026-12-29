@@ -1,5 +1,5 @@
-use essiun_core::time::Tick;
-use essiun_rp2040::system::Rp2040System;
+use mimop_core::time::Tick;
+use mimop_rp2040::system::Rp2040System;
 
 fn run_firmware(elf: &[u8], batched: bool) -> (Vec<u8>, u64, u32, u32, u64) {
     let mut sys = Rp2040System::new();
@@ -45,10 +45,9 @@ fn run_firmware(elf: &[u8], batched: bool) -> (Vec<u8>, u64, u32, u32, u64) {
 
 #[test]
 fn watchdog_reboot_firmware_matches_step_and_batch() {
-    let Some(elf) =
-        essiun_testkit::firmware::build_c(env!("CARGO_MANIFEST_DIR"), "watchdog_reboot")
+    let Some(elf) = mimop_testkit::firmware::build_c(env!("CARGO_MANIFEST_DIR"), "watchdog_reboot")
     else {
-        essiun_testkit::toolchain::require_toolchain_or_skip("arm-none-eabi-gcc not available");
+        mimop_testkit::toolchain::require_toolchain_or_skip("arm-none-eabi-gcc not available");
         return;
     };
     let stepped = run_firmware(&elf, false);

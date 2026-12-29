@@ -1,8 +1,8 @@
 mod common;
 use common::{pico, uno};
-use essiun_scenario::report::FailureKind;
-use essiun_scenario::rust_api::{gpio, ticks};
-use essiun_scenario::{RunConfig, run};
+use mimop_scenario::report::FailureKind;
+use mimop_scenario::rust_api::{gpio, ticks};
+use mimop_scenario::{RunConfig, run};
 
 #[test]
 fn pico_mirrors_input_and_is_deterministic() {
@@ -33,7 +33,7 @@ fn pico_mirrors_input_and_is_deterministic() {
 
 #[test]
 fn rust_wait_validates_soc_pin_range() {
-    let mut board = essiun_rp_pico2::Pico2System::new();
+    let mut board = mimop_rp_pico2::Pico2System::new();
     let observed = run(
         &mut board,
         RunConfig {
@@ -48,7 +48,7 @@ fn rust_wait_validates_soc_pin_range() {
     );
     assert!(observed.passed, "{observed}");
 
-    let mut board = essiun_rp_pico2::Pico2System::new();
+    let mut board = mimop_rp_pico2::Pico2System::new();
     let invalid = run(
         &mut board,
         RunConfig {
@@ -63,7 +63,7 @@ fn rust_wait_validates_soc_pin_range() {
     );
     assert!(invalid.failure.as_ref().unwrap().message.contains("pin 48"));
 
-    let mut board = essiun_rp_pico2::Pico2System::new();
+    let mut board = mimop_rp_pico2::Pico2System::new();
     let counter = run(
         &mut board,
         RunConfig {
@@ -80,7 +80,7 @@ fn rust_wait_validates_soc_pin_range() {
         FailureKind::ScriptError
     );
 
-    let mut board = essiun_rp_pico2::Pico2System::new();
+    let mut board = mimop_rp_pico2::Pico2System::new();
     let monitor = run(
         &mut board,
         RunConfig {
@@ -140,7 +140,7 @@ fn spawned_task_keeps_the_run_alive() {
 }
 #[test]
 fn spawned_rejection_fails_fast() {
-    use essiun_scenario::report::{Failure, FailureKind};
+    use mimop_scenario::report::{Failure, FailureKind};
     let mut board = pico();
     let outcome = run(
         &mut board,
@@ -165,7 +165,7 @@ fn spawned_rejection_fails_fast() {
 }
 #[test]
 fn stalled_and_run_limit_are_distinct() {
-    use essiun_scenario::report::FailureKind;
+    use mimop_scenario::report::FailureKind;
     let mut board = pico();
     let stalled = run(
         &mut board,

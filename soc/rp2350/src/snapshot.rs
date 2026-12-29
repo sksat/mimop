@@ -1,6 +1,6 @@
 //! Point-in-time system state capture for test debugging (Phase R-2).
 //!
-//! Mirrors `essiun_rp2040::snapshot` but extends the CPU snapshot to
+//! Mirrors `mimop_rp2040::snapshot` but extends the CPU snapshot to
 //! ARMv8-M (Cortex-M33):
 //! - dual stack pointers (MSP / PSP) — already in `Registers`
 //! - full xPSR encoding (APSR + IPSR + EPSR), including Q, GE, T, ITSTATE
@@ -18,10 +18,10 @@
 //! captured — the structure is shaped so those fields can be added
 //! incrementally without breaking call sites.
 
-use essiun_core::time::Tick;
-use essiun_rp_common::dma::DmaChannelSnapshot;
-use essiun_rp_common::gpio::GpioState;
-use essiun_rp_common::pio::block::{PioBlock, PioSmSnapshot};
+use mimop_core::time::Tick;
+use mimop_rp_common::dma::DmaChannelSnapshot;
+use mimop_rp_common::gpio::GpioState;
+use mimop_rp_common::pio::block::{PioBlock, PioSmSnapshot};
 
 use crate::cpu::state::{Apsr, CpuState, ExecMode, Registers};
 use crate::system::{CpuCore, Rp2350System};
@@ -204,7 +204,7 @@ pub struct DmaSnapshot {
     /// The last completed bus write affects E5 abort and E8 zero-count chains.
     pub last_writer: Option<u8>,
     /// Pending DMA phases affect completion and retrigger timing.
-    pub settle: essiun_rp_common::dma::DmaSettleState,
+    pub settle: mimop_rp_common::dma::DmaSettleState,
 }
 
 /// Per-PIO-block snapshot used inside [`PioSnapshot`].
@@ -561,7 +561,7 @@ impl SnapshotRecorder {
         let probes: Vec<(u32, Option<u32>)> = probe_addrs
             .iter()
             .map(|&addr| {
-                let lo = sys.read_memory_u64(addr as u64, essiun_core::assert_dsl::MemWidth::U32);
+                let lo = sys.read_memory_u64(addr as u64, mimop_core::assert_dsl::MemWidth::U32);
                 (addr, lo.map(|v| v as u32))
             })
             .collect();
@@ -1273,8 +1273,8 @@ mod tests {
 
     #[test]
     fn snapshot_captures_variant_errata_and_pending_dma_state() {
-        use essiun_rp_common::errata::{Package, Rp2350Stepping, Stepping};
-        use essiun_rp_common::write_kind::WriteKind;
+        use mimop_rp_common::errata::{Package, Rp2350Stepping, Stepping};
+        use mimop_rp_common::write_kind::WriteKind;
 
         let variant =
             crate::errata::ChipVariant::new(Stepping::Rp2350(Rp2350Stepping::A2), Package::Qfn60)
@@ -1313,7 +1313,7 @@ mod tests {
 
     #[test]
     fn dma_snapshot_captures_channel_addr_writes() {
-        use essiun_rp_common::write_kind::WriteKind;
+        use mimop_rp_common::write_kind::WriteKind;
 
         let mut sys = Rp2350System::new();
         // Channel 0: program READ_ADDR/WRITE_ADDR/TRANS_COUNT via the
@@ -1353,7 +1353,7 @@ mod tests {
 
     #[test]
     fn dma_snapshot_captures_busy_after_trigger() {
-        use essiun_rp_common::write_kind::WriteKind;
+        use mimop_rp_common::write_kind::WriteKind;
 
         let mut sys = Rp2350System::new();
         // Program ch0 then trigger via CTRL_TRIG. TREQ_SEL=0x3F (unpaced),
@@ -1381,7 +1381,7 @@ mod tests {
 
     #[test]
     fn dma_snapshot_captures_intr_and_ints() {
-        use essiun_rp_common::write_kind::WriteKind;
+        use mimop_rp_common::write_kind::WriteKind;
 
         let mut sys = Rp2350System::new();
         // Single-step a channel to completion so INTR sets bit 0.
@@ -1443,8 +1443,8 @@ mod tests {
 
     #[test]
     fn pio_snapshot_captures_sm_enable_and_pc() {
-        use essiun_core::time::Tick;
-        use essiun_rp_common::write_kind::WriteKind;
+        use mimop_core::time::Tick;
+        use mimop_rp_common::write_kind::WriteKind;
 
         let mut sys = Rp2350System::new();
         // Move SM0's PC to a known value via wrap_bottom (forces PC=4 on
@@ -1483,8 +1483,8 @@ mod tests {
 
     #[test]
     fn pio_snapshot_clkdiv_round_trip() {
-        use essiun_core::time::Tick;
-        use essiun_rp_common::write_kind::WriteKind;
+        use mimop_core::time::Tick;
+        use mimop_rp_common::write_kind::WriteKind;
 
         let mut sys = Rp2350System::new();
         // SM0_CLKDIV at offset 0xC8: int=125, frac=0x40.
@@ -1522,7 +1522,7 @@ mod tests {
 
     #[test]
     fn dma_snapshot_json_round_trips_ch0_after_write() {
-        use essiun_rp_common::write_kind::WriteKind;
+        use mimop_rp_common::write_kind::WriteKind;
         let mut sys = Rp2350System::new();
         sys.dma.write_reg(0x00, 0xDEAD_BEEF, WriteKind::Normal); // ch0 READ_ADDR
         sys.dma.write_reg(0x04, 0x2000_0200, WriteKind::Normal); // ch0 WRITE_ADDR
@@ -1555,7 +1555,7 @@ mod tests {
 
     #[test]
     fn pio_snapshot_json_reflects_pc_and_enable() {
-        use essiun_core::time::Tick;
+        use mimop_core::time::Tick;
         let mut sys = Rp2350System::new();
         sys.periph.pio0.sm[1].pc = 7;
         sys.periph.pio0.set_ctrl(0b0010, Tick(0));
@@ -1662,7 +1662,7 @@ mod tests {
 
     #[test]
     fn dma_pio_snapshots_advance_over_time() {
-        use essiun_rp_common::write_kind::WriteKind;
+        use mimop_rp_common::write_kind::WriteKind;
 
         let mut sys = Rp2350System::new();
         // Program ch0 with 3 unpaced word transfers, then step DMA twice

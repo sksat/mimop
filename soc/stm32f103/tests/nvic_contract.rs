@@ -1,6 +1,6 @@
 mod common;
 
-use essiun_stm32f103::{gpio::PortId, memory_map as m};
+use mimop_stm32f103::{gpio::PortId, memory_map as m};
 
 #[test]
 fn medium_density_vectors() {
@@ -47,7 +47,7 @@ fn exti0_and_usart1_enter_and_return() {
 
 #[test]
 fn rcc_ready_and_flash_error_lines() {
-    use essiun_stm32f103::{flash_interface as flash, rcc};
+    use mimop_stm32f103::{flash_interface as flash, rcc};
     let mut s = common::program(&[0xe7fe]);
     s.cpu_write32(0xe000_e100, 1 << 5).unwrap();
     s.cpu_write32(m::RCC_BASE + rcc::reg::CIR, 1 << 8).unwrap();
@@ -68,6 +68,6 @@ fn rcc_ready_and_flash_error_lines() {
     s.cpu_write32(0xe000_e100, 1 << 4).unwrap();
     s.cpu_mut().r[1] = m::FLASH_BASE;
     s.bus_mut().load_flash(0x100, &0x6008u16.to_le_bytes());
-    s.run_until(essiun_core::time::Tick(4));
+    s.run_until(mimop_core::time::Tick(4));
     assert_eq!(s.cpu().exception_number, 20);
 }

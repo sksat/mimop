@@ -1,10 +1,10 @@
 use crate::PinWiring;
 use crate::{Mb1364, Model};
-use essiun_core::{
+use mimop_core::{
     board_io::GpioDrive,
     state::{SaveState, StateCodec, StateError, decode_state, encode_state_with},
 };
-use essiun_stm32h743::{state::Stm32h743State, system::Stm32h743System};
+use mimop_stm32h743::{state::Stm32h743State, system::Stm32h743System};
 
 const SCHEMA_VERSION: u32 = 12;
 
@@ -21,9 +21,9 @@ struct Mb1364State {
 impl<M: Model> SaveState for Mb1364<M> {
     fn save_state_with(&self, codec: StateCodec) -> Result<Vec<u8>, StateError> {
         encode_state_with(
-            essiun_core::state::StateMeta {
+            mimop_core::state::StateMeta {
                 id: M::BOARD_ID,
-                variant: &essiun_core::state::variant_bytes(&M::PART)?,
+                variant: &mimop_core::state::variant_bytes(&M::PART)?,
                 schema_version: SCHEMA_VERSION,
                 firmware_fingerprint: self.firmware_fingerprint,
             },
@@ -41,14 +41,14 @@ impl<M: Model> SaveState for Mb1364<M> {
     fn restore_state(&mut self, bytes: &[u8]) -> Result<(), StateError> {
         let (header, state): (_, Mb1364State) = decode_state(bytes, M::BOARD_ID, SCHEMA_VERSION)?;
         if state.soc.part() != M::PART
-            || header.variant != essiun_core::state::variant_bytes(&M::PART)?
+            || header.variant != mimop_core::state::variant_bytes(&M::PART)?
         {
             return Err(StateError::InvalidState(format!(
                 "STM32 part mismatch for {}",
                 M::BOARD_ID
             )));
         }
-        if state.soc.package() != essiun_stm32h743::Package::Lqfp144 {
+        if state.soc.package() != mimop_stm32h743::Package::Lqfp144 {
             return Err(StateError::InvalidState("Nucleo package mismatch".into()));
         }
         if !matches!(state.soc.hse_hz(), None | Some(crate::HSE_HZ)) {
@@ -88,7 +88,7 @@ impl<M: Model> Mb1364<M> {
 
 #[test]
 fn rejects_tfbga240() {
-    use essiun_stm32h743::{Config, Package, Part};
+    use mimop_stm32h743::{Config, Package, Part};
     let mut board = crate::NucleoH753ziSystem::new();
     board.system = Stm32h743System::with_config(Config {
         part: Part::H753,

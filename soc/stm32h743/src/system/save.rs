@@ -1,8 +1,8 @@
 use super::*;
 impl Stm32h743System {
     /// Capture state at a public execution boundary.
-    pub fn to_state(&self) -> Result<crate::state::Stm32h743State, essiun_core::state::StateError> {
-        use essiun_core::state::StateError;
+    pub fn to_state(&self) -> Result<crate::state::Stm32h743State, mimop_core::state::StateError> {
+        use mimop_core::state::StateError;
         let Self {
             _run_loop: _, // alignment marker
             cpu,
@@ -47,8 +47,8 @@ impl Stm32h743System {
     /// Validate architectural state before replacing the live machine.
     pub fn from_state(
         mut state: crate::state::Stm32h743State,
-    ) -> Result<Self, essiun_core::state::StateError> {
-        use essiun_core::state::RestoreState;
+    ) -> Result<Self, mimop_core::state::StateError> {
+        use mimop_core::state::RestoreState;
         state.validate_restored()?;
         state.rebuild_caches();
         let part = state.part();
@@ -71,26 +71,26 @@ impl Stm32h743System {
         system.sleep = state.sleep;
         system.op_limit_policy = state.op_limit_policy;
         system.op_limit_warnings =
-            essiun_core::op_limits::OpLimitRecorder::from_state(state.op_limit_warnings);
+            mimop_core::op_limits::OpLimitRecorder::from_state(state.op_limit_warnings);
         Ok(system)
     }
 
     /// Fork architectural state at a public execution boundary.
     /// Forks start without an attached debugger or breakpoints.
-    pub fn fork(&self) -> Result<Self, essiun_core::state::StateError> {
+    pub fn fork(&self) -> Result<Self, mimop_core::state::StateError> {
         Self::from_state(self.to_state()?)
     }
 }
 
-impl essiun_core::state::SaveState for Stm32h743System {
+impl mimop_core::state::SaveState for Stm32h743System {
     fn save_state_with(
         &self,
-        codec: essiun_core::state::StateCodec,
-    ) -> Result<Vec<u8>, essiun_core::state::StateError> {
-        essiun_core::state::encode_state_with(
-            essiun_core::state::StateMeta {
-                id: "essiun-stm32h743",
-                variant: &essiun_core::state::variant_bytes(&self.bus.part())?,
+        codec: mimop_core::state::StateCodec,
+    ) -> Result<Vec<u8>, mimop_core::state::StateError> {
+        mimop_core::state::encode_state_with(
+            mimop_core::state::StateMeta {
+                id: "mimop-stm32h743",
+                variant: &mimop_core::state::variant_bytes(&self.bus.part())?,
                 schema_version: crate::state::STM32H743_STATE_SCHEMA_VERSION,
                 firmware_fingerprint: None,
             },
@@ -98,16 +98,16 @@ impl essiun_core::state::SaveState for Stm32h743System {
             codec,
         )
     }
-    fn restore_state(&mut self, bytes: &[u8]) -> Result<(), essiun_core::state::StateError> {
-        let (header, state): (_, crate::state::Stm32h743State) = essiun_core::state::decode_state(
+    fn restore_state(&mut self, bytes: &[u8]) -> Result<(), mimop_core::state::StateError> {
+        let (header, state): (_, crate::state::Stm32h743State) = mimop_core::state::decode_state(
             bytes,
-            "essiun-stm32h743",
+            "mimop-stm32h743",
             crate::state::STM32H743_STATE_SCHEMA_VERSION,
         )?;
         if state.part() != self.bus.part()
-            || header.variant != essiun_core::state::variant_bytes(&self.bus.part())?
+            || header.variant != mimop_core::state::variant_bytes(&self.bus.part())?
         {
-            return Err(essiun_core::state::StateError::InvalidState(format!(
+            return Err(mimop_core::state::StateError::InvalidState(format!(
                 "STM32 part mismatch: expected {:?}, payload {:?}",
                 self.bus.part(),
                 state.part()

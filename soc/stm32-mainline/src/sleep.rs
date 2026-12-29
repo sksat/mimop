@@ -4,7 +4,7 @@ use crate::{
     nvic::{NvicGeometry, NvicWords},
     scs::Scs,
 };
-use essiun_cortex_m::mainline::state::CpuState;
+use mimop_cortex_m::mainline::state::CpuState;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum SleepKind {

@@ -73,7 +73,7 @@ pub(crate) fn timer(
     channel: u32,
 ) -> Option<(crate::tim::TimId, u8)> {
     use crate::tim::TimId::*;
-    use essiun_st_ip::tim::dma_request::{CC1, CC2, CC3, CC4, UP};
+    use mimop_st_ip::tim::dma_request::{CC1, CC2, CC3, CC4, UP};
     Some(match (controller, stream, channel) {
         (0, 0, 2) => (Four, CC1),
         (0, 0, 6) => (Five, CC3 | UP),

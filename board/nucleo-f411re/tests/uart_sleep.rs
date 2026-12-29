@@ -1,10 +1,10 @@
-use essiun_core::{
+use mimop_core::{
     board::{BoardControl, BoardSystem, UartRxAccept},
     fault::UartLineError,
     state::SaveState,
     time::Tick,
 };
-use essiun_nucleo_f411re::NucleoF411reSystem;
+use mimop_nucleo_f411re::NucleoF411reSystem;
 
 fn board() -> NucleoF411reSystem {
     let mut board = NucleoF411reSystem::new();

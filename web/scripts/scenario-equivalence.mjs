@@ -9,8 +9,8 @@ const require = createRequire(import.meta.url);
 const root = resolve(import.meta.dirname, '../..');
 const fixture = join(root, 'cli/tests/fixtures/scenario');
 const examples = join(root, 'examples/scenarios');
-const temp = mkdtempSync(join(tmpdir(), 'essiun-scenario-equivalence-'));
-const wasm = require('../bindings/pkg-scenario-node/essiun_wasm_scenario.js');
+const temp = mkdtempSync(join(tmpdir(), 'mimop-scenario-equivalence-'));
+const wasm = require('../bindings/pkg-scenario-node/mimop_wasm_scenario.js');
 const { toInputScriptToml, toScenarioTs } = await import('../src/recording/export.ts');
 const { decodeFrames } = await import('../src/ethernet/frames.ts');
 const { pcap } = await import('../src/ethernet/pcap.ts');
@@ -54,7 +54,7 @@ const cases = [
   ['f103_hello', { name: 'blue-pill sleep', source: 'export default async function(s) { await s.sleep("1us"); }' }, 'blue-pill', '42', undefined],
   // Failure paths carry source sites, pending waits and UART tails, which are
   // where a wasm-only divergence (stack format, source map) would show.
-  ['s1', { name: 'timeout', source: 'import type { Scenario } from "essiun-scenario";\nexport default async function (s: Scenario<"pico">) {\n  await s.wait(s.uart(0).line("ready"), { within: "1s" });\n  await s.wait(s.gpio(25).rise(), { within: "10us" });\n}\n' }, 'pico', '3', undefined],
+  ['s1', { name: 'timeout', source: 'import type { Scenario } from "mimop-scenario";\nexport default async function (s: Scenario<"pico">) {\n  await s.wait(s.uart(0).line("ready"), { within: "1s" });\n  await s.wait(s.gpio(25).rise(), { within: "10us" });\n}\n' }, 'pico', '3', undefined],
   ['s1', { name: 'rejection', source: 'export default async function (s) {\n  s.spawn(async () => { await s.sleep("2ms"); throw new Error("boom"); });\n  await s.sleep("5ms");\n}\n' }, 'pico', '0', undefined],
   ['s6', { name: 'monitor', source: 'export default async function (s) {\n  s.monitor.never(s.gpio(4).rise(), "no echo");\n  s.gpio(3).set(true);\n  await s.sleep("5ms");\n}\n' }, 'pico', '0', undefined],
   ['s1', { name: 'recursion', source: 'export default async function(s) { function f(n){ return f(n+1)+1; } f(0); }' }, 'pico', '0', undefined],
@@ -129,8 +129,8 @@ function firmware(name) {
   return elf;
 }
 function cli(args) {
-  if (process.env.ESSIUN_BIN) return command(process.env.ESSIUN_BIN, args, temp);
-  return command('cargo', ['run', '-q', '-j', '3', '--manifest-path', join(root, 'Cargo.toml'), '-p', 'essiun', '--release', '--', ...args], temp);
+  if (process.env.MIMOP_BIN) return command(process.env.MIMOP_BIN, args, temp);
+  return command('cargo', ['run', '-q', '-j', '3', '--manifest-path', join(root, 'Cargo.toml'), '-p', 'mimop', '--release', '--', ...args], temp);
 }
 function report(elf, board, seed, limit, source, verbose = false) {
   const path = join(temp, 'scenario.ts');
@@ -180,7 +180,7 @@ for (const [firmwareName, scenarioName, board, seed, limit] of cases) {
   const elf = built.get(firmwareName);
   if (!elf) {
     const reason = `${typeof scenarioName === 'string' ? scenarioName : scenarioName.name}: ${firmwareName === 'uno' ? 'AVR' : 'ARM'} toolchain unavailable`;
-    if (process.env.ESSIUN_REQUIRE_FIRMWARE === '1') throw new Error(`SKIP ${reason}`);
+    if (process.env.MIMOP_REQUIRE_FIRMWARE === '1') throw new Error(`SKIP ${reason}`);
     console.log(`SKIP ${reason}`);
     continue;
   }
@@ -404,7 +404,7 @@ for (const [name, board, seed] of [['eth_ping', 'nucleo-h743zi2', 29], ['s1', 'p
   const elf = built.get(name);
   if (!elf) {
     const reason = `recorded ${name}: ${name === 'uno' ? 'AVR' : 'ARM'} toolchain unavailable`;
-    if (process.env.ESSIUN_REQUIRE_FIRMWARE === '1') throw new Error(`SKIP ${reason}`);
+    if (process.env.MIMOP_REQUIRE_FIRMWARE === '1') throw new Error(`SKIP ${reason}`);
     console.log(`SKIP ${reason}`);
     continue;
   }

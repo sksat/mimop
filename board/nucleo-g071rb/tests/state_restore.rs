@@ -1,11 +1,11 @@
-use essiun_core::{
+use mimop_core::{
     board::{BoardControl, BoardSystem},
     board_io::{BoardInput, BoardSignals},
     state::{SaveState, StateError},
     time::Tick,
 };
-use essiun_nucleo_g071rb::NucleoG071rbSystem;
-use essiun_testkit::firmware::build_m0plus_asm;
+use mimop_nucleo_g071rb::NucleoG071rbSystem;
+use mimop_testkit::firmware::build_m0plus_asm;
 use proptest::prelude::*;
 
 #[test]
@@ -15,7 +15,7 @@ fn host_inputs_and_failed_restore() {
     board.set_button("B1", true).unwrap();
     board.set_adc_voltage(4, 1.234).unwrap();
     board
-        .set_mmio_policy(essiun_core::board::MmioPolicy::Lenient)
+        .set_mmio_policy(mimop_core::board::MmioPolicy::Lenient)
         .unwrap();
     board
         .soc_mut()
@@ -31,7 +31,7 @@ fn host_inputs_and_failed_restore() {
     assert_eq!(restored.host_adc_millivolts(4), Some(1234));
     assert_eq!(
         restored.mmio_policy(),
-        Some(essiun_core::board::MmioPolicy::Lenient)
+        Some(mimop_core::board::MmioPolicy::Lenient)
     );
     assert_eq!(
         restored.soc_mut().cpu_read32(0x4000_4800).unwrap(),

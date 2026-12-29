@@ -1,5 +1,5 @@
 mod support;
-use essiun_hazard3::{DecodeCache, Hart, Hazard3Config, StepOutcome};
+use mimop_hazard3::{DecodeCache, Hart, Hazard3Config, StepOutcome};
 use serde::Deserialize;
 use std::collections::BTreeMap;
 use support::Ram;

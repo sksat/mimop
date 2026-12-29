@@ -4,7 +4,7 @@
 //! frame finish and hold queued data until re-enabled. CPOL/CPHA and NSS
 //! signalling are stored only. GPIO selection belongs to the SoC.
 use crate::merge;
-use essiun_core::time::Tick;
+use mimop_core::time::Tick;
 use serde::{Deserialize, Serialize};
 
 pub(crate) mod engine;
@@ -65,7 +65,7 @@ pub trait SpiPeer {
     fn exchange(&mut self, mosi: u16, bits: u8) -> u16;
 }
 
-impl SpiPeer for essiun_peripheral_ip::spi_device::SpiPort {
+impl SpiPeer for mimop_peripheral_ip::spi_device::SpiPort {
     fn exchange(&mut self, mosi: u16, bits: u8) -> u16 {
         self.exchange(mosi, bits)
     }
@@ -403,8 +403,8 @@ impl<I: Generation> Controller<I> {
     }
 }
 
-impl<I: Generation> essiun_core::state::RestoreState for Controller<I> {
-    fn validate_restored(&self) -> Result<(), essiun_core::state::StateError> {
+impl<I: Generation> mimop_core::state::RestoreState for Controller<I> {
+    fn validate_restored(&self) -> Result<(), mimop_core::state::StateError> {
         let regs = [
             (CR1, self.cr1),
             (CR2, self.cr2),
@@ -429,7 +429,7 @@ impl<I: Generation> essiun_core::state::RestoreState for Controller<I> {
                 }
             })
         {
-            return Err(essiun_core::state::StateError::InvalidState(
+            return Err(mimop_core::state::StateError::InvalidState(
                 "SPI state".into(),
             ));
         }
@@ -443,7 +443,7 @@ impl<I: Generation> essiun_core::state::RestoreState for Controller<I> {
 mod tests {
     use super::*;
     use crate::spi_v2::{SpiV2, SpiV2Capabilities};
-    use essiun_core::state::{
+    use mimop_core::state::{
         StateCodec, StateMeta, decode_state, encode_state_with, state_payload_bytes,
     };
 

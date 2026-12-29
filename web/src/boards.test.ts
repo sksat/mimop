@@ -13,7 +13,7 @@ import {
   uartPortsForBoard,
 } from "./boards";
 
-const STORAGE_KEY = "essiun:board";
+const STORAGE_KEY = "mimop:board";
 
 describe("BOARDS registry", () => {
   it("has unique ids and non-empty display names", () => {

@@ -1,4 +1,4 @@
-use essiun_testkit::cpu_fixture::load_cpu_tests;
+use mimop_testkit::cpu_fixture::load_cpu_tests;
 use std::fs;
 use std::path::Path;
 

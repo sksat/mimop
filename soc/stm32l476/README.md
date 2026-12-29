@@ -1,6 +1,6 @@
-# essiun-stm32l476
+# mimop-stm32l476
 
-STM32L476RG Cortex-M4F emulator for essiun. The model follows RM0351 Rev 9,
+STM32L476RG Cortex-M4F emulator for mimop. The model follows RM0351 Rev 9,
 DS10198 and the repository's STM32L476 SVD. It uses the LQFP64 pad map.
 
 Create a `Stm32l476System` with `new(true)` for a board with a 32.768 kHz

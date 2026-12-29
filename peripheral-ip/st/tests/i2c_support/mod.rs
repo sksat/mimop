@@ -1,4 +1,4 @@
-use essiun_st_ip::i2c_v2::{bit::*, reg::*};
+use mimop_st_ip::i2c_v2::{bit::*, reg::*};
 pub fn check(part: &str, names: &[&str], mut model: impl FnMut(u32) -> (u32, u32)) {
     let path = format!(
         "{}/../../third_party/cmsis-svd-stm32/stm32{}/STM32{part}.svd",

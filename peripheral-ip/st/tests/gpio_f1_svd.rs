@@ -1,4 +1,4 @@
-use essiun_st_ip::gpio_f1::{GpioF1Port, GpioF1PortCapabilities, GpioF1PortInstance, reg::*};
+use mimop_st_ip::gpio_f1::{GpioF1Port, GpioF1PortCapabilities, GpioF1PortInstance, reg::*};
 use roxmltree::Node;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -36,7 +36,7 @@ fn gpioa_registers_match_stm32f103_svd() {
         Ok(xml) => xml,
         Err(e)
             if e.kind() == std::io::ErrorKind::NotFound
-                && std::env::var("ESSIUN_REQUIRE_SVD").as_deref() != Ok("1") =>
+                && std::env::var("MIMOP_REQUIRE_SVD").as_deref() != Ok("1") =>
         {
             eprintln!("Skipping GPIOA conformance check because {path} is missing");
             return;

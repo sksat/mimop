@@ -4,9 +4,9 @@
 use std::sync::OnceLock;
 use std::time::Instant;
 
-use essiun_core::time::Tick;
-use essiun_rp2040::system::Rp2040System;
-use essiun_testkit::firmware::{EmbassyElfs, build_embassy};
+use mimop_core::time::Tick;
+use mimop_rp2040::system::Rp2040System;
+use mimop_testkit::firmware::{EmbassyElfs, build_embassy};
 
 const HELLO: &[u8] = include_bytes!("firmware-embassy/expected/embassy_hello.uart");
 const UART_IRQ: &[u8] = include_bytes!("firmware-embassy/expected/embassy_uart_irq.uart");
@@ -25,7 +25,7 @@ fn firmware() -> Option<&'static EmbassyElfs> {
 struct Replay {
     tick: u64,
     bytes: Vec<u8>,
-    registers: essiun_rp2040::cpu::state::Registers,
+    registers: mimop_rp2040::cpu::state::Registers,
     line_times: Vec<(Vec<u8>, u64, u64)>,
     gpio_high: bool,
     ibrd: u32,

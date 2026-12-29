@@ -65,7 +65,7 @@ impl BoardControl for NucleoL476rgSystem {
         &mut self,
         index: u8,
         byte: u8,
-        error: essiun_core::fault::UartLineError,
+        error: mimop_core::fault::UartLineError,
     ) -> UartRxAccept {
         self.push_uart_rx_paced_with_error(index, byte, Some(error))
     }
@@ -75,7 +75,7 @@ impl NucleoL476rgSystem {
         &mut self,
         index: u8,
         byte: u8,
-        error: Option<essiun_core::fault::UartLineError>,
+        error: Option<mimop_core::fault::UartLineError>,
     ) -> UartRxAccept {
         if index != 0 {
             return UartRxAccept::UnknownPort;

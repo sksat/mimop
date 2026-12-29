@@ -15,20 +15,20 @@ use crate::{
     scs::Scs,
     sleep::{PowerState, SleepKind, SleepState},
 };
-use essiun_core::lenient_mmio::{LenientBus, LenientMmio};
-use essiun_core::{
+use mimop_core::lenient_mmio::{LenientBus, LenientMmio};
+use mimop_core::{
     board::{FaultPolicy, MmioPolicy, OpLimitPolicy},
     bus::{BusAccessor, BusError},
     time::Tick,
 };
-use essiun_cortex_m::mainline::{
+use mimop_cortex_m::mainline::{
     decode_cache::InsnFlags,
     execute::{CpuError, FusedState},
     fetch_policy::{DirectFetch, FetchPolicy},
     state::ExecMode,
 };
-use essiun_stm32_mainline::bus::{MainlineBus, PollBus};
-use essiun_stm32_mainline::{
+use mimop_stm32_mainline::bus::{MainlineBus, PollBus};
+use mimop_stm32_mainline::{
     cpu_bus::{AccessContext, CpuView},
     path_counters::PathCounters,
     system::{self, Exit},
@@ -55,8 +55,8 @@ pub struct Stm32h743System {
     path_counters: PathCounters,
     fault_policy: FaultPolicy,
     op_limit_policy: OpLimitPolicy,
-    op_limit_warnings: essiun_core::op_limits::OpLimitRecorder,
-    debug: essiun_stm32_mainline::debug::DebugState,
+    op_limit_warnings: mimop_core::op_limits::OpLimitRecorder,
+    debug: mimop_stm32_mainline::debug::DebugState,
     lenient_mmio: Option<Box<LenientMmio>>,
 }
 #[repr(align(64))]
@@ -186,7 +186,7 @@ impl Stm32h743System {
         Ok(())
     }
     fn negative_priority(&self) -> bool {
-        essiun_stm32_mainline::exception::negative_priority(&self.cpu, &self.scs)
+        mimop_stm32_mainline::exception::negative_priority(&self.cpu, &self.scs)
     }
     fn access_context<const CHECK: bool>(&self) -> AccessContext {
         AccessContext {
@@ -241,7 +241,7 @@ impl Stm32h743System {
             || self.cpu.wfe_requested
             || self.cpu.sev_requested
             || (self.cpu.mode() == ExecMode::Handler
-                && essiun_cortex_m::mainline::exc_return::is_exc_return(self.cpu.pc()));
+                && mimop_cortex_m::mainline::exc_return::is_exc_return(self.cpu.pc()));
         self.tick = Tick(self.tick.0 + 1);
         self.executed += 1;
         let exit = result.is_err() || control_exit;
@@ -595,7 +595,7 @@ impl Stm32h743System {
     fn retry_unmapped_step<const CHECK: bool>(
         &mut self,
         pc: u32,
-    ) -> Result<(), CpuError<essiun_cortex_m::mainline::CortexM7>> {
+    ) -> Result<(), CpuError<mimop_cortex_m::mainline::CortexM7>> {
         let context = self.access_context::<CHECK>();
         let part = self.bus.part();
         let mut inner = CpuView::<_, CHECK, _>::new(&mut self.bus, &mut self.scs, context);
@@ -624,9 +624,9 @@ impl Stm32h743System {
     #[inline(never)]
     fn retry_unmapped_error(
         &mut self,
-        error: CpuError<essiun_cortex_m::mainline::CortexM7>,
+        error: CpuError<mimop_cortex_m::mainline::CortexM7>,
         pc: u32,
-    ) -> Result<(), CpuError<essiun_cortex_m::mainline::CortexM7>> {
+    ) -> Result<(), CpuError<mimop_cortex_m::mainline::CortexM7>> {
         if matches!(&error, CpuError::BusError(BusError::Unmapped { .. }))
             && self.lenient_mmio.is_some()
         {
@@ -643,7 +643,7 @@ impl Stm32h743System {
     #[cold]
     fn handle_exit(
         &mut self,
-        result: Result<(), CpuError<essiun_cortex_m::mainline::CortexM7>>,
+        result: Result<(), CpuError<mimop_cortex_m::mainline::CortexM7>>,
         pc: u32,
     ) {
         if let Err(error) = result
@@ -673,7 +673,7 @@ impl Stm32h743System {
             return;
         }
         if self.cpu.mode() == ExecMode::Handler
-            && essiun_cortex_m::mainline::exc_return::is_exc_return(self.cpu.pc())
+            && mimop_cortex_m::mainline::exc_return::is_exc_return(self.cpu.pc())
         {
             if let Err(reason) =
                 exception::return_from(&mut self.cpu, &mut self.bus, &mut self.scs, pc)
@@ -754,7 +754,7 @@ mod tests {
 
     #[test]
     fn pending_bus_halt_round_trips() {
-        use essiun_core::state::SaveState;
+        use mimop_core::state::SaveState;
 
         let mut source = Stm32h743System::new(None);
         source

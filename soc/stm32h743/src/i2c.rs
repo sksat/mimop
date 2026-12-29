@@ -1,7 +1,7 @@
 use crate::memory_map::*;
 use crate::rcc::registers::*;
-pub use essiun_peripheral_ip::i2c_device::{I2cDeviceModel, I2cPort, I2cRoute};
-pub use essiun_st_ip::i2c_v2::*;
+pub use mimop_peripheral_ip::i2c_device::{I2cDeviceModel, I2cPort, I2cRoute};
+pub use mimop_st_ip::i2c_v2::*;
 pub type I2c = I2cV2;
 #[derive(Clone, Copy, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
 pub enum I2cId {

@@ -22,7 +22,7 @@
 //!   switch [`SYST_CALIB_VALUE`] if silicon reads TENMS = 100,000 — CMSIS
 //!   code scaling from TENMS gets a reload of 0 here, which never fires).
 //!
-//! Clock sources, in the virtual-time model (1 [`essiun_core::time::Tick`]
+//! Clock sources, in the virtual-time model (1 [`mimop_core::time::Tick`]
 //! = one `clk_sys` cycle):
 //!
 //! - `CLKSOURCE = 1` (processor clock): one count per tick.

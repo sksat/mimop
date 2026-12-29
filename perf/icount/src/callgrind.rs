@@ -23,7 +23,7 @@ pub fn parse_ir(input: &str) -> Result<u64, String> {
         .map_err(|_| format!("non-numeric Ir: {value}"))?;
     if ir == 0 {
         return Err(
-            "zero Ir: check essiun_icount_measured symbol, profiling symbols and strip setting"
+            "zero Ir: check mimop_icount_measured symbol, profiling symbols and strip setting"
                 .into(),
         );
     }
@@ -40,7 +40,7 @@ mod tests {
 version: 1
 creator: callgrind-3.22.0
 pid: 7
-cmd:  /w/target/profiling/essiun-icount run --workload rp2350/blink_sio/run_until --fw-dir /fw
+cmd:  /w/target/profiling/mimop-icount run --workload rp2350/blink_sio/run_until --fw-dir /fw
 part: 1
 
 
@@ -56,9 +56,9 @@ events: Ir
 summary: 199275959
 
 
-ob=(1) /w/target/profiling/essiun-icount
+ob=(1) /w/target/profiling/mimop-icount
 fl=(1) ???
-fn=(1) essiun_icount_measured
+fn=(1) mimop_icount_measured
 0 12
 
 totals: 199275959

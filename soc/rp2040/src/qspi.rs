@@ -3,8 +3,8 @@
 //! FLUSH completes immediately; after reset, STAT.FLUSH_READY reads set.
 
 use crate::bus::WriteKind;
-use essiun_peripheral_ip::dw_apb_ssi::{DwApbSsi, XipReadiness};
-use essiun_peripheral_ip::spi_nor::{LineLevel, LineLevels, SpiNor};
+use mimop_peripheral_ip::dw_apb_ssi::{DwApbSsi, XipReadiness};
+use mimop_peripheral_ip::spi_nor::{LineLevel, LineLevels, SpiNor};
 
 /// QSPI register and flash protocol state shared by the XIP and SIO paths.
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
@@ -35,8 +35,8 @@ impl Qspi {
     pub(crate) fn validate_restored(
         &self,
         flash_size: usize,
-    ) -> Result<(), essiun_core::state::StateError> {
-        use essiun_core::state::StateError;
+    ) -> Result<(), mimop_core::state::StateError> {
+        use mimop_core::state::StateError;
         if self.flash.capacity != flash_size {
             return Err(StateError::InvalidState(
                 "SPI NOR capacity differs from bus flash".into(),

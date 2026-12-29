@@ -1,5 +1,5 @@
-use essiun_core::time::Tick;
-use essiun_st_ip::quadspi::{QuadSpi, Wire, reg::*};
+use mimop_core::time::Tick;
+use mimop_st_ip::quadspi::{QuadSpi, Wire, reg::*};
 #[derive(Default, Debug, PartialEq)]
 struct Trace(Vec<(u32, u8, u8)>);
 impl Wire for Trace {

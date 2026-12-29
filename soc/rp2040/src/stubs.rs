@@ -10,9 +10,9 @@ use std::collections::HashMap;
 pub struct StubPeripheral {
     base: u32,
     size: u32,
-    #[serde(with = "essiun_core::state::sorted_u32_map")]
+    #[serde(with = "mimop_core::state::sorted_u32_map")]
     registers: HashMap<u32, u32>,
-    #[serde(with = "essiun_core::state::sorted_u32_map")]
+    #[serde(with = "mimop_core::state::sorted_u32_map")]
     hardcoded: HashMap<u32, u32>,
     /// Silent mode: read always returns 0, writes are discarded.
     /// Used for peripherals where firmware may probe but no readback is needed.
@@ -91,7 +91,7 @@ impl StubPeripheral {
 /// - GPIOx_STATUS (offset 0x000 + pin*8): read-only status (stubbed as 0)
 /// - GPIOx_CTRL   (offset 0x004 + pin*8): FUNCSEL in `bits[4:0]`
 ///
-pub use essiun_rp_common::io_bank::IoBank0;
+pub use mimop_rp_common::io_bank::IoBank0;
 
 /// Create the PADS_BANK0 stub (0x4001C000).
 /// Pad config registers accept writes and read back.

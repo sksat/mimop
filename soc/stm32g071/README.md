@@ -1,4 +1,4 @@
-# essiun-stm32g071
+# mimop-stm32g071
 
 STM32G071RB Cortex-M0+ emulator. Register addresses and reset references are based on RM0444 and `third_party/cmsis-svd-stm32/stm32g0/STM32G071.svd`.
 

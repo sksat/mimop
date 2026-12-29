@@ -1,4 +1,4 @@
-use essiun_stm32f411::{gpio::PortId, memory_map as m, system::Stm32f411System};
+use mimop_stm32f411::{gpio::PortId, memory_map as m, system::Stm32f411System};
 
 fn machine() -> Stm32f411System {
     let mut s = Stm32f411System::new(None);
@@ -177,7 +177,7 @@ fn fixed_tick_host_pad_changes_match_chunked_execution() {
         s.cpu_write32(m::EXTI_BASE + 0x0c, 1).unwrap();
         s
     }
-    fn run(chunk: Option<u64>) -> essiun_stm32f411::snapshot::Stm32f411Snapshot {
+    fn run(chunk: Option<u64>) -> mimop_stm32f411::snapshot::Stm32f411Snapshot {
         let mut s = setup();
         let mut seed = 0x1234_5678u32;
         for at in (5..105).step_by(5) {
@@ -185,7 +185,7 @@ fn fixed_tick_host_pad_changes_match_chunked_execution() {
                 if chunk == Some(0) {
                     s.step_one();
                 } else {
-                    s.run_until(essiun_core::time::Tick(
+                    s.run_until(mimop_core::time::Tick(
                         chunk.map_or(at, |n| (s.current_tick().0 + n).min(at)),
                     ));
                 }
@@ -197,7 +197,7 @@ fn fixed_tick_host_pad_changes_match_chunked_execution() {
                 .gpio_mut(PortId::A)
                 .set_external(0, Some(seed & 1 != 0));
         }
-        s.run_until(essiun_core::time::Tick(110));
+        s.run_until(mimop_core::time::Tick(110));
         s.snapshot()
     }
     let reference = run(Some(0));
@@ -210,9 +210,9 @@ fn fixed_tick_host_pad_changes_match_chunked_execution() {
 fn host_pad_change_between_run_until_calls_is_sampled() {
     let mut s = machine();
     s.cpu_write32(m::EXTI_BASE + 0x08, 1).unwrap();
-    s.run_until(essiun_core::time::Tick(10));
+    s.run_until(mimop_core::time::Tick(10));
     s.bus_mut().gpio_mut(PortId::A).set_external(0, Some(true));
-    s.run_until(essiun_core::time::Tick(11));
+    s.run_until(mimop_core::time::Tick(11));
     assert_eq!(s.cpu_read32(m::EXTI_BASE + 0x14).unwrap() & 1, 1);
 }
 

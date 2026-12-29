@@ -1,7 +1,7 @@
 mod common;
 use common::*;
-use essiun_core::{state::SaveState, time::Tick};
-use essiun_stm32h743::usart::UsartId::Usart3;
+use mimop_core::{state::SaveState, time::Tick};
+use mimop_stm32h743::usart::UsartId::Usart3;
 
 #[test]
 fn arithmetic_poll_tx_and_sleep_irq() {
@@ -66,9 +66,9 @@ fn arithmetic_poll_tx_and_sleep_irq() {
 
 #[path = "common/eth.rs"]
 mod ethernet;
-use essiun_st_ip::eth::reg::*;
-use essiun_stm32h743::system::Stm32h743System as System;
 use ethernet::*;
+use mimop_st_ip::eth::reg::*;
+use mimop_stm32h743::system::Stm32h743System as System;
 
 fn check_poll(s: &System, ticks: u64, minimum: u64) {
     let mut reference = s.fork().unwrap();

@@ -1072,17 +1072,17 @@ export function createHandler(
 // Only runs in a real Worker context (not during tests).
 if (typeof (globalThis as Record<string, unknown>).WorkerGlobalScope !== "undefined") {
   (async () => {
-    const { default: init, EmulatorBridge } = await import("essiun-wasm");
-    const wasmUrl = (await import("essiun-wasm/essiun_wasm_bg.wasm?url")).default;
+    const { default: init, EmulatorBridge } = await import("mimop-wasm");
+    const wasmUrl = (await import("mimop-wasm/mimop_wasm_bg.wasm?url")).default;
     await init({ module_or_path: wasmUrl });
 
     const handle = createHandler(
       (event) => self.postMessage(event),
       (board) => new EmulatorBridge(board) as unknown as EmulatorBridgeLike,
       async () => {
-        const scenario = await import("essiun-wasm-scenario");
+        const scenario = await import("mimop-wasm-scenario");
         const scenarioUrl = (
-          await import("essiun-wasm-scenario/essiun_wasm_scenario_bg.wasm?url")
+          await import("mimop-wasm-scenario/mimop_wasm_scenario_bg.wasm?url")
         ).default;
         await scenario.default({ module_or_path: scenarioUrl });
         return {

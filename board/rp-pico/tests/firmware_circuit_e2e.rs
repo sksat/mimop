@@ -5,10 +5,10 @@
 
 use std::sync::LazyLock;
 
-use essiun_circuit::device::DeviceType;
-use essiun_circuit::graph::{CircuitGraph, Connection, DeviceInstance};
-use essiun_core::time::Tick;
-use essiun_rp_pico::PicoSystem;
+use mimop_circuit::device::DeviceType;
+use mimop_circuit::graph::{CircuitGraph, Connection, DeviceInstance};
+use mimop_core::time::Tick;
+use mimop_rp_pico::PicoSystem;
 
 fn led(label: &str) -> DeviceInstance {
     DeviceInstance {
@@ -33,11 +33,11 @@ fn conn(gpio: u8, device_index: usize, port: &str) -> Connection {
 }
 
 fn build_firmware_asm(name: &str) -> Option<Vec<u8>> {
-    essiun_testkit::firmware::build_asm(env!("CARGO_MANIFEST_DIR"), name)
+    mimop_testkit::firmware::build_asm(env!("CARGO_MANIFEST_DIR"), name)
 }
 
 fn build_firmware_rs(bin_name: &str) -> Option<Vec<u8>> {
-    essiun_testkit::firmware::build_rs(env!("CARGO_MANIFEST_DIR"), bin_name)
+    mimop_testkit::firmware::build_rs(env!("CARGO_MANIFEST_DIR"), bin_name)
 }
 
 // Cached to avoid parallel build races.
@@ -50,7 +50,7 @@ fn blink_firmware_lights_external_led_on_gpio25() {
     let elf_data = match BLINK_SIMPLE_ELF.as_ref() {
         Some(d) => d,
         None => {
-            essiun_testkit::toolchain::require_toolchain_or_skip(
+            mimop_testkit::toolchain::require_toolchain_or_skip(
                 "arm-none-eabi toolchain not available",
             );
             return;
@@ -93,7 +93,7 @@ fn multi_gpio_firmware_with_multiple_leds() {
     let elf_data = match build_firmware_rs("multi_gpio") {
         Some(d) => d,
         None => {
-            essiun_testkit::toolchain::require_toolchain_or_skip(
+            mimop_testkit::toolchain::require_toolchain_or_skip(
                 "missing thumbv6m-none-eabi rust-std for firmware-rs",
             );
             return;
@@ -145,7 +145,7 @@ fn button_press_visible_to_firmware_via_uart() {
     let elf_data = match build_firmware_rs("gpio_uart_status") {
         Some(d) => d,
         None => {
-            essiun_testkit::toolchain::require_toolchain_or_skip(
+            mimop_testkit::toolchain::require_toolchain_or_skip(
                 "missing thumbv6m-none-eabi rust-std for firmware-rs",
             );
             return;
@@ -189,7 +189,7 @@ fn button_not_pressed_firmware_sees_zero() {
     let elf_data = match build_firmware_rs("gpio_uart_status") {
         Some(d) => d,
         None => {
-            essiun_testkit::toolchain::require_toolchain_or_skip(
+            mimop_testkit::toolchain::require_toolchain_or_skip(
                 "missing thumbv6m-none-eabi rust-std for firmware-rs",
             );
             return;
@@ -231,7 +231,7 @@ fn button_and_led_circuit_with_firmware() {
     let elf_data = match build_firmware_rs("gpio_uart_status") {
         Some(d) => d,
         None => {
-            essiun_testkit::toolchain::require_toolchain_or_skip(
+            mimop_testkit::toolchain::require_toolchain_or_skip(
                 "missing thumbv6m-none-eabi rust-std for firmware-rs",
             );
             return;
@@ -273,7 +273,7 @@ fn led_on_unused_gpio_stays_off() {
     let elf_data = match BLINK_SIMPLE_ELF.as_ref() {
         Some(d) => d,
         None => {
-            essiun_testkit::toolchain::require_toolchain_or_skip(
+            mimop_testkit::toolchain::require_toolchain_or_skip(
                 "arm-none-eabi toolchain not available",
             );
             return;

@@ -1,11 +1,11 @@
-use essiun_core::{
+use mimop_core::{
     board::{BoardControl, BoardSystem},
     board_io::{BoardInput, BoardSignals},
     state::{SaveState, StateError},
     time::Tick,
 };
-use essiun_nucleo_l476rg::NucleoL476rgSystem;
-use essiun_testkit::firmware::build_l476_asm;
+use mimop_nucleo_l476rg::NucleoL476rgSystem;
+use mimop_testkit::firmware::build_l476_asm;
 use proptest::prelude::*;
 
 #[test]
@@ -14,7 +14,7 @@ fn host_inputs_and_failed_restore() {
     board.drive_gpio(2, Some(true)).unwrap();
     board.set_button("B1", true).unwrap();
     board
-        .set_mmio_policy(essiun_core::board::MmioPolicy::Lenient)
+        .set_mmio_policy(mimop_core::board::MmioPolicy::Lenient)
         .unwrap();
     board
         .soc_mut()
@@ -28,7 +28,7 @@ fn host_inputs_and_failed_restore() {
     assert_eq!(restored.external_gpio_drive(), board.external_gpio_drive());
     assert_eq!(
         restored.mmio_policy(),
-        Some(essiun_core::board::MmioPolicy::Lenient)
+        Some(mimop_core::board::MmioPolicy::Lenient)
     );
     assert_eq!(
         restored.soc_mut().cpu_read32(0x4000_4c00).unwrap(),
@@ -113,7 +113,7 @@ fn peripherals_continue_across_restore() {
 
 #[test]
 fn analog_inputs_and_inflight_adc_survive_restore() {
-    use essiun_stm32l476::memory_map::*;
+    use mimop_stm32l476::memory_map::*;
     let Some(elf) = build_l476_asm(env!("CARGO_MANIFEST_DIR"), "hello") else {
         return;
     };

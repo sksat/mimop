@@ -1,9 +1,9 @@
-use essiun_testkit::{ethernet::*, firmware, scratch::ScratchDir};
-use essiun_wave::pcap;
+use mimop_testkit::{ethernet::*, firmware, scratch::ScratchDir};
+use mimop_wave::pcap;
 use std::{fs, process::Command};
 
 fn cli(dir: &ScratchDir, args: &str, code: i32) -> String {
-    let out = Command::new(env!("CARGO_BIN_EXE_essiun"))
+    let out = Command::new(env!("CARGO_BIN_EXE_mimop"))
         .current_dir(dir.path())
         .args(args.split_whitespace())
         .output()
@@ -313,7 +313,7 @@ fn restored_steps_match_fast() {
 #[cfg(unix)]
 mod interrupt {
     use super::*;
-    use essiun_wave::input::{Action, EthernetInput, InputScript};
+    use mimop_wave::input::{Action, EthernetInput, InputScript};
     use std::process::Stdio;
     use std::time::{Duration, Instant};
 
@@ -331,7 +331,7 @@ mod interrupt {
             .unwrap();
         }
         let save_state = extra.contains(&"--save-state");
-        let mut cmd = Command::new(env!("CARGO_BIN_EXE_essiun"));
+        let mut cmd = Command::new(env!("CARGO_BIN_EXE_mimop"));
         cmd.current_dir(dir.path()).args([
             command,
             "hello",
@@ -391,7 +391,7 @@ mod interrupt {
                 .any(|e| matches!(e.action, Action::Ethernet(EthernetInput::Cable(true))))
         );
         if extra.contains(&"--vcd") {
-            essiun_wave::vcd::reader::VcdCapture::parse(
+            mimop_wave::vcd::reader::VcdCapture::parse(
                 &fs::read_to_string(dir.join("wave")).unwrap(),
             )
             .unwrap();

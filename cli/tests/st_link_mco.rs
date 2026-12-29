@@ -1,7 +1,7 @@
 #[test]
 fn pico_rejects_explicit_mco() {
     for value in ["on", "off"] {
-        let output = std::process::Command::new(env!("CARGO_BIN_EXE_essiun"))
+        let output = std::process::Command::new(env!("CARGO_BIN_EXE_mimop"))
             .args([
                 "run",
                 "--board",
@@ -31,7 +31,7 @@ fn pico_rejects_explicit_mco() {
 fn explicit_mco_conflicts_with_load_state() {
     // A restored state keeps its saved HSE wiring, so an explicit setting
     // would be silently dropped; clap rejects it instead.
-    let output = std::process::Command::new(env!("CARGO_BIN_EXE_essiun"))
+    let output = std::process::Command::new(env!("CARGO_BIN_EXE_mimop"))
         .args([
             "run",
             "--board",
@@ -57,7 +57,7 @@ fn test_runner_has_no_nucleo_only_options() {
     // Its trailing firmware argument accepts hyphenated values, so an unknown
     // flag fails as the firmware path rather than as a clap usage error.
     for flag in [["--st-link-mco", "on"], ["--op-limits", "strict"]] {
-        let output = std::process::Command::new(env!("CARGO_BIN_EXE_essiun"))
+        let output = std::process::Command::new(env!("CARGO_BIN_EXE_mimop"))
             .arg("test-runner")
             .args(flag)
             .arg("missing.elf")

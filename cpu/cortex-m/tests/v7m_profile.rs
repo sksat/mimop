@@ -1,5 +1,5 @@
-use essiun_core::bus::{BusAccessor, BusError, MockBus};
-use essiun_cortex_m::mainline::{
+use mimop_core::bus::{BusAccessor, BusError, MockBus};
+use mimop_cortex_m::mainline::{
     CortexM3, CortexM4F, MainlineProfile,
     coproc_access::CPACR_ADDR,
     decode_cache::DecodeCache,
@@ -267,7 +267,7 @@ fn absent_fpu_faults_even_with_full_access() {
 // Debug and observation consumers must not see FP registers a Cortex-M3 does not have.
 #[test]
 fn register_view_has_no_fp_registers() {
-    use essiun_core::board::Registers;
+    use mimop_core::board::Registers;
     let m3 = CpuState::<CortexM3>::default();
     let names: Vec<_> = m3.reg.iter_entries().iter().map(|e| e.name).collect();
     assert!(
@@ -293,7 +293,7 @@ fn msr_apsr_nzcvqg_ignores_ge() {
 
 #[test]
 fn exception_return_ignores_stacked_ge() {
-    use essiun_cortex_m::mainline::exception::{
+    use mimop_cortex_m::mainline::exception::{
         LazyFpContext, exception_return, push_exception_frame,
     };
     struct NoFp;
@@ -317,9 +317,9 @@ fn exception_return_ignores_stacked_ge() {
 
 #[test]
 fn restored_apsr_masks_ge_only_on_m3() {
-    use essiun_cortex_m::mainline::state::Apsr;
+    use mimop_cortex_m::mainline::state::Apsr;
     let flags = Apsr::<CortexM4F>::from_xpsr_bits(0x080f_0000);
-    use essiun_core::state::{StateMeta, decode_state, encode_state};
+    use mimop_core::state::{StateMeta, decode_state, encode_state};
     let meta = StateMeta {
         id: "apsr",
         schema_version: 1,

@@ -11,7 +11,7 @@ fn source(name: &str) -> Option<String> {
             if error.kind() == std::io::ErrorKind::NotFound
                 && !root.join(".git").exists()
                 && !root.join("LICENSE").exists()
-                && std::env::var_os("ESSIUN_REQUIRE_PIN_DATA").as_deref()
+                && std::env::var_os("MIMOP_REQUIRE_PIN_DATA").as_deref()
                     != Some(std::ffi::OsStr::new("1")) =>
         {
             None
@@ -31,7 +31,7 @@ fn pad<'a>(node: roxmltree::Node<'a, '_>) -> &'a str {
 
 #[test]
 fn alternate_functions_match_die_and_package() {
-    use essiun_core::bus_device::BusSignal::*;
+    use mimop_core::bus_device::BusSignal::*;
     let Some(package) = source(PACKAGE) else {
         return;
     };

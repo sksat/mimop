@@ -1,4 +1,4 @@
-use essiun_stm32f446::{Stm32f446, chip::F4Chip};
+use mimop_stm32f446::{Stm32f446, chip::F4Chip};
 use std::{path::Path, process::Command};
 
 #[test]

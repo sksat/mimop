@@ -1,6 +1,6 @@
 mod common;
-use essiun_core::{state::SaveState, time::Tick};
-use essiun_stm32l476::{gpio::PortId, memory_map::*, system::Stm32l476System, usart::UsartId};
+use mimop_core::{state::SaveState, time::Tick};
+use mimop_stm32l476::{gpio::PortId, memory_map::*, system::Stm32l476System, usart::UsartId};
 fn deep(hint: u16, mode: u32) -> Stm32l476System {
     let mut s = common::program(&[hint, 0x2001, 0xe7fe]);
     s.cpu_mut().primask = true;
@@ -221,7 +221,7 @@ fn wake_pin_flags_are_independent_of_exti() {
 }
 #[test]
 fn final_exception_return_enters_stop() {
-    use essiun_stm32l476::sleep::{PowerState, StopMode};
+    use mimop_stm32l476::sleep::{PowerState, StopMode};
     let mut s = deep(0xbf30, 1);
     s.cpu_mut().primask = false;
     s.cpu_write32(0xe000ed10, 6).unwrap();
@@ -358,7 +358,7 @@ fn stop2_freezes_in_flight_spi_and_i2c() {
 
 #[test]
 fn stop2_restore_preserves_remaining_spi_ticks() {
-    use essiun_stm32l476::spi::{SpiDeviceModel, SpiId};
+    use mimop_stm32l476::spi::{SpiDeviceModel, SpiId};
     let mut live = deep(0xbf30, 2);
     live.attach_spi_device(SpiId::Spi1, SpiDeviceModel::Loopback, None);
     live.cpu_write32(RCC_BASE + 0x60, 1 | (1 << 12)).unwrap();
@@ -384,13 +384,13 @@ fn stop2_restore_preserves_remaining_spi_ticks() {
 
 #[test]
 fn debug_halt_resumes_stop2_without_advancing_time() {
-    use essiun_core::debug::{DebugTarget, StopReason};
+    use mimop_core::debug::{DebugTarget, StopReason};
     let mut s = deep(0xbf30, 2);
     s.run_until(Tick(5));
     assert!(s.power_state().stopped());
     s.halt(0);
     assert_eq!(s.current_tick(), Tick(5));
-    assert_eq!(s.power_state(), essiun_stm32l476::sleep::PowerState::Run);
+    assert_eq!(s.power_state(), mimop_stm32l476::sleep::PowerState::Run);
     assert_eq!(s.single_step(0), StopReason::SingleStep);
     assert_eq!(s.cpu().r[0], 1);
 }

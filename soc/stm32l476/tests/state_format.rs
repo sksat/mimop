@@ -1,9 +1,9 @@
-use essiun_core::state::{SaveState, firmware_fingerprint, state_payload_bytes};
-use essiun_stm32l476::system::Stm32l476System;
+use mimop_core::state::{SaveState, firmware_fingerprint, state_payload_bytes};
+use mimop_stm32l476::system::Stm32l476System;
 
 #[test]
 fn default_payload_hash() {
-    assert_eq!(essiun_stm32l476::state::STM32L476_STATE_SCHEMA_VERSION, 4);
+    assert_eq!(mimop_stm32l476::state::STM32L476_STATE_SCHEMA_VERSION, 4);
     let bytes = Stm32l476System::new(true).save_state().unwrap();
     let payload = state_payload_bytes(&bytes).unwrap();
     let hash = firmware_fingerprint(&payload)
@@ -26,8 +26,8 @@ fn rejected_restore_is_atomic() {
 
 #[test]
 fn active_timer_and_both_selectors_round_trip() {
-    use essiun_core::time::Tick;
-    use essiun_stm32l476::memory_map::*;
+    use mimop_core::time::Tick;
+    use mimop_stm32l476::memory_map::*;
     let mut s = Stm32l476System::new(false);
     s.bus_mut().load_flash(0, &[0xfe, 0xe7]);
     for (a, v) in [

@@ -1,9 +1,9 @@
 //! Scenario execution state kept beside the board so resume can borrow it afresh.
 use crate::bridge::WebSystem;
-use essiun_scenario::dts::{self, BoardTypeInfo};
-use essiun_scenario::runner::{Progress, RunConfig};
-use essiun_scenario::{time, ts};
-use essiun_wave::session::{CableFrame, Session, SessionOptions, UART_PORTS};
+use mimop_scenario::dts::{self, BoardTypeInfo};
+use mimop_scenario::runner::{Progress, RunConfig};
+use mimop_scenario::{time, ts};
+use mimop_wave::session::{CableFrame, Session, SessionOptions, UART_PORTS};
 use serde_json::{Value, json};
 
 pub(crate) const FILE_NAME: &str = "scenario.ts";
@@ -182,7 +182,7 @@ impl ScenarioState {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use essiun_testkit::firmware;
+    use mimop_testkit::firmware;
 
     fn uart_firmware() -> Option<Vec<u8>> {
         firmware::build_c(env!("CARGO_MANIFEST_DIR"), "dma_uart_tx")
@@ -224,7 +224,7 @@ mod tests {
     #[test]
     fn types_are_board_specific() {
         let text = types("pico").unwrap();
-        assert!(text.starts_with("declare module \"essiun-scenario\""));
+        assert!(text.starts_with("declare module \"mimop-scenario\""));
         assert!(text.contains("\"pico\""));
         assert!(!text.contains("\"arduino-uno\""));
     }
@@ -299,7 +299,7 @@ mod tests {
         .unwrap();
         let mut uart_reference = WebSystem::new("pico").unwrap();
         uart_reference.load_elf(&elf).unwrap();
-        let mut runner = essiun_scenario::runner::Runner::new(
+        let mut runner = mimop_scenario::runner::Runner::new(
             uart_reference.scenario_board(),
             RunConfig {
                 seed: 17,

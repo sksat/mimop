@@ -1,8 +1,8 @@
 mod common;
 use common::*;
-use essiun_core::time::Tick;
-use essiun_stm32_mainline::bus::PollBus;
-use essiun_stm32h743::usart::UsartId::Usart3;
+use mimop_core::time::Tick;
+use mimop_stm32_mainline::bus::PollBus;
+use mimop_stm32h743::usart::UsartId::Usart3;
 #[test]
 fn vcp() {
     let mut b = bus();
@@ -51,8 +51,8 @@ fn apb_ratio_is_exact_even_when_hz_is_fractional() {
 }
 #[test]
 fn apb2_and_rdr_side_effect() {
-    use essiun_core::bus::AccessWidth::Word;
-    use essiun_stm32h743::usart::UsartId::Usart6;
+    use mimop_core::bus::AccessWidth::Word;
+    use mimop_stm32h743::usart::UsartId::Usart6;
     let mut b = bus();
     let a = Usart6.base();
     w(&mut b, R, 0x81);
@@ -123,8 +123,8 @@ fn flow_control() {
 
 #[test]
 fn host_mux_before_usart_clock_routes_cts_and_rts() {
-    use essiun_stm32h743::gpio::{PinDrive, PortId, reg};
-    use essiun_stm32h743::usart::bit::*;
+    use mimop_stm32h743::gpio::{PinDrive, PortId, reg};
+    use mimop_stm32h743::usart::bit::*;
     let mut b = bus();
     {
         let mut port = b.gpio_mut(PortId::D);

@@ -1,5 +1,5 @@
 mod common;
-use essiun_stm32l476::{gpio::PortId, memory_map::*};
+use mimop_stm32l476::{gpio::PortId, memory_map::*};
 #[test]
 fn pc13_event_and_group_irq() {
     let mut s = common::program(&[0xbf20, 0x2001]);
@@ -67,7 +67,7 @@ fn held_exti_repends_until_pr_is_cleared() {
 
 #[test]
 fn masked_software_edges_can_signal_events_without_pending() {
-    use essiun_core::state::SaveState;
+    use mimop_core::state::SaveState;
     let mut s = common::program(&[0xbf20, 0x2001]);
     s.cpu_write32(EXTI_BASE + 4, 8).unwrap();
     for bank in [0, 32] {

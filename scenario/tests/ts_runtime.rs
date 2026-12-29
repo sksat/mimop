@@ -1,12 +1,12 @@
 #![cfg(feature = "ts")]
 mod common;
 use common::{pico, uno};
-use essiun_scenario::RunConfig;
-use essiun_scenario::report::FailureKind;
-use essiun_scenario::rust_api::{gpio, ticks};
-use essiun_scenario::ts::run_ts;
+use mimop_scenario::RunConfig;
+use mimop_scenario::report::FailureKind;
+use mimop_scenario::rust_api::{gpio, ticks};
+use mimop_scenario::ts::run_ts;
 
-fn run(source: &str) -> essiun_scenario::report::ScenarioOutcome {
+fn run(source: &str) -> mimop_scenario::report::ScenarioOutcome {
     run_ts(
         &mut pico(),
         RunConfig {
@@ -79,21 +79,21 @@ fn scenario_fault_requests_are_recorded_and_rejected_by_capability() {
     board.soc_mut().dma.write_reg(
         0,
         0x2000_0200,
-        essiun_rp_common::write_kind::WriteKind::Normal,
+        mimop_rp_common::write_kind::WriteKind::Normal,
     );
     board.soc_mut().dma.write_reg(
         4,
         0x2000_0300,
-        essiun_rp_common::write_kind::WriteKind::Normal,
+        mimop_rp_common::write_kind::WriteKind::Normal,
     );
     board
         .soc_mut()
         .dma
-        .write_reg(8, 20, essiun_rp_common::write_kind::WriteKind::Normal);
+        .write_reg(8, 20, mimop_rp_common::write_kind::WriteKind::Normal);
     board.soc_mut().dma.write_reg(
         0xc,
         1 | (1 << 4) | (1 << 5) | (63 << 15),
-        essiun_rp_common::write_kind::WriteKind::Normal,
+        mimop_rp_common::write_kind::WriteKind::Normal,
     );
     board.soc_mut().periph.uart0.write(0x030, 0x301);
     board
@@ -121,7 +121,7 @@ fn scenario_fault_requests_are_recorded_and_rejected_by_capability() {
     let unsupported = run("export default function(s) { s.fault.uartRxError(0, [1], 'noise'); }");
     assert_eq!(unsupported.failure.unwrap().kind, FailureKind::ScriptError);
     let nucleo = run_ts(
-        &mut essiun_nucleo_f411re::NucleoF411reSystem::new(),
+        &mut mimop_nucleo_f411re::NucleoF411reSystem::new(),
         RunConfig {
             seed: 1,
             limit_ticks: Some(100),
@@ -156,7 +156,7 @@ fn pico_scenario_reset_applies_at_boundary() {
             .any(|input| input.action.contains("Reset"))
     );
     assert!(board.soc().current_tick.0 >= 10);
-    let mut unsupported = essiun_rp_pico2::Pico2System::new();
+    let mut unsupported = mimop_rp_pico2::Pico2System::new();
     let result = run_ts(
         &mut unsupported,
         RunConfig {
@@ -172,7 +172,7 @@ fn pico_scenario_reset_applies_at_boundary() {
 
 #[test]
 fn uno_scenario_reset_applies_at_boundary() {
-    use essiun_core::board::BoardSystem;
+    use mimop_core::board::BoardSystem;
     let mut board = uno();
     let outcome = run_ts(
         &mut board,
@@ -293,7 +293,7 @@ fn runaway_budget_is_per_quiescence() {
 
 #[test]
 fn observing_pin_outside_drive_mask_is_allowed() {
-    let mut board = essiun_rp_pico2::Pico2System::new();
+    let mut board = mimop_rp_pico2::Pico2System::new();
     let outcome = run_ts(
         &mut board,
         RunConfig { seed: 0, limit_ticks: Some(100) },
@@ -379,7 +379,7 @@ fn first_spawn_rejection_wins() {
 fn monitor_violation_stops_both_drivers_before_resumption() {
     let source = "export default async function(s) { s.monitor.never(s.gpio(25).rise()); s.spawn(async () => { await s.wait(s.gpio(25).rise()); s.gpio(2).set(false); s.log('resumed after violation'); }); s.gpio(2).set(true); await s.sleep('10us'); }";
     let js = run(source);
-    let rust = essiun_scenario::run(
+    let rust = mimop_scenario::run(
         &mut pico(),
         RunConfig {
             seed: 42,

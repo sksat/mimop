@@ -1,5 +1,5 @@
 // FPv5-SP-D16 completeness E2E (Phase R-4 FPU). Compiled by
-// essiun_testkit::firmware::build_m33_c_hardfp with
+// mimop_testkit::firmware::build_m33_c_hardfp with
 //   -O2 -mfloat-abi=hard -mfpu=fpv5-sp-d16 -mfp16-format=ieee -fno-math-errno
 // so GCC emits the FP instructions the libc/libgcc decode audit found
 // missing: VRINT{A,M,P,R,Z,X}, VCVTA, VSEL, VMAXNM/VMINNM, fixed-point VCVT,

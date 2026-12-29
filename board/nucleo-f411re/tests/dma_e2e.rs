@@ -1,8 +1,6 @@
-use essiun_core::{board::BoardSystem, bus::BusAccessor, time::Tick};
-use essiun_nucleo_f411re::NucleoF411reSystem;
-use essiun_stm32f411::{
-    gpio::PortId, memory_map as m, snapshot::Stm32f411Snapshot, usart::TxFrame,
-};
+use mimop_core::{board::BoardSystem, bus::BusAccessor, time::Tick};
+use mimop_nucleo_f411re::NucleoF411reSystem;
+use mimop_stm32f411::{gpio::PortId, memory_map as m, snapshot::Stm32f411Snapshot, usart::TxFrame};
 
 const END: u64 = 5_000;
 const EXPECTED_COPY: [u32; 4] = [0x1122_3344, 0x5566_7788, 0xaabb_ccdd, 0xdead_beef];
@@ -81,7 +79,7 @@ fn run(elf: &[u8], chunks: &[u64]) -> Trace {
 
 #[test]
 fn bare_metal_dma_copy_uart_irqs_and_partitions() {
-    let Some(elf) = essiun_testkit::firmware::build_m4_asm(env!("CARGO_MANIFEST_DIR"), "dma_demo")
+    let Some(elf) = mimop_testkit::firmware::build_m4_asm(env!("CARGO_MANIFEST_DIR"), "dma_demo")
     else {
         return;
     };

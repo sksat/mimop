@@ -1,10 +1,10 @@
-use essiun_core::{
+use mimop_core::{
     board::{BoardControl, BoardSystem},
     state::SaveState,
     time::Tick,
 };
-use essiun_nucleo_l476rg::NucleoL476rgSystem as Board;
-use essiun_testkit::firmware::build_l476_freertos;
+use mimop_nucleo_l476rg::NucleoL476rgSystem as Board;
+use mimop_testkit::firmware::build_l476_freertos;
 use std::sync::OnceLock;
 
 const END: u64 = 800_000;

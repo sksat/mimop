@@ -1,5 +1,5 @@
-#ifndef ESSIUN_RVTEST_CONFIG_H
-#define ESSIUN_RVTEST_CONFIG_H
+#ifndef MIMOP_RVTEST_CONFIG_H
+#define MIMOP_RVTEST_CONFIG_H
 
 /* Hazard3 86fc4e3: hazard3_decode.v:394 accepts PAUSE as FENCE and NTL as
  * ADD-to-x0 hints; hazard3_instr_decompress.v:236-238 accepts compressed NTL. */

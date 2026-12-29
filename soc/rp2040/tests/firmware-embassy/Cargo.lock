@@ -551,18 +551,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "00d174d5400e5e8fd687ad1049e2f578285fa914201b1af7e8b112a4546bd826"
 
 [[package]]
-name = "essiun-test-fw-embassy"
-version = "0.1.0"
-dependencies = [
- "cortex-m-rt",
- "embassy-executor",
- "embassy-rp",
- "embassy-time",
- "embedded-io-async 0.7.0",
- "panic-halt",
-]
-
-[[package]]
 name = "find-msvc-tools"
 version = "0.1.16"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -791,6 +779,18 @@ name = "memchr"
 version = "2.8.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "cf8baf1c55e62ffcace7a9f06f4bd9cd3f0c4beb022d3b367256b91b87513d98"
+
+[[package]]
+name = "mimop-test-fw-embassy"
+version = "0.1.0"
+dependencies = [
+ "cortex-m-rt",
+ "embassy-executor",
+ "embassy-rp",
+ "embassy-time",
+ "embedded-io-async 0.7.0",
+ "panic-halt",
+]
 
 [[package]]
 name = "nb"

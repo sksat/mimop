@@ -3,7 +3,7 @@
 //! Split into family submodules (Phase S-2 spec authoring; see the
 //! `thumb16_*` / `thumb32_*` `mod` list below). Every spec is re-exported
 //! flat via `pub use family::*`, so the public paths
-//! (`essiun_rp2350::isa_spec::ADDS_REG3`, ...) are independent of the
+//! (`mimop_rp2350::isa_spec::ADDS_REG3`, ...) are independent of the
 //! module layout.
 //!
 //! Shared scaffolding lives here in the parent module and is reached by
@@ -19,14 +19,14 @@
 //! register-to-register zero extension, no flag update, no bus access).
 //! Encoding (Thumb-16 T1): `1011 0010 11 Rm Rd` = `0xB2C0 | (Rm << 3) | Rd`.
 
-use essiun_core::bus::{BusAccessor, MockBus};
-use essiun_core::isa_spec::matcher::{
+use mimop_core::bus::{BusAccessor, MockBus};
+use mimop_core::isa_spec::matcher::{
     CoverageGapReason, MatchEntry, match_entry, match_entry_annotated, match_entry_with_guard,
 };
-use essiun_core::isa_spec::thumb::{
+use mimop_core::isa_spec::thumb::{
     FLAG_C, FLAG_N, FLAG_V, FLAG_Z, REG2_RDN_FIELDS, REG2_RDN_OPERANDS, REG3_FIELDS, REG3_OPERANDS,
 };
-use essiun_core::isa_spec::{
+use mimop_core::isa_spec::{
     BitRange, BusProperty, Encoding, InstructionSpec, OperandDef, OperandField, OperandKind,
     PropFailure, Property, PropertyCheck,
 };
@@ -206,7 +206,7 @@ pub const UXTB: InstructionSpec<CpuState> = InstructionSpec {
 // `crate::cpu::state::CpuState` (RP2350-side type with its own M33-
 // specific fields like BASEPRI, but matching shape for r/sp/pc/apsr).
 
-use essiun_core::isa_spec::bv::{add_with_carry_u32, nz_u32};
+use mimop_core::isa_spec::bv::{add_with_carry_u32, nz_u32};
 
 /// ARM T32 general-register domain: {R0..R12, LR}. SP (UNPREDICTABLE for
 /// SDIV/UDIV-style data ops) and PC (above max) excluded; LR is

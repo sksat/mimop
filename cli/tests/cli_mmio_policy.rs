@@ -72,7 +72,7 @@ fn nucleo_l476rg_lenient_mmio_warning() {
 }
 
 fn check_stm32_unmodelled(board: &str, soc: &str) {
-    let dir = essiun_testkit::scratch::ScratchDir::new(&format!("cli-mmio-{board}"));
+    let dir = mimop_testkit::scratch::ScratchDir::new(&format!("cli-mmio-{board}"));
     let path = dir.join("loop.elf");
     std::fs::write(&path, stm32_unmodelled_loop_elf()).unwrap();
     let elf = path.to_str().unwrap();
@@ -101,10 +101,10 @@ fn write_firmware(dir: &Path, name: &str, firmware: Firmware) -> PathBuf {
 }
 
 fn run(args: &[&str]) -> Output {
-    Command::new(env!("CARGO_BIN_EXE_essiun"))
+    Command::new(env!("CARGO_BIN_EXE_mimop"))
         .args(args)
         .output()
-        .expect("run essiun")
+        .expect("run mimop")
 }
 
 fn stderr(output: &Output) -> String {
@@ -127,7 +127,7 @@ fn assert_lenient_warning(output: &Output) {
 
 #[test]
 fn strict_default_halts_and_lenient_runs_on_both_rp2040_boards() {
-    let dir = essiun_testkit::scratch::ScratchDir::new("cli-mmio-boards");
+    let dir = mimop_testkit::scratch::ScratchDir::new("cli-mmio-boards");
     let elf = write_firmware(dir.path(), "loop.elf", Firmware::Loop);
     let elf = elf.to_str().unwrap();
     for board in ["pico", "xiao-rp2040"] {
@@ -159,7 +159,7 @@ fn strict_default_halts_and_lenient_runs_on_both_rp2040_boards() {
 
 #[test]
 fn rp2350_boards_accept_lenient_mmio_on_a_real_unmodelled_slave() {
-    let dir = essiun_testkit::scratch::ScratchDir::new("cli-mmio-rp2350-boards");
+    let dir = mimop_testkit::scratch::ScratchDir::new("cli-mmio-rp2350-boards");
     let path = dir.join("loop.elf");
     std::fs::write(&path, rp2350_loop_elf()).unwrap();
     let elf = path.to_str().unwrap();
@@ -188,7 +188,7 @@ fn rp2350_boards_accept_lenient_mmio_on_a_real_unmodelled_slave() {
 
 #[test]
 fn nucleo_strict_halts_and_lenient_runs_with_a_register_warning() {
-    let dir = essiun_testkit::scratch::ScratchDir::new("cli-mmio-nucleo");
+    let dir = mimop_testkit::scratch::ScratchDir::new("cli-mmio-nucleo");
     let path = dir.join("loop.elf");
     std::fs::write(&path, nucleo_loop_elf()).unwrap();
     let elf = path.to_str().unwrap();
@@ -224,7 +224,7 @@ fn nucleo_strict_halts_and_lenient_runs_with_a_register_warning() {
 
 #[test]
 fn run_and_check_print_warnings_on_pass_failure_and_halt() {
-    let dir = essiun_testkit::scratch::ScratchDir::new("cli-mmio-outcomes");
+    let dir = mimop_testkit::scratch::ScratchDir::new("cli-mmio-outcomes");
     let loop_elf = write_firmware(dir.path(), "loop.elf", Firmware::Loop);
     let halt_elf = write_firmware(dir.path(), "halt.elf", Firmware::Halt);
     let loop_elf = loop_elf.to_str().unwrap();
@@ -274,7 +274,7 @@ fn run_and_check_print_warnings_on_pass_failure_and_halt() {
 
 #[test]
 fn run_and_check_print_warning_once_when_post_run_recording_fails() {
-    let dir = essiun_testkit::scratch::ScratchDir::new("cli-mmio-record-error");
+    let dir = mimop_testkit::scratch::ScratchDir::new("cli-mmio-record-error");
     let elf = write_firmware(dir.path(), "loop.elf", Firmware::Loop);
     let elf = elf.to_str().unwrap();
     let record = dir.path().join("missing").join("input.toml");
@@ -301,7 +301,7 @@ fn run_and_check_print_warning_once_when_post_run_recording_fails() {
 
 #[test]
 fn semihosting_exit_halt_timeout_and_check_paths_print_warnings() {
-    let dir = essiun_testkit::scratch::ScratchDir::new("cli-mmio-semihost");
+    let dir = mimop_testkit::scratch::ScratchDir::new("cli-mmio-semihost");
     let loop_elf = write_firmware(dir.path(), "loop.elf", Firmware::Loop);
     let halt_elf = write_firmware(dir.path(), "halt.elf", Firmware::Halt);
     let exit_elf = write_firmware(dir.path(), "exit.elf", Firmware::SemihostExit);
@@ -365,7 +365,7 @@ fn write_scenario(dir: &Path) -> PathBuf {
 #[cfg(feature = "scenario")]
 #[test]
 fn run_scenario_prints_lenient_warnings() {
-    let dir = essiun_testkit::scratch::ScratchDir::new("cli-mmio-scenario");
+    let dir = mimop_testkit::scratch::ScratchDir::new("cli-mmio-scenario");
     let elf = write_firmware(dir.path(), "loop.elf", Firmware::Loop);
     let scenario = write_scenario(dir.path());
     let output = run(&[
@@ -384,7 +384,7 @@ fn run_scenario_prints_lenient_warnings() {
 #[cfg(feature = "scenario")]
 #[test]
 fn scenario_report_error_after_execution_still_prints_warning_once() {
-    let dir = essiun_testkit::scratch::ScratchDir::new("cli-mmio-scenario-error");
+    let dir = mimop_testkit::scratch::ScratchDir::new("cli-mmio-scenario-error");
     let elf = write_firmware(dir.path(), "loop.elf", Firmware::Loop);
     let scenario = write_scenario(dir.path());
     let report = dir.path().join("missing").join("report.json");
@@ -410,7 +410,7 @@ fn scenario_report_error_after_execution_still_prints_warning_once() {
 
 #[test]
 fn arduino_uno_accepts_lenient_mmio_as_a_no_op() {
-    let dir = essiun_testkit::scratch::ScratchDir::new("cli-mmio-avr");
+    let dir = mimop_testkit::scratch::ScratchDir::new("cli-mmio-avr");
     let firmware = dir.join("empty.hex");
     std::fs::write(&firmware, ":00000001FF\n").unwrap();
     let output = run(&[
@@ -433,7 +433,7 @@ fn arduino_uno_accepts_lenient_mmio_as_a_no_op() {
 
 #[test]
 fn arduino_uno_strict_state_accepts_lenient_host_policy() {
-    let dir = essiun_testkit::scratch::ScratchDir::new("cli-mmio-avr-state");
+    let dir = mimop_testkit::scratch::ScratchDir::new("cli-mmio-avr-state");
     let firmware = dir.join("empty.hex");
     std::fs::write(&firmware, ":00000001FF\n").unwrap();
     let state = dir.join("uno.state");
@@ -480,7 +480,7 @@ fn invalid_op_limit_value_is_a_usage_error() {
 
 #[test]
 fn op_limit_warn_is_rejected_on_rp2040() {
-    let dir = essiun_testkit::scratch::ScratchDir::new("cli-op-limits-rp2040");
+    let dir = mimop_testkit::scratch::ScratchDir::new("cli-op-limits-rp2040");
     let path = write_firmware(dir.path(), "loop.elf", Firmware::Loop);
     let output = run(&[
         "run",
@@ -500,7 +500,7 @@ fn op_limit_warn_is_rejected_on_rp2040() {
 
 #[test]
 fn state_file_restores_mmio_policy_and_warning_history() {
-    let dir = essiun_testkit::scratch::ScratchDir::new("cli-mmio-state");
+    let dir = mimop_testkit::scratch::ScratchDir::new("cli-mmio-state");
     let elf = write_firmware(dir.path(), "loop.elf", Firmware::Loop);
     let state = dir.path().join("loop.state");
     let saved = run(&[
@@ -552,7 +552,7 @@ fn state_file_restores_mmio_policy_and_warning_history() {
 
 #[test]
 fn strict_state_rejects_explicit_lenient_policy() {
-    let dir = essiun_testkit::scratch::ScratchDir::new("cli-mmio-strict-state");
+    let dir = mimop_testkit::scratch::ScratchDir::new("cli-mmio-strict-state");
     let elf = write_firmware(dir.path(), "loop.elf", Firmware::Loop);
     let state = dir.path().join("loop.state");
     let saved = run(&[

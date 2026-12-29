@@ -1,4 +1,4 @@
-//! Seeeduino XIAO RP2350 board profile for the essiun RP2350 emulator.
+//! Seeeduino XIAO RP2350 board profile for the mimop RP2350 emulator.
 //!
 //! Thin board wrapper around `Rp2350System` with XIAO-specific fixed wiring:
 //! a single yellow user LED on GP25 (active-low, like every XIAO), an onboard
@@ -12,14 +12,14 @@
 
 pub mod state;
 
-pub use essiun_core::time::Tick;
-pub use essiun_rp2350 as rp2350;
+pub use mimop_core::time::Tick;
+pub use mimop_rp2350 as rp2350;
 
-use essiun_core::board::{
+use mimop_core::board::{
     BoardControl, BoardMeta, BoardSystem, GpioSnapshot, LedStates, LoadResult, PinFunction,
     PinMapping, UartRxAccept,
 };
-use essiun_rp2350::system::{ArchSel, Rp2350System};
+use mimop_rp2350::system::{ArchSel, Rp2350System};
 
 /// User LED (yellow) — GP25, **active-low** (LOW = lit), same convention as
 /// the rest of the XIAO family.
@@ -109,7 +109,7 @@ impl BoardMeta for XiaoRp2350Meta {
 /// adds the XIAO-specific observation surface.
 pub struct XiaoRp2350System {
     pub system: Rp2350System,
-    host_drive: essiun_core::board_io::GpioDrive,
+    host_drive: mimop_core::board_io::GpioDrive,
     host_adc: [Option<u32>; 3],
     firmware_fingerprint: Option<[u8; 32]>,
 }
@@ -118,8 +118,8 @@ pub struct XiaoRp2350System {
 /// Both boards use RP2350A (RP2350B is QFN80). RP2350 datasheet Appendix C
 /// lists A4 ROM and CHIP_ID revision 3; 2024 launch units shipped A2 and can
 /// be selected with `--stepping a2`. Vendors do not publish per-unit stepping.
-pub const DEFAULT_VARIANT: essiun_rp_common::errata::ChipVariant =
-    essiun_rp_common::errata::ChipVariant::rp2350_default();
+pub const DEFAULT_VARIANT: mimop_rp_common::errata::ChipVariant =
+    mimop_rp_common::errata::ChipVariant::rp2350_default();
 
 impl XiaoRp2350System {
     /// SHA-256 of the exact firmware image bytes passed to the loader.
@@ -133,14 +133,14 @@ impl XiaoRp2350System {
     }
 
     pub fn with_errata(
-        config: essiun_rp_common::errata::ErrataConfig,
-    ) -> Result<Self, essiun_rp_common::errata::ErrataError> {
+        config: mimop_rp_common::errata::ErrataConfig,
+    ) -> Result<Self, mimop_rp_common::errata::ErrataError> {
         let system = Rp2350System::with_errata(config)?;
         let mut board = Self::new();
         board.system = system;
         Ok(board)
     }
-    pub fn with_boot_mode(mode: essiun_rp2350::bootrom::BootMode) -> Result<Self, String> {
+    pub fn with_boot_mode(mode: mimop_rp2350::bootrom::BootMode) -> Result<Self, String> {
         let mut board = Self::new();
         board.system.set_boot_mode(mode)?;
         Ok(board)
@@ -148,11 +148,11 @@ impl XiaoRp2350System {
 
     pub fn new() -> Self {
         Self {
-            system: Rp2350System::with_errata(essiun_rp_common::errata::ErrataConfig::new(
+            system: Rp2350System::with_errata(mimop_rp_common::errata::ErrataConfig::new(
                 DEFAULT_VARIANT,
             ))
             .expect("board default variant"),
-            host_drive: essiun_core::board_io::GpioDrive::default(),
+            host_drive: mimop_core::board_io::GpioDrive::default(),
             host_adc: [None; 3],
             firmware_fingerprint: None,
         }
@@ -163,10 +163,10 @@ impl XiaoRp2350System {
             firmware_fingerprint: None,
             system: Rp2350System::with_arch_and_errata(
                 arch,
-                essiun_rp_common::errata::ErrataConfig::new(DEFAULT_VARIANT),
+                mimop_rp_common::errata::ErrataConfig::new(DEFAULT_VARIANT),
             )
             .expect("board default variant"),
-            host_drive: essiun_core::board_io::GpioDrive::default(),
+            host_drive: mimop_core::board_io::GpioDrive::default(),
             host_adc: [None; 3],
         }
     }
@@ -229,7 +229,7 @@ impl BoardSystem for XiaoRp2350System {
             }
         }
         let result = self.system.load_elf(data).map_err(|e| format!("{e}"))?;
-        self.firmware_fingerprint = Some(essiun_core::state::firmware_fingerprint(data));
+        self.firmware_fingerprint = Some(mimop_core::state::firmware_fingerprint(data));
         Ok(LoadResult {
             segments_loaded: result.segments_loaded,
             bytes_loaded: result.bytes_loaded,
@@ -243,7 +243,7 @@ impl BoardSystem for XiaoRp2350System {
 
     fn step_one_observed(
         &mut self,
-        obs: &mut dyn essiun_core::exec_observe::ExecObserver,
+        obs: &mut dyn mimop_core::exec_observe::ExecObserver,
     ) -> Result<bool, String> {
         Ok(self.system.step_one_observed(obs))
     }
@@ -260,21 +260,21 @@ impl BoardSystem for XiaoRp2350System {
         self.system.halt_reason()
     }
 
-    fn set_fault_policy(&mut self, policy: essiun_core::board::FaultPolicy) -> Result<(), String> {
+    fn set_fault_policy(&mut self, policy: mimop_core::board::FaultPolicy) -> Result<(), String> {
         self.system.set_fault_policy(policy);
         Ok(())
     }
 
-    fn fault_policy(&self) -> Option<essiun_core::board::FaultPolicy> {
+    fn fault_policy(&self) -> Option<mimop_core::board::FaultPolicy> {
         Some(self.system.fault_policy())
     }
 
-    fn set_mmio_policy(&mut self, policy: essiun_core::board::MmioPolicy) -> Result<(), String> {
+    fn set_mmio_policy(&mut self, policy: mimop_core::board::MmioPolicy) -> Result<(), String> {
         self.system.set_mmio_policy(policy);
         Ok(())
     }
 
-    fn mmio_policy(&self) -> Option<essiun_core::board::MmioPolicy> {
+    fn mmio_policy(&self) -> Option<mimop_core::board::MmioPolicy> {
         Some(self.system.mmio_policy())
     }
 
@@ -290,7 +290,7 @@ impl BoardSystem for XiaoRp2350System {
         self.system.lenient_mmio_warnings()
     }
 
-    fn lockup_report(&self) -> Option<essiun_core::board::LockupReport> {
+    fn lockup_report(&self) -> Option<mimop_core::board::LockupReport> {
         self.system.lockup_report()
     }
 
@@ -339,17 +339,17 @@ impl BoardSystem for XiaoRp2350System {
     }
 
     fn profile_json(&self) -> String {
-        // Without the `essiun-rp2350/profile` feature all fields are zero;
+        // Without the `mimop-rp2350/profile` feature all fields are zero;
         // with it they reflect live activity on the step_one hot path.
         self.system.profile.to_json()
     }
 
     fn dma_snapshot_json(&self) -> String {
-        essiun_rp2350::snapshot::dma_snapshot_json(&self.system)
+        mimop_rp2350::snapshot::dma_snapshot_json(&self.system)
     }
 
     fn pio_snapshot_json(&self) -> String {
-        essiun_rp2350::snapshot::pio_snapshot_json(&self.system)
+        mimop_rp2350::snapshot::pio_snapshot_json(&self.system)
     }
 
     fn board_name(&self) -> &'static str {
@@ -363,19 +363,19 @@ impl BoardSystem for XiaoRp2350System {
         r#"{"dma_channels":16,"pio_blocks":3,"pio_sms_per_block":4}"#.to_string()
     }
 
-    fn cpu_registers(&self) -> Box<dyn essiun_core::board::Registers> {
+    fn cpu_registers(&self) -> Box<dyn mimop_core::board::Registers> {
         self.system.cpu_registers()
     }
 
-    fn read_memory(&self, addr: u64, width: essiun_core::assert_dsl::MemWidth) -> Option<u64> {
+    fn read_memory(&self, addr: u64, width: mimop_core::assert_dsl::MemWidth) -> Option<u64> {
         self.system.read_memory_u64(addr, width)
     }
 
-    fn rtt_capability(&mut self) -> Option<essiun_core::rtt_poller::RttCapability<'_>> {
+    fn rtt_capability(&mut self) -> Option<mimop_core::rtt_poller::RttCapability<'_>> {
         // Same wiring as the Pico 2: window and accessor are advertised
         // together so neither half can go missing on its own.
-        Some(essiun_core::rtt_poller::RttCapability {
-            scan_range: essiun_core::rtt_poller::RttScanRange::rp2350(),
+        Some(mimop_core::rtt_poller::RttCapability {
+            scan_range: mimop_core::rtt_poller::RttScanRange::rp2350(),
             memory: &mut self.system,
         })
     }
@@ -397,8 +397,8 @@ impl BoardControl for XiaoRp2350System {
         &mut self,
         index: u8,
         byte: u8,
-        error: essiun_core::fault::UartLineError,
-    ) -> essiun_core::board::UartRxAccept {
+        error: mimop_core::fault::UartLineError,
+    ) -> mimop_core::board::UartRxAccept {
         self.system.push_uart_rx_paced_error(index, byte, error)
     }
 
@@ -413,7 +413,7 @@ mod tests {
 
     #[test]
     fn load_reset_preserves_variant_and_override() {
-        use essiun_rp_common::errata::{
+        use mimop_rp_common::errata::{
             ChipVariant, ErrataConfig, Override, Package, Rp2350Stepping, Stepping,
         };
         let variant =
@@ -428,7 +428,7 @@ mod tests {
         assert_eq!(board.system.current_tick(), Tick(0));
         assert_eq!(board.system.periph.sysctrl.sysinfo.read(0), 0x2000_4927);
         assert_eq!(board.system.bus.rom().read8(0x13), Some(2));
-        assert!(!board.system.errata().has(essiun_rp2350::errata::RP2350_E8));
+        assert!(!board.system.errata().has(mimop_rp2350::errata::RP2350_E8));
         assert_eq!(board.system.errata_config().variant, variant);
     }
 
@@ -466,9 +466,9 @@ mod tests {
 
     #[test]
     fn cpu_registers_exposes_real_arm_schema() {
-        use essiun_core::board::{BoardSystem, RegValue};
+        use mimop_core::board::{BoardSystem, RegValue};
         let mut sys = XiaoRp2350System::new();
-        if let essiun_rp2350::system::CpuCore::Arm(state) = &mut sys.system.core0 {
+        if let mimop_rp2350::system::CpuCore::Arm(state) = &mut sys.system.core0 {
             state.reg.r[3] = 0xAABB_CCDD;
             state.reg.s[5] = 0x1234_5678;
             state.reg.fpscr = 0xFEED_FACE;
@@ -487,8 +487,8 @@ mod tests {
         // Both RP2350 boards must surface RttMemory via the shared SoC impl;
         // round-trip a tag through SRAM to prove the path. The SRAM window
         // rides along in the same value, so the two halves cannot drift apart.
-        use essiun_core::board::BoardSystem;
-        use essiun_core::rtt_poller::RttScanRange;
+        use mimop_core::board::BoardSystem;
+        use mimop_core::rtt_poller::RttScanRange;
         let mut sys = XiaoRp2350System::new();
         let cap = sys
             .rtt_capability()
@@ -507,7 +507,7 @@ mod tests {
 
     #[test]
     fn profile_json_includes_total_steps_field() {
-        use essiun_core::board::BoardSystem;
+        use mimop_core::board::BoardSystem;
         let sys = XiaoRp2350System::new();
         let json = sys.profile_json();
         assert_ne!(json, "{}", "UI-4: stop returning empty dict");
@@ -516,7 +516,7 @@ mod tests {
 
     #[test]
     fn snapshot_all_json_reports_xiao_rp2350_board() {
-        use essiun_core::board::BoardSystem;
+        use mimop_core::board::BoardSystem;
         let sys = XiaoRp2350System::new();
         let json = sys.snapshot_all_json();
         let v: serde_json::Value = serde_json::from_str(&json).expect("valid envelope JSON");
@@ -606,7 +606,7 @@ mod tests {
 
     #[test]
     fn pin_map_maps_all_digital_pins() {
-        use essiun_core::board::{BoardMeta, PinFunction};
+        use mimop_core::board::{BoardMeta, PinFunction};
 
         // 14-pin XIAO header: D0-D10 + 3V3 + GND + 5V.
         assert_eq!(XiaoRp2350Meta::PIN_MAP.len(), 14);
@@ -670,7 +670,7 @@ mod tests {
     fn pin_map_does_not_expose_onboard_led_pins() {
         // GP25 (user LED), GP22/GP23 (WS2812 data/power) are board-internal
         // and must not be published as header pins.
-        use essiun_core::board::{BoardMeta, PinFunction};
+        use mimop_core::board::{BoardMeta, PinFunction};
         for pin in XiaoRp2350Meta::PIN_MAP {
             if let PinFunction::Gpio(n) | PinFunction::GpioAdc(n, _) = pin.function {
                 assert!(
@@ -683,7 +683,7 @@ mod tests {
 
     #[test]
     fn read_memory_reads_sram() {
-        use essiun_core::assert_dsl::MemWidth;
+        use mimop_core::assert_dsl::MemWidth;
         let mut sys = XiaoRp2350System::new();
         // Seed SRAM through the RTT memory accessor (same SoC memory).
         let addr = 0x2000_1000u32;
@@ -703,7 +703,7 @@ mod tests {
 
     #[test]
     fn load_elf_preserves_arch_selection() {
-        use essiun_rp2350::system::{Arch, CpuCore};
+        use mimop_rp2350::system::{Arch, CpuCore};
         let mut sys = XiaoRp2350System::with_arch(ArchSel {
             core0: Arch::RiscV,
             core1: Arch::Arm,
@@ -745,7 +745,7 @@ mod tests {
 
     #[test]
     fn fault_policy_is_selectable_and_survives_load_elf() {
-        use essiun_core::board::{BoardSystem, FaultPolicy};
+        use mimop_core::board::{BoardSystem, FaultPolicy};
         let mut sys = XiaoRp2350System::new();
         let board: &mut dyn BoardSystem = &mut sys;
         assert_eq!(board.fault_policy(), Some(FaultPolicy::Deliver));
@@ -759,7 +759,7 @@ mod tests {
 
     #[test]
     fn mmio_policy_is_selectable_and_survives_load_elf() {
-        use essiun_core::board::{BoardSystem, MmioPolicy};
+        use mimop_core::board::{BoardSystem, MmioPolicy};
         let mut sys = XiaoRp2350System::new();
         let board: &mut dyn BoardSystem = &mut sys;
         assert_eq!(board.mmio_policy(), Some(MmioPolicy::Strict));
@@ -773,8 +773,8 @@ mod tests {
 
     #[test]
     fn lockup_report_through_the_trait() {
-        use essiun_core::board::BoardSystem;
-        use essiun_rp2350::system::CpuCore;
+        use mimop_core::board::BoardSystem;
+        use mimop_rp2350::system::CpuCore;
         let mut sys = XiaoRp2350System::new();
         // UDF in SRAM; VTOR = 0 (zeroed boot ROM): the escalated HardFault
         // enters vector 0 with T = 0 and locks up on INVSTATE.
@@ -810,11 +810,11 @@ mod tests {
 #[cfg(test)]
 mod board_io_contract_tests {
     use super::*;
-    use essiun_core::board_io::{BoardInput, BoardSignals, GpioDrive, InputError};
+    use mimop_core::board_io::{BoardInput, BoardSignals, GpioDrive, InputError};
 
     #[test]
     fn register_fault_capabilities_follow_core_architecture() {
-        use essiun_rp2350::system::Arch;
+        use mimop_rp2350::system::Arch;
 
         for (arch, expected_cores) in [
             (ArchSel::default(), vec![0, 1]),
@@ -847,7 +847,7 @@ mod board_io_contract_tests {
                 expected_cores
             );
             for (_, names) in registers {
-                assert_eq!(names, essiun_core::fault::arm_register_names());
+                assert_eq!(names, mimop_core::fault::arm_register_names());
             }
         }
     }
@@ -890,17 +890,17 @@ mod board_io_contract_tests {
     }
 }
 
-impl essiun_core::board_io::BoardInput for XiaoRp2350System {
-    fn fault_capabilities(&self) -> essiun_core::fault::FaultCapabilities {
-        use essiun_core::fault::UartLineError::{Break, Framing, Parity};
-        essiun_core::fault::FaultCapabilities {
+impl mimop_core::board_io::BoardInput for XiaoRp2350System {
+    fn fault_capabilities(&self) -> mimop_core::fault::FaultCapabilities {
+        use mimop_core::fault::UartLineError::{Break, Framing, Parity};
+        mimop_core::fault::FaultCapabilities {
             registers: self.system.fault_register_capabilities(),
-            flash: vec![essiun_core::fault::MemRegion {
+            flash: vec![mimop_core::fault::MemRegion {
                 name: "FLASH".into(),
                 base: 0x1000_0000,
                 len: self.system.bus.xip().size() as u64,
             }],
-            sram: vec![essiun_core::fault::MemRegion {
+            sram: vec![mimop_core::fault::MemRegion {
                 name: "SRAM".into(),
                 base: Rp2350System::SRAM_FAULT_BASE,
                 len: Rp2350System::SRAM_FAULT_LEN,
@@ -915,33 +915,33 @@ impl essiun_core::board_io::BoardInput for XiaoRp2350System {
     }
     fn inject_fault(
         &mut self,
-        fault: &essiun_core::fault::Fault,
-    ) -> Result<(), essiun_core::board_io::InputError> {
+        fault: &mimop_core::fault::Fault,
+    ) -> Result<(), mimop_core::board_io::InputError> {
         match fault {
-            essiun_core::fault::Fault::RegXor { core, reg, xor } => {
+            mimop_core::fault::Fault::RegXor { core, reg, xor } => {
                 self.system.inject_reg_xor(*core, reg, *xor)
             }
-            essiun_core::fault::Fault::FlashXor { addr, xor } => {
+            mimop_core::fault::Fault::FlashXor { addr, xor } => {
                 self.system.inject_flash_xor(*addr, *xor)
             }
-            essiun_core::fault::Fault::SramXor { addr, xor } => {
+            mimop_core::fault::Fault::SramXor { addr, xor } => {
                 self.system.inject_sram_xor(*addr, *xor)
             }
-            essiun_core::fault::Fault::WatchdogReset => {
+            mimop_core::fault::Fault::WatchdogReset => {
                 self.system.inject_watchdog_reset();
                 Ok(())
             }
-            essiun_core::fault::Fault::DmaBusError { channel, kind } => {
+            mimop_core::fault::Fault::DmaBusError { channel, kind } => {
                 self.system.dma.inject_bus_error(*channel, *kind)
             }
-            _ => Err(essiun_core::board_io::InputError::Unsupported(
+            _ => Err(mimop_core::board_io::InputError::Unsupported(
                 fault.kind_name().into(),
             )),
         }
     }
 
-    fn input_capabilities(&self) -> essiun_core::board_io::InputCapabilities {
-        essiun_core::board_io::InputCapabilities {
+    fn input_capabilities(&self) -> mimop_core::board_io::InputCapabilities {
+        mimop_core::board_io::InputCapabilities {
             gpio_drive_mask: HOST_DRIVE_MASK,
             buttons: Vec::new(),
             adc_channels: 0b111,
@@ -954,9 +954,9 @@ impl essiun_core::board_io::BoardInput for XiaoRp2350System {
         &mut self,
         pin: u8,
         level: Option<bool>,
-    ) -> Result<(), essiun_core::board_io::InputError> {
+    ) -> Result<(), mimop_core::board_io::InputError> {
         if pin >= 64 || HOST_DRIVE_MASK & (1u64 << pin) == 0 {
-            return Err(essiun_core::board_io::InputError::InvalidArgument(format!(
+            return Err(mimop_core::board_io::InputError::InvalidArgument(format!(
                 "GPIO {pin}"
             )));
         }
@@ -983,9 +983,9 @@ impl essiun_core::board_io::BoardInput for XiaoRp2350System {
         &mut self,
         channel: u8,
         volts: f64,
-    ) -> Result<(), essiun_core::board_io::InputError> {
+    ) -> Result<(), mimop_core::board_io::InputError> {
         if channel >= 3 || !volts.is_finite() || volts < 0.0 || volts > u32::MAX as f64 / 1000.0 {
-            return Err(essiun_core::board_io::InputError::InvalidArgument(format!(
+            return Err(mimop_core::board_io::InputError::InvalidArgument(format!(
                 "ADC {channel} voltage {volts}"
             )));
         }
@@ -996,7 +996,7 @@ impl essiun_core::board_io::BoardInput for XiaoRp2350System {
     }
 }
 
-impl essiun_core::board_io::BoardSignals for XiaoRp2350System {
+impl mimop_core::board_io::BoardSignals for XiaoRp2350System {
     fn gpio_pad_levels(&self) -> Option<u64> {
         let lo = &self.system.resolved_gpio;
         let hi = &self.system.resolved_gpio_hi;
@@ -1005,20 +1005,20 @@ impl essiun_core::board_io::BoardSignals for XiaoRp2350System {
                 | (u64::from(((hi.out() & hi.oe()) | (hi.input() & !hi.oe())) & 0xffff) << 32),
         )
     }
-    fn external_gpio_drive(&self) -> essiun_core::board_io::GpioDrive {
+    fn external_gpio_drive(&self) -> mimop_core::board_io::GpioDrive {
         self.host_drive
     }
     fn host_adc_millivolts(&self, channel: u8) -> Option<u32> {
         self.host_adc.get(channel as usize).copied().flatten()
     }
-    fn uart_tx_line_config(&self, port: u8) -> Option<essiun_core::board_io::UartLineConfig> {
+    fn uart_tx_line_config(&self, port: u8) -> Option<mimop_core::board_io::UartLineConfig> {
         match port {
             0 => self.system.periph.uart0.tx_line_config(),
             1 => self.system.periph.uart1.tx_line_config(),
             _ => None,
         }
     }
-    fn uart_rx_line_config(&self, port: u8) -> Option<essiun_core::board_io::UartLineConfig> {
+    fn uart_rx_line_config(&self, port: u8) -> Option<mimop_core::board_io::UartLineConfig> {
         match port {
             0 => self.system.periph.uart0.rx_line_config(),
             1 => self.system.periph.uart1.rx_line_config(),
@@ -1026,7 +1026,7 @@ impl essiun_core::board_io::BoardSignals for XiaoRp2350System {
         }
     }
     fn pin_by_name(&self, name: &str) -> Option<u8> {
-        if let Some(pin) = essiun_core::board_io::default_pin_by_name(name) {
+        if let Some(pin) = mimop_core::board_io::default_pin_by_name(name) {
             return (pin < 30).then_some(pin);
         }
         let n = name.trim().to_ascii_lowercase();
@@ -1049,8 +1049,8 @@ impl essiun_core::board_io::BoardSignals for XiaoRp2350System {
 #[cfg(test)]
 mod board_io_detail_tests {
     use super::*;
-    use essiun_core::board::{BoardControl, BoardSystem};
-    use essiun_core::board_io::{BoardInput, BoardSignals, InputError, UartParity};
+    use mimop_core::board::{BoardControl, BoardSystem};
+    use mimop_core::board_io::{BoardInput, BoardSignals, InputError, UartParity};
 
     #[test]
     fn drive_survives_firmware_reload() {
@@ -1138,30 +1138,30 @@ mod board_io_detail_tests {
     }
 }
 
-impl essiun_core::rtt_poller::RttMemory for XiaoRp2350System {
+impl mimop_core::rtt_poller::RttMemory for XiaoRp2350System {
     fn read_memory(&self, addr: u32, buf: &mut [u8]) -> usize {
-        essiun_core::rtt_poller::RttMemory::read_memory(self.soc(), addr, buf)
+        mimop_core::rtt_poller::RttMemory::read_memory(self.soc(), addr, buf)
     }
     fn write_memory(&mut self, addr: u32, data: &[u8]) -> usize {
-        essiun_core::rtt_poller::RttMemory::write_memory(self.soc_mut(), addr, data)
+        mimop_core::rtt_poller::RttMemory::write_memory(self.soc_mut(), addr, data)
     }
 }
-impl essiun_core::semihosting::SemihostTarget for XiaoRp2350System {
-    fn semihost_pending(&self) -> Option<essiun_core::debug::CoreId> {
-        essiun_core::semihosting::SemihostTarget::semihost_pending(self.soc())
+impl mimop_core::semihosting::SemihostTarget for XiaoRp2350System {
+    fn semihost_pending(&self) -> Option<mimop_core::debug::CoreId> {
+        mimop_core::semihosting::SemihostTarget::semihost_pending(self.soc())
     }
-    fn semihost_args(&self, core: essiun_core::debug::CoreId) -> (u32, u32) {
-        essiun_core::semihosting::SemihostTarget::semihost_args(self.soc(), core)
+    fn semihost_args(&self, core: mimop_core::debug::CoreId) -> (u32, u32) {
+        mimop_core::semihosting::SemihostTarget::semihost_args(self.soc(), core)
     }
-    fn semihost_complete(&mut self, core: essiun_core::debug::CoreId, r0: u32) {
-        essiun_core::semihosting::SemihostTarget::semihost_complete(self.soc_mut(), core, r0);
+    fn semihost_complete(&mut self, core: mimop_core::debug::CoreId, r0: u32) {
+        mimop_core::semihosting::SemihostTarget::semihost_complete(self.soc_mut(), core, r0);
     }
 }
 
 #[cfg(test)]
 mod semihosting_tests {
     use super::*;
-    use essiun_core::{
+    use mimop_core::{
         board::BoardSystem,
         semihosting::{Semihost, SemihostStop, run_semihosting_until},
     };
@@ -1169,12 +1169,12 @@ mod semihosting_tests {
     fn board_driver_steps_then_intercepts() {
         let mut board = XiaoRp2350System::new();
         let pc = 0x2000_0100;
-        essiun_core::rtt_poller::RttMemory::write_memory(
+        mimop_core::rtt_poller::RttMemory::write_memory(
             board.soc_mut(),
             pc,
             &[0x00, 0xbf, 0xab, 0xbe],
         );
-        let essiun_rp2350::system::CpuCore::Arm(cpu) = &mut board.soc_mut().core0 else {
+        let mimop_rp2350::system::CpuCore::Arm(cpu) = &mut board.soc_mut().core0 else {
             panic!("ARM expected")
         };
         cpu.reg.set_pc(pc);

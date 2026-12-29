@@ -1,5 +1,5 @@
-use essiun_core::bus::BusAccessor;
-use essiun_stm32l476::{
+use mimop_core::bus::BusAccessor;
+use mimop_stm32l476::{
     bus::Stm32l476Bus,
     gpio::{GpioPort, PortId},
     memory_map::*,
@@ -189,7 +189,7 @@ fn check_registers(doc: &roxmltree::Document<'_>, block: &str, base: u32, layout
         };
         let actual = if block.starts_with("ADC") {
             // Command bits, W1C flags and calibration trims depend on power state.
-            essiun_stm32l476::adc::writable(if base == ADC_COMMON_BASE {
+            mimop_stm32l476::adc::writable(if base == ADC_COMMON_BASE {
                 0x300 + off
             } else {
                 off
@@ -201,7 +201,7 @@ fn check_registers(doc: &roxmltree::Document<'_>, block: &str, base: u32, layout
             GpioPort::writable_mask(off)
         } else if block == "RCC" && matches!(off, CR | CSR | CICR) {
             // All-ones range encodings are illegal and CICR is write-only.
-            essiun_stm32l476::rcc::writable(off)
+            mimop_stm32l476::rcc::writable(off)
         } else {
             let mut b = reset_bus.clone();
             b.write32(&(), addr, !0).unwrap();
@@ -306,7 +306,7 @@ fn pwr_and_flash_registers_match_svd() {
 
 #[test]
 fn gpio_registers_match_svd() {
-    use essiun_stm32l476::gpio::reg::*;
+    use mimop_stm32l476::gpio::reg::*;
     const ASCR: u32 = 0x2c;
     let doc = document();
     for p in PortId::ALL {
@@ -323,7 +323,7 @@ fn gpio_registers_match_svd() {
 
 #[test]
 fn exti_syscfg_and_dbg_registers_match_svd() {
-    use essiun_stm32l476::exti::reg::*;
+    use mimop_stm32l476::exti::reg::*;
     let doc = document();
     check_registers(
         &doc,
@@ -366,7 +366,7 @@ fn exti_syscfg_and_dbg_registers_match_svd() {
 
 #[test]
 fn serial_registers_match_svd() {
-    use essiun_stm32l476::usart::reg::*;
+    use mimop_stm32l476::usart::reg::*;
     let doc = document();
     for id in UsartId::ALL {
         let layout: &[(&str, u32)] = if id == UsartId::Lpuart1 {
@@ -380,7 +380,7 @@ fn serial_registers_match_svd() {
 
 #[test]
 fn apb2_timer_masks() {
-    use essiun_stm32l476::tim::{TimId, reg::*};
+    use mimop_stm32l476::tim::{TimId, reg::*};
     let doc = document();
     let bus = Stm32l476Bus::new(true);
     for base in [TIM1_BASE, TIM8_BASE, TIM15_BASE, TIM16_BASE, TIM17_BASE] {

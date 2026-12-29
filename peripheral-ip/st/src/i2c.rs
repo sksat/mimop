@@ -7,11 +7,11 @@
 //! Call sync before each MMIO access and at next_event. CCR zero stalls
 //! new bus phases. Gating lets the current phase finish, PE clear aborts.
 use crate::merge;
-use essiun_core::{
+use mimop_core::{
     state::{RestoreState, StateError},
     time::Tick,
 };
-use essiun_peripheral_ip::i2c_device::I2cPort;
+use mimop_peripheral_ip::i2c_device::I2cPort;
 use serde::{Deserialize, Serialize};
 
 pub trait I2cPeer {

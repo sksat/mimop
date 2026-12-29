@@ -16,8 +16,8 @@ use crate::replay::{AppliedLog, InputSchedule};
 use crate::signal::SignalKind;
 use crate::time::Timeline;
 use crate::vcd::writer::VcdWriter;
-use essiun_core::board::{BoardControl, BoardSystem};
-use essiun_core::board_io::{BoardInput, BoardSignals};
+use mimop_core::board::{BoardControl, BoardSystem};
+use mimop_core::board_io::{BoardInput, BoardSignals};
 use std::io::Write;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -400,7 +400,7 @@ impl<'a> Session<'a> {
     pub fn step_observed<B: BoardSystem + BoardControl + BoardInput + BoardSignals + ?Sized>(
         &mut self,
         board: &mut B,
-        obs: &mut dyn essiun_core::exec_observe::ExecObserver,
+        obs: &mut dyn mimop_core::exec_observe::ExecObserver,
     ) -> Result<bool, String> {
         self.step_inner(board, true, |board, reset| {
             if reset {
@@ -538,16 +538,16 @@ mod tests {
     use super::*;
     use crate::input::{Action, At, EthernetInput, InputEvent, Level, PinRef};
     use crate::pcap::{self, Packet};
-    use essiun_core::board::{
+    use mimop_core::board::{
         BoardControl, BoardSystem, GpioSnapshot, LedStates, LoadResult, Registers,
     };
-    use essiun_core::board_io::{
+    use mimop_core::board_io::{
         BoardInput, BoardSignals, GpioDrive, InputCapabilities, InputError,
     };
-    use essiun_core::time::Tick;
+    use mimop_core::time::Tick;
     use std::cell::Cell;
 
-    use essiun_core::ethernet::{EthernetFrame, EthernetHost, LostFrames, PushError};
+    use mimop_core::ethernet::{EthernetFrame, EthernetHost, LostFrames, PushError};
     impl EthernetHost for Fake {
         fn cable_plugged(&self) -> bool {
             self.plugged
@@ -1147,8 +1147,8 @@ mod tests {
     }
     impl BoardControl for Fake {
         fn push_uart_rx(&mut self, _: u8, _: u8) {}
-        fn push_uart_rx_paced(&mut self, port: u8, byte: u8) -> essiun_core::board::UartRxAccept {
-            use essiun_core::board::UartRxAccept;
+        fn push_uart_rx_paced(&mut self, port: u8, byte: u8) -> mimop_core::board::UartRxAccept {
+            use mimop_core::board::UartRxAccept;
             if self
                 .rx
                 .iter()
@@ -1197,7 +1197,7 @@ mod tests {
         }
         fn step_one_observed(
             &mut self,
-            obs: &mut dyn essiun_core::exec_observe::ExecObserver,
+            obs: &mut dyn mimop_core::exec_observe::ExecObserver,
         ) -> Result<bool, String> {
             let pc = self.tick as u32 * 2;
             let tick = self.tick;
@@ -1254,7 +1254,7 @@ mod tests {
         fn cpu_registers(&self) -> Box<dyn Registers> {
             unimplemented!()
         }
-        fn read_memory(&self, _: u64, _: essiun_core::assert_dsl::MemWidth) -> Option<u64> {
+        fn read_memory(&self, _: u64, _: mimop_core::assert_dsl::MemWidth) -> Option<u64> {
             None
         }
     }
@@ -1393,7 +1393,7 @@ mod tests {
         seen.start_recording(&mut seen_board, &mut seen_vcd, vec![SignalKind::In(0)])
             .unwrap();
         assert!(plain.step(&mut plain_board).unwrap());
-        let mut obs = essiun_core::exec_observe::RecordingObserver::default();
+        let mut obs = mimop_core::exec_observe::RecordingObserver::default();
         assert!(seen.step_observed(&mut seen_board, &mut obs).unwrap());
         assert_eq!(plain.uart_tx(0), seen.uart_tx(0));
         assert_eq!(plain_board.tick, seen_board.tick);
@@ -1419,11 +1419,11 @@ mod tests {
             )
             .unwrap(),
         );
-        let mut obs = essiun_core::exec_observe::RecordingObserver::default();
+        let mut obs = mimop_core::exec_observe::RecordingObserver::default();
         for _ in 0..3 {
             assert!(s.step_observed(&mut b, &mut obs).unwrap());
         }
-        use essiun_core::exec_observe::ExecEvent;
+        use mimop_core::exec_observe::ExecEvent;
         let resets: Vec<_> = obs
             .events
             .iter()

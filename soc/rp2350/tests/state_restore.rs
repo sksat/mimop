@@ -1,16 +1,16 @@
-use essiun_core::state::SaveState;
-use essiun_rp2350::system::Rp2350System;
+use mimop_core::state::SaveState;
+use mimop_rp2350::system::Rp2350System;
 
 #[test]
 fn variant_package_and_override_continue_after_restore() {
-    use essiun_rp_common::errata::{Package, Rp2350Stepping, Stepping};
-    use essiun_rp2350::errata::{ChipVariant, ErrataConfig, Override, RP2350_E2};
+    use mimop_rp_common::errata::{Package, Rp2350Stepping, Stepping};
+    use mimop_rp2350::errata::{ChipVariant, ErrataConfig, Override, RP2350_E2};
     let variant = ChipVariant::new(Stepping::Rp2350(Rp2350Stepping::A2), Package::Qfn80).unwrap();
     let mut original = Rp2350System::with_errata(
         ErrataConfig::new(variant).with_override("RP2350-E2", Override::ForceOff),
     )
     .unwrap();
-    original.run_until(essiun_core::time::Tick(200));
+    original.run_until(mimop_core::time::Tick(200));
     let bytes = original.save_state().unwrap();
     let mut restored = Rp2350System::new();
     restored.restore_state(&bytes).unwrap();
@@ -26,8 +26,8 @@ fn variant_package_and_override_continue_after_restore() {
     };
     assert_eq!(readout(&original), readout(&restored));
     assert_ne!(readout(&restored), readout(&default));
-    original.run_until(essiun_core::time::Tick(500));
-    restored.run_until(essiun_core::time::Tick(500));
+    original.run_until(mimop_core::time::Tick(500));
+    restored.run_until(mimop_core::time::Tick(500));
     assert_eq!(
         original.save_state().unwrap(),
         restored.save_state().unwrap()
@@ -37,14 +37,14 @@ fn variant_package_and_override_continue_after_restore() {
 #[test]
 fn canonical_fresh_restore_and_fork() {
     let mut a = Rp2350System::new();
-    a.run_until(essiun_core::time::Tick(20));
+    a.run_until(mimop_core::time::Tick(20));
     let bytes = a.save_state().unwrap();
     eprintln!("RP2350 state bytes: {}", bytes.len());
     let mut b = Rp2350System::new();
     b.restore_state(&bytes).unwrap();
     assert_eq!(b.save_state().unwrap(), bytes);
-    a.run_until(essiun_core::time::Tick(40));
-    b.run_until(essiun_core::time::Tick(40));
+    a.run_until(mimop_core::time::Tick(40));
+    b.run_until(mimop_core::time::Tick(40));
     assert_eq!(a.save_state().unwrap(), b.save_state().unwrap());
     assert_eq!(
         a.fork().unwrap().save_state().unwrap(),
@@ -58,8 +58,8 @@ fn canonical_fresh_restore_and_fork() {
 
 #[test]
 fn rp2350_pio_map_reattached() {
-    use essiun_rp_common::pio::RP2350_PIO_MAP;
-    use essiun_rp_common::write_kind::WriteKind;
+    use mimop_rp_common::pio::RP2350_PIO_MAP;
+    use mimop_rp_common::write_kind::WriteKind;
     let a = Rp2350System::new();
     let bytes = a.save_state().unwrap();
     let mut b = Rp2350System::new();
@@ -69,14 +69,14 @@ fn rp2350_pio_map_reattached() {
             RP2350_PIO_MAP.irq0_intf,
             0x01,
             WriteKind::Normal,
-            essiun_core::time::Tick(0),
+            mimop_core::time::Tick(0),
         );
         assert_eq!(pio.read_reg(RP2350_PIO_MAP.irq0_intf), 0x01);
     }
 }
 
 fn loop_firmware() -> Rp2350System {
-    use essiun_rp2350::system::CpuCore;
+    use mimop_rp2350::system::CpuCore;
     let mut sys = Rp2350System::new();
     let base = 0x2000_0100;
     sys.bus.sram_mut().load(base, &[0x40, 0x1c, 0xfd, 0xe7]);
@@ -88,7 +88,7 @@ fn loop_firmware() -> Rp2350System {
 }
 
 fn continue_from(make: impl Fn() -> Rp2350System, split: u64, end: u64) {
-    use essiun_core::time::Tick;
+    use mimop_core::time::Tick;
     let mut a = make();
     let mut b = make();
     a.run_until(Tick(split));
@@ -113,8 +113,8 @@ fn continue_from(make: impl Fn() -> Rp2350System, split: u64, end: u64) {
         fresh_gpio.push((fresh.resolved_gpio.clone(), fresh.resolved_gpio_hi.clone()));
     }
     assert_eq!(a_gpio, fresh_gpio);
-    let mut a_snapshots = essiun_rp2350::snapshot::SnapshotRecorder::new();
-    let mut fresh_snapshots = essiun_rp2350::snapshot::SnapshotRecorder::new();
+    let mut a_snapshots = mimop_rp2350::snapshot::SnapshotRecorder::new();
+    let mut fresh_snapshots = mimop_rp2350::snapshot::SnapshotRecorder::new();
     a_snapshots.capture(&a, "end");
     fresh_snapshots.capture(&fresh, "end");
     assert_eq!(
@@ -138,11 +138,11 @@ fn hand_assembled_loop_continuation() {
 
 #[test]
 fn failed_restore_is_atomic() {
-    use essiun_core::state::encode_state;
+    use mimop_core::state::encode_state;
     let source = loop_firmware();
     let good = source.save_state().unwrap();
     let wrong_id = encode_state(
-        essiun_core::state::StateMeta {
+        mimop_core::state::StateMeta {
             id: "wrong-rp2350",
             variant: &[],
             schema_version: 1,
@@ -152,8 +152,8 @@ fn failed_restore_is_atomic() {
     )
     .unwrap();
     let wrong_schema = encode_state(
-        essiun_core::state::StateMeta {
-            id: "essiun-rp2350",
+        mimop_core::state::StateMeta {
+            id: "mimop-rp2350",
             variant: &[],
             schema_version: 3,
             firmware_fingerprint: None,
@@ -164,7 +164,7 @@ fn failed_restore_is_atomic() {
     let mut corrupt = good.clone();
     corrupt[30] ^= 0x80;
     let mut target = loop_firmware();
-    target.run_until(essiun_core::time::Tick(11));
+    target.run_until(mimop_core::time::Tick(11));
     let before = target.save_state().unwrap();
     for bytes in [&wrong_id, &wrong_schema, &corrupt] {
         assert!(target.restore_state(bytes).is_err());
@@ -188,15 +188,15 @@ fn random_restore_points() {
                 let mut now = 0;
                 for length in points.into_iter().take(count as usize) {
                     now += length;
-                    reference.run_until(essiun_core::time::Tick(now));
-                    split.run_until(essiun_core::time::Tick(now));
+                    reference.run_until(mimop_core::time::Tick(now));
+                    split.run_until(mimop_core::time::Tick(now));
                     let bytes = split.save_state().unwrap();
                     let mut fresh = Rp2350System::new();
                     fresh.restore_state(&bytes).unwrap();
                     split = fresh;
                 }
-                reference.run_until(essiun_core::time::Tick(250));
-                split.run_until(essiun_core::time::Tick(250));
+                reference.run_until(mimop_core::time::Tick(250));
+                split.run_until(mimop_core::time::Tick(250));
                 prop_assert_eq!(reference.save_state().unwrap(), split.save_state().unwrap());
                 Ok(())
             },
@@ -207,9 +207,9 @@ fn random_restore_points() {
 #[test]
 fn assembly_firmware_snapshots() {
     let Some(elf) =
-        essiun_testkit::firmware::build_m33_asm(env!("CARGO_MANIFEST_DIR"), "dualcore_idle")
+        mimop_testkit::firmware::build_m33_asm(env!("CARGO_MANIFEST_DIR"), "dualcore_idle")
     else {
-        essiun_testkit::toolchain::require_toolchain_or_skip(
+        mimop_testkit::toolchain::require_toolchain_or_skip(
             "RP2350 firmware toolchain unavailable",
         );
         return;
@@ -227,9 +227,9 @@ fn assembly_firmware_snapshots() {
 
 #[test]
 fn sdk_firmware_snapshots() {
-    let Some(fw) = essiun_testkit::firmware::build_pico_sdk_rp2350(env!("CARGO_MANIFEST_DIR"))
+    let Some(fw) = mimop_testkit::firmware::build_pico_sdk_rp2350(env!("CARGO_MANIFEST_DIR"))
     else {
-        essiun_testkit::toolchain::require_toolchain_or_skip(
+        mimop_testkit::toolchain::require_toolchain_or_skip(
             "RP2350 firmware toolchain unavailable",
         );
         return;
@@ -247,9 +247,9 @@ fn sdk_firmware_snapshots() {
 
 #[test]
 fn freertos_firmware_snapshots() {
-    let Some(elf) = essiun_testkit::firmware::build_rp2350_freertos(env!("CARGO_MANIFEST_DIR"))
+    let Some(elf) = mimop_testkit::firmware::build_rp2350_freertos(env!("CARGO_MANIFEST_DIR"))
     else {
-        essiun_testkit::toolchain::require_toolchain_or_skip(
+        mimop_testkit::toolchain::require_toolchain_or_skip(
             "RP2350 firmware toolchain unavailable",
         );
         return;
@@ -267,8 +267,8 @@ fn freertos_firmware_snapshots() {
 
 #[test]
 fn dormant_cores_irq_reservation_and_hstx_round_trip() {
-    use essiun_core::time::Tick;
-    use essiun_rp2350::system::CpuCore;
+    use mimop_core::time::Tick;
+    use mimop_rp2350::system::CpuCore;
     for instruction in [0xbf20u16, 0xbf30u16] {
         // WFE / WFI
         let mut sys = loop_firmware();
@@ -296,8 +296,8 @@ fn dormant_cores_irq_reservation_and_hstx_round_trip() {
 fn peripheral_and_cpu_firmware_splits() {
     let manifest = env!("CARGO_MANIFEST_DIR");
     for name in ["uart_hi", "wfi_f3", "mpu", "fp_lazy"] {
-        let Some(elf) = essiun_testkit::firmware::build_m33_asm(manifest, name) else {
-            essiun_testkit::toolchain::require_toolchain_or_skip(
+        let Some(elf) = mimop_testkit::firmware::build_m33_asm(manifest, name) else {
+            mimop_testkit::toolchain::require_toolchain_or_skip(
                 "RP2350 firmware toolchain unavailable",
             );
             return;
@@ -313,8 +313,8 @@ fn peripheral_and_cpu_firmware_splits() {
         );
     }
     for name in ["dma_memcpy_loop", "pio_uart_tx", "pio_blink"] {
-        let Some(elf) = essiun_testkit::firmware::build_m33_c(manifest, name) else {
-            essiun_testkit::toolchain::require_toolchain_or_skip(
+        let Some(elf) = mimop_testkit::firmware::build_m33_c(manifest, name) else {
+            mimop_testkit::toolchain::require_toolchain_or_skip(
                 "RP2350 firmware toolchain unavailable",
             );
             return;
@@ -329,8 +329,8 @@ fn peripheral_and_cpu_firmware_splits() {
             20_000,
         );
     }
-    let Some(elf) = essiun_testkit::firmware::build_m33_c_hardfp(manifest, "fp_loop") else {
-        essiun_testkit::toolchain::require_toolchain_or_skip(
+    let Some(elf) = mimop_testkit::firmware::build_m33_c_hardfp(manifest, "fp_loop") else {
+        mimop_testkit::toolchain::require_toolchain_or_skip(
             "RP2350 firmware toolchain unavailable",
         );
         return;
@@ -348,8 +348,8 @@ fn peripheral_and_cpu_firmware_splits() {
 
 #[test]
 fn pio2_and_hstx_run_across_restore() {
-    use essiun_core::time::Tick;
-    use essiun_rp_common::write_kind::WriteKind;
+    use mimop_core::time::Tick;
+    use mimop_rp_common::write_kind::WriteKind;
     continue_from(
         || {
             let mut sys = loop_firmware();
@@ -373,7 +373,7 @@ fn pio2_and_hstx_run_across_restore() {
 
 #[test]
 fn watchdog_deadline_and_mpu_cache_rebuilt() {
-    use essiun_rp_common::write_kind::WriteKind;
+    use mimop_rp_common::write_kind::WriteKind;
     let mut sys = loop_firmware();
     sys.periph
         .sysctrl
@@ -398,15 +398,15 @@ fn watchdog_deadline_and_mpu_cache_rebuilt() {
     restored.restore_state(&bytes).unwrap();
     assert_eq!(restored.periph.sysctrl.watchdog.watchdog_deadline(), before);
     assert_eq!(restored.save_state().unwrap(), bytes);
-    sys.run_until(essiun_core::time::Tick(100));
-    restored.run_until(essiun_core::time::Tick(100));
+    sys.run_until(mimop_core::time::Tick(100));
+    restored.run_until(mimop_core::time::Tick(100));
     assert_eq!(sys.save_state().unwrap(), restored.save_state().unwrap());
 }
 
 #[test]
 fn uart_mid_frame_and_dma_in_flight() {
-    use essiun_core::time::Tick;
-    use essiun_rp_common::write_kind::WriteKind;
+    use mimop_core::time::Tick;
+    use mimop_rp_common::write_kind::WriteKind;
     let uart = || {
         let mut sys = loop_firmware();
         sys.periph.uart0.write(0x24, 1);
@@ -448,7 +448,7 @@ fn uart_mid_frame_and_dma_in_flight() {
 
 #[test]
 fn running_pwm_round_trip_across_batch_windows() {
-    use essiun_core::time::Tick;
+    use mimop_core::time::Tick;
     for bank in 0..2 {
         let make = || {
             let mut sys = loop_firmware();

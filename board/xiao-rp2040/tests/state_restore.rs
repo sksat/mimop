@@ -1,8 +1,8 @@
-use essiun_core::board::{BoardControl, BoardSystem};
-use essiun_core::board_io::{BoardInput, BoardSignals};
-use essiun_core::state::{SaveState, StateError};
-use essiun_core::time::Tick;
-use essiun_xiao_rp2040::XiaoRp2040System;
+use mimop_core::board::{BoardControl, BoardSystem};
+use mimop_core::board_io::{BoardInput, BoardSignals};
+use mimop_core::state::{SaveState, StateError};
+use mimop_core::time::Tick;
+use mimop_xiao_rp2040::XiaoRp2040System;
 
 #[test]
 fn xiao_host_inputs_survive_restore() {
@@ -31,7 +31,7 @@ fn xiao_host_inputs_survive_restore() {
 fn circuit_is_not_serialized() {
     let mut board = XiaoRp2040System::new();
     board
-        .load_circuit(&essiun_xiao_rp2040::circuit::graph::CircuitGraph {
+        .load_circuit(&mimop_xiao_rp2040::circuit::graph::CircuitGraph {
             devices: vec![],
             connections: vec![],
         })

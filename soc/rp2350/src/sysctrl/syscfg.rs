@@ -1,6 +1,6 @@
 //! RP2350 SYSCFG register block.
 
-use essiun_rp_common::write_kind::WriteKind;
+use mimop_rp_common::write_kind::WriteKind;
 
 pub const BASE: u32 = 0x4000_8000;
 

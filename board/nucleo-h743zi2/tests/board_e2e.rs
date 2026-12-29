@@ -1,6 +1,6 @@
 mod common;
 use common::*;
-use essiun_core::{
+use mimop_core::{
     board::MmioPolicy,
     board_io::{BoardInput, BoardSignals},
 };
@@ -93,7 +93,7 @@ fn clock_violations() {
     for (name, reason) in [("bad_flash", "FLASH_ACR latency"), ("bad_vos", "VOS")] {
         let Some(mut b) = boot(name) else { return };
         b.soc_mut()
-            .set_op_limit_policy(essiun_core::board::OpLimitPolicy::Strict);
+            .set_op_limit_policy(mimop_core::board::OpLimitPolicy::Strict);
         b.run_until(Tick(1000));
         assert!(
             b.halt_reason().is_some_and(|r| r.contains(reason)),
@@ -195,11 +195,11 @@ fn bdma() {
     assert!(
         b.soc()
             .bus()
-            .lpuart1_routed(essiun_stm32h743::gpio::PortId::B, 6)
+            .lpuart1_routed(mimop_stm32h743::gpio::PortId::B, 6)
     );
     let tx = b
         .soc_mut()
-        .take_tx(essiun_stm32h743::usart::UsartId::Lpuart1);
+        .take_tx(mimop_stm32h743::usart::UsartId::Lpuart1);
     assert_eq!(tx.iter().map(|f| f.data as u8).collect::<Vec<_>>(), b"BDMA");
     let deadline = |n: u64| (n * 123450 * 32 * 3 * 8192).div_ceil(256 * (200 * 8192 + 1235));
     for (i, f) in tx.iter().enumerate() {
@@ -249,12 +249,12 @@ fn mdma_loop() {
 
 #[test]
 fn mb1364_hello_is_identical() {
-    let Some(elf) = essiun_testkit::firmware::build_h743_asm(env!("CARGO_MANIFEST_DIR"), "hello")
+    let Some(elf) = mimop_testkit::firmware::build_h743_asm(env!("CARGO_MANIFEST_DIR"), "hello")
     else {
         return;
     };
     let mut a = Board::new();
-    let mut b = essiun_nucleo_h743zi2::NucleoH753ziSystem::new();
+    let mut b = mimop_nucleo_h743zi2::NucleoH753ziSystem::new();
     a.load_elf(&elf).unwrap();
     b.load_elf(&elf).unwrap();
     assert_eq!(b.board_name(), "nucleo-h753zi");
@@ -270,7 +270,7 @@ fn mb1364_hello_is_identical() {
 
 #[test]
 fn ethernet_host() {
-    use essiun_core::ethernet::PushError;
+    use mimop_core::ethernet::PushError;
     let mut board = Board::new();
     let input: &mut dyn BoardInput = &mut board;
     assert!(input.input_capabilities().ethernet);
@@ -286,7 +286,7 @@ fn ethernet_host() {
 
 #[test]
 fn clock_boundaries() {
-    use essiun_core::state::SaveState;
+    use mimop_core::state::SaveState;
     let Some(mut step) = boot("clock400") else {
         return;
     };
@@ -310,7 +310,7 @@ fn clock_boundaries() {
 
 #[test]
 fn timed_cable_after_pll_switch() {
-    use essiun_wave::{
+    use mimop_wave::{
         input::{Action, At, EthernetInput, InputEvent},
         replay::InputSchedule,
         session::{Session, SessionOptions},

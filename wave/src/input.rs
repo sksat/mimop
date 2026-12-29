@@ -1,5 +1,5 @@
 use crate::time::parse_time_fs;
-use essiun_core::fault::{DmaBusErrorKind, Fault, UartLineError};
+use mimop_core::fault::{DmaBusErrorKind, Fault, UartLineError};
 use serde::{Deserialize, Serialize};
 #[derive(Debug, Clone, PartialEq)]
 pub struct InputEvent {
@@ -239,7 +239,7 @@ impl InputScript {
                         ("plug", None) => EthernetInput::Cable(true),
                         ("unplug", None) => EthernetInput::Cable(false),
                         ("frame", Some(data)) => {
-                            use essiun_core::ethernet::FRAME_LENGTH;
+                            use mimop_core::ethernet::FRAME_LENGTH;
                             if !FRAME_LENGTH.contains(&data.len()) {
                                 return Err(format!("expected {FRAME_LENGTH:?} Ethernet bytes"));
                             }
@@ -635,7 +635,7 @@ impl InputScript {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use essiun_core::fault::{Fault, UartLineError};
+    use mimop_core::fault::{Fault, UartLineError};
     #[test]
     fn uart_error_script_round_trips_and_break_is_one_frame() {
         for (source, expected) in [

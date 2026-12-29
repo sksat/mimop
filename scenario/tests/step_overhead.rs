@@ -1,12 +1,12 @@
-use essiun_core::board::BoardSystem;
+use mimop_core::board::BoardSystem;
 mod common;
 use common::pico;
-use essiun_scenario::rust_api::{gpio, ms};
-use essiun_scenario::{RunConfig, run};
+use mimop_scenario::rust_api::{gpio, ms};
+use mimop_scenario::{RunConfig, run};
 use std::time::Instant;
 /// Wall-clock comparison of a quiet scenario boundary against a raw
 /// `step_one` loop and a bare `Session::step` loop (100 ms of virtual time).
-/// Run in release: `cargo test --release -p essiun-scenario --test
+/// Run in release: `cargo test --release -p mimop-scenario --test
 /// step_overhead -- --ignored --nocapture`.
 #[test]
 #[ignore]
@@ -35,11 +35,11 @@ fn bench_step_overhead() {
     let sc = t.elapsed();
     assert!(o.passed, "{o}");
     let mut b = pico();
-    let mut session = essiun_wave::session::Session::new(Default::default());
+    let mut session = mimop_wave::session::Session::new(Default::default());
     let t = Instant::now();
     while b.current_tick().0 < n {
         session.step(&mut b).unwrap();
-        std::hint::black_box(essiun_core::board_io::BoardSignals::gpio_pad_levels(&b));
+        std::hint::black_box(mimop_core::board_io::BoardSignals::gpio_pad_levels(&b));
     }
     eprintln!("session.step + pad sample: {:?}", t.elapsed());
     eprintln!(
@@ -58,7 +58,7 @@ fn bench_ts_step_overhead() {
     let n = 12_500_000u64;
     let mut b = pico();
     let t = Instant::now();
-    let o = essiun_scenario::ts::run_ts(
+    let o = mimop_scenario::ts::run_ts(
         &mut b,
         RunConfig { seed: 0, limit_ticks: Some(n * 2) },
         "export default async function(s) { const c = s.count(s.gpio(25).rise()); await s.sleep('100ms'); }",

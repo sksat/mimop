@@ -1,5 +1,5 @@
 [package]
-name = "essiun-nucleo-l476rg"
+name = "mimop-nucleo-l476rg"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -8,8 +8,8 @@ authors.workspace = true
 repository.workspace = true
 homepage.workspace = true
 readme = "README.md"
-documentation = "https://docs.rs/essiun-nucleo-l476rg"
-description = "ST Nucleo-L476RG board profile for the essiun STM32L476 emulator"
+documentation = "https://docs.rs/mimop-nucleo-l476rg"
+description = "ST Nucleo-L476RG board profile for the mimop STM32L476 emulator"
 keywords = ["stm32", "stm32l476", "nucleo", "emulator", "board"]
 categories = ["emulators", "embedded"]
 # Ship the library sources only. Tests and firmware fixtures stay in the
@@ -18,11 +18,11 @@ include = ["/src/**/*.rs", "/Cargo.toml", "/README.md", "/LICENSE"]
 
 [dependencies]
 serde = { workspace = true }
-essiun-core = { path = "../../core", version = "0.1.0" }
-essiun-peripheral-ip = { path = "../../peripheral-ip", version = "0.1.0" }
-essiun-stm32l476 = { path = "../../soc/stm32l476", version = "0.1.0" }
+mimop-core = { path = "../../core", version = "0.1.0" }
+mimop-peripheral-ip = { path = "../../peripheral-ip", version = "0.1.0" }
+mimop-stm32l476 = { path = "../../soc/stm32l476", version = "0.1.0" }
 
 [dev-dependencies]
 roxmltree = "0.21.2"
-essiun-testkit = { path = "../../testkit" }
+mimop-testkit = { path = "../../testkit" }
 proptest = { workspace = true }

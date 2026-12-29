@@ -1,5 +1,5 @@
 use super::{Arc, Artifacts, Failed, FprimeEnv, OnceLock, Path, Trial};
-use essiun_testkit::scratch::ScratchDir;
+use mimop_testkit::scratch::ScratchDir;
 use rustix::fs::{Access, access};
 use std::{
     fs::{self, File},
@@ -22,7 +22,7 @@ pub fn trial(
         let gds = env.python().with_file_name("fprime-gds");
         let found = gds.is_file() && access(&gds, Access::EXEC_OK).is_ok();
         assert!(
-            found || std::env::var("ESSIUN_REQUIRE_FPRIME").as_deref() != Ok("1"),
+            found || std::env::var("MIMOP_REQUIRE_FPRIME").as_deref() != Ok("1"),
             "install fprime-gds from scripts/fprime-gds-requirements.txt"
         );
         found
@@ -34,7 +34,7 @@ pub fn trial(
         let dir = ScratchDir::new("gds");
         let result = run(dir.path(), env.python(), files, &id);
         if result.is_err() {
-            for name in ["pytest.log", "gds.log", "essiun.log"] {
+            for name in ["pytest.log", "gds.log", "mimop.log"] {
                 if let Ok(bytes) = fs::read(dir.join(name)) {
                     let tail = &bytes[bytes.len().saturating_sub(4096)..];
                     eprintln!("{name}\n{}", String::from_utf8_lossy(tail));
@@ -88,19 +88,19 @@ fn run(dir: &Path, python: &Path, files: &Artifacts, id: &str) -> Result<(), Fai
         let child = cmd.spawn()?;
         Ok(Process { child, group })
     };
-    let essiun = || {
-        let mut cmd = Command::new(env!("CARGO_BIN_EXE_essiun"));
+    let mimop = || {
+        let mut cmd = Command::new(env!("CARGO_BIN_EXE_mimop"));
         cmd.arg("run").arg(&files.elf).args(["--board", id]);
         cmd
     };
-    let mut cmd = essiun();
+    let mut cmd = mimop();
     cmd.args(["--uart", "0=pty:uart", "--uart", "0=file:live.bin"])
         .args(["--record-input", "input.toml"]);
-    let mut live = spawn(&mut cmd, "essiun.log", false)?;
+    let mut live = spawn(&mut cmd, "mimop.log", false)?;
     let start = Instant::now();
     while !dir.join("uart").is_symlink() {
         if let Some(status) = live.child.try_wait()? {
-            return Err(format!("essiun exited before UART setup: {status}").into());
+            return Err(format!("mimop exited before UART setup: {status}").into());
         }
         if start.elapsed() >= Duration::from_secs(30) {
             return Err("UART setup timed out".into());
@@ -145,16 +145,16 @@ fn run(dir: &Path, python: &Path, files: &Artifacts, id: &str) -> Result<(), Fai
         return Err("pytest failed".into());
     }
     if !signal::send("-INT", live.child.id()) || live.child.wait()?.code() != Some(130) {
-        return Err("expected essiun to exit 130 on SIGINT".into());
+        return Err("expected mimop to exit 130 on SIGINT".into());
     }
     drop(ground);
-    let log = fs::read_to_string(dir.join("essiun.log"))?;
+    let log = fs::read_to_string(dir.join("mimop.log"))?;
     let tick = log
         .split_once("interrupted at tick ")
         .and_then(|(_, rest)| rest.split_whitespace().next())
         .ok_or("missing interrupt tick")?
         .parse::<u64>()?;
-    let status = essiun()
+    let status = mimop()
         .current_dir(dir)
         .args(["--input", "input.toml", "--timeout", &tick.to_string()])
         .args(["--uart", "0=file:replay.bin"])

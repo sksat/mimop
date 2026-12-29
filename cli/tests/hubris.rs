@@ -1,6 +1,6 @@
-use essiun_nucleo_h743zi2::{H743zi2, H753zi, Mb1364, Model};
-use essiun_testkit::{hubris::*, os_layer::*};
 use libtest_mimic::{Arguments, Failed, Trial};
+use mimop_nucleo_h743zi2::{H743zi2, H753zi, Mb1364, Model};
+use mimop_testkit::{hubris::*, os_layer::*};
 use serde::Deserialize;
 use std::{process::Command, sync::Arc};
 
@@ -49,7 +49,7 @@ struct Case {
 fn led_scenario(c: &Case) -> String {
     // The PLL changes after reset, so scenario durations would use the wrong clock.
     format!(
-        r#"import type {{ Scenario }} from "essiun-scenario";
+        r#"import type {{ Scenario }} from "mimop-scenario";
 export default async function (s: Scenario<"{board}">) {{
     const led = s.gpio("{pin}");
     const period = {period}n;
@@ -86,9 +86,9 @@ fn run(env: &HubrisEnv, c: &Case) -> Result<(), String> {
         "nucleo-h753zi" => ethernet::<H753zi>(&elf),
         board => panic!("unknown MB1364 {board}"),
     }
-    let scratch = essiun_testkit::scratch::ScratchDir::new("hubris-case");
+    let scratch = mimop_testkit::scratch::ScratchDir::new("hubris-case");
     let execute = |ticks: u64, flag: &str, path: &std::path::Path| {
-        let mut cmd = Command::new(env!("CARGO_BIN_EXE_essiun"));
+        let mut cmd = Command::new(env!("CARGO_BIN_EXE_mimop"));
         cmd.arg("run")
             .arg(dist.join("final.elf"))
             .args([
@@ -146,9 +146,9 @@ fn main() {
     let manifest: Manifest = toml::from_str(include_str!("hubris/cases.toml")).unwrap();
     // The kernel suites alone take about an hour each without optimization, which would make a
     // plain `cargo test` in a checkout that has the submodule unusable.
-    let required = std::env::var("ESSIUN_REQUIRE_HUBRIS").as_deref() == Ok("1");
+    let required = std::env::var("MIMOP_REQUIRE_HUBRIS").as_deref() == Ok("1");
     let env = if cfg!(debug_assertions) && !required {
-        Err("debug build; use --release or set ESSIUN_REQUIRE_HUBRIS=1".to_owned())
+        Err("debug build; use --release or set MIMOP_REQUIRE_HUBRIS=1".to_owned())
     } else {
         HubrisEnv::detect(env!("CARGO_MANIFEST_DIR")).map(Arc::new)
     };
@@ -226,7 +226,7 @@ mod bmp;
 fn humility_tasks(dist: &std::path::Path, zip: &std::path::Path, board: &str, tasks: &[&str]) {
     use std::time::{Duration, Instant};
 
-    let Some(binary) = std::env::var_os("ESSIUN_HUMILITY") else {
+    let Some(binary) = std::env::var_os("MIMOP_HUMILITY") else {
         return;
     };
     let (_server, probe) = bmp::start(&dist.join("final.elf"), board);
@@ -269,9 +269,9 @@ fn humility_tasks(dist: &std::path::Path, zip: &std::path::Path, board: &str, ta
 }
 
 fn ethernet<M: Model>(elf: &[u8]) {
-    use essiun_core::{board::BoardSystem, time::Tick};
+    use mimop_core::{board::BoardSystem, time::Tick};
 
-    use essiun_testkit::ethernet::*;
+    use mimop_testkit::ethernet::*;
     fn advance<M: Model>(b: &mut Mb1364<M>, ticks: u64) {
         b.run_until(Tick(b.current_tick().0 + ticks));
         assert!(!b.is_halted(), "{}", b.debug_summary());
@@ -371,7 +371,7 @@ fn symbol(data: &[u8], name: &str) -> u32 {
 }
 
 fn hash_test(elf: &[u8], zip: &std::path::Path) -> Result<(), Failed> {
-    use essiun_core::{
+    use mimop_core::{
         assert_dsl::MemWidth,
         board::{BoardSystem, MmioPolicy},
         time::Tick,
@@ -418,7 +418,7 @@ fn hash_test(elf: &[u8], zip: &std::path::Path) -> Result<(), Failed> {
 }
 
 fn kernel_tests<M: Model>(elf: &[u8], zip: &std::path::Path) -> Result<(), Failed> {
-    use essiun_core::{assert_dsl::MemWidth, board::BoardSystem, time::Tick};
+    use mimop_core::{assert_dsl::MemWidth, board::BoardSystem, time::Tick};
     let hiffy = task_elf(zip, "hiffy");
     let suite = task_elf(zip, "suite");
     let addr = |name| symbol(&hiffy, name);

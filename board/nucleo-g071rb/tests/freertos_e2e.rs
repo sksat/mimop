@@ -1,10 +1,10 @@
-use essiun_core::board::BoardSystem;
-use essiun_core::state::SaveState;
-use essiun_core::time::Tick;
-use essiun_nucleo_g071rb::NucleoG071rbSystem;
-use essiun_stm32g071::gpio::PortId;
-use essiun_testkit::firmware::build_g071_freertos;
-use essiun_testkit::firmware_pins::{KnownBuild, check};
+use mimop_core::board::BoardSystem;
+use mimop_core::state::SaveState;
+use mimop_core::time::Tick;
+use mimop_nucleo_g071rb::NucleoG071rbSystem;
+use mimop_stm32g071::gpio::PortId;
+use mimop_testkit::firmware::build_g071_freertos;
+use mimop_testkit::firmware_pins::{KnownBuild, check};
 use std::sync::OnceLock;
 
 static ELF: OnceLock<Option<Vec<u8>>> = OnceLock::new();

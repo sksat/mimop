@@ -1,6 +1,6 @@
 //! defmt test firmware: logs messages via defmt over RTT.
 //!
-//! Uses defmt + defmt-rtt to output structured log data. The essiun CLI
+//! Uses defmt + defmt-rtt to output structured log data. The mimop CLI
 //! decodes this using defmt-decoder when --rtt is enabled.
 //!
 //! This is in a separate crate from firmware-rtt because defmt-rtt and

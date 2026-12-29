@@ -1,4 +1,4 @@
-import { EmulatorBridge } from "../../bindings/pkg-node/essiun_wasm";
+import { EmulatorBridge } from "../../bindings/pkg-node/mimop_wasm";
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import type { WorkerEvent } from "./protocol";
 

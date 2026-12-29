@@ -83,7 +83,7 @@ pub const RP2350_DEFAULT_RTT_SRAM_END: u32 =
 /// boards advertise their full 520 KB SRAM through `BoardSystem::rtt_capability`.
 ///
 /// Callers that only know the SRAM geometry — because symbol resolution
-/// happens further down (e.g. `essiun-wasm`'s `RttState::from_elf`) —
+/// happens further down (e.g. `mimop-wasm`'s `RttState::from_elf`) —
 /// should pass an [`RttScanRange`] instead, so they are never handed a
 /// `symbol_addr` field whose value would be discarded.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -125,7 +125,7 @@ impl RttPollerConfig {
 ///
 /// Deliberately *excludes* `symbol_addr`: resolving `_SEGGER_RTT` from the
 /// ELF is the responsibility of whoever parses the ELF (such as
-/// `essiun-wasm`'s `RttState::from_elf`), not of the host that only knows
+/// `mimop-wasm`'s `RttState::from_elf`), not of the host that only knows
 /// the board's SRAM geometry. Passing an [`RttPollerConfig`] there instead
 /// let callers hand over a `symbol_addr` that was then silently
 /// overwritten — a type-level lie this struct removes.

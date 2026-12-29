@@ -1,7 +1,7 @@
 mod common;
 use common::*;
-use essiun_core::time::Tick;
-use essiun_stm32h743::usart::UsartId::Lpuart1;
+use mimop_core::time::Tick;
+use mimop_stm32h743::usart::UsartId::Lpuart1;
 const L: u32 = 0x58000c00;
 #[test]
 fn kernels() {
@@ -56,7 +56,7 @@ fn continuous_fractional_pll() {
 
 #[test]
 fn alternate_functions() {
-    use essiun_stm32h743::gpio::PortId;
+    use mimop_stm32h743::gpio::PortId;
     let mut b = bus();
     w(&mut b, R + 0xe0, 3);
     for (port, tx, af) in [(PortId::A, 9, 3), (PortId::B, 6, 8)] {

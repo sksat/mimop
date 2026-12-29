@@ -11,11 +11,11 @@ use object::read::elf::{FileHeader, ProgramHeader};
 
 use crate::bus::ArbitratedBus;
 
-pub use essiun_rp_common::elf::{ElfError, ElfLoadResult};
+pub use mimop_rp_common::elf::{ElfError, ElfLoadResult};
 
 /// Load an ELF and select its RP2040 Cortex-M reset vector table.
 pub fn load_elf(bus: &mut ArbitratedBus, elf_data: &[u8]) -> Result<ElfLoadResult, ElfError> {
-    let mut result = essiun_rp_common::elf::load_elf(bus.memory_mut(), elf_data)?;
+    let mut result = mimop_rp_common::elf::load_elf(bus.memory_mut(), elf_data)?;
     let table =
         crate::boot2::select_vector_table(bus, supplies_boot2_region(elf_data), &[result.vtor])
             .map_err(ElfError::ParseError)?;

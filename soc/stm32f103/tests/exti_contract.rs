@@ -1,5 +1,5 @@
-use essiun_core::bus::BusAccessor;
-use essiun_stm32f103::{bus::Stm32f103Bus, gpio::PortId::*, memory_map::*};
+use mimop_core::bus::BusAccessor;
+use mimop_stm32f103::{bus::Stm32f103Bus, gpio::PortId::*, memory_map::*};
 #[test]
 fn mux_rebases_and_edges_latch() {
     let mut b = Stm32f103Bus::new(None);

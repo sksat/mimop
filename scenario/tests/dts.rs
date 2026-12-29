@@ -1,7 +1,7 @@
-use essiun_scenario::dts::{BoardTypeInfo, generate};
+use mimop_scenario::dts::{BoardTypeInfo, generate};
 #[test]
 fn board_metadata_uses_reported_pin_count_and_natural_aliases() {
-    let pico2 = BoardTypeInfo::from_board("pico2", &essiun_rp_pico2::Pico2System::new());
+    let pico2 = BoardTypeInfo::from_board("pico2", &mimop_rp_pico2::Pico2System::new());
     assert_eq!(pico2.gpio_count, 48);
     assert!(pico2.pins.contains(&("GP29".into(), 29)));
     let generated = generate(&[pico2]);
@@ -18,7 +18,7 @@ fn board_metadata_uses_reported_pin_count_and_natural_aliases() {
 fn unsupported_fault_kinds_are_absent_from_board_type() {
     let nucleo = BoardTypeInfo::from_board(
         "nucleo-f411re",
-        &essiun_nucleo_f411re::NucleoF411reSystem::new(),
+        &mimop_nucleo_f411re::NucleoF411reSystem::new(),
     );
     let generated = generate(&[nucleo]);
     let board = generated
@@ -34,8 +34,7 @@ fn unsupported_fault_kinds_are_absent_from_board_type() {
 }
 #[test]
 fn uno_declares_only_its_board_aliases_and_buttons_are_closed() {
-    let uno =
-        BoardTypeInfo::from_board("arduino-uno", &essiun_arduino_uno::ArduinoUnoSystem::new());
+    let uno = BoardTypeInfo::from_board("arduino-uno", &mimop_arduino_uno::ArduinoUnoSystem::new());
     assert!(uno.pins.iter().any(|(name, _)| name == "D13"));
     assert!(
         !uno.pins
@@ -74,7 +73,7 @@ fn declarations_are_stable_and_include_board_maps() {
     let a = generate(&boards);
     assert_eq!(a, generate(&boards));
     for part in [
-        "declare module \"essiun-scenario\"",
+        "declare module \"mimop-scenario\"",
         "GP25",
         "D13",
         "A0",
@@ -93,7 +92,7 @@ mod fake;
 fn ethernet_depends_on_board_capabilities() {
     let types = generate(&[
         BoardTypeInfo::from_board("wired", &fake::Fake::default()),
-        BoardTypeInfo::from_board("pico2", &essiun_rp_pico2::Pico2System::new()),
+        BoardTypeInfo::from_board("pico2", &mimop_rp_pico2::Pico2System::new()),
     ]);
     assert!(
         types.contains(

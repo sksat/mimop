@@ -1,8 +1,8 @@
-use essiun_arduino_uno::ArduinoUnoSystem;
-use essiun_core::board::BoardSystem;
-use essiun_core::board_io::BoardInput;
-use essiun_core::fault::Fault;
-use essiun_core::time::Tick;
+use mimop_arduino_uno::ArduinoUnoSystem;
+use mimop_core::board::BoardSystem;
+use mimop_core::board_io::BoardInput;
+use mimop_core::fault::Fault;
+use mimop_core::time::Tick;
 
 #[test]
 fn watchdog_fault_sets_wdrf_and_retains_registers_and_tick() {

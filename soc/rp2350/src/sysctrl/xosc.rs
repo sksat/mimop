@@ -1,6 +1,6 @@
 //! RP2350 XOSC, datasheet §8.5 (STARTUP delay uses 256 crystal cycles per unit).
 use crate::timer::SYS_CLK_HZ;
-use essiun_rp_common::write_kind::WriteKind;
+use mimop_rp_common::write_kind::WriteKind;
 
 pub const BASE: u32 = 0x4004_8000;
 pub const XOSC_HZ: u64 = 12_000_000;

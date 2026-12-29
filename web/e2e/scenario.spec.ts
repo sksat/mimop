@@ -23,7 +23,7 @@ test("Pico example, failure site, compile diagnostics, and Stop", async ({ page 
   await page.getByRole("button", { name: "Run scenario" }).click();
   await expect(page.getByText("Passed", { exact: true })).toBeVisible({ timeout: 30_000 });
 
-  await replaceSource(page, 'import type { Scenario } from "essiun-scenario";\nexport default async function (s: Scenario<"pico">) {\n  await s.wait(s.uart(0).line("never"), { within: "1ms" });\n}');
+  await replaceSource(page, 'import type { Scenario } from "mimop-scenario";\nexport default async function (s: Scenario<"pico">) {\n  await s.wait(s.uart(0).line("never"), { within: "1ms" });\n}');
   await page.getByRole("button", { name: "Run scenario" }).click();
   await expect(page.getByText("Failed: WaitTimeout")).toBeVisible({ timeout: 30_000 });
   await page.getByRole("button", { name: /scenario.ts:3:/ }).first().click();
@@ -34,7 +34,7 @@ test("Pico example, failure site, compile diagnostics, and Stop", async ({ page 
   await expect(page.getByText("Compile error", { exact: true })).toBeVisible({ timeout: 30_000 });
   await expect(page.getByRole("button", { name: /scenario.ts:1:/ }).first()).toBeVisible();
 
-  await replaceSource(page, 'import type { Scenario } from "essiun-scenario";\nexport default async function (s: Scenario<"pico">) { await s.sleep("9s"); }');
+  await replaceSource(page, 'import type { Scenario } from "mimop-scenario";\nexport default async function (s: Scenario<"pico">) { await s.sleep("9s"); }');
   await page.getByRole("button", { name: "Run scenario" }).click();
   await expect(page.getByRole("button", { name: "Stop scenario" })).toBeVisible();
   await page.getByRole("button", { name: "Stop scenario" }).click();
@@ -96,7 +96,7 @@ test("a correct scenario shows no error in the editor", async ({ page }) => {
   const example = page.getByLabel("Example");
   await expect(example.locator("option")).not.toHaveCount(1);
   await example.selectOption({ index: 1 });
-  await expect(page.locator(".monaco-editor .view-lines")).toContainText("essiun-scenario");
+  await expect(page.locator(".monaco-editor .view-lines")).toContainText("mimop-scenario");
   // The type checker must report before its silence means anything.
   await page.locator(".monaco-editor .view-lines").click();
   await page.keyboard.press("Control+End");

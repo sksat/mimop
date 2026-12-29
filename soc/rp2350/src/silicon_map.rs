@@ -8,7 +8,7 @@
 //! represented by the slot owners at 0x4000 boundaries; their sub-blocks share
 //! those slots.
 
-pub use essiun_rp_common::lenient_mmio::PeripheralSlave;
+pub use mimop_rp_common::lenient_mmio::PeripheralSlave;
 
 pub const SLAVE_SLOT_SIZE: u32 = 0x4000;
 

@@ -2,8 +2,8 @@
 
 use proptest::prelude::*;
 
-use essiun_core::bus::BusAccessor;
-use essiun_rp2040::bus::{MasterId, RP2040_MEMORY_MAP, SimpleBus};
+use mimop_core::bus::BusAccessor;
+use mimop_rp2040::bus::{MasterId, RP2040_MEMORY_MAP, SimpleBus};
 
 proptest! {
     #[test]

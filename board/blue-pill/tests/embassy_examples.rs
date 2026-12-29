@@ -1,14 +1,14 @@
 mod common;
 
-use essiun_blue_pill::BluePillSystem;
-use essiun_core::{
+use mimop_blue_pill::BluePillSystem;
+use mimop_core::{
     board::{BoardSystem, MmioPolicy},
     board_io::BoardInput,
     defmt_bridge::DefmtDecoder,
     rtt_poller::{RttPoller, RttPollerConfig},
     time::Tick,
 };
-use essiun_testkit::firmware::{F103EmbassyElfs, build_f103_embassy};
+use mimop_testkit::firmware::{F103EmbassyElfs, build_f103_embassy};
 use std::sync::OnceLock;
 
 fn firmware() -> Option<&'static F103EmbassyElfs> {

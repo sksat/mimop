@@ -6,7 +6,7 @@
 
 use proptest::prelude::*;
 
-use essiun_atmega328p::cpu::decode::{DecodedInsn, decode};
+use mimop_atmega328p::cpu::decode::{DecodedInsn, decode};
 
 mod decoder {
     use super::*;

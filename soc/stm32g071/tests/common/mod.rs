@@ -1,4 +1,4 @@
-use essiun_stm32g071::system::Stm32g071System;
+use mimop_stm32g071::system::Stm32g071System;
 
 pub fn program(words: &[u16]) -> Stm32g071System {
     let mut s = Stm32g071System::new(None);

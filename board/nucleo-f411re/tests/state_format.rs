@@ -1,8 +1,8 @@
-use essiun_core::board::BoardSystem;
-use essiun_core::board_io::BoardInput;
-use essiun_core::state::{SaveState, state_payload_bytes};
-use essiun_core::time::Tick;
-use essiun_nucleo_f411re::NucleoF411reSystem;
+use mimop_core::board::BoardSystem;
+use mimop_core::board_io::BoardInput;
+use mimop_core::state::{SaveState, state_payload_bytes};
+use mimop_core::time::Tick;
+use mimop_nucleo_f411re::NucleoF411reSystem;
 
 const FIXTURE: &[u8] = include_bytes!("fixtures/state/exercised.state");
 
@@ -17,7 +17,7 @@ fn fixture_payload_round_trips_and_continues() {
             == state_payload_bytes(&board.save_state().unwrap()).unwrap(),
         "fixture payload changed"
     );
-    let hash = essiun_core::state::firmware_fingerprint(&state_payload_bytes(FIXTURE).unwrap())
+    let hash = mimop_core::state::firmware_fingerprint(&state_payload_bytes(FIXTURE).unwrap())
         .iter()
         .map(|b| format!("{b:02x}"))
         .collect::<String>();
@@ -30,13 +30,13 @@ fn fixture_payload_round_trips_and_continues() {
     assert!(!BoardSystem::is_halted(&board));
 }
 
-// Run with ESSIUN_BLESS_STATE=1 cargo test -p essiun_nucleo_f411re --test state_format -- --ignored.
+// Run with MIMOP_BLESS_STATE=1 cargo test -p mimop_nucleo_f411re --test state_format -- --ignored.
 #[test]
 #[ignore]
 fn bless_fixture() {
-    assert_eq!(std::env::var("ESSIUN_BLESS_STATE").as_deref(), Ok("1"));
+    assert_eq!(std::env::var("MIMOP_BLESS_STATE").as_deref(), Ok("1"));
     let mut board = NucleoF411reSystem::new();
-    let fw = essiun_testkit::firmware::build_m4_asm(env!("CARGO_MANIFEST_DIR"), "adc_demo")
+    let fw = mimop_testkit::firmware::build_m4_asm(env!("CARGO_MANIFEST_DIR"), "adc_demo")
         .expect("M4 toolchain required to bless fixture");
     BoardSystem::load_elf(&mut board, &fw).unwrap();
     board.set_adc_voltage(0, 0.825).unwrap();
@@ -81,7 +81,7 @@ fn bless_fixture() {
 #[ignore]
 fn measure_two_million_ticks() {
     let mut board = NucleoF411reSystem::new();
-    let fw = essiun_testkit::firmware::build_m4_asm(env!("CARGO_MANIFEST_DIR"), "hello").unwrap();
+    let fw = mimop_testkit::firmware::build_m4_asm(env!("CARGO_MANIFEST_DIR"), "hello").unwrap();
     BoardSystem::load_elf(&mut board, &fw).unwrap();
     BoardSystem::run_until(&mut board, Tick(2_000_000));
     let start = std::time::Instant::now();

@@ -1,7 +1,7 @@
 //! OTP controller and four data presentations, datasheet §13. OTP rows survive
 //! every reset; control registers reset on chip reset. Blank guarded rows have
 //! valid ECC and present zero. SBPI programming is not implemented.
-use essiun_rp_common::write_kind::WriteKind;
+use mimop_rp_common::write_kind::WriteKind;
 use std::collections::BTreeMap;
 
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -71,8 +71,8 @@ impl Otp {
         false
     }
 }
-impl essiun_core::state::RestoreState for Otp {
-    fn validate_restored(&self) -> Result<(), essiun_core::state::StateError> {
+impl mimop_core::state::RestoreState for Otp {
+    fn validate_restored(&self) -> Result<(), mimop_core::state::StateError> {
         Ok(())
     }
     fn rebuild_caches(&mut self) {}

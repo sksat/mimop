@@ -1,12 +1,12 @@
-use essiun_core::board::{BoardControl, BoardSystem};
-use essiun_core::board_io::{BoardInput, BoardSignals};
-use essiun_core::bus::BusAccessor;
-use essiun_core::state::{SaveState, StateError};
-use essiun_nucleo_l476rg::NucleoL476rgSystem;
+use mimop_core::board::{BoardControl, BoardSystem};
+use mimop_core::board_io::{BoardInput, BoardSignals};
+use mimop_core::bus::BusAccessor;
+use mimop_core::state::{SaveState, StateError};
+use mimop_nucleo_l476rg::NucleoL476rgSystem;
 
 #[test]
 fn observed_step_matches_plain_step_and_reports_retirement() {
-    use essiun_core::exec_observe::{ExecEvent, RecordingObserver};
+    use mimop_core::exec_observe::{ExecEvent, RecordingObserver};
     let mut image = vec![0xff; 0x100];
     image[..4].copy_from_slice(&0x2000_9000u32.to_le_bytes());
     image[4..8].copy_from_slice(&0x0800_0041u32.to_le_bytes());
@@ -69,7 +69,7 @@ fn um1724_fixed_wires_and_state_round_trip() {
     let moder = board
         .soc()
         .bus()
-        .gpio(essiun_stm32l476::gpio::PortId::C)
+        .gpio(mimop_stm32l476::gpio::PortId::C)
         .config(0);
     board
         .soc_mut()
@@ -97,7 +97,7 @@ fn um1724_fixed_wires_and_state_round_trip() {
     ));
     assert!(matches!(
         board.push_uart_rx_paced(1, b'x'),
-        essiun_core::board::UartRxAccept::UnknownPort
+        mimop_core::board::UartRxAccept::UnknownPort
     ));
 }
 
@@ -107,7 +107,7 @@ fn usart2_rx_is_routed_from_pa3_af7() {
     let bus = board.soc_mut().bus_mut();
     bus.write32(&(), 0x4002_104c, 1).unwrap();
     bus.write32(&(), 0x4002_1058, 1 << 17).unwrap();
-    let moder = bus.gpio(essiun_stm32l476::gpio::PortId::A).config(0);
+    let moder = bus.gpio(mimop_stm32l476::gpio::PortId::A).config(0);
     bus.write32(&(), 0x4800_0000, (moder & !(3 << 6)) | (2 << 6))
         .unwrap();
     bus.write32(&(), 0x4800_0020, 7 << 12).unwrap();
@@ -115,11 +115,11 @@ fn usart2_rx_is_routed_from_pa3_af7() {
     bus.write32(&(), 0x4000_4400, 5).unwrap();
     assert!(matches!(
         board.push_uart_rx_paced(0, b'X'),
-        essiun_core::board::UartRxAccept::Accepted {
+        mimop_core::board::UartRxAccept::Accepted {
             due_tick: Some(350)
         }
     ));
-    board.soc_mut().bus_mut().sync(essiun_core::time::Tick(350));
+    board.soc_mut().bus_mut().sync(mimop_core::time::Tick(350));
     assert_ne!(
         board.soc_mut().bus_mut().read32(&(), 0x4000_441c).unwrap() & (1 << 5),
         0

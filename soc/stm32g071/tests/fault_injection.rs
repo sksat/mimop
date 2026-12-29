@@ -1,5 +1,5 @@
-use essiun_core::{state::SaveState, time::Tick};
-use essiun_stm32g071::system::Stm32g071System;
+use mimop_core::{state::SaveState, time::Tick};
+use mimop_stm32g071::system::Stm32g071System;
 
 fn machine() -> Stm32g071System {
     let mut system = Stm32g071System::new(None);

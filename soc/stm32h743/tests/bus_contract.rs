@@ -1,6 +1,6 @@
 mod common;
 use common::*;
-use essiun_stm32_mainline::bus::{MainlineBus, PollBus};
+use mimop_stm32_mainline::bus::{MainlineBus, PollBus};
 #[test]
 fn separate_windows() {
     let mut b = bus();
@@ -47,8 +47,8 @@ fn alignment_and_holes() {
 
 #[test]
 fn m7_cpu_view() {
-    use essiun_core::bus::{AccessWidth::Word, BusAccessKind::Read};
-    use essiun_stm32_mainline::{cpu_bus::CpuBus, scs::Scs};
+    use mimop_core::bus::{AccessWidth::Word, BusAccessKind::Read};
+    use mimop_stm32_mainline::{cpu_bus::CpuBus, scs::Scs};
     let mut b = bus();
     let mut scs = Scs::new();
     let mut cpu = CpuBus::new(&mut b, &mut scs, true);
@@ -88,7 +88,7 @@ fn final_flash_halfword_and_wide_fetch_match_stepping() {
         for _ in 0..20 {
             assert!(stepped.step_one());
         }
-        s.run_until(essiun_core::time::Tick(20));
+        s.run_until(mimop_core::time::Tick(20));
         assert_eq!(s.snapshot(), stepped.snapshot());
     }
 }

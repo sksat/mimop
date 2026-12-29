@@ -22,7 +22,7 @@ bind_interrupts!(struct Irqs {
 fn main() -> ! {
     info!("Hello World!");
 
-    let p = essiun_test_fw_f446_embassy::init();
+    let p = mimop_test_fw_f446_embassy::init();
 
     let config = Config::default();
     let mut usart = Uart::new_blocking(p.USART2, p.PA3, p.PA2, config).unwrap();

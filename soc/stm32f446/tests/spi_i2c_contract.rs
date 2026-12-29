@@ -1,5 +1,5 @@
-use essiun_core::{bus::BusAccessor, time::Tick};
-use essiun_stm32f446::{
+use mimop_core::{bus::BusAccessor, time::Tick};
+use mimop_stm32f446::{
     Stm32f446Bus as Bus, Stm32f446System as System,
     chip::{F4Chip, Stm32f446 as Chip},
     gpio::PortId,

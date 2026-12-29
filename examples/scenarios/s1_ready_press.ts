@@ -1,5 +1,5 @@
-// Pico s1.c: essiun run s1.elf --scenario examples/scenarios/s1_ready_press.ts
-import type { Scenario } from "essiun-scenario";
+// Pico s1.c: mimop run s1.elf --scenario examples/scenarios/s1_ready_press.ts
+import type { Scenario } from "mimop-scenario";
 export default async function (s: Scenario<"pico">) {
   await s.wait(s.uart(0).line("ready"), { within: "1s" });
   s.gpio(2).set(true);

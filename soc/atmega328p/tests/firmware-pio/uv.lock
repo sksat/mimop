@@ -179,7 +179,7 @@ wheels = [
 ]
 
 [[package]]
-name = "essiun-avr-firmware-tests"
+name = "mimop-avr-firmware-tests"
 version = "0.0.0"
 source = { virtual = "." }
 dependencies = [

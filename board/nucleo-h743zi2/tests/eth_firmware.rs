@@ -1,12 +1,12 @@
-use essiun_core::{
+use mimop_core::{
     board::BoardSystem,
     defmt_bridge::DefmtDecoder,
     rtt_poller::{RttPoller, RttPollerConfig},
     state::SaveState,
     time::Tick,
 };
-use essiun_nucleo_h743zi2::NucleoH743zi2System as Board;
-use essiun_testkit::{
+use mimop_nucleo_h743zi2::NucleoH743zi2System as Board;
+use mimop_testkit::{
     ethernet::*,
     firmware::{build_h743_embassy_eth, build_h743_hal_eth},
 };
@@ -103,7 +103,7 @@ fn embassy_udp() {
 
 #[test]
 fn eth_ping() {
-    use essiun_nucleo_h743zi2::{H743zi2, H753zi, Mb1364, Model};
+    use mimop_nucleo_h743zi2::{H743zi2, H753zi, Mb1364, Model};
     fn exercise<M: Model>(elf: &[u8]) {
         let mut b = Mb1364::<M>::new();
         b.load_elf(elf).unwrap();
@@ -152,7 +152,7 @@ fn eth_ping() {
         b.run_until(Tick(b.current_tick().0 + 6_550_000));
         assert_eq!(b.take_ethernet_frames()[0].data, request[0]);
     }
-    let Some(elf) = essiun_testkit::firmware::build_h743_eth_ping() else {
+    let Some(elf) = mimop_testkit::firmware::build_h743_eth_ping() else {
         return;
     };
     exercise::<H743zi2>(&elf);

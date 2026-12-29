@@ -1,10 +1,10 @@
-use essiun_core::{
+use mimop_core::{
     board::{BoardControl, BoardSystem, UartRxAccept},
     board_io::BoardInput,
     time::Tick,
 };
-use essiun_nucleo_f411re::NucleoF411reSystem;
-use essiun_stm32f411::{bus::PadEdge, gpio::PortId, snapshot::Stm32f411Snapshot, usart::TxFrame};
+use mimop_nucleo_f411re::NucleoF411reSystem;
+use mimop_stm32f411::{bus::PadEdge, gpio::PortId, snapshot::Stm32f411Snapshot, usart::TxFrame};
 
 const RVR_PLUS_ONE: u64 = 4096;
 const K_SLOW: u64 = 4;
@@ -83,7 +83,7 @@ fn run(elf: &[u8], chunk: Option<u64>) -> Trace {
 
 #[test]
 fn bare_metal_irq_echo_exti_systick_wfi_and_chunk_equivalence() {
-    let Some(elf) = essiun_testkit::firmware::build_m4_asm(env!("CARGO_MANIFEST_DIR"), "irq_demo")
+    let Some(elf) = mimop_testkit::firmware::build_m4_asm(env!("CARGO_MANIFEST_DIR"), "irq_demo")
     else {
         return;
     };

@@ -137,12 +137,12 @@ impl<const C: usize, const G: usize> Dmamux<C, G> {
             && self.generators.iter().all(|v| v & !GENERATOR_MASK == 0)
     }
 }
-impl<const C: usize, const G: usize> essiun_core::state::RestoreState for Dmamux<C, G> {
-    fn validate_restored(&self) -> Result<(), essiun_core::state::StateError> {
+impl<const C: usize, const G: usize> mimop_core::state::RestoreState for Dmamux<C, G> {
+    fn validate_restored(&self) -> Result<(), mimop_core::state::StateError> {
         if self.valid_saved_state() {
             Ok(())
         } else {
-            Err(essiun_core::state::StateError::InvalidState(
+            Err(mimop_core::state::StateError::InvalidState(
                 "Dmamux state".into(),
             ))
         }

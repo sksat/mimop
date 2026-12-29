@@ -7,7 +7,7 @@ impl Stm32h743System {
     pub fn attach_qspi_flash(
         &mut self,
         wiring: crate::bus::QspiWiring,
-        flash: essiun_peripheral_ip::spi_nor::SpiNor,
+        flash: mimop_peripheral_ip::spi_nor::SpiNor,
     ) -> usize {
         self.bus_mut().attach_qspi_flash(wiring, flash)
     }
@@ -219,7 +219,7 @@ impl Stm32h743System {
         &mut self,
         id: UsartId,
         data: u16,
-        error: essiun_core::fault::UartLineError,
+        error: mimop_core::fault::UartLineError,
         at: Tick,
     ) -> bool {
         self.bus_mut().usart_mut(id).push_rx_error(data, error, at)

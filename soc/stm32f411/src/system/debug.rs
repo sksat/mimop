@@ -1,5 +1,5 @@
 use super::*;
-essiun_stm32_mainline::impl_mainline_debug!([<C:F4Chip>] Stm32f4System<C>, essiun_core::debug::arm_reg::S31 + 1);
+mimop_stm32_mainline::impl_mainline_debug!([<C:F4Chip>] Stm32f4System<C>, mimop_core::debug::arm_reg::S31 + 1);
 impl<C: F4Chip> Stm32f4System<C> {
     fn debug_boundary(&mut self) -> impl FnOnce(&mut Self) -> bool + use<C> {
         let check = self.scs.mpu_enabled();
@@ -19,6 +19,6 @@ impl<C: F4Chip> Stm32f4System<C> {
         self.sleep.wake_for_debug();
     }
 }
-impl<C: F4Chip> essiun_gdb::GdbDebuggee for Stm32f4System<C> {
-    type Profile = essiun_gdb::ArmV7EMFpu;
+impl<C: F4Chip> mimop_gdb::GdbDebuggee for Stm32f4System<C> {
+    type Profile = mimop_gdb::ArmV7EMFpu;
 }

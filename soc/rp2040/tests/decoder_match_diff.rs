@@ -1,7 +1,7 @@
 //! Full Thumb-16 sweep: compare `match_word` against `decode_16bit`.
 //!
 //! Goal: prove that the spec-derived encoding matcher
-//! ([`essiun_core::isa_spec::matcher`]) agrees with the hand-written
+//! ([`mimop_core::isa_spec::matcher`]) agrees with the hand-written
 //! decoder over the entire 16-bit instruction space (65,536 words).
 //!
 //! If this test passes, the matcher can be used as:
@@ -12,14 +12,14 @@
 //! and the decoder diverge — useful diagnostic data.
 
 #[allow(unused_imports)]
-use essiun_core::isa_spec::matcher::match_entry_with_guard;
-use essiun_core::isa_spec::matcher::{
+use mimop_core::isa_spec::matcher::match_entry_with_guard;
+use mimop_core::isa_spec::matcher::{
     CoverageGapReason, MatchEntry, ThumbLookupTable, match_entry, match_entry_annotated,
     match_word, validate_match_set, verify_match_entry_annotations,
 };
-use essiun_rp2040::cpu::decode::{DecodedInsn, InsnKind, decode};
-use essiun_rp2040::cpu::state::CpuState;
-use essiun_rp2040::isa_spec::*;
+use mimop_rp2040::cpu::decode::{DecodedInsn, InsnKind, decode};
+use mimop_rp2040::cpu::state::CpuState;
+use mimop_rp2040::isa_spec::*;
 use std::time::Instant;
 
 /// Full RP2040 Thumb-16 spec set with guards added as needed for
@@ -159,7 +159,7 @@ const ALL_RP2040_SPECS: &[MatchEntry<CpuState>] = &[
     // keeps its own spec. Operand index uses the spec-side constant
     // so reordering the operand list doesn't desync the guard.
     match_entry_with_guard(&NOP_RESERVED, |ops: &[u64]| {
-        let hint = ops[essiun_rp2040::isa_spec::NOP_RESERVED_OP_HINT];
+        let hint = ops[mimop_rp2040::isa_spec::NOP_RESERVED_OP_HINT];
         hint != 0x00 && hint != 0x10 && hint != 0x20 && hint != 0x30 && hint != 0x40
     }),
     match_entry(&CPSID),
@@ -219,9 +219,9 @@ fn full_match_set_is_unambiguous() {
 #[test]
 fn all_spec_names_are_unique() {
     let entries = all_rp2040_specs();
-    let specs: Vec<&essiun_core::isa_spec::InstructionSpec<CpuState>> =
+    let specs: Vec<&mimop_core::isa_spec::InstructionSpec<CpuState>> =
         entries.iter().map(|e| e.spec).collect();
-    let errors = essiun_core::isa_spec::spec_validator::validate_unique_spec_names(&specs);
+    let errors = mimop_core::isa_spec::spec_validator::validate_unique_spec_names(&specs);
     if errors.is_empty() {
         return;
     }
@@ -241,7 +241,7 @@ fn all_spec_names_are_unique() {
 fn all_entries_have_consistent_mask_pattern() {
     let entries = all_rp2040_specs();
     let errors =
-        essiun_core::isa_spec::spec_validator::validate_match_entry_mask_pattern_consistency(
+        mimop_core::isa_spec::spec_validator::validate_match_entry_mask_pattern_consistency(
             entries,
         );
     if errors.is_empty() {
@@ -277,7 +277,7 @@ fn match_word_agrees_with_decoder_on_thumb16() {
 
     for hw in 0u16..=0xFFFF {
         // Skip 32-bit prefixes — those need a hw2 we don't have here.
-        if essiun_rp2040::cpu::decode::is_32bit_prefix(hw) {
+        if mimop_rp2040::cpu::decode::is_32bit_prefix(hw) {
             continue;
         }
 

@@ -1,7 +1,7 @@
 #[path = "support/fp_ref.rs"]
 mod fp_ref;
-use essiun_cortex_m::mainline::{softfp::*, softfp64 as fp};
 use fp_ref::Rnd;
+use mimop_cortex_m::mainline::{softfp::*, softfp64 as fp};
 use proptest::prelude::*;
 
 const SIGN: u64 = 1 << 63;

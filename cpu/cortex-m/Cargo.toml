@@ -1,5 +1,5 @@
 [package]
-name = "essiun-cortex-m"
+name = "mimop-cortex-m"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -8,25 +8,25 @@ authors.workspace = true
 repository.workspace = true
 homepage.workspace = true
 readme.workspace = true
-documentation = "https://docs.rs/essiun-cortex-m"
-description = "Cortex-M CPU cores for the essiun emulator (ARMv6-M, ARMv7E-M, and ARMv8-M Mainline)"
+documentation = "https://docs.rs/mimop-cortex-m"
+description = "Cortex-M CPU cores for the mimop emulator (ARMv6-M, ARMv7E-M, and ARMv8-M Mainline)"
 keywords = ["cortex-m", "arm", "armv6-m", "armv8-m", "embedded"]
 categories = ["emulators", "embedded"]
 include = ["/src/**/*.rs", "/Cargo.toml", "/README.md", "/LICENSE"]
 
 [lib]
-name = "essiun_cortex_m"
+name = "mimop_cortex_m"
 
 [features]
 # Exposes test-only inspection helpers to dependent crate tests.
 test-support = []
 
 [dependencies]
-essiun-core = { path = "../../core", version = "0.1.0" }
+mimop-core = { path = "../../core", version = "0.1.0" }
 serde = { workspace = true }
 
 [dev-dependencies]
 num-bigint = "0.5"
-essiun-testkit = { path = "../../testkit" }
+mimop-testkit = { path = "../../testkit" }
 proptest = { workspace = true }
 toml = { workspace = true }

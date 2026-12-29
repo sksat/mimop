@@ -1,6 +1,6 @@
 //! G071 USART instance capabilities (RM0444 USART implementation table).
-pub use essiun_st_ip::usart_v2::*;
-pub type Usart = essiun_st_ip::usart_v2::UsartV2<UsartId>;
+pub use mimop_st_ip::usart_v2::*;
+pub type Usart = mimop_st_ip::usart_v2::UsartV2<UsartId>;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum UsartId {

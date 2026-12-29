@@ -1,6 +1,6 @@
 use crate::signal::{SignalKind, Value};
 use crate::uart_line::{UartLineSynth, frame_ticks};
-use essiun_core::board_io::{GpioDrive, UartLineConfig};
+use mimop_core::board_io::{GpioDrive, UartLineConfig};
 use std::collections::BTreeMap;
 #[derive(Debug, Clone, Copy)]
 pub struct PinSample {
@@ -234,7 +234,7 @@ mod tests {
 #[cfg(test)]
 mod unsupported_framing_tests {
     use super::*;
-    use essiun_core::board_io::UartParity;
+    use mimop_core::board_io::UartParity;
     #[test]
     fn nine_bit_uart_does_not_abort_recording() {
         let cfg = UartLineConfig {
@@ -256,7 +256,7 @@ mod unsupported_framing_tests {
 #[cfg(test)]
 mod future_edge_tests {
     use super::*;
-    use essiun_core::board_io::UartParity;
+    use mimop_core::board_io::UartParity;
     #[test]
     fn finish_drains_uart_edges_beyond_last_sample() {
         let mut recorder = Recorder::new(vec![SignalKind::UartTx(0)]);
@@ -279,7 +279,7 @@ mod future_edge_tests {
 #[cfg(test)]
 mod rx_timing_tests {
     use super::*;
-    use essiun_core::board_io::UartParity;
+    use mimop_core::board_io::UartParity;
     #[test]
     fn rx_uses_arrival_end_or_current_boundary() {
         let cfg = UartLineConfig {

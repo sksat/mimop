@@ -14,9 +14,9 @@
 //!
 //! The firmware tests skip when the arm-none-eabi toolchain is missing.
 
-use essiun_rp2350::scs::{cfsr, hfsr, shcsr};
-use essiun_rp2350::sysexc::FaultCause;
-use essiun_rp2350::system::{CpuCore, FaultPolicy, Rp2350System};
+use mimop_rp2350::scs::{cfsr, hfsr, shcsr};
+use mimop_rp2350::sysexc::FaultCause;
+use mimop_rp2350::system::{CpuCore, FaultPolicy, Rp2350System};
 use object::{Object, ObjectSymbol};
 use std::collections::HashMap;
 
@@ -26,14 +26,14 @@ const EXC_RETURN_THREAD_MSP: u32 = 0xFFFF_FFF9;
 const EXC_RETURN_HANDLER_MSP: u32 = 0xFFFF_FFF1;
 const T_BIT: u32 = 1 << 24;
 
-fn arm(sys: &Rp2350System) -> &essiun_rp2350::cpu::CpuState {
+fn arm(sys: &Rp2350System) -> &mimop_rp2350::cpu::CpuState {
     let CpuCore::Arm(state) = &sys.core0 else {
         unreachable!("core0 is ARM")
     };
     state
 }
 
-fn arm_mut(sys: &mut Rp2350System) -> &mut essiun_rp2350::cpu::CpuState {
+fn arm_mut(sys: &mut Rp2350System) -> &mut mimop_rp2350::cpu::CpuState {
     let CpuCore::Arm(state) = &mut sys.core0 else {
         unreachable!("core0 is ARM")
     };
@@ -85,9 +85,9 @@ fn record(sys: &Rp2350System, i: u32) -> Record {
 
 #[test]
 fn asm_firmware_fault_scenarios() {
-    let Some(elf) = essiun_testkit::firmware::build_m33_asm(env!("CARGO_MANIFEST_DIR"), "fault_f1")
+    let Some(elf) = mimop_testkit::firmware::build_m33_asm(env!("CARGO_MANIFEST_DIR"), "fault_f1")
     else {
-        essiun_testkit::toolchain::require_toolchain_or_skip(
+        mimop_testkit::toolchain::require_toolchain_or_skip(
             "arm-none-eabi toolchain not available",
         );
         return;
@@ -198,9 +198,9 @@ fn asm_firmware_fault_scenarios() {
 
 #[test]
 fn c_hardfault_handler_reads_and_clears_cfsr() {
-    let Some(elf) = essiun_testkit::firmware::build_m33_c(env!("CARGO_MANIFEST_DIR"), "fault_c")
+    let Some(elf) = mimop_testkit::firmware::build_m33_c(env!("CARGO_MANIFEST_DIR"), "fault_c")
     else {
-        essiun_testkit::toolchain::require_toolchain_or_skip(
+        mimop_testkit::toolchain::require_toolchain_or_skip(
             "arm-none-eabi toolchain not available",
         );
         return;
@@ -578,7 +578,7 @@ fn thread_mode_exc_return_value_is_an_ordinary_branch() {
     let s = arm(&sys);
     assert_eq!(s.reg.pc(), 0xFFFF_FFF8);
     assert_eq!(s.reg.sp_main(), STACK, "nothing unstacked");
-    assert_eq!(s.mode(), essiun_rp2350::cpu::ExecMode::Thread);
+    assert_eq!(s.mode(), mimop_rp2350::cpu::ExecMode::Thread);
     assert!(sys.scs0.active_stack().is_empty());
 }
 

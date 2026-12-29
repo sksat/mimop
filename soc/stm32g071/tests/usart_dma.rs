@@ -1,5 +1,5 @@
-use essiun_core::{bus::BusAccessor, time::Tick};
-use essiun_stm32g071::{bus::Stm32g071Bus, dma_map, gpio::PortId};
+use mimop_core::{bus::BusAccessor, time::Tick};
+use mimop_stm32g071::{bus::Stm32g071Bus, dma_map, gpio::PortId};
 
 #[test]
 fn usart2_dma_tx_reaches_pa2_on_frame_end() {

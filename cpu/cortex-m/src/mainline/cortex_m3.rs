@@ -6,7 +6,7 @@ use super::execute::CpuError;
 use super::profile::MainlineProfile;
 use super::state::CpuState;
 use super::{FpExtension, MainlineArch};
-use essiun_core::bus::BusAccessor;
+use mimop_core::bus::BusAccessor;
 
 /// Cortex-M3 r1p1 instruction profile.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, serde::Serialize, serde::Deserialize)]

@@ -1,6 +1,6 @@
-use essiun_core::{board::BoardSystem, state::SaveState, time::Tick};
-use essiun_nucleo_h743zi2::NucleoH743zi2System as Board;
-use essiun_testkit::firmware::build_h743_freertos;
+use mimop_core::{board::BoardSystem, state::SaveState, time::Tick};
+use mimop_nucleo_h743zi2::NucleoH743zi2System as Board;
+use mimop_testkit::firmware::build_h743_freertos;
 
 #[test]
 fn queue_and_callee_saved_d_registers() {
