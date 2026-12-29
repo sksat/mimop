@@ -50,7 +50,7 @@ dialog h2 { margin-top: 4px; }
 #connections { inset: auto auto 56px 16px; }
 .state-controls, .share-control { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
 .elf-sample-picker, .state-controls, .elf-samples { margin-top: 12px; }
-.elf-file-name, .firmware-empty > :is(h2,p,button), .elf-samples > p { display: none; }
+.elf-file-name, .elf-samples > p { display: none; }
 .elf-error, .elf-drop-message, .elf-loading, .retry-load {
   position: fixed; z-index: 5; top: 108px; left: 16px; margin: 0;
   max-width: min(60vw, 460px); background: var(--panel); box-shadow: var(--shadow); padding: 10px;
@@ -146,4 +146,21 @@ summary { cursor: pointer; }
   .workbench-main:not([data-view=Board]) .board-surface, .terminal[data-mobile=false], .terminal-toggle, [role=separator] { display: none; }
   .popup { top: 108px; }
   .elf-error, .elf-drop-message, .elf-loading, .retry-load { top: 170px; }
+}
+
+.workbench:has(.welcome) :is(.toolbar-field,.firmware-picker,.control-buttons,.speed-field,.boot-status,.tick-display,.share,.timeline,.dock,.connect,.pico-board-footer) { display: none; }
+.workbench:has(.welcome) .workbench-toolbar { display: flex; }
+.workbench:has(.welcome) h1 { display: block; margin-right: auto; }
+.workbench-main:has(.welcome) { display: flex; justify-content: center; }
+.board-surface:has(.welcome) { display: flex; align-items: center; justify-content: center; gap: 6vw; box-shadow: none; width: 100%; }
+.welcome { display: flex; flex-direction: column; align-items: start; padding: 16px; max-width: 360px; }
+.welcome h2 { font-size: clamp(22px, 3vw, 32px); line-height: 1.22; margin: 0 0 24px; }
+.welcome .btn-run { min-height: 48px; padding: 0 24px; margin-bottom: 16px; font-size: 16px; }
+.welcome button:not(.btn) { background: transparent; color: var(--accent-text); border: 0; padding: 0; text-decoration: underline 1.5px; text-underline-offset: 3px; }
+.welcome + .board-scroll { width: min(440px, 45vw); padding: 0; pointer-events: none; }
+@media (max-width: 680px) {
+  .board-surface:has(.welcome) { flex-direction: column; gap: 0; overflow: auto; justify-content: start; }
+  .welcome { align-items: center; text-align: center; }
+  .welcome + .board-scroll { width: 100%; }
+  .welcome + .board-scroll .workbench-sidebar { min-width: 0; width: min(90%, 66cqh); }
 }

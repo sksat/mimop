@@ -42,7 +42,7 @@ const hookState = {
 vi.mock("./hooks/useSampleLoader", () => ({
   useSampleLoader: () => ({
     samples: [{
-      id: "blink", boards: ["pico"], title: "Blink",
+      id: "rp2040-blink", boards: ["pico"], title: "Blink",
       description: "Toggles LED", file: "blink.elf", size: 1,
       sha256: "abc", license: "MPL-2.0", source: ["blink.s"],
     }],
@@ -169,7 +169,7 @@ describe("workbench focus and terminal state", () => {
     openFirmware();
     fireEvent.click(screen.getByRole("button", { name: "Choose ELF file" }));
     const sample = screen.getByRole("combobox", { name: "Try a sample" });
-    fireEvent.change(sample, { target: { value: "blink" } });
+    fireEvent.change(sample, { target: { value: "rp2040-blink" } });
     const load = screen.getByRole("button", { name: "Load sample" });
     load.focus();
     fireEvent.click(load);
@@ -445,11 +445,14 @@ describe("workbench setup", () => {
     expect(screen.getByRole("button", { name: "Choose ELF file" }))
       .toBeDisabled();
   });
-  it("keeps a primary file action and full-row samples in the empty state", () => {
+  it("offers Blink, file, board and sample actions on first visit", () => {
     render(<App />);
     openFirmware();
     const empty = screen.getByRole("region", { name: "Load firmware to start" });
-    expect(empty.querySelector(".elf-choose-primary")).toHaveTextContent("Choose ELF file");
+    expect(screen.getByRole("button", { name: "Run Blink" })).toBeEnabled();
+    expect(screen.getByRole("button", { name: "Change board" })).toBeEnabled();
+    expect(screen.getByRole("button", { name: "Choose ELF file" })).toBeEnabled();
+    expect(empty.querySelector(".elf-sample-row")).toHaveTextContent("Blink");
     expect(screen.getByRole("group", { name: "Emulator controls" })).toHaveTextContent("Open ELF…");
   });
 
@@ -717,7 +720,7 @@ describe("incoming share links", () => {
     await waitFor(() => expect(screen.getByRole("alert")).toHaveTextContent(/Unknown board/));
     expect(screen.getByRole("combobox", { name: "Board" })).toHaveValue("arduino-uno");
     openFirmware();
-    expect(screen.getByText("Load firmware to start")).toBeVisible();
+    expect(screen.getByRole("button", { name: "Open ELF…" })).toBeEnabled();
     expect(location.hash).toBe("");
     expect(screen.getByRole("alert")).toHaveTextContent("Could not open the shared link:");
     fireEvent.click(screen.getByRole("button", { name: "Dismiss shared link notice" }));

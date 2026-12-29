@@ -1,7 +1,7 @@
 import { Dock, type View } from "./workbench/Dock";
 import { PinInputList } from "./components/board/PinInputList";
 import { AnalogInputPanel } from "./components/board/AnalogInputPanel";
-import { getBoardInfo } from "./boards";
+import { Welcome } from "./workbench/Welcome";
 import { EthernetPanel } from "./components/EthernetPanel";
 import { RecordedInputs } from "./components/RecordedInputs";
 import { ScenarioPanel } from "./components/scenario/ScenarioPanel";
@@ -10,6 +10,7 @@ import { BootMmioSettings } from "./components/BootMmioSettings";
 
 import { useState, useCallback, useEffect, useMemo, useRef } from "react";
 import "./styles/workbench.css";
+import "./styles/layout.css";
 import type { Board } from "./wasm";
 import {
   initialBoard,
@@ -101,6 +102,9 @@ function Workbench({
   const runRef = useRef<HTMLButtonElement>(null);
   const retryRef = useRef<HTMLButtonElement>(null);
   const shareRef = useRef<HTMLButtonElement>(null);
+  const [welcome, setWelcome] = useState(() =>
+    board === "pico" && !location.search && !location.hash && !incomingShare && !incomingError);
+  const startBlink = useRef(false);
   const focusAfterEmptyLoad = useRef(false);
   const emptyFileChooser = useRef(false);
   const sampleLoader = useSampleLoader(board, emu);
@@ -122,15 +126,23 @@ function Workbench({
   });
   const shared = useApplySharedState(incomingToApply, emu, sampleLoader, showShared);
   useEffect(() => {
+    if (startBlink.current) {
+      if (emu.uiState === "ready") {
+        startBlink.current = false;
+        emu.run();
+        return;
+      }
+      if (emu.uiState === "load-failed" || emu.sampleError) startBlink.current = false;
+    }
     if (!focusAfterEmptyLoad.current) return;
-    if (emu.uiState === "ready") {
+    if (emu.uiState === "ready" || emu.uiState === "running") {
       focusAfterEmptyLoad.current = false;
       runRef.current?.focus();
     } else if (emu.uiState === "load-failed") {
       focusAfterEmptyLoad.current = false;
       retryRef.current?.focus();
     }
-  }, [emu.uiState]);
+  }, [emu.uiState, emu.sampleError, emu.run]);
 
   const licenses = licensesUrl();
   const { samples, samplesError, retrySamples, loadSelectedSample, source } = sampleLoader;
@@ -165,6 +177,7 @@ function Workbench({
         linkRomMissing={linkRomMissing}
         firmwareInputRef={firmwareInputRef}
         onToolbarLoad={() => {
+          if (welcome && uiState === "no-firmware") setWelcome(false);
           document.getElementById("firmware-menu")?.hidePopover?.();
           emptyFileChooser.current = false;
         }}
@@ -211,19 +224,6 @@ function Workbench({
       >
       {(uiState === "no-firmware" || uiState === "load-failed") && (
         <section className="firmware-empty" aria-label="Load firmware to start">
-          <h2>Load firmware to start</h2>
-          <p>
-            Choose an ELF file built for {getBoardInfo(board).displayName},
-            or drop it anywhere on this page.
-          </p>
-          <button
-            type="button"
-            className="btn elf-choose-primary"
-            disabled={running || loadBusy || !!linkRomMissing}
-            onClick={onChooseFile}
-          >
-            Choose ELF file
-          </button>
           {samples.length > 0 && (
             <div className="elf-samples" role="group" aria-label="Try a sample">
               <p>Try a sample</p>
@@ -333,7 +333,19 @@ function Workbench({
         disabledReason={scenarioBusy ? "Cable locked while a scenario runs" : !inputEnabled ? "Load firmware to change the cable" : undefined}
         onCable={plugged => sendBoardInput({ kind: "ethernet", plugged })} />}
           </div>
-          <div className="board-scroll">
+          {welcome && uiState === "no-firmware" && <Welcome samples={samples} busy={loadBusy}
+            start={sample => {
+              onChooseSample();
+              startBlink.current = true;
+              void loadSelectedSample(sample);
+            }}
+            chooseFile={onChooseFile}
+            chooseBoard={() => {
+              setWelcome(false);
+              requestAnimationFrame(() => document.getElementById("board-select")?.focus());
+            }}
+          />}
+          <div className="board-scroll" inert={welcome && uiState === "no-firmware"}>
           <BoardArea
             board={board}
             input={emu.inputCaps ? boardInput : undefined}
