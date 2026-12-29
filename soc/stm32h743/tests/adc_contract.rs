@@ -550,3 +550,82 @@ fn burst() {
     r(&mut a, 64, 204);
     assert!(!a.burst_request(0));
 }
+reject!(trgo2, 1024 | 8 << 5, 0, "unsupported ADC TRGO2");
+reject!(hrtim, 1024 | 16 << 5, 0, "unsupported ADC HRTIM");
+reject!(lptim, 1024 | 18 << 5, 0, "unsupported ADC LPTIM");
+reject!(reserved, 1024 | 21 << 5, 0, "reserved ADC trigger");
+const EXT: u32 = 1024 | (6 << 5);
+const JEXT: u32 = 256 | (6 << 2);
+#[test]
+fn figures173_174() {
+    for disc in [false, true] {
+        let mut a = configured(EXT | 16384 | if disc { 0x130000 } else { 0 }, 0);
+        w(&mut a, 48, 2, 120);
+        w(&mut a, 76, JEXT | 1, 120);
+        w(&mut a, 8, P | 13, 120);
+        a.exti_edge(11, 2, Tick(120));
+        assert_eq!(a.next_event(), None);
+        a.exti_edge(11, 1, Tick(120));
+        a.sync(Tick(144));
+        assert_eq!(a.next_event(), None);
+        a.exti_edge(15, 2, Tick(144));
+        a.sync(Tick(168));
+        if disc {
+            a.exti_edge(15, 2, Tick(168));
+        }
+        let t = if disc { 192 } else { 188 };
+        assert_eq!(r(&mut a, 0, t) & 68, 68);
+        a.exti_edge(15, 2, Tick(t));
+        assert_eq!(a.next_event(), None);
+        r(&mut a, 64, t);
+        assert_eq!(a.next_event(), Some(Tick(t + 3)));
+        assert_eq!(r(&mut a, 0, t + 20) & 4, 4);
+    }
+}
+#[test]
+fn figure186() {
+    let mut a = configured(EXT, (3 << 16) | 1537);
+    w(&mut a, 76, JEXT, 120);
+    w(&mut a, 8, P | 13, 120);
+    a.exti_edge(11, 1, Tick(120));
+    a.exti_edge(11, 1, Tick(144));
+    a.exti_edge(15, 2, Tick(150));
+    a.sync(Tick(176));
+    assert_eq!(a.next_event(), Some(Tick(179)));
+    for t in [196, 220, 244] {
+        assert_eq!(r(&mut a, 0, t) & 4, 0);
+        a.exti_edge(11, 1, Tick(t))
+    }
+    assert_eq!(r(&mut a, 64, 268), 131072);
+}
+#[test]
+fn timer_trigger() {
+    use mimop_stm32h743::tim::{Tim, TimId, reg::*};
+    let mut timers = TimId::ALL.map(Tim::new);
+    let i = TimId::Tim3 as usize;
+    let mut a = configured(1024 | 4 << 5, 0);
+    start(&mut a, 120);
+    assert!(a.watches(i));
+    assert!(!a.watches(0));
+    let t = &mut timers[i];
+    t.set_clock(true, 1, Tick(120));
+    for (o, v) in [(CR2, 32), (ARR, 9), (CR1, 1)] {
+        assert_eq!(t.write(o, v, !0, Tick(120)), None)
+    }
+    let due = a.trigger_deadline(&timers).unwrap();
+    let (_, e) = timers[i].sync_edges(due);
+    a.timer_edges(i, e, due);
+    assert_eq!(r(&mut a, 64, due.0 + 24), 32768);
+}
+#[test]
+fn pending_trigger_waits_for_jeos() {
+    let mut a = configured(EXT | 16384, 0);
+    w(&mut a, 76, JEXT, 120);
+    w(&mut a, 8, P | 13, 120);
+    a.exti_edge(15, 2, Tick(120));
+    a.exti_edge(11, 1, Tick(125));
+    a.sync(Tick(160));
+    assert_eq!(a.next_event(), None);
+    w(&mut a, 0, 64, 160);
+    assert_eq!(r(&mut a, 64, 180), 32768);
+}

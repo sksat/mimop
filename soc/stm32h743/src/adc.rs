@@ -18,6 +18,7 @@ mod clock;
 mod data;
 mod inputs;
 mod sequencer;
+mod triggers;
 use inputs::Inputs;
 pub use inputs::Pad;
 use sequencer::Scan;

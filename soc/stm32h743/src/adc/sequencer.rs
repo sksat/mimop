@@ -11,6 +11,7 @@ pub(super) struct Scan {
     subgroup: u8,
     resume: bool,
     wait: bool,
+    pending: bool,
     fifo: [u32; 8],
     len: u8,
     frozen: bool,
@@ -57,7 +58,7 @@ impl Unit {
         };
         (field & 31) as usize
     }
-    fn external(&self, j: usize) -> bool {
+    pub(super) fn external(&self, j: usize) -> bool {
         if j == 0 {
             self.r[CFG] & 0xc00 != 0
         } else {
@@ -100,7 +101,8 @@ impl Unit {
             }
             self.r[CR] |= bit;
             if self.external(j) {
-                return Err("ADC external trigger unavailable");
+                self.source(j)?;
+                continue;
             }
             self.launch(j);
         }
@@ -116,7 +118,8 @@ impl Unit {
         if j == 0 {
             self.scan.subgroup = 0;
             self.scan.resume = false;
-            self.scan.wait = false
+            self.scan.wait = false;
+            self.scan.pending = false;
         }
         if self.scan.group == j && matches!(self.phase, Phase::Latency | Phase::Sample | Phase::Sar)
         {
@@ -125,6 +128,11 @@ impl Unit {
     }
     pub(super) fn launch(&mut self, j: usize) {
         let busy = self.phase != Phase::Idle;
+        if j == 0 && self.external(0) && self.r[CFG] & 16384 != 0 && (busy || self.r[0] & 64 != 0) {
+            self.scan.pending = true;
+            self.scan.resume = true;
+            return;
+        }
         if busy && j == self.scan.group {
             return;
         }
@@ -144,6 +152,10 @@ impl Unit {
     fn idle_or_resume(&mut self) {
         self.begin(Phase::Idle, 0);
         if self.scan.resume && !self.scan.wait {
+            if self.scan.pending && self.r[0] & 64 != 0 {
+                return;
+            }
+            self.scan.pending = false;
             self.scan.resume = false;
             self.scan.group = 0;
             self.sampling()
@@ -237,7 +249,7 @@ impl Unit {
         self.idle_or_resume()
     }
     pub(super) fn acknowledge(&mut self) {
-        if self.scan.wait && self.r[0] & 4 == 0 {
+        if (self.scan.wait && self.r[0] & 4 == 0) || (self.scan.pending && self.r[0] & 64 == 0) {
             self.scan.wait = false;
             if self.phase == Phase::Idle {
                 self.idle_or_resume()
@@ -271,5 +283,17 @@ impl Unit {
             self.r[0] &= !32
         }
         self.r[k]
+    }
+}
+
+impl Unit {
+    pub(super) fn accepts(&self, j: usize) -> bool {
+        if j == 0 && (self.scan.frozen || self.scan.resume) {
+            return false;
+        }
+        if self.r[CFG] & 16384 != 0 && self.r[0] & [4, 64][j] != 0 {
+            return false;
+        }
+        self.phase == Phase::Idle || self.scan.group != j
     }
 }
