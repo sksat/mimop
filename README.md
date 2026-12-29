@@ -144,4 +144,4 @@ Report security issues as described in
 
 [Mozilla Public License 2.0](https://github.com/sksat/mimop/blob/main/LICENSE).
 [THIRD_PARTY_NOTICES.md](https://github.com/sksat/mimop/blob/main/THIRD_PARTY_NOTICES.md)
-covers the material from other projects.
+lists the third-party licenses.

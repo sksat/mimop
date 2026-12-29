@@ -121,15 +121,15 @@ mimop run fw.elf --uart 0=pty:/tmp/board
 |---|---|
 | [Inspect and debug](docs/debugging.md) | トレース、波形、GDB、probe-rs、カバレッジ、プロファイル、状態の保存 |
 | [Test firmware](docs/testing.md) | assertion、`cargo test`、時刻を指定した入力、fault injection、TypeScript のシナリオ |
-| [Connect to the outside](docs/connecting.md) | UART、SPI と I2C の device、Ethernet |
+| [Connect to the outside](docs/connecting.md) | UART、SPI / I2C デバイス、Ethernet |
 | [Operating systems](docs/operating-systems.md) | FreeRTOS、Zephyr、F Prime、Tock、Hubris |
 | [Board support](docs/boards.md) | ボードごとの対応範囲と制限 |
-| [Contributing](CONTRIBUTING.md) | ビルド、テスト、リポジトリ内の crate |
+| [Contributing](CONTRIBUTING.md) | ビルド、テスト、crate 構成 |
 | [DESIGN.md](DESIGN.md) | アーキテクチャと仕様 |
 
-セキュリティ上の問題の報告方法は [SECURITY.md](SECURITY.md) を参照してください。
+脆弱性の報告方法は [SECURITY.md](SECURITY.md) を参照してください。
 
 ## ライセンス
 
 [Mozilla Public License 2.0](LICENSE) です。
-ほかのプロジェクトに由来するコードとデータは [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) に記載しています。
+サードパーティのライセンスは [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) を参照してください。
