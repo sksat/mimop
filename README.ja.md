@@ -1,4 +1,9 @@
-# mimop
+<h1>
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="assets/logo/mimop-logo-dark.svg">
+    <img src="assets/logo/mimop-logo-light.svg" alt="mimop" width="320">
+  </picture>
+</h1>
 
 [English](README.md) | 日本語
 
