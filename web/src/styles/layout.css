@@ -107,14 +107,10 @@ summary { cursor: pointer; }
 .uart-rx-row { padding: 4px; background: var(--panel); }
 @media (min-width: 900px) {
   .dock[data-active=false] .terminal { margin-top: 8px; }
-  .terminal[data-open=true] { flex: 1 0 min(280px, 65%); }
+  .terminal { flex: 1 0 min(280px, 65%); }
+  .terminal[data-open=false] { background: transparent; box-shadow: none; }
   .terminal[data-open=false] .uart-container { display: none; }
-  .dock:has([data-open=false]) .tool { flex: 1; }
-  .dock:has([data-open=false]) [role=separator] { visibility: hidden; }
-  .workbench-main:has(.dock[data-active=false] [data-open=false]) { --rail: 208px; }
-  .dock[data-active=false]:has([data-open=false]) { flex-direction: column-reverse; justify-content: flex-end; gap: 12px; }
-  .dock[data-active=false]:has([data-open=false]) nav { flex-direction: column; padding: 0; background: transparent; box-shadow: none; }
-  .dock[data-active=false]:has([data-open=false]) nav button { margin: 0; text-align: left; }
+  .terminal-toggle { flex: none; height: 40px; }
 }
 @media (max-width: 1199px) {
   :root { --rail: 548px; --term-size: 11px; }

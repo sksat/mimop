@@ -776,11 +776,11 @@ it("opens a recorded scenario at the paused tick without persisting the board dr
   expect((screen.getByRole("textbox", { name: "Scenario source" }) as HTMLTextAreaElement).value).toContain("await at(4000n)");
 });
 
-it("opens on one byte and respects a manual collapse across Reset", () => {
+it("starts open and respects a manual collapse across Reset", () => {
   openOn("pico");
   render(<App />);
-  const terminal = screen.getByRole("button", { name: "Terminal", expanded: false });
-  expect(terminal).toHaveAttribute("aria-expanded", "false");
+  const terminal = screen.getByRole("button", { name: "Terminal", expanded: true });
+  expect(terminal).toHaveAttribute("aria-expanded", "true");
   act(() => hookState.terminals.uart[1].append("a"));
   expect(terminal).toHaveAttribute("aria-expanded", "true");
   fireEvent.click(terminal);

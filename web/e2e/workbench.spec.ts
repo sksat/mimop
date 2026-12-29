@@ -1,24 +1,39 @@
 import { expect, test } from "@playwright/test";
 import { loadExample, run, pause, uartText } from "./app";
 
-test("Blink starts in one action with the compact tool column", async ({ page }) => {
+test("Blink starts in one action with the open terminal", async ({ page }) => {
   await page.goto("/");
   await page.getByRole("button", { name: "Run Blink" }).press("Enter");
   await expect(page.getByRole("button", { name: "Pause" })).toBeFocused();
   await expect(page.getByRole("combobox", { name: "Speed" })).toHaveValue("1");
-  await expect(page.locator(".dock")).toHaveCSS("width", "208px");
-  await expect(page.getByRole("button", { name: "Terminal", exact: true })).toHaveAttribute("aria-expanded", "false");
+  await expect(page.locator(".dock")).toHaveCSS("width", "600px");
+  await expect(page.getByRole("button", { name: "Terminal", exact: true })).toHaveAttribute("aria-expanded", "true");
 });
 
-test("first UART output opens the terminal and tools preserve the last line", async ({ page }) => {
+test("first UART output keeps the layout stable and tools preserve the last line", async ({ page }) => {
   await page.goto("/?board=pico");
+  const geometry = () => page.evaluate(() =>
+    ["[data-board-art]", ".dock nav", ".terminal-toggle"].map(selector => {
+      const { x, y, width, height } = document.querySelector(selector)!.getBoundingClientRect();
+      return { x, y, width, height };
+    }));
+  await expect(page.locator(".terminal-toggle")).toBeVisible();
+  const initial = await geometry();
   await loadExample(page, "rp2040-uart-echo");
   const terminal = page.getByRole("button", { name: "Terminal", exact: true });
   await expect(page.getByRole("button", { name: "Run", exact: true })).toBeEnabled();
-  await expect(terminal).toHaveAttribute("aria-expanded", "false");
+  await expect(terminal).toHaveAttribute("aria-expanded", "true");
+  expect(await geometry()).toEqual(initial);
+  await terminal.click();
+  await expect(page.locator("#ports")).toBeHidden();
+  expect(await geometry()).toEqual(initial);
+  await terminal.click();
+  await expect(page.locator("#ports")).toBeVisible();
+  expect(await geometry()).toEqual(initial);
   await run(page);
   await expect(uartText(page, 1)).toHaveValue(/port1 ready/);
   await expect(terminal).toHaveAttribute("aria-expanded", "true");
+  expect(await geometry()).toEqual(initial);
   await pause(page);
   const bottom = () => uartText(page, 1).evaluate(el => el.getBoundingClientRect().bottom);
   const before = await bottom();
@@ -38,7 +53,6 @@ test("a manual collapse survives the first byte until the next load", async ({ p
   await loadExample(page, "rp2040-uart-echo");
   const terminal = page.getByRole("button", { name: "Terminal", exact: true });
   await expect(page.getByRole("button", { name: "Run", exact: true })).toBeEnabled();
-  await terminal.click();
   await terminal.click();
   await run(page);
   await expect(uartText(page)).toHaveValue(/port0 ready/);
@@ -87,7 +101,7 @@ for (const width of [390, 899, 900, 1024, 1199, 1200, 1280, 1440]) {
   test(`tools and terminal at ${width}px`, async ({ page }) => {
     await page.setViewportSize({ width, height: 900 });
     await page.goto("/?board=pico");
-    await page.getByRole("button", { name: "Terminal", exact: true }).click();
+    if (width < 900) await page.getByRole("button", { name: "Terminal", exact: true }).click();
     await expect(page.getByRole("button", { name: /^UART0/ })).toBeVisible();
     const board = page.locator("[data-board-art]");
     if (width < 900) {

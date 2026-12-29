@@ -30,8 +30,7 @@ export function TerminalPanel({
     };
   }, [terminals]);
   const received = useSyncExternalStore(activity.subscribe, activity.snapshot);
-  const [choice, setChoice] = useState<boolean>();
-  const open = choice ?? received;
+  const [open, setOpen] = useState(true);
   const uartPorts = BOARD_UART_PORTS[board];
   const uartHeight =
     uartPorts.length > 1 ? UART_HEIGHT_STACKED : UART_HEIGHT_SINGLE;
@@ -47,7 +46,7 @@ export function TerminalPanel({
   return (
     <section className="terminal" data-open={open} data-mobile={mobileOpen}>
       <button className="terminal-toggle" aria-expanded={open} aria-controls="ports"
-        aria-label="Terminal" onClick={() => setChoice(!open)}>
+        aria-label="Terminal" onClick={() => setOpen(!open)}>
         Terminal {received && <span className="received">●</span>}
         <span aria-hidden="true">{open ? "⌄" : "⌃"}</span>
       </button>

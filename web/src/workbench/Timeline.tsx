@@ -1,4 +1,4 @@
-import { useLayoutEffect, useMemo, useState } from "react";
+import { useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { TerminalSession } from "../terminal/session";
 import type { RecordedInput } from "../recording/types";
 import { formatTime } from "../components/time";
@@ -16,23 +16,35 @@ export function Timeline({ tick, sysClkHz, terminals, entries }: Props) {
   const [bursts, setBursts] = useState<number[]>([]);
   const interval = Math.max(1, sysClkHz / 100) *
     2 ** Math.max(0, Math.ceil(Math.log2(tick / Math.max(1, sysClkHz * 2))));
+  const clock = useRef({ tick, interval });
+  useLayoutEffect(() => { clock.current = { tick, interval }; }, [tick, interval]);
   useLayoutEffect(() => {
-    let reported = false;
+    let frame: number | undefined;
+    let last = -1;
+    let marks = new Set<number>();
     const off = terminals.uart.map(port => port.subscribe(chunk => {
       if (chunk === null) {
-        reported = false;
-        setBursts(previous => previous.length ? [] : previous);
-      } else if (!reported) {
-        reported = true;
-        setBursts(previous => {
-          const start = Math.floor(tick / interval) * interval;
-          if (previous.at(-1) === start) return previous;
-          return [...new Set([...previous.map(t => Math.floor(t / interval) * interval), start])];
-        });
+        last = -1;
+        marks.clear();
+      } else {
+        const { tick, interval } = clock.current;
+        const start = Math.floor(tick / interval) * interval;
+        if (last === start) return;
+        last = start;
+        marks.add(start);
       }
+      if (frame === undefined) frame = requestAnimationFrame(() => {
+        frame = undefined;
+        const { interval } = clock.current;
+        marks = new Set([...marks].map(t => Math.floor(t / interval) * interval));
+        setBursts([...marks]);
+      });
     }));
-    return () => off.forEach(remove => remove());
-  }, [terminals, interval, tick]);
+    return () => {
+      if (frame !== undefined) cancelAnimationFrame(frame);
+      off.forEach(remove => remove());
+    };
+  }, [terminals]);
 
   const inputs = useMemo(() => [...new Set(entries.map(entry =>
     Math.floor(entry.tick / interval) * interval))], [entries, interval]);
