@@ -1,7 +1,6 @@
 import { render } from "@testing-library/react";
 import { describe, it, expect } from "vitest";
 import { BoardRenderer, type BoardConfig } from "./Renderer";
-import { PIN_TEXT_COLORS } from "./pinColors";
 
 /**
  * UI-8 nit (7): direct BoardRenderer tests for the bit-boundary edge
@@ -105,22 +104,25 @@ describe("BoardRenderer readPinState bit-boundary handling", () => {
     expect(gp32?.getAttribute("data-gpio-active")).toBeNull();
   });
 
-  it("draws pin numbers in the label's contrasting text colour", () => {
-    // Pin numbers sit inside the label box, so on light boxes (sys, adc,
-    // debug) they need the same dark text as the label, not the page's
-    // near-white text colour.
+  it.each(["left", "right"] as const)("puts the %s pin number in its own box beside the pad", (side) => {
     const base = makeConfig();
+    const pins = [{ pin: 7, label: "RUN", color: "sys" as const }];
     const config = makeConfig({
-      leftPins: [{ pin: 7, label: "RUN", color: "sys" }],
+      leftPins: side === "left" ? pins : [],
+      rightPins: side === "right" ? pins : [],
       pinLayout: { ...base.pinLayout, showPinNumbers: true },
     });
-    const { container } = render(
-      <BoardRenderer ledOn={false} config={config} gpio={undefined} />,
-    );
-    const number = [...container.querySelectorAll("text")].find(
-      (el) => el.textContent === "7",
-    );
-    expect(number?.getAttribute("fill")).toBe(PIN_TEXT_COLORS.sys);
+    const { container } = render(<BoardRenderer ledOn={false} config={config} />);
+    const number = container.querySelector("[data-pin-number]")!;
+    const span = (rect: Element) => {
+      const x = Number(rect.getAttribute("x"));
+      return [x, x + Number(rect.getAttribute("width"))] as const;
+    };
+    const name = span(container.querySelector('[data-pin-label="RUN"] > rect')!);
+    const box = span(number.previousElementSibling!);
+    expect(number.textContent).toBe("7");
+    if (side === "left") expect(box[0]).toBeGreaterThan(name[1]);
+    else expect(box[1]).toBeLessThan(name[0]);
   });
 });
 

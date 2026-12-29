@@ -1,7 +1,7 @@
 // @ts-expect-error The app tsconfig omits Node types; Vitest supplies this at runtime.
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
-import { PIN_COLORS, PIN_TEXT_COLORS } from "../components/board/pinColors";
+import { PIN_COLORS, PIN_NUMBER_COLORS, PIN_TEXT_COLORS } from "../components/board/pinColors";
 
 const css = readFileSync("src/styles/workbench.css", "utf8");
 const root = css.match(/:root\s*\{([^}]+)\}/)?.[1] ?? "";
@@ -35,6 +35,9 @@ describe("chrome contrast", () => {
     expect(tokens[fg]).toBeDefined();
     expect(tokens[bg]).toBeDefined();
     expect(contrast(tokens[fg], tokens[bg])).toBeGreaterThanOrEqual(4.5);
+  });
+  it("pin numbers are at least 4.5:1", () => {
+    expect(contrast(PIN_NUMBER_COLORS.text, PIN_NUMBER_COLORS.box)).toBeGreaterThanOrEqual(4.5);
   });
   it.each(Object.keys(PIN_COLORS) as (keyof typeof PIN_COLORS)[])("pin %s label is at least 4.5:1", (pin) => {
     expect(contrast(PIN_TEXT_COLORS[pin], PIN_COLORS[pin])).toBeGreaterThanOrEqual(4.5);

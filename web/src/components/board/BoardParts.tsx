@@ -2,7 +2,7 @@ import { useContext } from "react";
 import { headerSignal } from "../../devices/busDevices";
 import { DevicePins } from "./DevicePins";
 import type { GpioSnapshot } from "../../worker/protocol";
-import { PIN_COLORS, PIN_TEXT_COLORS, type PinColor } from "./pinColors";
+import { PIN_COLORS, PIN_NUMBER_COLORS, PIN_TEXT_COLORS, type PinColor } from "./pinColors";
 import { pinButtonProps, pinEnabled, pinTitle, type BoardInputProps } from "./pinInput";
 import { PinBadge } from "./PinBadge";
 import { AdcBadge } from "./AdcBadge";
@@ -84,17 +84,22 @@ export function HeaderPin({ pin: p, shortName = p.label, gpio, input, x, y, widt
   const state = readPinState(gpio, p.gpio);
   const active = state.out && state.oe;
   const title = [mark?.reason ?? mark?.signal, tooltip, pinTitle(input, p.gpio, p.label)].filter(Boolean).join(" · ");
-  const box = { x, y: y - height / 2, width, height, rx: 4 };
   const pad = 2;
   const small = fontSize * 0.7;
   const slot = (chars: number) => chars * CHAR_WIDTH * small + pad;
-  const numberSlot = numberSide && p.pin > 0 ? slot(2) : 0;
+  // The pin number has a box of its own between the name and the pad.
+  const numberBox = numberSide && p.pin > 0 ? { y: y - height / 2, width: slot(2) + 3 * pad, height, rx: 4 } : undefined;
+  const numberX = numberBox && (numberSide === "left" ? x + width - numberBox.width : x);
+  if (numberBox) {
+    width -= numberBox.width + pad;
+    if (numberSide === "right") x += numberBox.width + pad;
+  }
+  const box = { x, y: y - height / 2, width, height, rx: 4 };
   const millivolts = p.gpio === undefined ? undefined : input?.analogByPin?.get(p.gpio);
   const level = pinEnabled(input, p.gpio) ? input?.driven.get(p.gpio!) : undefined;
-  // The name takes what the pin number, voltage and level badges leave.
+  // The name takes what the voltage and level badges leave.
   let start = x + pad;
   let end = x + width - pad;
-  if (numberSide === "left") end -= numberSlot; else start += numberSlot;
   const voltageX = start;
   if (millivolts !== undefined) start += slot(6);
   const levelX = end;
@@ -116,11 +121,13 @@ export function HeaderPin({ pin: p, shortName = p.label, gpio, input, x, y, widt
       </text>
       <PinBadge level={level} x={levelX} y={y + 1} textAnchor="end" dominantBaseline="middle" fontSize={small} />
       <AdcBadge millivolts={millivolts} x={voltageX} y={y + 1} textAnchor="start" fontSize={small} />
-      {numberSlot > 0 && <text x={numberSide === "left" ? x + width - pad : x + pad} y={y + 1}
-        textAnchor={numberSide === "left" ? "end" : "start"} dominantBaseline="middle"
-        fill={PIN_TEXT_COLORS[p.color]} fontSize={small} fontFamily="monospace">
-        {p.pin}
-      </text>}
+      {numberBox && <>
+        <rect {...numberBox} x={numberX} fill={PIN_NUMBER_COLORS.box} />
+        <text data-pin-number x={numberX! + numberBox.width / 2} y={y + 1} textAnchor="middle" dominantBaseline="middle"
+          fill={PIN_NUMBER_COLORS.text} fontSize={small} fontFamily="monospace" fontWeight="700">
+          {p.pin}
+        </text>
+      </>}
     </g>
   );
 }

@@ -20,7 +20,7 @@ interface PinLayout {
     spacing: number;
     width: number;
     fontSize: number;
-    /** Turn the names a quarter turn left, for names longer than the pad pitch. */
+    /** Write the names downwards from their pads, for names longer than the pad pitch. */
     vertical?: boolean;
   };
 }
@@ -123,7 +123,7 @@ export function BoardRenderer({ ledOn, config, gpio, input }: BoardRendererProps
                     data-pin-name
                     x={x}
                     y={middle}
-                    transform={vertical ? `rotate(-90 ${x} ${middle})` : undefined}
+                    transform={vertical ? `rotate(90 ${x} ${middle})` : undefined}
                     textAnchor="middle"
                     dominantBaseline="middle"
                     fill={PIN_TEXT_COLORS[p.color]}

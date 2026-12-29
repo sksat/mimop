@@ -51,6 +51,7 @@ describe("Pico2Board", () => {
     const viewBox = container.querySelector(".pico-board-labels")!.getAttribute("viewBox");
     expect(container.querySelector(".pico-board-svg svg")!.getAttribute("viewBox")).toBe(viewBox);
     const text = [...container.querySelectorAll("[data-pin-name][transform]")].find((t) => t.textContent === name)!;
+    expect(text.getAttribute("transform")).toMatch(/^rotate\(90 /);
     const rect = text.previousElementSibling!;
     const box = ["x", "y", "width", "height"].map((a) => Number(rect.getAttribute(a)));
     expect(box[2]).toBeLessThan(46.59);

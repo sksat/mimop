@@ -59,7 +59,7 @@ function nucleoPins({ a3, a4, a5, d10, d6, uart }: {
 }): NucleoPins {
   return {
     leftPins: [
-      { pin: 1, label: "NC", color: "debug" },
+      { pin: 1, label: "NC", color: "nc" },
       { pin: 2, label: "IOREF", color: "pwr" },
       { pin: 3, label: "NRST", color: "sys" },
       { pin: 4, label: "3V3", color: "pwr" },
@@ -100,8 +100,8 @@ function nucleoPins({ a3, a4, a5, d10, d6, uart }: {
 export const NUCLEO_MB1136_PINS = nucleoPins({
   a3: 16, a4: 33, a5: 32, d10: 22, d6: 26,
   uart: [
-    { pin: 2, label: "D1 (NC)", color: "debug" },
-    { pin: 1, label: "D0 (NC)", color: "debug" },
+    { pin: 2, label: "D1 (NC)", color: "nc" },
+    { pin: 1, label: "D0 (NC)", color: "nc" },
   ],
 });
 

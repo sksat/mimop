@@ -7,7 +7,7 @@ import type { BoardInputProps } from "./pinInput";
 
 function defaultColor(label: string): PinColor {
   if (/^[AD]?GND$/.test(label)) return "gnd";
-  if (label === "NC") return "debug";
+  if (label === "NC") return "nc";
   if (label === "NRST" || label === "BOOT0") return "sys";
   return "pwr";
 }
@@ -55,7 +55,7 @@ export function NucleoPinNames({ name, pins, buttonGpio, columns, top, pitch, wi
         return <Fragment key={pin}>
           {line && <polyline points={`${line[0]},${pinY} ${line[1]},${y} ${line[2]},${y}`} fill="none" stroke="#5f86d6" strokeWidth={pitch * 0.08} />}
           <HeaderPin input={input} gpio={gpio} shortName={label}
-            pin={{ pin, gpio: disabled ? undefined : index, label: text, color: disabled ? "debug" : color ?? (pad ? "gpio" : defaultColor(label)) }}
+            pin={{ pin, gpio: disabled ? undefined : index, label: text, color: disabled ? "nc" : color ?? (pad ? "gpio" : defaultColor(label)) }}
             x={x} y={y} width={columnWidth} height={height} fontSize={fontSize}
             tooltip={`${name} pin ${pin} · ${disabled ?? text}`} />
         </Fragment>;

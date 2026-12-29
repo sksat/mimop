@@ -118,11 +118,13 @@ test.describe("PicoBoard Component", () => {
 
   test("pin labels have correct color coding", async ({ page }) => {
     // GPIO pins should have green background
-    const gpioRect = page.locator(".pico-board-labels g").first().locator("rect");
+    const gpioRect = page.locator(".pico-board-labels g").first().locator("rect").first();
     await expect(gpioRect).toHaveAttribute("fill", "#80bc49");
+    await expect(page.locator(".pico-board-labels g").first().locator("rect").nth(1)).toHaveAttribute("fill", "#cdcccc");
+    await expect(page.getByText("SWDIO").locator("..").locator("rect")).toHaveAttribute("fill", "#ea8326");
 
     // Check GND pin (3rd pin, index 2)
-    const gndRect = page.locator(".pico-board-labels g").nth(2).locator("rect");
+    const gndRect = page.locator(".pico-board-labels g").nth(2).locator("rect").first();
     await expect(gndRect).toHaveAttribute("fill", "#363a44");
   });
 
