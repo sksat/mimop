@@ -554,6 +554,37 @@ fn ecc_first_address_and_loader_repair() {
 }
 
 const CCR: u32 = 0xe000_ed14;
+const CFSR: u32 = 0xe000_ed28;
+const BFAR: u32 = 0xe000_ed38;
+
+#[test]
+fn bfhfnmign_records_only_completed_accesses() {
+    use mimop_core::bus::{AccessWidth, BusAccessKind};
+    use mimop_stm32_mainline::cpu_bus::{AccessContext, CpuView};
+    use mimop_stm32h743::{cpu::CpuState, scs::Scs};
+
+    let mut b = bus();
+    let mut scs = Scs::new();
+    scs.write(CCR, 0x300).unwrap();
+    let mut cpu = CpuState::default();
+    cpu.reg.faultmask = true;
+    let context = AccessContext::current::<true, _>(&cpu, &scs);
+    let mut view = CpuView::<_, true, _>::new(&mut b, &mut scs, context);
+    let hole = 0x3008_0000;
+    for kind in [BusAccessKind::Read, BusAccessKind::Write] {
+        view.probe(&(), hole, AccessWidth::Word, kind).unwrap();
+        assert_eq!(view.scs.read(CFSR), Ok(0));
+        assert_eq!(view.scs.read(BFAR), Ok(0));
+    }
+    assert_eq!(view.read32(&(), hole), Ok(0));
+    assert_eq!(view.scs.read(CFSR), Ok(0x8200));
+    assert_eq!(view.scs.read(BFAR), Ok(hole));
+    view.scs.write(CFSR, 0x8200).unwrap();
+    view.write32(&(), hole + 4, 42).unwrap();
+    assert_eq!(view.scs.read(CFSR), Ok(0x8200));
+    assert_eq!(view.scs.read(BFAR), Ok(hole + 4));
+}
+
 #[test]
 fn bfhfnmign_transfers_and_restore() {
     for ecc in [false, true] {
@@ -598,7 +629,8 @@ fn bfhfnmign_transfers_and_restore() {
             &[src + 8, value, if ecc { 0x34000012 } else { 0 }, hole + 8]
         );
         assert_eq!(&s.cpu().s[..2], &[value; 2]);
-        assert_eq!(s.cpu_read32(SHCSR + 4), Ok(0));
+        assert_eq!(s.cpu_read32(CFSR), Ok(0x8200));
+        assert_eq!(s.cpu_read32(BFAR), Ok(if ecc { B + 4 } else { hole }));
         if ecc {
             assert_ne!(r(s.bus_mut(), SR + 256) & (1 << 26), 0);
             assert_eq!(r(s.bus_mut(), F + 0x160), 0x2000);
@@ -661,5 +693,7 @@ fn bfhfnmign_handlers() {
         assert!(s.step_one(), "{:?}", s.halt_reason());
         assert_eq!(s.cpu().exception_number, if nmi { 2 } else { 3 });
         assert_eq!(s.cpu().r[2], 0);
+        assert_eq!(s.cpu_read32(CFSR), Ok(0x8200));
+        assert_eq!(s.cpu_read32(BFAR), Ok(0x3008_0000));
     }
 }

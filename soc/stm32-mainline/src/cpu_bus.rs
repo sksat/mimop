@@ -286,9 +286,17 @@ impl<'a, B: MainlineBus, const CHECK: bool, P: Copy + Into<AccessContext>, const
                     | BusError::PrivilegeViolation { .. }
             )
     }
+    // BFHFNMIGN suppresses delivery. Probes must leave the fault registers alone.
+    #[cold]
+    fn record_ignored_fault(&mut self, address: u32) {
+        self.scs.latch_fault(1 << 9, Some(address), false);
+    }
     fn read(&mut self, address: u32, width: AccessWidth) -> Result<u32, BusError> {
         match self.read_data(address, width) {
-            Err(e) if self.ignores(&e) => Ok(self.bus.ignored_load(address, width)),
+            Err(e) if self.ignores(&e) => {
+                self.record_ignored_fault(address);
+                Ok(self.bus.ignored_load(address, width))
+            }
             result => result,
         }
     }
@@ -339,7 +347,10 @@ impl<'a, B: MainlineBus, const CHECK: bool, P: Copy + Into<AccessContext>, const
     }
     fn write(&mut self, address: u32, width: AccessWidth, value: u32) -> Result<(), BusError> {
         match self.write_data(address, width, value) {
-            Err(e) if self.ignores(&e) => Ok(()),
+            Err(e) if self.ignores(&e) => {
+                self.record_ignored_fault(address);
+                Ok(())
+            }
             result => result,
         }
     }
