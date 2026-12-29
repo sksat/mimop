@@ -43,8 +43,15 @@ Nucleo-H7 boards:
 
 ```sh
 mimop run fw.elf --bmp 2345
-probe-rs run --probe 1d50:6018:127.0.0.1:2345 fw.elf
+probe-rs run --probe 1d50:6018:127.0.0.1:2345 --protocol swd \
+    --chip-description-path mimop-bmp-chip.yaml --chip mimop-rp2040 fw.elf    # in another terminal
 ```
+
+The RP2040 needs the chip description
+[mimop-bmp-chip.yaml](../examples/rp2040-rtt-hello/mimop-bmp-chip.yaml), because
+probe-rs cannot select an RP2040 core through a Black Magic Probe. For the
+Nucleo-H7 boards, leave it out and use `--chip STM32H743ZITx` or
+`--chip STM32H753ZITx`.
 
 With `--bmp-keep-alive` the firmware keeps running between clients. Tools that
 open a new connection for every command need this, such as humility, the debugger
