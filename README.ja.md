@@ -69,7 +69,7 @@ Hello from mimop!
 ✅ 対応、🟡 一部対応、❌ 未対応、· チップに非搭載
 
 詳細と制限は [Board support](docs/boards.md) を参照してください。
-FreeRTOS、Zephyr、Tock、Hubris に対応するボードは [Operating systems](docs/operating-systems.md) に記載しています。
+Embassy、FreeRTOS、Zephyr、Tock、F Prime、Hubris に対応するボードは [Operating systems](docs/operating-systems.md) に記載しています。
 
 ## 実行速度
 
@@ -122,7 +122,7 @@ mimop run fw.elf --uart 0=pty:/tmp/board
 | [Inspect and debug](docs/debugging.md) | トレース、波形、GDB、probe-rs、カバレッジ、プロファイル、状態の保存 |
 | [Test firmware](docs/testing.md) | assertion、`cargo test`、時刻を指定した入力、fault injection、TypeScript のシナリオ |
 | [Connect to the outside](docs/connecting.md) | UART、SPI / I2C デバイス、Ethernet |
-| [Operating systems](docs/operating-systems.md) | FreeRTOS、Zephyr、F Prime、Tock、Hubris |
+| [Operating systems](docs/operating-systems.md) | Embassy、FreeRTOS、Zephyr、Tock、F Prime、Hubris |
 | [Board support](docs/boards.md) | ボードごとの対応範囲と制限 |
 | [Contributing](CONTRIBUTING.md) | ビルド、テスト、crate 構成 |
 | [DESIGN.md](DESIGN.md) | アーキテクチャと仕様 |

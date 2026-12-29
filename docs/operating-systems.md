@@ -1,20 +1,21 @@
 # Operating systems
 
-Unmodified kernels run on these boards, and tests check them:
+These run unmodified, and tests check them. Embassy is a Rust async framework, and
+F Prime a flight software framework; the others are kernels.
 
-| | FreeRTOS | Zephyr 4.5 | Tock 2.3 | Hubris | F Prime on Zephyr |
-|---|:-:|:-:|:-:|:-:|:-:|
-| `pico` | ✅ | ✅ | ✅ ¹ | | ✅ |
-| `xiao-rp2040` | | ✅ | | | |
-| `pico2` | ✅ | ✅ | ✅ | | ✅ |
-| `xiao-rp2350` | | ✅ | | | |
-| `blue-pill` | ✅ | ✅ | | | |
-| `nucleo-f411re` | ✅ | ✅ | | | |
-| `nucleo-f446re` | ✅ | ✅ | ✅ | | |
-| `nucleo-l476rg` | ✅ | ✅ | | | |
-| `nucleo-g071rb` | ✅ | ✅ | | | |
-| `nucleo-h743zi2` | ✅ | ✅ | | ✅ | ✅ |
-| `nucleo-h753zi` | | ✅ | | ✅ | |
+| | Embassy | FreeRTOS | Zephyr 4.5 | Tock 2.3 | F Prime on Zephyr | Hubris |
+|---|:-:|:-:|:-:|:-:|:-:|:-:|
+| `pico` | ✅ | ✅ | ✅ | ✅ ¹ | ✅ | |
+| `xiao-rp2040` | | | ✅ | | | |
+| `pico2` | | ✅ | ✅ | ✅ | ✅ | |
+| `xiao-rp2350` | | | ✅ | | | |
+| `blue-pill` | ✅ | ✅ | ✅ | | | |
+| `nucleo-f411re` | ✅ | ✅ | ✅ | | | |
+| `nucleo-f446re` | ✅ | ✅ | ✅ | ✅ | | |
+| `nucleo-l476rg` | ✅ | ✅ | ✅ | | | |
+| `nucleo-g071rb` | ✅ | ✅ | ✅ | | | |
+| `nucleo-h743zi2` | ✅ | ✅ | ✅ | | ✅ | ✅ |
+| `nucleo-h753zi` | ✅ | | ✅ | | | ✅ |
 
 An empty cell has not been tried. ¹ Tock's console on the Pico uses USB, which
 mimop does not emulate, so the kernel is patched to use UART0.

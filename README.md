@@ -75,8 +75,8 @@ The rest differs:
 ✅ emulated, 🟡 partly emulated, ❌ not emulated, · not on this chip
 
 [Board support](https://github.com/sksat/mimop/blob/main/docs/boards.md) lists
-the details and the limits. FreeRTOS, Zephyr, Tock and Hubris run on many of
-these boards; see
+the details and the limits. Embassy, FreeRTOS, Zephyr, Tock, F Prime and Hubris run
+on many of these boards; see
 [operating systems](https://github.com/sksat/mimop/blob/main/docs/operating-systems.md).
 
 ## Speed
@@ -132,7 +132,7 @@ binary (the STM32 boards take ELF only).
 | [Inspect and debug](https://github.com/sksat/mimop/blob/main/docs/debugging.md) | Traces, waveforms, GDB, probe-rs, coverage, profiles, saved states |
 | [Test firmware](https://github.com/sksat/mimop/blob/main/docs/testing.md) | Assertions, `cargo test`, timed input, faults, TypeScript scenarios |
 | [Connect to the outside](https://github.com/sksat/mimop/blob/main/docs/connecting.md) | UART, SPI and I2C devices, Ethernet |
-| [Operating systems](https://github.com/sksat/mimop/blob/main/docs/operating-systems.md) | FreeRTOS, Zephyr, F Prime, Tock, Hubris |
+| [Operating systems](https://github.com/sksat/mimop/blob/main/docs/operating-systems.md) | Embassy, FreeRTOS, Zephyr, Tock, F Prime, Hubris |
 | [Board support](https://github.com/sksat/mimop/blob/main/docs/boards.md) | What is emulated on each board, and what is not |
 | [Contributing](https://github.com/sksat/mimop/blob/main/CONTRIBUTING.md) | Build, test, and the crates in this repository |
 | [DESIGN.md](https://github.com/sksat/mimop/blob/main/DESIGN.md) | Architecture and specifications, in Japanese |
