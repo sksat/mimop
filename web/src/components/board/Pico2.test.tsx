@@ -46,6 +46,18 @@ describe("Pico2Board", () => {
     expect(text).toContain("SWDIO");
   });
 
+  it.each(["SWCLK", "GND", "SWDIO"])("writes %s downwards from its pad, inside the drawing", (name) => {
+    const { container } = render(<Pico2Board ledOn={false} />);
+    const viewBox = container.querySelector(".pico-board-labels")!.getAttribute("viewBox");
+    expect(container.querySelector(".pico-board-svg svg")!.getAttribute("viewBox")).toBe(viewBox);
+    const text = [...container.querySelectorAll("[data-pin-name][transform]")].find((t) => t.textContent === name)!;
+    const rect = text.previousElementSibling!;
+    const box = ["x", "y", "width", "height"].map((a) => Number(rect.getAttribute(a)));
+    expect(box[2]).toBeLessThan(46.59);
+    expect(box[3]).toBeGreaterThan(name.length * 15);
+    expect(box[1]! + box[3]!).toBeLessThanOrEqual(Number(viewBox!.split(" ")[3]));
+  });
+
   it("shows the GPIO25 LED status", () => {
     const { container: off } = render(<Pico2Board ledOn={false} />);
     expect(off.textContent).toContain("GPIO25 LED:");

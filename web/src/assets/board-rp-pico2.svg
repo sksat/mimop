@@ -3,7 +3,7 @@
      Raspberry Pi Pico 2 variant: the PCB, 40-pin header, micro-USB jack and
      GPIO25 LED are physically identical to the Pico 1, so only the silkscreen
      board name and the chip laser marking are re-drawn (UI-9). -->
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 720 1000">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 720 1072">
   <defs>
     <style>
       .cls-1 {

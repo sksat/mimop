@@ -55,13 +55,21 @@ export const PICO_PIN_LAYOUT: BoardConfig["pinLayout"] = {
  * routes SWD internally (between the RP2040 and the CYW43439) with no
  * board-edge pads, so it omits this.
  */
-export const PICO_DEBUG_PAD_LAYOUT = {
+const PICO_DEBUG_PAD_LAYOUT = {
   y: 974,
-  startX: 291,
-  spacing: 70,
-  width: 66,
-  fontSize: 20,
+  startX: 313.4,
+  spacing: PICO_PIN_LAYOUT.spacing,
+  width: 96,
+  fontSize: PICO_PIN_LAYOUT.fontSize,
+  vertical: true,
 } as const;
+
+/** Pin layout of the boards with SWD pads; their drawings share the view box. */
+export const PICO_DEBUG_PIN_LAYOUT: BoardConfig["pinLayout"] = {
+  ...PICO_PIN_LAYOUT,
+  viewBox: "0 0 720 1072",
+  bottom: PICO_DEBUG_PAD_LAYOUT,
+};
 
 /**
  * Physical pin `pin` and MCU GPIO `gpio` differ — GP0 is header pin 1

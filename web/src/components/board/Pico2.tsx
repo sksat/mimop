@@ -3,10 +3,9 @@ import type { BoardConfig } from "./Renderer";
 import { BoardRenderer } from "./Renderer";
 import pico2BoardSvgRaw from "../../assets/board-rp-pico2.svg?raw";
 import {
-  PICO_DEBUG_PAD_LAYOUT,
   PICO_DEBUG_PINS,
+  PICO_DEBUG_PIN_LAYOUT,
   PICO_LEFT_PINS,
-  PICO_PIN_LAYOUT,
   PICO_RIGHT_PINS,
   picoLedTransform,
 } from "./picoFamily";
@@ -42,7 +41,7 @@ const PICO2_CONFIG: BoardConfig = {
   resetLabel: "RUN (reset)",
   ledLabel: "GPIO25 LED",
   ledSvgTransform: picoLedTransform,
-  pinLayout: { ...PICO_PIN_LAYOUT, bottom: PICO_DEBUG_PAD_LAYOUT },
+  pinLayout: PICO_DEBUG_PIN_LAYOUT,
   leftPins: PICO_LEFT_PINS,
   rightPins: PICO_RIGHT_PINS,
   bottomPins: PICO_DEBUG_PINS,

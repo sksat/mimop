@@ -20,6 +20,8 @@ interface PinLayout {
     spacing: number;
     width: number;
     fontSize: number;
+    /** Turn the names a quarter turn left, for names longer than the pad pitch. */
+    vertical?: boolean;
   };
 }
 
@@ -100,15 +102,19 @@ export function BoardRenderer({ ledOn, config, gpio, input }: BoardRendererProps
             {/* Bottom pin labels */}
             {layout.bottom && config.bottomPins.map((p, i) => {
               const x = layout.bottom!.startX + i * layout.bottom!.spacing;
+              const { y, width: length, vertical } = layout.bottom!;
+              const width = vertical ? layout.labelHeight : length;
+              const height = vertical ? length : layout.labelHeight * 0.83;
+              const middle = y + height / 2;
               return (
                 <g key={`b${i}`} data-pin-label={p.gpio === undefined ? undefined : p.label}
                   {...pinButtonProps(input, p.gpio, p.label)}>
                   {pinTitle(input, p.gpio, p.label) && <title>{pinTitle(input, p.gpio, p.label)}</title>}
                   <rect
-                    x={x - layout.bottom!.width / 2}
-                    y={layout.bottom!.y}
-                    width={layout.bottom!.width}
-                    height={layout.labelHeight * 0.83}
+                    x={x - width / 2}
+                    y={y}
+                    width={width}
+                    height={height}
                     rx="4"
                     fill={PIN_COLORS[p.color]}
                     opacity="1"
@@ -116,7 +122,8 @@ export function BoardRenderer({ ledOn, config, gpio, input }: BoardRendererProps
                   <text
                     data-pin-name
                     x={x}
-                    y={layout.bottom!.y + layout.labelHeight * 0.42}
+                    y={middle}
+                    transform={vertical ? `rotate(-90 ${x} ${middle})` : undefined}
                     textAnchor="middle"
                     dominantBaseline="middle"
                     fill={PIN_TEXT_COLORS[p.color]}
@@ -127,7 +134,7 @@ export function BoardRenderer({ ledOn, config, gpio, input }: BoardRendererProps
                     {p.label}
                   </text>
                   {pinEnabled(input, p.gpio) && (
-                    <PinBadge level={input?.driven.get(p.gpio!)} x={x} y={layout.bottom!.y - 2}
+                    <PinBadge level={input?.driven.get(p.gpio!)} x={x} y={y - 2}
                       textAnchor="middle" fontSize={layout.bottom!.fontSize} />
                   )}
                 </g>
