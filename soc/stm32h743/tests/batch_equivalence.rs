@@ -204,3 +204,47 @@ fn poll_branch_in_last_flash_halfword() {
     s.cpu_mut().r[0] = 0x5802_4400;
     check_poll(&s, 500, 400);
 }
+
+#[test]
+fn adc_store_timer_dma_and_sleep() {
+    let a = 0x40022000;
+    // STR starts the conversion inside a batch. EOS wakes WFI even after DMA pops DR.
+    let mut s = program(&[0xe7fe, 0x2200, 0x3201, 0x6001, 0xbf30, 0x2301, 0xe7fe]);
+    s.set_adc_pad(mimop_stm32h743::adc::Pad::Pa0C, Some(1650))
+        .unwrap();
+    let on = 1 << 28 | 3 << 8;
+    for (reg, v) in [
+        (R + 0xd8, 33),
+        (R + 0xe8, 1),
+        (a + 0x308, 1 << 16),
+        (a + 8, on),
+        (a + 28, 1),
+        (a + 12, 1 << 31 | 1 << 13 | 11 << 5 | 1 << 10 | 3),
+        (a + 4, 8),
+        (0xe000e100, 1 << 18),
+        (0x40020800, 9),
+        (0x40020014, 4),
+        (0x40020018, a + 64),
+        (0x4002001c, 0x24000000),
+        (0x40020010, 0x5501),
+        (0x40000004, 2 << 4),
+        (0x4000002c, 99),
+        (0x40000014, 1),
+    ] {
+        s.cpu_write32(reg, v).unwrap();
+    }
+    s.run_until(Tick(640));
+    s.cpu_write32(a + 8, on | 1).unwrap();
+    s.run_until(Tick(660));
+    s.cpu_write32(0x40000000, 1).unwrap();
+    s.cpu_mut().set_pc(0x08000102);
+    s.cpu_mut().r[..2].copy_from_slice(&[a + 8, on | 5]);
+    // Clear EOS in the handler.
+    s.bus_mut().load_flash(0x200, &[0x2c, 0x60, 0x70, 0x47]);
+    s.cpu_mut().r[4] = 8;
+    s.cpu_mut().r[5] = a;
+    check_poll(&s, 1000, 0);
+    s.run_until(Tick(1660));
+    assert_eq!(s.cpu().r[3], 1);
+    assert_eq!(s.peek(0x2400000c, 4), Some(32768));
+}

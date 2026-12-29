@@ -6,6 +6,15 @@ use mimop_st_ip::dma::{self, Dma, DmaPort, DmaPortError, DmaStart, bit, reg};
 pub(crate) const IRQS: [usize; 16] = [
     11, 12, 13, 14, 15, 16, 17, 47, 56, 57, 58, 59, 60, 68, 69, 70,
 ];
+// RM0433 Table 124. Decode before SERIAL, whose D3 entries overlap 9 and 10.
+fn adc_unit(request: u8) -> Option<usize> {
+    match request {
+        9 => Some(0),
+        10 => Some(1),
+        115 => Some(2),
+        _ => None,
+    }
+}
 // RM0433 DMAMUX1 (Rev 9 Tables 124–125), checked against
 // stm32-metapac 21 STM32H743ZI. TIM4_CH4 and TIM15_CH2 have no line.
 fn timer(request: u8) -> Option<(TimId, u8)> {
@@ -138,6 +147,25 @@ impl Stm32h743Bus {
     }
     fn route(&self, c: usize, s: usize, dir: u32) -> Option<(u32, bool)> {
         let request = self.mux.selected_request(8 * c + s)?;
+        if let Some(unit) = adc_unit(request) {
+            let stream = &self.dma[c].streams[s];
+            if dir != 0 || stream.peripheral_size() != Some(4) {
+                return None;
+            }
+            let running = self.power == PowerState::Run
+                || self.power == PowerState::Sleep
+                    && self
+                        .rcc
+                        .sleep_gate((crate::rcc::registers::AHB1ENR, c as u32));
+            let dr = [0x4002_2040, 0x4002_2140, 0x5802_6040][unit];
+            // Only the first beat reserves the four FIFO entries.
+            let level = if stream.cr & bit::CR_PBURST != 0 && stream.ndtr.is_multiple_of(4) {
+                self.adc.model.burst_request(unit)
+            } else {
+                self.adc.model.request(unit)
+            };
+            return Some((dr, running && level));
+        }
         if matches!(request, 76..=78) {
             return self.security_request(request, dir, &self.dma[c].streams[s]);
         }
@@ -162,7 +190,13 @@ impl Stm32h743Bus {
                     self.dma[c].streams[s].cr &= !bit::CR_EN;
                     let channel = c * 8 + s;
                     let request = self.mux.selected_request(channel).unwrap_or(0);
-                    let reason = if trigger_or_commutation(request)
+                    let stream = &self.dma[c].streams[s];
+                    let reason = if adc_unit(request).is_some()
+                        && stream.direction() != 2
+                        && (stream.direction() != 0 || stream.peripheral_size() != Some(4))
+                    {
+                        "unsupported: ADC DMA requires word reads from DR".to_owned()
+                    } else if trigger_or_commutation(request)
                         && self.dma[c].streams[s].direction() != 2
                     {
                         "unsupported: TIM DMA request".to_owned()
@@ -180,6 +214,21 @@ impl Stm32h743Bus {
     pub(super) fn mux_changed(&mut self, channel: usize) -> Result<(), &'static str> {
         if let Some(request) = self.mux.selected_request(channel) {
             let s = &self.dma[channel / 8].streams[channel % 8];
+            if s.enabled() && s.direction() != 2 && adc_unit(request).is_some() {
+                let (controller, index) = (channel / 8, channel % 8);
+                if self
+                    .route(controller, index, s.direction())
+                    .is_none_or(|(dr, _)| dr != s.par)
+                    || s.cr & bit::CR_PINC != 0
+                {
+                    return Err("ADC DMA requires fixed word reads from DR");
+                }
+                if s.cr & (bit::CR_PBURST | bit::CR_MBURST) != 0
+                    && !self.supports_burst(controller, index)
+                {
+                    return Err("ADC DMA burst");
+                }
+            }
             if s.enabled() && s.direction() != 2 && trigger_or_commutation(request) {
                 return Err("TIM DMA request");
             }
@@ -281,6 +330,19 @@ impl DmaPort for Stm32h743Bus {
     }
     fn supports_burst(&self, c: usize, s: usize) -> bool {
         let stream = &self.dma[c].streams[s];
+        if self
+            .mux
+            .selected_request(c * 8 + s)
+            .and_then(adc_unit)
+            .is_some()
+        {
+            return stream.direction() == 0
+                && stream.cr & bit::CR_PBURST <= 1 << 21
+                && stream.cr & bit::CR_MBURST <= 1 << 23
+                && stream.ndtr.is_multiple_of(4)
+                && stream.peripheral_size() == Some(4)
+                && stream.fcr & bit::FCR_FTH == bit::FCR_FTH;
+        }
         self.security.is_some()
             && matches!(self.mux.selected_request(8 * c + s), Some(76 | 77))
             && stream.cr & bit::CR_PBURST <= 1 << 21
@@ -370,6 +432,14 @@ impl DmaPort for Stm32h743Bus {
     }
     fn transfer_complete(&mut self, c: usize, s: usize) {
         let stream = &self.dma[c].streams[s];
+        if stream.direction() == 0
+            && stream.cr & (bit::CR_CIRC | bit::CR_DBM) == 0
+            && let Some(unit) = self.mux.selected_request(c * 8 + s).and_then(adc_unit)
+        {
+            self.adc.model.dma_done(unit);
+            self.adc_changed();
+            return;
+        }
         if stream.par == HASH_BASE + 4
             && stream.direction() == 1
             && self.mux.selected_request(c * 8 + s) == Some(78)

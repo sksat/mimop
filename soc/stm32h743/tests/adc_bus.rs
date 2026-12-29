@@ -49,6 +49,39 @@ fn clocks_irq_and_reset() {
 }
 
 #[test]
+fn one_shot_and_circular_requests_on_both_muxes() {
+    for (a, id, d, m) in [
+        (A, 9, 0x40020010, 0x40020800),
+        (A + 256, 10, 0x40020010, 0x40020800),
+        (C, 115, 0x40020010, 0x40020800),
+        (C, 17, 0x58025408, 0x58025800),
+    ] {
+        for circular in [false, true] {
+            let mut b = bus();
+            ready(&mut b, a, 8193);
+            w(&mut b, m, id);
+            w(&mut b, d + 4, 2);
+            w(&mut b, d + 8, a + 64);
+            w(&mut b, d + 12, 0x38000000);
+            w(
+                &mut b,
+                d,
+                if id == 17 {
+                    0xa01 | (circular as u32) << 5
+                } else {
+                    0x5001 | (circular as u32) << 8
+                },
+            );
+            w(&mut b, a + 8, ON | 5);
+            b.sync(Tick(800));
+            assert_eq!(b.take_unsupported(), None);
+            assert_eq!(r(&mut b, d + 4) > 0, circular);
+            assert_eq!(b.next_event().is_some(), circular);
+        }
+    }
+}
+
+#[test]
 fn tim2_reset_trgo_on_ug() {
     let mut b = bus();
     ready(&mut b, A, 11 << 5 | 1 << 10);
@@ -209,6 +242,80 @@ fn exticr_selects_trigger_pads() {
         b.gpio_mut(PortId::B).set_external(line, Some(true));
         b.sync(Tick(if line == 11 { 684 } else { 708 }));
         assert_ne!(r(&mut b, A) & flag, 0, "{:?}", b.take_unsupported());
+    }
+}
+
+#[test]
+fn autonomous_bdma_and_adc_wakeup() {
+    for dma in [false, true] {
+        let mut s = enabled();
+        s.set_adc_pad(Pad::Pc2C, Some(1650)).unwrap();
+        if dma {
+            for (reg, v) in [
+                (C + 12, 1 << 31 | 1),
+                (0x58025800, 17),
+                (0x5802540c, 1),
+                (0x58025410, C + 64),
+                (0x58025414, 0x38000000),
+                (0x58025408, 0xa01),
+            ] {
+                s.cpu_write32(reg, v).unwrap();
+            }
+        }
+        for (reg, v) in [
+            (R + 0xa8, 1 << 29 | 1 << 24 | 1),
+            (P + 16, 1 << 11),
+            (0xe000ed10, 4),
+            (0xe000e10c, 1 << 31),
+            (C + 4, 8),
+            (C + 8, ON | 5),
+        ] {
+            s.cpu_write32(reg, v).unwrap();
+        }
+        s.bus_mut()
+            .load_flash((16 + 127) * 4, &0x08000201u32.to_le_bytes());
+        s.bus_mut().load_flash(0x200, &[0xfe, 0xe7]);
+        s.cpu_mut().set_pc(0x08000102);
+        s.run_until(Tick(683));
+        assert_eq!(s.snapshot().power, PowerState::StopRunD3);
+        s.run_until(Tick(700));
+        assert_eq!(s.snapshot().power, PowerState::Run);
+        assert!(!s.is_halted(), "{:?}", s.halt_reason());
+        if dma {
+            assert_eq!(s.peek(0x38000000, 4), Some(32768))
+        }
+    }
+}
+
+#[test]
+fn fifo_burst() {
+    for burst in [1, 2] {
+        let mut b = bus();
+        ready(&mut b, A, 8193);
+        b.set_adc_pad(Pad::Pa0C, Some(1650)).unwrap();
+        for (a, v) in [
+            (0x40020800, 9),
+            (0x40020014, 4),
+            (0x40020018, A + 64),
+            (0x4002001c, 0x24000000),
+            (0x40020024, 7),
+            (0x40020010, 0x5401 | burst << 21),
+        ] {
+            w(&mut b, a, v)
+        }
+        if burst == 2 {
+            halt(&mut b, "burst");
+            continue;
+        }
+        w(&mut b, A + 8, ON | 5);
+        b.sync(Tick(725));
+        assert_eq!(r(&mut b, 0x40020014), 4);
+        b.sync(Tick(770));
+        assert_eq!(b.take_unsupported(), None);
+        assert_eq!(r(&mut b, 0x40020014), 0);
+        for j in 0..4 {
+            assert_eq!(r(&mut b, 0x24000000 + 4 * j), 32768)
+        }
     }
 }
 
@@ -386,6 +493,101 @@ fn standby_clears_pending_conversion_but_keeps_drives() {
     s.cpu_write32(R + 0xe0, 1 << 24).unwrap();
     assert_eq!(s.adc_pad(Pad::Pc2C), Some(121));
     assert_eq!(s.cpu_read32(C + 8), Ok(1 << 29));
+}
+
+#[test]
+fn dma_sleep_clock_and_autonomous_memory() {
+    for deep in [false, true] {
+        let mut s = enabled();
+        for (a, v) in [
+            (C + 12, 1 << 31 | 1),
+            (0x58025800, 17),
+            (0x5802540c, 1),
+            (0x58025410, C + 64),
+            (0x58025414, 0x38000000),
+            (0x58025408, 0xa01),
+            (R + 0x108, 1 << 24),
+            (R + 0xa8, 1 << 24 | 1),
+            (P + 16, 1 << 11),
+            (0xe000ed10, (deep as u32) << 2),
+            (C + 8, ON | 5),
+        ] {
+            s.cpu_write32(a, v).unwrap()
+        }
+        s.cpu_mut().set_pc(0x08000102);
+        s.run_until(Tick(800));
+        if deep {
+            assert!(s.halt_reason().is_some_and(|v| v.contains("SRAM4AMEN")))
+        } else {
+            assert_eq!(s.cpu_read32(0x5802540c), Ok(1))
+        }
+    }
+}
+
+#[test]
+fn double_buffer_keeps_draining() {
+    for bdma in [false, true] {
+        let mut b = bus();
+        ready(&mut b, C, 8193);
+        b.set_adc_pad(Pad::Pc2C, Some(1650)).unwrap();
+        let (d, m, id, mode) = if bdma {
+            (0x58025408, 0x58025800, 17, 0x8a01)
+        } else {
+            (0x40020010, 0x40020800, 115, 0x45001)
+        };
+        for (a, v) in [
+            (m, id),
+            (d + 4, 1),
+            (d + 8, C + 64),
+            (d + 12, 0x38000000),
+            (d + 16, 0x38000004),
+            (d, mode),
+            (C + 8, ON | 5),
+        ] {
+            w(&mut b, a, v)
+        }
+        b.sync(Tick(710));
+        assert_eq!(b.take_unsupported(), None);
+        assert_eq!(r(&mut b, 0x38000004), 32768);
+        assert!(b.next_event().is_some());
+    }
+}
+
+#[test]
+fn clearing_overrun_reasserts_dma_without_another_conversion() {
+    let mut b = bus();
+    ready(&mut b, A, 8193);
+    w(&mut b, A + 8, ON | 5);
+    b.sync(Tick(900));
+    assert_ne!(r(&mut b, A) & 16, 0);
+    for (a, v) in [
+        (0x40020800, 9),
+        (0x40020014, 1),
+        (0x40020018, A + 64),
+        (0x4002001c, 0x24000000),
+        (0x40020010, 0x5001),
+    ] {
+        w(&mut b, a, v)
+    }
+    assert_eq!(r(&mut b, 0x40020014), 1);
+    w(&mut b, A, 16);
+    assert_eq!(r(&mut b, 0x40020014), 0);
+    assert_eq!(b.next_event(), None);
+}
+#[test]
+fn invalid_adc_stream_width_names_endpoint() {
+    let mut b = bus();
+    ready(&mut b, A, 1);
+    for (a, v) in [
+        (0x40020800, 9),
+        (0x40020014, 1),
+        (0x40020018, A + 64),
+        (0x4002001c, 0x24000000),
+        (0x40020010, 0x2801),
+    ] {
+        w(&mut b, a, v)
+    }
+    halt(&mut b, "ADC");
 }
 
 #[test]

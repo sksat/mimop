@@ -109,7 +109,11 @@ fn d3_only() {
 }
 #[test]
 fn mux_errors() {
-    for (id, name) in [(1, "generator"), (15, "SAI4"), (17, "ADC3")] {
+    for (id, name) in [
+        (1, "generator"),
+        (15, "SAI4"),
+        (17, "ADC3 BDMA requires fixed word reads"),
+    ] {
         let mut b = bus();
         enable(&mut b);
         w(&mut b, M, id);

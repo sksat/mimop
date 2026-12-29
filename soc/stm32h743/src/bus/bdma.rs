@@ -34,7 +34,13 @@ impl Stm32h743Bus {
             Some(13 | 14) if cr & (3 << 8) == 0 => return Ok(()),
             Some(13 | 14) => "I2C4 BDMA peripheral width",
             Some(15 | 16) => "SAI4 BDMA request",
-            Some(17) => "ADC3 BDMA request",
+            Some(17) if cr & (PINC | DIR | 3 << 8) != 2 << 8 => {
+                "ADC3 BDMA requires fixed word reads"
+            }
+            Some(17) if self.bdma.read(control(i) + 8) != 0x5802_6040 => {
+                "ADC3 BDMA requires ADC3_DR"
+            }
+            Some(17) => return Ok(()),
             _ => "reserved DMAMUX2 BDMA request",
         })
     }
@@ -140,6 +146,16 @@ impl ChannelDmaPort<8, 8> for Stm32h743Bus {
         let Some(request) = self.mux2.selected_request(i) else {
             return false;
         };
+        if request == 17 {
+            return cr & MEM2MEM == 0
+                && self.adc.model.request(2)
+                && match self.power {
+                    PowerState::Sleep => self.rcc.sleep_gate((crate::rcc::registers::AHB4ENR, 21)),
+                    PowerState::StopRunD3 => self.autonomous(0),
+                    PowerState::Run => true,
+                    _ => false,
+                };
+        }
         let width = 1 << ((cr >> 8) & 3);
         let Some((reg, level)) = self.serial_request(request, cr & DIR != 0, true, width) else {
             return false;
@@ -147,6 +163,28 @@ impl ChannelDmaPort<8, 8> for Stm32h743Bus {
         let par = self.bdma.read(control(i) + 8);
         // An off-domain CPAR must still attempt the transfer to raise TEIF.
         level && (reg == par || d3(par, width).is_err())
+    }
+    fn transfer(&mut self, src: u32, dst: u32, size: usize) -> Result<(), DmaPortError> {
+        // RM0433 §8.7.38. D3 RAM has an independent autonomous clock.
+        if src == 0x5802_6040 && self.power == PowerState::StopRunD3 {
+            let reason = match m::window(dst, size as u32) {
+                Some((5, _)) if !self.autonomous(29) => {
+                    Some("ADC3 BDMA in CStop requires SRAM4AMEN")
+                }
+                Some((6, _)) if !self.autonomous(28) => {
+                    Some("ADC3 BDMA in CStop requires BKPRAMAMEN")
+                }
+                Some((5 | 6, _)) => None,
+                _ => Some("ADC3 BDMA in CStop outside D3 RAM"),
+            };
+            if let Some(reason) = reason {
+                self.attention
+                    .set_unsupported_if_absent(|| format!("unsupported: {reason} at {dst:#010x}"));
+                return Err(DmaPortError);
+            }
+        }
+        let v = ChannelDmaPort::read(self, src, size)?;
+        ChannelDmaPort::write(self, dst, size, v)
     }
     fn read(&mut self, a: u32, size: usize) -> Result<u32, DmaPortError> {
         if !self.master_allowed(a, size, false) {
@@ -164,5 +202,12 @@ impl ChannelDmaPort<8, 8> for Stm32h743Bus {
         self.lines_dirty = true;
     }
     // RM0433 Rev 9 §16.3.5. Only transfer errors clear EN in hardware.
-    fn transfer_complete(&mut self, _: usize, _: usize) {}
+    fn transfer_complete(&mut self, _: usize, i: usize) {
+        if self.mux2.selected_request(i) == Some(17)
+            && self.bdma.read(control(i)) & (MEM2MEM | DBM | CIRC) == 0
+        {
+            self.adc.model.dma_done(2);
+            self.adc_changed()
+        }
+    }
 }
