@@ -79,6 +79,7 @@ On the RP2040 and RP2350, firmware writes flash by calling functions in the
 - `AIRCR.SYSRESETREQ` halts. A bus error on an address without a peripheral
   halts instead of raising HardFault.
 - `SLEEPONEXIT` and `SEVONPEND` have no effect.
+- SPI and I2C work as master only. UART flow control (RTS and CTS) has no effect.
 - DMA reaches memory, the PIO FIFOs, UART, SPI, I2C, ADC and PWM. Accesses to
   other registers, including its own, are ignored, so control blocks do not work.
   Address rings, byte swap, the sniffer, the pacing timers and
@@ -93,6 +94,7 @@ On the RP2040 and RP2350, firmware writes flash by calling functions in the
   `GPIOBASE` for GPIO 16–47, random access to the RX FIFO) are missing.
 - The double-precision coprocessor covers part of its operations. HSTX lacks
   TMDS encoding.
+- SPI and I2C work as master only. UART flow control (RTS and CTS) has no effect.
 - DMA has the limits of the RP2040, except that it reports an access it cannot
   make as a bus error.
 - Boot ROM functions halt, except table lookup and `bootrom_state_reset`. Use
@@ -103,6 +105,8 @@ On the RP2040 and RP2350, firmware writes flash by calling functions in the
 - Timer0–2, ADC, SPI, TWI, EEPROM, external interrupts, analog comparator and
   watchdog. Arduino sketches built with PlatformIO run unmodified. `SPM` halts.
 - There is no bootloader; firmware is loaded straight into flash.
+- TWI (I2C) works as master only.
+- Timer2 does not run from an external crystal (`ASSR`).
 - `SLEEP` does nothing. The ADC triggers itself only in free running mode.
 
 ## STM32
@@ -112,6 +116,7 @@ These limits are the same on all STM32 boards:
 | | Works | Halts |
 |---|---|---|
 | Timers | up-counting, compare, PWM, input capture, DMA on update and compare | down- and centre-aligned counting, slave mode, complementary outputs, break input, DMA on trigger and commutation |
+| UART | asynchronous mode, DMA, interrupts | on the G071, L476, H743 and H753: synchronous mode, half-duplex, LIN, IrDA, smartcard, RS-485. On the F103, F411 and F446 these and flow control have no effect |
 | SPI | master, DMA, interrupts | slave, I2S, hardware CRC, half-duplex, receive-only |
 | I2C | 7-bit master, DMA, interrupts | slave, 10-bit addresses, SMBus, PEC |
 | Flash | reading, wait states | writing and erasing (works on the H743 and H753) |
