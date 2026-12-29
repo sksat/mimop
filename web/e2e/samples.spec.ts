@@ -217,3 +217,23 @@ for (const board of [
     });
   }
 }
+
+test("samples load over plain HTTP", async ({ page }) => {
+  // A LAN address is not a secure context, so browsers leave SubtleCrypto out.
+  await page.addInitScript(() => Object.defineProperty(Crypto.prototype, "subtle", { value: undefined }));
+  await page.goto("/");
+  await page.locator(".elf-sample-row").first().click();
+  await expect(page.getByRole("status", { name: "Emulator state" })).toHaveText("Ready");
+});
+
+test("a sample that differs from the manifest is refused", async ({ page }) => {
+  await page.route("**/firmware/*.elf", async (route) => {
+    const response = await route.fetch();
+    const body = Buffer.from(await response.body());
+    body[body.length - 1] ^= 1;
+    await route.fulfill({ response, body });
+  });
+  await page.goto("/");
+  await page.locator(".elf-sample-row").first().click();
+  await expect(page.getByRole("alert").first()).toContainText("Rebuild samples");
+});

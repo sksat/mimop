@@ -73,24 +73,13 @@ export async function getSamplesForBoard(board: Board): Promise<Sample[]> {
 }
 
 export async function loadSample(sample: Sample): Promise<Uint8Array> {
-  const response = await fetch(`${base}${sample.file}`);
+  // The browser checks the digest itself: SubtleCrypto is missing on plain HTTP.
+  const digest = btoa(String.fromCharCode(...sample.sha256.match(/../g)!.map((byte) => parseInt(byte, 16))));
+  const response = await fetch(`${base}${sample.file}`, { integrity: `sha256-${digest}` }).catch(() => {
+    throw Error(`Could not fetch ${sample.file}, or it differs from the sample list. Rebuild samples and reload the page.`);
+  });
   if (!response.ok) {
     throw Error(`Could not fetch ${sample.file} (${response.status}).`);
   }
-  const bytes = new Uint8Array(await response.arrayBuffer());
-  if (bytes.length !== sample.size) {
-    throw Error(
-      `Sample size mismatch for ${sample.file}. Rebuild samples and reload the page.`,
-    );
-  }
-  const digest = await crypto.subtle.digest("SHA-256", bytes);
-  const hex = Array.from(new Uint8Array(digest), (byte) =>
-    byte.toString(16).padStart(2, "0"),
-  ).join("");
-  if (hex !== sample.sha256) {
-    throw Error(
-      `Sample checksum mismatch for ${sample.file}. Rebuild samples and reload the page.`,
-    );
-  }
-  return bytes;
+  return new Uint8Array(await response.arrayBuffer());
 }

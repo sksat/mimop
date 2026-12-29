@@ -52,15 +52,15 @@ describe("samples", () => {
     await expect(getSamplesForBoard("pico")).rejects.toThrow("offline");
     expect(await getSamplesForBoard("pico")).toEqual([sample]);
   });
-  it("rejects a mismatched ELF digest", async () => {
-    vi.stubGlobal("fetch", vi.fn().mockResolvedValue({
-      ok: true,
-      arrayBuffer: async () => new Uint8Array([1, 2]).buffer,
-    }));
-    const digest = vi.spyOn(crypto.subtle, "digest")
-      .mockResolvedValue(new Uint8Array(32).buffer);
+  it("has the browser check the ELF digest", async () => {
+    const fetch = vi.fn().mockResolvedValue({ ok: true, arrayBuffer: async () => new Uint8Array([1, 2]).buffer });
+    vi.stubGlobal("fetch", fetch);
     const { loadSample } = await import("./samples");
-    await expect(loadSample(sample)).rejects.toThrow(/checksum/i);
-    expect(digest).toHaveBeenCalledOnce();
+    expect(await loadSample(sample)).toEqual(new Uint8Array([1, 2]));
+    expect(fetch).toHaveBeenCalledWith(expect.stringMatching(/blink\.elf$/), {
+      integrity: `sha256-${"/".repeat(42)}8=`,
+    });
+    fetch.mockRejectedValue(new TypeError("Failed to fetch"));
+    await expect(loadSample(sample)).rejects.toThrow(/differs from the sample list/);
   });
 });

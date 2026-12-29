@@ -88,3 +88,18 @@ test("scenario report and share controls fit a 390px viewport", async ({ page })
   expect(run!.x + run!.width).toBeLessThanOrEqual(390);
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
 });
+
+test("a correct scenario shows no error in the editor", async ({ page }) => {
+  await page.goto("/");
+  await page.getByRole("button", { name: /Scenarios/ }).click();
+  await expectMonaco(page);
+  const example = page.getByLabel("Example");
+  await expect(example.locator("option")).not.toHaveCount(1);
+  await example.selectOption({ index: 1 });
+  await expect(page.locator(".monaco-editor .view-lines")).toContainText("essiun-scenario");
+  // The type checker must report before its silence means anything.
+  await page.locator(".monaco-editor .view-lines").click();
+  await page.keyboard.press("Control+End");
+  await page.keyboard.type("\nconst mistake: number = 'text';\n");
+  await expect(page.locator(".monaco-editor .squiggly-error")).toHaveCount(1, { timeout: 15_000 });
+});

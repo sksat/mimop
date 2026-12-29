@@ -112,8 +112,6 @@ export function ScenarioPanel(props: Props) {
           setSource(value);
         }
       });
-      if (props.scenario.types) editor.setTypes(props.scenario.types);
-      editor.setMarkers(markers);
       focusFromTextarea(editor, textareaRef.current, sourceRef.current);
       setEditorReady(true);
     });
@@ -128,13 +126,14 @@ export function ScenarioPanel(props: Props) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open]);
 
+  // Types and diagnostics can arrive while Monaco is still loading.
   useEffect(() => {
-    if (props.scenario.types) editorRef.current?.setTypes(props.scenario.types);
-  }, [props.scenario.types]);
+    if (editorReady && props.scenario.types) editorRef.current?.setTypes(props.scenario.types);
+  }, [editorReady, props.scenario.types]);
 
   useEffect(() => {
-    editorRef.current?.setMarkers(markers);
-  }, [markers]);
+    if (editorReady) editorRef.current?.setMarkers(markers);
+  }, [editorReady, markers]);
 
   useEffect(() => {
     if (!open) return;
