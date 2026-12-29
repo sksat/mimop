@@ -1,0 +1,388 @@
+use super::*;
+use WriteKind::Normal;
+use mimop_core::state::*;
+use mimop_peripheral_ip::usb_host::*;
+use proptest::prelude::*;
+fn device(v: Variant) -> Controller {
+    let mut d = Controller::new(v);
+    d.set_link(true, true, false);
+    for (r, x) in [(0x40, 1), (0x74, 1), (0x4c, 0x20010000)] {
+        d.write(r, x, Normal).unwrap();
+    }
+    assert!(d.pull_up());
+    d
+}
+fn input(ep: u8) -> Token {
+    Token {
+        address: 0,
+        ep,
+        kind: Kind::In,
+    }
+}
+fn out(ep: u8, pid: Pid, b: &[u8]) -> Token {
+    Token {
+        kind: Kind::Out(pid, Packet::new(b).unwrap()),
+        ..input(ep)
+    }
+}
+fn setup() -> Token {
+    Token {
+        kind: Kind::Setup(Pid::Data0, [1; 8]),
+        ..input(0)
+    }
+}
+fn word(d: &mut Controller, n: usize, x: u32) {
+    d.dpram_mut()[n..n + 4].copy_from_slice(&x.to_le_bytes());
+}
+
+// RP2040 §4.1.2.8.4 / RP2350 §12.7.3.8.4 and USB register tables
+#[test]
+fn link_reset_and_interrupts() {
+    for v in [Variant::Rp2040, Variant::Rp2350] {
+        let mut d = Controller::new(v);
+        let newer = v == Variant::Rp2350;
+        assert_eq!(d.read(0x88, 0), if newer { 248 } else { 0 });
+        d.set_link(true, true, false);
+        d.write(0x74, 1, Normal).unwrap();
+        d.write(0x4c, 1 << 16, Normal).unwrap();
+        d.write(0x40, 1, WriteKind::Set).unwrap();
+        assert_eq!(d.pull_up(), !newer);
+        d.write(0x40, 1, Normal).unwrap();
+        assert!(d.pull_up());
+        d.set_link(true, false, true);
+        assert!(!d.pull_up());
+        d.set_link(true, true, false);
+        d.write(0x78, 12, Normal).unwrap();
+        assert_eq!(d.read(0x50, 0) & 1, 1);
+        d.write(0, 9, Normal).unwrap();
+        assert_eq!(d.token(0, input(0)), Answer::Silent);
+        d.bus_reset(1);
+        assert_eq!(d.read(0, 1), 0);
+        assert!(!d.irq());
+        d.write(0x90, 4096, Normal).unwrap();
+        assert!(d.irq());
+        d.write(0x50, 1 << 19, Normal).unwrap();
+        assert!(!d.irq());
+        d.write(0x94, 4, Normal).unwrap();
+        assert_eq!(d.read(0x98, 1), 4);
+        d.suspend(2);
+        assert_ne!(d.read(0x50, 2) & 16, 0);
+        d.resume(3);
+        assert_ne!(d.read(0x8c, 3) & 32768, 0);
+        d.sof(5, 42);
+        assert_ne!(d.read(0x8c, 5) & (1 << 17), 0);
+        assert_eq!(d.read(0x48, 5), 42);
+        assert_eq!(d.read(0x8c, 5) & (1 << 17), 0);
+        assert_eq!(d.read(0x104, 5), if newer { 20 } else { 0 });
+        d.dpram_mut()[42] = 9;
+        d.reset();
+        assert_eq!(d.dpram()[42], 9);
+        assert!(!d.pull_up());
+        assert_eq!(d.write(0x40, 3, Normal), Err(UnsupportedHostMode));
+    }
+}
+// §4.1.2.8.1–2 / §12.7.3.8.1–2
+#[test]
+fn setup_preempts_stall_and_preserves_prior_completion() {
+    let mut d = device(Variant::Rp2040);
+    word(&mut d, 128, 0x8400);
+    assert!(matches!(d.token(0, input(0)), Answer::Data(..)));
+    d.handshake(1, true);
+    word(&mut d, 128, 0x800);
+    d.write(0x68, 1, Normal).unwrap();
+    assert_eq!(d.token(2, input(0)), Answer::Stall);
+    assert_eq!(d.token(3, setup()), Answer::Ack);
+    d.handshake(4, true);
+    assert_eq!(d.read(0x68, 4), 0);
+    assert_eq!(&d.dpram()[..8], &[1; 8]);
+    assert_eq!(d.read(0x8c, 4) & 0x10010, 0x10010);
+    assert_eq!(d.token(5, input(0)), Answer::Nak);
+    word(&mut d, 128, 0xa400);
+    d.token(6, input(0));
+    d.token(7, setup());
+    d.handshake(8, true);
+    assert_eq!(d.dpram()[129], 0xa4);
+}
+// §4.1.2.7–8 / §12.7.3.7–8
+#[test]
+fn double_completion_reset_select_and_abort() {
+    let mut d = device(Variant::Rp2350);
+    word(&mut d, 8, 0xe8000180);
+    word(&mut d, 136, 0xe4008400);
+    for pid in [Pid::Data0, Pid::Data1] {
+        assert_eq!(d.token(0, input(1)), Answer::Data(pid, Packet::default()));
+        d.handshake(1, true);
+    }
+    assert_eq!(d.read(0x5c, 2), 0);
+    d.write(0x58, 4, Normal).unwrap();
+    assert_eq!(d.read(0x58, 2), 4);
+    assert_eq!(d.read(0x5c, 2), 4);
+    d.write(0x58, 4, Normal).unwrap();
+    assert_eq!(d.read(0x58, 2), 0);
+    assert_ne!(d.read(0x50, 2) & (1 << 18), 0);
+    for _ in 0..2 {
+        word(&mut d, 136, 0x9400);
+        assert!(matches!(d.token(3, input(1)), Answer::Data(Pid::Data0, _)));
+        d.handshake(4, true);
+    }
+    d.write(0x60, 4, Normal).unwrap();
+    assert_eq!(d.read(0x64, 5), 4);
+    word(&mut d, 136, 0x9400);
+    assert_eq!(d.token(6, input(1)), Answer::Nak);
+    d.write(0x64, 4, Normal).unwrap();
+    assert_eq!(d.read(0x64, 7), 0);
+}
+// §4.1.2.8.3 / §12.7.3.8.3
+#[test]
+fn out_sequence_and_short() {
+    let mut d = device(Variant::Rp2350);
+    word(&mut d, 132, 0x2440);
+    d.token(1, out(0, Pid::Data0, b"x"));
+    assert_ne!(d.read(0x50, 1) >> 31, 0);
+    assert_eq!(d.dpram()[133], 0x24);
+    assert_eq!(d.token(2, out(0, Pid::Data1, b"x")), Answer::Ack);
+    d.handshake(3, true);
+    assert_eq!(d.dpram()[256], b'x');
+    assert_eq!(&d.dpram()[132..134], &[1, 0xa0]);
+    assert_ne!(d.read(0x50, 3) & 4096, 0);
+}
+fn restore<T: serde::Serialize + serde::de::DeserializeOwned>(s: &T) -> T {
+    let b = encode_state(
+        StateMeta {
+            id: "usb",
+            variant: &[],
+            schema_version: 1,
+            firmware_fingerprint: None,
+        },
+        s,
+    )
+    .unwrap();
+    decode_state(&b, "usb", 1).unwrap().1
+}
+// §4.1.2.8.2 / §12.7.3.8.2. The CPU must never see an unacknowledged completion.
+proptest! {
+    #[test]
+    fn retry_ownership(
+        pid in any::<bool>(),
+        len in 0u32..65,
+        acks in prop::collection::vec(any::<bool>(), 1..20)
+    ) {
+        let mut d = device(Variant::Rp2040);
+        word(&mut d, 128, 0x8400 | len | ((pid as u32) << 13));
+        let expected = if pid { Pid::Data1 } else { Pid::Data0 };
+        let payload = Packet::new(&[0; 64][..len as usize]).unwrap();
+        for (i, ack) in acks.into_iter().enumerate() {
+            let at = 1000 * i as u64;
+            prop_assert_eq!(d.token(at, input(0)), Answer::Data(expected, payload));
+            let mut copy = restore(&d);
+            copy.validate_restored().unwrap();
+            copy.handshake(at + 605, ack);
+            d.handshake(at + 605, ack);
+            prop_assert_eq!(&d, &copy);
+            prop_assert_eq!(d.dpram()[129] & 4 == 0, ack);
+            prop_assert_eq!(d.read(0x58, at + 605) != 0, ack);
+            if ack { break }
+            prop_assert_ne!(d.read(0x50, at + 605) & (1 << 27), 0);
+        }
+    }
+}
+
+// Firmware services §4.1.2.8 / §12.7.3.8 events only through MMIO and DPRAM.
+#[test]
+fn cdc_echo() {
+    for v in [Variant::Rp2040, Variant::Rp2350] {
+        let mut d = device(v);
+        let mut h = Host::default();
+        let config = [
+            9, 2, 41, 0, 2, 1, 0, 128, 50, 9, 4, 0, 0, 0, 2, 2, 1, 0, 9, 4, 1, 0, 2, 10, 0, 0, 0,
+            7, 5, 1, 2, 64, 0, 0, 7, 5, 130, 2, 64, 0, 0,
+        ];
+        let data: Vec<u8> = (0..128).collect();
+        let mut request = 0;
+        let mut armed = false;
+        d.write(0x90, 0x10010, Normal).unwrap();
+        for _ in 0..220 {
+            let now = h.next_due(&d, 0).unwrap();
+            let (mut saved_host, mut saved_device) = restore(&(h.clone(), d.clone()));
+            saved_host.validate_restored().unwrap();
+            saved_device.validate_restored().unwrap();
+            assert_eq!(saved_host.next_due(&saved_device, 0), Some(now));
+            saved_host.step(&mut saved_device, now);
+            h.step(&mut d, now);
+            assert_eq!(saved_host, h);
+            assert_eq!(saved_device, d);
+            let done = d.read(0x58, now);
+            d.write(0x58, done, Normal).unwrap();
+            if done & 1 != 0 && request == 5 {
+                d.write(0, 1, Normal).unwrap();
+            }
+            if done & 2 != 0 && request == 32 {
+                assert_eq!(&d.dpram()[256..263], &[0, 194, 1, 0, 0, 0, 8]);
+                word(&mut d, 128, 0xa400);
+            }
+            if d.read(0x50, now) & (1 << 17) != 0 {
+                assert!(d.irq());
+                d.write(0x50, 1 << 17, Normal).unwrap();
+                request = d.dpram()[1];
+                match request {
+                    6 => {
+                        let desc: &[u8] = if d.dpram()[3] == 1 {
+                            &[18, 1, 0, 2, 0, 0, 0, 64, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1]
+                        } else {
+                            &config
+                        };
+                        let n = desc.len().min(d.dpram()[6] as usize);
+                        d.dpram_mut()[256..256 + n].copy_from_slice(&desc[..n]);
+                        word(&mut d, 128, 0xa400 | n as u32);
+                        word(&mut d, 132, 0x2400);
+                    }
+                    32 => word(&mut d, 132, 0x2407),
+                    5 | 9 | 34 => word(&mut d, 128, 0xa400),
+                    _ => panic!(),
+                }
+            }
+            if h.status() == Status::Ready && !armed {
+                armed = true;
+                word(&mut d, 12, 0xe8010180);
+                word(&mut d, 16, 0xe8010200);
+            }
+            if armed && d.read(0x70, now) & 16 != 0 && d.dpram()[140] == 0 {
+                assert!(!d.irq());
+                assert_ne!(d.read(0x8c, now) & (1 << 19), 0);
+                d.write(0x70, 16, Normal).unwrap();
+                word(&mut d, 140, 0x24400440);
+                h.send(&data);
+            }
+            if done & 8 != 0 && d.dpram()[143] & 128 != 0 {
+                d.dpram_mut().copy_within(384..512, 512);
+                word(&mut d, 144, 0xa4408440);
+            }
+        }
+        assert_eq!(h.receive().collect::<Vec<_>>(), data);
+    }
+}
+
+// §4.1.2.7.3 / §12.7.3.7.3. INTE only gates propagation to the CPU.
+#[test]
+fn nak_observability() {
+    let mut d = device(Variant::Rp2040);
+    word(&mut d, 8, 0x88010180);
+    for mask in [0, 1 << 19] {
+        d.write(0x90, mask, Normal).unwrap();
+        assert!(!d.can_skip_nak(input(1)));
+        assert_eq!(d.token(0, input(1)), Answer::Nak);
+        assert_eq!(d.irq(), mask != 0);
+        assert!(d.can_skip_nak(input(1)));
+        d.write(0x70, 4, Normal).unwrap();
+        assert!(!d.can_skip_nak(input(1)));
+    }
+    d.queued = 4;
+    assert!(d.validate_restored().is_err());
+}
+// §4.1.2.8.3 / §12.7.2.2.3. A short OUT stops the RP2350 selector.
+#[test]
+fn short_double_out() {
+    for v in [Variant::Rp2040, Variant::Rp2350] {
+        let mut d = device(v);
+        word(&mut d, 12, 0xd8000180);
+        word(&mut d, 140, 0x24400440);
+        assert_eq!(d.token(0, out(1, Pid::Data0, &[])), Answer::Ack);
+        d.handshake(1, true);
+        assert_eq!(d.read(0x58, 1), 0);
+        let a = d.token(2, out(1, Pid::Data1, &[1; 64]));
+        d.handshake(3, true);
+        if v == Variant::Rp2040 {
+            assert_eq!(a, Answer::Ack);
+            assert_eq!(d.read(0x58, 3), 8);
+            assert_eq!(d.dpram()[448], 1);
+        } else {
+            assert_eq!(a, Answer::Nak);
+            assert_eq!(d.read(0x58, 3), 0);
+        }
+    }
+}
+
+// RP2040 §4.1.2.8.2, RP2350 §12.7.2.2.4 and §12.7.3.8.2
+#[test]
+fn abort_in_flight_and_error_counters() {
+    let mut d = device(Variant::Rp2350);
+    word(&mut d, 8, 0xa8020180);
+    word(&mut d, 136, 0x8400);
+    for n in 0..4 {
+        d.token(n * 100, input(1));
+        d.handshake(n * 100 + 93, false);
+    }
+    assert_eq!(d.read(0x10c, 400), 12);
+    assert_ne!(d.read(0x8c, 400) & (1 << 21), 0);
+    d.write(0x10c, 4, Normal).unwrap();
+    assert_eq!(d.read(0x10c, 400), 0);
+    d.token(400, input(1));
+    d.write(0x60, 4, Normal).unwrap();
+    d.handshake(493, true);
+    assert_eq!(d.read(0x58, 493), 0);
+    assert_eq!(d.dpram()[137], 0x84);
+    d.write(0x60, 4, WriteKind::Clr).unwrap();
+    word(&mut d, 136, 0x800);
+    assert_eq!(d.token(500, input(1)), Answer::Stall);
+    assert_eq!(d.read(0x70, 500), 4);
+}
+
+// RP2350 §12.7, tables 1332–1337. Only RP2350 has a device watchdog.
+#[test]
+fn watchdog_expires_before_handshake() {
+    for v in [Variant::Rp2040, Variant::Rp2350] {
+        let mut d = device(v);
+        d.write(0x114, 0xc0009, Normal).unwrap();
+        word(&mut d, 128, 0x8400);
+        d.token(4, input(0));
+        if v == Variant::Rp2350 {
+            assert_eq!(d.next_due(), Some(7));
+            assert_ne!(d.read(0x108, 6), 0);
+            d.advance(7);
+            assert_eq!(d.read(0x108, 7), 0);
+            assert_ne!(d.read(0x8c, 7) & (1 << 22), 0);
+            d.write(0x114, 1 << 20, Normal).unwrap();
+            assert_eq!(d.read(0x114, 7), 0);
+        } else {
+            assert_eq!(d.next_due(), None);
+        }
+        d.handshake(97, true);
+        assert_eq!(d.read(0x58, 97), u32::from(v == Variant::Rp2040));
+    }
+}
+
+// §4.1.2.7.4 / §12.7.3.7.4 and OUT status in §4.1.2.8.3 / §12.7.3.8.3.
+proptest! {
+    #[test]
+    fn double_out_ownership(
+        newer in any::<bool>(),
+        attempts in prop::collection::vec((any::<bool>(), any::<u8>()), 1..40)
+    ) {
+        let mut d = device(if newer { Variant::Rp2350 } else { Variant::Rp2040 });
+        word(&mut d, 12, 0xe8000180);
+        word(&mut d, 140, 0x24010401);
+        let mut second = false;
+        for (i, (one, byte)) in attempts.into_iter().enumerate() {
+            let at = 200 * i as u64;
+            let pid = if one { Pid::Data1 } else { Pid::Data0 };
+            let before = *d.dpram();
+            prop_assert_eq!(d.token(at, out(1, pid, &[byte])), Answer::Ack);
+            d.handshake(at + 101, true);
+            if one != second {
+                prop_assert_eq!(&before, d.dpram());
+                prop_assert_eq!(d.read(0x58, at + 101), 0);
+                continue;
+            }
+            let mut expected = before;
+            let half = 141 + 2 * usize::from(second);
+            expected[half] ^= 0x84;
+            expected[384 + 64 * usize::from(second)] = byte;
+            prop_assert_eq!(d.dpram(), &expected);
+            prop_assert_eq!(d.read(0x58, at + 101), 8);
+            prop_assert_eq!(d.read(0x5c, at + 101), 8 * u32::from(second));
+            d.write(0x58, 8, Normal).unwrap();
+            d.dpram_mut()[half] = before[half];
+            second = !second;
+        }
+    }
+}

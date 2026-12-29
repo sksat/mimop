@@ -25,4 +25,5 @@ pub mod multicore;
 pub mod pio;
 pub mod pwm;
 pub mod uart;
+pub mod usb;
 pub mod write_kind;
