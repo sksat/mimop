@@ -117,8 +117,6 @@ mimop run fw.elf --uart 0=pty:/tmp/board
 
 ## ドキュメント
 
-DESIGN.md を除き、英語で書かれています。
-
 | | |
 |---|---|
 | [Inspect and debug](docs/debugging.md) | トレース、波形、GDB、probe-rs、カバレッジ、プロファイル、状態の保存 |
@@ -127,7 +125,7 @@ DESIGN.md を除き、英語で書かれています。
 | [Operating systems](docs/operating-systems.md) | FreeRTOS、Zephyr、F Prime、Tock、Hubris |
 | [Board support](docs/boards.md) | ボードごとの対応範囲と制限 |
 | [Contributing](CONTRIBUTING.md) | ビルド、テスト、リポジトリ内の crate |
-| [DESIGN.md](DESIGN.md) | アーキテクチャと仕様 (日本語) |
+| [DESIGN.md](DESIGN.md) | アーキテクチャと仕様 |
 
 セキュリティ上の問題の報告方法は [SECURITY.md](SECURITY.md) を参照してください。
 
