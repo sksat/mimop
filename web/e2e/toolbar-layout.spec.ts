@@ -1,0 +1,65 @@
+import { expect, test, type Page } from "@playwright/test";
+
+/** Pairs of toolbar items that share screen area, and items that leave the toolbar. */
+function toolbarCollisions(page: Page) {
+  return page.getByRole("group", { name: "Emulator controls" }).evaluate((toolbar) => {
+    const items = [...toolbar.querySelectorAll<HTMLElement>(
+      "button, select, .toolbar-field > span, .firmware-label, .elf-file-name, .elf-drop-message, .speed-field > span, .tick-display, .emulator-state, .share-control label",
+    )].map((element) => ({ name: element.textContent!.slice(0, 24), box: element.getBoundingClientRect() }))
+      .filter(({ box }) => box.width > 1 && box.height > 1);
+    const bounds = toolbar.getBoundingClientRect();
+    const slack = 0.5;
+    return items.flatMap((a, i) => [
+      ...(a.box.left < bounds.left - slack || a.box.right > bounds.right + slack ? [`${a.name} leaves the toolbar`] : []),
+      ...items.slice(i + 1).filter((b) =>
+        a.box.left < b.box.right - slack && b.box.left < a.box.right - slack
+        && a.box.top < b.box.bottom - slack && b.box.top < a.box.bottom - slack)
+        .map((b) => `${a.name} × ${b.name}`),
+    ]);
+  });
+}
+
+for (const board of ["pico", "nucleo-h743zi2"]) {
+  test(`toolbar items stay apart at every width on ${board}`, async ({ page }) => {
+    await page.goto("/");
+    await page.getByRole("combobox", { name: "Board", exact: true }).selectOption(board);
+    const check = async (state: string) => {
+      for (const width of [390, 720, 768, 820, 900, 1000, 1100, 1280, 1440, 1920]) {
+        await page.setViewportSize({ width, height: 900 });
+        expect(await toolbarCollisions(page), `${state} at ${width}px`).toEqual([]);
+      }
+    };
+    await expect(page.getByRole("combobox", { name: "Try a sample" })).toBeVisible();
+    await check("no firmware");
+    await page.locator(".elf-sample-row").first().click();
+    await expect(page.getByRole("status", { name: "Emulator state" })).toHaveText("Ready");
+    await check("ready");
+    await page.getByRole("button", { name: "Run", exact: true }).click();
+    await expect(page.getByRole("status", { name: "Emulator state" })).toHaveText("Running");
+    await check("running");
+  });
+}
+
+for (const width of [390, 820, 1440]) {
+  test(`toolbar messages stay on screen at ${width}px`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 900 });
+    await page.goto("/");
+    await expect(page.getByRole("button", { name: "Load state" })).toHaveAttribute("aria-disabled", "false");
+    await page.getByLabel("State file").setInputFiles({ name: "broken.state", mimeType: "", buffer: Buffer.from("broken") });
+    const error = page.locator(".state-controls .notice-error");
+    await expect(error).toBeInViewport({ ratio: 1 });
+    await page.getByRole("button", { name: "Dismiss state error" }).click();
+
+    await page.locator(".elf-sample-row").first().click();
+    await expect(page.getByRole("status", { name: "Emulator state" })).toHaveText("Ready");
+    await page.getByRole("button", { name: "Run", exact: true }).click();
+    await expect(page.getByRole("status", { name: "Emulator state" })).toHaveText("Running");
+    await page.evaluate(() => {
+      const transfer = new DataTransfer();
+      transfer.items.add(new File(["drop"], "dropped.elf"));
+      window.dispatchEvent(new DragEvent("drop", { dataTransfer: transfer }));
+    });
+    await expect(page.locator(".elf-drop-message")).toBeInViewport({ ratio: 1 });
+    expect(await toolbarCollisions(page)).toEqual([]);
+  });
+}

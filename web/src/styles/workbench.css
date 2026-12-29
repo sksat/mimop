@@ -910,47 +910,44 @@ body {
   margin-bottom: 0;
   padding: 0 16px;
 }
-.toolbar-setup {
-  grid-area: setup;
-  display: grid;
-  grid-template-areas: "board firmware saved state";
-  grid-template-columns: auto minmax(0, 1fr) auto auto;
+.toolbar-setup, .toolbar-run {
+  display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  column-gap: 20px;
-  min-height: 64px;
+  gap: 12px 20px;
+  padding: 12px 0;
 }
+.toolbar-setup { grid-area: setup; position: relative; }
+.toolbar-run { grid-area: run; border-top: 1px solid var(--border-medium); }
 .toolbar-field { grid-area: board; order: initial; }
+/* Both rows wrap by these widths, so a long file name or tick count cannot move the controls. */
 .firmware-field {
   grid-area: firmware;
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  min-width: 0;
-}
-.firmware-label { order: initial; flex: none; }
-.state-controls { grid-area: saved; display: flex; align-items: center; gap: 8px; position: relative; }
-.state-controls .notice { position: absolute; z-index: 10; right: 0; top: 100%; min-width: 280px; max-width: min(420px, 90vw); box-shadow: 0 4px 12px var(--border-medium); }
-.elf-loader-compact { display: flex; align-items: center; gap: 10px; min-width: 0; }
-.elf-loader-compact .elf-file-name { order: initial; margin: 0; max-width: 150px; font-family: var(--font-mono); font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.elf-loader-compact .elf-actions { order: initial; flex: none; }
-.elf-sample-picker { display: flex; align-items: center; gap: 6px; min-width: 0; }
-.elf-sample-picker label { min-width: 0; }
-.elf-sample-picker .btn { white-space: nowrap; }
-.elf-loader-compact .elf-hint, .elf-loader-compact .elf-drop-message { position: static; }
-.emulator-state { grid-area: state; order: initial; margin: 0; white-space: nowrap; font-family: var(--font-ui); font-size: 14px; font-weight: 600; }
-.toolbar-run {
-  grid-area: run;
+  flex: 1 1 440px;
   display: grid;
-  grid-template-areas: "buttons speed readout debug share";
-  grid-template-columns: auto auto minmax(0, 1fr) auto auto;
+  grid-template-areas: "label choose sample" "name choose sample" "error error error" "message message message";
+  grid-template-columns: minmax(64px, 150px) auto minmax(240px, 1fr);
   align-items: center;
-  column-gap: 20px;
-  min-height: 64px;
-  border-top: 1px solid var(--border-medium);
+  column-gap: 10px;
 }
+.firmware-label { grid-area: label; order: initial; }
+/* Its notice hangs from the whole row: the buttons may sit at either end. */
+.state-controls { grid-area: saved; display: flex; align-items: center; gap: 8px; }
+.state-controls .notice { position: absolute; z-index: 10; right: 0; top: 100%; min-width: 280px; max-width: min(420px, 90vw); box-shadow: 0 4px 12px var(--border-medium); }
+.elf-loader-compact .elf-file-name, .elf-loader-compact .elf-loading { grid-area: name; order: initial; margin: 0; min-width: 0; font-family: var(--font-mono); font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.elf-loader-compact .elf-error { grid-area: error; order: initial; margin-top: 8px; }
+.elf-loader-compact .elf-actions { grid-area: choose; order: initial; white-space: nowrap; }
+.elf-loader-compact .elf-sample-picker { grid-area: sample; order: initial; }
+.elf-sample-picker { display: flex; align-items: center; gap: 6px; min-width: 0; }
+.elf-sample-picker label { flex: 0 1 auto; min-width: 0; }
+.elf-sample-picker select { width: 100%; }
+.elf-sample-picker .btn { white-space: nowrap; }
+.elf-loader-compact .elf-hint, .elf-loader-compact .elf-drop-message { grid-area: message; position: static; }
+.emulator-state { grid-area: state; order: initial; margin: 0; white-space: nowrap; font-family: var(--font-ui); font-size: 14px; font-weight: 600; }
 .controls-strip { display: contents; }
 .share-control {
   grid-area: share;
+  margin-left: auto;
   position: relative;
   display: flex;
   align-items: center;
@@ -976,9 +973,10 @@ body {
 }
 .control-buttons { grid-area: buttons; order: initial; display: flex; flex-wrap: nowrap; gap: 8px; }
 .speed-field { grid-area: speed; display: flex; align-items: center; gap: 8px; white-space: nowrap; }
-.tick-display { grid-area: readout; position: static; font-family: var(--font-ui); font-size: 12px; color: var(--text-muted); white-space: nowrap; }
+.tick-display { grid-area: readout; flex: 1 1 260px; position: static; font-family: var(--font-ui); font-size: 12px; color: var(--text-muted); }
 .tick-value { color: var(--text-secondary); font-family: var(--font-mono); }
-.tick-speed { margin-left: 12px; }
+.tick-count { margin-right: 12px; }
+.tick-count, .tick-speed { display: inline-block; white-space: nowrap; }
 .debug-drawer-toggle { grid-area: debug; position: static; margin: 0; }
 .toolbar-hint { grid-area: hint; margin: 0; padding: 0 0 12px; color: var(--text-warning); font-family: var(--font-ui); font-size: 12px; }
 .workbench-toolbar:has(.control-hint, .elf-hint, .elf-drop-message) { margin-bottom: 0; }
@@ -1035,7 +1033,7 @@ body {
   .firmware-field {
     grid-area: firmware;
     display: grid;
-    grid-template-areas: "label label" "name name" "choose choose" "sample sample";
+    grid-template-areas: "label label" "name name" "choose choose" "sample sample" "message message";
     grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
     gap: 6px 8px;
   }
@@ -1161,7 +1159,7 @@ body {
 .boot-mmio-body ul { max-height: 12rem; overflow: auto; padding-left: 1.4rem; overflow-wrap: anywhere; }
 .rom-file-input { display: none !important; }
 .boot-badge { display: inline-block; margin: 3px 6px 3px 0; padding: 2px 7px; border: 1px solid var(--border-subtle); border-radius: 999px; font-size: 0.8rem; }
-.boot-status { grid-area: state; display: flex; flex-wrap: wrap; align-items: center; gap: 4px; min-width: 0; }
+.boot-status { grid-area: state; margin-left: auto; display: flex; flex-wrap: wrap; align-items: center; gap: 4px; min-width: 0; }
 
 @media (max-width: 719px) {
   .pin-input-list button, .pin-input-list summary, .board-reset { min-height: 44px; min-width: 44px; }

@@ -145,8 +145,10 @@ export function Controls({
         </p>
       )}
       <div className="tick-display">
-        <span className="tick-value">{tick.toLocaleString()}</span> ticks (
-        <span className="tick-value">{formatTime(tick, sysClkHz)}</span>)
+        <span className="tick-count">
+          <span className="tick-value">{tick.toLocaleString()}</span> ticks (
+          <span className="tick-value">{formatTime(tick, sysClkHz)}</span>)
+        </span>{" "}
         {speed !== undefined && (
           <span className="tick-speed">
             <span className="tick-value">{formatSpeed(speed)}</span> realtime
