@@ -31,15 +31,17 @@ pub struct Sample {
     pub(super) effects: u64,
     sm: SmExtension,
 }
-impl super::irq::IrqPort for Sample {
-    const V1: bool = true;
-    fn new(flags: u32) -> Self {
+impl Sample {
+    pub(super) fn new(flags: u32) -> Self {
         Self {
             flags,
             effects: 0,
             sm: SmExtension::default(),
         }
     }
+}
+impl super::irq::IrqPort for Sample {
+    const V1: bool = true;
     fn configure(&mut self, sm: SmExtension) {
         self.sm = sm;
     }
@@ -54,9 +56,6 @@ impl super::irq::IrqPort for Sample {
     }
     fn clear(&mut self, i: u8) {
         self.effects |= 1 << (24 + i);
-    }
-    fn commit(self, flags: &mut u8) {
-        *flags = (*flags & !((self.effects >> 24) as u8)) | self.effects as u8;
     }
 }
 

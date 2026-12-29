@@ -85,4 +85,5 @@ mod link_tests;
 mod v1;
 #[cfg(test)]
 mod v1_tests;
+mod version;
 mod window;

@@ -166,3 +166,30 @@ fn storage_access_is_directional_and_keeps_words() {
     }
     assert!(p.valid_saved_state());
 }
+
+#[test]
+fn sampled_step_emits_effects_without_changing_flags() {
+    let mut p = Block::new();
+    p.instr_mem[0] = 0xc01b;
+    p.instr_mem[1] = 0xc04f;
+    p.sm[1].pc = 1;
+    p.set_ctrl(3, Tick(0));
+    assert_eq!(p.step_sampled(Tick(1), 0, 0), (1 << 19) | (1 << 39));
+    assert_eq!(p.irq_flags, 0);
+}
+
+#[test]
+fn exec_irq_wait_does_not_reissue_after_acknowledgement() {
+    let mut p = Block::new();
+    p.sm[0].x = 0xc025;
+    p.instr_mem[0] = 0xa081;
+    p.set_ctrl(1, Tick(0));
+    p.step(Tick(1), 0);
+    p.step(Tick(2), 0);
+    assert_eq!(p.irq_flags, 32);
+    write(&mut p, 0x30, 32);
+    p.step(Tick(3), 0);
+    assert_eq!(p.irq_flags, 0);
+    assert_eq!(p.sm[0].pc, 1);
+    assert!(p.sm[0].stall.is_none());
+}

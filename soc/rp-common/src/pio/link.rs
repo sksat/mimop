@@ -1,7 +1,6 @@
 //! Three-block PIO ring. All due state machines observe the same IRQ sample.
 use super::{
     block::PioBlockV1 as Block,
-    irq::IrqPort,
     registers::{SM_INSTR, SM_STRIDE, SM0_BASE},
     v1::Sample,
 };
@@ -12,14 +11,14 @@ fn neighbours(i: usize) -> [usize; 3] {
     [i, (i + 2) % 3, (i + 1) % 3]
 }
 
-fn sample(blocks: &[&mut Block; 3], i: usize) -> Sample {
+fn sample(blocks: &[&mut Block; 3], i: usize) -> u32 {
     let [own, prev, next] = neighbours(i).map(|j| u32::from(blocks[j].irq_flags));
-    Sample::new(own | (prev << 8) | (next << 16))
+    own | (prev << 8) | (next << 16)
 }
 
 #[cold]
 fn commit(blocks: [&mut Block; 3], effects: [u64; 3]) {
-    // Each half contains three bytes in own, previous, next order.
+    // Each 24-bit field contains three bytes in own, previous, next order.
     for (i, b) in blocks.into_iter().enumerate() {
         let [own, prev, next] = neighbours(i);
         let merged = effects[own] | (effects[next] >> 8) | (effects[prev] >> 16);
@@ -31,9 +30,7 @@ pub fn step_due_linked(blocks: [&mut Block; 3], tick: Tick, pins: [u32; 3]) {
     let mut effects = [0; 3];
     for i in 0..3 {
         if blocks[i].is_due(tick) {
-            let mut port = sample(&blocks, i);
-            blocks[i].step_port(tick, pins[i], &mut port);
-            effects[i] = port.effects;
+            effects[i] = blocks[i].step_sampled(tick, pins[i], sample(&blocks, i));
         }
     }
     if effects[0] | effects[1] | effects[2] != 0 {
@@ -72,7 +69,7 @@ pub fn write_linked(
     if (SM0_BASE..SM0_BASE + 4 * SM_STRIDE).contains(&offset)
         && (offset - SM0_BASE) % SM_STRIDE == SM_INSTR
     {
-        let mut port = sample(&blocks, index);
+        let mut port = Sample::new(sample(&blocks, index));
         blocks[index].force(((offset - SM0_BASE) / SM_STRIDE) as usize, value, &mut port);
         if port.effects != 0 {
             let mut effects = [0; 3];

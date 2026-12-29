@@ -490,9 +490,9 @@ impl<V: PioVersion> PioCore<V> {
             }
             SM_ADDR => {} // Read-only (PC)
             SM_INSTR => {
-                let mut port = V::Port::new(self.irq_flags.into());
+                let mut port = V::sample(self.irq_flags.into());
                 self.force(sm_idx, value, &mut port);
-                port.commit(&mut self.irq_flags);
+                V::commit(&mut self.irq_flags, V::effects(port));
             }
             SM_PINCTRL => {
                 let v = if write_kind == WriteKind::Normal {
@@ -506,9 +506,9 @@ impl<V: PioVersion> PioCore<V> {
         }
     }
 
-    pub(super) fn force(&mut self, sm_idx: usize, value: u32, port: &mut V::Port) {
+    pub(super) fn force(&mut self, sm_idx: usize, value: u32, cycle: &mut V::Cycle) {
         if let Some(ext) = V::extension(&self.ext) {
-            port.configure(ext.sm[sm_idx]);
+            V::port(&mut self.irq_flags, cycle).configure(ext.sm[sm_idx]);
         }
         // Write triggers forced execution. Works even when SM is disabled
         // (SDK uses this for pre-enable configuration like SET PINDIRS).
@@ -520,7 +520,7 @@ impl<V: PioVersion> PioCore<V> {
             &self.sm_config[sm_idx],
             raw,
             &mut self.fifo[sm_idx],
-            port,
+            V::port(&mut self.irq_flags, cycle),
             &mut pending,
             gpio_in,
             sm_idx as u8,

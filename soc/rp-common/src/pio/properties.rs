@@ -1,4 +1,4 @@
-use super::{GpioPending, IrqPort, PioBlockV1 as Block, Tick};
+use super::{GpioPending, PioBlockV1 as Block, Tick};
 use crate::{
     pio::{link::step_due_linked, v1::Sample},
     write_kind::WriteKind,
@@ -71,33 +71,50 @@ fn shuffled(p: &mut [Block; 3], tick: Tick, pins: [u32; 3], keys: [u8; 12]) {
 }
 
 proptest! {
-#[test]
-fn step_matches_reference(mut b in block(),pins in any::<[u32;32]>(),fast in any::<bool>()){
-if fast{
-b.set_ctrl(1,Tick(0));
-b.sm_config[0].side_set=super::SideSetConfig::none();
-b.sm_config[0].wrap_top=b.sm[0].pc;
-b.sm_config[0].wrap_bottom=b.sm[0].pc;
-b.instr_mem[b.sm[0].pc as usize]=0xe000|(b.instr_mem[0]&0xff);
-}
-let mut reference=b.clone();
-for input in pins{
-let tick=b.next_due().unwrap();
-prop_assert_eq!(reference.next_due(),Some(tick));
-b.step(tick,input);
-reference.step_reference(tick,input);
-prop_assert_eq!(postcard::to_allocvec(&b).unwrap(),postcard::to_allocvec(&reference).unwrap());
-}
-}
+    #[test]
+    fn step_matches_reference(
+        mut b in block(),
+        pins in any::<[u32;32]>(),
+        fast in any::<bool>(),
+    ) {
+        if fast {
+            b.set_ctrl(1, Tick(0));
+            b.sm_config[0].side_set = super::SideSetConfig::none();
+            b.sm_config[0].wrap_top = b.sm[0].pc;
+            b.sm_config[0].wrap_bottom = b.sm[0].pc;
+            b.instr_mem[b.sm[0].pc as usize] = 0xe000 | (b.instr_mem[0] & 0xff);
+        }
+        let mut reference = b.clone();
+        for input in pins {
+            let tick = b.next_due().unwrap();
+            prop_assert_eq!(reference.next_due(), Some(tick));
+            b.step(tick, input);
+            reference.step_reference(tick, input);
+            prop_assert_eq!(
+                postcard::to_allocvec(&b).unwrap(),
+                postcard::to_allocvec(&reference).unwrap()
+            );
+        }
+    }
 
-#[test]
-fn linked_order_independent(mut p in proptest::array::uniform3(block()),keys in any::<[u8;12]>(),pins in any::<[u32;3]>()){
-let mut oracle=p.clone();
-for t in 1..=12{
-step_due_linked(p.each_mut(),Tick(t),pins);
-shuffled(&mut oracle,Tick(t),pins,keys);
-prop_assert_eq!(postcard::to_allocvec(&p).unwrap(),postcard::to_allocvec(&oracle).unwrap());
-prop_assert_eq!(p.each_ref().map(Block::next_due),oracle.each_ref().map(Block::next_due));
-}
-}
+    #[test]
+    fn linked_order_independent(
+        mut p in proptest::array::uniform3(block()),
+        keys in any::<[u8;12]>(),
+        pins in any::<[u32;3]>(),
+    ) {
+        let mut oracle = p.clone();
+        for t in 1..=12 {
+            step_due_linked(p.each_mut(), Tick(t), pins);
+            shuffled(&mut oracle, Tick(t), pins, keys);
+            prop_assert_eq!(
+                postcard::to_allocvec(&p).unwrap(),
+                postcard::to_allocvec(&oracle).unwrap()
+            );
+            prop_assert_eq!(
+                p.each_ref().map(Block::next_due),
+                oracle.each_ref().map(Block::next_due)
+            );
+        }
+    }
 }
