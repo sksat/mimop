@@ -55,7 +55,7 @@ pub type NucleoF411reSystem = Nucleo64F4<NucleoF411re>;
 const HSE_HZ: u32 = 8_000_000;
 
 /// Board wrapper. GPIO snapshots expose only ports A–D (64 MCU pins).
-/// UM1724 §6.7.1: MB1136 C-02 and later route the 8 MHz ST-LINK MCO to OSC_IN.
+/// UM1724 Rev 17 §7.9.1: MB1136 C-02 and later route the 8 MHz ST-LINK MCO to OSC_IN.
 pub struct Nucleo64F4<B: NucleoProfile> {
     system: Stm32f4System<B::Chip>,
     devices: Vec<(BusDeviceSpec, u8)>,

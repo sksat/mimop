@@ -32,7 +32,7 @@ impl BoardMeta for PicoMeta {
     const FLASH_SIZE: usize = 2 * 1024 * 1024; // 2MB
 
     // Pico 40-pin header mapping (from official Pico datasheet).
-    // Physical pins 1-40, left side odd (1,3,...,39), right side even (2,4,...,40).
+    // With USB at the top, pins 1-20 run down the left side and 21-40 up the right.
     const PIN_MAP: &'static [PinMapping] = &[
         PinMapping {
             physical_pin: 1,
