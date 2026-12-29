@@ -1,0 +1,89 @@
+//! Full-speed device bus. Absolute virtual times count 12 MHz bit periods.
+use serde::{Deserialize, Serialize};
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Pid {
+    #[default]
+    Data0,
+    Data1,
+}
+impl Pid {
+    pub fn toggle(self) -> Self {
+        match self {
+            Self::Data0 => Self::Data1,
+            Self::Data1 => Self::Data0,
+        }
+    }
+}
+
+/// Inline storage for control, interrupt and bulk data.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Packet {
+    #[serde(with = "crate::state::array")]
+    data: [u8; 64],
+    len: u8,
+}
+impl Default for Packet {
+    fn default() -> Self {
+        Self {
+            data: [0; 64],
+            len: 0,
+        }
+    }
+}
+impl Packet {
+    pub fn new(bytes: &[u8]) -> Option<Self> {
+        let mut p = Self::default();
+        p.data.get_mut(..bytes.len())?.copy_from_slice(bytes);
+        p.len = bytes.len() as u8;
+        Some(p)
+    }
+    pub fn valid(&self) -> bool {
+        self.data
+            .get(self.len as usize..)
+            .is_some_and(|s| s.iter().all(|&b| b == 0))
+    }
+    pub fn bytes(&self) -> &[u8] {
+        &self.data[..usize::from(self.len).min(64)]
+    }
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Token {
+    pub address: u8,
+    pub ep: u8,
+    pub kind: Kind,
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Kind {
+    Setup(Pid, [u8; 8]),
+    In,
+    Out(Pid, Packet),
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Answer {
+    Ack,
+    Nak,
+    Stall,
+    Data(Pid, Packet),
+    Silent,
+}
+
+pub trait UsbDevicePort {
+    fn pull_up(&self) -> bool;
+    fn bus_reset(&mut self, at: u64);
+    fn sof(&mut self, at: u64, frame: u16);
+    fn suspend(&mut self, at: u64);
+    fn resume(&mut self, at: u64);
+    /// True only when the entire exchange would be an unobservable NAK.
+    /// Invalidated by any device or bus event.
+    fn can_skip_nak(&self, _token: Token) -> bool {
+        false
+    }
+    fn token(&mut self, at: u64, token: Token) -> Answer;
+    /// Finish the exchange. A missing host ACK leaves IN data available.
+    /// For OUT/SETUP the device's own ACK commits even if lost on the wire.
+    fn handshake(&mut self, at: u64, ack: bool);
+}
+#[cfg(test)]
+#[path = "usb_tests.rs"]
+mod tests;
