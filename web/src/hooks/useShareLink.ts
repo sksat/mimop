@@ -107,7 +107,7 @@ export function useShareLink({ board, source, loaded, fileName, targetSpeed, sce
       try {
         if (!navigator.clipboard?.writeText) throw new Error("Clipboard unavailable");
         await navigator.clipboard.writeText(url);
-        setStatus({ kind: "copied", url, description: `${getBoardInfo(board).displayName}, ${firmware}${savedTick !== undefined ? `, state at tick ${savedTick.toLocaleString("en-US")}` : ""}${state.scn ? ", scenario" : ""}${state.adc ? ", analog inputs" : ""}, speed ${targetSpeed === "unlimited" ? "unlimited" : `${targetSpeed}x`}` });
+        setStatus({ kind: "copied", url, description: `${getBoardInfo(board).displayName}, ${firmware}${savedTick !== undefined ? `, state at tick ${savedTick.toLocaleString("en-US")}` : ""}${state.scn ? ", scenario" : ""}${state.adc ? ", analog inputs" : ""}, speed ${targetSpeed === "unlimited" ? "Max" : `${targetSpeed}x`}` });
       } catch {
         setStatus({ kind: "copy-failed", url });
       }

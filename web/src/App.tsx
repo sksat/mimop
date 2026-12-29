@@ -1,4 +1,13 @@
-import { ThemePicker } from "./components/ThemePicker";
+import { Dock, type View } from "./workbench/Dock";
+import { PinInputList } from "./components/board/PinInputList";
+import { AnalogInputPanel } from "./components/board/AnalogInputPanel";
+import { getBoardInfo } from "./boards";
+import { EthernetPanel } from "./components/EthernetPanel";
+import { RecordedInputs } from "./components/RecordedInputs";
+import { ScenarioPanel } from "./components/scenario/ScenarioPanel";
+import { BusDevices } from "./components/BusDevices";
+import { BootMmioSettings } from "./components/BootMmioSettings";
+
 import { useState, useCallback, useEffect, useMemo, useRef } from "react";
 import "./styles/workbench.css";
 import type { Board } from "./wasm";
@@ -22,7 +31,6 @@ import { useBootSettings, type BootSession } from "./hooks/useBootSettings";
 import { useSharedBootGate } from "./hooks/useSharedBootGate";
 import { BoardArea } from "./workbench/BoardArea";
 import { TopBar } from "./workbench/TopBar";
-import { ToolPanel, RecordingTools } from "./workbench/ToolPanel";
 import { TerminalPanel } from "./workbench/TerminalPanel";
 import { Notices, RuntimeNotices } from "./workbench/Notices";
 
@@ -81,11 +89,14 @@ function Workbench({
     onReset: () => emu.sendBoardInput({ kind: "reset" }),
     onButton,
   };
+  const [view, setView] = useState<View>(incomingShare?.scn !== undefined ? "Scenario" : "Board");
   const openRecordedScenario = useCallback((source: string) => {
+    document.querySelector(".recorded-inputs details")?.removeAttribute("open");
+    setView("Scenario");
     showShared(source);
     setScenarioOpenRequest((n) => n + 1);
   }, [showShared]);
-  const [debugDrawerOpen, setDebugDrawerOpen] = useState(false);
+
   const firmwareInputRef = useRef<HTMLInputElement>(null);
   const runRef = useRef<HTMLButtonElement>(null);
   const retryRef = useRef<HTMLButtonElement>(null);
@@ -121,6 +132,27 @@ function Workbench({
     }
   }, [emu.uiState]);
 
+  const licenses = licensesUrl();
+  const { samples, samplesError, retrySamples, loadSelectedSample, source } = sampleLoader;
+  const { uiState, running, bootConfig, liveBoot, mmioWarnings, bootNotice, setMmioPolicy,
+    setBootRom, clearBootRom, busDevices, setBusDevices, capture, clearCapture,
+    pendingEthernet, recording, sysClkHz, tick, scenario,
+    loaded, resetAvailable, runScenario, stopScenario, compileScenario, requestScenarioTypes } = emu;
+  const inputEnabled = boardInput.enabled;
+  const buttons = emu.inputCaps?.buttons ?? [];
+  const openShared = incomingShare?.scn !== undefined;
+  const storedRom = bootSession.rom?.info;
+  const ethernet = emu.inputCaps?.ethernet;
+  const plugged = !!ethernet && recording.ethernet;
+  const onChooseFile = () => {
+    emptyFileChooser.current = true;
+    firmwareInputRef.current?.click();
+  };
+  const onChooseSample = () => {
+    emptyFileChooser.current = false;
+    focusAfterEmptyLoad.current = true;
+    document.getElementById("firmware-menu")?.hidePopover?.();
+  };
   if (!emu.wasmReady) {
     return <div className="loading-screen">Initializing emulator</div>;
   }
@@ -133,25 +165,23 @@ function Workbench({
         linkRomMissing={linkRomMissing}
         firmwareInputRef={firmwareInputRef}
         onToolbarLoad={() => {
+          document.getElementById("firmware-menu")?.hidePopover?.();
           emptyFileChooser.current = false;
         }}
         onFileChosen={() => {
           if (emptyFileChooser.current) focusAfterEmptyLoad.current = true;
+          document.getElementById("firmware-menu")?.hidePopover?.();
           emptyFileChooser.current = false;
         }}
         scenarioBusy={scenarioBusy}
         onBoardChange={onBoardChange}
-        debugDrawerOpen={debugDrawerOpen}
-        setDebugDrawerOpen={setDebugDrawerOpen}
+        stopScenario={emu.stopScenario}
         setReadingFile={setReadingFile}
         runRef={runRef}
         retryRef={retryRef}
         shareRef={shareRef}
         savedState={savedState}
         shareLink={shareLink}
-        debugSnapshotRaw={emu.debugSnapshotRaw}
-        subscribeDebugSnapshot={emu.subscribeDebugSnapshot}
-        unsubscribeDebugSnapshot={emu.unsubscribeDebugSnapshot}
         uiState={emu.uiState}
         fileName={emu.fileName}
         loadError={emu.loadError}
@@ -178,10 +208,91 @@ function Workbench({
         loadSelectedSample={sampleLoader.loadSelectedSample}
         loadFile={sampleLoader.loadFile}
         retry={sampleLoader.retry}
+      >
+      {(uiState === "no-firmware" || uiState === "load-failed") && (
+        <section className="firmware-empty" aria-label="Load firmware to start">
+          <h2>Load firmware to start</h2>
+          <p>
+            Choose an ELF file built for {getBoardInfo(board).displayName},
+            or drop it anywhere on this page.
+          </p>
+          <button
+            type="button"
+            className="btn elf-choose-primary"
+            disabled={running || loadBusy || !!linkRomMissing}
+            onClick={onChooseFile}
+          >
+            Choose ELF file
+          </button>
+          {samples.length > 0 && (
+            <div className="elf-samples" role="group" aria-label="Try a sample">
+              <p>Try a sample</p>
+              {samples.map((sample) => (
+                <button
+                  key={sample.id}
+                  type="button"
+                  className="elf-sample-row"
+                  aria-label={`${sample.title}: ${sample.description}`}
+                  disabled={running || loadBusy || !!linkRomMissing}
+                  onClick={() => {
+                    onChooseSample();
+                    void loadSelectedSample(sample);
+                  }}
+                >
+                  <span className="elf-sample-title">{sample.title}</span>
+                  <span className="elf-sample-description">{sample.description}</span>
+                </button>
+              ))}
+            </div>
+          )}
+          {samplesError && (
+            <p className="samples-note">
+              Samples could not be loaded.{" "}
+              <button
+                type="button"
+                className="btn"
+                onClick={retrySamples}
+              >
+                Retry
+              </button>
+            </p>
+          )}
+        </section>
+      )}
+      </TopBar>
+      <dialog id="settings" aria-label="Settings">
+        <form method="dialog"><button aria-label="Close settings">×</button></form>
+        <h2>Settings</h2>
+      <BootMmioSettings board={board} config={bootConfig} live={liveBoot} storedRom={storedRom} {...settingsControls} warnings={mmioWarnings} notice={bootNotice} onMmio={setMmioPolicy} onRom={setBootRom} onDirect={clearBootRom} />
+          <nav className="workbench-links" aria-label="Project links">
+            <a href={SOURCE_URL} target="_blank" rel="noreferrer">
+              Source
+            </a>
+            {licenses && (
+              <a href={licenses} target="_blank" rel="noreferrer">
+                Licenses
+              </a>
+            )}
+          </nav>
+      </dialog>
+      <section className="timeline" aria-label="Timeline">
+        <strong>Timeline</strong>
+      <RecordedInputs
+        board={board}
+        recording={recording ?? initialRecording()}
+        sysClkHz={sysClkHz}
+        endTick={tick}
+        buttons={buttons}
+        enabled={inputEnabled}
+        running={running}
+        onButton={onButton}
+        onOpenScenario={scenario ? openRecordedScenario : undefined}
+        liveBoot={liveBoot}
       />
-
-      <div className="workbench-main" data-drawer-open={debugDrawerOpen}>
-        <div className="workbench-controls">
+      </section>
+      <main className="workbench-main" data-view={view}>
+        <section className="board-surface">
+          <div className="notices">
           <Notices
             board={board}
             loadBusy={loadBusy}
@@ -203,44 +314,26 @@ function Workbench({
             dismissSampleError={emu.dismissSampleError}
             retry={sampleLoader.retry}
           />
-          <ToolPanel
-            board={board}
-            loadBusy={loadBusy}
-            linkRomMissing={linkRomMissing}
-            onChooseFile={() => {
-              emptyFileChooser.current = true;
-              firmwareInputRef.current?.click();
-            }}
-            onChooseSample={() => {
-              emptyFileChooser.current = false;
-              focusAfterEmptyLoad.current = true;
-            }}
-            scenarioBusy={scenarioBusy}
-            inputEnabled={boardInput.enabled}
-            storedRom={bootSession.rom?.info}
-            ethernet={emu.inputCaps?.ethernet}
-            plugged={!!emu.inputCaps?.ethernet && emu.recording.ethernet}
-            settingsControls={settingsControls}
-            uiState={emu.uiState}
-            running={emu.running}
-            bootConfig={emu.bootConfig}
-            liveBoot={emu.liveBoot}
-            mmioWarnings={emu.mmioWarnings}
-            bootNotice={emu.bootNotice}
-            setMmioPolicy={emu.setMmioPolicy}
-            setBootRom={emu.setBootRom}
-            clearBootRom={emu.clearBootRom}
-            busDevices={emu.busDevices}
-            setBusDevices={emu.setBusDevices}
-            capture={emu.capture}
-            clearCapture={emu.clearCapture}
-            pendingEthernet={emu.pendingEthernet}
-            sendBoardInput={emu.sendBoardInput}
-            samples={sampleLoader.samples}
-            loadSelectedSample={sampleLoader.loadSelectedSample}
-            samplesError={sampleLoader.samplesError}
-            retrySamples={sampleLoader.retrySamples}
-          />
+            <RuntimeNotices
+              error={emu.error}
+              dismissError={emu.dismissError}
+              warning={emu.warning}
+              dismissWarning={emu.dismissWarning}
+            />
+          </div>
+          <button className="connect" popoverTarget="connections">Connect something</button>
+          <div id="connections" className="popup" popover="auto">
+      <BusDevices board={board} {...settingsControls} {...busDevices} specs={bootConfig.devices} onChange={setBusDevices} />
+            <PinInputList board={board} input={emu.inputCaps ? boardInput : undefined} />
+            <AnalogInputPanel board={board} input={emu.inputCaps ? boardInput : undefined} />
+          </div>
+          <div className="ethernet">
+      {ethernet && <EthernetPanel board={board} capture={capture} onClear={clearCapture}
+        plugged={plugged} pending={pendingEthernet}
+        disabledReason={scenarioBusy ? "Cable locked while a scenario runs" : !inputEnabled ? "Load firmware to change the cable" : undefined}
+        onCable={plugged => sendBoardInput({ kind: "ethernet", plugged })} />}
+          </div>
+          <div className="board-scroll">
           <BoardArea
             board={board}
             input={emu.inputCaps ? boardInput : undefined}
@@ -251,49 +344,38 @@ function Workbench({
             ledMask={emu.ledMask}
             gpio={emu.gpio}
           />
-          <TerminalPanel
+          </div>
+        </section>
+        <Dock view={view} select={setView} emu={emu} terminal={
+          <TerminalPanel key={emu.loadId}
             board={board}
             scenarioBusy={scenarioBusy}
             pushUartRx={emu.pushUartRx}
             terminals={emu.terminals}
             rttAvailable={emu.rttAvailable}
-          >
-            <RecordingTools
-              board={board}
-              inputEnabled={boardInput.enabled}
-              buttons={emu.inputCaps?.buttons ?? []}
-              onButton={onButton}
-              openRecordedScenario={openRecordedScenario}
-              scenarioSource={scenarioSource}
-              setScenarioSource={setScenarioSource}
-              openShared={incomingShare?.scn !== undefined}
-              scenarioOpenRequest={scenarioOpenRequest}
-              markTouched={markTouched}
-              recording={emu.recording}
-              sysClkHz={emu.sysClkHz}
-              tick={emu.tick}
-              running={emu.running}
-              scenario={emu.scenario}
-              liveBoot={emu.liveBoot}
-              loaded={emu.loaded}
-              resetAvailable={emu.resetAvailable}
-              runScenario={emu.runScenario}
-              stopScenario={emu.stopScenario}
-              compileScenario={emu.compileScenario}
-              requestScenarioTypes={emu.requestScenarioTypes}
-              samples={sampleLoader.samples}
-              source={sampleLoader.source}
-              loadSelectedSample={sampleLoader.loadSelectedSample}
-            />
-            <RuntimeNotices
-              error={emu.error}
-              dismissError={emu.dismissError}
-              warning={emu.warning}
-              dismissWarning={emu.dismissWarning}
-            />
-          </TerminalPanel>
-        </div>
-      </div>
+          mobileOpen={view === "Terminal"} />
+        }>
+      {scenario && <ScenarioPanel active={view === "Scenario"}
+        board={board}
+        source={scenarioSource}
+        onSourceChange={setScenarioSource}
+        openShared={openShared}
+        openRequest={scenarioOpenRequest}
+        samples={samples}
+        loadedSampleId={source?.kind === "sample" ? source.sample.id : undefined}
+        loadSample={loadSelectedSample}
+        loaded={loaded && resetAvailable}
+        running={running}
+        sysClkHz={sysClkHz}
+        tick={tick}
+        scenario={scenario}
+        runScenario={(source, options) => { markTouched(); runScenario(source, options); }}
+        stopScenario={stopScenario}
+        compileScenario={compileScenario}
+        requestScenarioTypes={requestScenarioTypes}
+      />}
+        </Dock>
+      </main>
     </>
   );
 }
@@ -317,7 +399,7 @@ export default function App() {
   const [board, setBoard] = useState<Board>(initialBoard);
   useEffect(() => showBoardInUrl(board), [board]);
   const bootSession = useBootSettings(board);
-  const licenses = licensesUrl();
+
   const incoming = useIncomingShare(board, useCallback((linkedBoard: Board) => {
     setBoard(linkedBoard);
   }, []));
@@ -331,25 +413,6 @@ export default function App() {
 
   return (
     <div className="workbench">
-      <div className="workbench-header">
-        <h1 className="workbench-title">
-          <span aria-hidden="true">&gt;</span> mimop
-        </h1>
-        <div className="workbench-header-right">
-          <ThemePicker />
-          <nav className="workbench-links" aria-label="Project links">
-            <a href={SOURCE_URL} target="_blank" rel="noreferrer">
-              Source
-            </a>
-            {licenses && (
-              <a href={licenses} target="_blank" rel="noreferrer">
-                Licenses
-              </a>
-            )}
-          </nav>
-        </div>
-      </div>
-
       {incoming.gate ? (
         <div className="loading-screen">Initializing emulator</div>
       ) : (

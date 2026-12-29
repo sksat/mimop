@@ -12,6 +12,7 @@ interface Props {
   board: Board;
   source: string;
   onSourceChange: (source: string) => void;
+  active?: boolean;
   openShared: boolean;
   openRequest?: number;
   samples: Sample[];
@@ -35,7 +36,8 @@ interface Props {
 }
 
 export function ScenarioPanel(props: Props) {
-  const [open, setOpen] = useState(false);
+  const [expanded, setOpen] = useState(false);
+  const open = props.active ?? expanded;
   const { source, onSourceChange: setSource } = props;
   const [edited, setEdited] = useState(() => source !== "");
   const [selected, setSelected] = useState<ScenarioExample | null>(null);
@@ -167,9 +169,9 @@ export function ScenarioPanel(props: Props) {
   const runDisabled = !props.loaded || props.running || busy || seedValue === null || limitTicks === null;
 
   return <section className="scenario-panel" aria-label="Scenarios">
-    <button type="button" className="scenario-toggle" aria-expanded={open} onClick={() => setOpen((value) => !value)}>
+    {props.active === undefined && <button type="button" className="scenario-toggle" aria-expanded={open} onClick={() => setOpen((value) => !value)}>
       Scenarios <span aria-hidden="true">{open ? "▾" : "▸"}</span>
-    </button>
+    </button>}
     {open && <div className="scenario-body">
       <div className="scenario-row">
         <label htmlFor="scenario-example">Example</label>
@@ -193,7 +195,7 @@ export function ScenarioPanel(props: Props) {
       {seedValue === null && <p role="alert">Seed must be a decimal u64.</p>}
       {limitTicks === null && <p role="alert">Limit must be a nonnegative time in ms or s.</p>}
       <div className="scenario-row">
-        {busy ? <button type="button" className="btn" onClick={props.stopScenario}>Stop scenario</button> : <button type="button" className="btn" disabled={runDisabled} onClick={() => { runSourceRef.current = source; props.runScenario(source, { seed: seedValue!, limitTicks: limitTicks ?? undefined }); }}>Run scenario</button>}
+        {busy ? props.active === undefined && <button type="button" className="btn" onClick={props.stopScenario}>Stop scenario</button> : <button type="button" className="btn" disabled={runDisabled} onClick={() => { runSourceRef.current = source; props.runScenario(source, { seed: seedValue!, limitTicks: limitTicks ?? undefined }); }}>Run scenario</button>}
         <span>Runs from reset; the board stays at the end state.</span>
       </div>
       <ScenarioReport scenario={props.scenario} tick={props.tick} sysClkHz={props.sysClkHz} outcome={outcome} onJump={jump} />

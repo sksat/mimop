@@ -1,9 +1,9 @@
-import type { Dispatch, RefObject, SetStateAction } from "react";
+import type { RefObject, ReactNode } from "react";
 import type { Board } from "../wasm";
 import { ElfLoader } from "../components/ElfLoader";
 import { Controls } from "../components/Controls";
 import { StatusBar } from "../components/StatusBar";
-import { DebugDrawer } from "../components/DebugDrawer";
+import { ThemePicker } from "../components/ThemePicker";
 import { BoardSelector } from "../components/board/Selector";
 import { ShareButton } from "../components/ShareButton";
 import { StateControls } from "../components/StateControls";
@@ -28,7 +28,7 @@ function toolbarHint(
 }
 
 type TopBarProps = Pick<ReturnType<typeof useEmulatorWorker>,
-  "debugSnapshotRaw" | "subscribeDebugSnapshot" | "unsubscribeDebugSnapshot" | "uiState" |
+  "uiState" |
   "fileName" | "loadError" | "loadErrorKind" | "running" |
   "beginFileRead" | "failFileRead" | "loaded" | "wasmReady" |
   "haltReason" | "liveBoot" | "halted" | "tick" |
@@ -46,8 +46,8 @@ type TopBarProps = Pick<ReturnType<typeof useEmulatorWorker>,
   onFileChosen: () => void;
   scenarioBusy: boolean;
   onBoardChange: (board: Board) => void;
-  debugDrawerOpen: boolean;
-  setDebugDrawerOpen: Dispatch<SetStateAction<boolean>>;
+  stopScenario: () => void;
+  children: ReactNode;
   setReadingFile: (reading: boolean) => void;
   runRef: RefObject<HTMLButtonElement | null>;
   retryRef: RefObject<HTMLButtonElement | null>;
@@ -59,9 +59,9 @@ type TopBarProps = Pick<ReturnType<typeof useEmulatorWorker>,
 export function TopBar({
   board, loadBusy, linkRomMissing, firmwareInputRef,
   onToolbarLoad, onFileChosen, scenarioBusy, onBoardChange,
-  debugDrawerOpen, setDebugDrawerOpen, setReadingFile, runRef,
+  children, stopScenario, setReadingFile, runRef,
   retryRef, shareRef, savedState, shareLink,
-  debugSnapshotRaw, subscribeDebugSnapshot, unsubscribeDebugSnapshot, uiState,
+  uiState,
   fileName, loadError, loadErrorKind, running,
   beginFileRead, failFileRead, loaded, wasmReady,
   haltReason, liveBoot, halted, tick,
@@ -72,19 +72,12 @@ export function TopBar({
 }: TopBarProps) {
   return (
     <>
-      <DebugDrawer
-        open={debugDrawerOpen}
-        onClose={() => setDebugDrawerOpen(false)}
-        debugSnapshotRaw={debugSnapshotRaw}
-        subscribeDebugSnapshot={subscribeDebugSnapshot}
-        unsubscribeDebugSnapshot={unsubscribeDebugSnapshot}
-      />
-
       <div
         className="workbench-toolbar"
         role="group"
         aria-label="Emulator controls"
       >
+        <h1>mimop</h1>
         <div className="toolbar-setup">
           <BoardSelector
             board={board}
@@ -92,7 +85,9 @@ export function TopBar({
             disabled={scenarioBusy}
           />
           <div className="firmware-field">
-            <span className="firmware-label">Firmware</span>
+            <button className="firmware-picker" aria-label="Firmware" popoverTarget="firmware-menu">
+              <small>Firmware</small><span>{fileName ?? "Open ELF…"}</span>
+            </button>
             <ElfLoader
               inputRef={firmwareInputRef}
               retryRef={retryRef}
@@ -114,9 +109,11 @@ export function TopBar({
               onLoad={loadFile}
               onReadError={failFileRead}
               onRetry={retry}
-            />
+            >
+              <StateControls loaded={loaded} wasmReady={wasmReady} running={running} scenarioRunning={scenarioBusy} loadInProgress={loadBusy} state={savedState} />
+              {children}
+            </ElfLoader>
           </div>
-          <StateControls loaded={loaded} wasmReady={wasmReady} running={running} scenarioRunning={scenarioBusy} loadInProgress={loadBusy} state={savedState} />
           <div className="boot-status">
             <StatusBar state={uiState} haltReason={haltReason} />
             {liveBoot.mode === "rom-flash" && <span className="boot-badge">ROM boot ({liveBoot.stepping})</span>}
@@ -143,10 +140,15 @@ export function TopBar({
             resetAvailable={resetAvailable}
             loadInProgress={loadBusy}
             onSetTargetSpeed={setTargetSpeed}
-            debugDrawerOpen={debugDrawerOpen}
-            onToggleDebugDrawer={() => setDebugDrawerOpen((v) => !v)}
           />
-          <ShareButton {...shareLink} downloadState={savedState.save} buttonRef={shareRef} />
+          {scenarioBusy && <button className="stop" onClick={stopScenario}>Stop scenario</button>}
+          <ThemePicker />
+          <button className="settings" aria-label="Settings" title="Settings"
+            onClick={() => document.querySelector<HTMLDialogElement>("#settings")?.showModal()}>⚙</button>
+          <button className="share" ref={shareRef} popoverTarget="share-menu">Share</button>
+          <div className="popup" id="share-menu" popover="auto">
+            <ShareButton {...shareLink} downloadState={savedState.save} />
+          </div>
         </div>
         {(!loaded || halted || running || loadBusy) && (
           <p
@@ -155,7 +157,7 @@ export function TopBar({
                 ? "run-step-hint"
                 : undefined
             }
-            className="toolbar-hint"
+            className="toolbar-hint visually-hidden"
           >
             {toolbarHint(running, loadBusy, halted, haltReason)}
           </p>

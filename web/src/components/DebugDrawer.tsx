@@ -16,6 +16,7 @@ interface DebugDrawerProps {
   unsubscribeDebugSnapshot: () => void;
   /** True when the drawer overlay is visible. */
   open: boolean;
+  tabs?: DebugTab[];
   /** Called when the user clicks the close button. */
   onClose: () => void;
 }
@@ -37,32 +38,16 @@ export function DebugDrawer({
   subscribeDebugSnapshot,
   unsubscribeDebugSnapshot,
   open,
+  tabs = ["profile", "dma", "pio", "cpu"],
   onClose,
 }: DebugDrawerProps) {
-  const [activeTab, setActiveTab] = useState<DebugTab>("profile");
-  const drawerRef = useRef<HTMLElement>(null);
+  const [activeTab, setActiveTab] = useState<DebugTab>(tabs[0]);
   const closeRef = useRef<HTMLButtonElement>(null);
   const returnFocusRef = useRef<HTMLElement | null>(null);
   const onCloseRef = useRef(onClose);
-  const [modal, setModal] = useState(false);
-  // Read by the keydown listener, which is installed once per open.
-  const modalRef = useRef(false);
-  useEffect(() => {
-    modalRef.current = modal;
-  }, [modal]);
-
   useEffect(() => {
     onCloseRef.current = onClose;
   }, [onClose]);
-
-  useEffect(() => {
-    if (!window.matchMedia) return;
-    const query = window.matchMedia("(max-width: 899px)");
-    const update = () => setModal(query.matches);
-    update();
-    query.addEventListener("change", update);
-    return () => query.removeEventListener("change", update);
-  }, []);
 
   useEffect(() => {
     if (!open) return;
@@ -72,26 +57,10 @@ export function DebugDrawer({
         : null;
     closeRef.current?.focus();
     const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === "Escape") {
+      if (event.key === "Escape" && !event.defaultPrevented && !document.querySelector("dialog[open], [popover]:popover-open")) {
         event.preventDefault();
         onCloseRef.current();
         returnFocusRef.current?.focus();
-      }
-      // Trap Tab only while the drawer covers the page (modal); on wide
-      // screens it sits beside the workbench and Tab must leave it.
-      if (event.key !== "Tab" || !modalRef.current) return;
-      const items = drawerRef.current?.querySelectorAll<HTMLElement>(
-        'button:not(:disabled), [href], input:not(:disabled), select:not(:disabled), [tabindex]:not([tabindex="-1"])',
-      );
-      if (!items?.length) return;
-      const first = items[0];
-      const last = items[items.length - 1];
-      if (event.shiftKey && document.activeElement === first) {
-        event.preventDefault();
-        last.focus();
-      } else if (!event.shiftKey && document.activeElement === last) {
-        event.preventDefault();
-        first.focus();
       }
     };
     document.addEventListener("keydown", onKeyDown);
@@ -125,10 +94,8 @@ export function DebugDrawer({
 
   return (
     <aside
-      ref={drawerRef}
       className="debug-drawer"
-      role={modal ? "dialog" : "complementary"}
-      aria-modal={modal ? "true" : undefined}
+      role="complementary"
       aria-labelledby="debug-drawer-title"
     >
       <div className="debug-drawer-header">
@@ -152,7 +119,7 @@ export function DebugDrawer({
         </button>
       </div>
       <nav className="debug-drawer-tabs" role="tablist">
-        {(["profile", "dma", "pio", "cpu"] as const).map((tab) => (
+        {tabs.map((tab) => (
           <button
             key={tab}
             type="button"

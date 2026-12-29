@@ -10,8 +10,6 @@ import { Nucleo144Board } from "../components/board/Nucleo144Board";
 import { Nucleo64Board } from "../components/board/Nucleo64Board";
 import { BluePillBoard } from "../components/board/BluePillBoard";
 import { ArduinoUnoBoard } from "../components/board/ArduinoUno";
-import { PinInputList } from "../components/board/PinInputList";
-import { AnalogInputPanel } from "../components/board/AnalogInputPanel";
 import type { GpioSnapshot, LedRgb } from "../worker/protocol";
 
 interface BoardArtProps {
@@ -67,8 +65,6 @@ export function BoardArea({
       <DevicePins.Provider value={devicePins(specs, devices, board)}>
         <BoardArt board={board} ledOn={ledOn} ledRgb={ledRgb} ledMask={ledMask} gpio={gpio} input={input} />
       </DevicePins.Provider>
-      <PinInputList board={board} input={input} />
-      <AnalogInputPanel board={board} input={input} />
     </div>
   );
 }

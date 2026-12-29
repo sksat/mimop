@@ -56,26 +56,7 @@ describe("parseDebugSnapshot", () => {
 });
 
 describe("DebugDrawer", () => {
-  /** Narrow viewport: the drawer covers the page and acts as a modal. */
-  function mockViewport(narrow: boolean) {
-    vi.stubGlobal(
-      "matchMedia",
-      (query: string) =>
-        ({
-          matches: narrow,
-          media: query,
-          addEventListener: () => {},
-          removeEventListener: () => {},
-        }) as unknown as MediaQueryList,
-    );
-  }
-
-  afterEach(() => {
-    vi.unstubAllGlobals();
-  });
-
   it("does not trap Tab when it sits beside the workbench", () => {
-    mockViewport(false);
     render(
       <DebugDrawer
         debugSnapshotRaw={null}
@@ -92,8 +73,7 @@ describe("DebugDrawer", () => {
     expect(close).toHaveFocus();
   });
 
-  it("focuses the close button, wraps Tab, and restores focus after Escape", () => {
-    mockViewport(true);
+  it("focuses the close button, allows Tab, and restores focus after Escape", () => {
     function Harness() {
       const [open, setOpen] = useState(false);
       return <><button onClick={() => setOpen(true)}>Debug</button><DebugDrawer debugSnapshotRaw={null} subscribeDebugSnapshot={vi.fn()} unsubscribeDebugSnapshot={vi.fn()} open={open} onClose={() => setOpen(false)} /></>;
@@ -105,7 +85,7 @@ describe("DebugDrawer", () => {
     const close = screen.getByRole("button", { name: "Close debug drawer" });
     expect(close).toHaveFocus();
     fireEvent.keyDown(document, { key: "Tab", shiftKey: true });
-    expect(screen.getByRole("tab", { name: "CPU" })).toHaveFocus();
+    expect(close).toHaveFocus();
     fireEvent.keyDown(document, { key: "Tab" });
     expect(close).toHaveFocus();
     fireEvent.keyDown(document, { key: "Escape" });
@@ -156,42 +136,6 @@ describe("DebugDrawer", () => {
       />,
     );
     expect(screen.getByText(/Waiting for first snapshot/i)).toBeTruthy();
-  });
-
-  it("wires workbench-main data-drawer-open to the drawer open state", () => {
-    // UI-5 follow-up: the drawer is fixed-position, so the workbench
-    // grid must reflow when it opens. Verify the App-level coordination
-    // pattern (workbench data-drawer-open flips true/false with the
-    // drawer state) using a small harness mirroring App's wiring.
-    function Harness() {
-      const [open, setOpen] = useState(false);
-      return (
-        <>
-          <button onClick={() => setOpen((v) => !v)}>toggle</button>
-          <div className="workbench-main" data-drawer-open={open}>
-            main
-          </div>
-          <DebugDrawer
-            debugSnapshotRaw={null}
-            subscribeDebugSnapshot={vi.fn()}
-            unsubscribeDebugSnapshot={vi.fn()}
-            open={open}
-            onClose={() => setOpen(false)}
-          />
-        </>
-      );
-    }
-    render(<Harness />);
-    const workbench = document.querySelector(
-      ".workbench-main",
-    ) as HTMLElement;
-    expect(workbench.getAttribute("data-drawer-open")).toBe("false");
-
-    fireEvent.click(screen.getByText("toggle"));
-    expect(workbench.getAttribute("data-drawer-open")).toBe("true");
-
-    fireEvent.click(screen.getByText("toggle"));
-    expect(workbench.getAttribute("data-drawer-open")).toBe("false");
   });
 
   it("exposes a single tabpanel role wired to the active tab (ARIA)", () => {

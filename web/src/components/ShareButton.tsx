@@ -50,7 +50,7 @@ export function ShareButton({ share, shareWithoutFirmware, shareWithoutScenario,
       {!stateEnabled && <span id="include-state-hint" className="visually-hidden">Pause a loaded emulator to include its state</span>}
       {hasScenario && <label><input type="checkbox" checked={includeScenario} onChange={(event) => setIncludeScenario(event.target.checked)} /> Include scenario</label>}
       <button ref={shareButton} type="button" className="btn" onClick={() => void share()}>
-        Share
+        Copy link
       </button>
       <div
         role="status"

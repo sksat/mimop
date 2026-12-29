@@ -103,7 +103,8 @@ export function useEmulatorWorker(board: Board, bootSession?: BootSession) {
   const [tick, setTick] = useState(0);
   const [sysClkHz, setSysClkHz] = useState(125_000_000);
   const [speed, setSpeed] = useState<number | undefined>(undefined);
-  const [targetSpeed, setTargetSpeedState] = useState<SpeedTarget>("unlimited");
+  const [targetSpeed, setTargetSpeedState] = useState<SpeedTarget>(1);
+  const [loadId, setLoadId] = useState(0);
   const [terminals] = useState(() => new TerminalSession());
   const [rttAvailable, setRttAvailable] = useState<boolean | null>(null);
   const [ledOn, setLedOn] = useState<boolean | undefined>(undefined);
@@ -280,6 +281,7 @@ export function useEmulatorWorker(board: Board, bootSession?: BootSession) {
           send({ type: "init", board });
           break;
         case "init_done":
+          send({ type: "set_speed", target: 1 });
           boot.init(board);
           setInputCaps(event.inputs);
           if (!recoveringRef.current) {
@@ -375,6 +377,7 @@ export function useEmulatorWorker(board: Board, bootSession?: BootSession) {
           setLoadErrorKind(null);
           setSampleError(null);
           setResetAvailable(event.firmware !== null);
+          setLoadId(id => id + 1);
           setFileName(event.firmware ?? `saved state (tick ${event.tick})`);
           setRunning(false);
           setTick(event.tick);
@@ -574,6 +577,7 @@ export function useEmulatorWorker(board: Board, bootSession?: BootSession) {
     // WF-G: close the previous UART generation before clearing, so any
     // event still in flight from it is recognisably stale on arrival.
     uartEpochRef.current += 1;
+    setLoadId(id => id + 1);
     resetSessionOutput();
     setRttAvailable(null);
     setWarning(null);
@@ -852,7 +856,7 @@ export function useEmulatorWorker(board: Board, bootSession?: BootSession) {
     sysClkHz,
     speed,
     targetSpeed,
-    terminals,
+    terminals, loadId,
     rttAvailable,
     warning,
     ledOn,

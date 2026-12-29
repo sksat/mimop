@@ -116,7 +116,15 @@ function UartTerminalImpl({
 
   useLayoutEffect(() => {
     const el = textareaRef.current;
-    if (el && expanded && atBottom.current) el.scrollTop = el.scrollHeight;
+    if (!el || !expanded) return;
+    const follow = () => {
+      if (atBottom.current) el.scrollTop = el.scrollHeight;
+    };
+    follow();
+    if (typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(follow);
+    observer.observe(el);
+    return () => observer.disconnect();
   }, [expanded, visible]);
 
   if (!visible) return null;
@@ -151,6 +159,7 @@ function UartTerminalImpl({
       <div id={paneId} hidden={!expanded}>
         <textarea
           ref={textareaRef}
+          rows={1}
           className="uart-output"
           readOnly
           aria-label={`${label} (output)`}

@@ -1,0 +1,68 @@
+import { useRef, useState, type ReactNode } from "react";
+import { DebugDrawer, type DebugTab } from "../components/DebugDrawer";
+import type { useEmulatorWorker } from "../hooks/useEmulatorWorker";
+
+const tabs: Record<string, DebugTab[]> = {
+  CPU: ["cpu"], Peripherals: ["dma", "pio"], More: ["profile"],
+};
+export type View = "Board" | "Terminal" | "CPU" | "Peripherals" | "Scenario" | "More";
+
+function savedHeight() {
+  try {
+    return Number(localStorage.getItem("mimop-tool-height")) || 320;
+  } catch { return 320; }
+}
+
+export function Dock({ emu, view, select, children, terminal }: {
+  emu: ReturnType<typeof useEmulatorWorker>;
+  view: View;
+  select: (view: View) => void;
+  children: ReactNode;
+  terminal: ReactNode;
+}) {
+  const [height, setHeight] = useState(savedHeight);
+  const toolbar = useRef<HTMLElement>(null);
+  const active = view !== "Board" && view !== "Terminal";
+  const close = () => {
+    toolbar.current?.querySelector<HTMLButtonElement>('[aria-pressed="true"]')?.focus();
+    select("Board");
+  };
+  function resize(value: number) {
+    const next = Math.max(160, Math.min(value, window.innerHeight - 290));
+    setHeight(next);
+    try { localStorage.setItem("mimop-tool-height", String(next)); } catch { /* Optional preference. */ }
+  }
+  return <aside className="dock" data-active={active}>
+    <nav ref={toolbar} aria-label="Tools">
+      {(["Board", "Terminal", "CPU", "Peripherals", "Scenario", "More"] as const).map(name =>
+        <button key={name} className={name === "Board" || name === "Terminal" ? "mobile" : ""}
+          aria-pressed={view === name}
+          onClick={() => select(name === view ? "Board" : name)}>{name}</button>)}
+    </nav>
+    <div className="tool" hidden={!active} style={{ height }}
+      onKeyDown={event => {
+        if (event.key === "Escape" && !event.defaultPrevented && view === "Scenario") close();
+      }}>
+      {tabs[view] && <DebugDrawer key={view} tabs={tabs[view]} open onClose={close}
+        debugSnapshotRaw={emu.debugSnapshotRaw}
+        subscribeDebugSnapshot={emu.subscribeDebugSnapshot}
+        unsubscribeDebugSnapshot={emu.unsubscribeDebugSnapshot} />}
+      {view === "Scenario" && <button className="scenario-close" onClick={close} aria-label="Close scenario">×</button>}
+      {children}
+    </div>
+    {active && <div role="separator" tabIndex={0} aria-label="Tool height" aria-valuenow={height}
+      onKeyDown={e => {
+        if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+          e.preventDefault();
+          resize(height + (e.key === "ArrowDown" ? 16 : -16));
+        }
+      }}
+      onPointerDown={e => e.currentTarget.setPointerCapture(e.pointerId)}
+      onPointerMove={e => {
+        if (e.currentTarget.hasPointerCapture(e.pointerId)) {
+          resize(e.clientY - toolbar.current!.getBoundingClientRect().bottom);
+        }
+      }} />}
+    {terminal}
+  </aside>;
+}

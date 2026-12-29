@@ -145,7 +145,7 @@ export function useApplySharedState(
   if (state && wasmReady && appliedReady && !dismissed) {
     const error = pendingRomRestore && bootRomSha && bootRomSha !== pendingRomRestore.sha ? requiredRomMismatch(pendingRomRestore.sha, bootRomSha) : asyncError || emu.sampleError || emu.loadError;
     const board = getBoardInfo(state.board).displayName;
-    const speed = state.speed === undefined ? "" : `, speed ${state.speed === "unlimited" ? "unlimited" : `${state.speed}x`}`;
+    const speed = state.speed === undefined ? "" : `, speed ${state.speed === "unlimited" ? "Max" : `${state.speed}x`}`;
     const ignored = state.ignored?.length
       ? ` This link also contains data this version cannot use (${state.ignored.join(", ")}); it was ignored.`
       : "";

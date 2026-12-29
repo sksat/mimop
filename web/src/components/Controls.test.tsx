@@ -16,8 +16,6 @@ const defaultProps = {
   onStep: vi.fn(),
   onReset: vi.fn(),
   onSetTargetSpeed: vi.fn(),
-  debugDrawerOpen: false,
-  onToggleDebugDrawer: vi.fn(),
 };
 
 describe("Controls", () => {
@@ -164,10 +162,11 @@ describe("Controls", () => {
       expect(select).toBeInTheDocument();
     });
 
-    it("shows 'Unlimited' as default selected", () => {
+    it("labels unlimited speed Max", () => {
       render(<Controls {...defaultProps} targetSpeed="unlimited" />);
       const select = screen.getByRole("combobox", { name: /speed/i }) as HTMLSelectElement;
       expect(select.value).toBe("unlimited");
+      expect(select.selectedOptions[0].text).toBe("Max");
     });
 
     it("shows '1x' when targetSpeed is 1", () => {
@@ -198,41 +197,4 @@ describe("Controls", () => {
     });
   });
 
-  describe("debug drawer toggle", () => {
-    it("shows 'Debug' when drawer is closed", () => {
-      render(<Controls {...defaultProps} debugDrawerOpen={false} />);
-      expect(screen.getByText("Debug")).toBeInTheDocument();
-    });
-
-    it("shows 'Debug' when drawer is open", () => {
-      render(<Controls {...defaultProps} debugDrawerOpen={true} />);
-      expect(screen.getByText("Debug")).toBeInTheDocument();
-    });
-
-    it("calls onToggleDebugDrawer when clicked", () => {
-      const onToggleDebugDrawer = vi.fn();
-      render(
-        <Controls
-          {...defaultProps}
-          debugDrawerOpen={false}
-          onToggleDebugDrawer={onToggleDebugDrawer}
-        />,
-      );
-      fireEvent.click(screen.getByText("Debug"));
-      expect(onToggleDebugDrawer).toHaveBeenCalledOnce();
-    });
-
-    it("aria-expanded reflects drawer state", () => {
-      const { rerender } = render(
-        <Controls {...defaultProps} debugDrawerOpen={false} />,
-      );
-      expect(
-        screen.getByRole("button", { name: "Debug" }),
-      ).toHaveAttribute("aria-expanded", "false");
-      rerender(<Controls {...defaultProps} debugDrawerOpen={true} />);
-      expect(
-        screen.getByRole("button", { name: "Debug" }),
-      ).toHaveAttribute("aria-expanded", "true");
-    });
-  });
 });

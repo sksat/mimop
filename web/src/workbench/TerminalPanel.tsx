@@ -1,4 +1,4 @@
-import { useMemo, type ReactNode } from "react";
+import { useMemo, useState, useSyncExternalStore } from "react";
 import { BOARD_UART_PORTS } from "../boards";
 import type { Board } from "../wasm";
 import { UartTerminal } from "../components/UartTerminal";
@@ -12,13 +12,26 @@ type TerminalPanelProps = Pick<ReturnType<typeof useEmulatorWorker>,
 > & {
   board: Board;
   scenarioBusy: boolean;
-  children: ReactNode;
+  mobileOpen: boolean;
 };
 
 export function TerminalPanel({
-  board, scenarioBusy, pushUartRx, children,
+  board, scenarioBusy, pushUartRx, mobileOpen,
   terminals, rttAvailable,
 }: TerminalPanelProps) {
+  const activity = useMemo(() => {
+    const ports = [...terminals.uart, terminals.rtt, terminals.defmt];
+    return {
+      subscribe(notify: () => void) {
+        const remove = ports.map(port => port.observe(notify));
+        return () => remove.forEach(off => off());
+      },
+      snapshot: () => ports.some(port => port.snapshot().hasOutput),
+    };
+  }, [terminals]);
+  const received = useSyncExternalStore(activity.subscribe, activity.snapshot);
+  const [choice, setChoice] = useState<boolean>();
+  const open = choice ?? received;
   const uartPorts = BOARD_UART_PORTS[board];
   const uartHeight =
     uartPorts.length > 1 ? UART_HEIGHT_STACKED : UART_HEIGHT_SINGLE;
@@ -32,8 +45,13 @@ export function TerminalPanel({
   }, [uartPorts, pushUartRx]);
 
   return (
-    <div className="uart-container">
-      <h2 className="output-heading">Output</h2>
+    <section className="terminal" data-open={open} data-mobile={mobileOpen}>
+      <button className="terminal-toggle" aria-expanded={open} aria-controls="ports"
+        aria-label="Terminal" onClick={() => setChoice(!open)}>
+        Terminal {received && <span className="received">●</span>}
+        <span aria-hidden="true">{open ? "⌄" : "⌃"}</span>
+      </button>
+      <div id="ports" className="uart-container">
       {uartPorts.map((port) => (
         <UartTerminal
           key={port}
@@ -47,11 +65,11 @@ export function TerminalPanel({
       <UartTerminal output={terminals.rtt} height={uartHeight} label="RTT Output" hideEmpty />
       <UartTerminal output={terminals.defmt} height={uartHeight} label="defmt Output" hideEmpty />
       {rttAvailable === false && (
-        <p className="rtt-capability">
+        <p className="visually-hidden rtt-capability">
           RTT: not used by this firmware (no _SEGGER_RTT symbol)
         </p>
       )}
-      {children}
-    </div>
+      </div>
+    </section>
   );
 }

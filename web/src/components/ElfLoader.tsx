@@ -4,6 +4,7 @@ import type { Sample } from "../samples";
 import type { EmulatorUiState } from "../hooks/emulatorUiState";
 
 interface ElfLoaderProps {
+  children?: React.ReactNode;
   inputRef?: RefObject<HTMLInputElement | null>;
   retryRef?: RefObject<HTMLButtonElement | null>;
   samples?: Sample[];
@@ -24,6 +25,7 @@ interface ElfLoaderProps {
 }
 
 export function ElfLoader({
+  children,
   inputRef: sharedInputRef,
   retryRef,
   samples = [],
@@ -167,6 +169,7 @@ export function ElfLoader({
           {loadError} Choose another file or try again.
         </div>
       )}
+      <div id="firmware-menu" className="popup" popover={children ? "auto" : undefined}>
       <div className="elf-actions">
         <button
           type="button"
@@ -180,19 +183,6 @@ export function ElfLoader({
         >
           Open ELF…
         </button>
-        {state === "load-failed" && (
-          <button
-            ref={retryRef}
-            type="button"
-            className="btn"
-            onClick={() => {
-              if (!blocked) retry();
-            }}
-            aria-disabled={blocked}
-          >
-            Try again
-          </button>
-        )}
       </div>
       {samples.length > 0 && onLoadSample && (
         <div className="elf-sample-picker">
@@ -225,6 +215,14 @@ export function ElfLoader({
             Load sample
           </button>
         </div>
+      )}
+      {children}
+      </div>
+      {state === "load-failed" && (
+        <button ref={retryRef} type="button" className="btn retry-load"
+          onClick={() => { if (!blocked) retry(); }} aria-disabled={blocked}>
+          Try again
+        </button>
       )}
       {dropMessage && (
         <p className="elf-drop-message" role="status">

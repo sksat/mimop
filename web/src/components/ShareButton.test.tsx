@@ -84,7 +84,7 @@ describe("ShareButton", () => {
     fireEvent.click(button);
     expect(props.shareWithoutFirmware).toHaveBeenCalledOnce();
     props.rerender(<ShareButton {...props} status={{ kind: "copied", url: "#", description: "Pico, no firmware, speed unlimited" }} />);
-    expect(document.activeElement).toBe(screen.getByRole("button", { name: "Share" }));
+    expect(document.activeElement).toBe(screen.getByRole("button", { name: "Copy link" }));
   });
 
   it("focuses the read-only URL after copy failure", () => {
@@ -104,6 +104,6 @@ describe("ShareButton", () => {
     fireEvent.click(button);
     expect(props.dismiss).toHaveBeenCalledOnce();
     props.rerender(<ShareButton {...props} status={{ kind: "idle" }} />);
-    expect(document.activeElement).toBe(screen.getByRole("button", { name: "Share" }));
+    expect(document.activeElement).toBe(screen.getByRole("button", { name: "Copy link" }));
   });
 });

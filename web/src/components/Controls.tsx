@@ -20,18 +20,11 @@ interface ControlsProps {
   resetAvailable?: boolean;
   loadInProgress?: boolean;
   onSetTargetSpeed: (target: SpeedTarget) => void;
-  /**
-   * UI-5 follow-up: the DebugDrawer toggle now lives here (next to Run /
-   * Pause / Step) instead of its own toolbar bar so the primary
-   * controls stay in one visual group.
-   */
-  debugDrawerOpen: boolean;
-  onToggleDebugDrawer: () => void;
   showHint?: boolean;
 }
 
 const SPEED_OPTIONS = SPEED_VALUES.map((value) => ({
-  value: String(value), label: value === "unlimited" ? "Unlimited" : `${value}x`,
+  value: String(value), label: value === "unlimited" ? "Max" : `${value}x`,
 }));
 
 // TODO: sysClkHz will vary per board once clock configuration is emulated
@@ -74,8 +67,6 @@ export function Controls({
   resetAvailable = true,
   loadInProgress = false,
   onSetTargetSpeed,
-  debugDrawerOpen,
-  onToggleDebugDrawer,
   showHint = true,
 }: ControlsProps) {
   const selectValue =
@@ -89,7 +80,7 @@ export function Controls({
     <div className="controls-strip">
       <div className="control-buttons">
         {running ? (
-          <button className="btn btn-pause" onClick={onPause} disabled={scenarioRunning}>
+          <button ref={runRef} className="btn btn-pause" onClick={onPause} disabled={scenarioRunning}>
             Pause
           </button>
         ) : (
@@ -123,7 +114,7 @@ export function Controls({
         </button>
       </div>
       <label className="speed-field">
-        <span>Speed</span>
+        <span className="visually-hidden">Speed</span>
         <select
           className="speed-select"
           value={selectValue}
@@ -155,14 +146,6 @@ export function Controls({
           </span>
         )}
       </div>
-      <button
-        type="button"
-        className="btn debug-drawer-toggle"
-        onClick={onToggleDebugDrawer}
-        aria-expanded={debugDrawerOpen}
-      >
-        Debug
-      </button>
     </div>
   );
 }

@@ -1,8 +1,9 @@
-@import url('https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600;700&family=Space+Grotesk:wght@400;500;600;700&display=swap');
+@import "./layout.css";
+@import url('https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600;700&family=Roboto:wght@400;500;600;700&display=swap');
 
 :root {
   --font-mono: 'JetBrains Mono', 'Menlo', monospace;
-  --font-ui: 'Space Grotesk', system-ui, sans-serif;
+  --font-ui: 'Roboto', system-ui, sans-serif;
 }
 
 * {
@@ -20,41 +21,6 @@ body {
   padding: 0;
   min-height: 100vh;
   background: var(--bg);
-}
-
-/* ── Workbench Layout ── */
-.workbench {
-  max-width: 880px;
-  margin: 0 auto;
-  padding: 32px 24px;
-  display: flex;
-  flex-direction: column;
-  gap: 20px;
-}
-
-.workbench-header {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  padding-bottom: 12px;
-  border-bottom: 1px solid var(--line);
-}
-
-.workbench-title {
-  margin: 0;
-  font-family: var(--font-mono);
-  font-size: 22px;
-  font-weight: 700;
-  letter-spacing: -0.5px;
-  color: var(--text);
-}
-
-.workbench-header-right {
-  display: flex;
-  align-items: center;
-  gap: 16px;
-  flex-wrap: wrap;
-  justify-content: flex-end;
 }
 
 .theme-picker {
@@ -100,64 +66,6 @@ body {
   gap: 12px;
   font-family: var(--font-mono);
   font-size: 12px;
-}
-
-.workbench-links a {
-  color: var(--muted);
-  text-decoration: none;
-}
-
-.workbench-links a:hover,
-.workbench-links a:focus-visible {
-  color: var(--accent);
-  text-decoration: underline;
-}
-
-.workbench-title span {
-  color: var(--accent);
-}
-
-.workbench-main {
-  display: grid;
-  grid-template-columns: 320px 1fr;
-  gap: 24px;
-  align-items: start;
-}
-
-@media (max-width: 720px) {
-  .workbench-main {
-    grid-template-columns: 1fr;
-  }
-}
-
-.workbench-sidebar {
-  display: flex;
-  flex-direction: column;
-  gap: 16px;
-}
-
-.workbench-controls {
-  display: flex;
-  flex-direction: column;
-  gap: 12px;
-}
-
-/* ── Panel Styling ── */
-.panel {
-  background: var(--panel);
-  border: 1px solid var(--line);
-  border-radius: var(--r);
-  padding: 12px;
-}
-
-.panel-label {
-  font-family: var(--font-mono);
-  font-size: 10px;
-  font-weight: 600;
-  text-transform: uppercase;
-  letter-spacing: 1.5px;
-  color: var(--muted);
-  margin-bottom: 8px;
 }
 
 /* ── Pico Board Visual (SVG-based) ── */
@@ -269,35 +177,6 @@ body {
 
 }
 
-/* ── Styled Buttons ── */
-.btn {
-  font-family: var(--font-mono);
-  font-size: 12px;
-  font-weight: 600;
-  padding: 6px 14px;
-  border: 1px solid var(--line-strong);
-  border-radius: var(--r);
-  background: var(--panel);
-  color: var(--text);
-  cursor: pointer;
-  transition: all 0.15s ease;
-  letter-spacing: 0.3px;
-}
-
-.btn:where(:hover:not(:disabled, [aria-disabled="true"])) {
-  background: var(--ctl-hover);
-  border-color: var(--muted);
-}
-
-.btn:active:not(:disabled):not([aria-disabled="true"]) {
-  transform: scale(0.97);
-}
-
-.btn:disabled, .btn[aria-disabled="true"] {
-
-  cursor: not-allowed;
-}
-
 /* ── Speed Select ── */
 .speed-select {
   font-family: var(--font-mono);
@@ -310,114 +189,6 @@ body {
   cursor: pointer;
 }
 
-
-/* ── Status Bar ── */
-.status-bar {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  padding: 6px 12px;
-  background: var(--sub);
-  border: 1px solid var(--line);
-  border-radius: var(--r);
-  font-family: var(--font-mono);
-  font-size: 11px;
-}
-
-/* ── UART Terminal ── */
-.uart-container {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-}
-
-.uart-label {
-  font-family: var(--font-mono);
-  font-size: 10px;
-  font-weight: 600;
-  text-transform: uppercase;
-  letter-spacing: 1.5px;
-  color: var(--muted);
-}
-
-.warning-banner {
-  font-family: var(--font-mono);
-  font-size: 12px;
-  color: var(--drive);
-  background: var(--panel);
-  border: 1px solid var(--line);
-  border-radius: var(--r);
-  padding: 6px 10px;
-  display: flex;
-  align-items: center;
-  gap: 8px;
-}
-
-.warning-banner-text {
-  flex: 1;
-}
-
-.warning-banner-dismiss {
-  background: transparent;
-  border: none;
-  color: inherit;
-  font-family: inherit;
-  font-size: 16px;
-  line-height: 1;
-  cursor: pointer;
-  padding: 0 4px;
-
-}
-
-.warning-banner-dismiss:hover {
-  opacity: 1;
-}
-
-.uart-terminal {
-  width: 100%;
-  height: 200px;
-  font-family: var(--font-mono);
-  font-size: 12px;
-  background: var(--term-bg);
-  color: var(--term-fg);
-  border: 1px solid var(--line-strong);
-  border-radius: var(--r);
-  padding: 10px;
-  resize: vertical;
-  display: block;
-  line-height: 1.5;
-}
-
-
-/* ── ELF Loader ── */
-.elf-loader {
-  text-align: center;
-  transition: border-color 0.2s, background-color 0.2s;
-  font-family: var(--font-mono);
-  font-size: 11px;
-  color: var(--muted);
-}
-
-.elf-loader:hover:not([data-disabled="true"]) {
-  background: var(--sub);
-}
-
-/* ── Tick Display ── */
-.tick-display {
-  font-family: var(--font-mono);
-  font-size: 11px;
-  color: var(--muted);
-  line-height: 1.5;
-}
-
-.tick-value {
-  color: var(--text);
-  font-weight: 500;
-}
-
-.tick-speed {
-  color: var(--muted);
-}
 
 /* ── LED Status Text ── */
 .led-status-text {
@@ -450,58 +221,6 @@ body {
   0%, 20% { content: '.'; }
   40% { content: '..'; }
   60%, 100% { content: '...'; }
-}
-
-/* ── UI-5: Debug Snapshot Drawer ── */
-.debug-drawer-toggle {
-  background: var(--panel);
-  color: var(--text);
-  border: 1px solid var(--line-strong);
-  border-radius: var(--r);
-  padding: 6px 12px;
-  font-family: var(--font-mono);
-  font-size: 12px;
-  cursor: pointer;
-}
-
-.debug-drawer-toggle:hover {
-  border-color: var(--accent);
-}
-
-/*
- * UI-5 follow-up: when the drawer is open, reflow the main workbench
- * grid so the right column (Controls / UART / RTT) is no longer
- * occluded by the fixed-position drawer. Mobile viewports (<=520px)
- * fall through to the modal-style fullscreen path below — that layout
- * is intentional and there's no room to reflow around it.
- */
-.workbench-main[data-drawer-open="true"] {
-  padding-right: min(520px, 100vw);
-}
-
-@media (max-width: 520px) {
-  /* Mobile: drawer covers the viewport as a modal, so skip the reflow
-     padding (the grid is already single-column below 720px). */
-  .workbench-main[data-drawer-open="true"] {
-    padding-right: 0;
-  }
-}
-
-.debug-drawer {
-  position: fixed;
-  top: 0;
-  right: 0;
-  bottom: 0;
-  width: min(520px, 100vw);
-  background: var(--sub);
-  border-left: 1px solid var(--line-strong);
-  box-shadow: var(--pop-shadow);
-  display: flex;
-  flex-direction: column;
-  z-index: 40;
-  font-family: var(--font-mono);
-  font-size: 12px;
-  color: var(--text);
 }
 
 .debug-drawer-header {
@@ -615,37 +334,6 @@ body {
   padding-bottom: 8px;
 }
 
-/* Firmware loading and page-wide drop target. */
-.elf-panel-title {
-  margin: 0 0 10px;
-  color: var(--text);
-  font-size: 15px;
-  font-weight: 600;
-}
-
-.elf-loader {
-  text-align: left;
-  color: var(--muted);
-  font-size: 12px;
-}
-
-.elf-empty h2 {
-  margin: 0 0 6px;
-  color: var(--text);
-  font-size: 15px;
-}
-
-.elf-empty p,
-.elf-hint {
-  margin: 0 0 12px;
-  line-height: 1.5;
-}
-
-.elf-hint {
-  margin: 8px 0 0;
-  color: var(--drive);
-}
-
 .elf-actions {
   display: flex;
   gap: 8px;
@@ -654,12 +342,6 @@ body {
 
 .elf-file-input {
   display: none;
-}
-
-.elf-file-name {
-  margin: 0 0 10px;
-  overflow-wrap: anywhere;
-  color: var(--text);
 }
 
 .elf-error {
@@ -715,17 +397,6 @@ body {
   pointer-events: none;
 }
 
-.elf-loader .btn:focus-visible {
-  outline: 3px solid var(--accent);
-  outline-offset: 3px;
-}
-
-.control-hint {
-  margin: 0;
-  color: var(--muted);
-  font-size: 12px;
-}
-
 .status-load-failed {
   color: var(--halt);
 }
@@ -739,50 +410,6 @@ body {
   color: var(--drive);
 }
 
-@media (prefers-reduced-motion: reduce) {
-  .elf-spinner {
-    animation: none;
-  }
-
-  .elf-loader,
-  .elf-loader .btn {
-    transition: none;
-  }
-}
-
-/* One instrument strip above the board and output area. */
-.workbench { max-width: 1200px; gap: 14px; }
-.workbench-title { font-size: 20px; }
-.workbench-toolbar {
-  position: relative;
-  margin-bottom: 44px;
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 10px 12px;
-  padding: 12px;
-  background: var(--sub);
-  border: 1px solid var(--line-strong);
-  border-radius: var(--r);
-  font-size: 14px;
-}
-.toolbar-field { order: 1; display: flex; align-items: center; gap: 8px; white-space: nowrap; }
-.toolbar-divider { width: 1px; height: 28px; background: var(--line-strong); }
-.toolbar-divider:first-of-type { order: 2; }
-.firmware-label { order: 3; }
-.elf-loader-compact { display: contents; }
-.elf-loader-compact .elf-file-name { order: 4; margin: 0; max-width: 180px; font-size: 12px; }
-.elf-loader-compact .elf-actions { order: 5; }
-.elf-loader-compact .elf-sample-picker { order: 6; }
-.elf-loader-compact .elf-hint,
-.elf-loader-compact .elf-drop-message { position: absolute; top: calc(100% + 44px); left: 0; margin: 0; font-size: 12px; }
-.elf-loader-compact .elf-loading,
-.elf-loader-compact .elf-error { order: 4; margin: 0; }
-.toolbar-divider:nth-of-type(2) { order: 7; }
-.controls-strip { display: contents; }
-.control-buttons { order: 8; display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
-.control-buttons label { display: flex; align-items: center; gap: 6px; white-space: nowrap; }
-.emulator-state { order: 9; display: inline-flex; align-items: center; gap: 8px; margin-left: auto; font-family: var(--font-mono); font-size: 14px; font-weight: 600; }
 .state-led { width: 12px; height: 12px; border-radius: 50%; border: 2px solid currentColor; flex: none; }
 .status-no-firmware .state-led { color: var(--muted); }
 .status-ready .state-led { color: var(--run); }
@@ -793,176 +420,25 @@ body {
 .status-loading .state-led { color: var(--drive); animation: led-pulse 1s ease-in-out infinite; }
 .status-halted, .status-load-failed { color: var(--halt); }
 .status-halted .state-led, .status-load-failed .state-led { background: var(--halt); color: var(--halt); }
-@keyframes led-pulse { 50% { opacity: .3; } }
-.tick-display { position: absolute; top: calc(100% + 8px); left: 0; font-size: 12px; }
-.debug-drawer-toggle { position: absolute; top: calc(100% + 4px); right: 0; }
-.control-hint { position: absolute; top: calc(100% + 44px); left: 0; margin: 0; color: var(--drive); }
-.workbench-toolbar:has(.control-hint, .elf-hint, .elf-drop-message) { margin-bottom: 68px; }
-.workbench-main { grid-template-columns: clamp(340px, 37vw, 440px) minmax(0, 1fr); }
-.workbench-controls { min-width: 0; }
-.firmware-empty { min-height: 220px; padding: 24px; background: var(--panel); border: 1px solid var(--line); border-radius: var(--r); }
-.firmware-empty h2 { margin: 0 0 8px; font-size: 20px; }
-.firmware-empty p { margin: 0 0 16px; color: var(--muted); line-height: 1.5; }
 .elf-samples { display: flex; flex-direction: column; gap: 8px; }
-.elf-sample { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
-.elf-sample span { color: var(--muted); font-size: 12px; }
-.btn, .speed-select { background: var(--ctl-bg); font-size: 12px; min-height: var(--ctl); }
-.pico-label-toggle { font-size: 12px; opacity: 1; }
-.board-badge, .led-status-text, .panel-label, .uart-label, .tick-display,
-.debug-drawer-meta, .debug-drawer-tab, .debug-drawer-table,
-.elf-loader, .speed-select { font-size: max(12px, 1em); }
-.panel-label, .uart-label, .led-status-text { text-transform: none; letter-spacing: normal; color: var(--muted); }
-.elf-loader { color: var(--muted); }
-.elf-hint, .elf-drop-message { color: var(--drive); }
-.elf-error { color: var(--halt); background: var(--panel); }
-.warning-banner { color: var(--text); background: var(--sub); }
-.output-heading { margin: 0 0 8px; font: 600 18px var(--font-ui); color: var(--text); }
-.uart-pane { margin-bottom: 8px; }
-.uart-output, .uart-rx-text, .uart-rx-ending { color-scheme: dark; }
-.uart-output {
-  width: 100%;
-  font-family: var(--font-mono);
-  font-size: 13px;
-  background: var(--term-bg);
-  color: var(--term-fg);
-  border: 1px solid var(--line-strong);
-  border-radius: var(--r);
-  padding: 8px;
-  resize: vertical;
-  display: block;
-  margin-top: 4px;
-}
-.uart-disclosure { display: flex; align-items: center; gap: 10px; width: 100%; padding: 7px 9px; border: 1px solid var(--line-strong); border-radius: var(--r); background: var(--panel); color: var(--text); text-align: left; cursor: pointer; }
 .uart-disclosure .uart-label { font-family: var(--font-ui); font-weight: 600; }
 .uart-empty, .rtt-capability { color: var(--muted); font: 12px var(--font-ui); }
 .uart-unread { margin-left: auto; color: var(--text); font: 600 12px var(--font-ui); }
-.uart-send-field { flex: 1; display: flex; flex-direction: column; gap: 3px; color: var(--muted); font: 12px var(--font-ui); }
-.rtt-capability { margin: 4px 0 10px; }
 .notice { display: flex; align-items: center; gap: 10px; border: 1px solid var(--line-strong); border-radius: var(--r); padding: 8px 10px; font: 12px var(--font-ui); }
 .notice span { flex: 1; }
 .notice button { border: 0; background: transparent; color: inherit; text-decoration: underline; cursor: pointer; }
 .notice-error { color: var(--halt); background: var(--panel); }
 .notice-info { color: var(--text); background: var(--sub); }
-.elf-drop-overlay { border-color: var(--accent); color: var(--text); }
-:where(button, select, input, textarea, a, [tabindex]):focus-visible {
-  outline: 3px solid var(--accent);
-  outline-offset: 3px;
-}
-.speed-select:focus-visible, .uart-terminal:focus-visible { outline: 3px solid var(--accent); outline-offset: 3px; }
-.debug-drawer-close { min-width: 44px; min-height: 44px; }
-@media (max-width: 899px) {
-  .toolbar-divider { display: none; }
-  .debug-drawer { width: 100vw; }
-  .workbench-main[data-drawer-open="true"] { padding-right: 0; }
-}
-@media (max-width: 719px) {
-  .workbench { padding: 16px; }
-  .workbench-toolbar { margin-bottom: 0; }
-  .tick-display, .debug-drawer-toggle, .control-hint,
-  .elf-loader-compact .elf-hint, .elf-loader-compact .elf-drop-message { position: static; }
-  .tick-display { order: 10; flex: 1 1 auto; }
-  .debug-drawer-toggle { order: 11; margin-left: auto; }
-  .control-hint, .elf-loader-compact .elf-hint,
-  .elf-loader-compact .elf-drop-message { order: 12; flex-basis: 100%; }
-  .workbench-toolbar:has(.control-hint, .elf-hint, .elf-drop-message) { margin-bottom: 0; }
-  .workbench-main { display: flex; flex-direction: column; gap: 16px; }
-  .workbench-controls { display: contents; }
-  .firmware-empty { width: 100%; min-height: 0; }
-  .workbench-sidebar { width: 100%; }
-  .uart-container { width: 100%; min-width: 0; }
-  .pico-board-container { width: min(100%, 400px); margin-inline: auto; }
-  .workbench-toolbar { gap: 8px; }
-  .workbench-toolbar .btn, .workbench-toolbar select { min-height: 44px; min-width: 44px; }
-  .pico-label-toggle, .uart-container button, .uart-container select, .uart-container input { min-height: 44px; }
-  .emulator-state { margin-left: 0; }
-  .debug-drawer-tab { min-height: 44px; }
-}
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation: none !important; transition: none !important; scroll-behavior: auto !important; }
 }
-
-/* The instrument strip has fixed setup and run rows at every width. */
-.workbench-toolbar {
-  box-shadow: var(--shadow);
-  display: grid;
-  grid-template-areas: "setup" "run" "hint";
-  grid-template-columns: minmax(0, 1fr);
-  gap: 0;
-  margin-bottom: 0;
-  padding: 0 16px;
-}
-.toolbar-setup, .toolbar-run {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 12px 20px;
-  padding: 12px 0;
-}
-.toolbar-setup { grid-area: setup; position: relative; }
-.toolbar-run { grid-area: run; border-top: 1px solid var(--line-strong); }
-.toolbar-field { grid-area: board; order: initial; }
-/* Both rows wrap by these widths, so a long file name or tick count cannot move the controls. */
-.firmware-field {
-  grid-area: firmware;
-  flex: 1 1 440px;
-  display: grid;
-  grid-template-areas: "label choose sample" "name choose sample" "error error error" "message message message";
-  grid-template-columns: minmax(64px, 150px) auto minmax(240px, 1fr);
-  align-items: center;
-  column-gap: 10px;
-}
-.firmware-label { grid-area: label; order: initial; }
-/* Its notice hangs from the whole row: the buttons may sit at either end. */
-.state-controls { grid-area: saved; display: flex; align-items: center; gap: 8px; }
-.state-controls .notice { position: absolute; z-index: 10; right: 0; top: 100%; min-width: 280px; max-width: min(420px, 90vw); box-shadow: var(--pop-shadow); }
-.elf-loader-compact .elf-file-name, .elf-loader-compact .elf-loading { grid-area: name; order: initial; margin: 0; min-width: 0; font-family: var(--font-mono); font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.elf-loader-compact .elf-error { grid-area: error; order: initial; margin-top: 8px; }
-.elf-loader-compact .elf-actions { grid-area: choose; order: initial; white-space: nowrap; }
-.elf-loader-compact .elf-sample-picker { grid-area: sample; order: initial; }
 .elf-sample-picker { display: flex; align-items: center; gap: 6px; min-width: 0; }
 .elf-sample-picker label { flex: 0 1 auto; min-width: 0; }
 .elf-sample-picker select { width: 100%; }
 .elf-sample-picker .btn { white-space: nowrap; }
-.elf-loader-compact .elf-hint, .elf-loader-compact .elf-drop-message { grid-area: message; position: static; }
-.emulator-state { grid-area: state; order: initial; margin: 0; white-space: nowrap; font-family: var(--font-ui); font-size: 14px; font-weight: 600; }
-.controls-strip { display: contents; }
-.share-control {
-  grid-area: share;
-  margin-left: auto;
-  position: relative;
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  justify-content: flex-end;
-  gap: 10px;
-}
-.share-control label { display: inline-flex; align-items: center; gap: 4px; }
-.share-control .notice {
-  position: absolute;
-  z-index: 10;
-  right: 0;
-  top: 100%;
-  min-width: 280px;
-  max-width: min(420px, 90vw);
-  box-shadow: var(--pop-shadow);
-}
-.share-control input[aria-label="Share link"] {
-  width: 100%;
-  color: inherit;
-  background: transparent;
-  border: 1px solid var(--line-strong);
-}
-.control-buttons { grid-area: buttons; order: initial; display: flex; flex-wrap: nowrap; gap: 8px; }
-.speed-field { grid-area: speed; display: flex; align-items: center; gap: 8px; white-space: nowrap; }
-.tick-display { grid-area: readout; flex: 1 1 260px; position: static; font-family: var(--font-ui); font-size: 12px; color: var(--muted); }
 .tick-value { color: var(--muted); font-family: var(--font-mono); }
 .tick-count { margin-right: 12px; }
 .tick-count, .tick-speed { display: inline-block; white-space: nowrap; }
-.debug-drawer-toggle { grid-area: debug; position: static; margin: 0; }
-.toolbar-hint { grid-area: hint; margin: 0; padding: 0 0 12px; color: var(--drive); font-family: var(--font-ui); font-size: 12px; }
-.workbench-toolbar:has(.control-hint, .elf-hint, .elf-drop-message) { margin-bottom: 0; }
-.toolbar-divider { display: none; }
-
 .btn { font-family: var(--font-ui); font-size: 14px; font-weight: 600; letter-spacing: 0; min-height: var(--ctl); }
 .btn:disabled, .btn[aria-disabled="true"] {
   opacity: 1;
@@ -982,63 +458,12 @@ body {
   border-color: var(--hold-edge);
 }
 .speed-select { font-family: var(--font-ui); font-size: 14px; min-height: var(--ctl); }
-.elf-loader, .elf-hint, .elf-drop-message, .control-hint, .warning-banner,
-.panel-label, .uart-label, .led-status-text, .board-badge, .loading-screen,
-.debug-drawer-toggle, .workbench-links, .debug-drawer, .debug-drawer-tab { font-family: var(--font-ui); }
-.elf-file-name, .uart-terminal, .xiao-led-status, .debug-drawer-table td { font-family: var(--font-mono); }
-.firmware-empty { min-height: 0; padding: 24px; }
-.firmware-empty h2 { font-family: var(--font-ui); }
-.elf-choose-primary { margin: 0 0 24px; padding-inline: 20px; }
 .elf-samples { width: 100%; }
 .elf-sample-row { width: 100%; min-height: 64px; padding: 12px 14px; display: flex; flex-direction: column; align-items: flex-start; gap: 4px; text-align: left; background: var(--sub); border: 1px solid var(--line-strong); border-radius: var(--r); color: var(--text); font-family: var(--font-ui); cursor: pointer; }
 .elf-sample-row:hover:not(:disabled) { background: var(--ctl-hover); border-color: var(--muted); }
 .elf-sample-title { font-size: 14px; font-weight: 600; }
 .elf-sample-description { font-size: 13px; line-height: 1.4; color: var(--muted); }
 .visually-hidden { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; border: 0; }
-
-@media (max-width: 719px) {
-  .workbench-toolbar {
-    grid-template-areas:
-      "state state" "readout readout" "board board"
-      "firmware firmware" "saved saved" "buttons buttons" "speed debug"
-      "share share" "hint hint";
-    grid-template-columns: minmax(0, 1fr) auto;
-    gap: 10px 12px;
-    padding: 16px 12px;
-  }
-  .toolbar-setup, .toolbar-run { display: contents; }
-  .share-control { min-width: 0; flex-wrap: wrap; }
-  .state-controls { min-width: 0; flex-wrap: wrap; }
-  .state-controls .notice { position: static; width: 100%; min-width: 0; max-width: none; box-shadow: none; overflow-wrap: anywhere; }
-  .share-control .notice { position: static; width: 100%; min-width: 0; max-width: none; box-shadow: none; overflow-wrap: anywhere; }
-  .emulator-state { grid-area: state; }
-  .tick-display { grid-area: readout; margin: 0 0 4px; white-space: normal; }
-  .toolbar-field { grid-area: board; width: 100%; display: grid; grid-template-columns: auto minmax(0, 1fr); }
-  .toolbar-field select { width: 100%; min-width: 0; }
-  .firmware-field {
-    grid-area: firmware;
-    display: grid;
-    grid-template-areas: "label label" "name name" "choose choose" "sample sample" "message message";
-    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
-    gap: 6px 8px;
-  }
-  .firmware-label { grid-area: label; }
-  .elf-loader-compact { display: contents; }
-  .elf-loader-compact .elf-file-name, .elf-loader-compact .elf-loading, .elf-loader-compact .elf-error { grid-area: name; max-width: none; }
-  .elf-loader-compact .elf-actions { grid-area: choose; }
-  .elf-loader-compact .elf-actions .btn { width: 100%; }
-  .elf-loader-compact .elf-sample-picker { grid-area: sample; display: flex; min-width: 0; }
-  .elf-loader-compact .elf-sample-picker select { width: 100%; font-size: 14px; }
-  .control-buttons { grid-area: buttons; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
-  .control-buttons .btn { width: 100%; }
-  .speed-field { grid-area: speed; min-width: 0; }
-  .speed-field select { min-width: 0; width: 100%; }
-  .debug-drawer-toggle { grid-area: debug; }
-  .toolbar-hint { padding: 2px 0 0; }
-  .workbench-toolbar .btn, .workbench-toolbar select, .elf-choose-primary, .elf-sample-row { min-height: 44px; }
-  .firmware-empty { width: 100%; }
-}
-
 /* The terminal controls share the workbench palette. */
 .uart-rx-row { display: flex; gap: 6px; align-items: center; margin-top: 4px; }
 .uart-rx-text, .uart-rx-ending, .uart-rx-send {
@@ -1062,9 +487,6 @@ body {
   padding: 6px 12px;
   cursor: pointer;
 }
-.workbench-controls { display: contents; }
-.workbench-sidebar { grid-column: 1; grid-row: 1 / span 4; }
-.workbench-controls > :not(.workbench-sidebar) { grid-column: 2; }
 .scenario-panel { min-width: 0; background: var(--sub); border: 1px solid var(--line-strong); border-radius: var(--r); color: var(--text); }
 .scenario-toggle { width: 100%; padding: 10px 12px; text-align: left; background: transparent; border: 0; color: var(--text); font: 600 14px var(--font-ui); cursor: pointer; }
 .scenario-toggle span { float: right; }
@@ -1081,14 +503,6 @@ body {
 .scenario-result p { margin: 4px 0; }
 .scenario-report, .scenario-result pre { max-width: 100%; overflow-x: auto; white-space: pre-wrap; overflow-wrap: anywhere; color: var(--text); font: 12px/1.5 var(--font-mono); }
 .scenario-site { background: transparent; border: 0; padding: 0; color: var(--accent); font: inherit; text-decoration: underline; cursor: pointer; }
-@media (max-width: 720px) {
-  .workbench-sidebar,
-  .workbench-controls > :not(.workbench-sidebar) {
-    grid-column: auto;
-    grid-row: auto;
-  }
-  .elf-sample-picker label { min-width: 0; flex: 1; }
-}
 .pico-board-labels [role="button"] {
   pointer-events: all;
   cursor: pointer;

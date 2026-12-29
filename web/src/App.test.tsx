@@ -158,9 +158,15 @@ beforeEach(() => {
   history.replaceState(null, "", "/");
 });
 
+function openFirmware() {
+  // jsdom lacks the native Popover API.
+  document.getElementById("firmware-menu")!.removeAttribute("popover");
+}
+
 describe("workbench focus and terminal state", () => {
   it("does not focus Run after a cancelled empty-state chooser and toolbar load", () => {
     const { rerender } = render(<App />);
+    openFirmware();
     fireEvent.click(screen.getByRole("button", { name: "Choose ELF file" }));
     const sample = screen.getByRole("combobox", { name: "Try a sample" });
     fireEvent.change(sample, { target: { value: "blink" } });
@@ -178,6 +184,7 @@ describe("workbench focus and terminal state", () => {
 
   it("focuses Run when an empty-state sample finishes loading", () => {
     const { rerender } = render(<App />);
+    openFirmware();
     fireEvent.click(screen.getByRole("button", { name: "Blink: Toggles LED" }));
     hookState.uiState = "loading";
     rerender(<App />);
@@ -228,6 +235,7 @@ describe("workbench focus and terminal state", () => {
   it("offers a quiet retry when the sample manifest cannot load", () => {
     hookState.samplesError = true;
     render(<App />);
+    openFirmware();
     const note = screen.getByText(/Samples could not be loaded/);
     expect(note).not.toHaveAttribute("role", "alert");
     fireEvent.click(screen.getByRole("button", { name: "Retry" }));
@@ -235,6 +243,7 @@ describe("workbench focus and terminal state", () => {
   });
   it("focuses Try again after an empty-state load fails", () => {
     const { rerender } = render(<App />);
+    openFirmware();
     fireEvent.click(screen.getByRole("button", { name: "Blink: Toggles LED" }));
     hookState.uiState = "loading";
     rerender(<App />);
@@ -425,6 +434,7 @@ describe("App board routing", () => {
 describe("workbench setup", () => {
   it("disables empty-state samples while a file read is pending", () => {
     render(<App />);
+    openFirmware();
     const file = new File(["elf"], "pending.elf");
     vi.spyOn(file, "arrayBuffer").mockReturnValue(new Promise(() => {}));
     fireEvent.change(screen.getByLabelText("Firmware file"), {
@@ -437,6 +447,7 @@ describe("workbench setup", () => {
   });
   it("keeps a primary file action and full-row samples in the empty state", () => {
     render(<App />);
+    openFirmware();
     const empty = screen.getByRole("region", { name: "Load firmware to start" });
     expect(empty.querySelector(".elf-choose-primary")).toHaveTextContent("Choose ELF file");
     expect(screen.getByRole("group", { name: "Emulator controls" })).toHaveTextContent("Open ELF…");
@@ -649,6 +660,7 @@ describe("App source and license links", () => {
   // MPL-2.0 requires telling them where the source is.
   it("links to the source repository", () => {
     render(<App />);
+    document.querySelector("dialog")!.open = true;
     expect(
       screen.getByRole("link", { name: "Source" }).getAttribute("href"),
     ).toBe("https://github.com/sksat/mimop");
@@ -661,6 +673,7 @@ describe("App source and license links", () => {
     vi.stubEnv("VITE_THIRD_PARTY_LICENSES", "1");
     try {
       render(<App />);
+      document.querySelector("dialog")!.open = true;
       expect(
         screen.getByRole("link", { name: "Licenses" }).getAttribute("href"),
       ).toBe(`${import.meta.env.BASE_URL}THIRD-PARTY-LICENSES.txt`);
@@ -673,6 +686,7 @@ describe("App source and license links", () => {
     vi.stubEnv("VITE_THIRD_PARTY_LICENSES", "");
     try {
       render(<App />);
+      document.querySelector("dialog")!.open = true;
       expect(screen.queryByRole("link", { name: "Licenses" })).toBeNull();
     } finally {
       vi.unstubAllEnvs();
@@ -702,6 +716,7 @@ describe("incoming share links", () => {
     render(<App />);
     await waitFor(() => expect(screen.getByRole("alert")).toHaveTextContent(/Unknown board/));
     expect(screen.getByRole("combobox", { name: "Board" })).toHaveValue("arduino-uno");
+    openFirmware();
     expect(screen.getByText("Load firmware to start")).toBeVisible();
     expect(location.hash).toBe("");
     expect(screen.getByRole("alert")).toHaveTextContent("Could not open the shared link:");
