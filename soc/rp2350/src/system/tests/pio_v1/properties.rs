@@ -111,3 +111,41 @@ proptest! {
         }
     }
 }
+
+#[test]
+fn linked_batch_matches_partitioned_runs() {
+    use proptest::test_runner::{Config, TestRunner};
+    use std::cell::Cell;
+
+    let batched = Cell::new(0);
+    let cases = (
+        any::<[[u8; 6]; 3]>(),
+        any::<[bool; 3]>(),
+        prop::array::uniform3(1u16..=5),
+        any::<bool>(),
+        any::<bool>(),
+        prop::array::uniform12(1u64..384),
+    );
+    TestRunner::new(Config::with_cases(24))
+        .run(&cases, |(programs, bases, div, dual, rx, mut cuts)| {
+            cuts.sort_unstable();
+            for irq in [false, true] {
+                let make = || traffic(programs, bases, div, dual, irq, rx);
+                let mut batch = make();
+                let mut reference = make();
+                for end in cuts.into_iter().chain([384]) {
+                    while reference.current_tick().0 < end {
+                        assert!(reference.step_one());
+                    }
+                    batch.run_until(Tick(end));
+                    compare_linked(&mut batch, &mut reference);
+                }
+                if !irq {
+                    batched.set(batched.get() + batch.batched_ticks());
+                }
+            }
+            Ok(())
+        })
+        .unwrap();
+    assert!(batched.get() > 0);
+}
