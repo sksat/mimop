@@ -444,7 +444,7 @@ expect = [
 name = "drivers.flash.common"
 boards = ["nucleo-h743zi2", "nucleo-h753zi"]
 app = "tests/drivers/flash/common"
-overlay_on.nucleo-h743zi2 = "h743_flash.overlay"
+overlay_on.nucleo-h743zi2 = "h743_flash_common.overlay"
 seconds = 20.0
 ztest = true
 # Internal flash has neither a packet limit nor a supply GPIO.

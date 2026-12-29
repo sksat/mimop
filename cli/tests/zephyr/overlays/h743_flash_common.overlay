@@ -1,0 +1,10 @@
+/* Keep the common tests in bank 1 and copy across the bank boundary. */
+&flash0 {
+	partitions {
+		storage_partition: partition@e0000 {
+			compatible = "zephyr,mapped-partition";
+			label = "storage";
+			reg = <0x000e0000 DT_SIZE_K(256)>;
+		};
+	};
+};
