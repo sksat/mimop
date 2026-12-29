@@ -2319,6 +2319,12 @@ fn chain_deadline(p: &Peripherals, end: u64, next_pio: u64, dma: u64) -> u64 {
         .min(p.pio2.next_non_delay_or_max())
 }
 
+/// Outlined so that lap validation keeps its address checks inline.
+#[inline(never)]
+fn peek_poll_word(block: &PioBlock, offset: u32) -> Option<u32> {
+    block.poll_peek(offset)
+}
+
 /// Value of a naturally aligned CPU read of `width` bytes at `address` when
 /// it is a pollable PIO register (any alias window), else `None`. Mirrors
 /// `SystemBus::read8/16/32` -> `route_read32`.
@@ -2334,7 +2340,7 @@ fn pio_poll_value(periph: &Peripherals, address: u32, width: u32) -> Option<u32>
         1 => &periph.pio1,
         _ => &periph.pio2,
     };
-    let word = block.poll_peek(offset)?;
+    let word = peek_poll_word(block, offset)?;
     match width {
         4 => Some(word),
         2 => Some((word >> (((address >> 1) & 1) * 16)) & 0xFFFF),
@@ -2635,51 +2641,6 @@ fn prove_poll_lap(
         }
     }
     None
-}
-
-/// Use one pad snapshot for all due PIO blocks, then settle GPIO.
-#[inline(always)]
-fn step_due_pio_and_settle_gpio_with(
-    periph: &mut Peripherals,
-    resolved_gpio: &mut GpioState,
-    resolved_gpio_hi: &mut GpioState,
-    profile: &mut ProfileCounters,
-    gpio_dirty: &mut bool,
-    tick: Tick,
-) {
-    let pio0_due = periph.pio0.is_due(tick);
-    let pio1_due = periph.pio1.is_due(tick);
-    let pio2_due = periph.pio2.is_due(tick);
-    if pio0_due || pio1_due || pio2_due {
-        // 入力 snapshot は実際に step する PIO が一つでも在るときだけ作る。
-        // idle 時 (どの SM も未起動) は is_due 三つで抜ける。
-        //
-        // 同 step_one 内で CPU か DMA が SIO GPIO_OUT/OE や IO_BANK0
-        // FUNCSEL を書いていると gpio_dirty が立ったまま resolved_gpio
-        // が古いので、ここで先に解決してから snapshot を取る (CPU/DMA の
-        // 書き込みが PIO で 1 tick 遅れないようにする)。PIO が due でない
-        // tick の変更は末尾の resolve に拾われる。
-        if *gpio_dirty {
-            resolve_gpio_with(periph, resolved_gpio, resolved_gpio_hi, profile);
-            *gpio_dirty = false;
-        }
-        periph.step_pio(
-            tick,
-            resolved_gpio,
-            resolved_gpio_hi,
-            periph.relocated(),
-            false,
-        );
-        *gpio_dirty = true;
-    }
-    if *gpio_dirty {
-        #[cfg(feature = "profile")]
-        if pio0_due || pio1_due || pio2_due {
-            profile.lazy_pwm_pio_post_resolve();
-        }
-        resolve_gpio_with(periph, resolved_gpio, resolved_gpio_hi, profile);
-        *gpio_dirty = false;
-    }
 }
 
 impl Rp2350System {
@@ -3806,14 +3767,47 @@ impl Rp2350System {
     /// Called after HSTX in the full settle path and after tick advance in batches.
     #[inline(always)]
     fn step_due_pio_and_settle_gpio(&mut self) {
-        step_due_pio_and_settle_gpio_with(
-            &mut self.periph,
+        let tick = self.current_tick;
+        if self.periph.pio0.is_due(tick)
+            || self.periph.pio1.is_due(tick)
+            || self.periph.pio2.is_due(tick)
+        {
+            self.step_pio_from_settled_pads();
+        }
+        if self.gpio_dirty {
+            self.resolve_dirty_gpio();
+        }
+    }
+
+    #[inline(always)]
+    fn resolve_dirty_gpio(&mut self) {
+        resolve_gpio_with(
+            &self.periph,
             &mut self.resolved_gpio,
             &mut self.resolved_gpio_hi,
             &mut self.profile,
-            &mut self.gpio_dirty,
-            self.current_tick,
         );
+        self.gpio_dirty = false;
+    }
+
+    /// A CPU or DMA pad write earlier in this tick must reach the PIO inputs now,
+    /// so it is resolved before the snapshot that all three blocks share.
+    #[inline(never)]
+    fn step_pio_from_settled_pads(&mut self) {
+        if self.gpio_dirty {
+            self.resolve_dirty_gpio();
+        }
+        let relocated = self.periph.relocated();
+        self.periph.step_pio(
+            self.current_tick,
+            &self.resolved_gpio,
+            &self.resolved_gpio_hi,
+            relocated,
+            false,
+        );
+        self.gpio_dirty = true;
+        #[cfg(feature = "profile")]
+        self.profile.lazy_pwm_pio_post_resolve();
     }
 
     fn observe_pwm_b_pins(&mut self) {
@@ -6272,19 +6266,19 @@ impl Rp2350System {
         if self.dma.ints0() | self.dma.ints1() | self.dma.ints2() | self.dma.ints3() != 0 {
             return None;
         }
-        let next_pio = pio_next_due(&self.periph);
         // Active DMA runs in the inline-PIO loops (see `quiet_tick_tail`).
         let inline_dma = self.dma.has_active_channels();
-        let routed = self.periph.pio_irq_enabled();
-        if routed {
+        let next_pio = pio_next_due(&self.periph);
+        let mut inline_pio = inline_dma || next_pio != u64::MAX;
+        // Every window, including sleeping and dual-core runs, ends before
+        // a routed PIO step. DMA can still escape on a FIFO access.
+        if self.periph.pio_irq_enabled() {
             if self.periph.pio_irq_lines() != 0 {
                 return None;
             }
             due = due.min(next_pio);
+            inline_pio = inline_dma;
         }
-        // Every window, including sleeping and dual-core runs, ends before
-        // a routed PIO step. DMA can still escape on a FIFO access.
-        let inline_pio = inline_dma || (!routed && next_pio != u64::MAX);
         due = due
             .min(self.periph.uart0.next_wire_due())
             .min(self.periph.uart1.next_wire_due());

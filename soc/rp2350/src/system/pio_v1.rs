@@ -3,28 +3,48 @@ use mimop_rp_common::pio::link;
 
 pub(super) const PUTGET: std::ops::Range<u32> = 0x128..0x168;
 
+/// Properties of the three blocks that change only on register writes, resets
+/// and restores, kept together so that an unused PIO costs one test.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
-pub(super) struct PioConfig {
-    relocated: bool,
-    irq_enabled: bool,
+pub(super) struct PioConfig(u8);
+
+impl PioConfig {
+    const RELOCATED: u8 = 1;
+    const IRQ_ENABLED: u8 = 2;
 }
 
 impl Peripherals {
     fn derive_pio_config(&self) -> PioConfig {
-        PioConfig {
-            relocated: self.blocks().iter().any(|b| b.gpiobase() != 0),
-            irq_enabled: self.blocks().iter().any(|b| b.has_irq_enabled()),
+        let mut flags = 0;
+        for b in self.blocks() {
+            if b.gpiobase() != 0 {
+                flags |= PioConfig::RELOCATED;
+            }
+            if b.has_irq_enabled() {
+                flags |= PioConfig::IRQ_ENABLED;
+            }
         }
+        PioConfig(flags)
     }
 
     pub(super) fn refresh_pio_config(&mut self) {
         self.pio_config = self.derive_pio_config();
     }
 
-    #[inline]
-    fn pio_config(&self) -> PioConfig {
+    #[inline(always)]
+    fn pio_config(&self, mask: u8) -> bool {
         debug_assert_eq!(self.pio_config, self.derive_pio_config());
-        self.pio_config
+        self.pio_config.0 & mask != 0
+    }
+
+    #[inline(always)]
+    pub(super) fn relocated(&self) -> bool {
+        self.pio_config(PioConfig::RELOCATED)
+    }
+
+    #[inline(always)]
+    pub(super) fn pio_irq_enabled(&self) -> bool {
+        self.pio_config(PioConfig::IRQ_ENABLED)
     }
 
     fn blocks(&self) -> [&PioBlock; 3] {
@@ -33,10 +53,6 @@ impl Peripherals {
     pub(super) fn pio_blocks_mut(&mut self) -> [&mut PioBlock; 3] {
         [&mut self.pio0, &mut self.pio1, &mut self.pio2]
     }
-    pub(super) fn relocated(&self) -> bool {
-        self.pio_config().relocated
-    }
-
     #[cold]
     pub(super) fn sample_forced_pins(&mut self, index: usize) {
         let pins = pad_levels(self);
@@ -58,7 +74,7 @@ impl Peripherals {
     }
 
     // DMA precedes PIO, so a rising DREQ wakes the next slot.
-    #[inline]
+    #[inline(always)]
     pub(super) fn step_pio(
         &mut self,
         tick: Tick,
@@ -100,11 +116,6 @@ impl QuietGpioResolve {
 }
 
 impl Peripherals {
-    #[inline]
-    pub(super) fn pio_irq_enabled(&self) -> bool {
-        self.pio_config().irq_enabled
-    }
-
     #[inline(never)]
     pub(super) fn pio_irq_lines(&self) -> u8 {
         use mimop_rp_common::pio::RP2350_PIO_MAP as MAP;
