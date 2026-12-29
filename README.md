@@ -5,10 +5,10 @@ English | [日本語](https://github.com/sksat/mimop/blob/main/README.ja.md)
 [![CI](https://github.com/sksat/mimop/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/sksat/mimop/actions/workflows/ci.yml)
 [![License: MPL-2.0](https://img.shields.io/badge/license-MPL--2.0-blue.svg)](https://github.com/sksat/mimop/blob/main/LICENSE)
 
-mimop is a microcontroller emulator. It runs the firmware image you would flash
-to a Raspberry Pi Pico, an Arduino UNO or an STM32 Nucleo, on the command line or
-in a browser. Besides the CPU, it emulates the chip's peripherals and the LEDs
-and buttons on the board.
+mimop (*mimic* + *operation*) is a microcontroller emulator that runs firmware for
+boards such as the Raspberry Pi Pico, Arduino UNO and STM32 Nucleo, on the command
+line or in a browser. Besides the CPU, it emulates the chip's peripherals and the
+LEDs and buttons on the board.
 
 - **Debugging.** Read UART output and debug logs (RTT, defmt), record pins as
   waveforms, or attach GDB or probe-rs.
@@ -19,8 +19,8 @@ and buttons on the board.
 - **Clear limits.** If firmware uses a feature that mimop does not emulate, the
   run stops and says which one.
 
-The name combines *mimic* and *operation*. The current version is 0.x: the
-command line and library APIs may change incompatibly.
+The current version is 0.x: the command line and library APIs may change
+incompatibly.
 
 ## Quick start
 

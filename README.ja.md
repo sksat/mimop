@@ -5,8 +5,7 @@
 [![CI](https://github.com/sksat/mimop/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/sksat/mimop/actions/workflows/ci.yml)
 [![License: MPL-2.0](https://img.shields.io/badge/license-MPL--2.0-blue.svg)](LICENSE)
 
-mimop はマイコンのエミュレータです。
-Raspberry Pi Pico、Arduino UNO、STM32 Nucleo などのファームウェアを、コマンドラインやブラウザで実行できます。
+mimop (*mimic* + *operation*) は、Raspberry Pi Pico、Arduino UNO、STM32 Nucleo などのファームウェアを、コマンドラインやブラウザで実行できるマイコンエミュレータです。
 CPU だけでなく、チップのペリフェラルと、ボード上の LED やボタンもエミュレートします。
 
 - **デバッグ**：UART の出力やデバッグログ (RTT、defmt) を読み、ピンの変化を波形として記録できます。GDB と probe-rs も接続できます。
@@ -14,7 +13,6 @@ CPU だけでなく、チップのペリフェラルと、ボード上の LED �
 - **外部との接続**：シリアル端末からの UART の入出力と、Ethernet フレームの送受信に対応しています。
 - **未対応の機能の明示**：ファームウェアが未対応の機能を使うと実行を停止し、その機能の名前を表示します。
 
-名前の由来は *mimic* + *operation* です。
 現在のバージョンは 0.x です。コマンドラインとライブラリの API には、互換性のない変更が入ることがあります。
 
 ## Quick start
