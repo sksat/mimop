@@ -3733,6 +3733,9 @@ impl Rp2350System {
         }
 
         self.irq_lines = [0; 2];
+        if self.periph.pio_irq_enabled() {
+            self.settle_pio_irqs();
+        }
         self.settle_timer_irqs();
         self.settle_sio_fifo_irqs();
         self.settle_uart_irqs();
@@ -6148,8 +6151,8 @@ impl Rp2350System {
     ///
     /// and globally: HSTX idle with no DMA / TIMER interrupt
     /// asserted, no GPIO re-resolve pending, and the tick is before the
-    /// next timer alarm and UART RX deadline. If PIO IRQ routing is added,
-    /// enabled PIO IRQs restore PIO deadlines as batch barriers.
+    /// next timer alarm and UART RX deadline. Any linked machine can
+    /// change a routed flag, even when its own interrupt masks are clear.
     ///
     /// The window's exclusive end is the earliest of:
     /// - `limit`;
@@ -6157,7 +6160,7 @@ impl Rp2350System {
     ///   (`next_due` reports whole microseconds);
     /// - each UART's next wire event (TX, RX or RX timeout);
     /// - each running core's SysTick `next_fire`;
-    /// - each routed PIO IRQ deadline, when routing exists.
+    /// - the earliest PIO step when any PIO interrupt is enabled or forced.
     ///
     /// There is deliberately no length cap: every other state that could
     /// change what a settle does either is one of those deadlines or ends
@@ -6173,11 +6176,6 @@ impl Rp2350System {
     /// falls asleep mid-window takes the O(1) all-asleep skip in
     /// `run_cpu_only_ticks`. Host input arrives only between `run_until`
     /// calls, so a long window cannot miss it.
-    ///
-    /// The PIO IRQ deadline bound above is currently dead:
-    /// `pio_irq_routing_possible()` is false, so no PIO deadline is applied
-    /// and there is no test for it. A test is needed when PIO IRQ routing
-    /// is implemented.
     ///
     /// Refusal conditions: a GPIO re-resolve is pending, an IRQ line is
     /// asserted, an enabled PWM B-pin DIVMODE slice is present, an RCP fault
@@ -6261,23 +6259,19 @@ impl Rp2350System {
         if self.dma.ints0() | self.dma.ints1() | self.dma.ints2() | self.dma.ints3() != 0 {
             return None;
         }
-        let pio_due = [
-            self.periph.pio0.next_due(),
-            self.periph.pio1.next_due(),
-            self.periph.pio2.next_due(),
-        ];
+        let next_pio = pio_next_due(&self.periph);
         // Active DMA runs in the inline-PIO loops (see `quiet_tick_tail`).
         let inline_dma = self.dma.has_active_channels();
-        let inline_pio = inline_dma || pio_due.iter().any(Option::is_some);
-        let pio_irq_routed = self.pio_irq_routing_possible()
-            && (self.periph.pio0.has_irq_enabled()
-                || self.periph.pio1.has_irq_enabled()
-                || self.periph.pio2.has_irq_enabled());
-        if pio_irq_routed {
-            for pio_tick in pio_due.into_iter().flatten() {
-                due = due.min(pio_tick.0);
+        let routed = self.periph.pio_irq_enabled();
+        if routed {
+            if self.periph.pio_irq_lines() != 0 {
+                return None;
             }
+            due = due.min(next_pio);
         }
+        // Every window, including sleeping and dual-core runs, ends before
+        // a routed PIO step. DMA can still escape on a FIFO access.
+        let inline_pio = inline_dma || (!routed && next_pio != u64::MAX);
         due = due
             .min(self.periph.uart0.next_wire_due())
             .min(self.periph.uart1.next_wire_due());
@@ -6313,14 +6307,6 @@ impl Rp2350System {
                 && (core_busy(1, &self.nvic1, &self.scs1)
                     || self.scs1.any_system_exception_pending()))
             || self.periph.hstx.is_active()
-    }
-
-    /// PIO IRQ outputs are not yet connected to the RP2350 settle/NVIC path.
-    /// Set this true when that routing is implemented so enabled IRQs make
-    /// PIO deadlines batch barriers again.
-    #[inline(always)]
-    fn pio_irq_routing_possible(&self) -> bool {
-        false
     }
 
     /// Test-only method form of [`resolve_gpio_with`].

@@ -71,3 +71,36 @@ impl QuietGpioResolve {
         hi.set_oe((oe >> 32) as u32);
     }
 }
+
+impl Peripherals {
+    #[inline]
+    pub(super) fn pio_irq_enabled(&self) -> bool {
+        self.pio0.has_irq_enabled() | self.pio1.has_irq_enabled() | self.pio2.has_irq_enabled()
+    }
+
+    #[inline(never)]
+    pub(super) fn pio_irq_lines(&self) -> u8 {
+        use mimop_rp_common::pio::RP2350_PIO_MAP as MAP;
+        let mut lines = 0;
+        for (i, b) in self.blocks().into_iter().enumerate() {
+            if b.has_irq_enabled() {
+                let irq0 = u8::from(b.read_reg(MAP.irq0_ints) != 0);
+                let irq1 = u8::from(b.read_reg(MAP.irq1_ints) != 0);
+                lines |= (irq0 | (irq1 << 1)) << (2 * i);
+            }
+        }
+        lines
+    }
+}
+
+impl Rp2350System {
+    #[inline(never)]
+    pub(super) fn settle_pio_irqs(&mut self) {
+        const PIO0_IRQ_0: u8 = 15;
+        let mut lines = self.periph.pio_irq_lines();
+        while lines != 0 {
+            self.pend_level_irq(PIO0_IRQ_0 + lines.trailing_zeros() as u8);
+            lines &= lines - 1;
+        }
+    }
+}

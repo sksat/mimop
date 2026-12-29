@@ -109,3 +109,123 @@ fn relocated_pins_cross_banks_and_reset_independently() {
         assert_eq!(s.periph.pio1.ctrl(), 0);
     }
 }
+
+fn handlers(s: &mut Rp2350System, dual: bool) {
+    const VTOR: u32 = 0x2000_2000;
+    s.scs0.write(0xd08, VTOR);
+    if dual {
+        s.launch_core1(0x2000_0001, 0x2007_0000, VTOR);
+    }
+    for irq in 15..=20 {
+        s.bus
+            .sram_mut()
+            .load(VTOR + (16 + irq) * 4, &0x2000_1001u32.to_le_bytes());
+    }
+    // BX LR permits the same level to trigger again after return.
+    s.bus.sram_mut().load(0x2000_1000, &0x4770u16.to_le_bytes());
+    s.nvic0.write_reg(0x100, 63 << 15);
+    if dual {
+        s.nvic1.write_reg(0x100, 63 << 15);
+    }
+}
+
+#[test]
+fn forced_and_late_enabled_lines_refuse_windows_without_machines() {
+    for (i, base) in [PIO0_BASE, PIO1_BASE, PIO2_BASE].into_iter().enumerate() {
+        for line in 0..2 {
+            let mut s = parked();
+            s.launch_core1(0x2000_0001, 0x2007_0000, 0);
+            let irq = 15 + i as u8 * 2 + line;
+            let inte = base + 0x170 + 12 * u32::from(line);
+            sysbus_write32(&mut s, inte + 4, 1);
+            assert!(s.cpu_only_window(Tick(32)).is_none());
+            assert!(s.step_one());
+            assert!(s.nvic0.is_pending(irq) && s.nvic1.is_pending(irq));
+            sysbus_write32(&mut s, inte + 4, 0);
+            sysbus_write32(&mut s, base + 0x34, 128);
+            assert!(s.step_one());
+            assert_eq!(s.irq_lines, [0; 2]);
+            sysbus_write32(&mut s, inte, 1 << 15);
+            assert!(s.cpu_only_window(Tick(32)).is_none());
+            assert!(s.step_one());
+            assert_eq!(s.irq_lines, [1 << irq; 2]);
+        }
+    }
+}
+
+#[test]
+fn neighbour_irq_wakes_both_sleepers_at_window_boundary() {
+    let mut s = parked();
+    handlers(&mut s, true);
+    s.bus
+        .sram_mut()
+        .load(0x2000_0000, &[0x30, 0xbf, 0xfe, 0xe7]);
+    sysbus_write32(&mut s, PIO2_BASE + 0x17c, 1 << 8);
+    s.periph.pio0.instr_mem[0] = 0xc008;
+    s.periph.pio0.clkdiv[0].int = 40;
+    s.periph.pio0.set_ctrl(1, Tick(0));
+    s.run_until(Tick(39));
+    assert!(s.batched_ticks() > 0);
+    assert!(s.asleep_skipped_ticks() > 0);
+    assert!(s.is_wfi_sleeping(0) && s.is_wfi_sleeping(1));
+    s.run_until(Tick(41));
+    assert!(!s.is_wfi_sleeping(0) && !s.is_wfi_sleeping(1));
+    assert!(s.nvic0.is_active(20) && s.nvic1.is_active(20));
+}
+
+#[test]
+fn dma_fills_tx_before_pull_raises_tx_not_full() {
+    let mut s = parked();
+    for i in 0..3 {
+        sysbus_write32(&mut s, PIO1_BASE + PIO_TXF0, i);
+    }
+    sysbus_write32(&mut s, PIO1_BASE + 0x170, 1 << 4);
+    s.periph.pio1.instr_mem[0] = 0x80a0;
+    s.periph.pio1.set_ctrl(1, Tick(0));
+    program_ch0_m2m(
+        &mut s,
+        0x2000_3000,
+        PIO1_BASE + PIO_TXF0,
+        1,
+        CTRL_EN | CTRL_DATA_SIZE_WORD | CTRL_TREQ_UNPACED,
+    );
+    assert!(s.step_one());
+    assert_eq!(s.periph.pio1.read_reg(0xc) & 15, 3);
+    assert!(s.nvic0.is_pending(17));
+}
+mod properties;
+
+#[test]
+fn linked_irq_bounds_dual_quantum_and_inline_dma() {
+    for dma in [false, true] {
+        let make = || {
+            let mut s = parked();
+            handlers(&mut s, true);
+            sysbus_write32(&mut s, PIO1_BASE + 0x170, 1 << 8);
+            s.periph.pio0.instr_mem[0] = 0xc018;
+            s.periph.pio0.clkdiv[0].int = 96;
+            s.periph.pio0.set_ctrl(1, Tick(0));
+            if dma {
+                program_ch0_m2m(
+                    &mut s,
+                    0x2000_3000,
+                    PIO2_BASE + PIO_TXF0,
+                    16,
+                    CTRL_EN | CTRL_DATA_SIZE_WORD | (16 << 17),
+                );
+            }
+            s
+        };
+        let mut reference = make();
+        let mut batch = make();
+        assert_eq!(batch.cpu_only_window(Tick(110)).unwrap().0, Tick(95));
+        batch.run_until(Tick(100));
+        for _ in 0..100 {
+            assert!(reference.step_one());
+        }
+        assert!(batch.batched_ticks() >= 95);
+        assert!(batch.nvic0.is_active(17) || batch.nvic0.is_pending(17));
+        compare_execution(&batch, &reference);
+        assert!(batch.save_state().unwrap() == reference.save_state().unwrap());
+    }
+}
