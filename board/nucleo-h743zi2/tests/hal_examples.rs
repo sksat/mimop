@@ -572,3 +572,64 @@ fn bus_i2c4_bdma() {
     assert_ne!(b.soc().cpu().pc(), wfi_pc);
     same_run(&b, copy);
 }
+
+#[test]
+fn flash() {
+    let Some(f) = firmware() else { return };
+    let mut b = boot(&f.flash);
+    // Make skipped erases observable even outside the payloads.
+    b.soc_mut()
+        .bus_mut()
+        .load_flash(0xe0000, &vec![0; 9 * 128 * 1024]);
+    // HAL sets zero wait states before lowering HCLK. RM0433 Table 17
+    // permits only 45 MHz at VOS3 until the prescaler takes effect.
+    b.run_until_clock_change(Tick(10_000));
+    assert_eq!(b.sys_clk_hz(), 50_000_000);
+    let warnings = b.op_limit_warnings();
+    assert_eq!(warnings.len(), 1, "{warnings:?}");
+    assert!(
+        warnings[0].contains(
+            "FLASH_ACR latency below HCLK requirement (HCLK 64000000 Hz, VOS 3, latency 0)"
+        )
+    );
+    b.soc_mut()
+        .set_op_limit_policy(mimop_core::board::OpLimitPolicy::Strict);
+    let start = b.current_tick().0;
+    // DS12110 Table 140, x64. HAL erases each sector separately at 50 MHz.
+    let sector = 50 * 1_000_000;
+    let program = 50 * 512 * 100;
+    let operations = (1 + 8) * sector + 2 * program;
+    // Allow 32 instructions per payload byte for setup, copies, polling and comparisons.
+    let overhead = 32 * 2 * 16 * 1024;
+    run(&mut b, start + operations - 8);
+    // The final loop calls __nop. Require a second lap at the same PC.
+    let mut last_nop = None;
+    loop {
+        let now = b.current_tick().0;
+        assert!(now - start < operations + overhead, "{}", b.debug_summary());
+        let pc = b.soc().cpu().pc();
+        if b.soc().peek(pc, 2) == Some(0xbf00) {
+            if last_nop == Some((pc, now - 4)) {
+                assert!(now - 4 - start >= operations);
+                break;
+            }
+            last_nop = Some((pc, now));
+        }
+        assert!(b.step_one(), "{}", b.debug_summary());
+    }
+    // Fetches stall on bank 1. Each initiating store accounts for one tick.
+    let stalls = b.current_tick().0 - b.soc().executed_instructions();
+    assert_eq!(stalls, sector + program - (1 + 512));
+    let bus = b.soc().bus();
+    for (base, offset, len) in [
+        (0x080e0000, 112 * 1024, 128 * 1024),
+        (0x08100000, 256, 1024 * 1024),
+    ] {
+        let bytes = bus.memory_slice(base, len).unwrap();
+        assert!(bytes[..offset].iter().all(|&v| v == 255));
+        for (i, &byte) in bytes[offset..offset + 16384].iter().enumerate() {
+            assert_eq!(byte, (i % 100) as u8, "{base:#x} + {offset} + {i}");
+        }
+        assert!(bytes[offset + 16384..].iter().all(|&v| v == 255));
+    }
+}

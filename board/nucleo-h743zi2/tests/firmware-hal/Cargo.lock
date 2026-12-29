@@ -127,6 +127,7 @@ dependencies = [
  "cfg-if",
  "cortex-m",
  "cortex-m-rt",
+ "embedded-storage",
  "log",
  "nb 1.1.0",
  "panic-halt",

@@ -26,7 +26,12 @@ path = "../../../../third_party/stm32h7xx-hal/examples/rcc.rs"
 name = "reset_reason"
 path = "../../../../third_party/stm32h7xx-hal/examples/reset_reason.rs"
 
+[[bin]]
+name = "flash"
+path = "../../../../third_party/stm32h7xx-hal/examples/flash.rs"
+
 [dependencies]
+embedded-storage = "=0.3.2"
 stm32h7xx-hal = { version = "=0.16.0", features = ["stm32h743v", "rt"] }
 cortex-m = { version = "=0.7.7", features = ["critical-section-single-core"] }
 cortex-m-rt = "=0.7.5"
