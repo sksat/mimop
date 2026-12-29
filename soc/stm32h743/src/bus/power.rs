@@ -5,6 +5,9 @@ use usart::bit::{CR1_UE, CR1_UESM};
 
 impl Stm32h743Bus {
     pub(crate) fn enter_cstop(&mut self) -> Result<(), &'static str> {
+        if self.flash_if.partial() {
+            return Err("FLASH WBNE prevents Stop");
+        }
         let mode = self.pwr.deep_mode()?;
         let armed = CR1_UE | CR1_UESM;
         if mode != PowerState::Standby {

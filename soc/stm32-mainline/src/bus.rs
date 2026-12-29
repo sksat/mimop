@@ -33,6 +33,45 @@ pub trait PollBus {
 
 /// Raw memory and peripheral transfers below PPB and bit-band translation.
 pub trait MainlineBus: BusAccessor<()> + PollBus {
+    /// A controller may need the checked CPU path independently of MPU state.
+    const TIMED_FLASH: bool = false;
+    fn flash_attention(&self) -> bool {
+        false
+    }
+    /// Exclude controller-only poll addresses from unchecked batches.
+    #[inline(always)]
+    fn poll_hint<const CHECK: bool>(&self, address: u32, width: AccessWidth) -> bool {
+        self.is_poll_register(address, width)
+    }
+    #[inline(always)]
+    fn cpu_load<const CHECK: bool>(
+        &mut self,
+        address: u32,
+        width: AccessWidth,
+    ) -> Result<u32, mimop_core::bus::BusError> {
+        match width {
+            AccessWidth::Byte => self.read8(&(), address).map(u32::from),
+            AccessWidth::HalfWord => self.read16(&(), address).map(u32::from),
+            AccessWidth::Word => self.read32(&(), address),
+        }
+    }
+    #[inline(always)]
+    fn cpu_store(
+        &mut self,
+        address: u32,
+        width: AccessWidth,
+        value: u32,
+    ) -> Result<(), mimop_core::bus::BusError> {
+        match width {
+            AccessWidth::Byte => self.write8(&(), address, value as u8),
+            AccessWidth::HalfWord => self.write16(&(), address, value as u16),
+            AccessWidth::Word => self.write32(&(), address, value),
+        }
+    }
+    #[inline(always)]
+    fn cpu_fetch<const CHECK: bool>(&self, a: u32) -> Option<u16> {
+        self.fetch16_fast(&(), a)
+    }
     /// Primary flash base.
     const FLASH_BASE: u32;
     /// Size of each flash window in bytes.

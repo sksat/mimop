@@ -43,6 +43,14 @@ pub fn poll_value<B: MainlineBus>(
 
 /// Address-only hint. COUNTFLAG and peripheral deadlines are checked during the proof.
 pub fn is_poll_register<B: MainlineBus>(bus: &B, address: u32, width: AccessWidth) -> bool {
+    cpu_poll_hint::<true, _>(bus, address, width)
+}
+
+pub(crate) fn cpu_poll_hint<const CHECK: bool, B: MainlineBus>(
+    bus: &B,
+    address: u32,
+    width: AccessWidth,
+) -> bool {
     if address == 0xe000_e010 && width == AccessWidth::Word {
         return true;
     }
@@ -52,7 +60,7 @@ pub fn is_poll_register<B: MainlineBus>(bus: &B, address: u32, width: AccessWidt
         let bytes = mimop_core::bus::width_bytes(width);
         return bus.is_poll_register(target & !(bytes - 1), width);
     }
-    bus.is_poll_register(address, width)
+    bus.poll_hint::<CHECK>(address, width)
 }
 
 /// Retry delays for failed proofs, local to one execution stream.

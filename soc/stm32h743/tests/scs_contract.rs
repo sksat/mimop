@@ -34,7 +34,7 @@ fn m7_ids() {
 fn unsupported_operations_stop_before_next_instruction() {
     for (op, addr, name) in [
         (0x6008, 0xe000ef90, "ITCMCR.EN=0"),
-        (0x6008, common::F + 4, "FLASH_KEYR"),
+        (0x6008, common::F + 0x50, "FLASH CRC"),
     ] {
         for lenient in [false, true] {
             let mut s = common::program(&[op, 0x2242]);

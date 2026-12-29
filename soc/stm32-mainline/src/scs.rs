@@ -654,6 +654,10 @@ impl<C: MainlineChip> Scs<C> {
             .filter(|&n| self.active(n))
             .chain(self.nvic.active_exceptions())
     }
+    /// Pend an asynchronous device store fault for arbitration after retirement.
+    pub fn pend_busfault(&mut self) {
+        self.shcsr |= 1 << 14;
+    }
     /// Consume an exception request on entry.
     #[doc(hidden)]
     pub fn clear_pending(&mut self, n: u16) {

@@ -324,7 +324,7 @@ impl DmaPort for Stm32h743Bus {
     }
     fn memory_accessible(&mut self, a: u32, width: usize, write: bool) -> bool {
         match m::window(a, width as u32) {
-            Some((0, _)) => !write,
+            Some((0, _)) => self.master_allowed(a, width, write),
             Some((3..=6, _)) => true,
             None if m::fmc_external(a).is_some() => {
                 self.attention.set_unsupported_if_absent(|| {
@@ -351,7 +351,11 @@ impl DmaPort for Stm32h743Bus {
 
         // Timer requests can put memory on either side of the transfer.
         let tcm = |a| matches!(m::window(a, size as u32), Some((1 | 2, _)));
-        if tcm(src) || tcm(dst) {
+        if !self.master_allowed(src, size, false)
+            || !self.master_allowed(dst, size, true)
+            || tcm(src)
+            || tcm(dst)
+        {
             return Err(DmaPortError);
         }
         if !(src | dst).is_multiple_of(size as u32) {

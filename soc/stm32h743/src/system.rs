@@ -185,6 +185,9 @@ impl Stm32h743System {
         self.cpu.set_pc(vector & !1);
         Ok(())
     }
+    fn checked_execution(&self) -> bool {
+        self.scs.mpu_enabled() || self.bus.flash_attention()
+    }
     fn negative_priority(&self) -> bool {
         mimop_stm32_mainline::exception::negative_priority(&self.cpu, &self.scs)
     }
@@ -212,7 +215,7 @@ impl Stm32h743System {
             self.service_boundary();
             return self.halt.is_none();
         }
-        if self.scs.mpu_enabled() {
+        if self.checked_execution() {
             self.execute::<true>()
         } else {
             self.execute::<false>()
@@ -243,6 +246,9 @@ impl Stm32h743System {
             || (self.cpu.mode() == ExecMode::Handler
                 && mimop_cortex_m::mainline::exc_return::is_exc_return(self.cpu.pc()));
         self.tick = Tick(self.tick.0 + 1);
+        if CHECK {
+            self.tick = self.bus.flash_if.retire(self.tick);
+        }
         self.executed += 1;
         let exit = result.is_err() || control_exit;
         if exit {
@@ -264,7 +270,8 @@ impl Stm32h743System {
         }
         self.halt.is_none()
     }
-    /// Execute instructions through a shared CPU bus until the limit or a halt.
+    /// Execute through the limit or a halt. A flash stall retires atomically
+    /// and may advance past the requested tick.
     pub fn run_until(&mut self, limit: Tick) {
         self.run_until_impl::<false>(limit);
     }
@@ -310,7 +317,7 @@ impl Stm32h743System {
                 self.service_boundary();
                 continue;
             }
-            resumed = if self.scs.mpu_enabled() {
+            resumed = if self.checked_execution() {
                 self.run_checked_batch(batch_limit)
             } else {
                 self.run_unchecked_batch(batch_limit)
@@ -346,8 +353,9 @@ impl Stm32h743System {
         let mut fused = FusedState::new();
         let peripheral_end = self.bus.next_event().map_or(limit, |due| due.min(limit));
         let mut batch_end = Tick(peripheral_end.0.min(self.scs.systick_deadline()));
-        let try_poll = !CHECK && self.poll_ff_backoff.try_batch();
-        if !CHECK && !try_poll {
+        let polling = !CHECK || !self.scs.mpu_enabled();
+        let try_poll = polling && self.poll_ff_backoff.try_batch();
+        if polling && !try_poll {
             batch_end = Tick(
                 batch_end.0.min(
                     self.tick
@@ -379,6 +387,9 @@ impl Stm32h743System {
                     &mut fused,
                 );
                 self.tick = Tick(self.tick.0 + 1);
+                if CHECK {
+                    self.tick = wrapper.bus.flash_if.retire(self.tick);
+                }
                 self.executed += 1;
                 if outcome.is_fault() || outcome.flags().has(exit_flags) || wrapper.touched_scs {
                     break (pc, Some(fused.finish(outcome)));
@@ -393,7 +404,7 @@ impl Stm32h743System {
             (pc, cold, wrapper.poll_paused)
         };
         let ran = self.executed - before;
-        if !CHECK && cold.is_none() && paused && self.tick < batch_end {
+        if polling && cold.is_none() && paused && self.tick < batch_end {
             self.poll_pause(batch_end);
             // Pure reads cannot affect arbitration before the proven deadline.
             if self.tick < batch_end {
@@ -442,6 +453,11 @@ impl Stm32h743System {
     // or SLEEPONEXIT.
     #[cold]
     fn finish_sleep_entry(&mut self, pc: u32) {
+        if self.scs.scr() & 4 != 0
+            && let Some(end) = self.bus.flash_if.end()
+        {
+            self.tick = self.tick.max(Tick(end.0.saturating_add(1)));
+        }
         self.scs.consume_systick(self.tick.0);
         self.bus.sync(self.tick);
         self.sample_irq_lines(pc);
@@ -532,7 +548,7 @@ impl Stm32h743System {
             if let Err(reason) = exception::take(&mut self.cpu, &mut self.bus, &mut self.scs, n) {
                 self.halt = Some(reason);
             } else {
-                self.apply_exception_limits();
+                self.finish_exception();
                 self.sleep.event = true;
                 self.sleep.observe_pending(&self.scs);
                 self.boundary_dirty = self.scs.any_pending();
@@ -540,6 +556,29 @@ impl Stm32h743System {
         }
     }
 
+    #[cold]
+    fn imprecise_fault(&mut self, pc: u32) {
+        if self.fault_policy != FaultPolicy::Deliver {
+            self.halt = Some(format!("FLASH key bus error at PC {pc:#010x}"));
+            return;
+        }
+        if self.scs.fault_enabled(5) || self.cpu.faultmask {
+            self.scs.latch_fault(1 << 10, None, false);
+            self.scs.pend_busfault();
+        } else if let Err(reason) = exception::fault(
+            &mut self.cpu,
+            &mut self.bus,
+            &mut self.scs,
+            5,
+            1 << 10,
+            None,
+        ) {
+            self.halt = Some(reason)
+        } else {
+            self.sleep.event = true;
+            self.finish_exception();
+        }
+    }
     fn sample_irq_lines(&mut self, pc: u32) {
         let changed = self.bus.take_line_change();
         if self.bus.take_usart_line_change() {
@@ -549,6 +588,10 @@ impl Stm32h743System {
         }
         self.bus.sample_links(&mut self.scs.nvic);
         if changed {
+            self.scs.nvic.set_line(4, self.bus.flash_if.irq());
+            if std::mem::take(&mut self.bus.flash_if.imprecise) {
+                self.imprecise_fault(pc);
+            }
             if self.bus.take_eth_line_change() {
                 self.scs.nvic.set_line(61, self.bus.eth_line());
             }
@@ -627,10 +670,10 @@ impl Stm32h743System {
         error: CpuError<mimop_cortex_m::mainline::CortexM7>,
         pc: u32,
     ) -> Result<(), CpuError<mimop_cortex_m::mainline::CortexM7>> {
-        if matches!(&error, CpuError::BusError(BusError::Unmapped { .. }))
+        if matches!(&error, CpuError::BusError(BusError::Unmapped { address }) if !(0x08000000..0x08200000).contains(address))
             && self.lenient_mmio.is_some()
         {
-            if self.scs.mpu_enabled() {
+            if self.checked_execution() {
                 self.retry_unmapped_step::<true>(pc)
             } else {
                 self.retry_unmapped_step::<false>(pc)
@@ -664,7 +707,7 @@ impl Stm32h743System {
                 {
                     self.halt = Some(reason);
                 } else {
-                    self.apply_exception_limits();
+                    self.finish_exception();
                     self.sleep.event = true;
                 }
                 return;
@@ -681,7 +724,7 @@ impl Stm32h743System {
                 self.halt = Some(reason);
                 return;
             }
-            self.apply_exception_limits();
+            self.finish_exception();
             self.sleep.event = true;
             if let Some(reason) =
                 system::sleep_on_exit(self.cpu.mode(), &self.scs, &mut self.sleep, pc)
@@ -714,7 +757,14 @@ impl Stm32h743System {
     }
 
     #[inline]
-    fn apply_exception_limits(&mut self) {
+    fn finish_exception(&mut self) {
+        let end = self.bus.flash_if.retire(self.tick);
+        if end > self.tick {
+            self.tick = end;
+            self.scs.consume_systick(end.0);
+            self.bus.advance_to(end);
+            self.sample_irq_lines(self.cpu.pc());
+        }
         if self.scs.exception_limits_pending() {
             self.report_exception_limits();
         }

@@ -3,7 +3,7 @@ use crate::bus::Stm32h743Bus;
 /// CPU memory view with PPB and no bit-band aliases.
 pub type CpuBus<'a> = mimop_stm32_mainline::cpu_bus::CpuBus<'a, Stm32h743Bus>;
 
-// Flash reads are side-effect free. The last halfword and executable RAM
+// Busy or faulty words, the last halfword and executable RAM
 // use the normal split fetch so the second halfword can fault independently.
 type BatchBus<'a, const CHECK: bool, P> =
     mimop_stm32_mainline::cpu_bus::CpuView<'a, Stm32h743Bus, CHECK, P>;
@@ -12,7 +12,9 @@ impl<const CHECK: bool, P: Copy + Into<mimop_stm32_mainline::cpu_bus::AccessCont
     mimop_cortex_m::mainline::fetch_policy::FetchPolicy<(), BatchBus<'_, CHECK, P>> for FlashFetch
 {
     fn word(&mut self, bus: &BatchBus<'_, CHECK, P>, _: &(), addr: u32) -> Option<u32> {
-        if addr & 1 != 0 || (CHECK && !bus.fetch_permitted(addr)) {
+        if addr & 1 != 0
+            || CHECK && (!bus.fetch_permitted(addr) || !bus.bus.flash_fetch_ready(addr))
+        {
             return None;
         }
         bus.bus.flash_word(addr)

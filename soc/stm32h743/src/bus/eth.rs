@@ -99,6 +99,8 @@ impl Ethernet {
 }
 
 struct Fabric<'a> {
+    flash: &'a FlashInterface,
+    attention: &'a mut mimop_core::op_limits::BusAttention,
     banks: &'a mut [Box<[u8]>],
     gpio: &'a [GpioPort; 11],
     backup_enabled: bool,
@@ -106,10 +108,16 @@ struct Fabric<'a> {
     pads: Option<Rmii>,
 }
 impl Fabric<'_> {
-    fn window(&self, addr: u32, len: usize, write: bool) -> Result<(usize, usize), ()> {
+    fn window(&mut self, addr: u32, len: usize, write: bool) -> Result<(usize, usize), ()> {
         let (i, start) = m::window(addr, len as u32).ok_or(())?;
         match m::WINDOWS[i].0 {
-            m::FLASH_BASE if !write => (),
+            m::FLASH_BASE if !write && self.flash.readable(start, len) => (),
+            m::FLASH_BASE => {
+                self.attention.set_unsupported_if_absent(|| {
+                    "unsupported: Ethernet FLASH write, busy or ECC error".into()
+                });
+                return Err(());
+            }
             m::AXI_SRAM_BASE | m::SRAM1_BASE => (),
             m::BACKUP_SRAM_BASE if self.backup_enabled && (!write || self.backup_writable) => (),
             _ => return Err(()),
@@ -149,6 +157,8 @@ impl Stm32h743Bus {
     fn eth_fabric(&mut self) -> (&mut Ethernet, Fabric<'_>) {
         let e = &mut *self.eth;
         let m = Fabric {
+            flash: &self.flash_if,
+            attention: &mut self.attention,
             banks: &mut self.memory[..],
             gpio: &self.gpio,
             pads: e.pads,

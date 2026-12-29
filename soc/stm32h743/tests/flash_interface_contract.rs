@@ -31,12 +31,14 @@ fn vos0_runs_at_200_mhz_with_two_wait_states() {
     assert_eq!(b.rcc().clocks().hclk_hz, 200_000_000);
 }
 #[test]
-fn programming() {
+fn locked_controls_ignore_requests() {
     let mut b = bus();
-    for o in [4, 8, 12, 0x18, 0x104, 0x10c] {
-        w(&mut b, F + o, 1);
-        halt(&mut b, "FLASH");
+    for o in [12, 0x18, 0x10c] {
+        let v = r(&mut b, F + o);
+        w(&mut b, F + o, 128);
+        assert_eq!(r(&mut b, F + o), v);
     }
+    assert_eq!(b.take_unsupported(), None);
 }
 
 #[test]
@@ -77,7 +79,14 @@ fn locked_factory_options() {
             assert_eq!(r(&mut b, bank + o), 0x1ff0_0800);
         }
         for o in (0x24..=0x3c).step_by(4) {
-            assert_eq!(r(&mut b, bank + o), 0);
+            assert_eq!(
+                r(&mut b, bank + o),
+                match o {
+                    0x24 => 0,
+                    0x38 | 0x3c => 255,
+                    _ => 0xfff,
+                }
+            );
         }
     }
 }

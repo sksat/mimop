@@ -119,7 +119,7 @@ pub fn take<C: MainlineChip, B: MainlineBus<Chip = C>>(
     let (lazy, capture) = C::Core::prepare_entry(cpu, scs, exec);
     // Entry and return sample CCR independently (DDI 0403E B1.5.6/B1.5.8).
     let stkalign = scs.stkalign();
-    let result = if scs.mpu_enabled() {
+    let result = if scs.mpu_enabled() || B::TIMED_FLASH && bus.flash_attention() {
         // DDI 0403E B1.5.6 PushStack uses the interrupted context.
         let privileged = cpu.mode() == ExecMode::Handler || cpu.control() & 1 == 0;
         let context = AccessContext::fixed(privileged, exec < 0);
@@ -227,7 +227,7 @@ pub fn return_from<C: MainlineChip, B: MainlineBus<Chip = C>>(
     } else {
         cpu.sp_main()
     };
-    let result = if scs.mpu_enabled() {
+    let result = if scs.mpu_enabled() || B::TIMED_FLASH && bus.flash_attention() {
         // DDI 0403E B1.5.8 PopStack samples the return context.
         let privileged = value & 8 == 0 || cpu.control() & 1 == 0;
         let negative = negative_priority(cpu, scs);

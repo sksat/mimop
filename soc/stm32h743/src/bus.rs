@@ -9,7 +9,9 @@ pub mod fmc;
 mod mdma;
 pub mod rng;
 use mimop_st_ip::{dma::Dma, dmamux::Dmamux};
+mod flash;
 mod lifecycle;
+use crate::flash_interface::Write as FlashWrite;
 mod power;
 use crate::sleep::PowerState;
 mod mainline;
@@ -144,7 +146,7 @@ pub struct Stm32h743Bus {
     #[serde(skip)]
     links_dirty: bool,
     links: spi_i2c::Links,
-    flash_if: FlashInterface,
+    pub(crate) flash_if: FlashInterface,
     dbg: Dbgmcu,
     pub(crate) axi: crate::axi::Axi,
     pub(crate) pmcr: u32,
@@ -405,6 +407,10 @@ impl Stm32h743Bus {
         let dma = self.rcc.dma_clocks() != 0 || self.rcc.bdma_enabled();
         loop {
             let mut due = self.output_due().unwrap_or(now).min(now);
+            let flash_due = self.flash_if.next();
+            if let Some(t) = flash_due {
+                due = due.min(t);
+            }
             let eth_due = self.eth.deadline();
             if let Some(t) = eth_due {
                 due = due.min(t);
@@ -427,6 +433,10 @@ impl Stm32h743Bus {
                         due = due.min(next);
                     }
                 }
+            }
+            if flash_due == Some(due) {
+                self.flash_if.advance(due);
+                self.lines_dirty = true;
             }
             self.sync_run_step(
                 due,
@@ -495,7 +505,8 @@ impl Stm32h743Bus {
     }
 
     pub fn irq_line(&self, irq: usize) -> bool {
-        self.exti.irq(irq)
+        (irq == 4 && self.flash_if.irq())
+            || self.exti.irq(irq)
             || self.tim_irq(irq)
             || (matches!(irq, 79 | 80) && self.security_line(irq))
             || (irq == 92 && self.qspi.line())
@@ -561,11 +572,22 @@ impl Stm32h743Bus {
     }
 
     fn read(&mut self, address: u32, width: AccessWidth) -> Result<u32, BusError> {
+        self.read_impl::<true>(address, width)
+    }
+    fn read_impl<const CHECK: bool>(
+        &mut self,
+        address: u32,
+        width: AccessWidth,
+    ) -> Result<u32, BusError> {
         let t = self.check(address, width)?;
         let (n, lanes) = access_lanes(address, width);
         let offset = address & 0x3fc;
         let word = match t {
             Target::Signature(bytes) => return Ok(read_bytes(bytes, 0, n)),
+            Target::Memory(0, index) if CHECK && !self.flash_if.access(index) => {
+                self.lines_dirty = true;
+                return Err(BusError::Unmapped { address });
+            }
             Target::Memory(i, index) => return Ok(read_bytes(&self.memory[i], index, n)),
             Target::Exti => {
                 self.sample_ports();
@@ -597,7 +619,13 @@ impl Stm32h743Bus {
                 }
                 self.pwr.read(offset).unwrap()
             }
-            Target::Flash => self.flash_if.read(offset).unwrap(),
+            Target::Flash => {
+                if matches!(offset & 255, 0x50..=0x5c) {
+                    self.attention
+                        .set_unsupported_if_absent(|| "unsupported: FLASH CRC register".into());
+                }
+                self.flash_if.read(offset).unwrap()
+            }
             Target::Eth(off) if self.eth.enabled() => self.read_eth(off, lanes),
             Target::Axi(r) => self.axi.read(r),
             Target::Dbg => self.dbg.read(offset).unwrap(),
@@ -632,6 +660,14 @@ impl Stm32h743Bus {
     }
 
     fn write(&mut self, address: u32, width: AccessWidth, value: u32) -> Result<(), BusError> {
+        self.write_impl::<false>(address, width, value)
+    }
+    fn write_impl<const CPU: bool>(
+        &mut self,
+        address: u32,
+        width: AccessWidth,
+        value: u32,
+    ) -> Result<(), BusError> {
         let t = self.check(address, width)?;
         let (n, lanes) = access_lanes(address, width);
         let offset = address & 0x3fc;
@@ -652,7 +688,12 @@ impl Stm32h743Bus {
                 Ok(())
             }
             Target::Signature(_) => return Err(BusError::Unmapped { address }),
-            Target::Memory(0, _) => Err("FLASH memory programming"),
+            Target::Memory(0, index) => {
+                return self.flash_write::<CPU>(
+                    address,
+                    FlashWrite::Memory(index, &value.to_le_bytes()[..n]),
+                );
+            }
             Target::Memory(i, index) => {
                 self.memory[i][index..index + n].copy_from_slice(&value.to_le_bytes()[..n]);
                 Ok(())
@@ -709,10 +750,10 @@ impl Stm32h743Bus {
                 }
                 self.check_limits()
             }),
-            Target::Flash => self
-                .flash_if
-                .write(offset, shifted, lanes)
-                .and_then(|_| self.check_limits()),
+            Target::Flash => {
+                self.flash_write::<CPU>(address, FlashWrite::Register(offset, shifted, lanes))?;
+                self.check_limits()
+            }
             Target::Eth(off) if self.eth.enabled() => self.write_eth(off, shifted, lanes),
             Target::Axi(r) => {
                 self.axi.write(r, shifted, lanes);

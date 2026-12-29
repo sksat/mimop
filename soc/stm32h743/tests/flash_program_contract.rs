@@ -1,0 +1,554 @@
+mod common;
+use common::*;
+use mimop_core::{board::MmioPolicy, state::SaveState, time::Tick};
+use mimop_stm32_mainline::bus::PollBus;
+const A: u32 = 0x08040000;
+const B: u32 = A + 0x100000;
+const CR: u32 = F + 12;
+const SR: u32 = F + 16;
+const OPT: u32 = F + 24;
+const EOP: u32 = 1 << 16;
+const PGS: u32 = 1 << 18;
+const WRP: u32 = 1 << 17;
+const SHCSR: u32 = 0xe000ed24;
+
+fn unlock(b: &mut Bus, f: u32) {
+    w(b, f + 4, 0x45670123);
+    w(b, f + 4, 0xcdef89ab);
+    assert_eq!(r(b, f + 12) & 1, 0);
+}
+fn options(b: &mut Bus) {
+    w(b, F + 8, 0x08192a3b);
+    w(b, F + 8, 0x4c5d6e7f);
+    assert_eq!(r(b, OPT), 0);
+}
+fn fill(b: &mut Bus, a: u32, v: u32) {
+    for i in 0..8 {
+        w(b, a + i * 4, v)
+    }
+}
+fn start(b: &mut Bus, a: u32) {
+    let f = if a == A { F } else { F + 256 };
+    unlock(b, f);
+    w(b, f + 12, 0x32);
+    fill(b, a, 0x1234);
+}
+#[test]
+fn keys_and_permanent_lock() {
+    for key in [4, 8, 260] {
+        for kind in 0..4 {
+            let mut s = program(&[0xe7fe]);
+            let b = s.bus_mut();
+            let first = if key == 8 { 0x08192a3b } else { 0x45670123 };
+            let second = if key == 8 { 0x4c5d6e7f } else { 0xcdef89ab };
+            let reg = if key == 8 { OPT } else { F + key + 8 };
+            let k = F + key;
+            let result = match kind {
+                0 => b.write32(&(), k, 1),
+                1 => b.write8(&(), k, 0),
+                2 => {
+                    w(b, k, first);
+                    b.write32(&(), reg, 0)
+                }
+                _ => {
+                    w(b, k, first);
+                    w(b, k, second);
+                    b.write32(&(), k, first)
+                }
+            };
+            assert!(result.is_err());
+            assert_eq!(r(b, reg) & 1, 1);
+            assert!(b.write32(&(), k, first).is_err());
+            s.reset().unwrap();
+            w(s.bus_mut(), k, first);
+            w(s.bus_mut(), k, second);
+        }
+    }
+}
+#[test]
+fn buffer_flags_and_force() {
+    let mut b = bus();
+    w(&mut b, A, 0);
+    assert_eq!(r(&mut b, SR), PGS);
+    unlock(&mut b, F);
+    w(&mut b, CR, 0x32);
+    w(&mut b, SR, 0);
+    w(&mut b, A, 1);
+    assert_eq!(r(&mut b, SR), PGS);
+    w(&mut b, SR + 4, PGS);
+    w(&mut b, A, 1);
+    assert_eq!(r(&mut b, SR), 2);
+    w(&mut b, A + 32, 2);
+    assert_eq!(r(&mut b, SR), 1 << 21);
+    w(&mut b, A, 0);
+    assert_eq!(r(&mut b, SR), PGS | 1 << 21);
+    w(&mut b, SR + 4, !0);
+    w(&mut b, A, 0);
+    w(&mut b, CR, 0x30);
+    assert_eq!(r(&mut b, SR), 0);
+    w(&mut b, CR, 0x32);
+    w(&mut b, A + 4, !0);
+    w(&mut b, CR, 0x72);
+    assert_eq!(r(&mut b, SR), 0);
+    b.write16(&(), A + 2, 0).unwrap();
+    b.write8(&(), A + 3, 42).unwrap();
+    assert_eq!(r(&mut b, SR), 2 | 1 << 19);
+    w(&mut b, CR, 0x72);
+    assert_eq!(r(&mut b, CR), 0x32);
+    b.sync(Tick(6400));
+    assert_eq!(r(&mut b, A), 0x2a00ffff);
+    assert_eq!(r(&mut b, A + 4), !0);
+}
+#[test]
+fn durations_queues_and_irq() {
+    for (i, (word, sector, bank)) in [
+        (290, 2000, 13),
+        (180, 1800, 8),
+        (130, 1100, 6),
+        (100, 1000, 5),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let mut b = bus();
+        unlock(&mut b, F);
+        let p = (i as u32) << 4;
+        w(&mut b, CR, p | 2 | EOP);
+        fill(&mut b, A, 0);
+        fill(&mut b, A + 32, 1);
+        assert_eq!(r(&mut b, SR), 5);
+        assert_eq!(b.peek(A, 4), None);
+        assert_eq!(b.peek(B, 4), Some(!0));
+        assert_eq!(b.next_event(), Some(Tick(word * 64)));
+        b.sync(Tick(word * 64));
+        assert!(b.irq_line(4));
+        assert_eq!(r(&mut b, SR), 5 | EOP);
+        w(&mut b, SR + 4, EOP);
+        assert!(!b.irq_line(4));
+        let t = word * 128;
+        b.sync(Tick(t));
+        assert_eq!(r(&mut b, A + 32), 1);
+        w(&mut b, SR + 4, EOP);
+        w(&mut b, CR, p | 0x284 | EOP);
+        assert_eq!(r(&mut b, CR) & 128, 0);
+        w(&mut b, CR, p | 0x8c | EOP);
+        let end = t + sector * 64000;
+        assert_eq!(b.next_event(), Some(Tick(end)));
+        b.sync(Tick(end));
+        assert!(b.irq_line(4));
+        assert_eq!(b.next_event(), Some(Tick(end + bank * 64000000)));
+        b.sync(Tick(end + bank * 64000000));
+        assert_eq!(r(&mut b, A), !0);
+    }
+}
+#[test]
+fn ecc_reset_and_recovery() {
+    let mut s = program(&[0xe7fe]);
+    start(s.bus_mut(), B);
+    s.reset().unwrap();
+    assert_eq!(s.cpu_read32(B), Ok(0x1234));
+    let b = s.bus_mut();
+    start(b, B);
+    s.run_until(Tick(6400));
+    let b = s.bus_mut();
+    assert_eq!(r(b, B), 0x1234);
+    fill(b, B, 0);
+    s.reset().unwrap();
+    let b = s.bus_mut();
+    assert_eq!(r(b, CR + 256), 0x31);
+    assert!(b.read32(&(), B + 4).is_err());
+    assert_eq!(r(b, SR + 256), 1 << 26);
+    assert_eq!(r(b, F + 0x160), 0x2000);
+    assert_eq!(b.peek(B, 2), None);
+    unlock(b, F + 256);
+    w(b, CR + 256, 0x2b4);
+    b.sync(Tick(64006400));
+    assert_eq!(r(b, B), !0);
+}
+#[test]
+fn wpsn_and_mass_erase() {
+    let mut s = program(&[0xe7fe]);
+    let b = s.bus_mut();
+    options(b);
+    w(b, F + 0x13c, 0xfb);
+    w(b, OPT, 2);
+    assert_eq!(r(b, F + 28) & 1, 1);
+    for f in [F, F + 256] {
+        assert_eq!(r(b, f + 16) & 4, 4);
+    }
+    s.run_until(Tick(6400001));
+    s.reset().unwrap();
+    let b = s.bus_mut();
+    assert_eq!(r(b, F + 0x138), 0xfb);
+    start(b, B);
+    assert_eq!(r(b, SR + 256), WRP);
+    b.load_flash(0x140000, &[0; 4]);
+    b.load_flash(0x100000, &[0; 4]);
+    w(b, SR + 260, WRP);
+    w(b, CR + 256, 0x2b4);
+    assert_eq!(r(b, SR + 256), WRP);
+    unlock(b, F);
+    options(b);
+    w(b, OPT, 16);
+    b.sync(Tick(326400001));
+    assert_eq!(r(b, B), 0);
+    assert_eq!(r(b, B - 0x40000), !0);
+    assert_eq!(r(b, A - 0x40000), !0);
+    assert_ne!(r(b, SR + 256) & WRP, 0);
+}
+#[test]
+fn limits_and_unsupported() {
+    let mut b = bus();
+    start(&mut b, A);
+    w(&mut b, CR, 2);
+    op_limit(&mut b, "PSIZE");
+    w(&mut b, F, 7);
+    op_limit(&mut b, "WRHIGHFREQ");
+    for (a, v) in [(CR, 128), (CR, 1 << 15), (F + 0x50, 1)] {
+        w(&mut b, a, v);
+        halt(&mut b, "FLASH");
+    }
+    options(&mut b);
+    w(&mut b, F + 32, 0x6aad0);
+    w(&mut b, F + 44, 1);
+    w(&mut b, OPT, 2);
+    halt(&mut b, "PRAR");
+}
+#[test]
+fn busy_execution_and_restore() {
+    for mpu in [false, true] {
+        for a in [A, B] {
+            let mut s = program(&[0x202a, 0xe7fe]);
+            if mpu {
+                s.cpu_write32(0xe000ed94, 5).unwrap();
+            }
+            let b = s.bus_mut();
+            let f = if a == A { F } else { F + 256 };
+            unlock(b, f);
+            w(b, f + 12, 0x32);
+            w(b, a, 0xe7fe2042);
+            let mut copy = program(&[]);
+            copy.restore_state(&s.save_state().unwrap()).unwrap();
+            for sys in [&mut s, &mut copy] {
+                w(sys.bus_mut(), f + 12, 0x72);
+            }
+            assert!(s.step_one());
+            copy.run_until(Tick(1));
+            assert_eq!(s.current_tick(), Tick(if a == A { 6401 } else { 1 }));
+            assert!(s.save_state().unwrap() == copy.save_state().unwrap());
+            copy.restore_state(&s.save_state().unwrap()).unwrap();
+            copy.cpu_mut().set_pc(a);
+            copy.run_until(Tick(6402));
+            assert_eq!(copy.cpu().r[0], 0x42);
+        }
+    }
+}
+#[test]
+fn vector_and_irq() {
+    for a in [A, B] {
+        let mut s = program(&[0xe7fe]);
+        s.bus_mut().load_flash(80, &0x08100101u32.to_le_bytes());
+        s.bus_mut().load_flash(0x100100, &0x2242u16.to_le_bytes());
+        s.cpu_write32(0xe000e100, 16).unwrap();
+        start(s.bus_mut(), a);
+        s.cpu_write32(0xe000e200, 16).unwrap();
+        let mut batch = s.fork().unwrap();
+        assert!(s.step_one());
+        batch.run_until(Tick(1));
+        assert!(batch.save_state().unwrap() == s.save_state().unwrap());
+        assert_eq!(s.cpu().r[2], 66);
+        assert!(s.current_tick().0 >= 6401);
+    }
+    let mut s = program(&[0xe7fe]);
+    s.cpu_write32(0xe000e100, 16).unwrap();
+    start(s.bus_mut(), B);
+    s.cpu_write32(CR + 256, 0x32 | EOP).unwrap();
+    s.run_until(Tick(6401));
+    assert_eq!(s.cpu().pc(), 0x08000202);
+}
+#[test]
+fn imprecise_store() {
+    for enabled in [false, true] {
+        for masked in [false, true] {
+            let mut s = program(&[0x6008, 0x2242]);
+            s.set_mmio_policy(MmioPolicy::Lenient);
+            s.cpu_write32(SHCSR, u32::from(enabled) << 17).unwrap();
+            s.cpu_mut().faultmask = masked;
+            s.cpu_mut().r[1] = F + 4;
+            assert!(s.step_one());
+            assert_eq!(s.cpu_read32(SHCSR + 4), Ok(1 << 10));
+            if enabled {
+                assert_eq!(s.cpu().pc(), 0x08000102);
+                assert_ne!(s.cpu_read32(SHCSR).unwrap() & 1 << 14, 0);
+            }
+            if enabled && !masked {
+                assert!(s.step_one());
+                assert_eq!(s.cpu().pc(), 0x08000202);
+                assert_ne!(s.cpu_read32(SHCSR).unwrap() & 2, 0);
+            }
+            if masked {
+                assert_ne!(s.cpu_read32(SHCSR).unwrap() & (1 << 14), 0);
+                s.cpu_write32(SHCSR, u32::from(enabled) << 17).unwrap();
+                s.cpu_mut().faultmask = false;
+                assert!(s.step_one());
+                assert_eq!(s.cpu().r[2], 66);
+            }
+            if !enabled && !masked {
+                assert_ne!(s.cpu_read32(SHCSR + 8).unwrap() & 1 << 30, 0);
+            }
+        }
+    }
+}
+#[test]
+fn dma_halts() {
+    for (src, dst) in [(A, 0x24000000), (0x24000000, B)] {
+        let mut b = bus();
+        start(&mut b, A);
+        w(&mut b, R + 0xd8, 1);
+        for (o, v) in [(4, 4), (8, src), (12, dst), (0, 0x691)] {
+            w(&mut b, 0x40020010 + o, v);
+        }
+        halt(&mut b, "FLASH");
+    }
+}
+
+#[test]
+fn ecc_cpu_faults_and_debug_repair() {
+    use mimop_core::debug::DebugTarget;
+    for fetch in [false, true] {
+        let mut s = program(&[0x6801, 0xe7fe]);
+        s.set_mmio_policy(MmioPolicy::Lenient);
+        s.bus_mut().load_flash(0x140000, &[1; 32]);
+        start(s.bus_mut(), B);
+        s.reset().unwrap();
+        s.cpu_write32(SHCSR, 1 << 17).unwrap();
+        if fetch {
+            s.cpu_mut().set_pc(B);
+        } else {
+            s.cpu_mut().r[0] = B;
+        }
+        assert!(s.step_one(), "{:?}", s.halt_reason());
+        assert_eq!(
+            s.cpu_read32(SHCSR + 4),
+            Ok(if fetch { 1 << 8 } else { 0x8200 })
+        );
+        if !fetch {
+            assert_eq!(s.cpu_read32(0xe000ed38), Ok(B));
+        }
+        assert_eq!(s.lenient_mmio_warning_count(), 0);
+        assert_eq!(s.write_memory(B, &[7, 8, 9, 10]), 4);
+        assert_eq!(s.cpu_read32(B), Ok(0x0a090807));
+    }
+}
+#[test]
+fn stop_and_sleep() {
+    for deep in [true, false] {
+        let mut s = program(&[0xbf30]);
+        s.cpu_write32(0xe000ed10, if deep { 4 } else { 0 }).unwrap();
+        start(s.bus_mut(), B);
+        assert!(s.step_one(), "{:?}", s.halt_reason());
+        assert_eq!(s.current_tick(), Tick(if deep { 6401 } else { 1 }));
+    }
+    let mut s = program(&[0xbf30]);
+    s.cpu_write32(0xe000ed10, 4).unwrap();
+    unlock(s.bus_mut(), F);
+    w(s.bus_mut(), CR, 2);
+    w(s.bus_mut(), A, 1);
+    assert!(!s.step_one());
+    assert!(s.halt_reason().unwrap().contains("WBNE"));
+}
+#[test]
+fn backpressure_and_busy_data() {
+    for erase in [false, true] {
+        let mut s = program(&[0x6008, 0x6813, 0xe7fe]);
+        let b = s.bus_mut();
+        unlock(b, F + 256);
+        let (addr, value, delay) = if erase {
+            for _ in 0..2 {
+                w(b, CR + 256, 0x2b4);
+            }
+            (CR + 256, 0x2b4, 64000000)
+        } else {
+            w(b, CR + 256, 0x32);
+            fill(b, B, 7);
+            fill(b, B + 32, 8);
+            (B + 64, 9, 6400)
+        };
+        s.cpu_mut().r[..3].copy_from_slice(&[value, addr, B]);
+        let mut c = s.fork().unwrap();
+        assert!(s.step_one());
+        c.run_until(Tick(1));
+        assert_eq!(s.current_tick(), Tick(delay + 1));
+        assert!(s.save_state().unwrap() == c.save_state().unwrap());
+        assert!(s.step_one());
+        assert_eq!(
+            s.current_tick(),
+            Tick(if erase { 3 * delay + 1 } else { 2 * delay + 1 })
+        );
+        assert_eq!(s.cpu().r[3], if erase { !0 } else { 7 });
+    }
+}
+#[test]
+fn cached_code_changes_after_erase() {
+    let mut s = program(&[0xe7fe]);
+    s.bus_mut().load_flash(0x140000, &0x202au16.to_le_bytes());
+    s.cpu_mut().set_pc(B);
+    s.run_until(Tick(1));
+    assert_eq!(s.cpu().r[0], 42);
+    let b = s.bus_mut();
+    unlock(b, F + 256);
+    w(b, CR + 256, 0x2b4);
+    w(b, CR + 256, 0x32);
+    fill(b, B, 0xe7fe2033);
+    s.cpu_mut().set_pc(B);
+    s.run_until(Tick(2));
+    assert_eq!(s.cpu().r[0], 51);
+    assert_eq!(s.current_tick(), Tick(64006402));
+}
+
+#[test]
+fn combined_force_erase_and_relock() {
+    let mut b = bus();
+    unlock(&mut b, F);
+    w(&mut b, CR, 0x32);
+    w(&mut b, A, 0);
+    w(&mut b, CR, 0x2f6);
+    assert_eq!(b.next_event(), Some(Tick(6400)));
+    b.sync(Tick(64006400));
+    assert_eq!(r(&mut b, A), !0);
+    w(&mut b, CR, 0x31);
+    w(&mut b, CR, 0x32);
+    assert_eq!(r(&mut b, CR), 0x31);
+    unlock(&mut b, F);
+    options(&mut b);
+    w(&mut b, OPT, 16);
+    assert_eq!(b.next_event(), None);
+    w(&mut b, OPT, 1);
+    w(&mut b, F + 60, 0);
+    assert_eq!(r(&mut b, F + 60), 255);
+}
+#[test]
+fn option_commit_and_unsupported_changes() {
+    for (reg, name) in [(32, "OPTSR"), (44, "PRAR"), (52, "SCAR"), (68, "BOOT")] {
+        let mut b = bus();
+        options(&mut b);
+        let value = r(&mut b, F + reg - 4);
+        w(&mut b, F + reg, value);
+        w(&mut b, F + 60, 0xfe);
+        w(&mut b, OPT, 2);
+        assert_eq!(b.take_unsupported(), None);
+        b.sync(Tick(6399999));
+        assert_eq!(r(&mut b, F + 56), 255);
+        b.sync(Tick(6400000));
+        assert_eq!(r(&mut b, F + 56), 254);
+        assert_eq!(r(&mut b, SR), 0);
+        w(&mut b, F + reg, value ^ 256);
+        w(&mut b, OPT, 2);
+        halt(&mut b, name);
+    }
+}
+#[test]
+fn systick_and_probe_during_stall() {
+    use mimop_core::bus::{AccessWidth, BusAccessKind};
+    let mut s = program(&[0xbf00, 0x6801, 0xe7fe]);
+    s.cpu_mut().r[0] = B;
+    s.cpu_write32(0xe000e014, 63).unwrap();
+    s.cpu_write32(0xe000e018, 0).unwrap();
+    s.cpu_write32(0xe000e010, 7).unwrap();
+    start(s.bus_mut(), B);
+    s.bus()
+        .probe(&(), B, AccessWidth::Word, BusAccessKind::Read)
+        .unwrap();
+    assert!(s.step_one());
+    assert_eq!(s.current_tick(), Tick(1));
+    let mut c = s.fork().unwrap();
+    assert!(s.step_one());
+    c.run_until(Tick(2));
+    assert_eq!(s.current_tick(), Tick(6401));
+    assert_eq!(s.cpu().r[1], 0x1234);
+    assert!(s.save_state().unwrap() == c.save_state().unwrap());
+    assert_ne!(s.cpu_read32(0xe000ed04).unwrap() & (1 << 26), 0);
+}
+#[test]
+fn vector_from_other_bank_during_erase() {
+    for (bank, vector) in [(F, 0x08100000), (F + 256, 0x08000000)] {
+        let mut s = program(&[0xe7fe]);
+        s.bus_mut().load_flash(
+            (vector - 0x08000000 + 80) as usize,
+            &(vector + 0x301u32).to_le_bytes(),
+        );
+        s.bus_mut().load_flash(
+            (vector - 0x08000000 + 768) as usize,
+            &0x2142u16.to_le_bytes(),
+        );
+        s.cpu_write32(0xe000ed08, vector).unwrap();
+        s.cpu_write32(0xe000e100, 16).unwrap();
+        unlock(s.bus_mut(), bank);
+        w(s.bus_mut(), bank + 12, 0x2b4);
+        s.cpu_write32(0xe000e200, 16).unwrap();
+        assert!(s.step_one());
+        assert_eq!(s.cpu().r[1], 66);
+        assert_eq!(s.current_tick(), Tick(1));
+    }
+}
+
+#[test]
+fn h753_guest_store_time_and_clock_change() {
+    use mimop_stm32h743::{Part, system::Stm32h743System};
+    let mut s = program_on(
+        Stm32h743System::with_part(Part::H753, None),
+        &[0xbf00, 0xbf00, 0x6008, 0xe7fe],
+    );
+    let b = s.bus_mut();
+    unlock(b, F + 256);
+    w(b, CR + 256, 0x32);
+    for i in 0..7 {
+        w(b, B + i * 4, i);
+    }
+    s.cpu_mut().r[..2].copy_from_slice(&[7, B + 28]);
+    let mut step = s.fork().unwrap();
+    s.run_until(Tick(3));
+    for _ in 0..3 {
+        assert!(step.step_one());
+    }
+    assert!(s.save_state().unwrap() == step.save_state().unwrap());
+    assert_eq!(s.bus().next_event(), Some(Tick(6402)));
+    s.cpu_write32(R + 24, 8 << 8).unwrap();
+    assert_eq!(s.sys_clk_hz(), 32000000);
+    s.run_until(Tick(3200));
+    let mut restored = s.fork().unwrap();
+    for system in [&mut s, &mut restored] {
+        system.run_until(Tick(6401));
+        assert_eq!(system.cpu_read32(SR + 256), Ok(5));
+        system.run_until(Tick(6402));
+        assert_eq!(system.cpu_read32(SR + 256), Ok(EOP));
+        for i in 0..8 {
+            assert_eq!(system.cpu_read32(B + i * 4), Ok(i));
+        }
+    }
+    assert!(s.save_state().unwrap() == restored.save_state().unwrap());
+}
+
+#[test]
+fn ecc_first_address_and_loader_repair() {
+    use mimop_stm32_mainline::bus::MainlineBus;
+    let mut b = bus();
+    b.load_flash(0x40000, &[0xf0; 64]);
+    unlock(&mut b, F);
+    w(&mut b, CR, 0x32 | 1 << 26);
+    fill(&mut b, A, 0xaaaaaaaa);
+    fill(&mut b, A + 32, 0xaaaaaaa0);
+    b.sync(Tick(12800));
+    for a in [A + 32, A] {
+        assert!(b.read32(&(), a).is_err());
+        assert!(b.irq_line(4));
+        assert_eq!(r(&mut b, F + 0x60), 0x2001);
+    }
+    assert_eq!(b.memory_slice(A, 4), Some([0xa0; 4].as_slice()));
+    w(&mut b, SR + 4, 1 << 26);
+    assert!(!b.irq_line(4));
+    assert_eq!(r(&mut b, F + 0x60), 0);
+    b.load_segment(A + 31, A + 33, &[1, 2]).unwrap();
+    assert_eq!(r(&mut b, A), 0xa0a0a0a0);
+    assert_eq!(r(&mut b, A + 32), 0xa0a0a002);
+}

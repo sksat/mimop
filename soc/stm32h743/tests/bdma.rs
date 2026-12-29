@@ -99,7 +99,11 @@ fn d3_only() {
             assert_eq!(r(&mut b, D), 9);
             assert_eq!(r(&mut b, D + 8) & 1, 0);
             assert!(b.irq_line(129));
-            assert_eq!(b.take_unsupported(), None);
+            if dst == 0x08000000 {
+                halt(&mut b, "FLASH");
+            } else {
+                assert_eq!(b.take_unsupported(), None);
+            }
         }
     }
 }
@@ -204,5 +208,18 @@ fn unsupported_modes_halt_under_either_policy() {
             assert!(!s.step_one());
             assert!(s.halt_reason().unwrap().contains("DMAMUX2"));
         }
+    }
+}
+
+#[test]
+fn flash_master_halts() {
+    for (src, dst) in [(0x08000000, S), (S, 0x08000000)] {
+        let mut b = bus();
+        enable(&mut b);
+        for (o, v) in [(4, 0x45670123), (4, 0xcdef89ab), (12, 0xb4)] {
+            w(&mut b, F + o, v);
+        }
+        start(&mut b, 0, src, dst, 4, 0x40c6);
+        halt(&mut b, "FLASH");
     }
 }

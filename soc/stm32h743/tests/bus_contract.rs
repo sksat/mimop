@@ -29,7 +29,7 @@ fn separate_windows() {
     w(&mut b, 0, 42);
     assert_eq!(b.peek(0x08000000, 2), Some(513));
     w(&mut b, 0x081ffffc, 1);
-    halt(&mut b, "FLASH");
+    assert_eq!(r(&mut b, F + 0x110), 1 << 18);
 }
 #[test]
 fn alignment_and_holes() {
@@ -62,7 +62,7 @@ fn m7_cpu_view() {
     assert!(!cpu.needs_boundary);
     cpu.write32(&(), 0x08000000, 0).unwrap();
     assert!(cpu.needs_boundary);
-    halt(cpu.bus, "FLASH");
+    assert_eq!(r(cpu.bus, F + 16), 1 << 18);
 }
 
 #[test]

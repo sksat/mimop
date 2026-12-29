@@ -239,6 +239,14 @@ impl Stm32h743System {
     }
     /// Inspect memory without bus side effects.
     pub fn peek(&self, address: u32, width: usize) -> Option<u32> {
+        // Debug patches must be able to repair words rejected by the CPU and poll proof.
+        if (1..=4).contains(&width)
+            && let Some((0, _)) = crate::memory_map::window(address, width as u32)
+        {
+            let mut bytes = [0; 4];
+            bytes[..width].copy_from_slice(self.bus.memory_slice(address, width)?);
+            return Some(u32::from_le_bytes(bytes));
+        }
         self.bus
             .peek(address, width)
             .or_else(|| self.bus.peek_signature(address, width))

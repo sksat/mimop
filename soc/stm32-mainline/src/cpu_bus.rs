@@ -256,7 +256,7 @@ impl<'a, B: MainlineBus, const CHECK: bool, P: Copy + Into<AccessContext>>
             self.needs_boundary = true;
         } else if self.poll_hint_ends_batch
             && result.is_ok()
-            && crate::poll_ff::is_poll_register(self.bus, address, width)
+            && crate::poll_ff::cpu_poll_hint::<CHECK, _>(self.bus, address, width)
         {
             // Raised through needs_boundary so the hot loop keeps its single
             // MEM-path test.
@@ -287,14 +287,16 @@ impl<'a, B: MainlineBus, const CHECK: bool, P: Copy + Into<AccessContext>>
         if let Some((target, bit)) = Self::alias(address) {
             return self.read_alias(target, bit, width);
         }
-        match width {
-            AccessWidth::Byte => self.bus.read8(&(), address).map(u32::from),
-            AccessWidth::HalfWord => self.bus.read16(&(), address).map(u32::from),
-            AccessWidth::Word => self.bus.read32(&(), address),
-        }
+        self.bus.cpu_load::<CHECK>(address, width)
     }
     fn write(&mut self, address: u32, width: AccessWidth, value: u32) -> Result<(), BusError> {
         self.check(address, width, Access::Write)?;
+        if CHECK
+            && B::TIMED_FLASH
+            && address.wrapping_sub(B::FLASH_STORE_BASE) < B::FLASH_STORE_SIZE
+        {
+            self.bus.set_now(self.tick);
+        }
         if !B::ordinary_memory(address)
             || (B::FLASH_STORE_MMIO
                 && address.wrapping_sub(B::FLASH_STORE_BASE) < B::FLASH_STORE_SIZE)
@@ -330,11 +332,7 @@ impl<'a, B: MainlineBus, const CHECK: bool, P: Copy + Into<AccessContext>>
         if let Some((target, bit)) = Self::alias(address) {
             return self.write_alias(target, bit, width, value);
         }
-        match width {
-            AccessWidth::Byte => self.bus.write8(&(), address, value as u8),
-            AccessWidth::HalfWord => self.bus.write16(&(), address, value as u16),
-            AccessWidth::Word => self.bus.write32(&(), address, value),
-        }
+        self.bus.cpu_store(address, width, value)
     }
 }
 impl<B: MainlineBus, const CHECK: bool, P: Copy + Into<AccessContext>> BusAccessor<()>
@@ -397,7 +395,7 @@ impl<B: MainlineBus, const CHECK: bool, P: Copy + Into<AccessContext>> BusAccess
         // DirectFetch checks each halfword, including a wide instruction's
         // second half. A denial falls back to fetch16 for fault reporting.
         self.check(a, AccessWidth::HalfWord, Access::Execute).ok()?;
-        self.bus.fetch16_fast(&(), a)
+        self.bus.cpu_fetch::<CHECK>(a)
     }
     fn set_access_mode(&mut self, mode: CpuAccessMode) -> CpuAccessMode {
         std::mem::replace(&mut self.mode, mode)

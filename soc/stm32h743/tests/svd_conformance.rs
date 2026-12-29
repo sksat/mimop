@@ -39,6 +39,8 @@ fn exception(block: &str, name: &str, reset: u32) -> u32 {
         ("PWR", "CR3") => 0x46,
         // §4 both banks power up locked, with the same programming parallelism.
         ("Flash", "CR1") => 0x31,
+        ("Flash", n) if n.starts_with("WPSN_") => 255,
+        ("Flash", n) if n.starts_with("PRAR_") || n.starts_with("SCAR_") => 0xfff,
         // RM0433 §4.9. SVD zeros omit OPTLOCK and factory options loaded at POR.
         ("Flash", "OPTCR" | "OPTCR_") => 1,
         // RM0433 Rev 9 Table 21 p.177 and §§20.6.22, 20.6.25 pp.786, 788.

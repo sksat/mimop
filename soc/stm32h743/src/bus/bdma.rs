@@ -149,9 +149,15 @@ impl ChannelDmaPort<8, 8> for Stm32h743Bus {
         level && (reg == par || d3(par, width).is_err())
     }
     fn read(&mut self, a: u32, size: usize) -> Result<u32, DmaPortError> {
+        if !self.master_allowed(a, size, false) {
+            return Err(DmaPortError);
+        }
         self.read(a, d3(a, size)?).map_err(|_| DmaPortError)
     }
     fn write(&mut self, a: u32, size: usize, v: u32) -> Result<(), DmaPortError> {
+        if !self.master_allowed(a, size, true) {
+            return Err(DmaPortError);
+        }
         self.write(a, d3(a, size)?, v).map_err(|_| DmaPortError)
     }
     fn dma_irq_dirty(&mut self) {

@@ -178,3 +178,19 @@ fn pending_system_reset_changes_clock_on_first_step() {
     );
     assert!(run.save_state().unwrap() == step.save_state().unwrap());
 }
+
+#[test]
+fn flash_poll_and_store_boundaries() {
+    let mut s = program(&[0x6802, 0x07d2, 0xd4fc, 0xe7fe]);
+    s.cpu_mut().r[0] = F + 0x110;
+    for (o, v) in [(4, 0x45670123), (4, 0xcdef89ab), (12, 0x32)] {
+        s.cpu_write32(F + 256 + o, v).unwrap();
+    }
+    for i in 0..8 {
+        s.cpu_write32(0x08100000 + 4 * i, 0).unwrap();
+    }
+    check_poll(&s, 6500, 5000);
+    let mut s = program(&[0x6008, 0xe7fe]);
+    s.cpu_mut().r[1] = 0x08000800;
+    check_poll(&s, 8, 0);
+}

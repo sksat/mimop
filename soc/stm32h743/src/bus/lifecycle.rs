@@ -3,6 +3,7 @@ use mimop_core::state::StateError;
 
 impl Stm32h743Bus {
     pub fn load_flash(&mut self, offset: usize, bytes: &[u8]) {
+        self.flash_if.repair(offset, bytes.len());
         self.memory[0][offset..offset + bytes.len()].copy_from_slice(bytes);
     }
 
@@ -24,7 +25,7 @@ impl Stm32h743Bus {
         self.rcc.system_reset(software);
         self.qspi.reset();
         self.eth.reset(now, self.rcc.clocks().cpu_hz.into());
-        self.flash_if = FlashInterface::default();
+        self.flash_if.reset();
         self.dbg = Dbgmcu::default();
         let standby = self.power == PowerState::Standby;
         self.power = PowerState::Run;
@@ -113,6 +114,7 @@ impl Stm32h743Bus {
             .chain(self.timer_requests.deadline(self.now))
             .chain(self.links.deadline())
             .chain(self.eth.deadline())
+            .chain(self.flash_if.next())
             .chain(self.output_due())
             .min();
         self.deadline.set(Some(t));
@@ -134,7 +136,8 @@ impl Stm32h743Bus {
         if self.security.as_ref().is_some_and(|h| {
             !h.hash.valid(tick.0, self.security_div(HASH))
                 || !h.cryp.valid(tick.0, self.security_div(CRYP))
-        }) || self.now != tick
+        }) || !self.flash_if.valid(tick)
+            || self.now != tick
             || !self.valid_qspi(tick)
             || !self.eth.valid(tick)
             || !self.axi.valid()

@@ -141,7 +141,6 @@ fn bus_faults_and_mask() {
     for (src, dst, p, esr) in [
         (D + 4, A, 0, 4),
         (A, D + 8, 0, 136),
-        (A, 0x08000000, 0, 128),
         (A, S, 1, 0),
         (0xdead0000, S, 0, 0),
     ] {
@@ -329,4 +328,17 @@ fn higher_priority_request_runs_before_next_link() {
     }
     w(&mut b, C + 12, GO);
     assert_eq!(r(&mut b, S), 2);
+}
+
+#[test]
+fn flash_master_restrictions() {
+    for (src, dst) in [(A, 0x08000000), (0x08000000, A)] {
+        let mut b = bus();
+        for (o, v) in [(4, 0x45670123), (4, 0xcdef89ab), (12, 0xb4)] {
+            w(&mut b, F + o, v);
+        }
+        setup(&mut b, C, WORD | BLOCK, 4, src, dst, 0);
+        w(&mut b, C + 12, GO | 2);
+        halt(&mut b, "FLASH");
+    }
 }

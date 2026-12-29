@@ -46,6 +46,12 @@ fn strict_and_lenient() {
         P,
         U,
         F,
+        F + 4,
+        F + 8,
+        F + 0x104,
+        F + 0x110,
+        0x08000000,
+        0x08100000,
         0x1ff00000,
     ] {
         assert!(!p.claims(a));

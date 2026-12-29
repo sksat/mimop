@@ -225,7 +225,10 @@ impl Stm32h743Bus {
             return Err(Error::Fault((1 << 10) | ((write as u32) << 7)));
         }
         if let Some((i, pos)) = m::window(a, size) {
-            if ahb != matches!(i, 1 | 2) || (write && i == 0) {
+            if i == 0 && (write || !self.flash_if.readable(pos, size as usize)) {
+                return Err(Error::Unsupported("FLASH write, busy or ECC error"));
+            }
+            if ahb != matches!(i, 1 | 2) {
                 return Err(fault(a, write));
             }
             let bytes = &mut self.memory[i][pos..pos + size as usize];
@@ -414,6 +417,7 @@ impl Channel {
             return false;
         };
         if (size == 8 && (sb || db))
+            || i == 0
             || j == 0
             || sb != matches!(i, 1 | 2)
             || db != matches!(j, 1 | 2)

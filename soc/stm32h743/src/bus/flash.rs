@@ -1,0 +1,46 @@
+use super::*;
+use crate::flash_interface::{Error, Write};
+impl Stm32h743Bus {
+    pub(crate) fn flash_fetch_ready(&self, a: u32) -> bool {
+        m::window(a, 4).is_some_and(|(i, index)| i == 0 && self.flash_if.readable(index, 4))
+    }
+    pub(super) fn flash_write<const CPU: bool>(
+        &mut self,
+        address: u32,
+        write: Write,
+    ) -> Result<(), BusError> {
+        self.deadline.set(None);
+        self.lines_dirty = true;
+        match self.flash_if.write(
+            &mut self.memory[0],
+            self.now,
+            self.rcc.clocks().cpu_hz,
+            write,
+        ) {
+            Ok(Some(reason)) => self
+                .attention
+                .push_op_limit((reason.into(), format!("at {address:#010x}"))),
+            Ok(None) => {}
+            Err(Error::Key) if CPU => self.flash_if.imprecise = true,
+            Err(Error::Key) => return Err(BusError::ReadOnly { address }),
+            Err(Error::Unsupported(reason)) => self
+                .attention
+                .set_unsupported_if_absent(|| format!("unsupported: {reason} at {address:#010x}")),
+        }
+        Ok(())
+    }
+    pub(super) fn master_allowed(&mut self, a: u32, n: usize, write: bool) -> bool {
+        if let Some((0, index)) = m::window(a, n as u32)
+            && (write || !self.flash_if.readable(index, n))
+        {
+            self.attention.set_unsupported_if_absent(|| {
+                format!(
+                    "unsupported: DMA FLASH {} at {a:#010x}",
+                    if write { "write" } else { "busy or ECC error" }
+                )
+            });
+            return false;
+        }
+        true
+    }
+}

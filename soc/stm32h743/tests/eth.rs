@@ -522,3 +522,27 @@ fn sleep_retirement_includes_last_mac_tick() {
         assert!(s.snapshot().eth.next_event.is_none());
     }
 }
+
+#[test]
+fn tx_flash_busy_and_ecc_halt() {
+    for ecc in [false, true] {
+        let mut b = bus();
+        connected(&mut b);
+        advance(&mut b, LINK);
+        for (o, v) in [(4, 0x45670123), (4, 0xcdef89ab), (12, 0x32)] {
+            w(&mut b, F + o, v);
+        }
+        if ecc {
+            b.load_flash(32, &[0xaa; 32]);
+        }
+        for i in 0..8 {
+            w(&mut b, 0x08000020 + i * 4, 0);
+        }
+        if ecc {
+            advance(&mut b, 6400);
+        }
+        start(&mut b, true, 0x08000000);
+        advance(&mut b, 431);
+        halt(&mut b, "FLASH");
+    }
+}

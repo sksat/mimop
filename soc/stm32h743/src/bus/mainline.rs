@@ -11,22 +11,14 @@ impl PollBus for Stm32h743Bus {
             return None;
         }
         let (i, index) = m::window(address, width as u32)?;
+        if i == 0 && !self.flash_if.readable(index, width) {
+            return None;
+        }
         Some(read_bytes(&self.memory[i], index, width))
     }
 
-    // Consuming data registers are never probed.
-    fn is_poll_register(&self, address: u32, _: AccessWidth) -> bool {
-        let base = address & !0x3ff;
-        matches!(
-            address & !3,
-            m::RCC_BASE | 0x5802_4410 | 0x5802_4804 | 0x5802_4818
-        ) || match address & 0x3fc {
-            0 | 4 => matches!(base, m::DMA1_BASE | m::DMA2_BASE),
-            crate::spi::reg::SR => matches!(Block::lookup(base), Block::Spi(_)),
-            crate::i2c::reg::ISR => matches!(Block::lookup(base), Block::I2c(_)),
-            usart::reg::ISR => matches!(Block::lookup(base), Block::Usart(_)),
-            _ => false,
-        } || matches!(address & !3, 0x4002_8200 | 0x4002_9000 | 0x4002_900c)
+    fn is_poll_register(&self, address: u32, width: AccessWidth) -> bool {
+        self.poll_hint::<true>(address, width)
     }
 
     fn poll_value(&self, address: u32, width: AccessWidth, now: Tick) -> Option<(u32, Tick)> {
@@ -46,6 +38,10 @@ impl PollBus for Stm32h743Bus {
             Target::Eth(off) if self.eth.enabled() => (
                 self.eth.poll_value(off)?,
                 self.next_event().unwrap_or(Tick(u64::MAX)),
+            ),
+            Target::Flash => (
+                self.flash_if.read(offset)?,
+                self.flash_if.next().unwrap_or(Tick(u64::MAX)),
             ),
             Target::Rcc => (self.rcc.read(offset)?, Tick(u64::MAX)),
             Target::Pwr => (self.pwr.read(offset)?, Tick(u64::MAX)),
@@ -81,6 +77,49 @@ impl PollBus for Stm32h743Bus {
 }
 
 impl MainlineBus for Stm32h743Bus {
+    // Consuming data registers are never probed.
+    fn poll_hint<const CHECK: bool>(&self, address: u32, _: AccessWidth) -> bool {
+        let base = address & !0x3ff;
+        CHECK && matches!(address & !3, 0x5200_2010 | 0x5200_2110)
+            || matches!(
+                address & !3,
+                m::RCC_BASE | 0x5802_4410 | 0x5802_4804 | 0x5802_4818
+            )
+            || match address & 0x3fc {
+                0 | 4 => matches!(base, m::DMA1_BASE | m::DMA2_BASE),
+                crate::spi::reg::SR => matches!(Block::lookup(base), Block::Spi(_)),
+                crate::i2c::reg::ISR => matches!(Block::lookup(base), Block::I2c(_)),
+                usart::reg::ISR => matches!(Block::lookup(base), Block::Usart(_)),
+                _ => false,
+            }
+            || matches!(address & !3, 0x4002_8200 | 0x4002_9000 | 0x4002_900c)
+    }
+
+    fn cpu_load<const CHECK: bool>(
+        &mut self,
+        address: u32,
+        width: AccessWidth,
+    ) -> Result<u32, BusError> {
+        self.read_impl::<CHECK>(address, width)
+    }
+    fn cpu_store(&mut self, address: u32, width: AccessWidth, value: u32) -> Result<(), BusError> {
+        self.write_impl::<true>(address, width, value)
+    }
+    fn cpu_fetch<const CHECK: bool>(&self, a: u32) -> Option<u16> {
+        if CHECK {
+            return self.fetch16_fast(&(), a);
+        }
+        if a & 1 != 0 {
+            return None;
+        }
+        let (i, index) = m::window(a, 2)?;
+        Some(read_bytes(&self.memory[i], index, 2) as u16)
+    }
+    const TIMED_FLASH: bool = true;
+    fn flash_attention(&self) -> bool {
+        self.flash_if.attention()
+    }
+
     const FLASH_BASE: u32 = m::FLASH_BASE;
     const FLASH_SIZE: u32 = m::FLASH_SIZE;
     const SRAM_BASE: u32 = m::DTCM_BASE;
@@ -126,6 +165,9 @@ impl MainlineBus for Stm32h743Bus {
         let n = n as usize;
         if content.len() > n || i == 0 && content.len() != n {
             return Err(invalid());
+        }
+        if i == 0 {
+            self.flash_if.repair(index, n);
         }
         let data = &mut self.memory[i][index..index + n];
         data[..content.len()].copy_from_slice(content);
