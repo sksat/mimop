@@ -183,7 +183,7 @@ fn save_then_resume_matches_uninterrupted_uart_and_registers() {
         "{}",
         String::from_utf8_lossy(&first.stderr)
     );
-    assert!(String::from_utf8_lossy(&first.stderr).contains("state saved at tick"));
+    assert!(String::from_utf8_lossy(&first.stderr).contains("state saved at 480 ns (60 tick)"));
     let second = run(&[
         "run",
         "--load-state",
@@ -741,5 +741,65 @@ fn xiao_board_save_resume_matches_uninterrupted() {
             std::fs::read(reference).unwrap(),
             "{board}"
         );
+    }
+}
+#[test]
+fn explicit_units_and_restored_duration() {
+    let gdb = run(&["run", "x", "--gdb", "1234", "--timeout", "15s"]);
+    let message = String::from_utf8_lossy(&gdb.stderr);
+    assert!(
+        message.contains("--gdb") && message.contains("--timeout"),
+        "{message}"
+    );
+    for bad in ["100", "1.5tick", "18446744073709551616tick"] {
+        let out = run(&["run", "x", "--timeout", bad]);
+        let err = String::from_utf8_lossy(&out.stderr);
+        assert!(err.contains("200ms") && err.contains("100tick"), "{err}");
+    }
+    let dir = mimop_testkit::scratch::ScratchDir::new("cli-relative-duration");
+    let fw = dir.path().join("loop.bin");
+    firmware(&fw);
+    let state = dir.path().join("loop.state");
+    let path = state.to_str().unwrap();
+    let saved = run(&[
+        "run",
+        "--verbose",
+        fw.to_str().unwrap(),
+        "--load-addr",
+        "0x20000100",
+        "--timeout",
+        "1000ticks",
+        "--save-state",
+        path,
+        "--save-state-at",
+        "800ns",
+    ]);
+    let log = String::from_utf8_lossy(&saved.stderr);
+    assert!(saved.status.success(), "{log}");
+    let tick = |out: &Output| {
+        String::from_utf8_lossy(&out.stderr)
+            .lines()
+            .find_map(|s| s.strip_prefix("Tick: ")?.parse::<u64>().ok())
+            .unwrap()
+    };
+    let start = tick(&saved);
+    assert!((100..105).contains(&start));
+    for extra in [&[][..], &["--trace"], &["--speed", "1"]] {
+        let mut args = vec![
+            "run",
+            "--verbose",
+            "--load-state",
+            path,
+            "--timeout",
+            "1.6us",
+        ];
+        args.extend(extra);
+        let out = run(&args);
+        assert!(
+            out.status.success(),
+            "{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        assert!((200..205).contains(&(tick(&out) - start)));
     }
 }

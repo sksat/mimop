@@ -4,6 +4,7 @@ mod errata_cmd;
 mod ethernet_cmd;
 mod faults_cmd;
 mod interrupt;
+mod limit;
 mod live;
 mod output;
 mod pace;

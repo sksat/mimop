@@ -558,8 +558,8 @@ fn late_input() -> ScratchDir {
 #[test]
 fn warns_about_unreached_input() {
     let dir = late_input();
-    for (cmd, extra, tick, flag) in [
-        ("run", &[][..], 100000, "--timeout"),
+    for (cmd, extra, position, flag) in [
+        ("run", &[][..], "800 us (100,000 tick)", "--timeout"),
         (
             "check",
             &[
@@ -570,7 +570,7 @@ fn warns_about_unreached_input() {
                 "--expect-uart",
                 "!",
             ],
-            2000,
+            "16 us (2,000 tick)",
             "--steps",
         ),
     ] {
@@ -584,7 +584,7 @@ fn warns_about_unreached_input() {
         assert!(out.status.success(), "{log}");
         assert!(
             log.contains(&format!(
-                "warning: 1 input event(s) not reached: the run ended at tick {tick}; raise {flag}"
+                "warning: 1 input event(s) not reached: the run ended at {position}; raise {flag}"
             )),
             "{log}"
         );
@@ -1098,5 +1098,140 @@ fn record_on_pty_session_error() {
         assert!(log.contains("/dev/full"), "{log}");
         assert!(recording_hint(&log, "e.toml").parse::<u64>().is_ok());
         assert_eq!(recorded_uart(&dir, "e.toml"), b"z");
+    }
+}
+
+#[test]
+fn duration_follows_hclk_in_every_execution_mode() {
+    let dir = ScratchDir::new("cli-hclk");
+    // Divide HCLK by two on the third instruction, then spin.
+    for (board, cfgr, divider, expected) in [
+        ("nucleo-f411re", 0x40023808, 0x80, 16002),
+        ("nucleo-f446re", 0x40023808, 0x80, 16002),
+        ("blue-pill", 0x40021004, 0x80, 8002),
+        ("nucleo-g071rb", 0x40021008, 0x800, 16002),
+        ("nucleo-l476rg", 0x40021008, 0x80, 4002),
+    ] {
+        let elf = arm::arm_elf_image(
+            0x0800_0000,
+            0x2000_4000,
+            &[0x4901, 0x4802, 0x6008, 0xe7fe],
+            &[cfgr, divider],
+        );
+        fs::write(dir.join("clock.elf"), elf).unwrap();
+        for extra in [
+            &[][..],
+            &["--speed", "1"],
+            &["--trace"],
+            &["--vcd", "clock.vcd", "--vcd-signals", "gpio0.in"],
+        ] {
+            let out = Command::new(env!("CARGO_BIN_EXE_mimop"))
+                .current_dir(dir.path())
+                .args([
+                    "run",
+                    "clock.elf",
+                    "--board",
+                    board,
+                    "--timeout",
+                    "2ms",
+                    "--verbose",
+                ])
+                .args(extra)
+                .output()
+                .unwrap();
+            let log = String::from_utf8_lossy(&out.stderr);
+            assert!(
+                out.status.success() && log.contains(&format!("Tick: {expected}\n")),
+                "{board} {extra:?} {}",
+                log.lines().rev().take(20).collect::<Vec<_>>().join("\n")
+            );
+        }
+    }
+}
+
+#[test]
+fn shared_deadline_across_frontends() {
+    let dir = ScratchDir::new("cli-time-frontends");
+    let elf = arm::arm_elf_image(
+        0x0800_0000,
+        0x2000_4000,
+        &[0x4901, 0x2080, 0x6008, 0xe7fe],
+        &[0x40023808],
+    );
+    fs::write(dir.join("clock.elf"), elf).unwrap();
+    fs::write(
+        dir.join("wait.ts"),
+        "export default async function(s){await s.sleep('1s');}",
+    )
+    .unwrap();
+    fs::write(
+        dir.join("events.toml"),
+        "version=1\n[[event]]\nt='1ms'\ngpio=0\nlevel='high'\n",
+    )
+    .unwrap();
+    for (cmd, opts, status, expected) in [
+        (
+            "check",
+            &["clock.elf", "--verbose", "--expect-no-halt"][..],
+            0,
+            "Tick: 16002",
+        ),
+        (
+            "run",
+            &[
+                "clock.elf",
+                "--input",
+                "events.toml",
+                "--record-input",
+                "log.toml",
+                "--verbose",
+            ],
+            0,
+            "Tick: 16002",
+        ),
+        #[cfg(feature = "scenario")]
+        (
+            "run",
+            &["clock.elf", "--scenario", "wait.ts"],
+            1,
+            "tick 16002",
+        ),
+    ] {
+        let out = Command::new(env!("CARGO_BIN_EXE_mimop"))
+            .current_dir(dir.path())
+            .args([cmd, "--board", "nucleo-f411re", "--timeout", "2ms"])
+            .args(opts)
+            .output()
+            .unwrap();
+        let log = String::from_utf8_lossy(&out.stderr);
+        assert!(
+            out.status.code() == Some(status) && log.contains(expected),
+            "{cmd} {opts:?} {log}"
+        );
+    }
+    let events = fs::read_to_string(dir.join("log.toml")).unwrap();
+    assert!(events.contains("tick = 8002"), "{events}");
+}
+
+#[test]
+fn semihost_limits_use_virtual_time() {
+    let dir = ScratchDir::new("cli-time-semi");
+    fs::write(
+        dir.join("loop.elf"),
+        arm::arm_elf_image(0x20000000, 0x20004000, &[0xe7fe], &[]),
+    )
+    .unwrap();
+    for cmd in [&["run", "--semihosting"][..], &["test-runner"]] {
+        let out = Command::new(env!("CARGO_BIN_EXE_mimop"))
+            .current_dir(dir.path())
+            .args(cmd)
+            .args(["--timeout", "200us", "loop.elf"])
+            .output()
+            .unwrap();
+        let log = String::from_utf8_lossy(&out.stderr);
+        assert!(
+            out.status.code() == Some(124) && log.contains("200 us (25,000 tick)"),
+            "{log}"
+        );
     }
 }

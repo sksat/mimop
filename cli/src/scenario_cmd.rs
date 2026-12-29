@@ -102,7 +102,10 @@ pub fn drive<'a>(
         session,
         RunConfig {
             seed: args.seed,
-            limit_ticks: args.timeout,
+            limit_ticks: match args.timeout {
+                Some(crate::limit::Limit::Tick(t)) => Some(t),
+                _ => None,
+            },
         },
     );
     let outcome = ts::run_compiled_with_runner(&mut runner, compiled, |session, board| {

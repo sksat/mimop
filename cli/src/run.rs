@@ -1,5 +1,6 @@
 use std::path::PathBuf;
 
+use crate::limit::{Limit, position};
 use clap::{Args, ValueEnum};
 use mimop_arduino_uno::ArduinoUnoSystem;
 use mimop_blue_pill::BluePillSystem;
@@ -188,9 +189,9 @@ pub struct RunArgs {
     #[arg(long, value_name = "FILE")]
     pub save_state: Option<PathBuf>,
 
-    /// Stop and save at the first step boundary at or after TICK
-    #[arg(long, requires = "save_state", value_name = "TICK")]
-    pub save_state_at: Option<u64>,
+    /// Stop and save at the first step boundary at or after a duration (200ms) or absolute position (100tick)
+    #[arg(long, requires = "save_state", value_name = "TIME|Ntick")]
+    pub save_state_at: Option<Limit>,
 
     /// Restore board state from FILE instead of loading firmware
     #[arg(long, value_name = "FILE")]
@@ -230,9 +231,10 @@ pub struct RunArgs {
     #[arg(long)]
     pub steps: Option<u64>,
 
-    /// Absolute virtual tick limit (with --semihosting: 10 s of virtual time; on restore, default is restored tick + 100000)
-    #[arg(long)]
-    pub timeout: Option<u64>,
+    /// Virtual duration from reset or restore (200ms, 1.5s) or absolute clock position (100tick).
+    /// Default: 100000 cycles, 10s with semihosting or a scenario.
+    #[arg(long, value_name = "TIME|Ntick", conflicts_with = "gdb")]
+    pub timeout: Option<Limit>,
 
     /// Virtual time per wall-clock time: 1 is real time, max does not wait (default: 1 with a pty or tcp --uart, else max)
     #[arg(long, value_name = "FACTOR|max")]
@@ -370,7 +372,7 @@ pub struct RunArgs {
     #[arg(long)]
     pub bmp: Option<u16>,
 
-    /// Accept successive BMP clients and run between connections up to --timeout ticks.
+    /// Accept successive BMP clients and run between connections up to --timeout.
     /// The server stays available until killed, with no final summary.
     #[arg(long, requires = "bmp")]
     pub bmp_keep_alive: bool,
@@ -494,7 +496,7 @@ pub(crate) trait CliBoard:
         Err("--gdb is only supported on pico, xiao-rp2040, blue-pill, nucleo-f411re, nucleo-f446re, nucleo-l476rg, nucleo-g071rb, nucleo-h743zi2 and nucleo-h753zi".into())
     }
 
-    fn bmp_session(&mut self, _port: u16, _until: Option<u64>) -> Result<(), String> {
+    fn bmp_session(&mut self, _port: u16, _keep_alive: bool, _until: Limit) -> Result<(), String> {
         Err("--bmp is only supported on pico, xiao-rp2040, nucleo-h743zi2 and nucleo-h753zi".into())
     }
 
@@ -580,9 +582,14 @@ impl CliBoard for PicoSystem {
     fn gdb_session(&mut self, port: u16) -> Result<(), String> {
         run_gdb_server(self.soc_mut(), Rp2040System::new, port)
     }
-    fn bmp_session(&mut self, port: u16, until: Option<u64>) -> Result<(), String> {
+    fn bmp_session(&mut self, port: u16, keep_alive: bool, until: Limit) -> Result<(), String> {
         let loaded = std::mem::replace(self.soc_mut(), Rp2040System::new());
-        *self.soc_mut() = mimop_rp2040::bmp_server::listen(loaded, port, until)?;
+        *self.soc_mut() = mimop_rp2040::bmp_server::listen_limited(
+            loaded,
+            port,
+            keep_alive,
+            until.due(&mimop_wave::time::Timeline::new(0, self.sys_clk_hz())),
+        )?;
         Ok(())
     }
 
@@ -676,9 +683,14 @@ impl CliBoard for XiaoRp2040System {
     fn gdb_session(&mut self, port: u16) -> Result<(), String> {
         run_gdb_server(self.soc_mut(), Rp2040System::new, port)
     }
-    fn bmp_session(&mut self, port: u16, until: Option<u64>) -> Result<(), String> {
+    fn bmp_session(&mut self, port: u16, keep_alive: bool, until: Limit) -> Result<(), String> {
         let loaded = std::mem::replace(self.soc_mut(), Rp2040System::new());
-        *self.soc_mut() = mimop_rp2040::bmp_server::listen(loaded, port, until)?;
+        *self.soc_mut() = mimop_rp2040::bmp_server::listen_limited(
+            loaded,
+            port,
+            keep_alive,
+            until.due(&mimop_wave::time::Timeline::new(0, self.sys_clk_hz())),
+        )?;
         Ok(())
     }
 
@@ -866,9 +878,18 @@ macro_rules! stm32_cli_board {
                 run_gdb_server(self.soc_mut(), $fresh, port)
             }
             $(
-                fn bmp_session(&mut self, port: u16, until: Option<u64>) -> Result<(), String> {
+                fn bmp_session(&mut self, port: u16, keep_alive: bool, until: Limit) -> Result<(), String> {
                     let loaded = std::mem::replace(self.soc_mut(), ($fresh)());
-                    *self.soc_mut() = $bmp(loaded, port, until)?;
+                    let mut clock = mimop_wave::time::Timeline::new(0, u64::from(loaded.sys_clk_hz()));
+                    let limit = until.due(&clock);
+                    let deadline = match until {
+                        Limit::Tick(_) => None,
+                        Limit::Duration(_) => Some(Box::new(move |tick, hz| {
+                            clock.note(tick, hz);
+                            until.due(&clock)
+                        }) as Box<dyn FnMut(u64, u64) -> u64>),
+                    };
+                    *self.soc_mut() = $bmp(loaded, port, keep_alive, limit, deadline)?;
                     Ok(())
                 }
             )?
@@ -910,13 +931,13 @@ stm32_cli_board!(
     NucleoH743zi2System,
     "Nucleo-H743ZI2",
     || { mimop_stm32h743::system::Stm32h743System::new(None) },
-    mimop_stm32h743::system::bmp::listen
+    mimop_stm32h743::system::bmp::listen_limited
 );
 stm32_cli_board!(
     NucleoH753ziSystem,
     "Nucleo-H753ZI",
     || { mimop_stm32h743::system::Stm32h743System::with_part(mimop_stm32h743::Part::H753, None) },
-    mimop_stm32h743::system::bmp::listen
+    mimop_stm32h743::system::bmp::listen_limited
 );
 stm32_cli_board!(BluePillSystem, "Blue Pill", || {
     mimop_stm32f103::system::Stm32f103System::new(None)
@@ -1827,8 +1848,8 @@ fn execute_inner(args: &RunArgs, failure: &mut RunFailure) -> Result<Execution, 
         apply_startup_inputs(args, sys.as_mut())?;
         let session = sys.bmp_session(
             bmp_port,
-            args.bmp_keep_alive
-                .then_some(args.timeout.unwrap_or(u64::MAX)),
+            args.bmp_keep_alive,
+            args.timeout.unwrap_or(Limit::Tick(u64::MAX)),
         );
         warnings.print(sys.as_ref());
         session?;
@@ -1838,24 +1859,28 @@ fn execute_inner(args: &RunArgs, failure: &mut RunFailure) -> Result<Execution, 
 
     let trace = args.trace || args.trace_regs;
     let interactive = args.uart.iter().any(crate::uart_link::Spec::interactive);
-    let default_limit = 100_000;
-    let timeout = match (args.timeout, args.load_state.is_some()) {
-        (Some(limit), _) => limit,
-        (None, true) => sys
-            .current_tick()
-            .0
-            .checked_add(default_limit)
-            .ok_or("restored tick plus default 100000-tick budget overflows u64")?,
-        (None, false) if interactive => u64::MAX,
-        (None, false) => default_limit,
+    let start = sys.current_tick().0;
+    let timeout = match args.timeout {
+        Some(limit) => limit,
+        None if interactive || args.steps.is_some() => Limit::Tick(u64::MAX),
+        None => Limit::Tick(
+            start
+                .checked_add(100_000)
+                .ok_or("restored tick plus default 100000-tick budget overflows u64")?,
+        ),
     };
-    if args.load_state.is_some() && timeout < sys.current_tick().0 {
-        return Err(format!(
-            "--timeout {timeout} is earlier than restored tick {}",
-            sys.current_tick().0
-        ));
+    for (flag, limit) in [
+        ("--timeout", Some(timeout)),
+        ("--save-state-at", args.save_state_at),
+    ] {
+        if let Some(Limit::Tick(t)) = limit
+            && t < start
+        {
+            return Err(format!(
+                "{flag} {t}tick is earlier than restored tick {start}"
+            ));
+        }
     }
-    let limit = Tick(timeout.min(args.save_state_at.unwrap_or(u64::MAX)));
 
     // RTT reader uses the board's advertised SRAM window.
     let mut rtt_reader = if args.rtt {
@@ -1901,6 +1926,15 @@ fn execute_inner(args: &RunArgs, failure: &mut RunFailure) -> Result<Execution, 
         || args.record_input.is_some()
     {
         session.set_interrupt(crate::interrupt::install()?);
+    }
+    let mut limit = u64::MAX;
+    let origin = (args.verbose || args.save_state_at.is_some() || schedule.remaining() > 0)
+        .then(|| session.track_time(sys.as_ref()));
+    for bound in [Some(timeout), args.save_state_at].into_iter().flatten() {
+        match bound {
+            Limit::Tick(t) => limit = limit.min(t),
+            Limit::Duration(t) => session.set_duration(sys.as_ref(), t),
+        }
     }
     args.ethernet.start(&mut session, sys.as_mut(), &schedule)?;
     session.set_schedule(schedule);
@@ -1960,10 +1994,7 @@ fn execute_inner(args: &RunArgs, failure: &mut RunFailure) -> Result<Execution, 
     if let Some(steps) = args.steps {
         let mut last_rtt_tick = sys.current_tick().0;
         for step_count in 0..steps {
-            if args
-                .save_state_at
-                .is_some_and(|at| sys.current_tick().0 >= at)
-            {
+            if sys.current_tick().0 >= limit.min(session.deadline()) {
                 break;
             }
             if !live.service(&mut session, sys.as_mut()) {
@@ -1995,7 +2026,7 @@ fn execute_inner(args: &RunArgs, failure: &mut RunFailure) -> Result<Execution, 
         }
     } else if trace || args.vcd.is_some() || collector.is_some() {
         let mut last_rtt_tick = sys.current_tick().0;
-        while sys.current_tick() < limit && !sys.is_halted() {
+        while sys.current_tick().0 < limit.min(session.deadline()) && !sys.is_halted() {
             if !live.service(&mut session, sys.as_mut()) {
                 break;
             }
@@ -2021,7 +2052,7 @@ fn execute_inner(args: &RunArgs, failure: &mut RunFailure) -> Result<Execution, 
             }
         }
     } else {
-        while sys.current_tick() < limit && !sys.is_halted() {
+        while sys.current_tick().0 < limit.min(session.deadline()) && !sys.is_halted() {
             if !live.service(&mut session, sys.as_mut()) {
                 break;
             }
@@ -2029,10 +2060,10 @@ fn execute_inner(args: &RunArgs, failure: &mut RunFailure) -> Result<Execution, 
             let rtt_stop = if rtt_reader.is_some() {
                 now.saturating_add(RTT_POLL_TICKS)
             } else {
-                limit.0
+                limit
             };
             let advanced =
-                session.run_until(sys.as_mut(), limit.0.min(rtt_stop).min(live.next_stop()));
+                session.run_until(sys.as_mut(), limit.min(rtt_stop).min(live.next_stop()));
             warnings.on_error(sys.as_ref(), advanced)?;
             if let Some(ref mut reader) = rtt_reader
                 && let Some(cap) = sys.rtt_capability()
@@ -2059,6 +2090,7 @@ fn execute_inner(args: &RunArgs, failure: &mut RunFailure) -> Result<Execution, 
     if sys.is_halted() {
         sys.flush_uart_on_halt();
     }
+    let elapsed = origin.map(|start| session.track_time(sys.as_ref()) - start);
     let mut report = session.finish(sys.as_mut())?;
     let uart_counts = live.flush(&report.uart_tx);
     if let Some(collector) = collector.as_mut() {
@@ -2071,9 +2103,14 @@ fn execute_inner(args: &RunArgs, failure: &mut RunFailure) -> Result<Execution, 
     print_applied_faults(args, &report.applied);
     write_recorded_input(args, &report.applied)?;
     let tick = sys.current_tick().0;
+    if args.verbose
+        && let Some(time) = elapsed
+    {
+        eprintln!("Elapsed: {}", position(time, tick));
+    }
     if interactive && let Some(path) = &args.record_input {
         eprintln!(
-            "recorded input: {} (repeat the run with it as --input and --timeout {tick})",
+            "recorded input: {} (repeat the run with it as --input and --timeout {tick}tick)",
             path.display()
         );
     }
@@ -2084,8 +2121,9 @@ fn execute_inner(args: &RunArgs, failure: &mut RunFailure) -> Result<Execution, 
             "--timeout"
         };
         eprintln!(
-            "warning: {} input event(s) not reached: the run ended at tick {tick}; raise {flag}",
-            report.remaining
+            "warning: {} input event(s) not reached: the run ended at {}; raise {flag}",
+            report.remaining,
+            position(elapsed.expect("scheduled input tracks time"), tick)
         );
     }
     let uart_counts = uart_counts?;
@@ -2098,11 +2136,14 @@ fn execute_inner(args: &RunArgs, failure: &mut RunFailure) -> Result<Execution, 
     }
     if let Some(path) = &args.save_state {
         if let Some(at) = args.save_state_at
-            && sys.current_tick().0 < at
+            && match at {
+                Limit::Tick(t) => tick < t,
+                Limit::Duration(t) => elapsed.unwrap() < t,
+            }
         {
             return Err(format!(
-                "--save-state-at {at} was not reached: execution stopped at tick {} ({}); no state was saved",
-                sys.current_tick().0,
+                "--save-state-at {at} was not reached: execution stopped at {} ({}); no state was saved",
+                position(elapsed.unwrap(), tick),
                 if sys.is_halted() {
                     "halted"
                 } else {
@@ -2113,7 +2154,7 @@ fn execute_inner(args: &RunArgs, failure: &mut RunFailure) -> Result<Execution, 
         let bytes = sys.save_board_state()?;
         std::fs::write(path, bytes).map_err(|e| format!("{}: {e}", path.display()))?;
         if args.save_state_at.is_some() {
-            eprintln!("state saved at tick {}", sys.current_tick().0);
+            eprintln!("state saved at {}", position(elapsed.unwrap(), tick));
         }
     }
     let mut result = sys.collect_result(circuit_devices, report.uart_tx);

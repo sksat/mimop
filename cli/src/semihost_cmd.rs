@@ -4,6 +4,7 @@ use std::{
     path::Path,
 };
 
+use crate::limit::{Limit, position};
 use crate::{
     errata_cmd::{self, VariantArgs},
     rtt_reader::RttReader,
@@ -14,6 +15,7 @@ use mimop_core::{
     semihosting::{Semihost, SemihostBoard, SemihostStop, run_semihosting_until},
     time::Tick,
 };
+use mimop_wave::time::Timeline;
 
 #[derive(Clone, Copy, clap::ValueEnum)]
 pub enum RttMode {
@@ -30,9 +32,9 @@ pub struct TestRunnerArgs {
 
     #[command(flatten)]
     variant: VariantArgs,
-    /// Virtual tick limit (default: 10 s of virtual time at board sys_clk)
-    #[arg(long)]
-    timeout: Option<u64>,
+    /// Virtual duration (200ms, 1.5s) or absolute position (100tick). Default: 10s
+    #[arg(long, value_name = "TIME|Ntick")]
+    timeout: Option<Limit>,
     /// RTT output mode (default: auto, when _SEGGER_RTT exists)
     #[arg(long, value_enum, default_value_t = RttMode::Auto)]
     rtt: RttMode,
@@ -88,7 +90,7 @@ fn drive<T: CliBoard + SemihostBoard + 'static>(
     mut board: T,
     data: &[u8],
     cmdline: &str,
-    timeout: Option<u64>,
+    timeout: Option<Limit>,
     rtt: RttMode,
     verbose: bool,
     fault_policy: Option<FaultPolicyArg>,
@@ -127,7 +129,9 @@ fn drive<T: CliBoard + SemihostBoard + 'static>(
         eprintln!("ELF loaded: entry=0x{:08x}", loaded.entry_point);
     }
     let hz = board.sys_clk_hz();
-    let limit = Tick(timeout.unwrap_or(hz.saturating_mul(10)));
+    // Only fixed-clock RP boards implement SemihostBoard.
+    let clock = Timeline::new(0, hz);
+    let limit = Tick(timeout.unwrap_or(Limit::TEN_SECONDS).due(&clock));
     let mut host = Semihost::new(cmdline, hz, 0);
     let range = board.rtt_capability().map(|cap| cap.scan_range);
     let enabled = match rtt {
@@ -170,7 +174,7 @@ fn drive<T: CliBoard + SemihostBoard + 'static>(
         }
         match stop {
             SemihostStop::Call(_) => continue,
-            SemihostStop::Limit if next < limit => continue,
+            SemihostStop::Limit if board.current_tick() < limit => continue,
             SemihostStop::Exit(exit) => {
                 let (code, diagnostic) = exit.status();
                 if let Some(text) = diagnostic {
@@ -195,9 +199,11 @@ fn drive<T: CliBoard + SemihostBoard + 'static>(
             }
             SemihostStop::Limit => {
                 eprintln!(
-                    "TIMEOUT: virtual time limit reached after {} s ({} ticks); raise it with --timeout <ticks>",
-                    limit.0 as f64 / hz as f64,
-                    limit.0
+                    "TIMEOUT: virtual time limit reached after {}; raise it with --timeout 15s",
+                    position(
+                        clock.time_at(board.current_tick().0),
+                        board.current_tick().0
+                    )
                 );
                 break (124, false, false);
             }
@@ -222,7 +228,7 @@ fn execute(
     variant: &VariantArgs,
     path: &Path,
     args: &[String],
-    timeout: Option<u64>,
+    timeout: Option<Limit>,
     rtt: RttMode,
     verbose: bool,
     circuit: Option<&Path>,
@@ -507,8 +513,8 @@ mod parser_tests {
             ["x.elf", "--help", "--timeout", "1", "--verbose"]
         );
         let parsed =
-            Cli::try_parse_from(["mimop", "test-runner", "--timeout", "0", "x.elf"]).unwrap();
+            Cli::try_parse_from(["mimop", "test-runner", "--timeout", "0tick", "x.elf"]).unwrap();
         let Command::TestRunner(args) = parsed.command;
-        assert_eq!(args.timeout, Some(0));
+        assert_eq!(args.timeout, Some(Limit::Tick(0)));
     }
 }
