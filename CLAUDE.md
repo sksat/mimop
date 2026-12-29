@@ -56,6 +56,10 @@ All layers share a common virtual-time-stamped event sequence format. Property-b
 
 Deterministic replay: all external inputs are recorded with virtual timestamps and can be replayed to verify determinism.
 
+## User Documentation
+
+`README.md` is a short entrance: what mimop is, a quick start, one support matrix, speed, common commands. Do not grow it. Put details where the reader looks for them: `docs/debugging.md`, `docs/testing.md`, `docs/connecting.md`, `docs/operating-systems.md`, `docs/boards.md`. Test evidence and design rationale go to DESIGN.md, not to user documents. When support for a peripheral changes, update the matrix in README.md and `docs/boards.md`.
+
 ## CLI Tool (mimop)
 
 Use `mimop` CLI for firmware execution, debugging, and test automation. Prefer this over writing one-off test code when working with real firmware.

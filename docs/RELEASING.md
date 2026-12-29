@@ -136,7 +136,8 @@ crates.io の Trusted Publishing は、crate が crates.io に既に存在しな
 - [ ] 素の環境で `cargo install mimop --locked` が通り、`mimop --version` が `mimop X.Y.Z` を表示する。
 - [ ] GitHub Release の archive を 1 つ download し、`sha256sum -c SHA256SUMS --ignore-missing` が通り、展開した `mimop --version` が動く。archive に `THIRD-PARTY-LICENSES.txt` が入っている。
 - [ ] <https://sksat.github.io/mimop/> で board を選び、firmware (例: README の Quick start でビルドする `rp2040-rtt-hello`、または `soc/rp2040/tests/firmware/blink_simple.elf`) を load して動く。header の "Licenses" link が `THIRD-PARTY-LICENSES.txt` を開く。
-- [ ] README の badge (CI、crates.io、docs.rs) が正しく表示される。
+- [ ] README の badge が正しく表示される。
+- [ ] 0.1.0 の公開後だけ: 公開前の README は存在しない配布先を案内しないので、crates.io と docs.rs の badge、`cargo install mimop --locked`、GitHub Releases のバイナリ、Web 版の URL を Quick start に足す。
 
 ### 5. 初回 release (0.1.0) の後だけ行うこと
 

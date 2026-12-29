@@ -24,6 +24,23 @@ for the architecture and lists the remaining work per phase in §14.
 - **Small diffs.** Prefer a series of small, independently verifiable commits
   over one large one.
 
+## Where things are
+
+| Directory | Crates |
+|---|---|
+| `core/` | Scheduler, bus and board interfaces that all chips share |
+| `soc/` | One emulator per chip, plus what the RP and STM32 families share |
+| `board/` | One crate per board: wiring, LEDs, buttons |
+| `peripheral-ip/` | Peripherals used by several chips, and SPI/I2C devices |
+| `circuit/`, `wave/`, `coverage/`, `scenario/` | Connections between pins, waveforms, coverage and profiles, TypeScript scenarios |
+| `cli/` | The `mimop` command, and a library that re-exports the other crates |
+| `web/` | The browser version; `web/bindings/` is its WebAssembly crate |
+| `testkit/`, `perf/` | Test helpers, performance measurements |
+
+Third-party sources are git submodules in `third_party/`. Initialise only what you
+need, without `--recursive`. The RP2040 and RP2350 firmware tests need
+`git submodule update --init third_party/pico-sdk third_party/pico-examples`.
+
 ## Test layers
 
 | Layer | Where | Format |
@@ -32,6 +49,7 @@ for the architecture and lists the remaining work per phase in §14.
 | Executable instruction specs | `soc/*/src/isa_spec/` | Rust (`InstructionSpec`), checked with proptest |
 | Peripheral contract tests | `soc/*/src/**`, `peripheral-ip/` | Rust unit tests / macros |
 | Firmware integration tests | `soc/*/tests/`, `board/*/tests/` | small assembly / C / Rust firmware built at test time |
+| Operating systems | [`cli/tests/`](cli/tests/README.md) | pinned Zephyr, F Prime, Tock and Hubris sources |
 | Web UI | `web/src/**/*.test.ts(x)`, `web/e2e/` | vitest, Playwright |
 
 ## Required checks
