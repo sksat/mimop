@@ -7,7 +7,7 @@
 
 mimop はマイコンのエミュレータです。
 Raspberry Pi Pico、Arduino UNO、STM32 Nucleo などのファームウェアを、変更せずにコマンドラインやブラウザで実行できます。
-CPU だけでなく、チップの周辺回路と、ボード上の LED やボタンもエミュレートします。
+CPU だけでなく、チップのペリフェラルと、ボード上の LED やボタンもエミュレートします。
 
 - **デバッグ**：UART の出力やデバッグログ (RTT、defmt) を読み、ピンの変化を波形として記録できます。GDB と probe-rs も接続できます。
 - **自動テスト**：仮想時間で実行するため、ファームウェアと入力が同じなら結果は常に一致します。CI でも同じ結果になります。
@@ -62,9 +62,9 @@ Hello from mimop!
 | MPU | ✅ | ✅ | · | · | ✅ | ✅ | ✅ | ✅ |
 | PIO | ✅ | 🟡 | · | · | · | · | · | · |
 | Ethernet | · | · | · | · | · | · | · | ✅ |
-| ウォッチドッグ | ✅ | ✅ | ✅ | ❌ | ❌ | ❌ | ❌ | ❌ |
-| Stop と Standby | · | · | ❌ | ❌ | ❌ | 🟡 | ❌ | 🟡 |
-| USB デバイス | ❌ | ❌ | · | ❌ | ❌ | ❌ | · | ❌ |
+| Watchdog | ✅ | ✅ | ✅ | ❌ | ❌ | ❌ | ❌ | ❌ |
+| Stop / Standby | · | · | ❌ | ❌ | ❌ | 🟡 | ❌ | 🟡 |
+| USB device | ❌ | ❌ | · | ❌ | ❌ | ❌ | · | ❌ |
 
 ✅ 対応、🟡 一部対応、❌ 未対応、· チップに非搭載
 
@@ -78,7 +78,7 @@ FreeRTOS、Zephyr、Tock、Hubris に対応するボードは [Operating systems
 | LED の点滅 (スリープで待機) | Nucleo-F411RE, 16 MHz | 360x | 190x |
 | FreeRTOS のタスク実行 | Pico 2, 150 MHz | 680x | 370x |
 | Ethernet フレームの受信待ち | Nucleo-H743ZI2, 64 MHz | 31x | 15x |
-| LED の点滅 (ビジーウェイトで待機) | Arduino UNO, 16 MHz | 28x | 14x |
+| LED の点滅 (busy wait で待機) | Arduino UNO, 16 MHz | 28x | 14x |
 | PIO と DMA による WS2812 の駆動 | Pico, 125 MHz | 1.5x | 0.9x |
 | 1 コアでの連続計算 | Pico, 125 MHz | 2.4x | 1.1x |
 | | Nucleo-H743ZI2, 64 MHz | 3.5x | 2.0x |
@@ -122,8 +122,8 @@ DESIGN.md を除き、英語で書かれています。
 | | |
 |---|---|
 | [Inspect and debug](docs/debugging.md) | トレース、波形、GDB、probe-rs、カバレッジ、プロファイル、状態の保存 |
-| [Test firmware](docs/testing.md) | 結果の検査、`cargo test`、時刻を指定した入力、故障の注入、TypeScript のシナリオ |
-| [Connect to the outside](docs/connecting.md) | UART、SPI と I2C のデバイス、Ethernet |
+| [Test firmware](docs/testing.md) | assertion、`cargo test`、時刻を指定した入力、fault injection、TypeScript のシナリオ |
+| [Connect to the outside](docs/connecting.md) | UART、SPI と I2C の device、Ethernet |
 | [Operating systems](docs/operating-systems.md) | FreeRTOS、Zephyr、F Prime、Tock、Hubris |
 | [Board support](docs/boards.md) | ボードごとの対応範囲と制限 |
 | [Contributing](CONTRIBUTING.md) | ビルド、テスト、リポジトリ内の crate |
