@@ -126,6 +126,10 @@ All crates in the workspace share one version and are released together.
 
 ### Fixed
 
+- Arduino UNO: `SPM` and undefined opcodes halt with a reason. They used to run as `NOP`.
+- RP2040 and STM32G071: the Cortex-M0+ raises HardFault on `IT` instead of ignoring it, so code built for a larger core no longer runs with its conditions dropped.
+- STM32H743 and STM32H753: the write of ST's flash loader to the reserved `C2_AHB3ENR` is ignored instead of halting.
+- Web UI: the pin names of the Nucleo boards sit next to their pins without covering them, and the two-column morpho headers are shown.
 - A UART input longer than 512 bytes no longer stops a run on Pico with "UART retry tick does not advance".
 - STM32G071 and RP2350 set the event register of the core on exception entry and return, as the other Cortex-M SoCs already did. A WFE that follows an interrupt now completes at once instead of sleeping.
 - STM32F411 and STM32F446: a SysTick interrupt that becomes pending as `step_one` returns sets the event register (SCR.SEVONPEND) at once, as `run_until` already did. Saved states taken at that tick no longer depend on how the run was stepped.

@@ -863,7 +863,7 @@ RP2040 (ARM Cortex-M0+) は von Neumann アーキテクチャで、命令とデ�
 - **BusAccessor trait**: データバスにのみ使用する。AVR でもデータメモリアクセス (SRAM, I/O レジスタ) に BusAccessor を使う。
 - **命令フェッチ**: AVR では Flash の FlatMemory から直接読み取る (BusAccessor 経由ではない)。ARM では BusAccessor 経由。
 - **LPM/ELPM**: Flash からのデータ読み取り命令。CPU エグゼキュータ内で Flash に直接アクセスする。
-- **SPM**: Flash 書き込み命令。初期フェーズではサポートしない。
+- **SPM**: Flash 書き込み命令。初期フェーズではサポートしない。SPM と未定義の opcode は、理由と byte address を示して停止する。
 - **BusAccessor のアドレス型**: u32 のまま。AVR の 16-bit アドレスは u32 にゼロ拡張。
 
 ### 10.6 CPU trait を作らない判断
@@ -1237,6 +1237,8 @@ dualcore_pio と blink_sio_mpu の実時間 (取り込んだ形のみ、Zen 4) �
 ユーザーの判断で一時的な後退を受け入れたので、基準値 (`perf/icount-baseline.toml`) は、許容幅 0.5% を超えて動いた RP2350 の `run_until` 10 個 (arith_loop、blink_sio、blink_sio_mpu、dma_uart_tx_loop、dma_ws2812、dualcore_compute、dualcore_idle、dualcore_pio、fp_loop、pio_blink) だけを、同じ container で `--update --only` を使って更新した。たとえば dma_uart_tx_loop は 104.64 → 111.11、dualcore_idle は 206.01 → 216.01、arith_loop は 113.75 → 115.30 Ir / tick である。`step_one`、RP2040、AVR と、許容幅の中にある RP2350 の workload は更新していない。更新の後、gate は全 workload で通る。ほかに、workspace の test、CI の release の等価性の suite (`batch_equivalence`、`fast_path_equivalence`、`api_differential`、`sdk_e2e`、FreeRTOS など)、`decoder_match_full` の全符号空間 sweep が通った。WASM (release の cdylib、wasm-opt なし) は 2,599,457 → 2,597,203 B (−0.09%) である。
 
 `mimop-cortex-m` は `CortexM33` (Armv8-M Mainline / FPv5-SP、coprocessor なし)、`CortexM4F`、`CortexM3`、`CortexM7` の profile で、`cpu/cortex-m/tests/` の `v7em_profile.rs`、`fpv5_dp.rs`、`softfp64.rs`、`v7em_exception.rs`、`cpu_exec.rs`、`dsp_isa.rs` と CPU fixture を実行する。例外 frame の unit test 30 件のうち 27 件は `cpu/cortex-m/src/mainline/exception.rs` に移し、RP2350 の vector fetch と NVIC を通る `exception_entry` の 3 件は `soc/rp2350/src/cpu/exception.rs` に残した。`decoder_match_full.rs`、`isa_spec_runner.rs`、`toml_spec_coverage.rs` は ISA spec set (`mimop_rp2350::isa_spec`) が RP2350 crate に残るため `soc/rp2350/tests/` に置き、spec set とともに後で移す。
+
+`cpu/cortex-m/tests/decode_coverage.rs` は、5 種類のコア (Cortex-M0+、M3、M4F、M7、M33) のデコーダに同じ命令の一覧 (`fixtures/decode/instructions.txt`) を渡し、コアにある命令を認識すること、コアにない命令を拒否すること、異なる命令を同じ操作にしないことを検査する。一覧の機械語は GNU assembler の出力なので、デコーダの実装と同じ読み違いを含まない。assembler があれば一覧自体も照合する。まだ実行できない命令は、テストの `MISSING` に書く。
 
 STM32F411 は `mimop-rp2350` に依存せず、RP2350 と同じく自身の `cpu` module から `mimop_cortex_m::mainline::fused::execute_one_cached_classified` を使う (§10.14)。2026-12-07 までは、RP2350 と同じく `mainline_fused_entry!` を展開していた。
 

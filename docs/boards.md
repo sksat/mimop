@@ -27,13 +27,44 @@ UART 0 on a Nucleo is the ST-LINK virtual COM port.
 
 ## Tools
 
-| | RP2040 | RP2350 | ATmega328P | STM32 except H7 | H743 / H753 |
+| | ATmega328P | RP2040 | RP2350 | Other STM32 | STM32 H743 / H753 |
 |---|:-:|:-:|:-:|:-:|:-:|
 | UART, waveforms, scenarios, saved states | ✅ | ✅ | ✅ | ✅ | ✅ |
-| RTT and defmt | ✅ | ✅ | · | ✅ | ✅ |
-| GDB | ✅ | ❌ | ❌ | ✅ | ✅ |
-| probe-rs | ✅ | ❌ | · | ❌ | ✅ |
-| Semihosting, `cargo test` | ✅ | ✅ | · | ❌ | ❌ |
+| RTT and defmt | · | ✅ | ✅ | ✅ | ✅ |
+| GDB | ❌ | ✅ | ❌ | ✅ | ✅ |
+| probe-rs | · | ✅ | ❌ | ❌ | ✅ |
+| Semihosting, `cargo test` | · | ✅ | ✅ | ❌ | ❌ |
+
+## Writing flash
+
+| Who writes | ATmega328P | RP2040 | RP2350 | Other STM32 | STM32 H743 / H753 |
+|---|:-:|:-:|:-:|:-:|:-:|
+| The firmware itself | ❌ | with the real boot ROM | with the real boot ROM | ❌ | ✅ |
+| GDB `load` | ❌ | ✅ | ❌ | ✅ | ✅ |
+| probe-rs | · | ✅ | ❌ | ❌ | ❌ |
+
+On the RP2040 and RP2350, firmware writes flash by calling functions in the
+[boot ROM](debugging.md#boot-roms), which mimop does not include.
+
+## CPU
+
+| | ATmega328P | RP2040 | RP2350 | STM32 G071 | STM32 F103 | STM32 F411, F446, L476 | STM32 H743, H753 |
+|---|---|---|---|---|---|---|---|
+| Core | AVR | Cortex-M0+ | Cortex-M33 | Cortex-M0+ | Cortex-M3 | Cortex-M4F | Cortex-M7 |
+| Missing instructions | `SPM` | none | `VLSTM`, `VLLDM` | none | none | none | none |
+| FPU | · | · | single | · | · | single | single and double |
+| DWT cycle counter | · | · | ❌ | · | ✅ | ✅ | ✅ |
+
+- **Instruction timing.** Every Arm instruction takes one clock cycle, whatever
+  it takes on the chip. Flash wait states and caches add no time. A delay loop
+  tuned on a real board therefore has a different length. AVR instructions take
+  the cycles of the datasheet.
+- **Interrupts and faults.** Priorities, preemption, SysTick and fault handlers
+  work on all Arm cores. Exception entry adds no cycles.
+- **Sleep.** `WFI` and `WFE` sleep until the next event. The deep sleep modes,
+  which also stop clocks or power (Stop and Standby on the STM32), work on the
+  L476 (Stop 0, 1 and 2) and the H743 / H753. The other STM32 halt. The dormant
+  state of the RP2040 and RP2350 does not stop the clocks.
 
 ## RP2040
 
@@ -44,6 +75,10 @@ UART 0 on a Nucleo is the ST-LINK virtual COM port.
 - `AIRCR.SYSRESETREQ` halts. A bus error on an address without a peripheral
   halts instead of raising HardFault.
 - `SLEEPONEXIT` and `SEVONPEND` have no effect.
+- DMA reaches memory, the PIO FIFOs, UART, SPI, I2C, ADC and PWM. Accesses to
+  other registers, including its own, are ignored, so control blocks do not work.
+  Address rings, byte swap, the sniffer, the pacing timers and
+  priorities have no effect either.
 
 ## RP2350
 
@@ -54,13 +89,15 @@ UART 0 on a Nucleo is the ST-LINK virtual COM port.
   `GPIOBASE` for GPIO 16–47, random access to the RX FIFO) are missing.
 - The double-precision coprocessor covers part of its operations. HSTX lacks
   TMDS encoding.
+- DMA has the limits of the RP2040, except that it reports an access it cannot
+  make as a bus error.
 - Boot ROM functions halt, except table lookup and `bootrom_state_reset`. Use
-  the [real boot ROM](debugging.md#boot-roms) if firmware writes flash.
+  the [real boot ROM](debugging.md#boot-roms) if firmware needs them.
 
 ## ATmega328P
 
-- All instructions, Timer0–2, ADC, SPI, TWI, EEPROM, external interrupts, analog
-  comparator and watchdog. Arduino sketches built with PlatformIO run unmodified.
+- Timer0–2, ADC, SPI, TWI, EEPROM, external interrupts, analog comparator and
+  watchdog. Arduino sketches built with PlatformIO run unmodified. `SPM` halts.
 - There is no bootloader; firmware is loaded straight into flash.
 - `SLEEP` does nothing. The ADC triggers itself only in free running mode.
 

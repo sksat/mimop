@@ -6,7 +6,7 @@
 [![License: MPL-2.0](https://img.shields.io/badge/license-MPL--2.0-blue.svg)](LICENSE)
 
 mimop はマイコンのエミュレータです。
-Raspberry Pi Pico、Arduino UNO、STM32 Nucleo などのファームウェアを、変更せずにコマンドラインやブラウザで実行できます。
+Raspberry Pi Pico、Arduino UNO、STM32 Nucleo などのファームウェアを、コマンドラインやブラウザで実行できます。
 CPU だけでなく、チップのペリフェラルと、ボード上の LED やボタンもエミュレートします。
 
 - **デバッグ**：UART の出力やデバッグログ (RTT、defmt) を読み、ピンの変化を波形として記録できます。GDB と probe-rs も接続できます。
@@ -41,32 +41,46 @@ Hello from mimop!
 
 ## 対応ボード
 
-| MCU | ボード (`--board`) |
-|---|---|
-| RP2040 | `pico`, `xiao-rp2040` |
-| RP2350 | `pico2`, `xiao-rp2350` |
-| ATmega328P | `arduino-uno` |
-| STM32F103 | `blue-pill` |
-| STM32F411, F446, L476 | `nucleo-f411re`, `nucleo-f446re`, `nucleo-l476rg` |
-| STM32G071 | `nucleo-g071rb` |
-| STM32H743, H753 | `nucleo-h743zi2`, `nucleo-h753zi` |
+| ボード | `--board` | MCU |
+|---|---|---|
+| Arduino UNO | `arduino-uno` | ATmega328P |
+| Raspberry Pi Pico | `pico` | RP2040 |
+| Raspberry Pi Pico 2 | `pico2` | RP2350 |
+| Seeed Studio XIAO RP2040 | `xiao-rp2040` | RP2040 |
+| Seeed Studio XIAO RP2350 | `xiao-rp2350` | RP2350 |
+| ST Nucleo-G071RB | `nucleo-g071rb` | STM32G071 |
+| Blue Pill | `blue-pill` | STM32F103 |
+| ST Nucleo-F411RE | `nucleo-f411re` | STM32F411 |
+| ST Nucleo-F446RE | `nucleo-f446re` | STM32F446 |
+| ST Nucleo-L476RG | `nucleo-l476rg` | STM32L476 |
+| ST Nucleo-H743ZI2 | `nucleo-h743zi2` | STM32H743 |
+| ST Nucleo-H753ZI | `nucleo-h753zi` | STM32H753 |
 
-すべてのボードで、GPIO、UART、SPI、I2C、タイマー (割り込みと PWM を含む) に対応しています。
+## MCU ごとの対応機能
+
+GPIO、UART、SPI、I2C、タイマー (割り込みと PWM を含む) は、すべての MCU で使えます。
 そのほかの機能の対応状況は次のとおりです。
 
-| | RP2040 | RP2350 | ATmega328P | F103 | F411 / F446 | L476 | G071 | H743 / H753 |
+| | ATmega328P | RP2040 | RP2350 | STM32<br>G071 | STM32<br>F103 | STM32<br>F411 / F446 | STM32<br>L476 | STM32<br>H743 / H753 |
 |---|:-:|:-:|:-:|:-:|:-:|:-:|:-:|:-:|
-| CPU | 2× M0+ | 2× M33 | AVR | M3 | M4F | M4F | M0+ | M7 |
+| CPU | AVR | 2× Cortex-M0+ | 2× Cortex-M33<br>2× Hazard3 ❌ | Cortex-M0+ | Cortex-M3 | Cortex-M4F | Cortex-M4F | Cortex-M7 |
+| Instruction set | 🟡 | ✅ | 🟡 | ✅ | ✅ | ✅ | ✅ | ✅ |
+| DSP instructions | · | · | ✅ | · | · | ✅ | ✅ | ✅ |
+| FPU | · | · | ✅ | · | · | ✅ | ✅ | ✅ |
+| MPU | · | ✅ | ✅ | ✅ | · | ✅ | ✅ | ✅ |
+| TrustZone | · | · | 🟡 | · | · | · | · | · |
 | ADC | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ❌ |
-| DMA | ✅ | ✅ | · | ✅ | ✅ | ✅ | ✅ | ✅ |
-| MPU | ✅ | ✅ | · | · | ✅ | ✅ | ✅ | ✅ |
-| PIO | ✅ | 🟡 | · | · | · | · | · | · |
+| DMA | · | 🟡 | 🟡 | ✅ | ✅ | ✅ | ✅ | ✅ |
+| PIO | · | ✅ | 🟡 | · | · | · | · | · |
 | Ethernet | · | · | · | · | · | · | · | ✅ |
+| Flash controller | ❌ | 🟡 | 🟡 | ❌ | ❌ | ❌ | ❌ | ✅ |
 | Watchdog | ✅ | ✅ | ✅ | ❌ | ❌ | ❌ | ❌ | ❌ |
-| Stop / Standby | · | · | ❌ | ❌ | ❌ | 🟡 | ❌ | 🟡 |
-| USB device | ❌ | ❌ | · | ❌ | ❌ | ❌ | · | ❌ |
+| Deep sleep | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ | 🟡 | 🟡 |
+| USB device | · | ❌ | ❌ | · | ❌ | ❌ | ❌ | ❌ |
 
-✅ 対応、🟡 一部対応、❌ 未対応、· チップに非搭載
+✅ 対応、🟡 一部対応、❌ 未対応、· 非搭載
+
+Deep sleep は、クロックや電源を止める省電力モードです (STM32 の Stop や Standby など)。
 
 詳細と制限は [Board support](docs/boards.md) を参照してください。
 Embassy、FreeRTOS、Zephyr、Tock、F Prime、Hubris に対応するボードは [Operating systems](docs/operating-systems.md) に記載しています。

@@ -47,32 +47,47 @@ To use the browser version, follow
 
 ## Boards
 
-| MCU | Boards (`--board`) |
-|---|---|
-| RP2040 | `pico`, `xiao-rp2040` |
-| RP2350 | `pico2`, `xiao-rp2350` |
-| ATmega328P | `arduino-uno` |
-| STM32F103 | `blue-pill` |
-| STM32F411, F446, L476 | `nucleo-f411re`, `nucleo-f446re`, `nucleo-l476rg` |
-| STM32G071 | `nucleo-g071rb` |
-| STM32H743, H753 | `nucleo-h743zi2`, `nucleo-h753zi` |
+| Board | `--board` | MCU |
+|---|---|---|
+| Arduino UNO | `arduino-uno` | ATmega328P |
+| Raspberry Pi Pico | `pico` | RP2040 |
+| Raspberry Pi Pico 2 | `pico2` | RP2350 |
+| Seeed Studio XIAO RP2040 | `xiao-rp2040` | RP2040 |
+| Seeed Studio XIAO RP2350 | `xiao-rp2350` | RP2350 |
+| ST Nucleo-G071RB | `nucleo-g071rb` | STM32G071 |
+| Blue Pill | `blue-pill` | STM32F103 |
+| ST Nucleo-F411RE | `nucleo-f411re` | STM32F411 |
+| ST Nucleo-F446RE | `nucleo-f446re` | STM32F446 |
+| ST Nucleo-L476RG | `nucleo-l476rg` | STM32L476 |
+| ST Nucleo-H743ZI2 | `nucleo-h743zi2` | STM32H743 |
+| ST Nucleo-H753ZI | `nucleo-h753zi` | STM32H753 |
 
-Every board has GPIO, UART, SPI, I2C, and timers with interrupts and PWM.
-The rest differs:
+## MCU features
 
-| | RP2040 | RP2350 | ATmega328P | F103 | F411 / F446 | L476 | G071 | H743 / H753 |
+GPIO, UART, SPI, I2C, and timers with interrupts and PWM work on every MCU. The
+rest differs:
+
+| | ATmega328P | RP2040 | RP2350 | STM32<br>G071 | STM32<br>F103 | STM32<br>F411 / F446 | STM32<br>L476 | STM32<br>H743 / H753 |
 |---|:-:|:-:|:-:|:-:|:-:|:-:|:-:|:-:|
-| CPU | 2× M0+ | 2× M33 | AVR | M3 | M4F | M4F | M0+ | M7 |
+| CPU | AVR | 2× Cortex-M0+ | 2× Cortex-M33<br>2× Hazard3 ❌ | Cortex-M0+ | Cortex-M3 | Cortex-M4F | Cortex-M4F | Cortex-M7 |
+| Instruction set | 🟡 | ✅ | 🟡 | ✅ | ✅ | ✅ | ✅ | ✅ |
+| DSP instructions | · | · | ✅ | · | · | ✅ | ✅ | ✅ |
+| FPU | · | · | ✅ | · | · | ✅ | ✅ | ✅ |
+| MPU | · | ✅ | ✅ | ✅ | · | ✅ | ✅ | ✅ |
+| TrustZone | · | · | 🟡 | · | · | · | · | · |
 | ADC | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ❌ |
-| DMA | ✅ | ✅ | · | ✅ | ✅ | ✅ | ✅ | ✅ |
-| MPU | ✅ | ✅ | · | · | ✅ | ✅ | ✅ | ✅ |
-| PIO | ✅ | 🟡 | · | · | · | · | · | · |
+| DMA | · | 🟡 | 🟡 | ✅ | ✅ | ✅ | ✅ | ✅ |
+| PIO | · | ✅ | 🟡 | · | · | · | · | · |
 | Ethernet | · | · | · | · | · | · | · | ✅ |
+| Flash controller | ❌ | 🟡 | 🟡 | ❌ | ❌ | ❌ | ❌ | ✅ |
 | Watchdog | ✅ | ✅ | ✅ | ❌ | ❌ | ❌ | ❌ | ❌ |
-| Stop and Standby | · | · | ❌ | ❌ | ❌ | 🟡 | ❌ | 🟡 |
-| USB device | ❌ | ❌ | · | ❌ | ❌ | ❌ | · | ❌ |
+| Deep sleep | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ | 🟡 | 🟡 |
+| USB device | · | ❌ | ❌ | · | ❌ | ❌ | ❌ | ❌ |
 
-✅ emulated, 🟡 partly emulated, ❌ not emulated, · not on this chip
+✅ emulated, 🟡 partly emulated, ❌ not emulated yet, · not on this MCU
+
+Deep sleep means the modes that stop clocks or power, such as Stop and Standby on
+the STM32.
 
 [Board support](https://github.com/sksat/mimop/blob/main/docs/boards.md) lists
 the details and the limits. Embassy, FreeRTOS, Zephyr, Tock, F Prime and Hubris run

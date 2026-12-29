@@ -14,9 +14,9 @@ def commands(text):
 
 
 def table_values(text):
-    """Cells of the board and speed tables, without header rows and translated labels."""
-    boards_and_speed = "\n".join(text.split("\n## ")[2:4])
-    body = re.sub(r"^\|.*\|\n\|[-:| ]+\|$", "", boards_and_speed, flags=re.M)
+    """Cells of the board, feature and speed tables, without header rows and translated labels."""
+    sections = "\n".join(text.split("\n## ")[2:5])
+    body = re.sub(r"^\|.*\|\n\|[-:| ]+\|$", "", sections, flags=re.M)
     return [
         [cell.strip() for cell in row.split("|")][1:]
         for row in re.findall(r"^\|(.*)\|$", body, re.M)
@@ -38,7 +38,7 @@ class ReadmeTranslationTest(unittest.TestCase):
         self.assertEqual(commands(self.en), commands(self.ja))
 
     def test_table_values_match(self):
-        self.assertGreater(len(table_values(self.en)), 20)
+        self.assertGreater(len(table_values(self.en)), 35)
         self.assertEqual(table_values(self.en), table_values(self.ja))
 
     def test_links_match(self):
