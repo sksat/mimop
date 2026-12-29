@@ -145,7 +145,7 @@ export function BoardRenderer({ ledOn, config, gpio, input }: BoardRendererProps
       </div>
       <div className="pico-board-footer">
         {config.boardBadge}
-        {ledOn !== undefined && <LedStatus label={config.ledLabel} on={ledOn} />}
+        {ledOn !== undefined ? <LedStatus label={config.ledLabel} on={ledOn} /> : <span className="led-placeholder" />}
 
         {/* One row, so the reset control does not add height to the bounded mobile board. */}
         <div className="pico-board-footer-actions">

@@ -18,6 +18,7 @@ import { initialScenarioClientState } from "./hooks/scenarioClient";
  * resets it so a test's overrides never leak into the next one.
  */
 const hookState = {
+  wasmReady: true,
   terminals: new TerminalSession(),
   loaded: false,
   inputCaps: undefined as { gpioDriveLo: number; gpioDriveHi: number; buttons: string[]; adcChannels: number; uartPorts: number; ethernet: boolean; reset: boolean } | undefined,
@@ -63,7 +64,7 @@ vi.mock("./hooks/useSampleLoader", () => ({
 vi.mock("./hooks/useEmulatorWorker", () => ({
   useEmulatorWorker: () => ({
     terminals: hookState.terminals,
-    wasmReady: true,
+    wasmReady: hookState.wasmReady,
     loaded: hookState.loaded,
     inputCaps: hookState.inputCaps,
     recording: hookState.recording,
@@ -138,6 +139,7 @@ function boardArt(container: HTMLElement): string | null {
 }
 
 beforeEach(() => {
+  hookState.wasmReady = true;
   hookState.loaded = false;
   hookState.inputCaps = undefined;
   hookState.recording = undefined;
@@ -256,6 +258,25 @@ describe("App board routing", () => {
   beforeEach(() => {
     localStorage.clear();
     history.replaceState(null, "", "/");
+  });
+
+  it("renders an inert board immediately and delays the loading label", () => {
+    vi.useFakeTimers();
+    try {
+      openOn("pico2");
+      hookState.wasmReady = false;
+      const { container, rerender } = render(<App />);
+      expect(boardArt(container)).toBe("rp-pico2");
+      expect(container.querySelector(".workbench[inert] .dock")).toBeInTheDocument();
+      expect(container.querySelector(".emulator-state")).toHaveTextContent("No firmware");
+      act(() => vi.advanceTimersByTime(400));
+      expect(container.querySelector(".emulator-state")).toHaveTextContent("Loading");
+      expect(container.querySelector(".elf-loading")).toBeNull();
+      hookState.wasmReady = true;
+      rerender(<App />);
+      expect(container.querySelector(".workbench")).not.toHaveAttribute("inert");
+      expect(container.querySelector(".emulator-state")).toHaveTextContent("No firmware");
+    } finally { vi.useRealTimers(); }
   });
 
   it("renders the Pico 1 art for the default board", () => {
@@ -732,13 +753,13 @@ describe("incoming share links", () => {
     });
     history.replaceState(null, "", "/#v=1&board=pico&sample=blink");
     render(<App />);
-    const board = await screen.findByRole("combobox", { name: "Board" });
+    const board = () => screen.getByRole("combobox", { name: "Board" });
     await waitFor(() => expect(hookState.loadSampleById).toHaveBeenCalledOnce());
     expect(await screen.findByText(/Opened from a shared link/)).toBeVisible();
-    fireEvent.change(board, { target: { value: "pico2" } });
-    expect(board).toHaveValue("pico2");
-    fireEvent.change(board, { target: { value: "pico" } });
-    expect(board).toHaveValue("pico");
+    fireEvent.change(board(), { target: { value: "pico2" } });
+    expect(board()).toHaveValue("pico2");
+    fireEvent.change(board(), { target: { value: "pico" } });
+    expect(board()).toHaveValue("pico");
     expect(hookState.loadSampleById).toHaveBeenCalledOnce();
     expect(screen.queryByText(/Opened from a shared link/)).not.toBeInTheDocument();
   });

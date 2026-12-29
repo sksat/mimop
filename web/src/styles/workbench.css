@@ -190,6 +190,8 @@ body {
 
 
 /* ── LED Status Text ── */
+.pico-board-footer > .led-status-text,
+.pico-board-footer > .led-placeholder { height: 14px; margin-top: 4px; }
 .led-status-text {
   font-family: var(--font-mono);
   font-size: 10px;
@@ -197,29 +199,6 @@ body {
   letter-spacing: 1px;
   text-align: center;
   margin-top: 4px;
-}
-
-/* ── Loading Screen ── */
-.loading-screen {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  min-height: 100vh;
-  font-family: var(--font-mono);
-  color: var(--muted);
-  font-size: 14px;
-  letter-spacing: 1px;
-}
-
-.loading-screen::after {
-  content: '...';
-  animation: loading-dots 1.5s infinite;
-}
-
-@keyframes loading-dots {
-  0%, 20% { content: '.'; }
-  40% { content: '..'; }
-  60%, 100% { content: '...'; }
 }
 
 .debug-drawer-header {

@@ -39,6 +39,7 @@ type TopBarProps = Pick<ReturnType<typeof useEmulatorWorker>,
   "samples" | "loadSelectedSample" | "loadFile" | "retry"
 > & {
   board: Board;
+  showLoading: boolean;
   loadBusy: boolean;
   linkRomMissing: boolean;
   firmwareInputRef: RefObject<HTMLInputElement | null>;
@@ -60,7 +61,7 @@ type TopBarProps = Pick<ReturnType<typeof useEmulatorWorker>,
 };
 
 export function TopBar({
-  board, loadBusy, linkRomMissing, firmwareInputRef,
+  board, showLoading, loadBusy, linkRomMissing, firmwareInputRef,
   onToolbarLoad, onFileChosen, scenarioBusy, onBoardChange,
   theme, currentSample, retrySamples, onChooseSample, stopScenario, setReadingFile, runRef,
   retryRef, shareRef, savedState, shareLink,
@@ -85,7 +86,7 @@ export function TopBar({
           <BoardSelector
             board={board}
             onChange={onBoardChange}
-            disabled={scenarioBusy}
+            disabled={!wasmReady || scenarioBusy}
           />
           <div className="firmware-field">
             <button className="firmware-picker" aria-label="Firmware" popoverTarget="firmware-menu">
@@ -107,7 +108,7 @@ export function TopBar({
               fileName={fileName}
               loadError={loadError}
               loadErrorKind={loadErrorKind}
-              disabled={running || scenarioBusy || loadBusy || !!linkRomMissing}
+              disabled={!wasmReady || running || scenarioBusy || loadBusy || !!linkRomMissing}
               loadInProgress={loadBusy}
               onBeginRead={beginFileRead}
               onReadingChange={setReadingFile}
@@ -119,7 +120,7 @@ export function TopBar({
             </ElfLoader>
           </div>
           <div className="boot-status">
-            <StatusBar state={uiState} haltReason={haltReason} />
+            <StatusBar state={showLoading ? "loading" : uiState} haltReason={haltReason} />
             {liveBoot.mode === "rom-flash" && <span className="boot-badge">ROM boot ({liveBoot.stepping})</span>}
             {liveBoot.mmio === "lenient" && <span className="boot-badge">lenient MMIO</span>}
           </div>

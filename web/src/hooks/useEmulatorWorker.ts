@@ -21,7 +21,7 @@ import { useBootChannel } from "./useBootChannel";
 import { RequiredBootRomError } from "../boot/requiredRom";
 import type { BootSession } from "./useBootSettings";
 
-export function useEmulatorWorker(board: Board, bootSession?: BootSession) {
+export function useEmulatorWorker(board: Board, bootSession?: BootSession, deferInit = false) {
   const bootSessionRef = useRef(bootSession);
   useEffect(() => { bootSessionRef.current = bootSession; }, [bootSession]);
   const [workerGeneration, setWorkerGeneration] = useState(0);
@@ -254,6 +254,7 @@ export function useEmulatorWorker(board: Board, bootSession?: BootSession) {
   }, [setLoadBusy, resetSessionOutput, setWarning, clearWarnings]);
 
   useEffect(() => {
+    if (deferInit) return;
     const worker = new EmulatorWorker();
     const pendingSaves = pendingSavesRef.current;
     workerRef.current = worker;
@@ -549,7 +550,7 @@ export function useEmulatorWorker(board: Board, bootSession?: BootSession) {
   // The worker is intentionally recreated only for a board switch or forced recovery.
   // Boot callbacks use refs and state setters, so later renders do not require a new worker.
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [board, workerGeneration, setWarning, terminals, setLoadBusy, resetSessionOutput, forceStopScenario, clearCapture, log]);
+  }, [board, deferInit, workerGeneration, setWarning, terminals, setLoadBusy, resetSessionOutput, forceStopScenario, clearCapture, log]);
 
   const beginFileRead = useCallback(() => {
     if (loadInProgressRef.current || running || scenarioBusy()) return false;

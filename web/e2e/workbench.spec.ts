@@ -125,3 +125,35 @@ for (const width of [390, 899, 900, 1024, 1199, 1200, 1280, 1440]) {
     }
   });
 }
+
+test("board changes keep the toolbar, timeline and dock on every frame", async ({ page }) => {
+  await page.goto("/?board=pico");
+  await expect(page.locator(".workbench:not([inert]) .dock")).toBeVisible();
+  await page.evaluate(() => {
+    const measure = () => [".workbench-toolbar", ".timeline", ".dock", ".dock nav", ".terminal-toggle"]
+      .map(selector => {
+        const rect = document.querySelector(selector)?.getBoundingClientRect();
+        return rect && rect.width && rect.height ? [rect.x, rect.y, rect.width, rect.height] : null;
+      });
+    const initial = JSON.stringify(measure());
+    const failures: string[] = [];
+    let frame = 0;
+    function check() {
+      const boxes = measure();
+      if (boxes.includes(null) || JSON.stringify(boxes) !== initial || document.querySelector(".loading-screen"))
+        failures.push(JSON.stringify(boxes));
+      frame = requestAnimationFrame(check);
+    }
+    check();
+    Object.assign(window, { finishCheck: () => { cancelAnimationFrame(frame); return failures; } });
+  });
+  for (const board of ["nucleo-h743zi2", "pico2", "pico"]) {
+    await page.locator("#board-select").selectOption(board);
+    await expect(page.locator(".workbench:not([inert]) #board-select")).toHaveValue(board);
+  }
+  const failures = await page.evaluate(async () => {
+    await new Promise(requestAnimationFrame);
+    return (window as Window & { finishCheck?: () => string[] }).finishCheck!();
+  });
+  expect(failures).toEqual([]);
+});

@@ -51,7 +51,7 @@ function Workbench({
   incomingShare,
   incomingError,
   onDismissIncomingError,
-  bootSession,
+  bootSession, pendingLink,
 }: {
   board: Board;
   onBoardChange: (board: Board) => void;
@@ -59,8 +59,16 @@ function Workbench({
   incomingError?: string;
   onDismissIncomingError: () => void;
   bootSession: BootSession;
+  pendingLink: boolean;
 }) {
-  const emu = useEmulatorWorker(board, bootSession);
+  const emu = useEmulatorWorker(board, bootSession, pendingLink);
+  const initializing = pendingLink || !emu.wasmReady;
+  const [slow, setSlow] = useState(false);
+  useEffect(() => {
+    if (!initializing) return;
+    const timer = setTimeout(() => setSlow(true), 350);
+    return () => clearTimeout(timer);
+  }, [initializing]);
   const { incomingToApply, romMissing: linkRomMissing, requiredRom, mismatch: linkRomMismatch, bootDirect, devicesRejected: linkDevicesRejected } = useSharedBootGate(incomingShare, emu, bootSession);
   const [romFileError, setRomFileError] = useState<string | null>(null);
   const [readingFile, setReadingFile] = useState(false);
@@ -178,12 +186,9 @@ function Workbench({
     setWelcome(false);
     document.getElementById("firmware-menu")?.hidePopover?.();
   };
-  if (!emu.wasmReady) {
-    return <div className="loading-screen">Initializing emulator</div>;
-  }
 
   return (
-    <>
+    <div className="workbench" inert={initializing}>
       <TopBar
         theme={!isPhone && <ThemePicker />}
         board={board}
@@ -210,6 +215,7 @@ function Workbench({
         savedState={savedState}
         shareLink={shareLink}
         uiState={emu.uiState}
+        showLoading={initializing && slow}
         fileName={emu.fileName}
         loadError={emu.loadError}
         loadErrorKind={emu.loadErrorKind}
@@ -373,7 +379,7 @@ function Workbench({
           />}
         </Dock>
       </main>
-    </>
+    </div>
   );
 }
 
@@ -409,20 +415,15 @@ export default function App() {
   }, [consumeIncoming]);
 
   return (
-    <div className="workbench">
-      {incoming.gate ? (
-        <div className="loading-screen">Initializing emulator</div>
-      ) : (
-        <Workbench
-          key={board}
-          board={board}
-          onBoardChange={handleBoardChange}
-          incomingShare={incoming.stateToApply}
-          incomingError={incoming.error ? `Could not open the shared link: ${incoming.error}` : undefined}
-          onDismissIncomingError={incoming.dismissError}
-          bootSession={bootSession}
-        />
-      )}
-    </div>
+    <Workbench
+      key={incoming.gate ? "pending" : board}
+      pendingLink={incoming.gate}
+      board={board}
+      onBoardChange={handleBoardChange}
+      incomingShare={incoming.stateToApply}
+      incomingError={incoming.error ? `Could not open the shared link: ${incoming.error}` : undefined}
+      onDismissIncomingError={incoming.dismissError}
+      bootSession={bootSession}
+    />
   );
 }
