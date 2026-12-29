@@ -937,6 +937,33 @@ describe("useEmulatorWorker", () => {
     expect(result.current.terminals.uart[0].text()).toBe("new board");
   });
 
+  it("ignores late initialization and output across rapid board changes", () => {
+    const { result, rerender } = renderHook((board: Board) => useEmulatorWorker(board),
+      { initialProps: "pico" as Board });
+    const first = mockWorker;
+    rerender("pico2");
+    const second = mockWorker;
+    rerender("pico");
+    for (const retired of [second, first]) {
+      expect(retired.terminate).toHaveBeenCalledOnce();
+      act(() => {
+        for (const data of [
+          { type: "init_done", sysClkHz: 1, inputs: emptyInputs },
+          { type: "uart", epoch: 0, port: 0, data: "stale" },
+        ] satisfies WorkerEvent[]) {
+          retired.onmessage?.(new MessageEvent("message", { data }));
+        }
+      });
+    }
+    expect(result.current.wasmReady).toBe(false);
+    expect(result.current.terminals.uart[0].text()).toBe("");
+    expect(mockWorker.postMessage).not.toHaveBeenCalled();
+    simulateEvent({ type: "ready" });
+    simulateEvent({ type: "init_done", sysClkHz: 125000000, inputs: emptyInputs });
+    expect(result.current.wasmReady).toBe(true);
+    expect(result.current.sysClkHz).toBe(125000000);
+  });
+
   it("ignores events from the replaced worker after a board switch", () => {
     // WF-H: `terminate()` does not recall messages the old worker had
     // already dispatched. Once the board switch resets the expected UART
