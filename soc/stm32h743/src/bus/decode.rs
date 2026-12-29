@@ -210,8 +210,9 @@ fn apb_decode_matches_only_instance_bases() {
 
 #[test]
 fn peripheral_decode_sweep() {
-    // FNV-1a fingerprints from the original chained decoder. Each accepted
-    // address includes its width and full target, so holes and aliases matter.
+    // FNV-1a fingerprints from the original chained decoder, plus C2_AHB3ENR at
+    // 0x58024594. Each accepted address includes its width and full target, so
+    // holes and aliases matter.
     let bus = Stm32h743Bus::new(None, false);
     let hashes = [0x1ff, 0x400, 0x480, 0x500, 0x510, 0x520, 0x580, 0x5c0].map(|window| {
         let base = window << 20;
@@ -240,7 +241,7 @@ fn peripheral_decode_sweep() {
             14695981039346656037,
             9822214828889278748,
             1785114099124131138,
-            5665387203547693586,
+            15461773848542430266,
             5475700978508926192
         ]
     );
