@@ -83,7 +83,7 @@ mimop also runs in a browser; see [Browser version](#browser-version).
 | Timer / PWM | 🟡 | ✅ | ✅ | 🟡 | 🟡 | 🟡 | 🟡 | 🟡 |
 | ADC | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
 | DMA | · | 🟡 | 🟡 | ✅ | ✅ | ✅ | ✅ | ✅ |
-| PIO | · | ✅ | 🟡 | · | · | · | · | · |
+| PIO | · | ✅ | ✅ | · | · | · | · | · |
 | Ethernet | · | · | · | · | · | · | · | ✅ |
 | Flash controller | ✅ | 🟡 | 🟡 | ❌ | ❌ | ❌ | ❌ | ✅ |
 | Watchdog | ✅ | ✅ | ✅ | ❌ | ❌ | ❌ | ❌ | ❌ |
