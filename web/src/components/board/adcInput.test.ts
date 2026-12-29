@@ -68,3 +68,17 @@ it("maps Blue Pill ADC1 channels across the A/B boundary", () => {
     .toEqual([0, 1, 2, 3, 4, 5, 6, 7, 16, 17, undefined]);
   expect(adcFullScaleMillivolts("blue-pill")).toBe(3300);
 });
+
+it.each(["nucleo-h743zi2", "nucleo-h753zi"] as const)("maps all MB1364 analog pads on %s", board => {
+  const channels = adcChannels({ ...EMPTY_INPUT_CAPABILITIES, adcChannels: 0xffcffffc });
+  const pins = channels.map(ch => adcChannelGpio(board, ch));
+  expect(pins).toEqual([91, 6, 36, 17, 92, 7, 37, 16, 32, 33, 34, 35, 2, 3, 0, 1, 4, 5, 89, 87, 85, 83, 90, 88, 86, 84, 93, 94]);
+  for (const ch of [0, 1, 20, 21, 32]) expect(adcChannelGpio(board, ch)).toBeUndefined();
+  expect([15, 10, 13, 5, 12, 26].map(ch => adcChannelLabel(board, ch))).toEqual([
+    "A0 (PA3)", "A1 (PC0)", "A2 (PC3)", "A3 (PB1)", "A4 (PC2)", "A5 (PF10)",
+  ]);
+  expect(adcChannelLabel(board, 2)).toBe("ADC1_INP2 (PF11)");
+  expect(adcChannelLabel(board, 22)).toBe("ADC3_INP2 (PF9)");
+  expect(adcChannelLabel(board, 30)).toBe("ADC2_INP2 (PF13)");
+  expect(adcChannelLabel(board, 31)).toBe("ADC2_INP6 (PF14)");
+});

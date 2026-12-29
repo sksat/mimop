@@ -61,6 +61,7 @@ interface HeaderPinProps {
   pin: PinDef;
   /** The name to show when a voltage takes some of its room. */
   shortName?: string;
+  analogPin?: number;
   gpio?: GpioSnapshot;
   input?: BoardInputProps;
   x: number;
@@ -79,7 +80,7 @@ function fitFontSize(fontSize: number, chars: number, width: number) {
   return Math.min(fontSize, width / (chars * CHAR_WIDTH));
 }
 
-export function HeaderPin({ pin: p, shortName = p.label, gpio, input, x, y, width, height, fontSize, numberSide, tooltip }: HeaderPinProps) {
+export function HeaderPin({ pin: p, analogPin = p.gpio, shortName = p.label, gpio, input, x, y, width, height, fontSize, numberSide, tooltip }: HeaderPinProps) {
   const mark = headerSignal(useContext(DevicePins), p.label, p.gpio);
   const state = readPinState(gpio, p.gpio);
   const active = state.out && state.oe;
@@ -95,7 +96,7 @@ export function HeaderPin({ pin: p, shortName = p.label, gpio, input, x, y, widt
     if (numberSide === "right") x += numberBox.width + pad;
   }
   const box = { x, y: y - height / 2, width, height, rx: 4 };
-  const millivolts = p.gpio === undefined ? undefined : input?.analogByPin?.get(p.gpio);
+  const millivolts = analogPin === undefined ? undefined : input?.analogByPin?.get(analogPin);
   const level = pinEnabled(input, p.gpio) ? input?.driven.get(p.gpio!) : undefined;
   // The name takes what the voltage and level badges leave.
   let start = x + pad;

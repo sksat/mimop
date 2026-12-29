@@ -1,3 +1,4 @@
+import { padName } from "./nucleoHeaders";
 import type { Board } from "../../wasm";
 import type { InputCapabilities } from "../../recording/types";
 import { pinLabel } from "./pinLabel";
@@ -34,8 +35,10 @@ export function adcChannelLabel(board: Board, channel: number): string {
   if (profile) {
     if (gpio === undefined) return `ADC1_IN${channel}`;
     const arduino = profile.arduinoAdcChannels?.indexOf(channel) ?? -1;
-    const physical = `P${"ABCD"[gpio >>> 4]}${gpio & 15}`;
-    return arduino >= 0 ? `A${arduino} (${physical})` : `ADC1_IN${channel} (${physical})`;
+    const physical = padName(gpio);
+    if (arduino >= 0) return `A${arduino} (${physical})`;
+    const signal = profile.adcSignal?.(channel) ?? `ADC1_IN${channel}`;
+    return `${signal} (${physical})`;
   }
   if ((board === "pico" || board === "pico2") && channel === 3) return "ADC3 (VSYS/3)";
   const label = gpio === undefined ? undefined : pinLabel(board, gpio);

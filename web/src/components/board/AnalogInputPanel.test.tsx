@@ -148,3 +148,18 @@ it("drives L476 A4 on ADC channel 2", () => {
   fireEvent.blur(a4);
   expect(input.onAnalog).toHaveBeenCalledWith(2, 1400);
 });
+
+it("groups the six MB1364 Arduino pins and drives the highest ADC bit", () => {
+  const input = { enabled: true, driven: new Map(), onDrive: vi.fn(), onAnalog: vi.fn(),
+    caps: { ...EMPTY_INPUT_CAPABILITIES, adcChannels: 0xffcffffc } };
+  open(render(<AnalogInputPanel board="nucleo-h753zi" input={input} />).container);
+  expect(screen.getAllByRole("slider").map(s => s.getAttribute("aria-label")))
+    .toEqual(["PA3", "PC0", "PC3", "PB1", "PC2", "PF10"].map((pin, i) => `A${i} (${pin}) voltage`));
+  const more = screen.getByText("More channels (22)").closest("details")!;
+  more.open = true;
+  fireEvent(more, new Event("toggle"));
+  const pf14 = screen.getByRole("spinbutton", { name: "ADC2_INP6 (PF14) mV" });
+  fireEvent.change(pf14, { target: { value: "1650" } });
+  fireEvent.blur(pf14);
+  expect(input.onAnalog).toHaveBeenCalledWith(31, 1650);
+});

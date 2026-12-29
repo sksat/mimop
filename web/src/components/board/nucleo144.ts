@@ -56,7 +56,14 @@ export const NUCLEO144 = {
   mcuName: "STM32H743ZI",
   coreName: "Cortex-M7",
   buttonGpio: 45,
-  adcChannelGpio: [],
+  // Linear pad indices include PF even though digital drive ends at PD15.
+  adcChannelGpio: [
+    undefined, undefined, 91, 6, 36, 17, 92, 7, 37, 16, 32, 33, 34, 35, 2, 3, 0, 1, 4, 5,
+    undefined, undefined, 89, 87, 85, 83, 90, 88, 86, 84, 93, 94,
+  ],
+  arduinoAdcChannels: [15, 10, 13, 5, 12, 26],
+  adcSignal: (channel: number) => channel < 20 ? `ADC1_INP${channel}`
+    : channel < 30 ? `ADC3_INP${channel - 20}` : `ADC2_INP${channel === 30 ? 2 : 6}`,
   bonded: (pin: number) => Number.isInteger(pin) && pin >= 0 && pin < 64,
   // Prefer the lower Zio number on shared pads (D11/D22 and D27/D72).
   padLabels: Object.fromEntries(

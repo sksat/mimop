@@ -1,7 +1,7 @@
 import { Fragment, useState, type ReactNode } from "react";
 import type { GpioSnapshot } from "../../worker/protocol";
 import { HeaderPin, NucleoButton } from "./BoardParts";
-import { padName } from "./nucleoHeaders";
+import { padIndex, padName } from "./nucleoHeaders";
 import type { PinColor } from "./pinColors";
 import type { BoardInputProps } from "./pinInput";
 
@@ -55,6 +55,7 @@ export function NucleoPinNames({ name, pins, buttonGpio, columns, top, pitch, wi
         return <Fragment key={pin}>
           {line && <polyline points={`${line[0]},${pinY} ${line[1]},${y} ${line[2]},${y}`} fill="none" stroke="#5f86d6" strokeWidth={pitch * 0.08} />}
           <HeaderPin input={input} gpio={gpio} shortName={label}
+            analogPin={pad ? padIndex(pad) : index}
             pin={{ pin, gpio: disabled ? undefined : index, label: text, color: disabled ? "nc" : color ?? (pad ? "gpio" : defaultColor(label)) }}
             x={x} y={y} width={columnWidth} height={height} fontSize={fontSize}
             tooltip={`${name} pin ${pin} · ${disabled ?? text}`} />

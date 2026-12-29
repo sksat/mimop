@@ -101,3 +101,9 @@ it("exports cable changes", () => {
     expect(toScenarioTs(inputs, opts)).toContain(`s.ethernet.${verb}();`);
   }
 });
+
+it("exports the MB1364 ADC2 pad number unchanged", () => {
+  const adc: RecordedInput[] = [{ tick: 0, action: { kind: "adc", channel: 31, millivolts: 825 } }];
+  expect(toInputScriptToml(adc, { board: "nucleo-h743zi2" })).toContain("adc = 31\nvolts = 0.825");
+  expect(toScenarioTs(adc, { board: "nucleo-h743zi2", sysClkHz: 64000000, endTick: 0 })).toContain("s.adc(31).setMillivolts(825);");
+});

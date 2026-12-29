@@ -55,3 +55,15 @@ it.each(["Zio", "morpho"])("keeps the %s names off the pins", (view) => {
     });
   }
 });
+
+it("shows analog voltages without exposing PF10 as digital GPIO", () => {
+  const input = { enabled: true, driven: new Map(), onDrive: vi.fn(), onButton: vi.fn(), onReset: vi.fn(),
+    analogByPin: new Map([[3, 825], [90, 1650]]) };
+  const { container } = render(<Nucleo144Board input={input} />);
+  const pf = container.querySelector('[data-pin-label="A5/PF10"]')!;
+  expect(pf).not.toHaveAttribute("role");
+  expect(pf.querySelector(".board-adc-badge")).toHaveTextContent("1.650V");
+  expect(container.querySelector('[data-pin-label="A0/PA3"] .board-adc-badge')).toHaveTextContent("0.825V");
+  fireEvent.click(screen.getByRole("button", { name: /Show morpho/i }));
+  expect(container.querySelector('[data-pin-label="PF10"] .board-adc-badge')).toHaveTextContent("1.650V");
+});

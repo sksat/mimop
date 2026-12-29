@@ -304,3 +304,9 @@ it.each([1, 3] as const)("omits the cable from v%i firmware links", async v => {
   expect(link).not.toMatch(/ethernet|cable/i);
   expect(await decodeShareFragment(link)).not.toHaveProperty("ethernet");
 });
+
+it("round trips MB1364 analog inputs through bit 31", async () => {
+  const adc = [{ channel: 22, millivolts: 1000 }, { channel: 31, millivolts: 3300 }];
+  const hash = await encodeShareFragment({ v: 1, board: "nucleo-h743zi2", adc });
+  expect((await decodeShareFragment(hash)).adc).toEqual(adc);
+});
