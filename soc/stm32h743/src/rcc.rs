@@ -725,3 +725,25 @@ impl Rcc {
         }
     }
 }
+
+impl Rcc {
+    /// RM0433 §8.7.19. CPU cycles per asynchronous source cycle.
+    pub fn adc_ratio(&self, block: crate::adc::Block) -> Result<Option<(u64, u64)>, &'static str> {
+        if !self.link_enabled(block.gate()) {
+            return Ok(None);
+        }
+        let rate = match self.reg(D3CCIPR) >> 16 & 3 {
+            0 => self.pll_output(2, Output::P),
+            1 => self.pll_output(3, Output::R),
+            2 => self.per_ck()?,
+            _ => return Err("reserved RCC_D3CCIPR.ADCSEL"),
+        };
+        Ok(rate.map(|r| self.kernel_ratio(r)))
+    }
+    /// RM0433 §25. Keep the SYSCLK divisor in the numerator for CKMODE=1 validation.
+    pub fn adc_sclk(&self, block: crate::adc::Block) -> Option<(u64, u64)> {
+        let cfg = self.reg(D1CFGR);
+        self.link_enabled(block.gate())
+            .then_some((if ahb(cfg) == 1 { 1 } else { 2 }, ahb(cfg >> 8).into()))
+    }
+}

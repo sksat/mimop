@@ -414,3 +414,28 @@ fn pllckselr_protects_only_live_fields() {
     w(&mut b, R + 16, 3);
     assert_eq!(b.rcc().clocks().sys_hz, 400_000_000);
 }
+
+#[test]
+fn adc_sources_and_gates() {
+    use mimop_stm32h743::adc::Block::*;
+    let mut b = bus();
+    for (block, en, bit) in [(Adc12, 0xd8, 5), (Adc3, 0xe0, 24)] {
+        assert_eq!(b.rcc().adc_sclk(block), None);
+        w(&mut b, R + en, 1 << bit);
+        for sel in 0..4 {
+            w(&mut b, R + 0x58, sel << 16);
+            assert_eq!(
+                b.rcc().adc_ratio(block),
+                match sel {
+                    0 | 1 => Ok(None),
+                    2 => Ok(Some((1, 1))),
+                    _ => Err("reserved RCC_D3CCIPR.ADCSEL"),
+                }
+            );
+        }
+        assert_eq!(b.rcc().adc_sclk(block), Some((1, 1)));
+        w(&mut b, R + 24, 0x809);
+        assert_eq!(b.rcc().adc_sclk(block), Some((2, 2)));
+        w(&mut b, R + 24, 0);
+    }
+}
