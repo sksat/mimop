@@ -6,9 +6,9 @@ impl<C: F4Chip> Stm32f4System<C> {
         let deadline = self.service_boundary();
         move |s| {
             if check {
-                s.after_boundary::<true>(deadline)
+                s.after_boundary::<true, true>(deadline)
             } else {
-                s.after_boundary::<false>(deadline)
+                s.after_boundary::<false, true>(deadline)
             }
         }
     }

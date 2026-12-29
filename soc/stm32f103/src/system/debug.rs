@@ -5,7 +5,7 @@ impl Stm32f103System {
         if self.boundary_dirty || self.sleep.kind.is_some() {
             self.service_boundary();
         }
-        move |s| s.after_boundary::<false>()
+        move |s| s.after_boundary::<false, true>()
     }
     fn debug_read_word(&mut self, a: u32) -> Option<u32> {
         self.debug_read_mapped_word(a)

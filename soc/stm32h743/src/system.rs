@@ -195,6 +195,9 @@ impl Stm32h743System {
     }
     /// Execute one instruction and service due peripheral events.
     pub fn step_one(&mut self) -> bool {
+        self.step_one_impl::<false>()
+    }
+    fn step_one_impl<const DEBUG: bool>(&mut self) -> bool {
         if self.halt.is_some() {
             self.bus.advance_to(self.tick);
             return false;
@@ -211,12 +214,12 @@ impl Stm32h743System {
             return self.halt.is_none();
         }
         match self.execution {
-            Execution::Plain => self.execute::<false, false>(),
-            Execution::Checked => self.execute::<true, false>(),
-            Execution::Flash => self.execute::<true, true>(),
+            Execution::Plain => self.execute::<false, false, DEBUG>(),
+            Execution::Checked => self.execute::<true, false, DEBUG>(),
+            Execution::Flash => self.execute::<true, true, DEBUG>(),
         }
     }
-    fn execute<const CHECK: bool, const FLASH: bool>(&mut self) -> bool {
+    fn execute<const CHECK: bool, const FLASH: bool, const DEBUG: bool>(&mut self) -> bool {
         let pc = self.cpu.pc();
         let context = self.access_context::<CHECK>();
         let mut wrapper = CpuView::<_, CHECK, _, FLASH>::new(&mut self.bus, &mut self.scs, context);
@@ -247,8 +250,8 @@ impl Stm32h743System {
         self.executed += 1;
         let exit = result.is_err() || control_exit;
         if exit {
-            self.handle_exit(result, pc);
-            if self.debug.trapped() {
+            self.handle_exit::<DEBUG>(result, pc);
+            if DEBUG && self.debug.trapped() {
                 return false;
             }
         }
@@ -271,17 +274,20 @@ impl Stm32h743System {
     /// Execute through the limit or a halt. A flash stall retires atomically
     /// and may advance past the requested tick.
     pub fn run_until(&mut self, limit: Tick) {
-        self.run_until_impl::<false>(limit);
+        self.run_until_mode::<false>(limit);
+    }
+    fn run_until_mode<const DEBUG: bool>(&mut self, limit: Tick) {
+        self.run_until_impl::<false, DEBUG>(limit);
     }
 
     pub fn run_until_clock_change(&mut self, limit: Tick) {
-        self.run_until_impl::<true>(limit);
+        self.run_until_impl::<true, false>(limit);
     }
 
-    fn run_until_impl<const WATCH_CLOCK: bool>(&mut self, limit: Tick) {
+    fn run_until_impl<const WATCH_CLOCK: bool, const DEBUG: bool>(&mut self, limit: Tick) {
         let hz = self.sys_clk_hz();
         // Host writes can leave a request pending without a guest SCS store.
-        if self.tick < limit && self.scs.has_control_request() && !self.step_one() {
+        if self.tick < limit && self.scs.has_control_request() && !self.step_one_impl::<DEBUG>() {
             return;
         }
         if self.halt.is_some() {
@@ -291,7 +297,7 @@ impl Stm32h743System {
         let mut resumed = false;
         while self.tick < limit
             && self.halt.is_none()
-            && !self.debug.trapped()
+            && (!DEBUG || !self.debug.trapped())
             && (!WATCH_CLOCK || self.sys_clk_hz() == hz)
         {
             let mut batch_limit = limit;
@@ -319,9 +325,9 @@ impl Stm32h743System {
                 continue;
             }
             resumed = match self.execution {
-                Execution::Plain => self.run_unchecked_batch(batch_limit),
-                Execution::Checked => self.run_checked_batch::<false>(batch_limit),
-                Execution::Flash => self.run_checked_batch::<true>(batch_limit),
+                Execution::Plain => self.run_unchecked_batch::<DEBUG>(batch_limit),
+                Execution::Checked => self.run_checked_batch::<false, DEBUG>(batch_limit),
+                Execution::Flash => self.run_checked_batch::<true, DEBUG>(batch_limit),
             };
         }
     }
@@ -329,19 +335,25 @@ impl Stm32h743System {
     // Each executor is compiled on its own, so a change to one path cannot
     // disturb the other's register allocation through the dispatch loop.
     #[inline(never)]
-    fn run_unchecked_batch(&mut self, limit: Tick) -> bool {
+    fn run_unchecked_batch<const DEBUG: bool>(&mut self, limit: Tick) -> bool {
         let privileged = self.cpu.mode() == ExecMode::Handler || self.cpu.control() & 1 == 0;
-        self.run_batch::<false, false, _, _>(limit, crate::cpu_bus::FlashFetch, privileged)
+        self.run_batch::<DEBUG, false, false, _, _>(limit, crate::cpu_bus::FlashFetch, privileged)
     }
 
     #[inline(never)]
-    fn run_checked_batch<const FLASH: bool>(&mut self, limit: Tick) -> bool {
+    fn run_checked_batch<const FLASH: bool, const DEBUG: bool>(&mut self, limit: Tick) -> bool {
         let context = self.access_context::<true>();
-        self.run_batch::<true, FLASH, _, _>(limit, crate::cpu_bus::FlashFetch, context)
+        self.run_batch::<DEBUG, true, FLASH, _, _>(limit, crate::cpu_bus::FlashFetch, context)
     }
 
     /// Only a paused poll can resume without boundary arbitration.
-    fn run_batch<const CHECK: bool, const FLASH: bool, F, P: Copy + Into<AccessContext>>(
+    fn run_batch<
+        const DEBUG: bool,
+        const CHECK: bool,
+        const FLASH: bool,
+        F,
+        P: Copy + Into<AccessContext>,
+    >(
         &mut self,
         limit: Tick,
         mut fetch: F,
@@ -416,7 +428,7 @@ impl Stm32h743System {
         }
         self.path_counters.record_batch(ran);
         if let Some(result) = cold {
-            self.handle_exit(result, pc);
+            self.handle_exit::<DEBUG>(result, pc);
         }
         self.scs.consume_systick(self.tick.0);
         self.bus.advance_to(self.tick);
@@ -700,12 +712,12 @@ impl Stm32h743System {
     }
 
     #[cold]
-    fn handle_exit(
+    fn handle_exit<const DEBUG: bool>(
         &mut self,
         result: Result<(), CpuError<mimop_cortex_m::mainline::CortexM7>>,
         pc: u32,
     ) {
-        if matches!(result, Err(CpuError::Breakpoint { .. })) && self.debug_bkpt() {
+        if DEBUG && matches!(result, Err(CpuError::Breakpoint { .. })) && self.debug_bkpt() {
             return;
         }
         if let Err(error) = result

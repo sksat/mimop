@@ -269,9 +269,12 @@ impl Stm32f103System {
     }
     /// Execute one instruction and service due peripheral events.
     pub fn step_one(&mut self) -> bool {
-        self.execute::<false>()
+        self.step_one_impl::<false>()
     }
-    fn execute<const FUSED: bool>(&mut self) -> bool {
+    fn step_one_impl<const DEBUG: bool>(&mut self) -> bool {
+        self.execute::<false, DEBUG>()
+    }
+    fn execute<const FUSED: bool, const DEBUG: bool>(&mut self) -> bool {
         if self.halt.is_some() {
             self.bus.set_now(self.tick);
             return false;
@@ -279,10 +282,10 @@ impl Stm32f103System {
         if self.boundary_dirty || self.sleep.kind.is_some() {
             self.service_boundary();
         }
-        self.after_boundary::<FUSED>()
+        self.after_boundary::<FUSED, DEBUG>()
     }
     #[inline(always)]
-    fn after_boundary<const FUSED: bool>(&mut self) -> bool {
+    fn after_boundary<const FUSED: bool, const DEBUG: bool>(&mut self) -> bool {
         if self.halt.is_some() {
             return false;
         }
@@ -318,8 +321,8 @@ impl Stm32f103System {
         self.executed += 1;
         let exit = result.is_err() || control_exit;
         if exit {
-            self.handle_exit(result, pc);
-            if self.debug.trapped() {
+            self.handle_exit::<DEBUG>(result, pc);
+            if DEBUG && self.debug.trapped() {
                 return false;
             }
         }
@@ -341,30 +344,33 @@ impl Stm32f103System {
     }
     /// Execute instructions through a shared CPU bus until the limit or a halt.
     pub fn run_until(&mut self, limit: Tick) {
+        self.run_until_mode::<false>(limit);
+    }
+    fn run_until_mode<const DEBUG: bool>(&mut self, limit: Tick) {
         if self.lenient_mmio.is_some() {
-            return self.run_until_lenient(limit);
+            return self.run_until_lenient::<DEBUG>(limit);
         }
         // Host writes can leave a request pending without a guest SCS store.
-        if self.tick < limit && self.scs.has_control_request() && !self.step_one() {
+        if self.tick < limit && self.scs.has_control_request() && !self.step_one_impl::<DEBUG>() {
             return;
         }
-        self.run_until_impl(limit);
+        self.run_until_impl::<DEBUG>(limit);
     }
 
     #[cold]
     #[inline(never)]
-    fn run_until_lenient(&mut self, limit: Tick) {
-        while self.tick < limit && self.step_one() {}
+    fn run_until_lenient<const DEBUG: bool>(&mut self, limit: Tick) {
+        while self.tick < limit && self.step_one_impl::<DEBUG>() {}
     }
 
-    fn run_until_impl(&mut self, limit: Tick) {
+    fn run_until_impl<const DEBUG: bool>(&mut self, limit: Tick) {
         if self.halt.is_some() {
             self.bus.set_now(self.tick);
             return;
         }
         self.bus.set_now(self.tick);
         let mut resumed = false;
-        while self.tick < limit && self.halt.is_none() && !self.debug.trapped() {
+        while self.tick < limit && self.halt.is_none() && (!DEBUG || !self.debug.trapped()) {
             if !std::mem::take(&mut resumed) && (self.boundary_dirty || self.sleep.kind.is_some()) {
                 self.service_boundary();
                 if self.halt.is_some() {
@@ -444,7 +450,7 @@ impl Stm32f103System {
             }
             self.path_counters.record_batch(ran);
             if let Some((pc, result)) = cold {
-                self.handle_exit(result, pc);
+                self.handle_exit::<DEBUG>(result, pc);
             }
             self.scs.consume_systick(self.tick.0);
             self.bus.set_now(self.tick);
@@ -591,12 +597,12 @@ impl Stm32f103System {
     }
 
     #[cold]
-    fn handle_exit(
+    fn handle_exit<const DEBUG: bool>(
         &mut self,
         result: Result<(), CpuError<mimop_cortex_m::mainline::CortexM3>>,
         pc: u32,
     ) {
-        if matches!(result, Err(CpuError::Breakpoint { .. })) && self.debug_bkpt() {
+        if DEBUG && matches!(result, Err(CpuError::Breakpoint { .. })) && self.debug_bkpt() {
             return;
         }
         if let Err(error) = result

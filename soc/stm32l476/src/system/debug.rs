@@ -8,9 +8,9 @@ impl Stm32l476System {
         }
         move |s| {
             if check {
-                s.after_boundary::<true>()
+                s.after_boundary::<true, true>()
             } else {
-                s.after_boundary::<false>()
+                s.after_boundary::<false, true>()
             }
         }
     }

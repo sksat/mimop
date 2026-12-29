@@ -96,7 +96,7 @@ mod tests {
             assert!(system.bus.has_op_limits());
             assert_eq!(system.bus.halt_reason(), Some(BUS_HALT));
 
-            system.execute_cached();
+            system.execute_cached::<false>();
             assert_eq!(system.halt_reason(), Some(BUS_HALT));
             assert_eq!(system.op_limit_warnings().len(), warnings);
             assert!(!system.bus.has_op_limits());
@@ -113,7 +113,7 @@ mod tests {
             .unwrap();
         assert_eq!(restored.bus.halt_reason(), Some(BUS_HALT));
         assert!(restored.bus.attention_pending());
-        restored.execute_cached();
+        restored.execute_cached::<false>();
         assert_eq!(restored.halt_reason(), Some(BUS_HALT));
     }
 }
@@ -1207,7 +1207,7 @@ impl Stm32g071System {
         };
         self.fault(cause);
     }
-    fn finish_instruction<const BATCH: bool>(
+    fn finish_instruction<const BATCH: bool, const DEBUG: bool>(
         &mut self,
         result: Result<(), CpuError>,
         mpu_error: Option<&'static str>,
@@ -1219,7 +1219,7 @@ impl Stm32g071System {
         }
         let tail_chained = requested && self.requests();
         if let Err(e) = result {
-            if matches!(e, CpuError::Breakpoint { .. }) && self.debug.trap() {
+            if DEBUG && matches!(e, CpuError::Breakpoint { .. }) && self.debug.trap() {
                 // Batches derive the retirement count from elapsed ticks.
                 if !BATCH {
                     self.executed -= 1;
@@ -1238,7 +1238,7 @@ impl Stm32g071System {
         self.tick.0 += 1;
         tail_chained
     }
-    fn execute_cached(&mut self) -> bool {
+    fn execute_cached<const DEBUG: bool>(&mut self) -> bool {
         if self.cache_epoch != self.bus.code_epoch() {
             self.cache.invalidate_all();
             self.cache_epoch = self.bus.code_epoch();
@@ -1282,9 +1282,9 @@ impl Stm32g071System {
         self.executed += 1;
         let requested = self.cpu.has_requests();
         self.boundary_dirty |= touched || requested || before_mask != self.cpu.primask;
-        self.finish_instruction::<false>(result, mpu_error, unsupported_scs, requested)
+        self.finish_instruction::<false, DEBUG>(result, mpu_error, unsupported_scs, requested)
     }
-    fn execute_batch<const CHECKED: bool>(&mut self, end: u64) {
+    fn execute_batch<const CHECKED: bool, const DEBUG: bool>(&mut self, end: u64) {
         if self.cache_epoch != self.bus.code_epoch() {
             self.cache.invalidate_all();
             self.cache_epoch = self.bus.code_epoch();
@@ -1377,7 +1377,7 @@ impl Stm32g071System {
             // A halt skips the closing boundary, so the bus must already be at
             // the tick where a single step leaves it.
             self.bus.set_quiet_tick(self.tick);
-            self.finish_instruction::<true>(
+            self.finish_instruction::<true, DEBUG>(
                 result,
                 mpu_error,
                 unsupported_scs,
@@ -1400,7 +1400,7 @@ impl Stm32g071System {
         if self.sleeping.is_some() {
             self.tick.0 += 1;
         } else {
-            self.execute_cached();
+            self.execute_cached::<DEBUG>();
             if DEBUG && self.debug.trapped() {
                 return false;
             }
@@ -1447,7 +1447,7 @@ impl Stm32g071System {
             let pc = self.cpu.pc;
             let ipsr = self.cpu.ipsr;
             let executed = self.executed;
-            let tail_chained = self.execute_cached();
+            let tail_chained = self.execute_cached::<false>();
             if self.executed != executed && self.last_instruction_ok && self.halt.is_none() {
                 obs.retired(0, pc, tick, 1);
             }
@@ -1467,6 +1467,9 @@ impl Stm32g071System {
         self.halt.is_none()
     }
     pub fn run_until(&mut self, limit: Tick) {
+        self.run_until_mode::<false>(limit);
+    }
+    fn run_until_mode<const DEBUG: bool>(&mut self, limit: Tick) {
         if self.tick >= limit || self.halt.is_some() {
             return;
         }
@@ -1486,16 +1489,16 @@ impl Stm32g071System {
             }
             let before = self.tick.0;
             if self.protected() {
-                self.execute_batch::<true>(end);
+                self.execute_batch::<true, DEBUG>(end);
             } else {
-                self.execute_batch::<false>(end);
+                self.execute_batch::<false, DEBUG>(end);
             }
             // One instruction is one tick.
             let ticks = self.tick.0 - before;
             self.batched_ticks += ticks;
             self.executed += ticks;
             self.batch_exits += 1;
-            if self.debug.trapped() {
+            if DEBUG && self.debug.trapped() {
                 break;
             }
             self.service_boundary();

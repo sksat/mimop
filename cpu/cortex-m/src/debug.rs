@@ -94,7 +94,7 @@ macro_rules! impl_cortex_m_debug {
                 }
                 self.debug.begin_execution();
                 if !self.debug.has_breakpoints() {
-                    self.run_until(limit);
+                    self.run_until_mode::<true>(limit);
                 } else {
                     loop {
                         // At the limit only observe the PC, just as run_until leaves it.

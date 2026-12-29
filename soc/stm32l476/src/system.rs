@@ -136,13 +136,16 @@ impl Stm32l476System {
     }
     /// Execute one instruction and service due peripheral events.
     pub fn step_one(&mut self) -> bool {
+        self.step_one_impl::<false>()
+    }
+    fn step_one_impl<const DEBUG: bool>(&mut self) -> bool {
         if self.scs.mpu_enabled() {
-            self.execute::<true>()
+            self.execute::<true, DEBUG>()
         } else {
-            self.execute::<false>()
+            self.execute::<false, DEBUG>()
         }
     }
-    fn execute<const CHECK: bool>(&mut self) -> bool {
+    fn execute<const CHECK: bool, const DEBUG: bool>(&mut self) -> bool {
         if self.halt.is_some() {
             self.bus.set_now(self.tick);
             return false;
@@ -150,10 +153,10 @@ impl Stm32l476System {
         if self.boundary_dirty || self.sleep.kind.is_some() {
             self.service_boundary();
         }
-        self.after_boundary::<CHECK>()
+        self.after_boundary::<CHECK, DEBUG>()
     }
     #[inline(always)]
-    fn after_boundary<const CHECK: bool>(&mut self) -> bool {
+    fn after_boundary<const CHECK: bool, const DEBUG: bool>(&mut self) -> bool {
         if self.halt.is_some() {
             return false;
         }
@@ -188,8 +191,8 @@ impl Stm32l476System {
         self.executed += 1;
         let exit = result.is_err() || control_exit;
         if exit {
-            self.handle_exit(result, pc);
-            if self.debug.trapped() {
+            self.handle_exit::<DEBUG>(result, pc);
+            if DEBUG && self.debug.trapped() {
                 return false;
             }
         }
@@ -212,19 +215,22 @@ impl Stm32l476System {
     }
     /// Execute instructions through a shared CPU bus until the limit or a halt.
     pub fn run_until(&mut self, limit: Tick) {
+        self.run_until_mode::<false>(limit);
+    }
+    fn run_until_mode<const DEBUG: bool>(&mut self, limit: Tick) {
         if self.lenient_mmio.is_some() {
-            return self.run_until_lenient(limit);
+            return self.run_until_lenient::<DEBUG>(limit);
         }
         // Host writes can leave a request pending without a guest SCS store.
-        if self.tick < limit && self.scs.has_control_request() && !self.step_one() {
+        if self.tick < limit && self.scs.has_control_request() && !self.step_one_impl::<DEBUG>() {
             return;
         }
-        self.run_until_impl(limit);
+        self.run_until_impl::<DEBUG>(limit);
     }
 
     #[cold]
     #[inline(never)]
-    fn run_until_lenient(&mut self, limit: Tick) {
+    fn run_until_lenient<const DEBUG: bool>(&mut self, limit: Tick) {
         while self.tick < limit {
             if self.sleep.kind.is_some() {
                 self.service_boundary();
@@ -236,7 +242,7 @@ impl Stm32l476System {
                     continue;
                 }
             }
-            if !self.step_one() {
+            if !self.step_one_impl::<DEBUG>() {
                 break;
             }
         }
@@ -263,14 +269,14 @@ impl Stm32l476System {
         self.tick = end;
         self.service_boundary();
     }
-    fn run_until_impl(&mut self, limit: Tick) {
+    fn run_until_impl<const DEBUG: bool>(&mut self, limit: Tick) {
         if self.halt.is_some() {
             self.bus.set_now(self.tick);
             return;
         }
         self.bus.set_now(self.tick);
         let mut resumed = false;
-        while self.tick < limit && self.halt.is_none() && !self.debug.trapped() {
+        while self.tick < limit && self.halt.is_none() && (!DEBUG || !self.debug.trapped()) {
             // Sleep entry and event deadlines already arbitrate wakeup.
             // Host changes invalidate that decision through boundary_dirty.
             if !std::mem::take(&mut resumed) && (self.boundary_dirty || self.bus.power.stopped()) {
@@ -284,25 +290,25 @@ impl Stm32l476System {
                 continue;
             }
             resumed = if self.scs.mpu_enabled() {
-                self.run_checked_batch(limit)
+                self.run_checked_batch::<DEBUG>(limit)
             } else {
                 let privileged =
                     self.cpu.mode() == ExecMode::Handler || self.cpu.control() & 1 == 0;
-                self.run_batch::<false, _>(limit, privileged)
+                self.run_batch::<DEBUG, false, _>(limit, privileged)
             };
         }
     }
 
     // Keep the checked executor out of the normal dispatch loop.
     #[inline(never)]
-    fn run_checked_batch(&mut self, limit: Tick) -> bool {
+    fn run_checked_batch<const DEBUG: bool>(&mut self, limit: Tick) -> bool {
         let context = AccessContext::current::<true, _>(&self.cpu, &self.scs);
-        self.run_batch::<true, _>(limit, context)
+        self.run_batch::<DEBUG, true, _>(limit, context)
     }
 
     // SCS writes, privilege changes and exception transitions end the batch.
     // Poll proofs bypass the CPU view and cannot establish MPU permissions.
-    fn run_batch<const CHECK: bool, P: Copy + Into<AccessContext>>(
+    fn run_batch<const DEBUG: bool, const CHECK: bool, P: Copy + Into<AccessContext>>(
         &mut self,
         limit: Tick,
         context: P,
@@ -369,7 +375,7 @@ impl Stm32l476System {
         }
         self.path_counters.record_batch(ran);
         if let Some((pc, result)) = cold {
-            self.handle_exit(result, pc);
+            self.handle_exit::<DEBUG>(result, pc);
         }
         self.scs.consume_systick(self.tick.0);
         self.bus.set_now(self.tick);
@@ -542,12 +548,12 @@ impl Stm32l476System {
     }
 
     #[cold]
-    fn handle_exit(
+    fn handle_exit<const DEBUG: bool>(
         &mut self,
         result: Result<(), CpuError<mimop_cortex_m::mainline::CortexM4F>>,
         pc: u32,
     ) {
-        if matches!(result, Err(CpuError::Breakpoint { .. })) && self.debug_bkpt() {
+        if DEBUG && matches!(result, Err(CpuError::Breakpoint { .. })) && self.debug_bkpt() {
             return;
         }
         if let Err(error) = result
