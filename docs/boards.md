@@ -45,7 +45,7 @@ Firmware that acts as a USB host, and USB boot, are unsupported.
 |---|:-:|:-:|:-:|:-:|:-:|
 | The firmware itself | ❌ | with the real boot ROM | with the real boot ROM | ❌ | ✅ |
 | GDB `load` | ❌ | ✅ | ❌ | ✅ | ✅ |
-| probe-rs | · | ✅ | ❌ | ❌ | ❌ |
+| probe-rs | · | ✅ | ❌ | ❌ | ✅ |
 
 On the RP2040 and RP2350, firmware writes flash by calling functions in the
 [boot ROM](debugging.md#boot-roms), which mimop does not include.
