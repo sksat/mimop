@@ -65,11 +65,11 @@ connected. In a [project](projects.md), the same components are listed in `mimop
 
 ### Buttons, joysticks and LEDs
 
-These work on every board. Each needs a `name` of up to 16
-letters, digits, `_` or `-`. A button or joystick connects its pin to ground while it is pressed.
-With `active=high` it connects the pin to the supply instead. It does not drive the pin when
-released, so the firmware has to enable a pull resistor. An LED lights when its pin
-is high, or low with `active=low`.
+These work on every board. Each needs a `name` of up to 16 letters, digits, `_` or `-`.
+A button or joystick connects its pin to ground while it is pressed. With `active=high` it
+connects the pin to the supply instead. It does not drive the pin when released, so the
+firmware has to enable a pull resistor. An LED lights when its pin is high, or low with
+`active=low`.
 
 There are three ways to press a button:
 

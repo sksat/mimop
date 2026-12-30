@@ -20,6 +20,11 @@ class Site(unittest.TestCase):
         digest = base64.b64encode(hashlib.sha256(scripts[0].encode()).digest())
         self.assertIn(f"'sha256-{digest.decode()}'", read("web/deploy/_headers"))
 
+    def test_csp_allows_versioned_analytics_script(self):
+        # Cloudflare injects beacon.min.js/<version>. A CSP path matches as a
+        # prefix only when it ends in a slash.
+        self.assertIn(" https://static.cloudflareinsights.com/beacon.min.js/;", read("web/deploy/_headers"))
+
     def test_only_the_production_environment_deploys_the_public_site(self):
         for path in (REPO / ".github/workflows").glob("*.yml"):
             for job in re.split(r"\n  (?=[a-z][\w-]*:\n)", path.read_text(encoding="utf-8")):
