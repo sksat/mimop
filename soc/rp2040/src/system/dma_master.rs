@@ -27,10 +27,11 @@ impl Rp2040System {
         let mut irq = false;
         let mut pio = pio_next_due(&self.periph);
         // §2.19, §3.2. Local DMA writes leave the mux, pads and other
-        // GPIO drivers stable. Keep full settlement for overrides,
-        // retained levels and externally observed SPI transitions.
-        let quiet = (pio < end.0 && !self.periph.spi_bus.has_devices())
-            .then(|| QuietGpioResolve::new(&self.periph));
+        // GPIO drivers stable. Only a device control pin driven by a PIO
+        // needs every edge. Other device pins are sampled after the window.
+        let p = &self.periph;
+        let quiet = (pio < end.0 && !p.spi_bus.needs_precise_gpio(&p.io_bank0, false))
+            .then(|| QuietGpioResolve::new(p));
         'window: while self.current_tick < end && !self.dma.has_pending_settle() {
             let Some((mut ch, mut t)) = self
                 .dma

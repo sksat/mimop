@@ -7266,9 +7266,14 @@ proptest! {
     }
 }
 
-#[test]
-fn dma_empty_autopull_between_pin_edges() {
+fn dma_autopull_edges(display: Option<&str>) {
     let mut s = control_blocks(&[(512, false)], false, false);
+    if let Some(pins) = display {
+        let spec = format!("st7789,sck=GP18,mosi=GP19,{pins},width=2,height=2");
+        s.periph.spi_bus.attach(&spec.parse().unwrap()).unwrap();
+        s.write_io_bank0(0x4001_4094, 1);
+        s.write_io_bank0(0x4001_409c, 1);
+    }
     s.write_io_bank0(0x4001_4004, 6);
     pio_program(&mut s, 0, &[0xe001, 0xe000, 0x7001], 13);
     let now = s.current_tick;
@@ -7284,8 +7289,36 @@ fn dma_empty_autopull_between_pin_edges() {
         p.write_reg(reg, value, WriteKind::Normal, now);
     }
     s.step_one();
+    if display.is_some() {
+        // Sleep Out, which any low pulse on RST undoes. The first slice
+        // starts and ends with GP0 high and has such a pulse inside.
+        let p = &mut s.periph;
+        p.spi_bus.pads(&p.io_bank0, 1 | 1 << 20);
+        p.spi_bus.exchange(0, &p.io_bank0, 0, 0x11, 8);
+        s = control_slices(s, &[45]);
+    }
     let s = control_slices(s, &[1, 2, 3, 5, 8, 13, 21, 34, 55, 89]);
     assert!(s.batched_ticks() > 0);
+}
+
+#[test]
+fn dma_empty_autopull_between_pin_edges() {
+    dma_autopull_edges(None);
+}
+
+#[test]
+fn dma_empty_autopull_beside_a_display() {
+    // GP0 toggles from the PIO: unconnected, a level sampled later, and
+    // control inputs that act on each edge.
+    for pins in [
+        "dc=GP16,cs=GP17,rst=GP20,bl=GP21",
+        "dc=GP16,cs=GP17,rst=GP20,bl=GP0",
+        "dc=GP16,cs=GP17,rst=GP0,bl=GP21",
+        "dc=GP16,cs=GP0,rst=GP20,bl=GP21",
+        "dc=GP0,cs=GP17,rst=GP20,bl=GP21",
+    ] {
+        dma_autopull_edges(Some(pins));
+    }
 }
 
 #[test]
