@@ -14,6 +14,11 @@ All crates in the workspace share one version and are released together.
 ### Added
 
 - The web UI shows a memory map: what the loaded ELF file puts in flash and in each RAM, with the program counter and the stack pointer.
+- STM32 independent and window watchdogs on every board, including early
+  warning interrupts, debug freeze, reset flags and the `watchdog-reset` fault.
+  STM32 SoC and board save formats have changed. Recreate saved states with
+  this version.
+
 - RP2040 and RP2350 DMA control blocks, simultaneous triggers, rings,
   byte swapping, checksum sniffing, pacing timers and priority scheduling.
   DMA shares peripheral decoding with the CPU and distinguishes bus errors

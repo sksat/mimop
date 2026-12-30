@@ -71,7 +71,7 @@ On the RP2040 and RP2350, firmware writes flash by calling functions in the
   work on all Arm cores. Exception entry adds no cycles.
 - **Sleep.** `WFI` and `WFE` sleep until the next event. The deep sleep modes,
   which also stop clocks or power (Stop and Standby on the STM32), work on the
-  L476 (Stop 0, 1 and 2) and the H743 / H753. The other STM32 halt. The dormant
+  L476 (Stop 0, 1 and 2, plus Standby with IWDG running) and the H743 / H753. The other STM32 halt. The dormant
   state of the RP2040 and RP2350 does not stop the clocks.
 
 ## RP2040
@@ -155,7 +155,17 @@ These limits are the same on all STM32 boards:
 | SPI | master, DMA, interrupts | slave, I2S, hardware CRC, half-duplex, receive-only |
 | I2C | 7-bit master, DMA, interrupts | slave, 10-bit addresses, SMBus, PEC |
 | Flash | reading, wait states | writing and erasing (works on the H743 and H753) |
-| Other | | RTC, watchdogs, CRC unit, USB, CAN |
+| Watchdogs | IWDG, WWDG, early warning on IRQ 0, reset flags and debug freeze | enabling WWDG1 on H743 or H753 before setting RCC_GCR.WW1RSC |
+| Other | | RTC, CRC unit, USB, CAN |
+
+Use the `watchdog-reset` fault to inject an IWDG reset. With `--verbose`, the
+CLI reports the last watchdog source and tick. Firmware can read accumulated
+flags in RCC_CSR (RCC_RSR on H7) and clear them with RMVF.
+
+IWDG uses a nominal 40 kHz clock on F103 and 32 kHz elsewhere. G071, L476
+and H7 support the IWDG refresh window. On L476 and H7 the independent
+watchdog runs through Stop and Standby by default. L476 freeze options are
+configured by the host. H7 firmware can program them through FLASH_OPTSR_PRG.
 
 Exceeding a clock or voltage limit prints a warning and continues. Pass
 `--op-limits strict` to halt on it.

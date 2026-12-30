@@ -86,7 +86,7 @@ mimop also runs in a browser; see [Browser version](#browser-version).
 | PIO | · | ✅ | ✅ | · | · | · | · | · |
 | Ethernet | · | · | · | · | · | · | · | ✅ |
 | Flash controller | ✅ | 🟡 | 🟡 | ❌ | ❌ | ❌ | ❌ | ✅ |
-| Watchdog | ✅ | ✅ | ✅ | ❌ | ❌ | ❌ | ❌ | ❌ |
+| Watchdog | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
 | Deep sleep | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ | 🟡 | 🟡 |
 | USB device | · | 🟡 | 🟡 | · | ❌ | ❌ | ❌ | ❌ |
 | USB host | · | ❌ | ❌ | · | · | ❌ | ❌ | ❌ |

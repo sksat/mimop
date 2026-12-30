@@ -70,12 +70,12 @@ pub const MODELLED: &[(&str, u32)] = &[
     ("GPIOC", GPIOC_BASE),
     ("GPIOD", GPIOD_BASE),
     ("GPIOF", GPIOF_BASE),
+    ("IWDG", 0x4000_3000),
+    ("WWDG", 0x4000_2c00),
     ("EXTI", EXTI_BASE),
 ];
 
 pub const UNIMPLEMENTED: &[(&str, u32)] = &[
-    ("IWDG", 0x4000_3000),
-    ("WWDG", 0x4000_2c00),
     ("CRC", 0x4002_3000),
     ("USART3", USART3_BASE),
     ("USART4", USART4_BASE),

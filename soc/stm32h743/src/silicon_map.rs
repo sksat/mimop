@@ -170,7 +170,7 @@ impl crate::Part {
             "SYSCFG" if !crate::syscfg::implemented((address - b.base) & !3) => Some(b),
             "MDMA" | "LPUART1" | "BDMA" | "DMAMUX2" | "DMA1" | "DMA2" | "DMAMUX1" | "FMC"
             | "QUADSPI" | "CRYP" | "HASH" | "RNG" | "EXTI" | "SYSCFG" | "RCC" | "Flash" | "PWR"
-            | "DBGMCU" => None,
+            | "DBGMCU" | "WWDG" | "IWDG" => None,
             n if n.starts_with("ADC")
                 || n.starts_with("SPI")
                 || n.starts_with("I2C")

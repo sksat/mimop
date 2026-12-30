@@ -278,6 +278,25 @@ fn check_part(part: Part) {
             }
             assert_eq!(part.decode(a), None);
             w(&mut b, R + en, 1 << bit);
+        } else if n == "IWDG" {
+            assert_eq!(part.decode(a), None);
+            for (off, expected) in [(4, 0), (8, 0xfff), (12, 0), (16, 0xfff)] {
+                assert_eq!(r(&mut b, a + off), expected);
+            }
+            continue;
+        } else if n == "WWDG" {
+            assert_eq!(part.decode(a), None);
+            const APB3ENR: u32 = R + 0xe4;
+            const WWDG1EN: u32 = 1 << 6;
+            const CFR: u32 = 4;
+            // RM0433 §44.5.2 overrides the two-bit SVD field.
+            const WDGTB: u32 = 7 << 11;
+            w(&mut b, APB3ENR, WWDG1EN);
+            assert_eq!(r(&mut b, a), 0x7f);
+            assert_eq!(r(&mut b, a + CFR), 0x7f);
+            w(&mut b, a + CFR, WDGTB);
+            assert_eq!(r(&mut b, a + CFR), WDGTB);
+            continue;
         } else if n.starts_with("ADC") {
             assert_eq!(part.decode(a), None);
             w(&mut b, R + 0xd8, 32);

@@ -100,6 +100,40 @@ fn register_contracts() {
                 }};
             }
             let actual = match block {
+                "IWDG" => {
+                    use mimop_st_ip::iwdg::*;
+                    let mut w = Iwdg::new(F1);
+                    let off = match name {
+                        "KR" => KR,
+                        "PR" => PR,
+                        "RLR" => RLR,
+                        "SR" => SR,
+                        _ => panic!("{block}.{name}"),
+                    };
+                    let initial = w.read(off);
+                    let writable = if off == KR {
+                        u16::MAX.into()
+                    } else {
+                        w.write(KR, 0x5555, !0);
+                        w.write(off, !0, !0);
+                        w.read(off)
+                    };
+                    (off, initial, writable)
+                }
+                "WWDG" => {
+                    use mimop_st_ip::wwdg::*;
+                    let mut w = Wwdg::new(F1);
+                    let off = match name {
+                        "CR" => CR,
+                        "CFR" => CFR,
+                        "SR" => SR,
+                        _ => panic!("{block}.{name}"),
+                    };
+                    let initial = w.read(off);
+                    w.write(off, !0, !0);
+                    let ewif = 1;
+                    (off, initial, if off == SR { ewif } else { w.read(off) })
+                }
                 "ADC1" | "ADC2" => {
                     use mimop_stm32f103::{
                         adc::{Adc, reg::*},
@@ -278,6 +312,6 @@ fn register_contracts() {
             checked += 1;
         }
     }
-    assert_eq!(checked, 243);
+    assert_eq!(checked, 250);
     assert_eq!(resets.into_iter().collect::<Vec<_>>(), RESET_VALUES);
 }

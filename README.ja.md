@@ -79,7 +79,7 @@ Hello from mimop!
 | PIO | · | ✅ | ✅ | · | · | · | · | · |
 | Ethernet | · | · | · | · | · | · | · | ✅ |
 | Flash controller | ✅ | 🟡 | 🟡 | ❌ | ❌ | ❌ | ❌ | ✅ |
-| Watchdog | ✅ | ✅ | ✅ | ❌ | ❌ | ❌ | ❌ | ❌ |
+| Watchdog | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
 | Deep sleep | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ | 🟡 | 🟡 |
 | USB device | · | 🟡 | 🟡 | · | ❌ | ❌ | ❌ | ❌ |
 | USB host | · | ❌ | ❌ | · | · | ❌ | ❌ | ❌ |

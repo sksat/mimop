@@ -91,6 +91,8 @@ pub(crate) fn unmodelled_block(address: u32) -> Option<PeripheralBlock> {
         || matches!(
             base,
             m::ADC1_BASE
+                | m::IWDG_BASE
+                | m::WWDG_BASE
                 | m::ADC2_BASE
                 | m::ADC3_BASE
                 | m::ADC_COMMON_BASE
