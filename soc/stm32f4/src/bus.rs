@@ -51,6 +51,25 @@ fn earliest(a: Option<Tick>, b: Option<Tick>) -> Option<Tick> {
     }
 }
 
+fn sample_lines(
+    irqs: &[usize],
+    dirty: u16,
+    mut active: u16,
+    read: impl Fn(usize) -> bool,
+    mut set: impl FnMut(usize, bool),
+) -> u16 {
+    let mut pending = dirty | active;
+    while pending != 0 {
+        let i = pending.trailing_zeros() as usize;
+        let bit = 1 << i;
+        pending &= pending - 1;
+        let high = dirty & bit == 0 || read(i);
+        set(irqs[i], high);
+        active = (active & !bit) | ((high as u16) << i);
+    }
+    active
+}
+
 pub(crate) const IRQ_EXTI: u16 = 1 << 0;
 pub(crate) const IRQ_ADC: u16 = 1 << 1;
 pub(crate) const IRQ_SERIAL: u16 = 1 << 2;
@@ -271,9 +290,9 @@ pub struct Stm32f4Bus<C: F4Chip> {
     #[serde(skip)]
     dma_active: bool,
     #[serde(skip)]
-    dma_irq_dirty: bool,
+    dma_irq_dirty: u16,
     #[serde(skip)]
-    dma_irq_active: bool,
+    dma_irq_active: u16,
     #[serde(skip)]
     request_event: std::cell::Cell<Option<Tick>>,
     #[serde(skip)]
@@ -289,13 +308,13 @@ pub struct Stm32f4Bus<C: F4Chip> {
     #[serde(skip)] // performance-only boundary cache generation
     boundary_generation: u64,
     #[serde(skip)]
-    tim_irq_dirty: bool,
+    tim_irq_dirty: u8,
     #[serde(skip)]
-    tim_irq_active: bool,
+    tim_irq_active: u8,
     #[serde(skip)]
-    serial_irq_dirty: bool,
+    serial_irq_dirty: u8,
     #[serde(skip)]
-    serial_irq_active: bool,
+    serial_irq_active: u8,
     #[serde(skip)]
     exti_sample_dirty: bool,
     #[serde(skip)]
@@ -307,8 +326,10 @@ pub struct Stm32f4Bus<C: F4Chip> {
     now: Tick,
     #[serde(skip)]
     next_serial_event: std::cell::Cell<Option<Tick>>,
-    #[serde(skip, default = "default_events_dirty")]
-    serial_deadline_dirty: std::cell::Cell<bool>,
+    #[serde(skip)]
+    usart_events: [std::cell::Cell<Option<Tick>>; 3],
+    #[serde(skip)]
+    serial_deadline_dirty: std::cell::Cell<u8>,
     #[serde(with = "sorted_reset")]
     reset: HashSet<PeripheralId>,
     #[serde(skip)]
@@ -390,7 +411,7 @@ impl<C: F4Chip> DerefMut for DmaGuard<'_, C> {
 impl<C: F4Chip> Drop for DmaGuard<'_, C> {
     fn drop(&mut self) {
         self.bus.bump_boundary_generation();
-        self.bus.dma_irq_dirty = true;
+        self.bus.dma_irq_dirty |= 0xff << (8 * self.index);
         self.bus.irq_sample_mask |= IRQ_DMA;
         self.bus.refresh_dma_active();
         self.bus.refresh_i2c_dma();
@@ -471,12 +492,12 @@ impl<C: F4Chip> Stm32f4Bus<C> {
         self.next_adc_event.set(None);
         self.adc_deadline_dirty.set(true);
         self.refresh_dma_active();
-        self.dma_irq_active = false;
-        self.dma_irq_dirty = true;
-        self.tim_irq_active = false;
-        self.tim_irq_dirty = true;
-        self.serial_irq_active = false;
-        self.serial_irq_dirty = true;
+        self.dma_irq_active = 0;
+        self.dma_irq_dirty = u16::MAX;
+        self.tim_irq_active = 0;
+        self.tim_irq_dirty = u8::MAX;
+        self.serial_irq_active = 0;
+        self.serial_irq_dirty = 7;
         self.exti_sample_dirty = true;
         self.exti_irq_dirty = true;
         self.irq_sample_mask = IRQ_ALL;
@@ -486,7 +507,7 @@ impl<C: F4Chip> Stm32f4Bus<C> {
         }
         self.tim_deadline_dirty.set(u8::MAX);
         self.next_serial_event.set(None);
-        self.serial_deadline_dirty.set(true);
+        self.serial_deadline_dirty.set(7);
         self.next_event.set(None);
         self.events_dirty.set(true);
     }
@@ -750,8 +771,8 @@ impl<C: F4Chip> Stm32f4Bus<C> {
             adc_deadline_dirty: std::cell::Cell::new(true),
             dma_servicing: false,
             dma_active: false,
-            dma_irq_dirty: true,
-            dma_irq_active: false,
+            dma_irq_dirty: u16::MAX,
+            dma_irq_active: 0,
             request_event: Default::default(),
             next_tim_event: std::cell::Cell::new(None),
             tim_events: std::array::from_fn(|_| std::cell::Cell::new(None)),
@@ -759,17 +780,18 @@ impl<C: F4Chip> Stm32f4Bus<C> {
             next_event: std::cell::Cell::new(None),
             events_dirty: std::cell::Cell::new(true),
             boundary_generation: 0,
-            tim_irq_dirty: true,
-            tim_irq_active: false,
-            serial_irq_dirty: true,
-            serial_irq_active: false,
+            tim_irq_dirty: u8::MAX,
+            tim_irq_active: 0,
+            serial_irq_dirty: 7,
+            serial_irq_active: 0,
             exti_sample_dirty: true,
             exti_irq_dirty: true,
             irq_sample_mask: IRQ_ALL,
             attention: Default::default(),
             now: Tick(0),
             next_serial_event: std::cell::Cell::new(None),
-            serial_deadline_dirty: std::cell::Cell::new(false),
+            serial_deadline_dirty: Default::default(),
+            usart_events: Default::default(),
             reset: HashSet::new(),
             pad_edges: None,
         };
@@ -815,7 +837,7 @@ impl<C: F4Chip> Stm32f4Bus<C> {
         fresh.ports.inherit(&mut self.ports);
         fresh.refresh_links();
         fresh.refresh_cs();
-        fresh.invalidate_serial_deadline();
+        fresh.invalidate_usarts(7);
         fresh.set_now(now);
         fresh.reset_exti_sample();
         fresh
@@ -886,11 +908,12 @@ impl<C: F4Chip> Stm32f4Bus<C> {
         );
     }
 
-    fn invalidate_serial_deadline(&mut self) {
+    fn invalidate_usarts(&mut self, mask: u8) {
         self.bump_boundary_generation();
-        self.serial_deadline_dirty.set(true);
+        self.serial_deadline_dirty
+            .set(self.serial_deadline_dirty.get() | mask);
         self.events_dirty.set(true);
-        self.serial_irq_dirty = true;
+        self.serial_irq_dirty |= mask;
         self.irq_sample_mask |= IRQ_SERIAL;
     }
 
@@ -899,7 +922,8 @@ impl<C: F4Chip> Stm32f4Bus<C> {
         self.tim_deadline_dirty
             .set(self.tim_deadline_dirty.get() | (1 << index));
         self.events_dirty.set(true);
-        self.tim_irq_dirty = true;
+        // TIM1 shares its first three vectors with TIM9 through TIM11.
+        self.tim_irq_dirty |= [15, 16, 32, 64, 128, 1, 2, 4][index];
         self.irq_sample_mask |= IRQ_TIM;
     }
 
@@ -907,7 +931,7 @@ impl<C: F4Chip> Stm32f4Bus<C> {
         self.bump_boundary_generation();
         self.tim_deadline_dirty.set(u8::MAX);
         self.events_dirty.set(true);
-        self.tim_irq_dirty = true;
+        self.tim_irq_dirty = u8::MAX;
         self.irq_sample_mask |= IRQ_TIM;
     }
 
@@ -922,37 +946,43 @@ impl<C: F4Chip> Stm32f4Bus<C> {
 
     #[cold]
     fn refresh_event_cache(&self) -> Option<Tick> {
-        if self.serial_deadline_dirty.replace(false) {
-            self.next_serial_event
-                .set(self.usart.iter().filter_map(Usart::next_event).min());
-        }
-        let dirty = self.tim_deadline_dirty.replace(0);
+        let mut dirty = self.serial_deadline_dirty.replace(0);
         if dirty != 0 {
-            for index in 0..self.tim.len() {
-                if dirty & (1 << index) != 0 {
-                    let trigger = self
-                        .adc_timer(index)
-                        .and_then(|ch| self.tim[index].trigger_deadline(ch));
-                    let irq = self.tim[index]
-                        .next_event_with_dma()
-                        .into_iter()
-                        .chain(trigger)
-                        .min();
-                    let mask = self.timer_channel_masks[index];
-                    let output = if mask == 0 {
-                        None
-                    } else {
-                        let routed = std::array::from_fn(|ch| mask & (1 << ch) != 0);
-                        self.tim[index]
-                            .output_deadline(&routed)
-                            .or_else(|| self.tim[index].auto_enable_deadline())
-                    };
-                    self.tim_events[index].set(match (irq, output) {
-                        (Some(a), Some(b)) => Some(a.min(b)),
-                        (a, None) => a,
-                        (None, b) => b,
-                    });
-                }
+            while dirty != 0 {
+                let i = dirty.trailing_zeros() as usize;
+                dirty &= dirty - 1;
+                self.usart_events[i].set(self.usart[i].next_event());
+            }
+            self.next_serial_event.set(
+                self.usart_events
+                    .iter()
+                    .filter_map(std::cell::Cell::get)
+                    .min(),
+            );
+        }
+        let mut dirty = self.tim_deadline_dirty.replace(0);
+        if dirty != 0 {
+            while dirty != 0 {
+                let index = dirty.trailing_zeros() as usize;
+                dirty &= dirty - 1;
+                let trigger = self
+                    .adc_timer(index)
+                    .and_then(|ch| self.tim[index].trigger_deadline(ch));
+                let irq = self.tim[index]
+                    .next_event_with_dma()
+                    .into_iter()
+                    .chain(trigger)
+                    .min();
+                let mask = self.timer_channel_masks[index];
+                let output = if mask == 0 {
+                    None
+                } else {
+                    let routed = std::array::from_fn(|ch| mask & (1 << ch) != 0);
+                    self.tim[index]
+                        .output_deadline(&routed)
+                        .or_else(|| self.tim[index].auto_enable_deadline())
+                };
+                self.tim_events[index].set(earliest(irq, output));
             }
             self.request_event
                 .set(self.timer_requests.deadline(self.now));
@@ -1013,7 +1043,7 @@ impl<C: F4Chip> Stm32f4Bus<C> {
 
     #[cold]
     fn service_due_events(&mut self, now: Tick) {
-        let mut serial_serviced = false;
+        let mut serial_serviced = 0;
         let mut timer_serviced = false;
         while let Some(due) = self.next_event().filter(|due| *due <= now) {
             // Establish the serialized clock phase even before the first RCC write.
@@ -1066,12 +1096,16 @@ impl<C: F4Chip> Stm32f4Bus<C> {
                 }
             }
             if self.next_serial_event.get() == Some(due) {
-                serial_serviced = true;
-                for usart in &mut self.usart {
-                    usart.sync(due);
+                let mut serviced = 0;
+                for (i, usart) in self.usart.iter_mut().enumerate() {
+                    if self.usart_events[i].get() == Some(due) {
+                        usart.sync(due);
+                        serviced |= 1 << i;
+                    }
                 }
+                serial_serviced |= serviced;
                 self.route_completed_tx();
-                self.invalidate_serial_deadline();
+                self.invalidate_usarts(serviced);
                 self.service_dma();
             } else if ports_due {
                 self.service_dma();
@@ -1098,12 +1132,12 @@ impl<C: F4Chip> Stm32f4Bus<C> {
                 }
             }
         }
-        if serial_serviced {
-            for usart in &mut self.usart {
-                usart.sync(now);
+        if serial_serviced != 0 {
+            for (i, usart) in self.usart.iter_mut().enumerate() {
+                if serial_serviced & (1 << i) != 0 {
+                    usart.sync(now);
+                }
             }
-            self.route_completed_tx();
-            self.invalidate_serial_deadline();
         }
         self.next_event();
     }
@@ -1140,7 +1174,7 @@ impl<C: F4Chip> Stm32f4Bus<C> {
             return false;
         };
         self.usart[id.index()].inject_rx(data, now);
-        self.invalidate_serial_deadline();
+        self.invalidate_usarts(1 << id.index());
         self.service_dma();
         true
     }
@@ -1151,7 +1185,7 @@ impl<C: F4Chip> Stm32f4Bus<C> {
             return false;
         };
         let accepted = self.usart[id.index()].push_rx(data, at);
-        self.invalidate_serial_deadline();
+        self.invalidate_usarts(1 << id.index());
         self.service_dma();
         accepted
     }
@@ -1168,7 +1202,7 @@ impl<C: F4Chip> Stm32f4Bus<C> {
             return false;
         };
         let accepted = self.usart[id.index()].push_rx_error(data, error, at);
-        self.invalidate_serial_deadline();
+        self.invalidate_usarts(1 << id.index());
         self.service_dma();
         accepted
     }
@@ -1440,11 +1474,10 @@ impl<C: F4Chip> Stm32f4Bus<C> {
         &self.adc
     }
 
-    pub(crate) fn adc_irq_sample_needed(&mut self) -> bool {
+    pub(crate) fn sample_adc_irq(&mut self) -> bool {
         if self.adc_irq_dirty {
             self.adc_irq_dirty = false;
             self.adc_irq_active = self.adc.irq();
-            return true;
         }
         self.adc_irq_active
     }
@@ -1455,22 +1488,7 @@ impl<C: F4Chip> Stm32f4Bus<C> {
     }
 
     /// Re-arm asserted lines after the cold sampling path refreshes dirty state.
-    pub(crate) fn finish_irq_sample(&mut self, mut mask: u16) {
-        if self.exti_irq_dirty || self.exti.irq(0x7f_ffff) {
-            mask |= IRQ_EXTI;
-        }
-        if self.adc_irq_dirty || self.adc_irq_active {
-            mask |= IRQ_ADC;
-        }
-        if self.serial_irq_dirty || self.serial_irq_active {
-            mask |= IRQ_SERIAL;
-        }
-        if self.tim_irq_dirty || self.tim_irq_active {
-            mask |= IRQ_TIM;
-        }
-        if self.dma_irq_dirty || self.dma_irq_active {
-            mask |= IRQ_DMA;
-        }
+    pub(crate) fn finish_irq_sample(&mut self, mask: u16) {
         self.irq_sample_mask = mask;
     }
 
@@ -1501,23 +1519,9 @@ impl<C: F4Chip> Stm32f4Bus<C> {
     pub fn dma_mut(&mut self, index: usize) -> DmaGuard<'_, C> {
         DmaGuard { bus: self, index }
     }
-    pub(crate) fn dma_irq_sample_needed(&mut self) -> bool {
-        if self.dma_irq_dirty {
-            self.dma_irq_dirty = false;
-            self.dma_irq_active =
-                (0..2).any(|index| (0..8).any(|stream| self.dma_irq(index, stream)));
-            return true;
-        }
-        self.dma_irq_active
-    }
     /// Return a clock-gated DMA stream IRQ level for NVIC sampling (RM0383 §9.3.16).
     pub fn dma_irq(&self, index: usize, stream: usize) -> bool {
-        let id = if index == 0 {
-            PeripheralId::Dma1
-        } else {
-            PeripheralId::Dma2
-        };
-        self.rcc.clock_enabled(id) && !self.rcc.in_reset(id) && self.dma[index].irq(stream)
+        self.enabled(Target::Dma(index, 0)) && self.dma[index].irq(stream)
     }
     /// Return a timer snapshot advanced to the given tick.
     pub fn tim_at(&self, id: TimId, now: Tick) -> Tim {
@@ -1529,32 +1533,43 @@ impl<C: F4Chip> Stm32f4Bus<C> {
     pub fn pwr(&self) -> &F4Pwr<C> {
         &self.pwr
     }
-    pub(crate) fn tim_irq_sample_needed(&mut self) -> bool {
-        if self.tim_irq_dirty {
-            return self.refresh_tim_irq_active();
+    pub(crate) fn sample_irq_group(&mut self, source: u16, set: impl FnMut(usize, bool)) -> bool {
+        const TIM: [usize; 8] = [24, 25, 26, 27, 28, 29, 30, 50];
+        match source {
+            IRQ_TIM => {
+                self.tim_irq_active = sample_lines(
+                    &TIM,
+                    std::mem::take(&mut self.tim_irq_dirty).into(),
+                    self.tim_irq_active.into(),
+                    |i| self.tim_irq(TIM[i]),
+                    set,
+                ) as u8;
+                self.tim_irq_active != 0
+            }
+            IRQ_SERIAL => {
+                self.serial_irq_active = sample_lines(
+                    &[37, 38, 71],
+                    std::mem::take(&mut self.serial_irq_dirty).into(),
+                    self.serial_irq_active.into(),
+                    |i| self.usart[i].irq_line(),
+                    set,
+                ) as u8;
+                self.serial_irq_active != 0
+            }
+            IRQ_DMA => {
+                self.dma_irq_active = sample_lines(
+                    &[
+                        11, 12, 13, 14, 15, 16, 17, 47, 56, 57, 58, 59, 60, 68, 69, 70,
+                    ],
+                    std::mem::take(&mut self.dma_irq_dirty),
+                    self.dma_irq_active,
+                    |i| self.dma_irq(i / 8, i % 8),
+                    set,
+                );
+                self.dma_irq_active != 0
+            }
+            _ => unreachable!(),
         }
-        self.tim_irq_active
-    }
-    #[cold]
-    fn refresh_tim_irq_active(&mut self) -> bool {
-        self.tim_irq_dirty = false;
-        self.tim_irq_active = [24, 25, 26, 27, 28, 29, 30, 50]
-            .iter()
-            .any(|&irq| self.tim_irq(irq));
-        true
-    }
-
-    pub(crate) fn serial_irq_sample_needed(&mut self) -> bool {
-        if self.serial_irq_dirty {
-            return self.refresh_serial_irq_active();
-        }
-        self.serial_irq_active
-    }
-    #[cold]
-    fn refresh_serial_irq_active(&mut self) -> bool {
-        self.serial_irq_dirty = false;
-        self.serial_irq_active = self.usart.iter().any(Usart::irq_line);
-        true
     }
     /// Return whether a timer interrupt line is active.
     pub fn tim_irq(&self, irq: usize) -> bool {
@@ -1678,7 +1693,7 @@ impl<C: F4Chip> Stm32f4Bus<C> {
 
     /// Drain output or inject input on a USART.
     pub fn usart_mut(&mut self, id: UsartId) -> &mut Usart {
-        self.invalidate_serial_deadline();
+        self.invalidate_usarts(1 << id.index());
         &mut self.usart[id.index()]
     }
 
@@ -1840,7 +1855,7 @@ impl<C: F4Chip> Stm32f4Bus<C> {
         // Clock and reset writes can change GPIO and SYSCFG routing state.
         self.sync_adc_before_pad_change();
         self.exti_sample_dirty = true;
-        self.dma_irq_dirty = true;
+        self.dma_irq_dirty = u16::MAX;
         self.irq_sample_mask |= IRQ_DMA;
         let clocks = self.rcc.clocks();
         self.ports.sync(self.now, self.enabled_mask);
@@ -1874,7 +1889,7 @@ impl<C: F4Chip> Stm32f4Bus<C> {
                     }
                     PeripheralBlock::Dma(index) => {
                         self.dma[index] = Dma::new();
-                        self.dma_irq_dirty = true;
+                        self.dma_irq_dirty = u16::MAX;
                         self.irq_sample_mask |= IRQ_DMA;
                         self.refresh_dma_active();
                     }
@@ -1941,7 +1956,7 @@ impl<C: F4Chip> Stm32f4Bus<C> {
         }
         self.refresh_af_outputs();
         self.route_completed_tx();
-        self.invalidate_serial_deadline();
+        self.invalidate_usarts(7);
         self.service_dma();
     }
 
@@ -2009,7 +2024,7 @@ impl<C: F4Chip> Stm32f4Bus<C> {
                 let before = (self.usart[index].next_event(), self.usart[index].irq_line());
                 let value = self.usart[index].read(offset & !3, self.now);
                 if before != (self.usart[index].next_event(), self.usart[index].irq_line()) {
-                    self.invalidate_serial_deadline();
+                    self.invalidate_usarts(1 << index);
                 }
                 value
             }
@@ -2029,10 +2044,10 @@ impl<C: F4Chip> Stm32f4Bus<C> {
                 if changed {
                     let irq_dirty = self.tim_irq_dirty;
                     self.invalidate_tim_deadline(index);
-                    self.tim_irq_dirty = irq_dirty
-                        || old_lines
-                            != (self.tim[index].update_irq(), self.tim[index].compare_irq());
-                    if !self.tim_irq_dirty && !self.tim_irq_active {
+                    if old_lines == (self.tim[index].update_irq(), self.tim[index].compare_irq()) {
+                        self.tim_irq_dirty = irq_dirty;
+                    }
+                    if self.tim_irq_dirty | self.tim_irq_active == 0 {
                         self.irq_sample_mask &= !IRQ_TIM;
                     }
                 }
@@ -2161,7 +2176,7 @@ impl<C: F4Chip> Stm32f4Bus<C> {
                     self.sync_adc_before_pad_change();
                 }
                 self.usart[index].write(offset & !3, value, lanes, self.now);
-                self.invalidate_serial_deadline();
+                self.invalidate_usarts(1 << index);
                 if offset & !3 == crate::usart::reg::CR1 {
                     self.refresh_af_outputs();
                 }
@@ -2197,7 +2212,7 @@ impl<C: F4Chip> Stm32f4Bus<C> {
             }
             Target::Dma(index, offset) => {
                 let start = self.dma[index].write(offset & !3, value, lanes);
-                self.dma_irq_dirty = true;
+                self.dma_irq_dirty |= 0xff << (8 * index);
                 self.irq_sample_mask |= IRQ_DMA;
                 if let Some(stream) = start {
                     self.validate_dma_start(index, stream);
@@ -2308,12 +2323,7 @@ impl<C: F4Chip> DmaPort for Stm32f4Bus<C> {
     }
 
     fn controller_clocked(&self, controller: usize) -> bool {
-        let id = if controller == 0 {
-            PeripheralId::Dma1
-        } else {
-            PeripheralId::Dma2
-        };
-        self.rcc.clock_enabled(id) && !self.rcc.in_reset(id)
+        self.enabled(Target::Dma(controller, 0))
     }
 
     fn request_register(
@@ -2361,12 +2371,13 @@ impl<C: F4Chip> DmaPort for Stm32f4Bus<C> {
 
     fn transfer(
         &mut self,
-        _controller: usize,
-        _stream: usize,
+        controller: usize,
+        stream: usize,
         source: u32,
         destination: u32,
         size: usize,
     ) -> Result<(), DmaPortError> {
+        self.dma_irq_dirty |= 1 << (controller * 8 + stream);
         let width = match size {
             1 => AccessWidth::Byte,
             2 => AccessWidth::HalfWord,
@@ -2385,7 +2396,8 @@ impl<C: F4Chip> DmaPort for Stm32f4Bus<C> {
     }
 
     fn dma_irq_dirty(&mut self) {
-        self.dma_irq_dirty = true;
+        // The transfer identifies the stream before the engine updates its flags.
+        debug_assert_ne!(self.dma_irq_dirty, 0);
         self.irq_sample_mask |= IRQ_DMA;
     }
 }
@@ -2534,6 +2546,7 @@ impl<C: F4Chip> mimop::state::RestoreState for Stm32f4Bus<C> {
             now: _,
             next_serial_event: _,
             serial_deadline_dirty: _,
+            usart_events: _,
             reset: _,
             pad_edges: _,
             adc: _,
@@ -2609,6 +2622,7 @@ impl<C: F4Chip> mimop::state::RestoreState for Stm32f4Bus<C> {
             now: _,
             next_serial_event: _,
             serial_deadline_dirty: _,
+            usart_events: _,
             reset: _,
             pad_edges: _,
             adc: _,
@@ -2788,17 +2802,15 @@ mod irq_cache_tests {
     fn irq_mask_rearms_asserted_sources_and_restores_dirty_sources() {
         let mut bus = Stm32f411Bus::new(None);
         assert_eq!(bus.irq_sample_mask(), IRQ_ALL);
-        bus.adc_irq_dirty = false;
-        bus.dma_irq_dirty = false;
-        bus.tim_irq_dirty = false;
-        bus.serial_irq_dirty = false;
-        bus.exti_irq_dirty = false;
-        bus.tim_irq_active = true;
+        bus.tim_irq_dirty = 0;
+        bus.tim_irq_active = 1;
+        let mut lines = Vec::new();
+        assert!(bus.sample_irq_group(IRQ_TIM, |irq, high| lines.push((irq, high))));
+        assert_eq!(lines, [(24, true)]);
+        bus.invalidate_tim_deadline(TimId::Nine.index());
+        assert!(!bus.sample_irq_group(IRQ_TIM, |irq, high| lines.push((irq, high))));
+        assert_eq!(lines, [(24, true), (24, false)]);
         bus.finish_irq_sample(0);
-        assert_eq!(bus.irq_sample_mask(), IRQ_TIM);
-        bus.tim_irq_active = false;
-        bus.finish_irq_sample(0);
-        assert_eq!(bus.irq_sample_mask(), 0);
         bus.invalidate_adc_deadline();
         assert_eq!(bus.irq_sample_mask(), IRQ_ADC);
         bus.restore_caches();

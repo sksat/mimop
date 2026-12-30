@@ -639,11 +639,19 @@ impl<C: F4Chip> Stm32f4System<C> {
                             (41, 1 << 17),
                             (42, 1 << 18),
                         ] {
-                            self.scs.nvic.set_line(irq, exti.irq(mask));
+                            let level = exti.irq(mask);
+                            self.scs.nvic.set_line(irq, level);
+                            if level {
+                                rearm |= source;
+                            }
                         }
                     }
-                    crate::bus::IRQ_ADC if self.bus.adc_irq_sample_needed() => {
-                        self.scs.nvic.set_line(18, self.bus.adc().irq());
+                    crate::bus::IRQ_ADC => {
+                        let level = self.bus.sample_adc_irq();
+                        self.scs.nvic.set_line(18, level);
+                        if level {
+                            rearm |= source;
+                        }
                     }
                     crate::bus::IRQ_PORTS => {
                         if self
@@ -658,14 +666,12 @@ impl<C: F4Chip> Stm32f4System<C> {
                         self.scs.nvic.repend_held();
                         rearm |= source;
                     }
-                    crate::bus::IRQ_SERIAL if self.bus.serial_irq_sample_needed() => {
-                        self.sample_serial_irq_lines();
-                    }
-                    crate::bus::IRQ_TIM if self.bus.tim_irq_sample_needed() => {
-                        self.sample_tim_irq_lines();
-                    }
-                    crate::bus::IRQ_DMA if self.bus.dma_irq_sample_needed() => {
-                        self.sample_dma_irq_lines();
+                    crate::bus::IRQ_SERIAL | crate::bus::IRQ_TIM | crate::bus::IRQ_DMA => {
+                        if self.bus.sample_irq_group(source, |irq, level| {
+                            self.scs.nvic.set_line(irq, level)
+                        }) {
+                            rearm |= source;
+                        }
                     }
                     _ => {}
                 }
@@ -693,41 +699,6 @@ impl<C: F4Chip> Stm32f4System<C> {
             && let Some(reason) = self.bus.take_unsupported()
         {
             self.halt = Some(format!("{reason} at PC {:#010x}", self.cpu.pc()));
-        }
-    }
-
-    #[cold]
-    fn sample_serial_irq_lines(&mut self) {
-        for (id, irq) in [
-            (crate::usart::UsartId::One, 37),
-            (crate::usart::UsartId::Two, 38),
-            (crate::usart::UsartId::Six, 71),
-        ] {
-            self.scs.nvic.set_line(irq, self.bus.usart(id).irq_line());
-        }
-    }
-
-    #[cold]
-    fn sample_tim_irq_lines(&mut self) {
-        for irq in [24, 25, 26, 27, 28, 29, 30, 50] {
-            self.scs.nvic.set_line(irq, self.bus.tim_irq(irq));
-        }
-    }
-
-    #[cold]
-    fn sample_dma_irq_lines(&mut self) {
-        for (controller, irqs) in [
-            [11, 12, 13, 14, 15, 16, 17, 47],
-            [56, 57, 58, 59, 60, 68, 69, 70],
-        ]
-        .into_iter()
-        .enumerate()
-        {
-            for (stream, irq) in irqs.into_iter().enumerate() {
-                self.scs
-                    .nvic
-                    .set_line(irq, self.bus.dma_irq(controller, stream));
-            }
         }
     }
 
