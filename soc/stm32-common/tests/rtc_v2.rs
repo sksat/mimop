@@ -77,3 +77,23 @@ fn capabilities_and_write_keys() {
     assert_eq!(r.read(64), 1);
     assert_eq!(r.read(80), 123);
 }
+
+// RM0433 §§46.3.6–7, 46.6.6–8. Monday to Wednesday crosses a leap day.
+#[test]
+fn weekday_and_extended_wakeup() {
+    use mimop_stm32_common::ip::rtc_v2::{ALRMBR, CR, DR, ISR, WUTR};
+    let mut r = init(0x235958, 0x242228, 3, 0);
+    r.write(H7, ALRMBR, 0x43000000).unwrap();
+    r.write(H7, WUTR, 1).unwrap();
+    r.write(H7, CR, 0x6626).unwrap();
+    r.write(H7, WUTR, 5).unwrap();
+    assert_eq!(r.read(WUTR), 1);
+    assert_eq!(r.next_cycles(), Some(65538 * 4));
+    r.advance(65538 * 4);
+    assert_eq!(r.interrupts(), [false, false, true]);
+    assert_eq!(r.read(DR), 0x244229);
+    assert_eq!(r.next_cycles(), Some((86402 - 65538) * 4));
+    r.advance((86402 - 65538) * 4);
+    assert_eq!(r.read(DR), 0x246301);
+    assert_eq!(r.read(ISR) & 0x700, 0x600);
+}
