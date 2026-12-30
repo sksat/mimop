@@ -14,7 +14,7 @@ mod format_tests {
         let source = XiaoRp2040System::with_boot_mode(BootMode::RomFlash(rom.clone())).unwrap();
 
         let fork = source.fork().unwrap();
-        assert_eq!(fork.system.boot_mode(), &BootMode::RomFlash(rom));
+        assert_eq!(fork.soc().boot_mode(), &BootMode::RomFlash(rom));
         assert_eq!(fork.save_state().unwrap(), source.save_state().unwrap());
     }
 
@@ -41,7 +41,7 @@ mod format_tests {
         assert_eq!(header.firmware_fingerprint, Some([7; 32]));
         assert_eq!(
             header.variant,
-            mimop_core::state::variant_bytes(&source.system.variant()).unwrap()
+            mimop_core::state::variant_bytes(&source.soc().variant()).unwrap()
         );
         let mut restored = XiaoRp2040System::new();
         restored.restore_state(&bytes).unwrap();
@@ -54,12 +54,12 @@ mod format_tests {
         let mut board = XiaoRp2040System::new();
         let base = 0x2000_0100;
         board
-            .system
+            .soc_mut()
             .bus
             .sram_mut()
             .load(base, &[0x40, 0x1c, 0xfd, 0xe7]);
-        board.system.core0.cpu.pc = base;
-        board.system.run_until(mimop_core::time::Tick(100));
+        board.soc_mut().core0.cpu.pc = base;
+        board.soc_mut().run_until(mimop_core::time::Tick(100));
         let bytes = board.save_state().unwrap();
         let hash = firmware_fingerprint(&state_payload_bytes(&bytes).unwrap())
             .iter()

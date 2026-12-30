@@ -47,3 +47,5 @@ pub mod watchdog;
 pub mod xosc;
 
 pub mod semihosting;
+
+pub use board::{Board, Wiring};

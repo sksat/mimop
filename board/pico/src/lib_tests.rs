@@ -312,13 +312,13 @@ mod variant_reset_tests {
         board.reset().unwrap();
         assert_eq!(
             board
-                .system
+                .soc()
                 .read_memory_u64(0x4000_0000, mimop_core::assert_dsl::MemWidth::U32,),
             Some(0x1000_2927)
         );
-        assert_eq!(board.system.bus.rom().read8(0x13), Some(1));
-        assert!(!board.system.errata().has(mimop_rp2040::errata::RP2040_E1));
-        assert_eq!(board.system.errata_config().variant, variant);
+        assert_eq!(board.soc().bus.rom().read8(0x13), Some(1));
+        assert!(!board.soc().errata().has(mimop_rp2040::errata::RP2040_E1));
+        assert_eq!(board.soc().errata_config().variant, variant);
     }
 }
 
@@ -332,12 +332,12 @@ mod incremental_mmio_warning_tests {
         let mut board = PicoSystem::new();
         board.set_mmio_policy(MmioPolicy::Lenient).unwrap();
         board
-            .system
+            .soc_mut()
             .bus
             .sram_mut()
             .load(0x2000_0000, &0x6008u16.to_le_bytes());
-        board.system.core0.cpu.pc = 0x2000_0000;
-        board.system.core0.cpu.r[1] = 0x4006_c000;
+        board.soc_mut().core0.cpu.pc = 0x2000_0000;
+        board.soc_mut().core0.cpu.r[1] = 0x4006_c000;
         board.step_one();
         let all = board.lenient_mmio_warnings();
         assert_eq!(all.len(), 1);

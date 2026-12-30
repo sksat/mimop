@@ -14,7 +14,7 @@ mod format_tests {
         let source = PicoSystem::with_boot_mode(BootMode::RomFlash(rom.clone())).unwrap();
 
         let fork = source.fork().unwrap();
-        assert_eq!(fork.system.boot_mode(), &BootMode::RomFlash(rom));
+        assert_eq!(fork.soc().boot_mode(), &BootMode::RomFlash(rom));
         assert_eq!(fork.save_state().unwrap(), source.save_state().unwrap());
     }
 
@@ -41,7 +41,7 @@ mod format_tests {
         assert_eq!(header.firmware_fingerprint, Some([7; 32]));
         assert_eq!(
             header.variant,
-            mimop_core::state::variant_bytes(&source.system.variant()).unwrap()
+            mimop_core::state::variant_bytes(&source.soc().variant()).unwrap()
         );
         let mut restored = PicoSystem::new();
         restored.restore_state(&bytes).unwrap();
