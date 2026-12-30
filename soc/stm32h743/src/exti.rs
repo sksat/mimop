@@ -16,7 +16,7 @@ struct Bank {
     pending: u32,
 }
 
-pub const IRQS: [usize; 7] = [6, 7, 8, 9, 10, 23, 40];
+pub const IRQS: [usize; 10] = [2, 3, 41, 6, 7, 8, 9, 10, 23, 40];
 
 impl Default for Exti {
     fn default() -> Self {
@@ -106,11 +106,20 @@ impl Exti {
         }
         old ^ levels
     }
+    pub(crate) fn rtc(&mut self, old: u32, new: u32) {
+        let b = &mut self.banks[0];
+        let edges = (old ^ new) & ((new & b.rising) | (old & b.falling));
+        b.pending |= edges & b.imr;
+        self.event |= edges & b.emr != 0;
+    }
     pub(crate) fn take_event(&mut self) -> bool {
         std::mem::take(&mut self.event)
     }
     pub fn irq(&self, irq: usize) -> bool {
         let mask = match irq {
+            41 => 1 << 17,
+            2 => 1 << 18,
+            3 => 1 << 19,
             6..=10 => 1 << (irq - 6),
             23 => 0x3e0,
             40 => 0xfc00,

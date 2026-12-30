@@ -18,6 +18,9 @@ impl PollBus for Stm32h743Bus {
             return None;
         }
         let (i, index) = m::window(address, width as u32)?;
+        if i == 6 && self.rtc.sram_locked {
+            return Some(0);
+        }
         if i == 0 && !self.flash_if.readable(index, width) {
             return None;
         }
@@ -133,6 +136,9 @@ impl V7mBus for Stm32h743Bus {
             return None;
         }
         let (i, index) = m::window(a, 2)?;
+        if i == 6 && self.rtc.sram_locked {
+            return None;
+        }
         Some(read_bytes(&self.memory[i], index, 2) as u16)
     }
     const TIMED_FLASH: bool = true;

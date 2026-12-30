@@ -162,7 +162,7 @@ impl Stm32h743Bus {
             banks: &mut self.memory[..],
             gpio: &self.gpio,
             pads: e.pads,
-            backup_enabled: self.rcc.backup_enabled(),
+            backup_enabled: self.rcc.backup_enabled() && !self.rtc.sram_locked,
             backup_writable: self.pwr.backup_writable(),
         };
         (e, m)

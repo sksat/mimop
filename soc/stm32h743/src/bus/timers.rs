@@ -179,6 +179,9 @@ impl Stm32h743Bus {
 
     fn sample_dirty_ports(&mut self) {
         let mut dirty = std::mem::take(&mut self.dirty_ports);
+        if dirty & 0x104 != 0 && self.rtc_pins() {
+            self.sample_rtc();
+        }
         if dirty & self.routes.cts_ports != 0 {
             self.sample_cts(false);
         }

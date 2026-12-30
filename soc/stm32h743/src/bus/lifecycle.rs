@@ -24,6 +24,7 @@ impl Stm32h743Bus {
     // queued serial input or externally driven GPIO levels.
     pub(crate) fn reset_at(&mut self, now: Tick, cause: mimop_stm32_common::ip::ResetCause) {
         self.sync(now);
+        self.sync_rtc(now);
         self.rcc.system_reset(cause);
         self.reset_usb();
         self.iwdg = mimop_stm32_common::ip::iwdg::Iwdg::new(mimop_stm32_common::ip::iwdg::H7);
@@ -34,6 +35,7 @@ impl Stm32h743Bus {
 
         let standby = self.power == PowerState::Standby;
         self.power = PowerState::Run;
+        self.reset_rtc();
         self.pwr.system_reset(standby);
         self.cccsr = 0;
         self.pmcr = syscfg::pmcr_reset(self.package);
@@ -101,6 +103,7 @@ impl Stm32h743Bus {
                 .filter(|u| u.stop_mode())
                 .filter_map(Usart::next_event)
                 .chain(self.iwdg.deadline().map(Tick))
+                .chain(self.rtc.next)
                 .min();
             if self.power == PowerState::StopRunD3 {
                 t = t.into_iter().chain(self.d3_peripheral_deadline()).min();
@@ -109,7 +112,15 @@ impl Stm32h743Bus {
             return t;
         }
         if self.power.deep() {
-            return self.iwdg.deadline().map(Tick);
+            let t = self
+                .iwdg
+                .deadline()
+                .map(Tick)
+                .into_iter()
+                .chain(self.rtc.next)
+                .min();
+            self.deadline.set(Some(t));
+            return t;
         }
         let other = self.non_adc_deadline();
         if self.adc.next.is_some() {
@@ -144,6 +155,7 @@ impl Stm32h743Bus {
             .chain(self.timer_requests.deadline(self.now))
             .chain(self.links.deadline())
             .chain(self.iwdg.deadline().map(Tick))
+            .chain(self.rtc.next)
             .chain(self.wwdg.deadline().map(Tick))
             .chain(self.usb[1].due)
             .chain(self.eth.deadline())
@@ -168,6 +180,7 @@ impl Stm32h743Bus {
                 || !h.cryp.valid(tick.0, self.security_div(CRYP))
         }) || !self.valid_adc(tick)
             || !self.flash_if.valid(tick)
+            || !self.valid_rtc()
             || self.now != tick
             || !self.valid_qspi(tick)
             || !self.eth.valid(tick)

@@ -595,7 +595,7 @@ impl Stm32h743System {
             return true;
         }
         if self.bus.power == PowerState::Standby {
-            if self.bus.pwr().wakeup_pending()
+            if (self.bus.pwr().wakeup_pending() || self.bus.rtc_wake())
                 && let Err(reason) = self.system_reset(mimop_stm32_common::ip::ResetCause::Pin)
             {
                 self.halt = Some(reason);

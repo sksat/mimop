@@ -24,6 +24,7 @@ pub use quadspi::QspiWiring;
 mod security;
 mod signature;
 use security::*;
+mod rtc;
 mod spi_i2c;
 mod timers;
 use crate::{
@@ -75,7 +76,7 @@ enum Target {
     Fmc,
     Rng,
     Dac,
-    RtcBackup,
+    Rtc,
     Ramecc(usize),
     QuadSpi,
     Security(u32),
@@ -146,7 +147,7 @@ pub struct Stm32h743Bus {
     pub(crate) iwdg: mimop_stm32_common::ip::iwdg::Iwdg,
     pub(crate) wwdg: mimop_stm32_common::ip::wwdg::Wwdg,
     pwr: Pwr,
-    backup: [u32; 32],
+    rtc: rtc::Domain,
     pub(crate) power: PowerState,
     cccsr: u32,
     pub(crate) exticr: [u32; 4],
@@ -226,7 +227,7 @@ impl std::ops::DerefMut for GpioMut<'_> {
 }
 impl Drop for GpioMut<'_> {
     fn drop(&mut self) {
-        if self.bus.adc.pads || self.bus.adc.watched != 0 {
+        if self.bus.rtc_pins() || self.bus.adc.pads || self.bus.adc.watched != 0 {
             self.bus.sample_ports()
         }
         if let Some(old) = self.mux {
@@ -303,7 +304,7 @@ impl Stm32h743Bus {
             wwdg: mimop_stm32_common::ip::wwdg::Wwdg::new(mimop_stm32_common::ip::wwdg::H7),
             rcc,
             pwr: Pwr::default(),
-            backup: [0; 32],
+            rtc: Default::default(),
             power: PowerState::Run,
             cccsr: 0,
             exticr: [0; 4],
@@ -359,6 +360,9 @@ impl Stm32h743Bus {
     /// Side-effect-free bulk access for host memory scans.
     pub fn memory_slice(&self, addr: u32, len: usize) -> Option<&[u8]> {
         let (i, offset) = m::window(addr, u32::try_from(len).ok()?)?;
+        if i == 6 && self.rtc.sram_locked {
+            return None;
+        }
         Some(&self.memory[i][offset..offset + len])
     }
 
@@ -453,6 +457,7 @@ impl Stm32h743Bus {
     // Saving must not acknowledge a GPIO or EGR pulse ahead of its deadline.
     pub(crate) fn canonicalize_state(&mut self, now: Tick) {
         self.sync_inner(now, false);
+        self.sync_rtc(now);
     }
 
     fn sync_inner(&mut self, now: Tick, service: bool) {
@@ -499,6 +504,12 @@ impl Stm32h743Bus {
                         due = due.min(next);
                     }
                 }
+            }
+            if let Some(t) = self.rtc.next
+                && t <= due
+            {
+                due = t;
+                self.sync_rtc(due);
             }
             self.sync_watchdogs(due);
             self.advance_adc(due);
@@ -770,6 +781,9 @@ impl Stm32h743Bus {
         let Some((i, index)) = self.check_memory(address, width)? else {
             return self.read_peripheral(address, width);
         };
+        if i == 6 && self.rtc.sram_locked {
+            return Ok(0);
+        }
         if CHECK && i == 0 && !self.flash_if.access(index) {
             self.lines_dirty = true;
             return Err(BusError::Unmapped { address });
@@ -819,7 +833,7 @@ impl Stm32h743Bus {
             }
             Target::Ramecc(i) => self.ramecc[i].read(offset),
             Target::Rng if self.rcc.rng_enabled() => self.rng.read(offset),
-            Target::RtcBackup if self.rtc_apb() => self.backup[(offset as usize - 0x50) / 4],
+            Target::Rtc if self.rtc_apb() => self.read_rtc(offset),
             Target::Rcc => self.rcc.read(offset).unwrap(),
             Target::Pwr => {
                 if offset == 0x24 {
@@ -892,6 +906,13 @@ impl Stm32h743Bus {
                 address,
                 FlashWrite::Memory(index, &value.to_le_bytes()[..n]),
             );
+        }
+        if i == 6 && self.rtc.sram_locked {
+            if value == 0 && n == 4 {
+                self.memory[i].fill(0);
+                self.rtc.sram_locked = false;
+            }
+            return Ok(());
         }
         self.memory[i][index..index + n].copy_from_slice(&value.to_le_bytes()[..n]);
         Ok(())
@@ -973,21 +994,24 @@ impl Stm32h743Bus {
                 Ok(())
             }
             // RM0433 §6.8 PWR_CR1.DBP protects writes independently of RTC_WPR.
-            Target::RtcBackup if self.rtc_apb() && self.pwr.backup_writable() => {
-                self.backup[(offset as usize - 0x50) / 4] = shifted;
-                Ok(())
+            Target::Rtc if self.rtc_apb() && self.pwr.backup_writable() => {
+                self.write_rtc(offset, shifted)
             }
-            Target::Rcc => self
-                .rcc
-                .write(offset, shifted, lanes, self.pwr.backup_writable())
-                .and_then(|_| {
-                    if offset == crate::rcc::registers::BDCR && self.backup_reset() {
-                        self.backup.fill(0);
-                    }
-                    self.sync_watchdogs(self.now);
-                    self.refresh()
-                })
-                .and_then(|_| self.check_limits()),
+            Target::Rcc => {
+                self.sync_rtc(self.now);
+                self.rcc
+                    .write(offset, shifted, lanes, self.pwr.backup_writable())
+                    .and_then(|_| {
+                        if offset == crate::rcc::registers::BDCR && self.backup_reset() {
+                            self.rtc = Default::default();
+                            self.rtc.at = self.now.0;
+                        }
+                        self.sync_watchdogs(self.now);
+                        self.schedule_rtc();
+                        self.refresh()
+                    })
+                    .and_then(|_| self.check_limits())
+            }
             Target::Adc(_) if n != 4 => return Err(BusError::Unmapped { address }),
             Target::Adc(b) => self.write_adc(b, address, shifted),
             Target::Pwr => self.pwr.write(offset, shifted, lanes).and_then(|_| {

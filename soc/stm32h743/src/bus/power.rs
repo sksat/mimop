@@ -33,7 +33,9 @@ impl Stm32h743Bus {
         if self.eth.enabled() {
             self.eth.stop(self.now);
         }
+        self.sync_rtc(self.now);
         self.power = mode;
+        self.schedule_rtc();
         self.sync_watchdogs(self.now);
         self.refresh_security();
         self.refresh_qspi();
@@ -69,6 +71,9 @@ impl Stm32h743Bus {
     }
 
     pub(crate) fn advance_stop(&mut self, now: Tick) -> u64 {
+        if self.rtc.next.is_some_and(|t| t <= now) {
+            self.sync_rtc(now);
+        }
         self.sync_watchdogs(now);
         let delta = now.0 - self.now.0;
         let d3_due = self.power == PowerState::StopRunD3
@@ -142,11 +147,13 @@ impl Stm32h743Bus {
 
     pub(crate) fn exit_stop(&mut self) -> Result<(), &'static str> {
         let run_d3 = self.power == PowerState::StopRunD3;
+        self.sync_rtc(self.now);
         self.power = PowerState::Run;
         if !run_d3 {
             self.pwr.exit_stop();
         }
         self.rcc.exit_stop(run_d3)?;
+        self.schedule_rtc();
         self.sync_watchdogs(self.now);
         self.refresh()?;
         self.check_limits()

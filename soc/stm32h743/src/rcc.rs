@@ -133,6 +133,9 @@ impl Rcc {
         mask(offset)?;
         Some(if offset == C2_AHB3ENR {
             0
+        } else if offset == CSR && self.reg(BDCR) & 0x8300 == 0x8200 {
+            // RM0433 RCC_CSR. RTC requests LSI independently of LSION.
+            self.reg(CSR) | 2
         } else {
             self.reg(offset)
         })

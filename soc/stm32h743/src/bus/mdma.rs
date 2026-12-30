@@ -228,7 +228,7 @@ impl Stm32h743Bus {
             if i == 0 && (write || !self.flash_if.readable(pos, size as usize)) {
                 return Err(Error::Unsupported("FLASH write, busy or ECC error"));
             }
-            if ahb != matches!(i, 1 | 2) {
+            if (i == 6 && self.rtc.sram_locked) || ahb != matches!(i, 1 | 2) {
                 return Err(fault(a, write));
             }
             let bytes = &mut self.memory[i][pos..pos + size as usize];
@@ -417,6 +417,7 @@ impl Channel {
             return false;
         };
         if (size == 8 && (sb || db))
+            || ((i == 6 || j == 6) && bus.rtc.sram_locked)
             || i == 0
             || j == 0
             || sb != matches!(i, 1 | 2)

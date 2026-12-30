@@ -6,7 +6,7 @@ use mimop::{
     time::Tick,
 };
 
-pub const STM32H743_STATE_SCHEMA_VERSION: u32 = 22;
+pub const STM32H743_STATE_SCHEMA_VERSION: u32 = 23;
 
 #[derive(serde::Serialize, serde::Deserialize)]
 pub struct Stm32h743State {
@@ -68,6 +68,7 @@ impl mimop::state::RestoreState for Stm32h743State {
         }
         self.bus.flash_if.rebuild_caches();
         self.bus.rebuild_adc();
+        self.bus.schedule_rtc();
         self.bus.restore_usb();
         self.bus.rebuild_links();
         self.bus.rebuild_routes_restored();
