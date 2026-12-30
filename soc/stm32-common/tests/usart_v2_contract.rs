@@ -376,3 +376,32 @@ fn cts_edge_has_a_separate_interrupt_source() {
     u.write(reg::ICR, bit::ISR_CTSIF, !0, Tick(0));
     assert!(!u.cts_irq());
 }
+
+#[test]
+fn fractional_stop_and_wire_parity() {
+    for (stop, ticks) in [(1, 136), (3, 152)] {
+        let mut u = uart(Id::Full, 16, bit::CR1_M1 | bit::CR1_PCE | bit::CR1_PEIE | 5);
+        u.write(reg::CR2, stop << 12, !0, Tick(0));
+        assert_eq!(u.frame_ticks(), Some(ticks));
+        assert_eq!(u.encode_word(1), 65);
+        u.write(reg::CR3, bit::CR3_DMAR | 1 << 13, !0, Tick(0));
+        u.push_rx(1, Tick(0));
+        u.sync(Tick(ticks));
+        assert!(u.irq_line());
+        assert!(!u.rx_dma_request());
+        u.write(reg::ICR, 1, !0, Tick(ticks));
+        assert!(u.rx_dma_request());
+    }
+}
+#[test]
+fn match_and_mute() {
+    let mut u = uart(Id::Full, 16, 5 | 1 << 13 | 1 << 11 | bit::CR1_CMIE);
+    u.write(reg::CR2, 0x42000010, !0, Tick(0));
+    u.write(reg::RQR, 4, !0, Tick(0));
+    u.inject_rx(1, Tick(0));
+    assert_eq!(u.peek(reg::ISR).unwrap() & 32, 0);
+    u.inject_rx(0xc2, Tick(0));
+    assert!(u.irq_line());
+    u.write(reg::ICR, 1 << 17, !0, Tick(0));
+    assert!(!u.irq_line());
+}
