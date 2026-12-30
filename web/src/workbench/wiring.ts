@@ -6,7 +6,6 @@ export type ComponentSide = "left" | "right" | "above";
 export interface Anchor extends Point { side: Side }
 export interface ComponentBox extends Size {
   pins: { pin: string; x?: number; y: number }[];
-  control: boolean;
   /** The centre that the project gives this component, relative to the other components. */
   at?: Point;
 }
@@ -50,30 +49,6 @@ export function wiredLayout(board: Size, anchors: ReadonlyMap<string, Anchor>, b
   }
   const centre = { x: 0, y: 0 };
   return { scene: { width, height: Math.max(board.height, left.height, right.height), board: { x: boardX, y: 0 }, components: centre }, components };
-}
-
-/** Stacks the components without the board, for surfaces too narrow for both. Buttons and joysticks share a row. */
-export function compactLayout(boxes: readonly ComponentBox[]): ComponentsLayout {
-  const rows: number[][] = [];
-  boxes.forEach((box, index) => { if (!box.control) rows.push([index]); });
-  const controls = boxes.flatMap((box, index) => box.control ? [index] : []);
-  if (controls.length) rows.push(controls);
-  const rowWidth = (row: number[]) => row.reduce((sum, i) => sum + boxes[i].width + STACK, -STACK);
-  const rowHeight = (row: number[]) => Math.max(...row.map(i => boxes[i].height));
-  const width = Math.max(...rows.map(rowWidth));
-  const height = rows.reduce((sum, row) => sum + rowHeight(row) + STACK, -STACK);
-  const components: PlacedComponent[] = [];
-  let y = -height / 2;
-  for (const row of rows) {
-    let x = -rowWidth(row) / 2;
-    for (const index of row) {
-      components[index] = { side: "above", x: x + boxes[index].width / 2, y: y + rowHeight(row) / 2 };
-      x += boxes[index].width + STACK;
-    }
-    y += rowHeight(row) + STACK;
-  }
-  const centre = { x: 0, y: 0 };
-  return { scene: { width, height, board: centre, components: centre }, components };
 }
 
 /** The components where the project puts them. Undefined unless it places all of them. */

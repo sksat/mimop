@@ -7,7 +7,6 @@ import { placeComponents, movedId } from "./componentsView";
 const origin = { x: 0, y: 0 };
 const identity = { ...origin, scale: 1 };
 const toCentre = (point: Point, scale: number): View => ({ x: -point.x * scale, y: -point.y * scale, scale });
-const TOGGLE_HEIGHT = 48;
 const LAYOUT = ".component, [data-wire]";
 
 function gesture(points: Map<number, Point>) {
@@ -28,7 +27,6 @@ export function BoardViewport({ board, inactive, children, views, arrangement }:
     const art = drawingElement;
     const status = art.nextElementSibling as HTMLElement | null;
     const components = root.querySelector<HTMLElement>(".connected-components");
-    const toggle = buttons.querySelector<HTMLElement>(".connected-components-toggle")!;
     const restore = buttons.querySelector<HTMLElement>(".layout-reset")!;
     const percent = buttons.querySelector("button.board-scale")!;
     const controller = new AbortController();
@@ -37,10 +35,6 @@ export function BoardViewport({ board, inactive, children, views, arrangement }:
     let width = 0, height = 0;
     let scene: Scene = { width: 0, height: 0, board: origin, components: origin };
     let key = board;
-    let shown: "all" | "components" = "all";
-    // Fit the entire circuit until the user explicitly hides the board.
-    let componentsOnly = false;
-    let project: string | undefined;
     let center = origin;
     let fit = identity;
     let correction = 1;
@@ -85,33 +79,16 @@ export function BoardViewport({ board, inactive, children, views, arrangement }:
       scene = { ...drawing, board: origin, components: origin };
       key = board;
       fit = { ...origin, scale: drawing.fit };
-      toggle.hidden = true;
       restore.hidden = true;
       if (components && !components.hidden) {
         components.style.left = center.x - bounds.left + "px";
         components.style.top = center.y - bounds.top + "px";
-        root.removeAttribute("data-compact");
-        const layout = `${board}+components:${components.dataset.layout ?? ""}`;
-        let placed = placeComponents(art, components, drawing, false, arrangement);
+        key = `${board}+components:${components.dataset.layout ?? ""}`;
+        const placed = placeComponents(art, components, drawing, arrangement);
         const joint = fitInto(placed.content, width, height);
-        const playable = components.querySelector("[data-control]") !== null;
-        if (project !== components.dataset.layout) componentsOnly = false;
-        project = components.dataset.layout;
-        shown = playable && componentsOnly ? "components" : "all";
-        toggle.hidden = !playable;
-        toggle.textContent = shown === "components" ? "Show board" : "Components only";
-        key = `${layout}:${shown}`;
-        if (shown === "all") fit = toCentre(placed.content, Math.max(0.01, joint));
-        else {
-          root.setAttribute("data-compact", "");
-          // Leave room for the button that brings the board back.
-          const room = { width, height: height - TOGGLE_HEIGHT };
-          placed = placeComponents(art, components, drawing, room, arrangement);
-          fit = toCentre(placed.content, Math.max(0.5, fitInto(placed.content, room.width, room.height)));
-          fit.y -= TOGGLE_HEIGHT / 2;
-        }
+        fit = toCentre(placed.content, Math.max(0.01, joint));
         scene = placed;
-        restore.hidden = !arrangement.all.size && !arrangement.compact.size;
+        restore.hidden = !arrangement.moves.size;
       }
       changes.takeRecords();
       draw(views.get(key) ?? fit, false);
@@ -132,7 +109,6 @@ export function BoardViewport({ board, inactive, children, views, arrangement }:
         case "+": case "=": draw(zoomAt(view, origin, 1.25)); break;
         case "-": draw(zoomAt(view, origin, 0.8)); break;
         case "0": views.delete(key); draw(fit, false); break;
-        case "components": componentsOnly = shown !== "components"; measure(); break;
         case "layout": arrangement.reset(); views.clear(); measure(); break;
         case "reset": draw(identity); break;
         case "ArrowLeft": draw({ ...view, x: view.x - 32 }); break;
@@ -156,7 +132,7 @@ export function BoardViewport({ board, inactive, children, views, arrangement }:
     function move(element: HTMLElement, x: number, y: number) {
       // Keep the view although the size of the scene changes.
       views.set(key, view);
-      arrangement.move(movedId(element), shown === "components", {x:x/view.scale,y:y/view.scale});
+      arrangement.move(movedId(element), {x:x/view.scale,y:y/view.scale});
       measure();
     }
 
@@ -238,7 +214,6 @@ export function BoardViewport({ board, inactive, children, views, arrangement }:
       changes.disconnect();
       art.style.transform = "";
       if (status) status.style.transform = "";
-      root.removeAttribute("data-compact");
       if (components) components.style.transform = "";
     };
   }, [board, inactive, views, arrangement]);
@@ -255,7 +230,6 @@ export function BoardViewport({ board, inactive, children, views, arrangement }:
       <button data-command="0">Fit</button>
       <div className="connected-components-commands">
         <button data-command="layout" className="layout-reset" hidden>Reset layout</button>
-        <button data-command="components" className="connected-components-toggle" hidden>Board</button>
       </div>
     </div>}
   </>;

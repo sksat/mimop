@@ -1,10 +1,10 @@
 import type { Point } from "./boardView";
 
 type Positions = Record<string, Point>;
+/** Centres that the project gives, and what the user moved after that. */
 export interface Layout {
   at: Positions;
-  all: Positions;
-  compact: Positions;
+  moves: Positions;
 }
 
 export function decodeLayout(text: string): Layout {
@@ -20,23 +20,18 @@ export function decodeLayout(text: string): Layout {
       )
     );
   }
-  if (!valid(value?.at) || !valid(value.all) || !valid(value.compact))
-    throw Error("Invalid project layout.");
+  if (!valid(value?.at) || !valid(value.moves)) throw Error("Invalid project layout.");
   return value;
 }
 
 export class Arrangement {
   readonly at: Positions;
-  readonly all: Map<string, Point>;
-  readonly compact: Map<string, Point>;
+  readonly moves: Map<string, Point>;
   // Measured centres are needed only when exporting an automatic arrangement.
   centres: Positions = {};
-  compactCentres: Positions = {};
-  lastCompact = false;
   constructor(layout?: Partial<Layout>) {
     this.at = layout?.at ?? {};
-    this.all = new Map(Object.entries(layout?.all ?? {}));
-    this.compact = new Map(Object.entries(layout?.compact ?? {}));
+    this.moves = new Map(Object.entries(layout?.moves ?? {}));
     this.notify();
   }
 
@@ -45,51 +40,33 @@ export class Arrangement {
     this.listeners.add(listener);
     return () => { this.listeners.delete(listener); };
   };
-  private snapshot = "";
-  moves = () => this.snapshot;
+  private text = "";
+  /** The moves as text, which React compares. */
+  snapshot = () => this.text;
   private notify() {
-    this.snapshot = this.all.size || this.compact.size
-      ? JSON.stringify([[...this.all].sort(), [...this.compact].sort()]) : "";
+    this.text = this.moves.size ? JSON.stringify([...this.moves].sort()) : "";
     this.listeners.forEach(notify => notify());
   }
 
-  move(id: string, alone: boolean, delta: Point) {
-    this.lastCompact = alone;
-    const view = alone ? this.compact : this.all;
-    const from = view.get(id) ?? { x: 0, y: 0 };
+  move(id: string, delta: Point) {
+    const from = this.moves.get(id) ?? { x: 0, y: 0 };
     const point = { x: from.x + delta.x, y: from.y + delta.y };
-    const put = (map: Map<string, Point>) => {
-      if (point.x || point.y) map.set(id, point);
-      else map.delete(id);
-    };
-    put(view);
-    if (id !== "board" && this.at[id]) {
-      put(this.all);
-      put(this.compact);
-    }
+    if (point.x || point.y) this.moves.set(id, point);
+    else this.moves.delete(id);
     this.notify();
   }
 
   reset() {
-    this.all.clear();
-    this.compact.clear();
+    this.moves.clear();
     this.notify();
   }
 
   exportPositions(): Positions {
-    if (!this.all.size && !this.compact.size) return this.at;
-    if (!this.lastCompact || [...this.compact.keys()].every((key) => this.at[key])) return this.centres;
-    // TOML has one arrangement. Preserve the edited compact row and let
-    // the wiring view place an unpositioned board beneath it.
-    return this.compactCentres;
+    return this.moves.size ? this.centres : this.at;
   }
 
   save(): Layout | undefined {
-    if (!Object.keys(this.at).length && !this.all.size && !this.compact.size) return;
-    return {
-      at: this.at,
-      all: Object.fromEntries(this.all),
-      compact: Object.fromEntries(this.compact),
-    };
+    if (!Object.keys(this.at).length && !this.moves.size) return;
+    return { at: this.at, moves: Object.fromEntries(this.moves) };
   }
 }

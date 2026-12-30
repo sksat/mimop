@@ -61,7 +61,7 @@ test("components are wired to the board and share its zoom", async ({ page }) =>
   expect((await box(".component[data-control]")).y).toBeCloseTo(grown.y + 32, 0);
 });
 
-test("GamePico shows a stick on each side of its display, with the board or alone", async ({ page }) => {
+test("GamePico shows a stick on each side of its display", async ({ page }) => {
   await page.setViewportSize({ width: 1200, height: 720 });
   await page.goto("/?board=pico");
   const manifest = await (await page.request.get("/firmware/manifest.json")).json();
@@ -75,18 +75,12 @@ test("GamePico shows a stick on each side of its display, with the board or alon
     expect(Math.abs(a.y - b.y)).toBeLessThan(2);
     expect(a.y).toBeGreaterThan(screen.y);
     expect(a.y).toBeLessThan(screen.y + screen.height);
-    return a.width;
   };
   await expect(lcd).toBeVisible();
   const board = page.locator(".pico-board-svg-wrapper");
   await expect(board).toBeVisible();
   await expect(page.locator(".component-wires .wire")).toHaveCount(16);
-  const width = await sides();
-  await page.getByRole("button", { name: "Components only" }).click();
-  await expect(board).toBeHidden();
-  expect(await sides()).toBeGreaterThan(width);
-  await page.getByRole("button", { name: "Show board" }).click();
-  await expect(board).toBeVisible();
+  await sides();
 });
 
 test("the board and a component move on their own, and their wires follow", async ({ page }) => {
@@ -141,7 +135,7 @@ test("the board and a component move on their own, and their wires follow", asyn
   await expect(page.getByRole("button", { name: "Reset layout" })).toBeHidden();
 });
 
-test("console moves survive a toggle, reset and shared reload", async ({page,context}) => {
+test("console moves survive a reset and shared reload", async ({page,context}) => {
   await page.setViewportSize({width:1500,height:900});
   await page.goto("/?board=pico");
   const manifest = await (await page.request.get("/firmware/manifest.json")).json();
@@ -154,8 +148,6 @@ test("console moves survive a toggle, reset and shared reload", async ({page,con
   await stick.locator("strong").press("Shift+ArrowRight");
   const moved = await x();
   expect(moved).toBeGreaterThan(before);
-  await page.getByRole("button",{name:"Components only"}).click();
-  await page.getByRole("button",{name:"Show board"}).click();
   await page.getByRole("button",{name:"Reset",exact:true}).click();
   await expect.poll(x).toBe(moved);
   await context.grantPermissions(["clipboard-read","clipboard-write"],{origin:new URL(page.url()).origin});

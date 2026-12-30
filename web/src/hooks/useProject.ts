@@ -32,7 +32,7 @@ export function useProject({
 }: Options) {
   const { source, arrangement } = loader;
   const title = opened?.project.title ?? "Untitled";
-  const moves = useSyncExternalStore(arrangement.subscribe, arrangement.moves);
+  const moves = useSyncExternalStore(arrangement.subscribe, arrangement.snapshot);
   const bytes = source?.bytes;
   const contents = useMemo(() => ({ board, bytes, components, moves, draft, seed }),
     [board, bytes, components, moves, draft, seed]);

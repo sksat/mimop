@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { arrangedAbove, arrangedLayout, compactLayout, facingSide, wiredLayout, wirePath, wiresAbove, type Anchor, type ComponentBox } from "./wiring";
+import { arrangedAbove, arrangedLayout, facingSide, wiredLayout, wirePath, wiresAbove, type Anchor, type ComponentBox } from "./wiring";
 
 const board = { width: 400, height: 600 };
 const anchors = new Map<string, Anchor>([
@@ -7,10 +7,10 @@ const anchors = new Map<string, Anchor>([
   ["GP7", { side: "left", x: -200, y: 0 }],
   ["GP18", { side: "right", x: 200, y: 100 }],
 ]);
-const box = (pin: string, control = true, width = 180): ComponentBox => ({ width, height: 160, control, pins: [{ pin, y: 0 }] });
+const box = (pin: string, width = 180): ComponentBox => ({ width, height: 160, pins: [{ pin, y: 0 }] });
 
 it("puts components on the side of their pins, in pin order and clear of the board", () => {
-  const { scene, components } = wiredLayout(board, anchors, [box("GP7"), box("GP18", false, 280), box("GP2")]);
+  const { scene, components } = wiredLayout(board, anchors, [box("GP7"), box("GP18", 280), box("GP2")]);
   expect(components.map(component => component.side)).toEqual(["left", "right", "left"]);
   expect(components[2].y + 80).toBeLessThan(components[0].y - 80);
   expect(components[0].x + 90).toBeLessThan(scene.board.x - 200);
@@ -21,14 +21,6 @@ it("puts components on the side of their pins, in pin order and clear of the boa
 
 it("keeps the board centred when there are no components", () => {
   expect(wiredLayout(board, anchors, []).scene).toMatchObject({ ...board, board: { x: 0, y: 0 } });
-});
-
-it("stacks bus components above one row of controls when compact", () => {
-  const { scene, components } = compactLayout([box("GP2"), box("GP18", false, 280), box("GP7")]);
-  expect(components[1].y).toBeLessThan(components[0].y);
-  expect(components[0].y).toBe(components[2].y);
-  expect(components[0].x + 90).toBeLessThan(components[2].x - 90);
-  expect(scene.width).toBe(388);
 });
 
 it("leads wires to another edge below the board", () => {

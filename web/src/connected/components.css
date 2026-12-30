@@ -94,14 +94,6 @@
 .component-wires .wire[data-linked="false"] {
   stroke-dasharray: 5 6;
 }
-/* On a narrow surface the components take the place of the board. */
-.board-scroll[data-compact] :is(.pico-board-svg-wrapper, .board-status),
-.board-scroll[data-compact] .component-wires {
-  visibility: hidden;
-}
-.board-scroll[data-compact] .component-pins {
-  display: none;
-}
 .connected-components canvas {
   image-rendering: pixelated;
   background: #000;
@@ -161,7 +153,7 @@
 .component strong {
   border-radius: 3px;
 }
-.board-scroll:not([data-compact]) .component-body {
+.component-body {
   cursor: move;
 }
 .connected-components-commands {

@@ -1,6 +1,6 @@
 import type { Arrangement } from "./arrangement";
 import { type Point, type Scene, type Size } from "./boardView";
-import { around, arrangedAbove, arrangedLayout, compactLayout, facingSide, wiredLayout, wirePath, wiresAbove, type Anchor, type ComponentBox, type Side } from "./wiring";
+import { around, arrangedAbove, arrangedLayout, facingSide, wiredLayout, wirePath, wiresAbove, type Anchor, type ComponentBox, type Side } from "./wiring";
 
 // Distinct on the light and the dark surface.
 const COLORS = ["#e0a100", "#2f7fe0", "#1f9d55", "#d6457f", "#8a5cd6", "#e06a1c", "#12a0a8", "#8b6b4a"];
@@ -27,7 +27,6 @@ function measureComponents(elements: readonly HTMLElement[], pins: readonly HTML
   return elements.map((element, index): ComponentBox => ({
     width: element.offsetWidth,
     height: element.offsetHeight,
-    control: element.dataset.control !== undefined,
     at: element.dataset.x === undefined ? undefined : { x: Number(element.dataset.x), y: Number(element.dataset.y) },
     pins: pins[index].map(pin => ({
       pin: pin.dataset.pin!,
@@ -45,29 +44,27 @@ export interface PlacedScene extends Scene {
   content: Point & Size;
 }
 
-/** Places the components around the board and draws their wires, or places the components alone. */
-export function placeComponents(art: HTMLElement, components: HTMLElement, board: Size, alone: false | Size, arrangement: Arrangement): PlacedScene {
-  const moves = alone ? arrangement.compact : arrangement.all;
+/** Places the components around the board and draws their wires. */
+export function placeComponents(art: HTMLElement, components: HTMLElement, board: Size, arrangement: Arrangement): PlacedScene {
+  const moves = arrangement.moves;
   const elements = Array.from(components.querySelectorAll<HTMLElement>(".component"));
   const anchors = boardAnchors(art, board);
   const pins = elements.map(element => Array.from(element.querySelectorAll<HTMLElement>("[data-pin]")));
-  pins.flat().forEach(pin => pin.toggleAttribute("data-wired", !alone && anchors.has(pin.dataset.pin!)));
+  pins.flat().forEach(pin => pin.toggleAttribute("data-wired", anchors.has(pin.dataset.pin!)));
   // The pins of a component above the board are along its lower edge, which changes its size.
   function face(index: number, side: string) {
     elements[index].dataset.side = side;
     for (const pin of pins[index]) pin.style.order = side === "above" ? String(pinOrder(anchors.get(pin.dataset.pin!))) : "";
   }
-  const arranged = !alone && elements.every(element => element.dataset.x !== undefined);
+  const arranged = elements.every(element => element.dataset.x !== undefined);
   elements.forEach((_, index) => face(index, arranged ? "above" : "right"));
   let boxes = measureComponents(elements, pins);
   const panel = arrangedLayout(boxes);
   const { scene, components: placed } =
-    alone ? (panel ?? compactLayout(boxes))
-    : panel ? arrangedAbove(board, panel, anchors, boxes)
-    : wiredLayout(board, anchors, boxes);
+    panel ? arrangedAbove(board, panel, anchors, boxes) : wiredLayout(board, anchors, boxes);
   // Anchor a partial arrangement to its first placed centre. Automatic
-  // components keep their view-specific places in the remaining layout.
-  const boardAt = !alone && arrangement.at.board;
+  // components keep their places in the remaining layout.
+  const boardAt = arrangement.at.board;
   const anchor = boxes.findIndex(box => box.at);
   const custom = !!boardAt || (!panel && anchor >= 0);
   if (custom && anchor >= 0) {
@@ -80,12 +77,12 @@ export function placeComponents(art: HTMLElement, components: HTMLElement, board
   }
   const offset = (id: string) => moves.get(id) ?? { x: 0, y: 0 };
   const boardMove = offset(BOARD);
-  if (!alone) scene.board = { x: scene.board.x + boardMove.x, y: scene.board.y + boardMove.y };
+  scene.board = { x: scene.board.x + boardMove.x, y: scene.board.y + boardMove.y };
   elements.forEach((element, index) => {
     const component = placed[index], { x, y } = offset(movedId(element));
     component.x += x;
     component.y += y;
-    if (!alone && (custom || moves.has(movedId(element)) || moves.has(BOARD))) component.side = facingSide(component, { ...scene.board, ...board });
+    if (custom || moves.has(movedId(element)) || moves.has(BOARD)) component.side = facingSide(component, { ...scene.board, ...board });
     face(index, component.side);
   });
   boxes = measureComponents(elements, pins);
@@ -99,7 +96,6 @@ export function placeComponents(art: HTMLElement, components: HTMLElement, board
     const { width, height } = boxes[index];
     element.style.left = x - width / 2 + "px";
     element.style.top = y - height / 2 + "px";
-    if (alone) return;
     boxes[index].pins.forEach((pin, i) => {
       const end = anchors.get(pin.pin);
       if (!end) return;
@@ -128,20 +124,16 @@ export function placeComponents(art: HTMLElement, components: HTMLElement, board
   });
   const drawing = components.querySelector<SVGSVGElement>(".component-wires")!;
   drawing.replaceChildren(wires);
-  {
-    const centres: Record<string,Point> = {};
-    if (alone) arrangement.compactCentres = centres;
-    else arrangement.centres = Object.assign(centres,{board:scene.board});
-    elements.forEach((element,i) => {
-      const {x,y} = placed[i];
-      centres[movedId(element)] = {x,y};
-    });
-  }
+  arrangement.centres = { board: scene.board };
+  elements.forEach((element, i) => {
+    const { x, y } = placed[i];
+    arrangement.centres[movedId(element)] = { x, y };
+  });
   if (!moves.size && !custom) return { ...scene, content: { x: 0, y: 0, width: scene.width, height: scene.height } };
-  const extent = alone ? undefined : drawing.getBBox?.();
+  const extent = drawing.getBBox?.();
   const content = around([
     ...placed.map((component, index) => ({ x: component.x, y: component.y, width: boxes[index].width, height: boxes[index].height })),
-    ...(alone ? [] : [{ ...scene.board, ...board }]),
+    { ...scene.board, ...board },
     ...(extent?.width ? [{ x: extent.x + extent.width / 2, y: extent.y + extent.height / 2, width: extent.width, height: extent.height }] : []),
   ]);
   // The origin stays where it is, so that nothing jumps while the user moves a thing.
