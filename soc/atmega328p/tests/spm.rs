@@ -183,3 +183,41 @@ fn refetch_programmed_word_and_preserve_zero_bits() {
     steps(&mut s, 1);
     assert_eq!(s.cpu.r[16], 5);
 }
+
+#[test]
+fn boot_reset_and_vectors() {
+    for high in [0xd8, 0xda, 0xdc, 0xde, 0xdf] {
+        let mut s = System::new();
+        s.flash_controller.fuses.high = high;
+        let boot = s.flash_controller.boot_start();
+        let reset = if high & 1 == 0 { boot } else { 0 };
+        s.external_reset();
+        assert_eq!(s.cpu.pc, reset);
+        s.wdt_system_reset();
+        assert_eq!(s.cpu.pc, reset);
+    }
+    for delay in [0, 3, 4] {
+        let mut code = vec![0xbf05];
+        code.resize(delay + 1, 0);
+        code.extend([0xbf15, 0, OUT, 0]);
+        let mut s = program(&code, 1, 0);
+        s.cpu.r[17] = 2;
+        steps(&mut s, delay + 2);
+        s.cpu.r[16] = 128;
+        s.cpu.sreg = 128;
+        steps(&mut s, 2);
+        assert_eq!(s.cpu.pc, if delay < 4 { BOOT + 50 } else { 50 });
+    }
+}
+#[test]
+fn ivce_masks_pending_irq() {
+    let mut s = program(&[OUT, 0xbf15, 0xbf25, 0], 128, 0);
+    s.cpu.r[17] = 1;
+    s.cpu.r[18] = 2;
+    steps(&mut s, 1);
+    s.cpu.sreg = 128;
+    steps(&mut s, 2);
+    assert_eq!(s.cpu.pc, BOOT + 3);
+    steps(&mut s, 1);
+    assert_eq!(s.cpu.pc, BOOT + 50);
+}

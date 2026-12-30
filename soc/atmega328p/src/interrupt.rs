@@ -1,6 +1,6 @@
 //! AVR interrupt controller for ATmega328P.
 //!
-//! Fixed vector table at flash address 0x0000. Each vector is 2 words (JMP).
+//! The system adds the IVSEL base after entry. Each vector is 2 words (JMP).
 //! SREG.I is the global interrupt enable. No nesting (SREG.I auto-cleared on entry).
 //!
 //! Interrupt entry: push PC (2 bytes), clear SREG.I, jump to vector address.

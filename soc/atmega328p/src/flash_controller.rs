@@ -36,6 +36,8 @@ impl Default for Fuses {
 pub struct AvrFlashController {
     pub fuses: Fuses,
     command: u8,
+    mcucr: u8,
+    iv_deadline: u64,
     deadline: u64,
     buffer: [u8; 128],
     loaded: u64,
@@ -47,6 +49,8 @@ impl Default for AvrFlashController {
         Self {
             fuses: Fuses::default(),
             command: 0,
+            mcucr: 0,
+            iv_deadline: 0,
             deadline: u64::MAX,
             buffer: [255; 128],
             loaded: 0,
@@ -56,6 +60,54 @@ impl Default for AvrFlashController {
     }
 }
 impl AvrFlashController {
+    pub fn reset_pc(&self) -> u32 {
+        if self.fuses.high & 1 == 0 {
+            self.boot_start()
+        } else {
+            0
+        }
+    }
+    pub fn reset(&mut self) {
+        // §27.8.11: assume adequate supply to finish an in-flight operation.
+        self.clear_buffer();
+        self.iv_deadline = 0;
+        self.mcucr = 0;
+        self.command &= 63;
+        if self.pending.is_none() {
+            self.command = 0;
+            self.deadline = u64::MAX;
+            self.rww_blocked = false;
+        }
+    }
+    // §12: the second write may finish on the fourth clock.
+    pub fn mcucr(&self, now: u64) -> u8 {
+        self.mcucr | u8::from(now < self.iv_deadline)
+    }
+    pub fn write_mcucr(&mut self, value: u8, now: u64) -> bool {
+        self.mcucr = (self.mcucr & 2) | (value & 0x70);
+        if value & 1 != 0 {
+            self.iv_deadline = now.saturating_add(4);
+        } else if self.iv_deadline != 0 && now <= self.iv_deadline {
+            self.mcucr = value & 0x72;
+            self.iv_deadline = 0;
+            return true;
+        }
+        false
+    }
+    pub fn vector_base(&self) -> u32 {
+        if self.mcucr & 2 != 0 {
+            self.boot_start()
+        } else {
+            0
+        }
+    }
+    pub fn irq_masked(&self, pc: u32, now: u64) -> bool {
+        if now < self.iv_deadline {
+            return true;
+        }
+        let boot = pc >= self.boot_start();
+        boot != (self.mcucr & 2 != 0) && self.fuses.lock & if boot { 32 } else { 8 } == 0
+    }
     // Table 27-13 uses word addresses.
     pub fn boot_start(&self) -> u32 {
         0x4000 - (0x800 >> ((self.fuses.high >> 1) & 3))
@@ -122,6 +174,9 @@ impl AvrFlashController {
     }
     pub fn next_event_in(&self, now: u64) -> u64 {
         if self.rww_blocked || self.stalled() {
+            return 0;
+        }
+        if now < self.iv_deadline {
             return 0;
         }
         self.deadline.saturating_sub(now)

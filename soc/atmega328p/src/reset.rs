@@ -26,7 +26,8 @@ impl Atmega328pSystem {
     #[inline(never)]
     pub(crate) fn reset_with_cause(&mut self, cause: AvrResetCause) {
         debug_assert_eq!(self.periph_lag, 0);
-        self.cpu.pc = 0;
+        self.flash_controller.reset();
+        self.cpu.pc = self.flash_controller.reset_pc();
         self.cpu.sreg = 0;
         self.cpu.sp = 0x08ff;
         self.cpu.wdr_pending = false;

@@ -1676,3 +1676,16 @@ fn millis_compute_timer1_has_hardware_correct_ctc_count() {
     let timer1 = sys.read_memory_u64(0x0205, MemWidth::U8).unwrap();
     assert!((124..=126).contains(&timer1), "Timer1 count: {timer1}");
 }
+
+#[test]
+fn bootloader_programs_application() {
+    let image = mimop_testkit::firmware::build_avr_asm(MANIFEST_DIR, "spm_boot");
+    let mut s = Atmega328pSystem::new();
+    s.flash_controller.fuses.high = 0xde;
+    s.load_elf(require_elf!(image)).unwrap();
+    assert_eq!(s.cpu.pc, 0x3f00);
+    s.run_until(mimop_core::time::Tick(145000));
+    assert!(!s.is_halted(), "{:?}", s.halt_reason());
+    assert_eq!((s.cpu.pc, s.cpu.r[20]), (1, 0x42));
+    assert_eq!(&s.flash[..5], &[0x42, 0xe4, 255, 207, 255]);
+}

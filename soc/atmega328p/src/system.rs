@@ -1232,12 +1232,17 @@ impl Atmega328pSystem {
             best_vec = 25;
             best_source = 15;
         }
-        if best_vec == u32::MAX {
+        if best_vec == u32::MAX
+            || self
+                .flash_controller
+                .irq_masked(self.cpu.pc, self.current_tick.0)
+        {
             return;
         }
 
         match interrupt::enter_interrupt(&mut self.cpu, &mut self.bus, &AvrBusCtx, best_vec) {
             Ok(cycles) => {
+                self.cpu.pc += self.flash_controller.vector_base();
                 match best_source {
                     0 => self.timer0.clear_irq(best_timer_irq.unwrap()),
                     1 => self.timer1.clear_irq(best_timer_irq.unwrap()),
@@ -1365,6 +1370,7 @@ impl Atmega328pSystem {
                 self.adc.aden(),
                 self.adc.selected_channel_mv(),
             ),
+            0x55 => Some(self.flash_controller.mcucr(self.current_tick.0)),
             0x57 => Some(self.flash_controller.csr()),
             0x3f..=0x42 => self.eeprom.io_read_raw(addr),
             0x3b..=0x3d | 0x68..=0x69 | 0x6b..=0x6d => self.extint.io_read_raw(addr),
@@ -1428,6 +1434,8 @@ impl Atmega328pSystem {
                 self.ac.io_read_raw(addr, acme, aden, channel_mv).unwrap(),
             );
         }
+        self.bus
+            .io_write(0x55, self.flash_controller.mcucr(self.current_tick.0));
         self.bus.io_write(0x57, self.flash_controller.csr());
         mirror!(self.eeprom, io_read_raw, [0x3f, 0x40, 0x41, 0x42]);
         mirror!(
@@ -1598,6 +1606,13 @@ impl Atmega328pSystem {
             }
         }
 
+        if self.bus.is_io_dirty(0x55)
+            && self
+                .flash_controller
+                .write_mcucr(io[0x35], self.current_tick.0)
+        {
+            self.irq_inhibit = true;
+        }
         // §§8.6, 27.8.8: the two programming interfaces exclude each other.
         if self.bus.is_io_dirty(0x57) && !self.eeprom.is_busy() {
             self.flash_controller.arm(io[0x37], self.current_tick.0);
@@ -1725,7 +1740,7 @@ impl Atmega328pSystem {
             loaded_bytes += file_size;
         }
 
-        self.cpu.pc = 0;
+        self.cpu.pc = self.flash_controller.reset_pc();
 
         Ok((loaded_segments, loaded_bytes))
     }
