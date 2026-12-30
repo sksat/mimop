@@ -85,12 +85,10 @@ summary { cursor: pointer; }
 }
 .workbench-sidebar .pico-board-svg svg { max-height: var(--art-height); }
 .welcome + .board-scroll .pico-board-container { --art-height: 100cqh; }
-.connect, .ethernet, .notices { position: absolute; z-index: 1; }
+.connect, .notices { position: absolute; z-index: 1; }
 .connect { left: 10px; bottom: 8px; }
-.ethernet:not(:empty) { top: 12px; right: 12px; max-width: 90%; max-height: 70%; overflow: auto; padding: 10px; background: var(--panel); border-radius: var(--r); box-shadow: var(--thing-shadow); }
 .board-surface[data-linked=true] { --notice-height: 80px; padding-top: var(--notice-height); }
 .board-surface[data-linked=true] .notices { max-height: calc(var(--notice-height) - 8px); }
-.board-surface[data-linked=true] .ethernet:not(:empty) { top: var(--notice-height); }
 .notices { top: 8px; inset-inline: 8px; z-index: 2; max-height: 45%; overflow: auto; }
 .dock { display: flex; flex-direction: column; min-height: 0; }
 .dock nav { display: flex; gap: 2px; border-bottom: 1px solid var(--line-strong); }

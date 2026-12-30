@@ -26,10 +26,10 @@ export function constrain(v: View, width: number, height: number, artWidth: numb
 
 // 100% uses a stable drawing size. CSS still sizes the untransformed SVG to
 // lay out the footer, so cancel its responsive scale when applying the view.
-export function fitDrawing(surfaceWidth: number, unit: number, width: number, height: number, font: number, tag: number) {
+export function fitDrawing(surfaceWidth: number, unit: number, width: number, height: number, font: number, tag: number, fitConnector = false) {
   const nominal = Math.min(2, 640 / height, 600 / width);
   const available = Math.min(unit, surfaceWidth / (width + 8.5 * tag));
-  const readable = font ? 10 / font : 0;
+  const readable = font && !fitConnector ? 10 / font : 0;
   const fit = Math.max(0.5, Math.min(4, Math.max(available, readable) / nominal));
   return { width: width * nominal, height: height * nominal, correction: nominal / unit, fit };
 }

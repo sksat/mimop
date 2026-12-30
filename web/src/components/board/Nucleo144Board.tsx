@@ -1,13 +1,14 @@
 import type { CSSProperties } from "react";
 import type { GpioSnapshot } from "../../worker/protocol";
 import { LedStatus } from "./BoardParts";
-import { Nucleo144Art } from "./Nucleo144Art";
+import { Nucleo144Art, type JackProps } from "./Nucleo144Art";
 import { Header, Silk } from "./nucleoArt";
 import { NucleoFrame, NucleoPinNames } from "./NucleoPinout";
 import { connectors, MB1364 } from "./nucleo144";
 import type { BoardInputProps } from "./pinInput";
 
 interface Props {
+  jack?: JackProps;
   id?: keyof typeof MB1364;
   ledMask?: number;
   gpio?: GpioSnapshot;
@@ -31,17 +32,17 @@ const PITCH = 2.54 * SCALE;
 const NAME_WIDTH = 89;
 const GAP = 11;
 
-export function Nucleo144Board({ id = "nucleo-h743zi2", ledMask = 0, gpio, input }: Props) {
+export function Nucleo144Board({ jack, id = "nucleo-h743zi2", ledMask = 0, gpio, input }: Props) {
   const board = MB1364[id];
   const on = (i: number) => Boolean(ledMask & (1 << i));
   return (
     <NucleoFrame id={id} boardName={board.boardName} views={["Zio", "morpho"]} input={input}
       leds={board.leds.map(({ label, color }, i) => <LedStatus key={label} label={label} on={on(i)} color={light[color]} />)}>
       {(view) => (
-        <svg viewBox={view === "morpho" ? "-70 0 700 1098" : "-12 0 584 1098"} className="nucleo-144"
+        <svg viewBox={view === "morpho" ? "-70 0 700 1190" : "-12 0 584 1190"} className="nucleo-144"
           style={{ "--pcb": "#f2f5fa", "--silk": "#1d3f86" } as CSSProperties} role="group" aria-label={`${board.boardName} board`}>
           <g transform={`translate(${LEFT} ${TOP}) scale(${SCALE})`}>
-            <Nucleo144Art {...board} on={on} />
+            <Nucleo144Art jack={jack} {...board} on={on} />
             {morphoHeaders.map(([name, x, y]) => <Header key={name} x={x} y={y} cols={2} rows={connectors[name].length / 2} kind="pads" />)}
             {zioHeaders.map(([name, x, y]) => <Header key={name} x={x} y={y} cols={2} rows={connectors[name].length / 2} kind="female" />)}
             {morphoHeaders.map(([name, x, y]) => <Silk className="pin-silk" key={name} x={x + 1.27} y={y - 1.7}>{name}</Silk>)}

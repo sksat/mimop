@@ -1,9 +1,9 @@
-import { memo, useState } from "react";
+import { memo } from "react";
 import type { FrameLog } from "../ethernet/frames";
 import { pcap } from "../ethernet/pcap";
 import { mac, summary } from "../ethernet/summary";
 
-interface Props {
+export interface EthernetProps {
   board: string;
   plugged: boolean;
   pending: boolean;
@@ -13,7 +13,7 @@ interface Props {
   onClear: () => void;
 }
 
-const FrameTable = memo(function FrameTable({ capture }: Pick<Props, "capture">) {
+const FrameTable = memo(function FrameTable({ capture }: Pick<EthernetProps, "capture">) {
   const { recent, count, dropped } = capture;
   return <div className="ethernet-scroll" tabIndex={0} role="region" aria-label="Recent Ethernet frames">
     <table>
@@ -29,8 +29,7 @@ const FrameTable = memo(function FrameTable({ capture }: Pick<Props, "capture">)
   </div>;
 });
 
-export function EthernetPanel({ board, plugged, pending, disabledReason, capture, onCable, onClear }: Props) {
-  const [open, setOpen] = useState(false);
+export function EthernetPanel({ board, plugged, pending, disabledReason, capture, onCable, onClear }: EthernetProps) {
   const download = () => {
     const url = URL.createObjectURL(new Blob([pcap(capture.frames())], { type: "application/vnd.tcpdump.pcap" }));
     const a = document.createElement("a");
@@ -39,8 +38,8 @@ export function EthernetPanel({ board, plugged, pending, disabledReason, capture
     a.click();
     setTimeout(() => URL.revokeObjectURL(url), 0);
   };
-  return <details className="boot-mmio-settings" aria-label="Ethernet" onToggle={e => setOpen(e.currentTarget.open)}>
-    <summary>Ethernet</summary>
+  return <>
+    <header>Ethernet</header>
     <div className="boot-mmio-body">
       <div className="bus-device-row">
         <span role="status">Cable {plugged ? "plugged in" : "unplugged"}</span>
@@ -51,11 +50,11 @@ export function EthernetPanel({ board, plugged, pending, disabledReason, capture
       {disabledReason && <p className="boot-hint">{disabledReason}</p>}
       <p className="boot-hint">The PHY needs 100 ms of virtual time to bring up the link.</p>
       <p>{capture.count} frames · {capture.dropped} dropped{capture.count > 200 && " · showing last 200"}</p>
-      {open && <FrameTable capture={capture} />}
+      <FrameTable capture={capture} />
       <div className="ethernet-actions">
         <button className="btn" type="button" disabled={!capture.count} onClick={download}>Download .pcap</button>
         <button className="btn" type="button" onClick={onClear}>Clear</button>
       </div>
     </div>
-  </details>;
+  </>;
 }

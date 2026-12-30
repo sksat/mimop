@@ -1,3 +1,4 @@
+import { BoardArea } from "../workbench/BoardArea";
 import { fireEvent, render, screen } from "@testing-library/react";
 import { expect, it, vi } from "vitest";
 import { EthernetPanel } from "./EthernetPanel";
@@ -7,7 +8,6 @@ const props = { board: "nucleo-h743zi2", plugged: false, pending: false, onCable
 
 it("waits for the applied cable and explains locks", () => {
   const { rerender } = render(<EthernetPanel {...props} />);
-  fireEvent.click(screen.getByText("Ethernet"));
   const cable = screen.getByRole("button", { name: "Plug in cable" });
   cable.focus();
   fireEvent.click(cable);
@@ -28,7 +28,6 @@ it("waits for the applied cable and explains locks", () => {
 
 it("shows virtual time, direction and dropped count", async () => {
   const { rerender } = render(<EthernetPanel {...props} />);
-  fireEvent.click(screen.getByText("Ethernet"));
   await screen.findByRole("table");
   for (const label of [/0.123456/, /to board/, /3 dropped/, /Download .pcap/]) expect(screen.getByText(label)).toBeVisible();
   const clear = screen.getByText("Clear");
@@ -40,10 +39,8 @@ it("shows virtual time, direction and dropped count", async () => {
   expect(clear).toHaveFocus();
 });
 
-it("mounts newest first with stable rows and MAC addresses only while open", async () => {
+it("mounts newest first with stable rows and MAC addresses while updating", async () => {
   const { rerender } = render(<EthernetPanel {...props} />);
-  expect(screen.queryByRole("table", { hidden: true })).toBeNull();
-  fireEvent.click(screen.getByText("Ethernet"));
   await screen.findByRole("table");
   const old = screen.getAllByRole("row")[1];
   const data = Uint8Array.of(255,255,255,255,255,255,2,0,0,0,10,254,8,6);
@@ -55,6 +52,39 @@ it("mounts newest first with stable rows and MAC addresses only while open", asy
   expect(Array.from(rows[2].children, c => c.textContent)).toEqual(
     ["0.200000", "from board", "02:00:00:00:0a:fe", "broadcast", "14", "ARP"]);
   expect(Array.from(rows[1].children, c => c.textContent).slice(2, 4)).toEqual(["—", "—"]);
-  fireEvent.click(screen.getByText("Ethernet"));
-  await vi.waitFor(() => expect(screen.queryByRole("table", { hidden: true })).toBeNull());
+});
+
+it.each(["nucleo-h743zi2", "nucleo-h753zi"] as const)("opens Ethernet only from the jack on %s", board => {
+  const area = { specs: [], devices: [], gpio: undefined, ledOn: false, ledRgb: undefined };
+  const view = (linkMbps: number, plugged = true, count = 201) =>
+    <BoardArea {...area} board={board} ethernet={{ ...props, plugged, linkMbps, capture: { ...props.capture, count, dropped: count ? 3 : 0 } }} />;
+  const { rerender } = render(view(0, false));
+  const jack = screen.getByRole("button", { name: "Ethernet connector, link down" });
+  expect(jack.querySelector(".ethernet-plug")).toBeNull();
+  for (const key of ["Enter", " ", "click"]) {
+    if (key === "click") fireEvent.click(jack);
+    else fireEvent.keyDown(jack, { key });
+    expect(screen.getByRole("dialog", { name: "Ethernet" })).toHaveFocus();
+    expect(screen.getByText("Plug in cable")).toBeVisible();
+    if (key === "click") fireEvent.click(document.body);
+    else fireEvent.keyDown(document, { key: "Escape" });
+    expect(screen.queryByRole("table")).toBeNull();
+    expect(jack).toHaveFocus();
+  }
+  rerender(view(0));
+  expect(jack.querySelector(".ethernet-plug")).toBeInTheDocument();
+  const lights = () => Array.from(jack.querySelectorAll("[data-lit]"), el => el.getAttribute("data-lit"));
+  expect(lights()).toEqual(["false", "false"]);
+  rerender(view(10));
+  expect(lights()).toEqual(["true", "false"]);
+  rerender(view(100));
+  expect(lights()).toEqual(["true", "true"]);
+  expect(jack).toHaveAccessibleName("Ethernet connector, link up at 100 Mbps");
+  expect(jack.querySelector(".ethernet-activity")).toBeNull();
+  rerender(view(100, true, 202));
+  expect(jack.querySelector(".ethernet-activity")).toBeInTheDocument();
+  rerender(view(100, true, 0));
+  expect(jack.querySelector(".ethernet-activity")).toBeNull();
+  rerender(<BoardArea {...area} board="pico" />);
+  expect(screen.queryByRole("button", { name: /Ethernet/ })).toBeNull();
 });

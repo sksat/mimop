@@ -13,6 +13,10 @@ All crates in the workspace share one version and are released together.
 
 ### Added
 
+- Select the RJ45 connector on the Nucleo-H743ZI2 or H753ZI in the browser
+  to connect a cable and inspect or save frames. Its LEDs show link speed
+  and activity.
+
 - Pins, analog inputs and buttons in the browser respond before firmware is
   loaded. Loading firmware keeps the levels and voltages set before it.
 - Open browser samples with their wiring, view an ST7789 and operate GPIO

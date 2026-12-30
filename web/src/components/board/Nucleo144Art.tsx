@@ -1,3 +1,4 @@
+import { useLayoutEffect, useRef } from "react";
 import { Chips, EsdMark, Header, Hole, Jumper, Led, NucleoMark, Qfp, Silk, Soic, TactButton, Usb, type Chip } from "./nucleoArt";
 
 // UM2407 Rev 6 Figures 4 and 6, in millimetres on the 70 x 133.34 mm board.
@@ -15,7 +16,15 @@ const CHIPS: Chip[] = [
 
 const light = { green: "#74ef73", yellow: "#ffdd44", red: "#ff605b" };
 
+export interface JackProps {
+  plugged: boolean;
+  mbps: number;
+  frames: number;
+  open: (anchor: SVGGElement) => void;
+}
+
 export interface Nucleo144ArtProps {
+  jack?: JackProps;
   mcuName: string;
   coreName: string;
   boardName: string;
@@ -23,7 +32,7 @@ export interface Nucleo144ArtProps {
   on: (index: number) => boolean;
 }
 
-export function Nucleo144Art({ mcuName, coreName, boardName, leds, on }: Nucleo144ArtProps) {
+export function Nucleo144Art({ jack, mcuName, coreName, boardName, leds, on }: Nucleo144ArtProps) {
   return (
     <>
       <rect width="70" height="133.34" rx="2" fill="var(--pcb)" stroke="#aab6c4" strokeWidth="0.3" />
@@ -99,18 +108,49 @@ export function Nucleo144Art({ mcuName, coreName, boardName, leds, on }: Nucleo1
       <Soic x={21} y={121.8} w={2.6} h={2.6} leads={4} /><Soic x={28.6} y={122.6} w={2} h={2.4} leads={3} />
       <Usb x={21} top={128.9} w={7.8} h={6} up={false} /><Silk x={21} y={127.6} size={1.3}>USER USB</Silk>
       <Led x={28.2} y={130.4} on={false} color={light.red} /><Led x={32.4} y={130.4} on={false} color={light.green} />
-      <Rj45 />
+      <Rj45 jack={jack} />
     </>
   );
 }
 
-function Rj45() {
+function Rj45({ jack }: { jack?: JackProps }) {
+  const mbps = jack?.mbps ?? 0;
+  const frames = jack?.frames ?? 0;
+  const previous = useRef(frames);
+  const traffic = useRef<SVGRectElement>(null);
+  useLayoutEffect(() => {
+    const light = traffic.current?.classList;
+    if (!mbps || frames < previous.current) light?.remove("ethernet-activity");
+    else if (frames > previous.current) light?.add("ethernet-activity");
+    previous.current = frames;
+  }, [frames, mbps]);
+  const label = "Ethernet connector, " + (mbps ? `link up at ${mbps} Mbps` : "link down");
   return (
-    <g>
+    <g data-jack="" className={jack && "board-switch"} role={jack && "button"}
+      aria-disabled={jack ? false : undefined} aria-label={jack && label} tabIndex={jack && 0}
+      onClick={event => jack?.open(event.currentTarget)}
+      onKeyDown={event => {
+        if (!jack || (event.key !== "Enter" && event.key !== " ")) return;
+        event.preventDefault();
+        if (!event.repeat) jack.open(event.currentTarget);
+      }}>
+      {jack && <title>{label}</title>}
       <rect x={36.4} y={122} width={16.2} height={16.4} rx="0.4" fill="#c9c7be" stroke="#8d8b83" strokeWidth="0.3" />
       <path d="M38.4 123.6V136.8M50.6 123.6V136.8" stroke="#a5a399" strokeWidth="0.4" />
       <path d="M41.4 138.4V134.2H42.8V132.8H46.2V134.2H47.6V138.4Z" fill="#2a2b2d" />
       <path d="M42.6 137.8V135.4M44 137.8V135.4M45.4 137.8V135.4M46.6 137.8V135.4" stroke="#c9a04a" strokeWidth="0.35" />
+      {/* UM2407 Rev 6 Fig. 15, LAN8742A §3.8.1: LED1 link/activity, LED2 100 Mbps. */}
+      <rect x="37" y="136" width="3" height="2" rx=".3" data-lit={!!mbps}
+        ref={traffic} onAnimationEnd={event => event.currentTarget.classList.remove("ethernet-activity")}
+        fill={mbps ? light.green : "#304738"} />
+      <rect x="49" y="136" width="3" height="2" rx=".3" data-lit={mbps === 100}
+        fill={mbps === 100 ? light.yellow : "#514932"} />
+      {jack?.plugged && <g className="ethernet-plug">
+        <path d="M44.5 142 Q44.5 148 51 148" fill="none" stroke="#2564ad" strokeWidth="4" strokeLinecap="round" />
+        <rect x="40.5" y="135" width="8" height="7" rx=".6" fill="#b5dbed" stroke="#53738b" strokeWidth=".3" />
+        <path d="M41 139h7l-.8 5h-5.4Z" fill="#2564ad" />
+        <path d="M42 140h5m-5 1h5m-5 1h5" stroke="#84bbec" strokeWidth=".4" />
+      </g>}
       <Silk x={44.5} y={121.4} size={1.3}>ETHERNET</Silk>
     </g>
   );

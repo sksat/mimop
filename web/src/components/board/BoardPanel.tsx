@@ -10,8 +10,10 @@ export function BoardPanel({ target, label, close, children }: {
     function position() {
       const box = (target.querySelector("rect") ?? target).getBoundingClientRect();
       const left = box.right + 10 + el.offsetWidth <= innerWidth ? box.right + 10 : box.left - el.offsetWidth - 10;
+      const above = box.top - el.offsetHeight - 10;
+      const top = left < 8 && above >= 8 ? above : box.top;
       el.style.setProperty("--pin-x", Math.max(8, Math.min(left, innerWidth - el.offsetWidth - 8)) + "px");
-      el.style.setProperty("--pin-y", Math.max(8, Math.min(box.top, innerHeight - el.offsetHeight - 8)) + "px");
+      el.style.setProperty("--pin-y", Math.max(8, Math.min(top, innerHeight - el.offsetHeight - 8)) + "px");
     }
     let frame = 0;
     function follow() {
@@ -24,9 +26,12 @@ export function BoardPanel({ target, label, close, children }: {
       close();
       target.focus({ preventScroll: true });
     }
+    const activeTriggers = target.hasAttribute("data-gpio")
+      ? '[data-gpio][role="button"], .board-zoom, [data-jack]'
+      : '[data-gpio][role="button"]';
     function outside(event: MouseEvent) {
       const node = event.target as Element;
-      if (!el.contains(node) && !node.closest?.("[data-gpio], .board-zoom")) dismiss();
+      if (!el.contains(node) && !target.contains(node) && !node.closest?.(activeTriggers)) dismiss();
     }
     function escape(event: KeyboardEvent) {
       if (event.key === "Escape") dismiss();

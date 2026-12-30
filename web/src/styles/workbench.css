@@ -481,3 +481,14 @@ body {
   transform: translateY(6%) scale(.88);
 }
 .pico-board-svg svg { overflow: visible; }
+
+@keyframes ethernet-traffic {
+  0%, 45% { fill: #304738; }
+}
+.ethernet-activity { animation: ethernet-traffic 180ms; }
+@media (prefers-reduced-motion: reduce) {
+  @keyframes ethernet-color {
+    from, to { fill: #22c7a2; }
+  }
+  .ethernet-activity { animation: ethernet-color 400ms; }
+}

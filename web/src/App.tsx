@@ -7,7 +7,6 @@ import { ThemePicker } from "./components/ThemePicker";
 import { Timeline } from "./workbench/Timeline";
 import { Dock, type View } from "./workbench/Dock";
 import { Welcome } from "./workbench/Welcome";
-import { EthernetPanel } from "./components/EthernetPanel";
 import { RecordedInputs } from "./components/RecordedInputs";
 import { ScenarioPanel } from "./components/scenario/ScenarioPanel";
 import { BusDevices } from "./components/BusDevices";
@@ -352,12 +351,6 @@ function Workbench({
           <div id="connections" className="popup" popover="auto">
             <BusDevices board={board} {...settingsControls} {...busDevices} specs={bootConfig.devices} onChange={setBusDevices} />
           </div>
-          <div className="ethernet">
-            {ethernet && <EthernetPanel board={board} capture={capture} onClear={clearCapture}
-              plugged={plugged} pending={pendingEthernet}
-              disabledReason={scenarioBusy ? "Cable locked while a scenario runs" : !inputEnabled ? "Wait for the emulator to load" : undefined}
-              onCable={plugged => sendBoardInput({ kind: "ethernet", plugged })} />}
-          </div>
           {showWelcome && <Welcome initializing={initializing} failed={samplesError} samples={samples} busy={loadBusy}
             start={sample => {
               onChooseSample();
@@ -372,6 +365,13 @@ function Workbench({
           />}
           <BoardViewport views={boardViews} board={board} inactive={showWelcome}>
             <BoardArea
+              key={board}
+              ethernet={ethernet ? {
+                board, capture, plugged, pending: pendingEthernet, linkMbps: emu.linkMbps,
+                disabledReason: scenarioBusy ? "Cable locked while a scenario runs" : !inputEnabled ? "Wait for the emulator to load" : undefined,
+                onClear: clearCapture,
+                onCable: plugged => sendBoardInput({ kind: "ethernet", plugged }),
+              } : undefined}
               board={board}
               input={boardInput}
               specs={emu.bootConfig.devices}

@@ -60,7 +60,7 @@ export function BoardViewport({ board, inactive, children, views }: { views: Map
       const fonts = labels.map(el => Number(el.getAttribute("font-size"))).sort((a, b) => a - b);
       const tag = Number(labels[0]?.parentElement?.querySelector("rect")?.getAttribute("height") ?? 0);
       const drawing = fitDrawing(width, unit, vb?.width ?? art.offsetWidth, vb?.height ?? art.offsetHeight,
-        fonts[Math.floor(fonts.length / 2)], tag);
+        fonts[Math.floor(fonts.length / 2)], tag, svg.matches(".nucleo-144"));
       artWidth = drawing.width;
       artHeight = drawing.height;
       correction = drawing.correction;

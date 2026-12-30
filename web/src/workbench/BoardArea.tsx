@@ -1,3 +1,6 @@
+import { BoardPanel } from "../components/board/BoardPanel";
+import { EthernetPanel, type EthernetProps } from "../components/EthernetPanel";
+import type { JackProps } from "../components/board/Nucleo144Art";
 import { NrfDk, XiaoNrf } from "../components/board/Nrf52840";
 import { useCallback, useState } from "react";
 import { PinPanel, type Selection } from "../components/board/PinPanel";
@@ -16,6 +19,7 @@ import { ArduinoUnoBoard } from "../components/board/ArduinoUno";
 import type { GpioSnapshot, LedRgb } from "../worker/protocol";
 
 interface BoardArtProps {
+  jack?: JackProps;
   board: Board;
   ledOn: boolean | undefined;
   ledMask?: number;
@@ -24,7 +28,7 @@ interface BoardArtProps {
   input?: BoardInputProps;
 }
 
-function BoardArt({ board, ledOn, ledRgb, ledMask, gpio, input }: BoardArtProps) {
+function BoardArt({ jack, board, ledOn, ledRgb, ledMask, gpio, input }: BoardArtProps) {
   switch (board) {
     case "pico":
       return <PicoBoard ledOn={ledOn} gpio={gpio} input={input} />;
@@ -36,7 +40,7 @@ function BoardArt({ board, ledOn, ledRgb, ledMask, gpio, input }: BoardArtProps)
       return <ArduinoUnoBoard ledOn={ledOn} gpio={gpio} input={input} />;
     case "nucleo-h743zi2":
     case "nucleo-h753zi":
-      return <Nucleo144Board id={board} ledMask={ledMask} gpio={gpio} input={input} />;
+      return <Nucleo144Board jack={jack} id={board} ledMask={ledMask} gpio={gpio} input={input} />;
     case "blue-pill":
       return <BluePillBoard ledOn={ledOn} gpio={gpio} input={input} />;
     case "nucleo-f411re":
@@ -60,23 +64,33 @@ function BoardArt({ board, ledOn, ledRgb, ledMask, gpio, input }: BoardArtProps)
   }
 }
 
-interface BoardAreaProps extends BoardArtProps {
+interface BoardAreaProps extends Omit<BoardArtProps, "jack"> {
+  ethernet?: EthernetProps & { linkMbps: number };
   specs: Parameters<typeof devicePins>[0];
   devices: Parameters<typeof devicePins>[1];
 }
 
 export function BoardArea({
-  board, input, specs, devices,
+  board, input, specs, devices, ethernet,
   ledOn, ledRgb, ledMask, gpio,
 }: BoardAreaProps) {
-  const [selection, setSelection] = useState<Selection>();
+  const [selection, setSelection] = useState<Selection | { anchor: SVGGElement }>();
   const close = useCallback(() => setSelection(undefined), []);
   return (
     <div className="workbench-sidebar">
       <DevicePins.Provider value={devicePins(specs, devices, board)}>
         <BoardArt board={board} ledOn={ledOn} ledRgb={ledRgb} ledMask={ledMask} gpio={gpio}
+          jack={ethernet && {
+            plugged: ethernet.plugged, mbps: ethernet.linkMbps,
+            frames: ethernet.capture.count + ethernet.capture.dropped,
+            open: anchor => setSelection({ anchor }),
+          }}
           input={input && { ...input, onOpen: (pin, label, anchor) => setSelection({ pin, label, anchor }) }} />
-        {selection && input?.enabled && <PinPanel key={selection.pin} selection={selection} board={board}
+        {selection && !("pin" in selection) && ethernet &&
+          <BoardPanel target={selection.anchor} label="Ethernet" close={close}>
+            <EthernetPanel {...ethernet} />
+          </BoardPanel>}
+        {selection && "pin" in selection && input?.enabled && <PinPanel key={selection.pin} selection={selection} board={board}
           input={input} gpio={gpio} close={close} specs={specs} devices={devices} />}
       </DevicePins.Provider>
     </div>

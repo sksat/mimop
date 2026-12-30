@@ -200,8 +200,8 @@ entirely in the page: the firmware you open is not uploaded anywhere.
 - **Board.** LEDs light up on the drawing. Click a button or a pin to change its
   level, and set the voltage of an ADC input with a slider.
 - **Devices.** Connect an SPI flash or an I2C EEPROM to the STM32 boards. On the
-  Nucleo-H743ZI2 and H753ZI you can also plug in Ethernet and save the frames as
-  a pcap file.
+  Nucleo-H743ZI2 and H753ZI, select the RJ45 connector to plug in the Ethernet
+  cable, view frames and save a pcap file.
 - **Scenarios.** Write timed inputs and checks in TypeScript, or turn the inputs
   you made by hand into a scenario. The CLI runs the same file.
 - **Sharing.** A link can carry the board, the firmware, the scenario and the
