@@ -24,6 +24,7 @@ pub fn usb_state_json(host: &dyn mimop_core::usb::UsbHost) -> String {
 }
 
 use mimop_components::component::{ComponentSpec, attach_components};
+#[cfg(doc)]
 use mimop_core::board_io::BoardSignals;
 use mimop_core::bus_component::MAX_BUS_COMPONENTS;
 use mimop_core::defmt_bridge::DefmtDecoder;
@@ -45,9 +46,14 @@ use mimop_xiao_nrf52840::Xiao;
 use mimop_xiao_rp2040::XiaoRp2040System;
 use mimop_xiao_rp2350::XiaoRp2350System;
 
-/// Board fingerprint accessors are inherent methods; the bridge needs them
-/// through `dyn WebBoard`.
-pub trait WebFirmwareFingerprint {
+/// Operations shared by type-erased native and web sessions.
+pub trait WebBoard: BoardSystem + BoardInput + SaveState {
+    fn fingerprint(&mut self, bytes: &[u8]) {
+        self.set_web_fingerprint(Some(firmware_fingerprint(bytes)))
+    }
+    fn web_boot_rom(&self) -> Option<WebBootRom> {
+        None
+    }
     fn rp2350(&self) -> Option<&mimop_rp2350::system::Rp2350System> {
         None
     }
@@ -68,12 +74,26 @@ pub trait WebFirmwareFingerprint {
     }
 }
 macro_rules! targets {
- ($route:ident) => {
-fn attach_spi(&mut self,target:Box<dyn mimop_components::spi_target::SpiTarget>)->Result<usize,String>{targets!(@route $route,self,attach_spi_target,target)}
-fn attach_i2c(&mut self,target:Box<dyn mimop_components::i2c_target::I2cTarget>)->Result<usize,String>{targets!(@route $route,self,attach_i2c_target,target)}
-};
- (@route rp,$board:ident,$method:ident,$target:ident)=>{$board.soc_mut().periph.$method($target)};
- (@route stm,$board:ident,$method:ident,$target:ident)=>{mimop_components::bus_wiring::PinWiring::$method($board,$target)};
+    ($route:ident) => {
+        fn attach_spi(
+            &mut self,
+            target: Box<dyn mimop_components::spi_target::SpiTarget>,
+        ) -> Result<usize, String> {
+            targets!(@route $route, self, attach_spi_target, target)
+        }
+        fn attach_i2c(
+            &mut self,
+            target: Box<dyn mimop_components::i2c_target::I2cTarget>,
+        ) -> Result<usize, String> {
+            targets!(@route $route, self, attach_i2c_target, target)
+        }
+    };
+    (@route rp, $board:ident, $method:ident, $target:ident) => {
+        $board.soc_mut().periph.$method($target)
+    };
+    (@route stm, $board:ident, $method:ident, $target:ident) => {
+        mimop_components::bus_wiring::PinWiring::$method($board, $target)
+    };
 }
 macro_rules! fingerprint {
     () => {
@@ -85,145 +105,59 @@ macro_rules! fingerprint {
         }
     };
 }
-impl<W: mimop_stm32f4::Wiring> WebFirmwareFingerprint for mimop_stm32f4::Board<W> {
+impl<W: mimop_stm32f4::Wiring> WebBoard for mimop_stm32f4::Board<W> {
     fingerprint!();
     targets!(stm);
 }
-impl<W: mimop_nrf52840::Wiring> WebFirmwareFingerprint for mimop_nrf52840::Board<W> {
+impl<W: mimop_nrf52840::Wiring> WebBoard for mimop_nrf52840::Board<W> {
     fingerprint!();
 }
-impl WebFirmwareFingerprint for PicoSystem {
+impl<W: mimop_rp2040::Wiring> WebBoard for mimop_rp2040::Board<W> {
     fingerprint!();
     targets!(rp);
-}
-impl WebFirmwareFingerprint for Pico2System {
-    fn rp2350(&self) -> Option<&mimop_rp2350::system::Rp2350System> {
-        Some(self.soc())
-    }
-    fingerprint!();
-    targets!(rp);
-}
-impl WebFirmwareFingerprint for XiaoRp2040System {
-    fingerprint!();
-    targets!(rp);
-}
-impl WebFirmwareFingerprint for XiaoRp2350System {
-    fn rp2350(&self) -> Option<&mimop_rp2350::system::Rp2350System> {
-        Some(self.soc())
-    }
-    fingerprint!();
-    targets!(rp);
-}
-impl WebFirmwareFingerprint for NucleoG071rbSystem {
-    fingerprint!();
-    targets!(stm);
-}
-impl WebFirmwareFingerprint for NucleoH743zi2System {
-    fingerprint!();
-    targets!(stm);
-}
-impl WebFirmwareFingerprint for NucleoH753ziSystem {
-    fingerprint!();
-    targets!(stm);
-}
-impl WebFirmwareFingerprint for NucleoL476rgSystem {
-    fingerprint!();
-    targets!(stm);
-}
-impl WebFirmwareFingerprint for BluePillSystem {
-    fingerprint!();
-    targets!(stm);
-}
-impl WebFirmwareFingerprint for ArduinoUnoSystem {
-    fingerprint!();
-}
-impl WebFirmwareFingerprint for XiaoCh32x035System {
-    fingerprint!();
-}
-pub trait WebBootState {
-    fn web_boot_rom(&self) -> Option<WebBootRom>;
-}
-macro_rules! web_boot_state {
-    ($($board:ty => $mode:path, $variant:ident),* $(,)?) => {$ (
-        impl WebBootState for $board {
-            fn web_boot_rom(&self) -> Option<WebBootRom> {
-                match self.soc().boot_mode() {
-                    $mode(rom) => Some(WebBootRom::$variant(rom.clone())),
-                    _ => None,
-                }
-            }
+    fn web_boot_rom(&self) -> Option<WebBootRom> {
+        match self.soc().boot_mode() {
+            mimop_rp2040::bootrom::BootMode::RomFlash(rom) => Some(WebBootRom::Rp2040(rom.clone())),
+            _ => None,
         }
-    )* };
-}
-web_boot_state!(
-    PicoSystem => mimop_rp2040::bootrom::BootMode::RomFlash, Rp2040,
-    XiaoRp2040System => mimop_rp2040::bootrom::BootMode::RomFlash, Rp2040,
-    Pico2System => mimop_rp2350::bootrom::BootMode::RomFlash, Rp2350,
-    XiaoRp2350System => mimop_rp2350::bootrom::BootMode::RomFlash, Rp2350,
-);
-impl WebBootState for ArduinoUnoSystem {
-    fn web_boot_rom(&self) -> Option<WebBootRom> {
-        None
     }
 }
-impl<W: mimop_stm32f4::Wiring> WebBootState for mimop_stm32f4::Board<W> {
+impl<W: mimop_rp2350::Wiring> WebBoard for mimop_rp2350::Board<W> {
+    fn rp2350(&self) -> Option<&mimop_rp2350::system::Rp2350System> {
+        Some(self.soc())
+    }
+    fingerprint!();
+    targets!(rp);
     fn web_boot_rom(&self) -> Option<WebBootRom> {
-        None
+        match self.soc().boot_mode() {
+            mimop_rp2350::bootrom::BootMode::RomFlash(rom) => Some(WebBootRom::Rp2350(rom.clone())),
+            _ => None,
+        }
     }
 }
 
-impl WebBootState for NucleoG071rbSystem {
-    fn web_boot_rom(&self) -> Option<WebBootRom> {
-        None
-    }
+impl<W: mimop_stm32g071::Wiring> WebBoard for mimop_stm32g071::Board<W> {
+    fingerprint!();
+    targets!(stm);
 }
-impl WebBootState for NucleoH743zi2System {
-    fn web_boot_rom(&self) -> Option<WebBootRom> {
-        None
-    }
-}
-impl WebBootState for NucleoH753ziSystem {
-    fn web_boot_rom(&self) -> Option<WebBootRom> {
-        None
-    }
-}
-impl WebBootState for NucleoL476rgSystem {
-    fn web_boot_rom(&self) -> Option<WebBootRom> {
-        None
-    }
-}
-impl<W: mimop_nrf52840::Wiring> WebBootState for mimop_nrf52840::Board<W> {
-    fn web_boot_rom(&self) -> Option<WebBootRom> {
-        None
-    }
+impl<W: mimop_stm32h743::Wiring> WebBoard for mimop_stm32h743::Board<W> {
+    fingerprint!();
+    targets!(stm);
 }
 
-impl WebBootState for XiaoCh32x035System {
-    fn web_boot_rom(&self) -> Option<WebBootRom> {
-        None
-    }
+impl<W: mimop_stm32l476::Wiring> WebBoard for mimop_stm32l476::Board<W> {
+    fingerprint!();
+    targets!(stm);
 }
-impl WebBootState for BluePillSystem {
-    fn web_boot_rom(&self) -> Option<WebBootRom> {
-        None
-    }
+impl<W: mimop_stm32f103::Wiring> WebBoard for mimop_stm32f103::Board<W> {
+    fingerprint!();
+    targets!(stm);
 }
-
-/// `BoardSignals` is needed by the scenario runner and, in every build, to
-/// report the host GPIO drives and ADC inputs a restored state carries.
-pub trait WebBoard:
-    crate::BuiltinBoard
-    + BoardSystem
-    + BoardInput
-    + BoardSignals
-    + SaveState
-    + WebFirmwareFingerprint
-    + WebBootState
-{
+impl<W: mimop_atmega328p::Wiring> WebBoard for mimop_atmega328p::Board<W> {
+    fingerprint!();
 }
-impl<T: BoardSystem + BoardInput + BoardSignals + SaveState + WebFirmwareFingerprint + WebBootState>
-    WebBoard for T
-{
+impl<W: mimop_ch32x035::Wiring> WebBoard for mimop_ch32x035::Board<W> {
+    fingerprint!();
 }
 
 // The largest measured board state (RP2350) is about 4.76 MB raw.
@@ -2834,15 +2768,7 @@ mod tests {
 
     #[test]
     fn snapshot_all_json_is_valid_json_for_all_boards() {
-        // `BoardSystem::snapshot_all_json` splices each board's
-        // `snapshot_capabilities_json` / `dma_snapshot_json` /
-        // `pio_snapshot_json` / `profile_json` into the envelope verbatim
-        // as `String`s; `mimop-core` has no JSON parser to check them
-        // with (see the trait doc). This is the one place every board's
-        // envelope goes through a real parser, so a board-level override
-        // that emits malformed JSON fails here rather than as a silent
-        // `JSON.parse` error in the Web UI's DebugDrawer. The board list
-        // mirrors `Emulator::create`; extend it when a board is added.
+        // Keep the DebugDrawer envelope consistent across all board profiles.
         const KEYS: [&str; 8] = [
             "board",
             "capabilities",
@@ -3102,7 +3028,21 @@ pub(crate) fn snapshot_all_json(b: &dyn WebBoard) -> String {
         json!({})
     };
     let decode = |s: String| serde_json::from_str::<serde_json::Value>(&s).unwrap();
-    json!({"board":b.board_name(),"capabilities":caps,"cpu":{"arch_name":regs.arch_name(),"pc_byte_addr":regs.pc_byte_addr(),"registers":entries},"dma":decode(dma_snapshot_json(b)),"pio":decode(pio_snapshot_json(b)),"profile":decode(profile_json(b)),"schema_version":1,"tick":b.current_tick().0}).to_string()
+    json!({
+        "board": b.board_name(),
+        "capabilities": caps,
+        "cpu": {
+            "arch_name": regs.arch_name(),
+            "pc_byte_addr": regs.pc_byte_addr(),
+            "registers": entries,
+        },
+        "dma": decode(dma_snapshot_json(b)),
+        "pio": decode(pio_snapshot_json(b)),
+        "profile": decode(profile_json(b)),
+        "schema_version": 1,
+        "tick": b.current_tick().0,
+    })
+    .to_string()
 }
 
 #[cfg(test)]
@@ -3123,7 +3063,6 @@ mod snapshot_tests {
         assert_eq!(v["board"].as_str(), Some("arduino-uno"));
         assert_eq!(v["schema_version"].as_u64(), Some(1));
         assert_eq!(v["tick"].as_u64(), Some(0));
-        // AVR has no DMA / PIO — sections stay at the trait default `{}`.
         assert_eq!(v["dma"], serde_json::json!({}));
         assert_eq!(v["pio"], serde_json::json!({}));
         // Capabilities also default to `{}` (no advertised counts).
@@ -3190,8 +3129,6 @@ mod snapshot_tests {
     fn dma_snapshot_json_reflects_register_writes() {
         use mimop_rp_common::write_kind::WriteKind;
         let mut sys = Pico2System::new();
-        // Channel 0 READ_ADDR = 0xDEAD_BEEF — must surface through the
-        // BoardSystem JSON path.
         sys.soc_mut()
             .dma
             .write_reg(0x00, 0xDEAD_BEEF, WriteKind::Normal);

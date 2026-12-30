@@ -5,7 +5,7 @@ use mimop_core::{
     board::{BoardSystem, GpioSnapshot, LedStates, LoadResult},
     board_io::{BoardInput, BoardSignals},
     bus_component::BusComponentInfo,
-    state::{self, SaveState, firmware_fingerprint},
+    state::{self, SaveState},
 };
 use mimop_record::{
     input::{Action, Level, PinRef},
@@ -106,20 +106,7 @@ impl From<Failure> for RunError {
     }
 }
 
-/// Built-in boards support state snapshots and firmware provenance.
-#[doc(hidden)]
-pub trait BuiltinBoard:
-    BoardSystem + BoardInput + BoardSignals + SaveState + web_json::WebFirmwareFingerprint
-{
-    fn fingerprint(&mut self, bytes: &[u8]);
-}
-impl<T: BoardSystem + BoardInput + BoardSignals + SaveState + web_json::WebFirmwareFingerprint>
-    BuiltinBoard for T
-{
-    fn fingerprint(&mut self, bytes: &[u8]) {
-        self.set_web_fingerprint(Some(firmware_fingerprint(bytes)))
-    }
-}
+pub use web_json::WebBoard as BuiltinBoard;
 
 // The recording engine also serves text-only CLI diagnostics. Keep the
 // original I/O error for Rust callers, including errors during final flush.
@@ -168,6 +155,7 @@ impl Emulator {
             BuiltinBoard::fingerprint,
         )
     }
+    /// Attach after loading firmware. The target's initial clone is used to restore checkpoints.
     pub fn attach_spi_target(
         &mut self,
         target: Box<dyn mimop_components::spi_target::SpiTarget>,
@@ -182,6 +170,7 @@ impl Emulator {
         self.targets = registry;
         Ok(index)
     }
+    /// Attach after loading firmware. The target's initial clone is used to restore checkpoints.
     pub fn attach_i2c_target(
         &mut self,
         target: Box<dyn mimop_components::i2c_target::I2cTarget>,

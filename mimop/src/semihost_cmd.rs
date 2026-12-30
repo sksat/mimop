@@ -12,7 +12,7 @@ use crate::{
 };
 use clap::Args;
 use mimop_core::{
-    semihosting::{Semihost, SemihostBoard, SemihostStop, run_semihosting_until},
+    semihosting::{Semihost, SemihostStop},
     time::Tick,
 };
 use mimop_record::time::Timeline;
@@ -27,7 +27,7 @@ pub enum RttMode {
 #[derive(Args)]
 pub struct TestRunnerArgs {
     /// Board to emulate (default: pico)
-    #[arg(long, value_enum, default_value_t = Board::Pico)]
+    #[arg(long, value_parser = crate::run::parse_board, default_value = "pico")]
     board: Board,
 
     #[command(flatten)]
@@ -86,8 +86,8 @@ fn cmdline(path: &Path, args: &[String]) -> String {
     .join(" ")
 }
 
-fn drive<T: CliBoard + SemihostBoard + 'static>(
-    mut board: T,
+fn drive(
+    mut board: Box<dyn CliBoard>,
     data: &[u8],
     cmdline: &str,
     timeout: Option<Limit>,
@@ -96,24 +96,15 @@ fn drive<T: CliBoard + SemihostBoard + 'static>(
     fault_policy: Option<FaultPolicyArg>,
     mmio: Option<MmioPolicyArg>,
     op_limits: Option<OpLimitPolicyArg>,
-    board_name: Board,
 ) -> Result<Outcome, String> {
     let loaded = board.load_elf(data)?;
     // probe-rs stops a test on HardFault (vector catch); halting before
     // delivery gives the same fast status-101 failure for panic-probe's UDF
     // instead of spinning in cortex-m-rt's HardFault loop until the timeout.
-    let policy = fault_policy.or_else(|| {
-        matches!(
-            board_name,
-            Board::Pico2 | Board::XiaoRp2350 | Board::Pico | Board::XiaoRp2040
-        )
-        .then_some(FaultPolicyArg::Halt)
-    });
-    if let Some(policy) = policy {
-        board
-            .set_fault_policy(policy.into())
-            .map_err(|e| format!("--fault-policy: {e}"))?;
-    }
+    let policy = fault_policy.unwrap_or(FaultPolicyArg::Halt);
+    board
+        .set_fault_policy(policy.into())
+        .map_err(|e| format!("--fault-policy: {e}"))?;
     if let Some(policy) = mmio {
         board
             .set_mmio_policy(policy.into())
@@ -152,18 +143,20 @@ fn drive<T: CliBoard + SemihostBoard + 'static>(
     let interval = (hz / 1000).max(1);
     let (status, exited, halted) = loop {
         let next = Tick(board.current_tick().0.saturating_add(interval).min(limit.0));
-        let stop = run_semihosting_until(&mut board, &mut host, next);
+        let stop = board
+            .semihost_until(&mut host, next)
+            .ok_or("semihosting is not supported on this board")?;
         let out = host.take_stdout();
         if !out.is_empty() {
             let written = io::stdout().write_all(&out).map_err(|e| e.to_string());
-            warnings.on_error(&board, written)?;
+            warnings.on_error(board.as_ref(), written)?;
             let flushed = io::stdout().flush().map_err(|e| e.to_string());
-            warnings.on_error(&board, flushed)?;
+            warnings.on_error(board.as_ref(), flushed)?;
         }
         let written = io::stderr()
             .write_all(&host.take_stderr())
             .map_err(|e| e.to_string());
-        warnings.on_error(&board, written)?;
+        warnings.on_error(board.as_ref(), written)?;
         for message in host.take_warnings() {
             eprintln!("warning: semihosting: {message}");
         }
@@ -185,9 +178,7 @@ fn drive<T: CliBoard + SemihostBoard + 'static>(
             SemihostStop::Halted => {
                 let reason = board.halt_reason().unwrap_or("no progress");
                 eprintln!("HALTED: {reason}");
-                if matches!(board_name, Board::Pico | Board::XiaoRp2040)
-                    && reason.contains("UndefinedInstruction")
-                {
+                if board.as_rp2040().is_some() && reason.contains("UndefinedInstruction") {
                     eprintln!(
                         "hint: if this ELF targets thumbv8m (RP2350), pass --board pico2 or xiao-rp2350"
                     );
@@ -209,12 +200,12 @@ fn drive<T: CliBoard + SemihostBoard + 'static>(
             }
         }
     };
-    warnings.print(&board);
+    warnings.print(board.as_ref());
     let uart = board.drain_uart_tx(0);
     io::stdout().write_all(&uart).map_err(|e| e.to_string())?;
     io::stdout().flush().map_err(|e| e.to_string())?;
     Ok(Outcome {
-        board: Box::new(board),
+        board,
         status,
         exited,
         halted,
@@ -235,26 +226,12 @@ fn execute(
     mmio: Option<MmioPolicyArg>,
     op_limits: Option<OpLimitPolicyArg>,
 ) -> Result<Outcome, String> {
-    board.mco_enabled(st_link_mco)?;
-    let resolved = errata_cmd::resolve(board, variant)?;
-    if verbose && let Some((config, set)) = &resolved {
-        errata_cmd::print_active(board, config, *set);
-    }
-    if matches!(
-        board,
-        Board::ArduinoUno
-            | Board::NucleoF411re
-            | Board::NucleoF446re
-            | Board::NucleoH743zi2
-            | Board::NucleoH753zi
-            | Board::NucleoG071rb
-            | Board::Nrf52840Dk
-            | Board::XiaoNrf52840
-            | Board::NucleoL476rg
-            | Board::XiaoCh32x035
-            | Board::BluePill
-    ) {
+    let target = crate::run::create_board(board, st_link_mco, variant)?;
+    if target.as_rp2040().is_none() && target.as_rp2350().is_none() {
         return Err("semihosting is not supported on this board".into());
+    }
+    if verbose && let Some((config, set)) = errata_cmd::resolve(board, variant)? {
+        errata_cmd::print_active(board, &config, set);
     }
     let data = std::fs::read(path).map_err(|e| {
         format!(
@@ -266,45 +243,17 @@ fn execute(
         return Err("semihosting requires an ELF firmware file".into());
     }
     let line = cmdline(path, args);
-    let board_name = board;
-    macro_rules! board {
-        ($ty:ty) => {{
-            let board = <$ty>::with_errata(resolved.as_ref().unwrap().0.clone())
-                .map_err(|e| e.to_string())?;
-            drive(
-                board,
-                &data,
-                &line,
-                timeout,
-                rtt,
-                verbose,
-                fault_policy,
-                mmio,
-                op_limits,
-                board_name,
-            )
-        }};
-    }
-    match board {
-        Board::Pico => board!(mimop_pico::PicoSystem),
-        Board::Pico2 => board!(mimop_pico2::Pico2System),
-        Board::XiaoRp2040 => board!(mimop_xiao_rp2040::XiaoRp2040System),
-        Board::XiaoRp2350 => board!(mimop_xiao_rp2350::XiaoRp2350System),
-        Board::ArduinoUno
-        | Board::NucleoF411re
-        | Board::NucleoF446re
-        | Board::NucleoH743zi2
-        | Board::NucleoH753zi
-        | Board::NucleoG071rb
-        | Board::Nrf52840Dk
-        | Board::XiaoNrf52840
-        | Board::NucleoL476rg
-        | Board::XiaoCh32x035
-        | Board::Custom(_)
-        | Board::BluePill => {
-            unreachable!()
-        }
-    }
+    drive(
+        target,
+        &data,
+        &line,
+        timeout,
+        rtt,
+        verbose,
+        fault_policy,
+        mmio,
+        op_limits,
+    )
 }
 
 // `--st-link-mco` and `--op-limits` are not offered here: both only act on
@@ -519,4 +468,18 @@ mod parser_tests {
         let Command::TestRunner(args) = parsed.command;
         assert_eq!(args.timeout, Some(Limit::Tick(0)));
     }
+}
+
+#[test]
+fn custom_rp_wiring_supports_the_runner() {
+    struct Carrier;
+    impl mimop_rp2040::Wiring for Carrier {
+        const ID: &'static str = "carrier";
+    }
+    let mut board: Box<dyn CliBoard> = Box::new(mimop_rp2040::Board::<Carrier>::new());
+    let mut host = Semihost::new("", board.sys_clk_hz(), 0);
+    assert!(matches!(
+        board.semihost_until(&mut host, Tick(0)),
+        Some(SemihostStop::Limit)
+    ));
 }

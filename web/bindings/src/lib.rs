@@ -762,12 +762,7 @@ impl EmulatorBridge {
         self.system.pio_snapshot_json()
     }
 
-    /// Integrated debug snapshot envelope as a JSON string. The
-    /// envelope merges `profile` + `dma` + `pio` + `cpu` +
-    /// `capabilities` under a `schema_version` gate, produced by
-    /// `mimop_core::board::BoardSystem::snapshot_all_json`. Worker
-    /// throttles calls via a subscribe/unsubscribe protocol; it is not
-    /// a hot path.
+    /// The worker subscribes only while the debug panel is open.
     pub fn snapshot_all_json(&self) -> String {
         self.system.snapshot_all_json()
     }

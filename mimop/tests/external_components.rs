@@ -20,6 +20,7 @@ use mimop::{
 struct Shift {
     pico: bool,
     selected: bool,
+    save_idle: bool,
     previous: u8,
     version: u32,
     size: Option<usize>,
@@ -43,16 +44,16 @@ impl Component for Shift {
             .collect()
     }
     fn save(&self) -> Option<Vec<u8>> {
-        self.size
-            .map(|n| vec![self.previous; n])
-            .or_else(|| self.selected.then_some(vec![self.previous, 1]))
+        self.size.map(|n| vec![self.previous; n]).or_else(|| {
+            (self.selected || self.save_idle).then_some(vec![self.previous, self.selected.into()])
+        })
     }
     fn restore(&mut self, bytes: &[u8]) -> Result<(), String> {
-        let [previous, 1] = *bytes else {
+        let [previous, selected @ 0..=1] = *bytes else {
             return Err("invalid shift register".into());
         };
         self.previous = previous;
-        self.selected = true;
+        self.selected = selected == 1;
         Ok(())
     }
 }
@@ -400,4 +401,33 @@ fn emulator_routes_targets_by_pin_on_both_families() {
         .unwrap();
         assert_eq!(emu.bus_components().len(), 2);
     }
+}
+
+#[cfg(feature = "cli")]
+#[test]
+fn registered_rp_board_restores_both_target_types() {
+    struct Carrier;
+    impl mimop::rp2040::Wiring for Carrier {
+        const ID: &'static str = "carrier";
+        const LED: u8 = 22;
+    }
+    let cli = mimop::cli::Cli::new().board("carrier", mimop::rp2040::Board::<Carrier>::new);
+    let mut emu = cli.emulator("carrier").unwrap();
+    assert_eq!(emu.board_name(), "carrier");
+    emu.attach_spi_target(Box::new(Shift {
+        save_idle: true,
+        pico: true,
+        ..Default::default()
+    }))
+    .unwrap();
+    emu.attach_i2c_target(Box::new(Counter {
+        pico: true,
+        ..Default::default()
+    }))
+    .unwrap();
+    let state = emu.save_state().unwrap();
+    emu.restore_state(&state).unwrap();
+    assert_eq!(emu.bus_components().len(), 2);
+    assert!(emu.save_state().unwrap() == state);
+    assert!(mimop::cli::Cli::new().emulator("carrier").is_err());
 }

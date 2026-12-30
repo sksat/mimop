@@ -509,6 +509,13 @@ fn describe_leniencies(items: impl IntoIterator<Item = &'static str>) -> Vec<&'s
 }
 
 pub(crate) trait CliBoard: BoardSystemTrait + BoardInput + BoardSignals + SaveState {
+    fn semihost_until(
+        &mut self,
+        _host: &mut mimop_core::semihosting::Semihost,
+        _limit: Tick,
+    ) -> Option<mimop_core::semihosting::SemihostStop> {
+        None
+    }
     fn enable_led_events(&mut self) {}
     fn idle_deadline(&self) -> Option<u64> {
         None
@@ -625,9 +632,18 @@ macro_rules! nrf_cli_board {
 }
 nrf_cli_board!(mimop_nrf52840::Board<W>);
 
-impl CliBoard for PicoSystem {
+impl<W: mimop_rp2040::Wiring> CliBoard for mimop_rp2040::Board<W> {
+    fn semihost_until(
+        &mut self,
+        host: &mut mimop_core::semihosting::Semihost,
+        limit: Tick,
+    ) -> Option<mimop_core::semihosting::SemihostStop> {
+        Some(mimop_core::semihosting::run_semihosting_until(
+            self, host, limit,
+        ))
+    }
     fn set_firmware_fingerprint(&mut self, fingerprint: Option<[u8; 32]>) {
-        PicoSystem::set_firmware_fingerprint(self, fingerprint);
+        Self::set_firmware_fingerprint(self, fingerprint);
     }
 
     fn set_rp2040_boot_mode(&mut self, mode: BootMode) -> Result<(), String> {
@@ -723,105 +739,16 @@ impl CliBoard for PicoSystem {
     }
 }
 
-impl CliBoard for XiaoRp2040System {
-    fn set_firmware_fingerprint(&mut self, fingerprint: Option<[u8; 32]>) {
-        XiaoRp2040System::set_firmware_fingerprint(self, fingerprint);
-    }
-
-    fn set_rp2040_boot_mode(&mut self, mode: BootMode) -> Result<(), String> {
-        self.soc_mut().set_boot_mode(mode)
-    }
-    fn leniencies(&self) -> Vec<&'static str> {
-        describe_leniencies(
-            self.soc()
-                .leniencies()
-                .into_iter()
-                .map(|item| item.description()),
-        )
-    }
-    fn as_rp2040(&self) -> Option<&Rp2040System> {
-        Some(self.soc())
-    }
-
-    fn gdb_session(&mut self, endpoint: debug::Endpoint<'_>) -> Result<(), String> {
-        run_gdb_server(self.soc_mut(), Rp2040System::new, endpoint)
-    }
-    fn bmp_session(
+impl<W: mimop_rp2350::Wiring> CliBoard for mimop_rp2350::Board<W> {
+    fn semihost_until(
         &mut self,
-        endpoint: debug::Endpoint<'_>,
-        keep_alive: bool,
-        until: Limit,
-    ) -> Result<(), String> {
-        let loaded = std::mem::replace(self.soc_mut(), Rp2040System::new());
-        *self.soc_mut() = debug::listen_bmp(
-            mimop_rp2040::bmp_server::Target::new(
-                loaded,
-                keep_alive,
-                until.due(&mimop_record::time::Timeline::new(0, self.sys_clk_hz())),
-            ),
-            endpoint,
-            keep_alive,
-        )?
-        .into_system();
-        Ok(())
+        host: &mut mimop_core::semihosting::Semihost,
+        limit: Tick,
+    ) -> Option<mimop_core::semihosting::SemihostStop> {
+        Some(mimop_core::semihosting::run_semihosting_until(
+            self, host, limit,
+        ))
     }
-
-    fn print_trace_line(&self, regs: bool) {
-        output::print_trace_line(self.soc(), regs);
-    }
-
-    fn load_firmware(&mut self, data: &[u8], args: &RunArgs) -> Result<(), String> {
-        let firmware_file = args.firmware.as_ref().ok_or("firmware file is required")?;
-        let firmware_path = firmware_file.to_string_lossy();
-        let soc = self.soc_mut();
-        if firmware_path.ends_with(".elf") || is_elf(data) {
-            let result = soc.load_elf(data).map_err(|e| format!("{}", e))?;
-            if args.verbose {
-                eprintln!(
-                    "ELF loaded: entry=0x{:08X} sp=0x{:08X} vtor=0x{:08X} segments={} bytes={}",
-                    result.entry_point,
-                    result.initial_sp,
-                    result.vtor,
-                    result.segments_loaded,
-                    result.bytes_loaded
-                );
-            }
-        } else if firmware_path.ends_with(".uf2") || is_uf2(data) {
-            load_uf2(soc, data, args)?;
-        } else if firmware_path.ends_with(".hex") || is_ihex(data) {
-            let bytes = load_ihex_rp2040(soc, data)?;
-            // ihex carries no vector-table base; guess it as for UF2.
-            if matches!(soc.boot_mode(), BootMode::DirectElf) {
-                setup_cortex_m_reset(soc)?;
-            }
-            if args.verbose {
-                eprintln!("Intel HEX loaded: {} bytes", bytes);
-            }
-        } else if firmware_path.ends_with(".bin") || args.load_addr.is_some() {
-            load_raw_bin(soc, data, args)?;
-        } else if is_elf(data) {
-            let result = soc.load_elf(data).map_err(|e| format!("{}", e))?;
-            if args.verbose {
-                eprintln!(
-                    "ELF loaded: entry=0x{:08X} sp=0x{:08X}",
-                    result.entry_point, result.initial_sp
-                );
-            }
-        } else {
-            return Err(format!(
-                "cannot determine firmware format for '{}'. Use --load-addr for raw binaries.",
-                firmware_file.display()
-            ));
-        }
-        Ok(())
-    }
-
-    fn profile_counters(&self) -> ProfileCounters {
-        self.soc().profile.clone()
-    }
-}
-
-impl CliBoard for Pico2System {
     fn set_rp2350_boot_mode(&mut self, mode: Rp2350BootMode) -> Result<(), String> {
         self.soc_mut().set_boot_mode(mode)
     }
@@ -829,7 +756,7 @@ impl CliBoard for Pico2System {
         Some(self.soc())
     }
     fn set_firmware_fingerprint(&mut self, fingerprint: Option<[u8; 32]>) {
-        Pico2System::set_firmware_fingerprint(self, fingerprint);
+        Self::set_firmware_fingerprint(self, fingerprint);
     }
     fn flush_uart_on_halt(&mut self) {
         self.soc_mut().periph.uart0.write(0x30, 0);
@@ -854,7 +781,7 @@ impl CliBoard for Pico2System {
         BoardSystemTrait::load_elf(self, data)
             .map_err(|e| format!("failed to load firmware: {}", e))?;
         if args.verbose {
-            eprintln!("Pico 2 ELF loaded: {} bytes", data.len());
+            eprintln!("{} ELF loaded: {} bytes", W::ID, data.len());
         }
         Ok(())
     }
@@ -864,50 +791,7 @@ impl CliBoard for Pico2System {
     }
 }
 
-impl CliBoard for XiaoRp2350System {
-    fn set_rp2350_boot_mode(&mut self, mode: Rp2350BootMode) -> Result<(), String> {
-        self.soc_mut().set_boot_mode(mode)
-    }
-    fn as_rp2350(&self) -> Option<&mimop_rp2350::system::Rp2350System> {
-        Some(self.soc())
-    }
-    fn set_firmware_fingerprint(&mut self, fingerprint: Option<[u8; 32]>) {
-        XiaoRp2350System::set_firmware_fingerprint(self, fingerprint);
-    }
-    fn flush_uart_on_halt(&mut self) {
-        self.soc_mut().periph.uart0.write(0x30, 0);
-        self.soc_mut().periph.uart1.write(0x30, 0);
-    }
-    fn leniencies(&self) -> Vec<&'static str> {
-        describe_leniencies(
-            self.soc()
-                .leniencies()
-                .into_iter()
-                .map(|item| item.description()),
-        )
-    }
-
-    fn print_trace_line(&self, regs: bool) {
-        output::print_rp2350_trace_line(self.soc(), regs);
-    }
-    fn load_firmware(&mut self, data: &[u8], args: &RunArgs) -> Result<(), String> {
-        if matches!(self.soc().boot_mode(), Rp2350BootMode::RomFlash(_)) {
-            return load_rp2350_rom_flash(self.soc_mut(), data, args);
-        }
-        BoardSystemTrait::load_elf(self, data)
-            .map_err(|e| format!("failed to load firmware: {}", e))?;
-        if args.verbose {
-            eprintln!("XIAO RP2350 ELF loaded: {} bytes", data.len());
-        }
-        Ok(())
-    }
-
-    fn profile_counters(&self) -> ProfileCounters {
-        self.soc().profile.clone()
-    }
-}
-
-impl CliBoard for XiaoCh32x035System {
+impl<W: mimop_ch32x035::Wiring> CliBoard for mimop_ch32x035::Board<W> {
     fn set_firmware_fingerprint(&mut self, fingerprint: Option<[u8; 32]>) {
         self.set_firmware_fingerprint(fingerprint)
     }
@@ -938,9 +822,9 @@ impl CliBoard for XiaoCh32x035System {
     }
 }
 
-impl CliBoard for ArduinoUnoSystem {
+impl<W: mimop_atmega328p::Wiring> CliBoard for mimop_atmega328p::Board<W> {
     fn set_firmware_fingerprint(&mut self, fingerprint: Option<[u8; 32]>) {
-        ArduinoUnoSystem::set_firmware_fingerprint(self, fingerprint);
+        Self::set_firmware_fingerprint(self, fingerprint);
     }
     fn print_trace_line(&self, regs: bool) {
         output::print_avr_trace_line(self.soc(), regs);
@@ -1054,32 +938,24 @@ macro_rules! stm32_cli_board {
     };
 }
 stm32_cli_board!(@ <W:mimop_stm32f4::Wiring> mimop_stm32f4::Board<W>, W::ID, ||mimop_stm32f4::system::Stm32f4System::<W::Chip>::new(None), mimop_stm32f4::system::bmp::Target::with_limit);
-stm32_cli_board!(
-    NucleoH743zi2System,
+stm32_cli_board!(@ <W:mimop_stm32h743::Wiring> mimop_stm32h743::Board<W>,
     "Nucleo-H743ZI2",
-    || { mimop_stm32h743::system::Stm32h743System::new(None) },
+    || { mimop_stm32h743::system::Stm32h743System::with_part(W::PART,None) },
     mimop_stm32h743::system::bmp::Target::with_limit
 );
-stm32_cli_board!(
-    NucleoH753ziSystem,
-    "Nucleo-H753ZI",
-    || { mimop_stm32h743::system::Stm32h743System::with_part(mimop_stm32h743::Part::H753, None) },
-    mimop_stm32h743::system::bmp::Target::with_limit
-);
-stm32_cli_board!(
-    BluePillSystem,
+
+stm32_cli_board!(@ <W:mimop_stm32f103::Wiring> mimop_stm32f103::Board<W>,
     "Blue Pill",
     || { mimop_stm32f103::system::Stm32f103System::new(None) },
     mimop_stm32f103::system::bmp::Target::with_limit
 );
-stm32_cli_board!(
-    NucleoL476rgSystem,
+stm32_cli_board!(@ <W:mimop_stm32l476::Wiring> mimop_stm32l476::Board<W>,
     "Nucleo-L476RG",
     || { mimop_stm32l476::system::Stm32l476System::new(true) },
     mimop_stm32l476::system::bmp::Target::with_limit
 );
 
-impl CliBoard for NucleoG071rbSystem {
+impl<W: mimop_stm32g071::Wiring> CliBoard for mimop_stm32g071::Board<W> {
     stm32_bmp_session!(
         || mimop_stm32g071::system::Stm32g071System::new(None),
         mimop_stm32g071::system::bmp::Target::with_limit
@@ -1096,7 +972,7 @@ impl CliBoard for NucleoG071rbSystem {
         )
     }
     fn set_firmware_fingerprint(&mut self, fingerprint: Option<[u8; 32]>) {
-        NucleoG071rbSystem::set_firmware_fingerprint(self, fingerprint);
+        Self::set_firmware_fingerprint(self, fingerprint);
     }
     fn print_trace_line(&self, regs: bool) {
         output::print_g071_trace_line(self.soc(), regs);
@@ -1169,14 +1045,14 @@ pub(crate) fn create_board(
     }
 }
 
-fn resolve_boot_mode(args: &RunArgs, board: Board) -> Result<BootMode, String> {
+fn resolve_boot_mode(args: &RunArgs, board: &dyn CliBoard) -> Result<BootMode, String> {
     if args.boot.unwrap_or_default() == BootArg::Direct {
         if args.bootrom.is_some() {
             return Err("--bootrom requires --boot rom-flash".into());
         }
         return Ok(BootMode::DirectElf);
     }
-    if !matches!(board, Board::Pico | Board::XiaoRp2040) {
+    if board.as_rp2040().is_none() {
         return Err("--boot rom-flash is not supported for this board".into());
     }
     let path = args
@@ -1744,14 +1620,6 @@ fn execute_inner(
                 .into(),
         );
     }
-    let boot_mode = if state_bytes.is_some()
-        || (matches!(board, Board::Pico2 | Board::XiaoRp2350)
-            && args.boot == Some(BootArg::RomFlash))
-    {
-        BootMode::DirectElf
-    } else {
-        resolve_boot_mode(args, board)?
-    };
     let restore_variant = if let Some(state_bytes) = &state_bytes
         && matches!(
             board,
@@ -1775,6 +1643,13 @@ fn execute_inner(
         args.st_link_mco,
         restore_variant.as_ref().unwrap_or(&args.variant),
     )?;
+    let boot_mode = if state_bytes.is_some()
+        || (sys.as_rp2350().is_some() && args.boot == Some(BootArg::RomFlash))
+    {
+        BootMode::DirectElf
+    } else {
+        resolve_boot_mode(args, sys.as_ref())?
+    };
     if args.verbose {
         sys.enable_led_events();
     }
@@ -1783,7 +1658,7 @@ fn execute_inner(
     if let BootMode::RomFlash(_) = &boot_mode {
         sys.set_rp2040_boot_mode(boot_mode)?;
     }
-    if state_bytes.is_none() && matches!(board, Board::Pico2 | Board::XiaoRp2350) {
+    if state_bytes.is_none() && sys.as_rp2350().is_some() {
         if args.boot == Some(BootArg::RomFlash) {
             let path = args
                 .bootrom
@@ -1810,15 +1685,17 @@ fn execute_inner(
     let data = if let Some(bytes) = &state_bytes {
         let mut env_rom_error = None;
         if let Some(path) = &args.bootrom {
-            match board {
-                Board::Pico | Board::XiaoRp2040 => sys
-                    .set_rp2040_boot_mode(BootMode::RomFlash(load_boot_rom(path, args.verbose)?))?,
-                Board::Pico2 | Board::XiaoRp2350 => sys.set_rp2350_boot_mode(
-                    Rp2350BootMode::RomFlash(load_rp2350_boot_rom(path, args.verbose)?),
-                )?,
-                _ => return Err("--bootrom is supported only for RP2040 and RP2350 states".into()),
+            if sys.as_rp2040().is_some() {
+                sys.set_rp2040_boot_mode(BootMode::RomFlash(load_boot_rom(path, args.verbose)?))?;
+            } else if sys.as_rp2350().is_some() {
+                sys.set_rp2350_boot_mode(Rp2350BootMode::RomFlash(load_rp2350_boot_rom(
+                    path,
+                    args.verbose,
+                )?))?;
+            } else {
+                return Err("--bootrom is supported only for RP2040 and RP2350 states".into());
             }
-        } else if matches!(board, Board::Pico | Board::XiaoRp2040)
+        } else if sys.as_rp2040().is_some()
             && let Some(path) = std::env::var_os("MIMOP_RP2040_BOOTROM").map(PathBuf::from)
         {
             let result = load_boot_rom(&path, args.verbose)
@@ -1829,7 +1706,7 @@ fn execute_inner(
                     path.display()
                 ));
             }
-        } else if matches!(board, Board::Pico2 | Board::XiaoRp2350)
+        } else if sys.as_rp2350().is_some()
             && let Some(path) = std::env::var_os("MIMOP_RP2350_BOOTROM").map(PathBuf::from)
         {
             let result = load_rp2350_boot_rom(&path, args.verbose)

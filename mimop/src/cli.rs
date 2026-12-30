@@ -56,12 +56,14 @@ impl Cli {
         );
         self
     }
+    /// Start a session with a registered or built-in board, without running the CLI.
     pub fn emulator(&self, name: &str) -> Result<Emulator, BuildError> {
         let Some(f) = self.boards.get(name).cloned() else {
             return Emulator::new(name);
         };
         Emulator::registered(name, move || (f.web)())
     }
+    /// Parse process arguments and exit with the selected command’s status.
     pub fn run(self) -> ! {
         assert!(RUNNER.set(self).is_ok());
         dispatch()
