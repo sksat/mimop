@@ -97,6 +97,8 @@ For pinouts, LEDs, buttons and serial ports, see
 | Deep sleep | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ | 🟡 | 🟡 | ❌ | ❌ |
 | USB device | · | 🟡 | 🟡 | · | 🟡 | 🟡 | 🟡 | 🟡 | ❌ | ❌ |
 | USB host | · | ❌ | ❌ | · | · | ❌ | ❌ | ❌ | ❌ | · |
+| GDB | ❌ | ✅ | ❌ | ✅ | ✅ | ✅ | ✅ | ✅ | ❌ | ❌ |
+| probe-rs | ❌ | [🟡](docs/debugging.md#probe-rs-and-humility) | ❌ | ❌ | ❌ | ❌ | ❌ | ✅ | ❌ | ❌ |
 | Chip revision selection | ❌ | ✅ | ✅ | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ |
 | Errata | ❌ | 🟡 | 🟡 | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ |
 
@@ -288,9 +290,23 @@ gtkwave out.vcd
 `ready` ends at about 0.5 ms on `uart0_tx`. The button on `gpio2` and the LED on `gpio25`
 then rise, and `pressed` follows.
 
+## Saving and restoring state
+
+mimop can save the whole board, including flash, RAM and peripherals, and continue from
+there later. Save once after a slow boot, and start every experiment from that point:
+
+```sh
+mimop run fw.elf --timeout 2s --save-state booted.state
+mimop run --load-state booted.state --timeout 200ms
+```
+
+The same state always continues in the same way, so a state saved just before a failure
+reproduces it. In the browser, Share saves a snapshot, Firmware opens it, and a link can
+carry one. [Save and restore](https://github.com/sksat/mimop/blob/main/docs/debugging.md#save-and-restore) has the details.
+
 ## GDB and probe-rs
 
-GDB connects to the RP2040 and STM32 boards:
+`--gdb` waits for GDB:
 
 ```sh
 mimop run fw.elf --gdb 1234
@@ -299,8 +315,9 @@ mimop run fw.elf --gdb 1234
 gdb-multiarch fw.elf -ex 'target remote :1234'
 ```
 
-probe-rs sees the emulator as a Black Magic Probe. This works on the RP2040 boards and the
-two Nucleo-H7 boards. `probe-rs run` flashes the firmware and prints its defmt log:
+probe-rs connects without a debug probe. `--bmp` waits for it on a port, using the network
+protocol that probe-rs has for the Black Magic Probe. From there on, probe-rs works as with
+a real board: `probe-rs run` flashes the firmware and prints its defmt log.
 
 ```sh
 mimop run fw.elf --board nucleo-h743zi2 --bmp 2345

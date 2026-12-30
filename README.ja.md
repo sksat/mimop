@@ -89,6 +89,8 @@ Hello from mimop!
 | Deep sleep | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ | 🟡 | 🟡 | ❌ | ❌ |
 | USB device | · | 🟡 | 🟡 | · | 🟡 | 🟡 | 🟡 | 🟡 | ❌ | ❌ |
 | USB host | · | ❌ | ❌ | · | · | ❌ | ❌ | ❌ | ❌ | · |
+| GDB | ❌ | ✅ | ❌ | ✅ | ✅ | ✅ | ✅ | ✅ | ❌ | ❌ |
+| probe-rs | ❌ | [🟡](docs/debugging.md#probe-rs-and-humility) | ❌ | ❌ | ❌ | ❌ | ❌ | ✅ | ❌ | ❌ |
 | Chip revision の選択 | ❌ | ✅ | ✅ | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ |
 | Errata | ❌ | 🟡 | 🟡 | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ |
 
@@ -261,9 +263,23 @@ gtkwave out.vcd
 
 `uart0_tx` の `ready` が約 0.5 ms で終わるとボタン (`gpio2`) が押され、LED (`gpio25`) が点灯し、`pressed` が続きます。
 
+## 状態の保存と復元
+
+フラッシュ、RAM、ペリフェラルを含むボード全体の状態を保存し、後でその時点から再開できます。
+起動に時間がかかるファームウェアも、起動直後の状態を保存しておけば、毎回そこから実行できます。
+
+```sh
+mimop run fw.elf --timeout 2s --save-state booted.state
+mimop run --load-state booted.state --timeout 200ms
+```
+
+同じ状態から再開すると、必ず同じ動作になります。不具合が起きる直前の状態を保存しておけば、何度でも再現できます。
+ブラウザ版では、Share から状態を保存し、Firmware から開けます。リンクに含めて共有することもできます。
+詳細は [Save and restore](docs/debugging.md#save-and-restore) を参照してください。
+
 ## GDB と probe-rs
 
-RP2040 と STM32 のボードには GDB を接続できます。
+`--gdb` で GDB の接続を待ちます。
 
 ```sh
 mimop run fw.elf --gdb 1234
@@ -272,8 +288,9 @@ mimop run fw.elf --gdb 1234
 gdb-multiarch fw.elf -ex 'target remote :1234'
 ```
 
-RP2040 のボードと Nucleo-H743ZI2、H753ZI では、probe-rs が Black Magic Probe として接続できます。
-`probe-rs run` でフラッシュに書き込み、defmt のログを表示：
+probe-rs は、デバッグプローブなしで接続できます。
+`--bmp` で接続を待ちます (通信には、probe-rs が Black Magic Probe との通信に使うプロトコルを使用)。
+接続後は実機と同じように操作でき、`probe-rs run` でフラッシュに書き込み、defmt のログを表示できます。
 
 ```sh
 mimop run fw.elf --board nucleo-h743zi2 --bmp 2345

@@ -33,7 +33,7 @@ mimop run fw.elf --gdb 1234
 gdb-multiarch fw.elf -ex 'set can-use-hw-watchpoints 0' -ex 'target remote :1234'
 ```
 
-GDB works on the RP2040 and STM32 boards. There are no hardware watchpoints, so
+There are no hardware watchpoints, so
 turn them off as above before you use `watch`.
 
 When the firmware executes `BKPT`, GDB reports `SIGTRAP` with the PC on that
@@ -42,8 +42,9 @@ from the same address hits the instruction again.
 
 ## probe-rs and humility
 
-mimop can act as a Black Magic Probe for the RP2040 boards and the two
-Nucleo-H7 boards:
+probe-rs can connect to the RP2040 boards and the two Nucleo-H7 boards. No debug
+probe is needed: mimop speaks the network protocol of the Black Magic Probe, which
+probe-rs supports.
 
 ```sh
 mimop run fw.elf --bmp 2345
