@@ -295,6 +295,9 @@ pub struct RunArgs {
     /// Without --timeout, a run with a pty or tcp ends on Ctrl-C.
     #[arg(long, value_name = "PORT=ENDPOINT")]
     pub uart: Vec<crate::serial_link::Spec>,
+    /// Plug in the first USB CDC ACM port. Use pty[:LINK], tcp:PORT or file:PATH, with the same waiting rules as --uart.
+    #[arg(long,value_name="ENDPOINT",value_parser=crate::serial_link::Spec::usb)]
+    pub usb: Option<crate::serial_link::Spec>,
 
     /// Run a TypeScript scenario
     #[cfg(feature = "scenario")]
@@ -1402,7 +1405,9 @@ fn wave_schedule(args: &RunArgs, board: &dyn CliBoard) -> Result<InputSchedule, 
     for path in &args.input {
         source_names.push(path.display().to_string());
         let data = std::fs::read_to_string(path).map_err(|e| format!("{}: {e}", path.display()))?;
-        let parsed = if path.extension().is_some_and(|x| x == "json") {
+        let parsed = if path.extension().is_some_and(|x| x == "jsonl") {
+            InputScript::from_jsonl(&data)
+        } else if path.extension().is_some_and(|x| x == "json") {
             InputScript::from_json(&data)
         } else {
             InputScript::from_toml(&data)
@@ -1706,7 +1711,7 @@ pub struct RunFailure {
 
 pub fn execute(
     args: &RunArgs,
-    check: impl FnOnce(&dyn CliBoard, &[u8]) -> bool,
+    check: impl FnOnce(&dyn CliBoard, &[u8], &[u8]) -> bool,
 ) -> Result<Execution, RunFailure> {
     let mut failure = RunFailure {
         exit_code: 2,
@@ -1721,7 +1726,7 @@ pub fn execute(
 fn execute_inner(
     args: &RunArgs,
     failure: &mut RunFailure,
-    check: impl FnOnce(&dyn CliBoard, &[u8]) -> bool,
+    check: impl FnOnce(&dyn CliBoard, &[u8], &[u8]) -> bool,
 ) -> Result<Execution, String> {
     validate_state_options(args, false)?;
     let state_bytes = if let Some(path) = &args.load_state {
@@ -2104,7 +2109,11 @@ fn execute_inner(
     }
 
     let trace = args.trace || args.trace_regs;
-    let interactive = args.uart.iter().any(crate::serial_link::Spec::interactive);
+    let interactive = args
+        .uart
+        .iter()
+        .chain(&args.usb)
+        .any(crate::serial_link::Spec::interactive);
     let start = sys.current_tick().0;
     let timeout = match args.timeout {
         Some(limit) => limit,
@@ -2166,6 +2175,9 @@ fn execute_inner(
     let mut session = Session::new(SessionOptions {
         step_mode: args.steps.is_some() || trace || args.vcd.is_some() || collector.is_some(),
     });
+    if args.load_state.is_some() {
+        session.resume_usb(sys.as_mut());
+    }
     let mut web_interrupt = None;
     if args.web.is_some()
         || interactive
@@ -2245,7 +2257,7 @@ fn execute_inner(
         })();
         warnings.on_error(sys.as_ref(), setup)?;
     }
-    let mut live = crate::live::Live::new(args, sys.as_ref(), &session, board_id(board))?;
+    let mut live = crate::live::Live::new(args, sys.as_mut(), &mut session, board_id(board))?;
     if let Some(steps) = args.steps {
         let mut last_rtt_tick = sys.current_tick().0;
         for step_count in 0..steps {
@@ -2378,7 +2390,7 @@ fn execute_inner(
     let mut report = session.finish(sys.as_mut())?;
     let mut web = live.web.take();
     let rtt = std::mem::take(&mut live.rtt);
-    let uart_counts = live.flush(&report.uart_tx);
+    let uart_counts = live.flush(&report.uart_tx, &report.usb_tx);
     if let Some(collector) = collector.as_mut() {
         write_observed_outputs(args, collector, sys.current_tick().0)?;
     }
@@ -2451,8 +2463,12 @@ fn execute_inner(
             eprintln!("state saved at {}", position(elapsed.unwrap(), tick));
         }
     }
+    if args.verbose && !report.usb_tx.is_empty() {
+        eprintln!("USB: {}", String::from_utf8_lossy(&report.usb_tx));
+    }
+    let failed = check(sys.as_ref(), &report.uart_tx[0], &report.usb_tx);
     if let (Some(web), Some(flag)) = (&mut web, web_interrupt) {
-        let reason = if check(sys.as_ref(), &report.uart_tx[0]) {
+        let reason = if failed {
             "assertion failed"
         } else {
             sys.halt_reason().unwrap_or(if sys.is_halted() {
@@ -2513,7 +2529,9 @@ fn write_recorded_input(
 ) -> Result<(), String> {
     if let Some(path) = &args.record_input {
         let script = applied.to_script();
-        let data = if path.extension().is_some_and(|x| x == "json") {
+        let data = if path.extension().is_some_and(|x| x == "jsonl") {
+            script.to_jsonl()?
+        } else if path.extension().is_some_and(|x| x == "json") {
             script.to_json()?
         } else {
             script.to_toml()?
@@ -2749,7 +2767,7 @@ pub fn cmd_run(args: &RunArgs) -> i32 {
     if args.semihosting {
         return crate::semihost_cmd::cmd_run(args);
     }
-    match execute(args, |_, _| false) {
+    match execute(args, |_, _, _| false) {
         Ok((board, result, scenario)) => {
             if !args.uart.iter().any(|s| s.port == 0) {
                 print!("{}", String::from_utf8_lossy(&result.uart0_tx));

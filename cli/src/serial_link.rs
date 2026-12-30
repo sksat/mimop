@@ -1,6 +1,6 @@
 use crate::run::CliBoard;
 use mimop_wave::{
-    input::Action,
+    input::{Action, UsbInput},
     session::{HOST_SOURCE, Session},
 };
 use std::{
@@ -29,7 +29,19 @@ enum Kind {
     Pty(Option<PathBuf>),
 }
 
+const USB: u8 = mimop_wave::session::UART_PORTS as u8;
+fn label(port: u8) -> String {
+    if port == USB {
+        "usb".into()
+    } else {
+        format!("uart{port}")
+    }
+}
 impl Spec {
+    pub fn usb(value: &str) -> Result<Self, &'static str> {
+        Self::endpoint(USB, value)
+    }
+
     pub fn interactive(&self) -> bool {
         !matches!(self.kind, Kind::File(_))
     }
@@ -45,6 +57,11 @@ impl std::str::FromStr for Spec {
             .ok()
             .filter(|p| *p < 8 && port.len() == 1)
             .ok_or("use UART port 0..7")?;
+        Self::endpoint(port, value)
+    }
+}
+impl Spec {
+    fn endpoint(port: u8, value: &str) -> Result<Self, &'static str> {
         if let Some(path) = value.strip_prefix("file:") {
             if path.is_empty() {
                 return Err("use file:PATH");
@@ -83,6 +100,8 @@ enum Socket {
 #[derive(Default)]
 pub struct Link {
     port: u8,
+    dtr: Option<bool>,
+    usb_cursor: usize,
     files: Vec<(PathBuf, File)>,
     // Also the read position in the session's TX where it is kept.
     total: usize,
@@ -104,14 +123,19 @@ fn retry(e: &io::Error) -> bool {
 }
 
 impl Link {
-    pub fn open(specs: &[Spec], keep: bool, session: &Session<'_>) -> Result<Vec<Self>, String> {
+    pub fn open<'a>(
+        specs: impl Iterator<Item = &'a Spec>,
+        keep: bool,
+        session: &Session<'_>,
+    ) -> Result<Vec<Self>, String> {
         let mut links = Vec::<Self>::new();
         for spec in specs {
             let port = spec.port;
+            let name = label(port);
             if !links.iter().any(|l| l.port == port) {
                 links.push(Self {
                     port,
-                    keep: true,
+                    keep: port != USB,
                     ..Self::default()
                 });
             }
@@ -129,9 +153,9 @@ impl Link {
                             s.set_nonblocking(true)?;
                             Ok(s)
                         })
-                        .map_err(|e| format!("uart{port}: tcp:{n}: {e}"))?;
+                        .map_err(|e| format!("{name}: tcp:{n}: {e}"))?;
                     eprintln!(
-                        "uart{port}: tcp {}",
+                        "{name}: tcp {}",
                         listener.local_addr().map_err(|e| e.to_string())?
                     );
                     l.socket = Some(Socket::Tcp(listener, None));
@@ -140,7 +164,7 @@ impl Link {
                 Kind::Pty(link) => {
                     l.socket = Some(Socket::Pty(
                         pty::Pty::open(port, link.as_deref())
-                            .map_err(|e| format!("uart{port}: {e}"))?,
+                            .map_err(|e| format!("{name}: {e}"))?,
                     ))
                 }
                 #[cfg(not(unix))]
@@ -155,8 +179,8 @@ impl Link {
         for l in &links {
             if l.wait {
                 eprintln!(
-                    "uart{}: waiting for a peer (add ,nowait to start without one)",
-                    l.port
+                    "{}: waiting for a peer (add ,nowait to start without one)",
+                    label(l.port)
                 );
             }
         }
@@ -201,8 +225,8 @@ impl Link {
             }
         }
         eprintln!(
-            "uart{}: peer {}",
-            self.port,
+            "{}: peer {}",
+            label(self.port),
             if up { "connected" } else { "disconnected" }
         );
     }
@@ -245,7 +269,7 @@ impl Link {
                         Ok(_) => {}
                         Err(e) if retry(&e) => break,
                         Err(e) if e.kind() == io::ErrorKind::ConnectionAborted => continue,
-                        Err(e) => return Err(format!("uart{}: {e}", self.port)),
+                        Err(e) => return Err(format!("{}: {e}", label(self.port))),
                     }
                 }
                 let up = stream.is_some();
@@ -255,8 +279,40 @@ impl Link {
         Ok(())
     }
 
+    pub fn sync_dtr(
+        &mut self,
+        session: &mut Session,
+        board: &mut dyn CliBoard,
+    ) -> Result<(), String> {
+        if self.port == USB {
+            let high = if self.socket.is_some() {
+                self.connected
+            } else {
+                board
+                    .usb()
+                    .is_some_and(|h| h.status() == mimop_core::usb::Status::Ready)
+            };
+            if self.dtr != Some(high) {
+                session.push_host_input(board, Action::Usb(UsbInput::Dtr(high)))?;
+                self.dtr = Some(high);
+            }
+        }
+        Ok(())
+    }
+    pub fn pruned(&mut self, n: usize) {
+        if self.port == USB {
+            self.usb_cursor -= n;
+        }
+    }
+    fn usb_output(&mut self, bytes: &[u8]) -> Result<(), String> {
+        self.output(&bytes[self.usb_cursor..])?;
+        self.usb_cursor = bytes.len();
+        Ok(())
+    }
     pub fn transmit(&mut self, session: &mut Session<'_>) -> Result<(), String> {
-        if self.keep {
+        if self.port == USB {
+            self.usb_output(session.usb_tx())
+        } else if self.keep {
             self.output(session.uart_tx(self.port))
         } else {
             self.output(&session.take_uart_tx(self.port))
@@ -310,7 +366,14 @@ impl Link {
         board: &mut dyn CliBoard,
     ) -> Result<(), String> {
         let port = self.port;
-        if !self.connected || session.uart_input_pending(port, HOST_SOURCE) {
+        self.sync_dtr(session, board)?;
+        if !self.connected
+            || if port == USB {
+                session.usb_pending()
+            } else {
+                session.uart_input_pending(port, HOST_SOURCE)
+            }
+        {
             return Ok(());
         }
         let mut buf = [0; 4096];
@@ -322,14 +385,21 @@ impl Link {
         };
         match result {
             Err(e) if retry(&e) => {}
-            Err(_) | Ok(0) => self.connection(false),
+            Err(_) | Ok(0) => {
+                self.connection(false);
+                self.sync_dtr(session, board)?;
+            }
             Ok(n) => {
                 session.push_host_input(
                     board,
-                    Action::Uart {
-                        port,
-                        bytes: buf[..n].to_vec(),
-                        baud: None,
+                    if port == USB {
+                        Action::Usb(UsbInput::Serial(buf[..n].to_vec()))
+                    } else {
+                        Action::Uart {
+                            port,
+                            bytes: buf[..n].to_vec(),
+                            baud: None,
+                        }
                     },
                 )?;
             }
@@ -337,10 +407,14 @@ impl Link {
         Ok(())
     }
 
-    pub fn finish(links: &mut [Self], tx: &[Vec<u8>; 8]) -> Result<[usize; 2], String> {
+    pub fn finish(links: &mut [Self], tx: &[Vec<u8>; 8], usb: &[u8]) -> Result<[usize; 2], String> {
         let mut totals = [tx[0].len(), tx[1].len()];
         for l in &mut *links {
-            l.output(&tx[l.port as usize])?;
+            if l.port == USB {
+                l.usb_output(usb)?;
+            } else {
+                l.output(&tx[l.port as usize])?;
+            }
         }
         let deadline = Instant::now() + Duration::from_secs(1);
         while links.iter().any(|l| !l.pending.is_empty()) && Instant::now() < deadline {
@@ -356,7 +430,7 @@ impl Link {
             {
                 l.dropped += p
                     .unread(deadline)
-                    .map_err(|e| format!("uart{}: {e}", l.port))?;
+                    .map_err(|e| format!("{}: {e}", label(l.port)))?;
             }
             if let Some(total) = totals.get_mut(l.port as usize) {
                 *total = l.total;
@@ -364,8 +438,9 @@ impl Link {
             l.dropped += l.pending.len() as u64;
             if l.dropped > 0 {
                 eprintln!(
-                    "uart{}: {} bytes dropped, the peer did not read them",
-                    l.port, l.dropped
+                    "{}: {} bytes dropped, the peer did not read them",
+                    label(l.port),
+                    l.dropped
                 );
             }
         }
@@ -417,7 +492,7 @@ mod tests {
             link.output(&vec![42; size]).unwrap();
             assert_eq!(link.dropped, 0);
             let mut links = [link];
-            Link::finish(&mut links, &Default::default()).unwrap();
+            Link::finish(&mut links, &Default::default(), &[]).unwrap();
             assert_eq!(links[0].dropped, size as u64);
         }
     }
@@ -441,7 +516,7 @@ mod tests {
             bytes
         });
         let mut links = [link];
-        Link::finish(&mut links, &Default::default()).unwrap();
+        Link::finish(&mut links, &Default::default(), &[]).unwrap();
         assert_eq!(links[0].dropped, 0);
         drop(links);
         assert_eq!(&reader.join().unwrap(), b"last");
@@ -466,6 +541,10 @@ mod tests {
 
     #[test]
     fn endpoints() {
+        for value in ["pty", "pty:link,nowait", "tcp:0", "file:out"] {
+            assert!(Spec::usb(value).is_ok());
+        }
+        assert!(Spec::usb("0=pty").is_err());
         for s in [
             "8=pty",
             "0=pty:",

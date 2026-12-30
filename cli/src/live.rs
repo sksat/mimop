@@ -39,9 +39,25 @@ pub fn validate(
             ports |= 1 << port;
         }
     }
+    if let Some(spec) = &args.usb {
+        if let Some((board, name)) = board
+            && !board.input_capabilities().usb
+        {
+            return Err(format!("--usb: {name} has no USB connector"));
+        }
+        if check && spec.interactive() {
+            return Err("check runs without a peer; use --usb file:PATH".into());
+        }
+    }
     let uart = !args.uart.is_empty();
-    if uart || matches!(args.speed, Some(Speed::Factor(_))) {
-        let option = if uart { "--uart" } else { "--speed" };
+    if uart || args.usb.is_some() || matches!(args.speed, Some(Speed::Factor(_))) {
+        let option = if uart {
+            "--uart"
+        } else if args.usb.is_some() {
+            "--usb"
+        } else {
+            "--speed"
+        };
         for (flag, present) in [
             ("--load-state", uart && args.load_state.is_some()),
             ("--save-state", uart && args.save_state.is_some()),
@@ -63,6 +79,7 @@ pub struct Live {
     pub web: Option<crate::web::Web>,
     pub rtt: [Vec<u8>; 2],
     pub single_step: bool,
+    interactive: bool,
     links: Vec<Link>,
     start: Instant,
     pacer: Option<Pacer>,
@@ -77,17 +94,25 @@ fn slice(pacer: Option<&Pacer>, hz: u64) -> u64 {
 impl Live {
     pub fn new(
         args: &RunArgs,
-        board: &dyn CliBoard,
-        session: &Session<'_>,
+        board: &mut dyn CliBoard,
+        session: &mut Session<'_>,
         name: &str,
     ) -> Result<Self, String> {
-        let interactive = args.uart.iter().any(Spec::interactive);
+        let interactive = args.uart.iter().chain(&args.usb).any(Spec::interactive);
         let speed = args.speed.unwrap_or(if args.web.is_some() || interactive {
             Speed::Factor(1.)
         } else {
             Speed::Max
         });
-        let links = Link::open(&args.uart, args.web.is_some(), session)?;
+        let specs = args.uart.iter().chain(&args.usb);
+        let mut links = Link::open(specs, args.web.is_some(), session)?;
+        if args.usb.is_some() {
+            use mimop_wave::input::{Action, UsbInput};
+            session.push_host_input(board, Action::Usb(UsbInput::Cable(true)))?;
+            for l in &mut links {
+                l.sync_dtr(session, board)?;
+            }
+        }
         let tick = board.current_tick().0;
         let hz = board.sys_clk_hz();
         let pacer = match speed {
@@ -104,6 +129,7 @@ impl Live {
             web,
             rtt: Default::default(),
             single_step: false,
+            interactive,
             links,
             start: Instant::now(),
             pacer,
@@ -133,6 +159,13 @@ impl Live {
         if tick >= self.next && !session.interrupted() && !board.is_halted() {
             for l in &mut self.links {
                 l.transmit(session)?;
+            }
+            if self.interactive && self.web.is_none() && session.usb_tx().len() > 65536 {
+                let n = session.usb_tx().len() - 32768;
+                session.prune_usb(n);
+                for l in &mut self.links {
+                    l.pruned(n);
+                }
             }
             for l in &mut self.links {
                 l.observe()?;
@@ -178,11 +211,11 @@ impl Live {
         }
     }
 
-    pub fn flush(mut self, tx: &[Vec<u8>; 8]) -> Result<[usize; 2], String> {
+    pub fn flush(mut self, tx: &[Vec<u8>; 8], usb: &[u8]) -> Result<[usize; 2], String> {
         if let Some(error) = self.error {
             return Err(error);
         }
-        Link::finish(&mut self.links, tx)
+        Link::finish(&mut self.links, tx, usb)
     }
 
     pub fn finish(&mut self, session: &Session<'_>, board: &dyn CliBoard, verbose: bool) {

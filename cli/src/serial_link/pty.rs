@@ -53,9 +53,14 @@ impl Pty {
         if let Some(path) = link {
             create_link(path, &slave)
                 .map_err(|e| io::Error::new(e.kind(), format!("{}: {e}", path.display())))?;
-            eprintln!("uart{port}: pty {} ({})", slave.display(), path.display());
+            eprintln!(
+                "{}: pty {} ({})",
+                super::label(port),
+                slave.display(),
+                path.display()
+            );
         } else {
-            eprintln!("uart{port}: pty {}", slave.display());
+            eprintln!("{}: pty {}", super::label(port), slave.display());
         }
         Ok(Self {
             master: master.into(),

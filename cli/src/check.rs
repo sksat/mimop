@@ -21,6 +21,12 @@ pub struct CheckArgs {
     /// Assert UART0 output contains this string.
     #[arg(long)]
     pub expect_uart_contains: Option<String>,
+    /// Assert USB serial output equals this string.
+    #[arg(long)]
+    pub expect_usb: Option<String>,
+    /// Assert USB serial output contains this string.
+    #[arg(long)]
+    pub expect_usb_contains: Option<String>,
 
     /// Phase S-3 assertion DSL expression. May be given multiple times;
     /// every assertion must evaluate to `true` for the check to pass.
@@ -79,8 +85,8 @@ pub fn cmd_check(args: &CheckArgs) -> i32 {
         return cmd_check_semihosting(args, &parsed_assertions);
     }
     let mut checked = None;
-    let (board, result, scenario) = match run::execute(&args.run_args, |board, uart| {
-        let failures = evaluate_checks(args, &parsed_assertions, board, uart);
+    let (board, result, scenario) = match run::execute(&args.run_args, |board, uart, usb| {
+        let failures = evaluate_checks(args, &parsed_assertions, board, uart, usb);
         let failed = !failures.0.is_empty()
             || !failures.1.is_empty()
             || args.expect_halt != board.is_halted();
@@ -92,7 +98,13 @@ pub fn cmd_check(args: &CheckArgs) -> i32 {
     };
 
     let (mut failures, assertion_failures) = checked.unwrap_or_else(|| {
-        evaluate_checks(args, &parsed_assertions, board.as_ref(), &result.uart0_tx)
+        evaluate_checks(
+            args,
+            &parsed_assertions,
+            board.as_ref(),
+            &result.uart0_tx,
+            &[],
+        )
     });
 
     // Halt expectations: default to failing on unexpected halt.
@@ -155,7 +167,7 @@ fn cmd_check_semihosting(args: &CheckArgs, assertions: &[ParsedAssertion]) -> i3
         }
     };
     let (mut failures, assertion_failures) =
-        evaluate_checks(args, assertions, outcome.board.as_ref(), &outcome.uart);
+        evaluate_checks(args, assertions, outcome.board.as_ref(), &outcome.uart, &[]);
     failures.extend(assertion_failures);
     let passed = if args.expect_halt {
         outcome.halted && !outcome.exited && outcome.status == 101
@@ -197,26 +209,32 @@ fn evaluate_checks(
     assertions: &[ParsedAssertion],
     board: &dyn run::CliBoard,
     uart: &[u8],
+    usb: &[u8],
 ) -> (Vec<Failure>, Vec<Failure>) {
     let mut failures = Vec::new();
-    let actual = String::from_utf8_lossy(uart);
-    if let Some(expected) = &args.expect_uart
-        && actual != *expected
-    {
-        failures.push(Failure {
-            check: "expect-uart".to_string(),
-            expected: format!("{:?}", expected),
-            actual: format!("{:?}", actual),
-        });
-    }
-    if let Some(expected) = &args.expect_uart_contains
-        && !actual.contains(expected.as_str())
-    {
-        failures.push(Failure {
-            check: "expect-uart-contains".to_string(),
-            expected: format!("contains {:?}", expected),
-            actual: format!("{:?}", actual),
-        });
+    for (name, bytes, exact, contains) in [
+        ("uart", uart, &args.expect_uart, &args.expect_uart_contains),
+        ("usb", usb, &args.expect_usb, &args.expect_usb_contains),
+    ] {
+        let actual = String::from_utf8_lossy(bytes);
+        if let Some(expected) = exact
+            && actual != *expected
+        {
+            failures.push(Failure {
+                check: format!("expect-{name}"),
+                expected: format!("{:?}", expected),
+                actual: format!("{:?}", actual),
+            });
+        }
+        if let Some(expected) = contains
+            && !actual.contains(expected.as_str())
+        {
+            failures.push(Failure {
+                check: format!("expect-{name}-contains"),
+                expected: format!("contains {:?}", expected),
+                actual: format!("{:?}", actual),
+            });
+        }
     }
     let ctx = CliAssertContext::new(board);
     let mut assertion_failures = Vec::new();

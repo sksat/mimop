@@ -1235,3 +1235,122 @@ fn semihost_limits_use_virtual_time() {
         );
     }
 }
+
+#[cfg(unix)]
+#[test]
+#[ignore = "requires loopback TCP and Embassy firmware"]
+fn usb_tcp_echo() {
+    let Ok(fw) = fs::read(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../soc/rp2040/tests/firmware-embassy/target/thumbv6m-none-eabi/release/usb_serial"
+    )) else {
+        return;
+    };
+    let dir = ScratchDir::new("usb");
+    fs::write(dir.join("echo.elf"), fw).unwrap();
+    let mut run = Run::start(
+        &dir,
+        &[
+            "--usb",
+            "tcp:0",
+            "--speed",
+            "max",
+            "--record-input",
+            "usb.jsonl",
+        ],
+    );
+    let mut peer = connect(&run.until("usb: tcp "));
+    peer.write_all(b"echo").unwrap();
+    peer.set_read_timeout(Some(Duration::from_secs(120)))
+        .unwrap();
+    receive(&mut peer, b"echo");
+    drop(peer);
+    run.until("usb: peer disconnected");
+    run.interrupt();
+    run.finish(130);
+    let events = InputScript::from_jsonl(&fs::read_to_string(dir.join("usb.jsonl")).unwrap())
+        .unwrap()
+        .events;
+    assert!(events.iter().any(|e| matches!(
+        e.action,
+        Action::Usb(mimop_wave::input::UsbInput::Dtr(false))
+    )));
+}
+
+#[test]
+fn usb_file_and_recording() {
+    let dir = ScratchDir::new("usb-file");
+    let elf = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../soc/rp2040/tests/firmware-embassy/target/thumbv6m-none-eabi/release/usb_serial"
+    );
+    if !std::path::Path::new(elf).exists() {
+        return;
+    }
+    fs::write(
+        dir.join("input.jsonl"),
+        r#"{"tick":30000000,"usb":"serial","text":"usb"}"#,
+    )
+    .unwrap();
+    let output = Command::new(env!("CARGO_BIN_EXE_mimop"))
+        .current_dir(dir.path())
+        .args([
+            "check",
+            elf,
+            "--usb",
+            "file:out",
+            "--input",
+            "input.jsonl",
+            "--timeout",
+            "55000000tick",
+            "--expect-usb",
+            "usb",
+            "--expect-usb-contains",
+            "sb",
+            "--record-input",
+            "record.jsonl",
+            "--verbose",
+        ])
+        .output()
+        .unwrap();
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(output.status.success(), "{stderr}");
+    assert!(stderr.contains("USB: usb"), "{stderr}");
+    assert_eq!(fs::read(dir.join("out")).unwrap(), b"usb");
+    let record = fs::read_to_string(dir.join("record.jsonl")).unwrap();
+    assert!(record.contains("\"dtr\":true"));
+}
+
+#[cfg(unix)]
+#[test]
+fn usb_pty_echo() {
+    let Ok(fw) = fs::read(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../soc/rp2040/tests/firmware-embassy/target/thumbv6m-none-eabi/release/usb_serial"
+    )) else {
+        return;
+    };
+    let dir = ScratchDir::new("usb-pty");
+    fs::write(dir.join("echo.elf"), fw).unwrap();
+    let mut run = Run::start(
+        &dir,
+        &[
+            "--usb",
+            "pty:peer",
+            "--speed",
+            "max",
+            "--record-input",
+            "usb.jsonl",
+        ],
+    );
+    run.until("usb: pty ");
+    let mut peer = slave(&dir);
+    peer.write_all(b"echo").unwrap();
+    receive_slave(&mut peer, b"echo");
+    drop(peer);
+    run.until("usb: peer disconnected");
+    run.interrupt();
+    run.finish(130);
+    let record = fs::read_to_string(dir.join("usb.jsonl")).unwrap();
+    assert!(record.contains("\"dtr\":false"), "{record}");
+}
