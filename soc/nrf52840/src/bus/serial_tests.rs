@@ -140,3 +140,42 @@ fn stop_flush_and_overrun() {
     b.advance(1281);
     assert_eq!(b.uart[0].output, [42]);
 }
+
+#[test]
+fn parity_stop_bits_and_rts() {
+    let mut b = uart();
+    write(&mut b, 0x56c, 31);
+    assert_ne!(b.pads & 32, 0);
+    for (o, v) in [(0x534, RAM), (0x538, 1), (0, 1)] {
+        write(&mut b, o, v)
+    }
+    assert_eq!(b.pads & 32, 0);
+    b.receive(0, 17, true);
+    assert_eq!(b.next_event(), Some(Tick(768)));
+    b.advance(769);
+    assert_ne!(b.pads & 32, 0);
+    assert_eq!(b.ram[0], 17);
+    write(&mut b, 0x110, 0);
+    b.receive(0, 33, false);
+    write(&mut b, 4, 1);
+    write(&mut b, 0x534, RAM + 8);
+    write(&mut b, 0x2c, 1);
+    assert_eq!(b.ram[8], 33);
+}
+#[test]
+fn shared_irq_level() {
+    let mut b = uart();
+    let mut n = Nvic::new();
+    for (o, v) in [(0x544, RAM), (0x548, 1), (0x304, 256), (8, 1)] {
+        write(&mut b, o, v)
+    }
+    b.advance(640);
+    b.sample(&mut n);
+    assert!(n.line_level(2));
+    write(&mut b, 0x500, 0);
+    b.sample(&mut n);
+    assert!(!n.line_level(2));
+    write(&mut b, 0x500, 4);
+    b.sample(&mut n);
+    assert!(!n.line_level(2));
+}
