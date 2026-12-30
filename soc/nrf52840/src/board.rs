@@ -1,3 +1,4 @@
+mod components;
 use crate::{
     bus::{RAM, SIZE},
     system::System,
@@ -7,6 +8,10 @@ use mimop::{
     board::{Board as BoardTrait, GpioSnapshot, LedStates, LoadResult, Registers},
     rtt_poller::{RttCapability, RttMemory, RttScanRange},
     time::Tick,
+};
+use mimop::{
+    bus_component::{BusComponentInfo, BusComponentSpec},
+    components::bus_wiring::PinWiring,
 };
 use mimop_cortex_m::v7m::{bus::PollBus, elf};
 use std::marker::PhantomData;
@@ -212,6 +217,12 @@ impl<W: Wiring> BoardInput for Board<W> {
         }
     }
 
+    fn bus_component_support(&self) -> bool {
+        true
+    }
+    fn attach_bus_component(&mut self, spec: &BusComponentSpec) -> Result<usize, InputError> {
+        self.attach_wired(spec).map_err(InputError::InvalidArgument)
+    }
     fn input_capabilities(&self) -> InputCapabilities {
         InputCapabilities {
             paced_uart_ports: 3,
@@ -267,6 +278,20 @@ impl<W: Wiring> BoardSignals for Board<W> {
             .get_mut(i as usize)
             .map(|u| std::mem::take(&mut u.output))
             .unwrap_or_default()
+    }
+    fn bus_components(&self) -> Vec<BusComponentInfo> {
+        self.wired_info()
+    }
+    fn framebuffer(&self) -> Option<mimop::board_io::Framebuffer<'_>> {
+        self.system
+            .bus
+            .master
+            .iter()
+            .flat_map(|m| m.spi.components())
+            .find_map(|a| match &a.model {
+                mimop::components::spi_target::SpiComponent::St7789(d) => Some(d.frame()),
+                _ => None,
+            })
     }
     fn gpio_output_state(&self) -> GpioSnapshot {
         let (output_enable, output) = self.system.bus.outputs();
@@ -336,6 +361,16 @@ impl<W: Wiring> SaveState for Board<W> {
             return Err(StateError::InvalidState("nRF board wiring".into()));
         }
         system.validate()?;
+        let candidate = Self {
+            system,
+            led_observer: None,
+            firmware_fingerprint: None,
+            wiring: PhantomData,
+        };
+        candidate
+            .validate_wired()
+            .map_err(|_| StateError::InvalidState("nRF component wiring".into()))?;
+        let system = candidate.system;
         self.system = system;
         W::connect(self);
         self.firmware_fingerprint = header.firmware_fingerprint;
