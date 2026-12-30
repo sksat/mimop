@@ -98,8 +98,7 @@ enum FastOp {
     SetX(u8),
     SetY(u8),
     PullBlockRetry,
-    /// OUT waiting for autopull, with an optional side-set.
-    OutRetry,
+    Out,
 }
 
 #[inline]
@@ -112,7 +111,7 @@ fn fast_op(decoded: Option<PioInstruction>) -> FastOp {
         return FastOp::None;
     };
     if matches!(decoded.opcode, Opcode::Out { .. }) {
-        return FastOp::OutRetry;
+        return FastOp::Out;
     }
     if decoded.side_set.is_some() {
         return FastOp::None;
@@ -498,9 +497,7 @@ impl<V: PioVersion> PioCore<V> {
         }
         match entry.fast {
             FastOp::PullBlockRetry => !cfg.autopull,
-            FastOp::OutRetry
-                if cfg.autopull && sm.osr_shift_count >= cfg.effective_pull_threshold() =>
-            {
+            FastOp::Out if cfg.autopull && sm.osr_shift_count >= cfg.effective_pull_threshold() => {
                 let Some(value) = entry.decoded.and_then(|d| d.side_set) else {
                     return true;
                 };
@@ -867,18 +864,45 @@ impl<V: PioVersion> PioCore<V> {
             {
                 self.fdebug |= 1 << (24 + i);
             }
-            FastOp::OutRetry => return self.retry_autopull(i, entry.decoded),
+            FastOp::Out => return self.cached_out(i, entry.decoded),
             _ => return false,
         }
         true
     }
 
-    /// Repeat an OUT that waits for autopull while the TX FIFO stays empty.
+    // §3.4.5. A single OUT needs no IRQ port. Leave any FIFO
+    // transition to the general path so linked V1 blocks see DREQ.
     #[inline(never)]
-    fn retry_autopull(&mut self, i: usize, decoded: Option<PioInstruction>) -> bool {
+    fn shift_out(&mut self, i: usize, instr: PioInstruction) -> bool {
+        let sm = &mut self.sm[i];
+        let cfg = &self.sm_config[i];
+        if sm.stall.is_some()
+            || (cfg.autopull && sm.osr_shift_count >= cfg.effective_pull_threshold())
+        {
+            return false;
+        }
+        let Opcode::Out {
+            destination,
+            bit_count,
+        } = instr.opcode
+        else {
+            unreachable!()
+        };
+        let mut pending = GpioPending::new();
+        super::execute::apply_side_set(cfg, &instr, &mut pending);
+        super::execute::shift_out(sm, cfg, &mut pending, destination, bit_count);
+        sm.delay_remaining = instr.delay;
+        self.commit_gpio(&pending);
+        true
+    }
+
+    #[inline(never)]
+    fn cached_out(&mut self, i: usize, decoded: Option<PioInstruction>) -> bool {
         let (sm, config) = (&self.sm[i], &self.sm_config[i]);
-        if sm.stall != Some(StallReason::PullEmpty)
-            || !config.autopull
+        if sm.stall != Some(StallReason::PullEmpty) {
+            return self.shift_out(i, decoded.unwrap());
+        }
+        if !config.autopull
             || sm.osr_shift_count < config.effective_pull_threshold()
             || !self.fifo[i].tx_empty()
         {
@@ -1312,7 +1336,7 @@ mod tests {
             let end = Tick(block.next_due_or_max() + span);
             let mut reference = block.clone();
             // The single-cycle path determines eligibility only, less the delays
-            // and OUT retries that spans leave to it. All expected state,
+            // and OUT instructions that spans leave to it. All expected state,
             // including the pre-commit pad sample, comes from the interpreter.
             let spans = |b: &PioBlock| {
                 let sm = &b.sm[i];

@@ -888,6 +888,17 @@ fn exec_out(
         }
     }
 
+    shift_out(sm, config, gpio_pending, destination, bit_count)
+}
+
+#[inline]
+pub(super) fn shift_out(
+    sm: &mut SmState,
+    config: &SmConfig,
+    gpio_pending: &mut GpioPending,
+    destination: OutDestination,
+    bit_count: u8,
+) -> ExecResult {
     let bits = bit_count.min(32);
     let mask = if bits >= 32 {
         u32::MAX

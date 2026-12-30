@@ -101,3 +101,28 @@ fn disabled_blocks_ignore_the_sentinel_deadline() {
     assert!(!step_shared::<true>(p.each_mut(), Tick(u64::MAX), 123));
     assert_eq!(p.each_ref().map(|b| b.last_gpio_in), [0; 3]);
 }
+
+#[test]
+fn cached_out_wakes_dma_on_autopull_only() {
+    let mut p: [Block; 3] = Default::default();
+    let b = &mut p[2];
+    b.instr_mem[0] = 0x7021; // OUT X,1 side 1
+    b.sm_config[0].side_set.count = 1;
+    b.sm_config[0].wrap_top = 0;
+    b.sm_config[0].autopull = true;
+    b.sm_config[0].pull_threshold = 2;
+    b.set_ctrl(1, Tick(0));
+    for word in 0..4 {
+        assert!(b.fifo[0].tx_push(word));
+    }
+    for tick in 1..=6 {
+        assert_eq!(
+            step_due_linked_with_dreq(p.each_mut(), Tick(tick), [0; 3]),
+            tick % 2 == 1
+        );
+        assert_eq!(p[2].gpio_out(), 1);
+        if tick % 2 == 1 {
+            assert!(p[2].fifo[0].tx_push(0));
+        }
+    }
+}
