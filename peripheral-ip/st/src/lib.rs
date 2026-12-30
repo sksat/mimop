@@ -28,6 +28,7 @@ pub mod spi_v3;
 pub mod tim;
 pub mod usart;
 pub mod usart_v2;
+pub mod wwdg;
 
 /// SoC integration: merge byte lanes with writable bits; callers supply the register's writable mask.
 pub fn merge(old: u32, value: u32, byte_mask: u32, writable: u32) -> u32 {
