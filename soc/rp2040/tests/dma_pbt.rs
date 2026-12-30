@@ -135,9 +135,9 @@ proptest! {
         let transfer = dma.step(0);
         prop_assert!(transfer.is_none(), "transfer should be blocked when DREQ not asserted");
 
-        // Step with only our DREQ asserted
+        // RP2040 §2.5.3. TREQ 59–62 use the internal timers, independent of FIFO levels.
         let transfer = dma.step(1u64 << treq_sel);
-        prop_assert!(transfer.is_some(), "transfer should proceed when DREQ asserted");
+        prop_assert_eq!(transfer.is_some(), treq_sel < 59);
     }
 
     #[test]
