@@ -126,7 +126,7 @@ export function TerminalPanel({ board, usb, sendUsb, scenarioBusy, inputReason, 
   const visible = (mobileOpen ?? open) && !setup;
   // xterm.reset retains partial UTF-8 and escape sequences across resets.
   const revision = useSyncExternalStore(port.observe, port.revision);
-  const shown = usb ? Math.max(3, BOARD_UART_PORTS[board].length + 1) : 3;
+  const shown = usb ? Math.max(4, BOARD_UART_PORTS[board].length + 1) : 3;
   const extras = channels.slice(shown);
   const extraUnread = useSyncExternalStore(terminals.rtt.observe, () => terminals.rtt.snapshot().hasUnread);
   const defmtUnread = useSyncExternalStore(terminals.defmt.observe, () => terminals.defmt.snapshot().hasUnread);

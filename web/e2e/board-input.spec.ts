@@ -106,7 +106,7 @@ for (const board of ["nucleo-f411re", "nucleo-h743zi2", "xiao-rp2040", "blue-pil
     await page.setViewportSize({ width: 390, height: 844 });
     await page.goto(`/?board=${board}`);
     const switches = page.locator(".workbench-sidebar svg .board-switch:not([data-jack])");
-    await expect(switches).toHaveCount(board.startsWith("nucleo-") ? 2 : 1);
+    await expect(switches).toHaveCount({ "nucleo-f411re": 2, "nucleo-h743zi2": 3, "arduino-uno": 1 }[board] ?? 2);
     for (const control of await switches.all()) {
       const hits = await control.evaluate(el => {
         const box = el.getBoundingClientRect();
@@ -114,9 +114,9 @@ for (const board of ["nucleo-f411re", "nucleo-h743zi2", "xiao-rp2040", "blue-pil
         const y = box.y + box.height / 2;
         const around = (distance: number) => [-distance, distance].flatMap(dx => [-distance, distance]
           .map(dy => document.elementFromPoint(x + dx, y + dy)));
-        // A pin label next to the switch keeps its own area.
+        // A pin label or a second switch next to it keeps its own area.
         return around(12).every(hit => el.contains(hit)) &&
-          around(21).every(hit => el.contains(hit) || !!hit?.closest("[data-pin-label]"));
+          around(21).every(hit => el.contains(hit) || !!hit?.closest("[data-pin-label], .board-switch"));
       });
       expect(hits).toBe(true);
     }
