@@ -141,6 +141,7 @@ All crates in the workspace share one version and are released together.
 
 ### Fixed
 
+- The scenario editor in the web UI no longer drops characters when the page renders slower than the user types.
 - Firmware `BKPT` now stops GDB with SIGTRAP on RP2040 and STM32 boards. With halting debug enabled over BMP, the core stops at the instruction and reports DFSR.BKPT. A debugger can set the PC and run the next function, including calls to the STM32H7 flash loader in RAM.
 - RP2040 and STM32G071 deliver HardFault for `BKPT` when halting debug is disabled and lock up if HardFault cannot preempt. The semihosting runner still intercepts `BKPT #0xAB`.
 

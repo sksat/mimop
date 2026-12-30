@@ -4,7 +4,7 @@ import type { Sample } from "../../samples";
 import type { WorkerEvent } from "../../worker/protocol";
 import { examplesForBoard, type ScenarioExample } from "../../scenario/examples";
 import { parseLimit, parseSeed } from "../../scenario/options";
-import { focusFromTextarea, type ScenarioEditor } from "./editor";
+import { bindEditor, focusFromTextarea, type EditorBinding, type ScenarioEditor } from "./editor";
 import { diagnosticsOf, type Site, type Failure } from "../../scenario/status";
 import { ScenarioReport } from "./ScenarioReport";
 
@@ -46,6 +46,7 @@ export function ScenarioPanel(props: Props) {
   const hostRef = useRef<HTMLDivElement>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const editorRef = useRef<ScenarioEditor | null>(null);
+  const bindingRef = useRef<EditorBinding | null>(null);
   const sourceRef = useRef(source);
   const runSourceRef = useRef<string | null>(null);
   const { compileScenario, requestScenarioTypes } = props;
@@ -75,7 +76,7 @@ export function ScenarioPanel(props: Props) {
 
   useEffect(() => {
     sourceRef.current = source;
-    if (editorRef.current?.getValue() !== source) editorRef.current?.setValue(source);
+    bindingRef.current?.show(source);
   }, [source]);
 
   useEffect(() => { if (props.openRequest) { setEdited(true); } }, [props.openRequest]);
@@ -103,16 +104,13 @@ export function ScenarioPanel(props: Props) {
   useEffect(() => {
     if (!open || !hostRef.current || import.meta.env.MODE === "test") return;
     let cancelled = false;
-    let unsubscribe: (() => void) | undefined;
     void import("./monacoEditor").then(({ createMonacoEditor }) => {
       if (cancelled || !hostRef.current) return;
       const editor = createMonacoEditor(hostRef.current, sourceRef.current);
       editorRef.current = editor;
-      unsubscribe = editor.onChange((value) => {
-        if (value !== sourceRef.current) {
-          setEdited(true);
-          setSource(value);
-        }
+      bindingRef.current = bindEditor(editor, (value) => {
+        setEdited(true);
+        setSource(value);
       });
       focusFromTextarea(editor, textareaRef.current, sourceRef.current);
       setEditorReady(true);
@@ -123,7 +121,8 @@ export function ScenarioPanel(props: Props) {
     });
     return () => {
       cancelled = true;
-      unsubscribe?.();
+      bindingRef.current?.dispose();
+      bindingRef.current = null;
       editorRef.current?.dispose();
       editorRef.current = null;
       setEditorReady(false);

@@ -109,6 +109,21 @@ test("a correct scenario shows no error in the editor", async ({ page }) => {
   await expect(page.locator(".monaco-editor .squiggly-error")).toHaveCount(1, { timeout: 15_000 });
 });
 
+test("typing after a board change edits that board's draft", async ({ page }) => {
+  await page.goto("/?board=pico");
+  await page.getByRole("button", { name: "Scenario", exact: true }).click();
+  await expectMonaco(page);
+  await chooseBoard(page, "pico2");
+  await expect(page).toHaveURL(/board=pico2/);
+  await page.getByRole("button", { name: "Scenario", exact: true }).click();
+  await expectMonaco(page);
+  await page.locator(".monaco-editor .view-lines").click();
+  await page.keyboard.type("// for pico2");
+  await expect(page.locator(".monaco-editor .view-lines")).toContainText("for pico2");
+  await expect.poll(() => page.evaluate(() => Object.entries(localStorage).filter(([, v]) => v.includes("for pico2")).map(([k]) => k)))
+    .toEqual([expect.stringMatching(/pico2$/)]);
+});
+
 test("colours the source and follows the page theme", async ({ page }) => {
   await page.goto("/?board=pico");
   await page.getByRole("button", { name: "Scenario", exact: true }).click();
