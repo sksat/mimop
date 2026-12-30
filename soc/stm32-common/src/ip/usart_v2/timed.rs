@@ -15,12 +15,19 @@ enum Action {
     Start(u16, u64),
     Break(u64),
     Detect,
+    Nack,
+    Guard,
     Edge(bool, bool, u32, bool),
     Ready,
     Disable,
 }
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub(super) struct Timing {
+    pub guard: bool,
+    pub retry: Option<u16>,
+    retries: u8,
+    nack: bool,
+    block: u8,
     ck: Option<bool>,
     reply: Option<u16>,
     received: Option<u16>,
@@ -95,6 +102,37 @@ impl<I: UsartV2Instance> UsartV2<I> {
                 .schedule(Tick(t.0.saturating_add(n)), Action::Disable);
         }
     }
+    pub fn nack_at(&mut self, t: Tick) {
+        let at = t.max(self.now);
+        self.timing().schedule(at, Action::Nack);
+    }
+    pub(super) fn card_byte(&mut self) {
+        let len = (self.regs[5] >> 24) as u8;
+        if len != 0 {
+            let w = self.timing();
+            w.block = w.block.saturating_add(1);
+            if w.block >= len {
+                w.block = 0;
+                self.regs[7] |= bit::ISR_EOBF;
+            }
+        }
+    }
+    fn card_end(&mut self, t: Tick, data: u16) {
+        let limit = ((self.regs[2] >> 17) & 7) as u8;
+        let w = self.timing();
+        if std::mem::take(&mut w.nack) && w.retries < limit {
+            w.retries += 1;
+            w.retry = Some(data);
+        } else {
+            w.retries = 0;
+        }
+        let delay = self.bit_ticks((self.regs[4] >> 8) as u64, 1);
+        if delay > 0 {
+            self.timing().guard = true;
+            self.timing()
+                .schedule(Tick(t.0.saturating_add(delay)), Action::Guard);
+        }
+    }
     pub fn clock_reply(&mut self, data: u16) {
         self.timing().reply = Some(data);
     }
@@ -147,6 +185,9 @@ impl<I: UsartV2Instance> UsartV2<I> {
         }
     }
     pub(super) fn release_word(&mut self, t: Tick, data: u16) {
+        if self.regs[2] & bit::CR3_SCEN != 0 {
+            self.card_end(t, data);
+        }
         if let Some(data) = self.timing.as_mut().and_then(|w| w.received.take())
             && self.enabled_rx()
         {
@@ -266,6 +307,22 @@ impl<I: UsartV2Instance> UsartV2<I> {
                         *self.timing().received.get_or_insert(0) |= 1 << i;
                     }
                     self.emit(WireEvent::Ck(t, level, sample));
+                }
+                Action::Nack
+                    if self.regs[2] & 0x30 == 0x30
+                        && self.shift.is_some_and(|s| {
+                            s.data.is_some() && s.end.0 - t.0 <= self.bit_ticks(3, 2)
+                        }) =>
+                {
+                    self.timing().nack = true;
+                    self.regs[7] |= bit::ISR_FE;
+                }
+                Action::Guard => {
+                    self.timing().guard = false;
+                    self.start(t);
+                    if self.shift.is_none() && self.tx_fifo.is_empty() {
+                        self.regs[7] |= bit::ISR_TC;
+                    }
                 }
                 Action::Ready => {
                     self.timing().waiting = false;

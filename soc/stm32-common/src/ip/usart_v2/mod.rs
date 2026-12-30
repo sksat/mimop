@@ -254,13 +254,18 @@ impl<I: UsartV2Instance> UsartV2<I> {
         self.regs[(reg::ISR / 4) as usize] = s;
     }
     fn start(&mut self, at: Tick) {
-        if self.shift.is_some() || !self.clock_enabled || !self.enabled_tx() {
+        if self.timing.as_ref().is_some_and(|w| w.guard)
+            || self.shift.is_some()
+            || !self.clock_enabled
+            || !self.enabled_tx()
+        {
             return;
         }
         if !self.idle_pending && self.start_break(at) {
             return;
         }
         if !self.idle_pending
+            && self.timing.as_ref().is_none_or(|w| w.retry.is_none())
             && (self.tx_fifo.is_empty() || (self.cts_high && self.r(reg::CR3) & bit::CR3_CTSE != 0))
         {
             self.id.end_burst(false);
@@ -281,7 +286,12 @@ impl<I: UsartV2Instance> UsartV2<I> {
             });
             return;
         }
-        if let Some(data) = self.tx_fifo.pop_front() {
+        if let Some(data) = self
+            .timing
+            .as_mut()
+            .and_then(|w| w.retry.take())
+            .or_else(|| self.tx_fifo.pop_front())
+        {
             if self.timing.is_some() || self.single_wire() || self.regs[1] & bit::CR2_CLKEN != 0 {
                 self.drive_word(at, data);
             }
@@ -379,6 +389,9 @@ impl<I: UsartV2Instance> UsartV2<I> {
         self.refresh();
     }
     fn deliver(&mut self, data: u16, errors: u8) {
+        if self.regs[2] & bit::CR3_SCEN != 0 {
+            self.card_byte();
+        }
         self.arm_timeout();
         let (data, errors) = self.decode_word(data, errors);
         if !self.accept_word(data) {
@@ -458,7 +471,10 @@ impl<I: UsartV2Instance> UsartV2<I> {
                 {
                     self.stop_driver(t);
                 }
-                if self.shift.is_none() && self.tx_fifo.is_empty() {
+                if self.shift.is_none()
+                    && self.tx_fifo.is_empty()
+                    && self.timing.as_ref().is_none_or(|w| w.guard)
+                {
                     self.regs[(reg::ISR / 4) as usize] |= bit::ISR_TC
                 }
             }
@@ -634,8 +650,6 @@ impl<I: UsartV2Instance> UsartV2<I> {
             && (a & bit::CR1_UESM != 0 || c & (bit::CR3_WUS | bit::CR3_WUFIE) != 0)
         {
             Some("Stop wakeup")
-        } else if c & bit::CR3_SCEN != 0 {
-            Some("smartcard")
         } else if c & bit::CR3_IREN != 0 {
             Some("IrDA")
         } else if !self.cap().flow_control
@@ -674,7 +688,8 @@ impl<I: UsartV2Instance> UsartV2<I> {
             Some("USART CR1 feature")
         } else if b & !(0xffffcff0 | bit::CR2_STOP) != 0 {
             Some("USART CR2 feature")
-        } else if c & !(3 << 14
+        } else if c & !(0xe0030
+            | 3 << 14
             | bit::CR3_HDSEL
             | bit::CR3_DDRE
             | 1 << 11
