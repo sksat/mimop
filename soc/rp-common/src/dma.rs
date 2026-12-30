@@ -643,6 +643,18 @@ impl<const N: usize> DmaControllerN<N> {
         if !ch.enabled() {
             return;
         }
+        // RP2040 §2.5.2. Outside an abort, the live count is the
+        // entire reload word. Zero-length starts still need settle.
+        if N == NUM_CHANNELS
+            && (self.abort_new | self.abort_ready | self.abort_retiring) == 0
+            && ch.trans_count_reload != 0
+        {
+            if !ch.busy {
+                ch.trigger(u32::MAX);
+                self.busy_mask |= bit;
+            }
+            return;
+        }
         // Only the final abort cycle accepts a trigger; the count stays zero.
         if self.e5 && (self.abort_ready | self.abort_retiring) & bit != 0 {
             self.abort_retrigger |= bit;
@@ -1047,6 +1059,15 @@ impl<const N: usize> DmaControllerN<N> {
         if offset < (N as u32) * CH_STRIDE {
             let ch_idx = (offset / CH_STRIDE) as usize;
             let ch_offset = offset % CH_STRIDE;
+            // §2.5.6.2. Repeated configuration words need no decode.
+            // CTRL_TRIG and error acknowledgements still have side effects.
+            if matches!(ch_offset, CH_AL1_CTRL | CH_AL2_CTRL | CH_AL3_CTRL)
+                && write_kind == WriteKind::Normal
+                && value == self.channels[ch_idx].ctrl
+                && self.channels[ch_idx].decoded.data_size != 0
+            {
+                return;
+            }
             self.write_ch_reg(ch_idx, ch_offset, value, write_kind);
             // RP2040 §2.5.2. Address writes in a control block leave CTRL intact.
             if matches!(
