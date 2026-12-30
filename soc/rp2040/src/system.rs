@@ -2817,10 +2817,7 @@ impl Rp2040System {
             errata,
             variant: config.variant,
         };
-        system
-            .bus
-            .rom_mut()
-            .load(0x13, &[config.variant.bootrom_version()]);
+        crate::bootrom::direct::install(system.bus.rom_mut(), config.variant.bootrom_version());
         system.bus.take_code_dirty();
         system.enter_core1_rom_wait();
         Ok(system)
@@ -4875,6 +4872,17 @@ impl Rp2040System {
     }
 
     fn handle_cpu_error(&mut self, core_id: usize, e: execute::CpuError) {
+        if matches!(e, execute::CpuError::Breakpoint { imm8: 0 })
+            && !self.periph.rom_flash
+            && let Some(result) = self.rom_call(core_id)
+        {
+            if let Err(reason) = result {
+                self.halted = true;
+                self.halt_reason = Some(reason);
+            }
+            self.effects.batch_break = true;
+            return;
+        }
         if matches!(e, execute::CpuError::Breakpoint { .. })
             && (self.gdb_execution || self.core_debug[core_id].debug_enabled())
         {

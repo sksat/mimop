@@ -125,6 +125,13 @@ fn pico_variant_and_override_continue_after_restore() {
         ErrataConfig::new(variant).with_override("RP2040-E1", Override::ForceOff),
     )
     .unwrap();
+    let mut default = PicoSystem::new();
+    // Keep each board’s main core in SRAM while the watchdog counts down.
+    for board in [&mut original, &mut default] {
+        let pc = 0x2000_0100;
+        board.soc_mut().bus.sram_mut().load(pc, &[0xfe, 0xe7]);
+        board.soc_mut().core0.cpu.pc = pc;
+    }
     original.run_until(Tick(200));
     let bytes = original.save_state().unwrap();
     let mut restored = PicoSystem::new();
@@ -132,7 +139,6 @@ fn pico_variant_and_override_continue_after_restore() {
     assert_eq!(restored.soc().variant(), variant);
     assert!(!restored.soc().errata().has(RP2040_E1));
     assert_eq!(restored.save_state().unwrap(), bytes);
-    let mut default = PicoSystem::new();
     for board in [&mut original, &mut restored, &mut default] {
         let now = board.soc().current_tick.0;
         board

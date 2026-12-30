@@ -149,7 +149,7 @@ mod format_tests {
             .map(|b| format!("{b:02x}"))
             .collect::<String>();
         assert_eq!(
-            hash, "c4ffc607661f9742c517c9fe4a6913a1139e1e980fa8b8470605c768957445d1",
+            hash, "c8c335563aeab825028b9cf1f545b18bb1df71f9095aec567823a6e337fe2a57",
             "the saved-state payload changed. If the layout (fields, order, types) changed, bump SCHEMA_VERSION; then update this hash."
         );
     }
@@ -187,7 +187,7 @@ mod format_tests {
             .map(|b| format!("{b:02x}"))
             .collect::<String>();
         assert_eq!(
-            hash, "7fe0a329b83c8303d20181ce60f1ef6ef21720e9db360b1d375a5267e1db2fe4",
+            hash, "57e2bd57607c854d472bf9fca6a59d6fbde460512db3a891fa86cc73231e6a72",
             "the saved-state payload changed. If the layout (fields, order, types) changed, bump the SoC and board SCHEMA_VERSION; then update this hash."
         );
     }

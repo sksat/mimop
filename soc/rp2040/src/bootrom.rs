@@ -1,4 +1,5 @@
 //! Validated RP2040 mask ROM image metadata.
+pub(crate) mod direct;
 
 use sha2::{Digest, Sha256};
 
