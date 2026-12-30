@@ -477,6 +477,9 @@ impl<W: Wiring> UsbHost for Board<W> {
 /// Duplicate circuit button labels resolve to the first component in graph order.
 impl<W: Wiring> mimop::board_io::BoardInput for Board<W> {
     fn push_uart_rx(&mut self, index: u8, byte: u8) {
+        if self.system.uart_stopped(index) {
+            return;
+        }
         match index {
             0 => self.system.periph.uart0.inject_rx(byte),
             1 => self.system.periph.uart1.inject_rx(byte),

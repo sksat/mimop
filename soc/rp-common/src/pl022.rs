@@ -100,6 +100,11 @@ struct Shift {
 }
 
 impl Spi {
+    pub fn defer(&mut self, n: u64) {
+        if let Some(s) = &mut self.shift {
+            s.at = s.at.saturating_add(n);
+        }
+    }
     pub fn new() -> Self {
         Self::default()
     }

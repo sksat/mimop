@@ -55,6 +55,10 @@ impl Default for Watchdog {
 }
 
 impl Watchdog {
+    pub(crate) fn defer(&mut self, n: u64) {
+        self.ref_tick = self.ref_tick.saturating_add(n);
+        self.deadline = self.deadline.saturating_add(n);
+    }
     pub fn new() -> Self {
         Self::default()
     }

@@ -356,6 +356,9 @@ impl Peripherals {
 pub fn write(periph: &mut Peripherals, addr: u32, value: u32, kind: WriteKind, now: u64) -> bool {
     if RomMmio::contains(addr) {
         periph.sysctrl.rom.write(addr, value, kind);
+        if addr == 0x400e8010 && periph.sysctrl.rom.rosc.read(16) == 0x636f6d61 {
+            periph.sysctrl.xosc.power = mimop_rp_common::Dormant::Rosc;
+        }
         return true;
     }
     if !contains(addr) {
@@ -496,9 +499,6 @@ pub fn write(periph: &mut Peripherals, addr: u32, value: u32, kind: WriteKind, n
         }
         xosc::BASE => {
             s.xosc.write(off, value, kind, now);
-            if s.xosc.dormant_ignored {
-                s.leniency.record(Leniency::XoscDormantIgnored);
-            }
             true
         }
         pll::SYS_BASE | pll::USB_BASE => {

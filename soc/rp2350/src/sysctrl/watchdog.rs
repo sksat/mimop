@@ -49,6 +49,10 @@ impl Default for Watchdog {
 }
 
 impl Watchdog {
+    pub(crate) fn defer(&mut self, n: u64) {
+        self.set_at = self.set_at.saturating_add(n);
+        self.deadline = self.deadline.saturating_add(n);
+    }
     /// Reject invalid rate fractions before clock arithmetic can divide by zero.
     pub fn valid_saved_state(&self) -> bool {
         self.period_num != 0

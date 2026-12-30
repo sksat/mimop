@@ -12,7 +12,7 @@ pub struct Xosc {
     startup: u32,
     count: u32,
     enabled_at: Option<u64>,
-    dormant_active: bool,
+    pub(crate) power: Dormant,
 }
 
 impl Default for Xosc {
@@ -23,11 +23,12 @@ impl Default for Xosc {
             startup: 0xc4,
             count: 0,
             enabled_at: None,
-            dormant_active: false,
+            power: Dormant::Running,
         }
     }
 }
 
+use mimop_rp_common::Dormant;
 impl Xosc {
     pub fn new() -> Self {
         Self::default()
@@ -39,7 +40,7 @@ impl Xosc {
         self.stable_at().is_some_and(|tick| now >= tick)
     }
     pub fn stable_at(&self) -> Option<u64> {
-        let start = self.enabled_at.filter(|_| !self.dormant_active)?;
+        let start = self.enabled_at.filter(|_| self.power != Dormant::Xosc)?;
         let cycles = u64::from(self.startup & 0x3fff)
             * 256
             * if self.startup & (1 << 20) != 0 { 4 } else { 1 };
@@ -51,7 +52,7 @@ impl Xosc {
             0 => self.ctrl,
             4 => {
                 (u32::from(self.stable(now)) << 31)
-                    | (u32::from(self.enabled_at.is_some() && !self.dormant_active) << 12)
+                    | (u32::from(self.enabled_at.is_some() && self.power != Dormant::Xosc) << 12)
             }
             8 => self.dormant,
             12 => self.startup,
@@ -68,7 +69,7 @@ impl Xosc {
                 match (next >> 12) & 0xfff {
                     0xfab if !was_enabled => {
                         self.enabled_at = Some(now);
-                        self.dormant_active = false;
+                        self.power = Dormant::Running;
                     }
                     0xd1e => self.enabled_at = None,
                     _ => {}
@@ -77,9 +78,9 @@ impl Xosc {
             8 => {
                 self.dormant = kind.apply(self.dormant, value);
                 match self.dormant {
-                    0x636f_6d61 => self.dormant_active = true,
+                    0x636f_6d61 => self.power = Dormant::Xosc,
                     0x7761_6b65 => {
-                        self.dormant_active = false;
+                        self.power = Dormant::Running;
                         if self.enabled_at.is_some() {
                             self.enabled_at = Some(now);
                         }

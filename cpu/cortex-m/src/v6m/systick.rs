@@ -88,6 +88,10 @@ fn value_after(v: u32, rvr: u32, k: u64) -> (u32, u64) {
 }
 
 impl SysTick {
+    pub fn defer(&mut self, n: u64) {
+        self.base = self.base.saturating_add(n);
+        self.next_fire = self.next_fire.saturating_add(n);
+    }
     /// Reject malformed persisted counter geometry before deadline arithmetic.
     pub fn valid_saved_state(&self, now: u64) -> bool {
         self.reference_ticks != 0

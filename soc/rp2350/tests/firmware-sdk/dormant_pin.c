@@ -1,4 +1,5 @@
 #include "pico/stdlib.h"
+#include "hardware/sync.h"
 #include "hardware/clocks.h"
 #include "hardware/pll.h"
 #include "hardware/structs/xosc.h"

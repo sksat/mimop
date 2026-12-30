@@ -47,3 +47,17 @@ pub trait DreqSource {
     /// RX FIFO has data — DMA can read.
     fn rx_dreq(&self) -> bool;
 }
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub enum Dormant {
+    #[default]
+    Running,
+    Xosc,
+    Rosc,
+    Starting(u64),
+}
+impl Dormant {
+    pub fn waiting(self) -> bool {
+        matches!(self, Self::Xosc | Self::Rosc)
+    }
+}

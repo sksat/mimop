@@ -59,6 +59,13 @@ pub(super) fn read_timed(
 }
 
 pub(super) fn read(periph: &Peripherals, addr: u32, now: u64) -> Option<u32> {
+    if addr == 0x4006000c {
+        return Some(if periph.xosc.power == mimop_rp_common::Dormant::Rosc {
+            0x636f6d61
+        } else {
+            0x77616b65
+        });
+    }
     if let Some(v) = periph.qspi.stream.peek(addr) {
         return Some(v);
     }
@@ -133,6 +140,13 @@ pub(super) fn write(
     kind: WriteKind,
     now: u64,
 ) -> bool {
+    if addr == 0x4006000c {
+        if kind.apply(0x77616b65, value) == 0x636f6d61 {
+            periph.xosc.power = mimop_rp_common::Dormant::Rosc;
+            effects.batch_break = true;
+        }
+        return true;
+    }
     if periph.qspi.stream.write(addr, value, bus.flash()) {
         return true;
     }

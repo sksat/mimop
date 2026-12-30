@@ -11,7 +11,6 @@ pub enum Leniency {
     TimerWithoutTick,
     FixedSysClock,
     TickRateFixed,
-    XoscDormantIgnored,
     PsmNotModelled,
     AdcFixedClock,
     PwmDreqUnmodelled,
@@ -41,7 +40,6 @@ impl Leniency {
             Self::TickRateFixed => {
                 "TIMER0/1, SysTick and WATCHDOG ticks assume 1 µs where clk_ref or TICKS CYCLES give another rate"
             }
-            Self::XoscDormantIgnored => "XOSC dormant entry is ignored",
             Self::PsmNotModelled => "PSM forced power-off does not gate subsystems",
             Self::AdcFixedClock => {
                 "ADC converts at 48 MHz clk_adc timing regardless of CLOCKS configuration"
@@ -80,7 +78,6 @@ impl LeniencyBits {
             Leniency::TimerWithoutTick,
             Leniency::FixedSysClock,
             Leniency::TickRateFixed,
-            Leniency::XoscDormantIgnored,
             Leniency::PsmNotModelled,
             Leniency::AdcFixedClock,
             Leniency::PwmDreqUnmodelled,

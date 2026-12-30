@@ -77,6 +77,7 @@ pub(crate) const REG_INTS: u32 = 0x48;
 /// are entirely independent: distinct counter offsets, alarms, interrupts.
 #[derive(Debug, Clone, Default, serde::Serialize, serde::Deserialize)]
 pub struct Timer {
+    pub(crate) stopped: u64,
     /// Counter offset (us): `current_us = tick_to_us(tick) + offset`.
     /// Wraps at i64 width — software typically only writes small offsets.
     offset: i64,
@@ -128,7 +129,7 @@ impl Timer {
     }
 
     fn current_us(&self, tick: Tick) -> u64 {
-        (Self::tick_to_us(tick) as i64 + self.offset) as u64
+        (Self::tick_to_us(Tick(tick.0.saturating_sub(self.stopped))) as i64 + self.offset) as u64
     }
 
     /// Non-destructive debug read. Mirrors `read()` without side effects:
@@ -211,7 +212,8 @@ impl Timer {
                     None => (self.current_us(tick) >> 32) as u32,
                 };
                 let new_time = ((high as u64) << 32) | (value as u64);
-                self.offset = new_time as i64 - Self::tick_to_us(tick) as i64;
+                self.offset = new_time as i64
+                    - Self::tick_to_us(Tick(tick.0.saturating_sub(self.stopped))) as i64;
             }
             REG_ALARM0..=REG_ALARM3 if (offset & 3) == 0 => {
                 let idx = ((offset - REG_ALARM0) / 4) as usize;

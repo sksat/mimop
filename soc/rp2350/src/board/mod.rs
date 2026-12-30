@@ -4,7 +4,7 @@ mod state;
 pub trait Wiring: Sized {
     const ID: &'static str;
     const STATE_ID: &'static str = Self::ID;
-    const SCHEMA_VERSION: u32 = 17;
+    const SCHEMA_VERSION: u32 = 18;
     const LED: u8 = 25;
     const PIXEL: Option<(u8, u8)> = None;
     fn connect(_board: &mut Board<Self>) {}
@@ -267,6 +267,9 @@ impl<W: Wiring> BoardTrait for Board<W> {
 
 impl<W: Wiring> mimop::board_io::BoardInput for Board<W> {
     fn push_uart_rx(&mut self, index: u8, byte: u8) {
+        if self.system.uart_stopped(index) {
+            return;
+        }
         match index {
             0 => self.system.periph.uart0.inject_rx(byte),
             1 => self.system.periph.uart1.inject_rx(byte),

@@ -3503,6 +3503,12 @@ impl Rp2040System {
     /// (CPU0 → DMA → PIO0 → PIO1 → Timer) before post-step settle and
     /// tick advancement.
     pub fn step_one(&mut self) -> Option<Tick> {
+        if !self.halted
+            && self.is_dormant()
+            && self.wait_dormant(Tick(self.current_tick.0.saturating_add(1)))
+        {
+            return Some(self.current_tick);
+        }
         if self.halted {
             return None;
         }
@@ -3768,6 +3774,9 @@ impl Rp2040System {
         };
         let mut short_streak = 0u32;
         while self.current_tick < limit && !self.halted {
+            if self.is_dormant() && self.wait_dormant(limit) {
+                continue;
+            }
             if self.current_tick.0 >= retry_at {
                 if let Some((end, inline_pio, inline_dma, spi_wired)) = self.cpu_only_window(limit)
                 {
@@ -4924,6 +4933,9 @@ impl Rp2040System {
     #[inline(never)]
     fn run_until_lenient(&mut self, limit: Tick) {
         while self.current_tick < limit && !self.halted {
+            if self.is_dormant() && self.wait_dormant(limit) {
+                continue;
+            }
             self.step_one();
         }
     }
@@ -6274,6 +6286,9 @@ impl Rp2040System {
     ///
     /// [`BoardInput::push_uart_rx_paced`]: mimop::board::BoardInput::push_uart_rx_paced
     pub fn push_uart_rx_paced(&mut self, index: u8, byte: u8) -> UartRxAccept {
+        if self.uart_stopped(index) {
+            return UartRxAccept::ReceiverDisabled;
+        }
         let now = self.current_tick.0;
         self.periph.refresh_uart_clock_if_due(now);
         let uart = match index {
@@ -6290,6 +6305,9 @@ impl Rp2040System {
         byte: u8,
         error: mimop::fault::UartLineError,
     ) -> UartRxAccept {
+        if self.uart_stopped(index) {
+            return UartRxAccept::ReceiverDisabled;
+        }
         if error == mimop::fault::UartLineError::Noise {
             return UartRxAccept::UnsupportedError;
         }
@@ -6502,9 +6520,55 @@ impl Rp2040System {
         }
     }
 
-    /// Returns the halt reason, if the system was halted due to an error.
+    pub(crate) fn uart_stopped(&self, index: u8) -> bool {
+        index < 2 && (self.is_dormant() || self.periph.clocks.off & (3 << (38 + index * 2)) != 0)
+    }
+    pub fn is_dormant(&self) -> bool {
+        self.periph.xosc.power != mimop_rp_common::Dormant::Running
+    }
+    fn wait_dormant(&mut self, limit: Tick) -> bool {
+        use mimop_rp_common::Dormant;
+        let now = self.current_tick.0;
+        let mut end = limit.0;
+        if self.periph.xosc.power.waiting() {
+            self.sample_gpio_irq();
+            if self.periph.io_bank0.pending_pins(2) != 0
+                || self.periph.qspi.io.bank.pending_pins(2) != 0
+            {
+                let ready = if self.periph.xosc.power == Dormant::Xosc {
+                    self.periph.xosc.write(
+                        8,
+                        0x77616b65,
+                        mimop_rp_common::write_kind::WriteKind::Normal,
+                        now,
+                    );
+                    self.periph.xosc.stable_at().unwrap_or(now + 1)
+                } else {
+                    now + crate::timer::SYS_CLK_HZ.div_ceil(6_000_000)
+                };
+                self.periph.xosc.power = Dormant::Starting(ready);
+            }
+        }
+        if let Dormant::Starting(ready) = self.periph.xosc.power {
+            end = end.min(ready);
+        }
+        let n = end - now;
+        self.periph.defer(u64::MAX, n);
+        self.core0.scs.systick.defer(n);
+        self.core1.scs.systick.defer(n);
+        self.periph.watchdog.defer(n);
+        self.periph.spi0.defer(n);
+        self.periph.spi1.defer(n);
+        self.periph.i2c_bus.defer(n);
+        self.current_tick = Tick(end);
+        if self.periph.xosc.power == Dormant::Starting(end) {
+            self.periph.xosc.power = Dormant::Running;
+        }
+        self.refresh_system_deadline();
+        n != 0
+    }
     pub fn halt_reason(&self) -> Option<&str> {
-        self.halt_reason.as_deref()
+        self.halt_reason.as_deref().or_else(||self.periph.xosc.power.waiting().then_some("DORMANT waiting for external input. Debugger power requests are unsupported, watchdog clock stopped"))
     }
 
     fn gdb_step(&mut self) -> Option<Tick> {
@@ -6976,6 +7040,13 @@ impl DebugTarget for Rp2040System {
         // atomic halt_requested flag, for a
         // (GDB RSP server with non-blocking I/O).
         while self.current_tick < tick_limit && !self.halted {
+            if self.is_dormant() {
+                return StopReason::Error(
+                    self.halt_reason()
+                        .unwrap_or("DORMANT oscillator restarting")
+                        .into(),
+                );
+            }
             // Check breakpoints before stepping (skip if resume just cleared
             // the halt at this address — allows continuing past a breakpoint).
             if !self.debug_halted[0] && self.breakpoints.contains_key(&self.core0.cpu.pc) {

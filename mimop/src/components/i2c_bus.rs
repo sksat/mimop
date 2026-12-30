@@ -49,6 +49,11 @@ impl Event {
 }
 
 impl I2cBus {
+    pub fn defer(&mut self, n: u64) {
+        if let Some(d) = &mut self.deadline {
+            *d = d.saturating_add(n);
+        }
+    }
     #[inline]
     pub fn claim(&mut self, owner: Owner, ticks: u32, hz: u32) -> Result<(), &'static str> {
         if self.owner.is_some() {

@@ -27,6 +27,17 @@ struct Line {
     abort: u32,
 }
 impl Network {
+    pub fn defer(&mut self, n: u64) {
+        for line in &mut self.lines {
+            line.bus.defer(n);
+        }
+        for d in [&mut self.spi_due, &mut self.deadline]
+            .into_iter()
+            .flatten()
+        {
+            *d = d.saturating_add(n);
+        }
+    }
     pub fn wire(&mut self, pins: [u8; 4]) -> Result<(), InputError> {
         if pins
             .iter()

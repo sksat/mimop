@@ -2543,6 +2543,11 @@ pub fn cmd_run(args: &RunArgs) -> i32 {
                 eprintln!("{}", result.profile);
             }
 
+            if !result.halted
+                && let Some(reason) = &result.halt_reason
+            {
+                eprintln!("{reason}");
+            }
             if !scenario_passed(&scenario) || result.halted {
                 if let Some(reason) = &result.halt_reason {
                     eprintln!("HALTED: {}", reason);

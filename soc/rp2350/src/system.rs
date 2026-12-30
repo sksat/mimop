@@ -3012,6 +3012,9 @@ impl Rp2350System {
     ///
     /// [`BoardInput::push_uart_rx_paced`]: mimop::board::BoardInput::push_uart_rx_paced
     pub fn push_uart_rx_paced(&mut self, index: u8, byte: u8) -> UartRxAccept {
+        if self.uart_stopped(index) {
+            return UartRxAccept::ReceiverDisabled;
+        }
         let now = self.current_tick.0;
         self.periph.refresh_uart_clock_if_due(now);
         let uart = match index {
@@ -3028,6 +3031,9 @@ impl Rp2350System {
         byte: u8,
         error: mimop::fault::UartLineError,
     ) -> UartRxAccept {
+        if self.uart_stopped(index) {
+            return UartRxAccept::ReceiverDisabled;
+        }
         if error == mimop::fault::UartLineError::Noise {
             return UartRxAccept::UnsupportedError;
         }
@@ -3056,8 +3062,68 @@ impl Rp2350System {
         self.halted
     }
 
+    pub(crate) fn uart_stopped(&self, index: u8) -> bool {
+        index < 2 && (self.is_dormant())
+    }
+    pub fn is_dormant(&self) -> bool {
+        self.periph.sysctrl.xosc.power != mimop_rp_common::Dormant::Running
+    }
+    fn wait_dormant(&mut self, limit: Tick) -> bool {
+        use mimop_rp_common::Dormant;
+        let now = self.current_tick.0;
+        let mut end = limit.0;
+        if self.periph.sysctrl.xosc.power.waiting() {
+            self.sample_gpio_irq();
+            if self.periph.io_bank0.pending_pins(2) != 0
+                || self.periph.sysctrl.io_qspi.pins.bank.pending_pins(2) != 0
+            {
+                let ready = if self.periph.sysctrl.xosc.power == Dormant::Xosc {
+                    self.periph.sysctrl.xosc.write(
+                        8,
+                        0x77616b65,
+                        mimop_rp_common::write_kind::WriteKind::Normal,
+                        now,
+                    );
+                    self.periph.sysctrl.xosc.stable_at().unwrap_or(now + 1)
+                } else {
+                    self.periph.sysctrl.rom.rosc.write(
+                        16,
+                        0x77616b65,
+                        mimop_rp_common::write_kind::WriteKind::Normal,
+                    );
+                    now + crate::timer::SYS_CLK_HZ.div_ceil(6_000_000)
+                };
+                self.periph.sysctrl.xosc.power = Dormant::Starting(ready);
+            }
+        }
+        if let Dormant::Starting(ready) = self.periph.sysctrl.xosc.power {
+            end = end.min(ready);
+        }
+        let n = end - now;
+        self.scs0.systick.defer(n);
+        self.scs1.systick.defer(n);
+        let p = &mut self.periph;
+        p.timer0.stopped += n;
+        p.timer1.stopped += n;
+        p.adc.defer(n);
+        p.uart0.defer(n);
+        p.uart1.defer(n);
+        p.pio0.defer(n);
+        p.pio1.defer(n);
+        p.pio2.defer(n);
+        self.periph.sysctrl.watchdog.defer(n);
+        self.periph.spi0.defer(n);
+        self.periph.spi1.defer(n);
+        self.periph.i2c_bus.defer(n);
+        self.current_tick = Tick(end);
+        if self.periph.sysctrl.xosc.power == Dormant::Starting(end) {
+            self.periph.sysctrl.xosc.power = Dormant::Running;
+        }
+
+        n != 0
+    }
     pub fn halt_reason(&self) -> Option<&str> {
-        self.halt_reason.as_deref()
+        self.halt_reason.as_deref().or_else(||self.periph.sysctrl.xosc.power.waiting().then_some("DORMANT waiting for external input. Debugger power requests are unsupported, watchdog clock stopped"))
     }
 
     /// Structured lockup reason, if the system halted because a core
@@ -3627,6 +3693,12 @@ impl Rp2350System {
     /// the post-step settle phase once. core0 always wins ties — same
     /// deterministic ordering used by the RP2040 sibling.
     pub fn step_one(&mut self) -> bool {
+        if !self.halted
+            && self.is_dormant()
+            && self.wait_dormant(Tick(self.current_tick.0.saturating_add(1)))
+        {
+            return true;
+        }
         if self.halted {
             return false;
         }
@@ -5230,6 +5302,9 @@ impl Rp2350System {
     #[inline(never)]
     fn run_until_reference(&mut self, limit: Tick) {
         while self.current_tick < limit && !self.halted {
+            if self.is_dormant() && self.wait_dormant(limit) {
+                continue;
+            }
             self.step_one();
         }
     }
@@ -5278,6 +5353,9 @@ impl Rp2350System {
         let mut retry_at = 0u64;
         let mut short_streak = 0u32;
         while self.current_tick < limit && !self.halted {
+            if self.is_dormant() && self.wait_dormant(limit) {
+                continue;
+            }
             if self.current_tick.0 >= retry_at {
                 if let Some((end, inline_pio, inline_dma, spi_wired)) = self.cpu_only_window(limit)
                 {

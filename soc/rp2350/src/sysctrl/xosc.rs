@@ -12,11 +12,12 @@ pub struct Xosc {
     dormant: u32,
     badwrite: bool,
     enabled_at: Option<u64>,
-    pub dormant_ignored: bool,
+    pub(crate) power: Dormant,
 }
+use mimop_rp_common::Dormant;
 impl Xosc {
     pub fn stable_at(&self) -> Option<u64> {
-        let start = self.enabled_at?;
+        let start = self.enabled_at.filter(|_| self.power != Dormant::Xosc)?;
         let cycles = u64::from(self.startup & 0x3fff)
             * 256
             * if self.startup & (1 << 20) != 0 { 4 } else { 1 };
@@ -73,8 +74,13 @@ impl Xosc {
             8 => {
                 let next = kind.apply(self.dormant, value);
                 if next == 0x636f_6d61 {
-                    self.dormant_ignored = true;
-                } else if next != 0x7761_6b65 {
+                    self.power = Dormant::Xosc;
+                } else if next == 0x77616b65 {
+                    self.power = Dormant::Running;
+                    if self.enabled_at.is_some() {
+                        self.enabled_at = Some(now);
+                    }
+                } else {
                     self.badwrite = true;
                 }
                 self.dormant = next;
