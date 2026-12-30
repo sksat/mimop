@@ -52,6 +52,7 @@ pub struct ScenarioRun<'a> {
     uart_lines: [Vec<String>; UART_PORTS],
     pads: u64,
     recorded_entries: usize,
+    input_base: Option<usize>,
     observed_tx_total: usize,
     events: Vec<Event>,
     completed: Vec<Event>,
@@ -257,13 +258,14 @@ impl<'a> ScenarioRun<'a> {
             pins,
         );
         let mut run = Self {
+            recorded_entries: session.applied_log().entries.len(),
             session,
             config,
             cursors: [0; UART_PORTS],
             lines: std::array::from_fn(|_| vec![]),
             uart_lines: std::array::from_fn(|_| vec![]),
             pads: 0,
-            recorded_entries: 0,
+            input_base: None,
             observed_tx_total: 0,
             events: vec![],
             completed: vec![],
@@ -418,7 +420,14 @@ impl<'a> ScenarioRun<'a> {
             if entry.source != SCENARIO_SOURCE {
                 continue;
             }
-            if entry.index == outcome.inputs.len() {
+            // Session input IDs also count host inputs and earlier runs.
+            let Some(index) = self
+                .input_base
+                .and_then(|base| entry.index.checked_sub(base))
+            else {
+                continue;
+            };
+            if index == outcome.inputs.len() {
                 let (action, requested_bytes) = match &entry.action {
                     Action::Ethernet(EthernetInput::Frame(data)) => (
                         format!(
@@ -434,7 +443,7 @@ impl<'a> ScenarioRun<'a> {
                     _ => (format!("{:?}", entry.action), None),
                 };
                 outcome.inputs.push(InputRecord {
-                    index: entry.index,
+                    index,
                     tick: entry.applied_tick,
                     action,
                     requested_bytes,
@@ -443,14 +452,14 @@ impl<'a> ScenarioRun<'a> {
                     drops: vec![],
                 });
             }
-            let record = &mut outcome.inputs[entry.index];
+            let record = &mut outcome.inputs[index];
             record.accepted.extend_from_slice(&entry.delivered);
             if let Some(next) = &entry.continuation {
                 record.continuations.push(next.tick);
             }
             record.drops.extend(entry.warnings.iter().cloned());
             if first_drop.is_none() {
-                first_drop = entry.warnings.first().cloned().map(|s| (s, entry.index));
+                first_drop = entry.warnings.first().cloned().map(|s| (s, index));
             }
         }
         self.recorded_entries = self.session.applied_log().entries.len();
@@ -490,12 +499,17 @@ impl<'a> ScenarioRun<'a> {
                     .warnings
                     .push("bootsel has no SoC-visible effect".into());
             }
-            if let Err(msg) = self.session.push_scenario_input(board, action) {
-                let tick = board.current_tick().0;
-                let mut failure = Failure::new(FailureKind::InputRejected, tick, msg);
-                failure.site = site;
-                shared.borrow_mut().engine.fail(failure);
-                break;
+            match self.session.push_scenario_input(board, action) {
+                Ok(index) => {
+                    self.input_base.get_or_insert(index);
+                }
+                Err(msg) => {
+                    let tick = board.current_tick().0;
+                    let mut failure = Failure::new(FailureKind::InputRejected, tick, msg);
+                    failure.site = site;
+                    shared.borrow_mut().engine.fail(failure);
+                    break;
+                }
             }
             self.input_sites.push(site);
         }

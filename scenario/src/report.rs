@@ -205,6 +205,13 @@ impl fmt::Display for ScenarioOutcome {
         }
     }
 }
+impl fmt::Display for Failure {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{} at tick {}", self.message, self.tick)
+    }
+}
+impl std::error::Error for Failure {}
+
 #[cfg(test)]
 mod tests {
     use super::*;

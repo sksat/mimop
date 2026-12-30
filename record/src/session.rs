@@ -194,7 +194,14 @@ impl<'a> Session<'a> {
         board: &mut B,
         action: Action,
     ) -> Result<usize, String> {
-        self.push_input(board, action, SCENARIO_SOURCE)
+        self.push_input(
+            board,
+            action,
+            SCENARIO_SOURCE,
+            std::convert::identity,
+            std::convert::identity,
+            |e| e.to_string(),
+        )
     }
 
     /// Apply input from an attached program at this boundary.
@@ -203,7 +210,14 @@ impl<'a> Session<'a> {
         board: &mut B,
         action: Action,
     ) -> Result<usize, String> {
-        self.push_input(board, action, HOST_SOURCE)
+        self.push_input(
+            board,
+            action,
+            HOST_SOURCE,
+            std::convert::identity,
+            std::convert::identity,
+            |e| e.to_string(),
+        )
     }
 
     /// Whether UART bytes from this source still wait for room on the port's wire.
@@ -216,23 +230,46 @@ impl<'a> Session<'a> {
         })
     }
 
-    fn push_input<B: BoardSystem + BoardControl + BoardInput + BoardSignals + ?Sized>(
+    /// Host input with the board's original rejection reason.
+    pub fn input<B: BoardSystem + BoardControl + BoardInput + BoardSignals + ?Sized>(
+        &mut self,
+        board: &mut B,
+        action: Action,
+    ) -> Result<usize, mimop_core::board_io::InputError> {
+        use mimop_core::board_io::InputError::{InvalidArgument, Unsupported};
+        self.push_input(
+            board,
+            action,
+            HOST_SOURCE,
+            InvalidArgument,
+            Unsupported,
+            std::convert::identity,
+        )
+    }
+
+    fn push_input<E, B: BoardSystem + BoardControl + BoardInput + BoardSignals + ?Sized>(
         &mut self,
         board: &mut B,
         action: Action,
         source: usize,
-    ) -> Result<usize, String> {
-        self.apply_due_now(board)?;
+        invalid: fn(String) -> E,
+        unsupported: fn(String) -> E,
+        rejected: fn(mimop_core::board_io::InputError) -> E,
+    ) -> Result<usize, E> {
+        self.apply_due_now(board).map_err(invalid)?;
         if let Action::Usb(UsbInput::Serial(bytes)) = &action {
             if self.usb_pending() {
-                return Err("USB busy, accepted 0 bytes".into());
+                return Err(invalid("USB busy, accepted 0 bytes".into()));
             }
-            let room = board.usb().ok_or("no USB connector")?.send_capacity();
+            let room = board
+                .usb()
+                .ok_or_else(|| unsupported("no USB connector".into()))?
+                .send_capacity();
             if bytes.is_empty() || bytes.len() > room + mimop_core::usb::USB_PENDING {
-                return Err(format!(
+                return Err(invalid(format!(
                     "USB accepts 1 to {} bytes including pending input",
                     room + mimop_core::usb::USB_PENDING
-                ));
+                )));
             }
         }
         let index = self.pushed_inputs;
@@ -245,21 +282,21 @@ impl<'a> Session<'a> {
             index,
             action,
         };
-        let result = self
-            .ethernet
-            .apply(board, &event, now)
-            .map_err(|e| e.to_string())?;
+        let result = self.ethernet.apply(board, &event, now).map_err(rejected)?;
         if let Action::Uart { port, .. } = event.action
             && let Some(recorder) = self.recorder.as_mut()
         {
             for &(byte, due) in &result.delivered {
                 if let Some(cfg) = board.uart_rx_line_config(port) {
-                    recorder.uart_rx(port, byte, now, due, cfg)?;
+                    recorder
+                        .uart_rx(port, byte, now, due, cfg)
+                        .map_err(invalid)?;
                 }
             }
         }
         self.ethernet
-            .input(board, now, &event.action, &result, self.timeline.as_mut())?;
+            .input(board, now, &event.action, &result, self.timeline.as_mut())
+            .map_err(invalid)?;
         if let Action::Usb(UsbInput::Cable(v)) = event.action {
             self.usb_active = v;
         }
@@ -269,7 +306,7 @@ impl<'a> Session<'a> {
                 schedule.push_continuation(next);
             } else {
                 let mut schedule = InputSchedule::new(vec![], board.sys_clk_hz(), &|_| None)
-                    .map_err(|e| e.to_string())?;
+                    .map_err(|e| invalid(e.to_string()))?;
                 schedule.push_continuation(next);
                 self.schedule = Some(schedule);
             }
@@ -304,7 +341,7 @@ impl<'a> Session<'a> {
         if self.writer.is_some() {
             return Err("recording already started".into());
         }
-        self.recorder = Some(Recorder::new(selection.clone()));
+        let mut recorder = Recorder::new(selection.clone());
         self.apply_due(board)?;
         let name = board
             .board_name()
@@ -333,14 +370,9 @@ impl<'a> Session<'a> {
             self.warnings
                 .push("VCD timestamps quantised to 1 ps for this clock".into());
         }
-        sink.begin(
-            &self
-                .recorder
-                .as_mut()
-                .unwrap()
-                .initial_values(&Self::sample(board)),
-        )
-        .map_err(|e| e.to_string())?;
+        sink.begin(&recorder.initial_values(&Self::sample(board)))
+            .map_err(|e| e.to_string())?;
+        self.recorder = Some(recorder);
         self.writer = Some(sink);
         self.initial_sample_pending = true;
         Ok(())
@@ -557,13 +589,25 @@ impl<'a> Session<'a> {
         board: &mut B,
         limit: u64,
     ) -> Result<(), String> {
+        if !self.advance(board, limit)? {
+            return Err("board made no progress".into());
+        }
+        Ok(())
+    }
+
+    /// Like run_until, with a distinct false result for a stalled board.
+    pub fn advance<B: BoardSystem + BoardControl + BoardInput + BoardSignals + ?Sized>(
+        &mut self,
+        board: &mut B,
+        limit: u64,
+    ) -> Result<bool, String> {
         while board.current_tick().0 < limit.min(self.deadline()) && !board.is_halted() {
             if self.interrupted() {
-                return Ok(());
+                return Ok(true);
             }
             if self.opts.step_mode || self.recorder.is_some() {
                 if !self.step(board)? {
-                    break;
+                    return Ok(board.is_halted());
                 }
             } else {
                 self.apply_due(board)?;
@@ -580,20 +624,35 @@ impl<'a> Session<'a> {
                     .run(board, before, stop, self.timeline.as_mut())?;
                 self.drain_uart(board, board.current_tick().0)?;
                 if board.current_tick() <= before && !board.is_halted() {
-                    return Err("board made no progress".into());
+                    return Ok(false);
                 }
             }
         }
         if !board.is_halted() {
             self.apply_due(board)?;
         }
-        Ok(())
+        Ok(true)
     }
     pub fn take_uart_tx(&mut self, port: u8) -> Vec<u8> {
         self.uart_tx
             .get_mut(port as usize)
             .map(std::mem::take)
             .unwrap_or_default()
+    }
+    /// End a VCD without losing pending inputs or UART output.
+    pub fn finish_recording<B: BoardSystem + BoardSignals + ?Sized>(
+        &mut self,
+        board: &B,
+    ) -> Result<(), String> {
+        if !self.initial_sample_pending {
+            self.record_sample(board)?;
+        }
+        if let (Some(mut recorder), Some(mut writer)) = (self.recorder.take(), self.writer.take()) {
+            let end = recorder.finish(board.current_tick().0, &mut writer)?;
+            writer.finish(end).map_err(|e| e.to_string())?;
+            self.warnings.append(&mut recorder.warnings);
+        }
+        Ok(())
     }
     /// Flush synthetic frames and return the applied log and TX tee.
     pub fn finish<B: BoardSystem + BoardControl + BoardInput + BoardSignals + ?Sized>(
@@ -605,14 +664,7 @@ impl<'a> Session<'a> {
             self.apply_due(board)?;
         }
         self.drain_uart(board, board.current_tick().0)?;
-        if !self.initial_sample_pending {
-            self.record_sample(board)?;
-        }
-        if let (Some(recorder), Some(writer)) = (self.recorder.as_mut(), self.writer.as_mut()) {
-            let end = recorder.finish(board.current_tick().0, writer)?;
-            writer.finish(end).map_err(|e| e.to_string())?;
-            self.warnings.append(&mut recorder.warnings);
-        }
+        self.finish_recording(board)?;
         let remaining = self.schedule.as_ref().map_or(0, InputSchedule::remaining);
         if board.is_halted() && remaining > 0 {
             self.warnings.push(format!(
