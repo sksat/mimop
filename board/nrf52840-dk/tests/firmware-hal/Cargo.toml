@@ -44,3 +44,7 @@ path = "../../../../third_party/nrf-hal/examples/gpiote-demo/src/main.rs"
 [[bin]]
 name = "ppi-demo"
 path = "../../../../third_party/nrf-hal/examples/ppi-demo/src/main.rs"
+
+[[bin]]
+name = "uart-hello"
+path = "../../../../third_party/nrf-hal/examples/hello-world/src/main.rs"

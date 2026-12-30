@@ -81,3 +81,23 @@ fn button_vcd() {
     // At 64 MHz tick 13000 falls exactly at 203125000 ps.
     assert!(text.contains("#203125000\n1\""), "{text}");
 }
+
+#[test]
+fn uart_console() {
+    let Some(elf) = build_nrf(env!("CARGO_MANIFEST_DIR"), "firmware-hal", "uart-hello") else {
+        return;
+    };
+    let dir = ScratchDir::new("nrf-uart");
+    let path = dir.join("hello.elf");
+    std::fs::write(&path, elf).unwrap();
+    let out = Command::new(env!("CARGO_BIN_EXE_mimop"))
+        .arg("run")
+        .arg(path)
+        .args(["--board", "nrf52840-dk", "--timeout", "5ms"])
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success() && String::from_utf8_lossy(&out.stdout).contains("Hello, World!"),
+        "{out:?}"
+    );
+}

@@ -113,13 +113,12 @@ it("keeps xterm mounted and copies the entire dump beyond the rendered window", 
   }
 });
 
-it.each(["nrf52840-dk", "xiao-nrf52840"] as const)("opens RTT then follows defmt without UART on %s", board => {
+it.each(["nrf52840-dk", "xiao-nrf52840"] as const)("offers both UARTs on %s", board => {
   const terminals = new TerminalSession();
   render(<TerminalPanel {...{ board, terminals, scenarioBusy: false, pushUartRx: vi.fn(), rttAvailable: null }} />);
-  expect(screen.queryByText(/UART/)).toBeNull();
-  expect(screen.getByLabelText("RTT output")).toBeDefined();
-  act(() => terminals.defmt.append("led on!"));
-  expect(screen.getByLabelText("defmt output")).toBeDefined();
+  expect(screen.getByRole("button", { name: "UART0" })).toBeDefined();
+  fireEvent.click(screen.getByRole("button", { name: "UART1" }));
+  expect(screen.getByLabelText("Send to UART1")).toBeDefined();
 });
 
 it("selects USB once and keeps DTR independent of tab visibility", () => {

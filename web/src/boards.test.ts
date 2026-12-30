@@ -84,7 +84,7 @@ describe("BOARD_UART_PORTS", () => {
       "xiao-rp2040": [0, 1],
       "xiao-rp2350": [0, 1],
       "xiao-ch32x035": [0],
-      "nrf52840-dk": [], "xiao-nrf52840": [],
+      "nrf52840-dk": [0, 1], "xiao-nrf52840": [0, 1],
       "arduino-uno": [0],
       "nucleo-f411re": [0],
       "nucleo-l476rg": [0],

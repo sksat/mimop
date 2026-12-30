@@ -198,10 +198,22 @@ impl<W: Wiring> Board<W> {
     }
 }
 impl<W: Wiring> BoardInput for Board<W> {
-    fn push_uart_rx(&mut self, _: u8, _: u8) {}
+    fn push_uart_rx(&mut self, i: u8, b: u8) {
+        self.system.bus.receive(i, b, false);
+        self.system.sync()
+    }
+    fn push_uart_rx_paced(&mut self, i: u8, b: u8) -> mimop::board::UartRxAccept {
+        self.system.bus.receive(i, b, true)
+    }
+    fn set_uart_rx_baud_override(&mut self, i: u8, rate: Option<u32>) {
+        if let Some(u) = self.system.bus.uart.get_mut(i as usize) {
+            u.rate = rate.filter(|r| *r > 0)
+        }
+    }
 
     fn input_capabilities(&self) -> InputCapabilities {
         InputCapabilities {
+            paced_uart_ports: 3,
             gpio_drive_mask: (1 << 48) - 1,
             buttons: (1..=W::BUTTONS.len()).map(|i| format!("B{i}")).collect(),
             reset: true,
@@ -239,8 +251,21 @@ impl<W: Wiring> BoardInput for Board<W> {
     }
 }
 impl<W: Wiring> BoardSignals for Board<W> {
-    fn drain_uart_tx(&mut self, _: u8) -> Vec<u8> {
-        vec![]
+    fn uart_tx_line_config(&self, i: u8) -> Option<mimop::board_io::UartLineConfig> {
+        let u = self.system.bus.uart.get(i as usize)?;
+        (u.mode != 0 && u.pins[1] < 48).then(|| u.line())
+    }
+    fn uart_rx_line_config(&self, i: u8) -> Option<mimop::board_io::UartLineConfig> {
+        let u = self.system.bus.uart.get(i as usize)?;
+        u.accept().then(|| u.line())
+    }
+    fn drain_uart_tx(&mut self, i: u8) -> Vec<u8> {
+        self.system
+            .bus
+            .uart
+            .get_mut(i as usize)
+            .map(|u| std::mem::take(&mut u.output))
+            .unwrap_or_default()
     }
     fn gpio_output_state(&self) -> GpioSnapshot {
         let (output_enable, output) = self.system.bus.outputs();
