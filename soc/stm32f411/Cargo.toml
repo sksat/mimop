@@ -17,7 +17,6 @@ categories = ["emulators", "embedded"]
 include = ["/src/**/*.rs", "/Cargo.toml", "/README.md", "/LICENSE"]
 
 [dependencies]
-mimop-gdb = { path = "../../debug/gdb", version = "0.1.0" }
 mimop-peripheral-ip = { path = "../../peripheral-ip", version = "0.1.0" }
 serde = { workspace = true }
 mimop-core = { path = "../../core", version = "0.1.0" }

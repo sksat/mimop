@@ -25,8 +25,8 @@ impl Stm32g071System {
         self.cache_epoch = self.bus.code_epoch();
     }
 }
-impl mimop_gdb::GdbDebuggee for Stm32g071System {
-    type Profile = mimop_gdb::ArmV6M;
+impl mimop_cortex_m::debug::CortexMDebug for Stm32g071System {
+    type Profile = mimop_cortex_m::debug::ArmV6M;
 }
 
 #[test]

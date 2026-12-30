@@ -15,6 +15,6 @@ impl Stm32h743System {
         }
     }
 }
-impl mimop_gdb::GdbDebuggee for Stm32h743System {
-    type Profile = mimop_gdb::ArmV7EMFpu;
+impl mimop_cortex_m::debug::CortexMDebug for Stm32h743System {
+    type Profile = mimop_cortex_m::debug::ArmV7EMFpu;
 }

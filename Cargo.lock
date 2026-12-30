@@ -2324,7 +2324,6 @@ version = "0.1.0"
 dependencies = [
  "mimop-core",
  "mimop-cortex-m",
- "mimop-gdb",
  "mimop-peripheral-ip",
  "mimop-st-ip",
  "mimop-stm32-mainline",
@@ -2389,7 +2388,6 @@ version = "0.1.0"
 dependencies = [
  "mimop-core",
  "mimop-cortex-m",
- "mimop-gdb",
  "mimop-peripheral-ip",
  "mimop-st-ip",
  "mimop-stm32-mainline",

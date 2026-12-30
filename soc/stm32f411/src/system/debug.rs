@@ -19,6 +19,6 @@ impl<C: F4Chip> Stm32f4System<C> {
         self.sleep.wake_for_debug();
     }
 }
-impl<C: F4Chip> mimop_gdb::GdbDebuggee for Stm32f4System<C> {
-    type Profile = mimop_gdb::ArmV7EMFpu;
+impl<C: F4Chip> mimop_cortex_m::debug::CortexMDebug for Stm32f4System<C> {
+    type Profile = mimop_cortex_m::debug::ArmV7EMFpu;
 }

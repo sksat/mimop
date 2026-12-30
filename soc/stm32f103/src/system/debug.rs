@@ -14,6 +14,6 @@ impl Stm32f103System {
         self.sleep.wake_for_debug();
     }
 }
-impl mimop_gdb::GdbDebuggee for Stm32f103System {
-    type Profile = mimop_gdb::ArmV7M;
+impl mimop_cortex_m::debug::CortexMDebug for Stm32f103System {
+    type Profile = mimop_cortex_m::debug::ArmV7M;
 }

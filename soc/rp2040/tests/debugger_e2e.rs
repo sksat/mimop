@@ -16,7 +16,7 @@ use gdbstub::conn::{Connection, ConnectionExt};
 use gdbstub::stub::{GdbStub, MultiThreadStopReason, run_blocking};
 use gdbstub::target::Target;
 use mimop_core::debug::DebugTarget;
-use mimop_rp2040::debugger::GdbTarget;
+type GdbTarget = mimop_gdb::GdbTarget<Rp2040System>;
 use mimop_rp2040::system::Rp2040System;
 
 // ---------------------------------------------------------------------------
@@ -146,7 +146,7 @@ fn run_gdb_session(mut target: GdbTarget, conn: MockConn) -> (Vec<String>, GdbTa
                 <Self::Connection as Connection>::Error,
             >,
         > {
-            use mimop_rp2040::debugger::RunEvent;
+            use mimop_gdb::RunEvent;
             let poll_incoming = || conn.peek().map(|b| b.is_some()).unwrap_or(true);
             match target.run_until_event(poll_incoming) {
                 RunEvent::Stop(reason) => Ok(run_blocking::Event::TargetStopped(reason)),
