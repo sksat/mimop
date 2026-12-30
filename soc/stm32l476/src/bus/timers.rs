@@ -64,9 +64,6 @@ impl Stm32l476Bus {
         )
     }
     pub(super) fn sync_timers(&mut self) {
-        self.timer_cache
-            .events
-            .invalidate(self.timer_cache.enabled.0);
         for id in self.timer_cache.enabled {
             let i = id.index();
             let t = &mut self.tim[i];
@@ -77,8 +74,16 @@ impl Stm32l476Bus {
             } else {
                 self.timer_requests.sync(i, t, self.now)
             };
+            if changed
+                || self
+                    .timer_cache
+                    .events
+                    .at(i)
+                    .is_some_and(|due| due <= self.now)
+            {
+                self.timer_cache.events.invalidate(1 << i);
+            }
             if changed && t.peek(DIER) & 0xff != 0 {
-                self.timer_cache.events.invalidate(1 << id.index());
                 self.dirty.tim.insert(id);
             }
         }
@@ -136,7 +141,6 @@ impl Stm32l476Bus {
                 self.timer_cache.enabled.insert(id);
             }
             if old.contains(id) != enabled {
-                self.timer_cache.events.invalidate(1 << id.index());
                 self.dirty.tim.insert(id);
             } else if !enabled {
                 continue;

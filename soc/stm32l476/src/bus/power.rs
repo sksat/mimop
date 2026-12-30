@@ -93,7 +93,7 @@ impl Stm32l476Bus {
             .min()
     }
     pub(super) fn advance_stop(&mut self, now: Tick) -> bool {
-        let due = self.stop_deadline().is_some_and(|t| t <= now);
+        let due = self.next_event().is_some_and(|t| t <= now);
         if due {
             self.dirty.all_usarts();
             self.dirty.rcc = true;

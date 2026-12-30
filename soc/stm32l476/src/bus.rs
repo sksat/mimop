@@ -268,7 +268,9 @@ impl Stm32l476Bus {
     }
     fn refresh_event_cache(&self) -> Option<Tick> {
         if self.power.stopped() {
-            return self.stop_deadline();
+            let next = self.stop_deadline();
+            self.deadline.set(Some(next));
+            return next;
         }
         self.usart_events.refresh(|i| self.usart[i].next_event());
         let deadline = self
@@ -309,13 +311,14 @@ impl Stm32l476Bus {
 
     fn service_due_events(&mut self, now: Tick) {
         while let Some(t) = self.next_event().filter(|&t| t <= now) {
-            let dma_due = self.dma_deadline() == Some(t) || self.programmer.deadline() == Some(t);
+            let flash_due = self.programmer.deadline() == Some(t);
+            let dma_due = self.dma_deadline() == Some(t) || flash_due;
             self.now = t;
             if self.usb.due == Some(t) {
                 self.usb.step();
                 self.schedule_usb();
             }
-            if self.programmer.deadline() == Some(t) {
+            if flash_due {
                 self.programmer.complete(t, &mut self.flash);
                 self.dirty.flash = true;
             }
@@ -335,18 +338,16 @@ impl Stm32l476Bus {
             self.rcc.sync(t);
             self.sync_watchdogs(t);
             self.pwr.sync(t);
-            for u in &mut self.usart {
-                if self
-                    .usart_events
-                    .at(u.id().index())
-                    .is_some_and(|due| due <= t)
-                {
-                    self.usart_events.invalidate(1 << u.id().index());
-                    self.dirty.usart(u.id());
+            if self.usart_events.next() == Some(t) {
+                for (i, u) in self.usart.iter_mut().enumerate() {
+                    if self.usart_events.at(i) == Some(t) {
+                        self.usart_events.invalidate(1 << i);
+                        self.dirty.usart(u.id());
+                        u.sync(t);
+                    }
                 }
-                u.sync(t);
+                self.route_tx();
             }
-            self.route_tx();
             if dma_due || self.timer_requests.pending() {
                 self.service_dma();
             }
