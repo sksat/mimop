@@ -441,7 +441,7 @@ body {
   color: var(--term-fg);
   padding: 6px 8px;
 }
-.uart-rx-text::placeholder { color: var(--term-fg); opacity: 1; }
+.workbench ::placeholder { color: color-mix(in srgb, currentColor 60%, transparent); opacity: 1; }
 .uart-rx-ending { font-size: 12px; background: var(--term-bg); color: var(--term-fg); padding: 6px; }
 .uart-rx-send {
   font-size: 12px;
