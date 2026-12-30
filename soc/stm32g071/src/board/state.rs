@@ -1,13 +1,10 @@
-use crate::board::NucleoG071rbSystem;
+use super::{Board, Wiring};
 use crate::{state::Stm32g071State, system::Stm32g071System};
 use mimop_components::bus_wiring::PinWiring;
 use mimop_core::{
     board_io::GpioDrive,
     state::{SaveState, StateCodec, StateError, decode_state, encode_state_with},
 };
-
-const BOARD_ID: &str = "nucleo-g071rb";
-const SCHEMA_VERSION: u32 = 11;
 
 #[derive(serde::Serialize, serde::Deserialize)]
 struct NucleoG071rbState {
@@ -20,13 +17,13 @@ struct NucleoG071rbState {
     host_adc: [Option<u32>; 19],
 }
 
-impl SaveState for NucleoG071rbSystem {
+impl<W: Wiring> SaveState for Board<W> {
     fn save_state_with(&self, codec: StateCodec) -> Result<Vec<u8>, StateError> {
         encode_state_with(
             mimop_core::state::StateMeta {
-                id: BOARD_ID,
+                id: W::ID,
                 variant: &[],
-                schema_version: SCHEMA_VERSION,
+                schema_version: W::SCHEMA_VERSION,
                 firmware_fingerprint: self.firmware_fingerprint,
             },
             &NucleoG071rbState {
@@ -43,12 +40,13 @@ impl SaveState for NucleoG071rbSystem {
     }
     fn restore_state(&mut self, bytes: &[u8]) -> Result<(), StateError> {
         let (header, state): (_, NucleoG071rbState) =
-            decode_state(bytes, BOARD_ID, SCHEMA_VERSION)?;
+            decode_state(bytes, W::ID, W::SCHEMA_VERSION)?;
         if state.host_adc.iter().flatten().any(|&mv| mv > 3300) {
             return Err(StateError::InvalidState("Nucleo ADC host input".into()));
         }
         let system = Stm32g071System::from_state(state.soc)?;
         let restored = Self {
+            wiring: std::marker::PhantomData,
             components: state.components,
             system,
             host_drive: GpioDrive {
@@ -68,7 +66,7 @@ impl SaveState for NucleoG071rbSystem {
     }
 }
 
-impl NucleoG071rbSystem {
+impl<W: Wiring> Board<W> {
     pub fn fork(&self) -> Result<Self, StateError> {
         let mut copy = Self::new();
         copy.restore_state(&self.save_state()?)?;

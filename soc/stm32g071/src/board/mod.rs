@@ -73,8 +73,16 @@ pub const FIXED_PINS: &[FixedPin] = &[
     },
 ];
 
+pub trait Wiring: Sized {
+    const ID: &'static str;
+    const LED_PIN: u8;
+    const SCHEMA_VERSION: u32 = 11;
+    fn connect(_board: &mut Board<Self>) {}
+}
+
 /// UM2324 Rev 5 §6.7.2 (MB1360): HSE unused by default (SB17 OFF). MCO requires SB17 ON.
-pub struct NucleoG071rbSystem {
+pub struct Board<W> {
+    wiring: std::marker::PhantomData<W>,
     components: Vec<(BusComponentSpec, u8)>,
     system: Stm32g071System,
     host_drive: GpioDrive,
@@ -83,7 +91,7 @@ pub struct NucleoG071rbSystem {
     host_adc: [Option<u32>; 19],
     firmware_fingerprint: Option<[u8; 32]>,
 }
-impl NucleoG071rbSystem {
+impl<W: Wiring> Board<W> {
     fn bonded(pin: u8) -> bool {
         let Some(&port) = PORTS.get((pin / 16) as usize) else {
             return false;
@@ -92,6 +100,7 @@ impl NucleoG071rbSystem {
     }
     pub fn new() -> Self {
         let mut board = Self {
+            wiring: std::marker::PhantomData,
             components: Vec::new(),
             system: Stm32g071System::new(None),
             host_drive: GpioDrive::default(),
@@ -101,6 +110,7 @@ impl NucleoG071rbSystem {
             firmware_fingerprint: None,
         };
         board.apply_inputs();
+        W::connect(&mut board);
         board
     }
 
@@ -170,8 +180,8 @@ impl NucleoG071rbSystem {
     }
     pub fn led_on(&self) -> bool {
         let gpio = &self.system.bus().gpio[0];
-        (gpio.config(gpio_reg::MODER) >> (u32::from(LED_PIN) * 2)) & 3 == 1
-            && gpio.pad_levels() & (1 << LED_PIN) != 0
+        (gpio.config(gpio_reg::MODER) >> (u32::from(W::LED_PIN) * 2)) & 3 == 1
+            && gpio.pad_levels() & (1 << W::LED_PIN) != 0
     }
     fn uart_config(&self) -> Option<UartLineConfig> {
         let af = (self.system.bus().gpio[0].config(gpio_reg::AFRL) >> 8) & 15;
@@ -226,12 +236,12 @@ impl NucleoG071rbSystem {
         })
     }
 }
-impl Default for NucleoG071rbSystem {
+impl<W: Wiring> Default for Board<W> {
     fn default() -> Self {
         Self::new()
     }
 }
-impl mimop_core::board::BoardDebug for NucleoG071rbSystem {
+impl<W: Wiring> mimop_core::board::BoardDebug for Board<W> {
     fn profile(&self) -> mimop_core::board::Profile<'_> {
         mimop_core::board::Profile::Instructions(self.system.executed_instructions())
     }
@@ -244,7 +254,7 @@ impl mimop_core::board::BoardDebug for NucleoG071rbSystem {
             .map(u64::from)
     }
 }
-impl BoardSystem for NucleoG071rbSystem {
+impl<W: Wiring> BoardSystem for Board<W> {
     fn load_elf(&mut self, data: &[u8]) -> Result<LoadResult, String> {
         let policy = self.system.fault_policy();
         let mmio_policy = self.system.mmio_policy();
@@ -257,6 +267,7 @@ impl BoardSystem for NucleoG071rbSystem {
         self.next_rx_start = 0;
         let loaded = self.system.load_elf(data).map_err(|e| e.to_string())?;
         self.firmware_fingerprint = Some(mimop_core::state::firmware_fingerprint(data));
+        W::connect(self);
         self.apply_inputs();
         Ok(LoadResult {
             segments_loaded: loaded.segments_loaded,
@@ -314,7 +325,7 @@ impl BoardSystem for NucleoG071rbSystem {
     }
 
     fn board_name(&self) -> &'static str {
-        "nucleo-g071rb"
+        W::ID
     }
 
     fn fault_policy(&self) -> Option<FaultPolicy> {
@@ -357,7 +368,7 @@ impl BoardSystem for NucleoG071rbSystem {
     }
 }
 
-impl RttMemory for NucleoG071rbSystem {
+impl<W: Wiring> RttMemory for Board<W> {
     fn read_memory(&self, addr: u32, buf: &mut [u8]) -> usize {
         let range = RttScanRange::stm32g071rb();
         let Some(offset) = addr.checked_sub(range.sram_base) else {
@@ -389,7 +400,7 @@ impl RttMemory for NucleoG071rbSystem {
     }
 }
 
-impl NucleoG071rbSystem {
+impl<W: Wiring> Board<W> {
     fn push_uart_rx_paced_with_error(
         &mut self,
         index: u8,
@@ -442,7 +453,7 @@ impl NucleoG071rbSystem {
         }
     }
 }
-impl BoardInput for NucleoG071rbSystem {
+impl<W: Wiring> BoardInput for Board<W> {
     fn push_uart_rx(&mut self, index: u8, byte: u8) {
         if index == 0 {
             self.system
@@ -564,7 +575,7 @@ impl BoardInput for NucleoG071rbSystem {
         Ok(())
     }
 }
-impl BoardSignals for NucleoG071rbSystem {
+impl<W: Wiring> BoardSignals for Board<W> {
     fn drain_uart_tx(&mut self, index: u8) -> Vec<u8> {
         if index != 0 {
             return Vec::new();
@@ -633,7 +644,7 @@ impl BoardSignals for NucleoG071rbSystem {
     fn pin_by_name(&self, name: &str) -> Option<u8> {
         let n = name.trim().to_ascii_uppercase();
         match n.as_str() {
-            "LD4" | "LED" => return Some(LED_PIN),
+            "LD4" | "LED" => return Some(W::LED_PIN),
             "B1" | "USER" => return Some(BUTTON_PIN),
             "TX" | "VCP_TX" => return Some(VCP_TX_PIN),
             "RX" | "VCP_RX" => return Some(VCP_RX_PIN),

@@ -21,3 +21,4 @@ pub mod tim;
 pub mod usart;
 
 pub mod board;
+pub use board::{Board, Wiring};
