@@ -803,3 +803,49 @@ fn explicit_units_and_restored_duration() {
         assert!((200..205).contains(&(tick(&out) - start)));
     }
 }
+
+#[test]
+fn rp_screenshot_after_restore() {
+    let dir = mimop_testkit::scratch::ScratchDir::new("spi-screen");
+    let fw = dir.path().join("fw.elf");
+    pico2_elf(&fw);
+    let png = dir.path().join("screen.png");
+    let state = dir.path().join("display.state");
+    let path = png.to_str().unwrap();
+    let spec = "st7789,sck=GP18,mosi=GP19,dc=GP16,cs=GP17,rst=GP20,bl=GP21,width=2,height=3";
+    for board in ["pico", "pico2", "xiao-rp2040", "xiao-rp2350"] {
+        let out = run(&[
+            "run",
+            fw.to_str().unwrap(),
+            "--board",
+            board,
+            "--steps",
+            "1",
+            "--device",
+            spec,
+            "--save-state",
+            state.to_str().unwrap(),
+        ]);
+        assert!(
+            out.status.success(),
+            "{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        let out = run(&[
+            "run",
+            "--load-state",
+            state.to_str().unwrap(),
+            "--steps",
+            "1",
+            "--screenshot",
+            path,
+        ]);
+        assert!(
+            out.status.success(),
+            "{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        let data = std::fs::read(path).unwrap();
+        assert_eq!(&data[16..24], &[0, 0, 0, 2, 0, 0, 0, 3]);
+    }
+}

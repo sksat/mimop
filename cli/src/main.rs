@@ -8,6 +8,7 @@ mod limit;
 mod live;
 mod output;
 mod pace;
+mod png;
 mod rtt_reader;
 mod run;
 #[cfg(feature = "scenario")]

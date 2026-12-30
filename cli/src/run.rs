@@ -208,7 +208,11 @@ pub struct RunArgs {
     #[arg(long, value_name = "FILE")]
     pub load_state: Option<PathBuf>,
 
-    /// Attach a pin-routed SPI or I2C device (repeatable, Blue Pill and Nucleo-F411RE/F446RE/G071RB/L476RG/H743ZI2/H753ZI).
+    /// Write the visible ST7789 screen at the end of the run.
+    #[arg(long, value_name = "FILE.png")]
+    pub screenshot: Option<PathBuf>,
+
+    /// Attach a pin-routed SPI or I2C device (repeatable, RP boards SPI only, Blue Pill and Nucleo-F411RE/F446RE/G071RB/L476RG/H743ZI2/H753ZI).
     /// Use w25q16,sck=PA5,miso=PA6,mosi=PA7,cs=PB6 or 24c02@0x50,scl=PB8,sda=PB9.
     /// Add spi=N or i2c=N for ambiguous pins. Saved states include their devices.
     #[arg(
@@ -1812,6 +1816,14 @@ fn execute_inner(args: &RunArgs, failure: &mut RunFailure) -> Result<Execution, 
         let path = args.firmware.as_ref().ok_or("firmware file is required")?;
         std::fs::read(path).map_err(|e| format!("failed to read {}: {e}", path.display()))?
     };
+    if (sys.as_rp2040().is_some() || sys.as_rp2350().is_some())
+        && devices.iter().any(|d| !d.is_spi())
+    {
+        return Err(format!(
+            "{} does not support --device for I2C",
+            board_id(board)
+        ));
+    }
     if !devices.is_empty() && !sys.bus_device_support() {
         return Err(format!("{} does not support --device", board_id(board)));
     }
@@ -2289,6 +2301,13 @@ fn execute_inner(args: &RunArgs, failure: &mut RunFailure) -> Result<Execution, 
             uart0_tx: std::mem::take(&mut report.uart_tx[0]),
         };
         return Err(format!("interrupted at tick {}", sys.current_tick().0));
+    }
+    if let Some(path) = &args.screenshot {
+        let frame = sys
+            .framebuffer()
+            .ok_or("--screenshot requires an attached ST7789")?;
+        std::fs::write(path, crate::png::png(&frame))
+            .map_err(|e| format!("{}: {e}", path.display()))?;
     }
     if let Some(path) = &args.save_state {
         if let Some(at) = args.save_state_at
