@@ -1634,3 +1634,6 @@ mimop_stm32_common::impl_bmp_machine! { [] Stm32g071System,0,0x460,
  fn mapped(&mut self,_ap:u8,a:u32)->Option<u32>{bmp::component(Self::CORE,a).or_else(||self.peek(a,4).or_else(||self.cpu_read32(a).ok()))}
  fn run(&mut self,end:mimop::time::Tick){self.run_until(end)}
 }
+
+#[cfg(test)]
+mod boundary;
