@@ -646,11 +646,11 @@ impl<C: F4Chip> Stm32f4System<C> {
                         self.scs.nvic.set_line(18, self.bus.adc().irq());
                     }
                     crate::bus::IRQ_PORTS => {
-                        for (irq, level) in self.bus.port_irqs() {
-                            self.scs.nvic.set_line(irq, level);
-                            if level {
-                                rearm |= crate::bus::IRQ_PORTS_HELD;
-                            }
+                        if self
+                            .bus
+                            .sample_ports(|irq, level| self.scs.nvic.set_line(irq, level))
+                        {
+                            rearm |= crate::bus::IRQ_PORTS_HELD;
                         }
                     }
                     crate::bus::IRQ_PORTS_HELD => {
@@ -1415,7 +1415,7 @@ mod tests {
             );
             sys.sample_irq_lines();
             full.sample_irq_lines();
-            for irq in 0..85 {
+            for irq in 0..86 {
                 assert_eq!(
                     sys.scs.nvic.line_level(irq),
                     full.scs.nvic.line_level(irq),

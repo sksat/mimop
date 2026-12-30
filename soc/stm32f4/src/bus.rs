@@ -460,6 +460,7 @@ impl<C: F4Chip> Stm32f4Bus<C> {
 
     pub(crate) fn restore_caches(&mut self) {
         self.refresh_gates();
+        self.rebuild_port_events();
         self.auxiliary = Default::default();
         self.refresh_watchdog_events();
         self.refresh_cs();
@@ -922,13 +923,8 @@ impl<C: F4Chip> Stm32f4Bus<C> {
     #[cold]
     fn refresh_event_cache(&self) -> Option<Tick> {
         if self.serial_deadline_dirty.replace(false) {
-            self.next_serial_event.set(
-                self.usart
-                    .iter()
-                    .filter_map(Usart::next_event)
-                    .chain(self.ports.deadline)
-                    .min(),
-            );
+            self.next_serial_event
+                .set(self.usart.iter().filter_map(Usart::next_event).min());
         }
         let dirty = self.tim_deadline_dirty.replace(0);
         if dirty != 0 {
@@ -982,7 +978,7 @@ impl<C: F4Chip> Stm32f4Bus<C> {
         }
         let next = earliest(
             earliest(
-                self.next_serial_event.get(),
+                earliest(self.next_serial_event.get(), self.ports.deadline),
                 earliest(self.next_tim_event.get(), self.request_event.get()),
             ),
             earliest(self.next_adc_event.get(), self.auxiliary.next),
@@ -1056,9 +1052,9 @@ impl<C: F4Chip> Stm32f4Bus<C> {
                 timer_serviced = true;
             }
             // Complete frames before same-tick PWM changes CS. DMA still observes settled pads.
-            if self.ports.sync(due) {
-                self.irq_sample_mask &= !IRQ_PORTS_HELD;
-                self.irq_sample_mask |= IRQ_PORTS;
+            let ports_due = self.ports.sync(due, self.enabled_mask);
+            if ports_due {
+                self.invalidate_ports();
             }
             if due_mask & self.timer_routed_mask != 0 {
                 let full_sample_pending = self.exti_sample_dirty;
@@ -1076,6 +1072,8 @@ impl<C: F4Chip> Stm32f4Bus<C> {
                 }
                 self.route_completed_tx();
                 self.invalidate_serial_deadline();
+                self.service_dma();
+            } else if ports_due {
                 self.service_dma();
             }
             if self.timer_requests.pending() {
@@ -1845,9 +1843,7 @@ impl<C: F4Chip> Stm32f4Bus<C> {
         self.dma_irq_dirty = true;
         self.irq_sample_mask |= IRQ_DMA;
         let clocks = self.rcc.clocks();
-        self.ports.sync(self.now);
-        self.irq_sample_mask &= !IRQ_PORTS_HELD;
-        self.irq_sample_mask |= IRQ_PORTS;
+        self.ports.sync(self.now, self.enabled_mask);
         for id in PeripheralId::ALL {
             let on = self.rcc.in_reset(id);
             if on && !self.reset.contains(&id) {

@@ -16,7 +16,13 @@ pub(super) struct SerialPorts {
     #[serde(skip)]
     pub(super) deadline: Option<Tick>,
     #[serde(skip)]
-    dma_enabled: bool,
+    dma_enabled: u8,
+    #[serde(skip)]
+    deadlines: [Option<Tick>; 8],
+    #[serde(skip)]
+    levels: u16,
+    #[serde(skip)]
+    changed: u16,
     #[serde(skip)]
     has_routes: bool,
     spi_ports: [SpiPort; 5],
@@ -31,7 +37,10 @@ impl SerialPorts {
             spi: SpiId::ALL.map(|id| Spi::with_instance(C::spi_capabilities(id))),
             i2c: I2cId::ALL.map(|_| I2c::new(true)),
             deadline: None,
-            dma_enabled: false,
+            dma_enabled: 0,
+            deadlines: [None; 8],
+            levels: 0,
+            changed: 0,
             has_routes: false,
             spi_ports: Default::default(),
             i2c_ports: Default::default(),
@@ -49,26 +58,59 @@ impl SerialPorts {
         self.cs = old.cs;
         self.has_routes = old.has_routes;
     }
-    fn refresh_deadline(&mut self) {
-        self.deadline = self
-            .spi
-            .iter()
-            .filter_map(Spi::next_event)
-            .chain(self.i2c.iter().filter_map(I2c::next_event))
-            .min();
-        self.dma_enabled = self.i2c.iter().any(I2c::dma_enabled);
+    fn update(&mut self, index: usize, enabled: bool) {
+        let (due, shift, mask, level) = if index < self.spi.len() {
+            let ip = &self.spi[index];
+            (
+                ip.next_event(),
+                index,
+                1,
+                u16::from(enabled && ip.irq_line()),
+            )
+        } else {
+            let i = index - self.spi.len();
+            let ip = &self.i2c[i];
+            self.dma_enabled = (self.dma_enabled & !(1 << i)) | (u8::from(ip.dma_enabled()) << i);
+            let level = if enabled {
+                u16::from(ip.ev_irq_line()) | (u16::from(ip.er_irq_line()) << 1)
+            } else {
+                0
+            };
+            (ip.next_event(), self.spi.len() + 2 * i, 3, level)
+        };
+        let next = (self.levels & !(mask << shift)) | (level << shift);
+        self.changed |= self.levels ^ next;
+        self.levels = next;
+        let old = std::mem::replace(&mut self.deadlines[index], due);
+        if old != due {
+            self.deadline = if old.is_some() && old == self.deadline {
+                self.deadlines.iter().copied().flatten().min()
+            } else {
+                earliest(self.deadline, due)
+            };
+        }
     }
-    pub(super) fn sync(&mut self, now: Tick) -> bool {
+
+    pub(super) fn sync(&mut self, now: Tick, gates: u32) -> bool {
         if self.deadline.is_none_or(|d| d > now) {
             return false;
         }
-        for (spi, port) in self.spi.iter_mut().zip(&mut self.spi_ports) {
-            spi.sync(now, port);
+        for i in 0..self.deadlines.len() {
+            if self.deadlines[i].is_some_and(|d| d <= now) {
+                if i < self.spi.len() {
+                    self.spi[i].sync(now, &mut self.spi_ports[i]);
+                } else {
+                    let j = i - self.spi.len();
+                    self.i2c[j].sync(now, &mut self.i2c_ports[j]);
+                }
+                let id = if i < self.spi.len() {
+                    SpiId::ALL[i].peripheral_id()
+                } else {
+                    I2cId::ALL[i - self.spi.len()].peripheral_id()
+                };
+                self.update(i, gates & (1 << id as u32) != 0);
+            }
         }
-        for (i2c, port) in self.i2c.iter_mut().zip(&mut self.i2c_ports) {
-            i2c.sync(now, port);
-        }
-        self.refresh_deadline();
         true
     }
     pub(super) fn update_cs(&mut self, index: usize, changed: u16, levels: u16) {
@@ -133,7 +175,6 @@ impl RestoreState for SerialPorts {
         for p in &mut self.i2c_ports {
             p.rebuild_caches();
         }
-        self.refresh_deadline();
     }
 }
 impl<C: F4Chip> Stm32f4Bus<C> {
@@ -238,8 +279,8 @@ impl<C: F4Chip> Stm32f4Bus<C> {
                 ip.sync(self.now, port);
             }
         }
-        ports.refresh_deadline();
-        self.invalidate_serial_deadline();
+        self.rebuild_port_events();
+        self.bump_boundary_generation();
         self.refresh_links();
     }
 
@@ -329,29 +370,54 @@ impl<C: F4Chip> Stm32f4Bus<C> {
             i.set_apb_divider(clocks.apb1_div, self.now);
             i.set_clock_enabled(enabled, self.now);
         }
-        self.ports.refresh_deadline();
+        self.rebuild_port_events();
     }
-    pub(crate) fn port_irqs(&self) -> impl Iterator<Item = (usize, bool)> + '_ {
-        C::SPI
-            .iter()
-            .map(|id| {
-                let idx = id.index();
-                let enabled = self.enabled(Target::Spi(idx, 0));
-                (id.irq(), enabled && self.ports.spi[idx].irq_line())
-            })
-            .chain(I2cId::ALL.into_iter().flat_map(|id| {
-                let idx = id.index();
-                let enabled = self.enabled(Target::I2c(idx, 0));
-                let i = &self.ports.i2c[idx];
-                [
-                    (id.ev_irq(), enabled && i.ev_irq_line()),
-                    (id.er_irq(), enabled && i.er_irq_line()),
-                ]
-            }))
+    pub(super) fn rebuild_port_events(&mut self) {
+        self.ports.changed = 0;
+        self.ports.deadline = None;
+        self.ports.deadlines.fill(None);
+        self.ports.levels = 0;
+        for &id in C::SPI {
+            let i = id.index();
+            self.ports.update(i, self.enabled(Target::Spi(i, 0)));
+            self.ports.changed |= 1 << i;
+        }
+        for id in I2cId::ALL {
+            let i = id.index();
+            self.ports.update(5 + i, self.enabled(Target::I2c(i, 0)));
+            self.ports.changed |= 3 << (5 + 2 * i);
+        }
+        self.invalidate_ports();
+    }
+    pub(super) fn invalidate_ports(&mut self) {
+        self.events_dirty.set(true);
+        if self.ports.changed != 0 {
+            self.irq_sample_mask &= !IRQ_PORTS_HELD;
+            self.irq_sample_mask |= IRQ_PORTS;
+        }
+    }
+    pub(crate) fn sample_ports(&mut self, mut set: impl FnMut(usize, bool)) -> bool {
+        let mut changed = std::mem::take(&mut self.ports.changed) | self.ports.levels;
+        while changed != 0 {
+            let bit = changed.trailing_zeros() as usize;
+            changed &= changed - 1;
+            let irq = if bit < 5 {
+                SpiId::ALL[bit].irq()
+            } else {
+                let id = I2cId::ALL[(bit - 5) / 2];
+                if (bit - 5).is_multiple_of(2) {
+                    id.ev_irq()
+                } else {
+                    id.er_irq()
+                }
+            };
+            set(irq, self.ports.levels & (1 << bit) != 0);
+        }
+        self.ports.levels != 0
     }
     pub(super) fn port_access(&mut self, target: Target, lanes: u32, write: Option<u32>) -> u32 {
         let now = self.now;
-        let (result, unsupported) = match target {
+        let (index, result, unsupported) = match target {
             Target::Spi(i, o) => {
                 let spi = &mut self.ports.spi[i];
                 spi.sync(now, &mut self.ports.spi_ports[i]);
@@ -366,7 +432,7 @@ impl<C: F4Chip> Stm32f4Bus<C> {
                 } else {
                     spi.read_lanes(offset, lanes, now)
                 };
-                (value, spi.unsupported())
+                (i, value, spi.unsupported())
             }
             Target::I2c(i, o) => {
                 let ip = &mut self.ports.i2c[i];
@@ -377,7 +443,7 @@ impl<C: F4Chip> Stm32f4Bus<C> {
                 } else {
                     ip.read(o & !3, now)
                 };
-                (value, ip.unsupported())
+                (5 + i, value, ip.unsupported())
             }
             _ => unreachable!(),
         };
@@ -385,10 +451,12 @@ impl<C: F4Chip> Stm32f4Bus<C> {
             self.attention
                 .set_unsupported(format!("unsupported: {reason}"));
         }
-        self.ports.refresh_deadline();
-        self.irq_sample_mask &= !IRQ_PORTS_HELD;
-        self.irq_sample_mask |= IRQ_PORTS;
-        self.invalidate_serial_deadline();
+        let old = self.ports.deadline;
+        self.ports.update(index, true);
+        self.bump_boundary_generation();
+        if old != self.ports.deadline || self.ports.changed != 0 {
+            self.invalidate_ports();
+        }
         self.service_dma();
         result
     }
@@ -417,7 +485,7 @@ impl<C: F4Chip> Stm32f4Bus<C> {
     }
     // LAST affects the ACK at byte completion, before the DMA reads DR.
     pub(super) fn refresh_i2c_dma(&mut self) {
-        if !self.ports.dma_enabled {
+        if self.ports.dma_enabled == 0 {
             return;
         }
         let mut remaining = [0; 3];
