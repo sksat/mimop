@@ -4,8 +4,8 @@
 
 mod stream;
 use crate::bus::WriteKind;
-use mimop_peripheral_ip::dw_apb_ssi::{DwApbSsi, XipReadiness};
-use mimop_peripheral_ip::spi_nor::{LineLevel, LineLevels, SpiNor};
+use mimop_components::spi_nor::{LineLevel, LineLevels, SpiNor};
+use mimop_rp_common::dw_apb_ssi::{DwApbSsi, XipReadiness};
 
 /// QSPI register and flash protocol state shared by the XIP and SIO paths.
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]

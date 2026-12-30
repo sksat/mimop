@@ -1,17 +1,17 @@
 //! RP2040 §2.19.2, RP2350 §9.4. FUNCSEL 1 repeats RX, CSn, SCK, TX.
 use crate::io_bank::IoBank0;
+use crate::pl022::Spi;
+use mimop_components::{
+    bus_wiring::PinWiring,
+    i2c_device::{I2cDeviceModel, I2cPort},
+    spi_device::{SpiDeviceModel, SpiLinks, SpiPort, SpiRoute},
+};
 use mimop_core::{
     bus_device::{
         BusDeviceInfo, BusDeviceSpec,
         BusSignal::{self, *},
     },
     state::{RestoreState, StateError},
-};
-use mimop_peripheral_ip::{
-    bus_wiring::PinWiring,
-    i2c_device::{I2cDeviceModel, I2cPort},
-    pl022::Spi,
-    spi_device::{SpiDeviceModel, SpiLinks, SpiPort, SpiRoute},
 };
 use serde::{Deserialize, Serialize};
 
@@ -134,7 +134,7 @@ impl Wiring {
         }
         info
     }
-    fn displays(&self) -> impl Iterator<Item = &mimop_peripheral_ip::st7789::Display> {
+    fn displays(&self) -> impl Iterator<Item = &mimop_components::st7789::Display> {
         self.ports
             .iter()
             .flat_map(|p| p.devices())

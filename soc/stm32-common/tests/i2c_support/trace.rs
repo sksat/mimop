@@ -1,4 +1,4 @@
-use mimop_peripheral_ip::i2c_device::I2cPort;
+use mimop_components::i2c_device::I2cPort;
 use mimop_stm32_common::ip::i2c::I2cPeer;
 
 #[derive(Default)]

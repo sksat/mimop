@@ -6,8 +6,8 @@ use crate::{
     i2c::{I2c, I2cDeviceModel, I2cPort, I2cRoute},
     spi::{Spi, SpiDeviceModel, SpiLinks, SpiPads, SpiPort, SpiRoute},
 };
+use mimop_components::bus_wiring::RouteError;
 use mimop_core::state::{RestoreState, StateError};
-use mimop_peripheral_ip::bus_wiring::RouteError;
 
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub(super) struct Links {

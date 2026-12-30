@@ -10,7 +10,7 @@ use crate::tbman::Tbman;
 use crate::vreg::Vreg;
 use crate::watchdog::Watchdog;
 use crate::xosc::Xosc;
-use mimop_peripheral_ip::dw_apb_ssi::XipReadiness;
+use mimop_rp_common::dw_apb_ssi::XipReadiness;
 
 fn flash_register(periph: &Peripherals, addr: u32) -> bool {
     (crate::qspi::Qspi::contains(addr)

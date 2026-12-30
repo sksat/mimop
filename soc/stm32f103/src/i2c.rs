@@ -1,6 +1,6 @@
 //! Medium-density I2C v1. No FLTR. F1 errata such as stuck BUSY are not modelled.
 use crate::rcc::{Clocks, PeripheralId};
-pub use mimop_peripheral_ip::i2c_device::{I2cDeviceModel, I2cPort, I2cRoute};
+pub use mimop_components::i2c_device::{I2cDeviceModel, I2cPort, I2cRoute};
 pub use mimop_stm32_common::ip::i2c::*;
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum I2cId {

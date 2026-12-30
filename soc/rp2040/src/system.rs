@@ -18,9 +18,9 @@ use mimop_cortex_m::v6m::protection::{
     TransferRollback, execute_checked, in_scs_fallback, ppb_fallback,
 };
 use mimop_cortex_m::v6m::scs::Exception;
-use mimop_peripheral_ip::DreqSource;
-use mimop_peripheral_ip::pl011::UART_REF_CLK_HZ;
+use mimop_rp_common::DreqSource;
 use mimop_rp_common::lenient_mmio::RpPolicy;
+use mimop_rp_common::pl011::UART_REF_CLK_HZ;
 use mimop_rp_common::uart::rx_enqueue_to_accept as uart_enqueue_to_accept;
 
 use crate::adc::{ADC_BASE, ADC_SIZE, Adc};
@@ -87,7 +87,7 @@ pub struct Peripherals {
     pub spi1: Spi,
     pub i2c0: I2c,
     pub i2c1: I2c,
-    pub i2c_bus: mimop_peripheral_ip::dw_apb_i2c::network::Network,
+    pub i2c_bus: mimop_rp_common::dw_apb_i2c::network::Network,
     pub pio0: PioBlock,
     pub pio1: PioBlock,
     pub pwm: Pwm,
@@ -2733,7 +2733,7 @@ impl Rp2040System {
             || (rom_flash_boot
                 && system.bus.xip().size() != 0
                 && system.periph.qspi.readiness()
-                    != mimop_peripheral_ip::dw_apb_ssi::XipReadiness::Ready)
+                    != mimop_rp_common::dw_apb_ssi::XipReadiness::Ready)
             || (!rom_flash_boot && system.bus.xip().size() != map.xip_size)
             || (rom_flash_boot
                 && system.periph.sio.gpio_hi_in != system.periph.qspi.hi_in(system.periph.bootsel))
@@ -7715,7 +7715,7 @@ fn i2c_offset_has_read_side_effect(offset: u32) -> bool {
     // IC_DATA_CMD (0x10): destructive RX FIFO pop.
     // IC_CLR_INTR (0x40) .. IC_CLR_GEN_CALL (0x68): clear-on-read.
     offset == IC_DATA_CMD
-        || offset == mimop_peripheral_ip::dw_apb_i2c::IC_CLR_RESTART_DET
+        || offset == mimop_rp_common::dw_apb_i2c::IC_CLR_RESTART_DET
         || (0x40..=0x68).contains(&offset)
 }
 

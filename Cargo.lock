@@ -2019,6 +2019,7 @@ dependencies = [
  "mimop-bmp",
  "mimop-ch32x035",
  "mimop-circuit",
+ "mimop-components",
  "mimop-core",
  "mimop-coverage",
  "mimop-gdb",
@@ -2029,11 +2030,10 @@ dependencies = [
  "mimop-nucleo-g071rb",
  "mimop-nucleo-h743zi2",
  "mimop-nucleo-l476rg",
- "mimop-peripheral-ip",
+ "mimop-pico",
+ "mimop-pico2",
  "mimop-record",
  "mimop-rp-common",
- "mimop-rp-pico",
- "mimop-rp-pico2",
  "mimop-rp2040",
  "mimop-rp2350",
  "mimop-scenario",
@@ -2121,6 +2121,16 @@ dependencies = [
  "proptest",
  "serde",
  "serde_json",
+]
+
+[[package]]
+name = "mimop-components"
+version = "0.1.0"
+dependencies = [
+ "mimop-core",
+ "postcard",
+ "proptest",
+ "serde",
 ]
 
 [[package]]
@@ -2217,9 +2227,9 @@ dependencies = [
 name = "mimop-nucleo-f411re"
 version = "0.1.0"
 dependencies = [
+ "mimop-components",
  "mimop-core",
  "mimop-cortex-m",
- "mimop-peripheral-ip",
  "mimop-stm32f4",
  "mimop-testkit",
  "proptest",
@@ -2241,9 +2251,9 @@ dependencies = [
 name = "mimop-nucleo-g071rb"
 version = "0.1.0"
 dependencies = [
+ "mimop-components",
  "mimop-core",
  "mimop-cortex-m",
- "mimop-peripheral-ip",
  "mimop-stm32g071",
  "mimop-testkit",
  "proptest",
@@ -2267,8 +2277,8 @@ dependencies = [
 name = "mimop-nucleo-l476rg"
 version = "0.1.0"
 dependencies = [
+ "mimop-components",
  "mimop-core",
- "mimop-peripheral-ip",
  "mimop-stm32l476",
  "mimop-testkit",
  "proptest",
@@ -2277,13 +2287,31 @@ dependencies = [
 ]
 
 [[package]]
-name = "mimop-peripheral-ip"
+name = "mimop-pico"
+version = "0.1.0"
+dependencies = [
+ "mimop-circuit",
+ "mimop-core",
+ "mimop-rp-common",
+ "mimop-rp2040",
+ "mimop-testkit",
+ "mimop-xiao-rp2040",
+ "proptest",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "mimop-pico2"
 version = "0.1.0"
 dependencies = [
  "mimop-core",
- "postcard",
+ "mimop-rp-common",
+ "mimop-rp2350",
+ "mimop-testkit",
  "proptest",
  "serde",
+ "serde_json",
 ]
 
 [[package]]
@@ -2314,40 +2342,12 @@ dependencies = [
 name = "mimop-rp-common"
 version = "0.1.0"
 dependencies = [
+ "mimop-components",
  "mimop-core",
- "mimop-peripheral-ip",
  "object 0.38.1",
  "postcard",
  "proptest",
  "serde",
-]
-
-[[package]]
-name = "mimop-rp-pico"
-version = "0.1.0"
-dependencies = [
- "mimop-circuit",
- "mimop-core",
- "mimop-rp-common",
- "mimop-rp2040",
- "mimop-testkit",
- "mimop-xiao-rp2040",
- "proptest",
- "serde",
- "serde_json",
-]
-
-[[package]]
-name = "mimop-rp-pico2"
-version = "0.1.0"
-dependencies = [
- "mimop-core",
- "mimop-rp-common",
- "mimop-rp2350",
- "mimop-testkit",
- "proptest",
- "serde",
- "serde_json",
 ]
 
 [[package]]
@@ -2358,10 +2358,10 @@ dependencies = [
  "criterion",
  "gdbstub",
  "mimop-bmp",
+ "mimop-components",
  "mimop-core",
  "mimop-cortex-m",
  "mimop-gdb",
- "mimop-peripheral-ip",
  "mimop-rp-common",
  "mimop-testkit",
  "object 0.38.1",
@@ -2376,9 +2376,9 @@ dependencies = [
 name = "mimop-rp2350"
 version = "0.1.0"
 dependencies = [
+ "mimop-components",
  "mimop-core",
  "mimop-cortex-m",
- "mimop-peripheral-ip",
  "mimop-riscv",
  "mimop-rp-common",
  "mimop-testkit",
@@ -2400,10 +2400,10 @@ dependencies = [
  "mimop-arduino-uno",
  "mimop-core",
  "mimop-nucleo-f411re",
+ "mimop-pico",
+ "mimop-pico2",
  "mimop-record",
  "mimop-rp-common",
- "mimop-rp-pico",
- "mimop-rp-pico2",
  "oxc",
  "oxc_sourcemap",
  "proptest",
@@ -2426,9 +2426,9 @@ dependencies = [
  "des",
  "hmac",
  "md-5 0.11.0",
+ "mimop-components",
  "mimop-core",
  "mimop-cortex-m",
- "mimop-peripheral-ip",
  "postcard",
  "proptest",
  "roxmltree",
@@ -2444,10 +2444,10 @@ version = "0.1.0"
 dependencies = [
  "gdbstub",
  "mimop-bmp",
+ "mimop-components",
  "mimop-core",
  "mimop-cortex-m",
  "mimop-gdb",
- "mimop-peripheral-ip",
  "mimop-stm32-common",
  "mimop-testkit",
  "proptest",
@@ -2460,9 +2460,9 @@ name = "mimop-stm32f4"
 version = "0.1.0"
 dependencies = [
  "mimop-bmp",
+ "mimop-components",
  "mimop-core",
  "mimop-cortex-m",
- "mimop-peripheral-ip",
  "mimop-stm32-common",
  "mimop-testkit",
  "proptest",
@@ -2476,10 +2476,10 @@ version = "0.1.0"
 dependencies = [
  "gdbstub",
  "mimop-bmp",
+ "mimop-components",
  "mimop-core",
  "mimop-cortex-m",
  "mimop-gdb",
- "mimop-peripheral-ip",
  "mimop-stm32-common",
  "mimop-testkit",
  "object 0.38.1",
@@ -2495,10 +2495,10 @@ version = "0.1.0"
 dependencies = [
  "gdbstub",
  "mimop-bmp",
+ "mimop-components",
  "mimop-core",
  "mimop-cortex-m",
  "mimop-gdb",
- "mimop-peripheral-ip",
  "mimop-stm32-common",
  "proptest",
  "roxmltree",
@@ -2511,9 +2511,9 @@ name = "mimop-stm32l476"
 version = "0.1.0"
 dependencies = [
  "mimop-bmp",
+ "mimop-components",
  "mimop-core",
  "mimop-cortex-m",
- "mimop-peripheral-ip",
  "mimop-stm32-common",
  "roxmltree",
  "serde",
@@ -3562,18 +3562,18 @@ dependencies = [
 
 [[package]]
 name = "rand_core"
+version = "0.10.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "63b8176103e19a2643978565ca18b50549f6101881c443590420e4dc998a3c69"
+
+[[package]]
+name = "rand_core"
 version = "0.9.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "76afc826de14238e6e8c374ddcc1fa19e374fd8dd986b0d2af0d02377261d83c"
 dependencies = [
  "getrandom 0.3.4",
 ]
-
-[[package]]
-name = "rand_core"
-version = "0.10.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "63b8176103e19a2643978565ca18b50549f6101881c443590420e4dc998a3c69"
 
 [[package]]
 name = "rand_xorshift"
@@ -4841,15 +4841,15 @@ dependencies = [
 
 [[package]]
 name = "windows-link"
-version = "0.2.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "f0805222e57f7521d6a62e36fa9163bc891acd422f971defe97d64e70d0a4fe5"
-
-[[package]]
-name = "windows-link"
 version = "0.101.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "f4e57b2aae53a240c62b65069a63eaf8d5fa747f5d0d8e670c5210a98847bce4"
+
+[[package]]
+name = "windows-link"
+version = "0.2.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "f0805222e57f7521d6a62e36fa9163bc891acd422f971defe97d64e70d0a4fe5"
 
 [[package]]
 name = "windows-result"

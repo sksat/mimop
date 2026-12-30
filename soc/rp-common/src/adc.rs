@@ -7,7 +7,7 @@
 //! 96 ADC clock cycles = 2 us, giving 500 kS/s back-to-back.
 //!
 //! This is an RP-custom peripheral (DESIGN.md §17), so it lives in
-//! `rp-common` rather than `peripheral-ip`. The structure follows the `timer.rs` flavour — a pure model
+//! `rp-common`. The structure follows the `timer.rs` flavour — a pure model
 //! advanced by virtual time, with `step`/`next_due` driven by `system.rs`.
 //!
 //! Input voltages are injected by tests / the board layer via

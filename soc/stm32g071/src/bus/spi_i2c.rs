@@ -6,8 +6,8 @@ use crate::{
     spi::{self, SpiDeviceModel, SpiId, SpiLinks, SpiPads, SpiPort, SpiRoute},
 };
 use Serial::*;
+use mimop_components::bus_wiring::RouteError;
 use mimop_core::state::RestoreState;
-use mimop_peripheral_ip::bus_wiring::RouteError;
 
 #[derive(Clone, serde::Serialize, serde::Deserialize)]
 pub(super) struct SerialBuses {

@@ -18,7 +18,7 @@ include = ["/src/**/*.rs", "/Cargo.toml", "/README.md", "/LICENSE"]
 [dependencies]
 serde = { workspace = true }
 mimop-core = { path = "../../core", version = "0.1.0" }
-mimop-peripheral-ip = { path = "../../peripheral-ip", version = "0.1.0" }
+mimop-components = { path = "../../components", version = "0.1.0" }
 mimop-cortex-m = { path = "../../cpu/cortex-m", version = "0.1.0" }
 mimop-stm32f4 = { path = "../../soc/stm32f4", version = "0.1.0" }
 

@@ -23,13 +23,13 @@ use mimop_nucleo_f446re::NucleoF446reSystem;
 use mimop_nucleo_g071rb::NucleoG071rbSystem;
 use mimop_nucleo_h743zi2::{NucleoH743zi2System, NucleoH753ziSystem};
 use mimop_nucleo_l476rg::NucleoL476rgSystem;
+use mimop_pico::PicoSystem;
+use mimop_pico2::Pico2System;
 use mimop_record::input::{Action, At, InputEvent, InputScript, Level, PinRef};
 use mimop_record::replay::{InputSchedule, apply};
 use mimop_record::session::{Session, SessionOptions};
 use mimop_record::vcd::reader::VcdCapture;
 use mimop_record::{signal, stimulus};
-use mimop_rp_pico::PicoSystem;
-use mimop_rp_pico2::Pico2System;
 use mimop_rp2040::bootrom::{BootMode, BootRom, BootRomError, ROM_SIZE};
 use mimop_rp2040::system::Rp2040System;
 use mimop_rp2350::bootrom::{

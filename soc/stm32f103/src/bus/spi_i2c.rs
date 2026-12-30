@@ -5,8 +5,8 @@ use crate::{
     i2c::{self, I2c, I2cDeviceModel, I2cId, I2cPort, I2cRoute},
     spi::{self, Spi, SpiDeviceModel, SpiId, SpiLinks, SpiPads, SpiPort, SpiRoute},
 };
+use mimop_components::bus_wiring::RouteError;
 use mimop_core::state::{RestoreState, StateError};
-use mimop_peripheral_ip::bus_wiring::RouteError;
 
 #[derive(Clone, Copy)]
 pub(super) enum Instance {

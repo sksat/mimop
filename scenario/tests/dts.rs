@@ -1,7 +1,7 @@
 use mimop_scenario::dts::{BoardTypeInfo, generate};
 #[test]
 fn board_metadata_uses_reported_pin_count_and_natural_aliases() {
-    let pico2 = BoardTypeInfo::from_board("pico2", &mimop_rp_pico2::Pico2System::new());
+    let pico2 = BoardTypeInfo::from_board("pico2", &mimop_pico2::Pico2System::new());
     assert_eq!(pico2.gpio_count, 48);
     assert!(pico2.pins.contains(&("GP29".into(), 29)));
     let generated = generate(&[pico2]);
@@ -92,7 +92,7 @@ mod fake;
 fn ethernet_depends_on_board_capabilities() {
     let types = generate(&[
         BoardTypeInfo::from_board("wired", &fake::Fake::default()),
-        BoardTypeInfo::from_board("pico2", &mimop_rp_pico2::Pico2System::new()),
+        BoardTypeInfo::from_board("pico2", &mimop_pico2::Pico2System::new()),
     ]);
     assert!(
         types.contains(

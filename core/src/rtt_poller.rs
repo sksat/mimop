@@ -724,7 +724,7 @@ mod tests {
     }
 
     /// RP2350 SRAM geometry (520 KB at 0x2000_0000). Mirrors the values
-    /// the rp-pico2 / xiao-rp2350 board crates advertise through
+    /// the pico2 / xiao-rp2350 board crates advertise through
     /// `BoardSystem::rtt_capability`.
     const RP2350_SRAM_BASE: u32 = 0x2000_0000;
     const RP2350_SRAM_SIZE: u32 = 520 * 1024;

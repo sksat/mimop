@@ -16,7 +16,7 @@ use std::collections::VecDeque;
 
 use proptest::prelude::*;
 
-use mimop_peripheral_ip::pl011::RxEnqueue;
+use mimop_rp_common::pl011::RxEnqueue;
 use mimop_rp2040::uart::Uart;
 
 /// One step of a randomised host/firmware interleaving.

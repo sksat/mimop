@@ -1,7 +1,7 @@
 use super::*;
 use crate::{af::QUADSPI, gpio::Pad};
+use mimop_components::spi_nor::{LineLevel, LineLevels, SpiNor};
 use mimop_core::state::RestoreState;
-use mimop_peripheral_ip::spi_nor::{LineLevel, LineLevels, SpiNor};
 use mimop_stm32_common::ip::quadspi::{QuadSpi, Wire, reg::DR};
 use serde::{Deserialize, Serialize};
 

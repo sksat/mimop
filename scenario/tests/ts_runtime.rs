@@ -156,7 +156,7 @@ fn pico_scenario_reset_applies_at_boundary() {
             .any(|input| input.action.contains("Reset"))
     );
     assert!(board.soc().current_tick.0 >= 10);
-    let mut unsupported = mimop_rp_pico2::Pico2System::new();
+    let mut unsupported = mimop_pico2::Pico2System::new();
     let result = run_ts(
         &mut unsupported,
         RunConfig {
@@ -293,7 +293,7 @@ fn runaway_budget_is_per_quiescence() {
 
 #[test]
 fn observing_pin_outside_drive_mask_is_allowed() {
-    let mut board = mimop_rp_pico2::Pico2System::new();
+    let mut board = mimop_pico2::Pico2System::new();
     let outcome = run_ts(
         &mut board,
         RunConfig { seed: 0, limit_ticks: Some(100) },

@@ -99,7 +99,7 @@ impl IoBank0 {
         mut pads: u64,
         external: u64,
         now: u64,
-        ports: [&mimop_peripheral_ip::pl011::Uart; 2],
+        ports: [&crate::pl011::Uart; 2],
     ) {
         let alt = if self.pin_count() == 48 {
             self.func_mask(11) >> 2

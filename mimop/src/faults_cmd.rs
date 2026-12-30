@@ -13,9 +13,9 @@ pub struct FaultsArgs {
 
 pub fn cmd_faults(args: &FaultsArgs) -> i32 {
     let caps = match args.board {
-        Board::Pico => mimop_rp_pico::PicoSystem::new().fault_capabilities(),
+        Board::Pico => mimop_pico::PicoSystem::new().fault_capabilities(),
         Board::XiaoRp2040 => mimop_xiao_rp2040::XiaoRp2040System::new().fault_capabilities(),
-        Board::Pico2 => mimop_rp_pico2::Pico2System::new().fault_capabilities(),
+        Board::Pico2 => mimop_pico2::Pico2System::new().fault_capabilities(),
         Board::XiaoRp2350 => mimop_xiao_rp2350::XiaoRp2350System::new().fault_capabilities(),
         Board::ArduinoUno => mimop_arduino_uno::ArduinoUnoSystem::new().fault_capabilities(),
         Board::NucleoF411re => mimop_nucleo_f411re::NucleoF411reSystem::new().fault_capabilities(),

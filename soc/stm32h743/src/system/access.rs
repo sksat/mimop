@@ -7,7 +7,7 @@ impl Stm32h743System {
     pub fn attach_qspi_flash(
         &mut self,
         wiring: crate::bus::QspiWiring,
-        flash: mimop_peripheral_ip::spi_nor::SpiNor,
+        flash: mimop_components::spi_nor::SpiNor,
     ) -> usize {
         self.bus_mut().attach_qspi_flash(wiring, flash)
     }

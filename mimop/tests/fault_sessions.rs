@@ -6,13 +6,13 @@ use mimop_core::{
     state::SaveState,
     time::Tick,
 };
+use mimop_pico::PicoSystem;
 use mimop_record::{
     input::InputScript,
     replay::InputSchedule,
     session::{Session, SessionOptions},
 };
 use mimop_rp_common::write_kind::WriteKind;
-use mimop_rp_pico::PicoSystem;
 
 fn run(script: &str, limit: u64, steps: bool) -> (Vec<u8>, String) {
     let mut board = ArduinoUnoSystem::new();
@@ -226,7 +226,7 @@ fn rp_noise_rejection_names_unsupported_error() {
         serde_json::from_str::<UartRxAccept>(&serde_json::to_string(&rejection).unwrap()).unwrap(),
         rejection
     );
-    let mut pico2 = mimop_rp_pico2::Pico2System::new();
+    let mut pico2 = mimop_pico2::Pico2System::new();
     assert_eq!(
         pico2.push_uart_rx_paced_error(0, b'N', UartLineError::Noise),
         UartRxAccept::UnsupportedError
@@ -247,7 +247,7 @@ fn unsupported_board_port_and_error_kind_are_rejected() {
         )
     };
     let nucleo = mimop_nucleo_f411re::NucleoF411reSystem::new();
-    let pico = mimop_rp_pico::PicoSystem::new();
+    let pico = mimop_pico::PicoSystem::new();
     assert!(
         check(
             &nucleo,
@@ -373,7 +373,7 @@ fn pico_wfi_uart_error_interrupt_matches_step_and_batch() {
 }
 
 fn pico2_wfi_dma_fault(step_mode: bool, limit: u64) -> (Vec<u8>, String, u16) {
-    let mut board = mimop_rp_pico2::Pico2System::new();
+    let mut board = mimop_pico2::Pico2System::new();
     let soc = board.soc_mut();
     soc.bus
         .sram_mut()

@@ -123,17 +123,12 @@ impl Run<'_> {
     fn execute(&self, id: &str, replay: bool) -> Result<(), String> {
         let run = |slice, baseline| match id {
             "pico2" => self.drive(
-                mimop_rp_pico2::Pico2System::new(),
+                mimop_pico2::Pico2System::new(),
                 150_000_000,
                 slice,
                 baseline,
             ),
-            "pico" => self.drive(
-                mimop_rp_pico::PicoSystem::new(),
-                125_000_000,
-                slice,
-                baseline,
-            ),
+            "pico" => self.drive(mimop_pico::PicoSystem::new(), 125_000_000, slice, baseline),
             "nucleo-h743zi2" => self.drive(
                 mimop_nucleo_h743zi2::Mb1364::<mimop_nucleo_h743zi2::H743zi2>::new(),
                 480_000_000,

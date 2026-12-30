@@ -5,8 +5,8 @@
 //! [`UartRxAccept`] status lives here rather than being duplicated (and
 //! drifting) in each SoC crate.
 
+use crate::pl011::RxEnqueue;
 use mimop_core::board::UartRxAccept;
-use mimop_peripheral_ip::pl011::RxEnqueue;
 
 /// Translate a PL011 paced-RX enqueue outcome into the board-level status
 /// reported to hosts (web worker, CLI).

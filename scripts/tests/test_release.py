@@ -41,19 +41,19 @@ def pkg(name, deps=(), dev_deps=(), publish=None, **meta):
 
 
 WORKSPACE = [
-    pkg("mimop", deps=["mimop-core", "mimop-rp-pico", "mimop-arduino-uno"]),
-    pkg("mimop-rp-pico", deps=["mimop-rp2040", "mimop-core", "mimop-circuit"],
+    pkg("mimop", deps=["mimop-core", "mimop-pico", "mimop-arduino-uno"]),
+    pkg("mimop-pico", deps=["mimop-rp2040", "mimop-core", "mimop-circuit"],
         dev_deps=["mimop-testkit"]),
-    pkg("mimop-rp2040", deps=["mimop-core", "mimop-rp-common", "mimop-peripheral-ip"],
+    pkg("mimop-rp2040", deps=["mimop-core", "mimop-rp-common", "mimop-components"],
         dev_deps=["mimop-testkit"]),
-    pkg("mimop-rp-common", deps=["mimop-core", "mimop-peripheral-ip"]),
+    pkg("mimop-rp-common", deps=["mimop-core", "mimop-components"]),
     pkg("mimop-arduino-uno", deps=["mimop-core", "mimop-atmega328p"]),
     pkg("mimop-atmega328p", deps=["mimop-core"]),
-    pkg("mimop-peripheral-ip"),
+    pkg("mimop-components"),
     pkg("mimop-circuit"),
     pkg("mimop-core"),
     pkg("mimop-testkit", deps=["mimop-core"], publish=[]),
-    pkg("mimop-wasm", deps=["mimop-core", "mimop-rp-pico"], publish=[]),
+    pkg("mimop-wasm", deps=["mimop-core", "mimop-pico"], publish=[]),
 ]
 
 
@@ -79,10 +79,10 @@ class PublishOrderTest(unittest.TestCase):
         # Leaves first (alphabetical within a layer), then SoC-common, SoCs,
         # boards, and the CLI last; input order must not matter.
         expected = [
-            "mimop-circuit", "mimop-core", "mimop-peripheral-ip",
+            "mimop-circuit", "mimop-components", "mimop-core",
             "mimop-atmega328p", "mimop-rp-common",
             "mimop-arduino-uno", "mimop-rp2040",
-            "mimop-rp-pico",
+            "mimop-pico",
             "mimop",
         ]
         self.assertEqual(release.publish_order(WORKSPACE), expected)

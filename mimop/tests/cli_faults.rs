@@ -9,7 +9,7 @@ fn dma_fault_capabilities_and_idle_rejection() {
         channel: 0,
         kind: DmaBusErrorKind::Read,
     };
-    let mut board = mimop_rp_pico::PicoSystem::new();
+    let mut board = mimop_pico::PicoSystem::new();
     assert_eq!(board.fault_capabilities().dma_channels, 12);
     assert!(
         matches!(board.inject_fault(&fault), Err(InputError::InvalidArgument(s)) if s == "channel 0 is idle")
@@ -234,17 +234,14 @@ fn board_register_flash_contract<B: BoardSystem + BoardInput + SaveState>(
 
 #[test]
 fn all_boards_register_and_flash_contract() {
-    board_register_flash_contract(
-        mimop_rp_pico::PicoSystem::new(),
-        mimop_rp_pico::PicoSystem::new(),
-    );
+    board_register_flash_contract(mimop_pico::PicoSystem::new(), mimop_pico::PicoSystem::new());
     board_register_flash_contract(
         mimop_xiao_rp2040::XiaoRp2040System::new(),
         mimop_xiao_rp2040::XiaoRp2040System::new(),
     );
     board_register_flash_contract(
-        mimop_rp_pico2::Pico2System::new(),
-        mimop_rp_pico2::Pico2System::new(),
+        mimop_pico2::Pico2System::new(),
+        mimop_pico2::Pico2System::new(),
     );
     board_register_flash_contract(
         mimop_xiao_rp2350::XiaoRp2350System::new(),
@@ -290,8 +287,8 @@ fn avr_flash_is_program_memory_and_survives_restore() {
 #[test]
 fn all_boards_accept_only_declared_sram() {
     board_sram_contract(
-        mimop_rp_pico::PicoSystem::new(),
-        mimop_rp_pico::PicoSystem::new(),
+        mimop_pico::PicoSystem::new(),
+        mimop_pico::PicoSystem::new(),
         0x2000_0000,
         0x42000,
         &[0, 0x1000_0000, 0x4000_0000, 0x2004_2000, u64::MAX],
@@ -304,8 +301,8 @@ fn all_boards_accept_only_declared_sram() {
         &[0, 0x1000_0000, 0x4000_0000, 0x2004_2000],
     );
     board_sram_contract(
-        mimop_rp_pico2::Pico2System::new(),
-        mimop_rp_pico2::Pico2System::new(),
+        mimop_pico2::Pico2System::new(),
+        mimop_pico2::Pico2System::new(),
         0x2000_0000,
         0x82000,
         &[0, 0x1000_0000, 0x4000_0000, 0x2008_2000],

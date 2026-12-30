@@ -73,7 +73,7 @@ fn browser_replays_same_uart_and_pins() {
         return;
     };
     let run = |events: Option<Vec<_>>| {
-        let mut b = mimop_rp_pico::PicoSystem::new();
+        let mut b = mimop_pico::PicoSystem::new();
         b.load_elf(&elf).unwrap();
         let mut s = Session::new(SessionOptions::default());
         if let Some(events) = events {
@@ -121,7 +121,7 @@ fn web(rx: mpsc::Receiver<Request>) -> Web {
 #[test]
 fn queued_snapshot_is_consistent_and_backpressure_skips_only_display_states() {
     let mut web = web(mpsc::channel(1).1);
-    let mut board = mimop_rp_pico::PicoSystem::new();
+    let mut board = mimop_pico::PicoSystem::new();
     let mut rx = web.hub.join(1);
     web.publish(&mut board, &[b"first"], None);
     web.publish(&mut board, &[b"first2"], None);
@@ -153,7 +153,7 @@ fn queued_snapshot_is_consistent_and_backpressure_skips_only_display_states() {
 #[test]
 fn a_pruned_stream_stays_truncated_for_every_client() {
     let mut web = web(mpsc::channel(1).1);
-    let mut board = mimop_rp_pico::PicoSystem::new();
+    let mut board = mimop_pico::PicoSystem::new();
     let mut first = web.hub.join(1);
     let mut rtt = vec![7; TAIL * 2 + 1];
     web.bound(0, &mut rtt);
@@ -201,7 +201,7 @@ fn a_project_brings_its_controls_and_positions() {
     let p = mimop::project::parse(&text, |_, f| Ok::<_, String>(f.to_owned())).unwrap();
     args.project_view = Some((p.name.clone(), p.arrangement()));
     args.component = p.components.into_iter().map(|(_, c)| c).collect();
-    let board = mimop_rp_pico::PicoSystem::new();
+    let board = mimop_pico::PicoSystem::new();
     let v = metadata(&board, "id", "rp-pico", None, &args);
     let spec = "button,pin=GP2,name=Press,active=high";
     assert_eq!(v["config"]["controlPins"], json!({"GP2":2}));
@@ -212,7 +212,7 @@ fn a_project_brings_its_controls_and_positions() {
 fn a_client_can_join_a_run_that_has_ended() {
     let (tx, rx) = mpsc::channel(4);
     let mut web = web(rx);
-    let mut board = mimop_rp_pico::PicoSystem::new();
+    let mut board = mimop_pico::PicoSystem::new();
     let waiting = web.hub.join(1);
     let interrupt = std::sync::atomic::AtomicBool::new(false);
     std::thread::scope(|s| {
@@ -244,7 +244,7 @@ fn a_client_can_join_a_run_that_has_ended() {
 #[test]
 fn partial_uart_and_run_controls() {
     let mut s = Session::new(SessionOptions::default());
-    let mut b = mimop_rp_pico::PicoSystem::new();
+    let mut b = mimop_pico::PicoSystem::new();
     let mut hub = Hub::default();
     let _peer = hub.join(1);
     let result = hub
@@ -291,7 +291,7 @@ fn web_defaults_and_conflicts() {
 
 #[test]
 fn fixed_run_rejects_stale_or_missing_epoch() {
-    let mut b = mimop_rp_pico::PicoSystem::new();
+    let mut b = mimop_pico::PicoSystem::new();
     let mut s = Session::new(SessionOptions::default());
     let mut hub = Hub::default();
     let _rx = hub.join(1);
@@ -321,7 +321,7 @@ fn usb_session_replay_and_restore() {
     .into_iter()
     .flatten()
     {
-        let mut b = mimop_rp_pico::PicoSystem::new();
+        let mut b = mimop_pico::PicoSystem::new();
         b.load_elf(&elf).unwrap();
         let mut s = Session::new(Default::default());
         for input in [Cable(true), Dtr(true), Serial(b"abc".to_vec())] {
@@ -336,7 +336,7 @@ fn usb_session_replay_and_restore() {
         let report = s.finish(&mut b).unwrap();
         assert_eq!(report.usb_tx, b"abcxyz");
         for restored in [false, true] {
-            let mut other = mimop_rp_pico::PicoSystem::new();
+            let mut other = mimop_pico::PicoSystem::new();
             other.load_elf(&elf).unwrap();
             let mut replay = Session::new(Default::default());
             let mut events = report.applied.events.clone();
@@ -358,7 +358,7 @@ fn usb_session_replay_and_restore() {
 #[test]
 fn usb_control_and_refusal() {
     use mimop_record::input::UsbInput;
-    let mut b = mimop_rp_pico::PicoSystem::new();
+    let mut b = mimop_pico::PicoSystem::new();
     let mut s = Session::new(Default::default());
     let mut h = Hub::default();
     let _a = h.join(1);
@@ -393,7 +393,7 @@ fn usb_control_and_refusal() {
 
 #[test]
 fn usb_stream_and_backpressure() {
-    let mut b = mimop_rp_pico::PicoSystem::new();
+    let mut b = mimop_pico::PicoSystem::new();
     let mut s = Session::new(Default::default());
     let mut w = web(mpsc::channel(1).1);
     let _slow = w.hub.join(1);
@@ -428,7 +428,7 @@ fn usb_stream_and_backpressure() {
 fn usb_host_backpressure_is_enforced_by_session() {
     use mimop_record::input::UsbInput;
     let mut s = Session::new(Default::default());
-    let mut b = mimop_rp_pico::PicoSystem::new();
+    let mut b = mimop_pico::PicoSystem::new();
     let data = Action::Usb(UsbInput::Serial(vec![1; 4096]));
     s.push_host_input(&mut b, data.clone()).unwrap();
     s.push_host_input(&mut b, data.clone()).unwrap();
@@ -441,7 +441,7 @@ fn usb_host_backpressure_is_enforced_by_session() {
 fn usb_script_bytes_cannot_overtake_a_retry() {
     use mimop_record::input::{At, InputEvent};
     let mut s = Session::new(Default::default());
-    let mut b = mimop_rp_pico::PicoSystem::new();
+    let mut b = mimop_pico::PicoSystem::new();
     let inputs = [vec![1; 4097], vec![2], vec![3]]
         .into_iter()
         .map(|bytes| InputEvent {
@@ -453,7 +453,7 @@ fn usb_script_bytes_cannot_overtake_a_retry() {
     s.apply_due_now(&mut b).unwrap();
     assert_eq!(s.applied_log().events.len(), 1);
     // A fresh host makes room at the next deadline without requiring firmware.
-    let mut fresh = mimop_rp_pico::PicoSystem::new();
+    let mut fresh = mimop_pico::PicoSystem::new();
     fresh.soc_mut().current_tick = mimop_core::time::Tick(125_000);
     s.apply_due_now(&mut fresh).unwrap();
     let order: Vec<_> = s

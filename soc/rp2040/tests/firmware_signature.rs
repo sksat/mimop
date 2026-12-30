@@ -24,7 +24,7 @@ use mimop_testkit::firmware_fixture::{
 
 /// `BoardSystem` implementation for raw `Rp2040System` so test bodies
 /// can reuse `testkit::firmware_fixture::BoardAssertContext` without
-/// pulling in the `mimop-rp-pico` board crate from a plain SoC test.
+/// pulling in the `mimop-pico` board crate from a plain SoC test.
 struct RawRp2040(Rp2040System);
 
 impl mimop_core::board_io::BoardInput for RawRp2040 {}

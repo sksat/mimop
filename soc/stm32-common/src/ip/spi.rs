@@ -65,7 +65,7 @@ pub trait SpiPeer {
     fn exchange(&mut self, mosi: u16, bits: u8) -> u16;
 }
 
-impl SpiPeer for mimop_peripheral_ip::spi_device::SpiPort {
+impl SpiPeer for mimop_components::spi_device::SpiPort {
     fn exchange(&mut self, mosi: u16, bits: u8) -> u16 {
         self.exchange(mosi, bits)
     }

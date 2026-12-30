@@ -1,5 +1,5 @@
 use mimop_atmega328p::system::Atmega328pSystem;
-use mimop_rp_pico2::rp2350::system::{CpuCore, Rp2350System};
+use mimop_pico2::rp2350::system::{CpuCore, Rp2350System};
 use mimop_rp2040::system::Rp2040System;
 use mimop_stm32g071::system::Stm32g071System;
 

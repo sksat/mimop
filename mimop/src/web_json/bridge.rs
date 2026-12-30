@@ -37,10 +37,10 @@ use mimop_nucleo_f446re::NucleoF446reSystem;
 use mimop_nucleo_g071rb::NucleoG071rbSystem;
 use mimop_nucleo_h743zi2::{NucleoH743zi2System, NucleoH753ziSystem};
 use mimop_nucleo_l476rg::NucleoL476rgSystem;
+use mimop_pico::PicoSystem;
+use mimop_pico2::Pico2System;
 use mimop_record::session::FrameTap;
 use mimop_rp_common::errata::{ChipVariant, ErrataConfig};
-use mimop_rp_pico::PicoSystem;
-use mimop_rp_pico2::Pico2System;
 use mimop_xiao_ch32x035::XiaoCh32x035System;
 use mimop_xiao_nrf52840::Xiao;
 use mimop_xiao_rp2040::XiaoRp2040System;
@@ -373,13 +373,13 @@ impl Emulator {
         }
         let mut board: Box<dyn WebBoard> = match name {
             "pico" => {
-                return rp_board!(PicoSystem, mimop_rp_pico::DEFAULT_VARIANT, WebBootRom::Rp2040(rom) => mimop_rp2040::bootrom::BootMode::RomFlash(rom.clone()));
+                return rp_board!(PicoSystem, mimop_pico::DEFAULT_VARIANT, WebBootRom::Rp2040(rom) => mimop_rp2040::bootrom::BootMode::RomFlash(rom.clone()));
             }
             "xiao-rp2040" => {
                 return rp_board!(XiaoRp2040System, mimop_xiao_rp2040::DEFAULT_VARIANT, WebBootRom::Rp2040(rom) => mimop_rp2040::bootrom::BootMode::RomFlash(rom.clone()));
             }
             "pico2" => {
-                return rp_board!(Pico2System, mimop_rp_pico2::DEFAULT_VARIANT, WebBootRom::Rp2350(rom) => mimop_rp2350::bootrom::BootMode::RomFlash(rom.clone()));
+                return rp_board!(Pico2System, mimop_pico2::DEFAULT_VARIANT, WebBootRom::Rp2350(rom) => mimop_rp2350::bootrom::BootMode::RomFlash(rom.clone()));
             }
             "xiao-rp2350" => {
                 return rp_board!(XiaoRp2350System, mimop_xiao_rp2350::DEFAULT_VARIANT, WebBootRom::Rp2350(rom) => mimop_rp2350::bootrom::BootMode::RomFlash(rom.clone()));
@@ -2309,7 +2309,7 @@ mod tests {
     /// on ports a board does not have — it is a fixture/replay knob, so it
     /// must be safe to set blindly before the firmware has configured
     /// anything. (Its pacing effect is covered where the UART registers are
-    /// reachable: `soc/rp2040/tests/e2e.rs` and `peripheral-ip/src/pl011.rs`.)
+    /// reachable: `soc/rp2040/tests/e2e.rs` and `soc/rp-common/src/pl011.rs`.)
     #[test]
     fn set_uart_rx_baud_override_is_safe_on_every_board_and_port() {
         for board in [

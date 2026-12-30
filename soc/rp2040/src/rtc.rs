@@ -10,7 +10,7 @@
 //!
 //! This is an RP-custom peripheral (DESIGN.md §17): the register model is
 //! specific to RP2040 (RP2350 replaces the block entirely), so it lives in
-//! the RP2040 SoC crate rather than `peripheral-ip`. The structure follows
+//! the RP2040 SoC crate rather than `rp-common`. The structure follows
 //! the `timer.rs` / `adc.rs` flavour — a pure model advanced by virtual time,
 //! with `step` / `next_due` driven by `system.rs`.
 //!

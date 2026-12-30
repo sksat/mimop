@@ -14,7 +14,7 @@ fn park_xip_for_test(sys: &mut Rp2350System) {
         &mut sys.bus,
         0x34,
         0x0400_0001,
-        mimop_peripheral_ip::spi_nor::LineLevels::default(),
+        mimop_components::spi_nor::LineLevels::default(),
     );
     assert_eq!(
         sys.periph.qmi.as_ref().unwrap().read_path(),

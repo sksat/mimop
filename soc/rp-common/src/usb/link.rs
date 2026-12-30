@@ -1,10 +1,10 @@
 //! Shared system port and full-speed cable timing (RP2040 §4.1, RP2350 §12.7).
 use super::{Controller, UnsupportedHostMode, Variant, WriteKind};
+use mimop_components::usb_host::Host;
 use mimop_core::{
     state::{RestoreState, StateError},
     usb::{Status, UsbDevicePort},
 };
-use mimop_peripheral_ip::usb_host::Host;
 use std::ops::Range;
 
 pub const REGS: Range<u32> = 0x5011_0000..0x5011_1000;

@@ -1,10 +1,10 @@
-//! RP2040 SPI peripheral — re-exports ARM PL022 SSP from `peripheral-ip`.
+//! RP2040 SPI peripheral — re-exports ARM PL022 SSP from `rp-common`.
 //!
 //! The register model is identical to the PL022 IP block; SoC-specific
 //! concerns (address routing, APB alias, IRQ/DREQ wiring) are handled in
 //! `system.rs`.
 
-pub use mimop_peripheral_ip::pl022::Spi;
+pub use mimop_rp_common::pl022::Spi;
 
 /// SPI0 base address on RP2040.
 pub const SPI0_BASE: u32 = 0x4003_C000;

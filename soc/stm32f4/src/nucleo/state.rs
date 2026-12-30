@@ -1,11 +1,11 @@
 //! Nucleo-64 STM32F4 board state.
 use crate::nucleo::{Nucleo64F4, NucleoProfile};
 use crate::{state::Stm32f4State, system::Stm32f4System};
+use mimop_components::bus_wiring::PinWiring;
 use mimop_core::{
     board_io::GpioDrive,
     state::{SaveState, StateCodec, StateError, decode_state, encode_state_with},
 };
-use mimop_peripheral_ip::bus_wiring::PinWiring;
 
 #[derive(serde::Serialize, serde::Deserialize)]
 struct NucleoState<S> {

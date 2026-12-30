@@ -18,7 +18,7 @@ categories = ["emulators", "embedded"]
 include = ["/src/**/*.rs", "/Cargo.toml", "/README.md", "/LICENSE"]
 
 [features]
-# Forward to `mimop-rp2350/profile`; same rationale as `mimop-rp-pico2`.
+# Forward to `mimop-rp2350/profile`; same rationale as `mimop-pico2`.
 profile = ["mimop-rp2350/profile"]
 
 [dependencies]

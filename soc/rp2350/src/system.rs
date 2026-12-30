@@ -14,12 +14,11 @@ use mimop_core::lenient_mmio::{LenientBus, LenientMmio, MmioPolicy};
 use mimop_core::profile::ProfileCounters;
 use mimop_core::rtt_poller::RttMemory;
 use mimop_core::time::Tick;
-use mimop_peripheral_ip::DreqSource;
-use mimop_peripheral_ip::dw_apb_i2c::{I2c, IC_DATA_CMD};
-use mimop_peripheral_ip::pl022::Spi;
+use mimop_rp_common::DreqSource;
 use mimop_rp_common::adc::{Adc, AdcLayout};
 use mimop_rp_common::bus::{MemoryMap, SimpleBus};
 use mimop_rp_common::dma::{DmaControllerN, DmaTransfer};
+use mimop_rp_common::dw_apb_i2c::{I2c, IC_DATA_CMD};
 use mimop_rp_common::elf::{ElfError, ElfLoadResult};
 use mimop_rp_common::errata::Package;
 use mimop_rp_common::gpio::GpioState;
@@ -30,6 +29,7 @@ use mimop_rp_common::lenient_mmio::RpPolicy;
 #[cfg(test)]
 use mimop_rp_common::pio::RP2350_PIO_MAP;
 use mimop_rp_common::pio::block::PioBlockV1 as PioBlock;
+use mimop_rp_common::pl022::Spi;
 use mimop_rp_common::pwm::{Pwm, PwmLayout};
 use mimop_rp_common::uart::rx_enqueue_to_accept as uart_enqueue_to_accept;
 use mimop_rp_common::write_kind::WriteKind;
@@ -1288,7 +1288,7 @@ pub struct Peripherals {
     pub(crate) spi1: Spi,
     pub(crate) i2c0: I2c,
     pub(crate) i2c1: I2c,
-    pub i2c_bus: mimop_peripheral_ip::dw_apb_i2c::network::Network,
+    pub i2c_bus: mimop_rp_common::dw_apb_i2c::network::Network,
     pub(crate) adc: Adc,
     pub(crate) pwm: Pwm,
     pub timer0: Timer,
@@ -2034,7 +2034,7 @@ mod qspi_ss_tests {
             &mut sys.bus,
             0x14,
             0xa0fe,
-            mimop_peripheral_ip::spi_nor::LineLevels::default(),
+            mimop_components::spi_nor::LineLevels::default(),
         );
         assert_eq!(sys.bus.xip().size(), 0);
         assert!(sys.step_one());
@@ -2071,7 +2071,7 @@ mod qspi_ss_tests {
         core.reg.set_pc(0x1000_0000);
 
         let qmi = sys.periph.qmi.as_mut().unwrap();
-        let lines = mimop_peripheral_ip::spi_nor::LineLevels::default();
+        let lines = mimop_components::spi_nor::LineLevels::default();
         for command in [&[0x06u8][..], &[0x02u8, 0, 0, 0, 0][..]] {
             qmi.write_mapped(&mut sys.bus, 0, 5, lines);
             for &byte in command {
@@ -4814,7 +4814,7 @@ impl Rp2350System {
     /// firmware that gates UART DMA via `UARTDMACR` is modelled too eagerly
     /// here (the transfer runs as soon as the FIFO is ready). This matches
     /// the existing RP2040 `assemble_dreq` exactly — the shared
-    /// `peripheral-ip` PL011 model does not implement `UARTDMACR` at all, so
+    /// `rp-common` PL011 model does not implement `UARTDMACR` at all, so
     /// adding the gate is a cross-SoC peripheral-fidelity change (PL011 +
     /// both RP2040/RP2350 `assemble_dreq`), out of scope for the RP2350 DMA
     /// engine step. The PL022 SPI path *does* gate on `SSPDMACR`, which is
@@ -6793,7 +6793,7 @@ const SPI_DR_OFFSET: u32 = 0x08;
 
 fn i2c_offset_has_read_side_effect(offset: u32) -> bool {
     offset == IC_DATA_CMD
-        || offset == mimop_peripheral_ip::dw_apb_i2c::IC_CLR_RESTART_DET
+        || offset == mimop_rp_common::dw_apb_i2c::IC_CLR_RESTART_DET
         || (0x40..=0x68).contains(&offset)
 }
 
@@ -7532,7 +7532,7 @@ impl<'a, L> SystemBus<'a, L> {
                         self.bus,
                         4,
                         value,
-                        mimop_peripheral_ip::spi_nor::LineLevels::default(),
+                        mimop_components::spi_nor::LineLevels::default(),
                     );
                     true
                 } else {
@@ -7550,12 +7550,12 @@ impl<'a, L> SystemBus<'a, L> {
                             write_kind.apply(qmi.read(offset), value)
                         };
                         let lines =
-                            mimop_peripheral_ip::spi_nor::LineLevels(std::array::from_fn(|lane| {
+                            mimop_components::spi_nor::LineLevels(std::array::from_fn(|lane| {
                                 let pad = self.periph.sysctrl.pads.read_qspi(12 + lane as u32 * 4);
                                 match pad & 0x0c {
-                                    0x08 => mimop_peripheral_ip::spi_nor::LineLevel::PullUp,
-                                    0x04 => mimop_peripheral_ip::spi_nor::LineLevel::PullDown,
-                                    _ => mimop_peripheral_ip::spi_nor::LineLevel::Floating,
+                                    0x08 => mimop_components::spi_nor::LineLevel::PullUp,
+                                    0x04 => mimop_components::spi_nor::LineLevel::PullDown,
+                                    _ => mimop_components::spi_nor::LineLevel::Floating,
                                 }
                             }));
                         qmi.write_mapped(self.bus, offset, value, lines);
@@ -8314,7 +8314,7 @@ mod tests {
             &mut sys.bus,
             0,
             5,
-            mimop_peripheral_ip::spi_nor::LineLevels::default(),
+            mimop_components::spi_nor::LineLevels::default(),
         );
         assert!(dreq_asserted(&sys.periph, 50));
         let mut dma_bus = sys.make_dma_bus();
@@ -8323,7 +8323,7 @@ mod tests {
             &mut sys.bus,
             0,
             1,
-            mimop_peripheral_ip::spi_nor::LineLevels::default(),
+            mimop_components::spi_nor::LineLevels::default(),
         );
         assert!(sys.periph.qmi.as_ref().unwrap().flash.write_enabled());
     }
@@ -15720,8 +15720,8 @@ mod host_input_contract_tests {
                     bus,
                     0x34,
                     0x0400_0001,
-                    mimop_peripheral_ip::spi_nor::LineLevels(
-                        [mimop_peripheral_ip::spi_nor::LineLevel::Floating; 4],
+                    mimop_components::spi_nor::LineLevels(
+                        [mimop_components::spi_nor::LineLevel::Floating; 4],
                     ),
                 );
             }

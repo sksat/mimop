@@ -1,9 +1,9 @@
 //! Full-speed host timing. Only the next scheduled exchange enters the SoC event minimum.
+use mimop_components::usb_host::Host;
 use mimop_core::{
     time::Tick,
     usb::{Status, UsbDevicePort},
 };
-use mimop_peripheral_ip::usb_host::Host;
 const BIT_HZ: u128 = 12_000_000;
 
 /// CPU ticks to USB bit times. The host counts bits, so a clock change restarts the

@@ -1,16 +1,6 @@
 //! Shared Raspberry Pi RP-family SoC building blocks.
 //!
-//! Home for fabric/peripheral logic that is Raspberry Pi *custom* IP
-//! shared between RP2040 and RP2350 — distinct from `peripheral-ip`,
-//! which hosts industry-standard IP blocks (PL011, ...) per DESIGN.md
-//! §10.10. SoC differences are absorbed via constructor parameters
-//! (e.g. [`bus::MemoryMap`]); per-SoC register-offset decode stays in
-//! the SoC crates (2026-06 refactor, X-B1).
-//!
-//! Deliberately minimal: extracted along the "RP2350 LED blink" vertical
-//! slice, plus the core1 boot ROM launch protocol ([`multicore`]) that both
-//! SoCs' ROMs implement identically. `BankTracker`/`ArbitratedBus` (SRAM
-//! contention modelling) stay in `soc/rp2040` until RP2350 needs them.
+//! Includes PL011, PL022 and DesignWare I2C and SSI.
 
 pub mod adc;
 pub mod bus;
@@ -29,3 +19,31 @@ pub mod spi;
 pub mod uart;
 pub mod usb;
 pub mod write_kind;
+
+pub mod dw_apb_i2c;
+pub mod dw_apb_ssi;
+pub mod pl011;
+pub mod pl022;
+/// MMIO register block interface. All MMIO peripherals implement this.
+pub trait MmioRegisterBlock {
+    /// Read a 32-bit register at the given offset from the peripheral base.
+    fn read_reg(&self, offset: u32) -> u32;
+
+    /// Write a 32-bit value to a register at the given offset.
+    fn write_reg(&mut self, offset: u32, value: u32);
+}
+
+/// Interrupt source interface. Returns a bitmask of pending IRQ lines.
+pub trait InterruptSource {
+    /// Pending IRQ bits (masked: raw & mask). Bit layout is IP-specific.
+    fn pending_irq_bits(&self) -> u32;
+}
+
+/// DMA request source interface.
+pub trait DreqSource {
+    /// TX FIFO has space — DMA can write.
+    fn tx_dreq(&self) -> bool;
+
+    /// RX FIFO has data — DMA can read.
+    fn rx_dreq(&self) -> bool;
+}

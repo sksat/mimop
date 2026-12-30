@@ -327,7 +327,7 @@ jobs:
         run: >-
           cargo test --release --locked
           -p mimop-rp2040 -p mimop-rp2350 -p mimop-atmega328p
-          -p mimop-rp-pico -p mimop-rp-pico2 -p mimop-xiao-rp2040 -p mimop-arduino-uno
+          -p mimop-pico -p mimop-pico2 -p mimop-xiao-rp2040 -p mimop-arduino-uno
           --features mimop-rp2040/profile,mimop-rp2350/profile
           --test batch_equivalence --test fast_path_equivalence --test pio_pbt --test api_differential --test sdk_e2e
           --test freertos_e2e --test freertos_smp_e2e

@@ -130,7 +130,7 @@ RP2350 には boot2 が無く、flash image の先頭 4 KB にある block loop 
 
 RP2040 ROM のソース (raspberrypi/pico-bootrom-rp2040) は大部分が BSD-3-Clause だが、`bootrom/mufplib.S` と `mufplib-double.S` は Raspberry Pi による RP2040 実機上のみの利用許諾、または著作権者による GPLv2 の対象であり、公式の release image もこれを含む。ROM バイナリは repository に commit せず、CI で download や build もしない。利用者が `--bootrom` / `MIMOP_RP2040_BOOTROM` で渡す。入手手段は 2 つあり、どちらも mufplib のライセンス確認 (`--accept-mufplib-licence`) を要求する。推奨は `scripts/fetch-rp2040-bootrom.sh` で、同 repository の release `b0`・`b1`・`b2` の asset `<tag>.elf` (b2 の release 本文は「RP2040-B2 の bootrom」) を固定 URL から取得し、ELF と `objcopy -O binary` 後の 16 KiB image をそれぞれ固定の SHA-256 で検証する。image の SHA-256 は `KNOWN_RP2040_ROMS` (`soc/rp2040/src/bootrom.rs`) に stepping と共に登録してあり、CLI は一致した image の名前を表示する。`scripts/build-rp2040-bootrom.sh` は submodule (B2 の commit `ef22cd8e`) からの source build で、upstream README のとおり GIT_REV と DMB の encoding が実機と異なるため表の hash とは一致しない。未知の hash は警告するが起動を妨げない。
 
-実 ROM を使う test (`rom_flash_e2e.rs`、`board/rp-pico/tests/rom_flash_blink.rs`、`mimop/tests/cli_rom_flash.rs`) は `MIMOP_RP2040_BOOTROM` が無ければ skip し、`MIMOP_REQUIRE_BOOTROM=1` で skip を失敗に変える。公式 B2 image で、電源投入から ROM → boot2 → XIP → `hello_serial` の UART 出力、flash が空のときの USB boot 停止、UF2 にした改変なしの `blink` の LED 変化列が DirectElf と同じ間隔で並ぶこと、`flash_program` (pico-examples) が ROM 関数表経由の erase/program と boot2 の再実行を経て "Programming successful!" に至り flash array に書いた値が残ること、`step_one` と `run_until` (一括および 777 tick 刻み) が同じ状態に至ることを確認している (2026-12)。B0・B1 の release image でも対応する `--revision` で `hello_serial` が起動する。CI の既定経路は ROM 本体を含まない合成 header と `start_rom_flash_boot2_for_test` で boot2 以降だけを検証する。
+実 ROM を使う test (`rom_flash_e2e.rs`、`board/pico/tests/rom_flash_blink.rs`、`mimop/tests/cli_rom_flash.rs`) は `MIMOP_RP2040_BOOTROM` が無ければ skip し、`MIMOP_REQUIRE_BOOTROM=1` で skip を失敗に変える。公式 B2 image で、電源投入から ROM → boot2 → XIP → `hello_serial` の UART 出力、flash が空のときの USB boot 停止、UF2 にした改変なしの `blink` の LED 変化列が DirectElf と同じ間隔で並ぶこと、`flash_program` (pico-examples) が ROM 関数表経由の erase/program と boot2 の再実行を経て "Programming successful!" に至り flash array に書いた値が残ること、`step_one` と `run_until` (一括および 777 tick 刻み) が同じ状態に至ることを確認している (2026-12)。B0・B1 の release image でも対応する `--revision` で `hello_serial` が起動する。CI の既定経路は ROM 本体を含まない合成 header と `start_rom_flash_boot2_for_test` で boot2 以降だけを検証する。
 
 RP2350 の RomFlash は、利用者が渡す 32 KiB の公式 A2/A3/A4 mask ROM を両 Arm core の reset vector から実行し、QMI と SPI NOR flash を通じて pico-sdk の unsigned Secure Arm IMAGE_DEF image を起動する。既定の DirectElf は従来の HLE ROM と ELF からの直接起動を保つ。ROM のソース (`raspberrypi/pico-bootrom-rp2350` と `armulet`・`sweet-b`) は BSD-3-Clause で、image は repository と状態ファイルに含めない。`scripts/fetch-rp2350-bootrom.sh` は release の `bootrom-combined.bin` を取得し、A2 `196c503fbb17b2ad21a1f496574786af698f9376af9a5f79e5e75293c9e12191`、A3 `da42e8038df6c4b10c5b399283ff378212eefa9fdaa71238c8692c60ee5e148c`、A4 `c5f9c48c6539f043c423344a53ceaea3774dd1e4c337af49da741a5d259c84bc` の SHA-256 で検証する。ROM の version byte は選択した `--revision` と一致しなければならない。
 
@@ -291,7 +291,7 @@ UART、SPI、PWM、タイマ、ADC、DMA などは、CPU に従属する if 文�
   - target は IC_SAR が一致すると受信または送信を始める。RX_FULL は IC_RX_TL 超過で立ち、RX_FIFO_FULL_HLD_CTRL による停止は 16 段が埋まったときに限る。読み出しでは RD_REQ の解除と送信データが揃うまで SCL を low に保つ。末尾の NACK で RX_DONE を立て、余った送信データは TX_ABRT とともに破棄する。RESTART_DET はアドレスが一致している間、STOP_DET は STOP_DET_IFADDRESSED に従って通知する。DMA の閾値は IC_DMA_TDLR / IC_DMA_RDLR である (RP2040 §§4.3.10.1, 4.3.17、RP2350 §§12.2.10.1, 12.2.17)。
   - 次の期限は既存の実行上限に含める。stretch 中は期限を外し、CPU または DMA による FIFO 操作や割り込み解除で再開する。所有者、進行中の phase、期限、端数、配線、外部要求と結果を SoC と基板の schema 8 (RP2040) / 9 (RP2350) に保存し、復元時に最短期限を再計算する。両 SoC の `i2c_timed` で分割実行と復元を検査し、Pico / Pico 2 で無変更の `slave_mem_i2c` (GP4–6、GP5–7 の接続) と `bus_scan` (0x50 に EEPROM) の UART 出力を確認する。
 - DMA は RP2040 (§2.5) で 12 チャネル・2 IRQ、RP2350 (§12.6) で 16 チャネル・4 IRQ。各 tick で CPU の後、PIO の前に 1 転送を選ぶ。通常の転送では CPU と同じ SystemBus で APB、AHB、DMA 自身のレジスタを扱い、atomic alias と狭い書き込みの規則も共有する。SIO、PPB、アクセス拒否、バス上の穴は DMA のエラーとする。読出し失敗時は書き込まない。実在する未実装領域は strict では名前付きで停止し、lenient では lenient_mmio の規則に従う。RP2350 は Secure Privileged として ACCESSCTRL を検査する。DMA MPU、SECCFG_CHx、SECCFG_IRQx、SECCFG_MISC は未実装。
-- USB デバイス (RP2040 §4.1、RP2350 §12.7) は `rp-common::usb` のコントローラと `peripheral-ip::usb_host` の仮想ホストを接続する。初期状態は未接続で、`BoardInput::usb()` からケーブルを挿すと、48 MHz の clk_usb、PHY、プルアップがそろった時点で接続確認を始める。複数の CDC ACM があれば最初のポートを使う。USB ホストモードは理由を示して停止する。
+- USB デバイス (RP2040 §4.1、RP2350 §12.7) は `rp-common::usb` のコントローラと `components::usb_host` の仮想ホストを接続する。初期状態は未接続で、`BoardInput::usb()` からケーブルを挿すと、48 MHz の clk_usb、PHY、プルアップがそろった時点で接続確認を始める。複数の CDC ACM があれば最初のポートを使う。USB ホストモードは理由を示して停止する。
 
 ### 6.3 PIO
 
@@ -784,7 +784,7 @@ SoC 共通の抽象化（BusAccessor trait、仮想時間スケジューラ等�
 mimop/
   core/           # SoC 非依存の抽象化 (BusAccessor, BoardSystem trait, 仮想時間, トレース)
   rp2040/         # RP2040 SoC エミュレーション (Cortex-M0+ CPU, バス, ペリフェラル)
-  rp-pico/        # Raspberry Pi Pico ボードプロファイル
+  pico/        # Raspberry Pi Pico ボードプロファイル
   xiao-rp2040/    # Seeeduino XIAO RP2040 ボードプロファイル
   atmega328p/     # ATmega328P SoC エミュレーション (AVR CPU + SoC ペリフェラル)
   arduino-uno/    # Arduino UNO ボードプロファイル
@@ -809,7 +809,7 @@ mimop/
   web/src/        # React フロントエンド
 ```
 
-依存方向: `core/ ← rp2040/ ← rp-pico/`, `core/ ← atmega328p/ ← arduino-uno/`, `core/ ← cpu/cortex-m/ ← soc/stm32-common/ ← soc/stm32f4/ ← board/nucleo-f411re/, board/nucleo-f446re/`, `core/ ← stm32g071/ ← nucleo-g071rb/`, `core/ ← stm32l476/ ← nucleo-l476rg/`, `circuit/` は SoC 非依存。
+依存方向: `core/ ← rp2040/ ← pico/`, `core/ ← atmega328p/ ← arduino-uno/`, `core/ ← cpu/cortex-m/ ← soc/stm32-common/ ← soc/stm32f4/ ← board/nucleo-f411re/, board/nucleo-f446re/`, `core/ ← stm32g071/ ← nucleo-g071rb/`, `core/ ← stm32l476/ ← nucleo-l476rg/`, `circuit/` は SoC 非依存。
 
 ### 10.3 BoardSystem trait (観測 API) と DebugTarget trait (デバッグ制御 API)
 
@@ -933,7 +933,7 @@ RP2040 と RP2350 は外部駆動の有無と値を別に保持し、解放時�
 
 これはグローバルスケジューラのサブシステムとしてではなく、ペリフェラル自身が持つローカルスケジューリング (§4) として実装する。`Rp2040System::step_one` / `Rp2350System::step_one` は CPU ホットパスの仮想呼び出しを避けるため順序固定のディスパッチを手書きしており、UART をそこに `Box<dyn Subsystem>` として足すとその形が崩れるためである。代わりに DMA/Timer と同じ `next_rx_due(now)` 形のアクセサを持たせ、`rx_pending` が空なら 1 回の空判定で抜ける。
 
-RP2040 の PL011 TX は UARTEN・TXE とボーレート設定がそろうと、FIFO からシフトレジスタへ 1 バイト移し、フレーム時間後にホスト出力ログへ確定する。FR.TXFE は FIFO、FR.BUSY は FIFO またはシフトレジスタの占有を示す。`drain_tx()` は時限送信が動作可能な間は確定済みログだけを取得し、送信中のバイトと FIFO を残す。ワイヤが無効、UARTEN・TXE が無効、またはボーレートが未設定なら、確定済みログ、送信中のバイト、FIFO の順に取得して消去する。TXRIS は DR 書き込みや TXIM 有効化だけでは立たず、FIFO 残量が UARTIFLS.TXIFLSEL のしきい値を上から下へ横切る時に立つ (FEN=0 では保持レジスタが空になる時)。RXRIS は FEN=1 で RXIFLSEL 以上、FEN=0 で受信時に立つ。PL011 TRM では UARTLCR_H への書き込みで FIFO が flush されるが、現状は待ち行列の RX frame が残る (`peripheral-ip/src/pl011.rs` の TODO)。RX FIFO が空でなく最後の paced 受信から 32 bit 時間が経つと RTRIS が立つ。tick のない即時注入は RT を予約しない。UARTDMACR の TXDMAE/RXDMAE が対応 DREQ の発生条件である。RP2040 は UART0/1 MIS を NVIC IRQ20/21 に両 core へ配送し、TX・RT の due tick を batch の境界にする。RP2350 SoC も 2026-12 の pico-sdk 対応で TX の時限送信を有効にし、settle で RX・TX・RT の期限 (`next_wire_due`) を処理して `cpu_only_window` の境界にする。RP2350 は UART0/1 の MIS を IRQ 33/34 として両 core の NVIC へ配線し、NMI_MASK と batch window も同じ line を参照する。
+RP2040 の PL011 TX は UARTEN・TXE とボーレート設定がそろうと、FIFO からシフトレジスタへ 1 バイト移し、フレーム時間後にホスト出力ログへ確定する。FR.TXFE は FIFO、FR.BUSY は FIFO またはシフトレジスタの占有を示す。`drain_tx()` は時限送信が動作可能な間は確定済みログだけを取得し、送信中のバイトと FIFO を残す。ワイヤが無効、UARTEN・TXE が無効、またはボーレートが未設定なら、確定済みログ、送信中のバイト、FIFO の順に取得して消去する。TXRIS は DR 書き込みや TXIM 有効化だけでは立たず、FIFO 残量が UARTIFLS.TXIFLSEL のしきい値を上から下へ横切る時に立つ (FEN=0 では保持レジスタが空になる時)。RXRIS は FEN=1 で RXIFLSEL 以上、FEN=0 で受信時に立つ。PL011 TRM では UARTLCR_H への書き込みで FIFO が flush されるが、現状は待ち行列の RX frame が残る (`soc/rp-common/src/pl011.rs` の TODO)。RX FIFO が空でなく最後の paced 受信から 32 bit 時間が経つと RTRIS が立つ。tick のない即時注入は RT を予約しない。UARTDMACR の TXDMAE/RXDMAE が対応 DREQ の発生条件である。RP2040 は UART0/1 MIS を NVIC IRQ20/21 に両 core へ配送し、TX・RT の due tick を batch の境界にする。RP2350 SoC も 2026-12 の pico-sdk 対応で TX の時限送信を有効にし、settle で RX・TX・RT の期限 (`next_wire_due`) を処理して `cpu_only_window` の境界にする。RP2350 は UART0/1 の MIS を IRQ 33/34 として両 core の NVIC へ配線し、NMI_MASK と batch window も同じ line を参照する。
 
 各 PL011 は RX の確定・TX の開始と完了・RT のうち最も早い期限 (`next_wire_due`、無いときは `u64::MAX`) と TX FIFO の容量を状態が変わるたびに更新して持つ。`tick_tail` は期限が来た UART だけを処理し、`cpu_only_window` は UART ごとに 1 つの期限だけを見る。debug build では読むたびに期限を計算し直して比べる。最初の実装は毎 tick 両 UART の RX・TX・RT を確定させていて、Callgrind (icount gate、ubuntu:24.04 の container) で RP2040 の `step_one` が 1 tick あたりちょうど 100 Ir 増え (arith_loop 271.79 → 371.79)、`run_until` の workload も window を出るたびの `tick_tail` の分 +0.29〜0.6 Ir / tick 増えていた。期限を持たせた後は、main と比べて RP2040 の `step_one` が +8 Ir / tick (arith_loop 271.79 → 279.79、+2.9%、`tick_tail` の UART 2 つの期限比較と IRQ20/21 の settle。既存の I2C の settle は 18 Ir / tick) で、`run_until` は −0.05〜−0.7% (timer_busy_wait 17.01 → 16.88、arith_loop 81.08 → 80.96) である。RESETS を解除するように直した fixture は firmware 自体が変わったので、数値は firmware と emulator の両方の変化を含む (dualcore_fifo_wait 39.59 → 39.70、+0.27%、pio_uart_tx / dualcore_pio_uart 7.24 → 7.13 / 7.27 → 7.16、−1.52%)。firmware が変わらない `run_until` の workload は、`cpu_only_window` が `next_rx_due` を呼ばなくなった分だけ 2M tick あたり約 24.3 万 Ir (約 0.12 Ir / tick) 一様に減る。PIO UART の 2 つは約 22 万 Ir しか減らず、差の約 0.011 Ir / tick (7.1 Ir / tick の +0.15%) は fixture の変更か、`any_irq_line_asserted` に加えた UART MIS の判定と `next_wire_due` の比較によるもので、両者は切り分けていない。この 2 つは tick あたりの Ir が小さいため、一定量の差が大きな割合になる。
 
@@ -962,7 +962,7 @@ UART MIS の判定は NVIC の enable を見ずに batch を打ち切る (`any_i
 | ボードクレート | ボード固有の配線・LED マッピング | `ArduinoUnoSystem::led_states()` → PB5 を参照 |
 | circuit/ | 外部回路モデル (MCU ピン番号ベース) | `GpioConnectionTable::compile(gpio_count: 23)` |
 | CLI / WASM bridge | ユーザーインターフェース | BoardSystem trait 経由でアクセス |
-| peripheral-ip/ | ベンダ非依存の IP モデル | `pl011::Uart` (RP2040/RP2350 共通)、RX ペーシングもここに 1 箇所 |
+| rp-common/ | ベンダ非依存の IP モデル | `pl011::Uart` (RP2040/RP2350 共通)、RX ペーシングもここに 1 箇所 |
 | soc/stm32-common/ (mimop-stm32-common) | 複数の STM32 で共有する ST の IP engine | `usart::Usart`、`usart_v2::UsartV2<I>`、`gpio::GpioPort<P>`、`tim::Tim<I>`、`dma::Dma`、`dma_channel::ChannelDma`、`dmamux::Dmamux` (instance の能力表と配線は SoC 側) |
 
 #### RP2040 の embassy-rp 対応範囲
@@ -1187,9 +1187,9 @@ RP2350 の Cortex-M33 (core 0) で FreeRTOS が動く。emulator の変更は要
 - 範囲: これは generic port での検査であり、pico-examples の `freertos/hello_freertos` などが使う Raspberry Pi の fork (`raspberrypi/FreeRTOS-Kernel` の `RP2350_ARM_NTZ` port) と、pico-sdk との統合 (`pico_async_context_freertos` など) は確かめていない。その fork は upstream V11.3.3 に無いため、別の submodule が要る。2 core の SMP と tickless idle も今後の課題である。PSPLIM は emulator が実装しており (命令の SP 書き込みと例外の stacking の両方で検査する)、port は task の切り替えごとにそれを使う。overflow は上の task O が UsageFault として受けるところまで確かめたが、FreeRTOS 自身の overflow 処理 (`configCHECK_FOR_STACK_OVERFLOW` の hook) との組み合わせは確かめていない。
 - 性能: icount gate に `rp2350/freertos/run_until` を加えた (warmup 200,000 tick の後の 2,000,000 tick、102.24 Ir / tick、1,999,217 tick (99.96%) が batched で path guard は `Batched(90%)`)。既存の workload の Ir は変わらない。perf_event の命令数 (Ryzen 7 3700X、release CLI、icount gate の container で build した firmware) は、先頭 3,500,000 tick の `run_until` が 5.34 億命令 (152.2 命令 / tick)、DONE の行の UART 送信が終わる 4,500,000 tick までが 6.96 億命令である (この firmware は gate の GCC 13 で build したもので、test の GCC 16 の build とは DONE の tick が違う)。idle を含む仮想時間 1 秒 (150,000,000 tick) では 7.20 億命令で、DONE 後の idle は 0.17 命令 / tick で早送りされる。user CPU 時間は load average 約 20 の共有 host で測ったため、同じ 3,500,000 tick (仮想時間 23 ms) でも 81〜86 ms、4,500,000 tick で 65〜69 ms と揺れ、実時間の比較には使えない。emulator の code は変えていないので、実時間の判断は icount gate の他の workload が全て ±0.05% 以内で変わらないことによる。`--steps 3500000` は 1,138.8 命令 / step である。CLI の `--steps` の命令数は、2 つの step 数の差を取って起動の分 (約 114 万命令) を除いた値で、`Session::step` と `dyn BoardSystem` を通る CLI の loop 全体を含む。同じ方法で blink_sio は 1,191.9、fp_loop は 1,296.7 命令 / step である。前段の「blink_sio の `step_one` は 448.40 命令 / step」は計測の経路が記録されておらず、この方法の値とは比べられない。
 
-### 10.10 peripheral-ip クレート設計
+### 10.10 rp-common クレート設計
 
-RP2040 と RP2350 で完全に同一の IP ブロックを `peripheral-ip/` クレートに配置する。これらは RP2xxx 固有ではなく業界標準の汎用 IP であり、将来の SoC 追加 (BCM2835, SiFive 等) でも再利用可能。
+RP2040 と RP2350 で完全に同一の IP ブロックを `rp-common/` クレートに配置する。これらは RP2xxx 固有ではなく業界標準の汎用 IP であり、将来の SoC 追加 (BCM2835, SiFive 等) でも再利用可能。
 
 #### 対象 IP
 
@@ -1199,7 +1199,7 @@ RP2040 と RP2350 で完全に同一の IP ブロックを `peripheral-ip/` ク�
 | ARM PL022 SSP | BCM2835+, NXP LPC32xx, ST Nomadik | レジスタ同一。3プロトコル (SPI/TI SSP/Microwire) を SSPCR0.FRF で切替。MMIO モデルに限れば 1 struct |
 | Synopsys DW_apb_i2c | Intel Atom/Skylake 以降, Rockchip, SiFive FU540 (RISC-V), StarFive | レジスタ同一 |
 
-PL011、PL022、DW_apb_i2c の3つすべてが実装済み (`peripheral-ip/src/pl011.rs`, `pl022.rs`, `dw_apb_i2c.rs`)。PL022 は SSPCR0/CR1/DR/SR/CPSR/IMSC/RIS/MIS/ICR/DMACR と ID レジスタをカバーする。DW_apb_i2c は IC_CON/IC_TAR/IC_DATA_CMD/IC_ENABLE/IC_STATUS/IC_INTR_* /IC_CLR_* /IC_TX_ABRT_SOURCE/IC_DMA_CR を実装し、16 段 TX/RX FIFO と単一順序付きコマンドキューで mixed write/read を扱う。
+PL011、PL022、DW_apb_i2c の3つすべてが実装済み (`soc/rp-common/src/pl011.rs`, `pl022.rs`, `dw_apb_i2c.rs`)。PL022 は SSPCR0/CR1/DR/SR/CPSR/IMSC/RIS/MIS/ICR/DMACR と ID レジスタをカバーする。DW_apb_i2c は IC_CON/IC_TAR/IC_DATA_CMD/IC_ENABLE/IC_STATUS/IC_INTR_* /IC_CLR_* /IC_TX_ABRT_SOURCE/IC_DMA_CR を実装し、16 段 TX/RX FIFO と単一順序付きコマンドキューで mixed write/read を扱う。
 
 #### trait 設計
 
@@ -1230,7 +1230,7 @@ pub trait DreqSource {
 
 #### 共有していない RP 系の重複 (2026-12)
 
-RP2350 の pico-sdk 対応で書いた `soc/rp2350/src/sysctrl/pll.rs`・`xosc.rs` と `leniency.rs` の `LeniencyBits` は、RP2040 の `pll.rs`・`xosc.rs`・`leniency.rs` とほぼ同じである (PLL の CS / PWR / FBDIV / PRIM の mask・reset 値・lock 条件・出力周波数の式、XOSC の STARTUP.DELAY × 256 (×4) の安定時刻、leniency の bit 集合)。RP2350 の PLL には INTR / INTE / INTF、CS.BYPASS、sticky な LOCK_N が加わっている。本来は `peripheral-ip` か `rp-common` に共有の model を置き、RP2040 と RP2350 が使うべきである。この時点では `soc/rp2040` を別の作業 (FreeRTOS 対応) が並行して変更していたため、RP2040 側を書き換えず、RP2350 に複製を置いた。並行作業が終わった後に、PLL (RP2350 の拡張を含む)・XOSC・`LeniencyBits` を `rp-common` へ移し、RP2040 をそれに載せ替える。移動は挙動を変えない commit として分け、RP2040 の icount gate で確かめる。
+RP2350 の pico-sdk 対応で書いた `soc/rp2350/src/sysctrl/pll.rs`・`xosc.rs` と `leniency.rs` の `LeniencyBits` は、RP2040 の `pll.rs`・`xosc.rs`・`leniency.rs` とほぼ同じである (PLL の CS / PWR / FBDIV / PRIM の mask・reset 値・lock 条件・出力周波数の式、XOSC の STARTUP.DELAY × 256 (×4) の安定時刻、leniency の bit 集合)。RP2350 の PLL には INTR / INTE / INTF、CS.BYPASS、sticky な LOCK_N が加わっている。本来は `components` か `rp-common` に共有の model を置き、RP2040 と RP2350 が使うべきである。この時点では `soc/rp2040` を別の作業 (FreeRTOS 対応) が並行して変更していたため、RP2040 側を書き換えず、RP2350 に複製を置いた。並行作業が終わった後に、PLL (RP2350 の拡張を含む)・XOSC・`LeniencyBits` を `rp-common` へ移し、RP2040 をそれに載せ替える。移動は挙動を変えない commit として分け、RP2040 の icount gate で確かめる。
 
 ### 10.11 Raspberry Pi Pico 2 ボード仕様
 
@@ -1604,7 +1604,7 @@ E2E firmware は USART2 の TC を待ってから割り込みなしの SysTick �
 
 周辺と MMIO バスの仕様:
 
-ST の周辺 IP のうち複数の STM32 で使い回す engine は `mimop-stm32-common` (`soc/stm32-common`) に置く。F446、G071、F103 と、のちの L4 / H7 に備えて、利用者が F411 だけの段階で切り出した (2026-12-12)。現在あるのは `usart` (USART v1、SR / DR 型)、`usart_v2` (ISR / ICR / RDR / TDR 型)、`gpio` (MODER 型)、`gpio_f1` (CRL / CRH 型)、`tim` (RM0383 §12〜14 の計数・比較・キャプチャ・出力の engine)、`dma` (§9 の stream 型 controller)、`dma_channel` (channel 型 controller)、`dma_cselr`、`dmamux` と byte lane の `merge` である。`peripheral-ip` は §10.10 のようにベンダー中立で共有できる IP を扱い、ST の世代ごとのレジスタ契約はそこへ混ぜない。
+ST の周辺 IP のうち複数の STM32 で使い回す engine は `mimop-stm32-common` (`soc/stm32-common`) に置く。F446、G071、F103 と、のちの L4 / H7 に備えて、利用者が F411 だけの段階で切り出した (2026-12-12)。現在あるのは `usart` (USART v1、SR / DR 型)、`usart_v2` (ISR / ICR / RDR / TDR 型)、`gpio` (MODER 型)、`gpio_f1` (CRL / CRH 型)、`tim` (RM0383 §12〜14 の計数・比較・キャプチャ・出力の engine)、`dma` (§9 の stream 型 controller)、`dma_channel` (channel 型 controller)、`dma_cselr`、`dmamux` と byte lane の `merge` である。`components` は §10.10 のようにベンダー中立で共有できる IP を扱い、ST の世代ごとのレジスタ契約はそこへ混ぜない。
 
 instance の情報は SoC crate に残す。`TimId` / `UsartId` / `PortId` の集合と配列順 (`ALL` / `index`)、base address、RCC の識別子、APB の選択 (`TimId::apb2`)、instance ごとの能力表 (`TimInstance` / `GpioPortInstance` の実装: 実装されたレジスタ bit、OR による TI の remap、GPIO の power-on 値と bond された pad) である。engine は `Tim<I: TimInstance>` / `GpioPort<P: GpioPortInstance>` のように instance 型で generic にし、instance の variant を名指ししない。状態は従来どおり instance の id を保存するので、F411 の state のバイト列は変わらない。`mimop_stm32f4::{usart, gpio, tim, dma}` は `mimop_stm32_common::ip` の同名 module を re-export し、`Tim = Tim<TimId>` と `GpioPort = GpioPort<PortId>` の alias で公開 path と `TimId::base` などの method を保つ。SoC glue が使う engine の口 (`DmaPort`、`validate_start`、`service`、各 `valid_saved_state` など) は文書化した公開 API とし、DMA stream の cursor のような engine 内部の状態は公開しない。RCC、PWR、FLASH interface、ADC、EXTI、SYSCFG / AFIO、IRQ と DMA request の配線、clock、bus decode は family ごとに SoC crate で実装する。切り出し前後の icount gate を同じ container で比べると、F411 の hal_tim_delay は TIM の register mask を能力表から引くようになって 1.3% 減り、freertos は +0.003%、他の workload は同一だった (数値は commit message に記録)。
 
@@ -1623,13 +1623,13 @@ DMA は `dma.rs` が register bank、開始時の検査と level-driven の転�
 
 RP 系の外部 master と target は §6.2 を参照。STM32 では引き続き各世代の engine が期限を管理し、デバイスとの交換には共通の `I2cPort` を使う。
 
-**SPI と I2C (2026-12-19)**: F411 / F446 / F103 / G071 / L476 / H743 の SPI と I2C を、`mimop-stm32-common` の 5 つの register 世代と `mimop-peripheral-ip` の外部デバイスで実装した (設計レビュー: gpt-6-sol、2026-12-18)。それまでは silicon map の未モデル領域で、strict では停止していた。
+**SPI と I2C (2026-12-19)**: F411 / F446 / F103 / G071 / L476 / H743 の SPI と I2C を、`mimop-stm32-common` の 5 つの register 世代と `mimop-components` の外部デバイスで実装した (設計レビュー: gpt-6-sol、2026-12-18)。それまでは silicon map の未モデル領域で、strict では停止していた。
 
 - 世代: `spi` は F1 / F4 の SPI v1 (送信 buffer 1 段と shift register、DFF 8 / 16 bit)、`spi_v2` は G0 / L4 の SPI v2 (4 byte の TX / RX FIFO、DS 4〜16 bit、FRXTH、DR の access 幅による packing)。2 つは frame の時刻計算と device との交換を `spi::Controller<G: Generation>` で共有し、register の規則は世代ごとに分ける。I2S の有無と F1 の CR2.FRF の有無は instance ごとの能力表 (`SpiV1Capabilities` / `SpiV2Capabilities`) で SoC が選ぶ (F411 は SPI1〜5 すべて、F446 は SPI1〜3、G071 は SPI1 だけが I2S を持ち、F103 medium density と L476 は持たない)。`i2c` は F1 / F4 の I2C v1 (SR1 → SR2 の読み出しによる ADDR の解除、RM0383 §18.3.3 の 1 / 2 (POS) / N byte 受信、DMA の LAST)、`i2c_v2` は G0 / L4 の I2C v2 (NBYTES / RELOAD / AUTOEND、TXIS / TC / TCR / NACKF / STOPF、NACK 後の自動 STOP)。どちらも 7 bit address の master だけを扱う。H743 の SPI (SPI2S) は CR1 の CSTART / CSUSP、CR2 の TSIZE、CFG1 / CFG2、SR / IFCR の規則が v1 / v2 と大きく異なるので、`Generation` には入れず別の register model `spi_v3::SpiV3` とした。frame の時間、LSB first の bit 順、access 幅による byte の詰め込みは crate 内の `spi::engine` を 3 世代で共有する。v1 / v2 の保存形式は byte 単位で変えていない (mid-frame の controller を postcard で直列化して固定する test がある)。
 - reset 値と書き込み mask は ST の SVD と test で照合する。SPI v2 の CR2 は SVD が 0 と書くが、RM0444 §34.7.2 / RM0351 §42.6.2 に従い 0x0700 (DS = 8 bit) とし、予約の DS (0000〜0010) を書くと 0111 にする。
 - 時間: 1 tick は HCLK の 1 cycle で、SPI の 1 frame は bits × (2 << BR) × APB 分周比、I2C v1 の 1 bit は CCR × (標準 2、Fast で DUTY=0 なら 3、DUTY=1 なら 25) × APB 分周比、I2C v2 の 1 bit は (SCLL + 1 + SCLH + 1) × (PRESC + 1) kernel cycle で、filter と同期の遅延は入れない。I2C の START と STOP は 1 bit、address と data は ACK を含めて 9 bit とする。frame と phase の終了 tick は開始時に確定し、device との交換と status の更新はその tick に行う。I2C v1 は CCR = 0 の間 phase を進めない。I2C v2 の TIMINGR = 0 は hardware と同じく有効な設定で、1 bit を 2 kernel cycle とする。master 側の clock stretching は silicon と同じ位置で入れる。I2C v1 は 2 byte の受信 buffer (DR と shift register) が埋まると次の byte を待たせる。I2C v2 は RXNE が立ったままでも次の byte の 8 data bit を受け、ACK の直前で RXDR の読み出しまで SCL を止める。送信では TXDR が shift register に移った時点で残り byte があれば TXIS を立て、次の byte を先に書ける (RM0444 §32.4.9、RM0351 §39.4.9)。target 側の clock stretching、EEPROM の書き込み時間、BERR / ARLO は扱わない。24Cxx は STOP で page を書き込み、repeated START は書き込み途中の page を捨てる。24C04 / 08 / 16 の block 選択 bit は扱わない。I2C v1 の CR1.SWRST は software が消すまで reset を保ち、読み出しは 1 になる。
-- 外付け部品: `mimop_peripheral_ip::spi_device` (`SpiPort`、loopback、echo、register file、W25Q NOR) と `i2c_device` (`I2cPort`、24Cxx EEPROM、register file) は serde で保存できる閉じた enum で、保存状態に含めても決定性が崩れない。controller は device を持たず、SoC が instance ごとの port を持って `sync(now, port)` で渡す。SoC と board の `attach_spi_device(id, model, cs)` / `attach_i2c_device(id, model)` は instance に直接つなぎ、AF の pad 設定は検査しない (instance 接続 mode、test 用。pin で接続する mode は次項)。
-- pin 接続 (2026-12-20、設計レビュー: gpt-6-sol): CLI の `--component` (`run` と `check`) と web UI の「Components」から、component を instance ではなく pin で接続する。書式は 1 つの parser (`mimop_core::bus_device::BusDeviceSpec`) を CLI と web で共有し、`w25q16,sck=PA5,miso=PA6,mosi=PA7,cs=PB6`、`24c02@0x50,scl=PB8,sda=PB9` のように model と pin を並べる。model は loopback / echo / register file / W25Q16 と 24C01・02・32・64・128・256・512 / I2C register file で、block 選択 bit の要る 24C04 / 08 / 16 は受け付けない。board は pin 名 (header の別名も可) を pad に直し、SCK / MOSI / MISO または SCL / SDA のすべてに datasheet の割り当てがある instance を候補とする。候補が複数なら `spi=N` / `i2c=N` を求めるエラー (例: F411 の PB3 / PB4 / PB5 は SPI1 の AF5 と SPI3 の AF6) にし、F103 は AFIO の remap 1 bit が controller の全 pad を動かすので、既定と remap の pad を混ぜた組を拒否する。I2C の同じ address、CS の重複、SPI と I2C での pin の共用も接続時に拒否し、1 board の component は 8 個までとする (W25Q16 は 2 MiB の内容を保存状態に持つ)。解決の共通部分は `resolve_device`、board 側の model の対応・状態の照合・表示は `mimop_peripheral_ip::bus_wiring::PinWiring` が持ち、board は pad の名前、経路の表示名と port への接続だけを実装する。AF の表は F411 (DS10314 Table 9)、F446 (DS10693 Table 10)、G071 (DS12232)、L476 (DS10198 Table 17)、H743 (DS12110、LQFP144) を stm32-open-pin-data の die と package の XML と双方向に照合する test で固定した。
+- 外付け部品: `mimop_components::spi_device` (`SpiPort`、loopback、echo、register file、W25Q NOR) と `i2c_device` (`I2cPort`、24Cxx EEPROM、register file) は serde で保存できる閉じた enum で、保存状態に含めても決定性が崩れない。controller は device を持たず、SoC が instance ごとの port を持って `sync(now, port)` で渡す。SoC と board の `attach_spi_device(id, model, cs)` / `attach_i2c_device(id, model)` は instance に直接つなぎ、AF の pad 設定は検査しない (instance 接続 mode、test 用。pin で接続する mode は次項)。
+- pin 接続 (2026-12-20、設計レビュー: gpt-6-sol): CLI の `--component` (`run` と `check`) と web UI の「Components」から、component を instance ではなく pin で接続する。書式は 1 つの parser (`mimop_core::bus_device::BusDeviceSpec`) を CLI と web で共有し、`w25q16,sck=PA5,miso=PA6,mosi=PA7,cs=PB6`、`24c02@0x50,scl=PB8,sda=PB9` のように model と pin を並べる。model は loopback / echo / register file / W25Q16 と 24C01・02・32・64・128・256・512 / I2C register file で、block 選択 bit の要る 24C04 / 08 / 16 は受け付けない。board は pin 名 (header の別名も可) を pad に直し、SCK / MOSI / MISO または SCL / SDA のすべてに datasheet の割り当てがある instance を候補とする。候補が複数なら `spi=N` / `i2c=N` を求めるエラー (例: F411 の PB3 / PB4 / PB5 は SPI1 の AF5 と SPI3 の AF6) にし、F103 は AFIO の remap 1 bit が controller の全 pad を動かすので、既定と remap の pad を混ぜた組を拒否する。I2C の同じ address、CS の重複、SPI と I2C での pin の共用も接続時に拒否し、1 board の component は 8 個までとする (W25Q16 は 2 MiB の内容を保存状態に持つ)。解決の共通部分は `resolve_device`、board 側の model の対応・状態の照合・表示は `mimop_components::bus_wiring::PinWiring` が持ち、board は pad の名前、経路の表示名と port への接続だけを実装する。AF の表は F411 (DS10314 Table 9)、F446 (DS10693 Table 10)、G071 (DS12232)、L476 (DS10198 Table 17)、H743 (DS12110、LQFP144) を stm32-open-pin-data の die と package の XML と双方向に照合する test で固定した。
   - web UI は基板図の端子に信号名を添え、接続済みは緑、未接続・保留中は橙で示す。「Components」には未接続の信号ごとに理由を表示する。v3 の共有リンクは component ごとに `component` を指定順に繰り返す (各 128 文字まで)。
   - 実行時の経路: pin で接続した component は、firmware がその pad を実際に instance へつないでいる間だけ通信に加わる。F4 / G0 / L4 / H7 は MODER が AF かつ AFR がその instance の番号、F103 は AFIO MAPR の remap が一致し、SCK / MOSI が AF 出力、MISO が入力 (analog を除く) か AF、SCL / SDA が AF 出力で、SWJ が持つ pad (PA15 / PB3 / PB4) は経路にならない。I2C は全機種で controller と pad の接続だけを判定する。電気的な競合をモデル化しないため、push-pull と open-drain は区別しない。SPI では SCK がつながらなければ交換しない、MOSI がつながらなければ component は 1 を受け取る、MISO がつながらなければ controller を駆動しない (競合の数にも入らない)。I2C は SCL と SDA の両方がつながらない component は address に応答せず、途中で切れた転送は STOP を送らずに打ち切る (24Cxx は page を書かない)。CS は従来どおり pad の電位で選ぶので、H743 の NSS 出力 (SSOE) の pad も CS に使える。
   - 経路の表示: `bus_devices()` は経路更新と同じ判定を使い、CS を除く各信号の pin、接続の有無、未接続なら現在の設定と必要な設定を示す理由を照会時に組み立てる。`routed` は現在の接続状態を示し、`ever_routed` は CS を除く全信号が一度でも同時に接続されたかを示す。この履歴も保存・復元する。CLI は実行終了時に各 component の接続履歴を標準エラーに表示する。接続後にピンを解放した場合はその旨を付記し、一度も接続されなかった場合に限り現在の理由を添えて警告する。`--verbose` では各信号の現在の状態も表示する。`check` の TOML fixture では `component = ["24c02@0x50,scl=PB8,sda=PB9"]` のように指定できる。firmware のロード後、コマンド行の `--component`、各 `--fixture` の `component` 配列（fixture の指定順）、シナリオの `components` 配列の順に接続する。`--load-state` との併用はできない。
@@ -2063,7 +2063,7 @@ RTC 対応後、最適化前の dev ビルド (opt-level=3、debug=1) に一時�
 
 変更前の release での報告値は仮想 1 ms あたり初期化約 37 ms、周期実行約 6 ms、単純ループ約 2.5 ms である。変更後は上記の dev 設定で計数器を外し、同一プロセスで ELF を読み直して 11 回測定した。SoC の run_until に要した実時間の中央値は、9〜91 ms (987,737〜33,787,737 tick) では仮想 1 ms あたり 0.118 ms、91〜1,091 ms では 0.125 ms であった。CLI で RTT の復号と uart0 のファイル出力を有効にした 60 秒の実行には 8.848 秒を要した。ビルド条件とホスト負荷が異なるため、厳密な倍率比較には使えない。短縮は反復の証明が成立する区間に限られ、任意の命令列に対する CPU の処理速度を表す値ではない。
 
-**Ethernet** (RM0433 §58、LAN8742A DS00001989A、UM2407 Table 13): 3 層に分ける。`mimop-peripheral-ip` の `ethernet` が PHY (LAN8742A) と host 側の port、`mimop-stm32-common` の `eth` が MAC / MTL / DMA / MDIO、`soc/stm32h743/src/bus/eth.rs` がクロック、リセット、pad、IRQ 61、メモリとの接続を持つ。pad の配線と PHY の address 0 は基板が与え、PHY の無い SoC 単体では frame も MDIO も通らない。
+**Ethernet** (RM0433 §58、LAN8742A DS00001989A、UM2407 Table 13): 3 層に分ける。`mimop-components` の `ethernet` が PHY (LAN8742A) と host 側の port、`mimop-stm32-common` の `eth` が MAC / MTL / DMA / MDIO、`soc/stm32h743/src/bus/eth.rs` がクロック、リセット、pad、IRQ 61、メモリとの接続を持つ。pad の配線と PHY の address 0 は基板が与え、PHY の無い SoC 単体では frame も MDIO も通らない。
 
 - DMAMR.SWR は、ETH1MAC / TX / RX のクロック、EPIS = RMII、PA1 の AF11、PHY が出す REF_CLK がすべて揃って初めて解除に向かう。1 つでも欠けると実機と同じく立ったままになる。揃ってからの 4 HCLK は近似値である。
 - DMA は flash (読み出しのみ)、AXI SRAM、SRAM1〜3、backup SRAM に届く。Table 3 p.104 のとおり SRAM4 と TCM には届かず、FBE になる。DMA の転送時間は 0 とし、仮想時間は frame の送受信、MDIO、割り込みの timer だけが消費する。
@@ -2211,7 +2211,7 @@ MPU 無効時の経路は、表示と例外の経路を MPU の状態で 1 度�
 
 ### 10.20 STM32 の USB フルスピードデバイス
 
-仮想ホストは RP 系と共通の `mimop_peripheral_ip::usb_host::Host` を使う。
+仮想ホストは RP 系と共通の `mimop_components::usb_host::Host` を使う。
 `UsbDevicePort` の token と handshake を別の時刻に処理する。IN はホストの ACK で
 送信を確定し、ACK がなければ同じ PID とデータで再送する。SET_ADDRESS の
 ステータス段階では、先に DCFG.DAD を書き換えるドライバでも旧アドレスに応答する。
@@ -3940,7 +3940,7 @@ CPU 命令意味論については、Phase S で axiomatic property-based spec �
 
 lenient MMIO の policy、書き込み値、初回アクセス記録も保存し (UNO の policy は動作を変えないので保存せず、host の設定として復元後も保つ)、復元時には SoC 固有の静的な slave 表と reset 値表を付け直す。STM32F411 のホスト用 CPU view ヘルパー (`cpu_read32` / `cpu_write32`) は lenient の値を参照・更新するが、初回アクセス警告は記録しない。
 
-RP2040 の schema v3 (Pico と XIAO RP2040 の board schema も v3) は core ごとの MPU の register を加えた版である。nPRIV と MPU 有効の bit は復元時に作り直す。その前の v2 は boot mode tag、image_loaded、BOOTSEL、QSPI の SSI FIFO と転送期限、SPI NOR のコマンド状態・WEL・連続読出し状態、SYSCFG を保存する。TBMAN は値を持たない。XIP gate は bus 内の mapped / parked flash の配置として保存し、復元時に配置を検証し、開いた gate は QSPI readiness が Ready であることを要求する。SIO GPIO_HI_IN は保存した QSPI と BOOTSEL から得られる値との一致を検証する。SSI/NOR の unsupported counter は診断用なので保存しない。flash の変更世代は保存する。code_dirty は cache の履歴に依存するので常に false を保存し、decode 済み SRAM line map は空から始める。RP2350 はこれらの peripheral-ip 型を使わない。lenient MMIO の store も同じ schema v2 に入れ、boot ROM の追加と別に版を上げてはいない (どちらも未リリースの schema 2 である)。RP2350 と Pico 2 / XIAO RP2350 の SAU・RomFlash state は未リリースの schema 2 に含め、版を上げていない。SCR と、pending の変化を記録する NVIC / SCS の latch を加えて、この 3 つは schema 3 になった。STM32F411 と Nucleo-F411RE の schema は lenient の store で 1 から 2 になった。未リリースの schema 2 は STM32F411 の ADC/TIM と Nucleo の host_adc を含む。PL011 の RX FIFO と pending frame の FE/PE/BE、STM32F411 USART の pending/shift frame の PE/FE/NF、RP DMA channel の READ_ERROR / WRITE_ERROR latch も同じ未リリースの schema 2 に入れ、別に版を上げていない。SPI と I2C の転送状態・外付けデバイスを加え、STM32F411 と Nucleo-F411RE は schema 3、STM32F446 と Nucleo-F446RE は schema 2、STM32H743 と Nucleo-H743ZI2 は schema 5 に更新した (未リリースの schema 5 は SPI v3 の転送中にクロックを止めた時刻も含む)。Zephyr 対応で ST-LINK MCO の HSE、Cortex-M4 の MPU、動作条件の policy と警告を状態に加え、SoC 状態を埋め込む board も含めて各 crate の版を 1 つずつ上げた。STM32F103 / Blue Pill は schema 9、STM32F411 / Nucleo-F411RE は schema 6、STM32F446 / Nucleo-F446RE は schema 5、STM32G071 / Nucleo-G071RB は schema 6、STM32L476 / Nucleo-L476RG は schema 4、STM32H743 / Nucleo-H743ZI2 は schema 9 である。AVR の RxFrame は既に per-frame error を保存しているので schema 1 のままである。
+RP2040 の schema v3 (Pico と XIAO RP2040 の board schema も v3) は core ごとの MPU の register を加えた版である。nPRIV と MPU 有効の bit は復元時に作り直す。その前の v2 は boot mode tag、image_loaded、BOOTSEL、QSPI の SSI FIFO と転送期限、SPI NOR のコマンド状態・WEL・連続読出し状態、SYSCFG を保存する。TBMAN は値を持たない。XIP gate は bus 内の mapped / parked flash の配置として保存し、復元時に配置を検証し、開いた gate は QSPI readiness が Ready であることを要求する。SIO GPIO_HI_IN は保存した QSPI と BOOTSEL から得られる値との一致を検証する。SSI/NOR の unsupported counter は診断用なので保存しない。flash の変更世代は保存する。code_dirty は cache の履歴に依存するので常に false を保存し、decode 済み SRAM line map は空から始める。RP2350 はこれらの components 型を使わない。lenient MMIO の store も同じ schema v2 に入れ、boot ROM の追加と別に版を上げてはいない (どちらも未リリースの schema 2 である)。RP2350 と Pico 2 / XIAO RP2350 の SAU・RomFlash state は未リリースの schema 2 に含め、版を上げていない。SCR と、pending の変化を記録する NVIC / SCS の latch を加えて、この 3 つは schema 3 になった。STM32F411 と Nucleo-F411RE の schema は lenient の store で 1 から 2 になった。未リリースの schema 2 は STM32F411 の ADC/TIM と Nucleo の host_adc を含む。PL011 の RX FIFO と pending frame の FE/PE/BE、STM32F411 USART の pending/shift frame の PE/FE/NF、RP DMA channel の READ_ERROR / WRITE_ERROR latch も同じ未リリースの schema 2 に入れ、別に版を上げていない。SPI と I2C の転送状態・外付けデバイスを加え、STM32F411 と Nucleo-F411RE は schema 3、STM32F446 と Nucleo-F446RE は schema 2、STM32H743 と Nucleo-H743ZI2 は schema 5 に更新した (未リリースの schema 5 は SPI v3 の転送中にクロックを止めた時刻も含む)。Zephyr 対応で ST-LINK MCO の HSE、Cortex-M4 の MPU、動作条件の policy と警告を状態に加え、SoC 状態を埋め込む board も含めて各 crate の版を 1 つずつ上げた。STM32F103 / Blue Pill は schema 9、STM32F411 / Nucleo-F411RE は schema 6、STM32F446 / Nucleo-F446RE は schema 5、STM32G071 / Nucleo-G071RB は schema 6、STM32L476 / Nucleo-L476RG は schema 4、STM32H743 / Nucleo-H743ZI2 は schema 9 である。AVR の RxFrame は既に per-frame error を保存しているので schema 1 のままである。
 
 flash、SRAM、全周辺の in-flight 状態 (UART の線上キュー、DMA 転送、PIO FIFO、EEPROM 書き込み、IRQ pending、例外 entry の保留、WFE / WFI) と、結果を変える設定 (`fault_policy`、errata と chip variant、STM32 の HSE 周波数) は保存する。共有型の `PioBlock` は register map を RP2040 の既定値で skip するので、RP2350 は復元時に RP2350 の map を付け直す。AVR は公開境界で peripheral lag が 0 であることを要求し、bus の register shadow を live な値にそろえてから保存して、バイト列を正準にする。
 
@@ -4137,7 +4137,7 @@ AVR 系 (RP2040 と並行可能):
   AVR-5 (ペリフェラル拡充) ← AVR-2
 
 RP2350 系 (RP2040/AVR と並行可能):
-  R-0 (基盤: GpioSnapshot u64, peripheral-ip, rp2350/rp-pico2/ スケルトン) ← B
+  R-0 (基盤: GpioSnapshot u64, rp-common, rp2350/pico2/ スケルトン) ← B
   R-1 (Cortex-M33 CPU: Thumb-2, DSP, 例外モデル) ← R-0
   R-1.5 (Hazard3 RISC-V CPU: RV32IMAC + Xh3) ← R-0 [R-1 と並行可能]
   R-2 (RP2350 SoC: ARM+ARM dual-core, バス, ペリフェラル) ← R-1
@@ -4164,7 +4164,7 @@ Phase S (axiomatic property-based spec、§13.7、S-0/S-1 は全系と並行可�
 - Phase E: 外部回路バックエンド。回路グラフモデル、接続テーブルコンパイラ、デバイスランタイム (mimop-circuit クレート)、PicoSystem 統合。
 - Phase AVR-0 / AVR-1 / AVR-2 / AVR-3 / AVR-4: core/ リファクタリング、AVR CPU コア (~130命令)、ATmega328P SoC (Harvard メモリ、GPIO、USART0 TX、割り込み、Atmega328pSystem)、Arduino UNO ボード + CLI 統合、Timer0/1/2 (8/16/8-bit + 割り込み) すべて実装済み。CLI の `--board arduino-uno` で動作。
 - Phase AVR-5: ペリフェラル拡充。ADC、USART0 RX、SPI、TWI、EEPROM、Intel HEX サポート、INT0/1 + PCINT0/1/2 外部割込、アナログコンパレータ、ウォッチドッグまで実装済み。Arduino UNO の主要ペリフェラルを網羅。
-- Phase R-0: 基盤 (GpioSnapshot u64 化、peripheral-ip クレート、rp2350/rp-pico2 スケルトン)。
+- Phase R-0: 基盤 (GpioSnapshot u64 化、rp-common クレート、rp2350/pico2 スケルトン)。
 - Phase R-1: Cortex-M33 CPU (Thumb-16/32 デコーダ、DSP 命令、ARMv8-M 例外モデル、TOML フィクスチャ)。
 - Phase G: デバッグ・ログ連携 (G-1〜G-7c, G-9)。RTT / defmt 直接デコード、GDB RSP、probe-rs エコシステム接続 (BMP remote)、VSCode launch config テンプレート。残りは G-8 (probe-rs Plugin、Plugin API リリース待ち) のみ (§14.5 参照)。
 - Phase S-0: axiomatic spec API 設計 (`InstructionSpec<S>`/`Property<S>` 等の紙上設計、3 命令 PoC、criterion baseline) 完了。
@@ -4230,7 +4230,7 @@ Phase G は3つの独立した目標を支える debug/logging integration 群�
 - Phase H の実機 waveform capture は非目標。H は Sim mode のみを対象とする。
 - Phase P はインタプリタ最適化から着手し、§12 に記載の手法を段階的に適用する。
 - AVR 系と RP2040 系は独立して進めてよい (歴史的経緯: AVR-0〜AVR-5 は RP2040 の F/P/G/W と並行で完了済み)。
-- 実装状況: RP2040 ペリフェラル拡充として SPI (PL022)、ADC、PWM、I2C (DW_apb_i2c)、RTC を実装済み (§6.2)。SPI と I2C は peripheral-ip の共通 IP、ADC・PWM・RTC は RP カスタムで、いずれも MMIO レジスタ、割り込み、(該当する場合は) DMA DREQ、仮想時間スケジューラ統合を含む。
+- 実装状況: RP2040 ペリフェラル拡充として SPI (PL022)、ADC、PWM、I2C (DW_apb_i2c)、RTC を実装済み (§6.2)。SPI と I2C は rp-common の共通 IP、ADC・PWM・RTC は RP カスタムで、いずれも MMIO レジスタ、割り込み、(該当する場合は) DMA DREQ、仮想時間スケジューラ統合を含む。
 - ATmega328P 側は GPIO / USART0 (TX/RX) / Timer0/1/2 / ADC / SPI / TWI / EEPROM / 外部割込 (INT0/1) / ピンチェンジ割込 (PCINT0/1/2) / アナログコンパレータ / ウォッチドッグ までを実装済み (§10.7)。Arduino UNO で標準的に使われる主要ペリフェラルが揃っており、外部 SPI/I2C/UART/GPIO デバイスに対応するファームウェアが動かせる状態にある。
 - 統合検証: ATmega328P については (1) ハンドアセンブリ firmware E2E と (2) 本物の Arduino C++ sketch を PlatformIO でビルドする E2E の二層で固定している (§13.2)。後者は uv 管理の PlatformIO で `[env:<sketch>]` ごとに sketch を分離し、Intel HEX を経由してエミュレータにロードする。これにより Arduino core / avr-libc / Arduino ライブラリ (Wire、EEPROM、`<avr/wdt.h>` 等) のパスまで含めて動作することを CI で継続的に検証する。
 - Phase S (axiomatic property-based spec、§13.7) は Phase A の拡張であり、S-0/S-1/S-3 は全系 (RP2040/RP2350/AVR) と並行可能。S-2 以降は各 ISA 実装 (B/R-1/AVR-1) のクリティカルパスに従属する。**S-3 (Layer 2 assert DSL) は S-1 に依存しないため先行可能。S-3 完了後に S-1 (Layer 1 runner) に進むと、S-1 実装中の Layer 1 runner が Layer 2 assert DSL を直接使えるメリットがある**。性能劣化を絶対に起こさないため、S-1 で既存 `soc/rp2040/tests/perf_regression.rs` の 2 層 gate (ratio 下限 + absolute floor in steps/sec) を既存値から一切下げないことを CI gate とする (詳細は §13.7 性能保証)。
@@ -4290,8 +4290,8 @@ Phase G は3つの独立した目標を支える debug/logging integration 群�
 - バッチ実行は、全ペリフェラルの next_due tick を基に「CPU のみ実行して安全なステップ数」を決定する設計とする。
 - LTO + codegen-units=1 環境ではコードレイアウト変更が命令キャッシュアラインメント経由で性能に影響するため、最適化の追加・削除は必ず criterion ベンチマークで効果を検証する。
 - RP2350 (Pico 2) のデュアルアーキテクチャは CpuCore enum でコアごとに ARM/RISC-V を選択する。trait object ではなく enum dispatch。
-- RP2040/RP2350 で完全に同一のライセンス IP (PL011, PL022, DW_apb_i2c) は peripheral-ip/ クレートに配置する。これらは業界標準の汎用 IP であり RP2xxx 固有ではない。
-- peripheral-ip/ の trait は MmioRegisterBlock / InterruptSource / DreqSource の 3 つに分離する。SoC glue (drain_tx, inject_rx 等) はクレートに入れない。
+- RP2040/RP2350 で完全に同一のライセンス IP (PL011, PL022, DW_apb_i2c) は rp-common/ クレートに配置する。これらは業界標準の汎用 IP であり RP2xxx 固有ではない。
+- rp-common/ の trait は MmioRegisterBlock / InterruptSource / DreqSource の 3 つに分離する。SoC glue (drain_tx, inject_rx 等) はクレートに入れない。
 - RP カスタムペリフェラルのうち PWM と ADC は `soc/rp-common` に置き、RP2040/RP2350 の差 (スライス数、IRQ bank、ADC の入力数・AINSEL 幅・clock 比) は layout で表す。アドレス、GPIO 対応、IRQ・DREQ 番号、clock の配線は各 SoC の `system.rs` に置く。Timer は差分が大きいため各 SoC クレートに独自実装する。
 - Cortex-M33 は M0+ デコーダの拡張ではなく新規実装とする (Thumb-2 の 32bit エンコーディング空間が根本的に異なるため)。
 - Hazard3 RISC-V の検証には riscv-tests、riscv-arch-test、および OSS の Hazard3 Verilog シミュレーション (optional) を活用する。

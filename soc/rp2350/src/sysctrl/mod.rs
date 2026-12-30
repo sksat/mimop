@@ -25,7 +25,7 @@ mod xosc;
 use crate::leniency::{Leniency, LeniencyBits};
 use crate::system::Peripherals;
 use crate::timer::SYS_CLK_HZ;
-use mimop_peripheral_ip::pl011::UART_REF_CLK_HZ;
+use mimop_rp_common::pl011::UART_REF_CLK_HZ;
 use mimop_rp_common::write_kind::WriteKind;
 
 pub use self::{

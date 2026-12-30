@@ -1,4 +1,4 @@
-use mimop_peripheral_ip::spi_device::{SpiDeviceModel, SpiPort};
+use mimop_components::spi_device::{SpiDeviceModel, SpiPort};
 use mimop_stm32_common::ip::spi_cs::ChipSelects;
 
 #[test]

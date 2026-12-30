@@ -293,8 +293,8 @@ fn execute(
         }};
     }
     match board {
-        Board::Pico => board!(mimop_rp_pico::PicoSystem),
-        Board::Pico2 => board!(mimop_rp_pico2::Pico2System),
+        Board::Pico => board!(mimop_pico::PicoSystem),
+        Board::Pico2 => board!(mimop_pico2::Pico2System),
         Board::XiaoRp2040 => board!(mimop_xiao_rp2040::XiaoRp2040System),
         Board::XiaoRp2350 => board!(mimop_xiao_rp2350::XiaoRp2350System),
         Board::ArduinoUno

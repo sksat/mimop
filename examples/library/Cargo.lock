@@ -537,10 +537,10 @@ dependencies = [
  "mimop-nucleo-g071rb",
  "mimop-nucleo-h743zi2",
  "mimop-nucleo-l476rg",
+ "mimop-pico",
+ "mimop-pico2",
  "mimop-record",
  "mimop-rp-common",
- "mimop-rp-pico",
- "mimop-rp-pico2",
  "mimop-rp2040",
  "mimop-rp2350",
  "mimop-scenario",
@@ -607,6 +607,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "mimop-components"
+version = "0.1.0"
+dependencies = [
+ "mimop-core",
+ "serde",
+]
+
+[[package]]
 name = "mimop-core"
 version = "0.1.0"
 dependencies = [
@@ -648,9 +656,9 @@ dependencies = [
 name = "mimop-nucleo-f411re"
 version = "0.1.0"
 dependencies = [
+ "mimop-components",
  "mimop-core",
  "mimop-cortex-m",
- "mimop-peripheral-ip",
  "mimop-stm32f4",
  "serde",
 ]
@@ -666,9 +674,9 @@ dependencies = [
 name = "mimop-nucleo-g071rb"
 version = "0.1.0"
 dependencies = [
+ "mimop-components",
  "mimop-core",
  "mimop-cortex-m",
- "mimop-peripheral-ip",
  "mimop-stm32g071",
  "serde",
 ]
@@ -686,17 +694,30 @@ dependencies = [
 name = "mimop-nucleo-l476rg"
 version = "0.1.0"
 dependencies = [
+ "mimop-components",
  "mimop-core",
- "mimop-peripheral-ip",
  "mimop-stm32l476",
  "serde",
 ]
 
 [[package]]
-name = "mimop-peripheral-ip"
+name = "mimop-pico"
+version = "0.1.0"
+dependencies = [
+ "mimop-circuit",
+ "mimop-core",
+ "mimop-rp-common",
+ "mimop-rp2040",
+ "serde",
+]
+
+[[package]]
+name = "mimop-pico2"
 version = "0.1.0"
 dependencies = [
  "mimop-core",
+ "mimop-rp-common",
+ "mimop-rp2350",
  "serde",
 ]
 
@@ -722,30 +743,9 @@ dependencies = [
 name = "mimop-rp-common"
 version = "0.1.0"
 dependencies = [
+ "mimop-components",
  "mimop-core",
- "mimop-peripheral-ip",
  "object 0.38.1",
- "serde",
-]
-
-[[package]]
-name = "mimop-rp-pico"
-version = "0.1.0"
-dependencies = [
- "mimop-circuit",
- "mimop-core",
- "mimop-rp-common",
- "mimop-rp2040",
- "serde",
-]
-
-[[package]]
-name = "mimop-rp-pico2"
-version = "0.1.0"
-dependencies = [
- "mimop-core",
- "mimop-rp-common",
- "mimop-rp2350",
  "serde",
 ]
 
@@ -753,9 +753,9 @@ dependencies = [
 name = "mimop-rp2040"
 version = "0.1.0"
 dependencies = [
+ "mimop-components",
  "mimop-core",
  "mimop-cortex-m",
- "mimop-peripheral-ip",
  "mimop-rp-common",
  "object 0.38.1",
  "postcard",
@@ -767,9 +767,9 @@ dependencies = [
 name = "mimop-rp2350"
 version = "0.1.0"
 dependencies = [
+ "mimop-components",
  "mimop-core",
  "mimop-cortex-m",
- "mimop-peripheral-ip",
  "mimop-riscv",
  "mimop-rp-common",
  "object 0.38.1",
@@ -794,9 +794,9 @@ dependencies = [
 name = "mimop-stm32-common"
 version = "0.1.0"
 dependencies = [
+ "mimop-components",
  "mimop-core",
  "mimop-cortex-m",
- "mimop-peripheral-ip",
  "serde",
 ]
 
@@ -804,9 +804,9 @@ dependencies = [
 name = "mimop-stm32f103"
 version = "0.1.0"
 dependencies = [
+ "mimop-components",
  "mimop-core",
  "mimop-cortex-m",
- "mimop-peripheral-ip",
  "mimop-stm32-common",
  "serde",
 ]
@@ -815,9 +815,9 @@ dependencies = [
 name = "mimop-stm32f4"
 version = "0.1.0"
 dependencies = [
+ "mimop-components",
  "mimop-core",
  "mimop-cortex-m",
- "mimop-peripheral-ip",
  "mimop-stm32-common",
  "serde",
 ]
@@ -826,9 +826,9 @@ dependencies = [
 name = "mimop-stm32g071"
 version = "0.1.0"
 dependencies = [
+ "mimop-components",
  "mimop-core",
  "mimop-cortex-m",
- "mimop-peripheral-ip",
  "mimop-stm32-common",
  "object 0.38.1",
  "serde",
@@ -838,9 +838,9 @@ dependencies = [
 name = "mimop-stm32h743"
 version = "0.1.0"
 dependencies = [
+ "mimop-components",
  "mimop-core",
  "mimop-cortex-m",
- "mimop-peripheral-ip",
  "mimop-stm32-common",
  "serde",
 ]
@@ -849,9 +849,9 @@ dependencies = [
 name = "mimop-stm32l476"
 version = "0.1.0"
 dependencies = [
+ "mimop-components",
  "mimop-core",
  "mimop-cortex-m",
- "mimop-peripheral-ip",
  "mimop-stm32-common",
  "serde",
 ]

@@ -52,7 +52,7 @@
 //! | [`nrf52840`] | `mimop-nrf52840` | nRF52840 (Cortex-M4F) |
 //! | [`ch32x035`] | `mimop-ch32x035` | CH32X035 (QingKe V4C) |
 //! | [`scenario`] | `mimop-scenario` | async Rust scenarios and optional TypeScript |
-//! | [`boards`] | `mimop-rp-pico`, `mimop-rp-pico2`, `mimop-xiao-rp2040`, `mimop-xiao-rp2350`, `mimop-arduino-uno`, `mimop-nucleo-f411re`, `mimop-nucleo-f446re`, `mimop-nucleo-g071rb`, `mimop-nucleo-l476rg`, `mimop-nucleo-h743zi2`, `mimop-blue-pill`, `mimop-nrf52840-dk`, `mimop-xiao-nrf52840`, `mimop-xiao-ch32x035` | board profiles |
+//! | [`boards`] | `mimop-pico`, `mimop-pico2`, `mimop-xiao-rp2040`, `mimop-xiao-rp2350`, `mimop-arduino-uno`, `mimop-nucleo-f411re`, `mimop-nucleo-f446re`, `mimop-nucleo-g071rb`, `mimop-nucleo-l476rg`, `mimop-nucleo-h743zi2`, `mimop-blue-pill`, `mimop-nrf52840-dk`, `mimop-xiao-nrf52840`, `mimop-xiao-ch32x035` | board profiles |
 //! | `coverage` (cli) | `mimop-coverage` | firmware coverage and virtual-time profiling |
 //! | [`record`] | `mimop-record` | timed inputs, VCD and pcap recording and replay |
 
@@ -84,8 +84,8 @@ pub mod boards {
     pub use mimop_nucleo_h743zi2 as nucleo_h743zi2;
     pub use mimop_nucleo_h743zi2 as nucleo_h753zi;
     pub use mimop_nucleo_l476rg as nucleo_l476rg;
-    pub use mimop_rp_pico as rp_pico;
-    pub use mimop_rp_pico2 as rp_pico2;
+    pub use mimop_pico as pico;
+    pub use mimop_pico2 as pico2;
     pub use mimop_xiao_ch32x035 as xiao_ch32x035;
     pub use mimop_xiao_nrf52840 as xiao_nrf52840;
     pub use mimop_xiao_rp2040 as xiao_rp2040;

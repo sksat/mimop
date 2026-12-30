@@ -10,8 +10,8 @@
 //! are left out of the board input and signal APIs.
 mod devices;
 mod state;
+use mimop_components::bus_wiring::PinWiring;
 use mimop_core::bus_device::{BusDeviceInfo, BusDeviceSpec};
-use mimop_peripheral_ip::bus_wiring::PinWiring;
 
 use crate::chip::F4Chip;
 use crate::gpio::{PortId, reg as gpio_reg};

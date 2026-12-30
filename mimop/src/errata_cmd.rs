@@ -78,9 +78,9 @@ pub fn resolve(
         };
     };
     let default = match board {
-        Board::Pico => mimop_rp_pico::DEFAULT_VARIANT,
+        Board::Pico => mimop_pico::DEFAULT_VARIANT,
         Board::XiaoRp2040 => mimop_xiao_rp2040::DEFAULT_VARIANT,
-        Board::Pico2 => mimop_rp_pico2::DEFAULT_VARIANT,
+        Board::Pico2 => mimop_pico2::DEFAULT_VARIANT,
         Board::XiaoRp2350 => mimop_xiao_rp2350::DEFAULT_VARIANT,
         Board::ArduinoUno
         | Board::NucleoF411re

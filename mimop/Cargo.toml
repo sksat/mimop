@@ -50,9 +50,9 @@ cli = [
 scenario = ["mimop-scenario/ts"]
 profile = [
     "mimop-core/profile",
-    "mimop-rp-pico/profile",
+    "mimop-pico/profile",
     "mimop-xiao-rp2040/profile",
-    "mimop-rp-pico2/profile",
+    "mimop-pico2/profile",
     "mimop-xiao-rp2350/profile",
 ]
 
@@ -71,8 +71,8 @@ mimop-rp2040 = { path = "../soc/rp2040", version = "0.1.0" }
 mimop-rp2350 = { path = "../soc/rp2350", version = "0.1.0" }
 mimop-rp-common = { path = "../soc/rp-common", version = "0.1.0" }
 postcard.workspace = true
-mimop-rp-pico = { path = "../board/rp-pico", version = "0.1.0" }
-mimop-rp-pico2 = { path = "../board/rp-pico2", version = "0.1.0" }
+mimop-pico = { path = "../board/pico", version = "0.1.0" }
+mimop-pico2 = { path = "../board/pico2", version = "0.1.0" }
 mimop-xiao-rp2040 = { path = "../board/xiao-rp2040", version = "0.1.0" }
 mimop-xiao-rp2350 = { path = "../board/xiao-rp2350", version = "0.1.0" }
 mimop-stm32h743 = { path = "../soc/stm32h743", version = "0.1.0" }
@@ -107,7 +107,7 @@ rustix = { version = "1.1.7", features = ["event", "fs", "pty", "termios"], opti
 
 [dev-dependencies]
 crc32fast.workspace = true
-mimop-peripheral-ip = { path = "../peripheral-ip" }
+mimop-components = { path = "../components" }
 mimop-testkit = { path = "../testkit" }
 libtest-mimic = "0.8.2"
 tungstenite = "0.29"

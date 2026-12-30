@@ -33,7 +33,7 @@ fn pico_mirrors_input_and_is_deterministic() {
 
 #[test]
 fn rust_wait_validates_soc_pin_range() {
-    let mut board = mimop_rp_pico2::Pico2System::new();
+    let mut board = mimop_pico2::Pico2System::new();
     let observed = run(
         &mut board,
         RunConfig {
@@ -48,7 +48,7 @@ fn rust_wait_validates_soc_pin_range() {
     );
     assert!(observed.passed, "{observed}");
 
-    let mut board = mimop_rp_pico2::Pico2System::new();
+    let mut board = mimop_pico2::Pico2System::new();
     let invalid = run(
         &mut board,
         RunConfig {
@@ -63,7 +63,7 @@ fn rust_wait_validates_soc_pin_range() {
     );
     assert!(invalid.failure.as_ref().unwrap().message.contains("pin 48"));
 
-    let mut board = mimop_rp_pico2::Pico2System::new();
+    let mut board = mimop_pico2::Pico2System::new();
     let counter = run(
         &mut board,
         RunConfig {
@@ -80,7 +80,7 @@ fn rust_wait_validates_soc_pin_range() {
         FailureKind::ScriptError
     );
 
-    let mut board = mimop_rp_pico2::Pico2System::new();
+    let mut board = mimop_pico2::Pico2System::new();
     let monitor = run(
         &mut board,
         RunConfig {

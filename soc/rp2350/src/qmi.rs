@@ -3,7 +3,7 @@
 //! The flat XIP array is exposed only when the configured transaction is
 //! equivalent to a read of that array for every address and protocol state.
 
-use mimop_peripheral_ip::spi_nor::{LineLevel, LineLevels, SpiNor};
+use mimop_components::spi_nor::{LineLevel, LineLevels, SpiNor};
 use mimop_rp_common::bus::SimpleBus;
 use mimop_rp_common::memory::FlatMemory;
 use std::collections::VecDeque;

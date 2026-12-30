@@ -1,9 +1,9 @@
 use crate::NucleoL476rgSystem;
+use mimop_components::bus_wiring::PinWiring;
 use mimop_core::{
     board_io::GpioDrive,
     state::{SaveState, StateCodec, StateError, decode_state, encode_state_with},
 };
-use mimop_peripheral_ip::bus_wiring::PinWiring;
 use mimop_stm32l476::{state::Stm32l476State, system::Stm32l476System};
 
 const BOARD_ID: &str = "nucleo-l476rg";

@@ -1,7 +1,7 @@
 #[path = "../../soc/rp2350/tests/hazard3/firmware.rs"]
 mod firmware;
 use mimop_core::board::BoardSystem;
-use mimop_rp_pico2::{Pico2System, Tick};
+use mimop_pico2::{Pico2System, Tick};
 use std::process::Command;
 #[test]
 fn pico2_uart_and_trace() {

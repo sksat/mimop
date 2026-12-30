@@ -467,7 +467,7 @@ fn snapshot_keeps_rom_identity_and_flash_protocol_state() {
         BootMode::DirectElf => unreachable!(),
     };
     let mut data = [0xff];
-    let lines = mimop_peripheral_ip::spi_nor::LineLevels::default();
+    let lines = mimop_components::spi_nor::LineLevels::default();
     sys.periph.qspi.flash.set_selected(true, &mut data);
     sys.periph.qspi.flash.shift(0x06, 8, 1, lines, &mut data);
     sys.periph.qspi.flash.set_selected(false, &mut data);

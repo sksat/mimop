@@ -1,0 +1,35 @@
+[package]
+name = "mimop-pico2"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+readme.workspace = true
+documentation = "https://docs.rs/mimop-pico2"
+description = "Raspberry Pi Pico 2 board profile for the mimop RP2350 emulator"
+keywords = ["raspberry-pi-pico", "rp2350", "pico2", "emulator", "board"]
+categories = ["emulators", "embedded"]
+# Ship the library sources only. Tests, benches and fixtures stay in the
+# repository: they build firmware from sibling crates' directories and
+# contain third-party pico-sdk excerpts (see THIRD_PARTY_NOTICES.md).
+# `scripts/release.py check-package` enforces this allow-list in CI.
+include = ["/src/**/*.rs", "/Cargo.toml", "/README.md", "/LICENSE"]
+
+[features]
+# Forward to `mimop-rp2350/profile` so the documented `--features
+# profile` consumer path lights up RP2350 ProfileCounters too (mirrors
+# `mimop-pico`'s wiring for the RP2040 path).
+profile = ["mimop-rp2350/profile"]
+
+[dependencies]
+serde = { workspace = true }
+mimop-core = { path = "../../core", version = "0.1.0" }
+mimop-rp2350 = { path = "../../soc/rp2350", version = "0.1.0" }
+mimop-rp-common = { path = "../../soc/rp-common", version = "0.1.0" }
+
+[dev-dependencies]
+mimop-testkit = { path = "../../testkit" }
+proptest = { workspace = true }
+serde_json = { workspace = true }

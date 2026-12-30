@@ -1,9 +1,9 @@
-//! RP2350 UART peripheral — re-exports ARM PL011 from `peripheral-ip`.
+//! RP2350 UART peripheral — re-exports ARM PL011 from `rp-common`.
 //!
 //! The register model is identical to PL011 r1p5 (same as RP2040).
 //! Only the base addresses differ.
 
-pub use mimop_peripheral_ip::pl011::Uart;
+pub use mimop_rp_common::pl011::Uart;
 
 /// UART0 base address on RP2350.
 pub const UART0_BASE: u32 = 0x4007_0000;

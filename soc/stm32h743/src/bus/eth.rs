@@ -1,8 +1,8 @@
 use super::*;
 use crate::gpio::Pad;
+pub use mimop_components::ethernet::{EthernetFrame, PushError};
+use mimop_components::ethernet::{EthernetPort, Lan8742a};
 use mimop_core::ethernet::LostFrames;
-pub use mimop_peripheral_ip::ethernet::{EthernetFrame, PushError};
-use mimop_peripheral_ip::ethernet::{EthernetPort, Lan8742a};
 use mimop_stm32_common::ip::eth::{Eth, MacClocks, Memory, reg::*};
 use serde::{Deserialize, Serialize};
 

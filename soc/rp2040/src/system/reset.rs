@@ -208,7 +208,7 @@ impl Rp2040System {
         if p.rom_flash {
             p.sio.gpio_hi_in = p.qspi.hi_in(p.bootsel);
             self.bus.set_xip_gate(
-                p.qspi.readiness() == mimop_peripheral_ip::dw_apb_ssi::XipReadiness::Ready,
+                p.qspi.readiness() == mimop_rp_common::dw_apb_ssi::XipReadiness::Ready,
             );
         }
         if domains & (1 << 16) != 0 {

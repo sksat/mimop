@@ -4,6 +4,7 @@ mod serial;
 mod state;
 mod wiring;
 
+use mimop_components::bus_wiring::PinWiring;
 use mimop_core::assert_dsl::MemWidth;
 use mimop_core::board::{
     BoardControl, BoardSystem, FaultPolicy, GpioSnapshot, LedStates, LoadResult, UartRxAccept,
@@ -14,7 +15,6 @@ use mimop_core::board_io::{
 use mimop_core::bus_device::{BusDeviceInfo, BusDeviceSpec};
 use mimop_core::rtt_poller::{RttCapability, RttMemory, RttScanRange};
 use mimop_core::time::Tick;
-use mimop_peripheral_ip::bus_wiring::PinWiring;
 use mimop_stm32l476::gpio::{PortId, reg as gpio_reg};
 use mimop_stm32l476::memory_map as m;
 use mimop_stm32l476::system::Stm32l476System;

@@ -4,7 +4,7 @@ use super::{
     IC_DATA_CMD, MmioRegion, Peripherals, SPI_DR_OFFSET, WriteKind, i2c_offset_has_read_side_effect,
 };
 use mimop_core::time::Tick;
-use mimop_peripheral_ip::{dw_apb_i2c::I2c, pl022::Spi};
+use mimop_rp_common::{dw_apb_i2c::I2c, pl022::Spi};
 
 impl Peripherals {
     fn spi_mut(&mut self, index: usize) -> &mut Spi {
