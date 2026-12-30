@@ -14,7 +14,7 @@ All crates in the workspace share one version and are released together.
 ### Added
 
 - STM32H743 and H753: ADC1, ADC2 and ADC3 with regular and injected sequences, hardware triggers, DMA and BDMA, oversampling, analog watchdogs, differential inputs, calibration and the internal temperature, reference and battery channels. Host voltages reach the 28 analog pins of the Nucleo boards through input files, scenarios and the web UI. Unmodified stm32h7xx-hal, STM32Cube HAL, Embassy and Zephyr firmware reads the expected values. Dual mode, the injected queue and DFSDM halt with a reason. The SoC and board state schemas move to version 14.
-- RP2040: the USB device controller, with a host for the first CDC ACM serial port. Firmware that uses pico-sdk stdio over USB, TinyUSB or Embassy can exchange bytes through `BoardInput::usb()`. The command line and the web UI do not offer the port yet.
+- RP2040 and RP2350 boards now emulate a full-speed USB device with a virtual host for the first CDC ACM serial port. Firmware that uses pico-sdk stdio over USB, TinyUSB or Embassy can exchange bytes through `BoardInput::usb()`. Hazard3 supports polling only. The command line and the web UI do not offer the port yet. RP2350, Pico 2 and XIAO RP2350 saved states now use schema 5.
 - RP2350 Cortex-M33 executes Secure VLSTM and VLLDM, tracks CONTROL.SFPA across exceptions, and saves S16–S31 when FPCCR.TS is set.
 - STM32H743 and H753 firmware can program and erase the embedded flash: key sequences, the 256-bit write buffer, sector, bank and mass erase with datasheet timing, error flags, the FLASH interrupt and sector write protection. Code and data in a busy bank wait until it is done, and the other bank stays readable. The unmodified stm32h7xx-hal `flash` example and Zephyr's flash driver tests pass. Bank swap, the CRC unit, other option bytes and DMA writes to flash halt with a reason. The SoC and board state schemas move to version 13.
 - CCR.BFHFNMIGN on the Cortex-M7: at negative priority, precise bus faults of loads and stores are recorded but not taken.
@@ -60,7 +60,7 @@ All crates in the workspace share one version and are released together.
 - STM32F103C8 (Cortex-M3) and Blue Pill support in the CLI (`--board blue-pill`), web bindings and scenarios (`"blue-pill"`), with 72 MHz PLL operation, GPIO/AFIO, EXTI, USART1–3 and SysTick.
 - Deterministic one-shot SRAM, watchdog, UART RX line-error, and RP DMA bus-error fault requests in input scripts and Rust/TypeScript scenarios, with applied-tick recording for replay (`mimop faults --board` lists what each board accepts).
 - Deterministic firmware coverage and virtual-time profiling: `mimop run|check --coverage` (lcov from DWARF), `--coverage-json` (retired count per instruction), `--profile-folded` (folded stacks weighted in virtual ticks), `--profile-json` (self and inclusive ticks), and `--profile-top N` (per-core stderr table), on every board. `FNDA` counts function entries, excluding loops back to the entry. The folded flag is `--profile-folded` because `--profile` is the existing boolean `ProfileCounters` flag. `test-runner` does not offer these outputs because it runs many firmware cases; `--scenario` is rejected. New `mimop-coverage` crate and `BoardSystem::step_one_observed` / `ExecObserver` API.
-- RP2350 RomFlash boot on Pico 2 and XIAO RP2350 with pinned A2/A3/A4 mask ROM images, Secure-only SAU/IDAU/TT, blank OTP, QMI and SPI NOR flash, real ROM core 1 launch and reset paths, and state save/restore (unreleased schema 2). The ROM is supplied through `--bootrom` or `MIMOP_RP2350_BOOTROM` and checked by SHA-256 on restore.
+- RP2350 RomFlash boot on Pico 2 and XIAO RP2350 with pinned A2/A3/A4 mask ROM images, Secure-only SAU/IDAU/TT, blank OTP, QMI and SPI NOR flash, real ROM core 1 launch and reset paths, and state save/restore. The ROM is supplied through `--bootrom` or `MIMOP_RP2350_BOOTROM` and checked by SHA-256 on restore.
 - RP2040 RomFlash boot with `--boot rom-flash` and a user-supplied official boot ROM via `--bootrom` or `MIMOP_RP2040_BOOTROM`, including DW_apb_ssi, SPI NOR flash, and the XIP gate. RomFlash states store only the ROM SHA-256 and require the same ROM with `--load-state`.
 - Versioned emulator state save/restore and `SaveState`/`fork` library APIs; CLI `--save-state`, `--save-state-at`, and `--load-state`.
 - `fork()` now returns `Result<Self, StateError>` for every SoC and board.
@@ -76,8 +76,8 @@ All crates in the workspace share one version and are released together.
   `blink`, `hello_timer`) runs on Pico 2 and XIAO RP2350. This adds an HLE
   boot ROM function table, IMAGE_DEF flash-image boot, and register models for
   RESETS, CLOCKS (including the FC0 frequency counter), XOSC, PLL_SYS/USB,
-  TICKS, WATCHDOG, PSM, PADS, IO_QSPI, SYSINFO, SYSCFG, BOOTRAM and USBCTRL
-  (registers only). PL011 TX is paced on the wire.
+  TICKS, WATCHDOG, PSM, PADS, IO_QSPI, SYSINFO, SYSCFG, BOOTRAM and USBCTRL.
+  PL011 TX is paced on the wire.
 - RP2350: FreeRTOS-Kernel V11.3.3 (generic `GCC/ARM_CM33_NTZ` port,
   single core, Secure state only) runs as an end-to-end test subject,
   covering lazy FP stacking across task switches and inside ISRs, BASEPRI

@@ -81,7 +81,7 @@ Hello from mimop!
 | Flash controller | ❌ | 🟡 | 🟡 | ❌ | ❌ | ❌ | ❌ | ✅ |
 | Watchdog | ✅ | ✅ | ✅ | ❌ | ❌ | ❌ | ❌ | ❌ |
 | Deep sleep | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ | 🟡 | 🟡 |
-| USB device | · | 🟡 | ❌ | · | ❌ | ❌ | ❌ | ❌ |
+| USB device | · | 🟡 | 🟡 | · | ❌ | ❌ | ❌ | ❌ |
 | USB host | · | ❌ | ❌ | · | · | ❌ | ❌ | ❌ |
 
 ✅ 対応、🟡 一部対応、❌ 未対応、· 非搭載

@@ -25,8 +25,12 @@ instead; see [Inspect and debug](debugging.md#when-a-run-halts).
 
 UART 0 on a Nucleo is the ST-LINK virtual COM port.
 
-On `pico` and `xiao-rp2040`, the Rust API `BoardInput::usb()` provides a
-full-speed host for the first CDC ACM serial port. The cable starts unplugged.
+On `pico`, `pico2`, `xiao-rp2040` and `xiao-rp2350`, the Rust API
+`BoardInput::usb()` provides a full-speed host for the first CDC ACM serial
+port. The cable starts unplugged. Call `set_cable(true)` and run the board
+until `status()` returns `Ready` before exchanging bytes with `send` and
+`receive`. Hazard3 firmware must poll USB registers. Enabling the USB
+interrupt can halt the core when IRQ 14 is asserted.
 Firmware that acts as a USB host, and USB boot, are unsupported.
 
 ## Tools
@@ -92,8 +96,8 @@ On the RP2040 and RP2350, firmware writes flash by calling functions in the
 - A RISC-V ELF runs on one Hazard3 core, started without the boot ROM. It halts
   with the reason when it needs an interrupt, sleep, the machine timer, a boot
   ROM function or the second core.
-- On the Cortex-M33, pico-sdk 2.3.1 firmware runs unmodified. Embassy has not
-  been tried.
+- On the Cortex-M33, pico-sdk 2.3.1 firmware runs unmodified. The Embassy
+  `usb_serial` example also runs with the `rp235xa` feature.
 - PIO runs the RP2040 instruction set. The RP2350 additions (new instructions,
   `GPIOBASE` for GPIO 16–47, random access to the RX FIFO) are missing.
 - The double-precision coprocessor covers part of its operations. HSTX lacks
@@ -101,8 +105,9 @@ On the RP2040 and RP2350, firmware writes flash by calling functions in the
 - SPI and I2C work as master only. UART flow control (RTS and CTS) has no effect.
 - DMA has the limits of the RP2040, except that it reports an access it cannot
   make as a bus error.
-- Boot ROM functions halt, except table lookup and `bootrom_state_reset`. Use
-  the [real boot ROM](debugging.md#boot-roms) if firmware needs them.
+- Direct ELF supports ROM table lookup, `bootrom_state_reset` and
+  `get_sys_info(CHIP_INFO)` with a zero device ID. Use the
+  [real boot ROM](debugging.md#boot-roms) for other ROM functions.
 
 ## ATmega328P
 
