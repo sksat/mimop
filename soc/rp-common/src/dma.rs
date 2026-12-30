@@ -611,8 +611,13 @@ impl<const N: usize> DmaControllerN<N> {
         if ch.busy || self.abort_new & bit != 0 || self.abort_ready & bit != 0 {
             return;
         }
+        // RP2350 §12.6.2.2. MODE takes effect on trigger. On RP2040
+        // the whole reload is a count and never changes arbitration.
+        let mode = ch.mode;
         let zero = ch.trigger(reg_map::<N>().count_mask);
-        self.classify(ch_idx);
+        if ch.mode != mode {
+            self.classify(ch_idx);
+        }
         if zero {
             self.zero_new |= bit;
             self.settle_pending |= bit;
@@ -1003,7 +1008,13 @@ impl<const N: usize> DmaControllerN<N> {
             let ch_idx = (offset / CH_STRIDE) as usize;
             let ch_offset = offset % CH_STRIDE;
             self.write_ch_reg(ch_idx, ch_offset, value, write_kind);
-            self.classify(ch_idx);
+            // RP2040 §2.5.2. Address writes in a control block leave CTRL intact.
+            if matches!(
+                ch_offset,
+                CH_CTRL_TRIG | CH_AL1_CTRL | CH_AL2_CTRL | CH_AL3_CTRL
+            ) {
+                self.classify(ch_idx);
+            }
             return;
         }
 

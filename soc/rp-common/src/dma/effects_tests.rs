@@ -95,3 +95,35 @@ fn endless_and_reverse() {
     assert_eq!(d.read_reg(4), 32);
     assert_eq!(d.read_reg(8), 0xf0000001);
 }
+
+#[test]
+fn control_aliases_refresh_classification() {
+    fn check<const N: usize>() {
+        let map = reg_map::<N>();
+        let mut d = DmaControllerN::<N>::new();
+        let ctrl = 1 | (63 << map.treq_shift);
+        d.write_reg(CH_TRANS_COUNT, 4, WriteKind::Normal);
+        d.write_reg(CH_CTRL_TRIG, ctrl, WriteKind::Normal);
+        for off in [CH_AL1_CTRL, CH_AL2_CTRL, CH_AL3_CTRL, CH_CTRL_TRIG] {
+            assert!(d.can_inline());
+            d.write_reg(off, 2, WriteKind::Set);
+            assert!(!d.can_inline());
+            d.write_reg(off, 2, WriteKind::Clr);
+        }
+        assert!(d.can_inline());
+    }
+    check::<12>();
+    check::<16>();
+}
+
+#[test]
+fn mode_is_classified_when_the_reload_is_triggered() {
+    let mut d = DmaControllerN::<16>::new();
+    d.write_reg(CH_AL1_CTRL, 1 | (63 << 17), WriteKind::Normal);
+    d.write_reg(CH_AL1_TRANS_COUNT_TRIG, 1, WriteKind::Normal);
+    d.write_reg(CH_TRANS_COUNT, 0xf000_0001, WriteKind::Normal);
+    assert!(d.can_inline());
+    d.commit_transfer(0);
+    d.write_reg(CH_AL3_READ_ADDR_TRIG, 4, WriteKind::Normal);
+    assert!(!d.can_inline());
+}
