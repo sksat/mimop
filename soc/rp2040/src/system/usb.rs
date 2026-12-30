@@ -1,106 +1,16 @@
 //! RP2040 §2.1 and §4.1.2.7. DMA and both cores share the system port.
 //! The SIE uses the other port and adds no wait states to system accesses.
 use super::{Peripherals, Rp2040System, StepEffects, WriteKind};
-use mimop_core::{
-    state::{RestoreState, StateError},
-    usb::{Status, UsbDevicePort, UsbHost},
-};
-use mimop_peripheral_ip::usb_host::Host;
-use mimop_rp_common::usb::{Controller, Variant};
-use std::ops::Range;
-
-pub(super) const REGS: Range<u32> = 0x5011_0000..0x5011_1000;
-pub(super) const DPRAM: Range<u32> = 0x5010_0000..0x5010_1000;
+use mimop_core::usb::{Status, UsbHost};
+pub(super) use mimop_rp_common::usb::{DPRAM, REGS};
+pub(super) type Link = mimop_rp_common::usb::Link<125>;
 pub(super) const RESET_USBCTRL: u32 = 1 << 24;
 pub(super) const USBCTRL_IRQ: u8 = 5;
 pub(super) const HOST_MODE: u32 = 1 << 11;
 
-#[derive(Clone, serde::Serialize, serde::Deserialize)]
-pub(super) struct Link {
-    device: Box<Controller>,
-    host: Host,
-    cable: bool,
-    #[serde(skip)]
-    pub(super) due: u64,
-    #[serde(skip)]
-    pub(super) irq: bool,
-}
-impl Default for Link {
-    fn default() -> Self {
-        Self {
-            device: Box::new(Controller::new(Variant::Rp2040)),
-            host: Host::default(),
-            cable: false,
-            due: u64::MAX,
-            irq: false,
-        }
-    }
-}
-impl RestoreState for Link {
-    fn validate_restored(&self) -> Result<(), StateError> {
-        if self.device.variant() != Variant::Rp2040
-            || (!self.cable && self.host.status() != Status::Detached)
-        {
-            return Err(StateError::InvalidState("RP2040 USB link".into()));
-        }
-        self.device.validate_restored()?;
-        self.host.validate_restored()
-    }
-    fn rebuild_caches(&mut self) {
-        self.device.rebuild_caches();
-        self.host.rebuild_caches();
-    }
-}
-
-// Round each absolute deadline once. A write at its tick precedes the token.
-fn tick(bit: u64) -> u64 {
-    u64::try_from((u128::from(bit) * 125).div_ceil(12)).unwrap_or(u64::MAX)
-}
-fn first_bit(now: u64) -> u64 {
-    if now == 0 {
-        0
-    } else {
-        ((u128::from(now - 1) * 12) / 125) as u64 + 1
-    }
-}
-
-impl Link {
-    pub(super) fn word(&self, addr: u32) -> Option<u32> {
-        let offset = (addr - DPRAM.start) as usize;
-        Some(u32::from_le_bytes(
-            self.device
-                .dpram()
-                .get(offset..offset + 4)?
-                .try_into()
-                .ok()?,
-        ))
-    }
-    pub(super) fn write_word(&mut self, addr: u32, value: u32) -> bool {
-        let offset = (addr - DPRAM.start) as usize;
-        let Some(dst) = self.device.dpram_mut().get_mut(offset..offset + 4) else {
-            return false;
-        };
-        dst.copy_from_slice(&value.to_le_bytes());
-        true
-    }
-    pub(super) fn read(&mut self, addr: u32, now: u64) -> u32 {
-        let result = self
-            .device
-            .read((addr - REGS.start) as usize, first_bit(now));
-        self.irq = self.device.irq();
-        result
-    }
-    fn next(&self, now: u64) -> Option<u64> {
-        self.host
-            .next_due(&*self.device, first_bit(now))
-            .into_iter()
-            .chain(self.device.next_due())
-            .min()
-    }
-}
 impl Peripherals {
     pub(super) fn reset_usb(&mut self, now: u64) {
-        self.usb.device.reset();
+        self.usb.reset();
         self.schedule_usb(now);
     }
     pub(super) fn schedule_usb(&mut self, now: u64) {
@@ -110,32 +20,10 @@ impl Peripherals {
             && self
                 .clocks
                 .usb_48mhz(&self.pll_sys, &self.pll_usb, self.xosc.stable(now));
-        link.device.set_link(link.cable, clock, false);
-        if !link.device.pull_up() && link.host.status() != Status::Detached {
-            link.host.step(&mut *link.device, first_bit(now));
-        }
-        link.irq = link.device.irq();
-        link.due = if link.cable {
-            link.next(now).map(tick).unwrap_or(u64::MAX).min(
-                self.xosc
-                    .stable_at()
-                    .filter(|&t| t > now)
-                    .unwrap_or(u64::MAX),
-            )
-        } else {
-            u64::MAX
-        };
+        link.schedule(now, clock, self.xosc.stable_at());
     }
     pub(super) fn step_usb(&mut self, now: u64) {
-        let link = &mut self.usb;
-        if let Some(bit) = link.next(now)
-            && tick(bit) <= now
-        {
-            link.device.advance(bit);
-            if link.host.next_due(&*link.device, bit) == Some(bit) {
-                link.host.step(&mut *link.device, bit);
-            }
-        }
+        self.usb.step(now);
         self.schedule_usb(now);
     }
     pub(super) fn write_usb(
@@ -151,11 +39,7 @@ impl Peripherals {
                 return false;
             }
         } else if self.resets.read(0) & RESET_USBCTRL == 0
-            && self
-                .usb
-                .device
-                .write((addr - REGS.start) as usize, value, kind)
-                .is_err()
+            && self.usb.write(addr, value, kind).is_err()
         {
             effects.cpu_flags |= HOST_MODE;
         }

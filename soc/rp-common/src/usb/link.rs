@@ -1,0 +1,150 @@
+//! Shared system port and full-speed cable timing (RP2040 §4.1, RP2350 §12.7).
+use super::{Controller, UnsupportedHostMode, Variant, WriteKind};
+use mimop_core::{
+    state::{RestoreState, StateError},
+    usb::{Status, UsbDevicePort},
+};
+use mimop_peripheral_ip::usb_host::Host;
+use std::ops::Range;
+
+pub const REGS: Range<u32> = 0x5011_0000..0x5011_1000;
+pub const DPRAM: Range<u32> = 0x5010_0000..0x5010_1000;
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct Link<const MHZ: u64> {
+    device: Box<Controller>,
+    pub host: Host,
+    pub cable: bool,
+    #[serde(skip)]
+    pub due: u64,
+    #[serde(skip)]
+    pub irq: bool,
+}
+impl<const MHZ: u64> Default for Link<MHZ> {
+    fn default() -> Self {
+        Self {
+            device: Box::new(Controller::new(Self::VARIANT)),
+            host: Host::default(),
+            cable: false,
+            due: u64::MAX,
+            irq: false,
+        }
+    }
+}
+impl<const MHZ: u64> RestoreState for Link<MHZ> {
+    fn validate_restored(&self) -> Result<(), StateError> {
+        if self.device.variant() != Self::VARIANT
+            || (!self.cable && self.host.status() != Status::Detached)
+        {
+            return Err(StateError::InvalidState("RP USB link".into()));
+        }
+        self.device.validate_restored()?;
+        self.host.validate_restored()
+    }
+    fn rebuild_caches(&mut self) {
+        self.device.rebuild_caches();
+        self.host.rebuild_caches();
+    }
+}
+
+impl<const MHZ: u64> Link<MHZ> {
+    const VARIANT: Variant = match MHZ {
+        125 => Variant::Rp2040,
+        150 => Variant::Rp2350,
+        _ => panic!("unsupported RP system clock"),
+    };
+    pub fn reset(&mut self) {
+        self.device.reset();
+    }
+    pub fn write(
+        &mut self,
+        addr: u32,
+        value: u32,
+        kind: WriteKind,
+    ) -> Result<(), UnsupportedHostMode> {
+        self.device.write((addr - REGS.start) as usize, value, kind)
+    }
+    // Round each absolute deadline once. A write at its tick precedes the token.
+    fn tick(bit: u64) -> u64 {
+        u64::try_from((u128::from(bit) * u128::from(MHZ)).div_ceil(12)).unwrap_or(u64::MAX)
+    }
+    fn first_bit(now: u64) -> u64 {
+        if now == 0 {
+            0
+        } else {
+            ((u128::from(now - 1) * 12) / u128::from(MHZ)) as u64 + 1
+        }
+    }
+
+    pub fn word(&self, addr: u32) -> Option<u32> {
+        let offset = (addr - DPRAM.start) as usize;
+        Some(u32::from_le_bytes(
+            self.device
+                .dpram()
+                .get(offset..offset + 4)?
+                .try_into()
+                .ok()?,
+        ))
+    }
+    pub fn write_word(&mut self, addr: u32, value: u32) -> bool {
+        let offset = (addr - DPRAM.start) as usize;
+        let Some(dst) = self.device.dpram_mut().get_mut(offset..offset + 4) else {
+            return false;
+        };
+        dst.copy_from_slice(&value.to_le_bytes());
+        true
+    }
+    pub fn read(&mut self, addr: u32, now: u64) -> u32 {
+        let result = self
+            .device
+            .read((addr - REGS.start) as usize, Self::first_bit(now));
+        self.irq = self.device.irq();
+        result
+    }
+    fn next(&self, now: u64) -> Option<u64> {
+        self.host
+            .next_due(&*self.device, Self::first_bit(now))
+            .into_iter()
+            .chain(self.device.next_due())
+            .min()
+    }
+
+    pub fn schedule(&mut self, now: u64, clock: bool, stable_at: Option<u64>) {
+        self.device.set_link(self.cable, clock, false);
+        if !self.device.pull_up() && self.host.status() != Status::Detached {
+            self.host.step(&mut *self.device, Self::first_bit(now));
+        }
+        self.irq = self.device.irq();
+        self.due = if self.cable {
+            self.next(now)
+                .map(Self::tick)
+                .unwrap_or(u64::MAX)
+                .min(stable_at.filter(|&t| t > now).unwrap_or(u64::MAX))
+        } else {
+            u64::MAX
+        };
+    }
+    pub fn step(&mut self, now: u64) {
+        if let Some(bit) = self.next(now)
+            && Self::tick(bit) <= now
+        {
+            self.device.advance(bit);
+            if self.host.next_due(&*self.device, bit) == Some(bit) {
+                self.host.step(&mut *self.device, bit);
+            }
+        }
+    }
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn absolute_full_speed_deadlines() {
+        for bit in 1..=12_000 {
+            let tick = Link::<150>::tick(bit);
+            assert_eq!(tick, (bit * 25).div_ceil(2));
+            assert_eq!(Link::<150>::first_bit(tick), bit);
+            assert_eq!(Link::<150>::first_bit(tick + 1), bit + 1);
+            assert_eq!(Link::<125>::first_bit(Link::<125>::tick(bit)), bit);
+        }
+    }
+}

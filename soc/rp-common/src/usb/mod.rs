@@ -506,3 +506,5 @@ impl RestoreState for Controller {
     }
     fn rebuild_caches(&mut self) {}
 }
+mod link;
+pub use link::{DPRAM, Link, REGS};
