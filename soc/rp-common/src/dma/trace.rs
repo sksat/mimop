@@ -4,6 +4,8 @@ use crate::bus::SimpleBus;
 
 const SLOTS: usize = 512;
 const MAX_GRANTS: u8 = 16;
+const MAX_TOUCHED: usize = 5;
+const WAYS: usize = 4;
 
 #[derive(Default, Clone, Copy)]
 struct Change {
@@ -15,7 +17,7 @@ fn words(c: &DmaChannel) -> [u32; 4] {
     [c.read_addr, c.write_addr, c.trans_count_reload, c.remaining]
 }
 
-const SNIFF: u32 = 0x50000438;
+const SNIFF: u32 = 0x5000_0438;
 
 #[derive(Default, Copy, Clone)]
 struct Operand {
@@ -26,7 +28,7 @@ struct Operand {
 
 #[derive(Default)]
 struct Trace {
-    changes: [Change; 5],
+    changes: [Change; MAX_TOUCHED],
     exits: [Exit; MAX_GRANTS as usize],
     controls: [(u32, u32); MAX_GRANTS as usize],
     ops: [Operand; MAX_GRANTS as usize],
@@ -41,7 +43,7 @@ struct Trace {
 // materialised state by prefix length, including both priority cursors.
 #[derive(Default, Copy, Clone)]
 struct Exit {
-    after: [[u32; 4]; 5],
+    after: [[u32; 4]; MAX_TOUCHED],
     busy: u16,
     raised: u16,
     writer: u8,
@@ -56,6 +58,9 @@ impl Trace {
     // Run the existing word interpreter on a private controller. Only
     // assignments still visible on exit need to be materialised.
     fn record(d: &DmaController, bus: &SimpleBus, waiting: u32, limit: u8) -> Option<Self> {
+        if d.has_pending_settle() || d.abort_retiring != 0 {
+            return None;
+        }
         let mut next = d.clone();
         next.intr = 0;
         // Uncontested grants cannot read the priority cursors. A sentinel
@@ -75,7 +80,7 @@ impl Trace {
             let Some((i, src, dst)) = next.uncontested_word(waiting) else {
                 break;
             };
-            let off = dst.wrapping_sub(0x50000000);
+            let off = dst.wrapping_sub(0x5000_0000);
             let channel = off < 0x300;
             let sniff = dst & !0x3000 == SNIFF;
             let store = bus.sram().contains(dst) && next.channels[i].remaining == 1;
@@ -262,7 +267,11 @@ struct Slot {
 
 /// Keep with the bus. Discard on any XIP change, clone or restore.
 #[derive(Default)]
-pub struct Cache(Box<[Slot]>);
+pub struct Cache {
+    slots: Box<[Slot]>,
+    cold: u16,
+    backoff: u16,
+}
 
 impl Clone for Cache {
     fn clone(&self) -> Self {
@@ -286,8 +295,8 @@ impl Cache {
         if limit < 2 {
             return 0;
         }
-        if self.0.is_empty() {
-            self.0 = (0..SLOTS).map(|_| Slot::default()).collect();
+        if self.slots.is_empty() {
+            self.slots = (0..SLOTS).map(|_| Slot::default()).collect();
         }
         // §2.5.2. The chain target pointer helps distinguish successors.
         let chain = usize::from(c.decoded.chain_to);
@@ -299,8 +308,8 @@ impl Cache {
         let tag = (src ^ dst.rotate_left(16) ^ successor ^ d.busy_mask.rotate_left(18))
             .wrapping_mul(0x9e3779b9);
         let index = (tag >> (32 - SLOTS.ilog2())) as usize;
-        let slot = if self.0[index].tag == tag && self.0[index].heat != 0 {
-            &mut self.0[index]
+        let slot = if self.slots[index].tag == tag && self.slots[index].heat != 0 {
+            &mut self.slots[index]
         } else {
             let Some(slot) = self.secondary(index, tag) else {
                 return 0;
@@ -314,6 +323,11 @@ impl Cache {
         let t = &slot.trace;
         let n = limit.min(t.grants.into());
         if n == 0 {
+            // A previously ineligible path can become recordable again.
+            slot.misses = slot.misses.wrapping_add(1);
+            if slot.misses == 0 {
+                slot.heat = 1;
+            }
             return 0;
         }
         let exit = &t.exits[n as usize - 1];
@@ -340,17 +354,30 @@ impl Cache {
 
     #[inline(never)]
     fn secondary(&mut self, index: usize, tag: u32) -> Option<&mut Slot> {
+        // Back off only on secondary probes. Direct hits keep working
+        // even when a stream of new addresses fills other sets.
+        if self.backoff != 0 {
+            self.backoff -= 1;
+            return None;
+        }
+        let slots = &mut self.slots;
         let mut victim = index;
-        for probe in 0..4 {
+        for probe in 0..WAYS {
             let k = index ^ probe;
-            if self.0[k].tag == tag && self.0[k].heat != 0 {
-                return Some(&mut self.0[k]);
+            if slots[k].tag == tag && slots[k].heat != 0 {
+                self.cold = 0;
+                return Some(&mut slots[k]);
             }
-            if self.0[k].heat < self.0[victim].heat {
+            if slots[k].heat < slots[victim].heat {
                 victim = k;
             }
         }
-        let slot = &mut self.0[victim];
+        self.cold += 1;
+        if usize::from(self.cold) == 2 * SLOTS {
+            self.backoff = SLOTS as u16;
+            self.cold = 0;
+        }
+        let slot = &mut slots[victim];
         if slot.heat > 2 {
             slot.heat -= 1;
             return None;
@@ -362,7 +389,8 @@ impl Cache {
     }
 }
 
-const _: () = assert!(SLOTS * size_of::<Slot>() <= 1024 * 1024);
+const _: () = assert!(SLOTS * size_of::<Slot>() + size_of::<Cache>() <= 1024 * 1024);
+const _: () = assert!(SLOTS.is_power_of_two() && WAYS.is_power_of_two() && WAYS <= SLOTS);
 
 #[cfg(test)]
 mod tests {
@@ -463,7 +491,7 @@ mod tests {
                 (0, 0x20000000),
                 (4, 0x50001438),
                 (8, 1),
-                (64, 0x50000438),
+                (64, 0x5000_0438),
                 (68, 0x20000004),
                 (72, 1),
                 (80, flags | (2 << 11)),
@@ -499,5 +527,24 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn cold_stream_backs_off() {
+        let mut cache = Cache::default();
+        let mut bus = SimpleBus::with_map(&MemoryMap {
+            rom_base: 0,
+            rom_size: 0,
+            xip_base: 0x10000000,
+            xip_size: 0,
+            sram_base: 0x20000000,
+            sram_size: 4096,
+        });
+        let mut d = DmaController::new();
+        for i in 0..1024 {
+            d.write_reg(0, 0x20000000 + 4 * i, WriteKind::Normal);
+            assert_eq!(cache.replay(&mut d, &mut bus, 0, 8, |_| false, 0), 0);
+        }
+        assert!(cache.backoff > 0);
     }
 }

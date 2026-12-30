@@ -62,10 +62,14 @@ fn dma_shadow_chains() {
         let src = table + 4 * (rand() % 8);
         let dst = if case % 3 == 0 {
             0x50000438 + (rand() % 4) * 4096
+        } else if case % 3 == 1 {
+            // AL2: rewrite READ_ADDR in the RAM list with the next
+            // element of a two-way indirection table.
+            ram + 8
         } else {
             table + 32
         };
-        let ctrl = flags | (c << 11) | (rand() % 4) << 22;
+        let ctrl = flags | (c << 11) | (if case % 3 == 1 { 0 } else { rand() % 4 }) << 22;
         let (off, words) = match case % 3 {
             0 => (16, [ctrl, src, dst, count]),
             1 => (32, [ctrl, count, src, dst]),
@@ -75,7 +79,12 @@ fn dma_shadow_chains() {
             s.bus.sram_mut().write32(ram + 4 * i as u32, v);
         }
         // A third channel restores the list pointer and chains to the first.
-        s.bus.sram_mut().write32(src, ram);
+        if case % 3 == 1 {
+            s.bus.sram_mut().write32(src, table + 32);
+            s.bus.sram_mut().write32(table + 32, src);
+        } else {
+            s.bus.sram_mut().write32(src, ram);
+        }
         let write = |s: &mut Rp2040System, o, v| s.dma.write_reg(o, v, WriteKind::Normal);
         write(&mut s, 0x434, 1 | (b << 1) | (15 << 5));
         s.bus.sram_mut().write32(table + 64, ram);
@@ -162,4 +171,36 @@ fn dma_shadow_rewritten_list() {
         run(&mut s, 37);
         assert!(s.dma.has_active_channels());
     }
+}
+
+#[test]
+fn dma_trace_flash_epoch() {
+    let mut s = Rp2040System::new();
+    let flash = 0x10000100;
+    let flags = 9 | (63 << 15);
+    s.bus.flash_mut().load(flash, &[1, 0, 0, 0, 2, 0, 0, 0]);
+    for (o, v) in [(0, flash), (4, 0x50000040), (8, 2), (12, flags | 48)] {
+        s.dma.write_reg(o, v, WriteKind::Normal);
+    }
+    let start = s.dma.clone();
+    let replay = |s: &mut Rp2040System| {
+        s.dma = start.clone();
+        s.bus.replay_dma(&mut s.dma, 0, 2, 0)
+    };
+    assert_eq!(replay(&mut s), 0);
+    assert_eq!(replay(&mut s), 2);
+    assert_eq!(s.dma.read_reg(64), 1);
+    let snapshot = s.save_state().unwrap();
+    s.restore_state(&snapshot).unwrap();
+    assert_eq!(replay(&mut s), 0);
+    assert_eq!(replay(&mut s), 2);
+    s.bus.flash_mut().load(flash, &[3]);
+    assert_eq!(replay(&mut s), 0);
+    assert_eq!(replay(&mut s), 2);
+    assert_eq!(s.dma.read_reg(64), 3);
+    s.bus.set_xip_gate(false);
+    assert_eq!(replay(&mut s), 0);
+    s.bus.set_xip_gate(true);
+    assert_eq!(replay(&mut s), 0);
+    assert_eq!(replay(&mut s), 2);
 }

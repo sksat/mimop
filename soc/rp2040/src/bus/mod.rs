@@ -641,6 +641,7 @@ impl ArbitratedBus {
             return;
         }
         if ready {
+            self.traces = Default::default();
             *self.inner.xip_mut() = self.parked_flash.take().unwrap();
         } else {
             self.parked_flash = Some(std::mem::replace(
