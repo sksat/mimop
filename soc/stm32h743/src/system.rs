@@ -22,13 +22,13 @@ use mimop_core::{
     bus::{BusAccessor, BusError},
     time::Tick,
 };
-use mimop_cortex_m::mainline::bus::{PollBus, V7mBus};
-use mimop_cortex_m::mainline::{
+use mimop_cortex_m::v7m::bus::{PollBus, V7mBus};
+use mimop_cortex_m::v7m::{
     cpu_bus::{AccessContext, CpuView, Execution},
     path_counters::PathCounters,
     system::{self, Exit},
 };
-use mimop_cortex_m::mainline::{
+use mimop_cortex_m::v7m::{
     decode_cache::InsnFlags,
     execute::{CpuError, FusedState},
     fetch_policy::{DirectFetch, FetchPolicy},
@@ -202,7 +202,7 @@ impl Stm32h743System {
         Ok(())
     }
     fn negative_priority(&self) -> bool {
-        mimop_cortex_m::mainline::delivery::negative_priority(&self.cpu, &self.scs)
+        mimop_cortex_m::v7m::delivery::negative_priority(&self.cpu, &self.scs)
     }
     fn access_context<const CHECK: bool>(&self) -> AccessContext {
         AccessContext::current::<CHECK, _>(&self.cpu, &self.scs)
@@ -256,7 +256,7 @@ impl Stm32h743System {
             || self.cpu.wfe_requested
             || self.cpu.sev_requested
             || (self.cpu.mode() == ExecMode::Handler
-                && mimop_cortex_m::mainline::exc_return::is_exc_return(self.cpu.pc()));
+                && mimop_cortex_m::v7m::exc_return::is_exc_return(self.cpu.pc()));
         self.tick = Tick(self.tick.0 + 1);
         if FLASH {
             self.tick = self.bus.flash_if.retire(self.tick);
@@ -787,7 +787,7 @@ impl Stm32h743System {
     fn retry_unmapped_step<const CHECK: bool, const FLASH: bool>(
         &mut self,
         pc: u32,
-    ) -> Result<(), CpuError<mimop_cortex_m::mainline::CortexM7>> {
+    ) -> Result<(), CpuError<mimop_cortex_m::v7m::CortexM7>> {
         let context = self.access_context::<CHECK>();
         let part = self.bus.part();
         let mut inner = CpuView::<_, CHECK, _, FLASH>::new(&mut self.bus, &mut self.scs, context);
@@ -816,9 +816,9 @@ impl Stm32h743System {
     #[inline(never)]
     fn retry_unmapped_error(
         &mut self,
-        error: CpuError<mimop_cortex_m::mainline::CortexM7>,
+        error: CpuError<mimop_cortex_m::v7m::CortexM7>,
         pc: u32,
-    ) -> Result<(), CpuError<mimop_cortex_m::mainline::CortexM7>> {
+    ) -> Result<(), CpuError<mimop_cortex_m::v7m::CortexM7>> {
         if matches!(&error, CpuError::BusError(BusError::Unmapped { address }) if !(0x08000000..0x08200000).contains(address))
             && self.lenient_mmio.is_some()
         {
@@ -835,7 +835,7 @@ impl Stm32h743System {
     #[cold]
     fn handle_exit<const DEBUG: bool>(
         &mut self,
-        result: Result<(), CpuError<mimop_cortex_m::mainline::CortexM7>>,
+        result: Result<(), CpuError<mimop_cortex_m::v7m::CortexM7>>,
         pc: u32,
     ) {
         if DEBUG && matches!(result, Err(CpuError::Breakpoint { .. })) && self.debug_bkpt() {
@@ -868,7 +868,7 @@ impl Stm32h743System {
             return;
         }
         if self.cpu.mode() == ExecMode::Handler
-            && mimop_cortex_m::mainline::exc_return::is_exc_return(self.cpu.pc())
+            && mimop_cortex_m::v7m::exc_return::is_exc_return(self.cpu.pc())
         {
             if let Err(reason) =
                 exception::return_from(&mut self.cpu, &mut self.bus, &mut self.scs, pc)

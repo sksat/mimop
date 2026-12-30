@@ -1,7 +1,7 @@
 use crate::bus::Stm32f411Bus;
 
 /// CPU memory view with PPB and bit-band mapping.
-pub type CpuBus<'a> = mimop_cortex_m::mainline::cpu_bus::CpuBus<'a, Stm32f411Bus>;
+pub type CpuBus<'a> = mimop_cortex_m::v7m::cpu_bus::CpuBus<'a, Stm32f411Bus>;
 
 #[cfg(test)]
 #[path = "../../stm32-common/tests/support/sram.rs"]

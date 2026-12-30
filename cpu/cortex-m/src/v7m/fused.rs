@@ -21,7 +21,7 @@ use super::execute::{FPCCR_ADDR, IntRegisters, fp_context_mask};
 use super::fetch_policy::FetchPolicy;
 #[cfg(debug_assertions)]
 use super::fp_regs::fpccr;
-use super::profile::MainlineProfile;
+use super::profile::V7mProfile;
 use super::state::CpuState;
 use mimop_core::bus::BusAccessor;
 /// Execute one fetched instruction and return compact flags or a fault marker.
@@ -34,7 +34,7 @@ pub fn execute_one_cached_classified<
     const INLINE_HOT: bool,
     Ctx,
     B: BusAccessor<Ctx>,
-    P: MainlineProfile,
+    P: V7mProfile,
 >(
     state: &mut CpuState<P>,
     bus: &mut B,
@@ -50,7 +50,7 @@ pub fn execute_one_cached_classified<
 /// A fetch outside side-effect-free memory may itself read a peripheral. Keep
 /// this case out of the fused hot path, and include its effects at retirement.
 #[inline(never)]
-fn execute_checked_fetch<Ctx, B: BusAccessor<Ctx>, D: Decoder, P: MainlineProfile>(
+fn execute_checked_fetch<Ctx, B: BusAccessor<Ctx>, D: Decoder, P: V7mProfile>(
     state: &mut CpuState<P>,
     bus: &mut B,
     ctx: &Ctx,
@@ -101,7 +101,7 @@ fn execute_checked_fetch<Ctx, B: BusAccessor<Ctx>, D: Decoder, P: MainlineProfil
 /// Fused fetch/decode path. Errors stay in the caller-owned slot; only the
 /// small outcome joins the hot and cold execution paths.
 #[inline(always)]
-fn execute_one_fused<const INLINE_HOT: bool, Ctx, B: BusAccessor<Ctx>, P: MainlineProfile>(
+fn execute_one_fused<const INLINE_HOT: bool, Ctx, B: BusAccessor<Ctx>, P: V7mProfile>(
     state: &mut CpuState<P>,
     bus: &mut B,
     ctx: &Ctx,
@@ -199,7 +199,7 @@ fn execute_one_fused<const INLINE_HOT: bool, Ctx, B: BusAccessor<Ctx>, P: Mainli
 }
 
 #[inline(always)]
-fn execute_ready_vfp<Ctx, B: BusAccessor<Ctx>, P: MainlineProfile>(
+fn execute_ready_vfp<Ctx, B: BusAccessor<Ctx>, P: V7mProfile>(
     state: &mut CpuState<P>,
     bus: &mut B,
     ctx: &Ctx,
@@ -220,7 +220,7 @@ fn execute_ready_vfp<Ctx, B: BusAccessor<Ctx>, P: MainlineProfile>(
 }
 
 #[inline(always)]
-fn execute_fast_vfp<Ctx, B: BusAccessor<Ctx>, P: MainlineProfile>(
+fn execute_fast_vfp<Ctx, B: BusAccessor<Ctx>, P: V7mProfile>(
     state: &mut CpuState<P>,
     bus: &mut B,
     ctx: &Ctx,
@@ -239,7 +239,7 @@ fn execute_fast_vfp<Ctx, B: BusAccessor<Ctx>, P: MainlineProfile>(
 }
 
 #[inline(never)]
-fn execute_resolved_slow<Ctx, B: BusAccessor<Ctx>, P: MainlineProfile>(
+fn execute_resolved_slow<Ctx, B: BusAccessor<Ctx>, P: V7mProfile>(
     state: &mut CpuState<P>,
     bus: &mut B,
     ctx: &Ctx,
@@ -279,7 +279,7 @@ fn execute_resolved_slow<Ctx, B: BusAccessor<Ctx>, P: MainlineProfile>(
 }
 
 #[inline(never)]
-fn execute_fast_in_it<Ctx, B: BusAccessor<Ctx>, P: MainlineProfile>(
+fn execute_fast_in_it<Ctx, B: BusAccessor<Ctx>, P: V7mProfile>(
     state: &mut CpuState<P>,
     bus: &mut B,
     ctx: &Ctx,
@@ -337,7 +337,7 @@ fn execute_fast_in_it<Ctx, B: BusAccessor<Ctx>, P: MainlineProfile>(
 }
 
 #[inline(always)]
-fn resolve_word<P: MainlineProfile>(
+fn resolve_word<P: V7mProfile>(
     cache: &mut DecodeCache<P>,
     pc: u32,
     word: u32,
@@ -351,14 +351,14 @@ fn resolve_word<P: MainlineProfile>(
 
 #[cold]
 #[inline(never)]
-fn fill_word<P: MainlineProfile>(entry: &mut Entry, word: u32) -> Result<&Entry, DecodeError> {
+fn fill_word<P: V7mProfile>(entry: &mut Entry, word: u32) -> Result<&Entry, DecodeError> {
     let hw1 = word as u16;
     let hw2 = decode::is_32bit_prefix(hw1).then_some((word >> 16) as u16);
     DecodeCache::<P>::fill(entry, hw1, hw2)
 }
 
 #[cfg(test)]
-pub(crate) fn resolve_word_for_test<P: MainlineProfile>(
+pub(crate) fn resolve_word_for_test<P: V7mProfile>(
     cache: &mut DecodeCache<P>,
     pc: u32,
     word: u32,

@@ -151,7 +151,7 @@ pub const OFFSET_FPDSCR: u32 = 0xF3C;
 /// RAZ/WI:
 /// - S, SFRDY, CLRONRETS, CLRONRET, LSPENS. Ownership is implicitly
 ///   Secure. The S bit reads zero even with an active Secure context.
-pub use crate::cpu::mainline::fp_regs::{FPCAR_MASK, FPDSCR_MASK, fpccr};
+pub use crate::cpu::v7m::fp_regs::{FPCAR_MASK, FPDSCR_MASK, fpccr};
 
 /// ICSR (0xE000_ED04) status fields. VECTACTIVE and RETTOBASE come from
 /// the per-core active stack ([`Scs::read`]); VECTPENDING / ISRPENDING

@@ -1,5 +1,5 @@
 use super::*;
-use mimop_qingke_v4::Bus;
+use mimop_riscv::qingke_v4::Bus;
 #[test]
 fn resets() {
     // RM §§3.4, 8.3, 12.4, 20.3

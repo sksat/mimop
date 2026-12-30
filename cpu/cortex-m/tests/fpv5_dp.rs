@@ -6,7 +6,7 @@ mod fp_ref;
 #[path = "support/profile_bus.rs"]
 mod profile_bus;
 use fp_ref::*;
-use mimop_cortex_m::mainline::{
+use mimop_cortex_m::v7m::{
     CortexM7, decode_cache::DecodeCache, execute::CpuError, state::CpuState,
 };
 use profile_bus::{BASE, step, with_bus};
@@ -31,7 +31,7 @@ fn run(word: u32, fpscr: u32, d: u64, n: u64, m: u64, s31: u32) -> State {
     put(&mut s, 1, n);
     put(&mut s, 2, m);
     s.s[31] = s31;
-    mimop_cortex_m::mainline::execute::execute_one(&mut s, &mut bus, &()).unwrap();
+    mimop_cortex_m::v7m::execute::execute_one(&mut s, &mut bus, &()).unwrap();
     assert_eq!(s.pc(), BASE + 4);
     s
 }
@@ -407,7 +407,7 @@ fn fp64_execution_fixture() {
         apply(&mut s, &case.initial);
         let mut expected = s.clone();
         apply(&mut expected, &case.expected);
-        mimop_cortex_m::mainline::execute::execute_one(&mut s, &mut bus, &()).unwrap();
+        mimop_cortex_m::v7m::execute::execute_one(&mut s, &mut bus, &()).unwrap();
         assert_eq!(s.pc(), BASE + 4, "{}", case.name);
         assert_eq!(s.s, expected.s, "{}", case.name);
         assert_eq!(s.fpscr, case.expected_fpscr, "{}", case.name);

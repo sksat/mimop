@@ -1,7 +1,7 @@
-use mimop_cortex_m::mainline::elf::ElfTarget;
+use mimop_cortex_m::v7m::elf::ElfTarget;
 mod common;
 use common::*;
-use mimop_cortex_m::mainline::bus::{PollBus, V7mBus};
+use mimop_cortex_m::v7m::bus::{PollBus, V7mBus};
 #[test]
 fn separate_windows() {
     let mut b = bus();
@@ -49,7 +49,7 @@ fn alignment_and_holes() {
 #[test]
 fn m7_cpu_view() {
     use mimop_core::bus::{AccessWidth::Word, BusAccessKind::Read};
-    use mimop_cortex_m::mainline::{cpu_bus::CpuBus, scs::Scs};
+    use mimop_cortex_m::v7m::{cpu_bus::CpuBus, scs::Scs};
     let mut b = bus();
     let mut scs = Scs::new();
     let mut cpu = CpuBus::new(&mut b, &mut scs, true);

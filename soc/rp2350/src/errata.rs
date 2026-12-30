@@ -4,8 +4,8 @@ use mimop_rp_common::errata::{
 };
 
 pub use mimop_rp_common::errata::{ChipVariant, ErrataConfig, ErrataError, ErrataSet, Override};
-pub fn hazard3_config(hartid: u32, errata: &ErrataSet) -> mimop_hazard3::Hazard3Config {
-    let mut config = mimop_hazard3::Hazard3Config::rp2350(hartid);
+pub fn hazard3_config(hartid: u32, errata: &ErrataSet) -> mimop_riscv::hazard3::Hazard3Config {
+    let mut config = mimop_riscv::hazard3::Hazard3Config::rp2350(hartid);
     config.pmp_standard_permissions = !errata.has(RP2350_E6);
     config
 }

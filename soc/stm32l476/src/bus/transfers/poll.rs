@@ -4,7 +4,7 @@ use crate::{
     pwr::reg::SR2,
     tim::reg::{CNT, SR},
 };
-use mimop_cortex_m::mainline::bus::PollBus;
+use mimop_cortex_m::v7m::bus::PollBus;
 use mimop_st_ip::dma_channel::reg as dma;
 
 impl Stm32l476Bus {

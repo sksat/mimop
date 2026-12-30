@@ -1,11 +1,9 @@
 //! QingKe V4C integer core.
 mod pfic;
 mod systick;
-use mimop_hazard3::{decode::*, exec};
+use crate::{decode::*, exec};
 pub use pfic::Pfic;
 pub use systick::SysTick;
-
-pub use mimop_hazard3::{DecodeCache, decode::Decoded};
 
 /// Memory interface for instruction fetches and data transfers.
 pub trait Bus {

@@ -1,4 +1,4 @@
-use super::profile::MainlineProfile;
+use super::profile::V7mProfile;
 use super::state::{CpuState, ExecMode};
 use mimop_core::bus::BusAccessor;
 
@@ -18,7 +18,7 @@ pub fn read_cpacr<Ctx, B: BusAccessor<Ctx>>(bus: &mut B, ctx: &Ctx) -> u32 {
 
 /// ARMv8-M privilege: Handler mode is always privileged; Thread mode is
 /// privileged unless `CONTROL.nPRIV` (bit 0) is set.
-pub fn is_privileged<P: MainlineProfile>(state: &CpuState<P>) -> bool {
+pub fn is_privileged<P: V7mProfile>(state: &CpuState<P>) -> bool {
     state.mode() == ExecMode::Handler || state.control() & CONTROL_NPRIV == 0
 }
 

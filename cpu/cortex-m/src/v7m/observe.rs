@@ -1,7 +1,7 @@
 //! Architectural observation outside the execution path.
 use crate::{
-    mainline::{MainlineProfile, state::CpuState},
     observe_frame::{ObserveCursor, Transition},
+    v7m::{V7mProfile, state::CpuState},
 };
 use mimop_core::{exec_observe::ExecObserver, time::Tick};
 
@@ -14,7 +14,7 @@ pub struct ObservedStep {
 }
 
 impl ObservedStep {
-    pub fn begin<P: MainlineProfile>(cpu: &mut CpuState<P>, executed: u64, tick: Tick) -> Self {
+    pub fn begin<P: V7mProfile>(cpu: &mut CpuState<P>, executed: u64, tick: Tick) -> Self {
         let before = cpu.observe.get_or_insert_with(Default::default).cursor();
         Self {
             pc: cpu.pc(),
@@ -24,7 +24,7 @@ impl ObservedStep {
         }
     }
 
-    pub fn finish<P: MainlineProfile, O: ExecObserver + ?Sized>(
+    pub fn finish<P: V7mProfile, O: ExecObserver + ?Sized>(
         self,
         cpu: &mut CpuState<P>,
         executed: u64,

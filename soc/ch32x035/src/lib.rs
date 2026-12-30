@@ -10,7 +10,7 @@ mod fabric;
 mod tests;
 mod timer;
 use fabric::Fabric;
-use mimop_qingke_v4::Hart;
+use mimop_riscv::qingke_v4::Hart;
 #[derive(serde::Serialize, serde::Deserialize, Clone, Default, Debug, PartialEq, Eq)]
 /// CH32X035 with a single V4C hart.
 pub struct System {

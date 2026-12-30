@@ -8,7 +8,7 @@ use std::fmt::Debug;
 /// Static Mainline implementation profile. ISA options (FPU, DSP,
 /// Security Extension) and SoC coprocessors plug in here without `dyn`.
 /// SoC profiles select their own architecture, FP, and coprocessor options.
-/// The shared fused entry lives in `mainline::fused`; generic code is
+/// The shared fused entry lives in `v7m::fused`; generic code is
 /// monomorphized in the SoC crate, while non-generic dependency code reaches
 /// its fused loops through thin-LTO import (DESIGN.md §10.13).
 pub trait SecurityState {
@@ -23,7 +23,7 @@ pub trait SecurityState {
 
 impl SecurityState for () {}
 
-pub trait MainlineProfile: 'static + Copy + Debug + Eq + Default {
+pub trait V7mProfile: 'static + Copy + Debug + Eq + Default {
     /// The profile implements the Security Extension and executes in Secure state.
     const SECURE: bool = false;
     const ARCH: MainlineArch;

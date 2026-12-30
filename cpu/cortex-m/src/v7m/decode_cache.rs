@@ -29,16 +29,13 @@
 //! the slot and is not part of the tag.
 
 use super::decode::{self, DecodeError, DecodedInsn};
-use super::profile::MainlineProfile;
+use super::profile::V7mProfile;
 use super::{FpExtension, MainlineArch};
 use std::marker::PhantomData;
 
 /// Execution decode is profile-specific so cache entries and their metadata
 /// can only describe instructions admitted by that profile.
-pub fn decode_for<P: MainlineProfile>(
-    hw1: u16,
-    hw2: Option<u16>,
-) -> Result<DecodedInsn, DecodeError> {
+pub fn decode_for<P: V7mProfile>(hw1: u16, hw2: Option<u16>) -> Result<DecodedInsn, DecodeError> {
     // Without an FPU, even CP10/11 operations outside the shared FP
     // decoder's subset fault on coprocessor access (NOCP). The Secure
     // VLSTM/VLLDM row is unallocated on Armv7-M (DDI 0403E A6.4).
@@ -69,7 +66,7 @@ pub fn decode_for<P: MainlineProfile>(
     }
 }
 
-fn rejected_by_profile<P: MainlineProfile>(insn: &DecodedInsn) -> bool {
+fn rejected_by_profile<P: V7mProfile>(insn: &DecodedInsn) -> bool {
     if P::ARCH == MainlineArch::V7M
         && matches!(
             insn,
@@ -704,19 +701,19 @@ const _: () = assert!(size_of::<Entry>() <= 24);
 
 /// Direct-mapped decode memo (see the module docs).
 #[derive(Clone)]
-pub struct DecodeCache<P: MainlineProfile> {
+pub struct DecodeCache<P: V7mProfile> {
     /// Direct-mapped slots used by the shared fused entry.
     pub(crate) entries: Box<[Entry; ENTRIES]>,
     profile: PhantomData<P>,
 }
 
-impl<P: MainlineProfile> Default for DecodeCache<P> {
+impl<P: V7mProfile> Default for DecodeCache<P> {
     fn default() -> Self {
         Self::new()
     }
 }
 
-impl<P: MainlineProfile> std::fmt::Debug for DecodeCache<P> {
+impl<P: V7mProfile> std::fmt::Debug for DecodeCache<P> {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("DecodeCache")
             .field("entries", &self.entries.len())
@@ -724,7 +721,7 @@ impl<P: MainlineProfile> std::fmt::Debug for DecodeCache<P> {
     }
 }
 
-impl<P: MainlineProfile> DecodeCache<P> {
+impl<P: V7mProfile> DecodeCache<P> {
     /// Whether the live encoding already occupies this PC's decode slot.
     /// Poll-lap proofs use this to avoid changing the real cache on a miss.
     pub fn contains_fetched(&self, pc: u32, hw1: u16, hw2: Option<u16>) -> bool {
@@ -877,12 +874,12 @@ pub(crate) trait Decoder {
 }
 
 /// Decode every instruction from scratch.
-pub(crate) struct NoCache<P: MainlineProfile> {
+pub(crate) struct NoCache<P: V7mProfile> {
     entry: Option<Entry>,
     profile: PhantomData<P>,
 }
 
-impl<P: MainlineProfile> NoCache<P> {
+impl<P: V7mProfile> NoCache<P> {
     pub(crate) fn new() -> Self {
         Self {
             entry: None,
@@ -891,7 +888,7 @@ impl<P: MainlineProfile> NoCache<P> {
     }
 }
 
-impl<P: MainlineProfile> Decoder for NoCache<P> {
+impl<P: V7mProfile> Decoder for NoCache<P> {
     type Slot = ();
 
     #[inline(always)]
@@ -921,7 +918,7 @@ impl<P: MainlineProfile> Decoder for NoCache<P> {
     }
 }
 
-impl<P: MainlineProfile> Decoder for DecodeCache<P> {
+impl<P: V7mProfile> Decoder for DecodeCache<P> {
     type Slot = (usize, u32);
 
     #[inline(always)]
@@ -945,14 +942,14 @@ impl<P: MainlineProfile> Decoder for DecodeCache<P> {
 mod tests {
     use super::*;
 
-    use crate::mainline::fused;
-    use crate::mainline::test_profile::TestProfile;
+    use crate::v7m::fused;
+    use crate::v7m::test_profile::TestProfile;
     type DecodeCache = super::DecodeCache<TestProfile>;
     use proptest::prelude::*;
 
     #[test]
     fn double_precision_uses_generic_fp_path() {
-        let insn = decode_for::<crate::mainline::CortexM7>(0xee31, Some(0x0b02)).unwrap();
+        let insn = decode_for::<crate::v7m::CortexM7>(0xee31, Some(0x0b02)).unwrap();
         assert_eq!(insn.kind(), decode::InsnKind::Fp64);
         assert_eq!(insn.width(), 4);
         let flags = InsnFlags::of(&insn);

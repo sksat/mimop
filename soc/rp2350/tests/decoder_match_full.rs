@@ -14,11 +14,11 @@ use mimop_core::isa_spec::matcher::{
     CoverageGapReason, GapClass, MatchEntry, classify_gap_word, match_word, matches_any_prepared,
     prepare_matcher, validate_match_set, verify_match_entry_annotations,
 };
-use mimop_cortex_m::mainline::CortexM3;
+use mimop_cortex_m::v7m::CortexM3;
 use mimop_rp2350::cpu::decode::{DecodedInsn, InsnKind, decode, is_32bit_prefix};
 use mimop_rp2350::cpu::dsp::DspInsn;
-use mimop_rp2350::cpu::mainline::decode_cache::decode_for;
 use mimop_rp2350::cpu::state::CpuState;
+use mimop_rp2350::cpu::v7m::decode_cache::decode_for;
 use mimop_rp2350::cpu::{CortexM4F, Rp2350M33};
 use mimop_rp2350::isa_spec::*;
 

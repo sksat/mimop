@@ -8,15 +8,15 @@ use super::decode_cache::{DecodeCache, Decoder, Entry, InsnFlags, NoCache};
 use super::exc_return;
 use super::fetch_policy::{DirectFetch, FetchPolicy};
 use super::fp_regs::{FPCAR_MASK, FPDSCR_MASK, fpccr};
-use super::profile::MainlineProfile;
 use super::profile::SecurityState;
+use super::profile::V7mProfile;
 #[cfg(test)]
 use super::softfp;
 use super::state::{Apsr, CpuState, ExclusiveTag, ExecMode, Registers};
 use super::{FpExtension, MainlineArch};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub enum CpuError<P: MainlineProfile> {
+pub enum CpuError<P: V7mProfile> {
     /// VLSTM encountered a pending lazy save. Exception 7 is unavailable.
     SecureFaultLSERR,
     NonSecureExecution {
@@ -114,7 +114,7 @@ pub enum LazyFpFault {
     Bus(BusError),
 }
 
-impl<P: MainlineProfile> From<BusError> for CpuError<P> {
+impl<P: V7mProfile> From<BusError> for CpuError<P> {
     fn from(e: BusError) -> Self {
         CpuError::BusError(e)
     }
@@ -138,7 +138,7 @@ pub fn is_execute_never(address: u32) -> bool {
 /// that decision itself in `fetch16`, since an MPU region may differ
 /// from the default map.
 #[inline]
-pub(crate) fn fetch<Ctx, B: BusAccessor<Ctx>, P: MainlineProfile>(
+pub(crate) fn fetch<Ctx, B: BusAccessor<Ctx>, P: V7mProfile>(
     bus: &mut B,
     ctx: &Ctx,
     address: u32,
@@ -360,7 +360,7 @@ impl LoweredMultiple {
     }
 
     #[inline(always)]
-    pub(super) fn execute<Ctx, B: BusAccessor<Ctx>, P: MainlineProfile>(
+    pub(super) fn execute<Ctx, B: BusAccessor<Ctx>, P: V7mProfile>(
         self,
         state: &mut CpuState<P>,
         bus: &mut B,
@@ -427,7 +427,7 @@ impl LoweredMultiple {
         .map(|_| ())
     }
 
-    fn commit_load<P: MainlineProfile>(self, state: &mut CpuState<P>, values: &[u32]) {
+    fn commit_load<P: V7mProfile>(self, state: &mut CpuState<P>, values: &[u32]) {
         let mut list = self.list;
         for &value in values {
             state.write_reg(list.trailing_zeros() as u8, value);
@@ -436,7 +436,7 @@ impl LoweredMultiple {
     }
 
     #[inline(always)]
-    fn try_transfer<Ctx, B: BusAccessor<Ctx>, P: MainlineProfile>(
+    fn try_transfer<Ctx, B: BusAccessor<Ctx>, P: V7mProfile>(
         self,
         state: &mut CpuState<P>,
         bus: &mut B,
@@ -479,7 +479,7 @@ impl LoweredMultiple {
 // the decoded struct across the call changed the inlined per-tick loops
 // (stm32l476 call_loop +2.7% Callgrind Ir).
 #[inline(never)]
-fn transfer_registers<Ctx, B: BusAccessor<Ctx>, P: MainlineProfile>(
+fn transfer_registers<Ctx, B: BusAccessor<Ctx>, P: V7mProfile>(
     state: &mut CpuState<P>,
     bus: &mut B,
     ctx: &Ctx,
@@ -489,7 +489,7 @@ fn transfer_registers<Ctx, B: BusAccessor<Ctx>, P: MainlineProfile>(
 }
 
 #[inline(never)]
-pub(super) fn transfer_decoded_registers<Ctx, B: BusAccessor<Ctx>, P: MainlineProfile>(
+pub(super) fn transfer_decoded_registers<Ctx, B: BusAccessor<Ctx>, P: V7mProfile>(
     state: &mut CpuState<P>,
     bus: &mut B,
     ctx: &Ctx,
@@ -499,7 +499,7 @@ pub(super) fn transfer_decoded_registers<Ctx, B: BusAccessor<Ctx>, P: MainlinePr
 }
 
 #[inline(always)]
-fn transfer_registers_body<Ctx, B: BusAccessor<Ctx>, P: MainlineProfile>(
+fn transfer_registers_body<Ctx, B: BusAccessor<Ctx>, P: V7mProfile>(
     state: &mut CpuState<P>,
     bus: &mut B,
     ctx: &Ctx,
@@ -606,8 +606,8 @@ fn check_unaligned<Ctx, B: BusAccessor<Ctx>>(
 /// `value < limit` is a STKOF violation, unless CCR.STKOFHFNMIGN is set
 /// and the execution priority is negative (HardFault / NMI handler, or
 /// FAULTMASK set). MSR MSP / PSP and exception return are not checked
-/// (ARMv8-M); exception stacking checks its frame in `mainline::exception`.
-pub(super) fn check_sp_limit<Ctx, B: BusAccessor<Ctx>, P: MainlineProfile>(
+/// (ARMv8-M); exception stacking checks its frame in `v7m::exception`.
+pub(super) fn check_sp_limit<Ctx, B: BusAccessor<Ctx>, P: V7mProfile>(
     state: &CpuState<P>,
     bus: &mut B,
     ctx: &Ctx,
@@ -630,7 +630,7 @@ pub(super) fn check_sp_limit<Ctx, B: BusAccessor<Ctx>, P: MainlineProfile>(
 /// `rn`: only an SP (`rn == 13`) writeback is limit-checked. Store
 /// instructions call this *before* their memory accesses so a violating
 /// push stores nothing.
-fn check_sp_writeback<Ctx, B: BusAccessor<Ctx>, P: MainlineProfile>(
+fn check_sp_writeback<Ctx, B: BusAccessor<Ctx>, P: V7mProfile>(
     state: &CpuState<P>,
     bus: &mut B,
     ctx: &Ctx,
@@ -651,7 +651,7 @@ fn check_sp_writeback<Ctx, B: BusAccessor<Ctx>, P: MainlineProfile>(
 /// `0b01` is privileged-only (Handler mode or `CONTROL.nPRIV == 0`),
 /// anything else denies. A bus without the SCS (bare `MockBus`) reads as
 /// "FPU disabled".
-pub(crate) fn fpu_enabled<Ctx, B: BusAccessor<Ctx>, P: MainlineProfile>(
+pub(crate) fn fpu_enabled<Ctx, B: BusAccessor<Ctx>, P: V7mProfile>(
     state: &CpuState<P>,
     bus: &mut B,
     ctx: &Ctx,
@@ -667,7 +667,7 @@ pub(crate) fn fpu_enabled<Ctx, B: BusAccessor<Ctx>, P: MainlineProfile>(
 pub(crate) const CONTROL_FPCA: u8 = 0x04;
 pub(crate) const CONTROL_SFPA: u8 = 8;
 
-pub(crate) const fn fp_context_mask<P: MainlineProfile>() -> u8 {
+pub(crate) const fn fp_context_mask<P: V7mProfile>() -> u8 {
     CONTROL_FPCA | if P::SECURE { CONTROL_SFPA } else { 0 }
 }
 /// FPCCR / FPCAR / FPDSCR (SCB), read over the bus like CPACR and CCR.
@@ -697,7 +697,7 @@ const FPDSCR_ADDR: u32 = 0xE000_EF3C;
 /// `ExecuteFPCheck` precedes the memory access and FPCA stays set. A
 /// completed lazy save is *not* undone (memory and FPCCR.LSPACT live
 /// outside the register file), which matches silicon.
-pub(crate) fn execute_fp_check<Ctx, B: BusAccessor<Ctx>, P: MainlineProfile>(
+pub(crate) fn execute_fp_check<Ctx, B: BusAccessor<Ctx>, P: V7mProfile>(
     state: &mut CpuState<P>,
     bus: &mut B,
     ctx: &Ctx,
@@ -730,7 +730,7 @@ pub(crate) fn execute_fp_check<Ctx, B: BusAccessor<Ctx>, P: MainlineProfile>(
 /// values with TS clear and are zeroed with TS set. The recorded privilege and
 /// priority (FPCCR.USER / HFRDY) also select the MPU check of the stores
 /// ([`BusAccessor::set_access_mode`]; a denial is MemManage MLSPERR).
-fn preserve_fp_state<Ctx, B: BusAccessor<Ctx>, P: MainlineProfile>(
+fn preserve_fp_state<Ctx, B: BusAccessor<Ctx>, P: V7mProfile>(
     state: &mut CpuState<P>,
     bus: &mut B,
     ctx: &Ctx,
@@ -766,7 +766,7 @@ fn preserve_fp_state<Ctx, B: BusAccessor<Ctx>, P: MainlineProfile>(
 
 /// The stores of [`preserve_fp_state`]: S0-S15 and FPSCR at `fpcar`,
 /// preflighted so a failure stores nothing.
-fn store_fp_area<Ctx, B: BusAccessor<Ctx>, P: MainlineProfile>(
+fn store_fp_area<Ctx, B: BusAccessor<Ctx>, P: V7mProfile>(
     state: &CpuState<P>,
     bus: &mut B,
     ctx: &Ctx,
@@ -790,7 +790,7 @@ fn store_fp_area<Ctx, B: BusAccessor<Ctx>, P: MainlineProfile>(
 }
 
 /// VLSTM and VLLDM operate on an existing Secure context. Neither invokes ExecuteFPCheck.
-fn secure_fp_transfer<Ctx, B: BusAccessor<Ctx>, P: MainlineProfile>(
+fn secure_fp_transfer<Ctx, B: BusAccessor<Ctx>, P: V7mProfile>(
     state: &mut CpuState<P>,
     bus: &mut B,
     ctx: &Ctx,
@@ -906,7 +906,7 @@ fn is_common_vfp_insn(insn: &DecodedInsn) -> bool {
     matches!(insn, vfp_register_kinds!() | vfp_memory_kinds!())
 }
 
-/// The FPv5-SP-D16 completeness instructions executed by `mainline::fp`.
+/// The FPv5-SP-D16 completeness instructions executed by `v7m::fp`.
 fn is_fp_ext_insn(insn: &DecodedInsn) -> bool {
     matches!(
         insn,
@@ -939,7 +939,7 @@ pub(super) fn add_with_carry(x: u32, y: u32, carry_in: bool) -> (u32, bool, bool
 /// non-flag-setting `ADD<c> r0, #1` inside one. Only the 16-bit executors
 /// use this helper; 32-bit forms carry an explicit S bit.
 #[inline(always)]
-fn add_flags_writeback<P: MainlineProfile>(
+fn add_flags_writeback<P: V7mProfile>(
     state: &mut CpuState<P>,
     rd: u8,
     x: u32,
@@ -956,7 +956,7 @@ fn add_flags_writeback<P: MainlineProfile>(
 }
 
 /// Update NZCV flags from a compare operation (no writeback).
-fn compare_flags<P: MainlineProfile>(state: &mut CpuState<P>, x: u32, y: u32, carry_in: bool) {
+fn compare_flags<P: V7mProfile>(state: &mut CpuState<P>, x: u32, y: u32, carry_in: bool) {
     let (result, carry, overflow) = add_with_carry(x, y, carry_in);
     state.apsr.update_nz(result);
     state.apsr.c = carry;
@@ -965,7 +965,7 @@ fn compare_flags<P: MainlineProfile>(state: &mut CpuState<P>, x: u32, y: u32, ca
 
 /// Read a register; for R15 returns the architectural PC value (pc + 4).
 #[inline(always)]
-fn read_reg_or_pc<P: MainlineProfile>(state: &CpuState<P>, reg: u8) -> u32 {
+fn read_reg_or_pc<P: V7mProfile>(state: &CpuState<P>, reg: u8) -> u32 {
     if reg == 15 {
         state.architectural_pc()
     } else {
@@ -975,7 +975,7 @@ fn read_reg_or_pc<P: MainlineProfile>(state: &CpuState<P>, reg: u8) -> u32 {
 
 /// Evaluate an ARM condition code (4 bits) against the APSR flags.
 #[inline(always)]
-pub(crate) fn eval_condition<P: MainlineProfile>(cond: u8, apsr: &Apsr<P>) -> bool {
+pub(crate) fn eval_condition<P: V7mProfile>(cond: u8, apsr: &Apsr<P>) -> bool {
     match cond {
         0b0000 => apsr.z,                        // EQ
         0b0001 => !apsr.z,                       // NE
@@ -1002,7 +1002,7 @@ pub(crate) fn eval_condition<P: MainlineProfile>(cond: u8, apsr: &Apsr<P>) -> bo
 /// plus the ARMv8-M Mainline boost registers: BASEPRI (sysm=17/18) and
 /// FAULTMASK (sysm=19). BASEPRI / BASEPRI_MAX read back the *raw* 8-bit
 /// value; the SoC's implemented priority width determines RES0 bits.
-fn read_special_reg<P: MainlineProfile>(state: &CpuState<P>, sysm: u8) -> u32 {
+fn read_special_reg<P: V7mProfile>(state: &CpuState<P>, sysm: u8) -> u32 {
     // DDI0403E B5.2.2 / ARMv8-M MRS: stack pointers, stack limits and the
     // mask registers read as zero from unprivileged Thread mode.
     if matches!(sysm & 0x7f, 8..=19) && !super::coproc_access::is_privileged(state) {
@@ -1069,7 +1069,7 @@ fn read_special_reg<P: MainlineProfile>(state: &CpuState<P>, sysm: u8) -> u32 {
 /// value is non-zero and numerically lower than the current value, or the
 /// current value is zero). The SoC's implemented priority width determines
 /// the RES0 bits of BASEPRI.
-fn write_special_reg<P: MainlineProfile>(state: &mut CpuState<P>, sysm: u8, mask: u8, value: u32) {
+fn write_special_reg<P: V7mProfile>(state: &mut CpuState<P>, sysm: u8, mask: u8, value: u32) {
     if sysm > 3 && !(sysm == 20 && P::SECURE) && !super::coproc_access::is_privileged(state) {
         return;
     }
@@ -1150,7 +1150,7 @@ fn write_special_reg<P: MainlineProfile>(state: &mut CpuState<P>, sysm: u8, mask
 /// update NZ (C and V untouched) — only outside an IT block
 /// (`setflags = !InITBlock()`, see [`add_flags_writeback`]).
 #[inline(always)]
-fn logic_writeback<P: MainlineProfile>(state: &mut CpuState<P>, rd: u8, result: u32) {
+fn logic_writeback<P: V7mProfile>(state: &mut CpuState<P>, rd: u8, result: u32) {
     state.write_reg(rd, result);
     if !in_it_block(state) {
         state.apsr.update_nz(result);
@@ -1161,7 +1161,7 @@ fn logic_writeback<P: MainlineProfile>(state: &mut CpuState<P>, rd: u8, result: 
 /// update NZ plus C = the shifter carry-out — only outside an IT block
 /// (`setflags = !InITBlock()`).
 #[inline(always)]
-fn shift_writeback<P: MainlineProfile>(state: &mut CpuState<P>, rd: u8, result: u32, carry: bool) {
+fn shift_writeback<P: V7mProfile>(state: &mut CpuState<P>, rd: u8, result: u32, carry: bool) {
     state.write_reg(rd, result);
     if !in_it_block(state) {
         state.apsr.update_nz(result);
@@ -1267,7 +1267,7 @@ pub(super) fn apply_imm_shift_c(shift: ImmShift, value: u32, carry_in: bool) -> 
 /// In Thread mode an EXC_RETURN-shaped value is *not* an exception return
 /// (ARMv8-M B3.3): it is an ordinary branch to `0xFxxxxxxx`, which then
 /// fails on instruction fetch.
-pub(super) fn bx_write_pc<P: MainlineProfile>(
+pub(super) fn bx_write_pc<P: V7mProfile>(
     state: &mut CpuState<P>,
     value: u32,
 ) -> Result<(), CpuError<P>> {
@@ -1278,7 +1278,7 @@ pub(super) fn bx_write_pc<P: MainlineProfile>(
 
 /// BLX cannot return from an exception. Validate before committing LR.
 #[inline]
-pub(super) fn blx_write_pc<P: MainlineProfile>(
+pub(super) fn blx_write_pc<P: V7mProfile>(
     state: &mut CpuState<P>,
     value: u32,
     link: u32,
@@ -1300,7 +1300,7 @@ pub(super) fn blx_write_pc<P: MainlineProfile>(
 /// Architectural BXWritePC clears T and faults on the next instruction.
 /// Adopting that timing requires restoring the per-instruction T check in
 /// the fused loops as well as retaining the entry check.
-pub(super) fn check_interworking_target<P: MainlineProfile>(
+pub(super) fn check_interworking_target<P: V7mProfile>(
     state: &CpuState<P>,
     value: u32,
 ) -> Result<(), CpuError<P>> {
@@ -1308,7 +1308,7 @@ pub(super) fn check_interworking_target<P: MainlineProfile>(
 }
 
 #[inline]
-fn interworking_pc<P: MainlineProfile>(
+fn interworking_pc<P: V7mProfile>(
     state: &CpuState<P>,
     value: u32,
     allow_exc_return: bool,
@@ -1327,7 +1327,7 @@ fn interworking_pc<P: MainlineProfile>(
 
 #[cold]
 #[inline(never)]
-fn classify_high_interworking_target<P: MainlineProfile>(
+fn classify_high_interworking_target<P: V7mProfile>(
     state: &CpuState<P>,
     value: u32,
     allow_exc_return: bool,
@@ -1349,12 +1349,12 @@ fn classify_high_interworking_target<P: MainlineProfile>(
 /// (ARMv8-M CPS / MSR pseudocode): setting FAULTMASK is ignored while the
 /// HardFault (3) or NMI (2) handler runs. When FAULTMASK is already set the
 /// write is a no-op either way, so only the active exception matters.
-fn faultmask_settable<P: MainlineProfile>(state: &CpuState<P>) -> bool {
+fn faultmask_settable<P: V7mProfile>(state: &CpuState<P>) -> bool {
     !(state.mode() == ExecMode::Handler && matches!(state.exception_number, 2 | 3))
 }
 
 /// Shared semantics of the 16- and 32-bit hint instructions.
-pub(super) fn eval_hint<P: MainlineProfile>(state: &mut CpuState<P>, op: HintOp) {
+pub(super) fn eval_hint<P: V7mProfile>(state: &mut CpuState<P>, op: HintOp) {
     match op {
         HintOp::Nop | HintOp::Yield => {}
         // Sleep / wake are handled at system level.
@@ -1401,7 +1401,7 @@ pub(super) fn ror_c(value: u32, shift: u32, carry_in: bool) -> (u32, bool) {
 /// If the low 3 bits of ITSTATE are all zero, the block is finished — clear
 /// ITSTATE to 0. Otherwise shift `ITSTATE[4:0]` left by 1 (bit 0 becomes 0).
 #[inline(always)]
-pub(crate) fn it_advance<P: MainlineProfile>(state: &mut CpuState<P>) {
+pub(crate) fn it_advance<P: V7mProfile>(state: &mut CpuState<P>) {
     state.it_state = next_it_state(state.it_state);
 }
 
@@ -1415,13 +1415,13 @@ pub(super) fn next_it_state(it: u8) -> u8 {
 
 /// True if ITSTATE indicates the current instruction is inside an IT block.
 #[inline(always)]
-pub(crate) fn in_it_block<P: MainlineProfile>(state: &CpuState<P>) -> bool {
+pub(crate) fn in_it_block<P: V7mProfile>(state: &CpuState<P>) -> bool {
     state.it_state & 0x0F != 0
 }
 
 /// Execute one instruction. Fetches from bus at current PC, decodes, executes,
 /// and advances PC. Handles IT-block conditional execution and ITAdvance.
-pub fn execute_one<Ctx, B: BusAccessor<Ctx>, P: MainlineProfile>(
+pub fn execute_one<Ctx, B: BusAccessor<Ctx>, P: V7mProfile>(
     state: &mut CpuState<P>,
     bus: &mut B,
     ctx: &Ctx,
@@ -1432,7 +1432,7 @@ pub fn execute_one<Ctx, B: BusAccessor<Ctx>, P: MainlineProfile>(
 /// [`execute_one`] with the coprocessor side-band context attached (the
 /// coprocessor ports are system-owned state). The system layer supplies the
 /// ports; bare CPU harnesses use [`execute_one`] with default ports.
-pub fn execute_one_with_coproc<Ctx, B: BusAccessor<Ctx>, P: MainlineProfile>(
+pub fn execute_one_with_coproc<Ctx, B: BusAccessor<Ctx>, P: V7mProfile>(
     state: &mut CpuState<P>,
     bus: &mut B,
     ctx: &Ctx,
@@ -1454,7 +1454,7 @@ pub fn execute_one_with_coproc<Ctx, B: BusAccessor<Ctx>, P: MainlineProfile>(
 /// encoding). The fetch, and with it every fetch-permission check and
 /// fetch fault, is performed exactly as in the uncached executor; only
 /// the pure decode step is memoised, so the two are equivalent.
-pub fn execute_one_cached<Ctx, B: BusAccessor<Ctx>, P: MainlineProfile>(
+pub fn execute_one_cached<Ctx, B: BusAccessor<Ctx>, P: V7mProfile>(
     state: &mut CpuState<P>,
     bus: &mut B,
     ctx: &Ctx,
@@ -1467,18 +1467,18 @@ pub fn execute_one_cached<Ctx, B: BusAccessor<Ctx>, P: MainlineProfile>(
 /// Per-core facts and the fault slot for the fused executor. The fetch window
 /// stays separate so this small state does not extend its live range.
 #[doc(hidden)]
-pub struct FusedState<P: MainlineProfile> {
+pub struct FusedState<P: V7mProfile> {
     pub(crate) fp_ready: bool,
     error: Option<CpuError<P>>,
 }
 
-impl<P: MainlineProfile> Default for FusedState<P> {
+impl<P: V7mProfile> Default for FusedState<P> {
     fn default() -> Self {
         Self::new()
     }
 }
 
-impl<P: MainlineProfile> FusedState<P> {
+impl<P: V7mProfile> FusedState<P> {
     pub fn new() -> Self {
         Self {
             fp_ready: false,
@@ -1557,7 +1557,7 @@ impl FusedOutcome {
 // Match the concrete snapshot's copy and comparison code (see the v6m extraction and DESIGN.md §10.13).
 #[derive(Copy, Eq)]
 #[repr(C)]
-pub(crate) struct IntRegisters<P: MainlineProfile> {
+pub(crate) struct IntRegisters<P: V7mProfile> {
     r: [u32; 16],
     inactive_sp: u32,
     apsr: Apsr<P>,
@@ -1573,13 +1573,13 @@ pub(crate) struct IntRegisters<P: MainlineProfile> {
     psplim: u32,
 }
 
-impl<P: MainlineProfile> Clone for IntRegisters<P> {
+impl<P: V7mProfile> Clone for IntRegisters<P> {
     fn clone(&self) -> Self {
         *self
     }
 }
 
-impl<P: MainlineProfile> PartialEq for IntRegisters<P> {
+impl<P: V7mProfile> PartialEq for IntRegisters<P> {
     fn eq(&self, other: &Self) -> bool {
         self.r == other.r
             && self.inactive_sp == other.inactive_sp
@@ -1600,7 +1600,7 @@ impl<P: MainlineProfile> PartialEq for IntRegisters<P> {
 // The prefix cast in `IntRegisters::save` / `restore` relies on every
 // field sitting at the same offset in both types and on the prefix ending
 // where the FP state begins.
-impl<P: MainlineProfile> IntRegisters<P> {
+impl<P: V7mProfile> IntRegisters<P> {
     #[inline(always)]
     pub fn sp_main(&self) -> u32 {
         if self.mode == ExecMode::Handler || self.control & 2 == 0 {
@@ -1675,7 +1675,7 @@ impl<P: MainlineProfile> IntRegisters<P> {
 /// until it is classified (snapshot prefix or FP state), and a prefix
 /// field whose type differs from its `IntRegisters<P>` twin fails too.
 #[allow(dead_code)]
-fn registers_fields_are_classified<P: MainlineProfile>(reg: Registers<P>) {
+fn registers_fields_are_classified<P: V7mProfile>(reg: Registers<P>) {
     let Registers {
         r,
         inactive_sp,
@@ -1711,7 +1711,7 @@ fn registers_fields_are_classified<P: MainlineProfile>(reg: Registers<P>) {
     };
 }
 
-impl<P: MainlineProfile> IntRegisters<P> {
+impl<P: V7mProfile> IntRegisters<P> {
     #[inline(always)]
     #[allow(clippy::let_unit_value)]
     pub(crate) fn save(reg: &Registers<P>) -> Self {
@@ -1734,7 +1734,7 @@ impl<P: MainlineProfile> IntRegisters<P> {
 /// retirement out of the successful instruction's code footprint.
 #[cold]
 #[inline(never)]
-fn finish_failed_instruction<P: MainlineProfile>(
+fn finish_failed_instruction<P: V7mProfile>(
     state: &mut CpuState<P>,
     width: u8,
     was_in_it: bool,
@@ -1765,7 +1765,7 @@ fn finish_failed_instruction<P: MainlineProfile>(
 
 /// Reference executor: fetch live halfwords and preserve its Result path.
 #[inline(always)]
-fn execute_one_decoded_by<Ctx, B: BusAccessor<Ctx>, D: Decoder, P: MainlineProfile>(
+fn execute_one_decoded_by<Ctx, B: BusAccessor<Ctx>, D: Decoder, P: V7mProfile>(
     state: &mut CpuState<P>,
     bus: &mut B,
     ctx: &Ctx,
@@ -1810,7 +1810,7 @@ fn execute_one_decoded_by<Ctx, B: BusAccessor<Ctx>, D: Decoder, P: MainlineProfi
 }
 
 #[inline(always)]
-pub(crate) fn execute_resolved<Ctx, B: BusAccessor<Ctx>, P: MainlineProfile>(
+pub(crate) fn execute_resolved<Ctx, B: BusAccessor<Ctx>, P: V7mProfile>(
     state: &mut CpuState<P>,
     bus: &mut B,
     ctx: &Ctx,
@@ -2014,7 +2014,7 @@ pub(crate) fn execute_resolved<Ctx, B: BusAccessor<Ctx>, P: MainlineProfile>(
 /// Returns `true` if PC should advance by instruction width (fallthrough),
 /// `false` if the instruction set PC directly (branch).
 #[inline(never)]
-pub(crate) fn execute_insn<Ctx, B: BusAccessor<Ctx>, P: MainlineProfile>(
+pub(crate) fn execute_insn<Ctx, B: BusAccessor<Ctx>, P: V7mProfile>(
     state: &mut CpuState<P>,
     bus: &mut B,
     ctx: &Ctx,
@@ -2026,7 +2026,7 @@ pub(crate) fn execute_insn<Ctx, B: BusAccessor<Ctx>, P: MainlineProfile>(
 
 // Only the common instruction bodies are inlined into the fused loop.
 #[inline(always)]
-pub(crate) fn execute_hot_body<const FUSED: bool, Ctx, B: BusAccessor<Ctx>, P: MainlineProfile>(
+pub(crate) fn execute_hot_body<const FUSED: bool, Ctx, B: BusAccessor<Ctx>, P: V7mProfile>(
     state: &mut CpuState<P>,
     bus: &mut B,
     ctx: &Ctx,
@@ -2637,7 +2637,7 @@ pub(crate) fn execute_hot_body<const FUSED: bool, Ctx, B: BusAccessor<Ctx>, P: M
 /// Keep multiword dispatch outside the fused loop to preserve its register
 /// allocation (DESIGN.md §10.13). The reference path can inline it directly.
 #[inline(never)]
-fn execute_warm_body<Ctx, B: BusAccessor<Ctx>, P: MainlineProfile>(
+fn execute_warm_body<Ctx, B: BusAccessor<Ctx>, P: V7mProfile>(
     state: &mut CpuState<P>,
     bus: &mut B,
     ctx: &Ctx,
@@ -2648,7 +2648,7 @@ fn execute_warm_body<Ctx, B: BusAccessor<Ctx>, P: MainlineProfile>(
 }
 
 #[inline(always)]
-fn dispatch_non_hot<Ctx, B: BusAccessor<Ctx>, P: MainlineProfile>(
+fn dispatch_non_hot<Ctx, B: BusAccessor<Ctx>, P: V7mProfile>(
     state: &mut CpuState<P>,
     bus: &mut B,
     ctx: &Ctx,
@@ -2670,7 +2670,7 @@ fn dispatch_non_hot<Ctx, B: BusAccessor<Ctx>, P: MainlineProfile>(
 }
 
 #[inline(never)]
-fn execute_cold_body<Ctx, B: BusAccessor<Ctx>, P: MainlineProfile>(
+fn execute_cold_body<Ctx, B: BusAccessor<Ctx>, P: V7mProfile>(
     state: &mut CpuState<P>,
     bus: &mut B,
     ctx: &Ctx,
@@ -3010,7 +3010,7 @@ fn execute_cold_body<Ctx, B: BusAccessor<Ctx>, P: MainlineProfile>(
 /// The FP gate has passed. Keep the common VFP kinds out of the cold
 /// body's frame without growing the inlined fused loop (DESIGN.md §10.13).
 #[inline(never)]
-pub(crate) fn execute_vfp_body<Ctx, B: BusAccessor<Ctx>, P: MainlineProfile>(
+pub(crate) fn execute_vfp_body<Ctx, B: BusAccessor<Ctx>, P: V7mProfile>(
     state: &mut CpuState<P>,
     bus: &mut B,
     ctx: &Ctx,
@@ -3028,7 +3028,7 @@ pub(crate) fn execute_vfp_body<Ctx, B: BusAccessor<Ctx>, P: MainlineProfile>(
 /// pre/post-index writeback.
 #[allow(clippy::too_many_arguments)]
 #[inline(always)]
-pub(super) fn execute_load_store_imm<Ctx, B: BusAccessor<Ctx>, P: MainlineProfile>(
+pub(super) fn execute_load_store_imm<Ctx, B: BusAccessor<Ctx>, P: V7mProfile>(
     state: &mut CpuState<P>,
     bus: &mut B,
     ctx: &Ctx,
@@ -3169,7 +3169,7 @@ fn write32_unaligned<Ctx, B: BusAccessor<Ctx>>(
 
 /// Perform the actual memory access for a Thumb-2 32-bit load/store single.
 #[inline(always)]
-pub(super) fn execute_load_store_at<Ctx, B: BusAccessor<Ctx>, P: MainlineProfile>(
+pub(super) fn execute_load_store_at<Ctx, B: BusAccessor<Ctx>, P: V7mProfile>(
     state: &mut CpuState<P>,
     bus: &mut B,
     ctx: &Ctx,
@@ -3222,7 +3222,7 @@ pub(super) fn execute_load_store_at<Ctx, B: BusAccessor<Ctx>, P: MainlineProfile
 /// Logical ops (AND/BIC/ORR/ORN/EOR/MOV/MVN/TST/TEQ) use the shifter's
 /// carry-out when S=1. Arithmetic ops (ADD/ADC/SBC/SUB/RSB/CMP/CMN)
 /// compute their own carry and overflow via AddWithCarry.
-fn execute_data_proc<P: MainlineProfile>(
+fn execute_data_proc<P: V7mProfile>(
     state: &mut CpuState<P>,
     op: DataProcOp,
     rd: u8,
@@ -3361,7 +3361,7 @@ fn execute_data_proc<P: MainlineProfile>(
 /// emulated instruction with the arms inline).
 #[cold]
 #[inline(never)]
-fn execute_security<P: MainlineProfile>(
+fn execute_security<P: V7mProfile>(
     state: &mut CpuState<P>,
     insn: &DecodedInsn,
 ) -> Result<bool, CpuError<P>> {
@@ -3400,7 +3400,7 @@ fn execute_security<P: MainlineProfile>(
 
 #[cfg(test)]
 mod tests {
-    use crate::mainline::test_profile::TestProfile;
+    use crate::v7m::test_profile::TestProfile;
     type DecodeCache = super::DecodeCache<TestProfile>;
 
     #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -3415,11 +3415,11 @@ mod tests {
         }
     }
 
-    impl super::MainlineProfile for InterworkingProfile {
+    impl super::V7mProfile for InterworkingProfile {
         const ARCH: super::MainlineArch = super::MainlineArch::V8MMainline;
-        const FPU: crate::mainline::FpExtension = crate::mainline::FpExtension::FPv5Sp;
+        const FPU: crate::v7m::FpExtension = crate::v7m::FpExtension::FPv5Sp;
         type CoprocState = InterworkingSecurity;
-        type CoprocFaultKind = crate::mainline::cortex_m33::CortexM33CoprocFault;
+        type CoprocFaultKind = crate::v7m::cortex_m33::CortexM33CoprocFault;
         type Ports<'a> = ();
 
         fn coproc_execute<Ctx, B: BusAccessor<Ctx>>(
@@ -3562,7 +3562,7 @@ mod tests {
         }
     }
 
-    use crate::mainline::fused;
+    use crate::v7m::fused;
 
     fn execute_one_cached_classified_result<const INLINE_HOT: bool, Ctx, B: BusAccessor<Ctx>>(
         state: &mut CpuState,

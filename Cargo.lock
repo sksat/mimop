@@ -2104,7 +2104,7 @@ name = "mimop-ch32x035"
 version = "0.1.0"
 dependencies = [
  "mimop-core",
- "mimop-qingke-v4",
+ "mimop-riscv",
  "mimop-testkit",
  "object 0.38.1",
  "serde",
@@ -2199,19 +2199,6 @@ dependencies = [
  "mimop-core",
  "mimop-cortex-m",
  "roxmltree",
-]
-
-[[package]]
-name = "mimop-hazard3"
-version = "0.1.0"
-dependencies = [
- "mimop-core",
- "mimop-testkit",
- "object 0.38.1",
- "postcard",
- "proptest",
- "serde",
- "toml 1.0.6+spec-1.1.0",
 ]
 
 [[package]]
@@ -2344,14 +2331,16 @@ dependencies = [
 ]
 
 [[package]]
-name = "mimop-qingke-v4"
+name = "mimop-riscv"
 version = "0.1.0"
 dependencies = [
  "mimop-core",
- "mimop-hazard3",
  "mimop-testkit",
  "object 0.38.1",
+ "postcard",
+ "proptest",
  "serde",
+ "toml 1.0.6+spec-1.1.0",
 ]
 
 [[package]]
@@ -2422,8 +2411,8 @@ version = "0.1.0"
 dependencies = [
  "mimop-core",
  "mimop-cortex-m",
- "mimop-hazard3",
  "mimop-peripheral-ip",
+ "mimop-riscv",
  "mimop-rp-common",
  "mimop-testkit",
  "num-bigint 0.5.1",

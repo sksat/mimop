@@ -5,14 +5,14 @@
 //! misreading of the manual with the decoder.
 
 use mimop_core::bus::BusAccessor;
-use mimop_cortex_m::mainline::cortex_m33::CortexM33CoprocFault;
-use mimop_cortex_m::mainline::decode::{DecodedInsn, is_32bit_prefix};
-use mimop_cortex_m::mainline::decode_cache::decode_for;
-use mimop_cortex_m::mainline::execute::CpuError;
-use mimop_cortex_m::mainline::profile::MainlineProfile;
-use mimop_cortex_m::mainline::state::CpuState;
-use mimop_cortex_m::mainline::{CortexM3, CortexM4F, CortexM7, FpExtension, MainlineArch};
 use mimop_cortex_m::v6m;
+use mimop_cortex_m::v7m::cortex_m33::CortexM33CoprocFault;
+use mimop_cortex_m::v7m::decode::{DecodedInsn, is_32bit_prefix};
+use mimop_cortex_m::v7m::decode_cache::decode_for;
+use mimop_cortex_m::v7m::execute::CpuError;
+use mimop_cortex_m::v7m::profile::V7mProfile;
+use mimop_cortex_m::v7m::state::CpuState;
+use mimop_cortex_m::v7m::{CortexM3, CortexM4F, CortexM7, FpExtension, MainlineArch};
 use std::collections::{BTreeMap, HashMap};
 use std::process::Command;
 
@@ -128,7 +128,7 @@ fn mainline(insn: DecodedInsn, hw2: Option<u16>) -> Outcome {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 struct SecureM33;
 
-impl MainlineProfile for SecureM33 {
+impl V7mProfile for SecureM33 {
     const SECURE: bool = true;
     const ARCH: MainlineArch = MainlineArch::V8MMainline;
     const FPU: FpExtension = FpExtension::FPv5Sp;

@@ -121,8 +121,8 @@ pub enum Insn {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Decoded {
-    pub insn: Insn,
-    pub len: u8,
+    pub(crate) insn: Insn,
+    pub(crate) len: u8,
 }
 
 fn sext(value: u32, bits: u32) -> u32 {

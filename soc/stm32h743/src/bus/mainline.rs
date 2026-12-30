@@ -1,5 +1,5 @@
 use super::*;
-use mimop_cortex_m::mainline::{
+use mimop_cortex_m::v7m::{
     bus::V7mBus,
     elf::{ElfError, ElfTarget},
 };

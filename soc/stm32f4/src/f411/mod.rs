@@ -5,15 +5,15 @@ pub mod nvic;
 pub mod silicon_map;
 use crate::chip::F4Chip;
 use crate::{af, dma_map, gpio::PortId, rcc, tim::TimId, usart::UsartId};
-use mimop_cortex_m::mainline::V7mChip;
+use mimop_cortex_m::v7m::V7mChip;
 /// Selects the shared Mainline glue for this SoC.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Stm32f411;
 
 impl V7mChip for Stm32f411 {
-    type Profile = mimop_cortex_m::mainline::CortexM4F;
+    type Profile = mimop_cortex_m::v7m::CortexM4F;
     type Irqs = crate::f411::nvic::Stm32f411Irqs;
-    type Core = mimop_cortex_m::mainline::scs::CortexM4r0p1Scs;
+    type Core = mimop_cortex_m::v7m::scs::CortexM4r0p1Scs;
     // RM0383 clock tree, SysTick = AHB/8.
     const SYSTICK_REFERENCE_DIVIDER: u32 = 8;
     // Preserve the F411 model’s 12.5 MHz HCLK/8 calibration despite RM0383 §10.1.2 listing 10500.

@@ -178,7 +178,7 @@ fn exercise_rsp(mut conn: std::net::TcpStream, board: &str) {
         }
         decoded
     };
-    // CPUID at SCS offset 0xd00 in cpu/cortex-m/src/mainline/scs.rs
+    // CPUID at SCS offset 0xd00 in cpu/cortex-m/src/v7m/scs.rs
     // and cpu/cortex-m/src/v6m/scs.rs (G071).
     let (xml, cpuid) = match board {
         "nucleo-g071rb" => (ArmV6M::xml(), 0x410c_c601u32),

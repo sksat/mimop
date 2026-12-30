@@ -63,7 +63,7 @@ riscv-tests, pico-sdk and pico-examples). Fetch them once after cloning; without
 ```sh
 git submodule update --init third_party/freertos-kernel
 git submodule update --init third_party/pico-sdk third_party/pico-examples
-git submodule update --init --recursive cpu/hazard3/tests/riscv-tests
+git submodule update --init --recursive cpu/riscv/tests/riscv-tests
 ```
 
 The `icount-gate` job keeps only the Callgrind Ir comparison non-blocking.

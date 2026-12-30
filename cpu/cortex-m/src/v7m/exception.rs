@@ -62,7 +62,7 @@ pub use super::exc_return::{
     exc_return_integrity, is_exc_return,
 };
 use super::execute::{load_words_slow, store_words, try_load_words};
-use super::profile::MainlineProfile;
+use super::profile::V7mProfile;
 use super::state::{CpuState as GenericCpuState, ExecMode};
 use super::{FpExtension, MainlineArch};
 use mimop_core::bus::{BusAccessor, BusError};
@@ -114,7 +114,7 @@ pub struct StackingFailure {
 
 /// EXC_RETURN for an exception taken from the current context: Handler
 /// or Thread (+ MSP / PSP), basic or extended (CONTROL.FPCA) frame.
-pub fn exc_return_for<P: MainlineProfile>(state: &GenericCpuState<P>) -> u32 {
+pub fn exc_return_for<P: V7mProfile>(state: &GenericCpuState<P>) -> u32 {
     let fp_active = P::FPU != FpExtension::None && state.control() & CONTROL_FPCA_BIT != 0;
     match (state.mode(), state.control() & 0x02 != 0, fp_active) {
         (ExecMode::Handler, _, false) => EXC_RETURN_HANDLER_MSP,
@@ -150,7 +150,7 @@ pub fn exc_return_for<P: MainlineProfile>(state: &GenericCpuState<P>) -> u32 {
 /// (`Ok(Some(fpcar))`, also in [`StackingFailure::lazy_fp`]) for the caller
 /// to record as the outstanding lazy save. `Ok(None)`: basic or eager
 /// frame, nothing to record.
-pub fn push_exception_frame<Ctx, B: BusAccessor<Ctx>, P: MainlineProfile>(
+pub fn push_exception_frame<Ctx, B: BusAccessor<Ctx>, P: V7mProfile>(
     state: &mut GenericCpuState<P>,
     bus: &mut B,
     ctx: &Ctx,
@@ -172,7 +172,7 @@ pub fn push_exception_frame<Ctx, B: BusAccessor<Ctx>, P: MainlineProfile>(
 }
 
 /// Secure FPCCR.TS extends the caller frame with S16-S31.
-pub fn push_exception_frame_with_ts<Ctx, B: BusAccessor<Ctx>, P: MainlineProfile>(
+pub fn push_exception_frame_with_ts<Ctx, B: BusAccessor<Ctx>, P: V7mProfile>(
     state: &mut GenericCpuState<P>,
     bus: &mut B,
     ctx: &Ctx,
@@ -299,7 +299,7 @@ pub fn push_exception_frame_with_ts<Ctx, B: BusAccessor<Ctx>, P: MainlineProfile
 /// CPU-side half of exception entry (everything but the frame and SP):
 /// LR = EXC_RETURN, Handler mode on MSP, IPSR, EPSR.T from the vector,
 /// EPSR.IT = 0, CONTROL.FPCA = 0, local monitor cleared, PC = handler.
-fn commit_handler_entry<P: MainlineProfile>(
+fn commit_handler_entry<P: V7mProfile>(
     state: &mut GenericCpuState<P>,
     exception_number: u16,
     vector: u32,
@@ -341,7 +341,7 @@ fn commit_handler_entry<P: MainlineProfile>(
 /// and the handler state, writing no memory. The interrupted context's
 /// EXC_RETURN is kept, so the stacked frame is the (UNKNOWN) one that
 /// failed — returning from such a handler is not expected to work.
-pub fn enter_after_failed_stacking<P: MainlineProfile>(
+pub fn enter_after_failed_stacking<P: V7mProfile>(
     state: &mut GenericCpuState<P>,
     failure: &StackingFailure,
     exception_number: u16,
@@ -367,7 +367,7 @@ pub fn enter_after_failed_stacking<P: MainlineProfile>(
 /// same `exc_return`, so a later return retries the same unstacking.
 /// A normal priority tail chain sets `return_committed`; failed unstacking
 /// leaves it false because no return was committed.
-pub fn enter_tail_chained<P: MainlineProfile>(
+pub fn enter_tail_chained<P: V7mProfile>(
     state: &mut GenericCpuState<P>,
     exception_number: u16,
     vector: u32,
@@ -398,7 +398,7 @@ pub fn enter_tail_chained<P: MainlineProfile>(
 /// [`exc_return_integrity`] before this helper;
 /// an invalid value must leave the frame and CPU untouched. Checks involving
 /// CCR.NONBASETHRDENA, other active exceptions, and IPSR are SoC-level.
-pub fn exception_return<Ctx, B: BusAccessor<Ctx>, P: MainlineProfile>(
+pub fn exception_return<Ctx, B: BusAccessor<Ctx>, P: V7mProfile>(
     state: &mut GenericCpuState<P>,
     bus: &mut B,
     ctx: &Ctx,

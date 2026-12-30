@@ -1,5 +1,6 @@
 use mimop_core::bus::{AccessWidth, BusAccessKind, BusAccessor, BusError};
-use mimop_hazard3::{DecodeCache, Hart, Hazard3Config};
+use mimop_riscv::DecodeCache;
+use mimop_riscv::hazard3::{Hart, Hazard3Config};
 use object::{Object, ObjectSegment, ObjectSymbol};
 use std::{
     collections::{HashMap, VecDeque},

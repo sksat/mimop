@@ -17,14 +17,14 @@ use mimop_core::{
     bus::{BusAccessor, BusError},
     time::Tick,
 };
-use mimop_cortex_m::mainline::{
+use mimop_cortex_m::v7m::{
     cpu_bus::{AccessContext, CpuBus, CpuView},
     path_counters::PathCounters,
     scs::{MpuBank, Scs},
     sleep::SleepState,
     system::{self, Exit},
 };
-use mimop_cortex_m::mainline::{
+use mimop_cortex_m::v7m::{
     decode_cache::InsnFlags,
     execute::{CpuError, FusedState},
     fetch_policy::DirectFetch,
@@ -257,8 +257,7 @@ impl<C: F4Chip> Stm32f4System<C> {
                 Some(self.peek(a, n).unwrap_or(0))
             }
         });
-        let _ =
-            mimop_cortex_m::mainline::execute::execute_one(&mut self.cpu.clone(), &mut probe, &());
+        let _ = mimop_cortex_m::v7m::execute::execute_one(&mut self.cpu.clone(), &mut probe, &());
         probe.blocked
     }
 
@@ -320,7 +319,7 @@ impl<C: F4Chip> Stm32f4System<C> {
             || self.cpu.wfe_requested
             || self.cpu.sev_requested
             || (self.cpu.mode() == ExecMode::Handler
-                && mimop_cortex_m::mainline::exc_return::is_exc_return(self.cpu.pc()));
+                && mimop_cortex_m::v7m::exc_return::is_exc_return(self.cpu.pc()));
         self.tick = Tick(self.tick.0 + 1);
         self.executed += 1;
         if result.is_err() || control_exit {
@@ -716,7 +715,7 @@ impl<C: F4Chip> Stm32f4System<C> {
     fn retry_unmapped_step<const CHECK: bool>(
         &mut self,
         pc: u32,
-    ) -> Result<(), CpuError<mimop_cortex_m::mainline::CortexM4F>> {
+    ) -> Result<(), CpuError<mimop_cortex_m::v7m::CortexM4F>> {
         let context = AccessContext::current::<CHECK, _>(&self.cpu, &self.scs);
         let mut inner = CpuView::<_, CHECK, _>::new(&mut self.bus, &mut self.scs, context);
         inner.tick = Tick(self.tick.0 - 1);
@@ -744,9 +743,9 @@ impl<C: F4Chip> Stm32f4System<C> {
     #[inline(never)]
     fn retry_unmapped_error(
         &mut self,
-        error: CpuError<mimop_cortex_m::mainline::CortexM4F>,
+        error: CpuError<mimop_cortex_m::v7m::CortexM4F>,
         pc: u32,
-    ) -> Result<(), CpuError<mimop_cortex_m::mainline::CortexM4F>> {
+    ) -> Result<(), CpuError<mimop_cortex_m::v7m::CortexM4F>> {
         if matches!(&error, CpuError::BusError(BusError::Unmapped { .. }))
             && self.lenient_mmio.is_some()
         {
@@ -763,7 +762,7 @@ impl<C: F4Chip> Stm32f4System<C> {
     #[cold]
     fn handle_exit<const DEBUG: bool>(
         &mut self,
-        result: Result<(), CpuError<mimop_cortex_m::mainline::CortexM4F>>,
+        result: Result<(), CpuError<mimop_cortex_m::v7m::CortexM4F>>,
         pc: u32,
     ) {
         if DEBUG && matches!(result, Err(CpuError::Breakpoint { .. })) && self.debug_bkpt() {
@@ -775,7 +774,7 @@ impl<C: F4Chip> Stm32f4System<C> {
             return;
         }
         if self.cpu.mode() == ExecMode::Handler
-            && mimop_cortex_m::mainline::exc_return::is_exc_return(self.cpu.pc())
+            && mimop_cortex_m::v7m::exc_return::is_exc_return(self.cpu.pc())
         {
             if let Err(reason) =
                 exception::return_from(&mut self.cpu, &mut self.bus, &mut self.scs, pc)
@@ -833,11 +832,7 @@ impl<C: F4Chip> Stm32f4System<C> {
     // frame small for that common exit.
     #[cold]
     #[inline(never)]
-    fn handle_error(
-        &mut self,
-        error: CpuError<mimop_cortex_m::mainline::CortexM4F>,
-        pc: u32,
-    ) -> bool {
+    fn handle_error(&mut self, error: CpuError<mimop_cortex_m::v7m::CortexM4F>, pc: u32) -> bool {
         let Err(error) = self.retry_unmapped_error(error, pc) else {
             return false;
         };

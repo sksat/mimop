@@ -78,7 +78,7 @@ pub(crate) fn unmodelled_silicon(address: u32) -> bool {
     unmodelled_slave(address)
         || (0x0808_0000..0x0820_0000).contains(&address)
         || (0x1fff_0000..0x2000_0000).contains(&address)
-        || mimop_cortex_m::mainline::scs::unmodelled_m4_ppb(address)
+        || mimop_cortex_m::v7m::scs::unmodelled_m4_ppb(address)
         || (m::DBGMCU_BASE..m::DBGMCU_BASE + 0x400).contains(&address)
 }
 

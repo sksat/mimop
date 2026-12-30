@@ -21,13 +21,13 @@ use mimop_core::{
     bus::{BusAccessor, BusError},
     time::Tick,
 };
-use mimop_cortex_m::mainline::{
+use mimop_cortex_m::v7m::{
     decode_cache::InsnFlags,
     execute::{CpuError, FusedState},
     fetch_policy::DirectFetch,
     state::ExecMode,
 };
-use mimop_cortex_m::mainline::{
+use mimop_cortex_m::v7m::{
     path_counters::PathCounters,
     system::{self, Exit},
 };
@@ -295,8 +295,7 @@ impl Stm32f103System {
                 Some(self.peek(a, n).unwrap_or(0))
             }
         });
-        let _ =
-            mimop_cortex_m::mainline::execute::execute_one(&mut self.cpu.clone(), &mut probe, &());
+        let _ = mimop_cortex_m::v7m::execute::execute_one(&mut self.cpu.clone(), &mut probe, &());
         probe.blocked
     }
 
@@ -349,7 +348,7 @@ impl Stm32f103System {
             || self.cpu.wfe_requested
             || self.cpu.sev_requested
             || (self.cpu.mode() == ExecMode::Handler
-                && mimop_cortex_m::mainline::exc_return::is_exc_return(self.cpu.pc()));
+                && mimop_cortex_m::v7m::exc_return::is_exc_return(self.cpu.pc()));
         self.tick = Tick(self.tick.0 + 1);
         self.executed += 1;
         let exit = result.is_err() || control_exit;
@@ -623,7 +622,7 @@ impl Stm32f103System {
     fn retry_unmapped_step(
         &mut self,
         pc: u32,
-    ) -> Result<(), CpuError<mimop_cortex_m::mainline::CortexM3>> {
+    ) -> Result<(), CpuError<mimop_cortex_m::v7m::CortexM3>> {
         let privileged = self.cpu.mode() == ExecMode::Handler || self.cpu.control() & 1 == 0;
         let mut inner = CpuBus::new(&mut self.bus, &mut self.scs, privileged);
         inner.tick = Tick(self.tick.0 - 1);
@@ -651,9 +650,9 @@ impl Stm32f103System {
     #[inline(never)]
     fn retry_unmapped_error(
         &mut self,
-        error: CpuError<mimop_cortex_m::mainline::CortexM3>,
+        error: CpuError<mimop_cortex_m::v7m::CortexM3>,
         pc: u32,
-    ) -> Result<(), CpuError<mimop_cortex_m::mainline::CortexM3>> {
+    ) -> Result<(), CpuError<mimop_cortex_m::v7m::CortexM3>> {
         if matches!(&error, CpuError::BusError(BusError::Unmapped { .. }))
             && self.lenient_mmio.is_some()
         {
@@ -666,7 +665,7 @@ impl Stm32f103System {
     #[cold]
     fn handle_exit<const DEBUG: bool>(
         &mut self,
-        result: Result<(), CpuError<mimop_cortex_m::mainline::CortexM3>>,
+        result: Result<(), CpuError<mimop_cortex_m::v7m::CortexM3>>,
         pc: u32,
     ) {
         if DEBUG && matches!(result, Err(CpuError::Breakpoint { .. })) && self.debug_bkpt() {
@@ -697,7 +696,7 @@ impl Stm32f103System {
             return;
         }
         if self.cpu.mode() == ExecMode::Handler
-            && mimop_cortex_m::mainline::exc_return::is_exc_return(self.cpu.pc())
+            && mimop_cortex_m::v7m::exc_return::is_exc_return(self.cpu.pc())
         {
             if let Err(reason) =
                 exception::return_from(&mut self.cpu, &mut self.bus, &mut self.scs, pc)

@@ -372,29 +372,29 @@ courtesy.
 
 ## RISC-V riscv-tests (BSD-3-Clause)
 
-`cpu/hazard3/tests/riscv-tests/` is a git submodule of
+`cpu/riscv/tests/riscv-tests/` is a git submodule of
 <https://github.com/riscv-software-src/riscv-tests> pinned to commit
 `9117a35d5a906a1380d50d4d6b87be5e6d29be82` (its own `env` submodule at
 `6de71edb142be36319e380ce782c3d1830c65d68`); mimop does not copy or modify
-its files. The Hazard3 test harness (`cpu/hazard3/tests/riscv_tests.rs`)
+its files. The Hazard3 test harness (`cpu/riscv/tests/riscv_tests.rs`)
 applies its few source adaptations at build time. The complete license texts
 are `LICENSE` and `env/LICENSE` in the submodule. The submodule is not part of
-the published crate (`cpu/hazard3/Cargo.toml`'s `include` allow-list).
+the published crate (`cpu/riscv/Cargo.toml`'s `include` allow-list).
 
 ## RISC-V Architectural Certification Tests (Apache-2.0 / BSD-3-Clause)
 
-`cpu/hazard3/tests/riscv-arch-test/` is a git submodule of
+`cpu/riscv/tests/riscv-arch-test/` is a git submodule of
 <https://github.com/riscv-non-isa/riscv-arch-test> pinned to tag
 `cert-docs-2026-12-03-01-14-fc35bc8` (commit
 `fc35bc884ca3ffde47f4ee64528386530a5130a5`); mimop does not copy or modify
 its files. Its code is licensed under Apache-2.0 or BSD-3-Clause per file
 (`COPYING.APACHE` and `COPYING.BSD` in the submodule). The DUT configuration
-under `cpu/hazard3/tests/arch-test/` (`rvmodel_macros.h`, `rvtest_config.h`,
+under `cpu/riscv/tests/arch-test/` (`rvmodel_macros.h`, `rvtest_config.h`,
 `link.ld`) is written for mimop and follows the macro interface the suite
-defines; the reference signatures in `cpu/hazard3/tests/arch-test/refs/` are
+defines; the reference signatures in `cpu/riscv/tests/arch-test/refs/` are
 outputs of running the suite's tests on QEMU (`refs/provenance.txt`). Neither
 the submodule nor these files are part of the published crate
-(`cpu/hazard3/Cargo.toml`'s `include` allow-list).
+(`cpu/riscv/Cargo.toml`'s `include` allow-list).
 
 ## STM32 CMSIS-SVD files (Apache-2.0)
 

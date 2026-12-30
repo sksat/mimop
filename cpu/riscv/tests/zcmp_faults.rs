@@ -1,6 +1,7 @@
 mod support;
 use mimop_core::bus::{AccessWidth, BusAccessKind, BusAccessor, BusError};
-use mimop_hazard3::{DecodeCache, Hart, Hazard3Config, Priv, StepOutcome};
+use mimop_riscv::DecodeCache;
+use mimop_riscv::hazard3::{Hart, Hazard3Config, Priv, StepOutcome};
 use support::Ram;
 
 struct FaultBus {

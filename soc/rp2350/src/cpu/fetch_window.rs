@@ -91,7 +91,7 @@ impl CachedFetchWindow {
     }
 }
 
-pub use super::mainline::fetch_policy::{DirectFetch, FetchPolicy};
+pub use super::v7m::fetch_policy::{DirectFetch, FetchPolicy};
 
 impl<Ctx, B: WindowFetch<Ctx> + BusAccessor<Ctx>> FetchPolicy<Ctx, B> for CachedFetchWindow {
     #[inline(always)]

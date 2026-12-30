@@ -1,5 +1,5 @@
 //! STM32F103 NVIC register state (DDI 0403E B3.4; RM0008 Table 63).
-use mimop_cortex_m::mainline::nvic::NvicGeometry;
+use mimop_cortex_m::v7m::nvic::NvicGeometry;
 
 /// Medium-density parts implement WWDG through USBWakeUp without gaps (RM0008 Table 63).
 pub const IRQ_COUNT: usize = 43;
@@ -19,6 +19,6 @@ impl NvicGeometry for Stm32f103Irqs {
 }
 
 /// Model ISER, ICER, ISPR, ICPR, IABR, IPR and STIR for RM0008 Table 63 positions (DDI 0403E B3.4).
-pub type Nvic = mimop_cortex_m::mainline::nvic::Nvic<Stm32f103Irqs>;
+pub type Nvic = mimop_cortex_m::v7m::nvic::Nvic<Stm32f103Irqs>;
 /// Raw NVIC register and line state at a snapshot boundary (DDI 0403E B3.4).
-pub type NvicState = mimop_cortex_m::mainline::nvic::NvicState<Stm32f103Irqs>;
+pub type NvicState = mimop_cortex_m::v7m::nvic::NvicState<Stm32f103Irqs>;

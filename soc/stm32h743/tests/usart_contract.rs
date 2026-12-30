@@ -1,7 +1,7 @@
 mod common;
 use common::*;
 use mimop_core::time::Tick;
-use mimop_cortex_m::mainline::bus::PollBus;
+use mimop_cortex_m::v7m::bus::PollBus;
 use mimop_stm32h743::usart::UsartId::Usart3;
 #[test]
 fn vcp() {

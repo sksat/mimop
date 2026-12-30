@@ -1,5 +1,5 @@
 use super::{tests::TestChip, *};
-use crate::mainline::{CortexM7, execute::execute_one};
+use crate::v7m::{CortexM7, execute::execute_one};
 use mimop_core::bus::MockBus;
 
 type M7 = Scs<TestChip<CortexM7r1p1Scs, 16>>;

@@ -1,7 +1,7 @@
-use mimop_cortex_m::mainline::decode::{DecodedInsn, decode};
-use mimop_cortex_m::mainline::decode_cache::{DecodeCache, decode_for};
-use mimop_cortex_m::mainline::execute::{CpuError, execute_one, execute_one_cached};
-use mimop_cortex_m::mainline::{CortexM3, CortexM4F, CortexM7, CortexM33, MainlineProfile};
+use mimop_cortex_m::v7m::decode::{DecodedInsn, decode};
+use mimop_cortex_m::v7m::decode_cache::{DecodeCache, decode_for};
+use mimop_cortex_m::v7m::execute::{CpuError, execute_one, execute_one_cached};
+use mimop_cortex_m::v7m::{CortexM3, CortexM4F, CortexM7, CortexM33, V7mProfile};
 
 #[path = "support/profile_bus.rs"]
 mod profile_bus;
@@ -47,7 +47,7 @@ fn profile_admission_fixture() {
     }
 }
 
-fn check_admission<P: MainlineProfile>(
+fn check_admission<P: V7mProfile>(
     name: &str,
     words: &[u16],
     neutral: DecodedInsn,

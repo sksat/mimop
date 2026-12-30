@@ -1,5 +1,5 @@
 use super::*;
-use crate::mainline::CortexM7;
+use crate::v7m::CortexM7;
 
 /// STM32H743 Cortex-M7 r1p1 (PM0253).
 ///

@@ -22,7 +22,7 @@
 //! 2) and an isa_spec per family can retire its whole sweep-gate slice.
 
 use super::decode::DecodedInsn;
-use super::profile::MainlineProfile;
+use super::profile::V7mProfile;
 use super::state::CpuState;
 
 /// Prefix of a parallel add/subtract instruction.
@@ -585,7 +585,7 @@ fn wrap_q(v: i64) -> (u32, bool) {
 
 /// Execute a DSP instruction. Always advances the PC (returns `true`,
 /// same contract as `execute_insn`).
-pub(super) fn execute<P: MainlineProfile>(state: &mut CpuState<P>, insn: &DspInsn) -> bool {
+pub(super) fn execute<P: V7mProfile>(state: &mut CpuState<P>, insn: &DspInsn) -> bool {
     let r = |state: &CpuState<P>, reg: u8| state.read_reg(reg);
     match *insn {
         DspInsn::Parallel {

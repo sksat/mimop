@@ -21,16 +21,16 @@ workspace の全 crate は同じ version を持ち、同時にリリースする
 publish 順は `python3 scripts/release.py order` が `cargo metadata` の依存関係から計算する (依存の深さ順、同じ深さの中では名前順)。0.1.0 時点の順序は次の通り。
 
 1. `mimop-circuit`, `mimop-core`, `mimop-nrf-ip`, `mimop-atmega328p`
-2. `mimop-cortex-m`, `mimop-coverage`, `mimop-hazard3`, `mimop-peripheral-ip`
-3. `mimop-project`, `mimop-wave`, `mimop-arduino-uno`, `mimop-bmp`
-4. `mimop-gdb`, `mimop-nrf52840`, `mimop-qingke-v4`, `mimop-rp-common`
-5. `mimop-st-ip`, `mimop-stm32-common`, `mimop-ch32x035`, `mimop-nrf52840-dk`
-6. `mimop-rp2040`, `mimop-rp2350`, `mimop-stm32f103`, `mimop-stm32f4`
-7. `mimop-stm32g071`, `mimop-stm32h743`, `mimop-stm32l476`, `mimop-xiao-nrf52840`
+2. `mimop-cortex-m`, `mimop-coverage`, `mimop-peripheral-ip`, `mimop-project`
+3. `mimop-riscv`, `mimop-wave`, `mimop-arduino-uno`, `mimop-bmp`
+4. `mimop-ch32x035`, `mimop-gdb`, `mimop-nrf52840`, `mimop-rp-common`
+5. `mimop-st-ip`, `mimop-stm32-common`, `mimop-nrf52840-dk`, `mimop-rp2040`
+6. `mimop-rp2350`, `mimop-stm32f103`, `mimop-stm32f4`, `mimop-stm32g071`
+7. `mimop-stm32h743`, `mimop-stm32l476`, `mimop-xiao-ch32x035`, `mimop-xiao-nrf52840`
 8. `mimop-blue-pill`, `mimop-nucleo-f411re`, `mimop-nucleo-f446re`, `mimop-nucleo-g071rb`
 9. `mimop-nucleo-h743zi2`, `mimop-nucleo-l476rg`, `mimop-rp-pico`, `mimop-rp-pico2`
-10. `mimop-xiao-ch32x035`, `mimop-xiao-rp2040`, `mimop-xiao-rp2350`, `mimop-emulator`
-11. `mimop-scenario`, `mimop`
+10. `mimop-xiao-rp2040`, `mimop-xiao-rp2350`, `mimop-emulator`, `mimop-scenario`
+11. `mimop`
 
 versioned な dev-dependency (`version` を書いた dev-dependency) は package の manifest に残り、crates.io は upload 時にその crate の存在を要求する。そのため `order` は versioned dev-dependency も依存として順序に含め、path だけの dev-dependency (cargo が package 時に削除する) は無視する。
 
@@ -168,11 +168,11 @@ crates.io の Trusted Publishing は、crate が crates.io に既に存在しな
 
 - `verify` / `build` で失敗した場合: 何も公開されていない。原因を直して tag を付け直す (`git push --delete origin vX.Y.Z` してから打ち直す)。
 - `publish-crates` が途中で失敗した場合: crates.io の version は取り消せないので tag は付け直さない。原因を直してから job を Re-run する。publish 済みの crate は skip されるので続きから再開する。手元から `python3 scripts/release.py publish --execute` を実行しても同じく続きから publish する。
-- crates.io は新しい crate 名の作成を rate limit する。初回 release では 42 個の crate 名を新しく作るので、途中で拒否されることがある。token で publish するとき、script は失敗した crate を 11 分間隔で最大 9 回 retry する (job の timeout は 180 分)。Trusted Publishing では全 crate 名が既に存在して rate limit に当たらず、OIDC の token が約 30 分で失効するので、retry は 60 秒間隔で 2 回だけにしている。token の失効で失敗したら job を Re-run すれば新しい token で続きから publish する。
+- crates.io は新しい crate 名の作成を rate limit する。初回 release では 41 個の crate 名を新しく作るので、途中で拒否されることがある。token で publish するとき、script は失敗した crate を 11 分間隔で最大 9 回 retry する (job の timeout は 180 分)。Trusted Publishing では全 crate 名が既に存在して rate limit に当たらず、OIDC の token が約 30 分で失効するので、retry は 60 秒間隔で 2 回だけにしている。token の失効で失敗したら job を Re-run すれば新しい token で続きから publish する。
 
 ### 4. リリース後の確認
 
-- [ ] crates.io で 42 crate すべてが新しい version になっている (`python3 scripts/release.py publish` を `--execute` なしで実行すると、全 crate が `skip` と表示される)。
+- [ ] crates.io で 41 crate すべてが新しい version になっている (`python3 scripts/release.py publish` を `--execute` なしで実行すると、全 crate が `skip` と表示される)。
 - [ ] docs.rs で各 crate の document build が成功している (`https://docs.rs/crate/mimop-core/X.Y.Z/builds` など)。
 - [ ] 素の環境で `cargo install mimop --locked` が通り、`mimop --version` が `mimop X.Y.Z` を表示する。
 - [ ] GitHub Release の archive を 1 つ download し、`sha256sum -c SHA256SUMS --ignore-missing` が通り、展開した `mimop --version` が動く。archive に `THIRD-PARTY-LICENSES.txt` が入っている。
@@ -182,7 +182,7 @@ crates.io の Trusted Publishing は、crate が crates.io に既に存在しな
 
 ### 5. 初回 release (0.1.0) の後だけ行うこと
 
-- [ ] crates.io で 42 crate それぞれの Settings → Trusted Publishing → Add に次を登録する。
+- [ ] crates.io で 41 crate それぞれの Settings → Trusted Publishing → Add に次を登録する。
   - Publisher: GitHub
   - Repository owner: `sksat`、Repository name: `mimop`
   - Workflow filename: `release.yml`

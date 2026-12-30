@@ -32,15 +32,11 @@
 //!   standard R/W/X order corrected in Hazard3 7d37029. Hardwired config
 //!   `0x1f` grants all three permissions in either order.
 
-mod cache;
 mod config;
 mod csr;
-pub mod decode;
-pub mod exec;
 mod hart;
 mod irq;
 mod pmp;
 
-pub use cache::DecodeCache;
 pub use config::{Hazard3Config, PmpHardwiredRegion};
 pub use hart::{Hart, Priv, SleepMode, SleepState, StepOutcome};

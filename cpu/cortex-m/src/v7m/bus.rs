@@ -1,5 +1,5 @@
 //! Bus capabilities required by Mainline execution and polling.
-use crate::mainline::V7mChip;
+use crate::v7m::V7mChip;
 use mimop_core::{
     bus::{AccessWidth, BusAccessor},
     time::Tick,
@@ -167,7 +167,7 @@ pub trait V7mBus: BusAccessor<()> + PollBus {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::mainline::{
+    use crate::v7m::{
         cpu_bus::CpuBus,
         scs::{CortexM4r0p1Scs, Scs, tests::TestChip},
     };
@@ -329,7 +329,7 @@ mod tests {
 
     #[test]
     fn m4f_register_transfers_match_with_and_without_sram_access() {
-        use crate::mainline::{CortexM4F, execute::execute_one, state::CpuState};
+        use crate::v7m::{CortexM4F, execute::execute_one, state::CpuState};
         type B = Bus<true>;
         let run = |fast| {
             let mut bus = B::new(fast);
@@ -417,19 +417,13 @@ mod tests {
                 cpu.probe(&(), a, AccessWidth::Word, BusAccessKind::Read),
                 Err(BusError::Unmapped { address: a })
             );
-            assert!(!crate::mainline::poll_ff::is_poll_register(
+            assert!(!crate::v7m::poll_ff::is_poll_register(
                 cpu.bus,
                 a,
                 AccessWidth::Word
             ));
             assert_eq!(
-                crate::mainline::poll_ff::poll_value(
-                    cpu.bus,
-                    cpu.scs,
-                    a,
-                    AccessWidth::Word,
-                    Tick(1)
-                ),
+                crate::v7m::poll_ff::poll_value(cpu.bus, cpu.scs, a, AccessWidth::Word, Tick(1)),
                 Some((a, Tick(1)))
             );
         }

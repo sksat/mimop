@@ -6,15 +6,15 @@ use crate::{
     rcc::{AuxPll, Registers},
 };
 use crate::{af::Signal, gpio::PortId, tim::TimId, usart::UsartId};
-use mimop_cortex_m::mainline::V7mChip;
+use mimop_cortex_m::v7m::V7mChip;
 
 /// STM32F446RE silicon profile for the shared STM32F4 machine.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Stm32f446;
 impl V7mChip for Stm32f446 {
-    type Profile = mimop_cortex_m::mainline::CortexM4F;
+    type Profile = mimop_cortex_m::v7m::CortexM4F;
     type Irqs = crate::f446::nvic::Stm32f446Irqs;
-    type Core = mimop_cortex_m::mainline::scs::CortexM4r0p1Scs;
+    type Core = mimop_cortex_m::v7m::scs::CortexM4r0p1Scs;
     const SYSTICK_REFERENCE_DIVIDER: u32 = 8;
     // RM0390 §10.1.2 specifies a fixed calibration independent of SYSCLK.
     const SYSTICK_CALIB: u32 = 18750;

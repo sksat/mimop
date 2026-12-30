@@ -2,7 +2,7 @@
 
 use super::decode::DecodedInsn;
 use super::execute::CpuError;
-use super::profile::MainlineProfile;
+use super::profile::V7mProfile;
 use super::state::CpuState;
 use super::{FpExtension, MainlineArch};
 use mimop_core::bus::BusAccessor;
@@ -15,7 +15,7 @@ pub struct CortexM4F;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CortexM4FCoprocFault {}
 
-impl MainlineProfile for CortexM4F {
+impl V7mProfile for CortexM4F {
     const ARCH: MainlineArch = MainlineArch::V7EM;
     const FPU: FpExtension = FpExtension::FPv4Sp;
     type CoprocState = ();

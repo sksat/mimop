@@ -12,7 +12,7 @@ use crate::{
     elf::{SRAM, flash_offset},
     timer::Timer,
 };
-use mimop_qingke_v4::{Bus, Pfic, SysTick};
+use mimop_riscv::qingke_v4::{Bus, Pfic, SysTick};
 const TIM2_UP: u8 = 38;
 const TIM2_CC: u8 = 51;
 const TIM2EN: u32 = 1;
@@ -222,7 +222,7 @@ impl Fabric {
 
 // A cache is derived from fetched bytes and never contributes to machine identity.
 #[derive(Default)]
-struct Cache(Box<mimop_qingke_v4::DecodeCache>);
+struct Cache(Box<mimop_riscv::DecodeCache>);
 
 impl Clone for Cache {
     fn clone(&self) -> Self {
@@ -244,7 +244,7 @@ impl std::fmt::Debug for Cache {
 }
 
 impl Bus for Fabric {
-    fn decode_instruction(&mut self, pc: u32, raw: u32) -> mimop_qingke_v4::Decoded {
+    fn decode_instruction(&mut self, pc: u32, raw: u32) -> mimop_riscv::Decoded {
         self.cache.0.get(pc, raw)
     }
 

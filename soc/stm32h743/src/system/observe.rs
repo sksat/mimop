@@ -1,7 +1,7 @@
 //! Architectural observation outside the STM32 execution path.
 use super::Stm32h743System;
 use mimop_core::exec_observe::ExecObserver;
-use mimop_cortex_m::mainline::observe::ObservedStep;
+use mimop_cortex_m::v7m::observe::ObservedStep;
 
 impl Stm32h743System {
     /// Execute one step and derive boundary entry and instruction retirement.

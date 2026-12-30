@@ -1,14 +1,14 @@
 //! ARMv7-M system control registers (DDI 0403E B3.2, PM0056, PM0214, PM0253).
 //! Most debug registers remain absent; the RTIC monotonic uses DEMCR and DWT CYCCNT.
-use crate::mainline::exception::LazyFpContext;
-use crate::mainline::pmsav7::{Access, Pmsa};
-use crate::mainline::state::{CpuState, ExecMode};
-use crate::mainline::{CortexM3, CortexM4F, MainlineProfile};
-use crate::mainline::{
+use crate::v6m::systick::{self, SysTick};
+use crate::v7m::exception::LazyFpContext;
+use crate::v7m::pmsav7::{Access, Pmsa};
+use crate::v7m::state::{CpuState, ExecMode};
+use crate::v7m::{CortexM3, CortexM4F, V7mProfile};
+use crate::v7m::{
     V7mChip,
     nvic::{Nvic, NvicGeometry},
 };
-use crate::v6m::systick::{self, SysTick};
 use mimop_core::bus::BusError;
 use serde::{Deserialize, Serialize};
 
@@ -82,7 +82,7 @@ impl<const N: usize> MpuBank for Pmsa<N> {
 pub trait CoreScs:
     Default + Clone + std::fmt::Debug + Serialize + for<'de> Deserialize<'de>
 {
-    type Profile: MainlineProfile;
+    type Profile: V7mProfile;
     const PRIVILEGED_PPB_END: u32 = 0xe004_0000;
     type Mpu: MpuBank;
     // Core-local storage keeps the no-MPU profiles' postcard layout intact.
@@ -1098,7 +1098,7 @@ pub(crate) mod tests {
     {
         type Profile = T::Profile;
         type Core = T;
-        type Irqs = crate::mainline::nvic::FourWords;
+        type Irqs = crate::v7m::nvic::FourWords;
         const SYSTICK_REFERENCE_DIVIDER: u32 = 8;
         const SYSTICK_CALIB: u32 = 0;
         const MPU_REGIONS: usize = REGIONS;
@@ -1145,7 +1145,7 @@ pub(crate) mod tests {
     #[test]
     fn sevonpend_observes_the_fourth_word_once_per_pending_edge() {
         let mut scs = M4::new();
-        let mut sleep = crate::mainline::sleep::SleepState::default();
+        let mut sleep = crate::v7m::sleep::SleepState::default();
         scs.write(BASE + 0xd10, 1 << 4).unwrap();
         scs.nvic.set_pending(96);
         sleep.observe_pending(&scs);

@@ -11,7 +11,7 @@ use super::execute::{
 };
 use super::execute_int::{execute_dual, load_dual_at};
 use super::state::{CpuState, Registers};
-use super::{MainlineProfile, fp, softfp};
+use super::{V7mProfile, fp, softfp};
 use mimop_core::bus::BusAccessor;
 
 // A block has at most one external direct target. Zero is the back edge,
@@ -428,7 +428,7 @@ pub(super) fn lower(
 }
 
 #[inline(always)]
-fn arithmetic<P: MainlineProfile>(
+fn arithmetic<P: V7mProfile>(
     r: &mut Registers<P>,
     rd: Option<u8>,
     x: u32,
@@ -448,7 +448,7 @@ fn arithmetic<P: MainlineProfile>(
 }
 
 #[inline(always)]
-fn logic<P: MainlineProfile>(r: &mut Registers<P>, rd: u8, v: u32, flags: LogicFlags) {
+fn logic<P: V7mProfile>(r: &mut Registers<P>, rd: u8, v: u32, flags: LogicFlags) {
     r.write_reg(rd, v);
     if !matches!(flags, LogicFlags::None) {
         r.apsr.update_nz(v);
@@ -459,7 +459,7 @@ fn logic<P: MainlineProfile>(r: &mut Registers<P>, rd: u8, v: u32, flags: LogicF
 }
 
 #[inline(always)]
-fn shifted<P: MainlineProfile>(r: &mut Registers<P>, rd: u8, v: u32, c: bool, s: bool) {
+fn shifted<P: V7mProfile>(r: &mut Registers<P>, rd: u8, v: u32, c: bool, s: bool) {
     r.write_reg(rd, v);
     if s {
         r.apsr.update_nz(v);
@@ -468,7 +468,7 @@ fn shifted<P: MainlineProfile>(r: &mut Registers<P>, rd: u8, v: u32, c: bool, s:
 }
 
 #[inline(always)]
-fn extend<P: MainlineProfile>(r: &mut Registers<P>, rd: u8, rn: Option<u8>, v: u32) {
+fn extend<P: V7mProfile>(r: &mut Registers<P>, rd: u8, rn: Option<u8>, v: u32) {
     let base = match rn {
         Some(n) => r.read_reg(n),
         None => 0,
@@ -477,13 +477,13 @@ fn extend<P: MainlineProfile>(r: &mut Registers<P>, rd: u8, rn: Option<u8>, v: u
 }
 
 #[inline(always)]
-fn pair<P: MainlineProfile>(r: &mut Registers<P>, lo: u8, hi: u8, value: u64) {
+fn pair<P: V7mProfile>(r: &mut Registers<P>, lo: u8, hi: u8, value: u64) {
     r.write_reg(lo, value as u32);
     r.write_reg(hi, (value >> 32) as u32);
 }
 
 #[inline(always)]
-fn product<P: MainlineProfile>(r: &Registers<P>, n: u8, m: u8, signed: bool) -> u64 {
+fn product<P: V7mProfile>(r: &Registers<P>, n: u8, m: u8, signed: bool) -> u64 {
     let x = r.read_reg(n);
     let y = r.read_reg(m);
     if signed {
@@ -494,7 +494,7 @@ fn product<P: MainlineProfile>(r: &Registers<P>, n: u8, m: u8, signed: bool) -> 
 }
 
 #[inline(always)]
-fn acc<P: MainlineProfile>(r: &Registers<P>, lo: u8, hi: u8) -> u64 {
+fn acc<P: V7mProfile>(r: &Registers<P>, lo: u8, hi: u8) -> u64 {
     (u64::from(r.read_reg(hi)) << 32) | u64::from(r.read_reg(lo))
 }
 
@@ -523,7 +523,7 @@ impl Uop {
     }
 
     #[inline(always)]
-    pub(super) fn execute_memory<Ctx, B: BusAccessor<Ctx>, P: MainlineProfile>(
+    pub(super) fn execute_memory<Ctx, B: BusAccessor<Ctx>, P: V7mProfile>(
         &self,
         state: &mut CpuState<P>,
         bus: &mut B,
@@ -586,7 +586,7 @@ impl Uop {
     }
 
     #[inline(always)]
-    pub(super) fn execute_checked_sp<Ctx, B: BusAccessor<Ctx>, P: MainlineProfile>(
+    pub(super) fn execute_checked_sp<Ctx, B: BusAccessor<Ctx>, P: V7mProfile>(
         &self,
         state: &mut CpuState<P>,
         bus: &mut B,
@@ -617,7 +617,7 @@ impl Uop {
     }
 
     #[inline(always)]
-    pub(super) fn execute<P: MainlineProfile>(&self, r: &mut Registers<P>, next: u8) -> u8 {
+    pub(super) fn execute<P: V7mProfile>(&self, r: &mut Registers<P>, next: u8) -> u8 {
         use Uop::*;
         let c = r.apsr.c;
         match *self {

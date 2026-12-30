@@ -14,7 +14,7 @@ include = ["/src/**/*.rs", "/Cargo.toml", "/README.md", "/LICENSE"]
 
 [dependencies]
 serde.workspace = true
-mimop-qingke-v4 = { path = "../../cpu/qingke-v4", version = "0.1.0" }
+mimop-riscv = { path = "../../cpu/riscv", version = "0.1.0" }
 mimop-core = { path = "../../core", version = "0.1.0" }
 object = { version = "0.38", default-features = false, features = ["read", "elf"] }
 [dev-dependencies]

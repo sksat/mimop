@@ -1,9 +1,9 @@
 use crate::cache::DecodeCache;
-use crate::config::Hazard3Config;
 use crate::decode::{AtomicKind, CsrKind, Insn, LoadKind, StoreKind};
 use crate::exec;
-use crate::irq::IrqController;
-use crate::pmp::Pmp;
+use crate::hazard3::config::Hazard3Config;
+use crate::hazard3::irq::IrqController;
+use crate::hazard3::pmp::Pmp;
 use mimop_core::bus::{AccessWidth, BusAccessKind, BusAccessor};
 
 /// An instruction result. Traps set `mepc` to the instruction start and

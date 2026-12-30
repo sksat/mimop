@@ -11,7 +11,7 @@ const ASCR: u32 = 0x2c;
 const DBGMCU_IDCODE: u32 = 0x1007_6415;
 
 use mimop_core::bus::{AccessWidth, BusAccessKind, BusAccessor, BusError, width_bytes};
-use mimop_cortex_m::mainline::bus::V7mBus;
+use mimop_cortex_m::v7m::bus::V7mBus;
 use mimop_st_ip::merge;
 
 #[derive(Clone, Copy)]

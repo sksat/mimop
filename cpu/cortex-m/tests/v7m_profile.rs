@@ -1,6 +1,6 @@
 use mimop_core::bus::{BusAccessor, BusError, MockBus};
-use mimop_cortex_m::mainline::{
-    CortexM3, CortexM4F, MainlineProfile,
+use mimop_cortex_m::v7m::{
+    CortexM3, CortexM4F, V7mProfile,
     coproc_access::CPACR_ADDR,
     decode_cache::DecodeCache,
     execute::{CpuError, FusedState, execute_one, execute_one_cached},
@@ -11,7 +11,7 @@ use mimop_cortex_m::mainline::{
 
 const BASE: u32 = 0x2000_0000;
 
-fn setup<P: MainlineProfile>(words: &[u16]) -> (CpuState<P>, MockBus) {
+fn setup<P: V7mProfile>(words: &[u16]) -> (CpuState<P>, MockBus) {
     let mut bus = MockBus::new(BASE, 0x1000);
     for (i, hw) in words.iter().enumerate() {
         bus.load(BASE + i as u32 * 2, &hw.to_le_bytes());
@@ -293,9 +293,7 @@ fn msr_apsr_nzcvqg_ignores_ge() {
 
 #[test]
 fn exception_return_ignores_stacked_ge() {
-    use mimop_cortex_m::mainline::exception::{
-        LazyFpContext, exception_return, push_exception_frame,
-    };
+    use mimop_cortex_m::v7m::exception::{LazyFpContext, exception_return, push_exception_frame};
     struct NoFp;
     impl LazyFpContext for NoFp {
         fn lspact(&self) -> bool {
@@ -317,7 +315,7 @@ fn exception_return_ignores_stacked_ge() {
 
 #[test]
 fn restored_apsr_masks_ge_only_on_m3() {
-    use mimop_cortex_m::mainline::state::Apsr;
+    use mimop_cortex_m::v7m::state::Apsr;
     let flags = Apsr::<CortexM4F>::from_xpsr_bits(0x080f_0000);
     use mimop_core::state::{StateMeta, decode_state, encode_state};
     let meta = StateMeta {

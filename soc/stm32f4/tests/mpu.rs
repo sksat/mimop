@@ -11,7 +11,7 @@ const UNMODELLED: u32 = 0x4000_3400;
 
 #[test]
 fn negative_execution_priority() {
-    use mimop_cortex_m::mainline::delivery::{execution_priority, negative_priority};
+    use mimop_cortex_m::v7m::delivery::{execution_priority, negative_priority};
     let mut s = new();
     for group in 0..8 {
         s.scs_mut()

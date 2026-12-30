@@ -29,8 +29,8 @@ mod tests {
     use super::*;
     use crate::memory_map as m;
     use crate::{chip::F4Chip, cpu_bus::sram};
-    use mimop_cortex_m::mainline::cpu_bus::CpuBus;
-    use mimop_cortex_m::mainline::scs::Scs;
+    use mimop_cortex_m::v7m::cpu_bus::CpuBus;
+    use mimop_cortex_m::v7m::scs::Scs;
 
     #[test]
     fn multiword_sram_matches_scalar_transfers() {

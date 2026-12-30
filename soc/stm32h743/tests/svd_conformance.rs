@@ -98,7 +98,7 @@ fn check_part(part: Part) {
     let mut count = 0;
     let mut reset = bus();
     let mut irq_words = [0u32; 5];
-    use mimop_cortex_m::mainline::nvic::NvicGeometry;
+    use mimop_cortex_m::v7m::nvic::NvicGeometry;
     use mimop_stm32h743::{chip::Stm32h743, lenient_reset_values::RESET_VALUES};
     let cpu = doc.descendants().find(|n| n.has_tag_name("cpu")).unwrap();
     assert_eq!(number(cpu, "nvicPrioBits"), Stm32h743::PRIORITY_BITS);

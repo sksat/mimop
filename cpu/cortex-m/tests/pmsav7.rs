@@ -1,4 +1,4 @@
-use mimop_cortex_m::mainline::pmsav7::{Access::*, Pmsa};
+use mimop_cortex_m::v7m::pmsav7::{Access::*, Pmsa};
 use proptest::prelude::*;
 type M = Pmsa<16>;
 fn region(m: &mut M, i: u32, base: u32, attr: u32) {

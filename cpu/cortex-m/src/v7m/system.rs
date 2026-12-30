@@ -1,18 +1,18 @@
 //! Decisions at instruction exits and state restoration.
-use crate::mainline::{
-    MainlineProfile,
-    execute::CpuError,
-    state::{CpuState, ExecMode},
-};
-use crate::mainline::{
+use crate::v7m::{
     V7mChip, delivery as exception,
     scs::{OP_LIMITS_PENDING, Scs},
     sleep::{SleepKind, SleepState},
 };
+use crate::v7m::{
+    V7mProfile,
+    execute::CpuError,
+    state::{CpuState, ExecMode},
+};
 use mimop_core::{bus::BusError, state::StateError};
 
 /// Reject restored exclusive monitors with a size no LDREX/STREX can tag.
-pub fn validate_monitor<P: MainlineProfile>(cpu: &CpuState<P>) -> Result<(), StateError> {
+pub fn validate_monitor<P: V7mProfile>(cpu: &CpuState<P>) -> Result<(), StateError> {
     if cpu
         .local_monitor
         .is_some_and(|tag| !matches!(tag.size, 1 | 2 | 4))
@@ -37,7 +37,7 @@ pub fn validate_nvic<C: V7mChip>(scs: &Scs<C>) -> Result<(), StateError> {
 }
 
 /// Execute-never fetches remain eligible for architectural fault delivery.
-pub fn silicon_halt<P: MainlineProfile>(
+pub fn silicon_halt<P: V7mProfile>(
     error: &CpuError<P>,
     pc: u32,
     unmodelled: impl FnOnce(u32) -> bool,
@@ -55,7 +55,7 @@ pub fn silicon_halt<P: MainlineProfile>(
 }
 
 /// Halt reason for a CPU error that is not delivered as a fault.
-pub fn cpu_halt<P: MainlineProfile>(error: &CpuError<P>, pc: u32) -> String {
+pub fn cpu_halt<P: V7mProfile>(error: &CpuError<P>, pc: u32) -> String {
     let address = match error {
         CpuError::BusError(bus) | CpuError::FetchError(bus) => {
             let (BusError::Unmapped { address }

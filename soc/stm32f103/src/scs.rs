@@ -1,9 +1,9 @@
 //! Cortex-M3 r1p1 system control registers (DDI 0403E B3.2, PM0056).
 //! MPU and most debug registers remain absent; the RTIC monotonic uses DEMCR and DWT CYCCNT.
-pub use mimop_cortex_m::mainline::scs::ScsFlags;
+pub use mimop_cortex_m::v7m::scs::ScsFlags;
 
 /// Implemented Cortex-M3 system control registers.
-pub type Scs = mimop_cortex_m::mainline::scs::Scs<crate::chip::Stm32f103>;
+pub type Scs = mimop_cortex_m::v7m::scs::Scs<crate::chip::Stm32f103>;
 
 #[cfg(test)]
 mod tests {

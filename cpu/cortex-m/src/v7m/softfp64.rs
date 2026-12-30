@@ -936,7 +936,7 @@ pub fn max_min_num(fpscr: &mut u32, a: u64, b: u64, min: bool) -> u64 {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::mainline::softfp::tests::{FLOAT_CASES, INT_CASES, check_conversion, initial_fpscr};
+    use crate::v7m::softfp::tests::{FLOAT_CASES, INT_CASES, check_conversion, initial_fpscr};
     use proptest::prelude::*;
 
     fn check_mul_add(c: u64, a: u64, b: u64) {

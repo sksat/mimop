@@ -1,6 +1,6 @@
 use crate::bus::Bus;
 use mimop_core::{bus::BusAccessor, time::Tick};
-use mimop_cortex_m::mainline::bus::{PollBus, V7mBus};
+use mimop_cortex_m::v7m::bus::{PollBus, V7mBus};
 const TIMER: u32 = 0x40008000;
 const PPI: u32 = 0x4001f000;
 const RTC: u32 = 0x4000b000;
@@ -88,7 +88,7 @@ fn startup_registers() {
 }
 #[test]
 fn lfclk_sources_and_irq() {
-    use mimop_cortex_m::mainline::nvic::Nvic;
+    use mimop_cortex_m::v7m::nvic::Nvic;
     for source in 0..=2 {
         let mut b = Bus::default();
         let mut nvic = Nvic::new();

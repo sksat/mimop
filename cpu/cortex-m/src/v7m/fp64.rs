@@ -4,7 +4,7 @@
 use super::decode::{DecodedInsn, FpRounding};
 use super::execute::eval_condition;
 use super::fp::resolve;
-use super::profile::MainlineProfile;
+use super::profile::V7mProfile;
 use super::softfp::Rounding;
 use super::softfp64 as fp;
 use super::state::CpuState;
@@ -357,7 +357,7 @@ fn expand(imm: u8) -> u64 {
 }
 
 #[inline(never)]
-pub(super) fn execute<P: MainlineProfile>(state: &mut CpuState<P>, insn: &Fp64Insn) -> bool {
+pub(super) fn execute<P: V7mProfile>(state: &mut CpuState<P>, insn: &Fp64Insn) -> bool {
     use Fp64Insn::*;
     use ThreeOp::*;
     let s = &state.reg.s;

@@ -58,7 +58,7 @@ use super::gpioc;
 use super::rcp::{self, RcpFaultKind, RcpPort};
 use super::state::CpuState;
 
-pub use super::mainline::coproc_access::{
+pub use super::v7m::coproc_access::{
     CONTROL_NPRIV, CPACR_ADDR, cp_enabled, is_privileged, read_cpacr,
 };
 

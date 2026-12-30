@@ -1,6 +1,6 @@
 //! ARMv7-M event register and sleep state (DDI 0403E B1.5.17-B1.5.19).
-use crate::mainline::state::CpuState;
-use crate::mainline::{
+use crate::v7m::state::CpuState;
+use crate::v7m::{
     V7mChip, delivery as exception,
     nvic::{NvicGeometry, NvicWords},
     scs::Scs,

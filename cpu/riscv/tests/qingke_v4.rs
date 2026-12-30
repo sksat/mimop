@@ -1,6 +1,5 @@
-#[path = "../../hazard3/tests/support/mod.rs"]
 mod support;
-use mimop_qingke_v4::*;
+use mimop_riscv::qingke_v4::*;
 use support::Ram;
 impl Bus for Ram {
     fn access(&mut self, a: u32, n: usize, w: Option<u32>) -> Result<u32, String> {
@@ -35,8 +34,9 @@ fn sc_without_reservation_and_after_intervening_store() {
 }
 #[test]
 fn shared_integer_semantics() {
-    use mimop_hazard3::{DecodeCache, Hazard3Config};
-    let mut other = mimop_hazard3::Hart::new(Hazard3Config::default());
+    use mimop_riscv::DecodeCache;
+    use mimop_riscv::hazard3::Hazard3Config;
+    let mut other = mimop_riscv::hazard3::Hart::new(Hazard3Config::default());
     other.set_pc(0);
     let mut cache = DecodeCache::new();
     let mut h = Hart::default();
@@ -77,9 +77,9 @@ fn riscv_tests() {
     use std::{fs, path::PathBuf, process::Command};
     let root = std::env::var_os("MIMOP_RISCV_TESTS_DIR")
         .map(PathBuf::from)
-        .unwrap_or_else(|| PathBuf::from("../hazard3/tests/riscv-tests"));
+        .unwrap_or_else(|| PathBuf::from("tests/riscv-tests"));
     if !root.join("isa/rv32ui/add.S").exists() || !root.join("env/p/riscv_test.h").exists() {
-        require_toolchain_or_skip("missing cpu/hazard3/tests/riscv-tests or env");
+        require_toolchain_or_skip("missing cpu/riscv/tests/riscv-tests or env");
         return;
     }
     if !Command::new("clang")

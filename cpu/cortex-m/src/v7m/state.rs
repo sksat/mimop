@@ -1,4 +1,4 @@
-use super::profile::MainlineProfile;
+use super::profile::V7mProfile;
 use super::{FpExtension, MainlineArch};
 use std::marker::PhantomData;
 
@@ -15,7 +15,7 @@ pub enum ExecMode {
 /// Extends M0+ with Q (saturation) and `GE[3:0]` (SIMD/DSP).
 // Match the concrete core's copy and comparison code (see the v6m extraction and DESIGN.md §10.13).
 #[derive(Copy, Eq, Default, serde::Serialize, serde::Deserialize)]
-pub struct Apsr<P: MainlineProfile> {
+pub struct Apsr<P: V7mProfile> {
     pub n: bool, // Negative
     pub z: bool, // Zero
     pub c: bool, // Carry
@@ -26,13 +26,13 @@ pub struct Apsr<P: MainlineProfile> {
     pub _profile: PhantomData<P>,
 }
 
-impl<P: MainlineProfile> Clone for Apsr<P> {
+impl<P: V7mProfile> Clone for Apsr<P> {
     fn clone(&self) -> Self {
         *self
     }
 }
 
-impl<P: MainlineProfile> PartialEq for Apsr<P> {
+impl<P: V7mProfile> PartialEq for Apsr<P> {
     fn eq(&self, other: &Self) -> bool {
         self.n == other.n
             && self.z == other.z
@@ -43,7 +43,7 @@ impl<P: MainlineProfile> PartialEq for Apsr<P> {
     }
 }
 
-impl<P: MainlineProfile> std::fmt::Debug for Apsr<P> {
+impl<P: V7mProfile> std::fmt::Debug for Apsr<P> {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("Apsr")
             .field("n", &self.n)
@@ -56,7 +56,7 @@ impl<P: MainlineProfile> std::fmt::Debug for Apsr<P> {
     }
 }
 
-impl<P: MainlineProfile> Apsr<P> {
+impl<P: V7mProfile> Apsr<P> {
     // GE is reserved without the DSP extension, including on exception return.
     const GE_MASK: u8 = if matches!(P::ARCH, MainlineArch::V7M) {
         0
@@ -124,7 +124,7 @@ impl<P: MainlineProfile> Apsr<P> {
 /// - ITSTATE tracks If-Then block progress
 #[derive(Debug, Eq, serde::Serialize, serde::Deserialize)]
 #[repr(C)]
-pub struct Registers<P: MainlineProfile> {
+pub struct Registers<P: V7mProfile> {
     /// `r[13]` is MSP iff Handler mode or CONTROL.SPSEL is clear.
     pub r: [u32; 16], // R0-R12, active SP, LR, current PC
     /// Visible to IntRegisters' layout guards; writes must use setters to keep the SP bank invariant.
@@ -147,7 +147,7 @@ pub struct Registers<P: MainlineProfile> {
     /// 1 in every sane state; it becomes 0 only when exception entry
     /// vectors to a handler address with bit 0 clear, or an exception
     /// return unstacks an xPSR with T=0. Executing any instruction with
-    /// T=0 raises an INVSTATE UsageFault (see `mainline::execute`).
+    /// T=0 raises an INVSTATE UsageFault (see `v7m::execute`).
     pub epsr_t: bool,
     /// MSPLIM / PSPLIM stack-limit registers (ARMv8-M Mainline, fault step
     /// F2). Bits `[2:0]` are RES0. An SP write (instruction or exception
@@ -175,7 +175,7 @@ pub struct Registers<P: MainlineProfile> {
     pub fpscr: u32,
 }
 
-impl<P: MainlineProfile> Clone for Registers<P> {
+impl<P: V7mProfile> Clone for Registers<P> {
     fn clone(&self) -> Self {
         Self {
             r: self.r,
@@ -197,7 +197,7 @@ impl<P: MainlineProfile> Clone for Registers<P> {
     }
 }
 
-impl<P: MainlineProfile> PartialEq for Registers<P> {
+impl<P: V7mProfile> PartialEq for Registers<P> {
     fn eq(&self, other: &Self) -> bool {
         // Mode and CONTROL determine which SP bank occupies r[13], so raw equality is architectural equality.
         self.r == other.r
@@ -218,7 +218,7 @@ impl<P: MainlineProfile> PartialEq for Registers<P> {
     }
 }
 
-impl<P: MainlineProfile> Default for Registers<P> {
+impl<P: V7mProfile> Default for Registers<P> {
     fn default() -> Self {
         Self {
             r: [0; 16],
@@ -240,7 +240,7 @@ impl<P: MainlineProfile> Default for Registers<P> {
     }
 }
 
-impl<P: MainlineProfile> Registers<P> {
+impl<P: V7mProfile> Registers<P> {
     #[inline(always)]
     pub fn mode(&self) -> ExecMode {
         self.mode
@@ -449,7 +449,7 @@ const FPU_REG_NAMES: [&str; 32] = [
     "s28", "s29", "s30", "s31",
 ];
 
-impl<P: MainlineProfile> mimop_core::board::Registers for Registers<P> {
+impl<P: V7mProfile> mimop_core::board::Registers for Registers<P> {
     fn get(&self, name: &str) -> Option<mimop_core::board::RegValue> {
         use mimop_core::board::RegValue;
         let name = name.to_ascii_lowercase();
@@ -565,7 +565,7 @@ impl<P: MainlineProfile> mimop_core::board::Registers for Registers<P> {
 ///
 /// Contains the register file plus execution control state.
 #[derive(Debug, Default, Eq, serde::Serialize, serde::Deserialize)]
-pub struct CpuState<P: MainlineProfile> {
+pub struct CpuState<P: V7mProfile> {
     /// Register file.
     pub reg: Registers<P>,
     /// Set by WFE instruction, consumed by system-level handler.
@@ -588,7 +588,7 @@ pub struct CpuState<P: MainlineProfile> {
     pub observe: Option<Box<crate::observe_frame::ObserveState>>,
 }
 
-impl<P: MainlineProfile> Clone for CpuState<P> {
+impl<P: V7mProfile> Clone for CpuState<P> {
     fn clone(&self) -> Self {
         Self {
             reg: self.reg.clone(),
@@ -602,7 +602,7 @@ impl<P: MainlineProfile> Clone for CpuState<P> {
     }
 }
 
-impl<P: MainlineProfile> PartialEq for CpuState<P> {
+impl<P: V7mProfile> PartialEq for CpuState<P> {
     fn eq(&self, other: &Self) -> bool {
         self.reg == other.reg
             && self.wfe_requested == other.wfe_requested
@@ -620,14 +620,14 @@ pub struct ExclusiveTag {
     pub size: u8,
 }
 
-impl<P: MainlineProfile> std::ops::Deref for CpuState<P> {
+impl<P: V7mProfile> std::ops::Deref for CpuState<P> {
     type Target = Registers<P>;
     fn deref(&self) -> &Registers<P> {
         &self.reg
     }
 }
 
-impl<P: MainlineProfile> std::ops::DerefMut for CpuState<P> {
+impl<P: V7mProfile> std::ops::DerefMut for CpuState<P> {
     fn deref_mut(&mut self) -> &mut Registers<P> {
         &mut self.reg
     }
@@ -637,7 +637,7 @@ impl<P: MainlineProfile> std::ops::DerefMut for CpuState<P> {
 // CpuSnapshot impl for PropertyCheck evaluation (runner-only)
 // ---------------------------------------------------------------------------
 
-impl<P: MainlineProfile> mimop_core::isa_spec::CpuSnapshot for CpuState<P> {
+impl<P: V7mProfile> mimop_core::isa_spec::CpuSnapshot for CpuState<P> {
     fn pc_byte_addr(&self) -> u64 {
         self.reg.pc() as u64
     }
@@ -666,7 +666,7 @@ impl<P: MainlineProfile> mimop_core::isa_spec::CpuSnapshot for CpuState<P> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::mainline::test_profile::TestProfile;
+    use crate::v7m::test_profile::TestProfile;
     use proptest::prelude::*;
     type Apsr = super::Apsr<TestProfile>;
     type CpuState = super::CpuState<TestProfile>;

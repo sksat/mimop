@@ -1,5 +1,5 @@
 //! STM32L476.svd interrupt positions. Slot 79 is reserved.
-use mimop_cortex_m::mainline::nvic::NvicGeometry;
+use mimop_cortex_m::v7m::nvic::NvicGeometry;
 pub const IRQ_COUNT: usize = 82;
 /// Positions the SoC drives directly; `IRQ_NAMES` pins them to the SVD.
 pub mod irq {
@@ -105,9 +105,9 @@ impl NvicGeometry for Stm32l476Irqs {
 }
 
 /// Model ISER, ICER, ISPR, ICPR, IABR, IPR and STIR for STM32L476.svd positions (DDI 0403E B3.4).
-pub type Nvic = mimop_cortex_m::mainline::nvic::Nvic<Stm32l476Irqs>;
+pub type Nvic = mimop_cortex_m::v7m::nvic::Nvic<Stm32l476Irqs>;
 /// Raw NVIC register and line state at a snapshot boundary (DDI 0403E B3.4).
-pub type NvicState = mimop_cortex_m::mainline::nvic::NvicState<Stm32l476Irqs>;
+pub type NvicState = mimop_cortex_m::v7m::nvic::NvicState<Stm32l476Irqs>;
 
 #[cfg(test)]
 mod tests {

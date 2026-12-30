@@ -1,7 +1,7 @@
 use mimop_core::bus::MockBus;
-use mimop_cortex_m::mainline::CortexM33;
-use mimop_cortex_m::mainline::execute::{CpuError, execute_one};
-use mimop_cortex_m::mainline::state::{CpuState as GenericCpuState, Registers};
+use mimop_cortex_m::v7m::CortexM33;
+use mimop_cortex_m::v7m::execute::{CpuError, execute_one};
+use mimop_cortex_m::v7m::state::{CpuState as GenericCpuState, Registers};
 type CpuState = GenericCpuState<CortexM33>;
 use mimop_testkit::cpu_fixture::{self, ApsrFlags, CpuTestCase, load_cpu_tests};
 use std::fs;

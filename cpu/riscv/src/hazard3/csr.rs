@@ -1,7 +1,7 @@
 //! Machine CSR address map and access policy.
 
-use crate::Hart;
-use crate::Priv;
+use crate::hazard3::Hart;
+use crate::hazard3::Priv;
 
 #[derive(Clone, Copy)]
 pub(crate) enum Access {
@@ -168,7 +168,7 @@ impl Hart {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::Hazard3Config;
+    use crate::hazard3::Hazard3Config;
     #[test]
     fn csr_legality() {
         let mut h = Hart::new(Hazard3Config::default());

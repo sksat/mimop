@@ -1,5 +1,6 @@
 mod support;
-use mimop_hazard3::{DecodeCache, Hart, Hazard3Config};
+use mimop_riscv::DecodeCache;
+use mimop_riscv::hazard3::{Hart, Hazard3Config};
 use std::{path::Path, process::Command};
 const RISCV_TESTS_COMMIT: &str = "9117a35d5a906a1380d50d4d6b87be5e6d29be82";
 // Not toolchain-gated: these ISA cases need features this Hazard3 configuration lacks.
@@ -43,7 +44,7 @@ fn riscv_tests() {
     if !(root.join("isa/rv32ui/add.S").exists() && root.join("env/p/riscv_test.h").exists()) {
         mimop_testkit::toolchain::require_toolchain_or_skip(&format!(
             "riscv-tests checkout missing at {} (expected {RISCV_TESTS_COMMIT}); \
-             run `git submodule update --init --recursive cpu/hazard3/tests/riscv-tests`",
+             run `git submodule update --init --recursive cpu/riscv/tests/riscv-tests`",
             root.display()
         ));
         return;

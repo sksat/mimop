@@ -1,18 +1,18 @@
 //! ARMv7-M exception arbitration and delivery (DDI 0403E B1.5).
-use crate::mainline::{
-    MainlineProfile,
+use crate::v7m::{
+    V7mChip,
+    bus::V7mBus,
+    cpu_bus::{AccessContext, CpuView, Execution},
+    scs::{CoreScs, Scs},
+};
+use crate::v7m::{
+    V7mProfile,
     exc_return::{exc_return_integrity, is_exc_return},
     exception::{
         enter_after_failed_stacking, enter_tail_chained, exception_return, push_exception_frame,
     },
     execute::CpuError,
     state::{CpuState, ExecMode},
-};
-use crate::mainline::{
-    V7mChip,
-    bus::V7mBus,
-    cpu_bus::{AccessContext, CpuView, Execution},
-    scs::{CoreScs, Scs},
 };
 use mimop_core::bus::{AccessWidth, BusError};
 
@@ -144,7 +144,7 @@ pub fn take<C: V7mChip, B: V7mBus<Chip = C>>(
         Err(failure) => {
             let (primary, status) = if matches!(
                 failure.fault,
-                crate::mainline::exception::StackingFault::Bus(BusError::AccessViolation { .. })
+                crate::v7m::exception::StackingFault::Bus(BusError::AccessViolation { .. })
             ) {
                 (4, 1 << 4)
             } else {
@@ -328,7 +328,7 @@ pub fn fault<C: V7mChip, B: V7mBus<Chip = C>>(
 }
 
 /// Map CPU errors to configurable fault status and vectors.
-pub fn classify<P: MainlineProfile>(error: &CpuError<P>) -> Option<(u16, u32, Option<u32>)> {
+pub fn classify<P: V7mProfile>(error: &CpuError<P>) -> Option<(u16, u32, Option<u32>)> {
     match error {
         CpuError::FetchError(BusError::Unmapped { address }) if default_map_xn(*address) => {
             Some((4, 1, None))
@@ -339,11 +339,11 @@ pub fn classify<P: MainlineProfile>(error: &CpuError<P>) -> Option<(u16, u32, Op
 
 /// Once fetch permissions have been checked, an unmapped target is an
 /// instruction bus fault even if the default map would have forbidden it.
-pub fn classify_after_access_check<P: MainlineProfile>(
+pub fn classify_after_access_check<P: V7mProfile>(
     error: &CpuError<P>,
 ) -> Option<(u16, u32, Option<u32>)> {
     match error {
-        CpuError::LazyFpSave(crate::mainline::execute::LazyFpFault::Bus(
+        CpuError::LazyFpSave(crate::v7m::execute::LazyFpFault::Bus(
             BusError::AccessViolation { .. },
         )) => Some((4, 1 << 5, None)),
         CpuError::BusError(BusError::AccessViolation { address }) => {
@@ -369,5 +369,5 @@ pub fn classify_after_access_check<P: MainlineProfile>(
 /// memory map (DDI 0403E B3.1 Table B3-1), so fetches there are MemManage
 /// IACCVIOL whether or not a slave decodes the address.
 pub fn default_map_xn(address: u32) -> bool {
-    crate::mainline::pmsav7::default_map_xn(address)
+    crate::v7m::pmsav7::default_map_xn(address)
 }

@@ -14,7 +14,7 @@
 //! reports success too. The SoC exclusive monitor snoops other
 //! masters' writes; a local-check failure never reaches the bus.
 
-use super::profile::MainlineProfile;
+use super::profile::V7mProfile;
 use mimop_core::bus::{AccessWidth, BusAccessKind, BusAccessor, BusError};
 
 use super::decode::{AccessSize, DecodedInsn, ExtendOp, LongMulOp, MulOp, ReverseOp, ShiftType};
@@ -24,7 +24,7 @@ use super::execute::{
 use super::state::{CpuState, ExclusiveTag};
 
 #[inline(always)]
-pub(super) fn load_dual_at<Ctx, B: BusAccessor<Ctx>, P: MainlineProfile>(
+pub(super) fn load_dual_at<Ctx, B: BusAccessor<Ctx>, P: V7mProfile>(
     state: &mut CpuState<P>,
     bus: &mut B,
     ctx: &Ctx,
@@ -41,7 +41,7 @@ pub(super) fn load_dual_at<Ctx, B: BusAccessor<Ctx>, P: MainlineProfile>(
 }
 
 #[inline(always)]
-pub(super) fn execute_dual<Ctx, B: BusAccessor<Ctx>, P: MainlineProfile>(
+pub(super) fn execute_dual<Ctx, B: BusAccessor<Ctx>, P: V7mProfile>(
     state: &mut CpuState<P>,
     bus: &mut B,
     ctx: &Ctx,
@@ -84,7 +84,7 @@ pub(super) fn execute_dual<Ctx, B: BusAccessor<Ctx>, P: MainlineProfile>(
 }
 
 #[inline(always)]
-pub(super) fn execute_hot<Ctx, B: BusAccessor<Ctx>, P: MainlineProfile>(
+pub(super) fn execute_hot<Ctx, B: BusAccessor<Ctx>, P: V7mProfile>(
     state: &mut CpuState<P>,
     bus: &mut B,
     ctx: &Ctx,
@@ -122,7 +122,7 @@ pub(super) fn execute_hot<Ctx, B: BusAccessor<Ctx>, P: MainlineProfile>(
 /// Execute one of the R-4 integer instructions. Returns `true` when the PC
 /// should advance by the instruction width (same contract as
 /// `execute_insn`).
-pub(super) fn execute<Ctx, B: BusAccessor<Ctx>, P: MainlineProfile>(
+pub(super) fn execute<Ctx, B: BusAccessor<Ctx>, P: V7mProfile>(
     state: &mut CpuState<P>,
     bus: &mut B,
     ctx: &Ctx,
@@ -357,12 +357,7 @@ pub(super) fn execute<Ctx, B: BusAccessor<Ctx>, P: MainlineProfile>(
 }
 
 /// `Shift(R[n], type, amount, APSR.C)` (carry discarded).
-fn shifted<P: MainlineProfile>(
-    state: &CpuState<P>,
-    rn: u8,
-    shift_type: ShiftType,
-    amount: u8,
-) -> u32 {
+fn shifted<P: V7mProfile>(state: &CpuState<P>, rn: u8, shift_type: ShiftType, amount: u8) -> u32 {
     apply_shift_c(shift_type, state.read_reg(rn), amount as u32, state.apsr.c).0
 }
 
@@ -383,12 +378,7 @@ fn shifted<P: MainlineProfile>(
 /// (and Secure-only with it). This emulator models neither SAU nor
 /// security states, so A is accepted and
 /// only affects the privilege gate above (never halts).
-fn tt_response<P: MainlineProfile>(
-    state: &CpuState<P>,
-    address: u32,
-    alt: bool,
-    unpriv: bool,
-) -> u32 {
+fn tt_response<P: V7mProfile>(state: &CpuState<P>, address: u32, alt: bool, unpriv: bool) -> u32 {
     const R: u32 = 1 << 18;
     const RW: u32 = 1 << 19;
     let privileged = super::coproc_access::is_privileged(state);
@@ -405,10 +395,7 @@ fn tt_response<P: MainlineProfile>(
 /// Checked by the executor rather than left to the bus, because
 /// `SystemBus` routes an unaligned access to an MMIO window without an
 /// alignment error.
-fn check_mema_alignment<P: MainlineProfile>(
-    size: AccessSize,
-    addr: u32,
-) -> Result<(), CpuError<P>> {
+fn check_mema_alignment<P: V7mProfile>(size: AccessSize, addr: u32) -> Result<(), CpuError<P>> {
     if addr.is_multiple_of(size.bytes()) {
         return Ok(());
     }
@@ -427,7 +414,7 @@ fn access_width(size: AccessSize) -> AccessWidth {
 }
 
 /// MemA load (LDREX* / LDA*): alignment-checked before any bus access.
-fn load_sized<Ctx, B: BusAccessor<Ctx>, P: MainlineProfile>(
+fn load_sized<Ctx, B: BusAccessor<Ctx>, P: V7mProfile>(
     bus: &mut B,
     ctx: &Ctx,
     size: AccessSize,
@@ -442,7 +429,7 @@ fn load_sized<Ctx, B: BusAccessor<Ctx>, P: MainlineProfile>(
 }
 
 /// MemA store (STREX* / STL*): alignment-checked before any bus access.
-fn store_sized<Ctx, B: BusAccessor<Ctx>, P: MainlineProfile>(
+fn store_sized<Ctx, B: BusAccessor<Ctx>, P: V7mProfile>(
     bus: &mut B,
     ctx: &Ctx,
     size: AccessSize,

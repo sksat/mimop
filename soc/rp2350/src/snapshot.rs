@@ -141,8 +141,8 @@ pub struct RiscVSnapshot {
     pub mcause: u32,
 }
 
-impl From<&mimop_hazard3::Hart> for RiscVSnapshot {
-    fn from(h: &mimop_hazard3::Hart) -> Self {
+impl From<&mimop_riscv::hazard3::Hart> for RiscVSnapshot {
+    fn from(h: &mimop_riscv::hazard3::Hart) -> Self {
         Self {
             x: std::array::from_fn(|i| h.reg(i)),
             pc: h.pc(),

@@ -1,7 +1,7 @@
 //! Hazard3 PMP address and permission engine.
 
-use crate::Priv;
-use crate::config::Hazard3Config;
+use crate::hazard3::Priv;
+use crate::hazard3::config::Hazard3Config;
 
 #[derive(Clone, Copy, Debug, Default)]
 struct Region {

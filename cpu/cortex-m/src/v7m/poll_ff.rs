@@ -1,12 +1,12 @@
 //! Conservative single-core polling-lap proof for run_until.
-use crate::mainline::{
-    MainlineProfile,
+use crate::v7m::{V7mChip, bus::V7mBus, scs::Scs};
+use crate::v7m::{
+    V7mProfile,
     decode_cache::{DecodeCache, InsnFlags},
     execute::FusedState,
     fetch_policy::FetchPolicy,
     state::{CpuState, ExecMode},
 };
-use crate::mainline::{V7mChip, bus::V7mBus, scs::Scs};
 use mimop_core::{
     bus::{AccessWidth, BusAccessKind, BusAccessor, BusError},
     time::Tick,
@@ -256,7 +256,7 @@ pub fn fast_forward<C: V7mChip, B: V7mBus<Chip = C>>(
 ) -> u64
 where
     // A speculative lap must not interact with external coprocessors.
-    C::Profile: for<'a> MainlineProfile<Ports<'a> = ()>,
+    C::Profile: for<'a> V7mProfile<Ports<'a> = ()>,
 {
     // Handler-mode laps are never proven (exception return and ISR exits are
     // rejected), so ISRs that read pollable registers do not pay for a proof.
@@ -295,7 +295,7 @@ where
         }
         probe.now = Tick(now.0 + i);
         let had_read = probe.read.is_some();
-        let outcome = crate::mainline::fused::execute_one_cached_classified::<false, _, _, _>(
+        let outcome = crate::v7m::fused::execute_one_cached_classified::<false, _, _, _>(
             &mut sim,
             &mut probe,
             &(),
@@ -311,7 +311,7 @@ where
             || sim.wfe_requested
             || sim.wfi_requested
             || sim.sev_requested
-            || crate::mainline::exc_return::is_exc_return(sim.pc())
+            || crate::v7m::exc_return::is_exc_return(sim.pc())
         {
             break;
         }

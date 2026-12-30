@@ -1,9 +1,9 @@
 //! CPU view of system memory, including PPB and ARMv7-M bit-band aliases.
 //! Peripheral bit-band accesses use the alias transfer width, including
 //! register side effects. Unprivileged PPB accesses are BusFaults.
-use crate::mainline::pmsav7::Access;
-use crate::mainline::state::{CpuState, ExecMode};
-use crate::mainline::{
+use crate::v7m::pmsav7::Access;
+use crate::v7m::state::{CpuState, ExecMode};
+use crate::v7m::{
     V7mChip,
     bus::V7mBus,
     scs::{CoreScs, MpuBank, Scs},
@@ -47,7 +47,7 @@ impl AccessContext {
         cpu: &CpuState<C::Profile>,
         scs: &Scs<C>,
     ) -> Self {
-        let negative_priority = CHECK && crate::mainline::delivery::negative_priority(cpu, scs);
+        let negative_priority = CHECK && crate::v7m::delivery::negative_priority(cpu, scs);
         Self {
             mode: cpu.mode(),
             control: cpu.control(),
@@ -326,7 +326,7 @@ impl<
             self.needs_boundary = true;
         } else if self.poll_hint_ends_batch
             && result.is_ok()
-            && crate::mainline::poll_ff::cpu_poll_hint::<FLASH, _>(self.bus, address, width)
+            && crate::v7m::poll_ff::cpu_poll_hint::<FLASH, _>(self.bus, address, width)
         {
             // Raised through needs_boundary so the hot loop keeps its single
             // MEM-path test.

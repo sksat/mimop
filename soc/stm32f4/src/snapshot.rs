@@ -8,8 +8,8 @@ use crate::{
 };
 use mimop_core::board::FaultPolicy;
 use mimop_core::time::Tick;
-use mimop_cortex_m::mainline::state::ExecMode;
 use mimop_cortex_m::v6m::systick;
+use mimop_cortex_m::v7m::state::ExecMode;
 
 pub type Stm32f411Snapshot = Stm32f4Snapshot<Stm32f411>;
 pub type ScsSnapshot = F4ScsSnapshot<crate::f411::nvic::Stm32f411Irqs>;
@@ -33,7 +33,7 @@ pub struct CpuSnapshot {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct F4ScsSnapshot<G: mimop_cortex_m::mainline::nvic::NvicGeometry> {
+pub struct F4ScsSnapshot<G: mimop_cortex_m::v7m::nvic::NvicGeometry> {
     pub vtor: u32,
     pub aircr_prigroup: u32,
     pub scr: u32,

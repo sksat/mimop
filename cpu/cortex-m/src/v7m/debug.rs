@@ -2,7 +2,7 @@
 #[macro_export]
 macro_rules! impl_v7m_debug {
     ([$($bounds:tt)*] $system:ty, $count:expr) => {
-        $crate::impl_cortex_m_debug!([$($bounds)*] $system, mainline, $count);
+        $crate::impl_cortex_m_debug!([$($bounds)*] $system, v7m, $count);
         impl $($bounds)* $system {
             pub(super) fn debug_read_mapped_word(&mut self, a: u32) -> Option<u32> {
                 match a {
@@ -30,7 +30,7 @@ macro_rules! impl_v7m_debug {
                 self.cpu.pc()
             }
             fn debug_patch(&mut self, a: u32, byte: u8) -> bool {
-                use $crate::mainline::elf::ElfTarget;
+                use $crate::v7m::elf::ElfTarget;
                 let Some(end) = a.checked_add(1) else {
                     return false;
                 };

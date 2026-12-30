@@ -6,8 +6,8 @@ use crate::{
 };
 use mimop_core::board::FaultPolicy;
 use mimop_core::time::Tick;
-use mimop_cortex_m::mainline::state::ExecMode;
 use mimop_cortex_m::v6m::systick;
+use mimop_cortex_m::v7m::state::ExecMode;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CpuSnapshot {

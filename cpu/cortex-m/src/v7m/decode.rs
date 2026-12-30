@@ -795,13 +795,13 @@ pub enum DecodedInsn {
     },
     /// DSP extension instruction (parallel add/subtract, saturating
     /// arithmetic, SEL/USAD8/PKH/SXTB16 family and the DSP multiplies);
-    /// see `mainline::dsp`.
+    /// see `v7m::dsp`.
     Dsp(super::dsp::DspInsn),
 
     /// Residual coprocessor-space stub: LDC/STC on the non-FP
     /// coprocessors and the `op1 = 00000x` / `11xxxx` rows of the non-FP
     /// coprocessor space. Every CP10/CP11 word decodes to a VFP variant or
-    /// `Undefined` (see `mainline::fp`; VLSTM / VLLDM are UNDEFINED without the
+    /// `Undefined` (see `v7m::fp`; VLSTM / VLLDM are UNDEFINED without the
     /// Security Extension).
     ///
     /// Register transfers / data processing on the *non-FP* coprocessors
@@ -895,7 +895,7 @@ pub enum DecodedInsn {
     // the same shapes decode as `Undefined` (FPv5-SP is single-only); the
     // FPv5-SP-D16 completeness variants follow further down, and no
     // CP10/CP11 word is left on `CoprocStub` (see `decode_vfp` /
-    // `mainline::fp`). Every VFP instruction is gated on
+    // `v7m::fp`). Every VFP instruction is gated on
     // `CPACR.CP10` at execution time.
     /// VMOV between an ARM core register and a single-precision register.
     /// `to_arm == true`: `Rt <- Sn`; `false`: `Sn <- Rt`. Bit-exact copy.
@@ -1087,7 +1087,7 @@ pub enum DecodedInsn {
         sm: u8,
     },
 
-    // --- FPv5-SP-D16 completeness (see `mainline::fp`) -----------------------
+    // --- FPv5-SP-D16 completeness (see `v7m::fp`) -----------------------
     //
     // D registers only exist as S-register pairs (D<n> = S<2n+1>:S<2n>), so
     // every D-register operand is stored as its S-register index.
@@ -2093,7 +2093,7 @@ fn decode_32bit(hw1: u16, hw2: u16) -> DecodedInsn {
 /// Decode a T = 0 CP10/CP11 word (FPv5-SP-D16). Total over that space:
 /// the F1-F5 single-precision core is decoded here, the load/store space,
 /// the CP11 scalar transfers and the remaining two-register group members
-/// are delegated to `mainline::fp`, and every reserved / double-precision data-
+/// are delegated to `v7m::fp`, and every reserved / double-precision data-
 /// processing shape is `Undefined` (FPv5-SP has no D-pipe).
 ///
 /// Single-precision register numbers use the ARM ARM split-bit layout, so
@@ -2127,7 +2127,7 @@ fn decode_vfp(hw1: u16, hw2: u16) -> DecodedInsn {
 /// Handles the F1-F5 single-precision core inline and routes the
 /// FPv5-SP-D16 completeness shapes (extension register load/store, 64-bit
 /// and scalar VMOV, VCVTR / VCVTB / VCVTT / VRINT* / fixed-point VCVT) to
-/// `mainline::fp`. It is total: every T = 0 CP10/CP11 word becomes a VFP
+/// `v7m::fp`. It is total: every T = 0 CP10/CP11 word becomes a VFP
 /// variant or `Undefined` (VLSTM/VLLDM included: Secure-only).
 fn decode_vfp_core(hw1: u16, hw2: u16) -> Option<DecodedInsn> {
     // T = 0 (0xEx prefix) only: the field checks below ignore hw1[12], so

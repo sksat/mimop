@@ -1,11 +1,11 @@
 use super::coproc::{self, CoprocPorts};
 use super::dcp;
-use super::mainline::decode::DecodedInsn;
-use super::mainline::execute::CpuError;
-use super::mainline::profile::{MainlineProfile, SecurityState};
-use super::mainline::state::CpuState;
-use super::mainline::{FpExtension, MainlineArch};
 use super::rcp;
+use super::v7m::decode::DecodedInsn;
+use super::v7m::execute::CpuError;
+use super::v7m::profile::{SecurityState, V7mProfile};
+use super::v7m::state::CpuState;
+use super::v7m::{FpExtension, MainlineArch};
 use mimop_core::bus::BusAccessor;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, serde::Serialize, serde::Deserialize)]
@@ -48,7 +48,7 @@ impl SecurityState for Rp2350CoprocState {
     }
 }
 
-impl MainlineProfile for Rp2350M33 {
+impl V7mProfile for Rp2350M33 {
     const SECURE: bool = true;
     const ARCH: MainlineArch = MainlineArch::V8MMainline;
     const FPU: FpExtension = FpExtension::FPv5Sp;

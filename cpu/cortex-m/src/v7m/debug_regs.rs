@@ -1,8 +1,8 @@
 //! Register access shared by mainline M-profile debuggers.
-use super::{FpExtension, MainlineProfile, softfp, state::CpuState};
+use super::{FpExtension, V7mProfile, softfp, state::CpuState};
 use mimop_core::debug::{RegisterId, arm_reg::*};
 
-pub fn read_debug_register<P: MainlineProfile>(cpu: &CpuState<P>, id: RegisterId) -> Option<u32> {
+pub fn read_debug_register<P: V7mProfile>(cpu: &CpuState<P>, id: RegisterId) -> Option<u32> {
     let r = &cpu.reg;
     Some(match id {
         R0..=PC => r.r[id as usize],
@@ -18,7 +18,7 @@ pub fn read_debug_register<P: MainlineProfile>(cpu: &CpuState<P>, id: RegisterId
         _ => return None,
     })
 }
-pub fn write_debug_register<P: MainlineProfile>(
+pub fn write_debug_register<P: V7mProfile>(
     cpu: &mut CpuState<P>,
     id: RegisterId,
     value: u32,
@@ -53,7 +53,7 @@ pub fn write_debug_register<P: MainlineProfile>(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::mainline::{CortexM3, CortexM7};
+    use crate::v7m::{CortexM3, CortexM7};
     #[test]
     fn roundtrip() {
         let mut c = CpuState::<CortexM7>::default();

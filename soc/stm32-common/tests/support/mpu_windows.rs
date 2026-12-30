@@ -146,7 +146,7 @@ fn restore_replaces_warm_permissions() {
 mod view_windows {
     use super::{CTRL, RAM, program};
     use mimop_core::bus::{BusAccessor, BusError, CpuAccessMode};
-    use mimop_cortex_m::mainline::{cpu_bus::CpuBus, scs::Scs};
+    use mimop_cortex_m::v7m::{cpu_bus::CpuBus, scs::Scs};
 
     #[test]
     fn explicit_access_modes_after_current() {

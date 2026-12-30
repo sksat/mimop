@@ -1,9 +1,9 @@
 use mimop_core::bus::{BusAccessor, MockBus};
-use mimop_cortex_m::mainline::MainlineProfile;
-use mimop_cortex_m::mainline::exc_return::{exc_return_integrity, is_exc_return};
-use mimop_cortex_m::mainline::state::ExecMode;
-use mimop_cortex_m::mainline::state::{CpuState, ExclusiveTag, Registers};
-use mimop_cortex_m::mainline::{CortexM4F, CortexM7, CortexM33, exception};
+use mimop_cortex_m::v7m::V7mProfile;
+use mimop_cortex_m::v7m::exc_return::{exc_return_integrity, is_exc_return};
+use mimop_cortex_m::v7m::state::ExecMode;
+use mimop_cortex_m::v7m::state::{CpuState, ExclusiveTag, Registers};
+use mimop_cortex_m::v7m::{CortexM4F, CortexM7, CortexM33, exception};
 
 const BASE: u32 = 0x2000_0000;
 const HANDLER: u32 = BASE + 0x201;
@@ -20,7 +20,7 @@ impl exception::LazyFpContext for FpContext {
     }
 }
 
-fn setup<P: MainlineProfile>(mode: ExecMode, psp: bool, fp: bool, padding: bool) -> CpuState<P> {
+fn setup<P: V7mProfile>(mode: ExecMode, psp: bool, fp: bool, padding: bool) -> CpuState<P> {
     let mut state = CpuState::<P> {
         reg: {
             let mut reg = {
@@ -50,7 +50,7 @@ fn setup<P: MainlineProfile>(mode: ExecMode, psp: bool, fp: bool, padding: bool)
     state
 }
 
-fn round_trip<P: MainlineProfile>(
+fn round_trip<P: V7mProfile>(
     mode: ExecMode,
     psp: bool,
     fp: bool,
@@ -123,7 +123,7 @@ fn m7_entry_return_all_stack_and_fp_shapes() {
     all_stack_and_fp_shapes::<CortexM7>();
 }
 
-fn all_stack_and_fp_shapes<P: MainlineProfile>() {
+fn all_stack_and_fp_shapes<P: V7mProfile>() {
     for (mode, psp) in [
         (ExecMode::Thread, false),
         (ExecMode::Thread, true),
@@ -204,7 +204,7 @@ fn m4f_m7_and_m33_frames_and_cpu_state_match() {
     }
 }
 
-fn check_match<P: MainlineProfile>(
+fn check_match<P: V7mProfile>(
     m4_frame: &[u32],
     m4: &CpuState<CortexM4F>,
     (other_frame, other): (Vec<u32>, CpuState<P>),

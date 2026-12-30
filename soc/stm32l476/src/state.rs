@@ -62,7 +62,7 @@ impl mimop_core::state::RestoreState for Stm32l476State {
                 "STM32L476 clock or NVIC state".into(),
             ));
         }
-        mimop_cortex_m::mainline::system::validate_monitor(&self.cpu)
+        mimop_cortex_m::v7m::system::validate_monitor(&self.cpu)
     }
 
     fn rebuild_caches(&mut self) {

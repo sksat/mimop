@@ -8,7 +8,7 @@ use mimop_core::{
     rtt_poller::{RttCapability, RttMemory, RttScanRange},
     time::Tick,
 };
-use mimop_cortex_m::mainline::{bus::PollBus, elf};
+use mimop_cortex_m::v7m::{bus::PollBus, elf};
 use std::marker::PhantomData;
 pub trait Wiring {
     const ID: &'static str;

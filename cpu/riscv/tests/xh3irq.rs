@@ -1,5 +1,6 @@
 use mimop_core::bus::MockBus;
-use mimop_hazard3::{DecodeCache, Hart, Hazard3Config, SleepMode, StepOutcome};
+use mimop_riscv::DecodeCache;
+use mimop_riscv::hazard3::{Hart, Hazard3Config, SleepMode, StepOutcome};
 
 fn hart() -> Hart {
     Hart::new(Hazard3Config::rp2350(0))
@@ -205,7 +206,7 @@ fn msleep_and_tw() {
     assert!(h.csr_write_debug(0xbf0, !0));
     assert_eq!(h.csr_read_debug(0xbf0), Some(7));
     h.csr_write_debug(0x300, 1 << 21);
-    h.set_privilege(mimop_hazard3::Priv::User);
+    h.set_privilege(mimop_riscv::hazard3::Priv::User);
     let mut bus = MockBus::new(0, 16);
     bus.load(0, &0x0000_2033u32.to_le_bytes());
     assert_eq!(step(&mut h, &mut bus), StepOutcome::Trap { mcause: 2 });

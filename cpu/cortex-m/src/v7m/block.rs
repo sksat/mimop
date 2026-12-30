@@ -8,7 +8,7 @@
 mod budget;
 mod cache;
 
-use super::MainlineProfile;
+use super::V7mProfile;
 use super::decode::{DataProcOp, DecodedInsn, is_32bit_prefix};
 use super::decode_cache::{InsnFlags, decode_for};
 #[cfg(debug_assertions)]
@@ -365,7 +365,7 @@ impl Block {
 
     #[cold]
     #[inline(never)]
-    fn build<P: MainlineProfile>(pc: u32, live: &[u8]) -> Self {
+    fn build<P: V7mProfile>(pc: u32, live: &[u8]) -> Self {
         let mut block = Self { pc, ..Self::EMPTY };
         let mut forwards = [(0, 0); MAX_BLOCK_INSNS];
         let mut pending = 0;
@@ -675,7 +675,7 @@ pub enum BlockStop {
 /// Every tail before the budget expires must be empty and no other writer
 /// can run. Faults and declines leave PC at the first unretired instruction.
 #[inline(always)]
-pub fn execute_block<const MIXED: bool, Ctx, B: BlockMemory<Ctx, MIXED>, P: MainlineProfile>(
+pub fn execute_block<const MIXED: bool, Ctx, B: BlockMemory<Ctx, MIXED>, P: V7mProfile>(
     state: &mut CpuState<P>,
     bus: &mut B,
     ctx: &Ctx,
@@ -694,7 +694,7 @@ pub fn execute_block<const MIXED: bool, Ctx, B: BlockMemory<Ctx, MIXED>, P: Main
 
 // Match the per-tick post-check, including no-op writes below the limit.
 #[inline(always)]
-pub(super) fn check_sp_result<Ctx, B: BusAccessor<Ctx>, P: MainlineProfile>(
+pub(super) fn check_sp_result<Ctx, B: BusAccessor<Ctx>, P: V7mProfile>(
     state: &mut CpuState<P>,
     bus: &mut B,
     ctx: &Ctx,
@@ -721,7 +721,7 @@ pub fn execute_passes<
     const LINEAR: bool,
     Ctx,
     B: BlockMemory<Ctx, MIXED>,
-    P: MainlineProfile,
+    P: V7mProfile,
 >(
     state: &mut CpuState<P>,
     bus: &mut B,
@@ -896,7 +896,7 @@ fn finish_pass(block: &Block, pc: u32, retired: u64, budget: u64, complete: bool
 /// protected by the current chain's code hull. The bus must guard the entire
 /// hull even when the first block contains no memory operations.
 #[inline(always)]
-pub fn execute_lowered_chain<Ctx, B: BlockMemory<Ctx>, P: MainlineProfile>(
+pub fn execute_lowered_chain<Ctx, B: BlockMemory<Ctx>, P: V7mProfile>(
     state: &mut CpuState<P>,
     bus: &mut B,
     ctx: &Ctx,
@@ -963,7 +963,7 @@ impl FastLoop {
         }
     }
 
-    fn execute<P: MainlineProfile>(
+    fn execute<P: V7mProfile>(
         self,
         state: &mut CpuState<P>,
         block: &Block,
@@ -1002,7 +1002,7 @@ impl Countdown {
         }
     }
 
-    fn execute<P: MainlineProfile>(
+    fn execute<P: V7mProfile>(
         self,
         state: &mut CpuState<P>,
         block: &Block,
@@ -1054,7 +1054,7 @@ fn execute_lowered<
     const IT: bool,
     Ctx,
     B: BlockMemory<Ctx, MIXED>,
-    P: MainlineProfile,
+    P: V7mProfile,
 >(
     state: &mut CpuState<P>,
     bus: &mut B,
@@ -1208,7 +1208,7 @@ fn execute_lowered<
 }
 
 #[inline(always)]
-fn execute_indirect_end<const MIXED: bool, Ctx, B: BlockMemory<Ctx, MIXED>, P: MainlineProfile>(
+fn execute_indirect_end<const MIXED: bool, Ctx, B: BlockMemory<Ctx, MIXED>, P: V7mProfile>(
     state: &mut CpuState<P>,
     bus: &mut B,
     ctx: &Ctx,
@@ -1653,7 +1653,7 @@ mod tests {
         code.iter().flat_map(|hw| hw.to_le_bytes()).collect()
     }
 
-    fn check<P: MainlineProfile>(pc: u32, code: &[u16]) {
+    fn check<P: V7mProfile>(pc: u32, code: &[u16]) {
         let mut live = bytes(code);
         let block = Block::build::<P>(pc, &live);
         let mut pos = 0;

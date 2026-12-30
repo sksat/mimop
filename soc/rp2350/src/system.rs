@@ -43,11 +43,11 @@ use crate::cpu::execute::{
 use crate::cpu::fetch_window::{
     CachedFetchWindow, DirectFetch, FetchPolicy, FetchWindow, Memory, WindowFetch,
 };
-use crate::cpu::mainline::block::{
+use crate::cpu::rcp::{Rcp, RcpPort};
+use crate::cpu::v7m::block::{
     Block, BlockCache, BlockRun, BlockStop, MAX_BLOCK_BYTES, MAX_BLOCK_INSNS, execute_block,
     execute_lowered_chain, execute_passes,
 };
-use crate::cpu::rcp::{Rcp, RcpPort};
 use crate::cpu::{CpuState, Rp2350M33};
 use crate::exclusive::{ExclusiveWrite, GlobalMonitor, Master};
 use crate::hstx::{
@@ -1249,7 +1249,7 @@ pub enum CpuCore {
     /// ARM Cortex-M33 (ARMv8-M, Thumb-2, NVIC with 52 IRQ / 4-bit priority).
     Arm(crate::cpu::CpuState),
     /// RISC-V Hazard3 (RV32IMAC + Xh3, custom interrupt controller).
-    RiscV(Box<mimop_hazard3::Hart>),
+    RiscV(Box<mimop_riscv::hazard3::Hart>),
 }
 
 /// Peripheral instances reached through the per-instruction bus view.

@@ -3,7 +3,7 @@
 //! the original expiry. Neither the prescaler nor its phase is reloaded.
 use super::*;
 use mimop_core::bus::{AccessWidth, BusAccessor, BusError, CpuAccessMode};
-use mimop_cortex_m::mainline::pmsav7::Access;
+use mimop_cortex_m::v7m::pmsav7::Access;
 use std::collections::BTreeMap;
 
 struct Lap<'a> {

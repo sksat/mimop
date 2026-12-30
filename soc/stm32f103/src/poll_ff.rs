@@ -1,10 +1,10 @@
-pub(crate) use mimop_cortex_m::mainline::poll_ff::{Backoff, fast_forward};
+pub(crate) use mimop_cortex_m::v7m::poll_ff::{Backoff, fast_forward};
 
 #[cfg(test)]
 mod tests {
     use crate::{bus::Stm32f103Bus, scs::Scs};
     use mimop_core::{bus::AccessWidth, time::Tick};
-    use mimop_cortex_m::mainline::poll_ff::poll_value;
+    use mimop_cortex_m::v7m::poll_ff::poll_value;
 
     #[test]
     fn systick_countflag_one_is_not_pollable() {

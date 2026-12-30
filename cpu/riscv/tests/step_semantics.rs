@@ -1,5 +1,6 @@
 mod support;
-use mimop_hazard3::{DecodeCache, Hart, Hazard3Config, StepOutcome};
+use mimop_riscv::DecodeCache;
+use mimop_riscv::hazard3::{Hart, Hazard3Config, StepOutcome};
 
 #[test]
 fn trapping_instruction_retirement() {

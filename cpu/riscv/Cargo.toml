@@ -1,5 +1,5 @@
 [package]
-name = "mimop-hazard3"
+name = "mimop-riscv"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -7,9 +7,9 @@ license.workspace = true
 authors.workspace = true
 repository.workspace = true
 readme.workspace = true
-documentation = "https://docs.rs/mimop-hazard3"
-description = "Hazard3 RISC-V CPU core (RV32IMAC, bit manipulation, Zcb/Zcmp, M/U-mode and PMP) for the mimop emulator"
-keywords = ["riscv", "hazard3", "rp2350", "emulator", "embedded"]
+documentation = "https://docs.rs/mimop-riscv"
+description = "This crate emulates the Hazard3 and QingKe V4C RISC-V cores."
+keywords = ["riscv", "hazard3", "qingke", "emulator", "embedded"]
 categories = ["emulators", "embedded"]
 # Ship library sources only; tests and performance examples stay in the repository.
 include = ["/src/**/*.rs", "/Cargo.toml", "/README.md", "/LICENSE"]

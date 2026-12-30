@@ -1,5 +1,5 @@
 //! ELF32 little-endian ARM loader; PT_LOAD physical addresses are load addresses.
-use crate::mainline::bus::V7mBus;
+use crate::v7m::bus::V7mBus;
 use object::{
     LittleEndian,
     read::elf::{ElfFile32, FileHeader},

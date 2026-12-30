@@ -1,4 +1,4 @@
-use super::{Block, MainlineProfile, budget::Budget};
+use super::{Block, V7mProfile, budget::Budget};
 use std::{fmt, marker::PhantomData};
 
 pub(super) const SLOTS: usize = 1024;
@@ -7,7 +7,7 @@ const UNTAGGED: u32 = 0xf000_0000;
 
 /// Profile-specific derived data. Exclude from snapshot serialization and
 /// equality, since replacement history has no architectural significance.
-pub struct BlockCache<P: MainlineProfile> {
+pub struct BlockCache<P: V7mProfile> {
     pub(super) slots: Box<[Block; SLOTS]>,
     pub(super) epoch: u32,
     budget: Budget,
@@ -15,7 +15,7 @@ pub struct BlockCache<P: MainlineProfile> {
     profile: PhantomData<P>,
 }
 
-impl<P: MainlineProfile> Default for BlockCache<P> {
+impl<P: V7mProfile> Default for BlockCache<P> {
     fn default() -> Self {
         Self {
             epoch: 1,
@@ -30,7 +30,7 @@ impl<P: MainlineProfile> Default for BlockCache<P> {
     }
 }
 
-impl<P: MainlineProfile> fmt::Debug for BlockCache<P> {
+impl<P: V7mProfile> fmt::Debug for BlockCache<P> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("BlockCache").finish_non_exhaustive()
     }
@@ -45,7 +45,7 @@ impl Slot {
     pub(super) const FIRST: Self = Self(0);
 }
 
-impl<P: MainlineProfile> BlockCache<P> {
+impl<P: V7mProfile> BlockCache<P> {
     fn index(pc: u32) -> usize {
         // Adding the window number separates equal offsets of nearby windows,
         // as in functions with a common alignment. Loops shorter than a

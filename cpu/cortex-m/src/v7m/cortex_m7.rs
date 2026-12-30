@@ -2,7 +2,7 @@
 
 use super::decode::DecodedInsn;
 use super::execute::CpuError;
-use super::profile::MainlineProfile;
+use super::profile::V7mProfile;
 use super::state::CpuState;
 use super::{FpExtension, MainlineArch};
 use mimop_core::bus::BusAccessor;
@@ -43,7 +43,7 @@ impl CortexM7 {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CortexM7CoprocFault {}
 
-impl MainlineProfile for CortexM7 {
+impl V7mProfile for CortexM7 {
     const ARCH: MainlineArch = MainlineArch::V7EM;
     const FPU: FpExtension = FpExtension::FPv5Dp;
     type CoprocState = ();

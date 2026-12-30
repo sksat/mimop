@@ -6,7 +6,7 @@ use mimop_core::{
     bus::{AccessWidth, BusAccessor, BusError},
     time::Tick,
 };
-use mimop_cortex_m::mainline::{
+use mimop_cortex_m::v7m::{
     bus::{PollBus, V7mBus},
     elf::ElfTarget,
     nvic::Nvic,

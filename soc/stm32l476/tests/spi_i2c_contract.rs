@@ -181,7 +181,7 @@ fn cs_tracks_odr_mode_and_gpio_reset() {
 #[test]
 fn poll_only_side_effect_free_status() {
     use mimop_core::bus::AccessWidth;
-    use mimop_cortex_m::mainline::bus::PollBus;
+    use mimop_cortex_m::v7m::bus::PollBus;
     let s = common::program(&[0xe7fe]);
     for (addr, allowed) in [
         (SPI1_BASE + 8, false),
@@ -195,7 +195,7 @@ fn poll_only_side_effect_free_status() {
 
 #[test]
 fn serial_read_boundaries_include_bit_band_accesses() {
-    use mimop_cortex_m::mainline::bus::V7mBus;
+    use mimop_cortex_m::v7m::bus::V7mBus;
     let mut sys = common::program(&[0xe7fe]);
     sys.cpu_write32(RCC_BASE + 0x60, 4096).unwrap();
     for (address, needs_boundary) in [

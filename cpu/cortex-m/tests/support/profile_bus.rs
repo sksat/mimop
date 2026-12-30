@@ -1,8 +1,8 @@
 use mimop_core::bus::{BusAccessor, BusError, MockBus};
-use mimop_cortex_m::mainline::MainlineProfile;
-use mimop_cortex_m::mainline::decode_cache::DecodeCache;
-use mimop_cortex_m::mainline::execute::{CpuError, execute_one, execute_one_cached};
-use mimop_cortex_m::mainline::state::{CpuState, Registers};
+use mimop_cortex_m::v7m::V7mProfile;
+use mimop_cortex_m::v7m::decode_cache::DecodeCache;
+use mimop_cortex_m::v7m::execute::{CpuError, execute_one, execute_one_cached};
+use mimop_cortex_m::v7m::state::{CpuState, Registers};
 
 pub const BASE: u32 = 0x2000_0000;
 
@@ -48,7 +48,7 @@ impl<Ctx> BusAccessor<Ctx> for TestBus {
     }
 }
 
-pub fn setup<P: MainlineProfile>(words: &[u16]) -> (CpuState<P>, MockBus) {
+pub fn setup<P: V7mProfile>(words: &[u16]) -> (CpuState<P>, MockBus) {
     let mut bus = MockBus::new(BASE, 0x1000);
     for (i, hw) in words.iter().enumerate() {
         bus.load(BASE + i as u32 * 2, &hw.to_le_bytes());
@@ -64,7 +64,7 @@ pub fn setup<P: MainlineProfile>(words: &[u16]) -> (CpuState<P>, MockBus) {
     (state, bus)
 }
 
-pub fn step<P: MainlineProfile>(
+pub fn step<P: V7mProfile>(
     state: &mut CpuState<P>,
     bus: &mut TestBus,
     cached: bool,
@@ -77,7 +77,7 @@ pub fn step<P: MainlineProfile>(
     }
 }
 
-pub fn with_bus<P: MainlineProfile>(words: &[u16], cpacr: u32) -> (CpuState<P>, TestBus) {
+pub fn with_bus<P: V7mProfile>(words: &[u16], cpacr: u32) -> (CpuState<P>, TestBus) {
     let (state, ram) = setup::<P>(words);
     (
         state,

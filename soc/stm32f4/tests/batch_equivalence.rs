@@ -712,7 +712,7 @@ fn spi_poll_matches_steps_at_txe_rxne_and_overrun() {
 
 #[test]
 fn cache_alias_and_patch_with_systick_match_steps() {
-    use mimop_cortex_m::mainline::decode_cache::ENTRIES;
+    use mimop_cortex_m::v7m::decode_cache::ENTRIES;
     const SRAM: u32 = m::SRAM_BASE;
     const PATCH: usize = 5_000;
     // The two B.W encodings share a slot. The far branch must skip one extra halfword.

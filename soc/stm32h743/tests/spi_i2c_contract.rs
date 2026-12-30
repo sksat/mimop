@@ -378,7 +378,7 @@ fn bdma_wrong_par_does_not_acknowledge() {
 #[test]
 fn poll_windows_and_consuming_registers() {
     use mimop_core::bus::AccessWidth::Word;
-    use mimop_cortex_m::mainline::bus::PollBus;
+    use mimop_cortex_m::v7m::bus::PollBus;
     let mut b = bus();
     w(&mut b, R + 244, 160);
     frame(&mut b, SPI6_BASE);

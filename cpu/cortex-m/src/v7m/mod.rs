@@ -1,5 +1,5 @@
 //! Armv8-M Mainline / Armv7-M / Armv7E-M core shared by SoCs and parameterised by a
-//! [`MainlineProfile`].
+//! [`V7mProfile`].
 //! The fused-loop entry lives in [`fused`]; SoC tick, bus, and run loops stay
 //! in their respective crates.
 
@@ -35,7 +35,7 @@ pub use cortex_m3::CortexM3;
 pub use cortex_m4f::CortexM4F;
 pub use cortex_m7::CortexM7;
 pub use cortex_m33::CortexM33;
-pub use profile::MainlineProfile;
+pub use profile::V7mProfile;
 
 /// Mainline architecture selection for instruction admission (Arm ARM
 /// DDI 0403 for Armv7-M and Armv7E-M; DDI 0553 for Armv8-M Mainline).
@@ -90,7 +90,7 @@ pub mod system;
 /// Core and integration choices for an Armv7-M system.
 pub trait V7mChip: 'static {
     /// Instruction-set profile executed by the core.
-    type Profile: MainlineProfile;
+    type Profile: V7mProfile;
     /// External interrupt positions from the SoC vector table.
     type Irqs: nvic::NvicGeometry + std::fmt::Debug + Clone;
     /// Core-revision SCS registers, shared by every SoC with that core.

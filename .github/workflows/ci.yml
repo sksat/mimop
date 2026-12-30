@@ -40,7 +40,7 @@ jobs:
       - name: Fetch test submodules
         run: |
           git submodule update --init third_party/ch32-hal third_party/freertos-kernel third_party/stm32f4xx-hal third_party/stm32f1xx-hal third_party/stm32g0xx-hal third_party/stm32l4xx-hal third_party/stm32h7xx-hal third_party/cmsis-device-h7 third_party/cmsis-6
-          git submodule update --init --recursive cpu/hazard3/tests/riscv-tests
+          git submodule update --init --recursive cpu/riscv/tests/riscv-tests
       - uses: ./.github/actions/cube-h7
       # The SVD archive checks out to ~760 MB for every STM32 family;
       # the tests read only the F411, F446, F103, G071, L476, H743 and H753 files.
@@ -86,10 +86,10 @@ jobs:
           git -C "$p" checkout -q FETCH_HEAD
       # riscv-arch-test checks out to ~700 MB, nearly all of it F/D/Zfh/RV64
       # suites Hazard3 does not run; fetch only the pinned commit's
-      # directories that cpu/hazard3/tests/arch_test.rs selects from.
+      # directories that cpu/riscv/tests/arch_test.rs selects from.
       - name: Fetch riscv-arch-test (sparse)
         run: |
-          p=cpu/hazard3/tests/riscv-arch-test
+          p=cpu/riscv/tests/riscv-arch-test
           sha=$(git rev-parse "HEAD:$p")
           url=$(git config -f .gitmodules "submodule.$p.url")
           git -C "$p" init -q

@@ -3,7 +3,7 @@
 //! belong to the RP2350 system layer.
 //!
 //! Profile-generic frame stacking, FP lazy-save handling, and atomic
-//! unstacking live in [`mimop_cortex_m::mainline::exception`]; this module
+//! unstacking live in [`mimop_cortex_m::v7m::exception`]; this module
 //! re-exports those helpers for the RP2350 facade.
 
 use mimop_core::bus::{BusAccessor, BusError};
@@ -14,7 +14,7 @@ use super::state::ExecMode;
 use crate::nvic::Nvic;
 use crate::scs::{Scs, fpccr};
 
-pub use super::mainline::exception::{
+pub use super::v7m::exception::{
     EXC_RETURN_HANDLER_MSP, EXC_RETURN_HANDLER_MSP_FP, EXC_RETURN_THREAD_MSP,
     EXC_RETURN_THREAD_MSP_FP, EXC_RETURN_THREAD_PSP, EXC_RETURN_THREAD_PSP_FP, LazyFpContext,
     StackingFailure, StackingFault, enter_after_failed_stacking, enter_tail_chained,

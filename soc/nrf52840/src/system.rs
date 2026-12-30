@@ -1,6 +1,6 @@
 use crate::{Chip, bus::Bus};
 use mimop_core::time::Tick;
-use mimop_cortex_m::mainline::{
+use mimop_cortex_m::v7m::{
     CortexM4F,
     decode_cache::{DecodeCache, InsnFlags},
     exc_return::is_exc_return,
@@ -9,7 +9,7 @@ use mimop_cortex_m::mainline::{
     fused::execute_one_cached_classified,
     state::{CpuState, ExecMode},
 };
-use mimop_cortex_m::mainline::{
+use mimop_cortex_m::v7m::{
     bus::{PollBus, V7mBus},
     cpu_bus::{AccessContext, CpuView},
     delivery as exception,
@@ -124,7 +124,7 @@ impl System {
             if outcome.is_fault() || outcome.flags().has(exits) || view.touched_scs {
                 fused.finish(outcome).map_err(|e| {
                     use mimop_core::bus::BusError;
-                    use mimop_cortex_m::mainline::execute::CpuError;
+                    use mimop_cortex_m::v7m::execute::CpuError;
                     if let CpuError::BusError(BusError::Unmapped { address }) = e {
                         format!(
                             "unsupported {} at {address:#010x} PC {pc:#010x}",

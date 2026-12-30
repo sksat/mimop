@@ -1,5 +1,5 @@
 //! STM32F411 NVIC register state (DDI 0403E B3.4; RM0383 Table 37).
-use mimop_cortex_m::mainline::nvic::NvicGeometry;
+use mimop_cortex_m::v7m::nvic::NvicGeometry;
 
 /// External interrupt vector positions 0..86, including reserved gaps (RM0383 Table 37).
 pub const IRQ_COUNT: usize = 86;
@@ -20,6 +20,6 @@ impl NvicGeometry for Stm32f411Irqs {
 }
 
 /// Model ISER, ICER, ISPR, ICPR, IABR, IPR and STIR for RM0383 Table 37 positions (DDI 0403E B3.4).
-pub type Nvic = mimop_cortex_m::mainline::nvic::Nvic<Stm32f411Irqs>;
+pub type Nvic = mimop_cortex_m::v7m::nvic::Nvic<Stm32f411Irqs>;
 /// Raw NVIC register and line state at a snapshot boundary (DDI 0403E B3.4).
-pub type NvicState = mimop_cortex_m::mainline::nvic::NvicState<Stm32f411Irqs>;
+pub type NvicState = mimop_cortex_m::v7m::nvic::NvicState<Stm32f411Irqs>;

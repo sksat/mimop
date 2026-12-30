@@ -1,4 +1,4 @@
-use mimop_hazard3::{Hart, Hazard3Config, Priv};
+use mimop_riscv::hazard3::{Hart, Hazard3Config, Priv};
 
 #[test]
 fn restored_hart_preserves_pmp_irq_and_effective_privilege() {

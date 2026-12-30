@@ -49,7 +49,7 @@
 //! (UsageFault UNALIGNED otherwise) and every word is preflighted before
 //! the first transfer (fault step F2).
 
-use super::profile::MainlineProfile;
+use super::profile::V7mProfile;
 use mimop_core::bus::{BusAccessKind, BusAccessor};
 
 use super::decode::DecodedInsn;
@@ -79,7 +79,7 @@ pub enum FpRounding {
 }
 
 /// The concrete rounding for `rmode`, reading FPSCR.RMode for `Fpscr`.
-pub(super) fn resolve<P: MainlineProfile>(rmode: FpRounding, state: &CpuState<P>) -> Rounding {
+pub(super) fn resolve<P: V7mProfile>(rmode: FpRounding, state: &CpuState<P>) -> Rounding {
     match rmode {
         FpRounding::TiesEven => Rounding::TiesEven,
         FpRounding::TiesAway => Rounding::TiesAway,
@@ -409,7 +409,7 @@ pub(super) fn decode_t1(hw1: u16, hw2: u16) -> DecodedInsn {
 /// required whatever CCR.UNALIGN_TRP says) and every word is preflighted
 /// before the first transfer (fault step F2).
 #[inline(never)]
-pub(super) fn execute_memory<Ctx, B: BusAccessor<Ctx>, P: MainlineProfile>(
+pub(super) fn execute_memory<Ctx, B: BusAccessor<Ctx>, P: V7mProfile>(
     state: &mut CpuState<P>,
     bus: &mut B,
     ctx: &Ctx,
@@ -472,7 +472,7 @@ pub(super) fn execute_memory<Ctx, B: BusAccessor<Ctx>, P: MainlineProfile>(
 /// The remaining instructions this module decodes. The caller has already
 /// applied the CPACR.CP10 gate and the new-FP-context step of
 /// `ExecuteFPCheck` (CONTROL.FPCA / FPDSCR when FPCCR.ASPEN = 1).
-pub(super) fn execute<Ctx, B: BusAccessor<Ctx>, P: MainlineProfile>(
+pub(super) fn execute<Ctx, B: BusAccessor<Ctx>, P: V7mProfile>(
     state: &mut CpuState<P>,
     bus: &mut B,
     ctx: &Ctx,
@@ -509,7 +509,7 @@ pub(super) enum Transfer {
 }
 
 #[inline(always)]
-pub(super) fn transfer<Ctx, B: BusAccessor<Ctx>, P: MainlineProfile>(
+pub(super) fn transfer<Ctx, B: BusAccessor<Ctx>, P: V7mProfile>(
     state: &mut CpuState<P>,
     bus: &mut B,
     ctx: &Ctx,
@@ -557,7 +557,7 @@ pub(super) struct Multiple {
 }
 
 #[inline(always)]
-pub(super) fn transfer_multiple<Ctx, B: BusAccessor<Ctx>, P: MainlineProfile>(
+pub(super) fn transfer_multiple<Ctx, B: BusAccessor<Ctx>, P: V7mProfile>(
     state: &mut CpuState<P>,
     bus: &mut B,
     ctx: &Ctx,
@@ -614,7 +614,7 @@ pub(super) fn transfer_multiple<Ctx, B: BusAccessor<Ctx>, P: MainlineProfile>(
     Ok(())
 }
 
-fn base<P: MainlineProfile>(state: &CpuState<P>, rn: u8) -> u32 {
+fn base<P: V7mProfile>(state: &CpuState<P>, rn: u8) -> u32 {
     if rn == 15 {
         state.literal_base_pc()
     } else {
@@ -654,7 +654,7 @@ macro_rules! fp_register_ops {
                 }
             }
 
-            pub(super) fn execute<P: MainlineProfile>(self, state: &mut CpuState<P>) {
+            pub(super) fn execute<P: V7mProfile>(self, state: &mut CpuState<P>) {
                 match self {
                     $(Self::$op { $($field),+ } => $helper(state, $($field),+),)+
                 }
@@ -663,7 +663,7 @@ macro_rules! fp_register_ops {
 
         // Keep bus helpers out of the arithmetic frame.
         #[inline(never)]
-        pub(super) fn execute_register<P: MainlineProfile>(
+        pub(super) fn execute_register<P: V7mProfile>(
             state: &mut CpuState<P>, insn: &DecodedInsn,
         ) -> Result<bool, CpuError<P>> {
             match *insn {
@@ -712,7 +712,7 @@ fp_register_ops! {
 }
 
 #[inline(always)]
-fn vmov_single_reg<P: MainlineProfile>(state: &mut CpuState<P>, to_arm: bool, sn: u8, rt: u8) {
+fn vmov_single_reg<P: V7mProfile>(state: &mut CpuState<P>, to_arm: bool, sn: u8, rt: u8) {
     if to_arm {
         let v = state.s[sn as usize];
         state.write_reg(rt, v);
@@ -723,31 +723,31 @@ fn vmov_single_reg<P: MainlineProfile>(state: &mut CpuState<P>, to_arm: bool, sn
 }
 
 #[inline(always)]
-fn vadd<P: MainlineProfile>(state: &mut CpuState<P>, sd: u8, sn: u8, sm: u8) {
+fn vadd<P: V7mProfile>(state: &mut CpuState<P>, sd: u8, sn: u8, sm: u8) {
     let (a, b) = (state.s[sn as usize], state.s[sm as usize]);
     state.s[sd as usize] = softfp::add(&mut state.fpscr, a, b);
 }
 
 #[inline(always)]
-fn vsub<P: MainlineProfile>(state: &mut CpuState<P>, sd: u8, sn: u8, sm: u8) {
+fn vsub<P: V7mProfile>(state: &mut CpuState<P>, sd: u8, sn: u8, sm: u8) {
     let (a, b) = (state.s[sn as usize], state.s[sm as usize]);
     state.s[sd as usize] = softfp::sub(&mut state.fpscr, a, b);
 }
 
 #[inline(always)]
-fn vmul<P: MainlineProfile>(state: &mut CpuState<P>, sd: u8, sn: u8, sm: u8) {
+fn vmul<P: V7mProfile>(state: &mut CpuState<P>, sd: u8, sn: u8, sm: u8) {
     let (a, b) = (state.s[sn as usize], state.s[sm as usize]);
     state.s[sd as usize] = softfp::mul(&mut state.fpscr, a, b);
 }
 
 #[inline(always)]
-fn vdiv<P: MainlineProfile>(state: &mut CpuState<P>, sd: u8, sn: u8, sm: u8) {
+fn vdiv<P: V7mProfile>(state: &mut CpuState<P>, sd: u8, sn: u8, sm: u8) {
     let (a, b) = (state.s[sn as usize], state.s[sm as usize]);
     state.s[sd as usize] = softfp::div(&mut state.fpscr, a, b);
 }
 
 #[inline(always)]
-fn vmrs<P: MainlineProfile>(state: &mut CpuState<P>, rt: u8) {
+fn vmrs<P: V7mProfile>(state: &mut CpuState<P>, rt: u8) {
     if rt == 15 {
         // VMRS APSR_nzcv, FPSCR: transfer FPSCR[31:28] (N/Z/C/V) into
         // the APSR condition flags so a following Bcc can branch on a
@@ -764,19 +764,13 @@ fn vmrs<P: MainlineProfile>(state: &mut CpuState<P>, rt: u8) {
 }
 
 #[inline(always)]
-fn vmsr<P: MainlineProfile>(state: &mut CpuState<P>, rt: u8) {
+fn vmsr<P: V7mProfile>(state: &mut CpuState<P>, rt: u8) {
     // Reserved FPSCR bits are RES0 on the M33 (RAZ/WI).
     state.fpscr = state.read_reg(rt) & softfp::FPSCR_MASK;
 }
 
 #[inline(always)]
-fn vcmp<P: MainlineProfile>(
-    state: &mut CpuState<P>,
-    sd: u8,
-    sm: u8,
-    with_zero: bool,
-    signaling: bool,
-) {
+fn vcmp<P: V7mProfile>(state: &mut CpuState<P>, sd: u8, sm: u8, with_zero: bool, signaling: bool) {
     // FPCompare → FPSCR.NZCV (LT 1000, EQ 0110, GT 0010, unordered
     // 0011). IOC on a signalling NaN, and on any NaN for VCMPE.
     let a = state.s[sd as usize];
@@ -786,7 +780,7 @@ fn vcmp<P: MainlineProfile>(
 }
 
 #[inline(always)]
-fn vcvt_f32_to_int<P: MainlineProfile>(state: &mut CpuState<P>, sd: u8, sm: u8, signed: bool) {
+fn vcvt_f32_to_int<P: V7mProfile>(state: &mut CpuState<P>, sd: u8, sm: u8, signed: bool) {
     // float → integer, round towards zero regardless of FPSCR.RMode
     // (VCVTR is the FPSCR-rounded form): saturating, NaN → 0 (IOC).
     let a = state.s[sm as usize];
@@ -795,7 +789,7 @@ fn vcvt_f32_to_int<P: MainlineProfile>(state: &mut CpuState<P>, sd: u8, sm: u8, 
 }
 
 #[inline(always)]
-fn vcvt_int_to_f32<P: MainlineProfile>(state: &mut CpuState<P>, sd: u8, sm: u8, signed: bool) {
+fn vcvt_int_to_f32<P: V7mProfile>(state: &mut CpuState<P>, sd: u8, sm: u8, signed: bool) {
     // integer → float, rounded per FPSCR.RMode (IXC when > 24
     // significant bits are lost).
     let a = state.s[sm as usize];
@@ -804,27 +798,27 @@ fn vcvt_int_to_f32<P: MainlineProfile>(state: &mut CpuState<P>, sd: u8, sm: u8, 
 }
 
 #[inline(always)]
-fn vmov_reg<P: MainlineProfile>(state: &mut CpuState<P>, sd: u8, sm: u8) {
+fn vmov_reg<P: V7mProfile>(state: &mut CpuState<P>, sd: u8, sm: u8) {
     // Register copy: bit-exact (raw u32 move, never an f32 round-trip),
     // so NaN payloads and -0.0 are preserved like VMOV Sn<->Rt.
     state.s[sd as usize] = state.s[sm as usize];
 }
 
 #[inline(always)]
-fn vabs<P: MainlineProfile>(state: &mut CpuState<P>, sd: u8, sm: u8) {
+fn vabs<P: V7mProfile>(state: &mut CpuState<P>, sd: u8, sm: u8) {
     // FPAbs = clear the sign bit: a pure bit operation (no FZ, no
     // NaN processing, no flags), so NaN payloads survive exactly.
     state.s[sd as usize] = state.s[sm as usize] & 0x7FFF_FFFF;
 }
 
 #[inline(always)]
-fn vneg<P: MainlineProfile>(state: &mut CpuState<P>, sd: u8, sm: u8) {
+fn vneg<P: V7mProfile>(state: &mut CpuState<P>, sd: u8, sm: u8) {
     // FPNeg = flip the sign bit (pure bit operation, like VABS).
     state.s[sd as usize] = state.s[sm as usize] ^ 0x8000_0000;
 }
 
 #[inline(always)]
-fn vsqrt<P: MainlineProfile>(state: &mut CpuState<P>, sd: u8, sm: u8) {
+fn vsqrt<P: V7mProfile>(state: &mut CpuState<P>, sd: u8, sm: u8) {
     let a = state.s[sm as usize];
     state.s[sd as usize] = softfp::sqrt(&mut state.fpscr, a);
 }
@@ -842,7 +836,7 @@ fn vsqrt<P: MainlineProfile>(state: &mut CpuState<P>, sd: u8, sm: u8) {
 //   VFNMA = FPMulAdd(FPNeg(D), FPNeg(N), M)
 //   VFNMS = FPMulAdd(FPNeg(D), N, M)
 #[inline(always)]
-fn vmla<P: MainlineProfile>(state: &mut CpuState<P>, sd: u8, sn: u8, sm: u8) {
+fn vmla<P: V7mProfile>(state: &mut CpuState<P>, sd: u8, sn: u8, sm: u8) {
     let (n, m) = (state.s[sn as usize], state.s[sm as usize]);
     let p = softfp::mul(&mut state.fpscr, n, m);
     let d = state.s[sd as usize];
@@ -850,7 +844,7 @@ fn vmla<P: MainlineProfile>(state: &mut CpuState<P>, sd: u8, sn: u8, sm: u8) {
 }
 
 #[inline(always)]
-fn vmls<P: MainlineProfile>(state: &mut CpuState<P>, sd: u8, sn: u8, sm: u8) {
+fn vmls<P: V7mProfile>(state: &mut CpuState<P>, sd: u8, sn: u8, sm: u8) {
     let (n, m) = (state.s[sn as usize], state.s[sm as usize]);
     let p = softfp::mul(&mut state.fpscr, n, m);
     let d = state.s[sd as usize];
@@ -858,14 +852,14 @@ fn vmls<P: MainlineProfile>(state: &mut CpuState<P>, sd: u8, sn: u8, sm: u8) {
 }
 
 #[inline(always)]
-fn vnmul<P: MainlineProfile>(state: &mut CpuState<P>, sd: u8, sn: u8, sm: u8) {
+fn vnmul<P: V7mProfile>(state: &mut CpuState<P>, sd: u8, sn: u8, sm: u8) {
     let (n, m) = (state.s[sn as usize], state.s[sm as usize]);
     let p = softfp::mul(&mut state.fpscr, n, m);
     state.s[sd as usize] = p ^ 0x8000_0000;
 }
 
 #[inline(always)]
-fn vnmla<P: MainlineProfile>(state: &mut CpuState<P>, sd: u8, sn: u8, sm: u8) {
+fn vnmla<P: V7mProfile>(state: &mut CpuState<P>, sd: u8, sn: u8, sm: u8) {
     let (n, m) = (state.s[sn as usize], state.s[sm as usize]);
     let p = softfp::mul(&mut state.fpscr, n, m);
     let d = state.s[sd as usize];
@@ -873,7 +867,7 @@ fn vnmla<P: MainlineProfile>(state: &mut CpuState<P>, sd: u8, sn: u8, sm: u8) {
 }
 
 #[inline(always)]
-fn vnmls<P: MainlineProfile>(state: &mut CpuState<P>, sd: u8, sn: u8, sm: u8) {
+fn vnmls<P: V7mProfile>(state: &mut CpuState<P>, sd: u8, sn: u8, sm: u8) {
     let (n, m) = (state.s[sn as usize], state.s[sm as usize]);
     let p = softfp::mul(&mut state.fpscr, n, m);
     let d = state.s[sd as usize];
@@ -881,7 +875,7 @@ fn vnmls<P: MainlineProfile>(state: &mut CpuState<P>, sd: u8, sn: u8, sm: u8) {
 }
 
 #[inline(always)]
-fn vfma<P: MainlineProfile>(state: &mut CpuState<P>, sd: u8, sn: u8, sm: u8) {
+fn vfma<P: V7mProfile>(state: &mut CpuState<P>, sd: u8, sn: u8, sm: u8) {
     let (d, n, m) = (
         state.s[sd as usize],
         state.s[sn as usize],
@@ -891,7 +885,7 @@ fn vfma<P: MainlineProfile>(state: &mut CpuState<P>, sd: u8, sn: u8, sm: u8) {
 }
 
 #[inline(always)]
-fn vfms<P: MainlineProfile>(state: &mut CpuState<P>, sd: u8, sn: u8, sm: u8) {
+fn vfms<P: V7mProfile>(state: &mut CpuState<P>, sd: u8, sn: u8, sm: u8) {
     let (d, n, m) = (
         state.s[sd as usize],
         state.s[sn as usize],
@@ -901,7 +895,7 @@ fn vfms<P: MainlineProfile>(state: &mut CpuState<P>, sd: u8, sn: u8, sm: u8) {
 }
 
 #[inline(always)]
-fn vfnma<P: MainlineProfile>(state: &mut CpuState<P>, sd: u8, sn: u8, sm: u8) {
+fn vfnma<P: V7mProfile>(state: &mut CpuState<P>, sd: u8, sn: u8, sm: u8) {
     let (d, n, m) = (
         state.s[sd as usize],
         state.s[sn as usize],
@@ -911,7 +905,7 @@ fn vfnma<P: MainlineProfile>(state: &mut CpuState<P>, sd: u8, sn: u8, sm: u8) {
 }
 
 #[inline(always)]
-fn vfnms<P: MainlineProfile>(state: &mut CpuState<P>, sd: u8, sn: u8, sm: u8) {
+fn vfnms<P: V7mProfile>(state: &mut CpuState<P>, sd: u8, sn: u8, sm: u8) {
     let (d, n, m) = (
         state.s[sd as usize],
         state.s[sn as usize],
@@ -921,7 +915,7 @@ fn vfnms<P: MainlineProfile>(state: &mut CpuState<P>, sd: u8, sn: u8, sm: u8) {
 }
 
 #[inline(always)]
-fn vmov2<P: MainlineProfile>(state: &mut CpuState<P>, to_arm: bool, rt: u8, rt2: u8, sm: u8) {
+fn vmov2<P: V7mProfile>(state: &mut CpuState<P>, to_arm: bool, rt: u8, rt2: u8, sm: u8) {
     let sm = sm as usize;
     if to_arm {
         let (lo, hi) = (state.s[sm], state.s[sm + 1]);
@@ -934,7 +928,7 @@ fn vmov2<P: MainlineProfile>(state: &mut CpuState<P>, to_arm: bool, rt: u8, rt2:
 }
 
 #[inline(always)]
-fn vcvt_fixed<P: MainlineProfile>(
+fn vcvt_fixed<P: V7mProfile>(
     state: &mut CpuState<P>,
     sd: u8,
     to_fixed: bool,
@@ -954,7 +948,7 @@ fn vcvt_fixed<P: MainlineProfile>(
 }
 
 #[inline(always)]
-fn vcvt_f32_to_int_rm<P: MainlineProfile>(
+fn vcvt_f32_to_int_rm<P: V7mProfile>(
     state: &mut CpuState<P>,
     sd: u8,
     sm: u8,
@@ -967,13 +961,7 @@ fn vcvt_f32_to_int_rm<P: MainlineProfile>(
 }
 
 #[inline(always)]
-fn vrint<P: MainlineProfile>(
-    state: &mut CpuState<P>,
-    sd: u8,
-    sm: u8,
-    rmode: FpRounding,
-    exact: bool,
-) {
+fn vrint<P: V7mProfile>(state: &mut CpuState<P>, sd: u8, sm: u8, rmode: FpRounding, exact: bool) {
     // VRINTX (`exact`) is the only form that signals Inexact.
     let rnd = resolve(rmode, state);
     let v = state.s[sm as usize];
@@ -981,13 +969,7 @@ fn vrint<P: MainlineProfile>(
 }
 
 #[inline(always)]
-fn vcvt_half<P: MainlineProfile>(
-    state: &mut CpuState<P>,
-    sd: u8,
-    sm: u8,
-    to_half: bool,
-    top: bool,
-) {
+fn vcvt_half<P: V7mProfile>(state: &mut CpuState<P>, sd: u8, sm: u8, to_half: bool, top: bool) {
     let shift = if top { 16 } else { 0 };
     if to_half {
         let v = state.s[sm as usize];
@@ -1001,7 +983,7 @@ fn vcvt_half<P: MainlineProfile>(
 }
 
 #[inline(always)]
-fn vsel<P: MainlineProfile>(state: &mut CpuState<P>, sd: u8, sn: u8, sm: u8, cond: u8) {
+fn vsel<P: V7mProfile>(state: &mut CpuState<P>, sd: u8, sn: u8, sm: u8, cond: u8) {
     let src = if eval_condition(cond, &state.apsr) {
         sn
     } else {
@@ -1011,13 +993,13 @@ fn vsel<P: MainlineProfile>(state: &mut CpuState<P>, sd: u8, sn: u8, sm: u8, con
 }
 
 #[inline(always)]
-fn vmaxnm<P: MainlineProfile>(state: &mut CpuState<P>, sd: u8, sn: u8, sm: u8) {
+fn vmaxnm<P: V7mProfile>(state: &mut CpuState<P>, sd: u8, sn: u8, sm: u8) {
     let (a, b) = (state.s[sn as usize], state.s[sm as usize]);
     state.s[sd as usize] = softfp::max_min_num(&mut state.fpscr, a, b, false);
 }
 
 #[inline(always)]
-fn vminnm<P: MainlineProfile>(state: &mut CpuState<P>, sd: u8, sn: u8, sm: u8) {
+fn vminnm<P: V7mProfile>(state: &mut CpuState<P>, sd: u8, sn: u8, sm: u8) {
     let (a, b) = (state.s[sn as usize], state.s[sm as usize]);
     state.s[sd as usize] = softfp::max_min_num(&mut state.fpscr, a, b, true);
 }

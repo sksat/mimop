@@ -7,7 +7,7 @@
 //! Kept in its own file so the (large) main decoder only gains dispatch
 //! lines. The DSP-extension rows sharing these encoding groups (SXTB16
 //! family, `SMLA<x><y>`/SMLAD/SMMUL/USAD8, `SMLAL<x><y>`/SMLALD/SMLSLD,
-//! SSAT16/USAT16) are decoded by `mainline::dsp`, which `decode.rs` consults
+//! SSAT16/USAT16) are decoded by `v7m::dsp`, which `decode.rs` consults
 //! first. Every function here returns `Undefined` for encodings that are
 //! UNDEFINED or UNPREDICTABLE (by register choice or register-list size; ARMv8-M ARM,
 //! DDI0553): the decoder's policy is to refuse UNPREDICTABLE forms rather

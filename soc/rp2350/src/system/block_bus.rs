@@ -2,7 +2,7 @@
 //! SRAM mapping and writability are fixed for the duration of a quiet run.
 
 use super::{CoreBusStorage, MpuCheckedBus, SystemBus};
-use crate::cpu::mainline::block::BlockMemory;
+use crate::cpu::v7m::block::BlockMemory;
 use crate::exclusive::Reservation;
 use crate::mpu::MpuPolicyStorage;
 use mimop_core::bus::{
