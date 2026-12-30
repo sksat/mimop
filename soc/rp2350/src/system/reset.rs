@@ -223,11 +223,12 @@ impl Rp2350System {
                 now.0,
             );
         }
-        p.sync_spi(now.0);
-        p.schedule_usb(now.0);
+        // RP2350 §9.4. SPI samples pads using the post-reset PIO mapping.
         if peripherals & (0b111 << 11) != 0 {
             p.refresh_pio_config();
         }
+        p.sync_spi(now.0);
+        p.schedule_usb(now.0);
         if proc0 && let CpuCore::Arm(core) = &mut self.core0 {
             *core = CpuState::default();
             if matches!(self.boot_mode, bootrom::BootMode::RomFlash(_)) {
