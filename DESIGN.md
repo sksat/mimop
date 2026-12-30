@@ -2222,6 +2222,57 @@ PPI はチャネル 0〜19 の EEP と TEP、20〜31 の固定経路、全チャ
 
 **検証**　Embassy の blinky は DK で P0.13、XIAO で P0.26 を使う。初期化直後の短い点灯を除き、LED の変化は 32000000 tick 間隔で、defmt の文字列と負論理 LED の状態は逆になる。RTC1 の待機中に保存・復元し、起床をまたいで逐次実行と一括実行の保存結果を比較する。nrf-hal の monotonic-blinky は RTC0 と TIMER0 の両方で 1 秒間隔を検査する。gpiote-demo は B2 から PPI で直接 LED を変え、B1 と B3 は割り込みと遅延処理を経る。ppi-demo は RADIO タスクの指定で停止することを検査する。blinky-button-demo は nrf52832_hal という依存名で nrf52840-hal を使い、原文の入力 P0.13 と出力 P0.17 を検査する。DK 実装ボタンと LED の対応は別の Embassy テストでも確認する。
 
+### 10.22 CH32X035F7P6 と QingKe V4C
+
+対象は ch32-hal の `examples/ch32x035` が選ぶ F7P6。ボードを介さず ELF32 の
+`PT_LOAD` の物理アドレスにロードし、M mode で entry から実行する。62 KiB の
+Flash を 0 と 0x08000000 で共有し、20 KiB の SRAM への .data の転送は起動コードが行う。
+SDI の DATA0/1 はデバッガ未接続として保持する。UID は合成値。Option bytes の先頭は
+ch32-data の memory/CH32X0 の既定値を使う。レジスタ定義に reset 値がないため、
+CH32X035 RM V2.0 §§3.4, 7.5, 8.3, 12.4, 20.3 の既知ビットをテストと照合した。
+
+**命令の共有**。V4C は `mimop-hazard3` の純粋な decode と branch_taken、
+op_imm、op、amo を直接呼ぶ。既存のデコーダは Hazard3 拡張も展開するので、
+通常命令に展開される Zcb は raw 値で除外し、未対応の圧縮命令は XW の可能性を示して停止する。
+この範囲ならデコーダと ALU の複製を避け、Hazard3 の fetch、cache、実行経路を保てる。
+QingKe V4 V1.5 §1.1 に従い LR.W は LW、SC.W は SW と成功値 0 とし、
+Hazard3 の予約状態は共有しない。M mode の起動に必要な CSR を扱う。corecfgr の
+下位 5 bit は読み戻し用に保持し、パイプラインの速度には反映しない。
+
+**割り込み**。RM §§7.5.2–7.5.3 と V4 §§2–3, 6 に従い、PFIC が優先度の上位
+3 bit で調停する。INESTEN 有効時は bit 7 でプリエンプトする。VTF は 4 チャネル。
+V4 共通の HWSTKOVEN は RM §7.5.3.1 では予約 bit。RM §7.5.2.11 の上限は
+ネストも HPE も 2 段であり、通常 IRQ は 3 段目に入らず pending に残る。
+強制的に 3 段目へ入る同期例外や NMI は理由を示して停止する。
+HPE は x1、x5–7、x10–17、x28–31 を内部に保存する。
+mret は復帰と再調停を同じ境界で行い、次の IRQ があれば通常命令を挟まない。
+起動時の mret にも対応する。WFI の WFE 化、SETEVENT、SEVONPEND、SLEEPONEXIT を扱う。
+
+**時間と観測**。HSI の 48 MHz を tick とし、HPRE の初期値は DIV6。
+1 命令を 1 HCLK と近似する。TIM2 と SysTick の次の期限の最小値を HCLK 単位で保持し、
+期限と MMIO アクセス時に経過分を反映する。区間末端の次の CPU 実行時刻、分周余り、
+HPE、メモリ、観測列を含むインメモリ snapshot を保存できる。
+GPIO は CFGXR と BSXR、TIM2 は CTLR1 の初期値と独立した更新 IRQ 38、比較 IRQ 51
+を必要とするため、ST の 16 ピン GPIO やタイマのレジスタ処理を流用しなかった。
+DMA 初期化は RCC と PFIC まで。USART4 の PC17 TX、PC16 RX の接続可否は
+AFIO の remap、GPIO モード、クロックとリセットで決める。既定は strict。
+lenient を指定したときだけ既知の周辺ブロックの未対応アクセスを警告付きで記憶する。
+
+`soc/ch32x035/tests/firmware/check.sh` は固定した Cargo.lock と dev profile で
+ch32-hal の無改造 4 例をビルドし、ELF と起動命令を検査する。
+`cargo test -j4 --locked --offline -p mimop-ch32x035` は blinky を 210,000,000 tick
+まで実行する。Rust 1.101 で PB12 が最初に High になるのは 608,694 tick、
+以後の間隔は 48,002,370 または 48,002,430 tick だった。テストではソースの 1 秒に
+executor の遅延分として 1 ms 未満の誤差を許し、step_one と run_until の全状態を比較する。
+
+**実機未確認**。同優先度では小さい IRQ 番号、重複 VTF では先頭を選び、閾値と同値の
+IRQ はマスクする。最終段で MIE を落とし、内側からの復帰時に外側の mepc、mcause、
+mtval と MPIE を戻す。GIHWSTKNEN は復元を一度抑止する。WFE は既存イベントを一度
+消費する。SysTick は一致時に即時再ロードし、初期値と比較値が等しい場合は次の周回まで
+一致しないとした。TIM2 の同時イベントはフラグをまとめて立ててから調停する。
+実機の命令・割り込みサイクル、端子間の内部結線は未検証。U mode、PMP、Deep sleep、
+XW、DMA 転送、USART 通信、EXTI は未対応。
+
 ## 11. CLI ツール
 
 ### 11.1 目的

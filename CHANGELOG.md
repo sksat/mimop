@@ -31,6 +31,10 @@ All crates in the workspace share one version and are released together.
   including clock stretching, ABORT, TX_CMD_BLOCK, interrupts and DMA.
   Connect I2C0 and I2C1 through GPIO pins or drive an external master
   from a script, replay or scenario. The board API returns ACKs and read data.
+- QingKe V4C and CH32X035F7P6 emulator crates with direct ELF loading,
+  PFIC, hardware register stacking, SysTick, GPIO and TIM2. An integration
+  test runs the unmodified ch32-hal `blinky` example and checks PB12
+  transitions, virtual timing and deterministic replay.
 
 - RP2040 and RP2350 DMA control blocks, simultaneous triggers, rings,
   byte swapping, checksum sniffing, pacing timers and priority scheduling.
