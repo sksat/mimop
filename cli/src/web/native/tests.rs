@@ -260,3 +260,27 @@ fn dormant_pin_accepts_workbench_input() {
         assert_eq!(n.emu.halt_reason(), None);
     }
 }
+
+#[test]
+fn uno_sleep_accepts_workbench_input() {
+    let mut n = Native::new("arduino-uno").unwrap();
+    let _rx = n.join(1);
+    // Pull up D2 and wait for a low INT0 in Power-down with SREG.I clear.
+    let hex = b":1000000004E00BB901E00DBB05E003BF8895FFCF0D\n:00000001FF\n";
+    n.command(1, &begin("load_elf", hex.len(), 1)).unwrap();
+    n.chunk(1, hex);
+    n.command(1, &end(1)).unwrap();
+    n.emu.run_slice(50000);
+    assert!(!n.emu.is_halted());
+    assert!(n.emu.halt_reason().unwrap().contains("external input"));
+    n.command(
+        1,
+        &json!({
+            "epoch":2, "type":"board_input",
+            "action":{"kind":"gpio","pin":17,"level":"low"}
+        }),
+    )
+    .unwrap();
+    n.emu.run_slice(50000);
+    assert_eq!(n.emu.halt_reason(), None);
+}
