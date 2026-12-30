@@ -13,11 +13,30 @@ use mimop_core::board::{
 use mimop_core::time::Tick;
 
 /// Arduino UNO D13 LED pin: PB5 = linear pin 5.
+#[cfg(test)]
 const LED_PIN: u8 = 5;
+
+pub trait Wiring: Sized {
+    const ID: &'static str;
+    const LED_PIN: u8;
+    const SCHEMA_VERSION: u32 = 2;
+    fn connect(_board: &mut Board<Self>) {}
+}
+
+#[cfg(test)]
+struct TestWiring;
+#[cfg(test)]
+impl Wiring for TestWiring {
+    const ID: &'static str = "arduino-uno";
+    const LED_PIN: u8 = LED_PIN;
+}
+#[cfg(test)]
+type ArduinoUnoSystem = Board<TestWiring>;
 
 /// Board-level wrapper around [`Atmega328pSystem`] with UNO fixed wiring
 /// (D13 LED on PB5). The 16 MHz clock is fixed by the SoC crate.
-pub struct ArduinoUnoSystem {
+pub struct Board<W> {
+    wiring: std::marker::PhantomData<W>,
     system: Atmega328pSystem,
     host_drive: mimop_core::board_io::GpioDrive,
     host_adc: [Option<u32>; 6],
@@ -25,7 +44,7 @@ pub struct ArduinoUnoSystem {
     mmio_policy: MmioPolicy,
 }
 
-impl ArduinoUnoSystem {
+impl<W: Wiring> Board<W> {
     /// SHA-256 of the exact firmware image bytes passed to the loader.
     pub fn firmware_fingerprint(&self) -> Option<[u8; 32]> {
         self.firmware_fingerprint
@@ -38,6 +57,7 @@ impl ArduinoUnoSystem {
 
     pub fn new() -> Self {
         let mut board = Self {
+            wiring: std::marker::PhantomData,
             system: Atmega328pSystem::new(),
             host_drive: mimop_core::board_io::GpioDrive::default(),
             host_adc: [None; 6],
@@ -45,6 +65,7 @@ impl ArduinoUnoSystem {
             mmio_policy: MmioPolicy::Strict,
         };
         board.apply_host_drive();
+        W::connect(&mut board);
         board
     }
 
@@ -71,7 +92,7 @@ impl ArduinoUnoSystem {
     /// LED on D13 (PB5): true if output-enabled and high.
     pub fn led_on(&self) -> bool {
         let gpio = &self.system.gpio;
-        gpio.portb.ddr & (1 << LED_PIN) != 0 && gpio.portb.port() & (1 << LED_PIN) != 0
+        gpio.portb.ddr & (1 << W::LED_PIN) != 0 && gpio.portb.port() & (1 << W::LED_PIN) != 0
     }
 
     /// Read-only access to the underlying SoC system.
@@ -85,13 +106,13 @@ impl ArduinoUnoSystem {
     }
 }
 
-impl Default for ArduinoUnoSystem {
+impl<W: Wiring> Default for Board<W> {
     fn default() -> Self {
         Self::new()
     }
 }
 
-impl mimop_core::board::BoardDebug for ArduinoUnoSystem {
+impl<W: Wiring> mimop_core::board::BoardDebug for Board<W> {
     fn cpu_registers(&self) -> Box<dyn mimop_core::board::Registers> {
         Box::new(self.system.cpu.clone())
     }
@@ -99,13 +120,14 @@ impl mimop_core::board::BoardDebug for ArduinoUnoSystem {
         self.system.read_memory_u64(addr, width)
     }
 }
-impl BoardSystem for ArduinoUnoSystem {
+impl<W: Wiring> BoardSystem for Board<W> {
     fn load_elf(&mut self, data: &[u8]) -> Result<LoadResult, String> {
         self.fresh_system();
         self.host_adc = [None; 6];
         self.apply_host_drive();
         let (segments_loaded, bytes_loaded) = self.system.load_elf(data)?;
         self.firmware_fingerprint = Some(mimop_core::state::firmware_fingerprint(data));
+        W::connect(self);
         Ok(LoadResult {
             segments_loaded,
             bytes_loaded,
@@ -150,7 +172,7 @@ impl BoardSystem for ArduinoUnoSystem {
 
     fn board_name(&self) -> &'static str {
         // Must match the selector string in WebSystem::create.
-        "arduino-uno"
+        W::ID
     }
 
     /// Arduino UNO firmware ships as Intel HEX at least as often as ELF
@@ -162,6 +184,7 @@ impl BoardSystem for ArduinoUnoSystem {
             self.apply_host_drive();
             let bytes_loaded = load_ihex(&mut self.system, data)?;
             self.firmware_fingerprint = Some(mimop_core::state::firmware_fingerprint(data));
+            W::connect(self);
             Ok(LoadResult {
                 segments_loaded: 1,
                 bytes_loaded,
@@ -422,7 +445,7 @@ mod board_io_contract_tests {
     }
 }
 
-impl mimop_core::board_io::BoardInput for ArduinoUnoSystem {
+impl<W: Wiring> mimop_core::board_io::BoardInput for Board<W> {
     fn push_uart_rx(&mut self, index: u8, byte: u8) {
         if index == 0 {
             self.system.push_uart_rx(byte);
@@ -561,7 +584,7 @@ impl mimop_core::board_io::BoardInput for ArduinoUnoSystem {
     }
 }
 
-impl mimop_core::board_io::BoardSignals for ArduinoUnoSystem {
+impl<W: Wiring> mimop_core::board_io::BoardSignals for Board<W> {
     fn drain_uart_tx(&mut self, index: u8) -> Vec<u8> {
         match index {
             0 => self.system.usart0.drain_tx(),

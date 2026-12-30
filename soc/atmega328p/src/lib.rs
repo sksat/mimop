@@ -20,3 +20,4 @@ pub mod usart;
 pub mod watchdog;
 
 pub mod board;
+pub use board::{Board, Wiring};

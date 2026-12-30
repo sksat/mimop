@@ -1,12 +1,14 @@
 //! Version 2 Arduino UNO board state.
-use crate::board::ArduinoUnoSystem;
+#[cfg(test)]
+use super::ArduinoUnoSystem;
+use super::{Board, Wiring};
 use crate::{state::Atmega328pState, system::Atmega328pSystem};
 use mimop_core::{
     board_io::GpioDrive,
     state::{SaveState, StateCodec, StateError, decode_state, encode_state_with},
 };
 
-const BOARD_ID: &str = "arduino-uno";
+#[cfg(test)]
 const SCHEMA_VERSION: u32 = 2;
 
 #[derive(serde::Serialize, serde::Deserialize)]
@@ -17,9 +19,10 @@ struct ArduinoUnoState {
     host_adc: [Option<u32>; 6],
 }
 
-impl SaveState for ArduinoUnoSystem {
+impl<W: Wiring> SaveState for Board<W> {
     fn save_state_with(&self, codec: StateCodec) -> Result<Vec<u8>, StateError> {
         let Self {
+            wiring: _,
             firmware_fingerprint,
             mmio_policy: _,
             system,
@@ -28,9 +31,9 @@ impl SaveState for ArduinoUnoSystem {
         } = self;
         encode_state_with(
             mimop_core::state::StateMeta {
-                id: BOARD_ID,
+                id: W::ID,
                 variant: &[],
-                schema_version: SCHEMA_VERSION,
+                schema_version: W::SCHEMA_VERSION,
                 firmware_fingerprint: *firmware_fingerprint,
             },
             &ArduinoUnoState {
@@ -44,9 +47,10 @@ impl SaveState for ArduinoUnoSystem {
     }
 
     fn restore_state(&mut self, bytes: &[u8]) -> Result<(), StateError> {
-        let (header, state): (_, ArduinoUnoState) = decode_state(bytes, BOARD_ID, SCHEMA_VERSION)?;
+        let (header, state): (_, ArduinoUnoState) = decode_state(bytes, W::ID, W::SCHEMA_VERSION)?;
         let system = Atmega328pSystem::from_state(state.soc)?;
         *self = Self {
+            wiring: std::marker::PhantomData,
             firmware_fingerprint: header.firmware_fingerprint,
             mmio_policy: self.mmio_policy,
             system,
@@ -60,7 +64,7 @@ impl SaveState for ArduinoUnoSystem {
     }
 }
 
-impl ArduinoUnoSystem {
+impl<W: Wiring> Board<W> {
     pub fn fork(&self) -> Result<Self, StateError> {
         let mut fork = Self::new();
         fork.mmio_policy = self.mmio_policy;
