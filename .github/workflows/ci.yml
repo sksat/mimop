@@ -661,7 +661,7 @@ jobs:
       # packaged tarball, resolving inter-crate deps in dependency order.
       # mimop-wasm and mimop-testkit are skipped (publish = false).
       # target/package is removed first: a tarball left there by an earlier
-      # run (e.g. restored from cache) makes cargo 1.90's local overlay
+      # run (e.g. restored from cache) makes cargo's local overlay
       # registry fail with "no hash listed for <crate>".
       - run: |
           rm -rf target/package
