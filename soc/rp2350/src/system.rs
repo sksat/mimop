@@ -3068,6 +3068,13 @@ impl Rp2350System {
     pub fn is_dormant(&self) -> bool {
         self.periph.sysctrl.xosc.power != mimop_rp_common::Dormant::Running
     }
+    #[cold]
+    #[inline(never)]
+    fn step_dormant(&mut self) -> bool {
+        self.wait_dormant(Tick(self.current_tick.0.saturating_add(1)))
+    }
+    #[cold]
+    #[inline(never)]
     fn wait_dormant(&mut self, limit: Tick) -> bool {
         use mimop_rp_common::Dormant;
         let now = self.current_tick.0;
@@ -3702,14 +3709,8 @@ impl Rp2350System {
     /// the post-step settle phase once. core0 always wins ties — same
     /// deterministic ordering used by the RP2040 sibling.
     pub fn step_one(&mut self) -> bool {
-        if !self.halted
-            && self.is_dormant()
-            && self.wait_dormant(Tick(self.current_tick.0.saturating_add(1)))
-        {
-            return true;
-        }
-        if self.halted {
-            return false;
+        if self.halted || (self.is_dormant() && self.step_dormant()) {
+            return !self.halted;
         }
         // Profile: count every `step_one` entry that proceeds past the
         // halt early-out (matches the RP2040 placement). Note that a

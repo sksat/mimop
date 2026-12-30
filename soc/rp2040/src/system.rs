@@ -315,6 +315,8 @@ impl Peripherals {
             if div < 256 { (1 << 24) + div } else { div },
         );
     }
+    #[cold]
+    #[inline(never)]
     fn defer(&mut self, off: u64, now: u64, ticks: u64) {
         if off & gate::ADC != 0 {
             self.adc.defer(ticks);
@@ -2574,7 +2576,16 @@ impl Rp2040System {
                 || (self.core1.is_sleeping() && self.core1.scs.scb.scr() & 4 != 0))
             && !self.dma.has_active_channels()
     }
+    /// Only SLEEPDEEP selects the sleep clocks, so ordinary WFI and WFE skip the check.
+    #[inline]
     fn select_sleep(&mut self) {
+        if self.periph.clocks.asleep || self.core0.scs.scb.scr() & 4 != 0 {
+            self.select_deep_sleep();
+        }
+    }
+    #[cold]
+    #[inline(never)]
+    fn select_deep_sleep(&mut self) {
         let asleep = self.in_deep_sleep();
         if asleep != self.periph.clocks.asleep {
             self.periph.clocks.select(asleep);
@@ -3542,14 +3553,8 @@ impl Rp2040System {
     /// (CPU0 → DMA → PIO0 → PIO1 → Timer) before post-step settle and
     /// tick advancement.
     pub fn step_one(&mut self) -> Option<Tick> {
-        if !self.halted
-            && self.is_dormant()
-            && self.wait_dormant(Tick(self.current_tick.0.saturating_add(1)))
-        {
-            return Some(self.current_tick);
-        }
-        if self.halted {
-            return None;
+        if self.halted || (self.is_dormant() && self.step_dormant()) {
+            return (!self.halted).then_some(self.current_tick);
         }
         self.profile.inc_total_steps();
         self.bus.reset_banks();
@@ -5776,6 +5781,12 @@ impl Rp2040System {
         }
         // Pending IRQs exist — delegate to cold path for exception entry.
         // Reborrow `self` so the compiler doesn't complain about the split borrow above.
+        self.service_pending_irqs(core_id);
+    }
+
+    #[cold]
+    #[inline(never)]
+    fn service_pending_irqs(&mut self, core_id: usize) {
         self.enter_pending_exception(core_id);
         if self.periph.clocks.asleep {
             self.select_sleep();
@@ -6580,6 +6591,13 @@ impl Rp2040System {
     pub fn is_dormant(&self) -> bool {
         self.periph.xosc.power != mimop_rp_common::Dormant::Running
     }
+    #[cold]
+    #[inline(never)]
+    fn step_dormant(&mut self) -> bool {
+        self.wait_dormant(Tick(self.current_tick.0.saturating_add(1)))
+    }
+    #[cold]
+    #[inline(never)]
     fn wait_dormant(&mut self, limit: Tick) -> bool {
         use mimop_rp_common::Dormant;
         let now = self.current_tick.0;
