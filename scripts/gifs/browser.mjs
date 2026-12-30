@@ -1,7 +1,7 @@
 // Records a web page, driven with a visible mouse pointer: the web UI, the F Prime ground system or C2A DevTools.
 //
 //   web/bindings/build-wasm.sh && (cd web && pnpm build:samples)
-//   node scripts/gifs/browser.mjs overview    # assets/demo/overview.gif
+//   node scripts/gifs/browser.mjs overview    # assets/demo/overview.gif, needs the optional DMA Pico sample
 //   node scripts/gifs/browser.mjs browser     # assets/demo/browser.gif, needs the optional DMA Pico sample
 //   PORT=8900 node scripts/gifs/browser.mjs c2a  # assets/demo/c2a.gif, needs the tools of scripts/c2a-devtools.sh
 //   node scripts/gifs/browser.mjs fprime      # assets/demo/fprime.gif, needs MIMOP_ZEPHYR_PYTHON of scripts/fprime-gds.sh
@@ -78,11 +78,8 @@ async function type(page, text) {
 }
 
 async function overview(page) {
-  const status = page.getByRole("status", { name: "Emulator state" });
-  await page.waitForTimeout(1200);
-  await click(page, page.getByRole("button", { name: "Run Blink" }));
-  await expect(status).toHaveText("Running");
-  await page.waitForTimeout(2600);
+  await startGame(page);
+  await jump(page, 3);
 
   await click(page, page.getByRole("button", { name: /^Board:/ }));
   await page.waitForTimeout(700);
@@ -95,13 +92,17 @@ async function overview(page) {
   await click(page, page.getByRole("button", { name: "Run", exact: true }));
   await page.waitForTimeout(1200);
   await click(page, page.locator(".xterm-screen:visible").first());
-  await type(page, "kernel version");
-  await page.waitForTimeout(900);
   await type(page, "device list");
   await page.waitForTimeout(2500);
 }
 
 async function game(page) {
+  await startGame(page, ["A down", "A up"]);
+  await jump(page, 5);
+}
+
+/** Opens the game console, moves through its menu and starts the first game. */
+async function startGame(page, moves = []) {
   await click(page, page.locator("#project-select"));
   await page.waitForTimeout(700);
   await click(page, page.locator("[data-sample-id=dma-cpu-gamepico]"));
@@ -109,16 +110,18 @@ async function game(page) {
   await click(page, page.getByRole("button", { name: "Run", exact: true }));
   const output = page.locator(".xterm-rows").first();
   await expect(output).toContainText("beat 1", { timeout: 60_000 });
-  for (const label of ["A down", "A up"]) {
+  for (const label of moves) {
     await click(page, page.getByLabel(label));
     await page.waitForTimeout(700);
   }
-  const press = page.getByLabel("A press");
-  await click(page, press);
+  await click(page, page.getByLabel("A press"));
   await expect(output).toContainText("start: ", { timeout: 60_000 });
   await page.waitForTimeout(1500);
-  for (let i = 0; i < 5; i++) {
-    await click(page, press);
+}
+
+async function jump(page, times) {
+  for (let i = 0; i < times; i++) {
+    await click(page, page.getByLabel("A press"));
     await page.waitForTimeout(1100);
   }
 }

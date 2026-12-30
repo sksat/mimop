@@ -15,7 +15,7 @@ boards such as the Raspberry Pi Pico, Arduino UNO and STM32 Nucleo, on the comma
 line or in a browser. Besides the CPU, it emulates the chip's peripherals and the
 LEDs and buttons on the board.
 
-![Blink runs on a Pico, then the board is switched to a Nucleo and a Zephyr shell answers commands](assets/demo/overview.gif)
+![A game runs on a Pico with a display and joysticks, then the board is switched to a Nucleo and a Zephyr shell answers commands](assets/demo/overview.gif)
 
 - **Debugging.** Read UART output and debug logs (RTT, defmt), record pins as
   waveforms, or attach GDB or probe-rs.

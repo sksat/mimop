@@ -13,7 +13,7 @@
 mimop (*mimic* + *operation*) は、Raspberry Pi Pico、Arduino UNO、STM32 Nucleo などのファームウェアを、コマンドラインやブラウザで実行できるマイコンエミュレータです。
 CPU だけでなく、チップのペリフェラルと、ボード上の LED やボタンもエミュレートします。
 
-![Pico で Blink を実行した後、ボードを Nucleo に切り替え、Zephyr のシェルにコマンドを入力する様子](assets/demo/overview.gif)
+![ディスプレイとジョイスティックをつないだ Pico でゲームを遊んだ後、ボードを Nucleo に切り替え、Zephyr のシェルにコマンドを入力する様子](assets/demo/overview.gif)
 
 - **デバッグ**：UART の出力やデバッグログ (RTT、defmt) を読み、ピンの変化を波形として記録できます。GDB と probe-rs も接続できます。
 - **自動テスト**：仮想時間で実行するため、ファームウェアと入力が同じなら結果は常に一致します。CI でも同じ結果になります。
