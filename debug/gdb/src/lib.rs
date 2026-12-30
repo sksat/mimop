@@ -16,6 +16,7 @@ pub use adapter::*;
 mod tests;
 
 pub trait GdbDebuggee: DebugTarget {
+    fn select_memory_core(&mut self, _core: u8) {}
     type Profile: CortexMProfile;
     fn core_active(&self, core: mimop::debug::CoreId) -> bool {
         core < self.core_count()
@@ -27,6 +28,9 @@ where
     T::Profile: CortexMProfile,
 {
     type Profile = T::Profile;
+    fn select_memory_core(&mut self, core: u8) {
+        mimop_cortex_m::debug::CortexMDebug::select_memory_core(self, core)
+    }
     fn core_active(&self, core: mimop::debug::CoreId) -> bool {
         mimop_cortex_m::debug::CortexMDebug::core_active(self, core)
     }

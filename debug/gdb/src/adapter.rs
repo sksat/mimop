@@ -240,10 +240,14 @@ impl<T: GdbDebuggee> MultiThreadBase for GdbTarget<T> {
         data: &mut [u8],
         _tid: Tid,
     ) -> TargetResult<usize, Self> {
+        self.sys
+            .select_memory_core(tid_to_core(_tid).map_err(TargetError::Fatal)?);
         Ok(self.sys.read_memory_mut(start_addr, data))
     }
 
     fn write_addrs(&mut self, start_addr: u32, data: &[u8], _tid: Tid) -> TargetResult<(), Self> {
+        self.sys
+            .select_memory_core(tid_to_core(_tid).map_err(TargetError::Fatal)?);
         let written = self.sys.write_memory(start_addr, data);
         if written == data.len() {
             Ok(())

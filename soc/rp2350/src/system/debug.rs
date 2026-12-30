@@ -20,6 +20,7 @@ pub struct Target {
     pub sys: Rp2350System,
     cores: [Core; 2],
     breaks: std::collections::BTreeSet<u32>,
+    selected: usize,
     rescue: u32,
     limit: u64,
 }
@@ -30,6 +31,7 @@ impl Target {
             limit,
             cores: Default::default(),
             breaks: Default::default(),
+            selected: 0,
             rescue: 0,
         }
     }
@@ -106,6 +108,9 @@ impl Target {
 }
 impl CortexMDebug for Target {
     type Profile = ArmV7EMFpu;
+    fn select_memory_core(&mut self, c: u8) {
+        self.selected = usize::from(c == 1)
+    }
 }
 impl DebugTarget for Target {
     fn core_count(&self) -> u8 {
@@ -165,9 +170,17 @@ impl DebugTarget for Target {
         debug_regs::write_debug_register(cpu, r, v)
     }
     fn read_memory(&self, a: u32, b: &mut [u8]) -> usize {
+        if b.len() == 4 && Self::debug_addr(a) {
+            b.copy_from_slice(&self.word(self.selected, a).to_le_bytes());
+            return 4;
+        }
         self.sys.read_memory(a, b)
     }
     fn write_memory(&mut self, a: u32, b: &[u8]) -> usize {
+        if b.len() == 4 && Self::debug_addr(a) {
+            self.write_word(self.selected, a, u32::from_le_bytes(b.try_into().unwrap()));
+            return 4;
+        }
         self.sys.write_memory(a, b)
     }
     fn set_breakpoint(&mut self, a: u32) -> Option<BreakpointId> {
@@ -266,7 +279,7 @@ impl DapTarget for Target {
         if i >= 2 {
             return false;
         }
-        if b.len() == 4 && a >= 0x40000000 {
+        if b.len() == 4 && Self::debug_addr(a) {
             b.copy_from_slice(&self.word(i as usize, a).to_le_bytes());
             true
         } else {
@@ -277,7 +290,7 @@ impl DapTarget for Target {
         if i >= 2 {
             return false;
         }
-        if b.len() == 4 && a >= 0x40000000 {
+        if b.len() == 4 && Self::debug_addr(a) {
             self.write_word(i as usize, a, u32::from_le_bytes(b.try_into().unwrap()));
             true
         } else {
@@ -286,6 +299,10 @@ impl DapTarget for Target {
     }
 }
 impl Target {
+    fn debug_addr(a: u32) -> bool {
+        a.is_multiple_of(4)
+            && matches!(a,0x400d801c..=0x400d8028|0xd0000000|0xe0000000..=0xe00fffff)
+    }
     fn word(&self, i: usize, a: u32) -> u32 {
         let c = &self.cores[i];
         match a {

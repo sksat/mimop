@@ -217,6 +217,8 @@ pub struct ArmV7EMFpu;
 
 /// Register set and cores currently visible to a debugger.
 pub trait CortexMDebug: mimop::debug::DebugTarget {
+    /// Select the thread's private peripheral view for a debugger memory request.
+    fn select_memory_core(&mut self, _core: u8) {}
     type Profile;
     fn core_active(&self, core: mimop::debug::CoreId) -> bool {
         core < self.core_count()

@@ -137,6 +137,13 @@ fn stm32_gdb() {
         check_gdb(board);
     }
 }
+#[test]
+#[ignore = "requires localhost TCP"]
+fn rp2350_gdb() {
+    for board in ["pico2", "xiao-rp2350"] {
+        check_gdb(board);
+    }
+}
 fn exercise_rsp(mut conn: std::net::TcpStream, board: &str) {
     use mimop_gdb::{ArmV6M, ArmV7EMFpu, ArmV7M, CortexMProfile};
     use std::io::{Read, Write};
@@ -180,7 +187,9 @@ fn exercise_rsp(mut conn: std::net::TcpStream, board: &str) {
     };
     // CPUID at SCS offset 0xd00 in cpu/cortex-m/src/v7m/scs.rs
     // and cpu/cortex-m/src/v6m/scs.rs (G071).
+    let rp = matches!(board, "pico2" | "xiao-rp2350");
     let (xml, cpuid) = match board {
+        "pico2" | "xiao-rp2350" => (ArmV7EMFpu::xml(), 0x410fd213),
         "nucleo-g071rb" => (ArmV6M::xml(), 0x410c_c601u32),
         "blue-pill" => (ArmV7M::xml(), 0x411f_c231),
         "nucleo-h743zi2" | "nucleo-h753zi" => (ArmV7EMFpu::xml(), 0x411f_c271),
@@ -209,9 +218,21 @@ fn exercise_rsp(mut conn: std::net::TcpStream, board: &str) {
     packet("qSupported:swbreak+");
     let stop = packet("?");
     assert!(stop.starts_with(['T', 'S']), "{board} {stop}");
+    if rp {
+        assert_eq!(packet("Hg2"), "OK");
+        assert_eq!(packet("P2=01020304"), "OK");
+        assert_eq!(packet("p2"), "01020304");
+        assert_eq!(packet("md0000000,4"), "01000000");
+        assert_eq!(packet("Hg1"), "OK");
+        assert_eq!(packet("md0000000,4"), "00000000");
+    }
     assert_eq!(packet("g").len(), hex_len, "{board}");
     let pc = format!("p{:x}", reg("pc"));
-    assert_eq!(packet(&pc), "40000008", "{board}");
+    assert_eq!(
+        packet(&pc),
+        if rp { "40000010" } else { "40000008" },
+        "{board}"
+    );
     if xml == ArmV7EMFpu::xml() {
         assert_eq!(packet(&format!("p{:x}", reg("d0"))), "0000000000000000");
         assert_eq!(packet(&format!("p{:x}", reg("fpscr"))), "00000000");
@@ -225,21 +246,27 @@ fn exercise_rsp(mut conn: std::net::TcpStream, board: &str) {
         format!("{:08x}", cpuid.swap_bytes()),
         "{board}"
     );
-    assert_eq!(packet("Z0,08000044,2"), "OK");
+    assert_eq!(
+        packet(if rp { "Z0,10000044,2" } else { "Z0,08000044,2" }),
+        "OK"
+    );
     assert_eq!(packet("Hc1"), "OK");
     let stop = packet("c");
     assert!(
         stop.starts_with("T05") && stop.contains("swbreak:;"),
         "{board} {stop}"
     );
-    assert_eq!(packet(&pc), "44000008");
-    assert_eq!(packet("z0,08000044,2"), "OK");
+    assert_eq!(packet(&pc), if rp { "44000010" } else { "44000008" });
+    assert_eq!(
+        packet(if rp { "z0,10000044,2" } else { "z0,08000044,2" }),
+        "OK"
+    );
     // Rewind to MOVS because the breakpoint is on a self-branch.
-    assert_eq!(packet("Pf=42000008"), "OK");
-    assert_eq!(packet(&pc), "42000008");
+    assert_eq!(packet(if rp { "Pf=42000010" } else { "Pf=42000008" }), "OK");
+    assert_eq!(packet(&pc), if rp { "42000010" } else { "42000008" });
     let step = packet("s");
     assert!(step == "S05" || step.starts_with("T05"), "{step}");
-    assert_eq!(packet(&pc), "44000008");
+    assert_eq!(packet(&pc), if rp { "44000010" } else { "44000008" });
     assert_eq!(packet("Z2,20000000,4"), "");
     assert_eq!(packet("D"), "OK");
 }
@@ -250,7 +277,11 @@ fn check_gdb(board: &str) {
         net::TcpStream,
         process::Stdio,
     };
-    let (_dir, path) = write_elf(FLASH);
+    let (_dir, path) = write_elf(if matches!(board, "pico2" | "xiao-rp2350") {
+        0x10000000
+    } else {
+        FLASH
+    });
     let mut server = Command::new(env!("CARGO_BIN_EXE_mimop"))
         .arg("run")
         .arg(path)
