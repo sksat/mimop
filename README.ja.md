@@ -80,9 +80,9 @@ Hello from mimop!
 | MPU | · | ✅ | ✅ | ✅ | · | ✅ | ✅ | ✅ | · | ✅ |
 | TrustZone | · | · | 🟡 | · | · | · | · | · | · | · |
 | GPIO | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
-| UART | ✅ | [🟡](docs/mcu.md#uart-spi-and-i2c) | [🟡](docs/mcu.md#uart-spi-and-i2c) | [🟡](docs/mcu.md#serial-interfaces) | [🟡](docs/mcu.md#serial-interfaces) | [🟡](docs/mcu.md#serial-interfaces) | [🟡](docs/mcu.md#serial-interfaces) | [🟡](docs/mcu.md#serial-interfaces) | 🟡 | ❌ |
-| [SPI](docs/connecting.md#spi-and-i2c-components) | ✅ | [🟡](docs/mcu.md#uart-spi-and-i2c) | [🟡](docs/mcu.md#uart-spi-and-i2c) | 🟡 | 🟡 | 🟡 | 🟡 | 🟡 | ❌ | ❌ |
-| [I2C](docs/connecting.md#spi-and-i2c-components) | [🟡](docs/mcu.md#atmega328p) | [🟡](docs/mcu.md#uart-spi-and-i2c) | [🟡](docs/mcu.md#uart-spi-and-i2c) | 🟡 | 🟡 | 🟡 | 🟡 | 🟡 | ❌ | ❌ |
+| UART | ✅ | [🟡](docs/mcu.md#uart-spi-and-i2c) | [🟡](docs/mcu.md#uart-spi-and-i2c) | [🟡](docs/mcu.md#serial-interfaces) | [🟡](docs/mcu.md#serial-interfaces) | [🟡](docs/mcu.md#serial-interfaces) | [🟡](docs/mcu.md#serial-interfaces) | [🟡](docs/mcu.md#serial-interfaces) | 🟡 | [🟡](docs/mcu.md#nrf52840) |
+| [SPI](docs/connecting.md#spi-and-i2c-components) | ✅ | [🟡](docs/mcu.md#uart-spi-and-i2c) | [🟡](docs/mcu.md#uart-spi-and-i2c) | 🟡 | 🟡 | 🟡 | 🟡 | 🟡 | ❌ | [🟡](docs/mcu.md#nrf52840) |
+| [I2C](docs/connecting.md#spi-and-i2c-components) | [🟡](docs/mcu.md#atmega328p) | [🟡](docs/mcu.md#uart-spi-and-i2c) | [🟡](docs/mcu.md#uart-spi-and-i2c) | 🟡 | 🟡 | 🟡 | 🟡 | 🟡 | ❌ | [🟡](docs/mcu.md#nrf52840) |
 | Timer / PWM | 🟡 | ✅ | ✅ | 🟡 | 🟡 | 🟡 | 🟡 | 🟡 | 🟡 | 🟡 |
 | ADC | [🟡](docs/mcu.md#atmega328p) | ✅ | ✅ | [🟡](docs/mcu.md#adc-and-dac) | [🟡](docs/mcu.md#adc-and-dac) | [🟡](docs/mcu.md#adc-and-dac) | [🟡](docs/mcu.md#adc-and-dac) | [🟡](docs/mcu.md#adc-and-dac) | ❌ | ❌ |
 | DAC | · | · | · | ❌ | · | · / ❌ | ❌ | [🟡](docs/mcu.md#adc-and-dac) | · | · |

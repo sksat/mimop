@@ -537,13 +537,29 @@ because the bootloader and UF2 files are not supported.
 | RTC, TIMER | ✅ |
 | Clock, power, FICR and UICR at startup | ✅ |
 | Flash writing (NVMC) | ❌ |
-| UART, SPI, I2C, USB | ❌ |
+| UART0, UARTE0/1 | 🟡 |
+| SPI0–2, SPIM0–3, TWI0/1, TWIM0/1 | 🟡 |
+| SPIS, TWIS, USB | ❌ |
 | SAADC, PWM, watchdog | ❌ |
 | RNG, TEMP | ❌ |
 | Radio | ❌ |
 
 Link an ELF for 1 MiB of flash at address 0 and 256 KiB of RAM at `0x20000000`, without
 SoftDevice or a bootloader.
+
+On the DK and XIAO, terminal 0 follows UART0 or UARTE0 and terminal 1
+follows UARTE1. Connect TXD and RXD in PSEL. The DK console uses P0.06
+and P0.08, and XIAO D6 and D7 are P1.11 and P1.12. The terminal follows
+the controller even if firmware chooses other pins. CTS and RTS are active low.
+UART0 uses byte registers. UARTE latches Data RAM buffers at START.
+
+For SPI and I2C components, specify the controller number **plus one**
+(e.g. SPI3 for SPIM2) and match the PSEL pins. Use GPIO for chip select
+and display control. Disable the slot before changing PSEL or switching modes.
+Unsupported accesses including EasyDMA lists and SPIM3 hardware CSN and DCX
+halt execution. The model schedules whole frames, rounds durations up to
+ticks and approximates stop and suspend timing. It does not simulate individual
+wire edges, clock stretching, electrical contention or DMA arbitration.
 
 Clock startup times, the order of simultaneous events and the fixed PPI channels are
 based on Nordic's register descriptions and example firmware. They still have to be
