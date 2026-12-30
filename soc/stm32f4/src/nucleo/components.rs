@@ -1,31 +1,32 @@
 use super::*;
+use crate::gpio::{Pad, pad_key};
 use mimop_core::bus_component::BusSignal;
-use mimop_stm32l476::gpio::{Pad, pad_key};
 
-impl PinWiring for NucleoL476rgSystem {
+impl<B: NucleoProfile> PinWiring for Nucleo64F4<B> {
     type Pad = Pad;
 
     fn wired(&self) -> &[(BusComponentSpec, u8)] {
-        &self.devices
+        &self.components
     }
 
     fn wired_mut(&mut self) -> &mut Vec<(BusComponentSpec, u8)> {
-        &mut self.devices
+        &mut self.components
     }
 
     fn instances(&self, spi: bool) -> Vec<u8> {
         if spi {
-            SpiId::ALL.iter().map(|id| id.index() as u8 + 1).collect()
+            B::Chip::SPI.iter().map(|id| id.index() as u8 + 1).collect()
         } else {
             I2cId::ALL.iter().map(|id| id.index() as u8 + 1).collect()
         }
     }
 
     fn pad(&self, name: &str) -> Option<(Pad, String)> {
+        // LQFP64 omits PB11 and all of D except PD2. PH0/1 lie outside the snapshot.
         let pad = match self.pin_by_name(name) {
-            Some(n) => (PORTS[usize::from(n / 16)], usize::from(n % 16)),
-            None if name == "PH0" => (PortId::H, 0),
-            None if name == "PH1" => (PortId::H, 1),
+            Some(n @ (0..=26 | 28..=47 | 50)) => (PORTS[usize::from(n / 16)], usize::from(n % 16)),
+            _ if name == "PH0" => (PortId::H, 0),
+            _ if name == "PH1" => (PortId::H, 1),
             _ => return None,
         };
         Some((pad, format!("P{:?}{}", pad.0, pad.1)))
@@ -37,7 +38,7 @@ impl PinWiring for NucleoL476rgSystem {
             .bus_route_error(Self::pad_key(pad), signal, id)
     }
     fn route_label(&self, (port, pin): Pad, signal: BusSignal, n: u8) -> Option<String> {
-        mimop_stm32l476::af::bus_af(port, pin, signal, n).map(|af| format!("AF{af}"))
+        B::Chip::bus_af(port, pin, signal, n).map(|af| format!("AF{af}"))
     }
 
     fn pad_key(pad: Pad) -> u16 {

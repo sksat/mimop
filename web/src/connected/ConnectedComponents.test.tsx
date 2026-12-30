@@ -5,7 +5,7 @@ it("releases keys and simultaneous pointers on cancel, blur and pause", () => {
   const onDrive = vi.fn();
   const props = {
     board: "pico" as const,
-    devices: [],
+    componentStatus: [],
     input: { onDrive, driven: new Map(), enabled: true },
     canvas: { current: null },
     config: {
@@ -39,7 +39,7 @@ it("releases keys and simultaneous pointers on cancel, blur and pause", () => {
 
 it("shows every component with its pins and only one live display", () => {
   const spec = "st7789,sck=GP18,mosi=GP19,dc=GP16,cs=GP17,rst=GP20,bl=GP21";
-  const v = render(<ConnectedComponents board="pico" devices={[]} running input={{ onDrive: vi.fn(), driven: new Map(), enabled: true }}
+  const v = render(<ConnectedComponents board="pico" componentStatus={[]} running input={{ onDrive: vi.fn(), driven: new Map(), enabled: true }}
     canvas={{ current: null }} config={{ components: ["button,pin=GP7,name=B", spec, spec.replace("GP17", "GP22"), "24c02@0x50,scl=GP5,sda=GP4"], controlPins: { GP7: 7 } }} />);
   expect(v.getAllByLabelText("ST7789")).toHaveLength(1);
   expect(Array.from(v.getAllByRole("list", { name: "ST7789 pins" })[0].children, pin => pin.getAttribute("data-pin")))
@@ -50,7 +50,7 @@ it("shows every component with its pins and only one live display", () => {
 
 it("shows LED levels without driving the pad", () => {
   const props = {
-    board: "pico" as const, devices: [], running: true,
+    board: "pico" as const, componentStatus: [], running: true,
     input: { onDrive: vi.fn(), driven: new Map(), enabled: true },
     canvas: { current: null },
     config: { components: ["led,pin=GP2,name=D"], controlPins: { GP2: 2 } },
@@ -65,7 +65,7 @@ it("shows LED levels without driving the pad", () => {
 
 it("keeps an active-low LED off until its pin level is known", () => {
   const props = {
-    board: "pico" as const, devices: [], running: true,
+    board: "pico" as const, componentStatus: [], running: true,
     input: { onDrive: vi.fn(), driven: new Map(), enabled: true },
     canvas: { current: null },
     config: { components: ["led,pin=GP2,name=D,active=low"], controlPins: { GP2: 2 } },

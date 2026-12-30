@@ -32,7 +32,7 @@ fn circuit_is_not_serialized() {
     let mut board = XiaoRp2040System::new();
     board
         .load_components(&mimop_components::gpio::graph::GpioWiring {
-            devices: vec![],
+            components: vec![],
             connections: vec![],
         })
         .unwrap();

@@ -1,38 +1,38 @@
-/// Type of external device that can be connected to GPIO pins.
+/// Type of external component that can be connected to GPIO pins.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub enum DeviceType {
+pub enum ComponentType {
     /// LED: observes a GPIO pin output level. Single input port "anode".
     Led,
     /// Push button: drives a GPIO pin input level. Single output port "out".
     PushButton,
 }
 
-/// Direction of a device port relative to the device.
+/// Direction of a component port relative to the component.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PortDirection {
-    /// Device reads from this port (e.g., LED anode observes GPIO output).
+    /// Component reads from this port (e.g., LED anode observes GPIO output).
     Input,
-    /// Device drives this port (e.g., button output drives GPIO input).
+    /// Component drives this port (e.g., button output drives GPIO input).
     Output,
 }
 
-/// Static definition of a device port.
+/// Static definition of a component port.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct PortDef {
     pub name: &'static str,
     pub direction: PortDirection,
 }
 
-impl DeviceType {
-    /// Port definitions of this device type. A port's position in this slice
+impl ComponentType {
+    /// Port definitions of this component type. A port's position in this slice
     /// is the `port_index` used by the compiled connection table.
     pub fn ports(self) -> &'static [PortDef] {
         match self {
-            DeviceType::Led => &[PortDef {
+            ComponentType::Led => &[PortDef {
                 name: "anode",
                 direction: PortDirection::Input,
             }],
-            DeviceType::PushButton => &[PortDef {
+            ComponentType::PushButton => &[PortDef {
                 name: "out",
                 direction: PortDirection::Output,
             }],
@@ -55,7 +55,7 @@ mod tests {
 
     #[test]
     fn led_has_one_input_port() {
-        let ports = DeviceType::Led.ports();
+        let ports = ComponentType::Led.ports();
         assert_eq!(ports.len(), 1);
         assert_eq!(ports[0].name, "anode");
         assert_eq!(ports[0].direction, PortDirection::Input);
@@ -63,7 +63,7 @@ mod tests {
 
     #[test]
     fn push_button_has_one_output_port() {
-        let ports = DeviceType::PushButton.ports();
+        let ports = ComponentType::PushButton.ports();
         assert_eq!(ports.len(), 1);
         assert_eq!(ports[0].name, "out");
         assert_eq!(ports[0].direction, PortDirection::Output);
@@ -71,17 +71,17 @@ mod tests {
 
     #[test]
     fn find_port_by_name() {
-        assert!(DeviceType::Led.find_port("anode").is_some());
-        assert!(DeviceType::Led.find_port("out").is_none());
-        assert!(DeviceType::PushButton.find_port("out").is_some());
-        assert!(DeviceType::PushButton.find_port("anode").is_none());
+        assert!(ComponentType::Led.find_port("anode").is_some());
+        assert!(ComponentType::Led.find_port("out").is_none());
+        assert!(ComponentType::PushButton.find_port("out").is_some());
+        assert!(ComponentType::PushButton.find_port("anode").is_none());
     }
 
     #[test]
     fn find_port_returns_correct_index() {
-        let (idx, _) = DeviceType::Led.find_port("anode").unwrap();
+        let (idx, _) = ComponentType::Led.find_port("anode").unwrap();
         assert_eq!(idx, 0);
-        let (idx, _) = DeviceType::PushButton.find_port("out").unwrap();
+        let (idx, _) = ComponentType::PushButton.find_port("out").unwrap();
         assert_eq!(idx, 0);
     }
 }

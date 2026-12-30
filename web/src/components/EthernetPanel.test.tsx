@@ -55,7 +55,7 @@ it("mounts newest first with stable rows and MAC addresses while updating", asyn
 });
 
 it.each(["nucleo-h743zi2", "nucleo-h753zi"] as const)("opens Ethernet only from the jack on %s", board => {
-  const area = { specs: [], devices: [], gpio: undefined, ledOn: false, ledRgb: undefined };
+  const area = { specs: [], componentStatus: [], gpio: undefined, ledOn: false, ledRgb: undefined };
   const view = (linkMbps: number, plugged = true, count = 201) =>
     <BoardArea {...area} board={board} ethernet={{ ...props, plugged, linkMbps, capture: { ...props.capture, count, dropped: count ? 3 : 0 } }} />;
   const { rerender } = render(view(0, false));

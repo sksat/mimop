@@ -10,7 +10,7 @@ type BootEvent = Extract<EventPayload, { type: "boot_config" }>;
 /** Worker boot settings, including the initial session replay and command acknowledgments. */
 export function useBootChannel(send: (command: SessionCommand) => void, session: React.RefObject<BootSession | undefined>) {
   const [bootConfig, setBootConfig] = useState<BootConfig>({ mmio: "strict", bootRom: null, components: [] });
-  const [bus, setBus] = useState<{ supported: boolean; devices: BusComponentInfo[] }>({ supported: false, devices: [] });
+  const [bus, setBus] = useState<{ supported: boolean; componentStatus: BusComponentInfo[] }>({ supported: false, componentStatus: [] });
   // Keeps the rejected list with its message so a later request for other
   // components can tell a fresh rejection from a stale one.
   const [componentError, setComponentError] = useState<{ message: string; specs: string[] } | null>(null);
@@ -72,7 +72,7 @@ export function useBootChannel(send: (command: SessionCommand) => void, session:
     let reload = false;
     if (replayRemaining.current === 0 && sendQueued()) return false;
     if (pendingChange.current && !initial && replayRemaining.current === 0) {
-      if (pendingChange.current.type === "set_components") setBus(previous => ({ ...previous, devices: [] }));
+      if (pendingChange.current.type === "set_components") setBus(previous => ({ ...previous, componentStatus: [] }));
       pendingChange.current = null;
       setBootSettingBusy(false);
       if (pendingBytes.current !== undefined) setBootNotice(null);
@@ -119,7 +119,7 @@ export function useBootChannel(send: (command: SessionCommand) => void, session:
 
   return { bootConfig, bootConfigReady, bootSettingBusy, liveBoot, mmioWarnings, bootNotice,
     busComponents: { ...bus, error: componentError?.message ?? null, errorFor: componentError?.specs ?? null }, acceptedComponentSpecs,
-    acceptDevices: ({ supported, devices }: Extract<EventPayload, { type: "bus_components" }>) => setBus({ supported, devices }),
+    acceptBusComponents: ({ supported, componentStatus }: Extract<EventPayload, { type: "bus_components" }>) => setBus({ supported, componentStatus }),
     join(snapshot: import("../session/transport").ConnectSnapshot) {
       awaitingInitial.current = false;
       replayRemaining.current = 0;
@@ -131,7 +131,7 @@ export function useBootChannel(send: (command: SessionCommand) => void, session:
       setBootNotice(null);
       clearWarnings();
       acceptConfig({ ...snapshot, type: "boot_config" }, false);
-      setBus({ supported: snapshot.supported, devices: snapshot.devices });
+      setBus({ supported: snapshot.supported, componentStatus: snapshot.componentStatus });
     },
     init, acceptConfig, acceptError, change,
     expectsReplayAck: () => awaitingInitial.current || replayRemaining.current > 0,

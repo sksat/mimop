@@ -5,7 +5,7 @@ import { EMPTY_INPUT_CAPABILITIES } from "../../recording/types";
 
 const input = { enabled: true, driven: new Map(), onDrive: vi.fn(), onAnalog: vi.fn(), analogPins: new Set([26, 27, 28, 29]),
   caps: { ...EMPTY_INPUT_CAPABILITIES, gpioDriveLo: -1, gpioDriveHi: -1, adcChannels: 15 } };
-const props = { input, specs: [], devices: [], gpio: undefined, ledOn: false, ledRgb: undefined };
+const props = { input, specs: [], componentStatus: [], gpio: undefined, ledOn: false, ledRgb: undefined };
 
 it("opens without driving and restores focus after switching pins", () => {
   render(<BoardArea board="pico" {...props} />);

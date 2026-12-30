@@ -180,7 +180,7 @@ pub struct Atmega328pSystem {
     pub eeprom: AvrEeprom,
     pub extint: AvrExtInt,
     pub wdt: AvrWatchdog,
-    /// Device model on the TWI/I2C bus. Defaults to an empty bus (all NACKs);
+    /// TWI/I2C bus model. Defaults to an empty bus (all NACKs);
     /// tests inject a slave model via [`Atmega328pSystem::set_twi_bus`].
     twi_bus: Box<dyn I2cBus>,
     /// Host model state cannot be serialized. True after set_twi_bus.
@@ -305,7 +305,7 @@ impl Atmega328pSystem {
         self.window_io_accesses
     }
 
-    /// Inject the device model present on the TWI/I2C bus (replaces the default
+    /// Inject the TWI/I2C bus model (replaces the default
     /// empty bus). Used to wire a simulated slave for firmware tests.
     pub fn set_twi_bus(&mut self, bus: Box<dyn I2cBus>) {
         self.twi_bus = bus;

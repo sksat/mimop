@@ -11,7 +11,7 @@ const SCHEMA_VERSION: u32 = 11;
 
 #[derive(serde::Serialize, serde::Deserialize)]
 struct NucleoG071rbState {
-    devices: Vec<(crate::BusComponentSpec, u8)>,
+    components: Vec<(crate::BusComponentSpec, u8)>,
     soc: Stm32g071State,
     host_drive_mask: u64,
     host_drive_level: u64,
@@ -31,7 +31,7 @@ impl SaveState for NucleoG071rbSystem {
             },
             &NucleoG071rbState {
                 soc: self.system.to_state()?,
-                devices: self.devices.clone(),
+                components: self.components.clone(),
                 host_drive_mask: self.host_drive.drive,
                 host_drive_level: self.host_drive.level,
                 button_pressed: self.button_pressed,
@@ -49,7 +49,7 @@ impl SaveState for NucleoG071rbSystem {
         }
         let system = Stm32g071System::from_state(state.soc)?;
         let restored = Self {
-            devices: state.devices,
+            components: state.components,
             system,
             host_drive: GpioDrive {
                 drive: state.host_drive_mask,

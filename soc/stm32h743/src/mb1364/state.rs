@@ -10,7 +10,7 @@ const SCHEMA_VERSION: u32 = 22;
 
 #[derive(serde::Serialize, serde::Deserialize)]
 struct Mb1364State {
-    devices: Vec<(super::BusComponentSpec, u8)>,
+    components: Vec<(super::BusComponentSpec, u8)>,
     soc: Stm32h743State,
     host_drive_mask: u64,
     host_adc: [Option<u32>; super::ADC_PADS.len()],
@@ -29,7 +29,7 @@ impl<M: Model> SaveState for Mb1364<M> {
                 firmware_fingerprint: self.firmware_fingerprint,
             },
             &Mb1364State {
-                devices: self.devices.clone(),
+                components: self.components.clone(),
                 soc: self.system.to_state()?,
                 host_drive_mask: self.host_drive.drive,
                 host_adc: self.host_adc,
@@ -67,7 +67,7 @@ impl<M: Model> SaveState for Mb1364<M> {
         }
         let restored = Self {
             model: std::marker::PhantomData,
-            devices: state.devices,
+            components: state.components,
             system,
             host_adc: state.host_adc,
             host_drive: GpioDrive {

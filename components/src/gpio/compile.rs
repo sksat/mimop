@@ -1,21 +1,21 @@
-use crate::gpio::device::PortDirection;
+use crate::gpio::component::PortDirection;
 use crate::gpio::graph::{GpioWiring, ValidationError};
 
 /// Default GPIO count for a 30-pin bank. Use `GpioConnectionTable::compile_with_gpio_count`
 /// for SoCs with different pin counts.
 pub const DEFAULT_GPIO_COUNT: usize = 30;
 
-/// An observer entry: a device port that reads a GPIO pin's level.
+/// An observer entry: a component port that reads a GPIO pin's level.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ObserverEntry {
-    pub device_index: usize,
+    pub component_index: usize,
     pub port_index: u8,
 }
 
-/// A driver entry: a device port that drives a GPIO pin's level.
+/// A driver entry: a component port that drives a GPIO pin's level.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DriverEntry {
-    pub device_index: usize,
+    pub component_index: usize,
     pub port_index: u8,
 }
 
@@ -26,13 +26,13 @@ pub struct DriverEntry {
 #[derive(Debug)]
 pub struct GpioConnectionTable {
     gpio_count: usize,
-    /// Per-GPIO list of observer devices (sorted by (device_index, port_index)).
+    /// Per-GPIO list of observer components (sorted by (component_index, port_index)).
     observers: Vec<Vec<ObserverEntry>>,
-    /// Per-GPIO driver device (at most one Output port per GPIO).
+    /// Per-GPIO driver component (at most one Output port per GPIO).
     drivers: Vec<Option<DriverEntry>>,
-    /// Reverse map: device_index → GPIO pin it drives (for Output devices).
-    /// `None` if the device has no driver connection.
-    device_driver_gpio: Vec<Option<u8>>,
+    /// Reverse map: component_index → GPIO pin it drives (for Output components).
+    /// `None` if the component has no driver connection.
+    component_driver_gpio: Vec<Option<u8>>,
 }
 
 /// Error from compiling a [`GpioWiring`] into a [`GpioConnectionTable`].
@@ -65,20 +65,20 @@ impl GpioConnectionTable {
 
         let mut observers: Vec<Vec<ObserverEntry>> = vec![Vec::new(); gpio_count];
         let mut drivers: Vec<Option<DriverEntry>> = vec![None; gpio_count];
-        let mut device_driver_gpio: Vec<Option<u8>> = vec![None; graph.devices.len()];
+        let mut component_driver_gpio: Vec<Option<u8>> = vec![None; graph.components.len()];
 
         for conn in &graph.connections {
             let gpio = conn.gpio as usize;
-            let device = &graph.devices[conn.device_index];
-            let (port_index, port_def) = device
-                .device_type
+            let component = &graph.components[conn.component_index];
+            let (port_index, port_def) = component
+                .component_type
                 .find_port(&conn.port)
                 .expect("validated: port must exist");
 
             match port_def.direction {
                 PortDirection::Input => {
                     observers[gpio].push(ObserverEntry {
-                        device_index: conn.device_index,
+                        component_index: conn.component_index,
                         port_index,
                     });
                 }
@@ -88,24 +88,24 @@ impl GpioConnectionTable {
                         "validated: at most one driver per GPIO"
                     );
                     drivers[gpio] = Some(DriverEntry {
-                        device_index: conn.device_index,
+                        component_index: conn.component_index,
                         port_index,
                     });
-                    device_driver_gpio[conn.device_index] = Some(conn.gpio);
+                    component_driver_gpio[conn.component_index] = Some(conn.gpio);
                 }
             }
         }
 
         // Sort observers for deterministic order (permutation invariance)
         for obs in &mut observers {
-            obs.sort_by_key(|e| (e.device_index, e.port_index));
+            obs.sort_by_key(|e| (e.component_index, e.port_index));
         }
 
         Ok(GpioConnectionTable {
             gpio_count,
             observers,
             drivers,
-            device_driver_gpio,
+            component_driver_gpio,
         })
     }
 
@@ -129,42 +129,45 @@ impl GpioConnectionTable {
         self.drivers.get(gpio as usize).and_then(|d| d.as_ref())
     }
 
-    /// Get the GPIO pin driven by a device, if any.
-    /// Returns `None` if `device_index` is out of range or the device has no driver.
-    pub fn device_driver_gpio(&self, device_index: usize) -> Option<u8> {
-        self.device_driver_gpio.get(device_index).copied().flatten()
+    /// Get the GPIO pin driven by a component, if any.
+    /// Returns `None` if `component_index` is out of range or the component has no driver.
+    pub fn component_driver_gpio(&self, component_index: usize) -> Option<u8> {
+        self.component_driver_gpio
+            .get(component_index)
+            .copied()
+            .flatten()
     }
 
-    /// Number of devices in the compiled graph.
-    pub fn device_count(&self) -> usize {
-        self.device_driver_gpio.len()
+    /// Number of components in the compiled graph.
+    pub fn component_count(&self) -> usize {
+        self.component_driver_gpio.len()
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::gpio::device::DeviceType;
-    use crate::gpio::graph::{Connection, DeviceInstance, GpioWiring};
+    use crate::gpio::component::ComponentType;
+    use crate::gpio::graph::{ComponentInstance, Connection, GpioWiring};
 
-    fn led(label: &str) -> DeviceInstance {
-        DeviceInstance {
-            device_type: DeviceType::Led,
+    fn led(label: &str) -> ComponentInstance {
+        ComponentInstance {
+            component_type: ComponentType::Led,
             label: label.to_string(),
         }
     }
 
-    fn button(label: &str) -> DeviceInstance {
-        DeviceInstance {
-            device_type: DeviceType::PushButton,
+    fn button(label: &str) -> ComponentInstance {
+        ComponentInstance {
+            component_type: ComponentType::PushButton,
             label: label.to_string(),
         }
     }
 
-    fn conn(gpio: u8, device_index: usize, port: &str) -> Connection {
+    fn conn(gpio: u8, component_index: usize, port: &str) -> Connection {
         Connection {
             gpio,
-            device_index,
+            component_index,
             port: port.to_string(),
         }
     }
@@ -182,12 +185,12 @@ mod tests {
     #[test]
     fn compile_single_led_observer() {
         let g = GpioWiring {
-            devices: vec![led("LED1")],
+            components: vec![led("LED1")],
             connections: vec![conn(25, 0, "anode")],
         };
         let table = GpioConnectionTable::compile(&g).unwrap();
         assert_eq!(table.observers(25).len(), 1);
-        assert_eq!(table.observers(25)[0].device_index, 0);
+        assert_eq!(table.observers(25)[0].component_index, 0);
         assert_eq!(table.observers(25)[0].port_index, 0);
         assert!(table.driver(25).is_none());
     }
@@ -195,13 +198,13 @@ mod tests {
     #[test]
     fn compile_single_button_driver() {
         let g = GpioWiring {
-            devices: vec![button("BTN1")],
+            components: vec![button("BTN1")],
             connections: vec![conn(15, 0, "out")],
         };
         let table = GpioConnectionTable::compile(&g).unwrap();
         assert!(table.observers(15).is_empty());
         let drv = table.driver(15).unwrap();
-        assert_eq!(drv.device_index, 0);
+        assert_eq!(drv.component_index, 0);
         assert_eq!(drv.port_index, 0);
     }
 
@@ -209,7 +212,7 @@ mod tests {
     fn compile_mixed_input_output_same_gpio() {
         // LED (Input) + Button (Output) on same GPIO is valid
         let g = GpioWiring {
-            devices: vec![led("LED1"), button("BTN1")],
+            components: vec![led("LED1"), button("BTN1")],
             connections: vec![conn(15, 0, "anode"), conn(15, 1, "out")],
         };
         let table = GpioConnectionTable::compile(&g).unwrap();
@@ -220,19 +223,19 @@ mod tests {
     #[test]
     fn compile_fanout_two_leds_same_gpio() {
         let g = GpioWiring {
-            devices: vec![led("LED1"), led("LED2")],
+            components: vec![led("LED1"), led("LED2")],
             connections: vec![conn(25, 0, "anode"), conn(25, 1, "anode")],
         };
         let table = GpioConnectionTable::compile(&g).unwrap();
         assert_eq!(table.observers(25).len(), 2);
-        assert_eq!(table.observers(25)[0].device_index, 0);
-        assert_eq!(table.observers(25)[1].device_index, 1);
+        assert_eq!(table.observers(25)[0].component_index, 0);
+        assert_eq!(table.observers(25)[1].component_index, 1);
     }
 
     #[test]
     fn compile_invalid_graph_returns_error() {
         let g = GpioWiring {
-            devices: vec![led("LED1")],
+            components: vec![led("LED1")],
             connections: vec![conn(30, 0, "anode")], // invalid GPIO
         };
         let err = GpioConnectionTable::compile(&g).unwrap_err();
@@ -246,33 +249,33 @@ mod tests {
     #[test]
     fn port_index_matches_find_port() {
         let g = GpioWiring {
-            devices: vec![led("LED1"), button("BTN1")],
+            components: vec![led("LED1"), button("BTN1")],
             connections: vec![conn(25, 0, "anode"), conn(15, 1, "out")],
         };
         let table = GpioConnectionTable::compile(&g).unwrap();
         // LED "anode" is port index 0
-        let (expected_idx, _) = DeviceType::Led.find_port("anode").unwrap();
+        let (expected_idx, _) = ComponentType::Led.find_port("anode").unwrap();
         assert_eq!(table.observers(25)[0].port_index, expected_idx);
         // Button "out" is port index 0
-        let (expected_idx, _) = DeviceType::PushButton.find_port("out").unwrap();
+        let (expected_idx, _) = ComponentType::PushButton.find_port("out").unwrap();
         assert_eq!(table.driver(15).unwrap().port_index, expected_idx);
     }
 
     #[test]
-    fn device_driver_gpio_reverse_lookup() {
+    fn component_driver_gpio_reverse_lookup() {
         let g = GpioWiring {
-            devices: vec![led("LED1"), button("BTN1")],
+            components: vec![led("LED1"), button("BTN1")],
             connections: vec![conn(25, 0, "anode"), conn(15, 1, "out")],
         };
         let table = GpioConnectionTable::compile(&g).unwrap();
-        assert_eq!(table.device_driver_gpio(0), None); // LED is observer, not driver
-        assert_eq!(table.device_driver_gpio(1), Some(15)); // Button drives GPIO15
+        assert_eq!(table.component_driver_gpio(0), None); // LED is observer, not driver
+        assert_eq!(table.component_driver_gpio(1), Some(15)); // Button drives GPIO15
     }
 
     #[test]
     fn compile_permutation_invariant() {
         let g1 = GpioWiring {
-            devices: vec![led("A"), led("B"), button("C")],
+            components: vec![led("A"), led("B"), button("C")],
             connections: vec![
                 conn(25, 0, "anode"),
                 conn(25, 1, "anode"),
@@ -292,7 +295,7 @@ mod tests {
     #[test]
     fn other_gpios_unaffected() {
         let g = GpioWiring {
-            devices: vec![led("LED1")],
+            components: vec![led("LED1")],
             connections: vec![conn(25, 0, "anode")],
         };
         let table = GpioConnectionTable::compile(&g).unwrap();
@@ -308,17 +311,17 @@ mod tests {
 #[cfg(test)]
 mod proptests {
     use super::*;
-    use crate::gpio::device::DeviceType;
-    use crate::gpio::graph::{Connection, DeviceInstance, GpioWiring};
+    use crate::gpio::component::ComponentType;
+    use crate::gpio::graph::{ComponentInstance, Connection, GpioWiring};
     use proptest::prelude::*;
 
-    fn arb_device_type() -> impl Strategy<Value = DeviceType> {
-        prop_oneof![Just(DeviceType::Led), Just(DeviceType::PushButton),]
+    fn arb_component_type() -> impl Strategy<Value = ComponentType> {
+        prop_oneof![Just(ComponentType::Led), Just(ComponentType::PushButton),]
     }
 
-    fn arb_device_instance() -> impl Strategy<Value = DeviceInstance> {
-        (arb_device_type(), "[a-zA-Z0-9]{1,8}").prop_map(|(dt, label)| DeviceInstance {
-            device_type: dt,
+    fn arb_component_instance() -> impl Strategy<Value = ComponentInstance> {
+        (arb_component_type(), "[a-zA-Z0-9]{1,8}").prop_map(|(dt, label)| ComponentInstance {
+            component_type: dt,
             label,
         })
     }
@@ -327,25 +330,25 @@ mod proptests {
         prop_oneof![Just("anode".to_string()), Just("out".to_string()),]
     }
 
-    fn arb_connection(max_device: usize) -> impl Strategy<Value = Connection> {
-        (0..30u8, 0..max_device.max(1), arb_port_name()).prop_map(|(gpio, device_index, port)| {
-            Connection {
+    fn arb_connection(max_component: usize) -> impl Strategy<Value = Connection> {
+        (0..30u8, 0..max_component.max(1), arb_port_name()).prop_map(
+            |(gpio, component_index, port)| Connection {
                 gpio,
-                device_index,
+                component_index,
                 port,
-            }
-        })
+            },
+        )
     }
 
     fn arb_valid_circuit_graph() -> impl Strategy<Value = GpioWiring> {
-        proptest::collection::vec(arb_device_instance(), 1..6).prop_flat_map(|devices| {
-            let n = devices.len();
+        proptest::collection::vec(arb_component_instance(), 1..6).prop_flat_map(|components| {
+            let n = components.len();
             (
-                Just(devices),
+                Just(components),
                 proptest::collection::vec(arb_connection(n), 0..8),
             )
-                .prop_map(|(devices, connections)| GpioWiring {
-                    devices,
+                .prop_map(|(components, connections)| GpioWiring {
+                    components,
                     connections,
                 })
         })
@@ -364,10 +367,10 @@ mod proptests {
                         total_entries += 1;
                     }
                 }
-                // Deduplicated connections (unique (gpio, device_index, port) tuples)
+                // Deduplicated connections (unique (gpio, component_index, port) tuples)
                 let mut unique = std::collections::HashSet::new();
                 for conn in &g.connections {
-                    unique.insert((conn.gpio, conn.device_index, conn.port.as_str()));
+                    unique.insert((conn.gpio, conn.component_index, conn.port.as_str()));
                 }
                 prop_assert_eq!(total_entries, unique.len());
             }

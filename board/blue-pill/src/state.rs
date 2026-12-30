@@ -12,7 +12,7 @@ const SCHEMA_VERSION: u32 = 14;
 
 #[derive(serde::Serialize, serde::Deserialize)]
 struct BluePillState {
-    devices: Vec<(crate::BusComponentSpec, u8)>,
+    components: Vec<(crate::BusComponentSpec, u8)>,
     soc: Stm32f103State,
     host_adc: [Option<u32>; 10],
     host_drive_mask: u64,
@@ -23,7 +23,7 @@ struct BluePillState {
 impl SaveState for BluePillSystem {
     fn save_state_with(&self, codec: StateCodec) -> Result<Vec<u8>, StateError> {
         let Self {
-            devices,
+            components,
             firmware_fingerprint,
             system,
             host_adc,
@@ -38,7 +38,7 @@ impl SaveState for BluePillSystem {
                 firmware_fingerprint: *firmware_fingerprint,
             },
             &BluePillState {
-                devices: devices.clone(),
+                components: components.clone(),
                 soc: system.to_state()?,
                 host_adc: *host_adc,
                 host_drive_mask: host_drive.drive,
@@ -60,7 +60,7 @@ impl SaveState for BluePillSystem {
         }
         let system = Stm32f103System::from_state(state.soc)?;
         let restored = Self {
-            devices: state.devices,
+            components: state.components,
             firmware_fingerprint: header.firmware_fingerprint,
             system,
             host_adc: state.host_adc,

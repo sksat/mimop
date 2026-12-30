@@ -2066,7 +2066,7 @@ describe("emulator worker message handler", () => {
   });
 });
 
-describe("bus devices with the wasm bridge", () => {
+describe("bus components with the wasm bridge", () => {
   // A flash vector table and a Thumb infinite loop keep the firmware independent of board peripherals.
   function stm32Elf() {
     const bytes = new Uint8Array(84 + 256);
@@ -2087,12 +2087,12 @@ describe("bus devices with the wasm bridge", () => {
     const spec = "24c02@0x50,scl=PB8,sda=PB9";
     const unrouted = (signal: string, pin: string) =>
       ({ signal, pin, linked: false, reason: `${signal} ${pin} (I2C1_${signal}): MODER=input, needs AF4` });
-    const devices = [{ index: 0, spec, selected: null, instance: "I2C1", routed: false, everRouted: false, signals: [unrouted("SCL", "PB8"), unrouted("SDA", "PB9")] }];
+    const componentStatus = [{ index: 0, spec, selected: null, instance: "I2C1", routed: false, everRouted: false, signals: [unrouted("SCL", "PB8"), unrouted("SDA", "PB9")] }];
     try {
       handle({ type: "init", board: "nucleo-f411re" });
       handle({ type: "set_components", specs: [spec] });
       handle({ type: "load_elf", data: stm32Elf() });
-      expect(events).toContainEqual({ type: "bus_components", supported: true, devices, epoch: 1 });
+      expect(events).toContainEqual({ type: "bus_components", supported: true, componentStatus, epoch: 1 });
       const data = bridge.save_state(false);
       handle({ type: "run" });
       handle({ type: "set_components", specs: [] });
@@ -2101,14 +2101,14 @@ describe("bus devices with the wasm bridge", () => {
       handle({ type: "set_components", specs: ["bad"] });
       expect(events.at(-1)).toMatchObject({ type: "error", message: expect.stringContaining("line 1:") });
       handle({ type: "set_components", specs: [] });
-      expect(events).toContainEqual({ type: "bus_components", supported: true, devices: [], epoch: 2 });
+      expect(events).toContainEqual({ type: "bus_components", supported: true, componentStatus: [], epoch: 2 });
       handle({ type: "restore_state", data });
-      expect(events).toContainEqual({ type: "bus_components", supported: true, devices, epoch: 3 });
+      expect(events).toContainEqual({ type: "bus_components", supported: true, componentStatus, epoch: 3 });
       events.length = 0;
       handle({ type: "pause" });
-      expect(events).toContainEqual({ type: "bus_components", supported: true, devices, epoch: 3 });
+      expect(events).toContainEqual({ type: "bus_components", supported: true, componentStatus, epoch: 3 });
       handle({ type: "reset" });
-      expect(events).toContainEqual({ type: "bus_components", supported: true, devices, epoch: 4 });
+      expect(events).toContainEqual({ type: "bus_components", supported: true, componentStatus, epoch: 4 });
     } finally { bridge.free(); }
   });
 
@@ -2127,7 +2127,7 @@ describe("bus devices with the wasm bridge", () => {
     const bridge = new EmulatorBridge("arduino-uno");
     try {
       createHandler(event => events.push(event), () => bridge)({ type: "init", board: "arduino-uno" });
-      expect(events).toContainEqual({ type: "bus_components", supported: false, devices: [], epoch: 0 });
+      expect(events).toContainEqual({ type: "bus_components", supported: false, componentStatus: [], epoch: 0 });
     } finally { bridge.free(); }
   });
 });

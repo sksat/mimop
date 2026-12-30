@@ -1,4 +1,4 @@
 pub mod compile;
-pub mod device;
+pub mod component;
 pub mod graph;
 pub mod runtime;

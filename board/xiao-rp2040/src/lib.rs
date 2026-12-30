@@ -243,11 +243,11 @@ impl XiaoRp2040System {
         self.system.set_circuit_gpio_input(input);
         circuit.propagate_output(u64::from(self.system.pin_levels()));
         self.button_labels = graph
-            .devices
+            .components
             .iter()
             .enumerate()
             .filter(|(_, d)| {
-                d.device_type == mimop_components::gpio::device::DeviceType::PushButton
+                d.component_type == mimop_components::gpio::component::ComponentType::PushButton
             })
             .map(|(i, d)| (d.label.clone(), i))
             .collect();
@@ -263,24 +263,27 @@ impl XiaoRp2040System {
     }
 
     /// Press a button in the external circuit.
-    pub fn press_button(&mut self, device_index: usize) -> Result<(), XiaoRp2040ComponentError> {
+    pub fn press_button(&mut self, component_index: usize) -> Result<(), XiaoRp2040ComponentError> {
         let circuit = self
             .circuit
             .as_mut()
             .ok_or(XiaoRp2040ComponentError::NoComponents)?;
-        circuit.set_button(device_index, true)?;
+        circuit.set_button(component_index, true)?;
         self.system
             .set_circuit_gpio_input(circuit.compute_gpio_input());
         Ok(())
     }
 
     /// Release a button in the external circuit.
-    pub fn release_button(&mut self, device_index: usize) -> Result<(), XiaoRp2040ComponentError> {
+    pub fn release_button(
+        &mut self,
+        component_index: usize,
+    ) -> Result<(), XiaoRp2040ComponentError> {
         let circuit = self
             .circuit
             .as_mut()
             .ok_or(XiaoRp2040ComponentError::NoComponents)?;
-        circuit.set_button(device_index, false)?;
+        circuit.set_button(component_index, false)?;
         self.system
             .set_circuit_gpio_input(circuit.compute_gpio_input());
         Ok(())
@@ -571,7 +574,7 @@ mod board_io_contract_tests {
 
 /// RP2040 inputs are OR-merged with board and circuit layers: low cannot
 /// override another high layer, and release samples low without a pull model.
-/// Duplicate circuit button labels resolve to the first device in graph order.
+/// Duplicate circuit button labels resolve to the first component in graph order.
 impl mimop_core::board_io::BoardInput for XiaoRp2040System {
     fn framebuffer(&self) -> Option<mimop_core::board_io::Framebuffer<'_>> {
         self.system.periph.spi_bus.framebuffer()
@@ -856,8 +859,8 @@ mod board_io_detail_tests {
     }
     #[test]
     fn run_pin_reset_restarts_execution_and_preserves_host_drive() {
-        use mimop_components::gpio::device::DeviceType;
-        use mimop_components::gpio::graph::{Connection, DeviceInstance, GpioWiring};
+        use mimop_components::gpio::component::ComponentType;
+        use mimop_components::gpio::graph::{ComponentInstance, Connection, GpioWiring};
         let mut board = XiaoRp2040System::new();
         board
             .soc_mut()
@@ -872,13 +875,13 @@ mod board_io_detail_tests {
         board.set_bootsel(true);
         board
             .load_components(&GpioWiring {
-                devices: vec![DeviceInstance {
-                    device_type: DeviceType::PushButton,
+                components: vec![ComponentInstance {
+                    component_type: ComponentType::PushButton,
                     label: "key".into(),
                 }],
                 connections: vec![Connection {
                     gpio: 10,
-                    device_index: 0,
+                    component_index: 0,
                     port: "out".into(),
                 }],
             })

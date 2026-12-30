@@ -67,18 +67,18 @@ function BoardArt({ jack, board, ledOn, ledRgb, ledMask, gpio, input }: BoardArt
 interface BoardAreaProps extends Omit<BoardArtProps, "jack"> {
   ethernet?: EthernetProps & { linkMbps: number };
   specs: Parameters<typeof componentPins>[0];
-  devices: Parameters<typeof componentPins>[1];
+  componentStatus: Parameters<typeof componentPins>[1];
 }
 
 export function BoardArea({
-  board, input, specs, devices, ethernet,
+  board, input, specs, componentStatus, ethernet,
   ledOn, ledRgb, ledMask, gpio,
 }: BoardAreaProps) {
   const [selection, setSelection] = useState<Selection | { anchor: SVGGElement }>();
   const close = useCallback(() => setSelection(undefined), []);
   return (
     <div className="workbench-sidebar">
-      <ComponentPins.Provider value={componentPins(specs, devices, board)}>
+      <ComponentPins.Provider value={componentPins(specs, componentStatus, board)}>
         <BoardArt board={board} ledOn={ledOn} ledRgb={ledRgb} ledMask={ledMask} gpio={gpio}
           jack={ethernet && {
             plugged: ethernet.plugged, mbps: ethernet.linkMbps,
@@ -91,7 +91,7 @@ export function BoardArea({
             <EthernetPanel {...ethernet} />
           </BoardPanel>}
         {selection && "pin" in selection && input?.enabled && <PinPanel key={selection.pin} selection={selection} board={board}
-          input={input} gpio={gpio} close={close} specs={specs} devices={devices} />}
+          input={input} gpio={gpio} close={close} specs={specs} componentStatus={componentStatus} />}
       </ComponentPins.Provider>
     </div>
   );

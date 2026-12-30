@@ -18,7 +18,7 @@ impl Stm32h743System {
         self.bus_mut().qspi_storage_mut(id)
     }
 
-    /// CS is active low. With no GPIO specified the device is always selected.
+    /// CS is active low. With no GPIO specified the component is always selected.
     pub fn attach_spi_component(
         &mut self,
         id: SpiId,
@@ -48,7 +48,7 @@ impl Stm32h743System {
     pub fn spi_port(&self, id: SpiId) -> &SpiPort {
         self.bus.spi_port(id)
     }
-    /// Remove every SPI and I2C device, routed or not.
+    /// Remove every SPI and I2C component, routed or not.
     pub fn detach_bus_components(&mut self) {
         self.bus_mut().detach_bus_components()
     }

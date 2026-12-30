@@ -15,7 +15,7 @@
 //! | Ports 1 and 2 use USART2 PA2/PA3 and USART3 PB10/PB11 (TX/RX) | DS5319 Table 5 and RM0008 §9.3 default routing |
 pub mod state;
 
-mod devices;
+mod components;
 use mimop_core::assert_dsl::MemWidth;
 use mimop_core::board::{
     BoardControl, BoardSystem, FaultPolicy, GpioSnapshot, LedStates, LoadResult, UartRxAccept,
@@ -100,7 +100,7 @@ fn bonded(pin: u8) -> bool {
 
 /// STM32F103C8 with the Blue Pill crystal, LED and header connections.
 pub struct BluePillSystem {
-    devices: Vec<(BusComponentSpec, u8)>,
+    components: Vec<(BusComponentSpec, u8)>,
     system: Stm32f103System,
     host_drive: GpioDrive,
     host_adc: [Option<u32>; 10],
@@ -142,7 +142,7 @@ impl BluePillSystem {
     /// Construct a reset board with all host inputs released.
     pub fn new() -> Self {
         Self {
-            devices: Vec::new(),
+            components: Vec::new(),
             system: Stm32f103System::new(Some(HSE_HZ)),
             host_drive: GpioDrive::default(),
             host_adc: [None; 10],
@@ -231,7 +231,7 @@ impl Default for BluePillSystem {
 impl BoardSystem for BluePillSystem {
     fn load_elf(&mut self, data: &[u8]) -> Result<LoadResult, String> {
         let loaded = self.system.load_elf(data).map_err(|e| e.to_string())?;
-        self.devices.clear();
+        self.components.clear();
         self.next_rx_start = [0; 3];
         self.firmware_fingerprint = Some(mimop_core::state::firmware_fingerprint(data));
         self.apply_inputs();

@@ -2,32 +2,38 @@ use super::*;
 use crate::gpio::{Pad, pad_key};
 use mimop_core::bus_component::BusSignal;
 
-impl<B: NucleoProfile> PinWiring for Nucleo64F4<B> {
+impl<M: Model> PinWiring for Mb1364<M> {
     type Pad = Pad;
 
     fn wired(&self) -> &[(BusComponentSpec, u8)] {
-        &self.devices
+        &self.components
     }
 
     fn wired_mut(&mut self) -> &mut Vec<(BusComponentSpec, u8)> {
-        &mut self.devices
+        &mut self.components
     }
 
     fn instances(&self, spi: bool) -> Vec<u8> {
         if spi {
-            B::Chip::SPI.iter().map(|id| id.index() as u8 + 1).collect()
+            SpiId::ALL.iter().map(|id| id.index() as u8 + 1).collect()
         } else {
             I2cId::ALL.iter().map(|id| id.index() as u8 + 1).collect()
         }
     }
 
     fn pad(&self, name: &str) -> Option<(Pad, String)> {
-        // LQFP64 omits PB11 and all of D except PD2. PH0/1 lie outside the snapshot.
-        let pad = match self.pin_by_name(name) {
-            Some(n @ (0..=26 | 28..=47 | 50)) => (PORTS[usize::from(n / 16)], usize::from(n % 16)),
-            _ if name == "PH0" => (PortId::H, 0),
-            _ if name == "PH1" => (PortId::H, 1),
-            _ => return None,
+        let pad = if let Some(n) = self.pin_by_name(name) {
+            (PORTS[usize::from(n / 16)], usize::from(n % 16))
+        } else {
+            // The 64-bit GPIO snapshot stops at PD15. The LQFP144 also bonds PE–PG and PH0/1.
+            let rest = name.strip_prefix('P')?;
+            let index = rest.as_bytes().first()?.checked_sub(b'A')?;
+            let port = *PortId::ALL.get(usize::from(index))?;
+            let pin = rest.get(1..)?.parse::<usize>().ok()?;
+            if pin >= 16 || Package::Lqfp144.pads(port) & (1 << pin) == 0 {
+                return None;
+            }
+            (port, pin)
         };
         Some((pad, format!("P{:?}{}", pad.0, pad.1)))
     }
@@ -38,7 +44,7 @@ impl<B: NucleoProfile> PinWiring for Nucleo64F4<B> {
             .bus_route_error(Self::pad_key(pad), signal, id)
     }
     fn route_label(&self, (port, pin): Pad, signal: BusSignal, n: u8) -> Option<String> {
-        B::Chip::bus_af(port, pin, signal, n).map(|af| format!("AF{af}"))
+        crate::af::bus_af(port, pin, signal, n).map(|af| format!("AF{af}"))
     }
 
     fn pad_key(pad: Pad) -> u16 {

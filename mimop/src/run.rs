@@ -471,7 +471,7 @@ pub fn parse_hex_u64(s: &str) -> Result<u64, String> {
 pub struct ComponentInfo {
     pub index: usize,
     pub label: String,
-    pub state: mimop_components::gpio::runtime::DeviceState,
+    pub state: mimop_components::gpio::runtime::ComponentState,
 }
 
 /// Result of running firmware.

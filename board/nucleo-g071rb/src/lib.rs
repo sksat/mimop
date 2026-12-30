@@ -14,7 +14,7 @@ use mimop_stm32g071::{
     i2c::{I2cComponent, I2cId, I2cPort},
     spi::{SpiComponent, SpiId, SpiPort},
 };
-mod devices;
+mod components;
 mod state;
 use mimop_stm32g071::gpio::{GpioPortInstance, PortId, reg as gpio_reg};
 use mimop_stm32g071::system::Stm32g071System;
@@ -75,7 +75,7 @@ pub const FIXED_PINS: &[FixedPin] = &[
 
 /// UM2324 Rev 5 §6.7.2 (MB1360): HSE unused by default (SB17 OFF). MCO requires SB17 ON.
 pub struct NucleoG071rbSystem {
-    devices: Vec<(BusComponentSpec, u8)>,
+    components: Vec<(BusComponentSpec, u8)>,
     system: Stm32g071System,
     host_drive: GpioDrive,
     button_pressed: bool,
@@ -92,7 +92,7 @@ impl NucleoG071rbSystem {
     }
     pub fn new() -> Self {
         let mut board = Self {
-            devices: Vec::new(),
+            components: Vec::new(),
             system: Stm32g071System::new(None),
             host_drive: GpioDrive::default(),
             button_pressed: false,
@@ -241,7 +241,7 @@ impl BoardSystem for NucleoG071rbSystem {
         let mmio_policy = self.system.mmio_policy();
         let op_limit_policy = self.system.op_limit_policy();
         self.system = Stm32g071System::new(None);
-        self.devices.clear();
+        self.components.clear();
         self.system.set_fault_policy(policy);
         self.system.set_mmio_policy(mmio_policy);
         self.system.set_op_limit_policy(op_limit_policy);

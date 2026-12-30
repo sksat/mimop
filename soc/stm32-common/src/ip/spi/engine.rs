@@ -18,7 +18,7 @@ pub(crate) fn exchange(peer: &mut impl SpiBus, word: u16, bits: u8, lsb: bool) -
     exchange_word(peer, word.into(), bits, lsb) as u16
 }
 
-/// Device models see two exchanges for 17..=32 bits. Split in wire order
+/// Components see two exchanges for 17..=32 bits. Split in wire order
 /// after full-frame reversal so even a one-bit prefix goes out first.
 pub(crate) fn exchange_word(peer: &mut impl SpiBus, word: u32, bits: u8, lsb: bool) -> u32 {
     let wire = wire_order(word, bits, lsb);

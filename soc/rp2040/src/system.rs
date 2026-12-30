@@ -71,7 +71,7 @@ mod rom_flash_wiring_tests;
 /// disjointly from the `LocalDmaBus` view that borrows `&mut Peripherals`.
 #[derive(Clone, serde::Serialize, serde::Deserialize)]
 pub struct Peripherals {
-    pub spi_bus: mimop_rp_common::spi::Wiring,
+    pub spi_bus: mimop_rp_common::spi::SpiBus,
     pub qspi: crate::qspi::Qspi,
     pub syscfg: crate::syscfg::Syscfg,
     pub tbman: crate::tbman::Tbman,

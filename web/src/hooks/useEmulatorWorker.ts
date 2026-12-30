@@ -357,7 +357,7 @@ export function useEmulatorWorker(board: Board, bootSession?: BootSession, defer
           break;
         }
         case "bus_components":
-          boot.acceptDevices(event);
+          boot.acceptBusComponents(event);
           break;
         case "mmio_warnings":
           boot.acceptWarnings(event);

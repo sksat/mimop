@@ -152,7 +152,7 @@ export type EventPayload =
   | { type: "scenario_error"; epoch: number; message: string }
   | { type: "scenario_fatal"; message: string }
   | { type: "init_done"; sysClkHz: number; inputs: InputCapabilities }
-  | { type: "bus_components"; epoch: number; supported: boolean; devices: BusComponentInfo[] }
+  | { type: "bus_components"; epoch: number; supported: boolean; componentStatus: BusComponentInfo[] }
   | { type: "boot_config"; epoch?: number; config: BootConfig; live: LiveBoot }
   | { type: "mmio_warnings"; epoch: number; start: number; warnings: string[] }
   | { type: "input_applied"; epoch: number; entry: RecordedInput }

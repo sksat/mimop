@@ -99,7 +99,7 @@ impl Stm32h743Bus {
     pub fn i2c_port(&self, id: I2cId) -> &I2cPort {
         &self.links.i2c_ports[id.index()]
     }
-    /// CS is active low. With no GPIO specified the device is always selected.
+    /// CS is active low. With no GPIO specified the component is always selected.
     pub fn attach_spi_component(
         &mut self,
         id: SpiId,

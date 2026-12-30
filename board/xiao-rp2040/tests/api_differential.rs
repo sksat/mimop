@@ -1,5 +1,5 @@
-use mimop_components::gpio::device::DeviceType;
-use mimop_components::gpio::graph::{Connection, DeviceInstance, GpioWiring};
+use mimop_components::gpio::component::ComponentType;
+use mimop_components::gpio::graph::{ComponentInstance, Connection, GpioWiring};
 use mimop_core::board_io::BoardInput;
 use mimop_core::debug::DebugTarget;
 use mimop_testkit::board_diff::{self, Config, Op};
@@ -28,25 +28,25 @@ enum Ext {
 
 fn graph() -> GpioWiring {
     GpioWiring {
-        devices: vec![
-            DeviceInstance {
-                device_type: DeviceType::Led,
+        components: vec![
+            ComponentInstance {
+                component_type: ComponentType::Led,
                 label: "LED".into(),
             },
-            DeviceInstance {
-                device_type: DeviceType::PushButton,
+            ComponentInstance {
+                component_type: ComponentType::PushButton,
                 label: "BTN".into(),
             },
         ],
         connections: vec![
             Connection {
                 gpio: 25,
-                device_index: 0,
+                component_index: 0,
                 port: "anode".into(),
             },
             Connection {
                 gpio: 0,
-                device_index: 1,
+                component_index: 1,
                 port: "out".into(),
             },
         ],
@@ -94,7 +94,7 @@ fn extra(b: &XiaoRp2040System) -> String {
         (
             b.bootsel_pressed(),
             b.components()
-                .map(|c| (c.led_on(0).unwrap(), format!("{:?}", c.device_state(1)))),
+                .map(|c| (c.led_on(0).unwrap(), format!("{:?}", c.component_state(1)))),
             board_diff::rp2040_watchdog_observation(b.soc())
         )
     )

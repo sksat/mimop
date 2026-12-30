@@ -8,7 +8,7 @@ function setup(board: Board) {
     enabled: true, driven: new Map(), onButton: vi.fn(), onReset: vi.fn(), onDrive: vi.fn(),
     caps: { buttons: ["B1"], ethernet: false, reset: true, gpioDriveLo: 0, gpioDriveHi: 0, adcChannels: 0, uartPorts: 1 },
   };
-  const view = () => <BoardArea board={board} input={{ ...input, disabledReason: "Locked" }} devices={[]} specs={[]} ledOn={false} ledRgb={undefined} gpio={undefined} />;
+  const view = () => <BoardArea board={board} input={{ ...input, disabledReason: "Locked" }} componentStatus={[]} specs={[]} ledOn={false} ledRgb={undefined} gpio={undefined} />;
   const { rerender } = render(view());
   return { input, update: () => rerender(view()) };
 }

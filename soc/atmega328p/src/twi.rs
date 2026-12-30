@@ -29,7 +29,7 @@
 //! transmitter and master receiver modes.
 //!
 //! Bus partner model:
-//!   The device(s) on the bus are represented by an injected [`I2cBus`].
+//!   The components on the bus are represented by an injected [`I2cBus`].
 //!   Tests provide a model that decides whether an addressed slave responds
 //!   (ACK) and what data it returns on master reads. This keeps the emulator
 //!   deterministic and lets tests drive the full transaction.
@@ -95,7 +95,7 @@ pub enum TwiResponse {
     Nack,
 }
 
-/// Model of the device(s) on the TWI bus, injected for deterministic testing.
+/// Model of the components on the TWI bus, injected for deterministic testing.
 ///
 /// The default implementation models an empty bus (every address NACKs and
 /// reads return 0xFF, mirroring an idle pulled-up SDA line).
@@ -121,7 +121,7 @@ pub trait I2cBus {
 /// A simple register-file slave model useful for tests: a single 7-bit
 /// address, an internal byte vector, and an auto-incrementing pointer.
 ///
-/// Behaves like a typical I2C register-file device (e.g. an EEPROM or sensor):
+/// Behaves like a typical I2C register-file component (e.g. an EEPROM or sensor):
 ///   * After SLA+W, the first data byte sets the register pointer; each
 ///     subsequent data byte is stored at `mem[ptr]` and `ptr` post-increments.
 ///   * After SLA+R, each clocked-in byte is read from `mem[ptr]` and `ptr`
@@ -173,7 +173,7 @@ impl I2cBus for MemSlave {
 
     fn on_address_read(&mut self, addr: u8) -> TwiResponse {
         // SLA+R must NOT reset the pointer: reads continue from the register
-        // selected by a preceding write, matching real register-file devices.
+        // selected by a preceding write, matching real register-file components.
         if addr == self.addr {
             TwiResponse::Ack
         } else {
@@ -205,7 +205,7 @@ impl I2cBus for MemSlave {
     }
 }
 
-/// A bus model that NACKs every address (no devices present).
+/// A bus model that NACKs every address (no components present).
 #[derive(Debug, Default, Clone, Copy, serde::Serialize, serde::Deserialize)]
 pub struct EmptyBus;
 
@@ -413,7 +413,7 @@ impl AvrTwi {
     /// Advance one system clock. Drives any in-flight action toward completion
     /// and provides the bus partner its turn to respond.
     ///
-    /// `model` is the bus device model that decides ACK/NACK and read data.
+    /// `model` is the bus model that decides ACK/NACK and read data.
     /// Returns true if an action completed on this tick (TWINT newly set).
     pub fn tick(&mut self, model: &mut dyn I2cBus) -> bool {
         if !self.enabled() || self.action == PendingAction::None {

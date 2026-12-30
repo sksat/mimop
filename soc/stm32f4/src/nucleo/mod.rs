@@ -8,7 +8,7 @@
 //! GPIO snapshots use MCU pin numbering: PA0–15 = 0–15, PB = 16–31,
 //! PC = 32–47, PD = 48–63. Ports E and H do not fit the `u64` snapshot and
 //! are left out of the board input and signal APIs.
-mod devices;
+mod components;
 mod state;
 use mimop_components::bus_wiring::PinWiring;
 use mimop_core::bus_component::{BusComponentInfo, BusComponentSpec};
@@ -48,7 +48,7 @@ const HSE_HZ: u32 = 8_000_000;
 /// UM1724 Rev 17 §7.9.1: MB1136 C-02 and later route the 8 MHz ST-LINK MCO to OSC_IN.
 pub struct Nucleo64F4<B: NucleoProfile> {
     system: Stm32f4System<B::Chip>,
-    devices: Vec<(BusComponentSpec, u8)>,
+    components: Vec<(BusComponentSpec, u8)>,
     host_drive: GpioDrive,
     host_adc: [Option<u32>; 16],
     button_pressed: bool,
@@ -101,7 +101,7 @@ impl<B: NucleoProfile> Nucleo64F4<B> {
     pub fn with_st_link_mco(enabled: bool) -> Self {
         let mut board = Self {
             system: Stm32f4System::new(enabled.then_some(HSE_HZ)),
-            devices: Vec::new(),
+            components: Vec::new(),
             host_drive: GpioDrive::default(),
             host_adc: [None; 16],
             button_pressed: false,
@@ -206,7 +206,7 @@ impl<B: NucleoProfile> BoardSystem for Nucleo64F4<B> {
         let policy = self.system.fault_policy();
         let mmio_policy = self.system.mmio_policy();
         let op_limit_policy = self.system.op_limit_policy();
-        self.devices.clear();
+        self.components.clear();
         self.system.set_fault_policy(policy);
         self.system.set_mmio_policy(mmio_policy);
         self.system.set_op_limit_policy(op_limit_policy);

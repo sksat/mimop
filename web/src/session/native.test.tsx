@@ -27,7 +27,7 @@ class Socket {
       loaded:false, firmware:null, resetAvailable:false, running:false, tick:0,
       halted:false, sysClkHz:125000000, targetSpeed:"unlimited", truncated:[],
       inputs:{buttons:[],gpioDriveLo:0,gpioDriveHi:0,adcChannels:0,uartPorts:0,reset:false,ethernet:false},
-      devices:[],supported:false,driven:{},analog:{},ethernet:false,
+      componentStatus:[],supported:false,driven:{},analog:{},ethernet:false,
       config:{components:[],mmio:"strict",bootRom:null}, live:{mode:"direct",mmio:"strict"},
     };
     this.onmessage({data:JSON.stringify(state)});

@@ -213,12 +213,12 @@ pub trait PinWiring {
             .map(|id| i2c_peers(self.wired_i2c_port(id)).count())
             .sum::<usize>();
         if wired.len() != spi_count + i2c_count {
-            return Err("bus device count".into());
+            return Err("bus component count".into());
         }
         for (index, (spec, id)) in wired.iter().enumerate() {
             let resolved = resolve(self, spec, &wired[..index])?;
             let n = ordinal(wired, index);
-            let invalid = || format!("inconsistent bus device {index}");
+            let invalid = || format!("inconsistent bus component {index}");
             let pin = |s| resolved.pad(s).map(Self::pad_key);
             let matches = if spec.is_spi() {
                 let (d, route) = spi_peers(self.wired_spi_port(resolved.instance))

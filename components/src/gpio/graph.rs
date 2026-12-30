@@ -1,35 +1,35 @@
-use crate::gpio::device::{DeviceType, PortDirection};
+use crate::gpio::component::{ComponentType, PortDirection};
 
-/// A device instance placed in the circuit.
+/// A component instance placed in the circuit.
 ///
-/// The device's identity within a [`GpioWiring`] is its index in the
-/// `devices` Vec.
+/// The component's identity within a [`GpioWiring`] is its index in the
+/// `components` Vec.
 #[derive(Debug, Clone)]
-pub struct DeviceInstance {
-    pub device_type: DeviceType,
+pub struct ComponentInstance {
+    pub component_type: ComponentType,
     pub label: String,
 }
 
-/// A connection between a GPIO pin and a device port.
+/// A connection between a GPIO pin and a component port.
 #[derive(Debug, Clone)]
 pub struct Connection {
     /// GPIO pin number (0-29).
     pub gpio: u8,
-    /// Index into [`GpioWiring::devices`].
-    pub device_index: usize,
-    /// Port name on the device (must match a [`PortDef`](crate::gpio::device::PortDef) name).
+    /// Index into [`GpioWiring::components`].
+    pub component_index: usize,
+    /// Port name on the component (must match a [`PortDef`](crate::gpio::component::PortDef) name).
     pub port: String,
 }
 
 /// User-defined external circuit graph (backend-normalized form).
 ///
-/// The frontend/editor may use stable IDs for devices; this struct uses
-/// Vec indices as device identity.  It is validated and then compiled
+/// The frontend/editor may use stable IDs for components; this struct uses
+/// Vec indices as component identity.  It is validated and then compiled
 /// into a [`GpioConnectionTable`](crate::gpio::compile::GpioConnectionTable) for
 /// efficient runtime use.
 #[derive(Debug, Clone, Default)]
 pub struct GpioWiring {
-    pub devices: Vec<DeviceInstance>,
+    pub components: Vec<ComponentInstance>,
     pub connections: Vec<Connection>,
 }
 
@@ -38,18 +38,24 @@ pub struct GpioWiring {
 pub enum ValidationError {
     /// GPIO pin number is outside the valid range for this SoC.
     GpioOutOfRange { gpio: u8 },
-    /// `device_index` refers to a non-existent device.
-    DeviceIndexOutOfRange { device_index: usize },
-    /// The named port does not exist on the device type.
-    PortNotFound { device_index: usize, port: String },
-    /// Multiple Output-direction devices are connected to the same GPIO pin.
+    /// `component_index` refers to a non-existent component.
+    ComponentIndexOutOfRange { component_index: usize },
+    /// The named port does not exist on the component type.
+    PortNotFound {
+        component_index: usize,
+        port: String,
+    },
+    /// Multiple Output-direction components are connected to the same GPIO pin.
     DriverConflict { gpio: u8 },
-    /// The same device port is connected to more than one GPIO pin.
-    DuplicatePortConnection { device_index: usize, port: String },
-    /// Exact duplicate connection (same gpio, device_index, port).
+    /// The same component port is connected to more than one GPIO pin.
+    DuplicatePortConnection {
+        component_index: usize,
+        port: String,
+    },
+    /// Exact duplicate connection (same gpio, component_index, port).
     DuplicateConnection {
         gpio: u8,
-        device_index: usize,
+        component_index: usize,
         port: String,
     },
 }
@@ -67,21 +73,21 @@ impl GpioWiring {
     /// Checks:
     /// - No exact duplicate connections
     /// - GPIO numbers are in `0..gpio_count`
-    /// - `device_index` values are within bounds
-    /// - Port names exist on the corresponding device type
+    /// - `component_index` values are within bounds
+    /// - Port names exist on the corresponding component type
     /// - No two Output-direction ports drive the same GPIO pin
-    /// - No single device port is connected to multiple GPIO pins
+    /// - No single component port is connected to multiple GPIO pins
     pub fn validate_with_gpio_count(&self, gpio_count: usize) -> Result<(), Vec<ValidationError>> {
         use std::collections::HashSet;
         let mut errors = Vec::new();
 
         let mut seen_connections: HashSet<(u8, usize, &str)> = HashSet::new();
         for conn in &self.connections {
-            let key = (conn.gpio, conn.device_index, conn.port.as_str());
+            let key = (conn.gpio, conn.component_index, conn.port.as_str());
             if !seen_connections.insert(key) {
                 let dup_err = ValidationError::DuplicateConnection {
                     gpio: conn.gpio,
-                    device_index: conn.device_index,
+                    component_index: conn.component_index,
                     port: conn.port.clone(),
                 };
                 if !errors.contains(&dup_err) {
@@ -97,21 +103,21 @@ impl GpioWiring {
             if (conn.gpio as usize) >= gpio_count && gpio_oor_reported.insert(conn.gpio) {
                 errors.push(ValidationError::GpioOutOfRange { gpio: conn.gpio });
             }
-            if conn.device_index >= self.devices.len() {
-                if dev_oor_reported.insert(conn.device_index) {
-                    errors.push(ValidationError::DeviceIndexOutOfRange {
-                        device_index: conn.device_index,
+            if conn.component_index >= self.components.len() {
+                if dev_oor_reported.insert(conn.component_index) {
+                    errors.push(ValidationError::ComponentIndexOutOfRange {
+                        component_index: conn.component_index,
                     });
                 }
-                // Skip port check — device doesn't exist
+                // Skip port check — component doesn't exist
                 continue;
             }
-            let device = &self.devices[conn.device_index];
-            if device.device_type.find_port(&conn.port).is_none() {
-                let key = (conn.device_index, conn.port.clone());
+            let component = &self.components[conn.component_index];
+            if component.component_type.find_port(&conn.port).is_none() {
+                let key = (conn.component_index, conn.port.clone());
                 if port_nf_reported.insert(key) {
                     errors.push(ValidationError::PortNotFound {
-                        device_index: conn.device_index,
+                        component_index: conn.component_index,
                         port: conn.port.clone(),
                     });
                 }
@@ -122,15 +128,15 @@ impl GpioWiring {
         let mut conflict_reported: HashSet<u8> = HashSet::new();
         for i in 0..self.connections.len() {
             let ci = &self.connections[i];
-            if (ci.gpio as usize) >= gpio_count || ci.device_index >= self.devices.len() {
+            if (ci.gpio as usize) >= gpio_count || ci.component_index >= self.components.len() {
                 continue;
             }
             if conflict_reported.contains(&ci.gpio) {
                 continue;
             }
-            let di = &self.devices[ci.device_index];
+            let di = &self.components[ci.component_index];
             let is_output_i = di
-                .device_type
+                .component_type
                 .find_port(&ci.port)
                 .is_some_and(|(_, p)| p.direction == PortDirection::Output);
             if !is_output_i {
@@ -139,17 +145,17 @@ impl GpioWiring {
             for cj in &self.connections[i + 1..] {
                 if cj.gpio != ci.gpio
                     || (cj.gpio as usize) >= gpio_count
-                    || cj.device_index >= self.devices.len()
+                    || cj.component_index >= self.components.len()
                 {
                     continue;
                 }
                 // Skip exact duplicates (already caught above)
-                if cj.device_index == ci.device_index && cj.port == ci.port {
+                if cj.component_index == ci.component_index && cj.port == ci.port {
                     continue;
                 }
-                let dj = &self.devices[cj.device_index];
+                let dj = &self.components[cj.component_index];
                 let is_output_j = dj
-                    .device_type
+                    .component_type
                     .find_port(&cj.port)
                     .is_some_and(|(_, p)| p.direction == PortDirection::Output);
                 if is_output_j {
@@ -160,29 +166,32 @@ impl GpioWiring {
             }
         }
 
-        // Same (device_index, port) on different GPIOs, reported once per pair.
+        // Same (component_index, port) on different GPIOs, reported once per pair.
         // Nonexistent ports are skipped: PortNotFound already reports them.
         let mut dup_port_reported: HashSet<(usize, &str)> = HashSet::new();
         for i in 0..self.connections.len() {
             let ci = &self.connections[i];
-            if ci.device_index >= self.devices.len() {
+            if ci.component_index >= self.components.len() {
                 continue;
             }
-            if self.devices[ci.device_index]
-                .device_type
+            if self.components[ci.component_index]
+                .component_type
                 .find_port(&ci.port)
                 .is_none()
             {
                 continue;
             }
-            let key = (ci.device_index, ci.port.as_str());
+            let key = (ci.component_index, ci.port.as_str());
             if dup_port_reported.contains(&key) {
                 continue;
             }
             for cj in &self.connections[i + 1..] {
-                if cj.device_index == ci.device_index && cj.port == ci.port && cj.gpio != ci.gpio {
+                if cj.component_index == ci.component_index
+                    && cj.port == ci.port
+                    && cj.gpio != ci.gpio
+                {
                     errors.push(ValidationError::DuplicatePortConnection {
-                        device_index: ci.device_index,
+                        component_index: ci.component_index,
                         port: ci.port.clone(),
                     });
                     dup_port_reported.insert(key);
@@ -203,24 +212,24 @@ impl GpioWiring {
 mod tests {
     use super::*;
 
-    fn led(label: &str) -> DeviceInstance {
-        DeviceInstance {
-            device_type: DeviceType::Led,
+    fn led(label: &str) -> ComponentInstance {
+        ComponentInstance {
+            component_type: ComponentType::Led,
             label: label.to_string(),
         }
     }
 
-    fn button(label: &str) -> DeviceInstance {
-        DeviceInstance {
-            device_type: DeviceType::PushButton,
+    fn button(label: &str) -> ComponentInstance {
+        ComponentInstance {
+            component_type: ComponentType::PushButton,
             label: label.to_string(),
         }
     }
 
-    fn conn(gpio: u8, device_index: usize, port: &str) -> Connection {
+    fn conn(gpio: u8, component_index: usize, port: &str) -> Connection {
         Connection {
             gpio,
-            device_index,
+            component_index,
             port: port.to_string(),
         }
     }
@@ -234,7 +243,7 @@ mod tests {
     #[test]
     fn single_led_valid() {
         let g = GpioWiring {
-            devices: vec![led("LED1")],
+            components: vec![led("LED1")],
             connections: vec![conn(25, 0, "anode")],
         };
         assert!(g.validate().is_ok());
@@ -243,7 +252,7 @@ mod tests {
     #[test]
     fn single_button_valid() {
         let g = GpioWiring {
-            devices: vec![button("BTN1")],
+            components: vec![button("BTN1")],
             connections: vec![conn(15, 0, "out")],
         };
         assert!(g.validate().is_ok());
@@ -252,7 +261,7 @@ mod tests {
     #[test]
     fn led_and_button_on_different_pins() {
         let g = GpioWiring {
-            devices: vec![led("LED1"), button("BTN1")],
+            components: vec![led("LED1"), button("BTN1")],
             connections: vec![conn(25, 0, "anode"), conn(15, 1, "out")],
         };
         assert!(g.validate().is_ok());
@@ -260,18 +269,18 @@ mod tests {
 
     #[test]
     fn two_leds_on_same_gpio_valid() {
-        // Multiple Input-direction devices on the same GPIO is allowed (fan-out).
+        // Multiple Input-direction components on the same GPIO is allowed (fan-out).
         let g = GpioWiring {
-            devices: vec![led("LED1"), led("LED2")],
+            components: vec![led("LED1"), led("LED2")],
             connections: vec![conn(25, 0, "anode"), conn(25, 1, "anode")],
         };
         assert!(g.validate().is_ok());
     }
 
     #[test]
-    fn device_with_no_connections_valid() {
+    fn component_with_no_connections_valid() {
         let g = GpioWiring {
-            devices: vec![led("LED1")],
+            components: vec![led("LED1")],
             connections: vec![],
         };
         assert!(g.validate().is_ok());
@@ -280,7 +289,7 @@ mod tests {
     #[test]
     fn gpio_30_out_of_range() {
         let g = GpioWiring {
-            devices: vec![led("LED1")],
+            components: vec![led("LED1")],
             connections: vec![conn(30, 0, "anode")],
         };
         let errs = g.validate().unwrap_err();
@@ -290,7 +299,7 @@ mod tests {
     #[test]
     fn gpio_255_out_of_range() {
         let g = GpioWiring {
-            devices: vec![led("LED1")],
+            components: vec![led("LED1")],
             connections: vec![conn(255, 0, "anode")],
         };
         let errs = g.validate().unwrap_err();
@@ -298,38 +307,38 @@ mod tests {
     }
 
     #[test]
-    fn device_index_out_of_range() {
+    fn component_index_out_of_range() {
         let g = GpioWiring {
-            devices: vec![led("LED1")],
+            components: vec![led("LED1")],
             connections: vec![conn(25, 5, "anode")],
         };
         let errs = g.validate().unwrap_err();
-        assert!(errs.contains(&ValidationError::DeviceIndexOutOfRange { device_index: 5 }));
+        assert!(errs.contains(&ValidationError::ComponentIndexOutOfRange { component_index: 5 }));
     }
 
     #[test]
     fn port_not_found_wrong_name() {
         let g = GpioWiring {
-            devices: vec![led("LED1")],
+            components: vec![led("LED1")],
             connections: vec![conn(25, 0, "cathode")],
         };
         let errs = g.validate().unwrap_err();
         assert!(errs.contains(&ValidationError::PortNotFound {
-            device_index: 0,
+            component_index: 0,
             port: "cathode".to_string(),
         }));
     }
 
     #[test]
-    fn port_not_found_wrong_device_type() {
+    fn port_not_found_wrong_component_type() {
         // LED has "anode", not "out"
         let g = GpioWiring {
-            devices: vec![led("LED1")],
+            components: vec![led("LED1")],
             connections: vec![conn(25, 0, "out")],
         };
         let errs = g.validate().unwrap_err();
         assert!(errs.contains(&ValidationError::PortNotFound {
-            device_index: 0,
+            component_index: 0,
             port: "out".to_string(),
         }));
     }
@@ -337,7 +346,7 @@ mod tests {
     #[test]
     fn driver_conflict_two_buttons_same_gpio() {
         let g = GpioWiring {
-            devices: vec![button("BTN1"), button("BTN2")],
+            components: vec![button("BTN1"), button("BTN2")],
             connections: vec![conn(15, 0, "out"), conn(15, 1, "out")],
         };
         let errs = g.validate().unwrap_err();
@@ -348,7 +357,7 @@ mod tests {
     fn led_and_button_same_gpio_no_driver_conflict() {
         // LED is Input, button is Output — no driver conflict.
         let g = GpioWiring {
-            devices: vec![led("LED1"), button("BTN1")],
+            components: vec![led("LED1"), button("BTN1")],
             connections: vec![conn(15, 0, "anode"), conn(15, 1, "out")],
         };
         assert!(g.validate().is_ok());
@@ -356,14 +365,14 @@ mod tests {
 
     #[test]
     fn duplicate_port_connection() {
-        // Same device port connected to two different GPIOs.
+        // Same component port connected to two different GPIOs.
         let g = GpioWiring {
-            devices: vec![led("LED1")],
+            components: vec![led("LED1")],
             connections: vec![conn(25, 0, "anode"), conn(26, 0, "anode")],
         };
         let errs = g.validate().unwrap_err();
         assert!(errs.contains(&ValidationError::DuplicatePortConnection {
-            device_index: 0,
+            component_index: 0,
             port: "anode".to_string(),
         }));
     }
@@ -371,13 +380,13 @@ mod tests {
     #[test]
     fn exact_duplicate_connection() {
         let g = GpioWiring {
-            devices: vec![button("BTN1")],
+            components: vec![button("BTN1")],
             connections: vec![conn(15, 0, "out"), conn(15, 0, "out")],
         };
         let errs = g.validate().unwrap_err();
         assert!(errs.contains(&ValidationError::DuplicateConnection {
             gpio: 15,
-            device_index: 0,
+            component_index: 0,
             port: "out".to_string(),
         }));
         // Must NOT produce DriverConflict for exact duplicates
@@ -392,7 +401,7 @@ mod tests {
     fn exact_duplicate_reported_once() {
         // Three identical connections → one DuplicateConnection error
         let g = GpioWiring {
-            devices: vec![led("LED1")],
+            components: vec![led("LED1")],
             connections: vec![
                 conn(25, 0, "anode"),
                 conn(25, 0, "anode"),
@@ -410,7 +419,7 @@ mod tests {
     #[test]
     fn three_way_driver_conflict_reported_once() {
         let g = GpioWiring {
-            devices: vec![button("B1"), button("B2"), button("B3")],
+            components: vec![button("B1"), button("B2"), button("B3")],
             connections: vec![conn(15, 0, "out"), conn(15, 1, "out"), conn(15, 2, "out")],
         };
         let errs = g.validate().unwrap_err();
@@ -425,12 +434,12 @@ mod tests {
     fn invalid_port_not_reported_as_duplicate() {
         // Two connections with a nonexistent port: only PortNotFound, not DuplicatePortConnection.
         let g = GpioWiring {
-            devices: vec![led("LED1")],
+            components: vec![led("LED1")],
             connections: vec![conn(25, 0, "bogus"), conn(26, 0, "bogus")],
         };
         let errs = g.validate().unwrap_err();
         assert!(errs.contains(&ValidationError::PortNotFound {
-            device_index: 0,
+            component_index: 0,
             port: "bogus".to_string(),
         }));
         assert!(
@@ -444,7 +453,7 @@ mod tests {
     fn duplicate_bad_connections_report_once() {
         // Same bad connection twice → each structural error reported once.
         let g = GpioWiring {
-            devices: vec![led("LED1")],
+            components: vec![led("LED1")],
             connections: vec![conn(30, 5, "anode"), conn(30, 5, "anode")],
         };
         let errs = g.validate().unwrap_err();
@@ -454,7 +463,7 @@ mod tests {
             .count();
         let dev_oor = errs
             .iter()
-            .filter(|e| matches!(e, ValidationError::DeviceIndexOutOfRange { .. }))
+            .filter(|e| matches!(e, ValidationError::ComponentIndexOutOfRange { .. }))
             .count();
         assert_eq!(gpio_oor, 1);
         assert_eq!(dev_oor, 1);
@@ -463,10 +472,10 @@ mod tests {
     #[test]
     fn multiple_errors_reported() {
         let g = GpioWiring {
-            devices: vec![led("LED1")],
+            components: vec![led("LED1")],
             connections: vec![
                 conn(30, 0, "anode"), // GpioOutOfRange
-                conn(25, 5, "anode"), // DeviceIndexOutOfRange
+                conn(25, 5, "anode"), // ComponentIndexOutOfRange
                 conn(25, 0, "bogus"), // PortNotFound
             ],
         };
@@ -490,7 +499,7 @@ mod tests {
     #[test]
     fn gpio_boundary_29_valid() {
         let g = GpioWiring {
-            devices: vec![led("LED1")],
+            components: vec![led("LED1")],
             connections: vec![conn(29, 0, "anode")],
         };
         assert!(g.validate().is_ok());
@@ -499,7 +508,7 @@ mod tests {
     #[test]
     fn gpio_boundary_0_valid() {
         let g = GpioWiring {
-            devices: vec![led("LED1")],
+            components: vec![led("LED1")],
             connections: vec![conn(0, 0, "anode")],
         };
         assert!(g.validate().is_ok());
@@ -511,13 +520,13 @@ mod proptests {
     use super::*;
     use proptest::prelude::*;
 
-    fn arb_device_type() -> impl Strategy<Value = DeviceType> {
-        prop_oneof![Just(DeviceType::Led), Just(DeviceType::PushButton),]
+    fn arb_component_type() -> impl Strategy<Value = ComponentType> {
+        prop_oneof![Just(ComponentType::Led), Just(ComponentType::PushButton),]
     }
 
-    fn arb_device_instance() -> impl Strategy<Value = DeviceInstance> {
-        (arb_device_type(), "[a-zA-Z0-9]{1,8}").prop_map(|(dt, label)| DeviceInstance {
-            device_type: dt,
+    fn arb_component_instance() -> impl Strategy<Value = ComponentInstance> {
+        (arb_component_type(), "[a-zA-Z0-9]{1,8}").prop_map(|(dt, label)| ComponentInstance {
+            component_type: dt,
             label,
         })
     }
@@ -530,25 +539,25 @@ mod proptests {
         ]
     }
 
-    fn arb_connection(max_device: usize) -> impl Strategy<Value = Connection> {
-        (0..32u8, 0..max_device.max(1) + 1, arb_port_name()).prop_map(
-            |(gpio, device_index, port)| Connection {
+    fn arb_connection(max_component: usize) -> impl Strategy<Value = Connection> {
+        (0..32u8, 0..max_component.max(1) + 1, arb_port_name()).prop_map(
+            |(gpio, component_index, port)| Connection {
                 gpio,
-                device_index,
+                component_index,
                 port,
             },
         )
     }
 
     fn arb_circuit_graph() -> impl Strategy<Value = GpioWiring> {
-        proptest::collection::vec(arb_device_instance(), 0..6).prop_flat_map(|devices| {
-            let n = devices.len();
+        proptest::collection::vec(arb_component_instance(), 0..6).prop_flat_map(|components| {
+            let n = components.len();
             (
-                Just(devices),
+                Just(components),
                 proptest::collection::vec(arb_connection(n), 0..8),
             )
-                .prop_map(|(devices, connections)| GpioWiring {
-                    devices,
+                .prop_map(|(components, connections)| GpioWiring {
+                    components,
                     connections,
                 })
         })

@@ -1,33 +1,33 @@
 //! Firmware + external circuit end-to-end tests.
 //!
 //! These tests load real firmware ELFs into PicoSystem with external circuits attached,
-//! verifying that GPIO signals propagate correctly between firmware and circuit devices.
+//! verifying that GPIO signals propagate correctly between firmware and circuit components.
 
 use std::sync::LazyLock;
 
-use mimop_components::gpio::device::DeviceType;
-use mimop_components::gpio::graph::{Connection, DeviceInstance, GpioWiring};
+use mimop_components::gpio::component::ComponentType;
+use mimop_components::gpio::graph::{ComponentInstance, Connection, GpioWiring};
 use mimop_core::time::Tick;
 use mimop_pico::PicoSystem;
 
-fn led(label: &str) -> DeviceInstance {
-    DeviceInstance {
-        device_type: DeviceType::Led,
+fn led(label: &str) -> ComponentInstance {
+    ComponentInstance {
+        component_type: ComponentType::Led,
         label: label.to_string(),
     }
 }
 
-fn button(label: &str) -> DeviceInstance {
-    DeviceInstance {
-        device_type: DeviceType::PushButton,
+fn button(label: &str) -> ComponentInstance {
+    ComponentInstance {
+        component_type: ComponentType::PushButton,
         label: label.to_string(),
     }
 }
 
-fn conn(gpio: u8, device_index: usize, port: &str) -> Connection {
+fn conn(gpio: u8, component_index: usize, port: &str) -> Connection {
     Connection {
         gpio,
-        device_index,
+        component_index,
         port: port.to_string(),
     }
 }
@@ -60,7 +60,7 @@ fn blink_firmware_lights_external_led_on_gpio25() {
     let mut sys = PicoSystem::new();
 
     let graph = GpioWiring {
-        devices: vec![led("ExtLED25")],
+        components: vec![led("ExtLED25")],
         connections: vec![conn(25, 0, "anode")],
     };
     sys.load_components(&graph).unwrap();
@@ -103,7 +103,7 @@ fn multi_gpio_firmware_with_multiple_leds() {
     let mut sys = PicoSystem::new();
 
     let graph = GpioWiring {
-        devices: vec![led("LED_GP0"), led("LED_GP2"), led("LED_GP25")],
+        components: vec![led("LED_GP0"), led("LED_GP2"), led("LED_GP25")],
         connections: vec![
             conn(0, 0, "anode"),
             conn(2, 1, "anode"),
@@ -155,7 +155,7 @@ fn button_press_visible_to_firmware_via_uart() {
     let mut sys = PicoSystem::new();
 
     let graph = GpioWiring {
-        devices: vec![button("BTN_GP0")],
+        components: vec![button("BTN_GP0")],
         connections: vec![conn(0, 0, "out")],
     };
     sys.load_components(&graph).unwrap();
@@ -200,7 +200,7 @@ fn button_not_pressed_firmware_sees_zero() {
 
     // Attach button on GPIO0 but do NOT press
     let graph = GpioWiring {
-        devices: vec![button("BTN_GP0")],
+        components: vec![button("BTN_GP0")],
         connections: vec![conn(0, 0, "out")],
     };
     sys.load_components(&graph).unwrap();
@@ -241,7 +241,7 @@ fn button_and_led_circuit_with_firmware() {
     let mut sys = PicoSystem::new();
 
     let graph = GpioWiring {
-        devices: vec![button("BTN"), led("ExtLED")],
+        components: vec![button("BTN"), led("ExtLED")],
         connections: vec![conn(0, 0, "out"), conn(25, 1, "anode")],
     };
     sys.load_components(&graph).unwrap();
@@ -284,7 +284,7 @@ fn led_on_unused_gpio_stays_off() {
 
     // Attach LED on GPIO15 (not used by blink_simple firmware)
     let graph = GpioWiring {
-        devices: vec![led("UnusedLED")],
+        components: vec![led("UnusedLED")],
         connections: vec![conn(15, 0, "anode")],
     };
     sys.load_components(&graph).unwrap();

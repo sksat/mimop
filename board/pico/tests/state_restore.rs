@@ -241,7 +241,7 @@ fn board_identity_and_failure_are_atomic() {
 fn attached_circuit_is_rejected() {
     let mut pico = board();
     pico.load_components(&mimop_components::gpio::graph::GpioWiring {
-        devices: vec![],
+        components: vec![],
         connections: vec![],
     })
     .unwrap();

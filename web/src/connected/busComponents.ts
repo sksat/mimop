@@ -10,7 +10,7 @@ export interface BusComponentInfo {
   instance: string;
   routed: boolean;
   everRouted: boolean;
-  signals?: DeviceSignal[];
+  signals?: ComponentSignal[];
   selected: boolean | null;
 }
 
@@ -24,21 +24,21 @@ export function parseBusComponents(json: string): BusComponentInfo[] {
         typeof routed !== "boolean" || typeof everRouted !== "boolean" || (selected !== null && typeof selected !== "boolean")) {
       throw new Error("Invalid bus status.");
     }
-    const device = { index, spec, instance, routed, everRouted, selected };
-    if (signals === undefined) return device;
+    const component = { index, spec, instance, routed, everRouted, selected };
+    if (signals === undefined) return component;
     if (!Array.isArray(signals) || !signals.every(isSignal)) throw new Error("Invalid bus signals.");
-    return { ...device, signals };
+    return { ...component, signals };
   });
 }
 
-interface DeviceSignal {
+interface ComponentSignal {
   signal: string;
   pin: string;
   linked: boolean;
   reason: string | null;
 }
 
-function isSignal(value: unknown): value is DeviceSignal {
+function isSignal(value: unknown): value is ComponentSignal {
   if (!value || typeof value !== "object") return false;
   const { signal, pin, linked, reason } = value as Record<string, unknown>;
   return typeof signal === "string" && !!signal && typeof pin === "string" && !!pin &&
@@ -61,11 +61,11 @@ function pendingPad(board: Board, alias: string) {
   return gpio === undefined ? alias : gpioPad(gpio);
 }
 
-export function componentPins(specs: string[], devices: BusComponentInfo[], board?: Board) {
-  const pins = new Map<string, DeviceSignal>();
+export function componentPins(specs: string[], componentStatus: BusComponentInfo[], board?: Board) {
+  const pins = new Map<string, ComponentSignal>();
   let bus = 0;
   specs.forEach(spec => {
-    const live = isControl(spec) ? undefined : devices[bus++];
+    const live = isControl(spec) ? undefined : componentStatus[bus++];
     for (const field of (live?.spec ?? spec).split(",").slice(1)) {
       const [signal, token] = field.toUpperCase().split("=").map(part => part.trim());
       if (token && /^(SCL|SDA|SCK|MOSI|MISO|CS|BL|DC|RST|UP|DOWN|LEFT|RIGHT|PRESS|PIN)$/.test(signal)) {

@@ -4,7 +4,7 @@ use mimop_rp2040::system::Rp2040System;
 use mimop_stm32g071::system::Stm32g071System;
 
 use crate::run::{ComponentInfo, RunResult};
-use mimop_components::gpio::runtime::DeviceState;
+use mimop_components::gpio::runtime::ComponentState;
 
 /// Print a trace line after each step (RP2040).
 pub fn print_trace_line(sys: &Rp2040System, regs: bool) {
@@ -158,18 +158,18 @@ pub fn print_lockup(result: &RunResult) {
 }
 
 /// Print GPIO component states.
-pub fn print_components(devices: &[ComponentInfo]) {
+pub fn print_components(components: &[ComponentInfo]) {
     eprintln!("Components:");
-    for d in devices {
+    for d in components {
         let state_str = match &d.state {
-            DeviceState::Led { on } => {
+            ComponentState::Led { on } => {
                 if *on {
                     "on"
                 } else {
                     "off"
                 }
             }
-            DeviceState::PushButton { pressed } => {
+            ComponentState::PushButton { pressed } => {
                 if *pressed {
                     "pressed"
                 } else {

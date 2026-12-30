@@ -1,5 +1,5 @@
-//! Host controls share the board's GPIO namespace with bus devices.
-use crate::gpio::runtime::DeviceState;
+//! Host controls share the board's GPIO namespace with bus components.
+use crate::gpio::runtime::ComponentState;
 use mimop_core::{
     board::BoardSystem,
     board_io::{BoardInput, BoardSignals},
@@ -187,7 +187,7 @@ impl ComponentSpec {
     pub fn gpio_state<B: BoardSignals + BoardSystem + ?Sized>(
         &self,
         board: &B,
-    ) -> Option<(&str, DeviceState)> {
+    ) -> Option<(&str, ComponentState)> {
         let (Self::Led(c) | Self::Button(c)) = self else {
             return None;
         };
@@ -198,12 +198,12 @@ impl ComponentSpec {
                 let g = board.gpio_output_state();
                 g.output & g.output_enable
             });
-            DeviceState::Led {
+            ComponentState::Led {
                 on: (levels & mask != 0) == c.high,
             }
         } else {
             let d = board.external_gpio_drive();
-            DeviceState::PushButton {
+            ComponentState::PushButton {
                 pressed: d.drive & mask != 0 && (d.level & mask != 0) == c.high,
             }
         };

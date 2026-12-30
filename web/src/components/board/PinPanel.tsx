@@ -27,9 +27,9 @@ function pinOptions(board: Board, input: BoardInputProps, channels: number[]) {
   return options;
 }
 
-export function PinPanel({ board, input, selection, close, specs, devices, gpio }: {
+export function PinPanel({ board, input, selection, close, specs, componentStatus, gpio }: {
   board: Board; input: BoardInputProps; selection: Selection; close: () => void;
-  specs: string[]; devices: BusComponentInfo[]; gpio?: GpioSnapshot;
+  specs: string[]; componentStatus: BusComponentInfo[]; gpio?: GpioSnapshot;
 }) {
   const [pin, select] = useState(selection.pin);
   const [manual, setManual] = useState(false);
@@ -47,7 +47,7 @@ export function PinPanel({ board, input, selection, close, specs, devices, gpio 
   const voltage = input.analogByPin?.get(pin);
   const output = state.oe ? (state.out ? "High" : "Low") : "";
   const wired = specs.flatMap((spec, index) => {
-    const mark = headerSignal(componentPins([spec], devices[index] ? [devices[index]] : [], board), label, pin);
+    const mark = headerSignal(componentPins([spec], componentStatus[index] ? [componentStatus[index]] : [], board), label, pin);
     return mark ? [`${mark.signal} of ${componentTitle(spec)}`] : [];
   });
 

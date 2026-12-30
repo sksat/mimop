@@ -3,7 +3,7 @@ import { expect, it, vi } from "vitest";
 import { Components } from "./Components";
 
 const specs = ["spi-loopback,sck=PA5,mosi=PA7,miso=PA6,cs=PA4", "24c02@0x50,scl=PB6,sda=PB7"];
-const props = { board: "blue-pill" as const, specs, supported: true, devices: [
+const props = { board: "blue-pill" as const, specs, supported: true, componentStatus: [
   { index: 0, spec: specs[0], instance: "SPI1", routed: true, everRouted: true, selected: false },
   { index: 1, spec: specs[1], instance: "I2C1", routed: false, everRouted: false, selected: null },
 ], running: false, busy: false, onChange: vi.fn() };
@@ -17,12 +17,12 @@ it("shows what is connected, to which pins and whether the firmware uses it", ()
   }
   fireEvent.click(screen.getByRole("button", { name: "Remove spi-loopback" }));
   expect(props.onChange).toHaveBeenCalledWith([specs[1]]);
-  rerender(<Components {...props} specs={[specs[1]]} devices={[]} />);
+  rerender(<Components {...props} specs={[specs[1]]} componentStatus={[]} />);
   expect(screen.getByText("Starts with the next firmware")).toBeVisible();
 });
 
 it("explains each component before it is chosen", () => {
-  render(<Components {...props} specs={[]} devices={[]} />);
+  render(<Components {...props} specs={[]} componentStatus={[]} />);
   expect(kind("Push button")).toHaveTextContent("Drives one pin while you press it");
   expect(kind("Flash memory")).toHaveTextContent("W25Q16, 2 MiB, SPI");
   expect(screen.queryByRole("button", { name: "Add" })).toBeNull();
@@ -31,11 +31,11 @@ it("explains each component before it is chosen", () => {
 it("adds the same component several times on free pins", () => {
   let current: string[] = [];
   const onChange = vi.fn((next: string[]) => { current = next; });
-  const { rerender } = render(<Components {...props} board="pico" specs={current} devices={[]} onChange={onChange} />);
+  const { rerender } = render(<Components {...props} board="pico" specs={current} componentStatus={[]} onChange={onChange} />);
   for (let i = 0; i < 3; i++) {
     fireEvent.click(kind("Push button"));
     add();
-    rerender(<Components {...props} board="pico" specs={current} devices={[]} onChange={onChange} />);
+    rerender(<Components {...props} board="pico" specs={current} componentStatus={[]} onChange={onChange} />);
   }
   expect(current).toEqual(["button,pin=GP7,name=A", "button,pin=GP2,name=B", "button,pin=GP3,name=C"]);
   fireEvent.click(kind("Push button"));
@@ -45,7 +45,7 @@ it("adds the same component several times on free pins", () => {
 });
 
 it("keeps a component that the user cannot finish out of the board", () => {
-  render(<Components {...props} board="pico" specs={[]} devices={[]} />);
+  render(<Components {...props} board="pico" specs={[]} componentStatus={[]} />);
   fireEvent.click(kind("Push button"));
   fireEvent.change(screen.getByLabelText("Name"), { target: { value: "no spaces" } });
   expect(screen.getByRole("alert")).toHaveTextContent("letters, digits");
@@ -53,7 +53,7 @@ it("keeps a component that the user cannot finish out of the board", () => {
 });
 
 it("takes a CLI spec for what the form does not offer", () => {
-  render(<Components {...props} specs={[specs[1]]} devices={[]} />);
+  render(<Components {...props} specs={[specs[1]]} componentStatus={[]} />);
   const input = screen.getByLabelText("Component spec");
   fireEvent.change(input, { target: { value: "x".repeat(129) } });
   expect(screen.getByRole("alert")).toHaveTextContent("128");
@@ -75,13 +75,13 @@ it("hides unsupported boards and explains disabled controls and errors", () => {
 });
 
 it("matches normalized pin aliases by device index", () => {
-  render(<Components {...props} specs={["24c02@0x50,scl=D15,sda=D14"]} devices={[{ ...props.devices[1], index: 0 }]} />);
+  render(<Components {...props} specs={["24c02@0x50,scl=D15,sda=D14"]} componentStatus={[{ ...props.componentStatus[1], index: 0 }]} />);
   expect(screen.getByText(/^I2C1/)).toBeVisible();
 });
 
 it("explains disconnected pads", () => {
   const reason = "SCL PB6 (I2C1_SCL): MODER=input, needs AF4";
-  render(<Components {...props} devices={[props.devices[0], { ...props.devices[1], signals: [
+  render(<Components {...props} componentStatus={[props.componentStatus[0], { ...props.componentStatus[1], signals: [
     { signal: "SCL", pin: "PB6", linked: false, reason },
   ] }]} />);
   expect(screen.getByText(reason)).toBeVisible();

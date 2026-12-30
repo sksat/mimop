@@ -6,7 +6,7 @@ import { BoardArea } from "../../workbench/BoardArea";
 // Regenerate with pnpm exec vitest run thumbnails -u after editing the artwork.
 it.each(BOARDS.filter(({ id }) => id.startsWith("nucleo-") || id === "arduino-uno"))(
   "keeps the $id thumbnail in sync with the unpowered board", async ({ id }) => {
-    const { container } = render(<BoardArea board={id} specs={[]} devices={[]} ledOn={false} ledRgb={undefined} gpio={undefined} />);
+    const { container } = render(<BoardArea board={id} specs={[]} componentStatus={[]} ledOn={false} ledRgb={undefined} gpio={undefined} />);
     const svg = container.querySelector<SVGSVGElement>(".pico-board-svg svg")!;
     svg.querySelector(".pico-board-labels")?.remove();
     svg.removeAttribute("width");

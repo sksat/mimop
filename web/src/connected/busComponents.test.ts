@@ -3,20 +3,20 @@ import { EmulatorBridge } from "../../bindings/pkg-node/mimop_wasm";
 import { parseBusComponents } from "./busComponents";
 import { addComponent, removeComponent, componentExamples, componentFlags } from "./specs";
 
-const device = { index: 0, spec: "24c02@0x50,scl=PB8,sda=PB9", instance: "I2C1", routed: false, everRouted: false, selected: null };
+const component = { index: 0, spec: "24c02@0x50,scl=PB8,sda=PB9", instance: "I2C1", routed: false, everRouted: false, selected: null };
 
-it("validates the live device fields", () => {
-  expect(parseBusComponents(JSON.stringify([device]))).toEqual([device]);
-  for (const invalid of [null, {}, [null], ...[{ index: -1 }, { index: 0.1 }, { spec: false }, { instance: "" }, { routed: 1 }, { everRouted: 1 }, { selected: "true" }].map(fields => [{ ...device, ...fields }])]) {
+it("validates the live component fields", () => {
+  expect(parseBusComponents(JSON.stringify([component]))).toEqual([component]);
+  for (const invalid of [null, {}, [null], ...[{ index: -1 }, { index: 0.1 }, { spec: false }, { instance: "" }, { routed: 1 }, { everRouted: 1 }, { selected: "true" }].map(fields => [{ ...component, ...fields }])]) {
     expect(() => parseBusComponents(JSON.stringify(invalid))).toThrow();
   }
 });
 
 it("keeps ordered unique specs and quotes each CLI argument", () => {
-  const specs = addComponent([device.spec], "spi-echo");
-  expect(addComponent(specs, device.spec)).toEqual(specs);
+  const specs = addComponent([component.spec], "spi-echo");
+  expect(addComponent(specs, component.spec)).toEqual(specs);
   expect(removeComponent(specs, 0)).toEqual(["spi-echo"]);
-  expect(componentFlags(specs)).toBe(` --component '${device.spec}' --component 'spi-echo'`);
+  expect(componentFlags(specs)).toBe(` --component '${component.spec}' --component 'spi-echo'`);
 });
 
 it.each(["nucleo-f411re", "nucleo-f446re", "nucleo-l476rg", "nucleo-g071rb", "nucleo-h743zi2", "nucleo-h753zi", "blue-pill"] as const)("offers two compatible examples on %s", board => {

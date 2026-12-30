@@ -300,7 +300,7 @@ pub fn state(
     v["ethernet"] = json!(false);
     v["inputs"] = json!({"gpioDriveLo":c.gpio_drive_mask as u32,"gpioDriveHi":c.gpio_drive_mask>>32,"buttons":c.buttons.iter().filter(|n|!n.eq_ignore_ascii_case("bootsel")).collect::<Vec<_>>(),"adcChannels":c.adc_channels,"uartPorts":c.paced_uart_ports,"ethernet":false,"usb":c.usb,"reset":c.reset});
     v["resetAvailable"] = json!(c.reset);
-    v["devices"] = json!(
+    v["componentStatus"] = json!(
         b.bus_components()
             .iter()
             .filter_map(|d| serde_json::from_str::<Value>(&d.to_json()).ok())

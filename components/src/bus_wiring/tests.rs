@@ -130,15 +130,15 @@ fn restored_specs_must_match_canonical_routes_and_models() {
         let original = std::mem::replace(&mut board.wired[index].0, spec.parse().unwrap());
         assert_eq!(
             board.validate_wired(),
-            Err(format!("inconsistent bus device {index}"))
+            Err(format!("inconsistent bus component {index}"))
         );
         board.wired[index].0 = original;
     }
     board.wired[0].1 = 0;
     assert_eq!(
         board.validate_wired(),
-        Err("inconsistent bus device 0".into())
+        Err("inconsistent bus component 0".into())
     );
     board.wired.pop();
-    assert_eq!(board.validate_wired(), Err("bus device count".into()));
+    assert_eq!(board.validate_wired(), Err("bus component count".into()));
 }

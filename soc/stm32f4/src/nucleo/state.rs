@@ -15,7 +15,7 @@ struct NucleoState<S> {
     host_adc: [Option<u32>; 16],
     button_pressed: bool,
     next_rx_start: u64,
-    devices: Vec<(mimop_core::bus_component::BusComponentSpec, u8)>,
+    components: Vec<(mimop_core::bus_component::BusComponentSpec, u8)>,
 }
 
 impl<B: NucleoProfile> SaveState for Nucleo64F4<B> {
@@ -27,7 +27,7 @@ impl<B: NucleoProfile> SaveState for Nucleo64F4<B> {
             host_adc,
             button_pressed,
             next_rx_start,
-            devices,
+            components,
         } = self;
         encode_state_with(
             mimop_core::state::StateMeta {
@@ -43,7 +43,7 @@ impl<B: NucleoProfile> SaveState for Nucleo64F4<B> {
                 host_adc: *host_adc,
                 button_pressed: *button_pressed,
                 next_rx_start: *next_rx_start,
-                devices: devices.clone(),
+                components: components.clone(),
             },
             codec,
         )
@@ -59,7 +59,7 @@ impl<B: NucleoProfile> SaveState for Nucleo64F4<B> {
         }
         let system = Stm32f4System::<B::Chip>::from_state(state.soc)?;
         let restored = Self {
-            devices: state.devices,
+            components: state.components,
             firmware_fingerprint: header.firmware_fingerprint,
             system,
             host_adc: state.host_adc,
@@ -96,7 +96,7 @@ mod format_tests {
     use mimop_core::state::{firmware_fingerprint, state_payload_bytes};
 
     #[test]
-    fn inconsistent_device_state_is_rejected_atomically() {
+    fn inconsistent_component_state_is_rejected_atomically() {
         use mimop_core::board_io::BoardInput;
         let mut source = NucleoF411reSystem::new();
         source
@@ -104,7 +104,7 @@ mod format_tests {
             .unwrap();
         let mut target = source.fork().unwrap();
         let before = target.save_state().unwrap();
-        source.devices[0].0.address = Some(0x51);
+        source.components[0].0.address = Some(0x51);
         assert!(matches!(
             target.restore_state(&source.save_state().unwrap()),
             Err(StateError::InvalidState(_))

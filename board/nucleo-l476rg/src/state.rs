@@ -11,7 +11,7 @@ const SCHEMA_VERSION: u32 = 10;
 
 #[derive(serde::Serialize, serde::Deserialize)]
 struct NucleoL476rgState {
-    devices: Vec<(crate::BusComponentSpec, u8)>,
+    components: Vec<(crate::BusComponentSpec, u8)>,
     soc: Stm32l476State,
     host_drive_mask: u64,
     host_adc: [Option<u32>; 16],
@@ -31,7 +31,7 @@ impl SaveState for NucleoL476rgSystem {
             },
             &NucleoL476rgState {
                 soc: self.system.to_state()?,
-                devices: self.devices.clone(),
+                components: self.components.clone(),
                 host_adc: self.host_adc,
                 host_drive_mask: self.host_drive.drive,
                 host_drive_level: self.host_drive.level,
@@ -62,7 +62,7 @@ impl SaveState for NucleoL476rgSystem {
         }
         let system = Stm32l476System::from_state(state.soc)?;
         let restored = Self {
-            devices: state.devices,
+            components: state.components,
             system,
             host_adc: state.host_adc,
             host_drive: GpioDrive {

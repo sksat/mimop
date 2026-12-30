@@ -30,7 +30,7 @@ impl Native {
         "tick":b.current_tick(),"sysClkHz":b.sys_clk_hz(),"running":self.running,"speed":self.speed,"targetSpeed":target,
         "halted":b.is_halted(),"haltReason":b.halt_reason(),"gpio":decode(&b.gpio_snapshot_json()),
         "driven":decode(&b.host_gpio_drives_json()),"analog":decode(&b.host_adc_inputs_json()),
-        "supported":b.bus_component_support(),"devices":decode(&b.bus_components_json()),
+        "supported":b.bus_component_support(),"componentStatus":decode(&b.bus_components_json()),
         "ethernet":b.ethernet().is_some_and(|h|h.cable_plugged()),
         "linkMbps":b.ethernet().and_then(|h|h.link()).map_or(0,|link|link.mbps)
         });

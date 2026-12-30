@@ -1278,7 +1278,7 @@ pub struct Peripherals {
     /// Kept here rather than in `DmaStepOutcome` so DMA memory transfers do
     /// not carry the hint (a third outcome flag cost ~4 insn per transfer).
     pub(crate) apb_pads_dirty: bool,
-    pub spi_bus: mimop_rp_common::spi::Wiring,
+    pub spi_bus: mimop_rp_common::spi::SpiBus,
     pub sysctrl: SysCtrl,
     pub sio: Sio,
     pub io_bank0: IoBank0,

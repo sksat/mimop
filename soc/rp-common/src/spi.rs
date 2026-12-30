@@ -16,12 +16,12 @@ use mimop_core::{
 use serde::{Deserialize, Serialize};
 
 #[derive(Default, Debug, Clone, Serialize, Deserialize)]
-pub struct Wiring {
+pub struct SpiBus {
     ports: [SpiPort; 2],
     components: Vec<(BusComponentSpec, u8)>,
 }
 
-impl RestoreState for Wiring {
+impl RestoreState for SpiBus {
     fn validate_restored(&self) -> Result<(), StateError> {
         for port in &self.ports {
             port.validate_restored()?;
@@ -34,7 +34,7 @@ impl RestoreState for Wiring {
     fn rebuild_caches(&mut self) {}
 }
 
-impl PinWiring for Wiring {
+impl PinWiring for SpiBus {
     type Pad = u16;
     fn wired(&self) -> &[(BusComponentSpec, u8)] {
         &self.components
@@ -123,7 +123,7 @@ pub fn outputs(io: &IoBank0, a: &Spi, b: &Spi) -> (u64, u64) {
     (out & mask, oe & mask)
 }
 
-impl Wiring {
+impl SpiBus {
     pub fn attach(&mut self, spec: &BusComponentSpec) -> Result<usize, String> {
         self.attach_wired(spec)
     }
@@ -254,7 +254,7 @@ mod tests {
     use super::*;
     #[test]
     fn only_dynamic_control_pins_prevent_windows() {
-        let mut w = Wiring::default();
+        let mut w = SpiBus::default();
         w.attach(
             &"st7789,sck=GP18,mosi=GP19,dc=GP16,cs=GP17,rst=GP20,bl=GP21,width=2,height=2"
                 .parse()
@@ -274,7 +274,7 @@ mod tests {
 
     #[test]
     fn routes_overrides_and_cs_edges() {
-        let mut w = Wiring::default();
+        let mut w = SpiBus::default();
         w.attach(
             &"spi-echo,sck=GP18,mosi=GP19,miso=GP16,cs=GP17"
                 .parse()
@@ -286,7 +286,7 @@ mod tests {
         for pin in [16, 18, 19] {
             io.write(ctrl(pin), 1);
         }
-        let send = |w: &mut Wiring, io: &IoBank0, x| {
+        let send = |w: &mut SpiBus, io: &IoBank0, x| {
             w.pads(io, 0);
             w.exchange(0, io, 0, x, 8)
         };

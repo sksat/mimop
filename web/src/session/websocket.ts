@@ -228,7 +228,7 @@ export function connect(token: string, open = () => new WebSocket(`ws://${locati
           if (port === 9) emit({ type: "rtt", epoch, format: "defmt", data: decoder.decode(buffer, { stream: true }) });
         }
         if (frame) emit({ type: "frame", epoch, ...frame });
-        if (v.devices) emit({ ...v, type:"bus_components" });
+        if (v.componentStatus) emit({ ...v, type:"bus_components" });
         emit({ ...v, type: "host_drives" });
         emit(v);
       }

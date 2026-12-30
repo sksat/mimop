@@ -593,10 +593,10 @@ mod tests {
     }
 
     fn resolve(
-        device: &BusComponentSpec,
+        component: &BusComponentSpec,
         prior: &[(BusComponentSpec, u8)],
     ) -> Result<ResolvedComponent<u8>, String> {
-        resolve_with(device, prior, false)
+        resolve_with(component, prior, false)
     }
 
     #[test]
@@ -614,13 +614,13 @@ mod tests {
     }
 
     fn resolve_with(
-        device: &BusComponentSpec,
+        component: &BusComponentSpec,
         prior: &[(BusComponentSpec, u8)],
         exclusive: bool,
     ) -> Result<ResolvedComponent<u8>, String> {
         use BusSignal::*;
         resolve_component(
-            device,
+            component,
             prior,
             &[1, 2, 3],
             |name| match name {
@@ -648,12 +648,12 @@ mod tests {
             resolve(&spec(spi), &[]).unwrap_err(),
             "ambiguous: SPI1 (AF5), SPI3 (AF6); add spi=N"
         );
-        let device = resolve(&spec(&format!("{spi},spi=3")), &[]).unwrap();
-        assert_eq!(device.instance, 3);
-        assert_eq!(device.spec.pin(Sck), Some("A"));
-        assert_eq!(device.pad(Sck), Some(0));
-        assert_eq!(device.pad(Cs), Some(2));
-        assert_eq!(device.pad(Miso), None);
+        let component = resolve(&spec(&format!("{spi},spi=3")), &[]).unwrap();
+        assert_eq!(component.instance, 3);
+        assert_eq!(component.spec.pin(Sck), Some("A"));
+        assert_eq!(component.pad(Sck), Some(0));
+        assert_eq!(component.pad(Cs), Some(2));
+        assert_eq!(component.pad(Miso), None);
         assert_eq!(
             resolve(&spec(&format!("{spi},spi=2")), &[]).unwrap_err(),
             "SPI2 does not match pins in spi-echo,sck=A,mosi=B,cs=C,spi=2"
@@ -685,10 +685,10 @@ mod tests {
     #[test]
     fn resolver_checks_conflicts_with_canonical_pins() {
         let i2c = spec("24c02,scl=CLK,sda=B");
-        let device = resolve(&i2c, &[]).unwrap();
-        assert_eq!(device.instance, 2);
-        assert_eq!(device.spec.instance, None);
-        let prior = [(device.spec, device.instance)];
+        let component = resolve(&i2c, &[]).unwrap();
+        assert_eq!(component.instance, 2);
+        assert_eq!(component.spec.instance, None);
+        let prior = [(component.spec, component.instance)];
         assert_eq!(
             resolve(&i2c, &prior).unwrap_err(),
             "duplicate address on I2C2"

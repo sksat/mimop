@@ -1,7 +1,7 @@
 //! Shared MB1364 wiring (UM2407 §§6–7).
 mod adc;
 pub use adc::ADC_PADS;
-mod devices;
+mod components;
 use crate::{Package, Part, PinWiring};
 use crate::{
     i2c::{I2cComponent, I2cId, I2cPort},
@@ -58,7 +58,7 @@ pub trait Model: Send + Sync + 'static {
 }
 pub struct Mb1364<M: Model> {
     model: std::marker::PhantomData<M>,
-    devices: Vec<(BusComponentSpec, u8)>,
+    components: Vec<(BusComponentSpec, u8)>,
     system: Stm32h743System,
     host_drive: GpioDrive,
     host_adc: [Option<u32>; ADC_PADS.len()],
@@ -87,7 +87,7 @@ impl<M: Model> Mb1364<M> {
     pub fn with_st_link_mco(enabled: bool) -> Self {
         let mut board = Self {
             model: std::marker::PhantomData,
-            devices: Vec::new(),
+            components: Vec::new(),
             system: Stm32h743System::for_part_with_oscillators(
                 M::PART,
                 enabled.then_some(HSE_HZ),
@@ -244,7 +244,7 @@ impl<M: Model> BoardSystem for Mb1364<M> {
         // The SoC carries its ports over a load; the board drops them so a
         // reload starts unwired, as on the boards that rebuild their SoC.
         self.system.detach_bus_components();
-        self.devices.clear();
+        self.components.clear();
         let loaded = self.system.load_elf(data).map_err(|e| e.to_string())?;
         self.system.bus_mut().observe_pd8();
         self.next_rx_start = 0;

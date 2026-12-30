@@ -188,13 +188,13 @@ export function createHandler(
     inFlight = true;
     post({ type: "frame", width: header.getUint16(0,true), height: header.getUint16(2,true), flags: data[4], epoch: generation, buffer }, [buffer]);
   }
-  let hasDevices = false;
+  let hasBusComponents = false;
   function postBusComponents(force = false) {
     pollFrame();
-    if (!emu || (!force && !hasDevices)) return;
+    if (!emu || (!force && !hasBusComponents)) return;
     const supported = emu.bus_component_support?.() ?? false;
-    const devices = supported && hasDevices ? parseBusComponents(emu.bus_components_json!()) : [];
-    post({ type: "bus_components", epoch: generation, supported, devices });
+    const componentStatus = supported && hasBusComponents ? parseBusComponents(emu.bus_components_json!()) : [];
+    post({ type: "bus_components", epoch: generation, supported, componentStatus });
   }
   function postBootConfig() {
     if (!emu?.config_json || !emu.boot_info_json) return;
@@ -202,7 +202,7 @@ export function createHandler(
     const config = parseBootConfig(emu.config_json());
     display = config.components.some(s => s.startsWith("st7789,"));
     interactive = display || config.components.some(s => /^(joystick|button),/.test(s));
-    hasDevices = config.components.some(s => !/^(led|joystick|button),/.test(s));
+    hasBusComponents = config.components.some(s => !/^(led|joystick|button),/.test(s));
     post({ type: "boot_config", epoch: generation, config, live: parseLiveBoot(emu.boot_info_json(), liveMmio) });
   }
   function pollMmioWarnings() {
@@ -591,14 +591,14 @@ export function createHandler(
     zeroDelayScheduler.cancel();
   }
 
-  function postPausedState(forceDevices = false) {
+  function postPausedState(forceComponents = false) {
     if (!emu) {
       return;
     }
     drainUart();
     drainRtt();
     pollMmioWarnings();
-    postBusComponents(forceDevices);
+    postBusComponents(forceComponents);
     post({
       type: "state",
       ...readState(),

@@ -23,14 +23,14 @@ interface Props {
   gpio?: GpioSnapshot;
   layout?: ComponentsLayout;
   board: Board;
-  devices: BusComponentInfo[];
+  componentStatus: BusComponentInfo[];
   config: { components: string[]; controlPins?: Record<string, number> };
   canvas: RefObject<HTMLCanvasElement | null>;
   input: BoardInputProps;
   running: boolean;
 }
 
-export function ConnectedComponents({ gpio, board, devices, config, canvas, input, running, layout }: Props) {
+export function ConnectedComponents({ gpio, board, componentStatus, config, canvas, input, running, layout }: Props) {
   const held = useRef(new Map<string, number>());
   const drive = useRef(input.onDrive);
   useLayoutEffect(() => {
@@ -111,7 +111,7 @@ export function ConnectedComponents({ gpio, board, devices, config, canvas, inpu
   let screen = false;
   const components = config.components.map((spec) => {
     const [kind, ...fields] = spec.split(",");
-    const live = isControl(spec) ? undefined : devices[bus++];
+    const live = isControl(spec) ? undefined : componentStatus[bus++];
     let name = kind.toUpperCase();
     let body: ReactNode = <span className="component-chip" />;
     if (isControl(spec)) {

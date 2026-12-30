@@ -278,23 +278,23 @@ mod tests {
     #[test]
     fn a_command_continues_after_chip_select_is_released() {
         use crate::spi_target::SpiComponent;
-        let mut device = SpiComponent::St7789(Box::new(Display::new([1, 2, 3], 2, 2)));
+        let mut component = SpiComponent::St7789(Box::new(Display::new([1, 2, 3], 2, 2)));
         let mut transaction = |dc: bool, bytes: &[u8]| {
-            if let SpiComponent::St7789(d) = &mut device {
+            if let SpiComponent::St7789(d) = &mut component {
                 d.pads(if dc { 14 } else { 12 });
             }
-            device.select(true);
+            component.select(true);
             for &b in bytes {
-                device.exchange(b.into(), 8);
+                component.exchange(b.into(), 8);
             }
-            device.select(false);
+            component.select(false);
         };
         transaction(false, &[0x3a]);
         transaction(true, &[0x55]);
         transaction(false, &[0x2c]);
         transaction(true, &[0xf8]);
         transaction(true, &[0x00]);
-        let SpiComponent::St7789(d) = &device else {
+        let SpiComponent::St7789(d) = &component else {
             unreachable!()
         };
         assert_eq!(&d.frame().rgb888[..3], &[255, 0, 0]);

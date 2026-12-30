@@ -168,7 +168,7 @@ pub struct TxByte {
 /// A single IC_DATA_CMD entry in the (ordered) TX command FIFO. DW_apb_i2c has
 /// one hardware TX FIFO that mixes write and read commands; preserving their
 /// program order is required so that combined transfers (e.g. write register
-/// address, repeated-start read) reach the device model in the correct order.
+/// address, repeated-start read) reach the component in the correct order.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum Cmd {
     /// Write command: transmit `data` with the given STOP/RESTART flags.
@@ -182,7 +182,7 @@ pub enum Cmd {
 pub struct I2c {
     /// Ordered TX command FIFO: a single hardware FIFO mixing write and read
     /// commands. Program order is preserved so combined transactions (write
-    /// register address -> repeated-start read) reach the device model and
+    /// register address -> repeated-start read) reach the component and
     /// scheduler in the order the firmware issued them.
     tx_fifo: VecDeque<Cmd>,
     rx_fifo: VecDeque<u8>,
@@ -669,7 +669,7 @@ impl I2c {
     }
 
     /// Drain the leading run of write (TX) commands, delivering them to an
-    /// external device model in order. Draining stops at the first read command
+    /// external component in order. Draining stops at the first read command
     /// so that a read never overtakes a write that the firmware queued after it
     /// (single ordered hardware TX FIFO). A pending read at the head must be
     /// resolved via [`I2c::service_read`] before the writes behind it become
@@ -688,7 +688,7 @@ impl I2c {
     }
 
     /// Service the read command at the head of the ordered TX FIFO by supplying
-    /// a response byte from a device model: pops the head read and pushes `byte`
+    /// a response byte from a component: pops the head read and pushes `byte`
     /// into the RX FIFO. Returns `true` if a read was serviced. Returns `false`
     /// if the queue is empty or its head is still a write command (which must be
     /// drained first to preserve order). Latches RX_OVER on RX overflow.
@@ -713,7 +713,7 @@ impl I2c {
             .count()
     }
 
-    /// Inject a byte directly into the RX FIFO (replay / device response).
+    /// Inject a byte directly into the RX FIFO (replay / component response).
     /// Latches RX_OVER on overflow.
     pub fn inject_rx(&mut self, byte: u8) {
         if self.rx_fifo.len() < FIFO_DEPTH {
@@ -878,7 +878,7 @@ mod tests {
     fn mixed_write_read_preserves_command_order() {
         // Combined register-read sequence: write(addr) -> repeated-start read.
         // The single ordered TX FIFO must deliver the address write to the
-        // device model BEFORE the read is serviced; a later write must not be
+        // component BEFORE the read is serviced; a later write must not be
         // returned ahead of the intervening read.
         let mut i2c = I2c::new();
         enable(&mut i2c);
@@ -912,7 +912,7 @@ mod tests {
     #[test]
     fn service_read_blocked_while_write_at_head() {
         // A read cannot be serviced while a write precedes it in the FIFO: the
-        // write must drain first. This keeps the device model from injecting a
+        // write must drain first. This keeps the component from injecting a
         // read response before the preceding write has been delivered.
         let mut i2c = I2c::new();
         enable(&mut i2c);

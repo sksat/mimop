@@ -1,16 +1,16 @@
 use super::*;
-use crate::gpio::{Pad, pad_key};
 use mimop_core::bus_component::BusSignal;
+use mimop_stm32l476::gpio::{Pad, pad_key};
 
-impl<M: Model> PinWiring for Mb1364<M> {
+impl PinWiring for NucleoL476rgSystem {
     type Pad = Pad;
 
     fn wired(&self) -> &[(BusComponentSpec, u8)] {
-        &self.devices
+        &self.components
     }
 
     fn wired_mut(&mut self) -> &mut Vec<(BusComponentSpec, u8)> {
-        &mut self.devices
+        &mut self.components
     }
 
     fn instances(&self, spi: bool) -> Vec<u8> {
@@ -22,18 +22,11 @@ impl<M: Model> PinWiring for Mb1364<M> {
     }
 
     fn pad(&self, name: &str) -> Option<(Pad, String)> {
-        let pad = if let Some(n) = self.pin_by_name(name) {
-            (PORTS[usize::from(n / 16)], usize::from(n % 16))
-        } else {
-            // The 64-bit GPIO snapshot stops at PD15. The LQFP144 also bonds PE–PG and PH0/1.
-            let rest = name.strip_prefix('P')?;
-            let index = rest.as_bytes().first()?.checked_sub(b'A')?;
-            let port = *PortId::ALL.get(usize::from(index))?;
-            let pin = rest.get(1..)?.parse::<usize>().ok()?;
-            if pin >= 16 || Package::Lqfp144.pads(port) & (1 << pin) == 0 {
-                return None;
-            }
-            (port, pin)
+        let pad = match self.pin_by_name(name) {
+            Some(n) => (PORTS[usize::from(n / 16)], usize::from(n % 16)),
+            None if name == "PH0" => (PortId::H, 0),
+            None if name == "PH1" => (PortId::H, 1),
+            _ => return None,
         };
         Some((pad, format!("P{:?}{}", pad.0, pad.1)))
     }
@@ -44,7 +37,7 @@ impl<M: Model> PinWiring for Mb1364<M> {
             .bus_route_error(Self::pad_key(pad), signal, id)
     }
     fn route_label(&self, (port, pin): Pad, signal: BusSignal, n: u8) -> Option<String> {
-        crate::af::bus_af(port, pin, signal, n).map(|af| format!("AF{af}"))
+        mimop_stm32l476::af::bus_af(port, pin, signal, n).map(|af| format!("AF{af}"))
     }
 
     fn pad_key(pad: Pad) -> u16 {

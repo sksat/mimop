@@ -345,11 +345,11 @@ impl PicoSystem {
         self.system.set_circuit_gpio_input(input);
         circuit.propagate_output(u64::from(self.system.pin_levels()));
         self.button_labels = graph
-            .devices
+            .components
             .iter()
             .enumerate()
             .filter(|(_, d)| {
-                d.device_type == mimop_components::gpio::device::DeviceType::PushButton
+                d.component_type == mimop_components::gpio::component::ComponentType::PushButton
             })
             .map(|(i, d)| (d.label.clone(), i))
             .collect();
@@ -368,12 +368,12 @@ impl PicoSystem {
     ///
     /// Updates the button state and immediately propagates to SoC GPIO input.
     /// LED observer states are updated on the next `step_one()` call.
-    pub fn press_button(&mut self, device_index: usize) -> Result<(), PicoComponentError> {
+    pub fn press_button(&mut self, component_index: usize) -> Result<(), PicoComponentError> {
         let circuit = self
             .circuit
             .as_mut()
             .ok_or(PicoComponentError::NoComponents)?;
-        circuit.set_button(device_index, true)?;
+        circuit.set_button(component_index, true)?;
         self.system
             .set_circuit_gpio_input(circuit.compute_gpio_input());
         Ok(())
@@ -383,12 +383,12 @@ impl PicoSystem {
     ///
     /// Updates the button state and immediately propagates to SoC GPIO input.
     /// LED observer states are updated on the next `step_one()` call.
-    pub fn release_button(&mut self, device_index: usize) -> Result<(), PicoComponentError> {
+    pub fn release_button(&mut self, component_index: usize) -> Result<(), PicoComponentError> {
         let circuit = self
             .circuit
             .as_mut()
             .ok_or(PicoComponentError::NoComponents)?;
-        circuit.set_button(device_index, false)?;
+        circuit.set_button(component_index, false)?;
         self.system
             .set_circuit_gpio_input(circuit.compute_gpio_input());
         Ok(())
@@ -703,7 +703,7 @@ impl UsbHost for PicoSystem {
 
 /// RP2040 inputs are OR-merged with board and circuit layers: low cannot
 /// override another high layer, and release samples low without a pull model.
-/// Duplicate circuit button labels resolve to the first device in graph order.
+/// Duplicate circuit button labels resolve to the first component in graph order.
 impl mimop_core::board_io::BoardInput for PicoSystem {
     fn framebuffer(&self) -> Option<mimop_core::board_io::Framebuffer<'_>> {
         self.system.periph.spi_bus.framebuffer()
@@ -943,18 +943,18 @@ mod board_io_detail_tests {
     }
 
     #[test]
-    fn circuit_button_names_preserve_device_order_and_first_duplicate_wins() {
-        use mimop_components::gpio::device::DeviceType;
-        use mimop_components::gpio::graph::{DeviceInstance, GpioWiring};
+    fn circuit_button_names_preserve_component_order_and_first_duplicate_wins() {
+        use mimop_components::gpio::component::ComponentType;
+        use mimop_components::gpio::graph::{ComponentInstance, GpioWiring};
         let mut board = PicoSystem::new();
         let graph = GpioWiring {
-            devices: vec![
-                DeviceInstance {
-                    device_type: DeviceType::PushButton,
+            components: vec![
+                ComponentInstance {
+                    component_type: ComponentType::PushButton,
                     label: "key".into(),
                 },
-                DeviceInstance {
-                    device_type: DeviceType::PushButton,
+                ComponentInstance {
+                    component_type: ComponentType::PushButton,
                     label: "key".into(),
                 },
             ],
@@ -967,12 +967,12 @@ mod board_io_detail_tests {
         );
         board.set_button("key", true).unwrap();
         assert!(matches!(
-            board.components().unwrap().device_state(0),
-            Some(mimop_components::gpio::runtime::DeviceState::PushButton { pressed: true })
+            board.components().unwrap().component_state(0),
+            Some(mimop_components::gpio::runtime::ComponentState::PushButton { pressed: true })
         ));
         assert!(matches!(
-            board.components().unwrap().device_state(1),
-            Some(mimop_components::gpio::runtime::DeviceState::PushButton { pressed: false })
+            board.components().unwrap().component_state(1),
+            Some(mimop_components::gpio::runtime::ComponentState::PushButton { pressed: false })
         ));
     }
 
@@ -991,8 +991,8 @@ mod board_io_detail_tests {
 
     #[test]
     fn run_pin_reset_restarts_execution_and_preserves_board_inputs() {
-        use mimop_components::gpio::device::DeviceType;
-        use mimop_components::gpio::graph::{Connection, DeviceInstance, GpioWiring};
+        use mimop_components::gpio::component::ComponentType;
+        use mimop_components::gpio::graph::{ComponentInstance, Connection, GpioWiring};
         let mut board = PicoSystem::new();
         board
             .soc_mut()
@@ -1005,13 +1005,13 @@ mod board_io_detail_tests {
         board.soc_mut().core0.cpu.pc = 0x2000_0000;
         board
             .load_components(&GpioWiring {
-                devices: vec![DeviceInstance {
-                    device_type: DeviceType::PushButton,
+                components: vec![ComponentInstance {
+                    component_type: ComponentType::PushButton,
                     label: "key".into(),
                 }],
                 connections: vec![Connection {
                     gpio: 10,
-                    device_index: 0,
+                    component_index: 0,
                     port: "out".into(),
                 }],
             })
@@ -1034,8 +1034,8 @@ mod board_io_detail_tests {
         assert!(board.usb_attached());
         assert_eq!(board.input_capabilities().buttons, vec!["bootsel", "key"]);
         assert!(matches!(
-            board.components().unwrap().device_state(0),
-            Some(mimop_components::gpio::runtime::DeviceState::PushButton { pressed: true })
+            board.components().unwrap().component_state(0),
+            Some(mimop_components::gpio::runtime::ComponentState::PushButton { pressed: true })
         ));
         board.step_one();
         assert!(board.soc().current_tick > tick);
@@ -1043,9 +1043,9 @@ mod board_io_detail_tests {
 
     #[test]
     fn run_pin_reset_updates_circuit_outputs_at_the_boundary() {
-        use mimop_components::gpio::device::DeviceType;
-        use mimop_components::gpio::graph::{Connection, DeviceInstance, GpioWiring};
-        use mimop_components::gpio::runtime::DeviceState;
+        use mimop_components::gpio::component::ComponentType;
+        use mimop_components::gpio::graph::{ComponentInstance, Connection, GpioWiring};
+        use mimop_components::gpio::runtime::ComponentState;
         let mut board = PicoSystem::new();
         board
             .soc_mut()
@@ -1058,13 +1058,13 @@ mod board_io_detail_tests {
             .set_boot_params(0x2000_0000, 0x2000_4000, 0x2000_0000);
         board
             .load_components(&GpioWiring {
-                devices: vec![DeviceInstance {
-                    device_type: DeviceType::Led,
+                components: vec![ComponentInstance {
+                    component_type: ComponentType::Led,
                     label: "led".into(),
                 }],
                 connections: vec![Connection {
                     gpio: 3,
-                    device_index: 0,
+                    component_index: 0,
                     port: "anode".into(),
                 }],
             })
@@ -1075,13 +1075,13 @@ mod board_io_detail_tests {
         board.soc_mut().write_sio(0x14, 1 << 3);
         board.step_one();
         assert_eq!(
-            board.components().unwrap().device_state(0),
-            Some(&DeviceState::Led { on: true })
+            board.components().unwrap().component_state(0),
+            Some(&ComponentState::Led { on: true })
         );
         board.reset().unwrap();
         assert_eq!(
-            board.components().unwrap().device_state(0),
-            Some(&DeviceState::Led { on: false })
+            board.components().unwrap().component_state(0),
+            Some(&ComponentState::Led { on: false })
         );
     }
 

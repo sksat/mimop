@@ -17,7 +17,7 @@ const snapshot: ConnectSnapshot = {
   tick: 1234, running: true, halted: false, haltReason: undefined, ledOn: false,
   targetSpeed: 2, speed: 1.5, rtt: true,
   config: { mmio: "lenient", bootRom: null, components: [] }, live: { mode: "direct", mmio: "lenient" },
-  devices: [], supported: true,
+  componentStatus: [], supported: true,
   inputs: { gpioDriveLo: 1, gpioDriveHi: 0, buttons: [], adcChannels: 0, uartPorts: 2, ethernet: false, reset: false },
   driven: { 0: "high" }, analog: { 1: 800 }, ethernet: false, frame: null,
   terminals: { uart: [{ data: new TextEncoder().encode("ready"), truncated: true }, empty], rtt: empty, defmt: empty },

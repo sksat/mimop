@@ -16,7 +16,7 @@ pub struct GpioDrive {
 pub struct InputCapabilities {
     /// SoC pins that accept host GPIO drive.
     pub gpio_drive_mask: u64,
-    /// Button names accepted by `set_button`, in device order.
+    /// Button names accepted by `set_button`, in component order.
     pub buttons: Vec<String>,
     /// Bitmask of voltage-injectable ADC channels.
     pub adc_channels: u32,
@@ -116,7 +116,7 @@ pub trait BoardInput {
         false
     }
     fn attach_bus_component(&mut self, _spec: &BusComponentSpec) -> Result<usize, InputError> {
-        Err(InputError::Unsupported("SPI/I2C devices".into()))
+        Err(InputError::Unsupported("SPI/I2C components".into()))
     }
     fn bus_components(&self) -> Vec<BusComponentInfo> {
         Vec::new()
@@ -221,7 +221,7 @@ mod tests {
         let spec = "spi-echo,sck=A,miso=B".parse().unwrap();
         assert_eq!(
             board.attach_bus_component(&spec),
-            Err(InputError::Unsupported("SPI/I2C devices".into()))
+            Err(InputError::Unsupported("SPI/I2C components".into()))
         );
         assert_eq!(board.input_capabilities(), InputCapabilities::default());
         assert!(matches!(

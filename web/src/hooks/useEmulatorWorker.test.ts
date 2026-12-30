@@ -1416,7 +1416,7 @@ it("replays components, accepts live status and surfaces rejected edits", () => 
   expect(result.current.bootConfigReady).toBe(false);
   simulateEvent({ type: "boot_config", config: { mmio: "strict", bootRom: null, components }, live });
   expect(result.current.bootConfigReady).toBe(true);
-  simulateEvent({ type: "bus_components", epoch: 0, supported: true, devices: [] });
+  simulateEvent({ type: "bus_components", epoch: 0, supported: true, componentStatus: [] });
   expect(result.current.busComponents.supported).toBe(true);
   act(() => result.current.setComponents(["bad"]));
   simulateEvent({ type: "error", message: "line 1: unknown model" });

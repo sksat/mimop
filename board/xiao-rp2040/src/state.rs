@@ -1,4 +1,4 @@
-//! XIAO RP2040 board state. Circuit devices have mutable runtime state, so attached circuits are rejected.
+//! XIAO RP2040 board state. Circuit components have mutable runtime state, so attached circuits are rejected.
 
 use mimop_core::board_io::GpioDrive;
 use mimop_core::state::{SaveState, StateCodec, StateError, decode_state, encode_state_with};
@@ -43,7 +43,7 @@ impl SaveState for XiaoRp2040System {
                 "an external circuit is attached".into(),
             ));
         }
-        // Button labels describe circuit devices; without a circuit they have no meaning.
+        // Button labels describe circuit components; without a circuit they have no meaning.
         debug_assert!(button_labels.is_empty());
         encode_state_with(
             mimop_core::state::StateMeta {

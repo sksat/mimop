@@ -1,5 +1,5 @@
 //! Nucleo-L476RG MB1136 board profile (UM1724).
-mod devices;
+mod components;
 mod serial;
 mod state;
 mod wiring;
@@ -34,7 +34,7 @@ const HSE_HZ: u32 = 8_000_000;
 /// X2 supplies the LSE.
 /// UM1724 §6.7.1: MB1136 C-02 and later route the 8 MHz ST-LINK MCO to OSC_IN.
 pub struct NucleoL476rgSystem {
-    devices: Vec<(BusComponentSpec, u8)>,
+    components: Vec<(BusComponentSpec, u8)>,
     system: Stm32l476System,
     host_drive: GpioDrive,
     host_adc: [Option<u32>; 16],
@@ -53,7 +53,7 @@ impl NucleoL476rgSystem {
     /// Connect the 8 MHz ST-LINK clock to OSC_IN. Restoring a state adopts its wiring.
     pub fn with_st_link_mco(enabled: bool) -> Self {
         let mut board = Self {
-            devices: Vec::new(),
+            components: Vec::new(),
             system: Stm32l476System::with_oscillators(true, enabled.then_some(HSE_HZ)),
             host_drive: GpioDrive::default(),
             host_adc: [None; 16],
@@ -136,7 +136,7 @@ impl BoardSystem for NucleoL476rgSystem {
             result,
             Ok(_) | Err(mimop_stm32l476::elf::ElfError::Reset(_))
         ) {
-            self.devices.clear();
+            self.components.clear();
         }
         let loaded = result.map_err(|e| e.to_string())?;
         self.next_rx_start = 0;

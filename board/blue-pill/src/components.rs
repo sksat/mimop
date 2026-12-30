@@ -6,11 +6,11 @@ impl PinWiring for BluePillSystem {
     type Pad = Pad;
 
     fn wired(&self) -> &[(BusComponentSpec, u8)] {
-        &self.devices
+        &self.components
     }
 
     fn wired_mut(&mut self) -> &mut Vec<(BusComponentSpec, u8)> {
-        &mut self.devices
+        &mut self.components
     }
 
     fn instances(&self, spi: bool) -> Vec<u8> {

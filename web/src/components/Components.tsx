@@ -11,7 +11,7 @@ interface Props {
   caps?: InputCapabilities;
   supported: boolean;
   specs: string[];
-  devices: BusComponentInfo[];
+  componentStatus: BusComponentInfo[];
   running: boolean;
   busy: boolean;
   disabledReason?: string;
@@ -90,13 +90,13 @@ function AddComponent({ caps, ...props }: AddProps & Pick<Props, "caps">) {
   </section>;
 }
 
-export function Components({ board, caps, supported, specs, devices, running, busy, disabledReason, error, onChange }: Props) {
+export function Components({ board, caps, supported, specs, componentStatus, running, busy, disabledReason, error, onChange }: Props) {
   if (!supported) return null;
   const reason = disabledReason ?? (running ? "Pause before changing components" : busy ? "Wait for loading to finish" : undefined);
   return <div role="group" aria-label="Components" className="components">
     {specs.length > 0 && <h2>Connected</h2>}
     {specs.map((spec, index) => {
-      const live = isControl(spec) ? undefined : devices[specs.slice(0, index).filter(s => !isControl(s)).length];
+      const live = isControl(spec) ? undefined : componentStatus[specs.slice(0, index).filter(s => !isControl(s)).length];
       const status = live && [live.instance, live.routed ? "connected" : "pins not set up by the firmware",
         ...live.selected === null ? [] : [live.selected ? "CS active" : "CS inactive"]].join(", ");
       return <div key={spec} className="component-entry" data-spec={spec}>
