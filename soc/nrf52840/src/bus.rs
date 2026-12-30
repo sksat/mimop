@@ -68,6 +68,7 @@ pub struct Bus {
     pub wired: Vec<(mimop::bus_component::BusComponentSpec, u8)>,
     serial_due: [Option<u64>; 6],
     serial_next: Option<u64>,
+    hwfc: u8,
     serial_dirty: u8,
     now: u64,
 }
@@ -97,6 +98,7 @@ impl Default for Bus {
             wired: vec![],
             serial_due: [None; 6],
             serial_next: None,
+            hwfc: 0,
             serial_dirty: 0,
             now: 0,
         }
@@ -161,12 +163,6 @@ impl Bus {
             }
             return t.access(o, w, channels(i));
         }
-        if let Some(i) = UART.iter().position(|&b| b == base) {
-            return self.uart_access(i, o, w);
-        }
-        if let Some(i) = MASTER.iter().position(|&b| b == base) {
-            return self.with_master(i, |m, c| m.access(i, c, o, w));
-        }
         match base {
             PPI => {
                 if let (Some(addr), Some(task)) = (w, Ppi::endpoints(o))
@@ -196,7 +192,14 @@ impl Bus {
                 }
                 return Some(r);
             }
-            _ => {}
+            _ => {
+                if let Some(i) = UART.iter().position(|&b| b == base) {
+                    return self.uart_access(i, o, w);
+                }
+                if let Some(i) = MASTER.iter().position(|&b| b == base) {
+                    return self.with_master(i, |m, c| m.access(i, c, o, w));
+                }
+            }
         }
         match a {
             // embassy-nrf 0.11.0 src/lib.rs:883-899 copies anomaly 66 coefficients.
@@ -359,6 +362,11 @@ impl Bus {
             && self.serial_next.is_none_or(|d| d > tick)
             && self.serial_next == self.serial_due.iter().flatten().copied().min()
             && self.serial_dirty == 0
+            && self
+                .uart
+                .iter()
+                .enumerate()
+                .all(|(i, u)| (self.hwfc & (1 << i) != 0) == (u.mode != 0 && u.config & 1 != 0))
             && self
                 .uart
                 .iter()

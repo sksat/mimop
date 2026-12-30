@@ -19,6 +19,10 @@ impl Bus {
     }
     pub(super) fn uart_access(&mut self, i: usize, o: u32, w: Option<u32>) -> Option<u32> {
         let r = self.with_uart(i, |u, c| u.access(c, o, w))?;
+        if w.is_some() && matches!(o, 0x500 | 0x56c) {
+            let u = &self.uart[i];
+            self.hwfc = (self.hwfc & !(1 << i)) | (u8::from(u.mode != 0 && u.config & 1 != 0) << i);
+        }
         if w.is_some() || o == 0x518 {
             self.resolve()
         }
@@ -26,7 +30,7 @@ impl Bus {
     }
     pub(super) fn uart_flow(&mut self) {
         for i in 0..2 {
-            if self.uart[i].mode != 0 && self.with_uart(i, |u, c| u.flow(c)).is_none() {
+            if self.hwfc & (1 << i) != 0 && self.with_uart(i, |u, c| u.flow(c)).is_none() {
                 self.failure = Some(format!("UART{i} flow control task failed"))
             }
         }

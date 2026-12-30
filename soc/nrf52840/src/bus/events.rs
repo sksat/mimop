@@ -96,10 +96,12 @@ impl Bus {
     pub fn outputs(&self) -> (u64, u64) {
         let [a, b] = &self.ports;
         let (mut mask, mut high) = self.gpiote.outputs();
-        for u in self.uart.iter() {
-            let (m, h) = u.rts();
-            mask |= m;
-            high = (high & !m) | h
+        if self.hwfc != 0 {
+            for u in self.uart.iter() {
+                let (m, h) = u.rts();
+                mask |= m;
+                high = (high & !m) | h
+            }
         }
         let dir = u64::from(a.dir) | (u64::from(b.dir) << 32);
         let out = u64::from(a.out) | (u64::from(b.out) << 32);
@@ -127,20 +129,29 @@ impl Bus {
         }
         let flags = self.gpiote.edges(self.pads, pads, detect && !self.detect);
         emit(&mut self.events, GPIOTE + 0x100, flags);
-        self.pads = pads;
+
         self.detect = detect;
-        self.uart_flow();
-        for m in self.master.iter_mut() {
-            m.pads(pads)
+
+        if pads != self.pads {
+            for m in self.master.iter_mut() {
+                m.pads(pads)
+            }
+            self.pads = pads;
+        }
+        if self.hwfc != 0 {
+            self.uart_flow();
         }
     }
     pub(super) fn advance(&mut self, now: u64) {
         while let Some(d) = self.serial_next.filter(|&d| d < now) {
-            self.advance(d);
+            self.advance_to(d);
             if self.failure.is_some() {
                 return;
             }
         }
+        self.advance_to(now)
+    }
+    fn advance_to(&mut self, now: u64) {
         let elapsed = now - self.now;
         self.now = now;
         if self.clock.active[1] {
