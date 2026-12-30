@@ -173,3 +173,31 @@ it("records USB input once when serve acknowledges and publishes the same write"
   expect(events.mock.calls.flat().filter(e => e.type === "input_applied")).toEqual([{type:"input_applied",epoch:1,entry}]);
   t.close();
 });
+
+it("sends a large USB paste in order and repeats what serve is too busy to take", () => {
+  vi.useFakeTimers();
+  const s = new Socket();
+  const t = connect("secret", () => s as unknown as WebSocket);
+  const events = vi.fn();
+  t.subscribe(events, vi.fn());
+  s.emit({ type:"connect_snapshot", epoch:1, sequence:1, role:"control", truncated:[] });
+  const paste = Uint8Array.from({ length:9000 }, (_, i) => i & 255);
+  t.send({ type:"usb_serial", data:paste });
+  const got: number[] = [];
+  for (let i = 0, refused = false; i < s.sent.length; i++) {
+    const { id, data } = JSON.parse(s.sent[i]);
+    if (i === 1 && !refused) {
+      refused = true;
+      s.emit({ type:"reject", id, message:"USB busy, accepted 0 bytes" });
+      vi.advanceTimersByTime(20);
+      continue;
+    }
+    got.push(...data);
+    s.emit({ type:"ack", id, result:{ accepted:data.length, total:data.length, queued:false, tick:1 } });
+  }
+  expect(s.sent.length).toBe(4);
+  expect(got).toEqual([...paste]);
+  expect(events.mock.calls.flat().filter(e => e.type === "warning")).toEqual([]);
+  t.close();
+  vi.useRealTimers();
+});

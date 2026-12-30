@@ -312,10 +312,12 @@ export function createHandler(
    * exceeds the wire's own depth.
    */
   const pendingUartRx: Map<number, Uint8Array> = new Map();
+  let pendingUsb = new Uint8Array();
 
   /** UI-7: reset every port's pending RX queue (called on load_elf). */
   function clearPendingUartRx() {
     pendingUartRx.clear();
+    pendingUsb = new Uint8Array();
   }
 
   /**
@@ -554,6 +556,15 @@ export function createHandler(
     if (data.length) post({ type: "usb_tx", epoch: generation, data }, [data.buffer]);
   }
 
+  /** Offers input beyond the queue of the USB host again before each slice. */
+  function drainPendingUsb() {
+    if (!emu || !pendingUsb.length) return;
+    const accepted = emu.usb_serial(pendingUsb.subarray(0, 4096));
+    if (accepted === 0) return;
+    pendingUsb = pendingUsb.slice(accepted);
+    recordUsb();
+  }
+
   function recordUsb() {
     for (const entry of usbInputs(emu!.drain_usb_recording())) {
       post({ type: "input_applied", epoch: generation, entry });
@@ -609,6 +620,7 @@ export function createHandler(
     // firmware-programmed baud — the cadence is no longer a function of
     // `batchSize` (UI-7's one-byte-per-iteration throttle made it one).
     drainPendingUartRx();
+    drainPendingUsb();
     presses.poll(emu.current_tick());
 
     const wallBefore = performance.now();
@@ -1116,12 +1128,20 @@ export function createHandler(
       case "usb_serial": {
         if (!emu || !inputCapabilities?.usb) break;
         try {
-          if (cmd.type === "usb_cable") emu.usb_cable(cmd.plugged);
-          else if (cmd.type === "usb_dtr") emu.usb_dtr(cmd.high);
+          if (cmd.type === "usb_cable") {
+            pendingUsb = new Uint8Array();
+            emu.usb_cable(cmd.plugged);
+          } else if (cmd.type === "usb_dtr") emu.usb_dtr(cmd.high);
           else {
-            const accepted = emu.usb_serial(cmd.data);
-            if (accepted < cmd.data.length) post({ type:"warning", epoch:generation,
-              message: "USB queue full. Dropped " + (cmd.data.length - accepted) + " bytes." });
+            const room = UART_RX_QUEUE_MAX_BYTES - pendingUsb.length;
+            const added = cmd.data.subarray(0, room);
+            const merged = new Uint8Array(pendingUsb.length + added.length);
+            merged.set(pendingUsb);
+            merged.set(added, pendingUsb.length);
+            pendingUsb = merged;
+            drainPendingUsb();
+            if (added.length < cmd.data.length) post({ type:"warning", epoch:generation,
+              message: "USB queue full. Dropped " + (cmd.data.length - added.length) + " bytes." });
           }
           recordUsb();
         } catch (error) {

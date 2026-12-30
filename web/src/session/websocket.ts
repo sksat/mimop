@@ -63,6 +63,39 @@ export function connect(token: string, open = () => new WebSocket(`ws://${locati
       default: if (command) emit({ type:"error", epoch, message });
     }
   }
+  /** USB input, one command at a time: serve refuses more while its USB host is still sending. */
+  let usbQueue: Uint8Array[] = [];
+  let usbSent: number | undefined;
+  let usbRetry: ReturnType<typeof setTimeout> | undefined;
+  function clearUsb() {
+    clearTimeout(usbRetry);
+    usbQueue = [];
+    usbRetry = usbSent = undefined;
+  }
+  function sendUsb() {
+    if (usbSent !== undefined || usbRetry !== undefined || !usbQueue.length || !socket) return;
+    if (status.role !== "control" || status.connection.state !== "open") return clearUsb();
+    const id = usbSent = ++serial;
+    const data = usbQueue[0];
+    pending.set(id, { type:"usb_serial", data });
+    socket.send(JSON.stringify({ type:"usb_serial", data:Array.from(data), epoch:generation, id }));
+  }
+  /** Whether the answer was for USB input and needs no further handling. */
+  function usbAnswered(id: number, refused?: string) {
+    if (id !== usbSent) return false;
+    usbSent = undefined;
+    if (refused?.startsWith("USB busy")) {
+      pending.delete(id);
+      usbRetry = setTimeout(() => { usbRetry = undefined; sendUsb(); }, 20);
+      return true;
+    }
+    if (refused) clearUsb();
+    else {
+      usbQueue.shift();
+      sendUsb();
+    }
+    return false;
+  }
   let session: string | undefined;
   let snapshots = 0;
   const warn = (message: string) => emit({ type: "warning", epoch: generation, message: "board_input: " + message });
@@ -87,6 +120,7 @@ export function connect(token: string, open = () => new WebSocket(`ws://${locati
     ws.onclose = () => {
       if (socket !== ws || status.connection.state === "closed") return;
       received.clear();
+      clearUsb();
       status = { ...status, busy:false };
       pending.clear();
       uploads.clear();
@@ -135,7 +169,7 @@ export function connect(token: string, open = () => new WebSocket(`ws://${locati
         return;
       }
       if (["end","ack","reject"].includes(v.type)) complete(v.id);
-      if (v.type === "reject") return fail(v.id, v.message);
+      if (v.type === "reject") return usbAnswered(v.id, v.message) ? undefined : fail(v.id, v.message);
       if (v.type === "begin") {
         if (download || v.kind !== "state" || !Number.isSafeInteger(v.length) || v.length < 1 || v.length > 9 * 1048576) return ws.close();
         download = {id:v.id, bytes:new Uint8Array(v.length), offset:0, tick:v.tick};
@@ -154,7 +188,8 @@ export function connect(token: string, open = () => new WebSocket(`ws://${locati
         const usb = pending.get(v.id)?.type.startsWith("usb_");
         // serve also sends the applied USB inputs in usbRecording.
         if (pending.delete(v.id) && r?.event && !usb) emit({ epoch:generation, ...r.event });
-        if (r && r.accepted < r.total) warn(`${usb ? "USB" : "UART"} accepted ${r.accepted} of ${r.total} bytes at tick ${r.tick}. Remaining bytes ${r.queued ? "queued" : "dropped"}.`);
+        usbAnswered(v.id);
+        if (r && r.accepted < r.total && !(usb && r.queued)) warn(`${usb ? "USB" : "UART"} accepted ${r.accepted} of ${r.total} bytes at tick ${r.tick}. Remaining bytes ${r.queued ? "queued" : "dropped"}.`);
         return;
       }
       const { epoch, display } = v;
@@ -169,6 +204,7 @@ export function connect(token: string, open = () => new WebSocket(`ws://${locati
           (!snapshot && (waiting || !same || epoch !== generation || v.sequence !== sequence + 1))) return resync();
       waiting = false;
       batch = "";
+      if (epoch !== generation) clearUsb();
       session = v.sessionId;
       generation = epoch;
       sequence = v.sequence;
@@ -216,6 +252,11 @@ export function connect(token: string, open = () => new WebSocket(`ws://${locati
     send(command) {
       if (!socket || status.role !== "control" || status.connection.state !== "open") return;
       if (command.type.includes("debug_snapshot") || command.type.startsWith("scenario_")) return;
+      if (command.type === "usb_serial") {
+        for (let i = 0; i < command.data.length; i += 4000) usbQueue.push(command.data.slice(i, i + 4000));
+        return sendUsb();
+      }
+      if (command.type === "usb_cable") clearUsb();
       const id = ++serial;
       const epoch = generation;
       pending.set(id, command);
@@ -229,8 +270,8 @@ export function connect(token: string, open = () => new WebSocket(`ws://${locati
         socket!.send(text);
         return true;
       };
-      if (command.type === "push_uart_rx" || command.type === "usb_serial") {
-        if (command.data.length > 4096) return fail(id, (command.type === "usb_serial" ? "USB" : "UART") + " input exceeds 4096 bytes, accepted 0 bytes");
+      if (command.type === "push_uart_rx") {
+        if (command.data.length > 4096) return fail(id, "UART input exceeds 4096 bytes, accepted 0 bytes");
         send({ ...command, data:Array.from(command.data) });
       } else if ("data" in command) {
         const { data, type:kind } = command;
@@ -250,6 +291,7 @@ export function connect(token: string, open = () => new WebSocket(`ws://${locati
     },
     close() {
       clearTimeout(retry);
+      clearUsb();
       const old = socket;
       socket = undefined;
       old?.close();

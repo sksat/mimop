@@ -771,11 +771,7 @@ export function useEmulatorWorker(board: Board, bootSession?: BootSession, defer
 
   const sendUsb = useCallback((command: UsbCommand) => {
     if (!allowed("input") || scenarioBusy()) return;
-    if (command.type !== "usb_serial") return send(command);
-    // Leave room for JSON framing even when every byte has three digits.
-    for (let i = 0; i < command.data.length; i += 4000) {
-      send({ type: "usb_serial", data: command.data.subarray(i, i + 4000) });
-    }
+    send(command);
   }, [allowed, send]);
 
   const pushUartRx = useCallback(

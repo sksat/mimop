@@ -2280,3 +2280,35 @@ it("keeps USB plugged across reset and starts new firmware unplugged", () => {
   handle({ type:"restore_state", data:new Uint8Array([9]) });
   expect(events).toContainEqual({type:"usb_state",epoch:4,usb:{cable:true,status:"enumerating"}});
 });
+
+it("sends USB input beyond the queue of the host in later slices", () => {
+  vi.useFakeTimers();
+  let room = 4096;
+  const got: number[] = [];
+  const bridge = { ...createMockBridge(), input_capabilities_json: () => '{"usb":true}',
+    usb_state_json: () => '{"cable":true,"status":"ready"}',
+    usb_serial: (data: Uint8Array) => {
+      const n = Math.min(room, data.length);
+      got.push(...data.subarray(0, n));
+      room -= n;
+      return n;
+    },
+    drain_usb_tx_bytes: () => new Uint8Array(),
+    drain_usb_recording: () => "",
+  };
+  const events: WorkerEvent[] = [];
+  const handle = createHandler(e => events.push(e), () => bridge as unknown as ScenarioBridgeLike);
+  handle({ type:"init", board:"pico" });
+  handle({ type:"load_elf", data:new Uint8Array([1]) });
+  const paste = Uint8Array.from({ length:6000 }, (_, i) => i & 255);
+  handle({ type:"usb_serial", data:paste.subarray(0, 4000) });
+  handle({ type:"usb_serial", data:paste.subarray(4000) });
+  expect(got.length).toBe(4096);
+  room = 4096;
+  handle({ type:"run" });
+  vi.advanceTimersByTime(50);
+  handle({ type:"pause" });
+  expect(got).toEqual([...paste]);
+  expect(events.filter(e => e.type === "warning")).toEqual([]);
+  vi.useRealTimers();
+});
