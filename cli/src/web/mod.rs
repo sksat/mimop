@@ -27,7 +27,8 @@ struct Peer {
 }
 enum Request {
     Join(u64, oneshot::Sender<mpsc::Receiver<Packet>>),
-    Command(u64, Value, oneshot::Sender<Result<Value, String>>),
+    Command(u64, Value, oneshot::Sender<Packet>),
+    Chunk(u64, axum::body::Bytes),
 }
 #[derive(Default)]
 struct Hub {
@@ -177,8 +178,11 @@ impl Web {
                     Request::Join(id, reply) => {
                         let _ = reply.send(self.hub.join(id));
                     }
+                    Request::Chunk(id, _) => {
+                        self.hub.peers.remove(&id);
+                    }
                     Request::Command(id, v, reply) => {
-                        let _ = reply.send(self.hub.command(id, &v, s, b));
+                        let _ = reply.send(vec![ack(&v, self.hub.command(id, &v, s, b))]);
                     }
                 }
                 if self.hub.step {
@@ -216,8 +220,9 @@ impl Web {
                 Request::Join(id, reply) => {
                     let _ = reply.send(self.hub.join(id));
                 }
-                Request::Command(_, _, reply) => {
-                    let _ = reply.send(Err("run ended".into()));
+                Request::Chunk(_, bytes) => drop(bytes),
+                Request::Command(_, v, reply) => {
+                    let _ = reply.send(vec![ack(&v, Err("run ended".into()))]);
                 }
             }
         }

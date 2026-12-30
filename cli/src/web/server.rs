@@ -198,13 +198,22 @@ async fn serve(s: Arc<Server>, ws: &mut WebSocket) -> Option<()> {
             msg = ws.recv() => {
                 let text = match msg?.ok()? {
                     Message::Text(t) => t,
+                    Message::Binary(bytes) => {
+                        s.tx.send(Request::Chunk(id,bytes)).await.ok()?;
+                        continue;
+                    }
                     Message::Ping(_) | Message::Pong(_) => continue,
                     _ => return None,
                 };
                 let v = parse(&text).ok()?;
                 let (tx, rx) = oneshot::channel();
+                let receipt = matches!(v["type"].as_str(),Some("end"|"save_state"|"reset"|"set_components"|"set_mmio_policy"|"clear_boot_rom"))
+                    .then(||Message::text(json!({"type":"received","id":v["id"]}).to_string()));
                 s.tx.send(Request::Command(id, v, tx)).await.ok()?;
-                vec![ack(rx.await.ok()?)]
+                if let Some(msg)=receipt {
+                    timeout(Duration::from_secs(5), ws.send(msg)).await.ok()?.ok()?;
+                }
+                rx.await.ok()?
             }
         };
         for msg in packet {

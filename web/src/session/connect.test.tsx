@@ -112,3 +112,13 @@ it("blocks denied commands before changing optimistic state", () => {
   expect(result.current.targetSpeed).toBe(2);
   expect(result.current.uiState).toBe("paused");
 });
+
+it("rejects a pending save on disconnect before reconnect", async () => {
+  const fake = new FakeTransport();
+  const factory = () => fake;
+  const {result} = renderHook(() => useEmulatorWorker("pico", undefined, false, factory));
+  act(() => fake.emit({...snapshot,running:false}));
+  const saved = result.current.saveState(false);
+  act(() => fake.update({...fake.status,connection:{state:"connecting"}}));
+  await expect(saved).rejects.toThrow(/disconnect/i);
+});

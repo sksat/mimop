@@ -27,11 +27,16 @@ fn takeover_and_expiry_release_in_order() {
     let mut hub = Hub::default();
     let _first = hub.join(1);
     let other = hub.join(2);
-    let press = json!({"type":"board_input","action":{"kind":"button","name":"B1","pressed":true}});
+    let press = json!({"epoch":1,"type":"board_input","action":{"kind":"button","name":"B1","pressed":true}});
     assert!(hub.command(2, &press, &mut s, &mut board).is_err());
     hub.command(1, &press, &mut s, &mut board).unwrap();
-    hub.command(2, &json!({"type":"take_control"}), &mut s, &mut board)
-        .unwrap();
+    hub.command(
+        2,
+        &json!({"epoch":1,"type":"take_control"}),
+        &mut s,
+        &mut board,
+    )
+    .unwrap();
     hub.command(2, &press, &mut s, &mut board).unwrap();
     drop(other);
     let now = Instant::now();
@@ -79,14 +84,14 @@ fn browser_replays_same_uart_and_pins() {
             s.run_until(&mut b, 200000).unwrap();
             hub.command(
                 1,
-                &json!({"type":"board_input","action":{"kind":"gpio","pin":3,"level":"high"}}),
+                &json!({"epoch":1,"type":"board_input","action":{"kind":"gpio","pin":3,"level":"high"}}),
                 &mut s,
                 &mut b,
             )
             .unwrap();
             hub.command(
                 1,
-                &json!({"type":"push_uart_rx","port":0,"data":[81]}),
+                &json!({"epoch":1,"type":"push_uart_rx","port":0,"data":[81]}),
                 &mut s,
                 &mut b,
             )
@@ -244,7 +249,7 @@ fn partial_uart_and_run_controls() {
     let result = hub
         .command(
             1,
-            &json!({"type":"push_uart_rx","port":0,"data":vec![42;1024]}),
+            &json!({"epoch":1,"type":"push_uart_rx","port":0,"data":vec![42;1024]}),
             &mut s,
             &mut b,
         )
@@ -252,13 +257,13 @@ fn partial_uart_and_run_controls() {
     assert_eq!(result["total"], 1024);
     assert!(result["accepted"].as_u64().unwrap() < 1024);
     for cmd in ["pause", "run", "step"] {
-        hub.command(1, &json!({"type":cmd}), &mut s, &mut b)
+        hub.command(1, &json!({"epoch":1,"type":cmd}), &mut s, &mut b)
             .unwrap();
         assert_eq!(hub.step, cmd == "step");
         assert_eq!(hub.paused, cmd != "run");
     }
     assert!(
-        hub.command(1, &json!({"type":"load_elf"}), &mut s, &mut b)
+        hub.command(1, &json!({"epoch":1,"type":"load_elf"}), &mut s, &mut b)
             .is_err()
     );
 }
@@ -281,4 +286,21 @@ fn web_defaults_and_conflicts() {
             .to_string();
         assert!(error.contains("--web") && error.contains(flag), "{error}");
     }
+}
+
+#[test]
+fn fixed_run_rejects_stale_or_missing_epoch() {
+    let mut b = mimop_rp_pico::PicoSystem::new();
+    let mut s = Session::new(SessionOptions::default());
+    let mut hub = Hub::default();
+    let _rx = hub.join(1);
+    for epoch in [Value::Null, json!(2)] {
+        assert!(
+            hub.command(1, &json!({"type":"pause","epoch":epoch}), &mut s, &mut b)
+                .is_err()
+        );
+        assert!(!hub.paused);
+    }
+    assert_eq!(capabilities(false)["firmware"], false);
+    assert_eq!(capabilities(true)["scenarios"], false);
 }

@@ -511,6 +511,7 @@ export function useEmulatorWorker(board: Board, bootSession?: BootSession, defer
     }, next => {
       if (transportRef.current !== transport) return;
       setStatus(next);
+      if (next.connection.state === "connecting") rejectPending("Session disconnected.");
       if (next.connection.state === "closed") {
         rejectPending(next.connection.reason);
         setError(next.connection.reason);
@@ -565,7 +566,7 @@ export function useEmulatorWorker(board: Board, bootSession?: BootSession, defer
     setTick(0);
     // WF-G: close the previous UART generation before clearing, so any
     // event still in flight from it is recognisably stale on arrival.
-    generationRef.current += 1;
+    if (!nativeToken) generationRef.current += 1;
     setLoadId(id => id + 1);
     resetSessionOutput();
     setRttAvailable(null);

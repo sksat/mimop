@@ -73,8 +73,31 @@ it("uses a new generation even when its sequence restarts", () => {
   s.emit({ ...snapshot, epoch: 2, sequence: 1 });
   expect(events.mock.lastCall?.[0].epoch).toBe(2);
   t.send({ type: "push_uart_rx", port: 0, data: new Uint8Array([65, 66]) });
-  expect(JSON.parse(s.sent.at(-1)!)).toEqual({ type: "push_uart_rx", port: 0, data: [65, 66] });
+  expect(JSON.parse(s.sent.at(-1)!)).toMatchObject({ epoch: 2, type: "push_uart_rx", port: 0, data: [65, 66] });
   s.emit({ type: "ack", result: { accepted: 1, total: 2, tick: 10, queued: true } });
   expect(events.mock.lastCall?.[0].message).toContain("1 of 2");
+  t.close();
+});
+
+it("uses advertised access, frames uploads and correlates replies", () => {
+  const s = new Socket();
+  const t = connect("secret", () => s as unknown as WebSocket);
+  const events = vi.fn();
+  t.subscribe(events, vi.fn());
+  s.emit({ type:"connect_snapshot", epoch:7, sequence:1, role:"control", truncated:[], capabilities:{ firmware:true, saveState:true } });
+  expect(t.status.capabilities.firmware).toBe(true);
+  t.send({type:"load_elf", name:"demo", data:new Uint8Array(17000)});
+  const begin = JSON.parse(s.sent[0]);
+  expect(begin).toMatchObject({type:"begin",epoch:7,kind:"load_elf",length:17000});
+  expect(s.sent[1]).toHaveLength(16384);
+  expect(JSON.parse(s.sent[3])).toMatchObject({type:"end",id:begin.id,epoch:7});
+  s.emit({type:"reject",id:begin.id,message:"bad image"});
+  expect(events.mock.lastCall?.[0]).toMatchObject({type:"error", message:"bad image"});
+  t.send({type:"save_state",requestId:4,compressed:true});
+  const {id} = JSON.parse(s.sent.at(-1)!);
+  s.emit({type:"begin",id,kind:"state",length:2,tick:45});
+  s.emit(new Uint8Array([1,2]).buffer);
+  s.emit({type:"end",id});
+  expect(events.mock.lastCall?.[0]).toMatchObject({type:"state_saved",requestId:4,tick:45,bytes:new Uint8Array([1,2])});
   t.close();
 });

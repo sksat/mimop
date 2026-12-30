@@ -15,7 +15,7 @@ export const nativeToken = readToken();
 export function connect(token: string, open = () => new WebSocket(`ws://${location.host}/ws`)): Transport {
   let status: SessionStatus = {
     connection: { state: "connecting" }, role: "observe",
-    capabilities: { input: true, speed: true, firmware: false, wiring: false, boot: false, scenarios: false, saveState: false },
+    capabilities: { input: false, speed: false, firmware: false, wiring: false, boot: false, scenarios: false, saveState: false },
   };
   const events = new Set<(event: SessionEvent) => void>();
   const changes = new Set<(next: SessionStatus) => void>();
@@ -29,6 +29,22 @@ export function connect(token: string, open = () => new WebSocket(`ws://${locati
   let socket: WebSocket | undefined;
   let retry: ReturnType<typeof setTimeout> | undefined;
   let generation = 0;
+  let serial = 0;
+  const pending = new Map<number, Parameters<Transport["send"]>[0]>();
+  function fail(id: number, message: string) {
+    const command = pending.get(id);
+    pending.delete(id);
+    const epoch = generation;
+    switch (command?.type) {
+      case "save_state": return emit({ type:"state_error", requestId:command.requestId, epoch, message });
+      case "restore_state": return emit({ type:"state_error", epoch, message });
+      case "prepare_project":
+      case "load_project": return emit({ type:"project_failed", epoch, message });
+      case "board_input":
+      case "push_uart_rx": return warn(message);
+      default: if (command) emit({ type:"error", epoch, message });
+    }
+  }
   let session: string | undefined;
   let snapshots = 0;
   const warn = (message: string) => emit({ type: "warning", epoch: generation, message: "board_input: " + message });
@@ -36,6 +52,7 @@ export function connect(token: string, open = () => new WebSocket(`ws://${locati
   function start() {
     const ws = socket = open();
     ws.binaryType = "arraybuffer";
+    let download: { id:number; bytes:Uint8Array; offset:number; tick:number } | undefined;
     let sequence = 0;
     let waiting = true;
     const parts = new Map<number, ArrayBuffer>();
@@ -51,6 +68,7 @@ export function connect(token: string, open = () => new WebSocket(`ws://${locati
     };
     ws.onclose = () => {
       if (socket !== ws || status.connection.state === "closed") return;
+      pending.clear();
       socket = undefined;
       notify({ state: "connecting" }, "observe");
       retry = setTimeout(start, 500);
@@ -59,6 +77,12 @@ export function connect(token: string, open = () => new WebSocket(`ws://${locati
       if (socket !== ws || status.connection.state === "closed") return;
       // A JSON state commits all preceding binary parts of the same cut.
       if (data instanceof ArrayBuffer) {
+        if (download) {
+          if (download.offset + data.byteLength > download.bytes.length) return ws.close();
+          download.bytes.set(new Uint8Array(data), download.offset);
+          download.offset += data.byteLength;
+          return;
+        }
         if (data.byteLength < 13) return resync();
         const h = new DataView(data);
         const key = h.getUint32(1, true) + "/" + h.getUint32(5, true);
@@ -73,9 +97,24 @@ export function connect(token: string, open = () => new WebSocket(`ws://${locati
         ws.close();
         return;
       }
-      if (v.type === "reject") return warn(v.message);
+      if (v.type === "received") return;
+      if (v.type === "reject") return fail(v.id, v.message);
+      if (v.type === "begin") {
+        if (download || v.kind !== "state" || !Number.isSafeInteger(v.length) || v.length < 1 || v.length > 9 * 1048576) return ws.close();
+        download = {id:v.id, bytes:new Uint8Array(v.length), offset:0, tick:v.tick};
+        return;
+      }
+      if (v.type === "end") {
+        const command = pending.get(v.id);
+        if (!download || download.id !== v.id || download.offset !== download.bytes.length || command?.type !== "save_state") return ws.close();
+        pending.delete(v.id);
+        emit({type:"state_saved", epoch:generation, requestId:command.requestId, bytes:download.bytes, tick:download.tick});
+        download = undefined;
+        return;
+      }
       if (v.type === "ack") {
         const r = v.result;
+        if (pending.delete(v.id) && r?.event) emit({ epoch:generation, ...r.event });
         if (r && r.accepted < r.total) warn(`UART accepted ${r.accepted} of ${r.total} bytes at tick ${r.tick}. Remaining bytes ${r.queued ? "queued" : "dropped"}.`);
         return;
       }
@@ -94,7 +133,9 @@ export function connect(token: string, open = () => new WebSocket(`ws://${locati
       session = v.sessionId;
       generation = epoch;
       sequence = v.sequence;
-      if (status.connection.state !== "open" || status.role !== v.role) notify({ state: "open" }, v.role);
+      const advertised = snapshot && v.capabilities;
+      if (advertised) status = { ...status, capabilities:advertised };
+      if (advertised || status.connection.state !== "open" || status.role !== v.role) notify({ state: "open" }, v.role);
       const frame = display && parts.has(10) ? { ...display, buffer: parts.get(10) } : null;
       if (snapshot) {
         decoder = new TextDecoder();
@@ -111,6 +152,7 @@ export function connect(token: string, open = () => new WebSocket(`ws://${locati
           if (port === 9) emit({ type: "rtt", epoch, format: "defmt", data: decoder.decode(buffer, { stream: true }) });
         }
         if (frame) emit({ type: "frame", epoch, ...frame });
+        if (v.devices) emit({ ...v, type:"bus_devices" });
         emit({ ...v, type: "host_drives" });
         emit(v);
       }
@@ -126,13 +168,38 @@ export function connect(token: string, open = () => new WebSocket(`ws://${locati
       changes.add(change);
       return () => { events.delete(event); changes.delete(change); };
     },
-    takeControl() { if (status.connection.state === "open") socket?.send(JSON.stringify({ type: "take_control" })); },
+    takeControl() { if (status.connection.state === "open") socket?.send(JSON.stringify({ type: "take_control", epoch:generation, id:++serial })); },
     send(command) {
       if (!socket || status.role !== "control" || status.connection.state !== "open") return;
-      if (!["run","pause","step","reset","board_input","push_uart_rx","set_speed"].includes(command.type)) return;
-      if (command.type === "push_uart_rx" && command.data.length > 4096) return warn("UART input exceeds 4096 bytes, accepted 0 bytes");
-      if (socket.bufferedAmount > 65536) return warn("Connection busy, command rejected");
-      socket.send(JSON.stringify(command.type === "push_uart_rx" ? { ...command, data: Array.from(command.data) } : command));
+      if (command.type.includes("debug_snapshot") || command.type.startsWith("scenario_")) return;
+      const id = ++serial;
+      const epoch = generation;
+      pending.set(id, command);
+      if (socket.bufferedAmount > 65536) return fail(id, "Connection busy, command rejected");
+      const send = (value: object) => {
+        const text = JSON.stringify({ ...value, epoch, id });
+        if (new TextEncoder().encode(text).length > 16384) {
+          fail(id, "Command exceeds 16 KiB");
+          return false;
+        }
+        socket!.send(text);
+        return true;
+      };
+      if (command.type === "push_uart_rx") {
+        if (command.data.length > 4096) return fail(id, "UART input exceeds 4096 bytes, accepted 0 bytes");
+        send({ ...command, data:Array.from(command.data) });
+      } else if ("data" in command) {
+        const { data, type:kind } = command;
+        const attachment = command.type === "restore_state" ? command.firmware : undefined;
+        const name = "name" in command ? command.name : attachment?.name;
+        const length = data.length + (attachment?.bytes.length ?? 0);
+        if (!send({type:"begin", kind, name:name ?? kind, length, stateLength:data.length,
+          forRestore:command.type === "set_boot_rom" && command.forRestore})) return;
+        for (const bytes of [data, attachment?.bytes]) {
+          if (bytes) for (let i=0; i<bytes.length; i+=16384) socket.send(bytes.subarray(i,i+16384));
+        }
+        send({type:"end"});
+      } else send(command);
     },
     close() {
       clearTimeout(retry);

@@ -4,6 +4,9 @@ use axum::extract::ws::Message;
 use mimop_core::board::{LedStates, MmioPolicy};
 use mimop_core::component::ComponentSpec;
 
+pub fn capabilities(editable: bool) -> Value {
+    json!({"input":true,"speed":true,"firmware":editable,"wiring":editable,"boot":editable,"scenarios":false,"saveState":editable})
+}
 pub const LIMIT: usize = 16384;
 pub const TAIL: usize = 32768;
 /// The first RTT stream. The UART ports come before it.
@@ -268,6 +271,7 @@ pub fn state(
     v["config"]["mmio"] = json!(mmio);
     v["live"]["mmio"] = json!(mmio);
     v["epoch"] = json!(1);
+    v["capabilities"] = capabilities(false);
     v["driven"] = driven;
     v["analog"] = analog;
     v["ethernet"] = json!(false);
@@ -352,11 +356,12 @@ pub fn packet(
 pub fn denied() -> Message {
     Message::text(r#"{"type":"denied"}"#)
 }
-pub fn ack(result: Result<Value, String>) -> Message {
-    let v = match result {
+pub fn ack(command: &Value, result: Result<Value, String>) -> Message {
+    let mut v = match result {
         Ok(result) => json!({"type":"ack","result":result}),
         Err(message) => json!({"type":"reject","message":message}),
     };
+    v["id"] = command["id"].clone();
     Message::text(v.to_string())
 }
 impl Hub {
@@ -373,9 +378,15 @@ impl Hub {
             peer.cursor.reset();
             return Ok(Value::Null);
         }
+        if v["epoch"] != 1 {
+            return Err("stale generation".into());
+        }
         if kind == "take_control" && self.owner != Some(id) {
             self.release(s, b)?;
             self.owner = Some(id);
+            for peer in self.peers.values_mut() {
+                peer.cursor.reset()
+            }
         }
         if self.owner != Some(id) {
             return Err("observe only".into());
