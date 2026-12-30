@@ -107,11 +107,13 @@ For pinouts, LEDs, buttons and serial ports, see
 | USB device | · | 🟡 | 🟡 | · | 🟡 | 🟡 | 🟡 | 🟡 | ❌ | ❌ |
 | USB host | · | ❌ | ❌ | · | · | ❌ | ❌ | ❌ | ❌ | · |
 | GDB | ❌ | ✅ | ❌ | ✅ | ✅ | ✅ | ✅ | ✅ | ❌ | ❌ |
-| probe-rs | ❌ | [🟡](docs/debugging.md#probe-rs-and-humility) | ❌ | ✅ | ✅ | ✅ | ✅ | ✅ | ❌ | ❌ |
+| probe-rs | · | [🟡](docs/debugging.md#probe-rs-and-humility) | ❌ | ✅ | ✅ | ✅ | ✅ | ✅ | ❌ | ❌ |
 | Chip revision selection | ❌ | ✅ | ✅ | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ |
 | Errata | ❌ | 🟡 | 🟡 | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ |
 
 ✅ emulated, 🟡 partly emulated, ❌ not emulated yet, · not on this MCU
+
+probe-rs itself does not support AVR.
 
 Deep sleep means the modes that stop clocks or power, such as Stop and Standby on
 the STM32.
