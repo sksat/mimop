@@ -297,7 +297,6 @@ fn match_word_agrees_with_decoder_on_avr16() {
         (InsnKind::StZDec, 6, reg_d_narrow),
         (InsnKind::StdZ, 384, reg_d_narrow),
         (InsnKind::LpmZInc, 2, reg_d_narrow),
-        (InsnKind::Spm, 1, CoverageGapReason::SystemLevelSemantics),
         (InsnKind::In, 96, imm_a_narrow),
         (InsnKind::Out, 608, imm_a_narrow),
     ];

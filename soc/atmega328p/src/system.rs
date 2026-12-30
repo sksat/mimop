@@ -98,6 +98,10 @@ struct WindowIo {
     kind: AccessKind,
 }
 
+/// SPM reaches the flash controller through the slow step only. A decoded
+/// variant of its own would add an arm to the execution loop.
+const SPM: u16 = 0x95e8;
+
 impl WindowIo {
     fn classify(insn: DecodedInsn, cpu: &AvrCpuState) -> Option<Self> {
         use AccessKind::*;
@@ -346,25 +350,26 @@ impl Atmega328pSystem {
     #[cold]
     fn halt_on(&mut self, error: ExecError) {
         self.halted = true;
+        // The flash controller leaves its reason here before it fails a step.
+        let flash = self.halt_reason.take();
         self.halt_reason = Some(match error {
-            ExecError::Flash(reason) => {
-                self.cpu.pc -= 1;
-                format!(
-                    "unsupported: {reason} at byte address 0x{:04X}",
-                    self.cpu.pc * 2
-                )
-            }
             ExecError::Bus(error) => format!("Bus error: {error:?}"),
             ExecError::Unsupported { opcode } => {
                 self.cpu.pc -= 1;
-                let name = match opcode {
+                let name = flash.unwrap_or_else(|| match opcode {
                     0x95F8 => "SPM".into(),
                     _ => format!("opcode 0x{opcode:04X}"),
-                };
+                });
                 let address = self.cpu.pc * 2;
                 format!("unsupported: {name} at byte address 0x{address:04X}")
             }
         });
+    }
+
+    #[cold]
+    fn flash_error(&mut self, reason: &str) -> ExecError {
+        self.halt_reason = Some(reason.into());
+        ExecError::Unsupported { opcode: SPM }
     }
 
     fn execute_slow(&mut self, insn: DecodedInsn) -> Result<ExecResult, ExecError> {
@@ -373,11 +378,11 @@ impl Atmega328pSystem {
         let z = self.cpu.z_reg();
         let now = self.current_tick.0;
         let cycles = match insn {
-            Spm => {
+            Unknown { opcode: SPM } => {
                 let data = u16::from_le_bytes([self.cpu.r[0], self.cpu.r[1]]);
-                self.flash_controller
-                    .spm(pc, z, data, now)
-                    .map_err(ExecError::Flash)?;
+                if let Err(reason) = self.flash_controller.spm(pc, z, data, now) {
+                    return Err(self.flash_error(reason));
+                }
                 4
             }
             Lpm | LpmZ { .. } | LpmZInc { .. } => {
@@ -385,10 +390,10 @@ impl Atmega328pSystem {
                     LpmZ { d } | LpmZInc { d } => d,
                     _ => 0,
                 };
-                self.cpu.r[d as usize] = self
-                    .flash_controller
-                    .lpm(pc, z, now, &self.flash)
-                    .map_err(ExecError::Flash)?;
+                self.cpu.r[d as usize] = match self.flash_controller.lpm(pc, z, now, &self.flash) {
+                    Ok(byte) => byte,
+                    Err(reason) => return Err(self.flash_error(reason)),
+                };
                 if matches!(insn, LpmZInc { .. }) {
                     self.cpu.set_z_reg(z.wrapping_add(1));
                 }
@@ -409,7 +414,13 @@ impl Atmega328pSystem {
             skip_next: false,
         })
     }
+    #[inline]
     fn flash_blocks_fetch(&mut self) -> bool {
+        self.flash_controller.busy() && self.busy_flash_blocks_fetch()
+    }
+
+    #[cold]
+    fn busy_flash_blocks_fetch(&mut self) -> bool {
         if self.flash_controller.stalled() || self.flash_controller.rww_blocked() {
             if self.flash_controller.stalled() {
                 self.current_tick.0 += 1;

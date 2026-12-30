@@ -189,6 +189,11 @@ impl AvrFlashController {
     pub fn pending_irq(&self) -> bool {
         self.command & 0x81 == 0x80
     }
+    /// An operation runs, or RWWSB still blocks the RWW section.
+    #[inline]
+    pub fn busy(&self) -> bool {
+        self.rww_blocked || self.pending.is_some()
+    }
     pub fn rww_blocked(&self) -> bool {
         self.rww_blocked
     }
