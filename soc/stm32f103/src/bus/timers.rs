@@ -25,37 +25,40 @@ impl Stm32f103Bus {
         }
     }
 
-    pub(crate) fn timer_lines(&mut self) -> Option<[bool; 7]> {
-        if !self.sample_tim {
-            return None;
-        }
-        self.sample_tim = false;
-        Some(std::array::from_fn(|i| self.tim_irq(24 + i)))
+    pub(super) fn mark_timer_lines(&mut self, i: usize) {
+        self.sample_tim |= [15, 16, 32, 64][i];
     }
-
+    pub(super) fn invalidate_timer(&mut self, i: usize) {
+        self.mark_timer_lines(i);
+        self.tim_events.invalidate(1 << i);
+        self.timers_dirty.set(true);
+        self.events_dirty.set(true);
+    }
     pub(super) fn timer_deadline(&self) -> Option<Tick> {
-        self.tim
-            .iter()
-            .zip(&self.timer_outputs)
-            .filter(|(timer, _)| timer.counting())
-            .flat_map(|(timer, routes)| {
-                let output = if routes.contains(&true) {
-                    timer.output_deadline(routes)
-                } else {
-                    None
-                };
-                [timer.next_event_with_dma(), output].into_iter().flatten()
-            })
-            .chain(
-                self.tim[0]
-                    .auto_enable_deadline()
-                    .filter(|_| self.tim[0].peek(tim_reg::CR1) & 2 == 0),
-            )
-            .chain(self.adc_compare_deadline())
-            .min()
+        self.tim_events.refresh(|i| {
+            let timer = &self.tim[i];
+            let routes = &self.timer_outputs[i];
+            if !timer.counting() {
+                return None;
+            }
+            let output = if routes.contains(&true) {
+                timer.output_deadline(routes)
+            } else {
+                None
+            };
+            earliest(timer.next_event_with_dma(), output)
+        });
+        let auto = self.tim[0]
+            .auto_enable_deadline()
+            .filter(|_| self.tim[0].peek(tim_reg::CR1) & 2 == 0);
+        earliest(
+            self.tim_events.next(),
+            earliest(auto, self.adc_compare_deadline()),
+        )
     }
 
     pub(super) fn invalidate_timers(&self) {
+        self.tim_events.invalidate_all();
         self.timers_dirty.set(true);
         self.events_dirty.set(true);
     }
@@ -113,7 +116,7 @@ impl Stm32f103Bus {
                         .capture(i, &mut self.tim[i], source, level, self.now);
                 if pulses != 0 {
                     self.events_dirty.set(true);
-                    self.sample_tim = true;
+                    self.mark_timer_lines(i);
                     self.timer_edges(i, self.tim[i].capture_edges(pulses));
                     self.adc_cc_events(i, pulses);
                 }
@@ -122,18 +125,20 @@ impl Stm32f103Bus {
     }
 
     pub(super) fn sync_timers(&mut self) {
-        self.sample_tim = true;
         for i in 0..self.tim.len() {
-            if self.watches(i) {
-                let (_, e) = self
-                    .timer_requests
-                    .sync_edges(i, &mut self.tim[i], self.now);
-                self.timer_edges(i, e);
-            } else {
-                self.timer_requests.sync(i, &mut self.tim[i], self.now);
-            }
+            self.sync_timer(i);
         }
-        self.invalidate_timers();
+    }
+    fn sync_timer(&mut self, i: usize) {
+        self.invalidate_timer(i);
+        if self.watches(i) {
+            let (_, e) = self
+                .timer_requests
+                .sync_edges(i, &mut self.tim[i], self.now);
+            self.timer_edges(i, e);
+        } else {
+            self.timer_requests.sync(i, &mut self.tim[i], self.now);
+        }
     }
 
     pub(super) fn service_timers(&mut self) {
@@ -146,7 +151,11 @@ impl Stm32f103Bus {
         if self.tim[0].auto_enable_deadline() == Some(self.now) {
             self.tim[0].sync(Tick(self.now.0 - 1));
         }
-        self.sync_timers();
+        for i in 0..self.tim.len() {
+            if self.tim[i].counting() {
+                self.sync_timer(i);
+            }
+        }
         if !self.timer_outputs.iter().any(|r| r.contains(&true)) {
             return;
         }

@@ -27,6 +27,7 @@ use mimop::{
     bus::{AccessWidth, BusAccessKind, BusAccessor, BusError},
     time::Tick,
 };
+use mimop_stm32_common::boundary::{Deadlines, earliest, sample_lines};
 use mimop_stm32_common::ip::dma_channel::ChannelDma;
 use std::cell::Cell;
 use std::ops::{Deref, DerefMut};
@@ -108,6 +109,14 @@ pub struct Stm32f103Bus {
     #[serde(skip)]
     timers_dirty: Cell<bool>,
     #[serde(skip)]
+    tim_events: Deadlines<4>,
+    #[serde(skip)]
+    usart_events: Deadlines<3>,
+    #[serde(skip)]
+    gates: u32,
+    #[serde(skip)]
+    watchdog_idle: bool,
+    #[serde(skip)]
     captures: timers::CaptureRoutes,
     #[serde(skip)]
     levels: [u16; 5],
@@ -118,11 +127,11 @@ pub struct Stm32f103Bus {
     #[serde(skip)]
     sample_rcc: bool,
     #[serde(skip)]
-    sample_serial: bool,
+    sample_serial: u16,
     #[serde(skip)]
-    sample_tim: bool,
+    sample_tim: u16,
     #[serde(skip)]
-    sample_dma: bool,
+    sample_dma: u16,
     dma: ChannelDma<7>,
     #[serde(skip)]
     dma_servicing: bool,
@@ -231,14 +240,18 @@ impl Stm32f103Bus {
             timer_outputs: Default::default(),
             timer_due: Cell::new(None),
             timers_dirty: Cell::new(true),
+            tim_events: Default::default(),
+            usart_events: Default::default(),
+            gates: 0,
+            watchdog_idle: false,
             captures: Default::default(),
             levels: [0; 5],
             sample_exti_irq: true,
             sample_flash: true,
             sample_rcc: true,
-            sample_serial: true,
-            sample_tim: true,
-            sample_dma: true,
+            sample_serial: 7,
+            sample_tim: 127,
+            sample_dma: 127,
             dma: ChannelDma::new(),
             dma_servicing: false,
             dma_due: None,
@@ -423,11 +436,12 @@ impl Stm32f103Bus {
         if self.timers_dirty.replace(false) {
             self.timer_due.set(self.timer_deadline());
         }
+        self.usart_events.refresh(|i| self.usart[i].next_event());
         let next = self
-            .usart
-            .iter()
-            .filter_map(Usart::next_event)
-            .chain(self.devices.deadline)
+            .usart_events
+            .next()
+            .into_iter()
+            .chain(self.devices.events.next())
             .chain(self.timer_due.get())
             .chain(self.adc.iter().filter_map(Adc::next_event))
             .chain(self.dma_due)
@@ -479,7 +493,9 @@ impl Stm32f103Bus {
     fn service_due_events(&mut self, now: Tick) {
         // A large host step must not coalesce RXNE pulses or PWM edges.
         while let Some(due) = self.next_event().filter(|&t| t <= now) {
-            self.sync_watchdogs(due);
+            if !self.watchdog_idle {
+                self.sync_watchdogs(due);
+            }
             self.now = due;
             if self.usb.due == Some(due) {
                 self.usb.step();
@@ -496,11 +512,13 @@ impl Stm32f103Bus {
             if self.timer_due.get() == Some(due) {
                 self.service_timers();
             }
-            let serial = self.usart.iter().any(|u| u.next_event() == Some(due));
+            let serial = self.usart_events.next() == Some(due);
             if serial {
-                self.sample_serial = true;
-                for u in &mut self.usart {
-                    u.sync(due);
+                for i in 0..self.usart.len() {
+                    if self.usart_events.at(i) == Some(due) {
+                        self.invalidate_usart(i);
+                        self.usart[i].sync(due);
+                    }
                 }
                 self.route_completed_tx();
             }
@@ -740,14 +758,14 @@ impl Stm32f103Bus {
         self.adc_exti_events();
     }
     pub(crate) fn invalidate_irq_lines(&mut self) {
-        self.devices.irq_dirty = true;
+        self.devices.irq_dirty = 15;
         self.sample_flash = true;
         self.sample_exti_irq = true;
         self.sample_rcc = true;
-        self.sample_serial = true;
+        self.sample_serial = 7;
         self.sample_adc = true;
-        self.sample_dma = true;
-        self.sample_tim = true;
+        self.sample_dma = 127;
+        self.sample_tim = 127;
     }
 
     pub(crate) fn sample_io_lines(&mut self, nvic: &mut crate::nvic::Nvic) {
@@ -770,15 +788,36 @@ impl Stm32f103Bus {
             self.sample_rcc = false;
             nvic.set_line(5, self.rcc.irq_line());
         }
-        if self.devices.irq_dirty {
-            self.devices.irq_dirty = false;
+        if self.devices.irq_dirty != 0 {
             self.sample_devices(nvic);
         }
-        if self.sample_serial {
-            self.sample_serial = false;
-            for (i, u) in self.usart.iter().enumerate() {
-                nvic.set_line(37 + i, u.irq_line());
-            }
+        if self.sample_serial != 0 {
+            sample_lines(
+                &[37, 38, 39],
+                std::mem::take(&mut self.sample_serial),
+                0,
+                |i| self.usart[i].irq_line(),
+                |irq, high| nvic.set_line(irq, high),
+            );
+        }
+        if self.sample_tim != 0 {
+            sample_lines(
+                &[24, 25, 26, 27, 28, 29, 30],
+                std::mem::take(&mut self.sample_tim),
+                0,
+                |i| self.tim_irq(24 + i),
+                |irq, high| nvic.set_line(irq, high),
+            );
+        }
+        if self.sample_dma != 0 {
+            let enabled = self.clocked(PeripheralId::Dma1);
+            sample_lines(
+                &[11, 12, 13, 14, 15, 16, 17],
+                std::mem::take(&mut self.sample_dma),
+                0,
+                |i| enabled && self.dma.irq(i),
+                |irq, high| nvic.set_line(irq, high),
+            );
         }
     }
     /// Consume the latched WFE event independently of interrupt delivery.
@@ -841,6 +880,7 @@ impl Stm32f103Bus {
 
         self.sync_watchdogs(self.now);
         self.wwdg.write(off, v, lanes);
+        self.watchdog_idle = false;
     }
     pub(crate) fn debug_watchdogs(&mut self, at: Tick, hold: bool) {
         self.debug_hold = hold;
@@ -859,6 +899,11 @@ impl Stm32f103Bus {
         } else {
             0
         };
+        self.watchdog_idle = !self.iwdg.running
+            && self.iwdg.read(mimop_stm32_common::ip::iwdg::SR) == 0
+            && self.wwdg.read(mimop_stm32_common::ip::wwdg::CR)
+                & mimop_stm32_common::ip::wwdg::WDGA
+                == 0;
         self.wwdg.clock(at.0, self.rcc.clocks().hclk_hz, pclk);
 
         if self.iwdg.running || self.iwdg.read(mimop_stm32_common::ip::iwdg::SR) != 0 {
@@ -898,9 +943,13 @@ impl Stm32f103Bus {
     }
 
     /// Drain output or inject input on a USART.
-    pub fn usart_mut(&mut self, id: UsartId) -> &mut Usart {
+    fn invalidate_usart(&mut self, i: usize) {
         self.events_dirty.set(true);
-        self.sample_serial = true;
+        self.sample_serial |= 1 << i;
+        self.usart_events.invalidate(1 << i);
+    }
+    pub fn usart_mut(&mut self, id: UsartId) -> &mut Usart {
+        self.invalidate_usart(id.index());
         &mut self.usart[id.index()]
     }
 
@@ -1007,7 +1056,17 @@ impl Stm32f103Bus {
     }
 
     fn clocked(&self, id: PeripheralId) -> bool {
-        self.rcc.clock_enabled(id) && !self.rcc.in_reset(id)
+        self.gates & (1 << id as u32) != 0
+    }
+    fn rebuild_gates(&mut self) {
+        self.gates = 0;
+        for id in PeripheralId::ALL {
+            if self.rcc.clock_enabled(id) && !self.rcc.in_reset(id) {
+                self.gates |= 1 << id as u32;
+            }
+        }
+        self.watchdog_idle = false;
+        self.usart_events.invalidate_all();
     }
     fn enabled(&self, target: Target) -> bool {
         match target {
@@ -1023,11 +1082,12 @@ impl Stm32f103Bus {
         }
     }
     fn refresh_rcc(&mut self) {
+        self.rebuild_gates();
         self.sample_rcc = true;
-        self.sample_serial = true;
+        self.sample_serial = 7;
         self.refresh_adc();
         self.refresh_serial();
-        self.sample_dma = true;
+        self.sample_dma = 127;
         self.events_dirty.set(true);
         let before = self.snapshot();
         let clocks = self.rcc.clocks();
@@ -1142,8 +1202,7 @@ impl Stm32f103Bus {
             Target::Tim(i, o) => {
                 let (value, changed) = self.tim[i].read_with_change(o & !3, self.now);
                 if changed {
-                    self.invalidate_timers();
-                    self.sample_tim = true;
+                    self.invalidate_timer(i);
                 }
                 value
             }
@@ -1158,8 +1217,7 @@ impl Stm32f103Bus {
             Target::Gpio(i, o) => self.gpio[i].read_lanes(o & !3, lanes),
             Target::Serial(id, o) => self.read_serial(id, o, lanes),
             Target::Usart(i, o) => {
-                self.events_dirty.set(true);
-                self.sample_serial = true;
+                self.invalidate_usart(i);
                 self.usart[i].read(o & !3, self.now)
             }
             Target::Iwdg(o) => self.iwdg.read(o & !3),
@@ -1245,10 +1303,10 @@ impl Stm32f103Bus {
                 if let Some(before) = before {
                     self.refresh_pads(before);
                 } else {
-                    self.sample_tim = true;
+                    self.mark_timer_lines(i);
                     // SR is absent from the update, compare and output schedules.
                     if o & !3 == tim_reg::DIER {
-                        self.invalidate_timers();
+                        self.invalidate_timer(i);
                     }
                 }
             }
@@ -1283,8 +1341,7 @@ impl Stm32f103Bus {
                 // Only UE/TE and CLKEN can change TX/CK ownership.
                 let before =
                     matches!(reg, usart::reg::CR1 | usart::reg::CR2).then(|| self.snapshot());
-                self.events_dirty.set(true);
-                self.sample_serial = true;
+                self.invalidate_usart(i);
                 self.usart[i].write(reg, value & usart::writable_mask(reg), lanes, self.now);
                 self.route_completed_tx();
                 if let Some(before) = before {
@@ -1448,6 +1505,7 @@ impl mimop::state::RestoreState for Stm32f103Bus {
         Ok(())
     }
     fn rebuild_caches(&mut self) {
+        self.rebuild_gates();
         self.usb.host.rebuild_caches();
         self.schedule_usb();
         self.devices.rebuild_caches();

@@ -64,9 +64,9 @@ pub(super) struct Devices {
     spi: [Spi; 2],
     i2c: [I2c; 2],
     #[serde(skip)]
-    pub(super) deadline: Option<Tick>,
+    pub(super) events: Deadlines<4>,
     #[serde(skip)]
-    pub(super) irq_dirty: bool,
+    pub(super) irq_dirty: u8,
     #[serde(skip)]
     has_routes: bool,
     #[serde(skip)]
@@ -79,8 +79,8 @@ impl Devices {
         Self {
             spi: SpiId::ALL.map(SpiId::controller),
             i2c: I2cId::ALL.map(I2cId::controller),
-            deadline: None,
-            irq_dirty: true,
+            events: Default::default(),
+            irq_dirty: 15,
             has_routes: false,
             cs: Default::default(),
             spi_ports: Default::default(),
@@ -119,29 +119,38 @@ impl Devices {
         Ok(())
     }
     fn refresh_deadline(&mut self) {
-        self.deadline = self
-            .spi
-            .iter()
-            .filter_map(Spi::next_event)
-            .chain(self.i2c.iter().filter_map(I2c::next_event))
-            .min();
-        self.irq_dirty = true;
+        for id in Instance::ALL {
+            self.update(id);
+        }
+    }
+    fn update(&mut self, id: Instance) {
+        let (i, due) = match id {
+            Instance::Spi(id) => (id.index(), self.spi[id.index()].next_event()),
+            Instance::I2c(id) => (2 + id.index(), self.i2c[id.index()].next_event()),
+        };
+        self.events.update(i, due);
+        self.irq_dirty |= 1 << i;
     }
 }
 
 impl Stm32f103Bus {
-    pub(super) fn sample_devices(&self, nvic: &mut crate::nvic::Nvic) {
-        for id in SpiId::ALL {
-            nvic.set_line(
-                id.irq(),
-                self.clocked(id.peripheral_id()) && self.devices.spi[id.index()].irq_line(),
-            );
-        }
-        for id in I2cId::ALL {
-            let i = &self.devices.i2c[id.index()];
-            let enabled = self.clocked(id.peripheral_id());
-            nvic.set_line(id.event_irq(), enabled && i.ev_irq_line());
-            nvic.set_line(id.error_irq(), enabled && i.er_irq_line());
+    pub(super) fn sample_devices(&mut self, nvic: &mut crate::nvic::Nvic) {
+        let mut dirty = std::mem::take(&mut self.devices.irq_dirty);
+        while dirty != 0 {
+            let i = dirty.trailing_zeros() as usize;
+            dirty &= dirty - 1;
+            let id = Instance::ALL[i];
+            let enabled = self.clocked(id.gate());
+            match id {
+                Instance::Spi(id) => {
+                    nvic.set_line(id.irq(), enabled && self.devices.spi[id.index()].irq_line())
+                }
+                Instance::I2c(id) => {
+                    let ip = &self.devices.i2c[id.index()];
+                    nvic.set_line(id.event_irq(), enabled && ip.ev_irq_line());
+                    nvic.set_line(id.error_irq(), enabled && ip.er_irq_line());
+                }
+            }
         }
     }
     pub(super) fn device_request(&self, ch: usize) -> bool {
@@ -339,7 +348,7 @@ impl Stm32f103Bus {
         }
     }
     pub(super) fn service_serial(&mut self) -> bool {
-        if self.devices.deadline.is_none_or(|t| t > self.now) {
+        if self.devices.events.next().is_none_or(|t| t > self.now) {
             return false;
         }
         for id in Instance::ALL {
@@ -381,7 +390,7 @@ impl Stm32f103Bus {
             Instance::Spi(id) => self.devices.spi[id.index()].read_lanes(o & !3, lanes, self.now),
             Instance::I2c(id) => self.devices.i2c[id.index()].read(o & !3, self.now),
         };
-        self.devices.refresh_deadline();
+        self.devices.update(id);
         // Clearing ADDR via SR2 can assert TXE.
         if matches!(id, Instance::I2c(_)) && o & !3 == i2c::reg::SR2 {
             self.service_dma(false);
@@ -402,7 +411,7 @@ impl Stm32f103Bus {
                 i.unsupported()
             }
         };
-        self.devices.refresh_deadline();
+        self.devices.update(id);
         if let Some(reason) = reason {
             self.attention
                 .set_unsupported(format!("unsupported: {reason}"));

@@ -43,18 +43,12 @@ impl Stm32f103Bus {
         &self.dma
     }
 
-    pub(crate) fn dma_lines(&mut self) -> Option<[bool; 7]> {
-        if !self.sample_dma {
-            return None;
-        }
-        let clocked = self.controller_clocked(0);
-        let lines = std::array::from_fn(|i| clocked && self.dma.irq(i));
-        self.sample_dma = false;
-        Some(lines)
-    }
-
     pub(super) fn write_dma(&mut self, offset: u32, value: u32, lanes: u32) {
-        self.sample_dma = true;
+        self.sample_dma |= if offset >= CHANNEL_BASE && offset < bank(7) {
+            1 << ((offset - CHANNEL_BASE) / CHANNEL_STRIDE)
+        } else {
+            127
+        };
         if let Some(ch) = self.dma.write(offset, value, lanes) {
             let ccr = self.dma.read(bank(ch));
             let par = self.dma.read(bank(ch) + 8);
@@ -220,7 +214,7 @@ impl ChannelDmaPort<7> for Stm32f103Bus {
             .map_err(|_| DmaPortError)
     }
     fn dma_irq_dirty(&mut self) {
-        self.sample_dma = true;
+        self.sample_dma = 127;
     }
     fn transfer_complete(&mut self, _: usize, _: usize) {}
 }

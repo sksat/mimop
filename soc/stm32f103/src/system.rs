@@ -604,18 +604,8 @@ impl Stm32f103System {
         }
         self.sleep.event |= self.bus.take_exti_event();
         self.bus.sample_io_lines(&mut self.scs.nvic);
-        if let Some(lines) = self.bus.timer_lines() {
-            for (i, level) in lines.into_iter().enumerate() {
-                self.scs.nvic.set_line(24 + i, level);
-            }
-        }
         if let Some(level) = self.bus.adc_line() {
             self.scs.nvic.set_line(18, level);
-        }
-        if let Some(lines) = self.bus.dma_lines() {
-            for (i, level) in lines.into_iter().enumerate() {
-                self.scs.nvic.set_line(11 + i, level);
-            }
         }
         self.scs.nvic.repend_held();
         if self.bus.attention_pending() {
