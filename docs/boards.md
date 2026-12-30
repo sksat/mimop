@@ -76,12 +76,12 @@ The master clock follows the programmed SCL counts. Multi-master arbitration,
 
 | Who writes | ATmega328P | RP2040 | RP2350 | Other STM32 | STM32 H743 / H753 |
 |---|:-:|:-:|:-:|:-:|:-:|
-| The firmware itself | SPM in the boot section | with the real boot ROM | with the real boot ROM | ❌ | ✅ |
+| The firmware itself | SPM in the boot section | ✅ | ✅ | ❌ | ✅ |
 | GDB `load` | ❌ | ✅ | ❌ | ✅ | ✅ |
 | probe-rs | · | ✅ | ❌ | ❌ | ✅ |
 
-On the RP2040 and RP2350, firmware writes flash by calling functions in the
-[boot ROM](debugging.md#boot-roms), which mimop does not include.
+On RP2040 and RP2350, direct ELF boot provides synchronous flash erase
+and program calls. The [real boot ROM](debugging.md#boot-roms) is optional.
 
 ## CPU
 
@@ -103,14 +103,20 @@ On the RP2040 and RP2350, firmware writes flash by calling functions in the
   L476 (Stop 0, 1 and 2, plus Standby with IWDG running) and the H743 / H753. The other STM32 halt. The dormant
   state of the RP2040 and RP2350 does not stop the clocks.
 
+## GPIO on Pico and Pico 2
+
+Both chips apply IO_BANK0 output, output-enable, input and interrupt
+overrides after function selection. GPIO status reports the interrupt
+signal, but GPIO interrupt delivery is incomplete.
+
 ## RP2040
 
 - Dual core, both PIO blocks, DMA, RTC and watchdog. The usual pico-sdk and
   embassy-rp firmware runs unmodified.
 - An ELF starts at its vector table, with flash already set up. To run the real
   boot ROM and boot2, see [boot ROMs](debugging.md#boot-roms).
-- `AIRCR.SYSRESETREQ` halts. A bus error on an address without a peripheral
-  halts instead of raising HardFault.
+- `AIRCR.SYSRESETREQ` resets the requesting core. A bus error on an address
+  without a peripheral halts instead of raising HardFault.
 - `SLEEPONEXIT` and `SEVONPEND` have no effect.
 - SPI works as master only. I2C supports 7-bit master and target modes.
   UART flow control (RTS and CTS) has no effect.
@@ -119,9 +125,11 @@ On the RP2040 and RP2350, firmware writes flash by calling functions in the
   the CPU's peripheral register map, including atomic aliases. SIO and PPB
   accesses raise DMA bus errors. Unsupported registers follow the strict or
   lenient MMIO policy.
-- DMA samples peripheral FIFO readiness. PWM wrap and XIP streaming requests
-  are missing. Transfers do not model overlapping bus phases, delayed error
-  addresses or the RP2040-E13 abort interrupt.
+- Direct ELF provides SDK ROM lookup, memory and bit operations. Calls to
+  USB BOOTSEL or soft-float routines stop with a diagnostic.
+- DMA samples peripheral FIFO readiness, including the two-word XIP stream
+  FIFO (DREQ 37). PWM wrap requests are missing. Transfers do not model
+  overlapping bus phases, delayed error addresses or the RP2040-E13 abort interrupt.
 
 ## RP2350
 
@@ -148,7 +156,8 @@ On the RP2040 and RP2350, firmware writes flash by calling functions in the
   (MPU_CTRL, MPU_BAR and MPU_LAR), channel and IRQ security levels
   (SECCFG_CHx and SECCFG_IRQx) and SECCFG_MISC restrictions on timers
   and the sniffer are missing.
-- Direct ELF supports ROM table lookup, `bootrom_state_reset` and
+- DMA can drive the QMI direct-mode FIFOs with ACCESSCTRL permission.
+- Direct ELF supports ROM table lookup, flash operations, `bootrom_state_reset` and
   `get_sys_info(CHIP_INFO)` with a zero device ID. Use the
   [real boot ROM](debugging.md#boot-roms) for other ROM functions.
 

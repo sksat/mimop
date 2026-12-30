@@ -28,7 +28,13 @@ All crates in the workspace share one version and are released together.
   byte swapping, checksum sniffing, pacing timers and priority scheduling.
   DMA shares peripheral decoding with the CPU and distinguishes bus errors
   from unsupported registers. RP2350 checks ACCESSCTRL and chains after
-  the final write.
+  the final write. Board and SoC save states now require schema 7 for
+  RP2040 and schema 8 for RP2350.
+- RP2040 and RP2350 IO_BANK0 overrides and live GPIO status, direct ELF
+  flash operations, and optional dma-cpu UART end-to-end tests on Pico and Pico 2.
+- RP2040 direct ELF SDK ROM tables, core reset via AIRCR.SYSRESETREQ,
+  and XIP stream reads with DMA pacing.
+- RP2350 QMI direct-mode DMA access and FIFO requests in direct ELF boot.
 
 - STM32H743 and H753: ADC1, ADC2 and ADC3 with regular and injected sequences, hardware triggers, DMA and BDMA, oversampling, analog watchdogs, differential inputs, calibration and the internal temperature, reference and battery channels. Host voltages reach the 28 analog pins of the Nucleo boards through input files, scenarios and the web UI. Unmodified stm32h7xx-hal, STM32Cube HAL, Embassy and Zephyr firmware reads the expected values. Dual mode, the injected queue and DFSDM halt with a reason. The SoC and board state schemas move to version 14.
 - RP2040 and RP2350 boards now emulate a full-speed USB device with a virtual host for the first CDC ACM serial port. Firmware that uses pico-sdk stdio over USB, TinyUSB or Embassy can exchange bytes through `BoardInput::usb()`. Hazard3 supports polling only. The command line and the web UI do not offer the port yet.
