@@ -10,12 +10,13 @@ static void alarm(void) {
         HAL_RTCEx_BKUPWrite(&handle, RTC_BKP_DR0, 0x743);
 }
 
-static void boot(void) {
+void boot(void) {
     PWR->CR1 |= PWR_CR1_DBP;
     RCC->APB4ENR |= RCC_APB4ENR_RTCAPBEN;
     handle = (RTC_HandleTypeDef){.Instance = RTC,
         .Init = {.AsynchPrediv = 127, .SynchPrediv = 249}};
     if (HAL_RTCEx_BKUPRead(&handle, RTC_BKP_DR0) == 0x743) {
+        while (!(RTC->ISR & RTC_ISR_RSF)) {}
         HAL_RTCEx_BKUPWrite(&handle, RTC_BKP_DR1, RTC->TR);
         for (;;) __WFI();
     }

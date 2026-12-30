@@ -143,3 +143,109 @@ fn hal_stop_alarm_reset() {
     assert_eq!(s.cpu_read32(T + 80), Ok(0x743));
     assert_eq!(s.cpu_read32(T + 84), Ok(0x120001));
 }
+
+// RM0433 §§8.7, 46.3.4. The APB gate does not stop the calendar.
+#[test]
+fn source_selection_and_freeze() {
+    for (source, ticks) in [(0x8101, 250000), (0x8200, 256000), (0x8300, 16384)] {
+        let mut b = bus().with_lse(32768);
+        for (a, v) in [
+            (P, 256),
+            (R + 0xf4, 65536),
+            (R, 0x50001),
+            (R + 16, 16 << 8),
+            (R + 0x70, source),
+            (T + 36, 202),
+            (T + 36, 83),
+            (T + 8, 32),
+        ] {
+            w(&mut b, a, v);
+        }
+        assert_eq!(b.next_event(), None);
+        w(&mut b, R + 0xf4, 0);
+        b.sync(Tick(ticks - 1));
+        w(&mut b, R + 0xf4, 65536);
+        assert_eq!(r(&mut b, T + 40), 255);
+        w(&mut b, R + 0x70, source & !0x8000);
+        b.sync(Tick(2 * ticks - 1));
+        assert_eq!(r(&mut b, T + 40), 255);
+        w(&mut b, R + 0x70, source);
+        b.sync(Tick(2 * ticks));
+        assert_eq!(r(&mut b, T + 40), 254, "{source:x}");
+    }
+}
+
+// RM0433 §§46.3.14–15, 46.6.16. PI8 is available on the larger package.
+#[test]
+fn tamper_filter_and_overflow() {
+    let mut b = Bus::with_config(mimop_stm32h743::Config {
+        part: mimop_stm32h743::Part::H753,
+        package: mimop_stm32h743::Package::Tfbga240,
+        hse_hz: None,
+        hse_bypass: false,
+        lse_hz: None,
+    });
+    setup(&mut b);
+    w(&mut b, E, 1 << 18);
+    w(&mut b, E + 128, 1 << 18);
+    w(&mut b, T + 8, 0x8820);
+    w(&mut b, T + 64, 0x180000 | 0xf18);
+    w(&mut b, T + 204, 42);
+    b.gpio_mut(PortId::I).set_external(8, Some(true));
+    b.sync(Tick(300 * C));
+    b.gpio_mut(PortId::I).set_external(8, Some(false));
+    b.sync(Tick(512 * C));
+    b.gpio_mut(PortId::I).set_external(8, Some(true));
+    b.sync(Tick(1408 * C - 1));
+    assert_eq!(r(&mut b, T + 12) & 0x4000, 0);
+    b.sync(Tick(1408 * C));
+    assert_ne!(r(&mut b, T + 12) & 0x4000, 0);
+    assert_eq!(r(&mut b, T + 204), 42);
+    assert_eq!(r(&mut b, E + 136), 1 << 18);
+    w(&mut b, T + 64, 0x20);
+    b.gpio_mut(PortId::C).set_external(1, Some(true));
+    assert_ne!(r(&mut b, T + 12) & 0x8000, 0);
+    assert_eq!(r(&mut b, T + 204), 0);
+    for level in [true, false, true] {
+        b.gpio_mut(PortId::C).set_external(13, Some(level));
+    }
+    assert_eq!(r(&mut b, T + 12) & 0x1800, 0x1000);
+    b.sync(Tick(1664 * C));
+    assert_eq!(r(&mut b, T + 12) & 0x1800, 0x1800);
+    assert_eq!(r(&mut b, T + 56), 244);
+}
+
+// RM0433 §§46.4–5, table 382. Standby wake performs a system reset.
+#[test]
+fn standby_wakeup_and_iwdg() {
+    let mut s = program(&[0xbf30, 0xe7fe]);
+    setup(s.bus_mut());
+    for (a, v) in [
+        (0xe000ed10, 4),
+        (P + 16, 7),
+        (T + 80, 123),
+        (T + 20, 1),
+        (T + 8, 0x4423),
+    ] {
+        s.cpu_write32(a, v).unwrap();
+    }
+    s.run_until(Tick(5001));
+    assert_eq!(
+        s.snapshot().power,
+        mimop_stm32h743::sleep::PowerState::Standby
+    );
+    let mut restored = s.fork().unwrap();
+    for m in [&mut s, &mut restored] {
+        m.run_until_clock_change(Tick(9000));
+        assert_ne!(m.cpu_read32(P + 16).unwrap() & 0x40, 0);
+        m.cpu_write32(R + 0xf4, 65536).unwrap();
+        assert_ne!(m.cpu_read32(T + 12).unwrap() & 1024, 0);
+        m.inject_watchdog_reset().unwrap();
+        m.cpu_write32(R + 0xf4, 65536).unwrap();
+        assert_eq!(m.cpu_read32(T + 80), Ok(123));
+        assert_eq!(m.cpu_read32(T + 8), Ok(0x4423));
+        m.run_until(Tick(128 * C));
+        assert_eq!(m.cpu_read32(T + 40), Ok(254));
+    }
+    assert!(s.save_state().unwrap() == restored.save_state().unwrap());
+}
