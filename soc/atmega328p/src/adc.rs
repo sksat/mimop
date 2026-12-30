@@ -290,6 +290,13 @@ impl AvrAdc {
     }
 
     /// Begin a conversion (used internally when ADSC is set).
+    pub(crate) fn sleep_trigger(&mut self) {
+        if self.aden() && !self.is_converting() {
+            self.adcsra |= 1 << ADSC;
+            self.start_conversion();
+        }
+    }
+
     fn start_conversion(&mut self) {
         let adc_clocks = if self.first_done {
             NORMAL_CONVERSION_ADC_CLOCKS

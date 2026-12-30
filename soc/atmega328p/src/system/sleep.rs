@@ -52,6 +52,274 @@ impl Atmega328pSystem {
     }
 }
 
+use SleepMode::*;
+
+const ADC: u8 = 1;
+const USART: u8 = 2;
+const SPI: u8 = 4;
+const TIMER1: u8 = 8;
+const TIMER0: u8 = 32;
+const TIMER2: u8 = 64;
+const TWI: u8 = 128;
+
+#[derive(Clone, Copy)]
+pub(crate) struct Clocks {
+    stopped: u8,
+    io: bool,
+    programming_irq: bool,
+}
+impl Clocks {
+    pub(super) fn active(prr: u8) -> Self {
+        Self {
+            stopped: prr,
+            io: true,
+            programming_irq: true,
+        }
+    }
+    fn live(self, bit: u8) -> bool {
+        self.stopped & bit == 0
+    }
+    fn sleeping(prr: u8, m: SleepMode) -> Self {
+        let running = match m {
+            Idle => return Self::active(prr),
+            AdcNoiseReduction => ADC,
+            PowerSave | ExtendedStandby => TIMER2,
+            _ => 0,
+        };
+        Self {
+            stopped: prr | !(running | TWI),
+            io: false,
+            programming_irq: m == AdcNoiseReduction,
+        }
+    }
+}
+
+impl Atmega328pSystem {
+    // Vector order also resolves simultaneous wake requests when SREG.I is clear.
+    #[inline]
+    pub(super) fn priority_irq(&self, c: Clocks) -> Option<(u32, Option<TimerIrq>)> {
+        use crate::timer::*;
+        if self.extint.int0_pending() && (c.io || self.extint.level_mode(0)) {
+            return Some((1, None));
+        }
+        if self.extint.int1_pending() && (c.io || self.extint.level_mode(1)) {
+            return Some((2, None));
+        }
+        for i in 0..3 {
+            if self.extint.pcint_pending(i) {
+                return Some((3 + i as u32, None));
+            }
+        }
+        if self.wdt.pending_irq() {
+            return Some((6, None));
+        }
+        if c.live(TIMER2)
+            && let Some(i) = self.timer2.pending_irq()
+        {
+            return Some((timer2_vector(i), Some(i)));
+        }
+        if c.live(TIMER1)
+            && let Some(i) = self.timer1.pending_irq()
+        {
+            return Some((timer1_vector(i), Some(i)));
+        }
+        if c.live(TIMER0)
+            && let Some(i) = self.timer0.pending_irq()
+        {
+            return Some((timer0_vector(i), Some(i)));
+        }
+        if c.live(SPI) && self.spi.pending_irq() {
+            return Some((17, None));
+        }
+        if c.live(USART) && self.usart0.rx_irq_pending() {
+            return Some((18, None));
+        }
+        if c.live(ADC) && self.adc.pending_irq() {
+            return Some((21, None));
+        }
+        if c.programming_irq && self.eeprom.pending_irq() && !self.flash_controller.enabled() {
+            return Some((22, None));
+        }
+        if c.io && self.ac.pending_irq() {
+            return Some((23, None));
+        }
+        if c.live(TWI)
+            && self.twi.pending_irq()
+            && (c.io || matches!(self.twi.status(), 0x60 | 0x68 | 0x70 | 0x78 | 0xa8 | 0xb0))
+        {
+            return Some((24, None));
+        }
+        if c.programming_irq && self.flash_controller.pending_irq() {
+            return Some((25, None));
+        }
+        None
+    }
+
+    #[cold]
+    pub(super) fn advance_gated(&mut self, n: u64, c: Clocks) {
+        if c.live(TIMER0) {
+            self.timer0.advance(n);
+        }
+        if c.live(TIMER1) {
+            self.timer1.advance(n);
+        }
+        if c.live(TIMER2) {
+            self.timer2.advance(n);
+        }
+        if c.live(ADC) {
+            self.adc.advance(n);
+        }
+        if c.io {
+            self.ac.advance(
+                n,
+                self.adc.acme(),
+                self.adc.aden(),
+                self.adc.selected_channel_mv(),
+            );
+        }
+        if c.live(SPI) {
+            self.spi.advance(n);
+        }
+        if c.live(TWI) && (c.io || self.twi.external_transfer()) {
+            self.twi.advance(n, self.twi_bus.as_mut());
+        }
+        if c.live(USART) {
+            self.usart0.advance(n);
+        }
+        self.eeprom.advance(n);
+        self.wdt.advance(n);
+        self.flash_controller
+            .advance(self.current_tick.0, &mut self.flash);
+    }
+
+    #[cold]
+    pub(super) fn enter_sleep(&mut self) {
+        self.observe_extint_pins();
+        if self.wdt.take_pending_reset() {
+            self.wdt_system_reset();
+            return;
+        }
+        let m = match self.power.smcr >> 1 {
+            0 => Idle,
+            1 => AdcNoiseReduction,
+            2 => PowerDown,
+            3 => PowerSave,
+            6 => Standby,
+            7 => ExtendedStandby,
+            _ => {
+                self.halted = true;
+                self.halt_reason = Some("Reserved SMCR sleep mode".into());
+                return;
+            }
+        };
+        self.power.mode = Some(m);
+        self.power.wake_vector = None;
+        self.power.bod_off =
+            !matches!(m, Idle | AdcNoiseReduction) && self.current_tick.0 <= self.power.bod_active;
+        let c = Clocks::sleeping(self.power.prr, m);
+        if c.live(ADC) {
+            self.adc.sleep_trigger();
+        }
+        self.qualify_wake(m, c);
+    }
+
+    fn qualify_wake(&mut self, m: SleepMode, c: Clocks) {
+        if self.power.ready.is_none()
+            && let Some((vector, _)) = self.priority_irq(c)
+        {
+            self.power.wake_vector = Some(vector);
+            let start = match m {
+                PowerDown | PowerSave => 16384,
+                Standby | ExtendedStandby => 6,
+                _ => 0,
+            };
+            self.power.ready =
+                Some(self.current_tick.0 + start + 4 + if self.power.bod_off { 960 } else { 0 });
+        }
+    }
+
+    pub fn next_sleep_deadline(&self) -> Option<Tick> {
+        let m = self.power.mode?;
+        let c = Clocks::sleeping(self.power.prr, m);
+        let now = self.current_tick.0;
+        if c.io
+            && self.ac.observation_would_change(
+                self.adc.acme(),
+                self.adc.aden(),
+                self.adc.selected_channel_mv(),
+            )
+        {
+            return Some(Tick(now + 1));
+        }
+        let mut n = self
+            .wdt
+            .next_event_in()
+            .min(self.eeprom.next_event_in())
+            .min(self.flash_controller.next_event_in(now).max(1));
+        if c.live(TIMER0) {
+            n = n.min(self.timer0.next_irq_event_in());
+        }
+        if c.live(TIMER1) {
+            n = n.min(self.timer1.next_irq_event_in());
+        }
+        if c.live(TIMER2) {
+            n = n.min(self.timer2.next_irq_event_in());
+        }
+        if c.live(ADC) {
+            n = n.min(self.adc.next_event_in());
+        }
+        if c.live(USART) {
+            n = n.min(self.usart0.next_irq_event_in());
+        }
+        if c.live(SPI) {
+            n = n.min(self.spi.next_event_in());
+        }
+        if c.live(TWI) && (c.io || self.twi.external_transfer()) {
+            n = n.min(self.twi.next_event_in());
+        }
+        let due = now
+            .saturating_add(n.max(1))
+            .min(self.power.ready.unwrap_or(u64::MAX));
+        (due != u64::MAX).then_some(Tick(due))
+    }
+
+    #[cold]
+    pub(super) fn advance_sleep_to(&mut self, limit: u64) {
+        let m = self.power.mode.unwrap();
+        let c = Clocks::sleeping(self.power.prr, m);
+        loop {
+            self.extint.sample(
+                self.gpio.portb.read_pin(),
+                self.gpio.portc.read_pin(),
+                self.gpio.portd.read_pin(),
+                c.io,
+            );
+            if self.wdt.take_pending_reset() {
+                self.wdt_system_reset();
+                return;
+            }
+            self.qualify_wake(m, c);
+            if self.power.ready == Some(self.current_tick.0) {
+                self.power.ready = None;
+                self.power.mode = None;
+                let start = self.current_tick.0;
+                self.check_interrupts();
+                self.advance_peripherals(self.current_tick.0 - start);
+                if self.wdt.take_pending_reset() {
+                    self.wdt_system_reset();
+                }
+                return;
+            }
+            if self.current_tick.0 >= limit {
+                return;
+            }
+            let next = self.next_sleep_deadline().map_or(limit, |t| limit.min(t.0));
+            let n = next - self.current_tick.0;
+            self.current_tick = Tick(next);
+            self.advance_gated(n, c);
+        }
+    }
+}
 #[cfg(test)]
 mod tests {
     use super::*;

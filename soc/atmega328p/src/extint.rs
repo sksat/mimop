@@ -156,6 +156,12 @@ impl AvrExtInt {
     /// internal flag registers. Should be called each system cycle by the
     /// scheduler so edge detection is deterministic and gap-free.
     pub fn observe_ports(&mut self, pinb: u8, pinc: u8, pind: u8) {
+        self.sample(pinb, pinc, pind, true);
+    }
+    pub(crate) fn level_mode(&self, idx: u8) -> bool {
+        matches!(self.isc_mode(idx), IscMode::LowLevel)
+    }
+    pub(crate) fn sample(&mut self, pinb: u8, pinc: u8, pind: u8, edges: bool) {
         let curr = [pinb, pinc, pind];
         let prev = match self.prev_pins {
             Some(p) => p,
@@ -178,7 +184,7 @@ impl AvrExtInt {
                 IscMode::FallingEdge => was_high && !now_high,
                 IscMode::RisingEdge => !was_high && now_high,
             };
-            if edge_event {
+            if edges && edge_event {
                 self.eifr |= 1 << idx;
             }
         }

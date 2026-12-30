@@ -755,7 +755,7 @@ pub(crate) fn execute_inline<Ctx, B: BusAccessor<Ctx> + ?Sized>(
         }
 
         DecodedInsn::Nop => ok(1),
-        DecodedInsn::Sleep => ok(1), // Simplified: just 1 cycle, no sleep mode
+        DecodedInsn::Sleep => ok(1),
         DecodedInsn::Wdr => {
             cpu.wdr_pending = true;
             ok(1)

@@ -15,7 +15,7 @@ fn program(smcr: u8) -> Atmega328pSystem {
 #[test]
 fn enabled_sources_and_startup() {
     for mode in MODES {
-        for source in 0..9 {
+        for source in 0..14 {
             let mut s = program(0xf1 | mode << 1);
             s.cpu.sreg = 128;
             let delay = match mode {
@@ -63,9 +63,34 @@ fn enabled_sources_and_startup() {
                     s.timer2.tifr = 1;
                     false
                 }
-                _ => {
-                    s.push_uart_rx(42);
+                8 => {
                     s.usart0.io_write(0xc1, 0x90);
+                    s.push_uart_rx(42);
+                    mode == 0
+                }
+                9 => {
+                    s.spi.io_write(0x4c, 0xd0);
+                    s.spi.io_write(0x4e, 0);
+                    s.spi.advance(40);
+                    mode == 0
+                }
+                10 => {
+                    s.ac.io_write(0x50, 8);
+                    s.ac.set_ain0_mv(500);
+                    mode == 0
+                }
+                11 => {
+                    s.flash_controller.arm(0x80, 1);
+                    mode <= 1
+                }
+                12 => {
+                    s.wdt.set_timeout_cycles(0, 1);
+                    s.wdt.io_write(0x60, 64);
+                    true
+                }
+                _ => {
+                    s.twi.io_write(0xbc, 5);
+                    s.twi.bus_error();
                     mode == 0
                 }
             };
@@ -107,4 +132,61 @@ fn adc_start_and_frozen_io() {
     let mut s = program(0xfe);
     s.run_until(Tick(3));
     assert_eq!(s.cpu.r[17], 1);
+}
+
+#[test]
+fn restored_wake_matches_steps_and_windows() {
+    use mimop::exec_observe::{ExecEvent, RecordingObserver};
+    for mode in MODES {
+        let mut s = program(mode * 2 + 1);
+        s.cpu.sreg = 128;
+        s.timer2.tccrb = 1;
+        s.extint.io_write(0x3d, 2);
+        s.gpio.portd.set_host_input(8, 8);
+        let mut obs = RecordingObserver::default();
+        s.step_one_observed(&mut obs).unwrap();
+        s.run_until(Tick(123));
+        s.gpio.portd.set_host_input(8, 0);
+        s.run_until(Tick(125));
+        let mut reference = s.fork().unwrap();
+        let mut window = s.fork().unwrap();
+        let mut chunk = 1;
+        while s.sleep_mode().is_some() {
+            s.step_one_observed(&mut obs).unwrap();
+            reference.step_one_reference().unwrap();
+            if s.current_tick.0 >= window.current_tick.0 + chunk || s.sleep_mode().is_none() {
+                window.run_until(s.current_tick);
+                assert_eq!(
+                    s.debug_state_fingerprint(),
+                    window.debug_state_fingerprint()
+                );
+                chunk = chunk * 2 + 1;
+            }
+        }
+        assert_eq!(
+            s.debug_state_fingerprint(),
+            reference.debug_state_fingerprint()
+        );
+        assert_eq!(obs.events.len(), 2);
+        assert!(matches!(
+            obs.events[1],
+            ExecEvent::ExceptionEntry {
+                exception: 2,
+                return_pc: 4,
+                ..
+            }
+        ));
+    }
+}
+
+#[test]
+fn watchdog_reset_preempts_startup() {
+    let mut s = program(5);
+    s.wdt.set_timeout_cycles(0, 12);
+    s.wdt.io_write(0x60, 0x18);
+    s.wdt.io_write(0x60, 8);
+    s.extint.io_write(0x3d, 1);
+    s.run_until(Tick(13));
+    assert_eq!(s.cpu.pc, 0);
+    assert!(s.sleep_mode().is_none());
 }

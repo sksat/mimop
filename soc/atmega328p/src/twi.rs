@@ -271,6 +271,9 @@ impl AvrTwi {
         self.countdown = u64::MAX;
     }
     #[inline]
+    pub(crate) fn external_transfer(&self) -> bool {
+        self.line.host.is_some()
+    }
     pub fn next_event_in(&self) -> u64 {
         self.countdown
     }

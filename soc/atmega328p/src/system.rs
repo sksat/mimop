@@ -450,6 +450,14 @@ impl Atmega328pSystem {
             return None;
         }
 
+        if self.sleep_mode().is_some() {
+            self.advance_sleep_to(self.current_tick.0 + 1);
+            return (!self.halted).then_some(self.current_tick);
+        }
+        self.step_awake()
+    }
+
+    fn step_awake(&mut self) -> Option<Tick> {
         if self.flash_blocks_fetch() {
             return (!self.halted).then_some(self.current_tick);
         }
@@ -527,6 +535,10 @@ impl Atmega328pSystem {
 
                 if !fast {
                     self.sync_bus_to_peripherals(true);
+                    if matches!(insn, DecodedInsn::Sleep) && self.power.smcr & 1 != 0 {
+                        self.enter_sleep();
+                        return (!self.halted).then_some(self.current_tick);
+                    }
                 }
 
                 self.finish_step(i_flag_before);
@@ -606,6 +618,10 @@ impl Atmega328pSystem {
             return None;
         }
 
+        if self.sleep_mode().is_some() {
+            self.advance_sleep_to(self.current_tick.0 + 1);
+            return (!self.halted).then_some(self.current_tick);
+        }
         if self.flash_blocks_fetch() {
             return (!self.halted).then_some(self.current_tick);
         }
@@ -680,6 +696,10 @@ impl Atmega328pSystem {
                 self.tick_peripherals_per_cycle(step_cycles);
 
                 self.sync_bus_to_peripherals(false);
+                if matches!(insn, DecodedInsn::Sleep) && self.power.smcr & 1 != 0 {
+                    self.enter_sleep();
+                    return (!self.halted).then_some(self.current_tick);
+                }
 
                 // Sample GPIO pins AFTER bus → GPIO sync so a same-instruction
                 // write to PORTx / DDRx that drives a PCINT- or INT-enabled pin
@@ -855,11 +875,15 @@ impl Atmega328pSystem {
     pub fn run_until(&mut self, limit: Tick) {
         while self.current_tick < limit && !self.halted {
             debug_assert_eq!(self.periph_lag, 0);
+            if self.sleep_mode().is_some() {
+                self.advance_sleep_to(limit.0);
+                continue;
+            }
             let mut due = limit
                 .0
                 .min(self.current_tick.0.saturating_add(self.window_budget()));
             if due.saturating_sub(self.current_tick.0) <= MAX_INSN_CYCLES {
-                if self.step_one().is_none() {
+                if self.step_awake().is_none() {
                     break;
                 }
                 continue;
@@ -875,7 +899,7 @@ impl Atmega328pSystem {
                 }
             }
             self.flush_window_lag();
-            if !self.halted && self.current_tick.0 < due && self.step_one().is_none() {
+            if !self.halted && self.current_tick.0 < due && self.step_awake().is_none() {
                 break;
             }
         }
@@ -1060,6 +1084,10 @@ impl Atmega328pSystem {
     }
 
     fn tick_peripherals_per_cycle(&mut self, n: u64) {
+        if self.power.prr != 0 {
+            self.advance_gated(n, Clocks::active(self.power.prr));
+            return;
+        }
         for _ in 0..n {
             self.timer0.tick();
             self.timer1.tick();
@@ -1082,6 +1110,10 @@ impl Atmega328pSystem {
     /// ADCSRA.ADEN / ADCSRB.ACME and the input voltages, none of which an ADC
     /// conversion changes, and comparator-triggered ADC starts are not modeled.
     fn advance_peripherals(&mut self, n: u64) {
+        if self.power.prr != 0 {
+            self.advance_gated(n, Clocks::active(self.power.prr));
+            return;
+        }
         self.timer0.advance(n);
         self.timer1.advance(n);
         self.timer2.advance(n);
@@ -1118,7 +1150,7 @@ impl Atmega328pSystem {
             self.wdt,
             self.current_tick,
             self.halted,
-            (&self.halt_reason, self.irq_inhibit)
+            (&self.halt_reason, self.irq_inhibit, self.power)
         )
     }
 
@@ -1128,152 +1160,33 @@ impl Atmega328pSystem {
     /// This matches the ATmega328P hardware priority and scales to new peripherals
     /// without manual if-chain reordering.
     fn check_interrupts(&mut self) {
-        use crate::cpu::state::SREG_I;
-        use crate::timer::{timer0_vector, timer1_vector, timer2_vector};
-        use crate::usart::USART_RX_VECT;
-
-        if !self.cpu.flag(SREG_I) || self.flash_controller.stalled() {
+        if !self.cpu.flag(crate::cpu::state::SREG_I) || self.flash_controller.stalled() {
             return;
         }
-
-        // Collect the highest-priority (lowest vector number) pending IRQ.
-        // Each source returns (vector_number, clear_action).
-        // clear_action: 0=timer0, 1=timer1, 2=timer2, 3=usart_rx (no flag to clear),
-        // 4=adc, 5=spi, 6=twi (TWINT cleared by firmware),
-        // 7=eeprom (no flag; level-cleared by firmware clearing EERIE or starting a write),
-        // 8=analog_comparator (ACI auto-cleared on entry),
-        // 9=INT0, 10=INT1, 11=PCINT0, 12=PCINT1, 13=PCINT2,
-        // 14=watchdog (WDIF cleared on ISR entry; in interrupt-then-reset mode WDIE also cleared).
-        let mut best_vec = u32::MAX;
-        let mut best_source: u8 = 0;
-        let mut best_timer_irq: Option<TimerIrq> = None;
-
-        // External interrupts (INT0/INT1) and pin-change interrupts (PCINT0/1/2)
-        // sit at the very top of the AVR priority table (vectors 1..=5), so
-        // checking them first is harmless — the `< best_vec` guards still
-        // enforce the proper ordering against later peripherals.
-        if self.extint.int0_pending() && crate::extint::INT0_VECT < best_vec {
-            best_vec = crate::extint::INT0_VECT;
-            best_source = 9;
-            best_timer_irq = None;
-        }
-        if self.extint.int1_pending() && crate::extint::INT1_VECT < best_vec {
-            best_vec = crate::extint::INT1_VECT;
-            best_source = 10;
-            best_timer_irq = None;
-        }
-        if self.extint.pcint_pending(0) && crate::extint::PCINT0_VECT < best_vec {
-            best_vec = crate::extint::PCINT0_VECT;
-            best_source = 11;
-            best_timer_irq = None;
-        }
-        if self.extint.pcint_pending(1) && crate::extint::PCINT1_VECT < best_vec {
-            best_vec = crate::extint::PCINT1_VECT;
-            best_source = 12;
-            best_timer_irq = None;
-        }
-        if self.extint.pcint_pending(2) && crate::extint::PCINT2_VECT < best_vec {
-            best_vec = crate::extint::PCINT2_VECT;
-            best_source = 13;
-            best_timer_irq = None;
-        }
-
-        if let Some(irq) = self.timer2.pending_irq() {
-            let v = timer2_vector(irq);
-            if v < best_vec {
-                best_vec = v;
-                best_source = 2;
-                best_timer_irq = Some(irq);
-            }
-        }
-        if let Some(irq) = self.timer1.pending_irq() {
-            let v = timer1_vector(irq);
-            if v < best_vec {
-                best_vec = v;
-                best_source = 1;
-                best_timer_irq = Some(irq);
-            }
-        }
-        if let Some(irq) = self.timer0.pending_irq() {
-            let v = timer0_vector(irq);
-            if v < best_vec {
-                best_vec = v;
-                best_source = 0;
-                best_timer_irq = Some(irq);
-            }
-        }
-        if self.usart0.rx_irq_pending() && USART_RX_VECT < best_vec {
-            best_vec = USART_RX_VECT;
-            best_source = 3;
-            best_timer_irq = None;
-        }
-        if self.adc.pending_irq() && crate::adc::ADC_VECT < best_vec {
-            best_vec = crate::adc::ADC_VECT;
-            best_source = 4;
-            best_timer_irq = None;
-        }
-        if self.spi.pending_irq() && crate::spi::SPI_STC_VECT < best_vec {
-            best_vec = crate::spi::SPI_STC_VECT;
-            best_source = 5;
-            best_timer_irq = None;
-        }
-        if self.twi.pending_irq() && crate::twi::TWI_VECT < best_vec {
-            best_vec = crate::twi::TWI_VECT;
-            best_source = 6;
-            best_timer_irq = None;
-        }
-        if self.eeprom.pending_irq()
-            && !self.flash_controller.enabled()
-            && crate::eeprom::EE_READY_VECT < best_vec
-        {
-            best_vec = crate::eeprom::EE_READY_VECT;
-            best_source = 7;
-            best_timer_irq = None;
-        }
-        if self.ac.pending_irq() && crate::analog_comparator::ANALOG_COMP_VECT < best_vec {
-            best_vec = crate::analog_comparator::ANALOG_COMP_VECT;
-            best_source = 8;
-            best_timer_irq = None;
-        }
-        if self.wdt.pending_irq() && crate::watchdog::WDT_VECT < best_vec {
-            best_vec = crate::watchdog::WDT_VECT;
-            best_source = 14;
-            best_timer_irq = None;
-        }
-
-        if best_vec == u32::MAX && self.flash_controller.pending_irq() {
-            best_vec = 25;
-            best_source = 15;
-        }
-        if best_vec == u32::MAX
-            || self
-                .flash_controller
-                .irq_masked(self.cpu.pc, self.current_tick.0)
+        let Some((best_vec, best_timer_irq)) = self.priority_irq(Clocks::active(self.power.prr))
+        else {
+            return;
+        };
+        if self
+            .flash_controller
+            .irq_masked(self.cpu.pc, self.current_tick.0)
         {
             return;
         }
-
         match interrupt::enter_interrupt(&mut self.cpu, &mut self.bus, &AvrBusCtx, best_vec) {
             Ok(cycles) => {
                 self.cpu.pc += self.flash_controller.vector_base();
-                match best_source {
-                    0 => self.timer0.clear_irq(best_timer_irq.unwrap()),
-                    1 => self.timer1.clear_irq(best_timer_irq.unwrap()),
-                    2 => self.timer2.clear_irq(best_timer_irq.unwrap()),
-                    3 => { /* USART RXC: flag auto-clears when UDR0 is read */ }
-                    4 => self.adc.clear_irq(),
-                    5 => self.spi.clear_irq(),
-                    6 => { /* TWI: TWINT is cleared by firmware writing 1 to it */ }
-                    7 => { /* EEPROM EE_READY: level-triggered; firmware clears EERIE or starts a write */
-                    }
-                    8 => self.ac.clear_irq(),
-                    9 => self.extint.clear_intf(0),
-                    10 => self.extint.clear_intf(1),
-                    11 => self.extint.clear_pcif(0),
-                    12 => self.extint.clear_pcif(1),
-                    13 => self.extint.clear_pcif(2),
-                    14 => self.wdt.clear_irq(),
-                    15 => {}
+                match best_vec {
+                    1..=2 => self.extint.clear_intf((best_vec - 1) as u8),
+                    3..=5 => self.extint.clear_pcif((best_vec - 3) as usize),
+                    6 => self.wdt.clear_irq(),
+                    7..=9 => self.timer2.clear_irq(best_timer_irq.unwrap()),
+                    10..=13 => self.timer1.clear_irq(best_timer_irq.unwrap()),
+                    14..=16 => self.timer0.clear_irq(best_timer_irq.unwrap()),
+                    17 => self.spi.clear_irq(),
+                    21 => self.adc.clear_irq(),
+                    23 => self.ac.clear_irq(),
+                    18 | 22 | 24 | 25 => {}
                     _ => unreachable!(),
                 }
                 self.current_tick = Tick(self.current_tick.0 + cycles as u64);
@@ -4484,5 +4397,5 @@ mod tests {
 mod sleep_tests;
 
 mod sleep;
-pub(crate) use sleep::Power;
 pub use sleep::SleepMode;
+pub(crate) use sleep::{Clocks, Power};
