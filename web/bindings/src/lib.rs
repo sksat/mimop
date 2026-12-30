@@ -963,6 +963,37 @@ mod tests {
     }
 
     #[test]
+    fn uno_i2c_result_survives_a_browser_snapshot() {
+        let mut bridge = EmulatorBridge::new("arduino-uno").unwrap();
+        bridge
+            .set_components("i2c-regs@0x08,sda=A4,scl=A5")
+            .unwrap();
+        bridge.load_elf(b":02000000FFCF30\n:00000001FF\n").unwrap();
+        bridge
+            .i2c_transfer(r#"{"bus":0,"address":8,"write":[0,42],"hz":100000}"#)
+            .unwrap();
+        bridge.run_slice(5000.0);
+        let snapshot = bridge.save_state(true).unwrap();
+        let mut restored = EmulatorBridge::new("arduino-uno").unwrap();
+        restored.restore_state(&snapshot).unwrap();
+        assert_eq!(
+            restored.take_i2c_result(),
+            r#"{"bus":0,"acks":[true,true,true],"bytes":[]}"#
+        );
+        restored
+            .i2c_transfer(
+                r#"{"bus":0,"address":8,"write":[0],"restart":true,"read":1,"hz":100000}"#,
+            )
+            .unwrap();
+        assert_eq!(restored.take_i2c_result(), "null");
+        restored.run_slice(7000.0);
+        assert_eq!(
+            restored.take_i2c_result(),
+            r#"{"bus":0,"acks":[true,true,true],"bytes":[42]}"#
+        );
+    }
+
+    #[test]
     fn drain_uart_tx_string_arduino_uno_port1_is_empty() {
         let mut bridge = EmulatorBridge::new("arduino-uno").unwrap();
         assert_eq!(bridge.drain_uart_tx_string(0), "");
