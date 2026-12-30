@@ -29,7 +29,7 @@ incompatibly.
 
 ## Quick start
 
-You need Rust 1.90 or later.
+You need Rust 1.101 or later.
 
 ```sh
 git clone https://github.com/sksat/mimop

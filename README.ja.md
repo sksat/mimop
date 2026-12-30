@@ -22,7 +22,7 @@ CPU だけでなく、チップのペリフェラルと、ボード上の LED �
 
 ## Quick start
 
-Rust 1.90 以降が必要です。
+Rust 1.101 以降が必要です。
 
 ```sh
 git clone https://github.com/sksat/mimop
