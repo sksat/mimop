@@ -22,13 +22,9 @@ RTT works on every board except the Arduino UNO.
 
 ## Waveforms
 
-```sh
-mimop run fw.elf --vcd out.vcd --vcd-signals 'gpio25,uart0.*' --timeout 100ms
-```
-
-GTKWave and PulseView open the file. Pins are sampled between instructions, and
-UART lines are drawn from the bytes and the baud rate. PulseView may guess a very
-high sample rate; import with `-I vcd:downsample=N` then.
+The [README](../README.md#waveforms) shows an example. Pins are sampled between
+instructions, and UART lines are drawn from the bytes and the baud rate. PulseView may
+guess a very high sample rate; import with `-I vcd:downsample=N` then.
 
 ## GDB and LLDB
 
@@ -113,7 +109,7 @@ restore is another 100,000 cycles. Loading, input, VCD and debugger options do n
 |---|---|
 | An access to a peripheral that is not emulated | Try `--mmio lenient`. The registers of such peripherals then store what is written, starting at their reset value. They never change by themselves, so firmware that waits for a ready bit still hangs. |
 | A CPU fault | By default it goes to the firmware's fault handler, and only a lockup halts. `--fault-policy halt` stops at the fault itself (RP2040 and RP2350). |
-| `unsupported: ...` | The firmware uses a mode that mimop does not emulate. See [board support](boards.md). |
+| `unsupported: ...` | The firmware uses a mode that mimop does not emulate. See [MCU support](mcus.md). |
 
 `--verbose` also lists where the emulation was more tolerant than the chip.
 
@@ -133,12 +129,5 @@ mimop run fw.elf --board pico2 --boot rom-flash --bootrom ~/.cache/mimop/rp2350-
 `MIMOP_RP2040_BOOTROM` and `MIMOP_RP2350_BOOTROM` can replace `--bootrom`.
 Booting over USB is not possible.
 
-## Chip revisions and errata
-
-The defaults are RP2040 B2 and RP2350 A4. The ROM image has to match the
-revision.
-
-```sh
-mimop errata --board pico2
-mimop run fw.elf --board pico2 --stepping a2 --package qfn60 --erratum RP2350-E8=off
-```
+The image has to match the [chip revision](../README.md#chip-revisions-and-errata):
+`--stepping`, and for the RP2350 also `--package qfn60` or `qfn80`.

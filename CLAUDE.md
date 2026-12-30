@@ -58,7 +58,7 @@ Deterministic replay: all external inputs are recorded with virtual timestamps a
 
 ## User Documentation
 
-`README.md` is a short entrance: what mimop is, a quick start, one support matrix, speed, CLI usage. Do not grow it. `README.ja.md` is its Japanese version: change both together (`scripts/tests/test_readme.py` compares commands and tables). Put details where the reader looks for them: `docs/debugging.md`, `docs/testing.md`, `docs/connecting.md`, `docs/operating-systems.md`, `docs/boards.md`. Test evidence and design rationale go to DESIGN.md, not to user documents. When support for a peripheral changes, update the matrix in README.md and `docs/boards.md`.
+`README.md` tells a new reader what mimop is and how to use it: quick start, boards, the MCU feature matrix, running real-world applications (OS and framework matrix), speed, browser version, CLI usage, scenarios, waveforms, GDB and probe-rs, errata. Keep each section to what a first use needs. `README.ja.md` is its Japanese version: change both together (`scripts/tests/test_readme.py` compares commands and tables). Details go where the reader looks for them: `docs/debugging.md`, `docs/testing.md`, `docs/connecting.md`, `docs/running-applications.md`, `docs/boards.md` (pinouts, LEDs, buttons, ports of each board; pictures from `web/scripts/board-images.mjs`) and `docs/mcus.md` (limits of each MCU). Test evidence and design rationale go to DESIGN.md, not to user documents. When support for a peripheral changes, update the matrix in both READMEs and `docs/mcus.md`.
 
 ## CLI Tool (mimop)
 

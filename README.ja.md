@@ -52,6 +52,7 @@ Hello from mimop!
 | Seeed Studio XIAO RP2040 | `xiao-rp2040` | RP2040 |
 | Seeed Studio XIAO RP2350 | `xiao-rp2350` | RP2350 |
 | Seeed Studio XIAO CH32X035 | `xiao-ch32x035` | CH32X035 |
+| Seeed Studio XIAO nRF52840 | `xiao-nrf52840` | nRF52840 |
 | ST Nucleo-G071RB | `nucleo-g071rb` | STM32G071 |
 | Blue Pill | `blue-pill` | STM32F103 |
 | ST Nucleo-F411RE | `nucleo-f411re` | STM32F411 |
@@ -59,38 +60,66 @@ Hello from mimop!
 | ST Nucleo-L476RG | `nucleo-l476rg` | STM32L476 |
 | ST Nucleo-H743ZI2 | `nucleo-h743zi2` | STM32H743 |
 | ST Nucleo-H753ZI | `nucleo-h753zi` | STM32H753 |
+| Nordic nRF52840 DK | `nrf52840-dk` | nRF52840 |
 
 ## MCU ごとの対応機能
 
-| | ATmega328P | RP2040 | RP2350 | STM32 G071 | STM32 F103 | STM32 F411 / F446 | STM32 L476 | STM32 H743 / H753 | CH32X035 |
-|---|:-:|:-:|:-:|:-:|:-:|:-:|:-:|:-:|:-:|
-| CPU | AVR | 2× Cortex-M0+ | 2× Cortex-M33<br>2× Hazard3 🟡 | Cortex-M0+ | Cortex-M3 | Cortex-M4F | Cortex-M4F | Cortex-M7 | QingKe V4C |
-| Instruction set | 🟡 | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | 🟡 |
-| DSP instructions | · | · | ✅ | · | · | ✅ | ✅ | ✅ | · |
-| FPU | · | · | ✅ | · | · | ✅ | ✅ | ✅ | · |
-| MPU | · | ✅ | ✅ | ✅ | · | ✅ | ✅ | ✅ | · |
-| TrustZone | · | · | 🟡 | · | · | · | · | · | · |
-| GPIO | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
-| UART | ✅ | 🟡 | 🟡 | 🟡 | 🟡 | 🟡 | 🟡 | 🟡 | 🟡 |
-| SPI | ✅ | 🟡 | 🟡 | 🟡 | 🟡 | 🟡 | 🟡 | 🟡 | ❌ |
-| I2C | 🟡 | [🟡](docs/boards.md#i2c-on-rp-boards) | [🟡](docs/boards.md#i2c-on-rp-boards) | 🟡 | 🟡 | 🟡 | 🟡 | 🟡 | ❌ |
-| Timer / PWM | 🟡 | ✅ | ✅ | 🟡 | 🟡 | 🟡 | 🟡 | 🟡 | 🟡 |
-| ADC | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ❌ |
-| DMA | · | [🟡](docs/boards.md#rp2040) | [🟡](docs/boards.md#rp2350) | ✅ | ✅ | ✅ | ✅ | ✅ | 🟡 |
-| PIO | · | ✅ | ✅ | · | · | · | · | · | · |
-| Ethernet | · | · | · | · | · | · | · | ✅ | · |
-| Flash controller | ✅ | 🟡 | 🟡 | ❌ | ❌ | ❌ | ❌ | ✅ | ❌ |
-| Watchdog | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ❌ |
-| Deep sleep | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ | 🟡 | 🟡 | ❌ |
-| USB device | · | 🟡 | 🟡 | · | 🟡 | 🟡 | 🟡 | 🟡 | ❌ |
-| USB host | · | ❌ | ❌ | · | · | ❌ | ❌ | ❌ | ❌ |
+| | ATmega328P | RP2040 | RP2350 | STM32 G071 | STM32 F103 | STM32 F411 / F446 | STM32 L476 | STM32 H743 / H753 | CH32X035 | nRF52840 |
+|---|:-:|:-:|:-:|:-:|:-:|:-:|:-:|:-:|:-:|:-:|
+| CPU | AVR | 2× Cortex-M0+ | 2× Cortex-M33<br>2× Hazard3 🟡 | Cortex-M0+ | Cortex-M3 | Cortex-M4F | Cortex-M4F | Cortex-M7 | QingKe V4C | Cortex-M4F |
+| Instruction set | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | 🟡 | ✅ |
+| DSP instructions | · | · | ✅ | · | · | ✅ | ✅ | ✅ | · | ✅ |
+| FPU | · | · | ✅ | · | · | ✅ | ✅ | ✅ | · | ✅ |
+| Cycle counter (DWT) | · | · | ❌ | · | ✅ | ✅ | ✅ | ✅ | · | ✅ |
+| MPU | · | ✅ | ✅ | ✅ | · | ✅ | ✅ | ✅ | · | ✅ |
+| TrustZone | · | · | 🟡 | · | · | · | · | · | · | · |
+| GPIO | ✅ | [🟡](docs/mcus.md#gpio-on-the-rp2040-and-rp2350) | [🟡](docs/mcus.md#gpio-on-the-rp2040-and-rp2350) | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
+| UART | ✅ | 🟡 | 🟡 | 🟡 | 🟡 | 🟡 | 🟡 | 🟡 | 🟡 | ❌ |
+| SPI | ✅ | 🟡 | 🟡 | 🟡 | 🟡 | 🟡 | 🟡 | 🟡 | ❌ | ❌ |
+| I2C | 🟡 | [🟡](docs/mcus.md#i2c-on-the-rp2040-and-rp2350) | [🟡](docs/mcus.md#i2c-on-the-rp2040-and-rp2350) | 🟡 | 🟡 | 🟡 | 🟡 | 🟡 | ❌ | ❌ |
+| Timer / PWM | 🟡 | ✅ | ✅ | 🟡 | 🟡 | 🟡 | 🟡 | 🟡 | 🟡 | 🟡 |
+| ADC | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ❌ | ❌ |
+| DMA | · | [🟡](docs/mcus.md#rp2040) | [🟡](docs/mcus.md#rp2350) | ✅ | ✅ | ✅ | ✅ | ✅ | 🟡 | ❌ |
+| PIO | · | ✅ | ✅ | · | · | · | · | · | · | · |
+| Ethernet | · | · | · | · | · | · | · | ✅ | · | · |
+| Flash controller | ✅ | 🟡 | 🟡 | ❌ | ❌ | ❌ | ❌ | ✅ | ❌ | ❌ |
+| Watchdog | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ❌ | ❌ |
+| Deep sleep | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ | 🟡 | 🟡 | ❌ | ❌ |
+| USB device | · | 🟡 | 🟡 | · | 🟡 | 🟡 | 🟡 | 🟡 | ❌ | ❌ |
+| USB host | · | ❌ | ❌ | · | · | ❌ | ❌ | ❌ | ❌ | · |
 
 ✅ 対応、🟡 一部対応、❌ 未対応、· 非搭載
 
 Deep sleep は、クロックや電源を止める省電力モードです (STM32 の Stop や Standby など)。
 
-詳細と制限は [Board support](docs/boards.md) を参照してください。
-Embassy、FreeRTOS、Zephyr、Tock、F Prime、Hubris に対応するボードは [Operating systems](docs/operating-systems.md) に記載しています。
+MCU ごとの制限は [MCU support](docs/mcus.md)、ピン配置と LED、ボタン、シリアルポートは [Boards](docs/boards.md) を参照してください。
+
+## 実用的なアプリケーションの実行
+
+動作確認済み OS・フレームワーク：
+
+| `--board` | Embassy | FreeRTOS | Zephyr 4.5 | Tock 2.3 | F Prime (Zephyr) | Hubris |
+|---|:-:|:-:|:-:|:-:|:-:|:-:|
+| `pico` | ✅ | ✅ | ✅ | ✅ | ✅ | ❔ |
+| `xiao-rp2040` | ❔ | ❔ | ✅ | ❔ | ❔ | ❔ |
+| `pico2` | ✅ | ✅ | ✅ | ✅ | ✅ | ❔ |
+| `xiao-rp2350` | ❔ | ❔ | ✅ | ❔ | ❔ | ❔ |
+| `blue-pill` | ✅ | ✅ | ✅ | ❔ | ❔ | ❔ |
+| `nucleo-g071rb` | ✅ | ✅ | ✅ | ❔ | ❔ | ❔ |
+| `nucleo-f411re` | ✅ | ✅ | ✅ | ❔ | ❔ | ❔ |
+| `nucleo-f446re` | ✅ | ✅ | ✅ | ✅ | ❔ | ❔ |
+| `nucleo-l476rg` | ✅ | ✅ | ✅ | ❔ | ❔ | ❔ |
+| `nucleo-h743zi2` | ✅ | ✅ | ✅ | ❔ | ✅ | ✅ |
+| `nucleo-h753zi` | ✅ | ❔ | ✅ | ❔ | ❔ | ✅ |
+| `xiao-ch32x035` | ✅ | ❔ | ❔ | ❔ | ❔ | ❔ |
+| `nrf52840-dk` | ✅ | ❔ | ❔ | ❔ | ❔ | ❔ |
+| `xiao-nrf52840` | ✅ | ❔ | ❔ | ❔ | ❔ | ❔ |
+
+✅ 動作確認済み、❔ 未確認
+
+Pico の Tock は、コンソールを USB から UART0 に変更して確認しています。
+
+Zephyr、F Prime、Hubris のアプリケーションをビルドして実行する手順は [Running real-world applications](docs/running-applications.md) を参照してください。
 
 ## 実行速度
 
@@ -116,7 +145,7 @@ Embassy、FreeRTOS、Zephyr、Tock、F Prime、Hubris に対応するボード�
 ## ブラウザ版
 
 ブラウザ版は、WebAssembly にコンパイルした同じエミュレータを、ボードの図の上で操作できる Web アプリです。
-上の表のすべてのボードに対応しています。
+nRF52840 の 2 つを除く、上の表のボードに対応しています。
 処理はすべてページ内で行い、開いたファームウェアを外部に送信しません。
 
 - **ファームウェア**：手元の ELF を開くか、サンプルを選びます。サンプルには Embassy、FreeRTOS、文字を入力して操作できる Zephyr のシェルなどがあります。
@@ -146,14 +175,8 @@ pnpm dev
 # Pico (125 MHz) の仮想時間で 1 秒分の UART 出力を表示する
 mimop run fw.elf --board pico --timeout 1s
 
-# XIAO の点滅・UART サンプルを確認する
-mimop check xiao-ch32x035-blink-uart.elf --board xiao-ch32x035 --timeout 3ms --expect-uart-contains XIAO
-
 # ピンと UART 0 を波形に記録する
 mimop run fw.elf --vcd out.vcd --vcd-signals 'gpio25,uart0.*' --timeout 100ms
-
-# GDB の接続を待つ
-mimop run fw.elf --gdb 1234
 
 # UART をシリアル端末に接続する
 mimop run fw.elf --uart 0=pty:/tmp/board
@@ -163,17 +186,13 @@ mimop run fw.elf --uart 0=pty:/tmp/board
 既定値は 100,000 クロックで、Pico では 1 ミリ秒未満にあたるため、通常は指定が必要です。
 対応するファイル形式は ELF、UF2、Intel HEX、バイナリです (STM32 のボードは ELF のみ)。
 
-`probe-rs run` で Nucleo-H743ZI2 のフラッシュに書き込み、defmt のログを表示する例です。
-
-![probe-rs がエミュレータ上のボードを消去して書き込み、ファームウェアの defmt のログを表示する](assets/demo/probe-rs.gif)
-
-シリアル端末から Zephyr のシェルを操作する例です。
+シリアル端末から Zephyr のシェルを操作：
 
 ![picocom でエミュレータの UART に接続し、Zephyr のシェルでコマンドを実行する](assets/demo/zephyr-shell.gif)
 
 ## シナリオ
 
-シナリオは、ファームウェアの動作を待って入力を与え、結果を検査する TypeScript の関数です。
+シナリオには、入力を与える条件と、期待する結果を TypeScript で記述します。
 次の例は、UART に `ready` が出力されてからボタン (GPIO2) を押し、100 ms 以内に LED (GPIO25) が点灯して `pressed` が出力されることを検査します。
 
 ```ts
@@ -199,15 +218,66 @@ GPIO、UART、ADC に加えて、Ethernet フレームの送受信や fault inje
 書き方は [Test firmware](docs/testing.md#scenarios)、例は [examples/scenarios](examples/scenarios) を参照してください。
 [ブラウザ版](#ブラウザ版) でも同じファイルを編集、実行できます。
 
+## 波形
+
+`--vcd` を指定すると、ピンや UART の信号を GTKWave や PulseView で開ける形式で記録します。
+上のシナリオの波形：
+
+```sh
+mimop run fw.elf --scenario press.ts --vcd out.vcd --vcd-signals 'gpio2,gpio25,uart0.*'
+gtkwave out.vcd
+```
+
+![GTKWave の画面。UART の 1 行目のあとに gpio2 と gpio25 が立ち上がり、2 行目が続く](assets/demo/waveform.png)
+
+`uart0_tx` の `ready` が約 0.5 ms で終わるとボタン (`gpio2`) が押され、LED (`gpio25`) が点灯し、`pressed` が続きます。
+
+## GDB と probe-rs
+
+RP2040 と STM32 のボードには GDB を接続できます。
+
+```sh
+mimop run fw.elf --gdb 1234
+
+# 別の端末で実行
+gdb-multiarch fw.elf -ex 'target remote :1234'
+```
+
+RP2040 のボードと Nucleo-H743ZI2、H753ZI では、probe-rs が Black Magic Probe として接続できます。
+`probe-rs run` でフラッシュに書き込み、defmt のログを表示：
+
+```sh
+mimop run fw.elf --board nucleo-h743zi2 --bmp 2345
+
+# 別の端末で実行
+probe-rs run --probe 1d50:6018:127.0.0.1:2345 --protocol swd --chip STM32H743ZITx fw.elf
+```
+
+![probe-rs がエミュレータ上のボードを消去して書き込み、ファームウェアの defmt のログを表示する](assets/demo/probe-rs.gif)
+
+RP2040 での指定方法、watchpoint、humility、カバレッジ、プロファイルは [Inspect and debug](docs/debugging.md) を参照してください。
+
+## チップのリビジョンとエラッタ
+
+RP2040 と RP2350 のエラッタの一部を再現します。どれを再現するかは `mimop errata` で確認できます。
+既定のリビジョンは RP2040 が B2、RP2350 が A4 です。
+`--stepping` でリビジョンを変更し、`--erratum` でエラッタを個別に切り替えます。
+
+```sh
+mimop errata --board pico2
+mimop run fw.elf --board pico2 --stepping a2 --erratum RP2350-E2=off
+```
+
 ## ドキュメント
 
 | | |
 |---|---|
-| [Inspect and debug](docs/debugging.md) | トレース、波形、GDB、probe-rs、カバレッジ、プロファイル、状態の保存 |
+| [Inspect and debug](docs/debugging.md) | トレース、GDB、probe-rs、カバレッジ、プロファイル、状態の保存、boot ROM |
 | [Test firmware](docs/testing.md) | assertion、`cargo test`、時刻を指定した入力、fault injection、TypeScript のシナリオ |
-| [Connect to the outside](docs/connecting.md) | UART、SPI / I2C デバイス、Ethernet |
-| [Operating systems](docs/operating-systems.md) | Embassy、FreeRTOS、Zephyr、Tock、F Prime、Hubris |
-| [Board support](docs/boards.md) | ボードごとの対応範囲と制限 |
+| [Connect to the outside](docs/connecting.md) | UART、SPI / I2C デバイス、I2C ターゲット、USB シリアル、Ethernet |
+| [Running real-world applications](docs/running-applications.md) | Zephyr、F Prime と地上局ソフトウェア、Hubris とデバッガ |
+| [Boards](docs/boards.md) | ピン配置、LED、ボタン、シリアルポート |
+| [MCU support](docs/mcus.md) | MCU とペリフェラルごとの制限 |
 | [Contributing](CONTRIBUTING.md) | 開発方針、開発環境、CI と同じ検査の実行方法、pull request の出し方 |
 | [DESIGN.md](DESIGN.md) | アーキテクチャと仕様 |
 

@@ -48,6 +48,49 @@ mimop run fw.elf --board nucleo-f411re \
 A device answers only while the firmware has switched those pins to the matching
 peripheral. The run ends with a warning for each pin that never was.
 
+## I2C targets on the RP boards
+
+On the Pico, Pico 2 and the two XIAO RP boards, an external master can talk to
+firmware that acts as an I2C target. This [input file](testing.md#timed-input) writes
+register number 3 to address 0x17 on I2C0, then reads two bytes at 100 kHz:
+
+```toml
+version = 1
+[[event]]
+tick = 2000000
+i2c = { bus = 0, address = 0x17, write = [3], read = 2, restart = true, hz = 100000 }
+```
+
+Schedule the request after the firmware has enabled the target. Without `restart`, the
+read begins with a STOP and a new START. The `i2c` method of scenarios takes the same
+fields. In Rust, submit an `I2cTransfer` with `BoardInput::i2c_transfer`; after the
+final STOP, `BoardInput::take_i2c_result` returns the bus number, an ACK flag for each
+address and written byte, and the bytes read. The target can hold SCL low while the
+firmware prepares data.
+
+To connect the two I2C controllers of one chip in Rust, pass the pins of SDA0, SCL0,
+SDA1 and SCL1 to `board.soc_mut().periph.i2c_bus.wire([4, 5, 6, 7])?`. The firmware has
+to select I2C on all four. `i2c_bus.port(0).attach(model)` attaches a device model to
+I2C0.
+
+## USB serial port
+
+Rust tests can talk to firmware that acts as a USB serial port (CDC ACM).
+`BoardInput::usb()` is a full-speed host for the first such port:
+
+1. Plug in the cable with `set_cable(true)`. It starts unplugged.
+2. Run the board until `status()` returns `Ready`.
+3. Exchange bytes with `send` and `receive`.
+
+It works on the Pico, Pico 2, the two XIAO RP boards, the Blue Pill and the two
+Nucleo-144 boards. The Nucleo-F411RE, F446RE and L476RG have no USB connector for the
+MCU: call `board.wire_usb_pa11_pa12()` first to wire one to the Morpho headers. Until
+then `board.usb()` returns `None`.
+
+Hazard3 firmware on the RP2350 has to poll the USB registers, because its interrupts are
+not emulated. The command line and the browser version cannot use USB yet. Firmware
+that acts as a USB host is not supported.
+
 ## Ethernet
 
 The two Nucleo-H7 boards have an Ethernet port. The cable is unplugged unless you

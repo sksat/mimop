@@ -14,8 +14,8 @@ def commands(text):
 
 
 def table_values(text):
-    """Cells of the board, feature and speed tables, without header rows and translated labels."""
-    sections = "\n".join(text.split("\n## ")[2:5])
+    """Cells of the board, feature, OS and speed tables, without header rows and translated labels."""
+    sections = "\n".join(text.split("\n## ")[2:6])
     body = re.sub(r"^\|.*\|\n\|[-:| ]+\|$", "", sections, flags=re.M)
     return [
         [cell.strip() for cell in row.split("|")][1:]

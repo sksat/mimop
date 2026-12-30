@@ -1,24 +1,10 @@
-# Operating systems
+# Running real-world applications
 
-These run unmodified, and tests check them. Embassy is a Rust async framework, and
-F Prime a flight software framework; the others are kernels.
-
-| | Embassy | FreeRTOS | Zephyr 4.5 | Tock 2.3 | F Prime on Zephyr | Hubris |
-|---|:-:|:-:|:-:|:-:|:-:|:-:|
-| `pico` | ✅ | ✅ | ✅ | ✅ ¹ | ✅ | |
-| `xiao-rp2040` | | | ✅ | | | |
-| `pico2` | | ✅ | ✅ | ✅ | ✅ | |
-| `xiao-rp2350` | | | ✅ | | | |
-| `blue-pill` | ✅ | ✅ | ✅ | | | |
-| `nucleo-f411re` | ✅ | ✅ | ✅ | | | |
-| `nucleo-f446re` | ✅ | ✅ | ✅ | ✅ | | |
-| `nucleo-l476rg` | ✅ | ✅ | ✅ | | | |
-| `nucleo-g071rb` | ✅ | ✅ | ✅ | | | |
-| `nucleo-h743zi2` | ✅ | ✅ | ✅ | | ✅ | ✅ |
-| `nucleo-h753zi` | ✅ | | ✅ | | | ✅ |
-
-An empty cell has not been tried. ¹ Tock's console on the Pico uses USB, which
-mimop does not emulate, so the kernel is patched to use UART0.
+How to build and run applications for Zephyr, F Prime and Hubris. Embassy, FreeRTOS and
+Tock applications run like any other ELF. The
+[table in the README](../README.md#running-real-world-applications) lists what has been
+tested on which board. Tock's console on the Pico uses USB; the test
+moves it to UART0.
 
 FreeRTOS on the RP2040 also runs on both cores. How the tests are built, and
 their results in detail, is in [cli/tests/README.md](../cli/tests/README.md).

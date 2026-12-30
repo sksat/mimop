@@ -59,6 +59,7 @@ mimop also runs in a browser; see [Browser version](#browser-version).
 | Seeed Studio XIAO RP2040 | `xiao-rp2040` | RP2040 |
 | Seeed Studio XIAO RP2350 | `xiao-rp2350` | RP2350 |
 | Seeed Studio XIAO CH32X035 | `xiao-ch32x035` | CH32X035 |
+| Seeed Studio XIAO nRF52840 | `xiao-nrf52840` | nRF52840 |
 | ST Nucleo-G071RB | `nucleo-g071rb` | STM32G071 |
 | Blue Pill | `blue-pill` | STM32F103 |
 | ST Nucleo-F411RE | `nucleo-f411re` | STM32F411 |
@@ -66,41 +67,69 @@ mimop also runs in a browser; see [Browser version](#browser-version).
 | ST Nucleo-L476RG | `nucleo-l476rg` | STM32L476 |
 | ST Nucleo-H743ZI2 | `nucleo-h743zi2` | STM32H743 |
 | ST Nucleo-H753ZI | `nucleo-h753zi` | STM32H753 |
+| Nordic nRF52840 DK | `nrf52840-dk` | nRF52840 |
 
 ## MCU features
 
-| | ATmega328P | RP2040 | RP2350 | STM32 G071 | STM32 F103 | STM32 F411 / F446 | STM32 L476 | STM32 H743 / H753 | CH32X035 |
-|---|:-:|:-:|:-:|:-:|:-:|:-:|:-:|:-:|:-:|
-| CPU | AVR | 2× Cortex-M0+ | 2× Cortex-M33<br>2× Hazard3 🟡 | Cortex-M0+ | Cortex-M3 | Cortex-M4F | Cortex-M4F | Cortex-M7 | QingKe V4C |
-| Instruction set | 🟡 | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | 🟡 |
-| DSP instructions | · | · | ✅ | · | · | ✅ | ✅ | ✅ | · |
-| FPU | · | · | ✅ | · | · | ✅ | ✅ | ✅ | · |
-| MPU | · | ✅ | ✅ | ✅ | · | ✅ | ✅ | ✅ | · |
-| TrustZone | · | · | 🟡 | · | · | · | · | · | · |
-| GPIO | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
-| UART | ✅ | 🟡 | 🟡 | 🟡 | 🟡 | 🟡 | 🟡 | 🟡 | 🟡 |
-| SPI | ✅ | 🟡 | 🟡 | 🟡 | 🟡 | 🟡 | 🟡 | 🟡 | ❌ |
-| I2C | 🟡 | [🟡](docs/boards.md#i2c-on-rp-boards) | [🟡](docs/boards.md#i2c-on-rp-boards) | 🟡 | 🟡 | 🟡 | 🟡 | 🟡 | ❌ |
-| Timer / PWM | 🟡 | ✅ | ✅ | 🟡 | 🟡 | 🟡 | 🟡 | 🟡 | 🟡 |
-| ADC | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ❌ |
-| DMA | · | [🟡](docs/boards.md#rp2040) | [🟡](docs/boards.md#rp2350) | ✅ | ✅ | ✅ | ✅ | ✅ | 🟡 |
-| PIO | · | ✅ | ✅ | · | · | · | · | · | · |
-| Ethernet | · | · | · | · | · | · | · | ✅ | · |
-| Flash controller | ✅ | 🟡 | 🟡 | ❌ | ❌ | ❌ | ❌ | ✅ | ❌ |
-| Watchdog | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ❌ |
-| Deep sleep | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ | 🟡 | 🟡 | ❌ |
-| USB device | · | 🟡 | 🟡 | · | 🟡 | 🟡 | 🟡 | 🟡 | ❌ |
-| USB host | · | ❌ | ❌ | · | · | ❌ | ❌ | ❌ | ❌ |
+| | ATmega328P | RP2040 | RP2350 | STM32 G071 | STM32 F103 | STM32 F411 / F446 | STM32 L476 | STM32 H743 / H753 | CH32X035 | nRF52840 |
+|---|:-:|:-:|:-:|:-:|:-:|:-:|:-:|:-:|:-:|:-:|
+| CPU | AVR | 2× Cortex-M0+ | 2× Cortex-M33<br>2× Hazard3 🟡 | Cortex-M0+ | Cortex-M3 | Cortex-M4F | Cortex-M4F | Cortex-M7 | QingKe V4C | Cortex-M4F |
+| Instruction set | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | 🟡 | ✅ |
+| DSP instructions | · | · | ✅ | · | · | ✅ | ✅ | ✅ | · | ✅ |
+| FPU | · | · | ✅ | · | · | ✅ | ✅ | ✅ | · | ✅ |
+| Cycle counter (DWT) | · | · | ❌ | · | ✅ | ✅ | ✅ | ✅ | · | ✅ |
+| MPU | · | ✅ | ✅ | ✅ | · | ✅ | ✅ | ✅ | · | ✅ |
+| TrustZone | · | · | 🟡 | · | · | · | · | · | · | · |
+| GPIO | ✅ | [🟡](docs/mcus.md#gpio-on-the-rp2040-and-rp2350) | [🟡](docs/mcus.md#gpio-on-the-rp2040-and-rp2350) | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
+| UART | ✅ | 🟡 | 🟡 | 🟡 | 🟡 | 🟡 | 🟡 | 🟡 | 🟡 | ❌ |
+| SPI | ✅ | 🟡 | 🟡 | 🟡 | 🟡 | 🟡 | 🟡 | 🟡 | ❌ | ❌ |
+| I2C | 🟡 | [🟡](docs/mcus.md#i2c-on-the-rp2040-and-rp2350) | [🟡](docs/mcus.md#i2c-on-the-rp2040-and-rp2350) | 🟡 | 🟡 | 🟡 | 🟡 | 🟡 | ❌ | ❌ |
+| Timer / PWM | 🟡 | ✅ | ✅ | 🟡 | 🟡 | 🟡 | 🟡 | 🟡 | 🟡 | 🟡 |
+| ADC | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ❌ | ❌ |
+| DMA | · | [🟡](docs/mcus.md#rp2040) | [🟡](docs/mcus.md#rp2350) | ✅ | ✅ | ✅ | ✅ | ✅ | 🟡 | ❌ |
+| PIO | · | ✅ | ✅ | · | · | · | · | · | · | · |
+| Ethernet | · | · | · | · | · | · | · | ✅ | · | · |
+| Flash controller | ✅ | 🟡 | 🟡 | ❌ | ❌ | ❌ | ❌ | ✅ | ❌ | ❌ |
+| Watchdog | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ❌ | ❌ |
+| Deep sleep | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ | 🟡 | 🟡 | ❌ | ❌ |
+| USB device | · | 🟡 | 🟡 | · | 🟡 | 🟡 | 🟡 | 🟡 | ❌ | ❌ |
+| USB host | · | ❌ | ❌ | · | · | ❌ | ❌ | ❌ | ❌ | · |
 
 ✅ emulated, 🟡 partly emulated, ❌ not emulated yet, · not on this MCU
 
 Deep sleep means the modes that stop clocks or power, such as Stop and Standby on
 the STM32.
 
-[Board support](https://github.com/sksat/mimop/blob/main/docs/boards.md) lists
-the details and the limits. Embassy, FreeRTOS, Zephyr, Tock, F Prime and Hubris run
-on many of these boards; see
-[operating systems](https://github.com/sksat/mimop/blob/main/docs/operating-systems.md).
+[MCU support](https://github.com/sksat/mimop/blob/main/docs/mcus.md) lists what exactly is missing in each MCU, and
+[Boards](https://github.com/sksat/mimop/blob/main/docs/boards.md) shows the pins, LEDs and serial ports.
+
+## Running real-world applications
+
+Operating systems and frameworks tested on each board:
+
+| `--board` | Embassy | FreeRTOS | Zephyr 4.5 | Tock 2.3 | F Prime (Zephyr) | Hubris |
+|---|:-:|:-:|:-:|:-:|:-:|:-:|
+| `pico` | ✅ | ✅ | ✅ | ✅ | ✅ | ❔ |
+| `xiao-rp2040` | ❔ | ❔ | ✅ | ❔ | ❔ | ❔ |
+| `pico2` | ✅ | ✅ | ✅ | ✅ | ✅ | ❔ |
+| `xiao-rp2350` | ❔ | ❔ | ✅ | ❔ | ❔ | ❔ |
+| `blue-pill` | ✅ | ✅ | ✅ | ❔ | ❔ | ❔ |
+| `nucleo-g071rb` | ✅ | ✅ | ✅ | ❔ | ❔ | ❔ |
+| `nucleo-f411re` | ✅ | ✅ | ✅ | ❔ | ❔ | ❔ |
+| `nucleo-f446re` | ✅ | ✅ | ✅ | ✅ | ❔ | ❔ |
+| `nucleo-l476rg` | ✅ | ✅ | ✅ | ❔ | ❔ | ❔ |
+| `nucleo-h743zi2` | ✅ | ✅ | ✅ | ❔ | ✅ | ✅ |
+| `nucleo-h753zi` | ✅ | ❔ | ✅ | ❔ | ❔ | ✅ |
+| `xiao-ch32x035` | ✅ | ❔ | ❔ | ❔ | ❔ | ❔ |
+| `nrf52840-dk` | ✅ | ❔ | ❔ | ❔ | ❔ | ❔ |
+| `xiao-nrf52840` | ✅ | ❔ | ❔ | ❔ | ❔ | ❔ |
+
+✅ tested, ❔ not tried yet
+
+On the Pico, Tock was tested with its console moved from USB to UART0.
+
+[Running real-world applications](https://github.com/sksat/mimop/blob/main/docs/running-applications.md) explains how to
+build and run applications for Zephyr, F Prime and Hubris.
 
 ## Speed
 
@@ -128,8 +157,8 @@ Ryzen 7 7840U laptop, with Chromium 145 as the browser.
 ## Browser version
 
 The browser version runs the same emulator, compiled to WebAssembly, on a drawing
-of the board. It emulates every board in the table above and runs entirely in the
-page: the firmware you open is not uploaded anywhere.
+of the board. It covers the boards above except the two with an nRF52840, and runs
+entirely in the page: the firmware you open is not uploaded anywhere.
 
 - **Firmware.** Open your own ELF, or pick a sample. The samples include Embassy,
   FreeRTOS and a Zephyr shell that you can type into.
@@ -166,14 +195,8 @@ need the cross toolchains; see
 # Print UART output for one virtual second on a Pico (125 MHz)
 mimop run fw.elf --board pico --timeout 1s
 
-# Check the XIAO blink and UART sample
-mimop check xiao-ch32x035-blink-uart.elf --board xiao-ch32x035 --timeout 3ms --expect-uart-contains XIAO
-
 # Record a pin and UART 0 as a waveform
 mimop run fw.elf --vcd out.vcd --vcd-signals 'gpio25,uart0.*' --timeout 100ms
-
-# Wait for GDB
-mimop run fw.elf --gdb 1234
 
 # Talk to the firmware from a serial terminal
 mimop run fw.elf --uart 0=pty:/tmp/board
@@ -183,18 +206,14 @@ mimop run fw.elf --uart 0=pty:/tmp/board
 The default of 100,000 cycles is under 1 ms on a Pico. Firmware can be ELF,
 UF2, Intel HEX or a raw binary (the STM32 boards take ELF only).
 
-`probe-rs run` flashes an emulated Nucleo-H743ZI2 and prints its defmt log:
-
-![probe-rs erases and programs the emulated board, then prints the defmt log of the firmware](assets/demo/probe-rs.gif)
-
 The Zephyr shell in a serial terminal:
 
 ![picocom connects to the emulated UART, and the Zephyr shell answers commands](assets/demo/zephyr-shell.gif)
 
 ## Scenarios
 
-A scenario is a TypeScript function that waits for what the firmware does, gives it
-input, and checks the result. This one waits for `ready` on the UART, presses a
+A scenario describes in TypeScript when the firmware gets an input and what it should
+do in response. This one waits for `ready` on the UART, presses a
 button (GPIO2), and expects the LED (GPIO25) and the line `pressed` within 100 ms:
 
 ```ts
@@ -223,15 +242,68 @@ explains how to write them, and
 [examples/scenarios](https://github.com/sksat/mimop/blob/main/examples/scenarios)
 has more. The [browser version](#browser-version) edits and runs the same files.
 
+## Waveforms
+
+`--vcd` records pins, UART lines and other signals for GTKWave or PulseView. This is the
+scenario above:
+
+```sh
+mimop run fw.elf --scenario press.ts --vcd out.vcd --vcd-signals 'gpio2,gpio25,uart0.*'
+gtkwave out.vcd
+```
+
+![GTKWave shows gpio2 and gpio25 rising after the first UART line, and a second line after that](assets/demo/waveform.png)
+
+`ready` ends at about 0.5 ms on `uart0_tx`. The button on `gpio2` and the LED on `gpio25`
+then rise, and `pressed` follows.
+
+## GDB and probe-rs
+
+GDB connects to the RP2040 and STM32 boards:
+
+```sh
+mimop run fw.elf --gdb 1234
+
+# in another terminal
+gdb-multiarch fw.elf -ex 'target remote :1234'
+```
+
+probe-rs sees the emulator as a Black Magic Probe. This works on the RP2040 boards and the
+two Nucleo-H7 boards. `probe-rs run` flashes the firmware and prints its defmt log:
+
+```sh
+mimop run fw.elf --board nucleo-h743zi2 --bmp 2345
+
+# in another terminal
+probe-rs run --probe 1d50:6018:127.0.0.1:2345 --protocol swd --chip STM32H743ZITx fw.elf
+```
+
+![probe-rs erases and programs the emulated board, then prints the defmt log of the firmware](assets/demo/probe-rs.gif)
+
+[Inspect and debug](https://github.com/sksat/mimop/blob/main/docs/debugging.md) covers the RP2040 options, watchpoints, humility,
+coverage and profiles.
+
+## Chip revisions and errata
+
+mimop reproduces a number of errata of the RP2040 and RP2350; `mimop errata` lists which.
+The defaults are RP2040 B2 and RP2350 A4. Choose another revision with `--stepping`, and
+switch single errata on or off with `--erratum`:
+
+```sh
+mimop errata --board pico2
+mimop run fw.elf --board pico2 --stepping a2 --erratum RP2350-E2=off
+```
+
 ## Documentation
 
 | | |
 |---|---|
-| [Inspect and debug](https://github.com/sksat/mimop/blob/main/docs/debugging.md) | Traces, waveforms, GDB, probe-rs, coverage, profiles, saved states |
+| [Inspect and debug](https://github.com/sksat/mimop/blob/main/docs/debugging.md) | Traces, GDB, probe-rs, coverage, profiles, saved states, boot ROMs |
 | [Test firmware](https://github.com/sksat/mimop/blob/main/docs/testing.md) | Assertions, `cargo test`, timed input, faults, TypeScript scenarios |
-| [Connect to the outside](https://github.com/sksat/mimop/blob/main/docs/connecting.md) | UART, SPI and I2C devices, Ethernet |
-| [Operating systems](https://github.com/sksat/mimop/blob/main/docs/operating-systems.md) | Embassy, FreeRTOS, Zephyr, Tock, F Prime, Hubris |
-| [Board support](https://github.com/sksat/mimop/blob/main/docs/boards.md) | What is emulated on each board, and what is not |
+| [Connect to the outside](https://github.com/sksat/mimop/blob/main/docs/connecting.md) | UART, SPI and I2C devices, I2C targets, USB serial, Ethernet |
+| [Running real-world applications](https://github.com/sksat/mimop/blob/main/docs/running-applications.md) | Zephyr, F Prime with its ground system, Hubris with its debugger |
+| [Boards](https://github.com/sksat/mimop/blob/main/docs/boards.md) | Pinouts, LEDs, buttons, serial ports |
+| [MCU support](https://github.com/sksat/mimop/blob/main/docs/mcus.md) | Limits of each MCU and peripheral |
 | [Contributing](https://github.com/sksat/mimop/blob/main/CONTRIBUTING.md) | Development principles, setup, the checks CI runs, pull requests |
 | [DESIGN.md](https://github.com/sksat/mimop/blob/main/DESIGN.md) | Architecture and specifications, in Japanese |
 
