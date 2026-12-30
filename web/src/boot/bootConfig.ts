@@ -50,7 +50,7 @@ export function parseStateRequirements(json: string): StateRequirements {
   return v as unknown as StateRequirements;
 }
 export function replayFlags(live?: LiveBoot | null): string {
-  return `${live?.mmio === "lenient" ? " --mmio lenient" : ""}${live?.mode === "rom-flash" ? ` --boot rom-flash --bootrom <bootrom.bin> --stepping ${live.stepping}` : ""}${deviceFlags(live?.devices ?? [])}`;
+  return `${live?.mmio === "lenient" ? " --mmio lenient" : ""}${live?.mode === "rom-flash" ? ` --boot rom-flash --bootrom <bootrom.bin> --revision ${live.stepping}` : ""}${deviceFlags(live?.devices ?? [])}`;
 }
 
 export interface BootLinkSettings { devices?: string[]; mmio?: MmioPolicy; boot?: "rom"; rom?: string }

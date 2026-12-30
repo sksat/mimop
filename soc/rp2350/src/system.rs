@@ -3156,7 +3156,7 @@ impl Rp2350System {
                     _ => "unknown",
                 };
                 return Err(format!(
-                    "boot ROM version {} ({}) differs from selected RP2350 stepping {} (ROM version {}); use --stepping",
+                    "boot ROM version {} ({}) differs from selected RP2350 revision {} (ROM version {}); use --revision",
                     rom.version(),
                     name(rom.version()),
                     name(selected),

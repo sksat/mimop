@@ -643,7 +643,7 @@ mod identity_tests {
         let err = sys
             .set_boot_mode(BootMode::RomFlash(BootRom::new(bad).unwrap()))
             .unwrap_err();
-        assert!(err.contains("A2") && err.contains("A4") && err.contains("--stepping"));
+        assert!(err.contains("A2") && err.contains("A4") && err.contains("--revision"));
         sys.set_boot_mode(BootMode::RomFlash(BootRom::new(image()).unwrap()))
             .unwrap();
         assert!(

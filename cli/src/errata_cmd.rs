@@ -8,14 +8,14 @@ use crate::run::Board;
 
 #[derive(Args, Clone, Default)]
 pub struct VariantArgs {
-    /// Silicon stepping: B0, B1, B2 (RP2040) or A2, A3, A4 (RP2350)
-    #[arg(long, alias = "chip-rev")]
-    pub stepping: Option<Stepping>,
+    /// Chip revision: B0, B1, B2 (RP2040) or A2, A3, A4 (RP2350)
+    #[arg(long)]
+    pub revision: Option<Stepping>,
     /// Chip package: qfn56, qfn60, or qfn80
     #[arg(long)]
     pub package: Option<Package>,
-    /// Override an erratum, e.g. RP2350-E2=off (repeatable)
-    #[arg(long = "erratum")]
+    /// Turn errata on or off, e.g. RP2350-E2=off,RP2350-E5=on (repeatable)
+    #[arg(long = "errata", value_name = "ID=on|off", value_delimiter = ',')]
     pub overrides: Vec<ErratumOverride>,
 }
 
@@ -68,9 +68,9 @@ pub fn resolve(
     args: &VariantArgs,
 ) -> Result<Option<(ErrataConfig, ErrataSet)>, String> {
     let Some(table) = table(board) else {
-        return if args.stepping.is_some() || args.package.is_some() || !args.overrides.is_empty() {
+        return if args.revision.is_some() || args.package.is_some() || !args.overrides.is_empty() {
             Err(format!(
-                "{} does not support --stepping, --package, or --erratum",
+                "{} does not support --revision, --package, or --errata",
                 board_name(board)
             ))
         } else {
@@ -96,10 +96,10 @@ pub fn resolve(
             unreachable!()
         }
     };
-    let stepping = args.stepping.unwrap_or(default.stepping);
+    let stepping = args.revision.unwrap_or(default.stepping);
     if std::mem::discriminant(&stepping) != std::mem::discriminant(&default.stepping) {
         return Err(format!(
-            "--stepping {stepping} is incompatible with this board ({})",
+            "--revision {stepping} is incompatible with this board ({})",
             default.stepping
         ));
     }

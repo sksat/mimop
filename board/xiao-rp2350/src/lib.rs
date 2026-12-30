@@ -117,7 +117,7 @@ pub struct XiaoRp2350System {
 /// Default XIAO RP2350 silicon: RP2350A QFN60, stepping A4.
 /// Both boards use RP2350A (RP2350B is QFN80). RP2350 datasheet Appendix C
 /// lists A4 ROM and CHIP_ID revision 3; 2024 launch units shipped A2 and can
-/// be selected with `--stepping a2`. Vendors do not publish per-unit stepping.
+/// be selected with `--revision a2`. Vendors do not publish per-unit stepping.
 pub const DEFAULT_VARIANT: mimop_rp_common::errata::ChipVariant =
     mimop_rp_common::errata::ChipVariant::rp2350_default();
 

@@ -187,7 +187,7 @@ mod tests {
         let error = sys.set_boot_mode(BootMode::RomFlash(mismatch)).unwrap_err();
         assert!(error.contains("B2"), "{error}");
         assert!(error.contains("B0"), "{error}");
-        assert!(error.contains("--stepping"), "{error}");
+        assert!(error.contains("--revision"), "{error}");
         let mut matching = image();
         matching[0x13] = 3;
         sys.set_boot_mode(BootMode::RomFlash(BootRom::new(matching).unwrap()))

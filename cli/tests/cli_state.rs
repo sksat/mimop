@@ -299,7 +299,7 @@ fn state_option_errors_are_clear() {
             "cannot be combined with --input",
         ),
         (
-            vec!["run", "--load-state", state, "--stepping", "B0"],
+            vec!["run", "--load-state", state, "--revision", "B0"],
             "the state file fixes the chip variant",
         ),
         (

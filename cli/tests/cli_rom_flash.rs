@@ -312,7 +312,7 @@ fn rom_flash_restore_uses_saved_stepping_for_supplied_rom() {
         "0x10000100",
         "--boot",
         "rom-flash",
-        "--stepping",
+        "--revision",
         "b0",
         "--bootrom",
         rom.to_str().unwrap(),
@@ -397,7 +397,7 @@ fn boot_flags_and_errors() {
         fw,
         "--board",
         "pico",
-        "--stepping",
+        "--revision",
         "b0",
         "--boot",
         "rom-flash",
@@ -410,7 +410,7 @@ fn boot_flags_and_errors() {
     let mismatch_error = String::from_utf8_lossy(&mismatch.stderr);
     assert!(mismatch_error.contains("B0"), "{mismatch_error}");
     assert!(mismatch_error.contains("B2"), "{mismatch_error}");
-    assert!(mismatch_error.contains("--stepping"), "{mismatch_error}");
+    assert!(mismatch_error.contains("--revision"), "{mismatch_error}");
     let unknown = invoke(&[
         "run",
         fw,

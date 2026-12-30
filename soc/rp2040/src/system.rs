@@ -3144,7 +3144,7 @@ impl Rp2040System {
                     _ => "unknown",
                 };
                 return Err(format!(
-                    "boot ROM version {} ({}) differs from selected RP2040 stepping {} (ROM version {}); use --stepping to select the matching stepping",
+                    "boot ROM version {} ({}) differs from selected RP2040 revision {} (ROM version {}); use --revision to select the matching revision",
                     rom.version(),
                     stepping(rom.version()),
                     stepping(selected),

@@ -20,7 +20,7 @@ class BootRomFetchArguments(unittest.TestCase):
         self.assertIn("--accept-mufplib-licence", result.stderr)
 
     def test_argument_errors(self):
-        for args in [("--out",), ("--stepping",), ("--unexpected",), ("--stepping", "b3")]:
+        for args in [("--out",), ("--revision",), ("--unexpected",), ("--revision", "b3")]:
             with self.subTest(args=args):
                 self.assertEqual(self.run_script("--accept-mufplib-licence", *args).returncode, 2)
 

@@ -17,7 +17,7 @@ fn cli(args: &[&str]) -> (i32, String) {
 
 #[test]
 fn listing_shows_applicability_and_provenance() {
-    let (status, output) = cli(&["errata", "--board", "pico2", "--stepping", "A2"]);
+    let (status, output) = cli(&["errata", "--board", "pico2", "--revision", "A2"]);
     assert_eq!(status, 0, "{output}");
     assert!(output.contains("RP2350-E2"), "{output}");
     assert!(output.contains("applies"), "{output}");
@@ -27,33 +27,33 @@ fn listing_shows_applicability_and_provenance() {
 #[test]
 fn invalid_variants_and_overrides_are_cli_errors() {
     let cases = [
-        (&["--board", "pico2", "--stepping", "B0"][..], "RP2040"),
+        (&["--board", "pico2", "--revision", "B0"][..], "RP2040"),
         (
-            &["--board", "arduino-uno", "--stepping", "A2"][..],
+            &["--board", "arduino-uno", "--revision", "A2"][..],
             "Arduino",
         ),
         (&["--board", "pico", "--package", "qfn80"][..], "package"),
         (
-            &["--board", "pico2", "--erratum", "RP2350-E999=off"][..],
+            &["--board", "pico2", "--errata", "RP2350-E999=off"][..],
             "unknown erratum",
         ),
         (
-            &["--board", "pico2", "--erratum", "bad=off"][..],
+            &["--board", "pico2", "--errata", "bad=off"][..],
             "unknown erratum",
         ),
         (
             &[
                 "--board",
                 "pico2",
-                "--erratum",
+                "--errata",
                 "RP2350-E2=off",
-                "--erratum",
+                "--errata",
                 "RP2350-E2=on",
             ][..],
             "duplicate",
         ),
         (
-            &["--board", "pico", "--erratum", "RP2040-E2=on"][..],
+            &["--board", "pico", "--errata", "RP2040-E2=on"][..],
             "not modelled",
         ),
     ];
@@ -72,7 +72,7 @@ fn test_runner_rejects_variant_mismatch_before_loading_firmware() {
         "test-runner",
         "--board",
         "pico2",
-        "--stepping",
+        "--revision",
         "B1",
         "missing.elf",
     ]);
@@ -96,7 +96,7 @@ fn run_and_check_accept_variant_flags_and_print_resolved_state() {
             "0x20000000",
             "--steps",
             "1",
-            "--chip-rev",
+            "--revision",
             "B0",
             "--package",
             "qfn56",
@@ -114,12 +114,12 @@ fn run_and_check_accept_variant_flags_and_print_resolved_state() {
             "0x20000000",
             "--steps",
             "1",
-            "--stepping",
+            "--revision",
             "B0",
             "--package",
             "qfn56",
-            "--erratum",
-            "RP2040-E1=off",
+            "--errata",
+            "RP2040-E1=off,RP2040-E5=off",
             "--verbose",
         ]);
         assert_eq!(status, 0, "{command}: {output}");
@@ -181,7 +181,7 @@ fn stepping_changes_sysinfo_chip_id_in_check() {
             path,
             "--board",
             "pico2",
-            "--stepping",
+            "--revision",
             stepping,
             "--steps",
             "2",

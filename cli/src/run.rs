@@ -1438,12 +1438,12 @@ pub(crate) fn validate_state_options(args: &RunArgs, check: bool) -> Result<(), 
     // The saved state carries its silicon and errata selection; a flag here
     // would be silently overridden by the restore.
     if args.load_state.is_some()
-        && (args.variant.stepping.is_some()
+        && (args.variant.revision.is_some()
             || args.variant.package.is_some()
             || !args.variant.overrides.is_empty())
     {
         return Err(
-            "--stepping/--package/--erratum cannot be combined with --load-state (the state file fixes the chip variant)"
+            "--revision/--package/--errata cannot be combined with --load-state (the state file fixes the chip variant)"
                 .into(),
         );
     }
@@ -1710,7 +1710,7 @@ fn execute_inner(args: &RunArgs, failure: &mut RunFailure) -> Result<Execution, 
             postcard::from_bytes(&header.variant)
                 .map_err(|e| format!("invalid RP2040 variant in state header: {e}"))?;
         Some(VariantArgs {
-            stepping: Some(variant.stepping),
+            revision: Some(variant.stepping),
             package: Some(variant.package),
             overrides: Vec::new(),
         })

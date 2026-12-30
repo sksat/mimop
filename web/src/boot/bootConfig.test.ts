@@ -28,8 +28,8 @@ describe("boot configuration boundary", () => {
   });
   it("builds replay flags only for active settings", () => {
     expect(replayFlags({ mode: "direct", mmio: "strict" })).toBe("");
-    expect(replayFlags({ mode: "rom-flash", mmio: "lenient", ...rom, stepping: "B0" } as const)).toBe(" --mmio lenient --boot rom-flash --bootrom <bootrom.bin> --stepping B0");
-    expect(replayFlags({ mode: "rom-flash", mmio: "strict", ...rom, soc: "rp2350", stepping: "A3" } as const)).toContain("--stepping A3");
+    expect(replayFlags({ mode: "rom-flash", mmio: "lenient", ...rom, stepping: "B0" } as const)).toBe(" --mmio lenient --boot rom-flash --bootrom <bootrom.bin> --revision B0");
+    expect(replayFlags({ mode: "rom-flash", mmio: "strict", ...rom, soc: "rp2350", stepping: "A3" } as const)).toContain("--revision A3");
   });
   it("round trips and validates v3 link parameters", () => {
     const params = new URLSearchParams();

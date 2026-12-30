@@ -92,7 +92,7 @@ cargo run -p mimop -- run firmware.elf --board pico --boot rom-flash --bootrom p
 cargo run -p mimop -- run firmware.elf --board pico2 --boot rom-flash --bootrom path/to/rp2350-bootrom-a4.bin
 
 # Reproduce a silicon variant and override one erratum
-cargo run -p mimop -- run firmware.elf --board pico2 --stepping A2 --package qfn80 --erratum RP2350-E2=off
+cargo run -p mimop -- run firmware.elf --board pico2 --revision A2 --package qfn80 --errata RP2350-E2=off
 
 # AVR / Arduino UNO
 cargo run -p mimop -- run firmware.elf --board arduino-uno

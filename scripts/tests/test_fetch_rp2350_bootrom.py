@@ -13,7 +13,7 @@ class BootRomFetchArguments(unittest.TestCase):
         return subprocess.run(["bash", str(SCRIPT), *args], capture_output=True, text=True, check=False)
 
     def test_argument_errors(self):
-        for args in [("--out",), ("--stepping",), ("--unexpected",), ("--stepping", "a5")]:
+        for args in [("--out",), ("--revision",), ("--unexpected",), ("--revision", "a5")]:
             with self.subTest(args=args):
                 self.assertEqual(self.run_script(*args).returncode, 2)
 

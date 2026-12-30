@@ -62,6 +62,8 @@ Hello from mimop!
 | ST Nucleo-H753ZI | `nucleo-h753zi` | STM32H753 |
 | Nordic nRF52840 DK | `nrf52840-dk` | nRF52840 |
 
+ピン配置、LED、ボタン、シリアルポートなどの詳細は[対応ボード](docs/boards.md)を参照してください。
+
 ## MCU ごとの対応機能
 
 | | ATmega328P | RP2040 | RP2350 | STM32 G071 | STM32 F103 | STM32 F411 / F446 | STM32 L476 | STM32 H743 / H753 | CH32X035 | nRF52840 |
@@ -87,12 +89,39 @@ Hello from mimop!
 | Deep sleep | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ | 🟡 | 🟡 | ❌ | ❌ |
 | USB device | · | 🟡 | 🟡 | · | 🟡 | 🟡 | 🟡 | 🟡 | ❌ | ❌ |
 | USB host | · | ❌ | ❌ | · | · | ❌ | ❌ | ❌ | ❌ | · |
+| Chip revision の選択 | ❌ | ✅ | ✅ | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ |
+| Errata | ❌ | 🟡 | 🟡 | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ |
 
 ✅ 対応、🟡 一部対応、❌ 未対応、· 非搭載
 
 Deep sleep は、クロックや電源を止める省電力モードです (STM32 の Stop や Standby など)。
 
-MCU ごとの制限は [MCU support](docs/mcus.md)、ピン配置と LED、ボタン、シリアルポートは [Boards](docs/boards.md) を参照してください。
+MCU ごとの制限の詳細は [MCU support](docs/mcus.md) を参照してください。
+
+### Chip revision と errata
+
+| MCU | `--revision` | 既定 |
+|---|---|---|
+| RP2040 | `b0`, `b1`, `b2` | B2 |
+| RP2350 | `a2`, `a3`, `a4` | A4 |
+
+次の errata を、該当する revision で再現します。
+
+| Errata | Revision | |
+|---|---|:-:|
+| RP2040-E1: watchdog のカウンタが 1 tick に 2 減る | B0, B1, B2 | ✅ |
+| RP2350-E2: SIO spinlock への書き込みが +0x80 のレジスタにも届く | A2, A3, A4 | ✅ |
+| RP2350-E5: DMA channel を abort しても `CHAIN_TO` が発火することがある | A2, A3, A4 | 🟡 |
+| RP2350-E6: Hazard3 の PMP の R、W、X bit の並びが逆になっている | A2, A3, A4 | 🟡 |
+| RP2350-E8: 長さ 0 の転送で `CHAIN_TO` が発火しないことがある | A2, A3, A4 | ✅ |
+| RP2350-E19: `FRCE_OFF` の特定の bit が立っていると reboot が止まる | A2 | 🟡 |
+
+`mimop errata` は、そのチップの errata をすべて表示し、再現していない点も示します。`--errata` で個別に有効または無効にできます。
+
+```sh
+mimop errata --board pico2
+mimop run fw.elf --board pico2 --revision a2 --errata RP2350-E2=off
+```
 
 ## 実用的なアプリケーションの実行
 
@@ -256,17 +285,6 @@ probe-rs run --probe 1d50:6018:127.0.0.1:2345 --protocol swd --chip STM32H743ZIT
 ![probe-rs がエミュレータ上のボードを消去して書き込み、ファームウェアの defmt のログを表示する](assets/demo/probe-rs.gif)
 
 RP2040 での指定方法、watchpoint、humility、カバレッジ、プロファイルは [Inspect and debug](docs/debugging.md) を参照してください。
-
-## Chip revision と errata
-
-RP2040 と RP2350 の errata の一部を再現します。どれを再現するかは `mimop errata` で確認できます。
-既定の revision は RP2040 が B2、RP2350 が A4 です。
-`--stepping` で revision を変更し、`--erratum` で errata を個別に切り替えます。
-
-```sh
-mimop errata --board pico2
-mimop run fw.elf --board pico2 --stepping a2 --erratum RP2350-E2=off
-```
 
 ## ドキュメント
 

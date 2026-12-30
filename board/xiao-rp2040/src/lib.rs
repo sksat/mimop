@@ -144,7 +144,7 @@ pub struct XiaoRp2040System {
 
 /// Default XIAO RP2040 silicon: RP2040 B2 in its sole QFN56 package.
 /// B2 has been the production stepping since 2021; early RP2040 boards shipped
-/// B0/B1, selectable with `--stepping`. Vendors do not publish per-unit stepping.
+/// B0/B1, selectable with `--revision`. Vendors do not publish per-unit stepping.
 pub const DEFAULT_VARIANT: mimop_rp_common::errata::ChipVariant =
     mimop_rp_common::errata::ChipVariant::rp2040_default();
 

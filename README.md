@@ -69,6 +69,9 @@ mimop also runs in a browser; see [Browser version](#browser-version).
 | ST Nucleo-H753ZI | `nucleo-h753zi` | STM32H753 |
 | Nordic nRF52840 DK | `nrf52840-dk` | nRF52840 |
 
+For pinouts, LEDs, buttons and serial ports, see
+[Boards](https://github.com/sksat/mimop/blob/main/docs/boards.md).
+
 ## MCU features
 
 | | ATmega328P | RP2040 | RP2350 | STM32 G071 | STM32 F103 | STM32 F411 / F446 | STM32 L476 | STM32 H743 / H753 | CH32X035 | nRF52840 |
@@ -94,14 +97,42 @@ mimop also runs in a browser; see [Browser version](#browser-version).
 | Deep sleep | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ | 🟡 | 🟡 | ❌ | ❌ |
 | USB device | · | 🟡 | 🟡 | · | 🟡 | 🟡 | 🟡 | 🟡 | ❌ | ❌ |
 | USB host | · | ❌ | ❌ | · | · | ❌ | ❌ | ❌ | ❌ | · |
+| Chip revision selection | ❌ | ✅ | ✅ | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ |
+| Errata | ❌ | 🟡 | 🟡 | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ |
 
 ✅ emulated, 🟡 partly emulated, ❌ not emulated yet, · not on this MCU
 
 Deep sleep means the modes that stop clocks or power, such as Stop and Standby on
 the STM32.
 
-[MCU support](https://github.com/sksat/mimop/blob/main/docs/mcus.md) lists what exactly is missing in each MCU, and
-[Boards](https://github.com/sksat/mimop/blob/main/docs/boards.md) shows the pins, LEDs and serial ports.
+For what exactly is missing in each MCU, see
+[MCU support](https://github.com/sksat/mimop/blob/main/docs/mcus.md).
+
+### Chip revisions and errata
+
+| MCU | `--revision` | Default |
+|---|---|---|
+| RP2040 | `b0`, `b1`, `b2` | B2 |
+| RP2350 | `a2`, `a3`, `a4` | A4 |
+
+These errata are reproduced on the revisions that have them:
+
+| Errata | Revisions | |
+|---|---|:-:|
+| RP2040-E1: The watchdog counts down twice per tick | B0, B1, B2 | ✅ |
+| RP2350-E2: SIO spinlock writes also reach the registers at +0x80 | A2, A3, A4 | ✅ |
+| RP2350-E5: Aborting a DMA channel can still trigger its `CHAIN_TO` | A2, A3, A4 | 🟡 |
+| RP2350-E6: The R, W and X bits of the Hazard3 PMP are in reverse order | A2, A3, A4 | 🟡 |
+| RP2350-E8: `CHAIN_TO` may not fire for transfers of length zero | A2, A3, A4 | ✅ |
+| RP2350-E19: A reboot hangs when certain `FRCE_OFF` bits are set | A2 | 🟡 |
+
+`mimop errata` lists all errata of the chip and says what is missing. `--errata` turns
+single ones on or off:
+
+```sh
+mimop errata --board pico2
+mimop run fw.elf --board pico2 --revision a2 --errata RP2350-E2=off
+```
 
 ## Running real-world applications
 
@@ -282,17 +313,6 @@ probe-rs run --probe 1d50:6018:127.0.0.1:2345 --protocol swd --chip STM32H743ZIT
 
 [Inspect and debug](https://github.com/sksat/mimop/blob/main/docs/debugging.md) covers the RP2040 options, watchpoints, humility,
 coverage and profiles.
-
-## Chip revisions and errata
-
-mimop reproduces a number of errata of the RP2040 and RP2350; `mimop errata` lists which.
-The defaults are RP2040 B2 and RP2350 A4. Choose another revision with `--stepping`, and
-switch single errata on or off with `--erratum`:
-
-```sh
-mimop errata --board pico2
-mimop run fw.elf --board pico2 --stepping a2 --erratum RP2350-E2=off
-```
 
 ## Documentation
 

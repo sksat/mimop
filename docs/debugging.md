@@ -119,10 +119,10 @@ mimop starts an ELF at its vector table. To go through the real boot ROM of an
 RP2040 or RP2350, fetch an official image. mimop does not ship it.
 
 ```sh
-scripts/fetch-rp2040-bootrom.sh --accept-mufplib-licence --stepping b2   # read the licence note first
+scripts/fetch-rp2040-bootrom.sh --accept-mufplib-licence --revision b2   # read the licence note first
 mimop run fw.elf --board pico --boot rom-flash --bootrom ~/.cache/mimop/rp2040-bootrom-b2.bin
 
-scripts/fetch-rp2350-bootrom.sh --stepping a4
+scripts/fetch-rp2350-bootrom.sh --revision a4
 mimop run fw.elf --board pico2 --boot rom-flash --bootrom ~/.cache/mimop/rp2350-bootrom-a4.bin
 ```
 
@@ -130,4 +130,4 @@ mimop run fw.elf --board pico2 --boot rom-flash --bootrom ~/.cache/mimop/rp2350-
 Booting over USB is not possible.
 
 The image has to match the [chip revision](../README.md#chip-revisions-and-errata):
-`--stepping`, and for the RP2350 also `--package qfn60` or `qfn80`.
+`--revision`, and for the RP2350 also `--package qfn60` or `qfn80`.

@@ -95,7 +95,7 @@ fn validates_rp2350_rom_flash_arguments() {
             "rom-flash",
             "--bootrom",
             rom.to_str().unwrap(),
-            "--stepping",
+            "--revision",
             "A2",
             "--load-addr",
             "0x10000000",
@@ -105,7 +105,7 @@ fn validates_rp2350_rom_flash_arguments() {
         .output()
         .unwrap();
     assert!(!mismatch.status.success());
-    assert!(String::from_utf8_lossy(&mismatch.stderr).contains("--stepping"));
+    assert!(String::from_utf8_lossy(&mismatch.stderr).contains("--revision"));
     let uf2 = dir.join("sram.uf2");
     let mut block = [0u8; 512];
     block[0..4].copy_from_slice(&0x0a32_4655u32.to_le_bytes());
