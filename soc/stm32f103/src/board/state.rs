@@ -1,18 +1,18 @@
 //! Blue Pill board state.
-use crate::BluePillSystem;
-use crate::PinWiring;
+use crate::board::BluePillSystem;
+use crate::board::PinWiring;
+use crate::{state::Stm32f103State, system::Stm32f103System};
 use mimop_core::{
     board_io::GpioDrive,
     state::{SaveState, StateCodec, StateError, decode_state, encode_state_with},
 };
-use mimop_stm32f103::{state::Stm32f103State, system::Stm32f103System};
 
 const BOARD_ID: &str = "blue-pill";
 const SCHEMA_VERSION: u32 = 14;
 
 #[derive(serde::Serialize, serde::Deserialize)]
 struct BluePillState {
-    components: Vec<(crate::BusComponentSpec, u8)>,
+    components: Vec<(crate::board::BusComponentSpec, u8)>,
     soc: Stm32f103State,
     host_adc: [Option<u32>; 10],
     host_drive_mask: u64,
@@ -50,7 +50,7 @@ impl SaveState for BluePillSystem {
     }
     fn restore_state(&mut self, bytes: &[u8]) -> Result<(), StateError> {
         let (header, state): (_, BluePillState) = decode_state(bytes, BOARD_ID, SCHEMA_VERSION)?;
-        if state.host_drive_mask & !crate::BONDED != 0
+        if state.host_drive_mask & !crate::board::BONDED != 0
             || state.host_drive_level & !state.host_drive_mask != 0
         {
             return Err(StateError::InvalidState("Blue Pill GPIO drive".into()));

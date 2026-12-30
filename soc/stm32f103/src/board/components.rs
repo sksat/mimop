@@ -1,6 +1,6 @@
 use super::*;
+use crate::gpio::{Pad, pad_key};
 use mimop_core::bus_component::BusSignal;
-use mimop_stm32f103::gpio::{Pad, pad_key};
 
 impl PinWiring for BluePillSystem {
     type Pad = Pad;
@@ -33,7 +33,7 @@ impl PinWiring for BluePillSystem {
             .bus_route_error(Self::pad_key(pad), signal, id)
     }
     fn route_label(&self, (port, pin): Pad, signal: BusSignal, n: u8) -> Option<String> {
-        mimop_stm32f103::af::bus_remap(port, pin, signal, n).map(|bit| format!("remap {bit}"))
+        crate::af::bus_remap(port, pin, signal, n).map(|bit| format!("remap {bit}"))
     }
 
     fn exclusive_routes(&self) -> bool {

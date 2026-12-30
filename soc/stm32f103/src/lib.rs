@@ -33,3 +33,5 @@ pub mod tim;
 pub mod usart;
 
 pub use mimop_stm32_common::ip::merge;
+
+pub mod board;
