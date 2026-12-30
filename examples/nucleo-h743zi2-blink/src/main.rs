@@ -15,7 +15,8 @@ async fn main(_spawner: Spawner) {
 
     loop {
         led.set_high();
-        info!("LED on");
+        // The space keeps the source locations printed by probe-rs aligned with "LED off".
+        info!("LED on ");
         Timer::after_millis(500).await;
         led.set_low();
         info!("LED off");
