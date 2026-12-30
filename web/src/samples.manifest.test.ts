@@ -5,7 +5,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { createHash } from "node:crypto";
 import { expect, it } from "vitest";
 import { BOARDS } from "./boards";
-import { parse_project } from "../bindings/pkg-node/mimop_wasm";
+import { EmulatorBridge, parse_project } from "../bindings/pkg-node/mimop_wasm";
 import type { Sample } from "./samples";
 
 const manifestPath = "public/firmware/manifest.json";
@@ -93,3 +93,23 @@ it.skipIf(!available && !process.env.CI)("built sample manifest and ELFs match",
     expect(manifest.samples.map((sample) => sample.id)).toContain(id);
   }
 });
+
+for (const [board, chip] of [["pico", "rp2040"], ["pico2", "rp2350"]]) {
+  const file = `public/firmware/embassy-${chip}-usb-serial.elf`;
+  it.skipIf(!existsSync(file) && !process.env.CI)(`${board} echoes USB serial through WASM`, () => {
+    const bridge = new EmulatorBridge(board);
+    try {
+      bridge.load_elf(new Uint8Array(readFileSync(file)));
+      bridge.usb_cable(true);
+      for (let i = 0; i < 60 && !bridge.usb_state_json()?.includes("ready"); i++) bridge.run_slice(1_000_000);
+      expect(JSON.parse(bridge.usb_state_json()!)).toEqual({ cable:true, status:"ready" });
+      bridge.usb_dtr(true);
+      const line = new TextEncoder().encode("hello USB\n");
+      expect(bridge.usb_serial(line)).toBe(line.length);
+      bridge.run_slice(1_000_000);
+      expect(Array.from(bridge.drain_usb_tx_bytes())).toEqual(Array.from(line));
+    } finally {
+      bridge.free();
+    }
+  }, 15000);
+}
