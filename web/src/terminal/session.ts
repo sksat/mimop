@@ -107,10 +107,11 @@ export class TerminalPort {
 
 export class TerminalSession {
   readonly uart = Array.from({ length: MAX_UART_PORTS }, () => new TerminalPort());
+  readonly usb = new TerminalPort();
   readonly rtt = new TerminalPort();
   readonly defmt = new TerminalPort();
 
   reset(epoch: number) {
-    for (const port of [...this.uart, this.rtt, this.defmt]) port.reset(epoch);
+    for (const port of [...this.uart, this.usb, this.rtt, this.defmt]) port.reset(epoch);
   }
 }

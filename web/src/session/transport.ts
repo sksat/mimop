@@ -41,7 +41,7 @@ export type ConnectSnapshot = Fields<"state"> & Fields<"init_done"> & Fields<"bo
     loaded: boolean;
     resetAvailable: boolean;
     frame: DisplayFrame | null;
-    terminals: { uart: TerminalTail[]; rtt: TerminalTail; defmt: TerminalTail };
+    terminals: { usb?: TerminalTail; uart: TerminalTail[]; rtt: TerminalTail; defmt: TerminalTail };
   };
 export type SessionEvent = (EventPayload & { epoch: number }) | ConnectSnapshot;
 export interface Transport {

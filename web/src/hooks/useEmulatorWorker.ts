@@ -8,6 +8,8 @@ import { initialRecording } from "../recording/log";
 import { useBoardInputs } from "./useBoardInputs";
 import { useWarning } from "./useWarning";
 import type {
+  UsbState,
+  UsbCommand,
   GpioSnapshot,
   LedRgb,
   SpeedTarget,
@@ -85,6 +87,8 @@ export function useEmulatorWorker(board: Board, bootSession?: BootSession, defer
   const [speed, setSpeed] = useState<number | undefined>(undefined);
   const [targetSpeed, setTargetSpeedState] = useState<SpeedTarget>(bootSession?.speed ?? 1);
   const selectedSpeed = useRef(targetSpeed);
+  const [usb, setUsb] = useState<UsbState>();
+  const reconnectUsb = useRef(false);
   const [loadId, setLoadId] = useState(0);
   const [terminals] = useState(() => new TerminalSession());
   const [rttAvailable, setRttAvailable] = useState<boolean | null>(null);
@@ -203,6 +207,7 @@ export function useEmulatorWorker(board: Board, bootSession?: BootSession, defer
     transportRef.current = transport;
     setStatus(transport.status);
     setJoinedBoard(undefined);
+    setUsb(undefined);
     let snapshot: { sessionId: string; sequence: number } | undefined;
     generationRef.current = 0;
     terminals.reset(0);
@@ -251,6 +256,11 @@ export function useEmulatorWorker(board: Board, bootSession?: BootSession, defer
           }
           if (replaced) rejectPending("Session replaced.");
           setJoinedBoard(event.board);
+          setUsb(event.usb);
+          if (reconnectUsb.current && !joins && event.epoch > previousEpoch && event.usb && !event.usb.cable) {
+            transport.send({ type: "usb_cable", plugged: true });
+          }
+          reconnectUsb.current = false;
           setRemoteProject(event.project);
           setRecordingBoard(event.board);
           setInputCaps(event.inputs);
@@ -260,6 +270,7 @@ export function useEmulatorWorker(board: Board, bootSession?: BootSession, defer
             status: fresh ? "recording" : "joined" });
           resetSessionOutput();
           event.terminals.uart.forEach((tail, port) => terminals.uart[port]?.restore(tail));
+          if (event.terminals.usb) terminals.usb.restore(event.terminals.usb);
           terminals.rtt.restore(event.terminals.rtt);
           terminals.defmt.restore(event.terminals.defmt);
           joinDisplay(event.frame);
@@ -475,6 +486,7 @@ export function useEmulatorWorker(board: Board, bootSession?: BootSession, defer
           acceptInput(event);
           break;
         case "error":
+          reconnectUsb.current = false;
           boardRequest.current?.reject(new Error(event.message));
           boardRequest.current = null;
           boot.acceptError(event.message);
@@ -491,7 +503,14 @@ export function useEmulatorWorker(board: Board, bootSession?: BootSession, defer
             setError(event.message);
           }
           break;
+        case "usb_tx":
+          terminals.usb.append(event.data);
+          break;
+        case "usb_state":
+          setUsb(event.usb);
+          break;
         case "state":
+          if (event.usb) setUsb(event.usb);
           applyState(event);
           break;
         case "uart":
@@ -622,8 +641,9 @@ export function useEmulatorWorker(board: Board, bootSession?: BootSession, defer
   const reset = useCallback(() => {
     if (!allowed("run") || !loaded || !resetAvailable || loadInProgressRef.current || scenarioBusy()) return;
     if (!nativeToken) beginReload();
+    else reconnectUsb.current = !!usb?.cable;
     send({ type: "reset" });
-  }, [allowed, loaded, resetAvailable, beginReload, send]);
+  }, [allowed, loaded, resetAvailable, beginReload, send, usb?.cable]);
 
   const saveState = useCallback((compressed: boolean) => new Promise<{ bytes: Uint8Array; tick: number }>((resolve, reject) => {
     if (!allowed("saveState") || !loaded || running || loadInProgressRef.current || scenarioBusy()) { reject(new Error("Pause a loaded emulator before saving a snapshot.")); return; }
@@ -748,6 +768,15 @@ export function useEmulatorWorker(board: Board, bootSession?: BootSession, defer
     send({ type: "request_debug_snapshot" });
   }, [send]);
 
+  const sendUsb = useCallback((command: UsbCommand) => {
+    if (!allowed("input") || scenarioBusy()) return;
+    if (command.type !== "usb_serial") return send(command);
+    // Leave room for JSON framing even when every byte has three digits.
+    for (let i = 0; i < command.data.length; i += 4000) {
+      send({ type: "usb_serial", data: command.data.subarray(i, i + 4000) });
+    }
+  }, [allowed, send]);
+
   const pushUartRx = useCallback(
     (port: number, data: Uint8Array | string) => {
       const bytes =
@@ -862,7 +891,7 @@ export function useEmulatorWorker(board: Board, bootSession?: BootSession, defer
     sysClkHz,
     speed,
     targetSpeed,
-    terminals, loadId,
+    terminals, loadId, usb, sendUsb,
     rttAvailable,
     warning,
     ledOn,

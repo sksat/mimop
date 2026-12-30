@@ -22,6 +22,9 @@ export function toInputScriptToml(entries: RecordedInput[], opts: { board: strin
       case "adc": lines.push(`adc = ${action.channel}`, `volts = ${action.millivolts % 1000 === 0 ? `${action.millivolts / 1000}.0` : action.millivolts / 1000}`); break;
       case "button": lines.push(`button = ${quoted(action.name)}`, `pressed = ${action.pressed}`); break;
       case "uart": lines.push(`uart = ${action.port}`, `bytes = [${action.bytes.join(", ")}]`); break;
+      case "usb_cable": lines.push(`usb = "${action.plugged ? "plug" : "unplug"}"`); break;
+      case "usb_dtr": lines.push('usb = "dtr"', `dtr = ${action.high}`); break;
+      case "usb_serial": lines.push('usb = "serial"', `bytes = [${action.bytes.join(", ")}]`); break;
       case "ethernet": lines.push(`ethernet = "${action.plugged ? "plug" : "unplug"}"`); break;
       case "reset": lines.push("reset = true"); break;
     }

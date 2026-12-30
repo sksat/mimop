@@ -138,3 +138,24 @@ it("keeps the workbench busy until completion", () => {
   expect(t.status.busy).toBe(false);
   t.close();
 });
+
+it("restores USB tail, follows stream 11 and restricts input to the controller", () => {
+  const s = new Socket();
+  const t = connect("secret", () => s as unknown as WebSocket);
+  const events = vi.fn();
+  t.subscribe(events, vi.fn());
+  const data = new Uint8Array([11,1,0,0,0,1,0,0,0,1,0,0,0,65]);
+  s.emit(data.buffer);
+  const usb = { cable:true, status:"ready" };
+  s.emit({ type:"connect_snapshot", epoch:1, sequence:1, role:"observe", truncated:[], usb });
+  expect(events.mock.calls[0][0].terminals.usb.data).toEqual(new Uint8Array([65]));
+  t.send({ type:"usb_dtr", high:true });
+  expect(s.sent).toHaveLength(0);
+  data[5] = 2;
+  s.emit(data.buffer);
+  s.emit({ type:"state", epoch:1, sequence:2, role:"control", usb });
+  expect(events).toHaveBeenCalledWith({ type:"usb_tx", epoch:1, data:new Uint8Array([65]) });
+  t.send({ type:"usb_serial", data:new Uint8Array([0,255]) });
+  expect(JSON.parse(s.sent[0])).toMatchObject({ type:"usb_serial", data:[0,255] });
+  t.close();
+});

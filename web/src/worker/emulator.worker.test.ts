@@ -41,6 +41,12 @@ interface MockBridge {
   snapshot_all_json: ReturnType<typeof vi.fn>;
   gpio_snapshot_json: ReturnType<typeof vi.fn>;
   push_uart_rx_bytes: ReturnType<typeof vi.fn>;
+  usb_state_json: ReturnType<typeof vi.fn>;
+  usb_cable: ReturnType<typeof vi.fn>;
+  usb_dtr: ReturnType<typeof vi.fn>;
+  usb_serial: ReturnType<typeof vi.fn>;
+  drain_usb_tx_bytes: ReturnType<typeof vi.fn>;
+  drain_usb_recording: ReturnType<typeof vi.fn>;
   input_capabilities_json: ReturnType<typeof vi.fn>;
   drive_gpio: ReturnType<typeof vi.fn>;
   host_gpio_drives_json: ReturnType<typeof vi.fn>;
@@ -112,6 +118,8 @@ function createMockBridge(overrides: Partial<MockBridge> = {}): MockBridge {
     push_uart_rx_bytes: vi.fn((_port: number, data: Uint8Array) =>
       rxSummary({ accepted: data.length }),
     ),
+    usb_state_json: vi.fn(), usb_cable: vi.fn(), usb_dtr: vi.fn(), usb_serial: vi.fn(),
+    drain_usb_tx_bytes: vi.fn(() => new Uint8Array()), drain_usb_recording: vi.fn(() => ""),
     input_capabilities_json: vi.fn(() => '{"gpioDriveLo":7,"gpioDriveHi":0,"buttons":["key"],"adcChannels":0,"uartPorts":1,"reset":true}'),
     drive_gpio: vi.fn(),
     host_gpio_drives_json: vi.fn(() => "{}"),
@@ -2245,4 +2253,27 @@ it("stamps every outgoing message at the source, including load failures", () =>
     () => createMockBridge() as unknown as ScenarioBridgeLike);
   handle({ type: "load_elf", data: new Uint8Array() });
   expect(epochs).toEqual([1]);
+});
+
+it("keeps USB plugged across reset and starts new firmware unplugged", () => {
+  let cable = false;
+  const bridge = { ...createMockBridge(), input_capabilities_json: () => '{"usb":true}',
+    load_elf: () => { cable = false; },
+    usb_state_json: () => JSON.stringify({ cable, status:cable ? "enumerating" : "detached" }),
+    usb_cable: (value:boolean) => { cable = value; },
+    drain_usb_tx_bytes: () => new Uint8Array(),
+    drain_usb_recording: () => cable ? '{"tick":0,"usb":"plug"}\n' : "",
+  };
+  const events:WorkerEvent[] = [];
+  const handle = createHandler(e => events.push(e), () => bridge as unknown as ScenarioBridgeLike);
+  handle({type:"init",board:"pico"});
+  const load = {type:"load_elf" as const,data:new Uint8Array([1])};
+  handle(load);
+  handle({type:"usb_cable",plugged:true});
+  expect(cable).toBe(true);
+  handle({type:"reset"});
+  expect(cable).toBe(true);
+  expect(events).toContainEqual({type:"input_applied",epoch:2,entry:{tick:0,action:{kind:"usb_cable",plugged:true}}});
+  handle(load);
+  expect(cable).toBe(false);
 });

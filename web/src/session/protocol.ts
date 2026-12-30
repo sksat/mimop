@@ -6,7 +6,17 @@ export type BoardInputAction = Extract<RecordedAction, { kind: "gpio" | "button"
 export type SpeedTarget = number | "unlimited";
 
 /** Commands sent from the main thread to the emulator worker. */
+export type UsbState = {
+  cable: boolean;
+  status: "detached" | "enumerating" | "ready" | "no_serial" | "malformed" | "stalled";
+};
+export type UsbCommand =
+  | { type: "usb_cable"; plugged: boolean }
+  | { type: "usb_serial"; data: Uint8Array }
+  | { type: "usb_dtr"; high: boolean };
+
 export type SessionCommand =
+  | UsbCommand
   | { type: "prepare_project"; specs: string[] }
   | { type: "load_project"; data: Uint8Array; name: string }
   | { type: "init"; board: string }
@@ -144,6 +154,8 @@ export type EventPayload =
   | { type: "boot_config"; epoch?: number; config: BootConfig; live: LiveBoot }
   | { type: "mmio_warnings"; epoch: number; start: number; warnings: string[] }
   | { type: "input_applied"; epoch: number; entry: RecordedInput }
+  | { type: "usb_state"; epoch: number; usb: UsbState }
+  | { type: "usb_tx"; epoch: number; data: Uint8Array }
   | { type: "ethernet_frames"; epoch: number; bytes: Uint8Array }
   | { type: "host_drives"; ethernet: boolean; epoch: number; driven: Record<number, "high" | "low">; analog: Record<number, number> }
   | { type: "recording"; epoch: number; state: "fresh" }
@@ -162,6 +174,7 @@ export type EventPayload =
   | { type: "warning"; message: string; epoch: number }
   | {
       type: "state";
+      usb?: UsbState;
       tick: number;
       ledOn: boolean | undefined;
       ledRgb?: LedRgb;

@@ -1,3 +1,4 @@
+import { usbInputs } from "../recording/usb";
 import { parseBusDevices } from "../connected/busDevices";
 import type { BoardInputAction, GpioSnapshot, SpeedTarget } from "../session/protocol";
 import type { WorkerCommand, WorkerEvent } from "./protocol";
@@ -34,6 +35,12 @@ export interface EmulatorBridgeLike {
   restore_state(data: Uint8Array): void;
   attach_firmware(data: Uint8Array): boolean;
   input_capabilities_json(): string;
+  usb_state_json(): string | undefined;
+  usb_cable(plugged: boolean): void;
+  usb_dtr(high: boolean): void;
+  usb_serial(data: Uint8Array): number;
+  drain_usb_tx_bytes(): Uint8Array;
+  drain_usb_recording(): string;
   drive_gpio(pin: number, level: number): void;
   set_button(name: string, pressed: boolean): void;
   set_adc_millivolts(channel: number, mv: number): void;
@@ -501,6 +508,7 @@ export function createHandler(
    * than a structured-clone round trip on every 20 Hz state tick.
    */
   function drainUart() {
+    if (usbCable) updateUsb();
     const bytes = inputCapabilities?.ethernet ? emu!.drain_ethernet_frames?.() : undefined;
     if (bytes?.length) post({ type: "ethernet_frames", epoch: generation, bytes });
     for (const port of uartPorts) {
@@ -529,6 +537,28 @@ export function createHandler(
     for (const port of uartPorts) {
       emu!.drain_uart_tx_bytes(port);
     }
+  }
+
+  let usbCable = false;
+  let lastUsb: string | undefined;
+  function updateUsb() {
+    if (!inputCapabilities?.usb || !emu) return;
+    const state = emu.usb_state_json();
+    if (state && state !== lastUsb) {
+      lastUsb = state;
+      const usb = JSON.parse(state);
+      usbCable = usb.cable;
+      post({ type: "usb_state", epoch: generation, usb });
+    }
+    const data = emu.drain_usb_tx_bytes();
+    if (data.length) post({ type: "usb_tx", epoch: generation, data }, [data.buffer]);
+  }
+
+  function recordUsb() {
+    for (const entry of usbInputs(emu!.drain_usb_recording())) {
+      post({ type: "input_applied", epoch: generation, entry });
+    }
+    updateUsb();
   }
 
   function drainRtt() {
@@ -722,7 +752,7 @@ export function createHandler(
     for (const action of idleInputs.values()) applyInput(action);
   }
 
-  function loadElf(data: Uint8Array, name?: string, candidate?: EmulatorBridgeLike) {
+  function loadElf(data: Uint8Array, name?: string, candidate?: EmulatorBridgeLike, reset = false) {
     scenario.invalidate();
     presses.clear();
     // WF-G: both load_elf and reset count here, before the emulator check.
@@ -764,6 +794,10 @@ export function createHandler(
       lastGoodElf = new Uint8Array(data);
       lastGoodElfName = name ?? lastGoodElfName ?? "firmware.elf";
       post({ type: "recording", epoch: generation, state: "fresh" });
+      if (reset && usbCable) {
+        emu.usb_cable(true);
+        recordUsb();
+      } else updateUsb();
       applyIdleInputs();
       idleInputs.clear();
       post({
@@ -789,6 +823,7 @@ export function createHandler(
       firmwareLoaded = false;
       postBootConfig();
       post({ type: "recording", epoch: generation, state: "invalid", reason: "firmware load failed" });
+      updateUsb();
       applyIdleInputs();
       post({ type: "error", message: String(e) });
     }
@@ -805,6 +840,8 @@ export function createHandler(
         scenario.handle(cmd);
         break;
       case "init": {
+        usbCable = false;
+        lastUsb = undefined;
         inputCapabilities = null;
         try {
           board = cmd.board;
@@ -941,6 +978,7 @@ export function createHandler(
           post({ type: "recording", epoch: generation, state: "invalid", reason: "restored from a snapshot" });
           post({ type: "host_drives", ethernet: emu.ethernet_cable?.() ?? false, epoch: generation, driven: JSON.parse(emu.host_gpio_drives_json()), analog: JSON.parse(emu.host_adc_inputs_json?.() ?? "{}") });
           post({ type: "state_restored", epoch: generation, tick: emu.current_tick(), firmware: lastGoodElfName, rtt: emu.is_rp2040() ? emu.has_rtt() : null });
+          updateUsb();
           postBootConfig();
           postPausedState(true);
         } catch (error) {
@@ -991,7 +1029,7 @@ export function createHandler(
           post({ type: "error", message: "No firmware loaded to reset" });
           break;
         }
-        loadElf(lastGoodElf);
+        loadElf(lastGoodElf, undefined, undefined, true);
         break;
       }
 
@@ -1073,6 +1111,24 @@ export function createHandler(
         break;
       }
 
+      case "usb_cable":
+      case "usb_dtr":
+      case "usb_serial": {
+        if (!emu || !inputCapabilities?.usb) break;
+        try {
+          if (cmd.type === "usb_cable") emu.usb_cable(cmd.plugged);
+          else if (cmd.type === "usb_dtr") emu.usb_dtr(cmd.high);
+          else {
+            const accepted = emu.usb_serial(cmd.data);
+            if (accepted < cmd.data.length) post({ type:"warning", epoch:generation,
+              message: "USB queue full. Dropped " + (cmd.data.length - accepted) + " bytes." });
+          }
+          recordUsb();
+        } catch (error) {
+          post({ type:"warning", epoch:generation, message: String(error) });
+        }
+        break;
+      }
       case "push_uart_rx": {
         // UI-7: validate first so a bogus main-thread command surfaces
         // as a warning instead of silently disappearing (the Rust

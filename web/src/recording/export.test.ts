@@ -107,3 +107,16 @@ it("exports the MB1364 ADC2 pad number unchanged", () => {
   expect(toInputScriptToml(adc, { board: "nucleo-h743zi2" })).toContain("adc = 31\nvolts = 0.825");
   expect(toScenarioTs(adc, { board: "nucleo-h743zi2", sysClkHz: 64000000, endTick: 0 })).toContain("s.adc(31).setMillivolts(825);");
 });
+
+it("exports USB cable, DTR and binary serial input", () => {
+  const toml = toInputScriptToml([
+    {tick:0,action:{kind:"usb_cable",plugged:true}},
+    {tick:1,action:{kind:"usb_dtr",high:true}},
+    {tick:2,action:{kind:"usb_serial",bytes:[0,255]}},
+    {tick:3,action:{kind:"usb_cable",plugged:false}},
+  ], {board:"pico"});
+  expect(toml).toContain('usb = "plug"');
+  expect(toml).toContain('usb = "dtr"\ndtr = true');
+  expect(toml).toContain('usb = "serial"\nbytes = [0, 255]');
+  expect(toml).toContain('usb = "unplug"');
+});

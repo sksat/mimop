@@ -9,6 +9,12 @@ export function describeAction(action: RecordedAction, board: Board): string {
       return `${pinLabel(board, action.pin) ?? `GPIO${action.pin}`} ${action.level}`;
     case "adc":
       return `${adcChannelLabel(board, action.channel)} ${formatMillivolts(action.millivolts)}`;
+    case "usb_cable":
+      return `USB cable ${action.plugged ? "plugged in" : "unplugged"}`;
+    case "usb_serial":
+      return `USB ${JSON.stringify(String.fromCharCode(...action.bytes))}`;
+    case "usb_dtr":
+      return action.high ? "USB DTR on" : "USB DTR off";
     case "ethernet":
       return `Ethernet cable ${action.plugged ? "plugged in" : "unplugged"}`;
     case "reset":

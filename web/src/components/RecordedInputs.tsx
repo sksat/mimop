@@ -64,6 +64,7 @@ export function RecordedInputs({
     a.click();
     setTimeout(() => URL.revokeObjectURL(url), 0);
   };
+  const hasUsb = recording.entries.some(e => e.action.kind.startsWith("usb_"));
   const openScenario = () => onOpenScenario?.(toScenarioTs(recording.entries, {
     board,
     sysClkHz,
@@ -105,7 +106,8 @@ export function RecordedInputs({
               Download .toml
             </button>
             {onOpenScenario && (
-              <button type="button" disabled={!!reason || sysClkHz <= 0} onClick={openScenario}>
+              <button type="button" disabled={!!reason || sysClkHz <= 0 || hasUsb}
+                title={hasUsb ? "Use the input file for USB replay" : undefined} onClick={openScenario}>
                 Open as scenario
               </button>
             )}

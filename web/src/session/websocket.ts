@@ -1,3 +1,4 @@
+import { usbInputs } from "../recording/usb";
 import type { ConnectSnapshot, SessionEvent, SessionStatus, Transport } from "./transport";
 
 function readToken() {
@@ -55,6 +56,9 @@ export function connect(token: string, open = () => new WebSocket(`ws://${locati
       case "prepare_project":
       case "load_project": return emit({ type:"project_failed", epoch, message });
       case "board_input":
+      case "usb_serial":
+      case "usb_cable":
+      case "usb_dtr":
       case "push_uart_rx": return warn(message);
       default: if (command) emit({ type:"error", epoch, message });
     }
@@ -147,8 +151,10 @@ export function connect(token: string, open = () => new WebSocket(`ws://${locati
       }
       if (v.type === "ack") {
         const r = v.result;
-        if (pending.delete(v.id) && r?.event) emit({ epoch:generation, ...r.event });
-        if (r && r.accepted < r.total) warn(`UART accepted ${r.accepted} of ${r.total} bytes at tick ${r.tick}. Remaining bytes ${r.queued ? "queued" : "dropped"}.`);
+        const usb = pending.get(v.id)?.type.startsWith("usb_");
+        // serve also sends the applied USB inputs in usbRecording.
+        if (pending.delete(v.id) && r?.event && !usb) emit({ epoch:generation, ...r.event });
+        if (r && r.accepted < r.total) warn(`${usb ? "USB" : "UART"} accepted ${r.accepted} of ${r.total} bytes at tick ${r.tick}. Remaining bytes ${r.queued ? "queued" : "dropped"}.`);
         return;
       }
       const { epoch, display } = v;
@@ -176,11 +182,12 @@ export function connect(token: string, open = () => new WebSocket(`ws://${locati
         // Sequence numbers on the wire restart on reconnect. The hook
         // compares snapshots across connections of the same session.
         emit({ ...v, sequence: ++snapshots, frame, terminals: {
-          uart: Array.from({ length: 8 }, (_, i) => tail(i)), rtt: tail(8), defmt: tail(9),
+          uart: Array.from({ length: 8 }, (_, i) => tail(i)), rtt: tail(8), defmt: tail(9), usb: tail(11),
         }} as ConnectSnapshot);
       } else {
         for (const [port, buffer] of parts) {
           if (port < 8) emit({ type: "uart", epoch, port, data: new Uint8Array(buffer) });
+          if (port === 11) emit({ type: "usb_tx", epoch, data: new Uint8Array(buffer) });
           if (port === 8) emit({ type: "rtt", epoch, format: "raw", data: new Uint8Array(buffer) });
           if (port === 9) emit({ type: "rtt", epoch, format: "defmt", data: decoder.decode(buffer, { stream: true }) });
         }
@@ -188,6 +195,9 @@ export function connect(token: string, open = () => new WebSocket(`ws://${locati
         if (v.devices) emit({ ...v, type:"bus_devices" });
         emit({ ...v, type: "host_drives" });
         emit(v);
+      }
+      if (v.usbRecording) {
+        for (const entry of usbInputs(v.usbRecording)) emit({ type:"input_applied", epoch, entry });
       }
       parts.clear();
       if (v.end) notify({ state: "closed", reason: v.end });
@@ -219,8 +229,8 @@ export function connect(token: string, open = () => new WebSocket(`ws://${locati
         socket!.send(text);
         return true;
       };
-      if (command.type === "push_uart_rx") {
-        if (command.data.length > 4096) return fail(id, "UART input exceeds 4096 bytes, accepted 0 bytes");
+      if (command.type === "push_uart_rx" || command.type === "usb_serial") {
+        if (command.data.length > 4096) return fail(id, (command.type === "usb_serial" ? "USB" : "UART") + " input exceeds 4096 bytes, accepted 0 bytes");
         send({ ...command, data:Array.from(command.data) });
       } else if ("data" in command) {
         const { data, type:kind } = command;
