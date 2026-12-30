@@ -108,3 +108,33 @@ test("a correct scenario shows no error in the editor", async ({ page }) => {
   await page.keyboard.type("\nconst mistake: number = 'text';\n");
   await expect(page.locator(".monaco-editor .squiggly-error")).toHaveCount(1, { timeout: 15_000 });
 });
+
+test("colours the source and follows the page theme", async ({ page }) => {
+  await page.goto("/?board=pico");
+  await page.getByRole("button", { name: "Scenario", exact: true }).click();
+  await expectMonaco(page);
+  await page.getByLabel("Example").selectOption("s1_ready_press");
+  const colours = () => page.locator(".monaco-editor .view-line span span").evaluateAll((spans) =>
+    new Set(spans.map((span) => getComputedStyle(span).color)).size);
+  const background = () => page.locator(".monaco-editor .monaco-editor-background").first()
+    .evaluate((node) => getComputedStyle(node).backgroundColor);
+  await expect.poll(colours).toBeGreaterThan(4);
+  await page.getByRole("button", { name: "Light", exact: true }).click();
+  await expect.poll(background).toBe("rgb(255, 255, 254)");
+  await page.getByRole("button", { name: "Dark", exact: true }).click();
+  await expect.poll(background).toBe("rgb(30, 30, 30)");
+  await expect.poll(colours).toBeGreaterThan(4);
+});
+
+test("offers a reload when the editor cannot be fetched", async ({ page }) => {
+  await page.route(/monacoEditor/, (route) => route.fulfill({ status: 404 }));
+  await page.goto("/?board=pico");
+  await page.getByRole("button", { name: "Scenario", exact: true }).click();
+  await expect(page.getByText("The code editor could not be loaded.")).toBeVisible();
+  await page.getByRole("textbox", { name: "Scenario source" }).fill("// kept");
+  await page.unroute(/monacoEditor/);
+  await page.getByRole("button", { name: "Reload page" }).click();
+  await page.getByRole("button", { name: "Scenario", exact: true }).click();
+  await expectMonaco(page);
+  await expect(page.locator(".monaco-editor .view-lines")).toContainText("// kept");
+});

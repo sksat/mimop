@@ -19,14 +19,18 @@ monaco.typescript.typescriptDefaults.setCompilerOptions({
   moduleResolution: monaco.typescript.ModuleResolutionKind.NodeJs,
 });
 
+const themeName = () => document.documentElement.dataset.theme === "dark" ? "vs-dark" : "vs";
+
 export function createMonacoEditor(host: HTMLElement, value: string): ScenarioEditor {
   const model = monaco.editor.createModel(value, "typescript", monaco.Uri.parse("file:///scenario.ts"));
   const editor = monaco.editor.create(host, {
     model,
     automaticLayout: true,
     minimap: { enabled: false },
-    theme: "vs-dark",
+    theme: themeName(),
   });
+  const themeObserver = new MutationObserver(() => monaco.editor.setTheme(themeName()));
+  themeObserver.observe(document.documentElement, { attributes: true, attributeFilter: ["data-theme"] });
   let library: { dispose(): void } | undefined;
   return {
     setValue(next) {
@@ -68,6 +72,7 @@ export function createMonacoEditor(host: HTMLElement, value: string): ScenarioEd
       );
     },
     dispose() {
+      themeObserver.disconnect();
       library?.dispose();
       editor.dispose();
       model.dispose();

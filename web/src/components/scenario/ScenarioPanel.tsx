@@ -42,6 +42,7 @@ export function ScenarioPanel(props: Props) {
   const [seed, setSeed] = useState("0");
   const [limit, setLimit] = useState("");
   const [editorReady, setEditorReady] = useState(false);
+  const [editorFailed, setEditorFailed] = useState(false);
   const hostRef = useRef<HTMLDivElement>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const editorRef = useRef<ScenarioEditor | null>(null);
@@ -113,6 +114,10 @@ export function ScenarioPanel(props: Props) {
       });
       focusFromTextarea(editor, textareaRef.current, sourceRef.current);
       setEditorReady(true);
+    }).catch((error: unknown) => {
+      // A page left open across a deployment asks for a file that no longer exists.
+      console.error("Scenario editor failed to load", error);
+      if (!cancelled) setEditorFailed(true);
     });
     return () => {
       cancelled = true;
@@ -181,6 +186,10 @@ export function ScenarioPanel(props: Props) {
         <p>Tab inserts a tab; press Ctrl+M (macOS: Ctrl+Shift+M) to move focus with Tab.</p>
         <p>Runs from reset. The board stays at the end state.</p>
       </details>
+      {editorFailed && <p className="scenario-row" role="status">
+        The code editor could not be loaded.
+        <button type="button" className="btn" onClick={() => location.reload()}>Reload page</button>
+      </p>}
       <div ref={hostRef} className="scenario-monaco" aria-hidden={!editorReady} />
       {!editorReady && <textarea ref={textareaRef} aria-label="Scenario source" className="scenario-textarea" spellCheck={false} value={source} onChange={(event) => { setEdited(true); setSource(event.target.value); }} />}
       <div className="scenario-row">
