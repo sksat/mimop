@@ -1,0 +1,110 @@
+use super::*;
+use mimop_core::state::SaveState;
+
+thread_local! {
+    static ORACLE: std::cell::RefCell<Option<Box<Rp2040System>>> = const { std::cell::RefCell::new(None) };
+}
+
+pub(super) fn compare(s: &Rp2040System, end: Tick) {
+    ORACLE.with_borrow_mut(|oracle| {
+        let Some(r) = oracle else { return };
+        while r.current_tick < end {
+            r.step_one().unwrap();
+        }
+        assert_eq!(r.current_tick, end);
+        assert_eq!(r.bus.snapshot_bank_state(), s.bus.snapshot_bank_state());
+        assert!(r.bus.sram().as_slice() == s.bus.sram().as_slice());
+        let state = |v: &Rp2040System| {
+            postcard::to_allocvec(&(&v.dma, &v.periph.pio0, &v.periph.pio1, &v.resolved_gpio))
+                .unwrap()
+        };
+        assert_eq!(state(r), state(s), "at {end:?}");
+        if s.current_tick == end {
+            assert_eq!(r.profile.to_json(), s.profile.to_json());
+            assert!(s.save_state().unwrap() == r.save_state().unwrap());
+        }
+    });
+}
+
+fn run(s: &mut Rp2040System, ticks: u64) {
+    let mut r = s.fork().unwrap();
+    r.profile = s.profile.clone();
+    ORACLE.set(Some(Box::new(r)));
+    let end = Tick(s.current_tick.0 + ticks);
+    s.run_until(end);
+    compare(s, end);
+    ORACLE.set(None);
+}
+
+#[test]
+fn dma_shadow_chains() {
+    let mut seed = 725u32;
+    let mut rand = || {
+        seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
+        seed >> 12
+    };
+    for case in 0..12 {
+        let mut s = Rp2040System::new();
+        s.bus.sram_mut().load(0x20000000, &[0x20, 0xbf]);
+        s.core0.cpu.pc = 0x20000000;
+        s.core0.clear_event();
+        s.step_one();
+        assert!(s.dma_alone());
+        let a = rand() % 12;
+        let b = (a + 1 + rand() % 11) % 12;
+        let c = (0..12).find(|&i| i != a && i != b).unwrap();
+        let ram = 0x20010000;
+        let table = 0x20011000;
+        let flags = 9 | (63 << 15) | (1 << 21);
+        // §2.5.6.2. Vary trigger position and register order. The write
+        // ring wraps over one alias group.
+        let count = 1 + rand() % 8;
+        let src = table + 4 * (rand() % 8);
+        let dst = if case % 3 == 0 {
+            0x50000438 + (rand() % 4) * 4096
+        } else {
+            table + 32
+        };
+        let ctrl = flags | (c << 11) | (rand() % 4) << 22;
+        let (off, words) = match case % 3 {
+            0 => (16, [ctrl, src, dst, count]),
+            1 => (32, [ctrl, count, src, dst]),
+            _ => (48, [ctrl, dst, count, src]),
+        };
+        for (i, v) in words.into_iter().enumerate() {
+            s.bus.sram_mut().write32(ram + 4 * i as u32, v);
+        }
+        // A third channel restores the list pointer and chains to the first.
+        s.bus.sram_mut().write32(src, ram);
+        let write = |s: &mut Rp2040System, o, v| s.dma.write_reg(o, v, WriteKind::Normal);
+        write(&mut s, 0x434, 1 | (b << 1) | (15 << 5));
+        s.bus.sram_mut().write32(table + 64, ram);
+        write(&mut s, c * 64, table + 64);
+        write(&mut s, c * 64 + 4, 0x50000000 + a * 64);
+        write(&mut s, c * 64 + 8, 1);
+        write(&mut s, c * 64 + 16, flags | (a << 11));
+        write(&mut s, a * 64, ram);
+        write(&mut s, a * 64 + 4, 0x50000000 + b * 64 + off);
+        write(&mut s, a * 64 + 8, 4);
+        write(
+            &mut s,
+            a * 64 + 12,
+            flags | (a << 11) | 48 | (4 << 6) | (1 << 10),
+        );
+        s.periph.pio0.write_reg(
+            0xc8,
+            (9 + rand() % 16) << 16,
+            WriteKind::Normal,
+            s.current_tick,
+        );
+        s.periph.pio0.set_ctrl(1, s.current_tick);
+        for i in 0..5 {
+            run(&mut s, 1 + u64::from(rand() % 40));
+            if i == 2 {
+                s.restore_state(&s.save_state().unwrap()).unwrap();
+            }
+        }
+        write(&mut s, 0x444, 1 << a);
+        run(&mut s, 8);
+    }
+}

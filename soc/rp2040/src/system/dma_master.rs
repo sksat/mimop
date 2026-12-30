@@ -1,4 +1,6 @@
 use super::*;
+#[cfg(test)]
+mod shadow;
 
 impl Rp2040System {
     pub(super) fn dma_alone(&self) -> bool {
@@ -240,6 +242,8 @@ impl Rp2040System {
     fn sleeping_pio(&mut self, next: &mut u64, blocked: &mut u32) {
         self.step_due_pio();
         self.settle_gpio();
+        #[cfg(test)]
+        shadow::compare(self, Tick(self.current_tick.0 + 1));
         *next = pio_next_due(&self.periph);
         *blocked = self
             .dma
