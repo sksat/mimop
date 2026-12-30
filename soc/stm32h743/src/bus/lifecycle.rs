@@ -22,13 +22,13 @@ impl Stm32h743Bus {
 
     // Reset cannot retract completed output,
     // queued serial input or externally driven GPIO levels.
-    pub(crate) fn reset_at(&mut self, now: Tick, software: bool) {
+    pub(crate) fn reset_at(&mut self, now: Tick, cause: mimop_st_ip::ResetCause) {
         self.sync(now);
-        self.rcc.system_reset(software);
+        self.rcc.system_reset(cause);
         self.qspi.reset();
         self.eth.reset(now, self.rcc.clocks().cpu_hz.into());
         self.flash_if.reset();
-        self.dbg = Dbgmcu::default();
+
         let standby = self.power == PowerState::Standby;
         self.power = PowerState::Run;
         self.pwr.system_reset(standby);

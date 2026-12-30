@@ -69,7 +69,7 @@ const D2RSTF: u32 = 1 << 20;
 const BORRSTF: u32 = 1 << 21;
 const PINRSTF: u32 = 1 << 22;
 const PORRSTF: u32 = 1 << 23;
-const SFTRSTF: u32 = 1 << 24;
+
 const OSC_ON: [u32; 3] = [HSION, CSION, HSEON];
 const HSI: u32 = 64_000_000;
 const CSI: u32 = 4_000_000;
@@ -246,12 +246,11 @@ impl Rcc {
     }
 
     // RM0433 Rev 9 §8.7. System resets accumulate flags and leave the backup domain powered.
-    pub(crate) fn system_reset(&mut self, software: bool) {
+    pub(crate) fn system_reset(&mut self, cause: mimop_st_ip::ResetCause) {
         let mut next = Self::new(self.hse, self.bypass);
         next.lse_hz = self.lse_hz;
         next.regs[BDCR as usize / 4] = self.reg(BDCR);
-        next.regs[RSR as usize / 4] =
-            self.reg(RSR) | PINRSTF | CPURSTF | if software { SFTRSTF } else { 0 };
+        next.regs[RSR as usize / 4] = self.reg(RSR) | cause.rsr();
         *self = next;
     }
 

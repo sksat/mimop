@@ -357,6 +357,12 @@ impl<C: F4Chip> F4Rcc<C> {
     }
 
     /// Read one register or zero for a reserved offset.
+    pub(crate) fn inherit(&mut self, old: &Self, cause: mimop_st_ip::ResetCause) {
+        const FLAGS: u32 = 0xfe00_0000;
+        self.regs[reg::BDCR as usize / 4] = old.read(reg::BDCR);
+        let csr = &mut self.regs[reg::CSR as usize / 4];
+        *csr = (*csr & !FLAGS) | (old.read(reg::CSR) & FLAGS) | cause.csr();
+    }
     pub fn read(&self, offset: u32) -> u32 {
         if C::rcc_writable_mask(offset) == 0
             && !matches!(

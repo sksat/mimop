@@ -32,3 +32,50 @@ pub mod usart_v2;
 pub fn merge(old: u32, value: u32, byte_mask: u32, writable: u32) -> u32 {
     (old & !(byte_mask & writable)) | (value & byte_mask & writable)
 }
+
+#[test]
+fn reset_flags_accumulate_after_rmvf() {
+    use ResetCause::*;
+    for (cause, csr, rsr) in [
+        (Pin, 26, 22),
+        (Software, 28, 24),
+        (Iwdg, 29, 26),
+        (Wwdg, 30, 28),
+    ] {
+        assert_eq!(cause.csr(), (1 << 26) | (1 << csr));
+        assert_eq!(cause.rsr(), (1 << 17) | (1 << 22) | (1 << rsr));
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ResetCause {
+    Pin,
+    Software,
+    Iwdg,
+    Wwdg,
+}
+impl ResetCause {
+    pub fn csr(self) -> u32 {
+        const PINRSTF: u32 = 1 << 26;
+        PINRSTF
+            | match self {
+                Self::Pin => 0,
+                Self::Software => 1 << 28,
+                Self::Iwdg => 1 << 29,
+                Self::Wwdg => 1 << 30,
+            }
+    }
+    // RM0433 Table 56
+    pub fn rsr(self) -> u32 {
+        const PINRSTF: u32 = 1 << 22;
+        const CPURSTF: u32 = 1 << 17;
+        PINRSTF
+            | CPURSTF
+            | match self {
+                Self::Pin => 0,
+                Self::Software => 1 << 24,
+                Self::Iwdg => 1 << 26,
+                Self::Wwdg => 1 << 28,
+            }
+    }
+}

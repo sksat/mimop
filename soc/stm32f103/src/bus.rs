@@ -243,9 +243,17 @@ impl Stm32f103Bus {
         bus
     }
     // A core reset preserves firmware and host-side wires, including queued input.
-    pub(crate) fn rebuilt_for_reset(&mut self, hse_hz: Option<u32>, now: Tick) -> Self {
+    pub(crate) fn rebuilt_for_reset(
+        &mut self,
+        hse_hz: Option<u32>,
+        now: Tick,
+        cause: mimop_st_ip::ResetCause,
+    ) -> Self {
         let mut fresh = Self::new(hse_hz);
         fresh.analog = self.analog;
+        fresh.rcc.inherit(&self.rcc, cause);
+        std::mem::swap(&mut fresh.dbg, &mut self.dbg);
+        fresh.sram = std::mem::take(&mut self.sram);
         fresh.flash = std::mem::take(&mut self.flash);
         fresh.pin_tx = std::mem::take(&mut self.pin_tx);
         fresh.pad_edges = self.pad_edges.take();

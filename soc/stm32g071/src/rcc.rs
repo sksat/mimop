@@ -45,6 +45,12 @@ impl Rcc {
             unsupported: None,
         }
     }
+    pub(crate) fn inherit(&mut self, old: &Self, cause: mimop_st_ip::ResetCause) {
+        const FLAGS: u32 = 0xfe00_0000;
+        self.regs[reg::BDCR as usize / 4] = old.read(reg::BDCR);
+        let csr = &mut self.regs[reg::CSR as usize / 4];
+        *csr = (*csr & !FLAGS) | (old.read(reg::CSR) & FLAGS) | cause.csr();
+    }
     pub fn read(&self, off: u32) -> u32 {
         self.regs.get((off / 4) as usize).copied().unwrap_or(0)
     }
@@ -54,9 +60,7 @@ impl Rcc {
     pub fn unsupported(&self) -> Option<&'static str> {
         self.unsupported
     }
-    pub(crate) fn software_reset_flags(&mut self, previous: u32) {
-        self.regs[(reg::CSR / 4) as usize] = (previous & 0xfe00_0000) | (1 << 28);
-    }
+
     /// Register field masks from the STM32G071 SVD; clock-ready bits stay hardware-owned.
     pub const fn writable_mask(off: u32) -> u32 {
         match off {

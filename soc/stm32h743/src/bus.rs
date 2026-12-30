@@ -1072,7 +1072,7 @@ fn usart_lines_stay_clean_between_accesses_and_events() {
     }
     bus.write32(&(), m::RCC_BASE + 0x90, 1 << 18).unwrap();
     assert!(bus.take_usart_line_change());
-    bus.reset_at(Tick(330), false);
+    bus.reset_at(Tick(330), mimop_st_ip::ResetCause::Pin);
     assert!(bus.take_usart_line_change());
 }
 

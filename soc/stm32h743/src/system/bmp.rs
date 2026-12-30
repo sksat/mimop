@@ -137,7 +137,7 @@ impl Target {
             }
             DFSR_ADDR => self.dfsr &= !v,
             AIRCR_ADDR if v & 0xffff_0000 == AIRCR_VECTKEY && v & AIRCR_SYSRESETREQ != 0 => {
-                if let Err(reason) = self.system.system_reset(true) {
+                if let Err(reason) = self.system.system_reset(mimop_st_ip::ResetCause::Software) {
                     self.system.halt = Some(reason);
                     return false;
                 }

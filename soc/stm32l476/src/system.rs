@@ -101,15 +101,20 @@ impl Stm32l476System {
     }
     /// Reset hardware and restart from flash vectors without rewinding virtual time.
     pub fn reset(&mut self) -> Result<(), String> {
-        self.reset_hardware();
+        self.system_reset(mimop_st_ip::ResetCause::Pin)
+    }
+    fn system_reset(&mut self, cause: mimop_st_ip::ResetCause) -> Result<(), String> {
+        self.reset_hardware(cause);
         self.reset_core();
         self.boot_vectors()?;
         self.sample_irq_lines();
         self.sleep.observe_pending(&self.scs);
         Ok(())
     }
-    fn reset_hardware(&mut self) {
-        self.bus = self.bus.rebuilt_for_reset(self.lse_present, self.tick);
+    fn reset_hardware(&mut self, cause: mimop_st_ip::ResetCause) {
+        self.bus = self
+            .bus
+            .rebuilt_for_reset(self.lse_present, self.tick, cause);
         if let Some(store) = &mut self.lenient_mmio {
             store.clear_values();
         }
@@ -623,7 +628,7 @@ impl Stm32l476System {
             None => {}
             Some(Exit::Halt(reason)) => self.halt = Some(reason),
             Some(Exit::Reset) => {
-                if let Err(error) = self.reset() {
+                if let Err(error) = self.system_reset(mimop_st_ip::ResetCause::Software) {
                     self.halt = Some(error);
                 }
             }

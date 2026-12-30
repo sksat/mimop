@@ -345,8 +345,15 @@ impl Stm32g071Bus {
         self.next_due.set(None);
     }
     /// SRAM and externally driven wires survive SYSRESETREQ (RM0444 reset domain).
-    pub(crate) fn rebuilt_for_reset(&mut self, hse_hz: Option<u32>, now: Tick) -> Self {
+    pub(crate) fn rebuilt_for_reset(
+        &mut self,
+        hse_hz: Option<u32>,
+        now: Tick,
+        cause: mimop_st_ip::ResetCause,
+    ) -> Self {
         let mut fresh = Self::new(hse_hz);
+        fresh.rcc.inherit(&self.rcc, cause);
+        std::mem::swap(&mut fresh.dbgmcu, &mut self.dbgmcu);
         fresh.flash = std::mem::take(&mut self.flash);
         fresh.sram = std::mem::take(&mut self.sram);
         fresh.pin_tx = std::mem::take(&mut self.pin_tx);

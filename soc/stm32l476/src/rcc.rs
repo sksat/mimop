@@ -175,6 +175,12 @@ impl Rcc {
             unsupported: None,
         }
     }
+    pub(crate) fn inherit(&mut self, old: &Self, cause: mimop_st_ip::ResetCause) {
+        const FLAGS: u32 = 0xff00_0000;
+        self.regs[reg::BDCR as usize / 4] = old.read(reg::BDCR);
+        let csr = &mut self.regs[reg::CSR as usize / 4];
+        *csr = (*csr & !FLAGS) | (old.read(reg::CSR) & FLAGS) | cause.csr();
+    }
     pub fn read(&self, off: u32) -> u32 {
         self.regs.get(off as usize / 4).copied().unwrap_or(0)
     }

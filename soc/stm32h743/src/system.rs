@@ -142,18 +142,18 @@ impl Stm32h743System {
     }
     /// Reset hardware and restart from flash vectors without rewinding virtual time.
     pub fn reset(&mut self) -> Result<(), String> {
-        self.system_reset(false)
+        self.system_reset(mimop_st_ip::ResetCause::Pin)
     }
-    fn system_reset(&mut self, software: bool) -> Result<(), String> {
-        self.reset_hardware(software);
+    fn system_reset(&mut self, cause: mimop_st_ip::ResetCause) -> Result<(), String> {
+        self.reset_hardware(cause);
         self.reset_core();
         self.boot_vectors()?;
         self.sample_irq_lines(self.cpu.pc());
         self.sleep.observe_pending(&self.scs);
         Ok(())
     }
-    fn reset_hardware(&mut self, software: bool) {
-        self.bus.reset_at(self.tick, software);
+    fn reset_hardware(&mut self, cause: mimop_st_ip::ResetCause) {
+        self.bus.reset_at(self.tick, cause);
         if let Some(store) = &mut self.lenient_mmio {
             store.clear_values();
         }
@@ -504,7 +504,7 @@ impl Stm32h743System {
         }
         if self.bus.power == PowerState::Standby {
             if self.bus.pwr().wakeup_pending()
-                && let Err(reason) = self.system_reset(false)
+                && let Err(reason) = self.system_reset(mimop_st_ip::ResetCause::Pin)
             {
                 self.halt = Some(reason);
             }
@@ -790,7 +790,7 @@ impl Stm32h743System {
             None => {}
             Some(Exit::Halt(reason)) => self.halt = Some(reason),
             Some(Exit::Reset) => {
-                if let Err(error) = self.system_reset(true) {
+                if let Err(error) = self.system_reset(mimop_st_ip::ResetCause::Software) {
                     self.halt = Some(error);
                 }
             }

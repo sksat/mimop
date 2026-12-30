@@ -867,6 +867,9 @@ impl Stm32g071System {
         }
     }
     pub fn reset(&mut self) -> Result<(), String> {
+        self.system_reset(mimop_st_ip::ResetCause::Pin)
+    }
+    fn system_reset(&mut self, cause: mimop_st_ip::ResetCause) -> Result<(), String> {
         self.debug.clear_skip();
         let sp = self
             .bus
@@ -879,7 +882,7 @@ impl Stm32g071System {
         if pc & 1 == 0 {
             return Err(format!("reset vector {pc:#010x} lacks Thumb bit"));
         }
-        self.bus = self.bus.rebuilt_for_reset(self.hse_hz, self.tick);
+        self.bus = self.bus.rebuilt_for_reset(self.hse_hz, self.tick, cause);
         self.cpu = CpuState::default();
         self.last_instruction_ok = false;
         self.cpu.sp_main = sp;
@@ -1144,11 +1147,8 @@ impl Stm32g071System {
             return false;
         }
         if self.scs.scb.take_sysreset_request() {
-            let flags = self.bus.rcc.read(crate::rcc::reg::CSR);
-            if let Err(e) = self.reset() {
+            if let Err(e) = self.system_reset(mimop_st_ip::ResetCause::Software) {
                 self.halt = Some(e);
-            } else {
-                self.bus.rcc.software_reset_flags(flags);
             }
             return true;
         }

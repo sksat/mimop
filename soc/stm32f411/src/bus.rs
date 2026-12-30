@@ -642,8 +642,16 @@ impl<C: F4Chip> Stm32f4Bus<C> {
     }
 
     /// Rebuild MCU state while retaining already routed output and external wire inputs.
-    pub(crate) fn rebuilt_for_reset(&mut self, hse_hz: Option<u32>, now: Tick) -> Self {
+    pub(crate) fn rebuilt_for_reset(
+        &mut self,
+        hse_hz: Option<u32>,
+        now: Tick,
+        cause: mimop_st_ip::ResetCause,
+    ) -> Self {
         let mut fresh = Self::new(hse_hz);
+        fresh.rcc.inherit(&self.rcc, cause);
+        std::mem::swap(&mut fresh.dbg, &mut self.dbg);
+        fresh.sram = std::mem::take(&mut self.sram);
         fresh.flash = std::mem::take(&mut self.flash);
         fresh.adc.host = self.adc.host;
         fresh.adc.vref_mv = self.adc.vref_mv;

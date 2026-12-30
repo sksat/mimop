@@ -149,10 +149,17 @@ impl Stm32l476Bus {
         bus.sample_exti(true);
         bus
     }
-    pub(crate) fn rebuilt_for_reset(&mut self, lse_present: bool, now: Tick) -> Self {
+    pub(crate) fn rebuilt_for_reset(
+        &mut self,
+        lse_present: bool,
+        now: Tick,
+        cause: mimop_st_ip::ResetCause,
+    ) -> Self {
         let mut bus = Self::with_oscillators(lse_present, self.rcc.hse_hz);
         bus.adc.reset(now);
         bus.adc.inputs = self.adc.inputs;
+        bus.rcc.inherit(&self.rcc, cause);
+        std::mem::swap(&mut bus.dbg, &mut self.dbg);
         bus.flash = std::mem::take(&mut self.flash);
         bus.sram = std::mem::take(&mut self.sram);
         bus.links.inherit_ports(&mut self.links);
