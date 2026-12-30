@@ -155,13 +155,13 @@ mimop run fw.elf --board pico2 --revision a2 --errata RP2350-E2=off
 
 Pico の Tock は、コンソールを USB から UART0 に変更して確認しています。
 
-エミュレータ上の Pico 2 で動作する F Prime に、地上局ソフトウェア (F Prime GDS) からコマンドを送る様子。右の mimop の画面には、UART を流れるバイト列が表示される：
-
-![F Prime GDS と mimop の画面。送信したコマンドが端末に表示され、GDS にはイベントとテレメトリーの値が表示される](assets/demo/fprime.gif)
-
 エミュレータ上の NUCLEO-H753ZI で動作する [C2A](https://github.com/arkedge/c2a-core) (人工衛星のフライトソフトウェアのフレームワーク) に、C2A DevTools からコマンドを送る様子。C2A が受信数 (`CMD: GS`) を数え、テレメトリーを返す：
 
 ![C2A DevTools と mimop の画面。コマンドを 2 つ送ると端末に表示された C2A の受信数が増え、DevTools にテレメトリーの値が表示される](assets/demo/c2a.gif)
+
+エミュレータ上の Pico 2 で動作する F Prime に、地上局ソフトウェア (F Prime GDS) からコマンドを送る様子。右の mimop の画面には、UART を流れるバイト列が表示される：
+
+![F Prime GDS と mimop の画面。送信したコマンドが端末に表示され、GDS にはイベントとテレメトリーの値が表示される](assets/demo/fprime.gif)
 
 Zephyr、F Prime、C2A、Hubris のアプリケーションをビルドして実行する手順は [Running real-world applications](docs/running-applications.md) を参照してください。
 

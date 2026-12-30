@@ -166,15 +166,15 @@ Operating systems and frameworks tested on each board:
 
 On the Pico, Tock was tested with its console moved from USB to UART0.
 
-The F Prime ground system (GDS) sends a command to F Prime on an emulated Pico 2.
-mimop shows the bytes on its UART:
-
-![The GDS page beside mimop: a command is sent and appears in the terminal, then its events and the telemetry values appear in the GDS](assets/demo/fprime.gif)
-
 C2A DevTools sends commands to [C2A](https://github.com/arkedge/c2a-core), a framework for the flight
 software of satellites, on an emulated NUCLEO-H753ZI. C2A counts them (`CMD: GS`) and returns telemetry:
 
 ![C2A DevTools beside mimop: two commands are sent, the counter of C2A in the terminal goes up, and the telemetry values appear in DevTools](assets/demo/c2a.gif)
+
+The F Prime ground system (GDS) sends a command to F Prime on an emulated Pico 2.
+mimop shows the bytes on its UART:
+
+![The GDS page beside mimop: a command is sent and appears in the terminal, then its events and the telemetry values appear in the GDS](assets/demo/fprime.gif)
 
 [Running real-world applications](https://github.com/sksat/mimop/blob/main/docs/running-applications.md) explains how to
 build and run applications for Zephyr, F Prime, C2A and Hubris.
