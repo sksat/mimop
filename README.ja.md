@@ -216,7 +216,7 @@ mimop run fw.elf --board pico --web
 
 ![picocom でエミュレータの UART に接続し、Zephyr のシェルでコマンドを実行する](assets/demo/zephyr-shell.gif)
 
-## GDB と probe-rs
+## デバッガの接続
 
 `--gdb` で GDB の接続を待ちます。
 

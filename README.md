@@ -232,7 +232,7 @@ The Zephyr shell in a serial terminal:
 
 ![picocom connects to the emulated UART, and the Zephyr shell answers commands](assets/demo/zephyr-shell.gif)
 
-## GDB and probe-rs
+## Connecting a debugger
 
 `--gdb` waits for GDB:
 
