@@ -1,4 +1,4 @@
-import { act, render, screen, renderHook } from "@testing-library/react";
+import { act, fireEvent, render, screen, renderHook } from "@testing-library/react";
 import { it, expect, vi } from "vitest";
 import App from "../App";
 import { useEmulatorWorker } from "../hooks/useEmulatorWorker";
@@ -130,4 +130,26 @@ it("retains the server project's arrangement on join", () => {
   const project = {name:"switch", at:{board:{x:42,y:5}}};
   act(() => fake.emit({...snapshot, project}));
   expect(result.current.remoteProject).toEqual(project);
+});
+
+it("keeps the USB terminal on a native resync and sends lines only in control", async () => {
+  transport.status = { ...transport.status, role:"observe", capabilities:{...transport.status.capabilities, input:true} };
+  transport.send.mockClear();
+  render(<App />);
+  const joined: ConnectSnapshot = { ...snapshot, inputs:{...snapshot.inputs, usb:true},
+    usb:{ cable:true, status:"ready" }, terminals:{...snapshot.terminals, usb:snapshot.terminals.uart[0]} };
+  act(() => transport.emit(joined));
+  expect(screen.getByLabelText("USB output")).toHaveValue("...(truncated)\nready");
+  expect(screen.getByLabelText("Disconnect USB")).toHaveAttribute("aria-disabled", "true");
+  expect(transport.send).not.toHaveBeenCalledWith({type:"usb_dtr", high:true});
+  act(() => transport.update({...transport.status, role:"control"}));
+  expect(transport.send).toHaveBeenCalledWith({type:"usb_dtr", high:true});
+  fireEvent.click(screen.getByLabelText("Send line"));
+  const field = screen.getByLabelText("Send to USB");
+  fireEvent.change(field, {target:{value:"test"}});
+  fireEvent.keyDown(field, {key:"Enter"});
+  expect(transport.send).toHaveBeenCalledWith({type:"usb_serial",data:new TextEncoder().encode("test\n")});
+  fireEvent.click(screen.getByRole("button", {name:"UART1"}));
+  await act(async () => transport.emit({...joined,sequence:43}));
+  expect(screen.getByRole("button", {name:"UART1"})).toHaveAttribute("aria-pressed","true");
 });

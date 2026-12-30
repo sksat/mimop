@@ -129,6 +129,8 @@ function Workbench({
     pending: emu.pendingDrives,
     pendingAnalog: emu.pendingAnalog,
     caps: emu.inputCaps,
+    usbCable: emu.usb?.cable,
+    onUsbCable: plugged => emu.sendUsb({ type: "usb_cable", plugged }),
     onDrive: (pin, level) => emu.sendBoardInput({ kind: "gpio", pin, level }),
     onAnalog: (channel, millivolts) => emu.sendBoardInput({ kind: "adc", channel, millivolts }),
     onReset: () => emu.sendBoardInput({ kind: "reset" }),
@@ -415,6 +417,8 @@ function Workbench({
             <TerminalPanel inputReason={denied.input} key={emu.loadId}
               board={board}
               scenarioBusy={scenarioBusy}
+              usb={emu.inputCaps?.usb ? emu.usb ?? { cable:false, status:"detached" } : undefined}
+              sendUsb={emu.sendUsb}
               pushUartRx={emu.pushUartRx}
               terminals={emu.terminals}
               rttAvailable={emu.rttAvailable}

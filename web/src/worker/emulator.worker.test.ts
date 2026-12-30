@@ -2259,6 +2259,7 @@ it("keeps USB plugged across reset and starts new firmware unplugged", () => {
   let cable = false;
   const bridge = { ...createMockBridge(), input_capabilities_json: () => '{"usb":true}',
     load_elf: () => { cable = false; },
+    restore_state: () => { cable = true; },
     usb_state_json: () => JSON.stringify({ cable, status:cable ? "enumerating" : "detached" }),
     usb_cable: (value:boolean) => { cable = value; },
     drain_usb_tx_bytes: () => new Uint8Array(),
@@ -2276,4 +2277,6 @@ it("keeps USB plugged across reset and starts new firmware unplugged", () => {
   expect(events).toContainEqual({type:"input_applied",epoch:2,entry:{tick:0,action:{kind:"usb_cable",plugged:true}}});
   handle(load);
   expect(cable).toBe(false);
+  handle({ type:"restore_state", data:new Uint8Array([9]) });
+  expect(events).toContainEqual({type:"usb_state",epoch:4,usb:{cable:true,status:"enumerating"}});
 });

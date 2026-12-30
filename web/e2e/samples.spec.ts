@@ -101,7 +101,21 @@ for (const board of [
       await expect(status).toHaveText("Ready");
       await page.getByRole("button", { name: "Run", exact: true }).click();
 
-      if (sample.id.endsWith("blink")) {
+      if (sample.id.endsWith("-usb-serial")) {
+        await showTerminal(page);
+        const socket = page.locator(".usb-socket");
+        await expect(socket).toHaveAccessibleName("Connect USB");
+        await socket.click();
+        await expect(socket).toHaveAccessibleName("Disconnect USB");
+        await expect(page.getByRole("button", {name:"USB", exact:true})).toHaveAttribute("aria-pressed", "true", {timeout:15000});
+        await page.getByRole("button", {name:"Send line"}).click();
+        const input = page.getByLabel("Send to USB");
+        await input.fill("hello USB");
+        await input.press("Enter");
+        await expect(page.getByLabel("USB output")).toHaveValue("hello USB\n");
+        await socket.press("Enter");
+        await expect(page.getByText(/USB is not connected/)).toBeVisible();
+      } else if (sample.id.endsWith("blink")) {
         if (board.startsWith("nucleo-") || sample.id.startsWith("embassy-")) {
           if (!sample.id.startsWith("embassy-")) {
             const banner = sample.id === "h743-blink" ? /clock400/
@@ -212,6 +226,10 @@ for (const board of [
 
       await page.getByRole("group", { name: "Emulator controls" }).getByRole("button", { name: "Reset", exact: true }).click();
       await expect(status).toHaveText("Ready");
+      if (sample.id.endsWith("-usb-serial")) {
+        await expect(page.locator(".usb-socket")).toHaveAccessibleName("Connect USB");
+        await expect(page.getByLabel("USB output")).toHaveValue("");
+      }
       await expect(page.getByText("0 ticks")).toBeVisible();
       await expect(page.locator(".elf-file-name")).toHaveText(
         `${sample.id}.elf`,

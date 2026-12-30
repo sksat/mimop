@@ -181,6 +181,15 @@ I2C0.
 
 ## USB serial port
 
+In the browser, choose **USB serial** from the firmware menu on Pico or
+Pico 2 and click **Run**. Click the USB socket on the board, or select
+**USB** in the terminal and click **Connect USB**. Type a line to see
+the sample echo it. Click the socket again to unplug.
+
+Reset keeps the cable connected. Loading new firmware or changing boards
+unplugs it. Loading a snapshot restores the saved connection. In a shared
+session, take control to connect or type.
+
 Use `--usb` to connect another program to the first CDC ACM serial port
 provided by your firmware. This command plugs in a virtual full-speed USB
 cable, prints the terminal path on stderr and waits for you to open it.

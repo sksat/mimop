@@ -111,3 +111,11 @@
 .terminal-hex > div > div { position: absolute; }
 .terminal-hex span { opacity: .68; }
 .hex-ruler { position: absolute; top: 0; width: 1ch; visibility: hidden; }
+.usb-setup { overflow: auto; padding: 12px; font-size: 14px; line-height: 1.6; }
+.usb-setup button { color: var(--text); background: var(--panel); }
+@media (max-width: 480px) {
+  .terminal-header:has(.terminal-ports > :nth-child(3)) .terminal-size { display: none; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .tx-dot[data-flow] { background: transparent; }
+}

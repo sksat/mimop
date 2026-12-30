@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import type { Board } from "../wasm";
 import type { RecordingState } from "../recording/log";
 import { exportBlockReason } from "../recording/log";
@@ -64,7 +64,7 @@ export function RecordedInputs({
     a.click();
     setTimeout(() => URL.revokeObjectURL(url), 0);
   };
-  const hasUsb = recording.entries.some(e => e.action.kind.startsWith("usb_"));
+  const hasUsb = useMemo(() => recording.entries.some(e => e.action.kind.startsWith("usb_")), [recording.entries]);
   const openScenario = () => onOpenScenario?.(toScenarioTs(recording.entries, {
     board,
     sysClkHz,

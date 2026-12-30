@@ -1,4 +1,5 @@
 import { useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
+import type { UsbCommand, UsbState } from "../session/protocol";
 import { BOARD_UART_PORTS } from "../boards";
 import { Icon } from "../components/Icon";
 import { UartRxInput } from "../components/UartRxInput";
@@ -11,6 +12,8 @@ import "./terminal.css";
 
 type Props = Pick<ReturnType<typeof useEmulatorWorker>, "terminals" | "rttAvailable" | "pushUartRx"> & {
   board: Board;
+  usb?: UsbState;
+  sendUsb?: (command: UsbCommand) => void;
   scenarioBusy: boolean;
   inputReason?: string;
   mobileOpen?: boolean;
@@ -77,7 +80,7 @@ function Transcript({ channel: { port, name } }: { channel: Channel }) {
   return <textarea className="visually-hidden" tabIndex={-1} readOnly ref={ref} aria-label={name + " output"} />;
 }
 
-export function TerminalPanel({ board, scenarioBusy, inputReason, pushUartRx, mobileOpen, terminals, rttAvailable }: Props) {
+export function TerminalPanel({ board, usb, sendUsb, scenarioBusy, inputReason, pushUartRx, mobileOpen, terminals, rttAvailable }: Props) {
   const [mode, setMode] = useState(() => {
     try { return localStorage.getItem("mimop:terminal-mode") === "Hex" ? "Hex" : "Text"; }
     catch { return "Text"; }
@@ -87,6 +90,21 @@ export function TerminalPanel({ board, scenarioBusy, inputReason, pushUartRx, mo
   const [open, setOpen] = useState(true);
   const [line, setLine] = useState(false);
   const [selected, setSelected] = useState("UART0");
+  const [autoSelect, setAutoSelect] = useState(true);
+  const ready = usb?.cable && usb.status === "ready";
+  if (ready && autoSelect) {
+    setAutoSelect(false);
+    setSelected("USB");
+  }
+  useLayoutEffect(() => {
+    if (!ready || inputReason || scenarioBusy || !sendUsb) return;
+    // CDC PSTN §6.3.12. DTR follows the open port across tab changes.
+    const epoch = terminals.usb.snapshot().epoch;
+    sendUsb({ type:"usb_dtr", high:true });
+    return () => {
+      if (epoch === terminals.usb.snapshot().epoch) sendUsb({ type:"usb_dtr", high:false });
+    };
+  }, [ready, inputReason, scenarioBusy, sendUsb, terminals]);
   const [size, setSize] = useState("");
   const screen = useRef<HTMLDivElement>(null);
   const terminal = useRef<ReturnType<typeof mountTerminal> | null>(null);
@@ -97,15 +115,19 @@ export function TerminalPanel({ board, scenarioBusy, inputReason, pushUartRx, mo
     name: "UART" + uart, port: terminals.uart[uart], uart,
     peer: board.startsWith("nucleo-") ? "ST-LINK" : board === "arduino-uno" ? "USB serial" : "Serial adapter",
   }));
+  if (usb) channels.push({ name:"USB", port:terminals.usb, peer:"USB serial" });
   if (raw || ((rttAvailable || channels.length === 0) && !decoded)) channels.push({ name: "RTT", port: terminals.rtt, peer: "Debug probe" });
   if (decoded) channels.push({ name: "defmt", port: terminals.defmt, peer: "RTT · Debug probe" });
   const requested = selected === "RTT" && decoded && !raw ? "defmt" : selected;
   const { name, port, uart } = channels.find(c => c.name === requested) ?? channels[0];
   const hex = mode === "Hex" && name !== "defmt";
-  const visible = mobileOpen ?? open;
+  const usbSelected = name === "USB";
+  const setup = usbSelected && !ready;
+  const visible = (mobileOpen ?? open) && !setup;
   // xterm.reset retains partial UTF-8 and escape sequences across resets.
   const revision = useSyncExternalStore(port.observe, port.revision);
-  const extras = channels.slice(3);
+  const shown = usb ? Math.max(3, BOARD_UART_PORTS[board].length + 1) : 3;
+  const extras = channels.slice(shown);
   const extraUnread = useSyncExternalStore(terminals.rtt.observe, () => terminals.rtt.snapshot().hasUnread);
   const defmtUnread = useSyncExternalStore(terminals.defmt.observe, () => terminals.defmt.snapshot().hasUnread);
 
@@ -116,14 +138,19 @@ export function TerminalPanel({ board, scenarioBusy, inputReason, pushUartRx, mo
 
   useLayoutEffect(() => {
     if (!visible) return;
-    const send = uart === undefined || scenarioBusy || inputReason ? undefined : (data: Uint8Array) => pushUartRx(uart, data);
+    const send = scenarioBusy || inputReason ? undefined
+      : usbSelected ? (data: Uint8Array) => sendUsb?.({ type:"usb_serial", data })
+      : uart === undefined ? undefined : (data: Uint8Array) => {
+        setAutoSelect(false);
+        pushUartRx(uart, data);
+      };
     const instance = mountTerminal(screen.current!, port, name, send, setSize);
     terminal.current = instance;
     return () => {
       instance.dispose();
       terminal.current = null;
     };
-  }, [name, port, pushUartRx, revision, inputReason, scenarioBusy, uart, visible]);
+  }, [name, port, usbSelected, sendUsb, pushUartRx, revision, inputReason, scenarioBusy, uart, visible]);
 
   useLayoutEffect(() => {
     if (!visible) return;
@@ -171,7 +198,7 @@ export function TerminalPanel({ board, scenarioBusy, inputReason, pushUartRx, mo
     <header className="terminal-header" title={keyboardHelp}>
       <strong>Terminal</strong>
       <div className="terminal-ports">
-        {channels.slice(0, 3).map(label)}
+        {channels.slice(0, shown).map(label)}
       </div>
       {extras.length > 0 && <details className="terminal-actions extra-ports">
         <summary data-unread={extraUnread || defmtUnread}>
@@ -190,7 +217,7 @@ export function TerminalPanel({ board, scenarioBusy, inputReason, pushUartRx, mo
           }}>{value}</button>)}
       </div>}
       {scenarioBusy ? <span title="Input disabled during scenario">Scenario</span> :
-        uart !== undefined && <button disabled={!!inputReason} aria-description={inputReason} aria-label="Send line" title="Send line" aria-expanded={line}
+        (uart !== undefined || (usbSelected && ready)) && <button disabled={!!inputReason} aria-description={inputReason} aria-label="Send line" title="Send line" aria-expanded={line}
           onClick={() => { setOpen(true); setLine(!line); }}>↵</button>}
       <details ref={actions} className="terminal-actions" onMouseDown={e => { if (hex) e.preventDefault(); }} onKeyDown={e => {
         if (e.key === "Escape") {
@@ -211,11 +238,24 @@ export function TerminalPanel({ board, scenarioBusy, inputReason, pushUartRx, mo
     </header>
     <div id="ports" className="uart-container">
       {channels.map(channel => <Transcript key={channel.name} channel={channel} />)}
-      {BOARD_UART_PORTS[board].map(index => <div key={index} hidden={!line || uart !== index}>
+      {BOARD_UART_PORTS[board].map(index => <div key={index} hidden={!line || uart !== index} onChangeCapture={() => setAutoSelect(false)}>
         <UartRxInput hex={mode === "Hex"} label={"UART" + index} disabled={scenarioBusy || !!inputReason} disabledReason={inputReason}
           onSend={data => pushUartRx(index, data)} />
       </div>)}
-      <div className="terminal-screen">
+      {usb && <div hidden={!line || !usbSelected || !ready}>
+        <UartRxInput hex={hex} label="USB" disabled={!ready || scenarioBusy || !!inputReason}
+          disabledReason={inputReason} onSend={data => sendUsb?.({ type:"usb_serial", data })} />
+      </div>}
+      {setup && usb && <div className="usb-setup" role="status">
+        {!usb.cable ? <>USB is not connected. Click the USB connector on the board, or{" "}
+          <button disabled={scenarioBusy || !!inputReason} aria-description={inputReason}
+            onClick={() => sendUsb?.({type:"usb_cable", plugged:true})}>Connect USB</button></>
+          : usb.status === "no_serial" ? "The USB device has no serial port"
+          : usb.status === "malformed" ? "Invalid USB device descriptor."
+          : usb.status === "stalled" ? "USB setup stalled."
+          : "Waiting for the firmware to set up USB…"}
+      </div>}
+      <div className="terminal-screen" hidden={setup}>
         <div className="terminal-text" data-covered={hex} ref={screen} />
         {hex && <div className="terminal-hex" role="region" aria-label={name + " hex output"}
           ref={hexHost} onClick={() => {

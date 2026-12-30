@@ -76,3 +76,19 @@ it.each(["nucleo-f411re", "nucleo-f446re", "nucleo-l476rg", "nucleo-g071rb", "nu
   fireEvent.click(screen.getByText(/Recorded inputs \(2\)/));
   expect(screen.queryByRole("button", { name: "B1" })).toBeNull();
 });
+
+it("shows USB actions and offers only lossless replay", () => {
+  const entries: RecordingState["entries"] = [
+    {tick:0, action:{kind:"usb_cable",plugged:true}},
+    {tick:1, action:{kind:"usb_serial",bytes:[65,10]}},
+    {tick:2, action:{kind:"usb_cable",plugged:false}},
+  ];
+  render(<RecordedInputs board="pico" recording={{...recording,entries}} sysClkHz={1000000} endTick={3}
+    buttons={[]} enabled onButton={vi.fn()} onOpenScenario={vi.fn()} />);
+  fireEvent.click(screen.getByText(/Recorded inputs \(3\)/));
+  expect(screen.getByText("USB cable plugged in")).toBeVisible();
+  expect(screen.getByText('USB "A\\n"')).toBeVisible();
+  expect(screen.getByText("USB cable unplugged")).toBeVisible();
+  expect(screen.getByRole("button", {name:"Copy TOML"})).toBeEnabled();
+  expect(screen.getByRole("button", {name:"Open as scenario"})).toBeDisabled();
+});

@@ -159,3 +159,17 @@ it("restores USB tail, follows stream 11 and restricts input to the controller",
   expect(JSON.parse(s.sent[0])).toMatchObject({ type:"usb_serial", data:[0,255] });
   t.close();
 });
+
+it("records USB input once when serve acknowledges and publishes the same write", () => {
+  const s = new Socket();
+  const t = connect("secret", () => s as unknown as WebSocket);
+  const events = vi.fn();
+  t.subscribe(events, vi.fn());
+  s.emit({ type:"connect_snapshot", epoch:1, sequence:1, role:"control", truncated:[] });
+  t.send({ type:"usb_serial", data:new Uint8Array([65]) });
+  const entry = {tick:5, action:{kind:"usb_serial", bytes:[65]}};
+  s.emit({type:"ack", id:JSON.parse(s.sent[0]).id, result:{event:{type:"input_applied",entry}}});
+  s.emit({type:"state", epoch:1, sequence:2, role:"control", usbRecording:'{"tick":5,"usb":"serial","bytes":[65]}\n'});
+  expect(events.mock.calls.flat().filter(e => e.type === "input_applied")).toEqual([{type:"input_applied",epoch:1,entry}]);
+  t.close();
+});

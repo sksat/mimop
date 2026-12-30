@@ -13,6 +13,9 @@ All crates in the workspace share one version and are released together.
 
 ### Added
 
+- Connect a virtual USB cable on the board and use the USB terminal in
+  the browser. Pico and Pico 2 include a **USB serial** echo sample.
+
 - [USB serial](docs/connecting.md#usb-serial-port) for `run` and `check` via
   `--usb`, including input recording, replay and text assertions. The native
   web protocol and WASM bindings expose the cable, DTR and serial bytes.

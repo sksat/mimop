@@ -121,3 +121,71 @@ it.each(["nrf52840-dk", "xiao-nrf52840"] as const)("opens RTT then follows defmt
   act(() => terminals.defmt.append("led on!"));
   expect(screen.getByLabelText("defmt output")).toBeDefined();
 });
+
+it("selects USB once and keeps DTR independent of tab visibility", () => {
+  const sendUsb = vi.fn();
+  const terminals = new TerminalSession();
+  const props = { terminals, board:"pico", scenarioBusy:false, pushUartRx:vi.fn(), sendUsb, rttAvailable:false } as const;
+  const ready = <TerminalPanel {...props} usb={{cable:true,status:"ready"}} />;
+  const detached = <TerminalPanel {...props} usb={{cable:false,status:"detached"}} />;
+  const { rerender } = render(detached);
+  const tab = screen.getByRole("button", { name:"USB" });
+  rerender(ready);
+  expect(tab).toHaveAttribute("aria-pressed", "true");
+  expect(sendUsb).toHaveBeenCalledWith({type:"usb_dtr",high:true});
+  fireEvent.click(screen.getByRole("button", {name:"UART1"}));
+  act(() => terminals.usb.append("hello"));
+  expect(tab).toHaveAttribute("data-unread", "true");
+  expect(sendUsb).toHaveBeenCalledTimes(1);
+  rerender(detached);
+  expect(sendUsb).toHaveBeenLastCalledWith({type:"usb_dtr",high:false});
+  fireEvent.click(tab);
+  fireEvent.click(screen.getByRole("button", { name:"Connect USB" }));
+  expect(sendUsb).toHaveBeenLastCalledWith({type:"usb_cable",plugged:true});
+  fireEvent.click(screen.getByRole("button", {name:"UART0"}));
+  rerender(ready);
+  expect(tab).toHaveAttribute("aria-pressed", "false");
+});
+
+it("leaves a UART draft selected and explains USB setup to observers", () => {
+  const props = { terminals:new TerminalSession(), board:"pico", scenarioBusy:false,
+    pushUartRx:vi.fn(), sendUsb:vi.fn(), rttAvailable:false } as const;
+  const { rerender } = render(<TerminalPanel {...props} usb={{cable:true,status:"enumerating"}} />);
+  fireEvent.click(screen.getByRole("button", {name:"Send line"}));
+  fireEvent.change(screen.getByLabelText("Send to UART0"), {target:{value:"draft"}});
+  rerender(<TerminalPanel {...props} usb={{cable:true,status:"ready"}} inputReason="Observe only" />);
+  expect(screen.getByRole("button", { name:"UART0" })).toHaveAttribute("aria-pressed","true");
+  fireEvent.click(screen.getByRole("button", {name:"USB"}));
+  expect(screen.getByLabelText("Send to USB")).toBeDisabled();
+  rerender(<TerminalPanel {...props} usb={{cable:true,status:"no_serial"}} inputReason="Observe only" />);
+  expect(screen.getByText("The USB device has no serial port")).toBeVisible();
+  expect(props.sendUsb).not.toHaveBeenCalled();
+});
+
+it("shows setup failures, sends exact hex bytes and clears only USB", ({ onTestFinished }) => {
+  vi.stubGlobal("ResizeObserver", class { observe() {} disconnect() {} });
+  onTestFinished(() => { vi.unstubAllGlobals(); });
+  const terminals = new TerminalSession();
+  const sendUsb = vi.fn();
+  const props = { terminals, board:"pico", scenarioBusy:false, sendUsb, pushUartRx:vi.fn(), rttAvailable:false } as const;
+  const {rerender} = render(<TerminalPanel {...props} usb={{cable:true,status:"enumerating"}} />);
+  fireEvent.click(screen.getByRole("button", {name:"USB"}));
+  expect(screen.getByText(/Waiting for the firmware/)).toBeVisible();
+  for (const status of ["stalled", "malformed"] as const) {
+    rerender(<TerminalPanel {...props} usb={{cable:true,status}} />);
+    expect(screen.getByRole("status")).toHaveTextContent(/stalled|Invalid USB/);
+  }
+  rerender(<TerminalPanel {...props} usb={{cable:true,status:"ready"}} />);
+  fireEvent.click(screen.getByRole("button", {name:"Hex"}));
+  fireEvent.click(screen.getByRole("button", {name:"Send line"}));
+  const field = screen.getByLabelText("Send to USB");
+  fireEvent.change(field, {target:{value:"00 ff"}});
+  fireEvent.keyDown(field, {key:"Enter"});
+  expect(sendUsb).toHaveBeenLastCalledWith({type:"usb_serial",data:new Uint8Array([0,255])});
+  act(() => { terminals.usb.append("usb"); terminals.uart[0].append("uart"); });
+  fireEvent.click(screen.getByRole("button", {name:"Terminal actions"}));
+  fireEvent.click(screen.getByText("Clear"));
+  expect(terminals.usb.text()).toBe("");
+  expect(terminals.uart[0].text()).toBe("uart");
+  localStorage.removeItem("mimop:terminal-mode");
+});

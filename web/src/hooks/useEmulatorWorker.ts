@@ -289,7 +289,7 @@ export function useEmulatorWorker(board: Board, bootSession?: BootSession, defer
           setSampleError(null);
           setWarning(null);
           setError(null);
-          setLoadId(id => id + 1);
+          if (joins || event.epoch !== previousEpoch) setLoadId(id => id + 1);
           setMemoryParts(null);
           setDebugSnapshotRaw(null);
           setResetAvailable(event.resetAvailable);
@@ -605,6 +605,7 @@ export function useEmulatorWorker(board: Board, bootSession?: BootSession, defer
     // WF-G: close the previous UART generation before clearing, so any
     // event still in flight from it is recognisably stale on arrival.
     if (!nativeToken) generationRef.current += 1;
+    setUsb(undefined);
     setLoadId(id => id + 1);
     resetSessionOutput();
     setRttAvailable(null);

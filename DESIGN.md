@@ -2554,6 +2554,10 @@ release の CLI で `--steps` の 100k と 300k の差から求めた Ir/step (C
 
 両方のネイティブ実行で `inputs.usb` が端子の有無を示す。端子があるときだけ状態に `usb` を含め、`cable` と `status`（detached、enumerating、ready、no_serial、malformed、stalled）を返す。`usb_cable` の引数は `plugged`、`usb_dtr` は `high`、`usb_serial` は `data`（1〜4096 バイト）である。応答の `accepted` は受理した長さ、`total` は要求した長さであり、`queued` が真なら残りは Session が再試行する。操作権を失った利用者が上げていた DTR は下げる。ケーブルは抜かない。serve では入力の応答に `input_applied` を付け、状態の `usbRecording` に前回の配信処理以降の記録を JSONL で渡す。WASM は上記 3 操作に加え、`usb_state_json`、`drain_usb_tx_bytes`、`drain_usb_recording` を公開する。
 
+ブラウザは `inputs.usb` が真のときだけ MCU 側の端子と USB 端末を表示する。ケーブルの表示には記録の末尾ではなくホストの状態を使う。WASM では抜き差しと復元の直後に状態を読み、接続中は UART と同じ配信境界で更新する。ファームウェアを読み直すリセットでは、接続中なら tick 0 で再接続する。DTR は操作権を持つ端末がポートを開いている間に立てる。タブの切替では変更しない。serve の記録には `usbRecording` を使い、応答との重複を避ける。USB 操作を含む記録の再生には入力ファイルを用いる。シナリオ API に USB 操作はない。
+
+Pico と Pico 2 のサンプルは RP2040 の試験用ファームウェア `usb_serial` をそれぞれ `rp2040`、`rp235xa` でビルドする。配布用 ELF を WASM に読み込み、列挙後に DTR を立て、改行を含む送受信バイト列の一致を Vitest で検査する。
+
 接続ごとに送信待ちを 1 組に限り、空きがないときは端末の送信位置を進めずに次の観測を待つ。通常は約 33 ms ごとに更新し、画面は変更時だけ送る。未送信の端末出力がいずれかのストリームで 32 KiB を超えた場合は、末尾 32 KiB と切り詰めの印を含むスナップショットを送り直す。終了時には理由を添えた最後の状態を送り、接続が残っている間だけ待つ。
 
 `cli/src/web/tests.rs` では操作権、切断時の解放、送信待ちと再同期をソケットなしで検査する。Pico の `uart_dual_echo` では GPIO と UART の入力を再生し、ボードの観測値と全ポートの出力を照合する。配布時は Vite のビルド後に `python3 scripts/stage-web.py` で `cli/web-ui` を用意する。エミュレータ用 Worker と WASM を除いた 127 ファイルは今回の tar.gz で約 3.81 MB であった。これは UI 部分のみの測定値である。
