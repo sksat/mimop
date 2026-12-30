@@ -435,3 +435,62 @@ fn timed_line_requests() {
     u.write(reg::RQR, 2, !0, Tick(376));
     assert_eq!(u.next_event(), Some(Tick(584)));
 }
+
+use mimop_stm32_common::ip::usart_v2::WireEvent;
+#[test]
+fn single_wire_collision() {
+    let mut u = uart(Id::Full, 16, 13);
+    u.observe_wire();
+    u.write(reg::CR3, 8, !0, Tick(0));
+    u.write(reg::TDR, 0x55, !0, Tick(0));
+    u.push_rx(0xf0, Tick(160));
+    u.sync(Tick(320));
+    assert_eq!(u.read(reg::RDR, Tick(320)), 0x50);
+    assert!(
+        u.take_wire_events()
+            .contains(&WireEvent::Release(Tick(320)))
+    );
+}
+#[test]
+fn de_window() {
+    let mut u = uart(Id::Full, 16, 9 | 2 << 21 | 3 << 16);
+    u.observe_wire();
+    u.write(reg::CR3, 1 << 14, !0, Tick(0));
+    u.write(reg::TDR, 65, !0, Tick(0));
+    u.sync(Tick(325));
+    assert_eq!(u.take_tx()[0].end, Tick(322));
+    let trace = u.take_wire_events();
+    assert!(trace.contains(&WireEvent::De(Tick(160), true)));
+    assert!(trace.contains(&WireEvent::De(Tick(325), false)));
+}
+#[test]
+fn clocked_peer() {
+    let mut u = uart(Id::Full, 16, 13);
+    u.observe_wire();
+    u.write(reg::CR2, 1 << 11 | 1 << 8, !0, Tick(0));
+    u.clock_reply(0x42);
+    u.write(reg::TDR, 65, !0, Tick(0));
+    u.sync(Tick(320));
+    assert_eq!(
+        u.take_wire_events()
+            .iter()
+            .filter(|e| matches!(e, WireEvent::Ck(..)))
+            .count(),
+        16
+    );
+    assert_eq!(u.read(reg::RDR, Tick(320)), 66);
+}
+#[test]
+fn card_retry() {
+    let mut u = uart(Id::Full, 16, 9);
+    u.write(reg::CR3, 0x30 | 1 << 17, !0, Tick(0));
+    u.write(reg::GTPR, 2 << 8, !0, Tick(0));
+    u.write(reg::TDR, 65, !0, Tick(0));
+    u.nack_at(Tick(310));
+    u.sync(Tick(544));
+    assert_eq!(
+        u.take_tx().iter().map(|f| f.end).collect::<Vec<_>>(),
+        [Tick(320), Tick(512)]
+    );
+    assert_ne!(u.read(reg::ISR, Tick(544)) & 64, 0);
+}
