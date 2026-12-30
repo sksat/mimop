@@ -81,13 +81,36 @@ impl<T: DapTarget> Dap<T> {
         }
         u32::from_le_bytes(bytes)
     }
+    const V3: bool = (T::DPIDR >> 12) & 15 == 3;
+    fn apv2(&mut self, a: u16, write: Option<u32>) -> u32 {
+        let addr =
+            (u64::from(self.dap.select1) << 32) | u64::from(self.dap.select & !15) | u64::from(a);
+        if addr & 0xf00 == 0xd00
+            && let Some(i) = T::mem_ap(addr & !0xfff)
+        {
+            let reg = addr as u16 & 255;
+            if let Some(v) = write {
+                self.ap_write(i.into(), reg, v);
+                return 0;
+            }
+            return self.ap_read(i.into(), reg);
+        }
+        self.sys.root_access(addr, write)
+    }
     pub(super) fn selected_read(&mut self, a: u16) -> u32 {
+        if Self::V3 {
+            return self.apv2(a, None);
+        }
         self.ap_read(
             self.dap.select >> APSEL_SHIFT,
             (self.dap.select as u16 & APBANKSEL) | a,
         )
     }
     pub(super) fn selected_write(&mut self, a: u16, v: u32) {
+        if Self::V3 {
+            self.apv2(a, Some(v));
+            return;
+        }
         self.ap_write(
             self.dap.select >> APSEL_SHIFT,
             (self.dap.select as u16 & APBANKSEL) | a,
@@ -131,9 +154,16 @@ impl<T: DapTarget> Dap<T> {
             self.dap.select & 15
         };
         match a & 15 {
+            DP_DPIDR_ABORT if Self::V3 => match bank {
+                0 => T::DPIDR,
+                1 => 32,
+                2 => 1,
+                _ => 0,
+            },
             DP_DPIDR_ABORT => T::DPIDR,
             DP_CTRL_STAT => match bank {
                 0 => self.dap.ctrl,
+                5 if Self::V3 => self.dap.select1,
                 2 => T::TARGETID,
                 3 => self.dap.current_targetsel & 0xf0000000 | 1,
                 _ => 0,
@@ -146,6 +176,7 @@ impl<T: DapTarget> Dap<T> {
     pub(super) fn dp_write(&mut self, a: u16, v: u32) {
         match a {
             DP_DPIDR_ABORT if v & STKERRCLR != 0 => self.dap.ctrl &= !STICKYERR,
+            DP_CTRL_STAT if Self::V3 && self.dap.select & 15 == 5 => self.dap.select1 = v,
             DP_CTRL_STAT => {
                 let req = v & POWER_REQUESTS;
                 if self.dap.current_targetsel >> 28 == 15 && req == 0 {

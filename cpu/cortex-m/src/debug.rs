@@ -234,6 +234,14 @@ pub trait DapTarget: Sized {
     const DPIDR: u32;
     const TARGETID: u32;
     fn ap(index: u8) -> Option<Ap>;
+    /// Map a CoreSight component base to a MEM-AP.
+    fn mem_ap(_base: u64) -> Option<u8> {
+        None
+    }
+    /// ADIv6 root components outside the MEM-AP register window.
+    fn root_access(&mut self, _addr: u64, _write: Option<u32>) -> u32 {
+        0
+    }
     /// Route a transfer through the DP instance selected by SWD TARGETSEL.
     fn select_dp(&mut self, _instance: u8) {}
     /// A busy target can request an SWD retry without latching STICKYERR.

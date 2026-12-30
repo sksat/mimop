@@ -171,3 +171,31 @@ fn multidrop_banks() {
         s.ap_write(0, 4, dp + 1);
     }
 }
+
+#[test]
+fn apv2_full_address() {
+    struct V3;
+    impl DapTarget for V3 {
+        const DPIDR: u32 = 0x3000;
+        const TARGETID: u32 = 0;
+        fn ap(i: u8) -> Option<Ap> {
+            Mock::ap(i)
+        }
+        fn mem_ap(base: u64) -> Option<u8> {
+            (base == 0x4000).then_some(1)
+        }
+        fn reset(&mut self) {}
+    }
+    let mut dap = Dap {
+        sys: V3,
+        dap: Default::default(),
+        inactive: Default::default(),
+        target_low: None,
+    };
+    dap.dp_write(8, 0x4df5);
+    assert_eq!(dap.selected_read(12), 11);
+    dap.dp_write(4, 1);
+    assert_eq!(dap.selected_read(12), 0);
+    dap.dp_write(8, 2);
+    assert_eq!(dap.dp_read(0), 1);
+}

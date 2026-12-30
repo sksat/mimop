@@ -50,6 +50,7 @@ enum PendingSwd {
 #[derive(Debug)]
 struct DapState {
     select: u32,
+    select1: u32,
     ports: [Port; 256],
     ctrl: u32,
     rdbuff: u32,
@@ -68,6 +69,7 @@ impl Default for DapState {
     fn default() -> Self {
         Self {
             select: 0,
+            select1: 0,
             ports: [Port {
                 csw: CSW_RESET,
                 tar: 0,
