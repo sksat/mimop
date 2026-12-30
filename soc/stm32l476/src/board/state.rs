@@ -1,17 +1,17 @@
-use crate::NucleoL476rgSystem;
+use crate::board::NucleoL476rgSystem;
+use crate::{state::Stm32l476State, system::Stm32l476System};
 use mimop_components::bus_wiring::PinWiring;
 use mimop_core::{
     board_io::GpioDrive,
     state::{SaveState, StateCodec, StateError, decode_state, encode_state_with},
 };
-use mimop_stm32l476::{state::Stm32l476State, system::Stm32l476System};
 
 const BOARD_ID: &str = "nucleo-l476rg";
 const SCHEMA_VERSION: u32 = 10;
 
 #[derive(serde::Serialize, serde::Deserialize)]
 struct NucleoL476rgState {
-    components: Vec<(crate::BusComponentSpec, u8)>,
+    components: Vec<(crate::board::BusComponentSpec, u8)>,
     soc: Stm32l476State,
     host_drive_mask: u64,
     host_adc: [Option<u32>; 16],
@@ -46,7 +46,7 @@ impl SaveState for NucleoL476rgSystem {
             decode_state(bytes, BOARD_ID, SCHEMA_VERSION)?;
         if !header.variant.is_empty()
             || !state.soc.lse_present()
-            || !matches!(state.soc.hse_hz(), None | Some(crate::HSE_HZ))
+            || !matches!(state.soc.hse_hz(), None | Some(crate::board::HSE_HZ))
         {
             return Err(StateError::InvalidState(
                 "Nucleo-L476RG board configuration".into(),
@@ -55,7 +55,7 @@ impl SaveState for NucleoL476rgSystem {
         if state.host_adc.iter().flatten().any(|&mv| mv > 3300) {
             return Err(StateError::InvalidState("Nucleo ADC host input".into()));
         }
-        if state.host_drive_mask & !crate::PADS != 0
+        if state.host_drive_mask & !crate::board::PADS != 0
             || state.host_drive_level & !state.host_drive_mask != 0
         {
             return Err(StateError::InvalidState("Nucleo GPIO host input".into()));

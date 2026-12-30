@@ -27,3 +27,5 @@ pub mod state;
 pub mod system;
 pub mod tim;
 pub mod usart;
+
+pub mod board;
