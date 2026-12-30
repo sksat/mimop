@@ -21,3 +21,16 @@ it("exports the visible compact positions for a moved automatic layout", () => {
   a.compactCentres = { A: { x: 5, y: 6 } };
   expect(a.exportPositions().A).toEqual({ x: 5, y: 6 });
 });
+
+it("notifies on moves and treats an inverse move as unchanged",()=>{
+  const a = new Arrangement();
+  let calls = 0;
+  const stop = a.subscribe(()=>calls++);
+  const initial = a.moves();
+  a.move("board", false, {x:4,y:0});
+  expect(a.moves()).not.toBe(initial);
+  a.move("board", false, {x:-4,y:0});
+  expect(a.moves()).toBe(initial);
+  stop();
+  expect(calls).toBe(2);
+});

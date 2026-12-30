@@ -37,6 +37,20 @@ export class Arrangement {
     this.at = layout?.at ?? {};
     this.all = new Map(Object.entries(layout?.all ?? {}));
     this.compact = new Map(Object.entries(layout?.compact ?? {}));
+    this.notify();
+  }
+
+  private listeners = new Set<() => void>();
+  subscribe = (listener: () => void) => {
+    this.listeners.add(listener);
+    return () => { this.listeners.delete(listener); };
+  };
+  private snapshot = "";
+  moves = () => this.snapshot;
+  private notify() {
+    this.snapshot = this.all.size || this.compact.size
+      ? JSON.stringify([[...this.all].sort(), [...this.compact].sort()]) : "";
+    this.listeners.forEach(notify => notify());
   }
 
   move(id: string, alone: boolean, delta: Point) {
@@ -44,16 +58,22 @@ export class Arrangement {
     const view = alone ? this.compact : this.all;
     const from = view.get(id) ?? { x: 0, y: 0 };
     const point = { x: from.x + delta.x, y: from.y + delta.y };
-    view.set(id, point);
+    const put = (map: Map<string, Point>) => {
+      if (point.x || point.y) map.set(id, point);
+      else map.delete(id);
+    };
+    put(view);
     if (id !== "board" && this.at[id]) {
-      this.all.set(id, point);
-      this.compact.set(id, point);
+      put(this.all);
+      put(this.compact);
     }
+    this.notify();
   }
 
   reset() {
     this.all.clear();
     this.compact.clear();
+    this.notify();
   }
 
   exportPositions(): Positions {

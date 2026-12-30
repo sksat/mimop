@@ -7,10 +7,6 @@ import { placeComponents, movedId } from "./componentsView";
 const origin = { x: 0, y: 0 };
 const identity = { ...origin, scale: 1 };
 const toCentre = (point: Point, scale: number): View => ({ x: -point.x * scale, y: -point.y * scale, scale });
-/** Below this scale the board and its components together are too small to operate. */
-const MIN_JOINT_SCALE = 0.45;
-/** On a phone the board and its components fit, but leave no room to press the buttons. */
-const TOUCH_WIDTH = 480;
 const TOGGLE_HEIGHT = 48;
 const LAYOUT = ".component, [data-wire]";
 
@@ -41,9 +37,9 @@ export function BoardViewport({ board, inactive, children, views, arrangement }:
     let width = 0, height = 0;
     let scene: Scene = { width: 0, height: 0, board: origin, components: origin };
     let key = board;
-    let shown: "all" | "components" | "board" = "all";
-    // What the user chose. Undefined follows the room.
-    let componentsOnly: boolean | undefined;
+    let shown: "all" | "components" = "all";
+    // Fit the entire circuit until the user explicitly hides the board.
+    let componentsOnly = false;
     let project: string | undefined;
     let center = origin;
     let fit = identity;
@@ -99,18 +95,14 @@ export function BoardViewport({ board, inactive, children, views, arrangement }:
         let placed = placeComponents(art, components, drawing, false, arrangement);
         const joint = fitInto(placed.content, width, height);
         const playable = components.querySelector("[data-control]") !== null;
-        const whole = joint >= MIN_JOINT_SCALE ? "all" : "board";
-        if (project !== components.dataset.layout) componentsOnly = undefined;
+        if (project !== components.dataset.layout) componentsOnly = false;
         project = components.dataset.layout;
-        // Components that cannot be operated say nothing without their wires.
-        shown = whole === "all" && !playable || !(componentsOnly ?? (whole === "board" || width < TOUCH_WIDTH)) ? whole : "components";
-        toggle.hidden = whole === "all" && !playable;
+        shown = playable && componentsOnly ? "components" : "all";
+        toggle.hidden = !playable;
         toggle.textContent = shown === "components" ? "Show board" : "Components only";
         key = `${layout}:${shown}`;
-        if (shown === "all") fit = toCentre(placed.content, Math.max(MIN_JOINT_SCALE, joint));
-        else if (shown !== "components") {
-          fit = toCentre(placed.board, drawing.fit);
-        } else {
+        if (shown === "all") fit = toCentre(placed.content, Math.max(0.01, joint));
+        else {
           root.setAttribute("data-compact", "");
           // Leave room for the button that brings the board back.
           const room = { width, height: height - TOGGLE_HEIGHT };
@@ -154,7 +146,7 @@ export function BoardViewport({ board, inactive, children, views, arrangement }:
     buttons.addEventListener("click", e => command((e.target as HTMLElement).dataset.command ?? ""), { signal });
     /** The component or the board that a drag starting here moves. Undefined for the background. */
     function movable(target: Element): HTMLElement | undefined {
-      if (!components || components.hidden || shown === "board") return undefined;
+      if (!components || components.hidden) return undefined;
       const component = target.closest<HTMLElement>(".component");
       if (component || !art.contains(target)) return component ?? undefined;
       // Without background around the board, a drag has to move the view.
