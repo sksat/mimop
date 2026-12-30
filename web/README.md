@@ -11,9 +11,15 @@ is React + TypeScript built with Vite.
 
 ## Using the web UI
 
-Available boards include Raspberry Pi Pico and Pico 2, both Seeeduino XIAO variants,
+Available boards include Raspberry Pi Pico and Pico 2, XIAO RP2040, XIAO RP2350,
+XIAO CH32X035, XIAO nRF52840, Nordic nRF52840 DK,
 Arduino UNO, ST Nucleo-F411RE, Nucleo-F446RE, Nucleo-L476RG, Nucleo-G071RB, Nucleo-H743ZI2,
 Nucleo-H753ZI, and Blue Pill (STM32F103C8).
+
+On either nRF52840 board, open **Embassy blink** and run it to see the LED
+blink and read defmt messages over RTT. UART is not emulated. On the DK,
+run **Embassy button** and hold **Button 1** to light LED1. Select
+**Show Arduino** to switch the header labels to Arduino names.
 
 On Nucleo-L476RG (STM32L476RG, Cortex-M4F), try **L476 UART hello**
 for a UART0 banner or **L476 B1 interrupt** to print `B1` on each press.

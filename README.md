@@ -190,7 +190,7 @@ Ryzen 7 7840U laptop, with Chromium 145 as the browser.
 ## Browser version
 
 The browser version runs the same emulator, compiled to WebAssembly, on a drawing
-of the board. It covers the boards above except the two with an nRF52840, and runs
+of the board. It supports every board in the table above and runs
 entirely in the page: the firmware you open is not uploaded anywhere.
 
 - **Firmware.** Open your own ELF, or pick a sample. The samples include Embassy,

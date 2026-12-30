@@ -13,6 +13,8 @@ All crates in the workspace share one version and are released together.
 
 ### Added
 
+- The browser supports the nRF52840 DK and Seeed XIAO nRF52840 with
+  interactive boards, RTT and defmt output, Embassy samples and saved states.
 - Full-speed USB CDC ACM device emulation on the Blue Pill and Nucleo-H743ZI2
   and H753ZI user connectors. Nucleo-F411RE, F446RE and L476RG support an
   external connector on PA11/PA12. Recreate saved states for these STM32

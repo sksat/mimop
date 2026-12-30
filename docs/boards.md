@@ -98,7 +98,7 @@ PC0 is 32. The pads behind D0–D17 are:
 
 D0–D10 are P0.02, P0.03, P0.28, P0.29, P0.04, P0.05, P1.11, P1.12, P1.13, P1.14 and
 P1.15. `--input` numbers P0.00–P0.31 as 0–31 and P1.00–P1.15 as 32–47; VCD signals are
-also named `P1_15`. This board is available only on the command line.
+also named `P1_15`.
 
 ## Blue Pill
 
@@ -153,5 +153,4 @@ numbers of the analog inputs.
 | Buttons | B1–B4 on P0.11, P0.12, P0.24 and P0.25, active low |
 | UART | not emulated yet; read logs over RTT |
 
-Pins are numbered as on the XIAO nRF52840. This board is available only on the command
-line.
+Pins are numbered as on the XIAO nRF52840.
