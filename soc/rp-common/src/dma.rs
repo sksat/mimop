@@ -41,7 +41,7 @@ const INTS0: u32 = 0x40C;
 const INTE1: u32 = 0x414;
 const INTF1: u32 = 0x418;
 const INTS1: u32 = 0x41C;
-// RP2350 §12.6.9.2. RP2040 uses these offsets for timers and the sniffer.
+// RP2350 §12.6.10. RP2040 uses these offsets for timers and the sniffer.
 const INTE2: u32 = 0x424;
 const INTF2: u32 = 0x428;
 const INTS2: u32 = 0x42C;
@@ -834,7 +834,7 @@ impl<const N: usize> DmaControllerN<N> {
     /// `dreq_state`: bitmask where bit N indicates DREQ N is asserted.
     ///
     /// Returns `Some(DmaTransfer)` describing the transfer that should be
-    /// performed by the caller (via DmaBus). Returns None if no channel is ready.
+    /// performed by the caller. Returns None if no channel is ready.
     pub fn step(&mut self, dreq_state: u64) -> Option<DmaTransfer> {
         let transfer = self.peek_transfer(dreq_state).map(|(ch_idx, transfer)| {
             self.commit_transfer(ch_idx);
@@ -2365,7 +2365,7 @@ mod tests {
 
     // --- SoC-specific register map (#3) ---
 
-    /// RP2040 §2.5.6.2. Shared offsets must leave the IRQ cache alone.
+    /// RP2040 §2.5.7. Shared offsets must leave the IRQ cache alone.
     #[test]
     fn rp2040_irq23_offsets_not_absorbed() {
         let mut dma: DmaControllerN<12> = DmaControllerN::new();

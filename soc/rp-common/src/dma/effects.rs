@@ -126,7 +126,7 @@ impl<const N: usize> DmaControllerN<N> {
         }
     }
 
-    /// The channel swap precedes the independent sniffer swap (§2.5.6.2 / §12.6.9.2).
+    /// The channel swap precedes the independent sniffer swap (§2.5.5.2 / §12.6.8.2).
     pub fn process_data(&mut self, i: usize, mut v: u32) -> u32 {
         let ch = &self.channels[i];
         let quiet = reg_map::<N>().irq_quiet_bit;

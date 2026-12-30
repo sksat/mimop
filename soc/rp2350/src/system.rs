@@ -2172,11 +2172,16 @@ fn dma_sram_burst<L>(inner: &mut SystemBus<'_, L>, slots: u64) -> u64 {
         }
     }
     let bytes = ram.as_mut_slice();
-    match size {
-        1 => transfer::<1>(bytes, src, dst, &t, k),
-        2 => transfer::<2>(bytes, src, dst, &t, k),
-        4 => transfer::<4>(bytes, src, dst, &t, k),
-        _ => return 0,
+    // Forward overlap must observe words already written by this burst.
+    if t.incr_read && t.incr_write && (dst <= src || dst >= src + written as usize) {
+        bytes.copy_within(src..src + written as usize, dst);
+    } else {
+        match size {
+            1 => transfer::<1>(bytes, src, dst, &t, k),
+            2 => transfer::<2>(bytes, src, dst, &t, k),
+            4 => transfer::<4>(bytes, src, dst, &t, k),
+            _ => return 0,
+        }
     }
     // dma_horizon excludes reserved granules throughout this chain.
     debug_assert!(!inner.monitor.dma_would_clear(t.write_addr, written));

@@ -466,30 +466,43 @@ fn step_dma_with(
             ..DmaStepOutcome::default()
         };
     }
-    if !dma_transfer_stays_local(bus, periph, dma, channel, &transfer) {
-        return DmaStepOutcome {
-            escape: true,
-            ..DmaStepOutcome::default()
+    // Keep aligned SRAM copies out of the MMIO decoder. The arbitrated
+    // write still records bank ownership and invalidates translated code.
+    let (src, dst) = (transfer.read_addr, transfer.write_addr);
+    if transfer.data_size == 4
+        && (src | dst) & 3 == 0
+        && src.wrapping_sub(0x2000_0000) < 264 * 1024
+        && dst.wrapping_sub(0x2000_0000) < 264 * 1024
+        && !dma.completion_escapes_inline(channel)
+    {
+        let data = bus.sram().read32(src).expect("validated SRAM");
+        bus.write32(&MasterId::Dma, dst, data)
+            .expect("validated SRAM");
+    } else {
+        if !dma_transfer_stays_local(bus, periph, dma, channel, &transfer) {
+            return DmaStepOutcome {
+                escape: true,
+                ..DmaStepOutcome::default()
+            };
+        }
+        let mut dma_bus = LocalDmaBus {
+            bus,
+            periph,
+            current_tick,
         };
+        let data = match transfer.data_size {
+            1 => dma_bus.read8(transfer.read_addr).map(u32::from),
+            2 => dma_bus.read16(transfer.read_addr).map(u32::from),
+            _ => dma_bus.read32(transfer.read_addr),
+        }
+        .expect("validated local DMA read");
+        let written = match transfer.data_size {
+            1 => dma_bus.write8(transfer.write_addr, data as u8),
+            2 => dma_bus.write16(transfer.write_addr, data as u16),
+            _ => dma_bus.write32(transfer.write_addr, data),
+        };
+        assert!(written, "validated local DMA write");
     }
-    let mut dma_bus = LocalDmaBus {
-        bus,
-        periph,
-        current_tick,
-    };
-    let data = match transfer.data_size {
-        1 => dma_bus.read8(transfer.read_addr).map(u32::from),
-        2 => dma_bus.read16(transfer.read_addr).map(u32::from),
-        _ => dma_bus.read32(transfer.read_addr),
-    }
-    .expect("validated local DMA read");
-    let written = match transfer.data_size {
-        1 => dma_bus.write8(transfer.write_addr, data as u8),
-        2 => dma_bus.write16(transfer.write_addr, data as u16),
-        _ => dma_bus.write32(transfer.write_addr, data),
-    };
-    assert!(written, "validated local DMA write");
-
     dma.commit_inline(channel);
     dma.settle();
 
