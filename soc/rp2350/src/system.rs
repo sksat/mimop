@@ -3906,13 +3906,15 @@ impl Rp2350System {
             self.periph.pwm.end_lazy(self.current_tick.0 - 1);
             self.periph.pwm.clear_wraps();
             self.observe_pwm_b_pins();
-        }
-        if self.periph.pwm.needs_stepping() {
-            self.periph.pwm.step();
-            self.gpio_dirty = true;
-        }
-        if self.periph.pwm.has_any_enabled() {
-            self.dma.pwm_wrap(self.periph.pwm.wraps());
+            if self.periph.pwm.needs_stepping() {
+                self.periph.pwm.step();
+                self.gpio_dirty = true;
+            }
+            let wraps = self.periph.pwm.wraps();
+            if wraps != 0 {
+                self.dma
+                    .pwm_wrap_at(wraps, dma_master::minimum(&self.periph, 32));
+            }
         }
     }
 
@@ -7422,12 +7424,17 @@ impl<'a, L> SystemBus<'a, L> {
                 };
                 Some(timer.read(self.tick, offset))
             }
-            // RP2350 §12.6.6. Security configuration requires a model of the DMA MPU.
-            MmioRegion::Dma {
-                offset: 0x480..=0x4d0 | 0x500..=0x540,
-                ..
-            } => None,
-            MmioRegion::Dma { offset, .. } => Some(self.dma.read_reg(offset)),
+            MmioRegion::Dma { offset, .. } => {
+                let level = self
+                    .periph
+                    .sysctrl
+                    .rom
+                    .accessctrl
+                    .dma_cpu_level(local.core_id, local.arm_privileged)?;
+                self.dma
+                    .register_allowed(offset, level, false)
+                    .then(|| self.dma.register_read(offset, level))
+            }
             MmioRegion::Pio { index, offset, .. } => {
                 // CPU-side reads use `read_reg_mut` so RXFx pops drain
                 // the corresponding RX FIFO (matches RP2040 SystemBus).
@@ -7566,13 +7573,21 @@ impl<'a, L> SystemBus<'a, L> {
                 }
                 true
             }
-            // RP2350 §12.6.6. Security configuration requires a model of the DMA MPU.
-            MmioRegion::Dma {
-                offset: 0x480..=0x4d0 | 0x500..=0x540,
-                ..
-            } => false,
             MmioRegion::Dma { offset, write_kind } => {
-                self.dma.write_reg_at(offset, value, write_kind, self.tick);
+                let Some(level) = self
+                    .periph
+                    .sysctrl
+                    .rom
+                    .accessctrl
+                    .dma_cpu_level(local.core_id, local.arm_privileged)
+                else {
+                    return false;
+                };
+                if !self.dma.register_allowed(offset, level, true) {
+                    return false;
+                }
+                self.dma
+                    .register_write(offset, level, value, write_kind, self.tick);
                 true
             }
             MmioRegion::Pio {
@@ -7891,7 +7906,7 @@ impl<'a, L> SystemBus<'a, L> {
     // has already reached a real slave and must fault in either policy.
     #[cold]
     fn rejected_access(address: u32) -> BusError {
-        if sysctrl::usb_address(address) {
+        if sysctrl::usb_address(address) || matches!(decode_mmio(address), MmioRegion::Dma { .. }) {
             BusError::AccessViolation { address }
         } else {
             BusError::Unmapped { address }
@@ -8427,46 +8442,8 @@ mod tests {
     mod gpio_overrides;
     mod pio_v1;
 
-    // RP2040 §2.5.3.2 and RP2350 §12.6.4.2. PWM advances after DMA.
-    #[test]
-    fn pwm_dma_random_windows() {
-        let mut a = Rp2350System::new();
-        install_idle_b_dot_loop(&mut a);
-        a.periph.mark_apb_active();
-        a.periph.pwm.write(16, 37);
-        a.periph.pwm.write(4, 41);
-        a.periph.pwm.write(0, 3);
-        for (off, v) in [
-            (0, 0x20000100),
-            (4, 0x20000200),
-            (8, 10000),
-            (12, 1 | (32 << 17)),
-        ] {
-            a.dma.write_reg(off, v, WriteKind::Normal);
-        }
-        let mut b = Rp2350System::from_state(a.to_state().unwrap()).unwrap();
-        let mut seed = 42u32;
-        for i in 0..80 {
-            seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
-            if i % 10 == 0 {
-                for sys in [&mut a, &mut b] {
-                    sys.periph.pwm.write(8, seed % 32);
-                    sys.periph.pwm.write(16, (seed >> 8) % 80);
-                }
-            }
-            for _ in 0..1 + seed % 300 {
-                a.step_one();
-            }
-            b.run_until(a.current_tick);
-            assert_eq!(a.dma.channel_snapshot(0), b.dma.channel_snapshot(0));
-            assert_eq!(a.dma.read_reg(0x800), b.dma.read_reg(0x800));
-            if i == 40 {
-                b = Rp2350System::from_state(b.to_state().unwrap()).unwrap();
-            }
-        }
-        assert!(a.dma.channel_snapshot(0).remaining < 10000);
-        assert!(b.batched_ticks() > 1000);
-    }
+    mod dma_pwm;
+
     #[test]
     fn qmi_aux_dma_tx_reaches_external_flash() {
         use super::*;

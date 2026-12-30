@@ -1,28 +1,68 @@
 use super::*;
 
+// §10.7.3. Unprivileged permission also requires its privileged bit.
+pub(super) fn minimum(p: &Peripherals, n: u8) -> u8 {
+    let off = match n {
+        0..=23 => 0x4c + 4 * u32::from(n / 8),
+        24..=27 => 0x90 + 4 * u32::from((n - 24) / 2),
+        28..=31 => 0xa0 + 4 * u32::from((n - 28) / 2),
+        32..=43 => 0x8c,
+        44..=47 => 0x84 + 4 * u32::from((n - 44) / 2),
+        48 => 0x7c,
+        49 => 0xe8,
+        50 | 51 => 0xe4,
+        52 => 0x80,
+        54 => 0xb8,
+        _ => return 3,
+    };
+    let v = p.sysctrl.rom.accessctrl.read(off);
+    ((v & 10) | (v & (v >> 1) & 5) | 8).trailing_zeros() as u8
+}
+
 impl Rp2350System {
     fn dma_access(
         &mut self,
+        ch: usize,
         address: u32,
         width: u32,
         write: Option<u32>,
     ) -> Result<u32, Option<String>> {
-        if address >= 0xd000_0000 {
+        if address >= 0xd000_0000 || !self.dma.mpu_allows(ch, address) {
             return Err(None);
         }
         let access = &self.periph.sysctrl.rom.accessctrl;
-        // RP2350 §§10.6, 12.6.6. Channels reset to Secure Privileged.
+        let level = self.dma.level(ch);
+        let required = 0x40 | [3, 2, 12, 8][level as usize];
         let permission = if address < 0x8000 {
             Some(0x14)
         } else {
             riscv::permission_register(address)
         };
-        if permission.is_some_and(|off| access.read(off) & 0x48 != 0x48)
+        if permission.is_some_and(|off| access.read(off) & required != required)
             || (0x4006_0000..0x4006_4000).contains(&address)
                 && write.is_some()
                 && access.read(0) & 4 != 0
         {
             return Err(None);
+        }
+        if let MmioRegion::Dma { offset, write_kind } = decode_mmio(address) {
+            let off = offset & !3;
+            if !self.dma.register_allowed(off, level, write.is_some()) {
+                return Err(None);
+            }
+            let shift = (offset & 3) * 8;
+            let mask = u32::MAX >> (32 - 8 * width);
+            let old = self.dma.register_read(off, level);
+            if let Some(v) = write {
+                let data = if width < 4 && write_kind == WriteKind::Normal {
+                    (old & !(mask << shift)) | ((v & mask) << shift)
+                } else {
+                    (v & mask) << shift
+                };
+                self.dma
+                    .register_write(off, level, data, write_kind, self.current_tick);
+            }
+            return Ok((old >> shift) & mask);
         }
         let mut effects = BusEffects::default();
         // Only the DMA master may clear reservations for this write.
@@ -90,23 +130,28 @@ impl Rp2350System {
     }
     pub(super) fn step_dma(&mut self) -> DmaStepOutcome {
         use mimop::fault::DmaBusErrorKind;
-        self.periph.sysctrl.rom.sha.sync(self.current_tick.0);
-        self.dma.sample_timers(self.current_tick);
-        let Some((ch, t)) = self
-            .dma
-            .peek_transfer_with(|n| dreq_asserted(&self.periph, n))
-        else {
+        // Use the same round-robin cursor as the inline loop for ordinary SP channels.
+        let next = if self.dma.can_inline() {
+            self.dma.peek_inline(|n| dreq_asserted(&self.periph, n))
+        } else {
+            self.periph.sysctrl.rom.sha.sync(self.current_tick.0);
+            self.dma.sample_timers(self.current_tick);
+            self.dma.select_with_level(|n, level| {
+                level >= minimum(&self.periph, n) && dreq_asserted(&self.periph, n)
+            })
+        };
+        let Some((ch, t)) = next else {
             self.dma.settle();
             return Default::default();
         };
 
         let local = dma_transfer_stays_local(&self.bus, &self.periph, &self.dma, ch, &t);
         let result = self
-            .dma_access(t.read_addr, t.data_size, None)
+            .dma_access(ch, t.read_addr, t.data_size, None)
             .map_err(|e| (DmaBusErrorKind::Read, e))
             .and_then(|v| {
                 let v = self.dma.process_data(ch, v);
-                self.dma_access(t.write_addr, t.data_size, Some(v))
+                self.dma_access(ch, t.write_addr, t.data_size, Some(v))
                     .map_err(|e| (DmaBusErrorKind::Write, e))
             });
         if let Err((kind, reason)) = result {
@@ -146,22 +191,22 @@ impl Rp2350System {
 #[cfg(test)]
 impl Port<'_> {
     pub(super) fn read8(&mut self, a: u32) -> Option<u8> {
-        self.0.dma_access(a, 1, None).ok().map(|v| v as u8)
+        self.0.dma_access(0, a, 1, None).ok().map(|v| v as u8)
     }
     pub(super) fn read16(&mut self, a: u32) -> Option<u16> {
-        self.0.dma_access(a, 2, None).ok().map(|v| v as u16)
+        self.0.dma_access(0, a, 2, None).ok().map(|v| v as u16)
     }
     pub(super) fn read32(&mut self, a: u32) -> Option<u32> {
-        self.0.dma_access(a, 4, None).ok()
+        self.0.dma_access(0, a, 4, None).ok()
     }
     pub(super) fn write32(&mut self, a: u32, v: u32) -> bool {
-        self.0.dma_access(a, 4, Some(v)).is_ok()
+        self.0.dma_access(0, a, 4, Some(v)).is_ok()
     }
     pub(super) fn write16(&mut self, a: u32, v: u16) -> bool {
-        self.0.dma_access(a, 2, Some(v.into())).is_ok()
+        self.0.dma_access(0, a, 2, Some(v.into())).is_ok()
     }
     pub(super) fn write8(&mut self, a: u32, v: u8) -> bool {
-        self.0.dma_access(a, 1, Some(v.into())).is_ok()
+        self.0.dma_access(0, a, 1, Some(v.into())).is_ok()
     }
 }
 
@@ -306,6 +351,30 @@ mod tests {
         assert_eq!(sys.bus.read32(&(), RAM).unwrap(), 0x403);
     }
 
+    // §12.6.6.3. A denied write must leave the destination unchanged.
+    #[test]
+    fn mpu_and_accessctrl_check_each_beat() {
+        for (addr, error) in [(RAM, 30), (RAM + 32, 29)] {
+            let mut s = System::new();
+            for (off, v) in [(0x504, addr), (0x508, addr | 7), (0x480, 2)] {
+                assert!(s.make_dma_bus().write32(0x50000000 + off, v));
+            }
+            s.bus.write32(&(), RAM, 42).unwrap();
+            beat(&mut s, RAM, RAM + 32, 2);
+            assert_ne!(s.dma.read_reg(12) & (1 << error), 0);
+            assert_eq!(s.bus.read32(&(), RAM + 32).unwrap(), 0);
+        }
+        let mut s = System::new();
+        s.dma.write_reg(0x480, 1, WriteKind::Normal);
+        s.periph
+            .sysctrl
+            .rom
+            .accessctrl
+            .write(0x1c, 0xacce_00fc, WriteKind::Normal);
+        beat(&mut s, RAM, RAM + 4, 2);
+        assert_ne!(s.dma.read_reg(12) & (1 << 30), 0);
+    }
+
     #[test]
     fn denied_sram_is_a_bus_error() {
         let mut sys = System::new();
@@ -333,27 +402,63 @@ mod requests {
         s.dma.write_reg(12, 1 | (53 << 17), WriteKind::Normal);
         assert!(s.leniencies().contains(&Leniency::CoreSightDreq));
     }
-    // RP2350 §12.6.4.1, XIP_AUX.STREAM and §12.13.4.
+    // RP2350 §12.6.4.1, XIP_AUX.STREAM and XIP.STREAM_CTR.
     #[test]
-    fn stream_and_sha_requests() {
+    fn xip_stream_stops_at_empty() {
         let mut s = Rp2350System::new();
-        s.periph.sysctrl.rom.accessctrl.write(0xe0,0xacce_00fc,WriteKind::Normal);
-        assert!(!dreq_asserted(&s.periph, 49));
-        assert!(s.make_dma_bus().write32(0x400c8018, 1));
-        assert!(dreq_asserted(&s.periph, 49));
-        assert!(s.make_dma_bus().read32(0x50500000).is_some());
-        assert!(!dreq_asserted(&s.periph, 49));
-        let base = 0x400f8000;
-        assert!(s.make_dma_bus().write32(base, 0x1201));
-        for i in 0..16 {
-            assert!(dreq_asserted(&s.periph, 54));
-            assert!(
-                s.make_dma_bus()
-                    .write32(base + 4, if i == 0 { 128 } else { 0 })
-            );
+        let ram = 0x2000_0100;
+        s.bus.xip_mut().as_mut_slice()[..8].copy_from_slice(&[1, 2, 3, 4, 5, 6, 7, 8]);
+        s.periph
+            .qmi
+            .as_mut()
+            .unwrap()
+            .write_xip_ctrl_mapped(&mut s.bus, 0x18, 2);
+        for (off, v) in [
+            (0, 0x5050_0000),
+            (4, ram),
+            (8, 3),
+            (12, 9 | 64 | (49 << 17)),
+        ] {
+            s.dma.write_reg(off, v, WriteKind::Normal);
         }
-        assert!(!dreq_asserted(&s.periph, 54));
-        s.current_tick = Tick(57);
-        assert_eq!(s.make_dma_bus().read32(base + 8), Some(0xe3b0c442));
+        s.step_dma();
+        let mut s = Rp2350System::from_state(s.to_state().unwrap()).unwrap();
+        s.step_dma();
+        s.step_dma();
+        assert_eq!(s.dma.remaining(0), 1);
+        assert_eq!(s.bus.read32(&(), ram).unwrap(), 0x04030201);
+        assert_eq!(s.bus.read32(&(), ram + 4).unwrap(), 0x08070605);
+        assert!(!dreq_asserted(&s.periph, 49));
+    }
+
+    // RP2350 §12.13.4. DMA_SIZE selects a complete 64-byte block.
+    #[test]
+    fn sha_block_boundary() {
+        for size in 0..=2 {
+            let mut s = Rp2350System::new();
+            let ram = 0x2000_0100;
+            let base = 0x400f_8000;
+            s.bus.sram_mut().load(ram, &[0x80]);
+            let count = 64 >> size;
+            assert!(s.make_dma_bus().write32(base, 0x1001 | (size << 8)));
+            for (off, v) in [
+                (0, ram),
+                (4, base + 4),
+                (8, count + 1),
+                (12, 17 | (size << 2) | (54 << 17)),
+            ] {
+                s.dma.write_reg(off, v, WriteKind::Normal);
+            }
+            for tick in 1..=count {
+                s.current_tick = Tick(tick.into());
+                assert!(s.step_dma().transferred);
+            }
+            s.current_tick.0 += 56;
+            assert!(!s.step_dma().transferred);
+            s.current_tick.0 += 1;
+            assert_eq!(s.make_dma_bus().read32(base + 8), Some(0xe3b0c442));
+            assert!(s.step_dma().transferred);
+            assert!(!s.dma.channel_snapshot(0).busy);
+        }
     }
 }

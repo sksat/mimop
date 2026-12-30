@@ -1,5 +1,6 @@
 //! RP2040 §2.5 and RP2350 §12.6 DMA register bank and functional transfer engine.
 mod effects;
+mod security;
 pub mod trace;
 use crate::write_kind::WriteKind;
 use mimop::board_io::InputError;
@@ -415,6 +416,11 @@ pub struct DmaControllerN<const N: usize> {
     #[serde(skip)]
     irq_any_enabled: bool,
     effects: effects::Effects,
+    #[serde(skip)]
+    irq_visible: [u32; 4],
+    #[serde(skip)]
+    irq_enabled: [u32; 4],
+    protection: security::Protection<N>,
 }
 
 /// Public type alias for the RP2040 DMA controller (12 channels). All
@@ -618,6 +624,7 @@ impl<const N: usize> DmaControllerN<N> {
             self.classify(i);
         }
         self.settle_pending = self.zero_new | self.zero_ready | self.abort_new | self.abort_ready;
+        self.refresh_security();
         self.refresh_irq_cache();
     }
 
@@ -647,6 +654,9 @@ impl<const N: usize> DmaControllerN<N> {
             intf3: 0,
             irq_any_enabled: false,
             effects: Default::default(),
+            irq_visible: [0xffff; 4],
+            irq_enabled: [0; 4],
+            protection: Default::default(),
         }
     }
 
@@ -798,7 +808,11 @@ impl<const N: usize> DmaControllerN<N> {
         let ch = &self.channels[ch_idx];
         let repeat = ch.mode == 1 && ch.trans_count_reload & 0xfff_ffff != 0;
         let target = self.end_sequence(ch_idx);
-        if chain_allowed && target != ch_idx && target < N {
+        if chain_allowed
+            && target != ch_idx
+            && target < N
+            && (N != 16 || self.level(ch_idx) >= self.level(target))
+        {
             self.start_channel(target);
         }
         if repeat {
@@ -856,7 +870,10 @@ impl<const N: usize> DmaControllerN<N> {
             self.retrigger_completion &= !bit;
             if self.e5 && self.last_writer == Some(ch_idx as u8) {
                 let target = usize::from(self.channels[ch_idx].decoded.chain_to);
-                if target != ch_idx && target < N {
+                if target != ch_idx
+                    && target < N
+                    && (N != 16 || self.level(ch_idx) >= self.level(target))
+                {
                     chains |= 1 << target;
                 }
             }
@@ -921,7 +938,8 @@ impl<const N: usize> DmaControllerN<N> {
         dreq_asserted: impl FnMut(u8) -> bool,
     ) -> Option<(usize, DmaTransfer)> {
         if !self.can_inline() {
-            return self.select(dreq_asserted);
+            let mut asserted = dreq_asserted;
+            return self.select_with_level(|n, _| asserted(n));
         }
         self.peek_inline(dreq_asserted)
     }
@@ -1049,16 +1067,20 @@ impl<const N: usize> DmaControllerN<N> {
         }
         let bit = 1u32 << ch_idx;
         let pending = self.intr | bit;
-        ((pending | self.intf0) & self.inte0)
-            | ((pending | self.intf1) & self.inte1)
-            | ((pending | self.intf2) & self.inte2)
-            | ((pending | self.intf3) & self.inte3)
+        ((pending | self.intf0) & self.enabled_irq(0, self.inte0))
+            | ((pending | self.intf1) & self.enabled_irq(1, self.inte1))
+            | ((pending | self.intf2) & self.enabled_irq(2, self.inte2))
+            | ((pending | self.intf3) & self.enabled_irq(3, self.inte3))
             != 0
     }
 
     /// Recompute the irq_any_enabled cache. Call after inte/intf writes.
     #[inline]
     fn refresh_irq_cache(&mut self) {
+        if N == 16 {
+            let enabled = [self.inte0, self.inte1, self.inte2, self.inte3];
+            self.irq_enabled = std::array::from_fn(|i| enabled[i] & self.irq_visible[i]);
+        }
         self.irq_any_enabled = self.inte0 != 0
             || self.intf0 != 0
             || self.inte1 != 0
@@ -1069,24 +1091,31 @@ impl<const N: usize> DmaControllerN<N> {
             || self.intf3 != 0;
     }
 
+    fn irq_mask(&self, i: usize) -> u32 {
+        if N == 16 { self.irq_visible[i] } else { 0xffff }
+    }
+    #[inline]
+    fn enabled_irq(&self, i: usize, mask: u32) -> u32 {
+        if N == 16 { self.irq_enabled[i] } else { mask }
+    }
     /// Compute INTS0 = (INTR | INTF0) & INTE0.
     pub fn ints0(&self) -> u32 {
-        (self.intr | self.intf0) & self.inte0
+        (self.intr | self.intf0) & self.enabled_irq(0, self.inte0)
     }
 
     /// Compute INTS1 = (INTR | INTF1) & INTE1.
     pub fn ints1(&self) -> u32 {
-        (self.intr | self.intf1) & self.inte1
+        (self.intr | self.intf1) & self.enabled_irq(1, self.inte1)
     }
 
     /// Compute INTS2 = (INTR | INTF2) & INTE2 (RP2350 IRQ 2).
     pub fn ints2(&self) -> u32 {
-        (self.intr | self.intf2) & self.inte2
+        (self.intr | self.intf2) & self.enabled_irq(2, self.inte2)
     }
 
     /// Compute INTS3 = (INTR | INTF3) & INTE3 (RP2350 IRQ 3).
     pub fn ints3(&self) -> u32 {
-        (self.intr | self.intf3) & self.inte3
+        (self.intr | self.intf3) & self.enabled_irq(3, self.inte3)
     }
 
     /// Raw INTR (W1C, per-channel completion or bus-error flags). Useful for snapshot
@@ -1126,6 +1155,9 @@ impl<const N: usize> DmaControllerN<N> {
 
     /// Read a DMA register. `offset` is relative to DMA base (0x50000000).
     pub fn read_reg(&self, offset: u32) -> u32 {
+        if N == 16 && (0x480..=0x540).contains(&offset) {
+            return self.read_security(offset);
+        }
         // Per-channel registers: `N` channels of `CH_STRIDE` each
         // (RP2040: 12 ch → 0x000..0x300; RP2350: 16 ch → 0x000..0x400).
         if offset < (N as u32) * CH_STRIDE {
@@ -1155,16 +1187,16 @@ impl<const N: usize> DmaControllerN<N> {
         match offset {
             INTR => self.intr & 0xFFFF,
             INTE0 => self.inte0 & 0xFFFF,
-            INTF0 => self.intf0 & 0xFFFF,
+            INTF0 => self.intf0 & self.irq_mask(0),
             INTS0 => self.ints0() & 0xFFFF,
             INTE1 => self.inte1 & 0xFFFF,
-            INTF1 => self.intf1 & 0xFFFF,
+            INTF1 => self.intf1 & self.irq_mask(1),
             INTS1 => self.ints1() & 0xFFFF,
             INTE2 if map.has_irq23 => self.inte2 & 0xFFFF,
-            INTF2 if map.has_irq23 => self.intf2 & 0xFFFF,
+            INTF2 if map.has_irq23 => self.intf2 & self.irq_mask(2),
             INTS2 if map.has_irq23 => self.ints2() & 0xFFFF,
             INTE3 if map.has_irq23 => self.inte3 & 0xFFFF,
-            INTF3 if map.has_irq23 => self.intf3 & 0xFFFF,
+            INTF3 if map.has_irq23 => self.intf3 & self.irq_mask(3),
             INTS3 if map.has_irq23 => self.ints3() & 0xFFFF,
             // N_CHANNELS lives at a SoC-specific offset (RP2040 0x448,
             // RP2350 0x468); match it by value rather than a const arm.
@@ -1190,6 +1222,9 @@ impl<const N: usize> DmaControllerN<N> {
         if offset < (N as u32) * CH_STRIDE {
             let ch_idx = (offset / CH_STRIDE) as usize;
             let ch_offset = offset % CH_STRIDE;
+            if N == 16 {
+                self.protection.0.channels[ch_idx] |= 4;
+            }
             // §2.5.6.2. Repeated configuration words need no decode.
             // CTRL_TRIG and error acknowledgements still have side effects.
             if matches!(ch_offset, CH_AL1_CTRL | CH_AL2_CTRL | CH_AL3_CTRL)
@@ -1211,6 +1246,15 @@ impl<const N: usize> DmaControllerN<N> {
         }
 
         let map = reg_map::<N>();
+        if N == 16 && (0x480..=0x540).contains(&offset) {
+            self.write_security(offset, value, write_kind);
+            return;
+        }
+        let value = if N == 16 && (0x404..=0x43c).contains(&offset) && offset & 15 >= 8 {
+            value & self.irq_visible[((offset - 0x400) / 16) as usize]
+        } else {
+            value
+        };
         if self.effects.write(
             offset.wrapping_sub(map.abort_offset - 0x24),
             value,

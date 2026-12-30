@@ -154,3 +154,52 @@ fn wrap_credits_survive_contention() {
     check::<12>(24, 15);
     check::<16>(32, 17);
 }
+// RP2350 §12.6.6.1–3
+#[test]
+fn protection_locks_and_first_region_wins() {
+    let mut d = DmaControllerN::<16>::new();
+    let w = WriteKind::Normal;
+    d.write_reg(0x480, 1, w);
+    d.write_reg(4, 0, w);
+    d.write_reg(0x480, 3, w);
+    assert_eq!(d.read_reg(0x480), 5);
+    d.write_reg(0x508, 0x107, w);
+    d.write_reg(0x510, 0x121, w);
+    assert!(!d.mpu_allows(0, 0x11f));
+    assert!(d.mpu_allows(0, 0x120));
+    d.write_reg(0x4c0, 1, w);
+    d.write_reg(0x404, 3, w);
+    d.write_reg(0x408, 3, w);
+    assert_eq!(d.ints0(), 1);
+}
+
+// RP2350 §12.6.6.1 and SECCFG_MISC.
+#[test]
+fn resource_levels_gate_timer_sniffer_chain_and_irq() {
+    let mut d = DmaControllerN::<16>::new();
+    let w = WriteKind::Normal;
+    d.write_reg(0x480, 4, w);
+    d.write_reg(0x480, 3, w);
+    assert_eq!(d.read_reg(0x480), 4);
+    d.write_reg(0x50, 1 | (63 << 17), w);
+    d.write_reg(0x48, 1, w);
+    d.write_reg(0x440, 0x10001, w);
+    d.write_reg(8, 1, w);
+    d.write_reg(12, 1 | (1 << 13) | (59 << 17), w);
+    d.sample_timers(Tick(1));
+    assert!(d.step(0).is_none());
+    d.write_reg(0x4d0, 0, w);
+    d.sample_timers(Tick(2));
+    assert!(d.step(0).is_some());
+    assert!(!d.channel_snapshot(1).busy);
+    d.write_reg(0x454, 1 | (1 << 1) | (15 << 5), w);
+    d.write_reg(0x50, 1 | (1 << 25) | (63 << 17), w);
+    d.process_data(1, 5);
+    assert_eq!(d.read_reg(0x458), 0);
+    d.write_reg(0x4d0, 3, w);
+    d.process_data(1, 5);
+    assert_eq!(d.read_reg(0x458), 5);
+    assert!(!d.register_allowed(0x500, 2, true));
+    assert!(!d.register_allowed(0x40, 2, false));
+    assert!(d.register_allowed(0, 2, false));
+}

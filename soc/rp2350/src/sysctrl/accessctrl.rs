@@ -30,11 +30,17 @@ impl Accessctrl {
     fn usb_allowed(&self, required: u32) -> bool {
         self.read(0x48) & required == required
     }
+    #[inline]
+    pub(crate) fn dma_cpu_level(&self, core: u32, privileged: Option<bool>) -> Option<u8> {
+        let secure = core == 0 || self.read(4) & 2 == 0;
+        let level = u8::from(secure) * 2 + u8::from(privileged.unwrap_or(true));
+        let required = (1 << (4 + core)) | [3, 2, 12, 8][level as usize];
+        (self.read(0x44) & required == required).then_some(level)
+    }
+    #[inline]
     pub fn dma_local_allowed(&self) -> bool {
-        self.regs[5..=16]
-            .iter()
-            .chain(&self.regs[19..=21])
-            .all(|v| v & 0x48 == 0x48)
+        let memory = self.regs[5..=16].iter().fold(0x48, |mask, v| mask & v);
+        self.regs[19..=21].iter().fold(memory, |mask, v| mask & v) == 0x48
     }
     pub fn read(&self, off: u32) -> u32 {
         self.regs[(off as usize) / 4]

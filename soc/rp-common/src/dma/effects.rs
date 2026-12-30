@@ -106,6 +106,9 @@ impl<const N: usize> DmaControllerN<N> {
         mask
     }
     pub fn pwm_wrap(&mut self, wraps: u16) {
+        self.pwm_wrap_at(wraps, 0)
+    }
+    pub fn pwm_wrap_at(&mut self, wraps: u16, min: u8) {
         if wraps == 0 {
             return;
         }
@@ -113,6 +116,9 @@ impl<const N: usize> DmaControllerN<N> {
         while bits != 0 {
             let i = bits.trailing_zeros() as usize;
             bits &= bits - 1;
+            if self.level(i) < min {
+                continue;
+            }
             let ch = &mut self.channels[i];
             if wraps & (1 << Self::pwm_slice(ch.treq_sel()).unwrap()) != 0 {
                 ch.credit = (ch.credit + 1).min(63);
@@ -128,7 +134,7 @@ impl<const N: usize> DmaControllerN<N> {
             | if N == 16 { 0xa0 } else { 0 };
         let pwm = Self::pwm_slice(ch.treq_sel()).is_some();
         self.effects.pwm = (self.effects.pwm & !(1 << i)) | (u32::from(pwm) << i);
-        let special = (N == 16 && ch.treq_sel() == 54)
+        let special = (N == 16 && (ch.treq_sel() == 54 || self.protected(i)))
             || (pwm && ch.credit != 0)
             || ch.ctrl & (mask | 2) != 0
             || matches!(ch.treq_sel(), 59..=62)
@@ -183,10 +189,13 @@ impl<const N: usize> DmaControllerN<N> {
     pub fn sample_timers(&mut self, tick: Tick) {
         let mut bits = self.busy_mask & self.effects.special;
         while bits != 0 {
-            let ch = &mut self.channels[bits.trailing_zeros() as usize];
+            let index = bits.trailing_zeros() as usize;
+            let level = self.level(index);
+            let ch = &mut self.channels[index];
             bits &= bits - 1;
             let i = ch.treq_sel().wrapping_sub(59) as usize;
-            if i >= 4 {
+            if i >= 4 || (N == 16 && u32::from(level) < (self.protection.0.misc >> (2 + i * 2) & 3))
+            {
                 continue;
             }
             let timer = self.effects.timers[i];
@@ -205,15 +214,18 @@ impl<const N: usize> DmaControllerN<N> {
         if ch.ctrl & (quiet * 2) != 0 {
             v = swap(v, ch.data_size())
         }
-        if ch.ctrl & (quiet * 4) != 0 && self.effects.sniff & 31 == 1 | (i as u32) << 1 {
+        if ch.ctrl & (quiet * 4) != 0
+            && (N != 16 || u32::from(self.level(i)) <= self.protection.0.misc & 3)
+            && self.effects.sniff & 31 == 1 | (i as u32) << 1
+        {
             self.effects.accumulate(v, ch.data_size());
         }
         v
     }
 
-    pub(super) fn select(
+    pub fn select_with_level(
         &self,
-        mut asserted: impl FnMut(u8) -> bool,
+        mut asserted: impl FnMut(u8, u8) -> bool,
     ) -> Option<(usize, DmaTransfer)> {
         let mut high = 0u32;
         let mut low = 0u32;
@@ -227,9 +239,14 @@ impl<const N: usize> DmaControllerN<N> {
             }
             let ready = match ch.treq_sel() {
                 63 => true,
-                59..=62 => ch.credit != 0,
+                59..=62 => {
+                    ch.credit != 0
+                        && (N != 16
+                            || u32::from(self.level(i))
+                                >= (self.protection.0.misc >> (2 + 2 * (ch.treq_sel() - 59)) & 3))
+                }
                 n if Self::pwm_slice(n).is_some() => ch.credit != 0,
-                n => asserted(n),
+                n => asserted(n, self.level(i)),
             };
             if ready {
                 if ch.ctrl & 2 != 0 {
