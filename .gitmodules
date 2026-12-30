@@ -94,3 +94,6 @@
 [submodule "third_party/dma-cpu"]
 	path = third_party/dma-cpu
 	url = https://github.com/puhitaku/dma-cpu.git
+[submodule "third_party/pico-boot"]
+	path = third_party/pico-boot
+	url = https://github.com/sksat/pico-boot
