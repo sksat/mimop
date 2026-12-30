@@ -148,6 +148,7 @@ impl Stm32h743Bus {
     }
     pub(crate) fn schedule_rtc(&mut self) {
         let (hz, den) = self.rtc_rate();
+        let shadow_clock = !self.power.deep();
         let d = &mut self.rtc;
         d.next = d.clear.into_iter().flatten().min();
         self.deadline.set(None);
@@ -159,7 +160,7 @@ impl Stm32h743Bus {
                 (u128::from(d.phase) * u128::from(den) / u128::from(d.denominator.max(1))) as u64;
             d.denominator = den;
         }
-        if let Some(n) = d.registers.next_cycles() {
+        if let Some(n) = d.registers.next_cycles(shadow_clock) {
             let delta =
                 (u128::from(n) * u128::from(den) - u128::from(d.phase)).div_ceil(u128::from(hz));
             let event = u64::try_from(delta)

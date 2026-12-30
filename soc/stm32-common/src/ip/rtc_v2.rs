@@ -580,10 +580,11 @@ impl Rtc {
         }
         Some(self.raw(u64::from(self.cal.ss) + 1 + (self.wake - 1) * self.s()))
     }
-    pub fn next_cycles(&self) -> Option<u64> {
+    /// Without `shadow_clock` (Stop, Standby) the shadow registers wait for it to return.
+    pub fn next_cycles(&self, shadow_clock: bool) -> Option<u64> {
         let delays = [
             self.init_delay,
-            self.rsf_delay,
+            if shadow_clock { self.rsf_delay } else { 0 },
             self.restart,
             self.stamp_delay,
             self.cal_delay,
@@ -610,7 +611,7 @@ impl Rtc {
     }
     pub fn advance_clock(&mut self, mut cycles: u64, shadow_clock: bool) {
         while cycles != 0 {
-            let n = cycles.min(self.next_cycles().unwrap_or(cycles));
+            let n = cycles.min(self.next_cycles(shadow_clock).unwrap_or(cycles));
             cycles -= n;
             let mut seconds = 0;
             if self.flags & INIT == 0 && self.restart == 0 {
@@ -628,7 +629,7 @@ impl Rtc {
                         self.cal.advance(u64::from(v >> 31), self.fmt());
                         self.flags &= !8;
                         self.resync();
-                        if self.rsf_delay != 0 {
+                        if shadow_clock && self.rsf_delay != 0 {
                             self.rsf_delay += n;
                         }
                     }
@@ -670,7 +671,7 @@ impl Rtc {
                 self.flags &= !3;
             }
             done(&mut self.restart);
-            if done(&mut self.rsf_delay) && self.flags & 8 == 0 && shadow_clock {
+            if shadow_clock && done(&mut self.rsf_delay) && self.flags & 8 == 0 {
                 self.flags |= RSF;
             }
             if shadow_clock && self.flags & RSF != 0 {

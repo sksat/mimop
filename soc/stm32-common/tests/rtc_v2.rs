@@ -47,7 +47,7 @@ fn calibration_and_sparse_alarm() {
         r.write(H7, 8, 0x1120).unwrap();
         r.advance(384);
         assert_eq!(r.read(12) & 65536, 0);
-        let n = r.next_cycles().unwrap();
+        let n = r.next_cycles(true).unwrap();
         assert!(n > 1_000_000);
         let mut split = r.clone();
         r.advance(n);
@@ -56,7 +56,7 @@ fn calibration_and_sparse_alarm() {
         split.advance(1);
         assert_eq!(r, split);
         assert_eq!(r.interrupts(), [true, false, false]);
-        assert_eq!(r.next_cycles(), None);
+        assert_eq!(r.next_cycles(true), None);
         assert_eq!(n as i64, 33 * 32768 - 384 + expected);
     }
 }
@@ -88,12 +88,30 @@ fn weekday_and_extended_wakeup() {
     r.write(H7, CR, 0x6626).unwrap();
     r.write(H7, WUTR, 5).unwrap();
     assert_eq!(r.read(WUTR), 1);
-    assert_eq!(r.next_cycles(), Some(65538 * 4));
+    assert_eq!(r.next_cycles(true), Some(65538 * 4));
     r.advance(65538 * 4);
     assert_eq!(r.interrupts(), [false, false, true]);
     assert_eq!(r.read(DR), 0x244229);
-    assert_eq!(r.next_cycles(), Some((86402 - 65538) * 4));
+    assert_eq!(r.next_cycles(true), Some((86402 - 65538) * 4));
     r.advance((86402 - 65538) * 4);
     assert_eq!(r.read(DR), 0x246301);
     assert_eq!(r.read(ISR) & 0x700, 0x600);
+}
+
+// RM0433 §46.3.8. The shadow registers are synchronized again after wakeup from Stop.
+#[test]
+fn shadow_sync_waits_for_its_clock() {
+    let mut r = init(0, 0x202101, 0x7f_00ff, 0);
+    r.write(H7, 8, 0).unwrap();
+    r.advance(10);
+    assert_ne!(r.read(12) & 32, 0);
+    r.write(H7, 12, 0).unwrap();
+    assert_eq!(r.next_cycles(true), Some(2));
+    r.advance_clock(5 * 32768, false);
+    assert_eq!(r.read(12) & 32, 0);
+    assert_eq!(r.next_cycles(false), None);
+    assert_eq!(r.next_cycles(true), Some(2));
+    r.advance(2);
+    assert_ne!(r.read(12) & 32, 0);
+    assert_eq!(r.read(0), 5);
 }
