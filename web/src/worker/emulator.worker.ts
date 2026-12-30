@@ -606,6 +606,7 @@ export function createHandler(
     // Stop if no progress (e.g. no firmware loaded, or stuck)
     if (ticksExecuted <= 0 && !sliceHalted) {
       running = false;
+      presses.flush();
       drainUart();
       drainRtt();
       postBusDevices();
@@ -631,6 +632,7 @@ export function createHandler(
     // Stop on halt
     if (sliceHalted) {
       running = false;
+      presses.flush();
       drainUart();
       drainRtt();
       postBusDevices();
@@ -1004,6 +1006,7 @@ export function createHandler(
 
       case "pause": {
         stopScheduling();
+        presses.flush();
         postPausedState();
         break;
       }

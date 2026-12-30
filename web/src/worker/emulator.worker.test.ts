@@ -2226,3 +2226,15 @@ it("records press and release at their applied GPIO ticks",()=>{
  }
  expect(bridge.drive_gpio.mock.calls).toEqual([[2,0],[2,-1]]);
 });
+
+it("releases a short press when the run pauses", () => {
+  const bridge = createMockBridge({ run_slice: vi.fn(() => 1000) });
+  const handle = createHandler(() => {}, () => bridge as unknown as ScenarioBridgeLike);
+  handle({ type: "init", board: "pico" });
+  handle({ type: "load_elf", data: new Uint8Array([1]) });
+  handle({ type: "run" });
+  for (const level of ["low", "release"] as const) handle({ type: "board_input", action: { kind: "gpio", pin: 2, level } });
+  expect(bridge.drive_gpio.mock.calls).toEqual([[2, 0]]);
+  handle({ type: "pause" });
+  expect(bridge.drive_gpio.mock.calls).toEqual([[2, 0], [2, -1]]);
+});
