@@ -268,20 +268,21 @@ impl Stm32l476System {
         self.run_until_mode::<false>(limit);
     }
     fn run_until_mode<const DEBUG: bool>(&mut self, limit: Tick) {
-        if self.lenient_mmio.is_some() {
-            return self.run_until_lenient::<DEBUG>(limit);
-        }
-        // Host writes can leave a request pending without a guest SCS store.
-        if self.tick < limit && self.scs.has_control_request() && !self.step_one_impl::<DEBUG>() {
-            return;
-        }
-        self.run_until_impl::<DEBUG>(limit);
+        self.run_until_impl::<false, DEBUG>(limit);
+    }
+
+    pub fn run_until_clock_change(&mut self, limit: Tick) {
+        self.run_until_impl::<true, false>(limit);
     }
 
     #[cold]
     #[inline(never)]
-    fn run_until_lenient<const DEBUG: bool>(&mut self, limit: Tick) {
-        while self.tick < limit {
+    fn run_until_lenient<const WATCH_CLOCK: bool, const DEBUG: bool>(
+        &mut self,
+        limit: Tick,
+        hz: u32,
+    ) {
+        while self.tick < limit && (!WATCH_CLOCK || self.sys_clk_hz() == hz) {
             if self.sleep.kind.is_some() || self.flash_wait() {
                 self.service_boundary();
                 if self.halt.is_some() {
@@ -319,14 +320,28 @@ impl Stm32l476System {
         self.tick = end;
         self.service_boundary();
     }
-    fn run_until_impl<const DEBUG: bool>(&mut self, limit: Tick) {
+
+    fn run_until_impl<const WATCH_CLOCK: bool, const DEBUG: bool>(&mut self, limit: Tick) {
+        let hz = if WATCH_CLOCK { self.sys_clk_hz() } else { 0 };
+        if self.lenient_mmio.is_some() {
+            return self.run_until_lenient::<WATCH_CLOCK, DEBUG>(limit, hz);
+        }
+        // Host writes can leave a request pending without a guest SCS store.
+        if self.tick < limit && self.scs.has_control_request() && !self.step_one_impl::<DEBUG>() {
+            return;
+        }
         if self.halt.is_some() {
             self.bus.set_now(self.tick);
             return;
         }
         self.bus.set_now(self.tick);
         let mut resumed = false;
-        while self.tick < limit && self.halt.is_none() && (!DEBUG || !self.debug.trapped()) {
+        while self.tick < limit
+            && self.halt.is_none()
+            && (!DEBUG || !self.debug.trapped())
+            && (!WATCH_CLOCK || self.sys_clk_hz() == hz)
+        {
+            let mut batch_limit = limit;
             // Sleep entry and event deadlines already arbitrate wakeup.
             // Host changes invalidate that decision through boundary_dirty.
             if !std::mem::take(&mut resumed) && (self.boundary_dirty || self.bus.power.stopped()) {
@@ -334,17 +349,21 @@ impl Stm32l476System {
                 if self.halt.is_some() {
                     break;
                 }
+                // Finish the entry step when waking from Stop changes HCLK.
+                if WATCH_CLOCK && self.sys_clk_hz() != hz {
+                    batch_limit = Tick(self.tick.0 + 1);
+                }
             }
             if self.sleep.kind.is_some() || self.flash_wait() {
-                self.skip_sleep(limit);
+                self.skip_sleep(batch_limit);
                 continue;
             }
             resumed = if self.scs.mpu_enabled() {
-                self.run_checked_batch::<DEBUG>(limit)
+                self.run_checked_batch::<DEBUG>(batch_limit)
             } else {
                 let privileged =
                     self.cpu.mode() == ExecMode::Handler || self.cpu.control() & 1 == 0;
-                self.run_batch::<DEBUG, false, _>(limit, privileged)
+                self.run_batch::<DEBUG, false, _>(batch_limit, privileged)
             };
         }
     }

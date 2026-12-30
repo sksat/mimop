@@ -1540,11 +1540,21 @@ impl Stm32g071System {
         self.run_until_mode::<false>(limit);
     }
     fn run_until_mode<const DEBUG: bool>(&mut self, limit: Tick) {
+        self.run_until_impl::<false, DEBUG>(limit);
+    }
+
+    pub fn run_until_clock_change(&mut self, limit: Tick) {
+        self.run_until_impl::<true, false>(limit);
+    }
+
+    fn run_until_impl<const WATCH_CLOCK: bool, const DEBUG: bool>(&mut self, limit: Tick) {
+        let hz = if WATCH_CLOCK { self.sys_clk_hz() } else { 0 };
         if self.tick >= limit || self.halt.is_some() {
             return;
         }
         self.service_boundary();
-        while self.tick < limit && self.halt.is_none() {
+        while self.tick < limit && self.halt.is_none() && (!WATCH_CLOCK || self.sys_clk_hz() == hz)
+        {
             let end = limit
                 .0
                 .min(self.bus.next_event().map_or(u64::MAX, |t| t.0))

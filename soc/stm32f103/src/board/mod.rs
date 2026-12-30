@@ -313,8 +313,7 @@ impl<W: Wiring> BoardTrait for Board<W> {
         true
     }
     fn run_until_clock_change(&mut self, limit: Tick) {
-        let hz = self.sys_clk_hz();
-        while self.current_tick() < limit && self.sys_clk_hz() == hz && self.step_one() {}
+        self.system.run_until_clock_change(limit);
     }
     fn run_until(&mut self, limit: Tick) {
         self.system.run_until(limit);

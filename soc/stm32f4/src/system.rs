@@ -356,46 +356,66 @@ impl<C: F4Chip> Stm32f4System<C> {
         self.run_until_mode::<false>(limit);
     }
     fn run_until_mode<const DEBUG: bool>(&mut self, limit: Tick) {
-        if self.lenient_mmio.is_some() {
-            return self.run_until_lenient::<DEBUG>(limit);
-        }
-        self.run_until_impl::<DEBUG>(limit);
+        self.run_until_impl::<false, DEBUG>(limit);
+    }
+
+    pub fn run_until_clock_change(&mut self, limit: Tick) {
+        self.run_until_impl::<true, false>(limit);
     }
 
     #[cold]
     #[inline(never)]
-    fn run_until_lenient<const DEBUG: bool>(&mut self, limit: Tick) {
-        while self.tick < limit && self.step_one_impl::<DEBUG>() {}
+    fn run_until_lenient<const WATCH_CLOCK: bool, const DEBUG: bool>(
+        &mut self,
+        limit: Tick,
+        hz: u32,
+    ) {
+        while self.tick < limit
+            && (!WATCH_CLOCK || self.sys_clk_hz() == hz)
+            && self.step_one_impl::<DEBUG>()
+        {}
     }
 
-    fn run_until_impl<const DEBUG: bool>(&mut self, limit: Tick) {
+    fn run_until_impl<const WATCH_CLOCK: bool, const DEBUG: bool>(&mut self, limit: Tick) {
+        let hz = if WATCH_CLOCK { self.sys_clk_hz() } else { 0 };
+        if self.lenient_mmio.is_some() {
+            return self.run_until_lenient::<WATCH_CLOCK, DEBUG>(limit, hz);
+        }
         if self.halt.is_some() {
             self.bus.set_now(self.tick);
             return;
         }
         self.bus.set_now(self.tick);
         let mut resumed = false;
-        while self.tick < limit && self.halt.is_none() && (!DEBUG || !self.debug.trapped()) {
+        while self.tick < limit
+            && self.halt.is_none()
+            && (!DEBUG || !self.debug.trapped())
+            && (!WATCH_CLOCK || self.sys_clk_hz() == hz)
+        {
+            let mut batch_limit = limit;
             if !std::mem::take(&mut resumed) {
                 let _ = self.service_boundary();
                 if self.halt.is_some() {
                     break;
                 }
+                if WATCH_CLOCK && self.sys_clk_hz() != hz {
+                    batch_limit = Tick(self.tick.0 + 1);
+                }
             }
             if self.sleep.kind.is_some() || self.flash_wait() {
-                let serial = self.bus.next_event().map_or(limit.0, |t| t.0);
+                let serial = self.bus.next_event().map_or(batch_limit.0, |t| t.0);
                 let before = self.tick.0;
-                self.tick = Tick(limit.0.min(serial).min(self.scs.systick_deadline()));
+                self.tick = Tick(batch_limit.0.min(serial).min(self.scs.systick_deadline()));
                 self.path_counters.record_sleep(self.tick.0 - before);
                 let _ = self.service_boundary();
                 continue;
             }
             resumed = if self.scs.mpu_enabled() {
-                self.run_checked_batch::<DEBUG>(limit)
+                self.run_checked_batch::<DEBUG>(batch_limit)
             } else {
                 let privileged =
                     self.cpu.mode() == ExecMode::Handler || self.cpu.control() & 1 == 0;
-                self.run_batch::<DEBUG, false, _>(limit, privileged)
+                self.run_batch::<DEBUG, false, _>(batch_limit, privileged)
             };
         }
     }
