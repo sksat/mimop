@@ -3122,8 +3122,15 @@ impl Rp2350System {
 
         n != 0
     }
+    fn waiting_external(&self) -> bool {
+        self.periph.sysctrl.xosc.power.waiting()
+            && self.periph.io_bank0.pending_pins(2) == 0
+            && self.periph.sysctrl.io_qspi.pins.bank.pending_pins(2) == 0
+    }
     pub fn halt_reason(&self) -> Option<&str> {
-        self.halt_reason.as_deref().or_else(||self.periph.sysctrl.xosc.power.waiting().then_some("DORMANT waiting for external input. Debugger power requests are unsupported, watchdog clock stopped"))
+        self.halt_reason.as_deref().or_else(||{
+ self.waiting_external().then_some("DORMANT waiting for external input. Debugger power requests are unsupported, watchdog clock stopped")
+ })
     }
 
     /// Structured lockup reason, if the system halted because a core

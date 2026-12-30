@@ -35,6 +35,8 @@ pub struct BreakpointId(pub u32);
 /// Reason the target stopped.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum StopReason {
+    /// Target clocks stopped until an external wake input arrives.
+    Dormant,
     /// Halted by debugger request (`halt()`).
     HaltRequest,
     /// Hit a breakpoint at the given address.

@@ -6611,8 +6611,16 @@ impl Rp2040System {
         self.refresh_system_deadline();
         n != 0
     }
+    fn waiting_external(&self) -> bool {
+        self.periph.xosc.power.waiting()
+            && !(self.periph.external_rtc() && self.periph.rtc.irq_deadline().is_some())
+            && self.periph.io_bank0.pending_pins(2) == 0
+            && self.periph.qspi.io.bank.pending_pins(2) == 0
+    }
     pub fn halt_reason(&self) -> Option<&str> {
-        self.halt_reason.as_deref().or_else(||(self.periph.xosc.power.waiting() && !(self.periph.external_rtc() && self.periph.rtc.irq_deadline().is_some())).then_some("DORMANT waiting for external input. Debugger power requests are unsupported, watchdog clock stopped"))
+        self.halt_reason.as_deref().or_else(||{
+ self.waiting_external().then_some("DORMANT waiting for external input. Debugger power requests are unsupported, watchdog clock stopped")
+ })
     }
 
     fn gdb_step(&mut self) -> Option<Tick> {
@@ -6766,6 +6774,9 @@ impl DebugTarget for Rp2040System {
     }
 
     fn single_step(&mut self, core: CoreId) -> StopReason {
+        if self.is_dormant() {
+            return StopReason::Dormant;
+        }
         let core_idx = core as usize;
         if core_idx >= 2 {
             return StopReason::Error("invalid core ID".into());
@@ -7085,11 +7096,12 @@ impl DebugTarget for Rp2040System {
         // (GDB RSP server with non-blocking I/O).
         while self.current_tick < tick_limit && !self.halted {
             if self.is_dormant() {
-                return StopReason::Error(
-                    self.halt_reason()
-                        .unwrap_or("DORMANT oscillator restarting")
-                        .into(),
-                );
+                if self.waiting_external() {
+                    return StopReason::Dormant;
+                }
+                if self.wait_dormant(tick_limit) {
+                    continue;
+                }
             }
             // Check breakpoints before stepping (skip if resume just cleared
             // the halt at this address — allows continuing past a breakpoint).

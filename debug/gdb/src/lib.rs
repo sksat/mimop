@@ -173,7 +173,7 @@ pub mod signals {
 pub fn stop_reason_to_signal(reason: &mimop::debug::StopReason) -> u8 {
     use mimop::debug::StopReason;
     match reason {
-        StopReason::HaltRequest => signals::SIGINT,
+        StopReason::Dormant | StopReason::HaltRequest => signals::SIGINT,
         StopReason::Breakpoint(_) => signals::SIGTRAP,
         StopReason::SingleStep => signals::SIGTRAP,
         StopReason::Error(_) => signals::SIGILL,

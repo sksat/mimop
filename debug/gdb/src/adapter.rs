@@ -95,6 +95,12 @@ impl<T: GdbDebuggee> GdbTarget<T> {
                     mimop::debug::StopReason::Breakpoint(_) => {
                         Self::firmware_trap(core_to_tid(core))
                     }
+                    mimop::debug::StopReason::Dormant => {
+                        eprintln!(
+                            "DORMANT waiting for external input. Debugger power requests are unsupported"
+                        );
+                        RunEvent::Stop(MultiThreadStopReason::Signal(Signal::SIGINT))
+                    }
                     mimop::debug::StopReason::Error(_) => {
                         RunEvent::Stop(MultiThreadStopReason::Terminated(Signal::SIGILL))
                     }
@@ -129,6 +135,12 @@ impl<T: GdbDebuggee> GdbTarget<T> {
                     } else {
                         Self::firmware_trap(tid)
                     };
+                }
+                mimop::debug::StopReason::Dormant => {
+                    eprintln!(
+                        "DORMANT waiting for external input. Debugger power requests are unsupported"
+                    );
+                    return RunEvent::Stop(MultiThreadStopReason::Signal(Signal::SIGINT));
                 }
                 mimop::debug::StopReason::Error(_) => {
                     return RunEvent::Stop(MultiThreadStopReason::Terminated(Signal::SIGILL));

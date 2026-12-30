@@ -7389,6 +7389,10 @@ fn dormant_restore_pin_restart() {
     s.run_until(Tick(5000));
     assert!(s.is_dormant());
     assert_eq!(s.current_tick, Tick(5000));
+    assert_eq!(
+        s.run_until_stop(Tick(6000)),
+        mimop::debug::StopReason::Dormant
+    );
     let mut s = s.fork().unwrap();
     s.set_gpio_input(4);
     s.run_until(Tick(7666));
