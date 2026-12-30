@@ -1,0 +1,9 @@
+use mimop_core::{bus::BusAccessor, state::SaveState, time::Tick};
+use mimop_stm32l476::system::Stm32l476System as System;
+const KR: u32 = 0x4000_3000;
+const RESET_FLAGS: u32 = 0x4002_1094;
+const IWDGRSTF: u32 = 1 << 29;
+fn system() -> System {
+    boot(System::new(true))
+}
+include!("../../tests/stm32_watchdog.rs");

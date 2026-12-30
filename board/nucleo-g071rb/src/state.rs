@@ -7,7 +7,7 @@ use mimop_peripheral_ip::bus_wiring::PinWiring;
 use mimop_stm32g071::{state::Stm32g071State, system::Stm32g071System};
 
 const BOARD_ID: &str = "nucleo-g071rb";
-const SCHEMA_VERSION: u32 = 7;
+const SCHEMA_VERSION: u32 = 8;
 
 #[derive(serde::Serialize, serde::Deserialize)]
 struct NucleoG071rbState {

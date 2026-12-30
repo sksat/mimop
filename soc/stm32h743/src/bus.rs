@@ -75,6 +75,7 @@ enum Target {
     Rcc,
     Pwr,
     Flash,
+    Iwdg,
     Dbg,
     Axi(crate::axi::Register),
     Signature(&'static [u8]),
@@ -126,6 +127,7 @@ pub struct Stm32h743Bus {
     pub(crate) fmc: fmc::Fmc,
     pub(crate) rng: rng::Rng,
     rcc: Rcc,
+    pub(crate) iwdg: mimop_st_ip::iwdg::Iwdg,
     pwr: Pwr,
     pub(crate) power: PowerState,
     cccsr: u32,
@@ -259,6 +261,7 @@ impl Stm32h743Bus {
             qspi: Box::default(),
             security: (config.part == crate::Part::H753).then(Box::default),
             rng: Default::default(),
+            iwdg: mimop_st_ip::iwdg::Iwdg::new(mimop_st_ip::iwdg::H7),
             rcc,
             pwr: Pwr::default(),
             power: PowerState::Run,
@@ -445,6 +448,7 @@ impl Stm32h743Bus {
                     }
                 }
             }
+            self.sync_watchdogs(due);
             self.advance_adc(due);
             if flash_due == Some(due) {
                 self.flash_if.advance(due);
@@ -576,6 +580,20 @@ impl Stm32h743Bus {
     pub(crate) fn push_op_limits(&mut self, violations: Vec<(String, String)>) {
         self.attention.extend_op_limits(violations);
     }
+    fn sync_watchdogs(&mut self, at: Tick) {
+        self.iwdg.clock(at.0, self.rcc.clocks().cpu_hz);
+        if self.iwdg.running {
+            self.rcc.force_lsi();
+        }
+        self.deadline.set(None);
+    }
+    fn write_iwdg(&mut self, off: u32, v: u32, lanes: u32) {
+        self.sync_watchdogs(self.now);
+        self.iwdg.write(off, v, lanes);
+        if self.iwdg.running {
+            self.rcc.force_lsi();
+        }
+    }
     #[inline]
     pub(crate) fn attention_pending(&self) -> bool {
         self.attention.pending()
@@ -654,6 +672,7 @@ impl Stm32h743Bus {
             }
             Target::Eth(off) if self.eth.enabled() => self.read_eth(off, lanes),
             Target::Axi(r) => self.axi.read(r),
+            Target::Iwdg => self.iwdg.read(offset),
             Target::Dbg => self.dbg.read(offset).unwrap(),
             Target::Syscfg if self.rcc.syscfg_enabled() => syscfg::read(
                 offset,
@@ -780,7 +799,10 @@ impl Stm32h743Bus {
             Target::Rcc => self
                 .rcc
                 .write(offset, shifted, lanes, self.pwr.backup_writable())
-                .and_then(|_| self.refresh())
+                .and_then(|_| {
+                    self.sync_watchdogs(self.now);
+                    self.refresh()
+                })
                 .and_then(|_| self.check_limits()),
             Target::Adc(_) if n != 4 => return Err(BusError::Unmapped { address }),
             Target::Adc(b) => self.write_adc(b, address, shifted),
@@ -798,6 +820,10 @@ impl Stm32h743Bus {
             Target::Eth(off) if self.eth.enabled() => self.write_eth(off, shifted, lanes),
             Target::Axi(r) => {
                 self.axi.write(r, shifted, lanes);
+                Ok(())
+            }
+            Target::Iwdg => {
+                self.write_iwdg(offset, shifted, lanes);
                 Ok(())
             }
             Target::Dbg => {

@@ -607,6 +607,12 @@ impl Stm32h743System {
         }
     }
     fn sample_irq_lines(&mut self, pc: u32) {
+        if self.bus.iwdg.expired {
+            if let Err(e) = self.system_reset(mimop_st_ip::ResetCause::Iwdg) {
+                self.halt = Some(e);
+            }
+            return;
+        }
         let changed = self.bus.take_line_change();
         if self.bus.take_usart_line_change() {
             for id in UsartId::ALL {

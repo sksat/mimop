@@ -507,6 +507,12 @@ impl<C: F4Chip> Stm32f4System<C> {
     }
 
     fn sample_irq_lines(&mut self) {
+        if self.bus.iwdg.expired {
+            if let Err(e) = self.system_reset(mimop_st_ip::ResetCause::Iwdg) {
+                self.halt = Some(e);
+            }
+            return;
+        }
         if self.bus.exti_sample_pending() {
             self.sample_exti_inputs();
         }

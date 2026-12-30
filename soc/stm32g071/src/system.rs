@@ -1153,6 +1153,12 @@ impl Stm32g071System {
             return true;
         }
         self.bus.set_tick(self.tick);
+        if self.bus.iwdg.expired {
+            if let Err(e) = self.system_reset(mimop_st_ip::ResetCause::Iwdg) {
+                self.halt = Some(e);
+            }
+            return true;
+        }
         self.bus.sample_exti_edges();
         if self.bus.take_exti_event() {
             self.event = true;

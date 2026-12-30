@@ -144,6 +144,10 @@ impl Stm32h743Bus {
     #[inline(always)]
     pub(super) fn check_peripheral(&self, address: u32, len: u32) -> Result<Target, BusError> {
         let offset = address & 0x3fc;
+        const IWDG: u32 = 0x5800_4800;
+        if address.wrapping_sub(IWDG) < 20 {
+            return Ok(Target::Iwdg);
+        }
         let unmapped = BusError::Unmapped { address };
         Ok(match Block::lookup(address) {
             Block::Tim(id) if offset <= 0x68 => Target::Tim(id),
@@ -263,7 +267,7 @@ fn peripheral_decode_sweep() {
             14695981039346656037,
             9822214828889278748,
             1785114099124131138,
-            9776235583023456699,
+            2047673486662543080,
             5475700978508926192
         ]
     );

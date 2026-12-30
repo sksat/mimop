@@ -112,7 +112,7 @@ mod format_tests {
 
     #[test]
     fn default_payload_hash() {
-        assert_eq!(NucleoF411re::SCHEMA_VERSION, 6);
+        assert_eq!(NucleoF411re::SCHEMA_VERSION, 7);
         let bytes = NucleoF411reSystem::new().save_state().unwrap();
         let payload = state_payload_bytes(&bytes).unwrap();
         let hash = firmware_fingerprint(&payload)
@@ -120,7 +120,7 @@ mod format_tests {
             .map(|b| format!("{b:02x}"))
             .collect::<String>();
         assert_eq!(
-            hash, "d90f41adccc5eac5aa14a189e613104f0d00097761cdf2822eceabf667f3aec0",
+            hash, "eea666dbfadd4561c109be391fc8413cf5571bbc4e51ef32105e4f2fa814b35c",
             "the saved-state payload changed. If the layout (fields, order, types) changed, bump SCHEMA_VERSION; then update this hash."
         );
     }

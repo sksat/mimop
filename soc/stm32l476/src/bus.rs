@@ -37,6 +37,7 @@ pub struct Stm32l476Bus {
     pub(crate) sram: Vec<u8>,
     now: Tick,
     rcc: Rcc,
+    pub(crate) iwdg: mimop_st_ip::iwdg::Iwdg,
     adc: crate::adc::Adc,
     pub(crate) pwr: Pwr,
     pub(crate) acr: u32,
@@ -121,6 +122,7 @@ impl Stm32l476Bus {
             flash: vec![255; m::FLASH_SIZE as usize],
             sram: vec![0; m::SRAM_SIZE as usize],
             now: Tick(0),
+            iwdg: mimop_st_ip::iwdg::Iwdg::new(mimop_st_ip::iwdg::L4),
             rcc,
             pwr: Pwr::default(),
             acr: 0x600,
@@ -246,6 +248,7 @@ impl Stm32l476Bus {
             .rcc
             .next_event()
             .into_iter()
+            .chain(self.iwdg.deadline().map(Tick))
             .chain(self.pwr.next_event())
             .chain(self.adc.next_event())
             .chain(self.dma_deadline())
@@ -292,6 +295,7 @@ impl Stm32l476Bus {
             let clocks = self.clocks();
             let clock_event = self.rcc.next_event() == Some(t);
             self.rcc.sync(t);
+            self.sync_watchdogs(t);
             self.pwr.sync(t);
             for u in &mut self.usart {
                 if u.next_event().is_some_and(|due| due <= t) {
@@ -382,6 +386,20 @@ impl Stm32l476Bus {
     pub(crate) fn push_op_limits(&mut self, violations: Vec<(String, String)>) {
         self.attention.extend_op_limits(violations);
     }
+    fn sync_watchdogs(&mut self, at: Tick) {
+        self.iwdg.clock(at.0, self.rcc.hclk_hz());
+        if self.iwdg.running {
+            self.rcc.force_lsi();
+        }
+        self.deadline.set(None);
+    }
+    fn write_iwdg(&mut self, off: u32, v: u32, lanes: u32) {
+        self.sync_watchdogs(self.now);
+        self.iwdg.write(off, v, lanes);
+        if self.iwdg.running {
+            self.rcc.force_lsi();
+        }
+    }
     #[inline]
     pub(crate) fn attention_pending(&self) -> bool {
         self.attention.pending()
@@ -398,6 +416,7 @@ impl Stm32l476Bus {
         self.dirty.dma |= matches!(off, AHB1ENR | AHB1RSTR);
         let adc_enabled = self.adc_enabled();
         self.rcc.write(off, v, lanes);
+        self.sync_watchdogs(self.now);
         if let Some(reason) = self.rcc.take_error() {
             self.attention.set_unsupported(reason.into());
             return;

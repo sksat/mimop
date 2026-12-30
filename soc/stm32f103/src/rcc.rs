@@ -163,6 +163,10 @@ impl Rcc {
         let csr = &mut self.regs[reg::CSR as usize / 4];
         *csr = (*csr & !FLAGS) | (old.read(reg::CSR) & FLAGS) | cause.csr();
     }
+    pub(crate) fn force_lsi(&mut self) {
+        const LSION_LSIRDY: u32 = 3;
+        self.regs[reg::CSR as usize / 4] |= LSION_LSIRDY;
+    }
     pub fn read(&self, offset: u32) -> u32 {
         self.regs.get((offset / 4) as usize).copied().unwrap_or(0)
     }

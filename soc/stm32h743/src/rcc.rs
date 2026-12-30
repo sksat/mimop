@@ -124,6 +124,10 @@ impl Rcc {
         self.regs[offset as usize / 4]
     }
 
+    pub(crate) fn force_lsi(&mut self) {
+        const LSION_LSIRDY: u32 = 3;
+        self.regs[CSR as usize / 4] |= LSION_LSIRDY;
+    }
     pub fn read(&self, offset: u32) -> Option<u32> {
         let offset = canonical(offset);
         mask(offset)?;

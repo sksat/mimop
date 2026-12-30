@@ -35,7 +35,7 @@ pub mod scs {
 }
 /// Versioned STM32F446 saved state.
 pub mod state {
-    pub const STM32F446_STATE_SCHEMA_VERSION: u32 = 5;
+    pub const STM32F446_STATE_SCHEMA_VERSION: u32 = 6;
     pub type Stm32f446State = mimop_stm32f411::state::Stm32f4State<crate::Stm32f446>;
 }
 /// Debug identification and freeze registers.

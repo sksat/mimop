@@ -103,6 +103,7 @@ enum Target {
     Spi(usize, u32),
     I2c(usize, u32),
     Usart(usize, u32),
+    Iwdg(u32),
     Dbg(u32),
     Syscfg(u32),
     Exti(u32),
@@ -196,6 +197,7 @@ pub struct Stm32f4Bus<C: F4Chip> {
     flash: Vec<u8>,
     sram: Vec<u8>,
     rcc: F4Rcc<C>,
+    pub(crate) iwdg: mimop_st_ip::iwdg::Iwdg,
     flash_if: FlashInterface,
     gpio: [GpioPort; 6],
     #[serde(skip)]
@@ -563,6 +565,20 @@ impl<C: F4Chip> Stm32f4Bus<C> {
     pub(crate) fn push_op_limits(&mut self, violations: Vec<(String, String)>) {
         self.attention.extend_op_limits(violations);
     }
+    fn sync_watchdogs(&mut self, at: Tick) {
+        self.iwdg.clock(at.0, self.rcc.clocks().hclk_hz);
+        if self.iwdg.running {
+            self.rcc.force_lsi();
+        }
+        self.events_dirty.set(true);
+    }
+    fn write_iwdg(&mut self, off: u32, v: u32, lanes: u32) {
+        self.sync_watchdogs(self.now);
+        self.iwdg.write(off, v, lanes);
+        if self.iwdg.running {
+            self.rcc.force_lsi();
+        }
+    }
     #[inline]
     pub(crate) fn attention_pending(&self) -> bool {
         self.attention.pending()
@@ -577,6 +593,7 @@ impl<C: F4Chip> Stm32f4Bus<C> {
         let mut bus = Self {
             flash: vec![0xff; C::FLASH_SIZE as usize],
             sram: vec![0; C::SRAM_SIZE as usize],
+            iwdg: mimop_st_ip::iwdg::Iwdg::new(mimop_st_ip::iwdg::F4),
             rcc: F4Rcc::new(hse_hz),
             flash_if: FlashInterface::new(),
             gpio: [
@@ -848,6 +865,7 @@ impl<C: F4Chip> Stm32f4Bus<C> {
         };
         let next = next
             .into_iter()
+            .chain(self.iwdg.deadline().map(Tick))
             .chain(self.timer_requests.deadline(self.now))
             .min();
         self.next_event.set(next);
@@ -883,6 +901,7 @@ impl<C: F4Chip> Stm32f4Bus<C> {
         let mut serial_serviced = false;
         let mut timer_serviced = false;
         while let Some(due) = self.next_event().filter(|due| *due <= now) {
+            self.sync_watchdogs(due);
             self.now = due;
             // At one tick, timer outputs and EXTI settle first, serial I/O and DMA
             // follow, then ADC samples or completes. The ADC latches the pad
@@ -1573,6 +1592,10 @@ impl<C: F4Chip> Stm32f4Bus<C> {
     }
 
     fn decode_peripheral(address: u32) -> Option<Target> {
+        const IWDG: u32 = 0x4000_3000;
+        if address.wrapping_sub(IWDG) < 16 {
+            return Some(Target::Iwdg(address - IWDG));
+        }
         for (index, port) in PortId::ALL.iter().enumerate() {
             let base = port.base();
             if address >= base && address < base + 0x400 {
@@ -1846,6 +1869,7 @@ impl<C: F4Chip> Stm32f4Bus<C> {
                 }
                 value
             }
+            Target::Iwdg(o) => self.iwdg.read(o & !3),
             Target::Dbg(offset) => self.dbg.read(offset & !3),
             Target::Syscfg(offset) => self.syscfg.read(offset & !3),
             Target::Exti(offset) => self.exti.read(offset & !3),
@@ -1916,6 +1940,7 @@ impl<C: F4Chip> Stm32f4Bus<C> {
         match target {
             Target::Rcc(offset) => {
                 self.rcc.write(offset & !3, value, lanes);
+                self.sync_watchdogs(self.now);
                 self.refresh_rcc();
                 if matches!(
                     offset & !3,
@@ -2018,6 +2043,7 @@ impl<C: F4Chip> Stm32f4Bus<C> {
                 }
                 self.service_dma();
             }
+            Target::Iwdg(o) => self.write_iwdg(o & !3, value, lanes),
             Target::Dbg(offset) => self.dbg.write(offset & !3, value, lanes),
             Target::Syscfg(offset) => {
                 self.exti_sample_dirty = true;
@@ -2287,6 +2313,7 @@ impl<C: F4Chip> mimop_core::state::RestoreState for Stm32f4Bus<C> {
             flash: _,
             sram: _,
             rcc,
+            iwdg: _,
             flash_if,
             gpio,
             usart,
@@ -2354,6 +2381,7 @@ impl<C: F4Chip> mimop_core::state::RestoreState for Stm32f4Bus<C> {
             flash: _,
             sram: _,
             rcc,
+            iwdg: _,
             flash_if,
             gpio,
             usart,

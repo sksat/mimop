@@ -513,6 +513,12 @@ impl Stm32f103System {
     }
 
     fn sample_irq_lines(&mut self) {
+        if self.bus.iwdg.expired {
+            if let Err(e) = self.system_reset(mimop_st_ip::ResetCause::Iwdg) {
+                self.halt = Some(e);
+            }
+            return;
+        }
         self.sleep.event |= self.bus.take_exti_event();
         self.bus.sample_io_lines(&mut self.scs.nvic);
         if let Some(lines) = self.bus.timer_lines() {

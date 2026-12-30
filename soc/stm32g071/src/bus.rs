@@ -61,6 +61,7 @@ enum Target {
     FlashIf(u32),
     Pwr(u32),
     Syscfg(u32),
+    Iwdg(u32),
     Dbg(u32),
     Adc(u32),
     Factory(u32),
@@ -73,6 +74,7 @@ pub struct Stm32g071Bus {
     flash: Vec<u8>,
     sram: Vec<u8>,
     pub rcc: Rcc,
+    pub(crate) iwdg: mimop_st_ip::iwdg::Iwdg,
     pub gpio: [GpioPort; 5],
     serial: SerialBuses,
     pub usart: [Usart; 3],
@@ -287,6 +289,7 @@ impl Stm32g071Bus {
         let mut bus = Self {
             flash: vec![0xff; m::FLASH_SIZE],
             sram: vec![0; m::SRAM_SIZE],
+            iwdg: mimop_st_ip::iwdg::Iwdg::new(mimop_st_ip::iwdg::G0),
             rcc: Rcc::new(hse_hz),
             gpio: PortId::ALL.map(GpioPort::new),
             serial: SerialBuses::new(),
@@ -460,6 +463,20 @@ impl Stm32g071Bus {
         self.next_due.set(None);
         self.usart[i].push_rx_error(data, error, at)
     }
+    fn sync_watchdogs(&mut self, at: Tick) {
+        self.iwdg.clock(at.0, self.rcc.hclk_hz());
+        if self.iwdg.running {
+            self.rcc.force_lsi();
+        }
+        self.next_due.set(None);
+    }
+    fn write_iwdg(&mut self, off: u32, v: u32, lanes: u32) {
+        self.sync_watchdogs(self.tick);
+        self.iwdg.write(off, v, lanes);
+        if self.iwdg.running {
+            self.rcc.force_lsi();
+        }
+    }
     #[inline]
     pub(crate) fn attention_pending(&self) -> bool {
         self.attention.pending()
@@ -526,6 +543,7 @@ impl Stm32g071Bus {
         }
     }
     fn service_due(&mut self, now: Tick) {
+        self.sync_watchdogs(now);
         if let Some(src) = self.adc.trigger()
             && let Some((i, _)) = src.timer()
         {
@@ -721,6 +739,7 @@ impl Stm32g071Bus {
             .usart
             .iter()
             .filter_map(Usart::next_event)
+            .chain(self.iwdg.deadline().map(Tick))
             .chain(self.serial.deadline)
             .chain(dma_due)
             .chain(
@@ -843,6 +862,10 @@ impl Stm32g071Bus {
         }
     }
     fn decode(address: u32, size: usize) -> Option<Target> {
+        const IWDG: u32 = 0x4000_3000;
+        if address.wrapping_sub(IWDG) < 20 {
+            return Some(Target::Iwdg(address - IWDG));
+        }
         let range = |base: u32, len: u32| {
             address
                 .checked_sub(base)
@@ -1041,6 +1064,7 @@ impl Stm32g071Bus {
                 },
                 (o & 3) * 8,
             ),
+            Target::Iwdg(o) => (self.iwdg.read(o & !3), (o & 3) * 8),
             Target::Dbg(o) => (self.dbgmcu[(o / 4) as usize], (o & 3) * 8),
             Target::Unimplemented(name) => {
                 self.attention
@@ -1108,6 +1132,7 @@ impl Stm32g071Bus {
                 self.serial.sync(self.tick);
                 let old = self.rcc.read(o & !3);
                 self.rcc.write(o & !3, shifted, lanes);
+                self.sync_watchdogs(self.tick);
                 if matches!(
                     o & !3,
                     rcc::reg::IOPRSTR | rcc::reg::AHBRSTR | rcc::reg::APBRSTR1 | rcc::reg::APBRSTR2
@@ -1485,6 +1510,7 @@ impl Stm32g071Bus {
                     }
                 }
             }
+            Target::Iwdg(o) => self.write_iwdg(o & !3, shifted, lanes),
             Target::Dbg(o) => {
                 let i = (o / 4) as usize;
                 self.dbgmcu[i] = mimop_st_ip::merge(
@@ -1599,6 +1625,7 @@ impl Stm32g071Bus {
                     0
                 }
             }
+            Target::Iwdg(o) => self.iwdg.read(o & !3),
             Target::Dbg(o) => self.dbgmcu[(o / 4) as usize],
             Target::Unimplemented(_) => 0,
         };

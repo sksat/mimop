@@ -363,6 +363,10 @@ impl<C: F4Chip> F4Rcc<C> {
         let csr = &mut self.regs[reg::CSR as usize / 4];
         *csr = (*csr & !FLAGS) | (old.read(reg::CSR) & FLAGS) | cause.csr();
     }
+    pub(crate) fn force_lsi(&mut self) {
+        const LSION_LSIRDY: u32 = 3;
+        self.regs[reg::CSR as usize / 4] |= LSION_LSIRDY;
+    }
     pub fn read(&self, offset: u32) -> u32 {
         if C::rcc_writable_mask(offset) == 0
             && !matches!(

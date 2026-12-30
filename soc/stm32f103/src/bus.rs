@@ -62,6 +62,7 @@ enum Target {
     Dma(u32),
     Serial(Instance, u32),
     Usart(usize, u32),
+    Iwdg(u32),
     Dbg(u32),
     Afio(u32),
     Pwr(u32),
@@ -83,6 +84,7 @@ pub struct Stm32f103Bus {
     flash: Vec<u8>,
     sram: Vec<u8>,
     rcc: Rcc,
+    pub(crate) iwdg: mimop_st_ip::iwdg::Iwdg,
     flash_if: FlashInterface,
     gpio: [GpioPort; 5],
     tim: [Tim; 4],
@@ -203,6 +205,7 @@ impl Stm32f103Bus {
         let mut bus = Self {
             flash: vec![0xff; m::FLASH_SIZE as usize],
             sram: vec![0; m::SRAM_SIZE as usize],
+            iwdg: mimop_st_ip::iwdg::Iwdg::new(mimop_st_ip::iwdg::F1),
             rcc: Rcc::new(hse_hz),
             flash_if: FlashInterface::new(),
             gpio: PortId::ALL.map(GpioPort::new),
@@ -410,6 +413,7 @@ impl Stm32f103Bus {
             .chain(self.timer_due.get())
             .chain(self.adc.iter().filter_map(Adc::next_event))
             .chain(self.dma_due)
+            .chain(self.iwdg.deadline().map(Tick))
             .chain(self.timer_requests.deadline(self.now))
             .min();
         self.next_event.set(next);
@@ -454,6 +458,7 @@ impl Stm32f103Bus {
     fn service_due_events(&mut self, now: Tick) {
         // A large host step must not coalesce RXNE pulses or PWM edges.
         while let Some(due) = self.next_event().filter(|&t| t <= now) {
+            self.sync_watchdogs(due);
             self.now = due;
             self.events_dirty.set(true);
             // A frame ending on a PWM edge belongs to the old selection.
@@ -783,6 +788,20 @@ impl Stm32f103Bus {
     pub fn has_op_limits(&self) -> bool {
         self.attention.has_op_limits()
     }
+    fn sync_watchdogs(&mut self, at: Tick) {
+        self.iwdg.clock(at.0, self.rcc.clocks().hclk_hz);
+        if self.iwdg.running {
+            self.rcc.force_lsi();
+        }
+        self.events_dirty.set(true);
+    }
+    fn write_iwdg(&mut self, off: u32, v: u32, lanes: u32) {
+        self.sync_watchdogs(self.now);
+        self.iwdg.write(off, v, lanes);
+        if self.iwdg.running {
+            self.rcc.force_lsi();
+        }
+    }
     #[inline]
     pub(crate) fn attention_pending(&self) -> bool {
         self.attention.pending()
@@ -835,6 +854,10 @@ impl Stm32f103Bus {
     }
 
     fn decode_peripheral(address: u32) -> Option<Target> {
+        const IWDG: u32 = 0x4000_3000;
+        if address.wrapping_sub(IWDG) < 16 {
+            return Some(Target::Iwdg(address - IWDG));
+        }
         for id in TimId::ALL {
             if address.wrapping_sub(id.base()) < 0x400 {
                 return Some(Target::Tim(id.index(), address - id.base()));
@@ -1050,6 +1073,7 @@ impl Stm32f103Bus {
                 self.sample_serial = true;
                 self.usart[i].read(o & !3, self.now)
             }
+            Target::Iwdg(o) => self.iwdg.read(o & !3),
             Target::Dbg(o) => self.dbg.read(o & !3),
             Target::Pwr(o) => self.pwr.read(o & !3),
             Target::Afio(o) => self.afio.read(o & !3),
@@ -1082,6 +1106,7 @@ impl Stm32f103Bus {
         match target {
             Target::Rcc(o) => {
                 self.rcc.write(o & !3, value, lanes);
+                self.sync_watchdogs(self.now);
                 self.refresh_rcc();
                 if matches!(o & !3, rcc::reg::CR | rcc::reg::CFGR) {
                     self.check_limits();
@@ -1179,6 +1204,7 @@ impl Stm32f103Bus {
                 self.exti.write(o & !3, value, lanes);
                 self.adc_exti_events();
             }
+            Target::Iwdg(o) => self.write_iwdg(o & !3, value, lanes),
             Target::Dbg(o) => self.dbg.write(o & !3, value, lanes),
             Target::Flash | Target::Sram(_) => unreachable!(),
         }
