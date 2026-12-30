@@ -1,5 +1,5 @@
 use super::*;
-use mimop_ch32x035::{Drive, PortId};
+use crate::{Drive, PortId};
 use mimop_core::board_io::*;
 
 // Use 16-pin banks, extending C to include PC18/19.

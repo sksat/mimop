@@ -1,5 +1,5 @@
 use super::*;
-use mimop_ch32x035::Drive;
+use crate::Drive;
 use mimop_core::board_io::{UartLineConfig, UartParity};
 use std::collections::VecDeque;
 
