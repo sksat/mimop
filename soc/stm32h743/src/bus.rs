@@ -1082,7 +1082,10 @@ impl Stm32h743Bus {
                 if let Some(msg) = u.unsupported() {
                     Err(msg)
                 } else {
-                    if matches!(offset, usart::reg::CR1 | usart::reg::CR3 | usart::reg::RQR) {
+                    if matches!(
+                        offset,
+                        usart::reg::CR1 | usart::reg::CR2 | usart::reg::CR3 | usart::reg::RQR
+                    ) {
                         self.drive_rts();
                         self.service_dma();
                     }

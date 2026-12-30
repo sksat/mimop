@@ -5,6 +5,7 @@ pub(super) struct Routes {
     pub(super) nss: [Vec<(usize, usize)>; 6],
     cts_ports: u16,
     cts: Vec<(usize, usize, usize)>,
+    ck: Vec<(usize, usize, usize)>,
     rts: Vec<(usize, usize, usize)>,
     pins: Vec<(usize, usize, usize, usize)>,
     pub(super) channels: [[bool; 4]; 14],
@@ -49,7 +50,7 @@ impl Stm32h743Bus {
         for (port, pin, _, _) in self.routes.pins.drain(..) {
             self.gpio[port].set_af_output(pin, None);
         }
-        for (port, pin, _) in self.routes.rts.drain(..) {
+        for (port, pin, _) in self.routes.rts.drain(..).chain(self.routes.ck.drain(..)) {
             self.gpio[port].set_af_output(pin, None);
             self.dirty_ports |= 1 << port;
         }
@@ -84,6 +85,21 @@ impl Stm32h743Bus {
                 self.routes.rts.push((port as usize, pin, id as usize));
             }
         }
+        use UsartId::*;
+        for (port, pin, id) in [
+            (PortId::A, 8, Usart1),
+            (PortId::A, 4, Usart2),
+            (PortId::D, 7, Usart2),
+            (PortId::B, 12, Usart3),
+            (PortId::C, 12, Usart3),
+            (PortId::D, 10, Usart3),
+            (PortId::C, 8, Usart6),
+            (PortId::G, 7, Usart6),
+        ] {
+            if self.alternate(port, pin, 7) {
+                self.routes.ck.push((port as usize, pin, id as usize));
+            }
+        }
         self.refresh_pads();
         // Removing the last route must release CTS even with no dirty pads.
         self.sample_cts(restore);
@@ -99,6 +115,10 @@ impl Stm32h743Bus {
     }
 
     pub(crate) fn drive_rts(&mut self) {
+        for &(port, pin, id) in &self.routes.ck {
+            self.gpio[port].set_af_output(pin, self.usart[id].clock_level());
+            self.dirty_ports |= 1 << port;
+        }
         for &(port, pin, id) in &self.routes.rts {
             self.gpio[port].set_af_output(pin, self.usart[id].rts_high());
             self.dirty_ports |= 1 << port;

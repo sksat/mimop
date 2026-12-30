@@ -3,6 +3,7 @@ use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
 pub enum WireEvent {
+    Ck(Tick, bool, bool),
     De(Tick, bool),
     Drive(Tick, u16),
     Release(Tick),
@@ -14,11 +15,17 @@ enum Action {
     Start(u16, u64),
     Break(u64),
     Detect,
+    Edge(bool, bool, u32, bool),
     Ready,
     Disable,
 }
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub(super) struct Timing {
+    ck: Option<bool>,
+    reply: Option<u16>,
+    received: Option<u16>,
+    #[serde(skip)]
+    peer: Option<fn(Tick, bool) -> bool>,
     driver: bool,
     waiting: bool,
     pending: VecDeque<(Tick, Action)>,
@@ -88,8 +95,47 @@ impl<I: UsartV2Instance> UsartV2<I> {
                 .schedule(Tick(t.0.saturating_add(n)), Action::Disable);
         }
     }
+    pub fn clock_reply(&mut self, data: u16) {
+        self.timing().reply = Some(data);
+    }
+    pub fn clock_peer(&mut self, peer: fn(Tick, bool) -> bool) {
+        self.timing().peer = Some(peer);
+    }
+    pub fn clock_level(&self) -> Option<bool> {
+        (self.tx_enabled() && self.regs[1] & bit::CR2_CLKEN != 0).then(|| {
+            self.timing
+                .as_ref()
+                .and_then(|w| w.ck)
+                .unwrap_or(self.regs[1] & 1024 != 0)
+        })
+    }
+    fn clock_edges(&mut self, t: Tick, word: u16) {
+        let b = self.regs[1];
+        let width = self.rx_word_mask().count_ones();
+        let count = width - u32::from(b & 256 == 0);
+        let idle = b & 1024 != 0;
+        let phase = b & 512 != 0;
+        let w = self.timing();
+        w.received = w.reply.take().or_else(|| w.peer.map(|_| 0));
+        for i in 0..count * 2 {
+            let trailing = i & 1 != 0;
+            let edge = Tick(t.0.saturating_add(self.bit_ticks((3 + i) as u64, 2)));
+            self.timing().schedule(
+                edge,
+                Action::Edge(
+                    idle ^ !trailing,
+                    phase == trailing,
+                    i / 2,
+                    word & (1 << (i / 2)) != 0,
+                ),
+            );
+        }
+    }
     pub(super) fn drive_word(&mut self, at: Tick, data: u16) {
         let word = self.encode_word(data);
+        if self.regs[1] & bit::CR2_CLKEN != 0 && self.regs[2] & bit::CR3_SCEN == 0 {
+            self.clock_edges(at, word);
+        }
         self.emit(WireEvent::Drive(at, word));
         if self.single_wire()
             && let Some(r) = self.rx_shift.as_mut()
@@ -101,6 +147,11 @@ impl<I: UsartV2Instance> UsartV2<I> {
         }
     }
     pub(super) fn release_word(&mut self, t: Tick, data: u16) {
+        if let Some(data) = self.timing.as_mut().and_then(|w| w.received.take())
+            && self.enabled_rx()
+        {
+            self.deliver(data, 0);
+        }
         self.emit(WireEvent::Release(t));
         if self.regs[2] & bit::CR3_HDSEL != 0 && self.enabled_rx() && self.rx_shift.is_none() {
             self.deliver(self.encode_word(data), 0);
@@ -109,7 +160,7 @@ impl<I: UsartV2Instance> UsartV2<I> {
     pub(super) fn abort_wire(&mut self, t: Tick) {
         self.timing()
             .pending
-            .retain(|v| !matches!(v.1, Action::Ready | Action::Disable));
+            .retain(|v| !matches!(v.1, Action::Ready | Action::Disable | Action::Edge(..)));
         self.timing().waiting = false;
         if self.timing().driver {
             self.driver(t, false);
@@ -205,6 +256,17 @@ impl<I: UsartV2Instance> UsartV2<I> {
         }
         while self.timing().pending.front().is_some_and(|v| v.0 == t) {
             match self.timing().pending.pop_front().unwrap().1 {
+                Action::Edge(level, sample, i, tx) => {
+                    self.timing().ck = Some(level);
+                    if sample
+                        && i < 9
+                        && let Some(peer) = self.timing().peer
+                        && peer(t, tx)
+                    {
+                        *self.timing().received.get_or_insert(0) |= 1 << i;
+                    }
+                    self.emit(WireEvent::Ck(t, level, sample));
+                }
                 Action::Ready => {
                     self.timing().waiting = false;
                     self.start(t);

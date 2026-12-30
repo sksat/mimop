@@ -155,7 +155,7 @@ fn unsupported_features_and_error_irq() {
     u.write(reg::ICR, bit::ICR_PECF, !0, Tick(176));
     assert!(!u.irq_line());
     u.write(reg::CR2, bit::CR2_CLKEN, !0, Tick(176));
-    assert_eq!(u.unsupported(), Some("synchronous mode"));
+    assert_eq!(u.unsupported(), None);
 }
 
 #[test]

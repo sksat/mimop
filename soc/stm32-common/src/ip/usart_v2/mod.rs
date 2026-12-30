@@ -282,7 +282,7 @@ impl<I: UsartV2Instance> UsartV2<I> {
             return;
         }
         if let Some(data) = self.tx_fifo.pop_front() {
-            if self.timing.is_some() || self.single_wire() {
+            if self.timing.is_some() || self.single_wire() || self.regs[1] & bit::CR2_CLKEN != 0 {
                 self.drive_word(at, data);
             }
             self.shift = Some(Shift {
@@ -443,7 +443,10 @@ impl<I: UsartV2Instance> UsartV2<I> {
                 self.regs[7] &= !bit::ISR_SBKF;
                 let completed = self.shift.take().unwrap();
                 if let Some(data) = completed.data {
-                    if self.timing.is_some() || self.single_wire() {
+                    if self.timing.is_some()
+                        || self.single_wire()
+                        || self.regs[1] & bit::CR2_CLKEN != 0
+                    {
                         self.release_word(t, data);
                     }
                     self.tx.push(TxFrame { data, end: t });
@@ -631,8 +634,6 @@ impl<I: UsartV2Instance> UsartV2<I> {
             && (a & bit::CR1_UESM != 0 || c & (bit::CR3_WUS | bit::CR3_WUFIE) != 0)
         {
             Some("Stop wakeup")
-        } else if b & bit::CR2_CLKEN != 0 {
-            Some("synchronous mode")
         } else if c & bit::CR3_SCEN != 0 {
             Some("smartcard")
         } else if c & bit::CR3_IREN != 0 {
@@ -671,7 +672,7 @@ impl<I: UsartV2Instance> UsartV2<I> {
             != 0
         {
             Some("USART CR1 feature")
-        } else if b & !(0xffffc0f0 | bit::CR2_STOP) != 0 {
+        } else if b & !(0xffffcff0 | bit::CR2_STOP) != 0 {
             Some("USART CR2 feature")
         } else if c & !(3 << 14
             | bit::CR3_HDSEL
