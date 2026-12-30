@@ -85,3 +85,4 @@ impl ResetCause {
     }
 }
 pub mod flash;
+pub mod ramecc;

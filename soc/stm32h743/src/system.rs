@@ -673,6 +673,7 @@ impl Stm32h743System {
             if self.bus.take_eth_line_change() {
                 self.scs.nvic.set_line(61, self.bus.eth_line());
             }
+            self.scs.nvic.set_line(145, self.bus.ramecc_irq);
             self.scs.nvic.set_line(122, self.bus.mdma_line());
             for i in 0..8 {
                 self.scs.nvic.set_line(129 + i, self.bus.bdma_line(i));

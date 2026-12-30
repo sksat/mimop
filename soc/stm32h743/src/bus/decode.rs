@@ -26,6 +26,7 @@ pub(super) enum Block {
     Fmc,
     QuadSpi,
     Rng,
+    Ramecc(usize),
     Hash,
     Cryp,
     Dbg,
@@ -41,6 +42,9 @@ impl Block {
         let slot = ((address >> 10) & 255) as usize;
         match address & !0x3ff {
             0x4000_0000..=0x4003_ffff => D2[slot],
+            0x5200_9000 => Ramecc(0),
+            0x4802_3000 => Ramecc(1),
+            0x5802_7000 => Ramecc(2),
             0x5800_0000..=0x5803_ffff => D3[slot],
             0x5200_0000 | 0x5200_0400 => Mdma,
             m::FLASH_INTERFACE_BASE => Flash,
@@ -196,6 +200,11 @@ impl Stm32h743Bus {
             {
                 Target::Adc(b)
             }
+            Block::Ramecc(i)
+                if len == 4 && ramecc::Ramecc::implemented(offset, ramecc::COUNTS[i]) =>
+            {
+                Target::Ramecc(i)
+            }
             Block::Rng if offset <= 8 => Target::Rng,
             Block::Rcc if self.rcc.read(offset).is_some() => Target::Rcc,
             Block::Pwr if self.pwr.read(offset).is_some() => Target::Pwr,
@@ -242,7 +251,7 @@ fn apb_decode_matches_only_instance_bases() {
 #[test]
 fn peripheral_decode_sweep() {
     // FNV-1a fingerprints from the original chained decoder, plus the
-    // ADCs, OTG1/2 and C2_AHB3ENR at 0x58024594. Each accepted address includes its
+    // ADCs, RAMECC, OTG1/2 and C2_AHB3ENR at 0x58024594. Each accepted address includes its
     // width and full target, so holes and aliases matter.
     let bus = Stm32h743Bus::new(None, false);
     let hashes = [0x1ff, 0x400, 0x480, 0x500, 0x510, 0x520, 0x580, 0x5c0].map(|window| {
@@ -272,11 +281,11 @@ fn peripheral_decode_sweep() {
         [
             11040956011032562894,
             118961275176332887,
-            11753211815134533208,
+            13738501290277570255,
             9166050843357416291,
             9822214828889278748,
-            1785114099124131138,
-            2391590202892446639,
+            16269795566466676021,
+            14703628718690045397,
             5475700978508926192
         ]
     );

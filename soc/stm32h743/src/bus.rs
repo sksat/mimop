@@ -1,6 +1,8 @@
 //! RM0433 §2.3. Raw transfers are naturally aligned. The Mainline CPU
 //! view can split unaligned accesses only inside one Normal window.
 mod adc;
+mod ramecc;
+pub use ramecc::RamError;
 mod bdma;
 mod decode;
 mod usb;
@@ -72,6 +74,7 @@ enum Target {
     Mux2,
     Fmc,
     Rng,
+    Ramecc(usize),
     QuadSpi,
     Security(u32),
     Rcc,
@@ -129,6 +132,8 @@ pub struct Stm32h743Bus {
     pub(crate) mux: Dmamux<16, 8>,
     pub(crate) fmc: fmc::Fmc,
     pub(crate) rng: rng::Rng,
+    ramecc: Box<[ramecc::Ramecc; 3]>,
+    pub(crate) ramecc_irq: bool,
     rcc: Rcc,
     #[serde(skip)]
     debug_hold: bool,
@@ -270,6 +275,8 @@ impl Stm32h743Bus {
             qspi: Box::default(),
             security: (config.part == crate::Part::H753).then(Box::default),
             rng: Default::default(),
+            ramecc: Default::default(),
+            ramecc_irq: false,
             debug_hold: false,
             last_watchdog_reset: None,
             iwdg: mimop_st_ip::iwdg::Iwdg::new(mimop_st_ip::iwdg::H7),
@@ -543,6 +550,7 @@ impl Stm32h743Bus {
 
     pub fn irq_line(&self, irq: usize) -> bool {
         self.adc_irq(irq)
+            || (irq == 145 && self.ramecc_irq)
             || (irq == 4 && self.flash_if.irq())
             || self.exti.irq(irq)
             || self.tim_irq(irq)
@@ -741,6 +749,7 @@ impl Stm32h743Bus {
             }
             Target::Fmc if self.rcc.fmc_enabled() => self.fmc.read(offset).unwrap(),
             Target::Security(bit) if self.security_div(bit) != 0 => self.read_security(bit, offset),
+            Target::Ramecc(i) => self.ramecc[i].read(offset),
             Target::Rng if self.rcc.rng_enabled() => self.rng.read(offset),
             Target::Rcc => self.rcc.read(offset).unwrap(),
             Target::Pwr => {
@@ -885,6 +894,11 @@ impl Stm32h743Bus {
                 self.write_security(bit, offset, shifted)
             }
             Target::Rng if self.rcc.rng_enabled() => self.rng.write(offset, shifted, lanes),
+            Target::Ramecc(i) => {
+                self.ramecc[i].write(offset, shifted);
+                self.refresh_ramecc();
+                Ok(())
+            }
             Target::Rcc => self
                 .rcc
                 .write(offset, shifted, lanes, self.pwr.backup_writable())

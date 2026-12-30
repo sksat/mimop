@@ -47,6 +47,9 @@ impl Stm32h743Bus {
         self.mux = Default::default();
         self.fmc = Default::default();
         self.rng = Default::default();
+        // RM0433 RCC: no dedicated RAMECC gate or peripheral reset.
+        *self.ramecc = Default::default();
+        self.refresh_ramecc();
         if let Some(h) = &mut self.security {
             **h = Default::default()
         }
@@ -152,6 +155,12 @@ impl Stm32h743Bus {
             || self.now != tick
             || !self.valid_qspi(tick)
             || !self.eth.valid(tick)
+            || self.ramecc_irq != self.ramecc.iter().any(ramecc::Ramecc::irq)
+            || self
+                .ramecc
+                .iter()
+                .zip(ramecc::COUNTS)
+                .any(|(r, n)| !r.valid(n))
             || !self.axi.valid()
             || self.pmcr & !crate::syscfg::PMCR_MASK != 0
             || self

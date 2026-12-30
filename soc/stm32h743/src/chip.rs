@@ -25,5 +25,5 @@ impl NvicGeometry for Stm32h743 {
     const IRQ_COUNT: usize = 150;
     const PRIORITY_BITS: u32 = 4;
     const IMPLEMENTED: &'static [u32] =
-        &[u32::MAX, 0xffff_fbff, 0xffff_7ff0, 0xb7ff_ffff, 0x0025_ffff];
+        &[u32::MAX, 0xffff_fbff, 0xffff_7ff0, 0xb7ff_ffff, 0x0027_ffff];
 }

@@ -78,7 +78,13 @@ pub struct Mb1364<M: Model> {
     next_rx_start: u64,
     firmware_fingerprint: Option<[u8; 32]>,
 }
+pub use mimop_stm32h743::bus::RamError;
 impl<M: Model> Mb1364<M> {
+    /// Latch an ECC diagnostic for mapped RAM without modifying its contents.
+    pub fn report_ram_error(&mut self, address: u32, error: RamError) -> bool {
+        self.system.bus_mut().report_ram_error(address, error)
+    }
+
     fn bonded(pin: u8) -> bool {
         let Some(&port) = PORTS.get((pin / 16) as usize) else {
             return false;
