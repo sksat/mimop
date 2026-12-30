@@ -161,7 +161,10 @@ impl Stm32h743Bus {
     }
     pub(super) fn read_adc(&mut self, b: Bank, address: u32) -> u32 {
         let v = self.adc.model.read(b, address & 1023, self.now);
-        self.adc_changed();
+        // RM0433 §25.4. Reading CR neither drains DR nor acknowledges an IRQ.
+        if !matches!(address, 0x4002_2008 | 0x4002_2108 | 0x5802_6008) {
+            self.adc_changed();
+        }
         v.unwrap_or_else(|reason| {
             self.attention
                 .set_unsupported_if_absent(|| format!("unsupported: {reason} at {address:#010x}"));

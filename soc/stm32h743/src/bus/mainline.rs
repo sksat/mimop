@@ -35,6 +35,10 @@ impl PollBus for Stm32h743Bus {
         let (_, lanes) = access_lanes(address, width);
         let offset = address & 0x3fc;
         let (word, end) = match self.check(address, width).ok()? {
+            // RM0433 §25.4. ADCAL clears at the calibration deadline.
+            Target::Adc(_) if width == AccessWidth::Word => {
+                (self.peek_adc(address, 4, now)?, self.next_event()?)
+            }
             Target::Dma(i) if self.rcc.dma_clocks() & (1 << i) != 0 => {
                 // Ready DMA1/2 requests drain synchronously. While the CPU only
                 // reads status, only a new peripheral event can change LISR/HISR.
@@ -90,7 +94,13 @@ impl MainlineBus for Stm32h743Bus {
         FLASH && matches!(address & !3, 0x5200_2010 | 0x5200_2110)
             || matches!(
                 address & !3,
-                m::RCC_BASE | 0x5802_4410 | 0x5802_4804 | 0x5802_4818
+                0x4002_2008
+                    | 0x4002_2108
+                    | 0x5802_6008
+                    | m::RCC_BASE
+                    | 0x5802_4410
+                    | 0x5802_4804
+                    | 0x5802_4818
             )
             || match address & 0x3fc {
                 0 | 4 => matches!(base, m::DMA1_BASE | m::DMA2_BASE),

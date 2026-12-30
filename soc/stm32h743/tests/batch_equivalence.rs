@@ -248,3 +248,31 @@ fn adc_store_timer_dma_and_sleep() {
     assert_eq!(s.cpu().r[3], 1);
     assert_eq!(s.peek(0x2400000c, 4), Some(32768));
 }
+
+#[test]
+fn calibration_poll_stops_when_adcal_clears() {
+    for code in [
+        &[0x6888, 0x2800, 0xd4fc, 0xe7fe][..],
+        &[0xf8da, 8, 0x2800, 0xd4fb, 0xe7fe],
+    ] {
+        let mut s = program(&[0xe7fe]);
+        for (a, v) in [
+            (R + 0xd8, 32),
+            (0x40022308, 1 << 16),
+            (0x40022008, 0x10000300),
+        ] {
+            s.cpu_write32(a, v).unwrap();
+        }
+        s.run_until(Tick(640));
+        s.cpu_write32(0x40022008, 0x90000300).unwrap();
+        for (i, hw) in code.iter().enumerate() {
+            s.bus_mut()
+                .load_flash(0x110 + i * 2, &u16::to_le_bytes(*hw));
+        }
+        s.cpu_mut().set_pc(0x08000110);
+        s.cpu_mut().r[1] = 0x40022000;
+        s.cpu_mut().r[10] = 0x40022000;
+        let due = s.bus().next_event().unwrap();
+        check_poll(&s, due.0 - 640 + 10, 100);
+    }
+}
