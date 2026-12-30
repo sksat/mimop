@@ -123,6 +123,9 @@ impl Fabric {
                     output_enabled: matches!(local, Drive::Low | Drive::High),
                 };
                 if self.pads[bank][pin] != state {
+                    if self.pads[bank][pin].high != high {
+                        self.exti.edge(bank, pin, high)
+                    }
                     self.pads[bank][pin] = state;
                     self.edges.push(PadEdge {
                         tick: self.now,

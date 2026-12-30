@@ -306,3 +306,33 @@ fn ram_instruction_replacement() {
         assert_eq!(s.hart.x[1], i);
     }
 }
+
+#[test]
+fn exti_wakes_and_clears() {
+    // RM §§7.4.3, 7.5.1 and 8.3.2
+    let mut s = System::default();
+    s.hart.status = 8;
+    s.hart.vector = 0x100;
+    s.bus.flash[..4].copy_from_slice(&0x10500073u32.to_le_bytes());
+    s.hart.pfic.access(0x100, 4, Some(1 << 20)).unwrap();
+    for (a, v) in [
+        (0x40021018, 17),
+        (0x40010008, 2 << 6),
+        (0x40010400, 8),
+        (0x40010408, 8),
+    ] {
+        s.bus.access(a, 4, Some(v)).unwrap();
+    }
+    s.step_one().unwrap();
+    s.drive_pad(PortId::A, 3, Drive::High).unwrap();
+    s.run_until(60).unwrap();
+    assert!(s.hart.sleeping());
+    s.drive_pad(PortId::C, 3, Drive::High).unwrap();
+    s.step_one().unwrap();
+    assert_eq!(s.hart.pc, 0x100);
+    assert_eq!(s.bus.access(0x40010414, 4, None).unwrap(), 8);
+    s.bus.access(0x40010414, 4, Some(8)).unwrap();
+    assert_eq!(s.bus.access(0x40010414, 4, None).unwrap(), 0);
+    s.bus.access(0x40010410, 4, Some(8)).unwrap();
+    assert_eq!(s.bus.access(0x40010414, 4, None).unwrap(), 8);
+}

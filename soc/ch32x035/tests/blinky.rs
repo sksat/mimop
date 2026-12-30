@@ -1,20 +1,36 @@
 use mimop_ch32x035::*;
-#[test]
-fn blinky() {
+fn firmware(name: &str) -> Option<System> {
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     if !root.join("third_party/ch32-hal/Cargo.toml").exists() {
         mimop_testkit::toolchain::require_toolchain_or_skip("missing ch32-hal");
-        return;
+        return None;
     }
-    let out = std::process::Command::new("sh")
-        .arg("tests/firmware/check.sh")
-        .output()
-        .unwrap();
-    assert!(
-        out.status.success(),
-        "{}",
-        String::from_utf8_lossy(&out.stderr)
-    );
+    static BUILD: std::sync::Once = std::sync::Once::new();
+    BUILD.call_once(|| {
+        let out = std::process::Command::new("sh")
+            .arg("tests/firmware/check.sh")
+            .output()
+            .unwrap();
+        assert!(
+            out.status.success(),
+            "{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+    });
+    let elf = std::fs::read(
+        root.join("target/riscv32imc-unknown-none-elf/debug")
+            .join(name),
+    )
+    .unwrap();
+    Some(System::load(&elf).unwrap())
+}
+
+#[test]
+fn blinky() {
+    let Some(mut s) = firmware("blinky") else {
+        return;
+    };
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     let elf = std::fs::read(root.join("target/riscv32imc-unknown-none-elf/debug/blinky")).unwrap();
     let mut bad = elf.clone();
     bad[24] = 1;
@@ -22,7 +38,7 @@ fn blinky() {
     bad = elf.clone();
     bad[18] = 40;
     assert!(System::load(&bad).is_err());
-    let mut s = System::load(&elf).unwrap();
+
     let fixture: toml::Table = include_str!("firmware/expected.toml").parse().unwrap();
     let expected = &fixture["blinky"];
     let mut stepped = s.clone();
@@ -70,6 +86,26 @@ fn blinky() {
                 .abs_diff(expected["interval_ticks"].as_integer().unwrap() as u64)
                 < 48000,
             "{edges:?}"
+        );
+    }
+}
+
+#[test]
+fn exti_firmware() {
+    let Some(mut s) = firmware("exti") else {
+        return;
+    };
+    s.run_until(1_000_000).unwrap();
+    for high in [true, false] {
+        s.drive_pad(PortId::C, 3, if high { Drive::High } else { Drive::Low })
+            .unwrap();
+        s.run_until(s.now + 500_000).unwrap();
+        assert_eq!(
+            s.pad(PortId::B, 12).unwrap(),
+            Pad {
+                high,
+                output_enabled: true
+            }
         );
     }
 }

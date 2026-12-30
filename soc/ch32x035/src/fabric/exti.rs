@@ -1,0 +1,75 @@
+//! RM §§7.4–7.5, GPIO interrupt lines 0–23.
+use super::*;
+
+const INTENR: u32 = 0;
+const EVENR: u32 = 4;
+const RTENR: u32 = 8;
+const FTENR: u32 = 12;
+const SWIEVR: u32 = 16;
+const INTFR: u32 = 20;
+const GPIO_LINES: u32 = 0xffffff;
+
+#[derive(Default, Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub(super) struct Exti {
+    pub(super) sources: [u32; 2],
+    enabled: u32,
+    rising: u32,
+    falling: u32,
+    software: u32,
+    pending: u32,
+}
+
+impl Exti {
+    pub(super) fn valid(&self) -> bool {
+        (self.enabled | self.rising | self.falling | self.software | self.pending) & !GPIO_LINES
+            == 0
+            && self.sources[1] <= 0xffff
+            && self.sources.iter().all(|v| v & (v >> 1) & 0x55555555 == 0)
+    }
+
+    pub(super) fn edge(&mut self, bank: usize, pin: usize, high: bool) {
+        if (self.sources[pin / 16] >> (2 * (pin % 16))) & 3 == bank as u32 {
+            self.pending |=
+                (1 << pin) & self.enabled & if high { self.rising } else { self.falling };
+        }
+    }
+
+    pub(super) fn lines(&self, p: &mut Pfic) {
+        for (irq, mask) in [(20, 0xff), (40, 0xff00), (41, 0xff0000)] {
+            p.line(irq, self.pending & self.enabled & mask != 0)
+        }
+    }
+
+    pub(super) fn access(&mut self, a: u32, w: Option<u32>) -> Result<u32, String> {
+        let v = w.unwrap_or(0);
+        if v & !GPIO_LINES != 0 {
+            return Err(format!("unsupported EXTI lines {v:#x}"));
+        }
+        let reg = match a {
+            INTENR => &mut self.enabled,
+            EVENR if v == 0 => return Ok(0),
+            RTENR => &mut self.rising,
+            FTENR => &mut self.falling,
+            SWIEVR => {
+                self.pending |= v;
+                &mut self.software
+            }
+            INTFR => {
+                self.pending &= !v;
+                self.software &= !v;
+                return Ok(self.pending);
+            }
+            _ => return Err(format!("unsupported EXTI +{a:#x} bits {v:#x}")),
+        };
+        if let Some(value) = w {
+            *reg = value
+        }
+        Ok(*reg)
+    }
+}
+
+impl Fabric {
+    pub(crate) fn exti_lines(&self, p: &mut Pfic) {
+        self.exti.lines(p)
+    }
+}

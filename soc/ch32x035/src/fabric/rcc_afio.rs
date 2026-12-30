@@ -18,6 +18,8 @@ const HPRE_SHIFT: u32 = 4;
 pub(super) const CFGR_RESET: u32 = 0x50;
 pub(super) const IOPAEN: u32 = 4;
 pub(super) const AFIO_RESET: u32 = 0x45;
+pub(super) const EXTICR1: u32 = 0x40010008;
+pub(super) const EXTICR2: u32 = 0x4001000c;
 pub(super) const PCFR1: u32 = 0x40010004;
 pub(super) const AFIO_CTLR: u32 = 0x40010018;
 const USART4_REMAP: u32 = 7 << 12;
@@ -44,6 +46,7 @@ impl Fabric {
             APB2PRSTR if v & !(GPIO_GATES | AFIOEN) == 0 => {
                 if v & AFIOEN != 0 {
                     self.pcfr = 0;
+                    self.exti.sources = [0; 2];
                     self.afio_ctl = AFIO_RESET
                 }
                 for (i, port) in self.gpio.iter_mut().enumerate() {
@@ -69,9 +72,18 @@ impl Fabric {
         }
         Ok(*reg)
     }
+
     pub(super) fn afio(&mut self, a: u32, n: usize, w: Option<u32>) -> Result<u32, String> {
         let v = w.unwrap_or(0);
         let reg = match a {
+            EXTICR1 | EXTICR2
+                if n == 4
+                    && self.apb2 & !self.rst2 & AFIOEN != 0
+                    && (a == EXTICR1 || v <= 0xffff)
+                    && v & (v >> 1) & 0x55555555 == 0 =>
+            {
+                &mut self.exti.sources[((a - EXTICR1) / 4) as usize]
+            }
             PCFR1 if self.apb2 & !self.rst2 & AFIOEN != 0 && v & !USART4_REMAP == 0 => {
                 &mut self.pcfr
             }

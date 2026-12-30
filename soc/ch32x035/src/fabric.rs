@@ -1,3 +1,4 @@
+mod exti;
 mod gpio;
 mod rcc_afio;
 use gpio::Port;
@@ -34,6 +35,7 @@ pub struct Fabric {
     pub pads: [[Pad; 24]; 3],
     pub external: [[Drive; 24]; 3],
     gpio: [Port; 3],
+    exti: exti::Exti,
     pcfr: u32,
     afio_ctl: u32,
     apb1: u32,
@@ -64,6 +66,7 @@ impl Default for Fabric {
             pads: Default::default(),
             external: Default::default(),
             gpio: Default::default(),
+            exti: Default::default(),
             pcfr: 0,
             afio_ctl: AFIO_RESET,
             apb1: 0,
@@ -110,6 +113,7 @@ impl Fabric {
 
     pub fn schedule(&mut self, p: &mut Pfic) {
         let running = self.running();
+        self.exti.lines(p);
         let (update, cc) = self.tim.irqs();
         p.line(TIM2_UP, running && update);
         p.line(TIM2_CC, running && cc);
@@ -162,7 +166,8 @@ impl Fabric {
                 }
                 return self.gpio[i].access(a & 1023, w, &self.pads[i]);
             }
-            PCFR1 | AFIO_CTLR => return self.afio(a, n, w),
+            0x40010400..=0x40010414 if n == 4 => return self.exti.access(a - 0x40010400, w),
+            PCFR1 | EXTICR1 | EXTICR2 | AFIO_CTLR => return self.afio(a, n, w),
             _ => return Err(format!("unsupported MMIO {a:#x}/{n} {w:x?}")),
         };
         if w.is_some() {
@@ -244,6 +249,7 @@ impl Fabric {
             && self.now <= now
             && self.due >= self.cycles
             && self.valid_clocks()
+            && self.exti.valid()
             && self.actlr <= LATENCY_MAX
             && self.stk.valid_state()
             && self.tim.valid_state()

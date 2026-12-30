@@ -62,7 +62,9 @@ impl System {
             .get_mut(pin)
             .ok_or("invalid GPIO pin")? = drive;
         self.bus.now = self.now;
-        self.bus.resolve()
+        self.bus.resolve()?;
+        self.bus.exti_lines(&mut self.hart.pfic);
+        Ok(())
     }
 
     /// Changes since the last drain, ordered by time and then pin.
