@@ -1,7 +1,7 @@
 <h1>
   <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="assets/logo/mimop-logo-dark.svg">
-    <img src="assets/logo/mimop-logo-light.svg" alt="mimop" width="320">
+    <source media="(prefers-color-scheme: dark)" srcset="assets/logo/mimop-readme-dark.svg">
+    <img src="assets/logo/mimop-readme-light.svg" alt="mimop" width="327">
   </picture>
 </h1>
 
