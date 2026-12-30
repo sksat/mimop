@@ -178,10 +178,12 @@ impl AvrEeprom {
     }
 
     /// Advance exactly `n` clocks, OR-ing completion events.
+    #[inline]
     pub fn advance(&mut self, n: u64) -> bool {
-        if self.tick_idle() {
-            return false;
-        }
+        !self.tick_idle() && self.advance_active(n)
+    }
+    #[inline(never)]
+    fn advance_active(&mut self, n: u64) -> bool {
         let mut event = false;
         for _ in 0..n {
             event |= self.tick();

@@ -225,7 +225,13 @@ impl AvrUsart {
     }
 
     /// Advance exactly `n` clocks, OR-ing completion events.
-    pub fn advance(&mut self, mut n: u64) -> bool {
+    #[inline]
+    pub fn advance(&mut self, n: u64) -> bool {
+        !self.tick_idle() && self.advance_active(n)
+    }
+    // Keep the receive path out of the idle peripheral tick loop.
+    #[inline(never)]
+    fn advance_active(&mut self, mut n: u64) -> bool {
         let mut event = false;
         while n > 0 && !self.tick_idle() {
             let quiet = n.min(self.next_event_in() - 1);
