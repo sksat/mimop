@@ -49,14 +49,14 @@ for (const [board, sample, width, height] of [
   ["nucleo-f411re", "nucleo-uart-irq", 1440, 900],
   ["pico", "rp2040-blink", 390, 844],
 ] as const) {
-  test(`${board} controls stay clear of Add part and the board at ${width}×${height}`, async ({ page }) => {
+  test(`${board} controls stay clear of Add component and the board at ${width}×${height}`, async ({ page }) => {
     await page.setViewportSize({ width, height });
     await page.goto(`/?board=${board}`);
     await loadExample(page, sample);
     await expect(page.getByRole("status", { name: "Emulator state" })).toHaveText("Ready");
     await run(page);
     await expect(page.getByRole("status", { name: "Emulator state" })).toHaveText("Running");
-    const add = (await page.getByRole("button", { name: "Add part" }).boundingBox())!;
+    const add = (await page.getByRole("button", { name: "Add component" }).boundingBox())!;
     const art = (await page.locator(".pico-board-svg-wrapper").boundingBox())!;
     expect(art.y + art.height).toBeLessThanOrEqual(add.y);
     await expect(page.getByRole("button", { name: "Fit", exact: true })).toBeVisible();
@@ -69,7 +69,7 @@ for (const [board, sample, width, height] of [
   });
 }
 
-test("board controls never cover Add part at any window width", async ({ page }) => {
+test("board controls never cover Add component at any window width", async ({ page }) => {
   for (const board of ["nucleo-h743zi2", "nucleo-f411re", "pico"]) {
     await page.goto(`/?board=${board}`);
     await expect(page.getByRole("status", { name: "Emulator state" })).toHaveText("No firmware");

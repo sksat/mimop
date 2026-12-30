@@ -230,9 +230,21 @@ summary { cursor: pointer; }
 }
 
 .connect ~ * .boot-mmio-body, .connect .boot-mmio-body { border-top: 0; }
-.part-option { display: flex; justify-content: space-between; gap: 20px; width: 100%; min-height: 44px; }
-.part-option span { color: var(--muted); }
-.part-option[aria-pressed=true] { border-color: var(--text); }
+.component-option { display: flex; align-items: center; gap: 12px; width: 100%; min-height: 56px; padding: 6px 12px; text-align: left; }
+.component-option[aria-expanded=true] { border-color: var(--text); }
+.component-icon { flex: none; width: 48px; height: 36px; }
+.components h2 { margin: 0 0 8px; font-size: 14px; }
+.components :is(section, .component-kind) + *, .components .bus-device + :not(.bus-device) { margin-top: 12px; }
+.components .component-kind + .component-kind { margin-top: 6px; }
+.components :is(small, strong) { display: block; }
+.components small { color: var(--muted); font-size: 13px; font-weight: 400; }
+.components .bus-device { display: flex; align-items: center; gap: 12px; }
+.components .bus-device > div { flex: 1; min-width: 0; }
+.component-form { display: grid; grid-template-columns: repeat(auto-fill, minmax(170px, 1fr)); gap: 8px 12px; padding: 10px 12px 4px; }
+.component-form label { display: grid; gap: 2px; font-size: 13px; }
+.component-form :is(select, input) { width: 100%; min-width: 0; }
+.component-form :is(button, p) { grid-column: 1 / -1; margin: 0; }
+.component-form button { justify-self: start; }
 
 .board-zoom { position: absolute; right: 10px; bottom: 8px; display: flex; gap: 3px; }
 .board-zoom button { padding-inline: 7px; font-variant-numeric: tabular-nums; }
@@ -242,7 +254,7 @@ summary { cursor: pointer; }
   .board-view-options { margin: 0; }
   .zoom-step, .board-scale { display: none; }
 }
-@container surface (max-width: 372px) {
+@container surface (max-width: 420px) {
   .connect span { position: absolute; clip-path: inset(50%); width: 1px; overflow: hidden; }
   .connect { left: 4px; }
   .board-zoom { right: 4px; }

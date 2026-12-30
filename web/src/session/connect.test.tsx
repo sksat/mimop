@@ -86,7 +86,7 @@ it("explains observer controls and enables them on transfer except denied capabi
   expect(screen.getByRole("button", { name: "Pause" })).toBeEnabled();
   expect(screen.getByLabelText("Send line")).toBeDisabled();
   expect(screen.getByLabelText("Firmware")).toBeDisabled();
-  expect(screen.getByText("Add part").closest("button")).toBeDisabled();
+  expect(screen.getByText("Add component").closest("button")).toBeDisabled();
   expect(screen.getAllByLabelText("Speed")[0]).toBeDisabled();
 });
 

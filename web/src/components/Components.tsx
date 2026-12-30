@@ -1,0 +1,118 @@
+import { useId, useState } from "react";
+import { addDevice, deviceLimitError, devicePins, isControl, MAX_CONTROLS, MAX_DEVICES, removeDevice, type BusDeviceInfo } from "../devices/busDevices";
+import { componentKinds, componentTitle, draftComponent, draftError, draftSpec, kindOf, type Draft } from "../devices/components";
+import { canDriveGpio, type InputCapabilities } from "../recording/types";
+import type { Board } from "../wasm";
+import { ComponentIcon } from "./ComponentIcon";
+
+interface Props {
+  board: Board;
+  caps?: InputCapabilities;
+  supported: boolean;
+  specs: string[];
+  devices: BusDeviceInfo[];
+  running: boolean;
+  busy: boolean;
+  disabledReason?: string;
+  error?: string | null;
+  onChange: (specs: string[]) => void;
+}
+type AddProps = Pick<Props, "board" | "specs" | "onChange"> & { disabled: boolean };
+
+function DraftForm({ draft, board, specs, disabled, onChange }: AddProps & { draft: Draft }) {
+  const [values, setValues] = useState(draft.values);
+  const set = (id: string, value: string) => setValues({ ...values, [id]: value });
+  const spec = draftSpec(draft, values, board);
+  const problem = draftError(draft, values) ?? deviceLimitError(specs, spec) ??
+    (addDevice(specs, spec) === specs ? "This component is already connected." : undefined);
+  return <form className="component-form" onSubmit={event => {
+    event.preventDefault();
+    if (!disabled && !problem) onChange(addDevice(specs, spec));
+  }}>
+    {draft.kind.options.map(({ id, label, choices }) => <label key={id}>{label}
+      {choices ? <select value={values[id]} disabled={disabled} onChange={event => set(id, event.target.value)}>
+        {choices.map(({ value, label }) => <option key={value} value={value}>{label}</option>)}
+      </select> : <input value={values[id]} maxLength={16} disabled={disabled} onChange={event => set(id, event.target.value)} />}
+    </label>)}
+    {draft.kind.signals.map(signal => <label key={signal}>{signal === "pin" ? "Pin" : signal.toUpperCase()}
+      <select value={values[signal]} disabled={disabled} onChange={event => set(signal, event.target.value)}>
+        <option value="" disabled>Choose a pin</option>
+        {draft.pins[signal].map(({ name, label, usedBy }) =>
+          <option key={name} value={name} disabled={!!usedBy}>{usedBy ? `${label}: ${usedBy}` : label}</option>)}
+      </select>
+    </label>)}
+    <button className="btn" disabled={disabled || !!problem}>Add</button>
+    {problem && <p role="alert">{problem}</p>}
+  </form>;
+}
+
+function SpecForm({ specs, disabled, onChange }: AddProps) {
+  const [input, setInput] = useState("");
+  const next = addDevice(specs, input);
+  const limitError = input.trim() && deviceLimitError(specs, input.trim());
+  return <details className="component-spec">
+    <summary>Add with a CLI spec</summary>
+    <p className="boot-hint">The value of the <code>--device</code> option of <code>mimop run</code>.</p>
+    <form className="bus-device-row" onSubmit={event => {
+      event.preventDefault();
+      if (!disabled && next !== specs) onChange(next);
+    }}>
+      <input className="speed-select" aria-label="Component spec" placeholder="button,pin=GP7,name=A" disabled={disabled}
+        value={input} onChange={event => setInput(event.target.value)} />
+      <button className="btn" disabled={disabled || next === specs}>Add spec</button>
+      {limitError && <span role="alert">{limitError}</span>}
+    </form>
+  </details>;
+}
+
+function AddComponent({ caps, ...props }: AddProps & Pick<Props, "caps">) {
+  const { board, specs, disabled } = props;
+  const [selected, select] = useState<string>();
+  const id = useId();
+  const controls = specs.filter(isControl).length;
+  return <section aria-labelledby={id}>
+    <h2 id={id}>Add a component</h2>
+    {componentKinds(board).map(kind => {
+      const control = kind.id === "button" || kind.id === "joystick";
+      const full = control ? controls >= MAX_CONTROLS : specs.length - controls >= MAX_DEVICES;
+      const open = selected === kind.id && !full;
+      return <div className="component-kind" key={kind.id}>
+        <button className="component-option" type="button" disabled={disabled || full} aria-expanded={open}
+          onClick={() => select(open ? undefined : kind.id)}>
+          <ComponentIcon id={kind.id} />
+          <span><strong>{kind.title}</strong><small>{full ? `At most ${control ? MAX_CONTROLS : MAX_DEVICES} fit on a board` : kind.detail}</small></span>
+        </button>
+        {open && <DraftForm {...props} draft={draftComponent(kind, board, specs, gpio => !caps || canDriveGpio(caps, gpio))} />}
+      </div>;
+    })}
+    <SpecForm {...props} />
+  </section>;
+}
+
+export function Components({ board, caps, supported, specs, devices, running, busy, disabledReason, error, onChange }: Props) {
+  if (!supported) return null;
+  const reason = disabledReason ?? (running ? "Pause before changing components" : busy ? "Wait for loading to finish" : undefined);
+  return <div role="group" aria-label="Components" className="components">
+    {specs.length > 0 && <h2>Connected</h2>}
+    {specs.map((spec, index) => {
+      const live = isControl(spec) ? undefined : devices[specs.slice(0, index).filter(s => !isControl(s)).length];
+      const status = live && [live.instance, live.routed ? "connected" : "pins not set up by the firmware",
+        ...live.selected === null ? [] : [live.selected ? "CS active" : "CS inactive"]].join(", ");
+      return <div key={spec} className="bus-device" data-spec={spec}>
+        <ComponentIcon id={kindOf(spec)?.id} />
+        <div>
+          <strong>{componentTitle(spec)}</strong>
+          <small>{[...devicePins([spec], live ? [live] : [], board).values()].map(({ signal, pin }) => signal === "PIN" ? pin : `${signal.toUpperCase()} ${pin}`).join(", ")}</small>
+          {(status || !isControl(spec)) && <small>{status || "Starts with the next firmware"}</small>}
+          {live && !live.routed && live.signals?.filter(s => !s.linked).map(s =>
+            <small key={s.signal}>{s.reason ?? `${s.signal} ${s.pin} disconnected`}</small>)}
+        </div>
+        <button className="btn" type="button" disabled={!!reason} aria-label={`Remove ${componentTitle(spec)}`} onClick={() => onChange(removeDevice(specs, index))}>Remove</button>
+      </div>;
+    })}
+    {reason && <p className="boot-hint">{reason}</p>}
+    {error && <p role="alert" className="boot-hint">{error}</p>}
+    <AddComponent key={board + JSON.stringify(specs)} board={board} caps={caps} specs={specs} disabled={!!reason} onChange={onChange} />
+    <p className="boot-hint">A change restarts the firmware.</p>
+  </div>;
+}

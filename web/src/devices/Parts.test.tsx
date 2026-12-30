@@ -14,7 +14,7 @@ it("releases keys and simultaneous pointers on cancel, blur and pause", () => {
     },
   };
   const v = render(<Parts {...props} running />);
-  const area = v.getByRole("group", { name: "Connected parts" });
+  const area = v.getByRole("group", { name: "Connected components" });
   area.focus();
   fireEvent.keyDown(area, { key: "ArrowUp" });
   fireEvent.keyUp(window, { key: "ArrowUp" });

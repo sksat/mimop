@@ -90,7 +90,7 @@ test("firmware, settings, sharing, connections, timeline and inspection tools", 
   await expect(page.getByRole("button", { name: "Save snapshot" })).toBeVisible();
   await expect(page.getByLabel("Include snapshot")).toBeVisible();
   await page.keyboard.press("Escape");
-  await expect(page.getByRole("button", { name: "Add part" })).toBeEnabled();
+  await expect(page.getByRole("button", { name: "Add component" })).toBeEnabled();
   await page.locator(".recorded-inputs summary").click();
   for (const name of ["Copy TOML", "Download .toml", "Open as scenario"]) {
     await expect(page.getByRole("button", { name })).toBeVisible();

@@ -54,7 +54,7 @@ export function deviceExamples(board: Board): string[] {
     case "xiao-rp2350":
       return [
         "st7789,sck=GP18,mosi=GP19,dc=GP16,cs=GP17,rst=GP20,bl=GP21",
-        "w25q16,sck=GP2,mosi=GP3,miso=GP4,cs=GP1",
+        "w25q16,sck=GP2,mosi=GP3,miso=GP4,cs=GP5",
         "24c02@0x50,scl=GP7,sda=GP6",
         "joystick,up=GP3,down=GP4,left=GP2,right=GP5,press=GP6,name=A",
         "button,pin=GP7,name=B",

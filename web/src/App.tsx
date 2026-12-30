@@ -10,7 +10,7 @@ import { Dock, type View } from "./workbench/Dock";
 import { Welcome } from "./workbench/Welcome";
 import { RecordedInputs } from "./components/RecordedInputs";
 import { ScenarioPanel } from "./components/scenario/ScenarioPanel";
-import { BusDevices } from "./components/BusDevices";
+import { Components } from "./components/Components";
 import { BootMmioSettings } from "./components/BootMmioSettings";
 
 import { useSyncExternalStore, useState, useCallback, useEffect, useMemo, useRef } from "react";
@@ -354,9 +354,9 @@ function Workbench({
               dismissWarning={emu.dismissWarning}
             />
           </div>
-          <button disabled={!!denied.wiring || !busDevices.supported} aria-description={denied.wiring} className="connect" popoverTarget="connections"><Icon name="connect" /> <span>Add part</span></button>
+          <button disabled={!!denied.wiring || !busDevices.supported} aria-description={denied.wiring} className="connect" popoverTarget="connections"><Icon name="connect" /> <span>Add component</span></button>
           <div id="connections" className="popup" popover="auto">
-            <BusDevices board={board} {...settingsControls} disabledReason={denied.wiring ?? settingsControls.disabledReason} {...busDevices} specs={bootConfig.devices} onChange={setBusDevices} />
+            <Components board={board} caps={emu.inputCaps} {...settingsControls} disabledReason={denied.wiring ?? settingsControls.disabledReason} {...busDevices} specs={bootConfig.devices} onChange={setBusDevices} />
           </div>
           {showWelcome && <Welcome initializing={initializing} failed={samplesError} samples={samples} busy={loadBusy}
             start={sample => {

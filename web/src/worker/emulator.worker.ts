@@ -870,7 +870,7 @@ export function createHandler(
       case "set_bus_devices":
       case "set_mmio_policy": {
         if (!emu || running || (firmwareLoaded && !lastGoodElf && !(cmd.type === "set_boot_rom" && cmd.forRestore))) {
-          const settings = cmd.type === "set_bus_devices" ? "SPI / I2C devices" : "Boot & MMIO settings";
+          const settings = cmd.type === "set_bus_devices" ? "components" : "Boot & MMIO settings";
           post({ type: "error", message: running ? `Pause before changing ${settings}.` : `Attach firmware before changing ${settings} after restoring a snapshot.` });
           break;
         }

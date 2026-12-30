@@ -282,7 +282,7 @@ export function createScenarioSession(ctx: ScenarioSessionContext) {
     if (fatal) return true;
     if (scenarioRunning && (cmd.type === "prepare_project" || cmd.type === "load_project")) { ctx.post({type:"project_failed",message:"Stop the scenario first."}); return true; }
     if (scenarioRunning && (cmd.type === "set_boot_rom" || cmd.type === "clear_boot_rom" || cmd.type === "set_mmio_policy" || cmd.type === "set_bus_devices")) {
-      ctx.post({ type: "error", message: cmd.type === "set_bus_devices" ? "Stop the scenario before changing SPI / I2C devices." : "Stop the scenario before changing Boot & MMIO settings." });
+      ctx.post({ type: "error", message: cmd.type === "set_bus_devices" ? "Stop the scenario before changing components." : "Stop the scenario before changing Boot & MMIO settings." });
       return true;
     }
     if (scenarioRunning && (cmd.type === "save_state" || cmd.type === "restore_state")) {

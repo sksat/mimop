@@ -1,5 +1,5 @@
 import { expect, test } from "@playwright/test";
-import { connections, loadExample, run } from "./app";
+import { addSpec, connections, loadExample, run } from "./app";
 
 test("GamePico draws its menu at phone width", async ({page}) => {
   test.setTimeout(200_000);
@@ -31,12 +31,9 @@ test("parts are wired to the board and share its zoom", async ({ page }) => {
   await page.setViewportSize({ width: 1600, height: 950 });
   await page.goto("/?board=pico");
   await connections(page);
-  const panel = page.getByRole("group", { name: "SPI / I2C devices" });
+  const panel = page.getByRole("group", { name: "Components" });
   for (const spec of ["button,pin=GP7,name=B", "w25q16,sck=GP18,mosi=GP19,miso=GP16,cs=GP17"]) {
-    await panel.getByRole("button").last().click();
-    await panel.getByLabel("Device spec").fill(spec);
-    await panel.getByRole("button", { name: "Add", exact: true }).click();
-    await expect(panel.locator("code").filter({ hasText: spec.split(",")[0] })).toBeVisible();
+    await addSpec(panel, spec);
   }
   await page.keyboard.press("Escape");
   const wires = page.locator(".part-wires .wire");
@@ -85,6 +82,58 @@ test("GamePico shows a stick on each side of its display, and its wiring on requ
   await expect(board).toBeVisible();
   await expect(page.locator(".part-wires .wire")).toHaveCount(16);
   expect(await sides()).toBeLessThan(width);
-  await page.getByRole("button", { name: "Parts only" }).click();
+  await page.getByRole("button", { name: "Components only" }).click();
   await expect(board).toBeHidden();
+});
+
+test("the board and a part move on their own, and their wires follow", async ({ page }) => {
+  await page.setViewportSize({ width: 1600, height: 950 });
+  await page.goto("/?board=pico");
+  await connections(page);
+  const panel = page.getByRole("group", { name: "Components" });
+  // The same component twice, on the pins that the form proposes.
+  for (const name of ["Push button A", "Push button B"]) {
+    await panel.getByRole("button", { name: /^Push button Drives/ }).click();
+    await panel.getByRole("button", { name: "Add", exact: true }).click();
+    await expect(panel.getByRole("button", { name: `Remove ${name}` })).toBeVisible();
+  }
+  await page.keyboard.press("Escape");
+  const board = page.locator(".pico-board-svg-wrapper");
+  const [a, b] = ["A", "B"].map(name => page.locator(".part").filter({ has: page.locator("strong", { hasText: new RegExp(`^${name}$`) }) }));
+  const box = async (element: typeof a) => (await element.boundingBox())!;
+  const drag = async (element: typeof a, x: number, y: number) => {
+    const { x: left, y: top, width, height } = (await element.boundingBox())!;
+    await page.mouse.move(left + width / 2, top + height / 2);
+    await page.mouse.down();
+    await page.mouse.move(left + width / 2 + x, top + height / 2 + y, { steps: 5 });
+    await page.mouse.up();
+  };
+  const before = { a: await box(a), b: await box(b), board: await box(board) };
+  await drag(a.locator("strong"), -60, 150);
+  await expect.poll(async () => Math.round((await box(a)).y - before.a.y)).toBe(150);
+  // Layout rounds the position of the view to a fraction of a pixel.
+  for (const [now, then] of [[await box(b), before.b], [await box(board), before.board]]) {
+    expect(now.x).toBeCloseTo(then.x, 0);
+    expect(now.y).toBeCloseTo(then.y, 0);
+  }
+  const joined = async () => {
+    const wire = (await page.locator(".part-wires .wire").first().boundingBox())!;
+    const part = await box(a);
+    expect(Math.abs(wire.x - part.x - part.width)).toBeLessThan(5);
+  };
+  await joined();
+
+  await drag(board, 90, -20);
+  await expect.poll(async () => Math.round((await box(board)).x - before.board.x)).toBe(90);
+  expect((await box(b)).x).toBeCloseTo(before.b.x, 0);
+  await joined();
+
+  await a.locator("strong").focus();
+  const at = await box(a);
+  await page.keyboard.press("Shift+ArrowDown");
+  await expect.poll(async () => Math.round((await box(a)).y - at.y)).toBe(16);
+
+  await page.getByRole("button", { name: "Reset layout" }).click();
+  await expect.poll(async () => Math.round((await box(a)).y - before.a.y)).toBe(0);
+  await expect(page.getByRole("button", { name: "Reset layout" })).toBeHidden();
 });

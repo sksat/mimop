@@ -65,8 +65,15 @@ export async function shareMenu(page: Page) {
 
 export async function connections(page: Page) {
   if (!await page.locator("#connections").isVisible()) {
-    await page.getByRole("button", { name: "Add part" }).click();
+    await page.getByRole("button", { name: "Add component" }).click();
   }
+}
+
+export async function addSpec(panel: Locator, spec: string) {
+  const input = panel.getByLabel("Component spec");
+  if (!await input.isVisible()) await panel.getByText("Add with a CLI spec").click();
+  await input.fill(spec);
+  await panel.getByRole("button", { name: "Add spec" }).click();
 }
 
 export async function showTerminal(page: Page) {
