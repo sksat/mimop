@@ -228,7 +228,7 @@ reports a broken operating condition.
 | | G071 | F103 | F411 / F446 | L476 | H743 / H753 |
 |---|:-:|:-:|:-:|:-:|:-:|
 | **UART**: asynchronous mode, DMA, interrupts | ✅ | ✅ | ✅ | ✅ | ✅ |
-| UART flow control | ❌ | ❌ | ❌ | ❌ | ❌ |
+| UART flow control (RTS and CTS) | ❌ | ❌ | ❌ | ❌ | ✅ |
 | UART synchronous mode, half-duplex | ❌ | ❌ | ❌ | ❌ | ❌ |
 | UART LIN, IrDA, smartcard | ❌ | ❌ | ❌ | ❌ | ❌ |
 | UART RS-485 driver enable, auto baud rate | ❌ | · | · | ❌ | ❌ |
