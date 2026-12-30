@@ -348,8 +348,10 @@ proptest::proptest! {
             end += delta;
             for _ in 0..delta { slow.step_one(); }
             fast.run_until(Tick(end));
-            proptest::prop_assert!(slow.save_state().unwrap() == fast.save_state().unwrap());
+            proptest::prop_assert_eq!(&slow.periph.qspi.io, &fast.periph.qspi.io);
         }
+        proptest::prop_assert!(!slow.is_halted());
+        proptest::prop_assert!(slow.save_state().unwrap() == fast.save_state().unwrap());
     }
 }
 
@@ -381,4 +383,31 @@ fn qspi_dma_aliases_sio_and_core1() {
     assert!(dma.write32(0x4000_e000, 1 << 6));
     assert_eq!(dma.read32(0x4001_8040), Some(0));
     assert_eq!(dma.read32(0x4001_8014), Some(31));
+}
+
+// pico-sdk hardware/regs/{intctrl,io_qspi,dma}.h. A forced IRQ survives exception return.
+#[test]
+fn qspi_dma_force_wakes_and_repends() {
+    let mut s = gpio_sleep();
+    s.bus.sram_mut().load(
+        0x2000_0000 + 4 * (16 + 14),
+        &(0x2000_0200u32 | 1).to_le_bytes(),
+    );
+    s.core0.scs.nvic.write_reg(0xe000_e100, 1 << 14);
+    s.run_until(Tick(4));
+    assert!(s.is_sleeping(0));
+    s.bus.sram_mut().load(0x2000_1000, &1u32.to_le_bytes());
+    for (off, value) in [
+        (0, 0x2000_1000),
+        (4, 0x4001_a038),
+        (8, 1),
+        (12, 9 | (63 << 15)),
+    ] {
+        s.dma.write_reg(off, value, WriteKind::Normal);
+    }
+    s.run_until(Tick(8));
+    assert_eq!(s.core0.cpu.ipsr, 30);
+    assert!(s.is_sleeping(1));
+    s.run_until(Tick(12));
+    assert_eq!(s.core0.cpu.ipsr, 30);
 }

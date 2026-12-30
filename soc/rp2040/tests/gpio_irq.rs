@@ -56,6 +56,7 @@ fn bootsel_irq_from_ram() {
     s.load_elf(&elf).unwrap();
     s.run_until(Tick(2_000_000));
     assert!(!s.is_halted(), "{:?}", s.halt_reason());
+    assert!(s.is_sleeping(0));
     assert!(!s.resolved_gpio.is_output_high(25));
     s.set_bootsel(true);
     s.run_until(Tick(2_010_000));
