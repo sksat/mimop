@@ -769,6 +769,8 @@ impl Pwm {
         if let Some(anchor) = self.lazy_anchor {
             debug_assert!(now >= anchor);
             self.advance(now - anchor);
+            // A quiet window ends before any wrap that DMA can consume.
+            self.wraps = 0;
             self.lazy_anchor = Some(now);
         }
     }
@@ -797,11 +799,8 @@ impl Pwm {
     pub fn next_event(&self, pwm_pins: u64) -> Option<u64> {
         self.next_event_with_dma(0, pwm_pins)
     }
-    pub fn clear_wraps(&mut self) {
-        self.wraps = 0;
-    }
-    pub fn wraps(&self) -> u16 {
-        self.wraps
+    pub fn take_wraps(&mut self) -> u16 {
+        std::mem::take(&mut self.wraps)
     }
     pub fn next_event_with_dma(&self, dma: u16, pwm_pins: u64) -> Option<u64> {
         if self.enabled_mask == 0 {
@@ -1388,9 +1387,11 @@ mod tests {
         p.write(16, 1);
         assert_eq!(p.read(16), 1);
         for tick in 1..=8 {
-            p.clear_wraps();
             p.step();
-            assert_eq!(p.wraps(), if matches!(tick, 4 | 6 | 8) { 3 } else { 2 });
+            assert_eq!(
+                p.take_wraps(),
+                if matches!(tick, 4 | 6 | 8) { 3 } else { 2 }
+            );
         }
     }
     #[test]

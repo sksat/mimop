@@ -3673,13 +3673,12 @@ impl Rp2040System {
         if self.periph.pwm.has_any_enabled() && !gated(self, gate::PWM) {
             // This tail steps current_tick before incrementing it.
             self.periph.pwm.end_lazy(current_tick.0);
-            self.periph.pwm.clear_wraps();
             self.observe_pwm_b_pins();
             if self.periph.pwm.needs_stepping() {
                 self.periph.pwm.step();
                 self.effects.gpio_dirty = true;
             }
-            self.dma.pwm_wrap(self.periph.pwm.wraps());
+            self.dma.pwm_wrap(self.periph.pwm.take_wraps());
         }
 
         // Post-step settle: runs once after all same-tick subsystems

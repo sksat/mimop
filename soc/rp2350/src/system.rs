@@ -3907,13 +3907,12 @@ impl Rp2350System {
         if self.periph.pwm.has_any_enabled() {
             // This tail steps the instruction tick after current_tick increments.
             self.periph.pwm.end_lazy(self.current_tick.0 - 1);
-            self.periph.pwm.clear_wraps();
             self.observe_pwm_b_pins();
             if self.periph.pwm.needs_stepping() {
                 self.periph.pwm.step();
                 self.gpio_dirty = true;
             }
-            let wraps = self.periph.pwm.wraps();
+            let wraps = self.periph.pwm.take_wraps();
             if wraps != 0 {
                 self.dma
                     .pwm_wrap_at(wraps, dma_master::minimum(&self.periph, 32));
