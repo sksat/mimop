@@ -33,8 +33,8 @@ serde = { workspace = true }
 postcard = { workspace = true }
 
 [dev-dependencies]
-mimop-bmp = { path = "../../debug/bmp", version = "0.1.0" }
-mimop-gdb = { path = "../../debug/gdb", version = "0.1.0" }
+mimop-bmp = { path = "../../debug/bmp" }
+mimop-gdb = { path = "../../debug/gdb" }
 gdbstub = "0.7.10"
 mimop-testkit = { path = "../../testkit" }
 proptest = { workspace = true }

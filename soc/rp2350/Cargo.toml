@@ -37,7 +37,7 @@ serde = { workspace = true }
 postcard = { workspace = true }
 
 [dev-dependencies]
-mimop-cortex-m = { path = "../../cpu/cortex-m", version = "0.1.0", features = ["test-support"] }
+mimop-cortex-m = { path = "../../cpu/cortex-m", features = ["test-support"] }
 mimop-testkit = { path = "../../testkit" }
 proptest = { workspace = true }
 num-bigint = "0.5"

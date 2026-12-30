@@ -35,8 +35,8 @@ libm = { version = "=0.2.16", optional = true, default-features = false }
 
 [dev-dependencies]
 proptest = { workspace = true }
-mimop-pico = { path = "../board/pico", version = "0.1.0" }
-mimop-arduino-uno = { path = "../board/arduino-uno", version = "0.1.0" }
-mimop-pico2 = { path = "../board/pico2", version = "0.1.0" }
-mimop-rp-common = { path = "../soc/rp-common", version = "0.1.0" }
-mimop-nucleo-f411re = { path = "../board/nucleo-f411re", version = "0.1.0" }
+mimop-pico = { path = "../board/pico" }
+mimop-arduino-uno = { path = "../board/arduino-uno" }
+mimop-pico2 = { path = "../board/pico2" }
+mimop-rp-common = { path = "../soc/rp-common" }
+mimop-nucleo-f411re = { path = "../board/nucleo-f411re" }
