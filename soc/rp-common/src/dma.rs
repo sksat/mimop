@@ -970,13 +970,8 @@ impl<const N: usize> DmaControllerN<N> {
     #[inline]
     pub fn commit_inline(&mut self, ch_idx: usize) {
         let ch = &mut self.channels[ch_idx];
-        let size = ch.data_size();
-        if ch.incr_read() {
-            ch.read_addr = ch.read_addr.wrapping_add(size);
-        }
-        if ch.incr_write() {
-            ch.write_addr = ch.write_addr.wrapping_add(size);
-        }
+        ch.read_addr = ch.read_addr.wrapping_add(ch.decoded.read_step.delta);
+        ch.write_addr = ch.write_addr.wrapping_add(ch.decoded.write_step.delta);
         ch.remaining -= 1;
         self.last_writer = Some(ch_idx as u8);
 
@@ -985,18 +980,38 @@ impl<const N: usize> DmaControllerN<N> {
         }
     }
 
+    #[inline]
+    pub fn remaining(&self, ch: usize) -> u32 {
+        self.channels[ch].remaining
+    }
+
+    /// A contiguous SRAM copy can retire its final write before re-arbitration.
+    #[inline]
+    pub fn commit_copy(&mut self, i: usize, n: u32) {
+        let ch = &mut self.channels[i];
+        debug_assert!(ch.incr_read() && ch.incr_write() && n <= ch.remaining);
+        let bytes = n * ch.data_size();
+        ch.read_addr = ch.read_addr.wrapping_add(bytes);
+        ch.write_addr = ch.write_addr.wrapping_add(bytes);
+        ch.remaining -= n;
+        self.last_writer = Some(i as u8);
+        if ch.remaining == 0 {
+            self.finish_channel(i, true);
+        }
+    }
+
     /// Commit consecutive slots with stable arbitration, excluding completion.
+    #[inline]
     pub fn commit_transfers(&mut self, ch_idx: usize, k: u32) {
         let ch = &mut self.channels[ch_idx];
         debug_assert!(ch.busy && ch.enabled());
         debug_assert!(k > 0 && k < ch.remaining);
-        let bytes = k.wrapping_mul(ch.data_size());
-        if ch.incr_read() {
-            ch.read_addr = ch.read_addr.wrapping_add(bytes);
-        }
-        if ch.incr_write() {
-            ch.write_addr = ch.write_addr.wrapping_add(bytes);
-        }
+        ch.read_addr = ch
+            .read_addr
+            .wrapping_add(k.wrapping_mul(ch.decoded.read_step.delta));
+        ch.write_addr = ch
+            .write_addr
+            .wrapping_add(k.wrapping_mul(ch.decoded.write_step.delta));
         ch.remaining -= k;
         self.last_writer = Some(ch_idx as u8);
     }
@@ -1184,11 +1199,7 @@ impl<const N: usize> DmaControllerN<N> {
             {
                 return;
             }
-            let prior = self.channels[ch_idx].treq_sel();
             self.write_ch_reg(ch_idx, ch_offset, value, write_kind);
-            if prior != self.channels[ch_idx].treq_sel() {
-                self.channels[ch_idx].credit = 0;
-            }
             // RP2040 §2.5.2. Address writes in a control block leave CTRL intact.
             if matches!(
                 ch_offset,
@@ -1339,6 +1350,9 @@ impl<const N: usize> DmaControllerN<N> {
             CH_AL1_CTRL | CH_AL2_CTRL | CH_AL3_CTRL => {
                 let ch = &mut self.channels[ch_idx];
                 let effective = apply_write(ch.read_ctrl(map), value, write_kind);
+                if (effective ^ ch.ctrl) & (63 << map.treq_shift) != 0 {
+                    ch.credit = 0;
+                }
                 ch.write_ctrl(
                     (effective & !(CTRL_READ_ERROR | CTRL_WRITE_ERROR))
                         | (value & (CTRL_READ_ERROR | CTRL_WRITE_ERROR)),
@@ -1350,6 +1364,9 @@ impl<const N: usize> DmaControllerN<N> {
                 let ch = &mut self.channels[ch_idx];
                 let quiet = ch.irq_quiet();
                 let effective = apply_write(ch.read_ctrl(map), value, write_kind);
+                if (effective ^ ch.ctrl) & (63 << map.treq_shift) != 0 {
+                    ch.credit = 0;
+                }
                 ch.write_ctrl(
                     (effective & !(CTRL_READ_ERROR | CTRL_WRITE_ERROR))
                         | (value & (CTRL_READ_ERROR | CTRL_WRITE_ERROR)),
@@ -1911,17 +1928,17 @@ mod tests {
         dma.write_reg(CH_TRANS_COUNT, 2, WriteKind::Normal);
         dma.write_reg(
             CH_CTRL_TRIG,
-            1 | (2 << 2) | (1 << 5) | (1 << 6) | (36 << 17),
+            1 | (2 << 2) | (1 << 5) | (1 << 6) | (48 << 17),
             WriteKind::Normal,
         );
         assert!(
             dma.peek_transfer_with(|treq| {
-                assert_eq!(treq, 36);
+                assert_eq!(treq, 48);
                 false
             })
             .is_none()
         );
-        let (_, transfer) = dma.peek_transfer_with(|treq| treq == 36).unwrap();
+        let (_, transfer) = dma.peek_transfer_with(|treq| treq == 48).unwrap();
         assert!(!transfer.incr_read);
         assert!(transfer.incr_write);
         dma.commit_transfer(0);

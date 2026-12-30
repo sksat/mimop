@@ -2247,7 +2247,7 @@ fn dma_sram_burst<L>(inner: &mut SystemBus<'_, L>, slots: u64) -> u64 {
     else {
         return 0;
     };
-    let remaining = inner.dma.channel_snapshot(channel).remaining;
+    let remaining = inner.dma.remaining(channel);
     let k = slots.min(u64::from(remaining.saturating_sub(1))) as u32;
     let ram = inner.bus.sram_mut();
     let size = t.data_size;

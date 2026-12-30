@@ -88,11 +88,10 @@ impl Rp2040System {
                     }
                 } else if !controller_write && t.incr_read && t.incr_write && self.dma.can_burst() {
                     let limit = end.0.min(pio.saturating_add(1)) - self.current_tick.0;
-                    let n = limit.min(u64::from(self.dma.channel_snapshot(ch).remaining)) as u32;
+                    let n = limit.min(u64::from(self.dma.remaining(ch))) as u32;
                     if n > 1 && self.bus.sleeping_dma_copy(src, dst, n * size) {
-                        self.dma.commit_transfers(ch, n - 1);
+                        self.dma.commit_copy(ch, n);
                         self.current_tick.0 += u64::from(n - 1);
-                        self.dma.commit_inline(ch);
                         copied = true;
                     }
                 }
@@ -198,8 +197,7 @@ impl Rp2040System {
             let controller = offset < 0x300 || offset == 0x438;
             if (src | dst) & 3 != 0
                 || (!controller
-                    && (dst.wrapping_sub(0x2000_0000) >= 264 * 1024
-                        || self.dma.channel_snapshot(ch).remaining != 1))
+                    && (dst.wrapping_sub(0x2000_0000) >= 264 * 1024 || self.dma.remaining(ch) != 1))
             {
                 break;
             }
