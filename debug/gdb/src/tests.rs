@@ -153,3 +153,11 @@ fn breakpoint_kind_thumb() {
     assert!(CortexMBreakpointKind::from_usize(4).is_some());
     assert!(CortexMBreakpointKind::from_usize(3).is_none());
 }
+
+#[test]
+fn hardware_profiles_select_register_layouts() {
+    use mimop_cortex_m::debug as cpu;
+    assert_eq!(cpu::ArmV6M::layout().len(), 21);
+    assert_eq!(cpu::ArmV7M::layout().len(), 23);
+    assert_eq!(cpu::ArmV7EMFpu::layout().len(), 40);
+}

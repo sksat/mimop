@@ -16,6 +16,15 @@ pub trait GdbDebuggee: DebugTarget {
     }
 }
 
+impl<T: mimop_cortex_m::debug::CortexMDebug> GdbDebuggee for T
+where
+    T::Profile: CortexMProfile,
+{
+    type Profile = T::Profile;
+    fn core_active(&self, core: mimop_core::debug::CoreId) -> bool {
+        mimop_cortex_m::debug::CortexMDebug::core_active(self, core)
+    }
+}
 pub struct CortexM<P>(PhantomData<P>);
 pub type ArmCortexM0Plus = CortexM<ArmV6M>;
 impl<P: CortexMProfile> Arch for CortexM<P> {

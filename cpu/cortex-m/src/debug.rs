@@ -207,3 +207,18 @@ macro_rules! impl_cortex_m_debug {
         }
     };
 }
+
+#[derive(Clone, Copy, Default, Debug, PartialEq)]
+pub struct ArmV6M;
+#[derive(Clone, Copy, Default, Debug, PartialEq)]
+pub struct ArmV7M;
+#[derive(Clone, Copy, Default, Debug, PartialEq)]
+pub struct ArmV7EMFpu;
+
+/// Register set and cores currently visible to a debugger.
+pub trait CortexMDebug: mimop_core::debug::DebugTarget {
+    type Profile;
+    fn core_active(&self, core: mimop_core::debug::CoreId) -> bool {
+        core < self.core_count()
+    }
+}

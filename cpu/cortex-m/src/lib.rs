@@ -10,4 +10,4 @@ pub mod v6m;
 pub mod observe_frame;
 pub mod pmsa;
 
-mod debug;
+pub mod debug;

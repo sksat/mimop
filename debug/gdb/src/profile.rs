@@ -1,5 +1,6 @@
 use super::*;
 use arm_reg::*;
+pub use mimop_cortex_m::debug::{ArmV6M, ArmV7EMFpu, ArmV7M};
 use std::{fmt::Write, sync::OnceLock};
 
 #[derive(Clone, Copy)]
@@ -167,8 +168,6 @@ fn layout(system: &[(&'static str, u16)], vfp: bool) -> Vec<RegisterSpec> {
 
 macro_rules! profile {
     ($name:ident,$triple:literal,$system:expr,$fp:expr) => {
-        #[derive(Clone, Copy, Default, Debug, PartialEq)]
-        pub struct $name;
         impl CortexMProfile for $name {
             const TRIPLE: &'static str = $triple;
             fn layout() -> &'static [RegisterSpec] {
