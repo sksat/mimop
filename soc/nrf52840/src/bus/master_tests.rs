@@ -173,3 +173,39 @@ fn instance_specific_modes() {
         }
     }
 }
+
+/// Drivers stop an empty transfer themselves: LASTTX and LASTRX need a last byte.
+#[test]
+fn an_empty_transfer_probes_the_address() {
+    for (address, start, error) in [(80, 8, 0), (81, 8, 2), (80, 0, 0), (81, 0, 2)] {
+        let mut b = Bus::default();
+        b.master[0].i2c.attach_routed(
+            I2cComponent::eeprom24(80, 256, 8, 1),
+            I2cRoute { scl: 2, sda: 3 },
+        );
+        program(
+            &mut b,
+            &[
+                (0x508, 2),
+                (0x50c, 3),
+                (0x500, 6),
+                (0x588, address),
+                (0x544, RAM),
+                (0x534, RAM),
+                (start, 1),
+                (20, 1),
+            ],
+        );
+        assert_eq!(b.read32(&(), M + 0x104).unwrap(), 0);
+        finish(&mut b);
+        for (o, v) in [
+            (0x104, 1),
+            (0x124, u32::from(error != 0)),
+            (0x4c4, error),
+            (0x15c, 0),
+            (0x160, 0),
+        ] {
+            assert_eq!(b.read32(&(), M + o).unwrap(), v, "{address} {start} {o:x}");
+        }
+    }
+}

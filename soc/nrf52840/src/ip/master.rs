@@ -21,6 +21,7 @@ pub struct Master {
     rxd: u8,
     reading: bool,
     addressing: bool,
+    stopping: bool,
     suspended: bool,
     active: bool,
 }
@@ -45,6 +46,7 @@ impl Default for Master {
             rxd: 0,
             reading: false,
             addressing: false,
+            stopping: false,
             suspended: false,
             active: false,
         }
@@ -160,6 +162,7 @@ impl Master {
         self.active = false;
         self.suspended = false;
         self.addressing = false;
+        self.stopping = false;
         self.emit(c, 0x104)
     }
     fn suspend(&mut self, c: &mut Context) {
@@ -224,6 +227,13 @@ impl Master {
             self.addressing = false;
             if !self.i2c.address(self.address as u8, read) {
                 self.nack(c, 2);
+                if self.stopping {
+                    self.stop(c)
+                }
+                return Some(());
+            }
+            if self.stopping {
+                self.stop(c);
                 return Some(());
             }
             if self.mode == 5 && !read && self.txd.is_none() {
@@ -284,6 +294,9 @@ impl Master {
             if v == 1 {
                 match o {
                     0 | 8 | 16 => self.start(c, o == 0)?,
+                    // The address byte on the wire is finished first, so that an empty
+                    // transfer still finds out whether a device answers.
+                    20 if self.addressing && self.due.is_some() => self.stopping = true,
                     20 => self.stop(c),
                     28 => self.suspend(c),
                     32 => {
@@ -321,6 +334,7 @@ impl Master {
                         self.due = None;
                         self.txd = None;
                         self.suspended = false;
+                        self.stopping = false;
                         self.addressing = false
                     } else if !modes(i).contains(&mode) || m != 0 && mode != m {
                         return None;
