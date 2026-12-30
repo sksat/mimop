@@ -296,7 +296,15 @@ pub struct UsbElfs {
 }
 
 pub fn build_rp2040_usb(manifest_dir: &str) -> Option<UsbElfs> {
-    let (out, _lock) = build_sdk_project(manifest_dir, true, "firmware-usb")?;
+    build_usb(manifest_dir, true)
+}
+
+pub fn build_rp2350_usb(manifest_dir: &str) -> Option<UsbElfs> {
+    build_usb(manifest_dir, false)
+}
+
+fn build_usb(manifest_dir: &str, rp2040: bool) -> Option<UsbElfs> {
+    let (out, _lock) = build_sdk_project(manifest_dir, rp2040, "firmware-usb")?;
     Some(UsbElfs {
         hello: read_elf(&out.join("hello_usb.elf")),
         dual_ports: read_elf(&out.join("cdc_dual_ports.elf")),
@@ -1726,6 +1734,83 @@ fn rust_std_installed(target: &str) -> bool {
             })
         })
         .unwrap_or(false)
+}
+
+/// The M33 target can be installed on a different toolchain from the host.
+pub fn build_rp2350_embassy_usb(manifest_dir: &str) -> Option<Vec<u8>> {
+    let target = "thumbv8m.main-none-eabihf";
+    let mut cargo = Command::new("cargo");
+    if !rust_std_installed(target) {
+        let list = Command::new("rustup")
+            .args(["toolchain", "list"])
+            .output()
+            .ok()?;
+        let names = String::from_utf8(list.stdout).ok()?;
+        let name = names
+            .lines()
+            .filter_map(|l| l.split_whitespace().next())
+            .find(|name| {
+                Command::new("rustup")
+                    .args(["target", "list", "--installed", "--toolchain", name])
+                    .output()
+                    .is_ok_and(|o| {
+                        String::from_utf8_lossy(&o.stdout)
+                            .lines()
+                            .any(|t| t == target)
+                    })
+            })?;
+        cargo.env("RUSTUP_TOOLCHAIN", name);
+    }
+    let dir = Path::new(manifest_dir).join("../rp2040/tests/firmware-embassy");
+    let metadata = Command::new("cargo")
+        .args([
+            "metadata",
+            "--locked",
+            "--offline",
+            "--format-version",
+            "1",
+            "--filter-platform",
+            target,
+            "--no-default-features",
+            "--features",
+            "rp235xa",
+        ])
+        .current_dir(&dir)
+        .output()
+        .expect("query cached Embassy crates");
+    if !metadata.status.success() {
+        let error = String::from_utf8_lossy(&metadata.stderr);
+        if error.contains("--offline") || error.contains("offline mode") {
+            require_toolchain_or_skip(&format!("Embassy dependencies missing from cache: {error}"));
+            return None;
+        }
+        panic!("Embassy metadata: {error}");
+    }
+    let out = std::env::var_os("CARGO_TARGET_DIR")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| dir.join("target"))
+        .join("embassy2350");
+    run_step(
+        cargo
+            .args([
+                "build",
+                "--release",
+                "--locked",
+                "--offline",
+                "--bin",
+                "usb_serial",
+                "--target",
+                target,
+                "--no-default-features",
+                "--features",
+                "rp235xa",
+                "--target-dir",
+            ])
+            .arg(&out)
+            .env("RUSTFLAGS", "-C link-arg=--nmagic -C link-arg=-Tlink.x")
+            .current_dir(dir),
+    );
+    Some(read_elf(&out.join(target).join("release/usb_serial")))
 }
 
 /// Build the pinned Embassy firmware, skipping only when thumbv6m rust-std is absent.
