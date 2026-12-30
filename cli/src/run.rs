@@ -423,10 +423,11 @@ pub struct RunArgs {
 
     #[arg(
         long,
-        help = "Serve legacy Black Magic Probe clients on RP2040 and STM32 boards. Use --probe-port for probe-rs."
+        help = "Serve legacy Black Magic Probe clients. Supported on pico, xiao-rp2040, blue-pill, nucleo-g071rb, nucleo-f411re, nucleo-f446re, nucleo-l476rg, nucleo-h743zi2 and nucleo-h753zi."
     )]
     pub bmp: Option<u16>,
     /// Serve Glasgow SWD for stock probe-rs on localhost.
+    /// Supported on pico, xiao-rp2040, pico2, xiao-rp2350, blue-pill, nucleo-f411re, nucleo-f446re, nucleo-l476rg, nucleo-g071rb, nucleo-h743zi2 and nucleo-h753zi.
     #[arg(long, conflicts_with_all=["bmp","gdb","rtt","semihosting"])]
     pub probe_port: Option<u16>,
 

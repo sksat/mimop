@@ -64,7 +64,7 @@ fn run_help_lists_every_input_format() {
 fn run_help_marks_board_support_for_debug_options() {
     let (ok, stdout) = mimop(&["run", "--help"]);
     assert!(ok, "mimop run --help failed");
-    for flag in ["--gdb", "--rtt", "--bmp"] {
+    for flag in ["--gdb", "--rtt", "--bmp", "--probe-port"] {
         // The option's entry: its `--flag` line up to the next blank line.
         let section: String = stdout
             .lines()
@@ -74,7 +74,9 @@ fn run_help_marks_board_support_for_debug_options() {
             .join("\n");
         assert!(!section.is_empty(), "run --help has no {flag}:\n{stdout}");
         let support: &[&str] = match flag {
-            "--gdb" => &[
+            "--gdb" | "--probe-port" => &[
+                "pico2",
+                "xiao-rp2350",
                 "pico",
                 "blue-pill",
                 "nucleo-g071rb",
