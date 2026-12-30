@@ -56,7 +56,12 @@ fn config() -> Option<Config<Pico2System, Ext>> {
             .collect(),
         final_ranges: vec![(0x2000_0000, SRAM_END)],
         extension: ext,
-        extra: |_| String::new(),
+        extra: |board| {
+            let mut recorder = mimop_rp2350::snapshot::SnapshotRecorder::new();
+            recorder.capture(board.soc(), "peripherals");
+            let snapshot = &recorder.all()[0];
+            format!("{:?} {:?}", snapshot.dma, snapshot.pio)
+        },
         reference_step: board_diff::board_step,
     })
 }

@@ -213,7 +213,12 @@ fn observe<B: BoardSystem>(
             (tx, accepts, rtt),
             b.led_states(),
             b.gpio_output_state(),
-            entries,
+            (
+                b.board_name(),
+                regs.arch_name(),
+                regs.pc_byte_addr(),
+                entries
+            ),
             memory,
             (b.profile(), b.debug_summary(), extra(b))
         )
