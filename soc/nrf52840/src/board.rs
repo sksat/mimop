@@ -10,7 +10,8 @@ use mimop_core::{
 };
 use mimop_cortex_m::v7m::{bus::PollBus, elf};
 use std::marker::PhantomData;
-pub trait Wiring {
+pub trait Wiring: Sized {
+    fn connect(_board: &mut Board<Self>) {}
     const ID: &'static str;
     const BUTTONS: &'static [u8] = &[];
     const ALIASES: &'static [(&'static str, u8)] = &[];
@@ -29,15 +30,21 @@ impl<W: Wiring> Default for Board<W> {
         let mut system = System::default();
         system.bus.pullups = W::BUTTONS.iter().fold(0, |mask, p| mask | (1 << p));
         system.bus.inputs();
-        Self {
+        let mut board = Self {
             system,
             wiring: PhantomData,
             firmware_fingerprint: None,
             led_observer: None,
-        }
+        };
+        W::connect(&mut board);
+        board
     }
 }
-impl<W> Board<W> {
+impl<W: Wiring> Board<W> {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
     pub fn firmware_fingerprint(&self) -> Option<[u8; 32]> {
         self.firmware_fingerprint
     }
@@ -79,6 +86,7 @@ impl<W: Wiring> BoardSystem for Board<W> {
         system.bus.inputs();
         system.boot();
         self.system = system;
+        W::connect(self);
         self.firmware_fingerprint = Some(mimop_core::state::firmware_fingerprint(data));
         Ok(LoadResult {
             segments_loaded: l.segments_loaded,
@@ -299,6 +307,7 @@ impl<W: Wiring> SaveState for Board<W> {
         }
         system.validate()?;
         self.system = system;
+        W::connect(self);
         self.firmware_fingerprint = header.firmware_fingerprint;
         Ok(())
     }
@@ -316,4 +325,19 @@ fn report<W: Wiring>(observer: fn(u64, &str, bool), tick: u64, old: u64, new: u6
             }
         }
     }
+}
+
+#[test]
+fn connects_custom_wiring() {
+    struct Panel;
+    impl Wiring for Panel {
+        const ID: &'static str = "panel";
+        fn leds(_: u64) -> LedStates {
+            LedStates::Quad([false; 4])
+        }
+        fn connect(board: &mut Board<Self>) {
+            board.observe_leds(|_, _, _| {});
+        }
+    }
+    assert!(Board::<Panel>::new().led_observer.is_some());
 }
