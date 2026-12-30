@@ -124,6 +124,7 @@ test("empty-state file button opens chooser from the keyboard", async ({ page })
   // keep waitForEvent ahead of focus() rather than right before the press.
   const chooserPromise = page.waitForEvent("filechooser");
   const choose = page.getByRole("button", { name: "Choose file" });
+  await expect(choose).toBeEnabled();
   await choose.focus();
   await page.keyboard.press("Enter");
   const chooser = await chooserPromise;

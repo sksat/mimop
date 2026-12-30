@@ -122,9 +122,9 @@ test.describe("XIAO RP2040 Board UI", () => {
     const labels = page.locator(".pico-board-labels");
     await expect(labels).toBeVisible();
     await expect(labels.getByText("D0/A0", { exact: true })).toBeVisible();
-    await expect(labels.getByText("D6/TX")).toBeVisible();
-    await expect(labels.getByText("D10/MOSI")).toBeVisible();
-    await expect(labels.getByText("D7/RX")).toBeVisible();
+    await expect(labels.getByText("D6/TX", { exact: true })).toBeVisible();
+    await expect(labels.getByText("D10/MOSI", { exact: true })).toBeVisible();
+    await expect(labels.getByText("D7/RX", { exact: true })).toBeVisible();
   });
 
   test("left pin labels rendered in correct order", async ({ page }) => {

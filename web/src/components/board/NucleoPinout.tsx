@@ -1,3 +1,4 @@
+import { ViewOptions } from "./ViewOptions";
 import { Fragment, useState, type ReactNode } from "react";
 import type { GpioSnapshot } from "../../worker/protocol";
 import { HeaderPin } from "./BoardParts";
@@ -92,14 +93,14 @@ export function NucleoFrame<View extends string>({ id, boardName, views, leds, i
           <div className="board-badge">{boardName}</div>
           {leds}
         </div>
-        <div className="pico-board-footer-actions">
+        <ViewOptions>
           <button type="button" className="btn pico-label-toggle" onClick={() => { setSecond(!second); setNames(true); }}>
             Show {views[Number(!second)]}
           </button>
           <button type="button" className="btn pico-label-toggle" onClick={() => setNames(!names)}>
             {names ? "Hide" : "Show"} Pinout
           </button>
-        </div>
+        </ViewOptions>
       </div>
     </div>
   );

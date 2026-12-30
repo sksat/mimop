@@ -15,9 +15,13 @@ for (const [board, sample, pinName, reset] of [
     const transform = () => art.evaluate(el => (el as HTMLElement).style.transform);
     const initial = await transform();
     await pin.hover();
-    await page.keyboard.down("Control");
+    const scale = async () => parseInt(await page.locator(".board-scale").innerText());
+    const fitted = await scale();
+    const status = page.locator(".board-status");
+    const gap = async () => (await status.boundingBox())!.y - (await art.boundingBox())!.y - (await art.boundingBox())!.height;
+    const attached = await gap();
     await page.mouse.wheel(0, -70);
-    await page.keyboard.up("Control");
+    await expect.poll(scale).toBeGreaterThan(fitted);
     await expect.poll(transform).not.toEqual(initial);
     const zoom = await transform();
     const box = (await pin.boundingBox())!;
@@ -26,6 +30,7 @@ for (const [board, sample, pinName, reset] of [
     await page.mouse.move(box.x + 23, box.y + 18, { steps: 4 });
     await page.mouse.up();
     await expect.poll(transform).not.toEqual(zoom);
+    expect(await gap()).toBeCloseTo(attached, 0);
     await expect(pin).toHaveAttribute("aria-label", /released/);
     await expect(page.getByRole("dialog")).toHaveCount(0);
     const pinSize = async () => (await pin.boundingBox())!.height;
@@ -37,9 +42,8 @@ for (const [board, sample, pinName, reset] of [
     const panel = page.getByRole("dialog");
     await expect(panel).toBeInViewport({ ratio: 1 });
     const before = (await panel.boundingBox())!.y;
-    await pin.hover();
-    await page.mouse.wheel(0, -24);
-    await expect.poll(async () => (await panel.boundingBox())!.y).toBeGreaterThan(before);
+    await page.locator(".board-scroll").press("ArrowUp");
+    await expect.poll(async () => (await panel.boundingBox())!.y).toBeLessThan(before);
     await page.getByRole("button", { name: "High", exact: true }).click();
     await page.keyboard.press("Escape");
     await expect(pin).toHaveAttribute("aria-label", /driven high/);

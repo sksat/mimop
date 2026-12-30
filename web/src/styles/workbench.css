@@ -121,17 +121,6 @@ body {
   gap: 8px;
 }
 
-.pico-board-footer-actions {
-  display: flex;
-  flex-wrap: wrap;
-  justify-content: center;
-  gap: 6px;
-}
-
-.pico-label-toggle {
-  padding: 3px 10px;
-}
-
 /* ── XIAO RGB LED Status ── */
 .xiao-led-status {
   display: flex;
@@ -431,10 +420,6 @@ body {
   pointer-events: visiblePainted;
 }
 
-.board-reset {
-  font-size: 10px;
-}
-
 .uno-board-art {
   position: relative;
   width: min(100%, 320px);
@@ -480,9 +465,10 @@ body {
 
 .pico-board-svg svg > g:not(.pico-board-labels):has(.board-switch),
 .uno-board-art svg > text { pointer-events: none; }
-.switch-target { stroke-width: 6px; }
+/* The zoom scales the stroke; the touch space stays the same. */
+.switch-target { stroke-width: calc(6px / var(--drawing-scale, 1)); }
 @media (max-width: 899px) {
-  .switch-target { stroke-width: 28px; }
+  .switch-target { stroke-width: calc(30px / var(--drawing-scale, 1)); }
 }
 .board-switch { pointer-events: all; touch-action: none; cursor: pointer; }
 .board-switch[aria-disabled=true] { cursor: not-allowed; }

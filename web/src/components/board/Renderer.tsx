@@ -1,3 +1,4 @@
+import { ViewOptions } from "./ViewOptions";
 import { BoardButton, type SwitchBox } from "./BoardButton";
 import { useState, useMemo, useCallback } from "react";
 import type { GpioSnapshot } from "../../worker/protocol";
@@ -158,7 +159,7 @@ export function BoardRenderer({ ledOn, config, gpio, input }: BoardRendererProps
           {ledOn !== undefined && <LedStatus label={config.ledLabel} on={ledOn} />}
         </div>
 
-        <div className="pico-board-footer-actions">
+        <ViewOptions>
           {config.resetLabel && (input?.caps?.reset || pendingReset) && (
             <button type="button" className="btn board-reset" style={{ visibility: pendingReset ? "hidden" : undefined }}
               disabled={!input?.enabled} title={input?.disabledReason} onClick={input?.onReset}>{config.resetLabel}</button>
@@ -171,7 +172,7 @@ export function BoardRenderer({ ledOn, config, gpio, input }: BoardRendererProps
           >
             {showLabels ? "Hide Pinout" : "Show Pinout"}
           </button>
-        </div>
+        </ViewOptions>
       </div>
     </div>
   );

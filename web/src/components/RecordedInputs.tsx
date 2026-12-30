@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { Board } from "../wasm";
 import type { RecordingState } from "../recording/log";
 import { exportBlockReason } from "../recording/log";
@@ -33,6 +33,15 @@ export function RecordedInputs({
   board, recording, sysClkHz, endTick, buttons, enabled, running = false, liveBoot, onButton, onOpenScenario,
 }: Props) {
   const [message, setMessage] = useState("");
+  const list = useRef<HTMLDetailsElement>(null);
+  useEffect(() => {
+    // The list covers the terminal, so it closes like the other popups.
+    function outside(event: PointerEvent) {
+      if (list.current?.open && !list.current.contains(event.target as Node)) list.current.open = false;
+    }
+    document.addEventListener("pointerdown", outside);
+    return () => document.removeEventListener("pointerdown", outside);
+  }, []);
   const artButtons = BOARD_ART_BUTTONS[board] ?? {};
   const panelButtons = buttons.filter((name) => !Object.hasOwn(artButtons, name));
   const reason = running ? "Pause to export the recording" : exportBlockReason(recording);
@@ -63,7 +72,7 @@ export function RecordedInputs({
 
   return (
     <section className="recorded-inputs" aria-label="Recorded inputs">
-      <details>
+      <details ref={list}>
         <summary>Recorded inputs ({recording.entries.length}){recording.truncated ? " · truncated" : recording.status === "recording" ? " · recording" : recording.status === "invalid" ? " · invalid" : ""}</summary>
         <div className="recorded-inputs-body">
           <p>{statusText(recording)}</p>

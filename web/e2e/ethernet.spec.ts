@@ -120,6 +120,7 @@ test("scenario retains both directions and cable state", async ({ page }) => {
   await expect(rows.last().getByRole("cell").nth(3)).toHaveText("broadcast");
   await expect(table.getByRole("cell", { name: /:4000 → .*:4001 len 6$/ })).toHaveCount(3);
   await page.setViewportSize({ width: 390, height: 844 });
+  await page.getByRole("button", { name: "Board", exact: true }).click();
   await table.scrollIntoViewIfNeeded();
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
 });

@@ -45,8 +45,10 @@ test("first UART output keeps the layout stable and tools preserve the last line
   const before = await bottom();
   const cpu = page.getByRole("button", { name: "CPU", exact: true });
   await cpu.click();
-  await expect(page.getByRole("tab", { name: "CPU" })).toBeVisible();
-  await expect.poll(bottom).toBe(before);
+  await expect(page.getByRole("tab", { name: "Registers" })).toBeVisible();
+  // Whole rows fill the panel, so the remainder of its height may move them by less than a row.
+  const row = await page.locator(".xterm-rows > div").last().evaluate(el => el.getBoundingClientRect().height);
+  await expect.poll(async () => Math.abs(await bottom() - before)).toBeLessThan(row);
   await page.keyboard.press("Escape");
   await expect(cpu).toBeFocused();
   await terminal.click();
@@ -117,7 +119,7 @@ for (const width of [390, 899, 900, 1024, 1199, 1200, 1280, 1440]) {
     } else {
       await expect(page.locator(".terminal-size")).toHaveText(/^80 × /);
       await expect(board).toBeVisible();
-      await expect(page.locator(".dock")).toHaveCSS("width", width < 1200 ? "548px" : "600px");
+      await expect(page.locator(".dock")).toHaveCSS("width", width < 1200 ? "580px" : "600px");
     }
     const scenario = page.getByRole("button", { name: "Scenario", exact: true });
     await scenario.press("Enter");

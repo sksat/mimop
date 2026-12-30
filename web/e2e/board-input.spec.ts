@@ -2,17 +2,19 @@ import { loadExample, run, uartText, chooseBoard, firmwareMenu } from "./app";
 import { expect, test } from "@playwright/test";
 import { expectMonaco } from "./monaco";
 
-async function loadSample(page: import("@playwright/test").Page, board: string, title: string) {
+async function loadSample(page: import("@playwright/test").Page, board: string, title: string, speed = "1") {
   await page.goto("/?board=pico");
   await chooseBoard(page, board);
   await firmwareMenu(page);
   await page.getByRole("button", { name: new RegExp(title, "i") }).first().click();
   await expect(page.getByRole("button", { name: "Run", exact: true })).toBeEnabled();
+  // A scenario replays the recorded time instruction by instruction, slower than real time.
+  if (speed !== "1") await page.getByRole("combobox", { name: "Speed" }).selectOption(speed);
   await page.getByRole("button", { name: "Run", exact: true }).click();
 }
 
 test("Pico drive, recorded reset, and replay as scenario", async ({ page }) => {
-  await loadSample(page, "pico", "s6|GPIO.*mirror");
+  await loadSample(page, "pico", "s6|GPIO.*mirror", "0.1");
   const gp3 = page.locator('.pico-board-labels [data-pin-label="GP3"]');
   await gp3.click();
   await page.getByRole("button", { name: "High", exact: true }).click();
@@ -31,6 +33,7 @@ test("Pico drive, recorded reset, and replay as scenario", async ({ page }) => {
   const gp4Before = await gp4.getAttribute("data-gpio-active");
   const gp3Before = await gp3.getAttribute("aria-label");
   expect(gp3Before).toMatch(/driven high/);
+  await page.getByText(/Recorded inputs/).click();
   await page.getByRole("button", { name: "Open as scenario" }).click();
   await expectMonaco(page);
   await expect(page.locator(".monaco-editor")).toContainText("s.gpio(3).set(true)");
@@ -109,8 +112,11 @@ for (const board of ["nucleo-f411re", "nucleo-h743zi2", "xiao-rp2040", "blue-pil
         const box = el.getBoundingClientRect();
         const x = box.x + box.width / 2;
         const y = box.y + box.height / 2;
-        return [-21, 21].every(dx => [-21, 21].every(dy =>
-          el.contains(document.elementFromPoint(x + dx, y + dy))));
+        const around = (distance: number) => [-distance, distance].flatMap(dx => [-distance, distance]
+          .map(dy => document.elementFromPoint(x + dx, y + dy)));
+        // A pin label next to the switch keeps its own area.
+        return around(12).every(hit => el.contains(hit)) &&
+          around(21).every(hit => el.contains(hit) || !!hit?.closest("[data-pin-label]"));
       });
       expect(hits).toBe(true);
     }
@@ -121,11 +127,11 @@ test("all Pico header GPIOs have keyboard and accessible panel controls", async 
   await loadSample(page, "pico", "s6|GPIO.*mirror");
   await page.locator(".board-scroll").focus();
   const seen: string[] = [];
-  for (let i = 0; i < 30 && seen.length < 26; i++) {
+  for (let i = 0; i < 30 && seen.length < 27; i++) {
     await page.keyboard.press("Tab");
     const pin = page.locator("[data-gpio]:focus");
     if (!await pin.count()) continue;
-    const name = "GP" + await pin.getAttribute("data-gpio");
+    const name = (await pin.getAttribute("data-pin-label"))!;
     await expect(pin).toHaveAccessibleName(new RegExp("^" + name + ":"));
     await page.keyboard.press("Enter");
     await expect(page.getByRole("dialog", { name, exact: true })).toBeFocused();
@@ -133,7 +139,7 @@ test("all Pico header GPIOs have keyboard and accessible panel controls", async 
     await expect(page.getByRole("button", { name: new RegExp("^" + name + ":") })).toBeFocused();
     seen.push(name);
   }
-  expect(new Set(seen)).toEqual(new Set([...Array.from({ length: 23 }, (_, i) => "GP" + i), "GP26", "GP27", "GP28"]));
+  expect(new Set(seen)).toEqual(new Set([...Array.from({ length: 23 }, (_, i) => "GP" + i), "GP26", "GP27", "GP28", "VSYS"]));
 });
 
 test("both Nucleo header views expose every enabled pin to the keyboard", async ({ page }) => {

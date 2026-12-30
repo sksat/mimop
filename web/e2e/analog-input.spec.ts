@@ -35,6 +35,7 @@ test("Pico analog input drives firmware and exports recorded scenario", async ({
   await rx.press("Enter");
   await expect(output).toHaveValue(/TEMP OK[\s\S]*TEMP LOW/);
   await page.getByRole("button", { name: "Pause", exact: true }).click();
+  await page.getByText(/Recorded inputs/).click();
   await page.getByRole("button", { name: "Open as scenario" }).click();
   await expect(page.locator(".monaco-editor")).toContainText("s.adc(0).setMillivolts(2500)");
 });

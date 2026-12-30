@@ -29,7 +29,7 @@ test.describe("Board Selection", () => {
     await expect(boardButton(page)).toHaveAttribute("data-board", "xiao-rp2040");
     // XIAO pin labels should be visible
     await expect(page.getByText("D0/A0", { exact: true })).toBeVisible();
-    await expect(page.getByText("D10/MOSI")).toBeVisible();
+    await expect(page.getByText("D10/MOSI", { exact: true })).toBeVisible();
   });
 
   test("board selection persists across reload", async ({ page }) => {
@@ -97,7 +97,7 @@ test.describe("Board Selection", () => {
     await chooseBoard(page, "pico");
     await expect(boardButton(page)).toHaveAttribute("data-board", "pico");
     // Pico pin labels
-    await expect(page.locator(".pico-board-labels").getByText("GP0")).toBeVisible();
+    await expect(page.locator(".pico-board-labels").getByText("GP0", { exact: true })).toBeVisible();
   });
 });
 

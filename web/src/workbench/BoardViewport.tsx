@@ -1,4 +1,5 @@
-import { useLayoutEffect, useRef, type ReactNode } from "react";
+import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { ViewOptionsSlot } from "../components/board/viewOptionsSlot";
 import { constrain, fitDrawing, zoomAt, type Point, type View } from "./boardView";
 
 const origin = { x: 0, y: 0 };
@@ -12,6 +13,7 @@ function gesture(points: Map<number, Point>) {
 export function BoardViewport({ board, inactive, children, views }: { views: Map<string, View>; board: string; inactive: boolean; children: ReactNode }) {
   const surface = useRef<HTMLDivElement>(null);
   const controls = useRef<HTMLDivElement>(null);
+  const [slot, setSlot] = useState<HTMLElement | null>(null);
 
   useLayoutEffect(() => {
     const root = surface.current!;
@@ -19,6 +21,7 @@ export function BoardViewport({ board, inactive, children, views }: { views: Map
     const buttons = controls.current;
     if (!drawingElement || !buttons || inactive) return;
     const art = drawingElement;
+    const status = art.nextElementSibling as HTMLElement | null;
     const percent = buttons.querySelector("button.board-scale")!;
     const controller = new AbortController();
     const { signal } = controller;
@@ -32,6 +35,11 @@ export function BoardViewport({ board, inactive, children, views }: { views: Map
       view = constrain(next, width, height, artWidth, artHeight);
       if (manual && artWidth && artHeight) views.set(board, view);
       art.style.transform = `translate(${view.x}px, ${view.y}px) scale(${view.scale * correction})`;
+      art.style.setProperty("--drawing-scale", String(view.scale * correction));
+      if (status) {
+        const grown = (view.scale * correction - 1) * art.offsetHeight / 2;
+        status.style.transform = `translate(${view.x}px, ${view.y + grown}px)`;
+      }
       const label = Math.round(view.scale * 100) + "%";
       if (percent.textContent !== label) percent.textContent = label;
       root.dispatchEvent(new Event("boardmove", { bubbles: true }));
@@ -86,12 +94,10 @@ export function BoardViewport({ board, inactive, children, views }: { views: Map
     }, { signal });
     root.addEventListener("wheel", e => {
       e.preventDefault();
-      const delta = e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? height : 1;
-      if (e.ctrlKey || e.metaKey) {
-        draw(zoomAt(view, { x: e.clientX - center.x, y: e.clientY - center.y }, Math.exp(-e.deltaY * delta / 400)));
-      } else {
-        draw({ ...view, x: view.x - delta * (e.deltaX + (e.shiftKey ? e.deltaY : 0)), y: view.y - delta * (e.shiftKey ? 0 : e.deltaY) });
-      }
+      const unit = e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? height : 1;
+      // Browsers report a trackpad pinch as small steps with Ctrl.
+      const delta = e.deltaY * unit * (e.ctrlKey ? 4 : 1);
+      draw(zoomAt(view, { x: e.clientX - center.x, y: e.clientY - center.y }, Math.exp(-Math.max(-120, Math.min(120, delta)) / 400)));
     }, { signal, passive: false });
 
     const points = new Map<number, Point>();
@@ -142,17 +148,19 @@ export function BoardViewport({ board, inactive, children, views }: { views: Map
       observer?.disconnect();
       changes.disconnect();
       art.style.transform = "";
+      if (status) status.style.transform = "";
     };
   }, [board, inactive, views]);
 
   return <>
     <div ref={surface} className="board-scroll" inert={inactive} tabIndex={0} role="region" aria-label="Board drawing">
-      {children}
+      <ViewOptionsSlot value={slot}>{children}</ViewOptionsSlot>
     </div>
     {!inactive && <div ref={controls} className="board-zoom">
-      <button data-command="-" aria-label="Zoom out">−</button>
+      <div ref={setSlot} className="board-view-options" />
+      <button data-command="-" className="zoom-step" aria-label="Zoom out">−</button>
       <button data-command="reset" className="board-scale" title="Reset to 100%">100%</button>
-      <button data-command="+" aria-label="Zoom in">+</button>
+      <button data-command="+" className="zoom-step" aria-label="Zoom in">+</button>
       <button data-command="0">Fit</button>
     </div>}
   </>;
