@@ -422,7 +422,11 @@ impl Stm32h743Bus {
         self.pd8_tx.as_mut().map(std::mem::take).unwrap_or_default()
     }
     pub fn usart3_routed(&self, pin: usize) -> bool {
-        matches!(pin, 8 | 9) && self.alternate(PortId::D, pin, 7)
+        let u = self.usart(UsartId::Usart3);
+        matches!(pin, 8 | 9)
+            && !u.swapped()
+            && (pin == 8 || !u.single_wire())
+            && self.alternate(PortId::D, pin, 7)
     }
 
     /// DS12110 alternate functions, GPIO-STM32H747_gpio_v1_0_Modes.xml.
@@ -637,7 +641,7 @@ impl Stm32h743Bus {
             {
                 self.usart(id).wake_irq()
             } else {
-                self.usart(id).irq_line() || self.usart(id).cts_irq()
+                self.usart(id).irq_line()
             }
     }
 

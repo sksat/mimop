@@ -37,7 +37,7 @@ impl UsartV2Instance for UsartId {
         true
     }
     fn capabilities(self) -> UsartV2Capabilities {
-        match self {
+        let mut cap = match self {
             Self::Lpuart1 => UsartV2Capabilities {
                 fifo: false,
                 cr1: 0x13ff7fff,
@@ -56,6 +56,8 @@ impl UsartV2Instance for UsartId {
                 presc: 0,
                 ..UsartV2Capabilities::FULL
             },
-        }
+        };
+        cap.flow_control = true;
+        cap
     }
 }

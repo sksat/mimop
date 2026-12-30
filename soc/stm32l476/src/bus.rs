@@ -120,6 +120,7 @@ impl Drop for GpioMut<'_> {
             self.bus.rebuild_timer_routes();
         }
         self.bus.route_timers();
+        self.bus.serial_flow(false);
     }
 }
 fn gpio_mux(port: &GpioPort) -> [u32; 3] {
@@ -128,6 +129,41 @@ fn gpio_mux(port: &GpioPort) -> [u32; 3] {
 }
 
 impl Stm32l476Bus {
+    fn serial_flow(&mut self, restore: bool) {
+        let changed = mimop_stm32_common::ip::usart_v2::route_flow(
+            &mut self.usart,
+            &mut self.gpio,
+            &[
+                (0, 0, 11, 7),
+                (0, 1, 4, 7),
+                (1, 0, 0, 7),
+                (2, 0, 6, 7),
+                (2, 1, 13, 7),
+                (3, 1, 13, 8),
+            ],
+            &[
+                (0, 0, 12, 7),
+                (0, 1, 3, 7),
+                (1, 0, 1, 7),
+                (2, 1, 1, 7),
+                (2, 1, 14, 7),
+                (2, 3, 2, 7),
+                (3, 1, 12, 8),
+            ],
+            self.now,
+            restore,
+        );
+        if changed != 0 {
+            self.deadline.set(None);
+            for id in UsartId::ALL {
+                if changed & (1 << id.index()) != 0 {
+                    self.dirty.usart(id);
+                }
+            }
+            self.usart_events.invalidate(changed);
+        }
+    }
+
     pub fn new(lse_present: bool) -> Self {
         Self::with_oscillators(lse_present, None)
     }
@@ -347,6 +383,7 @@ impl Stm32l476Bus {
                     }
                 }
                 self.route_tx();
+                self.serial_flow(false);
             }
             if dma_due || self.timer_requests.pending() {
                 self.service_dma();
@@ -372,6 +409,7 @@ impl Stm32l476Bus {
             u.sync(self.now);
         }
         self.route_tx();
+        self.serial_flow(false);
         self.deadline.set(None);
     }
     fn sample_exti(&mut self, rebase: bool) {
@@ -656,6 +694,7 @@ impl RestoreState for Stm32l476Bus {
         self.refresh_links();
         self.rebuild_timer_cache();
         self.bind_serial_clocks(false);
+        self.serial_flow(true);
         self.bind_links();
     }
 }

@@ -157,6 +157,36 @@ impl Drop for GpioMut<'_> {
     }
 }
 impl Stm32g071Bus {
+    fn serial_flow(&mut self, restore: bool) {
+        let changed = mimop_stm32_common::ip::usart_v2::route_flow(
+            &mut self.usart,
+            &mut self.gpio,
+            &[
+                (0, 0, 11, 1),
+                (0, 1, 4, 4),
+                (1, 0, 0, 1),
+                (1, 3, 3, 0),
+                (2, 0, 6, 6),
+                (2, 1, 13, 1),
+            ],
+            &[
+                (0, 0, 12, 1),
+                (0, 1, 3, 4),
+                (1, 0, 1, 1),
+                (1, 3, 4, 0),
+                (2, 1, 1, 6),
+                (2, 1, 12, 1),
+            ],
+            self.tick,
+            restore,
+        );
+        if changed != 0 {
+            self.next_due.set(None);
+            self.irq_dirty |= changed << 10;
+            self.usart_events.invalidate(changed);
+        }
+    }
+
     pub(crate) fn canonicalize_state(&mut self) {
         for gpio in &mut self.gpio {
             for pin in 0..16 {
@@ -192,6 +222,7 @@ impl Stm32g071Bus {
         for tim in &mut self.tim {
             mimop::state::RestoreState::rebuild_caches(tim);
         }
+        self.serial_flow(true);
         self.update_timer_pads_configured();
         self.route_timer_outputs();
         self.serial.select(&self.gpio);
@@ -456,10 +487,14 @@ impl Stm32g071Bus {
         }
         let afr = gpio.config(if pin < 8 { 0x20 } else { 0x24 });
         let selected_af = (afr >> ((pin % 8) * 4)) & 15;
-        USART_RX_ROUTES
-            .iter()
-            .find(|(_, p, n, af)| *p == port && *n == pin && *af == selected_af)
-            .map(|(index, _, _, _)| *index)
+        self.usart.iter().enumerate().find_map(|(i, u)| {
+            let routes = if u.swapped() ^ u.single_wire() {
+                USART_TX_ROUTES
+            } else {
+                USART_RX_ROUTES
+            };
+            routes.contains(&(i, port, pin, selected_af)).then_some(i)
+        })
     }
     pub fn inject_rx_on_pin(&mut self, port: PortId, pin: usize, data: u16, now: Tick) -> bool {
         let Some(i) = self.routed_rx(port, pin) else {
@@ -657,14 +692,19 @@ impl Stm32g071Bus {
             dma_channel::service(self, 0);
             self.timer_requests.clear();
         }
+        self.serial_flow(false);
         self.next_due.set(None);
     }
     fn route_tx(&mut self) {
         for i in 0..3 {
             for f in self.usart[i].take_tx() {
-                for &(_, port, pin, af) in USART_TX_ROUTES
-                    .iter()
-                    .filter(|(index, _, _, _)| *index == i)
+                for &(_, port, pin, af) in (if self.usart[i].swapped() {
+                    USART_RX_ROUTES
+                } else {
+                    USART_TX_ROUTES
+                })
+                .iter()
+                .filter(|(index, _, _, _)| *index == i)
                 {
                     let p = port.index();
                     let moder = self.gpio[p].config(0);
@@ -752,6 +792,7 @@ impl Stm32g071Bus {
         }
     }
     fn sample_pad_inputs(&mut self) {
+        self.serial_flow(false);
         if !self.timer_pads_configured {
             return;
         }
@@ -1133,7 +1174,11 @@ impl Stm32g071Bus {
                 let (gate, bit) = u.gate();
                 let v = if self.rcc.gate(gate, bit) {
                     self.invalidate_usart(i);
-                    self.usart[i].read(o & !3, self.tick)
+                    {
+                        let v = self.usart[i].read(o & !3, self.tick);
+                        self.serial_flow(false);
+                        v
+                    }
                 } else {
                     0
                 };
@@ -1435,6 +1480,7 @@ impl Stm32g071Bus {
                 if self.rcc.gate(g, b) {
                     self.invalidate_usart(i);
                     self.usart[i].write(o & !3, shifted, lanes, self.tick);
+                    self.serial_flow(false);
                     if let Some(s) = self.usart[i].unsupported() {
                         self.attention
                             .set_unsupported(format!("unsupported STM32G071 USART feature {s}"))

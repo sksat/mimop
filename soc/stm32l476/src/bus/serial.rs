@@ -9,14 +9,21 @@ impl Stm32l476Bus {
             && g.config(if pin < 8 { AFRL } else { AFRH }) >> (4 * (pin % 8)) & 15 == af
     }
     fn routed_rx(&self, port: PortId, pin: usize) -> Option<UsartId> {
-        SERIAL.into_iter().find_map(|(id, p, _, rx, af)| {
+        SERIAL.into_iter().find_map(|(id, p, tx, rx, af)| {
+            let u = self.usart(id);
+            let rx = if u.swapped() ^ u.single_wire() {
+                tx
+            } else {
+                rx
+            };
             (p == port && rx == pin && self.alternate(p, rx, af)).then_some(id)
         })
     }
     pub(super) fn route_tx(&mut self) {
         for id in UsartId::ALL {
             for frame in self.usart[id.index()].take_tx() {
-                for (instance, p, tx, _, af) in SERIAL {
+                for (instance, p, tx, rx, af) in SERIAL {
+                    let tx = if self.usart(id).swapped() { rx } else { tx };
                     if instance == id && self.alternate(p, tx, af) {
                         self.pin_tx[p.index()][tx].push(frame);
                     }

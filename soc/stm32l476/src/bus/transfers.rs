@@ -199,7 +199,9 @@ impl Stm32l476Bus {
             Target::Usart(id) if off != RDR => self.usart(id).config(off).unwrap_or(0),
             Target::Usart(id) => {
                 let now = self.now;
-                self.usart_mut(id).read(off, now)
+                let v = self.usart_mut(id).read(off, now);
+                self.serial_flow(false);
+                v
             }
         };
         Ok((word & lanes) >> shift)
@@ -338,6 +340,9 @@ impl Stm32l476Bus {
                         .set_unsupported(format!("unsupported STM32L476 {} {reason}", id.name()));
                 }
             }
+        }
+        if matches!(target, Target::Usart(_)) {
+            self.serial_flow(false);
         }
         if matches!(target, Target::Rcc | Target::Pwr | Target::Gpio(_)) {
             self.schedule_usb();

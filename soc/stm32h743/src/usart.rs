@@ -144,7 +144,7 @@ impl Instance {
             && self
                 .rounding
                 .iter()
-                .all(|&e| e < 256 * u128::from(self.kernel) && (id == UsartId::Lpuart1 || e == 0))
+                .all(|&e| e < 512 * u128::from(self.kernel) && (id == UsartId::Lpuart1 || e == 0))
     }
 }
 

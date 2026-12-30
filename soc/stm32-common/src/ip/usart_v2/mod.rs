@@ -12,6 +12,8 @@ pub use crate::ip::serial::TxFrame;
 use mimop::time::Tick;
 use std::collections::VecDeque;
 
+mod frame;
+pub use frame::route_flow;
 mod registers;
 pub use registers::*;
 
@@ -163,15 +165,7 @@ impl<I: UsartV2Instance> UsartV2<I> {
         let brr = self.r(reg::BRR);
         let cr1 = self.r(reg::CR1);
         let stop = (self.r(reg::CR2) >> 12) & 3;
-        if stop == 1 || stop == 3 {
-            return None;
-        }
-        let bits: u32 =
-            1 + match cr1 & (bit::CR1_M1 | bit::CR1_M0) {
-                bit::CR1_M1 => 7,
-                bit::CR1_M0 => 9,
-                _ => 8,
-            } + if stop == 2 { 2 } else { 1 };
+        let bits = 2 * (1 + self.rx_word_mask().count_ones()) + [2, 1, 4, 3][stop as usize];
         let (hclk, kernel) = self.kernel_ratio.unwrap_or((self.apb, 1));
         if kernel == 0 {
             return None;
@@ -194,7 +188,7 @@ impl<I: UsartV2Instance> UsartV2<I> {
             u64::from(unit) * div * u64::from(bits)
         };
         let scale = if self.cap().lp { 256 } else { 1 };
-        Some((ticks, scale * u64::from(kernel)))
+        Some((ticks, 2 * scale * u64::from(kernel)))
     }
     fn duration(&self) -> Option<u64> {
         let (n, d) = self.frame_ratio()?;
@@ -355,6 +349,10 @@ impl<I: UsartV2Instance> UsartV2<I> {
         self.refresh();
     }
     fn deliver(&mut self, data: u16, errors: u8) {
+        let (data, errors) = self.decode_word(data, errors);
+        if !self.accept_word(data) {
+            return;
+        }
         if self.rx_fifo.len() == self.depth() {
             if self.r(reg::CR3) & bit::CR3_OVRDIS == 0 {
                 self.regs[(reg::ISR / 4) as usize] |= bit::ISR_ORE
@@ -375,16 +373,29 @@ impl<I: UsartV2Instance> UsartV2<I> {
         if now < self.now {
             return false;
         }
+        if self.rx.is_empty()
+            && self.rx_shift.is_none()
+            && self.idle_due.is_none()
+            && self
+                .shift
+                .map_or(!self.idle_pending && self.tx_fifo.is_empty(), |s| {
+                    s.end > now
+                })
+        {
+            self.now = now;
+            return false;
+        }
         let mut serviced = false;
         self.start_rx(self.now);
         loop {
             let tx = self.shift.map(|x| x.end);
             let rx = self.rx_shift.map(|x| x.end);
-            let rx_start = if self.rx_shift.is_none() && self.duration().is_some() {
-                self.rx.front().map(|r| Tick(r.at.0.max(self.now.0)))
-            } else {
-                None
-            };
+            let rx_start =
+                if !self.rx.is_empty() && self.rx_shift.is_none() && self.duration().is_some() {
+                    self.rx.front().map(|r| Tick(r.at.0.max(self.now.0)))
+                } else {
+                    None
+                };
             let due = [tx, rx, rx_start, self.idle_due]
                 .into_iter()
                 .flatten()
@@ -419,6 +430,9 @@ impl<I: UsartV2Instance> UsartV2<I> {
             if self.idle_due == Some(t) {
                 self.idle_due = None;
                 if self.rx_shift.is_none() {
+                    if self.r(reg::CR1) & bit::CR1_WAKE == 0 {
+                        self.regs[7] &= !bit::ISR_RWU;
+                    }
                     self.regs[(reg::ISR / 4) as usize] |= bit::ISR_IDLE
                 }
             }
@@ -434,7 +448,7 @@ impl<I: UsartV2Instance> UsartV2<I> {
         [
             self.shift.map(|s| s.end),
             self.rx_shift.map(|s| s.end),
-            if self.rx_shift.is_none() && self.duration().is_some() {
+            if !self.rx.is_empty() && self.rx_shift.is_none() && self.duration().is_some() {
                 self.rx.front().map(|r| Tick(r.at.0.max(self.now.0)))
             } else {
                 None
@@ -494,7 +508,8 @@ impl<I: UsartV2Instance> UsartV2<I> {
                 }
             }
             reg::ICR => {
-                let clear = written & (0x1f | bit::ICR_CTSCF | bit::ICR_TCCF | bit::ICR_WUCF);
+                let clear = written
+                    & (bit::ISR_CMF | 0x1f | bit::ICR_CTSCF | bit::ICR_TCCF | bit::ICR_WUCF);
                 self.regs[(reg::ISR / 4) as usize] &= !clear;
             }
             reg::RQR => {
@@ -504,7 +519,10 @@ impl<I: UsartV2Instance> UsartV2<I> {
                 if written & bit::RQR_TXFRQ != 0 {
                     self.tx_fifo.clear()
                 }
-                if written & !(bit::RQR_RXFRQ | bit::RQR_TXFRQ) != 0 {
+                if written & 4 != 0 && self.r(reg::CR1) & bit::CR1_MME != 0 {
+                    self.regs[7] |= bit::ISR_RWU;
+                }
+                if written & !(4 | bit::RQR_RXFRQ | bit::RQR_TXFRQ) != 0 {
                     self.unsupported = Some("USART request")
                 }
                 self.refresh();
@@ -517,6 +535,9 @@ impl<I: UsartV2Instance> UsartV2<I> {
                     self.unsupported = Some("FIFOEN requires UE=0");
                 }
                 self.regs[(reg::CR1 / 4) as usize] = new;
+                if new & (bit::CR1_MME | 1) != bit::CR1_MME | 1 {
+                    self.regs[7] &= !bit::ISR_RWU;
+                }
                 if old & bit::CR1_TE != 0 && new & bit::CR1_TE == 0 {
                     if self.shift.take().is_some() {
                         self.regs[(reg::ISR / 4) as usize] &= !bit::ISR_TC
@@ -571,8 +592,6 @@ impl<I: UsartV2Instance> UsartV2<I> {
             && c & (bit::CR3_RTSE | bit::CR3_CTSE | bit::CR3_CTSIE) != 0
         {
             Some("hardware flow control")
-        } else if (b & bit::CR2_STOP) >> 12 == 1 || (b & bit::CR2_STOP) >> 12 == 3 {
-            Some("fractional stop bits")
         } else if self.cap().presc != 0 && self.r(reg::PRESC) & 15 > 11 {
             Some("reserved PRESC encoding")
         } else if !self.cap().lp && a & bit::CR1_OVER8 != 0 && self.r(reg::BRR) & 8 != 0 {
@@ -595,13 +614,18 @@ impl<I: UsartV2Instance> UsartV2<I> {
             | bit::CR1_FIFOEN
             | bit::CR1_TXFEIE
             | bit::CR1_RXFFIE
+            | bit::CR1_CMIE
+            | bit::CR1_MME
+            | bit::CR1_WAKE
             | 1 << 9)
             != 0
         {
             Some("USART CR1 feature")
-        } else if b & !bit::CR2_STOP != 0 {
+        } else if b & !(0xff0f8010 | bit::CR2_STOP) != 0 {
             Some("USART CR2 feature")
-        } else if c & !(bit::CR3_EIE
+        } else if c & !(bit::CR3_DDRE
+            | 1 << 11
+            | bit::CR3_EIE
             | bit::CR3_CTSE
             | bit::CR3_RTSE
             | bit::CR3_CTSIE
@@ -751,12 +775,13 @@ impl<I: UsartV2Instance> UsartV2<I> {
     pub fn cts_irq(&self) -> bool {
         self.r(reg::CR3) & bit::CR3_CTSIE != 0 && self.r(reg::ISR) & bit::ISR_CTSIF != 0
     }
-    /// SoCs with `flow_control` must OR this with [Self::cts_irq].
     pub fn irq_line(&self) -> bool {
         let a = self.r(reg::CR1);
         let c = self.r(reg::CR3);
         let s = self.r(reg::ISR);
-        (a & bit::CR1_TXEIE != 0 && s & bit::ISR_TXE != 0)
+        self.cts_irq()
+            || (a & bit::CR1_TXEIE != 0 && s & bit::ISR_TXE != 0)
+            || (a & bit::CR1_CMIE != 0 && s & bit::ISR_CMF != 0)
             || (a & bit::CR1_TCIE != 0 && s & bit::ISR_TC != 0)
             || (a & bit::CR1_RXNEIE != 0 && s & (bit::ISR_RXNE | bit::ISR_ORE) != 0)
             || (a & bit::CR1_IDLEIE != 0 && s & bit::ISR_IDLE != 0)
@@ -771,7 +796,9 @@ impl<I: UsartV2Instance> UsartV2<I> {
         self.r(reg::CR3) & bit::CR3_DMAT != 0 && self.r(reg::ISR) & bit::ISR_TXE != 0
     }
     pub fn rx_dma_request(&self) -> bool {
-        self.r(reg::CR3) & bit::CR3_DMAR != 0 && self.r(reg::ISR) & bit::ISR_RXNE != 0
+        (self.r(reg::CR3) & bit::CR3_DDRE == 0 || self.r(reg::ISR) & 15 == 0)
+            && self.r(reg::CR3) & bit::CR3_DMAR != 0
+            && self.r(reg::ISR) & bit::ISR_RXNE != 0
     }
     /// Additional invariants for SoCs whose serialized clock source lives in RCC.
     pub fn valid_kernel_state(&self, now: Tick, enabled: bool) -> bool {

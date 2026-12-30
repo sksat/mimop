@@ -15,6 +15,11 @@ pub mod reg {
 }
 /// RM0444 USART/LPUART control and status bits.
 pub mod bit {
+    pub const CR1_MME: u32 = 1 << 13;
+    pub const CR1_WAKE: u32 = 1 << 11;
+    pub const CR3_DDRE: u32 = 1 << 13;
+    pub const ISR_CMF: u32 = 1 << 17;
+    pub const ISR_RWU: u32 = 1 << 19;
     pub const CR1_UE: u32 = 1;
     pub const CR1_UESM: u32 = 1 << 1;
     pub const CR1_RE: u32 = 1 << 2;
