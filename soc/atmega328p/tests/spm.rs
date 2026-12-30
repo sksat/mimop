@@ -260,3 +260,56 @@ fn partial_image_leaves_erased_flash() {
     assert_eq!(&s.flash[..3], &[255, 0, 255]);
     assert_eq!(s.flash[32767], 255);
 }
+
+#[test]
+fn signature_expires_before_fourth_cycle_and_spm_does_nothing() {
+    let mut s = program(&[OUT, 0, 0, 0, OUT, SPM], 33, 0);
+    steps(&mut s, 4);
+    assert_eq!(s.flash_controller.csr(), 0);
+    steps(&mut s, 2);
+    assert_eq!(s.flash_controller.csr(), 0);
+    s.cpu.pc = BOOT + 4;
+    s.cpu.r[16] = 1;
+    steps(&mut s, 2);
+}
+
+#[test]
+fn buffer_is_discarded_by_rwwsre_and_eeprom_programming() {
+    let mut s = program(&[OUT, SPM, OUT, OUT, SPM, 0xbb1f, 0xbb2f, OUT, SPM], 1, 0);
+    steps(&mut s, 2);
+    s.cpu.r[16] = 17;
+    steps(&mut s, 1);
+    s.cpu.r[16] = 1;
+    steps(&mut s, 2);
+    s.cpu.r[17] = 4;
+    s.cpu.r[18] = 2;
+    steps(&mut s, 2);
+    assert!(s.eeprom.is_busy());
+    while s.eeprom.is_busy() {
+        s.eeprom.tick();
+    }
+    steps(&mut s, 2);
+
+    let mut s = program(&[OUT, SPM, 0xbb1f, 0xbb2f], 3, 0);
+    s.cpu.r[17] = 4;
+    s.cpu.r[18] = 2;
+    steps(&mut s, 4);
+    assert!(!s.eeprom.is_busy());
+}
+
+#[test]
+fn reset_keeps_active_write_but_drops_uncommitted_words() {
+    let mut s = program(&[OUT, SPM, OUT, SPM, 0xcfff], 1, 0x7000);
+    s.flash_controller.fuses.high = 0xde;
+    steps(&mut s, 2);
+    s.external_reset();
+    s.cpu.r[0] = 0x58;
+    steps(&mut s, 2);
+    s.cpu.r[16] = 5;
+    steps(&mut s, 2);
+    s.external_reset();
+    let end = s.current_tick.0 + 71996;
+    s.run_until(Tick(end));
+    assert_eq!(s.cpu.pc, BOOT);
+    assert_eq!(s.flash[0x7000], 0x58);
+}
