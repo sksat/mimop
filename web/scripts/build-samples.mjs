@@ -13,7 +13,7 @@ import { existsSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { missing, checkPaths } from "./sample-checks.mjs";
+import { missing, checkPaths, checkDefmt } from "./sample-checks.mjs";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
 const output = path.join(root, "web/public/firmware");
@@ -115,6 +115,18 @@ function embassy(board, target, bin, led) {
     recipe: "embassy", dir, target, bin,
     // The ported examples use Embassy's MIT option. Board helpers are mimop code.
     license: rp ? "MPL-2.0 AND MIT AND BSD-3-Clause" : helper ? "MPL-2.0 AND MIT" : "MIT",
+  };
+}
+
+function nrfSample(board, bin, description) {
+  const dir = "board/nrf52840-dk/tests/firmware-embassy";
+  const button = bin === "button";
+  return {
+    id: `embassy-${board}-${button ? "button" : "blink"}`,
+    boards: [board], title: button ? "Embassy button" : "Embassy blink", description,
+    source: [`${dir}/Cargo.toml`, `${dir}/src/bin/${bin}.rs`],
+    recipe: "embassy", dir, target: thumb7f, bin, profile: "debug", defmt: true,
+    license: "MPL-2.0 AND MIT AND BSD-3-Clause",
   };
 }
 
@@ -317,6 +329,9 @@ const catalog = [
     recipe: "f103-freertos",
     license: "MPL-2.0 AND MIT",
   },
+  nrfSample("nrf52840-dk", "dk-blinky", "Watch LED1 blink and read defmt over RTT."),
+  nrfSample("xiao-nrf52840", "xiao-blinky", "Watch the red LED blink and read defmt over RTT."),
+  nrfSample("nrf52840-dk", "button", "Hold Button 1 to light LED1."),
   embassy("nucleo-f411re", thumb7f, "blinky", "LD2 (PA5)"),
   embassy("nucleo-f446re", thumb7f, "blinky", "LD2 (PA5)"),
   embassy("nucleo-l476rg", thumb7f, "blinky", "LD2 (PA5)"),
@@ -358,9 +373,9 @@ const catalog = [
 
 const cargoHome = path.resolve(process.env.CARGO_HOME || path.join(homedir(), ".cargo"));
 const roots = [homedir(), cargoHome, root];
-const sampleTarget = path.join(root, "target/web-embassy");
+const sampleTarget = path.resolve(process.env.CARGO_TARGET_DIR || path.join(root, "target/web-embassy"));
 
-function buildEmbassy({ id, dir, target, bin }) {
+function buildEmbassy({ id, dir, target, bin, profile = "release" }) {
   const lib = spawnSync("rustc", ["--print", "target-libdir", "--target", target], { encoding: "utf8" });
   if (lib.status !== 0 || !existsSync(lib.stdout.trim())) {
     missing(`${id}: missing Rust target ${target}. Run rustup target add ${target}`);
@@ -368,10 +383,10 @@ function buildEmbassy({ id, dir, target, bin }) {
   }
   // Append to each fixture's linker scripts instead of overriding its rustflags.
   const flags = [...roots.map(prefix => `--remap-path-prefix=${prefix}=.`), "-C", "link-arg=--nmagic"];
-  run("cargo", ["build", "--locked", "--release", "--target-dir", sampleTarget,
+  run("cargo", ["build", "-j4", "--locked", ...(profile === "debug" ? ["--offline"] : ["--release"]), "--target-dir", sampleTarget,
     "--bin", bin, "--config", `target.${target}.rustflags=${JSON.stringify(flags)}`],
     { cwd: path.join(root, dir) });
-  return path.join(sampleTarget, target, "release", bin);
+  return path.join(sampleTarget, target, profile, bin);
 }
 
 function buildZephyr({ id, target, app }) {
@@ -551,6 +566,7 @@ try {
     run(strip, ["--strip-debug", ...(image === elf ? [] : ["--keep-section=.defmt", "-o", elf]), image]);
     const bytes = await readFile(elf);
     checkPaths(bytes, roots);
+    if (item.defmt) checkDefmt(bytes);
     if (!hasLoadableCode(bytes)) {
       throw Error(`${id}.elf has no nonempty PT_LOAD segment`);
     }

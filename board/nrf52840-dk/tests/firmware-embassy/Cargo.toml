@@ -2,6 +2,7 @@
 name = "nrf-embassy-fixtures"
 version = "0.0.0"
 edition = "2024"
+license = "MPL-2.0"
 [workspace]
 [dependencies]
 embassy-nrf = { version = "=0.11.0", features = ["defmt", "nrf52840", "time-driver-rtc1", "gpiote", "unstable-pac", "time"] }

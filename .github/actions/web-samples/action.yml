@@ -61,5 +61,6 @@ runs:
         CARGO_PROFILE_RELEASE_DEBUG: "0"
       run: |
         rustup target add riscv32imc-unknown-none-elf thumbv6m-none-eabi thumbv7m-none-eabi thumbv7em-none-eabihf
+        cargo fetch --locked --manifest-path board/nrf52840-dk/tests/firmware-embassy/Cargo.toml --target thumbv7em-none-eabihf
         cargo fetch --locked --manifest-path soc/ch32x035/tests/firmware/Cargo.toml --target riscv32imc-unknown-none-elf
         pnpm -C web build:samples

@@ -8,3 +8,9 @@ export function checkPaths(bytes, roots) {
     if (bytes.includes(root + "/")) throw Error(`embedded build path under ${root}`);
   }
 }
+
+export function checkDefmt(bytes) {
+  for (const marker of ["_SEGGER_RTT", ".defmt"]) {
+    if (!bytes.includes(marker)) throw Error(`Missing ${marker} in stripped sample`);
+  }
+}

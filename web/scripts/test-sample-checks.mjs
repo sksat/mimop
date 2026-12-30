@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { missing, checkPaths } from "./sample-checks.mjs";
+import { missing, checkPaths, checkDefmt } from "./sample-checks.mjs";
 
 test("missing prerequisites warn locally and fail CI", () => {
   const warnings = [];
@@ -15,4 +15,11 @@ test("reject build paths even inside binary data", () => {
     assert.throws(() => checkPaths(Buffer.from(`\0${root}/src/lib.rs`), roots), /path/);
   }
   checkPaths(Buffer.from("cargo/src/lib.rs"), roots);
+});
+
+test("nRF samples retain RTT and defmt after stripping", () => {
+  checkDefmt(Buffer.from("_SEGGER_RTT\0.defmt\0"));
+  for (const marker of [".defmt", "_SEGGER_RTT"]) {
+    assert.throws(() => checkDefmt(Buffer.from(marker)));
+  }
 });

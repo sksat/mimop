@@ -218,7 +218,7 @@ def firmware_notices(sdk: pathlib.Path, cache: pathlib.Path | None = None) -> st
     if not example:
         raise LicenseError("missing Embassy MIT notice in THIRD_PARTY_NOTICES.md")
     out.extend([RULE, "Embassy examples (MIT)", example[1]])
-    for board in ("board/blue-pill", "board/nucleo-f411re", "board/nucleo-f446re",
+    for board in ("board/nrf52840-dk", "board/blue-pill", "board/nucleo-f411re", "board/nucleo-f446re",
                   "board/nucleo-g071rb", "board/nucleo-h743zi2", "board/nucleo-l476rg",
                   "soc/rp2040"):
         manifest = REPO / board / "tests/firmware-embassy/Cargo.toml"

@@ -25,6 +25,7 @@ it.skipIf(!available && !process.env.CI)("built sample manifest and ELFs match",
     ["nucleo-h743zi2", "nucleo-h753zi"],
     ["blue-pill"],
     ["xiao-ch32x035"],
+    ["nrf52840-dk"], ["xiao-nrf52840"],
   ];
   const licenses = new Map<string, string>();
   const requireSamples = (license: string, ...ids: string[]) => {
@@ -37,6 +38,8 @@ it.skipIf(!available && !process.env.CI)("built sample manifest and ELFs match",
     "nucleo-freertos", "f446-freertos", "bluepill-freertos");
   requireSamples("MPL-2.0 AND MIT AND (GPL-3.0-or-later WITH GCC-exception-3.1)", "g071-freertos");
   requireSamples("MPL-2.0 AND MIT AND BSD-3-Clause", "embassy-rp2040-hello");
+  requireSamples("MPL-2.0 AND MIT AND BSD-3-Clause", "embassy-nrf52840-dk-blink",
+    "embassy-nrf52840-dk-button", "embassy-xiao-nrf52840-blink");
   requireSamples("Apache-2.0 AND BSD-3-Clause AND LicenseRef-picolibc AND (GPL-3.0-or-later WITH GCC-exception-3.1)",
     "zephyr-pico-shell", "zephyr-pico2-shell", "zephyr-nucleo-f411re-shell",
     "zephyr-nucleo-h743zi2-shell", "zephyr-pico-philosophers", "zephyr-nucleo-f411re-philosophers");
@@ -67,6 +70,7 @@ it.skipIf(!available && !process.env.CI)("built sample manifest and ELFs match",
     );
     expect(entries.some((sample) => family.includes("nucleo-l476rg") ? sample.id === "l476-hello" : sample.id.includes("blink")), family.join(","))
       .toBe(true);
+    if (family.some(board => board.includes("nrf52840"))) continue;
     expect(entries.some((sample) => sample.id.includes("uart")), family.join(","))
       .toBe(true);
   }

@@ -464,6 +464,11 @@ mimop uses the MIT terms reproduced in the Embassy notice below.
 
 ## Embassy web samples
 
+The nRF52840 DK and XIAO nRF52840 firmware in
+`board/nrf52840-dk/tests/firmware-embassy` uses the Embassy crates under
+the MIT terms below and nrf-pac under BSD-3-Clause. The mimop fixture code
+is MPL-2.0. The generated notices include the dependency license texts.
+
 The web bundle includes STM32F1, F4 and L4 blink and F4 and G0 USART
 examples under the MIT terms below. The F446 and L476 board helpers,
 H743 blink and RP2040 hello are mimop code (MPL-2.0). The generated

@@ -18,6 +18,8 @@ for (const [board, pin, period] of [
   ["nucleo-f446re", 5, 54_000_000],
   ["nucleo-l476rg", 5, 1_200_000],
   ["blue-pill", 45, 2_400_000],
+  ["nrf52840-dk", 13, 32_000_000],
+  ["xiao-nrf52840", 26, 32_000_000],
   ["nucleo-h743zi2", 16, 640_000],
 ]) {
   test(`${board} Embassy blink`, () => {

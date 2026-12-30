@@ -14,6 +14,7 @@ async fn main(_spawner: Spawner) {
     loop {
         button.wait_for_low().await;
         led.set_low();
+        defmt::info!("Button 1 pressed");
         button.wait_for_high().await;
         led.set_high();
     }
