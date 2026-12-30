@@ -2233,6 +2233,7 @@ name = "mimop-nucleo-f446re"
 version = "0.1.0"
 dependencies = [
  "mimop-core",
+ "mimop-nucleo-f411re",
  "mimop-stm32f4",
  "mimop-testkit",
  "roxmltree",

@@ -1,8 +1,16 @@
 //! Nucleo-F411RE board profile.
 #[cfg(test)]
 use mimop_core::{board::BoardSystem, rtt_poller::RttScanRange};
-use mimop_stm32f4::nucleo::{Nucleo64F4, NucleoF411re};
-pub type NucleoF411reSystem = Nucleo64F4<NucleoF411re>;
+use mimop_stm32f4::{Board, Wiring};
+
+pub struct NucleoF411re;
+impl Wiring for NucleoF411re {
+    type Chip = mimop_stm32f4::f411::Stm32f411;
+    const ID: &'static str = "nucleo-f411re";
+    const SCHEMA_VERSION: u32 = 11;
+}
+
+pub type NucleoF411reSystem = Board<NucleoF411re>;
 
 #[cfg(test)]
 mod rtt_tests {

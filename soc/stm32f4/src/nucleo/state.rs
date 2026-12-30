@@ -90,7 +90,12 @@ impl<B: NucleoProfile> Nucleo64F4<B> {
 #[cfg(test)]
 mod format_tests {
     use super::*;
-    use crate::nucleo::NucleoF411re;
+    struct NucleoF411re;
+    impl NucleoProfile for NucleoF411re {
+        type Chip = crate::f411::Stm32f411;
+        const ID: &'static str = "nucleo-f411re";
+        const SCHEMA_VERSION: u32 = 11;
+    }
     pub type NucleoF411reSystem = Nucleo64F4<NucleoF411re>;
 
     use mimop_core::state::{firmware_fingerprint, state_payload_bytes};

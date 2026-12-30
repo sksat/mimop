@@ -648,20 +648,3 @@ impl<B: NucleoProfile> BoardSignals for Nucleo64F4<B> {
         }
     }
 }
-
-/// Nucleo-F411RE identity and saved-state schema.
-pub struct NucleoF411re;
-impl NucleoProfile for NucleoF411re {
-    type Chip = crate::f411::Stm32f411;
-    const ID: &'static str = "nucleo-f411re";
-    const SCHEMA_VERSION: u32 = 11;
-}
-
-/// Nucleo-F446RE identity and saved-state schema.
-pub struct NucleoF446re;
-
-impl NucleoProfile for NucleoF446re {
-    type Chip = crate::f446::Stm32f446;
-    const ID: &'static str = "nucleo-f446re";
-    const SCHEMA_VERSION: u32 = 10;
-}
