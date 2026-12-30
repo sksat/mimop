@@ -197,16 +197,7 @@ jobs:
           git -C lib/tinyusb sparse-checkout set src hw/bsp/rp2040 examples/device/cdc_dual_ports
           git -C lib/tinyusb fetch -q --depth 1 --filter=blob:none origin "$sha"
           git -C lib/tinyusb checkout -q FETCH_HEAD
-      - name: Install cargo-nextest
-        uses: taiki-e/install-action@v2.91.13
-        with:
-          tool: cargo-nextest@0.9.154
-      # nextest runs the tests of all binaries in parallel; cargo test runs the
-      # binaries one by one, which leaves cores idle behind each slow test.
-      - name: Tests
-        run: |
-          cargo nextest run --workspace --no-fail-fast
-          cargo test --workspace --doc
+      - run: cargo test --workspace
         env:
           # Full debug info made the test build the largest user of runner
           # disk; line tables keep panic backtraces readable.
@@ -251,8 +242,8 @@ jobs:
           if-no-files-found: error
           retention-days: 1
 
-  # Release-mode correctness of the fast paths. The workspace tests above
-  # run in debug, where `debug_assert!` guards are live and the optimised
+  # Release-mode correctness of the fast paths. `cargo test --workspace` above
+  # runs in debug, where `debug_assert!` guards are live and the optimised
   # codegen that actually ships is never executed; `--features profile` also
   # turns on the path-counter equality checks inside batch_equivalence. This
   # job runs the fast-path-vs-reference suites in the release profile (thin
