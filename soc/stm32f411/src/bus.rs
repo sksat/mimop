@@ -2052,11 +2052,17 @@ impl<C: F4Chip> Stm32f4Bus<C> {
                 }
             }
             Target::FlashIf(offset) => {
-                self.flash_if.write(offset & !3, value, lanes);
-                if offset & !3 == 20 && value & lanes & 2 != 0 {
+                // RM0383 §3.7. The model has fixed option bytes. Keep OPTLOCK usable.
+                let opt = self.flash_if.read(crate::flash_interface::reg::OPTCR);
+                if offset & !3 == crate::flash_interface::reg::OPTCR
+                    && opt & 1 == 0
+                    && (value ^ opt) & lanes & !1 != 0
+                {
                     self.attention
                         .set_unsupported("FLASH_OPTCR option programming".into());
+                    return Ok(());
                 }
+                self.flash_if.write(offset & !3, value, lanes);
                 self.flash_if.start(self.now, self.rcc.clocks().hclk_hz);
                 self.events_dirty.set(true);
                 self.irq_sample_mask |= IRQ_FLASH;

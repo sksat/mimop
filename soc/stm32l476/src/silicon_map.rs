@@ -115,7 +115,8 @@ pub(crate) fn unmodelled_block(address: u32) -> Option<PeripheralBlock> {
                 | m::LPUART1_BASE
                 | m::DBGMCU_BASE
         )
-        || (base == m::FLASH_INTERFACE_BASE && address - base < 4)
+        || (base == m::FLASH_INTERFACE_BASE
+            && matches!((address - base) & !3, 0 | 8 | 16 | 20 | 32))
     {
         return None;
     }

@@ -47,3 +47,15 @@ fn pending_word_survives_restore_but_not_reset() {
     s.run_until(Tick(2000));
     assert_eq!(s.peek(a, 4), Some(42));
 }
+
+#[test]
+fn unsupported_flash_modes_are_named() {
+    let mut b = Bus::new(None);
+    b.read32(&(), 0x40022018).unwrap();
+    assert!(b.take_halt_reason().unwrap().contains("ECCR"));
+    for k in [0x45670123, 0xcdef89ab] {
+        b.write32(&(), 0x40022008, k).unwrap();
+    }
+    b.write32(&(), 0x40022014, 1 << 18).unwrap();
+    assert!(b.take_halt_reason().unwrap().contains("fast row"));
+}

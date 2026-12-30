@@ -93,3 +93,13 @@ fn sram_status_poll_with_inactive_watchdog_matches_steps() {
     assert!(s.poll_ff_ticks() > 900);
     assert!(s.save_state().unwrap() == t.save_state().unwrap());
 }
+
+#[test]
+fn option_changes_are_named() {
+    let mut b = Stm32f411Bus::new(None);
+    for k in [0x08192a3b, 0x4c5d6e7f] {
+        b.write32(&(), F + 8, k).unwrap();
+    }
+    b.write32(&(), F + 20, 0).unwrap();
+    assert!(b.take_unsupported().unwrap().contains("OPTCR"));
+}
