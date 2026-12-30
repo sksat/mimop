@@ -7647,6 +7647,7 @@ fn pio_decode_alias(address: u32, base: u32) -> (u32, WriteKind) {
 
 #[cfg(test)]
 mod tests {
+    mod gpio_overrides;
     use super::{BusAccessor, DecodedInsn, MasterId, Rp2040System};
 
     const SRAM: u32 = 0x2000_0000;

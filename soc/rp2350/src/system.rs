@@ -8128,6 +8128,7 @@ mod spi_i2c_tests;
 
 #[cfg(test)]
 mod tests {
+    mod gpio_overrides;
     mod pio_v1;
     #[test]
     fn qmi_aux_dma_tx_reaches_external_flash() {
