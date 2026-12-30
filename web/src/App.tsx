@@ -100,8 +100,8 @@ function Workbench({
     sendBoardInput({ kind: "button", name, pressed });
   }, [sendBoardInput]);
   const boardInput: BoardInputProps = {
-    enabled: emu.loaded && emu.wasmReady && !scenarioBusy,
-    disabledReason: scenarioBusy ? "Pins are locked while a scenario runs" : !emu.wasmReady ? "Wait for the emulator to load" : !emu.loaded ? "Load firmware to drive pins" : undefined,
+    enabled: emu.wasmReady && !scenarioBusy,
+    disabledReason: scenarioBusy ? "Pins are locked while a scenario runs" : !emu.wasmReady ? "Wait for the emulator to load" : undefined,
     driven: drivenPins(emu.recording ?? initialRecording()),
     analog,
     analogByPin: appliedAnalogByPin,
@@ -350,7 +350,7 @@ function Workbench({
           <div className="ethernet">
             {ethernet && <EthernetPanel board={board} capture={capture} onClear={clearCapture}
               plugged={plugged} pending={pendingEthernet}
-              disabledReason={scenarioBusy ? "Cable locked while a scenario runs" : !inputEnabled ? "Load firmware to change the cable" : undefined}
+              disabledReason={scenarioBusy ? "Cable locked while a scenario runs" : !inputEnabled ? "Wait for the emulator to load" : undefined}
               onCable={plugged => sendBoardInput({ kind: "ethernet", plugged })} />}
           </div>
           {showWelcome && <Welcome initializing={initializing} failed={samplesError} samples={samples} busy={loadBusy}

@@ -1,5 +1,5 @@
 import { parseBusDevices } from "../devices/busDevices";
-import type { GpioSnapshot, WorkerCommand, WorkerEvent, SpeedTarget } from "./protocol";
+import type { BoardInputAction, GpioSnapshot, WorkerCommand, WorkerEvent, SpeedTarget } from "./protocol";
 import { uartPortsForBoard } from "../boards";
 import { createScenarioSession } from "./scenarioSession";
 import { Pacer } from "./speed-control";
@@ -223,6 +223,8 @@ export function createHandler(
   let lastGoodElf: Uint8Array | null = null;
   let lastGoodElfName: string | null = null;
   let firmwareLoaded = false;
+  // Inputs made by hand while no firmware is loaded, by pin or channel.
+  const idleInputs = new Map<string, BoardInputAction>();
   const scenario = createScenarioSession({
     post, loadScenarioModule, now: () => performance.now(),
     get emu() { return emu; }, set emu(value) { emu = value; },
@@ -646,6 +648,21 @@ export function createHandler(
     }
   }
 
+  function applyInput(action: BoardInputAction) {
+    const appliedTick = emu!.current_tick();
+    if (action.kind === "gpio") emu!.drive_gpio(action.pin, action.level === "high" ? 1 : action.level === "low" ? 0 : -1);
+    else if (action.kind === "ethernet") emu!.set_ethernet_cable!(action.plugged);
+    else if (action.kind === "adc") emu!.set_adc_millivolts(action.channel, action.millivolts);
+    else if (action.kind === "button") emu!.set_button(action.name, action.pressed);
+    else emu!.board_reset();
+    post({ type: "input_applied", epoch: uartEpoch, entry: { tick: appliedTick, action } });
+  }
+
+  /** Loading replaces the board, so the wiring made before it is connected again. */
+  function applyIdleInputs() {
+    for (const action of idleInputs.values()) applyInput(action);
+  }
+
   function loadElf(data: Uint8Array, name?: string) {
     scenario.invalidate();
     // WF-G: both load_elf and reset count here, before the emulator check.
@@ -680,6 +697,8 @@ export function createHandler(
       lastGoodElf = new Uint8Array(data);
       lastGoodElfName = name ?? lastGoodElfName ?? "firmware.elf";
       post({ type: "recording", epoch: uartEpoch, state: "fresh" });
+      applyIdleInputs();
+      idleInputs.clear();
       post({
         type: "load_done",
         rtt: emu.is_rp2040() ? emu.has_rtt() : null,
@@ -703,6 +722,7 @@ export function createHandler(
       firmwareLoaded = false;
       postBootConfig();
       post({ type: "recording", epoch: uartEpoch, state: "invalid", reason: "firmware load failed" });
+      applyIdleInputs();
       post({ type: "error", message: String(e) });
     }
   }
@@ -724,6 +744,7 @@ export function createHandler(
           emu = createEmulator(cmd.board);
           lastGoodElf = null;
           lastGoodElfName = null;
+          idleInputs.clear();
           firmwareLoaded = false;
           // WF-D: resolve the board's UART port list before anything can
           // drain. Only reached when construction succeeded, so a bogus
@@ -812,6 +833,7 @@ export function createHandler(
           uartEpoch += 1;
           warningCursor = 0;
           clearPendingUartRx();
+          idleInputs.clear();
           firmwareLoaded = true;
           const candidate = cmd.firmware ?? (lastGoodElf ? { name: lastGoodElfName ?? "firmware.elf", bytes: lastGoodElf } : undefined);
           const attached = !!candidate && emu.attach_firmware(candidate.bytes);
@@ -828,8 +850,8 @@ export function createHandler(
         break;
       }
       case "board_input": {
-        if (!emu || !firmwareLoaded) {
-          post({ type: "warning", epoch: uartEpoch, message: "board_input: no firmware loaded" });
+        if (!emu) {
+          post({ type: "warning", epoch: uartEpoch, message: "board_input: the emulator is not ready" });
           break;
         }
         const action = cmd.action;
@@ -842,14 +864,18 @@ export function createHandler(
           post({ type: "warning", epoch: uartEpoch, message: "board_input: invalid action" });
           break;
         }
+        // The RESET button of a board without firmware has nothing to restart.
+        if (!firmwareLoaded && action.kind === "reset") break;
         try {
-          const appliedTick = emu.current_tick();
-          if (action.kind === "gpio") emu.drive_gpio(action.pin, action.level === "high" ? 1 : action.level === "low" ? 0 : -1);
-          else if (action.kind === "ethernet") emu.set_ethernet_cable!(action.plugged);
-          else if (action.kind === "adc") emu.set_adc_millivolts(action.channel, action.millivolts);
-          else if (action.kind === "button") emu.set_button(action.name, action.pressed);
-          else emu.board_reset();
-          post({ type: "input_applied", epoch: uartEpoch, entry: { tick: appliedTick, action } });
+          applyInput(action);
+          if (!firmwareLoaded) {
+            if (action.kind === "gpio") {
+              if (action.level === "release") idleInputs.delete(`gpio${action.pin}`);
+              else idleInputs.set(`gpio${action.pin}`, action);
+            } else if (action.kind === "adc") idleInputs.set(`adc${action.channel}`, action);
+            else if (action.kind === "ethernet") idleInputs.set("ethernet", action);
+            break;
+          }
           if (!running) postPausedState();
         } catch (error) {
           post({ type: "warning", epoch: uartEpoch, message: `board_input: ${String(error)}` });

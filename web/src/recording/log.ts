@@ -41,6 +41,7 @@ export function recordingReducer(s: RecordingState, ev: RecordingEvent): Recordi
       const ethernet = ev.entry.action.kind === "ethernet" ? ev.entry.action.plugged : s.ethernet;
       const driven = applyDrive(s.driven, ev.entry);
       const analog = ev.entry.action.kind === "adc" ? { ...s.analog, [ev.entry.action.channel]: ev.entry.action.millivolts } : s.analog;
+      if (s.status === "idle") return { ...s, driven, analog, ethernet };
       if (s.entries.length >= RECORDING_MAX_ENTRIES) return { ...s, truncated: true, driven, analog, ethernet };
       return { ...s, entries: [...s.entries, ev.entry], driven, analog, ethernet };
     }

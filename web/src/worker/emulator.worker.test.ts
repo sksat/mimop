@@ -365,13 +365,35 @@ describe("saved state worker transaction", () => {
 });
 
 describe("recorded board inputs", () => {
-  it("applies valid ADC input and rejects invalid, unavailable, and unloaded input", () => {
+  it("connects inputs made before loading again when firmware loads", () => {
+    const events: WorkerEvent[] = [];
+    const bridge = createMockBridge({
+      load_elf: vi.fn().mockImplementationOnce(() => { throw Error("bad ELF"); }),
+      input_capabilities_json: vi.fn(() => '{"gpioDriveLo":7,"gpioDriveHi":0,"buttons":["key"],"adcChannels":5,"uartPorts":0,"reset":true}'),
+    });
+    const handle = createHandler((event) => events.push(event), () => bridge as unknown as ScenarioBridgeLike);
+    const applied = () => events.splice(0).flatMap((event) => event.type === "input_applied" ? [event.entry.action] : []);
+    const high = { kind: "gpio", pin: 1, level: "high" } as const;
+    const volts = { kind: "adc", channel: 2, millivolts: 1650 } as const;
+    handle({ type: "init", board: "pico" });
+    for (const action of [high, { ...high, pin: 2 }, { ...high, pin: 2, level: "release" }, { ...volts, millivolts: 1 }, volts,
+      { kind: "button", name: "key", pressed: true }] as const) handle({ type: "board_input", action });
+    expect(applied()).toHaveLength(6);
+
+    handle({ type: "load_elf", data: new Uint8Array([1]) });
+    expect(applied()).toEqual([high, volts]);
+    handle({ type: "load_elf", data: new Uint8Array([2]) });
+    expect(events.findIndex((event) => event.type === "recording")).toBeLessThan(events.findIndex((event) => event.type === "input_applied"));
+    expect(applied()).toEqual([high, volts]);
+    handle({ type: "load_elf", data: new Uint8Array([2]) });
+    expect(applied()).toEqual([]);
+  });
+
+  it("applies valid ADC input and rejects invalid and unavailable input", () => {
     const events: WorkerEvent[] = [];
     const bridge = createMockBridge({ input_capabilities_json: vi.fn(() => '{"gpioDriveLo":7,"gpioDriveHi":0,"buttons":[],"adcChannels":5,"uartPorts":0,"reset":true}') });
     const handle = createHandler((event) => events.push(event), () => bridge as unknown as ScenarioBridgeLike);
     handle({ type: "init", board: "pico" });
-    handle({ type: "board_input", action: { kind: "adc", channel: 0, millivolts: 1 } });
-    expect(bridge.set_adc_millivolts).not.toHaveBeenCalled();
     handle({ type: "load_elf", data: new Uint8Array([1]) });
     handle({ type: "board_input", action: { kind: "adc", channel: 2, millivolts: 1650 } });
     expect(bridge.set_adc_millivolts).toHaveBeenCalledWith(2, 1650);
@@ -436,7 +458,7 @@ describe("recorded board inputs", () => {
     expect(events.some((event) => event.type === "warning" && event.message.includes("rejected"))).toBe(true);
   });
 
-  it("invalidates a failed load and blocks board inputs until a successful reload", () => {
+  it("invalidates a failed load and ignores RESET until a successful reload", () => {
     const events: WorkerEvent[] = [];
     const bridge = createMockBridge({ load_elf: vi.fn().mockImplementationOnce(() => { throw Error("bad ELF"); }) });
     const handle = createHandler((event) => events.push(event), () => bridge as unknown as ScenarioBridgeLike);

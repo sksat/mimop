@@ -13,6 +13,8 @@ All crates in the workspace share one version and are released together.
 
 ### Added
 
+- Pins, analog inputs and buttons in the browser respond before firmware is
+  loaded. Loading firmware keeps the levels and voltages set before it.
 - The browser supports the nRF52840 DK and Seeed XIAO nRF52840 with
   interactive boards, RTT and defmt output, Embassy samples and saved states.
 - Full-speed USB CDC ACM device emulation on the Blue Pill and Nucleo-H743ZI2
