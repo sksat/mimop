@@ -1689,3 +1689,44 @@ fn bootloader_programs_application() {
     assert_eq!((s.cpu.pc, s.cpu.r[20]), (1, 0x42));
     assert_eq!(&s.flash[..5], &[0x42, 0xe4, 255, 207, 255]);
 }
+
+#[test]
+fn arduino_sleep_modes() {
+    use mimop::{board_io::I2cTransfer, time::Tick};
+    use mimop_atmega328p::system::SleepMode;
+    let hex = mimop_testkit::firmware::build_pio_hex(MANIFEST_DIR, "sleep_modes");
+    let mut s = Atmega328pSystem::new();
+    load_hex(&mut s, require_hex!(hex));
+    s.adc.set_channel_raw(0, 512);
+    s.gpio.portd.set_host_input(4, 4);
+    s.run_until(Tick(600000));
+    assert_eq!(s.bus.peek_u8(0x3e), Some(3), "{}", s.debug_summary());
+    assert_eq!(s.sleep_mode(), Some(SleepMode::PowerDown));
+    s.gpio.portd.set_host_input(4, 0);
+    s.run_until(Tick(600001));
+    assert_eq!(
+        s.next_sleep_deadline(),
+        Some(Tick(600000 + 16384 + 960 + 4))
+    );
+    s.run_until(Tick(640000));
+    assert_eq!(s.bus.peek_u8(0x3e), Some(4));
+    assert_eq!(s.sleep_mode(), Some(SleepMode::ExtendedStandby));
+    for address in [0x32, 0x31] {
+        s.twi
+            .i2c_transfer(I2cTransfer {
+                bus: 0,
+                address,
+                write: vec![42],
+                read: 0,
+                restart: false,
+                hz: 100000,
+            })
+            .unwrap();
+        s.run_until(Tick(s.current_tick.0 + 20000));
+        if address == 0x32 {
+            assert!(s.waiting_external());
+        }
+    }
+    assert_eq!(s.wake_vector(), Some(24));
+    assert_eq!(s.bus.peek_u8(0x3e), Some(5), "{}", s.debug_summary());
+}
