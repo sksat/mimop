@@ -130,6 +130,14 @@ impl<const N: usize> DmaControllerN<N> {
         (ch.enabled() && ch.treq_sel() == TREQ_UNPACED).then(|| (i, ch.transfer()))
     }
 
+    /// §2.5.3. Reuse a grant only while the same unpaced channel
+    /// remains the sole contender. Even its own CTRL may have changed.
+    pub fn continued_transfer(&self, i: usize, waiting: u32) -> Option<DmaTransfer> {
+        let ch = &self.channels[i];
+        (self.busy_mask & !waiting == 1 << i && ch.enabled() && ch.treq_sel() == TREQ_UNPACED)
+            .then(|| ch.transfer())
+    }
+
     /// Only uncontested grants can be combined into a burst.
     pub fn can_burst(&self) -> bool {
         self.busy_mask.is_power_of_two() && self.can_inline()
@@ -225,26 +233,8 @@ impl<const N: usize> DmaControllerN<N> {
             self.effects.low_next = i as u8 + 1;
         }
         ch.credit = ch.credit.saturating_sub(1);
-        // RP2350 §12.6.2.1 reserves the fourth increment encoding for stride two.
-        let map = reg_map::<N>();
-        let ring = ch.ctrl >> (map.chain_shift - 5);
-        let size = ch.data_size();
-        let advance = |addr: u32, inc: bool, rev: u32, write: bool| {
-            let delta = match (inc, N == 16 && ch.ctrl & rev != 0) {
-                (true, false) => size,
-                (true, true) => size.wrapping_neg(),
-                (false, true) => 2 * size,
-                _ => 0,
-            };
-            let mask = if ring & 15 != 0 && (ring & 16 != 0) == write {
-                (1 << (ring & 15)) - 1
-            } else {
-                u32::MAX
-            };
-            (addr & !mask) | (addr.wrapping_add(delta) & mask)
-        };
-        ch.read_addr = advance(ch.read_addr, ch.incr_read(), 32, false);
-        ch.write_addr = advance(ch.write_addr, ch.incr_write(), 128, true);
+        ch.read_addr = ch.decoded.read_step.advance(ch.read_addr);
+        ch.write_addr = ch.decoded.write_step.advance(ch.write_addr);
         self.last_writer = Some(i as u8);
         if ch.mode != 15 {
             ch.remaining -= 1;

@@ -71,6 +71,7 @@ const INTS3: u32 = 0x43C;
 struct DmaRegMap {
     /// True when DMA_IRQ_2/3 (INTE2..INTS3) exist as IRQ registers.
     has_irq23: bool,
+    reverse_bits: u32,
     /// Byte offset of the read-only N_CHANNELS register.
     n_channels_offset: u32,
     abort_offset: u32,
@@ -85,6 +86,7 @@ struct DmaRegMap {
 
 const RP2040_DMA_MAP: DmaRegMap = DmaRegMap {
     has_irq23: false,
+    reverse_bits: 0,
     n_channels_offset: 0x448,
     abort_offset: 0x444,
     ctrl_writable: 0x00ff_ffff,
@@ -97,6 +99,7 @@ const RP2040_DMA_MAP: DmaRegMap = DmaRegMap {
 };
 const RP2350_DMA_MAP: DmaRegMap = DmaRegMap {
     has_irq23: true,
+    reverse_bits: 0xa0,
     n_channels_offset: 0x468,
     abort_offset: 0x464,
     ctrl_writable: 0x03ff_ffff,
@@ -168,6 +171,20 @@ struct DecodedCtrl {
     treq_sel: u8,
     irq_quiet: bool,
     chain_to: u8,
+    read_step: AddressStep,
+    write_step: AddressStep,
+}
+
+#[derive(Debug, Clone, Copy, Default, serde::Serialize, serde::Deserialize)]
+struct AddressStep {
+    delta: u32,
+    mask: u32,
+}
+
+impl AddressStep {
+    fn advance(self, addr: u32) -> u32 {
+        (addr & !self.mask) | (addr.wrapping_add(self.delta) & self.mask)
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -278,13 +295,36 @@ impl DmaChannel {
     fn write_ctrl(&mut self, value: u32, map: DmaRegMap) {
         self.error_bits &= !(value & (CTRL_READ_ERROR | CTRL_WRITE_ERROR));
         self.ctrl = value & map.ctrl_writable;
+        let size = match (self.ctrl & CTRL_DATA_SIZE_MASK) >> CTRL_DATA_SIZE_SHIFT {
+            0 => 1,
+            1 => 2,
+            _ => 4,
+        };
+        // RP2040 §2.5.2, RP2350 §12.6.2.1. RING_SEL wraps one pointer.
+        // RP2350 also permits reverse and double stride.
+        let ring = self.ctrl >> (map.chain_shift - 5);
+        let step = |inc, rev, write| {
+            let delta = match (
+                self.ctrl & inc != 0,
+                self.ctrl & map.reverse_bits & rev != 0,
+            ) {
+                (true, false) => size,
+                (true, true) => u32::wrapping_neg(size),
+                (false, true) => 2 * size,
+                _ => 0,
+            };
+            let mask = if ring & 15 != 0 && (ring & 16 != 0) == write {
+                (1 << (ring & 15)) - 1
+            } else {
+                u32::MAX
+            };
+            AddressStep { delta, mask }
+        };
         self.decoded = DecodedCtrl {
             en: self.ctrl & CTRL_EN != 0,
-            data_size: match (self.ctrl & CTRL_DATA_SIZE_MASK) >> CTRL_DATA_SIZE_SHIFT {
-                0 => 1,
-                1 => 2,
-                _ => 4,
-            },
+            data_size: size,
+            read_step: step(CTRL_INCR_READ, 32, false),
+            write_step: step(map.incr_write_bit, 128, true),
             incr_read: self.ctrl & CTRL_INCR_READ != 0,
             incr_write: self.ctrl & map.incr_write_bit != 0,
             treq_sel: ((self.ctrl >> map.treq_shift) & 0x3f) as u8,

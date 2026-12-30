@@ -22,8 +22,8 @@ impl Rp2040System {
         };
         let mut irq = false;
         let mut pio = pio_next_due(&self.periph);
-        while self.current_tick < end && !self.dma.has_pending_settle() {
-            let Some((ch, t)) = self.dma.uncontested_transfer(blocked).or_else(|| {
+        'window: while self.current_tick < end && !self.dma.has_pending_settle() {
+            let Some((ch, mut t)) = self.dma.uncontested_transfer(blocked).or_else(|| {
                 self.dma
                     .peek_transfer_with(|n| dreq_asserted(&self.periph, n))
             }) else {
@@ -35,50 +35,79 @@ impl Rp2040System {
                 self.current_tick.advance_one();
                 continue;
             };
-            let (src, dst) = (t.read_addr, t.write_addr);
-            // RP2040 §2.1.2, §2.5.5.2. Atomic aliases of SNIFF_DATA
-            // modify only the accumulator. Timer and IRQ writes still escape.
-            let (kind, reg) = WriteKind::from_apb_address(dst);
-            let offset = reg.wrapping_sub(0x5000_0000);
-            let controller_write = offset < 0x300 || offset == 0x438;
-            if t.data_size != 4
-                || (src | dst) & 3 != 0
-                || !(controller_write || dst.wrapping_sub(0x2000_0000) < 264 * 1024)
-            {
-                break;
-            }
-            let value = if src.wrapping_sub(0x5000_0000) < 0x1000 {
-                self.dma.read_reg(src - 0x5000_0000)
-            } else if let Ok(value) = self.bus.read32(&MasterId::Dma, src) {
-                value
-            } else {
-                break;
-            };
-            let value = self.dma.process_data(ch, value);
-            // RP2350 §12.6.1 contrasts RP2040's early completion. A trigger
-            // must see the grant retired, even if it targets its own channel.
-            if controller_write {
-                // A block can change the request source of a waiting channel.
-                blocked &= !(1 << (offset / 0x40));
+            // §2.5.6.2. Read each item only when granted: a previous
+            // write may have changed the source, destination or stride.
+            loop {
+                let (src, dst, size) = (t.read_addr, t.write_addr, t.data_size);
+                let (kind, reg) = WriteKind::from_apb_address(dst);
+                let offset = reg.wrapping_sub(0x5000_0000);
+                let controller_write = offset < 0x300 || offset & !3 == 0x438;
+                if (src | dst) & (size - 1) != 0
+                    || !(controller_write || dst.wrapping_sub(0x2000_0000) < 264 * 1024)
+                {
+                    break 'window;
+                }
+                let value = if src.wrapping_sub(0x5000_0000) < 0x1000 && size == 4 {
+                    self.dma.read_reg(src - 0x5000_0000)
+                } else if size == 4 {
+                    let Some(v) = self.bus.peek_read32(src) else {
+                        break 'window;
+                    };
+                    v
+                } else if size == 2 {
+                    let Ok(v) = self.bus.read16(&MasterId::Dma, src) else {
+                        break 'window;
+                    };
+                    u32::from(v)
+                } else {
+                    let Ok(v) = self.bus.read8(&MasterId::Dma, src) else {
+                        break 'window;
+                    };
+                    u32::from(v)
+                };
+                let value = self.dma.process_data(ch, value);
+                // RP2350 §12.6.1 contrasts RP2040's early completion.
+                // A trigger, including a self-trigger, observes retirement.
                 self.dma.commit_transfer(ch);
-                self.dma
-                    .write_reg_at(offset, value, kind, self.current_tick);
-            } else {
-                self.bus
-                    .write32(&MasterId::Dma, dst, value)
+                if controller_write {
+                    blocked &= !(1 << (offset / 0x40));
+                    // Match SystemBus's subword read-modify-write, including aliases.
+                    let value = if size == 4 {
+                        value
+                    } else {
+                        let shift = (offset & 3) * 8;
+                        let mask = ((1u32 << (size * 8)) - 1) << shift;
+                        (self.dma.read_reg(offset & !3) & !mask) | ((value << shift) & mask)
+                    };
+                    self.dma
+                        .write_reg_at(offset & !3, value, kind, self.current_tick);
+                } else {
+                    match size {
+                        1 => self.bus.write8(&MasterId::Dma, dst, value as u8),
+                        2 => self.bus.write16(&MasterId::Dma, dst, value as u16),
+                        _ => self.bus.write32(&MasterId::Dma, dst, value),
+                    }
                     .expect("aligned SRAM");
-                self.dma.commit_transfer(ch);
-                self.bus.reset_banks();
+                    self.bus.reset_banks();
+                }
+                self.dma.settle();
+                let due = self.current_tick.0 == pio;
+                if due {
+                    self.sleeping_pio(&mut pio, &mut blocked);
+                }
+                if self.dma.has_irq_enabled() && self.dma.ints0() | self.dma.ints1() != 0 {
+                    irq = true;
+                    break 'window;
+                }
+                self.current_tick.advance_one();
+                if self.current_tick == end || self.dma.has_pending_settle() {
+                    break 'window;
+                }
+                let Some(next) = self.dma.continued_transfer(ch, blocked) else {
+                    break;
+                };
+                t = next;
             }
-            self.dma.settle();
-            if self.current_tick.0 == pio {
-                self.sleeping_pio(&mut pio, &mut blocked);
-            }
-            if self.dma.has_irq_enabled() && self.dma.ints0() | self.dma.ints1() != 0 {
-                irq = true;
-                break;
-            }
-            self.current_tick.advance_one();
         }
         let elapsed = self.current_tick.0 - start;
         self.profile.add_total_steps(elapsed);
