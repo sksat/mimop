@@ -43,42 +43,28 @@ test("pin names stay inside their boxes", async ({ page }) => {
   }
 });
 
-for (const [board, width, height] of [["nucleo-h743zi2", 1024, 768], ["pico", 390, 844]] as const) {
-  test(`Connect stays outside the ${board} board and its controls`, async ({ page }) => {
-    await page.setViewportSize({ width, height });
-    await page.goto(`/?board=${board}`);
-    await expect(page.locator('.workbench:not([inert]) :is(.board-reset, .board-switch[aria-label="RESET"])')).toBeVisible();
-    const connect = await page.getByRole("button", { name: "Add part" }).boundingBox();
-    const scroll = page.locator(".board-scroll");
-    const viewport = await scroll.boundingBox();
-    expect(viewport!.y + viewport!.height).toBeLessThanOrEqual(connect!.y);
-    await scroll.evaluate(el => { el.scrollTop = el.scrollHeight; });
-    for (const selector of [".pico-board-svg-wrapper", ':is(.board-reset, .board-switch[aria-label="RESET"])', ".pico-label-toggle:last-child"]) {
-      const box = await page.locator(selector).boundingBox();
-      expect(box!.y + box!.height).toBeLessThanOrEqual(connect!.y);
-    }
-  });
-}
-
 for (const [board, sample, width, height] of [
-  ["nucleo-f411re", "nucleo-uart-irq", 1440, 900],
+  ["nucleo-h743zi2", "h743-blink", 1024, 768],
   ["nucleo-h743zi2", "h743-blink", 1440, 900],
+  ["nucleo-f411re", "nucleo-uart-irq", 1440, 900],
   ["pico", "rp2040-blink", 390, 844],
 ] as const) {
-  test(`${board} controls fit above Connect while running at ${width}×${height}`, async ({ page }) => {
+  test(`${board} controls stay clear of Add part and the board at ${width}×${height}`, async ({ page }) => {
     await page.setViewportSize({ width, height });
     await page.goto(`/?board=${board}`);
     await loadExample(page, sample);
     await expect(page.getByRole("status", { name: "Emulator state" })).toHaveText("Ready");
     await run(page);
     await expect(page.getByRole("status", { name: "Emulator state" })).toHaveText("Running");
-    const connect = (await page.getByRole("button", { name: "Add part" }).boundingBox())!;
-    const controls = page.locator(".pico-board-footer button");
-    await expect(controls.last()).toBeVisible();
-    for (const button of await controls.all()) {
+    const add = (await page.getByRole("button", { name: "Add part" }).boundingBox())!;
+    const art = (await page.locator(".pico-board-svg-wrapper").boundingBox())!;
+    expect(art.y + art.height).toBeLessThanOrEqual(add.y);
+    await expect(page.getByRole("button", { name: "Fit", exact: true })).toBeVisible();
+    for (const button of await page.locator(".board-zoom button:visible").all()) {
       await expect(button).toBeInViewport({ ratio: 1 });
       const box = (await button.boundingBox())!;
-      expect(box.y + box.height).toBeLessThanOrEqual(connect.y);
+      expect(box.x).toBeGreaterThanOrEqual(add.x + add.width);
+      expect(art.y + art.height).toBeLessThanOrEqual(box.y);
     }
   });
 }

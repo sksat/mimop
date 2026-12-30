@@ -74,7 +74,7 @@ summary { cursor: pointer; }
 .recorded-inputs-actions { display: flex; flex-wrap: wrap; gap: 6px; }
 .recorded-inputs td { padding: 4px; }
 .workbench-main { display: grid; grid-template-columns: minmax(0, 1fr) var(--rail); grid-template-rows: 100%; gap: 8px; margin: 0 8px 8px; flex: 1; min-height: 0; }
-.board-surface { position: relative; min-width: 0; overflow: hidden; background: var(--mat); }
+.board-surface { container: surface / inline-size; position: relative; min-width: 0; overflow: hidden; background: var(--mat); }
 .board-scroll { height: calc(100% - var(--ctl) - 16px); display: flex; overflow: clip; touch-action: none; user-select: none; padding-top: 4px; container-type: size; }
 .workbench-sidebar { margin: auto; width: min(100%, 440px, max(300px, 61cqh)); min-width: 300px; }
 .workbench-sidebar:has([data-board-art*="nucleo"]) { width: min(100%, 816px, 88cqh); min-width: min(100%, 478px); }
@@ -240,7 +240,7 @@ summary { cursor: pointer; }
 .board-zoom button { padding-inline: 7px; font-variant-numeric: tabular-nums; }
 .board-view-options { display: flex; gap: 3px; margin-right: 8px; }
 .board-scale { min-width: 56px; }
-@media (max-width: 580px) {
+@container surface (max-width: 490px) {
   .board-view-options { margin: 0; }
   .zoom-step, .board-scale { display: none; }
 }
