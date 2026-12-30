@@ -242,9 +242,9 @@ reports a broken operating condition.
 | I2C SMBus, PEC | ❌ | ❌ | ❌ | ❌ | ❌ |
 | **USB device**: full speed, CPU transfers | · | ✅ | ✅ | ✅ | ✅ |
 | USB isochronous transfers, remote wakeup | · | ❌ | ❌ | ❌ | ❌ |
-| USB DMA, high speed | · | · | ❌ | · | ❌ |
+| USB DMA, high speed | · | · | · / ❌ | · | ❌ |
 | USB host | · | · | ❌ | ❌ | ❌ |
-| CAN | · | ❌ | ❌ | ❌ | ❌ |
+| CAN | · | ❌ | · / ❌ | ❌ | ❌ |
 | Ethernet | · | · | · | · | ✅ |
 
 The UART modes marked ❌ have no effect on the F103, F411 and F446, and halt on the
@@ -313,8 +313,9 @@ flash or from a busy bank halts.
 | DMA with circular and memory-to-memory transfers | ✅ | ✅ | ✅ | ✅ | ✅ |
 | DMA FIFO packing and bursts | · | · | ❌ | · | 🟡 |
 | BDMA, MDMA | · | · | · | · | ✅ |
-| QUADSPI | · | · | · | ❌ | 🟡 |
-| External memory (FMC) | · | · | · | ❌ | ❌ |
+| QUADSPI | · | · | · / ❌ | ❌ | 🟡 |
+| External memory (FMC) | · | · | · / ❌ | ❌ | ❌ |
+| SDIO, SDMMC | · | · | ❌ | ❌ | ❌ |
 | RTC calendar, alarms, wakeup, tamper | ❌ | ❌ | ❌ | ❌ | ❌ |
 | RTC backup registers | ❌ | ❌ | ❌ | ❌ | ✅ |
 | CRC unit | ❌ | ❌ | ❌ | ❌ | ❌ |
@@ -323,6 +324,8 @@ flash or from a busy bank halts.
 | HASH and CRYP (H753 only) | · | · | · | · | ✅ |
 | Comparators | ❌ | · | · | ❌ | ❌ |
 | USB PD | ❌ | · | · | · | · |
+
+In a column for two MCUs, `· / ❌` means that only the F446 has the peripheral.
 
 **Memory on the H743 and H753.** QUADSPI works in indirect mode, not memory-mapped. The
 caches hold no data of their own, so a missing cache flush before a DMA transfer goes
@@ -354,7 +357,8 @@ Arduino sketches built with PlatformIO run unmodified.
 | ADC: other automatic triggers | ❌ |
 | Analog comparator, external interrupts, watchdog | ✅ |
 | EEPROM | ✅ |
-| Flash writing with SPM, lock bits, fuses | ✅ |
+| Flash writing with SPM, lock bits, boot fuses | ✅ |
+| Clock fuses | ❌ |
 | `SLEEP` | ❌ |
 
 `SLEEP` does nothing, and writing `ASSR` has no effect. An ADC trigger source other than
@@ -396,7 +400,8 @@ stays at 16 MHz whatever the fuses say. Restoring a state restores its fuses.
 | QingKe V4C core, interrupts (PFIC, EXTI), SysTick | ✅ |
 | XW compressed instructions | ❌ |
 | GPIO | ✅ |
-| TIM2 | ✅ |
+| TIM2: counting, compare interrupts | ✅ |
+| TIM2: PWM output | ❌ |
 | Other timers, watchdogs | ❌ |
 | USART: asynchronous 8N1, DMA | ✅ |
 | USART: other formats | ❌ |
@@ -414,7 +419,8 @@ because the bootloader and UF2 files are not supported.
 
 | | |
 |---|:-:|
-| GPIO with SENSE, GPIOTE, PPI | ✅ |
+| GPIO with SENSE, GPIOTE | ✅ |
+| PPI between the emulated peripherals | ✅ |
 | RTC, TIMER | ✅ |
 | Clock, power, FICR and UICR at startup | ✅ |
 | Flash writing (NVMC) | ❌ |
