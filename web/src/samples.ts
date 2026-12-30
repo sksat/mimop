@@ -18,6 +18,10 @@ export interface Sample {
   source: string[];
 }
 
+export function isSampleProject(sample: Pick<Sample, "components" | "scenario">) {
+  return !!(sample.components?.length || sample.scenario);
+}
+
 const base = `${import.meta.env.BASE_URL}firmware/`;
 let manifestPromise: Promise<Sample[]> | undefined;
 
@@ -70,6 +74,11 @@ async function manifest(): Promise<Sample[]> {
   }
   const samples: Sample[] = [];
   for (const {projects: paths, ...entry} of data.samples.filter(valid)) {
+    // The CLI fixture builds s1.elf locally. Its catalogue build is scenario-s1.elf.
+    if (entry.id === "scenario-s1") {
+      const press = await readProject((await import("../../examples/press/mimop.toml?raw")).default);
+      samples.push({ ...entry, ...press, id: "press", file: entry.file });
+    }
     for (const path of paths) {
       const source = projects["../samples/" + path];
       if (!source) continue;
@@ -80,11 +89,12 @@ async function manifest(): Promise<Sample[]> {
   return samples;
 }
 
-export async function getSamplesForBoard(board: Board): Promise<Sample[]> {
+export async function getSamplesForBoard(board?: Board): Promise<Sample[]> {
   manifestPromise ??= manifest().catch((error) => {
     manifestPromise = undefined;
     throw error;
   });
+  if (!board) return manifestPromise;
   return (await manifestPromise).filter((sample) => sample.boards.includes(board));
 }
 
@@ -103,6 +113,7 @@ export async function loadSample(sample: Sample): Promise<Uint8Array> {
 }
 
 export async function loadSampleScenario(file: string) {
+  if (file === "press.ts") return (await import("../../examples/press/press.ts?raw")).default;
   const response = await fetch(base + file);
   if (!response.ok) throw Error(`Could not fetch ${file} (${response.status}).`);
   return response.text();

@@ -1,6 +1,7 @@
 format_version = 1
 name = "DMA Pico game console"
-description = "Run the dma-cpu game menu on SPI0 (mode 3). Focus the controls for arrows and WASD. WS2811 lights and I2S audio are unavailable."
+description = "Play games on a Pico console. Use the arrows and Enter for the left stick, WASD and F for the right."
+# WS2811 lights and I2S sound are unavailable.
 
 [[boards]]
 id = "main"
