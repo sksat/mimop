@@ -128,6 +128,7 @@ fn upload_with_replay(s: &mut Pico, image: &[u8]) {
 }
 
 #[test]
+#[cfg_attr(debug_assertions, ignore = "release-only: minutes in debug")]
 fn usb_update() {
     let Some((elf, reboot, heartbeat)) = build::firmware() else {
         return;

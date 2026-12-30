@@ -39,7 +39,7 @@ jobs:
       # submodules (partner/community ports) are not needed.
       - name: Fetch test submodules
         run: |
-          git submodule update --init third_party/pico-boot third_party/ch32-hal third_party/freertos-kernel third_party/stm32f4xx-hal third_party/stm32f1xx-hal third_party/stm32g0xx-hal third_party/stm32l4xx-hal third_party/stm32h7xx-hal third_party/cmsis-device-h7 third_party/cmsis-6
+          git submodule update --init third_party/ch32-hal third_party/freertos-kernel third_party/stm32f4xx-hal third_party/stm32f1xx-hal third_party/stm32g0xx-hal third_party/stm32l4xx-hal third_party/stm32h7xx-hal third_party/cmsis-device-h7 third_party/cmsis-6
           git submodule update --init --recursive cpu/riscv/tests/riscv-tests
       - uses: ./.github/actions/cube-h7
       # The SVD archive checks out to ~760 MB for every STM32 family;
@@ -147,10 +147,6 @@ jobs:
           packages: binutils-arm-none-eabi gcc-arm-none-eabi libstdc++-arm-none-eabi-newlib gdb-multiarch binutils-avr llvm clang lld lldb clang-20 lld-20
       - name: Install Cortex-M and RISC-V firmware targets
         run: rustup target add thumbv6m-none-eabi thumbv7m-none-eabi thumbv7em-none-eabihf riscv32imc-unknown-none-elf
-      - name: Fetch pico-boot and heartbeat dependencies for the thumbv6m target
-        run: |
-          cargo fetch --locked --target thumbv6m-none-eabi --manifest-path third_party/pico-boot/Cargo.toml
-          cargo fetch --locked --target thumbv6m-none-eabi --manifest-path third_party/pico-boot/examples/heartbeat/Cargo.toml
       - name: Cache dependencies for offline CH32 firmware tests
         run: cargo fetch --locked --manifest-path soc/ch32x035/tests/firmware/Cargo.toml --target riscv32imc-unknown-none-elf
       - name: Install uv (for PlatformIO-driven Arduino firmware tests)
@@ -276,8 +272,8 @@ jobs:
     steps:
       - uses: actions/checkout@v6.0.2
       - uses: ./.github/actions/free-disk
-      - name: Initialise FreeRTOS-Kernel and HAL submodules
-        run: git submodule update --init third_party/freertos-kernel third_party/stm32f4xx-hal third_party/stm32f1xx-hal third_party/stm32g0xx-hal third_party/stm32l4xx-hal third_party/stm32h7xx-hal third_party/cmsis-device-h7 third_party/cmsis-6
+      - name: Initialise pico-boot, FreeRTOS-Kernel and HAL submodules
+        run: git submodule update --init third_party/pico-boot third_party/freertos-kernel third_party/stm32f4xx-hal third_party/stm32f1xx-hal third_party/stm32g0xx-hal third_party/stm32l4xx-hal third_party/stm32h7xx-hal third_party/cmsis-device-h7 third_party/cmsis-6
       - uses: ./.github/actions/cube-h7
       - name: Read rust-toolchain.toml
         id: rust-toolchain
@@ -336,7 +332,7 @@ jobs:
           -p mimop-rp2040 -p mimop-rp2350 -p mimop-atmega328p
           -p mimop-pico -p mimop-pico2 -p mimop-xiao-rp2040 -p mimop-arduino-uno
           --features mimop-rp2040/profile,mimop-rp2350/profile
-          --test batch_equivalence --test fast_path_equivalence --test pio_pbt --test api_differential --test sdk_e2e
+          --test batch_equivalence --test fast_path_equivalence --test pio_pbt --test api_differential --test sdk_e2e --test pico_boot
           --test freertos_e2e --test freertos_smp_e2e
       # Absolute throughput depends on runner speed, so only ratios and gains gate CI.
       - name: RP2040 and RP2350 performance ratios (release)

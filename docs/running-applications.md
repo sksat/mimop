@@ -20,7 +20,7 @@ With ARM GNU binutils on PATH, run the complete update sequence from the reposit
 ```sh
 git submodule update --init third_party/pico-boot
 rustup target add thumbv6m-none-eabi
-MIMOP_REQUIRE_FIRMWARE=1 cargo test --locked -p mimop-rp2040 --test pico_boot
+MIMOP_REQUIRE_FIRMWARE=1 cargo test --release --locked -p mimop-rp2040 --test pico_boot
 ```
 
 ## Zephyr
