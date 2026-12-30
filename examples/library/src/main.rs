@@ -2,7 +2,7 @@ use mimop::{Emulator, scenario::uart};
 use std::time::Duration;
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
-    let mut emu = Emulator::new("pico")?;
+    let mut emu = Emulator::new(mimop_pico::Pico::new)?;
     emu.load_firmware(&std::fs::read("s1.elf")?)?;
     emu.run(|s| async move {
         s.wait(uart(0).line("ready"))

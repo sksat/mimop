@@ -56,11 +56,13 @@ impl Cli {
         self
     }
     /// Start a session with a registered or built-in board, without running the CLI.
-    pub fn emulator(&self, name: &str) -> Result<Emulator, BuildError> {
-        let Some(f) = self.boards.get(name).cloned() else {
-            return Emulator::new(name);
-        };
-        Emulator::registered(name, move || (f.web)())
+    pub fn emulator(&self, name: &str) -> Result<Emulator<dyn mimop::SessionBoard>, BuildError> {
+        let mut registry = crate::board_registry();
+        for (&id, factory) in &self.boards {
+            let factory = factory.clone();
+            registry.register_boxed(id, move || Ok((factory.web)()));
+        }
+        registry.create(name)
     }
     /// Parse process arguments and exit with the selected command’s status.
     pub fn run(self) -> ! {

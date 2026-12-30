@@ -1,8 +1,8 @@
 //! Typed board sessions for Rust hosts.
-use crate::{InputError, RunReport, Signal, Tick, web_json};
+use crate::{InputError, RunReport, Signal, Tick};
 use mimop_components::component::{ComponentSpec, attach_components};
 use mimop_core::{
-    board::{Board as BoardTrait, GpioSnapshot, LedStates, LoadResult},
+    board::{Board, GpioSnapshot, LedStates, LoadResult},
     board_io::{BoardInput, BoardSignals},
     bus_component::BusComponentInfo,
     state::{self, SaveState},
@@ -26,9 +26,7 @@ use thiserror::Error;
 
 #[derive(Debug, Error)]
 pub enum BuildError {
-    #[error(
-        "unknown board: \"{0}\". supported boards: \"nrf52840-dk\", \"xiao-nrf52840\", \"xiao-ch32x035\", \"pico\", \"pico2\", \"xiao-rp2040\", \"xiao-rp2350\", \"arduino-uno\", \"nucleo-f411re\", \"nucleo-f446re\", \"nucleo-g071rb\", \"nucleo-l476rg\", \"nucleo-h743zi2\", \"nucleo-h753zi\", \"blue-pill\""
-    )]
+    #[error("unknown board: {0:?}")]
     UnknownBoard(String),
     #[error("board construction failed: {0}")]
     Factory(#[source] Box<dyn std::error::Error>),
@@ -106,7 +104,45 @@ impl From<Failure> for RunError {
     }
 }
 
-pub use web_json::WebBoard as BuiltinBoard;
+/// Boards that can be selected by a project and checkpointed through a trait object.
+pub trait SessionBoard: Board + BoardInput + SaveState {}
+impl<B: Board + BoardInput + SaveState> SessionBoard for B {}
+
+/// Project board selectors and the constructors used on each fresh load.
+#[derive(Default, Clone)]
+pub struct BoardRegistry {
+    boards: std::collections::BTreeMap<String, Factory<dyn SessionBoard>>,
+}
+impl BoardRegistry {
+    pub fn new() -> Self {
+        Self::default()
+    }
+    pub fn register<B: SessionBoard + 'static>(
+        &mut self,
+        id: impl Into<String>,
+        make: impl Fn() -> B + 'static,
+    ) {
+        self.register_boxed(id, move || Ok(Box::new(make())));
+    }
+    pub fn register_boxed(
+        &mut self,
+        id: impl Into<String>,
+        make: impl Fn() -> Result<Box<dyn SessionBoard>, BuildError> + 'static,
+    ) {
+        self.boards.insert(id.into(), Rc::new(make));
+    }
+    pub fn ids(&self) -> impl Iterator<Item = &str> {
+        self.boards.keys().map(String::as_str)
+    }
+    pub fn create(&self, id: &str) -> Result<Emulator<dyn SessionBoard>, BuildError> {
+        Emulator::build(
+            self.boards
+                .get(id)
+                .ok_or_else(|| BuildError::UnknownBoard(id.into()))?
+                .clone(),
+        )
+    }
+}
 
 // The recording engine also serves text-only CLI diagnostics. Keep the
 // original I/O error for Rust callers, including errors during final flush.
@@ -130,36 +166,35 @@ impl<W> Output<W> {
     }
 }
 
-type Factory<B> = Box<dyn Fn(&str) -> Result<Box<B>, BuildError>>;
+type Factory<B> = Rc<dyn Fn() -> Result<Box<B>, BuildError>>;
 /// A board and its input queue, UART transcript and virtual clock.
-pub struct Emulator<B: ?Sized = dyn BuiltinBoard> {
-    name: String,
+pub struct Emulator<B: ?Sized> {
     board: Box<B>,
     make: Factory<B>,
-    fingerprint: fn(&mut B, &[u8]),
     session: Session<'static>,
     components: Vec<ComponentSpec>,
     targets: mimop_components::external::Registry,
     write_failure: WriteFailure,
 }
 
-impl Emulator {
-    #[cfg(feature = "cli")]
-    pub(crate) fn registered(
-        name: &str,
-        make: impl Fn() -> Box<dyn BuiltinBoard> + 'static,
-    ) -> Result<Self, BuildError> {
-        Self::build(
-            name.into(),
-            Box::new(move |_| Ok(make())),
-            BuiltinBoard::fingerprint,
-        )
+impl<B: Board + BoardInput + 'static> Emulator<B> {
+    /// The constructor runs on creation, firmware load and state restoration.
+    pub fn new(make: impl Fn() -> B + 'static) -> Result<Self, BuildError> {
+        Self::try_new(move || Ok(make()))
     }
+    pub fn try_new(make: impl Fn() -> Result<B, BuildError> + 'static) -> Result<Self, BuildError> {
+        Self::build(Rc::new(move || make().map(Box::new)))
+    }
+}
+impl<B: Board + BoardInput + ?Sized> Emulator<B> {
     /// Attach after loading firmware. The target's initial clone is used to restore checkpoints.
     pub fn attach_spi_target(
         &mut self,
         target: Box<dyn mimop_components::spi_target::SpiTarget>,
-    ) -> Result<usize, String> {
+    ) -> Result<usize, String>
+    where
+        B: mimop_components::spi_target::SpiHost,
+    {
         let mut registry = self.targets.clone();
         let id = target.id().to_owned();
         let prototype = target.clone();
@@ -174,7 +209,10 @@ impl Emulator {
     pub fn attach_i2c_target(
         &mut self,
         target: Box<dyn mimop_components::i2c_target::I2cTarget>,
-    ) -> Result<usize, String> {
+    ) -> Result<usize, String>
+    where
+        B: mimop_components::i2c_target::I2cHost,
+    {
         let mut registry = self.targets.clone();
         let id = target.id().to_owned();
         let prototype = target.clone();
@@ -185,43 +223,10 @@ impl Emulator {
         self.targets = registry;
         Ok(index)
     }
-    /// Select a built-in board by its command-line name.
-    pub fn new(name: &str) -> Result<Self, BuildError> {
-        Self::build(
-            name.into(),
-            Box::new(web_json::builtin),
-            BuiltinBoard::fingerprint,
-        )
-    }
-
-    /// The factory runs on creation, firmware load and state restoration.
-    pub fn with_board_factory<B, F>(
-        name: impl Into<String>,
-        make: F,
-    ) -> Result<Emulator<B>, BuildError>
-    where
-        B: BoardTrait + BoardInput + BoardSignals + 'static,
-        F: Fn() -> Result<B, BuildError> + 'static,
-    {
-        Emulator::build(
-            name.into(),
-            Box::new(move |_| make().map(Box::new)),
-            |_, _| {},
-        )
-    }
-}
-
-impl<B: BoardTrait + BoardInput + BoardSignals + ?Sized> Emulator<B> {
-    fn build(
-        name: String,
-        make: Factory<B>,
-        fingerprint: fn(&mut B, &[u8]),
-    ) -> Result<Self, BuildError> {
+    fn build(make: Factory<B>) -> Result<Self, BuildError> {
         Ok(Self {
-            board: make(&name)?,
-            name,
+            board: make()?,
             make,
-            fingerprint,
             session: Session::new(Default::default()),
             components: vec![],
             targets: Default::default(),
@@ -229,13 +234,16 @@ impl<B: BoardTrait + BoardInput + BoardSignals + ?Sized> Emulator<B> {
         })
     }
     pub fn board_name(&self) -> &str {
-        &self.name
+        self.board.board_name()
+    }
+    pub fn state_id(&self) -> &str {
+        self.board.state_id()
     }
     /// Replace the board only after the image and wiring have been accepted.
     pub fn load_firmware(&mut self, data: &[u8]) -> Result<LoadResult, LoadError> {
-        let mut target = (self.make)(&self.name)?;
+        let mut target = (self.make)()?;
         let loaded = target.load_firmware(data).map_err(LoadError::Firmware)?;
-        (self.fingerprint)(&mut target, data);
+        target.set_firmware_fingerprint(Some(state::firmware_fingerprint(data)));
         attach_components(target.as_mut(), &self.components).map_err(LoadError::Component)?;
         self.board = target;
         self.targets = Default::default();
@@ -391,13 +399,13 @@ impl<B: BoardTrait + BoardInput + BoardSignals + ?Sized> Emulator<B> {
         Ok(report)
     }
 }
-impl<B: SaveState + BoardTrait + BoardInput + BoardSignals + ?Sized> Emulator<B> {
+impl<B: SaveState + Board + BoardInput + BoardSignals + ?Sized> Emulator<B> {
     pub fn save_state(&self) -> Result<Vec<u8>, StateError> {
         crate::controls::save_controls(&self.components, self.board.save_state()?)
             .map_err(StateError::Controls)
     }
     pub fn restore_state(&mut self, data: &[u8]) -> Result<(), StateError> {
-        let mut target = (self.make)(&self.name)?;
+        let mut target = (self.make)()?;
         let (layout, bytes) =
             crate::controls::split_controls(data).map_err(StateError::Controls)?;
         self.targets.restore(target.as_mut(), bytes)?;
@@ -409,9 +417,12 @@ impl<B: SaveState + BoardTrait + BoardInput + BoardSignals + ?Sized> Emulator<B>
     }
 }
 
-impl Emulator {
+impl Emulator<dyn SessionBoard> {
     /// Load the board, wiring and firmware. Scenarios are run explicitly.
-    pub fn from_project(path: impl AsRef<std::path::Path>) -> Result<Self, crate::ProjectError> {
+    pub fn from_project(
+        path: impl AsRef<std::path::Path>,
+        registry: &BoardRegistry,
+    ) -> Result<Self, crate::ProjectError> {
         use crate::ProjectError;
         let project = crate::project::load(path)?;
         let b = project.board;
@@ -426,7 +437,7 @@ impl Emulator {
                 return Err(ProjectError::Unsupported(key));
             }
         }
-        let mut emu = Self::new(&b.kind)?;
+        let mut emu = registry.create(&b.kind)?;
         emu.components = project
             .components
             .into_iter()

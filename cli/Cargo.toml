@@ -27,15 +27,13 @@ disabled-strategies = ["quick-install"]
 pkg-fmt = "zip"
 
 [lib]
-name = "mimop"
+name = "mimop_cli"
 path = "src/lib.rs"
 
 [[bin]]
 name = "mimop"
 path = "src/main.rs"
 required-features = ["cli"]
-# The library and the binary share the name; document only the library
-# (avoids the rustdoc output collision).
 doc = false
 
 [features]
@@ -45,6 +43,8 @@ doc = false
 default = ["cli"]
 license-notice = ["cli", "dep:notalawyer", "dep:notalawyer-build", "dep:spdx"]
 cli = [
+    "dep:toml",
+    "dep:serde",
     "scenario",
     "dep:mimop-coverage",
     "dep:mimop-gdb",
@@ -68,12 +68,12 @@ profile = [
 ]
 
 [dependencies]
+mimop = { path = "../mimop", version = "0.1.0" }
 mimop-scenario-ts = { path = "../scenario-ts", version = "0.1.0", optional = true }
 notalawyer = { version = "=0.3.0", optional = true }
-thiserror = "2.0.18"
 mimop-nrf52840 = { path = "../soc/nrf52840", version = "0.1.0" }
 mimop-ch32x035 = { path = "../soc/ch32x035", version = "0.1.0" }
-toml = "1.0.6"
+toml = { workspace = true, optional = true }
 mimop-bmp = { path = "../debug/bmp", version = "0.1.0", optional = true }
 mimop-gdb = { path = "../debug/gdb", version = "0.1.0", optional = true }
 mimop-core = { path = "../core", version = "0.1.0" }
@@ -110,7 +110,7 @@ clap = { version = "4", features = ["derive"], optional = true }
 gdbstub = { version = "0.7.10", optional = true }
 getrandom = { version = "0.4.2", optional = true }
 object = { version = "0.38", default-features = false, features = ["read", "elf"] }
-serde = { version = "1.0", features = ["derive"] }
+serde = { workspace = true, optional = true }
 serde_json = "1.0"
 signal-hook = { version = "0.4.6", default-features = false, optional = true }
 axum = { version = "0.8.9", default-features = false, features = ["http1", "ws", "tokio"], optional = true }

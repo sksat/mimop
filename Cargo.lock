@@ -2210,6 +2210,22 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "d5848f5a9e8117cf94f2f90faac24a87ff81600ff8628c1e3deaab572e76bfa1"
 
 [[package]]
+name = "mimop"
+version = "0.1.0"
+dependencies = [
+ "mimop-components",
+ "mimop-core",
+ "mimop-pico",
+ "mimop-record",
+ "mimop-scenario",
+ "mimop-testkit",
+ "serde",
+ "serde_json",
+ "thiserror",
+ "toml",
+]
+
+[[package]]
 name = "mimop-arduino-uno"
 version = "0.1.0"
 dependencies = [
@@ -2273,6 +2289,7 @@ dependencies = [
  "gdbstub",
  "getrandom 0.4.2",
  "libtest-mimic",
+ "mimop",
  "mimop-arduino-uno",
  "mimop-atmega328p",
  "mimop-blue-pill",
@@ -2317,7 +2334,6 @@ dependencies = [
  "serde_json",
  "signal-hook",
  "spdx",
- "thiserror",
  "tokio",
  "toml",
  "tungstenite",
@@ -2766,6 +2782,7 @@ name = "mimop-wasm"
 version = "0.1.0"
 dependencies = [
  "console_error_panic_hook",
+ "mimop",
  "mimop-cli",
  "mimop-core",
  "mimop-nucleo-h743zi2",

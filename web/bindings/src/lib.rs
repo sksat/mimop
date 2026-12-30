@@ -1,6 +1,6 @@
 //! WebAssembly / browser bindings for the mimop microcontroller emulator.
 
-use mimop::web_json as bridge;
+use mimop_cli::web_json as bridge;
 #[cfg(test)]
 mod ethernet_tests;
 mod project;

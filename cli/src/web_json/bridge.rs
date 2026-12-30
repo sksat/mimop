@@ -4,7 +4,6 @@ use super::boot_config::{BootRomInfo, SessionConfig, WebBootRom, stepping_name};
 use mimop_arduino_uno::ArduinoUno;
 use mimop_blue_pill::BluePill;
 use mimop_core::board::{Board as BoardTrait, LedStates, MmioPolicy, UartRxAccept};
-use mimop_core::board_io::BoardInput;
 use mimop_record::input::{Action, At, InputEvent, InputScript, UsbInput};
 
 pub fn usb_state_json(host: &dyn mimop_core::usb::UsbHost) -> String {
@@ -29,7 +28,7 @@ use mimop_core::board_io::BoardSignals;
 use mimop_core::bus_component::MAX_BUS_COMPONENTS;
 use mimop_core::defmt_bridge::DefmtDecoder;
 use mimop_core::rtt_poller::{RttCapability, RttMemory, RttPoller, RttPollerConfig, RttScanRange};
-use mimop_core::state::{SaveState, StateCodec, firmware_fingerprint, peek_state_header};
+use mimop_core::state::{StateCodec, firmware_fingerprint, peek_state_header};
 use mimop_nrf52840_dk::Nrf52840Dk;
 use mimop_nucleo_f411re::NucleoF411re;
 use mimop_nucleo_f446re::NucleoF446re;
@@ -47,58 +46,17 @@ use mimop_xiao_rp2040::XiaoRp2040;
 use mimop_xiao_rp2350::XiaoRp2350;
 
 /// Operations shared by type-erased native and web sessions.
-pub trait WebBoard: BoardTrait + BoardInput + SaveState {
-    fn fingerprint(&mut self, bytes: &[u8]) {
-        self.set_firmware_fingerprint(Some(firmware_fingerprint(bytes)))
-    }
+pub trait WebBoard: mimop::SessionBoard {
     fn web_boot_rom(&self) -> Option<WebBootRom> {
         None
     }
     fn rp2350(&self) -> Option<&mimop_rp2350::system::Rp2350System> {
         None
     }
-
-    fn attach_spi(
-        &mut self,
-        _target: Box<dyn mimop_components::spi_target::SpiTarget>,
-    ) -> Result<usize, String> {
-        Err("spi targets unsupported".into())
-    }
-    fn attach_i2c(
-        &mut self,
-        _target: Box<dyn mimop_components::i2c_target::I2cTarget>,
-    ) -> Result<usize, String> {
-        Err("i2c targets unsupported".into())
-    }
 }
-macro_rules! targets {
-    ($route:ident) => {
-        fn attach_spi(
-            &mut self,
-            target: Box<dyn mimop_components::spi_target::SpiTarget>,
-        ) -> Result<usize, String> {
-            targets!(@route $route, self, attach_spi_target, target)
-        }
-        fn attach_i2c(
-            &mut self,
-            target: Box<dyn mimop_components::i2c_target::I2cTarget>,
-        ) -> Result<usize, String> {
-            targets!(@route $route, self, attach_i2c_target, target)
-        }
-    };
-    (@route rp, $board:ident, $method:ident, $target:ident) => {
-        $board.soc_mut().periph.$method($target)
-    };
-    (@route stm, $board:ident, $method:ident, $target:ident) => {
-        mimop_components::bus_wiring::PinWiring::$method($board, $target)
-    };
-}
-impl<W: mimop_stm32f4::Wiring> WebBoard for mimop_stm32f4::Board<W> {
-    targets!(stm);
-}
+impl<W: mimop_stm32f4::Wiring> WebBoard for mimop_stm32f4::Board<W> {}
 impl<W: mimop_nrf52840::Wiring> WebBoard for mimop_nrf52840::Board<W> {}
 impl<W: mimop_rp2040::Wiring> WebBoard for mimop_rp2040::Board<W> {
-    targets!(rp);
     fn web_boot_rom(&self) -> Option<WebBootRom> {
         match self.soc().boot_mode() {
             mimop_rp2040::bootrom::BootMode::RomFlash(rom) => Some(WebBootRom::Rp2040(rom.clone())),
@@ -110,7 +68,6 @@ impl<W: mimop_rp2350::Wiring> WebBoard for mimop_rp2350::Board<W> {
     fn rp2350(&self) -> Option<&mimop_rp2350::system::Rp2350System> {
         Some(self.soc())
     }
-    targets!(rp);
     fn web_boot_rom(&self) -> Option<WebBootRom> {
         match self.soc().boot_mode() {
             mimop_rp2350::bootrom::BootMode::RomFlash(rom) => Some(WebBootRom::Rp2350(rom.clone())),
@@ -119,19 +76,11 @@ impl<W: mimop_rp2350::Wiring> WebBoard for mimop_rp2350::Board<W> {
     }
 }
 
-impl<W: mimop_stm32g071::Wiring> WebBoard for mimop_stm32g071::Board<W> {
-    targets!(stm);
-}
-impl<W: mimop_stm32h743::Wiring> WebBoard for mimop_stm32h743::Board<W> {
-    targets!(stm);
-}
+impl<W: mimop_stm32g071::Wiring> WebBoard for mimop_stm32g071::Board<W> {}
+impl<W: mimop_stm32h743::Wiring> WebBoard for mimop_stm32h743::Board<W> {}
 
-impl<W: mimop_stm32l476::Wiring> WebBoard for mimop_stm32l476::Board<W> {
-    targets!(stm);
-}
-impl<W: mimop_stm32f103::Wiring> WebBoard for mimop_stm32f103::Board<W> {
-    targets!(stm);
-}
+impl<W: mimop_stm32l476::Wiring> WebBoard for mimop_stm32l476::Board<W> {}
+impl<W: mimop_stm32f103::Wiring> WebBoard for mimop_stm32f103::Board<W> {}
 impl<W: mimop_atmega328p::Wiring> WebBoard for mimop_atmega328p::Board<W> {}
 impl<W: mimop_ch32x035::Wiring> WebBoard for mimop_ch32x035::Board<W> {}
 
@@ -250,7 +199,7 @@ fn changed_frame(
 }
 
 // Versioned web envelope. Empty lines preserve native bus component positions.
-use crate::controls::{restore_controls, save_controls, split_controls};
+use mimop::controls::{restore_controls, save_controls, split_controls};
 
 /// Board-agnostic system wrapper.
 pub struct Emulator {
@@ -347,7 +296,12 @@ impl Emulator {
             "xiao-nrf52840" => Box::new(XiaoNrf52840::default()),
             "xiao-ch32x035" => Box::new(XiaoCh32x035::new()),
             "blue-pill" => Box::new(BluePill::new()),
-            _ => return Err(crate::BuildError::UnknownBoard(name.into())),
+            _ => {
+                return Err(crate::BuildError::Configuration(format!(
+                    "unknown board: \"{0}\". supported boards: \"nrf52840-dk\", \"xiao-nrf52840\", \"xiao-ch32x035\", \"pico\", \"pico2\", \"xiao-rp2040\", \"xiao-rp2350\", \"arduino-uno\", \"nucleo-f411re\", \"nucleo-f446re\", \"nucleo-g071rb\", \"nucleo-l476rg\", \"nucleo-h743zi2\", \"nucleo-h753zi\", \"blue-pill\"",
+                    name
+                )));
+            }
         };
         board
             .set_mmio_policy(config.mmio)
@@ -797,12 +751,10 @@ impl Emulator {
         Ok(())
     }
 
-    #[cfg(feature = "scenario")]
     pub fn scenario_board(&mut self) -> &mut dyn WebBoard {
         self.board.as_mut()
     }
 
-    #[cfg(feature = "scenario")]
     pub fn scenario_board_ref(&self) -> &dyn WebBoard {
         self.board.as_ref()
     }
@@ -899,7 +851,7 @@ impl Emulator {
     /// [`Self::push_uart_rx`], so a host that can send on a port can
     /// also receive from it. The port index is the same one both
     /// directions use ([`BoardSignals::drain_uart_tx`] /
-    /// [`BoardInput::push_uart_rx`]): RP2040 / RP2350 boards expose
+    /// [`mimop_core::board_io::BoardInput::push_uart_rx`]): RP2040 / RP2350 boards expose
     /// `0` (UART0) and `1` (UART1); Arduino UNO exposes only `0`
     /// (USART0). Unknown ports yield an empty buffer at the board level
     /// rather than panicking, so a host may drain blindly.
@@ -911,7 +863,7 @@ impl Emulator {
     ///
     /// Generalised over `port` so the frontend can drive UART1 (and
     /// future ports) as well as UART0. The port index matches
-    /// [`BoardInput::push_uart_rx`] and the same board's
+    /// [`mimop_core::board_io::BoardInput::push_uart_rx`] and the same board's
     /// [`BoardSignals::drain_uart_tx`]: RP2040 / RP2350 boards accept
     /// `0` (UART0) and `1` (UART1); Arduino UNO accepts only `0`
     /// (USART0). Unknown ports are silently ignored at the board level —
@@ -1084,7 +1036,7 @@ impl Emulator {
 
     /// RTT-capable memory access, if the board supports RTT polling.
     ///
-    /// Deliberately an *inherent* method: [`Board as BoardTrait`] itself exposes
+    /// Deliberately an *inherent* method: [`BoardTrait`] itself exposes
     /// only the unified capability, so no board can advertise a memory
     /// accessor without the matching scan range.
     pub fn rtt_memory(&mut self) -> Option<&mut dyn RttMemory> {
@@ -1874,19 +1826,16 @@ mod tests {
     fn gpio_drive_and_release_obey_capabilities() {
         let mut sys = Emulator::new("pico").unwrap();
         assert!(sys.drive_gpio(2, Some(true)).is_ok());
-        #[cfg(feature = "scenario")]
         assert_eq!(
             sys.scenario_board_ref().external_gpio_drive().level & (1 << 2),
             1 << 2
         );
         assert!(sys.drive_gpio(2, Some(false)).is_ok());
-        #[cfg(feature = "scenario")]
         assert_eq!(
             sys.scenario_board_ref().external_gpio_drive().level & (1 << 2),
             0
         );
         assert!(sys.drive_gpio(2, None).is_ok());
-        #[cfg(feature = "scenario")]
         assert_eq!(
             sys.scenario_board_ref().external_gpio_drive().drive & (1 << 2),
             0

@@ -1,7 +1,5 @@
-use mimop::{
-    cli::Cli,
-    stm32f4::{Board, Wiring, f411::Stm32f411},
-};
+use mimop_cli::Cli;
+use mimop_stm32f4::{Board, Wiring, f411::Stm32f411};
 
 struct Panel;
 impl Wiring for Panel {
@@ -28,7 +26,8 @@ mod tests {
 
     #[test]
     fn resume() {
-        let mut emu = cli().emulator("panel").unwrap();
+        assert_eq!(cli().emulator("panel").unwrap().board_name(), "panel");
+        let mut emu = mimop::Emulator::new(Board::<Panel>::new).unwrap();
         emu.load_firmware(&firmware()).unwrap();
         emu.attach_spi_target(Box::new(Device::Spi(42))).unwrap();
         emu.attach_i2c_target(Box::new(Device::I2c(17))).unwrap();

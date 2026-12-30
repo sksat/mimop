@@ -1,3 +1,3 @@
 fn main() {
-    mimop::cli::Cli::new().run()
+    mimop_cli::Cli::new().run()
 }

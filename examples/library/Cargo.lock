@@ -454,12 +454,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "ihex"
-version = "3.0.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "365a784774bb381e8c19edb91190a90d7f2625e057b55de2bc0f6b57bc779ff2"
-
-[[package]]
 name = "indexmap"
 version = "2.15.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -503,6 +497,7 @@ name = "library-example"
 version = "0.1.0"
 dependencies = [
  "mimop",
+ "mimop-pico",
 ]
 
 [[package]]
@@ -524,80 +519,14 @@ checksum = "4566d79b1fa17cb1520b5ec00f8d8865b2121b8e2e27a6ebbac504f45d86eb36"
 name = "mimop"
 version = "0.1.0"
 dependencies = [
- "mimop-arduino-uno",
- "mimop-atmega328p",
- "mimop-blue-pill",
- "mimop-ch32x035",
  "mimop-components",
  "mimop-core",
- "mimop-nrf52840",
- "mimop-nrf52840-dk",
- "mimop-nucleo-f411re",
- "mimop-nucleo-f446re",
- "mimop-nucleo-g071rb",
- "mimop-nucleo-h743zi2",
- "mimop-nucleo-h753zi",
- "mimop-nucleo-l476rg",
- "mimop-pico",
- "mimop-pico2",
  "mimop-record",
- "mimop-rp-common",
- "mimop-rp2040",
- "mimop-rp2350",
  "mimop-scenario",
- "mimop-stm32f103",
- "mimop-stm32f4",
- "mimop-stm32g071",
- "mimop-stm32h743",
- "mimop-stm32l476",
- "mimop-xiao-ch32x035",
- "mimop-xiao-nrf52840",
- "mimop-xiao-rp2040",
- "mimop-xiao-rp2350",
- "object 0.38.1",
- "postcard",
  "serde",
  "serde_json",
  "thiserror",
  "toml",
-]
-
-[[package]]
-name = "mimop-arduino-uno"
-version = "0.1.0"
-dependencies = [
- "mimop-atmega328p",
- "mimop-core",
- "serde",
-]
-
-[[package]]
-name = "mimop-atmega328p"
-version = "0.1.0"
-dependencies = [
- "ihex",
- "mimop-core",
- "object 0.38.1",
- "serde",
-]
-
-[[package]]
-name = "mimop-blue-pill"
-version = "0.1.0"
-dependencies = [
- "mimop-core",
- "mimop-stm32f103",
- "serde",
-]
-
-[[package]]
-name = "mimop-ch32x035"
-version = "0.1.0"
-dependencies = [
- "mimop-core",
- "mimop-riscv",
- "object 0.38.1",
- "serde",
 ]
 
 [[package]]
@@ -630,78 +559,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "mimop-nrf52840"
-version = "0.1.0"
-dependencies = [
- "mimop-core",
- "mimop-cortex-m",
- "serde",
-]
-
-[[package]]
-name = "mimop-nrf52840-dk"
-version = "0.1.0"
-dependencies = [
- "mimop-core",
- "mimop-nrf52840",
-]
-
-[[package]]
-name = "mimop-nucleo-f411re"
-version = "0.1.0"
-dependencies = [
- "mimop-components",
- "mimop-core",
- "mimop-cortex-m",
- "mimop-stm32f4",
- "serde",
-]
-
-[[package]]
-name = "mimop-nucleo-f446re"
-version = "0.1.0"
-dependencies = [
- "mimop-stm32f4",
-]
-
-[[package]]
-name = "mimop-nucleo-g071rb"
-version = "0.1.0"
-dependencies = [
- "mimop-components",
- "mimop-core",
- "mimop-cortex-m",
- "mimop-stm32g071",
- "serde",
-]
-
-[[package]]
-name = "mimop-nucleo-h743zi2"
-version = "0.1.0"
-dependencies = [
- "mimop-core",
- "mimop-stm32h743",
-]
-
-[[package]]
-name = "mimop-nucleo-h753zi"
-version = "0.1.0"
-dependencies = [
- "mimop-core",
- "mimop-stm32h743",
-]
-
-[[package]]
-name = "mimop-nucleo-l476rg"
-version = "0.1.0"
-dependencies = [
- "mimop-components",
- "mimop-core",
- "mimop-stm32l476",
- "serde",
-]
-
-[[package]]
 name = "mimop-pico"
 version = "0.1.0"
 dependencies = [
@@ -713,16 +570,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "mimop-pico2"
-version = "0.1.0"
-dependencies = [
- "mimop-core",
- "mimop-rp-common",
- "mimop-rp2350",
- "serde",
-]
-
-[[package]]
 name = "mimop-record"
 version = "0.1.0"
 dependencies = [
@@ -730,14 +577,6 @@ dependencies = [
  "serde",
  "serde_json",
  "toml",
-]
-
-[[package]]
-name = "mimop-riscv"
-version = "0.1.0"
-dependencies = [
- "mimop-core",
- "serde",
 ]
 
 [[package]]
@@ -765,22 +604,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "mimop-rp2350"
-version = "0.1.0"
-dependencies = [
- "mimop-components",
- "mimop-core",
- "mimop-cortex-m",
- "mimop-riscv",
- "mimop-rp-common",
- "object 0.38.1",
- "postcard",
- "serde",
- "serde_json",
- "sha2 0.11.3",
-]
-
-[[package]]
 name = "mimop-scenario"
 version = "0.1.0"
 dependencies = [
@@ -789,110 +612,6 @@ dependencies = [
  "regex",
  "serde",
  "serde_json",
-]
-
-[[package]]
-name = "mimop-stm32-common"
-version = "0.1.0"
-dependencies = [
- "mimop-components",
- "mimop-core",
- "mimop-cortex-m",
- "serde",
-]
-
-[[package]]
-name = "mimop-stm32f103"
-version = "0.1.0"
-dependencies = [
- "mimop-components",
- "mimop-core",
- "mimop-cortex-m",
- "mimop-stm32-common",
- "serde",
-]
-
-[[package]]
-name = "mimop-stm32f4"
-version = "0.1.0"
-dependencies = [
- "mimop-components",
- "mimop-core",
- "mimop-cortex-m",
- "mimop-stm32-common",
- "serde",
-]
-
-[[package]]
-name = "mimop-stm32g071"
-version = "0.1.0"
-dependencies = [
- "mimop-components",
- "mimop-core",
- "mimop-cortex-m",
- "mimop-stm32-common",
- "object 0.38.1",
- "serde",
-]
-
-[[package]]
-name = "mimop-stm32h743"
-version = "0.1.0"
-dependencies = [
- "mimop-components",
- "mimop-core",
- "mimop-cortex-m",
- "mimop-stm32-common",
- "serde",
-]
-
-[[package]]
-name = "mimop-stm32l476"
-version = "0.1.0"
-dependencies = [
- "mimop-components",
- "mimop-core",
- "mimop-cortex-m",
- "mimop-stm32-common",
- "serde",
-]
-
-[[package]]
-name = "mimop-xiao-ch32x035"
-version = "0.1.0"
-dependencies = [
- "mimop-ch32x035",
- "mimop-core",
- "serde",
-]
-
-[[package]]
-name = "mimop-xiao-nrf52840"
-version = "0.1.0"
-dependencies = [
- "mimop-core",
- "mimop-nrf52840",
-]
-
-[[package]]
-name = "mimop-xiao-rp2040"
-version = "0.1.0"
-dependencies = [
- "mimop-components",
- "mimop-core",
- "mimop-rp-common",
- "mimop-rp2040",
- "serde",
-]
-
-[[package]]
-name = "mimop-xiao-rp2350"
-version = "0.1.0"
-dependencies = [
- "mimop-core",
- "mimop-rp-common",
- "mimop-rp2350",
- "serde",
 ]
 
 [[package]]

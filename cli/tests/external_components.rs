@@ -1,7 +1,5 @@
 //! Host-defined models. No board internals or test-only constructors.
-use mimop::boards::pico::Pico;
 use mimop::{
-    boards::nucleo_f411re::NucleoF411re as Nucleo,
     components::{
         bus_wiring::PinWiring,
         external::{Component, MAX_COMPONENT_BYTES, Registry},
@@ -15,6 +13,8 @@ use mimop::{
         time::Tick,
     },
 };
+use mimop_nucleo_f411re::NucleoF411re as Nucleo;
+use mimop_pico::Pico;
 
 #[derive(Clone, Debug, Default)]
 struct Shift {
@@ -271,7 +271,7 @@ fn nucleo_resumes_selected_spi_and_i2c_read() {
 fn duplicate_instance_ids_are_rejected_on_save() {
     let mut b = source(Some(2), 0);
     b.attach_spi_component(
-        mimop::stm32f4::spi::SpiId::One,
+        mimop_stm32f4::spi::SpiId::One,
         mimop::components::spi_target::SpiComponent::Custom(Box::new(Shift {
             size: Some(2),
             ..Default::default()
@@ -305,7 +305,7 @@ fn pico_resumes_selected_spi_and_addressed_i2c() {
             .write(0x40014004 + 8 * n, if n < 6 { 3 } else { 1 });
     }
     p.clocks
-        .write(0x48, 2048, mimop::rp2040::bus::WriteKind::Normal);
+        .write(0x48, 2048, mimop_rp2040::bus::WriteKind::Normal);
     p.spi0.write(0, 7);
     p.spi0.write(4, 2);
     p.spi0.write(16, 2);
@@ -387,8 +387,19 @@ fn pico_checks_route_conflicts_and_factory_address() {
 
 #[test]
 fn emulator_routes_targets_by_pin_on_both_families() {
-    for (name, pico) in [("pico", true), ("nucleo-f411re", false)] {
-        let mut emu = mimop::Emulator::new(name).unwrap();
+    check(Pico::new, true);
+    check(Nucleo::new, false);
+    fn check<
+        B: mimop::Board
+            + mimop::board_io::BoardInput
+            + mimop_components::spi_target::SpiHost
+            + mimop_components::i2c_target::I2cHost
+            + 'static,
+    >(
+        make: fn() -> B,
+        pico: bool,
+    ) {
+        let mut emu = mimop::Emulator::new(make).unwrap();
         emu.attach_spi_target(Box::new(Shift {
             pico,
             ..Default::default()
@@ -407,12 +418,13 @@ fn emulator_routes_targets_by_pin_on_both_families() {
 #[test]
 fn registered_rp_board_restores_both_target_types() {
     struct Carrier;
-    impl mimop::rp2040::Wiring for Carrier {
+    impl mimop_rp2040::Wiring for Carrier {
         const ID: &'static str = "carrier";
         const LED: u8 = 22;
     }
-    let cli = mimop::cli::Cli::new().board("carrier", mimop::rp2040::Board::<Carrier>::new);
-    let mut emu = cli.emulator("carrier").unwrap();
+    let cli = mimop_cli::Cli::new().board("carrier", mimop_rp2040::Board::<Carrier>::new);
+    assert_eq!(cli.emulator("carrier").unwrap().board_name(), "carrier");
+    let mut emu = mimop::Emulator::new(mimop_rp2040::Board::<Carrier>::new).unwrap();
     assert_eq!(emu.board_name(), "carrier");
     emu.attach_spi_target(Box::new(Shift {
         save_idle: true,
@@ -429,5 +441,5 @@ fn registered_rp_board_restores_both_target_types() {
     emu.restore_state(&state).unwrap();
     assert_eq!(emu.bus_components().len(), 2);
     assert!(emu.save_state().unwrap() == state);
-    assert!(mimop::cli::Cli::new().emulator("carrier").is_err());
+    assert!(mimop_cli::Cli::new().emulator("carrier").is_err());
 }

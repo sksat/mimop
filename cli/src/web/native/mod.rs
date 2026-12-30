@@ -1,8 +1,8 @@
 //! Native workbench. Only this thread mutates the board or assigns input ticks.
 use super::*;
 use crate::pace::Pacer;
+use crate::web_json::{Emulator, RttState};
 use axum::extract::ws::Message;
-use mimop::web_json::{Emulator, RttState};
 use mimop_core::board::MmioPolicy;
 use std::path::{Path, PathBuf};
 

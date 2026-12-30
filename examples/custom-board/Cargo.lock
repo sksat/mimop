@@ -439,6 +439,8 @@ name = "custom-board"
 version = "0.1.0"
 dependencies = [
  "mimop",
+ "mimop-cli",
+ "mimop-stm32f4",
 ]
 
 [[package]]
@@ -1136,51 +1138,13 @@ checksum = "d5848f5a9e8117cf94f2f90faac24a87ff81600ff8628c1e3deaab572e76bfa1"
 name = "mimop"
 version = "0.1.0"
 dependencies = [
- "axum",
- "clap",
- "gdbstub",
- "getrandom 0.4.2",
- "mimop-arduino-uno",
- "mimop-atmega328p",
- "mimop-blue-pill",
- "mimop-bmp",
- "mimop-ch32x035",
  "mimop-components",
  "mimop-core",
- "mimop-coverage",
- "mimop-gdb",
- "mimop-nrf52840",
- "mimop-nrf52840-dk",
- "mimop-nucleo-f411re",
- "mimop-nucleo-f446re",
- "mimop-nucleo-g071rb",
- "mimop-nucleo-h743zi2",
- "mimop-nucleo-h753zi",
- "mimop-nucleo-l476rg",
- "mimop-pico",
- "mimop-pico2",
  "mimop-record",
- "mimop-rp-common",
- "mimop-rp2040",
- "mimop-rp2350",
  "mimop-scenario",
- "mimop-stm32f103",
- "mimop-stm32f4",
- "mimop-stm32g071",
- "mimop-stm32h743",
- "mimop-stm32l476",
- "mimop-xiao-ch32x035",
- "mimop-xiao-nrf52840",
- "mimop-xiao-rp2040",
- "mimop-xiao-rp2350",
- "object 0.38.1",
- "postcard",
- "rustix",
  "serde",
  "serde_json",
- "signal-hook",
  "thiserror",
- "tokio",
  "toml",
 ]
 
@@ -1227,6 +1191,59 @@ dependencies = [
  "mimop-riscv",
  "object 0.38.1",
  "serde",
+]
+
+[[package]]
+name = "mimop-cli"
+version = "0.1.0"
+dependencies = [
+ "axum",
+ "clap",
+ "gdbstub",
+ "getrandom 0.4.2",
+ "mimop",
+ "mimop-arduino-uno",
+ "mimop-atmega328p",
+ "mimop-blue-pill",
+ "mimop-bmp",
+ "mimop-ch32x035",
+ "mimop-components",
+ "mimop-core",
+ "mimop-coverage",
+ "mimop-gdb",
+ "mimop-nrf52840",
+ "mimop-nrf52840-dk",
+ "mimop-nucleo-f411re",
+ "mimop-nucleo-f446re",
+ "mimop-nucleo-g071rb",
+ "mimop-nucleo-h743zi2",
+ "mimop-nucleo-h753zi",
+ "mimop-nucleo-l476rg",
+ "mimop-pico",
+ "mimop-pico2",
+ "mimop-record",
+ "mimop-rp-common",
+ "mimop-rp2040",
+ "mimop-rp2350",
+ "mimop-scenario",
+ "mimop-scenario-ts",
+ "mimop-stm32f103",
+ "mimop-stm32f4",
+ "mimop-stm32g071",
+ "mimop-stm32h743",
+ "mimop-stm32l476",
+ "mimop-xiao-ch32x035",
+ "mimop-xiao-nrf52840",
+ "mimop-xiao-rp2040",
+ "mimop-xiao-rp2350",
+ "object 0.38.1",
+ "postcard",
+ "rustix",
+ "serde",
+ "serde_json",
+ "signal-hook",
+ "tokio",
+ "toml",
 ]
 
 [[package]]
@@ -1435,9 +1452,21 @@ dependencies = [
 name = "mimop-scenario"
 version = "0.1.0"
 dependencies = [
+ "mimop-core",
+ "mimop-record",
+ "regex",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "mimop-scenario-ts"
+version = "0.1.0"
+dependencies = [
  "libm",
  "mimop-core",
  "mimop-record",
+ "mimop-scenario",
  "oxc",
  "oxc_sourcemap",
  "regex",

@@ -39,6 +39,7 @@ members = [
     "board/blue-pill",
     "board/xiao-ch32x035",
     "cli",
+    "mimop",
     "testkit",
     "perf/icount",
     "web/bindings",

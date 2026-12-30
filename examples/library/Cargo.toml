@@ -8,3 +8,4 @@ publish = false
 
 [dependencies]
 mimop = { path = "../../mimop", default-features = false }
+mimop-pico = { path = "../../board/pico" }

@@ -1,7 +1,7 @@
 //! Preserve the existing MIMOPCT1 envelope for host controls.
 use mimop_components::component::{ComponentSpec, attach_components};
 use mimop_core::board_io::{BoardInput, BoardSignals};
-pub(crate) fn split_controls(bytes: &[u8]) -> Result<(&str, &[u8]), String> {
+pub fn split_controls(bytes: &[u8]) -> Result<(&str, &[u8]), String> {
     let Some(data) = bytes.strip_prefix(b"MIMOPCT1") else {
         return Ok(("", bytes));
     };
@@ -14,10 +14,7 @@ pub(crate) fn split_controls(bytes: &[u8]) -> Result<(&str, &[u8]), String> {
     ))
 }
 
-pub(crate) fn save_controls(
-    components: &[ComponentSpec],
-    state: Vec<u8>,
-) -> Result<Vec<u8>, String> {
+pub fn save_controls(components: &[ComponentSpec], state: Vec<u8>) -> Result<Vec<u8>, String> {
     if components
         .iter()
         .all(|d| matches!(d, ComponentSpec::Bus(_)))
@@ -43,7 +40,7 @@ pub(crate) fn save_controls(
     Ok(bytes)
 }
 
-pub(crate) fn restore_controls<B: BoardInput + BoardSignals + mimop_core::board::Board + ?Sized>(
+pub fn restore_controls<B: BoardInput + BoardSignals + mimop_core::board::Board + ?Sized>(
     target: &mut B,
     layout: &str,
 ) -> Result<Vec<ComponentSpec>, String> {

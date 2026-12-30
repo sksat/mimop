@@ -5,12 +5,18 @@ use std::{cell::Cell, rc::Rc, time::Duration};
 fn factory_load_restore_and_shared_clock() -> Result<(), Box<dyn std::error::Error>> {
     let calls = Rc::new(Cell::new(0));
     let count = calls.clone();
-    let mut emu = Emulator::with_board_factory("outside", move || {
+    let mut emu = Emulator::try_new(move || {
         count.set(count.get() + 1);
-        Ok(mimop::boards::pico::Pico::new())
+        Ok(mimop_pico::Pico::new())
     })?;
     assert!(emu.load_firmware(b"bad").is_err());
     let saved = emu.save_state()?;
+    assert_eq!(emu.board_name(), "pico");
+    assert_eq!(emu.state_id(), "rp-pico");
+    assert_eq!(
+        mimop_core::state::peek_state_header(&saved)?.id,
+        emu.state_id()
+    );
     emu.restore_state(&saved)?;
     assert_eq!(calls.get(), 3);
     assert!(emu.drive_gpio(90, Some(true)).is_err());
@@ -23,7 +29,7 @@ fn batch_and_scenario_resume() -> Result<(), Box<dyn std::error::Error>> {
     else {
         return Ok(());
     };
-    let mut emu = Emulator::new("pico")?;
+    let mut emu = Emulator::new(mimop_pico::Pico::new)?;
     emu.load_firmware(&elf)?;
     emu.run_for(Duration::from_nanos(1))?;
     assert!(emu.current_tick() > Tick(0));
@@ -73,7 +79,7 @@ fn sources_survive_host_boundaries() {
             Ok(())
         }
     }
-    let mut emu = Emulator::new("pico").unwrap();
+    let mut emu = Emulator::new(mimop_pico::Pico::new).unwrap();
     let e = emu.record_vcd(Broken, &[Signal::Pad(25)]).unwrap_err();
     assert!(e.source().unwrap().is::<io::Error>());
 }
@@ -89,12 +95,17 @@ fn load_project_and_press_control() -> Result<(), Box<dyn std::error::Error>> {
     std::fs::write(dir.join("press.ts"), "")?;
     let path = dir.join("mimop.toml");
     std::fs::write(&path, include_str!("../../examples/press/mimop.toml"))?;
-    let mut emu = Emulator::from_project(path)?;
+    let mut registry = mimop::BoardRegistry::new();
+    assert!(
+        matches!(Emulator::from_project(&path,&registry),Err(mimop::ProjectError::Build(mimop::BuildError::UnknownBoard(id))) if id=="pico")
+    );
+    registry.register("pico", mimop_pico::Pico::new);
+    let mut emu = Emulator::from_project(path, &registry)?;
     assert_eq!(emu.components().len(), 1);
     emu.set_button("Press", true)?;
     assert_ne!(emu.gpio_drive().level & 4, 0);
     let snapshot = emu.save_state()?;
-    let mut other = Emulator::new("pico")?;
+    let mut other = Emulator::new(mimop_pico::Pico::new)?;
     other.restore_state(&snapshot)?;
     assert_eq!(other.components(), emu.components());
     assert_eq!(other.save_state()?, snapshot);
