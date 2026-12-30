@@ -368,6 +368,8 @@ explains how to write them, and
 [examples/scenarios](https://github.com/sksat/mimop/blob/main/examples/scenarios)
 has more. The [browser client](#browser-client) edits and runs the same files.
 
+In a [Rust test](https://github.com/sksat/mimop/blob/main/docs/testing.md#test-from-rust), you can load firmware, drive a pin and check the UART response.
+
 ## Recording and viewing waveforms
 
 `--vcd` records pins, UART lines and other signals for GTKWave or PulseView. This is the

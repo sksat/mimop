@@ -4,7 +4,7 @@ Deterministic scenario execution for mimop boards. This workspace crate is
 not published to crates.io.
 
 `engine` holds waits, events, counters, monitors, named RNG streams, input
-requests, and reports without board IO. `runner` drives an `mimop-record`
+requests, and reports without board IO. `runner` drives a `mimop-record`
 `Session` one board step at a time; `rust_api` provides async waits and spawned
 tasks. The optional `ts` feature strips TypeScript types with oxc and runs the
 result in QuickJS. `dts` generates board-specific editor declarations; the CLI

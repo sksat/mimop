@@ -1,4 +1,5 @@
 /target
+/examples/library/target/
 soc/rp2040/tests/firmware-rs/target
 soc/rp2040/tests/firmware-rtt/target/
 soc/rp2040/tests/firmware-defmt/target/

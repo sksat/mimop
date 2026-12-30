@@ -332,6 +332,8 @@ s.fault.watchdogReset();                 // watchdog によるリセット
 書き方は [Test firmware](docs/testing.md#scenarios)、例は [examples/scenarios](examples/scenarios) を参照してください。
 [ブラウザクライアント](#ブラウザクライアント) でも同じファイルを編集、実行できます。
 
+[Rust のテスト](docs/testing.md#test-from-rust)からファームウェアを読み込み、ピンの入力レベルを変えて UART の応答を確認できます。
+
 ## 波形の記録と表示
 
 `--vcd` を指定すると、ピンや UART の信号を GTKWave や PulseView で開ける形式で記録します。

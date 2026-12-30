@@ -12,6 +12,28 @@ Pick the method by what the test has to do:
 
 All of them give the same result on every run.
 
+## Test from Rust
+
+Add `mimop = { version = "0.1", default-features = false }` to
+`[dev-dependencies]`. In a test returning `Result<(), Box<dyn std::error::Error>>`,
+create an `Emulator` by board name and pass firmware bytes to `load_firmware`.
+Use `run_for(Duration)` to advance virtual time or `run_until(Tick)` for an
+absolute tick. Use `run` to wait for UART output or a pin edge before driving
+an input. The Rust scenario API needs no async runtime. Use `Emulator::from_project`
+to load a local `mimop.toml`, its firmware and wiring. This helper supports
+direct boot with strict MMIO. It rejects explicit load addresses, silicon
+revisions and errata overrides. Use `mimop::project::load` to inspect all
+options and resolved asset paths.
+
+The [library example](../examples/library/src/main.rs) checks a Pico LED
+after pressing a switch on GP2. Run it from the repository with Arm GCC installed.
+
+```sh
+cd examples/library
+./build.sh
+cargo run --locked
+```
+
 ## Check a run
 
 ```sh

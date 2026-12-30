@@ -16,7 +16,7 @@ mimop の公開とリリースの手順をまとめる。前半は公開前に 1
 
 ## publish する crate と順序
 
-workspace の全 crate は同じ version を持ち、同時にリリースする。`publish = false` の `mimop-testkit` (テスト専用) と `mimop-wasm` (Web 版専用) は crates.io に出さない。
+workspace の全 crate は同じ version を持ち、同時にリリースする。`publish = false` の `mimop-testkit` (テスト専用)、`mimop-icount` (性能測定用) と `mimop-wasm` (Web 版専用) は crates.io に出さない。
 
 publish 順は `python3 scripts/release.py order` が `cargo metadata` の依存関係から計算する (依存の深さ順、同じ深さの中では名前順)。0.1.0 時点の順序は次の通り。
 
