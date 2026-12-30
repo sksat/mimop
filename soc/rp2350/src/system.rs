@@ -3789,6 +3789,7 @@ impl Rp2350System {
                 .as_ref()
                 .or(self.periph.spi0.unsupported.as_ref())
                 .or(self.periph.spi1.unsupported.as_ref())
+                .or_else(|| self.periph.spi_bus.unsupported())
             {
                 self.halted = true;
                 self.halt_reason = Some(reason.clone());

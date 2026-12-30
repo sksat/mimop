@@ -879,6 +879,9 @@ mod board_io_contract_tests {
 }
 
 impl mimop_core::board_io::BoardInput for XiaoRp2350System {
+    fn framebuffer(&self) -> Option<mimop_core::board_io::Framebuffer<'_>> {
+        self.system.periph.spi_bus.framebuffer()
+    }
     fn bus_device_support(&self) -> bool {
         true
     }

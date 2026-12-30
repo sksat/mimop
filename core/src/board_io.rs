@@ -78,8 +78,21 @@ pub struct I2cResult {
     pub bytes: Vec<u8>,
 }
 
+/// Logical RGB888 pixels in row order. A dark panel retains its GRAM.
+pub struct Framebuffer<'a> {
+    pub width: u16,
+    pub height: u16,
+    pub rgb888: &'a [u8],
+    pub display_on: bool,
+    pub backlight: bool,
+    pub frame_counter: u64,
+}
+
 /// Host stimuli applied at the current virtual tick and visible to the next instruction.
 pub trait BoardInput {
+    fn framebuffer(&self) -> Option<Framebuffer<'_>> {
+        None
+    }
     fn i2c_transfer(&mut self, _transfer: I2cTransfer) -> Result<(), InputError> {
         Err(InputError::Unsupported("I2C master input".into()))
     }

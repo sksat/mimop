@@ -572,6 +572,9 @@ mod board_io_contract_tests {
 /// override another high layer, and release samples low without a pull model.
 /// Duplicate circuit button labels resolve to the first device in graph order.
 impl mimop_core::board_io::BoardInput for XiaoRp2040System {
+    fn framebuffer(&self) -> Option<mimop_core::board_io::Framebuffer<'_>> {
+        self.system.periph.spi_bus.framebuffer()
+    }
     fn bus_device_support(&self) -> bool {
         true
     }

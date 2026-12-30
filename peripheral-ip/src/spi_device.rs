@@ -32,6 +32,7 @@ pub enum SpiDeviceModel {
         flash: Box<SpiNor>,
         storage: Vec<u8>,
     },
+    St7789(Box<crate::st7789::Display>),
 }
 
 impl SpiDeviceModel {
@@ -62,6 +63,7 @@ fn mask(bits: u8) -> u16 {
 impl SpiDevice for SpiDeviceModel {
     fn select(&mut self, selected: bool) {
         match self {
+            Self::St7789(d) if !selected => d.deselect(),
             Self::Echo { previous } if !selected => *previous = 0,
             Self::RegisterFile { command, .. } => *command = None,
             Self::Nor { flash, storage } => flash.set_selected(selected, storage),
@@ -72,6 +74,10 @@ impl SpiDevice for SpiDeviceModel {
     fn exchange(&mut self, mosi: u16, bits: u8) -> u16 {
         let mosi = mosi & mask(bits);
         let result = match self {
+            Self::St7789(d) => {
+                d.write(mosi, bits);
+                0
+            }
             Self::Loopback => mosi,
             Self::Echo { previous } => std::mem::replace(previous, mosi),
             Self::RegisterFile { command, regs } => {
@@ -276,6 +282,7 @@ impl SpiPort {
 impl RestoreState for SpiDeviceModel {
     fn validate_restored(&self) -> Result<(), StateError> {
         match self {
+            Self::St7789(d) => d.validate_restored()?,
             Self::Nor { flash, storage } => {
                 flash.validate_restored()?;
                 if storage.len() != flash.capacity {
@@ -319,7 +326,7 @@ impl RestoreState for SpiPort {
                         !d.selected && command.is_some()
                     }
                     SpiDeviceModel::Echo { previous } => !d.selected && *previous != 0,
-                    SpiDeviceModel::Loopback => false,
+                    SpiDeviceModel::St7789(_) | SpiDeviceModel::Loopback => false,
                 }
             {
                 return Err(StateError::InvalidState("SPI selection".into()));

@@ -84,6 +84,13 @@ pub trait PinWiring {
         let pin = |s| resolved.pad(s);
         if spec.is_spi() {
             let model = match spec.model {
+                St7789 { width, height } => {
+                    SpiDeviceModel::St7789(Box::new(crate::st7789::Display::new(
+                        [Dc, Rst, Bl].map(|s| Self::pad_key(pin(s).unwrap())),
+                        width,
+                        height,
+                    )))
+                }
                 SpiLoopback => SpiDeviceModel::Loopback,
                 SpiEcho => SpiDeviceModel::echo(),
                 SpiRegisterFile => SpiDeviceModel::register_file(),
@@ -186,6 +193,11 @@ pub trait PinWiring {
                     miso: pin(Miso),
                 };
                 let model = match (&d.model, spec.model) {
+                    (SpiDeviceModel::St7789(d), St7789 { width, height }) => {
+                        d.width == width
+                            && d.height == height
+                            && d.pins == [Dc, Rst, Bl].map(|s| pin(s).unwrap())
+                    }
                     (SpiDeviceModel::Loopback, SpiLoopback)
                     | (SpiDeviceModel::Echo { .. }, SpiEcho)
                     | (SpiDeviceModel::RegisterFile { .. }, SpiRegisterFile) => true,

@@ -42,3 +42,5 @@ pub trait DreqSource {
     /// RX FIFO has data — DMA can read.
     fn rx_dreq(&self) -> bool;
 }
+
+pub mod st7789;

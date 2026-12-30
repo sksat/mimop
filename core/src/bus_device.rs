@@ -49,9 +49,17 @@ pub enum BusDeviceModel {
     SpiNorW25q16,
     I2cEeprom(EepromPart),
     I2cRegisterFile,
+    St7789 { width: u16, height: u16 },
 }
 impl BusDeviceModel {
     const NAMES: &'static [(&'static str, Self)] = &[
+        (
+            "st7789",
+            Self::St7789 {
+                width: 240,
+                height: 240,
+            },
+        ),
         ("spi-loopback", Self::SpiLoopback),
         ("spi-echo", Self::SpiEcho),
         ("spi-regs", Self::SpiRegisterFile),
@@ -75,6 +83,9 @@ pub enum BusSignal {
     Cs,
     Scl,
     Sda,
+    Dc,
+    Rst,
+    Bl,
 }
 
 impl BusSignal {
@@ -86,6 +97,9 @@ impl BusSignal {
             Self::Cs => "cs",
             Self::Scl => "scl",
             Self::Sda => "sda",
+            Self::Dc => "dc",
+            Self::Rst => "rst",
+            Self::Bl => "bl",
         }
     }
 }
@@ -117,7 +131,9 @@ impl BusDeviceSpec {
     }
     fn signals(&self) -> &'static [BusSignal] {
         use BusSignal::*;
-        if self.is_spi() {
+        if matches!(self.model, BusDeviceModel::St7789 { .. }) {
+            &[Sck, Mosi, Dc, Cs, Rst, Bl]
+        } else if self.is_spi() {
             &[Sck, Mosi, Miso, Cs]
         } else {
             &[Scl, Sda]
@@ -169,11 +185,30 @@ impl FromStr for BusDeviceSpec {
             pins: Vec::new(),
             instance: None,
         };
+        let mut dimensions = [false; 2];
         for field in fields {
             let (key, value) = field
                 .split_once('=')
                 .filter(|(_, v)| !v.is_empty() && !v.contains('='))
                 .ok_or_else(|| format!("expected key=value, got '{field}'"))?;
+            if let BusDeviceModel::St7789 { width, height } = &mut spec.model
+                && matches!(key, "width" | "height")
+            {
+                let (index, slot, max) = if key == "width" {
+                    (0, width, 240)
+                } else {
+                    (1, height, 320)
+                };
+                if std::mem::replace(&mut dimensions[index], true) {
+                    return Err(format!("duplicate {key}"));
+                }
+                *slot = value
+                    .parse()
+                    .ok()
+                    .filter(|v| (1..=max).contains(v))
+                    .ok_or_else(|| format!("invalid ST7789 {key}"))?;
+                continue;
+            }
             if key == spec.bus() {
                 if spec.instance.is_some() {
                     return Err(format!("duplicate key '{key}'"));
@@ -201,6 +236,11 @@ impl FromStr for BusDeviceSpec {
             spec.pins.push((signal, pin));
         }
         let has = |s| spec.pin(s).is_some();
+        if matches!(spec.model, BusDeviceModel::St7789 { .. })
+            && !spec.signals().iter().all(|&s| has(s))
+        {
+            return Err("ST7789 requires sck, mosi, dc, cs, rst and bl".into());
+        }
         if spec.is_spi() {
             if !has(Sck) || !(has(Mosi) || has(Miso)) {
                 return Err("SPI requires sck and at least one of mosi or miso".into());
@@ -215,11 +255,15 @@ impl FromStr for BusDeviceSpec {
 
 impl fmt::Display for BusDeviceSpec {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let (name, _) = BusDeviceModel::NAMES
-            .iter()
-            .find(|(_, m)| *m == self.model)
-            .unwrap();
-        f.write_str(name)?;
+        if matches!(self.model, BusDeviceModel::St7789 { .. }) {
+            f.write_str("st7789")?;
+        } else {
+            let (name, _) = BusDeviceModel::NAMES
+                .iter()
+                .find(|(_, m)| *m == self.model)
+                .unwrap();
+            f.write_str(name)?;
+        }
         if let Some(addr) = self.address {
             write!(f, "@0x{addr:02x}")?;
         }
@@ -227,6 +271,11 @@ impl fmt::Display for BusDeviceSpec {
             if let Some(pin) = self.pin(s) {
                 write!(f, ",{}={pin}", s.key())?;
             }
+        }
+        if let BusDeviceModel::St7789 { width, height } = self.model
+            && (width, height) != (240, 240)
+        {
+            write!(f, ",width={width},height={height}")?;
         }
         if let Some(id) = self.instance {
             write!(f, ",{}={id}", self.bus())?;
@@ -406,7 +455,13 @@ pub fn check_conflicts(
         }
         for (signal, pin) in &new.pins {
             if let Some((other, _)) = old.pins.iter().find(|(_, p)| p == pin) {
-                if !same_bus || signal != other || *signal == BusSignal::Cs {
+                if !same_bus
+                    || signal != other
+                    || matches!(
+                        signal,
+                        BusSignal::Cs | BusSignal::Dc | BusSignal::Rst | BusSignal::Bl
+                    )
+                {
                     return Err(format!("pin {pin} already used by {}", other.key()));
                 }
                 if !new.is_spi() && new.signals().iter().any(|&s| new.pin(s) != old.pin(s)) {
@@ -665,5 +720,17 @@ mod tests {
             info.to_json(),
             r#"{"index":0,"spec":"24c02@0x50,scl=A,sda=B","instance":"I2C\"1","routed":false,"everRouted":true,"selected":null,"signals":[]}"#
         );
+    }
+}
+
+#[test]
+fn display_spec_roundtrip() {
+    let s = "st7789,sck=GP18,mosi=GP19,dc=GP16,cs=GP17,rst=GP20,bl=GP21";
+    for suffix in ["", ",width=240,height=240", ",height=320,width=200"] {
+        let spec: BusDeviceSpec = format!("{s}{suffix}").parse().unwrap();
+        assert_eq!(spec.to_string().parse::<BusDeviceSpec>().unwrap(), spec);
+    }
+    for suffix in [",width=241", ",height=0", ",width=1,width=2", ",miso=GP3"] {
+        assert!(format!("{s}{suffix}").parse::<BusDeviceSpec>().is_err());
     }
 }

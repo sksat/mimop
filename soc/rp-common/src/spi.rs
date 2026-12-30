@@ -52,6 +52,7 @@ impl PinWiring for Wiring {
     }
     fn route_label(&self, p: u16, s: BusSignal, id: u8) -> Option<String> {
         let offset = match s {
+            Dc | Rst | Bl => return Some("GPIO".into()),
             Sck => 2,
             Mosi => 3,
             Miso => 0,
@@ -134,6 +135,21 @@ impl Wiring {
         }
         info
     }
+    fn displays(&self) -> impl Iterator<Item = &mimop_peripheral_ip::st7789::Display> {
+        self.ports
+            .iter()
+            .flat_map(|p| p.devices())
+            .filter_map(|d| match &d.model {
+                SpiDeviceModel::St7789(lcd) => Some(lcd.as_ref()),
+                _ => None,
+            })
+    }
+    pub fn framebuffer(&self) -> Option<mimop_core::board_io::Framebuffer<'_>> {
+        self.displays().next().map(|d| d.frame())
+    }
+    pub fn unsupported(&self) -> Option<&String> {
+        self.displays().find_map(|d| d.unsupported.as_ref())
+    }
     pub fn levels(&self) -> u64 {
         self.levels
     }
@@ -153,6 +169,9 @@ impl Wiring {
                 miso: r.miso.is_some_and(|p| pins & (1 << p) != 0),
             });
             for i in 0..port.devices().len() {
+                if let Some(SpiDeviceModel::St7789(d)) = port.device_mut(i) {
+                    d.pads(levels);
+                }
                 if let Some(p) = port.devices()[i].cs {
                     port.set_cs_level(p, levels & (1 << p) != 0);
                 }
