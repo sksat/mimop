@@ -1,4 +1,5 @@
 export type RecordedAction =
+  | { kind: "i2c"; transfer: { bus: number; address: number; write?: number[]; read?: number; restart?: boolean; hz: number } }
   | { kind: "gpio"; pin: number; level: "high" | "low" | "release" }
   | { kind: "usb_cable"; plugged: boolean }
   | { kind: "usb_serial"; bytes: number[] }

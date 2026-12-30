@@ -43,6 +43,8 @@ export interface EmulatorBridgeLike {
   drain_usb_recording(): string;
   drive_gpio(pin: number, level: number): void;
   set_button(name: string, pressed: boolean): void;
+  i2c_transfer?(transfer: string): void;
+  take_i2c_result?(): string;
   set_adc_millivolts(channel: number, mv: number): void;
   board_reset(): void;
   step_one(): boolean;
@@ -753,6 +755,10 @@ export function createHandler(
     const appliedTick = emu!.current_tick();
     if (action.kind === "gpio") emu!.drive_gpio(action.pin, action.level === "high" ? 1 : action.level === "low" ? 0 : -1);
     else if (action.kind === "ethernet") emu!.set_ethernet_cable!(action.plugged);
+    else if (action.kind === "i2c") {
+      if (!firmwareLoaded || !emu?.i2c_transfer) throw new Error("I2C input unavailable");
+      emu.i2c_transfer(JSON.stringify(action.transfer));
+    }
     else if (action.kind === "adc") emu!.set_adc_millivolts(action.channel, action.millivolts);
     else if (action.kind === "button") emu!.set_button(action.name, action.pressed);
     else emu!.board_reset();
@@ -998,6 +1004,9 @@ export function createHandler(
         }
         break;
       }
+      case "take_i2c_result":
+        post({ type: "i2c_result", epoch: generation, result: JSON.parse(emu?.take_i2c_result?.() ?? "null") });
+        break;
       case "board_input": {
         if (!emu) {
           post({ type: "warning", epoch: generation, message: "board_input: the emulator is not ready" });
@@ -1009,7 +1018,7 @@ export function createHandler(
           (action.kind === "adc" && (!Number.isInteger(action.channel) || action.channel < 0 || action.channel > 31 || !Number.isInteger(action.millivolts) || action.millivolts < 0 || action.millivolts > 4294967 || (inputCapabilities !== null && ((inputCapabilities.adcChannels >>> action.channel) & 1) === 0))) ||
           (action.kind === "button" && (typeof action.name !== "string" || typeof action.pressed !== "boolean")) ||
           (action.kind === "ethernet" && (!inputCapabilities?.ethernet || !emu.set_ethernet_cable || typeof action.plugged !== "boolean")) ||
-          !["gpio", "button", "reset", "adc", "ethernet"].includes(action.kind)) {
+          !["gpio", "button", "reset", "adc", "ethernet", "i2c"].includes(action.kind)) {
           post({ type: "warning", epoch: generation, message: "board_input: invalid action" });
           break;
         }

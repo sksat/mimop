@@ -422,6 +422,21 @@ describe("recorded board inputs", () => {
     }
   });
 
+  it("records an I2C transfer and collects the result", () => {
+    const events: WorkerEvent[] = [];
+    const result = { bus: 0, acks: [true], bytes: [42] };
+    const bridge = { ...createMockBridge(), i2c_transfer: vi.fn(), take_i2c_result: () => JSON.stringify(result) };
+    const handle = createHandler((event) => events.push(event), () => bridge as unknown as ScenarioBridgeLike);
+    handle({ type: "init", board: "arduino-uno" });
+    handle({ type: "load_elf", data: new Uint8Array([1]) });
+    const action = { kind: "i2c", transfer: { bus: 0, address: 8, read: 1, hz: 100000 } } as const;
+    handle({ type: "board_input", action });
+    expect(bridge.i2c_transfer).toHaveBeenCalledWith(JSON.stringify(action.transfer));
+    expect(events).toContainEqual({ type: "input_applied", epoch: 1, entry: { tick: 0, action } });
+    handle({ type: "take_i2c_result" });
+    expect(events).toContainEqual({ type: "i2c_result", epoch: 1, result });
+  });
+
   it("applies valid ADC input and rejects invalid and unavailable input", () => {
     const events: WorkerEvent[] = [];
     const bridge = createMockBridge({ input_capabilities_json: vi.fn(() => '{"gpioDriveLo":7,"gpioDriveHi":0,"buttons":[],"adcChannels":5,"uartPorts":0,"reset":true}') });

@@ -19,6 +19,9 @@ export function toInputScriptToml(entries: RecordedInput[], opts: { board: strin
     lines.push("[[event]]", `tick = ${tick}`);
     switch (action.kind) {
       case "gpio": lines.push(`gpio = ${action.pin}`, `level = ${quoted(action.level)}`); break;
+      case "i2c":
+        lines.push(`i2c = { ${Object.entries(action.transfer).filter(([, v]) => v !== undefined).map(([k, v]) => `${k} = ${JSON.stringify(v)}`).join(", ")} }`);
+        break;
       case "adc": lines.push(`adc = ${action.channel}`, `volts = ${action.millivolts % 1000 === 0 ? `${action.millivolts / 1000}.0` : action.millivolts / 1000}`); break;
       case "button": lines.push(`button = ${quoted(action.name)}`, `pressed = ${action.pressed}`); break;
       case "uart": lines.push(`uart = ${action.port}`, `bytes = [${action.bytes.join(", ")}]`); break;
@@ -71,6 +74,7 @@ export function toScenarioTs(entries: RecordedInput[], opts: { board: string; sy
     if (tick !== lastTick && tick > 0) lines.push(`  await at(${tick}n); // ${formatTick(tick, opts.sysClkHz)}`);
     lastTick = tick;
     switch (action.kind) {
+      case "i2c": lines.push(`  s.i2c(${JSON.stringify(action.transfer)});`); break;
       case "gpio": {
         const call = action.level === "release" ? "release()" : `set(${action.level === "high"})`;
         const label = opts.pinLabel?.(action.pin);
