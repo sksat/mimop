@@ -217,6 +217,9 @@ impl<W: Wiring> BoardInput for Board<W> {
         self.apply();
         Ok(())
     }
+    fn button_gpio_mask(&self) -> u64 {
+        W::BUTTONS.iter().fold(0, |mask, p| mask | (1 << p))
+    }
     fn set_button(&mut self, name: &str, pressed: bool) -> Result<(), InputError> {
         let pin = Self::button(&name.to_ascii_uppercase())
             .ok_or_else(|| InputError::InvalidArgument(format!("button {name}")))?;

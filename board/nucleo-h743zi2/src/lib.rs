@@ -605,6 +605,9 @@ impl<M: Model> BoardInput for Mb1364<M> {
         self.apply_inputs();
         Ok(())
     }
+    fn button_gpio_mask(&self) -> u64 {
+        1 << BUTTON_PIN
+    }
     fn set_button(&mut self, name: &str, pressed: bool) -> Result<(), InputError> {
         if !name.eq_ignore_ascii_case("B1") && !name.eq_ignore_ascii_case("user") {
             return Err(InputError::InvalidArgument(format!("button {name}")));

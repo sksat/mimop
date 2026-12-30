@@ -90,6 +90,9 @@ pub struct Framebuffer<'a> {
 
 /// Host stimuli applied at the current virtual tick and visible to the next instruction.
 pub trait BoardInput {
+    fn button_gpio_mask(&self) -> u64 {
+        0
+    }
     fn framebuffer(&self) -> Option<Framebuffer<'_>> {
         None
     }

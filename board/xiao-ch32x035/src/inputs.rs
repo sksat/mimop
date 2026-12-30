@@ -75,6 +75,9 @@ impl BoardInput for XiaoCh32x035System {
         }
     }
 
+    fn button_gpio_mask(&self) -> u64 {
+        (1 << USER) | (1 << BOOT)
+    }
     fn set_button(&mut self, name: &str, pressed: bool) -> Result<(), InputError> {
         let n = match name {
             "R" | "reset" => {
