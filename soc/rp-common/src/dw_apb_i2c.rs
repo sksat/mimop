@@ -376,13 +376,17 @@ impl I2c {
     /// Whether an interrupt source can drive the I2C line. Enabled FIFO
     /// sources are dynamic; latched sources survive IC_ENABLE being cleared.
     /// This hint must include every state where `intr_stat()` can be nonzero.
+    #[inline]
     pub fn has_irq_enabled(&self) -> bool {
         self.intr_mask != 0 && (self.is_enabled() || self.raw_latched != 0)
     }
 
     /// Whether any masked interrupt is pending.
+    #[inline]
     pub fn has_pending_interrupt(&self) -> bool {
-        self.intr_mask != 0 && self.intr_stat() != 0
+        // The mask resets to nonzero, so an unused controller is told apart
+        // by its enable bit.
+        self.has_irq_enabled() && self.intr_stat() != 0
     }
 
     /// Compute IC_STATUS.
