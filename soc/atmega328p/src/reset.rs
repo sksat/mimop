@@ -344,6 +344,7 @@ mod tests {
     #[test]
     fn external_reset_recovers_halted_model() {
         let mut sys = Atmega328pSystem::new();
+        sys.load_flash(0, &[0, 0]);
         sys.halted = true;
         sys.halt_reason = Some("test halt".into());
         sys.external_reset();

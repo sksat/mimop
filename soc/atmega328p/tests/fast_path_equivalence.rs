@@ -766,6 +766,7 @@ fn run_until_timer_event_on_either_side_of_slice_boundary() {
         let mut a = Atmega328pSystem::new();
         let mut b = Atmega328pSystem::new();
         for sys in [&mut a, &mut b] {
+            sys.load_flash(0, &[0; 16]);
             word(sys, 2, 0xb100); // IN r16,TCNT0: slow instruction near overflow
             sys.timer0.tccrb = 1;
             sys.timer0.tcnt = 0xfc;

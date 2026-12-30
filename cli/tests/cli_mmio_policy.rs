@@ -411,8 +411,8 @@ fn scenario_report_error_after_execution_still_prints_warning_once() {
 #[test]
 fn arduino_uno_accepts_lenient_mmio_as_a_no_op() {
     let dir = mimop_testkit::scratch::ScratchDir::new("cli-mmio-avr");
-    let firmware = dir.join("empty.hex");
-    std::fs::write(&firmware, ":00000001FF\n").unwrap();
+    let firmware = dir.join("loop.hex");
+    std::fs::write(&firmware, ":02000000FFCF30\n:00000001FF\n").unwrap();
     let output = run(&[
         "run",
         firmware.to_str().unwrap(),
@@ -434,8 +434,8 @@ fn arduino_uno_accepts_lenient_mmio_as_a_no_op() {
 #[test]
 fn arduino_uno_strict_state_accepts_lenient_host_policy() {
     let dir = mimop_testkit::scratch::ScratchDir::new("cli-mmio-avr-state");
-    let firmware = dir.join("empty.hex");
-    std::fs::write(&firmware, ":00000001FF\n").unwrap();
+    let firmware = dir.join("loop.hex");
+    std::fs::write(&firmware, ":02000000FFCF30\n:00000001FF\n").unwrap();
     let state = dir.join("uno.state");
     let saved = run(&[
         "run",

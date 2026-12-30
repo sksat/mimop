@@ -253,7 +253,7 @@ impl Atmega328pSystem {
     pub fn new() -> Self {
         Self {
             cpu: AvrCpuState::new(),
-            flash: vec![0; FLASH_SIZE],
+            flash: vec![0xff; FLASH_SIZE],
             flash_controller: Default::default(),
             bus: Atmega328pBus::new(),
             decode_cache: DecodeCache::new(),
@@ -2202,6 +2202,7 @@ mod tests {
         #[test]
         fn window_budget_precedes_reference_irq(seed in proptest::prelude::any::<u64>()) {
             let mut sys = Atmega328pSystem::new();
+            sys.flash.fill(0);
             sys.cpu.sreg = 0x80;
             sys.gpio.portd.set_pin_input(0xff);
             sys.extint.prime_pins(sys.gpio.portb.read_pin(), sys.gpio.portc.read_pin(), sys.gpio.portd.read_pin());
@@ -2318,6 +2319,7 @@ mod tests {
         for counter in [0u8, 1, 127, 250, 254, 255] {
             for prescale in [1u8, 2, 3] {
                 let mut sys = Atmega328pSystem::new();
+                sys.flash.fill(0);
                 sys.timer0.tccrb = prescale;
                 sys.timer0.tcnt = counter;
                 sys.timer0.timsk = 1;
@@ -2329,7 +2331,7 @@ mod tests {
                 let budget = sys.window_budget();
                 assert!(budget > 0);
                 while sys.current_tick.0.saturating_add(MAX_INSN_CYCLES) < budget {
-                    sys.step_one_reference(); // NOP flash
+                    sys.step_one_reference().unwrap();
                     assert!(sys.timer0.pending_irq().is_none());
                     assert!(!sys.wdt.reset_pending());
                     assert!(!sys.any_pending_irq());
@@ -2342,8 +2344,8 @@ mod tests {
     fn empty_flash_halts() {
         let mut sys = Atmega328pSystem::new();
         sys.step_one();
-        assert!(!sys.is_halted());
-        assert!(sys.current_tick.0 > 0);
+        assert!(sys.is_halted());
+        assert_eq!(sys.current_tick.0, 0);
     }
 
     #[test]
@@ -2361,6 +2363,7 @@ mod tests {
         ] {
             for run in runs {
                 let mut sys = Atmega328pSystem::new();
+                sys.load_flash(0, &[0, 0]);
                 sys.load_flash(2, &opcode.to_le_bytes());
                 run(&mut sys);
                 assert_eq!(

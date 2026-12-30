@@ -252,3 +252,11 @@ fn resume_page_write() {
         }
     }
 }
+
+#[test]
+fn partial_image_leaves_erased_flash() {
+    let mut s = System::new();
+    s.load_flash(1, &[0]);
+    assert_eq!(&s.flash[..3], &[255, 0, 255]);
+    assert_eq!(s.flash[32767], 255);
+}
