@@ -121,8 +121,10 @@ export function ConnectedComponents({ gpio, board, devices, config, canvas, inpu
         const pin = config.controlPins?.[values.pin];
         const { out, oe } = readPinState(gpio, pin);
         const pads = pin !== undefined && pin >= 32 ? gpio?.padHi : gpio?.padLo;
-        const high = pads === undefined || pin === undefined ? out && oe : !!(pads & (1 << (pin % 32)));
-        const on = high !== (values.active === "low");
+        // Without a pad level, only an output has a known level.
+        const known = gpio !== undefined && pin !== undefined && pin < gpio.pinCount && (pads !== undefined || oe);
+        const high = pads === undefined || pin === undefined ? out : !!(pads & (1 << (pin % 32)));
+        const on = known && high !== (values.active === "low");
         body = <output aria-label={name + " LED"} data-on={on}>{on ? "on" : "off"}</output>;
       } else {
         body = control(kind, values);

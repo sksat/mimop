@@ -62,3 +62,23 @@ it("shows LED levels without driving the pad", () => {
   expect(v.getByLabelText("D LED").textContent).toBe("off");
   expect(props.input.onDrive).not.toHaveBeenCalled();
 });
+
+it("keeps an active-low LED off until its pin level is known", () => {
+  const props = {
+    board: "pico" as const, devices: [], running: true,
+    input: { onDrive: vi.fn(), driven: new Map(), enabled: true },
+    canvas: { current: null },
+    config: { components: ["led,pin=GP2,name=D,active=low"], controlPins: { GP2: 2 } },
+  };
+  const v = render(<ConnectedComponents {...props} gpio={undefined} />);
+  const text = () => v.getByLabelText("D LED").textContent;
+  expect(text()).toBe("off");
+  v.rerender(<ConnectedComponents {...props} gpio={{ pinCount: 30, outputLo: 0, outputEnableLo: 0 }} />);
+  expect(text()).toBe("off");
+  v.rerender(<ConnectedComponents {...props} gpio={{ pinCount: 30, outputLo: 0, outputEnableLo: 4 }} />);
+  expect(text()).toBe("on");
+  v.rerender(<ConnectedComponents {...props} gpio={{ pinCount: 30, outputLo: 0, outputEnableLo: 0, padLo: 4 }} />);
+  expect(text()).toBe("off");
+  v.rerender(<ConnectedComponents {...props} config={{ ...props.config, controlPins: {} }} gpio={{ pinCount: 30, outputLo: 0, outputEnableLo: 4 }} />);
+  expect(text()).toBe("off");
+});
