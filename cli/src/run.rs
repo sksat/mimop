@@ -212,6 +212,7 @@ pub struct RunArgs {
     #[arg(long, value_name = "FILE.png")]
     pub screenshot: Option<PathBuf>,
 
+    /// Connect a GPIO control (button,pin=GP6,name=A or joystick,up=GP3,down=GP4,left=GP2,right=GP5,press=GP6,name=A). Use board.drive in scenarios.
     /// Attach a pin-routed SPI or I2C device (repeatable, RP boards SPI only, Blue Pill and Nucleo-F411RE/F446RE/G071RB/L476RG/H743ZI2/H753ZI).
     /// Use w25q16,sck=PA5,miso=PA6,mosi=PA7,cs=PB6 or 24c02@0x50,scl=PB8,sda=PB9.
     /// Add spi=N or i2c=N for ambiguous pins. Saved states include their devices.
@@ -219,9 +220,9 @@ pub struct RunArgs {
         long,
         value_name = "SPEC",
         conflicts_with = "load_state",
-        value_parser = clap::value_parser!(mimop_core::bus_device::BusDeviceSpec)
+        value_parser = clap::value_parser!(mimop_core::part::PartSpec)
     )]
-    pub device: Vec<mimop_core::bus_device::BusDeviceSpec>,
+    pub device: Vec<mimop_core::part::PartSpec>,
 
     /// Board to emulate
     #[arg(long, value_enum)]
@@ -1817,14 +1818,20 @@ fn execute_inner(args: &RunArgs, failure: &mut RunFailure) -> Result<Execution, 
         std::fs::read(path).map_err(|e| format!("failed to read {}: {e}", path.display()))?
     };
     if (sys.as_rp2040().is_some() || sys.as_rp2350().is_some())
-        && devices.iter().any(|d| !d.is_spi())
+        && devices
+            .iter()
+            .any(|d| matches!(d,mimop_core::part::PartSpec::Bus(bus) if !bus.is_spi()))
     {
         return Err(format!(
             "{} does not support --device for I2C",
             board_id(board)
         ));
     }
-    if !devices.is_empty() && !sys.bus_device_support() {
+    if devices
+        .iter()
+        .any(|d| matches!(d, mimop_core::part::PartSpec::Bus(_)))
+        && !sys.bus_device_support()
+    {
         return Err(format!("{} does not support --device", board_id(board)));
     }
     let mut collector = if observed_requested(args) {
@@ -1919,10 +1926,7 @@ fn execute_inner(args: &RunArgs, failure: &mut RunFailure) -> Result<Execution, 
         sys.set_firmware_fingerprint(Some(mimop_core::state::firmware_fingerprint(&data)));
     }
 
-    for spec in devices {
-        sys.attach_bus_device(spec)
-            .map_err(|e| format!("--device {spec}: {e}"))?;
-    }
+    mimop_core::part::attach_parts(sys.as_mut(), devices).map_err(|e| format!("--device {e}"))?;
     // Fault policy after loading (a reload must not reset it; RP2350
     // boards keep it across `load_elf` anyway). Boards without fault
     // delivery reject an explicit choice rather than silently ignoring it.

@@ -212,6 +212,28 @@ fn bus_device_options() {
     let path = scratch.join("hello.elf");
     std::fs::write(&path, elf).unwrap();
     let path = path.to_str().unwrap();
+    for (control, ok, reason) in [
+        ("button,pin=PA0,name=A", true, ""),
+        ("button,pin=PC13,name=A", false, "board button"),
+        ("button,pin=PB8,name=A", false, "already used"),
+    ] {
+        run(
+            &[
+                "run",
+                path,
+                "--board",
+                "nucleo-f411re",
+                "--steps",
+                "2",
+                "--device",
+                spec,
+                "--device",
+                control,
+            ],
+            ok,
+            reason,
+        );
+    }
     run(
         &["run", path, "--board", "pico", "--device", spec],
         false,

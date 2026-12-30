@@ -238,7 +238,12 @@ fn load_fixture_assertions(
             .map_err(|e| format!("failed to read fixture {}: {}", path.display(), e))?;
         let fixture: FixtureFile =
             parse_fixture(&src).map_err(|e| format!("in {}: {}", path.display(), e))?;
-        run.device.extend(fixture.device);
+        run.device.extend(
+            fixture
+                .device
+                .into_iter()
+                .map(mimop_core::part::PartSpec::Bus),
+        );
         for a in fixture.assertions {
             let parsed = parse_assertion(&a.expr, a.name)
                 .map_err(|e| format!("in {}: {}", path.display(), e))?;
