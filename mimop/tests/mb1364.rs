@@ -6,8 +6,8 @@ use mimop_core::{
     time::Tick,
     usb::Status,
 };
-use mimop_nucleo_h743zi2::NucleoH743zi2System;
-use mimop_nucleo_h753zi::NucleoH753ziSystem;
+use mimop_nucleo_h743zi2::NucleoH743zi2;
+use mimop_nucleo_h753zi::NucleoH753zi;
 use mimop_testkit::ethernet::*;
 #[test]
 fn mb1364_hello_is_identical() {
@@ -15,8 +15,8 @@ fn mb1364_hello_is_identical() {
     else {
         return;
     };
-    let mut a = NucleoH743zi2System::new();
-    let mut b = mimop_nucleo_h753zi::NucleoH753ziSystem::new();
+    let mut a = NucleoH743zi2::new();
+    let mut b = mimop_nucleo_h753zi::NucleoH753zi::new();
     a.load_elf(&elf).unwrap();
     b.load_elf(&elf).unwrap();
     assert_eq!(b.board_name(), "nucleo-h753zi");
@@ -32,8 +32,8 @@ fn mb1364_hello_is_identical() {
 }
 #[test]
 fn rejects_other_part_atomically() {
-    let mut a = NucleoH743zi2System::new();
-    let mut b = mimop_nucleo_h753zi::NucleoH753ziSystem::new();
+    let mut a = NucleoH743zi2::new();
+    let mut b = mimop_nucleo_h753zi::NucleoH753zi::new();
     let first = a.save_state().unwrap();
     let second = b.save_state().unwrap();
     let header = peek_state_header(&second).unwrap();
@@ -55,8 +55,8 @@ fn user_connector() {
     const PWR: u32 = 0x5802_4800;
     const FS: u32 = 0x4008_0000;
     for s in [
-        NucleoH743zi2System::new().soc_mut().bus_mut().clone(),
-        NucleoH753ziSystem::new().soc_mut().bus_mut().clone(),
+        NucleoH743zi2::new().soc_mut().bus_mut().clone(),
+        NucleoH753zi::new().soc_mut().bus_mut().clone(),
     ] {
         use mimop_core::{bus::BusAccessor, usb::UsbHost};
         let mut bus = s;
@@ -88,13 +88,13 @@ fn user_connector() {
         bus.write32(&(), RCC + 0x80, 1 << 27).unwrap();
         assert_eq!(bus.status(), Status::Detached);
     }
-    assert!(NucleoH743zi2System::new().usb().is_some());
-    assert!(NucleoH753ziSystem::new().usb().is_some());
+    assert!(NucleoH743zi2::new().usb().is_some());
+    assert!(NucleoH753zi::new().usb().is_some());
 }
 #[test]
 fn eth_ping() {
-    use mimop_nucleo_h743zi2::H743zi2;
-    use mimop_nucleo_h753zi::H753zi;
+    use mimop_nucleo_h743zi2::NucleoH743zi2Wiring;
+    use mimop_nucleo_h753zi::NucleoH753ziWiring;
     use mimop_stm32h743::mb1364::{Mb1364, Model};
     fn exercise<M: Model>(elf: &[u8]) {
         let mut b = Mb1364::<M>::new();
@@ -147,8 +147,8 @@ fn eth_ping() {
     let Some(elf) = mimop_testkit::firmware::build_h743_eth_ping() else {
         return;
     };
-    exercise::<H743zi2>(&elf);
-    exercise::<H753zi>(&elf);
+    exercise::<NucleoH743zi2Wiring>(&elf);
+    exercise::<NucleoH753ziWiring>(&elf);
 }
 
 use mimop_core::board::BoardSignals as _;

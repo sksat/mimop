@@ -1,5 +1,5 @@
 use mimop_core::{board::BoardSystem, state::SaveState, time::Tick};
-use mimop_nucleo_h743zi2::NucleoH743zi2System as Board;
+use mimop_nucleo_h743zi2::NucleoH743zi2 as Board;
 use mimop_stm32h743::{
     gpio::{PortId, reg},
     i2c::{I2cComponent, I2cId::*},

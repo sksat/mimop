@@ -1,5 +1,5 @@
 use mimop_core::{board::*, state::SaveState, time::Tick};
-use mimop_xiao_ch32x035::XiaoCh32x035System as Board;
+use mimop_xiao_ch32x035::XiaoCh32x035 as Board;
 
 fn boot() -> Option<Board> {
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");

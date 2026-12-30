@@ -1,7 +1,7 @@
 //! Host-defined models. No board internals or test-only constructors.
-use mimop::boards::pico::PicoSystem as Pico;
+use mimop::boards::pico::Pico;
 use mimop::{
-    boards::nucleo_f411re::NucleoF411reSystem as Nucleo,
+    boards::nucleo_f411re::NucleoF411re as Nucleo,
     components::{
         bus_wiring::PinWiring,
         external::{Component, MAX_COMPONENT_BYTES, Registry},

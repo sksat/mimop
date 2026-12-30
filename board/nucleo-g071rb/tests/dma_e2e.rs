@@ -1,7 +1,7 @@
 use mimop_core::assert_dsl::MemWidth;
 use mimop_core::board::{BoardInput, BoardSystem, UartRxAccept};
 use mimop_core::time::Tick;
-use mimop_nucleo_g071rb::NucleoG071rbSystem;
+use mimop_nucleo_g071rb::NucleoG071rb;
 use mimop_testkit::firmware::build_m0plus_asm;
 
 #[test]
@@ -9,7 +9,7 @@ fn firmware_dma_tx_irq_and_rx_echo() {
     let Some(elf) = build_m0plus_asm(env!("CARGO_MANIFEST_DIR"), "dma") else {
         return;
     };
-    let mut board = NucleoG071rbSystem::new();
+    let mut board = NucleoG071rb::new();
     board.load_elf(&elf).unwrap();
     board.run_until(Tick(1000));
     assert!(!board.is_halted(), "{:?}", board.halt_reason());

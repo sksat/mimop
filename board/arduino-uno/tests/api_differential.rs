@@ -1,4 +1,4 @@
-use mimop_arduino_uno::ArduinoUnoSystem;
+use mimop_arduino_uno::ArduinoUno;
 use mimop_core::board::BoardSystem;
 use mimop_core::board_io::{BoardInput, BoardSignals};
 use mimop_core::state::SaveState;
@@ -15,12 +15,7 @@ enum Ext {
     ArmWatchdog { wdp_cycles: u32, interrupt: bool },
 }
 
-fn ext(
-    b: &mut ArduinoUnoSystem,
-    op: &Ext,
-    _: &mut Vec<mimop_core::debug::BreakpointId>,
-    fast: bool,
-) {
+fn ext(b: &mut ArduinoUno, op: &Ext, _: &mut Vec<mimop_core::debug::BreakpointId>, fast: bool) {
     match *op {
         Ext::Int0(high) => {
             b.drive_gpio(17, Some(high)).unwrap();
@@ -30,7 +25,7 @@ fn ext(
         Ext::SaveRestore => {
             if fast {
                 let bytes = b.save_state().unwrap();
-                let mut fresh = ArduinoUnoSystem::new();
+                let mut fresh = ArduinoUno::new();
                 fresh.restore_state(&bytes).unwrap();
                 *b = fresh;
             }
@@ -51,7 +46,7 @@ fn ext(
 }
 #[test]
 fn int0_extension_drives_pd2_high_and_low() {
-    let mut board = ArduinoUnoSystem::new();
+    let mut board = ArduinoUno::new();
     board.soc_mut().load_flash(0, &0xCFFFu16.to_le_bytes());
     board.soc_mut().extint.prime_pins(0, 0, 0);
     board.soc_mut().extint.io_write(0x69, 0b11);
@@ -80,7 +75,7 @@ fn ext_strategy() -> impl Strategy<Value = Ext> {
     ]
 }
 
-fn config() -> Option<Config<ArduinoUnoSystem, Ext>> {
+fn config() -> Option<Config<ArduinoUno, Ext>> {
     let dir = env!("CARGO_MANIFEST_DIR");
     let files = [
         mimop_testkit::firmware::build_avr_asm(dir, "uart_echo")?,
@@ -90,7 +85,7 @@ fn config() -> Option<Config<ArduinoUnoSystem, Ext>> {
         mimop_testkit::firmware::build_avr_asm(dir, "adc_uart")?,
     ];
     Some(Config {
-        make: ArduinoUnoSystem::new,
+        make: ArduinoUno::new,
         firmware: files.to_vec(),
         ports: 1,
         probes: (0..0x100).chain(0x800..0x900).collect(),

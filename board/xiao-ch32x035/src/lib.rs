@@ -5,7 +5,7 @@ impl Wiring for XiaoCh32x035Wiring {
     const ID: &'static str = "xiao-ch32x035";
     const LED_PIN: u8 = 4;
 }
-pub type XiaoCh32x035System = Board<XiaoCh32x035Wiring>;
+pub type XiaoCh32x035 = Board<XiaoCh32x035Wiring>;
 #[cfg(test)]
 mod tests {
     use super::*;

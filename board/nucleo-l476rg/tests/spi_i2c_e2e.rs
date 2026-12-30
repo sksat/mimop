@@ -1,6 +1,6 @@
 use mimop_core::board_io::BoardInput;
 use mimop_core::{board::BoardSystem, state::SaveState, time::Tick};
-use mimop_nucleo_l476rg::NucleoL476rgSystem as Board;
+use mimop_nucleo_l476rg::NucleoL476rg as Board;
 use mimop_stm32l476::{
     gpio::PortId,
     i2c::{I2cComponent, I2cId::I2c1},

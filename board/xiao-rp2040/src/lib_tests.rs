@@ -5,7 +5,7 @@ mod board_io_contract_tests {
 
     #[test]
     fn host_drive_and_release_are_sampled_and_reported() {
-        let mut board = XiaoRp2040System::new();
+        let mut board = XiaoRp2040::new();
         assert_eq!(board.input_capabilities().gpio_drive_mask, (1u64 << 30) - 1);
         board.drive_gpio(2, Some(true)).unwrap();
         assert_eq!(
@@ -27,7 +27,7 @@ mod board_io_contract_tests {
 
     #[test]
     fn aliases_and_uart_capabilities_match_board() {
-        let board = XiaoRp2040System::new();
+        let board = XiaoRp2040::new();
         assert_eq!(board.pin_by_name("GP2"), Some(2));
         assert_eq!(board.pin_label(2), "gpio2");
         assert_eq!(board.input_capabilities().paced_uart_ports, 3);
@@ -43,7 +43,7 @@ mod board_io_detail_tests {
 
     #[test]
     fn drive_survives_firmware_reload() {
-        let mut board = XiaoRp2040System::new();
+        let mut board = XiaoRp2040::new();
         board.drive_gpio(2, Some(true)).unwrap();
         let _ = BoardSystem::load_elf(&mut board, &[]);
         assert_eq!(board.external_gpio_drive().level & 4, 4);
@@ -52,7 +52,7 @@ mod board_io_detail_tests {
 
     #[test]
     fn uart_line_config_uses_programmed_registers_and_rx_override() {
-        let mut board = XiaoRp2040System::new();
+        let mut board = XiaoRp2040::new();
         assert_eq!(board.uart_tx_line_config(0), None);
         board.soc_mut().periph.uart0.write(0x024, 26);
         board.soc_mut().periph.uart0.write(0x028, 3);
@@ -69,7 +69,7 @@ mod board_io_detail_tests {
     }
     #[test]
     fn header_aliases_follow_pin_map() {
-        let board = XiaoRp2040System::new();
+        let board = XiaoRp2040::new();
         assert_eq!(board.pin_by_name("D3"), Some(29));
         assert_eq!(board.pin_by_name("A0"), Some(26));
         assert_eq!(board.pin_by_name("D10"), Some(3));
@@ -78,7 +78,7 @@ mod board_io_detail_tests {
 
     #[test]
     fn bootsel_is_advertised_and_settable() {
-        let mut board = XiaoRp2040System::new();
+        let mut board = XiaoRp2040::new();
         assert_eq!(board.input_capabilities().buttons, vec!["bootsel"]);
         board.set_button("bootsel", true).unwrap();
         assert!(board.bootsel_pressed());
@@ -86,7 +86,7 @@ mod board_io_detail_tests {
 
     #[test]
     fn raw_gpio_word_replaces_host_drive() {
-        let mut board = XiaoRp2040System::new();
+        let mut board = XiaoRp2040::new();
         board.drive_gpio(2, Some(false)).unwrap();
         board.set_gpio_input(4);
         assert_eq!(board.external_gpio_drive().drive, (1u64 << 30) - 1);
@@ -97,7 +97,7 @@ mod board_io_detail_tests {
     fn run_pin_reset_restarts_execution_and_preserves_host_drive() {
         use mimop_components::gpio::component::ComponentType;
         use mimop_components::gpio::graph::{ComponentInstance, Connection, GpioWiring};
-        let mut board = XiaoRp2040System::new();
+        let mut board = XiaoRp2040::new();
         board
             .soc_mut()
             .set_boot_params(0x2000_0000, 0x2000_4000, 0x2000_0000);
@@ -138,7 +138,7 @@ mod board_io_detail_tests {
     }
     #[test]
     fn host_adc_shadow_survives_warm_reset_and_rejects_invalid_input() {
-        let mut board = XiaoRp2040System::new();
+        let mut board = XiaoRp2040::new();
         assert_eq!(board.host_adc_millivolts(0), None);
         board.set_adc_voltage(0, 1.650).unwrap();
         assert_eq!(board.host_adc_millivolts(0), Some(1650));
@@ -152,7 +152,7 @@ mod board_io_detail_tests {
 
     #[test]
     fn adc_voltage_validation_and_half_up_conversion() {
-        let mut board = super::XiaoRp2040System::new();
+        let mut board = super::XiaoRp2040::new();
         board.set_adc_voltage(0, 1.2345).unwrap();
         board.soc_mut().periph.adc.write(Tick(0), 0, 1 | 4);
         board.soc_mut().periph.adc.step(Tick(250));
@@ -177,7 +177,7 @@ mod semihosting_tests {
     };
     #[test]
     fn board_driver_steps_then_intercepts() {
-        let mut board = XiaoRp2040System::new();
+        let mut board = XiaoRp2040::new();
         let pc = 0x2000_0100;
         board
             .soc_mut()

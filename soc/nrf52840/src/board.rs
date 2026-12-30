@@ -113,6 +113,12 @@ impl<W: Wiring> BoardSystem for Board<W> {
     fn current_tick(&self) -> Tick {
         self.system.tick
     }
+    fn set_firmware_fingerprint(&mut self, value: Option<[u8; 32]>) {
+        Self::set_firmware_fingerprint(self, value)
+    }
+    fn firmware_fingerprint(&self) -> Option<[u8; 32]> {
+        Self::firmware_fingerprint(self)
+    }
     fn board_name(&self) -> &'static str {
         W::ID
     }

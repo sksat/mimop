@@ -1,4 +1,4 @@
-use mimop_blue_pill::BluePillSystem;
+use mimop_blue_pill::BluePill;
 use mimop_core::board_io::BoardInput;
 use mimop_core::{board::BoardSystem, state::SaveState, time::Tick};
 use mimop_stm32f103::{
@@ -8,8 +8,8 @@ use mimop_stm32f103::{
     spi::{SpiComponent, SpiId},
 };
 
-fn board(elf: &[u8]) -> BluePillSystem {
-    let mut b = BluePillSystem::new();
+fn board(elf: &[u8]) -> BluePill {
+    let mut b = BluePill::new();
     b.load_elf(elf).unwrap();
     b.attach_spi_component(
         SpiId::One,
@@ -40,7 +40,7 @@ fn polling_interrupt_and_dma_replay() {
             }
             if restore && end < 40000 {
                 let bytes = b.save_state().unwrap();
-                b = BluePillSystem::new();
+                b = BluePill::new();
                 b.restore_state(&bytes).unwrap();
             }
         }
@@ -106,7 +106,7 @@ fn frame_and_eeprom_stop_ticks() {
 
 #[test]
 fn device_resolution() {
-    let mut b = BluePillSystem::new();
+    let mut b = BluePill::new();
     assert!(b.bus_component_support());
     for spec in [
         "spi-regs,sck=PA5,mosi=PB15",
@@ -170,7 +170,7 @@ fn pin_routed_firmware() {
         return;
     };
     let run = |wrong: u32, restore: bool| {
-        let mut b = BluePillSystem::new();
+        let mut b = BluePill::new();
         b.load_elf(&elf).unwrap();
         for spec in [
             "spi-regs,sck=PA5,miso=PA6,mosi=PA7,cs=PA4,spi=1",
@@ -215,7 +215,7 @@ fn pin_routed_firmware() {
 
 #[test]
 fn remap_requires_swj_release_and_matching_pad_modes() {
-    let mut b = BluePillSystem::new();
+    let mut b = BluePill::new();
     for spec in [
         "spi-echo,sck=PB3,miso=PB4,mosi=PB5",
         "24c02,scl=PB6,sda=PB7",
@@ -295,7 +295,7 @@ fn losing_sda_before_stop_discards_the_page() {
         return;
     };
 
-    let mut b = BluePillSystem::new();
+    let mut b = BluePill::new();
     b.load_elf(&elf).unwrap();
     b.attach_bus_component(&"24c02,scl=PB8,sda=PB9,i2c=1".parse().unwrap())
         .unwrap();

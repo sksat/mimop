@@ -1,6 +1,6 @@
 use libtest_mimic::{Arguments, Failed, Trial};
-use mimop_nucleo_h743zi2::H743zi2;
-use mimop_nucleo_h753zi::H753zi;
+use mimop_nucleo_h743zi2::NucleoH743zi2Wiring;
+use mimop_nucleo_h753zi::NucleoH753ziWiring;
 use mimop_stm32h743::mb1364::{Mb1364, Model};
 use mimop_testkit::{hubris::*, os_layer::*};
 use serde::Deserialize;
@@ -84,8 +84,8 @@ fn run(env: &HubrisEnv, c: &Case) -> Result<(), String> {
     humility_tasks(&dist, &zip, &c.board, &tasks);
     let elf = std::fs::read(dist.join("final.elf")).unwrap();
     match c.board.as_str() {
-        "nucleo-h743zi2" => ethernet::<H743zi2>(&elf),
-        "nucleo-h753zi" => ethernet::<H753zi>(&elf),
+        "nucleo-h743zi2" => ethernet::<NucleoH743zi2Wiring>(&elf),
+        "nucleo-h753zi" => ethernet::<NucleoH753ziWiring>(&elf),
         board => panic!("unknown MB1364 {board}"),
     }
     let scratch = mimop_testkit::scratch::ScratchDir::new("hubris-case");
@@ -212,8 +212,8 @@ fn main() {
                 let zip = dist.join(format!("build-{}-image-default.zip", suite.output));
                 let elf = std::fs::read(dist.join("final.elf"))?;
                 match suite.board.as_str() {
-                    "nucleo-h743zi2" => kernel_tests::<H743zi2>(&elf, &zip),
-                    "nucleo-h753zi" => kernel_tests::<H753zi>(&elf, &zip),
+                    "nucleo-h743zi2" => kernel_tests::<NucleoH743zi2Wiring>(&elf, &zip),
+                    "nucleo-h753zi" => kernel_tests::<NucleoH753ziWiring>(&elf, &zip),
                     board => panic!("unknown MB1364 {board}"),
                 }
             })
@@ -379,7 +379,7 @@ fn hash_test(elf: &[u8], zip: &std::path::Path) -> Result<(), Failed> {
         time::Tick,
     };
     let base = symbol(&task_elf(zip, "hash"), "HASH_RESULTS");
-    let mut b = Mb1364::<H753zi>::new();
+    let mut b = Mb1364::<NucleoH753ziWiring>::new();
     b.set_mmio_policy(MmioPolicy::Strict)?;
     b.load_elf(elf)?;
     let mut entries = 0;

@@ -1,7 +1,7 @@
 use mimop_core::{
     board::BoardSystem, board_io::BoardInput, state::SaveState, time::Tick, usb::Status,
 };
-use mimop_nucleo_f446re::NucleoF446reSystem as Board;
+use mimop_nucleo_f446re::NucleoF446re as Board;
 #[test]
 fn hal_cdc() {
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");

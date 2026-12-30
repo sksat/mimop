@@ -5,7 +5,7 @@ use mimop_core::{
     state::SaveState,
     time::Tick,
 };
-use mimop_nucleo_h743zi2::NucleoH743zi2System as Board;
+use mimop_nucleo_h743zi2::NucleoH743zi2 as Board;
 use mimop_testkit::{
     ethernet::*,
     firmware::{build_h743_embassy_eth, build_h743_hal_eth},

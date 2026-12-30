@@ -1,11 +1,11 @@
 use mimop_core::board_io::BoardInput;
 use mimop_core::fault::Fault;
 use mimop_core::time::Tick;
-use mimop_pico2::Pico2System;
+use mimop_pico2::Pico2;
 use mimop_rp_common::write_kind::WriteKind;
 use mimop_rp2350::system::CpuCore;
 
-fn arm_pc(board: &Pico2System, core: usize) -> (u32, u32) {
+fn arm_pc(board: &Pico2, core: usize) -> (u32, u32) {
     let state = if core == 0 {
         &board.soc().core0
     } else {
@@ -23,7 +23,7 @@ fn selected_watchdog_domains_restart_cores_and_retain_sram() {
     else {
         return;
     };
-    let mut board = Pico2System::new();
+    let mut board = Pico2::new();
     let entry = board.soc_mut().load_elf(&elf).unwrap().entry_point;
     board.soc_mut().current_tick = Tick(123);
     board.soc_mut().bus.sram_mut().write8(0x2000_0200, 0x5a);
@@ -60,7 +60,7 @@ fn selected_watchdog_domains_restart_cores_and_retain_sram() {
 
 #[test]
 fn unselected_watchdog_domains_leave_cores_running() {
-    let mut board = Pico2System::new();
+    let mut board = Pico2::new();
     if let CpuCore::Arm(cpu) = &mut board.soc_mut().core0 {
         cpu.reg.set_pc(0x2000_0300);
         cpu.reg.r[0] = 0xdead_beef;

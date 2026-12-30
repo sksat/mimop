@@ -3,7 +3,7 @@ use std::time::Instant;
 
 use mimop_core::board::BoardSystem;
 use mimop_core::time::Tick;
-use mimop_nucleo_f446re::NucleoF446reSystem as Board;
+use mimop_nucleo_f446re::NucleoF446re as Board;
 use mimop_stm32f4 as soc;
 use mimop_stm32f4::gpio::PortId;
 use mimop_testkit::firmware::{F446Elfs, build_f446_hal};

@@ -3,7 +3,7 @@ use mimop_core::{
     board_io::BoardInput,
     time::Tick,
 };
-use mimop_nucleo_f411re::NucleoF411reSystem;
+use mimop_nucleo_f411re::NucleoF411re;
 use mimop_stm32f4::{bus::PadEdge, gpio::PortId, snapshot::Stm32f411Snapshot, usart::TxFrame};
 
 const RVR_PLUS_ONE: u64 = 4096;
@@ -37,7 +37,7 @@ struct Trace {
 }
 
 fn run(elf: &[u8], chunk: Option<u64>) -> Trace {
-    let mut board = NucleoF411reSystem::new();
+    let mut board = NucleoF411re::new();
     board.load_elf(elf).unwrap();
     board.soc_mut().bus_mut().set_pad_edge_recording(true);
     for (at, action) in ACTIONS.into_iter().chain([(END, Action::Button(false))]) {

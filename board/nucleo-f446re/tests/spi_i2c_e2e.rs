@@ -1,4 +1,4 @@
-use mimop_nucleo_f446re::NucleoF446reSystem as Board;
+use mimop_nucleo_f446re::NucleoF446re as Board;
 use mimop_stm32f4::{
     gpio::PortId,
     i2c::{I2cComponent, I2cId},

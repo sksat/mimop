@@ -4,7 +4,7 @@ pub use mimop_rp2350 as rp2350;
 pub use rp2350::board::DEFAULT_VARIANT;
 use rp2350::{Board, Wiring};
 pub struct Pico2Wiring;
-pub type Pico2System = Board<Pico2Wiring>;
+pub type Pico2 = Board<Pico2Wiring>;
 impl Wiring for Pico2Wiring {
     const ID: &'static str = "pico2";
     const STATE_ID: &'static str = "rp-pico2";

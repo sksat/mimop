@@ -1,6 +1,6 @@
 use mimop_core::board::BoardSystem;
 use mimop_core::time::Tick;
-use mimop_nucleo_g071rb::NucleoG071rbSystem;
+use mimop_nucleo_g071rb::NucleoG071rb;
 use mimop_testkit::firmware::build_m0plus_asm;
 use proptest::prelude::*;
 
@@ -13,7 +13,7 @@ fn hello_uart_and_systick_led() {
     let Some(elf) = hello() else {
         return;
     };
-    let mut board = NucleoG071rbSystem::new();
+    let mut board = NucleoG071rb::new();
     board.load_elf(&elf).unwrap();
     board.run_until(Tick(100_000));
     assert!(!board.is_halted(), "{:?}", board.halt_reason());
@@ -48,8 +48,8 @@ proptest! {
     #[test]
     fn chunking_matches_step_one(chunk in 1u64..20_000) {
         let Some(elf) = hello() else { return Ok(()); };
-        let mut batched = NucleoG071rbSystem::new();
-        let mut stepped = NucleoG071rbSystem::new();
+        let mut batched = NucleoG071rb::new();
+        let mut stepped = NucleoG071rb::new();
         batched.load_elf(&elf).unwrap();
         stepped.load_elf(&elf).unwrap();
         let end = 50_000;
@@ -70,7 +70,7 @@ fn mpu_loop_stays_unprivileged_in_batches() {
     let Some(elf) = build_m0plus_asm(env!("CARGO_MANIFEST_DIR"), "mpu_loop") else {
         return;
     };
-    let mut board = NucleoG071rbSystem::new();
+    let mut board = NucleoG071rb::new();
     board.load_elf(&elf).unwrap();
     let mut steps = board.fork().unwrap();
     board.run_until(Tick(2_000));

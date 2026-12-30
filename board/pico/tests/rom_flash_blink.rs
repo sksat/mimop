@@ -1,9 +1,9 @@
 use mimop_core::time::Tick;
-use mimop_pico::PicoSystem;
+use mimop_pico::Pico;
 use mimop_rp2040::bootrom::{BootMode, BootRom};
 use mimop_testkit::firmware::{build_pico_sdk_rp2040, elf_to_uf2};
 
-fn transitions(mut board: PicoSystem) -> Vec<(u64, bool)> {
+fn transitions(mut board: Pico) -> Vec<(u64, bool)> {
     let mut result = Vec::new();
     let mut level = board.led_on();
     while board.soc().current_tick.0 < 5_000_000 && result.is_empty() {
@@ -48,7 +48,7 @@ fn stock_sdk_blink_uf2_matches_direct_elf_with_real_rom() {
     };
     let uf2 = elf_to_uf2(&fw.blink).unwrap();
     let rom = BootRom::new(std::fs::read(path).unwrap()).unwrap();
-    let mut flash = PicoSystem::with_boot_mode(BootMode::RomFlash(rom.clone())).unwrap();
+    let mut flash = Pico::with_boot_mode(BootMode::RomFlash(rom.clone())).unwrap();
     for block in uf2.as_chunks::<512>().0 {
         assert_eq!(
             u32::from_le_bytes(block[28..32].try_into().unwrap()),
@@ -61,7 +61,7 @@ fn stock_sdk_blink_uf2_matches_direct_elf_with_real_rom() {
             .load_flash_bytes(address, &block[32..288])
             .unwrap();
     }
-    let mut direct = PicoSystem::new();
+    let mut direct = Pico::new();
     // The pico-sdk runtime resolves memcpy/memset and soft-float helpers through the ROM
     // function table, which the DirectElf HLE ROM does not provide for RP2040; mapping the real
     // ROM keeps DirectElf's boot path (no ROM reset code, no boot2) while making it runnable.

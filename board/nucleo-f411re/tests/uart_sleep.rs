@@ -4,10 +4,10 @@ use mimop_core::{
     state::SaveState,
     time::Tick,
 };
-use mimop_nucleo_f411re::NucleoF411reSystem;
+use mimop_nucleo_f411re::NucleoF411re;
 
-fn board() -> NucleoF411reSystem {
-    let mut board = NucleoF411reSystem::new();
+fn board() -> NucleoF411re {
+    let mut board = NucleoF411re::new();
     let s = board.soc_mut();
     let mut image = [0xff; 0x120];
     image[..4].copy_from_slice(&0x2002_0000u32.to_le_bytes());
@@ -44,7 +44,7 @@ fn noise_frame_pending_wire_restores_identically() {
         panic!()
     };
     let bytes = stepped.save_state().unwrap();
-    let mut batch = NucleoF411reSystem::new();
+    let mut batch = NucleoF411re::new();
     batch.restore_state(&bytes).unwrap();
     while stepped.current_tick().0 < due + 3 {
         assert!(BoardSystem::step_one(&mut stepped));

@@ -1,7 +1,7 @@
 use mimop_core::board::BoardSystem;
 use mimop_core::state::SaveState;
 use mimop_core::time::Tick;
-use mimop_pico2::Pico2System;
+use mimop_pico2::Pico2;
 use mimop_rp_common::errata::{Package, Rp2350Stepping, Stepping};
 use mimop_rp2350::bootrom::{BootMode, BootRom};
 use mimop_rp2350::errata::{ChipVariant, ErrataConfig};
@@ -16,14 +16,14 @@ fn synthetic_rom() -> BootRom {
     BootRom::new(bytes).unwrap()
 }
 
-fn synthetic_board(elf: &[u8]) -> Pico2System {
-    let mut board = Pico2System::with_boot_mode(BootMode::RomFlash(synthetic_rom())).unwrap();
+fn synthetic_board(elf: &[u8]) -> Pico2 {
+    let mut board = Pico2::with_boot_mode(BootMode::RomFlash(synthetic_rom())).unwrap();
     board.load_elf(elf).unwrap();
     board.system.start_rom_flash_app_for_test().unwrap();
     board
 }
 
-fn board_with_rom(rom: BootRom) -> Pico2System {
+fn board_with_rom(rom: BootRom) -> Pico2 {
     let stepping = match rom.version() {
         2 => Rp2350Stepping::A2,
         3 => Rp2350Stepping::A3,
@@ -31,7 +31,7 @@ fn board_with_rom(rom: BootRom) -> Pico2System {
         _ => panic!("unsupported ROM version"),
     };
     let variant = ChipVariant::new(Stepping::Rp2350(stepping), Package::Qfn60).unwrap();
-    let mut board = Pico2System::with_errata(ErrataConfig::new(variant)).unwrap();
+    let mut board = Pico2::with_errata(ErrataConfig::new(variant)).unwrap();
     board.system.set_boot_mode(BootMode::RomFlash(rom)).unwrap();
     board
 }
@@ -147,7 +147,7 @@ fn real_rom_app_entry_state_matches_test_handoff() {
         _ => panic!("unknown ROM"),
     };
     let variant = ChipVariant::new(Stepping::Rp2350(stepping), Package::Qfn60).unwrap();
-    let mut board = Pico2System::with_errata(ErrataConfig::new(variant)).unwrap();
+    let mut board = Pico2::with_errata(ErrataConfig::new(variant)).unwrap();
     board.system.set_boot_mode(BootMode::RomFlash(rom)).unwrap();
     board.load_elf(&fw.hello_serial).unwrap();
     let target = mimop_rp2350::image_def::boot_target(board.system.bus.xip().as_slice()).unwrap();
@@ -162,7 +162,7 @@ fn real_rom_app_entry_state_matches_test_handoff() {
     let mut synthetic = synthetic_rom().bytes().to_vec();
     synthetic[0x13] = version;
     let variant = ChipVariant::new(Stepping::Rp2350(stepping), Package::Qfn60).unwrap();
-    let mut handoff = Pico2System::with_errata(ErrataConfig::new(variant)).unwrap();
+    let mut handoff = Pico2::with_errata(ErrataConfig::new(variant)).unwrap();
     handoff
         .system
         .set_boot_mode(BootMode::RomFlash(BootRom::new(synthetic).unwrap()))
@@ -170,7 +170,7 @@ fn real_rom_app_entry_state_matches_test_handoff() {
     handoff.load_elf(&fw.hello_serial).unwrap();
     handoff.system.start_rom_flash_app_for_test().unwrap();
     let offsets = [0, 0xc, 0x10, 0x14, 0x18, 0x1c, 0x20, 0x24, 0x28, 0x2c, 0x30];
-    let qmi_state = |board: &mut Pico2System| {
+    let qmi_state = |board: &mut Pico2| {
         let q = board.system.periph.qmi.as_mut().unwrap();
         (
             offsets.map(|off| q.read(off)),
@@ -181,7 +181,7 @@ fn real_rom_app_entry_state_matches_test_handoff() {
         )
     };
     assert_eq!(qmi_state(&mut board), qmi_state(&mut handoff));
-    let core_state = |board: &mut Pico2System| {
+    let core_state = |board: &mut Pico2| {
         let mimop_rp2350::system::CpuCore::Arm(core) = &board.system.core0 else {
             panic!()
         };
@@ -219,7 +219,7 @@ fn stock_sdk_hello_serial_matches_direct_elf_after_real_rom() {
     let rom = BootRom::new(std::fs::read(path).unwrap()).unwrap();
     let mut flash = board_with_rom(rom);
     flash.load_elf(&fw.hello_serial).unwrap();
-    let mut direct = Pico2System::new();
+    let mut direct = Pico2::new();
     direct.load_elf(&fw.hello_serial).unwrap();
     flash.run_until(Tick(2_000_000));
     direct.run_until(Tick(2_000_000));
@@ -246,7 +246,7 @@ fn rom_launch_uses_plain_xip_for_hello_serial() {
         _ => panic!("unsupported ROM version"),
     };
     let variant = ChipVariant::new(Stepping::Rp2350(stepping), Package::Qfn60).unwrap();
-    let mut board = Pico2System::with_errata(ErrataConfig::new(variant)).unwrap();
+    let mut board = Pico2::with_errata(ErrataConfig::new(variant)).unwrap();
     board.system.set_boot_mode(BootMode::RomFlash(rom)).unwrap();
     board.load_elf(&fw.hello_serial).unwrap();
     board.run_until(Tick(2_000_000));
@@ -284,7 +284,7 @@ fn rom_flash_state_at_scan_app_and_reboot_continues_identically() {
     }
     let qmi = original.system.periph.qmi.as_ref().unwrap();
     assert!(qmi.direct_enabled() && qmi.cs0_asserted());
-    let direct_size = Pico2System::new().save_state().unwrap().len();
+    let direct_size = Pico2::new().save_state().unwrap().len();
     let rom_size = original.save_state().unwrap().len();
     assert_eq!(
         original.fork().unwrap().save_state().unwrap(),
@@ -313,7 +313,7 @@ fn rom_flash_state_at_scan_app_and_reboot_continues_identically() {
     }
 }
 
-fn blink_edges(mut board: Pico2System) -> Vec<(u64, bool)> {
+fn blink_edges(mut board: Pico2) -> Vec<(u64, bool)> {
     let mut edges = Vec::new();
     let mut level = board.led_on();
     while edges.len() < 4 {
@@ -358,10 +358,10 @@ fn stock_sdk_blink_edges_match_direct_elf_after_real_rom() {
         _ => panic!("unsupported ROM version"),
     };
     let variant = ChipVariant::new(Stepping::Rp2350(stepping), Package::Qfn60).unwrap();
-    let mut flash = Pico2System::with_errata(ErrataConfig::new(variant)).unwrap();
+    let mut flash = Pico2::with_errata(ErrataConfig::new(variant)).unwrap();
     flash.system.set_boot_mode(BootMode::RomFlash(rom)).unwrap();
     flash.load_elf(&fw.blink).unwrap();
-    let mut direct = Pico2System::with_errata(ErrataConfig::new(variant)).unwrap();
+    let mut direct = Pico2::with_errata(ErrataConfig::new(variant)).unwrap();
     direct.load_elf(&fw.blink).unwrap();
     let via_rom = blink_edges(flash);
     let via_direct = blink_edges(direct);
@@ -400,12 +400,12 @@ fn measure_first_blink_edge_offset() {
         _ => panic!("unsupported ROM version"),
     };
     let variant = ChipVariant::new(Stepping::Rp2350(stepping), Package::Qfn60).unwrap();
-    let mut flash = Pico2System::with_errata(ErrataConfig::new(variant)).unwrap();
+    let mut flash = Pico2::with_errata(ErrataConfig::new(variant)).unwrap();
     flash.system.set_boot_mode(BootMode::RomFlash(rom)).unwrap();
     flash.load_elf(&fw.blink).unwrap();
-    let mut direct = Pico2System::with_errata(ErrataConfig::new(variant)).unwrap();
+    let mut direct = Pico2::with_errata(ErrataConfig::new(variant)).unwrap();
     direct.load_elf(&fw.blink).unwrap();
-    let first = |mut board: Pico2System| {
+    let first = |mut board: Pico2| {
         let before = board.led_on();
         while board.current_tick().0 < 5_000_000 {
             assert!(board.step_one(), "{:?}", board.halt_reason());

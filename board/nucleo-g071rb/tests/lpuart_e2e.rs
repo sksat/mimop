@@ -1,7 +1,7 @@
 use mimop_core::board::{BoardInput, BoardSystem, UartRxAccept};
 use mimop_core::board_io::BoardSignals;
 use mimop_core::time::Tick;
-use mimop_nucleo_g071rb::NucleoG071rbSystem;
+use mimop_nucleo_g071rb::NucleoG071rb;
 use mimop_testkit::firmware::build_m0plus_asm;
 
 #[test]
@@ -9,7 +9,7 @@ fn firmware_lpuart_vcp_9600_baud_and_echo() {
     let Some(elf) = build_m0plus_asm(env!("CARGO_MANIFEST_DIR"), "lpuart") else {
         return;
     };
-    let mut board = NucleoG071rbSystem::new();
+    let mut board = NucleoG071rb::new();
     board.load_elf(&elf).unwrap();
     let mut initial = Vec::new();
     for tick in 1..100_000 {

@@ -1,7 +1,7 @@
 use mimop_core::board::BoardSystem;
 use mimop_core::board_io::BoardSignals;
 use mimop_core::time::Tick;
-use mimop_nucleo_g071rb::NucleoG071rbSystem;
+use mimop_nucleo_g071rb::NucleoG071rb;
 use mimop_testkit::firmware::build_m0plus_asm;
 
 #[test]
@@ -9,7 +9,7 @@ fn firmware_pwm_and_update_irq_drive_exact_pad_edges() {
     let Some(elf) = build_m0plus_asm(env!("CARGO_MANIFEST_DIR"), "tim") else {
         return;
     };
-    let mut board = NucleoG071rbSystem::new();
+    let mut board = NucleoG071rb::new();
     board.load_elf(&elf).unwrap();
     let mut pwm = Vec::new();
     let mut led = Vec::new();

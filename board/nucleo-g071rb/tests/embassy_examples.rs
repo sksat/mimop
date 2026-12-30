@@ -3,7 +3,7 @@ use mimop_core::board_io::BoardInput;
 use mimop_core::defmt_bridge::DefmtDecoder;
 use mimop_core::rtt_poller::RttPoller;
 use mimop_core::time::Tick;
-use mimop_nucleo_g071rb::NucleoG071rbSystem;
+use mimop_nucleo_g071rb::NucleoG071rb;
 use mimop_stm32g071::gpio::PortId;
 use mimop_testkit::firmware::{G071EmbassyElfs, build_g071_embassy};
 use mimop_testkit::firmware_pins::{KnownBuild, check};
@@ -17,7 +17,7 @@ fn firmware() -> Option<&'static G071EmbassyElfs> {
 }
 
 struct Trace {
-    board: NucleoG071rbSystem,
+    board: NucleoG071rb,
     lines: Vec<String>,
 }
 fn uptime_us(line: &str) -> u64 {
@@ -75,7 +75,7 @@ fn run(
     analog_mv: Option<f64>,
     rx_pin: Option<(PortId, usize)>,
 ) -> Trace {
-    let mut board = NucleoG071rbSystem::new();
+    let mut board = NucleoG071rb::new();
     if let Some(mv) = analog_mv {
         board.set_adc_voltage(1, mv / 1000.0).unwrap();
     }
@@ -279,7 +279,7 @@ fn embassy_adc_reports_pa1_voltage() {
 #[test]
 fn embassy_input_capture_starts_pwm() {
     let Some(fw) = firmware() else { return };
-    let mut board = NucleoG071rbSystem::new();
+    let mut board = NucleoG071rb::new();
     board.load_elf(&fw.input_capture).unwrap();
     let range = board.rtt_capability().unwrap().scan_range;
     let mut poller = RttPoller::with_config(mimop_core::rtt_poller::RttPollerConfig {
@@ -315,7 +315,7 @@ fn embassy_input_capture_starts_pwm() {
 #[test]
 fn embassy_pwm_input_decodes_loopback() {
     let Some(fw) = firmware() else { return };
-    let mut board = NucleoG071rbSystem::new();
+    let mut board = NucleoG071rb::new();
     board.load_elf(&fw.pwm_input).unwrap();
     let range = board.rtt_capability().unwrap().scan_range;
     let mut poller = RttPoller::with_config(mimop_core::rtt_poller::RttPollerConfig {

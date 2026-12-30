@@ -2,7 +2,7 @@ use mimop_core::assert_dsl::MemWidth;
 use mimop_core::board::BoardSystem;
 use mimop_core::board_io::{BoardInput, BoardSignals};
 use mimop_core::time::Tick;
-use mimop_nucleo_g071rb::NucleoG071rbSystem;
+use mimop_nucleo_g071rb::NucleoG071rb;
 use mimop_testkit::firmware::build_m0plus_asm;
 
 #[test]
@@ -10,7 +10,7 @@ fn firmware_calibrates_and_reports_oversampled_external_and_vrefint() {
     let Some(elf) = build_m0plus_asm(env!("CARGO_MANIFEST_DIR"), "adc") else {
         return;
     };
-    let mut board = NucleoG071rbSystem::new();
+    let mut board = NucleoG071rb::new();
     assert_eq!(board.input_capabilities().adc_channels, 0x7_8fff);
     board.set_adc_voltage(0, 1.65).unwrap();
     assert_eq!(board.host_adc_millivolts(0), Some(1650));
@@ -31,7 +31,7 @@ fn firmware_continuous_adc_circular_dma_tracks_changed_voltage() {
     let Some(elf) = build_m0plus_asm(env!("CARGO_MANIFEST_DIR"), "adc_dma") else {
         return;
     };
-    let mut board = NucleoG071rbSystem::new();
+    let mut board = NucleoG071rb::new();
     board.set_adc_voltage(0, 1.65).unwrap();
     board.load_elf(&elf).unwrap();
     board.run_until(Tick(2200));

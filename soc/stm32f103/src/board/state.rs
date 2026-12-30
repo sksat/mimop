@@ -1,6 +1,6 @@
 //! Blue Pill board state.
 #[cfg(test)]
-use super::BluePillSystem;
+use super::BluePill;
 use super::{Board, Wiring};
 use crate::board::PinWiring;
 use crate::{state::Stm32f103State, system::Stm32f103System};
@@ -99,7 +99,7 @@ mod format_tests {
     #[test]
     fn default_payload_hash() {
         assert_eq!(SCHEMA_VERSION, 14);
-        let bytes = BluePillSystem::new().save_state().unwrap();
+        let bytes = BluePill::new().save_state().unwrap();
         let payload = state_payload_bytes(&bytes).unwrap();
         let hash = firmware_fingerprint(&payload)
             .iter()
@@ -112,12 +112,12 @@ mod format_tests {
     }
     #[test]
     fn firmware_fingerprint_is_header_provenance() {
-        let mut source = BluePillSystem::new();
+        let mut source = BluePill::new();
         source.set_firmware_fingerprint(Some([7; 32]));
         let bytes = source.save_state().unwrap();
         let header = mimop_core::state::peek_state_header(&bytes).unwrap();
         assert_eq!(header.firmware_fingerprint, Some([7; 32]));
-        let mut restored = BluePillSystem::new();
+        let mut restored = BluePill::new();
         restored.restore_state(&bytes).unwrap();
         assert_eq!(restored.firmware_fingerprint(), Some([7; 32]));
         assert_eq!(source.fork().unwrap().firmware_fingerprint(), Some([7; 32]));

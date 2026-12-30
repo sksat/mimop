@@ -6,7 +6,7 @@ use mimop_core::board_io::BoardInput;
 use mimop_core::defmt_bridge::DefmtDecoder;
 use mimop_core::rtt_poller::{RttPoller, RttScanRange};
 use mimop_core::time::Tick;
-use mimop_nucleo_f411re::NucleoF411reSystem;
+use mimop_nucleo_f411re::NucleoF411re;
 use mimop_stm32f4::gpio::PortId;
 use mimop_testkit::firmware::{F411EmbassyElfs, build_f411_embassy};
 use mimop_testkit::firmware_pins::{KnownBuild, check as check_pin};
@@ -228,7 +228,7 @@ fn replay(
     rx: &[(u64, u8)],
     step_prefix: usize,
 ) -> Trace {
-    let mut board = NucleoF411reSystem::new();
+    let mut board = NucleoF411re::new();
     board.load_elf(elf).unwrap();
     board.soc_mut().bus_mut().set_pad_edge_recording(true);
     for _ in 0..step_prefix {
@@ -509,7 +509,7 @@ fn embassy_usart_dma() {
         .filter(|line| line.contains("wrote DMA"))
         .collect::<Vec<_>>();
     assert!(writes.len() >= 3, "{:?}", t.lines);
-    let mut board = NucleoF411reSystem::new();
+    let mut board = NucleoF411re::new();
     board.load_elf(&fw.usart_dma).unwrap();
     let range = board.rtt_capability().unwrap().scan_range;
     let mut poller = RttPoller::with_config(mimop_core::rtt_poller::RttPollerConfig {
@@ -582,7 +582,7 @@ fn ws2812_trace(
     Vec<mimop_stm32f4::bus::PadEdge>,
     mimop_stm32f4::snapshot::Stm32f411Snapshot,
 ) {
-    let mut board = NucleoF411reSystem::new();
+    let mut board = NucleoF411re::new();
     board.load_elf(elf).unwrap();
     board.soc_mut().bus_mut().set_pad_edge_recording(true);
     for _ in 0..stepped_prefix {

@@ -2,18 +2,18 @@ use mimop_core::board::BoardSystem;
 use mimop_core::board_io::{BoardInput, BoardSignals};
 use mimop_core::fault::UartLineError;
 use mimop_core::state::SaveState;
-use mimop_pico2::Pico2System;
+use mimop_pico2::Pico2;
 
 #[test]
 fn host_inputs_and_canonical_state() {
-    let mut a = Pico2System::new();
+    let mut a = Pico2::new();
     a.drive_gpio(1, Some(true)).unwrap();
     a.set_adc_voltage(0, 1.65).unwrap();
     a.push_uart_rx_paced(0, 0x5a);
     a.run_until(mimop_core::time::Tick(20));
     let bytes = a.save_state().unwrap();
     eprintln!("rp-pico2 state bytes: {}", bytes.len());
-    let mut b = Pico2System::new();
+    let mut b = Pico2::new();
     b.restore_state(&bytes).unwrap();
     assert_eq!(b.save_state().unwrap(), bytes);
     assert_eq!(b.external_gpio_drive(), a.external_gpio_drive());
@@ -32,7 +32,7 @@ fn host_inputs_and_canonical_state() {
 
 #[test]
 fn uart_error_pending_frame_restores_with_error_bits() {
-    let mut board = Pico2System::new();
+    let mut board = Pico2::new();
     board.soc_mut().periph.uart0.write(0x030, 0x301);
     board.soc_mut().periph.uart0.write(0x02c, 1 << 1);
     board
@@ -47,7 +47,7 @@ fn uart_error_pending_frame_restores_with_error_bits() {
         panic!()
     };
     let bytes = board.save_state().unwrap();
-    let mut restored = Pico2System::new();
+    let mut restored = Pico2::new();
     restored.restore_state(&bytes).unwrap();
     board.soc_mut().periph.uart0.commit_due_rx(due);
     restored.soc_mut().periph.uart0.commit_due_rx(due);

@@ -356,6 +356,10 @@ impl RestoreState for SpiPort {
     fn rebuild_caches(&mut self) {}
 }
 
+pub trait SpiHost {
+    fn attach_spi(&mut self, target: Box<dyn SpiTarget>) -> Result<usize, String>;
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

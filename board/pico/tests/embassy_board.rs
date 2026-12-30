@@ -2,14 +2,14 @@
 
 use mimop_core::board::BoardSystem;
 use mimop_core::time::Tick;
-use mimop_pico::PicoSystem;
+use mimop_pico::Pico;
 
 #[test]
 fn embassy_hello_starts_at_application_table_and_prints() {
     let Some(fw) = mimop_testkit::firmware::build_embassy(env!("CARGO_MANIFEST_DIR")) else {
         return;
     };
-    let mut board = PicoSystem::new();
+    let mut board = Pico::new();
     let loaded = BoardSystem::load_firmware(&mut board, &fw.hello).unwrap();
     assert_eq!(board.soc().core0.scs.nvic.vtor(), 0x1000_0100);
     assert_eq!(board.soc().core0.cpu.pc, loaded.entry_point);

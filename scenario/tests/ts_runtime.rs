@@ -121,7 +121,7 @@ fn scenario_fault_requests_are_recorded_and_rejected_by_capability() {
     let unsupported = run("export default function(s) { s.fault.uartRxError(0, [1], 'noise'); }");
     assert_eq!(unsupported.failure.unwrap().kind, FailureKind::ScriptError);
     let nucleo = run_ts(
-        &mut mimop_nucleo_f411re::NucleoF411reSystem::new(),
+        &mut mimop_nucleo_f411re::NucleoF411re::new(),
         RunConfig {
             seed: 1,
             limit_ticks: Some(100),
@@ -156,7 +156,7 @@ fn pico_scenario_reset_applies_at_boundary() {
             .any(|input| input.action.contains("Reset"))
     );
     assert!(board.soc().current_tick.0 >= 10);
-    let mut unsupported = mimop_pico2::Pico2System::new();
+    let mut unsupported = mimop_pico2::Pico2::new();
     let result = run_ts(
         &mut unsupported,
         RunConfig {
@@ -293,7 +293,7 @@ fn runaway_budget_is_per_quiescence() {
 
 #[test]
 fn observing_pin_outside_drive_mask_is_allowed() {
-    let mut board = mimop_pico2::Pico2System::new();
+    let mut board = mimop_pico2::Pico2::new();
     let outcome = run_ts(
         &mut board,
         RunConfig { seed: 0, limit_ticks: Some(100) },

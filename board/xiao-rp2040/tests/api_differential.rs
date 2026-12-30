@@ -3,7 +3,7 @@ use mimop_components::gpio::graph::{ComponentInstance, Connection, GpioWiring};
 use mimop_core::board_io::BoardInput;
 use mimop_core::debug::DebugTarget;
 use mimop_testkit::board_diff::{self, Config, Op};
-use mimop_xiao_rp2040::XiaoRp2040System;
+use mimop_xiao_rp2040::XiaoRp2040;
 use proptest::prelude::*;
 use std::sync::atomic::{AtomicU64, Ordering};
 
@@ -53,7 +53,7 @@ fn graph() -> GpioWiring {
     }
 }
 
-fn ext(b: &mut XiaoRp2040System, op: &Ext, _: &mut Vec<mimop_core::debug::BreakpointId>, _: bool) {
+fn ext(b: &mut XiaoRp2040, op: &Ext, _: &mut Vec<mimop_core::debug::BreakpointId>, _: bool) {
     match *op {
         Ext::Load => {
             b.load_components(&graph()).unwrap();
@@ -88,7 +88,7 @@ fn ext(b: &mut XiaoRp2040System, op: &Ext, _: &mut Vec<mimop_core::debug::Breakp
     }
 }
 
-fn extra(b: &XiaoRp2040System) -> String {
+fn extra(b: &XiaoRp2040) -> String {
     format!(
         "{:?}",
         (
@@ -100,7 +100,7 @@ fn extra(b: &XiaoRp2040System) -> String {
     )
 }
 
-fn config() -> Option<Config<XiaoRp2040System, Ext>> {
+fn config() -> Option<Config<XiaoRp2040, Ext>> {
     let dir = env!("CARGO_MANIFEST_DIR");
     let files = [
         mimop_testkit::firmware::build_asm(dir, "blink_simple")?,
@@ -108,7 +108,7 @@ fn config() -> Option<Config<XiaoRp2040System, Ext>> {
         mimop_testkit::firmware::build_c(dir, "uart_dual_echo")?,
     ];
     Some(Config {
-        make: XiaoRp2040System::new,
+        make: XiaoRp2040::new,
         firmware: files.to_vec(),
         ports: 2,
         probes: (0x2000_0100..0x2000_0120)

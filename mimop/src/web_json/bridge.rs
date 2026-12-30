@@ -1,8 +1,8 @@
 //! Board selection, configuration and execution for native and WebAssembly hosts.
 
 use super::boot_config::{BootRomInfo, SessionConfig, WebBootRom, stepping_name};
-use mimop_arduino_uno::ArduinoUnoSystem;
-use mimop_blue_pill::BluePillSystem;
+use mimop_arduino_uno::ArduinoUno;
+use mimop_blue_pill::BluePill;
 use mimop_core::board::{BoardSystem, LedStates, MmioPolicy, UartRxAccept};
 use mimop_core::board_io::BoardInput;
 use mimop_record::input::{Action, At, InputEvent, InputScript, UsbInput};
@@ -30,26 +30,26 @@ use mimop_core::bus_component::MAX_BUS_COMPONENTS;
 use mimop_core::defmt_bridge::DefmtDecoder;
 use mimop_core::rtt_poller::{RttCapability, RttMemory, RttPoller, RttPollerConfig, RttScanRange};
 use mimop_core::state::{SaveState, StateCodec, firmware_fingerprint, peek_state_header};
-use mimop_nrf52840_dk::Dk;
-use mimop_nucleo_f411re::NucleoF411reSystem;
-use mimop_nucleo_f446re::NucleoF446reSystem;
-use mimop_nucleo_g071rb::NucleoG071rbSystem;
-use mimop_nucleo_h743zi2::NucleoH743zi2System;
-use mimop_nucleo_h753zi::NucleoH753ziSystem;
-use mimop_nucleo_l476rg::NucleoL476rgSystem;
-use mimop_pico::PicoSystem;
-use mimop_pico2::Pico2System;
+use mimop_nrf52840_dk::Nrf52840Dk;
+use mimop_nucleo_f411re::NucleoF411re;
+use mimop_nucleo_f446re::NucleoF446re;
+use mimop_nucleo_g071rb::NucleoG071rb;
+use mimop_nucleo_h743zi2::NucleoH743zi2;
+use mimop_nucleo_h753zi::NucleoH753zi;
+use mimop_nucleo_l476rg::NucleoL476rg;
+use mimop_pico::Pico;
+use mimop_pico2::Pico2;
 use mimop_record::session::FrameTap;
 use mimop_rp_common::errata::{ChipVariant, ErrataConfig};
-use mimop_xiao_ch32x035::XiaoCh32x035System;
-use mimop_xiao_nrf52840::Xiao;
-use mimop_xiao_rp2040::XiaoRp2040System;
-use mimop_xiao_rp2350::XiaoRp2350System;
+use mimop_xiao_ch32x035::XiaoCh32x035;
+use mimop_xiao_nrf52840::XiaoNrf52840;
+use mimop_xiao_rp2040::XiaoRp2040;
+use mimop_xiao_rp2350::XiaoRp2350;
 
 /// Operations shared by type-erased native and web sessions.
 pub trait WebBoard: BoardSystem + BoardInput + SaveState {
     fn fingerprint(&mut self, bytes: &[u8]) {
-        self.set_web_fingerprint(Some(firmware_fingerprint(bytes)))
+        self.set_firmware_fingerprint(Some(firmware_fingerprint(bytes)))
     }
     fn web_boot_rom(&self) -> Option<WebBootRom> {
         None
@@ -58,8 +58,6 @@ pub trait WebBoard: BoardSystem + BoardInput + SaveState {
         None
     }
 
-    fn set_web_fingerprint(&mut self, fingerprint: Option<[u8; 32]>);
-    fn web_fingerprint(&self) -> Option<[u8; 32]>;
     fn attach_spi(
         &mut self,
         _target: Box<dyn mimop_components::spi_target::SpiTarget>,
@@ -95,25 +93,11 @@ macro_rules! targets {
         mimop_components::bus_wiring::PinWiring::$method($board, $target)
     };
 }
-macro_rules! fingerprint {
-    () => {
-        fn set_web_fingerprint(&mut self, fingerprint: Option<[u8; 32]>) {
-            self.set_firmware_fingerprint(fingerprint);
-        }
-        fn web_fingerprint(&self) -> Option<[u8; 32]> {
-            self.firmware_fingerprint()
-        }
-    };
-}
 impl<W: mimop_stm32f4::Wiring> WebBoard for mimop_stm32f4::Board<W> {
-    fingerprint!();
     targets!(stm);
 }
-impl<W: mimop_nrf52840::Wiring> WebBoard for mimop_nrf52840::Board<W> {
-    fingerprint!();
-}
+impl<W: mimop_nrf52840::Wiring> WebBoard for mimop_nrf52840::Board<W> {}
 impl<W: mimop_rp2040::Wiring> WebBoard for mimop_rp2040::Board<W> {
-    fingerprint!();
     targets!(rp);
     fn web_boot_rom(&self) -> Option<WebBootRom> {
         match self.soc().boot_mode() {
@@ -126,7 +110,6 @@ impl<W: mimop_rp2350::Wiring> WebBoard for mimop_rp2350::Board<W> {
     fn rp2350(&self) -> Option<&mimop_rp2350::system::Rp2350System> {
         Some(self.soc())
     }
-    fingerprint!();
     targets!(rp);
     fn web_boot_rom(&self) -> Option<WebBootRom> {
         match self.soc().boot_mode() {
@@ -137,28 +120,20 @@ impl<W: mimop_rp2350::Wiring> WebBoard for mimop_rp2350::Board<W> {
 }
 
 impl<W: mimop_stm32g071::Wiring> WebBoard for mimop_stm32g071::Board<W> {
-    fingerprint!();
     targets!(stm);
 }
 impl<W: mimop_stm32h743::Wiring> WebBoard for mimop_stm32h743::Board<W> {
-    fingerprint!();
     targets!(stm);
 }
 
 impl<W: mimop_stm32l476::Wiring> WebBoard for mimop_stm32l476::Board<W> {
-    fingerprint!();
     targets!(stm);
 }
 impl<W: mimop_stm32f103::Wiring> WebBoard for mimop_stm32f103::Board<W> {
-    fingerprint!();
     targets!(stm);
 }
-impl<W: mimop_atmega328p::Wiring> WebBoard for mimop_atmega328p::Board<W> {
-    fingerprint!();
-}
-impl<W: mimop_ch32x035::Wiring> WebBoard for mimop_ch32x035::Board<W> {
-    fingerprint!();
-}
+impl<W: mimop_atmega328p::Wiring> WebBoard for mimop_atmega328p::Board<W> {}
+impl<W: mimop_ch32x035::Wiring> WebBoard for mimop_ch32x035::Board<W> {}
 
 // The largest measured board state (RP2350) is about 4.76 MB raw.
 const MAX_WEB_STATE_BYTES: usize = 8 * 1024 * 1024;
@@ -350,28 +325,28 @@ impl Emulator {
             #[cfg(feature = "cli")]
             name if crate::cli::registered(name).is_some() => crate::cli::web_board(name).unwrap(),
             "pico" => {
-                return rp_board!(PicoSystem, mimop_pico::DEFAULT_VARIANT, WebBootRom::Rp2040(rom) => mimop_rp2040::bootrom::BootMode::RomFlash(rom.clone()));
+                return rp_board!(Pico, mimop_pico::DEFAULT_VARIANT, WebBootRom::Rp2040(rom) => mimop_rp2040::bootrom::BootMode::RomFlash(rom.clone()));
             }
             "xiao-rp2040" => {
-                return rp_board!(XiaoRp2040System, mimop_xiao_rp2040::DEFAULT_VARIANT, WebBootRom::Rp2040(rom) => mimop_rp2040::bootrom::BootMode::RomFlash(rom.clone()));
+                return rp_board!(XiaoRp2040, mimop_xiao_rp2040::DEFAULT_VARIANT, WebBootRom::Rp2040(rom) => mimop_rp2040::bootrom::BootMode::RomFlash(rom.clone()));
             }
             "pico2" => {
-                return rp_board!(Pico2System, mimop_pico2::DEFAULT_VARIANT, WebBootRom::Rp2350(rom) => mimop_rp2350::bootrom::BootMode::RomFlash(rom.clone()));
+                return rp_board!(Pico2, mimop_pico2::DEFAULT_VARIANT, WebBootRom::Rp2350(rom) => mimop_rp2350::bootrom::BootMode::RomFlash(rom.clone()));
             }
             "xiao-rp2350" => {
-                return rp_board!(XiaoRp2350System, mimop_xiao_rp2350::DEFAULT_VARIANT, WebBootRom::Rp2350(rom) => mimop_rp2350::bootrom::BootMode::RomFlash(rom.clone()));
+                return rp_board!(XiaoRp2350, mimop_xiao_rp2350::DEFAULT_VARIANT, WebBootRom::Rp2350(rom) => mimop_rp2350::bootrom::BootMode::RomFlash(rom.clone()));
             }
-            "arduino-uno" => Box::new(ArduinoUnoSystem::new()),
-            "nucleo-f411re" => Box::new(NucleoF411reSystem::new()),
-            "nucleo-f446re" => Box::new(NucleoF446reSystem::new()),
-            "nucleo-h743zi2" => Box::new(NucleoH743zi2System::new()),
-            "nucleo-h753zi" => Box::new(NucleoH753ziSystem::new()),
-            "nucleo-g071rb" => Box::new(NucleoG071rbSystem::new()),
-            "nucleo-l476rg" => Box::new(NucleoL476rgSystem::new()),
-            "nrf52840-dk" => Box::new(Dk::default()),
-            "xiao-nrf52840" => Box::new(Xiao::default()),
-            "xiao-ch32x035" => Box::new(XiaoCh32x035System::new()),
-            "blue-pill" => Box::new(BluePillSystem::new()),
+            "arduino-uno" => Box::new(ArduinoUno::new()),
+            "nucleo-f411re" => Box::new(NucleoF411re::new()),
+            "nucleo-f446re" => Box::new(NucleoF446re::new()),
+            "nucleo-h743zi2" => Box::new(NucleoH743zi2::new()),
+            "nucleo-h753zi" => Box::new(NucleoH753zi::new()),
+            "nucleo-g071rb" => Box::new(NucleoG071rb::new()),
+            "nucleo-l476rg" => Box::new(NucleoL476rg::new()),
+            "nrf52840-dk" => Box::new(Nrf52840Dk::default()),
+            "xiao-nrf52840" => Box::new(XiaoNrf52840::default()),
+            "xiao-ch32x035" => Box::new(XiaoCh32x035::new()),
+            "blue-pill" => Box::new(BluePill::new()),
             _ => return Err(crate::BuildError::UnknownBoard(name.into())),
         };
         board
@@ -387,7 +362,7 @@ impl Emulator {
         let mut target = Self::create(&self.name, &self.config).map_err(|e| e.to_string())?;
         let result = target.load_firmware(data).map(|_| ());
         if result.is_ok() {
-            target.set_web_fingerprint(Some(firmware_fingerprint(data)));
+            target.set_firmware_fingerprint(Some(firmware_fingerprint(data)));
         } else {
             // A rejected image leaves the session at a clean reset point.
             target = Self::create(&self.name, &self.config).map_err(|e| e.to_string())?;
@@ -645,19 +620,19 @@ impl Emulator {
         let header = self.checked_state_header(bytes)?;
         let (sha, family) = match self.name.as_str() {
             "pico" => (
-                PicoSystem::state_boot_rom_sha256(bytes).map_err(|e| e.to_string())?,
+                Pico::state_boot_rom_sha256(bytes).map_err(|e| e.to_string())?,
                 Some("rp2040"),
             ),
             "xiao-rp2040" => (
-                XiaoRp2040System::state_boot_rom_sha256(bytes).map_err(|e| e.to_string())?,
+                XiaoRp2040::state_boot_rom_sha256(bytes).map_err(|e| e.to_string())?,
                 Some("rp2040"),
             ),
             "pico2" => (
-                Pico2System::state_boot_rom_sha256(bytes).map_err(|e| e.to_string())?,
+                Pico2::state_boot_rom_sha256(bytes).map_err(|e| e.to_string())?,
                 Some("rp2350"),
             ),
             "xiao-rp2350" => (
-                XiaoRp2350System::state_boot_rom_sha256(bytes).map_err(|e| e.to_string())?,
+                XiaoRp2350::state_boot_rom_sha256(bytes).map_err(|e| e.to_string())?,
                 Some("rp2350"),
             ),
             _ => (None, None),
@@ -697,7 +672,7 @@ impl Emulator {
     }
 
     pub fn state_fingerprint_matches(&self, data: &[u8]) -> bool {
-        self.board.web_fingerprint() == Some(firmware_fingerprint(data))
+        self.board.firmware_fingerprint() == Some(firmware_fingerprint(data))
     }
 
     /// Report board inputs; BOOTSEL is excluded because it has no SoC-visible
@@ -3050,13 +3025,13 @@ mod snapshot_tests {
     use super::*;
     #[test]
     fn dma_pio_snapshot_json_defaults_to_empty_object_on_avr() {
-        let sys = ArduinoUnoSystem::new();
+        let sys = ArduinoUno::new();
         assert_eq!(dma_snapshot_json(&sys), "{}");
         assert_eq!(pio_snapshot_json(&sys), "{}");
     }
     #[test]
     fn snapshot_all_json_reports_arduino_uno_board_with_avr_cpu() {
-        let sys = ArduinoUnoSystem::new();
+        let sys = ArduinoUno::new();
         let json = snapshot_all_json(&sys);
         let v: serde_json::Value = serde_json::from_str(&json).expect("valid envelope JSON");
 
@@ -3086,14 +3061,14 @@ mod snapshot_tests {
     }
     #[test]
     fn profile_json_includes_total_steps_field() {
-        let sys = XiaoRp2350System::new();
+        let sys = XiaoRp2350::new();
         let json = profile_json(&sys);
         assert_ne!(json, "{}", "UI-4: stop returning empty dict");
         assert!(json.contains("total_steps"));
     }
     #[test]
     fn snapshot_all_json_reports_xiao_rp2350_board() {
-        let sys = XiaoRp2350System::new();
+        let sys = XiaoRp2350::new();
         let json = snapshot_all_json(&sys);
         let v: serde_json::Value = serde_json::from_str(&json).expect("valid envelope JSON");
 
@@ -3107,7 +3082,7 @@ mod snapshot_tests {
     }
     #[test]
     fn dma_snapshot_json_parses_with_expected_shape() {
-        let sys = Pico2System::new();
+        let sys = Pico2::new();
         let json = dma_snapshot_json(&sys);
         let parsed: serde_json::Value = serde_json::from_str(&json).expect("valid JSON");
         let channels = parsed["channels"].as_array().expect("channels is array");
@@ -3128,7 +3103,7 @@ mod snapshot_tests {
     #[test]
     fn dma_snapshot_json_reflects_register_writes() {
         use mimop_rp_common::write_kind::WriteKind;
-        let mut sys = Pico2System::new();
+        let mut sys = Pico2::new();
         sys.soc_mut()
             .dma
             .write_reg(0x00, 0xDEAD_BEEF, WriteKind::Normal);
@@ -3150,7 +3125,7 @@ mod snapshot_tests {
     }
     #[test]
     fn pio_snapshot_json_parses_with_expected_shape() {
-        let sys = Pico2System::new();
+        let sys = Pico2::new();
         let json = pio_snapshot_json(&sys);
         let parsed: serde_json::Value = serde_json::from_str(&json).expect("valid JSON");
         let blocks = parsed["blocks"].as_array().expect("blocks is array");
@@ -3181,7 +3156,7 @@ mod snapshot_tests {
     #[test]
     fn pio_snapshot_json_reflects_sm_enable_and_pc() {
         use mimop_core::time::Tick;
-        let mut sys = Pico2System::new();
+        let mut sys = Pico2::new();
         sys.soc_mut().periph.pio0.sm[2].pc = 19;
         sys.soc_mut().periph.pio0.set_ctrl(0b0100, Tick(0)); // enable SM2
         sys.soc_mut().periph.pio1.set_ctrl(0b1000, Tick(0)); // enable SM3
@@ -3206,9 +3181,9 @@ mod snapshot_tests {
     fn snapshot_json_callable_through_board_system_trait() {
         // Bind to the trait object so the trait method (not an inherent
         // shadow) is the call site — protects against accidental future
-        // shadowing in `impl Pico2System`.
+        // shadowing in `impl Pico2`.
 
-        let sys = Pico2System::new();
+        let sys = Pico2::new();
         let board: &dyn WebBoard = &sys;
         let dma: serde_json::Value =
             serde_json::from_str(&dma_snapshot_json(board)).expect("dma JSON");
@@ -3219,7 +3194,7 @@ mod snapshot_tests {
     }
     #[test]
     fn profile_json_is_no_longer_empty_dict() {
-        let sys = Pico2System::new();
+        let sys = Pico2::new();
         let json = profile_json(&sys);
         assert_ne!(
             json, "{}",
@@ -3238,7 +3213,7 @@ mod snapshot_tests {
     }
     #[test]
     fn snapshot_all_json_envelope_shape_for_pico2() {
-        let sys = Pico2System::new();
+        let sys = Pico2::new();
         let json = snapshot_all_json(&sys);
         let v: serde_json::Value = serde_json::from_str(&json).expect("valid envelope JSON");
 
@@ -3292,7 +3267,7 @@ mod snapshot_tests {
         // instead of silently drifting the wire schema. Pico2 at reset:
         // tick=0, all DMA/PIO/CPU sections identity-shaped.
 
-        let sys = Pico2System::new();
+        let sys = Pico2::new();
         let json = snapshot_all_json(&sys);
         assert!(
             json.starts_with(
@@ -3307,7 +3282,7 @@ mod snapshot_tests {
         // against future inherent shadowing that would hide the trait
         // impl from trait-object callers.
 
-        let sys = Pico2System::new();
+        let sys = Pico2::new();
         let board: &dyn WebBoard = &sys;
         let v: serde_json::Value =
             serde_json::from_str(&snapshot_all_json(board)).expect("envelope");
@@ -3315,7 +3290,7 @@ mod snapshot_tests {
     }
     #[test]
     fn snapshot_all_json_reports_xiao_rp2040_board_with_default_dma_pio() {
-        let sys = mimop_xiao_rp2040::XiaoRp2040System::new();
+        let sys = mimop_xiao_rp2040::XiaoRp2040::new();
         let json = snapshot_all_json(&sys);
         let v: serde_json::Value = serde_json::from_str(&json).expect("valid envelope JSON");
 
@@ -3334,7 +3309,7 @@ mod snapshot_tests {
     /// at the default `{}` while `board`/`cpu`/`profile` are populated.
     #[test]
     fn snapshot_all_json_reports_pico_board_with_default_dma_pio() {
-        let sys = PicoSystem::new();
+        let sys = Pico::new();
         let json = snapshot_all_json(&sys);
         let v: serde_json::Value = serde_json::from_str(&json).expect("valid envelope JSON");
 

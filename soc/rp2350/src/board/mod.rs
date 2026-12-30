@@ -120,7 +120,7 @@ impl<W: Wiring> Board<W> {
         board
     }
 
-    /// Access the underlying SoC (escape hatch, same pattern as PicoSystem).
+    /// Access the underlying SoC (escape hatch, same pattern as Pico).
     pub fn soc(&self) -> &Rp2350System {
         &self.system
     }
@@ -236,6 +236,15 @@ impl<W: Wiring> BoardSystem for Board<W> {
         self.system.debug_summary()
     }
 
+    fn set_firmware_fingerprint(&mut self, value: Option<[u8; 32]>) {
+        Self::set_firmware_fingerprint(self, value)
+    }
+    fn firmware_fingerprint(&self) -> Option<[u8; 32]> {
+        Self::firmware_fingerprint(self)
+    }
+    fn state_id(&self) -> &'static str {
+        W::STATE_ID
+    }
     fn board_name(&self) -> &'static str {
         // Must match the selector string in WebSystem::create.
         W::ID
@@ -510,5 +519,23 @@ impl<W: Wiring> mimop_core::semihosting::SemihostTarget for Board<W> {
     }
     fn semihost_complete(&mut self, core: mimop_core::debug::CoreId, r0: u32) {
         mimop_core::semihosting::SemihostTarget::semihost_complete(self.soc_mut(), core, r0);
+    }
+}
+
+impl<W: Wiring> mimop_components::spi_target::SpiHost for Board<W> {
+    fn attach_spi(
+        &mut self,
+        target: Box<dyn mimop_components::spi_target::SpiTarget>,
+    ) -> Result<usize, String> {
+        self.soc_mut().periph.attach_spi_target(target)
+    }
+}
+
+impl<W: Wiring> mimop_components::i2c_target::I2cHost for Board<W> {
+    fn attach_i2c(
+        &mut self,
+        target: Box<dyn mimop_components::i2c_target::I2cTarget>,
+    ) -> Result<usize, String> {
+        self.soc_mut().periph.attach_i2c_target(target)
     }
 }

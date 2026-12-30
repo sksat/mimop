@@ -1,4 +1,4 @@
-//! Pico2System board state.
+//! Pico2 board state.
 use super::{Board, Wiring};
 use crate::state::Rp2350State;
 use crate::system::Rp2350System;

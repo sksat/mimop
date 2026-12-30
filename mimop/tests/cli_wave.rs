@@ -1077,16 +1077,16 @@ fn session_split_limits_match_step_mode_with_real_firmware() {
     }
 
     if let Some((_fw_dir, fw)) = build_fixture("input_observer") {
-        check(mimop_pico::PicoSystem::new, &std::fs::read(fw).unwrap(), 0);
+        check(mimop_pico::Pico::new, &std::fs::read(fw).unwrap(), 0);
     }
     if let Some(fw) =
         mimop_testkit::firmware::build_m33_asm(env!("CARGO_MANIFEST_DIR"), "blink_sio")
     {
-        check(mimop_pico2::Pico2System::new, &fw, 0);
+        check(mimop_pico2::Pico2::new, &fw, 0);
     }
     if let Some(fw) =
         mimop_testkit::firmware::build_avr_asm(env!("CARGO_MANIFEST_DIR"), "int0_eeprom_counter")
     {
-        check(mimop_arduino_uno::ArduinoUnoSystem::new, &fw, 17);
+        check(mimop_arduino_uno::ArduinoUno::new, &fw, 17);
     }
 }

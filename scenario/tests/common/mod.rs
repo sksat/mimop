@@ -1,8 +1,8 @@
-use mimop_arduino_uno::ArduinoUnoSystem;
-use mimop_pico::PicoSystem;
+use mimop_arduino_uno::ArduinoUno;
+use mimop_pico::Pico;
 
-pub fn pico() -> PicoSystem {
-    let mut board = PicoSystem::new();
+pub fn pico() -> Pico {
+    let mut board = Pico::new();
     let pc = 0x2000_0000u32;
     let code = [
         0x4804u16, 0x2104, 0x6842, 0x420a, 0xd0fc, 0x4903, 0x6241, 0x6141, 0xe7f8, 0x46c0,
@@ -30,8 +30,8 @@ pub fn pico() -> PicoSystem {
     board
 }
 #[allow(dead_code)]
-pub fn uno() -> ArduinoUnoSystem {
-    let mut board = ArduinoUnoSystem::new();
+pub fn uno() -> ArduinoUno {
+    let mut board = ArduinoUno::new();
     let code = [0xe200u16, 0xb904, 0xb119, 0xff12, 0xcffe, 0xb905, 0xcffc];
     for (i, word) in code.iter().enumerate() {
         board.soc_mut().load_flash(i * 2, &word.to_le_bytes());

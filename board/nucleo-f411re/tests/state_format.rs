@@ -2,13 +2,13 @@ use mimop_core::board::BoardSystem;
 use mimop_core::board_io::BoardInput;
 use mimop_core::state::{SaveState, state_payload_bytes};
 use mimop_core::time::Tick;
-use mimop_nucleo_f411re::NucleoF411reSystem;
+use mimop_nucleo_f411re::NucleoF411re;
 
 const FIXTURE: &[u8] = include_bytes!("fixtures/state/exercised.state");
 
 #[test]
 fn fixture_payload_round_trips_and_continues() {
-    let mut board = NucleoF411reSystem::new();
+    let mut board = NucleoF411re::new();
     board.restore_state(FIXTURE).unwrap();
     assert!(board.snapshot().adc.next_event().is_some());
     assert!(board.snapshot().tim[1].output(0).is_some());
@@ -35,7 +35,7 @@ fn fixture_payload_round_trips_and_continues() {
 #[ignore]
 fn bless_fixture() {
     assert_eq!(std::env::var("MIMOP_BLESS_STATE").as_deref(), Ok("1"));
-    let mut board = NucleoF411reSystem::new();
+    let mut board = NucleoF411re::new();
     let fw = mimop_testkit::firmware::build_m4_asm(env!("CARGO_MANIFEST_DIR"), "adc_demo")
         .expect("M4 toolchain required to bless fixture");
     BoardSystem::load_elf(&mut board, &fw).unwrap();
@@ -80,7 +80,7 @@ fn bless_fixture() {
 #[test]
 #[ignore]
 fn measure_two_million_ticks() {
-    let mut board = NucleoF411reSystem::new();
+    let mut board = NucleoF411re::new();
     let fw = mimop_testkit::firmware::build_m4_asm(env!("CARGO_MANIFEST_DIR"), "hello").unwrap();
     BoardSystem::load_elf(&mut board, &fw).unwrap();
     BoardSystem::run_until(&mut board, Tick(2_000_000));
@@ -88,7 +88,7 @@ fn measure_two_million_ticks() {
     let bytes = board.save_state().unwrap();
     let save = start.elapsed();
     let raw = state_payload_bytes(&bytes).unwrap().len();
-    let mut restored = NucleoF411reSystem::new();
+    let mut restored = NucleoF411re::new();
     let start = std::time::Instant::now();
     restored.restore_state(&bytes).unwrap();
     let restore = start.elapsed();

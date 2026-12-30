@@ -1,6 +1,6 @@
 use mimop_core::board_io::BoardInput;
 use mimop_core::{assert_dsl::MemWidth, board::BoardSystem, state::SaveState, time::Tick};
-use mimop_nucleo_g071rb::NucleoG071rbSystem as Board;
+use mimop_nucleo_g071rb::NucleoG071rb as Board;
 use mimop_stm32g071::{
     gpio::PortId,
     i2c::{I2cComponent, I2cId::I2c1},

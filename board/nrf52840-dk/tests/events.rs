@@ -3,15 +3,15 @@ use mimop_core::{
     board_io::{BoardInput, BoardSignals},
     time::Tick,
 };
-use mimop_nrf52840_dk::Dk;
+use mimop_nrf52840_dk::Nrf52840Dk;
 use mimop_testkit::firmware::build_nrf;
-fn boot(fixture: &str, bin: &str) -> Option<Dk> {
+fn boot(fixture: &str, bin: &str) -> Option<Nrf52840Dk> {
     let elf = build_nrf(env!("CARGO_MANIFEST_DIR"), fixture, bin)?;
-    let mut b = Dk::default();
+    let mut b = Nrf52840Dk::default();
     b.load_elf(&elf).unwrap();
     Some(b)
 }
-fn led(b: &mut Dk, t: u64, on: bool) {
+fn led(b: &mut Nrf52840Dk, t: u64, on: bool) {
     b.run_until(Tick(t));
     assert!(!b.is_halted(), "{}", b.debug_summary());
     assert_eq!(

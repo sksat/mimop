@@ -10,7 +10,7 @@
 //! This module only handles parsing + evaluation. It deliberately does
 //! *not* own the board: callers (which know which concrete SoC to use)
 //! supply a board implementing `BoardSystem` and `BoardInput`. Wiring from fixture
-//! `board = "pico"` strings to `PicoSystem::new()` etc. happens in the
+//! `board = "pico"` strings to `Pico::new()` etc. happens in the
 //! test that consumes the fixture.
 
 use mimop_core::assert_dsl::{self, AssertContext, Expr, MemWidth, Value};

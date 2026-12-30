@@ -3,12 +3,12 @@
 
 use mimop_stm32f4::{Board, Wiring};
 
-pub struct NucleoF446re;
+pub struct NucleoF446reWiring;
 
-impl Wiring for NucleoF446re {
+impl Wiring for NucleoF446reWiring {
     type Chip = mimop_stm32f4::f446::Stm32f446;
     const ID: &'static str = "nucleo-f446re";
     const SCHEMA_VERSION: u32 = 10;
 }
 
-pub type NucleoF446reSystem = Board<NucleoF446re>;
+pub type NucleoF446re = Board<NucleoF446reWiring>;

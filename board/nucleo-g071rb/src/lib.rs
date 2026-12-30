@@ -5,7 +5,7 @@ impl Wiring for NucleoG071rbWiring {
     const ID: &'static str = "nucleo-g071rb";
     const LED_PIN: u8 = 5;
 }
-pub type NucleoG071rbSystem = Board<NucleoG071rbWiring>;
+pub type NucleoG071rb = Board<NucleoG071rbWiring>;
 #[cfg(test)]
 mod tests {
     use super::*;

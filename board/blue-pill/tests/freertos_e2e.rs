@@ -1,4 +1,4 @@
-use mimop_blue_pill::BluePillSystem;
+use mimop_blue_pill::BluePill;
 use mimop_core::board::{BoardInput, BoardSystem};
 use mimop_core::state::SaveState;
 use mimop_core::time::Tick;
@@ -67,7 +67,7 @@ fn firmware() -> Option<&'static Vec<u8>> {
     ELF.get_or_init(|| mimop_testkit::firmware::build_f103_freertos(env!("CARGO_MANIFEST_DIR")))
         .as_ref()
 }
-fn marker(board: &BluePillSystem, word: u32) -> u32 {
+fn marker(board: &BluePill, word: u32) -> u32 {
     board.soc().peek(MARKERS + word * 4, 4).unwrap()
 }
 const INPUT: [(u64, u8); 3] = [(50_000, b'o'), (65_000, b'k'), (80_000, b'\n')];
@@ -78,7 +78,7 @@ struct Trace {
     edges: Vec<mimop_stm32f103::bus::PadEdge>,
     markers: Vec<u32>,
 }
-fn take_trace(board: &mut BluePillSystem) -> Trace {
+fn take_trace(board: &mut BluePill) -> Trace {
     Trace {
         snapshot: board.snapshot(),
         frames: board.soc_mut().bus_mut().take_tx_on_pin(PortId::A, 9),
@@ -92,7 +92,7 @@ fn take_trace(board: &mut BluePillSystem) -> Trace {
         markers: (0..word::COUNT as u32).map(|i| marker(board, i)).collect(),
     }
 }
-fn advance_with_rx(board: &mut BluePillSystem, end: u64) {
+fn advance_with_rx(board: &mut BluePill, end: u64) {
     for (tick, byte) in INPUT {
         if board.current_tick().0 <= tick && tick < end {
             board.run_until(Tick(tick));
@@ -106,13 +106,13 @@ fn advance_with_rx(board: &mut BluePillSystem, end: u64) {
 fn freertos_board_restore_across_uart_rx() {
     let Some(elf) = firmware() else { return };
     for split in [49_999, 50_001, 64_999, 65_001, 79_999, 80_001] {
-        let mut reference = BluePillSystem::new();
+        let mut reference = BluePill::new();
         reference.load_elf(elf).unwrap();
         reference.soc_mut().bus_mut().set_pad_edge_recording(true);
         advance_with_rx(&mut reference, split);
         let _prefix = take_trace(&mut reference);
         let bytes = reference.save_state().unwrap();
-        let mut restored = BluePillSystem::new();
+        let mut restored = BluePill::new();
         restored.restore_state(&bytes).unwrap();
         assert_eq!(restored.save_state().unwrap(), bytes);
         restored.soc_mut().bus_mut().set_pad_edge_recording(true);
@@ -138,7 +138,7 @@ struct Observations {
 }
 
 fn run(elf: &[u8], chunk: u64) -> (Trace, Observations) {
-    let mut board = BluePillSystem::new();
+    let mut board = BluePill::new();
     board.load_elf(elf).unwrap();
     board.soc_mut().bus_mut().set_pad_edge_recording(true);
     let mut obs = Observations::default();

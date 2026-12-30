@@ -1,4 +1,4 @@
-use mimop_arduino_uno::ArduinoUnoSystem;
+use mimop_arduino_uno::ArduinoUno;
 use mimop_core::{
     board::{BoardSystem, UartRxAccept},
     board_io::BoardInput,
@@ -6,7 +6,7 @@ use mimop_core::{
     state::SaveState,
     time::Tick,
 };
-use mimop_pico::PicoSystem;
+use mimop_pico::Pico;
 use mimop_record::{
     input::InputScript,
     replay::InputSchedule,
@@ -15,7 +15,7 @@ use mimop_record::{
 use mimop_rp_common::write_kind::WriteKind;
 
 fn run(script: &str, limit: u64, steps: bool) -> (Vec<u8>, String) {
-    let mut board = ArduinoUnoSystem::new();
+    let mut board = ArduinoUno::new();
     board.soc_mut().load_flash(0, &0xcfffu16.to_le_bytes());
     board.soc_mut().usart0.io_write(0xc1, 1 << 4);
     board.soc_mut().usart0.set_rx_baud_override(Some(9_600));
@@ -43,8 +43,8 @@ fn run(script: &str, limit: u64, steps: bool) -> (Vec<u8>, String) {
     (board.save_state().unwrap(), applied)
 }
 
-fn spinning_pico() -> PicoSystem {
-    let mut board = PicoSystem::new();
+fn spinning_pico() -> Pico {
+    let mut board = Pico::new();
     let pc = 0x2000_0100;
     board.soc_mut().bus.sram_mut().load(pc, &[0xfe, 0xe7]);
     board.soc_mut().set_boot_params(pc, 0x2004_1000, pc);
@@ -112,7 +112,7 @@ fn pico_long_uart_input_retries_until_accepted() {
 }
 
 fn run_pico_dma(script: &str, steps: bool) -> (Vec<u8>, String) {
-    let mut board = PicoSystem::new();
+    let mut board = Pico::new();
     let pc = 0x2000_0100;
     board.soc_mut().bus.sram_mut().load(pc, &[0xfe, 0xe7]);
     board.soc_mut().core0.cpu.pc = pc;
@@ -198,7 +198,7 @@ fn pending_error_frame_survives_save_restore() {
         panic!()
     };
     let bytes = board.save_state().unwrap();
-    let mut restored = PicoSystem::new();
+    let mut restored = Pico::new();
     restored.restore_state(&bytes).unwrap();
     board.run_until(Tick(due + 1));
     restored.run_until(Tick(due + 1));
@@ -215,7 +215,7 @@ fn pending_error_frame_survives_save_restore() {
 
 #[test]
 fn rp_noise_rejection_names_unsupported_error() {
-    let mut pico = PicoSystem::new();
+    let mut pico = Pico::new();
     let rejection = pico.push_uart_rx_paced_error(0, b'N', UartLineError::Noise);
     assert_eq!(rejection, UartRxAccept::UnsupportedError);
     assert_eq!(
@@ -226,7 +226,7 @@ fn rp_noise_rejection_names_unsupported_error() {
         serde_json::from_str::<UartRxAccept>(&serde_json::to_string(&rejection).unwrap()).unwrap(),
         rejection
     );
-    let mut pico2 = mimop_pico2::Pico2System::new();
+    let mut pico2 = mimop_pico2::Pico2::new();
     assert_eq!(
         pico2.push_uart_rx_paced_error(0, b'N', UartLineError::Noise),
         UartRxAccept::UnsupportedError
@@ -246,8 +246,8 @@ fn unsupported_board_port_and_error_kind_are_rejected() {
             false,
         )
     };
-    let nucleo = mimop_nucleo_f411re::NucleoF411reSystem::new();
-    let pico = mimop_pico::PicoSystem::new();
+    let nucleo = mimop_nucleo_f411re::NucleoF411re::new();
+    let pico = mimop_pico::Pico::new();
     assert!(
         check(
             &nucleo,
@@ -274,7 +274,7 @@ fn unsupported_board_port_and_error_kind_are_rejected() {
 }
 
 fn pico_wfi_fault(script: &str, step_mode: bool, uart: bool, limit: u64) -> (Vec<u8>, String, u8) {
-    let mut board = PicoSystem::new();
+    let mut board = Pico::new();
     let soc = board.soc_mut();
     soc.bus
         .sram_mut()
@@ -373,7 +373,7 @@ fn pico_wfi_uart_error_interrupt_matches_step_and_batch() {
 }
 
 fn pico2_wfi_dma_fault(step_mode: bool, limit: u64) -> (Vec<u8>, String, u16) {
-    let mut board = mimop_pico2::Pico2System::new();
+    let mut board = mimop_pico2::Pico2::new();
     let soc = board.soc_mut();
     soc.bus
         .sram_mut()

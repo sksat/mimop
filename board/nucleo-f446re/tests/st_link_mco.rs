@@ -1,5 +1,5 @@
 use mimop_core::{board::BoardSystem, state::SaveState};
-use mimop_nucleo_f446re::NucleoF446reSystem as Board;
+use mimop_nucleo_f446re::NucleoF446re as Board;
 
 const CR: u32 = 0x4002_3800;
 const CFGR: u32 = CR + 8;

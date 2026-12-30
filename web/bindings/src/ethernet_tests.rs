@@ -1,7 +1,7 @@
 use super::EmulatorBridge;
 use mimop_core::board::BoardSystem;
 use mimop_core::board_io::BoardInput;
-use mimop_nucleo_h743zi2::NucleoH743zi2System;
+use mimop_nucleo_h743zi2::NucleoH743zi2;
 use mimop_record::{
     pcap::{self, Packet},
     session::Session,
@@ -35,7 +35,7 @@ fn free_run_matches_capture() {
     let Some(elf) = build_h743_eth_ping() else {
         return;
     };
-    let mut board = NucleoH743zi2System::new();
+    let mut board = NucleoH743zi2::new();
     board.load_elf(&elf).unwrap();
     board.ethernet().unwrap().set_cable(true);
     let mut bytes = vec![];
@@ -80,7 +80,7 @@ fn scenario_matches_capture() {
     let Some(elf) = build_h743_eth_ping() else {
         return;
     };
-    let mut board = NucleoH743zi2System::new();
+    let mut board = NucleoH743zi2::new();
     board.load_elf(&elf).unwrap();
     let mut bytes = vec![];
     let mut s = Session::new(mimop_record::session::SessionOptions { step_mode: true });
@@ -148,7 +148,7 @@ fn reset_between_large_slices_matches_capture() {
         return;
     };
     const SLICE: u64 = 1_000_000;
-    let mut board = NucleoH743zi2System::new();
+    let mut board = NucleoH743zi2::new();
     board.load_elf(&elf).unwrap();
     board.ethernet().unwrap().set_cable(true);
     let mut bytes = vec![];

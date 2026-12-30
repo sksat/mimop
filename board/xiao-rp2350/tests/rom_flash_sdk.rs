@@ -4,9 +4,9 @@ use mimop_rp_common::errata::{Package, Rp2350Stepping, Stepping};
 use mimop_rp2350::bootrom::{BootMode, BootRom};
 use mimop_rp2350::errata::{ChipVariant, ErrataConfig};
 use mimop_testkit::firmware::{PICO_SDK_HELLO_SERIAL_LINE, build_pico_sdk_rp2350};
-use mimop_xiao_rp2350::XiaoRp2350System;
+use mimop_xiao_rp2350::XiaoRp2350;
 
-fn board_with_rom(rom: BootRom) -> XiaoRp2350System {
+fn board_with_rom(rom: BootRom) -> XiaoRp2350 {
     let stepping = match rom.version() {
         2 => Rp2350Stepping::A2,
         3 => Rp2350Stepping::A3,
@@ -14,18 +14,18 @@ fn board_with_rom(rom: BootRom) -> XiaoRp2350System {
         _ => panic!("unsupported ROM version"),
     };
     let variant = ChipVariant::new(Stepping::Rp2350(stepping), Package::Qfn60).unwrap();
-    let mut board = XiaoRp2350System::with_errata(ErrataConfig::new(variant)).unwrap();
+    let mut board = XiaoRp2350::with_errata(ErrataConfig::new(variant)).unwrap();
     board.system.set_boot_mode(BootMode::RomFlash(rom)).unwrap();
     board
 }
 
-fn synthetic_board(elf: &[u8]) -> XiaoRp2350System {
+fn synthetic_board(elf: &[u8]) -> XiaoRp2350 {
     let mut bytes = mimop_rp2350::bootrom::ROM_IMAGE.to_vec();
     bytes[..4].copy_from_slice(&0x2008_2000u32.to_le_bytes());
     bytes[4..8].copy_from_slice(&0x601u32.to_le_bytes());
     bytes[0x600..0x602].copy_from_slice(&0xe7feu16.to_le_bytes());
     let mut board =
-        XiaoRp2350System::with_boot_mode(BootMode::RomFlash(BootRom::new(bytes).unwrap())).unwrap();
+        XiaoRp2350::with_boot_mode(BootMode::RomFlash(BootRom::new(bytes).unwrap())).unwrap();
     board.load_elf(elf).unwrap();
     board.system.start_rom_flash_app_for_test().unwrap();
     board
@@ -75,7 +75,7 @@ fn stock_sdk_hello_serial_matches_direct_elf_after_real_rom() {
     let rom = BootRom::new(std::fs::read(path).unwrap()).unwrap();
     let mut flash = board_with_rom(rom);
     flash.load_elf(&fw.hello_serial).unwrap();
-    let mut direct = XiaoRp2350System::new();
+    let mut direct = XiaoRp2350::new();
     direct.load_elf(&fw.hello_serial).unwrap();
     flash.run_until(Tick(2_000_000));
     direct.run_until(Tick(2_000_000));
@@ -85,7 +85,7 @@ fn stock_sdk_hello_serial_matches_direct_elf_after_real_rom() {
     assert_eq!(direct.drain_uart_tx(0), PICO_SDK_HELLO_SERIAL_LINE);
 }
 
-fn blink_edges(mut board: XiaoRp2350System) -> Vec<(u64, bool)> {
+fn blink_edges(mut board: XiaoRp2350) -> Vec<(u64, bool)> {
     board.run_until(Tick(2_000_000));
     assert!(!board.is_halted(), "{:?}", board.halt_reason());
     assert_ne!(board.gpio_output_state().output_enable & (1 << 25), 0);
@@ -127,7 +127,7 @@ fn stock_sdk_blink_edges_match_direct_elf_after_real_rom() {
     let rom = BootRom::new(std::fs::read(path).unwrap()).unwrap();
     let mut flash = board_with_rom(rom);
     flash.load_elf(&fw.blink).unwrap();
-    let mut direct = XiaoRp2350System::new();
+    let mut direct = XiaoRp2350::new();
     direct.load_elf(&fw.blink).unwrap();
     let via_rom = blink_edges(flash);
     let via_direct = blink_edges(direct);

@@ -1,5 +1,5 @@
 use mimop_core::{board::BoardSystem, board_io::BoardInput, time::Tick};
-use mimop_nucleo_h743zi2::NucleoH743zi2System as Board;
+use mimop_nucleo_h743zi2::NucleoH743zi2 as Board;
 
 #[test]
 fn cube_adc() {

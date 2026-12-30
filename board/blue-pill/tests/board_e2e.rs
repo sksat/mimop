@@ -1,4 +1,4 @@
-use mimop_blue_pill::BluePillSystem;
+use mimop_blue_pill::BluePill;
 use mimop_core::{
     board::{BoardSystem, LedStates},
     board_io::{BoardInput, BoardSignals},
@@ -12,7 +12,7 @@ use mimop_testkit::{
 
 #[test]
 fn package_and_led() {
-    let mut b = BluePillSystem::new();
+    let mut b = BluePill::new();
     assert!(!b.led_on());
     assert!(b.input_capabilities().buttons.is_empty());
     assert!(b.set_button("user", true).is_err());
@@ -38,7 +38,7 @@ fn blink(name: &str, line: &[u8], hz: u64, end: u64, known: &[KnownBuild<'_>]) {
     let mut te = None;
     let mut enable = None;
     let mut run = |chunk: u64| {
-        let mut b = BluePillSystem::new();
+        let mut b = BluePill::new();
         b.load_elf(&elf).unwrap();
         assert_eq!(b.soc().scs().read(0xe000_ed14).unwrap(), 0);
         b.soc_mut().bus_mut().set_pad_edge_recording(true);
@@ -99,7 +99,7 @@ fn blink(name: &str, line: &[u8], hz: u64, end: u64, known: &[KnownBuild<'_>]) {
         let elapsed = pair[1].tick.0 - pair[0].tick.0;
         assert!(elapsed.abs_diff(period) <= if irq { 0 } else { 2 });
     }
-    let mut b = BluePillSystem::new();
+    let mut b = BluePill::new();
     b.load_elf(&elf).unwrap();
     b.run_until(Tick(enable + 1));
     assert!(b.led_on());
@@ -171,7 +171,7 @@ fn qadd_raises_undefined_instruction_usage_fault() {
     let Some(elf) = build_m3_asm(env!("CARGO_MANIFEST_DIR"), "dsp") else {
         return;
     };
-    let mut b = BluePillSystem::new();
+    let mut b = BluePill::new();
     b.load_elf(&elf).unwrap();
     b.run_until(Tick(50));
     assert_eq!(b.soc().peek(0x20000000, 4), Some(1 << 16));
@@ -183,7 +183,7 @@ fn adc_monitor_tracks_pa0() {
     let Some(elf) = build_m3_asm(env!("CARGO_MANIFEST_DIR"), "adc_monitor") else {
         return;
     };
-    let mut b = BluePillSystem::new();
+    let mut b = BluePill::new();
     b.load_elf(&elf).unwrap();
     for (start, voltage, line, lit) in [
         (0, 3.0, b"A0=0xe8b\r\n", true),
@@ -208,7 +208,7 @@ fn pwm_and_dma_replay() {
             return;
         };
         let run = |chunk: u64, restore: bool| {
-            let mut b = BluePillSystem::new();
+            let mut b = BluePill::new();
             if name == "adc_demo" {
                 assert_eq!(b.input_capabilities().adc_channels, 0x3ff);
                 b.set_adc_voltage(0, 1.65).unwrap();
@@ -231,7 +231,7 @@ fn pwm_and_dma_replay() {
                 if restore && end == 377 {
                     let bytes = b.save_state().unwrap();
                     let deadline = b.soc().bus().next_event();
-                    b = BluePillSystem::new();
+                    b = BluePill::new();
                     b.restore_state(&bytes).unwrap();
                     assert_eq!(b.soc().bus().next_event(), deadline);
                     assert_eq!(b.save_state().unwrap(), bytes);

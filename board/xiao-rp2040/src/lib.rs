@@ -4,7 +4,7 @@ pub use mimop_rp2040 as rp2040;
 pub use rp2040::board::DEFAULT_VARIANT;
 use rp2040::{Board, Wiring};
 pub struct XiaoRp2040Wiring;
-pub type XiaoRp2040System = Board<XiaoRp2040Wiring>;
+pub type XiaoRp2040 = Board<XiaoRp2040Wiring>;
 use mimop_core::board::{BoardMeta, PinFunction, PinMapping};
 pub use rp2040::board::ComponentError as XiaoRp2040ComponentError;
 pub struct XiaoRp2040Meta;

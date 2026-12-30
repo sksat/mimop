@@ -4,12 +4,12 @@ use mimop_core::{
     state::{SaveState, firmware_fingerprint, state_payload_bytes},
     time::Tick,
 };
-use mimop_nucleo_f446re::NucleoF446re;
-use mimop_nucleo_f446re::NucleoF446reSystem as Board;
+use mimop_nucleo_f446re::NucleoF446re as Board;
+use mimop_nucleo_f446re::NucleoF446reWiring;
 use mimop_stm32f4::Wiring;
 
 fn check(board: &Board, expected: &str) {
-    assert_eq!(NucleoF446re::SCHEMA_VERSION, 10);
+    assert_eq!(NucleoF446reWiring::SCHEMA_VERSION, 10);
     let bytes = board.save_state().unwrap();
     let hash = firmware_fingerprint(&state_payload_bytes(&bytes).unwrap())
         .iter()

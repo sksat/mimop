@@ -1,4 +1,4 @@
-use mimop_arduino_uno::ArduinoUnoSystem;
+use mimop_arduino_uno::ArduinoUno;
 use mimop_core::board::BoardSystem;
 use mimop_core::board_io::BoardInput;
 use mimop_core::fault::Fault;
@@ -6,7 +6,7 @@ use mimop_core::state::SaveState;
 
 #[test]
 fn next_lds_observes_sram_flip_after_restore() {
-    let mut step = ArduinoUnoSystem::new();
+    let mut step = ArduinoUno::new();
     let program = [0x00, 0x91, 0x00, 0x01, 0xfd, 0xcf];
     step.soc_mut().load_flash(0, &program);
     assert!(BoardSystem::step_one(&mut step));
@@ -17,7 +17,7 @@ fn next_lds_observes_sram_flip_after_restore() {
     })
     .unwrap();
     let bytes = step.save_state().unwrap();
-    let mut batch = ArduinoUnoSystem::new();
+    let mut batch = ArduinoUno::new();
     batch.restore_state(&bytes).unwrap();
     assert!(BoardSystem::step_one(&mut step));
     batch.run_until(step.current_tick());

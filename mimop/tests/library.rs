@@ -7,7 +7,7 @@ fn factory_load_restore_and_shared_clock() -> Result<(), Box<dyn std::error::Err
     let count = calls.clone();
     let mut emu = Emulator::with_board_factory("outside", move || {
         count.set(count.get() + 1);
-        Ok(mimop::boards::pico::PicoSystem::new())
+        Ok(mimop::boards::pico::Pico::new())
     })?;
     assert!(emu.load_firmware(b"bad").is_err());
     let saved = emu.save_state()?;

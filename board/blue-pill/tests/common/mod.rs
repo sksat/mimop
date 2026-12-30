@@ -1,4 +1,4 @@
-use mimop_blue_pill::BluePillSystem;
+use mimop_blue_pill::BluePill;
 use mimop_stm32f103::gpio::PortId;
 use mimop_testkit::firmware_pins::{KnownBuild, check};
 
@@ -27,7 +27,7 @@ pub fn check_rust(
     check(name, elf, &builds, observed);
 }
 
-pub fn led_edges(b: &mut BluePillSystem) -> Vec<(u64, bool)> {
+pub fn led_edges(b: &mut BluePill) -> Vec<(u64, bool)> {
     b.soc_mut()
         .bus_mut()
         .take_pad_edges()

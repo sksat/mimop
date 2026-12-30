@@ -1,4 +1,4 @@
-use mimop_arduino_uno::ArduinoUnoSystem;
+use mimop_arduino_uno::ArduinoUno;
 use mimop_core::{
     board::BoardSystem,
     board_io::{BoardInput, BoardSignals},
@@ -8,7 +8,7 @@ use mimop_core::{
 
 #[test]
 fn board_inputs_and_continuation() {
-    let mut board = ArduinoUnoSystem::new();
+    let mut board = ArduinoUno::new();
     board.soc_mut().load_flash(0, &0xcfffu16.to_le_bytes());
     board.drive_gpio(2, Some(true)).unwrap();
     board.set_adc_voltage(0, 1.25).unwrap();
@@ -16,7 +16,7 @@ fn board_inputs_and_continuation() {
     BoardSystem::run_until(&mut board, Tick(20));
     let bytes = board.save_state().unwrap();
     println!("Arduino UNO saved bytes: {}", bytes.len());
-    let mut restored = ArduinoUnoSystem::new();
+    let mut restored = ArduinoUno::new();
     restored.restore_state(&bytes).unwrap();
     assert_eq!(restored.save_state().unwrap(), bytes);
     assert_eq!(restored.host_adc_millivolts(0), Some(1250));

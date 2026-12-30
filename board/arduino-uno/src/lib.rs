@@ -5,7 +5,7 @@ impl Wiring for ArduinoUnoWiring {
     const ID: &'static str = "arduino-uno";
     const LED_PIN: u8 = 5;
 }
-pub type ArduinoUnoSystem = Board<ArduinoUnoWiring>;
+pub type ArduinoUno = Board<ArduinoUnoWiring>;
 #[cfg(test)]
 mod tests {
     use super::*;

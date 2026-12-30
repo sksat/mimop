@@ -11,7 +11,7 @@ mod format_tests {
         image[4..8].copy_from_slice(&0x101u32.to_le_bytes());
         image[0x10..0x14].copy_from_slice(b"Mu\x01\x03");
         let rom = BootRom::new(image).unwrap();
-        let source = PicoSystem::with_boot_mode(BootMode::RomFlash(rom.clone())).unwrap();
+        let source = Pico::with_boot_mode(BootMode::RomFlash(rom.clone())).unwrap();
 
         let fork = source.fork().unwrap();
         assert_eq!(fork.soc().boot_mode(), &BootMode::RomFlash(rom));
@@ -21,7 +21,7 @@ mod format_tests {
     #[test]
     fn default_payload_hash() {
         assert_eq!(SCHEMA_VERSION, 15);
-        let bytes = PicoSystem::new().save_state().unwrap();
+        let bytes = Pico::new().save_state().unwrap();
         let payload = state_payload_bytes(&bytes).unwrap();
         let hash = firmware_fingerprint(&payload)
             .iter()
@@ -34,7 +34,7 @@ mod format_tests {
     }
     #[test]
     fn firmware_fingerprint_is_header_provenance() {
-        let mut source = PicoSystem::new();
+        let mut source = Pico::new();
         source.set_firmware_fingerprint(Some([7; 32]));
         let bytes = source.save_state().unwrap();
         let header = mimop_core::state::peek_state_header(&bytes).unwrap();
@@ -43,7 +43,7 @@ mod format_tests {
             header.variant,
             mimop_core::state::variant_bytes(&source.soc().variant()).unwrap()
         );
-        let mut restored = PicoSystem::new();
+        let mut restored = Pico::new();
         restored.restore_state(&bytes).unwrap();
         assert_eq!(restored.firmware_fingerprint(), Some([7; 32]));
         assert_eq!(source.fork().unwrap().firmware_fingerprint(), Some([7; 32]));

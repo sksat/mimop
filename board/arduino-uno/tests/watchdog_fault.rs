@@ -1,4 +1,4 @@
-use mimop_arduino_uno::ArduinoUnoSystem;
+use mimop_arduino_uno::ArduinoUno;
 use mimop_core::board::BoardSystem;
 use mimop_core::board_io::BoardInput;
 use mimop_core::fault::Fault;
@@ -6,7 +6,7 @@ use mimop_core::time::Tick;
 
 #[test]
 fn watchdog_fault_sets_wdrf_and_retains_registers_and_tick() {
-    let mut board = ArduinoUnoSystem::new();
+    let mut board = ArduinoUno::new();
     board.soc_mut().current_tick = Tick(123);
     board.soc_mut().cpu.r[7] = 0x5a;
     let before = board.current_tick();

@@ -1,4 +1,4 @@
-use mimop_arduino_uno::ArduinoUnoSystem;
+use mimop_arduino_uno::ArduinoUno;
 use mimop_core::board::BoardSystem;
 use mimop_core::board_io::BoardInput;
 use mimop_core::time::Tick;
@@ -6,7 +6,7 @@ use mimop_testkit::board_diff::require_firmware_or_skip;
 
 type Sample = (u64, u64, u64, Vec<u8>);
 
-fn advance(board: &mut ArduinoUnoSystem, limit: u64, fast: bool) {
+fn advance(board: &mut ArduinoUno, limit: u64, fast: bool) {
     if fast {
         board.run_until(Tick(limit));
     } else {
@@ -16,7 +16,7 @@ fn advance(board: &mut ArduinoUnoSystem, limit: u64, fast: bool) {
     }
 }
 
-fn trace(board: &mut ArduinoUnoSystem, origin: u64, fast: bool) -> Vec<Sample> {
+fn trace(board: &mut ArduinoUno, origin: u64, fast: bool) -> Vec<Sample> {
     let mut samples = Vec::new();
     while board.current_tick().0 - origin < 3_000 {
         let next = board.current_tick().0 + 1;
@@ -42,7 +42,7 @@ fn reset_translates_firmware_uart_and_gpio_traces() {
         };
         for fast in [false, true] {
             for target in [127, 311] {
-                let mut restarted = ArduinoUnoSystem::new();
+                let mut restarted = ArduinoUno::new();
                 restarted.load_elf(&elf).unwrap();
                 advance(&mut restarted, target, fast);
                 while restarted.current_tick().0.is_multiple_of(8) {
@@ -53,7 +53,7 @@ fn reset_translates_firmware_uart_and_gpio_traces() {
                 restarted.reset().unwrap();
                 restarted.drain_uart_tx(0);
 
-                let mut fresh = ArduinoUnoSystem::new();
+                let mut fresh = ArduinoUno::new();
                 fresh.load_elf(&elf).unwrap();
                 let restarted_trace = trace(&mut restarted, origin, fast);
                 let fresh_trace = trace(&mut fresh, 0, fast);

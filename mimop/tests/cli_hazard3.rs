@@ -1,7 +1,7 @@
 #[path = "../../soc/rp2350/tests/hazard3/firmware.rs"]
 mod firmware;
 use mimop_core::board::BoardSystem;
-use mimop_pico2::{Pico2System, Tick};
+use mimop_pico2::{Pico2, Tick};
 use std::process::Command;
 #[test]
 fn pico2_uart_and_trace() {
@@ -11,7 +11,7 @@ fn pico2_uart_and_trace() {
     ) else {
         return;
     };
-    let mut board = Pico2System::new();
+    let mut board = Pico2::new();
     board.load_elf(&elf).unwrap();
     board.run_until(Tick(1000));
     assert_eq!(board.drain_uart_tx(0), b"H3");

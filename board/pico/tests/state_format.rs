@@ -1,7 +1,7 @@
 use mimop_core::board::BoardSystem;
 use mimop_core::state::{SaveState, state_payload_bytes};
 use mimop_core::time::Tick;
-use mimop_pico::PicoSystem;
+use mimop_pico::Pico;
 
 const FIXTURE: &[u8] = include_bytes!("fixtures/state/exercised.state");
 
@@ -13,7 +13,7 @@ fn fixture_payload_round_trips_and_continues() {
             .schema_version,
         15
     );
-    let mut board = PicoSystem::new();
+    let mut board = Pico::new();
     board.restore_state(FIXTURE).unwrap();
     assert_eq!(
         state_payload_bytes(FIXTURE).unwrap(),
@@ -38,7 +38,7 @@ fn fixture_payload_round_trips_and_continues() {
 #[ignore]
 fn bless_fixture() {
     assert_eq!(std::env::var("MIMOP_BLESS_STATE").as_deref(), Ok("1"));
-    let mut board = PicoSystem::new();
+    let mut board = Pico::new();
     let pc = 0x2000_0100;
     board.soc_mut().bus.sram_mut().load(pc, &[0xfe, 0xe7]);
     board.soc_mut().core0.cpu.pc = pc;
@@ -58,7 +58,7 @@ fn bless_fixture() {
 #[test]
 #[ignore]
 fn measure_two_million_ticks() {
-    let mut board = PicoSystem::new();
+    let mut board = Pico::new();
     let pc = 0x2000_0100;
     board.soc_mut().bus.sram_mut().load(pc, &[0xfe, 0xe7]);
     board.soc_mut().core0.cpu.pc = pc;
@@ -67,7 +67,7 @@ fn measure_two_million_ticks() {
     let bytes = board.save_state().unwrap();
     let save = start.elapsed();
     let raw = state_payload_bytes(&bytes).unwrap().len();
-    let mut restored = PicoSystem::new();
+    let mut restored = Pico::new();
     let start = std::time::Instant::now();
     restored.restore_state(&bytes).unwrap();
     let restore = start.elapsed();

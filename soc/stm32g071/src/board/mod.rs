@@ -324,6 +324,12 @@ impl<W: Wiring> BoardSystem for Board<W> {
         )
     }
 
+    fn set_firmware_fingerprint(&mut self, value: Option<[u8; 32]>) {
+        Self::set_firmware_fingerprint(self, value)
+    }
+    fn firmware_fingerprint(&self) -> Option<[u8; 32]> {
+        Self::firmware_fingerprint(self)
+    }
     fn board_name(&self) -> &'static str {
         W::ID
     }
@@ -678,5 +684,23 @@ impl<W: Wiring> BoardSignals for Board<W> {
         } else {
             format!("gpio{pin}")
         }
+    }
+}
+
+impl<W: Wiring> mimop_components::spi_target::SpiHost for Board<W> {
+    fn attach_spi(
+        &mut self,
+        target: Box<dyn mimop_components::spi_target::SpiTarget>,
+    ) -> Result<usize, String> {
+        mimop_components::bus_wiring::PinWiring::attach_spi_target(self, target)
+    }
+}
+
+impl<W: Wiring> mimop_components::i2c_target::I2cHost for Board<W> {
+    fn attach_i2c(
+        &mut self,
+        target: Box<dyn mimop_components::i2c_target::I2cTarget>,
+    ) -> Result<usize, String> {
+        mimop_components::bus_wiring::PinWiring::attach_i2c_target(self, target)
     }
 }

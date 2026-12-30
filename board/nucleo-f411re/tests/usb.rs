@@ -1,5 +1,5 @@
 use mimop_core::{board_io::BoardInput, state::SaveState, time::Tick, usb::Status};
-use mimop_nucleo_f411re::NucleoF411reSystem as Board;
+use mimop_nucleo_f411re::NucleoF411re as Board;
 #[test]
 fn external_connector() {
     let mut b = Board::new();

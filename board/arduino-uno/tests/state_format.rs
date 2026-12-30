@@ -1,4 +1,4 @@
-use mimop_arduino_uno::ArduinoUnoSystem;
+use mimop_arduino_uno::ArduinoUno;
 use mimop_core::board::BoardSystem;
 use mimop_core::state::{SaveState, state_payload_bytes};
 use mimop_core::time::Tick;
@@ -7,7 +7,7 @@ const FIXTURE: &[u8] = include_bytes!("fixtures/state/exercised.state");
 
 #[test]
 fn fixture_payload_round_trips_and_continues() {
-    let mut board = ArduinoUnoSystem::new();
+    let mut board = ArduinoUno::new();
     board.restore_state(FIXTURE).unwrap();
     assert_eq!(
         state_payload_bytes(FIXTURE).unwrap(),
@@ -32,7 +32,7 @@ fn fixture_payload_round_trips_and_continues() {
 #[ignore]
 fn bless_fixture() {
     assert_eq!(std::env::var("MIMOP_BLESS_STATE").as_deref(), Ok("1"));
-    let mut board = ArduinoUnoSystem::new();
+    let mut board = ArduinoUno::new();
     board.soc_mut().load_flash(0, &0xcfffu16.to_le_bytes());
     BoardSystem::run_until(&mut board, Tick(100));
     assert!(!BoardSystem::is_halted(&board));
@@ -50,14 +50,14 @@ fn bless_fixture() {
 #[test]
 #[ignore]
 fn measure_two_million_ticks() {
-    let mut board = ArduinoUnoSystem::new();
+    let mut board = ArduinoUno::new();
     board.soc_mut().load_flash(0, &0xcfffu16.to_le_bytes());
     BoardSystem::run_until(&mut board, Tick(2_000_000));
     let start = std::time::Instant::now();
     let bytes = board.save_state().unwrap();
     let save = start.elapsed();
     let raw = state_payload_bytes(&bytes).unwrap().len();
-    let mut restored = ArduinoUnoSystem::new();
+    let mut restored = ArduinoUno::new();
     let start = std::time::Instant::now();
     restored.restore_state(&bytes).unwrap();
     let restore = start.elapsed();

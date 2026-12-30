@@ -1,7 +1,7 @@
 use mimop_core::board::BoardSystem;
 use mimop_core::board_io::BoardInput;
 use mimop_core::time::Tick;
-use mimop_nucleo_g071rb::NucleoG071rbSystem;
+use mimop_nucleo_g071rb::NucleoG071rb;
 use mimop_stm32g071::gpio::PortId;
 use mimop_testkit::firmware::{G071HalElfs, build_g071_hal};
 use mimop_testkit::firmware_pins::{KnownBuild, check};
@@ -13,12 +13,12 @@ fn firmware() -> Option<&'static G071HalElfs> {
         .get_or_init(|| build_g071_hal(env!("CARGO_MANIFEST_DIR")))
         .as_ref()
 }
-fn board(elf: &[u8]) -> NucleoG071rbSystem {
-    let mut board = NucleoG071rbSystem::new();
+fn board(elf: &[u8]) -> NucleoG071rb {
+    let mut board = NucleoG071rb::new();
     board.load_elf(elf).unwrap();
     board
 }
-fn advance(board: &mut NucleoG071rbSystem, end: u64) {
+fn advance(board: &mut NucleoG071rb, end: u64) {
     board.run_until(Tick(end));
     assert!(
         !board.is_halted(),
@@ -170,7 +170,7 @@ fn bus_i2c() {
     let mut saved = None;
     // The example reports each result with hprintln!. STM32 boards provide no
     // semihosting service, so stop at the first BKPT 0xAB, after the write.
-    let at_semihosting = |b: &NucleoG071rbSystem| {
+    let at_semihosting = |b: &NucleoG071rb| {
         let pc = b.soc().cpu().pc;
         b.soc().peek(pc, 2) == Some(0xbeab)
     };
@@ -199,7 +199,7 @@ fn bus_i2c() {
             ..
         }
     ));
-    let mut restored = NucleoG071rbSystem::new();
+    let mut restored = NucleoG071rb::new();
     restored.restore_state(&saved.unwrap()).unwrap();
     restored.run_until(b.current_tick());
     assert_eq!(b.snapshot(), restored.snapshot());

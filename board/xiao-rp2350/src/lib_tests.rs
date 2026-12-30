@@ -10,7 +10,7 @@ mod tests {
         };
         let variant =
             ChipVariant::new(Stepping::Rp2350(Rp2350Stepping::A2), Package::Qfn60).unwrap();
-        let mut board = XiaoRp2350System::with_errata(
+        let mut board = XiaoRp2350::with_errata(
             ErrataConfig::new(variant).with_override("RP2350-E8", Override::ForceOff),
         )
         .unwrap();
@@ -26,7 +26,7 @@ mod tests {
 
     #[test]
     fn default_state() {
-        let sys = XiaoRp2350System::new();
+        let sys = XiaoRp2350::new();
         assert!(!sys.is_halted());
         assert_eq!(sys.current_tick(), Tick::ZERO);
         assert_eq!(sys.sys_clk_hz(), 150_000_000);
@@ -34,7 +34,7 @@ mod tests {
 
     #[test]
     fn gpio_snapshot_48_pins() {
-        let sys = XiaoRp2350System::new();
+        let sys = XiaoRp2350::new();
         let snap = sys.gpio_output_state();
         assert_eq!(snap.pin_count, 48);
     }
@@ -43,7 +43,7 @@ mod tests {
     fn gpio_snapshot_reflects_resolved_lo_and_hi_banks() {
         // Regression: `gpio_output_state()` once hard-coded 0; it must mirror
         // the SoC's resolved GPIO state on both banks.
-        let mut sys = XiaoRp2350System::new();
+        let mut sys = XiaoRp2350::new();
         sys.system.resolved_gpio.set_out(1 << 25);
         sys.system.resolved_gpio.set_oe(1 << 25);
         sys.system.resolved_gpio_hi.set_out(1 << 8); // hi bit 8 → GPIO40
@@ -59,7 +59,7 @@ mod tests {
     #[test]
     fn cpu_registers_exposes_real_arm_schema() {
         use mimop_core::board::{BoardDebug, RegValue};
-        let mut sys = XiaoRp2350System::new();
+        let mut sys = XiaoRp2350::new();
         if let mimop_rp2350::system::CpuCore::Arm(state) = &mut sys.system.core0 {
             state.reg.r[3] = 0xAABB_CCDD;
             state.reg.s[5] = 0x1234_5678;
@@ -81,7 +81,7 @@ mod tests {
         // rides along in the same value, so the two halves cannot drift apart.
         use mimop_core::board::BoardSystem;
         use mimop_core::rtt_poller::RttScanRange;
-        let mut sys = XiaoRp2350System::new();
+        let mut sys = XiaoRp2350::new();
         let cap = sys
             .rtt_capability()
             .expect("XIAO RP2350 must surface an RTT capability");
@@ -136,13 +136,13 @@ mod tests {
     fn user_led_default_off() {
         // At reset GPIO25 is not output-enabled, so the active-low user LED
         // reads OFF (an un-driven pin must never look lit).
-        let sys = XiaoRp2350System::new();
+        let sys = XiaoRp2350::new();
         assert_eq!(sys.led_states(), LedStates::Single { on: false });
     }
 
     #[test]
     fn led_states_reflects_gpio25_active_low() {
-        let mut sys = XiaoRp2350System::new();
+        let mut sys = XiaoRp2350::new();
         // Output-enabled and driven LOW → LED ON (active-low).
         sys.system.resolved_gpio.set_oe(1 << 25);
         sys.system.resolved_gpio.set_out(0);
@@ -161,7 +161,7 @@ mod tests {
 
     #[test]
     fn neopixel_power_and_data_observation() {
-        let mut sys = XiaoRp2350System::new();
+        let mut sys = XiaoRp2350::new();
         assert!(!sys.neopixel_power_on());
         assert!(!sys.neopixel_data_high());
         // GP23 = NeoPixel power (active-high), GP22 = WS2812 data line.
@@ -251,7 +251,7 @@ mod tests {
     #[test]
     fn read_memory_reads_sram() {
         use mimop_core::assert_dsl::MemWidth;
-        let mut sys = XiaoRp2350System::new();
+        let mut sys = XiaoRp2350::new();
         // Seed SRAM through the RTT memory accessor (same SoC memory).
         let addr = 0x2000_1000u32;
         sys.rtt_capability()
@@ -271,7 +271,7 @@ mod tests {
     #[test]
     fn load_elf_preserves_arch_selection() {
         use mimop_rp2350::system::{Arch, CpuCore};
-        let mut sys = XiaoRp2350System::with_arch(ArchSel {
+        let mut sys = XiaoRp2350::with_arch(ArchSel {
             core0: Arch::RiscV,
             core1: Arch::Arm,
         });
@@ -283,7 +283,7 @@ mod tests {
 
     #[test]
     fn push_uart_rx_routes_to_the_selected_port() {
-        let mut sys = XiaoRp2350System::new();
+        let mut sys = XiaoRp2350::new();
         sys.push_uart_rx(0, b'A');
         assert!(sys.system.periph.uart0.rx_available());
         assert!(!sys.system.periph.uart1.rx_available());
@@ -298,7 +298,7 @@ mod tests {
 
     #[test]
     fn load_elf_rejects_garbage_with_an_error() {
-        let mut sys = XiaoRp2350System::new();
+        let mut sys = XiaoRp2350::new();
         let err = sys
             .load_elf(b"not an elf")
             .expect_err("must reject garbage");
@@ -313,7 +313,7 @@ mod tests {
     #[test]
     fn fault_policy_is_selectable_and_survives_load_elf() {
         use mimop_core::board::{BoardSystem, FaultPolicy};
-        let mut sys = XiaoRp2350System::new();
+        let mut sys = XiaoRp2350::new();
         let board: &mut dyn BoardSystem = &mut sys;
         assert_eq!(board.fault_policy(), Some(FaultPolicy::Deliver));
         board
@@ -327,7 +327,7 @@ mod tests {
     #[test]
     fn mmio_policy_is_selectable_and_survives_load_elf() {
         use mimop_core::board::{BoardSystem, MmioPolicy};
-        let mut sys = XiaoRp2350System::new();
+        let mut sys = XiaoRp2350::new();
         let board: &mut dyn BoardSystem = &mut sys;
         assert_eq!(board.mmio_policy(), Some(MmioPolicy::Strict));
         board.set_mmio_policy(MmioPolicy::Lenient).unwrap();
@@ -342,7 +342,7 @@ mod tests {
     fn lockup_report_through_the_trait() {
         use mimop_core::board::BoardSystem;
         use mimop_rp2350::system::CpuCore;
-        let mut sys = XiaoRp2350System::new();
+        let mut sys = XiaoRp2350::new();
         // UDF in SRAM; VTOR = 0 (zeroed boot ROM): the escalated HardFault
         // enters vector 0 with T = 0 and locks up on INVSTATE.
         sys.system
@@ -407,7 +407,7 @@ mod board_io_contract_tests {
                 vec![],
             ),
         ] {
-            let board = XiaoRp2350System::with_arch(arch);
+            let board = XiaoRp2350::with_arch(arch);
             let registers = board.fault_capabilities().registers;
             assert_eq!(
                 registers.iter().map(|(core, _)| *core).collect::<Vec<_>>(),
@@ -421,7 +421,7 @@ mod board_io_contract_tests {
 
     #[test]
     fn host_drive_and_release_are_sampled_and_reported() {
-        let mut board = XiaoRp2350System::new();
+        let mut board = XiaoRp2350::new();
         assert_eq!(board.input_capabilities().gpio_drive_mask, (1u64 << 30) - 1);
         assert_eq!(board.pin_by_name("GP30"), None);
         board.drive_gpio(2, Some(true)).unwrap();
@@ -449,7 +449,7 @@ mod board_io_contract_tests {
 
     #[test]
     fn aliases_and_uart_capabilities_match_board() {
-        let board = XiaoRp2350System::new();
+        let board = XiaoRp2350::new();
         assert_eq!(board.pin_by_name("GP2"), Some(2));
         assert_eq!(board.pin_label(2), "gpio2");
         assert_eq!(board.input_capabilities().paced_uart_ports, 3);
@@ -465,7 +465,7 @@ mod board_io_detail_tests {
 
     #[test]
     fn drive_survives_firmware_reload() {
-        let mut board = XiaoRp2350System::new();
+        let mut board = XiaoRp2350::new();
         board.drive_gpio(2, Some(true)).unwrap();
         let _ = BoardSystem::load_elf(&mut board, &[]);
         assert_eq!(board.external_gpio_drive().level & 4, 4);
@@ -474,7 +474,7 @@ mod board_io_detail_tests {
 
     #[test]
     fn uart_line_config_uses_programmed_registers_and_rx_override() {
-        let mut board = XiaoRp2350System::new();
+        let mut board = XiaoRp2350::new();
         assert_eq!(board.uart_tx_line_config(0), None);
         board.soc_mut().periph.uart0.write(0x024, 26);
         board.soc_mut().periph.uart0.write(0x028, 3);
@@ -491,7 +491,7 @@ mod board_io_detail_tests {
     }
     #[test]
     fn header_aliases_follow_pin_map() {
-        let board = XiaoRp2350System::new();
+        let board = XiaoRp2350::new();
         assert_eq!(board.pin_by_name("D3"), Some(5));
         assert_eq!(board.pin_by_name("A0"), Some(26));
         assert_eq!(board.pin_by_name("D10"), Some(3));
@@ -499,7 +499,7 @@ mod board_io_detail_tests {
     }
     #[test]
     fn host_adc_shadow_survives_reload_and_rejects_invalid_input() {
-        let mut board = XiaoRp2350System::new();
+        let mut board = XiaoRp2350::new();
         assert_eq!(board.input_capabilities().adc_channels, 0b111);
         assert_eq!(board.host_adc_millivolts(0), None);
         board.set_adc_voltage(0, 1.650).unwrap();
@@ -527,7 +527,7 @@ mod board_io_detail_tests {
 
     #[test]
     fn adc_voltage_validation_and_half_up_conversion() {
-        let mut board = XiaoRp2350System::new();
+        let mut board = XiaoRp2350::new();
         board.set_adc_voltage(0, 1.2345).unwrap();
         assert_eq!(board.host_adc_millivolts(0), Some(1235));
         board.soc_mut().periph.adc_mut().write(Tick(0), 0, 1 | 4);
@@ -540,7 +540,7 @@ mod board_io_detail_tests {
 
     #[test]
     fn buttons_are_not_advertised() {
-        let mut board = XiaoRp2350System::new();
+        let mut board = XiaoRp2350::new();
         assert!(board.input_capabilities().buttons.is_empty());
         assert!(matches!(
             board.set_button("bootsel", true),
@@ -558,7 +558,7 @@ mod semihosting_tests {
     };
     #[test]
     fn board_driver_steps_then_intercepts() {
-        let mut board = XiaoRp2350System::new();
+        let mut board = XiaoRp2350::new();
         let pc = 0x2000_0100;
         mimop_core::rtt_poller::RttMemory::write_memory(
             board.soc_mut(),

@@ -1,7 +1,7 @@
 use mimop_core::board::{BoardSystem, LedStates};
 use mimop_core::board_io::{BoardInput, BoardSignals};
 use mimop_core::bus::BusAccessor;
-use mimop_nucleo_h743zi2::NucleoH743zi2System;
+use mimop_nucleo_h743zi2::NucleoH743zi2;
 
 #[test]
 fn observed_step_matches_plain_step_and_reports_retirement() {
@@ -10,8 +10,8 @@ fn observed_step_matches_plain_step_and_reports_retirement() {
     image[..4].copy_from_slice(&0x2000_9000u32.to_le_bytes());
     image[4..8].copy_from_slice(&0x0800_0041u32.to_le_bytes());
     image[0x40..0x44].copy_from_slice(&[0x00, 0xbf, 0xfe, 0xe7]);
-    let mut plain = NucleoH743zi2System::new();
-    let mut observed = NucleoH743zi2System::new();
+    let mut plain = NucleoH743zi2::new();
+    let mut observed = NucleoH743zi2::new();
     for board in [&mut plain, &mut observed] {
         board.soc_mut().bus_mut().load_flash(0, &image);
         board.soc_mut().reset().unwrap();
@@ -35,7 +35,7 @@ fn observed_step_matches_plain_step_and_reports_retirement() {
 
 #[test]
 fn fixed_wiring() {
-    let mut b = NucleoH743zi2System::new();
+    let mut b = NucleoH743zi2::new();
     assert_eq!(b.board_name(), "nucleo-h743zi2");
     for (name, pin) in [
         ("LD1", 16),
@@ -72,7 +72,7 @@ fn fixed_wiring() {
 fn vcp_requires_af7_at_frame_completion() {
     use mimop_core::board::UartRxAccept;
     use mimop_core::time::Tick;
-    let mut b = NucleoH743zi2System::new();
+    let mut b = NucleoH743zi2::new();
     let s = b.soc_mut();
     s.bus_mut()
         .load_flash(0, &[0, 0, 1, 32, 9, 0, 0, 8, 0xfe, 0xe7]);
@@ -99,7 +99,7 @@ fn vcp_requires_af7_at_frame_completion() {
 #[test]
 fn fault_capabilities_cover_the_same_ram_windows_as_injection() {
     use mimop_core::fault::Fault;
-    let mut b = NucleoH743zi2System::new();
+    let mut b = NucleoH743zi2::new();
     let caps = b.fault_capabilities();
     for addr in [
         0, 0x20000000, 0x24000000, 0x30000000, 0x30020000, 0x30040000, 0x38000000, 0x38800000,
@@ -113,7 +113,7 @@ fn fault_capabilities_cover_the_same_ram_windows_as_injection() {
 
 #[test]
 fn fitted_lse_crystal() {
-    let mut b = NucleoH743zi2System::new();
+    let mut b = NucleoH743zi2::new();
     let s = b.soc_mut();
     s.cpu_write32(0x5802_4800, 1 << 8).unwrap();
     s.cpu_write32(0x5802_4470, 1).unwrap();
@@ -129,7 +129,7 @@ fn rtt_prefers_dtcm_then_scans_sram_and_updates_the_ring() {
         (0x30000000, false),
         (0x38000000, false),
     ] {
-        let mut b = NucleoH743zi2System::new();
+        let mut b = NucleoH743zi2::new();
         let cap = b.rtt_capability().unwrap();
         let mut poller = RttPoller::with_config(RttPollerConfig {
             symbol_addr: None,
@@ -166,10 +166,10 @@ fn attached_devices_round_trip() {
         i2c::{I2cComponent, I2cId},
         spi::{SpiComponent, SpiId},
     };
-    let mut b = NucleoH743zi2System::new();
+    let mut b = NucleoH743zi2::new();
     b.attach_spi_component(SpiId::Spi6, SpiComponent::Loopback, Some((PortId::B, 3)));
     b.attach_i2c_component(I2cId::I2c4, I2cComponent::eeprom24(80, 256, 8, 1));
-    let mut copy = NucleoH743zi2System::new();
+    let mut copy = NucleoH743zi2::new();
     copy.restore_state(&b.save_state().unwrap()).unwrap();
     assert_eq!(copy.spi_port(SpiId::Spi6).components()[0].cs, Some(19));
     assert_eq!(copy.i2c_port(I2cId::I2c4).components().len(), 1);

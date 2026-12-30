@@ -1,6 +1,6 @@
 use mimop_core::{board::BoardSystem, state::SaveState};
 use mimop_core::{board_io::BoardInput, time::Tick, usb::Status};
-use mimop_nucleo_h743zi2::NucleoH743zi2System;
+use mimop_nucleo_h743zi2::NucleoH743zi2;
 
 #[test]
 fn embassy_cdc() {
@@ -25,7 +25,7 @@ fn embassy_cdc() {
             .success()
     );
     let elf = std::fs::read(target.join(triple).join("debug/usb-h743")).unwrap();
-    let mut b = NucleoH743zi2System::new();
+    let mut b = NucleoH743zi2::new();
     b.load_elf(&elf).unwrap();
     b.usb().unwrap().set_cable(true);
     for i in 1..=120 {

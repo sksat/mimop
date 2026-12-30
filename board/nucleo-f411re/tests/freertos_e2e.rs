@@ -1,7 +1,7 @@
 use mimop_core::board::{BoardInput, BoardSystem};
 use mimop_core::state::SaveState;
 use mimop_core::time::Tick;
-use mimop_nucleo_f411re::NucleoF411reSystem as Board;
+use mimop_nucleo_f411re::NucleoF411re as Board;
 use mimop_stm32f4 as soc;
 use mimop_testkit::firmware::build_f411_freertos as build_freertos;
 use mimop_testkit::firmware_pins::{KnownBuild, check};

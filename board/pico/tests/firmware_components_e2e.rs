@@ -1,6 +1,6 @@
 //! Firmware + external circuit end-to-end tests.
 //!
-//! These tests load real firmware ELFs into PicoSystem with external circuits attached,
+//! These tests load real firmware ELFs into Pico with external circuits attached,
 //! verifying that GPIO signals propagate correctly between firmware and circuit components.
 
 use std::sync::LazyLock;
@@ -8,7 +8,7 @@ use std::sync::LazyLock;
 use mimop_components::gpio::component::ComponentType;
 use mimop_components::gpio::graph::{ComponentInstance, Connection, GpioWiring};
 use mimop_core::time::Tick;
-use mimop_pico::PicoSystem;
+use mimop_pico::Pico;
 
 fn led(label: &str) -> ComponentInstance {
     ComponentInstance {
@@ -57,7 +57,7 @@ fn blink_firmware_lights_external_led_on_gpio25() {
         }
     };
 
-    let mut sys = PicoSystem::new();
+    let mut sys = Pico::new();
 
     let graph = GpioWiring {
         components: vec![led("ExtLED25")],
@@ -100,7 +100,7 @@ fn multi_gpio_firmware_with_multiple_leds() {
         }
     };
 
-    let mut sys = PicoSystem::new();
+    let mut sys = Pico::new();
 
     let graph = GpioWiring {
         components: vec![led("LED_GP0"), led("LED_GP2"), led("LED_GP25")],
@@ -152,7 +152,7 @@ fn button_press_visible_to_firmware_via_uart() {
         }
     };
 
-    let mut sys = PicoSystem::new();
+    let mut sys = Pico::new();
 
     let graph = GpioWiring {
         components: vec![button("BTN_GP0")],
@@ -196,7 +196,7 @@ fn button_not_pressed_firmware_sees_zero() {
         }
     };
 
-    let mut sys = PicoSystem::new();
+    let mut sys = Pico::new();
 
     // Attach button on GPIO0 but do NOT press
     let graph = GpioWiring {
@@ -238,7 +238,7 @@ fn button_and_led_circuit_with_firmware() {
         }
     };
 
-    let mut sys = PicoSystem::new();
+    let mut sys = Pico::new();
 
     let graph = GpioWiring {
         components: vec![button("BTN"), led("ExtLED")],
@@ -280,7 +280,7 @@ fn led_on_unused_gpio_stays_off() {
         }
     };
 
-    let mut sys = PicoSystem::new();
+    let mut sys = Pico::new();
 
     // Attach LED on GPIO15 (not used by blink_simple firmware)
     let graph = GpioWiring {

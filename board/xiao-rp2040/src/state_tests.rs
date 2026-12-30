@@ -11,7 +11,7 @@ mod format_tests {
         image[4..8].copy_from_slice(&0x101u32.to_le_bytes());
         image[0x10..0x14].copy_from_slice(b"Mu\x01\x03");
         let rom = BootRom::new(image).unwrap();
-        let source = XiaoRp2040System::with_boot_mode(BootMode::RomFlash(rom.clone())).unwrap();
+        let source = XiaoRp2040::with_boot_mode(BootMode::RomFlash(rom.clone())).unwrap();
 
         let fork = source.fork().unwrap();
         assert_eq!(fork.soc().boot_mode(), &BootMode::RomFlash(rom));
@@ -21,7 +21,7 @@ mod format_tests {
     #[test]
     fn default_payload_hash() {
         assert_eq!(SCHEMA_VERSION, 15);
-        let bytes = XiaoRp2040System::new().save_state().unwrap();
+        let bytes = XiaoRp2040::new().save_state().unwrap();
         let payload = state_payload_bytes(&bytes).unwrap();
         let hash = firmware_fingerprint(&payload)
             .iter()
@@ -34,7 +34,7 @@ mod format_tests {
     }
     #[test]
     fn firmware_fingerprint_is_header_provenance() {
-        let mut source = XiaoRp2040System::new();
+        let mut source = XiaoRp2040::new();
         source.set_firmware_fingerprint(Some([7; 32]));
         let bytes = source.save_state().unwrap();
         let header = mimop_core::state::peek_state_header(&bytes).unwrap();
@@ -43,7 +43,7 @@ mod format_tests {
             header.variant,
             mimop_core::state::variant_bytes(&source.soc().variant()).unwrap()
         );
-        let mut restored = XiaoRp2040System::new();
+        let mut restored = XiaoRp2040::new();
         restored.restore_state(&bytes).unwrap();
         assert_eq!(restored.firmware_fingerprint(), Some([7; 32]));
         assert_eq!(source.fork().unwrap().firmware_fingerprint(), Some([7; 32]));
@@ -51,7 +51,7 @@ mod format_tests {
     #[test]
     fn exercised_payload_hash() {
         assert_eq!(SCHEMA_VERSION, 15);
-        let mut board = XiaoRp2040System::new();
+        let mut board = XiaoRp2040::new();
         let base = 0x2000_0100;
         board
             .soc_mut()

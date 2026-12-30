@@ -8,19 +8,11 @@ use mimop_core::{board::BoardSystem, time::Tick};
 
 #[test]
 fn pico() {
-    run(
-        &mut mimop_pico::PicoSystem::new(),
-        "MIMOP_DMA_HIL_PICO",
-        false,
-    );
+    run(&mut mimop_pico::Pico::new(), "MIMOP_DMA_HIL_PICO", false);
 }
 #[test]
 fn pico2() {
-    run(
-        &mut mimop_pico2::Pico2System::new(),
-        "MIMOP_DMA_HIL_PICO2",
-        true,
-    );
+    run(&mut mimop_pico2::Pico2::new(), "MIMOP_DMA_HIL_PICO2", true);
 }
 
 fn run(board: &mut dyn BoardSystem, var: &str, pico2: bool) {

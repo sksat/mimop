@@ -1,6 +1,6 @@
 mod common;
 
-use mimop_blue_pill::BluePillSystem;
+use mimop_blue_pill::BluePill;
 use mimop_core::{board::BoardSystem, board_io::BoardInput, state::SaveState, time::Tick};
 use mimop_stm32f103::gpio::PortId;
 use mimop_stm32f103::{
@@ -17,14 +17,14 @@ fn firmware() -> Option<&'static F103HalElfs> {
         .as_ref()
 }
 
-fn load(elf: &[u8]) -> BluePillSystem {
-    let mut b = BluePillSystem::new();
+fn load(elf: &[u8]) -> BluePill {
+    let mut b = BluePill::new();
     b.load_elf(elf).unwrap();
     b.soc_mut().bus_mut().set_pad_edge_recording(true);
     b
 }
 
-fn run(b: &mut BluePillSystem, end: u64) {
+fn run(b: &mut BluePill, end: u64) {
     b.run_until(Tick(end));
     assert!(
         !b.is_halted(),

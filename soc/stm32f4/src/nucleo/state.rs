@@ -90,20 +90,20 @@ impl<B: NucleoProfile> Nucleo64F4<B> {
 #[cfg(test)]
 mod format_tests {
     use super::*;
-    struct NucleoF411re;
-    impl NucleoProfile for NucleoF411re {
+    struct NucleoF411reWiring;
+    impl NucleoProfile for NucleoF411reWiring {
         type Chip = crate::f411::Stm32f411;
         const ID: &'static str = "nucleo-f411re";
         const SCHEMA_VERSION: u32 = 11;
     }
-    type NucleoF411reSystem = Nucleo64F4<NucleoF411re>;
+    type NucleoF411re = Nucleo64F4<NucleoF411reWiring>;
 
     use mimop_core::state::{firmware_fingerprint, state_payload_bytes};
 
     #[test]
     fn inconsistent_component_state_is_rejected_atomically() {
         use mimop_core::board_io::BoardInput;
-        let mut source = NucleoF411reSystem::new();
+        let mut source = NucleoF411re::new();
         source
             .attach_bus_component(&"24c02,scl=PB8,sda=PB9".parse().unwrap())
             .unwrap();
@@ -119,8 +119,8 @@ mod format_tests {
 
     #[test]
     fn default_payload_hash() {
-        assert_eq!(NucleoF411re::SCHEMA_VERSION, 11);
-        let bytes = NucleoF411reSystem::new().save_state().unwrap();
+        assert_eq!(NucleoF411reWiring::SCHEMA_VERSION, 11);
+        let bytes = NucleoF411re::new().save_state().unwrap();
         let payload = state_payload_bytes(&bytes).unwrap();
         let hash = firmware_fingerprint(&payload)
             .iter()
@@ -133,12 +133,12 @@ mod format_tests {
     }
     #[test]
     fn firmware_fingerprint_is_header_provenance() {
-        let mut source = NucleoF411reSystem::new();
+        let mut source = NucleoF411re::new();
         source.set_firmware_fingerprint(Some([7; 32]));
         let bytes = source.save_state().unwrap();
         let header = mimop_core::state::peek_state_header(&bytes).unwrap();
         assert_eq!(header.firmware_fingerprint, Some([7; 32]));
-        let mut restored = NucleoF411reSystem::new();
+        let mut restored = NucleoF411re::new();
         restored.restore_state(&bytes).unwrap();
         assert_eq!(restored.firmware_fingerprint(), Some([7; 32]));
         assert_eq!(source.fork().unwrap().firmware_fingerprint(), Some([7; 32]));

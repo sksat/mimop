@@ -20,13 +20,13 @@ use mimop_core::{
     rtt_poller::{RttPoller, RttPollerConfig},
     time::Tick,
 };
-use mimop_nrf52840_dk::Dk;
+use mimop_nrf52840_dk::Nrf52840Dk;
 use mimop_testkit::firmware::build_nrf;
-use mimop_xiao_nrf52840::Xiao;
+use mimop_xiao_nrf52840::XiaoNrf52840;
 #[test]
 fn embassy_blinky() {
-    let mut dk = Dk::default();
-    let mut xiao = Xiao::default();
+    let mut dk = Nrf52840Dk::default();
+    let mut xiao = XiaoNrf52840::default();
     for (b, bin, pin) in [
         (&mut dk as &mut dyn BoardSystem, "dk-blinky", 13),
         (&mut xiao, "xiao-blinky", 26),
@@ -64,11 +64,11 @@ fn replay_sleep() {
     let Some(elf) = build_nrf(env!("CARGO_MANIFEST_DIR"), "firmware-embassy", "dk-blinky") else {
         return;
     };
-    let mut a = Dk::default();
-    let mut b = Dk::default();
+    let mut a = Nrf52840Dk::default();
+    let mut b = Nrf52840Dk::default();
     a.load_elf(&elf).unwrap();
     b.load_elf(&elf).unwrap();
-    let save = |b: &Dk| b.save_state_with(StateCodec::Postcard).unwrap();
+    let save = |b: &Nrf52840Dk| b.save_state_with(StateCodec::Postcard).unwrap();
     for _ in 0..10_000 {
         assert!(a.step_one())
     }
@@ -76,7 +76,7 @@ fn replay_sleep() {
     assert!(save(&a) == save(&b));
     a.run_until(Tick(21_234_567));
     let state = a.save_state().unwrap();
-    assert!(Xiao::default().restore_state(&state).is_err());
+    assert!(XiaoNrf52840::default().restore_state(&state).is_err());
     b.restore_state(&state).unwrap();
     a.run_until(Tick(31_999_000));
     b.run_until(Tick(32_020_000));

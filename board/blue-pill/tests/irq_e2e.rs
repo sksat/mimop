@@ -1,4 +1,4 @@
-use mimop_blue_pill::BluePillSystem;
+use mimop_blue_pill::BluePill;
 use mimop_core::{
     board::{BoardSystem, UartRxAccept},
     board_io::{BoardInput, BoardSignals},
@@ -13,7 +13,7 @@ fn echo_and_falling_edges_wake_wfi() {
         return;
     };
     let run = |chunk: u64| {
-        let mut b = BluePillSystem::new();
+        let mut b = BluePill::new();
         b.load_elf(&elf).unwrap();
         b.soc_mut().bus_mut().set_pad_edge_recording(true);
         for tick in [1000, 3000, 3500, 4000, 6000, 7000] {

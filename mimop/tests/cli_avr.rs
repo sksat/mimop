@@ -1,4 +1,4 @@
-use mimop_arduino_uno::ArduinoUnoSystem;
+use mimop_arduino_uno::ArduinoUno;
 use mimop_core::state::SaveState;
 use std::process::Command;
 
@@ -36,7 +36,7 @@ fn avr_fuse_bytes_select_boot_address() {
         "{}",
         String::from_utf8_lossy(&out.stderr)
     );
-    let mut b = ArduinoUnoSystem::new();
+    let mut b = ArduinoUno::new();
     b.restore_state(&std::fs::read(save).unwrap()).unwrap();
     assert_eq!(b.soc().cpu.pc, 0x3f00);
     let f = b.soc().flash_controller.fuses;

@@ -1,7 +1,7 @@
 use mimop_core::{
     board::BoardSystem, board_io::BoardInput, state::SaveState, time::Tick, usb::Status,
 };
-use mimop_nucleo_l476rg::NucleoL476rgSystem as Board;
+use mimop_nucleo_l476rg::NucleoL476rg as Board;
 #[test]
 fn embassy_cdc() {
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");

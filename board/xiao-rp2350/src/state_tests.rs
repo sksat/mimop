@@ -6,7 +6,7 @@ mod format_tests {
     #[test]
     fn usb_cable_survives_fork() {
         use mimop_core::board_io::BoardInput;
-        let mut board = XiaoRp2350System::new();
+        let mut board = XiaoRp2350::new();
         assert!(!board.usb().unwrap().cable_plugged());
         board.usb().unwrap().set_cable(true);
         assert!(board.fork().unwrap().usb().unwrap().cable_plugged());
@@ -15,7 +15,7 @@ mod format_tests {
     #[test]
     fn default_payload_hash() {
         assert_eq!(SCHEMA_VERSION, 16);
-        let bytes = XiaoRp2350System::new().save_state().unwrap();
+        let bytes = XiaoRp2350::new().save_state().unwrap();
         let payload = state_payload_bytes(&bytes).unwrap();
         let hash = firmware_fingerprint(&payload)
             .iter()
@@ -28,7 +28,7 @@ mod format_tests {
     }
     #[test]
     fn firmware_fingerprint_is_header_provenance() {
-        let mut source = XiaoRp2350System::new();
+        let mut source = XiaoRp2350::new();
         source.set_firmware_fingerprint(Some([7; 32]));
         let bytes = source.save_state().unwrap();
         let header = mimop_core::state::peek_state_header(&bytes).unwrap();
@@ -37,7 +37,7 @@ mod format_tests {
             header.variant,
             mimop_core::state::variant_bytes(&source.system.variant()).unwrap()
         );
-        let mut restored = XiaoRp2350System::new();
+        let mut restored = XiaoRp2350::new();
         restored.restore_state(&bytes).unwrap();
         assert_eq!(restored.firmware_fingerprint(), Some([7; 32]));
         assert_eq!(source.fork().unwrap().firmware_fingerprint(), Some([7; 32]));
@@ -45,7 +45,7 @@ mod format_tests {
     #[test]
     fn exercised_payload_hash() {
         assert_eq!(SCHEMA_VERSION, 16);
-        let mut board = XiaoRp2350System::new();
+        let mut board = XiaoRp2350::new();
         let base = 0x2000_0100;
         board
             .system

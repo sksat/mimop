@@ -1,4 +1,4 @@
-use mimop_blue_pill::BluePillSystem;
+use mimop_blue_pill::BluePill;
 use mimop_core::{board::BoardSystem, state::SaveState, time::Tick};
 use mimop_stm32f103::gpio::PortId;
 
@@ -9,7 +9,7 @@ fn resume_mid_frame_and_mid_blink() {
         return;
     };
     let run = |checkpoints: &[u64]| {
-        let mut b = BluePillSystem::new();
+        let mut b = BluePill::new();
         b.load_elf(&elf).unwrap();
         b.soc_mut().bus_mut().set_pad_edge_recording(true);
         let mut edges = Vec::new();
@@ -21,7 +21,7 @@ fn resume_mid_frame_and_mid_blink() {
             frames.extend(b.soc_mut().bus_mut().take_tx_on_pin(PortId::A, 9));
             if tick < 40000 {
                 let bytes = b.save_state().unwrap();
-                b = BluePillSystem::new();
+                b = BluePill::new();
                 b.restore_state(&bytes).unwrap();
                 assert_eq!(b.save_state().unwrap(), bytes);
                 b.soc_mut().bus_mut().set_pad_edge_recording(true);
@@ -44,7 +44,7 @@ fn three_independent_uart_wires_survive_restore() {
     else {
         return;
     };
-    let mut b = BluePillSystem::new();
+    let mut b = BluePill::new();
     b.drive_gpio(1, Some(true)).unwrap();
     b.load_elf(&elf).unwrap();
     b.run_until(Tick(57000));

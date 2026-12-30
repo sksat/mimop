@@ -3,14 +3,14 @@
 use mimop_core::{board::BoardSystem, rtt_poller::RttScanRange};
 use mimop_stm32f4::{Board, Wiring};
 
-pub struct NucleoF411re;
-impl Wiring for NucleoF411re {
+pub struct NucleoF411reWiring;
+impl Wiring for NucleoF411reWiring {
     type Chip = mimop_stm32f4::f411::Stm32f411;
     const ID: &'static str = "nucleo-f411re";
     const SCHEMA_VERSION: u32 = 11;
 }
 
-pub type NucleoF411reSystem = Board<NucleoF411re>;
+pub type NucleoF411re = Board<NucleoF411reWiring>;
 
 #[cfg(test)]
 mod rtt_tests {
@@ -18,7 +18,7 @@ mod rtt_tests {
 
     #[test]
     fn rtt_capability_round_trips_entire_f411_sram_window() {
-        let mut board = NucleoF411reSystem::new();
+        let mut board = NucleoF411re::new();
         let cap = board.rtt_capability().unwrap();
         assert_eq!(cap.scan_range, RttScanRange::stm32f411re());
         for addr in [0x2000_0000, 0x2001_fff8] {
@@ -34,7 +34,7 @@ mod rtt_tests {
 
     #[test]
     fn rtt_capability_is_available_via_board_trait_object() {
-        let mut board: Box<dyn BoardSystem> = Box::new(NucleoF411reSystem::new());
+        let mut board: Box<dyn BoardSystem> = Box::new(NucleoF411re::new());
         assert_eq!(
             board.rtt_capability().unwrap().scan_range,
             RttScanRange::stm32f411re()
@@ -49,7 +49,7 @@ mod mmio_tests {
 
     #[test]
     fn board_forwards_mmio_policy_and_warning_records() {
-        let mut board = NucleoF411reSystem::new();
+        let mut board = NucleoF411re::new();
         assert_eq!(board.mmio_policy(), Some(MmioPolicy::Strict));
         board.set_mmio_policy(MmioPolicy::Lenient).unwrap();
         assert_eq!(board.mmio_policy(), Some(MmioPolicy::Lenient));

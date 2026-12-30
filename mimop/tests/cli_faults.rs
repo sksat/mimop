@@ -9,13 +9,13 @@ fn dma_fault_capabilities_and_idle_rejection() {
         channel: 0,
         kind: DmaBusErrorKind::Read,
     };
-    let mut board = mimop_pico::PicoSystem::new();
+    let mut board = mimop_pico::Pico::new();
     assert_eq!(board.fault_capabilities().dma_channels, 12);
     assert!(
         matches!(board.inject_fault(&fault), Err(InputError::InvalidArgument(s)) if s == "channel 0 is idle")
     );
-    let mut uno = mimop_arduino_uno::ArduinoUnoSystem::new();
-    let mut stm = mimop_nucleo_f411re::NucleoF411reSystem::new();
+    let mut uno = mimop_arduino_uno::ArduinoUno::new();
+    let mut stm = mimop_nucleo_f411re::NucleoF411re::new();
     assert_eq!(uno.fault_capabilities().dma_channels, 0);
     assert_eq!(stm.fault_capabilities().dma_channels, 0);
     assert!(matches!(
@@ -234,43 +234,40 @@ fn board_register_flash_contract<B: BoardSystem + BoardInput + SaveState>(
 
 #[test]
 fn all_boards_register_and_flash_contract() {
-    board_register_flash_contract(mimop_pico::PicoSystem::new(), mimop_pico::PicoSystem::new());
+    board_register_flash_contract(mimop_pico::Pico::new(), mimop_pico::Pico::new());
     board_register_flash_contract(
-        mimop_xiao_rp2040::XiaoRp2040System::new(),
-        mimop_xiao_rp2040::XiaoRp2040System::new(),
+        mimop_xiao_rp2040::XiaoRp2040::new(),
+        mimop_xiao_rp2040::XiaoRp2040::new(),
+    );
+    board_register_flash_contract(mimop_pico2::Pico2::new(), mimop_pico2::Pico2::new());
+    board_register_flash_contract(
+        mimop_xiao_rp2350::XiaoRp2350::new(),
+        mimop_xiao_rp2350::XiaoRp2350::new(),
     );
     board_register_flash_contract(
-        mimop_pico2::Pico2System::new(),
-        mimop_pico2::Pico2System::new(),
+        mimop_nucleo_f411re::NucleoF411re::new(),
+        mimop_nucleo_f411re::NucleoF411re::new(),
     );
     board_register_flash_contract(
-        mimop_xiao_rp2350::XiaoRp2350System::new(),
-        mimop_xiao_rp2350::XiaoRp2350System::new(),
+        mimop_nucleo_h743zi2::NucleoH743zi2::new(),
+        mimop_nucleo_h743zi2::NucleoH743zi2::new(),
     );
     board_register_flash_contract(
-        mimop_nucleo_f411re::NucleoF411reSystem::new(),
-        mimop_nucleo_f411re::NucleoF411reSystem::new(),
-    );
-    board_register_flash_contract(
-        mimop_nucleo_h743zi2::NucleoH743zi2System::new(),
-        mimop_nucleo_h743zi2::NucleoH743zi2System::new(),
-    );
-    board_register_flash_contract(
-        mimop_nucleo_h753zi::NucleoH753ziSystem::new(),
-        mimop_nucleo_h753zi::NucleoH753ziSystem::new(),
+        mimop_nucleo_h753zi::NucleoH753zi::new(),
+        mimop_nucleo_h753zi::NucleoH753zi::new(),
     );
 }
 
 #[test]
 fn avr_flash_is_program_memory_and_survives_restore() {
-    let mut board = mimop_arduino_uno::ArduinoUnoSystem::new();
+    let mut board = mimop_arduino_uno::ArduinoUno::new();
     let before = board.save_state().unwrap();
     board
         .inject_fault(&Fault::FlashXor { addr: 0, xor: 1 })
         .unwrap();
     let bytes = board.save_state().unwrap();
     assert_ne!(bytes, before);
-    let mut restored = mimop_arduino_uno::ArduinoUnoSystem::new();
+    let mut restored = mimop_arduino_uno::ArduinoUno::new();
     restored.restore_state(&bytes).unwrap();
     assert_eq!(restored.save_state().unwrap(), bytes);
     assert!(
@@ -287,57 +284,57 @@ fn avr_flash_is_program_memory_and_survives_restore() {
 #[test]
 fn all_boards_accept_only_declared_sram() {
     board_sram_contract(
-        mimop_pico::PicoSystem::new(),
-        mimop_pico::PicoSystem::new(),
+        mimop_pico::Pico::new(),
+        mimop_pico::Pico::new(),
         0x2000_0000,
         0x42000,
         &[0, 0x1000_0000, 0x4000_0000, 0x2004_2000, u64::MAX],
     );
     board_sram_contract(
-        mimop_xiao_rp2040::XiaoRp2040System::new(),
-        mimop_xiao_rp2040::XiaoRp2040System::new(),
+        mimop_xiao_rp2040::XiaoRp2040::new(),
+        mimop_xiao_rp2040::XiaoRp2040::new(),
         0x2000_0000,
         0x42000,
         &[0, 0x1000_0000, 0x4000_0000, 0x2004_2000],
     );
     board_sram_contract(
-        mimop_pico2::Pico2System::new(),
-        mimop_pico2::Pico2System::new(),
+        mimop_pico2::Pico2::new(),
+        mimop_pico2::Pico2::new(),
         0x2000_0000,
         0x82000,
         &[0, 0x1000_0000, 0x4000_0000, 0x2008_2000],
     );
     board_sram_contract(
-        mimop_xiao_rp2350::XiaoRp2350System::new(),
-        mimop_xiao_rp2350::XiaoRp2350System::new(),
+        mimop_xiao_rp2350::XiaoRp2350::new(),
+        mimop_xiao_rp2350::XiaoRp2350::new(),
         0x2000_0000,
         0x82000,
         &[0, 0x1000_0000, 0x4000_0000, 0x2008_2000],
     );
     board_sram_contract(
-        mimop_arduino_uno::ArduinoUnoSystem::new(),
-        mimop_arduino_uno::ArduinoUnoSystem::new(),
+        mimop_arduino_uno::ArduinoUno::new(),
+        mimop_arduino_uno::ArduinoUno::new(),
         0x100,
         0x800,
         &[0, 0xff, 0x900, 0x1000],
     );
     board_sram_contract(
-        mimop_nucleo_f411re::NucleoF411reSystem::new(),
-        mimop_nucleo_f411re::NucleoF411reSystem::new(),
+        mimop_nucleo_f411re::NucleoF411re::new(),
+        mimop_nucleo_f411re::NucleoF411re::new(),
         0x2000_0000,
         0x20000,
         &[0, 0x0800_0000, 0x4000_0000, 0x2002_0000],
     );
     board_sram_contract(
-        mimop_nucleo_h743zi2::NucleoH743zi2System::new(),
-        mimop_nucleo_h743zi2::NucleoH743zi2System::new(),
+        mimop_nucleo_h743zi2::NucleoH743zi2::new(),
+        mimop_nucleo_h743zi2::NucleoH743zi2::new(),
         0x2000_0000,
         0x20000,
         &[0x10000, 0x0800_0000, 0x4000_0000, 0x2002_0000],
     );
     board_sram_contract(
-        mimop_nucleo_h753zi::NucleoH753ziSystem::new(),
-        mimop_nucleo_h753zi::NucleoH753ziSystem::new(),
+        mimop_nucleo_h753zi::NucleoH753zi::new(),
+        mimop_nucleo_h753zi::NucleoH753zi::new(),
         0x2000_0000,
         0x20000,
         &[0x10000, 0x0800_0000, 0x4000_0000, 0x2002_0000],

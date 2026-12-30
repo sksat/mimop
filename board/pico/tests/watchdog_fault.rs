@@ -1,12 +1,12 @@
 use mimop_core::board_io::BoardInput;
 use mimop_core::fault::Fault;
 use mimop_core::time::Tick;
-use mimop_pico::PicoSystem;
+use mimop_pico::Pico;
 use mimop_rp_common::write_kind::WriteKind;
 
 #[test]
 fn selected_watchdog_domains_restart_cores_and_retain_sram() {
-    let mut board = PicoSystem::new();
+    let mut board = Pico::new();
     board.soc_mut().set_boot_params(0x2000_0100, 0x2004_1000, 0);
     board.soc_mut().current_tick = Tick(123);
     board.soc_mut().bus.sram_mut().write8(0x2000_0200, 0x5a);
@@ -34,7 +34,7 @@ fn selected_watchdog_domains_restart_cores_and_retain_sram() {
 
 #[test]
 fn unselected_watchdog_domains_leave_cores_running() {
-    let mut board = PicoSystem::new();
+    let mut board = Pico::new();
     board.soc_mut().set_boot_params(0x2000_0100, 0x2004_1000, 0);
     board.soc_mut().core0.cpu.pc = 0x2000_0300;
     board.soc_mut().core0.cpu.r[0] = 0xdead_beef;

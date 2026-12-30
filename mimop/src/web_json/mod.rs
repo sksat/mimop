@@ -7,5 +7,6 @@ pub(crate) fn builtin(name: &str) -> Result<Box<dyn crate::BuiltinBoard>, crate:
     Emulator::create(name, &Default::default())
 }
 
+pub use boot_config::WebBootRom;
 #[cfg(all(test, feature = "cli"))]
 pub(crate) use bridge::snapshot_all_json;

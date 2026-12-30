@@ -2,7 +2,7 @@ use mimop_core::board::BoardSystem;
 use mimop_core::board_io::{BoardInput, BoardSignals};
 use mimop_core::bus::BusAccessor;
 use mimop_core::state::{SaveState, StateError};
-use mimop_nucleo_l476rg::NucleoL476rgSystem;
+use mimop_nucleo_l476rg::NucleoL476rg;
 
 #[test]
 fn observed_step_matches_plain_step_and_reports_retirement() {
@@ -11,8 +11,8 @@ fn observed_step_matches_plain_step_and_reports_retirement() {
     image[..4].copy_from_slice(&0x2000_9000u32.to_le_bytes());
     image[4..8].copy_from_slice(&0x0800_0041u32.to_le_bytes());
     image[0x40..0x44].copy_from_slice(&[0x00, 0xbf, 0xfe, 0xe7]);
-    let mut plain = NucleoL476rgSystem::new();
-    let mut observed = NucleoL476rgSystem::new();
+    let mut plain = NucleoL476rg::new();
+    let mut observed = NucleoL476rg::new();
     for board in [&mut plain, &mut observed] {
         board.soc_mut().bus_mut().load_flash(0, &image);
         board.soc_mut().reset().unwrap();
@@ -36,7 +36,7 @@ fn observed_step_matches_plain_step_and_reports_retirement() {
 
 #[test]
 fn pin_names_follow_bonded_pads() {
-    let mut b = NucleoL476rgSystem::new();
+    let mut b = NucleoL476rg::new();
     let pads = ((1u64 << 48) - 1) | (1 << 50);
     assert_eq!(b.input_capabilities().gpio_drive_mask, pads);
     for pin in 0..64 {
@@ -54,7 +54,7 @@ fn pin_names_follow_bonded_pads() {
 
 #[test]
 fn um1724_fixed_wires_and_state_round_trip() {
-    let mut board = NucleoL476rgSystem::new();
+    let mut board = NucleoL476rg::new();
     assert_eq!(board.board_name(), "nucleo-l476rg");
     assert_eq!(board.sys_clk_hz(), 4_000_000);
     assert_eq!(board.pin_by_name("LD2"), Some(5));
@@ -88,7 +88,7 @@ fn um1724_fixed_wires_and_state_round_trip() {
         0
     );
     let saved = board.save_state().unwrap();
-    let mut restored = NucleoL476rgSystem::new();
+    let mut restored = NucleoL476rg::new();
     restored.restore_state(&saved).unwrap();
     assert_eq!(restored.snapshot(), board.snapshot());
     assert!(matches!(
@@ -103,7 +103,7 @@ fn um1724_fixed_wires_and_state_round_trip() {
 
 #[test]
 fn usart2_rx_is_routed_from_pa3_af7() {
-    let mut board = NucleoL476rgSystem::new();
+    let mut board = NucleoL476rg::new();
     let bus = board.soc_mut().bus_mut();
     bus.write32(&(), 0x4002_104c, 1).unwrap();
     bus.write32(&(), 0x4002_1058, 1 << 17).unwrap();
@@ -132,7 +132,7 @@ fn usart2_rx_is_routed_from_pa3_af7() {
 
 #[test]
 fn rtt_spans_the_contiguous_alias() {
-    let mut board = NucleoL476rgSystem::new();
+    let mut board = NucleoL476rg::new();
     let rtt = board.rtt_capability().unwrap();
     assert_eq!(rtt.scan_range.sram_size, 128 * 1024);
     assert_eq!(rtt.memory.write_memory(0x20017fff, &[1, 2]), 2);

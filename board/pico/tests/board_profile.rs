@@ -1,5 +1,5 @@
+use mimop_pico::Pico;
 use mimop_pico::PicoMeta;
-use mimop_pico::PicoSystem;
 use mimop_rp2040::board::{BoardMeta, PinFunction};
 use std::collections::HashSet;
 
@@ -126,18 +126,18 @@ fn pico_has_adc_pins() {
 
 #[test]
 fn pico_system_new_works() {
-    let _sys = PicoSystem::new();
+    let _sys = Pico::new();
 }
 
 #[test]
 fn pico_led_off_initially() {
-    let sys = PicoSystem::new();
+    let sys = Pico::new();
     assert!(!sys.led_on());
 }
 
 #[test]
 fn pico_led_on_after_gpio25_high() {
-    let mut sys = PicoSystem::new();
+    let mut sys = Pico::new();
     sys.soc_mut().write_io_bank0(0x40014000 + 25 * 8 + 4, 5);
     sys.soc_mut().write_sio(0x010, 1 << 25);
     sys.soc_mut().write_sio(0x020, 1 << 25);
@@ -147,7 +147,7 @@ fn pico_led_on_after_gpio25_high() {
 
 #[test]
 fn pico_led_off_when_gpio25_low() {
-    let mut sys = PicoSystem::new();
+    let mut sys = Pico::new();
     sys.soc_mut().write_io_bank0(0x40014000 + 25 * 8 + 4, 5);
     sys.soc_mut().write_sio(0x010, 0);
     sys.soc_mut().write_sio(0x020, 1 << 25);
@@ -157,7 +157,7 @@ fn pico_led_off_when_gpio25_low() {
 
 #[test]
 fn pico_led_off_when_gpio25_not_output() {
-    let mut sys = PicoSystem::new();
+    let mut sys = Pico::new();
     sys.soc_mut().write_io_bank0(0x40014000 + 25 * 8 + 4, 5);
     sys.soc_mut().write_sio(0x010, 1 << 25);
     sys.soc_mut().write_sio(0x020, 0);
@@ -167,13 +167,13 @@ fn pico_led_off_when_gpio25_not_output() {
 
 #[test]
 fn pico_usb_detached_initially() {
-    let sys = PicoSystem::new();
+    let sys = Pico::new();
     assert!(!sys.usb_attached());
 }
 
 #[test]
 fn pico_usb_attach_sets_gpio24_input_high() {
-    let mut sys = PicoSystem::new();
+    let mut sys = Pico::new();
     sys.set_usb_attached(true);
     assert!(sys.usb_attached());
     let input = sys.soc().resolved_gpio.input();
@@ -185,7 +185,7 @@ fn pico_usb_attach_sets_gpio24_input_high() {
 
 #[test]
 fn pico_usb_detach_clears_gpio24_input() {
-    let mut sys = PicoSystem::new();
+    let mut sys = Pico::new();
     sys.set_usb_attached(true);
     sys.set_usb_attached(false);
     assert!(!sys.usb_attached());
@@ -198,7 +198,7 @@ fn pico_usb_detach_clears_gpio24_input() {
 
 #[test]
 fn pico_usb_attach_does_not_clobber_external_gpio() {
-    let mut sys = PicoSystem::new();
+    let mut sys = Pico::new();
     sys.set_gpio_input(1 << 0);
     sys.set_usb_attached(true);
     let input = sys.soc().resolved_gpio.input();
@@ -211,7 +211,7 @@ fn pico_usb_attach_does_not_clobber_external_gpio() {
 
 #[test]
 fn pico_external_gpio_does_not_clobber_usb_attach() {
-    let mut sys = PicoSystem::new();
+    let mut sys = Pico::new();
     sys.set_usb_attached(true);
     sys.set_gpio_input(1 << 5);
     let input = sys.soc().resolved_gpio.input();
@@ -224,13 +224,13 @@ fn pico_external_gpio_does_not_clobber_usb_attach() {
 
 #[test]
 fn pico_bootsel_not_pressed_initially() {
-    let sys = PicoSystem::new();
+    let sys = Pico::new();
     assert!(!sys.bootsel_pressed());
 }
 
 #[test]
 fn pico_bootsel_press_and_release() {
-    let mut sys = PicoSystem::new();
+    let mut sys = Pico::new();
     sys.set_bootsel(true);
     assert!(sys.bootsel_pressed());
     sys.set_bootsel(false);
@@ -240,14 +240,14 @@ fn pico_bootsel_press_and_release() {
 #[test]
 fn usb_port_drives_vbus_and_survives_state_restore() {
     use mimop_core::{board_io::BoardInput, state::SaveState};
-    let mut board = PicoSystem::new();
+    let mut board = Pico::new();
     let usb = board.usb().unwrap();
     usb.set_cable(true);
     usb.set_dtr(false);
     usb.send(b"pending");
     assert_ne!(board.soc().resolved_gpio.input() & (1 << 24), 0);
     let state = board.save_state().unwrap();
-    let mut restored = PicoSystem::new();
+    let mut restored = Pico::new();
     restored.restore_state(&state).unwrap();
     assert!(restored.usb().unwrap().cable_plugged());
     assert!(state == restored.save_state().unwrap());

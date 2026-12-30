@@ -5,7 +5,7 @@ use mimop_core::time::Tick;
 use mimop_testkit::firmware::{
     PICO_SDK_HELLO_SERIAL_LINE, PICO_SDK_HELLO_TIMER_PREFIX, SdkElfs, build_pico_sdk_rp2350,
 };
-use mimop_xiao_rp2350::XiaoRp2350System;
+use mimop_xiao_rp2350::XiaoRp2350;
 use std::sync::OnceLock;
 
 const TICKS_PER_US: u64 = 150;
@@ -20,7 +20,7 @@ fn firmware() -> Option<&'static SdkElfs> {
 #[test]
 fn sdk_hello_adc_uses_board_voltage_input() {
     let Some(fw) = firmware() else { return };
-    let mut board = XiaoRp2350System::new();
+    let mut board = XiaoRp2350::new();
     board.load_elf(&fw.hello_adc).unwrap();
     board.set_adc_voltage(0, 1.650).unwrap();
     board.run_until(Tick(15_000_000));
@@ -32,12 +32,12 @@ fn sdk_hello_adc_uses_board_voltage_input() {
         "{output}"
     );
 }
-fn advance(board: &mut XiaoRp2350System, us: u64) {
+fn advance(board: &mut XiaoRp2350, us: u64) {
     board.run_until(Tick(us * TICKS_PER_US));
     assert!(!board.is_halted(), "{:?}", board.halt_reason());
 }
 
-fn watch_lines(board: &mut XiaoRp2350System, end_us: u64) -> (Vec<u8>, Vec<u64>) {
+fn watch_lines(board: &mut XiaoRp2350, end_us: u64) -> (Vec<u8>, Vec<u64>) {
     let end = end_us * TICKS_PER_US;
     let mut bytes = Vec::new();
     let mut lines = Vec::new();
@@ -61,7 +61,7 @@ fn watch_lines(board: &mut XiaoRp2350System, end_us: u64) -> (Vec<u8>, Vec<u64>)
     (bytes, lines)
 }
 
-fn frame_ticks(board: &XiaoRp2350System) -> u64 {
+fn frame_ticks(board: &XiaoRp2350) -> u64 {
     let uart = &board.soc().periph.uart0;
     let (ibrd, fbrd) = (uart.read(0x24), uart.read(0x28));
     let peri = board
@@ -77,7 +77,7 @@ fn frame_ticks(board: &XiaoRp2350System) -> u64 {
 #[test]
 fn sdk_hello_serial() {
     let Some(fw) = firmware() else { return };
-    let mut board = XiaoRp2350System::new();
+    let mut board = XiaoRp2350::new();
     board.load_elf(&fw.hello_serial).unwrap();
     let (bytes, times) = watch_lines(&mut board, 2_100_000);
     assert_eq!(bytes, PICO_SDK_HELLO_SERIAL_LINE.repeat(3));
@@ -95,7 +95,7 @@ fn sdk_hello_serial() {
 #[test]
 fn sdk_blink_gpio25() {
     let Some(fw) = firmware() else { return };
-    let mut board = XiaoRp2350System::new();
+    let mut board = XiaoRp2350::new();
     board.load_elf(&fw.blink).unwrap();
     for i in 0..6 {
         advance(&mut board, STARTUP_US + 125_000 + i * 250_000);
@@ -111,7 +111,7 @@ fn sdk_blink_gpio25() {
 #[test]
 fn sdk_hello_timer() {
     let Some(fw) = firmware() else { return };
-    let mut board = XiaoRp2350System::new();
+    let mut board = XiaoRp2350::new();
     board.load_elf(&fw.hello_timer).unwrap();
     let (bytes, times) = watch_lines(&mut board, 400_000);
     assert_eq!(bytes, PICO_SDK_HELLO_TIMER_PREFIX);
@@ -135,7 +135,7 @@ fn sdk_hello_timer() {
 )]
 fn sdk_hello_timer_full() {
     let Some(fw) = firmware() else { return };
-    let mut board = XiaoRp2350System::new();
+    let mut board = XiaoRp2350::new();
     board.load_elf(&fw.hello_timer).unwrap();
     board.run_until(Tick(12_100_000 * TICKS_PER_US));
     assert!(board.is_halted(), "{:?}", board.halt_reason());

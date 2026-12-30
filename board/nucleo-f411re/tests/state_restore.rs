@@ -4,18 +4,18 @@ use mimop_core::{
     state::SaveState,
     time::Tick,
 };
-use mimop_nucleo_f411re::NucleoF411reSystem;
+use mimop_nucleo_f411re::NucleoF411re;
 
 #[test]
 fn host_inputs_round_trip() {
-    let mut board = NucleoF411reSystem::new();
+    let mut board = NucleoF411re::new();
     board.drive_gpio(2, Some(true)).unwrap();
     board.set_button("B1", true).unwrap();
     board.set_adc_voltage(4, 1.234).unwrap();
     BoardInput::push_uart_rx_paced(&mut board, 0, b'A');
     let bytes = board.save_state().unwrap();
     println!("Nucleo-F411RE saved bytes: {}", bytes.len());
-    let mut restored = NucleoF411reSystem::new();
+    let mut restored = NucleoF411re::new();
     restored.restore_state(&bytes).unwrap();
     assert_eq!(restored.save_state().unwrap(), bytes);
     assert_eq!(restored.external_gpio_drive(), board.external_gpio_drive());
@@ -43,7 +43,7 @@ fn firmware_continuity(
     } else {
         2_000
     };
-    let mut board = NucleoF411reSystem::new();
+    let mut board = NucleoF411re::new();
     if name == "adc_demo" {
         for (ch, volts) in [(0, 0.825), (1, 1.650), (4, 3.3)] {
             board.set_adc_voltage(ch, volts).unwrap();
@@ -100,7 +100,7 @@ fn firmware_continuity(
             edges.extend(board.soc_mut().bus_mut().take_pad_edges());
             frames.extend(board.soc_mut().bus_mut().take_tx_on_pin(PortId::A, 2));
             let bytes = board.save_state().unwrap();
-            let mut restored = NucleoF411reSystem::new();
+            let mut restored = NucleoF411re::new();
             restored.restore_state(&bytes).unwrap();
             assert_eq!(restored.save_state().unwrap(), bytes, "{name} at {tick}");
             board = restored;

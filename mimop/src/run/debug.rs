@@ -86,7 +86,7 @@ pub(super) fn listen_bmp<T: DapTarget + DebugExecution>(
     }
 }
 
-pub(crate) struct Endpoint<'a> {
+pub struct Endpoint<'a> {
     port: u16,
     board: Board,
     elf: Option<&'a str>,

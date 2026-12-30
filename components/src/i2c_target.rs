@@ -357,6 +357,10 @@ impl mimop_core::state::RestoreState for I2cPort {
     fn rebuild_caches(&mut self) {}
 }
 
+pub trait I2cHost {
+    fn attach_i2c(&mut self, target: Box<dyn I2cTarget>) -> Result<usize, String>;
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

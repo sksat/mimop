@@ -4,13 +4,13 @@ use mimop_core::{
     state::{SaveState, StateError},
     time::Tick,
 };
-use mimop_nucleo_l476rg::NucleoL476rgSystem;
+use mimop_nucleo_l476rg::NucleoL476rg;
 use mimop_testkit::firmware::build_l476_asm;
 use proptest::prelude::*;
 
 #[test]
 fn host_inputs_and_failed_restore() {
-    let mut board = NucleoL476rgSystem::new();
+    let mut board = NucleoL476rg::new();
     board.drive_gpio(2, Some(true)).unwrap();
     board.set_button("B1", true).unwrap();
     board
@@ -22,7 +22,7 @@ fn host_inputs_and_failed_restore() {
         .unwrap();
     board.set_firmware_fingerprint(Some([7; 32]));
     let bytes = board.save_state().unwrap();
-    let mut restored = NucleoL476rgSystem::new();
+    let mut restored = NucleoL476rg::new();
     restored.restore_state(&bytes).unwrap();
     assert_eq!(restored.save_state().unwrap(), bytes);
     assert_eq!(restored.external_gpio_drive(), board.external_gpio_drive());
@@ -52,11 +52,11 @@ proptest! {
     #[test]
     fn hello_continues_after_restore(split in 0u64..2_000) {
         let Some(elf) = build_l476_asm(env!("CARGO_MANIFEST_DIR"), "hello") else { return Ok(()); };
-        let mut original = NucleoL476rgSystem::new();
+        let mut original = NucleoL476rg::new();
         original.load_elf(&elf).unwrap();
         original.run_until(Tick(split));
         let bytes = original.save_state().unwrap();
-        let mut restored = NucleoL476rgSystem::new();
+        let mut restored = NucleoL476rg::new();
         restored.restore_state(&bytes).unwrap();
         prop_assert_eq!(restored.save_state().unwrap(), bytes);
         original.run_until(Tick(60_000));
@@ -76,7 +76,7 @@ fn peripherals_continue_across_restore() {
         let Some(elf) = build_l476_asm(env!("CARGO_MANIFEST_DIR"), name) else {
             return;
         };
-        let mut reference = NucleoL476rgSystem::new();
+        let mut reference = NucleoL476rg::new();
         reference.load_elf(&elf).unwrap();
         reference.run_until(Tick(split));
         if name == "dma" {
@@ -84,7 +84,7 @@ fn peripherals_continue_across_restore() {
             reference.push_uart_rx_paced(0, b'K');
         }
         let saved = reference.save_state().unwrap();
-        let mut resumed = NucleoL476rgSystem::new();
+        let mut resumed = NucleoL476rg::new();
         resumed.restore_state(&saved).unwrap();
         assert_eq!(resumed.save_state().unwrap(), saved, "{name}");
         if name == "stop2" {
@@ -117,7 +117,7 @@ fn analog_inputs_and_inflight_adc_survive_restore() {
     let Some(elf) = build_l476_asm(env!("CARGO_MANIFEST_DIR"), "hello") else {
         return;
     };
-    let mut b = NucleoL476rgSystem::new();
+    let mut b = NucleoL476rg::new();
     b.load_elf(&elf).unwrap();
     for ch in [0, 17, 18, 19, 255] {
         assert!(b.set_adc_voltage(ch, 1.).is_err());

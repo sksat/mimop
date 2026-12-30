@@ -55,7 +55,7 @@ const RX_PENDING_CAP: usize = 512;
 ///
 /// UBRR0-derived frame times are already in system clocks, so this constant
 /// is only needed by the baud *override* path, which starts from a bit rate
-/// in Hz. Matches `ArduinoUnoSystem::sys_clk_hz()`.
+/// in Hz. Matches `ArduinoUno::sys_clk_hz()`.
 ///
 /// Hard-coded rather than plumbed per instance (PL011 carries its own
 /// `sys_clk_hz` because RP2040 and RP2350 differ): every ATmega328P board

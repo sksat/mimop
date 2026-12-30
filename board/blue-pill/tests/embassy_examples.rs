@@ -1,6 +1,6 @@
 mod common;
 
-use mimop_blue_pill::BluePillSystem;
+use mimop_blue_pill::BluePill;
 use mimop_core::{
     board::{BoardSystem, MmioPolicy},
     board_io::BoardInput,
@@ -17,8 +17,8 @@ fn firmware() -> Option<&'static F103EmbassyElfs> {
         .as_ref()
 }
 
-fn startup(elf: &[u8]) -> BluePillSystem {
-    let mut b = BluePillSystem::new();
+fn startup(elf: &[u8]) -> BluePill {
+    let mut b = BluePill::new();
     b.load_elf(elf).unwrap();
     b.set_mmio_policy(MmioPolicy::Strict).unwrap();
     b

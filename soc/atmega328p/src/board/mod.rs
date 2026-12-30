@@ -1,6 +1,6 @@
 //! Arduino UNO board profile for the mimop ATmega328P emulator.
 //!
-//! This crate provides `ArduinoUnoSystem`, a board-level wrapper around
+//! This crate provides `ArduinoUno`, a board-level wrapper around
 //! `Atmega328pSystem` with UNO-specific fixed wiring: LED on D13 (PB5),
 //! 16 MHz clock, and Arduino pin mapping.
 
@@ -31,7 +31,7 @@ impl Wiring for TestWiring {
     const LED_PIN: u8 = LED_PIN;
 }
 #[cfg(test)]
-type ArduinoUnoSystem = Board<TestWiring>;
+type ArduinoUno = Board<TestWiring>;
 
 /// Board-level wrapper around [`Atmega328pSystem`] with UNO fixed wiring
 /// (D13 LED on PB5). The 16 MHz clock is fixed by the SoC crate.
@@ -170,6 +170,12 @@ impl<W: Wiring> BoardSystem for Board<W> {
         self.system.debug_summary()
     }
 
+    fn set_firmware_fingerprint(&mut self, value: Option<[u8; 32]>) {
+        Self::set_firmware_fingerprint(self, value)
+    }
+    fn firmware_fingerprint(&self) -> Option<[u8; 32]> {
+        Self::firmware_fingerprint(self)
+    }
     fn board_name(&self) -> &'static str {
         // Must match the selector string in WebSystem::create.
         W::ID
@@ -241,13 +247,13 @@ mod tests {
     use mimop_core::board_io::{BoardInput, BoardSignals};
 
     /// UCSR0B (0xC1) bit 4 = RXEN0.
-    fn enable_rx(sys: &mut ArduinoUnoSystem) {
+    fn enable_rx(sys: &mut ArduinoUno) {
         sys.system.usart0.io_write(0xC1, 1 << 4);
     }
 
     #[test]
     fn host_adc_shadow_survives_warm_reset_and_rejects_invalid_input() {
-        let mut board = ArduinoUnoSystem::new();
+        let mut board = ArduinoUno::new();
         assert_eq!(board.host_adc_millivolts(0), None);
         board.set_adc_voltage(0, 1.650).unwrap();
         assert_eq!(board.host_adc_millivolts(0), Some(1650));
@@ -264,7 +270,7 @@ mod tests {
         // Both refusals must be distinguishable, so the host can tell
         // "firmware has not enabled the receiver" from
         // "firmware has not programmed the baud generator".
-        let mut sys = ArduinoUnoSystem::new();
+        let mut sys = ArduinoUno::new();
         assert_eq!(
             sys.push_uart_rx_paced(0, b'A'),
             UartRxAccept::ReceiverDisabled
@@ -287,7 +293,7 @@ mod tests {
         // the cadence rather than being silently ignored by the trait
         // default — including as the escape hatch for a firmware that has
         // not (yet) programmed UBRR0.
-        let mut sys = ArduinoUnoSystem::new();
+        let mut sys = ArduinoUno::new();
         enable_rx(&mut sys);
         sys.set_uart_rx_baud_override(0, Some(9600));
         assert_eq!(sys.system.usart0.rx_baud_override(), Some(9600));
@@ -311,7 +317,7 @@ mod tests {
         // must stay `None` (the trait default). This is the negative half of
         // the "both-or-neither" invariant — the positive half lives in the
         // RP2040 / RP2350 board crates.
-        let mut sys = ArduinoUnoSystem::new();
+        let mut sys = ArduinoUno::new();
         assert!(sys.rtt_capability().is_none());
 
         // Also through a trait object, which is how the CLI / web bridge
@@ -322,7 +328,7 @@ mod tests {
 
     #[test]
     fn new_system() {
-        let sys = ArduinoUnoSystem::new();
+        let sys = ArduinoUno::new();
         assert!(!sys.is_halted());
         assert_eq!(sys.current_tick(), Tick(0));
         assert!(!sys.led_on());
@@ -333,7 +339,7 @@ mod tests {
     fn lenient_mmio_is_accepted_as_the_existing_io_register_behaviour() {
         use mimop_core::board::MmioPolicy;
 
-        let mut sys = ArduinoUnoSystem::new();
+        let mut sys = ArduinoUno::new();
         assert_eq!(sys.mmio_policy(), Some(MmioPolicy::Strict));
         sys.set_mmio_policy(MmioPolicy::Lenient).unwrap();
         assert_eq!(sys.mmio_policy(), Some(MmioPolicy::Lenient));
@@ -347,7 +353,7 @@ mod tests {
 
     #[test]
     fn led_on_when_pb5_output_high() {
-        let mut sys = ArduinoUnoSystem::new();
+        let mut sys = ArduinoUno::new();
         // LDI R16, 0x20 (bit 5) → 0xE200:
         // LDI: 1110_KKKK_dddd_KKKK, d=0 (R16), K=0x20
         // K=0x20: K[7:4]=0010, K[3:0]=0000
@@ -374,7 +380,7 @@ mod tests {
 
     #[test]
     fn uart_tx_via_board_system() {
-        let mut sys = ArduinoUnoSystem::new();
+        let mut sys = ArduinoUno::new();
         // Enable TXEN0 and send 'A' via STS
         sys.soc_mut().load_flash(0, &0xE008u16.to_le_bytes()); // LDI R16, 0x08
         sys.soc_mut().load_flash(2, &0x9300u16.to_le_bytes()); // STS word1
@@ -405,7 +411,7 @@ mod board_io_contract_tests {
 
     #[test]
     fn host_drive_and_release_are_sampled_and_reported() {
-        let mut board = ArduinoUnoSystem::new();
+        let mut board = ArduinoUno::new();
         assert_eq!(board.input_capabilities().gpio_drive_mask, (1u64 << 23) - 1);
         board.drive_gpio(2, Some(true)).unwrap();
         assert_eq!(
@@ -437,7 +443,7 @@ mod board_io_contract_tests {
 
     #[test]
     fn aliases_and_uart_capabilities_match_board() {
-        let board = ArduinoUnoSystem::new();
+        let board = ArduinoUno::new();
         assert_eq!(board.pin_by_name("GP2"), Some(2));
         assert_eq!(board.pin_label(2), "D10");
         assert_eq!(board.input_capabilities().paced_uart_ports, 1);
@@ -671,7 +677,7 @@ mod board_io_detail_tests {
 
     #[test]
     fn firmware_samples_host_input_on_next_instruction() {
-        let mut board = ArduinoUnoSystem::new();
+        let mut board = ArduinoUno::new();
         board.soc_mut().gpio.portb.ddr = 0xff;
         for (i, instruction) in [0xB109u16, 0xB905, 0xCFFD].iter().enumerate() {
             board
@@ -686,7 +692,7 @@ mod board_io_detail_tests {
 
     #[test]
     fn driven_transition_sets_int0_edge_flag() {
-        let mut board = ArduinoUnoSystem::new();
+        let mut board = ArduinoUno::new();
         board.soc_mut().load_flash(0, &0xCFFFu16.to_le_bytes());
         board.drive_gpio(17, Some(false)).unwrap();
         board.soc_mut().extint.prime_pins(0, 0, 0);
@@ -699,7 +705,7 @@ mod board_io_detail_tests {
 
     #[test]
     fn drive_survives_firmware_reload() {
-        let mut board = ArduinoUnoSystem::new();
+        let mut board = ArduinoUno::new();
         board.drive_gpio(2, Some(true)).unwrap();
         let _ = BoardSystem::load_elf(&mut board, &[]);
         assert_eq!(board.external_gpio_drive().level & 4, 4);
@@ -708,7 +714,7 @@ mod board_io_detail_tests {
 
     #[test]
     fn uart_line_config_uses_programmed_registers_and_rx_override() {
-        let mut board = ArduinoUnoSystem::new();
+        let mut board = ArduinoUno::new();
         assert_eq!(board.uart_tx_line_config(0), None);
         board.soc_mut().usart0.io_write(0xC4, 103);
         let tx = board.uart_tx_line_config(0).unwrap();
@@ -729,7 +735,7 @@ mod board_io_detail_tests {
     }
     #[test]
     fn uno_aliases_and_pullup_release() {
-        let mut board = ArduinoUnoSystem::new();
+        let mut board = ArduinoUno::new();
         assert_eq!(board.pin_by_name("D0"), Some(15));
         assert_eq!(board.pin_by_name("D13"), Some(5));
         assert_eq!(board.pin_by_name("A5"), Some(13));
@@ -745,7 +751,7 @@ mod board_io_detail_tests {
 
     #[test]
     fn buttons_are_not_advertised() {
-        let mut board = ArduinoUnoSystem::new();
+        let mut board = ArduinoUno::new();
         assert!(board.input_capabilities().buttons.is_empty());
         assert!(matches!(
             board.set_button("bootsel", true),
@@ -755,7 +761,7 @@ mod board_io_detail_tests {
 
     #[test]
     fn adc_channels_accept_voltage_and_reject_invalid_values() {
-        let mut board = ArduinoUnoSystem::new();
+        let mut board = ArduinoUno::new();
         assert_eq!(board.input_capabilities().adc_channels, 0b11_1111);
         board.set_adc_voltage(0, 1.1).unwrap();
         board.soc_mut().adc.io_write(0x7C, 0xC0);

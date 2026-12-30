@@ -56,6 +56,24 @@ pub const PACKAGE_PINS: &[(&str, u8)] = &[
 ];
 
 const HSE_HZ: u32 = 8_000_000;
+impl<W: Wiring> mimop_components::spi_target::SpiHost for Board<W> {
+    fn attach_spi(
+        &mut self,
+        target: Box<dyn mimop_components::spi_target::SpiTarget>,
+    ) -> Result<usize, String> {
+        mimop_components::bus_wiring::PinWiring::attach_spi_target(self, target)
+    }
+}
+
+impl<W: Wiring> mimop_components::i2c_target::I2cHost for Board<W> {
+    fn attach_i2c(
+        &mut self,
+        target: Box<dyn mimop_components::i2c_target::I2cTarget>,
+    ) -> Result<usize, String> {
+        mimop_components::bus_wiring::PinWiring::attach_i2c_target(self, target)
+    }
+}
+
 #[cfg(test)]
 const LED_PIN: u8 = 32 + 13;
 const PORTS: [PortId; 4] = [PortId::A, PortId::B, PortId::C, PortId::D];
@@ -114,7 +132,7 @@ impl Wiring for TestWiring {
     const LED_PIN: u8 = LED_PIN;
 }
 #[cfg(test)]
-type BluePillSystem = Board<TestWiring>;
+type BluePill = Board<TestWiring>;
 
 /// STM32F103C8 with the Blue Pill crystal, LED and header connections.
 pub struct Board<W> {
@@ -325,6 +343,12 @@ impl<W: Wiring> BoardSystem for Board<W> {
         )
     }
 
+    fn set_firmware_fingerprint(&mut self, value: Option<[u8; 32]>) {
+        Self::set_firmware_fingerprint(self, value)
+    }
+    fn firmware_fingerprint(&self) -> Option<[u8; 32]> {
+        Self::firmware_fingerprint(self)
+    }
     fn board_name(&self) -> &'static str {
         W::ID
     }
@@ -699,7 +723,7 @@ mod rtt_tests {
 
     #[test]
     fn rtt_capability_round_trips_entire_f103_sram_window() {
-        let mut board = BluePillSystem::new();
+        let mut board = BluePill::new();
         let cap = board.rtt_capability().unwrap();
         assert_eq!(cap.scan_range, SRAM);
         for addr in [0x2000_0000, 0x2000_4ff8] {
@@ -715,7 +739,7 @@ mod rtt_tests {
 
     #[test]
     fn rtt_capability_is_available_via_board_trait_object() {
-        let mut board: Box<dyn BoardSystem> = Box::new(BluePillSystem::new());
+        let mut board: Box<dyn BoardSystem> = Box::new(BluePill::new());
         assert_eq!(board.rtt_capability().unwrap().scan_range, SRAM);
     }
 }

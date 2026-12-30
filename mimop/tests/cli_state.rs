@@ -144,7 +144,7 @@ fn restored_default_timeout_overflow_is_reported() {
     use mimop_core::state::SaveState;
     let dir = mimop_testkit::scratch::ScratchDir::new("cli-state-overflow");
     let state = dir.path().join("late.state");
-    let mut board = mimop_pico::PicoSystem::new();
+    let mut board = mimop_pico::Pico::new();
     board.soc_mut().current_tick = mimop_core::time::Tick(u64::MAX - 50);
     std::fs::write(&state, board.save_state().unwrap()).unwrap();
     let result = run(&["run", "--load-state", state.to_str().unwrap()]);

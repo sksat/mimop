@@ -1,4 +1,4 @@
-//! Board-level end-to-end tests using PicoSystem.
+//! Board-level end-to-end tests using Pico.
 //!
 //! These test board-specific behavior: LED observation via GPIO25,
 //! VBUS sense via GPIO24, and interaction between board and external GPIO layers.
@@ -7,7 +7,7 @@ use std::sync::LazyLock;
 
 use mimop_core::board::BoardSystem;
 use mimop_core::time::Tick;
-use mimop_pico::PicoSystem;
+use mimop_pico::Pico;
 
 static BLINK_SIMPLE_ELF: LazyLock<Option<Vec<u8>>> = LazyLock::new(|| {
     mimop_testkit::firmware::build_asm(env!("CARGO_MANIFEST_DIR"), "blink_simple")
@@ -27,7 +27,7 @@ static BLINK_SIMPLE_ELF: LazyLock<Option<Vec<u8>>> = LazyLock::new(|| {
 ///   (step and observe led_on)
 #[test]
 fn blinky_led_on_via_mmio() {
-    let mut sys = PicoSystem::new();
+    let mut sys = Pico::new();
 
     // GPIO25_CTRL = 0x40014000 + 25*8 + 4 = 0x400140CC; FUNCSEL = SIO (5)
     sys.soc_mut().write_io_bank0(0x400140CC, 5);
@@ -47,7 +47,7 @@ fn blinky_led_on_via_mmio() {
 /// Blinky toggle: turn LED on, then off.
 #[test]
 fn blinky_led_toggle() {
-    let mut sys = PicoSystem::new();
+    let mut sys = Pico::new();
 
     sys.soc_mut().write_io_bank0(0x400140CC, 5);
     sys.soc_mut().write_sio(0x24, 1 << 25); // OE set
@@ -68,7 +68,7 @@ fn blinky_led_toggle() {
 /// VBUS sense: firmware reads GPIO24 input to detect USB attach.
 #[test]
 fn vbus_sense_reflects_usb_attached() {
-    let mut sys = PicoSystem::new();
+    let mut sys = Pico::new();
 
     // GPIO24_CTRL = 0x40014000 + 24*8 + 4 = 0x400140C4; FUNCSEL = SIO (5)
     sys.soc_mut().write_io_bank0(0x400140C4, 5);
@@ -94,7 +94,7 @@ fn vbus_sense_reflects_usb_attached() {
 /// USB attach and external GPIO input coexist without interference.
 #[test]
 fn usb_attach_and_external_gpio_coexist() {
-    let mut sys = PicoSystem::new();
+    let mut sys = Pico::new();
 
     // Inject external GPIO input on bit 0 (simulating an external button)
     sys.set_gpio_input(1 << 0);
@@ -132,7 +132,7 @@ fn usb_attach_and_external_gpio_coexist() {
 
 #[test]
 fn ssi_stub_and_usb_controller_present() {
-    let sys = PicoSystem::new();
+    let sys = Pico::new();
 
     let ssi_found = sys
         .soc()
@@ -166,7 +166,7 @@ fn run_until_no_circuit_matches_manual_stepping() {
     let limit = Tick(5000);
 
     // Reference: manual step_one loop (always takes the per-step path)
-    let mut manual = PicoSystem::new();
+    let mut manual = Pico::new();
     manual.load_elf(elf_data).unwrap();
     while manual.soc().current_tick < limit && !manual.is_halted() {
         if manual.step_one().is_none() {
@@ -175,7 +175,7 @@ fn run_until_no_circuit_matches_manual_stepping() {
     }
 
     // run_until (no circuit loaded — eligible for the fast path)
-    let mut fast = PicoSystem::new();
+    let mut fast = Pico::new();
     fast.load_elf(elf_data).unwrap();
     fast.run_until(limit);
 
@@ -205,7 +205,7 @@ fn run_until_no_circuit_matches_manual_stepping() {
 fn rtt_capability_advertises_rp2040_window_and_working_memory() {
     use mimop_core::rtt_poller::RttScanRange;
 
-    let mut sys = PicoSystem::new();
+    let mut sys = Pico::new();
     let cap = sys
         .rtt_capability()
         .expect("Pico must advertise an RTT capability");

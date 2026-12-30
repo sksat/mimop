@@ -4,7 +4,7 @@ use mimop_core::{
     state::SaveState,
     time::Tick,
 };
-use mimop_nucleo_l476rg::NucleoL476rgSystem as Board;
+use mimop_nucleo_l476rg::NucleoL476rg as Board;
 use mimop_stm32l476::spi::{SpiComponent, SpiId::Spi1};
 use mimop_stm32l476::{gpio::PortId, memory_map::*};
 use mimop_testkit::firmware::{L476HalElfs, build_l476_hal};

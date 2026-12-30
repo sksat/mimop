@@ -1,5 +1,5 @@
 use mimop_core::state::SaveState;
-use mimop_pico2::Pico2System;
+use mimop_pico2::Pico2;
 use mimop_testkit::board_diff::{self, Config, Op};
 use proptest::prelude::*;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -13,7 +13,7 @@ enum Ext {
     SaveRestore,
 }
 
-fn ext(b: &mut Pico2System, op: &Ext, _: &mut Vec<mimop_core::debug::BreakpointId>, fast: bool) {
+fn ext(b: &mut Pico2, op: &Ext, _: &mut Vec<mimop_core::debug::BreakpointId>, fast: bool) {
     match *op {
         Ext::WriteSram(v) => {
             if let Some(cap) = b.rtt_capability() {
@@ -34,7 +34,7 @@ fn ext(b: &mut Pico2System, op: &Ext, _: &mut Vec<mimop_core::debug::BreakpointI
 
 use mimop_core::board::BoardSystem;
 
-fn config() -> Option<Config<Pico2System, Ext>> {
+fn config() -> Option<Config<Pico2, Ext>> {
     let dir = env!("CARGO_MANIFEST_DIR");
     let files = [
         mimop_testkit::firmware::build_m33_asm(dir, "blink_sio")?,
@@ -48,7 +48,7 @@ fn config() -> Option<Config<Pico2System, Ext>> {
         mimop_testkit::firmware::build_m33_asm(dir, "uart_echo")?,
     ];
     Some(Config {
-        make: Pico2System::new,
+        make: Pico2::new,
         firmware: files.to_vec(),
         ports: 2,
         probes: (0x2000_0100..0x2000_0120)

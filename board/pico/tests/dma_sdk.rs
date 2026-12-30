@@ -1,4 +1,4 @@
-use mimop_pico::PicoSystem as Board;
+use mimop_pico::Pico as Board;
 use mimop_testkit::firmware::build_pico_sdk_rp2040 as build;
 #[path = "common/dma.rs"]
 mod dma;

@@ -3,7 +3,7 @@ use mimop_core::board_io::BoardInput;
 use mimop_core::debug::{BreakpointId, DebugTarget};
 use mimop_core::state::SaveState;
 use mimop_core::time::Tick;
-use mimop_pico::PicoSystem;
+use mimop_pico::Pico;
 use mimop_testkit::board_diff::{self, Config, Op};
 use proptest::prelude::*;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -44,7 +44,7 @@ enum Ext {
     SaveRestore,
 }
 
-fn ext(b: &mut PicoSystem, op: &Ext, breaks: &mut Vec<BreakpointId>, fast: bool) {
+fn ext(b: &mut Pico, op: &Ext, breaks: &mut Vec<BreakpointId>, fast: bool) {
     match *op {
         Ext::Bootsel(v) => b.set_bootsel(v),
         Ext::Gpio(v) => b.set_gpio_input(v),
@@ -112,7 +112,7 @@ fn ext(b: &mut PicoSystem, op: &Ext, breaks: &mut Vec<BreakpointId>, fast: bool)
             // breakpoints are host-side and not saved, so their IDs go too.
             breaks.clear();
             let bytes = b.save_state().unwrap();
-            let mut fresh = PicoSystem::new();
+            let mut fresh = Pico::new();
             fresh.restore_state(&bytes).unwrap();
             // Profile counters are diagnostics outside the saved state.
             fresh.soc_mut().profile = b.soc().profile.clone();
@@ -121,7 +121,7 @@ fn ext(b: &mut PicoSystem, op: &Ext, breaks: &mut Vec<BreakpointId>, fast: bool)
     }
 }
 
-fn extra(b: &PicoSystem) -> String {
+fn extra(b: &Pico) -> String {
     format!(
         "{:?}",
         (
@@ -138,7 +138,7 @@ fn extra(b: &PicoSystem) -> String {
     )
 }
 
-fn config() -> Option<Config<PicoSystem, Ext>> {
+fn config() -> Option<Config<Pico, Ext>> {
     let dir = env!("CARGO_MANIFEST_DIR");
     let files = [
         mimop_testkit::firmware::build_asm(dir, "blink_toggle")?,
@@ -152,7 +152,7 @@ fn config() -> Option<Config<PicoSystem, Ext>> {
         mimop_testkit::firmware::build_asm(dir, "uart_rx_irq")?,
     ];
     Some(Config {
-        make: PicoSystem::new,
+        make: Pico::new,
         firmware: files.to_vec(),
         ports: 2,
         probes: (0x2000_0100..0x2000_0120)
@@ -461,7 +461,7 @@ fn paced_rx_due_echo() {
         // it at 0x20001004. Shortly after the due tick the byte may still be
         // in the FIFO or already popped but not yet logged; both paths must
         // agree exactly, and the ISR must have logged it a few dozen ticks on.
-        let observe = |board: &PicoSystem| {
+        let observe = |board: &Pico| {
             (
                 board.read_memory(0x4003_4018, MemWidth::U32),
                 board.read_memory(0x4003_4000, MemWidth::U32),

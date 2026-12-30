@@ -37,7 +37,6 @@ impl Cli {
         Self::default()
     }
     /// Register a fresh board constructor under its saved-state ID.
-    #[allow(private_bounds)]
     pub fn board<B: run::CliBoard + WebBoard + 'static>(
         mut self,
         name: &'static str,
@@ -165,3 +164,6 @@ fn dispatch() -> ! {
 
     process::exit(exit_code);
 }
+
+pub use crate::run::{CliBoard, Endpoint, RunArgs, RunResult};
+pub use crate::{limit::Limit, run::ComponentInfo};

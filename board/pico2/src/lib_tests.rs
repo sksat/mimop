@@ -10,7 +10,7 @@ mod tests {
         };
         let variant =
             ChipVariant::new(Stepping::Rp2350(Rp2350Stepping::A2), Package::Qfn60).unwrap();
-        let mut board = Pico2System::with_errata(
+        let mut board = Pico2::with_errata(
             ErrataConfig::new(variant).with_override("RP2350-E8", Override::ForceOff),
         )
         .unwrap();
@@ -26,7 +26,7 @@ mod tests {
 
     #[test]
     fn pico2_default_state() {
-        let sys = Pico2System::new();
+        let sys = Pico2::new();
         assert!(!sys.is_halted());
         assert_eq!(sys.current_tick(), Tick::ZERO);
         assert_eq!(sys.sys_clk_hz(), 150_000_000);
@@ -34,7 +34,7 @@ mod tests {
 
     #[test]
     fn pico2_gpio_snapshot_48_pins() {
-        let sys = Pico2System::new();
+        let sys = Pico2::new();
         let snap = sys.gpio_output_state();
         assert_eq!(snap.pin_count, 48);
     }
@@ -44,7 +44,7 @@ mod tests {
         // The u64 snapshot must slice lo (GPIO0-31) and hi
         // (GPIO32-47) into their canonical bit positions so the frontend
         // can `(output & (1 << gpio))` uniformly across banks.
-        let mut sys = Pico2System::new();
+        let mut sys = Pico2::new();
         sys.system.resolved_gpio.set_out(1 << 25); // GPIO25 (LED)
         sys.system.resolved_gpio.set_oe(1 << 25);
         sys.system.resolved_gpio_hi.set_out(1 << 0); // hi bit 0 → GPIO32
@@ -58,7 +58,7 @@ mod tests {
 
     #[test]
     fn pico2_uart_drain() {
-        let mut sys = Pico2System::new();
+        let mut sys = Pico2::new();
         sys.system.periph.uart0.inject_rx(b'A');
         sys.push_uart_rx(1, b'B');
         // RX injection doesn't affect TX drain
@@ -68,14 +68,14 @@ mod tests {
 
     #[test]
     fn pico2_elf_not_yet() {
-        let mut sys = Pico2System::new();
+        let mut sys = Pico2::new();
         assert!(sys.load_elf(&[]).is_err());
     }
 
     #[test]
     fn pico2_cpu_registers_exposes_real_arm_schema() {
         use mimop_core::board::{BoardDebug, RegValue};
-        let mut sys = Pico2System::new();
+        let mut sys = Pico2::new();
         // Seed a few core/FPU registers so we can verify bit-exact pass-through.
         if let mimop_rp2350::system::CpuCore::Arm(state) = &mut sys.system.core0 {
             state.reg.r[0] = 0x1234_5678;
@@ -117,7 +117,7 @@ mod tests {
     #[test]
     fn pico2_cpu_registers_riscv_core0() {
         use mimop_rp2350::system::{Arch, ArchSel};
-        let sys = Pico2System::with_arch(ArchSel {
+        let sys = Pico2::with_arch(ArchSel {
             core0: Arch::RiscV,
             core1: Arch::Arm,
         });
@@ -131,7 +131,7 @@ mod tests {
     fn rtt_capability_is_wired_and_round_trips_sram() {
         use mimop_core::board::BoardSystem;
         use mimop_core::rtt_poller::RttScanRange;
-        let mut sys = Pico2System::new();
+        let mut sys = Pico2::new();
         let cap = sys
             .rtt_capability()
             .expect("UI-4: Pico2 must surface an RTT capability");
@@ -153,7 +153,7 @@ mod tests {
         // Regression: the advertised window must reach the upper SRAM half
         // (0x2004_0000+), not stop at the RP2040-shaped 264 KB boundary.
         use mimop_core::board::BoardSystem;
-        let mut sys = Pico2System::new();
+        let mut sys = Pico2::new();
         let range = sys
             .rtt_capability()
             .map(|cap| cap.scan_range)
@@ -169,7 +169,7 @@ mod tests {
         // against any future inherent shadowing that would hide the trait
         // method from trait-object callers.
         use mimop_core::board::BoardSystem;
-        let mut sys = Pico2System::new();
+        let mut sys = Pico2::new();
         let board: &mut dyn BoardSystem = &mut sys;
         assert!(board.rtt_capability().is_some());
     }
@@ -177,7 +177,7 @@ mod tests {
     #[test]
     fn load_elf_preserves_arch_selection() {
         use mimop_rp2350::system::{Arch, CpuCore};
-        let mut sys = Pico2System::with_arch(ArchSel {
+        let mut sys = Pico2::with_arch(ArchSel {
             core0: Arch::RiscV,
             core1: Arch::Arm,
         });
@@ -190,7 +190,7 @@ mod tests {
     #[test]
     fn fault_policy_is_selectable_and_survives_load_elf() {
         use mimop_core::board::{BoardSystem, FaultPolicy};
-        let mut sys = Pico2System::new();
+        let mut sys = Pico2::new();
         let board: &mut dyn BoardSystem = &mut sys;
         assert_eq!(board.fault_policy(), Some(FaultPolicy::Deliver));
         board
@@ -204,7 +204,7 @@ mod tests {
     #[test]
     fn mmio_policy_is_selectable_and_survives_load_elf() {
         use mimop_core::board::{BoardSystem, MmioPolicy};
-        let mut sys = Pico2System::new();
+        let mut sys = Pico2::new();
         let board: &mut dyn BoardSystem = &mut sys;
         assert_eq!(board.mmio_policy(), Some(MmioPolicy::Strict));
         board.set_mmio_policy(MmioPolicy::Lenient).unwrap();
@@ -219,7 +219,7 @@ mod tests {
     fn lockup_report_through_the_trait() {
         use mimop_core::board::BoardSystem;
         use mimop_rp2350::system::CpuCore;
-        let mut sys = Pico2System::new();
+        let mut sys = Pico2::new();
         // UDF in SRAM; VTOR = 0 (zeroed boot ROM): the escalated HardFault
         // enters vector 0 with T = 0 and locks up on INVSTATE.
         sys.system
@@ -284,7 +284,7 @@ mod board_io_contract_tests {
                 vec![],
             ),
         ] {
-            let board = Pico2System::with_arch(arch);
+            let board = Pico2::with_arch(arch);
             let registers = board.fault_capabilities().registers;
             assert_eq!(
                 registers.iter().map(|(core, _)| *core).collect::<Vec<_>>(),
@@ -298,7 +298,7 @@ mod board_io_contract_tests {
 
     #[test]
     fn host_drive_and_release_are_sampled_and_reported() {
-        let mut board = Pico2System::new();
+        let mut board = Pico2::new();
         assert_eq!(board.input_capabilities().gpio_drive_mask, (1u64 << 30) - 1);
         assert_eq!(board.pin_by_name("GP30"), None);
         board.drive_gpio(2, Some(true)).unwrap();
@@ -326,7 +326,7 @@ mod board_io_contract_tests {
 
     #[test]
     fn aliases_and_uart_capabilities_match_board() {
-        let board = Pico2System::new();
+        let board = Pico2::new();
         assert_eq!(board.pin_by_name("GP2"), Some(2));
         assert_eq!(board.pin_label(2), "gpio2");
         assert_eq!(board.input_capabilities().paced_uart_ports, 3);
@@ -342,7 +342,7 @@ mod board_io_detail_tests {
 
     #[test]
     fn firmware_samples_host_input_on_next_instruction() {
-        let mut board = Pico2System::new();
+        let mut board = Pico2::new();
         let pc = 0x2000_0000;
         // RP2350 §9.7: enable GPIO2 input and release pad isolation first.
         let code = [0x601au16, 0x4801, 0x6801, 0xe7fe];
@@ -377,7 +377,7 @@ mod board_io_detail_tests {
 
     #[test]
     fn drive_survives_firmware_reload() {
-        let mut board = Pico2System::new();
+        let mut board = Pico2::new();
         board.drive_gpio(2, Some(true)).unwrap();
         let _ = BoardSystem::load_elf(&mut board, &[]);
         assert_eq!(board.external_gpio_drive().level & 4, 4);
@@ -386,7 +386,7 @@ mod board_io_detail_tests {
 
     #[test]
     fn uart_line_config_uses_programmed_registers_and_rx_override() {
-        let mut board = Pico2System::new();
+        let mut board = Pico2::new();
         assert_eq!(board.uart_tx_line_config(0), None);
         board.soc_mut().periph.uart0.write(0x024, 26);
         board.soc_mut().periph.uart0.write(0x028, 3);
@@ -403,7 +403,7 @@ mod board_io_detail_tests {
     }
     #[test]
     fn host_adc_shadow_survives_reload_and_rejects_invalid_input() {
-        let mut board = Pico2System::new();
+        let mut board = Pico2::new();
         assert_eq!(board.input_capabilities().adc_channels, 0b1111);
         assert_eq!(board.host_adc_millivolts(0), None);
         board.set_adc_voltage(0, 1.650).unwrap();
@@ -431,7 +431,7 @@ mod board_io_detail_tests {
 
     #[test]
     fn adc_voltage_validation_and_half_up_conversion() {
-        let mut board = Pico2System::new();
+        let mut board = Pico2::new();
         board.set_adc_voltage(0, 1.2345).unwrap();
         assert_eq!(board.host_adc_millivolts(0), Some(1235));
         board.soc_mut().periph.adc_mut().write(Tick(0), 0, 1 | 4);
@@ -444,7 +444,7 @@ mod board_io_detail_tests {
 
     #[test]
     fn buttons_are_not_advertised() {
-        let mut board = Pico2System::new();
+        let mut board = Pico2::new();
         assert!(board.input_capabilities().buttons.is_empty());
         assert!(matches!(
             board.set_button("bootsel", true),
@@ -462,7 +462,7 @@ mod semihosting_tests {
     };
     #[test]
     fn board_driver_steps_then_intercepts() {
-        let mut board = Pico2System::new();
+        let mut board = Pico2::new();
         let pc = 0x2000_0100;
         mimop_core::rtt_poller::RttMemory::write_memory(
             board.soc_mut(),
@@ -491,7 +491,7 @@ mod incremental_mmio_warning_tests {
 
     #[test]
     fn board_warning_count_and_slice_match_full_list() {
-        let mut board = Pico2System::new();
+        let mut board = Pico2::new();
         board.set_mmio_policy(MmioPolicy::Lenient).unwrap();
         board
             .system

@@ -6,7 +6,7 @@ use mimop_core::board_io::BoardInput;
 use mimop_core::defmt_bridge::DefmtDecoder;
 use mimop_core::rtt_poller::{RttPoller, RttPollerConfig};
 use mimop_core::time::Tick;
-use mimop_nucleo_f411re::NucleoF411reSystem;
+use mimop_nucleo_f411re::NucleoF411re;
 use mimop_stm32f4::gpio::PortId;
 use mimop_testkit::firmware::{
     F411EmbassyElfs, build_f411_embassy, build_f411_hal_rtic1, build_f411_hal_rtic2,
@@ -33,7 +33,7 @@ fn logs(
         Vec::new()
     };
     let mut next_wire = 0;
-    let mut board = NucleoF411reSystem::new();
+    let mut board = NucleoF411re::new();
     board.load_elf(elf).unwrap();
     if let Some((ch, volts)) = analog {
         board.set_adc_voltage(ch, volts).unwrap();

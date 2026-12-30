@@ -1,5 +1,5 @@
 use mimop_core::{board::BoardSystem, bus::BusAccessor, time::Tick};
-use mimop_nucleo_f411re::NucleoF411reSystem;
+use mimop_nucleo_f411re::NucleoF411re;
 use mimop_stm32f4::{gpio::PortId, memory_map as m, snapshot::Stm32f411Snapshot, usart::TxFrame};
 
 const END: u64 = 5_000;
@@ -16,7 +16,7 @@ struct Trace {
 }
 
 fn run(elf: &[u8], chunks: &[u64]) -> Trace {
-    let mut board = NucleoF411reSystem::new();
+    let mut board = NucleoF411re::new();
     board.load_elf(elf).unwrap();
     let handlers = [56u32, 17].map(|irq| {
         board
@@ -47,7 +47,7 @@ fn run(elf: &[u8], chunks: &[u64]) -> Trace {
             partition += 1;
         }
     }
-    let read = |board: &mut NucleoF411reSystem, offset: u32| {
+    let read = |board: &mut NucleoF411re, offset: u32| {
         board
             .soc_mut()
             .bus_mut()

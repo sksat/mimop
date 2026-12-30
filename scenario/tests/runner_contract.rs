@@ -10,7 +10,7 @@ use mimop_scenario::{Progress, RunConfig, ScenarioRun, run};
 #[test]
 fn rust_fault_api_checks_capabilities_and_seeded_log() {
     fn injected(seed: u64) -> Vec<String> {
-        let mut board = mimop_pico::PicoSystem::new();
+        let mut board = mimop_pico::Pico::new();
         let result = run(
             &mut board,
             RunConfig {
@@ -32,7 +32,7 @@ fn rust_fault_api_checks_capabilities_and_seeded_log() {
     assert_eq!(injected(4), injected(4));
     assert_ne!(injected(4), injected(5));
 
-    let mut pico = mimop_pico::PicoSystem::new();
+    let mut pico = mimop_pico::Pico::new();
     let rejected = run(
         &mut pico,
         RunConfig {
@@ -45,7 +45,7 @@ fn rust_fault_api_checks_capabilities_and_seeded_log() {
         },
     );
     assert_eq!(rejected.failure.unwrap().kind, FailureKind::ScriptError);
-    let mut uno = mimop_arduino_uno::ArduinoUnoSystem::new();
+    let mut uno = mimop_arduino_uno::ArduinoUno::new();
     let rejected = run(
         &mut uno,
         RunConfig {
@@ -62,7 +62,7 @@ fn rust_fault_api_checks_capabilities_and_seeded_log() {
 
 #[test]
 fn rust_register_and_flash_faults_are_recorded_and_validated() {
-    let mut board = mimop_pico::PicoSystem::new();
+    let mut board = mimop_pico::Pico::new();
     let result = run(
         &mut board,
         RunConfig {
@@ -94,7 +94,7 @@ fn rust_register_and_flash_faults_are_recorded_and_validated() {
 
 #[test]
 fn rust_fault_api_records_each_supported_kind() {
-    let mut board = mimop_pico::PicoSystem::new();
+    let mut board = mimop_pico::Pico::new();
     let kind = mimop_rp_common::write_kind::WriteKind::Normal;
     board.soc_mut().dma.write_reg(0, 0x2000_0200, kind);
     board.soc_mut().dma.write_reg(4, 0x2000_0300, kind);
@@ -129,7 +129,7 @@ fn rust_fault_api_records_each_supported_kind() {
             "{kind}"
         );
     }
-    let mut uno = mimop_arduino_uno::ArduinoUnoSystem::new();
+    let mut uno = mimop_arduino_uno::ArduinoUno::new();
     let result = run(
         &mut uno,
         RunConfig {
@@ -152,8 +152,8 @@ fn rust_fault_api_records_each_supported_kind() {
 
 #[test]
 fn uno_rust_scenario_records_reset_at_boundary() {
-    use mimop_arduino_uno::ArduinoUnoSystem;
-    let mut board = ArduinoUnoSystem::new();
+    use mimop_arduino_uno::ArduinoUno;
+    let mut board = ArduinoUno::new();
     board.soc_mut().load_flash(0, &0xcfffu16.to_le_bytes());
     let outcome = run(
         &mut board,
@@ -754,7 +754,7 @@ fn late_frame_history() {
 #[test]
 fn ethernet_rejections() {
     let out = run(
-        &mut mimop_pico::PicoSystem::new(),
+        &mut mimop_pico::Pico::new(),
         Default::default(),
         |s| async move {
             assert_eq!(s.ethernet().err().unwrap().message, "unsupported Ethernet");

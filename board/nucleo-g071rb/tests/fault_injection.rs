@@ -5,11 +5,11 @@ use mimop_core::{
     state::SaveState,
     time::Tick,
 };
-use mimop_nucleo_g071rb::NucleoG071rbSystem;
+use mimop_nucleo_g071rb::NucleoG071rb;
 
 #[test]
 fn capability_ranges_and_unsupported_faults() {
-    let mut board = NucleoG071rbSystem::new();
+    let mut board = NucleoG071rb::new();
     let caps = board.fault_capabilities();
     assert_eq!(caps.registers.len(), 1);
     assert!(caps.registers[0].1.contains(&"xpsr".to_owned()));
@@ -48,7 +48,7 @@ fn pending_vcp_line_error_survives_restore() {
     else {
         return;
     };
-    let mut reference = NucleoG071rbSystem::new();
+    let mut reference = NucleoG071rb::new();
     reference.load_elf(&elf).unwrap();
     reference.run_until(Tick(1000));
     let due = match reference.push_uart_rx_paced_error(0, b'X', UartLineError::Framing) {
@@ -58,7 +58,7 @@ fn pending_vcp_line_error_survives_restore() {
         other => panic!("{other:?}"),
     };
     let state = reference.save_state().unwrap();
-    let mut restored = NucleoG071rbSystem::new();
+    let mut restored = NucleoG071rb::new();
     restored.restore_state(&state).unwrap();
     reference.run_until(Tick(due + 1));
     restored.run_until(Tick(due + 1));

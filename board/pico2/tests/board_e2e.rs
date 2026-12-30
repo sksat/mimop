@@ -1,11 +1,11 @@
-//! Board-level E2E for Pico2System: real Cortex-M33 firmware driven
+//! Board-level E2E for Pico2: real Cortex-M33 firmware driven
 //! through the `BoardSystem` trait surface (load_elf / step_one /
 //! led_states / drain_uart_tx) — the exact contract the CLI and the
 //! web bridge consume. Firmware sources live in
 //! `soc/rp2350/tests/firmware/` (shared with the SoC-level E2E).
 
 use mimop_core::board::{BoardSystem, LedStates};
-use mimop_pico2::Pico2System;
+use mimop_pico2::Pico2;
 
 fn build(name: &str) -> Option<Vec<u8>> {
     if name == "gpioc_ops" {
@@ -26,14 +26,14 @@ macro_rules! require_elf {
     };
 }
 
-fn led_on(sys: &Pico2System) -> bool {
+fn led_on(sys: &Pico2) -> bool {
     matches!(sys.led_states(), LedStates::Single { on: true })
 }
 
 #[test]
 fn blink_firmware_drives_led_through_board_api() {
     let elf = require_elf!("blink_sio");
-    let mut sys = Pico2System::new();
+    let mut sys = Pico2::new();
     sys.load_elf(&elf).expect("ELF load via BoardSystem");
 
     // Setup (FUNCSEL + OE_SET + OUT_SET) is a handful of instructions.
@@ -60,7 +60,7 @@ fn blink_firmware_drives_led_through_board_api() {
 #[test]
 fn uart_firmware_outputs_through_board_api() {
     let elf = require_elf!("uart_hi");
-    let mut sys = Pico2System::new();
+    let mut sys = Pico2::new();
     sys.load_elf(&elf).expect("ELF load via BoardSystem");
     for _ in 0..50 {
         assert!(sys.step_one(), "halted early: {:?}", sys.halt_reason());
@@ -73,7 +73,7 @@ fn load_elf_fully_resets_board_state() {
     use mimop_core::board_io::BoardInput;
     let blink = require_elf!("blink_sio");
     let uart = require_elf!("uart_hi");
-    let mut sys = Pico2System::new();
+    let mut sys = Pico2::new();
 
     sys.usb().unwrap().set_cable(true);
     sys.load_elf(&blink).unwrap();
@@ -98,7 +98,7 @@ fn elf_machine_selects_both_cores_on_reload() {
     let Some(elf) = firmware::assemble(0x2000_0000, "li a0,42") else {
         return;
     };
-    let mut board = Pico2System::new();
+    let mut board = Pico2::new();
     board.load_elf(&elf).unwrap();
     assert_eq!(
         board.soc().arch_sel(),
@@ -118,9 +118,9 @@ fn elf_machine_selects_both_cores_on_reload() {
 /// through the board API and return the `gpio_output_state` snapshot.
 fn run_gpioc_firmware(name: &str) -> Option<(mimop_core::board::GpioSnapshot, bool)> {
     let elf = build(name)?;
-    let mut sys = Pico2System::new();
+    let mut sys = Pico2::new();
     sys.load_elf(&elf).expect("ELF load via BoardSystem");
-    let done = |sys: &Pico2System| match &sys.soc().core0 {
+    let done = |sys: &Pico2| match &sys.soc().core0 {
         mimop_pico2::rp2350::system::CpuCore::Arm(state) => state.reg.r[0] == 0x600D_600D,
         _ => unreachable!("core0 is ARM"),
     };

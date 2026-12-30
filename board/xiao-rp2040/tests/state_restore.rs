@@ -2,17 +2,17 @@ use mimop_core::board::BoardSystem;
 use mimop_core::board_io::{BoardInput, BoardSignals};
 use mimop_core::state::{SaveState, StateError};
 use mimop_core::time::Tick;
-use mimop_xiao_rp2040::XiaoRp2040System;
+use mimop_xiao_rp2040::XiaoRp2040;
 
 #[test]
 fn xiao_host_inputs_survive_restore() {
-    let mut board = XiaoRp2040System::new();
+    let mut board = XiaoRp2040::new();
     board.drive_gpio(3, Some(true)).unwrap();
     board.set_adc_voltage(1, 1.8).unwrap();
     board.set_button("bootsel", true).unwrap();
     BoardInput::push_uart_rx_paced(&mut board, 0, b'Z');
     let bytes = board.save_state().unwrap();
-    let mut restored = XiaoRp2040System::new();
+    let mut restored = XiaoRp2040::new();
     restored.restore_state(&bytes).unwrap();
     assert_eq!(restored.save_state().unwrap(), bytes);
     assert_eq!(restored.external_gpio_drive(), board.external_gpio_drive());
@@ -29,7 +29,7 @@ fn xiao_host_inputs_survive_restore() {
 
 #[test]
 fn circuit_is_not_serialized() {
-    let mut board = XiaoRp2040System::new();
+    let mut board = XiaoRp2040::new();
     board
         .load_components(&mimop_components::gpio::graph::GpioWiring {
             components: vec![],

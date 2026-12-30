@@ -1,5 +1,5 @@
 use mimop_core::{board::BoardSystem, time::Tick};
-use mimop_nucleo_h753zi::NucleoH753ziSystem;
+use mimop_nucleo_h753zi::NucleoH753zi;
 use mimop_testkit::firmware::build_h753_embassy_crypto;
 
 #[test]
@@ -7,7 +7,7 @@ fn embassy_crypto() {
     let Some(elf) = build_h753_embassy_crypto(env!("CARGO_MANIFEST_DIR")) else {
         return;
     };
-    let mut board = NucleoH753ziSystem::new();
+    let mut board = NucleoH753zi::new();
     board.load_elf(&elf).unwrap();
     board.run_until(Tick(7_000_000));
     let bytes: Vec<_> = board.take_vcp_tx().iter().map(|f| f.data as u8).collect();

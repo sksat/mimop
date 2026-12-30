@@ -324,6 +324,12 @@ impl<M: Model> BoardSystem for Mb1364<M> {
         )
     }
 
+    fn set_firmware_fingerprint(&mut self, value: Option<[u8; 32]>) {
+        Self::set_firmware_fingerprint(self, value)
+    }
+    fn firmware_fingerprint(&self) -> Option<[u8; 32]> {
+        Self::firmware_fingerprint(self)
+    }
     fn board_name(&self) -> &'static str {
         M::BOARD_ID
     }
@@ -704,5 +710,23 @@ impl<M: Model> BoardSignals for Mb1364<M> {
         } else {
             format!("gpio{pin}")
         }
+    }
+}
+
+impl<M: Model> mimop_components::spi_target::SpiHost for Mb1364<M> {
+    fn attach_spi(
+        &mut self,
+        target: Box<dyn mimop_components::spi_target::SpiTarget>,
+    ) -> Result<usize, String> {
+        mimop_components::bus_wiring::PinWiring::attach_spi_target(self, target)
+    }
+}
+
+impl<M: Model> mimop_components::i2c_target::I2cHost for Mb1364<M> {
+    fn attach_i2c(
+        &mut self,
+        target: Box<dyn mimop_components::i2c_target::I2cTarget>,
+    ) -> Result<usize, String> {
+        mimop_components::bus_wiring::PinWiring::attach_i2c_target(self, target)
     }
 }

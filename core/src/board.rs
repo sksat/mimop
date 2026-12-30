@@ -50,6 +50,15 @@ pub use Board as BoardSystem;
 
 /// Load and run firmware on a board with observable signals and debug access.
 pub trait Board: BoardSignals + BoardDebug {
+    /// Stable identifier in saved state headers.
+    fn state_id(&self) -> &'static str {
+        self.board_name()
+    }
+    fn set_firmware_fingerprint(&mut self, _value: Option<[u8; 32]>) {}
+    fn firmware_fingerprint(&self) -> Option<[u8; 32]> {
+        None
+    }
+
     /// Load ELF firmware.
     ///
     /// Parses the ELF, writes segments to memory, and sets the entry point.

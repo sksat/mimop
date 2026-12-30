@@ -5,7 +5,7 @@ impl Wiring for BluePillWiring {
     const ID: &'static str = "blue-pill";
     const LED_PIN: u8 = 45;
 }
-pub type BluePillSystem = Board<BluePillWiring>;
+pub type BluePill = Board<BluePillWiring>;
 #[cfg(test)]
 mod tests {
     use super::*;

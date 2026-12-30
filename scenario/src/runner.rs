@@ -768,8 +768,8 @@ impl<'a> ScenarioRun<'a> {
 mod tests {
     use super::*;
     use crate::rust_api::{gpio, ticks};
-    fn pico() -> mimop_pico::PicoSystem {
-        let mut board = mimop_pico::PicoSystem::new();
+    fn pico() -> mimop_pico::Pico {
+        let mut board = mimop_pico::Pico::new();
         let pc = 0x2000_0000u32;
         let code = [
             0x4804u16, 0x2104, 0x6842, 0x420a, 0xd0fc, 0x4903, 0x6241, 0x6141, 0xe7f8, 0x46c0,

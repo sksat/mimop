@@ -5,7 +5,7 @@ use mimop_core::{
     rtt_poller::{RttPoller, RttPollerConfig},
     time::Tick,
 };
-use mimop_nucleo_h743zi2::NucleoH743zi2System as Board;
+use mimop_nucleo_h743zi2::NucleoH743zi2 as Board;
 use mimop_stm32h743::{
     sleep::SleepKind,
     tim::{TimId, reg},

@@ -1,6 +1,6 @@
 use mimop_core::board_io::BoardInput;
 use mimop_core::state::SaveState;
-use mimop_nucleo_f411re::NucleoF411reSystem;
+use mimop_nucleo_f411re::NucleoF411re;
 use mimop_testkit::board_diff::{self, Config, Op};
 use proptest::prelude::*;
 
@@ -11,7 +11,7 @@ enum Ext {
 }
 
 fn button(
-    board: &mut NucleoF411reSystem,
+    board: &mut NucleoF411re,
     pressed: &Ext,
     _: &mut Vec<mimop_core::debug::BreakpointId>,
     fast: bool,
@@ -20,7 +20,7 @@ fn button(
         Ext::Button(pressed) => board.set_button("B1", *pressed).unwrap(),
         Ext::SaveRestore if fast => {
             let bytes = board.save_state().unwrap();
-            let mut fresh = NucleoF411reSystem::new();
+            let mut fresh = NucleoF411re::new();
             fresh.restore_state(&bytes).unwrap();
             *board = fresh;
         }
@@ -28,10 +28,10 @@ fn button(
     }
 }
 
-fn config() -> Option<Config<NucleoF411reSystem, Ext>> {
+fn config() -> Option<Config<NucleoF411re, Ext>> {
     let dir = env!("CARGO_MANIFEST_DIR");
     Some(Config {
-        make: NucleoF411reSystem::new,
+        make: NucleoF411re::new,
         firmware: vec![mimop_testkit::firmware::build_m4_asm(dir, "hello")?],
         ports: 1,
         probes: (0x2000_0000..0x2000_0020).collect(),

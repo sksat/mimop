@@ -5,7 +5,7 @@ impl Wiring for NucleoL476rgWiring {
     const ID: &'static str = "nucleo-l476rg";
     const LED_PIN: u8 = 5;
 }
-pub type NucleoL476rgSystem = Board<NucleoL476rgWiring>;
+pub type NucleoL476rg = Board<NucleoL476rgWiring>;
 #[cfg(test)]
 mod tests {
     use super::*;

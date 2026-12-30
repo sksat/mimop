@@ -5,7 +5,7 @@ mod board_io_contract_tests {
 
     #[test]
     fn host_drive_and_release_are_sampled_and_reported() {
-        let mut board = PicoSystem::new();
+        let mut board = Pico::new();
         assert_eq!(board.input_capabilities().gpio_drive_mask, (1u64 << 30) - 1);
         board.drive_gpio(2, Some(true)).unwrap();
         assert_eq!(
@@ -27,7 +27,7 @@ mod board_io_contract_tests {
 
     #[test]
     fn aliases_and_uart_capabilities_match_board() {
-        let board = PicoSystem::new();
+        let board = Pico::new();
         assert_eq!(board.pin_by_name("GP2"), Some(2));
         assert_eq!(board.pin_label(2), "gpio2");
         assert_eq!(board.input_capabilities().paced_uart_ports, 3);
@@ -43,7 +43,7 @@ mod board_io_detail_tests {
 
     #[test]
     fn firmware_samples_host_input_on_next_instruction() {
-        let mut board = PicoSystem::new();
+        let mut board = Pico::new();
         let pc = 0x2000_0000;
         let code = [0x4801u16, 0x6801, 0xe7fe];
         for (i, instruction) in code.iter().enumerate() {
@@ -69,7 +69,7 @@ mod board_io_detail_tests {
     fn circuit_button_names_preserve_component_order_and_first_duplicate_wins() {
         use mimop_components::gpio::component::ComponentType;
         use mimop_components::gpio::graph::{ComponentInstance, GpioWiring};
-        let mut board = PicoSystem::new();
+        let mut board = Pico::new();
         let graph = GpioWiring {
             components: vec![
                 ComponentInstance {
@@ -101,7 +101,7 @@ mod board_io_detail_tests {
 
     #[test]
     fn raw_gpio_word_replaces_host_drive_and_cannot_pull_other_layer_low() {
-        let mut board = PicoSystem::new();
+        let mut board = Pico::new();
         board.set_gpio_input(4);
         assert_eq!(board.external_gpio_drive().drive, (1u64 << 30) - 1);
         assert_eq!(board.external_gpio_drive().level, 4);
@@ -116,7 +116,7 @@ mod board_io_detail_tests {
     fn run_pin_reset_restarts_execution_and_preserves_board_inputs() {
         use mimop_components::gpio::component::ComponentType;
         use mimop_components::gpio::graph::{ComponentInstance, Connection, GpioWiring};
-        let mut board = PicoSystem::new();
+        let mut board = Pico::new();
         board
             .soc_mut()
             .set_boot_params(0x2000_0000, 0x2000_4000, 0x2000_0000);
@@ -169,7 +169,7 @@ mod board_io_detail_tests {
         use mimop_components::gpio::component::ComponentType;
         use mimop_components::gpio::graph::{ComponentInstance, Connection, GpioWiring};
         use mimop_components::gpio::runtime::ComponentState;
-        let mut board = PicoSystem::new();
+        let mut board = Pico::new();
         board
             .soc_mut()
             .bus
@@ -210,7 +210,7 @@ mod board_io_detail_tests {
 
     #[test]
     fn drive_survives_firmware_reload() {
-        let mut board = PicoSystem::new();
+        let mut board = Pico::new();
         board.drive_gpio(2, Some(true)).unwrap();
         let _ = BoardSystem::load_elf(&mut board, &[]);
         assert_eq!(board.external_gpio_drive().level & 4, 4);
@@ -219,7 +219,7 @@ mod board_io_detail_tests {
 
     #[test]
     fn uart_line_config_uses_programmed_registers_and_rx_override() {
-        let mut board = PicoSystem::new();
+        let mut board = Pico::new();
         assert_eq!(board.uart_tx_line_config(0), None);
         board.soc_mut().periph.uart0.write(0x024, 26);
         board.soc_mut().periph.uart0.write(0x028, 3);
@@ -236,7 +236,7 @@ mod board_io_detail_tests {
     }
     #[test]
     fn host_adc_shadow_survives_warm_reset_and_rejects_invalid_input() {
-        let mut board = PicoSystem::new();
+        let mut board = Pico::new();
         assert_eq!(board.host_adc_millivolts(0), None);
         board.set_adc_voltage(0, 1.650).unwrap();
         assert_eq!(board.host_adc_millivolts(0), Some(1650));
@@ -250,7 +250,7 @@ mod board_io_detail_tests {
 
     #[test]
     fn adc_voltage_validation_and_half_up_conversion() {
-        let mut board = super::PicoSystem::new();
+        let mut board = super::Pico::new();
         board.set_adc_voltage(0, 1.2345).unwrap();
         board.soc_mut().periph.adc.write(Tick(0), 0, 1 | 4);
         board.soc_mut().periph.adc.step(Tick(250));
@@ -275,7 +275,7 @@ mod semihosting_tests {
     };
     #[test]
     fn board_driver_steps_then_intercepts() {
-        let mut board = PicoSystem::new();
+        let mut board = Pico::new();
         let pc = 0x2000_0100;
         board
             .soc_mut()
@@ -305,7 +305,7 @@ mod variant_reset_tests {
     fn run_pin_reset_preserves_variant_and_override() {
         let variant =
             ChipVariant::new(Stepping::Rp2040(Rp2040Stepping::B0), Package::Qfn56).unwrap();
-        let mut board = PicoSystem::with_errata(
+        let mut board = Pico::with_errata(
             ErrataConfig::new(variant).with_override("RP2040-E1", Override::ForceOff),
         )
         .unwrap();
@@ -329,7 +329,7 @@ mod incremental_mmio_warning_tests {
 
     #[test]
     fn board_warning_count_and_slice_match_full_list() {
-        let mut board = PicoSystem::new();
+        let mut board = Pico::new();
         board.set_mmio_policy(MmioPolicy::Lenient).unwrap();
         board
             .soc_mut()

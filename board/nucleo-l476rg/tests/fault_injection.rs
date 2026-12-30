@@ -5,11 +5,11 @@ use mimop_core::{
     state::SaveState,
     time::Tick,
 };
-use mimop_nucleo_l476rg::NucleoL476rgSystem;
+use mimop_nucleo_l476rg::NucleoL476rg;
 
 #[test]
 fn capability_ranges_and_unsupported_faults() {
-    let mut board = NucleoL476rgSystem::new();
+    let mut board = NucleoL476rg::new();
     let caps = board.fault_capabilities();
     assert_eq!(caps.registers.len(), 1);
     assert!(caps.registers[0].1.contains(&"xpsr".to_owned()));
@@ -81,7 +81,7 @@ fn pending_vcp_line_error_survives_restore() {
     else {
         return;
     };
-    let mut reference = NucleoL476rgSystem::new();
+    let mut reference = NucleoL476rg::new();
     reference.load_elf(&elf).unwrap();
     reference.run_until(Tick(1000));
     let due = match reference.push_uart_rx_paced_error(0, b'X', UartLineError::Framing) {
@@ -91,7 +91,7 @@ fn pending_vcp_line_error_survives_restore() {
         other => panic!("{other:?}"),
     };
     let state = reference.save_state().unwrap();
-    let mut restored = NucleoL476rgSystem::new();
+    let mut restored = NucleoL476rg::new();
     restored.restore_state(&state).unwrap();
     reference.run_until(Tick(due + 1));
     restored.run_until(Tick(due + 1));
@@ -110,7 +110,7 @@ fn pending_vcp_line_error_survives_restore() {
 
 #[test]
 fn flash_fault_invalidates_cached_instruction() {
-    let mut b = NucleoL476rgSystem::new();
+    let mut b = NucleoL476rg::new();
     // MOVS r0, #1 followed by a branch back to the same instruction.
     b.soc_mut()
         .bus_mut()
@@ -140,7 +140,7 @@ fn vcp_error_flags_and_break_data() {
         else {
             return;
         };
-        let mut b = NucleoL476rgSystem::new();
+        let mut b = NucleoL476rg::new();
         b.load_elf(&elf).unwrap();
         b.run_until(Tick(10_000));
         if error == UartLineError::Parity {

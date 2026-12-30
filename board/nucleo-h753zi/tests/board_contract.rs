@@ -3,8 +3,8 @@ use mimop_core::board::BoardSystem;
 #[test]
 fn uart0_double_buffer_idle_and_dma_reply() {
     use mimop_core::time::Tick;
-    use mimop_nucleo_h753zi::NucleoH753ziSystem;
-    let mut b = NucleoH753ziSystem::new();
+    use mimop_nucleo_h753zi::NucleoH753zi;
+    let mut b = NucleoH753zi::new();
     let s = b.soc_mut();
     s.bus_mut()
         .load_flash(0, &[0, 0, 1, 32, 9, 0, 0, 8, 0xfe, 0xe7]);

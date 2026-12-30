@@ -1,7 +1,7 @@
 use mimop_core::board::BoardSystem;
 use mimop_core::state::{SaveState, state_payload_bytes};
 use mimop_core::time::Tick;
-use mimop_pico2::Pico2System;
+use mimop_pico2::Pico2;
 
 const FIXTURE: &[u8] = include_bytes!("fixtures/state/exercised.state");
 
@@ -13,7 +13,7 @@ fn fixture_payload_round_trips_and_continues() {
             .schema_version,
         16
     );
-    let mut board = Pico2System::new();
+    let mut board = Pico2::new();
     board.restore_state(FIXTURE).unwrap();
     assert_eq!(
         state_payload_bytes(FIXTURE).unwrap(),
@@ -40,7 +40,7 @@ fn bless_fixture() {
     #[path = "../../../soc/rp2350/tests/hazard3/firmware.rs"]
     mod firmware;
     assert_eq!(std::env::var("MIMOP_BLESS_STATE").as_deref(), Ok("1"));
-    let mut board = Pico2System::new();
+    let mut board = Pico2::new();
     let rv = firmware::assemble(0x2000_0000, "li a0,41\naddi a0,a0,1")
         .expect("RISC-V clang required to bless fixture");
     board.load_elf(&rv).unwrap();
@@ -53,7 +53,7 @@ fn bless_fixture() {
         board.save_state().unwrap(),
     )
     .unwrap();
-    let mut board = Pico2System::new();
+    let mut board = Pico2::new();
     let fw = mimop_testkit::firmware::build_m33_asm(
         concat!(env!("CARGO_MANIFEST_DIR"), "/../../soc/rp2350"),
         "dualcore_idle",
@@ -76,7 +76,7 @@ fn bless_fixture() {
 #[test]
 #[ignore]
 fn measure_two_million_ticks() {
-    let mut board = Pico2System::new();
+    let mut board = Pico2::new();
     let fw = mimop_testkit::firmware::build_m33_asm(
         concat!(env!("CARGO_MANIFEST_DIR"), "/../../soc/rp2350"),
         "dualcore_idle",
@@ -88,7 +88,7 @@ fn measure_two_million_ticks() {
     let bytes = board.save_state().unwrap();
     let save = start.elapsed();
     let raw = state_payload_bytes(&bytes).unwrap().len();
-    let mut restored = Pico2System::new();
+    let mut restored = Pico2::new();
     let start = std::time::Instant::now();
     restored.restore_state(&bytes).unwrap();
     let restore = start.elapsed();
@@ -101,7 +101,7 @@ fn measure_two_million_ticks() {
 
 #[test]
 fn hazard3_fixture_continues() {
-    let mut board = Pico2System::new();
+    let mut board = Pico2::new();
     board
         .restore_state(include_bytes!("fixtures/state/hazard3.state"))
         .unwrap();

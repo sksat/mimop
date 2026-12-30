@@ -1,5 +1,5 @@
 use mimop_core::{board::BoardSystem, time::Tick};
-use mimop_nucleo_f411re::NucleoF411reSystem;
+use mimop_nucleo_f411re::NucleoF411re;
 
 #[test]
 fn firmware_observes_both_watchdog_resets() {
@@ -7,7 +7,7 @@ fn firmware_observes_both_watchdog_resets() {
     else {
         return;
     };
-    let mut board = NucleoF411reSystem::new();
+    let mut board = NucleoF411re::new();
     board.load_elf(&elf).unwrap();
     board.run_until(Tick(100_000));
     assert!(!board.is_halted(), "{:?}", board.halt_reason());

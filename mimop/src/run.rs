@@ -4,8 +4,8 @@ use std::path::PathBuf;
 
 use crate::limit::{Limit, position};
 use clap::{Args, ValueEnum};
-use mimop_arduino_uno::ArduinoUnoSystem;
-use mimop_blue_pill::BluePillSystem;
+use mimop_arduino_uno::ArduinoUno;
+use mimop_blue_pill::BluePill;
 use mimop_components::component::ComponentSpec;
 use mimop_core::board::BoardSystem as BoardSystemTrait;
 use mimop_core::board::Registers;
@@ -16,14 +16,14 @@ use mimop_core::profile::ProfileCounters;
 use mimop_core::state::SaveState;
 use mimop_core::time::Tick;
 use mimop_coverage::{Collector, FirmwareInfo, folded, json, lcov, report};
-use mimop_nucleo_f411re::NucleoF411reSystem;
-use mimop_nucleo_f446re::NucleoF446reSystem;
-use mimop_nucleo_g071rb::NucleoG071rbSystem;
-use mimop_nucleo_h743zi2::NucleoH743zi2System;
-use mimop_nucleo_h753zi::NucleoH753ziSystem;
-use mimop_nucleo_l476rg::NucleoL476rgSystem;
-use mimop_pico::PicoSystem;
-use mimop_pico2::Pico2System;
+use mimop_nucleo_f411re::NucleoF411re;
+use mimop_nucleo_f446re::NucleoF446re;
+use mimop_nucleo_g071rb::NucleoG071rb;
+use mimop_nucleo_h743zi2::NucleoH743zi2;
+use mimop_nucleo_h753zi::NucleoH753zi;
+use mimop_nucleo_l476rg::NucleoL476rg;
+use mimop_pico::Pico;
+use mimop_pico2::Pico2;
 use mimop_record::input::{Action, At, InputEvent, InputScript, Level, PinRef};
 use mimop_record::replay::{InputSchedule, apply};
 use mimop_record::session::{Session, SessionOptions};
@@ -35,9 +35,9 @@ use mimop_rp2350::bootrom::{
     BootMode as Rp2350BootMode, BootRom as Rp2350BootRom, BootRomError as Rp2350BootRomError,
     ROM_SIZE as RP2350_ROM_SIZE,
 };
-use mimop_xiao_ch32x035::XiaoCh32x035System;
-use mimop_xiao_rp2040::XiaoRp2040System;
-use mimop_xiao_rp2350::XiaoRp2350System;
+use mimop_xiao_ch32x035::XiaoCh32x035;
+use mimop_xiao_rp2040::XiaoRp2040;
+use mimop_xiao_rp2350::XiaoRp2350;
 
 use crate::errata_cmd::{self, VariantArgs};
 use crate::output;
@@ -200,7 +200,7 @@ impl From<MmioPolicyArg> for MmioPolicy {
 }
 
 #[derive(Args, Clone)]
-pub(crate) struct RunArgs {
+pub struct RunArgs {
     /// Firmware (ELF, raw binary, UF2, or Intel HEX), project directory, or mimop.toml (default: ./mimop.toml)
     #[arg(conflicts_with = "load_state")]
     pub firmware: Option<PathBuf>,
@@ -508,7 +508,7 @@ fn describe_leniencies(items: impl IntoIterator<Item = &'static str>) -> Vec<&'s
     items.into_iter().collect()
 }
 
-pub(crate) trait CliBoard: BoardSystemTrait + BoardInput + BoardSignals + SaveState {
+pub trait CliBoard: BoardSystemTrait + BoardInput + BoardSignals + SaveState {
     fn semihost_until(
         &mut self,
         _host: &mut mimop_core::semihosting::Semihost,
@@ -571,7 +571,6 @@ pub(crate) trait CliBoard: BoardSystemTrait + BoardInput + BoardSignals + SaveSt
     fn restore_board_state(&mut self, bytes: &[u8]) -> Result<(), String> {
         self.restore_state(bytes).map_err(|e| e.to_string())
     }
-    fn set_firmware_fingerprint(&mut self, fingerprint: Option<[u8; 32]>);
 
     /// Profiling counters for the result summary. Boards that track
     /// profiling (RP2040) override this; others report empty counters.
@@ -612,9 +611,6 @@ macro_rules! nrf_cli_board {
             fn idle_deadline(&self) -> Option<u64> {
                 <$board>::idle_deadline(self)
             }
-            fn set_firmware_fingerprint(&mut self, fingerprint: Option<[u8; 32]>) {
-                self.firmware_fingerprint = fingerprint
-            }
             fn enable_led_events(&mut self) {
                 self.observe_leds(|tick, name, on| {
                     eprintln!("tick {tick} {name} {}", if on { "on" } else { "off" })
@@ -641,9 +637,6 @@ impl<W: mimop_rp2040::Wiring> CliBoard for mimop_rp2040::Board<W> {
         Some(mimop_core::semihosting::run_semihosting_until(
             self, host, limit,
         ))
-    }
-    fn set_firmware_fingerprint(&mut self, fingerprint: Option<[u8; 32]>) {
-        Self::set_firmware_fingerprint(self, fingerprint);
     }
 
     fn set_rp2040_boot_mode(&mut self, mode: BootMode) -> Result<(), String> {
@@ -755,9 +748,6 @@ impl<W: mimop_rp2350::Wiring> CliBoard for mimop_rp2350::Board<W> {
     fn as_rp2350(&self) -> Option<&mimop_rp2350::system::Rp2350System> {
         Some(self.soc())
     }
-    fn set_firmware_fingerprint(&mut self, fingerprint: Option<[u8; 32]>) {
-        Self::set_firmware_fingerprint(self, fingerprint);
-    }
     fn flush_uart_on_halt(&mut self) {
         self.soc_mut().periph.uart0.write(0x30, 0);
         self.soc_mut().periph.uart1.write(0x30, 0);
@@ -792,10 +782,6 @@ impl<W: mimop_rp2350::Wiring> CliBoard for mimop_rp2350::Board<W> {
 }
 
 impl<W: mimop_ch32x035::Wiring> CliBoard for mimop_ch32x035::Board<W> {
-    fn set_firmware_fingerprint(&mut self, fingerprint: Option<[u8; 32]>) {
-        self.set_firmware_fingerprint(fingerprint)
-    }
-
     fn load_firmware(&mut self, data: &[u8], args: &RunArgs) -> Result<(), String> {
         let loaded = self.load_elf(data)?;
         if args.verbose {
@@ -823,9 +809,6 @@ impl<W: mimop_ch32x035::Wiring> CliBoard for mimop_ch32x035::Board<W> {
 }
 
 impl<W: mimop_atmega328p::Wiring> CliBoard for mimop_atmega328p::Board<W> {
-    fn set_firmware_fingerprint(&mut self, fingerprint: Option<[u8; 32]>) {
-        Self::set_firmware_fingerprint(self, fingerprint);
-    }
     fn print_trace_line(&self, regs: bool) {
         output::print_avr_trace_line(self.soc(), regs);
     }
@@ -909,9 +892,6 @@ macro_rules! stm32_cli_board {
             }
             stm32_bmp_session!($fresh, $bmp);
 
-            fn set_firmware_fingerprint(&mut self, fingerprint: Option<[u8; 32]>) {
-                <$board>::set_firmware_fingerprint(self, fingerprint);
-            }
             fn print_trace_line(&self, regs: bool) {
                 let cpu = self.soc().cpu();
                 output::print_stm32_trace_line(
@@ -971,9 +951,6 @@ impl<W: mimop_stm32g071::Wiring> CliBoard for mimop_stm32g071::Board<W> {
             endpoint,
         )
     }
-    fn set_firmware_fingerprint(&mut self, fingerprint: Option<[u8; 32]>) {
-        Self::set_firmware_fingerprint(self, fingerprint);
-    }
     fn print_trace_line(&self, regs: bool) {
         output::print_g071_trace_line(self.soc(), regs);
     }
@@ -999,17 +976,15 @@ pub(crate) fn create_board(
     let config = errata_cmd::resolve(board, variant)?;
     if let Some((ref config, _)) = config {
         Ok(match board {
-            Board::Pico => {
-                Box::new(PicoSystem::with_errata(config.clone()).map_err(|e| e.to_string())?)
-            }
+            Board::Pico => Box::new(Pico::with_errata(config.clone()).map_err(|e| e.to_string())?),
             Board::Pico2 => {
-                Box::new(Pico2System::with_errata(config.clone()).map_err(|e| e.to_string())?)
+                Box::new(Pico2::with_errata(config.clone()).map_err(|e| e.to_string())?)
             }
             Board::XiaoRp2040 => {
-                Box::new(XiaoRp2040System::with_errata(config.clone()).map_err(|e| e.to_string())?)
+                Box::new(XiaoRp2040::with_errata(config.clone()).map_err(|e| e.to_string())?)
             }
             Board::XiaoRp2350 => {
-                Box::new(XiaoRp2350System::with_errata(config.clone()).map_err(|e| e.to_string())?)
+                Box::new(XiaoRp2350::with_errata(config.clone()).map_err(|e| e.to_string())?)
             }
             Board::ArduinoUno
             | Board::NucleoF411re
@@ -1029,17 +1004,17 @@ pub(crate) fn create_board(
     } else {
         Ok(match board {
             Board::Custom(name) => crate::cli::create(name),
-            Board::ArduinoUno => Box::new(ArduinoUnoSystem::new()),
-            Board::NucleoF411re => Box::new(NucleoF411reSystem::with_st_link_mco(mco)),
-            Board::NucleoF446re => Box::new(NucleoF446reSystem::with_st_link_mco(mco)),
-            Board::NucleoH743zi2 => Box::new(NucleoH743zi2System::with_st_link_mco(mco)),
-            Board::NucleoH753zi => Box::new(NucleoH753ziSystem::with_st_link_mco(mco)),
-            Board::NucleoG071rb => Box::new(NucleoG071rbSystem::new()),
-            Board::NucleoL476rg => Box::new(NucleoL476rgSystem::with_st_link_mco(mco)),
-            Board::Nrf52840Dk => Box::new(mimop_nrf52840_dk::Dk::default()),
-            Board::XiaoNrf52840 => Box::new(mimop_xiao_nrf52840::Xiao::default()),
-            Board::XiaoCh32x035 => Box::new(XiaoCh32x035System::new()),
-            Board::BluePill => Box::new(BluePillSystem::new()),
+            Board::ArduinoUno => Box::new(ArduinoUno::new()),
+            Board::NucleoF411re => Box::new(NucleoF411re::with_st_link_mco(mco)),
+            Board::NucleoF446re => Box::new(NucleoF446re::with_st_link_mco(mco)),
+            Board::NucleoH743zi2 => Box::new(NucleoH743zi2::with_st_link_mco(mco)),
+            Board::NucleoH753zi => Box::new(NucleoH753zi::with_st_link_mco(mco)),
+            Board::NucleoG071rb => Box::new(NucleoG071rb::new()),
+            Board::NucleoL476rg => Box::new(NucleoL476rg::with_st_link_mco(mco)),
+            Board::Nrf52840Dk => Box::new(mimop_nrf52840_dk::Nrf52840Dk::default()),
+            Board::XiaoNrf52840 => Box::new(mimop_xiao_nrf52840::XiaoNrf52840::default()),
+            Board::XiaoCh32x035 => Box::new(XiaoCh32x035::new()),
+            Board::BluePill => Box::new(BluePill::new()),
             _ => unreachable!(),
         })
     }
@@ -2602,6 +2577,8 @@ pub fn cmd_run(args: &RunArgs) -> i32 {
         }
     }
 }
+
+pub use debug::Endpoint;
 
 #[cfg(test)]
 mod startup_input_tests {

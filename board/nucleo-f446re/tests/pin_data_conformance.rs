@@ -1,5 +1,5 @@
 use mimop_core::board_io::BoardSignals;
-use mimop_nucleo_f446re::NucleoF446reSystem;
+use mimop_nucleo_f446re::NucleoF446re;
 use mimop_stm32f4::{af::Signal, chip::F4Chip, f446::Stm32f446 as Chip, gpio::PortId};
 use std::collections::BTreeMap;
 const PACKAGE: &str = "mcu/STM32F446R(C-E)Tx.xml";
@@ -16,7 +16,7 @@ fn nucleo_ioc_matches_board_wiring() {
         .lines()
         .filter_map(|line| line.split_once('='))
         .collect();
-    let board = NucleoF446reSystem::new();
+    let board = NucleoF446re::new();
     for (alias, label, signal) in [
         ("LD2", "LD2 [Green Led]", "GPIO_Output"),
         ("B1", "B1 [Blue PushButton]", "GPXTI13"),

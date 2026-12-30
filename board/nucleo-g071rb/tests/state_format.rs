@@ -1,9 +1,9 @@
 use mimop_core::state::{SaveState, firmware_fingerprint, peek_state_header, state_payload_bytes};
-use mimop_nucleo_g071rb::NucleoG071rbSystem;
+use mimop_nucleo_g071rb::NucleoG071rb;
 
 #[test]
 fn default_header_and_payload_hash() {
-    let bytes = NucleoG071rbSystem::new().save_state().unwrap();
+    let bytes = NucleoG071rb::new().save_state().unwrap();
     let header = peek_state_header(&bytes).unwrap();
     assert_eq!(header.id, "nucleo-g071rb");
     assert_eq!(header.schema_version, 11);

@@ -1,4 +1,4 @@
-use mimop_blue_pill::BluePillSystem as Board;
+use mimop_blue_pill::BluePill as Board;
 use mimop_core::{board::BoardSystem, board_io::BoardInput, state::SaveState, time::Tick};
 use mimop_stm32f103::gpio::PortId;
 use mimop_testkit::firmware::build_m3_asm;

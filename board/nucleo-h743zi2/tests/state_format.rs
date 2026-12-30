@@ -1,9 +1,9 @@
 use mimop_core::state::{SaveState, firmware_fingerprint, peek_state_header, state_payload_bytes};
-use mimop_nucleo_h743zi2::NucleoH743zi2System;
+use mimop_nucleo_h743zi2::NucleoH743zi2;
 
 #[test]
 fn default_header_and_payload_hash() {
-    let bytes = NucleoH743zi2System::new().save_state().unwrap();
+    let bytes = NucleoH743zi2::new().save_state().unwrap();
     let header = peek_state_header(&bytes).unwrap();
     assert_eq!(header.id, "nucleo-h743zi2");
     assert_eq!(header.schema_version, 22);
@@ -31,7 +31,7 @@ fn rejects_schema_thirteen_before_decoding_payload() {
     )
     .unwrap();
     assert!(matches!(
-        NucleoH743zi2System::new().restore_state(&bytes),
+        NucleoH743zi2::new().restore_state(&bytes),
         Err(StateError::SchemaMismatch {
             expected: 22,
             actual: 13

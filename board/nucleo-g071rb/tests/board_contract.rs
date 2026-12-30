@@ -2,7 +2,7 @@ use mimop_core::board::BoardSystem;
 use mimop_core::board_io::{BoardInput, BoardSignals};
 use mimop_core::bus::BusAccessor;
 use mimop_core::state::{SaveState, StateError};
-use mimop_nucleo_g071rb::NucleoG071rbSystem;
+use mimop_nucleo_g071rb::NucleoG071rb;
 
 #[test]
 fn observed_step_matches_plain_step_and_reports_retirement() {
@@ -11,8 +11,8 @@ fn observed_step_matches_plain_step_and_reports_retirement() {
     image[..4].copy_from_slice(&0x2000_9000u32.to_le_bytes());
     image[4..8].copy_from_slice(&0x0800_0041u32.to_le_bytes());
     image[0x40..0x44].copy_from_slice(&[0x00, 0xbf, 0xfe, 0xe7]);
-    let mut plain = NucleoG071rbSystem::new();
-    let mut observed = NucleoG071rbSystem::new();
+    let mut plain = NucleoG071rb::new();
+    let mut observed = NucleoG071rb::new();
     for board in [&mut plain, &mut observed] {
         board.soc_mut().bus_mut().load_flash(0, &image);
         board.soc_mut().reset().unwrap();
@@ -36,7 +36,7 @@ fn observed_step_matches_plain_step_and_reports_retirement() {
 
 #[test]
 fn pin_names_follow_bonded_pads() {
-    let b = NucleoG071rbSystem::new();
+    let b = NucleoG071rb::new();
     for pin in ["PD7", "PD10", "PD15", "gpio55", "gpio63", "PF0", "PF2"] {
         assert_eq!(b.pin_by_name(pin), None, "{pin}");
     }
@@ -47,7 +47,7 @@ fn pin_names_follow_bonded_pads() {
 
 #[test]
 fn um2324_fixed_wires_and_state_round_trip() {
-    let mut board = NucleoG071rbSystem::new();
+    let mut board = NucleoG071rb::new();
     assert_eq!(board.board_name(), "nucleo-g071rb");
     assert_eq!(board.sys_clk_hz(), 16_000_000);
     assert_eq!(board.pin_by_name("LD4"), Some(5));
@@ -77,7 +77,7 @@ fn um2324_fixed_wires_and_state_round_trip() {
         0
     );
     let saved = board.save_state().unwrap();
-    let mut restored = NucleoG071rbSystem::new();
+    let mut restored = NucleoG071rb::new();
     restored.restore_state(&saved).unwrap();
     assert_eq!(restored.snapshot(), board.snapshot());
     assert!(matches!(
@@ -92,7 +92,7 @@ fn um2324_fixed_wires_and_state_round_trip() {
 
 #[test]
 fn usart2_rx_is_routed_from_pa3_af1() {
-    let mut board = NucleoG071rbSystem::new();
+    let mut board = NucleoG071rb::new();
     let bus = board.soc_mut().bus_mut();
     bus.write32(&(), 0x4002_1034, 1).unwrap();
     bus.write32(&(), 0x4002_103c, 1 << 17).unwrap();

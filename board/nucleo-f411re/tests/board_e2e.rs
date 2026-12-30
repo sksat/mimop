@@ -1,7 +1,7 @@
 use mimop_core::board::{BoardSystem, FaultPolicy};
 use mimop_core::board_io::{BoardInput, BoardSignals};
 use mimop_core::time::Tick;
-use mimop_nucleo_f411re::NucleoF411reSystem;
+use mimop_nucleo_f411re::NucleoF411re;
 use mimop_stm32f4::gpio::PortId;
 use proptest::prelude::*;
 
@@ -11,7 +11,7 @@ fn tim2_capture_interrupt_prints_exact_edge_intervals() {
         return;
     };
     let run = |step: bool| {
-        let mut board = NucleoF411reSystem::new();
+        let mut board = NucleoF411re::new();
         board.load_elf(&elf).unwrap();
         for (tick, high) in [(5_000, true), (20_000, false), (40_000, true)] {
             while board.current_tick().0 < tick {
@@ -49,7 +49,7 @@ proptest! {
     ) {
         let Some(elf) = firmware("capture_demo") else { return Ok(()); };
         let replay = |step: bool| {
-            let mut board = NucleoF411reSystem::new();
+            let mut board = NucleoF411re::new();
             board.load_elf(&elf).unwrap();
             let mut tick = 5_000u64;
             for (index, gap) in std::iter::once(0).chain(gaps.iter().copied()).enumerate() {
@@ -86,7 +86,7 @@ fn tim2_pwm_led_irq_ramps_duty_with_identical_execution_modes() {
         return;
     };
     let run = |step: bool| {
-        let mut board = NucleoF411reSystem::new();
+        let mut board = NucleoF411re::new();
         board.load_elf(&elf).unwrap();
         board.soc_mut().bus_mut().set_pad_edge_recording(true);
         while board.current_tick().0 < 2_000 {
@@ -139,7 +139,7 @@ fn freertos_style_lazy_fp_pendsv_switches_psp_contexts() {
         return;
     };
     let run = |chunk: Option<u64>| {
-        let mut board = NucleoF411reSystem::new();
+        let mut board = NucleoF411re::new();
         board.load_elf(&elf).unwrap();
         let soc = board.soc_mut();
         for (address, value) in [
@@ -210,7 +210,7 @@ struct Trace {
 }
 
 fn run(elf: &[u8], chunk: Option<u64>) -> Trace {
-    let mut probe = NucleoF411reSystem::new();
+    let mut probe = NucleoF411re::new();
     probe.load_elf(elf).unwrap();
     let mut te_tick = None;
     let mut systick_tick = None;
@@ -225,7 +225,7 @@ fn run(elf: &[u8], chunk: Option<u64>) -> Trace {
             systick_tick = Some(probe.current_tick().0 - 1);
         }
     }
-    let mut board = NucleoF411reSystem::new();
+    let mut board = NucleoF411re::new();
     board.load_elf(elf).unwrap();
     board.soc_mut().bus_mut().set_pad_edge_recording(true);
     for (limit, button_after) in [(PRESS, true), (RELEASE, false), (END, false)] {
@@ -287,7 +287,7 @@ fn hello_uart_systick_button_and_full_run_equivalence() {
     for (i, frame) in reference.frames.iter().enumerate() {
         assert_eq!(frame.end.0, first_start + (i as u64 + 1) * frame_ticks);
     }
-    let mut board = NucleoF411reSystem::new();
+    let mut board = NucleoF411re::new();
     board.load_elf(&elf).unwrap();
     board.run_until(Tick(END));
     let config = board.uart_tx_line_config(0).unwrap();
@@ -393,7 +393,7 @@ fn wrong_af_suppresses_vcp_bytes() {
     let Some(elf) = firmware("wrong_af") else {
         return;
     };
-    let mut board = NucleoF411reSystem::new();
+    let mut board = NucleoF411re::new();
     board.load_elf(&elf).unwrap();
     board.run_until(Tick(60_000));
     assert_eq!(board.drain_uart_tx(0), b"");
@@ -401,7 +401,7 @@ fn wrong_af_suppresses_vcp_bytes() {
 }
 #[test]
 fn board_pins_button_and_fault_policy() {
-    let mut board = NucleoF411reSystem::new();
+    let mut board = NucleoF411re::new();
     for (name, pin) in [
         ("PA5", 5),
         ("LD2", 5),
@@ -434,7 +434,7 @@ fn board_pins_button_and_fault_policy() {
 
 #[test]
 fn firmware_sysresetreq_keeps_external_button_and_host_pin_levels() {
-    let mut board = NucleoF411reSystem::new();
+    let mut board = NucleoF411re::new();
     board.drive_gpio(0, Some(true)).unwrap();
     let mut image = [0xff; 10];
     image[..4].copy_from_slice(&0x2002_0000u32.to_le_bytes());
@@ -457,7 +457,7 @@ fn routed_rx_immediate_and_paced_and_host_drive_survives_load() {
     let Some(elf) = firmware("hello") else {
         return;
     };
-    let mut board = NucleoF411reSystem::new();
+    let mut board = NucleoF411re::new();
     board.drive_gpio(0, Some(true)).unwrap();
     board.load_elf(&elf).unwrap();
     assert_ne!(board.gpio_pad_levels().unwrap() & 1, 0);
@@ -495,8 +495,8 @@ fn paced_host_rx_between_run_chunks_matches_step_one() {
     let Some(elf) = firmware("hello") else {
         return;
     };
-    let mut stepped = NucleoF411reSystem::new();
-    let mut batched = NucleoF411reSystem::new();
+    let mut stepped = NucleoF411re::new();
+    let mut batched = NucleoF411re::new();
     stepped.load_elf(&elf).unwrap();
     batched.load_elf(&elf).unwrap();
     for &limit in &[1000, 2390, 2400, 3800] {
@@ -555,7 +555,7 @@ fn paced_rx_keeps_wire_order_across_board_reset() {
         } => due,
         other => panic!("paced RX rejected: {other:?}"),
     };
-    let mut board = NucleoF411reSystem::new();
+    let mut board = NucleoF411re::new();
     board.load_elf(&elf).unwrap();
     board.run_until(Tick(1000));
     let first = due(board.push_uart_rx_paced(0, b'A'));
@@ -570,7 +570,7 @@ fn paced_rx_keeps_wire_order_across_board_reset() {
 
 #[test]
 fn adc_host_input_and_aliases_survive_warm_reset() {
-    let mut board = NucleoF411reSystem::new();
+    let mut board = NucleoF411re::new();
     assert_eq!(board.input_capabilities().adc_channels, 0xffff);
     assert_eq!(
         ["A0", "A1", "A2", "A3", "A4", "A5"].map(|s| board.pin_by_name(s)),
@@ -593,7 +593,7 @@ fn st_link_mco_drives_hse() {
     const CR: u32 = 0x4002_3800;
     const CFGR: u32 = CR + 8;
     for bypass in [0, 1 << 18] {
-        let mut board = NucleoF411reSystem::new();
+        let mut board = NucleoF411re::new();
         let soc = board.soc_mut();
         let cr = soc.cpu_read32(CR).unwrap();
         soc.cpu_write32(CR, cr | bypass | (1 << 16)).unwrap();
@@ -607,7 +607,7 @@ fn st_link_mco_drives_hse() {
 #[test]
 fn mpu_loop() {
     use mimop_core::state::SaveState;
-    use mimop_nucleo_f411re::NucleoF411reSystem as Board;
+    use mimop_nucleo_f411re::NucleoF411re as Board;
     let Some(elf) = mimop_testkit::firmware::build_m4_asm(env!("CARGO_MANIFEST_DIR"), "mpu_loop")
     else {
         return;

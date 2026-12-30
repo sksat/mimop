@@ -1,7 +1,7 @@
 use mimop_core::board::BoardSystem;
 use mimop_core::state::SaveState;
 use mimop_core::time::Tick;
-use mimop_nucleo_g071rb::NucleoG071rbSystem;
+use mimop_nucleo_g071rb::NucleoG071rb;
 use mimop_stm32g071::gpio::PortId;
 use mimop_testkit::firmware::build_g071_freertos;
 use mimop_testkit::firmware_pins::{KnownBuild, check};
@@ -16,7 +16,7 @@ fn firmware() -> Option<&'static Vec<u8>> {
 #[test]
 fn freertos_queue_timer_and_chunking() {
     let Some(elf) = firmware() else { return };
-    let mut baseline = NucleoG071rbSystem::new();
+    let mut baseline = NucleoG071rb::new();
     baseline.load_elf(elf).unwrap();
     baseline.run_until(Tick(200_000));
     assert!(!baseline.is_halted(), "{:?}", baseline.halt_reason());
@@ -27,7 +27,7 @@ fn freertos_queue_timer_and_chunking() {
         include_bytes!("firmware-freertos/expected/freertos_demo.txt")
     );
     let snapshot = baseline.snapshot();
-    let mut chunked = NucleoG071rbSystem::new();
+    let mut chunked = NucleoG071rb::new();
     chunked.load_elf(elf).unwrap();
     for end in (1..=200_000).step_by(7_919) {
         chunked.run_until(Tick(end));
@@ -55,12 +55,12 @@ fn freertos_queue_timer_and_chunking() {
 #[test]
 fn freertos_restore_at_timer_boundary() {
     let Some(elf) = firmware() else { return };
-    let mut original = NucleoG071rbSystem::new();
+    let mut original = NucleoG071rb::new();
     original.load_elf(elf).unwrap();
     original.run_until(Tick(50_000));
     assert!(!original.is_halted(), "{:?}", original.halt_reason());
     let bytes = original.save_state().unwrap();
-    let mut restored = NucleoG071rbSystem::new();
+    let mut restored = NucleoG071rb::new();
     restored.restore_state(&bytes).unwrap();
     original.run_until(Tick(200_000));
     restored.run_until(Tick(200_000));
@@ -72,13 +72,13 @@ fn freertos_restore_at_timer_boundary() {
 #[test]
 fn freertos_step_prefix_matches_batch() {
     let Some(elf) = firmware() else { return };
-    let mut stepped = NucleoG071rbSystem::new();
+    let mut stepped = NucleoG071rb::new();
     stepped.load_elf(elf).unwrap();
     for _ in 0..10_000 {
         assert!(stepped.step_one(), "{:?}", stepped.halt_reason());
     }
     let prefix_tick = stepped.current_tick();
-    let mut batch = NucleoG071rbSystem::new();
+    let mut batch = NucleoG071rb::new();
     batch.load_elf(elf).unwrap();
     batch.run_until(prefix_tick);
     assert_eq!(stepped.snapshot(), batch.snapshot());

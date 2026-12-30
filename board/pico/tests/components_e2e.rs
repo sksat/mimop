@@ -1,9 +1,9 @@
-//! External circuit integration tests for PicoSystem.
+//! External circuit integration tests for Pico.
 
 use mimop_components::gpio::component::ComponentType;
 use mimop_components::gpio::graph::{ComponentInstance, Connection, GpioWiring};
 use mimop_components::gpio::runtime::ComponentState;
-use mimop_pico::{PicoComponentError, PicoSystem};
+use mimop_pico::{Pico, PicoComponentError};
 
 fn led(label: &str) -> ComponentInstance {
     ComponentInstance {
@@ -36,7 +36,7 @@ fn led_button_graph() -> GpioWiring {
 
 #[test]
 fn load_circuit_succeeds() {
-    let mut sys = PicoSystem::new();
+    let mut sys = Pico::new();
     assert!(sys.components().is_none());
     sys.load_components(&led_button_graph()).unwrap();
     assert!(sys.components().is_some());
@@ -44,7 +44,7 @@ fn load_circuit_succeeds() {
 
 #[test]
 fn load_circuit_initial_led_sync() {
-    let mut sys = PicoSystem::new();
+    let mut sys = Pico::new();
     let graph = led_button_graph();
     sys.load_components(&graph).unwrap();
     // GPIO15 not driven by SoC → LED should be off
@@ -54,7 +54,7 @@ fn load_circuit_initial_led_sync() {
 
 #[test]
 fn load_circuit_syncs_led_to_current_gpio_output() {
-    let mut sys = PicoSystem::new();
+    let mut sys = Pico::new();
 
     // Drive GPIO15 high BEFORE loading circuit
     sys.soc_mut().write_io_bank0(0x40014000 + 15 * 8 + 4, 5); // FUNCSEL = SIO
@@ -78,7 +78,7 @@ fn load_circuit_syncs_led_to_current_gpio_output() {
 
 #[test]
 fn unload_circuit_clears() {
-    let mut sys = PicoSystem::new();
+    let mut sys = Pico::new();
     sys.load_components(&led_button_graph()).unwrap();
     sys.unload_components();
     assert!(sys.components().is_none());
@@ -86,7 +86,7 @@ fn unload_circuit_clears() {
 
 #[test]
 fn unload_circuit_resets_gpio_input() {
-    let mut sys = PicoSystem::new();
+    let mut sys = Pico::new();
     let graph = led_button_graph();
     sys.load_components(&graph).unwrap();
     sys.press_button(1).unwrap();
@@ -99,7 +99,7 @@ fn unload_circuit_resets_gpio_input() {
 
 #[test]
 fn press_button_propagates_to_soc() {
-    let mut sys = PicoSystem::new();
+    let mut sys = Pico::new();
     sys.load_components(&led_button_graph()).unwrap();
     sys.press_button(1).unwrap();
     // GPIO10 should be visible in pin levels (input, no OE)
@@ -108,7 +108,7 @@ fn press_button_propagates_to_soc() {
 
 #[test]
 fn release_button_clears_soc_input() {
-    let mut sys = PicoSystem::new();
+    let mut sys = Pico::new();
     sys.load_components(&led_button_graph()).unwrap();
     sys.press_button(1).unwrap();
     sys.release_button(1).unwrap();
@@ -117,7 +117,7 @@ fn release_button_clears_soc_input() {
 
 #[test]
 fn button_press_mid_run_affects_gpio_input() {
-    let mut sys = PicoSystem::new();
+    let mut sys = Pico::new();
     let graph = GpioWiring {
         components: vec![button("BTN1")],
         connections: vec![conn(10, 0, "out")],
@@ -165,7 +165,7 @@ fn button_press_mid_run_affects_gpio_input() {
 
 #[test]
 fn step_one_propagates_output_to_circuit_leds() {
-    let mut sys = PicoSystem::new();
+    let mut sys = Pico::new();
     let graph = GpioWiring {
         components: vec![led("LED1")],
         connections: vec![conn(15, 0, "anode")],
@@ -186,7 +186,7 @@ fn step_one_propagates_output_to_circuit_leds() {
 
 #[test]
 fn step_one_led_turns_off_when_gpio_goes_low() {
-    let mut sys = PicoSystem::new();
+    let mut sys = Pico::new();
     let graph = GpioWiring {
         components: vec![led("LED1")],
         connections: vec![conn(15, 0, "anode")],
@@ -206,19 +206,19 @@ fn step_one_led_turns_off_when_gpio_goes_low() {
 
 #[test]
 fn press_button_no_circuit_returns_error() {
-    let mut sys = PicoSystem::new();
+    let mut sys = Pico::new();
     assert_eq!(sys.press_button(0), Err(PicoComponentError::NoComponents));
 }
 
 #[test]
 fn release_button_no_circuit_returns_error() {
-    let mut sys = PicoSystem::new();
+    let mut sys = Pico::new();
     assert_eq!(sys.release_button(0), Err(PicoComponentError::NoComponents));
 }
 
 #[test]
 fn press_button_wrong_type_returns_error() {
-    let mut sys = PicoSystem::new();
+    let mut sys = Pico::new();
     sys.load_components(&led_button_graph()).unwrap();
     // Component 0 is LED, not button
     assert!(matches!(
@@ -229,7 +229,7 @@ fn press_button_wrong_type_returns_error() {
 
 #[test]
 fn load_circuit_invalid_graph_returns_error() {
-    let mut sys = PicoSystem::new();
+    let mut sys = Pico::new();
     let graph = GpioWiring {
         components: vec![led("LED1")],
         connections: vec![conn(30, 0, "anode")], // invalid GPIO
@@ -242,7 +242,7 @@ fn load_circuit_invalid_graph_returns_error() {
 
 #[test]
 fn load_circuit_replaces_on_success() {
-    let mut sys = PicoSystem::new();
+    let mut sys = Pico::new();
     let graph1 = GpioWiring {
         components: vec![button("BTN1")],
         connections: vec![conn(10, 0, "out")],
@@ -260,7 +260,7 @@ fn load_circuit_replaces_on_success() {
 
 #[test]
 fn load_circuit_preserves_on_failure() {
-    let mut sys = PicoSystem::new();
+    let mut sys = Pico::new();
     let graph1 = GpioWiring {
         components: vec![button("BTN1")],
         connections: vec![conn(10, 0, "out")],
@@ -279,20 +279,20 @@ fn load_circuit_preserves_on_failure() {
 
 #[test]
 fn no_circuit_step_one_works() {
-    let mut sys = PicoSystem::new();
+    let mut sys = Pico::new();
     // Should not panic without circuit
     sys.step_one();
 }
 
 #[test]
 fn no_circuit_run_until_works() {
-    let mut sys = PicoSystem::new();
+    let mut sys = Pico::new();
     sys.run_until(mimop_core::time::Tick(10));
 }
 
 #[test]
 fn run_until_with_observer_sees_pico_system() {
-    let mut sys = PicoSystem::new();
+    let mut sys = Pico::new();
     let graph = GpioWiring {
         components: vec![led("LED1")],
         connections: vec![conn(15, 0, "anode")],
@@ -310,7 +310,7 @@ fn run_until_with_observer_sees_pico_system() {
 
 #[test]
 fn unload_circuit_preserves_board_and_external_gpio() {
-    let mut sys = PicoSystem::new();
+    let mut sys = Pico::new();
     sys.set_usb_attached(true); // board layer: GPIO24
     sys.set_gpio_input(1 << 0); // external layer: GPIO0
 
@@ -329,7 +329,7 @@ fn unload_circuit_preserves_board_and_external_gpio() {
 
 #[test]
 fn circuit_component_state_accessible() {
-    let mut sys = PicoSystem::new();
+    let mut sys = Pico::new();
     sys.load_components(&led_button_graph()).unwrap();
     let circuit = sys.components().unwrap();
     assert_eq!(

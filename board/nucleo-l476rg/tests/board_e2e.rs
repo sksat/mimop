@@ -3,7 +3,7 @@ use mimop_core::{
     board_io::{BoardInput, BoardSignals},
     time::Tick,
 };
-use mimop_nucleo_l476rg::NucleoL476rgSystem as Board;
+use mimop_nucleo_l476rg::NucleoL476rg as Board;
 use mimop_stm32l476::{
     gpio::PortId,
     sleep::{PowerState, StopMode},

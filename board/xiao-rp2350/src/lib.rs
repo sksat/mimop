@@ -4,7 +4,7 @@ pub use mimop_rp2350 as rp2350;
 pub use rp2350::board::DEFAULT_VARIANT;
 use rp2350::{Board, Wiring};
 pub struct XiaoRp2350Wiring;
-pub type XiaoRp2350System = Board<XiaoRp2350Wiring>;
+pub type XiaoRp2350 = Board<XiaoRp2350Wiring>;
 use mimop_core::board::{BoardMeta, PinFunction, PinMapping};
 pub struct XiaoRp2350Meta;
 

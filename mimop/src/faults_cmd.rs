@@ -14,22 +14,20 @@ pub struct FaultsArgs {
 pub fn cmd_faults(args: &FaultsArgs) -> i32 {
     let caps = match args.board {
         Board::Custom(name) => crate::cli::create(name).fault_capabilities(),
-        Board::Pico => mimop_pico::PicoSystem::new().fault_capabilities(),
-        Board::XiaoRp2040 => mimop_xiao_rp2040::XiaoRp2040System::new().fault_capabilities(),
-        Board::Pico2 => mimop_pico2::Pico2System::new().fault_capabilities(),
-        Board::XiaoRp2350 => mimop_xiao_rp2350::XiaoRp2350System::new().fault_capabilities(),
-        Board::ArduinoUno => mimop_arduino_uno::ArduinoUnoSystem::new().fault_capabilities(),
-        Board::NucleoF411re => mimop_nucleo_f411re::NucleoF411reSystem::new().fault_capabilities(),
-        Board::NucleoF446re => mimop_nucleo_f446re::NucleoF446reSystem::new().fault_capabilities(),
-        Board::NucleoH743zi2 => {
-            mimop_nucleo_h743zi2::NucleoH743zi2System::new().fault_capabilities()
-        }
-        Board::NucleoH753zi => mimop_nucleo_h753zi::NucleoH753ziSystem::new().fault_capabilities(),
-        Board::NucleoG071rb => mimop_nucleo_g071rb::NucleoG071rbSystem::new().fault_capabilities(),
-        Board::NucleoL476rg => mimop_nucleo_l476rg::NucleoL476rgSystem::new().fault_capabilities(),
+        Board::Pico => mimop_pico::Pico::new().fault_capabilities(),
+        Board::XiaoRp2040 => mimop_xiao_rp2040::XiaoRp2040::new().fault_capabilities(),
+        Board::Pico2 => mimop_pico2::Pico2::new().fault_capabilities(),
+        Board::XiaoRp2350 => mimop_xiao_rp2350::XiaoRp2350::new().fault_capabilities(),
+        Board::ArduinoUno => mimop_arduino_uno::ArduinoUno::new().fault_capabilities(),
+        Board::NucleoF411re => mimop_nucleo_f411re::NucleoF411re::new().fault_capabilities(),
+        Board::NucleoF446re => mimop_nucleo_f446re::NucleoF446re::new().fault_capabilities(),
+        Board::NucleoH743zi2 => mimop_nucleo_h743zi2::NucleoH743zi2::new().fault_capabilities(),
+        Board::NucleoH753zi => mimop_nucleo_h753zi::NucleoH753zi::new().fault_capabilities(),
+        Board::NucleoG071rb => mimop_nucleo_g071rb::NucleoG071rb::new().fault_capabilities(),
+        Board::NucleoL476rg => mimop_nucleo_l476rg::NucleoL476rg::new().fault_capabilities(),
         Board::Nrf52840Dk | Board::XiaoNrf52840 => Default::default(),
-        Board::XiaoCh32x035 => mimop_xiao_ch32x035::XiaoCh32x035System::new().fault_capabilities(),
-        Board::BluePill => mimop_blue_pill::BluePillSystem::new().fault_capabilities(),
+        Board::XiaoCh32x035 => mimop_xiao_ch32x035::XiaoCh32x035::new().fault_capabilities(),
+        Board::BluePill => mimop_blue_pill::BluePill::new().fault_capabilities(),
     };
     if args.json {
         println!("{}", serde_json::to_string_pretty(&caps).unwrap());

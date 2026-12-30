@@ -1,11 +1,11 @@
-use mimop_arduino_uno::ArduinoUnoSystem;
+use mimop_arduino_uno::ArduinoUno;
 use mimop_core::board::{BoardInput, UartRxAccept};
 use mimop_core::fault::UartLineError;
 use mimop_core::state::SaveState;
 
 #[test]
 fn noise_is_an_unsupported_line_error() {
-    let mut board = ArduinoUnoSystem::new();
+    let mut board = ArduinoUno::new();
     assert_eq!(
         board.push_uart_rx_paced_error(0, b'N', UartLineError::Noise),
         UartRxAccept::UnsupportedError
@@ -14,7 +14,7 @@ fn noise_is_an_unsupported_line_error() {
 
 #[test]
 fn parity_requires_upm_and_pending_break_survives_restore() {
-    let mut board = ArduinoUnoSystem::new();
+    let mut board = ArduinoUno::new();
     board.soc_mut().usart0.io_write(0xc1, 1 << 4);
     board.soc_mut().usart0.set_rx_baud_override(Some(9_600));
     assert!(
@@ -39,7 +39,7 @@ fn parity_requires_upm_and_pending_break_survives_restore() {
             .is_accepted()
     );
     let bytes = board.save_state().unwrap();
-    let mut restored = ArduinoUnoSystem::new();
+    let mut restored = ArduinoUno::new();
     restored.restore_state(&bytes).unwrap();
     let frame = board.soc().usart0.rx_frame_cycles();
     board.soc_mut().usart0.advance(frame * 2);

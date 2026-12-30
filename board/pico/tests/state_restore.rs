@@ -4,11 +4,11 @@ use mimop_core::debug::DebugTarget;
 use mimop_core::fault::Fault;
 use mimop_core::state::{SaveState, StateError};
 use mimop_core::time::Tick;
-use mimop_pico::PicoSystem;
-use mimop_xiao_rp2040::XiaoRp2040System;
+use mimop_pico::Pico;
+use mimop_xiao_rp2040::XiaoRp2040;
 
-fn board() -> PicoSystem {
-    let mut board = PicoSystem::new();
+fn board() -> Pico {
+    let mut board = Pico::new();
     let pc = 0x2000_0100;
     board
         .soc_mut()
@@ -27,7 +27,7 @@ fn board() -> PicoSystem {
 #[test]
 fn uart_error_pending_wire_restores_and_step_matches_batch() {
     use mimop_core::fault::UartLineError;
-    let mut stepped = PicoSystem::new();
+    let mut stepped = Pico::new();
     stepped
         .soc_mut()
         .bus
@@ -47,7 +47,7 @@ fn uart_error_pending_wire_restores_and_step_matches_batch() {
         panic!()
     };
     let bytes = stepped.save_state().unwrap();
-    let mut batch = PicoSystem::new();
+    let mut batch = Pico::new();
     batch.restore_state(&bytes).unwrap();
     while stepped.current_tick().0 <= due {
         assert!(BoardSystem::step_one(&mut stepped));
@@ -66,7 +66,7 @@ fn uart_error_pending_wire_restores_and_step_matches_batch() {
 
 #[test]
 fn injected_sram_instruction_is_seen_by_step_and_batch_after_restore() {
-    let mut step = PicoSystem::new();
+    let mut step = Pico::new();
     let pc = 0x2000_0100;
     step.soc_mut()
         .bus
@@ -82,7 +82,7 @@ fn injected_sram_instruction_is_seen_by_step_and_batch_after_restore() {
     })
     .unwrap();
     let bytes = step.save_state().unwrap();
-    let mut batch = PicoSystem::new();
+    let mut batch = Pico::new();
     batch.restore_state(&bytes).unwrap();
     for _ in 0..4 {
         assert!(BoardSystem::step_one(&mut step));
@@ -94,7 +94,7 @@ fn injected_sram_instruction_is_seen_by_step_and_batch_after_restore() {
 
 #[test]
 fn injected_data_is_seen_by_next_load() {
-    let mut board = PicoSystem::new();
+    let mut board = Pico::new();
     let pc = 0x2000_0100;
     board
         .soc_mut()
@@ -121,11 +121,11 @@ fn pico_variant_and_override_continue_after_restore() {
     use mimop_rp2040::bus::WriteKind;
     use mimop_rp2040::errata::{ChipVariant, ErrataConfig, Override, RP2040_E1};
     let variant = ChipVariant::new(Stepping::Rp2040(Rp2040Stepping::B0), Package::Qfn56).unwrap();
-    let mut original = PicoSystem::with_errata(
+    let mut original = Pico::with_errata(
         ErrataConfig::new(variant).with_override("RP2040-E1", Override::ForceOff),
     )
     .unwrap();
-    let mut default = PicoSystem::new();
+    let mut default = Pico::new();
     // Keep each board’s main core in SRAM while the watchdog counts down.
     for board in [&mut original, &mut default] {
         let pc = 0x2000_0100;
@@ -134,7 +134,7 @@ fn pico_variant_and_override_continue_after_restore() {
     }
     original.run_until(Tick(200));
     let bytes = original.save_state().unwrap();
-    let mut restored = PicoSystem::new();
+    let mut restored = Pico::new();
     restored.restore_state(&bytes).unwrap();
     assert_eq!(restored.soc().variant(), variant);
     assert!(!restored.soc().errata().has(RP2040_E1));
@@ -155,7 +155,7 @@ fn pico_variant_and_override_continue_after_restore() {
         board.restore_state(&staged).unwrap();
         board.run_until(Tick(now + 1_000));
     }
-    let remaining = |board: &PicoSystem| {
+    let remaining = |board: &Pico| {
         board
             .soc()
             .periph
@@ -182,7 +182,7 @@ fn board_inputs_and_paced_rx_continue_after_restore() {
     BoardInput::push_uart_rx_paced(&mut original, 0, b'A');
     BoardSystem::run_until(&mut original, Tick(37));
     let bytes = original.save_state().unwrap();
-    let mut restored = PicoSystem::new();
+    let mut restored = Pico::new();
     restored.restore_state(&bytes).unwrap();
     assert_eq!(restored.save_state().unwrap(), bytes);
     assert_eq!(
@@ -223,7 +223,7 @@ fn board_identity_and_failure_are_atomic() {
     let mut pico = board();
     pico.set_bootsel(true);
     let bytes = pico.save_state().unwrap();
-    let mut xiao = XiaoRp2040System::new();
+    let mut xiao = XiaoRp2040::new();
     assert!(matches!(
         xiao.restore_state(&bytes),
         Err(StateError::IdMismatch { .. })
@@ -257,7 +257,7 @@ fn board_fork_retains_software_breakpoints() {
     source.soc_mut().set_breakpoint(0x2000_0100).unwrap();
     let fork = source.fork().unwrap();
     assert!(fork.soc().has_breakpoint_at(0x2000_0100));
-    let mut restored = PicoSystem::new();
+    let mut restored = Pico::new();
     restored
         .restore_state(&source.save_state().unwrap())
         .unwrap();

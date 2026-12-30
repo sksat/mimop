@@ -1,6 +1,6 @@
 //! Version 2 Arduino UNO board state.
 #[cfg(test)]
-use super::ArduinoUnoSystem;
+use super::ArduinoUno;
 use super::{Board, Wiring};
 use crate::{state::Atmega328pState, system::Atmega328pSystem};
 use mimop_core::{
@@ -80,8 +80,8 @@ mod policy_tests {
 
     #[test]
     fn policy_is_host_setting_outside_state_payload() {
-        let strict = ArduinoUnoSystem::new();
-        let mut lenient = ArduinoUnoSystem::new();
+        let strict = ArduinoUno::new();
+        let mut lenient = ArduinoUno::new();
         lenient.set_mmio_policy(MmioPolicy::Lenient).unwrap();
         assert_eq!(strict.save_state().unwrap(), lenient.save_state().unwrap());
         let bytes = strict.save_state().unwrap();
@@ -102,7 +102,7 @@ mod format_tests {
     #[test]
     fn default_payload_hash() {
         assert_eq!(SCHEMA_VERSION, 2);
-        let bytes = ArduinoUnoSystem::new().save_state().unwrap();
+        let bytes = ArduinoUno::new().save_state().unwrap();
         let payload = state_payload_bytes(&bytes).unwrap();
         let hash = firmware_fingerprint(&payload)
             .iter()
@@ -115,12 +115,12 @@ mod format_tests {
     }
     #[test]
     fn firmware_fingerprint_is_header_provenance() {
-        let mut source = ArduinoUnoSystem::new();
+        let mut source = ArduinoUno::new();
         source.set_firmware_fingerprint(Some([7; 32]));
         let bytes = source.save_state().unwrap();
         let header = mimop_core::state::peek_state_header(&bytes).unwrap();
         assert_eq!(header.firmware_fingerprint, Some([7; 32]));
-        let mut restored = ArduinoUnoSystem::new();
+        let mut restored = ArduinoUno::new();
         restored.restore_state(&bytes).unwrap();
         assert_eq!(restored.firmware_fingerprint(), Some([7; 32]));
         assert_eq!(source.fork().unwrap().firmware_fingerprint(), Some([7; 32]));
