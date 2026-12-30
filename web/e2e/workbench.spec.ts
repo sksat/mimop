@@ -139,9 +139,20 @@ test("board changes keep the toolbar, timeline and dock on every frame", async (
       });
     const initial = JSON.stringify(measure());
     const failures: string[] = [];
+    let art: string | undefined;
+    let positions: string | undefined;
     let frame = 0;
     function check() {
       const boxes = measure();
+      const board = document.querySelector<HTMLElement>("[data-board-art]");
+      const next = JSON.stringify([...document.querySelectorAll(".pico-label-toggle")].map(button => {
+        const { x, y } = button.getBoundingClientRect();
+        return [x, y];
+      }));
+      if (board && art === board.dataset.boardArt && positions !== next)
+        failures.push(`${art} controls moved from ${positions} to ${next}`);
+      art = board?.dataset.boardArt;
+      positions = next;
       if (boxes.includes(null) || JSON.stringify(boxes) !== initial || document.querySelector(".loading-screen"))
         failures.push(JSON.stringify(boxes));
       frame = requestAnimationFrame(check);
@@ -149,7 +160,7 @@ test("board changes keep the toolbar, timeline and dock on every frame", async (
     check();
     Object.assign(window, { finishCheck: () => { cancelAnimationFrame(frame); return failures; } });
   });
-  for (const board of ["nucleo-h743zi2", "pico2", "pico"]) {
+  for (const board of ["nucleo-f411re", "nucleo-h743zi2", "pico2", "pico"]) {
     await chooseBoard(page, board);
     await expect(page.locator(".workbench:not([inert]) #board-select")).toHaveAttribute("data-board", board);
     await expect(page.getByRole("combobox", { name: "Speed" })).toHaveValue("0.5");

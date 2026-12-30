@@ -154,8 +154,10 @@ export function BoardRenderer({ ledOn, config, gpio, input }: BoardRendererProps
         )}
       </div>
       <div className="pico-board-footer">
-        {config.boardBadge}
-        {ledOn !== undefined ? <LedStatus label={config.ledLabel} on={ledOn} /> : <span className="led-placeholder" />}
+        <div className="board-status">
+          {config.boardBadge}
+          {ledOn !== undefined && <LedStatus label={config.ledLabel} on={ledOn} />}
+        </div>
 
         <div className="pico-board-footer-actions">
           {config.resetLabel && (input?.caps?.reset || pendingReset) && (

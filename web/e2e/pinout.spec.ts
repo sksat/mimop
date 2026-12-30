@@ -1,9 +1,8 @@
-import { chooseBoard } from "./app";
+import { chooseBoard, loadExample, run } from "./app";
 import { expect, test } from "@playwright/test";
 
 const SECOND_VIEW = { "nucleo-f411re": "Show Arduino", "nucleo-g071rb": "Show Arduino", "nucleo-h743zi2": "Show morpho" };
 const BOARDS = ["pico", "pico2", "xiao-rp2040", "xiao-rp2350", "arduino-uno", "nucleo-f411re", "nucleo-g071rb", "blue-pill", "nucleo-h743zi2"];
-
 
 for (const [device, width, common, smallest] of [["desktop", 1440, 11, 9], ["tablet", 820, 9, 8], ["phone", 390, 9.5, 7.5]] as const) {
   test(`pin names are readable on a ${device}`, async ({ page }) => {
@@ -57,6 +56,29 @@ for (const [board, width, height] of [["nucleo-h743zi2", 1024, 768], ["pico", 39
     for (const selector of [".pico-board-svg-wrapper", ':is(.board-reset, .board-switch[aria-label="RESET"])', ".pico-label-toggle:last-child"]) {
       const box = await page.locator(selector).boundingBox();
       expect(box!.y + box!.height).toBeLessThanOrEqual(connect!.y);
+    }
+  });
+}
+
+for (const [board, sample, width, height] of [
+  ["nucleo-f411re", "nucleo-uart-irq", 1440, 900],
+  ["nucleo-h743zi2", "h743-blink", 1440, 900],
+  ["pico", "rp2040-blink", 390, 844],
+] as const) {
+  test(`${board} controls fit above Connect while running at ${width}×${height}`, async ({ page }) => {
+    await page.setViewportSize({ width, height });
+    await page.goto(`/?board=${board}`);
+    await loadExample(page, sample);
+    await expect(page.getByRole("status", { name: "Emulator state" })).toHaveText("Ready");
+    await run(page);
+    await expect(page.getByRole("status", { name: "Emulator state" })).toHaveText("Running");
+    const connect = (await page.getByRole("button", { name: "Connect something" }).boundingBox())!;
+    const controls = page.locator(".pico-board-footer button");
+    await expect(controls.last()).toBeVisible();
+    for (const button of await controls.all()) {
+      await expect(button).toBeInViewport({ ratio: 1 });
+      const box = (await button.boundingBox())!;
+      expect(box.y + box.height).toBeLessThanOrEqual(connect.y);
     }
   });
 }

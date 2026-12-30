@@ -185,3 +185,15 @@ describe("PicoBoard", () => {
     expect(ledElement.style.fill).toMatch(/^(#66ff99|rgb\(102, 255, 153\))$/);
   });
 });
+
+it("reserves RUN's place while board capabilities are pending", () => {
+  const { container, rerender } = render(<PicoBoard ledOn={undefined} />);
+  const reset = container.querySelector(".board-reset");
+  expect(reset).not.toBeVisible();
+  rerender(<PicoBoard ledOn={false} input={{
+    enabled: false, driven: new Map(), onDrive: () => {},
+    caps: { ...EMPTY_INPUT_CAPABILITIES, reset: true },
+  }} />);
+  expect(reset).toBeVisible();
+  expect(reset).toBeDisabled();
+});

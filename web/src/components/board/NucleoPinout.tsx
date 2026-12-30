@@ -90,8 +90,10 @@ export function NucleoFrame<View extends string>({ id, boardName, views, zoomabl
         </NucleoInputs.Provider>
       </div>
       <div className="pico-board-footer">
-        <div className="board-badge">{boardName}</div>
-        <div className="pico-board-footer-actions">{leds}</div>
+        <div className="board-status">
+          <div className="board-badge">{boardName}</div>
+          {leds}
+        </div>
         <div className="pico-board-footer-actions">
           <button type="button" className="btn pico-label-toggle" onClick={() => { setSecond(!second); setNames(true); }}>
             Show {views[Number(!second)]}

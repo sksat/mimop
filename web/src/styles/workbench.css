@@ -69,10 +69,12 @@ body {
 
 /* ── Pico Board Visual (SVG-based) ── */
 .pico-board-container {
+  --status-height: 18px;
+  --board-gap: 4px;
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 8px;
+  gap: var(--board-gap);
 }
 
 .pico-board-svg-wrapper {
@@ -88,28 +90,20 @@ body {
   width: 100%;
   height: auto;
   display: block;
-  filter: var(--board-shadow);
+  filter: drop-shadow(0 0 1px var(--line-strong)) var(--board-shadow);
 }
-
 
 /* The pin names drawn over the board would leave half of these showing. */
 [data-pinout] .pin-silk {
   display: none;
 }
 
-/* The board is nearly twice as tall as wide, so its height sets the size. */
-.pico-board-svg svg.nucleo-144 {
-  max-height: max(80vh, 640px);
-}
-
 /* Keep dense double-row headers readable within the mobile sidebar. */
 .nucleo-zoom {
-  max-height: min(65vh, 540px);
   overflow: auto;
 }
 .nucleo-zoom .pico-board-svg svg.nucleo-144 {
   width: 700px;
-  max-height: none;
 }
 
 .reset-overlay,
@@ -123,10 +117,16 @@ body {
 }
 
 .pico-board-footer {
+  display: grid;
+  grid-template-rows: var(--status-height) auto;
+  gap: var(--board-gap);
+}
+
+.board-status {
   display: flex;
-  flex-direction: column;
   align-items: center;
-  gap: 6px;
+  justify-content: center;
+  gap: 8px;
 }
 
 .pico-board-footer-actions {
@@ -137,13 +137,7 @@ body {
 }
 
 .pico-label-toggle {
-  font-size: 10px;
   padding: 3px 10px;
-
-}
-
-.pico-label-toggle:hover {
-  opacity: 1;
 }
 
 /* ── XIAO RGB LED Status ── */
@@ -186,15 +180,12 @@ body {
 
 
 /* ── LED Status Text ── */
-.pico-board-footer > .led-status-text,
-.pico-board-footer > .led-placeholder { height: 14px; margin-top: 4px; }
 .led-status-text {
   font-family: var(--font-mono);
   font-size: 10px;
   text-transform: uppercase;
   letter-spacing: 1px;
   text-align: center;
-  margin-top: 4px;
 }
 
 .debug-drawer-header {

@@ -28,7 +28,7 @@ const SCALE = 7.8;
 const LEFT = 7;
 const TOP = 16;
 const PITCH = 2.54 * SCALE;
-const NAME_WIDTH = 78;
+const NAME_WIDTH = 89;
 const GAP = 11;
 
 export function Nucleo144Board({ id = "nucleo-h743zi2", ledMask = 0, gpio, input }: Props) {
@@ -38,7 +38,8 @@ export function Nucleo144Board({ id = "nucleo-h743zi2", ledMask = 0, gpio, input
     <NucleoFrame id={id} boardName={board.boardName} views={["Zio", "morpho"]} zoomable input={input}
       leds={board.leds.map(({ label, color }, i) => <LedStatus key={label} label={label} on={on(i)} color={light[color]} />)}>
       {(view) => (
-        <svg viewBox={view === "morpho" ? "-60 0 680 1098" : "0 0 560 1098"} className="nucleo-144" style={{ "--pcb": "#f2f5fa", "--silk": "#1d3f86" } as CSSProperties} role="group" aria-label={`${board.boardName} board`}>
+        <svg viewBox={view === "morpho" ? "-70 0 700 1098" : "-12 0 584 1098"} className="nucleo-144"
+          style={{ "--pcb": "#f2f5fa", "--silk": "#1d3f86" } as CSSProperties} role="group" aria-label={`${board.boardName} board`}>
           <g transform={`translate(${LEFT} ${TOP}) scale(${SCALE})`}>
             <Nucleo144Art {...board} on={on} />
             {morphoHeaders.map(([name, x, y]) => <Header key={name} x={x} y={y} cols={2} rows={connectors[name].length / 2} kind="pads" />)}
@@ -54,7 +55,7 @@ export function Nucleo144Board({ id = "nucleo-h743zi2", ledMask = 0, gpio, input
               // The Zio captions go over the inner names, clear of the hole above CN7.
               const captionX = view === "morpho" ? (left + right + NAME_WIDTH) / 2 : (x < 35 ? right : left) + NAME_WIDTH / 2;
               return <NucleoPinNames key={name} name={name} pins={connectors[name]} buttonGpio={board.buttonGpio}
-                columns={[{ x: left }, { x: right }]} width={NAME_WIDTH} top={top} pitch={PITCH} height={18.4} fontSize={17}
+                columns={[{ x: left }, { x: right }]} width={NAME_WIDTH} top={top} pitch={PITCH} height={18.4} fontSize={19.5}
                 caption={[captionX, top - 13]} gpio={gpio} input={input} />;
             })}
           </g>}
