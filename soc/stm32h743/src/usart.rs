@@ -85,6 +85,10 @@ pub struct Instance {
 }
 
 impl UsartV2Instance for Instance {
+    // RM0433 §§48.8.9, 49.7.7 expose the inverted pad before CTSE.
+    fn cts_at_reset(self) -> bool {
+        true
+    }
     // Firmware may configure UESM in Run. Reject an armed receiver at CStop entry.
     fn stop_wakeup(self) -> bool {
         true
@@ -181,4 +185,58 @@ pub const RTS_PINS: &[(PortId, usize, u32, UsartId)] = &[
     (PortId::D, 12, 7, Usart3),
     (PortId::G, 8, 7, Usart6),
     (PortId::G, 12, 7, Usart6),
+];
+
+// DS12110 LQFP144. The final field selects the TX function before SWAP.
+pub(crate) const DATA_PINS: &[(PortId, usize, u32, UsartId, bool)] = &[
+    (PortId::A, 9, 3, Lpuart1, true),
+    (PortId::A, 9, 7, Usart1, true),
+    (PortId::B, 6, 8, Lpuart1, true),
+    (PortId::B, 6, 7, Usart1, true),
+    (PortId::B, 14, 4, Usart1, true),
+    (PortId::A, 2, 7, Usart2, true),
+    (PortId::D, 5, 7, Usart2, true),
+    (PortId::B, 10, 7, Usart3, true),
+    (PortId::C, 10, 7, Usart3, true),
+    (PortId::D, 8, 7, Usart3, true),
+    (PortId::A, 0, 8, Uart4, true),
+    (PortId::A, 12, 6, Uart4, true),
+    (PortId::B, 9, 8, Uart4, true),
+    (PortId::C, 10, 8, Uart4, true),
+    (PortId::D, 1, 8, Uart4, true),
+    (PortId::B, 6, 14, Uart5, true),
+    (PortId::B, 13, 14, Uart5, true),
+    (PortId::C, 12, 8, Uart5, true),
+    (PortId::C, 6, 7, Usart6, true),
+    (PortId::G, 14, 7, Usart6, true),
+    (PortId::A, 15, 11, Uart7, true),
+    (PortId::B, 4, 11, Uart7, true),
+    (PortId::E, 8, 7, Uart7, true),
+    (PortId::F, 7, 7, Uart7, true),
+    (PortId::E, 1, 8, Uart8, true),
+    (PortId::A, 10, 3, Lpuart1, false),
+    (PortId::A, 10, 7, Usart1, false),
+    (PortId::B, 7, 8, Lpuart1, false),
+    (PortId::B, 7, 7, Usart1, false),
+    (PortId::B, 15, 4, Usart1, false),
+    (PortId::A, 3, 7, Usart2, false),
+    (PortId::D, 6, 7, Usart2, false),
+    (PortId::B, 11, 7, Usart3, false),
+    (PortId::C, 11, 7, Usart3, false),
+    (PortId::D, 9, 7, Usart3, false),
+    (PortId::A, 1, 8, Uart4, false),
+    (PortId::A, 11, 6, Uart4, false),
+    (PortId::B, 8, 8, Uart4, false),
+    (PortId::C, 11, 8, Uart4, false),
+    (PortId::D, 0, 8, Uart4, false),
+    (PortId::B, 5, 14, Uart5, false),
+    (PortId::B, 12, 14, Uart5, false),
+    (PortId::D, 2, 8, Uart5, false),
+    (PortId::C, 7, 7, Usart6, false),
+    (PortId::G, 9, 7, Usart6, false),
+    (PortId::A, 8, 11, Uart7, false),
+    (PortId::B, 3, 11, Uart7, false),
+    (PortId::E, 7, 7, Uart7, false),
+    (PortId::F, 6, 7, Uart7, false),
+    (PortId::E, 0, 8, Uart8, false),
 ];

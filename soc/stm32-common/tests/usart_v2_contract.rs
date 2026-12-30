@@ -515,10 +515,14 @@ fn break_requested_during_idle_waits_for_the_boundary() {
     u.sync(Tick(368));
     assert_eq!(
         u.take_wire_events(),
-        [WireEvent::Break {
-            at: Tick(160),
-            low: 208
-        }]
+        [
+            WireEvent::Tx(Tick(160), false),
+            WireEvent::Break {
+                at: Tick(160),
+                low: 208
+            },
+            WireEvent::Release(Tick(368))
+        ]
     );
     assert_eq!(u.config(reg::ISR).unwrap() & bit::ISR_SBKF, 0);
 }

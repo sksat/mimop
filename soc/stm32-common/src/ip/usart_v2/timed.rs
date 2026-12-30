@@ -6,6 +6,7 @@ pub enum WireEvent {
     Ck(Tick, bool, bool),
     De(Tick, bool),
     Drive(Tick, u16),
+    Tx(Tick, bool),
     Release(Tick),
     Collision(Tick),
     Break { at: Tick, low: u64 },
@@ -18,6 +19,7 @@ enum Action {
     Nack,
     Guard,
     Edge(bool, bool, u32, bool),
+    Tx(bool),
     Ready,
     Disable,
 }
@@ -29,6 +31,7 @@ pub(super) struct Timing {
     retries: u8,
     nack: bool,
     block: u8,
+    tx: Option<bool>,
     ck: Option<bool>,
     reply: Option<u16>,
     received: Option<u16>,
@@ -176,12 +179,42 @@ impl<I: UsartV2Instance> UsartV2<I> {
             );
         }
     }
+    /// The optional pad observer sees the start, data and stop slots.
+    pub fn tx_level(&self) -> Option<bool> {
+        self.timing.as_ref()?.tx
+    }
+    fn tx_edge(&mut self, t: Tick, high: bool) {
+        self.timing().tx = Some(high);
+        self.emit(WireEvent::Tx(t, high));
+    }
+    fn trace_word(&mut self, at: Tick, word: u16) {
+        if !self.timing.as_ref().is_some_and(|w| w.trace.is_some()) {
+            return;
+        }
+        let start = self.regs[1] & (1 << 17) != 0;
+        self.tx_edge(at, start);
+        let bits = self.rx_word_mask().count_ones();
+        let mut previous = start;
+        for slot in 0..=bits {
+            let level = if slot == bits {
+                !start
+            } else {
+                word & (1 << slot) != 0
+            };
+            if level != previous {
+                let tick = Tick(at.0.saturating_add(self.bit_ticks(u64::from(slot + 1), 1)));
+                self.timing().schedule(tick, Action::Tx(level));
+                previous = level;
+            }
+        }
+    }
     pub(super) fn drive_word(&mut self, at: Tick, data: u16) {
         let word = self.encode_word(data);
         if self.regs[1] & bit::CR2_CLKEN != 0 && self.regs[2] & bit::CR3_SCEN == 0 {
             self.clock_edges(at, word);
         }
         self.emit(WireEvent::Drive(at, word));
+        self.trace_word(at, word);
         if self.single_wire()
             && let Some(r) = self.rx_shift.as_mut()
             && r.end > at
@@ -200,6 +233,9 @@ impl<I: UsartV2Instance> UsartV2<I> {
         {
             self.deliver(data, 0);
         }
+        if let Some(w) = self.timing.as_mut() {
+            w.tx = None;
+        }
         self.emit(WireEvent::Release(t));
         if self.regs[2] & bit::CR3_HDSEL != 0 && self.enabled_rx() && self.rx_shift.is_none() {
             self.deliver(self.encode_word(data), 0);
@@ -209,7 +245,7 @@ impl<I: UsartV2Instance> UsartV2<I> {
         self.timing().pending.retain(|v| {
             !matches!(
                 v.1,
-                Action::Ready | Action::Disable | Action::Guard | Action::Edge(..)
+                Action::Ready | Action::Disable | Action::Guard | Action::Edge(..) | Action::Tx(_)
             )
         });
         let w = self.timing();
@@ -223,6 +259,9 @@ impl<I: UsartV2Instance> UsartV2<I> {
         w.waiting = false;
         if self.timing().driver {
             self.driver(t, false);
+        }
+        if let Some(w) = self.timing.as_mut() {
+            w.tx = None;
         }
         self.emit(WireEvent::Release(t));
     }
@@ -275,6 +314,17 @@ impl<I: UsartV2Instance> UsartV2<I> {
         id.end_burst(false);
         id.frame_delay((num / slots).saturating_mul(n), den / 2 * d, false)
     }
+    pub(super) fn end_break(&mut self, t: Tick) {
+        if self
+            .timing
+            .as_mut()
+            .is_some_and(|w| std::mem::take(&mut w.break_active))
+        {
+            self.regs[7] &= !bit::ISR_SBKF;
+            self.timing().tx = None;
+            self.emit(WireEvent::Release(t));
+        }
+    }
     pub(super) fn start_break(&mut self, at: Tick) -> bool {
         if self.regs[7] & bit::ISR_SBKF == 0 {
             return false;
@@ -291,6 +341,9 @@ impl<I: UsartV2Instance> UsartV2<I> {
             return false;
         }
         self.timing().break_active = true;
+        if self.timing().trace.is_some() {
+            self.tx_edge(at, false);
+        }
         self.emit(WireEvent::Break { at, low });
         self.shift = Some(Shift {
             data: None,
@@ -316,6 +369,7 @@ impl<I: UsartV2Instance> UsartV2<I> {
         }
         while self.timing().pending.front().is_some_and(|v| v.0 == t) {
             match self.timing().pending.pop_front().unwrap().1 {
+                Action::Tx(level) => self.tx_edge(t, level),
                 Action::Edge(level, sample, i, tx) => {
                     self.timing().ck = Some(level);
                     if sample

@@ -5,6 +5,7 @@ pub(super) struct Routes {
     pub(super) nss: [Vec<(usize, usize)>; 6],
     cts_ports: u16,
     cts: Vec<(usize, usize, usize)>,
+    data: Vec<(usize, usize, usize, bool)>,
     ck: Vec<(usize, usize, usize)>,
     rts: Vec<(usize, usize, usize)>,
     pins: Vec<(usize, usize, usize, usize)>,
@@ -65,6 +66,15 @@ impl Stm32h743Bus {
                 self.routes.nss[id.index()].push((port as usize, pin));
             }
         }
+        for (port, pin, _, _) in self.routes.data.drain(..) {
+            self.gpio[port].set_af_output(pin, None);
+            self.dirty_ports |= 1 << port;
+        }
+        for &(port, pin, af, id, tx) in usart::DATA_PINS {
+            if self.alternate(port, pin, af) {
+                self.routes.data.push((port as usize, pin, id as usize, tx));
+            }
+        }
         self.routes.channels = [[false; 4]; 14];
         for &(port, pin, af, id, ch) in tim::PINS {
             if self.alternate(port, pin, af) {
@@ -114,7 +124,28 @@ impl Stm32h743Bus {
         self.drive_rts();
     }
 
+    /// The VCP retains its fixed direction. External peers may also drive a shared TX pad.
+    pub fn push_rx_on_pin(&mut self, port: PortId, pin: usize, word: u16, at: Tick) -> bool {
+        let Some(id) = self.routes.data.iter().find_map(|&(p, n, i, tx)| {
+            let u = &self.usart[i];
+            (p == port as usize && n == pin && tx == (u.swapped() ^ u.single_wire()))
+                .then_some(UsartId::ALL[i])
+        }) else {
+            return false;
+        };
+        self.usart_mut(id).push_rx(word, at)
+    }
     pub(crate) fn drive_rts(&mut self) {
+        for &(port, pin, id, tx) in &self.routes.data {
+            let u = &self.usart[id];
+            if let Some(level) = u.tx_level().filter(|_| tx != u.swapped()) {
+                self.gpio[port].set_af_output(pin, Some(level));
+                self.dirty_ports |= 1 << port;
+            } else {
+                self.gpio[port].set_af_output(pin, None);
+            }
+        }
+
         for &(port, pin, id) in &self.routes.ck {
             self.gpio[port].set_af_output(pin, self.usart[id].clock_level());
             self.dirty_ports |= 1 << port;

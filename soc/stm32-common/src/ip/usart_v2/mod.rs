@@ -25,6 +25,9 @@ pub trait UsartV2Instance:
     Copy + Eq + core::fmt::Debug + serde::Serialize + serde::de::DeserializeOwned
 {
     fn capabilities(self) -> UsartV2Capabilities;
+    fn cts_at_reset(self) -> bool {
+        false
+    }
     /// The SoC must supply the Stop kernel gate and EXTI routing.
     fn stop_wakeup(self) -> bool {
         false
@@ -453,13 +456,7 @@ impl<I: UsartV2Instance> UsartV2<I> {
             self.now = t;
             self.service_timing(t);
             if tx == Some(t) {
-                if self
-                    .timing
-                    .as_mut()
-                    .is_some_and(|w| std::mem::take(&mut w.break_active))
-                {
-                    self.regs[7] &= !bit::ISR_SBKF;
-                }
+                self.end_break(t);
                 let completed = self.shift.take().unwrap();
                 if let Some(data) = completed.data {
                     if self.timing.is_some()
@@ -547,7 +544,7 @@ impl<I: UsartV2Instance> UsartV2<I> {
         let mut value = self.r(offset);
         if offset == reg::ISR
             && self.cap().flow_control
-            && self.r(reg::CR3) & bit::CR3_CTSE != 0
+            && (self.id.cts_at_reset() || self.r(reg::CR3) & bit::CR3_CTSE != 0)
             && !self.cts_high
         {
             value |= bit::ISR_CTS;

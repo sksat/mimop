@@ -184,3 +184,51 @@ fn host_mux_before_usart_clock_routes_cts_and_rts() {
     assert_eq!(b.gpio(PortId::D).drive()[12], PinDrive::Undriven);
     assert!(b.irq_line(Usart3.irq()));
 }
+
+#[test]
+fn swapped_shared_wire_reaches_pd9_and_vcd() {
+    use mimop::record::{
+        signal::{SignalKind, Value},
+        vcd::{reader::VcdCapture, writer::VcdWriter},
+    };
+    use mimop_stm32h743::gpio::{PinDrive, PortId::D, reg};
+    let mut b = bus();
+    {
+        let mut p = b.gpio_mut(D);
+        p.write(reg::AFRH, 0x77, !0);
+        p.write(reg::MODER, 10 << 16, !0);
+    }
+    w(&mut b, R + 0xe8, 1 << 18);
+    w(&mut b, U + 12, 16);
+    w(&mut b, U + 4, 1 << 15);
+    w(&mut b, U + 8, 8);
+    w(&mut b, U, 13);
+    b.usart_mut(Usart3).observe_wire();
+    w(&mut b, U + 40, 0x55);
+    assert!(!b.push_rx_on_pin(D, 8, 0xf0, Tick(160)));
+    assert!(b.push_rx_on_pin(D, 9, 0xf0, Tick(160)));
+    let mut bytes = vec![];
+    let mut v = VcdWriter::new(&mut bytes, "h743", 1_000_000, &[SignalKind::Pad(57)], &[]).unwrap();
+    v.begin(&[Value::Z]).unwrap();
+    for tick in (160..=320).step_by(16) {
+        b.sync(Tick(tick));
+        let drive = b.gpio(D).drive();
+        assert_eq!(drive[8], PinDrive::Undriven);
+        let value = match drive[9] {
+            PinDrive::High => Value::V1,
+            PinDrive::Low => Value::V0,
+            _ => Value::Z,
+        };
+        v.change(tick, 0, value).unwrap();
+    }
+    v.finish(320).unwrap();
+    let wave = VcdCapture::parse_bytes(&bytes).unwrap();
+    for (t, level) in [(160, Value::V0), (176, Value::V1), (320, Value::Z)] {
+        assert!(
+            wave.changes.iter().any(
+                |c| c.time as u128 * wave.timescale_fs == t * 1_000_000_000 && c.value == level
+            )
+        );
+    }
+    assert_eq!(r(&mut b, U + 36), 0x50);
+}
