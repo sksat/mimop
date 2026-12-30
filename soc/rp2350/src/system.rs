@@ -65,6 +65,7 @@ use crate::uart::{UART0_BASE, UART1_BASE, Uart};
 mod apb;
 #[path = "system/reset.rs"]
 mod reset;
+mod usb;
 
 type QuietExit = (Result<(), crate::cpu::execute::CpuError>, u32, u8);
 
@@ -1037,20 +1038,24 @@ fn step_dma_with<const INLINE: bool>(
             tick,
             dma_escape: false,
         };
-        let written = match transfer.data_size {
-            1 => {
-                let data = dma_bus.read8(transfer.read_addr).unwrap_or(0);
-                dma_bus.write8(transfer.write_addr, data)
-            }
-            2 => {
-                let data = dma_bus.read16(transfer.read_addr).unwrap_or(0);
-                dma_bus.write16(transfer.write_addr, data)
-            }
-            _ => {
-                let data = dma_bus.read32(transfer.read_addr).unwrap_or(0);
-                dma_bus.write32(transfer.write_addr, data)
-            }
+        let data = match transfer.data_size {
+            1 => dma_bus.read8(transfer.read_addr).map(u32::from),
+            2 => dma_bus.read16(transfer.read_addr).map(u32::from),
+            _ => dma_bus.read32(transfer.read_addr),
         };
+        // §10.6.2. A denied read must not issue a destination write.
+        if data.is_none() && sysctrl::usb_address(transfer.read_addr) {
+            return usb::dma_error(dma, channel, mimop_core::fault::DmaBusErrorKind::Read);
+        }
+        let data = data.unwrap_or(0);
+        let written = match transfer.data_size {
+            1 => dma_bus.write8(transfer.write_addr, data as u8),
+            2 => dma_bus.write16(transfer.write_addr, data as u16),
+            _ => dma_bus.write32(transfer.write_addr, data),
+        };
+        if !written && sysctrl::usb_address(transfer.write_addr) {
+            return usb::dma_error(dma, channel, mimop_core::fault::DmaBusErrorKind::Write);
+        }
         (written, dma_bus.dma_escape)
     };
     let lost = if written && !INLINE {
@@ -1350,6 +1355,10 @@ pub struct Peripherals {
     /// DREQ/IRQ. I2C's default interrupt mask is nonzero, but IC_ENABLE is
     /// clear; host RX overflow is the exception and must mark activity.
     apb_active: bool,
+    // Share the existing IRQ sampler guard with USB. APB activity requires
+    // sampling every tick, otherwise sleep until a link event or forced IRQ.
+    #[serde(skip)]
+    irq_poll: u64,
     /// A PWM register write changed pad levels since the last APB settle.
     /// Kept here rather than in `DmaStepOutcome` so DMA memory transfers do
     /// not carry the hint (a third outcome flag cost ~4 insn per transfer).
@@ -1410,6 +1419,7 @@ impl mimop_core::state::RestoreState for Peripherals {
     fn validate_restored(&self) -> Result<(), mimop_core::state::StateError> {
         let Self {
             apb_active: _,
+            irq_poll: _,
             pwm_written: _,
             quiet_pwm: _,
             sysctrl,
@@ -1448,6 +1458,7 @@ impl mimop_core::state::RestoreState for Peripherals {
     fn rebuild_caches(&mut self) {
         let Self {
             apb_active: _,
+            irq_poll: _,
             pwm_written: _,
             quiet_pwm,
             sysctrl,
@@ -1482,6 +1493,7 @@ impl Peripherals {
     /// Declare direct SPI/I2C/ADC/PWM register mutation or I2C RX injection.
     pub(crate) fn mark_apb_active(&mut self) {
         self.apb_active = true;
+        self.irq_poll = 0;
     }
 
     pub fn spi0(&self) -> &Spi {
@@ -2828,6 +2840,7 @@ impl Rp2350System {
             bus,
             periph: Peripherals {
                 apb_active: false,
+                irq_poll: u64::MAX,
                 pwm_written: false,
                 sysctrl: periph_sysctrl,
                 qmi: None,
@@ -3078,6 +3091,21 @@ impl Rp2350System {
         self.lenient_mmio
             .as_deref()
             .map_or_else(Vec::new, LenientMmio::warning_lines)
+    }
+
+    /// Reset emulated hardware before a board reload. The cable, serial
+    /// queues and host configuration survive the change of firmware.
+    pub fn reset_for_load(&mut self) -> Result<(), String> {
+        let mut next = Self::with_arch_and_errata(self.arch_sel(), self.errata_config())
+            .expect("preserved RP2350 errata");
+        next.set_boot_mode(self.boot_mode().clone())?;
+        next.set_fault_policy(self.fault_policy());
+        next.set_mmio_policy(self.mmio_policy());
+        next.periph.sysctrl.usb.host = std::mem::take(&mut self.periph.sysctrl.usb.host);
+        next.periph.sysctrl.usb.cable = self.periph.sysctrl.usb.cable;
+        next.periph.schedule_usb(0);
+        *self = next;
+        Ok(())
     }
 
     /// Load an ELF and perform the Cortex-M reset sequence on core0.
@@ -3711,8 +3739,8 @@ impl Rp2350System {
         self.settle_timer_irqs();
         self.settle_sio_fifo_irqs();
         self.settle_uart_irqs();
-        if self.periph.apb_active {
-            self.settle_apb_irqs();
+        if now >= self.periph.irq_poll {
+            self.settle_peripheral_irqs();
         }
         // DMA IRQ settle runs alongside the other peripheral IRQ samplers
         // at the end of the settle phase. step_dma already latched INTR at
@@ -3754,7 +3782,8 @@ impl Rp2350System {
     }
 
     #[inline(never)]
-    fn settle_apb_irqs(&mut self) {
+    fn settle_peripheral_irqs(&mut self) {
+        self.settle_usb();
         self.settle_spi_i2c_irqs();
         self.settle_adc_irqs();
         self.settle_pwm_irqs();
@@ -3862,6 +3891,7 @@ impl Rp2350System {
                 monitor,
                 tick: self.current_tick,
                 local: CoreBusBinding {
+                    arm_privileged: Some(privileged),
                     nvic,
                     scs,
                     irq_mask: crate::sysexc::icsr_mask_of(state),
@@ -3924,6 +3954,7 @@ impl Rp2350System {
             monitor,
             tick: self.current_tick,
             local: CoreBusBinding {
+                arm_privileged: Some(privileged),
                 nvic,
                 scs,
                 irq_mask: crate::sysexc::icsr_mask_of(state),
@@ -4608,6 +4639,10 @@ impl Rp2350System {
             self.current_tick,
         );
         self.wake_after_losses(outcome.lost);
+        if outcome.escape && self.periph.sysctrl.rom.has_pending_action() {
+            let action = self.periph.sysctrl.rom.take_pending_action();
+            self.handle_rom_mmio_effect(0, action);
+        }
         outcome
     }
 
@@ -5555,6 +5590,7 @@ impl Rp2350System {
                 monitor: &mut self.global_monitor,
                 tick: self.current_tick,
                 local: CoreBusBinding {
+                    arm_privileged: Some(privileged),
                     nvic,
                     scs,
                     irq_mask,
@@ -5857,12 +5893,14 @@ impl Rp2350System {
                 dma: &mut self.dma,
                 local: [
                     CoreBusBinding {
+                        arm_privileged: Some(privileged[0]),
                         nvic: &mut self.nvic0,
                         scs: &mut self.scs0,
                         irq_mask: irq_masks[0],
                         core_id: 0,
                     },
                     CoreBusBinding {
+                        arm_privileged: Some(privileged[1]),
                         nvic: &mut self.nvic1,
                         scs: &mut self.scs1,
                         irq_mask: irq_masks[1],
@@ -6189,7 +6227,10 @@ impl Rp2350System {
             return None;
         }
         let now = self.current_tick.0;
-        let mut due = limit.0;
+        if self.periph.sysctrl.usb.irq {
+            return None;
+        }
+        let mut due = limit.0.min(self.periph.sysctrl.usb.due);
         if self.periph.apb_active {
             // A host PWM write can leave the pads stale until the first full
             // settle. Lazy windows assume PIO can sample them before any edge.
@@ -6324,7 +6365,7 @@ impl Rp2350System {
             let word = if addr & !0xfff == sysctrl::BOOTRAM {
                 s.bootram.read((addr & !3) & 0xfff)
             } else {
-                s.usb.read_dpram((addr & !3) & 0xfff)
+                s.usb.word(addr & !3)?
             };
             return Some((word >> ((addr & 3) * 8)) as u8);
         }
@@ -6872,7 +6913,7 @@ impl<'a> BusAccessor<()> for SimpleBusOnly<'a> {
 /// the memory fabric.
 struct Rp2350DmaBus<'a> {
     bus: &'a mut SimpleBus,
-    /// UART0/1, SPI0/1, I2C0/1, PIO0-2 and HSTX are reachable. PIO: DMA may push to
+    /// USBCTRL, UART0/1, SPI0/1, I2C0/1, PIO0-2 and HSTX are reachable. PIO: DMA may push to
     /// `TXFx` (offsets 0x010..0x01C) and pop `RXFx` (0x020..0x02C);
     /// everything else inside the PIO MMIO window is invisible to DMA —
     /// the route methods only allow the FIFO offsets, matching the RP2040
@@ -7012,7 +7053,7 @@ impl Rp2350DmaBus<'_> {
         false
     }
 
-    /// DMA read policy: UART0/1, SPI0/1, I2C0/1, ADC/PWM and PIO RXF FIFOs are reachable.
+    /// DMA read policy: USBCTRL, UART0/1, SPI0/1, I2C0/1, ADC/PWM and PIO RXF FIFOs are reachable.
     ///
     /// - UART DR (offset 0x000): destructive `read_dr` (pops RX FIFO).
     /// - PIO RXFx (offsets 0x020..0x02C): destructive RX pop via
@@ -7024,6 +7065,12 @@ impl Rp2350DmaBus<'_> {
     fn route_read32(&mut self, address: u32) -> Option<u32> {
         self.mark_escape(address, false);
         match decode_mmio(address) {
+            MmioRegion::Other { addr, .. }
+                if sysctrl::usb_address(addr)
+                    && self.periph.sysctrl.rom.accessctrl.usb_dma_allowed() =>
+            {
+                sysctrl::read_mut(self.periph, addr, self.tick.0)
+            }
             MmioRegion::XipAux { offset: 8 } => self.periph.qmi.as_mut().map(|qmi| qmi.read(8)),
             region @ (MmioRegion::Spi { .. }
             | MmioRegion::I2c { .. }
@@ -7064,7 +7111,7 @@ impl Rp2350DmaBus<'_> {
     }
 
     /// DMA write policy (emulator model limitation, not hardware): only
-    /// UART0/1, SPI0/1, I2C0/1, ADC/PWM (all registers), the PIO TXF registers and the HSTX FIFO
+    /// USBCTRL, UART0/1, SPI0/1, I2C0/1, ADC/PWM (all registers), the PIO TXF registers and the HSTX FIFO
     /// data register are reachable. On silicon the DMA is a full bus master
     /// and could also write e.g. HSTX_CTRL; here such writes are a DMA bus
     /// error.
@@ -7081,6 +7128,12 @@ impl Rp2350DmaBus<'_> {
     fn route_write32(&mut self, address: u32, value: u32) -> bool {
         self.mark_escape(address, true);
         match decode_mmio(address) {
+            MmioRegion::Other { addr, write_kind }
+                if sysctrl::usb_address(addr)
+                    && self.periph.sysctrl.rom.accessctrl.usb_dma_allowed() =>
+            {
+                sysctrl::write(self.periph, addr, value, write_kind, self.tick.0)
+            }
             MmioRegion::XipAux { offset: 4 } => {
                 if let Some(qmi) = &mut self.periph.qmi {
                     qmi.write_mapped(
@@ -7247,6 +7300,8 @@ struct SystemBus<'a, L = CoreBusBinding<'a>> {
 
 /// The core-local portion of a shared bus view.
 struct CoreBusBinding<'a> {
+    // Hazard3 checks its own effective data privilege in HartBus.
+    arm_privileged: Option<bool>,
     nvic: &'a mut Nvic,
     scs: &'a mut Scs,
     /// BASEPRI / FAULTMASK captured at the start of the instruction.
@@ -7516,6 +7571,7 @@ impl<'a, L> SystemBus<'a, L> {
                 if self.periph.io_bank0.contains(addr) {
                     return Some(self.periph.io_bank0.read(addr));
                 }
+                self.check_usb_access(ctx, addr).ok()?;
                 sysctrl::read_mut(self.periph, addr, self.tick.0)
             }
         }
@@ -7710,6 +7766,13 @@ impl<'a, L> SystemBus<'a, L> {
                     self.effects.gpio_dirty = true;
                     return true;
                 }
+                // §2.2.1 and §10.2.2. ROM accepts stores and retains its contents.
+                if addr < bootrom::ROM_SIZE as u32 {
+                    return true;
+                }
+                if self.check_usb_access(ctx, addr).is_err() {
+                    return false;
+                }
                 let handled = sysctrl::write(self.periph, addr, value, write_kind, self.tick.0);
                 // Unsupported OTP programming (§13) and glitch resets (§10.9)
                 // must halt regardless of which code issued the write.
@@ -7799,6 +7862,7 @@ impl<'a, L> SystemBus<'a, L> {
                         .write(local.core_id, offset & !3, value << ((address & 3) * 8));
                 true
             }
+            MmioRegion::Other { addr, .. } if addr < bootrom::ROM_SIZE as u32 => true,
             MmioRegion::Other { addr, write_kind }
                 if (sysctrl::BOOTRAM + 0x80c..=sysctrl::BOOTRAM + 0x828).contains(&addr) =>
             {
@@ -7860,6 +7924,37 @@ impl<'a, L> SystemBus<'a, L> {
         qmi.read_alias(self.bus, address)
     }
 
+    fn check_usb_access<Ctx>(&self, ctx: &Ctx, address: u32) -> Result<(), BusError>
+    where
+        L: CoreBusStorage<'a, Ctx>,
+    {
+        if sysctrl::usb_address(address) {
+            let local = self.local.core(ctx);
+            if let Some(privileged) = local.arm_privileged
+                && !self
+                    .periph
+                    .sysctrl
+                    .rom
+                    .accessctrl
+                    .usb_arm_allowed(local.core_id, privileged)
+            {
+                return Err(BusError::AccessViolation { address });
+            }
+        }
+        Ok(())
+    }
+
+    // Lenient MMIO may retry an unmapped access. A rejected USB access
+    // has already reached a real slave and must fault in either policy.
+    #[cold]
+    fn rejected_access(address: u32) -> BusError {
+        if sysctrl::usb_address(address) {
+            BusError::AccessViolation { address }
+        } else {
+            BusError::Unmapped { address }
+        }
+    }
+
     #[inline(never)]
     fn read8_slow<Ctx>(&mut self, ctx: &Ctx, address: u32) -> Result<u8, BusError>
     where
@@ -7875,7 +7970,7 @@ impl<'a, L> SystemBus<'a, L> {
             let byte_idx = address & 3;
             return Ok((word >> (byte_idx * 8)) as u8);
         }
-        Err(BusError::Unmapped { address })
+        Err(Self::rejected_access(address))
     }
 
     #[inline(never)]
@@ -7884,9 +7979,6 @@ impl<'a, L> SystemBus<'a, L> {
         L: CoreBusStorage<'a, Ctx>,
     {
         if let Some(qmi) = self.periph.qmi.as_mut() {
-            if address < bootrom::ROM_SIZE as u32 {
-                return Ok(());
-            }
             if qmi.write_cache_ram(address, [value]) {
                 return Ok(());
             }
@@ -7921,7 +8013,7 @@ impl<'a, L> SystemBus<'a, L> {
                 return Ok(());
             }
         }
-        Err(BusError::Unmapped { address })
+        Err(Self::rejected_access(address))
     }
 
     #[inline(never)]
@@ -7951,7 +8043,7 @@ impl<'a, L> SystemBus<'a, L> {
             let hw_idx = (address >> 1) & 1;
             return Ok((word >> (hw_idx * 16)) as u16);
         }
-        Err(BusError::Unmapped { address })
+        Err(Self::rejected_access(address))
     }
 
     #[inline(never)]
@@ -7960,9 +8052,6 @@ impl<'a, L> SystemBus<'a, L> {
         L: CoreBusStorage<'a, Ctx>,
     {
         if let Some(qmi) = self.periph.qmi.as_mut() {
-            if address < bootrom::ROM_SIZE as u32 {
-                return Ok(());
-            }
             if qmi.write_cache_ram(address, value.to_le_bytes()) {
                 return Ok(());
             }
@@ -8001,7 +8090,7 @@ impl<'a, L> SystemBus<'a, L> {
                 return Ok(());
             }
         }
-        Err(BusError::Unmapped { address })
+        Err(Self::rejected_access(address))
     }
 
     #[inline(never)]
@@ -8026,7 +8115,7 @@ impl<'a, L> SystemBus<'a, L> {
             Err(_) => {}
         }
         self.route_read32(ctx, address)
-            .ok_or(BusError::Unmapped { address })
+            .ok_or_else(|| Self::rejected_access(address))
     }
 
     #[inline(never)]
@@ -8035,9 +8124,6 @@ impl<'a, L> SystemBus<'a, L> {
         L: CoreBusStorage<'a, Ctx>,
     {
         if let Some(qmi) = self.periph.qmi.as_mut() {
-            if address < bootrom::ROM_SIZE as u32 {
-                return Ok(());
-            }
             if qmi.write_cache_ram(address, value.to_le_bytes()) {
                 return Ok(());
             }
@@ -8057,7 +8143,7 @@ impl<'a, L> SystemBus<'a, L> {
         if self.route_write32(ctx, address, value) {
             return Ok(());
         }
-        Err(BusError::Unmapped { address })
+        Err(Self::rejected_access(address))
     }
 
     #[inline(never)]
@@ -8192,8 +8278,7 @@ impl<'a, Ctx, L: CoreBusStorage<'a, Ctx>> BusAccessor<Ctx> for SystemBus<'a, L> 
         }
         if kind == BusAccessKind::Write
             && self.periph.qmi.is_some()
-            && (address < bootrom::ROM_SIZE as u32
-                || (0x13ff_c000..0x1400_0000).contains(&address)
+            && ((0x13ff_c000..0x1400_0000).contains(&address)
                 || (0x1800_0000..0x1c00_0000).contains(&address))
         {
             return Ok(());
@@ -8203,6 +8288,10 @@ impl<'a, Ctx, L: CoreBusStorage<'a, Ctx>> BusAccessor<Ctx> for SystemBus<'a, L> 
             Err(e @ BusError::Alignment { .. }) => return Err(e),
             Err(_) => {}
         }
+        if kind == BusAccessKind::Write && address < bootrom::ROM_SIZE as u32 {
+            return Ok(());
+        }
+        self.check_usb_access(ctx, address)?;
         if self.mmio_routable(address & !3) {
             Ok(())
         } else {
@@ -8509,6 +8598,7 @@ mod tests {
             monitor: &mut sys.global_monitor,
             tick: sys.current_tick,
             local: CoreBusBinding {
+                arm_privileged: Some(true),
                 nvic: &mut sys.nvic0,
                 scs: &mut sys.scs0,
                 irq_mask: crate::nvic::IrqMask::default(),
@@ -8749,6 +8839,7 @@ mod tests {
                                 monitor: &mut sys.global_monitor,
                                 tick: sys.current_tick,
                                 local: CoreBusBinding {
+                                    arm_privileged: Some(true),
                                     nvic,
                                     scs,
                                     irq_mask: Default::default(),
@@ -9557,6 +9648,7 @@ mod tests {
                 monitor: &mut sys.global_monitor,
                 tick: Tick(0),
                 local: CoreBusBinding {
+                    arm_privileged: Some(true),
                     nvic: &mut sys.nvic0,
                     scs: &mut sys.scs0,
                     irq_mask: crate::nvic::IrqMask::default(),
@@ -9653,6 +9745,7 @@ mod tests {
             monitor: &mut sys.global_monitor,
             tick: Tick(0),
             local: CoreBusBinding {
+                arm_privileged: Some(true),
                 nvic: &mut sys.nvic0,
                 scs: &mut sys.scs0,
                 irq_mask: crate::nvic::IrqMask::default(),
@@ -9787,6 +9880,7 @@ mod tests {
                 monitor: &mut sys.global_monitor,
                 tick: Tick(0),
                 local: CoreBusBinding {
+                    arm_privileged: Some(true),
                     nvic: &mut sys.nvic0,
                     scs: &mut sys.scs0,
                     irq_mask: crate::nvic::IrqMask::default(),
@@ -9855,6 +9949,7 @@ mod tests {
                 monitor: &mut sys.global_monitor,
                 tick: Tick(0),
                 local: CoreBusBinding {
+                    arm_privileged: Some(true),
                     nvic: &mut sys.nvic0,
                     scs: &mut sys.scs0,
                     irq_mask: crate::nvic::IrqMask::default(),
@@ -10016,6 +10111,7 @@ mod tests {
             monitor: &mut sys.global_monitor,
             tick: sys.current_tick,
             local: CoreBusBinding {
+                arm_privileged: Some(true),
                 nvic: &mut sys.nvic0,
                 scs: &mut sys.scs0,
                 irq_mask: crate::nvic::IrqMask::default(),
@@ -10218,6 +10314,7 @@ mod tests {
             monitor: &mut sys.global_monitor,
             tick: Tick(0),
             local: CoreBusBinding {
+                arm_privileged: Some(true),
                 nvic: &mut sys.nvic0,
                 scs: &mut sys.scs0,
                 irq_mask: crate::nvic::IrqMask::default(),
@@ -10251,6 +10348,7 @@ mod tests {
             monitor: &mut sys.global_monitor,
             tick: Tick(0),
             local: CoreBusBinding {
+                arm_privileged: Some(true),
                 nvic: &mut sys.nvic0,
                 scs: &mut sys.scs0,
                 irq_mask: crate::nvic::IrqMask::default(),
@@ -10286,6 +10384,7 @@ mod tests {
             monitor: &mut sys.global_monitor,
             tick: Tick(0),
             local: CoreBusBinding {
+                arm_privileged: Some(true),
                 nvic: &mut sys.nvic0,
                 scs: &mut sys.scs0,
                 irq_mask: crate::nvic::IrqMask::default(),
@@ -10337,6 +10436,7 @@ mod tests {
             monitor: &mut sys.global_monitor,
             tick: Tick(0),
             local: CoreBusBinding {
+                arm_privileged: Some(true),
                 nvic: &mut sys.nvic0,
                 scs: &mut sys.scs0,
                 irq_mask: crate::nvic::IrqMask::default(),
@@ -10543,6 +10643,7 @@ mod tests {
             monitor: &mut sys.global_monitor,
             tick: sys.current_tick,
             local: CoreBusBinding {
+                arm_privileged: Some(true),
                 nvic: &mut sys.nvic0,
                 scs: &mut sys.scs0,
                 irq_mask: crate::nvic::IrqMask::default(),
@@ -11828,6 +11929,7 @@ mod tests {
                             monitor: &mut sys.global_monitor,
                             tick: Tick::ZERO,
                             local: CoreBusBinding {
+                                arm_privileged: Some(true),
                                 nvic: &mut sys.nvic0,
                                 scs: &mut sys.scs0,
                                 irq_mask: crate::nvic::IrqMask::default(),
@@ -12244,6 +12346,7 @@ mod tests {
             monitor: &mut sys.global_monitor,
             tick: Tick(0),
             local: CoreBusBinding {
+                arm_privileged: Some(true),
                 nvic: &mut sys.nvic0,
                 scs: &mut sys.scs0,
                 irq_mask: crate::nvic::IrqMask::default(),
@@ -12282,6 +12385,7 @@ mod tests {
             monitor: &mut sys.global_monitor,
             tick: Tick(0),
             local: CoreBusBinding {
+                arm_privileged: Some(true),
                 nvic: &mut sys.nvic0,
                 scs: &mut sys.scs0,
                 irq_mask: crate::nvic::IrqMask::default(),
@@ -12323,6 +12427,7 @@ mod tests {
             monitor: &mut sys.global_monitor,
             tick: Tick(0),
             local: CoreBusBinding {
+                arm_privileged: Some(true),
                 nvic: &mut sys.nvic0,
                 scs: &mut sys.scs0,
                 irq_mask: crate::nvic::IrqMask::default(),
@@ -12362,6 +12467,7 @@ mod tests {
             monitor: &mut sys.global_monitor,
             tick: Tick(0),
             local: CoreBusBinding {
+                arm_privileged: Some(true),
                 nvic: &mut sys.nvic0,
                 scs: &mut sys.scs0,
                 irq_mask: crate::nvic::IrqMask::default(),
@@ -12399,6 +12505,7 @@ mod tests {
             monitor: &mut sys.global_monitor,
             tick: Tick(0),
             local: CoreBusBinding {
+                arm_privileged: Some(true),
                 nvic: &mut sys.nvic0,
                 scs: &mut sys.scs0,
                 irq_mask: crate::nvic::IrqMask::default(),
@@ -13630,6 +13737,7 @@ mod tests {
             monitor: &mut sys.global_monitor,
             tick: sys.current_tick,
             local: CoreBusBinding {
+                arm_privileged: Some(true),
                 nvic: &mut sys.nvic0,
                 scs: &mut sys.scs0,
                 irq_mask: crate::nvic::IrqMask::default(),
@@ -13972,6 +14080,7 @@ mod tests {
             monitor: &mut sys.global_monitor,
             tick: sys.current_tick,
             local: CoreBusBinding {
+                arm_privileged: Some(true),
                 nvic: &mut sys.nvic0,
                 scs: &mut sys.scs0,
                 irq_mask: crate::nvic::IrqMask::default(),
@@ -15108,6 +15217,7 @@ mod tests {
                 monitor: &mut sys.global_monitor,
                 tick: sys.current_tick,
                 local: CoreBusBinding {
+                    arm_privileged: Some(true),
                     nvic: &mut sys.nvic0,
                     scs: &mut sys.scs0,
                     irq_mask: crate::nvic::IrqMask::default(),
@@ -15232,6 +15342,7 @@ mod tests {
                 monitor: &mut sys.global_monitor,
                 tick: sys.current_tick,
                 local: CoreBusBinding {
+                    arm_privileged: Some(true),
                     nvic: &mut sys.nvic0,
                     scs: &mut sys.scs0,
                     irq_mask: crate::nvic::IrqMask::default(),
@@ -15295,6 +15406,7 @@ mod tests {
                 monitor: &mut sys.global_monitor,
                 tick: sys.current_tick,
                 local: CoreBusBinding {
+                    arm_privileged: Some(true),
                     nvic: &mut sys.nvic0,
                     scs: &mut sys.scs0,
                     irq_mask: crate::nvic::IrqMask::default(),
@@ -15339,6 +15451,7 @@ mod host_input_contract_tests {
             monitor: &mut sys.global_monitor,
             tick: sys.current_tick,
             local: CoreBusBinding {
+                arm_privileged: Some(true),
                 nvic: &mut sys.nvic0,
                 scs: &mut sys.scs0,
                 irq_mask: crate::nvic::IrqMask::default(),
@@ -15356,6 +15469,7 @@ mod host_input_contract_tests {
             monitor: &mut sys.global_monitor,
             tick: Tick::ZERO,
             local: CoreBusBinding {
+                arm_privileged: Some(true),
                 nvic: &mut sys.nvic0,
                 scs: &mut sys.scs0,
                 irq_mask: crate::nvic::IrqMask::default(),
@@ -15448,6 +15562,73 @@ mod host_input_contract_tests {
         assert_eq!(bus_read(&mut sys, 4) & 1, 1);
     }
 
+    #[test]
+    fn usb_denied_dma_raises_channel_error_without_writing() {
+        for (read, write, bit) in [
+            (sysctrl::USB_DPRAM, 0x2000_0000, 30),
+            (0x2000_0000, sysctrl::USB_REGS + 0x2094, 29),
+        ] {
+            let mut sys = Rp2350System::new();
+            sys.bus.sram_mut().write32(0x2000_0000, 32);
+            sys.periph
+                .sysctrl
+                .rom
+                .accessctrl
+                .write(0x48, 0xacce_0040, WriteKind::Clr);
+            sys.dma.write_reg(0, read, WriteKind::Normal);
+            sys.dma.write_reg(4, write, WriteKind::Normal);
+            sys.dma.write_reg(8, 1, WriteKind::Normal);
+            sys.dma
+                .write_reg(12, 1 | (2 << 2) | (63 << 17), WriteKind::Normal);
+            sys.step_dma();
+            assert_ne!(sys.dma.read_reg(12) & (1 << bit), 0);
+            assert_eq!(sys.bus.sram().read32(0x2000_0000), Some(32));
+            assert!(!sys.periph.sysctrl.usb.irq);
+        }
+    }
+
+    #[test]
+    fn usb_dma_lanes_permissions_and_level_irq() {
+        let mut sys = Rp2350System::new();
+        sys.core1_running = true;
+        let ram = sysctrl::USB_DPRAM;
+        let regs = sysctrl::USB_REGS;
+        let mut dma = Rp2350DmaBus {
+            bus: &mut sys.bus,
+            periph: &mut sys.periph,
+            tick: Tick(0),
+            dma_escape: false,
+        };
+        assert!(dma.write32(ram, 0x1234_5678));
+        assert!(dma.write16(ram + 2, 0xabcd));
+        assert!(dma.write8(ram + 1, 0xef));
+        assert_eq!(dma.read32(ram), Some(0xabcd_ef78));
+        assert_eq!(dma.read16(ram + 2), Some(0xabcd));
+        assert_eq!(dma.read8(ram + 1), Some(0xef));
+        assert!(dma.write32(regs + 0x2094, 32));
+        dma.periph
+            .sysctrl
+            .rom
+            .accessctrl
+            .write(0x48, 0xacce_0028, WriteKind::Normal);
+        assert!(!dma.write32(regs + 0x3094, 32));
+        assert_eq!(dma.read32(ram), None);
+        let mut effects = BusEffects::default();
+        let mut bus = test_bus(&mut sys, &mut effects);
+        assert!(bus.read32(&(), regs + 0x98).is_err());
+        assert!(bus.write32(&(), ram, 0).is_err());
+        for _ in 0..2 {
+            sys.current_tick.0 += 1;
+            sys.settle_tick();
+            assert!(sys.nvic0.is_pending(14) && sys.nvic1.is_pending(14));
+            sys.nvic0.clear_pending(14);
+            sys.nvic1.clear_pending(14);
+        }
+        sysctrl::write(&mut sys.periph, regs + 0x94, 32, WriteKind::Clr, 2);
+        sys.current_tick.0 += 1;
+        sys.settle_tick();
+        assert!(!sys.nvic0.is_pending(14) && !sys.nvic1.is_pending(14));
+    }
     #[test]
     fn bringup_mmio_aliases_and_subwords_reach_cpu_bus() {
         let mut sys = Rp2350System::new();
@@ -15804,6 +15985,7 @@ mod host_input_contract_tests {
             monitor: &mut system.global_monitor,
             tick: Tick(0),
             local: CoreBusBinding {
+                arm_privileged: Some(true),
                 nvic: &mut system.nvic0,
                 scs: &mut system.scs0,
                 irq_mask: crate::nvic::IrqMask::default(),
@@ -16062,6 +16244,7 @@ impl Rp2350System {
             profile: _, // diagnostic counter
         } = self;
         let Peripherals {
+            irq_poll: _,
             apb_active,
             pwm_written,
             quiet_pwm,
@@ -16333,6 +16516,7 @@ impl Rp2350System {
         mimop_core::state::RestoreState::rebuild_caches(&mut system.scs0.ns_mpu);
         mimop_core::state::RestoreState::rebuild_caches(&mut system.scs1.ns_mpu);
         mimop_core::state::RestoreState::rebuild_caches(&mut system.dma);
+        system.periph.schedule_usb(system.current_tick.0);
         Ok(system)
     }
 

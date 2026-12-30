@@ -8,6 +8,7 @@ fn test_bus<'a>(sys: &'a mut Rp2350System, effects: &'a mut BusEffects) -> Syste
         monitor: &mut sys.global_monitor,
         tick: sys.current_tick,
         local: CoreBusBinding {
+            arm_privileged: Some(true),
             nvic: &mut sys.nvic0,
             scs: &mut sys.scs0,
             irq_mask: crate::nvic::IrqMask::default(),

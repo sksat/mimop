@@ -291,13 +291,13 @@ pub const PERIPHERAL_SLAVES: &[PeripheralSlave] = &[
     },
     PeripheralSlave {
         name: "USBCTRL_DPRAM",
-        base: 0x5010_0000,
+        base: crate::sysctrl::USB_DPRAM,
         size: 0x1000,
         aliases: false,
     },
     PeripheralSlave {
         name: "USBCTRL_REGS",
-        base: 0x5011_0000,
+        base: crate::sysctrl::USB_REGS,
         size: SLAVE_SLOT_SIZE,
         aliases: true,
     },

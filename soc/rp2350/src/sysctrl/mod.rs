@@ -18,7 +18,7 @@ mod syscfg;
 mod sysinfo;
 mod ticks;
 mod trng;
-mod usb;
+
 mod watchdog;
 mod xosc;
 
@@ -39,13 +39,19 @@ pub use self::{
     syscfg::Syscfg,
     sysinfo::Sysinfo,
     ticks::Ticks,
-    usb::Usb,
     watchdog::{Watchdog, WatchdogCause},
     xosc::Xosc,
 };
 pub use bootram::BASE as BOOTRAM;
 pub use rom::{PendingRomAction, RomMmio};
-pub use usb::{DPRAM_BASE as USB_DPRAM, REGS_BASE as USB_REGS};
+pub type Usb = mimop_rp_common::usb::Link<{ SYS_CLK_HZ / 1_000_000 }>;
+pub const USB_DPRAM: u32 = mimop_rp_common::usb::DPRAM.start;
+pub const USB_REGS: u32 = mimop_rp_common::usb::REGS.start;
+pub(crate) const RESET_USBCTRL: u32 = 1 << 28;
+
+pub(crate) fn usb_address(addr: u32) -> bool {
+    addr & !0x3fff == USB_REGS || addr & !0xfff == USB_DPRAM
+}
 
 #[derive(Debug, Clone, PartialEq, Eq, Default, serde::Serialize, serde::Deserialize)]
 pub struct SysCtrl {
@@ -92,7 +98,6 @@ restore_noop!(
     Sysinfo,
     Syscfg,
     Psm,
-    Usb,
     LeniencyBits
 );
 
@@ -245,8 +250,8 @@ pub fn contains(addr: u32) -> bool {
             | syscfg::BASE
             | watchdog::BASE
             | psm::BASE
-            | usb::REGS_BASE
-            | usb::DPRAM_BASE
+            | USB_REGS
+            | USB_DPRAM
             | clocks::BASE
             | resets::BASE
             | xosc::BASE
@@ -271,8 +276,8 @@ pub fn read(periph: &Peripherals, addr: u32, now: u64) -> Option<u32> {
         syscfg::BASE => s.syscfg.read(off),
         watchdog::BASE => s.watchdog.read(off, now),
         psm::BASE => s.psm.read(off),
-        usb::REGS_BASE => s.usb.read_regs(off),
-        usb::DPRAM_BASE => s.usb.read_dpram(off),
+        USB_REGS => s.usb.clone().read(addr, now),
+        USB_DPRAM => s.usb.word(addr)?,
         clocks::BASE => s.clocks.read(off, now),
         resets::BASE => s.resets.read(off),
         xosc::BASE => s.xosc.read(off, now),
@@ -305,6 +310,11 @@ pub fn read_mut(periph: &mut Peripherals, addr: u32, now: u64) -> Option<u32> {
             periph.sysctrl.leniency.record(Leniency::DeterministicTrng);
         }
         return Some(periph.sysctrl.rom.read(addr));
+    }
+    if addr & !0xfff == USB_REGS {
+        let value = periph.sysctrl.usb.read(addr, now);
+        periph.schedule_usb(now);
+        return Some(value);
     }
     if addr & !0xfff == bootram::BASE {
         return Some(periph.sysctrl.bootram.read_mut(addr & 0xfff));
@@ -344,8 +354,8 @@ pub fn write(periph: &mut Peripherals, addr: u32, value: u32, kind: WriteKind, n
             | syscfg::BASE
             | watchdog::BASE
             | psm::BASE
-            | usb::REGS_BASE
-            | usb::DPRAM_BASE
+            | USB_REGS
+            | USB_DPRAM
     ) {
         let s = &mut periph.sysctrl;
         match base {
@@ -357,12 +367,19 @@ pub fn write(periph: &mut Peripherals, addr: u32, value: u32, kind: WriteKind, n
             syscfg::BASE => s.syscfg.write(off, value, kind),
             watchdog::BASE => s.watchdog.write(off, value, kind, now),
             psm::BASE => s.psm.write(off, value, kind),
-            usb::REGS_BASE => s.usb.write_regs(off, value, kind),
-            usb::DPRAM_BASE => s.usb.write_dpram(off, value, kind),
+            USB_REGS => {
+                if s.resets.reset & RESET_USBCTRL == 0 && s.usb.write(addr, value, kind).is_err() {
+                    s.rom.schedule_halt("unsupported: USBCTRL host mode");
+                }
+                periph.schedule_usb(now);
+                return true;
+            }
+            USB_DPRAM => {
+                let written = s.usb.write_word(addr, value);
+                periph.schedule_usb(now);
+                return written;
+            }
             _ => unreachable!(),
-        }
-        if s.usb.enabled {
-            s.leniency.record(Leniency::UsbNotModelled);
         }
         if s.psm.forced_off {
             s.leniency.record(Leniency::PsmNotModelled);
@@ -405,6 +422,9 @@ pub fn write(periph: &mut Peripherals, addr: u32, value: u32, kind: WriteKind, n
                 s.leniency.record(Leniency::ResetsAccessUngated);
             }
             s.rom.reset_peripherals(s.resets.reset & !old);
+            if s.resets.reset & !old & RESET_USBCTRL != 0 {
+                s.usb.reset();
+            }
             // RESETS clears every PLL register, LOCK_N included (reset value 0).
             if (old ^ s.resets.reset) & s.resets.reset & (1 << 14) != 0 {
                 s.pll_sys = Pll::default();
@@ -461,6 +481,7 @@ pub fn write(periph: &mut Peripherals, addr: u32, value: u32, kind: WriteKind, n
     if refresh {
         s.update_uart_clock(&mut periph.uart0, &mut periph.uart1, now);
     }
+    periph.schedule_usb(now);
     true
 }
 
@@ -527,8 +548,8 @@ mod tests {
             syscfg::BASE,
             watchdog::BASE,
             psm::BASE,
-            usb::REGS_BASE,
-            usb::DPRAM_BASE,
+            USB_REGS,
+            USB_DPRAM,
             clocks::BASE,
             resets::BASE,
             xosc::BASE,
@@ -714,14 +735,12 @@ mod tests {
     #[test]
     fn usb_psm_leniencies_follow_enable_writes() {
         let mut sys = Rp2350System::new();
-        assert!(!sys.leniencies().contains(&Leniency::UsbNotModelled));
         assert!(!sys.leniencies().contains(&Leniency::PsmNotModelled));
         write(&mut sys.periph, 0x5011_0040, 1, WriteKind::Set, 0);
         write(&mut sys.periph, 0x5011_0090, 0x20, WriteKind::Set, 0);
         write(&mut sys.periph, 0x5011_0094, 0x20, WriteKind::Set, 0);
         assert_eq!(read(&sys.periph, 0x5011_0098, 0), Some(0x20));
         write(&mut sys.periph, 0x4001_8004, 1 << 20, WriteKind::Set, 0);
-        assert!(sys.leniencies().contains(&Leniency::UsbNotModelled));
         assert!(sys.leniencies().contains(&Leniency::PsmNotModelled));
     }
 
@@ -753,6 +772,94 @@ mod tests {
         );
     }
 
+    #[test]
+    fn usb_phy_clock_and_batch_deadlines() {
+        use crate::system::CpuCore;
+        use mimop_core::{
+            state::SaveState,
+            time::Tick,
+            usb::{Status, UsbHost},
+        };
+        for dual in [false, true] {
+            let mut sys = Rp2350System::new();
+            let pc = 0x2000_0000;
+            sys.bus.sram_mut().load(pc, &[1, 0x34, 0xfd, 0xe7]);
+            let CpuCore::Arm(cpu) = &mut sys.core0 else {
+                unreachable!()
+            };
+            cpu.reg.set_pc(pc);
+            if dual {
+                sys.launch_core1(pc | 1, 0x2004_0000, pc);
+            }
+            stock_setup(&mut sys.periph, 0);
+            sys.current_tick = Tick(4000);
+            let set = |s: &mut Rp2350System, addr, value, kind| {
+                assert!(write(&mut s.periph, addr, value, kind, s.current_tick.0))
+            };
+            set(&mut sys, USB_REGS + 0x40, 1, WriteKind::Set);
+            set(&mut sys, USB_REGS + 0x4c, 1 << 16, WriteKind::Normal);
+            set(&mut sys, USB_REGS + 0x90, 1 << 12, WriteKind::Normal);
+            set(&mut sys, clocks::BASE + 0x60, 1 << 11, WriteKind::Normal);
+            assert_eq!(sys.periph.sysctrl.usb.due, u64::MAX);
+            sys.set_cable(true);
+            assert_eq!(sys.periph.sysctrl.usb.due, u64::MAX);
+            set(&mut sys, USB_REGS + 0x40, 4, WriteKind::Clr);
+            sys.run_until(Tick(4050));
+            assert_eq!(sys.status(), Status::Debounce);
+            set(&mut sys, clocks::BASE + 0x60, 1 << 11, WriteKind::Clr);
+            assert_eq!(sys.status(), Status::Detached);
+            set(&mut sys, clocks::BASE + 0x60, 1 << 11, WriteKind::Set);
+            sys.run_until(Tick(4100));
+            let due = sys.periph.sysctrl.usb.due;
+            assert_eq!(due, 15_004_063);
+            // Skip the quiet part of debounce, retaining a full paired window.
+            sys.current_tick = Tick(due - 4096);
+            let mut reference = sys.fork().unwrap();
+            for target in [due - 1, due, due + 1] {
+                sys.run_until(Tick(target));
+                while reference.current_tick.0 < target {
+                    assert!(reference.step_one());
+                }
+                assert_eq!(
+                    sys.status(),
+                    if target < due {
+                        Status::Debounce
+                    } else {
+                        Status::Reset
+                    }
+                );
+                assert_eq!(sys.nvic0.is_pending(14), target >= due);
+                assert_eq!(sys.nvic1.is_pending(14), dual && target >= due);
+                assert!(sys.save_state().unwrap() == reference.save_state().unwrap());
+            }
+            assert!(sys.batched_ticks() > 0);
+            if dual {
+                assert!(sys.dual_quantum_ticks() > 0);
+            }
+        }
+    }
+
+    #[test]
+    fn hazard3_usb_register_store_reaches_the_external_line() {
+        use crate::system::{Arch, ArchSel, CpuCore};
+        let mut sys = Rp2350System::with_arch(ArchSel {
+            core0: Arch::RiscV,
+            core1: Arch::RiscV,
+        });
+        let CpuCore::RiscV(h) = &mut sys.core0 else {
+            unreachable!()
+        };
+        h.set_pc(0x2000_0000);
+        h.set_reg(1, USB_REGS + 0x2094);
+        h.set_reg(2, 32);
+        // sw x2,0(x1)
+        sys.bus
+            .sram_mut()
+            .load(0x2000_0000, &0x0020_a023u32.to_le_bytes());
+        sys.run_until(mimop_core::time::Tick(2));
+        assert_eq!(read(&sys.periph, USB_REGS + 0x98, 1), Some(32));
+        assert!(sys.halt_reason().unwrap().contains("external interrupt 14"));
+    }
     #[test]
     fn frequency_counter_replays_sdk_register_sequence() {
         let mut sys = Rp2350System::new();

@@ -15,6 +15,7 @@ fn mmio_write(sys: &mut Rp2350System, offset: u32, value: u32) {
         monitor: &mut sys.global_monitor,
         tick: sys.current_tick,
         local: CoreBusBinding {
+            arm_privileged: Some(true),
             nvic: &mut sys.nvic0,
             scs: &mut sys.scs0,
             irq_mask: crate::nvic::IrqMask::default(),
@@ -34,6 +35,7 @@ fn mmio_read(sys: &mut Rp2350System, offset: u32) -> u32 {
         monitor: &mut sys.global_monitor,
         tick: sys.current_tick,
         local: CoreBusBinding {
+            arm_privileged: Some(true),
             nvic: &mut sys.nvic0,
             scs: &mut sys.scs0,
             irq_mask: crate::nvic::IrqMask::default(),

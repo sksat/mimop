@@ -6048,11 +6048,13 @@ fn data_access_memory_edges() {
     let s = run(&[0xe9d3, 0x6700, 0xe7fe]); // misaligned ldrd
     assert_ne!(s.scs0.cfsr() & mimop_rp2350::scs::cfsr::UNALIGNED, 0);
 
-    // This pins the current halt on a ROM store, a known gap. Real hardware
-    // would raise a precise BusFault or ignore the write. Update the
-    // assertion when the emulator models that behavior.
-    let s = run(&[0x6020, 0xe7fe]);
-    assert!(s.halt_reason().unwrap().contains("Unmapped"));
+    // §2.2.1 permits processor stores to immutable ROM. TinyUSB writes
+    // its implicit EP0 control word through a null pointer.
+    for store in [0x6020, 0x7020, 0x8020] {
+        let s = run(&[store, 0xe7fe]);
+        assert!(!s.is_halted());
+        assert_eq!(s.bus.rom().as_slice(), &mimop_rp2350::bootrom::ROM_IMAGE);
+    }
 }
 
 // --- Long windows (no CPU-only length cap) ---------------------------------

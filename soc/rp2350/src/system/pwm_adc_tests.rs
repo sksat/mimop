@@ -33,6 +33,7 @@ fn cpu_narrow_write(sys: &mut Rp2350System, address: u32, value: u32, width: u32
         monitor: &mut sys.global_monitor,
         tick: sys.current_tick,
         local: CoreBusBinding {
+            arm_privileged: Some(true),
             nvic: &mut sys.nvic0,
             scs: &mut sys.scs0,
             irq_mask: crate::nvic::IrqMask::default(),
@@ -240,6 +241,7 @@ fn cpu_str_ldr_and_aliases_reach_pwm_adc() {
         monitor: &mut sys.global_monitor,
         tick: sys.current_tick,
         local: CoreBusBinding {
+            arm_privileged: Some(true),
             nvic: &mut sys.nvic0,
             scs: &mut sys.scs0,
             irq_mask: crate::nvic::IrqMask::default(),
@@ -437,6 +439,7 @@ fn adc_package_temperature_and_fifo_pop() {
         monitor: &mut a.global_monitor,
         tick: a.current_tick,
         local: CoreBusBinding {
+            arm_privileged: Some(true),
             nvic: &mut a.nvic0,
             scs: &mut a.scs0,
             irq_mask: crate::nvic::IrqMask::default(),

@@ -324,6 +324,7 @@ impl Rp2350System {
             monitor: &mut self.global_monitor,
             tick: self.current_tick,
             local: CoreBusBinding {
+                arm_privileged: Some(privileged),
                 nvic,
                 scs,
                 irq_mask,

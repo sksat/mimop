@@ -150,6 +150,7 @@ fn cpu_spi_loopback_aliases_and_destructive_read() {
             monitor: &mut sys.global_monitor,
             tick: Tick(0),
             local: CoreBusBinding {
+                arm_privileged: Some(true),
                 nvic: &mut sys.nvic0,
                 scs: &mut sys.scs0,
                 irq_mask: crate::nvic::IrqMask::default(),
@@ -194,6 +195,7 @@ fn cpu_i2c_data_clear_alias_and_irq_routes() {
                 monitor: &mut sys.global_monitor,
                 tick: Tick(0),
                 local: CoreBusBinding {
+                    arm_privileged: Some(true),
                     nvic: &mut sys.nvic0,
                     scs: &mut sys.scs0,
                     irq_mask: crate::nvic::IrqMask::default(),
@@ -231,6 +233,7 @@ fn cpu_i2c_data_clear_alias_and_irq_routes() {
             monitor: &mut sys.global_monitor,
             tick: sys.current_tick,
             local: CoreBusBinding {
+                arm_privileged: Some(true),
                 nvic: &mut sys.nvic0,
                 scs: &mut sys.scs0,
                 irq_mask: crate::nvic::IrqMask::default(),

@@ -697,3 +697,54 @@ fn scr_deep_sleep_leniency_requires_sleep_entry() {
         }
     }
 }
+
+#[test]
+fn usb_registers_and_reset_reach_the_device_under_both_policies() {
+    for policy in [MmioPolicy::Strict, MmioPolicy::Lenient] {
+        let mut sys = system(policy);
+        let regs = 0x5011_0000;
+        assert_eq!(read32(&mut sys, regs + 0x40), 4);
+        assert_eq!(read32(&mut sys, regs + 0x88), 248);
+        write32(&mut sys, regs + 0x3088, 8);
+        assert_eq!(read32(&mut sys, regs + 0x88), 240);
+        for offset in [0x108, 0x10c, 0x110] {
+            assert_eq!(read32(&mut sys, regs + offset), 0);
+        }
+        write32(&mut sys, regs + 0x2094, 32);
+        assert_eq!(read32(&mut sys, regs + 0x98), 32);
+        write16(&mut sys, USB_DPRAM + 2, 0xabcd);
+        write32(&mut sys, 0x4002_2000, 1 << 28);
+        write32(&mut sys, regs + 0x40, 1);
+        assert_eq!(read32(&mut sys, regs + 0x40), 4);
+        assert_eq!(read32(&mut sys, regs + 0x98), 0);
+        assert_eq!(read16(&mut sys, USB_DPRAM + 2), 0xabcd);
+    }
+}
+
+#[test]
+fn usb_host_mode_stops_the_writer() {
+    let mut sys = system(MmioPolicy::Strict);
+    cpu(&mut sys).r[0] = 3;
+    cpu(&mut sys).r[1] = 0x5011_0040;
+    sys.bus.sram_mut().load(PC, &STR.to_le_bytes());
+    cpu(&mut sys).set_pc(PC);
+    sys.step_one();
+    assert_eq!(sys.halt_reason(), Some("unsupported: USBCTRL host mode"));
+}
+
+#[test]
+fn leniency_cannot_bypass_usbctrl_permissions() {
+    for policy in [MmioPolicy::Strict, MmioPolicy::Lenient] {
+        for addr in [USB_DPRAM, 0x5011_2094] {
+            let mut sys = system(policy);
+            write32(&mut sys, 0x4006_3048, 0xacce_0010);
+            cpu(&mut sys).r[0] = 32;
+            cpu(&mut sys).r[1] = addr;
+            sys.bus.sram_mut().load(PC, &STR.to_le_bytes());
+            cpu(&mut sys).set_pc(PC);
+            sys.step_one();
+            assert!(sys.is_halted());
+            assert_eq!(sys.lenient_mmio_warning_count(), 0);
+        }
+    }
+}

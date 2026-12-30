@@ -88,7 +88,7 @@ fn lookup_entry_returns_the_value_field_address() {
 }
 
 #[test]
-fn get_sys_info_stub_halts_with_function_name() {
+fn unsupported_get_sys_info_flags_halt_with_function_name() {
     let addr = run_lookup(
         u16::from_le_bytes(*b"GS"),
         bootrom::RT_FLAG_FUNC_ARM_NONSEC,
@@ -100,6 +100,53 @@ fn get_sys_info_stub_halts_with_function_name() {
         unreachable!()
     };
     state.reg.set_pc(addr & !1);
-    assert!(!sys.step_one());
+    for _ in 0..4 {
+        if !sys.step_one() {
+            break;
+        }
+    }
     assert!(sys.halt_reason().unwrap().contains("'GS' (get_sys_info)"));
+}
+
+#[test]
+fn chip_info_returns_package_and_blank_device_id() {
+    let addr = run_lookup(
+        u16::from_le_bytes(*b"GS"),
+        bootrom::RT_FLAG_FUNC_ARM_SEC,
+        false,
+    );
+    let out = 0x2000_1000;
+    for size in [3, 4, 9] {
+        let mut sys = Rp2350System::new();
+        sys.bus.sram_mut().load(out, &[0xaa; 20]);
+        let CpuCore::Arm(state) = &mut sys.core0 else {
+            unreachable!()
+        };
+        state.reg.set_pc(addr & !1);
+        state.reg.set_lr(0x2000_0001);
+        state.reg.r[..3].copy_from_slice(&[out, size, 1]);
+        for _ in 0..20 {
+            assert!(sys.step_one());
+            let CpuCore::Arm(state) = &sys.core0 else {
+                unreachable!()
+            };
+            if state.reg.pc() == 0x2000_0000 {
+                break;
+            }
+        }
+        let CpuCore::Arm(state) = &sys.core0 else {
+            unreachable!()
+        };
+        assert_eq!(state.reg.pc(), 0x2000_0000);
+        let mut expected = [0xaa; 20];
+        if size < 4 {
+            assert_eq!(state.reg.r[0] as i32, -13);
+        } else {
+            assert_eq!(state.reg.r[0], 4);
+            expected[..16].fill(0);
+            expected[0] = 1;
+            expected[4] = 1;
+        }
+        assert_eq!(&sys.bus.sram().as_slice()[0x1000..0x1014], &expected);
+    }
 }

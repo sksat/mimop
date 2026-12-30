@@ -13,7 +13,6 @@ pub enum Leniency {
     TickRateFixed,
     XoscDormantIgnored,
     PadIsolationIgnored,
-    UsbNotModelled,
     PsmNotModelled,
     AdcFixedClock,
     PwmDreqUnmodelled,
@@ -34,7 +33,7 @@ impl Leniency {
             Self::HostDrainBypassedWire => {
                 "host drain returned pending UART bytes without wire timing"
             }
-            Self::ResetsAccessUngated => "RESETS does not gate peripheral register access",
+            Self::ResetsAccessUngated => "RESETS gating is incomplete",
             Self::PllInstantLock => "PLL locks immediately after valid programming and power-up",
             Self::TimerWithoutTick => {
                 "TIMER and SysTick advance without configured TICKS generators"
@@ -45,15 +44,12 @@ impl Leniency {
             }
             Self::XoscDormantIgnored => "XOSC dormant entry is ignored",
             Self::PadIsolationIgnored => "GPIO pad ISO, OD, and IE do not gate pin resolution",
-            Self::UsbNotModelled => "USB controller registers do not drive a USB bus",
             Self::PsmNotModelled => "PSM forced power-off does not gate subsystems",
             Self::AdcFixedClock => {
                 "ADC converts at 48 MHz clk_adc timing regardless of CLOCKS configuration"
             }
             Self::PwmDreqUnmodelled => "DMA channel waits on an unmodelled PWM_WRAP DREQ",
-            Self::AccessctrlEnforcement => {
-                "ACCESSCTRL permissions are stored but not enforced on bus accesses"
-            }
+            Self::AccessctrlEnforcement => "ACCESSCTRL enforcement is incomplete on Arm and DMA",
             Self::SauAccessEnforcement => "SAU attribution is not enforced on memory accesses",
             Self::XipCacheUnmodelled => "XIP reads bypass the hardware cache",
             Self::DeterministicTrng => "TRNG entropy words come from a deterministic generator",
@@ -86,7 +82,6 @@ impl LeniencyBits {
             Leniency::TickRateFixed,
             Leniency::XoscDormantIgnored,
             Leniency::PadIsolationIgnored,
-            Leniency::UsbNotModelled,
             Leniency::PsmNotModelled,
             Leniency::AdcFixedClock,
             Leniency::PwmDreqUnmodelled,

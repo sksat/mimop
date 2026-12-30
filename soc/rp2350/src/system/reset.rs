@@ -186,7 +186,7 @@ impl Rp2350System {
             p.uart1.reset_keep_host_state();
         }
         if peripherals & (1 << 28) != 0 {
-            s.usb.reset_registers_keep_dpram();
+            s.usb.reset();
         }
         if domains & ((1 << 3) | (1 << 5)) != 0
             || peripherals & ((1 << 14) | (1 << 15) | (1 << 26) | (1 << 27)) != 0
@@ -205,6 +205,7 @@ impl Rp2350System {
                 now.0,
             );
         }
+        p.schedule_usb(now.0);
         if proc0 && let CpuCore::Arm(core) = &mut self.core0 {
             *core = CpuState::default();
             if matches!(self.boot_mode, bootrom::BootMode::RomFlash(_)) {
@@ -730,17 +731,21 @@ mod tests {
         sys.periph
             .sysctrl
             .usb
-            .write_dpram(0, 0xcafe, WriteKind::Normal);
+            .write_word(sysctrl::USB_DPRAM, 0xcafe);
         sys.periph
             .sysctrl
             .usb
-            .write_regs(0x40, 1, WriteKind::Normal);
+            .write(sysctrl::USB_REGS + 0x40, 1, WriteKind::Normal)
+            .unwrap();
         sys.apply_reset_domains(1 << 9, 1 << 28);
         assert_eq!(sys.periph.sysctrl.bootram.read(0), 0xfeed);
         assert_eq!(sys.periph.sysctrl.bootram.read(0x800), 0);
         assert_eq!(sys.periph.sysctrl.bootram.read_mut(0x80c), 1);
-        assert_eq!(sys.periph.sysctrl.usb.read_dpram(0), 0xcafe);
-        assert_eq!(sys.periph.sysctrl.usb.read_regs(0x40), 4);
+        assert_eq!(
+            sys.periph.sysctrl.usb.word(sysctrl::USB_DPRAM).unwrap(),
+            0xcafe
+        );
+        assert_eq!(sys.periph.sysctrl.usb.read(sysctrl::USB_REGS + 0x40, 0), 4);
     }
 
     #[test]

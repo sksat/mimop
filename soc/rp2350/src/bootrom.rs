@@ -249,6 +249,13 @@ const STATE_RESET_CODE: &[u16] = &[
     0x400E,
 ];
 
+// §5.4.8.17 CHIP_INFO. Use SYSINFO.PACKAGE_SEL and a blank OTP ID.
+// Other queries retain the named GS halt. See ASM below for the instructions.
+const CHIP_INFO_CODE: &[u16] = &[
+    0x2a01, 0xd000, 0xe16a, 0x2904, 0xd308, 0x6002, 0x4b05, 0x681b, 0x6043, 0x2200, 0x6082, 0x60c2,
+    0x2004, 0x4770, 0x200d, 0x4240, 0x4770, 0xbf00, 0x0004, 0x4000,
+];
+
 const fn put_u16(rom: &mut [u8; ROM_SIZE], off: usize, value: u16) {
     rom[off] = value as u8;
     rom[off + 1] = (value >> 8) as u8;
@@ -288,7 +295,9 @@ const fn build_rom() -> [u8; ROM_SIZE] {
             off + 2,
             RT_FLAG_FUNC_ARM_SEC | RT_FLAG_FUNC_ARM_NONSEC,
         );
-        let ptr = if index == 0 {
+        let ptr = if u16::from_le_bytes(code) == u16::from_le_bytes(*b"GS") {
+            0x141
+        } else if index == 0 {
             STATE_RESET_ADDR
         } else {
             (STUB_OFFSET + index * 2) as u32 | 1
@@ -303,6 +312,7 @@ const fn build_rom() -> [u8; ROM_SIZE] {
     put_code(&mut rom, LOOKUP_VAL_OFFSET, LOOKUP_VAL_CODE);
     put_code(&mut rom, LOOKUP_ENTRY_OFFSET, LOOKUP_ENTRY_CODE);
     put_code(&mut rom, STATE_RESET_OFFSET, STATE_RESET_CODE);
+    put_code(&mut rom, 0x140, CHIP_INFO_CODE);
     rom
 }
 
@@ -472,6 +482,30 @@ mod tests {
         .align 2
     bootram_addr:
         .word 0x400e080c
+        .org 0x140
+    get_sys_info:
+        cmp r2, #1
+        beq chip_info
+        b unsupported_gs
+    chip_info:
+        cmp r1, #4
+        blo too_small
+        str r2, [r0]
+        ldr r3, package_sel
+        ldr r3, [r3]
+        str r3, [r0, #4]
+        movs r2, #0
+        str r2, [r0, #8]
+        str r2, [r0, #12]
+        movs r0, #4
+        bx lr
+    too_small:
+        movs r0, #13
+        rsbs r0, r0, #0
+        bx lr
+        .align 2
+    package_sel:
+        .word 0x40000004
     "#;
 
     #[test]
@@ -483,7 +517,9 @@ mod tests {
         let mut asm = ASM.to_string();
         asm.push_str("\n.org 0x200\n");
         for (index, &(code, _)) in ARM_FUNCTIONS.iter().enumerate() {
-            let ptr = if index == 0 {
+            let ptr = if code == *b"GS" {
+                0x141
+            } else if index == 0 {
                 STATE_RESET_ADDR
             } else {
                 (STUB_OFFSET + index * 2) as u32 | 1
@@ -494,7 +530,13 @@ mod tests {
             ));
         }
         asm.push_str(".org 0x400\n");
-        for index in 1..ARM_FUNCTIONS.len() {
+        for (index, (code, _)) in ARM_FUNCTIONS.iter().enumerate().skip(1) {
+            if code == b"GS" {
+                asm.push_str(&format!(
+                    ".org {}\nunsupported_gs:\n",
+                    STUB_OFFSET + index * 2
+                ));
+            }
             asm.push_str(&format!(
                 ".org {}\nbkpt #{index}\n",
                 STUB_OFFSET + index * 2
