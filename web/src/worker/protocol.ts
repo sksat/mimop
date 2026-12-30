@@ -7,6 +7,9 @@ export type SpeedTarget = number | "unlimited";
 
 /** Commands sent from the main thread to the emulator worker. */
 export type WorkerCommand =
+  | { type: "prepare_project"; specs: string[] }
+  | { type: "load_project"; data: Uint8Array; name: string }
+  | { type: "frame_return"; buffer: ArrayBuffer }
   | { type: "init"; board: string }
   | { type: "load_elf"; data: Uint8Array; name?: string }
   | { type: "save_state"; requestId: number; compressed: boolean }
@@ -110,6 +113,10 @@ export interface GpioSnapshot {
 
 /** Events sent from the emulator worker back to the main thread. */
 export type WorkerEvent =
+  | { type: "project_prepared" }
+  | { type: "project_loaded" }
+  | { type: "project_failed"; message: string }
+  | { type: "frame"; epoch: number; width: number; height: number; flags: number; buffer: ArrayBuffer }
   | { type: "ready" }
   | { type: "scenario_started"; epoch: number }
   | { type: "scenario_progress"; epoch: number; tick: number }

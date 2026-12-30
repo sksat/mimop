@@ -29,3 +29,14 @@ it.each(["nucleo-f411re", "nucleo-f446re", "nucleo-l476rg", "nucleo-g071rb", "nu
     bridge.free();
   }
 });
+
+it("counts controls separately and rejects conflicts in the bridge",()=>{
+ const bridge=new EmulatorBridge("pico");
+ try {
+ const spec="button,pin=GP6,name=A";
+ bridge.set_bus_devices("button,name=A,pin=gp6");
+ expect(JSON.parse(bridge.config_json()).devices).toEqual([spec]);
+ for(const bad of ["button,pin=GP5,name=A","button,pin=GP6,name=B","button,pin=GP2,name=!", "joystick,up=GP2,name=B"]) expect(()=>bridge.set_bus_devices([spec,bad].join("\n"))).toThrow();
+ expect(addDevice(Array(8).fill("spi-echo"),spec)).toHaveLength(9);
+ } finally{bridge.free();}
+});

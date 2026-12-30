@@ -13,6 +13,8 @@ export interface BusDeviceInfo {
   selected: boolean | null;
 }
 
+export const isControl = (spec: string) => /^(button|joystick),/.test(spec);
+export const MAX_CONTROLS = 8;
 export const MAX_DEVICES = 8;
 export const MAX_SPEC_LENGTH = 128;
 
@@ -80,12 +82,13 @@ function isSignal(value: unknown): value is DeviceSignal {
 }
 
 export function validDeviceSpecs(value: unknown): value is string[] {
-  return Array.isArray(value) && value.length <= MAX_DEVICES && value.every(spec =>
-    typeof spec === "string" && !!spec.trim() && spec.length <= MAX_SPEC_LENGTH && !/[\r\n]/.test(spec));
+  return Array.isArray(value) && value.length <= MAX_DEVICES + MAX_CONTROLS && value.every(spec =>
+    typeof spec === "string" && !!spec.trim() && spec.length <= MAX_SPEC_LENGTH && !/[\r\n]/.test(spec)) && value.filter(isControl).length <= MAX_CONTROLS && value.filter(s => !isControl(s)).length <= MAX_DEVICES;
 }
 
 export function deviceLimitError(specs: string[], spec: string) {
-  if (specs.length >= MAX_DEVICES) return `Maximum of ${MAX_DEVICES} devices.`;
+  if (isControl(spec) && specs.filter(isControl).length >= MAX_CONTROLS) return "Maximum of 8 controls.";
+  if (!isControl(spec) && specs.filter(s => !isControl(s)).length >= MAX_DEVICES) return `Maximum of ${MAX_DEVICES} devices.`;
   if (!validDeviceSpecs([spec])) return `Enter one line of up to ${MAX_SPEC_LENGTH} characters.`;
 }
 

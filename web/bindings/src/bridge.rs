@@ -14,10 +14,13 @@ use mimop_blue_pill::BluePillSystem;
 use mimop_core::board::{BoardControl, BoardSystem, LedStates, MmioPolicy, UartRxAccept};
 use mimop_core::board_io::BoardInput;
 use mimop_core::board_io::BoardSignals;
-use mimop_core::bus_device::{BusDeviceSpec, MAX_BUS_DEVICES};
 use mimop_core::defmt_bridge::DefmtDecoder;
 use mimop_core::rtt_poller::{RttCapability, RttMemory, RttPoller, RttPollerConfig, RttScanRange};
 use mimop_core::state::{SaveState, StateCodec, firmware_fingerprint, peek_state_header};
+use mimop_core::{
+    bus_device::MAX_BUS_DEVICES,
+    part::{PartSpec, attach_parts},
+};
 use mimop_nrf52840_dk::Dk;
 use mimop_nucleo_f411re::NucleoF411reSystem;
 use mimop_nucleo_f446re::NucleoF446reSystem;
@@ -260,6 +263,45 @@ impl UartRxPushSummary {
     }
 }
 
+type FrameStamp = (u64, bool, bool);
+fn changed_frame(
+    f: &mimop_core::board_io::Framebuffer<'_>,
+    last: &mut Option<FrameStamp>,
+) -> Option<Vec<u8>> {
+    let stamp = (f.frame_counter, f.display_on, f.backlight);
+    if *last == Some(stamp) {
+        return None;
+    }
+    *last = Some(stamp);
+    let mut out = Vec::with_capacity(5 + f.rgb888.len() / 3 * 4);
+    out.extend(f.width.to_le_bytes());
+    out.extend(f.height.to_le_bytes());
+    out.push(f.display_on as u8 | (f.backlight as u8) << 1);
+    for rgb in f.rgb888.as_chunks::<3>().0 {
+        out.extend_from_slice(if f.display_on && f.backlight {
+            rgb
+        } else {
+            &[0; 3]
+        });
+        out.push(255);
+    }
+    Some(out)
+}
+
+// Versioned web envelope. Empty lines preserve native bus device positions.
+fn split_controls(bytes: &[u8]) -> Result<(&str, &[u8]), String> {
+    let Some(data) = bytes.strip_prefix(b"MIMOPCT1") else {
+        return Ok(("", bytes));
+    };
+    let (len, data) = data.split_at_checked(2).ok_or("missing control length")?;
+    let n = u16::from_le_bytes([len[0], len[1]]) as usize;
+    let (text, state) = data.split_at_checked(n).ok_or("truncated controls")?;
+    Ok((
+        std::str::from_utf8(text).map_err(|_| "invalid controls")?,
+        state,
+    ))
+}
+
 /// Board-agnostic system wrapper.
 pub(crate) struct WebSystem {
     /// Canonical board name, kept so `load_elf` can reconstruct the
@@ -273,6 +315,7 @@ pub(crate) struct WebSystem {
     rtt_capable: bool,
     board: Box<dyn WebBoard>,
     pub(crate) tap: Option<FrameTap>,
+    last_frame: Option<FrameStamp>,
     config: SessionConfig,
 }
 
@@ -285,6 +328,7 @@ impl WebSystem {
             name: board.to_owned(),
             rtt_capable,
             board: created,
+            last_frame: None,
             tap: None,
             config,
         })
@@ -360,8 +404,9 @@ impl WebSystem {
             // A rejected image leaves the session at a clean reset point.
             target = Self::create(&self.name, &self.config)?;
         }
-        Self::attach_devices(target.as_mut(), &self.config.devices)?;
+        attach_parts(target.as_mut(), &self.config.devices)?;
         self.tap = FrameTap::new(target.as_mut());
+        self.last_frame = None;
         self.board = target;
         result
     }
@@ -372,7 +417,37 @@ impl WebSystem {
         } else {
             StateCodec::Postcard
         };
-        self.board.save_state_with(codec).map_err(|e| e.to_string())
+        let state = self
+            .board
+            .save_state_with(codec)
+            .map_err(|e| e.to_string())?;
+        if self
+            .config
+            .devices
+            .iter()
+            .all(|d| matches!(d, PartSpec::Bus(_)))
+        {
+            return Ok(state);
+        }
+        let layout = self
+            .config
+            .devices
+            .iter()
+            .map(|d| match d {
+                PartSpec::Bus(_) => String::new(),
+                _ => d.to_string(),
+            })
+            .collect::<Vec<_>>()
+            .join("\n");
+        let mut bytes = b"MIMOPCT1".to_vec();
+        bytes.extend(
+            u16::try_from(layout.len())
+                .map_err(|_| "controls too large")?
+                .to_le_bytes(),
+        );
+        bytes.extend(layout.as_bytes());
+        bytes.extend(state);
+        Ok(bytes)
     }
 
     fn checked_state_header(&self, bytes: &[u8]) -> Result<mimop_core::state::StateHeader, String> {
@@ -398,21 +473,41 @@ impl WebSystem {
     }
 
     pub fn restore_state(&mut self, bytes: &[u8]) -> Result<(), String> {
+        let (layout, bytes) = split_controls(bytes)?;
         self.checked_state_header(bytes)?;
         let mut target = Self::create(&self.name, &self.config)?;
         target.restore_state(bytes).map_err(|e| e.to_string())?;
+        let mut buses = target
+            .bus_devices()
+            .into_iter()
+            .map(|d| PartSpec::Bus(d.spec));
+        let mut parts = Vec::new();
+        let mut controls = Vec::new();
+        if !layout.is_empty() {
+            for line in layout.split('\n') {
+                if line.is_empty() {
+                    parts.push(buses.next().ok_or("missing saved bus device")?);
+                } else {
+                    let part = line.parse::<PartSpec>()?;
+                    if matches!(part, PartSpec::Bus(_)) {
+                        return Err("invalid saved control".into());
+                    }
+                    controls.push(part.clone());
+                    parts.push(part);
+                }
+            }
+            attach_parts(target.as_mut(), &controls)?;
+        }
+        parts.extend(buses);
         // Reset and scenario reloads rebuild from the config, so it must
         // describe the restored session rather than an earlier selection.
         if let Some(mmio) = target.mmio_policy() {
             self.config.mmio = mmio;
         }
         self.config.boot_rom = target.web_boot_rom();
-        self.config.devices = target
-            .bus_devices()
-            .into_iter()
-            .map(|device| device.spec)
-            .collect();
+        self.config.devices = parts;
         self.tap = FrameTap::new(target.as_mut());
+        self.last_frame = None;
         self.board = target;
         Ok(())
     }
@@ -478,34 +573,35 @@ impl WebSystem {
         self.board.bus_device_support()
     }
 
-    fn attach_devices(board: &mut dyn WebBoard, devices: &[BusDeviceSpec]) -> Result<(), String> {
-        for spec in devices {
-            board
-                .attach_bus_device(spec)
-                .map_err(|e| format!("device {spec}: {e}"))?;
-        }
-        Ok(())
+    pub fn changed_frame(&mut self) -> Option<Vec<u8>> {
+        changed_frame(&self.board.framebuffer()?, &mut self.last_frame)
     }
-
     pub fn set_bus_devices(&mut self, specs: &str) -> Result<(), String> {
         let mut devices = Vec::new();
         for (index, line) in specs.lines().enumerate() {
             if line.trim().is_empty() {
                 continue;
             }
-            if devices.len() == MAX_BUS_DEVICES {
+            if devices
+                .iter()
+                .filter(|d| matches!(d, PartSpec::Bus(_)))
+                .count()
+                == MAX_BUS_DEVICES
+                && !line.starts_with("button,")
+                && !line.starts_with("joystick,")
+            {
                 return Err(format!("at most {MAX_BUS_DEVICES} bus devices allowed"));
             }
             devices.push(
-                line.parse::<BusDeviceSpec>()
+                line.parse::<PartSpec>()
                     .map_err(|e| format!("line {}: {e}", index + 1))?,
             );
         }
-        if !devices.is_empty() && !self.bus_device_support() {
+        if devices.iter().any(|d| matches!(d, PartSpec::Bus(_))) && !self.bus_device_support() {
             return Err(format!("{} does not support bus devices", self.name));
         }
         let mut target = Self::create(&self.name, &self.config)?;
-        Self::attach_devices(target.as_mut(), &devices)?;
+        attach_parts(target.as_mut(), &devices)?;
         self.config.devices = devices;
         Ok(())
     }
@@ -551,6 +647,22 @@ impl WebSystem {
             }
             push_json_string(&mut json, &spec.to_string());
         }
+        let mut pins = Vec::new();
+        for part in &self.config.devices {
+            if let PartSpec::Button(c) | PartSpec::Joystick(c) = part {
+                for (_, label) in &c.pins {
+                    if let Some(n) = self.board.pin_by_name(label) {
+                        pins.push(format!("\"{label}\":{n}"));
+                    }
+                }
+            }
+        }
+        if !pins.is_empty() {
+            json.push_str("],\"controlPins\":{");
+            json.push_str(&pins.join(","));
+            json.push_str("}}");
+            return json;
+        }
         json.push_str("]}");
         json
     }
@@ -577,6 +689,7 @@ impl WebSystem {
     }
 
     pub fn state_requirements_json(&self, bytes: &[u8]) -> Result<String, String> {
+        let (_, bytes) = split_controls(bytes)?;
         let header = self.checked_state_header(bytes)?;
         let (sha, family) = match self.name.as_str() {
             "pico" => (
@@ -1186,7 +1299,7 @@ mod tests {
 
     #[test]
     fn bus_devices_require_board_support_unless_empty() {
-        let mut web = WebSystem::new("pico").unwrap();
+        let mut web = WebSystem::new("arduino-uno").unwrap();
         assert!(!web.bus_device_support());
         assert!(web.set_bus_devices(EEPROM).is_err());
         web.set_bus_devices(" \n\t").unwrap();
@@ -2773,5 +2886,51 @@ mod tests {
             !WebSystem::new("arduino-uno").unwrap().has_rtt(),
             "arduino-uno must stay a non-RTT board"
         );
+    }
+}
+
+#[cfg(test)]
+mod part_tests {
+    use super::*;
+    #[test]
+    fn display_changes() {
+        let mut f = mimop_core::board_io::Framebuffer {
+            width: 1,
+            height: 1,
+            rgb888: &[1, 2, 3],
+            display_on: true,
+            backlight: true,
+            frame_counter: 1,
+        };
+        let mut last = None;
+        assert_eq!(&changed_frame(&f, &mut last).unwrap()[5..], &[1, 2, 3, 255]);
+        assert!(changed_frame(&f, &mut last).is_none());
+        f.frame_counter += 1;
+        assert!(changed_frame(&f, &mut last).is_some());
+        f.backlight = false;
+        assert_eq!(&changed_frame(&f, &mut last).unwrap()[5..], &[0, 0, 0, 255]);
+        f.display_on = false;
+        assert_eq!(changed_frame(&f, &mut last).unwrap()[4], 0);
+    }
+    #[test]
+    fn controls_roundtrip() {
+        let mut web = WebSystem::new("pico").unwrap();
+        let spec = "button,pin=GP6,name=A";
+        for bad in [
+            "button,pin=GPIO6,name=B",
+            "button,pin=GP5,name=A",
+            "spi-echo,sck=GP6,mosi=GP7",
+        ] {
+            assert!(web.set_bus_devices(&format!("{spec}\n{bad}")).is_err());
+        }
+        web.set_bus_devices(spec).unwrap();
+        web.drive_gpio(6, Some(false)).unwrap();
+        let bytes = web.save_state(false).unwrap();
+        web.set_bus_devices("").unwrap();
+        web.restore_state(&bytes).unwrap();
+        assert!(web.config_json().contains(spec));
+        assert!(web.host_gpio_drives_json().contains("low"));
+        web.drive_gpio(6, None).unwrap();
+        assert!(!web.host_gpio_drives_json().contains("low"));
     }
 }

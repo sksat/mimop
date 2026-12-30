@@ -2135,3 +2135,39 @@ it("delivers queued frames across board reset without touching the cable", () =>
 });
 
 function bytes(text: string) { return new TextEncoder().encode(text); }
+
+it("stages wiring before ELF and keeps the current board after rejection",()=>{
+ const old=createMockBridge();
+ const next={...createMockBridge(),set_bus_devices:vi.fn()};
+ const events:WorkerEvent[]=[];
+ const handle=createHandler(e=>events.push(e),vi.fn().mockReturnValueOnce(old).mockReturnValue(next));
+ handle({type:"init",board:"pico"});
+ handle({type:"load_elf",data:new Uint8Array([1])});
+ handle({type:"prepare_project",specs:["button,pin=GP6,name=A"]});
+ expect(next.set_bus_devices).toHaveBeenCalledWith("button,pin=GP6,name=A");
+ expect(events.at(-1)?.type).toBe("project_prepared");
+ expect(next.load_elf).not.toHaveBeenCalled();
+ next.load_elf.mockImplementationOnce(()=>{throw Error("bad elf")});
+ handle({type:"load_project",data:new Uint8Array(),name:"bad"});
+ expect(events.at(-1)?.type).toBe("project_failed");
+ handle({type:"reset"});
+ expect(old.load_elf).toHaveBeenCalledTimes(2);
+});
+
+it("waits for the returned frame and stamps new loads with their epoch",()=>{
+ vi.useFakeTimers();
+ try {
+ const bridge={...createMockBridge(),config_json:()=>JSON.stringify({mmio:"strict",bootRom:null,devices:["st7789,sck=GP18"]}),changed_frame:vi.fn(()=>new Uint8Array([1,0,1,0,3,1,2,3,255]))};
+ const events:WorkerEvent[]=[];
+ const handle=createHandler(e=>events.push(e),()=>bridge as unknown as ScenarioBridgeLike);
+ handle({type:"init",board:"pico"});
+ const load={type:"load_elf" as const,data:new Uint8Array([1])};
+ handle(load);
+ handle(load);
+ vi.advanceTimersByTime(40);
+ expect(bridge.changed_frame).toHaveBeenCalledTimes(1);
+ handle({type:"frame_return",buffer:new ArrayBuffer(4)});
+ vi.advanceTimersByTime(20);
+ expect(events.filter(e=>e.type==="frame").map(e=>e.epoch)).toEqual([1,2]);
+ } finally {vi.useRealTimers();}
+});

@@ -218,6 +218,9 @@ impl EmulatorBridge {
             .map_err(|e| input_js_error(&e))
     }
 
+    pub fn changed_frame(&mut self) -> Option<Vec<u8>> {
+        self.system.changed_frame()
+    }
     pub fn bus_devices_json(&self) -> String {
         self.system.bus_devices_json()
     }

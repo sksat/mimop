@@ -1,5 +1,5 @@
 use mimop_core::board::MmioPolicy;
-use mimop_core::bus_device::BusDeviceSpec;
+use mimop_core::part::PartSpec;
 use mimop_rp_common::errata::{Rp2040Stepping, Rp2350Stepping, Stepping};
 
 #[derive(Clone)]
@@ -11,7 +11,7 @@ pub(crate) enum WebBootRom {
 #[derive(Clone, Default)]
 pub(crate) struct SessionConfig {
     pub mmio: MmioPolicy,
-    pub devices: Vec<BusDeviceSpec>,
+    pub devices: Vec<PartSpec>,
     pub boot_rom: Option<WebBootRom>,
 }
 

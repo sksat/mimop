@@ -27,11 +27,16 @@ const boardIds: Record<string, Board> = {
 
 const magic = new TextEncoder().encode("MIMOPSAV");
 
+const controls = new TextEncoder().encode("MIMOPCT1");
 export function hasStateMagic(bytes: Uint8Array): boolean {
-  return magic.every((byte, index) => bytes[index] === byte);
+  return controls.every((byte,index)=>bytes[index]===byte) || magic.every((byte, index) => bytes[index] === byte);
 }
 
 export function peekStateEnvelope(bytes: Uint8Array): StateEnvelopeHeader {
+  if (controls.every((byte,index)=>bytes[index]===byte)) {
+    bytes = bytes.subarray(10 + bytes[8] + 256 * bytes[9]);
+    if (!magic.every((byte,index)=>bytes[index]===byte)) throw new StateEnvelopeError("Invalid controls snapshot.");
+  }
   let pos = 0;
   const take = (count: number): Uint8Array => {
     if (pos + count > bytes.length) throw new StateEnvelopeError("Truncated snapshot envelope.");

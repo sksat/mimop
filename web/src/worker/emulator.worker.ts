@@ -18,6 +18,7 @@ export interface EmulatorBridgeLike {
   clear_boot_rom?(): void;
   bus_device_support?(): boolean;
   set_bus_devices?(specs: string): void;
+  changed_frame?(): Uint8Array | undefined;
   bus_devices_json?(): string;
   set_mmio_policy?(policy: string): void;
   boot_info_json?(): string;
@@ -153,8 +154,34 @@ export function createHandler(
   let warningCursor = 0;
   let liveMmio = "strict";
   let bootRomBytes: Uint8Array | null = null;
+  let staged: EmulatorBridgeLike | null = null;
+  let interactive = false;
+  let display = false;
+  let inFlight = false;
+  let spare: ArrayBuffer | undefined;
+  let nextFrame = 0;
+  let deferred: ReturnType<typeof setTimeout> | undefined;
+  function pollFrame() {
+    if (!firmwareLoaded || !display || !emu || inFlight || deferred !== undefined) return;
+    const now = performance.now();
+    if (now < nextFrame) {
+      deferred = setTimeout(() => { deferred = undefined; pollFrame(); }, Math.ceil(nextFrame - now));
+      return;
+    }
+    nextFrame = now + 1000 / 60;
+    const data = emu.changed_frame?.();
+    if (!data) return;
+    const header = new DataView(data.buffer, data.byteOffset);
+    const size = data.length - 5;
+    const buffer = spare?.byteLength === size ? spare : new ArrayBuffer(size);
+    spare = undefined;
+    new Uint8Array(buffer).set(data.subarray(5));
+    inFlight = true;
+    post({ type: "frame", width: header.getUint16(0,true), height: header.getUint16(2,true), flags: data[4], epoch: uartEpoch, buffer }, [buffer]);
+  }
   let hasDevices = false;
   function postBusDevices(force = false) {
+    pollFrame();
     if (!emu || (!force && !hasDevices)) return;
     const supported = emu.bus_device_support?.() ?? false;
     const devices = supported && hasDevices ? parseBusDevices(emu.bus_devices_json!()) : [];
@@ -164,7 +191,9 @@ export function createHandler(
     if (!emu?.config_json || !emu.boot_info_json) return;
     liveMmio = emu.mmio_policy?.() ?? "strict";
     const config = parseBootConfig(emu.config_json());
-    hasDevices = config.devices.length > 0;
+    display = config.devices.some(s => s.startsWith("st7789,"));
+    interactive = display || config.devices.some(s => /^(joystick|button),/.test(s));
+    hasDevices = config.devices.some(s => !/^(joystick|button),/.test(s));
     post({ type: "boot_config", epoch: uartEpoch, config, live: parseLiveBoot(emu.boot_info_json(), liveMmio) });
   }
   function pollMmioWarnings() {
@@ -529,7 +558,10 @@ export function createHandler(
     drainPendingUartRx();
 
     const wallBefore = performance.now();
-    const tickAfter = emu.run_slice(batchSize);
+    // Bound the first slice and adapt to ~8 ms even in unlimited mode.
+    const ticks = interactive ? Math.min(batchSize, 50_000) : batchSize;
+    const tickAfter = emu.run_slice(ticks);
+    if (display) pollFrame();
     pollMmioWarnings();
     const sliceHalted = emu.is_halted();
     const sliceLedOn = emu.led_on();
@@ -638,7 +670,9 @@ export function createHandler(
       targetSpeed,
       currentBatchSize: batchSize,
     });
-    batchSize = next.batchSize;
+    batchSize = interactive
+      ? Math.min(next.batchSize, Math.max(1000, Math.floor(ticks * 8 / Math.max(0.1, wallAfter - wallBefore))))
+      : next.batchSize;
     // Use MessageChannel for unlimited mode zero-delay scheduling
     // to bypass the browser's ~4ms setTimeout(0) clamp.
     if (next.sleepMs === 0 && targetSpeed === "unlimited") {
@@ -663,7 +697,7 @@ export function createHandler(
     for (const action of idleInputs.values()) applyInput(action);
   }
 
-  function loadElf(data: Uint8Array, name?: string) {
+  function loadElf(data: Uint8Array, name?: string, candidate?: EmulatorBridgeLike) {
     scenario.invalidate();
     // WF-G: both load_elf and reset count here, before the emulator check.
     uartEpoch += 1;
@@ -692,7 +726,12 @@ export function createHandler(
     // stale-input leak guard UI-7 established.
     clearPendingUartRx();
     try {
-      emu.load_elf(data);
+      if (candidate) {
+        scenario.detach();
+        emu.free();
+        emu = candidate;
+        post({type:"project_loaded"});
+      } else emu.load_elf(data);
       firmwareLoaded = true;
       lastGoodElf = new Uint8Array(data);
       lastGoodElfName = name ?? lastGoodElfName ?? "firmware.elf";
@@ -763,6 +802,36 @@ export function createHandler(
         break;
       }
 
+      case "frame_return":
+        inFlight = false;
+        spare = cmd.buffer;
+        pollFrame();
+        break;
+      case "prepare_project":
+      case "load_project":
+        try {
+          if (!emu || running) throw Error("Pause before opening a project.");
+          if (cmd.type === "prepare_project") {
+            staged?.free();
+            staged = createEmulator(board);
+            staged.set_mmio_policy?.(parseBootConfig(emu.config_json!()).mmio);
+            if (bootRomBytes) staged.set_boot_rom!(bootRomBytes);
+            staged.set_bus_devices!(cmd.specs.join("\n"));
+            parseBootConfig(staged.config_json!());
+            post({ type: "project_prepared" });
+          } else {
+            if (!staged) throw Error("Project wiring was not prepared.");
+            staged.load_elf(cmd.data);
+            const candidate = staged;
+            staged = null;
+            loadElf(cmd.data, cmd.name, candidate);
+          }
+        } catch (error) {
+          staged?.free();
+          staged = null;
+          post({type:"project_failed", message:String(error)});
+        }
+        break;
       case "load_elf": {
         loadElf(cmd.data, cmd.name);
         break;
