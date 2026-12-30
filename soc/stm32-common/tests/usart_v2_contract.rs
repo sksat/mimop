@@ -405,3 +405,33 @@ fn match_and_mute() {
     u.write(reg::ICR, 1 << 17, !0, Tick(0));
     assert!(!u.irq_line());
 }
+
+#[test]
+fn timed_line_requests() {
+    let mut u = uart(Id::Full, 16, 13 | 1 << 26);
+    u.write(reg::RTOR, 3, !0, Tick(0));
+    u.write(reg::CR2, 1 << 23, !0, Tick(0));
+    u.push_rx(1, Tick(0));
+    u.sync(Tick(207));
+    assert!(!u.irq_line());
+    u.sync(Tick(208));
+    assert!(u.irq_line());
+    u.write(reg::ICR, 1 << 11, !0, Tick(208));
+    assert!(!u.irq_line());
+    let mut u = uart(Id::Full, 0, 5);
+    u.write(reg::CR2, 7 << 20, !0, Tick(0));
+    u.push_timed_rx(0x55, 32, Tick(10));
+    u.sync(Tick(330));
+    assert_eq!(u.config(reg::BRR), Some(32));
+    assert_eq!(u.read(reg::RDR, Tick(330)), 0x55);
+    let mut u = uart(Id::Full, 16, 13);
+    u.write(reg::CR2, bit::CR2_LINEN | 96, !0, Tick(0));
+    u.push_break(Tick(10), 175);
+    u.sync(Tick(185));
+    assert!(!u.irq_line());
+    u.push_break(Tick(200), 176);
+    u.sync(Tick(376));
+    assert!(u.irq_line());
+    u.write(reg::RQR, 2, !0, Tick(376));
+    assert_eq!(u.next_event(), Some(Tick(584)));
+}
