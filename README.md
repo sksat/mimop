@@ -231,6 +231,7 @@ as WebAssembly, and the firmware you open is not uploaded anywhere.
 
 mimop runs this game much slower than a real Pico does, so the part where it runs is played at 8x.
 
+- **Project.** Choose a game console or another project under **Sample projects**.
 - **Firmware.** Open your own ELF, or pick a sample. The samples include Embassy,
   FreeRTOS and a Zephyr shell that you can type into.
 - **Board.** The LEDs show their state. Click a button or a pin to change its
