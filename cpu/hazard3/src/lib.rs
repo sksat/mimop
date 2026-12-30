@@ -36,7 +36,7 @@ mod cache;
 mod config;
 mod csr;
 pub mod decode;
-mod exec;
+pub mod exec;
 mod hart;
 mod irq;
 mod pmp;

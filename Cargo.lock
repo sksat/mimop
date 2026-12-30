@@ -2129,6 +2129,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "mimop-qingke-v4"
+version = "0.1.0"
+dependencies = [
+ "mimop-core",
+ "mimop-hazard3",
+ "mimop-testkit",
+ "object 0.38.1",
+]
+
+[[package]]
 name = "mimop-rp-common"
 version = "0.1.0"
 dependencies = [

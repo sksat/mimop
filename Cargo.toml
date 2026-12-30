@@ -7,6 +7,7 @@ members = [
     "peripheral-ip/nrf",
     "core",
     "cpu/hazard3",
+    "cpu/qingke-v4",
     "cpu/cortex-m",
     "wave",
     "coverage",

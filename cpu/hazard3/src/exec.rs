@@ -61,7 +61,7 @@ pub(crate) fn bitop(kind: BitKind, a: u32, b: u32, width: u8) -> u32 {
     }
 }
 
-pub(crate) fn branch_taken(kind: BranchKind, a: u32, b: u32) -> bool {
+pub fn branch_taken(kind: BranchKind, a: u32, b: u32) -> bool {
     match kind {
         BranchKind::Eq => a == b,
         BranchKind::Ne => a != b,
@@ -72,7 +72,7 @@ pub(crate) fn branch_taken(kind: BranchKind, a: u32, b: u32) -> bool {
     }
 }
 
-pub(crate) fn op_imm(kind: OpImmKind, a: u32, imm: u32) -> u32 {
+pub fn op_imm(kind: OpImmKind, a: u32, imm: u32) -> u32 {
     let sh = imm & 31;
     match kind {
         OpImmKind::Add => a.wrapping_add(imm),
@@ -92,7 +92,7 @@ pub(crate) fn op_imm(kind: OpImmKind, a: u32, imm: u32) -> u32 {
     }
 }
 
-pub(crate) fn op(kind: OpKind, sub: u8, a: u32, b: u32) -> u32 {
+pub fn op(kind: OpKind, sub: u8, a: u32, b: u32) -> u32 {
     let sh = b & 31;
     match kind {
         OpKind::Mul => a.wrapping_mul(b),
@@ -144,7 +144,7 @@ pub(crate) fn op(kind: OpKind, sub: u8, a: u32, b: u32) -> u32 {
     }
 }
 
-pub(crate) fn amo(kind: AtomicKind, v: u32, b: u32) -> u32 {
+pub fn amo(kind: AtomicKind, v: u32, b: u32) -> u32 {
     match kind {
         AtomicKind::Add => v.wrapping_add(b),
         AtomicKind::Swap => b,
