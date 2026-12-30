@@ -1,17 +1,17 @@
-use crate::NucleoG071rbSystem;
+use crate::board::NucleoG071rbSystem;
+use crate::{state::Stm32g071State, system::Stm32g071System};
 use mimop_components::bus_wiring::PinWiring;
 use mimop_core::{
     board_io::GpioDrive,
     state::{SaveState, StateCodec, StateError, decode_state, encode_state_with},
 };
-use mimop_stm32g071::{state::Stm32g071State, system::Stm32g071System};
 
 const BOARD_ID: &str = "nucleo-g071rb";
 const SCHEMA_VERSION: u32 = 11;
 
 #[derive(serde::Serialize, serde::Deserialize)]
 struct NucleoG071rbState {
-    components: Vec<(crate::BusComponentSpec, u8)>,
+    components: Vec<(crate::board::BusComponentSpec, u8)>,
     soc: Stm32g071State,
     host_drive_mask: u64,
     host_drive_level: u64,

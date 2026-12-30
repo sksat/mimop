@@ -1,0 +1,671 @@
+//! Nucleo-G071RB MB1360 board profile (UM2324).
+use crate::{
+    i2c::{I2cComponent, I2cId, I2cPort},
+    spi::{SpiComponent, SpiId, SpiPort},
+};
+use mimop_components::bus_wiring::PinWiring;
+use mimop_core::assert_dsl::MemWidth;
+use mimop_core::board::{
+    BoardSystem, FaultPolicy, GpioSnapshot, LedStates, LoadResult, UartRxAccept,
+};
+use mimop_core::board_io::{
+    BoardInput, BoardSignals, GpioDrive, InputCapabilities, InputError, UartLineConfig, UartParity,
+};
+use mimop_core::bus_component::{BusComponentInfo, BusComponentSpec};
+use mimop_core::rtt_poller::{RttCapability, RttMemory, RttScanRange};
+use mimop_core::time::Tick;
+mod components;
+mod state;
+use crate::gpio::{GpioPortInstance, PortId, reg as gpio_reg};
+use crate::system::Stm32g071System;
+use crate::usart::{UsartId, bit as usart_bit, reg as usart_reg};
+
+const PORTS: [PortId; 4] = [PortId::A, PortId::B, PortId::C, PortId::D];
+pub const MCU_USER_NAME: &str = "STM32G071RBTx";
+pub const MCU_PACKAGE: &str = "LQFP64";
+pub const VCP_TX_SIGNAL: &str = "USART2_TX";
+pub const VCP_RX_SIGNAL: &str = "USART2_RX";
+pub const VCP_TX_LABEL: &str = "USART2_TX [STLK_TX]";
+pub const VCP_RX_LABEL: &str = "USART2_RX [STLK_RX]";
+pub const LED_SIGNAL: &str = "GPIO_Output";
+pub const LED_LABEL: &str = "LED_GREEN";
+pub const BUTTON_SIGNAL: &str = "SYS_WKUP2";
+pub const LED_PIN: u8 = 5;
+pub const BUTTON_PIN: u8 = 45;
+pub const VCP_TX_PIN: u8 = 2;
+pub const VCP_RX_PIN: u8 = 3;
+
+pub struct FixedPin {
+    pub gpio: &'static str,
+    pub function: &'static str,
+    pub position: u8,
+}
+pub const FIXED_PINS: &[FixedPin] = &[
+    FixedPin {
+        gpio: "PA5",
+        function: "LD4",
+        position: 22,
+    },
+    FixedPin {
+        gpio: "PC13",
+        function: "B1",
+        position: 3,
+    },
+    FixedPin {
+        gpio: "PA2",
+        function: "VCP TX",
+        position: 19,
+    },
+    FixedPin {
+        gpio: "PA3",
+        function: "VCP RX",
+        position: 20,
+    },
+    FixedPin {
+        gpio: "PF2",
+        function: "NRST",
+        position: 12,
+    },
+    FixedPin {
+        gpio: "PA14",
+        function: "BOOT0",
+        position: 46,
+    },
+];
+
+/// UM2324 Rev 5 §6.7.2 (MB1360): HSE unused by default (SB17 OFF). MCO requires SB17 ON.
+pub struct NucleoG071rbSystem {
+    components: Vec<(BusComponentSpec, u8)>,
+    system: Stm32g071System,
+    host_drive: GpioDrive,
+    button_pressed: bool,
+    next_rx_start: u64,
+    host_adc: [Option<u32>; 19],
+    firmware_fingerprint: Option<[u8; 32]>,
+}
+impl NucleoG071rbSystem {
+    fn bonded(pin: u8) -> bool {
+        let Some(&port) = PORTS.get((pin / 16) as usize) else {
+            return false;
+        };
+        port.capabilities().pads & (1 << (pin % 16)) != 0
+    }
+    pub fn new() -> Self {
+        let mut board = Self {
+            components: Vec::new(),
+            system: Stm32g071System::new(None),
+            host_drive: GpioDrive::default(),
+            button_pressed: false,
+            next_rx_start: 0,
+            host_adc: [None; 19],
+            firmware_fingerprint: None,
+        };
+        board.apply_inputs();
+        board
+    }
+
+    /// Instance connection bypasses alternate-function pads. Optional GPIO CS is active low.
+    pub fn attach_spi_component(
+        &mut self,
+        id: SpiId,
+        model: SpiComponent,
+        cs: Option<(PortId, usize)>,
+    ) -> usize {
+        self.system.attach_spi_component(id, model, cs)
+    }
+    pub fn spi_port(&self, id: SpiId) -> &SpiPort {
+        self.system.spi_port(id)
+    }
+    /// Instance connection bypasses SCL and SDA pads.
+    pub fn attach_i2c_component(&mut self, id: I2cId, model: I2cComponent) -> usize {
+        self.system.attach_i2c_component(id, model)
+    }
+    pub fn i2c_port(&self, id: I2cId) -> &I2cPort {
+        self.system.i2c_port(id)
+    }
+    pub fn soc(&self) -> &Stm32g071System {
+        &self.system
+    }
+    pub fn soc_mut(&mut self) -> &mut Stm32g071System {
+        &mut self.system
+    }
+    /// Observe a routed serial TX pad, including non-VCP pins.
+    pub fn take_tx_on_pin(&mut self, port: PortId, pin: usize) -> Vec<crate::usart::TxFrame> {
+        self.system.bus_mut().take_tx_on_pin(port, pin)
+    }
+    /// Queue host serial input on a routed RX pad.
+    pub fn push_rx_on_pin(&mut self, port: PortId, pin: usize, data: u16) -> bool {
+        self.system
+            .push_rx_on_pin(port, pin, data, self.system.current_tick())
+    }
+    pub fn snapshot(&self) -> crate::snapshot::Snapshot {
+        self.system.snapshot()
+    }
+    pub fn firmware_fingerprint(&self) -> Option<[u8; 32]> {
+        self.firmware_fingerprint
+    }
+    pub fn set_firmware_fingerprint(&mut self, value: Option<[u8; 32]>) {
+        self.firmware_fingerprint = value;
+    }
+    fn apply_inputs(&mut self) {
+        for (channel, mv) in self.host_adc.iter().copied().enumerate() {
+            self.system.bus_mut().set_analog_input(channel as u8, mv);
+        }
+        for (index, port) in PORTS.into_iter().enumerate() {
+            for pin in 0..16 {
+                let linear = index * 16 + pin;
+                let bit = 1u64 << linear;
+                let level = if linear == usize::from(BUTTON_PIN) && self.button_pressed {
+                    Some(false)
+                } else if self.host_drive.drive & bit != 0 {
+                    Some(self.host_drive.level & bit != 0)
+                } else if linear == usize::from(BUTTON_PIN) {
+                    Some(true)
+                } else {
+                    None
+                };
+                self.system.bus_mut().set_external(port, pin, level);
+            }
+        }
+    }
+    pub fn led_on(&self) -> bool {
+        let gpio = &self.system.bus().gpio[0];
+        (gpio.config(gpio_reg::MODER) >> (u32::from(LED_PIN) * 2)) & 3 == 1
+            && gpio.pad_levels() & (1 << LED_PIN) != 0
+    }
+    fn uart_config(&self) -> Option<UartLineConfig> {
+        let af = (self.system.bus().gpio[0].config(gpio_reg::AFRL) >> 8) & 15;
+        let id = if af == 6 {
+            UsartId::Lpuart1
+        } else {
+            UsartId::Usart2
+        };
+        let u = &self.system.bus().usart[id.index()];
+        let cr1 = u.config(usart_reg::CR1)?;
+        let cr2 = u.config(usart_reg::CR2)?;
+        let brr = u.config(usart_reg::BRR)?;
+        let presc = u.config(usart_reg::PRESC)? & 15;
+        const DIV: [u64; 12] = [1, 2, 4, 6, 8, 10, 12, 16, 32, 64, 128, 256];
+        let div = *DIV.get(presc as usize)?;
+        let bit = if id == UsartId::Lpuart1 {
+            brr & 0xfffff
+        } else if cr1 & usart_bit::CR1_OVER8 != 0 {
+            ((brr >> 4) << 3) | (brr & 7)
+        } else {
+            brr & 0xffff
+        };
+        if bit == 0 {
+            return None;
+        }
+        let stop_bits = match (cr2 >> 12) & 3 {
+            0 => 1,
+            2 => 2,
+            _ => return None,
+        };
+        let width = if cr1 & usart_bit::CR1_M1 != 0 {
+            7
+        } else if cr1 & usart_bit::CR1_M0 != 0 {
+            9
+        } else {
+            8
+        };
+        Some(UartLineConfig {
+            bit_ticks_num: u64::from(bit)
+                * div
+                * u64::from(self.system.bus().rcc.hclk_hz() / self.system.bus().rcc.pclk_hz()),
+            bit_ticks_den: if id == UsartId::Lpuart1 { 256 } else { 1 },
+            data_bits: width - u8::from(cr1 & usart_bit::CR1_PCE != 0),
+            parity: if cr1 & usart_bit::CR1_PCE == 0 {
+                UartParity::None
+            } else if cr1 & (1 << 9) != 0 {
+                UartParity::Odd
+            } else {
+                UartParity::Even
+            },
+            stop_bits,
+        })
+    }
+}
+impl Default for NucleoG071rbSystem {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+impl mimop_core::board::BoardDebug for NucleoG071rbSystem {
+    fn profile(&self) -> mimop_core::board::Profile<'_> {
+        mimop_core::board::Profile::Instructions(self.system.executed_instructions())
+    }
+    fn cpu_registers(&self) -> Box<dyn mimop_core::board::Registers> {
+        Box::new(self.system.cpu().reg.clone())
+    }
+    fn read_memory(&self, addr: u64, width: MemWidth) -> Option<u64> {
+        self.system
+            .peek(u32::try_from(addr).ok()?, width.byte_count() as usize)
+            .map(u64::from)
+    }
+}
+impl BoardSystem for NucleoG071rbSystem {
+    fn load_elf(&mut self, data: &[u8]) -> Result<LoadResult, String> {
+        let policy = self.system.fault_policy();
+        let mmio_policy = self.system.mmio_policy();
+        let op_limit_policy = self.system.op_limit_policy();
+        self.system = Stm32g071System::new(None);
+        self.components.clear();
+        self.system.set_fault_policy(policy);
+        self.system.set_mmio_policy(mmio_policy);
+        self.system.set_op_limit_policy(op_limit_policy);
+        self.next_rx_start = 0;
+        let loaded = self.system.load_elf(data).map_err(|e| e.to_string())?;
+        self.firmware_fingerprint = Some(mimop_core::state::firmware_fingerprint(data));
+        self.apply_inputs();
+        Ok(LoadResult {
+            segments_loaded: loaded.segments_loaded,
+            bytes_loaded: loaded.bytes_loaded,
+            entry_point: loaded.entry,
+        })
+    }
+    fn step_one(&mut self) -> bool {
+        self.system.step_one()
+    }
+    fn step_one_observed(
+        &mut self,
+        obs: &mut dyn mimop_core::exec_observe::ExecObserver,
+    ) -> Result<bool, String> {
+        Ok(self.system.step_one_observed(obs))
+    }
+    fn stops_at_clock_changes(&self) -> bool {
+        true
+    }
+    fn run_until_clock_change(&mut self, limit: Tick) {
+        let hz = self.sys_clk_hz();
+        while self.current_tick() < limit && self.sys_clk_hz() == hz && self.step_one() {}
+    }
+    fn run_until(&mut self, limit: Tick) {
+        self.system.run_until(limit);
+    }
+    fn is_halted(&self) -> bool {
+        self.system.is_halted()
+    }
+    fn halt_reason(&self) -> Option<&str> {
+        self.system.halt_reason()
+    }
+    fn current_tick(&self) -> Tick {
+        self.system.current_tick()
+    }
+    fn sys_clk_hz(&self) -> u64 {
+        u64::from(self.system.sys_clk_hz())
+    }
+
+    fn rtt_capability(&mut self) -> Option<RttCapability<'_>> {
+        Some(RttCapability {
+            scan_range: RttScanRange::stm32g071rb(),
+            memory: self,
+        })
+    }
+
+    fn debug_summary(&self) -> String {
+        format!(
+            "{:?} PC={:#010x} tick={} halt={:?}",
+            self.system.cpu().reg,
+            self.system.cpu().pc,
+            self.system.current_tick().0,
+            self.system.halt_reason()
+        )
+    }
+
+    fn board_name(&self) -> &'static str {
+        "nucleo-g071rb"
+    }
+
+    fn fault_policy(&self) -> Option<FaultPolicy> {
+        Some(self.system.fault_policy())
+    }
+    fn set_fault_policy(&mut self, policy: FaultPolicy) -> Result<(), String> {
+        self.system.set_fault_policy(policy);
+        Ok(())
+    }
+    fn set_mmio_policy(&mut self, policy: mimop_core::board::MmioPolicy) -> Result<(), String> {
+        self.system.set_mmio_policy(policy);
+        Ok(())
+    }
+    fn mmio_policy(&self) -> Option<mimop_core::board::MmioPolicy> {
+        Some(self.system.mmio_policy())
+    }
+    fn set_op_limit_policy(
+        &mut self,
+        policy: mimop_core::board::OpLimitPolicy,
+    ) -> Result<(), String> {
+        self.system.set_op_limit_policy(policy);
+        Ok(())
+    }
+    fn op_limit_policy(&self) -> Option<mimop_core::board::OpLimitPolicy> {
+        Some(self.system.op_limit_policy())
+    }
+    fn op_limit_warnings(&self) -> Vec<String> {
+        self.system.op_limit_warnings()
+    }
+    fn lenient_mmio_warning_count(&self) -> usize {
+        self.system.lenient_mmio_warning_count()
+    }
+
+    fn lenient_mmio_warnings_from(&self, start: usize) -> Vec<String> {
+        self.system.lenient_mmio_warnings_from(start)
+    }
+
+    fn lenient_mmio_warnings(&self) -> Vec<String> {
+        self.system.lenient_mmio_warnings()
+    }
+}
+
+impl RttMemory for NucleoG071rbSystem {
+    fn read_memory(&self, addr: u32, buf: &mut [u8]) -> usize {
+        let range = RttScanRange::stm32g071rb();
+        let Some(offset) = addr.checked_sub(range.sram_base) else {
+            return 0;
+        };
+        let count = buf
+            .len()
+            .min(range.sram_size.saturating_sub(offset) as usize);
+        for (index, byte) in buf[..count].iter_mut().enumerate() {
+            *byte = self.system.peek(addr + index as u32, 1).unwrap() as u8;
+        }
+        count
+    }
+
+    fn write_memory(&mut self, addr: u32, data: &[u8]) -> usize {
+        let range = RttScanRange::stm32g071rb();
+        let Some(offset) = addr.checked_sub(range.sram_base) else {
+            return 0;
+        };
+        let count = data
+            .len()
+            .min(range.sram_size.saturating_sub(offset) as usize);
+        if count != 0 {
+            self.system
+                .bus_mut()
+                .load_sram(offset as usize, &data[..count]);
+        }
+        count
+    }
+}
+
+impl NucleoG071rbSystem {
+    fn push_uart_rx_paced_with_error(
+        &mut self,
+        index: u8,
+        byte: u8,
+        error: Option<mimop_core::fault::UartLineError>,
+    ) -> UartRxAccept {
+        if index != 0 {
+            return UartRxAccept::UnknownPort;
+        }
+        let gpio = &self.system.bus().gpio[0];
+        let af = (gpio.config(gpio_reg::AFRL) >> 12) & 15;
+        let routed = (gpio.config(gpio_reg::MODER) >> 6) & 3 == 2 && matches!(af, 1 | 6);
+        let id = if af == 6 {
+            UsartId::Lpuart1
+        } else {
+            UsartId::Usart2
+        };
+        let u = &self.system.bus().usart[id.index()];
+        if !routed || !u.rx_enabled() {
+            return UartRxAccept::ReceiverDisabled;
+        }
+        let Some(duration) = u.frame_ticks() else {
+            return UartRxAccept::BaudUnconfigured;
+        };
+        let start = self.system.current_tick().0.max(self.next_rx_start);
+        let accepted = match error {
+            Some(error) => self.system.push_rx_error_on_pin(
+                PortId::A,
+                VCP_RX_PIN as usize,
+                u16::from(byte),
+                error,
+                Tick(start),
+            ),
+            None => self.system.push_rx_on_pin(
+                PortId::A,
+                VCP_RX_PIN as usize,
+                u16::from(byte),
+                Tick(start),
+            ),
+        };
+        if accepted {
+            self.next_rx_start = start.saturating_add(duration);
+            UartRxAccept::Accepted {
+                due_tick: Some(self.next_rx_start),
+            }
+        } else {
+            UartRxAccept::QueueFull {
+                retry_tick: self.next_rx_start,
+            }
+        }
+    }
+}
+impl BoardInput for NucleoG071rbSystem {
+    fn push_uart_rx(&mut self, index: u8, byte: u8) {
+        if index == 0 {
+            self.system
+                .inject_rx_on_pin(PortId::A, VCP_RX_PIN as usize, u16::from(byte));
+        }
+    }
+    fn push_uart_rx_paced(&mut self, index: u8, byte: u8) -> UartRxAccept {
+        self.push_uart_rx_paced_with_error(index, byte, None)
+    }
+    fn push_uart_rx_paced_error(
+        &mut self,
+        index: u8,
+        byte: u8,
+        error: mimop_core::fault::UartLineError,
+    ) -> UartRxAccept {
+        self.push_uart_rx_paced_with_error(index, byte, Some(error))
+    }
+
+    fn bus_component_support(&self) -> bool {
+        true
+    }
+    fn attach_bus_component(&mut self, spec: &BusComponentSpec) -> Result<usize, InputError> {
+        self.attach_wired(spec).map_err(InputError::InvalidArgument)
+    }
+
+    fn fault_capabilities(&self) -> mimop_core::fault::FaultCapabilities {
+        use mimop_core::fault::{FaultCapabilities, MemRegion, UartLineError::*};
+        FaultCapabilities {
+            registers: vec![(0, mimop_core::fault::arm_register_names())],
+            flash: vec![MemRegion {
+                name: "FLASH".into(),
+                base: 0x0800_0000,
+                len: 128 * 1024,
+            }],
+            sram: vec![MemRegion {
+                name: "SRAM".into(),
+                base: 0x2000_0000,
+                len: 36 * 1024,
+            }],
+            uart_rx_errors: vec![(0, vec![Framing, Parity, Noise, Break])],
+            watchdog_reset: true,
+            dma_channels: 0,
+        }
+    }
+    fn inject_fault(&mut self, fault: &mimop_core::fault::Fault) -> Result<(), InputError> {
+        use mimop_core::fault::Fault;
+        match fault {
+            mimop_core::fault::Fault::WatchdogReset => {
+                self.system
+                    .inject_watchdog_reset()
+                    .map_err(InputError::InvalidArgument)?;
+                self.apply_inputs();
+                Ok(())
+            }
+            Fault::RegXor { core, reg, xor } => self.system.inject_reg_xor(*core, reg, *xor),
+            Fault::FlashXor { addr, xor } => self.system.inject_flash_xor(*addr, *xor),
+            Fault::SramXor { addr, xor } => self.system.inject_sram_xor(*addr, *xor),
+            _ => Err(InputError::Unsupported(fault.kind_name().into())),
+        }
+    }
+    fn input_capabilities(&self) -> InputCapabilities {
+        InputCapabilities {
+            gpio_drive_mask: u64::MAX,
+            buttons: vec!["B1".into()],
+            adc_channels: 0x7_8fff,
+            paced_uart_ports: 1,
+            ethernet: false,
+            usb: false,
+            reset: true,
+        }
+    }
+    fn drive_gpio(&mut self, pin: u8, level: Option<bool>) -> Result<(), InputError> {
+        if pin >= 64 {
+            return Err(InputError::InvalidArgument(format!("GPIO {pin}")));
+        }
+        let bit = 1u64 << pin;
+        match level {
+            Some(high) => {
+                self.host_drive.drive |= bit;
+                if high {
+                    self.host_drive.level |= bit;
+                } else {
+                    self.host_drive.level &= !bit;
+                }
+            }
+            None => {
+                self.host_drive.drive &= !bit;
+                self.host_drive.level &= !bit;
+            }
+        }
+        self.apply_inputs();
+        Ok(())
+    }
+    fn button_gpio_mask(&self) -> u64 {
+        1 << BUTTON_PIN
+    }
+    fn set_button(&mut self, name: &str, pressed: bool) -> Result<(), InputError> {
+        if !name.eq_ignore_ascii_case("B1") && !name.eq_ignore_ascii_case("user") {
+            return Err(InputError::InvalidArgument(format!("button {name}")));
+        }
+        self.button_pressed = pressed;
+        self.apply_inputs();
+        Ok(())
+    }
+    fn set_adc_voltage(&mut self, channel: u8, volts: f64) -> Result<(), InputError> {
+        if channel >= 19 || (12..=14).contains(&channel) || !volts.is_finite() {
+            return Err(InputError::InvalidArgument(format!(
+                "ADC {channel} voltage {volts}"
+            )));
+        }
+        let mv = (volts.clamp(0.0, 3.3) * 1000.0 + 0.5) as u32;
+        self.host_adc[channel as usize] = Some(mv);
+        self.system.bus_mut().set_analog_input(channel, Some(mv));
+        Ok(())
+    }
+    fn reset(&mut self) -> Result<(), InputError> {
+        self.system.reset().map_err(InputError::InvalidArgument)?;
+        self.apply_inputs();
+        Ok(())
+    }
+}
+impl BoardSignals for NucleoG071rbSystem {
+    fn drain_uart_tx(&mut self, index: u8) -> Vec<u8> {
+        if index != 0 {
+            return Vec::new();
+        }
+        self.system
+            .bus_mut()
+            .take_tx_on_pin(PortId::A, VCP_TX_PIN as usize)
+            .into_iter()
+            .filter_map(|f| u8::try_from(f.data).ok())
+            .collect()
+    }
+    fn led_states(&self) -> LedStates {
+        LedStates::Single { on: self.led_on() }
+    }
+    fn gpio_output_state(&self) -> GpioSnapshot {
+        let mut output = 0;
+        let mut output_enable = 0;
+        for (index, port) in PORTS.into_iter().enumerate() {
+            let gpio = &self.system.bus().gpio[port.index()];
+            let moder = gpio.config(gpio_reg::MODER);
+            let odr = gpio.config(gpio_reg::ODR);
+            for pin in 0..16 {
+                if (moder >> (pin * 2)) & 3 == 1 {
+                    let bit = 1u64 << (index * 16 + pin);
+                    output_enable |= bit;
+                    if odr & (1 << pin) != 0 {
+                        output |= bit;
+                    }
+                }
+            }
+        }
+        GpioSnapshot {
+            output,
+            output_enable,
+            pin_count: 64,
+        }
+    }
+    fn bus_components(&self) -> Vec<BusComponentInfo> {
+        self.wired_info()
+    }
+
+    fn host_adc_millivolts(&self, channel: u8) -> Option<u32> {
+        self.host_adc.get(channel as usize).copied().flatten()
+    }
+    fn gpio_pad_levels(&self) -> Option<u64> {
+        Some(
+            PORTS
+                .into_iter()
+                .enumerate()
+                .fold(0, |mask, (index, port)| {
+                    mask | (u64::from(self.system.bus().gpio[port.index()].pad_levels())
+                        << (index * 16))
+                }),
+        )
+    }
+    fn external_gpio_drive(&self) -> GpioDrive {
+        self.host_drive
+    }
+    fn uart_tx_line_config(&self, port: u8) -> Option<UartLineConfig> {
+        (port == 0).then(|| self.uart_config()).flatten()
+    }
+    fn uart_rx_line_config(&self, port: u8) -> Option<UartLineConfig> {
+        (port == 0).then(|| self.uart_config()).flatten()
+    }
+    /// Resolves bonded PA–PD pads; PF pads are outside this board's 64-pin API.
+    fn pin_by_name(&self, name: &str) -> Option<u8> {
+        let n = name.trim().to_ascii_uppercase();
+        match n.as_str() {
+            "LD4" | "LED" => return Some(LED_PIN),
+            "B1" | "USER" => return Some(BUTTON_PIN),
+            "TX" | "VCP_TX" => return Some(VCP_TX_PIN),
+            "RX" | "VCP_RX" => return Some(VCP_RX_PIN),
+            _ => {}
+        }
+        let lower = name.trim().to_ascii_lowercase();
+        let digits = lower
+            .strip_prefix("gpio_")
+            .or_else(|| lower.strip_prefix("gpio"))
+            .unwrap_or(&lower);
+        if !digits.is_empty() && digits.bytes().all(|byte| byte.is_ascii_digit()) {
+            return digits.parse::<u8>().ok().filter(|pin| Self::bonded(*pin));
+        }
+        let port = n.as_bytes().get(1).copied()?;
+        if !n.starts_with('P') {
+            return None;
+        }
+        let base = match port {
+            b'A' => 0,
+            b'B' => 16,
+            b'C' => 32,
+            b'D' => 48,
+            _ => return None,
+        };
+        let pin = n.get(2..)?.parse::<u8>().ok()?;
+        (pin < 16 && Self::bonded(base + pin)).then_some(base + pin)
+    }
+    fn pin_label(&self, pin: u8) -> String {
+        if pin < 64 {
+            format!("P{}{}", (b'A' + pin / 16) as char, pin % 16)
+        } else {
+            format!("gpio{pin}")
+        }
+    }
+}

@@ -1,6 +1,6 @@
 use super::*;
+use crate::gpio::{Pad, pad_key};
 use mimop_core::bus_component::BusSignal;
-use mimop_stm32g071::gpio::{Pad, pad_key};
 
 impl PinWiring for NucleoG071rbSystem {
     type Pad = Pad;
@@ -38,7 +38,7 @@ impl PinWiring for NucleoG071rbSystem {
             .bus_route_error(Self::pad_key(pad), signal, id)
     }
     fn route_label(&self, (port, pin): Pad, signal: BusSignal, n: u8) -> Option<String> {
-        mimop_stm32g071::af::bus_af(port, pin, signal, n).map(|af| format!("AF{af}"))
+        crate::af::bus_af(port, pin, signal, n).map(|af| format!("AF{af}"))
     }
 
     fn pad_key(pad: Pad) -> u16 {
