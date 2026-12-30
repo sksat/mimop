@@ -36,7 +36,10 @@ export function BoardViewport({ board, inactive, children, views }: { views: Map
     let width = 0, height = 0;
     let scene: Scene = { width: 0, height: 0, board: origin, parts: origin };
     let key = board;
-    let showBoard = false;
+    let shown: "all" | "parts" | "board" = "all";
+    // What the user chose. Undefined follows the project and the room.
+    let partsOnly: boolean | undefined;
+    let project: string | undefined;
     let center = origin;
     let fit = identity;
     let correction = 1;
@@ -83,23 +86,29 @@ export function BoardViewport({ board, inactive, children, views }: { views: Map
       fit = { ...origin, scale: drawing.fit };
       toggle.hidden = true;
       if (parts && !parts.hidden) {
-        key = board + "+parts";
         parts.style.left = center.x - bounds.left + "px";
         parts.style.top = center.y - bounds.top + "px";
         root.removeAttribute("data-compact");
         scene = placeParts(art, parts, drawing, false);
         const joint = fitInto(scene, width, height);
-        toggle.hidden = joint >= MIN_JOINT_SCALE;
-        toggle.textContent = showBoard ? "Parts" : "Board";
-        fit = { ...origin, scale: Math.max(0.5, joint) };
-        if (!toggle.hidden) {
-          if (showBoard) fit = { x: -scene.board.x * drawing.fit, y: -scene.board.y * drawing.fit, scale: drawing.fit };
-          else {
-            root.setAttribute("data-compact", "");
-            scene = placeParts(art, parts, drawing, true);
-            // Leave room for the button that shows the board.
-            fit = { x: 0, y: -TOGGLE_HEIGHT / 2, scale: Math.max(0.5, fitInto(scene, width, height - TOGGLE_HEIGHT)) };
-          }
+        const playable = parts.querySelector("[data-control]") !== null;
+        const whole = joint >= MIN_JOINT_SCALE ? "all" : "board";
+        if (project !== parts.dataset.view) partsOnly = undefined;
+        project = parts.dataset.view;
+        // Parts that cannot be operated say nothing without their wires.
+        shown = whole === "all" && !playable || !(partsOnly ?? (whole === "board" || project === "parts")) ? whole : "parts";
+        toggle.hidden = whole === "all" && !playable;
+        toggle.textContent = shown === "parts" ? (whole === "all" ? "Show wiring" : "Board") : "Parts only";
+        key = `${board}+parts:${shown}`;
+        fit = { ...origin, scale: Math.max(MIN_JOINT_SCALE, joint) };
+        if (shown === "board") {
+          fit = { x: -scene.board.x * drawing.fit, y: -scene.board.y * drawing.fit, scale: drawing.fit };
+        } else if (shown === "parts") {
+          root.setAttribute("data-compact", "");
+          // Leave room for the button that brings the board back.
+          const room = { width, height: height - TOGGLE_HEIGHT };
+          scene = placeParts(art, parts, drawing, room);
+          fit = { x: 0, y: -TOGGLE_HEIGHT / 2, scale: Math.max(0.5, fitInto(scene, room.width, room.height)) };
         }
       }
       changes.takeRecords();
@@ -114,14 +123,14 @@ export function BoardViewport({ board, inactive, children, views }: { views: Map
     const observer = typeof ResizeObserver !== "undefined" ? new ResizeObserver(measure) : undefined;
     observer?.observe(root);
     observer?.observe(art);
-    changes.observe(root, { attributes: true, childList: true, subtree: true, attributeFilter: ["viewBox", "data-pinout", "data-wire", "data-linked", "hidden"] });
+    changes.observe(root, { attributes: true, childList: true, subtree: true, attributeFilter: ["viewBox", "data-pinout", "data-wire", "data-linked", "data-view", "data-x", "data-y", "hidden"] });
 
     function command(name: string) {
       switch (name) {
         case "+": case "=": draw(zoomAt(view, origin, 1.25)); break;
         case "-": draw(zoomAt(view, origin, 0.8)); break;
         case "0": views.delete(key); draw(fit, false); break;
-        case "parts": showBoard = !showBoard; views.delete(key); measure(); break;
+        case "parts": partsOnly = shown !== "parts"; measure(); break;
         case "reset": draw(identity); break;
         case "ArrowLeft": draw({ ...view, x: view.x - 32 }); break;
         case "ArrowRight": draw({ ...view, x: view.x + 32 }); break;

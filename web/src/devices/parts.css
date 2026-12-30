@@ -20,6 +20,9 @@
 .part[data-side="left"] {
   flex-direction: row-reverse;
 }
+.part[data-side="above"] {
+  flex-direction: column-reverse;
+}
 .part-pins {
   list-style: none;
   margin: 0;
@@ -34,6 +37,17 @@
   padding-inline: 4px 10px;
   box-shadow: inset -7px 0 0 -2px #c9a24a;
   text-align: right;
+}
+.part[data-side="above"] .part-pins {
+  display: flex;
+  justify-content: space-evenly;
+  align-self: stretch;
+  padding: 0 6px;
+  font-size: 9px;
+}
+.part[data-side="above"] .part-pins li {
+  padding: 0 3px 6px;
+  box-shadow: inset 0 -7px 0 -2px #c9a24a;
 }
 /* The wire already shows where a connected pin goes. */
 .part-pins li[data-wired] small {

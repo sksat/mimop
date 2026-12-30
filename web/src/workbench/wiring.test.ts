@@ -1,5 +1,5 @@
-import { expect, it } from "vitest";
-import { compactLayout, wiredLayout, wirePath, type Anchor, type PartBox } from "./wiring";
+import { describe, expect, it } from "vitest";
+import { arrangedAbove, arrangedLayout, compactLayout, wiredLayout, wirePath, wiresAbove, type Anchor, type PartBox } from "./wiring";
 
 const board = { width: 400, height: 600 };
 const anchors = new Map<string, Anchor>([
@@ -34,4 +34,37 @@ it("stacks devices above one row of controls when compact", () => {
 it("leads wires to another edge below the board", () => {
   expect(wirePath(anchors.get("GP2")!, { x: -300, y: 0 }, "left", 300, 0)).toMatch(/^M-200 -200C/);
   expect(wirePath(anchors.get("GP2")!, { x: 300, y: 0 }, "right", 300, 1)).toContain("V319");
+});
+
+describe("parts that the project arranges", () => {
+  const at = (pin: string, x: number, y = 0): PartBox => ({ ...box(pin), at: { x, y }, pins: [{ pin, x: 0, y: 80 }] });
+  const boxes = [at("GP18", 0, -20), at("GP2", -250), at("GP7", 250)];
+
+  it("keeps the arrangement around its own centre", () => {
+    const panel = arrangedLayout(boxes)!;
+    expect(panel.parts.map(({ x, y }) => [x, y])).toEqual([[0, -10], [-250, 10], [250, 10]]);
+    expect(panel.scene).toMatchObject({ width: 680, height: 180 });
+  });
+
+  it("falls back to an automatic layout when a part was added to the project", () => {
+    expect(arrangedLayout([...boxes, box("GP7")])).toBeUndefined();
+    expect(arrangedLayout([])).toBeUndefined();
+  });
+
+  it("puts the arrangement above the board and leads every wire around the board", () => {
+    const { scene, parts } = arrangedAbove(board, arrangedLayout(boxes)!, anchors, boxes);
+    const top = scene.board.y - board.height / 2, bottom = scene.board.y + board.height / 2;
+    expect(Math.max(...parts.map(({ y }) => y + 80))).toBeLessThan(top);
+    expect(bottom).toBeLessThanOrEqual(scene.height / 2);
+    const wires = boxes.map(({ pins }, i) => {
+      const end = anchors.get(pins[0].pin)!;
+      return { from: { ...end, y: scene.board.y + end.y }, to: { x: parts[i].x, y: parts[i].y + 80 } };
+    });
+    for (const path of wiresAbove(wires, { ...scene.board, ...board })) {
+      const numbers = path.match(/-?[\d.]+/g)!.map(Number);
+      const points = numbers.flatMap((x, i) => i % 2 ? [] : [[x, numbers[i + 1]]]);
+      expect(points.every(([x, y]) => Math.abs(x) <= scene.width / 2 && Math.abs(y) <= scene.height / 2)).toBe(true);
+      expect(points.every(([x, y]) => Math.abs(x) >= 200 || y <= top || y >= bottom)).toBe(true);
+    }
+  });
 });

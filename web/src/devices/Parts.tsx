@@ -10,7 +10,14 @@ const keys = [
   ["arrowup", "arrowdown", "arrowleft", "arrowright", "enter"],
   ["w", "s", "a", "d", "f"],
 ];
+export interface PartsLayout {
+  /** "parts" shows the parts without the board and its wires at first. */
+  view?: "parts";
+  /** Centres of the parts by their spec, in pixels at 100%. */
+  at: Record<string, { x: number; y: number }>;
+}
 interface Props {
+  layout?: PartsLayout;
   board: Board;
   devices: BusDeviceInfo[];
   config: { devices: string[]; controlPins?: Record<string, number> };
@@ -19,7 +26,7 @@ interface Props {
   running: boolean;
 }
 
-export function Parts({ board, devices, config, canvas, input, running }: Props) {
+export function Parts({ board, devices, config, canvas, input, running, layout }: Props) {
   const held = useRef(new Map<string, number>());
   const drive = useRef(input.onDrive);
   useLayoutEffect(() => {
@@ -113,7 +120,7 @@ export function Parts({ board, devices, config, canvas, input, running }: Props)
       body = <canvas ref={canvas} width={240} height={240} aria-label="ST7789" />;
     }
     return (
-      <div key={spec} className="part" data-control={isControl(spec) || undefined}>
+      <div key={spec} className="part" data-control={isControl(spec) || undefined} data-x={layout?.at[spec]?.x} data-y={layout?.at[spec]?.y}>
         <ul className="part-pins" aria-label={`${name} pins`}>
           {partPins(spec, live, board).map(({ signal, pin, linked, reason }) => (
             <li key={signal} data-pin={pin} data-linked={linked} title={reason ?? `${signal.toUpperCase()}: ${pin}`}>
@@ -131,6 +138,7 @@ export function Parts({ board, devices, config, canvas, input, running }: Props)
   return (
     <div
       className="parts"
+      data-view={layout?.view}
       hidden={!parts.length}
       tabIndex={0}
       role="group"

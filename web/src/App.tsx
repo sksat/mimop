@@ -27,6 +27,7 @@ import { analogByPin, analogPins } from "./components/board/adcInput";
 import { useScenarioDraft } from "./hooks/useScenarioDraft";
 import { useEmulatorWorker } from "./hooks/useEmulatorWorker";
 import { useSampleLoader } from "./hooks/useSampleLoader";
+import { partsLayout } from "./samples";
 import { useShareLink } from "./hooks/useShareLink";
 import { useIncomingShare } from "./hooks/useIncomingShare";
 import { useApplySharedState } from "./hooks/useApplySharedState";
@@ -384,7 +385,8 @@ function Workbench({
               ledMask={emu.ledMask}
               gpio={emu.gpio}
             />
-            <Parts board={board} devices={emu.busDevices.devices} config={emu.bootConfig} canvas={emu.canvas} input={boardInput} running={emu.running}/>
+            <Parts board={board} devices={emu.busDevices.devices} config={emu.bootConfig} canvas={emu.canvas} input={boardInput} running={emu.running}
+              layout={partsLayout(sampleLoader.source?.kind === "sample" ? sampleLoader.source.sample : undefined)}/>
           </BoardViewport>
         </section>
         <div style={{ display: "contents" }} inert={initializing}>

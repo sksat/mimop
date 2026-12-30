@@ -60,3 +60,31 @@ test("parts are wired to the board and share its zoom", async ({ page }) => {
   await page.locator(".board-scroll").press("ArrowDown");
   expect((await box(".part[data-control]")).y).toBeCloseTo(grown.y + 32, 0);
 });
+
+test("GamePico shows a stick on each side of its display, and its wiring on request", async ({ page }) => {
+  await page.setViewportSize({ width: 1200, height: 720 });
+  await page.goto("/?board=pico");
+  const manifest = await (await page.request.get("/firmware/manifest.json")).json();
+  test.skip(!manifest.samples.some((s: { id: string }) => s.id === "dma-cpu-gamepico"), "Build the optional GamePico sample first.");
+  await loadExample(page, "dma-cpu-gamepico");
+  const lcd = page.getByLabel("ST7789", { exact: true });
+  const sides = async () => {
+    const [a, screen, b] = await Promise.all([page.getByLabel("A press"), lcd, page.getByLabel("B press")].map(async part => (await part.boundingBox())!));
+    expect(a.x + a.width).toBeLessThan(screen.x);
+    expect(screen.x + screen.width).toBeLessThan(b.x);
+    expect(Math.abs(a.y - b.y)).toBeLessThan(2);
+    expect(a.y).toBeGreaterThan(screen.y);
+    expect(a.y).toBeLessThan(screen.y + screen.height);
+    return a.width;
+  };
+  await expect(lcd).toBeVisible();
+  const board = page.locator(".pico-board-svg-wrapper");
+  await expect(board).toBeHidden();
+  const width = await sides();
+  await page.getByRole("button", { name: "Show wiring" }).click();
+  await expect(board).toBeVisible();
+  await expect(page.locator(".part-wires .wire")).toHaveCount(16);
+  expect(await sides()).toBeLessThan(width);
+  await page.getByRole("button", { name: "Parts only" }).click();
+  await expect(board).toBeHidden();
+});

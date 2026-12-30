@@ -5,6 +5,8 @@ import { isKnownBoard } from "./boards";
 export interface Sample {
   devices?: string[];
   controls?: string[];
+  /** Where the project puts its parts: the centres of `devices` and then `controls`. */
+  layout?: { view?: "parts"; at: [number, number][] };
   scenario?: string;
   id: string;
   boards: Board[];
@@ -29,6 +31,11 @@ function valid(value: unknown): value is Sample {
     (sample.devices === undefined || (validDeviceSpecs(sample.devices) && !sample.devices.some(isControl))) &&
     (sample.controls === undefined ||
       (validDeviceSpecs(sample.controls) && sample.controls.every(isControl))) &&
+    (sample.layout === undefined ||
+      (sample.layout !== null && (sample.layout.view === undefined || sample.layout.view === "parts") &&
+        Array.isArray(sample.layout.at) &&
+        sample.layout.at.length === (sample.devices?.length ?? 0) + (sample.controls?.length ?? 0) &&
+        sample.layout.at.every((at) => Array.isArray(at) && at.length === 2 && at.every(Number.isFinite)))) &&
     (sample.scenario === undefined ||
       (text(sample.scenario) && /^[A-Za-z0-9_-]+\.ts$/.test(sample.scenario))) &&
     text(sample.id) &&
@@ -105,4 +112,11 @@ export function sampleParts(sample: Sample) {
     if (count) labels.push(`${count} ${kind}${count > 1 ? "s" : ""}`);
   }
   return labels.join(", ");
+}
+
+export function partsLayout(sample: Sample | undefined) {
+  if (!sample?.layout) return undefined;
+  const specs = [...(sample.devices ?? []), ...(sample.controls ?? [])];
+  const at = Object.fromEntries(sample.layout.at.map(([x, y], index) => [specs[index], { x, y }]));
+  return { view: sample.layout.view, at };
 }

@@ -1,10 +1,17 @@
 import type { Point, Scene, Size } from "./boardView";
 
 export type Side = "left" | "right" | "bottom";
+export type PartSide = "left" | "right" | "above";
 /** The end of a wire at the board, relative to the centre of the board. */
 export interface Anchor extends Point { side: Side }
-export interface PartBox extends Size { pins: { pin: string; y: number }[]; control: boolean }
-export interface PlacedPart extends Point { side: "left" | "right" }
+export interface PartBox extends Size {
+  pins: { pin: string; x?: number; y: number }[];
+  control: boolean;
+  /** The centre that the project gives this part, relative to the other parts. */
+  at?: Point;
+}
+/** The side of the board on which a part lies. */
+export interface PlacedPart extends Point { side: PartSide }
 export interface PartsLayout { scene: Scene; parts: PlacedPart[] }
 
 const GAP = 90;
@@ -60,13 +67,107 @@ export function compactLayout(boxes: readonly PartBox[]): PartsLayout {
   for (const row of rows) {
     let x = -rowWidth(row) / 2;
     for (const index of row) {
-      parts[index] = { side: "right", x: x + boxes[index].width / 2, y: y + rowHeight(row) / 2 };
+      parts[index] = { side: "above", x: x + boxes[index].width / 2, y: y + rowHeight(row) / 2 };
       x += boxes[index].width + STACK;
     }
     y += rowHeight(row) + STACK;
   }
   const centre = { x: 0, y: 0 };
   return { scene: { width, height, board: centre, parts: centre }, parts };
+}
+
+/** The parts where the project puts them. Undefined unless it places all of them. */
+export function arrangedLayout(boxes: readonly PartBox[]): PartsLayout | undefined {
+  if (!boxes.length || boxes.some(({ at }) => !at)) return undefined;
+  const edge = (pick: (at: Point, box: PartBox) => number, most: typeof Math.min) => most(...boxes.map(box => pick(box.at!, box)));
+  const left = edge((at, box) => at.x - box.width / 2, Math.min), right = edge((at, box) => at.x + box.width / 2, Math.max);
+  const top = edge((at, box) => at.y - box.height / 2, Math.min), bottom = edge((at, box) => at.y + box.height / 2, Math.max);
+  const centre = { x: 0, y: 0 };
+  return {
+    scene: { width: right - left, height: bottom - top, board: centre, parts: centre },
+    parts: boxes.map(({ at }) => ({ side: "above", x: at!.x - (left + right) / 2, y: at!.y - (top + bottom) / 2 })),
+  };
+}
+
+/** The arranged parts above the board, with just the room that their wires need around it. */
+export function arrangedAbove(board: Size, panel: PartsLayout, anchors: ReadonlyMap<string, Anchor>, boxes: readonly PartBox[]): PartsLayout {
+  const wires = boxes.flatMap(({ pins }, index) => pins.flatMap(({ pin, x = 0 }) => {
+    const from = anchors.get(pin);
+    return from ? [{ from, to: { x: panel.parts[index].x + x, y: 0 } }] : [];
+  }));
+  const count = (side: "left" | "right", across: boolean) =>
+    wires.filter(wire => edgeOf(wire) === side && crosses(wire, board) === across).length;
+  const around = Math.max(count("left", true), count("right", true));
+  const beside = Math.max(count("left", false) + count("right", true), count("right", false) + count("left", true));
+  const above = MARGIN + beside * LANE, below = MARGIN + (around && STATUS + around * LANE);
+  const width = Math.max(board.width + 2 * (MARGIN + beside * LANE), panel.scene.width);
+  const height = panel.scene.height + above + board.height + below;
+  return {
+    scene: { width, height, board: { x: 0, y: height / 2 - below - board.height / 2 }, parts: panel.scene.parts },
+    parts: panel.parts.map(part => ({ ...part, y: part.y + (panel.scene.height - height) / 2 })),
+  };
+}
+
+const LANE = 7;
+const MARGIN = 12;
+/** The state of the board LED is written below the board. */
+const STATUS = 36;
+interface Wire { from: Anchor; to: Point }
+const edgeOf = ({ from }: Wire) => from.side === "left" ? "left" : "right";
+/** Whether the part lies on the other side of the board than the pin. `board.x` is its centre. */
+const crosses = (wire: Wire, board: { x?: number; width: number }) =>
+  (wire.to.x - (board.x ?? 0)) * (edgeOf(wire) === "left" ? -1 : 1) < -board.width / 4;
+
+/**
+ * Leads wires from the edges of the board to parts above it. A wire goes up on its own
+ * side, or below the board when its part lies on the other side, so that few of them cross.
+ */
+export function wiresAbove(wires: readonly Wire[], board: Point & Size): string[] {
+  const paths: string[] = [];
+  const direct = (side: "left" | "right") => wires.filter(wire => edgeOf(wire) === side && !crosses(wire, board));
+  for (const side of ["left", "right"] as const) {
+    const outside = direct(side === "left" ? "right" : "left").length;
+    const out = side === "left" ? -1 : 1;
+    const own = wires.map((wire, index) => ({ ...wire, index }))
+      .filter(wire => edgeOf(wire) === side);
+    // Lower pins take the outer lanes on the way up.
+    const near = own.filter(wire => !crosses(wire, board)).sort((a, b) => a.from.y - b.from.y);
+    const around = own.filter(wire => crosses(wire, board)).sort((a, b) => b.from.y - a.from.y);
+    const edge = board.x + out * board.width / 2;
+    const top = board.y - board.height / 2, bottom = board.y + board.height / 2 + STATUS;
+    // Wires that turn away from the board have to turn in the opposite order.
+    const away = near.map(({ to }, lane) => (to.x - edge) * out > LANE * (lane + 1));
+    const turnOf = (lane: number) => away[lane] ? away.slice(lane).filter(Boolean).length : lane + 1;
+    near.forEach(({ from, to, index }, lane) => {
+      const x = edge + out * LANE * (lane + 1), y = top - LANE * turnOf(lane);
+      paths[index] = rounded([from, { x, y: from.y }, { x, y }, { x: to.x, y }, to]);
+    });
+    around.forEach(({ from, to, index }, lane) => {
+      const beside = edge + out * LANE * (near.length + lane + 1), y = bottom + LANE * (lane + 1);
+      // Outside the wires that go up on the other side.
+      const far = board.x - out * (board.width / 2 + LANE * (outside + lane + 1));
+      const turn = top - LANE * (outside + lane + 1);
+      paths[index] = rounded([from, { x: beside, y: from.y }, { x: beside, y }, { x: far, y }, { x: far, y: turn }, { x: to.x, y: turn }, to]);
+    });
+  }
+  return paths;
+}
+
+/** A line through the points with rounded corners. */
+function rounded(points: readonly Point[]) {
+  const toward = (a: Point, b: Point, distance: number) => {
+    const length = Math.hypot(b.x - a.x, b.y - a.y) || 1;
+    return { x: a.x + (b.x - a.x) / length * distance, y: a.y + (b.y - a.y) / length * distance };
+  };
+  let path = `M${points[0].x} ${points[0].y}`;
+  for (let i = 1; i < points.length - 1; i++) {
+    const [before, corner, after] = [points[i - 1], points[i], points[i + 1]];
+    const radius = Math.min(8, Math.hypot(corner.x - before.x, corner.y - before.y) / 2, Math.hypot(after.x - corner.x, after.y - corner.y) / 2);
+    const start = toward(corner, before, radius), end = toward(corner, after, radius);
+    path += `L${start.x} ${start.y}Q${corner.x} ${corner.y} ${end.x} ${end.y}`;
+  }
+  const last = points[points.length - 1];
+  return `${path}L${last.x} ${last.y}`;
 }
 
 /** Draws a wire from a board pin to a part pin. Both leave their edge at a right angle. */

@@ -164,6 +164,8 @@ const catalog = [
       "joystick,up=GP3,down=GP4,left=GP2,right=GP5,press=GP6,name=A",
       "joystick,up=GP8,down=GP9,left=GP7,right=GP10,press=GP11,name=B",
     ],
+    // Held in both hands: a stick on each side of the display.
+    layout: { view: "parts", at: [[0, 0], [-250, 20], [250, 20]] },
     source: [`https://github.com/puhitaku/dma-cpu/tree/${dmaCommit}`, "third_party/pico-sdk/"],
     license: "MIT AND BSD-3-Clause",
     recipe: "gamepico",
@@ -527,7 +529,7 @@ try {
     const { id, boards, title, description, source, recipe } = item;
     if (only.length && !only.includes(id)) {
       const kept = built.find((sample) => sample.id === id);
-      if (kept) samples.push({ ...kept, title, description, devices: item.devices, controls: item.controls });
+      if (kept) samples.push({ ...kept, title, description, devices: item.devices, controls: item.controls, layout: item.layout });
       continue;
     }
     const target = freertosTargets[recipe];
@@ -633,6 +635,7 @@ try {
     samples.push({
       devices: item.devices,
       controls: item.controls,
+      layout: item.layout,
       scenario: item.scenario,
       id,
       boards,
