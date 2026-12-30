@@ -29,7 +29,7 @@ Rust 1.101 以降が必要です。
 ```sh
 git clone https://github.com/sksat/mimop
 cd mimop
-cargo install --path cli --locked
+cargo install --path mimop --locked
 
 # Raspberry Pi Pico 用のサンプルをビルドして実行する
 rustup target add thumbv6m-none-eabi
@@ -42,7 +42,7 @@ mimop run target/thumbv6m-none-eabi/release/rp2040-rtt-hello --rtt --timeout 200
 Hello from mimop!
 ```
 
-ブラウザでも実行できます。[ブラウザクライアント](#ブラウザクライアント) を参照してください。
+インストールせずに使う場合は <https://mimop.dev> を開きます。詳細は[ブラウザクライアント](#ブラウザクライアント)を参照してください。
 
 ## 対応ボード
 
@@ -85,7 +85,7 @@ Hello from mimop!
 | ADC | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ❌ | ❌ |
 | DAC | · | · | · | ❌ | · | · / ❌ | ❌ | [🟡](docs/mcus.md#stm32) | · | · |
 | RAMECC | · | · | · | · | · | · | · | [🟡](docs/mcus.md#stm32) | · | · |
-| RTC バックアップレジスタ | · | · | · | ❌ | ❌ | ❌ | ❌ | [🟡](docs/mcus.md#stm32) | · | · |
+| RTC backup registers | · | · | · | ❌ | ❌ | ❌ | ❌ | [🟡](docs/mcus.md#stm32) | · | · |
 | DMA | · | [🟡](docs/mcus.md#rp2040) | [🟡](docs/mcus.md#rp2350) | ✅ | ✅ | ✅ | ✅ | ✅ | 🟡 | ❌ |
 | PIO | · | ✅ | ✅ | · | · | · | · | · | · | · |
 | Ethernet | · | · | · | · | · | · | · | ✅ | · | · |
@@ -96,7 +96,7 @@ Hello from mimop!
 | USB host | · | ❌ | ❌ | · | · | ❌ | ❌ | ❌ | ❌ | · |
 | GDB | ❌ | ✅ | ❌ | ✅ | ✅ | ✅ | ✅ | ✅ | ❌ | ❌ |
 | probe-rs | ❌ | [🟡](docs/debugging.md#probe-rs-and-humility) | ❌ | ✅ | ✅ | ✅ | ✅ | ✅ | ❌ | ❌ |
-| Chip revision の選択 | ❌ | ✅ | ✅ | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ |
+| Chip revision selection | ❌ | ✅ | ✅ | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ |
 | Errata | ❌ | 🟡 | 🟡 | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ |
 
 ✅ 対応、🟡 一部対応、❌ 未対応、· 非搭載
@@ -188,7 +188,7 @@ Zephyr、F Prime、C2A、Hubris のアプリケーションをビルドして実
 
 ## ブラウザクライアント
 
-ブラウザクライアントでは、ボードのボタンやピン、外付け部品を操作しながらファームウェアを実行し、端末の出力、レジスタ、メモリを確認できます。
+<https://mimop.dev> のブラウザクライアントでは、ボードのボタンやピン、外付け部品を操作しながらファームウェアを実行し、端末の出力、レジスタ、メモリを確認できます。
 対応ボードは CLI と同じです。
 エミュレータは WebAssembly としてページ内で動作し、開いたファームウェアを外部に送信しません。
 
@@ -211,20 +211,7 @@ GDB、probe-rs、波形ファイルは CLI でのみ使用できます。
 mimop serve fw.elf --board pico
 ```
 
-[`mimop run --web`](docs/connecting.md#watch-a-native-run-in-the-browser) で実行中のボードにも、ブラウザから接続できます。
-
-公開しているサイトはまだないため、ローカルで起動します。
-[wasm-pack](https://github.com/rustwasm/wasm-pack) 0.14、clang、Node.js 24 以降、pnpm 10 が必要です。
-
-```sh
-./web/bindings/build-wasm.sh
-cd web
-pnpm install --frozen-lockfile
-pnpm dev
-```
-
-起動したら <http://localhost:5173> を開きます。
-サンプルのビルドにはクロスコンパイル用のツールチェーンが必要です。手順は [web/README.md](web/README.md) を参照してください。
+画面の使い方、`mimop serve`、`mimop run` の様子をブラウザで見る方法は [Browser client](docs/browser.md) を参照してください。
 
 ## CLI usage
 
@@ -332,8 +319,6 @@ s.fault.watchdogReset();                 // watchdog によるリセット
 書き方は [Test firmware](docs/testing.md#scenarios)、例は [examples/scenarios](examples/scenarios) を参照してください。
 [ブラウザクライアント](#ブラウザクライアント) でも同じファイルを編集、実行できます。
 
-[Rust のテスト](docs/testing.md#test-from-rust)からファームウェアを読み込み、ピンの入力レベルを変えて UART の応答を確認できます。
-
 ## 波形の記録と表示
 
 `--vcd` を指定すると、ピンや UART の信号を GTKWave や PulseView で開ける形式で記録します。
@@ -348,13 +333,69 @@ gtkwave out.vcd
 
 `uart0_tx` の `ready` が約 0.5 ms で終わるとボタン (`gpio2`) が押され、LED (`gpio25`) が点灯し、`pressed` が続きます。
 
+## Rust ライブラリとしての利用
+
+`mimop` crate を使うと、Rust のプログラムの中でボードをエミュレートできます。
+テストに組み込む例を示します。
+
+```rust
+use mimop::{Emulator, scenario::uart};
+use std::time::Duration;
+
+let mut emu = Emulator::new("pico")?;
+emu.load_firmware(&std::fs::read("fw.elf")?)?;
+emu.run(|s| async move {
+    s.wait(uart(0).line("ready")).within(Duration::from_millis(10)).await?;
+    s.gpio(2)?.set(true)?;
+    s.wait(uart(0).line("pressed")).within(Duration::from_millis(10)).await?;
+    Ok(())
+})?;
+assert_eq!(emu.led_on(), Some(true));
+```
+
+`Cargo.toml` の設定とほかのメソッドは [Test from Rust](docs/testing.md#test-from-rust) を参照してください。
+
+## プロジェクト
+
+ファームウェア、ボード、配線した部品、シナリオを 1 つのディレクトリにまとめて、プロジェクトとして実行できます。
+内容は `mimop.toml` に記述します。
+
+```toml
+format_version = 1
+name = "Press a button on GP2"
+
+[[boards]]
+id = "main"
+type = "pico"
+firmware = "fw.elf"
+
+[[components]]
+id = "switch"
+type = "button"
+name = "Press"
+active = "high"
+pins = { pin = "GP2" }
+
+[scenario]
+file = "press.ts"
+```
+
+```sh
+mimop run my-project
+```
+
+ブラウザクライアントでも、プロジェクトを保存し、開くことができます。
+記述できる項目は [Projects](docs/projects.md) を参照してください。
+
 ## ドキュメント
 
 | | |
 |---|---|
+| [Browser client](docs/browser.md) | 画面の使い方、`mimop serve`、共有 |
 | [Inspect and debug](docs/debugging.md) | トレース、GDB、probe-rs、カバレッジ、プロファイル、状態の保存、boot ROM |
-| [Test firmware](docs/testing.md) | assertion、`cargo test`、時刻を指定した入力、fault injection、TypeScript のシナリオ |
-| [Connect to the outside](docs/connecting.md) | UART、SPI / I2C デバイス、I2C ターゲット、USB シリアル、Ethernet |
+| [Test firmware](docs/testing.md) | assertion、`cargo test`、Rust のプログラム、時刻を指定した入力、fault injection、TypeScript のシナリオ |
+| [Connect to the outside](docs/connecting.md) | UART、外付け部品、I2C ターゲット、USB シリアル、Ethernet |
+| [Projects](docs/projects.md) | `mimop.toml` に記述できる項目 |
 | [Running real-world applications](docs/running-applications.md) | Zephyr、F Prime と地上局ソフトウェア、C2A、Hubris とデバッガ |
 | [Boards](docs/boards.md) | ピン配置、LED、ボタン、シリアルポート |
 | [MCU support](docs/mcus.md) | MCU とペリフェラルごとの制限 |

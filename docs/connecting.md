@@ -1,60 +1,7 @@
 # Connect to the outside
 
-## Open a native workbench
-
-Use `mimop serve` to choose firmware, change boards and wire components
-in the browser while the emulator runs in the CLI process. Use
-[`mimop run --web`](#watch-a-native-run-in-the-browser) to follow a fixed
-run with a timeout or input recording.
-
-```sh
-mimop serve
-mimop serve fw.elf --board pico
-mimop serve ./my-project
-```
-
-Open the private URL printed on stderr. With no file the board is empty.
-A firmware file or project opens paused. Select **Run** to start. Pause
-before changing boot settings, saving state or restoring a snapshot.
-You can open the same URL in another tab and select **Take control**.
-Changing boards replaces the session for everyone.
-
-Projects can specify a board, firmware, components and MMIO policy.
-Scenarios, custom load addresses, silicon overrides and project ROM boot
-are unavailable here. Select a boot ROM in the workbench.
-
-Press Ctrl+C to stop the server. The default address is `127.0.0.1:0`.
-Use `--listen 127.0.0.1:8080` for a fixed port. The token precautions and
-development build options below apply to both commands.
-
-## Watch a native run in the browser
-
-```sh
-mimop run fw.elf --board pico --web --record-input inputs.json
-```
-
-Open the URL printed on stderr. Execution starts immediately at real time and
-continues until you press Ctrl+C. `--speed 0.5` runs at half speed, `--speed max`
-as fast as possible, and `--timeout 10s` ends the run after 10 s of virtual time.
-
-The first tab controls the board. Other tabs can watch or select **Take
-control**. You can pause, step, resume, change speed, operate the board and
-type into a UART. For RTT and defmt output, add `--rtt`. A takeover releases
-held buttons and driven pins immediately. A disconnect releases them after
-a short delay. The recording includes these releases.
-
-When the run ends, the page shows its last state. Close the connected tabs or
-press Ctrl+C to exit.
-Use a separate run for GDB, BMP, semihosting or a scenario.
-
-Keep the printed URL private. Anyone with it can take control. The browser
-removes the token from the address bar and retains it for reloads in that tab.
-The default listener uses a free port on 127.0.0.1. An explicit address such
-as `--web=192.168.1.10:8080` exposes unencrypted traffic. For remote use,
-keep the listener on loopback and forward the same port through SSH.
-
-For a development build, run `(cd web && pnpm build)` and add
-`--web-root web/dist` to the command.
+How to connect the emulated board to other programs, to components and to a network.
+To operate the board in a browser, see [Browser client](browser.md).
 
 ## UART
 
@@ -91,69 +38,60 @@ mimop run fw.elf --input rec.toml --timeout 250000tick    # use the value printe
   program that keeps retrying first: the old link can come to name another
   terminal.
 
-## Sample projects and GPIO controls
+## Components
 
-Open **Firmware** and choose a sample to load its firmware, display and
-controls together. Opening your own ELF keeps the current wiring. A sample
-scenario opens as a draft. You can decline to replace an existing draft.
-
-On Pico, choose **DMA Pico game console** and press **Run** to see the
-240×240 ST7789 menu. Startup can take tens of seconds. The display stays
-black while the panel or backlight is off. On narrow screens, switch between
-**Board** and **Components**.
-
-Touch the direction and center buttons, or focus the components area and use
-the keyboard. The first joystick uses the arrow keys and Enter or Space.
-The second uses WASD and F. Pausing releases held controls. Share includes
-the wiring, and recorded GPIO inputs can be exported as a scenario.
-
-WS2811 lights and I2S audio are unavailable.
-
-Use the same control descriptions with the CLI to check the wiring.
+`--component` connects a part to the pins of the board. Repeat it for more parts.
 
 ```sh
-mimop run fw.elf --board pico --timeout 1s \
-    --component joystick,up=GP3,down=GP4,left=GP2,right=GP5,press=GP6,name=A \
-    --component button,pin=GP7,name=B
+mimop run fw.elf --board nucleo-f411re \
+    --component w25q16,sck=PA5,miso=PA6,mosi=PA7,cs=PB6 \
+    --component 24c02@0x50,scl=PB8,sda=PB9 \
+    --component button,pin=PA8,name=A
 ```
 
-A press drives low by default. Append `,active=high` to drive high instead.
-Release stops driving the pin. In a TypeScript scenario, use
-`s.gpio(6).set(false)` to press A and `s.gpio(6).release()` to release it.
-Use up to eight controls (including LEDs) in addition to
-eight bus components. Give each control a unique name of 1–16 ASCII letters,
-digits, underscores or hyphens. Each input control needs its own pins, separate
-from bus components and onboard buttons.
+| Component | Description | Pins |
+|---|---|---|
+| `button` | Push button | `pin` |
+| `joystick` | Four directions and a press | `up`, `down`, `left`, `right`, `press` |
+| `led` | LED | `pin` |
+| `st7789` | Colour display, 240×240 | `sck`, `mosi`, `dc`, `cs`, `rst`, `bl` |
+| `w25q16` | SPI flash, 2 MiB | `sck`, `mosi`, `miso`, `cs` |
+| `24c01`, `24c02`, `24c32`, `24c64`, `24c128`, `24c256` | I2C EEPROM, 128 bytes to 32 KiB | `scl`, `sda` |
+| `spi-loopback`, `spi-echo`, `spi-regs` | Test devices for an SPI driver: MOSI connected to MISO, an echo that lags one byte, a register file | `sck`, `mosi`, `miso` and optionally `cs` |
 
-An LED observes a pin without driving it. Several LEDs can share a pin.
-The web client shows their live states. Use `--verbose` for final LED and
-button states in the run summary. This example starts with the first
-component pressed. Component indices start at zero and include bus chips.
+Up to eight SPI and I2C components and up to eight buttons, joysticks and LEDs can be
+connected. In a [project](projects.md), the same components are listed in `mimop.toml`. The
+[browser client](browser.md#components) shows them with their wires.
 
-```sh
-mimop run fw.elf --board pico --timeout 1s --verbose \
-    --component button,pin=GP7,name=B,active=high --press-button 0 \
-    --component led,pin=GP2,name=Status
-```
+### Buttons, joysticks and LEDs
 
-For the same LED in `mimop.toml`, add the following entry. The LED lights
-when the pin is high. Add `active = "low"` for an active-low LED.
+These work on every board. Each needs a `name`. A button or joystick connects its pin to ground while it is pressed.
+With `active=high` it connects the pin to the supply instead. It does not drive the pin when
+released, so the firmware has to enable a pull resistor. An LED lights when its pin
+is high, or low with `active=low`.
 
-```toml
-[[components]]
-id = "status"
-type = "led"
-name = "Status"
-pins = { pin = "GP2" }
-```
+There are three ways to press a button:
 
-<a id="spi-and-i2c-devices"></a>
+- in the browser client, with the mouse or the keyboard
+- in a [scenario](testing.md#scenarios), by driving its pin: `s.gpio(6).set(false)`
+  presses it and `s.gpio(6).release()` releases it
+- with `--press-button 0`, which holds the first component down from the start
 
-## SPI and I2C components
+`--verbose` prints the state of the LEDs and buttons at the end of a run.
 
-On Pico, Pico 2 and both XIAO RP boards, use GPIO numbers to connect
-`spi-loopback`, `spi-echo`, `spi-regs`, `w25q16` or a four-wire ST7789.
-For example, save the screen at the end of a run with
+### SPI and I2C components
+
+| Board | `st7789` | `w25q16` | EEPROM |
+|---|:-:|:-:|:-:|
+| Pico, Pico 2, XIAO RP2040, XIAO RP2350 | ✅ | ✅ | ❌ |
+| Nucleo, Blue Pill | ❌ | ✅ | ✅ |
+| Arduino UNO, XIAO CH32X035, both nRF52840 boards | ❌ | ❌ | ❌ |
+
+A component answers only while the firmware has switched its pins to the matching
+peripheral. At the end of a run, mimop warns about pins that were never switched. If
+the pins belong to more than one controller, add `spi=1` or `i2c=1`.
+
+`--screenshot` saves what an ST7789 shows at the end of the run:
 
 ```sh
 mimop run fw.elf --board pico --timeout 2s \
@@ -161,20 +99,8 @@ mimop run fw.elf --board pico --timeout 2s \
     --screenshot menu.png
 ```
 
-The ST7789 accepts RGB565. The default is 240×240. Append
-`,width=240,height=320` for a taller panel. The PNG is black when the
-display or backlight is off.
-
-On the STM32 boards, `--component` wires a W25Q flash or a 24Cxx EEPROM to pins:
-
-```sh
-mimop run fw.elf --board nucleo-f411re \
-    --component w25q16,sck=PA5,miso=PA6,mosi=PA7,cs=PB6 \
-    --component 24c02@0x50,scl=PB8,sda=PB9
-```
-
-A component answers only while the firmware has switched those pins to the matching
-peripheral. The run ends with a warning for each pin that never was.
+The display accepts RGB565 pixels. For a taller panel, add `width=240,height=320`. The
+picture is black while the display or its backlight is off.
 
 ## I2C targets on the RP boards
 
@@ -203,46 +129,42 @@ I2C0.
 
 ## USB serial port
 
-In the browser, choose **USB serial** from the firmware menu on Pico or
-Pico 2 and click **Run**. Click the USB socket on the board, or select
-**USB** in the terminal and click **Connect USB**. Type a line to see
-the sample echo it. Click the socket again to unplug.
-
-Reset keeps the cable connected. Loading new firmware or changing boards
-unplugs it. Loading a snapshot restores the saved connection. In a shared
-session, take control to connect or type.
-
-Use `--usb` to connect another program to the first CDC ACM serial port
-provided by your firmware. This command plugs in a virtual full-speed USB
-cable, prints the terminal path on stderr and waits for you to open it.
+`--usb` connects another program to the USB serial port (CDC ACM) of the firmware, over
+a virtual full-speed cable:
 
 ```sh
 mimop run usb_serial.elf --board pico --usb pty
 # usb: pty /dev/pts/5
 ```
 
-Open the printed path in a serial terminal. DTR follows the connection.
-Close the terminal to disconnect and press Ctrl+C to stop mimop.
-As with [UART](#uart), you can use `pty:LINK`, `tcp:PORT` or append
-`,nowait` to start before a client connects. A slow client can lose output.
+Open the printed path in a serial terminal. The firmware starts when the terminal has
+connected. The endpoints are the same as for [`--uart`](#uart), including `,nowait`.
+If the terminal does not keep up, output is lost.
 
-For an output file, mimop raises DTR when the port is ready.
+`mimop check` stores the output in a file and can compare it:
 
 ```sh
 mimop check hello_usb.elf --usb file:hello.txt --timeout 2s --expect-usb-contains 'Hello'
 ```
 
-Use `--expect-usb` for an exact match. Record cable changes, DTR and input
-bytes with `--record-input usb.jsonl`. Replay with `--input usb.jsonl`
-and the printed `--timeout` value, omitting `--usb`. The host queues up to
-4096 bytes, even before the port is ready.
-When full, mimop waits for space before reading more from the terminal.
+`--expect-usb` compares the whole output. `--record-input usb.jsonl` records the cable,
+DTR and the bytes sent to the firmware. To replay them, use `--input usb.jsonl` with the printed
+`--timeout`, and leave out `--usb`.
 
-Supported boards are Pico, Pico 2, both XIAO RP boards, Blue Pill and both
-Nucleo-144 boards. The F411RE, F446RE and L476RG Nucleo boards have no MCU
-USB connector. Rust tests can wire one with `board.wire_usb_pa11_pa12()`.
-Hazard3 firmware must poll the USB registers. HID and firmware acting as a
-USB host are unsupported.
+In the [browser client](browser.md#board), click the USB connector to plug in the cable.
+The Pico and Pico 2 have a **USB serial** sample to try it with.
+
+| Board | USB |
+|---|---|
+| Pico, Pico 2, XIAO RP2040, XIAO RP2350, Blue Pill, both Nucleo-144 | ✅ |
+| Nucleo-F411RE, F446RE, L476RG | The board has no connector for the USB pins of the MCU. Rust tests can add one with `board.wire_usb_pa11_pa12()` |
+
+Limits:
+
+- Only the first serial port of the firmware is connected. HID and other device
+  classes, and firmware that acts as a USB host, are not supported.
+- RISC-V firmware on the RP2350 has to poll the USB registers, because interrupts do not work
+  there yet.
 
 ## Ethernet
 

@@ -6,33 +6,12 @@ Pick the method by what the test has to do:
 |---|---|
 | check output or registers at the end of a run | [`mimop check`](#check-a-run) |
 | run `#[test]` functions on the target | [`cargo test`](#cargo-test) |
+| test firmware from a Rust program | [the `mimop` crate](#test-from-rust) |
 | press buttons or send bytes at fixed times | [timed input](#timed-input) |
 | react to what the firmware does | [scenarios](#scenarios) |
 | see how firmware copes with errors | [faults](#faults) |
 
 All of them give the same result on every run.
-
-## Test from Rust
-
-Add `mimop = { version = "0.1", default-features = false }` to
-`[dev-dependencies]`. In a test returning `Result<(), Box<dyn std::error::Error>>`,
-create an `Emulator` by board name and pass firmware bytes to `load_firmware`.
-Use `run_for(Duration)` to advance virtual time or `run_until(Tick)` for an
-absolute tick. Use `run` to wait for UART output or a pin edge before driving
-an input. The Rust scenario API needs no async runtime. Use `Emulator::from_project`
-to load a local `mimop.toml`, its firmware and wiring. This helper supports
-direct boot with strict MMIO. It rejects explicit load addresses, silicon
-revisions and errata overrides. Use `mimop::project::load` to inspect all
-options and resolved asset paths.
-
-The [library example](../examples/library/src/main.rs) checks a Pico LED
-after pressing a switch on GP2. Run it from the repository with Arm GCC installed.
-
-```sh
-cd examples/library
-./build.sh
-cargo run --locked
-```
 
 ## Check a run
 
@@ -75,6 +54,54 @@ Firmware can also exit with 2, 101 or 124. A line that starts with `error:`,
 `HALTED:` or `TIMEOUT:` on stderr tells you it was mimop.
 
 Semihosting has no file access, and stdin is empty.
+
+## Test from Rust
+
+The `mimop` crate runs an emulated board inside a Rust test. Add it to `Cargo.toml`:
+
+```toml
+[dev-dependencies]
+mimop = { git = "https://github.com/sksat/mimop", default-features = false }
+```
+
+```rust
+use mimop::{Emulator, scenario::uart};
+use std::time::Duration;
+
+#[test]
+fn button_lights_the_led() -> Result<(), Box<dyn std::error::Error>> {
+    let mut emu = Emulator::new("pico")?;
+    emu.load_firmware(&std::fs::read("fw.elf")?)?;
+    emu.run(|s| async move {
+        s.wait(uart(0).line("ready")).within(Duration::from_millis(10)).await?;
+        s.gpio(2)?.set(true)?;
+        s.wait(uart(0).line("pressed")).within(Duration::from_millis(10)).await?;
+        Ok(())
+    })?;
+    assert_eq!(emu.led_on(), Some(true));
+    Ok(())
+}
+```
+
+| Method | |
+|---|---|
+| `Emulator::new("pico")` | Creates a board. The names are those of `--board` |
+| `Emulator::from_project(path)` | Loads a [project](projects.md) with its firmware and components |
+| `run` | Runs an async block that waits for UART output or pin changes and drives inputs. No async runtime is needed |
+| `run_for` | Runs for a `Duration` of virtual time |
+| `run_until` | Runs to an absolute clock tick |
+
+`from_project` accepts projects that set neither `boot`, `mmio`, `load_addr`, `revision` nor
+`errata`. For the others, `mimop::project::load` returns the settings and the paths of the files.
+
+[examples/library](../examples/library/) is a complete program. It needs the Arm GNU
+toolchain:
+
+```sh
+cd examples/library
+./build.sh
+cargo run --locked
+```
 
 ## Timed input
 

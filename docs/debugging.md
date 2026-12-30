@@ -2,20 +2,25 @@
 
 `mimop run --help` lists every option.
 
-A run ends after 100,000 ticks of the chip's clock (less than a millisecond on a
-Pico) unless you pass `--timeout`. Use a duration such as `500us`, `200ms` or
-`1.5s` for virtual time. It follows changes to the chip’s clock. Use `100tick`
-or `100ticks` for an absolute clock position. Tick positions must be integers.
-Execution stops at the first step boundary at or after the limit. GDB controls
-execution itself, so `--gdb` and `--timeout` cannot be combined.
+## How long a run lasts
+
+A run ends after 100,000 clock cycles unless you pass `--timeout`. On a Pico that is less than
+a millisecond.
+
+| `--timeout` | The run ends |
+|---|---|
+| `500us`, `200ms`, `1.5s` | after this much virtual time, also when the firmware changes its clock |
+| `100000tick` | at this clock cycle, counted from reset |
+
+`--gdb` cannot be combined with `--timeout`, because GDB decides when to stop.
 
 ## Output and traces
 
 ```sh
 mimop run fw.elf --verbose --timeout 1.6s   # UART output and a summary
 mimop run fw.elf --rtt --timeout 1.6s       # RTT and defmt, up channel 0
-mimop run fw.elf --trace --steps 100             # program counter of each step
-mimop run fw.elf --trace-regs --steps 100        # all registers
+mimop run fw.elf --trace --steps 100        # program counter of each step
+mimop run fw.elf --trace-regs --steps 100   # all registers
 ```
 
 RTT works on every board except the Arduino UNO.
@@ -33,8 +38,8 @@ mimop run fw.elf --gdb 1234
 gdb-multiarch fw.elf -ex 'set can-use-hw-watchpoints 0' -ex 'target remote :1234'
 ```
 
-There are no hardware watchpoints, so
-turn them off as above before you use `watch`.
+There are no hardware watchpoints. The option above makes `watch` use software
+watchpoints instead.
 
 When the firmware executes `BKPT`, GDB reports `SIGTRAP` with the PC on that
 instruction. To skip it, use `set $pc = $pc + 2` and then `continue`. Continuing
@@ -105,14 +110,15 @@ mimop run fw.elf --timeout 1.6ms --save-state boot.state
 mimop run --load-state boot.state --timeout 1.6ms
 ```
 
-A state holds the whole board, including flash and RAM. Add `--save-state-at 1ms`
-to stop and save at a specific point within the run. Both `--save-state-at` and
-`--timeout` count durations from reset on a fresh run or from the restored state
-with `--load-state`. For example, `--timeout 2s` gives a restored run two more
-virtual seconds. Warm resets and watchdog resets leave the deadline unchanged.
-Tick positions remain absolute across restores. The default budget after a
-restore is another 100,000 cycles. Loading, input, VCD and debugger options do not work together with
-`--load-state`.
+A state holds the whole board, including flash, RAM and components.
+
+- `--save-state` saves at the end of the run. To stop and save earlier, add
+  `--save-state-at 1ms`.
+- After `--load-state`, durations count from the restored state: `--timeout 2s` runs for
+  two more seconds. Ticks still count from the original reset.
+- Neither option works together with `--input`, `--record-input`, `--scenario`, `--rtt`, `--vcd`,
+  GDB, BMP or semihosting. A restored run takes no firmware file, since the state contains it.
+- States from another version of mimop may be rejected.
 
 ## When a run halts
 

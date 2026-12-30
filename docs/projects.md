@@ -1,41 +1,38 @@
 # Projects
 
-A project directory keeps firmware, board settings, wiring and an optional
-TypeScript scenario together. Put `mimop.toml` beside your firmware.
+A project is a directory that holds a firmware file, the board it runs on, the
+components wired to it and, optionally, a scenario. Its `mimop.toml` describes them:
 
 ```toml
 format_version = 1
-name = "Blink"
+name = "Press a button on GP2"
 
 [[boards]]
 id = "main"
 type = "pico"
-firmware = "blink.elf"
+firmware = "fw.elf"
+
+[[components]]
+id = "switch"
+type = "button"
+name = "Press"
+active = "high"
+pins = { pin = "GP2" }
+
+[scenario]
+file = "press.ts"
 ```
 
-Run `mimop run` or `mimop check` in that directory. From elsewhere, pass
-the directory or its `mimop.toml`. Passing a firmware file runs it directly.
+`mimop run` and `mimop check` take the directory or its `mimop.toml`. In the directory
+itself, no argument is needed:
 
-| Location | Keys |
-| --- | --- |
-| Top level | Required `format_version = 1` and `name`. Optional text `description`, `source`, `license`. |
-| `[[boards]]` | Exactly one. Give it an `id`, `type` (the `--board` value) and `firmware` path. |
-| Board options | Integer `load_addr` for raw binaries, `revision`, `errata` (e.g. `["RP2350-E2=off"]`), `boot` (`direct` or `rom-flash`), `mmio` (`strict` or `lenient`). |
-| `[[components]]` | Unique `id`, `type` and `pins` (e.g. `{ pin = "GP2" }`). Optional `board` selects the board by id. |
-| Component options | As supported by `--component`, use integers for `address`, `bus` (instance number), `width`, `height`. Controls require a unique `name` and accept `active` (`low` or `high`). |
-| `[scenario]` | Required `file` path and optional integer `seed`. |
-| Board and component positions | Optional `position = { x = 0, y = 0 }` gives the centre in CSS pixels at 100% zoom. Only differences matter. |
+```sh
+mimop run my-project
+cd my-project && mimop check
+```
 
-Execution ignores positions. Use relative paths within the directory. Avoid `..` and links outside it.
-Supply the ROM separately with `--bootrom FILE` for `rom-flash`.
-
-Command-line values replace project settings, including the whole errata
-list. CLI paths use the working directory. Each `--component` adds a component.
-An explicit `--board` must match. Use `--load-state` from outside a project directory.
-
-## Try the [button example](../examples/press/mimop.toml)
-
-From the repository root, build the Pico fixture and check the LED and UART.
+[examples/press](../examples/press/) is this project. Build its firmware from the root
+of the repository, then run it:
 
 ```sh
 arm-none-eabi-gcc -mcpu=cortex-m0plus -mthumb -nostdlib -ffreestanding -Os \
@@ -44,22 +41,70 @@ arm-none-eabi-gcc -mcpu=cortex-m0plus -mthumb -nostdlib -ffreestanding -Os \
 mimop check examples/press --verbose
 ```
 
-## Browser samples
+## mimop.toml
 
-After building the samples, run a project with `mimop run web/samples/dma-cpu-gamepico`. For firmware shared by several boards, use the board directory, e.g. `web/samples/rp2040-blink/pico`.
+| Key | |
+|---|---|
+| `format_version` | `1` |
+| `name` | Name of the project |
+| `description`, `source`, `license` | Optional text |
 
-In the browser, choose **Project → Sample projects** to open a sample on
-its board. **Project → Open…** accepts a saved ZIP or a sample's `mimop.toml`.
-A ZIP includes the firmware. A sample manifest uses the browser catalogue.
+### `[[boards]]`
 
-**Firmware** changes only the program. Drag the board or a component to
-move it. **Reset layout** restores the original positions. Pause and choose
-**Project → Save** to download a ZIP with the firmware, wiring, positions,
-scenario draft and seed. Unzip it to run it with the CLI.
+A project has one board.
 
-An address such as `?project=press` opens the original sample. Other projects
-use `?board=pico` or the selected board's ID. A share link takes precedence
-over both.
+| Key | |
+|---|---|
+| `id` | A name of your choice |
+| `type` | The board, as for [`--board`](boards.md) |
+| `firmware` | The firmware file |
+| `load_addr` | Address of a raw binary, such as `0x20000000` |
+| `revision`, `errata` | [Chip revision and errata](../README.md#chip-revisions-and-errata), for example `errata = ["RP2350-E2=off"]` |
+| `boot` | `"direct"` (default), or `"rom-flash"` to start through the [boot ROM](debugging.md#boot-roms) that you pass with `--bootrom` |
+| `mmio` | `"strict"` (default) or `"lenient"`, see [When a run halts](debugging.md#when-a-run-halts) |
+| `position` | See [positions](#positions) |
 
-The browser uses its current boot and MMIO settings. Projects that specify
-MMIO, ROM boot, revision, errata or a load address need the CLI.
+### `[[components]]`
+
+| Key | |
+|---|---|
+| `id` | A unique name |
+| `type` | One of the [components](connecting.md#components) |
+| `pins` | The pin of each signal, for example `{ scl = "PB8", sda = "PB9" }` |
+| `name` | Required for buttons, joysticks and LEDs |
+| `active` | `"low"` or `"high"`, for buttons, joysticks and LEDs |
+| `address` | I2C address, such as `0x50` |
+| `bus` | Number of the SPI or I2C controller, if the pins allow more than one |
+| `width`, `height` | Size of a display in pixels |
+| `board` | `id` of the board |
+| `position` | See [positions](#positions) |
+
+### `[scenario]`
+
+| Key | |
+|---|---|
+| `file` | A [TypeScript scenario](testing.md#scenarios) |
+| `seed` | Seed of its random numbers |
+
+### Positions
+
+`position = { x = 0, y = 0 }` is where the browser client draws the centre of a board or
+component, in pixels at 100% zoom. The emulation ignores it.
+
+### Paths and options
+
+Paths are relative to the project and must stay inside it. Options on the
+command line take precedence over `mimop.toml`: `--errata` replaces the whole list, and
+`--component` adds to the components. `--board` may only repeat the board of the project.
+`--load-state` cannot be used in a project directory.
+
+## In the browser
+
+**Project → Sample projects** opens a sample with its board, wiring and scenario.
+**Project → Save** downloads your current board, firmware, wiring, layout and scenario as a ZIP
+file. **Project → Open…** opens it again, and after unpacking, `mimop run` accepts it too.
+
+If you load other firmware, the components and their wiring stay as they are.
+
+Projects that set `mmio`, `boot`, `revision`, `errata` or `load_addr` run only on the command
+line.

@@ -26,11 +26,11 @@ All crates in the workspace share one version and are released together.
   DAC channels with ADC loopback, plus RTC backup registers.
   Saved states for these chips and their Nucleo boards now use schema 21.
 
-- [Open a native workbench](docs/connecting.md#open-a-native-workbench) with
+- [Open a native workbench](docs/browser.md#mimop-serve) with
   `mimop serve` to load firmware and projects, switch boards, wire components
   and save or restore snapshots from the browser.
 
-- [Watch and control a native run](docs/connecting.md#watch-a-native-run-in-the-browser)
+- [Watch and control a native run](docs/browser.md#watch-a-run-in-the-browser)
   with `mimop run --web`. Browser inputs are included in `--record-input`.
 
 - With ELF firmware, `--gdb` and `--bmp` print a connection command with the

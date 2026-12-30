@@ -1,0 +1,159 @@
+# Browser client
+
+The browser client is at <https://mimop.dev>. It needs no installation or account.
+The emulator runs inside the page as WebAssembly, and the firmware you open is not
+uploaded. To run the emulator natively behind the same client, see
+[`mimop serve`](#mimop-serve).
+
+## Run firmware
+
+Choose a board under **Board**. Then open an ELF file or a raw binary under
+**Firmware**, or drop the file on the page. The same menu lists the samples for
+the board. **Project** has [sample projects](projects.md#in-the-browser), which bring
+their own board, components and wiring.
+
+| Control | |
+|---|---|
+| **Run**, **Pause** | Start and pause the emulator |
+| **Step** | Execute one step while paused |
+| **Reset** | Restart the firmware from the beginning |
+| Speed | The target, from `0.1x` to `Max`. While running, the speed actually reached appears beside it |
+
+Other firmware can be loaded only while the emulator is paused.
+
+## Board
+
+The board shows its LEDs and responds to clicks:
+
+- **Buttons** such as B1 on a Nucleo stay pressed as long as you hold them.
+  **RESET** (**RUN** on the Pico) resets the chip.
+- **Pins** open a panel. Switch the pin between high and low, and select
+  **Release** to stop driving it. ADC inputs also have a slider for the voltage.
+- **USB and Ethernet connectors** open a panel to plug in a virtual cable. For
+  Ethernet it also lists the frames and saves them as a pcap file.
+
+Pins and buttons also work before the firmware starts.
+
+Drag the background to move the view and use the wheel to zoom. With the board
+focused, the arrow keys, `+`, `-` and `0` (fit) do the same.
+
+## Components
+
+**Add component** connects a button, an LED, a joystick, a display or a memory chip.
+Choose the component and its pins; the wires then appear on the board. The
+choice depends on the MCU, see
+[SPI and I2C components](connecting.md#spi-and-i2c-components). Adding or removing
+a component restarts the firmware.
+
+Drag a component to arrange it, or focus it and press Shift with an arrow key.
+**Reset layout** restores the original positions. A joystick shows the keys that
+operate it.
+
+## Tools
+
+| Tab | Shows |
+|---|---|
+| **CPU** | Registers, and the emulator's own performance counters |
+| **Memory** | What the firmware places in flash and RAM, with the program counter and the stack pointer |
+| **Peripherals** | DMA channels and PIO state machines of the RP2040 and RP2350 |
+| **Scenario** | An editor for [TypeScript scenarios](testing.md#scenarios), with examples for the board |
+
+The terminal has one tab for each UART, and for USB, RTT and defmt if the
+firmware uses them. It interprets escape sequences, so shells and full-screen programs work.
+**Hex** shows the bytes instead of text. To send a whole line, with the line ending
+of your choice, use the ↵ button.
+
+A scenario always starts from reset. While it runs, the terminal and the
+pins do not accept input. Click a location such as `scenario.ts:12:3` in the
+result to go to that line.
+
+## Repeat what you did by hand
+
+**Recorded inputs** lists every input since the firmware was loaded: pins,
+voltages, buttons, UART bytes and cables. Pause to export it:
+
+- **Open as scenario** turns the list into a TypeScript scenario that makes the
+  same inputs at the same times.
+- **Download .toml** saves a file for `mimop run --input`. The first lines of the
+  file contain the complete command.
+
+## Save and share
+
+| To keep | Use |
+|---|---|
+| Firmware, wiring, layout and scenario | [**Project → Save**](projects.md#in-the-browser), which downloads a ZIP file |
+| The state at this moment, including RAM and flash | **Share → Save snapshot**. Open the file again under **Firmware**, or with `mimop run --load-state` |
+| A link for someone else | **Share → Copy link** |
+
+A link contains the board, the firmware, the components and the speed. The
+scenario and a snapshot are optional. Opening a link does not run anything. Everything is
+in the part of the URL after `#`, which browsers do not send to the server;
+whoever has the link can read it.
+
+Your own ELF has to fit in the link, which leaves room for about 24 KiB of compressed
+data. If it does not fit, send the project file instead.
+
+## Settings
+
+Under **Boot & MMIO**:
+
+- **MMIO policy: Lenient** lets firmware use peripherals that are not emulated. Their
+  registers then act as plain storage. By default, the emulator stops at the first access.
+- **Boot mode: Boot ROM → flash** starts RP2040 and RP2350 firmware through a boot ROM
+  image that you supply. See [Boot ROMs](debugging.md#boot-roms).
+
+GDB, probe-rs and waveform files need the command line.
+
+## mimop serve
+
+`mimop serve` opens the browser client with the emulator running natively, which is
+faster than in the page.
+
+```sh
+mimop serve                         # an empty board
+mimop serve fw.elf --board pico
+mimop serve ./my-project
+```
+
+Open the URL printed on stderr and press **Run**. Ctrl-C stops the server. Projects
+with a scenario, a load address, a chip revision, errata or a boot ROM are not
+supported here.
+
+## Watch a run in the browser
+
+`--web` shows a run that you start on the command line:
+
+```sh
+mimop run fw.elf --board pico --web --record-input inputs.json
+```
+
+It starts at once, in real time, and continues until Ctrl-C. `--speed max` runs as
+fast as possible, and `--timeout 10s` ends the run after 10 s of virtual time. Add
+`--rtt` to see RTT and defmt output. `--web` cannot be combined with GDB, BMP,
+semihosting or a scenario.
+
+## Several tabs, and access from other machines
+
+This applies to `serve` and `--web`. The first tab controls the board, and others can
+watch. **Take control** moves the control to another tab and releases the
+buttons and pins that were held.
+
+Whoever has the printed URL can control the board, so keep it private. The server
+listens on 127.0.0.1, on a free port. To choose the address, use
+`mimop serve --listen 127.0.0.1:8080` or `mimop run --web=127.0.0.1:8080`.
+The connection is not encrypted. For access from another machine, forward
+the same port through SSH.
+
+## Build the client
+
+`serve` and `--web` need the client inside the `mimop` binary. If you build from
+source, build the client first ([requirements](../web/README.md#develop)):
+
+```sh
+./web/bindings/build-wasm.sh
+(cd web && pnpm install --frozen-lockfile && pnpm build)
+python3 scripts/stage-web.py
+cargo install --path mimop --locked
+```
+
+Alternatively, pass `--web-root web/dist` to an existing binary.

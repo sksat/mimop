@@ -1,13 +1,12 @@
 # Running real-world applications
 
-How to build and run applications for Zephyr, F Prime, C2A and Hubris. Embassy, FreeRTOS and
-Tock applications run like any other ELF. The
+How to build and run applications for Zephyr, F Prime, C2A and Hubris. The
 [table in the README](../README.md#running-real-world-applications) lists what has been
-tested on which board. Tock's console on the Pico uses USB; the test
-moves it to UART0.
+tested on which board, and [mimop/tests/README.md](../mimop/tests/README.md) has the
+tests and their results.
 
-FreeRTOS on the RP2040 also runs on both cores. How the tests are built, and
-their results in detail, is in [mimop/tests/README.md](../mimop/tests/README.md).
+Embassy, FreeRTOS and Tock need no special steps: build an ELF file for the board and pass it to
+`mimop run`. On the RP2040, FreeRTOS can use both cores.
 
 ## Zephyr
 
@@ -42,11 +41,14 @@ MIMOP_ZEPHYR_PYTHON=/tmp/fp/bin/python scripts/fprime-gds.sh pico2
 ```
 
 The page opens at <http://127.0.0.1:5000/>. With `--web` after the board name, mimop
-also prints the address of a page that shows the board and its UART.
+also prints the address of a [page](browser.md#watch-a-run-in-the-browser) that shows the
+board and its UART.
 Commands, events and telemetry work.
-Files, sequences and parameters do not: the deployment has no components for
-them, although the ground system reports an upload as `FINISHED`. Events from the
-first second are missing, because the ground system is not ready for them yet.
+
+- Files, sequences and parameters do not work, because the deployment has no components for
+  them. The ground system still reports an upload as `FINISHED`.
+- Events from the first second are missing, because the ground system is not ready for
+  them yet.
 
 To use your own deployment, pass its UART to the ground system:
 
@@ -60,8 +62,8 @@ fprime-gds -n --dictionary DICTIONARY.json --communication-selection uart \
 
 [C2A](https://github.com/arkedge/c2a-core) is a framework for the flight software of
 satellites. [monazite](https://github.com/arkedge/monazite) runs it on the
-NUCLEO-H753ZI. mimop runs its example unchanged, and C2A DevTools can send commands
-to it and show its telemetry.
+NUCLEO-H753ZI. mimop runs the example of monazite, and C2A DevTools sends commands
+to it and shows its telemetry.
 
 The script needs `arm-none-eabi-gcc`, CMake and these tools:
 

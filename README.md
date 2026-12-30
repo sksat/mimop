@@ -36,7 +36,7 @@ You need Rust 1.101 or later.
 ```sh
 git clone https://github.com/sksat/mimop
 cd mimop
-cargo install --path cli --locked
+cargo install --path mimop --locked
 
 # Build a small Raspberry Pi Pico firmware and run it
 rustup target add thumbv6m-none-eabi
@@ -49,7 +49,7 @@ mimop run target/thumbv6m-none-eabi/release/rp2040-rtt-hello --rtt --timeout 200
 Hello from mimop!
 ```
 
-mimop also runs in a browser; see [Browser client](#browser-client).
+To run it without installing anything, open <https://mimop.dev>. See [Browser client](#browser-client).
 
 ## Boards
 
@@ -204,10 +204,10 @@ Ryzen 7 7840U laptop, with Chromium 145 as the browser.
 
 ## Browser client
 
-In the browser client you run firmware while you operate the buttons and pins of
-the board and the components connected to it, and watch the terminal, the registers and
-the memory. It supports the same boards as the CLI. The emulator runs in the page
-as WebAssembly, and the firmware you open is not uploaded anywhere.
+In the browser client at <https://mimop.dev> you run firmware while you operate the
+buttons and pins of the board and the components connected to it, and watch the terminal,
+the registers and the memory. It supports the same boards as the CLI. The emulator runs in
+the page as WebAssembly, and the firmware you open is not uploaded anywhere.
 
 ![A Pico with a display and two joysticks wired to it runs a game picked from a menu](assets/demo/browser.gif)
 
@@ -238,23 +238,8 @@ faster than in the page:
 mimop serve fw.elf --board pico
 ```
 
-The browser can also connect to a board started with
-[`mimop run --web`](https://github.com/sksat/mimop/blob/main/docs/connecting.md#watch-a-native-run-in-the-browser).
-
-There is no hosted version yet. To run it locally you need
-[wasm-pack](https://github.com/rustwasm/wasm-pack) 0.14, clang, Node.js 24 or later
-and pnpm 10:
-
-```sh
-./web/bindings/build-wasm.sh
-cd web
-pnpm install --frozen-lockfile
-pnpm dev
-```
-
-Then open <http://localhost:5173>. The samples are built separately, because they
-need the cross toolchains; see
-[web/README.md](https://github.com/sksat/mimop/blob/main/web/README.md).
+[Browser client](https://github.com/sksat/mimop/blob/main/docs/browser.md) explains the client, `mimop serve` and how to
+watch a run of `mimop run` in the browser.
 
 ## CLI usage
 
@@ -368,8 +353,6 @@ explains how to write them, and
 [examples/scenarios](https://github.com/sksat/mimop/blob/main/examples/scenarios)
 has more. The [browser client](#browser-client) edits and runs the same files.
 
-In a [Rust test](https://github.com/sksat/mimop/blob/main/docs/testing.md#test-from-rust), you can load firmware, drive a pin and check the UART response.
-
 ## Recording and viewing waveforms
 
 `--vcd` records pins, UART lines and other signals for GTKWave or PulseView. This is the
@@ -385,13 +368,69 @@ gtkwave out.vcd
 `ready` ends at about 0.5 ms on `uart0_tx`. The button on `gpio2` and the LED on `gpio25`
 then rise, and `pressed` follows.
 
+## Using mimop as a Rust library
+
+The `mimop` crate runs an emulated board inside a Rust program, for example in a test:
+
+```rust
+use mimop::{Emulator, scenario::uart};
+use std::time::Duration;
+
+let mut emu = Emulator::new("pico")?;
+emu.load_firmware(&std::fs::read("fw.elf")?)?;
+emu.run(|s| async move {
+    s.wait(uart(0).line("ready")).within(Duration::from_millis(10)).await?;
+    s.gpio(2)?.set(true)?;
+    s.wait(uart(0).line("pressed")).within(Duration::from_millis(10)).await?;
+    Ok(())
+})?;
+assert_eq!(emu.led_on(), Some(true));
+```
+
+[Test from Rust](https://github.com/sksat/mimop/blob/main/docs/testing.md#test-from-rust) has the
+setup and the other methods.
+
+## Projects
+
+A project keeps the firmware, the board, the components wired to it and a scenario in one
+directory. `mimop.toml` describes them:
+
+```toml
+format_version = 1
+name = "Press a button on GP2"
+
+[[boards]]
+id = "main"
+type = "pico"
+firmware = "fw.elf"
+
+[[components]]
+id = "switch"
+type = "button"
+name = "Press"
+active = "high"
+pins = { pin = "GP2" }
+
+[scenario]
+file = "press.ts"
+```
+
+```sh
+mimop run my-project
+```
+
+The browser client saves and opens projects too. See
+[Projects](https://github.com/sksat/mimop/blob/main/docs/projects.md).
+
 ## Documentation
 
 | | |
 |---|---|
+| [Browser client](https://github.com/sksat/mimop/blob/main/docs/browser.md) | The screen, `mimop serve`, sharing |
 | [Inspect and debug](https://github.com/sksat/mimop/blob/main/docs/debugging.md) | Traces, GDB, probe-rs, coverage, profiles, saved states, boot ROMs |
-| [Test firmware](https://github.com/sksat/mimop/blob/main/docs/testing.md) | Assertions, `cargo test`, timed input, faults, TypeScript scenarios |
-| [Connect to the outside](https://github.com/sksat/mimop/blob/main/docs/connecting.md) | UART, SPI and I2C devices, I2C targets, USB serial, Ethernet |
+| [Test firmware](https://github.com/sksat/mimop/blob/main/docs/testing.md) | Assertions, `cargo test`, Rust programs, timed input, faults, TypeScript scenarios |
+| [Connect to the outside](https://github.com/sksat/mimop/blob/main/docs/connecting.md) | UART, components, I2C targets, USB serial, Ethernet |
+| [Projects](https://github.com/sksat/mimop/blob/main/docs/projects.md) | The keys of `mimop.toml` |
 | [Running real-world applications](https://github.com/sksat/mimop/blob/main/docs/running-applications.md) | Zephyr, F Prime with its ground system, C2A, Hubris with its debugger |
 | [Boards](https://github.com/sksat/mimop/blob/main/docs/boards.md) | Pinouts, LEDs, buttons, serial ports |
 | [MCU support](https://github.com/sksat/mimop/blob/main/docs/mcus.md) | Limits of each MCU and peripheral |

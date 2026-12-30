@@ -22,8 +22,8 @@ mimop is a browser-based multi-architecture microcontroller emulator written in 
 
 1. **Emulation Core** — SoC emulators (RP2040, ATmega328P) compiled to WebAssembly, interpreter-based initially
 2. **Board Profile** — Static board definition (Pico, XIAO RP2040, Arduino UNO, etc.), fixed wiring baked in at build time
-3. **External Circuit** — User-defined GPIO connections compiled to a connection table at runtime (SoC-agnostic, GPIO count parameterized)
-4. **Frontend UI** — Browser-based circuit editor, waveform display (Phase W)
+3. **Components** — Displays, memories, buttons, joysticks and LEDs wired to pins with `--component`, `mimop.toml` or the browser client (`components/`)
+4. **Frontend UI** — Browser client in `web/`: board, components, terminal, scenario editor
 5. **Hardware Backend** — probe-rs/DAP integration for real hardware (Phase G)
 
 ### Key Abstractions
@@ -52,13 +52,13 @@ Tests are layered, with fixture formats chosen per layer:
 | Firmware integration tests | Small ELF + expected trace data files |
 | HIL tests | Real Pico comparison |
 
-All layers share a common virtual-time-stamped event sequence format. Property-based testing (proptest) targets pure logic and small state machines — CPU instruction semantics, event queues, FIFOs, PIO, circuit graph transforms. Counterexamples are minimized and promoted to permanent fixtures.
+All layers share a common virtual-time-stamped event sequence format. Property-based testing (proptest) targets pure logic and small state machines — CPU instruction semantics, event queues, FIFOs, PIO. Counterexamples are minimized and promoted to permanent fixtures.
 
 Deterministic replay: all external inputs are recorded with virtual timestamps and can be replayed to verify determinism.
 
 ## User Documentation
 
-`README.md` tells a new reader what mimop is and how to use it: quick start, boards, the MCU feature matrix, running real-world applications (OS and framework matrix), speed, browser version, CLI usage, scenarios, waveforms, GDB and probe-rs, errata. Keep each section to what a first use needs. `README.ja.md` is its Japanese version: change both together (`scripts/tests/test_readme.py` compares commands and tables). Details go where the reader looks for them: `docs/debugging.md`, `docs/testing.md`, `docs/connecting.md`, `docs/running-applications.md`, `docs/boards.md` (pinouts, LEDs, buttons, ports of each board; pictures from `web/scripts/board-images.mjs`) and `docs/mcus.md` (limits of each MCU). Test evidence and design rationale go to DESIGN.md, not to user documents. When support for a peripheral changes, update the matrix in both READMEs and `docs/mcus.md`.
+`README.md` tells a new reader what mimop is and how to use it: quick start, boards, the MCU feature matrix, running real-world applications (OS and framework matrix), speed, browser version, CLI usage, scenarios, waveforms, GDB and probe-rs, errata. Keep each section to what a first use needs. `README.ja.md` is its Japanese version: change both together (`scripts/tests/test_readme.py` compares commands and tables). Details go where the reader looks for them: `docs/browser.md` (the screen, `mimop serve`, `--web`), `docs/debugging.md`, `docs/testing.md`, `docs/connecting.md`, `docs/projects.md` (`mimop.toml`), `docs/running-applications.md`, `docs/boards.md` (pinouts, LEDs, buttons, ports of each board; pictures from `web/scripts/board-images.mjs`) and `docs/mcus.md` (limits of each MCU). Test evidence and design rationale go to DESIGN.md, not to user documents. `web/README.md` is for people who change the frontend. When support for a peripheral changes, update the matrix in both READMEs and `docs/mcus.md`.
 
 ## CLI Tool (mimop)
 
