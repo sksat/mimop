@@ -34,7 +34,7 @@ if (process.env.CI || available) {
 
 if (samples.length > 0) {
   test("blocks file actions and page drops during a sample fetch", async ({ page }) => {
-    const sample = samples[0];
+    const sample = samples.find(({ id }) => id === "rp2040-blink")!;
     let releaseFetch = () => {};
     let markFetchStarted = () => {};
     const fetchStarted = new Promise<void>((resolve) => {

@@ -64,8 +64,9 @@ function unmodelledMmioElf() {
 
 test("lenient MMIO records the first unmodelled register access", async ({ page }) => {
   await page.goto("/?board=pico");
-  await chooseBoard(page, "pico");
-  await page.getByRole("group", { name: "Emulator controls" }).getByLabel("Firmware file").setInputFiles(unmodelledMmioElf());
+  const file = page.getByRole("group", { name: "Emulator controls" }).getByLabel("Firmware file");
+  await expect(file).toBeEnabled();
+  await file.setInputFiles(unmodelledMmioElf());
   await expect(page.getByRole("status", { name: "Emulator state" })).toHaveText("Ready");
   await page.getByRole("button", { name: "Settings" }).click();
   await page.getByText("Boot & MMIO", { exact: true }).click();
