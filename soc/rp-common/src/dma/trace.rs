@@ -46,6 +46,7 @@ struct Exit {
     after: [[u32; 4]; MAX_TOUCHED],
     busy: u16,
     raised: u16,
+    stores: u16,
     writer: u8,
     high: u8,
     low: u8,
@@ -116,6 +117,9 @@ impl Trace {
             // §2.5.5.2. The data path is ordered and independent of
             // arbitration. Use the live sniffer configuration and data.
             if !channel || next.channels[i].ctrl & (1 << 23) != 0 {
+                if store {
+                    exit.stores |= 1 << exit.operands;
+                }
                 t.ops[exit.operands as usize] = Operand {
                     src,
                     dst,
@@ -215,11 +219,15 @@ impl Trace {
         code: impl Fn(u32) -> bool,
     ) -> bool {
         let ops = &self.ops[..exit.operands as usize];
-        if ops
-            .iter()
-            .any(|op| bus.sram().contains(op.dst) && code(op.dst))
-        {
-            return false;
+        // §2.5.2. Only SRAM destinations can invalidate fetched code.
+        // Check the complete prefix before applying any sniffer effects.
+        let mut stores = exit.stores;
+        while stores != 0 {
+            let i = stores.trailing_zeros() as usize;
+            if code(self.ops[i].dst) {
+                return false;
+            }
+            stores &= stores - 1;
         }
         for op in ops {
             let v = if op.src == SNIFF {
@@ -514,6 +522,15 @@ mod tests {
                 }
                 // The third grant consumes a newly written control operand.
                 assert_eq!(n, 2);
+                // Reject a code store before the preceding sniffer write.
+                let mut guarded = initial.clone();
+                let before = bus.sram().read32(0x20000004);
+                assert_eq!(
+                    cache.replay(&mut guarded, &mut bus, 0, 2, |addr| addr == 0x20000004, 0),
+                    0
+                );
+                assert_eq!(guarded.read_reg(0x438), initial.read_reg(0x438));
+                assert_eq!(bus.sram().read32(0x20000004), before);
                 let mut r = initial.clone();
                 let v = r.process_data(0, word);
                 r.commit_transfer(0);
