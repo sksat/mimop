@@ -151,3 +151,25 @@ fn held_cts_survives_restore_and_release_wakes_wfi() {
         assert_eq!(s.snapshot().scs.icsr & 0x1ff, 16 + Usart3.irq() as u32);
     }
 }
+
+#[test]
+fn timeout_survives_restore_and_matches_single_steps() {
+    let mut s = sleeper(Usart3, 1 << 26);
+    s.cpu_write32(U + reg::RTOR, 4).unwrap();
+    s.cpu_write32(U + reg::CR2, CR2_RTOEN).unwrap();
+    assert!(s.push_rx(Usart3, 42, Tick(20)));
+    s.run_until(Tick(200));
+    let mut restored = Stm32h743System::new(None);
+    restored.restore_state(&s.save_state().unwrap()).unwrap();
+    for end in [243, 244, 260] {
+        s.run_until(Tick(end));
+        while restored.current_tick() < Tick(end) {
+            assert!(restored.step_one());
+        }
+        assert_eq!(s.snapshot(), restored.snapshot());
+        assert_eq!(
+            s.cpu_read32(U + reg::ISR).unwrap() & ISR_RTOF != 0,
+            end >= 244
+        );
+    }
+}

@@ -9,7 +9,7 @@ impl<I: UsartV2Instance> UsartV2<I> {
     fn parity(&self, data: u16) -> u16 {
         let mask = self.data_mask();
         let odd = self.r(reg::CR1) >> 9;
-        (((data & mask).count_ones() ^ odd) & 1) as u16 * (mask + 1) & self.rx_word_mask()
+        ((((data & mask).count_ones() ^ odd) & 1) as u16 * (mask + 1)) & self.rx_word_mask()
     }
     fn transform(&self, mut data: u16, invert: u32) -> u16 {
         let mask = self.rx_word_mask();

@@ -453,7 +453,13 @@ impl<I: UsartV2Instance> UsartV2<I> {
             self.now = t;
             self.service_timing(t);
             if tx == Some(t) {
-                self.regs[7] &= !bit::ISR_SBKF;
+                if self
+                    .timing
+                    .as_mut()
+                    .is_some_and(|w| std::mem::take(&mut w.break_active))
+                {
+                    self.regs[7] &= !bit::ISR_SBKF;
+                }
                 let completed = self.shift.take().unwrap();
                 if let Some(data) = completed.data {
                     if self.timing.is_some()
@@ -613,11 +619,17 @@ impl<I: UsartV2Instance> UsartV2<I> {
                 if new & (bit::CR1_MME | 1) != bit::CR1_MME | 1 {
                     self.regs[7] &= !bit::ISR_RWU;
                 }
+                if new & 5 != 5
+                    && let Some(w) = self.timing.as_mut()
+                {
+                    w.timeout = None;
+                }
                 if old & bit::CR1_TE != 0 && new & bit::CR1_TE == 0 {
+                    if self.timing.is_some() {
+                        self.abort_wire(now);
+                    }
+                    self.regs[7] &= !bit::ISR_SBKF;
                     if self.shift.take().is_some() {
-                        if self.timing.is_some() {
-                            self.abort_wire(now);
-                        }
                         self.regs[(reg::ISR / 4) as usize] &= !bit::ISR_TC
                     }
                     self.id.end_burst(false);
@@ -635,6 +647,15 @@ impl<I: UsartV2Instance> UsartV2<I> {
             }
             _ => {
                 self.regs[(offset / 4) as usize] = merge(self.r(offset), value, lanes, mask);
+                if offset == reg::CR2
+                    && self.regs[1] & bit::CR2_RTOEN == 0
+                    && let Some(w) = self.timing.as_mut()
+                {
+                    w.timeout = None;
+                }
+                if offset == reg::CR2 && self.regs[1] & bit::CR2_ABREN == 0 {
+                    self.regs[7] &= !(bit::ISR_ABRE | bit::ISR_ABRF);
+                }
                 self.detect_unsupported();
                 self.start(now);
                 self.start_rx(now);
@@ -660,30 +681,6 @@ impl<I: UsartV2Instance> UsartV2<I> {
             Some("OVER8 BRR bit 3")
         } else if a & (bit::CR1_M1 | bit::CR1_M0) == bit::CR1_M1 | bit::CR1_M0 {
             Some("reserved word length")
-        } else if a & !(bit::CR1_UE
-            | bit::CR1_UESM
-            | bit::CR1_RE
-            | bit::CR1_TE
-            | bit::CR1_IDLEIE
-            | bit::CR1_RXNEIE
-            | bit::CR1_TCIE
-            | bit::CR1_TXEIE
-            | bit::CR1_PEIE
-            | bit::CR1_PCE
-            | bit::CR1_M0
-            | bit::CR1_M1
-            | bit::CR1_OVER8
-            | bit::CR1_FIFOEN
-            | bit::CR1_TXFEIE
-            | bit::CR1_RXFFIE
-            | 0xfff << 16
-            | bit::CR1_CMIE
-            | bit::CR1_MME
-            | bit::CR1_WAKE
-            | 1 << 9)
-            != 0
-        {
-            Some("USART CR1 feature")
         } else if b & !(0xffffcff0 | bit::CR2_STOP) != 0 {
             Some("USART CR2 feature")
         } else if c & !(0xe0036
@@ -900,7 +897,7 @@ impl<I: UsartV2Instance> UsartV2<I> {
             .all(|off| self.r(off) & !self.cap().mask(off) == 0)
     }
     pub fn valid_saved_state(&self) -> bool {
-        self.timed_due().is_none_or(|t| t >= self.now)
+        self.timing.as_ref().is_none_or(|w| w.valid(self.now))
             && self.apb != 0
             && self.tx_fifo.len() <= 8
             && self.rx_fifo.len() <= 8

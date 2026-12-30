@@ -23,6 +23,7 @@ enum Action {
 }
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub(super) struct Timing {
+    pub break_active: bool,
     pub guard: bool,
     pub retry: Option<u16>,
     retries: u8,
@@ -41,6 +42,12 @@ pub(super) struct Timing {
     trace: Option<Vec<WireEvent>>,
 }
 impl Timing {
+    pub fn valid(&self, now: Tick) -> bool {
+        self.timeout.is_none_or(|t| t >= now)
+            && self.pending.iter().map(|e| e.0).is_sorted()
+            && self.pending.front().is_none_or(|e| e.0 >= now)
+            && self.retries <= 7
+    }
     fn schedule(&mut self, t: Tick, event: Action) {
         let i = self.pending.partition_point(|(at, _)| *at <= t);
         self.pending.insert(i, (t, event));
@@ -199,10 +206,21 @@ impl<I: UsartV2Instance> UsartV2<I> {
         }
     }
     pub(super) fn abort_wire(&mut self, t: Tick) {
-        self.timing()
-            .pending
-            .retain(|v| !matches!(v.1, Action::Ready | Action::Disable | Action::Edge(..)));
-        self.timing().waiting = false;
+        self.timing().pending.retain(|v| {
+            !matches!(
+                v.1,
+                Action::Ready | Action::Disable | Action::Guard | Action::Edge(..)
+            )
+        });
+        let w = self.timing();
+        w.break_active = false;
+        w.ck = None;
+        w.received = None;
+        w.nack = false;
+        w.retry = None;
+        w.guard = false;
+        w.retries = 0;
+        w.waiting = false;
         if self.timing().driver {
             self.driver(t, false);
         }
@@ -272,6 +290,7 @@ impl<I: UsartV2Instance> UsartV2<I> {
         if low == 0 {
             return false;
         }
+        self.timing().break_active = true;
         self.emit(WireEvent::Break { at, low });
         self.shift = Some(Shift {
             data: None,

@@ -505,3 +505,20 @@ fn irda_preserves_frame_rate_in_low_power_mode() {
     assert_eq!(u.take_tx()[0].data, 0x5a);
     assert_eq!(u.unsupported(), None);
 }
+
+#[test]
+fn break_requested_during_idle_waits_for_the_boundary() {
+    let mut u = uart(Id::Full, 16, 9);
+    u.observe_wire();
+    u.write(reg::CR2, bit::CR2_LINEN, !0, Tick(0));
+    u.write(reg::RQR, 2, !0, Tick(10));
+    u.sync(Tick(368));
+    assert_eq!(
+        u.take_wire_events(),
+        [WireEvent::Break {
+            at: Tick(160),
+            low: 208
+        }]
+    );
+    assert_eq!(u.config(reg::ISR).unwrap() & bit::ISR_SBKF, 0);
+}
