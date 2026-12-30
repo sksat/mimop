@@ -349,10 +349,18 @@ impl Stm32f103Bus {
         if self.devices.events.next().is_none_or(|t| t > self.now) {
             return false;
         }
-        for id in Instance::ALL {
-            self.sync_instance(id);
+        for (i, id) in Instance::ALL.into_iter().enumerate() {
+            if self.devices.events.at(i).is_some_and(|t| t <= self.now) {
+                self.sync_instance(id);
+                self.devices.update(id);
+            } else if let Instance::I2c(port) = id
+                && self.devices.i2c[port.index()].dma_enabled()
+            {
+                // The receive count is saved even between wire phases.
+                let count = self.i2c_dma_count(port);
+                self.devices.i2c[port.index()].set_dma_remaining(count);
+            }
         }
-        self.devices.refresh_deadline();
         true
     }
     pub(super) fn refresh_serial(&mut self) {
