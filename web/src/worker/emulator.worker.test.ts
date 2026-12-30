@@ -2064,9 +2064,9 @@ describe("bus devices with the wasm bridge", () => {
 
   it("reports unsupported boards at init", () => {
     const events: WorkerEvent[] = [];
-    const bridge = new EmulatorBridge("pico");
+    const bridge = new EmulatorBridge("arduino-uno");
     try {
-      createHandler(event => events.push(event), () => bridge)({ type: "init", board: "pico" });
+      createHandler(event => events.push(event), () => bridge)({ type: "init", board: "arduino-uno" });
       expect(events).toContainEqual({ type: "bus_devices", supported: false, devices: [], epoch: 0 });
     } finally { bridge.free(); }
   });
