@@ -242,6 +242,8 @@ declare module "mimop-scenario" {
       "xpsr", xor: number): void;
       /** Flips one persistent flash array byte at the next input boundary, once. */
       flashXor(addr: number, xor: number): void;
+      /** Triggers a watchdog-cause reset at the next input boundary, once. */
+      watchdogReset(): void;
       /** Injects a one-shot break frame with no payload at the next input boundary. */
       uartRxError(port: 0 | 1 | 2, error: "break"): void;
       /** Injects one-shot UART RX frames at the next input boundary; framing, parity, and noise set their respective receive error flags. */
@@ -256,6 +258,8 @@ declare module "mimop-scenario" {
       "xpsr", xor: number): void;
       /** Flips one persistent flash array byte at the next input boundary, once. */
       flashXor(addr: number, xor: number): void;
+      /** Triggers a watchdog-cause reset at the next input boundary, once. */
+      watchdogReset(): void;
       /** Injects a one-shot break frame with no payload at the next input boundary. */
       uartRxError(port: 0, error: "break"): void;
       /** Injects one-shot UART RX frames at the next input boundary; framing, parity, and noise set their respective receive error flags. */
@@ -270,6 +274,8 @@ declare module "mimop-scenario" {
       "xpsr", xor: number): void;
       /** Flips one persistent flash array byte at the next input boundary, once. */
       flashXor(addr: number, xor: number): void;
+      /** Triggers a watchdog-cause reset at the next input boundary, once. */
+      watchdogReset(): void;
       /** Injects a one-shot break frame with no payload at the next input boundary. */
       uartRxError(port: 0, error: "break"): void;
       /** Injects one-shot UART RX frames at the next input boundary; framing, parity, and noise set their respective receive error flags. */
@@ -284,6 +290,8 @@ declare module "mimop-scenario" {
       "xpsr", xor: number): void;
       /** Flips one persistent flash array byte at the next input boundary, once. */
       flashXor(addr: number, xor: number): void;
+      /** Triggers a watchdog-cause reset at the next input boundary, once. */
+      watchdogReset(): void;
       /** Injects a one-shot break frame with no payload at the next input boundary. */
       uartRxError(port: 0, error: "break"): void;
       /** Injects one-shot UART RX frames at the next input boundary; framing, parity, and noise set their respective receive error flags. */
@@ -298,6 +306,8 @@ declare module "mimop-scenario" {
       "xpsr", xor: number): void;
       /** Flips one persistent flash array byte at the next input boundary, once. */
       flashXor(addr: number, xor: number): void;
+      /** Triggers a watchdog-cause reset at the next input boundary, once. */
+      watchdogReset(): void;
       /** Injects a one-shot break frame with no payload at the next input boundary. */
       uartRxError(port: 0, error: "break"): void;
       /** Injects one-shot UART RX frames at the next input boundary; framing, parity, and noise set their respective receive error flags. */
@@ -312,6 +322,8 @@ declare module "mimop-scenario" {
       "xpsr", xor: number): void;
       /** Flips one persistent flash array byte at the next input boundary, once. */
       flashXor(addr: number, xor: number): void;
+      /** Triggers a watchdog-cause reset at the next input boundary, once. */
+      watchdogReset(): void;
       /** Injects a one-shot break frame with no payload at the next input boundary. */
       uartRxError(port: 0, error: "break"): void;
       /** Injects one-shot UART RX frames at the next input boundary; framing, parity, and noise set their respective receive error flags. */
@@ -326,6 +338,8 @@ declare module "mimop-scenario" {
       "xpsr", xor: number): void;
       /** Flips one persistent flash array byte at the next input boundary, once. */
       flashXor(addr: number, xor: number): void;
+      /** Triggers a watchdog-cause reset at the next input boundary, once. */
+      watchdogReset(): void;
       /** Injects a one-shot break frame with no payload at the next input boundary. */
       uartRxError(port: 0, error: "break"): void;
       /** Injects one-shot UART RX frames at the next input boundary; framing, parity, and noise set their respective receive error flags. */
