@@ -4,6 +4,7 @@ pub struct XiaoWiring;
 pub type Xiao = Board<XiaoWiring>;
 pub const DIGITAL: [u8; 11] = [2, 3, 28, 29, 4, 5, 43, 44, 45, 46, 47];
 impl Wiring for XiaoWiring {
+    const ID: &'static str = "xiao-nrf52840";
     const DIGITAL: &'static [u8] = &DIGITAL;
     const ALIASES: &'static [(&'static str, u8)] = &[("RED", 26), ("GREEN", 30), ("BLUE", 6)];
     fn leds(low: u64) -> LedStates {

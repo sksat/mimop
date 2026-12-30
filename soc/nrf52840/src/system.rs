@@ -18,11 +18,13 @@ use mimop_stm32_mainline::{
     system::{self, Exit},
 };
 
+#[derive(serde::Serialize, serde::Deserialize)]
 pub struct System {
     pub bus: Bus,
     pub cpu: CpuState<CortexM4F>,
     scs: Scs<Chip>,
     sleep: SleepState<Chip>,
+    #[serde(skip, default = "DecodeCache::new")]
     cache: DecodeCache<CortexM4F>,
     pub tick: Tick,
     pub executed: u64,
@@ -161,5 +163,28 @@ fn fresh_cpu() -> CpuState<CortexM4F> {
         coproc: (),
         local_monitor: None,
         observe: Default::default(),
+    }
+}
+
+impl System {
+    pub fn validate(&self) -> Result<(), mimop_core::state::StateError> {
+        use mimop_core::state::StateError;
+        system::validate_monitor(&self.cpu)?;
+        system::validate_nvic(&self.scs)?;
+        self.scs
+            .mpu()
+            .ok_or_else(|| StateError::InvalidState("missing MPU".into()))?
+            .validate()
+            .map_err(|s| StateError::InvalidState(s.into()))?;
+        if self.executed > self.tick.0
+            || !self.bus.valid(self.tick.0)
+            || self.tick.0 == u64::MAX
+            || self.scs.systick_deadline() <= self.tick.0
+        {
+            return Err(StateError::InvalidState(
+                "nRF52840 memory, clock or peripheral state".into(),
+            ));
+        }
+        Ok(())
     }
 }

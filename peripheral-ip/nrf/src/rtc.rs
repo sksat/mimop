@@ -106,3 +106,11 @@ impl Rtc {
         }
     }
 }
+impl Rtc {
+    pub fn valid(&self) -> bool {
+        self.prescaler <= 4095
+            && self.phase.0 < self.period()
+            && self.counter <= MASK
+            && self.cc.iter().all(|&v| v <= MASK)
+    }
+}

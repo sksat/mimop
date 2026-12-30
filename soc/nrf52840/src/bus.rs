@@ -305,3 +305,19 @@ impl BusAccessor<()> for Bus {
         self.peek(a, 2).map(|v| v as u16)
     }
 }
+
+impl Bus {
+    pub fn valid(&self, tick: u64) -> bool {
+        self.now == tick
+            && self.flash.len() == Self::FLASH_SIZE as usize
+            && self.ram.len() == SIZE as usize
+            && self.events.is_empty()
+            && self.failure.is_none()
+            && self.drive >> 48 == 0
+            && self.level & !self.drive == 0
+            && self.pressed & !self.pullups == 0
+            && self.clock.due.iter().flatten().all(|&due| due > tick)
+            && self.rtc.iter().all(Rtc::valid)
+            && self.timers.iter().all(Timer::valid)
+    }
+}

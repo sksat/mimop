@@ -57,3 +57,32 @@ fn embassy_blinky() {
     }
     assert!(dk.executed() < 100_000);
 }
+
+#[test]
+fn replay_sleep() {
+    use mimop_core::state::{SaveState, StateCodec};
+    let Some(elf) = build_nrf(env!("CARGO_MANIFEST_DIR"), "firmware-embassy", "dk-blinky") else {
+        return;
+    };
+    let mut a = Dk::default();
+    let mut b = Dk::default();
+    a.load_elf(&elf).unwrap();
+    b.load_elf(&elf).unwrap();
+    let save = |b: &Dk| b.save_state_with(StateCodec::Postcard).unwrap();
+    for _ in 0..10_000 {
+        assert!(a.step_one())
+    }
+    b.run_until(Tick(10_000));
+    assert!(save(&a) == save(&b));
+    a.run_until(Tick(21_234_567));
+    let state = a.save_state().unwrap();
+    assert!(Xiao::default().restore_state(&state).is_err());
+    b.restore_state(&state).unwrap();
+    a.run_until(Tick(31_999_000));
+    b.run_until(Tick(32_020_000));
+    for _ in 0..21_000 {
+        assert!(a.step_one())
+    }
+    assert!(save(&a) == save(&b));
+    assert_eq!(a.gpio_output_state().output & (1 << 13), 0);
+}

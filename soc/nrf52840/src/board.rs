@@ -11,6 +11,7 @@ use mimop_core::{
 use mimop_stm32_mainline::{bus::PollBus, elf};
 use std::marker::PhantomData;
 pub trait Wiring {
+    const ID: &'static str;
     const BUTTONS: &'static [u8] = &[];
     const ALIASES: &'static [(&'static str, u8)] = &[];
     const DIGITAL: &'static [u8] = &[];
@@ -18,6 +19,7 @@ pub trait Wiring {
     fn leds(low: u64) -> LedStates;
 }
 pub struct Board<W> {
+    pub firmware_fingerprint: Option<[u8; 32]>,
     system: System,
     wiring: PhantomData<W>,
 }
@@ -29,6 +31,7 @@ impl<W: Wiring> Default for Board<W> {
         Self {
             system,
             wiring: PhantomData,
+            firmware_fingerprint: None,
         }
     }
 }
@@ -48,6 +51,7 @@ impl<W: Wiring> BoardSystem for Board<W> {
         system.bus.inputs();
         system.boot();
         self.system = system;
+        self.firmware_fingerprint = Some(mimop_core::state::firmware_fingerprint(data));
         Ok(LoadResult {
             segments_loaded: l.segments_loaded,
             bytes_loaded: l.bytes_loaded,
@@ -229,5 +233,34 @@ impl<W: Wiring> BoardSignals for Board<W> {
     }
     fn pin_label(&self, pin: u8) -> String {
         format!("P{}.{:02}", pin / 32, pin % 32)
+    }
+}
+
+use mimop_core::state::{
+    SaveState, StateCodec, StateError, StateMeta, decode_state, encode_state_with,
+};
+const SCHEMA: u32 = 1;
+impl<W: Wiring> SaveState for Board<W> {
+    fn save_state_with(&self, codec: StateCodec) -> Result<Vec<u8>, StateError> {
+        encode_state_with(
+            StateMeta {
+                id: W::ID,
+                variant: &[],
+                schema_version: SCHEMA,
+                firmware_fingerprint: self.firmware_fingerprint,
+            },
+            &self.system,
+            codec,
+        )
+    }
+    fn restore_state(&mut self, bytes: &[u8]) -> Result<(), StateError> {
+        let (header, system) = decode_state::<System>(bytes, W::ID, SCHEMA)?;
+        if !header.variant.is_empty() || system.bus.pullups != self.system.bus.pullups {
+            return Err(StateError::InvalidState("nRF board wiring".into()));
+        }
+        system.validate()?;
+        self.system = system;
+        self.firmware_fingerprint = header.firmware_fingerprint;
+        Ok(())
     }
 }

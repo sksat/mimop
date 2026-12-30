@@ -4,6 +4,7 @@ pub struct DkWiring;
 pub type Dk = Board<DkWiring>;
 pub const LEDS: [u8; 4] = [13, 14, 15, 16];
 impl Wiring for DkWiring {
+    const ID: &'static str = "nrf52840-dk";
     const BUTTONS: &'static [u8] = &[11, 12, 24, 25];
     const ALIASES: &'static [(&'static str, u8)] =
         &[("LED1", 13), ("LED2", 14), ("LED3", 15), ("LED4", 16)];

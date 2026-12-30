@@ -123,3 +123,8 @@ impl Timer {
         Some(*reg)
     }
 }
+impl Timer {
+    pub fn valid(&self) -> bool {
+        self.prescaler <= 15 && self.phase.0 < self.period() && self.bits <= 3 && self.mode <= 3
+    }
+}
