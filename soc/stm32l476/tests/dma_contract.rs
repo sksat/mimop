@@ -207,3 +207,31 @@ fn spi_i2c_requests_require_matching_address_and_direction() {
         assert!(s.halt_reason().unwrap().contains("request address"));
     }
 }
+
+#[test]
+fn flash_dma_waits_only_for_the_erasing_bank() {
+    for bank in [0, 0x80000] {
+        let mut s = common::program(&[0xe7fe]);
+        s.bus_mut().load_flash(0x80000, &[42]);
+        s.bus_mut().load_flash(0x1000, &[43]);
+        let c = setup(
+            &mut s,
+            DMA1_BASE,
+            1,
+            0,
+            FLASH_BASE + if bank == 0 { 0x1000 } else { bank },
+            1,
+        );
+        for k in [0x45670123, 0xcdef89ab] {
+            s.cpu_write32(FLASH_INTERFACE_BASE + 8, k).unwrap();
+        }
+        s.cpu_write32(FLASH_INTERFACE_BASE + 20, 0x10802).unwrap();
+        s.cpu_write32(c, EN | MEM2MEM).unwrap();
+        s.run_until(Tick(4));
+        assert_eq!(s.peek(SRAM_BASE, 1), Some(if bank == 0 { 43 } else { 0 }));
+        if bank != 0 {
+            s.run_until(Tick(100000));
+            assert_eq!(s.peek(SRAM_BASE, 1), Some(255));
+        }
+    }
+}

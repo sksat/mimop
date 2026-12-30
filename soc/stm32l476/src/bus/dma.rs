@@ -84,10 +84,7 @@ impl Stm32l476Bus {
     }
     pub(super) fn dma_deadline(&self) -> Option<Tick> {
         let ready = self.timer_requests.pending()
-            || (0..2).any(|d| {
-                self.controller_clocked(d)
-                    && (0..7).any(|ch| self.dma[d].serviceable(ch, self.request(d, ch)))
-            });
+            || (0..2).any(|d| self.controller_clocked(d) && (0..7).any(|ch| self.ready(d, ch)));
         if ready {
             self.now.0.checked_add(1).map(Tick)
         } else {
@@ -109,6 +106,10 @@ impl Stm32l476Bus {
     }
 }
 impl ChannelDmaPort<7> for Stm32l476Bus {
+    fn source_busy(&self, a: u32) -> bool {
+        self.programmer.waits(a, self.flash.len())
+    }
+
     fn dma(&self, d: usize) -> &ChannelDma<7> {
         &self.dma[d]
     }

@@ -16,6 +16,13 @@ pub enum DmaStart {
 
 /// SoC integration bus. Channels are zero based; the SoC owns request routing.
 pub trait ChannelDmaPort<const N: usize, const M: usize = 0> {
+    /// A busy source holds the current item without raising TEIF or advancing NDTR.
+    fn source_busy(&self, _address: u32) -> bool {
+        false
+    }
+    fn ready(&self, d: usize, i: usize) -> bool {
+        self.dma(d).serviceable(i, self.request(d, i)) && !self.source_busy(self.dma(d).source(i))
+    }
     /// Controller register bank.
     fn dma(&self, controller: usize) -> &ChannelDma<N, M>;
     /// Mutable controller register bank.
@@ -308,6 +315,19 @@ impl<const N: usize, const M: usize> ChannelDma<N, M> {
         let c = &self.channels[i];
         c.ccr & EN != 0 && c.ndtr != 0 && (c.ccr & MEM2MEM != 0 || request)
     }
+    pub fn source(&self, i: usize) -> u32 {
+        let c = &self.channels[i];
+        if c.ccr & DIR == 0 {
+            c.paddr()
+        } else {
+            let base = if c.second_active() {
+                self.second[i]
+            } else {
+                c.mar
+            };
+            base.wrapping_add(c.moff)
+        }
+    }
     /// Validate deserialized channel state before service.
     pub fn valid_saved_state(&self) -> bool {
         (M == 0 || M == N)
@@ -379,10 +399,7 @@ pub fn service<const N: usize, const M: usize>(
             if (c.ccr >> 12) & 3 != priority {
                 continue;
             }
-            if !port
-                .dma(controller)
-                .serviceable(i, port.request(controller, i))
-            {
+            if !port.ready(controller, i) {
                 continue;
             }
             let result = transfer_item(port, controller, i);

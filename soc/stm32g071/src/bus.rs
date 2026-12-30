@@ -779,8 +779,7 @@ impl Stm32g071Bus {
         if let Some(cached) = self.next_due.get() {
             return cached;
         }
-        let dma_due = self.rcc.gate(rcc::reg::AHBENR, 0)
-            && (0..7).any(|i| self.dma.serviceable(i, self.request(0, i)));
+        let dma_due = self.rcc.gate(rcc::reg::AHBENR, 0) && (0..7).any(|i| self.ready(0, i));
         let dma_due = (dma_due || self.timer_requests.pending()).then_some(Tick(self.tick.0 + 1));
         let next = self
             .usart
@@ -1746,6 +1745,10 @@ impl BusAccessor<()> for Stm32g071Bus {
     }
 }
 impl ChannelDmaPort<7> for Stm32g071Bus {
+    fn source_busy(&self, a: u32) -> bool {
+        self.programmer.waits(a, self.flash.len())
+    }
+
     fn dma(&self, _: usize) -> &ChannelDma<7> {
         &self.dma
     }

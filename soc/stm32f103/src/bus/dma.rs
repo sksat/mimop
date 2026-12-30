@@ -136,6 +136,7 @@ impl Stm32f103Bus {
         let ccr = self.dma.read(bank(ch));
         ccr & EN != 0
             && self.dma.read(bank(ch) + 4) != 0
+            && !self.source_busy(self.dma.source(ch))
             && if ccr & MEM2MEM != 0 {
                 include_memory
             } else {
@@ -152,6 +153,10 @@ fn width(n: usize) -> AccessWidth {
     }
 }
 impl ChannelDmaPort<7> for Stm32f103Bus {
+    fn source_busy(&self, a: u32) -> bool {
+        self.flash_if.deadline().is_some() && (a & !0x08000000) < self.flash.len() as u32
+    }
+
     fn dma(&self, _: usize) -> &ChannelDma<7> {
         &self.dma
     }

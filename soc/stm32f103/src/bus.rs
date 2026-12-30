@@ -485,7 +485,8 @@ impl Stm32f103Bus {
                 self.usb.step();
                 self.schedule_usb();
             }
-            if self.flash_if.deadline() == Some(due) {
+            let flash_done = self.flash_if.deadline() == Some(due);
+            if flash_done {
                 self.flash_if.complete(&mut self.flash);
                 self.sample_flash = true;
             }
@@ -503,7 +504,7 @@ impl Stm32f103Bus {
                 }
                 self.route_completed_tx();
             }
-            let dma = self.dma_due == Some(due);
+            let dma = flash_done || self.dma_due == Some(due);
             let adc_request = self.service_adc();
             if serial || spi_i2c || dma || adc_request || self.timer_requests.pending() {
                 self.service_dma(dma);

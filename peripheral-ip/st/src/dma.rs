@@ -7,6 +7,9 @@ pub struct DmaPortError;
 
 /// SoC integration: bus services for the DMA engine; controller and stream indices must be valid.
 pub trait DmaPort {
+    fn source_busy(&self, _address: u32) -> bool {
+        false
+    }
     /// RM0383 restricts M2M to DMA2. RM0433 §15.3 permits both controllers.
     const DMA1_M2M: bool = false;
     /// The endpoint supports FIFO packing of contiguous memory items.
@@ -183,6 +186,9 @@ pub fn service(port: &mut impl DmaPort) {
                 } else {
                     (memory, peripheral)
                 };
+                if port.source_busy(source) {
+                    continue;
+                }
                 if !port.memory_accessible(memory, size, dir != 1)
                     || (dir == 2 && !port.memory_accessible(peripheral, size, false))
                     || port

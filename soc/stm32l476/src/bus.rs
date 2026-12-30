@@ -303,7 +303,7 @@ impl Stm32l476Bus {
 
     fn service_due_events(&mut self, now: Tick) {
         while let Some(t) = self.next_event().filter(|&t| t <= now) {
-            let dma_due = self.dma_deadline() == Some(t);
+            let dma_due = self.dma_deadline() == Some(t) || self.programmer.deadline() == Some(t);
             self.now = t;
             if self.usb.due == Some(t) {
                 self.usb.step();

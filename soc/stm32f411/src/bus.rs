@@ -981,6 +981,7 @@ impl<C: F4Chip> Stm32f4Bus<C> {
             }
             if self.flash_if.deadline() == Some(due) {
                 self.flash_if.complete(&mut self.flash);
+                self.service_dma();
                 self.events_dirty.set(true);
                 self.irq_sample_mask |= IRQ_FLASH;
             }
@@ -2219,6 +2220,10 @@ impl<C: F4Chip> Stm32f4Bus<C> {
 }
 
 impl<C: F4Chip> DmaPort for Stm32f4Bus<C> {
+    fn source_busy(&self, a: u32) -> bool {
+        self.flash_if.deadline().is_some() && (a & !0x08000000) < self.flash.len() as u32
+    }
+
     fn timer_request(&self, c: usize, s: usize) -> Option<bool> {
         let (id, mask) = crate::dma_map::timer(c, s, self.dma[c].streams[s].channel())?;
         Some(self.timer_requests.is_requested(id.index(), mask))
