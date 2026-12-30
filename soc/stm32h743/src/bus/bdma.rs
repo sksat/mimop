@@ -49,6 +49,7 @@ impl Stm32h743Bus {
         lanes: u32,
     ) -> Result<(), &'static str> {
         self.lines_dirty = true;
+        self.bdma_lines_dirty = true;
         if let Some(i) = self.bdma.write(offset, value, lanes) {
             let result = match channel::validate_start(self, 0, i) {
                 DmaStart::Valid => self.bdma_route(i),
@@ -198,6 +199,7 @@ impl ChannelDmaPort<8, 8> for Stm32h743Bus {
     }
     fn dma_irq_dirty(&mut self) {
         self.lines_dirty = true;
+        self.bdma_lines_dirty = true;
     }
     // RM0433 Rev 9 §16.3.5. Only transfer errors clear EN in hardware.
     fn transfer_complete(&mut self, _: usize, i: usize) {

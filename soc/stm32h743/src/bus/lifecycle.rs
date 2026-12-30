@@ -70,7 +70,7 @@ impl Stm32h743Bus {
         self.reroute_ports();
         self.bind_links();
         self.sample_ports();
-        self.usart_lines_dirty = true;
+        self.invalidate_groups();
         for u in &mut self.usart {
             u.reset();
             u.bind_cts(false);
@@ -123,15 +123,24 @@ impl Stm32h743Bus {
     }
 
     fn non_adc_deadline(&self) -> Option<Tick> {
-        self.usart
-            .iter()
-            .filter_map(Usart::next_event)
-            .chain(
-                self.tim
-                    .iter()
-                    .filter(|t| t.counting())
-                    .filter_map(Tim::next_event_with_dma),
-            )
+        self.usart_events.refresh(|i| self.usart[i].next_event());
+        self.timer_events.refresh(|i| {
+            let t = &self.tim[i];
+            if !t.counting() {
+                return None;
+            }
+            let mask = &self.routes.channels[i];
+            let output = if mask.contains(&true) {
+                t.output_deadline(mask).or_else(|| t.auto_enable_deadline())
+            } else {
+                None
+            };
+            mimop_stm32_common::boundary::earliest(t.next_event_with_dma(), output)
+        });
+        self.usart_events
+            .next()
+            .into_iter()
+            .chain(self.timer_events.next())
             .chain(self.timer_requests.deadline(self.now))
             .chain(self.links.deadline())
             .chain(self.iwdg.deadline().map(Tick))
@@ -139,7 +148,6 @@ impl Stm32h743Bus {
             .chain(self.usb[1].due)
             .chain(self.eth.deadline())
             .chain(self.flash_if.next())
-            .chain(self.output_due())
             .min()
     }
 

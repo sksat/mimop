@@ -718,10 +718,15 @@ impl Stm32h743System {
             self.scs.nvic.set_line(WWDG_IRQ, self.bus.wwdg.irq());
         }
         let changed = self.bus.take_line_change();
-        if self.bus.take_usart_line_change() {
-            for id in UsartId::ALL {
-                self.scs.nvic.set_line(id.irq(), self.bus.usart_irq(id));
-            }
+        let serial = std::mem::take(&mut self.bus.usart_lines_dirty);
+        if serial != 0 {
+            mimop_stm32_common::boundary::sample_lines(
+                &UsartId::ALL.map(UsartId::irq),
+                serial,
+                0,
+                |i| self.bus.usart_irq(UsartId::ALL[i]),
+                |irq, high| self.scs.nvic.set_line(irq, high),
+            );
         }
         self.bus.sample_links(&mut self.scs.nvic);
         if changed {
@@ -744,18 +749,29 @@ impl Stm32h743System {
             }
             self.scs.nvic.set_line(145, self.bus.ramecc_irq);
             self.scs.nvic.set_line(122, self.bus.mdma_line());
-            for i in 0..8 {
-                self.scs.nvic.set_line(129 + i, self.bus.bdma_line(i));
+            if std::mem::take(&mut self.bus.bdma_lines_dirty) {
+                for i in 0..8 {
+                    self.scs.nvic.set_line(129 + i, self.bus.bdma_line(i));
+                }
             }
-            for (i, irq) in crate::bus::dma::IRQS.into_iter().enumerate() {
-                self.scs.nvic.set_line(irq, self.bus.dma_line(i));
+            let dma = std::mem::take(&mut self.bus.dma_lines_dirty);
+            if dma != 0 {
+                mimop_stm32_common::boundary::sample_lines(
+                    &crate::bus::dma::IRQS,
+                    dma,
+                    0,
+                    |i| self.bus.dma_line(i),
+                    |irq, high| self.scs.nvic.set_line(irq, high),
+                );
             }
             self.sleep.event |= self.bus.take_exti_event();
             for irq in crate::exti::IRQS {
                 self.scs.nvic.set_line(irq, self.bus.exti.irq(irq));
             }
-            for irq in crate::tim::IRQS {
-                self.scs.nvic.set_line(irq, self.bus.tim_irq(irq));
+            if std::mem::take(&mut self.bus.timer_lines_dirty) {
+                for irq in crate::tim::IRQS {
+                    self.scs.nvic.set_line(irq, self.bus.tim_irq(irq));
+                }
             }
         }
         // Host mutations force a boundary. Guest writes to SCS or FLASH and

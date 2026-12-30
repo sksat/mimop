@@ -87,7 +87,9 @@ impl Stm32h743Bus {
                     continue;
                 }
                 if u.stop_mode() {
-                    self.usart_lines_dirty |= u.sync_with_events(now);
+                    if u.sync_with_events(now) {
+                        self.usart_lines_dirty |= 1 << i;
+                    }
                 } else {
                     u.skip_gated_interval(now);
                 }
@@ -108,7 +110,7 @@ impl Stm32h743Bus {
                     self.sync_d3_step(at, true);
                 }
             }
-            self.refresh_link_deadline();
+            self.rebuild_link_events();
             self.now = now;
         }
         self.sample_ports();

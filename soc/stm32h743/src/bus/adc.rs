@@ -120,6 +120,7 @@ impl Stm32h743Bus {
         let mut added = mask & !self.adc.watched;
         while added != 0 {
             let i = added.trailing_zeros() as usize;
+            self.timer_events.invalidate(1 << i);
             self.timer_requests.sync(i, &mut self.tim[i], through);
             added &= added - 1;
         }

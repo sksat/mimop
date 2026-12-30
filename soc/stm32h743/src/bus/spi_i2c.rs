@@ -16,6 +16,10 @@ pub(super) struct Links {
     #[serde(skip)]
     deadline: Option<Tick>,
     #[serde(skip)]
+    events: mimop_stm32_common::boundary::Deadlines<10>,
+    #[serde(skip)]
+    dirty: u16,
+    #[serde(skip)]
     pub(super) has_routes: bool,
     #[serde(skip)]
     cs: mimop_stm32_common::ip::spi_cs::ChipSelects,
@@ -28,6 +32,8 @@ impl Links {
             spi: SpiId::ALL.map(Spi::new),
             i2c: Default::default(),
             deadline: None,
+            events: Default::default(),
+            dirty: 0x3ff,
             has_routes: false,
             cs: Default::default(),
             spi_ports: Default::default(),
@@ -40,7 +46,7 @@ impl Links {
         self.rebuild_port_caches();
     }
     fn refresh_deadline(&mut self, other: Option<Tick>) {
-        self.deadline = self.earliest_phase().into_iter().chain(other).min();
+        self.deadline = mimop_stm32_common::boundary::earliest(self.events.next(), other);
     }
     fn earliest_phase(&self) -> Option<Tick> {
         self.spi
@@ -59,7 +65,20 @@ impl Links {
     }
 }
 impl Stm32h743Bus {
+    pub(super) fn rebuild_link_events(&mut self) {
+        self.links.events.invalidate_all();
+        self.links.dirty = 0x3ff;
+        self.links_dirty = true;
+        self.refresh_link_deadline();
+    }
     pub(super) fn refresh_link_deadline(&mut self) {
+        self.links.events.refresh(|i| {
+            if i < 6 {
+                self.links.spi[i].next_event()
+            } else {
+                self.links.i2c[i - 6].next_event()
+            }
+        });
         let security = self.security.as_ref().and_then(|s| s.due);
         self.links
             .refresh_deadline(security.into_iter().chain(self.qspi.due).min());
@@ -69,7 +88,7 @@ impl Stm32h743Bus {
         self.qspi_changed();
         self.links.rebuild_port_caches();
         self.refresh_links();
-        self.refresh_link_deadline();
+        self.rebuild_link_events();
         self.links_dirty = true;
         self.deadline.set(None);
     }
@@ -261,10 +280,14 @@ impl Stm32h743Bus {
     }
     pub(super) fn sync_spi(&mut self, i: usize) {
         let now = self.now;
+        self.links.events.invalidate(1 << i);
+        self.links.dirty |= 1 << i;
         self.links.spi[i].sync(now, &mut self.links.spi_ports[i]);
     }
     pub(super) fn sync_i2c(&mut self, i: usize) {
         let now = self.now;
+        self.links.events.invalidate(1 << (6 + i));
+        self.links.dirty |= 1 << (6 + i);
         self.links.i2c[i].sync(now, &mut self.links.i2c_ports[i]);
     }
     pub(super) fn sync_due_links(&mut self) {
@@ -331,7 +354,7 @@ impl Stm32h743Bus {
             }
             i2c.set_clock_enabled(ratio.is_some(), self.now);
         }
-        self.refresh_link_deadline();
+        self.rebuild_link_events();
     }
     pub(crate) fn sample_links(&mut self, nvic: &mut Nvic) {
         if !std::mem::take(&mut self.links_dirty) {
@@ -349,13 +372,19 @@ impl Stm32h743Bus {
         if std::mem::take(&mut self.qspi.lines_dirty) {
             nvic.set_line(92, self.qspi.line());
         }
-        for id in SpiId::ALL {
-            nvic.set_line(
-                id.irq(),
-                self.rcc.link_enabled(id.gate()) && self.links.spi[id.index()].irq_line(),
-            );
-        }
-        for id in I2cId::ALL {
+        let mut dirty = std::mem::take(&mut self.links.dirty);
+        while dirty != 0 {
+            let i = dirty.trailing_zeros() as usize;
+            dirty &= dirty - 1;
+            if i < 6 {
+                let id = SpiId::ALL[i];
+                nvic.set_line(
+                    id.irq(),
+                    self.rcc.link_enabled(id.gate()) && self.links.spi[id.index()].irq_line(),
+                );
+                continue;
+            }
+            let id = I2cId::ALL[i - 6];
             let i2c = &self.links.i2c[id.index()];
             let enabled = self.rcc.link_enabled(id.gate());
             nvic.set_line(id.ev_irq(), enabled && i2c.ev_irq_line());
@@ -375,6 +404,8 @@ impl Stm32h743Bus {
         }
         self.links_dirty = true;
         self.deadline.set(None);
+        self.links.events.invalidate(1 << id.index());
+        self.links.dirty |= 1 << id.index();
         let spi = &mut self.links.spi[id.index()];
         let result = if let Some(v) = value {
             spi.write(off, v, lanes, now);
@@ -423,6 +454,8 @@ impl Stm32h743Bus {
             i2c.read(off, now)
         };
         if changes {
+            self.links.events.invalidate(1 << (6 + id.index()));
+            self.links.dirty |= 1 << (6 + id.index());
             self.refresh_link_deadline();
         }
         result

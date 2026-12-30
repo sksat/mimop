@@ -163,7 +163,17 @@ pub struct Stm32h743Bus {
     pub(crate) lines_dirty: bool,
     // Timer-only syncs invalidate lines_dirty even when every serial port is idle.
     #[serde(skip)]
-    pub(crate) usart_lines_dirty: bool,
+    pub(crate) usart_lines_dirty: u16,
+    #[serde(skip)]
+    usart_events: mimop_stm32_common::boundary::Deadlines<9>,
+    #[serde(skip)]
+    timer_events: mimop_stm32_common::boundary::Deadlines<14>,
+    #[serde(skip)]
+    pub(crate) dma_lines_dirty: u16,
+    #[serde(skip)]
+    pub(crate) bdma_lines_dirty: bool,
+    #[serde(skip)]
+    pub(crate) timer_lines_dirty: bool,
     #[serde(skip)]
     pub(crate) eth_line_dirty: bool,
     #[serde(skip)]
@@ -300,7 +310,12 @@ impl Stm32h743Bus {
             routes: Default::default(),
             dirty_ports: 0x7ff,
             lines_dirty: true,
-            usart_lines_dirty: true,
+            usart_lines_dirty: 0x1ff,
+            timer_events: Default::default(),
+            usart_events: Default::default(),
+            dma_lines_dirty: u16::MAX,
+            bdma_lines_dirty: true,
+            timer_lines_dirty: true,
             eth_line_dirty: false,
             links_dirty: true,
             links: spi_i2c::Links::new(),
@@ -378,7 +393,8 @@ impl Stm32h743Bus {
 
     pub fn usart_mut(&mut self, id: UsartId) -> &mut Usart {
         self.deadline.set(None);
-        self.usart_lines_dirty = true;
+        self.usart_lines_dirty |= 1 << id as usize;
+        self.usart_events.invalidate(1 << id as usize);
         &mut self.usart[id as usize]
     }
 
@@ -517,8 +533,11 @@ impl Stm32h743Bus {
         self.sync_due_links();
         self.sync_timers(at);
         if serial {
-            for u in &mut self.usart {
-                self.usart_lines_dirty |= u.sync_with_events(at);
+            for (i, u) in self.usart.iter_mut().enumerate() {
+                if u.sync_with_events(at) {
+                    self.usart_lines_dirty |= 1 << i;
+                    self.usart_events.invalidate(1 << i);
+                }
             }
             self.drive_rts();
             if service {
@@ -547,7 +566,11 @@ impl Stm32h743Bus {
         }
         self.links_dirty = true;
         self.lines_dirty = true;
-        self.usart_lines_dirty |= self.usart[UsartId::Lpuart1 as usize].sync_with_events(at);
+        let i = UsartId::Lpuart1 as usize;
+        if self.usart[i].sync_with_events(at) {
+            self.usart_lines_dirty |= 1 << i;
+            self.usart_events.invalidate(1 << i);
+        }
         if service {
             self.service_bdma();
         }
@@ -588,8 +611,9 @@ impl Stm32h743Bus {
                 .any(|id| id.irq() == irq && self.usart_irq(id))
     }
 
-    pub(crate) fn take_usart_line_change(&mut self) -> bool {
-        std::mem::take(&mut self.usart_lines_dirty)
+    #[cfg(test)]
+    fn take_usart_line_change(&mut self) -> bool {
+        std::mem::take(&mut self.usart_lines_dirty) != 0
     }
 
     pub(crate) fn usart_irq(&self, id: UsartId) -> bool {
@@ -762,6 +786,8 @@ impl Stm32h743Bus {
             Target::Tim(id) if self.rcc.timer_gate(id).0 => {
                 let (v, changed) = self.tim[id as usize].read_with_change(offset, self.now);
                 if changed {
+                    self.timer_events.invalidate(1 << id as usize);
+                    self.timer_lines_dirty = true;
                     self.deadline.set(None);
                     self.lines_dirty = true;
                 }
@@ -1076,7 +1102,18 @@ impl Stm32h743Bus {
         Ok(())
     }
 
+    pub(crate) fn invalidate_groups(&mut self) {
+        self.timer_events.invalidate_all();
+        self.usart_events.invalidate_all();
+        self.dma_lines_dirty = u16::MAX;
+        self.bdma_lines_dirty = true;
+        self.timer_lines_dirty = true;
+        self.usart_lines_dirty = 0x1ff;
+        self.lines_dirty = true;
+        self.deadline.set(None);
+    }
     fn refresh(&mut self) -> Result<(), &'static str> {
+        self.invalidate_groups();
         self.deadline.set(None);
         for i in 0..2 {
             if self.rcc.dma_reset(i) {
@@ -1139,7 +1176,7 @@ impl Stm32h743Bus {
             self.refresh_pads();
         }
         self.sample_ports();
-        self.usart_lines_dirty = true;
+        self.usart_lines_dirty = 0x1ff;
         for (id, u) in UsartId::ALL.into_iter().zip(&mut self.usart) {
             if self.rcc.usart_reset(id) {
                 u.reset()

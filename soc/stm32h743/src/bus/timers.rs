@@ -7,7 +7,7 @@ pub(super) struct Routes {
     cts: Vec<(usize, usize, usize)>,
     rts: Vec<(usize, usize, usize)>,
     pins: Vec<(usize, usize, usize, usize)>,
-    channels: [[bool; 4]; 14],
+    pub(super) channels: [[bool; 4]; 14],
 }
 
 impl Stm32h743Bus {
@@ -44,6 +44,7 @@ impl Stm32h743Bus {
         self.rebuild_mux(true);
     }
     fn rebuild_mux(&mut self, restore: bool) {
+        self.timer_events.invalidate_all();
         self.deadline.set(None);
         for (port, pin, _, _) in self.routes.pins.drain(..) {
             self.gpio[port].set_af_output(pin, None);
@@ -110,12 +111,13 @@ impl Stm32h743Bus {
         for &(port, pin, id) in &self.routes.cts {
             high[id] |= self.gpio[port].pad_levels() & (1 << pin) != 0;
         }
-        for (u, level) in self.usart.iter_mut().zip(high) {
+        for (i, (u, level)) in self.usart.iter_mut().zip(high).enumerate() {
             if restore {
                 u.bind_cts(level);
             } else if u.sample_cts(level, self.now) {
                 self.deadline.set(None);
-                self.usart_lines_dirty = true;
+                self.usart_lines_dirty |= 1 << i;
+                self.usart_events.invalidate(1 << i);
             }
         }
     }
@@ -147,9 +149,12 @@ impl Stm32h743Bus {
             .min()
     }
     pub(super) fn sync_timers(&mut self, now: Tick) {
+        self.timer_events.invalidate_all();
         if self.adc.watched == 0 {
             for (i, t) in self.tim.iter_mut().enumerate() {
-                self.lines_dirty |= self.timer_requests.sync(i, t, now)
+                let changed = self.timer_requests.sync(i, t, now);
+                self.lines_dirty |= changed;
+                self.timer_lines_dirty |= changed
             }
         } else {
             self.sync_watched_timers(now)
@@ -162,9 +167,12 @@ impl Stm32h743Bus {
             if self.adc.watched & (1 << i) != 0 {
                 let (changed, edges) = self.timer_requests.sync_edges(i, t, now);
                 self.lines_dirty |= changed;
+                self.timer_lines_dirty |= changed;
                 self.adc.model.timer_edges(i, edges, now);
             } else {
-                self.lines_dirty |= self.timer_requests.sync(i, t, now);
+                let changed = self.timer_requests.sync(i, t, now);
+                self.lines_dirty |= changed;
+                self.timer_lines_dirty |= changed;
             }
         }
         self.adc_changed();
@@ -222,6 +230,8 @@ impl Stm32h743Bus {
                     self.now,
                 );
                 if captured != 0 {
+                    self.timer_events.invalidate(1 << i);
+                    self.timer_lines_dirty = true;
                     if self.adc.watched & (1 << i) != 0 {
                         self.adc.model.timer_edges(
                             i,
@@ -254,6 +264,8 @@ impl Stm32h743Bus {
         self.deadline.set(None);
         self.lines_dirty = true;
         let i = id as usize;
+        self.timer_events.invalidate(1 << i);
+        self.timer_lines_dirty = true;
         let before = (self.adc.watched & (1 << i) != 0).then(|| {
             let t = &mut self.tim[i];
             t.sync(self.now);

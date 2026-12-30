@@ -180,6 +180,7 @@ impl Stm32h743Bus {
     pub(super) fn write_dma(&mut self, c: usize, offset: u32, value: u32, lanes: u32) {
         self.deadline.set(None);
         self.lines_dirty = true;
+        self.dma_lines_dirty |= 0xff << (8 * c);
         let cr = offset >= reg::STREAM_BASE
             && (offset - reg::STREAM_BASE).is_multiple_of(reg::STREAM_STRIDE);
         let value = if cr { value & !CHSEL } else { value };
@@ -441,6 +442,7 @@ impl DmaPort for Stm32h743Bus {
             .map_err(|_| DmaPortError)
     }
     fn dma_irq_dirty(&mut self) {
+        self.dma_lines_dirty = u16::MAX;
         self.lines_dirty = true
     }
     fn transfer_complete(&mut self, c: usize, s: usize) {
