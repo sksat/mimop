@@ -185,6 +185,7 @@ impl mimop_core::state::RestoreState for Peripherals {
             pio0, pio1, pwm, rtc, io_bank0, clocks, xosc, pll_sys, pll_usb, usb, watchdog,
             leniency, psm, resets, vreg
         );
+        i2c_bus.validate_routes(spi_bus)?;
         for stub in stubs {
             mimop_core::state::RestoreState::validate_restored(stub)?;
         }
@@ -252,6 +253,30 @@ pub(crate) struct Drive {
 }
 
 impl Peripherals {
+    /// Attach to the SPI controller selected by the declared GPIOs.
+    pub fn attach_spi_target(
+        &mut self,
+        t: Box<dyn mimop_components::spi_target::SpiTarget>,
+    ) -> Result<usize, String> {
+        self.i2c_bus.attach_spi_target(&mut self.spi_bus, t)
+    }
+
+    /// Attach to the I2C controller selected by the declared GPIOs.
+    pub fn attach_i2c_target(
+        &mut self,
+        t: Box<dyn mimop_components::i2c_target::I2cTarget>,
+    ) -> Result<usize, String> {
+        self.i2c_bus.attach_i2c_target(&self.spi_bus, t)
+    }
+
+    pub fn attach_bus_component(
+        &mut self,
+        spec: &mimop_core::bus_component::BusComponentSpec,
+    ) -> Result<usize, String> {
+        self.i2c_bus.check_spi(&self.spi_bus, spec)?;
+        self.spi_bus.attach(spec)
+    }
+
     pub(crate) fn refresh_spi_due(&mut self) {
         let stable = self.xosc.stable_at();
         self.i2c_bus.set_spi_due(
@@ -6572,6 +6597,7 @@ impl DebugTarget for Rp2040System {
         // Preserve externally injected GPIO state — reset disconnects the
         // SoC, not the external wiring (board, circuit, test harness).
         let spi_bus = std::mem::take(&mut self.periph.spi_bus);
+        let mut i2c_bus = std::mem::take(&mut self.periph.i2c_bus);
         let usb = std::mem::take(&mut self.periph.usb);
         let ext_gpio = self.external_gpio_input;
         let board_gpio = self.board_gpio_input;
@@ -6588,6 +6614,7 @@ impl DebugTarget for Rp2040System {
         *self = Rp2040System::with_errata(errata.config(variant, ERRATA))
             .expect("preserved RP2040 variant");
         self.periph.spi_bus = spi_bus;
+        self.periph.i2c_bus.inherit_targets(&mut i2c_bus);
         self.periph.usb = usb;
         self.periph.reset_usb(0);
         self.boot_mode = boot_mode;

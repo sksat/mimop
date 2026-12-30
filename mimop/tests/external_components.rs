@@ -1,4 +1,5 @@
 //! Host-defined models. No board internals or test-only constructors.
+use mimop::boards::pico::PicoSystem as Pico;
 use mimop::{
     boards::nucleo_f411re::NucleoF411reSystem as Nucleo,
     components::{
@@ -67,6 +68,7 @@ impl SpiTarget for Shift {
 }
 #[derive(Clone, Debug, Default)]
 struct Counter {
+    alternate_address: bool,
     pico: bool,
     value: u8,
 }
@@ -101,7 +103,7 @@ impl Component for Counter {
 }
 impl I2cTarget for Counter {
     fn address(&self) -> u8 {
-        0x50
+        0x50 + u8::from(self.alternate_address)
     }
     fn start(&mut self) {}
     fn write(&mut self, b: u8) -> bool {
@@ -279,4 +281,105 @@ fn duplicate_instance_ids_are_rejected_on_save() {
         b.save_state(),
         Err(StateError::DuplicateComponent(_))
     ));
+}
+#[test]
+fn pico_resumes_selected_spi_and_addressed_i2c() {
+    let mut board = Pico::new();
+    board.set_gpio_input(0x30);
+    let s = board.soc_mut();
+    let p = &mut s.periph;
+    p.attach_spi_target(Box::new(Shift {
+        pico: true,
+        ..Default::default()
+    }))
+    .unwrap();
+    p.attach_i2c_target(Box::new(Counter {
+        pico: true,
+        ..Default::default()
+    }))
+    .unwrap();
+    // RP2040 §§2.19.2, 4.3. SPI0 on GP16..19, I2C0 on GP4/5 with pull-ups.
+    for n in [16, 18, 19, 4, 5] {
+        p.io_bank0
+            .write(0x40014004 + 8 * n, if n < 6 { 3 } else { 1 });
+    }
+    p.clocks
+        .write(0x48, 2048, mimop::rp2040::bus::WriteKind::Normal);
+    p.spi0.write(0, 7);
+    p.spi0.write(4, 2);
+    p.spi0.write(16, 2);
+    for (offset, v) in [(0, 0x63), (4, 0x50), (0x14, 8), (0x18, 8), (0x6c, 1)] {
+        p.i2c0.write(offset, v);
+    }
+    // STR to SSPDR, two read commands to IC_DATA_CMD, then B .;
+    // re-enter at a fourth STR once the first I2C byte has arrived.
+    let pc = 0x20000000;
+    s.bus.sram_mut().load(
+        pc,
+        &[
+            0xaa, 0x60, 0x20, 0x61, 0x21, 0x61, 0xfe, 0xe7, 0xab, 0x60, 0xfe, 0xe7,
+        ],
+    );
+    s.core0.cpu.pc = pc;
+    s.core0.cpu.sp_main = 0x20042000;
+    s.core0.cpu.r[..6].copy_from_slice(&[0x100, 0x300, 42, 77, 0x40044000, 0x4003c000]);
+    for _ in 0..1000 {
+        s.step_one();
+        if s.periph.i2c0.rx_level() == 1 {
+            break;
+        }
+    }
+    assert_eq!(s.periph.i2c0.rx_level(), 1);
+    assert_eq!(s.periph.spi0.read_dr(), 0);
+    s.core0.cpu.pc = pc + 8;
+    s.step_one();
+    assert!(s.periph.spi0.shifting());
+    let bytes = board.save_state().unwrap();
+    let mut copy = Pico::new();
+    registry(true).restore(&mut copy, &bytes).unwrap();
+    for b in [&mut board, &mut copy] {
+        let s = b.soc_mut();
+        for _ in 0..300 {
+            s.step_one();
+        }
+        assert_eq!(s.periph.spi0.read_dr(), 42);
+        assert_eq!(s.periph.i2c0.read_data_cmd(), 1);
+        assert_eq!(s.periph.i2c0.read_data_cmd(), 2);
+    }
+    assert!(board.save_state().unwrap() == copy.save_state().unwrap());
+}
+
+#[test]
+fn pico_checks_route_conflicts_and_factory_address() {
+    let mut board = Pico::new();
+    let p = &mut board.soc_mut().periph;
+    p.attach_i2c_target(Box::new(Counter {
+        pico: true,
+        ..Default::default()
+    }))
+    .unwrap();
+    assert!(
+        p.attach_bus_component(&"spi-echo,sck=GP6,mosi=GP7,cs=GP4".parse().unwrap())
+            .is_err()
+    );
+    assert!(
+        p.attach_i2c_target(Box::new(Counter {
+            pico: true,
+            ..Default::default()
+        }))
+        .is_err()
+    );
+    let bytes = board.save_state().unwrap();
+    let mut wrong = Registry::default();
+    wrong
+        .register_i2c("test.counter", || {
+            Box::new(Counter {
+                pico: true,
+                alternate_address: true,
+                ..Default::default()
+            })
+        })
+        .unwrap();
+    assert!(wrong.restore(&mut board, &bytes).is_err());
+    assert!(bytes == board.save_state().unwrap());
 }

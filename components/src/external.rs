@@ -44,7 +44,9 @@ pub struct Registry(BTreeMap<String, Factory>);
 
 // Serde's Deserialize has no context argument. Install factories only for
 // the duration of synchronous decoding, including recursive host calls.
-thread_local! {static ACTIVE:RefCell<Registry>=const{RefCell::new(Registry(BTreeMap::new()))};}
+thread_local! {
+    static ACTIVE: RefCell<Registry> = const {RefCell::new(Registry(BTreeMap::new()))};
+}
 struct Scope(Registry);
 impl Drop for Scope {
     fn drop(&mut self) {
@@ -93,11 +95,27 @@ struct Snapshot<'a> {
     #[serde(borrow)]
     id: &'a str,
     version: u32,
+    address: Option<u8>,
     #[serde(borrow)]
     bytes: &'a [u8],
 }
 
-fn save<S: Serializer>(c: &dyn Component, s: S) -> Result<S::Ok, S::Error> {
+// RP ports store the pad route but have no separate address table.
+trait Settings: Component {
+    fn saved_address(&self) -> Option<u8>;
+}
+impl Settings for dyn SpiTarget {
+    fn saved_address(&self) -> Option<u8> {
+        None
+    }
+}
+impl Settings for dyn I2cTarget {
+    fn saved_address(&self) -> Option<u8> {
+        Some(self.address())
+    }
+}
+
+fn save<S: Serializer>(c: &(impl Settings + ?Sized), s: S) -> Result<S::Ok, S::Error> {
     let id = c.id();
     mimop_core::state::claim_component(id)
         .map_err(|e| serde::ser::Error::custom(e.during_codec()))?;
@@ -114,13 +132,14 @@ fn save<S: Serializer>(c: &dyn Component, s: S) -> Result<S::Ok, S::Error> {
     Snapshot {
         id,
         version: c.version(),
+        address: c.saved_address(),
         bytes: &bytes,
     }
     .serialize(s)
 }
 
 impl Snapshot<'_> {
-    fn load<T: ?Sized + Component>(
+    fn load<T: ?Sized + Settings>(
         &self,
         make: impl FnOnce(Factory) -> Option<Box<T>>,
     ) -> Result<Box<T>, StateError> {
@@ -133,10 +152,10 @@ impl Snapshot<'_> {
         let mut target = factory
             .and_then(make)
             .ok_or_else(|| StateError::UnknownComponent(id.into()))?;
-        if target.id() != id {
+        if target.id() != id || target.saved_address() != self.address {
             return Err(StateError::ComponentData(
                 id.into(),
-                "factory id mismatch".into(),
+                "factory id or address mismatch".into(),
             ));
         }
         if target.version() != self.version {
@@ -145,7 +164,10 @@ impl Snapshot<'_> {
         target
             .restore(self.bytes)
             .map_err(|e| StateError::ComponentData(id.into(), e))?;
-        if target.id() != id || target.version() != self.version {
+        if target.id() != id
+            || target.version() != self.version
+            || target.saved_address() != self.address
+        {
             return Err(StateError::ComponentData(
                 id.into(),
                 "identity changed".into(),

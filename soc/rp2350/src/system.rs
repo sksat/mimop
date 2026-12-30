@@ -1360,6 +1360,7 @@ impl mimop_core::state::RestoreState for Peripherals {
             sysctrl, sio, io_bank0, uart0, uart1, spi_bus, spi0, spi1, i2c0, i2c1, i2c_bus, adc,
             pwm, timer0, timer1, pio0, pio1, pio2, hstx
         );
+        i2c_bus.validate_routes(spi_bus)?;
         if let Some(qmi) = qmi
             && qmi.flash.capacity != RP2350_MEMORY_MAP.xip_size
         {
@@ -1413,6 +1414,30 @@ fn qspi_inte(addr: u32) -> bool {
 }
 
 impl Peripherals {
+    /// Attach to the SPI controller selected by the declared GPIOs.
+    pub fn attach_spi_target(
+        &mut self,
+        t: Box<dyn mimop_components::spi_target::SpiTarget>,
+    ) -> Result<usize, String> {
+        self.i2c_bus.attach_spi_target(&mut self.spi_bus, t)
+    }
+
+    /// Attach to the I2C controller selected by the declared GPIOs.
+    pub fn attach_i2c_target(
+        &mut self,
+        t: Box<dyn mimop_components::i2c_target::I2cTarget>,
+    ) -> Result<usize, String> {
+        self.i2c_bus.attach_i2c_target(&self.spi_bus, t)
+    }
+
+    pub fn attach_bus_component(
+        &mut self,
+        spec: &mimop_core::bus_component::BusComponentSpec,
+    ) -> Result<usize, String> {
+        self.i2c_bus.check_spi(&self.spi_bus, spec)?;
+        self.spi_bus.attach(spec)
+    }
+
     pub(crate) fn refresh_spi_due(&mut self) {
         let stable = self.sysctrl.xosc.stable_at();
         self.i2c_bus.set_spi_due(
@@ -3161,6 +3186,9 @@ impl Rp2350System {
         next.set_fault_policy(self.fault_policy());
         next.set_mmio_policy(self.mmio_policy());
         next.periph.spi_bus = std::mem::take(&mut self.periph.spi_bus);
+        next.periph
+            .i2c_bus
+            .inherit_targets(&mut self.periph.i2c_bus);
         next.periph.sysctrl.usb.host = std::mem::take(&mut self.periph.sysctrl.usb.host);
         next.periph.sysctrl.usb.cable = self.periph.sysctrl.usb.cable;
         next.periph.schedule_usb(0);

@@ -585,8 +585,7 @@ impl mimop_core::board_io::BoardInput for XiaoRp2040System {
     ) -> Result<usize, mimop_core::board_io::InputError> {
         self.system
             .periph
-            .spi_bus
-            .attach(spec)
+            .attach_bus_component(spec)
             .map_err(mimop_core::board_io::InputError::InvalidArgument)
     }
     fn bus_components(&self) -> Vec<mimop_core::bus_component::BusComponentInfo> {

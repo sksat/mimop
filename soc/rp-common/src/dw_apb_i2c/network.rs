@@ -208,6 +208,14 @@ impl Network {
             let mut master = master;
             while let Some(at) = line.bus.next_event().filter(|at| *at <= now) {
                 let event = line.bus.take_due(at).unwrap();
+                // RP2040 §2.19.2. Sample routed pads at byte boundaries,
+                // only when a bus event actually fires.
+                if line.bus.port.has_routes() {
+                    line.bus.port.refresh_links(|r| {
+                        let pins = (1u64 << r.scl) | (1u64 << r.sda);
+                        mask & pins == pins
+                    });
+                }
                 let response = line.deliver(event, target.as_deref_mut());
                 let next = if let Some(m) = master.as_deref_mut() {
                     line.controller(m, event, response)
@@ -268,10 +276,22 @@ impl Line {
 }
 mod external;
 mod master;
+mod wiring;
 impl mimop_core::state::RestoreState for Network {
     fn validate_restored(&self) -> Result<(), mimop_core::state::StateError> {
         for (i, l) in self.lines.iter().enumerate() {
             l.bus.validate_restored()?;
+            if l.bus
+                .port
+                .routes()
+                .iter()
+                .filter_map(|l| l.route)
+                .any(|r| r.scl >= 30 || r.sda >= 30)
+            {
+                return Err(mimop_core::state::StateError::InvalidState(
+                    "RP I2C pins".into(),
+                ));
+            }
             if self.wire.is_some_and(|pins| {
                 pins.iter()
                     .enumerate()
