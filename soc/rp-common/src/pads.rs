@@ -2,7 +2,7 @@
 
 /// Effective pad controls, separate from software readback because RP2350
 /// isolation freezes the controls. Bit vectors change only on writes.
-#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct PadBank {
     pub ie: u64,
     pub od: u64,

@@ -1,9 +1,11 @@
-//! IO_BANK0 (GPIO function select) shared by RP-family SoCs.
+//! IO_BANK0 and IO_QSPI shared by RP-family SoCs.
 //!
 //! Parameterized over the MMIO base and pin count: RP2040 has 30 pins at
 //! 0x40014000, RP2350 has 48 pins at 0x40028000. Register layout
 //! (GPIOx_STATUS / GPIOx_CTRL pairs, 8 bytes per pin) is identical.
 
+mod qspi;
+pub use qspi::{QspiIo, QspiSource};
 use std::collections::HashMap;
 
 /// FUNCSEL values used by the emulator:
@@ -21,7 +23,7 @@ pub const FUNCSEL_PIO0: u8 = 6;
 pub const FUNCSEL_PIO1: u8 = 7;
 pub const FUNCSEL_PIO2: u8 = 8;
 
-#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct IoBank0 {
     /// MMIO base address of the 4KB register block.
     base: u32,
@@ -42,7 +44,7 @@ pub struct IoBank0 {
     registers: HashMap<u32, u32>,
 }
 
-#[derive(Debug, Clone, Copy, Default)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 struct Override {
     force: u64,
     xor: u64,
@@ -55,7 +57,7 @@ impl Override {
     }
 }
 
-#[derive(Debug, Clone, Default, serde::Serialize, serde::Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 struct GpioIrq {
     previous: u64,
     edges: [u32; 6],
@@ -66,10 +68,11 @@ struct GpioIrq {
 impl IoBank0 {
     // RP2040 §2.19.6.1, RP2350 §9.11.1. Each row has eight GPIOs per word.
     fn irq_register(&self, offset: u32) -> Option<(usize, usize)> {
-        let (base, width) = if self.pin_count() == 30 {
-            (0xf0, 4)
-        } else {
-            (0x230, 6)
+        let (base, width) = match self.pin_count() {
+            6 => (0x30, 1),
+            8 => (0x218, 1),
+            30 => (0xf0, 4),
+            _ => (0x230, 6),
         };
         let word = offset.checked_sub(base)? as usize / 4;
         (word < 10 * width).then_some((word / width, word % width))
@@ -130,7 +133,7 @@ impl IoBank0 {
         }
     }
     fn valid_bits(&self, word: usize) -> u32 {
-        if self.pin_count() == 30 && word == 3 {
+        if matches!((self.pin_count(), word), (30, 3) | (6, 0)) {
             0xffffff
         } else {
             u32::MAX
@@ -173,6 +176,10 @@ impl IoBank0 {
     }
     /// RP2350 §9.11.1 IRQSUMMARY, split by ACCESSCTRL.GPIO_NSMASK.
     pub fn summary(&self, offset: u32, ns: u64) -> u32 {
+        if self.pin_count() == 8 {
+            let pins = self.pending_pins(((offset - 0x200) / 8) as usize);
+            return (pins & if offset & 4 == 0 { !ns } else { ns }) as u32;
+        }
         let pins = self.pending_pins(((offset - 0x200) / 16) as usize);
         let mask = if offset & 8 == 0 { !ns } else { ns };
         ((pins & mask) >> ((offset & 4) * 8)) as u32
@@ -181,7 +188,7 @@ impl IoBank0 {
     // GPIOx_CTRL fields in OUTOVER, OEOVER, INOVER, IRQOVER order (RP2040 §2.19.6.1, RP2350 §9.11).
     fn update_overrides(&mut self, pin: usize, value: u32) {
         let bit = 1u64 << pin;
-        let shifts = if self.pin_count() == 30 {
+        let shifts = if matches!(self.pin_count(), 30 | 6) {
             [8, 12, 16, 28]
         } else {
             [12, 14, 16, 28]
@@ -225,7 +232,7 @@ impl IoBank0 {
             | bit(enable) << 13
             | bit(pads) << 17
             | bit(self.overrides[3].apply(pads)) << 26;
-        if self.pin_count() == 30 {
+        if matches!(self.pin_count(), 30 | 6) {
             value |= bit(out) << 8 | bit(oe) << 12 | bit(self.inputs(pads)) << 19 | bit(pads) << 24;
         }
         value
