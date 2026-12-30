@@ -421,7 +421,15 @@ fn bus_spi_dma() {
     let mut b = boot(&f.spi_dma);
     b.attach_spi_device(Spi2, SpiDeviceModel::register_file(), None);
     let mut ends = Vec::new();
+    let mut sent = Vec::new();
     while ends.len() < 10 && b.soc().current_tick().0 < 300_000 {
+        // The example initializes 16 bytes past LONG_BUFFER. Depending on the
+        // order of the two buffers, that overwrites the first transfer, as on
+        // a real board, so take the bytes that the DMA is about to send.
+        let source = b.soc_mut().cpu_read32(0x4002_001c).unwrap();
+        if sent.is_empty() && source != 0 {
+            sent = b.soc().bus().memory_slice(source, 10).unwrap().to_vec();
+        }
         let due = b.soc().bus().next_event();
         assert!(b.step_one(), "{}", b.debug_summary());
         if due == Some(b.soc().current_tick()) {
@@ -433,21 +441,19 @@ fn bus_spi_dma() {
     assert_eq!(ends.len(), 10);
     // The 1 MHz request rounds down to PLL1Q / 256.
     assert!(ends.windows(2).all(|w| w[1] - w[0] == 2048));
-    assert_eq!(
-        &spi_regs(&b, Spi2).0[96..105],
-        &[97, 98, 99, 100, 101, 102, 103, 104, 105]
-    );
+    let first = usize::from(sent[0]);
+    assert_eq!(&spi_regs(&b, Spi2).0[first..first + 9], &sent[1..]);
     let end = ends[9] + 0x20010 * 2048;
     run(&mut b, end - 1024);
     let copy = replay_from(&b);
     run(&mut b, end + 5000);
     same_run(&b, copy);
     let (regs, command) = spi_regs(&b, Spi2);
-    assert_eq!(command, Some((121, false)));
+    assert_eq!(command, Some((sent[0].wrapping_add(25), false)));
     // The final 64 little-endian words wrap around the 256-byte register file.
     for i in 0x7fc4u32..0x8004 {
         for (offset, byte) in i.to_le_bytes().into_iter().enumerate() {
-            assert_eq!(regs[(105 + 4 * i as usize + offset) % 256], byte);
+            assert_eq!(regs[(first + 9 + 4 * i as usize + offset) % 256], byte);
         }
     }
     let s = b.soc_mut();
@@ -518,14 +524,20 @@ fn bus_i2c4_bdma() {
     // Mask only I2C4_EV to reach the autonomous read without altering the ELF.
     b.soc_mut().cpu_write32(NVIC_ICER2, 1 << 31).unwrap();
     let copy = replay_from(&b);
+    let mut read_start = None;
     while !b.is_halted()
         && b.soc().current_tick().0 < 600_000
         && b.soc_mut().cpu_read32(BDMA_NDTR0) != Ok(0)
     {
         b.step_one();
+        let reading = b.soc_mut().cpu_read32(I2C4_CR2).unwrap() & (1 << 10) != 0;
+        if reading && read_start.is_none() {
+            read_start = Some(b.soc().current_tick().0);
+        }
     }
     // The read finishes while the CPU stays in CStop at the example's WFI loop.
-    assert_eq!(b.soc().current_tick(), Tick(257_915));
+    let read_end = b.soc().current_tick().0;
+    assert_eq!(read_end - read_start.unwrap(), 198_399);
     let wfi_pc = b.soc().cpu().pc();
     assert_eq!(
         b.soc().snapshot().power,
@@ -557,7 +569,7 @@ fn bus_i2c4_bdma() {
     b.soc_mut().cpu_write32(NVIC_ISER2, 1 << 31).unwrap();
     let copy = replay_from(&b);
     assert!(b.step_one());
-    assert_eq!(b.soc().current_tick(), Tick(257_916));
+    assert_eq!(b.soc().current_tick(), Tick(read_end + 1));
     assert_eq!(b.soc().cpu().exception_number, 16 + 95);
     assert_eq!(
         b.soc().snapshot().power,
