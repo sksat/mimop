@@ -23,9 +23,10 @@ interface MockBridge {
   is_halted: ReturnType<typeof vi.fn>;
   halt_reason: ReturnType<typeof vi.fn>;
   current_tick: ReturnType<typeof vi.fn>;
-  drain_uart_tx_string: ReturnType<typeof vi.fn>;
+  drain_uart_tx_bytes: ReturnType<typeof vi.fn>;
   poll_rtt: ReturnType<typeof vi.fn>;
   drain_rtt_string: ReturnType<typeof vi.fn>;
+  drain_rtt_bytes: ReturnType<typeof vi.fn>;
   has_rtt: ReturnType<typeof vi.fn>;
   has_defmt: ReturnType<typeof vi.fn>;
   is_rp2040: ReturnType<typeof vi.fn>;
@@ -88,9 +89,10 @@ function createMockBridge(overrides: Partial<MockBridge> = {}): MockBridge {
     current_tick: vi.fn(() => 0),
     // WF-D: takes a required `port`; the default mock ignores it and
     // reports "no output" for every port.
-    drain_uart_tx_string: vi.fn(() => ""),
+    drain_uart_tx_bytes: vi.fn(() => bytes("")),
     poll_rtt: vi.fn(),
     drain_rtt_string: vi.fn(() => ""),
+    drain_rtt_bytes: vi.fn(() => bytes("")),
     has_rtt: vi.fn(() => false),
     has_defmt: vi.fn(() => false),
     is_rp2040: vi.fn(() => false),
@@ -252,7 +254,7 @@ describe("saved state worker transaction", () => {
     const events: WorkerEvent[] = [];
     let buffered = "old";
     const bridge = createMockBridge({
-      drain_uart_tx_string: vi.fn((port: number) => { if (port !== 0) return ""; const out = buffered; buffered = ""; return out; }),
+      drain_uart_tx_bytes: vi.fn((port: number) => { if (port !== 0) return bytes(""); const out = bytes(buffered); buffered = ""; return out; }),
       restore_state: vi.fn(() => { buffered = "restored"; }),
     });
     const handle = createHandler((event) => events.push(event), () => bridge as unknown as ScenarioBridgeLike);
@@ -262,11 +264,11 @@ describe("saved state worker transaction", () => {
     handle({ type: "restore_state", data: new Uint8Array([9]) });
     const uart = events.filter((event) => event.type === "uart");
     expect(uart).toEqual([
-      { type: "uart", port: 0, data: "old", epoch: 1 },
-      { type: "uart", port: 0, data: "restored", epoch: 2 },
+      { type: "uart", port: 0, data: bytes("old"), epoch: 1 },
+      { type: "uart", port: 0, data: bytes("restored"), epoch: 2 },
     ]);
     expect(events.findIndex((event) => event.type === "state_restored"))
-      .toBeLessThan(events.findIndex((event) => event.type === "uart" && event.data === "restored"));
+      .toBeLessThan(events.findIndex((event) => event.type === "uart" && new TextDecoder().decode(event.data) === "restored"));
   });
   it("refuses a restore while running and keeps running", () => {
     const events: WorkerEvent[] = [];
@@ -324,7 +326,7 @@ describe("saved state worker transaction", () => {
   });
   it("returns a restore error when old output cannot be drained", () => {
     const events: WorkerEvent[] = [];
-    const bridge = createMockBridge({ drain_uart_tx_string: vi.fn(() => { throw Error("UART failed"); }) });
+    const bridge = createMockBridge({ drain_uart_tx_bytes: vi.fn(() => { throw Error("UART failed"); }) });
     const handle = createHandler((event) => events.push(event), () => bridge as unknown as ScenarioBridgeLike);
     handle({ type: "init", board: "pico" });
     expect(() => handle({ type: "restore_state", data: new Uint8Array([9]) })).not.toThrow();
@@ -426,10 +428,11 @@ describe("recorded board inputs", () => {
     const handle = createHandler((event) => events.push(event), () => bridge as unknown as ScenarioBridgeLike);
     handle({ type: "init", board: "pico" });
     handle({ type: "load_elf", data: new Uint8Array([1]) });
-    handle({ type: "push_uart_rx", port: 0, data: new Uint8Array([1, 2, 3, 4]) });
+    handle({ type: "push_uart_rx", port: 0, data: new Uint8Array([0, 128, 255, 4]) });
     handle({ type: "step" });
     handle({ type: "step" });
-    expect(events.filter((event) => event.type === "input_applied").map((event) => event.type === "input_applied" && event.entry.action.kind === "uart" ? event.entry.action.bytes : [])).toEqual([[1, 2], [3]]);
+    expect(events.filter((event) => event.type === "input_applied").map((event) => event.type === "input_applied" && event.entry.action.kind === "uart" ? event.entry.action.bytes : [])).toEqual([[0, 128], [255]]);
+    expect(events.filter(event => event.type === "input_applied").map(event => event.epoch)).toEqual([1, 1]);
     expect(events.some((event) => event.type === "warning" && event.message.includes("rejected"))).toBe(true);
   });
 
@@ -602,10 +605,10 @@ describe("scenario worker", () => {
       }),
       scenario_stop: vi.fn(() => JSON.stringify({ status: "stopped", tick })),
     };
-    scenario.drain_uart_tx_string
-      .mockReturnValueOnce("")
-      .mockReturnValueOnce("")
-      .mockReturnValueOnce("scenario output");
+    scenario.drain_uart_tx_bytes
+      .mockReturnValueOnce(bytes(""))
+      .mockReturnValueOnce(bytes(""))
+      .mockReturnValueOnce(bytes("scenario output"));
     const load = vi.fn(async () => ({
       create: () => scenario as unknown as ScenarioBridgeLike,
       compile: () => '{"ok":true}',
@@ -627,7 +630,7 @@ describe("scenario worker", () => {
     expect(scenario.step_one).not.toHaveBeenCalled();
     await vi.waitFor(() => expect(events.some((e) => e.type === "scenario_done")).toBe(true));
     expect(events).toContainEqual(expect.objectContaining({ type: "scenario_done", epoch: 2, tick: 10, passed: true }));
-    expect(events).toContainEqual({ type: "uart", port: 0, data: "scenario output", epoch: 2 });
+    expect(events).toContainEqual({ type: "uart", port: 0, data: bytes("scenario output"), epoch: 2 });
     expect(events).toContainEqual(expect.objectContaining({ type: "state", tick: 10, running: false }));
     handle({ type: "step" });
     handle({ type: "reset" });
@@ -723,33 +726,54 @@ describe("emulator worker message handler", () => {
   function createTestHandler() {
     return createHandler(postMessage, mockCreateEmulator);
   }
+  it("transfers raw buffers and keeps decoded defmt separate", () => {
+    const sent: WorkerEvent[] = [];
+    const handle = createHandler((event, transfer) => {
+      sent.push(structuredClone(event, { transfer }));
+    }, mockCreateEmulator);
+    handle({ type: "init", board: "pico" });
+    const uart = Uint8Array.of(0, 128, 255);
+    const raw = Uint8Array.of(227, 129);
+    mockBridge.drain_uart_tx_bytes.mockReturnValueOnce(uart);
+    mockBridge.has_rtt.mockReturnValue(true);
+    mockBridge.drain_rtt_bytes.mockReturnValueOnce(raw);
+    handle({ type: "step" });
+    expect(uart.byteLength + raw.byteLength).toBe(0);
+    expect(sent).toContainEqual({ type: "uart", data: Uint8Array.of(0, 128, 255), port: 0, epoch: 0 });
+    expect(sent).toContainEqual({ type: "rtt", data: Uint8Array.of(227, 129), format: "raw", epoch: 0 });
+    mockBridge.has_defmt.mockReturnValue(true);
+    mockBridge.drain_rtt_string.mockReturnValueOnce("formatted");
+    handle({ type: "step" });
+    expect(sent).toContainEqual({ type: "rtt", data: "formatted", format: "defmt", epoch: 0 });
+  });
+
   it("tags RTT drained after load and reset with the current epoch", () => {
     const handler = createTestHandler();
     handler({ type: "init", board: "pico" });
     mockBridge.has_rtt.mockReturnValue(true);
-    mockBridge.drain_rtt_string
-      .mockReturnValueOnce("")
-      .mockReturnValueOnce("after load");
+    mockBridge.drain_rtt_bytes
+      .mockReturnValueOnce(bytes(""))
+      .mockReturnValueOnce(bytes("after load"));
     handler({ type: "load_elf", data: new Uint8Array([1]) });
     handler({ type: "step" });
     expect(posted).toContainEqual({
-      type: "rtt", data: "after load", format: "raw", epoch: 1,
+      type: "rtt", data: bytes("after load"), format: "raw", epoch: 1,
     });
-    mockBridge.drain_rtt_string
-      .mockReturnValueOnce("")
-      .mockReturnValueOnce("after reset");
+    mockBridge.drain_rtt_bytes
+      .mockReturnValueOnce(bytes(""))
+      .mockReturnValueOnce(bytes("after reset"));
     handler({ type: "reset" });
     handler({ type: "step" });
     expect(posted).toContainEqual({
-      type: "rtt", data: "after reset", format: "raw", epoch: 2,
+      type: "rtt", data: bytes("after reset"), format: "raw", epoch: 2,
     });
-    mockBridge.drain_rtt_string
-      .mockReturnValueOnce("")
-      .mockReturnValueOnce("new firmware");
+    mockBridge.drain_rtt_bytes
+      .mockReturnValueOnce(bytes(""))
+      .mockReturnValueOnce(bytes("new firmware"));
     handler({ type: "load_elf", data: new Uint8Array([2]) });
     handler({ type: "step" });
     expect(posted).toContainEqual({
-      type: "rtt", data: "new firmware", format: "raw", epoch: 3,
+      type: "rtt", data: bytes("new firmware"), format: "raw", epoch: 3,
     });
   });
   it("tags warnings with the generation in which they were produced", () => {
@@ -780,9 +804,9 @@ describe("emulator worker message handler", () => {
       handler({ type: "reset" });
       expect(mockBridge.load_elf).toHaveBeenLastCalledWith(good);
       expect(mockBridge.load_elf).toHaveBeenCalledTimes(2);
-      mockBridge.drain_uart_tx_string.mockReturnValueOnce("fresh");
+      mockBridge.drain_uart_tx_bytes.mockReturnValueOnce(bytes("fresh"));
       handler({ type: "step" });
-      expect(posted).toContainEqual({ type: "uart", port: 0, data: "fresh", epoch: 2 });
+      expect(posted).toContainEqual({ type: "uart", port: 0, data: bytes("fresh"), epoch: 2 });
       expect(posted.filter(e => e.type === "load_done")).toHaveLength(2);
       expect(posted.filter(e => e.type === "state").at(-1)).toMatchObject({ running: false });
     });
@@ -870,18 +894,18 @@ describe("emulator worker message handler", () => {
       // bytes still buffered belong to the previous firmware. Draining
       // port 0 only (the pre-WF-D behaviour) left UART1's tail in the
       // FIFO to prepend itself to the next firmware's first output.
-      mockBridge.drain_uart_tx_string.mockImplementation(
-        (port: number) => `stale${port}`,
+      mockBridge.drain_uart_tx_bytes.mockImplementation(
+        (port: number) => bytes(`stale${port}`),
       );
 
       const handler = createTestHandler();
       handler({ type: "init", board: "pico" });
-      mockBridge.drain_uart_tx_string.mockClear();
+      mockBridge.drain_uart_tx_bytes.mockClear();
       posted.length = 0;
 
       handler({ type: "load_elf", data: new Uint8Array([1, 2, 3]) });
 
-      const drained = mockBridge.drain_uart_tx_string.mock.calls.map(
+      const drained = mockBridge.drain_uart_tx_bytes.mock.calls.map(
         (c) => c[0],
       );
       expect(drained).toContain(0);
@@ -949,8 +973,8 @@ describe("emulator worker message handler", () => {
     });
 
     it("drains UART on step and posts a port-tagged uart event", () => {
-      mockBridge.drain_uart_tx_string.mockImplementation((port: number) =>
-        port === 0 ? "hello" : "",
+      mockBridge.drain_uart_tx_bytes.mockImplementation((port: number) =>
+        bytes(port === 0 ? "hello" : ""),
       );
 
       const handler = createTestHandler();
@@ -960,7 +984,7 @@ describe("emulator worker message handler", () => {
       handler({ type: "step" });
 
       expect(posted).toContainEqual(
-        expect.objectContaining({ type: "uart", port: 0, data: "hello" }),
+        expect.objectContaining({ type: "uart", port: 0, data: bytes("hello") }),
       );
     });
 
@@ -973,15 +997,15 @@ describe("emulator worker message handler", () => {
 
       handler({ type: "step" });
 
-      expect(mockBridge.drain_uart_tx_string).toHaveBeenCalledWith(0);
+      expect(mockBridge.drain_uart_tx_bytes).toHaveBeenCalledWith(0);
     });
 
     it("drains every port the board exposes, tagging each event", () => {
       // WF-D: the whole point of the port table. Before it, the worker
       // drained port 0 only, so a firmware printing on UART1 looked
       // like a firmware that printed nothing.
-      mockBridge.drain_uart_tx_string.mockImplementation(
-        (port: number) => `from${port}`,
+      mockBridge.drain_uart_tx_bytes.mockImplementation(
+        (port: number) => bytes(`from${port}`),
       );
 
       const handler = createTestHandler();
@@ -990,21 +1014,21 @@ describe("emulator worker message handler", () => {
 
       handler({ type: "step" });
 
-      expect(mockBridge.drain_uart_tx_string).toHaveBeenCalledWith(0);
-      expect(mockBridge.drain_uart_tx_string).toHaveBeenCalledWith(1);
+      expect(mockBridge.drain_uart_tx_bytes).toHaveBeenCalledWith(0);
+      expect(mockBridge.drain_uart_tx_bytes).toHaveBeenCalledWith(1);
       expect(posted).toContainEqual(
-        expect.objectContaining({ type: "uart", port: 0, data: "from0" }),
+        expect.objectContaining({ type: "uart", port: 0, data: bytes("from0") }),
       );
       expect(posted).toContainEqual(
-        expect.objectContaining({ type: "uart", port: 1, data: "from1" }),
+        expect.objectContaining({ type: "uart", port: 1, data: bytes("from1") }),
       );
     });
 
     it("posts a uart event for UART1 alone when only UART1 has output", () => {
       // The failure this guards is a drain loop that tags every event
       // with the first port, or that stops after port 0 produces "".
-      mockBridge.drain_uart_tx_string.mockImplementation((port: number) =>
-        port === 1 ? "only-one" : "",
+      mockBridge.drain_uart_tx_bytes.mockImplementation((port: number) =>
+        bytes(port === 1 ? "only-one" : ""),
       );
 
       const handler = createTestHandler();
@@ -1014,7 +1038,7 @@ describe("emulator worker message handler", () => {
       handler({ type: "step" });
 
       expect(posted.filter((e) => e.type === "uart")).toEqual([
-        expect.objectContaining({ type: "uart", port: 1, data: "only-one" }),
+        expect.objectContaining({ type: "uart", port: 1, data: bytes("only-one") }),
       ]);
     });
 
@@ -1022,20 +1046,20 @@ describe("emulator worker message handler", () => {
       // Arduino UNO's ATmega328P has one USART; draining a port the
       // board does not have costs a boundary crossing per state tick
       // for a guaranteed-empty string.
-      mockBridge.drain_uart_tx_string.mockReturnValue("");
+      mockBridge.drain_uart_tx_bytes.mockReturnValue(bytes(""));
 
       const handler = createTestHandler();
       handler({ type: "init", board: "arduino-uno" });
-      mockBridge.drain_uart_tx_string.mockClear();
+      mockBridge.drain_uart_tx_bytes.mockClear();
 
       handler({ type: "step" });
 
-      const ports = mockBridge.drain_uart_tx_string.mock.calls.map((c) => c[0]);
+      const ports = mockBridge.drain_uart_tx_bytes.mock.calls.map((c) => c[0]);
       expect(new Set(ports)).toEqual(new Set([0]));
     });
 
     it("does not post uart event when empty", () => {
-      mockBridge.drain_uart_tx_string.mockReturnValue("");
+      mockBridge.drain_uart_tx_bytes.mockReturnValue(bytes(""));
 
       const handler = createTestHandler();
       handler({ type: "init", board: "pico" });
@@ -1149,8 +1173,8 @@ describe("emulator worker message handler", () => {
     it("drains UART on halt", () => {
       mockBridge.run_slice.mockReturnValue(100);
       mockBridge.is_halted.mockReturnValue(true);
-      mockBridge.drain_uart_tx_string.mockImplementation((port: number) =>
-        port === 0 ? "final output" : "",
+      mockBridge.drain_uart_tx_bytes.mockImplementation((port: number) =>
+        bytes(port === 0 ? "final output" : ""),
       );
 
       const handler = createTestHandler();
@@ -1162,7 +1186,7 @@ describe("emulator worker message handler", () => {
         expect.objectContaining({
           type: "uart",
           port: 0,
-          data: "final output",
+          data: bytes("final output"),
         }),
       );
     });
@@ -1173,8 +1197,8 @@ describe("emulator worker message handler", () => {
       // printed on UART1 and then halted lost its last output.
       mockBridge.run_slice.mockReturnValue(100);
       mockBridge.is_halted.mockReturnValue(true);
-      mockBridge.drain_uart_tx_string.mockImplementation((port: number) =>
-        port === 1 ? "uart1 tail" : "",
+      mockBridge.drain_uart_tx_bytes.mockImplementation((port: number) =>
+        bytes(port === 1 ? "uart1 tail" : ""),
       );
 
       const handler = createTestHandler();
@@ -1186,7 +1210,7 @@ describe("emulator worker message handler", () => {
         expect.objectContaining({
           type: "uart",
           port: 1,
-          data: "uart1 tail",
+          data: bytes("uart1 tail"),
         }),
       );
     });
@@ -1445,8 +1469,8 @@ describe("emulator worker message handler", () => {
   // ---- WF-G: UART event load generation ----
   describe("uart event epoch", () => {
     it("tags uart events with 0 before any firmware load", () => {
-      mockBridge.drain_uart_tx_string.mockImplementation((port: number) =>
-        port === 0 ? "boot" : "",
+      mockBridge.drain_uart_tx_bytes.mockImplementation((port: number) =>
+        bytes(port === 0 ? "boot" : ""),
       );
       const handler = createTestHandler();
       handler({ type: "init", board: "pico" });
@@ -1455,13 +1479,13 @@ describe("emulator worker message handler", () => {
       handler({ type: "step" });
 
       expect(posted.filter((e) => e.type === "uart")).toEqual([
-        { type: "uart", port: 0, data: "boot", epoch: 0 },
+        { type: "uart", port: 0, data: bytes("boot"), epoch: 0 },
       ]);
     });
 
     it("bumps the epoch on every load_elf", () => {
-      mockBridge.drain_uart_tx_string.mockImplementation((port: number) =>
-        port === 0 ? "out" : "",
+      mockBridge.drain_uart_tx_bytes.mockImplementation((port: number) =>
+        bytes(port === 0 ? "out" : ""),
       );
       const handler = createTestHandler();
       handler({ type: "init", board: "pico" });
@@ -1470,14 +1494,14 @@ describe("emulator worker message handler", () => {
       posted.length = 0;
       handler({ type: "step" });
       expect(posted.filter((e) => e.type === "uart")).toEqual([
-        { type: "uart", port: 0, data: "out", epoch: 1 },
+        { type: "uart", port: 0, data: bytes("out"), epoch: 1 },
       ]);
 
       handler({ type: "load_elf", data: new Uint8Array([2]) });
       posted.length = 0;
       handler({ type: "step" });
       expect(posted.filter((e) => e.type === "uart")).toEqual([
-        { type: "uart", port: 0, data: "out", epoch: 2 },
+        { type: "uart", port: 0, data: bytes("out"), epoch: 2 },
       ]);
     });
 
@@ -1486,8 +1510,8 @@ describe("emulator worker message handler", () => {
       // worker that only bumped on success would fall one generation
       // behind after a bad ELF and the hook would then discard every
       // byte the next firmware printed.
-      mockBridge.drain_uart_tx_string.mockImplementation((port: number) =>
-        port === 0 ? "after" : "",
+      mockBridge.drain_uart_tx_bytes.mockImplementation((port: number) =>
+        bytes(port === 0 ? "after" : ""),
       );
       mockBridge.load_elf.mockImplementation(() => {
         throw new Error("bad ELF");
@@ -1500,15 +1524,15 @@ describe("emulator worker message handler", () => {
       handler({ type: "step" });
 
       expect(posted.filter((e) => e.type === "uart")).toEqual([
-        { type: "uart", port: 0, data: "after", epoch: 1 },
+        { type: "uart", port: 0, data: bytes("after"), epoch: 1 },
       ]);
     });
 
     it("bumps the epoch when load_elf arrives before init", () => {
       // Same reasoning as the failed-load case: the command was sent, so
       // the hook has already advanced its own expectation.
-      mockBridge.drain_uart_tx_string.mockImplementation((port: number) =>
-        port === 0 ? "late" : "",
+      mockBridge.drain_uart_tx_bytes.mockImplementation((port: number) =>
+        bytes(port === 0 ? "late" : ""),
       );
       const handler = createTestHandler();
       handler({ type: "load_elf", data: new Uint8Array([1]) });
@@ -1518,7 +1542,7 @@ describe("emulator worker message handler", () => {
       handler({ type: "step" });
 
       expect(posted.filter((e) => e.type === "uart")).toEqual([
-        { type: "uart", port: 0, data: "late", epoch: 1 },
+        { type: "uart", port: 0, data: bytes("late"), epoch: 1 },
       ]);
     });
   });
@@ -2087,3 +2111,5 @@ it("delivers queued frames across board reset without touching the cable", () =>
   expect(bridge.set_ethernet_cable).not.toHaveBeenCalled();
   expect(events).toContainEqual({ type: "ethernet_frames", epoch: 1, bytes });
 });
+
+function bytes(text: string) { return new TextEncoder().encode(text); }

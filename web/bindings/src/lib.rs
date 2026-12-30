@@ -576,8 +576,12 @@ impl EmulatorBridge {
         true
     }
 
-    /// WF-D: drain the specified UART's TX buffer as a UTF-8 string
-    /// (lossy conversion — non-UTF-8 bytes become U+FFFD).
+    /// Drain as lossy UTF-8 for callers consuming complete messages.
+    pub fn drain_uart_tx_string(&mut self, port: u32) -> String {
+        String::from_utf8_lossy(&self.drain_uart_tx_bytes(port)).into_owned()
+    }
+
+    /// Preserve binary output and UTF-8 sequences split across polls.
     ///
     /// `port` is required, not defaulted: a TX drain that silently fell
     /// back to UART0 would misroute another port's output into the
@@ -596,15 +600,15 @@ impl EmulatorBridge {
     /// board's port table.
     ///
     /// Ports the board does not have (UART1 on Arduino UNO) return an
-    /// empty string — see `BoardSystem::drain_uart_tx`.
-    pub fn drain_uart_tx_string(&mut self, port: u32) -> String {
+    /// empty buffer — see `BoardSystem::drain_uart_tx`.
+    pub fn drain_uart_tx_bytes(&mut self, port: u32) -> Vec<u8> {
         let Ok(p) = u8::try_from(port) else {
-            return String::new();
+            return Vec::new();
         };
         #[cfg(feature = "scenario")]
         return self.scenario.drain_uart(&mut self.system, p);
         #[cfg(not(feature = "scenario"))]
-        String::from_utf8_lossy(&self.system.drain_uart_tx(p)).into_owned()
+        self.system.drain_uart_tx(p)
     }
 
     /// Explicitly poll RTT. Call after step_one() / step_batch() to capture
@@ -629,6 +633,11 @@ impl EmulatorBridge {
     /// RTT polling happens automatically inside `run_slice()` at tick-based
     /// intervals, so this only drains the buffer.
     pub fn drain_rtt_string(&mut self) -> String {
+        String::from_utf8_lossy(&self.drain_rtt_bytes()).into_owned()
+    }
+
+    /// Drain raw channel data without decoding at poll boundaries.
+    pub fn drain_rtt_bytes(&mut self) -> Vec<u8> {
         self.rtt_state
             .as_mut()
             .map(|r| r.drain_output())
@@ -917,7 +926,7 @@ mod tests {
         let mut bridge = EmulatorBridge::new("blue-pill").unwrap();
         bridge.load_elf(&elf).unwrap();
         bridge.run_slice(20_000.0);
-        assert_eq!(bridge.drain_uart_tx_string(0), "hello, blue pill\r\n");
+        assert_eq!(bridge.drain_uart_tx_bytes(0), b"hello, blue pill\r\n");
         for port in 1..=3 {
             assert_eq!(bridge.drain_uart_tx_string(port), "");
         }
@@ -944,7 +953,7 @@ mod tests {
         // A JS caller passing 256 must not wrap onto port 0 and steal
         // UART0's output — that is why the boundary type is u32.
         let mut bridge = EmulatorBridge::new("pico").unwrap();
-        assert_eq!(bridge.drain_uart_tx_string(256), "");
+        assert_eq!(bridge.drain_uart_tx_bytes(256), b"");
         assert_eq!(bridge.drain_uart_tx_string(u32::MAX), "");
     }
 }

@@ -8,7 +8,7 @@ function fixture(start: object, resumes: object[] = [], compiled: object = { ok:
   const scheduled: Array<() => void> = [];
   const bridge = {
     load_elf: vi.fn(), free: vi.fn(), current_tick: vi.fn(() => 0),
-    drain_rtt_string: vi.fn(() => ""),
+    drain_rtt_bytes: vi.fn(() => new Uint8Array()),
     ethernet_cable: vi.fn(() => true),
     host_gpio_drives_json: vi.fn(() => '{"2":"high"}'),
     host_adc_inputs_json: vi.fn(() => '{"0":1650}'),

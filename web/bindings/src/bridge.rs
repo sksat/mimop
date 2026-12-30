@@ -981,7 +981,7 @@ pub(crate) const RTT_POLL_INTERVAL: u64 = 12_500_000;
 pub(crate) struct RttState {
     poller: RttPoller,
     defmt: Option<DefmtDecoder>,
-    output_buffer: String,
+    output_buffer: Vec<u8>,
     pub(crate) next_poll_tick: u64,
     /// Whether the last polled data came from a defmt channel (actual channel detection).
     is_defmt_active: bool,
@@ -1017,7 +1017,7 @@ impl RttState {
         Some(RttState {
             poller: RttPoller::with_config(config),
             defmt,
-            output_buffer: String::new(),
+            output_buffer: Vec::new(),
             next_poll_tick: RTT_POLL_INTERVAL,
             is_defmt_active: false,
         })
@@ -1036,19 +1036,17 @@ impl RttState {
             self.is_defmt_active = is_defmt;
             if is_defmt && let Some(ref mut defmt) = self.defmt {
                 for line in defmt.decode(&data) {
-                    self.output_buffer.push_str(&line);
-                    self.output_buffer.push('\n');
+                    self.output_buffer.extend_from_slice(line.as_bytes());
+                    self.output_buffer.push(b'\n');
                 }
                 return;
             }
-            // Raw text fallback
-            let text = String::from_utf8_lossy(&data);
-            self.output_buffer.push_str(&text);
+            self.output_buffer.extend_from_slice(&data);
         }
     }
 
     /// Drain the buffered output.
-    pub fn drain_output(&mut self) -> String {
+    pub fn drain_output(&mut self) -> Vec<u8> {
         std::mem::take(&mut self.output_buffer)
     }
 }

@@ -227,7 +227,7 @@ export function createScenarioSession(ctx: ScenarioSessionContext) {
       ctx.postBootConfig();
       ctx.post({ type: "recording", epoch: ctx.uartEpoch, state: "invalid", reason: "a scenario ran; press Reset to record again" });
       ctx.discardAllUartTx();
-      ctx.emu.drain_rtt_string();
+      ctx.emu.drain_rtt_bytes();
       const result = JSON.parse(
         candidate.scenario_start(source, seed, limitTicks),
       ) as Record<string, unknown>;

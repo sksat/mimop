@@ -63,7 +63,7 @@ describe("useEmulatorWorker", () => {
       simulateEvent({ type: "scenario_started", epoch: 2 });
     };
     if (operation === "scenario stop") start();
-    simulateEvent({ type: "uart", port: 0, data: "old", epoch: result.current.terminals.uart[0].snapshot().epoch });
+    simulateEvent({ type: "uart", port: 0, data: encoded("old"), epoch: result.current.terminals.uart[0].snapshot().epoch });
     const apply = (fields: Partial<SharedState>) =>
       rerender({ board: "pico", share: { board: "pico", v: 2, ...fields } });
     switch (operation) {
@@ -338,12 +338,12 @@ describe("useEmulatorWorker", () => {
     simulateEvent({
       type: "uart",
       port: 0,
-      data: "bad",
+      data: encoded("bad"),
       epoch: undefined as unknown as number,
     });
     simulateEvent({
       type: "rtt",
-      data: "bad",
+      data: encoded("bad"),
       format: "raw",
       epoch: undefined as unknown as number,
     });
@@ -395,8 +395,8 @@ describe("useEmulatorWorker", () => {
     const { result } = renderHook(() => useEmulatorWorker("pico"));
     act(() => result.current.loadElf(new Uint8Array([1]), "good.elf"));
     simulateEvent({ type: "load_done", rtt: false });
-    simulateEvent({ type: "uart", port: 0, data: "old", epoch: 1 });
-    simulateEvent({ type: "rtt", data: "old RTT", format: "raw", epoch: 1 });
+    simulateEvent({ type: "uart", port: 0, data: encoded("old"), epoch: 1 });
+    simulateEvent({ type: "rtt", data: encoded("old RTT"), format: "raw", epoch: 1 });
     simulateEvent({ type: "step_done", tick: 42, ledOn: false, halted: false, haltReason: undefined });
     expect(result.current.tick).toBe(42);
     act(() => result.current.reset());
@@ -407,10 +407,10 @@ describe("useEmulatorWorker", () => {
     // Run / Step stay disabled until the reload is confirmed, like a load.
     expect(result.current.loaded).toBe(false);
     expect(result.current.uiState).toBe("loading");
-    simulateEvent({ type: "uart", port: 0, data: "stale", epoch: 1 });
+    simulateEvent({ type: "uart", port: 0, data: encoded("stale"), epoch: 1 });
     expect(result.current.terminals.uart[0].text()).toBe("");
     // RTT drained before the reset is just as stale as UART bytes.
-    simulateEvent({ type: "rtt", data: "stale RTT", format: "raw", epoch: 1 });
+    simulateEvent({ type: "rtt", data: encoded("stale RTT"), format: "raw", epoch: 1 });
     expect(result.current.terminals.rtt.text()).toBe("");
     simulateEvent({ type: "load_done", rtt: false });
     expect(result.current.uiState).toBe("ready");
@@ -704,10 +704,10 @@ describe("useEmulatorWorker", () => {
     simulateEvent({ type: "ready" });
     simulateEvent({ type: "init_done", sysClkHz: 125_000_000, inputs: emptyInputs });
 
-    simulateEvent({ type: "uart", port: 0, data: "hello", epoch: 0 });
+    simulateEvent({ type: "uart", port: 0, data: encoded("hello"), epoch: 0 });
     expect(result.current.terminals.uart[0].text()).toBe("hello");
 
-    simulateEvent({ type: "uart", port: 0, data: " world", epoch: 0 });
+    simulateEvent({ type: "uart", port: 0, data: encoded(" world"), epoch: 0 });
     expect(result.current.terminals.uart[0].text()).toBe("hello world");
   });
 
@@ -722,7 +722,7 @@ describe("useEmulatorWorker", () => {
     const { result } = renderHook(() => useEmulatorWorker("blue-pill"));
     simulateEvent({ type: "ready" });
     simulateEvent({ type: "init_done", sysClkHz: 8_000_000, inputs: emptyInputs });
-    simulateEvent({ type: "uart", port: 2, data: "three", epoch: 0 });
+    simulateEvent({ type: "uart", port: 2, data: encoded("three"), epoch: 0 });
     expect(result.current.terminals.uart.map(port => port.text())).toEqual(["", "", "three"]);
     act(() => result.current.loadElf(new Uint8Array([1])));
     expect(result.current.terminals.uart.map(port => port.text())).toEqual(["", "", ""]);
@@ -733,8 +733,8 @@ describe("useEmulatorWorker", () => {
     simulateEvent({ type: "ready" });
     simulateEvent({ type: "init_done", sysClkHz: 125_000_000, inputs: emptyInputs });
 
-    simulateEvent({ type: "uart", port: 1, data: "one", epoch: 0 });
-    simulateEvent({ type: "uart", port: 1, data: "-two", epoch: 0 });
+    simulateEvent({ type: "uart", port: 1, data: encoded("one"), epoch: 0 });
+    simulateEvent({ type: "uart", port: 1, data: encoded("-two"), epoch: 0 });
 
     expect(result.current.terminals.uart[1].text()).toBe("one-two");
   });
@@ -744,8 +744,8 @@ describe("useEmulatorWorker", () => {
     simulateEvent({ type: "ready" });
     simulateEvent({ type: "init_done", sysClkHz: 125_000_000, inputs: emptyInputs });
 
-    simulateEvent({ type: "uart", port: 0, data: "zero", epoch: 0 });
-    simulateEvent({ type: "uart", port: 1, data: "one", epoch: 0 });
+    simulateEvent({ type: "uart", port: 0, data: encoded("zero"), epoch: 0 });
+    simulateEvent({ type: "uart", port: 1, data: encoded("one"), epoch: 0 });
 
     expect(result.current.terminals.uart[0].text()).toBe("zero");
     expect(result.current.terminals.uart[1].text()).toBe("one");
@@ -756,10 +756,10 @@ describe("useEmulatorWorker", () => {
     simulateEvent({ type: "ready" });
     simulateEvent({ type: "init_done", sysClkHz: 125_000_000, inputs: emptyInputs });
 
-    simulateEvent({ type: "uart", port: 0, data: "stable", epoch: 0 });
+    simulateEvent({ type: "uart", port: 0, data: encoded("stable"), epoch: 0 });
     const port0Before = result.current.terminals.uart[0];
 
-    simulateEvent({ type: "uart", port: 1, data: "churn", epoch: 0 });
+    simulateEvent({ type: "uart", port: 1, data: encoded("churn"), epoch: 0 });
 
     expect(result.current.terminals.uart[0]).toBe(port0Before);
   });
@@ -774,7 +774,7 @@ describe("useEmulatorWorker", () => {
       simulateEvent({ type: "ready" });
       simulateEvent({ type: "init_done", sysClkHz: 125_000_000, inputs: emptyInputs });
 
-      simulateEvent({ type: "uart", port: 7, data: "nowhere", epoch: 0 });
+      simulateEvent({ type: "uart", port: 7, data: encoded("nowhere"), epoch: 0 });
 
       expect(warn).toHaveBeenCalledWith(expect.stringContaining("port 7"));
       // And it must not have been misrouted into a real port's pane.
@@ -847,8 +847,8 @@ describe("useEmulatorWorker", () => {
     simulateEvent({ type: "init_done", sysClkHz: 125_000_000, inputs: emptyInputs });
 
     // Simulate some state
-    simulateEvent({ type: "uart", port: 0, data: "old output", epoch: 0 });
-    simulateEvent({ type: "uart", port: 1, data: "old uart1 output", epoch: 0 });
+    simulateEvent({ type: "uart", port: 0, data: encoded("old output"), epoch: 0 });
+    simulateEvent({ type: "uart", port: 1, data: encoded("old uart1 output"), epoch: 0 });
     simulateEvent({
       type: "state",
       tick: 1000,
@@ -882,20 +882,20 @@ describe("useEmulatorWorker", () => {
     simulateEvent({ type: "ready" });
     simulateEvent({ type: "init_done", sysClkHz: 125_000_000, inputs: emptyInputs });
 
-    simulateEvent({ type: "uart", port: 0, data: "old output", epoch: 0 });
+    simulateEvent({ type: "uart", port: 0, data: encoded("old output"), epoch: 0 });
 
     act(() => result.current.loadElf(new Uint8Array([1])));
 
     // In flight when the reset happened — tagged with the closed
     // generation, so it must not reappear.
-    simulateEvent({ type: "uart", port: 0, data: "stale tail", epoch: 0 });
-    simulateEvent({ type: "uart", port: 1, data: "stale uart1", epoch: 0 });
+    simulateEvent({ type: "uart", port: 0, data: encoded("stale tail"), epoch: 0 });
+    simulateEvent({ type: "uart", port: 1, data: encoded("stale uart1"), epoch: 0 });
 
     expect(result.current.terminals.uart[0].text()).toBe("");
     expect(result.current.terminals.uart[1].text()).toBe("");
 
     // Post-reload output carries the new generation and is kept.
-    simulateEvent({ type: "uart", port: 0, data: "fresh", epoch: 1 });
+    simulateEvent({ type: "uart", port: 0, data: encoded("fresh"), epoch: 1 });
     expect(result.current.terminals.uart[0].text()).toBe("fresh");
   });
 
@@ -910,10 +910,10 @@ describe("useEmulatorWorker", () => {
     simulateEvent({ type: "load_done", rtt: false });
     act(() => result.current.loadElf(new Uint8Array([2])));
 
-    simulateEvent({ type: "uart", port: 0, data: "first load", epoch: 1 });
+    simulateEvent({ type: "uart", port: 0, data: encoded("first load"), epoch: 1 });
     expect(result.current.terminals.uart[0].text()).toBe("");
 
-    simulateEvent({ type: "uart", port: 0, data: "second load", epoch: 2 });
+    simulateEvent({ type: "uart", port: 0, data: encoded("second load"), epoch: 2 });
     expect(result.current.terminals.uart[0].text()).toBe("second load");
   });
 
@@ -933,7 +933,7 @@ describe("useEmulatorWorker", () => {
     simulateEvent({ type: "ready" });
     simulateEvent({ type: "init_done", sysClkHz: 16_000_000, inputs: emptyInputs });
 
-    simulateEvent({ type: "uart", port: 0, data: "new board", epoch: 0 });
+    simulateEvent({ type: "uart", port: 0, data: encoded("new board"), epoch: 0 });
     expect(result.current.terminals.uart[0].text()).toBe("new board");
   });
 
@@ -949,7 +949,7 @@ describe("useEmulatorWorker", () => {
       act(() => {
         for (const data of [
           { type: "init_done", sysClkHz: 1, inputs: emptyInputs },
-          { type: "uart", epoch: 0, port: 0, data: "stale" },
+          { type: "uart", epoch: 0, port: 0, data: encoded("stale") },
         ] satisfies WorkerEvent[]) {
           retired.onmessage?.(new MessageEvent("message", { data }));
         }
@@ -990,8 +990,8 @@ describe("useEmulatorWorker", () => {
       act(() => {
         oldWorker.onmessage?.(new MessageEvent("message", { data: event }));
       });
-    late({ type: "uart", port: 0, data: "old pico tail", epoch: 0 });
-    late({ type: "uart", port: 1, data: "old pico uart1", epoch: 0 });
+    late({ type: "uart", port: 0, data: encoded("old pico tail"), epoch: 0 });
+    late({ type: "uart", port: 1, data: encoded("old pico uart1"), epoch: 0 });
     late({ type: "rtt", data: "old rtt", format: "defmt", epoch: 0 });
     late({ type: "error", message: "old worker error" });
     late({ type: "ready" });
@@ -1006,8 +1006,8 @@ describe("useEmulatorWorker", () => {
     expect(mockWorker.postMessage).not.toHaveBeenCalled();
 
     // The live worker is unaffected by the guard.
-    simulateEvent({ type: "uart", port: 0, data: "uno", epoch: 0 });
-    simulateEvent({ type: "rtt", data: "uno rtt", format: "raw", epoch: 0 });
+    simulateEvent({ type: "uart", port: 0, data: encoded("uno"), epoch: 0 });
+    simulateEvent({ type: "rtt", data: encoded("uno rtt"), format: "raw", epoch: 0 });
     expect(result.current.terminals.uart[0].text()).toBe("uno");
     expect(result.current.terminals.rtt.text()).toBe("uno rtt");
   });
@@ -1427,3 +1427,5 @@ it.each([false, true])("keeps Ethernet on NRST and clears it on board switch (pe
   act(() => result.current.sendBoardInput({ kind: "ethernet", plugged: true }));
   expect(result.current.pendingEthernet).toBe(true);
 });
+
+function encoded(text: string) { return new TextEncoder().encode(text); }

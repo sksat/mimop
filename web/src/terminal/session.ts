@@ -1,7 +1,7 @@
 import { MAX_UART_PORTS } from "../boards";
 
-export type TerminalChunk = string;
-type Writer = (chunk: TerminalChunk | null) => void;
+const encoder = new TextEncoder();
+type Writer = (chunk: Uint8Array | null) => void;
 
 function empty(epoch: number) {
   return { epoch, hasOutput: false, hasUnread: false, unreadLines: 0 };
@@ -9,20 +9,21 @@ function empty(epoch: number) {
 
 export class TerminalPort {
   readonly limit: number;
-  private chunks: TerminalChunk[] = [];
-  private head = 0;
-  private length = 0;
+  private buffer: Uint8Array;
+  private end = 0;
   private writers = new Set<Writer>();
   private listeners = new Set<() => void>();
   private summary = empty(0);
   private following = true;
   private unread = 0;
   private timer?: ReturnType<typeof setTimeout>;
-  truncated = false;
+  get truncated() { return this.end > this.limit; }
+  get position() { return this.end; }
 
   constructor(limit = 100_000) {
     if (!Number.isSafeInteger(limit) || limit < 1) throw new RangeError("Invalid terminal limit");
     this.limit = limit;
+    this.buffer = new Uint8Array(limit);
   }
 
   snapshot = () => this.summary;
@@ -45,9 +46,7 @@ export class TerminalPort {
   }
 
   reset(epoch: number) {
-    this.chunks = [];
-    this.head = this.length = this.unread = 0;
-    this.truncated = false;
+    this.end = this.unread = 0;
     this.following = true;
     for (const write of this.writers) write(null);
     this.publish(empty(epoch));
@@ -61,30 +60,33 @@ export class TerminalPort {
     }
   }
 
-  text() {
-    return this.chunks.slice(this.head).join("");
+  bytes(from = 0, max = this.limit) {
+    const start = Math.max(from, this.end - this.limit);
+    const result = new Uint8Array(Math.min(max, this.end - start));
+    const index = start % this.limit;
+    const first = Math.min(result.length, this.limit - index);
+    result.set(this.buffer.subarray(index, index + first));
+    result.set(this.buffer.subarray(0, result.length - first), first);
+    return result;
   }
 
-  append(chunk: TerminalChunk) {
-    if (!chunk.length) return;
-    this.chunks.push(chunk);
-    this.length += chunk.length;
-    if (this.length > this.limit) {
-      this.truncated = true;
-      while (this.length - this.chunks[this.head].length >= this.limit) {
-        this.length -= this.chunks[this.head].length;
-        this.chunks[this.head++] = "";
-      }
-      this.chunks[this.head] = this.chunks[this.head].slice(this.length - this.limit);
-      this.length = this.limit;
-      // Amortize eviction without retaining large discarded strings.
-      if (this.head >= 256 || this.head * 2 >= this.chunks.length) {
-        this.chunks = this.chunks.slice(this.head);
-        this.head = 0;
-      }
-    }
+  text() {
+    return new TextDecoder().decode(this.bytes());
+  }
+
+  append(data: string | Uint8Array) {
+    if (!data.length) return;
+    const chunk = typeof data === "string" ? encoder.encode(data) : data;
+    this.end += chunk.length;
+    const tail = chunk.subarray(-this.limit);
+    const index = (this.end - tail.length) % this.limit;
+    const first = Math.min(tail.length, this.limit - index);
+    this.buffer.set(tail.subarray(0, first), index);
+    this.buffer.set(tail.subarray(first));
     for (const write of this.writers) write(chunk);
-    if (!this.following) this.unread += chunk.match(/\n/g)?.length ?? 0;
+    if (!this.following) {
+      for (const byte of chunk) if (byte === 10) this.unread++;
+    }
     if (!this.summary.hasOutput || (!this.following && !this.summary.hasUnread)) {
       this.publish({ ...this.summary, hasOutput: true, hasUnread: !this.following, unreadLines: this.unread });
     } else if (this.unread !== this.summary.unreadLines && this.timer === undefined) {

@@ -160,10 +160,10 @@ impl ScenarioState {
         json!({"status": "stopped", "tick": system.current_tick()}).to_string()
     }
 
-    pub(crate) fn drain_uart(&mut self, system: &mut WebSystem, port: u8) -> String {
+    pub(crate) fn drain_uart(&mut self, system: &mut WebSystem, port: u8) -> Vec<u8> {
         let idx = port as usize;
         if idx >= UART_PORTS {
-            return String::new();
+            return Vec::new();
         }
         if let Some(run) = &self.run {
             let bytes = run.session().uart_tx(port);
@@ -171,11 +171,11 @@ impl ScenarioState {
             self.cursor[idx] = bytes.len();
             let mut output = std::mem::take(&mut self.pending[idx]);
             output.extend_from_slice(new);
-            return String::from_utf8_lossy(&output).into_owned();
+            return output;
         }
         let mut bytes = std::mem::take(&mut self.pending[idx]);
         bytes.extend(system.drain_uart_tx(port));
-        String::from_utf8_lossy(&bytes).into_owned()
+        bytes
     }
 }
 
@@ -323,18 +323,28 @@ mod tests {
             None,
         ))
         .unwrap();
-        let mut streamed = String::new();
+        let mut streamed = Vec::new();
         for budget in [1, 997, u64::MAX] {
-            streamed.push_str(&state.drain_uart(&mut system, 0));
+            streamed.extend(state.drain_uart(&mut system, 0));
             if progress["status"] == "running" {
                 progress = serde_json::from_str(&state.resume(&mut system, budget)).unwrap();
             }
         }
-        streamed.push_str(&state.drain_uart(&mut system, 0));
+        streamed.extend(state.drain_uart(&mut system, 0));
         assert_eq!(progress["status"], "done");
         assert_eq!(progress["outcome"], serde_json::to_value(expected).unwrap());
-        assert_eq!(streamed, String::from_utf8_lossy(&expected_uart));
-        assert_eq!(state.drain_uart(&mut system, 0), "");
+        assert_eq!(streamed, expected_uart);
+        assert_eq!(state.drain_uart(&mut system, 0), b"");
+    }
+
+    #[test]
+    fn pending_uart_preserves_binary_data_across_drains() {
+        let mut system = WebSystem::new("pico").unwrap();
+        let mut state = ScenarioState::default();
+        for bytes in [&[0, 0xff, 0x80, 0xe3][..], &[0x81, 0x82]] {
+            state.pending[0].extend_from_slice(bytes);
+            assert_eq!(state.drain_uart(&mut system, 0), bytes);
+        }
     }
 
     #[test]
@@ -349,7 +359,7 @@ mod tests {
         state.stop(&mut system);
         system.load_elf(&elf).unwrap();
         state.start(&mut system, compile_script(source).unwrap(), 0, None);
-        assert_eq!(state.drain_uart(&mut system, 0), "");
+        assert_eq!(state.drain_uart(&mut system, 0), b"");
     }
 
     #[test]

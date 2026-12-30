@@ -69,7 +69,8 @@ function UartTerminalImpl({
   useLayoutEffect(() => {
     const el = textareaRef.current;
     if (!el) return;
-    const initial = output.text();
+    const decoder = new TextDecoder();
+    const initial = decoder.decode(output.bytes(), { stream: true });
     let prefix = output.truncated ? TRUNCATED.length : 0;
     let trailingCR = initial.endsWith("\r");
     let pending = "";
@@ -92,8 +93,9 @@ function UartTerminalImpl({
       frame = undefined;
       pending = "";
     };
-    const unsubscribe = output.subscribe(chunk => {
-      if (chunk === null) {
+    const unsubscribe = output.subscribe(data => {
+      if (data === null) {
+        decoder.decode();
         cancel();
         el.value = "";
         prefix = 0;
@@ -101,6 +103,7 @@ function UartTerminalImpl({
         atBottom.current = true;
         return;
       }
+      const chunk = decoder.decode(data, { stream: true });
       // Textareas normalize CRLF even when the pair spans worker messages.
       const text = trailingCR && chunk.startsWith("\n") ? chunk.slice(1) : chunk;
       trailingCR = chunk.endsWith("\r");

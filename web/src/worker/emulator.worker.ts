@@ -38,14 +38,15 @@ export interface EmulatorBridgeLike {
   halt_reason(): string | undefined;
   current_tick(): number;
   /**
-   * WF-D: drain the specified UART's TX buffer as a string. `port` is
+   * WF-D: drain the specified UART's TX buffer as bytes. `port` is
    * required — a defaulted port would silently route UART1 output into
    * the UART0 terminal. Mirrors {@link push_uart_rx}: RP2040 / RP2350
    * boards expose 0 and 1, Arduino UNO only 0, and any other port
-   * drains to `""` instead of throwing.
+   * drains to an empty array instead of throwing.
    */
-  drain_uart_tx_string(port: number): string;
+  drain_uart_tx_bytes(port: number): Uint8Array;
   poll_rtt(): void;
+  drain_rtt_bytes(): Uint8Array;
   drain_rtt_string(): string;
   has_rtt(): boolean;
   has_defmt(): boolean;
@@ -138,7 +139,7 @@ const DEBUG_SNAPSHOT_INTERVAL_MS_DEFAULT = 250;
  * with `self.postMessage` and the real WASM constructor.
  */
 export function createHandler(
-  post: (event: WorkerEvent) => void,
+  post: (event: WorkerEvent, transfer?: Transferable[]) => void,
   createEmulator: CreateEmulator,
   loadScenarioModule?: () => Promise<ScenarioModule>,
 ) {
@@ -480,22 +481,22 @@ export function createHandler(
    * WF-D: drain every UART the board exposes and post one `uart` event
    * per port that produced bytes.
    *
-   * One boundary crossing per port per drain — `drain_uart_tx_string`
+   * One boundary crossing per port per drain — `drain_uart_tx_bytes`
    * has no "which ports have data" query, so there is nothing to skip
    * on the wasm side. What we do skip is the `postMessage`: an empty
-   * drain posts nothing, so an idle UART1 costs a string compare rather
+   * drain posts nothing, so an idle UART1 costs a length check rather
    * than a structured-clone round trip on every 20 Hz state tick.
    */
   function drainUart() {
     const bytes = inputCapabilities?.ethernet ? emu!.drain_ethernet_frames?.() : undefined;
     if (bytes?.length) post({ type: "ethernet_frames", epoch: uartEpoch, bytes });
     for (const port of uartPorts) {
-      const uart = emu!.drain_uart_tx_string(port);
+      const uart = emu!.drain_uart_tx_bytes(port);
       if (uart.length > 0) {
         // WF-G: `epoch` is the load generation these bytes were drained
         // in; the hook discards anything older than the load it last
         // requested. See `uartEpoch`.
-        post({ type: "uart", port, data: uart, epoch: uartEpoch });
+        post({ type: "uart", port, data: uart, epoch: uartEpoch }, [uart.buffer]);
       }
     }
   }
@@ -513,20 +514,18 @@ export function createHandler(
   function discardAllUartTx() {
     if (inputCapabilities?.ethernet) emu!.drain_ethernet_frames?.();
     for (const port of uartPorts) {
-      emu!.drain_uart_tx_string(port);
+      emu!.drain_uart_tx_bytes(port);
     }
   }
 
   function drainRtt() {
     if (!emu!.has_rtt()) return;
-    const rtt = emu!.drain_rtt_string();
-    if (rtt.length > 0) {
-      post({
-        type: "rtt",
-        data: rtt,
-        format: emu!.has_defmt() ? "defmt" : "raw",
-        epoch: uartEpoch,
-      });
+    if (emu!.has_defmt()) {
+      const data = emu!.drain_rtt_string();
+      if (data.length) post({ type: "rtt", data, format: "defmt", epoch: uartEpoch });
+    } else {
+      const data = emu!.drain_rtt_bytes();
+      if (data.length) post({ type: "rtt", data, format: "raw", epoch: uartEpoch }, [data.buffer]);
     }
   }
 
@@ -708,7 +707,7 @@ export function createHandler(
     // Discard remaining output from previous firmware (don't post —
     // the frontend has already cleared its terminals in loadElf()).
     discardAllUartTx();
-    emu.drain_rtt_string();
+    emu.drain_rtt_bytes();
     // UI-8 follow-up: pre-clear pending RX unconditionally. The
     // Rust bridge (`EmulatorBridge::load_elf`) re-creates the
     // board BEFORE parsing the firmware, so even a parse failure
@@ -1077,7 +1076,7 @@ if (typeof (globalThis as Record<string, unknown>).WorkerGlobalScope !== "undefi
     await init({ module_or_path: wasmUrl });
 
     const handle = createHandler(
-      (event) => self.postMessage(event),
+      (event, transfer) => self.postMessage(event, { transfer }),
       (board) => new EmulatorBridge(board) as unknown as EmulatorBridgeLike,
       async () => {
         const scenario = await import("mimop-wasm-scenario");
