@@ -1,15 +1,15 @@
 use super::{CompileError, CompiledScript, compile};
-use crate::engine::{Condition, EventKind, FramePattern, ReadyResult, State};
-use crate::report::{Failure, FailureKind, ScenarioOutcome, SourceSite};
-use crate::rng::Rng;
-use crate::runner::DriverContext;
-use crate::runner::{BoundaryDriver, Progress, RunConfig, Runner, ScenarioRun};
 use mimop_core::board::Board;
 use mimop_core::board_io::{BoardInput, BoardSignals};
 use mimop_core::ethernet::{FRAME_LENGTH, PushError};
 use mimop_core::fault::{DmaBusErrorKind, Fault, UartLineError};
 use mimop_record::input::{Action, EthernetInput, Level, PinRef};
 use mimop_record::session::Session;
+use mimop_scenario::engine::{Condition, EventKind, FramePattern, ReadyResult, State};
+use mimop_scenario::report::{Failure, FailureKind, ScenarioOutcome, SourceSite};
+use mimop_scenario::rng::Rng;
+use mimop_scenario::runner::DriverContext;
+use mimop_scenario::runner::{BoundaryDriver, Progress, RunConfig, Runner, ScenarioRun};
 use rquickjs::function::Func;
 use rquickjs::loader::{ImportAttributes, Loader, Resolver};
 use rquickjs::{Context, Ctx, Exception, Function, Object, Persistent, Runtime, Value as JsValue};
@@ -191,7 +191,7 @@ impl Host {
             "now" => {
                 let e = &self.shared.engine();
                 Ok(
-                    json!({"tick":e.now.to_string(),"at":crate::time::format_tick(e.now,e.outcome.sys_clk_hz)}),
+                    json!({"tick":e.now.to_string(),"at":mimop_scenario::time::format_tick(e.now,e.outcome.sys_clk_hz)}),
                 )
             }
             "log" => {
@@ -207,7 +207,7 @@ impl Host {
                         value
                             .as_str()
                             .ok_or("invalid within".to_string())
-                            .and_then(|s| crate::time::duration_ticks(s, hz))
+                            .and_then(|s| mimop_scenario::time::duration_ticks(s, hz))
                     })
                     .transpose()?;
                 let from = v
@@ -226,7 +226,7 @@ impl Host {
             }
             "sleep" => {
                 let hz = self.shared.engine().outcome.sys_clk_hz;
-                let ticks = crate::time::duration_ticks(str_field(v, "duration")?, hz)?;
+                let ticks = mimop_scenario::time::duration_ticks(str_field(v, "duration")?, hz)?;
                 let location = site(self, v);
                 Ok(json!(self.shared.engine_mut().sleep(ticks, location)))
             }
@@ -271,7 +271,8 @@ impl Host {
                         let t = cond(self, field(v, "trigger")?)?;
                         let r = cond(self, field(v, "response")?)?;
                         let hz = self.shared.engine().outcome.sys_clk_hz;
-                        let ticks = crate::time::duration_ticks(str_field(v, "within")?, hz)?;
+                        let ticks =
+                            mimop_scenario::time::duration_ticks(str_field(v, "within")?, hz)?;
                         self.shared.engine_mut().implies(t, r, ticks, description)
                     }
                     _ => return Err("invalid monitor".into()),
@@ -649,7 +650,7 @@ impl JsDriver {
             ctx.throw(value)
         })
     }
-    fn event_json(event: crate::engine::Event, hz: u64) -> Value {
+    fn event_json(event: mimop_scenario::engine::Event, hz: u64) -> Value {
         let (kind, pin, level, port, line) = match event.kind {
             EventKind::Rise(pin) => ("rise", Some(pin), Some(true), None, None),
             EventKind::Fall(pin) => ("fall", Some(pin), Some(false), None, None),
@@ -658,7 +659,7 @@ impl JsDriver {
             EventKind::Frame(data) => {
                 return json!({
                     "tick": event.tick.to_string(),
-                    "at": crate::time::format_tick(event.tick, hz),
+                    "at": mimop_scenario::time::format_tick(event.tick, hz),
                     "kind": "frame",
                     "data": data.as_ref(),
                 });
@@ -667,7 +668,7 @@ impl JsDriver {
         };
         json!({
             "tick": event.tick.to_string(),
-            "at": crate::time::format_tick(event.tick, hz),
+            "at": mimop_scenario::time::format_tick(event.tick, hz),
             "kind": kind,
             "pin": pin,
             "level": level,

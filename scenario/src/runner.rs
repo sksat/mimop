@@ -1,5 +1,5 @@
 //! Single-step boundary driver.
-use crate::dts::BoardTypeInfo;
+
 use crate::engine::{Engine, Event, EventKind};
 use crate::frames::{FrameHistory, frame_head};
 use crate::report::{Failure, FailureKind, InputRecord, RecentGpioEdge, ScenarioOutcome};
@@ -68,6 +68,39 @@ pub struct ScenarioRun<'a> {
     done: Option<ScenarioOutcome>,
     #[cfg(test)]
     force_observe: bool,
+}
+/// Pin names shared by runtime lookup and generated declarations.
+pub fn pin_aliases<B: Board + BoardInput + ?Sized>(name: &str, board: &B) -> Vec<(String, u8)> {
+    let gpio_count = board.gpio_output_state().pin_count;
+    let mut pins = Vec::new();
+    // The UNO resolves RP-style `GPn`/`gpion` through its flat pin index;
+    // declaring them would let an RP scenario type-check against UNO pins.
+    let prefixes: &[&str] = if name == "arduino-uno" {
+        &["D", "A", "PB", "PC", "PD"]
+    } else {
+        &["GP", "gpio", "D", "A", "PA", "PB", "PC", "PD"]
+    };
+    for prefix in prefixes {
+        for n in 0..64 {
+            let alias = format!("{prefix}{n}");
+            if let Some(pin) = board.pin_by_name(&alias)
+                && pin < gpio_count
+            {
+                pins.push((alias, pin));
+            }
+        }
+    }
+    if matches!(name, "nrf52840-dk" | "xiao-nrf52840") {
+        for alias in (0..gpio_count)
+            .map(|n| format!("P{}.{:02}", n / 32, n % 32))
+            .chain(["LED1", "LED2", "LED3", "LED4", "RED", "GREEN", "BLUE"].map(String::from))
+        {
+            if let Some(pin) = board.pin_by_name(&alias) {
+                pins.push((alias, pin));
+            }
+        }
+    }
+    pins
 }
 /// Access to the simulation at instruction boundaries for a scripting runtime.
 #[derive(Clone)]
@@ -270,13 +303,15 @@ impl<'a> ScenarioRun<'a> {
         let hz = board.sys_clk_hz();
         let caps = board.input_capabilities();
         let ethernet = caps.ethernet;
-        let info = BoardTypeInfo::from_board(board.board_name(), board);
-        let pins = info.pins.into_iter().collect::<BTreeMap<_, _>>();
+        let gpio_count = board.gpio_output_state().pin_count;
+        let pins = pin_aliases(board.board_name(), board)
+            .into_iter()
+            .collect::<BTreeMap<_, _>>();
         let shared = rust_api::shared(
             Engine::with_clock(config.seed, tick, session.timeline().unwrap().clone()),
             caps,
             board.fault_capabilities(),
-            info.gpio_count,
+            gpio_count,
             pins,
         );
         let mut run = Self {

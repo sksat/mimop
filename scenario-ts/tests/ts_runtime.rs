@@ -1,10 +1,10 @@
-#![cfg(feature = "ts")]
+#[path = "../../scenario/tests/common/mod.rs"]
 mod common;
 use common::{pico, uno};
 use mimop_scenario::RunConfig;
 use mimop_scenario::report::FailureKind;
 use mimop_scenario::rust_api::{gpio, ticks};
-use mimop_scenario::ts::run_ts;
+use mimop_scenario_ts::ts::run_ts;
 
 fn run(source: &str) -> mimop_scenario::report::ScenarioOutcome {
     run_ts(

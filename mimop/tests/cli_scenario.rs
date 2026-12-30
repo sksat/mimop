@@ -162,8 +162,8 @@ fn scenario_types_matches_golden() {
     assert!(output.status.success());
     assert_eq!(
         output.stdout,
-        std::fs::read(root().join("../scenario/mimop-scenario.d.ts")).unwrap(),
-        "regenerate with: cargo run -p mimop -- scenario-types > scenario/mimop-scenario.d.ts"
+        std::fs::read(root().join("../scenario-ts/mimop-scenario.d.ts")).unwrap(),
+        "regenerate with: cargo run -p mimop -- scenario-types > scenario-ts/mimop-scenario.d.ts"
     );
 }
 #[test]

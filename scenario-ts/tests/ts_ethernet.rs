@@ -1,9 +1,10 @@
-#![cfg(feature = "ts")]
+#[path = "../../scenario/tests/common/mod.rs"]
 mod common;
-#[path = "common/fake.rs"]
+#[path = "../../scenario/tests/common/fake.rs"]
 mod fake;
 use fake::Fake;
-use mimop_scenario::{RunConfig, report::ScenarioOutcome, ts::run_ts};
+use mimop_scenario::{RunConfig, report::ScenarioOutcome};
+use mimop_scenario_ts::ts::run_ts;
 
 const CONFIG: RunConfig = RunConfig {
     seed: 1,
@@ -179,10 +180,8 @@ fn frame_monitors_reject_violations() {
 #[test]
 fn cable_log_includes_initial_and_final_sends() {
     use mimop_record::session::{FrameSource, Session};
-    use mimop_scenario::{
-        runner::Progress,
-        ts::{TsRun, compile},
-    };
+    use mimop_scenario::runner::Progress;
+    use mimop_scenario_ts::ts::{TsRun, compile};
     let mut b = Fake::default();
     let script = compile(
         r#"export default async function(s){

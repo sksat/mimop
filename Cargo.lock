@@ -2243,6 +2243,7 @@ dependencies = [
  "mimop-rp2040",
  "mimop-rp2350",
  "mimop-scenario",
+ "mimop-scenario-ts",
  "mimop-stm32f103",
  "mimop-stm32f4",
  "mimop-stm32g071",
@@ -2603,6 +2604,23 @@ dependencies = [
 name = "mimop-scenario"
 version = "0.1.0"
 dependencies = [
+ "mimop-arduino-uno",
+ "mimop-core",
+ "mimop-nucleo-f411re",
+ "mimop-pico",
+ "mimop-pico2",
+ "mimop-record",
+ "mimop-rp-common",
+ "proptest",
+ "regex",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "mimop-scenario-ts"
+version = "0.1.0"
+dependencies = [
  "libm",
  "mimop-arduino-uno",
  "mimop-core",
@@ -2611,6 +2629,7 @@ dependencies = [
  "mimop-pico2",
  "mimop-record",
  "mimop-rp-common",
+ "mimop-scenario",
  "oxc",
  "oxc_sourcemap",
  "proptest",
@@ -2752,6 +2771,7 @@ dependencies = [
  "mimop-nucleo-h743zi2",
  "mimop-record",
  "mimop-scenario",
+ "mimop-scenario-ts",
  "mimop-testkit",
  "serde_json",
  "wasm-bindgen",

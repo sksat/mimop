@@ -1,1 +1,0 @@
-../scenario-ts/mimop-scenario.d.ts

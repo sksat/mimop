@@ -22,34 +22,7 @@ impl BoardTypeInfo {
     ) -> Self {
         let caps = board.input_capabilities();
         let gpio_count = board.gpio_output_state().pin_count;
-        let mut pins = Vec::new();
-        // The UNO resolves RP-style `GPn`/`gpion` through its flat pin index;
-        // declaring them would let an RP scenario type-check against UNO pins.
-        let prefixes: &[&str] = if name == "arduino-uno" {
-            &["D", "A", "PB", "PC", "PD"]
-        } else {
-            &["GP", "gpio", "D", "A", "PA", "PB", "PC", "PD"]
-        };
-        for prefix in prefixes {
-            for n in 0..64 {
-                let alias = format!("{prefix}{n}");
-                if let Some(pin) = board.pin_by_name(&alias)
-                    && pin < gpio_count
-                {
-                    pins.push((alias, pin));
-                }
-            }
-        }
-        if matches!(name, "nrf52840-dk" | "xiao-nrf52840") {
-            for alias in (0..gpio_count)
-                .map(|n| format!("P{}.{:02}", n / 32, n % 32))
-                .chain(["LED1", "LED2", "LED3", "LED4", "RED", "GREEN", "BLUE"].map(String::from))
-            {
-                if let Some(pin) = board.pin_by_name(&alias) {
-                    pins.push((alias, pin));
-                }
-            }
-        }
+        let pins = mimop_scenario::runner::pin_aliases(name, board);
         Self {
             name: name.into(),
             pins,

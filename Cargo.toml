@@ -10,6 +10,7 @@ members = [
     "record",
     "coverage",
     "scenario",
+    "scenario-ts",
     "components",
     "soc/rp-common",
     "soc/ch32x035",

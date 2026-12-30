@@ -15,10 +15,9 @@
 //! clear. Abandoned waits are warnings. UART sends report accepted bytes,
 //! retries, and drops by request index; drops fail the run. The Rust async
 //! facade uses deterministic polling driven solely by boundary progress.
-//! `ScenarioRun` and `ts::TsRun` resume with a tick budget between complete
+//! `ScenarioRun` resumes with a tick budget between complete
 //! boundaries; dropping a run stops it without producing an outcome.
 
-pub mod dts;
 pub mod engine;
 mod frames;
 pub mod report;
@@ -26,7 +25,6 @@ pub mod rng;
 pub mod runner;
 pub mod rust_api;
 pub mod time;
-#[cfg(feature = "ts")]
-pub mod ts;
+
 pub use runner::{Progress, RunConfig, Runner, ScenarioRun};
 pub use rust_api::{Scenario, gpio, run, uart};

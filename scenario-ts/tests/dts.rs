@@ -1,4 +1,4 @@
-use mimop_scenario::dts::{BoardTypeInfo, generate};
+use mimop_scenario_ts::dts::{BoardTypeInfo, generate};
 #[test]
 fn board_metadata_uses_reported_pin_count_and_natural_aliases() {
     let pico2 = BoardTypeInfo::from_board("pico2", &mimop_pico2::Pico2::new());
@@ -83,7 +83,7 @@ fn declarations_are_stable_and_include_board_maps() {
     assert!(!a.contains("bootsel"));
 }
 
-#[path = "common/fake.rs"]
+#[path = "../../scenario/tests/common/fake.rs"]
 mod fake;
 
 #[test]

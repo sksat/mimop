@@ -1,0 +1,38 @@
+[package]
+name = "mimop-scenario-ts"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+readme = "README.md"
+description = "TypeScript scenarios and type declarations for mimop"
+documentation = "https://docs.rs/mimop-scenario-ts"
+keywords = ["emulator", "testing", "scenario", "microcontroller", "simulation"]
+categories = ["emulators", "simulation", "development-tools::testing"]
+# Ship the library sources only; tests and fixtures stay in the repository.
+# `scripts/release.py check-package` enforces this allow-list in CI.
+include = ["/src/**/*.rs", "/src/**/*.js", "/Cargo.toml", "/README.md", "/LICENSE"]
+
+[dependencies]
+mimop-scenario = { path = "../scenario", version = "0.1.0" }
+mimop-core = { path = "../core", version = "0.1.0" }
+mimop-record = { path = "../record", version = "0.1.0" }
+regex = "1"
+serde = { workspace = true }
+serde_json = { workspace = true }
+# 0.110 is the newest oxc whose MSRV fits the pinned 1.90 toolchain.
+oxc = { version = "=0.110.0", features = ["transformer", "codegen", "semantic", "ast_visit"] }
+oxc_sourcemap = { version = "=6.1.1" }
+# 0.15.0 is the latest release (checked 2026-12); the determinism contract depends on its interrupt guard and removed intrinsics.
+rquickjs = { version = "=0.15.0", features = ["loader"] }
+libm = { version = "=0.2.16", default-features = false }
+
+[dev-dependencies]
+proptest = { workspace = true }
+mimop-pico = { path = "../board/pico" }
+mimop-arduino-uno = { path = "../board/arduino-uno" }
+mimop-pico2 = { path = "../board/pico2" }
+mimop-rp-common = { path = "../soc/rp-common" }
+mimop-nucleo-f411re = { path = "../board/nucleo-f411re" }

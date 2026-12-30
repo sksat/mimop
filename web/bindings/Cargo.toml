@@ -14,15 +14,16 @@ publish = false
 crate-type = ["cdylib", "rlib"]
 
 [features]
-scenario = ["dep:mimop-scenario", "mimop/scenario"]
+scenario = ["dep:mimop-scenario", "dep:mimop-scenario-ts"]
 
 [dependencies]
+mimop-scenario-ts = { path = "../../scenario-ts", optional = true }
 mimop = { path = "../../mimop", default-features = false }
 mimop-core = { path = "../../core", version = "0.1.0" }
 mimop-nucleo-h743zi2 = { path = "../../board/nucleo-h743zi2", version = "0.1.0" }
 wasm-bindgen = "0.2"
 console_error_panic_hook = "0.1"
-mimop-scenario = { path = "../../scenario", features = ["ts"], optional = true }
+mimop-scenario = { path = "../../scenario", optional = true }
 mimop-record = { path = "../../record" }
 serde_json = "1"
 [dev-dependencies]

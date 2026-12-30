@@ -1,4 +1,5 @@
 use mimop_core::board::Board;
+#[path = "../../scenario/tests/common/mod.rs"]
 mod common;
 use common::pico;
 use mimop_scenario::rust_api::{gpio, ms};
@@ -51,14 +52,13 @@ fn bench_step_overhead() {
     );
 }
 
-#[cfg(feature = "ts")]
 #[test]
 #[ignore]
 fn bench_ts_step_overhead() {
     let n = 12_500_000u64;
     let mut b = pico();
     let t = Instant::now();
-    let o = mimop_scenario::ts::run_ts(
+    let o = mimop_scenario_ts::ts::run_ts(
         &mut b,
         RunConfig { seed: 0, limit_ticks: Some(n * 2) },
         "export default async function(s) { const c = s.count(s.gpio(25).rise()); await s.sleep('100ms'); }",

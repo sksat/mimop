@@ -57,7 +57,7 @@ cli = [
     "dep:getrandom",
 ]
 # Library consumers can use default-features = false to avoid the JS engine (oxc, QuickJS, and its C build).
-scenario = ["mimop-scenario/ts"]
+scenario = ["dep:mimop-scenario-ts"]
 profile = [
     "mimop-core/profile",
     "mimop-pico/profile",
@@ -67,6 +67,7 @@ profile = [
 ]
 
 [dependencies]
+mimop-scenario-ts = { path = "../scenario-ts", version = "0.1.0", optional = true }
 notalawyer = { version = "=0.3.0", optional = true }
 thiserror = "2.0.18"
 mimop-nrf52840 = { path = "../soc/nrf52840", version = "0.1.0" }

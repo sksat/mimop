@@ -1,9 +1,9 @@
 use mimop_record::session::{Session, SessionReport};
 use mimop_record::signal;
-use mimop_scenario::dts::{self, BoardTypeInfo};
 use mimop_scenario::report::ScenarioOutcome;
 use mimop_scenario::runner::{RunConfig, Runner};
-use mimop_scenario::ts;
+use mimop_scenario_ts::dts::{self, BoardTypeInfo};
+use mimop_scenario_ts::ts;
 
 use crate::run::{self, Board, CliBoard, RunArgs};
 

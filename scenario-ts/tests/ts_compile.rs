@@ -1,5 +1,4 @@
-#![cfg(feature = "ts")]
-use mimop_scenario::ts::compile;
+use mimop_scenario_ts::ts::compile;
 
 #[test]
 fn strips_types_and_keeps_default_entry() {

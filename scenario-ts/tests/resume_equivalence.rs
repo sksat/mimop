@@ -1,3 +1,4 @@
+#[path = "../../scenario/tests/common/mod.rs"]
 mod common;
 
 use mimop_core::board::Board;
@@ -58,14 +59,13 @@ impl Resumable for ScenarioRun<'_> {
         ScenarioRun::resume(self, board, budget)
     }
 }
-#[cfg(feature = "ts")]
-impl Resumable for mimop_scenario::ts::TsRun<'_> {
+impl Resumable for mimop_scenario_ts::ts::TsRun<'_> {
     fn resume<B: Board + BoardInput + BoardSignals + ?Sized>(
         &mut self,
         board: &mut B,
         budget: u64,
     ) -> Progress {
-        mimop_scenario::ts::TsRun::resume(self, board, budget)
+        mimop_scenario_ts::ts::TsRun::resume(self, board, budget)
     }
 }
 #[derive(Clone, Copy, Debug)]
@@ -295,22 +295,23 @@ fn real_pico_uart_continuation_matches_slices() {
     }
 }
 
-#[cfg(feature = "ts")]
 fn ts_continuation_case(budgets: &[u64]) -> (serde_json::Value, String) {
     let mut board = common::pico();
     board.soc_mut().periph.uart0.write(0x030, 1 | (1 << 9));
     let source = "export default async function(s) { s.uart(0).send('x'.repeat(513), {baud:125000000}); await s.sleep('240ns'); }";
-    let compiled = mimop_scenario::ts::compile(source, "continuation.ts").unwrap();
-    let run =
-        mimop_scenario::ts::TsRun::start(&mut board, session(), config(100), compiled, |_, _| {
-            Ok(())
-        });
+    let compiled = mimop_scenario_ts::ts::compile(source, "continuation.ts").unwrap();
+    let run = mimop_scenario_ts::ts::TsRun::start(
+        &mut board,
+        session(),
+        config(100),
+        compiled,
+        |_, _| Ok(()),
+    );
     let (outcome, run) = drive(&mut board, run, budgets);
     assert!(!outcome.inputs[0].continuations.is_empty());
     result(outcome, run.finish(&mut board).unwrap())
 }
 
-#[cfg(feature = "ts")]
 #[test]
 fn ts_uart_continuation_matches_slices() {
     let expected = ts_continuation_case(&[u64::MAX]);
@@ -329,20 +330,20 @@ proptest! {
         prop_assert_eq!(rust_case(&mut common::pico(), Case::Spawn, &budgets), expected);
     }
 }
-#[cfg(feature = "ts")]
 fn ts_case<B: Board + BoardInput + BoardSignals + ?Sized>(
     board: &mut B,
     source: &str,
     limit: u64,
     budgets: &[u64],
 ) -> (serde_json::Value, String) {
-    let compiled = mimop_scenario::ts::compile(source, "resume.ts").unwrap();
+    let compiled = mimop_scenario_ts::ts::compile(source, "resume.ts").unwrap();
     let run =
-        mimop_scenario::ts::TsRun::start(board, session(), config(limit), compiled, |_, _| Ok(()));
+        mimop_scenario_ts::ts::TsRun::start(board, session(), config(limit), compiled, |_, _| {
+            Ok(())
+        });
     let (outcome, run) = drive(board, run, budgets);
     result(outcome, run.finish(board).unwrap())
 }
-#[cfg(feature = "ts")]
 #[test]
 fn ts_cases_match_across_budgets() {
     let cases = [
@@ -404,22 +405,20 @@ fn ts_cases_match_across_budgets() {
     );
 }
 
-#[cfg(feature = "ts")]
 #[test]
 fn existing_ts_runner_uses_identical_result_path() {
     let source = "export default async function(s) { s.gpio(2).set(true); await s.wait(s.gpio(25).rise(), {within:'64ns'}); await s.sleep('72ns'); }";
     let mut board = common::pico();
     let mut runner = Runner::with_session(&mut board, session(), config(100));
-    let compiled = mimop_scenario::ts::compile(source, "resume.ts").unwrap();
+    let compiled = mimop_scenario_ts::ts::compile(source, "resume.ts").unwrap();
     let outcome =
-        mimop_scenario::ts::run_compiled_with_runner(&mut runner, compiled, |_, _| Ok(()));
+        mimop_scenario_ts::ts::run_compiled_with_runner(&mut runner, compiled, |_, _| Ok(()));
     let report = runner.finish().unwrap();
     assert_eq!(
         result(outcome, report),
         ts_case(&mut common::pico(), source, 100, &[1])
     );
 }
-#[cfg(feature = "ts")]
 #[test]
 fn fault_requests_match_across_resume_budgets() {
     let source = "export default async function(s) { const r=s.rng('noise'); await s.sleep('24ns'); s.fault.sramXor(0x20000100, 1 << r.int(0,7)); await s.sleep('24ns'); s.fault.sramXor(0x20000101, 1 << r.int(0,7)); }";
@@ -428,17 +427,16 @@ fn fault_requests_match_across_resume_budgets() {
         assert_eq!(ts_case(&mut common::pico(), source, 100, budgets), expected);
     }
 }
-#[cfg(feature = "ts")]
 #[test]
 fn compile_diagnostics_serialize() {
-    let error = mimop_scenario::ts::compile("export default function() {", "bad.ts").unwrap_err();
+    let error =
+        mimop_scenario_ts::ts::compile("export default function() {", "bad.ts").unwrap_err();
     let json = serde_json::to_value(&error).unwrap();
     assert_eq!(json["diagnostics"][0]["line"], 1);
     assert!(json["diagnostics"][0]["message"].is_string());
     assert!(json["diagnostics"][0]["column"].is_number());
 }
 
-#[cfg(feature = "ts")]
 proptest! {
     #![proptest_config(ProptestConfig::with_cases(24))]
     #[test]
