@@ -42,9 +42,9 @@ from the same address hits the instruction again.
 
 ## probe-rs and humility
 
-probe-rs can connect to the RP2040 boards and the two Nucleo-H7 boards. No debug
-probe is needed: mimop speaks the network protocol of the Black Magic Probe, which
-probe-rs supports.
+probe-rs can connect to the RP2040 and STM32 boards. No debug probe is
+needed: mimop speaks the network protocol of the Black Magic Probe, which probe-rs
+supports.
 
 ```sh
 mimop run fw.elf --bmp 2345
@@ -54,9 +54,19 @@ probe-rs run --probe 1d50:6018:127.0.0.1:2345 --protocol swd \
 
 The RP2040 needs the chip description
 [mimop-bmp-chip.yaml](../examples/rp2040-rtt-hello/mimop-bmp-chip.yaml), because
-probe-rs cannot select an RP2040 core through a Black Magic Probe. For the
-Nucleo-H7 boards, leave it out and use `--chip STM32H743ZITx` or
-`--chip STM32H753ZITx`.
+probe-rs cannot select an RP2040 core through a Black Magic Probe. For STM32,
+omit the chip description and select the part on the board. For example,
+start the server with the current image and download a replacement from
+another terminal.
+
+```sh
+mimop run current.elf --board nucleo-f411re --bmp 2345
+probe-rs download --verify --protocol swd --probe 1d50:6018:127.0.0.1:2345 --chip STM32F411RETx next.elf
+```
+
+Other chip names are `STM32F446RETx`, `STM32F103C8Tx` (Blue Pill),
+`STM32G071RBTx`, `STM32L476RGTx`, `STM32H743ZITx` and `STM32H753ZITx`.
+A slow debug build can exceed the loader timeout.
 
 With halting debug enabled, a firmware `BKPT` sets `DFSR.BKPT` and stops the
 core at the instruction. On the RP2040 and STM32G071, a `BKPT` without halting

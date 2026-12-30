@@ -131,7 +131,7 @@ firmware that acts as a target, see
 | UART | asynchronous mode, DMA, interrupts | on the G071, L476, H743 and H753: synchronous mode, half-duplex, LIN, IrDA, smartcard, RS-485. On the F103, F411 and F446 these and flow control have no effect |
 | SPI | master, DMA, interrupts | slave, I2S, hardware CRC, half-duplex, receive-only |
 | I2C | 7-bit master, DMA, interrupts | slave, 10-bit addresses, SMBus, PEC |
-| Flash | reading, wait states | writing and erasing (works on the H743 and H753) |
+| Flash | reading, wait states, programming and erasing | changing option bytes, except write protection on the H743 and H753 |
 | Watchdogs | IWDG, WWDG, early warning on IRQ 0, reset flags and debug freeze. Enabling WWDG1 on the H743 or H753 before setting RCC_GCR.WW1RSC breaks an operating condition (`--op-limits`) | |
 | Other | | RTC, CRC unit, CAN |
 
@@ -180,6 +180,10 @@ Details per chip:
   side as 0 V. ST's HAL does this on ADC3, and Zephyr on every ADC.
   The [board notes](../board/nucleo-h743zi2/README.md#analog-inputs) list the
   channel numbers for input files, scenarios and the web UI.
+- **Flash on the other STM32**: the F103C8 programs halfwords and erases 1 KiB
+  pages. The F411RE and F446RE program bytes, halfwords or words and erase
+  sectors. The G071RB and L476RG program aligned double words and erase 2 KiB
+  pages. Fast row programming and ECC errors are missing.
 - **Flash on the H743 and H753**: firmware can program and erase both banks,
   lock and unlock them, use the FLASH interrupt and write-protect sectors.
   Operations take the typical times of the datasheet, and code or data in a busy
