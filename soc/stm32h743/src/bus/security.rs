@@ -1,6 +1,6 @@
 //! H753 AHB2 security engines share one scheduler entry.
 use super::*;
-use mimop_st_ip::{
+use mimop_stm32_common::ip::{
     cryp::Cryp,
     dma::{Stream, bit},
     hash::Hash,

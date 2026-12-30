@@ -1,4 +1,4 @@
-"""Run by cli/tests/fprime.rs through the GDS's own pytest integration API."""
+"""Run by mimop/tests/fprime.rs through the GDS's own pytest integration API."""
 
 
 def command(api, name, args, events):

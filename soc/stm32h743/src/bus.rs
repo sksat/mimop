@@ -12,7 +12,7 @@ pub mod eth;
 pub mod fmc;
 mod mdma;
 pub mod rng;
-use mimop_st_ip::{dma::Dma, dmamux::Dmamux};
+use mimop_stm32_common::ip::{dma::Dma, dmamux::Dmamux};
 mod flash;
 mod lifecycle;
 use crate::flash_interface::Write as FlashWrite;
@@ -143,8 +143,8 @@ pub struct Stm32h743Bus {
     pub(crate) last_watchdog_reset: Option<(&'static str, Tick)>,
     #[serde(skip)]
     pub(crate) reload_tick: Option<Tick>,
-    pub(crate) iwdg: mimop_st_ip::iwdg::Iwdg,
-    pub(crate) wwdg: mimop_st_ip::wwdg::Wwdg,
+    pub(crate) iwdg: mimop_stm32_common::ip::iwdg::Iwdg,
+    pub(crate) wwdg: mimop_stm32_common::ip::wwdg::Wwdg,
     pwr: Pwr,
     backup: [u32; 32],
     pub(crate) power: PowerState,
@@ -154,7 +154,7 @@ pub struct Stm32h743Bus {
     #[serde(skip)]
     dma_servicing: bool,
     pub(crate) tim: [Tim; 14],
-    timer_requests: mimop_st_ip::tim::TimDmaRequests<14>,
+    timer_requests: mimop_stm32_common::ip::tim::TimDmaRequests<14>,
     #[serde(skip)]
     routes: timers::Routes,
     #[serde(skip)]
@@ -285,8 +285,8 @@ impl Stm32h743Bus {
             debug_hold: false,
             last_watchdog_reset: None,
             reload_tick: None,
-            iwdg: mimop_st_ip::iwdg::Iwdg::new(mimop_st_ip::iwdg::H7),
-            wwdg: mimop_st_ip::wwdg::Wwdg::new(mimop_st_ip::wwdg::H7),
+            iwdg: mimop_stm32_common::ip::iwdg::Iwdg::new(mimop_stm32_common::ip::iwdg::H7),
+            wwdg: mimop_stm32_common::ip::wwdg::Wwdg::new(mimop_stm32_common::ip::wwdg::H7),
             rcc,
             pwr: Pwr::default(),
             backup: [0; 32],
@@ -633,8 +633,8 @@ impl Stm32h743Bus {
         if !self.wwdg_enabled() {
             return;
         }
-        if off == mimop_st_ip::wwdg::CR
-            && v & lanes & mimop_st_ip::wwdg::WDGA != 0
+        if off == mimop_stm32_common::ip::wwdg::CR
+            && v & lanes & mimop_stm32_common::ip::wwdg::WDGA != 0
             && self.rcc.read(crate::rcc::registers::GCR).unwrap() & crate::rcc::registers::WW1RSC
                 == 0
         {
@@ -676,7 +676,7 @@ impl Stm32h743Bus {
         };
         self.wwdg.clock(at.0, self.rcc.clocks().cpu_hz, pclk);
 
-        if self.iwdg.running || self.iwdg.read(mimop_st_ip::iwdg::SR) != 0 {
+        if self.iwdg.running || self.iwdg.read(mimop_stm32_common::ip::iwdg::SR) != 0 {
             self.iwdg.clock(
                 at.0,
                 if freeze_i {
@@ -694,7 +694,7 @@ impl Stm32h743Bus {
     // RM0433 IWDG_KR, IWDG_WINR. After a real reload, another cannot
     // cause early expiry when both counts fit the window and updates have settled.
     pub(crate) fn repeatable_reload(&self, v: u32) -> bool {
-        use mimop_st_ip::iwdg::{RLR, SR, WINR};
+        use mimop_stm32_common::ip::iwdg::{RLR, SR, WINR};
         let mut first = self.iwdg;
         first.write(0, v, !0);
         self.iwdg.inactive_reload(v)
@@ -1267,7 +1267,7 @@ fn usart_lines_stay_clean_between_accesses_and_events() {
     }
     bus.write32(&(), m::RCC_BASE + 0x90, 1 << 18).unwrap();
     assert!(bus.take_usart_line_change());
-    bus.reset_at(Tick(330), mimop_st_ip::ResetCause::Pin);
+    bus.reset_at(Tick(330), mimop_stm32_common::ip::ResetCause::Pin);
     assert!(bus.take_usart_line_change());
 }
 

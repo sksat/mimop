@@ -23,4 +23,4 @@ mimop-stm32h743 = { path = "../../soc/stm32h743", version = "0.1.0" }
 [dev-dependencies]
 roxmltree = "0.21.2"
 mimop-testkit = { path = "../../testkit" }
-mimop-wave = { path = "../../wave" }
+mimop-record = { path = "../../record" }

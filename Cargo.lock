@@ -2010,17 +2010,19 @@ version = "0.1.0"
 dependencies = [
  "axum",
  "clap",
+ "crc32fast",
  "gdbstub",
  "libtest-mimic",
  "mimop-arduino-uno",
  "mimop-atmega328p",
  "mimop-blue-pill",
  "mimop-bmp",
+ "mimop-ch32x035",
  "mimop-circuit",
  "mimop-core",
  "mimop-coverage",
- "mimop-emulator",
  "mimop-gdb",
+ "mimop-nrf52840",
  "mimop-nrf52840-dk",
  "mimop-nucleo-f411re",
  "mimop-nucleo-f446re",
@@ -2028,7 +2030,7 @@ dependencies = [
  "mimop-nucleo-h743zi2",
  "mimop-nucleo-l476rg",
  "mimop-peripheral-ip",
- "mimop-project",
+ "mimop-record",
  "mimop-rp-common",
  "mimop-rp-pico",
  "mimop-rp-pico2",
@@ -2041,7 +2043,6 @@ dependencies = [
  "mimop-stm32h743",
  "mimop-stm32l476",
  "mimop-testkit",
- "mimop-wave",
  "mimop-xiao-ch32x035",
  "mimop-xiao-nrf52840",
  "mimop-xiao-rp2040",
@@ -2052,8 +2053,10 @@ dependencies = [
  "serde",
  "serde_json",
  "signal-hook",
+ "thiserror",
  "tokio",
  "toml 0.8.23",
+ "toml 1.0.6+spec-1.1.0",
  "tungstenite",
 ]
 
@@ -2162,36 +2165,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "mimop-emulator"
-version = "0.1.0"
-dependencies = [
- "crc32fast",
- "mimop-arduino-uno",
- "mimop-blue-pill",
- "mimop-core",
- "mimop-nrf52840-dk",
- "mimop-nucleo-f411re",
- "mimop-nucleo-f446re",
- "mimop-nucleo-g071rb",
- "mimop-nucleo-h743zi2",
- "mimop-nucleo-l476rg",
- "mimop-rp-common",
- "mimop-rp-pico",
- "mimop-rp-pico2",
- "mimop-rp2040",
- "mimop-rp2350",
- "mimop-testkit",
- "mimop-wave",
- "mimop-xiao-ch32x035",
- "mimop-xiao-nrf52840",
- "mimop-xiao-rp2040",
- "mimop-xiao-rp2350",
- "object 0.38.1",
- "postcard",
- "serde_json",
-]
-
-[[package]]
 name = "mimop-gdb"
 version = "0.1.0"
 dependencies = [
@@ -2221,20 +2194,12 @@ dependencies = [
 ]
 
 [[package]]
-name = "mimop-nrf-ip"
-version = "0.1.0"
-dependencies = [
- "proptest",
- "serde",
-]
-
-[[package]]
 name = "mimop-nrf52840"
 version = "0.1.0"
 dependencies = [
  "mimop-core",
  "mimop-cortex-m",
- "mimop-nrf-ip",
+ "proptest",
  "serde",
 ]
 
@@ -2291,9 +2256,9 @@ name = "mimop-nucleo-h743zi2"
 version = "0.1.0"
 dependencies = [
  "mimop-core",
+ "mimop-record",
  "mimop-stm32h743",
  "mimop-testkit",
- "mimop-wave",
  "roxmltree",
  "serde",
 ]
@@ -2322,11 +2287,13 @@ dependencies = [
 ]
 
 [[package]]
-name = "mimop-project"
+name = "mimop-record"
 version = "0.1.0"
 dependencies = [
  "mimop-core",
+ "proptest",
  "serde",
+ "serde_json",
  "toml 1.0.6+spec-1.1.0",
 ]
 
@@ -2433,10 +2400,10 @@ dependencies = [
  "mimop-arduino-uno",
  "mimop-core",
  "mimop-nucleo-f411re",
+ "mimop-record",
  "mimop-rp-common",
  "mimop-rp-pico",
  "mimop-rp-pico2",
- "mimop-wave",
  "oxc",
  "oxc_sourcemap",
  "proptest",
@@ -2447,7 +2414,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "mimop-st-ip"
+name = "mimop-stm32-common"
 version = "0.1.0"
 dependencies = [
  "aes",
@@ -2460,6 +2427,7 @@ dependencies = [
  "hmac",
  "md-5 0.11.0",
  "mimop-core",
+ "mimop-cortex-m",
  "mimop-peripheral-ip",
  "postcard",
  "proptest",
@@ -2468,14 +2436,6 @@ dependencies = [
  "serde_json",
  "sha1 0.11.0",
  "sha2 0.11.3",
-]
-
-[[package]]
-name = "mimop-stm32-common"
-version = "0.1.0"
-dependencies = [
- "mimop-core",
- "mimop-cortex-m",
 ]
 
 [[package]]
@@ -2488,7 +2448,6 @@ dependencies = [
  "mimop-cortex-m",
  "mimop-gdb",
  "mimop-peripheral-ip",
- "mimop-st-ip",
  "mimop-stm32-common",
  "mimop-testkit",
  "proptest",
@@ -2504,7 +2463,6 @@ dependencies = [
  "mimop-core",
  "mimop-cortex-m",
  "mimop-peripheral-ip",
- "mimop-st-ip",
  "mimop-stm32-common",
  "mimop-testkit",
  "proptest",
@@ -2522,7 +2480,6 @@ dependencies = [
  "mimop-cortex-m",
  "mimop-gdb",
  "mimop-peripheral-ip",
- "mimop-st-ip",
  "mimop-stm32-common",
  "mimop-testkit",
  "object 0.38.1",
@@ -2542,7 +2499,6 @@ dependencies = [
  "mimop-cortex-m",
  "mimop-gdb",
  "mimop-peripheral-ip",
- "mimop-st-ip",
  "mimop-stm32-common",
  "proptest",
  "roxmltree",
@@ -2558,7 +2514,6 @@ dependencies = [
  "mimop-core",
  "mimop-cortex-m",
  "mimop-peripheral-ip",
- "mimop-st-ip",
  "mimop-stm32-common",
  "roxmltree",
  "serde",
@@ -2585,27 +2540,15 @@ name = "mimop-wasm"
 version = "0.1.0"
 dependencies = [
  "console_error_panic_hook",
+ "mimop",
  "mimop-core",
- "mimop-emulator",
  "mimop-nucleo-h743zi2",
- "mimop-project",
+ "mimop-record",
  "mimop-scenario",
  "mimop-testkit",
- "mimop-wave",
  "serde_json",
  "wasm-bindgen",
  "wasm-bindgen-test",
-]
-
-[[package]]
-name = "mimop-wave"
-version = "0.1.0"
-dependencies = [
- "mimop-core",
- "proptest",
- "serde",
- "serde_json",
- "toml 1.0.6+spec-1.1.0",
 ]
 
 [[package]]

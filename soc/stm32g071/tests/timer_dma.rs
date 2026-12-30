@@ -1,6 +1,6 @@
 use mimop_stm32g071::{gpio::PortId, system::Stm32g071System as System};
 mod common;
-#[path = "../../../peripheral-ip/st/tests/common/timer_dma.rs"]
+#[path = "../../../soc/stm32-common/tests/common/timer_dma.rs"]
 mod contract;
 
 const RCC: u32 = 0x4002_1000;

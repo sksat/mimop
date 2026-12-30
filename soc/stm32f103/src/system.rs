@@ -235,18 +235,18 @@ impl Stm32f103System {
     }
     /// Reset hardware and restart from flash vectors without rewinding virtual time.
     pub fn reset(&mut self) -> Result<(), String> {
-        self.system_reset(mimop_st_ip::ResetCause::Pin)
+        self.system_reset(mimop_stm32_common::ip::ResetCause::Pin)
     }
     pub fn last_watchdog_reset(&self) -> Option<(&'static str, Tick)> {
         self.bus.last_watchdog_reset
     }
     pub fn inject_watchdog_reset(&mut self) -> Result<(), String> {
-        self.system_reset(mimop_st_ip::ResetCause::Iwdg)
+        self.system_reset(mimop_stm32_common::ip::ResetCause::Iwdg)
     }
-    fn system_reset(&mut self, cause: mimop_st_ip::ResetCause) -> Result<(), String> {
+    fn system_reset(&mut self, cause: mimop_stm32_common::ip::ResetCause) -> Result<(), String> {
         let event = match cause {
-            mimop_st_ip::ResetCause::Iwdg => Some(("IWDG", self.tick)),
-            mimop_st_ip::ResetCause::Wwdg => Some(("WWDG", self.tick)),
+            mimop_stm32_common::ip::ResetCause::Iwdg => Some(("IWDG", self.tick)),
+            mimop_stm32_common::ip::ResetCause::Wwdg => Some(("WWDG", self.tick)),
             _ => self.bus.last_watchdog_reset,
         };
         self.reset_hardware(cause);
@@ -257,7 +257,7 @@ impl Stm32f103System {
         self.sleep.observe_pending(&self.scs);
         Ok(())
     }
-    fn reset_hardware(&mut self, cause: mimop_st_ip::ResetCause) {
+    fn reset_hardware(&mut self, cause: mimop_stm32_common::ip::ResetCause) {
         self.bus = self.bus.rebuilt_for_reset(self.hse_hz, self.tick, cause);
         if let Some(store) = &mut self.lenient_mmio {
             store.clear_values();
@@ -561,19 +561,21 @@ impl Stm32f103System {
             self.poll_ff_backoff = Backoff::default();
         }
         if self.bus.iwdg.expired {
-            if let Err(e) = self.system_reset(mimop_st_ip::ResetCause::Iwdg) {
+            if let Err(e) = self.system_reset(mimop_stm32_common::ip::ResetCause::Iwdg) {
                 self.halt = Some(e);
             }
             return;
         }
         if self.bus.wwdg.expired {
-            if let Err(e) = self.system_reset(mimop_st_ip::ResetCause::Wwdg) {
+            if let Err(e) = self.system_reset(mimop_stm32_common::ip::ResetCause::Wwdg) {
                 self.halt = Some(e);
             }
             return;
         }
         const WWDG_IRQ: usize = 0;
-        if self.bus.wwdg.read(mimop_st_ip::wwdg::CR) & mimop_st_ip::wwdg::WDGA != 0 {
+        if self.bus.wwdg.read(mimop_stm32_common::ip::wwdg::CR) & mimop_stm32_common::ip::wwdg::WDGA
+            != 0
+        {
             self.scs.nvic.set_line(WWDG_IRQ, self.bus.wwdg.irq());
         }
         self.sleep.event |= self.bus.take_exti_event();
@@ -721,7 +723,8 @@ impl Stm32f103System {
             None => {}
             Some(Exit::Halt(reason)) => self.halt = Some(reason),
             Some(Exit::Reset) => {
-                if let Err(error) = self.system_reset(mimop_st_ip::ResetCause::Software) {
+                if let Err(error) = self.system_reset(mimop_stm32_common::ip::ResetCause::Software)
+                {
                     self.halt = Some(error);
                 }
             }

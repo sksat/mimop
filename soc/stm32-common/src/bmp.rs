@@ -378,7 +378,7 @@ macro_rules! impl_bmp_machine {
             fn failed(&self) -> bool { self.halt_reason().is_some() }
             fn warnings(&self) -> Vec<String> { self.lenient_mmio_warnings() }
             fn software_reset(&mut self) -> bool {
-                if let Err(e) = self.system_reset(mimop_st_ip::ResetCause::Software) {
+                if let Err(e) = self.system_reset($crate::ip::ResetCause::Software) {
                     self.halt = Some(e);
                     false
                 } else {

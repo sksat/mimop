@@ -9,7 +9,7 @@ This script writes that file.
 
 Subcommands:
 
-  cli OUT   Rust crates linked into the `mimop` binary (cli/Cargo.toml).
+  cli OUT   Rust crates linked into the `mimop` binary (mimop/Cargo.toml).
   web OUT   Rust crates linked into mimop-wasm (web/bindings/Cargo.toml),
             npm production dependencies and bundled firmware.
 
@@ -163,7 +163,7 @@ def write(out: str, text: str) -> None:
 
 
 def cmd_cli(args) -> int:
-    text = cargo_about(REPO / "cli" / "Cargo.toml")
+    text = cargo_about(REPO / "mimop" / "Cargo.toml")
     write(args.out, text)
     return 0
 

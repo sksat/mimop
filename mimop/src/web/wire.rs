@@ -10,7 +10,7 @@ pub fn capabilities(editable: bool) -> Value {
 pub const LIMIT: usize = 16384;
 pub const TAIL: usize = 32768;
 /// The first RTT stream. The UART ports come before it.
-pub const RTT: usize = mimop_wave::session::UART_PORTS;
+pub const RTT: usize = mimop_record::session::UART_PORTS;
 pub const IMAGE: usize = RTT + 2;
 pub const USB: usize = IMAGE + 1;
 pub const STREAMS: usize = USB + 1;

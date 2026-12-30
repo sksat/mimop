@@ -3,7 +3,7 @@ use crate::gpio::Pad;
 use mimop_core::ethernet::LostFrames;
 pub use mimop_peripheral_ip::ethernet::{EthernetFrame, PushError};
 use mimop_peripheral_ip::ethernet::{EthernetPort, Lan8742a};
-use mimop_st_ip::eth::{Eth, MacClocks, Memory, reg::*};
+use mimop_stm32_common::ip::eth::{Eth, MacClocks, Memory, reg::*};
 use serde::{Deserialize, Serialize};
 
 pub const BASE: u32 = 0x4002_8000;

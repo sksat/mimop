@@ -82,7 +82,7 @@ humility -a build-demo-stm32h743-nucleo-image-default.zip -p 1d50:6018:127.0.0.1
 ```
 
 humility cannot attach to any Black Magic Probe without a
-[small patch](../cli/tests/README.md#humility).
+[small patch](../mimop/tests/README.md#humility).
 
 ## Coverage and profiles
 

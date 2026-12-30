@@ -1,5 +1,5 @@
 use mimop_core::time::Tick;
-use mimop_st_ip::spi_v3::{SpiV3, SpiV3Capabilities as Caps, reg::*};
+use mimop_stm32_common::ip::spi_v3::{SpiV3, SpiV3Capabilities as Caps, reg::*};
 
 fn child<'a>(node: roxmltree::Node<'a, '_>, key: &str) -> Option<&'a str> {
     node.children().find(|n| n.has_tag_name(key))?.text()

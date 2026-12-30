@@ -6,13 +6,13 @@ use mimop_core::{
     state::SaveState,
     time::Tick,
 };
-use mimop_rp_common::write_kind::WriteKind;
-use mimop_rp_pico::PicoSystem;
-use mimop_wave::{
+use mimop_record::{
     input::InputScript,
     replay::InputSchedule,
     session::{Session, SessionOptions},
 };
+use mimop_rp_common::write_kind::WriteKind;
+use mimop_rp_pico::PicoSystem;
 
 fn run(script: &str, limit: u64, steps: bool) -> (Vec<u8>, String) {
     let mut board = ArduinoUnoSystem::new();

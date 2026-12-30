@@ -8,8 +8,8 @@ use mimop_core::board::{BoardControl, BoardSystem};
 use mimop_core::board_io::{BoardInput, BoardSignals};
 use mimop_core::ethernet::{FRAME_LENGTH, PushError};
 use mimop_core::fault::{DmaBusErrorKind, Fault, UartLineError};
-use mimop_wave::input::{Action, EthernetInput, Level, PinRef};
-use mimop_wave::session::Session;
+use mimop_record::input::{Action, EthernetInput, Level, PinRef};
+use mimop_record::session::Session;
 use rquickjs::function::Func;
 use rquickjs::loader::{ImportAttributes, Loader, Resolver};
 use rquickjs::{Context, Ctx, Exception, Function, Object, Persistent, Runtime, Value as JsValue};
@@ -818,7 +818,7 @@ impl<'a> TsRun<'a> {
     pub fn keep_cable_frames(&mut self) {
         self.0.keep_cable_frames();
     }
-    pub fn take_cable_frames(&mut self) -> Vec<mimop_wave::session::CableFrame> {
+    pub fn take_cable_frames(&mut self) -> Vec<mimop_record::session::CableFrame> {
         self.0.take_cable_frames()
     }
     pub fn session(&self) -> &Session<'a> {
@@ -830,7 +830,7 @@ impl<'a> TsRun<'a> {
     pub fn finish<B: BoardSystem + BoardControl + BoardInput + BoardSignals + ?Sized>(
         self,
         board: &mut B,
-    ) -> Result<mimop_wave::session::SessionReport, String> {
+    ) -> Result<mimop_record::session::SessionReport, String> {
         self.0.finish(board)
     }
 }

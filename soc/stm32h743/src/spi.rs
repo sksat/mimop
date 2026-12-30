@@ -6,7 +6,7 @@ pub type SpiPads = (
     Option<crate::gpio::Pad>,
     Option<crate::gpio::Pad>,
 );
-pub use mimop_st_ip::spi_v3::*;
+pub use mimop_stm32_common::ip::spi_v3::*;
 pub type Spi = SpiV3<SpiId>;
 #[derive(Clone, Copy, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
 pub enum SpiId {

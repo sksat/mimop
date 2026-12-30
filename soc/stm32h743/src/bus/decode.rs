@@ -176,7 +176,9 @@ impl Stm32h743Bus {
             Block::Mux2 if matches!(offset, 0..=0x1c | 0x80 | 0x84 | 0x100..=0x11c | 0x140 | 0x144) => {
                 Target::Mux2
             }
-            Block::Dma(i) if offset <= mimop_st_ip::dma::reg::STREAM_LAST => Target::Dma(i),
+            Block::Dma(i) if offset <= mimop_stm32_common::ip::dma::reg::STREAM_LAST => {
+                Target::Dma(i)
+            }
             Block::Mux if matches!(offset, 0..=0x3c | 0x80 | 0x84 | 0x100..=0x11c | 0x140 | 0x144) => {
                 Target::Mux
             }
@@ -185,14 +187,14 @@ impl Stm32h743Bus {
             Block::Cryp
                 if self.security.is_some()
                     && len == 4
-                    && mimop_st_ip::cryp::implemented(offset) =>
+                    && mimop_stm32_common::ip::cryp::implemented(offset) =>
             {
                 Target::Security(CRYP)
             }
             Block::Hash
                 if self.security.is_some()
                     && len == 4
-                    && mimop_st_ip::hash::implemented(offset) =>
+                    && mimop_stm32_common::ip::hash::implemented(offset) =>
             {
                 Target::Security(HASH)
             }

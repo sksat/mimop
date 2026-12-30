@@ -2,8 +2,8 @@
 use super::*;
 use crate::pace::Pacer;
 use axum::extract::ws::Message;
+use mimop::web_json::{Emulator, RttState};
 use mimop_core::board::MmioPolicy;
-use mimop_emulator::{Emulator, RttState};
 use std::path::{Path, PathBuf};
 
 mod snapshot;
@@ -490,7 +490,7 @@ fn startup(input: Option<&Path>, board: Option<&str>) -> Result<Native, String> 
         let root = dir.canonicalize().map_err(|e| e.to_string())?;
         let inside = |name: &str| crate::project::inside(&root, &root.join(name));
         let text = std::fs::read_to_string(inside("mimop.toml")?).map_err(|e| e.to_string())?;
-        Some(mimop_project::parse(&text, |_, name| inside(name))?)
+        Some(mimop::project::parse(&text, |_, name| inside(name))?)
     } else {
         None
     };

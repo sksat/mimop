@@ -1,9 +1,9 @@
 //! Deterministic virtual-time conversion and rendering.
-pub use mimop_wave::time::{fs_to_tick_ceil, parse_time_fs};
+pub use mimop_record::time::{fs_to_tick_ceil, parse_time_fs};
 /// Scenario durations accept what `parse_time_fs` accepts plus the exponent
 /// form JS prints for very small or large numbers (`1e-7ms`), so the
 /// `s.ms(n)` helpers round-trip; the exponent is folded into a plain decimal
-/// and the wave parser stays the single source of unit and rounding rules.
+/// and the record parser stays the single source of unit and rounding rules.
 pub fn duration_ticks(text: &str, hz: u64) -> Result<u64, String> {
     let invalid = || format!("invalid duration: {text}");
     if text.trim() != text {

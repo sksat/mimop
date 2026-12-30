@@ -1,5 +1,5 @@
 //! RM0433 §36. Compression is private until a deadline or an AHB wait state.
-use crate::crypto;
+use crate::ip::crypto;
 use serde::{Deserialize, Serialize};
 #[cfg(test)]
 mod tests;

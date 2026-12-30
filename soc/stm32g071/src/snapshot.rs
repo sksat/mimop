@@ -16,7 +16,7 @@ pub struct Snapshot {
     pub dma: Vec<u32>,
     pub dmamux: Vec<u32>,
     pub adc: crate::adc::Adc,
-    pub pin_tx: Vec<mimop_st_ip::serial::TxFrame>,
+    pub pin_tx: Vec<mimop_stm32_common::ip::serial::TxFrame>,
     pub bus_state: String,
     pub sleeping: Option<SleepKind>,
     pub event: bool,

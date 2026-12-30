@@ -1,4 +1,4 @@
-use mimop_project::parse;
+use mimop::project::parse;
 
 const BASE: &str =
     "format_version=1\nname='demo'\n[[boards]]\nid='main'\ntype='pico'\nfirmware='fw.elf'\n";

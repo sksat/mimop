@@ -23,6 +23,11 @@ use mimop_nucleo_f446re::NucleoF446reSystem;
 use mimop_nucleo_g071rb::NucleoG071rbSystem;
 use mimop_nucleo_h743zi2::{NucleoH743zi2System, NucleoH753ziSystem};
 use mimop_nucleo_l476rg::NucleoL476rgSystem;
+use mimop_record::input::{Action, At, InputEvent, InputScript, Level, PinRef};
+use mimop_record::replay::{InputSchedule, apply};
+use mimop_record::session::{Session, SessionOptions};
+use mimop_record::vcd::reader::VcdCapture;
+use mimop_record::{signal, stimulus};
 use mimop_rp_pico::PicoSystem;
 use mimop_rp_pico2::Pico2System;
 use mimop_rp2040::bootrom::{BootMode, BootRom, BootRomError, ROM_SIZE};
@@ -31,11 +36,6 @@ use mimop_rp2350::bootrom::{
     BootMode as Rp2350BootMode, BootRom as Rp2350BootRom, BootRomError as Rp2350BootRomError,
     ROM_SIZE as RP2350_ROM_SIZE,
 };
-use mimop_wave::input::{Action, At, InputEvent, InputScript, Level, PinRef};
-use mimop_wave::replay::{InputSchedule, apply};
-use mimop_wave::session::{Session, SessionOptions};
-use mimop_wave::vcd::reader::VcdCapture;
-use mimop_wave::{signal, stimulus};
 use mimop_xiao_ch32x035::XiaoCh32x035System;
 use mimop_xiao_rp2040::XiaoRp2040System;
 use mimop_xiao_rp2350::XiaoRp2350System;
@@ -230,7 +230,7 @@ pub struct RunArgs {
     #[arg(skip)]
     pub project_view: Option<(
         String,
-        std::collections::BTreeMap<String, mimop_project::Position>,
+        std::collections::BTreeMap<String, mimop::project::Position>,
     )>,
 
     /// Board to emulate
@@ -693,7 +693,7 @@ impl CliBoard for PicoSystem {
             mimop_rp2040::bmp_server::Target::new(
                 loaded,
                 keep_alive,
-                until.due(&mimop_wave::time::Timeline::new(0, self.sys_clk_hz())),
+                until.due(&mimop_record::time::Timeline::new(0, self.sys_clk_hz())),
             ),
             endpoint,
             keep_alive,
@@ -803,7 +803,7 @@ impl CliBoard for XiaoRp2040System {
             mimop_rp2040::bmp_server::Target::new(
                 loaded,
                 keep_alive,
-                until.due(&mimop_wave::time::Timeline::new(0, self.sys_clk_hz())),
+                until.due(&mimop_record::time::Timeline::new(0, self.sys_clk_hz())),
             ),
             endpoint,
             keep_alive,
@@ -1043,7 +1043,7 @@ macro_rules! stm32_bmp_session {
             until: Limit,
         ) -> Result<(), String> {
             let loaded = std::mem::replace(self.soc_mut(), ($fresh)());
-            let mut clock = mimop_wave::time::Timeline::new(0, u64::from(loaded.sys_clk_hz()));
+            let mut clock = mimop_record::time::Timeline::new(0, u64::from(loaded.sys_clk_hz()));
             let limit = until.due(&clock);
             let deadline = match until {
                 Limit::Tick(_) => None,
@@ -2503,7 +2503,7 @@ fn clear_sent(args: &RunArgs, tx: &mut [Vec<u8>; 8]) {
     }
 }
 
-fn print_applied_faults(args: &RunArgs, applied: &mimop_wave::replay::AppliedLog) {
+fn print_applied_faults(args: &RunArgs, applied: &mimop_record::replay::AppliedLog) {
     if !(args.verbose || args.trace || args.trace_regs) {
         return;
     }
@@ -2533,7 +2533,7 @@ fn print_applied_faults(args: &RunArgs, applied: &mimop_wave::replay::AppliedLog
 
 fn write_recorded_input(
     args: &RunArgs,
-    applied: &mimop_wave::replay::AppliedLog,
+    applied: &mimop_record::replay::AppliedLog,
 ) -> Result<(), String> {
     if let Some(path) = &args.record_input {
         let script = applied.to_script();

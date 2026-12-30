@@ -7,7 +7,7 @@ use crate::tim::{Tim, TimId};
 use crate::{gpio::PortId, rcc::Rcc};
 use clock::Clock;
 use mimop_core::time::Tick;
-use mimop_st_ip::{
+use mimop_stm32_common::ip::{
     merge,
     tim::trgo::{Edges, Source},
 };

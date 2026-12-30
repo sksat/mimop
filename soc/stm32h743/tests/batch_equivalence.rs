@@ -67,7 +67,7 @@ fn arithmetic_poll_tx_and_sleep_irq() {
 #[path = "common/eth.rs"]
 mod ethernet;
 use ethernet::*;
-use mimop_st_ip::eth::reg::*;
+use mimop_stm32_common::ip::eth::reg::*;
 use mimop_stm32h743::system::Stm32h743System as System;
 
 fn check_poll(s: &System, ticks: u64, minimum: u64) {

@@ -1,6 +1,6 @@
 use mimop_stm32l476::{gpio::PortId, system::Stm32l476System as System};
 
-#[path = "../../../peripheral-ip/st/tests/common/adc_trigger.rs"]
+#[path = "../../../soc/stm32-common/tests/common/adc_trigger.rs"]
 mod contract;
 use contract::write;
 const ADC: u32 = 0x50040000;

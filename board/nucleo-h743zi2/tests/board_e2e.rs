@@ -310,7 +310,7 @@ fn clock_boundaries() {
 
 #[test]
 fn timed_cable_after_pll_switch() {
-    use mimop_wave::{
+    use mimop_record::{
         input::{Action, At, EthernetInput, InputEvent},
         replay::InputSchedule,
         session::{Session, SessionOptions},

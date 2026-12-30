@@ -185,7 +185,7 @@ impl Iwdg {
             return;
         }
         self.pending[index] = SYNC_EDGES;
-        let next = crate::merge(self.read(off), value, lanes, mask);
+        let next = crate::ip::merge(self.read(off), value, lanes, mask);
         match off {
             PR => {
                 self.pr = next;

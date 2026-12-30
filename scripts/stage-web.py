@@ -4,7 +4,7 @@ import shutil
 
 root = Path(__file__).resolve().parents[1]
 dist = root / "web/dist"
-dest = root / "cli/web-ui"
+dest = root / "mimop/web-ui"
 if not (dist / "index.html").is_file():
     raise SystemExit("Build web/dist first (cd web && pnpm build)")
 if dest.exists():

@@ -26,8 +26,8 @@ use mimop_core::{
     state::{RestoreState, StateError},
     time::Tick,
 };
-use mimop_st_ip::{dma_channel::ChannelDma, dma_cselr::DmaCselr, tim::TimDmaRequests};
-use mimop_st_ip::{
+use mimop_stm32_common::ip::{dma_channel::ChannelDma, dma_cselr::DmaCselr, tim::TimDmaRequests};
+use mimop_stm32_common::ip::{
     dwc2::{Device, Instance},
     usb_link::Link,
 };
@@ -46,13 +46,13 @@ pub struct Stm32l476Bus {
     debug_hold: bool,
     #[serde(skip)]
     pub(crate) last_watchdog_reset: Option<(&'static str, Tick)>,
-    pub(crate) iwdg: mimop_st_ip::iwdg::Iwdg,
+    pub(crate) iwdg: mimop_stm32_common::ip::iwdg::Iwdg,
     usb: Box<Link<Device>>,
-    pub(crate) wwdg: mimop_st_ip::wwdg::Wwdg,
+    pub(crate) wwdg: mimop_stm32_common::ip::wwdg::Wwdg,
     adc: crate::adc::Adc,
     pub(crate) pwr: Pwr,
     pub(crate) acr: u32,
-    pub(crate) programmer: mimop_st_ip::flash::DoubleWord,
+    pub(crate) programmer: mimop_stm32_common::ip::flash::DoubleWord,
     watchdog_options: u32,
     dbg: [u32; 4],
     gpio: [GpioPort; 8],
@@ -137,9 +137,9 @@ impl Stm32l476Bus {
             now: Tick(0),
             debug_hold: false,
             last_watchdog_reset: None,
-            iwdg: mimop_st_ip::iwdg::Iwdg::new(mimop_st_ip::iwdg::L4),
+            iwdg: mimop_stm32_common::ip::iwdg::Iwdg::new(mimop_stm32_common::ip::iwdg::L4),
             usb: Box::new(Link::new(Device::new(Instance::L476Fs), false)),
-            wwdg: mimop_st_ip::wwdg::Wwdg::new(mimop_st_ip::wwdg::L4),
+            wwdg: mimop_stm32_common::ip::wwdg::Wwdg::new(mimop_stm32_common::ip::wwdg::L4),
             rcc,
             pwr: Pwr::default(),
             acr: 0x600,
@@ -174,7 +174,7 @@ impl Stm32l476Bus {
         &mut self,
         lse_present: bool,
         now: Tick,
-        cause: mimop_st_ip::ResetCause,
+        cause: mimop_stm32_common::ip::ResetCause,
     ) -> Self {
         let mut bus = Self::with_oscillators(lse_present, self.rcc.hse_hz);
         bus.watchdog_options = self.watchdog_options;
@@ -366,7 +366,7 @@ impl Stm32l476Bus {
         let old = self.exti.line11();
         self.exti.sample(self.syscfg.levels(levels), rebase);
         if !rebase && !self.power.stopped() && old != self.exti.line11() {
-            use mimop_st_ip::tim::trgo::{Source, pad_edge};
+            use mimop_stm32_common::ip::tim::trgo::{Source, pad_edge};
             self.adc.trigger(self.now, |s| {
                 if s == Source::Exti11 {
                     pad_edge(old, !old)
@@ -472,7 +472,7 @@ impl Stm32l476Bus {
         };
         self.wwdg.clock(at.0, self.rcc.hclk_hz(), pclk);
 
-        if self.iwdg.running || self.iwdg.read(mimop_st_ip::iwdg::SR) != 0 {
+        if self.iwdg.running || self.iwdg.read(mimop_stm32_common::ip::iwdg::SR) != 0 {
             self.iwdg
                 .clock(at.0, if freeze_i { 0 } else { self.rcc.hclk_hz() });
         }

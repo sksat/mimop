@@ -150,7 +150,7 @@ impl Rcc {
             return Ok(());
         }
         let m = mask(offset).expect("decoded RCC register");
-        let mut value = mimop_st_ip::merge(self.reg(offset), v, lanes, m);
+        let mut value = mimop_stm32_common::ip::merge(self.reg(offset), v, lanes, m);
         if offset == CIER && value != 0 {
             return Err("RCC_CIER clock interrupts");
         }
@@ -253,7 +253,7 @@ impl Rcc {
     }
 
     // RM0433 Rev 9 §8.7. System resets accumulate flags and leave the backup domain powered.
-    pub(crate) fn system_reset(&mut self, cause: mimop_st_ip::ResetCause) {
+    pub(crate) fn system_reset(&mut self, cause: mimop_stm32_common::ip::ResetCause) {
         let mut next = Self::new(self.hse, self.bypass);
         next.lse_hz = self.lse_hz;
         next.regs[BDCR as usize / 4] = self.reg(BDCR);

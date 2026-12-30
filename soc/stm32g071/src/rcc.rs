@@ -1,5 +1,5 @@
 //! STM32G0 clock tree and gates (RM0444 RCC chapter).
-use mimop_st_ip::merge;
+use mimop_stm32_common::ip::merge;
 
 pub mod reg {
     pub const CR: u32 = 0;
@@ -45,7 +45,7 @@ impl Rcc {
             unsupported: None,
         }
     }
-    pub(crate) fn inherit(&mut self, old: &Self, cause: mimop_st_ip::ResetCause) {
+    pub(crate) fn inherit(&mut self, old: &Self, cause: mimop_stm32_common::ip::ResetCause) {
         const FLAGS: u32 = 0xfe00_0000;
         self.regs[reg::BDCR as usize / 4] = old.read(reg::BDCR);
         let csr = &mut self.regs[reg::CSR as usize / 4];

@@ -2,7 +2,7 @@
 pub use mimop_peripheral_ip::spi_device::{
     Attachment, SpiDeviceModel, SpiLinks, SpiPort, SpiRoute,
 };
-pub use mimop_st_ip::spi::*;
+pub use mimop_stm32_common::ip::spi::*;
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum SpiId {
     One,

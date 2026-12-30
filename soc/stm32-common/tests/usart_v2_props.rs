@@ -1,5 +1,5 @@
 use mimop_core::time::Tick;
-use mimop_st_ip::usart_v2::{UsartV2, UsartV2Capabilities, UsartV2Instance, bit, reg};
+use mimop_stm32_common::ip::usart_v2::{UsartV2, UsartV2Capabilities, UsartV2Instance, bit, reg};
 use proptest::prelude::*;
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 enum Id {
@@ -10,7 +10,10 @@ impl UsartV2Instance for Id {
         UsartV2Capabilities::FULL
     }
 }
-fn run(parts: &[u64], rx: &[(u64, u16)]) -> (Vec<mimop_st_ip::serial::TxFrame>, Vec<u32>, u32) {
+fn run(
+    parts: &[u64],
+    rx: &[(u64, u16)],
+) -> (Vec<mimop_stm32_common::ip::serial::TxFrame>, Vec<u32>, u32) {
     let mut u = UsartV2::new(Id::Full);
     u.write(reg::BRR, 16, !0, Tick(0));
     u.write(

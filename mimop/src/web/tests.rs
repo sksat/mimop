@@ -1,6 +1,6 @@
 use super::*;
 use mimop_core::board::BoardSystem;
-use mimop_wave::{replay::InputSchedule, session::SessionOptions};
+use mimop_record::{replay::InputSchedule, session::SessionOptions};
 
 #[test]
 fn reject_cross_origin_and_unbounded_input() {
@@ -198,7 +198,7 @@ fn a_project_brings_its_controls_and_positions() {
     let text = std::fs::read_to_string(format!("{dir}/mimop.toml"))
         .unwrap()
         .replace("[scenario]", "position = { x = 9, y = -4 }\n[scenario]");
-    let p = mimop_project::parse(&text, |_, f| Ok(f.to_owned())).unwrap();
+    let p = mimop::project::parse(&text, |_, f| Ok(f.to_owned())).unwrap();
     args.project_view = Some((p.name.clone(), p.arrangement()));
     args.component = p.components.into_iter().map(|(_, c)| c).collect();
     let board = mimop_rp_pico::PicoSystem::new();
@@ -309,7 +309,7 @@ fn fixed_run_rejects_stale_or_missing_epoch() {
 #[test]
 fn usb_session_replay_and_restore() {
     use mimop_core::state::SaveState;
-    use mimop_wave::input::UsbInput::*;
+    use mimop_record::input::UsbInput::*;
     for elf in [
         std::fs::read(concat!(
             env!("CARGO_MANIFEST_DIR"),
@@ -357,7 +357,7 @@ fn usb_session_replay_and_restore() {
 }
 #[test]
 fn usb_control_and_refusal() {
-    use mimop_wave::input::UsbInput;
+    use mimop_record::input::UsbInput;
     let mut b = mimop_rp_pico::PicoSystem::new();
     let mut s = Session::new(Default::default());
     let mut h = Hub::default();
@@ -426,7 +426,7 @@ fn usb_stream_and_backpressure() {
 
 #[test]
 fn usb_host_backpressure_is_enforced_by_session() {
-    use mimop_wave::input::UsbInput;
+    use mimop_record::input::UsbInput;
     let mut s = Session::new(Default::default());
     let mut b = mimop_rp_pico::PicoSystem::new();
     let data = Action::Usb(UsbInput::Serial(vec![1; 4096]));
@@ -439,7 +439,7 @@ fn usb_host_backpressure_is_enforced_by_session() {
 
 #[test]
 fn usb_script_bytes_cannot_overtake_a_retry() {
-    use mimop_wave::input::{At, InputEvent};
+    use mimop_record::input::{At, InputEvent};
     let mut s = Session::new(Default::default());
     let mut b = mimop_rp_pico::PicoSystem::new();
     let inputs = [vec![1; 4097], vec![2], vec![3]]

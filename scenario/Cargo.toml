@@ -22,7 +22,7 @@ ts = ["dep:oxc", "dep:rquickjs", "dep:oxc_sourcemap", "dep:libm"]
 
 [dependencies]
 mimop-core = { path = "../core", version = "0.1.0" }
-mimop-wave = { path = "../wave", version = "0.1.0" }
+mimop-record = { path = "../record", version = "0.1.0" }
 regex = "1"
 serde = { workspace = true }
 serde_json = { workspace = true }

@@ -1,12 +1,12 @@
 //! F Prime command and telemetry over the board's binary console UART.
 use libtest_mimic::{Arguments, Failed, Trial};
 use mimop_core::{assert_dsl::MemWidth, board::*, board_io::*};
-use mimop_testkit::fprime::{judge::*, *};
-use mimop_wave::{
+use mimop_record::{
     input::InputScript,
     replay::InputSchedule,
     session::{Session, SessionOptions},
 };
+use mimop_testkit::fprime::{judge::*, *};
 use object::{Object, ObjectSegment, ObjectSymbol, SymbolKind};
 use std::{
     path::Path,

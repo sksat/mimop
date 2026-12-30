@@ -1,5 +1,5 @@
 //! DMAMUX register model (RM0444 DMAMUX chapter). Request IDs belong to the SoC.
-use crate::merge;
+use crate::ip::merge;
 
 /// Register offsets.
 pub mod reg {

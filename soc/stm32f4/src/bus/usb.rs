@@ -2,9 +2,9 @@
 use super::*;
 use crate::rcc::reg;
 use mimop_core::usb::{Status, UsbDevicePort, UsbHost};
-use mimop_st_ip::dwc2::Device;
+use mimop_stm32_common::ip::dwc2::Device;
 const OTGFSEN: u32 = 1 << 7;
-pub(super) type Link = mimop_st_ip::usb_link::Link<Device>;
+pub(super) type Link = mimop_stm32_common::ip::usb_link::Link<Device>;
 impl<C: F4Chip> Stm32f4Bus<C> {
     pub fn wire_usb_pa11_pa12(&mut self) {
         self.usb.wired = true;

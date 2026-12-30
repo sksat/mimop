@@ -3,7 +3,7 @@
 //! Loads a TOML fixture file describing a firmware test case plus a
 //! list of Layer 2 assertion expressions, then runs them against a
 //! live [`mimop_core::board::BoardSystem`]. The same schema is shared
-//! with the CLI `--fixture` flag (`cli/src/assert_cmd.rs`), so a fixture
+//! with the CLI `--fixture` flag (`mimop/src/assert_cmd.rs`), so a fixture
 //! can be exercised both from `cargo test` and from
 //! `mimop check --fixture path.toml`.
 //!

@@ -7,7 +7,7 @@ use crate::{
     pace::Speed,
     run::{CliBoard, RunArgs},
 };
-use mimop_wave::{
+use mimop_record::{
     input::{Action, Level, PinRef, UsbInput},
     session::{HOST_SOURCE, Session},
 };
@@ -154,7 +154,7 @@ impl Web {
         }
         let mut state = state(b, &self.meta, self.hub.paused, self.target, speed, end);
         if let Some(h) = b.usb() {
-            state["usb"] = serde_json::from_str(&mimop_emulator::usb_state_json(h)).unwrap();
+            state["usb"] = serde_json::from_str(&mimop::web_json::usb_state_json(h)).unwrap();
         }
         for (&id, p) in &mut self.hub.peers {
             if !p.ended

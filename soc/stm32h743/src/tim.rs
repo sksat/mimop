@@ -1,7 +1,7 @@
 //! RM0433 timer groups. TIM1/8 expose four external channels to the shared IP.
 use crate::gpio::PortId;
-pub use mimop_st_ip::tim::{TimCapabilities, TimInstance, reg};
-pub type Tim = mimop_st_ip::tim::Tim<TimId>;
+pub use mimop_stm32_common::ip::tim::{TimCapabilities, TimInstance, reg};
+pub type Tim = mimop_stm32_common::ip::tim::Tim<TimId>;
 pub const IRQS: [usize; 17] = [
     24, 25, 26, 27, 28, 29, 30, 43, 44, 45, 46, 50, 54, 55, 116, 117, 118,
 ];

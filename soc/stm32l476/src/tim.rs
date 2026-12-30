@@ -3,8 +3,8 @@ use crate::{
     memory_map as m,
     rcc::reg::{APB1ENR1, APB2ENR},
 };
-pub use mimop_st_ip::tim::{TimCapabilities, TimInstance, reg};
-pub type Tim = mimop_st_ip::tim::Tim<TimId>;
+pub use mimop_stm32_common::ip::tim::{TimCapabilities, TimInstance, reg};
+pub type Tim = mimop_stm32_common::ip::tim::Tim<TimId>;
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum TimId {
     Two,

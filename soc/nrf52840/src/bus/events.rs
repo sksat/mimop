@@ -1,5 +1,5 @@
 use super::*;
-use mimop_nrf_ip::EVENTS_COMPARE;
+use crate::ip::EVENTS_COMPARE;
 const RADIO: u32 = 0x40001000;
 const CCM_AAR: u32 = 0x4000f000;
 const COMPARE0: u32 = TIMER[0] + EVENTS_COMPARE;
@@ -49,7 +49,7 @@ pub(super) fn valid(a: u32, task: bool) -> bool {
         return if task {
             Timer::is_task(o, channels(i))
         } else {
-            mimop_nrf_ip::index(o, EVENTS_COMPARE, channels(i)).is_some()
+            crate::ip::index(o, EVENTS_COMPARE, channels(i)).is_some()
         };
     }
     if RTC.contains(&base) {

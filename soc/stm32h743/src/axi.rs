@@ -78,7 +78,9 @@ impl Axi {
     }
     pub fn write(&mut self, r: Register, value: u32, lanes: u32) {
         if let Register::Config(i) = r {
-            self.0[i] = mimop_st_ip::merge(self.0[i].into(), value, lanes, REGS[i].1.into()) as u8;
+            self.0[i] =
+                mimop_stm32_common::ip::merge(self.0[i].into(), value, lanes, REGS[i].1.into())
+                    as u8;
         }
     }
     pub fn valid(&self) -> bool {

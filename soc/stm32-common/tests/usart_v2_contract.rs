@@ -1,5 +1,5 @@
 use mimop_core::{fault::UartLineError, time::Tick};
-use mimop_st_ip::usart_v2::{UsartV2, UsartV2Capabilities, UsartV2Instance, bit, reg};
+use mimop_stm32_common::ip::usart_v2::{UsartV2, UsartV2Capabilities, UsartV2Instance, bit, reg};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 enum Id {

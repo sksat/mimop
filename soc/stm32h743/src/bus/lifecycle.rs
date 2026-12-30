@@ -22,12 +22,12 @@ impl Stm32h743Bus {
 
     // Reset cannot retract completed output,
     // queued serial input or externally driven GPIO levels.
-    pub(crate) fn reset_at(&mut self, now: Tick, cause: mimop_st_ip::ResetCause) {
+    pub(crate) fn reset_at(&mut self, now: Tick, cause: mimop_stm32_common::ip::ResetCause) {
         self.sync(now);
         self.rcc.system_reset(cause);
         self.reset_usb();
-        self.iwdg = mimop_st_ip::iwdg::Iwdg::new(mimop_st_ip::iwdg::H7);
-        self.wwdg = mimop_st_ip::wwdg::Wwdg::new(mimop_st_ip::wwdg::H7);
+        self.iwdg = mimop_stm32_common::ip::iwdg::Iwdg::new(mimop_stm32_common::ip::iwdg::H7);
+        self.wwdg = mimop_stm32_common::ip::wwdg::Wwdg::new(mimop_stm32_common::ip::wwdg::H7);
         self.qspi.reset();
         self.eth.reset(now, self.rcc.clocks().cpu_hz.into());
         self.flash_if.reset();

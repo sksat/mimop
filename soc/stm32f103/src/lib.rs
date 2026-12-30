@@ -32,4 +32,4 @@ pub mod system;
 pub mod tim;
 pub mod usart;
 
-pub use mimop_st_ip::merge;
+pub use mimop_stm32_common::ip::merge;

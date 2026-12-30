@@ -35,7 +35,7 @@ fn bench_step_overhead() {
     let sc = t.elapsed();
     assert!(o.passed, "{o}");
     let mut b = pico();
-    let mut session = mimop_wave::session::Session::new(Default::default());
+    let mut session = mimop_record::session::Session::new(Default::default());
     let t = Instant::now();
     while b.current_tick().0 < n {
         session.step(&mut b).unwrap();

@@ -150,7 +150,7 @@ impl FlashInterface {
     }
 }
 use mimop_core::time::Tick;
-use mimop_st_ip::flash::Operation;
+use mimop_stm32_common::ip::flash::Operation;
 impl FlashInterface {
     pub(crate) fn deadline(&self) -> Option<Tick> {
         self.pending.as_ref().map(|op| op.due)

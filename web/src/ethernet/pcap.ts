@@ -1,6 +1,6 @@
 import type { Frame } from "./frames.ts";
 
-// wave/src/pcap.rs Writer: nanosecond timestamps, Ethernet without FCS.
+// record/src/pcap.rs Writer: nanosecond timestamps, Ethernet without FCS.
 export function pcap(frames: Frame[]) {
   const bytes = new Uint8Array(frames.reduce((n, frame) => n + 16 + frame.data.length, 24));
   const view = new DataView(bytes.buffer);

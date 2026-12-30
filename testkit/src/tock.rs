@@ -354,7 +354,7 @@ mod tests {
     use super::*;
     #[test]
     fn cases() {
-        let text = include_str!("../../cli/tests/tock/cases.toml");
+        let text = include_str!("../../mimop/tests/tock/cases.toml");
         let m = parse_manifest(text).unwrap();
         assert_eq!(m.boards.len() * m.case.len(), 12);
         assert!(parse_manifest(&text.replace("\npico = [", "\ntypo = [")).is_err());
@@ -362,7 +362,7 @@ mod tests {
 
     #[test]
     fn console_and_mpu_signature() {
-        let m = parse_manifest(include_str!("../../cli/tests/tock/cases.toml")).unwrap();
+        let m = parse_manifest(include_str!("../../mimop/tests/tock/cases.toml")).unwrap();
         let mut run = Run {
             code: Some(0),
             stdout: "Initialization complete. Enter main loop\r\nHello world!\ntock$ ".into(),
@@ -378,7 +378,7 @@ mod tests {
 
     #[test]
     fn probe_requires_fault_and_forbids_continuation() {
-        let m = parse_manifest(include_str!("../../cli/tests/tock/cases.toml")).unwrap();
+        let m = parse_manifest(include_str!("../../mimop/tests/tock/cases.toml")).unwrap();
         let probe = m.case.iter().find(|c| c.name == "mpu_probe").unwrap();
         let mut run = Run {
             code: Some(0),
@@ -404,7 +404,7 @@ mod tests {
 
     #[test]
     fn led_tick_bounds() {
-        let m = parse_manifest(include_str!("../../cli/tests/tock/cases.toml")).unwrap();
+        let m = parse_manifest(include_str!("../../mimop/tests/tock/cases.toml")).unwrap();
         for (id, pin, bounds) in [
             (
                 "nucleo-f446re",

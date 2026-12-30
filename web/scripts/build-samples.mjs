@@ -35,7 +35,7 @@ const f103Freertos = "board/blue-pill/tests/firmware-freertos/";
 const freertos = "board/nucleo-f411re/tests/firmware-freertos/";
 const kernel = "third_party/freertos-kernel/";
 const avr = "soc/atmega328p/tests/firmware/";
-const scenario = "cli/tests/fixtures/scenario/";
+const scenario = "mimop/tests/fixtures/scenario/";
 
 function f4Samples(board, prefix, script) {
   const firmware = `board/${board}/tests/firmware/`;

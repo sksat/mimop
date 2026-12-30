@@ -129,7 +129,8 @@ fn check_part(part: Part) {
         if n.starts_with("Ethernet_") {
             for reg in x.descendants().filter(|r| r.has_tag_name("register")) {
                 let address = a + number(reg, "addressOffset");
-                let implemented = mimop_st_ip::eth::Eth::implemented(address - 0x40028000);
+                let implemented =
+                    mimop_stm32_common::ip::eth::Eth::implemented(address - 0x40028000);
                 assert_eq!(part.decode(address).is_none(), implemented, "{address:#x}");
                 assert_eq!(b.read32(&(), address).is_ok(), implemented, "{address:#x}");
             }

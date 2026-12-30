@@ -6,7 +6,7 @@ use mimop_testkit::{
 };
 
 fn main() -> Result<(), String> {
-    let cli = workspace_root(env!("CARGO_MANIFEST_DIR")).join("cli");
+    let cli = workspace_root(env!("CARGO_MANIFEST_DIR")).join("mimop");
     let cases =
         std::fs::read_to_string(cli.join("tests/fprime/cases.toml")).map_err(|e| e.to_string())?;
     let boards = toml::from_str::<Manifest>(&cases)

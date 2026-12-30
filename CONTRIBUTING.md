@@ -32,9 +32,8 @@ for the architecture and lists the remaining work per phase in §14.
 | `soc/` | One emulator per chip, plus what the RP and STM32 families share |
 | `board/` | One crate per board: wiring, LEDs, buttons |
 | `peripheral-ip/` | Peripherals used by several chips, and SPI/I2C devices |
-| `circuit/`, `wave/`, `coverage/`, `scenario/` | Connections between pins, waveforms, coverage and profiles, TypeScript scenarios |
-| `cli/` | The `mimop` command, and a library that re-exports the other crates |
-| `emulator/` | Board sessions shared by the browser and `mimop serve` |
+| `circuit/`, `record/`, `coverage/`, `scenario/` | Connections between pins, waveforms, coverage and profiles, TypeScript scenarios |
+| `mimop/` | The `mimop` command, and a library that re-exports the other crates |
 | `web/` | The browser version; `web/bindings/` is its WebAssembly crate |
 | `testkit/`, `perf/` | Test helpers, performance measurements |
 
@@ -50,7 +49,7 @@ need, without `--recursive`. The RP2040 and RP2350 firmware tests need
 | Executable instruction specs | `soc/*/src/isa_spec/` | Rust (`InstructionSpec`), checked with proptest |
 | Peripheral contract tests | `soc/*/src/**`, `peripheral-ip/` | Rust unit tests / macros |
 | Firmware integration tests | `soc/*/tests/`, `board/*/tests/` | small assembly / C / Rust firmware built at test time |
-| Operating systems | [`cli/tests/`](cli/tests/README.md) | pinned Zephyr, F Prime, Tock and Hubris sources |
+| Operating systems | [`mimop/tests/`](mimop/tests/README.md) | pinned Zephyr, F Prime, Tock and Hubris sources |
 | Web UI | `web/src/**/*.test.ts(x)`, `web/e2e/` | vitest, Playwright |
 
 ## Required checks

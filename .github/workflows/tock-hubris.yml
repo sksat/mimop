@@ -81,12 +81,12 @@ jobs:
       - uses: actions/cache@v6.1.0
         with:
           path: target/tock
-          key: tock-${{ inputs.smoke && 'smoke' || 'full' }}-${{ steps.pins.outputs.tock }}-${{ hashFiles('cli/tests/tock/**', 'testkit/src/tock.rs', 'testkit/src/os_layer.rs') }}
+          key: tock-${{ inputs.smoke && 'smoke' || 'full' }}-${{ steps.pins.outputs.tock }}-${{ hashFiles('mimop/tests/tock/**', 'testkit/src/tock.rs', 'testkit/src/os_layer.rs') }}
       - uses: actions/cache@v6.1.0
         if: ${{ !inputs.smoke }}
         with:
           path: target/hubris
-          key: hubris-${{ steps.pins.outputs.hubris }}-${{ hashFiles('cli/tests/hubris/**', 'testkit/src/hubris.rs', 'testkit/src/os_layer.rs') }}
+          key: hubris-${{ steps.pins.outputs.hubris }}-${{ hashFiles('mimop/tests/hubris/**', 'testkit/src/hubris.rs', 'testkit/src/os_layer.rs') }}
       - run: |
           if [[ "${{ inputs.smoke }}" == true ]]; then
             export MIMOP_TOCK_SET=smoke

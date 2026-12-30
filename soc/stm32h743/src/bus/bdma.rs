@@ -1,10 +1,10 @@
 //! RM0433 Rev 9 §16.3 Table 118 p.673, §17.3.3 Table 128 p.700.
 //! D3 request lines are levels, independent of DMAMUX1.
 use super::*;
-use mimop_st_ip::dma_channel::{
+use mimop_stm32_common::ip::dma_channel::{
     self as channel, ChannelDmaPort, DmaPortError, DmaStart, bit::*, reg::*,
 };
-use mimop_st_ip::dmamux::reg as mux;
+use mimop_stm32_common::ip::dmamux::reg as mux;
 
 pub type Bdma = channel::ChannelDma<8, 8>;
 const EGE: u32 = 1 << 9;

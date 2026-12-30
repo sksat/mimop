@@ -56,7 +56,7 @@ pub(crate) enum Trigger {
     Compare(usize, usize),
     Exti(u8),
     Software,
-    Timer(mimop_st_ip::tim::trgo::Source),
+    Timer(mimop_stm32_common::ip::tim::trgo::Source),
     UnsupportedInjectedTrgo,
 }
 use Trigger::*;
@@ -194,7 +194,7 @@ impl Adc {
                 _ => UnsupportedInjectedTrgo,
             })
         } else if !injected && cr & EXTTRIG != 0 {
-            use mimop_st_ip::tim::trgo::Source::*;
+            use mimop_stm32_common::ip::tim::trgo::Source::*;
             Some(match cr >> 17 & 7 {
                 ch @ 0..=2 => Timer(Cc(0, ch as usize)),
                 3 => Timer(Cc(1, 1)),

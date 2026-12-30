@@ -1,4 +1,4 @@
-use mimop_st_ip::{dma_channel::ChannelDma, dmamux::Dmamux};
+use mimop_stm32_common::ip::{dma_channel::ChannelDma, dmamux::Dmamux};
 
 #[test]
 fn g071_dma_and_dmamux_svd_register_contract() {

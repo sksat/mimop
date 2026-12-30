@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Install the Zephyr SDK release that the Zephyr test layer builds with
-# (cli/tests/zephyr.rs): the minimal bundle plus the arm-zephyr-eabi GNU
+# (mimop/tests/zephyr.rs): the minimal bundle plus the arm-zephyr-eabi GNU
 # toolchain, verified against pinned SHA-256 values.
 set -euo pipefail
 

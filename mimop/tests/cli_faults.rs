@@ -112,11 +112,11 @@ fn input_reg_xor_is_recorded_with_resolved_core() {
     assert!(String::from_utf8_lossy(&out.stderr).contains("reg-xor core=0 reg=r0 xor=0x00000002"));
     assert!(String::from_utf8_lossy(&out.stderr).contains("flash-xor addr=0x10000100 xor=0x01"));
     let recorded =
-        mimop_wave::input::InputScript::from_toml(&std::fs::read_to_string(record).unwrap())
+        mimop_record::input::InputScript::from_toml(&std::fs::read_to_string(record).unwrap())
             .unwrap();
     assert_eq!(
         recorded.events[0].action,
-        mimop_wave::input::Action::Fault(Fault::RegXor {
+        mimop_record::input::Action::Fault(Fault::RegXor {
             core: 0,
             reg: "r0".into(),
             xor: 2
@@ -124,7 +124,7 @@ fn input_reg_xor_is_recorded_with_resolved_core() {
     );
     assert_eq!(
         recorded.events[1].action,
-        mimop_wave::input::Action::Fault(Fault::FlashXor {
+        mimop_record::input::Action::Fault(Fault::FlashXor {
             addr: 0x1000_0100,
             xor: 1
         })
@@ -386,8 +386,8 @@ fn raw_firmware_observes_timed_fault_and_recorded_replay() {
     );
     let text = std::fs::read_to_string(&record).unwrap();
     assert!(text.contains("sram-xor"));
-    let parsed = mimop_wave::input::InputScript::from_toml(&text).unwrap();
-    assert_eq!(parsed.events[0].at, mimop_wave::input::At::Tick(2));
+    let parsed = mimop_record::input::InputScript::from_toml(&text).unwrap();
+    assert_eq!(parsed.events[0].at, mimop_record::input::At::Tick(2));
     let second = run(&record, None);
     assert!(
         second.status.success(),

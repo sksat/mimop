@@ -7,7 +7,7 @@ import { createRequire } from 'node:module';
 
 const require = createRequire(import.meta.url);
 const root = resolve(import.meta.dirname, '../..');
-const fixture = join(root, 'cli/tests/fixtures/scenario');
+const fixture = join(root, 'mimop/tests/fixtures/scenario');
 const examples = join(root, 'examples/scenarios');
 const temp = mkdtempSync(join(tmpdir(), 'mimop-scenario-equivalence-'));
 const wasm = require('../bindings/pkg-scenario-node/mimop_wasm_scenario.js');

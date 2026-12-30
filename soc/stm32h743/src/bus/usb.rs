@@ -8,7 +8,7 @@ use mimop_core::{
     state::{RestoreState, StateError},
     usb::{Status, UsbDevicePort, UsbHost},
 };
-use mimop_st_ip::{
+use mimop_stm32_common::ip::{
     dwc2::{Device, Instance},
     usb_link::Link,
 };

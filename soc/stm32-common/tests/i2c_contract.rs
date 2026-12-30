@@ -2,7 +2,7 @@
 mod trace;
 use mimop_core::{state::RestoreState, time::Tick};
 use mimop_peripheral_ip::i2c_device::*;
-use mimop_st_ip::i2c::{I2c, bit::*, reg::*};
+use mimop_stm32_common::ip::i2c::{I2c, bit::*, reg::*};
 use trace::Trace;
 const TARGET: u32 = 0x50 << 1;
 struct Bus {

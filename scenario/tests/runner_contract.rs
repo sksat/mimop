@@ -2,10 +2,10 @@
 mod fake;
 use fake::Fake;
 use mimop_core::fault::{DmaBusErrorKind, UartLineError};
+use mimop_record::session::Session;
 use mimop_scenario::report::FailureKind;
 use mimop_scenario::rust_api::{FramePattern, frame, gpio, ticks, uart};
 use mimop_scenario::{Progress, RunConfig, ScenarioRun, run};
-use mimop_wave::session::Session;
 
 #[test]
 fn rust_fault_api_checks_capabilities_and_seeded_log() {
@@ -310,9 +310,9 @@ fn completed_main_reports_dropped_uart_retry() {
 }
 #[test]
 fn future_file_input_does_not_delay_completed_main() {
+    use mimop_record::input::{Action, At, InputEvent, Level, PinRef};
+    use mimop_record::replay::InputSchedule;
     use mimop_scenario::Runner;
-    use mimop_wave::input::{Action, At, InputEvent, Level, PinRef};
-    use mimop_wave::replay::InputSchedule;
 
     let mut board = Fake::default();
     let mut runner = Runner::new(
@@ -464,8 +464,8 @@ fn sleep_completing_at_run_limit_passes() {
 }
 #[test]
 fn initial_recording_hook_sees_script_inputs_and_finish_returns_session_report() {
+    use mimop_record::signal::SignalKind;
     use mimop_scenario::Runner;
-    use mimop_wave::signal::SignalKind;
     let mut board = Fake::default();
     let mut runner = Runner::new(
         &mut board,
@@ -723,7 +723,7 @@ fn frame_boundary_and_reply() {
         if budget == u64::MAX {
             continue;
         }
-        let packets = mimop_wave::pcap::parse(&bytes).unwrap();
+        let packets = mimop_record::pcap::parse(&bytes).unwrap();
         assert_eq!(
             packets
                 .iter()

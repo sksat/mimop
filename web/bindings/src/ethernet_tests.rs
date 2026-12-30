@@ -2,11 +2,11 @@ use super::EmulatorBridge;
 use mimop_core::board::BoardSystem;
 use mimop_core::board_io::BoardInput;
 use mimop_nucleo_h743zi2::NucleoH743zi2System;
-use mimop_testkit::firmware::build_h743_eth_ping;
-use mimop_wave::{
+use mimop_record::{
     pcap::{self, Packet},
     session::Session,
 };
+use mimop_testkit::firmware::build_h743_eth_ping;
 
 fn packets(mut bytes: &[u8]) -> Vec<Packet> {
     let mut packets = Vec::new();
@@ -83,7 +83,7 @@ fn scenario_matches_capture() {
     let mut board = NucleoH743zi2System::new();
     board.load_elf(&elf).unwrap();
     let mut bytes = vec![];
-    let mut s = Session::new(mimop_wave::session::SessionOptions { step_mode: true });
+    let mut s = Session::new(mimop_record::session::SessionOptions { step_mode: true });
     s.start_capture(&mut board, &mut bytes).unwrap();
     let mut run = TsRun::start(
         &mut board,
@@ -142,8 +142,8 @@ fn scenario_matches_capture() {
 
 #[test]
 fn reset_between_large_slices_matches_capture() {
+    use mimop_record::input::Action;
     use mimop_testkit::firmware::build_h743_eth_ping_with_flags;
-    use mimop_wave::input::Action;
     let Some(elf) = build_h743_eth_ping_with_flags(&["-DDIVIDE_HSI"]) else {
         return;
     };

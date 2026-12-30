@@ -39,8 +39,8 @@ From the repository root, build the Pico fixture and check the LED and UART.
 
 ```sh
 arm-none-eabi-gcc -mcpu=cortex-m0plus -mthumb -nostdlib -ffreestanding -Os \
-  -T soc/rp2040/tests/firmware/minimal.ld cli/tests/fixtures/scenario/_startup.s \
-  cli/tests/fixtures/scenario/s1.c -o examples/press/s1.elf
+  -T soc/rp2040/tests/firmware/minimal.ld mimop/tests/fixtures/scenario/_startup.s \
+  mimop/tests/fixtures/scenario/s1.c -o examples/press/s1.elf
 mimop check examples/press --verbose
 ```
 

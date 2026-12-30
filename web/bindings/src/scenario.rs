@@ -1,9 +1,9 @@
 //! Scenario execution state kept beside the board so resume can borrow it afresh.
 use crate::bridge::Emulator;
+use mimop_record::session::{CableFrame, Session, SessionOptions, UART_PORTS};
 use mimop_scenario::dts::{self, BoardTypeInfo};
 use mimop_scenario::runner::{Progress, RunConfig};
 use mimop_scenario::{time, ts};
-use mimop_wave::session::{CableFrame, Session, SessionOptions, UART_PORTS};
 use serde_json::{Value, json};
 
 pub(crate) const FILE_NAME: &str = "scenario.ts";

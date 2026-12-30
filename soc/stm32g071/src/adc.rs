@@ -1,6 +1,6 @@
 //! STM32G0 ADC register and conversion engine (RM0444 §15).
 use crate::tim::TimId;
-use mimop_st_ip::{merge, tim::trgo::Source};
+use mimop_stm32_common::ip::{merge, tim::trgo::Source};
 
 // RM0444 §15, CFGR1.EXTSEL (TIM4 is absent on G071).
 fn source(cfg: u32) -> Result<Source, &'static str> {

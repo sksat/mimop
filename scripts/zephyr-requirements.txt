@@ -1,4 +1,4 @@
-# Python modules Zephyr v4.5.1's CMake build imports (cli/tests/zephyr.rs).
+# Python modules Zephyr v4.5.1's CMake build imports (mimop/tests/zephyr.rs).
 pyelftools==0.33
 PyYAML==6.0.5
 packaging==26.4

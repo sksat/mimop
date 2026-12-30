@@ -1,5 +1,5 @@
 //! Channel DMA IP (RM0444 DMA chapter). Request routing belongs to the SoC.
-use crate::merge;
+use crate::ip::merge;
 
 /// DMA bus access failed.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

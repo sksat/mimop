@@ -1,7 +1,7 @@
 //! STM32F1 GPIO (RM0008 §9.1–9.2). AFIO routing belongs to the SoC.
 //! Output speed is retained for readback without modelling slew rates.
 
-use crate::{gpio::PinDrive, merge};
+use crate::ip::{gpio::PinDrive, merge};
 
 /// Register offsets from the port base (RM0008 §9.2).
 pub mod reg {
@@ -294,7 +294,7 @@ impl<P: GpioF1PortInstance> GpioF1Port<P> {
 
     /// SPI chip-select wire levels, independent of the digital input buffer.
     pub fn cs_levels(&self) -> u16 {
-        crate::spi_cs::resolve_cs(self.drive(), &self.external)
+        crate::ip::spi_cs::resolve_cs(self.drive(), &self.external)
     }
 
     /// Active drive wins over host drive, then bias. Unbiased floating pads

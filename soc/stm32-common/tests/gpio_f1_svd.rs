@@ -1,4 +1,6 @@
-use mimop_st_ip::gpio_f1::{GpioF1Port, GpioF1PortCapabilities, GpioF1PortInstance, reg::*};
+use mimop_stm32_common::ip::gpio_f1::{
+    GpioF1Port, GpioF1PortCapabilities, GpioF1PortInstance, reg::*,
+};
 use roxmltree::Node;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]

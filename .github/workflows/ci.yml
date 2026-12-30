@@ -362,7 +362,7 @@ jobs:
           cargo test --release --locked -p mimop-stm32l476 --test batch_equivalence --test low_power_contract --test dma_contract --test adc_contract
           cargo test --release --locked -p mimop-nucleo-l476rg --test board_e2e --test state_restore --test hal_examples --test embassy_examples --test freertos_e2e
 
-  # Zephyr samples and ztest suites on every Arm board (cli/tests/zephyr.rs,
+  # Zephyr samples and ztest suites on every Arm board (mimop/tests/zephyr.rs,
   # DESIGN.md "Zephyr test layer"). Zephyr and its modules are submodules
   # pinned to v4.5.1 and the revisions its west.yml names; the build uses
   # plain CMake with ZEPHYR_MODULES, so west is not installed. The ELFs are

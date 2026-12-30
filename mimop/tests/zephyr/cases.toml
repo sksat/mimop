@@ -1,4 +1,4 @@
-# Zephyr samples and ztest suites run as mimop test cases (cli/tests/zephyr.rs).
+# Zephyr samples and ztest suites run as mimop test cases (mimop/tests/zephyr.rs).
 #
 # Every case is built from the pinned third_party/zephyr sources for each
 # board in [boards] (or the case's `boards` allow-list) and run with

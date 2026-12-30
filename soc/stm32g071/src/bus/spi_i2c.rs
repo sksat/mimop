@@ -20,7 +20,7 @@ pub(super) struct SerialBuses {
     #[serde(skip)]
     pub(super) has_routes: bool,
     #[serde(skip)]
-    cs: mimop_st_ip::spi_cs::ChipSelects,
+    cs: mimop_stm32_common::ip::spi_cs::ChipSelects,
     spi_ports: [SpiPort; 2],
     i2c_ports: [I2cPort; 2],
 }
@@ -394,7 +394,7 @@ impl Stm32g071Bus {
             return;
         };
         if let Some((id, tx)) = dma_map::serial_request(req) {
-            use mimop_st_ip::dma_channel::{bit::*, reg::*};
+            use mimop_stm32_common::ip::dma_channel::{bit::*, reg::*};
             let off = CHANNEL_BASE + CHANNEL_STRIDE * ch as u32;
             let ccr = self.dma.read(off);
             if self.dma.read(off + 8) != id.data(tx)
@@ -409,10 +409,10 @@ impl Stm32g071Bus {
             self.attention
                 .set_unsupported("unsupported STM32G071 TIM DMA request".into());
         } else if let Some((timer, _)) = dma_map::timer_request(req) {
-            use mimop_st_ip::dma_channel::reg::*;
+            use mimop_stm32_common::ip::dma_channel::reg::*;
             let off = CHANNEL_BASE + CHANNEL_STRIDE * ch as u32;
             if self.dma.read(off + 8) & !3
-                == crate::tim::TimId::ALL[timer].base() + mimop_st_ip::tim::reg::DMAR
+                == crate::tim::TimId::ALL[timer].base() + mimop_stm32_common::ip::tim::reg::DMAR
             {
                 self.attention
                     .set_unsupported("unsupported STM32G071 TIM DMA burst register".into());

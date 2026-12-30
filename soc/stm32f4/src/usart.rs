@@ -1,5 +1,5 @@
-//! USART IP engine lives in `mimop_st_ip::usart`; this module holds F411 instance data.
-pub use mimop_st_ip::usart::*;
+//! USART IP engine lives in `mimop_stm32_common::ip::usart`; this module holds F411 instance data.
+pub use mimop_stm32_common::ip::usart::*;
 /// USART instance on the SoC bus.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum UsartId {

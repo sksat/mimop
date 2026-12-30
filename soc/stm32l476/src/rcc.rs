@@ -6,7 +6,7 @@
 //! STOPWUCK selects the restart source. HSIASFS is storage only.
 use crate::usart::UsartId;
 use mimop_core::time::Tick;
-use mimop_st_ip::merge;
+use mimop_stm32_common::ip::merge;
 pub mod reg {
     pub const CR: u32 = 0x0;
     pub const ICSCR: u32 = 0x4;
@@ -175,7 +175,7 @@ impl Rcc {
             unsupported: None,
         }
     }
-    pub(crate) fn inherit(&mut self, old: &Self, cause: mimop_st_ip::ResetCause) {
+    pub(crate) fn inherit(&mut self, old: &Self, cause: mimop_stm32_common::ip::ResetCause) {
         const FLAGS: u32 = 0xff00_0000;
         self.regs[reg::BDCR as usize / 4] = old.read(reg::BDCR);
         let csr = &mut self.regs[reg::CSR as usize / 4];

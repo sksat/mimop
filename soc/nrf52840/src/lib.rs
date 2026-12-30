@@ -26,3 +26,4 @@ impl NvicGeometry for Chip {
 }
 #[cfg(test)]
 mod contracts;
+mod ip;

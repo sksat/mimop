@@ -1,7 +1,7 @@
 //! GPIO pad and register model (RM0383 §8). Floating inputs read low in IDR.
 //! Pads missing from `GpioPortCapabilities::pads` (F411 PH2–PH15) are not bonded out,
 //! yet their register bits remain writable.
-use crate::merge;
+use crate::ip::merge;
 
 /// Register offsets (RM0383).
 pub mod reg {
@@ -283,7 +283,7 @@ impl<P: GpioPortInstance> GpioPort<P> {
 
     /// SPI chip-select wire levels, independent of the digital input buffer.
     pub fn cs_levels(&self) -> u16 {
-        crate::spi_cs::resolve_cs(self.drive(), &self.external)
+        crate::ip::spi_cs::resolve_cs(self.drive(), &self.external)
     }
 
     /// Resolved Schmitt-trigger input levels (RM0383 §8.3).

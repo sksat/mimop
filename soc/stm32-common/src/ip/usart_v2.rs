@@ -7,8 +7,8 @@
 //! enable/disable and USART enable sequences). The RCC gate likewise lets an active
 //! frame finish, but prevents the next start. Incoming frames occupy the wire even
 //! when RE is disabled; delivery requires UE, RE and the gate at start and finish.
-use crate::merge;
-pub use crate::serial::TxFrame;
+use crate::ip::merge;
+pub use crate::ip::serial::TxFrame;
 use mimop_core::time::Tick;
 use std::collections::VecDeque;
 

@@ -1,5 +1,5 @@
 [package]
-name = "mimop-wave"
+name = "mimop-record"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -7,8 +7,8 @@ license.workspace = true
 authors.workspace = true
 repository.workspace = true
 readme = "README.md"
-description = "Deterministic waveform and input-event tools for mimop"
-documentation = "https://docs.rs/mimop-wave"
+description = "This crate records and replays timed inputs, VCD signals and pcap frames for mimop."
+documentation = "https://docs.rs/mimop-record"
 keywords = ["vcd", "waveform", "emulator", "simulation", "testing"]
 categories = ["emulators", "simulation", "development-tools::testing"]
 # Ship the library sources only; tests and fixtures stay in the repository.

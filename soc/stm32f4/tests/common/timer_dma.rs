@@ -1,6 +1,6 @@
 use super::PortId;
 use super::System;
-#[path = "../../../../peripheral-ip/st/tests/common/timer_dma.rs"]
+#[path = "../../../../soc/stm32-common/tests/common/timer_dma.rs"]
 mod contract;
 
 fn machine() -> System {

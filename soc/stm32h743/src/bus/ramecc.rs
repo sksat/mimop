@@ -1,5 +1,5 @@
 use super::*;
-pub use mimop_st_ip::ramecc::{RamError, Ramecc};
+pub use mimop_stm32_common::ip::ramecc::{RamError, Ramecc};
 pub(super) const COUNTS: [usize; 3] = [5, 5, 2];
 
 impl Stm32h743Bus {

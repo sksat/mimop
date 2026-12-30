@@ -2,8 +2,8 @@
 //! changes and at next_event. Pin routing and hardware NSS belong to the SoC.
 //! Unlike V1/V2, clearing SPE aborts even the active frame and flushes both
 //! FIFOs. IFCR owns the latched status flags independently of that reset.
-pub use crate::spi::SpiPeer;
-use crate::{merge, spi::engine};
+pub use crate::ip::spi::SpiPeer;
+use crate::ip::{merge, spi::engine};
 use mimop_core::{
     state::{RestoreState, StateError},
     time::Tick,

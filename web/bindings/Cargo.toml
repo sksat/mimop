@@ -14,18 +14,17 @@ publish = false
 crate-type = ["cdylib", "rlib"]
 
 [features]
-scenario = ["dep:mimop-scenario", "mimop-emulator/scenario"]
+scenario = ["dep:mimop-scenario", "mimop/scenario"]
 
 [dependencies]
-mimop-emulator = { path = "../../emulator", version = "0.1.0" }
+mimop = { path = "../../mimop", default-features = false }
 mimop-core = { path = "../../core", version = "0.1.0" }
 mimop-nucleo-h743zi2 = { path = "../../board/nucleo-h743zi2", version = "0.1.0" }
 wasm-bindgen = "0.2"
 console_error_panic_hook = "0.1"
 mimop-scenario = { path = "../../scenario", features = ["ts"], optional = true }
-mimop-wave = { path = "../../wave" }
+mimop-record = { path = "../../record" }
 serde_json = "1"
-mimop-project = { path = "../../project", version = "0.1.0" }
 [dev-dependencies]
 mimop-testkit = { path = "../../testkit" }
 wasm-bindgen-test = "0.3"

@@ -1,5 +1,5 @@
 //! Active-low chip selects keyed by GPIO port × 16 + pin.
-use crate::gpio::PinDrive;
+use crate::ip::gpio::PinDrive;
 use mimop_peripheral_ip::spi_device::SpiPort;
 
 /// A floating CS wire has a board pull-up, even when analog mode disables IDR.
@@ -77,7 +77,7 @@ impl ChipSelects {
 
 #[cfg(test)]
 mod tests {
-    use crate::gpio::{GpioPort, GpioPortCapabilities, GpioPortInstance, reg::*};
+    use crate::ip::gpio::{GpioPort, GpioPortCapabilities, GpioPortInstance, reg::*};
 
     #[derive(Clone, Copy, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
     struct Port;

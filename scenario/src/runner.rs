@@ -6,8 +6,8 @@ use crate::report::{Failure, FailureKind, InputRecord, RecentGpioEdge, ScenarioO
 use crate::rust_api::{self, Scenario, Task};
 use mimop_core::board::{BoardControl, BoardSystem};
 use mimop_core::board_io::{BoardInput, BoardSignals};
-use mimop_wave::input::{Action, EthernetInput};
-use mimop_wave::session::{
+use mimop_record::input::{Action, EthernetInput};
+use mimop_record::session::{
     CableFrame, SCENARIO_SOURCE, Session, SessionOptions, SessionReport, UART_PORTS,
 };
 use std::cell::RefCell;

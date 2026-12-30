@@ -15,7 +15,7 @@ use mimop_core::{
     semihosting::{Semihost, SemihostBoard, SemihostStop, run_semihosting_until},
     time::Tick,
 };
-use mimop_wave::time::Timeline;
+use mimop_record::time::Timeline;
 
 #[derive(Clone, Copy, clap::ValueEnum)]
 pub enum RttMode {

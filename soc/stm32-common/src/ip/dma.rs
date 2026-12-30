@@ -1,5 +1,5 @@
 //! ST stream DMA controller IP (RM0383 §9); request routing is SoC glue behind `DmaPort`.
-use crate::merge;
+use crate::ip::merge;
 
 /// A DMA item could not be transferred through the SoC bus.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

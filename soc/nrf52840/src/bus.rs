@@ -1,5 +1,6 @@
 mod events;
 mod slots;
+use crate::ip::{gpio::Port, gpiote::Gpiote, ppi::Ppi, rtc::Rtc, timer::Timer};
 use crate::{Chip, clock::Clock};
 use events::channels;
 use mimop_core::{
@@ -11,7 +12,6 @@ use mimop_cortex_m::v7m::{
     elf::ElfTarget,
     nvic::Nvic,
 };
-use mimop_nrf_ip::{gpio::Port, gpiote::Gpiote, ppi::Ppi, rtc::Rtc, timer::Timer};
 use serde::{Deserialize, Serialize};
 pub(crate) use slots::name;
 
@@ -121,7 +121,7 @@ impl Bus {
             if Timer::is_task(o, channels(i)) {
                 if w == Some(1) {
                     let flags = t.task(o, channels(i));
-                    events::emit(&mut self.events, base + mimop_nrf_ip::EVENTS_COMPARE, flags)
+                    events::emit(&mut self.events, base + crate::ip::EVENTS_COMPARE, flags)
                 }
                 return Some(0);
             }
@@ -164,7 +164,7 @@ impl Bus {
             _ if w.is_some()
                 && [(TEMP_A0, 6), (TEMP_B0, 6), (TEMP_T0, 5)]
                     .iter()
-                    .any(|&(base, n)| mimop_nrf_ip::index(a, base, n).is_some()) =>
+                    .any(|&(base, n)| crate::ip::index(a, base, n).is_some()) =>
             {
                 Some(0)
             }

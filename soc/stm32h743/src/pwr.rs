@@ -4,7 +4,7 @@ use crate::{
     gpio::{GpioPort, PortId},
     sleep::PowerState,
 };
-use mimop_st_ip::merge;
+use mimop_stm32_common::ip::merge;
 
 const STOPF: u32 = 1 << 5;
 const STANDBY_FLAGS: u32 = 7 << 6;

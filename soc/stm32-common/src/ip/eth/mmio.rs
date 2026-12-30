@@ -106,7 +106,7 @@ impl Eth {
         }
         let mask = Self::writable_mask(off);
         let old = self.r[off];
-        let mut v = crate::merge(old, value, lanes, mask);
+        let mut v = crate::ip::merge(old, value, lanes, mask);
         if matches!(off, DMACTXCR | DMACRXCR) && self.r[DMACSR] & FBE != 0 {
             v &= !1;
         }

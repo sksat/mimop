@@ -354,7 +354,7 @@ impl<C: F4Chip> F4Rcc<C> {
     }
 
     /// Read one register or zero for a reserved offset.
-    pub(crate) fn inherit(&mut self, old: &Self, cause: mimop_st_ip::ResetCause) {
+    pub(crate) fn inherit(&mut self, old: &Self, cause: mimop_stm32_common::ip::ResetCause) {
         const FLAGS: u32 = 0xfe00_0000;
         self.regs[reg::BDCR as usize / 4] = old.read(reg::BDCR);
         let csr = &mut self.regs[reg::CSR as usize / 4];

@@ -156,7 +156,7 @@ impl<I: TimInstance> Tim<I> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::tim::TestTimId;
+    use crate::ip::tim::TestTimId;
 
     fn timer(mms: u32) -> Tim<TestTimId> {
         let mut t = Tim::new(TestTimId::Two);

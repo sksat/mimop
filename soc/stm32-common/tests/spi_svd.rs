@@ -1,6 +1,6 @@
 #[path = "spi_common/svd.rs"]
 mod svd;
-use mimop_st_ip::spi::{Spi, SpiV1Capabilities as Caps};
+use mimop_stm32_common::ip::spi::{Spi, SpiV1Capabilities as Caps};
 #[test]
 fn masks_and_resets() {
     svd::check("F411", 5, |_| Spi::new());

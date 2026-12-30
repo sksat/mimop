@@ -1,8 +1,8 @@
 //! Version 1 mimop projects. File handles are supplied by the host.
+use manifest_toml::Spanned;
 use mimop_core::component::ComponentSpec;
 use serde::Deserialize;
 use std::collections::{BTreeMap, HashSet};
-use toml::Spanned;
 
 #[derive(Debug)]
 pub struct Project<F> {
@@ -178,7 +178,7 @@ pub fn parse<F>(
     text: &str,
     mut lookup: impl FnMut(Asset, &str) -> Result<F, String>,
 ) -> Result<Project<F>, String> {
-    let m: Manifest = toml::from_str(text).map_err(|e| format!("mimop.toml: {e}"))?;
+    let m: Manifest = manifest_toml::from_str(text).map_err(|e| format!("mimop.toml: {e}"))?;
     let line = |offset| text[..offset].lines().count();
     if *m.format_version.get_ref() != 1 {
         return Err(format!(

@@ -1,4 +1,4 @@
-use mimop_st_ip::dma_cselr::OFFSET;
+use mimop_stm32_common::ip::dma_cselr::OFFSET;
 #[test]
 fn channel_layout() {
     let path = concat!(

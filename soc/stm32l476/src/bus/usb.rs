@@ -2,7 +2,7 @@
 use super::*;
 use crate::rcc::bit::{MSIRDY, PLLRDY, PLLSAI1RDY};
 use mimop_core::usb::{Status, UsbDevicePort, UsbHost};
-use mimop_st_ip::dwc2::{Device, Instance};
+use mimop_stm32_common::ip::dwc2::{Device, Instance};
 const OTGFS: u8 = 12;
 const USV: u32 = 1 << 10;
 impl Stm32l476Bus {

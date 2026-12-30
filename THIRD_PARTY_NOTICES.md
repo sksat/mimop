@@ -292,7 +292,7 @@ is in `third_party/pico-examples/LICENSE.TXT`.
 
 ## Zephyr RTOS and its modules (Apache-2.0; BSD-3-Clause)
 
-The Zephyr test layer (`cli/tests/zephyr.rs`) builds Zephyr samples and
+The Zephyr test layer (`mimop/tests/zephyr.rs`) builds Zephyr samples and
 ztest suites from these git submodules. The web bundle includes unmodified
 shell_module and philosophers samples, with CMSIS_6, the Pico or STM32
 (F4 and H7) HAL, picolibc and libgcc. The notices include the SDK's
@@ -330,7 +330,7 @@ Apache-2.0, which is installed from PyPI with its dependencies
 
 ## monazite and C2A (MPL-2.0; MIT)
 
-`scripts/c2a-devtools.sh` and `cli/tests/c2a.rs` build firmware from the git
+`scripts/c2a-devtools.sh` and `mimop/tests/c2a.rs` build firmware from the git
 submodule `third_party/monazite/` (<https://github.com/arkedge/monazite.git>
 commit `fd0901381de950bad4c8acf4c28f73d472d43e7f`, MPL-2.0) and its nested
 submodule c2a-core (<https://github.com/arkedge/c2a-core.git> commit
@@ -339,10 +339,10 @@ binaries or published crates.
 
 ## Hubris, Tock and libtock-rs (MPL-2.0; Apache-2.0 OR MIT)
 
-The Hubris and Tock test layers (`cli/tests/hubris.rs`, `cli/tests/tock.rs`)
+The Hubris and Tock test layers (`mimop/tests/hubris.rs`, `mimop/tests/tock.rs`)
 build firmware from these git submodules. Their files are used only to build
 test firmware and are not distributed in mimop binaries or published crates.
-The Tock layer applies the small patches kept under `cli/tests/tock/patches/`
+The Tock layer applies the small patches kept under `mimop/tests/tock/patches/`
 to a temporary clone; the submodule itself is not modified.
 
 - `third_party/hubris/`: <https://github.com/oxidecomputer/hubris.git> commit
@@ -408,7 +408,7 @@ Only `stm32f4/STM32F411.svd` (device version 1.9; the submodule's
 `stm32f4/STM32F446.svd`, `stm32f1/STM32F103.svd`, `stm32g0/STM32G071.svd`,
 `stm32l4/STM32L476.svd`, `stm32h7/STM32H743.svd` and `stm32h7/STM32H753.svd` are read. Each SoC's tests
 read the corresponding file to check register offsets, reset values and other
-register properties. The shared ST IP tests (`peripheral-ip/st/tests/`) also
+register properties. The shared ST IP tests (`soc/stm32-common/tests/`) also
 read the F103 and G071 files. `scripts/gen_lenient_reset_values.py` reads the
 F446, L476, H743 and H753 files, among others, to generate reset values for lenient
 MMIO. The submodule is not part of any crate or build artifact.

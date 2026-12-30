@@ -1,4 +1,4 @@
-use mimop_nrf_ip::{Events, index};
+use crate::ip::{Events, index};
 use serde::{Deserialize, Serialize};
 const HFCLKSTART: u32 = 0;
 const HFCLKSTOP: u32 = 4;

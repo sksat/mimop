@@ -28,7 +28,7 @@ impl Rng {
             if value & lanes & 8 != 0 {
                 return Err("RNG interrupt");
             }
-            self.control = mimop_st_ip::merge(self.control, value, lanes, 0x24);
+            self.control = mimop_stm32_common::ip::merge(self.control, value, lanes, 0x24);
         }
         Ok(())
     }

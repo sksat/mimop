@@ -6,7 +6,7 @@
 //! stretching is not modelled.
 //! Call sync before each MMIO access and at next_event. CCR zero stalls
 //! new bus phases. Gating lets the current phase finish, PE clear aborts.
-use crate::merge;
+use crate::ip::merge;
 use mimop_core::{
     state::{RestoreState, StateError},
     time::Tick,

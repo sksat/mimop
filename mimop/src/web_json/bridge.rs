@@ -1,11 +1,11 @@
 //! Board selection, configuration and execution for native and WebAssembly hosts.
 
-use crate::boot_config::{BootRomInfo, SessionConfig, WebBootRom, stepping_name};
+use super::boot_config::{BootRomInfo, SessionConfig, WebBootRom, stepping_name};
 use mimop_arduino_uno::ArduinoUnoSystem;
 use mimop_blue_pill::BluePillSystem;
 use mimop_core::board::{BoardControl, BoardSystem, LedStates, MmioPolicy, UartRxAccept};
 use mimop_core::board_io::BoardInput;
-use mimop_wave::input::{Action, At, InputEvent, InputScript, UsbInput};
+use mimop_record::input::{Action, At, InputEvent, InputScript, UsbInput};
 
 pub fn usb_state_json(host: &dyn mimop_core::usb::UsbHost) -> String {
     use mimop_core::usb::Status::*;
@@ -37,10 +37,10 @@ use mimop_nucleo_f446re::NucleoF446reSystem;
 use mimop_nucleo_g071rb::NucleoG071rbSystem;
 use mimop_nucleo_h743zi2::{NucleoH743zi2System, NucleoH753ziSystem};
 use mimop_nucleo_l476rg::NucleoL476rgSystem;
+use mimop_record::session::FrameTap;
 use mimop_rp_common::errata::{ChipVariant, ErrataConfig};
 use mimop_rp_pico::PicoSystem;
 use mimop_rp_pico2::Pico2System;
-use mimop_wave::session::FrameTap;
 use mimop_xiao_ch32x035::XiaoCh32x035System;
 use mimop_xiao_nrf52840::Xiao;
 use mimop_xiao_rp2040::XiaoRp2040System;
@@ -879,7 +879,7 @@ impl Emulator {
             .map_err(|e| e.to_string())
     }
 
-    pub fn take_frames(&mut self) -> Vec<mimop_wave::session::CableFrame> {
+    pub fn take_frames(&mut self) -> Vec<mimop_record::session::CableFrame> {
         self.tap
             .as_mut()
             .map(|tap| tap.take(self.board.as_mut()))

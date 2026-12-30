@@ -1,7 +1,7 @@
 //! RM0433 Tables 212 and 213.
 use super::*;
 use crate::tim::{Tim, TimId::*};
-use mimop_st_ip::tim::trgo::{Edges, Source};
+use mimop_stm32_common::ip::tim::trgo::{Edges, Source};
 impl Unit {
     fn selection(&self, j: usize) -> u32 {
         if j == 0 {

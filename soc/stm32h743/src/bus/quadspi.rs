@@ -2,7 +2,7 @@ use super::*;
 use crate::{af::QUADSPI, gpio::Pad};
 use mimop_core::state::RestoreState;
 use mimop_peripheral_ip::spi_nor::{LineLevel, LineLevels, SpiNor};
-use mimop_st_ip::quadspi::{QuadSpi, Wire, reg::DR};
+use mimop_stm32_common::ip::quadspi::{QuadSpi, Wire, reg::DR};
 use serde::{Deserialize, Serialize};
 
 pub(crate) const GATE: (u32, u32) = (crate::rcc::registers::AHB3ENR, 14);
@@ -184,7 +184,7 @@ impl Stm32h743Bus {
         ip.sync(now, &mut pins);
         let result = if let Some(mut v) = value {
             if a != DR {
-                v = mimop_st_ip::merge(ip.read(a, n), v, lanes, !0)
+                v = mimop_stm32_common::ip::merge(ip.read(a, n), v, lanes, !0)
             }
             ip.write(a, v, n, &mut pins);
             0

@@ -1,5 +1,5 @@
 use mimop_peripheral_ip::i2c_device::I2cPort;
-use mimop_st_ip::i2c::I2cPeer;
+use mimop_stm32_common::ip::i2c::I2cPeer;
 
 #[derive(Default)]
 pub struct Trace {

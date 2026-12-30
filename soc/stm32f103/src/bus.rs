@@ -4,7 +4,7 @@
 //! One tick is one HCLK cycle (§7.2). SCS and bit-band translation belong to the CPU.
 mod converters;
 mod usb;
-use mimop_st_ip::{usb_fs::Device, usb_link::Link};
+use mimop_stm32_common::ip::{usb_fs::Device, usb_link::Link};
 mod dma;
 mod spi_i2c;
 use crate::adc::{self, Adc};
@@ -27,7 +27,7 @@ use mimop_core::{
     bus::{AccessWidth, BusAccessKind, BusAccessor, BusError},
     time::Tick,
 };
-use mimop_st_ip::dma_channel::ChannelDma;
+use mimop_stm32_common::ip::dma_channel::ChannelDma;
 use std::cell::Cell;
 use std::ops::{Deref, DerefMut};
 
@@ -92,15 +92,15 @@ pub struct Stm32f103Bus {
     debug_hold: bool,
     #[serde(skip)]
     pub(crate) last_watchdog_reset: Option<(&'static str, Tick)>,
-    pub(crate) iwdg: mimop_st_ip::iwdg::Iwdg,
+    pub(crate) iwdg: mimop_stm32_common::ip::iwdg::Iwdg,
     usb: Box<Link<Device>>,
     #[serde(skip)]
     sample_usb: bool,
-    pub(crate) wwdg: mimop_st_ip::wwdg::Wwdg,
+    pub(crate) wwdg: mimop_stm32_common::ip::wwdg::Wwdg,
     flash_if: FlashInterface,
     gpio: [GpioPort; 5],
     tim: [Tim; 4],
-    timer_requests: mimop_st_ip::tim::TimDmaRequests<4>,
+    timer_requests: mimop_stm32_common::ip::tim::TimDmaRequests<4>,
     #[serde(skip)]
     timer_outputs: [[bool; 4]; 4],
     #[serde(skip)]
@@ -219,10 +219,10 @@ impl Stm32f103Bus {
             sram: vec![0; m::SRAM_SIZE as usize],
             debug_hold: false,
             last_watchdog_reset: None,
-            iwdg: mimop_st_ip::iwdg::Iwdg::new(mimop_st_ip::iwdg::F1),
+            iwdg: mimop_stm32_common::ip::iwdg::Iwdg::new(mimop_stm32_common::ip::iwdg::F1),
             usb: Box::new(Link::new(Device::default(), true)),
             sample_usb: false,
-            wwdg: mimop_st_ip::wwdg::Wwdg::new(mimop_st_ip::wwdg::F1),
+            wwdg: mimop_stm32_common::ip::wwdg::Wwdg::new(mimop_stm32_common::ip::wwdg::F1),
             rcc: Rcc::new(hse_hz),
             flash_if: FlashInterface::new(),
             gpio: PortId::ALL.map(GpioPort::new),
@@ -267,7 +267,7 @@ impl Stm32f103Bus {
         &mut self,
         hse_hz: Option<u32>,
         now: Tick,
-        cause: mimop_st_ip::ResetCause,
+        cause: mimop_stm32_common::ip::ResetCause,
     ) -> Self {
         let mut fresh = Self::new(hse_hz);
         fresh.analog = self.analog;
@@ -861,7 +861,7 @@ impl Stm32f103Bus {
         };
         self.wwdg.clock(at.0, self.rcc.clocks().hclk_hz, pclk);
 
-        if self.iwdg.running || self.iwdg.read(mimop_st_ip::iwdg::SR) != 0 {
+        if self.iwdg.running || self.iwdg.read(mimop_stm32_common::ip::iwdg::SR) != 0 {
             self.iwdg.clock(
                 at.0,
                 if freeze_i {

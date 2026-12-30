@@ -211,9 +211,9 @@ pub struct Stm32f4Bus<C: F4Chip> {
     debug_hold: bool,
     #[serde(skip)]
     pub(crate) last_watchdog_reset: Option<(&'static str, Tick)>,
-    pub(crate) iwdg: mimop_st_ip::iwdg::Iwdg,
+    pub(crate) iwdg: mimop_stm32_common::ip::iwdg::Iwdg,
     usb: Box<usb::Link>,
-    pub(crate) wwdg: mimop_st_ip::wwdg::Wwdg,
+    pub(crate) wwdg: mimop_stm32_common::ip::wwdg::Wwdg,
     flash_if: FlashInterface,
     gpio: [GpioPort; 6],
     #[serde(skip)]
@@ -234,7 +234,7 @@ pub struct Stm32f4Bus<C: F4Chip> {
     exti: Exti,
     pwr: F4Pwr<C>,
     tim: [Tim; 8],
-    timer_requests: mimop_st_ip::tim::TimDmaRequests<8>,
+    timer_requests: mimop_stm32_common::ip::tim::TimDmaRequests<8>,
     dma: [Dma; 2],
     adc: Adc,
     #[serde(skip)]
@@ -627,7 +627,7 @@ impl<C: F4Chip> Stm32f4Bus<C> {
         };
         self.wwdg.clock(at.0, self.rcc.clocks().hclk_hz, pclk);
 
-        if self.iwdg.running || self.iwdg.read(mimop_st_ip::iwdg::SR) != 0 {
+        if self.iwdg.running || self.iwdg.read(mimop_stm32_common::ip::iwdg::SR) != 0 {
             self.iwdg.clock(
                 at.0,
                 if freeze_i {
@@ -663,12 +663,12 @@ impl<C: F4Chip> Stm32f4Bus<C> {
             sram: vec![0; C::SRAM_SIZE as usize],
             debug_hold: false,
             last_watchdog_reset: None,
-            iwdg: mimop_st_ip::iwdg::Iwdg::new(mimop_st_ip::iwdg::F4),
+            iwdg: mimop_stm32_common::ip::iwdg::Iwdg::new(mimop_stm32_common::ip::iwdg::F4),
             usb: Box::new(usb::Link::new(
-                mimop_st_ip::dwc2::Device::new(C::OTG_FS),
+                mimop_stm32_common::ip::dwc2::Device::new(C::OTG_FS),
                 false,
             )),
-            wwdg: mimop_st_ip::wwdg::Wwdg::new(mimop_st_ip::wwdg::F4),
+            wwdg: mimop_stm32_common::ip::wwdg::Wwdg::new(mimop_stm32_common::ip::wwdg::F4),
             rcc: F4Rcc::new(hse_hz),
             flash_if: FlashInterface::new(),
             gpio: [
@@ -738,7 +738,7 @@ impl<C: F4Chip> Stm32f4Bus<C> {
         &mut self,
         hse_hz: Option<u32>,
         now: Tick,
-        cause: mimop_st_ip::ResetCause,
+        cause: mimop_stm32_common::ip::ResetCause,
     ) -> Self {
         let mut fresh = Self::new(hse_hz);
         fresh.inherit_usb(self);
@@ -808,7 +808,7 @@ impl<C: F4Chip> Stm32f4Bus<C> {
         let (i, ch) = self.adc.trigger()?.timer()?;
         (i == index).then_some(ch)
     }
-    fn adc_timer_edges(&mut self, i: usize, e: mimop_st_ip::tim::trgo::Edges) {
+    fn adc_timer_edges(&mut self, i: usize, e: mimop_stm32_common::ip::tim::trgo::Edges) {
         if let Some(src) = self.adc.trigger()
             && self.adc.external(src.edges(i, e), self.now)
         {
@@ -1578,9 +1578,9 @@ impl<C: F4Chip> Stm32f4Bus<C> {
     fn finish_exti_sample(&mut self, old_pending: u32, previous: (u8, bool)) -> bool {
         let (port, level) = self.exti.line11();
         if port == previous.0
-            && self.adc.trigger() == Some(mimop_st_ip::tim::trgo::Source::Exti11)
+            && self.adc.trigger() == Some(mimop_stm32_common::ip::tim::trgo::Source::Exti11)
             && self.adc.external(
-                mimop_st_ip::tim::trgo::pad_edge(previous.1, level),
+                mimop_stm32_common::ip::tim::trgo::pad_edge(previous.1, level),
                 self.now,
             )
         {

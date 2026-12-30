@@ -1,4 +1,4 @@
-use crate::iwdg::Phase;
+use crate::ip::iwdg::Phase;
 use serde::{Deserialize, Serialize};
 pub const CR: u32 = 0;
 pub const CFR: u32 = 4;
@@ -100,7 +100,7 @@ impl Wwdg {
                 self.cr = next;
             }
             CFR => {
-                self.cfr = crate::merge(self.cfr, value, lanes, T | self.profile.mask() | EWI)
+                self.cfr = crate::ip::merge(self.cfr, value, lanes, T | self.profile.mask() | EWI)
                     | (self.cfr & EWI);
                 self.div_phase %= self.divider();
             }

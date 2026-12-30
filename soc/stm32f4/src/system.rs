@@ -197,18 +197,18 @@ impl<C: F4Chip> Stm32f4System<C> {
     }
     /// Reset hardware and restart from flash vectors without rewinding virtual time.
     pub fn reset(&mut self) -> Result<(), String> {
-        self.system_reset(mimop_st_ip::ResetCause::Pin)
+        self.system_reset(mimop_stm32_common::ip::ResetCause::Pin)
     }
     pub fn last_watchdog_reset(&self) -> Option<(&'static str, Tick)> {
         self.bus.last_watchdog_reset
     }
     pub fn inject_watchdog_reset(&mut self) -> Result<(), String> {
-        self.system_reset(mimop_st_ip::ResetCause::Iwdg)
+        self.system_reset(mimop_stm32_common::ip::ResetCause::Iwdg)
     }
-    fn system_reset(&mut self, cause: mimop_st_ip::ResetCause) -> Result<(), String> {
+    fn system_reset(&mut self, cause: mimop_stm32_common::ip::ResetCause) -> Result<(), String> {
         let event = match cause {
-            mimop_st_ip::ResetCause::Iwdg => Some(("IWDG", self.tick)),
-            mimop_st_ip::ResetCause::Wwdg => Some(("WWDG", self.tick)),
+            mimop_stm32_common::ip::ResetCause::Iwdg => Some(("IWDG", self.tick)),
+            mimop_stm32_common::ip::ResetCause::Wwdg => Some(("WWDG", self.tick)),
             _ => self.bus.last_watchdog_reset,
         };
         self.reset_hardware(cause);
@@ -219,7 +219,7 @@ impl<C: F4Chip> Stm32f4System<C> {
         self.sleep.observe_pending(&self.scs);
         Ok(())
     }
-    fn reset_hardware(&mut self, cause: mimop_st_ip::ResetCause) {
+    fn reset_hardware(&mut self, cause: mimop_stm32_common::ip::ResetCause) {
         self.bus = self.bus.rebuilt_for_reset(self.hse_hz, self.tick, cause);
         if let Some(store) = &mut self.lenient_mmio {
             store.clear_values();
@@ -554,19 +554,21 @@ impl<C: F4Chip> Stm32f4System<C> {
 
     fn sample_irq_lines(&mut self) {
         if self.bus.iwdg.expired {
-            if let Err(e) = self.system_reset(mimop_st_ip::ResetCause::Iwdg) {
+            if let Err(e) = self.system_reset(mimop_stm32_common::ip::ResetCause::Iwdg) {
                 self.halt = Some(e);
             }
             return;
         }
         if self.bus.wwdg.expired {
-            if let Err(e) = self.system_reset(mimop_st_ip::ResetCause::Wwdg) {
+            if let Err(e) = self.system_reset(mimop_stm32_common::ip::ResetCause::Wwdg) {
                 self.halt = Some(e);
             }
             return;
         }
         const WWDG_IRQ: usize = 0;
-        if self.bus.wwdg.read(mimop_st_ip::wwdg::CR) & mimop_st_ip::wwdg::WDGA != 0 {
+        if self.bus.wwdg.read(mimop_stm32_common::ip::wwdg::CR) & mimop_stm32_common::ip::wwdg::WDGA
+            != 0
+        {
             self.scs.nvic.set_line(WWDG_IRQ, self.bus.wwdg.irq());
         }
         if self.bus.exti_sample_pending() {
@@ -860,7 +862,7 @@ impl<C: F4Chip> Stm32f4System<C> {
     #[cold]
     #[inline(never)]
     fn handle_reset_exit(&mut self) {
-        if let Err(error) = self.system_reset(mimop_st_ip::ResetCause::Software) {
+        if let Err(error) = self.system_reset(mimop_stm32_common::ip::ResetCause::Software) {
             self.halt = Some(error);
         }
     }

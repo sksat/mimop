@@ -1,5 +1,5 @@
+use mimop_record::pcap;
 use mimop_testkit::{ethernet::*, firmware, scratch::ScratchDir};
-use mimop_wave::pcap;
 use std::{fs, process::Command};
 
 fn cli(dir: &ScratchDir, args: &str, code: i32) -> String {
@@ -318,7 +318,7 @@ fn restored_steps_match_fast() {
 #[cfg(unix)]
 mod interrupt {
     use super::*;
-    use mimop_wave::input::{Action, EthernetInput, InputScript};
+    use mimop_record::input::{Action, EthernetInput, InputScript};
     use std::process::Stdio;
     use std::time::{Duration, Instant};
 
@@ -396,7 +396,7 @@ mod interrupt {
                 .any(|e| matches!(e.action, Action::Ethernet(EthernetInput::Cable(true))))
         );
         if extra.contains(&"--vcd") {
-            mimop_wave::vcd::reader::VcdCapture::parse(
+            mimop_record::vcd::reader::VcdCapture::parse(
                 &fs::read_to_string(dir.join("wave")).unwrap(),
             )
             .unwrap();

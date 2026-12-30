@@ -16,7 +16,7 @@ pub(super) struct Links {
     #[serde(skip)]
     has_routes: bool,
     #[serde(skip)]
-    cs: mimop_st_ip::spi_cs::ChipSelects,
+    cs: mimop_stm32_common::ip::spi_cs::ChipSelects,
     spi_ports: [SpiPort; 3],
     i2c_ports: [I2cPort; 3],
     // The IP latches each phase deadline. Stop freezes HCLK even mid-phase.

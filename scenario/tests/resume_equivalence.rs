@@ -2,11 +2,11 @@ mod common;
 
 use mimop_core::board::{BoardControl, BoardSystem};
 use mimop_core::board_io::{BoardInput, BoardSignals};
+use mimop_record::session::{Session, SessionOptions, SessionReport};
 use mimop_scenario::RunConfig;
 use mimop_scenario::report::{FailureKind, ScenarioOutcome};
 use mimop_scenario::runner::{Progress, Runner, ScenarioRun};
 use mimop_scenario::rust_api::{gpio, ticks};
-use mimop_wave::session::{Session, SessionOptions, SessionReport};
 use proptest::prelude::*;
 
 fn config(limit: u64) -> RunConfig {

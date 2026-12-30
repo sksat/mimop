@@ -1,5 +1,5 @@
 //! STM32H753 rev V cryptographic processor (RM0433 §35).
-use crate::crypto;
+use crate::ip::crypto;
 use serde::{Deserialize, Serialize};
 mod modes;
 mod schedule;

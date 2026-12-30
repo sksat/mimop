@@ -1,6 +1,6 @@
 //! RM0433 §§6, 8.5. System Stop wakes only from EXTI and UESM receivers; RUN_D3 keeps D3 clocked.
 use super::*;
-use mimop_st_ip::dma_channel::ChannelDmaPort;
+use mimop_stm32_common::ip::dma_channel::ChannelDmaPort;
 use usart::bit::{CR1_UE, CR1_UESM};
 
 impl Stm32h743Bus {

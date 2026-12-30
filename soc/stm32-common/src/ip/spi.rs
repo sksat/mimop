@@ -3,7 +3,7 @@
 //! Exchange occurs at the last tick. SPE clear and RCC gating let the active
 //! frame finish and hold queued data until re-enabled. CPOL/CPHA and NSS
 //! signalling are stored only. GPIO selection belongs to the SoC.
-use crate::merge;
+use crate::ip::merge;
 use mimop_core::time::Tick;
 use serde::{Deserialize, Serialize};
 
@@ -442,7 +442,7 @@ impl<I: Generation> mimop_core::state::RestoreState for Controller<I> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::spi_v2::{SpiV2, SpiV2Capabilities};
+    use crate::ip::spi_v2::{SpiV2, SpiV2Capabilities};
     use mimop_core::state::{
         StateCodec, StateMeta, decode_state, encode_state_with, state_payload_bytes,
     };

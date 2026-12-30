@@ -1,5 +1,5 @@
 use crate::common::*;
-use mimop_st_ip::eth::reg::*;
+use mimop_stm32_common::ip::eth::reg::*;
 use mimop_stm32h743::{
     bus::eth::Rmii,
     gpio::{Pad, PortId::*},

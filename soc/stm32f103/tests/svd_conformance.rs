@@ -101,7 +101,7 @@ fn register_contracts() {
             }
             let actual = match block {
                 "USB" => {
-                    let device = mimop_st_ip::usb_fs::Device::default();
+                    let device = mimop_stm32_common::ip::usb_fs::Device::default();
                     let (off, fields) = match name {
                         "CNTR" => (0x40, 0xff1f),
                         "ISTR" => (0x44, 0xff1f),
@@ -123,7 +123,7 @@ fn register_contracts() {
                     (off, u32::from(device.read(off as u16).unwrap()), fields)
                 }
                 "IWDG" => {
-                    use mimop_st_ip::iwdg::*;
+                    use mimop_stm32_common::ip::iwdg::*;
                     let mut w = Iwdg::new(F1);
                     let off = match name {
                         "KR" => KR,
@@ -143,7 +143,7 @@ fn register_contracts() {
                     (off, initial, writable)
                 }
                 "WWDG" => {
-                    use mimop_st_ip::wwdg::*;
+                    use mimop_stm32_common::ip::wwdg::*;
                     let mut w = Wwdg::new(F1);
                     let off = match name {
                         "CR" => CR,
@@ -190,7 +190,7 @@ fn register_contracts() {
                     (o, adc.peek(o), adc.writable_mask(o))
                 }
                 "DMA1" => {
-                    use mimop_st_ip::dma_channel::{ChannelDma, reg::*};
+                    use mimop_stm32_common::ip::dma_channel::{ChannelDma, reg::*};
                     use mimop_stm32f103::memory_map::DMA1_BASE;
                     assert_eq!(base, DMA1_BASE);
                     let o = match name {

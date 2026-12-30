@@ -124,7 +124,7 @@ impl DoubleWord {
                 if !dual && v & lanes & 0x8800 != 0 {
                     return Some("FLASH bank 2 on G071RB");
                 }
-                self.cr = crate::merge(self.cr, v, lanes, 0x83008fff);
+                self.cr = crate::ip::merge(self.cr, v, lanes, 0x83008fff);
                 if self.cr & 0x80000001 != 1 && self.first.take().is_some() {
                     self.sr |= 128
                 }

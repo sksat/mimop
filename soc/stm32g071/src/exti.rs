@@ -45,7 +45,7 @@ impl Exti {
         }
     }
     pub fn write(&mut self, o: u32, value: u32, lanes: u32) {
-        let merge = |old, mask| mimop_st_ip::merge(old, value, lanes, mask);
+        let merge = |old, mask| mimop_stm32_common::ip::merge(old, value, lanes, mask);
         match o {
             0 => self.rtsr = merge(self.rtsr, 0x7ffff),
             4 => self.ftsr = merge(self.ftsr, 0x7ffff),
@@ -83,7 +83,7 @@ impl Exti {
             let was = self.prev[index] & bit != 0;
             let now = levels[index] & bit != 0;
             if pin == 11 {
-                edge = mimop_st_ip::tim::trgo::pad_edge(was, now);
+                edge = mimop_stm32_common::ip::tim::trgo::pad_edge(was, now);
             }
             if now && !was && self.rtsr & u32::from(bit) != 0 {
                 self.rpr |= u32::from(bit);

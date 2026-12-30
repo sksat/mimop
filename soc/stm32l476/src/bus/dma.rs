@@ -4,7 +4,7 @@ use crate::{
     usart::reg::{RDR, TDR},
 };
 use mimop_core::bus::AccessWidth;
-use mimop_st_ip::{
+use mimop_stm32_common::ip::{
     dma_channel::{self, ChannelDmaPort, DmaPortError, DmaStart, bit::*, reg::*},
     dma_cselr::OFFSET,
 };

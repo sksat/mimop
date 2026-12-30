@@ -43,9 +43,9 @@ pub fn resolve(args: &mut RunArgs) -> Result<(), String> {
     let manifest = inside(&root, &root.join("mimop.toml"))?;
     let text =
         std::fs::read_to_string(&manifest).map_err(|e| format!("{}: {e}", manifest.display()))?;
-    let project = mimop_project::parse(&text, |_asset, name| {
+    let project = mimop::project::parse(&text, |_asset, name| {
         #[cfg(feature = "scenario")]
-        if _asset == mimop_project::Asset::Scenario
+        if _asset == mimop::project::Asset::Scenario
             && let Some(path) = &args.scenario
         {
             return Ok(path.clone());

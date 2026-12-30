@@ -1,8 +1,8 @@
 //! RM0433 §11.4.
 //! Unbonded registers remain accessible. Clock gating is RAZ/WI like F411.
 use crate::Package;
-pub use mimop_st_ip::gpio::{GpioPortCapabilities, GpioPortInstance, PinDrive, reg};
-pub type GpioPort = mimop_st_ip::gpio::GpioPort<BondedPort>;
+pub use mimop_stm32_common::ip::gpio::{GpioPortCapabilities, GpioPortInstance, PinDrive, reg};
+pub type GpioPort = mimop_stm32_common::ip::gpio::GpioPort<BondedPort>;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
 pub enum PortId {

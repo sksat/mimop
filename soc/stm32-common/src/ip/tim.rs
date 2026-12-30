@@ -1,6 +1,6 @@
 //! ST general-purpose and advanced timer engine (RM0383 §12–14); instance differences
 //! come only from the SoC's `TimCapabilities` table.
-use crate::merge;
+use crate::ip::merge;
 use mimop_core::time::Tick;
 mod capture;
 /// Timer DMA sources and pulse latches.

@@ -2,7 +2,7 @@
 //! instruction fetch without a modeled I-cache, waits for the bank to drain.
 //! DMA cannot observe the intermediate state. Reset retains accepted changes.
 //! RM0433 Rev 9 §4.9.4 p.202. CR1 resets locked with PSIZE=11.
-use mimop_st_ip::merge;
+use mimop_stm32_common::ip::merge;
 
 /// RM0433 Rev 9 §4.3.8 Table 17 p.160. LATENCY=2 spans two ranges because WRHIGHFREQ is readback-only.
 pub fn limit_hz(vos: usize, latency: usize) -> u32 {

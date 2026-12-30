@@ -1,6 +1,6 @@
 use mimop_stm32h743::{gpio::PortId, system::Stm32h743System as System};
 mod common;
-#[path = "../../../peripheral-ip/st/tests/common/timer_dma.rs"]
+#[path = "../../../soc/stm32-common/tests/common/timer_dma.rs"]
 mod contract;
 const UP: u32 = 0x4002_0010;
 const CC: u32 = UP;

@@ -7,7 +7,7 @@ tested on which board. Tock's console on the Pico uses USB; the test
 moves it to UART0.
 
 FreeRTOS on the RP2040 also runs on both cores. How the tests are built, and
-their results in detail, is in [cli/tests/README.md](../cli/tests/README.md).
+their results in detail, is in [mimop/tests/README.md](../mimop/tests/README.md).
 
 ## Zephyr
 
@@ -34,7 +34,7 @@ that is normal on the F411, the H7 boards and the Blue Pill.
 [F Prime](https://fprime.jpl.nasa.gov/) is NASA's flight software framework.
 mimop has a deployment for it that talks over a UART, and F Prime's own ground
 system can control the emulated board from a browser.
-[Set up the environment](../cli/tests/README.md#f-prime), then:
+[Set up the environment](../mimop/tests/README.md#f-prime), then:
 
 ```sh
 /tmp/fp/bin/pip install -r scripts/fprime-gds-requirements.txt

@@ -6,8 +6,8 @@
 //! delays and rounds each bus phase up to whole HCLK ticks. Gating finishes
 //! the current phase. Clearing PE aborts without synthesizing a peer STOP. TIMINGR=0
 //! is a valid setting (two kernel cycles per bit), not a stall.
-pub use crate::i2c::I2cPeer;
-use crate::{i2c::Phase, merge};
+pub use crate::ip::i2c::I2cPeer;
+use crate::ip::{i2c::Phase, merge};
 use Phase::*;
 use mimop_core::{
     state::{RestoreState, StateError},

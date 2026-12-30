@@ -1,7 +1,7 @@
 mod common;
 use common::*;
 use mimop_core::{state::SaveState, time::Tick};
-use mimop_st_ip::eth::reg::*;
+use mimop_stm32_common::ip::eth::reg::*;
 #[path = "common/eth.rs"]
 mod ethernet;
 use ethernet::*;

@@ -164,7 +164,7 @@ impl FlashInterface {
     }
 }
 use mimop_core::time::Tick;
-use mimop_st_ip::flash::Operation;
+use mimop_stm32_common::ip::flash::Operation;
 impl FlashInterface {
     pub(crate) fn irq(&self) -> bool {
         (self.cr & (1 << 24) != 0 && self.sr & 1 != 0)

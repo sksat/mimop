@@ -1,6 +1,6 @@
-# mimop-wave
+# mimop-record
 
-SoC-independent timed input, VCD recording, and VCD stimulus conversion for mimop.
+This crate records timed inputs, signals in VCD files and Ethernet frames in pcap files for replay.
 
 `input` parses TOML/JSON events; `replay` orders and applies them; `session` drives a board. `record`, `signal`, `uart_line`, and `vcd` handle sampled and synthesized waveforms; `stimulus` converts captured VCD signals into input events.
 

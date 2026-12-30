@@ -214,8 +214,8 @@ impl crate::Part {
     pub fn unmodelled_reason(self, address: u32) -> Option<String> {
         let (name, base) = feature(self, address)?;
         // A narrow transfer to HASH is a precise AHB fault (RM0433 §36.6).
-        if name == "CRYP" && mimop_st_ip::cryp::implemented((address - base) & !3)
-            || name == "HASH" && mimop_st_ip::hash::implemented((address - base) & !3)
+        if name == "CRYP" && mimop_stm32_common::ip::cryp::implemented((address - base) & !3)
+            || name == "HASH" && mimop_stm32_common::ip::hash::implemented((address - base) & !3)
         {
             return None;
         }

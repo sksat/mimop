@@ -1,8 +1,8 @@
-//! Timer IP engine lives in `mimop_st_ip::tim`; this module holds F103 instance data.
+//! Timer IP engine lives in `mimop_stm32_common::ip::tim`; this module holds F103 instance data.
 use crate::memory_map as map;
-pub use mimop_st_ip::tim::*;
+pub use mimop_stm32_common::ip::tim::*;
 
-pub type Tim = mimop_st_ip::tim::Tim<TimId>;
+pub type Tim = mimop_stm32_common::ip::tim::Tim<TimId>;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 /// STM32 timer instance.

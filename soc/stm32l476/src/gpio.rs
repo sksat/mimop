@@ -1,6 +1,6 @@
 //! DS10198 LQFP64 bonding and RM0351 Rev 9 §8 GPIO reset modes.
-pub use mimop_st_ip::gpio::*;
-pub type GpioPort = mimop_st_ip::gpio::GpioPort<PortId>;
+pub use mimop_stm32_common::ip::gpio::*;
+pub type GpioPort = mimop_stm32_common::ip::gpio::GpioPort<PortId>;
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum PortId {
     A,

@@ -1,4 +1,4 @@
-use mimop_emulator as bridge;
+use mimop::web_json as bridge;
 #[cfg(test)]
 mod ethernet_tests;
 mod project;
@@ -363,7 +363,7 @@ impl EmulatorBridge {
         for frame in frames.into_iter().chain(self.system.take_frames()) {
             bytes.extend(frame.ns.to_le_bytes());
             bytes.push(u8::from(
-                frame.source == mimop_wave::session::FrameSource::Host,
+                frame.source == mimop_record::session::FrameSource::Host,
             ));
             bytes.extend((frame.data.len() as u16).to_le_bytes());
             bytes.extend(frame.data);
@@ -1013,7 +1013,7 @@ fn usb_actions_and_recording() {
     assert_eq!(b.usb_serial(&[3]).unwrap(), 0);
     assert!(b.drain_usb_tx_bytes().is_empty());
     let log =
-        mimop_wave::input::InputScript::from_jsonl(&b.drain_usb_recording().unwrap()).unwrap();
+        mimop_record::input::InputScript::from_jsonl(&b.drain_usb_recording().unwrap()).unwrap();
     assert_eq!(log.events.len(), 4);
     assert!(b.drain_usb_recording().unwrap().is_empty());
     b.system.board_reset().unwrap();

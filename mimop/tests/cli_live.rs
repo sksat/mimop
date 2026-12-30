@@ -1,5 +1,5 @@
+use mimop_record::input::{Action, InputScript};
 use mimop_testkit::scratch::ScratchDir;
-use mimop_wave::input::{Action, InputScript};
 use std::{
     fs,
     io::{BufRead, BufReader, Read, Write},
@@ -1273,7 +1273,7 @@ fn usb_tcp_echo() {
         .events;
     assert!(events.iter().any(|e| matches!(
         e.action,
-        Action::Usb(mimop_wave::input::UsbInput::Dtr(false))
+        Action::Usb(mimop_record::input::UsbInput::Dtr(false))
     )));
 }
 

@@ -1,4 +1,4 @@
-use mimop_st_ip::dmamux::{Dmamux, reg};
+use mimop_stm32_common::ip::dmamux::{Dmamux, reg};
 
 #[test]
 fn event_enable_preserves_request_routing() {

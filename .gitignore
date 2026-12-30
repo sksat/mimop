@@ -44,4 +44,4 @@ web/test-results/
 web/public/firmware/
 
 # Staged by scripts/stage-web.py for release packaging
-/cli/web-ui/
+/mimop/web-ui/

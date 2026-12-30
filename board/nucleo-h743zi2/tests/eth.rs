@@ -85,7 +85,7 @@ fn firmware_load_lifetime() {
 
 #[test]
 fn capture_before_link_up() {
-    use mimop_wave::{
+    use mimop_record::{
         input::{Action, EthernetInput},
         pcap::{self, Packet},
         session::Session,

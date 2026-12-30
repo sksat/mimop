@@ -14,7 +14,7 @@
 //! preamble; TC remains low after an abort until a later frame completes.
 //! Clearing UE lets the current byte finish but starts no next byte until
 //! re-enabled (RM0383 §19.6.4). TDR remains pending across either change.
-use crate::merge;
+use crate::ip::merge;
 
 /// Register offsets (RM0383).
 pub mod reg {
@@ -72,7 +72,7 @@ const CR1_WRITABLE: u32 = 0xbfff;
 const CR2_WRITABLE: u32 = 0x7f6f;
 const CR3_WRITABLE: u32 = 0x0fff;
 
-pub use crate::serial::TxFrame;
+pub use crate::ip::serial::TxFrame;
 #[derive(Debug, Clone, Copy, serde::Serialize, serde::Deserialize)]
 struct Shift {
     data: Option<u16>,

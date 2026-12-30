@@ -1,7 +1,7 @@
 mod spi_common;
 use mimop_core::time::Tick;
 use mimop_peripheral_ip::spi_device::{SpiDeviceModel, SpiPort};
-use mimop_st_ip::spi_v2::{SpiV2, SpiV2Capabilities as Caps, bit::*, reg::*};
+use mimop_stm32_common::ip::spi_v2::{SpiV2, SpiV2Capabilities as Caps, bit::*, reg::*};
 use spi_common::MASTER;
 #[test]
 fn frame_timing_and_irq_after_restore() {

@@ -1,5 +1,5 @@
 use crate::run::CliBoard;
-use mimop_wave::{
+use mimop_record::{
     input::{Action, UsbInput},
     session::{HOST_SOURCE, Session},
 };
@@ -29,7 +29,7 @@ enum Kind {
     Pty(Option<PathBuf>),
 }
 
-const USB: u8 = mimop_wave::session::UART_PORTS as u8;
+const USB: u8 = mimop_record::session::UART_PORTS as u8;
 fn label(port: u8) -> String {
     if port == USB {
         "usb".into()

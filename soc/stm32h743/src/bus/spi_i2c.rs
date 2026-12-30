@@ -18,7 +18,7 @@ pub(super) struct Links {
     #[serde(skip)]
     pub(super) has_routes: bool,
     #[serde(skip)]
-    cs: mimop_st_ip::spi_cs::ChipSelects,
+    cs: mimop_stm32_common::ip::spi_cs::ChipSelects,
     spi_ports: [SpiPort; 6],
     i2c_ports: [I2cPort; 4],
 }

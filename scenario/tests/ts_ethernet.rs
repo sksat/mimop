@@ -178,11 +178,11 @@ fn frame_monitors_reject_violations() {
 
 #[test]
 fn cable_log_includes_initial_and_final_sends() {
+    use mimop_record::session::{FrameSource, Session};
     use mimop_scenario::{
         runner::Progress,
         ts::{TsRun, compile},
     };
-    use mimop_wave::session::{FrameSource, Session};
     let mut b = Fake::default();
     let script = compile(
         r#"export default async function(s){

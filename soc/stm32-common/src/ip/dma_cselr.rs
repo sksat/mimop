@@ -19,7 +19,7 @@ impl DmaCselr {
         self.0 & MASK
     }
     pub fn write(&mut self, value: u32, lanes: u32) {
-        self.0 = crate::merge(self.0, value, lanes, MASK);
+        self.0 = crate::ip::merge(self.0, value, lanes, MASK);
     }
     /// Zero-based channel index, as in ChannelDma. Request zero is a real selection.
     pub fn selected(&self, channel: usize) -> u8 {

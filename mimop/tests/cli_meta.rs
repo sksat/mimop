@@ -49,7 +49,7 @@ fn help_names_every_supported_soc() {
 
 #[test]
 fn run_help_lists_every_input_format() {
-    // Intel HEX is accepted on every board (cli/src/run.rs `is_ihex`).
+    // Intel HEX is accepted on every board (mimop/src/run.rs `is_ihex`).
     let (ok, stdout) = mimop(&["run", "--help"]);
     assert!(ok, "mimop run --help failed");
     for format in ["ELF", "raw binary", "UF2", "Intel HEX"] {

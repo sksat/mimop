@@ -36,7 +36,7 @@ impl Lap<'_> {
             }
             // RM0433 IWDG_SR. The first update edge bounds the batch.
             if n == 4 && a == 0x5800_480c {
-                let sr = self.bus.iwdg.read(mimop_st_ip::iwdg::SR);
+                let sr = self.bus.iwdg.read(mimop_stm32_common::ip::iwdg::SR);
                 if sr != 0 {
                     self.observed = true;
                     return Ok(sr);

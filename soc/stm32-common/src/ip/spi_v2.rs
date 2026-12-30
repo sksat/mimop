@@ -3,7 +3,7 @@
 //! LDMATX and LDMARX retain the DMA parity hints. The SoC supplies
 //! actual access widths, so the hints do not alter packing or requests.
 pub mod bit {
-    pub use crate::spi::bit::{
+    pub use crate::ip::spi::bit::{
         CR1_BIDIMODE, CR1_BIDIOE, CR1_BR_MASK, CR1_BR_SHIFT, CR1_CPHA, CR1_CPOL, CR1_CRCEN,
         CR1_CRCNEXT, CR1_LSBFIRST, CR1_MSTR, CR1_RXONLY, CR1_SPE, CR1_SSI, CR1_SSM, CR2_ERRIE,
         CR2_FRF, CR2_RXDMAEN, CR2_RXNEIE, CR2_SSOE, CR2_TXDMAEN, CR2_TXEIE, I2SCFGR_I2SMOD, SR_BSY,
@@ -22,8 +22,8 @@ pub mod bit {
     // RM0444 §34.7.2 and RM0351 §42.6.2.
     pub const CR2_WRITABLE: u32 = 0x7fff;
 }
-use crate::spi::{Controller, Generation};
-pub use crate::spi::{SpiPeer, reg};
+use crate::ip::spi::{Controller, Generation};
+pub use crate::ip::spi::{SpiPeer, reg};
 use bit::*;
 use serde::{Deserialize, Serialize};
 
