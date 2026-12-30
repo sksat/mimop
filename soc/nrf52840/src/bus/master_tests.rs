@@ -149,3 +149,27 @@ fn spim_suspend() {
     finish(&mut b);
     assert_eq!(b.read32(&(), M + 0x54c).unwrap(), 2);
 }
+
+#[test]
+fn instance_specific_modes() {
+    for (i, base) in MASTER.into_iter().enumerate() {
+        for mode in [1, 5, 6, 7] {
+            let mut b = Bus::default();
+            let supported = match mode {
+                1 => i < 3,
+                5 | 6 => i < 2,
+                _ => true,
+            };
+            assert_eq!(b.write32(&(), base + 0x500, mode).is_ok(), supported);
+            if supported && mode == 7 {
+                assert_eq!(b.write32(&(), base + 0x524, 0x14000000).is_ok(), i == 3);
+                assert!(b.write32(&(), base + 0x540, 1).is_err());
+                assert!(b.failure.take().unwrap().contains("EasyDMA list"));
+                if i == 3 {
+                    assert!(b.write32(&(), base + 0x56c, 1).is_err());
+                    assert!(b.failure.unwrap().contains("DCX"))
+                }
+            }
+        }
+    }
+}

@@ -197,7 +197,7 @@ impl Bus {
                     return self.uart_access(i, o, w);
                 }
                 if let Some(i) = MASTER.iter().position(|&b| b == base) {
-                    return self.with_master(i, |m, c| m.access(i, c, o, w));
+                    return self.with_master(i, Some(o), |m, c| m.access(i, c, o, w));
                 }
             }
         }
@@ -353,12 +353,14 @@ impl BusAccessor<()> for Bus {
 impl Bus {
     pub fn valid(&self, tick: u64) -> bool {
         self.now == tick
-            && self
-                .master
-                .iter()
-                .enumerate()
-                .all(|(i, m)| m.valid() && m.due == self.serial_due[i + 2])
+            && self.master.iter().enumerate().all(|(i, m)| {
+                (m.mode == 0 || crate::ip::master::modes(i).contains(&m.mode))
+                    && m.valid()
+                    && m.due == self.serial_due[i + 2]
+            })
             && self.uart.iter().all(|u| u.valid())
+            && self.uart[1].mode != 4
+            && self.hwfc < 4
             && self.serial_next.is_none_or(|d| d > tick)
             && self.serial_next == self.serial_due.iter().flatten().copied().min()
             && self.serial_dirty == 0

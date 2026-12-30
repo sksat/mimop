@@ -361,6 +361,11 @@ impl<W: Wiring> SaveState for Board<W> {
             return Err(StateError::InvalidState("nRF board wiring".into()));
         }
         system.validate()?;
+        for port in system.bus.master.iter() {
+            use mimop::state::RestoreState;
+            port.spi.validate_restored()?;
+            port.i2c.validate_restored()?;
+        }
         let candidate = Self {
             system,
             led_observer: None,

@@ -62,7 +62,26 @@ pub fn endpoint(o: u32, task: bool, mode: u32) -> bool {
 }
 impl Uart {
     pub fn valid(&self) -> bool {
-        self.rx.valid()
+        matches!(self.mode, 0 | 4 | 8)
+            && self.fifo.len() <= 6
+            && self.wire.len() <= 4096
+            && self
+                .wire
+                .iter()
+                .zip(self.wire.iter().skip(1))
+                .all(|(a, b)| a.0 < b.0)
+            && self.rx_due.is_none_or(|_| {
+                self.mode == 8 && self.receiving && !self.fifo.is_empty() && self.rx.pending()
+            })
+            && self.tx_due.is_none_or(|_| {
+                self.sending
+                    && (if self.mode == 8 {
+                        self.tx.pending()
+                    } else {
+                        self.holding.is_some()
+                    })
+            })
+            && self.rx.valid()
             && self.tx.valid()
             && self.baud != 0
             && self.pins.iter().all(|p| *p < 48 || p >> 31 != 0)

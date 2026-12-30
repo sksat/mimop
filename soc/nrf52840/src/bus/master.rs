@@ -5,6 +5,7 @@ impl Bus {
     pub(super) fn with_master<R>(
         &mut self,
         i: usize,
+        offset: Option<u32>,
         f: impl FnOnce(&mut Master, &mut Context) -> Option<R>,
     ) -> Option<R> {
         let mut c = Context {
@@ -20,11 +21,17 @@ impl Bus {
         self.serial_next = self.serial_due.iter().flatten().copied().min();
         self.serial_dirty |= 4 << i;
         if r.is_none() {
+            let reason = match offset {
+                Some(0x514 | 0x560..=0x570) if i == 3 => "SPIM3 hardware CSN, timing or DCX",
+                Some(0x540 | 0x550) => "EasyDMA list",
+                None | Some(0..=0x20) => "task, frequency or EasyDMA range",
+                _ => "register or value",
+            };
             self.failure = Some(format!(
-                "unsupported {} mode {} task, register or EasyDMA range at {:#x}",
+                "unsupported {} mode {} {reason} at {:#010x}",
                 name(c.base),
                 m.mode,
-                c.base
+                c.base + offset.unwrap_or(0)
             ))
         }
         for a in m.spi.components() {

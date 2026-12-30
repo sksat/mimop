@@ -18,8 +18,24 @@ impl Bus {
         result
     }
     pub(super) fn uart_access(&mut self, i: usize, o: u32, w: Option<u32>) -> Option<u32> {
-        let r = self.with_uart(i, |u, c| u.access(c, o, w))?;
+        let r = self.with_uart(i, |u, c| u.access(c, o, w)).or_else(|| {
+            let reason = match o {
+                0 | 8 | 0x2c => "task or EasyDMA range",
+                0x508..=0x514 => "PSEL (disable before routing)",
+                _ => "register or value",
+            };
+            self.failure = Some(format!(
+                "unsupported {} {reason} at {:#010x}",
+                name(UART[i]),
+                UART[i] + o
+            ));
+            None
+        })?;
         if w.is_some() && matches!(o, 0x500 | 0x56c) {
+            let u = &self.uart[i];
+            if u.config & 1 == 0 && u.mode != 0 {
+                self.with_uart(i, |u, c| u.flow(c))?;
+            }
             let u = &self.uart[i];
             self.hwfc = (self.hwfc & !(1 << i)) | (u8::from(u.mode != 0 && u.config & 1 != 0) << i);
         }
@@ -38,7 +54,7 @@ impl Bus {
     pub(super) fn serial_advance(&mut self) {
         for i in 0..4 {
             if self.serial_due[i + 2] == Some(self.now) {
-                self.with_master(i, |m, c| m.advance(c));
+                self.with_master(i, None, |m, c| m.advance(c));
             }
         }
         for i in 0..2 {
