@@ -48,7 +48,7 @@ fn gpio_irq_qspi_policy() {
             s.set_mmio_policy(mimop::board::MmioPolicy::Lenient);
         }
         s.bus.sram_mut().load(0x20000000, &[8, 0x60]);
-        f3_state_mut(&mut s, 0).reg.r[0] = 1;
+        f3_state_mut(&mut s, 0).reg.r[0] = 1 << 8;
         f3_state_mut(&mut s, 0).reg.r[1] = 0x4003021c;
         s.step_one();
         if lenient {
@@ -334,4 +334,27 @@ fn spi_display_pio_cs() {
 #[test]
 fn spi_display_pwm_bl() {
     display_window(true);
+}
+
+proptest::proptest! {
+    #![proptest_config(proptest::test_runner::Config::with_cases(12))]
+    #[test]
+    fn qspi_irq_batch(events in proptest::collection::vec((1u64..30, proptest::bool::ANY, 0u32..4), 1..12)) {
+        use mimop::state::SaveState;
+        let mut slow = gpio_sleep();
+        sysbus_write32(&mut slow,0x4003_001c,5);
+        sysbus_write32(&mut slow,0x4003_221c,0xc000);
+        let mut fast = slow.fork().unwrap();
+        let mut end = 0;
+        for (delta, pressed, ack) in events {
+            for s in [&mut slow, &mut fast] {
+                s.set_bootsel(pressed);
+                sysbus_write32(s,0x4003_3218,ack<<14);
+            }
+            end += delta;
+            for _ in 0..delta { slow.step_one(); }
+            fast.run_until(Tick(end));
+            proptest::prop_assert!(slow.save_state().unwrap() == fast.save_state().unwrap());
+        }
+    }
 }

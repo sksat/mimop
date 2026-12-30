@@ -50,6 +50,9 @@ fn gpio_irq_qspi_policy() {
             s.set_mmio_policy(mimop::board::MmioPolicy::Lenient);
         }
         s.bus.sram_mut().load(0x20000100, &[8, 0x60]);
+        s.periph
+            .qspi
+            .write(0x4001_8004, 0, WriteKind::Normal, 0, &mut []);
         s.core0.cpu.r[0] = 1;
         s.core0.cpu.r[1] = 0x40018034;
         s.step_one();
@@ -324,4 +327,28 @@ fn spi_display_pio_cs() {
 #[test]
 fn spi_display_pwm_bl() {
     display_window(true);
+}
+
+proptest::proptest! {
+    #![proptest_config(proptest::test_runner::Config::with_cases(12))]
+    #[test]
+    fn qspi_irq_batch(events in proptest::collection::vec((1u64..30, proptest::bool::ANY, 0u32..4), 1..12)) {
+        use mimop::state::SaveState;
+        let mut slow = gpio_sleep();
+        sysctrl::write(&mut slow.periph,&mut slow.bus,&mut slow.effects,0x4001_800c,5,WriteKind::Normal,0);
+        sysctrl::write(&mut slow.periph,&mut slow.bus,&mut slow.effects,0x4001_8034,0xc0,WriteKind::Set,0);
+        slow.refresh_system_deadline();
+        let mut fast = slow.fork().unwrap();
+        let mut end = 0;
+        for (delta, pressed, ack) in events {
+            for s in [&mut slow, &mut fast] {
+                s.set_bootsel(pressed);
+                sysctrl::write(&mut s.periph,&mut s.bus,&mut s.effects,0x4001_8030,ack<<6,WriteKind::Clr,end);
+            }
+            end += delta;
+            for _ in 0..delta { slow.step_one(); }
+            fast.run_until(Tick(end));
+            proptest::prop_assert!(slow.save_state().unwrap() == fast.save_state().unwrap());
+        }
+    }
 }

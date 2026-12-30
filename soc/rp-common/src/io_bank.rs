@@ -526,3 +526,33 @@ mod irq_tests {
         assert_eq!(b.summary(0x214, 1 << 47), 0);
     }
 }
+
+#[cfg(test)]
+mod qspi_tests {
+    use super::*;
+    // third_party/pico-sdk/src/{rp2040,rp2350}/hardware_regs/{RP*.svd,include/hardware/regs/io_qspi.h}
+    #[test]
+    fn qspi_registers() {
+        for (count, intr, mask) in [(6, 0x30, 0xffffff), (8, 0x218, u32::MAX)] {
+            let mut b = IoBank0::new(0, count);
+            assert_eq!(b.read(4), 31);
+            assert_eq!(b.read(intr), 0x11111111 & mask);
+            for t in 0..3 {
+                let e = intr + 4 + t * 12;
+                assert_eq!((b.read(e), b.read(e + 4), b.read(e + 8)), (0, 0, 0));
+                b.write(e, u32::MAX);
+                assert_eq!(b.read(e), mask);
+                b.write(e + 4, 8);
+                b.sample_irq(2);
+                assert_eq!(b.read(e + 8) & 255, 0xa9);
+                b.write(intr, 0xff);
+                assert_eq!(b.read(e + 8) & 255, 0x29);
+                b.sample_irq(0);
+                b.write(intr, 0xff);
+                b.write(e, 0);
+                b.write(e + 4, 0);
+                assert!(!b.irq_enabled());
+            }
+        }
+    }
+}

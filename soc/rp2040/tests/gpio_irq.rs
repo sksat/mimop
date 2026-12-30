@@ -45,3 +45,19 @@ fn embassy_gpio_async() {
         check_edges(&elf, b"released\nrise\npressed\nfall\nreleased\n");
     }
 }
+
+#[test]
+fn bootsel_irq_from_ram() {
+    let Some(elf) = firmware::build_sdk_fixture(env!("CARGO_MANIFEST_DIR"), "pico", "bootsel_irq")
+    else {
+        return;
+    };
+    let mut s = Rp2040System::new();
+    s.load_elf(&elf).unwrap();
+    s.run_until(Tick(2_000_000));
+    assert!(!s.is_halted(), "{:?}", s.halt_reason());
+    assert!(!s.resolved_gpio.is_output_high(25));
+    s.set_bootsel(true);
+    s.run_until(Tick(2_010_000));
+    assert!(s.resolved_gpio.is_output_high(25), "{:?}", s.halt_reason());
+}

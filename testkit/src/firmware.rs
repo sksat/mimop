@@ -347,8 +347,10 @@ fn build_usb(manifest_dir: &str, board: &str) -> Option<UsbElfs> {
     })
 }
 
-/// Build a single RP2350 PIO fixture with its board-specific SDK headers.
-pub fn build_rp2350_pio(manifest_dir: &str, board: &str, target: &str) -> Option<Vec<u8>> {
+/// Build a single SDK fixture with its board-specific SDK headers.
+pub use build_sdk_fixture as build_rp2350_pio;
+
+pub fn build_sdk_fixture(manifest_dir: &str, board: &str, target: &str) -> Option<Vec<u8>> {
     build_sdk_targets(manifest_dir, "firmware-sdk", board, &[target], |out| {
         read_elf(&out.join(format!("{target}.elf")))
     })

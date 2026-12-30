@@ -98,3 +98,6 @@ foreach(name slave_mem_i2c bus_scan)
   pico_enable_stdio_uart(${name} 1)
   pico_enable_stdio_usb(${name} 0)
 endforeach()
+
+add_executable(bootsel_irq EXCLUDE_FROM_ALL bootsel_irq.c)
+target_link_libraries(bootsel_irq pico_stdlib hardware_irq)
