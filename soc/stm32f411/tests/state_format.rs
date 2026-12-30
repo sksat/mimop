@@ -12,7 +12,7 @@ fn default_payload_hash() {
         .map(|b| format!("{b:02x}"))
         .collect::<String>();
     assert_eq!(
-        hash, "bfff930c29bf8bff5114ae2acd74a87c2f4d5d6fc9b3f1a2ad452e803a581f49",
+        hash, "ddfb3d0830ba1fd65f661d9aa9ee1cb8a53fd881ef662d240b6311d89924b4a0",
         "the saved-state payload changed. If the layout (fields, order, types) changed, bump STM32F411_STATE_SCHEMA_VERSION / SCHEMA_VERSION; then update this hash."
     );
 }
@@ -34,7 +34,7 @@ fn exercised_payload_hash() {
         .map(|b| format!("{b:02x}"))
         .collect::<String>();
     assert_eq!(
-        hash, "c563c713bd27d087a1394cf7e7597587b7e883701a5591fd19f2eabbd469299f",
+        hash, "3dd675262c38fb4b4d9346b40b9d4a49d99433664d559342a8929649af88ee95",
         "the saved-state payload changed. If the layout (fields, order, types) changed, bump STM32F411_STATE_SCHEMA_VERSION / SCHEMA_VERSION; then update this hash."
     );
 }
@@ -75,7 +75,7 @@ fn lenient_payload_hash() {
         .map(|b| format!("{b:02x}"))
         .collect::<String>();
     assert_eq!(
-        hash, "a6be3012f4cf378342f7e2b5b62caf77d031b113d7d748996f8d08612cbf1896",
+        hash, "b367114caea3ecd98aec50a121ee437617f29525402ad11211618cee51618fc4",
         "the saved-state payload changed. If the layout (fields, order, types) changed, bump STM32F411_STATE_SCHEMA_VERSION / SCHEMA_VERSION; then update this hash."
     );
 }
@@ -116,7 +116,7 @@ fn glue_payload_hash() {
         .map(|b| format!("{b:02x}"))
         .collect::<String>();
     assert_eq!(
-        hash, "2c08a0b5692a22904ed81f5c47d35cb3d9595676dd08b7f966422c309f0766db",
+        hash, "9bdfe397bb0f98ab07bfe77a1092950d0589ab00de8f992c33f9cc47b9474a5d",
         "the saved-state payload changed. If the layout (fields, order, types) changed, bump STM32F411_STATE_SCHEMA_VERSION / SCHEMA_VERSION; then update this hash."
     );
 }

@@ -6,12 +6,48 @@ use mimop_core::{
 use mimop_peripheral_ip::usb_host::Host;
 const BIT_HZ: u128 = 12_000_000;
 
+/// CPU ticks to USB bit times. The host counts bits, so a clock change restarts the
+/// conversion at the bit already reached instead of rescaling the past.
+#[derive(Clone, Copy, Debug, Default, serde::Serialize, serde::Deserialize)]
+struct Timebase {
+    tick: u64,
+    bit: u64,
+    hz: u32,
+}
+impl Timebase {
+    /// First bit boundary at or after `now`.
+    fn bit(&self, now: u64) -> u64 {
+        let Some(last) = now.saturating_sub(self.tick).checked_sub(1) else {
+            return self.bit;
+        };
+        let bits = u128::from(last) * BIT_HZ / u128::from(self.hz) + 1;
+        (u128::from(self.bit) + bits).min(u128::from(u64::MAX)) as u64
+    }
+    fn tick(&self, bit: u64) -> u64 {
+        let bits = u128::from(bit.saturating_sub(self.bit));
+        let ticks = (bits * u128::from(self.hz)).div_ceil(BIT_HZ);
+        (u128::from(self.tick) + ticks).min(u128::from(u64::MAX)) as u64
+    }
+    fn set_hz(&mut self, now: u64, hz: u32) {
+        if self.hz == 0 {
+            self.hz = hz;
+        } else if self.hz != hz {
+            *self = Self {
+                bit: self.bit(now),
+                tick: now,
+                hz,
+            };
+        }
+    }
+}
+
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 pub struct Link<D> {
     pub device: D,
     pub host: Host,
     pub cable: bool,
     pub wired: bool,
+    time: Timebase,
     #[serde(skip)]
     pub due: Option<Tick>,
     #[serde(skip)]
@@ -24,6 +60,7 @@ impl<D: UsbDevicePort> Link<D> {
             host: Host::default(),
             cable: false,
             wired,
+            time: Timebase::default(),
             due: None,
             next: None,
         }
@@ -32,6 +69,8 @@ impl<D: UsbDevicePort> Link<D> {
         self.wired = old.wired;
         self.cable = old.cable;
         self.host = std::mem::take(&mut old.host);
+        // The inherited host's frame and deadlines are positions in this timebase.
+        self.time = old.time;
         if self.host.status() != Status::Detached {
             self.host.step(&mut self.device, 0);
         }
@@ -50,19 +89,49 @@ impl<D: UsbDevicePort> Link<D> {
             self.due = None;
             return;
         }
-        let hz = u128::from(hz.max(1));
-        let bit = if now.0 == 0 {
-            0
-        } else {
-            (u128::from(now.0 - 1) * BIT_HZ / hz + 1).min(u128::from(u64::MAX)) as u64
-        };
-        self.next = self.host.next_due(&self.device, bit);
-        self.due = self.next.map(|b| {
-            Tick(
-                (u128::from(b) * hz)
-                    .div_ceil(BIT_HZ)
-                    .clamp(u128::from(now.0), u128::from(u64::MAX)) as u64,
-            )
-        });
+        self.time.set_hz(now.0, hz.max(1));
+        self.next = self.host.next_due(&self.device, self.time.bit(now.0));
+        self.due = self.next.map(|bit| Tick(self.time.tick(bit).max(now.0)));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn clock_changes_keep_the_bit_count_and_later_deadlines() {
+        let mut time = Timebase::default();
+        time.set_hz(0, 16_000_000);
+        assert_eq!((time.bit(0), time.bit(1), time.bit(16_000)), (0, 1, 12_000));
+        assert_eq!(time.tick(12_000), 16_000);
+        time.set_hz(16_000, 96_000_000);
+        assert_eq!(time.bit(16_000), 12_000);
+        assert_eq!(time.tick(24_000), 16_000 + 96_000);
+        time.set_hz(16_000 + 96_000, 48_000_000);
+        assert_eq!(time.tick(36_000), 16_000 + 96_000 + 48_000);
+    }
+
+    #[test]
+    fn a_core_reset_keeps_the_timebase_of_the_inherited_host() {
+        let mut old = Link::new(crate::usb_fs::Device::default(), true);
+        old.time.set_hz(0, 16_000_000);
+        old.time.set_hz(16_000, 96_000_000);
+        let mut new = Link::new(crate::usb_fs::Device::default(), true);
+        new.inherit(&mut old);
+        assert_eq!(new.time.bit(16_000), 12_000);
+        assert_eq!(new.time.tick(24_000), 16_000 + 96_000);
+    }
+
+    #[test]
+    fn a_deadline_maps_back_to_its_bit() {
+        for hz in [12_000_000, 16_000_000, 72_000_000, 84_000_000, 400_000_000] {
+            let mut time = Timebase::default();
+            time.set_hz(0, 8_000_000);
+            time.set_hz(1_234, hz);
+            for bit in [2_000, 2_001, 12_345, 1_000_003] {
+                assert_eq!(time.bit(time.tick(bit)), bit, "{hz} Hz");
+            }
+        }
     }
 }

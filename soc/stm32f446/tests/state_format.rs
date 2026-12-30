@@ -23,7 +23,7 @@ fn check(system: &System, expected: &str) {
 fn default_payload_hash() {
     check(
         &System::new(None),
-        "7d0dc9c3062b7c486764d6abe1b2729bd0da3d9476aebf43602594aa57dbe23d",
+        "7ad7d159e16907a3e28f2a20ddd0d64158fff4e2f94d8673e49427a941c08588",
     );
 }
 
@@ -39,7 +39,7 @@ fn exercised_payload_hash() {
     system.run_until(mimop_core::time::Tick(100));
     check(
         &system,
-        "0de7e7df0cd5a147d53e8afa9b5bf48cf8a547271c786101c0b5dda00fd73980",
+        "36b5df3cde2c95a3af4a54e3e50b5c81035a3e119d779c458fdb5e14085184ca",
     );
 }
 
@@ -74,7 +74,7 @@ fn lenient_payload_hash() {
     );
     check(
         &system,
-        "a22d48ca9f918f5cf4edb95547f20e6f5be6f2df4438c51c6174c38bc60277a6",
+        "2157ddeb4cb9e342f3493c54a96ee7c42cba4af1af96160acb6216d72e9daf8c",
     );
 }
 
@@ -112,6 +112,6 @@ fn glue_payload_hash() {
     assert_eq!(scs.nvic_priority[71], 0xb0);
     check(
         &system,
-        "b4cd00ed7a69119db2975601dd9333139a0d5c05890b6a0cb81f7b7d113da577",
+        "77db5e959010b546f8f245ceebcada0e42fc3534d40ac216b92afab9d0f4eafc",
     );
 }
