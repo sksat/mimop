@@ -7552,6 +7552,14 @@ impl<'a> SystemBus<'a> {
     }
 }
 
+impl SystemBus<'_> {
+    #[inline(never)]
+    fn read32_mmio(&mut self, address: u32) -> Result<u32, mimop_core::bus::BusError> {
+        self.route_read32(address)
+            .ok_or(mimop_core::bus::BusError::Unmapped { address })
+    }
+}
+
 impl<'a> BusAccessor<MasterId> for SystemBus<'a> {
     fn read8(&mut self, ctx: &MasterId, address: u32) -> Result<u8, mimop_core::bus::BusError> {
         self.profile.inc_bus_reads();
@@ -7583,6 +7591,9 @@ impl<'a> BusAccessor<MasterId> for SystemBus<'a> {
         Err(mimop_core::bus::BusError::Unmapped { address })
     }
 
+    // Memory reads belong in the execution loop. Whether that happens must not
+    // depend on how large the peripheral route is.
+    #[inline(always)]
     fn read32(&mut self, ctx: &MasterId, address: u32) -> Result<u32, mimop_core::bus::BusError> {
         self.profile.inc_bus_reads();
         if Self::is_memory_candidate(address)
@@ -7590,10 +7601,7 @@ impl<'a> BusAccessor<MasterId> for SystemBus<'a> {
         {
             return Ok(v);
         }
-        if let Some(v) = self.route_read32(address) {
-            return Ok(v);
-        }
-        Err(mimop_core::bus::BusError::Unmapped { address })
+        self.read32_mmio(address)
     }
 
     fn write8(

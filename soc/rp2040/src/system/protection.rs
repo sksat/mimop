@@ -70,6 +70,7 @@ impl BusAccessor<MasterId> for ScsBus<'_> {
     fn write16(&mut self, ctx: &MasterId, address: u32, value: u16) -> Result<(), BusError> {
         self.0.write16(ctx, address, value)
     }
+    #[inline(always)]
     fn read32(&mut self, ctx: &MasterId, address: u32) -> Result<u32, BusError> {
         self.0
             .read32(ctx, address)
