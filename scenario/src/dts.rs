@@ -40,6 +40,16 @@ impl BoardTypeInfo {
                 }
             }
         }
+        if matches!(name, "nrf52840-dk" | "xiao-nrf52840") {
+            for alias in (0..gpio_count)
+                .map(|n| format!("P{}.{:02}", n / 32, n % 32))
+                .chain(["LED1", "LED2", "LED3", "LED4", "RED", "GREEN", "BLUE"].map(String::from))
+            {
+                if let Some(pin) = board.pin_by_name(&alias) {
+                    pins.push((alias, pin));
+                }
+            }
+        }
         Self {
             name: name.into(),
             pins,

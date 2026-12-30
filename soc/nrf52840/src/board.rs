@@ -38,6 +38,12 @@ impl<W: Wiring> Default for Board<W> {
     }
 }
 impl<W> Board<W> {
+    pub fn firmware_fingerprint(&self) -> Option<[u8; 32]> {
+        self.firmware_fingerprint
+    }
+    pub fn set_firmware_fingerprint(&mut self, value: Option<[u8; 32]>) {
+        self.firmware_fingerprint = value
+    }
     pub fn observe_leds(&mut self, observer: fn(u64, &str, bool)) {
         self.led_observer = Some(observer)
     }

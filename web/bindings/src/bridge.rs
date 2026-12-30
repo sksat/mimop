@@ -18,6 +18,7 @@ use mimop_core::bus_device::{BusDeviceSpec, MAX_BUS_DEVICES};
 use mimop_core::defmt_bridge::DefmtDecoder;
 use mimop_core::rtt_poller::{RttCapability, RttMemory, RttPoller, RttPollerConfig, RttScanRange};
 use mimop_core::state::{SaveState, StateCodec, firmware_fingerprint, peek_state_header};
+use mimop_nrf52840_dk::Dk;
 use mimop_nucleo_f411re::NucleoF411reSystem;
 use mimop_nucleo_f446re::NucleoF446reSystem;
 use mimop_nucleo_g071rb::NucleoG071rbSystem;
@@ -28,6 +29,7 @@ use mimop_rp_pico::PicoSystem;
 use mimop_rp_pico2::Pico2System;
 use mimop_wave::session::FrameTap;
 use mimop_xiao_ch32x035::XiaoCh32x035System;
+use mimop_xiao_nrf52840::Xiao;
 use mimop_xiao_rp2040::XiaoRp2040System;
 use mimop_xiao_rp2350::XiaoRp2350System;
 
@@ -63,6 +65,8 @@ web_fingerprint!(
     NucleoH753ziSystem,
     NucleoL476rgSystem,
     XiaoCh32x035System,
+    Dk,
+    Xiao,
     BluePillSystem
 );
 
@@ -118,6 +122,16 @@ impl WebBootState for NucleoH753ziSystem {
     }
 }
 impl WebBootState for NucleoL476rgSystem {
+    fn web_boot_rom(&self) -> Option<WebBootRom> {
+        None
+    }
+}
+impl WebBootState for Dk {
+    fn web_boot_rom(&self) -> Option<WebBootRom> {
+        None
+    }
+}
+impl WebBootState for Xiao {
     fn web_boot_rom(&self) -> Option<WebBootRom> {
         None
     }
@@ -320,11 +334,13 @@ impl WebSystem {
             "nucleo-h753zi" => Box::new(NucleoH753ziSystem::new()),
             "nucleo-g071rb" => Box::new(NucleoG071rbSystem::new()),
             "nucleo-l476rg" => Box::new(NucleoL476rgSystem::new()),
+            "nrf52840-dk" => Box::new(Dk::default()),
+            "xiao-nrf52840" => Box::new(Xiao::default()),
             "xiao-ch32x035" => Box::new(XiaoCh32x035System::new()),
             "blue-pill" => Box::new(BluePillSystem::new()),
             _ => {
                 return Err(format!(
-                    "unknown board: \"{name}\". supported boards: \"xiao-ch32x035\", \"pico\", \"pico2\", \"xiao-rp2040\", \"xiao-rp2350\", \"arduino-uno\", \"nucleo-f411re\", \"nucleo-f446re\", \"nucleo-g071rb\", \"nucleo-l476rg\", \"nucleo-h743zi2\", \"nucleo-h753zi\", \"blue-pill\""
+                    "unknown board: \"{name}\". supported boards: \"nrf52840-dk\", \"xiao-nrf52840\", \"xiao-ch32x035\", \"pico\", \"pico2\", \"xiao-rp2040\", \"xiao-rp2350\", \"arduino-uno\", \"nucleo-f411re\", \"nucleo-f446re\", \"nucleo-g071rb\", \"nucleo-l476rg\", \"nucleo-h743zi2\", \"nucleo-h753zi\", \"blue-pill\""
                 ));
             }
         };
@@ -867,6 +883,11 @@ impl WebSystem {
 
     pub fn led_mask(&self) -> Option<u8> {
         match self.board.led_states() {
+            LedStates::Quad(leds) => Some(
+                leds.into_iter()
+                    .rev()
+                    .fold(0, |mask, on| (mask << 1) | u8::from(on)),
+            ),
             LedStates::Independent([first, second, third]) => {
                 Some(u8::from(first) | (u8::from(second) << 1) | (u8::from(third) << 2))
             }
@@ -1614,6 +1635,8 @@ mod tests {
             ("nucleo-h743zi2", u64::MAX, true),
             ("nucleo-h753zi", u64::MAX, true),
             ("xiao-ch32x035", 0x000f_cc09_1ffb_00ff, false),
+            ("nrf52840-dk", (1 << 48) - 1, true),
+            ("xiao-nrf52840", (1 << 48) - 1, true),
             ("blue-pill", 0x0003_e000_ffff_ffff, true),
         ] {
             let sys = WebSystem::new(name).unwrap();
@@ -2130,6 +2153,8 @@ mod tests {
             "nucleo-h743zi2",
             "nucleo-h753zi",
             "xiao-ch32x035",
+            "nrf52840-dk",
+            "xiao-nrf52840",
             "blue-pill",
         ] {
             let mut sys = WebSystem::new(board).unwrap();
@@ -2541,6 +2566,8 @@ mod tests {
             "nucleo-h743zi2",
             "nucleo-h753zi",
             "xiao-ch32x035",
+            "nrf52840-dk",
+            "xiao-nrf52840",
             "blue-pill",
         ] {
             let sys = WebSystem::new(board).unwrap();
@@ -2606,6 +2633,8 @@ mod tests {
             "nucleo-h743zi2",
             "nucleo-h753zi",
             "xiao-ch32x035",
+            "nrf52840-dk",
+            "xiao-nrf52840",
             "blue-pill",
         ] {
             let mut sys = WebSystem::new(board).unwrap();
@@ -2721,6 +2750,8 @@ mod tests {
             "nucleo-h743zi2",
             "nucleo-h753zi",
             "xiao-ch32x035",
+            "nrf52840-dk",
+            "xiao-nrf52840",
             "blue-pill",
         ] {
             let mut sys = WebSystem::new(board).unwrap();

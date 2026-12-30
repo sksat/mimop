@@ -155,6 +155,10 @@ fn json(path: &Path) -> serde_json::Value {
 #[test]
 fn scenario_types_matches_golden() {
     let output = run(&["scenario-types"]);
+    let types = String::from_utf8_lossy(&output.stdout);
+    for name in ["LED1", "LED2", "LED3", "LED4", "B1", "B2", "B3", "B4"] {
+        assert!(types.contains(&format!("{name:?}")));
+    }
     assert!(output.status.success());
     assert_eq!(
         output.stdout,
