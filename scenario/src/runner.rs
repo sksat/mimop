@@ -69,8 +69,34 @@ pub struct ScenarioRun<'a> {
     #[cfg(test)]
     force_observe: bool,
 }
-pub(crate) trait BoundaryDriver {
-    fn quiesce(&mut self, shared: &Rc<RefCell<rust_api::Shared>>);
+/// Access to the simulation at instruction boundaries for a scripting runtime.
+#[derive(Clone)]
+pub struct DriverContext(Rc<RefCell<rust_api::Shared>>);
+
+impl DriverContext {
+    pub fn engine(&self) -> std::cell::Ref<'_, crate::engine::Engine> {
+        std::cell::Ref::map(self.0.borrow(), |s| &s.engine)
+    }
+    pub fn engine_mut(&self) -> std::cell::RefMut<'_, crate::engine::Engine> {
+        std::cell::RefMut::map(self.0.borrow_mut(), |s| &mut s.engine)
+    }
+    pub fn capabilities(&self) -> mimop_core::board_io::InputCapabilities {
+        self.0.borrow().caps.clone()
+    }
+    pub fn fault_capabilities(&self) -> mimop_core::fault::FaultCapabilities {
+        self.0.borrow().fault_caps.clone()
+    }
+    pub fn pin_count(&self) -> u8 {
+        self.0.borrow().pin_count
+    }
+    pub fn pin(&self, alias: &str) -> Option<u8> {
+        self.0.borrow().pins.get(alias).copied()
+    }
+}
+
+/// Run ready tasks until the next board event is needed.
+pub trait BoundaryDriver {
+    fn quiesce(&mut self, shared: &DriverContext);
     fn settled(&self) -> bool;
 }
 struct RustDriver {
@@ -78,8 +104,8 @@ struct RustDriver {
     spawned: Vec<Task>,
 }
 impl BoundaryDriver for RustDriver {
-    fn quiesce(&mut self, shared: &Rc<RefCell<rust_api::Shared>>) {
-        ScenarioRun::quiesce(shared, &mut self.main, &mut self.spawned);
+    fn quiesce(&mut self, shared: &DriverContext) {
+        ScenarioRun::quiesce(&shared.0, &mut self.main, &mut self.spawned);
     }
     fn settled(&self) -> bool {
         self.main.is_none() && self.spawned.is_empty()
@@ -146,20 +172,16 @@ impl<'a, B: Board + BoardInput + ?Sized> Runner<'a, B> {
     {
         self.run_driver_with_initial_hook(
             |shared| RustDriver {
-                main: Some(Box::pin(script(Scenario { shared }))),
+                main: Some(Box::pin(script(Scenario { shared: shared.0 }))),
                 spawned: vec![],
             },
             hook,
         )
     }
-    pub(crate) fn run_driver_with_initial_hook<D, F, H>(
-        &mut self,
-        driver: F,
-        hook: H,
-    ) -> ScenarioOutcome
+    pub fn run_driver_with_initial_hook<D, F, H>(&mut self, driver: F, hook: H) -> ScenarioOutcome
     where
         D: BoundaryDriver + 'static,
-        F: FnOnce(Rc<RefCell<rust_api::Shared>>) -> D,
+        F: FnOnce(DriverContext) -> D,
         H: FnOnce(&mut Session<'a>, &mut B) -> Result<(), String>,
     {
         let mut run = ScenarioRun::start_driver(
@@ -221,13 +243,13 @@ impl<'a> ScenarioRun<'a> {
             session,
             config,
             |shared| RustDriver {
-                main: Some(Box::pin(script(Scenario { shared }))),
+                main: Some(Box::pin(script(Scenario { shared: shared.0 }))),
                 spawned: vec![],
             },
             hook,
         )
     }
-    pub(crate) fn start_driver<B, D, F, H>(
+    pub fn start_driver<B, D, F, H>(
         board: &mut B,
         mut session: Session<'a>,
         config: RunConfig,
@@ -237,7 +259,7 @@ impl<'a> ScenarioRun<'a> {
     where
         B: Board + BoardInput + ?Sized,
         D: BoundaryDriver + 'static,
-        F: FnOnce(Rc<RefCell<rust_api::Shared>>) -> D,
+        F: FnOnce(DriverContext) -> D,
         H: FnOnce(&mut Session<'a>, &mut B) -> Result<(), String>,
     {
         let tick = board.current_tick().0;
@@ -299,8 +321,8 @@ impl<'a> ScenarioRun<'a> {
             run.cursors[port] = run.session.uart_tx(port as u8).len();
         }
         run.observed_tx_total = run.session.uart_tx_total();
-        let mut driver = driver(shared.clone());
-        driver.quiesce(&shared);
+        let mut driver = driver(DriverContext(shared.clone()));
+        driver.quiesce(&DriverContext(shared.clone()));
         run.apply_inputs(board, &shared);
         if shared.borrow().engine.outcome.failure.is_none()
             && let Err(msg) = hook(&mut run.session, board)
@@ -718,7 +740,7 @@ impl<'a> ScenarioRun<'a> {
                     self.driver
                         .as_mut()
                         .expect("driver initialized")
-                        .quiesce(&self.shared);
+                        .quiesce(&DriverContext(self.shared.clone()));
                 }
                 if inputs || ready || due {
                     {

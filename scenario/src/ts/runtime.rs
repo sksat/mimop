@@ -2,8 +2,8 @@ use super::{CompileError, CompiledScript, compile};
 use crate::engine::{Condition, EventKind, FramePattern, ReadyResult, State};
 use crate::report::{Failure, FailureKind, ScenarioOutcome, SourceSite};
 use crate::rng::Rng;
+use crate::runner::DriverContext;
 use crate::runner::{BoundaryDriver, Progress, RunConfig, Runner, ScenarioRun};
-use crate::rust_api::Shared;
 use mimop_core::board::Board;
 use mimop_core::board_io::{BoardInput, BoardSignals};
 use mimop_core::ethernet::{FRAME_LENGTH, PushError};
@@ -54,7 +54,7 @@ impl Loader for RejectModules {
 
 type Callback = (Persistent<Function<'static>>, Persistent<Function<'static>>);
 struct Host {
-    shared: Rc<RefCell<Shared>>,
+    shared: DriverContext,
     callbacks: BTreeMap<u64, Callback>,
     rng: Vec<Rng>,
     source: CompiledScript,
@@ -108,15 +108,12 @@ fn pin(host: &Host, v: &Value) -> Result<u8, String> {
     }
     let alias = v.as_str().ok_or("invalid GPIO pin")?;
     host.shared
-        .borrow()
-        .pins
-        .get(alias)
-        .copied()
+        .pin(alias)
         .ok_or_else(|| format!("unknown pin {alias}"))
 }
 fn watched_pin(host: &Host, v: &Value) -> Result<u8, String> {
     let pin = pin(host, v)?;
-    if pin >= host.shared.borrow().pin_count {
+    if pin >= host.shared.pin_count() {
         return Err(format!("unsupported GPIO pin {pin}"));
     }
     Ok(pin)
@@ -124,7 +121,7 @@ fn watched_pin(host: &Host, v: &Value) -> Result<u8, String> {
 fn cond(host: &Host, v: &Value) -> Result<Condition, String> {
     match str_field(v, "kind")? {
         "frame" => {
-            if !host.shared.borrow().caps.ethernet {
+            if !host.shared.capabilities().ethernet {
                 return Err("unsupported Ethernet".into());
             }
             let runs = Vec::deserialize(field(v, "runs")?).map_err(|e| e.to_string())?;
@@ -139,7 +136,7 @@ fn cond(host: &Host, v: &Value) -> Result<Condition, String> {
         )),
         "line" => {
             let port = small(v, "port")?;
-            if port >= 8 || host.shared.borrow().caps.paced_uart_ports & (1u8 << port) == 0 {
+            if port >= 8 || host.shared.capabilities().paced_uart_ports & (1u8 << port) == 0 {
                 return Err(format!("unsupported UART port {port}"));
             }
             let pattern = field(v, "pattern")?;
@@ -192,18 +189,18 @@ impl Host {
     fn call(&mut self, op: &str, v: &Value) -> Result<Value, String> {
         match op {
             "now" => {
-                let e = &self.shared.borrow().engine;
+                let e = &self.shared.engine();
                 Ok(
                     json!({"tick":e.now.to_string(),"at":crate::time::format_tick(e.now,e.outcome.sys_clk_hz)}),
                 )
             }
             "log" => {
-                self.shared.borrow_mut().engine.log(str_field(v, "text")?);
+                self.shared.engine_mut().log(str_field(v, "text")?);
                 Ok(Value::Null)
             }
             "wait" => {
                 let c = cond(self, field(v, "cond")?)?;
-                let hz = self.shared.borrow().engine.outcome.sys_clk_hz;
+                let hz = self.shared.engine().outcome.sys_clk_hz;
                 let within = v
                     .get("within")
                     .map(|value| {
@@ -224,36 +221,30 @@ impl Host {
                     .transpose()?;
                 let location = site(self, v);
                 Ok(json!(
-                    self.shared
-                        .borrow_mut()
-                        .engine
-                        .wait(c, within, from, location)
+                    self.shared.engine_mut().wait(c, within, from, location)
                 ))
             }
             "sleep" => {
-                let hz = self.shared.borrow().engine.outcome.sys_clk_hz;
+                let hz = self.shared.engine().outcome.sys_clk_hz;
                 let ticks = crate::time::duration_ticks(str_field(v, "duration")?, hz)?;
                 let location = site(self, v);
-                Ok(json!(
-                    self.shared.borrow_mut().engine.sleep(ticks, location)
-                ))
+                Ok(json!(self.shared.engine_mut().sleep(ticks, location)))
             }
             "count" => {
                 let c = cond(self, field(v, "cond")?)?;
                 let location = site(self, v);
-                Ok(json!(self.shared.borrow_mut().engine.count_at(c, location)))
+                Ok(json!(self.shared.engine_mut().count_at(c, location)))
             }
             "count_value" => Ok(json!(
                 self.shared
-                    .borrow()
-                    .engine
+                    .engine()
                     .count_value(number(v, "id")? as usize)
                     .ok_or("invalid counter")?
             )),
             "expect" => {
                 let id = number(v, "id")? as usize;
                 let expected = number(v, "n")?;
-                let result = { self.shared.borrow_mut().engine.expect_count(id, expected) };
+                let result = { self.shared.engine_mut().expect_count(id, expected) };
                 if let Err(mut f) = result {
                     if f.site.is_none() {
                         f.site = site(self, v);
@@ -270,38 +261,34 @@ impl Host {
                 let id = match str_field(v, "kind")? {
                     "always" => {
                         let s = state(self, field(v, "state")?)?;
-                        self.shared.borrow_mut().engine.always(s, description)
+                        self.shared.engine_mut().always(s, description)
                     }
                     "never" => {
                         let c = cond(self, field(v, "event")?)?;
-                        self.shared.borrow_mut().engine.never(c, description)
+                        self.shared.engine_mut().never(c, description)
                     }
                     "implies" => {
                         let t = cond(self, field(v, "trigger")?)?;
                         let r = cond(self, field(v, "response")?)?;
-                        let hz = self.shared.borrow().engine.outcome.sys_clk_hz;
+                        let hz = self.shared.engine().outcome.sys_clk_hz;
                         let ticks = crate::time::duration_ticks(str_field(v, "within")?, hz)?;
-                        self.shared
-                            .borrow_mut()
-                            .engine
-                            .implies(t, r, ticks, description)
+                        self.shared.engine_mut().implies(t, r, ticks, description)
                     }
                     _ => return Err("invalid monitor".into()),
                 };
                 if let Some(s) = site(self, v) {
-                    self.shared.borrow_mut().engine.set_monitor_site(id, s);
+                    self.shared.engine_mut().set_monitor_site(id, s);
                 }
                 Ok(json!(id))
             }
             "stop" => {
                 self.shared
-                    .borrow_mut()
-                    .engine
+                    .engine_mut()
                     .stop_monitor(number(v, "id")? as usize);
                 Ok(Value::Null)
             }
             "rng" => {
-                let rng = self.shared.borrow_mut().engine.rng(str_field(v, "name")?)?;
+                let rng = self.shared.engine_mut().rng(str_field(v, "name")?)?;
                 let id = self.rng.len();
                 self.rng.push(rng);
                 Ok(json!(id))
@@ -321,8 +308,8 @@ impl Host {
         }
     }
     fn input(&mut self, v: &Value) -> Result<(), String> {
-        let caps = self.shared.borrow().caps.clone();
-        let fault_caps = self.shared.borrow().fault_caps.clone();
+        let caps = self.shared.capabilities();
+        let fault_caps = self.shared.fault_capabilities();
         let action = match str_field(v, "kind")? {
             "i2c" => {
                 let x = mimop_core::board_io::I2cTransfer::deserialize(field(v, "transfer")?)
@@ -482,10 +469,7 @@ impl Host {
             _ => return Err("invalid input".into()),
         };
         let location = site(self, v);
-        self.shared
-            .borrow_mut()
-            .engine
-            .queue_input_at(action, location);
+        self.shared.engine_mut().queue_input_at(action, location);
         Ok(())
     }
 }
@@ -499,7 +483,7 @@ struct JsDriver {
     interrupt_count: Rc<RefCell<usize>>,
 }
 impl JsDriver {
-    fn new(shared: Rc<RefCell<Shared>>, source: CompiledScript) -> Self {
+    fn new(shared: DriverContext, source: CompiledScript) -> Self {
         let host = Rc::new(RefCell::new(Host {
             shared: shared.clone(),
             callbacks: BTreeMap::new(),
@@ -515,10 +499,10 @@ impl JsDriver {
             interrupt_count: Rc::new(RefCell::new(0)),
         };
         if let Err(message) = driver.init() {
-            let tick = shared.borrow().engine.now;
+            let tick = shared.engine().now;
             let mut failure = Failure::new(FailureKind::ScriptError, tick, &message);
             failure.site = source_site(&driver.host.borrow().source, &message);
-            shared.borrow_mut().engine.fail(failure);
+            shared.engine_mut().fail(failure);
             driver.settled = true;
         }
         driver
@@ -568,7 +552,7 @@ impl JsDriver {
         let result = context.with(|ctx| Self::start_script(ctx, &host));
         let message = result.map_err(|e| {
             if *self.interrupt_count.borrow() > 100_000 {
-                let tick = self.host.borrow().shared.borrow().engine.now;
+                let tick = self.host.borrow().shared.engine().now;
                 return format!("script did not yield within the runaway budget at tick {tick}");
             }
             context.with(|ctx| {
@@ -617,7 +601,7 @@ impl JsDriver {
                 },
             ),
         )?;
-        object.set("ethernet", host.borrow().shared.borrow().caps.ethernet)?;
+        object.set("ethernet", host.borrow().shared.capabilities().ethernet)?;
         globals.set("__host", object)?;
         math::install(&ctx)?;
         ctx.eval::<(), _>("delete globalThis.Date; Math.random = () => { throw new Error('Math.random disabled'); }; delete globalThis.setTimeout; delete globalThis.setInterval; delete globalThis.performance; delete globalThis.WeakRef; delete globalThis.FinalizationRegistry;")?;
@@ -629,14 +613,14 @@ impl JsDriver {
         ctx.eval::<(), _>("__scenario_start()")?;
         Ok(())
     }
-    fn drive(&mut self, shared: &Rc<RefCell<Shared>>) {
+    fn drive(&mut self, shared: &DriverContext) {
         let Some(context) = self.context.clone() else {
             return;
         };
         *self.interrupt_count.borrow_mut() = 0;
         let result = context.with(|ctx| self.drive_context(ctx, shared));
         if let Err(e) = result {
-            let tick = shared.borrow().engine.now;
+            let tick = shared.engine().now;
             let runaway = *self.interrupt_count.borrow() > 100_000;
             let (message, stack) = context.with(|ctx| {
                 let value = ctx.catch();
@@ -656,7 +640,7 @@ impl JsDriver {
             };
             let mut failure = Failure::new(FailureKind::ScriptError, tick, message);
             failure.site = source_site(&self.host.borrow().source, &stack);
-            shared.borrow_mut().engine.fail(failure);
+            shared.engine_mut().fail(failure);
         }
     }
     fn drain_jobs(ctx: &Ctx<'_>) -> rquickjs::Result<()> {
@@ -694,22 +678,22 @@ impl JsDriver {
     fn drive_context<'js>(
         &mut self,
         ctx: Ctx<'js>,
-        shared: &Rc<RefCell<Shared>>,
+        shared: &DriverContext,
     ) -> rquickjs::Result<()> {
-        if shared.borrow().engine.outcome.failure.is_none() {
+        if shared.engine().outcome.failure.is_none() {
             Self::drain_jobs(&ctx)?;
         }
         loop {
-            if shared.borrow().engine.outcome.failure.is_some() {
+            if shared.engine().outcome.failure.is_some() {
                 break;
             }
-            let ready = { shared.borrow_mut().engine.pop_ready() };
+            let ready = { shared.engine_mut().pop_ready() };
             let Some(ready) = ready else { break };
             let callback = self.host.borrow_mut().callbacks.remove(&ready.id);
             if let Some((resolve, reject)) = callback {
                 match ready.result {
                     ReadyResult::Event(event) => {
-                        let hz = shared.borrow().engine.outcome.sys_clk_hz;
+                        let hz = shared.engine().outcome.sys_clk_hz;
                         let value = Self::event_json(event, hz);
                         let parse: Function = ctx.globals().get("__scenario_parse_event")?;
                         let object: JsValue = parse.call((value.to_string(),))?;
@@ -726,13 +710,13 @@ impl JsDriver {
                 }
             }
             Self::drain_jobs(&ctx)?;
-            if shared.borrow().engine.outcome.failure.is_some() {
+            if shared.engine().outcome.failure.is_some() {
                 break;
             }
         }
         self.read_status(&ctx, shared)
     }
-    fn read_status(&mut self, ctx: &Ctx<'_>, shared: &Rc<RefCell<Shared>>) -> rquickjs::Result<()> {
+    fn read_status(&mut self, ctx: &Ctx<'_>, shared: &DriverContext) -> rquickjs::Result<()> {
         let text: String = ctx.eval("__scenario_status()")?;
         let status: Value = serde_json::from_str(&text).unwrap_or_default();
         self.settled = status.get("main").and_then(Value::as_bool) == Some(true)
@@ -744,7 +728,7 @@ impl JsDriver {
             let failure = original.unwrap_or_else(|| {
                 let mut result = Failure::new(
                     FailureKind::ScriptError,
-                    shared.borrow().engine.now,
+                    shared.engine().now,
                     failure
                         .get("message")
                         .and_then(Value::as_str)
@@ -756,22 +740,22 @@ impl JsDriver {
                     .and_then(|stack| source_site(&self.host.borrow().source, stack));
                 result
             });
-            shared.borrow_mut().engine.fail(failure);
+            shared.engine_mut().fail(failure);
         }
         if let Some((_, message, stack)) = self.rejections.borrow().first() {
             let mut failure = Failure::new(
                 FailureKind::ScriptError,
-                shared.borrow().engine.now,
+                shared.engine().now,
                 format!("unhandled rejection: {message}"),
             );
             failure.site = source_site(&self.host.borrow().source, stack);
-            shared.borrow_mut().engine.fail(failure);
+            shared.engine_mut().fail(failure);
         }
         Ok(())
     }
 }
 impl BoundaryDriver for JsDriver {
-    fn quiesce(&mut self, shared: &Rc<RefCell<Shared>>) {
+    fn quiesce(&mut self, shared: &DriverContext) {
         self.drive(shared);
     }
     fn settled(&self) -> bool {
