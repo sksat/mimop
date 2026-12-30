@@ -1,5 +1,5 @@
 [workspace]
-resolver = "2"
+resolver = "3"
 members = [
     "board/xiao-nrf52840",
     "board/nrf52840-dk",

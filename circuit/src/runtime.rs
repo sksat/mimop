@@ -64,10 +64,10 @@ impl ExternalCircuit {
     pub fn compute_gpio_input(&self) -> u64 {
         let mut mask: u64 = 0;
         for (idx, state) in self.device_states.iter().enumerate() {
-            if let DeviceState::PushButton { pressed: true } = state {
-                if let Some(gpio) = self.table.device_driver_gpio(idx) {
-                    mask |= 1u64 << gpio;
-                }
+            if let DeviceState::PushButton { pressed: true } = state
+                && let Some(gpio) = self.table.device_driver_gpio(idx)
+            {
+                mask |= 1u64 << gpio;
             }
         }
         mask

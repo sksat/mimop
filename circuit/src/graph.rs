@@ -383,9 +383,11 @@ mod tests {
             port: "out".to_string(),
         }));
         // Must NOT produce DriverConflict for exact duplicates
-        assert!(!errs
-            .iter()
-            .any(|e| matches!(e, ValidationError::DriverConflict { .. })));
+        assert!(
+            !errs
+                .iter()
+                .any(|e| matches!(e, ValidationError::DriverConflict { .. }))
+        );
     }
 
     #[test]
@@ -433,9 +435,11 @@ mod tests {
             device_index: 0,
             port: "bogus".to_string(),
         }));
-        assert!(!errs
-            .iter()
-            .any(|e| matches!(e, ValidationError::DuplicatePortConnection { .. })));
+        assert!(
+            !errs
+                .iter()
+                .any(|e| matches!(e, ValidationError::DuplicatePortConnection { .. }))
+        );
     }
 
     #[test]
