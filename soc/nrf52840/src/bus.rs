@@ -133,13 +133,10 @@ impl Bus {
             self.serial_dirty &= self.serial_dirty - 1;
             if i >= 2 {
                 let m = &self.master[i - 2];
-                nvic.set_line([3, 4, 35, 47][i - 2], m.mode != 0 && m.events.irq());
+                nvic.set_line([3, 4, 35, 47][i - 2], m.irq());
                 continue;
             }
-            nvic.set_line(
-                [2, 40][i],
-                self.uart[i].events.irq() && self.uart[i].mode != 0,
-            )
+            nvic.set_line([2, 40][i], self.uart[i].irq())
         }
         nvic.repend_held();
     }

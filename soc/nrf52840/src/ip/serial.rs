@@ -74,3 +74,14 @@ pub struct Context<'a> {
     pub out: &'a mut Vec<u32>,
     pub pads: u64,
 }
+
+pub fn irq(events: Events, implemented: impl Fn(u32) -> bool) -> bool {
+    let mut pending = events.flags & events.enabled;
+    while pending != 0 {
+        if implemented(0x100 + 4 * pending.trailing_zeros()) {
+            return true;
+        }
+        pending &= pending - 1;
+    }
+    false
+}

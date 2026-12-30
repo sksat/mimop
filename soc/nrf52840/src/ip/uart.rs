@@ -61,6 +61,9 @@ pub fn endpoint(o: u32, task: bool, mode: u32) -> bool {
     }
 }
 impl Uart {
+    pub fn irq(&self) -> bool {
+        self.mode != 0 && irq(self.events, |o| endpoint(o, false, self.mode))
+    }
     pub fn valid(&self) -> bool {
         matches!(self.mode, 0 | 4 | 8)
             && self.fifo.len() <= 6

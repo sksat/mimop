@@ -69,6 +69,9 @@ pub fn modes(i: usize) -> &'static [u32] {
     }
 }
 impl Master {
+    pub fn irq(&self) -> bool {
+        self.mode != 0 && irq(self.events, |o| endpoint(self.mode, o, false))
+    }
     pub fn valid(&self) -> bool {
         self.tx.valid() && self.rx.valid() && self.pins.iter().all(|p| *p < 48 || p >> 31 != 0)
     }
