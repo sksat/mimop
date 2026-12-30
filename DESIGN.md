@@ -1936,9 +1936,9 @@ mem_loop と mpu_loop の改善は、周辺の address の判定 `check_peripher
 | SRAM4 (D3) | 0x3800_0000 | 64 KiB |
 | backup SRAM | 0x3880_0000 | 4 KiB |
 
-D2 では 0x3002_0000 と 0x3004_0000 の境界をまたぐ非整列アクセス (CCR.UNALIGN_TRP = 0) と PT_LOAD を許す。保存形式は SoC・基板とも schema 21 とし、AXI GPV の設定、SYSCFG_PMCR、電源状態、WKUP の設定・フラグと前回の入力、MPU、PLL のラッチ、EXTI、TIM と未処理の DMA 要求、DMA1 / 2 と BDMA の転送位置・バッファ選択、MDMA の各 channel のレジスタと反復用のブロック長、DMAMUX1 / 2、LPUART1 の送受信状態と分周位相、FMC と RNG の状態、SPI / I2C の転送状態と attach した device を含める (schema 5 で SPI / I2C、schema 8 で動作条件の policy と警告、schema 10 で ETH の MAC・PHY・ケーブルと未配送のフレーム、schema 12 で package、QUADSPI と attach した flash、schema 13 で flash の書き込みと消去の状態、schema 19 で RAMECC、schema 20 で DAC、schema 21 で RTC のバックアップレジスタ を加えた)。D2 は従来どおり 128 / 128 / 32 KiB の 3 bank に分けて長さと内容を保存する。
+D2 では 0x3002_0000 と 0x3004_0000 の境界をまたぐ非整列アクセス (CCR.UNALIGN_TRP = 0) と PT_LOAD を許す。保存形式は SoC・基板とも schema 23 とし、AXI GPV の設定、SYSCFG_PMCR、電源状態、WKUP の設定・フラグと前回の入力、MPU、PLL のラッチ、EXTI、TIM と未処理の DMA 要求、DMA1 / 2 と BDMA の転送位置・バッファ選択、MDMA の各 channel のレジスタと反復用のブロック長、DMAMUX1 / 2、LPUART1 の送受信状態と分周位相、FMC と RNG の状態、SPI / I2C の転送状態と attach した device を含める (schema 5 で SPI / I2C、schema 8 で動作条件の policy と警告、schema 10 で ETH の MAC・PHY・ケーブルと未配送のフレーム、schema 12 で package、QUADSPI と attach した flash、schema 13 で flash の書き込みと消去の状態、schema 19 で RAMECC、schema 20 で DAC、schema 21 で RTC のバックアップレジスタ を加えた)。D2 は従来どおり 128 / 128 / 32 KiB の 3 bank に分けて長さと内容を保存する。
 
-ITCM、DTCM と AHB peripheral port は常時有効とし、ITCMCR / DTCMCR / AHBPCR の EN を落とす書き込みで停止する。電源投入時の RAM の不定値と ECC 符号の計算は再現せず、初期値を 0 とする。backup SRAM も通常の RAM として扱い、DBP による保護や電源断時の保持条件はモデル化しない。system reset (SYSRESETREQ と NRST) では全 RAM の内容を保持し、0 で埋めるのは電源投入に当たる ELF の読み込み時だけである。RM0433 には system reset で RAM が消えるという記述も、保持されるという記述もない (§2.1.7 が述べるのは、reset で多くの block の clock が止まり、SRAM と TCM は例外だということだけである)。保持する根拠は firmware の側にある。Hubris の measurement handoff は DTCM に置いた回数を reset をまたいで数えるので、消すと起動しない。D-cache は模擬しないため、実機なら write-back 前の line として失われる AXI SRAM などへの書き込みも残る。
+ITCM、DTCM と AHB peripheral port は常時有効とし、ITCMCR / DTCMCR / AHBPCR の EN を落とす書き込みで停止する。電源投入時の RAM の不定値と ECC 符号の計算は再現せず、初期値を 0 とする。タンパー検出時を除き backup SRAM も通常の RAM として扱い、DBP による保護や電源断時の保持条件はモデル化しない。system reset (SYSRESETREQ と NRST) では全 RAM の内容を保持し、電源投入に当たる ELF の読み込み時に全 RAM を 0 で埋める。RM0433 には system reset で RAM が消えるという記述も、保持されるという記述もない (§2.1.7 が述べるのは、reset で多くの block の clock が止まり、SRAM と TCM は例外だということだけである)。保持する根拠は firmware の側にある。Hubris の measurement handoff は DTCM に置いた回数を reset をまたいで数えるので、消すと起動しない。D-cache は模擬しないため、実機なら write-back 前の line として失われる AXI SRAM などへの書き込みも残る。
 
 **時間と cache**: 1 命令を 1 tick とし、tick の基準は D1CPRE を通った CPU clock (`sys_d1cpre_ck`) とする。SysTick はこの clock またはその 1/8 で進む (RM0433 Rev 9 §8.5.6 Figure 49 p.351)。PM0253 Rev 6 §4.4.4 Table 75 p.215 は TENMS を 10 ms 用と定義するが、H743 の SYST_CALIB は RM0433 Rev 9 §19.1.1 p.752 に従い 0x3E8 固定 (1 MHz で 1 ms、NOREF = SKEW = 0)。HPRE を通った HCLK は CPU clock と分ける。flash の wait state、cache の hit / miss、dual issue は実行時間に反映しない。
 
@@ -1985,7 +1985,7 @@ VCO は基準周波数の `DIVN + 1 + FRACN / 8192` 倍とする。FRACEN = 0 �
 
 USART の kernel clock は D2CCIP2R の USART16SEL (USART1 / 6) と USART234578SEL (残り 6 個) で選ぶ。前者は PCLK2、後者は PCLK1 が既定で、ほかに PLL2Q、PLL3Q、HSI、CSI、LSE を選べる。LPUART1 は D3CCIPR.LPUART1SEL[2:0] (RM0433 Table 59) の 0〜5 で PCLK4、PLL2Q、PLL3Q、HSI_KER、CSI_KER、LSE の順に選ぶ。PCLK4 は HCLK を D3CFGR.D3PPRE で分周する。未対応の選択で使用すると停止する。分周後の Hz を丸めてから割ると frame ごとの誤差が累積するため、CPU clock との比は有理数で渡す。LPUART1 では BRR の 1/256 単位と PLL の FRACN を保ち、連続する frame の終了時刻は先頭からの累計を tick に切り上げる。
 
-LSI と HSI48 は enable に ready が追従する。RCC_BDCR (§8.7) の書き込みには PWR_CR1.DBP を要し、基板に水晶があれば LSEON で直ちに LSERDY が立つ。LSE bypass では ready にならず、LSECSS の有効化では停止する。RTCSEL は最初の非 0 の選択を backup domain reset まで固定する。system reset では BDCR を保つ。RCC_RSR は電源投入時に POR / BOR / PIN / D1 / D2 / CPU の flag が立ち、system reset で PIN / CPU、software reset ならさらに SFT を加え、RMVF で一括 clear する。
+LSI と HSI48 は enable に ready が追従する。RTC が LSI を要求している間は LSION が 0 でも LSIRDY が立つ。RCC_BDCR (§8.7) の書き込みには PWR_CR1.DBP を要し、基板に水晶があれば LSEON で直ちに LSERDY が立つ。LSE bypass では ready にならず、LSECSS の有効化では停止する。RTCSEL は最初の非 0 の選択を backup domain reset まで固定する。system reset では BDCR を保つ。RCC_RSR は電源投入時に POR / BOR / PIN / D1 / D2 / CPU の flag が立ち、system reset で PIN / CPU、software reset ならさらに SFT を加え、RMVF で一括 clear する。
 
 **周辺**: GPIOA〜K (RM0433 §11.4)、共有の `usart_v2` を使う USART1 / 2 / 3 / 6、UART4 / 5 / 7 / 8、LPUART1 (0x5800_0C00、IRQ 142) とその割り込みを扱う。LPUART1 のクロックと reset は APB4ENR / APB4RSTR の bit 3 で制御する。DBGMCU は IDC と制御・freeze register の読み書きまでで、freeze の効果はない。SYSCFG は PMCR、EXTICR1〜4、CCCSR (CSI と補償 cell の enable から ready を返す)、PWRCR、PKGR、UR2 に限る。PMCR の reset 値は RM0433 §12.3.1 に従い package で決まり、LQFP144 では 0x0300_0000 (PA0SO・PA1SO が 1) とする (SVD は 0。TFBGA240 は下の package)。EPIS は ETH のクロックの条件に使う (下の Ethernet)。BOOSTE、I2CxFMP、アナログスイッチ PA0SO / PA1SO / PC2SO / PC3SO は値の保持だけで、I2C FM+ の駆動能力や端子の経路には影響しない。電子署名 (RM0433 §61) の UID、flash 容量、line ID は読み出し専用で、UID は固定値である。system memory のほかの部分は未モデルとする。AXI GPV は RM0433 Rev 9 §2.2.4 に従い、読み出し専用の ID と初期値 0 の設定レジスタを実装する。QoS や発行数の設定はアクセスに影響しない。
 
@@ -1997,9 +1997,17 @@ LSI と HSI48 は enable に ready が追従する。RCC_BDCR (§8.7) の書き�
 
 **USART の RTS / CTS** (RM0433 §48.5.20): nCTS が high の間は次の frame を始めず、送信中の frame は最後まで送る。nCTS の変化で CTSIF が立つ。nRTS は受信レジスタ (FIFO mode では FIFO) が満杯の間 high になり、AF に選んだ pad を駆動する。nCTS に pad が割り当てられていなければ low とみなす (実機の値を確かめていない仮定)。nCTS のレベルは pad から求め直せるので保存しない。`usart_v2` を共有するほかの SoC は RTSE / CTSE で従来どおり停止する。
 
-**RTC バックアップレジスタ** (RM0433 PWR_CR1、RCC_APB4ENR、RCC_BDCR、RTC_BKPxR)
+**RTC とバックアップレジスタ** (RM0433 Rev 9 §§46.3〜46.6)
 
-BKP0R〜BKP31R は RTC の計時クロックに依存しない。RTCAPBEN が 0 の間は読み出し値を 0 とし、書き込みを無視する。DBP は書き込みだけを許可し、RTC_WPR の解除は不要である。システムリセットで内容を保持し、VSWRST で全語を消去する。ワード以外のアクセスと RTC の他のレジスタは strict で RTC 名と番地を示して停止する。
+H743 と H753 では `stm32-common` の `rtc_v2` に RTCCLK の経過サイクル数を渡す。RTCSEL と RTCEN に従い LSE、LSI、HSE / RTCPRE から選ぶ。クロック変更前に旧周波数で同期し、端数を次の区間に持ち越す。Stop と Standby では LSE と LSI で計時を続ける。時刻の初期値と進行にホスト時計は使わない。
+
+カレンダーは非同期分周器の位相と SSR からまとめて進める。12 / 24 時間制、うるう年、曜日、夏時間、SHIFTR、CALR のパルス補正を扱う。アラームは日付または曜日と時分秒のマスクから次の一致時刻を求め、SSR の比較ビットで時刻を絞る。次の一致、ウェイクアップ、入力フィルター、書き込みや同期の完了のうち最も早い期限をバスに登録する。通常の計時だけでは毎秒のイベントを作らない。保存時は分周位相、読み出しロック、保留中の操作を含め、復元時に期限を再計算する。
+
+アラーム A / B、タンパーとタイムスタンプ、ウェイクアップはそれぞれ EXTI 17 / 18 / 19 と IRQ 41 / 2 / 3 を使う。RTC_ISR は 0 書き込み、EXTI の保留ビットは 1 書き込みで個別に消す。Standby からの復帰ではリセットを行う。システムリセットでは INIT、INITF、RSF とシャドーレジスタを初期化し、計時値、設定と BKP0R〜BKP31R は保持する。VSWRST は RTC 全体を初期化する。
+
+RTCAPBEN が 0 の間は読み出し値を 0 とし、書き込みを無視する。書き込みには DBP が必要で、TAMPCR、OR、BKP と ISR の上位 24 bit 以外は WPR に 0xCA、0x53 の順で書いて保護を解除する。BKP は計時クロックに依存しない。
+
+PC13、PI8 (端子のある品種のみ)、PC1 でエッジまたは連続サンプルを判定する。PC13 はタイムスタンプにも使う。マスクと NOERASE がともに 0 の場合、タンパー検出で BKP 全語を消去し、§46.3.1 に従い backup SRAM を保護する。保護中は読み値を 0 とし、0 のワード書き込みで全消去と保護解除を即時に完了する。プルアップの充電時間、VBAT への切り替え、電圧と温度による内部入力は再現しない。RTC_OUT、校正クロック出力、外部基準クロック検出の有効化は診断を出して停止する。
 
 **RAMECC** (RM0433 Rev 9 §§3.2〜3.4、Table 11、Table 147)
 
@@ -2127,7 +2135,7 @@ flash に書かない firmware を遅くしないために、flash の検査を�
 
 RNG は HAL の DMA テスト用に RNGEN、DRDY、DR のポーリングを扱う。値は再現可能な疑似乱数で、エントロピー、生成時間、クロックとシードの異常は再現しない。
 
-SPI1〜6 と I2C1〜4 は CS の扱いも含めて §10.14 の「SPI と I2C」に従う。LPTIM / HRTIM、DMA2D、SAI、FDCAN、SDMMC、RTC などは未モデルである。全窓は `soc/stm32h743/src/silicon_map.rs` に置く。strict では未モデルの周辺へのアクセスで停止し、lenient では対象の窓を SVD 由来の reset 値を持つ副作用のない register とする。system memory、OTP、option byte、未モデルの PPB や、実装済みの周辺で明示的に停止する操作 (flash の CRC unit や bank swap など) は lenient の対象外である。
+SPI1〜6 と I2C1〜4 は CS の扱いも含めて §10.14 の「SPI と I2C」に従う。LPTIM / HRTIM、DMA2D、SAI、FDCAN、SDMMC などは未モデルである。全窓は `soc/stm32h743/src/silicon_map.rs` に置く。strict では未モデルの周辺へのアクセスで停止し、lenient では対象の窓を SVD 由来の reset 値を持つ副作用のない register とする。system memory、OTP、option byte、未モデルの PPB や、実装済みの周辺で明示的に停止する操作 (flash の CRC unit や bank swap など) は lenient の対象外である。
 
 **基板**: UM2407 Rev 6 §§1–2 Table 1 pp.7–8 の STM32H743ZIT6 は LQFP144。SYSCFG_PKGR は 2 (RM0433 Rev 9 §12.3.11 pp.561–562 の表記は TQFP144、DS12110 Rev 11 §8.4 p.324)。 `mimop-nucleo-h743zi2` と `mimop-nucleo-h753zi` は `mimop_stm32h743::mb1364` で共有する MB1364 の既定配線 (UM2407 §§6〜7) を使う。LD1 (緑、PB0)、LD2 (黄、PE1)、LD3 (赤、PB14) はいずれも High で点灯する。`leds()` と `LedStates::Independent` は 3 個の点灯状態をこの順に返す。共通 GPIO API の 64 pin は PA〜PD である。B1 は押下時に PC13 を High にし、polling または EXTI13 (IRQ 40) で検出する。UART 0 は ST-LINK VCP (USART3、PD8 TX / PD9 RX、AF7) である。LPUART1 (PA9 / PA10 の AF3 または PB6 / PB7 の AF8) は SoC API で送受信する。HSE は ST-LINK の MCO 8 MHz を PH0 に入れる bypass (SB45 ON、SB3 / SB4 OFF)、LSE は 32.768 kHz 水晶とする。`with_st_link_mco(false)` または `--st-link-mco off` で HSE を切断できる。復元時は保存状態の設定を引き継ぐ。CLI は `--board nucleo-h743zi2` で選び、RTT は DTCM 128 KiB、AXI SRAM 512 KiB、SRAM1–3 288 KiB、SRAM4 64 KiB の順に走査する。ring buffer はどちらか 1 窓に収める。
 
@@ -2175,7 +2183,7 @@ MPU 無効時の経路は、表示と例外の経路を MPU の状態で 1 度�
 - §§2.6.1–2、2.6.4–5 の FMC 同期読み出し、NAND、非整列読み出し、PSRAM クロックは外部メモリが対象外。
 - §§2.16.1–4 の TIM トリガ、連続比較の取りこぼし、OCREF_CLR と PWM の異常は、外部リセットや比較回路内部のタイミングを扱わないため再現しない。
 - §§2.20.4、2.21.1 の USART / LPUART と DMA の競合停止は同時要求を逐次処理するため再現しない。§§2.20.2–3、2.20.5–6、2.21.2 の同期通信、雑音、自動ボーレート、低 BRR のジッタもバイト単位の通信では対象外。
-- §§2.18.2、2.18.4 の共有 EXTI 線での割り込み消失とデバッグ停止中のアラーム再発は RTC が対象外。§§2.2.4、2.2.6–7 の SysTick 分周と flash ECC アドレス異常は V 非該当。PLL と EXTI 本体の固有項目は同表にない。
+- §§2.18.2、2.18.4 の共有 EXTI 線での割り込み消失とデバッグ停止中のアラーム再発は再現しない。§§2.2.4、2.2.6–7 の SysTick 分周と flash ECC アドレス異常は V 非該当。PLL と EXTI 本体の固有項目は同表にない。
 
 **要確認** (以下は rev V 実機で要確認)
 

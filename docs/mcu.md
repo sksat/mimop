@@ -324,7 +324,8 @@ flash or from a busy bank halts.
 | QUADSPI | · | · | · / ❌ | ❌ | 🟡 |
 | External memory (FMC) | · | · | · / ❌ | ❌ | ❌ |
 | SDIO, SDMMC | · | · | ❌ | ❌ | ❌ |
-| RTC calendar, alarms, wakeup, tamper | ❌ | ❌ | ❌ | ❌ | ❌ |
+| RTC calendar, alarms, wakeup timer, timestamps, tamper | ❌ | ❌ | ❌ | ❌ | ✅ |
+| RTC and calibration outputs, reference clock input | ❌ | ❌ | ❌ | ❌ | ❌ |
 | RTC backup registers | ❌ | ❌ | ❌ | ❌ | ✅ |
 | CRC unit | ❌ | ❌ | ❌ | ❌ | ❌ |
 | RNG | · | · | · | ❌ | ✅ |
@@ -339,10 +340,17 @@ In a column for two MCUs, `· / ❌` means that only the F446 has the peripheral
 caches hold no data of their own, so a missing cache flush before a DMA transfer goes
 unnoticed.
 
-**RTC backup registers on the H743 and H753.** The 32 words survive a system reset, and
-`VSWRST` clears them. Enable `RTCAPBEN` for word accesses and set `DBP` for writes. The
-4 KiB of backup SRAM work too. Any other RTC register halts, so firmware must not
-initialize the RTC first, as `HAL_RTC_Init` does.
+**RTC on the H743 and H753.** Time is virtual and comes from the LSE, the LSI or the HSE;
+in Stop and Standby, use the LSE or LSI. After a system reset, wait for `RSF` or set
+`BYPSHAD` before reading the calendar. The RTC outputs and the reference clock input halt.
+
+- **Backup registers.** The 32 words survive a system reset, and `VSWRST` clears them.
+  Enable `RTCAPBEN` for word accesses and set `DBP` for writes. The write protection
+  (`WPR`) does not cover them. The 4 KiB of backup SRAM work too.
+- **Tamper inputs** are PC13, PI8 (where the package has it) and PC1. A tamper clears the
+  32 words and blocks the backup SRAM, unless `NOERASE` or a mask is set. Writing a zero
+  word to that SRAM ends the block. Changes of supply, voltage and temperature do not
+  count as tampers.
 
 **RAMECC on the H743 and H753.** The monitors of the three domains share IRQ 145. RAM
 never fails on its own. Reported errors latch the flags and can capture the address and
