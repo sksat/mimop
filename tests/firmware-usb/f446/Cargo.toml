@@ -1,0 +1,23 @@
+[workspace]
+
+[package]
+name = "usb-f446"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[dependencies]
+cortex-m-rt = "0.7"
+panic-halt = "1"
+static_cell = "2"
+stm32f4xx-hal = { version = "=0.23.0", features = ["stm32f446", "usb_fs"] }
+usb-device = "0.3"
+usbd-serial = "=0.2.2"
+
+[profile.dev]
+opt-level = 1
+debug = 0
+
+[[bin]]
+name = "usb-f446"
+path = "../f411/src/main.rs"

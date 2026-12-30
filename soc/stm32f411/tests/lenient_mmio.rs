@@ -266,11 +266,12 @@ fn lenient_mode_leaves_unpopulated_holes_to_the_existing_fault_policy() {
 
 #[test]
 fn only_real_device_peripheral_windows_are_lenient_candidates() {
-    for address in [I2S2_EXT, I2S3_EXT, 0x4000_2800, 0x5000_1000, 0x5003_ffff] {
+    for address in [I2S2_EXT, I2S3_EXT, 0x4000_2800, 0x5003_ffff] {
         assert!(silicon_map::unmodelled_slave(address), "{address:#010x}");
     }
     for address in [
         HOLE,
+        0x5000_1000,
         0x4002_6800,
         0x5004_0000,
         0x0808_0000,
@@ -562,4 +563,21 @@ fn leniency_does_not_shadow_serial_controllers() {
         assert_eq!(read32(&mut sys, address), reset);
     }
     assert!(sys.lenient_mmio_warnings().is_empty());
+}
+
+#[test]
+fn otg_fs_uses_device_registers_in_both_policies() {
+    for policy in [MmioPolicy::Strict, MmioPolicy::Lenient] {
+        let mut s = system(policy);
+        s.cpu_write32(0x4002_3834, 1 << 7).unwrap();
+        assert_eq!(s.cpu_read32(0x5000_003c), Ok(0x1200));
+        s.cpu_write32(0x5000_0400, 0).unwrap();
+        assert!(
+            s.bus_mut()
+                .take_unsupported()
+                .unwrap()
+                .contains("OTG_FS host")
+        );
+        assert!(s.lenient_mmio_warnings().is_empty());
+    }
 }

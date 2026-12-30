@@ -75,7 +75,7 @@ fn silicon_slave_table_matches_svd() {
 
 #[test]
 fn silicon_slave_ranges_follow_rm0383_table_1() {
-    assert!(silicon_map::unmodelled_slave(0x5000_1000));
+    assert!(!silicon_map::unmodelled_slave(0x5000_1000));
     assert!(silicon_map::unmodelled_slave(0x5003_ffff));
     assert!(!silicon_map::unmodelled_slave(0x5004_0000));
     assert!(!silicon_map::unmodelled_slave(0x4002_67ff));

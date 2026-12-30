@@ -651,7 +651,10 @@ impl<C: F4Chip> Stm32f4Bus<C> {
             debug_hold: false,
             last_watchdog_reset: None,
             iwdg: mimop_st_ip::iwdg::Iwdg::new(mimop_st_ip::iwdg::F4),
-            usb: Box::new(usb::Link::new(C::OTG_FS)),
+            usb: Box::new(usb::Link::new(
+                mimop_st_ip::dwc2::Device::new(C::OTG_FS),
+                false,
+            )),
             wwdg: mimop_st_ip::wwdg::Wwdg::new(mimop_st_ip::wwdg::F4),
             rcc: F4Rcc::new(hse_hz),
             flash_if: FlashInterface::new(),
@@ -966,7 +969,8 @@ impl<C: F4Chip> Stm32f4Bus<C> {
             self.sync_watchdogs(due);
             self.now = due;
             if self.usb.due == Some(due) {
-                self.step_usb();
+                self.usb.step();
+                self.schedule_usb();
             }
             // At one tick, timer outputs and EXTI settle first, serial I/O and DMA
             // follow, then ADC samples or completes. The ADC latches the pad

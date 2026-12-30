@@ -53,6 +53,7 @@ pub fn unmodelled_slave(address: u32) -> bool {
 
 pub(crate) fn unmodelled_block(address: u32) -> Option<PeripheralBlock> {
     if !(0x4000_0000..0x6000_0000).contains(&address)
+        || (0x5000_0000..0x5001_0000).contains(&address)
         || (0x4000_2c00..0x4000_3400).contains(&address)
         || (0x4001_3800..0x4001_4000).contains(&address)
         || (m::DMA1_BASE..m::DMA2_BASE + 0x400).contains(&address)
@@ -64,8 +65,6 @@ pub(crate) fn unmodelled_block(address: u32) -> Option<PeripheralBlock> {
     {
         return None;
     }
-    // OTG FS host/device/power blocks nest inside OTG_FS_GLOBAL; the
-    // innermost base names the block in lenient warnings.
     PERIPHERAL_BASES
         .iter()
         .filter(|&&(base, _)| (base..base + block_size(base)).contains(&address))
@@ -97,15 +96,15 @@ mod tests {
     use super::*;
 
     #[test]
-    fn nested_blocks_resolve_to_the_innermost_name() {
-        for (address, name) in [
-            (0x5000_0000, "OTG_FS_GLOBAL"),
-            (0x5000_0404, "OTG_FS_HOST"),
-            (0x5000_0804, "OTG_FS_DEVICE"),
-            (0x5000_0e00, "OTG_FS_PWRCLK"),
-            (0x5000_2000, "OTG_FS_GLOBAL"),
+    fn otg_fs_registers_and_fifos_bypass_lenient_storage() {
+        for address in [
+            0x5000_0000,
+            0x5000_0404,
+            0x5000_0804,
+            0x5000_0e00,
+            0x5000_2000,
         ] {
-            assert_eq!(unmodelled_block(address).map(|b| b.name), Some(name));
+            assert!(unmodelled_block(address).is_none());
         }
     }
 }

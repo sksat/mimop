@@ -2,30 +2,9 @@
 use super::*;
 use crate::rcc::reg;
 use mimop_core::usb::{Status, UsbDevicePort, UsbHost};
-use mimop_peripheral_ip::usb_host::Host;
-use mimop_st_ip::dwc2::{Device, Instance};
+use mimop_st_ip::dwc2::Device;
 const OTGFSEN: u32 = 1 << 7;
-const BIT_HZ: u128 = 12_000_000;
-#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
-pub(super) struct Link {
-    pub(super) device: Device,
-    pub(super) host: Host,
-    cable: bool,
-    wired: bool,
-    #[serde(skip)]
-    pub(super) due: Option<Tick>,
-}
-impl Link {
-    pub(super) fn new(instance: Instance) -> Self {
-        Self {
-            device: Device::new(instance),
-            host: Host::default(),
-            cable: false,
-            wired: false,
-            due: None,
-        }
-    }
-}
+pub(super) type Link = mimop_st_ip::usb_link::Link<Device>;
 impl<C: F4Chip> Stm32f4Bus<C> {
     pub fn wire_usb_pa11_pa12(&mut self) {
         self.usb.wired = true;
@@ -34,10 +13,7 @@ impl<C: F4Chip> Stm32f4Bus<C> {
         self.usb.wired.then_some(self)
     }
     pub(crate) fn inherit_usb(&mut self, old: &mut Self) {
-        self.usb.wired = old.usb.wired;
-        self.usb.cable = old.usb.cable;
-        self.usb.host = std::mem::take(&mut old.usb.host);
-        self.schedule_usb();
+        self.usb.inherit(&mut old.usb);
     }
     fn usb_enabled(&self) -> bool {
         self.rcc.read(reg::AHB2ENR) & OTGFSEN != 0 && self.rcc.read(reg::AHB2RSTR) & OTGFSEN == 0
@@ -62,20 +38,6 @@ impl<C: F4Chip> Stm32f4Bus<C> {
             0
         })
     }
-    fn usb_bit(&self) -> u64 {
-        if self.now.0 == 0 {
-            return 0;
-        }
-        ((u128::from(self.now.0 - 1) * BIT_HZ) / u128::from(self.rcc.clocks().hclk_hz.max(1)) + 1)
-            .min(u128::from(u64::MAX)) as u64
-    }
-    pub(super) fn step_usb(&mut self) {
-        let bit = self.usb_bit();
-        if let Some(at) = self.usb.host.next_due(&self.usb.device, bit) {
-            self.usb.host.step(&mut self.usb.device, at);
-        }
-        self.schedule_usb();
-    }
     pub(super) fn schedule_usb(&mut self) {
         if self.rcc.read(reg::AHB2RSTR) & OTGFSEN != 0 {
             self.usb.device = Device::new(C::OTG_FS);
@@ -87,8 +49,6 @@ impl<C: F4Chip> Stm32f4Bus<C> {
         let pads = pa.config(crate::gpio::reg::MODER) >> 22 & 15 == 10
             && pa.config(crate::gpio::reg::AFRH) >> 12 & 255 == 0xaa;
         let clock = self.rcc.usb_clock();
-        let now = self.usb_bit();
-        let hz = u128::from(self.rcc.clocks().hclk_hz);
         let link = &mut self.usb;
         link.device.set_link(enabled && link.cable, link.cable);
         if link.device.pull_up() && !clock {
@@ -97,16 +57,7 @@ impl<C: F4Chip> Stm32f4Bus<C> {
         }
         link.device
             .set_link(enabled && link.cable && pads && clock, link.cable);
-        if !link.device.pull_up() && link.host.status() != Status::Detached {
-            link.host.step(&mut link.device, now);
-        }
-        link.due = link.host.next_due(&link.device, now).map(|b| {
-            Tick(
-                (u128::from(b) * hz)
-                    .div_ceil(BIT_HZ)
-                    .min(u128::from(u64::MAX)) as u64,
-            )
-        });
+        link.schedule(self.now, self.rcc.clocks().hclk_hz);
     }
 }
 impl<C: F4Chip> UsbHost for Stm32f4Bus<C> {
