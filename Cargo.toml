@@ -16,6 +16,7 @@ members = [
     "peripheral-ip/st",
     "circuit",
     "soc/rp-common",
+    "soc/ch32x035",
     "soc/rp2040",
     "debug/gdb",
     "debug/bmp",

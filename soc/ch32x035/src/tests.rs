@@ -1,0 +1,184 @@
+use super::*;
+use mimop_qingke_v4::Bus;
+#[test]
+fn resets() {
+    // RM §§3.4, 8.3, 12.4, 20.3
+    let mut b = Fabric::default();
+    for (addr, val) in [
+        (0x40021000, 0x83),
+        (0x40021004, 0x50),
+        (0x40021014, 0x21004),
+        (0x40021018, 0),
+        (0x4002101c, 0),
+        (0x40022000, 0),
+    ] {
+        assert_eq!(b.access(addr, 4, None).unwrap(), val)
+    }
+    b.access(0x40021018, 4, Some(29)).unwrap();
+    b.access(0x4002101c, 4, Some(1)).unwrap();
+    for (addr, val) in [
+        (0x40010018, 0x45),
+        (0x40010004, 0),
+        (0x40010c04, 0x44444444),
+        (0x4001101c, 0x44444444),
+        (0x40000000, 0x2000),
+        (0x4000002c, 65535),
+        (0x4000000c, 0),
+        (0x40000010, 0),
+        (0x40000024, 0),
+        (0x40000028, 0),
+        (0x40000034, 0),
+        (0x40000038, 0),
+        (0x4000003c, 0),
+        (0x40000040, 0),
+        (0x40010c00, 0x44444444),
+        (0x40010c0c, 0),
+        (0x4002100c, 0),
+        (0x40021010, 0),
+    ] {
+        assert_eq!(
+            b.access(addr, if addr < 0x40000400 { 2 } else { 4 }, None)
+                .unwrap(),
+            val
+        )
+    }
+}
+#[test]
+fn uart_route() {
+    // RM §8.3.2.1
+    let mut b = Fabric::default();
+    b.access(0x40021018, 4, Some(17)).unwrap();
+    b.access(0x4002101c, 4, Some(1 << 19)).unwrap();
+    b.access(0x40010004, 4, Some(5 << 12)).unwrap();
+    assert!(!b.uart4_route().0);
+    b.access(0x4001101c, 4, Some(0x444444b4)).unwrap();
+    assert_eq!(b.uart4_route(), (true, true));
+    b.access(0x40010004, 4, Some(0)).unwrap();
+    assert_eq!(b.uart4_route(), (false, false));
+    b.access(0x40010004, 4, Some(5 << 12)).unwrap();
+    b.access(0x4002101c, 4, Some(0)).unwrap();
+    assert_eq!(b.uart4_route(), (false, false));
+}
+#[test]
+fn wrap() {
+    // RM §12.4
+    let mut t = timer::Timer::default();
+    for (a, v) in [
+        (0, 4),
+        (40, 7),
+        (20, 1),
+        (52, 32768),
+        (56, 12),
+        (12, 7),
+        (0, 1),
+    ] {
+        t.access(a, Some(v)).unwrap();
+    }
+    assert_eq!(t.next(), 96);
+    t.advance(96);
+    assert_eq!(t.irqs(), (false, true));
+    t.access(16, Some(!4)).unwrap();
+    assert_eq!(t.irqs(), (false, false));
+    t.advance((32768 - 12) * 8);
+    assert_eq!(t.irqs(), (false, true));
+    t.advance(32768 * 8);
+    assert_eq!(t.irqs(), (true, true));
+}
+#[test]
+fn strict_and_lenient() {
+    let mut s = System::default();
+    assert!(
+        s.bus
+            .access(0x40004c04, 4, None)
+            .unwrap_err()
+            .contains("USART4")
+    );
+    s.set_mmio_policy(MmioPolicy::Lenient);
+    s.bus.access(0x40004c05, 1, Some(0xaa)).unwrap();
+    assert_eq!(s.bus.access(0x40004c04, 4, None).unwrap(), 0xaa00);
+    assert_eq!(s.warnings().len(), 1);
+    assert!(s.bus.access(0x50000000, 4, None).is_err());
+}
+#[test]
+fn sleep_until_systick() {
+    // RM §7.5.5
+    let mut s = System::default();
+    s.hart.status = 8;
+    s.hart.vector = 0x100;
+    s.bus.flash[..4].copy_from_slice(&0x10500073u32.to_le_bytes());
+    s.hart.pfic.access(0x100, 4, Some(1 << 12)).unwrap();
+    s.bus.access(0xe000f010, 4, Some(10)).unwrap();
+    s.bus.access(0xe000f000, 4, Some(7)).unwrap();
+    s.run_until(59).unwrap();
+    assert!(s.hart.sleeping());
+    let saved = s.save();
+    s.run_until(66).unwrap();
+    assert_eq!(s.hart.pc, 0x100);
+    let mut restored = System::restore(saved);
+    restored.step_one().unwrap();
+    assert_eq!(s, restored);
+}
+#[test]
+fn clock_and_gpio_reset() {
+    let mut b = Fabric::default();
+    for (i, div) in [1, 2, 3, 4, 5, 6, 7, 8, 2, 4, 8, 16, 32, 64, 128, 256]
+        .into_iter()
+        .enumerate()
+    {
+        b.access(0x40021004, 4, Some((i as u32) << 4)).unwrap();
+        assert_eq!(b.div(), div);
+    }
+    b.access(0x40021018, 4, Some(8)).unwrap();
+    b.access(0x40010c10, 4, Some(4096)).unwrap();
+    assert!(b.edges.is_empty());
+    b.access(0x40010c04, 4, Some(0x44434444)).unwrap();
+    b.access(0x4002100c, 4, Some(8)).unwrap();
+    assert_eq!(b.edges, [(0, true), (0, false)]);
+}
+#[test]
+fn keyed_reset() {
+    // RM §§7.5.2.10, 7.5.2.38
+    let mut s = System::default();
+    s.bus.flash[..4].copy_from_slice(&0x0020a023u32.to_le_bytes());
+    s.hart.x[1] = 0xe000e048;
+    s.hart.x[2] = 0xbeef0080;
+    s.step_one().unwrap();
+    assert_eq!(s.hart.pc, 0);
+    assert_eq!(s.hart.x[1], 0);
+    assert_eq!(s.bus.access(0x08000000, 4, None).unwrap(), 0x0020a023);
+    s.hart.x[1] = 0xe000e048;
+    s.hart.x[2] = 0x80;
+    s.step_one().unwrap();
+    assert_eq!(s.hart.pc, 4);
+}
+#[test]
+fn signature_and_option_defaults() {
+    // RM §§19.2, 20.5 and ch32-data memory/CH32X0
+    let mut b = Fabric::default();
+    assert_eq!(b.access(0x1ffff7e0, 2, None).unwrap(), 62);
+    assert_eq!(b.access(0x1ffff800, 4, None).unwrap(), 0x00ff5aa5);
+    assert_eq!(b.access(0x1ffff801, 1, None).unwrap(), 0x5a);
+    assert!(b.access(0x1ffff800, 4, Some(0)).is_err());
+    assert_eq!(
+        b.access(0x1ffff7e8, 4, None).unwrap(),
+        u32::from_le_bytes(*b"mimo")
+    );
+}
+#[test]
+fn snapshot_inside_handler() {
+    let mut s = System::default();
+    s.hart.intsyscr = 3;
+    s.hart.status = 8;
+    s.hart.vector = 4;
+    s.bus.flash[4..8].copy_from_slice(&0x30200073u32.to_le_bytes());
+    s.hart.pfic.access(0x100, 4, Some(1 << 12)).unwrap();
+    s.hart.x[1] = 123;
+    s.hart.pfic.pend(12);
+    s.step_one().unwrap();
+    s.hart.x[1] = 456;
+    let mut other = System::restore(s.save());
+    s.step_one().unwrap();
+    other.run_until(12).unwrap();
+    assert_eq!(s.hart.x[1], 123);
+    assert_eq!(s, other);
+}

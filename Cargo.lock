@@ -1935,6 +1935,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "mimop-ch32x035"
+version = "0.1.0"
+dependencies = [
+ "mimop-core",
+ "mimop-qingke-v4",
+ "mimop-testkit",
+ "object 0.38.1",
+ "toml 1.0.6+spec-1.1.0",
+]
+
+[[package]]
 name = "mimop-circuit"
 version = "0.1.0"
 dependencies = [

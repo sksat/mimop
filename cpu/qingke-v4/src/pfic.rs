@@ -18,11 +18,12 @@ struct Frame {
 }
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Pfic {
+    pub reset_requested: bool,
     enabled: u128,
     pending: u128,
     active: u128,
     level: u128,
-    priority: [u8; 128],
+    priority: [u8; 256],
     threshold: u8,
     ids: [u8; 4],
     addresses: [u32; 4],
@@ -34,11 +35,12 @@ pub struct Pfic {
 impl Default for Pfic {
     fn default() -> Self {
         Self {
+            reset_requested: false,
             enabled: 12,
             pending: 0,
             active: 0,
             level: 0,
-            priority: [0; 128],
+            priority: [0; 256],
             threshold: 0,
             ids: [0; 4],
             addresses: [0; 4],
@@ -69,9 +71,12 @@ impl Pfic {
         }
     }
     pub fn access(&mut self, a: u32, n: usize, w: Option<u32>) -> Result<u32, String> {
+        if !matches!(n, 1 | 2 | 4) || !a.is_multiple_of(n as u32) {
+            return Err(format!("PFIC access +{a:#x} width {n}"));
+        }
         let shift = (a % 4) * 8;
         let mask = (u32::MAX >> (32 - n * 8)) << shift;
-        let v = w.unwrap_or(0) << shift;
+        let v = (w.unwrap_or(0) << shift) & mask;
         let merge = |old: u32| {
             if w.is_some() {
                 old & !mask | v & mask
@@ -89,6 +94,10 @@ impl Pfic {
             0x40 => {
                 self.threshold = merge(self.threshold as u32) as u8 & 0xe0;
                 self.threshold as u32
+            }
+            0x48 => {
+                self.reset_requested |= v == 0xbeef0080;
+                0
             }
             0x4c if w.is_none() => {
                 ((self.pending != 0) as u32) << 9 | ((d != 0) as u32) << 8 | ((1 << d) - 1)
@@ -119,7 +128,7 @@ impl Pfic {
                 0
             }
             0x300..=0x30c if w.is_none() => word(self.active),
-            0x400..=0x47c => {
+            0x400..=0x4fc => {
                 let start = ((a & !3) - 0x400) as usize;
                 let p = &mut self.priority[start..start + 4];
                 let val = merge(u32::from_le_bytes(p.try_into().unwrap())) & 0xe0e0e0e0;
@@ -127,7 +136,8 @@ impl Pfic {
                 val
             }
             0xd10 => {
-                let c = merge(self.control);
+                self.reset_requested |= v >> 31 != 0;
+                let c = merge(self.control) & 0x7fffffff;
                 if c & !(SLEEPONEXIT | WFITOWFE | SEVONPEND | SETEVENT) != 0 {
                     return Err(format!("PFIC SCTLR unsupported {c:#x}"));
                 }

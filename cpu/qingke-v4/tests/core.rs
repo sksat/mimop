@@ -291,3 +291,52 @@ fn wfi_and_sleep_on_exit() {
     assert!(h.sleeping());
     assert_eq!(h.pc, 4);
 }
+#[test]
+fn priorities_and_threshold() {
+    // RM §§7.5.2.9, 7.5.2.37
+    let mut h = Hart::default();
+    for (a, val) in [
+        (0, 12),
+        (4, 0),
+        (32, 0),
+        (64, 0),
+        (72, 0),
+        (76, 0),
+        (80, 0),
+        (96, 0),
+        (0x300, 0),
+        (0x410, 0),
+        (0xd10, 0),
+    ] {
+        assert_eq!(h.pfic.access(a, 4, None).unwrap(), val)
+    }
+    h.status = 8;
+    h.vector = 0x101;
+    h.pfic.access(0x410, 4, Some(0x3f40)).unwrap();
+    assert_eq!(h.pfic.access(0x410, 4, None).unwrap(), 0x2040);
+    h.pfic.access(0x40, 4, Some(32)).unwrap();
+    h.pfic.access(0x100, 4, Some(3 << 16)).unwrap();
+    h.pfic.pend(16);
+    h.pfic.pend(17);
+    let mut r = program(&[0x13]);
+    h.step(&mut r).unwrap();
+    assert_eq!(h.pc, 4);
+    h.pfic.access(0x40, 4, Some(0)).unwrap();
+    h.step(&mut r).unwrap();
+    assert_eq!(h.pc, 0x144);
+}
+#[test]
+fn breakpoints_without_hpe() {
+    // V4 §2.2, RM §7.3
+    for opcode in [0x00100073, 0x9002] {
+        let mut h = Hart::default();
+        h.vector = 0x101;
+        let mut r = program(&[opcode]);
+        r.load(0x124, &MRET.to_le_bytes());
+        h.step(&mut r).unwrap();
+        assert_eq!((h.epc, h.pc, h.cause), (0, 0x124, 3));
+        h.x[10] = 123;
+        h.step(&mut r).unwrap();
+        assert_eq!(h.x[10], 123);
+    }
+}

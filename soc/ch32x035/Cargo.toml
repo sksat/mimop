@@ -1,0 +1,12 @@
+[package]
+name = "mimop-ch32x035"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+[dependencies]
+mimop-qingke-v4 = { path = "../../cpu/qingke-v4" }
+mimop-core = { path = "../../core" }
+object = { version = "0.38", default-features = false, features = ["read", "elf"] }
+[dev-dependencies]
+mimop-testkit = { path = "../../testkit" }
+toml.workspace = true
