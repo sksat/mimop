@@ -33,17 +33,18 @@ use std::ops::{Deref, DerefMut};
 
 mod spi_i2c;
 mod usb;
-pub(crate) const IRQ_USB: u8 = 128;
 pub type Stm32f411Bus = Stm32f4Bus<Stm32f411>;
 
-pub(crate) const IRQ_EXTI: u8 = 1 << 0;
-pub(crate) const IRQ_ADC: u8 = 1 << 1;
-pub(crate) const IRQ_SERIAL: u8 = 1 << 2;
-pub(crate) const IRQ_TIM: u8 = 1 << 3;
-pub(crate) const IRQ_DMA: u8 = 1 << 4;
-pub(crate) const IRQ_PORTS_HELD: u8 = 1 << 6;
-pub(crate) const IRQ_PORTS: u8 = 1 << 5;
-const IRQ_ALL: u8 = IRQ_PORTS | IRQ_EXTI | IRQ_ADC | IRQ_SERIAL | IRQ_TIM | IRQ_DMA;
+pub(crate) const IRQ_EXTI: u16 = 1 << 0;
+pub(crate) const IRQ_ADC: u16 = 1 << 1;
+pub(crate) const IRQ_SERIAL: u16 = 1 << 2;
+pub(crate) const IRQ_TIM: u16 = 1 << 3;
+pub(crate) const IRQ_DMA: u16 = 1 << 4;
+pub(crate) const IRQ_PORTS_HELD: u16 = 1 << 6;
+pub(crate) const IRQ_PORTS: u16 = 1 << 5;
+pub(crate) const IRQ_FLASH: u16 = 1 << 7;
+pub(crate) const IRQ_USB: u16 = 1 << 8;
+const IRQ_ALL: u16 = IRQ_FLASH | IRQ_PORTS | IRQ_EXTI | IRQ_ADC | IRQ_SERIAL | IRQ_TIM | IRQ_DMA;
 
 fn default_tim_dirty() -> std::cell::Cell<u8> {
     std::cell::Cell::new(u8::MAX)
@@ -272,7 +273,7 @@ pub struct Stm32f4Bus<C: F4Chip> {
     #[serde(skip)]
     exti_irq_dirty: bool,
     #[serde(skip)]
-    irq_sample_mask: u8,
+    irq_sample_mask: u16,
     #[serde(rename = "unsupported")]
     attention: mimop_core::op_limits::BusAttention,
     now: Tick,
@@ -928,6 +929,7 @@ impl<C: F4Chip> Stm32f4Bus<C> {
         };
         let next = next
             .into_iter()
+            .chain(self.flash_if.deadline())
             .chain(self.iwdg.deadline().map(Tick))
             .chain(self.usb.due)
             .chain(self.wwdg.deadline().map(Tick))
@@ -971,6 +973,11 @@ impl<C: F4Chip> Stm32f4Bus<C> {
             if self.usb.due == Some(due) {
                 self.usb.step();
                 self.schedule_usb();
+            }
+            if self.flash_if.deadline() == Some(due) {
+                self.flash_if.complete(&mut self.flash);
+                self.events_dirty.set(true);
+                self.irq_sample_mask |= IRQ_FLASH;
             }
             // At one tick, timer outputs and EXTI settle first, serial I/O and DMA
             // follow, then ADC samples or completes. The ADC latches the pad
@@ -1390,12 +1397,12 @@ impl<C: F4Chip> Stm32f4Bus<C> {
     }
 
     /// Sources requiring NVIC sampling, including lines that remain asserted.
-    pub(crate) fn irq_sample_mask(&self) -> u8 {
+    pub(crate) fn irq_sample_mask(&self) -> u16 {
         self.irq_sample_mask
     }
 
     /// Re-arm asserted lines after the cold sampling path refreshes dirty state.
-    pub(crate) fn finish_irq_sample(&mut self, mut mask: u8) {
+    pub(crate) fn finish_irq_sample(&mut self, mut mask: u16) {
         if self.exti_irq_dirty || self.exti.irq(0x7f_ffff) {
             mask |= IRQ_EXTI;
         }
@@ -1997,8 +2004,12 @@ impl<C: F4Chip> Stm32f4Bus<C> {
         let target = self.check(address, width)?;
         let (byte_count, lanes) = access_lanes(address, width);
         match target {
-            Target::Flash(_) => {
-                self.flash_if.set_pgserr();
+            Target::Flash(i) => {
+                self.flash_if
+                    .program(self.now, self.rcc.clocks().hclk_hz, i, byte_count, value);
+                self.events_dirty.set(true);
+                self.irq_sample_mask |= IRQ_FLASH;
+                self.bump_boundary_generation();
                 return Ok(());
             }
             Target::Sram(index) => {
@@ -2030,6 +2041,13 @@ impl<C: F4Chip> Stm32f4Bus<C> {
             }
             Target::FlashIf(offset) => {
                 self.flash_if.write(offset & !3, value, lanes);
+                if offset & !3 == 20 && value & lanes & 2 != 0 {
+                    self.attention
+                        .set_unsupported("FLASH_OPTCR option programming".into());
+                }
+                self.flash_if.start(self.now, self.rcc.clocks().hclk_hz);
+                self.events_dirty.set(true);
+                self.irq_sample_mask |= IRQ_FLASH;
                 if offset & !3 == crate::flash_interface::reg::ACR {
                     self.check_flash_voltage_limits();
                 }
@@ -2311,7 +2329,7 @@ impl<C: F4Chip> mimop_stm32_mainline::bus::MainlineBus for Stm32f4Bus<C> {
         Some(&mut self.sram)
     }
 
-    const FLASH_STORE_MMIO: bool = false;
+    const FLASH_STORE_MMIO: bool = true;
     fn set_now(&mut self, now: Tick) {
         self.set_now(now)
     }

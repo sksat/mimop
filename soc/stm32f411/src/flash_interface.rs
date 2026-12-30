@@ -1,5 +1,4 @@
-//! Flash control registers (RM0383 §3.8). Programming, option-byte programming,
-//! and wait-state timing are deferred; control bits have plain readback.
+//! Flash control registers and main array operations (RM0383 §3.5, RM0390 §3).
 use crate::merge;
 
 /// Register offsets (RM0383).
@@ -44,6 +43,7 @@ pub struct FlashInterface {
     optcr: u32,
     key: u8,
     optkey: u8,
+    pending: Option<Operation>,
 }
 
 impl Default for FlashInterface {
@@ -74,6 +74,7 @@ impl FlashInterface {
             optcr: 0x0fff_aaed,
             key: 0,
             optkey: 0,
+            pending: None,
         }
     }
 
@@ -95,6 +96,9 @@ impl FlashInterface {
 
     /// Write selected lanes of a register.
     pub fn write(&mut self, offset: u32, value: u32, lanes: u32) {
+        if self.pending.is_some() {
+            return;
+        }
         match offset {
             reg::ACR => self.acr = merge(self.acr, value, lanes, ACR_WRITABLE),
             reg::KEYR => {
@@ -157,5 +161,56 @@ impl FlashInterface {
             }
             _ => {}
         }
+    }
+}
+use mimop_core::time::Tick;
+use mimop_st_ip::flash::Operation;
+impl FlashInterface {
+    pub(crate) fn irq(&self) -> bool {
+        (self.cr & (1 << 24) != 0 && self.sr & 1 != 0)
+            || (self.cr & (1 << 25) != 0 && self.sr & 0x1f2 != 0)
+    }
+    pub(crate) fn deadline(&self) -> Option<Tick> {
+        self.pending.as_ref().map(|op| op.due)
+    }
+    pub(crate) fn complete(&mut self, flash: &mut [u8]) {
+        self.pending.take().unwrap().apply(flash);
+        self.sr &= !(1 << 16);
+        if self.cr & (1 << 24) != 0 {
+            self.sr |= 1;
+        }
+    }
+    // RM0383/RM0390 §3.5.3. No external VPP on either Nucleo.
+    pub(crate) fn program(&mut self, now: Tick, hz: u32, i: usize, n: usize, v: u32) {
+        if self.cr & (bit::CR_LOCK | 7) != 1 || self.pending.is_some() {
+            self.set_pgserr();
+        } else if n != 1 << ((self.cr >> 8) & 3) {
+            self.sr |= 1 << 6;
+        } else if !i.is_multiple_of(n) {
+            self.sr |= 1 << 5;
+        } else {
+            self.pending = Some(Operation::new(now, hz, 16, i, n, Some(v.into())));
+            self.sr |= 1 << 16;
+        }
+    }
+    // RM0383/RM0390 §3.5.2. Both RE parts expose sectors 0 through 7.
+    pub(crate) fn start(&mut self, now: Tick, hz: u32) {
+        if self.cr & (1 << 16) == 0 {
+            return;
+        }
+        self.cr &= !(1 << 16);
+        let sn = (self.cr >> 3) & 15;
+        let (start, len, us) = match (self.cr & 7, sn) {
+            (4, _) => (0, 512, 4_000_000),
+            (2, 0..=3) => (16 * sn as usize, 16, 400_000),
+            (2, 4) => (64, 64, 600_000),
+            (2, 5..=7) => (128 * (sn as usize - 4), 128, 1_000_000),
+            _ => {
+                self.set_pgserr();
+                return;
+            }
+        };
+        self.pending = Some(Operation::new(now, hz, us, start * 1024, len * 1024, None));
+        self.sr |= 1 << 16;
     }
 }

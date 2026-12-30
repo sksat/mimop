@@ -269,6 +269,10 @@ impl<C: F4Chip> Stm32f4System<C> {
         self.after_boundary::<CHECK, DEBUG>(deadline)
     }
     #[inline(always)]
+    fn flash_fetch_wait(&self) -> bool {
+        self.bus.flash_interface().deadline().is_some()
+            && (self.cpu.pc() & !0x0800_0000) < C::FLASH_SIZE
+    }
     fn after_boundary<const CHECK: bool, const DEBUG: bool>(
         &mut self,
         deadline: Option<Tick>,
@@ -276,7 +280,7 @@ impl<C: F4Chip> Stm32f4System<C> {
         if self.halt.is_some() {
             return false;
         }
-        if self.sleep.kind.is_some() {
+        if self.sleep.kind.is_some() || self.flash_fetch_wait() {
             self.tick = Tick(self.tick.0 + 1);
             let _ = self.service_boundary();
             return self.halt.is_none();
@@ -366,7 +370,7 @@ impl<C: F4Chip> Stm32f4System<C> {
                     break;
                 }
             }
-            if self.sleep.kind.is_some() {
+            if self.sleep.kind.is_some() || self.flash_fetch_wait() {
                 let serial = self.bus.next_event().map_or(limit.0, |t| t.0);
                 let before = self.tick.0;
                 self.tick = Tick(limit.0.min(serial).min(self.scs.systick_deadline()));
@@ -564,6 +568,11 @@ impl<C: F4Chip> Stm32f4System<C> {
                         if level {
                             rearm |= source;
                         }
+                    }
+                    crate::bus::IRQ_FLASH => {
+                        self.cache = DecodeCache::new();
+                        self.poll_ff_backoff = Backoff::default();
+                        self.scs.nvic.set_line(4, self.bus.flash_interface().irq());
                     }
                     crate::bus::IRQ_EXTI => {
                         // An asserted EXTI line re-pends after an ICPR clear.
