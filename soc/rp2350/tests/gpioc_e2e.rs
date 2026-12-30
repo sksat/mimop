@@ -123,21 +123,15 @@ fn gpioc_firmware_matches_its_sio_mmio_twin() {
             oe_hi & 0xF,
         ]
     );
+    let (driven_lo, driven_hi) = (oe_lo & 0x0200_00FF, oe_hi & 0xF);
+    let in_lo = (out_lo & driven_lo) | (IN_LO & !driven_lo);
+    let in_hi = (out_hi & driven_hi) | (IN_HI & !driven_hi) | QSPI_CSN;
     assert_eq!(
         readbacks(&via_gpioc),
         [
-            out_lo,
-            out_hi,
-            oe_lo,
-            oe_hi,
-            out_lo,
-            out_hi,
-            IN_LO,
-            IN_HI | QSPI_CSN,
-            IN_LO,
-            IN_HI | QSPI_CSN
+            out_lo, out_hi, oe_lo, oe_hi, out_lo, out_hi, in_lo, in_hi, in_lo, in_hi
         ],
-        "IN reads sample the pad input, not the OUT latch"
+        "IN reads sample the pads: SIO levels where driven, the input elsewhere"
     );
     assert!(
         via_gpioc.resolved_gpio.is_output_high(25),

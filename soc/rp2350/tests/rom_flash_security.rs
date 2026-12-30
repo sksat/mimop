@@ -797,8 +797,8 @@ fn real_rom_erased_flash_falls_back_to_nsboot() {
 }
 
 #[test]
-fn direct_elf_keeps_xip_aux_unmapped() {
-    for address in [0x5050_0004, 0x5050_0008] {
+fn direct_elf_maps_the_qmi_receive_fifo_only_for_reads() {
+    for (address, readable) in [(0x5050_0004, false), (0x5050_0008, true)] {
         let mut sys = Rp2350System::new();
         sys.bus
             .sram_mut()
@@ -808,11 +808,8 @@ fn direct_elf_keeps_xip_aux_unmapped() {
             cpu.reg.set_sp_main(0x2008_0000);
             cpu.reg.r[1] = address;
         }
-        assert!(!sys.step_one(), "{address:#x} unexpectedly mapped");
-        assert!(
-            sys.halt_reason().unwrap().contains("Unmapped"),
-            "{address:#x}: {:?}",
-            sys.halt_reason()
-        );
+        assert_eq!(sys.step_one(), readable, "{address:#x}");
+        let unmapped = sys.halt_reason().is_some_and(|r| r.contains("Unmapped"));
+        assert_eq!(unmapped, !readable, "{address:#x}: {:?}", sys.halt_reason());
     }
 }
