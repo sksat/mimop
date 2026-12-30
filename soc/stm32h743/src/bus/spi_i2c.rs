@@ -87,7 +87,7 @@ impl Stm32h743Bus {
         &self.links.spi_ports[id.index()]
     }
     pub fn detach_bus_components(&mut self) {
-        // Frames in flight finish against the devices that were wired when they started.
+        // Frames in flight finish against the components that were wired when they started.
         self.sync_due_links();
         self.unplug_ethernet();
         self.qspi.detach();

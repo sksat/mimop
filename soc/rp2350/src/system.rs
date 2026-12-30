@@ -9990,7 +9990,7 @@ mod tests {
         // BusError::Unmapped.
         assert_eq!(sys_bus.read32(&(), 0xE000_ED88).unwrap(), 0);
         // Writes must be accepted (firmware enables FPU via CPACR[23:20] =
-        // 0xF). FPU PoC step F0 retains the CP10/CP11 access-control bits.
+        // 0xF). CPACR retains the CP10/CP11 access-control bits.
         sys_bus
             .write32(&(), 0xE000_ED88, 0x00F0_0000)
             .expect("CPACR write must succeed");
@@ -13955,7 +13955,7 @@ mod tests {
         assert_ne!(a, b, "queued FIFO word differs");
     }
 
-    // ----- fault step F3: SysTick / NMI / NMI_MASK / IACCVIOL -----------
+    // ----- SysTick / NMI / NMI_MASK / IACCVIOL -----------
 
     use crate::systick::{SYST_CSR, SYST_CVR, SYST_RVR, csr as systick_csr};
 

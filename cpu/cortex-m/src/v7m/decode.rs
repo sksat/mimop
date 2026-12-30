@@ -4571,8 +4571,7 @@ mod tests {
 
     #[test]
     fn coproc_cp10_vmov_to_fp_decodes_as_vmov_single_reg() {
-        // CP10 single-register transfer, op=0 (Rt -> Sn). FPU PoC step F1
-        // lifts this out of the generic stub.
+        // CP10 single-register transfer, op=0 (Rt -> Sn). Decode as VMOV.
         // hw1: 1110_1110_0000_0001 = 0xEE01 (Vn=1, op=0)
         // hw2: 0001_1010_0001_0000 = 0x1A10 (Rt=1, coproc=10, N=0 → Sn=2)
         let insn = decode_t32(0xEE01, 0x1A10);

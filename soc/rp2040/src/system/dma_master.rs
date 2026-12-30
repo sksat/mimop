@@ -27,8 +27,8 @@ impl Rp2040System {
         let mut irq = false;
         let mut pio = pio_next_due(&self.periph);
         // §2.19, §3.2. Local DMA writes leave the mux, pads and other
-        // GPIO drivers stable. Only a device control pin driven by a PIO
-        // needs every edge. Other device pins are sampled after the window.
+        // GPIO drivers stable. Only a component control pin driven by a PIO
+        // needs every edge. Other component pins are sampled after the window.
         let p = &self.periph;
         let quiet = (pio < end.0 && !p.spi_bus.needs_precise_gpio(&p.io_bank0, false))
             .then(|| QuietGpioResolve::new(p));

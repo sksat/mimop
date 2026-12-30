@@ -282,6 +282,12 @@ mimop run --load-state booted.state --timeout 200ms
 ブラウザクライアントでは、Share から状態を保存し、Firmware から開けます。リンクに含めて共有することもできます。
 詳細は [Save and restore](docs/debugging.md#save-and-restore) を参照してください。
 
+## Rust ライブラリ
+
+自作の SPI / I2C 部品を RP 系や STM32 系の基板に接続できます。
+[実装例](mimop/tests/external_components.rs) ではピンの指定方法と、
+転送途中で保存した基板の状態から通信を再開する方法を示しています。
+
 ## シナリオ
 
 TypeScript でテストのシナリオを記述できます。

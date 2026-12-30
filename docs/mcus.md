@@ -71,6 +71,10 @@ addresses, general call, START byte and SMBus are not emulated. To talk to
 firmware that acts as a target, see
 [I2C targets](connecting.md#i2c-targets-on-the-rp-boards).
 
+For [Rust components](connecting.md#components-written-in-rust), use GP0–GP29.
+The RP master checks that both pins select I2C (FUNCSEL 3) and read high
+at bus events. A custom target cannot stretch the clock.
+
 ## RP2040
 
 - Dual core, both PIO blocks, DMA, RTC and watchdog. The usual pico-sdk and

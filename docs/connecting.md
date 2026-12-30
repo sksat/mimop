@@ -104,6 +104,33 @@ mimop run fw.elf --board pico --timeout 2s \
 The display accepts RGB565 pixels. For a taller panel, add `width=240,height=320`. The
 picture is black while the display or its backlight is off.
 
+### Components written in Rust
+
+The [Pico and Nucleo-F411RE example](../mimop/tests/external_components.rs)
+uses two components defined by the host. Load the firmware before attaching them.
+
+1. Implement `mimop::components::external::Component` and either
+   `spi_target::SpiTarget` or `i2c_target::I2cTarget` from the same crate.
+   The type needs `Debug`, `Send`, `Sync` and an independent `Clone`.
+   Give each instance a unique, stable ID (1–255 bytes).
+2. Return board pin names from `pins()`. For SPI, declare SCK, MOSI or MISO
+   (or both), and optional active-low CS. For I2C, declare SCL and SDA and
+   return the address (`0x08`–`0x77`) from `address()`.
+3. Pass the boxed target to `attach_spi_target` or `attach_i2c_target`.
+   On STM32, import `bus_wiring::PinWiring` and call the method on the board.
+   On RP, call it on `board.soc_mut().periph`.
+4. To support `SaveState::save_state`, implement `save` and `restore`.
+   Include any partial command or pending reply in the bytes (up to 2 MiB).
+   Validate the bytes in `restore` and change `version()` when the format changes.
+   The default `save` makes saving the board fail with the component ID.
+5. Register a factory for each ID with `external::Registry::register_spi` or
+   `register_i2c`. Each call to the factory must produce a fresh component
+   with the original settings. Use `registry.restore(&mut board, &bytes)`.
+   The running board changes only after all components and routes validate.
+
+This API is for Rust hosts. The CLI, project files and web UI can only select
+built-in models. GPIO-only extensions and custom displays are unsupported.
+
 ## I2C targets on the RP boards
 
 On the Pico, Pico 2 and the two XIAO RP boards, an external master can talk to

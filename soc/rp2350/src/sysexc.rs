@@ -1637,7 +1637,7 @@ mod tests {
         assert_eq!(scs.cfsr(), cfsr::UNDEFINSTR | cfsr::STKERR);
     }
 
-    // ----- fault step F2 -----------------------------------------------
+    // ----- Fault classification -----------------------------------------------
 
     #[test]
     fn classify_maps_f2_errors() {
@@ -2265,7 +2265,7 @@ mod tests {
         assert!(!has_wfi_wake_event(&state, &scs, &nvic));
     }
 
-    // --- Fault step F3: NMI / PendSV / SysTick / IACCVIOL / PRIGROUP ---
+    // --- NMI / PendSV / SysTick / IACCVIOL / PRIGROUP ---
 
     fn take(
         state: &mut CpuState,

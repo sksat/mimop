@@ -3063,7 +3063,7 @@ pub(super) fn execute_load_store_imm<Ctx, B: BusAccessor<Ctx>, P: V7mProfile>(
 // Real M33 supports unaligned word/halfword accesses to Normal memory for
 // the single load/stores (LDR/LDRH/LDRSH/STR/STRH, any addressing form)
 // when CCR.UNALIGN_TRP = 0 (the default; with UNALIGN_TRP = 1 they raise
-// UsageFault UNALIGNED, fault step F2): the load/store unit splits the
+// UsageFault UNALIGNED): the load/store unit splits the
 // access into multiple bus transactions. The AHB fabric itself never sees
 // an unaligned transfer — which is why `BusAccessor` keeps its
 // aligned-only contract and the split lives here in the executor.

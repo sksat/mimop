@@ -16,6 +16,9 @@ mimop をリリースする手順と、リリースと Web 版の deploy で動�
 
 workspace の全 crate は同じ version を持ち、同時にリリースする。`publish = false` の `mimop-testkit` (テスト専用)、`mimop-icount` (性能測定用) と `mimop-wasm` (Web 版専用) は crates.io に出さない。
 
+各 crate の package description と rustdoc 冒頭は単独で読める説明にする。
+`scripts/tests/test_public_docs.py` で書式を確認し、`RUSTDOCFLAGS="-D warnings" cargo doc --workspace --no-deps` でリンクを検査する。
+
 publish 順は依存関係で決まり、`python3 scripts/release.py order` で表示できる。
 
 versioned な dev-dependency (`version` を書いた dev-dependency) は package の manifest に残り、crates.io は upload 時にその crate の存在を要求する。そのため `order` は versioned dev-dependency も依存として順序に含め、path だけの dev-dependency (cargo が package 時に削除する) は無視する。

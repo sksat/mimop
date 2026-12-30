@@ -298,7 +298,7 @@ fn changed_frame(
     Some(out)
 }
 
-// Versioned web envelope. Empty lines preserve native bus device positions.
+// Versioned web envelope. Empty lines preserve native bus component positions.
 use crate::controls::{restore_controls, save_controls, split_controls};
 
 /// Board-agnostic system wrapper.
@@ -580,11 +580,11 @@ impl Emulator {
 
     pub fn bus_components_json(&self) -> String {
         let mut json = String::from("[");
-        for (index, device) in self.board.bus_components().iter().enumerate() {
+        for (index, component) in self.board.bus_components().iter().enumerate() {
             if index != 0 {
                 json.push(',');
             }
-            json.push_str(&device.to_json());
+            json.push_str(&component.to_json());
         }
         json.push(']');
         json

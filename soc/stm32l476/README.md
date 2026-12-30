@@ -25,7 +25,7 @@ queue input and `bus_mut().take_tx_on_pin` to drain completed frames.
 SPI1–3 and I2C1–3 support master transfers. On the SoC or board, use
 `attach_spi_component` and `attach_i2c_component` to connect models directly to
 an instance. Alternate-function pads are unchecked. Optional active-low
-SPI chip select follows a GPIO pad. Inspect devices through `spi_port`
+SPI chip select follows a GPIO pad. Inspect components through `spi_port`
 and `i2c_port`. I2C uses PCLK1, SYSCLK or ready HSI16 as selected by
 CCIPR. Stop suspends both buses, including active transfers. I2C cannot
 wake the model from Stop.

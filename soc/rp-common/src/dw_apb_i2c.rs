@@ -861,7 +861,7 @@ mod tests {
         // No RX data yet.
         assert!(!i2c.rx_available());
 
-        // Device responds with two bytes.
+        // Component responds with two bytes.
         assert!(i2c.service_read(0xDE));
         assert!(i2c.service_read(0xAD));
         assert!(!i2c.service_read(0x00), "no more requests to service");
