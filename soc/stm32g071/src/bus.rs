@@ -98,8 +98,8 @@ pub struct Stm32g071Bus {
     pin_tx: [[Vec<TxFrame>; 16]; 5],
     #[serde(with = "mimop_core::state::array")]
     flash_if: [u32; 33],
-    flash_key_phase: u8,
-    flash_key_failed: bool,
+    pub(crate) programmer: mimop_st_ip::flash::DoubleWord,
+
     pwr: [u32; 20],
     syscfg: u32,
     syscfg2: u32,
@@ -175,7 +175,6 @@ impl Stm32g071Bus {
             && self.timer_requests.valid_for(TimId::ALL)
             && self.timer_requests.is_valid()
             && self.adc.valid_saved_state()
-            && self.flash_key_phase <= 1
     }
     pub(crate) fn restore_caches(&mut self) {
         self.serial.rebuild_caches();
@@ -322,8 +321,8 @@ impl Stm32g071Bus {
             exti: Exti::new(),
             pin_tx: std::array::from_fn(|_| std::array::from_fn(|_| Vec::new())),
             flash_if,
-            flash_key_phase: 0,
-            flash_key_failed: false,
+            programmer: Default::default(),
+
             pwr,
             syscfg: 0,
             syscfg2: 0,
@@ -589,6 +588,7 @@ impl Stm32g071Bus {
         }
     }
     fn service_due(&mut self, now: Tick) {
+        self.programmer.complete(now, &mut self.flash);
         self.sync_watchdogs(now);
         if let Some(src) = self.adc.trigger()
             && let Some((i, _)) = src.timer()
@@ -785,6 +785,7 @@ impl Stm32g071Bus {
             .usart
             .iter()
             .filter_map(Usart::next_event)
+            .chain(self.programmer.deadline())
             .chain(self.iwdg.deadline().map(Tick))
             .chain(self.wwdg.deadline().map(Tick))
             .chain(self.serial.deadline)
@@ -828,7 +829,7 @@ impl Stm32g071Bus {
     }
     pub fn snapshot_state(&self) -> String {
         format!(
-            "serial={:?};gpio={:?};usart={:?};tim={:?};tim_extra={:?};tim_g0_cr1={:?};tim_g0_ccmr={:?};dma={:?};dmamux={:?};adc={:?};exti={:?};flash_if={:?};pwr={:?};syscfg={};syscfg2={};dbgmcu={:?};pin_tx={:?};key_phase={};key_failed={};dma_last_tick={}",
+            "serial={:?};gpio={:?};usart={:?};tim={:?};tim_extra={:?};tim_g0_cr1={:?};tim_g0_ccmr={:?};dma={:?};dmamux={:?};adc={:?};exti={:?};flash_if={:?};pwr={:?};syscfg={};syscfg2={};dbgmcu={:?};pin_tx={:?};programmer={:?};dma_last_tick={}",
             self.serial,
             self.gpio,
             self.usart,
@@ -846,8 +847,7 @@ impl Stm32g071Bus {
             self.syscfg2,
             self.dbgmcu,
             self.pin_tx,
-            self.flash_key_phase,
-            self.flash_key_failed,
+            self.programmer,
             self.dma_last_tick
         )
     }
@@ -1090,7 +1090,11 @@ impl Stm32g071Bus {
                 (o & 3) * 8,
             ),
             Target::FlashIf(o) => (
-                self.flash_if.get((o / 4) as usize).copied().unwrap_or(0),
+                if matches!(o & !3, 16 | 20) {
+                    self.programmer.read(o & !3)
+                } else {
+                    self.flash_if.get((o / 4) as usize).copied().unwrap_or(0)
+                },
                 (o & 3) * 8,
             ),
             Target::Pwr(o) => (
@@ -1143,7 +1147,11 @@ impl Stm32g071Bus {
             Target::Serial(id, o) => {
                 self.serial_access(id, o, lanes, Some(shifted));
             }
-            Target::Flash(_) => self.flash_if[4] |= 1 << 7,
+            Target::Flash(i) => {
+                self.programmer
+                    .store(i, size, value, self.tick, self.rcc.hclk_hz(), &self.flash);
+                self.next_due.set(None);
+            }
             Target::Sram(o) => {
                 self.sram[o..o + size].copy_from_slice(&value.to_le_bytes()[..size]);
                 let end = address + size as u32;
@@ -1206,8 +1214,7 @@ impl Stm32g071Bus {
                     }
                     if o & !3 == rcc::reg::AHBRSTR && asserted & (1 << 8) != 0 {
                         self.flash_if = Self::fresh_flash_if();
-                        self.flash_key_phase = 0;
-                        self.flash_key_failed = false;
+                        self.programmer = Default::default();
                     }
                     if o & !3 == rcc::reg::APBRSTR1 {
                         for (i, id) in TimId::ALL.iter().copied().enumerate() {
@@ -1490,31 +1497,15 @@ impl Stm32g071Bus {
                             ),
                         ))
                     }
-                }
-                if o == 8 && lanes == u32::MAX && !self.flash_key_failed {
-                    match (self.flash_key_phase, shifted) {
-                        (0, 0x4567_0123) => self.flash_key_phase = 1,
-                        (1, 0xcdef_89ab) => {
-                            self.flash_if[5] &= !(1 << 31);
-                            self.flash_key_phase = 0
-                        }
-                        _ => {
-                            self.flash_key_phase = 0;
-                            self.flash_key_failed = true
-                        }
-                    }
-                }
-                if o == 0x14 && self.flash_if[5] & (1 << 31) == 0 {
-                    self.flash_if[5] = mimop_st_ip::merge(
-                        self.flash_if[5],
-                        shifted,
-                        lanes,
-                        Self::flash_writable_mask(0x14),
-                    );
-                    if self.flash_if[5] & 7 != 0 {
-                        self.attention
-                            .set_unsupported("unsupported STM32G071 FLASH programming".into())
-                    }
+                } else if let Some(reason) = self.programmer.write(
+                    o & !3,
+                    shifted,
+                    lanes,
+                    self.tick,
+                    self.rcc.hclk_hz(),
+                    self.flash.len(),
+                ) {
+                    self.attention.set_unsupported(reason.into());
                 }
             }
             Target::Pwr(o) => {
@@ -1657,7 +1648,13 @@ impl Stm32g071Bus {
                     0
                 }
             }
-            Target::FlashIf(o) => self.flash_if.get((o / 4) as usize).copied().unwrap_or(0),
+            Target::FlashIf(o) => {
+                if matches!(o & !3, 16 | 20) {
+                    self.programmer.read(o & !3)
+                } else {
+                    self.flash_if.get((o / 4) as usize).copied().unwrap_or(0)
+                }
+            }
             Target::Pwr(o) => {
                 if self.rcc.gate(rcc::reg::APBENR1, 28) {
                     self.pwr.get((o / 4) as usize).copied().unwrap_or(0)

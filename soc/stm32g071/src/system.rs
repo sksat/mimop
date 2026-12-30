@@ -915,6 +915,12 @@ impl Stm32g071System {
         Ok(())
     }
     fn sample_irqs(&mut self) {
+        if self.bus.programmer.irq() && !self.scs.nvic.is_active(3) {
+            self.scs.nvic.set_pending(3);
+        }
+        if std::mem::take(&mut self.bus.programmer.changed) {
+            self.cache = DecodeCache::new();
+        }
         let mut levels = self.bus.serial_irq_levels();
         while levels != 0 {
             let irq = levels.trailing_zeros() as u8;
@@ -1424,7 +1430,7 @@ impl Stm32g071System {
         if self.halt.is_some() {
             return false;
         }
-        if self.sleeping.is_some() {
+        if self.sleeping.is_some() || self.bus.programmer.waits(self.cpu.pc, 131072) {
             self.tick.0 += 1;
         } else {
             self.execute_cached();
@@ -1471,7 +1477,7 @@ impl Stm32g071System {
         if self.halt.is_some() {
             return false;
         }
-        if self.sleeping.is_some() {
+        if self.sleeping.is_some() || self.bus.programmer.waits(self.cpu.pc, 131072) {
             self.tick.0 += 1;
         } else {
             let pc = self.cpu.pc;
@@ -1523,7 +1529,7 @@ impl Stm32g071System {
                 .min(self.bus.next_event().map_or(u64::MAX, |t| t.0))
                 .min(self.scs.systick.next_fire())
                 .max(self.tick.0 + 1);
-            if self.sleeping.is_some() {
+            if self.sleeping.is_some() || self.bus.programmer.waits(self.cpu.pc, 131072) {
                 let before = self.tick.0;
                 self.tick.0 = end;
                 self.sleep_ff_ticks += end - before;

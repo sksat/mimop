@@ -46,7 +46,7 @@ fn named_halts_and_lenient_storage() {
         (TIM1_BASE + 0x54, "register TIM1"),
         (TIM8_BASE + 0x58, "register TIM8"),
         (TIM16_BASE + 0x60, "register TIM16"),
-        (FLASH_INTERFACE_BASE + 8, "register FLASH"),
+        (FLASH_INTERFACE_BASE + 12, "register FLASH"),
     ] {
         let mut s = common::program(&[0x6008, 0xe7fe]);
         s.cpu_mut().r[1] = addr;
@@ -160,9 +160,9 @@ fn sram2_extent_and_snapshot() {
 fn lenient_resets_warnings_and_bit_band_survive_restore() {
     let mut s = common::program(&[0x6808, 0xe7fe]);
     s.set_mmio_policy(MmioPolicy::Lenient);
-    s.cpu_mut().r[1] = FLASH_INTERFACE_BASE + 0x14;
+    s.cpu_mut().r[1] = FLASH_INTERFACE_BASE + 0x18;
     assert!(s.step_one());
-    assert_eq!(s.cpu().r[0], 0xc0000000);
+    assert_eq!(s.cpu().r[0], 0);
     s.cpu_write32(0x4200_0000 + 32 * (UART5_BASE - 0x4000_0000) + 4, 1)
         .unwrap();
     let mut b = common::program(&[0xe7fe]);

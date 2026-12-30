@@ -107,7 +107,7 @@ fn flash_write_sets_pgserr_and_unlock_requires_both_keys() {
     b.write32(&(), 0x4002_2008, 0xcdef_89ab).unwrap();
     assert_eq!(b.read32(&(), 0x4002_2014).unwrap() & (1 << 31), 0);
     b.write32(&(), 0x4002_2014, 1).unwrap();
-    assert!(b.halt_reason().unwrap().contains("FLASH programming"));
+    assert!(b.halt_reason().is_none());
 }
 
 #[test]

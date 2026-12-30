@@ -178,7 +178,7 @@ impl Stm32l476System {
         if self.halt.is_some() {
             return false;
         }
-        if self.sleep.kind.is_some() {
+        if self.sleep.kind.is_some() || self.bus.programmer.waits(self.cpu.pc(), 1048576) {
             self.advance_sleep(Tick(self.tick.0 + 1));
             return self.halt.is_none();
         }
@@ -262,12 +262,12 @@ impl Stm32l476System {
     #[inline(never)]
     fn run_until_lenient<const DEBUG: bool>(&mut self, limit: Tick) {
         while self.tick < limit {
-            if self.sleep.kind.is_some() {
+            if self.sleep.kind.is_some() || self.bus.programmer.waits(self.cpu.pc(), 1048576) {
                 self.service_boundary();
                 if self.halt.is_some() {
                     break;
                 }
-                if self.sleep.kind.is_some() {
+                if self.sleep.kind.is_some() || self.bus.programmer.waits(self.cpu.pc(), 1048576) {
                     self.skip_sleep(limit);
                     continue;
                 }
@@ -315,7 +315,7 @@ impl Stm32l476System {
                     break;
                 }
             }
-            if self.sleep.kind.is_some() {
+            if self.sleep.kind.is_some() || self.bus.programmer.waits(self.cpu.pc(), 1048576) {
                 self.skip_sleep(limit);
                 continue;
             }
@@ -501,6 +501,11 @@ impl Stm32l476System {
     }
 
     fn sample_irq_lines(&mut self) {
+        self.scs.nvic.set_line(4, self.bus.programmer.irq());
+        if std::mem::take(&mut self.bus.programmer.changed) {
+            self.cache = DecodeCache::new();
+            self.poll_ff_backoff = Backoff::default();
+        }
         if self.bus.iwdg.expired {
             if let Err(e) = self.system_reset(mimop_st_ip::ResetCause::Iwdg) {
                 self.halt = Some(e);

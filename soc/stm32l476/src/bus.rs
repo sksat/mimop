@@ -52,6 +52,7 @@ pub struct Stm32l476Bus {
     adc: crate::adc::Adc,
     pub(crate) pwr: Pwr,
     pub(crate) acr: u32,
+    pub(crate) programmer: mimop_st_ip::flash::DoubleWord,
     watchdog_options: u32,
     dbg: [u32; 4],
     gpio: [GpioPort; 8],
@@ -142,6 +143,7 @@ impl Stm32l476Bus {
             rcc,
             pwr: Pwr::default(),
             acr: 0x600,
+            programmer: Default::default(),
             watchdog_options: 3 << 17,
             dbg: [0; 4],
             gpio: PortId::ALL.map(GpioPort::new),
@@ -267,6 +269,7 @@ impl Stm32l476Bus {
             .rcc
             .next_event()
             .into_iter()
+            .chain(self.programmer.deadline())
             .chain(self.iwdg.deadline().map(Tick))
             .chain(self.usb.due)
             .chain(self.wwdg.deadline().map(Tick))
@@ -306,6 +309,7 @@ impl Stm32l476Bus {
                 self.usb.step();
                 self.schedule_usb();
             }
+            self.programmer.complete(t, &mut self.flash);
             self.sync_timers();
             self.deadline.set(None);
             // A frame ending on a PWM edge belongs to the old selection.

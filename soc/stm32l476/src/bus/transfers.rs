@@ -20,6 +20,7 @@ enum Target {
     Rcc,
     Pwr,
     Acr,
+    FlashIf,
     Iwdg,
     Wwdg,
     Usb(u32),
@@ -57,6 +58,7 @@ impl Stm32l476Bus {
             m::RCC_BASE => Target::Rcc,
             m::PWR_BASE => Target::Pwr,
             m::DBGMCU_BASE if off <= 16 => Target::Dbg((off / 4) as usize),
+            m::FLASH_INTERFACE_BASE if matches!(off, 8 | 16 | 20 | 32) => Target::FlashIf,
             m::FLASH_INTERFACE_BASE if off == 0 => Target::Acr,
             m::GPIOA_BASE..=m::GPIOH_BASE => {
                 Target::Gpio(PortId::ALL[((a - m::GPIOA_BASE) / 1024) as usize])
@@ -178,6 +180,13 @@ impl Stm32l476Bus {
             Target::Usb(a) => self.usb_access(a, lanes, None),
             Target::Wwdg => self.read_wwdg(off),
             Target::Rcc => self.rcc.read(off),
+            Target::FlashIf => {
+                if off == 32 {
+                    0xffeff8aa
+                } else {
+                    self.programmer.read(off)
+                }
+            }
             Target::Acr => self.acr,
             Target::Dbg(0) => DBGMCU_IDCODE,
             Target::Dbg(i) => self.dbg[i - 1],
@@ -212,9 +221,19 @@ impl Stm32l476Bus {
                 }
                 return Ok(());
             }
-            if Self::flash_offset(address).is_some()
-                || engineering(address, width_bytes(width) as usize).is_some()
-            {
+            if let Some(i) = Self::flash_offset(address) {
+                self.programmer.store(
+                    i,
+                    width_bytes(width) as usize,
+                    value,
+                    self.now,
+                    self.rcc.hclk_hz(),
+                    &self.flash,
+                );
+                self.deadline.set(None);
+                return Ok(());
+            }
+            if engineering(address, width_bytes(width) as usize).is_some() {
                 return Err(BusError::ReadOnly { address });
             }
         }
@@ -250,6 +269,18 @@ impl Stm32l476Bus {
             Target::Rcc => self.write_rcc(off, v, lanes),
             Target::Dbg(0) => {}
             Target::Dbg(i) => self.dbg[i - 1] = merge(self.dbg[i - 1], v, lanes, DBG_MASKS[i - 1]),
+            Target::FlashIf => {
+                if let Some(reason) = self.programmer.write(
+                    off,
+                    v,
+                    lanes,
+                    self.now,
+                    self.rcc.hclk_hz(),
+                    self.flash.len(),
+                ) {
+                    self.attention.set_unsupported(reason.into())
+                }
+            }
             Target::Acr => {
                 let old = self.acr;
                 self.acr = merge(old, v, lanes, 0x6707);
@@ -341,7 +372,7 @@ impl MainlineBus for Stm32l476Bus {
     fn sram_bank_mut(&mut self, _: usize) -> Option<&mut [u8]> {
         Some(&mut self.sram)
     }
-    const FLASH_STORE_MMIO: bool = false;
+    const FLASH_STORE_MMIO: bool = true;
     fn sram_offset(a: u32, len: u32) -> Option<usize> {
         let i = a.wrapping_sub(m::SRAM2_BASE);
         let off = if i < m::SRAM2_SIZE {
