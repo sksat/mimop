@@ -205,6 +205,9 @@ mimop run fw.elf --vcd out.vcd --vcd-signals 'gpio25,uart0.*' --timeout 100ms
 
 # Talk to the firmware from a serial terminal
 mimop run fw.elf --uart 0=pty:/tmp/board
+
+# Watch and operate the board in a browser
+mimop run fw.elf --board pico --web
 ```
 
 `--timeout` sets when the run ends, in one of two forms:
@@ -224,7 +227,7 @@ The Zephyr shell in a serial terminal:
 ## Browser client
 
 In the browser client you run firmware while you operate the buttons and pins of
-the board and the parts connected to it, and watch the terminal, the registers and
+the board and the components connected to it, and watch the terminal, the registers and
 the memory. It supports the same boards as the CLI. The emulator runs in the page
 as WebAssembly, and the firmware you open is not uploaded anywhere.
 
@@ -237,9 +240,9 @@ mimop runs this game much slower than a real Pico does, so the part where it run
   FreeRTOS and a Zephyr shell that you can type into.
 - **Board.** The LEDs show their state. Click a button or a pin to change its
   level, and set the voltage of an ADC input with a slider.
-- **Parts.** Wire displays, buttons, joysticks, memories and other parts to the
-  pins. Which parts are available depends on the MCU; see
-  [the details](https://github.com/sksat/mimop/blob/main/docs/connecting.md#spi-and-i2c-devices).
+- **Components.** Wire displays, buttons, joysticks, memories and others to the pins.
+  Which ones are available depends on the MCU; see
+  [the details](https://github.com/sksat/mimop/blob/main/docs/connecting.md#spi-and-i2c-components).
 - **Ethernet.** On boards with Ethernet, click the connector to plug or unplug the
   cable, and save the frames as a pcap file.
 - **Scenarios.** Turn the inputs you made by hand into a scenario, which the CLI
@@ -248,6 +251,16 @@ mimop runs this game much slower than a real Pico does, so the part where it run
   paused state. An ELF of your own has to be small enough to fit in the link.
 
 GDB, probe-rs and waveform files are available only on the command line.
+
+`mimop serve` opens the same client with the emulator running natively, which is
+faster than in the page:
+
+```sh
+mimop serve fw.elf --board pico
+```
+
+The browser can also connect to a board started with
+[`mimop run --web`](https://github.com/sksat/mimop/blob/main/docs/connecting.md#watch-a-native-run-in-the-browser).
 
 There is no hosted version yet. To run it locally you need
 [wasm-pack](https://github.com/rustwasm/wasm-pack) 0.14, clang, Node.js 24 or later

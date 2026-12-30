@@ -190,6 +190,9 @@ mimop run fw.elf --vcd out.vcd --vcd-signals 'gpio25,uart0.*' --timeout 100ms
 
 # UART をシリアル端末に接続する
 mimop run fw.elf --uart 0=pty:/tmp/board
+
+# 実行中のボードをブラウザで表示、操作する
+mimop run fw.elf --board pico --web
 ```
 
 `--timeout` は実行を終了する時刻です。次のどちらかの形で指定します。
@@ -219,12 +222,20 @@ mimop run fw.elf --uart 0=pty:/tmp/board
 - **プロジェクト**：**Project → Sample projects** からゲーム機などのサンプルを選べます。
 - **ファームウェア**：手元の ELF を開くか、サンプルを選びます。サンプルには Embassy、FreeRTOS、文字を入力して操作できる Zephyr のシェルなどがあります。
 - **ボード**：LED の状態を表示します。ボタンやピンをクリックするとレベルが変わり、ADC の入力電圧はスライダーで設定できます。
-- **外付け部品**：ディスプレイ、ボタン、ジョイスティック、メモリなどをピンに配線できます。使用できる部品は MCU によって異なります ([詳細](docs/connecting.md#spi-and-i2c-devices))。
+- **外付け部品**：ディスプレイ、ボタン、ジョイスティック、メモリなどをピンに配線できます。使用できる部品は MCU によって異なります ([詳細](docs/connecting.md#spi-and-i2c-components))。
 - **Ethernet**：Ethernet を搭載したボードでは、コネクタをクリックしてケーブルを抜き差しし、フレームを pcap で保存できます。
 - **シナリオ**：手動で行った入力をシナリオに変換し、CLI でも実行できます。
 - **共有**：ボード、ファームウェア、シナリオ、一時停止した時点の状態を 1 つのリンクに含められます。手元の ELF は、リンクに収まる大きさのものに限ります。
 
 GDB、probe-rs、波形ファイルは CLI でのみ使用できます。
+
+`mimop serve` を使用すると、同じ画面のまま、エミュレータをネイティブで動作させられます。ページ内での実行より高速です。
+
+```sh
+mimop serve fw.elf --board pico
+```
+
+[`mimop run --web`](docs/connecting.md#watch-a-native-run-in-the-browser) で実行中のボードにも、ブラウザから接続できます。
 
 公開しているサイトはまだないため、ローカルで起動します。
 [wasm-pack](https://github.com/rustwasm/wasm-pack) 0.14、clang、Node.js 24 以降、pnpm 10 が必要です。
