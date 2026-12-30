@@ -542,6 +542,12 @@ body {
 .ethernet-scroll th { position: sticky; top: 0; background: var(--panel); }
 .ethernet-scroll :is(th, td) { padding: 2px 6px; }
 
+.pico-board-svg svg > g:not(.pico-board-labels):has(.board-switch),
+.uno-board-art svg > text { pointer-events: none; }
+.switch-target { stroke-width: 6px; }
+@media (max-width: 899px) {
+  .switch-target { stroke-width: 28px; }
+}
 .board-switch { pointer-events: all; touch-action: none; cursor: pointer; }
 .board-switch[aria-disabled=true] { cursor: not-allowed; }
 .board-switch:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
@@ -556,7 +562,7 @@ body {
 .pico-board-svg-wrapper:has(.reset-overlay [aria-disabled=false]:hover) .reset-part {
   filter: brightness(1.65);
 }
-.pico-board-svg .board-switch[data-pressed], .uno-board-art .board-switch[data-pressed],
+.board-switch[data-pressed] > g,
 .pico-board-svg-wrapper:has(.reset-overlay [data-pressed]) .reset-part {
   transform-box: fill-box;
   transform-origin: center;

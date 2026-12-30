@@ -91,3 +91,22 @@ for (const [board, sample, banner] of [
     await expect(uartText(page)).toHaveValue(new RegExp(`${banner}.*${banner}`, "s"), { timeout: 15000 });
   });
 }
+
+for (const board of ["nucleo-f411re", "nucleo-h743zi2", "xiao-rp2040", "blue-pill", "arduino-uno"]) {
+  test(`${board} switches have touch space on a phone`, async ({ page }) => {
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.goto(`/?board=${board}`);
+    const switches = page.locator(".workbench-sidebar svg .board-switch");
+    await expect(switches).toHaveCount(board.startsWith("nucleo-") ? 2 : 1);
+    for (const control of await switches.all()) {
+      const hits = await control.evaluate(el => {
+        const box = el.getBoundingClientRect();
+        const x = box.x + box.width / 2;
+        const y = box.y + box.height / 2;
+        return [-21, 21].every(dx => [-21, 21].every(dy =>
+          el.contains(document.elementFromPoint(x + dx, y + dy))));
+      });
+      expect(hits).toBe(true);
+    }
+  });
+}

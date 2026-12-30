@@ -200,7 +200,7 @@ export function ArduinoUnoBoard({ ledOn, gpio, input }: ArduinoUnoBoardProps) {
             </text>
 
             {/* Reset button */}
-            <BoardButton action="RESET" input={input}>
+            <BoardButton action="RESET" input={input} box={[52, 85, 14, 10]}>
               <rect x="52" y="85" width="14" height="10" rx="2" fill="#333" stroke="#555" strokeWidth="0.5" />
             </BoardButton>
             <text x="59" y="82" textAnchor="middle" fill="#b9d2d8" fontSize="6" fontFamily="monospace">

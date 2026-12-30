@@ -18,6 +18,7 @@ it.each(["nucleo-f411re", "nucleo-h743zi2", "xiao-rp2040", "blue-pill", "arduino
     const { input, update } = setup(board);
     const button = screen.getByRole("button", { name: "RESET" });
     expect(button.closest("svg")).not.toBeNull();
+    expect(button.querySelector(".switch-target")).toHaveAttribute("vector-effect", "non-scaling-stroke");
     expect(button.tabIndex).toBe(0);
     fireEvent.click(button);
     fireEvent.keyDown(button, { key: " " });
@@ -43,6 +44,7 @@ it.each(["nucleo-f411re", "nucleo-g071rb", "nucleo-h743zi2"] as const)(
     const { input, update } = setup(board);
     const button = screen.getByRole("button", { name: "B1 (user button)" });
     expect(button.closest("svg")).not.toBeNull();
+    expect(button.querySelector(".switch-target")).toHaveAttribute("vector-effect", "non-scaling-stroke");
     fireEvent.pointerDown(button);
     fireEvent.pointerLeave(button);
     fireEvent.pointerDown(button);

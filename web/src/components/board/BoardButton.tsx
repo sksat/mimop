@@ -2,10 +2,13 @@ import type { ReactNode } from "react";
 import { useMomentaryButton } from "../useMomentaryButton";
 import type { BoardInputProps } from "./pinInput";
 
-export function BoardButton({ action, input, children }: {
+export type SwitchBox = [x: number, y: number, width: number, height: number];
+
+export function BoardButton({ action, input, box, children }: {
   action: "B1" | "RESET";
   input?: BoardInputProps;
-  children: ReactNode;
+  box: SwitchBox;
+  children?: ReactNode;
 }) {
   const user = action === "B1";
   const supported = user ? input?.caps?.buttons.includes(action) && input.onButton : input?.caps?.reset && input.onReset;
@@ -13,6 +16,7 @@ export function BoardButton({ action, input, children }: {
   const handlers = useMomentaryButton(action, enabled, user ? input?.onButton : undefined);
   if (!supported || !input) return <>{children}</>;
 
+  const [x, y, width, height] = box;
   const label = user ? "B1 (user button)" : "RESET";
   return (
     <g className="board-switch" role="button" aria-label={label} aria-disabled={!enabled}
@@ -31,7 +35,9 @@ export function BoardButton({ action, input, children }: {
         }
       }}>
       <title>{enabled ? label : input.disabledReason ?? label}</title>
-      {children}
+      {children && <g>{children}</g>}
+      <rect className="switch-target" x={x} y={y} width={width} height={height}
+        fill="transparent" stroke="transparent" vectorEffect="non-scaling-stroke" />
     </g>
   );
 }

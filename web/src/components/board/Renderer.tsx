@@ -1,4 +1,4 @@
-import { BoardButton } from "./BoardButton";
+import { BoardButton, type SwitchBox } from "./BoardButton";
 import { useState, useMemo, useCallback } from "react";
 import type { GpioSnapshot } from "../../worker/protocol";
 import { PIN_COLORS, PIN_TEXT_COLORS } from "./pinColors";
@@ -39,7 +39,7 @@ export interface BoardConfig {
    */
   artId?: string;
   resetLabel?: string;
-  resetBox?: [x: number, y: number, width: number, height: number];
+  resetBox?: SwitchBox;
   ledLabel: string;
   leftPins: PinDef[];
   rightPins: PinDef[];
@@ -88,9 +88,7 @@ export function BoardRenderer({ ledOn, config, gpio, input }: BoardRendererProps
 
         {box && input?.caps?.reset && (
           <svg className="reset-overlay" viewBox={layout.viewBox}>
-            <BoardButton action="RESET" input={input}>
-              <rect x={box[0]} y={box[1]} width={box[2]} height={box[3]} fill="transparent" />
-            </BoardButton>
+            <BoardButton action="RESET" input={input} box={box} />
           </svg>
         )}
         {showLabels && (

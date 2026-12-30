@@ -81,7 +81,7 @@ export function TactButton({ x, y, cap, action }: { action: "B1" | "RESET"; x: n
   const input = useContext(NucleoInputs);
   return (
     <g transform={`translate(${x} ${y})`}>
-      <BoardButton action={action} input={input}>
+      <BoardButton action={action} input={input} box={[-3.1, -3.1, 6.2, 6.2]}>
         <path d="M-4.6 -2.2H4.6M-4.6 2.2H4.6" stroke="#b7bdc4" strokeWidth="1.2" />
         <rect x="-3.1" y="-3.1" width="6.2" height="6.2" rx="0.5" fill="#2a2c30" stroke="#141518" strokeWidth="0.2" />
         {[-2.3, 2.3].flatMap((cx) => [-2.3, 2.3].map((cy) => <circle key={`${cx},${cy}`} cx={cx} cy={cy} r="0.45" fill="#111214" />))}
