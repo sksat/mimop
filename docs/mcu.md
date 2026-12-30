@@ -80,7 +80,7 @@ instead of raising HardFault.
 | Pull-up, pull-down, input and output enable | ✅ | ✅ |
 | Pad isolation (`ISO`) | · | ✅ |
 | Edge and level interrupts of the GPIO pins | ✅ | ✅ |
-| Edge and level interrupts of the QSPI pins | ❌ | ❌ |
+| Edge and level interrupts of the QSPI pins | ✅ | ✅ |
 
 **Buttons.** For a button wired to ground, enable the input and the pull-up in
 `PADS_BANK0`; on the RP2350, also clear `ISO`. Drive the pin low to press the button and
@@ -108,7 +108,15 @@ RP2040 and GPIO0–47 on the RP2350, and an output can trigger its own interrupt
 RP2350, `GPIO_NSMASK` selects the Secure or Non-secure interrupt line. Clear stale edges
 before enabling a pin, as the Pico SDK and Embassy do: edges are not tracked while no
 interrupt is enabled. The `DORMANT_WAKE` registers exist but do not wake the chip.
-Enabling an interrupt of a QSPI pin halts, or prints a warning with `--mmio lenient`.
+
+**QSPI pins.** They work as GPIO pins too, with their own interrupt `IO_IRQ_QSPI`. The
+Pico SDK has no function for it, so use the registers in `io_qspi_hw`. The BOOTSEL
+button is on SS: run from RAM and release SS with `OEOVER` or select SIO, and a press
+gives a falling edge that can wake a core from `WFI`. The interrupt bits of SS start at
+bit 4 on the RP2040 and at bit 12 on the RP2350, whose bank also contains USB DP and DM.
+While a pin carries flash traffic, the emulator does not produce its waveform. Enabling
+an edge or level interrupt that depends on it halts, or prints a warning with
+`--mmio lenient`.
 
 ### UART, SPI and I2C
 

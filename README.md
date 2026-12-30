@@ -89,7 +89,7 @@ For pinouts, LEDs, buttons and serial ports, see
 | Cycle counter (DWT) | · | · | ❌ | · | ✅ | ✅ | ✅ | ✅ | · | ✅ |
 | MPU | · | ✅ | ✅ | ✅ | · | ✅ | ✅ | ✅ | · | ✅ |
 | TrustZone | · | · | 🟡 | · | · | · | · | · | · | · |
-| GPIO | ✅ | [🟡](docs/mcu.md#gpio "PADS_BANK0 pulls ✅ · IO_IRQ_BANK0 ✅ · IO_IRQ_QSPI ❌") | [🟡](docs/mcu.md#gpio "PADS_BANK0 pulls ✅ · IO_IRQ_BANK0 ✅ · IO_IRQ_QSPI ❌") | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
+| GPIO | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
 | UART | ✅ | 🟡 | 🟡 | 🟡 | 🟡 | 🟡 | 🟡 | 🟡 | 🟡 | ❌ |
 | [SPI](docs/connecting.md#spi-and-i2c-components) | ✅ | [🟡](docs/mcu.md#uart-spi-and-i2c) | [🟡](docs/mcu.md#uart-spi-and-i2c) | 🟡 | 🟡 | 🟡 | 🟡 | 🟡 | ❌ | ❌ |
 | [I2C](docs/connecting.md#spi-and-i2c-components) | 🟡 | [🟡](docs/mcu.md#uart-spi-and-i2c) | [🟡](docs/mcu.md#uart-spi-and-i2c) | 🟡 | 🟡 | 🟡 | 🟡 | 🟡 | ❌ | ❌ |
