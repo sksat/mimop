@@ -211,8 +211,6 @@ as WebAssembly, and the firmware you open is not uploaded anywhere.
 
 ![A Pico with a display and two joysticks wired to it runs a game picked from a menu](assets/demo/browser.gif)
 
-mimop runs this game much slower than a real Pico does, so the part where it runs is played at 8x.
-
 - **Project.** Choose a game console or another project under **Sample projects**.
 - **Firmware.** Open your own ELF, or pick a sample. The samples include Embassy,
   FreeRTOS and a Zephyr shell that you can type into.
@@ -221,6 +219,9 @@ mimop runs this game much slower than a real Pico does, so the part where it run
 - **Components.** Wire displays, buttons, joysticks, memories and others to the pins.
   Which ones are available depends on the MCU; see
   [the details](https://github.com/sksat/mimop/blob/main/docs/connecting.md#spi-and-i2c-components).
+- **USB serial.** On [supported boards](https://github.com/sksat/mimop/blob/main/docs/connecting.md#usb-serial-port),
+  click the USB connector to plug in a virtual cable, and use the serial port of the
+  firmware from the terminal.
 - **Ethernet.** On boards with Ethernet, click the connector to plug or unplug the
   cable, and save the frames as a pcap file.
 - **Scenarios.** Turn the inputs you made by hand into a scenario, which the CLI

@@ -77,9 +77,6 @@ async function type(page, text) {
   await page.keyboard.press("Enter");
 }
 
-/** Playback speed of the frames recorded from now on. */
-let playback = 1;
-
 async function overview(page) {
   const status = page.getByRole("status", { name: "Emulator state" });
   await page.waitForTimeout(1200);
@@ -105,24 +102,24 @@ async function overview(page) {
 }
 
 async function game(page) {
-  await click(page, page.getByRole("button", { name: /^Firmware/ }).first());
-  await page.waitForTimeout(600);
-  await click(page, page.getByRole("button", { name: /DMA Pico game/ }).first());
+  await click(page, page.locator("#project-select"));
+  await page.waitForTimeout(700);
+  await click(page, page.locator("[data-sample-id=dma-cpu-gamepico]"));
   await page.waitForTimeout(1200);
   await click(page, page.getByRole("button", { name: "Run", exact: true }));
   const output = page.locator(".xterm-rows").first();
-  playback = 8;
   await expect(output).toContainText("beat 1", { timeout: 60_000 });
   for (const label of ["A down", "A up"]) {
     await click(page, page.getByLabel(label));
-    await page.waitForTimeout(6000);
+    await page.waitForTimeout(700);
   }
-  await click(page, page.getByLabel("A press"));
+  const press = page.getByLabel("A press");
+  await click(page, press);
   await expect(output).toContainText("start: ", { timeout: 60_000 });
-  await page.waitForTimeout(12_000);
-  for (let i = 0; i < 3; i++) {
-    await click(page, page.getByLabel("A press"));
-    await page.waitForTimeout(14_000);
+  await page.waitForTimeout(1500);
+  for (let i = 0; i < 5; i++) {
+    await click(page, press);
+    await page.waitForTimeout(1100);
   }
 }
 
@@ -216,18 +213,19 @@ async function record(page, size, name) {
   cdp.on("Page.screencastFrame", ({ data, metadata, sessionId }) => {
     const file = join(frames, `${name}${String(shots.length).padStart(5, "0")}.png`);
     writeFileSync(file, Buffer.from(data, "base64"));
-    shots.push({ file, at: metadata.timestamp, playback });
+    shots.push({ file, at: metadata.timestamp });
     cdp.send("Page.screencastFrameAck", { sessionId }).catch(() => {});
   });
-  await cdp.send("Page.startScreencast", { format: "png", maxWidth: size.width, maxHeight: size.height });
+  // The GIF has 12 frames a second. Capturing all 60 would slow the page down.
+  await cdp.send("Page.startScreencast", { format: "png", maxWidth: size.width, maxHeight: size.height, everyNthFrame: 4 });
   return {
     shots,
     stop: () => cdp.send("Page.stopScreencast"),
     /** The input of ffmpeg from the time `start` to `end`. */
     list(start, end) {
-      const lines = shots.map(({ file, at, playback }, i) => {
+      const lines = shots.map(({ file, at }, i) => {
         const from = i ? at : start, to = shots[i + 1]?.at ?? end;
-        return `file '${file}'\nduration ${((to - from) / playback).toFixed(4)}`;
+        return `file '${file}'\nduration ${(to - from).toFixed(4)}`;
       });
       const path = join(frames, `${name}.txt`);
       writeFileSync(path, [...lines, `file '${shots.at(-1).file}'`].join("\n"));
@@ -282,7 +280,7 @@ try {
   const all = [left, ...(other ? [other] : [])];
   const start = Math.min(...all.map(({ shots }) => shots[0].at));
   // Hold the last frame before the GIF starts again.
-  const end = Math.max(...all.map(({ shots }) => shots.at(-1).at)) + 2.5 * playback;
+  const end = Math.max(...all.map(({ shots }) => shots.at(-1).at)) + 2.5;
   const colors = "split[a][b];[a]palettegen=max_colors=160:stats_mode=diff[p];[b][p]paletteuse=dither=none:diff_mode=rectangle";
   const titled = (title) => `fps=12,pad=iw:ih+36:0:36:0x2b3345,drawtext=text='${title}':x=14:y=9:fontsize=20:fontcolor=white`;
   const filter = beside
