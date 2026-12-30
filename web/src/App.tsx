@@ -201,113 +201,116 @@ function Workbench({
     document.getElementById("firmware-menu")?.hidePopover?.();
   };
 
+  const showWelcome = welcome && uiState === "no-firmware";
   return (
-    <div className="workbench" inert={initializing}>
-      <TopBar
-        theme={!isPhone && <ThemePicker />}
-        board={board}
-        loadBusy={loadBusy}
-        linkRomMissing={linkRomMissing}
-        firmwareInputRef={firmwareInputRef}
-        onToolbarLoad={() => {
-          if (welcome && uiState === "no-firmware") setWelcome(false);
-          document.getElementById("firmware-menu")?.hidePopover?.();
-          emptyFileChooser.current = false;
-        }}
-        onFileChosen={() => {
-          if (emptyFileChooser.current) focusAfterEmptyLoad.current = true;
-          document.getElementById("firmware-menu")?.hidePopover?.();
-          emptyFileChooser.current = false;
-        }}
-        scenarioBusy={scenarioBusy}
-        onBoardChange={onBoardChange}
-        stopScenario={emu.stopScenario}
-        setReadingFile={setReadingFile}
-        runRef={runRef}
-        retryRef={retryRef}
-        shareRef={shareRef}
-        savedState={savedState}
-        onSnapshot={(bytes) => {
-          emu.finishFileRead();
-          return loadSnapshot(bytes);
-        }}
-        shareLink={shareLink}
-        uiState={emu.uiState}
-        showLoading={initializing && slow}
-        fileName={emu.fileName}
-        loadError={emu.loadError}
-        loadErrorKind={emu.loadErrorKind}
-        running={emu.running}
-        beginFileRead={() => {
-          if (!emu.beginFileRead()) return false;
-          savedState.dismissError();
-          return true;
-        }}
-        failFileRead={emu.failFileRead}
-        loaded={emu.loaded}
-        wasmReady={emu.wasmReady}
-        haltReason={emu.haltReason}
-        liveBoot={emu.liveBoot}
-        halted={emu.halted}
-        tick={emu.tick}
-        sysClkHz={emu.sysClkHz}
-        speed={emu.speed}
-        targetSpeed={emu.targetSpeed}
-        run={() => {
-          if (incomingError) onDismissIncomingError();
-          if (incomingShare) shared.dismiss();
-          run();
-        }}
-        pause={emu.pause}
-        step={emu.step}
-        reset={emu.reset}
-        resetAvailable={emu.resetAvailable}
-        setTargetSpeed={emu.setTargetSpeed}
-        samples={sampleLoader.samples}
-        loadSelectedSample={sampleLoader.loadSelectedSample}
-        loadFile={sampleLoader.loadFile}
-        retry={sampleLoader.retry}
-        currentSample={sampleLoader.pendingSampleId ?? currentSample}
-        retrySamples={samplesError ? retrySamples : undefined}
-        onChooseSample={onChooseSample}
-      />
-      {savedState.error && <SnapshotError state={savedState} selectRom={emu.setBootRomForRestore} />}
-      <dialog id="settings" aria-label="Settings">
-        <form method="dialog"><button aria-label="Close settings"><Icon name="close" /></button></form>
-        <h2>Settings</h2>
-        {isPhone && <ThemePicker />}
-        <SpeedPicker targetSpeed={emu.targetSpeed} onSetTargetSpeed={emu.setTargetSpeed} />
-        <BootMmioSettings
-          board={board} config={bootConfig} live={liveBoot} storedRom={storedRom}
-          {...settingsControls} warnings={mmioWarnings} notice={bootNotice}
-          onMmio={setMmioPolicy} onRom={setBootRom} onDirect={clearBootRom}
-        />
-        <nav className="workbench-links" aria-label="Project links">
-          <a href={SOURCE_URL} target="_blank" rel="noreferrer">
-            Source
-          </a>
-          {licenses && (
-            <a href={licenses} target="_blank" rel="noreferrer">
-              Licenses
-            </a>
-          )}
-        </nav>
-      </dialog>
-      <section className="timeline" aria-label="Timeline">
-        <Timeline tick={tick} sysClkHz={sysClkHz} terminals={emu.terminals} entries={recording?.entries ?? []} />
-        <RecordedInputs
+    <div className="workbench" inert={initializing && !showWelcome}>
+      <div style={{ display: "contents" }} inert={initializing}>
+        <TopBar
+          theme={!isPhone && <ThemePicker />}
           board={board}
-          recording={recording ?? initialRecording()}
-          sysClkHz={sysClkHz}
-          endTick={tick}
-          buttons={buttons}
-          enabled={inputEnabled}
-          running={running}
-          onButton={onButton}
-          onOpenScenario={scenario ? openRecordedScenario : undefined}
-          liveBoot={liveBoot}
+          loadBusy={loadBusy}
+          linkRomMissing={linkRomMissing}
+          firmwareInputRef={firmwareInputRef}
+          onToolbarLoad={() => {
+            if (welcome && uiState === "no-firmware") setWelcome(false);
+            document.getElementById("firmware-menu")?.hidePopover?.();
+            emptyFileChooser.current = false;
+          }}
+          onFileChosen={() => {
+            if (emptyFileChooser.current) focusAfterEmptyLoad.current = true;
+            document.getElementById("firmware-menu")?.hidePopover?.();
+            emptyFileChooser.current = false;
+          }}
+          scenarioBusy={scenarioBusy}
+          onBoardChange={onBoardChange}
+          stopScenario={emu.stopScenario}
+          setReadingFile={setReadingFile}
+          runRef={runRef}
+          retryRef={retryRef}
+          shareRef={shareRef}
+          savedState={savedState}
+          onSnapshot={(bytes) => {
+            emu.finishFileRead();
+            return loadSnapshot(bytes);
+          }}
+          shareLink={shareLink}
+          uiState={emu.uiState}
+          showLoading={initializing && slow}
+          fileName={emu.fileName}
+          loadError={emu.loadError}
+          loadErrorKind={emu.loadErrorKind}
+          running={emu.running}
+          beginFileRead={() => {
+            if (!emu.beginFileRead()) return false;
+            savedState.dismissError();
+            return true;
+          }}
+          failFileRead={emu.failFileRead}
+          loaded={emu.loaded}
+          wasmReady={emu.wasmReady}
+          haltReason={emu.haltReason}
+          liveBoot={emu.liveBoot}
+          halted={emu.halted}
+          tick={emu.tick}
+          sysClkHz={emu.sysClkHz}
+          speed={emu.speed}
+          targetSpeed={emu.targetSpeed}
+          run={() => {
+            if (incomingError) onDismissIncomingError();
+            if (incomingShare) shared.dismiss();
+            run();
+          }}
+          pause={emu.pause}
+          step={emu.step}
+          reset={emu.reset}
+          resetAvailable={emu.resetAvailable}
+          setTargetSpeed={emu.setTargetSpeed}
+          samples={sampleLoader.samples}
+          loadSelectedSample={sampleLoader.loadSelectedSample}
+          loadFile={sampleLoader.loadFile}
+          retry={sampleLoader.retry}
+          currentSample={sampleLoader.pendingSampleId ?? currentSample}
+          retrySamples={samplesError ? retrySamples : undefined}
+          onChooseSample={onChooseSample}
         />
-      </section>
+        {savedState.error && <SnapshotError state={savedState} selectRom={emu.setBootRomForRestore} />}
+        <dialog id="settings" aria-label="Settings">
+          <form method="dialog"><button aria-label="Close settings"><Icon name="close" /></button></form>
+          <h2>Settings</h2>
+          {isPhone && <ThemePicker />}
+          <SpeedPicker targetSpeed={emu.targetSpeed} onSetTargetSpeed={emu.setTargetSpeed} />
+          <BootMmioSettings
+            board={board} config={bootConfig} live={liveBoot} storedRom={storedRom}
+            {...settingsControls} warnings={mmioWarnings} notice={bootNotice}
+            onMmio={setMmioPolicy} onRom={setBootRom} onDirect={clearBootRom}
+          />
+          <nav className="workbench-links" aria-label="Project links">
+            <a href={SOURCE_URL} target="_blank" rel="noreferrer">
+              Source
+            </a>
+            {licenses && (
+              <a href={licenses} target="_blank" rel="noreferrer">
+                Licenses
+              </a>
+            )}
+          </nav>
+        </dialog>
+        <section className="timeline" aria-label="Timeline">
+          <Timeline tick={tick} sysClkHz={sysClkHz} terminals={emu.terminals} entries={recording?.entries ?? []} />
+          <RecordedInputs
+            board={board}
+            recording={recording ?? initialRecording()}
+            sysClkHz={sysClkHz}
+            endTick={tick}
+            buttons={buttons}
+            enabled={inputEnabled}
+            running={running}
+            onButton={onButton}
+            onOpenScenario={scenario ? openRecordedScenario : undefined}
+            liveBoot={liveBoot}
+          />
+        </section>
+      </div>
       <main className="workbench-main" data-view={view}>
         <section className="board-surface" data-linked={reserveNotice}>
           <div className="notices">
@@ -349,7 +352,7 @@ function Workbench({
               disabledReason={scenarioBusy ? "Cable locked while a scenario runs" : !inputEnabled ? "Load firmware to change the cable" : undefined}
               onCable={plugged => sendBoardInput({ kind: "ethernet", plugged })} />}
           </div>
-          {welcome && uiState === "no-firmware" && <Welcome samples={samples} busy={loadBusy}
+          {showWelcome && <Welcome initializing={initializing} failed={samplesError} samples={samples} busy={loadBusy}
             start={sample => {
               onChooseSample();
               startBlink.current = true;
@@ -361,7 +364,7 @@ function Workbench({
               requestAnimationFrame(() => document.getElementById("board-select")?.click());
             }}
           />}
-          <BoardViewport views={boardViews} board={board} inactive={welcome && uiState === "no-firmware"}>
+          <BoardViewport views={boardViews} board={board} inactive={showWelcome}>
             <BoardArea
               board={board}
               input={boardInput}
@@ -374,35 +377,37 @@ function Workbench({
             />
           </BoardViewport>
         </section>
-        <Dock view={view} select={setView} emu={emu} terminal={
-          <TerminalPanel key={emu.loadId}
-            board={board}
-            scenarioBusy={scenarioBusy}
-            pushUartRx={emu.pushUartRx}
-            terminals={emu.terminals}
-            rttAvailable={emu.rttAvailable}
-            mobileOpen={isPhone ? view === "Terminal" : undefined}
-          />
-        }>
-          {scenario && <ScenarioPanel active={view === "Scenario"}
-            board={board}
-            source={scenarioSource}
-            onSourceChange={setScenarioSource}
-            openShared={openShared}
-            openRequest={scenarioOpenRequest}
-            samples={samples}
-            loadedSampleId={source?.kind === "sample" ? source.sample.id : undefined}
-            loadSample={loadSelectedSample}
-            loaded={loaded && resetAvailable}
-            running={running}
-            sysClkHz={sysClkHz}
-            tick={tick}
-            scenario={scenario}
-            runScenario={(source, options) => { markTouched(); runScenario(source, options); }}
-            compileScenario={compileScenario}
-            requestScenarioTypes={requestScenarioTypes}
-          />}
-        </Dock>
+        <div style={{ display: "contents" }} inert={initializing}>
+          <Dock view={view} select={setView} emu={emu} terminal={
+            <TerminalPanel key={emu.loadId}
+              board={board}
+              scenarioBusy={scenarioBusy}
+              pushUartRx={emu.pushUartRx}
+              terminals={emu.terminals}
+              rttAvailable={emu.rttAvailable}
+              mobileOpen={isPhone ? view === "Terminal" : undefined}
+            />
+          }>
+            {scenario && <ScenarioPanel active={view === "Scenario"}
+              board={board}
+              source={scenarioSource}
+              onSourceChange={setScenarioSource}
+              openShared={openShared}
+              openRequest={scenarioOpenRequest}
+              samples={samples}
+              loadedSampleId={source?.kind === "sample" ? source.sample.id : undefined}
+              loadSample={loadSelectedSample}
+              loaded={loaded && resetAvailable}
+              running={running}
+              sysClkHz={sysClkHz}
+              tick={tick}
+              scenario={scenario}
+              runScenario={(source, options) => { markTouched(); runScenario(source, options); }}
+              compileScenario={compileScenario}
+              requestScenarioTypes={requestScenarioTypes}
+            />}
+          </Dock>
+        </div>
       </main>
     </div>
   );

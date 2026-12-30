@@ -40,6 +40,7 @@ const hookState = {
   retrySamples: vi.fn(),
   run: vi.fn(),
   pushUartRx: vi.fn(),
+  loadSelectedSample: vi.fn(),
   loadSampleById: vi.fn(async () => ({ id: "blink", title: "Blink", file: "blink.elf" })),
   loadFile: vi.fn(),
   setTargetSpeed: vi.fn(),
@@ -56,7 +57,7 @@ vi.mock("./hooks/useSampleLoader", () => ({
     }],
     samplesError: hookState.samplesError,
     retrySamples: hookState.retrySamples,
-    loadSelectedSample: vi.fn(),
+    loadSelectedSample: hookState.loadSelectedSample,
     loadSampleById: hookState.loadSampleById,
     loadFile: hookState.loadFile,
     source: null,
@@ -886,4 +887,21 @@ it("restores a manually zoomed drawing across workbench remounts", () => {
     client.mockRestore();
     clientHeight.mockRestore();
   }
+});
+
+it("queues an early Run Blink once while keeping the toolbar inert", () => {
+  localStorage.clear();
+  hookState.wasmReady = false;
+  hookState.loadSelectedSample.mockClear();
+  const { rerender } = render(<App />);
+  const blink = screen.getByRole("button", { name: "Run Blink" });
+  expect(blink.closest("[inert]")).toBeNull();
+  expect(boardButton().closest("[inert]")).not.toBeNull();
+  fireEvent.click(blink);
+  fireEvent.click(blink);
+  expect(hookState.loadSelectedSample).not.toHaveBeenCalled();
+  hookState.wasmReady = true;
+  rerender(<App />);
+  rerender(<App />);
+  expect(hookState.loadSelectedSample).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ id: "rp2040-blink" }));
 });
