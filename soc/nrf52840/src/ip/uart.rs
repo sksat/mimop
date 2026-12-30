@@ -60,13 +60,6 @@ pub fn endpoint(o: u32, task: bool, mode: u32) -> bool {
             || mode != 4 && matches!(o, 0x110 | 0x120 | 0x14c | 0x150 | 0x158)
     }
 }
-pub struct Context<'a> {
-    pub now: u64,
-    pub base: u32,
-    pub ram: &'a mut [u8],
-    pub out: &'a mut Vec<u32>,
-    pub pads: u64,
-}
 impl Uart {
     pub fn valid(&self) -> bool {
         self.rx.valid()

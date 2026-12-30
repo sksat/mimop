@@ -64,3 +64,10 @@ pub fn signal(events: &mut Events, out: &mut Vec<u32>, base: u32, o: u32) {
     events.flags |= event_mask(o);
     out.push(base + o)
 }
+pub struct Context<'a> {
+    pub now: u64,
+    pub base: u32,
+    pub ram: &'a mut [u8],
+    pub out: &'a mut Vec<u32>,
+    pub pads: u64,
+}

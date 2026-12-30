@@ -1,5 +1,5 @@
 use super::*;
-use crate::ip::{master::Master, uart::Context};
+use crate::ip::{master::Master, serial::Context};
 use mimop::components::spi_target::SpiComponent;
 impl Bus {
     pub(super) fn with_master<R>(

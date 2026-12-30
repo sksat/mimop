@@ -1,5 +1,5 @@
 use super::*;
-use crate::ip::uart::{Context, Uart};
+use crate::ip::{serial::Context, uart::Uart};
 use mimop::board::UartRxAccept;
 impl Bus {
     fn with_uart<R>(&mut self, i: usize, f: impl FnOnce(&mut Uart, &mut Context) -> R) -> R {

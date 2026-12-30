@@ -1,4 +1,4 @@
-use super::{serial::*, uart::Context, *};
+use super::{serial::*, *};
 use mimop::components::{i2c_target::*, spi_target::*};
 
 #[derive(Serialize, Deserialize)]
