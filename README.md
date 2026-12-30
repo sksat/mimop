@@ -31,7 +31,11 @@ incompatibly.
 
 ## Quick start
 
-You need Rust 1.101 or later.
+Once mimop is published on crates.io, you can use `cargo binstall mimop`
+to install the prebuilt CLI on supported platforms. Run `mimop --license-notice`
+to read its third-party licenses.
+
+To build from this checkout and run the example, you need Rust 1.101 or later.
 
 ```sh
 git clone https://github.com/sksat/mimop

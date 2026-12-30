@@ -24,7 +24,9 @@ CPU だけでなく、チップのペリフェラルと、ボード上の LED �
 
 ## Quick start
 
-Rust 1.101 以降が必要です。
+crates.io への公開後は、対応環境で `cargo binstall mimop` を使ってビルド済みの CLI をインストールできます。第三者のライセンスは `mimop --license-notice` で読めます。
+
+ソースからビルドして次のサンプルを実行するには Rust 1.101 以降が必要です。
 
 ```sh
 git clone https://github.com/sksat/mimop

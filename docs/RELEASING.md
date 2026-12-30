@@ -8,7 +8,7 @@ mimop をリリースする手順と、リリースと Web 版の deploy で動�
 | `.github/workflows/site.yml` | repository variable `SITE_DEPLOY_ENABLED=true` のときだけ、`main` への push で CI が成功した後 | CI がビルドした Web 版を <https://mimop.dev> へ deploy |
 | `ci.yml` の `preview` job | repository variable `PREVIEW_DEPLOY_ENABLED=true` のときだけ、同じ repository の branch からの pull request | 同じビルドを pull request ごとの URL へ deploy。閉じると `preview-cleanup.yml` が削除 |
 | `scripts/release.py` | 上記 workflow と手元 | publish 順序の計算、tag 検査、metadata lint、package 内容の検査、CHANGELOG 抽出、再開可能な publish |
-| `scripts/third_party_licenses.py` | 上記 workflow と CI | バイナリと Web 版に同梱する第三者 license 文書 `THIRD-PARTY-LICENSES.txt` の生成 (cargo-about) |
+| `scripts/third_party_licenses.py` | 上記 workflow と CI | CLI 用の npm package と Web 版の第三者 license 表示を生成 |
 
 `release.yml` は手動実行 (workflow_dispatch) もできる。手動実行はリハーサルで、検査と 4 platform のビルドだけを行い、GitHub Release は作らない。
 
@@ -27,17 +27,18 @@ versioned な dev-dependency (`version` を書いた dev-dependency) は package
 
 ## バイナリと Web 版の第三者 license
 
-CLI バイナリと Web 版 (wasm + npm package) は第三者の Rust crate を静的に含む。MIT / Apache-2.0 / BSD は著作権表示と license 文の同梱を、MPL-2.0 は source の入手先の告知を求める。`scripts/third_party_licenses.py` が `about.toml` と `about.hbs` を使って cargo-about で全文入りの `THIRD-PARTY-LICENSES.txt` を作る。
+CLI バイナリと Web 版 (wasm + npm package) は第三者の Rust crate を静的に含む。MIT / Apache-2.0 / BSD は著作権表示と license 文の同梱を、MPL-2.0 は source の入手先の告知を求める。
 
-- `release.yml` の `web-ui` job が `cli` 用を生成し、各 archive と `mimop serve` の画面に同梱する。`cli` 用は、バイナリに入るブラウザクライアントの npm package も含む。
-- `ci.yml` が `web` 用を `dist/` に置き、画面の "Licenses" link から辿れる。link は build 時に `VITE_THIRD_PARTY_LICENSES=1` を与えたときだけ出る。手元の `pnpm build` は notice を作らないので link も出さない。
-- CI の `Third-party license notices` job が両方を生成し、許可外 license や license file の無い npm package を release 前に検出する。許可する license は `deny.toml`、`about.toml`、`scripts/third_party_licenses.py` の 3 箇所で一致させる (unit test で検査)。
+- `release.yml` の `web-ui` job で `scripts/third_party_licenses.py cli` を使い、ブラウザクライアントの npm package の表示だけを `mimop/web-ui/THIRD-PARTY-LICENSES.txt` に配置する。
+- 各 target のビルドで `license-notice` feature を有効にする。`mimop/build.rs` が notalawyer と `about.toml` で Rust crate の一覧と license 本文を生成し、npm の表示があれば末尾に加えてバイナリに埋め込む。`cargo binstall` でバイナリだけを入れても `mimop --license-notice` で全文を読める。archive の `THIRD-PARTY-LICENSES.txt` はこの出力から作り、`mimop serve` の "Licenses" link も同じ内容を返す。通常のビルドでは生成時間を省くため feature は無効で、オプションは表示されない。
+- Web 版は `scripts/third_party_licenses.py web` が cargo-about (`about.toml` と `about.hbs`)、npm、firmware の表示をまとめる。`ci.yml` が `web` 用を `dist/` に置き、画面の "Licenses" link から辿れる。link は build 時に `VITE_THIRD_PARTY_LICENSES=1` を与えたときだけ出る。手元の `pnpm build` は notice を作らないので link も出さない。
+- notalawyer は許可外 license でも生成を続けるため、cargo-deny と CI の `Web samples and third-party license notices` job の cargo-about で検査する。同じ job で npm package の license とファイルを検査し、CLI の出力に clap と react があることを確認する。許可する license は `deny.toml`、`about.toml`、`scripts/third_party_licenses.py` の 3 箇所で一致させる (unit test で検査)。
 
-手元での生成には `cargo install cargo-about --locked` (CI は 0.9.0) が要る。
+手元で Web 版の表示を生成するには `cargo install cargo-about --locked` (CI は 0.9.0) が要る。
 
 ## package の内容
 
-各 crate の package には `src/`、`README.md` (workspace の README)、`LICENSE` (各 crate の `LICENSE` は root の `LICENSE` への symlink) と manifest だけを入れる。テストと fixture は兄弟 crate のディレクトリにある firmware を参照し、pico-sdk 由来のファイル (BSD-3-Clause、`THIRD_PARTY_NOTICES.md`) も含むので、package には入れない。例外は `mimop` で、`mimop serve` が使うブラウザクライアントを `web-ui/` に含む。Cargo は Node.js を呼ばないので、`release.yml` の `web-ui` job がビルドし、`scripts/stage-web.py` で配置したものを package とバイナリの両方に使う。この allow-list は CI の `Publish dry-run (crates.io)` job が `scripts/release.py check-package` で検査する。
+各 crate の package には `src/`、`README.md` (workspace の README)、`LICENSE` (各 crate の `LICENSE` は root の `LICENSE` への symlink) と manifest だけを入れる。テストと fixture は兄弟 crate のディレクトリにある firmware を参照し、pico-sdk 由来のファイル (BSD-3-Clause、`THIRD_PARTY_NOTICES.md`) も含むので、package には入れない。`mimop` にはさらに `build.rs`、`about.toml` (root への symlink)、`mimop serve` が使うブラウザクライアント (`web-ui/`) を含める。Cargo は Node.js を呼ばないので、`release.yml` の `web-ui` job がビルドし、`scripts/stage-web.py` で配置したものを package とバイナリの両方に使う。この allow-list は CI の `Publish dry-run (crates.io)` job が `scripts/release.py check-package` で検査する。
 
 ## Web 版の deploy
 
@@ -120,8 +121,9 @@ token は `cargo login` で登録する。必要な scope は `publish-update` �
 
 - [ ] `Release` workflow の進行を見る。
   1. `verify`: tag が workspace version と一致すること、tag の commit が `main` 上にあること、CHANGELOG の該当節に日付があること、metadata・package 内容・`cargo publish --workspace --dry-run` を検査する。
-  2. `build`: Linux x86_64 / aarch64、macOS aarch64、Windows x86_64 の `mimop` を `--locked` でビルドし、`mimop --version` で smoke test してから archive にする。
+  2. `build`: Linux x86_64 / aarch64、macOS aarch64、Windows x86_64 の `mimop` を `--locked --features license-notice` でビルドし、Linux では要求する glibc の symbol version が 2.35 以下であることを検査する。`mimop --version` で smoke test してから archive にする。
   3. `github-release`: archive と `SHA256SUMS` を添付し、CHANGELOG の該当節を本文にして GitHub Release を作る。`-` を含む tag (`v0.2.0-rc.1` 等) は prerelease になる。
+  4. `binstall` は Linux、macOS、Windows で checkout の `mimop/Cargo.toml` を `--manifest-path` に渡し、`--strategies crate-meta-data` で GitHub Release からインストールする。version と license 表示を確認する。
 
 ### 3. crates.io への publish
 
@@ -150,7 +152,8 @@ token は `cargo login` で登録する。必要な scope は `publish-update` �
 
 - [ ] crates.io ですべての crate が新しい version になっている (`python3 scripts/release.py publish` を `--execute` なしで実行すると、全 crate が `skip` と表示される)。
 - [ ] docs.rs で各 crate の document build が成功している (`https://docs.rs/crate/mimop-core/X.Y.Z/builds` など)。
+- [ ] 対応環境で `cargo binstall mimop` (cargo-binstall 1.21 以降) が GitHub Release からインストールし、`mimop --version` が `mimop X.Y.Z` を表示する。`mimop --license-notice` に clap と react の表示がある。
 - [ ] 素の環境で `cargo install mimop --locked` が通り、`mimop --version` が `mimop X.Y.Z` を表示する。
-- [ ] GitHub Release の archive を 1 つ download し、`sha256sum -c SHA256SUMS --ignore-missing` が通り、展開した `mimop --version` が動く。archive に `THIRD-PARTY-LICENSES.txt` が入っている。
+- [ ] GitHub Release の archive を 1 つ download し、`sha256sum -c SHA256SUMS --ignore-missing` が通り、展開した `mimop --version` が動く。展開したディレクトリで `./mimop --license-notice | cmp THIRD-PARTY-LICENSES.txt -` が通る。
 - [ ] <https://mimop.dev> で board を選び、firmware (例: README の Quick start でビルドする `rp2040-rtt-hello`、または `soc/rp2040/tests/firmware/blink_simple.elf`) を load して動く。header の "Licenses" link が `THIRD-PARTY-LICENSES.txt` を開く。
 - [ ] README の badge が正しく表示される。
