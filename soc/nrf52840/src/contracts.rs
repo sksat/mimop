@@ -123,7 +123,7 @@ fn strict_endpoints_and_shared_modes() {
     let mut b = Bus::default();
     assert!(b.write32(&(), PPI + 0x514, TIMER + 0x540).is_err());
     assert!(b.failure.take().unwrap().contains("TIMER0"));
-    for (mode, name) in [(6, "TWIM"), (7, "SPIM")] {
+    for (mode, name) in [(9, "TWIS"), (2, "SPIS")] {
         assert!(b.write32(&(), 0x40003500, mode).is_err());
         assert!(b.failure.take().unwrap().contains(name));
     }

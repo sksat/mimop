@@ -32,6 +32,11 @@ impl Bus {
         }
     }
     pub(super) fn serial_advance(&mut self) {
+        for i in 0..4 {
+            if self.serial_due[i + 2] == Some(self.now) {
+                self.with_master(i, |m, c| m.advance(c));
+            }
+        }
         for i in 0..2 {
             if self.serial_due[i] == Some(self.now)
                 && self.with_uart(i, |u, c| u.advance(c)).is_none()

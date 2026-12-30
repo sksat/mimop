@@ -80,6 +80,7 @@ impl<W: Wiring> BoardTrait for Board<W> {
         let mut system = System::default();
         let l = elf::load_elf(&mut system.bus, data).map_err(|e| e.to_string())?;
         system.bus.pullups = self.system.bus.pullups;
+        system.bus.keep_components(&mut self.system.bus);
         system.bus.drive = self.system.bus.drive;
         system.bus.level = self.system.bus.level;
         system.bus.pressed = self.system.bus.pressed;
@@ -315,7 +316,7 @@ impl<W: Wiring> BoardSignals for Board<W> {
 }
 
 use mimop::state::{SaveState, StateCodec, StateError, StateMeta, decode_state, encode_state_with};
-const SCHEMA: u32 = 2;
+const SCHEMA: u32 = 3;
 impl<W: Wiring> SaveState for Board<W> {
     fn save_state_with(&self, codec: StateCodec) -> Result<Vec<u8>, StateError> {
         encode_state_with(

@@ -52,6 +52,11 @@ pub(super) fn valid(a: u32, task: bool) -> bool {
             crate::ip::index(o, EVENTS_COMPARE, channels(i)).is_some()
         };
     }
+    if let Some(i) = MASTER.iter().position(|&b| b == base) {
+        return crate::ip::master::modes(i)
+            .iter()
+            .any(|&m| crate::ip::master::endpoint(m, o, task));
+    }
     if UART.contains(&base) {
         return crate::ip::uart::endpoint(o, task, if base == UART[1] { 8 } else { 0 });
     }
@@ -125,6 +130,9 @@ impl Bus {
         self.pads = pads;
         self.detect = detect;
         self.uart_flow();
+        for m in self.master.iter_mut() {
+            m.pads(pads)
+        }
     }
     pub(super) fn advance(&mut self, now: u64) {
         while let Some(d) = self.serial_next.filter(|&d| d < now) {

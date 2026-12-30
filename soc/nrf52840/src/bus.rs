@@ -1,8 +1,12 @@
 mod events;
+mod master;
+#[cfg(test)]
+mod master_tests;
 #[cfg(test)]
 mod serial_tests;
 mod slots;
 mod terminal;
+const MASTER: [u32; 4] = [0x40003000, 0x40004000, 0x40023000, 0x4002f000];
 const UART: [u32; 2] = [0x40002000, 0x40028000];
 use crate::ip::{gpio::Port, gpiote::Gpiote, ppi::Ppi, rtc::Rtc, timer::Timer};
 use crate::{Chip, clock::Clock};
@@ -60,7 +64,9 @@ pub struct Bus {
     pub events: Vec<u32>,
     pub failure: Option<String>,
     pub uart: Box<[crate::ip::uart::Uart; 2]>,
-    serial_due: [Option<u64>; 2],
+    pub master: Box<[crate::ip::master::Master; 4]>,
+    pub wired: Vec<(mimop::bus_component::BusComponentSpec, u8)>,
+    serial_due: [Option<u64>; 6],
     serial_next: Option<u64>,
     serial_dirty: u8,
     now: u64,
@@ -87,7 +93,9 @@ impl Default for Bus {
             events: Default::default(),
             failure: Default::default(),
             uart: Default::default(),
-            serial_due: [None; 2],
+            master: Default::default(),
+            wired: vec![],
+            serial_due: [None; 6],
             serial_next: None,
             serial_dirty: 0,
             now: 0,
@@ -105,6 +113,7 @@ impl Bus {
         fresh.pressed = self.pressed;
         fresh.drive = self.drive;
         fresh.level = self.level;
+        fresh.keep_components(self);
         fresh.resolve();
         *self = fresh;
     }
@@ -120,6 +129,11 @@ impl Bus {
         while self.serial_dirty != 0 {
             let i = self.serial_dirty.trailing_zeros() as usize;
             self.serial_dirty &= self.serial_dirty - 1;
+            if i >= 2 {
+                let m = &self.master[i - 2];
+                nvic.set_line([3, 4, 35, 47][i - 2], m.mode != 0 && m.events.irq());
+                continue;
+            }
             nvic.set_line(
                 [2, 40][i],
                 self.uart[i].events.irq() && self.uart[i].mode != 0,
@@ -149,6 +163,9 @@ impl Bus {
         }
         if let Some(i) = UART.iter().position(|&b| b == base) {
             return self.uart_access(i, o, w);
+        }
+        if let Some(i) = MASTER.iter().position(|&b| b == base) {
+            return self.with_master(i, |m, c| m.access(i, c, o, w));
         }
         match base {
             PPI => {
@@ -333,6 +350,11 @@ impl BusAccessor<()> for Bus {
 impl Bus {
     pub fn valid(&self, tick: u64) -> bool {
         self.now == tick
+            && self
+                .master
+                .iter()
+                .enumerate()
+                .all(|(i, m)| m.valid() && m.due == self.serial_due[i + 2])
             && self.uart.iter().all(|u| u.valid())
             && self.serial_next.is_none_or(|d| d > tick)
             && self.serial_next == self.serial_due.iter().flatten().copied().min()
