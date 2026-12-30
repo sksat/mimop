@@ -52,6 +52,9 @@ pub(super) fn valid(a: u32, task: bool) -> bool {
             crate::ip::index(o, EVENTS_COMPARE, channels(i)).is_some()
         };
     }
+    if UART.contains(&base) {
+        return crate::ip::uart::endpoint(o, task, if base == UART[1] { 8 } else { 0 });
+    }
     if RTC.contains(&base) {
         return if task {
             o <= 12
@@ -87,7 +90,12 @@ pub(super) fn emit(events: &mut Vec<u32>, base: u32, mut flags: u32) {
 impl Bus {
     pub fn outputs(&self) -> (u64, u64) {
         let [a, b] = &self.ports;
-        let (mask, high) = self.gpiote.outputs();
+        let (mut mask, mut high) = self.gpiote.outputs();
+        for u in self.uart.iter() {
+            let (m, h) = u.rts();
+            mask |= m;
+            high = (high & !m) | h
+        }
         let dir = u64::from(a.dir) | (u64::from(b.dir) << 32);
         let out = u64::from(a.out) | (u64::from(b.out) << 32);
         (dir | mask, (out & !mask) | high)
@@ -116,8 +124,15 @@ impl Bus {
         emit(&mut self.events, GPIOTE + 0x100, flags);
         self.pads = pads;
         self.detect = detect;
+        self.uart_flow();
     }
     pub(super) fn advance(&mut self, now: u64) {
+        while let Some(d) = self.serial_next.filter(|&d| d < now) {
+            self.advance(d);
+            if self.failure.is_some() {
+                return;
+            }
+        }
         let elapsed = now - self.now;
         self.now = now;
         if self.clock.active[1] {
@@ -133,6 +148,9 @@ impl Bus {
         for (i, timer) in self.timers.iter_mut().enumerate() {
             let matches = timer.advance(elapsed, channels(i));
             emit(&mut self.events, TIMER[i] + EVENTS_COMPARE, matches)
+        }
+        if self.serial_next == Some(now) {
+            self.serial_advance()
         }
         self.propagate()
     }

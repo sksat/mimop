@@ -1,0 +1,66 @@
+use super::*;
+use crate::bus::{RAM, SIZE};
+
+#[derive(Default, Serialize, Deserialize)]
+pub struct Dma {
+    ptr: u32,
+    max: u32,
+    pub start: usize,
+    pub count: usize,
+    pub amount: usize,
+}
+impl Dma {
+    pub fn latch(&mut self) -> Option<()> {
+        let start = self.ptr.wrapping_sub(RAM);
+        if self.max != 0 && start > SIZE - self.max {
+            return None;
+        }
+        self.start = start as usize;
+        self.count = self.max as usize;
+        self.amount = 0;
+        Some(())
+    }
+    pub fn access(&mut self, o: u32, w: Option<u32>) -> Option<u32> {
+        match o {
+            0 => reg(&mut self.ptr, w),
+            4 if w.unwrap_or(0) <= 65535 => reg(&mut self.max, w),
+            8 if w.is_none() => Some(self.amount as u32),
+            12 if w.unwrap_or(0) == 0 => Some(0),
+            _ => None,
+        }
+    }
+    pub fn pending(&self) -> bool {
+        self.amount < self.count
+    }
+    pub fn next(&mut self) -> usize {
+        let i = self.start + self.amount;
+        self.amount += 1;
+        i
+    }
+    pub fn valid(&self) -> bool {
+        self.max <= 65535
+            && self.amount <= self.count
+            && (self.count == 0 || self.start.saturating_add(self.count) <= SIZE as usize)
+    }
+}
+pub fn reg(r: &mut u32, w: Option<u32>) -> Option<u32> {
+    if let Some(v) = w {
+        *r = v
+    }
+    Some(*r)
+}
+pub fn psel(r: &mut u32, w: Option<u32>, enabled: bool) -> Option<u32> {
+    if let Some(v) = w
+        && (enabled || (v >> 31 == 0 && v >= 48))
+    {
+        return None;
+    }
+    reg(r, w)
+}
+pub fn event_mask(o: u32) -> u32 {
+    1 << ((o - 0x100) / 4)
+}
+pub fn signal(events: &mut Events, out: &mut Vec<u32>, base: u32, o: u32) {
+    events.flags |= event_mask(o);
+    out.push(base + o)
+}

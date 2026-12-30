@@ -104,3 +104,6 @@ mod tests {
         );
     }
 }
+
+pub mod serial;
+pub mod uart;

@@ -1,0 +1,73 @@
+use super::*;
+use crate::ip::uart::{Context, Uart};
+use mimop::board::UartRxAccept;
+impl Bus {
+    fn with_uart<R>(&mut self, i: usize, f: impl FnOnce(&mut Uart, &mut Context) -> R) -> R {
+        let mut c = Context {
+            now: self.now,
+            base: UART[i],
+            out: &mut self.events,
+            ram: &mut self.ram,
+            pads: self.pads,
+        };
+        let u = &mut self.uart[i];
+        let result = f(u, &mut c);
+        self.serial_due[i] = u.deadline();
+        self.serial_next = self.serial_due.iter().flatten().copied().min();
+        self.serial_dirty |= 1 << i;
+        result
+    }
+    pub(super) fn uart_access(&mut self, i: usize, o: u32, w: Option<u32>) -> Option<u32> {
+        let r = self.with_uart(i, |u, c| u.access(c, o, w))?;
+        if w.is_some() || o == 0x518 {
+            self.resolve()
+        }
+        Some(r)
+    }
+    pub(super) fn uart_flow(&mut self) {
+        for i in 0..2 {
+            if self.uart[i].mode != 0 && self.with_uart(i, |u, c| u.flow(c)).is_none() {
+                self.failure = Some(format!("UART{i} flow control task failed"))
+            }
+        }
+    }
+    pub(super) fn serial_advance(&mut self) {
+        for i in 0..2 {
+            if self.serial_due[i] == Some(self.now)
+                && self.with_uart(i, |u, c| u.advance(c)).is_none()
+            {
+                self.failure = Some(format!("UARTE{i} invalid EasyDMA transfer"))
+            }
+        }
+        self.resolve()
+    }
+    pub fn receive(&mut self, i: u8, b: u8, paced: bool) -> UartRxAccept {
+        use UartRxAccept::*;
+        let i = usize::from(i);
+        let Some(u) = self.uart.get(i) else {
+            return UnknownPort;
+        };
+        if !u.accept() {
+            return ReceiverDisabled;
+        }
+        if paced && u.wire.len() >= 4096 {
+            return QueueFull {
+                retry_tick: u.wire[0].0,
+            };
+        }
+        let due_tick = self.with_uart(i, |u, c| {
+            if paced {
+                let due = u.wire.back().map_or(c.now, |v| v.0) + u.frame(true);
+                u.wire.push_back((due, b));
+                Some(due)
+            } else {
+                u.arrival(c, b);
+                None
+            }
+        });
+        if !paced {
+            self.inputs()
+        }
+        Accepted { due_tick }
+    }
+}

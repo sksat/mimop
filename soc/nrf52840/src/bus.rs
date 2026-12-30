@@ -1,5 +1,9 @@
 mod events;
+#[cfg(test)]
+mod serial_tests;
 mod slots;
+mod terminal;
+const UART: [u32; 2] = [0x40002000, 0x40028000];
 use crate::ip::{gpio::Port, gpiote::Gpiote, ppi::Ppi, rtc::Rtc, timer::Timer};
 use crate::{Chip, clock::Clock};
 use events::channels;
@@ -55,6 +59,10 @@ pub struct Bus {
     pub detect: bool,
     pub events: Vec<u32>,
     pub failure: Option<String>,
+    pub uart: Box<[crate::ip::uart::Uart; 2]>,
+    serial_due: [Option<u64>; 2],
+    serial_next: Option<u64>,
+    serial_dirty: u8,
     now: u64,
 }
 impl Default for Bus {
@@ -78,6 +86,10 @@ impl Default for Bus {
             detect: Default::default(),
             events: Default::default(),
             failure: Default::default(),
+            uart: Default::default(),
+            serial_due: [None; 2],
+            serial_next: None,
+            serial_dirty: 0,
             now: 0,
         }
     }
@@ -96,7 +108,7 @@ impl Bus {
         fresh.resolve();
         *self = fresh;
     }
-    pub fn sample(&self, nvic: &mut Nvic<Chip>) {
+    pub fn sample(&mut self, nvic: &mut Nvic<Chip>) {
         nvic.set_line(0, self.clock.events.irq());
         nvic.set_line(6, self.gpiote.events.irq());
         for (i, irq) in [11, 17, 36].into_iter().enumerate() {
@@ -104,6 +116,14 @@ impl Bus {
         }
         for (i, irq) in [8, 9, 10, 26, 27].into_iter().enumerate() {
             nvic.set_line(irq, self.timers[i].events.irq())
+        }
+        while self.serial_dirty != 0 {
+            let i = self.serial_dirty.trailing_zeros() as usize;
+            self.serial_dirty &= self.serial_dirty - 1;
+            nvic.set_line(
+                [2, 40][i],
+                self.uart[i].events.irq() && self.uart[i].mode != 0,
+            )
         }
         nvic.repend_held();
     }
@@ -126,6 +146,9 @@ impl Bus {
                 return Some(0);
             }
             return t.access(o, w, channels(i));
+        }
+        if let Some(i) = UART.iter().position(|&b| b == base) {
+            return self.uart_access(i, o, w);
         }
         match base {
             PPI => {
@@ -234,6 +257,7 @@ impl PollBus for Bus {
             .filter_map(|(i, t)| t.deadline(channels(i)))
             .map(|d| self.now.saturating_add(d));
         rtc.chain(timers)
+            .chain(self.serial_next)
             .chain(self.clock.due.into_iter().flatten())
             .min()
             .map(Tick)
@@ -309,6 +333,15 @@ impl BusAccessor<()> for Bus {
 impl Bus {
     pub fn valid(&self, tick: u64) -> bool {
         self.now == tick
+            && self.uart.iter().all(|u| u.valid())
+            && self.serial_next.is_none_or(|d| d > tick)
+            && self.serial_next == self.serial_due.iter().flatten().copied().min()
+            && self.serial_dirty == 0
+            && self
+                .uart
+                .iter()
+                .enumerate()
+                .all(|(i, u)| u.deadline() == self.serial_due[i])
             && self.flash.len() == Self::FLASH_SIZE as usize
             && self.ram.len() == SIZE as usize
             && self.events.is_empty()
