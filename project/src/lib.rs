@@ -1,5 +1,5 @@
 //! Version 1 mimop projects. File handles are supplied by the host.
-use mimop_core::part::PartSpec;
+use mimop_core::component::ComponentSpec;
 use serde::Deserialize;
 use std::collections::{BTreeMap, HashSet};
 use toml::Spanned;
@@ -12,7 +12,7 @@ pub struct Project<F> {
     pub license: Option<String>,
     pub board: Board,
     pub firmware: F,
-    pub parts: Vec<(String, PartSpec)>,
+    pub components: Vec<(String, ComponentSpec)>,
     pub scenario: Option<(F, Option<u64>)>,
     pub layout: BTreeMap<String, Position>,
 }
@@ -28,7 +28,7 @@ struct Manifest {
     #[serde(deserialize_with = "one_board")]
     boards: Board,
     #[serde(default)]
-    parts: Vec<Part>,
+    components: Vec<Component>,
     scenario: Option<Scenario>,
     #[serde(default)]
     layout: BTreeMap<String, Position>,
@@ -89,7 +89,7 @@ pub struct Position {
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-struct Part {
+struct Component {
     id: Spanned<String>,
     #[serde(rename = "type")]
     kind: String,
@@ -104,9 +104,9 @@ struct Part {
     name: Option<String>,
 }
 
-impl Part {
-    fn spec(&self) -> Result<PartSpec, String> {
-        // Keep TOML values in their own fields when adapting to --device.
+impl Component {
+    fn spec(&self) -> Result<ComponentSpec, String> {
+        // Keep TOML values in their own fields when adapting to --component.
         if self.kind.contains([',', '@', '=']) {
             return Err("invalid type".into());
         }
@@ -141,7 +141,7 @@ impl Part {
         }
         let parsed = spec.parse()?;
         if let Some(n) = self.bus {
-            let PartSpec::Bus(device) = parsed else {
+            let ComponentSpec::Bus(device) = parsed else {
                 return Err("unexpected bus".into());
             };
             let key = if device.is_spi() { "spi" } else { "i2c" };
@@ -178,12 +178,12 @@ pub fn parse<F>(
         return Err("mimop.toml: name, boards.id and boards.type must be nonempty".into());
     }
     let mut ids = HashSet::new();
-    let mut parts = Vec::new();
-    for part in m.parts {
-        let id = part.id.get_ref();
+    let mut components = Vec::new();
+    for component in m.components {
+        let id = component.id.get_ref();
         let context = format!(
-            "mimop.toml line {}: part '{id}'",
-            line(part.id.span().start)
+            "mimop.toml line {}: component '{id}'",
+            line(component.id.span().start)
         );
         if id.trim().is_empty() {
             return Err(format!("{context}: empty id"));
@@ -191,19 +191,19 @@ pub fn parse<F>(
         if id == &board.id || !ids.insert(id.clone()) {
             return Err(format!("{context}: duplicate id"));
         }
-        if let Some(b) = &part.board
+        if let Some(b) = &component.board
             && b != &board.id
         {
             return Err(format!("{context}: unknown board '{b}'"));
         }
-        parts.push((
+        components.push((
             id.clone(),
-            part.spec().map_err(|e| format!("{context}: {e}"))?,
+            component.spec().map_err(|e| format!("{context}: {e}"))?,
         ));
     }
     for id in m.layout.keys() {
         if !ids.contains(id) {
-            return Err(format!("mimop.toml: layout.{id}: unknown part"));
+            return Err(format!("mimop.toml: layout.{id}: unknown component"));
         }
     }
     let mut file = |asset, path: &str| {
@@ -233,7 +233,7 @@ pub fn parse<F>(
         license: m.license,
         board,
         firmware,
-        parts,
+        components,
         scenario,
         layout: m.layout,
     })

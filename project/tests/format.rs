@@ -2,12 +2,12 @@ use mimop_project::parse;
 
 const BASE: &str =
     "format_version=1\nname='demo'\n[[boards]]\nid='main'\ntype='pico'\nfirmware='fw.elf'\n";
-const PART: &str = "[[parts]]\nid='key'\ntype='button'\nname='Key'\npins={pin='GP2'}\n";
+const COMPONENT: &str = "[[components]]\nid='key'\ntype='button'\nname='Key'\npins={pin='GP2'}\n";
 
 #[test]
 fn in_memory_files_and_wiring() {
     let text = format!(
-        "{BASE}{PART}[[parts]]
+        "{BASE}{COMPONENT}[[components]]
 id='mem'
 board='main'
 type='24c02'
@@ -29,9 +29,12 @@ seed=9"
     .unwrap();
     assert_eq!(p.firmware, 1);
     assert_eq!(p.scenario.unwrap(), (2, Some(9)));
-    assert_eq!(p.parts[0].1, "button,pin=GP2,name=Key".parse().unwrap());
     assert_eq!(
-        p.parts[1].1,
+        p.components[0].1,
+        "button,pin=GP2,name=Key".parse().unwrap()
+    );
+    assert_eq!(
+        p.components[1].1,
         "24c02@0x50,scl=PB8,sda=PB9,i2c=1".parse().unwrap()
     );
     assert_eq!(p.layout["key"].y, 2.5);
@@ -41,23 +44,23 @@ seed=9"
 fn diagnostics() {
     for (input, key) in [
         (
-            format!("{BASE}{PART}").replace("pins={pin='GP2'}", ""),
-            "part 'key'",
+            format!("{BASE}{COMPONENT}").replace("pins={pin='GP2'}", ""),
+            "component 'key'",
         ),
         (format!("{BASE}[[boards]]\nid='other'"), "connected boards"),
         (BASE.replace("version=1", "version=2"), "format_version"),
         (format!("{BASE}typo=true"), "typo"),
-        (format!("{BASE}{PART}{PART}"), "duplicate id"),
+        (format!("{BASE}{COMPONENT}{COMPONENT}"), "duplicate id"),
         (
             format!("{BASE}[[boards]]\nid='two'\ntype='pico'\nfirmware='b'"),
             "connected boards",
         ),
-        (format!("{BASE}{PART}").replace("pin=", "bad="), "key"),
+        (format!("{BASE}{COMPONENT}").replace("pin=", "bad="), "key"),
         (
-            format!("{BASE}{PART}").replace("GP2", "GP2,active=high"),
+            format!("{BASE}{COMPONENT}").replace("GP2", "GP2,active=high"),
             "key",
         ),
-        (format!("{BASE}{PART}board='absent'"), "absent"),
+        (format!("{BASE}{COMPONENT}board='absent'"), "absent"),
         (format!("{BASE}[layout.unknown]\nx=1\ny=2"), "unknown"),
     ] {
         let e = parse(&input, |_, _| Ok(())).unwrap_err();

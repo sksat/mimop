@@ -36,7 +36,7 @@ pub struct CheckArgs {
     /// Load assertions from a TOML fixture file. May be given multiple
     /// times; all assertions from all fixtures must pass. When a fixture
     /// is used, the `--assert` values (if any) are merged into its list.
-    /// Fixture device = ["SPEC", ...] entries append after --device in fixture order.
+    /// Fixture component = ["SPEC", ...] entries append after --component in fixture order.
     #[arg(long = "fixture", value_name = "PATH")]
     pub fixtures: Vec<PathBuf>,
 
@@ -71,8 +71,8 @@ pub fn cmd_check(args: &CheckArgs) -> i32 {
         }
     };
     let args = &merged;
-    if !args.run_args.device.is_empty() && args.run_args.load_state.is_some() {
-        eprintln!("error: fixture devices cannot be used with --load-state");
+    if !args.run_args.component.is_empty() && args.run_args.load_state.is_some() {
+        eprintln!("error: fixture components cannot be used with --load-state");
         return 2;
     }
     if args.run_args.semihosting {
@@ -238,11 +238,11 @@ fn load_fixture_assertions(
             .map_err(|e| format!("failed to read fixture {}: {}", path.display(), e))?;
         let fixture: FixtureFile =
             parse_fixture(&src).map_err(|e| format!("in {}: {}", path.display(), e))?;
-        run.device.extend(
+        run.component.extend(
             fixture
-                .device
+                .component
                 .into_iter()
-                .map(mimop_core::part::PartSpec::Bus),
+                .map(mimop_core::component::ComponentSpec::Bus),
         );
         for a in fixture.assertions {
             let parsed = parse_assertion(&a.expr, a.name)

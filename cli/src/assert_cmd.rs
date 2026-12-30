@@ -117,7 +117,7 @@ pub fn evaluate_assertion(
 /// ```
 #[derive(Debug, Clone, serde::Deserialize)]
 #[serde(deny_unknown_fields)]
-#[allow(dead_code)] // The CLI `--fixture` path consumes assertions and devices
+#[allow(dead_code)] // The CLI `--fixture` path consumes assertions and components
 // (firmware + board come from command-line flags); the other fields keep the
 // schema identical to the testkit runner's mirror in
 // `testkit/src/firmware_fixture.rs`. `deny_unknown_fields` so typos like
@@ -129,7 +129,7 @@ pub struct FixtureFile {
         default,
         deserialize_with = "mimop_core::bus_device::deserialize_specs"
     )]
-    pub device: Vec<mimop_core::bus_device::BusDeviceSpec>,
+    pub component: Vec<mimop_core::bus_device::BusDeviceSpec>,
 
     /// Board profile to use (maps to the `--board` CLI flag). Optional;
     /// defaults to "pico" when omitted.

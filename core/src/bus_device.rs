@@ -168,7 +168,7 @@ impl FromStr for BusDeviceSpec {
         let &(_, model) = BusDeviceModel::NAMES
             .iter()
             .find(|(n, _)| n.eq_ignore_ascii_case(name))
-            .ok_or_else(|| format!("unknown device model '{name}'"))?;
+            .ok_or_else(|| format!("unknown component model '{name}'"))?;
         let address = match model {
             BusDeviceModel::I2cEeprom(_) => {
                 Some(addr.map(parse_address).transpose()?.unwrap_or(0x50))

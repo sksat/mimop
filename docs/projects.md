@@ -21,16 +21,16 @@ the directory or its `mimop.toml`. Passing a firmware file runs it directly.
 | Top level | Required `format_version = 1` and `name`. Optional text `description`, `source`, `license`. |
 | `[[boards]]` | Exactly one. Give it an `id`, `type` (the `--board` value) and `firmware` path. |
 | Board options | Integer `load_addr` for raw binaries, `revision`, `errata` (e.g. `["RP2350-E2=off"]`), `boot` (`direct` or `rom-flash`), `mmio` (`strict` or `lenient`). |
-| `[[parts]]` | Unique `id`, `type` and `pins` (e.g. `{ pin = "GP2" }`). Optional `board` selects the board by id. |
-| Part options | As supported by `--device`, use integers for `address`, `bus` (instance number), `width`, `height`. Controls require `name` and accept `active` (`low` or `high`). |
+| `[[components]]` | Unique `id`, `type` and `pins` (e.g. `{ pin = "GP2" }`). Optional `board` selects the board by id. |
+| Component options | As supported by `--component`, use integers for `address`, `bus` (instance number), `width`, `height`. Controls require `name` and accept `active` (`low` or `high`). |
 | `[scenario]` | Required `file` path and optional integer `seed`. |
-| `[layout.ID]` | Numeric `x`, `y` for drawing a part. Ignored during execution. |
+| `[layout.ID]` | Numeric `x`, `y` for drawing a component. Ignored during execution. |
 
 Use relative paths within the directory. Avoid `..` and links outside it.
 Supply the ROM separately with `--bootrom FILE` for `rom-flash`.
 
 Command-line values replace project settings, including the whole errata
-list. CLI paths use the working directory. Each `--device` adds a part.
+list. CLI paths use the working directory. Each `--component` adds a component.
 An explicit `--board` must match. Use `--load-state` from outside a project directory.
 
 ## Try the [button example](../examples/press/mimop.toml)

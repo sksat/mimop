@@ -386,12 +386,12 @@ fn thumbv8m_cargo_runner() {
 }
 
 #[test]
-fn device_rejections() {
-    let tmp = mimop_testkit::scratch::ScratchDir::new("device-rejections");
+fn component_rejections() {
+    let tmp = mimop_testkit::scratch::ScratchDir::new("component-rejections");
     let spec = "24c02,scl=PB8,sda=PB9";
     std::fs::write(
         tmp.join("f.toml"),
-        format!("firmware='fw.elf'\ndevice=['{spec}']\n"),
+        format!("firmware='fw.elf'\ncomponent=['{spec}']\n"),
     )
     .unwrap();
     let reject = |args: &[&str], message: &str| {
@@ -409,14 +409,14 @@ fn device_rejections() {
     };
     reject(
         &["check", "--load-state", "s", "--fixture", "f.toml"],
-        "error: fixture devices cannot be used with --load-state",
+        "error: fixture components cannot be used with --load-state",
     );
     reject(
-        &["run", "fw.elf", "--semihosting", "--device", spec],
-        "--device / fixture device",
+        &["run", "fw.elf", "--semihosting", "--component", spec],
+        "--component / fixture component",
     );
     reject(
         &["check", "fw.elf", "--semihosting", "--fixture", "f.toml"],
-        "--device / fixture device",
+        "--component / fixture component",
     );
 }

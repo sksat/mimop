@@ -99,10 +99,10 @@ pub fn resolve(args: &mut RunArgs) -> Result<(), String> {
     if args.boot == Some(BootArg::RomFlash) && args.bootrom.is_none() {
         return Err("rom-flash projects require --bootrom <file>".into());
     }
-    let (ids, mut parts): (Vec<_>, Vec<_>) = project.parts.into_iter().unzip();
+    let (ids, mut components): (Vec<_>, Vec<_>) = project.components.into_iter().unzip();
     args.project_ids = ids;
-    parts.append(&mut args.device);
-    args.device = parts;
+    components.append(&mut args.component);
+    args.component = components;
     #[cfg(feature = "scenario")]
     if let Some((file, seed)) = project.scenario {
         args.scenario = Some(file);
@@ -116,17 +116,17 @@ pub fn resolve(args: &mut RunArgs) -> Result<(), String> {
 }
 
 impl RunArgs {
-    pub fn device_error(&self, error: String) -> String {
+    pub fn component_error(&self, error: String) -> String {
         if self.project_ids.is_empty() {
             return error;
         }
         let mapping = self
             .project_ids
             .iter()
-            .zip(&self.device)
+            .zip(&self.component)
             .map(|(id, spec)| format!("{id}: {spec}"))
             .collect::<Vec<_>>()
             .join(", ");
-        format!("{error} (mimop.toml parts: {mapping})")
+        format!("{error} (mimop.toml components: {mapping})")
     }
 }

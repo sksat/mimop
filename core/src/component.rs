@@ -11,7 +11,7 @@ use std::{
 
 pub const MAX_CONTROLS: usize = 8;
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub enum PartSpec {
+pub enum ComponentSpec {
     Bus(BusDeviceSpec),
     Button(Control),
     Joystick(Control),
@@ -23,7 +23,7 @@ pub struct Control {
     pub pins: Vec<(&'static str, String)>,
 }
 
-impl FromStr for PartSpec {
+impl FromStr for ComponentSpec {
     type Err = String;
     fn from_str(s: &str) -> Result<Self, String> {
         let mut fields = s.split(',');
@@ -84,7 +84,7 @@ impl FromStr for PartSpec {
         })
     }
 }
-impl fmt::Display for PartSpec {
+impl fmt::Display for ComponentSpec {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let (kind, c) = match self {
             Self::Bus(b) => return b.fmt(f),
@@ -103,26 +103,26 @@ impl fmt::Display for PartSpec {
         )
     }
 }
-pub fn attach_parts<B: BoardInput + BoardSignals + ?Sized>(
+pub fn attach_components<B: BoardInput + BoardSignals + ?Sized>(
     board: &mut B,
-    parts: &[PartSpec],
+    components: &[ComponentSpec],
 ) -> Result<(), String> {
     let mut buses = 0;
-    for part in parts {
-        if let PartSpec::Bus(spec) = part {
+    for component in components {
+        if let ComponentSpec::Bus(spec) = component {
             buses += 1;
             if buses > MAX_BUS_DEVICES {
                 return Err(format!("at most {MAX_BUS_DEVICES} bus devices allowed"));
             }
             board
                 .attach_bus_device(spec)
-                .map_err(|e| format!("device {spec}: {e}"))?;
+                .map_err(|e| format!("component {spec}: {e}"))?;
         }
     }
-    if buses == parts.len() {
+    if buses == components.len() {
         return Ok(());
     }
-    if parts.len() - buses > MAX_CONTROLS {
+    if components.len() - buses > MAX_CONTROLS {
         return Err(format!("at most {MAX_CONTROLS} controls allowed"));
     }
     let caps = board.input_capabilities();
@@ -135,8 +135,8 @@ pub fn attach_parts<B: BoardInput + BoardSignals + ?Sized>(
             }
         }
     }
-    for part in parts {
-        let (PartSpec::Button(c) | PartSpec::Joystick(c)) = part else {
+    for component in components {
+        let (ComponentSpec::Button(c) | ComponentSpec::Joystick(c)) = component else {
             continue;
         };
         if !names.insert(&c.name) || caps.buttons.iter().any(|b| b.eq_ignore_ascii_case(&c.name)) {
@@ -169,7 +169,7 @@ mod tests {
                 "joystick,up=GP3,down=GP4,left=GP2,right=GP5,press=GP6,name=B,active=high",
             ),
         ] {
-            assert_eq!(raw.parse::<PartSpec>().unwrap().to_string(), canonical);
+            assert_eq!(raw.parse::<ComponentSpec>().unwrap().to_string(), canonical);
         }
         for raw in [
             "button,pin=GP1",
@@ -179,7 +179,7 @@ mod tests {
             "joystick,name=A,up=GP1",
             "joystick,name=A,up=GP1,down=GP1,left=GP2,right=GP3,press=GP4",
         ] {
-            assert!(raw.parse::<PartSpec>().is_err(), "{raw}");
+            assert!(raw.parse::<ComponentSpec>().is_err(), "{raw}");
         }
     }
 }

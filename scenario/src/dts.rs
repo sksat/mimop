@@ -145,13 +145,13 @@ pub fn generate(boards: &[BoardTypeInfo]) -> String {
     boards.sort_by(|a, b| a.name.cmp(&b.name));
     let mut out = String::from("declare module \"mimop-scenario\" {\n");
     out.push_str(r#"  /**
-   * On boards supporting pin-routed devices, the CLI attaches `export const devices: DeviceSpec[]` after firmware load.
+   * On boards supporting pin-routed components, the CLI attaches `export const components: ComponentSpec[]` after firmware load.
    * Use model[@0xNN],key=PIN,... with optional spi=N or i2c=N.
    * SPI (spi-loopback, spi-echo, spi-regs, w25q16) uses sck, mosi and/or miso, optional cs.
    * I2C uses scl and sda. The address is required for i2c-regs and defaults to 0x50
    * for 24c01, 24c02, 24c32, 24c64, 24c128, 24c256 and 24c512.
    */
-  export type DeviceSpec = string;
+  export type ComponentSpec = string;
 "#);
     out.push_str(
         "  export type Duration = `${number}${\"s\"|\"ms\"|\"us\"|\"ns\"|\"ps\"|\"fs\"}`;\n",

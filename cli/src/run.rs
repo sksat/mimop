@@ -215,16 +215,16 @@ pub struct RunArgs {
     pub screenshot: Option<PathBuf>,
 
     /// Connect a GPIO control (button,pin=GP6,name=A or joystick,up=GP3,down=GP4,left=GP2,right=GP5,press=GP6,name=A). Use s.gpio(6).set(false) and s.gpio(6).release() in scenarios.
-    /// Attach a pin-routed SPI or I2C device (repeatable, RP boards SPI only, Blue Pill and Nucleo-F411RE/F446RE/G071RB/L476RG/H743ZI2/H753ZI).
+    /// Attach a button, joystick or pin-routed SPI or I2C chip (repeatable, RP boards SPI only, Blue Pill and Nucleo-F411RE/F446RE/G071RB/L476RG/H743ZI2/H753ZI).
     /// Use w25q16,sck=PA5,miso=PA6,mosi=PA7,cs=PB6 or 24c02@0x50,scl=PB8,sda=PB9.
-    /// Add spi=N or i2c=N for ambiguous pins. Saved states include their devices.
+    /// Add spi=N or i2c=N for ambiguous pins. Saved states include their components.
     #[arg(
         long,
         value_name = "SPEC",
         conflicts_with = "load_state",
-        value_parser = clap::value_parser!(mimop_core::part::PartSpec)
+        value_parser = clap::value_parser!(mimop_core::component::ComponentSpec)
     )]
-    pub device: Vec<mimop_core::part::PartSpec>,
+    pub component: Vec<mimop_core::component::ComponentSpec>,
     #[arg(skip)]
     pub project_ids: Vec<String>,
 
@@ -1616,7 +1616,7 @@ fn write_observed_outputs(
 
 pub type Execution = (Box<dyn CliBoard>, RunResult, ScenarioResult);
 
-fn report_devices(board: &dyn CliBoard, verbose: bool) {
+fn report_components(board: &dyn CliBoard, verbose: bool) {
     if verbose && let Some((source, tick)) = board.last_watchdog_reset() {
         eprintln!("{source} reset at tick {}", tick.0);
     }
@@ -1628,7 +1628,7 @@ fn report_devices(board: &dyn CliBoard, verbose: bool) {
                 ", released by end of run"
             };
             eprintln!(
-                "device {}: {} {}: routed{suffix}",
+                "component {}: {} {}: routed{suffix}",
                 d.index, d.instance, d.spec
             );
         } else {
@@ -1639,7 +1639,7 @@ fn report_devices(board: &dyn CliBoard, verbose: bool) {
                 .collect::<Vec<_>>()
                 .join("; ");
             eprintln!(
-                "warning: --device {}: never routed ({}): {reasons}",
+                "warning: --component {}: never routed ({}): {reasons}",
                 d.spec, d.instance
             );
         }
@@ -1745,12 +1745,12 @@ fn execute_inner(args: &RunArgs, failure: &mut RunFailure) -> Result<Execution, 
     #[cfg(feature = "scenario")]
     crate::scenario_cmd::validate(args)?;
     #[cfg(feature = "scenario")]
-    let mut devices = args.device.clone();
+    let mut components = args.component.clone();
     #[cfg(feature = "scenario")]
-    let scenario_source = crate::scenario_cmd::source(args, &mut devices)?;
+    let scenario_source = crate::scenario_cmd::source(args, &mut components)?;
     #[cfg(not(feature = "scenario"))]
-    let devices = &args.device;
-    let devices = devices.as_slice();
+    let components = &args.component;
+    let components = components.as_slice();
     if (args.gdb.is_some() || args.bmp.is_some())
         && (args.vcd.is_some()
             || !args.input.is_empty()
@@ -1889,21 +1889,23 @@ fn execute_inner(args: &RunArgs, failure: &mut RunFailure) -> Result<Execution, 
         })?
     };
     if (sys.as_rp2040().is_some() || sys.as_rp2350().is_some())
-        && devices
+        && components
             .iter()
-            .any(|d| matches!(d,mimop_core::part::PartSpec::Bus(bus) if !bus.is_spi()))
+            .any(|d| matches!(d,mimop_core::component::ComponentSpec::Bus(bus) if !bus.is_spi()))
     {
-        return Err(args.device_error(format!(
-            "{} does not support --device for I2C",
+        return Err(args.component_error(format!(
+            "{} does not support --component for I2C",
             board_id(board)
         )));
     }
-    if devices
+    if components
         .iter()
-        .any(|d| matches!(d, mimop_core::part::PartSpec::Bus(_)))
+        .any(|d| matches!(d, mimop_core::component::ComponentSpec::Bus(_)))
         && !sys.bus_device_support()
     {
-        return Err(args.device_error(format!("{} does not support --device", board_id(board))));
+        return Err(
+            args.component_error(format!("{} does not support --component", board_id(board)))
+        );
     }
     let mut collector = if observed_requested(args) {
         if !is_elf(&data) {
@@ -1997,8 +1999,8 @@ fn execute_inner(args: &RunArgs, failure: &mut RunFailure) -> Result<Execution, 
         sys.set_firmware_fingerprint(Some(mimop_core::state::firmware_fingerprint(&data)));
     }
 
-    mimop_core::part::attach_parts(sys.as_mut(), devices)
-        .map_err(|e| args.device_error(format!("--device {e}")))?;
+    mimop_core::component::attach_components(sys.as_mut(), components)
+        .map_err(|e| args.component_error(format!("--component {e}")))?;
     // Fault policy after loading (a reload must not reset it; RP2350
     // boards keep it across `load_elf` anyway). Boards without fault
     // delivery reject an explicit choice rather than silently ignoring it.
@@ -2176,7 +2178,7 @@ fn execute_inner(args: &RunArgs, failure: &mut RunFailure) -> Result<Execution, 
     #[cfg(feature = "scenario")]
     if let Some(compiled) = scenario_source {
         let outcome = crate::scenario_cmd::drive(args, sys.as_mut(), session, compiled);
-        report_devices(sys.as_ref(), args.verbose);
+        report_components(sys.as_ref(), args.verbose);
         warnings.print(sys.as_ref());
         let (mut report, outcome) = outcome?;
         for warning in &report.warnings {
@@ -2324,7 +2326,7 @@ fn execute_inner(args: &RunArgs, failure: &mut RunFailure) -> Result<Execution, 
 
     live.finish(&session, sys.as_ref(), args.verbose);
     let interrupted = session.interrupted();
-    report_devices(sys.as_ref(), args.verbose);
+    report_components(sys.as_ref(), args.verbose);
     warnings.print(sys.as_ref());
 
     // Final RTT poll to flush any remaining data

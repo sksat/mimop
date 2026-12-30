@@ -17,19 +17,19 @@ All crates in the workspace share one version and are released together.
   bound port and firmware path when the listener starts (#62).
 
 - Run or check a [project](docs/projects.md) with board settings, firmware,
-  connected parts and a scenario in one directory.
+  connected components and a scenario in one directory.
 
 - Select the RJ45 connector on the Nucleo-H743ZI2 or H753ZI in the browser
   to connect a cable and inspect or save frames. Its LEDs show link speed
   and activity.
 
-- Connected parts in the browser show their pins and the wires to the board, and
+- connected components in the browser show their pins and the wires to the board, and
   zoom and move together with it.
 - Pins, analog inputs and buttons in the browser respond before firmware is
   loaded. Loading firmware keeps the levels and voltages set before it.
 - Open browser samples with their wiring, view an ST7789 and operate GPIO
   buttons and joysticks with touch or keyboard. The CLI accepts the same
-  controls with `--device`. The optional DMA Pico sample shows the game
+  controls with `--component`. The optional DMA Pico sample shows the game
   menu. WS2811 and I2S audio remain unavailable.
 
 - The browser supports the nRF52840 DK and Seeed XIAO nRF52840 with
@@ -49,7 +49,7 @@ All crates in the workspace share one version and are released together.
   R and B inputs, USART1 console, GPIO waveforms and an ELF blink and echo sample.
   CH32X035 snapshots now include package wiring and UART timing (schema 6).
 - RP2040 and RP2350 SPI master transfers now run at the programmed serial
-  rate, including DMA and loopback. Connect SPI devices with `--device`
+  rate, including DMA and loopback. Connect SPI components with `--component`
   and save an ST7789 screen with `--screenshot`. Recreate RP saved states.
 - STM32F103C8, F411RE, F446RE, G071RB and L476RG main flash programming,
   erase and BMP support for probe-rs downloads. Recreate saved states for
@@ -107,7 +107,7 @@ All crates in the workspace share one version and are released together.
 - `--rtt` on Pico 2, XIAO RP2350, Nucleo-G071RB, Nucleo-H743ZI2 and Nucleo-H753ZI, and the H7 scan covers SRAM1–4. Boards are chosen by `rtt_capability()`. Only up channels are read; down-channel input is not supported on any board.
 - New crates `mimop-gdb` (the Cortex-M gdbstub target shared by RP2040 and the STM32 boards) and `mimop-bmp` (the BMP remote server, generic over a `DapTarget`).
 
-- Pin-routed SPI and I2C devices on Blue Pill and Nucleo-F411RE, F446RE, G071RB, L476RG, H743ZI2 and H753ZI. `run` and `check` accept repeated `--device` options and report each device at the end of a run, warning only if its signals were never routed together. In `check`, fixture `device` arrays append in fixture order after command-line devices. Both commands attach TypeScript scenario devices declared with `export const devices: DeviceSpec[]` last. The web “SPI / I2C devices” panel explains each unrouted signal, marks the device pins on the board drawing and shares wiring through the v3 share-link `dev` parameter.
+- Pin-routed SPI and I2C components on Blue Pill and Nucleo-F411RE, F446RE, G071RB, L476RG, H743ZI2 and H753ZI. `run` and `check` accept repeated `--component` options and report each component at the end of a run, warning only if its signals were never routed together. In `check`, fixture `component` arrays append in fixture order after command-line components. Both commands attach TypeScript scenario components declared with `export const components: ComponentSpec[]` last. The web “Components” panel explains each unrouted signal, marks the component pins on the board drawing and shares wiring through the v3 share-link `dev` parameter.
 - Cortex-M7 profile in `mimop-cortex-m` with Armv7E-M, FPv5-D16 single-precision instructions and bit-exact double-precision arithmetic.
 - The Cortex-M7 profile uses the shared Armv7-M Mainline PMSAv7 MPU with 16 regions, MemManage faults and escalation to HardFault.
 - STM32H743ZI rev V SoC (`mimop-stm32h743`) and Nucleo-H743ZI2 board (`mimop-nucleo-h743zi2`) with fractional PLL1–3, CPU clocks up to 480 MHz, GPIO A–K, EXTI interrupts and events, TIM1–8 and TIM12–17, eight USART/UART instances and USART3 virtual COM.
@@ -204,7 +204,7 @@ All crates in the workspace share one version and are released together.
 - STM32H743 lenient MMIO (`--mmio lenient`) now uses the batched path and sleep fast-forward instead of running one instruction per step. Hubris on Nucleo-H743ZI2 goes from about 0.06x to about 13x real time; results and saved states are unchanged.
 - RP2040 and STM32G071 stay in the batched path while the MPU is on or Thread mode is unprivileged. An unprivileged loop takes 61% fewer host instructions on RP2040 and 37% fewer on STM32G071. RP2040 windows also no longer end at every RTC second, which kept Tock on Pico out of the batched path; with both changes a compute app on Tock takes 82% fewer. Results and saved states are unchanged.
 - STM32 SoCs with a PMSAv7 MPU cache grants per address window and use the multiword SRAM path with the MPU on. Hubris on Nucleo-H743ZI2 takes about 46% fewer host instructions in steady state; faults and saved states are unchanged.
-- STM32 SoC and board saved-state schemas now include SPI/I2C transfers, attached devices, pin routing and routing history. Earlier states are incompatible. With the timer DMA and H743 low-power change below, and the ST-LINK MCO HSE, Cortex-M4 MPU and operating-limit policy and warnings that the Zephyr support adds, the SoC/board versions become 9/9 for F103, 6/6 for F411, 5/5 for F446, 6/6 for G071, 4/4 for L476, and 8/8 for H743.
+- STM32 SoC and board saved-state schemas now include SPI/I2C transfers, attached components, pin routing and routing history. Earlier states are incompatible. With the timer DMA and H743 low-power change below, and the ST-LINK MCO HSE, Cortex-M4 MPU and operating-limit policy and warnings that the Zephyr support adds, the SoC/board versions become 9/9 for F103, 6/6 for F411, 5/5 for F446, 6/6 for G071, 4/4 for L476, and 8/8 for H743.
 - STM32H743 register behaviour now follows RM0433 Rev 9 and PM0253 Rev 6. SYST_CALIB changes from 60000 to `0x3E8`, EXTI SWIER self-clears and DMAMUX1 DMAREQ_ID/SYNC_ID/SIG_ID use 7/3/3 bits. A running PLL retains its fraction when FRACEN clears and latches FRACR on the next rising edge. AHBSCR resets to `0x800` and BOOT_CURR/BOOT_PRGR to `0x1FF0_0800`.
 - `mimop_rp2040::cpu::{state, decode, decode_cache, execute}` now re-export
   `mimop_cortex_m::v6m`; `CpuState`, `Registers` and `Apsr` are aliases of
@@ -222,7 +222,7 @@ All crates in the workspace share one version and are released together.
 - On RP2040 and RP2350, writing an IO_BANK0 INTR alias clears only the
   requested GPIO edges.
 
-- RP2040 and RP2350 now deliver PIO and PWM pin changes to SPI devices
+- RP2040 and RP2350 now deliver PIO and PWM pin changes to SPI components
   during batched runs. Recreate saved states for these chips and their boards
   with schema 14 for RP2040 and 15 for RP2350.
 

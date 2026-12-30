@@ -821,7 +821,7 @@ fn rp_screenshot_after_restore() {
             board,
             "--steps",
             "1",
-            "--device",
+            "--component",
             spec,
             "--save-state",
             state.to_str().unwrap(),

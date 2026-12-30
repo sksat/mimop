@@ -61,7 +61,7 @@ pub fn validate(args: &RunArgs) -> Result<(), String> {
 
 pub fn source(
     args: &RunArgs,
-    devices: &mut Vec<mimop_core::part::PartSpec>,
+    components: &mut Vec<mimop_core::component::ComponentSpec>,
 ) -> Result<Option<ts::CompiledScript>, String> {
     let Some(path) = &args.scenario else {
         return Ok(None);
@@ -75,10 +75,10 @@ pub fn source(
             .collect::<Vec<_>>()
             .join("\n")
     })?;
-    for spec in &compiled.devices {
-        devices.push(
+    for spec in &compiled.components {
+        components.push(
             spec.parse()
-                .map_err(|e| format!("{}: device {spec:?}: {e}", path.display()))?,
+                .map_err(|e| format!("{}: component {spec:?}: {e}", path.display()))?,
         );
     }
     Ok(Some(compiled))

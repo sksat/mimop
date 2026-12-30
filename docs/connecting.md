@@ -44,9 +44,9 @@ scenario opens as a draft. You can decline to replace an existing draft.
 On Pico, choose **DMA Pico game console** and press **Run** to see the
 240×240 ST7789 menu. Startup can take tens of seconds. The display stays
 black while the panel or backlight is off. On narrow screens, switch between
-**Board** and **Parts**.
+**Board** and **Components**.
 
-Touch the direction and center buttons, or focus the parts area and use
+Touch the direction and center buttons, or focus the components area and use
 the keyboard. The first joystick uses the arrow keys and Enter or Space.
 The second uses WASD and F. Pausing releases held controls. Share includes
 the wiring, and recorded GPIO inputs can be exported as a scenario.
@@ -57,8 +57,8 @@ Use the same control descriptions with the CLI to check the wiring.
 
 ```sh
 mimop run fw.elf --board pico --timeout 1s \
-    --device joystick,up=GP3,down=GP4,left=GP2,right=GP5,press=GP6,name=A \
-    --device button,pin=GP7,name=B
+    --component joystick,up=GP3,down=GP4,left=GP2,right=GP5,press=GP6,name=A \
+    --component button,pin=GP7,name=B
 ```
 
 A press drives low by default. Append `,active=high` to drive high instead.
@@ -77,7 +77,7 @@ For example, save the screen at the end of a run with
 
 ```sh
 mimop run fw.elf --board pico --timeout 2s \
-    --device st7789,sck=GP18,mosi=GP19,dc=GP16,cs=GP17,rst=GP20,bl=GP21 \
+    --component st7789,sck=GP18,mosi=GP19,dc=GP16,cs=GP17,rst=GP20,bl=GP21 \
     --screenshot menu.png
 ```
 
@@ -85,12 +85,12 @@ The ST7789 accepts RGB565. The default is 240×240. Append
 `,width=240,height=320` for a taller panel. The PNG is black when the
 display or backlight is off.
 
-On the STM32 boards, `--device` wires a W25Q flash or a 24Cxx EEPROM to pins:
+On the STM32 boards, `--component` wires a W25Q flash or a 24Cxx EEPROM to pins:
 
 ```sh
 mimop run fw.elf --board nucleo-f411re \
-    --device w25q16,sck=PA5,miso=PA6,mosi=PA7,cs=PB6 \
-    --device 24c02@0x50,scl=PB8,sda=PB9
+    --component w25q16,sck=PA5,miso=PA6,mosi=PA7,cs=PB6 \
+    --component 24c02@0x50,scl=PB8,sda=PB9
 ```
 
 A device answers only while the firmware has switched those pins to the matching

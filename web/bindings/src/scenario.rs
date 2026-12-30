@@ -38,12 +38,12 @@ impl Default for ScenarioState {
 
 fn compile_for_web(source: &str) -> Result<ts::CompiledScript, ts::CompileError> {
     let compiled = ts::compile(source, FILE_NAME)?;
-    if let Some((line, column)) = compiled.devices_position {
+    if let Some((line, column)) = compiled.components_position {
         return Err(ts::CompileError {
             diagnostics: vec![ts::CompileDiagnostic {
                 line,
                 column,
-                message: "In the web UI, declare devices in the SPI / I2C devices panel.".into(),
+                message: "In the web UI, declare components in the Components panel.".into(),
             }],
         });
     }
@@ -189,19 +189,14 @@ mod tests {
     }
 
     #[test]
-    fn devices_panel_diagnostic() {
-        let src = "\n  export const devices=['x']; export default async s=>{}";
+    fn components_panel_diagnostic() {
+        let src = "\n  export const components=['x']; export default async s=>{}";
         let err: Value = serde_json::from_str(&compile_script(src).unwrap_err()).unwrap();
         assert_eq!(err["status"], "compile_error");
         let d = &err["diagnostics"][0];
         assert_eq!(d["line"], 2);
         assert_eq!(d["column"], 3);
-        assert!(
-            d["message"]
-                .as_str()
-                .unwrap()
-                .contains("SPI / I2C devices panel")
-        );
+        assert!(d["message"].as_str().unwrap().contains("Components panel"));
         assert_eq!(
             serde_json::from_str::<Value>(&compile(src)).unwrap()["diagnostics"],
             err["diagnostics"]

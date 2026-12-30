@@ -494,18 +494,18 @@ fn typecheck_examples_if_available() {
 }
 
 #[test]
-fn scenario_devices_errors() {
-    let dir = scratch("devices");
-    let script = dir.join("devices.ts");
+fn scenario_components_errors() {
+    let dir = scratch("components");
+    let script = dir.join("components.ts");
     let fw = dir.join("fw.bin");
     std::fs::write(&fw, [0; 8]).unwrap();
     for (spec, message) in [
-        ("bogus", "devices.ts: device \"bogus\":"),
-        ("24c02,scl=PB8,sda=PB9", "does not support --device"),
+        ("bogus", "components.ts: component \"bogus\":"),
+        ("24c02,scl=PB8,sda=PB9", "does not support --component"),
     ] {
         std::fs::write(
             &script,
-            format!("export const devices=['{spec}']; export default async s => {{}}"),
+            format!("export const components=['{spec}']; export default async s => {{}}"),
         )
         .unwrap();
         let out = run(&[
@@ -610,7 +610,7 @@ fn project_matches_explicit_run_and_check() {
                 fw.to_str().unwrap(),
                 "--board",
                 "pico",
-                "--device",
+                "--component",
                 "button,pin=GP2,name=Press,active=high",
                 "--scenario",
                 script.to_str().unwrap(),
@@ -638,7 +638,7 @@ fn project_matches_explicit_run_and_check() {
     }
     for (args, why) in [
         (vec!["--board", "pico2"], "--board"),
-        (vec!["--device", "button,pin=GP2,name=B"], "already used"),
+        (vec!["--component", "button,pin=GP2,name=B"], "already used"),
         (vec![".", "--load-state", "foo"], "--load-state"),
     ] {
         let out = invoke("run", dir.path(), &args);
@@ -650,8 +650,11 @@ fn project_matches_explicit_run_and_check() {
     let text = std::fs::read_to_string(&manifest).unwrap();
     std::fs::write(
         &manifest,
-        text.replace("[[parts]]", "revision='A2'\nboot='rom-flash'\n[[parts]]")
-            .replace("press.ts", "bad.ts"),
+        text.replace(
+            "[[components]]",
+            "revision='A2'\nboot='rom-flash'\n[[components]]",
+        )
+        .replace("press.ts", "bad.ts"),
     )
     .unwrap();
     let boot = invoke("run", dir.path(), &["--scenario", "press.ts"]);

@@ -7,7 +7,7 @@ id = "main"
 type = "pico"
 firmware = "s1.elf"
 
-[[parts]]
+[[components]]
 id = "switch"
 type = "button"
 name = "Press"

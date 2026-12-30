@@ -37,8 +37,8 @@ impl std::error::Error for CompileError {}
 
 #[derive(Debug)]
 pub struct CompiledScript {
-    pub devices: Vec<String>,
-    pub devices_position: Option<(u32, u32)>,
+    pub components: Vec<String>,
+    pub components_position: Option<(u32, u32)>,
     pub js: String,
     pub sourcemap: oxc_sourcemap::SourceMap,
     pub(crate) lookup: Vec<Vec<oxc_sourcemap::Token>>,
@@ -135,7 +135,7 @@ impl<'a> Visit<'a> for Forbidden {
     }
 }
 
-fn device_literals(declaration: &Declaration<'_>) -> Option<Vec<String>> {
+fn component_literals(declaration: &Declaration<'_>) -> Option<Vec<String>> {
     use oxc::ast::ast::{ArrayExpressionElement, Expression, VariableDeclarationKind};
     let Declaration::VariableDeclaration(var) = declaration else {
         return None;
@@ -145,7 +145,7 @@ fn device_literals(declaration: &Declaration<'_>) -> Option<Vec<String>> {
     };
     if var.kind != VariableDeclarationKind::Const
         || var.declare
-        || item.id.get_binding_identifier()?.name != "devices"
+        || item.id.get_binding_identifier()?.name != "components"
     {
         return None;
     }
@@ -196,26 +196,26 @@ pub fn compile(ts_source: &str, file_name: &str) -> Result<CompiledScript, Compi
                 .collect(),
         });
     }
-    let mut devices = Vec::new();
-    let mut devices_position = None;
+    let mut components = Vec::new();
+    let mut components_position = None;
     for stmt in &mut program.body {
         if let Statement::ExportNamedDeclaration(export) = stmt {
             let Some(values) = export
                 .declaration
                 .as_ref()
-                .and_then(device_literals)
-                .filter(|_| devices_position.is_none())
+                .and_then(component_literals)
+                .filter(|_| components_position.is_none())
             else {
                 return Err(CompileError {
                     diagnostics: vec![diagnostic(
                         ts_source,
-                        "runtime import/export is unsupported except for one export const devices initialized with an array literal of string literals",
+                        "runtime import/export is unsupported except for one export const components initialized with an array literal of string literals",
                         export.span,
                     )],
                 });
             };
-            devices = values;
-            devices_position = Some(location(ts_source, export.span.start as usize));
+            components = values;
+            components_position = Some(location(ts_source, export.span.start as usize));
             *stmt = Statement::from(export.declaration.take().unwrap());
         }
     }
@@ -293,8 +293,8 @@ pub fn compile(ts_source: &str, file_name: &str) -> Result<CompiledScript, Compi
         .map(<[_]>::to_vec)
         .collect();
     Ok(CompiledScript {
-        devices,
-        devices_position,
+        components,
+        components_position,
         js,
         sourcemap,
         lookup,

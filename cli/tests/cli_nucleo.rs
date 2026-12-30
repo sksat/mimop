@@ -183,7 +183,7 @@ fn runs_nucleo_firmware_and_checks_registers() {
 }
 
 #[test]
-fn bus_device_options() {
+fn bus_component_options() {
     let run = |args: &[&str], ok: bool, expected: &str| {
         let result = Command::new(env!("CARGO_BIN_EXE_mimop"))
             .args(args)
@@ -195,12 +195,12 @@ fn bus_device_options() {
     };
     let spec = "24c02,scl=PB8,sda=PB9";
     run(
-        &["run", "x", "--device", "unknown"],
+        &["run", "x", "--component", "unknown"],
         false,
-        "unknown device model",
+        "unknown component model",
     );
     run(
-        &["check", "--load-state", "x", "--device", spec],
+        &["check", "--load-state", "x", "--component", spec],
         false,
         "cannot be used with",
     );
@@ -208,7 +208,7 @@ fn bus_device_options() {
     else {
         return;
     };
-    let scratch = mimop_testkit::scratch::ScratchDir::new("cli-device");
+    let scratch = mimop_testkit::scratch::ScratchDir::new("cli-component");
     let path = scratch.join("hello.elf");
     std::fs::write(&path, elf).unwrap();
     let path = path.to_str().unwrap();
@@ -225,9 +225,9 @@ fn bus_device_options() {
                 "nucleo-f411re",
                 "--steps",
                 "2",
-                "--device",
+                "--component",
                 spec,
-                "--device",
+                "--component",
                 control,
             ],
             ok,
@@ -235,9 +235,9 @@ fn bus_device_options() {
         );
     }
     run(
-        &["run", path, "--board", "pico", "--device", spec],
+        &["run", path, "--board", "pico", "--component", spec],
         false,
-        "does not support --device",
+        "does not support --component",
     );
     run(
         &[
@@ -245,7 +245,7 @@ fn bus_device_options() {
             path,
             "--board",
             "nucleo-f411re",
-            "--device",
+            "--component",
             "24c02,scl=PB8,sda=PA0",
         ],
         false,
@@ -260,9 +260,9 @@ fn bus_device_options() {
             "--steps",
             "2",
             "--verbose",
-            "--device",
+            "--component",
             spec,
-            "--device",
+            "--component",
             "spi-echo,sck=PA5,mosi=PA7",
         ],
         true,
@@ -298,7 +298,7 @@ fn eeprom_uart() {
     let (uart, err) = run(&[
         "run",
         "release.elf",
-        "--device",
+        "--component",
         spec,
         "--steps",
         "50000",
@@ -307,19 +307,20 @@ fn eeprom_uart() {
     ]);
     assert!(uart.contains("*\n"), "{uart} {err}");
     assert!(
-        err.contains("device 0: I2C1 24c02@0x50,scl=PB8,sda=PB9: routed, released by end of run")
-            && !err.contains("warning: --device"),
+        err.contains(
+            "component 0: I2C1 24c02@0x50,scl=PB8,sda=PB9: routed, released by end of run"
+        ) && !err.contains("warning: --component"),
         "{err}"
     );
     let (_, err) = run(&["run", "--load-state", "released", "--steps", "10"]);
     assert!(
-        err.contains(": routed, released by end of run") && !err.contains("warning: --device"),
+        err.contains(": routed, released by end of run") && !err.contains("warning: --component"),
         "{err}"
     );
     let (uart, err) = run(&[
         "run",
         "fw.elf",
-        "--device",
+        "--component",
         "24c02,scl=PB6,sda=PB7",
         "--steps",
         "50000",
@@ -332,27 +333,27 @@ fn eeprom_uart() {
     let (_, err) = run(&[
         "run",
         "fw.elf",
-        "--device",
+        "--component",
         spec,
         "--steps",
         "10000",
-        "--device",
+        "--component",
         "spi-echo,sck=PA5,mosi=PA7",
         "--save-state",
         "state",
     ]);
     assert!(
         err.lines()
-            .any(|line| line == "device 0: I2C1 24c02@0x50,scl=PB8,sda=PB9: routed"),
+            .any(|line| line == "component 0: I2C1 24c02@0x50,scl=PB8,sda=PB9: routed"),
         "{err}"
     );
     let (uart, err) = run(&["run", "--load-state", "state", "--steps", "50000"]);
     assert!(uart.contains("*\n"), "{uart} {err}");
-    assert_eq!(err.matches("warning: --device").count(), 1, "{err}");
+    assert_eq!(err.matches("warning: --component").count(), 1, "{err}");
     assert!(err.contains("never routed (SPI1)"), "{err}");
     std::fs::write(
         tmp.join("check.toml"),
-        format!("firmware='fw.elf'\ndevice=['{spec}']\n"),
+        format!("firmware='fw.elf'\ncomponent=['{spec}']\n"),
     )
     .unwrap();
     let (_, err) = run(&[
@@ -365,12 +366,12 @@ fn eeprom_uart() {
         "50000",
         "--expect-uart",
         "*\n",
-        "--device",
+        "--component",
         "spi-echo,sck=PA5,mosi=PA7",
     ]);
     assert!(err.contains("never routed (SPI1)"), "{err}");
     assert!(
-        err.contains("SCK PA5 (SPI1_SCK)") && err.contains("device 1: I2C1"),
+        err.contains("SCK PA5 (SPI1_SCK)") && err.contains("component 1: I2C1"),
         "{err}"
     );
     #[cfg(feature = "scenario")]
@@ -383,11 +384,18 @@ fn eeprom_uart() {
  }"#,
         )
         .unwrap();
-        run(&["run", "fw.elf", "--device", spec, "--scenario", "test.ts"]);
+        run(&[
+            "run",
+            "fw.elf",
+            "--component",
+            spec,
+            "--scenario",
+            "test.ts",
+        ]);
         std::fs::write(
             tmp.join("test.ts"),
-            r#"import type { DeviceSpec, Scenario } from "mimop-scenario";
-export const devices: DeviceSpec[] = ["24c02,scl=PB8,sda=PB9"];
+            r#"import type { ComponentSpec, Scenario } from "mimop-scenario";
+export const components: ComponentSpec[] = ["24c02,scl=PB8,sda=PB9"];
 export default async function (s: Scenario<"nucleo-f411re">) {
   await s.wait(s.uart(0).line("*"), { within: "100ms" });
 }"#,
@@ -406,18 +414,18 @@ export default async function (s: Scenario<"nucleo-f411re">) {
         );
         let (_, err) = run(&["run", "fw.elf", "--scenario", "test.ts"]);
         assert!(
-            err.contains("device 0: I2C1 24c02@0x50,scl=PB8,sda=PB9: routed"),
+            err.contains("component 0: I2C1 24c02@0x50,scl=PB8,sda=PB9: routed"),
             "{err}"
         );
         std::fs::write(
             tmp.join("check.toml"),
-            "firmware='fw.elf'\ndevice=['24c02@0x51,scl=PB8,sda=PB9']\n",
+            "firmware='fw.elf'\ncomponent=['24c02@0x51,scl=PB8,sda=PB9']\n",
         )
         .unwrap();
         let (_, err) = run(&[
             "check",
             "fw.elf",
-            "--device",
+            "--component",
             "spi-echo,sck=PA5,mosi=PA7",
             "--fixture",
             "check.toml",
@@ -427,7 +435,8 @@ export default async function (s: Scenario<"nucleo-f411re">) {
             "*\n",
         ]);
         assert!(
-            err.contains("device 1: I2C1 24c02@0x51") && err.contains("device 2: I2C1 24c02@0x50"),
+            err.contains("component 1: I2C1 24c02@0x51")
+                && err.contains("component 2: I2C1 24c02@0x50"),
             "{err}"
         );
     }

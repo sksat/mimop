@@ -38,7 +38,7 @@ pub struct FixtureFile {
         default,
         deserialize_with = "mimop_core::bus_device::deserialize_specs"
     )]
-    pub device: Vec<mimop_core::bus_device::BusDeviceSpec>,
+    pub component: Vec<mimop_core::bus_device::BusDeviceSpec>,
 
     /// Board profile (`"pico"`, `"arduino-uno"`, etc.). Consumers decide
     /// the mapping from string to concrete board type.
@@ -216,10 +216,10 @@ pub fn run_board_per_fixture(
     board: &mut (impl BoardSystem + mimop_core::board_io::BoardInput),
     fixture: &FixtureFile,
 ) -> Result<(), String> {
-    for spec in &fixture.device {
+    for spec in &fixture.component {
         board
             .attach_bus_device(spec)
-            .map_err(|e| format!("device {spec}: {e}"))?;
+            .map_err(|e| format!("component {spec}: {e}"))?;
     }
     match (fixture.run_until_tick, fixture.run_steps) {
         (Some(_), Some(_)) => {
@@ -286,7 +286,7 @@ mod tests {
     fn parse_assertions_reports_bad_expr() {
         let fixture = FixtureFile {
             firmware: "x.elf".to_string(),
-            device: vec![],
+            component: vec![],
             board: "pico".to_string(),
             run_until_tick: Some(100),
             run_steps: None,

@@ -19,7 +19,7 @@ use mimop_core::rtt_poller::{RttCapability, RttMemory, RttPoller, RttPollerConfi
 use mimop_core::state::{SaveState, StateCodec, firmware_fingerprint, peek_state_header};
 use mimop_core::{
     bus_device::MAX_BUS_DEVICES,
-    part::{PartSpec, attach_parts},
+    component::{ComponentSpec, attach_components},
 };
 use mimop_nrf52840_dk::Dk;
 use mimop_nucleo_f411re::NucleoF411reSystem;
@@ -404,7 +404,7 @@ impl WebSystem {
             // A rejected image leaves the session at a clean reset point.
             target = Self::create(&self.name, &self.config)?;
         }
-        attach_parts(target.as_mut(), &self.config.devices)?;
+        attach_components(target.as_mut(), &self.config.devices)?;
         self.tap = FrameTap::new(target.as_mut());
         self.last_frame = None;
         self.board = target;
@@ -425,7 +425,7 @@ impl WebSystem {
             .config
             .devices
             .iter()
-            .all(|d| matches!(d, PartSpec::Bus(_)))
+            .all(|d| matches!(d, ComponentSpec::Bus(_)))
         {
             return Ok(state);
         }
@@ -434,7 +434,7 @@ impl WebSystem {
             .devices
             .iter()
             .map(|d| match d {
-                PartSpec::Bus(_) => String::new(),
+                ComponentSpec::Bus(_) => String::new(),
                 _ => d.to_string(),
             })
             .collect::<Vec<_>>()
@@ -480,32 +480,32 @@ impl WebSystem {
         let mut buses = target
             .bus_devices()
             .into_iter()
-            .map(|d| PartSpec::Bus(d.spec));
-        let mut parts = Vec::new();
+            .map(|d| ComponentSpec::Bus(d.spec));
+        let mut components = Vec::new();
         let mut controls = Vec::new();
         if !layout.is_empty() {
             for line in layout.split('\n') {
                 if line.is_empty() {
-                    parts.push(buses.next().ok_or("missing saved bus device")?);
+                    components.push(buses.next().ok_or("missing saved bus device")?);
                 } else {
-                    let part = line.parse::<PartSpec>()?;
-                    if matches!(part, PartSpec::Bus(_)) {
+                    let component = line.parse::<ComponentSpec>()?;
+                    if matches!(component, ComponentSpec::Bus(_)) {
                         return Err("invalid saved control".into());
                     }
-                    controls.push(part.clone());
-                    parts.push(part);
+                    controls.push(component.clone());
+                    components.push(component);
                 }
             }
-            attach_parts(target.as_mut(), &controls)?;
+            attach_components(target.as_mut(), &controls)?;
         }
-        parts.extend(buses);
+        components.extend(buses);
         // Reset and scenario reloads rebuild from the config, so it must
         // describe the restored session rather than an earlier selection.
         if let Some(mmio) = target.mmio_policy() {
             self.config.mmio = mmio;
         }
         self.config.boot_rom = target.web_boot_rom();
-        self.config.devices = parts;
+        self.config.devices = components;
         self.tap = FrameTap::new(target.as_mut());
         self.last_frame = None;
         self.board = target;
@@ -584,7 +584,7 @@ impl WebSystem {
             }
             if devices
                 .iter()
-                .filter(|d| matches!(d, PartSpec::Bus(_)))
+                .filter(|d| matches!(d, ComponentSpec::Bus(_)))
                 .count()
                 == MAX_BUS_DEVICES
                 && !line.starts_with("button,")
@@ -593,15 +593,16 @@ impl WebSystem {
                 return Err(format!("at most {MAX_BUS_DEVICES} bus devices allowed"));
             }
             devices.push(
-                line.parse::<PartSpec>()
+                line.parse::<ComponentSpec>()
                     .map_err(|e| format!("line {}: {e}", index + 1))?,
             );
         }
-        if devices.iter().any(|d| matches!(d, PartSpec::Bus(_))) && !self.bus_device_support() {
+        if devices.iter().any(|d| matches!(d, ComponentSpec::Bus(_))) && !self.bus_device_support()
+        {
             return Err(format!("{} does not support bus devices", self.name));
         }
         let mut target = Self::create(&self.name, &self.config)?;
-        attach_parts(target.as_mut(), &devices)?;
+        attach_components(target.as_mut(), &devices)?;
         self.config.devices = devices;
         Ok(())
     }
@@ -648,8 +649,8 @@ impl WebSystem {
             push_json_string(&mut json, &spec.to_string());
         }
         let mut pins = Vec::new();
-        for part in &self.config.devices {
-            if let PartSpec::Button(c) | PartSpec::Joystick(c) = part {
+        for component in &self.config.devices {
+            if let ComponentSpec::Button(c) | ComponentSpec::Joystick(c) = component {
                 for (_, label) in &c.pins {
                     if let Some(n) = self.board.pin_by_name(label) {
                         pins.push(format!("\"{label}\":{n}"));
@@ -1315,7 +1316,7 @@ mod tests {
         for (input, expected) in [
             (
                 format!("{EEPROM}\n \ninvalid"),
-                "line 3: unknown device model",
+                "line 3: unknown component model",
             ),
             (format!("{EEPROM}\n{EEPROM}"), "duplicate address"),
             ("spi-regs,sck=PB3,miso=PB4,mosi=PB5".into(), "ambiguous"),
