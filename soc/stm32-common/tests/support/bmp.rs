@@ -131,7 +131,9 @@ fn framed_memory_stores_require_pg_and_complete_in_virtual_time() {
     };
     let read = format!("!Am00000000005208000100{:08x}#", data.len() / 2);
     let store = write(0x08000100, data);
+    // Commands to a running target take time, so halt it to see the store in progress.
     let commands = [
+        write(0xe000edf0, "03005fa0"),
         write(key, "23016745"),
         write(key, "ab89efcd"),
         write(cr, &format!("{:08x}", pg.swap_bytes())),
@@ -140,7 +142,9 @@ fn framed_memory_stores_require_pg_and_complete_in_virtual_time() {
     ].concat();
     let mut out = vec![];
     let mut t = serve(Target::new(sys), commands.as_bytes(), &mut out).unwrap();
-    assert_eq!(out, format!("&K0#&K0#&K0#&K0#&K{}#", "f".repeat(data.len())).as_bytes());
+    assert_eq!(out, format!("&K0#&K0#&K0#&K0#&K0#&K{}#", "f".repeat(data.len())).as_bytes());
+    assert!(!t.poll());
+    t = serve(t, write(0xe000edf0, "01005fa0").as_bytes(), &mut out).unwrap();
     for _ in 0..3 {
         assert!(t.poll());
     }

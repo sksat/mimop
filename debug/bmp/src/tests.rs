@@ -105,3 +105,43 @@ fn recover_target_after_write_error() {
     serve(server.into_target(), &b"!HC#"[..], &mut out).unwrap();
     assert_eq!(out, b"&K3#");
 }
+
+/// A debugger that asks for the core status back to back, so its input never runs dry.
+struct Busy(std::iter::Take<std::iter::Cycle<std::slice::Iter<'static, u8>>>);
+impl std::io::Read for Busy {
+    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+        Ok(match self.0.next() {
+            Some(&b) => {
+                buf[0] = b;
+                1
+            }
+            None => 0,
+        })
+    }
+}
+struct Running(u32);
+impl DapTarget for Running {
+    const DPIDR: u32 = 0;
+    const TARGETID: u32 = 0;
+    fn ap(_: u8) -> Option<Ap> {
+        None
+    }
+    fn write(&mut self, _: u8, _: u32, _: &[u8]) -> bool {
+        false
+    }
+    fn reset(&mut self) {}
+}
+impl DebugExecution for Running {
+    fn poll(&mut self) -> bool {
+        self.0 += 1;
+        true
+    }
+}
+#[test]
+fn target_runs_while_commands_keep_arriving() {
+    const COMMAND: &[u8] = b"!Ad00ff0004#";
+    let input = Busy(COMMAND.iter().cycle().take(COMMAND.len() * 100));
+    let mut server = BmpServer::new(Running(0), input, vec![]);
+    server.run().unwrap();
+    assert!(server.into_target().0 >= 100);
+}

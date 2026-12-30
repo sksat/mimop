@@ -122,9 +122,11 @@ impl<T: DapTarget + DebugExecution, R: Read, W: Write> BmpServer<T, R, W> {
         let mut in_command = false;
 
         loop {
-            // Try to read available bytes (non-blocking)
+            // Take one command at a time. A debugger that asks for the core status back to back would
+            // otherwise keep the target from running, and its flash routine would time out.
+            let mut handled = false;
             let mut byte = [0u8; 1];
-            loop {
+            while !handled {
                 match self.reader.read(&mut byte) {
                     Ok(0) => return Ok(()), // Connection closed
                     Ok(_) => {
@@ -136,6 +138,7 @@ impl<T: DapTarget + DebugExecution, R: Read, W: Write> BmpServer<T, R, W> {
                             }
                             b'#' if in_command => {
                                 in_command = false;
+                                handled = true;
                                 let cmd = std::mem::take(&mut rx_buf);
                                 if !cmd.is_empty() {
                                     let response = self.handle_command(&cmd);
@@ -155,7 +158,7 @@ impl<T: DapTarget + DebugExecution, R: Read, W: Write> BmpServer<T, R, W> {
                 }
             }
 
-            if !self.poll() {
+            if !self.poll() && !handled {
                 // Target halted and no incoming data — sleep briefly to avoid busy-spin.
                 // 1ms matches probe-rs' own polling interval for halted targets.
                 std::thread::sleep(std::time::Duration::from_millis(1));
