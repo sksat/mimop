@@ -205,8 +205,8 @@ impl Rp2040System {
                 self.core0.scs.write(0xE000_ED08, params.vtor, now.0);
             }
         }
+        p.sync_qspi();
         if p.rom_flash {
-            p.sio.gpio_hi_in = p.qspi.hi_in(p.bootsel);
             self.bus.set_xip_gate(
                 p.qspi.readiness() == mimop_rp_common::dw_apb_ssi::XipReadiness::Ready,
             );

@@ -352,3 +352,33 @@ proptest::proptest! {
         }
     }
 }
+
+// third_party/pico-sdk/src/rp2040/hardware_regs/RP2040.svd and
+// include/hardware/regs/{intctrl,io_qspi,pads_qspi,sio,resets}.h
+#[test]
+fn qspi_dma_aliases_sio_and_core1() {
+    let mut s = gpio_sleep();
+    let mut dma = s.make_dma_bus();
+    assert_eq!(dma.read32(0x4001_800c), Some(31));
+    assert_eq!(dma.read32(0x4002_0018), Some(0x5a));
+    assert_eq!(dma.read32(0x4002_0008), Some(0x52));
+    assert!(dma.write32(0x4001_8014, 5));
+    assert!(dma.write32(0x4001_8030, u32::MAX));
+    assert!(dma.write32(0x4001_a040, 0x800));
+    s.write_sio(0x44, 4);
+    s.write_sio(0x34, 4);
+    assert_eq!(s.periph.sio.read(0, 8) & 4, 4);
+    assert_eq!(s.make_dma_bus().read32(0x4001_8048), Some(0x800));
+    s.consume_step_effects();
+    s.step_one();
+    assert_ne!(s.core1.scs.nvic.pending() & (1 << 14), 0);
+    assert_eq!(s.core0.scs.nvic.pending() & (1 << 14), 0);
+    let mut dma = s.make_dma_bus();
+    assert!(dma.write32(0x4001_b030, 0x800));
+    assert_eq!(dma.read32(0x4001_8048), Some(0));
+    assert!(dma.write32(0x4001_a014, 1 << 28));
+    assert_eq!(dma.read32(0x4001_8010), Some(0x010a_3300));
+    assert!(dma.write32(0x4000_e000, 1 << 6));
+    assert_eq!(dma.read32(0x4001_8040), Some(0));
+    assert_eq!(dma.read32(0x4001_8014), Some(31));
+}

@@ -6,6 +6,9 @@ mod stream;
 use crate::bus::WriteKind;
 use mimop::components::spi_nor::{LineLevel, LineLevels, SpiNor};
 use mimop_rp_common::dw_apb_ssi::{DwApbSsi, XipReadiness};
+use mimop_rp_common::io_bank::{QspiIo, QspiSource};
+
+const PAD_RESET: [u32; 7] = [0, 0x56, 0x52, 0x52, 0x52, 0x52, 0x5a];
 
 /// QSPI register and flash protocol state shared by the XIP and SIO paths.
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
@@ -13,8 +16,9 @@ pub struct Qspi {
     pub(crate) stream: stream::Stream,
     pub ssi: DwApbSsi,
     pub flash: SpiNor,
-    ctrl: [u32; 6],
-    irq: [u32; 9],
+    pub(crate) io: QspiIo,
+    #[serde(skip)]
+    pub(crate) source: QspiSource,
     pads: [u32; 7],
     xip_ctrl: [u32; 9],
 }
@@ -25,10 +29,9 @@ impl Default for Qspi {
             stream: Default::default(),
             ssi: DwApbSsi::default(),
             flash: SpiNor::default(),
-            ctrl: [0x1f; 6],
-            irq: [0; 9],
-            // pads_qspi.h: SCLK, SD0..SD3, SS reset values.
-            pads: [0, 0x56, 0x52, 0x52, 0x52, 0x52, 0x5a],
+            io: QspiIo::new(6, &PAD_RESET),
+            source: Default::default(),
+            pads: PAD_RESET,
             xip_ctrl: [3, 0, 3, 0, 0, 0, 0, 0, 0],
         }
     }
@@ -58,15 +61,17 @@ impl Qspi {
     }
     /// Reset IO overrides and release their SSI chip select override.
     pub fn reset_io(&mut self, now: u64, storage: &mut [u8]) {
-        self.ctrl = [0x1f; 6];
-        self.irq = [0; 9];
+        self.io.reset_io();
         let lines = self.lines();
         self.ssi
             .set_cs_override(None, now, &mut self.flash, storage, lines);
     }
     /// Restore QSPI pad reset settings.
     pub fn reset_pads(&mut self) {
-        self.pads = Self::default().pads;
+        self.pads = PAD_RESET;
+        for i in 1..7 {
+            self.io.configure(i * 4, self.pads[i as usize], self.source);
+        }
     }
     /// Restore the instant flush XIP controller state.
     pub fn reset_xip_ctrl(&mut self) {
@@ -97,37 +102,30 @@ impl Qspi {
         }))
     }
 
-    /// Sampled QSPI SS level after override and BOOTSEL effects.
+    fn signals(&self, bootsel: bool) -> QspiSource {
+        QspiSource {
+            bootsel,
+            cs_low: self.ssi.own_ss_low(),
+            ..self.source
+        }
+    }
     pub fn ss_level(&self, bootsel: bool) -> bool {
-        match (self.ctrl[1] >> 8) & 3 {
-            2 => false,
-            3 => true,
-            _ => !bootsel && !self.ssi.own_ss_low(),
-        }
+        self.hi_in(bootsel) & 2 != 0
     }
-
-    /// QSPI input bits in the SIO GPIO_HI_IN layout.
     pub fn hi_in(&self, bootsel: bool) -> u32 {
-        let mut bits = u32::from(self.ss_level(bootsel)) << 1;
-        let sclk_pad = self.pads[1];
-        if sclk_pad & 0x80 != 0 && sclk_pad & 0x08 != 0 {
-            bits |= 1;
-        }
-        for lane in 0..4 {
-            let pad = self.pads[lane + 2];
-            if pad & 0x80 == 0 || pad & 0x08 != 0 {
-                bits |= 1 << (lane + 2);
-            }
-        }
-        bits
+        self.io.inputs(self.signals(bootsel))
     }
-
-    fn status(&self, pin: usize, bootsel: bool) -> u32 {
-        u32::from(self.hi_in(bootsel) & (1 << pin) != 0) << 17
+    pub(crate) fn settle(&mut self, bootsel: bool) -> u32 {
+        self.source = self.signals(bootsel);
+        self.io.settle(self.source);
+        self.io.inputs(self.source)
     }
 
     fn cs_override(&self) -> Option<bool> {
-        match (self.ctrl[1] >> 8) & 3 {
+        if self.io.bank.funcsel(1) != 0 {
+            return None;
+        }
+        match (self.io.bank.read(12) >> 8) & 3 {
             2 => Some(true),
             3 => Some(false),
             _ => None,
@@ -149,24 +147,7 @@ impl Qspi {
         let offset = addr & 0xfff;
         match base {
             0x1800_0000 => self.ssi.peek_reg(offset),
-            0x4001_8000 if offset < 0x30 => {
-                if offset & 4 != 0 {
-                    self.ctrl[(offset / 8) as usize]
-                } else {
-                    self.status((offset / 8) as usize, bootsel)
-                }
-            }
-            0x4001_8000 if (0x30..=0x54).contains(&offset) => {
-                if offset == 0x30 {
-                    return 0;
-                }
-                let index = ((offset - 0x34) / 4) as usize;
-                if index % 3 == 2 {
-                    self.irq[index - 2] & self.irq[index - 1]
-                } else {
-                    self.irq[index]
-                }
-            }
+            0x4001_8000 => self.io.read(offset, self.signals(bootsel), 0),
             0x4002_0000 => self.pads.get((offset / 4) as usize).copied().unwrap_or(0),
             0x1400_0000 => {
                 if offset == 8 {
@@ -212,25 +193,19 @@ impl Qspi {
                 self.ssi
                     .write_reg(offset, effective, now, &mut self.flash, storage, lines);
             }
-            0x4001_8000 if offset < 0x30 && offset & 4 != 0 => {
-                let pin = (offset / 8) as usize;
-                self.ctrl[pin] = kind.apply(self.ctrl[pin], value) & 0x0001_ffff;
-                if pin == 1 {
+            0x4001_8000 => {
+                self.io.write(offset, value, kind, self.source);
+                if offset == 12 {
                     let override_cs = self.cs_override();
                     self.ssi
                         .set_cs_override(override_cs, now, &mut self.flash, storage, lines);
-                }
-            }
-            0x4001_8000 if (0x34..=0x54).contains(&offset) => {
-                let index = ((offset - 0x34) / 4) as usize;
-                if index % 3 != 2 {
-                    self.irq[index] = kind.apply(self.irq[index], value) & 0x00ff_ffff;
                 }
             }
             0x4002_0000 if offset < 0x1c => {
                 let index = (offset / 4) as usize;
                 let mask = if index == 0 { 1 } else { 0xff };
                 self.pads[index] = kind.apply(self.pads[index], value) & mask;
+                self.io.configure(offset, self.pads[index], self.source);
             }
             0x1400_0000 if offset < 0x24 => {
                 let index = (offset / 4) as usize;

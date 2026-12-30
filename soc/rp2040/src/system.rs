@@ -189,15 +189,16 @@ impl mimop::state::RestoreState for Peripherals {
         for stub in stubs {
             mimop::state::RestoreState::validate_restored(stub)?;
         }
+        check!(&qspi.io.bank);
         qspi.validate_restored(crate::bus::RP2040_MEMORY_MAP.xip_size)?;
         Ok(())
     }
     fn rebuild_caches(&mut self) {
         let Self {
-            qspi: _, // SSI and NOR state is serialized; no derived cache
+            qspi,
             syscfg,
             tbman,
-            bootsel: _,   // board input is serialized
+            bootsel,
             rom_flash: _, // checked against the system boot tag
             sysinfo_variant: _,
             sio,
@@ -230,10 +231,40 @@ impl mimop::state::RestoreState for Peripherals {
             uart_clock_refresh_at: _,
         } = self;
         macro_rules! rebuild { ($($item:expr),+ $(,)?) => { $(mimop::state::RestoreState::rebuild_caches($item);)+ }; }
+        qspi.source.out = sio.gpio_hi.out();
+        qspi.source.oe = sio.gpio_hi.oe();
+        qspi.source.bootsel = *bootsel;
+        qspi.source.cs_low = qspi.ssi.own_ss_low();
         rebuild!(
-            syscfg, tbman, sio, timer, adc, uart0, uart1, spi_bus, spi0, spi1, i2c0, i2c1, i2c_bus,
-            pio0, pio1, pwm, rtc, io_bank0, clocks, xosc, pll_sys, pll_usb, usb, watchdog,
-            leniency, psm, resets, vreg
+            &mut qspi.io.bank,
+            syscfg,
+            tbman,
+            sio,
+            timer,
+            adc,
+            uart0,
+            uart1,
+            spi_bus,
+            spi0,
+            spi1,
+            i2c0,
+            i2c1,
+            i2c_bus,
+            pio0,
+            pio1,
+            pwm,
+            rtc,
+            io_bank0,
+            clocks,
+            xosc,
+            pll_sys,
+            pll_usb,
+            usb,
+            watchdog,
+            leniency,
+            psm,
+            resets,
+            vreg
         );
         for stub in stubs {
             mimop::state::RestoreState::rebuild_caches(stub);
@@ -242,8 +273,12 @@ impl mimop::state::RestoreState for Peripherals {
     }
 }
 
-fn qspi_inte(addr: u32) -> bool {
-    matches!(addr & !0x3000, 0x4001_8034 | 0x4001_8040 | 0x4001_804c)
+impl Peripherals {
+    fn sync_qspi(&mut self) {
+        self.qspi.source.out = self.sio.gpio_hi.out();
+        self.qspi.source.oe = self.sio.gpio_hi.oe();
+        self.sio.gpio_hi_in = self.qspi.settle(self.bootsel);
+    }
 }
 
 #[derive(Clone, Copy, Default, serde::Serialize, serde::Deserialize)]
@@ -368,9 +403,7 @@ fn write_psm(
     let off = periph.psm.write(addr & 0xfff, value, write_kind);
     if off & (1 << 14) != 0 {
         periph.sio = Sio::new();
-        if periph.rom_flash {
-            periph.sio.gpio_hi_in = periph.qspi.hi_in(periph.bootsel);
-        }
+        periph.sync_qspi();
         effects.gpio_dirty = true;
         effects.cpu_flags |= CPU_EFFECT_SIO_RESET;
     }
@@ -2760,9 +2793,8 @@ impl Rp2040System {
                 && system.periph.qspi.readiness()
                     != mimop_rp_common::dw_apb_ssi::XipReadiness::Ready)
             || (!rom_flash_boot && system.bus.xip().size() != map.xip_size)
-            || (rom_flash_boot
-                && system.periph.sio.gpio_hi_in != system.periph.qspi.hi_in(system.periph.bootsel))
-            || (!rom_flash_boot && system.periph.sio.gpio_hi_in != 0)
+            || system.periph.qspi.io.bank.pin_count() != 6
+            || system.periph.qspi.io.bank.base() != 0
             || (rom_flash_boot
                 && match &system.boot_mode {
                     crate::bootrom::BootMode::RomFlash(rom) => {
@@ -2790,6 +2822,9 @@ impl Rp2040System {
         }
         mimop::state::RestoreState::validate_restored(&system.periph)?;
         mimop::state::RestoreState::rebuild_caches(&mut system.periph);
+        if system.periph.sio.gpio_hi_in != system.periph.qspi.hi_in(system.periph.bootsel) {
+            return Err(StateError::InvalidState("IO_QSPI pin levels".into()));
+        }
         mimop::state::RestoreState::rebuild_caches(&mut system.dma);
         for core in [&system.core0, &system.core1] {
             core.scs
@@ -3076,7 +3111,7 @@ impl Rp2040System {
     fn system_deadline(&self) -> u64 {
         // Reuse the existing deadline check. Active GPIO needs one
         // post-peripheral sample on each tick, including WFI and WFE.
-        if self.periph.io_bank0.irq_enabled() {
+        if self.periph.io_bank0.irq_enabled() || self.periph.qspi.io.bank.irq_enabled() {
             return 0;
         }
         self.periph
@@ -3108,6 +3143,16 @@ impl Rp2040System {
                     && self.periph.io_bank0.pending_pins(id) != 0
                 {
                     core.scs.nvic.set_pending(13);
+                }
+            }
+        }
+        if self.periph.qspi.io.bank.irq_enabled() {
+            for (id, core) in [&mut self.core0, &mut self.core1].into_iter().enumerate() {
+                if core.is_running()
+                    && !core.scs.nvic.is_active(14)
+                    && self.periph.qspi.io.bank.pending_pins(id) != 0
+                {
+                    core.scs.nvic.set_pending(14);
                 }
             }
         }
@@ -3264,11 +3309,7 @@ impl Rp2040System {
         }
         self.boot_mode = mode;
         self.periph.rom_flash = matches!(self.boot_mode, crate::bootrom::BootMode::RomFlash(_));
-        self.periph.sio.gpio_hi_in = if self.periph.rom_flash {
-            self.periph.qspi.hi_in(self.periph.bootsel)
-        } else {
-            0
-        };
+        self.periph.sync_qspi();
         if matches!(self.boot_mode, crate::bootrom::BootMode::DirectElf) {
             self.bus.set_xip_gate(true);
             return Ok(());
@@ -3294,9 +3335,7 @@ impl Rp2040System {
     /// BOOTSEL pulls QSPI SS low while the pad is not driven.
     pub fn set_bootsel(&mut self, pressed: bool) {
         self.periph.bootsel = pressed;
-        if self.periph.rom_flash {
-            self.periph.sio.gpio_hi_in = self.periph.qspi.hi_in(pressed);
-        }
+        self.periph.sync_qspi();
     }
 
     /// Current external BOOTSEL input.
@@ -4682,6 +4721,9 @@ impl Rp2040System {
         let sleeping_dma = inline_dma && self.dma_alone();
         // Sleeping DMA resolves pads after each PIO step. PWM and GPIO IRQ
         // sampling still require the full tick tail.
+        if self.periph.qspi.io.bank.irq_enabled() {
+            return None;
+        }
         if sleeping_dma {
             if self.periph.io_bank0.irq_enabled() || self.periph.pwm.has_any_enabled() {
                 return None;
@@ -5063,10 +5105,11 @@ impl Rp2040System {
             Err(e) => e,
         };
         if let execute::CpuError::BusError(BusError::Unmapped { address }) = &e
-            && qspi_inte(*address)
+            && *address & !0x3fff == 0x4001_8000
         {
             self.halted = true;
-            self.halt_reason = Some("unsupported: IO_QSPI INTE (QSPI GPIO interrupts)".into());
+            self.halt_reason =
+                Some("unsupported: IO_QSPI interrupt requires bit-level XIP traffic".into());
             self.effects.batch_break = true;
             return;
         }
@@ -6245,7 +6288,11 @@ impl Rp2040System {
     /// inter-core signaling) immediately. Use this from tests when
     /// bypassing the CPU instruction bus path.
     pub fn write_sio_core(&mut self, core_id: u32, offset: u32, value: u32) {
-        match self.periph.sio.write(core_id, offset, value) {
+        let effect = self.periph.sio.write(core_id, offset, value);
+        if (0x30..0x50).contains(&offset) {
+            self.periph.sync_qspi();
+        }
+        match effect {
             crate::sio::SioWriteEffect::GpioDirty => self.effects.gpio_dirty = true,
             crate::sio::SioWriteEffect::FifoEvent { target_core } => {
                 self.handle_fifo_event(target_core);
@@ -6622,11 +6669,7 @@ impl DebugTarget for Rp2040System {
         self.periph.rom_flash = matches!(self.boot_mode, crate::bootrom::BootMode::RomFlash(_));
         self.periph.bootsel = bootsel;
         self.periph.qspi.flash = flash_model;
-        self.periph.sio.gpio_hi_in = if self.periph.rom_flash {
-            self.periph.qspi.hi_in(bootsel)
-        } else {
-            0
-        };
+        self.periph.sync_qspi();
         self.fault_policy = fault_policy;
         self.lenient_mmio = lenient_mmio;
         self.errata = errata;
@@ -7358,7 +7401,11 @@ impl<'a> SystemBus<'a> {
         self.effects.batch_break |= !self.pio_access_stays_local(&region, true);
         match region {
             MmioRegion::Sio { offset } => {
-                match self.periph.sio.write(self.core_id, offset, value) {
+                let effect = self.periph.sio.write(self.core_id, offset, value);
+                if (0x30..0x50).contains(&offset) {
+                    self.periph.sync_qspi();
+                }
+                match effect {
                     crate::sio::SioWriteEffect::GpioDirty => self.effects.gpio_dirty = true,
                     crate::sio::SioWriteEffect::FifoEvent { target_core } => {
                         // target_core is 0 or 1 (SIO FIFO is a 2-core mailbox)
@@ -7512,7 +7559,13 @@ impl<'a> SystemBus<'a> {
                 true
             }
             MmioRegion::Other { addr, write_kind } => {
-                if qspi_inte(addr) && value != 0 && write_kind != WriteKind::Clr {
+                if addr & !0xfff == 0x4001_8000
+                    && self
+                        .periph
+                        .qspi
+                        .io
+                        .needs_flash(addr & 0xfff, value, write_kind)
+                {
                     // Route through the standard lenient warning/retry path.
                     return false;
                 }

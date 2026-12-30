@@ -2,7 +2,7 @@
 use super::{FUNCSEL_SIO, IoBank0};
 use crate::write_kind::WriteKind;
 
-#[derive(Clone, Copy, Default)]
+#[derive(Debug, Clone, Copy, Default)]
 pub struct QspiSource {
     pub out: u32,
     pub oe: u32,

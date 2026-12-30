@@ -324,7 +324,7 @@ fn unrelated_qspi_writes_do_not_dirty_direct_elf_code() {
     assert!(!sys.bus.is_code_dirty());
     sys.step_one();
     assert_eq!(sys.code_cache_flushes(), flushes);
-    assert_eq!(sys.periph.sio.read(0, 8), 0);
+    assert_eq!(sys.periph.sio.read(0, 8), 2);
 }
 
 #[test]

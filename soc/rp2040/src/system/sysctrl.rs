@@ -46,9 +46,8 @@ pub(super) fn read_timed(
         if periph.qspi.flash.modification_generation() != before {
             bus.mark_flash_modified();
         }
+        periph.sync_qspi();
         if periph.rom_flash {
-            // SSI advances on QSPI MMIO; no other CPU path changes its SS output.
-            periph.sio.gpio_hi_in = periph.qspi.hi_in(periph.bootsel);
             bus.set_xip_gate(periph.qspi.readiness() == XipReadiness::Ready);
         }
         return Some(value);
@@ -159,8 +158,9 @@ pub(super) fn write(
         if periph.qspi.flash.modification_generation() != before {
             bus.mark_flash_modified();
         }
+        periph.sync_qspi();
+        effects.cpu_flags |= super::CPU_EFFECT_SYSTEM_DEADLINE_DIRTY;
         if periph.rom_flash {
-            periph.sio.gpio_hi_in = periph.qspi.hi_in(periph.bootsel);
             bus.set_xip_gate(periph.qspi.readiness() == XipReadiness::Ready);
         }
         effects.batch_break = true;
@@ -239,8 +239,11 @@ pub(super) fn write(
         if periph.rom_flash && asserted & (1 << 18) != 0 {
             periph.syscfg.reset();
         }
+        if asserted & ((1 << 6) | (1 << 9)) != 0 {
+            periph.sync_qspi();
+            effects.cpu_flags |= super::CPU_EFFECT_SYSTEM_DEADLINE_DIRTY;
+        }
         if periph.rom_flash && asserted & ((1 << 6) | (1 << 9) | (1 << 18)) != 0 {
-            periph.sio.gpio_hi_in = periph.qspi.hi_in(periph.bootsel);
             bus.set_xip_gate(periph.qspi.readiness() == XipReadiness::Ready);
         }
         if addr & 0xfff == 0 {

@@ -272,6 +272,7 @@ pub struct Sio {
     pub gpio: GpioState,
     /// Latched QSPI input pins, refreshed when their observable sources change.
     pub(crate) gpio_hi_in: u32,
+    pub(crate) gpio_hi: GpioState,
     /// Per-core HW divider state (core 0 and core 1 have independent dividers).
     divider: [HwDivider; 2],
     /// Inter-core FIFO for core-to-core communication.
@@ -284,7 +285,8 @@ impl Default for Sio {
     fn default() -> Self {
         Self {
             gpio: GpioState::new(),
-            gpio_hi_in: 0,
+            gpio_hi_in: 2,
+            gpio_hi: GpioState::new(),
             divider: Default::default(),
             fifo: InterCoreFifo::default(),
             spinlocks: 0,
@@ -304,6 +306,8 @@ impl Sio {
         match offset {
             0x000 => core_id,
             0x004 => self.gpio.input(),
+            0x030 => self.gpio_hi.out(),
+            0x040 => self.gpio_hi.oe(),
             0x008 => self.gpio_hi_in,
             0x010 => self.gpio.out(),
             0x020 => self.gpio.oe(),
@@ -337,9 +341,11 @@ impl Sio {
         match offset {
             0x000 => core_id,           // CPUID
             0x004 => self.gpio.input(), // GPIO_IN
-            0x008 => self.gpio_hi_in,   // GPIO_HI_IN
-            0x010 => self.gpio.out(),   // GPIO_OUT
-            0x020 => self.gpio.oe(),    // GPIO_OE
+            0x030 => self.gpio_hi.out(),
+            0x040 => self.gpio_hi.oe(),
+            0x008 => self.gpio_hi_in, // GPIO_HI_IN
+            0x010 => self.gpio.out(), // GPIO_OUT
+            0x020 => self.gpio.oe(),  // GPIO_OE
             // HW divider results (per-core)
             0x060 => div.udividend,
             0x064 => div.udivisor,
@@ -410,6 +416,14 @@ impl Sio {
                 self.gpio.xor_oe_bits(value);
                 return SioWriteEffect::GpioDirty;
             } // GPIO_OE_XOR
+            0x030 => self.gpio_hi.set_out(value & 63),
+            0x034 => self.gpio_hi.set_out_bits(value & 63),
+            0x038 => self.gpio_hi.clr_out_bits(value & 63),
+            0x03c => self.gpio_hi.xor_out_bits(value & 63),
+            0x040 => self.gpio_hi.set_oe(value & 63),
+            0x044 => self.gpio_hi.set_oe_bits(value & 63),
+            0x048 => self.gpio_hi.clr_oe_bits(value & 63),
+            0x04c => self.gpio_hi.xor_oe_bits(value & 63),
             // Inter-core FIFO
             0x050 => {
                 self.fifo.write_st(core_id); // FIFO_ST
