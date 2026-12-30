@@ -115,10 +115,23 @@ fn batch_and_restore() {
     let mut seed = 42u32;
     for i in 0..24 {
         seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
-        for (o, v) in [(8, 3), (12, 0), (20, seed % 4), (8, 0x4403)] {
-            step.cpu_write32(T + o, v).unwrap();
+        step.cpu_write32(T + 8, 3).unwrap();
+        step.cpu_write32(T + 12, 0).unwrap();
+        while step.cpu_read32(T + 12).unwrap() & 4 == 0 {
+            assert!(step.step_one());
         }
-        run.restore_state(&step.save_state().unwrap()).unwrap();
+        step.cpu_write32(T + 20, seed % 4).unwrap();
+        step.cpu_write32(T + 8, 0x4423).unwrap();
+        let offset = u64::from(seed >> 8) % 3500;
+        for _ in 0..offset {
+            assert!(step.step_one());
+        }
+        if i % 6 == 0 {
+            run.restore_state(&step.save_state().unwrap()).unwrap();
+        } else {
+            run = step.fork().unwrap();
+        }
+        assert_eq!(step.bus().next_event(), run.bus().next_event());
         let end = Tick(step.current_tick().0 + u64::from(seed >> 16) % 22000);
         while step.current_tick() < end {
             assert!(step.step_one());
@@ -128,10 +141,17 @@ fn batch_and_restore() {
         } else {
             run.run_until_clock_change(end);
         }
-        assert!(
-            step.save_state().unwrap() == run.save_state().unwrap(),
-            "{i}"
-        );
+        assert_eq!(step.current_tick(), run.current_tick());
+        assert_eq!(step.executed_instructions(), run.executed_instructions());
+        for o in [12, 40, 0, 4] {
+            assert_eq!(step.cpu_read32(T + o), run.cpu_read32(T + o), "{i}");
+        }
+        if i % 6 == 0 {
+            assert!(
+                step.save_state().unwrap() == run.save_state().unwrap(),
+                "{i}"
+            );
+        }
     }
 }
 
@@ -255,4 +275,15 @@ fn standby_wakeup_and_iwdg() {
         assert_eq!(m.cpu_read32(T + 40), Ok(254));
     }
     assert!(s.save_state().unwrap() == restored.save_state().unwrap());
+}
+
+// RM0433 §§46.3.16–17. Pad generation must not be silently accepted.
+#[test]
+fn unsupported_outputs() {
+    let mut b = bus();
+    setup(&mut b);
+    for mode in [1 << 21, 1 << 23] {
+        w(&mut b, T + 8, mode);
+        halt(&mut b, "RTC_OUT");
+    }
 }

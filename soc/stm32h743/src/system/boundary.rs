@@ -51,6 +51,17 @@ fn boundary_caches_match_full_rebuild() {
     for a in gates {
         sys.bus.write32(&(), a, u32::MAX).unwrap();
     }
+    // Include a deadline independent of the peripheral clock gates.
+    for (a, v) in [
+        (0x5800_4800, 1 << 8),
+        (m::RCC_BASE + 0x70, 0x8200),
+        (0x5800_4024, 0xca),
+        (0x5800_4024, 0x53),
+        (0x5800_4014, 2),
+        (0x5800_4008, 0x4423),
+    ] {
+        sys.bus.write32(&(), a, v).unwrap();
+    }
     let mut operation = support::operations(bases, &gates, &resets);
     for step in 0..2048 {
         let dt = operation(&mut sys.bus);
