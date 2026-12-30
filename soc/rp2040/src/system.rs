@@ -270,28 +270,18 @@ impl Peripherals {
         };
         for (index, spi) in [&mut self.spi0, &mut self.spi1].into_iter().enumerate() {
             spi.sync(now, crate::timer::SYS_CLK_HZ, hz, |tx, bits| {
-                self.spi_bus.exchange(
-                    index,
-                    &self.io_bank0,
-                    self.spi_bus.levels(),
-                    |_| false,
-                    tx,
-                    bits,
-                )
+                self.spi_bus
+                    .exchange(index, &self.io_bank0, self.spi_bus.levels(), tx, bits)
             });
         }
         self.refresh_spi_due();
     }
+    fn i2c_pins(&self) -> u64 {
+        self.io_bank0.i2c_pins(self.sio.gpio.input().into())
+    }
     fn sync_i2c(&mut self, now: u64) {
-        const FUNCSEL_I2C: u8 = 3;
-        self.i2c_bus.sync(
-            now,
-            self.io_bank0.func_mask(FUNCSEL_I2C)
-                & self.io_bank0.inputs(self.sio.gpio.input().into())
-                & !self.io_bank0.pads.od,
-            &mut self.i2c0,
-            &mut self.i2c1,
-        );
+        self.i2c_bus
+            .sync(now, self.i2c_pins(), &mut self.i2c0, &mut self.i2c1);
     }
 
     fn update_uart_clock(&mut self, now: u64) {
@@ -5366,6 +5356,9 @@ impl Rp2040System {
         if flags & CPU_EFFECT_PAD_WRITE != 0 {
             // A pad write precedes this tick's PIO snapshot.
             self.settle_gpio();
+            if self.periph.i2c_bus.wired() {
+                self.periph.sync_i2c(self.current_tick.0);
+            }
         }
         if flags & CPU_EFFECT_PSM_PROC0_RESET != 0
             && let crate::bootrom::BootMode::RomFlash(rom) = &self.boot_mode
@@ -6079,6 +6072,9 @@ impl Rp2040System {
         self.periph
             .spi_bus
             .pads(&self.periph.io_bank0, pin_levels.into());
+        if self.periph.i2c_bus.wired() {
+            self.periph.sync_i2c(self.current_tick.0);
+        }
     }
 
     /// Queue a byte on UART `index`'s RX wire, paced at the firmware-
@@ -6670,6 +6666,32 @@ impl DebugTarget for Rp2040System {
     }
 
     fn write_memory(&mut self, addr: u32, data: &[u8]) -> usize {
+        // Debugger pokes happen between instructions. Settle immediately
+        // without leaving a CPU effect pending on the halted core.
+        if data.len() == 4
+            && addr & 3 == 0
+            && let MmioRegion::Other { addr, write_kind } = decode_mmio(addr)
+            && (0x4001_c004..=0x4001_c078).contains(&addr)
+            && sysctrl::write(
+                &mut self.periph,
+                &mut self.bus,
+                &mut StepEffects::default(),
+                addr,
+                u32::from_le_bytes(data.try_into().unwrap()),
+                write_kind,
+                self.current_tick.0,
+            )
+        {
+            self.effects.gpio_dirty = true;
+            self.settle_gpio();
+            if self.periph.i2c_bus.wired() {
+                self.periph.sync_i2c(self.current_tick.0);
+            }
+            if self.periph.io_bank0.irq_enabled() {
+                self.sample_gpio_irq();
+            }
+            return 4;
+        }
         if data.len() == 4
             && addr & 3 == 0
             // Only registers without step-effect side channels: a debugger

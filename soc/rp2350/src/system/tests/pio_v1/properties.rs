@@ -10,6 +10,7 @@ fn traffic(
     rx: bool,
 ) -> Rp2350System {
     let mut s = parked();
+    enable_pads(&mut s, &[0, 16, 47]);
     handlers(&mut s, dual);
     // STR TXF0, LDR RXF0, B back.
     s.bus

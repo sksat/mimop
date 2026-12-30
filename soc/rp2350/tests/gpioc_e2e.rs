@@ -52,8 +52,7 @@ const QSPI_CSN: u32 = 1 << 27;
 fn run_firmware(elf: &[u8]) -> Rp2350System {
     let mut sys = Rp2350System::new();
     sys.load_elf(elf).expect("ELF load");
-    sys.periph.sio.gpio.set_input(IN_LO);
-    sys.periph.sio.gpio_hi.set_input(IN_HI);
+    sys.set_external_gpio_input(u64::from(IN_LO) | (u64::from(IN_HI) << 32));
     for _ in 0..400 {
         if arm(&sys).reg.r[0] == DONE {
             break;
@@ -146,6 +145,15 @@ fn boot_stream(halfwords: &[u16], sio_pins: &[u32]) -> Rp2350System {
     let mut sys = Rp2350System::new();
     sys.bus.sram_mut().load(CODE_BASE, &bytes);
     sys.scs0.write(CPACR_OFFSET, 0b11);
+    for pin in 0..48 {
+        mimop_rp2350::sysctrl::write(
+            &mut sys.periph,
+            0x4003_8004 + 4 * pin,
+            0x56,
+            mimop_rp_common::write_kind::WriteKind::Normal,
+            0,
+        );
+    }
     for &pin in sio_pins {
         sys.periph
             .io_bank0
@@ -221,8 +229,7 @@ fn in_reads_sample_the_pad_input() {
         &[],
     );
     sys.periph.sio.gpio.set_out(0x1111_1111);
-    sys.periph.sio.gpio.set_input(0xA5A5_5A5A);
-    sys.periph.sio.gpio_hi.set_input(0x0000_C3C3);
+    sys.set_external_gpio_input(0xc3c3_a5a5_5a5a);
     for _ in 0..3 {
         assert!(sys.step_one(), "halted: {:?}", sys.halt_reason());
     }

@@ -81,7 +81,12 @@ impl PadBank {
         (out & oe) | (self.floating(previous) & !oe)
     }
     pub fn history_dependent(&self) -> bool {
-        self.keep != 0 || self.e9
+        self.keep != 0 || (self.e9 && self.ie != 0)
+    }
+    pub fn needs_precise_drive(&self, muxed: u64) -> bool {
+        self.history_dependent()
+            || (self.od | self.iso) & muxed != 0
+            || self.iso & self.latched_oe != 0
     }
 }
 
@@ -133,6 +138,7 @@ mod tests {
         assert_eq!(p.levels(bit, bit, 0) | p.ie, 0);
         p.configure(47, 0x48, 0, 0, 0);
         p.configure(47, 0x100, bit, bit, bit);
+        assert!(p.needs_precise_drive(0));
         assert_eq!(p.levels(0, 0, 0) & p.ie, bit);
         p.configure(47, 0x44, 0, 0, 0);
         assert_eq!(p.levels(0, 0, bit), 0);

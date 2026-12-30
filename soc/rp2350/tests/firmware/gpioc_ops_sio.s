@@ -38,6 +38,13 @@ reset_handler:
 2:  str  r1, [r0], #8
     subs r2, r2, #1
     bne  2b
+    @ §9.7 Both input registers are sampled, so enable all 48 pads.
+    ldr  r0, =0x40038004
+    movs r1, #0x56
+    movs r2, #48
+3:  str  r1, [r0], #4
+    subs r2, r2, #1
+    bne  3b
 
     ldr  r3, =0xD0000000            @ SIO base
     movs r1, #0xFF                  @ gpio_oe = 0xFF

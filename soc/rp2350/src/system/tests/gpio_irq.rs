@@ -6,6 +6,7 @@ const GPIO_INTE: u32 = 0x40028248;
 
 fn gpio_sleep() -> Rp2350System {
     let mut s = f3_boot();
+    enable_pads(&mut s, &[0, 25, 47]);
     let pc = 0x20000000;
     let vtor = F3_VTOR;
     let handler = F3_HANDLER;
@@ -62,20 +63,21 @@ fn gpio_irq_qspi_policy() {
 proptest::proptest! {
     #![proptest_config(proptest::test_runner::Config::with_cases(12))]
     #[test]
-    fn gpio_irq_batch(events in proptest::collection::vec((1u64..30, proptest::bool::ANY, 0u32..4), 1..12)) {
+    fn gpio_irq_batch(events in proptest::collection::vec((1u64..30, proptest::bool::ANY, 0u32..4, 0u32..512), 1..12)) {
         use mimop_core::state::SaveState;
         let mut slow = gpio_sleep();
         sysbus_write32(&mut slow, GPIO_INTE, 12);
         let mut fast = slow.fork().unwrap();
         let mut end = 0;
-        for (delta, high, ack) in events {
+        for (delta, high, ack, cfg) in events {
             end += delta;
             for _ in 0..delta {
                 slow.step_one();
             }
             fast.run_until(Tick(end));
             for s in [&mut slow, &mut fast] {
-                s.set_external_gpio_input(high.into());
+                sysbus_write32(s,0x4003_8004,cfg);
+                s.set_gpio_drive(high.into(),high.into());
                 s.periph.io_bank0.write(0x4002_8230, ack << 2);
             }
         }
@@ -178,4 +180,74 @@ fn gpio_irq_wfe_restores_latch_and_previous_level() {
     assert!(s.save_state().unwrap() == restored.save_state().unwrap());
     restored.set_external_gpio_input(0);
     assert_eq!(restored.periph.io_bank0.read(GPIO_INTE + 48), 12);
+}
+
+#[test]
+fn pull_up_and_isolation_high_bank() {
+    let mut s = f3_boot();
+    let addr = 0x4003_80c0;
+    let bit = 1 << 47;
+    s.set_gpio_drive(bit, bit);
+    assert_eq!(pad_levels(&s.periph), 0);
+    sysbus_write32(&mut s, addr, 0x48);
+    s.set_gpio_drive(bit, 0);
+    assert_eq!(pad_levels(&s.periph), 0);
+    s.set_gpio_drive(0, 0);
+    assert_eq!(pad_levels(&s.periph), bit);
+    sysbus_write32(&mut s, addr, 0x100);
+    let mut s = s.fork().unwrap();
+    assert_eq!(pad_levels(&s.periph), bit);
+    sysbus_write32(&mut s, addr, 0x44);
+    assert_eq!(pad_levels(&s.periph), 0);
+}
+
+#[test]
+fn pad_store_reaches_pio_spi_and_irq_in_the_writing_tick() {
+    let mut s = f3_boot();
+    s.bus.sram_mut().load(0x2000_0000, &[8, 0x60, 0xfe, 0xe7]);
+    f3_state_mut(&mut s, 0).reg.r[0] = 0x48;
+    f3_state_mut(&mut s, 0).reg.r[1] = 0x4003_8004;
+    sysbus_write32(&mut s, GPIO_INTE, 8);
+    sysbus_write32(&mut s, 0x4002_8004, 3);
+    s.periph.pio0.instr_mem[0] = 0x2080; // WAIT 1 GPIO 0
+    s.periph.pio0.set_ctrl(1, Tick::ZERO);
+    assert!(s.step_one());
+    assert_eq!(s.periph.pio0.sm[0].pc, 1);
+    assert_eq!(s.periph.spi_bus.levels() & 1, 1);
+    assert_eq!(s.periph.i2c_pins() & 1, 1);
+    assert_eq!(s.periph.io_bank0.read(GPIO_INTE + 48), 8);
+}
+
+#[test]
+fn e9_pull_down_after_release() {
+    use mimop_rp_common::errata::{ChipVariant, ErrataConfig, Package, Rp2350Stepping, Stepping};
+    // D.5.1. A2 can source more current than PDE sinks after a high
+    // input starts falling. Strong low and disabling IE both clear it.
+    for step in [Rp2350Stepping::A2, Rp2350Stepping::A3] {
+        let variant = ChipVariant::new(Stepping::Rp2350(step), Package::Qfn60).unwrap();
+        let mut s = Rp2350System::with_errata(ErrataConfig::new(variant)).unwrap();
+        sysbus_write32(&mut s, 0x4003_8004, 0x44);
+        assert_eq!(pad_levels(&s.periph), 0);
+        for strong_low in [true, false] {
+            s.set_gpio_drive(1, 1);
+            s.set_gpio_drive(0, 0);
+            assert_eq!(pad_levels(&s.periph), u64::from(step == Rp2350Stepping::A2));
+            if strong_low {
+                s.set_gpio_drive(1, 0);
+                s.set_gpio_drive(0, 0);
+            } else {
+                sysbus_write32(&mut s, 0x4003_8004, 4);
+                sysbus_write32(&mut s, 0x4003_8004, 0x44);
+            }
+            assert_eq!(pad_levels(&s.periph), 0);
+        }
+    }
+}
+
+#[test]
+fn sio_reset_preserves_released_pull_up() {
+    let mut s = f3_boot();
+    sysbus_write32(&mut s, 0x4003_8004, 0x48);
+    s.apply_reset_domains(1 << 21, 0);
+    assert_eq!(pad_levels(&s.periph), 1);
 }

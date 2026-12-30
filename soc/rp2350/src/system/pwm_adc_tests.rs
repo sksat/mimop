@@ -2,6 +2,7 @@ use super::*;
 
 fn parked() -> Rp2350System {
     let mut sys = Rp2350System::new();
+    enable_pads(&mut sys, &[1, 25, 33]);
     // Tests in this module also mutate the public PWM/ADC models directly.
     sys.periph.mark_apb_active();
     sys.bus

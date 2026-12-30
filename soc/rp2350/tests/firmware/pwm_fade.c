@@ -39,6 +39,7 @@ void reset_handler(void) {
 
     VTOR = 0x20000000u;
     GPIO25_CTRL = 4;
+    *(volatile uint32_t *)(0x40038004u + 4u * 25) = 0x56; // §9.7 clear ISO
     REG(SLICE4 + 0x04u) = 4u << 4;
     REG(SLICE4 + 0x10u) = 0xffffu;
     REG(SLICE4 + 0x0cu) = 0;

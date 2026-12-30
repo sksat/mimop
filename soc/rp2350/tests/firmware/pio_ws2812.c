@@ -43,6 +43,7 @@ static inline void put_pixel(uint32_t grb) {
 
 void reset_handler(void) {
     GPIO_CTRL(WS2812_PIN) = 6; // FUNCSEL = PIO0
+    *(volatile uint32_t *)(0x40038004u + 4u * WS2812_PIN) = 0x56; // §9.7 clear ISO
 
     for (int i = 0; i < 4; i++) {
         PIO0_INSTR_MEM(i) = ws2812_program[i];

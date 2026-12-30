@@ -178,17 +178,10 @@ impl Wiring {
             }
         }
     }
-    pub fn exchange(
-        &mut self,
-        index: usize,
-        io: &IoBank0,
-        levels: u64,
-        pull: impl Fn(u32) -> bool,
-        tx: u16,
-        bits: u8,
-    ) -> u16 {
+    pub fn exchange(&mut self, index: usize, io: &IoBank0, levels: u64, tx: u16, bits: u8) -> u16 {
         let port = &mut self.ports[index];
-        let (low, _) = io.drive(0, 0);
+        let (low, oe) = io.drive(0, 0);
+        let (_, oe) = io.pads.drive(low, oe);
         let (high, _) = io.drive(u64::MAX, 0);
         let mut driven = 0u64;
         let rx = port.exchange_routed(
@@ -221,9 +214,9 @@ impl Wiring {
             let p = pins.trailing_zeros();
             pins &= pins - 1;
             let bit = 1u64 << p;
-            let word = if driven & bit != 0 {
+            let word = if driven & !oe & bit != 0 {
                 rx
-            } else if levels & bit != 0 || pull(p) {
+            } else if levels & bit != 0 {
                 u16::MAX
             } else {
                 0
@@ -257,9 +250,10 @@ mod tests {
         }
         let send = |w: &mut Wiring, io: &IoBank0, x| {
             w.pads(io, 0);
-            w.exchange(0, io, 0, |_| false, x, 8)
+            w.exchange(0, io, 0, x, 8)
         };
-        assert_eq!(send(&mut w, &io, 42), 0);
+        w.pads(&io, 1 << 16);
+        assert_eq!(w.exchange(0, &io, 1 << 16, 42, 8), 0);
         assert_eq!(send(&mut w, &io, 23), 42);
         io.write(ctrl(16), 1 | (1 << 16));
         assert_eq!(send(&mut w, &io, 1), 232);
@@ -273,7 +267,11 @@ mod tests {
         assert_eq!(send(&mut w, &io, 4), 2);
         assert_eq!(send(&mut w, &io, 0), 251);
         io.write(ctrl(18), 5);
-        assert_eq!(w.exchange(0, &io, 0, |_| true, 0, 8), 255);
+        w.pads(&io, 0);
+        io.pads.configure(16, 0x48, 0, 0, 0);
+        assert_eq!(w.exchange(0, &io, io.pads.floating(0), 0, 8), 255);
+        io.pads.external(1 << 16, 0);
+        assert_eq!(w.exchange(0, &io, io.pads.floating(0), 0, 8), 0);
         assert!(
             w.attach(&"spi-echo,sck=GP10,mosi=GP19".parse().unwrap())
                 .is_err()

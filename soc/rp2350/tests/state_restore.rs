@@ -452,6 +452,13 @@ fn running_pwm_round_trip_across_batch_windows() {
     for bank in 0..2 {
         let make = || {
             let mut sys = loop_firmware();
+            mimop_rp2350::sysctrl::write(
+                &mut sys.periph,
+                0x4003_8004 + 32 * 4,
+                0x56,
+                mimop_rp_common::write_kind::WriteKind::Normal,
+                0,
+            );
             sys.periph.io_bank0.write(0x4002_8004 + 32 * 8, 4);
             let pwm = sys.periph.pwm_mut();
             let off = 8 * 0x14;

@@ -359,7 +359,12 @@ pub fn write(periph: &mut Peripherals, addr: u32, value: u32, kind: WriteKind, n
     ) {
         let s = &mut periph.sysctrl;
         match base {
-            pads::BANK0_BASE => s.pads.write_bank0(off, value, kind),
+            pads::BANK0_BASE => {
+                s.pads.write_bank0(off, value, kind);
+                let cfg = s.pads.read_bank0(off);
+                periph.configure_pad(off, cfg);
+                return true;
+            }
             pads::QSPI_BASE => s.pads.write_qspi(off, value, kind),
             io_qspi::BASE => s.io_qspi.write(off, value, kind),
             bootram::BASE => s.bootram.write(off, value, kind),

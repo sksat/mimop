@@ -210,7 +210,7 @@ impl BoardSystem for XiaoRp2350System {
     fn load_elf(&mut self, data: &[u8]) -> Result<LoadResult, String> {
         self.system.reset_for_load()?;
         self.system
-            .set_external_gpio_input(self.host_drive.drive & self.host_drive.level);
+            .set_gpio_drive(self.host_drive.drive, self.host_drive.level);
         for (channel, millivolts) in self.host_adc.iter().enumerate() {
             if let Some(mv) = millivolts {
                 self.system.periph.set_adc_channel_mv(channel, *mv);
@@ -1000,7 +1000,7 @@ impl mimop_core::board_io::BoardInput for XiaoRp2350System {
             }
         }
         self.system
-            .set_external_gpio_input(self.host_drive.drive & self.host_drive.level);
+            .set_gpio_drive(self.host_drive.drive, self.host_drive.level);
         Ok(())
     }
     fn set_adc_voltage(

@@ -6,6 +6,7 @@ use mimop_core::time::Tick;
 fn relocated_pio_and_hstx_overrides_survive_splits() {
     let mut sys = Rp2350System::new();
     park_core0_b_dot(&mut sys);
+    enable_pads(&mut sys, &[12, 40]);
     const GPIOBASE: u32 = 0x168;
     const OUTOVER_INVERT: u32 = 1 << 12;
     const OEOVER_ENABLE: u32 = 3 << 14;

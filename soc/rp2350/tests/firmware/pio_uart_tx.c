@@ -46,6 +46,7 @@ static void pio_uart_puts(const char *s) {
 
 void reset_handler(void) {
     GPIO_CTRL(TX_PIN) = 6; // FUNCSEL = PIO0
+    *(volatile uint32_t *)(0x40038004u + 4u * TX_PIN) = 0x56; // §9.7 clear ISO
 
     for (int i = 0; i < 4; i++) {
         PIO0_INSTR_MEM(i) = uart_tx_program[i];

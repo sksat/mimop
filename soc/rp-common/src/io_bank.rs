@@ -78,8 +78,9 @@ impl IoBank0 {
     /// Bit 63 shares the existing window guard with the override mask.
     pub fn needs_precise_gpio(&self) -> bool {
         self.active != 0
-            || self.pads.history_dependent()
-            || (self.pads.od | self.pads.iso) & !self.func_mask(31) & ((1u64 << 48) - 1) != 0
+            || self
+                .pads
+                .needs_precise_drive(!self.func_mask(31) & ((1u64 << 48) - 1))
     }
     pub fn irq_enabled(&self) -> bool {
         self.active >> 63 != 0
@@ -206,6 +207,11 @@ impl IoBank0 {
     #[inline]
     pub fn inputs(&self, pads: u64) -> u64 {
         self.overrides[2].apply(pads & self.pads.ie)
+    }
+    /// The byte-level I2C network joins wired controllers when their
+    /// released SDA and SCL pins can sample high and drive low.
+    pub fn i2c_pins(&self, levels: u64) -> u64 {
+        self.func_mask(3) & self.inputs(levels) & !(self.pads.od | self.pads.iso)
     }
     fn pad_input(&self, out: u64, oe: u64, input: u64) -> u64 {
         let (out, oe) = self.pads.drive(out, oe);

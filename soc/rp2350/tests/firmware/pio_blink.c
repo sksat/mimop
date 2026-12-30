@@ -23,6 +23,7 @@
 
 void reset_handler(void) {
     GPIO25_CTRL = 6; // FUNCSEL = PIO0
+    *(volatile uint32_t *)(0x40038004u + 4u * 25) = 0x56; // §9.7 clear ISO
 
     PIO0_INSTR_MEM0 = 0xE001; // set pins, 1
     PIO0_INSTR_MEM1 = 0xE000; // set pins, 0

@@ -450,6 +450,13 @@ fn batch_gain_arith_loop() {
 
 fn inline_pio_loop_system() -> Rp2350System {
     let mut sys = create_nop_loop_system();
+    mimop_rp2350::sysctrl::write(
+        &mut sys.periph,
+        0x4003_8004 + 25 * 4,
+        0x56,
+        mimop_rp_common::write_kind::WriteKind::Normal,
+        0,
+    );
     sys.periph.io_bank0.write(0x4002_8004 + 25 * 8, 6);
     let pio: &mut PioBlock = &mut sys.periph.pio0;
     pio.instr_mem[..3].copy_from_slice(&[0xE081, 0xE001, 0xE000]);

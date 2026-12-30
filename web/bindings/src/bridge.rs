@@ -1839,6 +1839,35 @@ mod tests {
     }
 
     #[test]
+    fn rp_pull_up_survives_driven_low_and_release() {
+        for (name, pad) in [
+            ("pico", 0x4001_c00cu32),
+            ("xiao-rp2040", 0x4001_c00c),
+            ("pico2", 0x4003_800c),
+            ("xiao-rp2350", 0x4003_800c),
+        ] {
+            let mut elf = flash_elf();
+            // Run from SRAM: LDR r1,=GPIO2_PAD; MOVS r0,#IE|PUE; STR r0,[r1]; B .
+            for offset in [24, 88] {
+                elf[offset..offset + 4].copy_from_slice(&0x2000_0009u32.to_le_bytes());
+            }
+            for offset in [60, 64] {
+                elf[offset..offset + 4].copy_from_slice(&0x2000_0000u32.to_le_bytes());
+            }
+            elf[92..100].copy_from_slice(&[1, 0x49, 0x48, 0x20, 8, 0x60, 0xfe, 0xe7]);
+            elf[100..104].copy_from_slice(&pad.to_le_bytes());
+            let mut web = WebSystem::new(name).unwrap();
+            web.load_elf(&elf).unwrap();
+            web.step_batch(8);
+            assert_eq!(web.board.gpio_pad_levels().unwrap() & 4, 4, "{name}");
+            web.drive_gpio(2, Some(false)).unwrap();
+            assert_eq!(web.board.gpio_pad_levels().unwrap() & 4, 0, "{name}");
+            web.drive_gpio(2, None).unwrap();
+            assert_eq!(web.board.gpio_pad_levels().unwrap() & 4, 4, "{name}");
+        }
+    }
+
+    #[test]
     fn gpio_drive_and_release_obey_capabilities() {
         let mut sys = WebSystem::new("pico").unwrap();
         assert!(sys.drive_gpio(2, Some(true)).is_ok());

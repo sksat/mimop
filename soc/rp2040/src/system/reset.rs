@@ -125,10 +125,7 @@ impl Rp2040System {
             p.qspi.reset_pads();
         }
         if peripherals & (1 << 8) != 0 {
-            Self::reset_stub(p, 0x4001_c000);
-            for pin in 0..30 {
-                p.io_bank0.pads.configure(pin, 0x56, 0, 0, 0);
-            }
+            Self::reset_bank0_pads(p);
             self.effects.gpio_dirty = true;
         }
         if peripherals & (1 << 10) != 0 {
@@ -256,6 +253,13 @@ impl Rp2040System {
         self.periph
             .spi_bus
             .pads(&self.periph.io_bank0, pin_levels.into());
+    }
+
+    pub(super) fn reset_bank0_pads(p: &mut Peripherals) {
+        Self::reset_stub(p, 0x4001_c000);
+        for pin in 0..30 {
+            p.io_bank0.pads.configure(pin, 0x56, 0, 0, 0);
+        }
     }
 
     fn reset_stub(periph: &mut Peripherals, address: u32) {

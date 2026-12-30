@@ -179,7 +179,9 @@ pub const ERRATA: &[ErratumInfo] = &[
         },
         source: "RP2350 datasheet D.5.1",
         fixed_by: "RP2350 A3, Documentation",
-        model: ModelStatus::NotModelled("analog pad leakage not emulated"),
+        model: ModelStatus::Partial(
+            "released high inputs can remain high despite PDE; voltage and impedance are not simulated",
+        ),
     },
     ErratumInfo {
         id: "RP2350-E10",

@@ -185,3 +185,55 @@ fn thumb_pull_up_button_and_gpio_irq() {
     s.step_one();
     assert_eq!(s.core0.cpu.r[3], 4);
 }
+
+#[test]
+fn pad_store_reaches_pio_spi_and_debugger_in_the_writing_tick() {
+    let mut s = Rp2040System::new();
+    load_instructions(&mut s, 0x20000100, &[0xbf00, 0x6008, 0xe7fe]);
+    s.core0.cpu.r[0] = 0x48;
+    s.core0.cpu.r[1] = 0x4001_c004;
+    s.write_io_bank0(0x4001_4004, 3);
+    s.periph.pio0.instr_mem[0] = 0x2080; // WAIT 1 GPIO 0
+    s.periph.pio0.set_ctrl(1, Tick::ZERO);
+    s.step_one(); // First PIO instruction is due at tick 1.
+    s.step_one();
+    assert_eq!(s.periph.pio0.sm[0].pc, 1);
+    assert_eq!(s.periph.spi_bus.levels() & 1, 1);
+    assert_eq!(s.periph.i2c_pins() & 1, 1);
+    assert_eq!(s.debug_read_peripheral(0xd000_0004), Some(1));
+}
+
+#[test]
+fn debugger_pad_writes_settle_before_the_next_peek() {
+    let mut s = Rp2040System::new();
+    assert_eq!(s.debug_read_peripheral(0x4001_c004), Some(0x56));
+    assert_eq!(
+        DebugTarget::write_memory(&mut s, 0x4001_c004, &0x48u32.to_le_bytes()),
+        4
+    );
+    for (mask, expected) in [(0, 1), (1, 0), (0, 1)] {
+        s.set_gpio_drive(mask, 0);
+        let mut bytes = [0; 4];
+        assert_eq!(DebugTarget::read_memory(&s, 0xd000_0004, &mut bytes), 4);
+        assert_eq!(u32::from_le_bytes(bytes), expected);
+    }
+}
+
+#[test]
+fn pad_reset_restores_pull_down_without_releasing_external_drive() {
+    let mut s = Rp2040System::new();
+    load_instructions(&mut s, 0x20000100, &[0x6008, 0x601a, 0x6022]);
+    // Clear RESET, then assert PADS_BANK0 (RP2040 RESETS.RESET bit 8).
+    s.core0.cpu.r[..5].copy_from_slice(&[0, 0x4000_c000, 1 << 8, 0x4000_e000, 0x4000_f000]);
+    s.step_one();
+    assert_eq!(
+        DebugTarget::write_memory(&mut s, 0x4001_c004, &0x48u32.to_le_bytes()),
+        4
+    );
+    s.set_gpio_drive(2, 2);
+    assert_eq!(s.debug_read_peripheral(0xd000_0004), Some(3));
+    s.step_one();
+    s.step_one();
+    assert_eq!(s.debug_read_peripheral(0x4001_c004), Some(0x56));
+    assert_eq!(s.debug_read_peripheral(0xd000_0004), Some(2));
+}

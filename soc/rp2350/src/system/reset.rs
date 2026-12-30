@@ -118,6 +118,10 @@ impl Rp2350System {
             p.sio = Sio::with_e2(self.errata.has(crate::errata::RP2350_E2));
             if host_active {
                 p.sio.set_host_input(host_levels);
+            } else {
+                // Resetting SIO leaves the pad controls and pulls intact.
+                p.sio.gpio.set_input(host_levels as u32);
+                p.sio.gpio_hi.set_input((host_levels >> 32) as u32);
             }
         }
         if peripherals & (1 << 2) != 0 {
@@ -127,12 +131,24 @@ impl Rp2350System {
             );
         }
         if peripherals & (1 << 6) != 0 {
+            let pads = p.io_bank0.pads.clone();
             p.io_bank0 = IoBank0::new(IO_BANK0_BASE, GPIO_COUNT);
+            p.io_bank0.pads = pads;
         }
         if peripherals & (1 << 7) != 0 {
             s.io_qspi = Default::default();
         }
         if peripherals & ((1 << 9) | (1 << 10)) != 0 {
+            if peripherals & (1 << 9) != 0 {
+                // §9.7: reasserting isolation retains the previous drive.
+                let out = banks(self.resolved_gpio.out(), self.resolved_gpio_hi.out());
+                let oe = banks(self.resolved_gpio.oe(), self.resolved_gpio_hi.oe());
+                let previous =
+                    (out & oe) | (banks(p.sio.gpio.input(), p.sio.gpio_hi.input()) & !oe);
+                for pin in 0..48 {
+                    p.io_bank0.pads.configure(pin, 0x116, out, oe, previous);
+                }
+            }
             // PADS is one register model; preserve the unselected bank.
             s.pads
                 .reset_selected(peripherals & (1 << 9) != 0, peripherals & (1 << 10) != 0);
@@ -345,6 +361,7 @@ mod tests {
     fn pwm_and_io_bank_resets_materialize_lazy_window() {
         for peripheral in [1 << 16, 1 << 6] {
             let mut sys = Rp2350System::new();
+            enable_pads(&mut sys, &[0]);
             sys.periph.io_bank0.write(IO_BANK0_BASE + 4, 4);
             let pwm = sys.periph.pwm_mut();
             pwm.write(0x0c, 3);

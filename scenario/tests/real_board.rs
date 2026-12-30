@@ -216,3 +216,30 @@ fn time_only_boundaries_do_not_replay_earlier_events() {
     );
     assert!(outcome.passed, "{outcome}");
 }
+
+#[test]
+fn pico_releases_button_to_firmware_pull_up() {
+    let mut board = pico();
+    // STR r0,[r1] enables GPIO2 IE and PUE, then B .
+    let soc = board.soc_mut();
+    soc.bus.sram_mut().load(0x2000_0000, &[8, 0x60, 0xfe, 0xe7]);
+    soc.core0.cpu.r[0] = 0x48;
+    soc.core0.cpu.r[1] = 0x4001_c00c;
+    let result = run(
+        &mut board,
+        RunConfig {
+            seed: 0,
+            limit_ticks: Some(100),
+        },
+        |s| async move {
+            let button = s.gpio_named("GP2")?;
+            s.wait(gpio(2).level(true)).await?;
+            button.set(false)?;
+            s.wait(gpio(2).level(false)).await?;
+            button.release()?;
+            s.wait(gpio(2).level(true)).await?;
+            Ok(())
+        },
+    );
+    assert!(result.passed, "{result}");
+}

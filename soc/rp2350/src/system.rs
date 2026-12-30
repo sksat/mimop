@@ -1425,26 +1425,18 @@ impl Peripherals {
         let hz = self.sysctrl.clk_peri_hz(now).unwrap_or(0);
         for (index, spi) in [&mut self.spi0, &mut self.spi1].into_iter().enumerate() {
             spi.sync(now, crate::timer::SYS_CLK_HZ, hz, |tx, bits| {
-                self.spi_bus.exchange(
-                    index,
-                    &self.io_bank0,
-                    self.spi_bus.levels(),
-                    |p| self.sysctrl.pads.bank0[p as usize + 1] & 8 != 0,
-                    tx,
-                    bits,
-                )
+                self.spi_bus
+                    .exchange(index, &self.io_bank0, self.spi_bus.levels(), tx, bits)
             });
         }
         self.refresh_spi_due();
     }
+    fn i2c_pins(&self) -> u64 {
+        self.io_bank0.i2c_pins(raw_pad_levels(self))
+    }
     fn sync_i2c(&mut self, now: u64) {
-        const FUNCSEL_I2C: u8 = 3;
-        self.i2c_bus.sync(
-            now,
-            self.io_bank0.func_mask(FUNCSEL_I2C),
-            &mut self.i2c0,
-            &mut self.i2c1,
-        );
+        self.i2c_bus
+            .sync(now, self.i2c_pins(), &mut self.i2c0, &mut self.i2c1);
     }
 
     /// Declare direct SPI/I2C/ADC/PWM register mutation or I2C RX injection.
@@ -1725,24 +1717,55 @@ fn resolve_gpio_with(
     profile: &mut ProfileCounters,
 ) {
     resolve_gpio_inner::<true>(periph, resolved_gpio, resolved_gpio_hi, profile);
-    if periph.io_bank0.has_overrides() {
-        apply_overrides(periph, resolved_gpio, resolved_gpio_hi);
+    let (out, oe) = periph.io_bank0.drive(
+        banks(resolved_gpio.out(), resolved_gpio_hi.out()),
+        banks(resolved_gpio.oe(), resolved_gpio_hi.oe()),
+    );
+    let (out, oe) = periph.io_bank0.pads.drive(out, oe);
+    resolved_gpio.set_out(out as u32);
+    resolved_gpio.set_oe(oe as u32);
+    resolved_gpio_hi.set_out((out >> 32) as u32);
+    resolved_gpio_hi.set_oe((oe >> 32) as u32);
+}
+// Bare-register fixtures bypass gpio_init. RP2350 §§9.7, 9.11.3
+// require removing ISO and enabling the input buffer explicitly.
+#[cfg(test)]
+fn enable_pads(s: &mut Rp2350System, pins: &[u32]) {
+    for pin in pins {
+        sysctrl::write(
+            &mut s.periph,
+            0x4003_8004 + pin * 4,
+            0x56,
+            WriteKind::Normal,
+            s.current_tick.0,
+        );
     }
 }
+
 fn banks(lo: u32, hi: u32) -> u64 {
     u64::from(lo) | (u64::from(hi) << 32)
 }
-#[cold]
-fn apply_overrides(p: &Peripherals, lo: &mut GpioState, hi: &mut GpioState) {
-    let (out, oe) = p
-        .io_bank0
-        .drive(banks(lo.out(), hi.out()), banks(lo.oe(), hi.oe()));
-    lo.set_out(out as u32);
-    lo.set_oe(oe as u32);
-    hi.set_out((out >> 32) as u32);
-    hi.set_oe((oe >> 32) as u32);
-}
 impl Peripherals {
+    pub(crate) fn configure_pad(&mut self, off: u32, cfg: u32) {
+        if !(4..=192).contains(&off) {
+            return;
+        }
+        let mut lo = GpioState::default();
+        let mut hi = GpioState::default();
+        resolve_gpio_with(self, &mut lo, &mut hi, &mut ProfileCounters::default());
+        let out = banks(lo.out(), hi.out());
+        let oe = banks(lo.oe(), hi.oe());
+        let previous = (out & oe) | (banks(self.sio.gpio.input(), self.sio.gpio_hi.input()) & !oe);
+        self.io_bank0
+            .pads
+            .configure(off / 4 - 1, cfg, out, oe, previous);
+        self.refresh_pad_input(previous);
+    }
+    fn refresh_pad_input(&mut self, previous: u64) {
+        let input = self.io_bank0.pads.floating(previous);
+        self.sio.gpio.set_input(input as u32);
+        self.sio.gpio_hi.set_input((input >> 32) as u32 & 0xffff);
+    }
     fn gpio_ns_mask(&self) -> u64 {
         let access = &self.sysctrl.rom.accessctrl;
         banks(access.read(0xc), access.read(0x10))
@@ -2797,14 +2820,28 @@ impl Rp2350System {
     }
     /// Apply the host input word before the next instruction or PIO sample.
     pub fn set_external_gpio_input(&mut self, levels: u64) {
-        self.resolved_gpio.set_input(levels as u32);
-        self.resolved_gpio_hi
-            .set_input((levels >> 32) as u32 & 0xffff);
+        self.set_gpio_drive((1 << 48) - 1, levels);
+    }
+    pub fn set_gpio_drive(&mut self, mask: u64, levels: u64) {
+        let previous = banks(
+            gpio_pin_level_lo_of(&self.resolved_gpio),
+            gpio_pin_level_lo_of(&self.resolved_gpio_hi),
+        );
+        self.periph
+            .io_bank0
+            .pads
+            .external(mask & ((1 << 48) - 1), levels);
+        let levels = self.periph.io_bank0.pads.floating(previous);
         self.periph.sio.set_host_input(levels);
+        self.resolved_gpio.set_input(levels as u32);
+        self.resolved_gpio_hi.set_input((levels >> 32) as u32);
         if self.periph.io_bank0.irq_enabled() {
             self.sample_gpio_irq();
         }
         self.sync_spi_pads();
+        if self.periph.i2c_bus.wired() {
+            self.periph.sync_i2c(self.current_tick.0);
+        }
     }
     pub fn new() -> Self {
         Self::with_arch(ArchSel::default())
@@ -2857,7 +2894,12 @@ impl Rp2350System {
                 sysctrl: periph_sysctrl,
                 qmi: Some(crate::qmi::Qmi::with_capacity(RP2350_MEMORY_MAP.xip_size)),
                 sio: Sio::with_e2(errata.has(crate::errata::RP2350_E2)),
-                io_bank0: IoBank0::new(IO_BANK0_BASE, GPIO_COUNT),
+                io_bank0: {
+                    let mut io = IoBank0::new(IO_BANK0_BASE, GPIO_COUNT);
+                    io.pads = mimop_rp_common::pads::PadBank::rp2350();
+                    io.pads.e9 = errata.has(crate::errata::RP2350_E9);
+                    io
+                },
                 uart0: Uart::with_sys_clk_hz(crate::timer::SYS_CLK_HZ).with_tx_wire_enabled(),
                 uart1: Uart::with_sys_clk_hz(crate::timer::SYS_CLK_HZ).with_tx_wire_enabled(),
                 spi_bus: Default::default(),
@@ -3411,28 +3453,6 @@ impl Rp2350System {
         }) {
             bits.record(Leniency::PwmDreqUnmodelled);
         }
-        let pads = &self.periph.sysctrl.pads.bank0;
-        let driven_lo = self.resolved_gpio.oe();
-        let driven_hi = self.resolved_gpio_hi.oe();
-        if (0..48).any(|pin| {
-            let oe = if pin < 32 {
-                driven_lo & (1 << pin) != 0
-            } else {
-                driven_hi & (1 << (pin - 32)) != 0
-            };
-            oe && pads[pin + 1] & 0x180 != 0
-                || if pin < 32 {
-                    self.periph.sysctrl.pads.input_read_lo
-                        && driven_lo & (1 << pin) == 0
-                        && pads[pin + 1] & 0x40 == 0
-                } else {
-                    self.periph.sysctrl.pads.input_read_hi
-                        && driven_hi & (1 << (pin - 32)) == 0
-                        && pads[pin + 1] & 0x40 == 0
-                }
-        }) {
-            bits.record(Leniency::PadIsolationIgnored);
-        }
         if self
             .periph
             .sysctrl
@@ -3874,6 +3894,16 @@ impl Rp2350System {
 
     #[inline(always)]
     fn resolve_dirty_gpio(&mut self) {
+        if self.periph.io_bank0.pads.history_dependent() {
+            let previous = banks(
+                gpio_pin_level_lo_of(&self.resolved_gpio),
+                gpio_pin_level_lo_of(&self.resolved_gpio_hi),
+            );
+            self.periph.refresh_pad_input(previous);
+        }
+        self.resolved_gpio.set_input(self.periph.sio.gpio.input());
+        self.resolved_gpio_hi
+            .set_input(self.periph.sio.gpio_hi.input());
         resolve_gpio_with(
             &self.periph,
             &mut self.resolved_gpio,
@@ -3900,7 +3930,9 @@ impl Rp2350System {
         if self.gpio_dirty {
             self.resolve_dirty_gpio();
         }
-        let relocated = self.periph.relocated() || self.periph.io_bank0.has_overrides();
+        let relocated = self.periph.relocated()
+            || self.periph.io_bank0.has_overrides()
+            || self.periph.io_bank0.pads.ie != (1 << 48) - 1;
         self.periph.step_pio(
             self.current_tick,
             &self.resolved_gpio,
@@ -6303,7 +6335,16 @@ impl Rp2350System {
     /// channel ready, only a due PIO step can assert DREQ in the window and
     /// DMA rechecks on the following tick.
     fn cpu_only_window(&mut self, limit: Tick) -> Option<(Tick, bool, bool)> {
-        if self.periph.io_bank0.needs_precise_gpio() {
+        if self.periph.io_bank0.needs_precise_gpio()
+            || (pio_next_due(&self.periph) != u64::MAX
+                && !self.periph.io_bank0.pads.ie
+                    & (banks(
+                        self.periph.sio.gpio.input(),
+                        self.periph.sio.gpio_hi.input(),
+                    ) | !self.periph.io_bank0.func_mask(31))
+                    & ((1 << 48) - 1)
+                    != 0)
+        {
             return None;
         }
         const FIFO_IRQ: u32 = 1 << SIO_IRQ_FIFO;
@@ -7208,15 +7249,9 @@ impl<'a, L> SystemBus<'a, L> {
                     self.effects.fifo_drained = true;
                 }
                 let value = match offset & !3 {
-                    0x004 => {
-                        self.periph.sysctrl.pads.input_read_lo = true;
-                        sio_pad_input(self.periph, offset)
-                            .unwrap_or_else(|| self.periph.sio.read(local.core_id, offset))
-                    }
-                    0x008 => {
-                        self.periph.sysctrl.pads.input_read_hi = true;
-                        self.periph.sio_debug_read(local.core_id, 0x008)
-                    }
+                    0x004 => sio_pad_input(self.periph, offset)
+                        .unwrap_or_else(|| self.periph.sio.read(local.core_id, offset)),
+                    0x008 => self.periph.sio_debug_read(local.core_id, 0x008),
                     _ => self.periph.sio.read(local.core_id, offset),
                 };
                 Some(value)
@@ -7542,6 +7577,12 @@ impl<'a, L> SystemBus<'a, L> {
                     return false;
                 }
                 let handled = sysctrl::write(self.periph, addr, value, write_kind, self.tick.0);
+                if (0x4003_8004..=0x4003_80c0).contains(&addr) {
+                    self.effects.gpio_dirty = true;
+                    if self.periph.i2c_bus.wired() {
+                        self.periph.sync_i2c(self.tick.0);
+                    }
+                }
                 // Unsupported OTP programming (§13) and glitch resets (§10.9)
                 // must halt regardless of which code issued the write.
                 if self.periph.sysctrl.rom.has_pending_action() {
@@ -9344,6 +9385,7 @@ mod tests {
     #[test]
     fn first_quiet_pio_resolve_primes_high_gpio_bank() {
         let mut sys = Rp2350System::new();
+        enable_pads(&mut sys, &[25, 32]);
         sys.bus
             .sram_mut()
             .load(0x2000_0000, &0xe7feu16.to_le_bytes());
@@ -9856,6 +9898,7 @@ mod tests {
     #[test]
     fn funcsel_gates_resolved_gpio() {
         let mut sys = Rp2350System::new();
+        enable_pads(&mut sys, &[25]);
         // Drive GPIO25 from SIO without selecting FUNCSEL=SIO.
         sys.periph.sio.write(0, 0x038, 1 << 25); // OE_SET
         sys.periph.sio.write(0, 0x018, 1 << 25); // OUT_SET
@@ -9916,6 +9959,7 @@ mod tests {
     fn hi_bank_funcsel_gates_resolved_gpio() {
         // Drive GPIO40 (hi-bank bit 8) from SIO without FUNCSEL=SIO.
         let mut sys = Rp2350System::new();
+        enable_pads(&mut sys, &[40]);
         sys.periph.sio.write(0, 0x03C, 1 << 8); // GPIO_HI_OE_SET, hi bit8 == GPIO40
         sys.periph.sio.write(0, 0x01C, 1 << 8); // GPIO_HI_OUT_SET, hi bit8 == GPIO40
         sys.resolve_gpio();
@@ -9941,6 +9985,7 @@ mod tests {
     #[test]
     fn lo_and_hi_banks_are_independent() {
         let mut sys = Rp2350System::new();
+        enable_pads(&mut sys, &[25, 32]);
         // Configure GPIO25 (lo bank) and GPIO32 (hi bank, hi bit0).
         sys.periph
             .io_bank0
@@ -9972,6 +10017,7 @@ mod tests {
     #[test]
     fn hi_bank_oe_reflected_in_resolved_state() {
         let mut sys = Rp2350System::new();
+        enable_pads(&mut sys, &[47]);
         sys.periph
             .io_bank0
             .write(IO_BANK0_BASE + 0x004 + 47 * 8, FUNCSEL_SIO as u32);
@@ -12340,6 +12386,7 @@ mod tests {
 
     /// Set IO_BANK0 GPIOx_CTRL.FUNCSEL for `pin` (lo bank, GPIO0-31).
     fn set_funcsel(sys: &mut Rp2350System, pin: u32, funcsel: u8) {
+        enable_pads(sys, &[pin]);
         sys.periph
             .io_bank0
             .write(IO_BANK0_BASE + 0x004 + pin * 8, funcsel as u32);
@@ -15196,6 +15243,7 @@ mod host_input_contract_tests {
     #[test]
     fn high_bank_overrides_after_null_function() {
         let mut sys = Rp2350System::new();
+        enable_pads(&mut sys, &[40]);
         let addr = IO_BANK0_BASE + 8 * 40;
         sys.periph
             .io_bank0
@@ -15209,6 +15257,7 @@ mod host_input_contract_tests {
     #[test]
     fn sio_bus_reads_input_and_output_pad_levels() {
         let mut sys = Rp2350System::new();
+        enable_pads(&mut sys, &[3, 35]);
         sys.set_external_gpio_input((1 << 3) | (1 << 35));
         assert_eq!(bus_read(&mut sys, 4) & 8, 8);
         assert_eq!(sys.periph.sio_debug_read(0, 4) & 8, 8);
@@ -15241,6 +15290,7 @@ mod host_input_contract_tests {
     #[test]
     fn pio_wait_and_in_sample_host_change() {
         let mut sys = Rp2350System::new();
+        enable_pads(&mut sys, &[3]);
         sys.bus
             .sram_mut()
             .load(0x2000_0000, &0xe7feu16.to_le_bytes());
@@ -15265,6 +15315,7 @@ mod host_input_contract_tests {
     #[test]
     fn sio_input_reflects_pio_driven_pad() {
         let mut sys = Rp2350System::new();
+        enable_pads(&mut sys, &[0]);
         sys.bus
             .sram_mut()
             .load(0x2000_0000, &0xe7feu16.to_le_bytes());
@@ -15814,34 +15865,19 @@ mod host_input_contract_tests {
     }
 
     #[test]
-    fn pad_leniency_is_derived_from_live_output_state() {
+    fn pad_isolation_and_ie_gate_sio() {
         let mut sys = Rp2350System::new();
         sys.periph
             .io_bank0
             .write(IO_BANK0_BASE + 4, FUNCSEL_SIO as u32);
-        sys.periph.sio.write(0, 0x038, 1);
-        sys.resolve_gpio();
-        assert!(sys.leniencies().contains(&Leniency::PadIsolationIgnored));
-        sysctrl::write(&mut sys.periph, 0x4003_8004, 0x100, WriteKind::Clr, 0);
-        assert!(!sys.leniencies().contains(&Leniency::PadIsolationIgnored));
-    }
-
-    #[test]
-    fn pad_input_leniency_reflects_current_ie_bits_after_sio_read() {
-        let mut sys = Rp2350System::new();
-        assert!(!sys.leniencies().contains(&Leniency::PadIsolationIgnored));
-        assert_eq!(bus_read(&mut sys, 4), 0);
-        assert!(sys.leniencies().contains(&Leniency::PadIsolationIgnored));
-        for pin in 0..32 {
-            sysctrl::write(
-                &mut sys.periph,
-                0x4003_8004 + pin * 4,
-                0x40,
-                WriteKind::Set,
-                0,
-            );
+        sys.periph.sio.gpio.set_oe(1);
+        sys.periph.sio.gpio.set_out(1);
+        for (cfg, oe, input) in [(0x156, 0, 0), (0x16, 1, 0), (0x56, 1, 1), (0xd6, 0, 0)] {
+            sysctrl::write(&mut sys.periph, 0x4003_8004, cfg, WriteKind::Normal, 0);
+            sys.resolve_gpio();
+            assert_eq!(sys.resolved_gpio.oe(), oe);
+            assert_eq!(bus_read(&mut sys, 4), input);
         }
-        assert!(!sys.leniencies().contains(&Leniency::PadIsolationIgnored));
     }
     fn variant_read32(sys: &mut Rp2350System, addr: u32) -> u32 {
         let mut effects = BusEffects::default();

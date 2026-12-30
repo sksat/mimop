@@ -47,6 +47,9 @@ mpu_region:
     ldr  r1, =0x400280CC            @ IO_BANK0 GPIO25_CTRL
     movs r0, #5
     str  r0, [r1]
+    ldr  r1, =0x40038068            @ §9.7 GPIO25 IE, clear ISO
+    movs r0, #0x56
+    str  r0, [r1]
     @ GPIO25 output enable
     ldr  r0, =(1 << 25)
     ldr  r1, =0xD0000038            @ SIO GPIO_OE_SET

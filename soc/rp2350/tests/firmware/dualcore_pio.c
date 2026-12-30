@@ -88,6 +88,7 @@ static void core1_main(void) { compute(1); }
 void reset_handler(void) {
     // Set GPIO25 function to PIO0 (function 6)
     GPIO25_CTRL = 6;
+    *(volatile uint32_t *)(0x40038004u + 4u * 25) = 0x56; // §9.7 clear ISO
 
     // Load PIO program into instruction memory
     PIO0_INSTR_MEM0 = PIO_SET_PINS_1;  // addr 0: set pins, 1

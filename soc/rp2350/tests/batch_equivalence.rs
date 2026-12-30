@@ -12,6 +12,16 @@ use mimop_testkit::firmware::{SdkElfs, build_pico_sdk_rp2350};
 use std::hash::{Hash, Hasher};
 use std::sync::OnceLock;
 
+// RP2350 §§9.7, 9.11.3: selecting a function alone leaves ISO set.
+fn enable_pad(p: &mut mimop_rp2350::system::Peripherals, pin: u32) {
+    mimop_rp2350::sysctrl::write(p, 0x4003_8004 + 4 * pin, 0x56, WriteKind::Normal, 0);
+}
+
+fn route_pad(p: &mut mimop_rp2350::system::Peripherals, pin: u32, func: u32) {
+    p.io_bank0.write(0x4002_8004 + 8 * pin, func);
+    enable_pad(p, pin);
+}
+
 fn rom_flash_sdk(multicore: bool) -> Option<Rp2350System> {
     let path = mimop_testkit::bootrom::supplied_rp2350_rom()?;
     let fw = sdk_firmware()?;
@@ -253,7 +263,7 @@ fn rom_flash_pwm_window(routed: bool, sysresetreq: bool) -> Rp2350System {
     };
     core1.reg.set_pc(0x180);
     if routed {
-        sys.periph.io_bank0.write(0x4002_8004, 4);
+        route_pad(&mut sys.periph, 0, 4);
     }
     let pwm = sys.periph.pwm_mut();
     pwm.write(0x04, 4 << 4);
@@ -313,8 +323,8 @@ fn pwm_routed_edges_batch_and_match_each_tick() {
         for inverted_a in [false, true] {
             let make = || {
                 let mut sys = parked_loop();
-                sys.periph.io_bank0.write(0x4002_8004, 4);
-                sys.periph.io_bank0.write(0x4002_800c, 4);
+                route_pad(&mut sys.periph, 0, 4);
+                route_pad(&mut sys.periph, 1, 4);
                 let pwm = sys.periph.pwm_mut();
                 pwm.write(0x04, 2 << 4);
                 pwm.write(0x0c, 3 | (5 << 16));
@@ -365,9 +375,9 @@ fn pwm_pio_overlap(routed: bool, dual_core: bool) -> Rp2350System {
     } else {
         parked_loop()
     };
-    sys.periph.io_bank0.write(0x4002_8004 + 25 * 8, 6);
+    route_pad(&mut sys.periph, 25, 6);
     if routed {
-        sys.periph.io_bank0.write(0x4002_8004 + 2 * 8, 4);
+        route_pad(&mut sys.periph, 2, 4);
     }
     arm_pio(
         &mut sys.periph.pio0,
@@ -398,7 +408,7 @@ fn pwm_pio_overlapping_resolves_match_each_tick() {
 fn pwm_pio_unrouted_poll_fast_forward_counts_resolves() {
     let make = || {
         let mut sys = poll_case(&POLL_SPIN, |sys| {
-            sys.periph.io_bank0.write(0x4002_8004 + 25 * 8, 6);
+            route_pad(&mut sys.periph, 25, 6);
             arm_pio(
                 &mut sys.periph.pio0,
                 &[0xe081, 0xe301, 0xe300],
@@ -521,7 +531,7 @@ fn pwm_dma_cc_write_escapes_and_matches() {
 fn pio_waits_on_pwm_pad_while_cpu_batches() {
     let make = || {
         let mut sys = parked_loop();
-        sys.periph.io_bank0.write(0x4002_8004, 4);
+        route_pad(&mut sys.periph, 0, 4);
         let pwm = sys.periph.pwm_mut();
         pwm.write(0x04, 2 << 4);
         pwm.write(0x0c, 3);
@@ -570,7 +580,7 @@ fn pwm_wrap_deadline_enters_hand_assembled_handlers() {
                 .load(handler + 20, &0x400a_80f4u32.to_le_bytes());
             sys.scs0.write(0xD08, vtor);
             sys.nvic0.write_reg(0x100, 1 << (8 + bank));
-            sys.periph.io_bank0.write(0x4002_8004, 4);
+            route_pad(&mut sys.periph, 0, 4);
             let pwm = sys.periph.pwm_mut();
             pwm.write(4, 0x20);
             pwm.write(0x0c, 1);
@@ -992,6 +1002,7 @@ fn host_input_change_between_windows_matches_step_one() {
     let mut reference = parked_loop();
     let mut candidate = parked_loop();
     for sys in [&mut reference, &mut candidate] {
+        enable_pad(&mut sys.periph, 3);
         sys.periph.pio0.instr_mem[0] = 0x20a0;
         sys.periph.pio0.instr_mem[1] = 0x4001;
         sys.periph.pio0.instr_mem[2] = 0x0002;
@@ -1650,7 +1661,7 @@ fn arm_pio(block: &mut PioBlock, program: &[u16], divider: u16, pin: u8, tick: T
 
 fn pio_loop() -> Rp2350System {
     let mut sys = parked_loop();
-    sys.periph.io_bank0.write(0x4002_8004 + 25 * 8, 6);
+    route_pad(&mut sys.periph, 25, 6);
     arm_pio(
         &mut sys.periph.pio0,
         &[0xE081, 0xE001, 0xE000],
@@ -2617,7 +2628,7 @@ fn pio_fifo_side_effects_and_host_gpio_pokes() {
 
     let host_poke = || {
         let mut sys = pio_loop();
-        sys.periph.io_bank0.write(0x4002_8004, 5); // GPIO0 switches to SIO
+        route_pad(&mut sys.periph, 0, 5); // GPIO0 switches to SIO
         sys.periph.sio.gpio.set_out(1);
         sys.periph.sio.gpio.set_oe(1);
         sys
@@ -2638,7 +2649,7 @@ fn dual_core_cpu_only_txf_keeps_gpio_settled() {
             dual(a, b, |sys| {
                 cpu(sys, writer).reg.r[0] = 0x55;
                 cpu(sys, writer).reg.r[1] = 0x5020_0010;
-                sys.periph.io_bank0.write(0x4002_8004, 5);
+                route_pad(&mut sys.periph, 0, 5);
                 sys.periph.sio.gpio.set_out(1);
                 sys.periph.sio.gpio.set_oe(1);
             })
@@ -2655,7 +2666,7 @@ fn dual_core_cpu_only_txf_keeps_gpio_settled() {
 fn pio_oe_only_changes_are_resolved() {
     let make = || {
         let mut sys = parked_loop();
-        sys.periph.io_bank0.write(0x4002_8004, 6);
+        route_pad(&mut sys.periph, 0, 6);
         arm_pio(
             &mut sys.periph.pio0,
             &[0xE001, 0xE081, 0xE080],
@@ -2680,7 +2691,7 @@ fn pio_oe_only_changes_are_resolved() {
 fn pio1_only_inline_window() {
     let make = || {
         let mut sys = parked_loop();
-        sys.periph.io_bank0.write(0x4002_8004, 7); // GPIO0 = PIO1
+        route_pad(&mut sys.periph, 0, 7); // GPIO0 = PIO1
         arm_pio(
             &mut sys.periph.pio1,
             &[0xE081, 0xE001, 0xE000],
@@ -2700,7 +2711,7 @@ fn pio1_only_inline_window() {
 fn pio2_only_inline_window() {
     let make = || {
         let mut sys = parked_loop();
-        sys.periph.io_bank0.write(0x4002_8004, 8); // GPIO0 = PIO2
+        route_pad(&mut sys.periph, 0, 8); // GPIO0 = PIO2
         arm_pio(
             &mut sys.periph.pio2,
             &[0xE081, 0xE001, 0xE000],
@@ -2843,7 +2854,7 @@ fn pio_fused_slow_exit_and_gpio_mmio() {
 
     let pre_resolve = || {
         let mut sys = parked_loop();
-        sys.periph.io_bank0.write(0x4002_8004, 5); // GPIO0 = SIO
+        route_pad(&mut sys.periph, 0, 5); // GPIO0 = SIO
         sys.periph.sio.write(0, 0x030, 1); // GPIO0 output enable
         arm_pio(&mut sys.periph.pio0, &[0x4001], 1, 0, Tick(0)); // IN PINS, 1
         // STR r0,[r1]; LDR r2,[r3]; B <self>.
@@ -4072,7 +4083,7 @@ fn mmio_write_by_either_core_ends_batch() {
                     w.reg.r[0] = target;
                     w.reg.r[1] = value;
                     w.reg.r[7] = 0x2001_0000;
-                    s.periph.io_bank0.write(0x4002_8004, 5); // GPIO0 FUNCSEL = SIO
+                    route_pad(&mut s.periph, 0, 5); // GPIO0 FUNCSEL = SIO
                     s.periph.sio.write(0, 0x038, 1); // GPIO_OE_SET
                     nvic(s, writer_core).write_reg(0x100, 1 << 5);
                 });
@@ -5263,7 +5274,7 @@ fn fused_pio_window_ends_at_systick_deadline() {
         });
         load(&[0x3501, 0x4770], 0x2000_0200, &mut sys);
         vector(&mut sys, 15, 0x2000_0200);
-        sys.periph.io_bank0.write(0x4002_8004 + 25 * 8, 6);
+        route_pad(&mut sys.periph, 25, 6);
         arm_pio(
             &mut sys.periph.pio0,
             &[0xE081, 0xE001, 0xE000],
@@ -5443,7 +5454,7 @@ fn short_batches_back_off() {
 fn pio_fractional_delay_and_sideset() {
     let make = || {
         let mut sys = parked_loop();
-        sys.periph.io_bank0.write(0x4002_8004 + 25 * 8, 6);
+        route_pad(&mut sys.periph, 25, 6);
         let pio = &mut sys.periph.pio0;
         arm_pio(pio, &[0xF201, 0xE200], 1, 25, Tick(0));
         pio.clkdiv[0].frac = 0x55;
@@ -5761,7 +5772,7 @@ fn fused_dual_core1_vfp_gate() {
 fn fused_dual_inline_pio_toggle() {
     let make = || {
         dual(&COUNTER, &COUNTER, |s| {
-            s.periph.io_bank0.write(0x4002_8004, 6);
+            route_pad(&mut s.periph, 0, 6);
             arm_pio(&mut s.periph.pio0, &[0xe081, 0xe001, 0xe000], 1, 0, Tick(0));
         })
     };
@@ -6748,7 +6759,7 @@ proptest::proptest! {
             } else {
                 32 + (slice - 8) * 2 + if alias { 8 } else { 0 }
             } + route_b as u32;
-            sys.periph.io_bank0.write(0x4002_8004 + pin * 8, 4);
+            route_pad(&mut sys.periph,pin,4);
             let off = slice * 0x14;
             let pwm = sys.periph.pwm_mut();
             pwm.write(off + 4, div_int * 16 + frac);
@@ -8426,7 +8437,10 @@ fn blocks_irq_deadlines_and_handler_bl() {
 }
 
 fn pio_blink(s: &mut Rp2350System) {
-    s.periph.io_bank0.write(0x4002_8004 + 25 * 8, 6);
+    for pin in [7, 8] {
+        enable_pad(&mut s.periph, pin);
+    }
+    route_pad(&mut s.periph, 25, 6);
     let pio = &mut s.periph.pio0;
     arm_pio(pio, &[0xe001, 0xe000], 1, 25, Tick(0));
     pio.write_reg(0xd8, 0xe081, WriteKind::Normal, Tick(0)); // SET PINDIRS, 1
@@ -8441,7 +8455,7 @@ fn idle_spin_window_boundaries() {
                     if blink {
                         pio_blink(s);
                         s.set_external_gpio_input((1 << 25) | (1 << 7));
-                        s.periph.io_bank0.write(0x4002_8004, 5);
+                        route_pad(&mut s.periph, 0, 5);
                         s.periph.sio.gpio.set_out(1);
                         s.periph.sio.gpio.set_oe(1);
                     }
@@ -8493,7 +8507,7 @@ fn idle_spin_with_other_pad_sources() {
             single(&[0xe7fe], |s| {
                 pio_blink(s);
                 if routed {
-                    s.periph.io_bank0.write(0x4002_8004, 4);
+                    route_pad(&mut s.periph, 0, 4);
                 }
                 let pwm = s.periph.pwm_mut();
                 pwm.write(4, 2 << 4);
@@ -8636,7 +8650,7 @@ fn blocks_cross_pio_delays_with_lazy_pwm() {
         let s = block_case(
             || {
                 single(&ALU_LOOP, |s| {
-                    s.periph.io_bank0.write(0x4002_8004, 4);
+                    route_pad(&mut s.periph, 0, 4);
                     let pwm = s.periph.pwm_mut();
                     pwm.write(4, 2 << 4);
                     pwm.write(0x0c, 16);
@@ -8695,6 +8709,7 @@ fn blocks_cross_fractional_pio_delays() {
 fn blocks_pio_gpio_wait_after_delays() {
     let make = || {
         single(&ALU_LOOP, |s| {
+            enable_pad(&mut s.periph, 3);
             let pio = &mut s.periph.pio0;
             pio.clkdiv[0].frac = 192;
             // WAIT GPIO3 follows the window boundary at tick 26, still in SET's delay.
@@ -8714,7 +8729,7 @@ fn blocks_dma_ws2812_delays() {
     let make = || {
         let mut s = dma_case(0x2000_0100, 0x5020_0010, 80, 2, 0);
         load(&ALU_LOOP, 0x2000_0000, &mut s);
-        s.periph.io_bank0.write(0x4002_8004 + 16 * 8, 6);
+        route_pad(&mut s.periph, 16, 6);
         let pio = &mut s.periph.pio0;
         pio.clkdiv[0].frac = 192;
         pio.write_reg(
@@ -8776,6 +8791,7 @@ fn blocks_pio_and_host_input() {
     for divider in [4, 64] {
         let make = || {
             let mut s = pio_loop();
+            enable_pad(&mut s.periph, 3);
             if divider == 64 {
                 s.periph.pio0.set_ctrl(0, Tick(0));
             }
@@ -9366,7 +9382,7 @@ fn dual_quantum_pio_cross_block() {
 fn dual_quantum_pio_pwm() {
     checked_dual_pio(|s| {
         pio_blink(s);
-        s.periph.io_bank0.write(0x4002_8004, 4);
+        route_pad(&mut s.periph, 0, 4);
         let pwm = s.periph.pwm_mut();
         pwm.write(4, 2 << 4);
         pwm.write(0x0c, 32);

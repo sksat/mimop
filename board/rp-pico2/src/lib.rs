@@ -110,7 +110,7 @@ impl BoardSystem for Pico2System {
     fn load_elf(&mut self, data: &[u8]) -> Result<LoadResult, String> {
         self.system.reset_for_load()?;
         self.system
-            .set_external_gpio_input(self.host_drive.drive & self.host_drive.level);
+            .set_gpio_drive(self.host_drive.drive, self.host_drive.level);
         for (channel, millivolts) in self.host_adc.iter().enumerate() {
             if let Some(mv) = millivolts {
                 self.system.periph.set_adc_channel_mv(channel, *mv);
@@ -975,7 +975,7 @@ impl mimop_core::board_io::BoardInput for Pico2System {
             }
         }
         self.system
-            .set_external_gpio_input(self.host_drive.drive & self.host_drive.level);
+            .set_gpio_drive(self.host_drive.drive, self.host_drive.level);
         Ok(())
     }
     fn set_adc_voltage(
@@ -1039,7 +1039,8 @@ mod board_io_detail_tests {
     fn firmware_samples_host_input_on_next_instruction() {
         let mut board = Pico2System::new();
         let pc = 0x2000_0000;
-        let code = [0x4801u16, 0x6801, 0xe7fe];
+        // RP2350 §9.7: enable GPIO2 input and release pad isolation first.
+        let code = [0x601au16, 0x4801, 0x6801, 0xe7fe];
         for (i, instruction) in code.iter().enumerate() {
             board
                 .soc_mut()
@@ -1057,6 +1058,9 @@ mod board_io_detail_tests {
         };
         core.reg.set_pc(pc);
         core.reg.set_sp_main(0x2008_0000);
+        core.reg.r[2] = 0x56;
+        core.reg.r[3] = 0x4003_800c;
+        BoardSystem::step_one(&mut board);
         board.drive_gpio(2, Some(true)).unwrap();
         BoardSystem::step_one(&mut board);
         BoardSystem::step_one(&mut board);

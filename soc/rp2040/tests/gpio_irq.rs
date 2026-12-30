@@ -18,7 +18,7 @@ fn check_edges(elf: &[u8], expected: &[u8]) {
         );
     }
     for input in [4, 0] {
-        sys.set_gpio_input(input);
+        sys.set_gpio_drive(if input == 4 { 12 } else { 4 }, input);
         end += 400_000;
         sys.run_until(Tick(end));
         assert!(!sys.is_halted(), "{:?}", sys.halt_reason());
@@ -42,6 +42,6 @@ fn hello_gpio_irq() {
 #[test]
 fn embassy_gpio_async() {
     if let Some(elf) = firmware::build_embassy(env!("CARGO_MANIFEST_DIR")).map(|fw| fw.gpio_async) {
-        check_edges(&elf, b"rise\nfall\n");
+        check_edges(&elf, b"released\nrise\npressed\nfall\nreleased\n");
     }
 }

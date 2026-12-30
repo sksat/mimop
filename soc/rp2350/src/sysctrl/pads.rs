@@ -10,8 +10,6 @@ pub struct Pads {
     #[serde(with = "mimop_core::state::array")]
     pub bank0: [u32; 51],
     qspi: [u32; 7],
-    pub input_read_lo: bool,
-    pub input_read_hi: bool,
 }
 
 impl Default for Pads {
@@ -24,8 +22,6 @@ impl Default for Pads {
             bank0,
             // §5.2.2 removes QSPI pad isolation before image boot.
             qspi: [0, 0x56, 0x56, 0x56, 0x5a, 0x5a, 0x5a],
-            input_read_lo: false,
-            input_read_hi: false,
         }
     }
 }
@@ -35,8 +31,6 @@ impl Pads {
         let reset = Self::default();
         if bank0 {
             self.bank0 = reset.bank0;
-            self.input_read_lo = false;
-            self.input_read_hi = false;
         }
         if qspi {
             self.qspi = reset.qspi;

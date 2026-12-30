@@ -228,6 +228,11 @@ pub(super) fn write(
                 .qspi
                 .reset_io(now, bus.flash_storage_mut().as_mut_slice());
         }
+        if asserted & (1 << 8) != 0 {
+            super::Rp2040System::reset_bank0_pads(periph);
+            effects.gpio_dirty = true;
+            effects.cpu_flags |= super::CPU_EFFECT_PAD_WRITE;
+        }
         if asserted & (1 << 9) != 0 {
             periph.qspi.reset_pads();
         }

@@ -228,6 +228,7 @@ fn linked_irq_bounds_dual_quantum_and_inline_dma() {
 fn disabled_sm_forced_instructions_sample_current_pads() {
     let mut s = parked();
     for base in [0, 16] {
+        enable_pads(&mut s, &[base + 2, base + 7]);
         sysbus_write32(&mut s, PIO1_BASE + 0x168, base);
         s.set_external_gpio_input(1 << (base + 2));
         // WAIT 1 JMPPIN + 2 uses the selected window even before the first SM clock.
