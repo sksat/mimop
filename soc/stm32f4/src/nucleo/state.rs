@@ -96,7 +96,7 @@ mod format_tests {
         const ID: &'static str = "nucleo-f411re";
         const SCHEMA_VERSION: u32 = 11;
     }
-    pub type NucleoF411reSystem = Nucleo64F4<NucleoF411re>;
+    type NucleoF411reSystem = Nucleo64F4<NucleoF411re>;
 
     use mimop_core::state::{firmware_fingerprint, state_payload_bytes};
 
