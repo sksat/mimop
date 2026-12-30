@@ -158,6 +158,7 @@ impl WindowIo {
 pub struct Atmega328pSystem {
     pub cpu: AvrCpuState,
     pub flash: Vec<u8>,
+    pub flash_controller: crate::flash_controller::AvrFlashController,
     /// Data bus and register mirror. The register shadow is synced on slow
     /// steps only and can lag fast CPU steps. Observe live data with
     /// [`Self::read_memory_u64`] or `BoardSystem::read_memory`.
@@ -253,6 +254,7 @@ impl Atmega328pSystem {
         Self {
             cpu: AvrCpuState::new(),
             flash: vec![0; FLASH_SIZE],
+            flash_controller: Default::default(),
             bus: Atmega328pBus::new(),
             decode_cache: DecodeCache::new(),
             gpio: AvrGpio::default(),
@@ -345,11 +347,18 @@ impl Atmega328pSystem {
     fn halt_on(&mut self, error: ExecError) {
         self.halted = true;
         self.halt_reason = Some(match error {
+            ExecError::Flash(reason) => {
+                self.cpu.pc -= 1;
+                format!(
+                    "unsupported: {reason} at byte address 0x{:04X}",
+                    self.cpu.pc * 2
+                )
+            }
             ExecError::Bus(error) => format!("Bus error: {error:?}"),
             ExecError::Unsupported { opcode } => {
                 self.cpu.pc -= 1;
                 let name = match opcode {
-                    0x95E8 | 0x95F8 => "SPM".into(),
+                    0x95F8 => "SPM".into(),
                     _ => format!("opcode 0x{opcode:04X}"),
                 };
                 let address = self.cpu.pc * 2;
@@ -358,6 +367,48 @@ impl Atmega328pSystem {
         });
     }
 
+    fn execute_slow(&mut self, insn: DecodedInsn) -> Result<ExecResult, ExecError> {
+        use DecodedInsn::*;
+        let pc = self.cpu.pc - 1;
+        let z = self.cpu.z_reg();
+        let now = self.current_tick.0;
+        let cycles = match insn {
+            Spm => {
+                let data = u16::from_le_bytes([self.cpu.r[0], self.cpu.r[1]]);
+                self.flash_controller
+                    .spm(pc, z, data, now)
+                    .map_err(ExecError::Flash)?;
+                4
+            }
+            Lpm | LpmZ { .. } | LpmZInc { .. } => {
+                let d = match insn {
+                    LpmZ { d } | LpmZInc { d } => d,
+                    _ => 0,
+                };
+                self.cpu.r[d as usize] = self
+                    .flash_controller
+                    .lpm(pc, z, now, &self.flash)
+                    .map_err(ExecError::Flash)?;
+                if matches!(insn, LpmZInc { .. }) {
+                    self.cpu.set_z_reg(z.wrapping_add(1));
+                }
+                3
+            }
+            _ => {
+                return execute::execute(
+                    &mut self.cpu,
+                    &mut self.bus,
+                    &AvrBusCtx,
+                    &self.flash,
+                    insn,
+                );
+            }
+        };
+        Ok(ExecResult {
+            cycles,
+            skip_next: false,
+        })
+    }
     /// Execute one instruction.
     ///
     /// Fetch → decode → advance PC → execute → sync peripherals → advance tick.
@@ -396,7 +447,7 @@ impl Atmega328pSystem {
         let result = if fast {
             Self::fast_execute(&mut self.cpu, &mut self.bus, &self.flash, insn)
         } else {
-            execute::execute(&mut self.cpu, &mut self.bus, &AvrBusCtx, &self.flash, insn)
+            self.execute_slow(insn)
         };
 
         match result {
@@ -549,7 +600,7 @@ impl Atmega328pSystem {
         self.sync_io_to_bus();
         self.bus.clear_dirty(); // After sync so pre_snapshot reflects current state
 
-        let result = execute::execute(&mut self.cpu, &mut self.bus, &AvrBusCtx, &self.flash, insn);
+        let result = self.execute_slow(insn);
 
         match result {
             Ok(ExecResult { cycles, skip_next }) => {
@@ -751,6 +802,7 @@ impl Atmega328pSystem {
             self.spi.next_event_in(),
             self.twi.next_event_in(),
             self.eeprom.next_event_in(),
+            self.flash_controller.next_event_in(self.current_tick.0),
             self.wdt.next_event_in(),
         ]
         .into_iter()
@@ -982,6 +1034,7 @@ impl Atmega328pSystem {
             self.usart0.tick();
             self.wdt.tick();
         }
+        self.flash_controller.advance(self.current_tick.0);
     }
 
     /// Bulk-advance every peripheral by `n` cycles. The peripherals are
@@ -1000,6 +1053,7 @@ impl Atmega328pSystem {
         self.eeprom.advance(n);
         self.usart0.advance(n);
         self.wdt.advance(n);
+        self.flash_controller.advance(self.current_tick.0);
     }
 
     /// Full state for differential tests, excluding bus I/O scratch and TWI bus model.
@@ -1275,6 +1329,7 @@ impl Atmega328pSystem {
                 self.adc.aden(),
                 self.adc.selected_channel_mv(),
             ),
+            0x57 => Some(self.flash_controller.csr()),
             0x3f..=0x42 => self.eeprom.io_read_raw(addr),
             0x3b..=0x3d | 0x68..=0x69 | 0x6b..=0x6d => self.extint.io_read_raw(addr),
             0x54 | 0x60 => self.wdt.io_read_raw(addr),
@@ -1337,6 +1392,7 @@ impl Atmega328pSystem {
                 self.ac.io_read_raw(addr, acme, aden, channel_mv).unwrap(),
             );
         }
+        self.bus.io_write(0x57, self.flash_controller.csr());
         mirror!(self.eeprom, io_read_raw, [0x3f, 0x40, 0x41, 0x42]);
         mirror!(
             self.extint,
@@ -1506,13 +1562,25 @@ impl Atmega328pSystem {
             }
         }
 
+        // §§8.6, 27.8.8: the two programming interfaces exclude each other.
+        if self.bus.is_io_dirty(0x57) && !self.eeprom.is_busy() {
+            self.flash_controller.arm(io[0x37], self.current_tick.0);
+        }
         // EEPROM: forward dirty register writes. Order EEDR/EEAR before EECR
         // so an EECR write that starts a program cycle latches the freshly
         // written address/data (only one I/O register is written per AVR
         // instruction, but the ordering is kept for safety).
         for addr in [0x40u32, 0x41, 0x42, 0x3F] {
             if self.bus.is_io_dirty(addr) {
-                self.eeprom.io_write(addr, io[(addr - 0x20) as usize]);
+                let mut value = io[(addr - 0x20) as usize];
+                if addr == 0x3f && self.flash_controller.enabled() {
+                    value &= !2;
+                }
+                let busy = self.eeprom.is_busy();
+                self.eeprom.io_write(addr, value);
+                if !busy && self.eeprom.is_busy() {
+                    self.flash_controller.clear_buffer();
+                }
             }
         }
         // If the EECR write performed an EERE-driven cell read, the AVR halts
@@ -1703,6 +1771,7 @@ impl Atmega328pSystem {
         let Self {
             cpu,
             flash,
+            flash_controller: _,
             bus,
             decode_cache: _, // cache: cold DecodeCache::new() is safe
             gpio,
@@ -2229,7 +2298,7 @@ mod tests {
             |sys| sys.run_until(Tick(1000)),
         ];
         for (opcode, name) in [
-            (0x95E8u16, "SPM"),
+            (0x95E8u16, "SPM outside boot section"),
             (0x95F8, "SPM"),
             (0x0001, "opcode 0x0001"),
         ] {

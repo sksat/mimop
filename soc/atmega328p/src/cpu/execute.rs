@@ -25,6 +25,7 @@ pub struct ExecResult {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ExecError {
     Bus(BusError),
+    Flash(&'static str),
     /// `SPM`, or an opcode the ATmega328P does not define.
     Unsupported {
         opcode: u16,
@@ -774,6 +775,7 @@ pub(crate) fn execute_inline<Ctx, B: BusAccessor<Ctx> + ?Sized>(
             ok(4)
         }
 
+        DecodedInsn::Spm => Err(ExecError::Unsupported { opcode: 0x95e8 }),
         DecodedInsn::Unknown { opcode } => Err(ExecError::Unsupported { opcode }),
     }
 }

@@ -234,7 +234,7 @@ fn all_entries_have_consistent_mask_pattern() {
 /// they need a second word and are not in the matcher's 16-bit-only
 /// coverage. Skipped via `decoded.words == 2`.
 ///
-/// Remaining decoder-only words come from deliberate operand-domain
+/// Remaining decoder-only words come from system effects and operand-domain
 /// restrictions recorded as `CoverageGapReason` values. A changed count
 /// requires reviewing the affected restriction before updating the snapshot.
 #[test]
@@ -272,7 +272,7 @@ fn match_word_agrees_with_decoder_on_avr16() {
     }
 
     // Only `(kind, count)` is enforced; each reason documents the matching
-    // spec's intentional operand-domain restriction.
+    // gap in CPU-only spec coverage.
     let reg_d_narrow = CoverageGapReason::RegisterDomainNarrowing { operand: "d" };
     let imm_a_narrow = CoverageGapReason::ImmediateRangeNarrowing { operand: "a" };
     let imm_d_narrow = CoverageGapReason::ImmediateRangeNarrowing { operand: "d" };
@@ -297,6 +297,7 @@ fn match_word_agrees_with_decoder_on_avr16() {
         (InsnKind::StZDec, 6, reg_d_narrow),
         (InsnKind::StdZ, 384, reg_d_narrow),
         (InsnKind::LpmZInc, 2, reg_d_narrow),
+        (InsnKind::Spm, 1, CoverageGapReason::SystemLevelSemantics),
         (InsnKind::In, 96, imm_a_narrow),
         (InsnKind::Out, 608, imm_a_narrow),
     ];

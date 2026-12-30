@@ -150,6 +150,8 @@ pub enum DecodedInsn {
     LpmZInc { d: u8 },
     /// LPM R0, Z (1001_0101_1100_1000) — implicit R0
     Lpm,
+    /// SPM (AVRe)
+    Spm,
     /// PUSH Rr (1001_001r_rrrr_1111)
     Push { r: u8 },
     /// POP Rd (1001_000d_dddd_1111)
@@ -269,6 +271,7 @@ pub enum InsnKind {
     LpmZ,
     LpmZInc,
     Lpm,
+    Spm,
     Push,
     Pop,
     In,
@@ -361,6 +364,7 @@ impl DecodedInsn {
             DecodedInsn::LpmZ { .. } => InsnKind::LpmZ,
             DecodedInsn::LpmZInc { .. } => InsnKind::LpmZInc,
             DecodedInsn::Lpm => InsnKind::Lpm,
+            DecodedInsn::Spm => InsnKind::Spm,
             DecodedInsn::Push { .. } => InsnKind::Push,
             DecodedInsn::Pop { .. } => InsnKind::Pop,
             DecodedInsn::In { .. } => InsnKind::In,
@@ -880,6 +884,12 @@ fn decode_1001(word1: u16, word2: u16) -> Decoded {
                 0x9598 => {
                     return Decoded {
                         insn: DecodedInsn::Break,
+                        words: 1,
+                    };
+                }
+                0x95E8 => {
+                    return Decoded {
+                        insn: DecodedInsn::Spm,
                         words: 1,
                     };
                 }

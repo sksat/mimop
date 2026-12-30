@@ -121,6 +121,10 @@ fn classify(insn: DecodedInsn) -> Class {
         | Cbi { .. }
         | Sbic { .. }
         | Sbis { .. }
+        | Spm
+        | Lpm
+        | LpmZ { .. }
+        | LpmZInc { .. }
         | Wdr
         | Sleep
         | Break

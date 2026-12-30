@@ -1,0 +1,88 @@
+use mimop_atmega328p::system::Atmega328pSystem as System;
+use mimop_core::time::Tick;
+
+const OUT: u16 = 0xbf07; // OUT SPMCSR, r16
+const SPM: u16 = 0x95e8;
+const LPM: u16 = 0x95c8;
+const BOOT: u32 = 0x3f00;
+fn program(code: &[u16], csr: u8, z: u16) -> System {
+    let mut s = System::new();
+    s.load_flash(
+        0x7e00,
+        &code
+            .iter()
+            .flat_map(|w| w.to_le_bytes())
+            .collect::<Vec<_>>(),
+    );
+    s.cpu.pc = BOOT;
+    s.cpu.r[16] = csr;
+    s.cpu.set_z_reg(z);
+    s
+}
+fn steps(s: &mut System, n: usize) {
+    for _ in 0..n {
+        assert!(s.step_one().is_some(), "{:?}", s.halt_reason());
+    }
+}
+#[test]
+fn special_lpm() {
+    for (cmd, z, expected) in [
+        (9, 0, 255),
+        (9, 1, 255),
+        (9, 2, 253),
+        (9, 3, 223),
+        (33, 0, 30),
+        (33, 2, 149),
+        (33, 4, 15),
+    ] {
+        let mut s = program(&[OUT, 0, 0, LPM, 0xb717], cmd, z);
+        s.run_until(Tick(7));
+        assert_eq!((s.cpu.r[0], s.cpu.r[17]), (expected, 0));
+    }
+    let mut s = program(&[OUT, 0, 0, 0, LPM], 9, 0);
+    s.flash[0] = 42;
+    steps(&mut s, 5);
+    assert_eq!(s.cpu.r[0], 42);
+    let mut s = program(&[OUT, LPM], 33, 3);
+    s.run_until(Tick(10));
+    assert!(s.halt_reason().unwrap().contains("signature"));
+}
+#[test]
+fn arm_window_and_duplicate_load() {
+    for delay in [3, 4] {
+        let mut code = vec![OUT];
+        code.resize(delay + 1, 0);
+        code.extend([SPM, OUT, SPM]);
+        let mut s = program(&code, 1, 0);
+        steps(&mut s, delay + 3);
+        s.step_one();
+        assert_eq!(s.is_halted(), delay == 3);
+    }
+}
+#[test]
+fn section_locks() {
+    for (pc, z, bit) in [(0, 0x7e00, 5), (BOOT, 0, 3)] {
+        let mut s = program(&[LPM], 0, z);
+        s.load_flash(0, &LPM.to_le_bytes());
+        s.cpu.pc = pc;
+        s.flash_controller.fuses.lock = !(1 << bit);
+        s.step_one();
+        assert!(s.halt_reason().unwrap().contains("lock"));
+    }
+    for (z, bit) in [(0, 2), (0x7e00, 4)] {
+        let mut s = program(&[OUT, SPM], 3, z);
+        s.flash_controller.fuses.lock = !(1 << bit);
+        s.run_until(Tick(5));
+        assert!(s.halt_reason().unwrap().contains("lock"));
+    }
+}
+#[test]
+fn eeprom_blocks_special_read() {
+    let mut s = program(&[OUT, LPM], 9, 0);
+    s.flash[0] = 42;
+    s.eeprom.io_write(0x3f, 4);
+    s.eeprom.io_write(0x3f, 2);
+    assert!(s.eeprom.is_busy());
+    steps(&mut s, 2);
+    assert_eq!(s.cpu.r[0], 42);
+}

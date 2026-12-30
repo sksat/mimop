@@ -82,6 +82,70 @@ impl AvrFlashController {
             self.deadline = u64::MAX;
         }
     }
+    pub fn next_event_in(&self, now: u64) -> u64 {
+        self.deadline.saturating_sub(now)
+    }
+    pub fn enabled(&self) -> bool {
+        self.command & 1 != 0
+    }
+
+    // §§27.5, 27.8.9–10. General LB bits only constrain external programming.
+    pub fn lpm(&mut self, pc: u32, z: u16, now: u64, flash: &[u8]) -> Result<u8, &'static str> {
+        if self.special_read(now) {
+            let signature = self.command & 32 != 0;
+            self.arm(self.command & 128, now);
+            return if signature {
+                match z {
+                    0 => Ok(0x1e),
+                    1 => Ok(0x80),
+                    2 => Ok(0x95),
+                    4 => Ok(0x0f),
+                    _ => Err("reserved signature address"),
+                }
+            } else {
+                match z {
+                    0 => Ok(self.fuses.low),
+                    1 => Ok(self.fuses.lock),
+                    2 => Ok(self.fuses.extended),
+                    3 => Ok(self.fuses.high),
+                    _ => Err("reserved fuse address"),
+                }
+            };
+        }
+        let target = u32::from(z / 2) >= self.boot_start();
+        if target != (pc >= self.boot_start()) && self.fuses.lock & if target { 32 } else { 8 } == 0
+        {
+            return Err("LPM denied by boot lock bits");
+        }
+        Ok(flash.get(z as usize).copied().unwrap_or(0))
+    }
+
+    pub fn spm(&mut self, pc: u32, z: u16, data: u16, now: u64) -> Result<(), &'static str> {
+        if pc < self.boot_start() {
+            return Err("SPM outside boot section");
+        }
+        let cmd = self.command & 0x3f;
+        if matches!(cmd, 3 | 5)
+            && self.fuses.lock
+                & if u32::from(z / 2) >= self.boot_start() {
+                    16
+                } else {
+                    4
+                }
+                == 0
+        {
+            return Err("SPM denied by boot lock bits");
+        }
+        match cmd {
+            0 | 33 => return Ok(()),
+            1 => self.load(z, data)?,
+            17 => self.clear_buffer(),
+            3 | 5 | 9 => return Err("SPM programming not implemented"),
+            _ => return Err("reserved SPMCSR command"),
+        }
+        self.arm(self.command & 128, now);
+        Ok(())
+    }
 }
 #[cfg(test)]
 mod tests {
