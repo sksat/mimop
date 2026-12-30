@@ -114,8 +114,8 @@ fault = "watchdog-reset"
 
 ## Scenarios
 
-A scenario describes in TypeScript when the firmware gets an input and what it
-should do in response:
+With a scenario written in TypeScript, you can give the firmware inputs in response
+to what it does and check the results automatically:
 
 ```ts
 import type { Scenario } from "mimop-scenario";

@@ -192,7 +192,7 @@ mimop run fw.elf --uart 0=pty:/tmp/board
 
 ## シナリオ
 
-シナリオには、入力を与える条件と、期待する結果を TypeScript で記述します。
+TypeScript で書いたシナリオを使うと、ファームウェアの動作に合わせて入力を与え、その結果を自動で検査できます。
 次の例は、UART に `ready` が出力されてからボタン (GPIO2) を押し、100 ms 以内に LED (GPIO25) が点灯して `pressed` が出力されることを検査します。
 
 ```ts
@@ -218,7 +218,7 @@ GPIO、UART、ADC に加えて、Ethernet フレームの送受信や fault inje
 書き方は [Test firmware](docs/testing.md#scenarios)、例は [examples/scenarios](examples/scenarios) を参照してください。
 [ブラウザ版](#ブラウザ版) でも同じファイルを編集、実行できます。
 
-## 波形
+## 波形の記録と表示
 
 `--vcd` を指定すると、ピンや UART の信号を GTKWave や PulseView で開ける形式で記録します。
 上のシナリオの波形：
@@ -257,11 +257,11 @@ probe-rs run --probe 1d50:6018:127.0.0.1:2345 --protocol swd --chip STM32H743ZIT
 
 RP2040 での指定方法、watchpoint、humility、カバレッジ、プロファイルは [Inspect and debug](docs/debugging.md) を参照してください。
 
-## チップのリビジョンとエラッタ
+## Chip revision と errata
 
-RP2040 と RP2350 のエラッタの一部を再現します。どれを再現するかは `mimop errata` で確認できます。
-既定のリビジョンは RP2040 が B2、RP2350 が A4 です。
-`--stepping` でリビジョンを変更し、`--erratum` でエラッタを個別に切り替えます。
+RP2040 と RP2350 の errata の一部を再現します。どれを再現するかは `mimop errata` で確認できます。
+既定の revision は RP2040 が B2、RP2350 が A4 です。
+`--stepping` で revision を変更し、`--erratum` で errata を個別に切り替えます。
 
 ```sh
 mimop errata --board pico2

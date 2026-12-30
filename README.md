@@ -212,8 +212,8 @@ The Zephyr shell in a serial terminal:
 
 ## Scenarios
 
-A scenario describes in TypeScript when the firmware gets an input and what it should
-do in response. This one waits for `ready` on the UART, presses a
+With a scenario written in TypeScript, you can give the firmware inputs in response to
+what it does and check the results automatically. This one waits for `ready` on the UART, presses a
 button (GPIO2), and expects the LED (GPIO25) and the line `pressed` within 100 ms:
 
 ```ts
@@ -242,7 +242,7 @@ explains how to write them, and
 [examples/scenarios](https://github.com/sksat/mimop/blob/main/examples/scenarios)
 has more. The [browser version](#browser-version) edits and runs the same files.
 
-## Waveforms
+## Recording and viewing waveforms
 
 `--vcd` records pins, UART lines and other signals for GTKWave or PulseView. This is the
 scenario above:

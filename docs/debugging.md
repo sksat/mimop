@@ -22,7 +22,7 @@ RTT works on every board except the Arduino UNO.
 
 ## Waveforms
 
-The [README](../README.md#waveforms) shows an example. Pins are sampled between
+The [README](../README.md#recording-and-viewing-waveforms) shows an example. Pins are sampled between
 instructions, and UART lines are drawn from the bytes and the baud rate. PulseView may
 guess a very high sample rate; import with `-I vcd:downsample=N` then.
 
