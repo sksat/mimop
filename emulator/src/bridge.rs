@@ -193,7 +193,7 @@ fn push_json_string(json: &mut String, value: &str) {
     json.push('"');
 }
 
-/// Result of a bulk paced UART RX push ([`WebSystem::push_uart_rx_bytes`]).
+/// Result of a bulk paced UART RX push ([`Emulator::push_uart_rx_bytes`]).
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct UartRxPushSummary {
     /// Bytes queued on the virtual wire.
@@ -303,7 +303,7 @@ fn split_controls(bytes: &[u8]) -> Result<(&str, &[u8]), String> {
 }
 
 /// Board-agnostic system wrapper.
-pub struct WebSystem {
+pub struct Emulator {
     /// Canonical board name, kept so `load_elf` can reconstruct the
     /// board for a full state reset.
     name: String,
@@ -311,7 +311,7 @@ pub struct WebSystem {
     /// accessor it hands out must be able to write `read_offset` back),
     /// but hosts want a cheap `&self` capability check. Board RTT support
     /// is a static property of the board type, so caching once is sound —
-    /// `load_elf` rebuilds the same board kind via [`WebSystem::create`].
+    /// `load_elf` rebuilds the same board kind via [`Emulator::create`].
     rtt_capable: bool,
     board: Box<dyn WebBoard>,
     pub tap: Option<FrameTap>,
@@ -319,7 +319,7 @@ pub struct WebSystem {
     config: SessionConfig,
 }
 
-impl WebSystem {
+impl Emulator {
     pub fn new(board: &str) -> Result<Self, String> {
         let config = SessionConfig::default();
         let mut created = Self::create(board, &config)?;
@@ -1094,14 +1094,14 @@ impl WebSystem {
     /// `pub`: [`RttCapability`] holds a borrowed trait object and
     /// cannot cross the wasm-bindgen boundary; it is consumed only by
     /// `lib.rs`'s `load_elf` (for [`RttScanRange`]) and by
-    /// [`WebSystem::rtt_memory`] (for the polling loops).
+    /// [`Emulator::rtt_memory`] (for the polling loops).
     pub fn rtt_capability(&mut self) -> Option<RttCapability<'_>> {
         self.board.rtt_capability()
     }
 
     /// RTT-capable memory access, if the board supports RTT polling.
     ///
-    /// Convenience shim over [`WebSystem::rtt_capability`] so the polling
+    /// Convenience shim over [`Emulator::rtt_capability`] so the polling
     /// loops in `lib.rs` keep their tight `if let Some(mem) = …` shape.
     /// Deliberately an *inherent* method: [`BoardSystem`] itself exposes
     /// only the unified capability, so no board can advertise a memory
@@ -1138,7 +1138,7 @@ impl RttState {
     /// window the caller supplies (UI-4.5).
     ///
     /// The caller passes only the window — typically
-    /// `WebSystem::rtt_capability()?.scan_range`. The
+    /// `Emulator::rtt_capability()?.scan_range`. The
     /// `_SEGGER_RTT` address is resolved here from the same ELF, so
     /// callers neither parse the ELF twice nor get to supply a
     /// `symbol_addr` that this function would then discard (UI-4.5 (b)).
@@ -1274,7 +1274,7 @@ mod tests {
         elf[94..96].copy_from_slice(&0x6008u16.to_le_bytes());
         elf[96..98].copy_from_slice(&0xe7feu16.to_le_bytes());
         elf[100..104].copy_from_slice(&0x4006_c000u32.to_le_bytes());
-        let mut web = WebSystem::new("pico").unwrap();
+        let mut web = Emulator::new("pico").unwrap();
         web.set_mmio_policy(MmioPolicy::Lenient).unwrap();
         web.load_elf(&elf).unwrap();
         for _ in 0..3 {
@@ -1303,7 +1303,7 @@ mod tests {
 
     #[test]
     fn bus_devices_require_board_support_unless_empty() {
-        let mut web = WebSystem::new("arduino-uno").unwrap();
+        let mut web = Emulator::new("arduino-uno").unwrap();
         assert!(!web.bus_device_support());
         assert!(web.set_components(EEPROM).is_err());
         web.set_components(" \n\t").unwrap();
@@ -1312,7 +1312,7 @@ mod tests {
 
     #[test]
     fn bus_devices_validate_before_replacing_config() {
-        let mut web = WebSystem::new("nucleo-f411re").unwrap();
+        let mut web = Emulator::new("nucleo-f411re").unwrap();
         assert!(web.bus_device_support());
         web.set_components(SPI).unwrap();
         let before = web.config_json();
@@ -1337,7 +1337,7 @@ mod tests {
 
     #[test]
     fn bus_devices_apply_on_load_reload_and_rejected_image() {
-        let mut web = WebSystem::new("nucleo-f411re").unwrap();
+        let mut web = Emulator::new("nucleo-f411re").unwrap();
         web.set_components(&format!("24c02,sda=pb9,scl=pb8\n\n{SPI}"))
             .unwrap();
         assert_eq!(web.bus_devices_json(), "[]");
@@ -1368,11 +1368,11 @@ mod tests {
     #[test]
     fn bus_devices_restore_replaces_session_wiring() {
         let elf = stm32_elf();
-        let mut source = WebSystem::new("nucleo-f411re").unwrap();
+        let mut source = Emulator::new("nucleo-f411re").unwrap();
         source.set_components(EEPROM).unwrap();
         source.load_elf(&elf).unwrap();
         let state = source.save_state(false).unwrap();
-        let mut target = WebSystem::new("nucleo-f411re").unwrap();
+        let mut target = Emulator::new("nucleo-f411re").unwrap();
         target.set_components(SPI).unwrap();
         target.load_elf(&elf).unwrap();
         target.restore_state(&state).unwrap();
@@ -1384,7 +1384,7 @@ mod tests {
 
     #[test]
     fn bus_devices_config_escapes_spec_strings() {
-        let mut web = WebSystem::new("nucleo-f411re").unwrap();
+        let mut web = Emulator::new("nucleo-f411re").unwrap();
         let spec = r#"24c02@0x50,scl=P"\B8,sda=PB9"#;
         web.config.components.push(spec.parse().unwrap());
         let config: serde_json::Value = serde_json::from_str(&web.config_json()).unwrap();
@@ -1395,7 +1395,7 @@ mod tests {
         let mut elf = stm32_elf();
         elf[92..98].copy_from_slice(&[0x01, 0x49, 0x08, 0x60, 0xfe, 0xe7]);
         elf[100..104].copy_from_slice(&address.to_le_bytes());
-        let mut web = WebSystem::new(board).unwrap();
+        let mut web = Emulator::new(board).unwrap();
         web.set_mmio_policy(MmioPolicy::Lenient).unwrap();
         web.load_elf(&elf).unwrap();
         for _ in 0..3 {
@@ -1427,7 +1427,7 @@ mod tests {
 
     #[test]
     fn boot_and_mmio_survive_firmware_reload() {
-        let mut web = WebSystem::new("pico").unwrap();
+        let mut web = Emulator::new("pico").unwrap();
         let elf = flash_elf();
         web.set_boot_rom(synthetic_rp2040(3, 0)).unwrap();
         web.set_mmio_policy(MmioPolicy::Lenient).unwrap();
@@ -1457,7 +1457,7 @@ mod tests {
             ),
             ("xiao-rp2040", &[1, 2, 3][..], synthetic_rp2040),
         ] {
-            let mut web = WebSystem::new(name).unwrap();
+            let mut web = Emulator::new(name).unwrap();
             let before = web.config_json();
             assert!(
                 web.set_boot_rom(vec![0; 8])
@@ -1478,13 +1478,13 @@ mod tests {
             }
         }
         for name in ["pico2", "xiao-rp2350"] {
-            let mut web = WebSystem::new(name).unwrap();
+            let mut web = Emulator::new(name).unwrap();
             for version in [2, 3, 4] {
                 web.set_boot_rom(synthetic_rp2350(version)).unwrap();
                 web.load_elf(&flash_elf()).unwrap();
             }
         }
-        let mut uno = WebSystem::new("arduino-uno").unwrap();
+        let mut uno = Emulator::new("arduino-uno").unwrap();
         let before = uno.config_json();
         assert!(
             uno.set_boot_rom(synthetic_rp2040(3, 0))
@@ -1496,12 +1496,12 @@ mod tests {
 
     #[test]
     fn boot_rom_state_requirements_and_restore() {
-        let mut source = WebSystem::new("pico").unwrap();
+        let mut source = Emulator::new("pico").unwrap();
         let info = source
             .set_boot_rom(synthetic_rp2040(3, 0))
             .unwrap()
             .to_json();
-        source.board = WebSystem::create("pico", &source.config).unwrap();
+        source.board = Emulator::create("pico", &source.config).unwrap();
         let saved = source.save_state(false).unwrap();
         let requirements = source.state_requirements_json(&saved).unwrap();
         let sha = source.config.boot_rom.as_ref().unwrap().sha256_hex();
@@ -1511,7 +1511,7 @@ mod tests {
         assert_eq!(parsed["variant"], "B2");
         assert_eq!(parsed["board"], "rp-pico");
         assert!(info.contains(sha));
-        let mut target = WebSystem::new("pico").unwrap();
+        let mut target = Emulator::new("pico").unwrap();
         let before = target.save_state(false).unwrap();
         assert!(target.restore_state(&saved).is_err());
         assert_eq!(target.save_state(false).unwrap(), before);
@@ -1527,14 +1527,14 @@ mod tests {
     #[test]
     fn rp2350_boot_rom_state_requirements_and_restore() {
         let image = synthetic_rp2350(4);
-        let mut source = WebSystem::new("pico2").unwrap();
+        let mut source = Emulator::new("pico2").unwrap();
         source.set_boot_rom(image.clone()).unwrap();
-        source.board = WebSystem::create("pico2", &source.config).unwrap();
+        source.board = Emulator::create("pico2", &source.config).unwrap();
         let saved = source.save_state(false).unwrap();
         let requirements = source.state_requirements_json(&saved).unwrap();
         assert!(requirements.contains(source.config.boot_rom.as_ref().unwrap().sha256_hex()));
         assert!(requirements.contains("\"variant\":\"A4\""));
-        let mut target = WebSystem::new("pico2").unwrap();
+        let mut target = Emulator::new("pico2").unwrap();
         assert!(target.restore_state(&saved).is_err());
         target.set_boot_rom(image).unwrap();
         target.restore_state(&saved).unwrap();
@@ -1543,9 +1543,9 @@ mod tests {
 
     #[test]
     fn restored_direct_state_drops_pending_rom_selection() {
-        let source = WebSystem::new("pico").unwrap();
+        let source = Emulator::new("pico").unwrap();
         let saved = source.save_state(false).unwrap();
-        let mut target = WebSystem::new("pico").unwrap();
+        let mut target = Emulator::new("pico").unwrap();
         target.set_boot_rom(synthetic_rp2040(3, 0)).unwrap();
         target.restore_state(&saved).unwrap();
         assert_eq!(target.boot_info_json(), "{\"mode\":\"direct\"}");
@@ -1554,15 +1554,15 @@ mod tests {
 
     #[test]
     fn mmio_config_and_state_restore() {
-        let mut source = WebSystem::new("pico").unwrap();
+        let mut source = Emulator::new("pico").unwrap();
         source.set_mmio_policy(MmioPolicy::Lenient).unwrap();
         assert_eq!(source.mmio_policy_live(), Some(MmioPolicy::Strict));
         assert_eq!(source.lenient_mmio_warning_count(), 0);
         assert_eq!(source.lenient_mmio_warnings_json(10), "[]");
-        source.board = WebSystem::create("pico", &source.config).unwrap();
+        source.board = Emulator::create("pico", &source.config).unwrap();
         assert_eq!(source.mmio_policy_live(), Some(MmioPolicy::Lenient));
         let saved = source.save_state(false).unwrap();
-        let mut target = WebSystem::new("pico").unwrap();
+        let mut target = Emulator::new("pico").unwrap();
         target.restore_state(&saved).unwrap();
         assert!(target.config_json().contains("\"mmio\":\"lenient\""));
     }
@@ -1583,7 +1583,7 @@ mod tests {
             "nucleo-h753zi",
             "blue-pill",
         ] {
-            let mut source = WebSystem::new(name).unwrap();
+            let mut source = Emulator::new(name).unwrap();
             let firmware = match name {
                 "pico" | "xiao-rp2040" => BLINK_ELF.as_ref(),
                 "blue-pill" => BLUE_PILL_HELLO_ELF.as_ref(),
@@ -1601,7 +1601,7 @@ mod tests {
             source.step_batch(10);
             for compressed in [false, true] {
                 let bytes = source.save_state(compressed).unwrap();
-                let mut target = WebSystem::new(name).unwrap();
+                let mut target = Emulator::new(name).unwrap();
                 target.restore_state(&bytes).unwrap();
                 assert_eq!(target.save_state(compressed).unwrap(), bytes, "{name}");
             }
@@ -1610,9 +1610,9 @@ mod tests {
 
     #[test]
     fn state_rejection_preserves_target() {
-        let source = WebSystem::new("pico").unwrap();
+        let source = Emulator::new("pico").unwrap();
         let bytes = source.save_state(false).unwrap();
-        let mut target = WebSystem::new("arduino-uno").unwrap();
+        let mut target = Emulator::new("arduino-uno").unwrap();
         let before = target.save_state(false).unwrap();
         let error = target.restore_state(&bytes).unwrap_err();
         assert!(error.contains("rp-pico") && error.contains("arduino-uno"));
@@ -1624,7 +1624,7 @@ mod tests {
 
     #[test]
     fn corrupt_and_oversized_states_leave_board_untouched() {
-        let mut target = WebSystem::new("pico").unwrap();
+        let mut target = Emulator::new("pico").unwrap();
         let before = target.save_state(true).unwrap();
         let mut corrupt = before.clone();
         let pos = corrupt.len() - 5;
@@ -1659,11 +1659,11 @@ mod tests {
         let Some(elf) = BLINK_ELF.as_ref() else {
             return;
         };
-        let mut source = WebSystem::new("pico").unwrap();
+        let mut source = Emulator::new("pico").unwrap();
         source.load_elf(elf).unwrap();
         source.drive_gpio(2, Some(true)).unwrap();
         source.set_adc_millivolts(0, 1650).unwrap();
-        let mut target = WebSystem::new("pico").unwrap();
+        let mut target = Emulator::new("pico").unwrap();
         target
             .restore_state(&source.save_state(false).unwrap())
             .unwrap();
@@ -1678,14 +1678,14 @@ mod tests {
         else {
             return;
         };
-        let mut source = WebSystem::new("pico").unwrap();
+        let mut source = Emulator::new("pico").unwrap();
         source.load_elf(&elf).unwrap();
         let bytes = source.save_state(false).unwrap();
         assert_eq!(
             peek_state_header(&bytes).unwrap().firmware_fingerprint,
             Some(firmware_fingerprint(&elf))
         );
-        let mut target = WebSystem::new("pico").unwrap();
+        let mut target = Emulator::new("pico").unwrap();
         target.restore_state(&bytes).unwrap();
         assert!(target.state_fingerprint_matches(&elf));
         assert!(!target.state_fingerprint_matches(b"different firmware"));
@@ -1697,7 +1697,7 @@ mod tests {
         let uno = mimop_testkit::firmware::build_avr_asm(env!("CARGO_MANIFEST_DIR"), "uart_hello");
         for (name, image) in [("pico", pico), ("arduino-uno", uno)] {
             let Some(image) = image else { continue };
-            let mut a = WebSystem::new(name).unwrap();
+            let mut a = Emulator::new(name).unwrap();
             a.load_elf(&image).unwrap();
             if name == "pico" {
                 a.step_batch(20_000);
@@ -1713,7 +1713,7 @@ mod tests {
                 a.drain_uart_tx(0);
             }
             let saved = a.save_state(true).unwrap();
-            let mut b = WebSystem::new(name).unwrap();
+            let mut b = Emulator::new(name).unwrap();
             b.restore_state(&saved).unwrap();
             a.step_batch(50_000);
             b.step_batch(50_000);
@@ -1756,7 +1756,7 @@ mod tests {
             ("xiao-nrf52840", (1 << 48) - 1, true),
             ("blue-pill", 0x0003_e000_ffff_ffff, true),
         ] {
-            let sys = WebSystem::new(name).unwrap();
+            let sys = Emulator::new(name).unwrap();
             let json = sys.input_capabilities_json();
             let caps: serde_json::Value = serde_json::from_str(&json).unwrap();
             assert_eq!(caps["gpioDriveLo"], mask as u32, "{name}");
@@ -1814,7 +1814,7 @@ mod tests {
             ("nucleo-h753zi", 0xffcf_fffc, 3300),
             ("blue-pill", 0x03ff, 3300),
         ] {
-            let mut sys = WebSystem::new(name).unwrap();
+            let mut sys = Emulator::new(name).unwrap();
             let caps: serde_json::Value =
                 serde_json::from_str(&sys.input_capabilities_json()).unwrap();
             assert_eq!(caps["adcChannels"], mask, "{name}");
@@ -1860,7 +1860,7 @@ mod tests {
             }
             elf[92..100].copy_from_slice(&[1, 0x49, 0x48, 0x20, 8, 0x60, 0xfe, 0xe7]);
             elf[100..104].copy_from_slice(&pad.to_le_bytes());
-            let mut web = WebSystem::new(name).unwrap();
+            let mut web = Emulator::new(name).unwrap();
             web.load_elf(&elf).unwrap();
             web.step_batch(8);
             assert_eq!(web.board.gpio_pad_levels().unwrap() & 4, 4, "{name}");
@@ -1873,7 +1873,7 @@ mod tests {
 
     #[test]
     fn gpio_drive_and_release_obey_capabilities() {
-        let mut sys = WebSystem::new("pico").unwrap();
+        let mut sys = Emulator::new("pico").unwrap();
         assert!(sys.drive_gpio(2, Some(true)).is_ok());
         #[cfg(feature = "scenario")]
         assert_eq!(
@@ -1907,12 +1907,9 @@ mod tests {
             "nucleo-l476rg",
             "blue-pill",
         ] {
-            assert!(
-                WebSystem::new(name).unwrap().board_reset().is_ok(),
-                "{name}"
-            );
+            assert!(Emulator::new(name).unwrap().board_reset().is_ok(), "{name}");
         }
-        assert!(WebSystem::new("pico2").unwrap().board_reset().is_err());
+        assert!(Emulator::new("pico2").unwrap().board_reset().is_err());
         for name in [
             "nucleo-f411re",
             "nucleo-f446re",
@@ -1921,13 +1918,13 @@ mod tests {
             "nucleo-h743zi2",
             "nucleo-h753zi",
         ] {
-            let mut sys = WebSystem::new(name).unwrap();
+            let mut sys = Emulator::new(name).unwrap();
             assert_eq!(sys.board.pin_by_name("B1"), Some(32 + 13), "{name}");
             sys.set_button("B1", true).unwrap();
             sys.set_button("B1", false).unwrap();
         }
         assert!(
-            WebSystem::new("pico")
+            Emulator::new("pico")
                 .unwrap()
                 .set_button("bootsel", true)
                 .is_err()
@@ -1936,7 +1933,7 @@ mod tests {
 
     #[test]
     fn new_pico() {
-        let sys = WebSystem::new("pico").unwrap();
+        let sys = Emulator::new("pico").unwrap();
         assert!(!sys.is_halted());
         assert_eq!(sys.current_tick(), 0);
         assert_eq!(sys.led_on(), Some(false));
@@ -1944,7 +1941,7 @@ mod tests {
 
     #[test]
     fn new_pico2() {
-        let sys = WebSystem::new("pico2").unwrap();
+        let sys = Emulator::new("pico2").unwrap();
         assert!(!sys.is_halted());
         assert_eq!(sys.current_tick(), 0);
         assert_eq!(sys.led_on(), Some(false));
@@ -1957,7 +1954,7 @@ mod tests {
 
     #[test]
     fn new_xiao() {
-        let sys = WebSystem::new("xiao-rp2040").unwrap();
+        let sys = Emulator::new("xiao-rp2040").unwrap();
         assert!(!sys.is_halted());
         assert_eq!(sys.current_tick(), 0);
         assert_eq!(sys.led_on(), None);
@@ -1966,7 +1963,7 @@ mod tests {
 
     #[test]
     fn new_arduino_uno() {
-        let sys = WebSystem::new("arduino-uno").unwrap();
+        let sys = Emulator::new("arduino-uno").unwrap();
         assert!(!sys.is_halted());
         assert_eq!(sys.current_tick(), 0);
         assert_eq!(sys.led_on(), Some(false));
@@ -1975,7 +1972,7 @@ mod tests {
 
     #[test]
     fn new_nucleo_f411re() {
-        let sys = WebSystem::new("nucleo-f411re").unwrap();
+        let sys = Emulator::new("nucleo-f411re").unwrap();
         assert!(!sys.is_halted());
         assert_eq!(sys.current_tick(), 0);
         assert_eq!(sys.led_on(), Some(false));
@@ -1988,66 +1985,66 @@ mod tests {
         // Minimal Intel HEX: 2 bytes at address 0x0000, then EOF.
         // Routed through BoardSystem::load_firmware's auto-detection.
         let hex = b":020000000000FE\n:00000001FF\n";
-        let mut sys = WebSystem::new("arduino-uno").unwrap();
+        let mut sys = Emulator::new("arduino-uno").unwrap();
         sys.load_elf(hex).unwrap();
     }
 
     #[test]
     fn unknown_board_error() {
-        let err = WebSystem::new("unknown").err().expect("should be Err");
+        let err = Emulator::new("unknown").err().expect("should be Err");
         assert!(err.contains("unknown board"));
     }
 
     #[test]
     fn rtt_capability_by_board() {
-        let pico = WebSystem::new("pico").unwrap();
+        let pico = Emulator::new("pico").unwrap();
         assert!(pico.has_rtt());
-        let uno = WebSystem::new("arduino-uno").unwrap();
+        let uno = Emulator::new("arduino-uno").unwrap();
         assert!(!uno.has_rtt());
-        let pico2 = WebSystem::new("pico2").unwrap();
+        let pico2 = Emulator::new("pico2").unwrap();
         assert!(pico2.has_rtt());
-        let xiao_rp2350 = WebSystem::new("xiao-rp2350").unwrap();
+        let xiao_rp2350 = Emulator::new("xiao-rp2350").unwrap();
         assert!(xiao_rp2350.has_rtt());
     }
 
     #[test]
     fn step_one_increments_tick() {
-        let mut sys = WebSystem::new("pico").unwrap();
+        let mut sys = Emulator::new("pico").unwrap();
         let result = sys.step_one();
         let _ = result;
     }
 
     #[test]
     fn run_slice_advances_tick() {
-        let mut sys = WebSystem::new("pico").unwrap();
+        let mut sys = Emulator::new("pico").unwrap();
         sys.run_slice(100);
         let _ = sys.current_tick();
     }
 
     #[test]
     fn run_slice_returns_led_state() {
-        let mut sys = WebSystem::new("pico").unwrap();
+        let mut sys = Emulator::new("pico").unwrap();
         sys.run_slice(10);
         assert!(sys.led_on().is_some());
     }
 
     #[test]
     fn step_batch_returns_count() {
-        let mut sys = WebSystem::new("pico").unwrap();
+        let mut sys = Emulator::new("pico").unwrap();
         let count = sys.step_batch(10);
         assert!(count <= 10);
     }
 
     #[test]
     fn drain_uart_tx_port0_empty_initially() {
-        let mut sys = WebSystem::new("pico").unwrap();
+        let mut sys = Emulator::new("pico").unwrap();
         let tx = sys.drain_uart_tx(0);
         assert!(tx.is_empty());
     }
 
     #[test]
     fn arduino_uno_drain_uart_empty() {
-        let mut sys = WebSystem::new("arduino-uno").unwrap();
+        let mut sys = Emulator::new("arduino-uno").unwrap();
         let tx = sys.drain_uart_tx(0);
         assert!(tx.is_empty());
     }
@@ -2061,7 +2058,7 @@ mod tests {
         // silkscreen labels: firmware is free to route either UART to
         // any GPIO.
         for board in ["pico", "pico2", "xiao-rp2040", "xiao-rp2350"] {
-            let mut sys = WebSystem::new(board).unwrap();
+            let mut sys = Emulator::new(board).unwrap();
             assert!(
                 sys.drain_uart_tx(0).is_empty(),
                 "{board}: UART0 must start empty"
@@ -2078,14 +2075,14 @@ mod tests {
         // ATmega328P has USART0 only — port >= 1 drains to nothing
         // instead of panicking, mirroring push_uart_rx's silent-drop
         // contract so a host can drain blindly.
-        let mut sys = WebSystem::new("arduino-uno").unwrap();
+        let mut sys = Emulator::new("arduino-uno").unwrap();
         assert!(sys.drain_uart_tx(0).is_empty());
         assert!(sys.drain_uart_tx(1).is_empty());
     }
 
     #[test]
     fn nucleo_f411re_port1_is_absent() {
-        let mut sys = WebSystem::new("nucleo-f411re").unwrap();
+        let mut sys = Emulator::new("nucleo-f411re").unwrap();
         assert!(sys.drain_uart_tx(0).is_empty());
         assert!(sys.drain_uart_tx(1).is_empty());
         sys.push_uart_rx(0, b'A');
@@ -2099,7 +2096,7 @@ mod tests {
 
     #[test]
     fn drain_uart_tx_unknown_port_is_empty() {
-        let mut sys = WebSystem::new("pico").unwrap();
+        let mut sys = Emulator::new("pico").unwrap();
         assert!(sys.drain_uart_tx(7).is_empty());
         assert!(sys.drain_uart_tx(255).is_empty());
     }
@@ -2111,7 +2108,7 @@ mod tests {
         // Pico exposes UART0 (index 0) and UART1 (index 1). RX injection
         // must not raise, must not perturb the corresponding TX FIFOs,
         // and must not affect the other port.
-        let mut sys = WebSystem::new("pico").unwrap();
+        let mut sys = Emulator::new("pico").unwrap();
         sys.push_uart_rx(0, b'A');
         sys.push_uart_rx(1, b'B');
         assert!(sys.drain_uart_tx(0).is_empty(), "RX must not spill to TX");
@@ -2124,7 +2121,7 @@ mod tests {
         // the board layer per BoardControl contract. UI-7 preserves that
         // behaviour so the frontend can send blindly without probing
         // capability first.
-        let mut sys = WebSystem::new("arduino-uno").unwrap();
+        let mut sys = Emulator::new("arduino-uno").unwrap();
         sys.push_uart_rx(0, b'A');
         sys.push_uart_rx(1, b'B');
         sys.push_uart_rx(255, b'X');
@@ -2133,7 +2130,7 @@ mod tests {
 
     #[test]
     fn push_uart_rx_pico2_accepts_port0_and_port1() {
-        let mut sys = WebSystem::new("pico2").unwrap();
+        let mut sys = Emulator::new("pico2").unwrap();
         sys.push_uart_rx(0, b'A');
         sys.push_uart_rx(1, b'B');
         assert!(sys.drain_uart_tx(0).is_empty());
@@ -2143,7 +2140,7 @@ mod tests {
     fn push_uart_rx_unknown_port_is_noop() {
         // Both RP2040 and AVR must swallow ports beyond the UART count
         // without panic — matches the trait impl's `_ => {}` arm.
-        let mut sys = WebSystem::new("pico").unwrap();
+        let mut sys = Emulator::new("pico").unwrap();
         sys.push_uart_rx(7, b'?');
         sys.push_uart_rx(255, b'?');
         assert!(sys.drain_uart_tx(0).is_empty());
@@ -2156,7 +2153,7 @@ mod tests {
     /// so the worker can tell the user why their paste vanished.
     #[test]
     fn push_uart_rx_bytes_rejects_a_cold_boot_paste_with_a_reason() {
-        let mut sys = WebSystem::new("pico").unwrap();
+        let mut sys = Emulator::new("pico").unwrap();
         let summary = sys.push_uart_rx_bytes(0, b"hello");
         assert_eq!(summary.accepted, 0);
         assert_eq!(summary.rejected, 5);
@@ -2172,7 +2169,7 @@ mod tests {
     /// order is never broken by letting later bytes through.
     #[test]
     fn push_uart_rx_bytes_rejects_the_whole_tail_not_scattered_bytes() {
-        let mut sys = WebSystem::new("pico").unwrap();
+        let mut sys = Emulator::new("pico").unwrap();
         let summary = sys.push_uart_rx_bytes(0, b"abcdefgh");
         assert_eq!(summary.accepted + summary.rejected, 8);
         assert_eq!(summary.accepted, 0);
@@ -2180,10 +2177,10 @@ mod tests {
 
     /// An unknown port is reported rather than silently swallowed: a bulk
     /// push is worth a diagnostic even though the single-byte
-    /// [`WebSystem::push_uart_rx`] path stays quietly forgiving.
+    /// [`Emulator::push_uart_rx`] path stays quietly forgiving.
     #[test]
     fn push_uart_rx_bytes_unknown_port_is_reported() {
-        let mut sys = WebSystem::new("arduino-uno").unwrap();
+        let mut sys = Emulator::new("arduino-uno").unwrap();
         let summary = sys.push_uart_rx_bytes(1, b"ab");
         assert_eq!(summary.accepted, 0);
         assert_eq!(summary.rejected, 2);
@@ -2198,7 +2195,7 @@ mod tests {
     #[test]
     fn unknown_port_summary_matches_the_board_level_rejection() {
         let out_of_range = UartRxPushSummary::unknown_port(2);
-        let mut sys = WebSystem::new("arduino-uno").unwrap();
+        let mut sys = Emulator::new("arduino-uno").unwrap();
         let board_level = sys.push_uart_rx_bytes(1, b"ab");
         assert_eq!(out_of_range.reason, board_level.reason);
         assert_eq!(out_of_range.to_json(), board_level.to_json());
@@ -2236,7 +2233,7 @@ mod tests {
     /// in `board/arduino-uno`, which observes the resulting frame time.
     #[test]
     fn a_baud_override_does_not_override_a_disabled_receiver() {
-        let mut sys = WebSystem::new("arduino-uno").unwrap();
+        let mut sys = Emulator::new("arduino-uno").unwrap();
         // Cold boot: RXEN0 clear.
         let summary = sys.push_uart_rx_bytes(0, b"ab");
         assert_eq!(summary.accepted, 0);
@@ -2303,7 +2300,7 @@ mod tests {
             "xiao-nrf52840",
             "blue-pill",
         ] {
-            let mut sys = WebSystem::new(board).unwrap();
+            let mut sys = Emulator::new(board).unwrap();
             sys.set_uart_rx_baud_override(0, Some(9600));
             sys.set_uart_rx_baud_override(1, Some(115_200));
             sys.set_uart_rx_baud_override(255, None);
@@ -2376,7 +2373,7 @@ mod tests {
     }
 
     fn check_stm32_hello(name: &str, elf: &[u8], banner: &[u8]) {
-        let mut sys = WebSystem::new(name).unwrap();
+        let mut sys = Emulator::new(name).unwrap();
         sys.load_elf(elf).unwrap();
         let mut edges = 0;
         let mut previous = sys.led_on().unwrap();
@@ -2437,7 +2434,7 @@ mod tests {
 
     #[test]
     fn h743_vcp_b1_and_independent_leds() {
-        let mut sys = WebSystem::new("nucleo-h743zi2").unwrap();
+        let mut sys = Emulator::new("nucleo-h743zi2").unwrap();
         sys.load_elf(require_elf!(H743_HELLO_ELF)).unwrap();
         sys.set_button("B1", true).unwrap();
         assert_eq!(sys.led_mask(), Some(0));
@@ -2461,7 +2458,7 @@ mod tests {
     #[test]
     fn nucleo_f411re_hello_uart_led_and_button() {
         let elf = require_elf!(NUCLEO_HELLO_ELF);
-        let mut sys = WebSystem::new("nucleo-f411re").unwrap();
+        let mut sys = Emulator::new("nucleo-f411re").unwrap();
         sys.load_elf(elf).unwrap();
         let mut uart = Vec::new();
         let mut slow_edges = Vec::new();
@@ -2505,7 +2502,7 @@ mod tests {
     #[test]
     fn load_elf_blink() {
         let elf = require_elf!(BLINK_ELF);
-        let mut sys = WebSystem::new("pico").unwrap();
+        let mut sys = Emulator::new("pico").unwrap();
         sys.load_elf(elf).unwrap();
         assert!(!sys.is_halted());
         assert_eq!(sys.current_tick(), 0);
@@ -2515,7 +2512,7 @@ mod tests {
     #[test]
     fn load_elf_and_run_blink() {
         let elf = require_elf!(BLINK_ELF);
-        let mut sys = WebSystem::new("pico").unwrap();
+        let mut sys = Emulator::new("pico").unwrap();
         sys.load_elf(elf).unwrap();
         sys.step_batch(500);
         assert!(sys.current_tick() > 0);
@@ -2526,7 +2523,7 @@ mod tests {
     #[test]
     fn load_elf_uart_output() {
         let elf = require_elf!(DMA_UART_ELF);
-        let mut sys = WebSystem::new("pico").unwrap();
+        let mut sys = Emulator::new("pico").unwrap();
         sys.load_elf(elf).unwrap();
         sys.step_batch(50_000);
         let tx = sys.drain_uart_tx(0);
@@ -2545,7 +2542,7 @@ mod tests {
         // the port it drained — otherwise the frontend would re-post the
         // same output on every 20 Hz state tick.
         let elf = require_elf!(DMA_UART_ELF);
-        let mut sys = WebSystem::new("pico").unwrap();
+        let mut sys = Emulator::new("pico").unwrap();
         sys.load_elf(elf).unwrap();
         sys.step_batch(50_000);
 
@@ -2567,7 +2564,7 @@ mod tests {
     fn load_elf_resets_state() {
         let blink = require_elf!(BLINK_ELF);
         let uart = require_elf!(DMA_UART_ELF);
-        let mut sys = WebSystem::new("pico").unwrap();
+        let mut sys = Emulator::new("pico").unwrap();
         sys.load_elf(blink).unwrap();
         sys.step_batch(100);
         sys.load_elf(uart).unwrap();
@@ -2579,7 +2576,7 @@ mod tests {
 
     #[test]
     fn load_elf_invalid_data() {
-        let mut sys = WebSystem::new("pico").unwrap();
+        let mut sys = Emulator::new("pico").unwrap();
         let result = sys.load_elf(&[0xFF; 64]);
         assert!(result.is_err());
     }
@@ -2587,7 +2584,7 @@ mod tests {
     #[test]
     fn halt_reason_when_halted() {
         let elf = require_elf!(STORE42_ELF);
-        let mut sys = WebSystem::new("pico").unwrap();
+        let mut sys = Emulator::new("pico").unwrap();
         sys.load_elf(elf).unwrap();
         sys.step_batch(500);
         assert!(!sys.is_halted());
@@ -2597,7 +2594,7 @@ mod tests {
     #[test]
     fn step_batch_stops_on_halt() {
         let elf = require_elf!(STORE42_ELF);
-        let mut sys = WebSystem::new("pico").unwrap();
+        let mut sys = Emulator::new("pico").unwrap();
         sys.load_elf(elf).unwrap();
         let count = sys.step_batch(1_000);
         assert_eq!(
@@ -2610,7 +2607,7 @@ mod tests {
     #[ignore = "slow: 500ms blink delay requires ~140M steps, run with --release"]
     fn blink_toggle_led_toggles() {
         let elf = require_elf!(BLINK_TOGGLE_ELF);
-        let mut sys = WebSystem::new("pico").unwrap();
+        let mut sys = Emulator::new("pico").unwrap();
         sys.load_elf(elf).unwrap();
 
         sys.step_batch(500);
@@ -2637,7 +2634,7 @@ mod tests {
     fn gpio_snapshot_json_pico_has_lo_only_keys() {
         // Pico (RP2040, 30 pins): pin_count <= 32, so no hi-bank fields.
         // Keys are alphabetical: outputEnableLo, outputLo, pinCount.
-        let sys = WebSystem::new("pico").unwrap();
+        let sys = Emulator::new("pico").unwrap();
         let json = sys.gpio_snapshot_json();
         assert_eq!(
             json, r#"{"outputEnableLo":0,"outputLo":0,"pinCount":30}"#,
@@ -2648,7 +2645,7 @@ mod tests {
     #[test]
     fn gpio_snapshot_json_arduino_has_lo_only_keys() {
         // ATmega328P (23 pins): also lo-only, alphabetical.
-        let sys = WebSystem::new("arduino-uno").unwrap();
+        let sys = Emulator::new("arduino-uno").unwrap();
         let json = sys.gpio_snapshot_json();
         assert_eq!(json, r#"{"outputEnableLo":0,"outputLo":0,"pinCount":23}"#,);
     }
@@ -2657,7 +2654,7 @@ mod tests {
     fn gpio_snapshot_json_pico2_has_hi_and_lo_keys() {
         // RP2350 (48 pins): pin_count > 32 → hi-bank fields present.
         // Alphabetical: outputEnableHi, outputEnableLo, outputHi, outputLo, pinCount.
-        let sys = WebSystem::new("pico2").unwrap();
+        let sys = Emulator::new("pico2").unwrap();
         let json = sys.gpio_snapshot_json();
         assert_eq!(
             json,
@@ -2675,7 +2672,7 @@ mod tests {
             "nucleo-h743zi2",
             "nucleo-h753zi",
         ] {
-            let sys = WebSystem::new(name).unwrap();
+            let sys = Emulator::new(name).unwrap();
             assert_eq!(
                 sys.gpio_snapshot_json(),
                 r#"{"outputEnableHi":0,"outputEnableLo":0,"outputHi":0,"outputLo":0,"pinCount":64}"#,
@@ -2687,7 +2684,7 @@ mod tests {
     fn gpio_snapshot_json_xiao_rp2350_has_hi_and_lo_keys() {
         // xiao-rp2350: same 48-pin RP2350 shape (UI-6 also fixed the
         // hard-coded 0 return so it now mirrors the SoC).
-        let sys = WebSystem::new("xiao-rp2350").unwrap();
+        let sys = Emulator::new("xiao-rp2350").unwrap();
         let json = sys.gpio_snapshot_json();
         assert_eq!(
             json,
@@ -2716,7 +2713,7 @@ mod tests {
             "xiao-nrf52840",
             "blue-pill",
         ] {
-            let sys = WebSystem::new(board).unwrap();
+            let sys = Emulator::new(board).unwrap();
             let json = sys.gpio_snapshot_json();
             let v: serde_json::Value = serde_json::from_str(&json)
                 .unwrap_or_else(|e| panic!("board {board}: {e}: {json}"));
@@ -2755,7 +2752,7 @@ mod tests {
         // envelope goes through a real parser, so a board-level override
         // that emits malformed JSON fails here rather than as a silent
         // `JSON.parse` error in the Web UI's DebugDrawer. The board list
-        // mirrors `WebSystem::create`; extend it when a board is added.
+        // mirrors `Emulator::create`; extend it when a board is added.
         const KEYS: [&str; 8] = [
             "board",
             "capabilities",
@@ -2783,7 +2780,7 @@ mod tests {
             "xiao-nrf52840",
             "blue-pill",
         ] {
-            let mut sys = WebSystem::new(board).unwrap();
+            let mut sys = Emulator::new(board).unwrap();
             // Check both the reset state and a state with some ticks on
             // the clock, so a section whose shape changes once the core
             // has run is not only seen in its initial form.
@@ -2824,7 +2821,7 @@ mod tests {
     #[test]
     fn debug_summary_contains_info() {
         let elf = require_elf!(BLINK_ELF);
-        let mut sys = WebSystem::new("pico").unwrap();
+        let mut sys = Emulator::new("pico").unwrap();
         sys.load_elf(elf).unwrap();
         sys.step_batch(10);
         let summary = sys.debug_summary();
@@ -2851,21 +2848,21 @@ mod tests {
         // The `lib.rs` load_elf path pulls `cap.scan_range` straight out of
         // the capability; check it keeps the SoC geometry (RP2040 264 KB
         // vs RP2350 520 KB).
-        let mut pico = WebSystem::new("pico").unwrap();
+        let mut pico = Emulator::new("pico").unwrap();
         let pico_range = pico
             .rtt_capability()
             .map(|cap| cap.scan_range)
             .expect("pico advertises RTT");
         assert_eq!(pico_range, RttScanRange::rp2040());
 
-        let mut pico2 = WebSystem::new("pico2").unwrap();
+        let mut pico2 = Emulator::new("pico2").unwrap();
         let pico2_range = pico2
             .rtt_capability()
             .map(|cap| cap.scan_range)
             .expect("pico2 advertises RTT");
         assert_eq!(pico2_range, RttScanRange::rp2350());
 
-        let mut xiao_rp2350 = WebSystem::new("xiao-rp2350").unwrap();
+        let mut xiao_rp2350 = Emulator::new("xiao-rp2350").unwrap();
         assert_eq!(
             xiao_rp2350
                 .rtt_capability()
@@ -2900,7 +2897,7 @@ mod tests {
             "xiao-nrf52840",
             "blue-pill",
         ] {
-            let mut sys = WebSystem::new(board).unwrap();
+            let mut sys = Emulator::new(board).unwrap();
             let live = sys.rtt_capability().is_some();
             assert_eq!(
                 sys.has_rtt(),
@@ -2916,7 +2913,7 @@ mod tests {
         }
 
         assert!(
-            !WebSystem::new("arduino-uno").unwrap().has_rtt(),
+            !Emulator::new("arduino-uno").unwrap().has_rtt(),
             "arduino-uno must stay a non-RTT board"
         );
     }
@@ -2947,7 +2944,7 @@ mod component_tests {
     }
     #[test]
     fn controls_roundtrip() {
-        let mut web = WebSystem::new("pico").unwrap();
+        let mut web = Emulator::new("pico").unwrap();
         let spec = "button,pin=GP6,name=A";
         for bad in [
             "button,pin=GPIO6,name=B",

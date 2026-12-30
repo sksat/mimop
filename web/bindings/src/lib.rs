@@ -5,7 +5,7 @@ mod project;
 #[cfg(feature = "scenario")]
 mod scenario;
 
-use bridge::{RttState, WebSystem};
+use bridge::{Emulator, RttState};
 use wasm_bindgen::prelude::*;
 
 /// `JsValue::from_str` calls into the JS host and aborts on native targets,
@@ -24,14 +24,14 @@ fn input_js_error(message: &str) -> JsValue {
 
 /// Browser-facing emulator bridge.
 ///
-/// Thin `#[wasm_bindgen]` wrapper over `WebSystem` (pure Rust).
+/// Thin `#[wasm_bindgen]` wrapper over `Emulator` (pure Rust).
 /// All logic lives in `bridge.rs`; this file only handles JS type conversion.
 ///
-/// RTT state is held alongside `WebSystem` (RTT polling needs split borrows
+/// RTT state is held alongside `Emulator` (RTT polling needs split borrows
 /// of the board and the poller).
 #[wasm_bindgen]
 pub struct EmulatorBridge {
-    system: WebSystem,
+    system: Emulator,
     rtt_state: Option<RttState>,
     #[cfg(feature = "scenario")]
     scenario: scenario::ScenarioState,
@@ -116,7 +116,7 @@ impl EmulatorBridge {
     #[wasm_bindgen(constructor)]
     pub fn new(board: &str) -> Result<EmulatorBridge, JsValue> {
         console_error_panic_hook::set_once();
-        WebSystem::new(board)
+        Emulator::new(board)
             .map(|system| EmulatorBridge {
                 system,
                 rtt_state: None,
@@ -737,7 +737,7 @@ impl EmulatorBridge {
     }
 
     /// UI-6: GPIO output snapshot as a JSON string. See
-    /// `crate::bridge::WebSystem::gpio_snapshot_json` for the schema.
+    /// `crate::bridge::Emulator::gpio_snapshot_json` for the schema.
     ///
     /// Split-word (`outputLo` / `outputHi`) because JS bitwise operators
     /// are 32-bit. The worker calls this only when it's about to post a

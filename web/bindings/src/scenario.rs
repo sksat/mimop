@@ -1,5 +1,5 @@
 //! Scenario execution state kept beside the board so resume can borrow it afresh.
-use crate::bridge::WebSystem;
+use crate::bridge::Emulator;
 use mimop_scenario::dts::{self, BoardTypeInfo};
 use mimop_scenario::runner::{Progress, RunConfig};
 use mimop_scenario::{time, ts};
@@ -65,7 +65,7 @@ pub(crate) fn compile_script(source: &str) -> Result<ts::CompiledScript, String>
 }
 
 pub(crate) fn types(board: &str) -> Result<String, String> {
-    let system = WebSystem::new(board)?;
+    let system = Emulator::new(board)?;
     Ok(dts::generate(&[BoardTypeInfo::from_board(
         board,
         system.scenario_board_ref(),
@@ -79,7 +79,7 @@ impl ScenarioState {
 
     pub(crate) fn start(
         &mut self,
-        system: &mut WebSystem,
+        system: &mut Emulator,
         compiled: ts::CompiledScript,
         seed: u64,
         limit_ticks: Option<u64>,
@@ -109,7 +109,7 @@ impl ScenarioState {
         }
     }
 
-    fn collect_tail(&mut self, system: &mut WebSystem) {
+    fn collect_tail(&mut self, system: &mut Emulator) {
         if let Some(run) = &mut self.run {
             self.frames = run.take_cable_frames();
             system.tap = run.session().frame_tap();
@@ -121,7 +121,7 @@ impl ScenarioState {
         }
     }
 
-    pub(crate) fn resume(&mut self, system: &mut WebSystem, max_ticks: u64) -> String {
+    pub(crate) fn resume(&mut self, system: &mut Emulator, max_ticks: u64) -> String {
         let Some(run) = &mut self.run else {
             return json!({"status": "idle"}).to_string();
         };
@@ -151,7 +151,7 @@ impl ScenarioState {
         }
     }
 
-    pub(crate) fn stop(&mut self, system: &mut WebSystem) -> String {
+    pub(crate) fn stop(&mut self, system: &mut Emulator) -> String {
         if self.run.is_none() {
             return json!({"status": "idle"}).to_string();
         }
@@ -160,7 +160,7 @@ impl ScenarioState {
         json!({"status": "stopped", "tick": system.current_tick()}).to_string()
     }
 
-    pub(crate) fn drain_uart(&mut self, system: &mut WebSystem, port: u8) -> Vec<u8> {
+    pub(crate) fn drain_uart(&mut self, system: &mut Emulator, port: u8) -> Vec<u8> {
         let idx = port as usize;
         if idx >= UART_PORTS {
             return Vec::new();
@@ -280,7 +280,7 @@ mod tests {
     fn sliced_run_matches_one_shot_and_streams_uart() {
         let Some(elf) = uart_firmware() else { return };
         let source = "export default async function(s) { await s.sleep('1ms'); }";
-        let mut reference = WebSystem::new("pico").unwrap();
+        let mut reference = Emulator::new("pico").unwrap();
         reference.load_elf(&elf).unwrap();
         let expected = ts::run_ts(
             reference.scenario_board(),
@@ -292,7 +292,7 @@ mod tests {
             FILE_NAME,
         )
         .unwrap();
-        let mut uart_reference = WebSystem::new("pico").unwrap();
+        let mut uart_reference = Emulator::new("pico").unwrap();
         uart_reference.load_elf(&elf).unwrap();
         let mut runner = mimop_scenario::runner::Runner::new(
             uart_reference.scenario_board(),
@@ -308,7 +308,7 @@ mod tests {
             serde_json::to_value(&uart_outcome).unwrap(),
             serde_json::to_value(&expected).unwrap()
         );
-        let mut system = WebSystem::new("pico").unwrap();
+        let mut system = Emulator::new("pico").unwrap();
         system.load_elf(&elf).unwrap();
         let mut state = ScenarioState::default();
         let mut progress: Value = serde_json::from_str(&state.start(
@@ -334,7 +334,7 @@ mod tests {
 
     #[test]
     fn pending_uart_preserves_binary_data_across_drains() {
-        let mut system = WebSystem::new("pico").unwrap();
+        let mut system = Emulator::new("pico").unwrap();
         let mut state = ScenarioState::default();
         for bytes in [&[0, 0xff, 0x80, 0xe3][..], &[0x81, 0x82]] {
             state.pending[0].extend_from_slice(bytes);
@@ -345,7 +345,7 @@ mod tests {
     #[test]
     fn new_run_discards_undrained_output_of_the_previous_run() {
         let Some(elf) = uart_firmware() else { return };
-        let mut system = WebSystem::new("pico").unwrap();
+        let mut system = Emulator::new("pico").unwrap();
         system.load_elf(&elf).unwrap();
         let mut state = ScenarioState::default();
         let source = "export default async function(s) { await s.sleep('1s'); }";
@@ -360,7 +360,7 @@ mod tests {
     #[test]
     fn stop_releases_board_and_preserves_uart_tail() {
         let Some(elf) = uart_firmware() else { return };
-        let mut system = WebSystem::new("pico").unwrap();
+        let mut system = Emulator::new("pico").unwrap();
         system.load_elf(&elf).unwrap();
         let mut state = ScenarioState::default();
         state.start(

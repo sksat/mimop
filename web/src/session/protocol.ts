@@ -95,7 +95,7 @@ export interface LedRgb {
  * `outputHi` / `outputEnableHi` are elided when `pinCount <= 32` (Pico,
  * XIAO RP2040, Arduino UNO).
  *
- * UI-8 nit (6): the Rust emitter (`WebSystem::gpio_snapshot_json`) does
+ * UI-8 nit (6): the Rust emitter (`Emulator::gpio_snapshot_json`) does
  * NOT populate any `input*` field today, so we deliberately omit
  * `inputLo` / `inputHi` from the TS shape to keep the type honest.
  * The future input-visualisation step must reintroduce these fields
