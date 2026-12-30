@@ -73,7 +73,7 @@ export function Parts({ board, devices, config, canvas, input, running }: Props)
                 type="button"
                 key={dir}
                 className={dir}
-                disabled={!input.enabled}
+                disabled={!input.enabled} aria-description={input.disabledReason}
                 aria-label={values.name + " " + dir}
                 aria-pressed={input.driven.has(pin)}
                 title={values[dir]}

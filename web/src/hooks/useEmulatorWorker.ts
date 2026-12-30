@@ -14,7 +14,7 @@ import type {
   EventPayload,
 } from "../session/protocol";
 import { createWorkerTransport } from "../session/worker";
-import { workerAccess, type Transport, type SessionStatus } from "../session/transport";
+import { blocked, type Action, workerAccess, type Transport, type SessionStatus } from "../session/transport";
 import { deriveEmulatorUiState } from "./emulatorUiState";
 import { initialScenarioClientState, scenarioClientReducer, scenarioIsBusy, scenarioMessageAccepted, type ScenarioClientAction } from "./scenarioClient";
 import { firmwareLoadError, type MmioPolicy } from "../boot/bootConfig";
@@ -119,10 +119,15 @@ export function useEmulatorWorker(board: Board, bootSession?: BootSession, defer
   const [joinedBoard, setJoinedBoard] = useState<Board>();
   const activeBoard = joinedBoard ?? board;
   const project = useRef<{data:Uint8Array;name:string;resolve:()=>void;reject:(error:Error)=>void} | null>(null);
-  const send = useCallback((cmd: SessionCommand) => {
-    transportRef.current?.send(cmd);
+  const allowed = useCallback((action: Action) => {
+    const transport = transportRef.current;
+    return !!transport && !blocked(transport.status, action);
   }, []);
-  const { setInputCaps, setRecordingBoard, dispatchRecording, clearPendingDrives, clearCapture, acceptInput, controls } = useBoardInputs(activeBoard, send);
+  const send = useCallback((cmd: SessionCommand) => {
+    const transport = transportRef.current;
+    if (transport?.status.connection.state === "open") transport.send(cmd);
+  }, []);
+  const { setInputCaps, setRecordingBoard, dispatchRecording, clearPendingDrives, clearCapture, acceptInput, controls } = useBoardInputs(activeBoard, send, allowed);
   const resetSessionOutput = useCallback(() => {
     clearCapture();
     terminals.reset(generationRef.current);
@@ -529,13 +534,13 @@ export function useEmulatorWorker(board: Board, bootSession?: BootSession, defer
   }, [board, factory, deferInit, transportRevision, setWarning, terminals, setLoadBusy, resetSessionOutput, forceStopScenario, clearCapture]);
 
   const beginFileRead = useCallback(() => {
-    if (loadInProgressRef.current || running || scenarioBusy()) return false;
+    if (!allowed("firmware") || loadInProgressRef.current || running || scenarioBusy()) return false;
     setLoadBusy(true);
     return true;
-  }, [running, setLoadBusy]);
+  }, [allowed, running, setLoadBusy]);
 
   const loadElf = useCallback((data: Uint8Array, name = "firmware", staged = false) => {
-    if (loadingRef.current || scenarioBusy()) return;
+    if (!allowed("firmware") || loadingRef.current || scenarioBusy()) return;
     setLoadBusy(true);
     samplePreviousRef.current = null;
     setSampleError(null);
@@ -572,37 +577,37 @@ export function useEmulatorWorker(board: Board, bootSession?: BootSession, defer
     // worker posts right after `load_done`.
     setGpio(undefined);
     if (!staged) send({ type: "load_elf", data, name });
-  }, [setLoadBusy, resetSessionOutput, setWarning, send]);
+  }, [allowed, setLoadBusy, resetSessionOutput, setWarning, send]);
 
   const loadProject = useCallback((data:Uint8Array,name:string,specs:string[]) =>
     new Promise<void>((resolve,reject) => {
-      if (!transportRef.current || project.current) return reject(new Error("Emulator unavailable."));
+      if (!allowed("firmware") || !allowed("wiring") || project.current) return reject(new Error("Emulator unavailable."));
       project.current = {data,name,reject,resolve:()=>{ loadElf(data,name,true); resolve(); }};
       send({type:"prepare_project",specs});
-    }),[loadElf, send]);
+    }),[allowed, loadElf, send]);
 
   const reset = useCallback(() => {
-    if (!loaded || !resetAvailable || loadInProgressRef.current || scenarioBusy()) return;
+    if (!allowed("run") || !loaded || !resetAvailable || loadInProgressRef.current || scenarioBusy()) return;
     beginReload();
     send({ type: "reset" });
-  }, [loaded, resetAvailable, beginReload, send]);
+  }, [allowed, loaded, resetAvailable, beginReload, send]);
 
   const saveState = useCallback((compressed: boolean) => new Promise<{ bytes: Uint8Array; tick: number }>((resolve, reject) => {
-    if (!transportRef.current || !loaded || running || loadInProgressRef.current || scenarioBusy()) { reject(new Error("Pause a loaded emulator before saving a snapshot.")); return; }
+    if (!allowed("saveState") || !loaded || running || loadInProgressRef.current || scenarioBusy()) { reject(new Error("Pause a loaded emulator before saving a snapshot.")); return; }
     const requestId = ++saveRequestRef.current;
     pendingSavesRef.current.set(requestId, { resolve, reject });
     send({ type: "save_state", requestId, compressed });
-  }), [loaded, running, send]);
+  }), [allowed, loaded, running, send]);
 
   const restoreState = useCallback((data: Uint8Array, firmware?: { name: string; bytes: Uint8Array }) => new Promise<{ firmware: string | null; tick: number }>((resolve, reject) => {
     if (pendingRestoreRef.current) { reject(new Error("A snapshot restore is already in progress.")); return; }
-    if (!transportRef.current || running || loadInProgressRef.current || scenarioBusy()) { reject(new Error("Pause the emulator before loading a snapshot.")); return; }
+    if (!allowed("saveState") || running || loadInProgressRef.current || scenarioBusy()) { reject(new Error("Pause the emulator before loading a snapshot.")); return; }
     pendingRestoreRef.current = { resolve, reject };
     pendingRestoreFirmwareRef.current = firmware ? { data: firmware.bytes, name: firmware.name } : lastGoodLoadRef.current;
     send({ type: "restore_state", data, firmware });
-  }), [running, send]);
+  }), [allowed, running, send]);
 
-  const bootChangeAllowed = (forRestore = false) => !running && !scenarioBusy() && !loadInProgressRef.current && (!loaded || resetAvailable || forRestore);
+  const bootChangeAllowed = (forRestore = false, action: Action = "boot") => allowed(action) && !running && !scenarioBusy() && !loadInProgressRef.current && (!loaded || resetAvailable || forRestore);
   const bootChangeRejected = () => setError("Pause firmware with Reset available before changing Boot & MMIO settings.");
   const setMmioPolicy = (policy: MmioPolicy) => { if (!boot.setMmioPolicy(policy, bootChangeAllowed())) bootChangeRejected(); };
   const setBootRom = (data: Uint8Array) => { if (!boot.setBootRom(data, bootChangeAllowed())) bootChangeRejected(); };
@@ -617,7 +622,7 @@ export function useEmulatorWorker(board: Board, bootSession?: BootSession, defer
   const dismissError = useCallback(() => setError(null), []);
 
   const beginSampleLoad = useCallback((name: string) => {
-    if (loadInProgressRef.current || running || scenarioBusy()) return false;
+    if (!allowed("firmware") || loadInProgressRef.current || running || scenarioBusy()) return false;
     setLoadBusy(true);
     samplePreviousRef.current = { loaded, fileName };
     setSampleError(null);
@@ -627,7 +632,7 @@ export function useEmulatorWorker(board: Board, bootSession?: BootSession, defer
     setLoadErrorKind(null);
     setLoaded(false);
     return true;
-  }, [loaded, fileName, running, setLoadBusy]);
+  }, [allowed, running, setLoadBusy, loaded, fileName]);
 
   const failSampleLoad = useCallback((
     name: string,
@@ -679,23 +684,24 @@ export function useEmulatorWorker(board: Board, bootSession?: BootSession, defer
   }, [loaded, fileName, setLoadBusy]);
 
   const run = useCallback(() => {
-    if (!scenarioBusy()) send({ type: "run" });
-  }, [send]);
+    if (allowed("run") && !scenarioBusy()) send({ type: "run" });
+  }, [allowed, send]);
 
   const pause = useCallback(() => {
-    if (!scenarioBusy()) send({ type: "pause" });
-  }, [send]);
+    if (allowed("run") && !scenarioBusy()) send({ type: "pause" });
+  }, [allowed, send]);
 
   const step = useCallback(() => {
-    if (!scenarioBusy()) send({ type: "step" });
-  }, [send]);
+    if (allowed("run") && !scenarioBusy()) send({ type: "step" });
+  }, [allowed, send]);
 
   const setTargetSpeed = useCallback((target: SpeedTarget) => {
+    if (!allowed("speed")) return;
     selectedSpeed.current = target;
     bootSessionRef.current?.setSpeed(target);
     setTargetSpeedState(target);
     send({ type: "set_speed", target });
-  }, [send]);
+  }, [allowed, send]);
 
   const subscribeDebugSnapshot = useCallback((intervalMs?: number) => {
     send({ type: "subscribe_debug_snapshot", intervalMs });
@@ -713,23 +719,23 @@ export function useEmulatorWorker(board: Board, bootSession?: BootSession, defer
     (port: number, data: Uint8Array | string) => {
       const bytes =
         typeof data === "string" ? new TextEncoder().encode(data) : data;
-      if (bytes.length === 0 || scenarioBusy()) return;
+      if (!allowed("input") || bytes.length === 0 || scenarioBusy()) return;
       send({ type: "push_uart_rx", port, data: bytes });
     },
-    [send],
+    [allowed, send],
   );
 
   const runScenario = useCallback(
     (source: string, options: { seed: string; limitTicks?: number }) => {
-      if (!loaded || !resetAvailable || loadInProgressRef.current || scenarioBusy()) return;
+      if (!allowed("scenarios") || !loaded || !resetAvailable || loadInProgressRef.current || scenarioBusy()) return;
       dispatchScenario({ type: "run" });
       send({ type: "scenario_run", source, ...options });
     },
-    [loaded, resetAvailable, send],
+    [allowed, loaded, resetAvailable, send],
   );
 
   const stopScenario = useCallback(() => {
-    if (!scenarioBusy()) return;
+    if (!allowed("scenarios") || !scenarioBusy()) return;
     const wasLoading = scenarioStateRef.current.status === "loading-module";
     send({ type: "scenario_stop" });
     clearScenarioStopTimer();
@@ -740,16 +746,17 @@ export function useEmulatorWorker(board: Board, bootSession?: BootSession, defer
     scenarioStopTimerRef.current = setTimeout(() => {
       if (scenarioStateRef.current.status === "running") forceStopScenario();
     }, 2000);
-  }, [forceStopScenario, send]);
+  }, [allowed, forceStopScenario, send]);
 
   const compileScenario = useCallback((source: string) => {
+    if (!allowed("scenarios")) return;
     send({
       type: "scenario_compile",
       source,
       requestId: ++compileRequestRef.current,
     });
-  }, [send]);
-  const requestScenarioTypes = useCallback(() => send({ type: "scenario_types" }), [send]);
+  }, [allowed, send]);
+  const requestScenarioTypes = useCallback(() => { if (allowed("scenarios")) send({ type: "scenario_types" }); }, [allowed, send]);
 
   const uiState = deriveEmulatorUiState({
     loaded,
@@ -764,6 +771,12 @@ export function useEmulatorWorker(board: Board, bootSession?: BootSession, defer
 
   return {
     ...status,
+    restrictions: {
+      run: blocked(status, "run"), input: blocked(status, "input"),
+      boot: blocked(status, "boot"), wiring: blocked(status, "wiring"),
+      speed: blocked(status, "speed"), firmware: blocked(status, "firmware"),
+      saveState: blocked(status, "saveState"), scenarios: blocked(status, "scenarios"),
+    },
     board: activeBoard,
     ...controls,
     scenario: scenarioState,
@@ -792,7 +805,7 @@ export function useEmulatorWorker(board: Board, bootSession?: BootSession, defer
     busDevices: boot.busDevices,
     acceptedDeviceSpecs: boot.acceptedDeviceSpecs,
     setBusDevices: (specs: string[]) => {
-      if (!boot.change({ type: "set_bus_devices", specs }, undefined, bootChangeAllowed())) bootChangeRejected();
+      if (!boot.change({ type: "set_bus_devices", specs }, undefined, bootChangeAllowed(false, "wiring"))) bootChangeRejected();
     },
     setMmioPolicy,
     setBootRom,

@@ -9,6 +9,7 @@ import { diagnosticsOf, type Site, type Failure } from "../../scenario/status";
 import { ScenarioReport } from "./ScenarioReport";
 
 interface Props {
+  firmwareReason?: string;
   board: Board;
   source: string;
   onSourceChange: (source: string) => void;
@@ -180,7 +181,7 @@ export function ScenarioPanel(props: Props) {
           {available.map((example) => <option key={example.id} value={example.id}>{example.title}</option>)}
         </select>
         {selected && !selected.sampleId && <span className="scenario-guidance">This example needs its own firmware ELF. See the comment at the top.</span>}
-        {pairedSample && props.loadedSampleId !== pairedSample.id && <button type="button" className="btn" disabled={busy || props.running} onClick={() => void props.loadSample(pairedSample)}>Load firmware sample</button>}
+        {pairedSample && props.loadedSampleId !== pairedSample.id && <button type="button" className="btn" disabled={!!props.firmwareReason || busy || props.running} aria-description={props.firmwareReason} onClick={() => void props.loadSample(pairedSample)}>Load firmware sample</button>}
       </div>
       {editorFailed && <p className="scenario-row" role="status">
         The code editor could not be loaded.

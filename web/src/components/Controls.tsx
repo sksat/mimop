@@ -5,6 +5,8 @@ import { SPEED_VALUES } from "../speed";
 import type { RefObject } from "react";
 
 interface ControlsProps {
+  runReason?: string;
+  speedReason?: string;
   runRef?: RefObject<HTMLButtonElement | null>;
   running: boolean;
   scenarioRunning?: boolean;
@@ -43,7 +45,7 @@ function controlHint(halted: boolean, haltReason?: string): string {
 }
 
 export function Controls({
-  runRef,
+  runRef, runReason, speedReason,
   running,
   scenarioRunning = false,
   loaded,
@@ -64,13 +66,13 @@ export function Controls({
 }: ControlsProps) {
   // A pending load (file read, sample fetch, worker load) would replace
   // the firmware right after a Run/Step, so they wait for it too.
-  const runStepBlocked = !loaded || halted || loadInProgress || scenarioRunning;
+  const runStepBlocked = !!runReason || !loaded || halted || loadInProgress || scenarioRunning;
 
   return (
     <div className="controls-strip">
       <div className="control-buttons">
         {running ? (
-          <button ref={runRef} className="btn btn-pause" onClick={onPause} disabled={scenarioRunning}>
+          <button ref={runRef} className="btn btn-pause" onClick={onPause} aria-description={runReason} disabled={!!runReason || scenarioRunning}>
             <Icon name="pause" /> Pause
           </button>
         ) : (
@@ -79,7 +81,7 @@ export function Controls({
             className="btn btn-run"
             onClick={onRun}
             disabled={runStepBlocked}
-            aria-describedby={runStepBlocked ? "run-step-hint" : undefined}
+            aria-description={runReason} aria-describedby={!runReason && runStepBlocked ? "run-step-hint" : undefined}
           >
             <Icon name="run" /> Run
           </button>
@@ -88,7 +90,7 @@ export function Controls({
           className="btn"
           onClick={onStep}
           disabled={runStepBlocked || running}
-          aria-describedby={runStepBlocked ? "run-step-hint" : undefined}
+          aria-description={runReason} aria-describedby={!runReason && runStepBlocked ? "run-step-hint" : undefined}
         >
           <Icon name="step" /> Step
         </button>
@@ -97,13 +99,14 @@ export function Controls({
           onClick={() => {
             if (loaded && resetAvailable && !loadInProgress && !scenarioRunning) onReset();
           }}
-          aria-disabled={!loaded || !resetAvailable || loadInProgress || scenarioRunning}
+          disabled={!!runReason} aria-description={runReason}
+          aria-disabled={!!runReason || !loaded || !resetAvailable || loadInProgress || scenarioRunning}
           title={!resetAvailable ? "Load matching firmware to enable Reset" : undefined}
         >
           <Icon name="reset" /> Reset
         </button>
       </div>
-      <SpeedPicker targetSpeed={targetSpeed} onSetTargetSpeed={onSetTargetSpeed} />
+      <SpeedPicker speedReason={speedReason} targetSpeed={targetSpeed} onSetTargetSpeed={onSetTargetSpeed} />
       {showHint && (!loaded || halted) && (
         <p id="run-step-hint" className="control-hint">
           {controlHint(halted, haltReason)}
@@ -124,12 +127,12 @@ export function Controls({
   );
 }
 
-export function SpeedPicker({ targetSpeed, onSetTargetSpeed }: Pick<ControlsProps, "targetSpeed" | "onSetTargetSpeed">) {
+export function SpeedPicker({ speedReason, targetSpeed, onSetTargetSpeed }: Pick<ControlsProps, "speedReason" | "targetSpeed" | "onSetTargetSpeed">) {
   return (
       <label className="speed-field">
         <span className="visually-hidden">Speed</span>
         <select
-          className="speed-select"
+          className="speed-select" disabled={!!speedReason} aria-description={speedReason}
           value={targetSpeed}
           onChange={(e) => {
             const v = e.target.value;

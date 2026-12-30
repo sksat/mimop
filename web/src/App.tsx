@@ -66,6 +66,7 @@ function Workbench({
   pendingLink: boolean;
 }) {
   const emu = useEmulatorWorker(requestedBoard, bootSession, pendingLink);
+  const denied = emu.restrictions ?? {};
   const board = emu.board ?? requestedBoard;
   const [reserveNotice] = useState(Boolean(pendingLink || incomingShare || incomingError));
   const initializing = pendingLink || !emu.wasmReady;
@@ -101,8 +102,8 @@ function Workbench({
     sendBoardInput({ kind: "button", name, pressed });
   }, [sendBoardInput]);
   const boardInput: BoardInputProps = {
-    enabled: emu.wasmReady && !scenarioBusy,
-    disabledReason: scenarioBusy ? "Pins are locked while a scenario runs" : !emu.wasmReady ? "Wait for the emulator to load" : undefined,
+    enabled: !denied.input && emu.wasmReady && !scenarioBusy,
+    disabledReason: denied.input ?? (scenarioBusy ? "Pins are locked while a scenario runs" : !emu.wasmReady ? "Wait for the emulator to load" : undefined),
     driven: drivenPins(emu.recording ?? initialRecording()),
     analog,
     analogByPin: appliedAnalogByPin,
@@ -137,7 +138,7 @@ function Workbench({
   const sampleLoader = useSampleLoader(board, {...emu, parts: emu.bootConfig.devices}, draft=>{
     if (!draftRef.current || draftRef.current===draft || window.confirm("Replace the scenario draft with the sample scenario?")) showShared(draft);
   });
-  const savedState = useSavedState(board, emu.saveState, emu.restoreState, emu.bootConfig.bootRom?.sha256, !loadBusy && !emu.running && !scenarioBusy, onBoardChange);
+  const savedState = useSavedState(board, emu.saveState, emu.restoreState, emu.bootConfig.bootRom?.sha256, !denied.saveState && !loadBusy && !emu.running && !scenarioBusy, onBoardChange);
   const { load: loadSnapshot } = savedState;
   useEffect(() => {
     if (initializing) return;
@@ -155,7 +156,7 @@ function Workbench({
     analog: boardInput.analog,
     running: emu.running,
     scenarioRunning: scenarioBusy,
-    saveState: emu.wasmReady && !loadBusy ? emu.saveState : undefined,
+    saveState: !denied.saveState && emu.wasmReady && !loadBusy ? emu.saveState : undefined,
     liveBoot: emu.liveBoot,
     bootConfig: emu.bootConfig,
   });
@@ -207,11 +208,12 @@ function Workbench({
     document.getElementById("firmware-menu")?.hidePopover?.();
   };
 
-  const showWelcome = welcome && uiState === "no-firmware";
+  const showWelcome = !denied.firmware && welcome && uiState === "no-firmware";
   return (
     <div className="workbench" inert={initializing && !showWelcome}>
       <div style={{ display: "contents" }} inert={initializing}>
         <TopBar
+          denied={denied}
           theme={!isPhone && <ThemePicker />}
           board={board}
           loadBusy={loadBusy}
@@ -284,10 +286,10 @@ function Workbench({
           <form method="dialog"><button aria-label="Close settings"><Icon name="close" /></button></form>
           <h2>Settings</h2>
           {isPhone && <ThemePicker />}
-          <SpeedPicker targetSpeed={emu.targetSpeed} onSetTargetSpeed={emu.setTargetSpeed} />
+          <SpeedPicker speedReason={denied.speed} targetSpeed={emu.targetSpeed} onSetTargetSpeed={emu.setTargetSpeed} />
           <BootMmioSettings
             board={board} config={bootConfig} live={liveBoot} storedRom={storedRom}
-            {...settingsControls} warnings={mmioWarnings} notice={bootNotice}
+            {...settingsControls} disabledReason={denied.boot ?? settingsControls.disabledReason} warnings={mmioWarnings} notice={bootNotice}
             onMmio={setMmioPolicy} onRom={setBootRom} onDirect={clearBootRom}
           />
           <nav className="workbench-links" aria-label="Project links">
@@ -309,7 +311,7 @@ function Workbench({
             sysClkHz={sysClkHz}
             endTick={tick}
             buttons={buttons}
-            enabled={inputEnabled}
+            enabled={inputEnabled} disabledReason={denied.input}
             running={running}
             onButton={onButton}
             onOpenScenario={scenario ? openRecordedScenario : undefined}
@@ -348,9 +350,9 @@ function Workbench({
               dismissWarning={emu.dismissWarning}
             />
           </div>
-          <button disabled={!busDevices.supported} className="connect" popoverTarget="connections"><Icon name="connect" /> <span>Add part</span></button>
+          <button disabled={!!denied.wiring || !busDevices.supported} aria-description={denied.wiring} className="connect" popoverTarget="connections"><Icon name="connect" /> <span>Add part</span></button>
           <div id="connections" className="popup" popover="auto">
-            <BusDevices board={board} {...settingsControls} {...busDevices} specs={bootConfig.devices} onChange={setBusDevices} />
+            <BusDevices board={board} {...settingsControls} disabledReason={denied.wiring ?? settingsControls.disabledReason} {...busDevices} specs={bootConfig.devices} onChange={setBusDevices} />
           </div>
           {showWelcome && <Welcome initializing={initializing} failed={samplesError} samples={samples} busy={loadBusy}
             start={sample => {
@@ -369,7 +371,7 @@ function Workbench({
               key={board}
               ethernet={ethernet ? {
                 board, capture, plugged, pending: pendingEthernet, linkMbps: emu.linkMbps,
-                disabledReason: scenarioBusy ? "Cable locked while a scenario runs" : !inputEnabled ? "Wait for the emulator to load" : undefined,
+                disabledReason: denied.input ?? (scenarioBusy ? "Cable locked while a scenario runs" : !inputEnabled ? "Wait for the emulator to load" : undefined),
                 onClear: clearCapture,
                 onCable: plugged => sendBoardInput({ kind: "ethernet", plugged }),
               } : undefined}
@@ -387,7 +389,7 @@ function Workbench({
         </section>
         <div style={{ display: "contents" }} inert={initializing}>
           <Dock board={board} view={view} select={setView} emu={emu} terminal={
-            <TerminalPanel key={emu.loadId}
+            <TerminalPanel inputReason={denied.input} key={emu.loadId}
               board={board}
               scenarioBusy={scenarioBusy}
               pushUartRx={emu.pushUartRx}
@@ -396,7 +398,7 @@ function Workbench({
               mobileOpen={isPhone ? view === "Terminal" : undefined}
             />
           }>
-            {scenario && <ScenarioPanel active={view === "Scenario"}
+            {denied.scenarios ? <p>{denied.scenarios}</p> : scenario && <ScenarioPanel active={view === "Scenario"}
               board={board}
               source={scenarioSource}
               onSourceChange={setScenarioSource}
@@ -404,7 +406,7 @@ function Workbench({
               openRequest={scenarioOpenRequest}
               samples={samples}
               loadedSampleId={source?.kind === "sample" ? source.sample.id : undefined}
-              loadSample={loadSelectedSample}
+              loadSample={loadSelectedSample} firmwareReason={denied.firmware}
               loaded={loaded && resetAvailable}
               running={running}
               sysClkHz={sysClkHz}

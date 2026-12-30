@@ -19,7 +19,7 @@ export function BoardButton({ action, input, box, children }: {
   const [x, y, width, height] = box;
   const label = action === "B1" ? "B1 (user button)" : action;
   return (
-    <g className="board-switch" role="button" aria-label={label} aria-disabled={!enabled}
+    <g className="board-switch" role="button" aria-label={label} aria-disabled={!enabled} aria-description={input.disabledReason}
       tabIndex={enabled ? 0 : -1} {...handlers}
       onKeyDown={event => {
         handlers.onKeyDown(event);

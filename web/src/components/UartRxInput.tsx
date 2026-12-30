@@ -16,9 +16,10 @@ interface UartRxInputProps {
   defaultLineEnding?: UartLineEnding;
   onSend: (data: Uint8Array) => void;
   disabled?: boolean;
+  disabledReason?: string;
 }
 
-export function UartRxInput({ label, hex, defaultLineEnding = "lf", onSend, disabled }: UartRxInputProps) {
+export function UartRxInput({ label, hex, defaultLineEnding = "lf", onSend, disabled, disabledReason }: UartRxInputProps) {
   const [draft, setDraft] = useState("");
   const [bytes, setBytes] = useState("");
   const [invalid, setInvalid] = useState(false);
@@ -46,7 +47,7 @@ export function UartRxInput({ label, hex, defaultLineEnding = "lf", onSend, disa
       <label className="uart-send-field">
         <input
           type="text"
-          disabled={disabled}
+          disabled={disabled} aria-description={disabledReason}
           value={text}
           aria-label={inputAriaLabel}
           placeholder={hex ? "68 65 0d" : inputAriaLabel}
@@ -75,7 +76,7 @@ export function UartRxInput({ label, hex, defaultLineEnding = "lf", onSend, disa
       </label>
       {!hex && <select
         className="uart-rx-ending"
-        disabled={disabled}
+        disabled={disabled} aria-description={disabledReason}
         aria-label="Line ending"
         value={ending}
         onChange={(e) => setEnding(e.target.value as UartLineEnding)}
@@ -87,7 +88,7 @@ export function UartRxInput({ label, hex, defaultLineEnding = "lf", onSend, disa
       </select>}
       <button
         className="uart-rx-send"
-        disabled={disabled}
+        disabled={disabled} aria-description={disabledReason}
         type="button"
         onClick={handleSend}
       >

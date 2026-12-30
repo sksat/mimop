@@ -37,10 +37,10 @@ export function AnalogRow({ board, channel, input }: { board: Board; channel: nu
     <span>{label}</span>
     <input ref={sliderRef} type="range" min={0} max={fullScale} step={1} value={sliderValue}
       aria-label={`${label} voltage`} aria-valuetext={formatMillivolts(sliderValue)}
-      disabled={!input.enabled} onChange={(event) => updateDraft(event.currentTarget.value)}
+      disabled={!input.enabled} aria-description={input.disabledReason} onChange={(event) => updateDraft(event.currentTarget.value)}
       onPointerCancel={commit} onBlur={commit} />
     <label><input type="number" min={0} max={fullScale} step={1} value={value}
-      aria-label={`${label} mV`} disabled={!input.enabled}
+      aria-label={`${label} mV`} disabled={!input.enabled} aria-description={input.disabledReason}
       onChange={(event) => updateDraft(event.currentTarget.value)}
       onBlur={commit} onKeyDown={(event) => { if (event.key === "Enter") { event.preventDefault(); commit(); } }} /> mV</label>
     <span className="analog-applied">{applied === undefined ? "not set" : formatMillivolts(applied)}</span>

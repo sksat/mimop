@@ -16,6 +16,7 @@ interface Props {
   endTick: number;
   buttons: string[];
   enabled: boolean;
+  disabledReason?: string;
   running?: boolean;
   liveBoot?: LiveBoot;
   onButton: (name: string, pressed: boolean) => void;
@@ -30,7 +31,7 @@ function statusText(recording: RecordingState): string {
 }
 
 export function RecordedInputs({
-  board, recording, sysClkHz, endTick, buttons, enabled, running = false, liveBoot, onButton, onOpenScenario,
+  board, recording, sysClkHz, endTick, buttons, enabled, disabledReason, running = false, liveBoot, onButton, onOpenScenario,
 }: Props) {
   const [message, setMessage] = useState("");
   const list = useRef<HTMLDetailsElement>(null);
@@ -111,7 +112,7 @@ export function RecordedInputs({
           {panelButtons.length > 0 && (
             <div role="group" aria-label="Board buttons">
               {panelButtons.map((name) => (
-                <MomentaryButton key={name} name={name} enabled={enabled} onButton={onButton} />
+                <MomentaryButton key={name} name={name} disabledReason={disabledReason} enabled={enabled} onButton={onButton} />
               ))}
             </div>
           )}

@@ -66,12 +66,12 @@ export function PinPanel({ board, input, selection, close, specs, devices, gpio 
     {(!wired.length || manual) && <section aria-label="Input">
       {pinEnabled(input, pin) && pinLabel(board, pin) && <div className="pin-levels">
         <button className="pin-switch" role="switch" aria-label="Drive high" data-level={level}
-          aria-description={level === "low" ? "Driven low" : level ? undefined : "Not driven"}
+          aria-description={input.disabledReason ?? (level === "low" ? "Driven low" : level ? undefined : "Not driven")}
           aria-checked={level === "high"} disabled={locked}
           onClick={() => input.onDrive(pin, level === "high" ? "low" : "high")}>
           <i aria-hidden="true" />{level === "high" ? "High" : level === "low" ? "Low" : "Not driven"}
         </button>
-        {level && <button disabled={locked} onClick={() => input.onDrive(pin, "release")}>Release</button>}
+        {level && <button disabled={locked} aria-description={input.disabledReason} onClick={() => input.onDrive(pin, "release")}>Release</button>}
       </div>}
       {channels.filter(channel => adcChannelGpio(board, channel) === pin).map(channel =>
         <AnalogRow key={channel} board={board} input={input} channel={channel} />)}

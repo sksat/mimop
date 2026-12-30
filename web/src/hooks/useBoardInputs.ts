@@ -7,7 +7,7 @@ import type { BoardInputAction } from "../session/protocol";
 import type { DriveLevel } from "../components/board/pinInput";
 import type { SessionCommand, EventPayload } from "../session/protocol";
 
-export function useBoardInputs(board: Board, send: (command: SessionCommand) => void) {
+export function useBoardInputs(board: Board, send: (command: SessionCommand) => void, allowed: (action: "input") => boolean) {
   const [inputCaps, setInputCaps] = useState<InputCapabilities | undefined>();
   const [recording, dispatchRecording] = useState(initialRecording);
   const [pendingDrives, setPendingDrives] = useState<Map<number, DriveLevel>>(() => new Map());
@@ -72,6 +72,7 @@ export function useBoardInputs(board: Board, send: (command: SessionCommand) => 
   }
 
   const sendBoardInput = useCallback((action: BoardInputAction) => {
+    if (!allowed("input")) return;
     if (action.kind === "gpio") {
       if (pendingDrivesRef.current.get(action.pin) === action.level) return;
       pendingDrivesRef.current.set(action.pin, action.level);
@@ -88,7 +89,7 @@ export function useBoardInputs(board: Board, send: (command: SessionCommand) => 
       setPendingEthernet(true);
     }
     send({ type: "board_input", action });
-  }, [send]);
+  }, [allowed, send]);
 
   return {
     setInputCaps, setRecordingBoard, dispatchRecording, clearPendingDrives, clearCapture, acceptInput,

@@ -39,6 +39,7 @@ type TopBarProps = Pick<ReturnType<typeof useEmulatorWorker>,
 > & Pick<ReturnType<typeof useSampleLoader>,
   "samples" | "loadSelectedSample" | "loadFile" | "retry"
 > & {
+  denied: ReturnType<typeof useEmulatorWorker>["restrictions"];
   board: Board;
   showLoading: boolean;
   loadBusy: boolean;
@@ -63,7 +64,7 @@ type TopBarProps = Pick<ReturnType<typeof useEmulatorWorker>,
 };
 
 export function TopBar({
-  board, showLoading, loadBusy, linkRomMissing, firmwareInputRef,
+  denied, board, showLoading, loadBusy, linkRomMissing, firmwareInputRef,
   onToolbarLoad, onFileChosen, scenarioBusy, onBoardChange,
   theme, currentSample, retrySamples, onChooseSample, stopScenario, setReadingFile, runRef,
   retryRef, shareRef, savedState, onSnapshot, shareLink,
@@ -88,10 +89,10 @@ export function TopBar({
           <BoardSelector
             board={board}
             onChange={onBoardChange}
-            disabled={!wasmReady || scenarioBusy}
+            disabled={!!denied.firmware || !wasmReady || scenarioBusy}
           />
           <div className="firmware-field">
-            <button className="firmware-picker" aria-label="Firmware" popoverTarget="firmware-menu">
+            <button disabled={!!denied.firmware} aria-description={denied.firmware} className="firmware-picker" aria-label="Firmware" popoverTarget="firmware-menu">
               <Icon name="down" />
               <small>Firmware</small><span className="elf-file-name">{fileName ?? "None"}</span>
             </button>
@@ -112,7 +113,7 @@ export function TopBar({
               fileName={fileName}
               loadError={loadError}
               loadErrorKind={loadErrorKind}
-              disabled={!wasmReady || running || scenarioBusy || loadBusy || !!linkRomMissing}
+              disabled={!!denied.firmware || !wasmReady || running || scenarioBusy || loadBusy || !!linkRomMissing}
               loadInProgress={loadBusy}
               onBeginRead={beginFileRead}
               onReadingChange={setReadingFile}
@@ -129,6 +130,7 @@ export function TopBar({
         </div>
         <div className="toolbar-run">
           <Controls
+            runReason={denied.run} speedReason={denied.speed}
             runRef={runRef}
             showHint={false}
             running={running}
@@ -148,7 +150,7 @@ export function TopBar({
             loadInProgress={loadBusy}
             onSetTargetSpeed={setTargetSpeed}
           />
-          {scenarioBusy && <button className="stop" onClick={stopScenario}>Stop scenario</button>}
+          {scenarioBusy && <button disabled={!!denied.scenarios} aria-description={denied.scenarios} className="stop" onClick={stopScenario}>Stop scenario</button>}
           {theme}
           <button className="settings" aria-label="Settings" title="Settings"
             onClick={() => document.querySelector<HTMLDialogElement>("#settings")?.showModal()}><Icon name="settings" /></button>

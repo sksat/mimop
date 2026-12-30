@@ -51,3 +51,51 @@ it("continues the terminal tail and ignores older generations and duplicate snap
   expect(result.current.targetSpeed).toBe(2);
   expect(fake.send).not.toHaveBeenCalled();
 });
+
+it("explains observer controls and enables them on transfer except denied capabilities", () => {
+  render(<App />);
+  act(() => {
+    transport.emit(snapshot);
+    transport.update({ ...transport.status, role: "observe" });
+  });
+  for (const control of [
+    screen.getByRole("button", { name: "Pause" }),
+    screen.getByRole("button", { name: "Reset" }),
+    screen.getByRole("button", { name: "Step" }),
+    screen.getByLabelText("Send line"), screen.getByLabelText("Send to UART0"),
+  ]) {
+    expect(control).toBeDisabled();
+    expect(control).toHaveAccessibleDescription(/observe/i);
+  }
+  expect(screen.getAllByLabelText(/driven high/i)[0]).toHaveAccessibleDescription(/observe/i);
+  act(() => transport.update({ ...transport.status, role: "control",
+    capabilities: { ...transport.status.capabilities, input: false, firmware: false, speed: false, wiring: false } }));
+  expect(screen.getByRole("button", { name: "Pause" })).toBeEnabled();
+  expect(screen.getByLabelText("Send line")).toBeDisabled();
+  expect(screen.getByLabelText("Firmware")).toBeDisabled();
+  expect(screen.getByText("Add part").closest("button")).toBeDisabled();
+  expect(screen.getAllByLabelText("Speed")[0]).toBeDisabled();
+});
+
+it("blocks denied commands before changing optimistic state", () => {
+  const fake = new FakeTransport();
+  const factory = () => fake;
+  const { result } = renderHook(() => useEmulatorWorker("pico", undefined, false, factory));
+  act(() => {
+    fake.emit({ ...snapshot, running: false });
+    fake.update({ ...fake.status, role: "observe" });
+  });
+  act(() => {
+    result.current.run();
+    result.current.reset();
+    result.current.sendBoardInput({ kind: "gpio", pin: 0, level: "low" });
+    result.current.pushUartRx(0, "x");
+    result.current.setTargetSpeed(1);
+    result.current.loadElf(new Uint8Array());
+    result.current.runScenario("", { seed: "0" });
+  });
+  expect(fake.send).not.toHaveBeenCalled();
+  expect(result.current.pendingDrives.size).toBe(0);
+  expect(result.current.targetSpeed).toBe(2);
+  expect(result.current.uiState).toBe("paused");
+});

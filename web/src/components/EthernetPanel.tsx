@@ -43,7 +43,7 @@ export function EthernetPanel({ board, plugged, pending, disabledReason, capture
     <div className="boot-mmio-body">
       <div className="bus-device-row">
         <span role="status">Cable {plugged ? "plugged in" : "unplugged"}</span>
-        <button className="btn" type="button" disabled={!!disabledReason} aria-busy={pending || undefined} onClick={() => onCable(!plugged)}>
+        <button className="btn" type="button" disabled={!!disabledReason} aria-description={disabledReason} aria-busy={pending || undefined} onClick={() => onCable(!plugged)}>
           {plugged ? "Unplug cable" : "Plug in cable"}
         </button>
       </div>

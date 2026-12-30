@@ -12,6 +12,7 @@ import "./terminal.css";
 type Props = Pick<ReturnType<typeof useEmulatorWorker>, "terminals" | "rttAvailable" | "pushUartRx"> & {
   board: Board;
   scenarioBusy: boolean;
+  inputReason?: string;
   mobileOpen?: boolean;
 };
 
@@ -76,7 +77,7 @@ function Transcript({ channel: { port, name } }: { channel: Channel }) {
   return <textarea className="visually-hidden" tabIndex={-1} readOnly ref={ref} aria-label={name + " output"} />;
 }
 
-export function TerminalPanel({ board, scenarioBusy, pushUartRx, mobileOpen, terminals, rttAvailable }: Props) {
+export function TerminalPanel({ board, scenarioBusy, inputReason, pushUartRx, mobileOpen, terminals, rttAvailable }: Props) {
   const [mode, setMode] = useState(() => {
     try { return localStorage.getItem("mimop:terminal-mode") === "Hex" ? "Hex" : "Text"; }
     catch { return "Text"; }
@@ -115,14 +116,14 @@ export function TerminalPanel({ board, scenarioBusy, pushUartRx, mobileOpen, ter
 
   useLayoutEffect(() => {
     if (!visible) return;
-    const send = uart === undefined || scenarioBusy ? undefined : (data: Uint8Array) => pushUartRx(uart, data);
+    const send = uart === undefined || scenarioBusy || inputReason ? undefined : (data: Uint8Array) => pushUartRx(uart, data);
     const instance = mountTerminal(screen.current!, port, name, send, setSize);
     terminal.current = instance;
     return () => {
       instance.dispose();
       terminal.current = null;
     };
-  }, [name, port, pushUartRx, revision, scenarioBusy, uart, visible]);
+  }, [name, port, pushUartRx, revision, inputReason, scenarioBusy, uart, visible]);
 
   useLayoutEffect(() => {
     if (!visible) return;
@@ -189,7 +190,7 @@ export function TerminalPanel({ board, scenarioBusy, pushUartRx, mobileOpen, ter
           }}>{value}</button>)}
       </div>}
       {scenarioBusy ? <span title="Input disabled during scenario">Scenario</span> :
-        uart !== undefined && <button aria-label="Send line" title="Send line" aria-expanded={line}
+        uart !== undefined && <button disabled={!!inputReason} aria-description={inputReason} aria-label="Send line" title="Send line" aria-expanded={line}
           onClick={() => { setOpen(true); setLine(!line); }}>↵</button>}
       <details ref={actions} className="terminal-actions" onMouseDown={e => { if (hex) e.preventDefault(); }} onKeyDown={e => {
         if (e.key === "Escape") {
@@ -211,7 +212,7 @@ export function TerminalPanel({ board, scenarioBusy, pushUartRx, mobileOpen, ter
     <div id="ports" className="uart-container">
       {channels.map(channel => <Transcript key={channel.name} channel={channel} />)}
       {BOARD_UART_PORTS[board].map(index => <div key={index} hidden={!line || uart !== index}>
-        <UartRxInput hex={mode === "Hex"} label={"UART" + index} disabled={scenarioBusy}
+        <UartRxInput hex={mode === "Hex"} label={"UART" + index} disabled={scenarioBusy || !!inputReason} disabledReason={inputReason}
           onSend={data => pushUartRx(index, data)} />
       </div>)}
       <div className="terminal-screen">

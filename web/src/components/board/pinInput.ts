@@ -56,6 +56,7 @@ export function pinButtonProps(input: BoardInputProps | undefined, pin: number |
     "aria-label": pinName(input, pin, label, analogOnly),
     "aria-haspopup": "dialog" as const,
     "aria-disabled": !input.enabled,
+    "aria-description": input.disabledReason,
     onClick: activate,
     onKeyDown: (event: KeyboardEvent<SVGGElement>) => {
       if (event.key !== " " && event.key !== "Enter") return;
