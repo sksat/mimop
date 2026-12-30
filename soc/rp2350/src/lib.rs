@@ -41,3 +41,6 @@ pub mod timer;
 pub mod uart;
 
 pub mod semihosting;
+
+pub mod board;
+pub use board::{Board, Wiring};

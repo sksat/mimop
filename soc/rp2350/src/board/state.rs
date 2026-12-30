@@ -1,0 +1,91 @@
+//! Pico2System board state.
+use super::{Board, Wiring};
+use crate::state::Rp2350State;
+use crate::system::Rp2350System;
+use mimop_core::board_io::GpioDrive;
+use mimop_core::state::{SaveState, StateCodec, StateError, decode_state, encode_state_with};
+
+#[derive(serde::Serialize, serde::Deserialize)]
+struct BoardState<A> {
+    soc: Rp2350State,
+    host_drive_mask: u64,
+    host_drive_level: u64,
+    host_adc: A,
+}
+
+impl<W: Wiring> Board<W> {
+    pub fn state_boot_rom_sha256(bytes: &[u8]) -> Result<Option<[u8; 32]>, StateError> {
+        let (_, state): (_, BoardState<W::Adc>) =
+            decode_state(bytes, W::STATE_ID, W::SCHEMA_VERSION)?;
+        Ok(state.soc.boot_rom_sha256())
+    }
+}
+
+impl<W: Wiring> SaveState for Board<W> {
+    fn save_state_with(&self, codec: StateCodec) -> Result<Vec<u8>, StateError> {
+        let Self {
+            wiring: _,
+            firmware_fingerprint,
+            system,
+            host_drive,
+            host_adc,
+        } = self;
+        encode_state_with(
+            mimop_core::state::StateMeta {
+                id: W::STATE_ID,
+                variant: &mimop_core::state::variant_bytes(&system.variant())?,
+                schema_version: W::SCHEMA_VERSION,
+                firmware_fingerprint: *firmware_fingerprint,
+            },
+            &BoardState {
+                soc: system.to_state()?,
+                host_drive_mask: host_drive.drive,
+                host_drive_level: host_drive.level,
+                host_adc: *host_adc,
+            },
+            codec,
+        )
+    }
+
+    fn restore_state(&mut self, bytes: &[u8]) -> Result<(), StateError> {
+        let (header, state): (_, BoardState<W::Adc>) =
+            decode_state(bytes, W::STATE_ID, W::SCHEMA_VERSION)?;
+        let BoardState {
+            soc,
+            host_drive_mask,
+            host_drive_level,
+            host_adc,
+        } = state;
+        let rom = match self.system.boot_mode() {
+            crate::bootrom::BootMode::RomFlash(rom) => Some(rom),
+            crate::bootrom::BootMode::DirectElf => None,
+        };
+        let system = Rp2350System::from_state_with_rom(soc, rom)?;
+        *self = Self {
+            wiring: std::marker::PhantomData,
+            firmware_fingerprint: header.firmware_fingerprint,
+            system,
+            host_drive: GpioDrive {
+                drive: host_drive_mask,
+                level: host_drive_level,
+            },
+            host_adc,
+        };
+        Ok(())
+    }
+}
+
+impl<W: Wiring> Board<W> {
+    pub fn fork(&self) -> Result<Self, StateError> {
+        let bytes = self.save_state()?;
+        let mut fork = Self::with_errata(self.system.errata_config())
+            .map_err(|e| StateError::InvalidState(e.to_string()))?;
+        if let crate::bootrom::BootMode::RomFlash(rom) = self.system.boot_mode() {
+            fork.system
+                .set_boot_mode(crate::bootrom::BootMode::RomFlash(rom.clone()))
+                .map_err(StateError::InvalidState)?;
+        }
+        fork.restore_state(&bytes)?;
+        Ok(fork)
+    }
+}
