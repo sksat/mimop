@@ -4,8 +4,8 @@ use mimop_stm32_common::ip::rtc_v2::{H7, Rtc};
 
 #[derive(Clone, Debug, Default, serde::Serialize, serde::Deserialize)]
 pub(super) struct Domain {
-    rtc: Rtc,
-    pub(super) at: u64,
+    registers: Rtc,
+    at: u64,
     phase: u64,
     denominator: u64,
     clear: [Option<Tick>; 4],
@@ -33,16 +33,30 @@ impl Stm32h743Bus {
         )
     }
     pub(super) fn valid_rtc(&self) -> bool {
-        self.rtc.rtc.valid()
+        self.rtc.registers.valid()
             && self.rtc.at <= self.now.0
             && self.rtc.clear.iter().flatten().all(|t| *t > self.now)
             && self.rtc.phase < self.rtc.denominator.max(1)
     }
+    fn rtc_lines(&self) -> u32 {
+        let [alarm, tamper, wake] = self.rtc.registers.interrupts();
+        (u32::from(alarm) << 17) | (u32::from(tamper) << 18) | (u32::from(wake) << 19)
+    }
+    pub(super) fn reset_backup_domain(&mut self) {
+        let old = self.rtc_lines();
+        // RM0433 §8.4.6. BDRST does not reset backup SRAM.
+        self.rtc = Domain {
+            at: self.now.0,
+            sram_locked: self.rtc.sram_locked,
+            ..Default::default()
+        };
+        self.update_rtc(old);
+    }
     pub(crate) fn rtc_wake(&self) -> bool {
-        self.rtc.rtc.lines() != 0
+        self.rtc_lines() != 0
     }
     pub(super) fn rtc_pins(&self) -> bool {
-        self.rtc.rtc.watching_pins()
+        self.rtc.registers.watching_pins()
     }
     pub(super) fn sample_rtc(&mut self) {
         self.sync_rtc(self.now);
@@ -54,12 +68,12 @@ impl Stm32h743Bus {
             )
         };
         let pins = level(PortId::C, 13) | (level(PortId::I, 8) << 1) | (level(PortId::C, 1) << 2);
-        let old = self.rtc.rtc.lines();
-        self.rtc.rtc.inputs(H7, pins);
+        let old = self.rtc_lines();
+        self.rtc.registers.inputs(H7, pins);
         self.update_rtc(old);
     }
     pub(super) fn reset_rtc(&mut self) {
-        self.rtc.rtc.system_reset();
+        self.rtc.registers.system_reset();
         self.schedule_rtc();
     }
     pub(super) fn write_rtc(&mut self, o: u32, v: u32) -> Result<(), &'static str> {
@@ -68,10 +82,10 @@ impl Stm32h743Bus {
         } else {
             self.sync_rtc(self.now);
         }
-        let old = self.rtc.rtc.lines();
+        let old = self.rtc_lines();
         let value = if o == 12 {
             // RM0433 §46.6.4. ALRAF through TSF take two APB cycles to clear.
-            let pending = self.rtc.rtc.read(12) & !v & 0xf00;
+            let pending = self.rtc.registers.read(12) & !v & 0xf00;
             let clocks = self.rcc.clocks();
             let delay = (2 * u64::from(clocks.cpu_hz)).div_ceil(u64::from(clocks.pclk4_hz.max(1)));
             for (i, t) in self.rtc.clear.iter_mut().enumerate() {
@@ -83,13 +97,13 @@ impl Stm32h743Bus {
         } else {
             v
         };
-        self.rtc.rtc.write(H7, o, value)?;
+        self.rtc.registers.write(H7, o, value)?;
         self.update_rtc(old);
         Ok(())
     }
     pub(super) fn read_rtc(&mut self, o: u32) -> u32 {
         self.sync_rtc(self.now);
-        self.rtc.rtc.read(o)
+        self.rtc.registers.read(o)
     }
     pub(super) fn sync_rtc(&mut self, at: Tick) {
         let elapsed = at.0 - self.rtc.at;
@@ -98,20 +112,20 @@ impl Stm32h743Bus {
         }
         self.rtc.at = at.0;
         let (hz, den) = self.rtc_rate();
-        let old = self.rtc.rtc.lines();
+        let old = self.rtc_lines();
         let mut changed = false;
         if hz != 0 {
             let total = u128::from(elapsed) * u128::from(hz) + u128::from(self.rtc.phase);
             self.rtc.phase = (total % u128::from(den)) as u64;
             let n = (total / u128::from(den)) as u64;
             if n != 0 {
-                self.rtc.rtc.advance_clock(n, !self.power.deep());
+                self.rtc.registers.advance_clock(n, !self.power.deep());
                 changed = true;
             }
         }
         for (i, t) in self.rtc.clear.iter_mut().enumerate() {
             if t.is_some_and(|due| due <= at) {
-                self.rtc.rtc.clear_events(256 << i);
+                self.rtc.registers.clear_events(256 << i);
                 *t = None;
                 changed = true;
             }
@@ -121,10 +135,10 @@ impl Stm32h743Bus {
         }
     }
     fn update_rtc(&mut self, old: u32) {
-        if self.rtc.rtc.take_sram_protection() {
+        if self.rtc.registers.take_sram_protection() {
             self.rtc.sram_locked = true;
         }
-        let lines = self.rtc.rtc.lines();
+        let lines = self.rtc_lines();
         if lines != old {
             self.exti.rtc(old, lines);
             self.lines_dirty = true;
@@ -145,7 +159,7 @@ impl Stm32h743Bus {
                 (u128::from(d.phase) * u128::from(den) / u128::from(d.denominator.max(1))) as u64;
             d.denominator = den;
         }
-        if let Some(n) = d.rtc.next_cycles() {
+        if let Some(n) = d.registers.next_cycles() {
             let delta =
                 (u128::from(n) * u128::from(den) - u128::from(d.phase)).div_ceil(u128::from(hz));
             let event = u64::try_from(delta)

@@ -97,6 +97,9 @@ fn tamper_capture() {
     assert_eq!(r(&mut b, T + 52), 0x2101);
     assert_eq!(r(&mut b, T + 80), 0);
     assert_eq!(r(&mut b, BACKUP_SRAM_BASE), 0);
+    // RM0433 §8.4.6. Resetting RTC registers cannot bypass SRAM protection.
+    w(&mut b, R + 0x70, 1 << 16);
+    w(&mut b, R + 0x70, 0);
     w(&mut b, BACKUP_SRAM_BASE, 789);
     assert_eq!(r(&mut b, BACKUP_SRAM_BASE), 0);
     w(&mut b, BACKUP_SRAM_BASE, 0);
@@ -135,15 +138,17 @@ fn batch_and_restore() {
 #[test]
 #[ignore = "build with sh soc/stm32h743/tests/rtc-hal/build.sh /tmp/rtc.elf"]
 fn hal_stop_alarm_reset() {
-    let mut s = program(&[0xe7fe]);
-    s.load_elf(
-        &std::fs::read(std::env::var("RTC_ELF").unwrap_or_else(|_| "/tmp/rtc.elf".into())).unwrap(),
-    )
-    .unwrap();
-    s.run_until(Tick(65_000_000));
-    assert_eq!(s.halt_reason(), None);
-    assert_eq!(s.cpu_read32(T + 80), Ok(0x743));
-    assert_eq!(s.cpu_read32(T + 84), Ok(0x120001));
+    use mimop_stm32h743::{Part, system::Stm32h743System};
+    let elf =
+        std::fs::read(std::env::var("RTC_ELF").unwrap_or_else(|_| "/tmp/rtc.elf".into())).unwrap();
+    for part in [Part::H743, Part::H753] {
+        let mut s = Stm32h743System::with_part(part, None);
+        s.load_elf(&elf).unwrap();
+        s.run_until(Tick(65_000_000));
+        assert_eq!(s.halt_reason(), None);
+        assert_eq!(s.cpu_read32(T + 80), Ok(0x743));
+        assert_eq!(s.cpu_read32(T + 84), Ok(0x120001));
+    }
 }
 
 // RM0433 §§8.7, 46.3.4. The APB gate does not stop the calendar.

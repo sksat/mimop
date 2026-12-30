@@ -52,10 +52,10 @@ fn calibration_and_sparse_alarm() {
         let mut split = r.clone();
         r.advance(n);
         split.advance(n - 1);
-        assert_eq!(split.lines(), 0);
+        assert_eq!(split.interrupts(), [false; 3]);
         split.advance(1);
         assert_eq!(r, split);
-        assert_eq!(r.lines(), 1 << 17);
+        assert_eq!(r.interrupts(), [true, false, false]);
         assert_eq!(r.next_cycles(), None);
         assert_eq!(n as i64, 33 * 32768 - 384 + expected);
     }

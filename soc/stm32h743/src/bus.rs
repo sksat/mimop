@@ -1003,8 +1003,7 @@ impl Stm32h743Bus {
                     .write(offset, shifted, lanes, self.pwr.backup_writable())
                     .and_then(|_| {
                         if offset == crate::rcc::registers::BDCR && self.backup_reset() {
-                            self.rtc = Default::default();
-                            self.rtc.at = self.now.0;
+                            self.reset_backup_domain();
                         }
                         self.sync_watchdogs(self.now);
                         self.schedule_rtc();

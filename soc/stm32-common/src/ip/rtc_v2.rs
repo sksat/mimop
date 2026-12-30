@@ -733,12 +733,11 @@ impl Rtc {
             }
         }
     }
-    pub fn lines(&self) -> u32 {
+    /// Alarm, tamper/timestamp and periodic wakeup interrupt levels.
+    pub fn interrupts(&self) -> [bool; 3] {
         let irq = self.flags & (self.cr >> 4);
         let tamp = (0..3)
             .any(|i| self.flags & (8192 << i) != 0 && self.tamp & (4 | (65536 << (3 * i))) != 0);
-        (u32::from(irq & 0x300 != 0) << 17)
-            | (u32::from(tamp || irq & TSF != 0) << 18)
-            | (u32::from(irq & WUTE != 0) << 19)
+        [irq & 0x300 != 0, tamp || irq & TSF != 0, irq & WUTE != 0]
     }
 }
