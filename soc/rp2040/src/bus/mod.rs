@@ -408,6 +408,40 @@ impl ArbitratedBus {
         self.attention & 1 != 0
     }
 
+    // RP2040 §2.1, §2.5. With no CPU grant, ownership is empty
+    // before and after every beat. Keep normal code invalidation.
+    pub(crate) fn sleeping_dma_write(&mut self, dst: u32, size: u32, value: u32) {
+        let ram = self.inner.sram_mut();
+        let ok = match size {
+            1 => ram.write8(dst, value as u8),
+            2 => ram.write16(dst, value as u16),
+            _ => ram.write32(dst, value),
+        };
+        assert!(ok, "validated SRAM write");
+        if self.code_lines.hits(dst, size) {
+            self.mark_stale_range(dst, size);
+        }
+    }
+
+    // Forward overlap can feed an earlier write back into a later read.
+    // Leave it and any code-line hits to the individual grants.
+    pub(crate) fn sleeping_dma_copy(&mut self, src: u32, dst: u32, len: u32) -> bool {
+        let ram = self.inner.sram_mut();
+        let from = src.wrapping_sub(ram.base()) as usize;
+        let to = dst.wrapping_sub(ram.base()) as usize;
+        let n = len as usize;
+        if from > ram.size().saturating_sub(n)
+            || to > ram.size().saturating_sub(n)
+            || n > ram.size()
+            || (from < to && to < from + n)
+            || self.code_lines.hits(dst, len)
+        {
+            return false;
+        }
+        ram.as_mut_slice().copy_within(from..from + n, to);
+        true
+    }
+
     pub fn dma_write_hits_code(&self, address: u32, width: u32) -> bool {
         self.code_lines.hits(address, width)
     }

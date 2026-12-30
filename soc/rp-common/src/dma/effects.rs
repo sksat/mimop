@@ -130,14 +130,6 @@ impl<const N: usize> DmaControllerN<N> {
         (ch.enabled() && ch.treq_sel() == TREQ_UNPACED).then(|| (i, ch.transfer()))
     }
 
-    /// §2.5.3. Reuse a grant only while the same unpaced channel
-    /// remains the sole contender. Even its own CTRL may have changed.
-    pub fn continued_transfer(&self, i: usize, waiting: u32) -> Option<DmaTransfer> {
-        let ch = &self.channels[i];
-        (self.busy_mask & !waiting == 1 << i && ch.enabled() && ch.treq_sel() == TREQ_UNPACED)
-            .then(|| ch.transfer())
-    }
-
     /// Only uncontested grants can be combined into a burst.
     pub fn can_burst(&self) -> bool {
         self.busy_mask.is_power_of_two() && self.can_inline()

@@ -20,13 +20,15 @@ impl Rp2040System {
             self.escape_sleeping_dma();
             return;
         };
+        // Local writes cannot change the IRQ routing registers.
+        let routed = self.dma.has_irq_enabled();
         let mut irq = false;
         let mut pio = pio_next_due(&self.periph);
         'window: while self.current_tick < end && !self.dma.has_pending_settle() {
-            let Some((ch, mut t)) = self.dma.uncontested_transfer(blocked).or_else(|| {
-                self.dma
-                    .peek_transfer_with(|n| dreq_asserted(&self.periph, n))
-            }) else {
+            let Some((mut ch, mut t)) = self
+                .dma
+                .peek_transfer_with(|n| dreq_asserted(&self.periph, n))
+            else {
                 self.current_tick = Tick(end.0.min(pio));
                 if self.current_tick == end {
                     break;
@@ -47,55 +49,66 @@ impl Rp2040System {
                 {
                     break 'window;
                 }
-                let value = if src.wrapping_sub(0x5000_0000) < 0x1000 && size == 4 {
-                    self.dma.read_reg(src - 0x5000_0000)
-                } else if size == 4 {
-                    let Some(v) = self.bus.peek_read32(src) else {
-                        break 'window;
-                    };
-                    v
-                } else if size == 2 {
-                    let Ok(v) = self.bus.read16(&MasterId::Dma, src) else {
-                        break 'window;
-                    };
-                    u32::from(v)
-                } else {
-                    let Ok(v) = self.bus.read8(&MasterId::Dma, src) else {
-                        break 'window;
-                    };
-                    u32::from(v)
-                };
-                let value = self.dma.process_data(ch, value);
-                // RP2350 §12.6.1 contrasts RP2040's early completion.
-                // A trigger, including a self-trigger, observes retirement.
-                self.dma.commit_transfer(ch);
-                if controller_write {
-                    blocked &= !(1 << (offset / 0x40));
-                    // Match SystemBus's subword read-modify-write, including aliases.
-                    let value = if size == 4 {
-                        value
-                    } else {
-                        let shift = (offset & 3) * 8;
-                        let mask = ((1u32 << (size * 8)) - 1) << shift;
-                        (self.dma.read_reg(offset & !3) & !mask) | ((value << shift) & mask)
-                    };
-                    self.dma
-                        .write_reg_at(offset & !3, value, kind, self.current_tick);
-                } else {
-                    match size {
-                        1 => self.bus.write8(&MasterId::Dma, dst, value as u8),
-                        2 => self.bus.write16(&MasterId::Dma, dst, value as u16),
-                        _ => self.bus.write32(&MasterId::Dma, dst, value),
+                // §2.5.2–3. No new request before the next PIO step.
+                // Leave the final grant for normal chaining and IRQ delivery.
+                let mut copied = false;
+                if !controller_write && t.incr_read && t.incr_write && self.dma.can_burst() {
+                    let limit = end.0.min(pio.saturating_add(1)) - self.current_tick.0;
+                    let n = limit.min(u64::from(self.dma.channel_snapshot(ch).remaining)) as u32;
+                    if n > 1 && self.bus.sleeping_dma_copy(src, dst, n * size) {
+                        self.dma.commit_transfers(ch, n - 1);
+                        self.current_tick.0 += u64::from(n - 1);
+                        self.dma.commit_inline(ch);
+                        copied = true;
                     }
-                    .expect("aligned SRAM");
-                    self.bus.reset_banks();
                 }
-                self.dma.settle();
-                let due = self.current_tick.0 == pio;
-                if due {
+                if !copied {
+                    let value = if src.wrapping_sub(0x5000_0000) < 0x1000 && size == 4 {
+                        self.dma.read_reg(src - 0x5000_0000)
+                    } else if size == 4 {
+                        let Some(v) = self.bus.peek_read32(src) else {
+                            break 'window;
+                        };
+                        v
+                    } else if size == 2 {
+                        let Ok(v) = self.bus.read16(&MasterId::Dma, src) else {
+                            break 'window;
+                        };
+                        u32::from(v)
+                    } else {
+                        let Ok(v) = self.bus.read8(&MasterId::Dma, src) else {
+                            break 'window;
+                        };
+                        u32::from(v)
+                    };
+                    let value = self.dma.process_data(ch, value);
+                    // RP2350 §12.6.1 contrasts RP2040's early completion.
+                    // A trigger, including a self-trigger, observes retirement.
+                    self.dma.commit_transfer(ch);
+                    if controller_write {
+                        blocked &= !(1 << (offset / 0x40));
+                        // Match SystemBus's subword read-modify-write, including aliases.
+                        let value = if size == 4 {
+                            value
+                        } else {
+                            let shift = (offset & 3) * 8;
+                            let mask = ((1u32 << (size * 8)) - 1) << shift;
+                            (self.dma.read_reg(offset & !3) & !mask) | ((value << shift) & mask)
+                        };
+                        self.dma
+                            .write_reg_at(offset & !3, value, kind, self.current_tick);
+                    } else {
+                        self.bus.sleeping_dma_write(dst, size, value);
+                    }
+                }
+                if self.dma.has_pending_settle() {
+                    self.dma.settle();
+                }
+
+                if self.current_tick.0 == pio {
                     self.sleeping_pio(&mut pio, &mut blocked);
                 }
-                if self.dma.has_irq_enabled() && self.dma.ints0() | self.dma.ints1() != 0 {
+                if routed && self.dma.ints0() | self.dma.ints1() != 0 {
                     irq = true;
                     break 'window;
                 }
@@ -103,10 +116,11 @@ impl Rp2040System {
                 if self.current_tick == end || self.dma.has_pending_settle() {
                     break 'window;
                 }
-                let Some(next) = self.dma.continued_transfer(ch, blocked) else {
+                // A trigger or chain can leave a different sole contender.
+                let Some(next) = self.dma.uncontested_transfer(blocked) else {
                     break;
                 };
-                t = next;
+                (ch, t) = next;
             }
         }
         let elapsed = self.current_tick.0 - start;

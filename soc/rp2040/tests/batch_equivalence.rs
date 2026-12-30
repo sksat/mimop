@@ -7101,3 +7101,24 @@ proptest! {
         control_slices(s,&[1,2,91]);
     }
 }
+
+#[test]
+fn dma_sleeping_copy_splits() {
+    for (size, gap) in [(0, 128), (1, 2), (2, 4), (2, 256)] {
+        let mut s = control_blocks(&[], false, false);
+        s.dma = Default::default();
+        let src = 0x2001_0000;
+        s.bus
+            .sram_mut()
+            .load(src, &std::array::from_fn::<_, 128, _>(|i| i as u8));
+        pio_program(&mut s, 0, &[0xe021], 13);
+        dma_channel(&mut s, 4, src, src + gap, 32, size, 63, 0x30 | (4 << 11));
+        let s = control_slices(s, &[7, 9, 15, 1, 8]);
+        assert!(!s.dma.has_active_channels());
+        assert!(!s.bus.has_prior_sram_owner());
+        assert_eq!(
+            s.bus.sram().read8(src + gap + gap.min(16)),
+            Some(if gap < 16 { 0 } else { 16 })
+        );
+    }
+}
