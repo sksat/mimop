@@ -26,7 +26,7 @@ impl Stm32f103Bus {
     }
 
     pub(super) fn mark_timer_lines(&mut self, i: usize) {
-        self.sample_tim |= [15, 16, 32, 64][i];
+        self.dirty_lines |= [15, 16, 32, 64][i] << 16;
     }
     pub(super) fn invalidate_timer(&mut self, i: usize) {
         self.mark_timer_lines(i);

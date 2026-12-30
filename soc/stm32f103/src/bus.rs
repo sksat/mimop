@@ -36,6 +36,17 @@ fn default_events_dirty() -> Cell<bool> {
     Cell::new(true)
 }
 
+// One dirty bit per retained vector, with a single bit for the EXTI group.
+const EXTI: u32 = 1;
+const FLASH: u32 = 1 << 1;
+const RCC: u32 = 1 << 2;
+const USB: u32 = 1 << 3;
+const ADC: u32 = 1 << 4;
+const USART: u32 = 7 << 5;
+const DMA: u32 = 127 << 8;
+const TIMER: u32 = 127 << 16;
+const ALL_LINES: u32 = EXTI | FLASH | RCC | USB | ADC | USART | DMA | TIMER;
+
 type PadState = Option<(u16, [PinDrive; 16])>;
 fn access_lanes(address: u32, width: AccessWidth) -> (usize, u32) {
     let byte_count = match width {
@@ -96,7 +107,7 @@ pub struct Stm32f103Bus {
     pub(crate) iwdg: mimop_stm32_common::ip::iwdg::Iwdg,
     usb: Box<Link<Device>>,
     #[serde(skip)]
-    sample_usb: bool,
+    dirty_lines: u32,
     pub(crate) wwdg: mimop_stm32_common::ip::wwdg::Wwdg,
     flash_if: FlashInterface,
     gpio: [GpioPort; 5],
@@ -120,26 +131,12 @@ pub struct Stm32f103Bus {
     captures: timers::CaptureRoutes,
     #[serde(skip)]
     levels: [u16; 5],
-    #[serde(skip)]
-    sample_exti_irq: bool,
-    #[serde(skip)]
-    sample_flash: bool,
-    #[serde(skip)]
-    sample_rcc: bool,
-    #[serde(skip)]
-    sample_serial: u16,
-    #[serde(skip)]
-    sample_tim: u16,
-    #[serde(skip)]
-    sample_dma: u16,
     dma: ChannelDma<7>,
     #[serde(skip)]
     dma_servicing: bool,
     dma_due: Option<Tick>,
     adc: [Adc; 2],
     analog: [Option<u32>; 10],
-    #[serde(skip)]
-    sample_adc: bool,
     devices: Devices,
     usart: [Usart; 3],
     pin_tx: [[Vec<usart::TxFrame>; 16]; 5],
@@ -230,7 +227,7 @@ impl Stm32f103Bus {
             last_watchdog_reset: None,
             iwdg: mimop_stm32_common::ip::iwdg::Iwdg::new(mimop_stm32_common::ip::iwdg::F1),
             usb: Box::new(Link::new(Device::default(), true)),
-            sample_usb: false,
+            dirty_lines: ALL_LINES,
             wwdg: mimop_stm32_common::ip::wwdg::Wwdg::new(mimop_stm32_common::ip::wwdg::F1),
             rcc: Rcc::new(hse_hz),
             flash_if: FlashInterface::new(),
@@ -246,18 +243,11 @@ impl Stm32f103Bus {
             watchdog_idle: false,
             captures: Default::default(),
             levels: [0; 5],
-            sample_exti_irq: true,
-            sample_flash: true,
-            sample_rcc: true,
-            sample_serial: 7,
-            sample_tim: 127,
-            sample_dma: 127,
             dma: ChannelDma::new(),
             dma_servicing: false,
             dma_due: None,
             adc: [Adc::new(false), Adc::new(true)],
             analog: [None; 10],
-            sample_adc: true,
             devices: Devices::new(),
             usart: std::array::from_fn(|_| Usart::new()),
             pin_tx: Default::default(),
@@ -504,7 +494,7 @@ impl Stm32f103Bus {
             let flash_done = self.flash_if.deadline() == Some(due);
             if flash_done {
                 self.flash_if.complete(&mut self.flash);
-                self.sample_flash = true;
+                self.dirty_lines |= FLASH;
             }
             self.events_dirty.set(true);
             // A frame ending on a PWM edge belongs to the old selection.
@@ -667,7 +657,9 @@ impl Stm32f103Bus {
         if changed != 0 {
             let pending = self.exti.read(crate::exti::reg::PR);
             self.exti.sample_port(i, levels);
-            self.sample_exti_irq |= self.exti.read(crate::exti::reg::PR) != pending;
+            if self.exti.read(crate::exti::reg::PR) != pending {
+                self.dirty_lines |= EXTI;
+            }
             self.adc_exti_events();
         }
     }
@@ -754,66 +746,63 @@ impl Stm32f103Bus {
         self.levels = self.gpio.each_ref().map(GpioPort::pad_levels);
         let pending = self.exti.read(crate::exti::reg::PR);
         self.exti.sample(&self.levels, &self.afio.exti_codes());
-        self.sample_exti_irq |= self.exti.read(crate::exti::reg::PR) != pending;
+        if self.exti.read(crate::exti::reg::PR) != pending {
+            self.dirty_lines |= EXTI;
+        }
         self.adc_exti_events();
     }
     pub(crate) fn invalidate_irq_lines(&mut self) {
         self.devices.irq_dirty = 15;
-        self.sample_flash = true;
-        self.sample_exti_irq = true;
-        self.sample_rcc = true;
-        self.sample_serial = 7;
-        self.sample_adc = true;
-        self.sample_dma = 127;
-        self.sample_tim = 127;
+        self.dirty_lines = ALL_LINES;
     }
-
     pub(crate) fn sample_io_lines(&mut self, nvic: &mut crate::nvic::Nvic) {
-        // RM0008 Table 63. NVIC retains the levels between source changes.
-        if self.sample_exti_irq {
-            for irq in [1, 6, 7, 8, 9, 10, 23, 40, 41, 42] {
-                nvic.set_line(irq, self.exti_irq(irq));
-            }
-            self.sample_exti_irq = false;
-        }
-        if self.sample_flash {
-            self.sample_flash = false;
-            nvic.set_line(4, self.flash_if.irq_line());
-        }
-        if self.sample_usb {
-            self.sample_usb = false;
-            nvic.set_line(20, self.usb_irq());
-        }
-        if self.sample_rcc {
-            self.sample_rcc = false;
-            nvic.set_line(5, self.rcc.irq_line());
-        }
         if self.devices.irq_dirty != 0 {
             self.sample_devices(nvic);
         }
-        if self.sample_serial != 0 {
+        let dirty = std::mem::take(&mut self.dirty_lines);
+        if dirty == 0 {
+            return;
+        }
+        if dirty & EXTI != 0 {
+            for irq in [1, 6, 7, 8, 9, 10, 23, 40, 41, 42] {
+                nvic.set_line(irq, self.exti_irq(irq));
+            }
+        }
+        if dirty & FLASH != 0 {
+            nvic.set_line(4, self.flash_if.irq_line());
+        }
+        if dirty & USB != 0 {
+            nvic.set_line(20, self.usb_irq());
+        }
+        if dirty & RCC != 0 {
+            nvic.set_line(5, self.rcc.irq_line());
+        }
+        if dirty & ADC != 0 {
+            nvic.set_line(18, self.adc.iter().any(Adc::irq));
+        }
+        if dirty & USART != 0 {
             sample_lines(
                 &[37, 38, 39],
-                std::mem::take(&mut self.sample_serial),
+                ((dirty & USART) >> 5) as u16,
                 0,
                 |i| self.usart[i].irq_line(),
                 |irq, high| nvic.set_line(irq, high),
             );
         }
-        if self.sample_tim != 0 {
+        if dirty & TIMER != 0 {
             sample_lines(
                 &[24, 25, 26, 27, 28, 29, 30],
-                std::mem::take(&mut self.sample_tim),
+                ((dirty & TIMER) >> 16) as u16,
                 0,
                 |i| self.tim_irq(24 + i),
                 |irq, high| nvic.set_line(irq, high),
             );
         }
-        if self.sample_dma != 0 {
+        if dirty & DMA != 0 {
             let enabled = self.clocked(PeripheralId::Dma1);
             sample_lines(
                 &[11, 12, 13, 14, 15, 16, 17],
-                std::mem::take(&mut self.sample_dma),
+                ((dirty & DMA) >> 8) as u16,
                 0,
                 |i| enabled && self.dma.irq(i),
                 |irq, high| nvic.set_line(irq, high),
@@ -945,7 +934,7 @@ impl Stm32f103Bus {
     /// Drain output or inject input on a USART.
     fn invalidate_usart(&mut self, i: usize) {
         self.events_dirty.set(true);
-        self.sample_serial |= 1 << i;
+        self.dirty_lines |= 1 << (5 + i);
         self.usart_events.invalidate(1 << i);
     }
     pub fn usart_mut(&mut self, id: UsartId) -> &mut Usart {
@@ -1083,11 +1072,11 @@ impl Stm32f103Bus {
     }
     fn refresh_rcc(&mut self) {
         self.rebuild_gates();
-        self.sample_rcc = true;
-        self.sample_serial = 7;
+        self.dirty_lines |= RCC;
+        self.dirty_lines |= USART;
         self.refresh_adc();
         self.refresh_serial();
-        self.sample_dma = 127;
+        self.dirty_lines |= DMA;
         self.events_dirty.set(true);
         let before = self.snapshot();
         let clocks = self.rcc.clocks();
@@ -1209,7 +1198,7 @@ impl Stm32f103Bus {
             Target::Dma(o) => self.dma.read(o & !3),
             Target::Adc(i, o) => {
                 if o & !3 == adc::reg::DR {
-                    self.sample_adc = true;
+                    self.dirty_lines |= ADC;
                     self.events_dirty.set(true);
                 }
                 self.adc[i].read(o & !3)
@@ -1236,7 +1225,7 @@ impl Stm32f103Bus {
         let (byte_count, lanes) = access_lanes(address, width);
         match target {
             Target::Flash => {
-                self.sample_flash = true;
+                self.dirty_lines |= FLASH;
                 self.flash_if.program(
                     self.now,
                     self.rcc.clocks().hclk_hz,
@@ -1271,7 +1260,7 @@ impl Stm32f103Bus {
                 }
             }
             Target::FlashIf(o) => {
-                self.sample_flash = true;
+                self.dirty_lines |= FLASH;
                 if let Some(reason) = self.flash_if.write(o & !3, value, lanes) {
                     self.attention.set_unsupported(reason.into());
                 }
@@ -1367,7 +1356,7 @@ impl Stm32f103Bus {
                 self.refresh_pads(before);
             }
             Target::Exti(o) => {
-                self.sample_exti_irq = true;
+                self.dirty_lines |= EXTI;
                 self.exti.write(o & !3, value, lanes);
                 self.adc_exti_events();
             }

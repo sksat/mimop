@@ -17,16 +17,8 @@ impl Stm32f103Bus {
         }
     }
 
-    pub(crate) fn adc_line(&mut self) -> Option<bool> {
-        if !self.sample_adc {
-            return None;
-        }
-        self.sample_adc = false;
-        Some(self.adc.iter().any(Adc::irq))
-    }
-
     pub(super) fn refresh_adc(&mut self) {
-        self.sample_adc = true;
+        self.dirty_lines |= ADC;
         let clocks = self.rcc.clocks();
         let pre = 2 + 2 * ((self.rcc.read(rcc::reg::CFGR) >> 14) & 3);
         for (i, gate) in GATES.into_iter().enumerate() {
@@ -51,7 +43,7 @@ impl Stm32f103Bus {
             self.sync_timers();
         }
         self.events_dirty.set(true);
-        self.sample_adc = true;
+        self.dirty_lines |= ADC;
         let mapr = self.afio.read(crate::afio::reg::MAPR);
         if let Err(reason) = self.adc[i].write(o, value, lanes, self.now, mapr) {
             self.attention.set_unsupported(reason.into());
@@ -64,7 +56,7 @@ impl Stm32f103Bus {
             if adc.next_event() != Some(self.now) {
                 continue;
             }
-            self.sample_adc = true;
+            self.dirty_lines |= ADC;
             if let Err(reason) = adc.advance(self.now, |ch| {
                 let Some((port, pin)) = crate::af::adc_pin(ch) else {
                     return 0;

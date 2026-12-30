@@ -44,7 +44,7 @@ impl Stm32f103Bus {
         self.usb.device.set_clock(enabled && clock && !can && pads);
         self.usb.schedule(self.now, self.rcc.clocks().hclk_hz);
         self.events_dirty.set(true);
-        self.sample_usb = true;
+        self.dirty_lines |= USB;
     }
     pub(super) fn usb_access(&mut self, a: u16, lanes: u32, v: Option<u32>) -> u32 {
         if !self.usb_enabled() {

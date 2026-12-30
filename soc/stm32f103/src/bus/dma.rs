@@ -44,10 +44,10 @@ impl Stm32f103Bus {
     }
 
     pub(super) fn write_dma(&mut self, offset: u32, value: u32, lanes: u32) {
-        self.sample_dma |= if offset >= CHANNEL_BASE && offset < bank(7) {
-            1 << ((offset - CHANNEL_BASE) / CHANNEL_STRIDE)
+        self.dirty_lines |= if (CHANNEL_BASE..bank(7)).contains(&offset) {
+            1 << (8 + (offset - CHANNEL_BASE) / CHANNEL_STRIDE)
         } else {
-            127
+            DMA
         };
         if let Some(ch) = self.dma.write(offset, value, lanes) {
             let ccr = self.dma.read(bank(ch));
@@ -214,7 +214,7 @@ impl ChannelDmaPort<7> for Stm32f103Bus {
             .map_err(|_| DmaPortError)
     }
     fn dma_irq_dirty(&mut self) {
-        self.sample_dma = 127;
+        self.dirty_lines |= DMA;
     }
     fn transfer_complete(&mut self, _: usize, _: usize) {}
 }
