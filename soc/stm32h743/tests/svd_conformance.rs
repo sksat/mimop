@@ -312,6 +312,11 @@ fn check_part(part: Part) {
             if n == "DAC" {
                 w(&mut b, R + 0xe8, 1 << 29);
             }
+        } else if n == "RTC" {
+            assert_eq!(part.decode(a), None);
+            const APB4ENR: u32 = R + 0xf4;
+            const RTCAPBEN: u32 = 1 << 16;
+            w(&mut b, APB4ENR, RTCAPBEN);
         } else if n.starts_with("ADC") {
             assert_eq!(part.decode(a), None);
             w(&mut b, R + 0xd8, 32);
@@ -562,8 +567,9 @@ fn check_part(part: Part) {
     let security_registers = if part == Part::H753 { 72 + 36 } else { 0 };
     let ramecc_registers = 3 + 12 * 5 + 2;
     let dac_registers = 15;
+    let rtc_registers = 19 + 32;
     assert_eq!(
-        count - security_registers - ramecc_registers - dac_registers,
+        count - security_registers - ramecc_registers - dac_registers - rtc_registers,
         47 + 647 + 104 + 28 + 24 + 3 + 1 + 42 + 20 + 12 + 209 + 1 + 6 * 14 + 4 * 11 + 13 + 107
     );
 }
