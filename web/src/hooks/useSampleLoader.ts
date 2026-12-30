@@ -62,7 +62,7 @@ export function useSampleLoader(
   const retrySamples = useCallback(() => setRetryCount((count) => count + 1), []);
 
   const loadSelectedSample = useCallback(
-    async (sample: Sample, wiring?: string[], skipDraft = false, layout?: Layout) => {
+    async (sample: Sample, wiring?: string[], skipDraft = false, keepLayout = false) => {
       if (!beginSampleLoad(sample.file)) return false;
       setPendingSampleId(sample.id);
       try {
@@ -74,7 +74,7 @@ export function useSampleLoader(
         await loadProject(bytes, sample.file, wiring ?? (project ? sample.components ?? [] : components.current));
         if (draft !== undefined) offerDraft?.(draft);
         failedSample.current = null;
-        if (project || layout) setArrangement(new Arrangement(layout ?? {at:sample.at}));
+        if (project && !keepLayout) setArrangement(new Arrangement({at:sample.at}));
         setSource({ kind: "sample", sample, bytes });
 
         return true;
@@ -92,8 +92,7 @@ export function useSampleLoader(
   );
 
   const loadFile = useCallback(
-    (bytes: Uint8Array, name: string, layout?: Layout) => {
-      if (layout) setArrangement(new Arrangement(layout));
+    (bytes: Uint8Array, name: string) => {
       failedSample.current = null;
       setSource({ kind: "file", name, bytes });
       loadElf(bytes, name);
@@ -105,7 +104,7 @@ export function useSampleLoader(
     async (id: string, wiring?: string[], skipDraft = false): Promise<Sample | false> => {
       const sample = (await getSamplesForBoard(board)).find((item) => item.id === id);
       if (!sample) return false;
-      if (!(await loadSelectedSample(sample, wiring, skipDraft, shared))) {
+      if (!(await loadSelectedSample(sample, wiring, skipDraft, !!shared))) {
         throw new Error(`Could not load the shared sample "${id}".`);
       }
       return sample;

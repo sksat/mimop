@@ -98,6 +98,19 @@ it("keeps sample and user wiring and positions when changing firmware", async ()
 });
 
 describe("shared firmware source", () => {
+  it("keeps moves made while a shared project loads", async () => {
+    const project = { ...sample, at: { board: { x: 0, y: 0 } } } as Sample;
+    vi.mocked(getSamplesForBoard).mockResolvedValue([project]);
+    let load!: (bytes: Uint8Array) => void;
+    vi.mocked(loadSample).mockReturnValueOnce(new Promise(resolve => { load = resolve; }));
+    const layout = { at: { board: { x: 0, y: 0 } }, moves: { board: { x: 5, y: 0 } } };
+    const { result } = renderHook(() => useSampleLoader("pico", callbacks, undefined, layout));
+    let pending!: Promise<unknown>;
+    await act(async () => { pending = result.current.loadSampleById("blink"); });
+    act(() => result.current.arrangement.reset());
+    await act(async () => { load(new Uint8Array([1])); await pending; });
+    expect(result.current.arrangement.moves.size).toBe(0);
+  });
   it("loads an id from the manifest even before samples state updates", async () => {
     vi.mocked(getSamplesForBoard).mockResolvedValue([sample]);
     vi.mocked(loadSample).mockResolvedValue(new Uint8Array([1, 2]));

@@ -129,7 +129,7 @@ describe("useApplySharedState", () => {
     const hook = setup(true, {
       v: 1, board: "pico", elf: { name: "demo.elf", bytes },
     });
-    expect(hook.loadFile).toHaveBeenCalledExactlyOnceWith(bytes, "demo.elf", undefined);
+    expect(hook.loadFile).toHaveBeenCalledExactlyOnceWith(bytes, "demo.elf");
     expect(hook.result.current.notice).toBeNull();
     hook.emu.loaded = true;
     hook.emu.fileName = "demo.elf";

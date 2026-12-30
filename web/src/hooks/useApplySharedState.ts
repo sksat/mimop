@@ -14,7 +14,7 @@ interface Loader {
   fetchSampleById?: (id: string) => Promise<{ sample: Sample; bytes: Uint8Array } | false>;
   rememberAttachedSample?: (sample: Sample) => void;
   rememberAttachedFile?: (name: string, bytes: Uint8Array) => void;
-  loadFile: (bytes: Uint8Array, name: string, layout?: SharedState["layout"]) => void;
+  loadFile: (bytes: Uint8Array, name: string) => void;
 }
 
 interface Emulator {
@@ -98,7 +98,7 @@ export function useApplySharedState(
           setAsyncError(message);
         });
       } else if (state.elf) {
-        loadFile(state.elf.bytes, state.elf.name, state.layout);
+        loadFile(state.elf.bytes, state.elf.name);
       } else if (state.sample) {
         const id = state.sample;
         void (state.components || state.scn !== undefined ? loadSampleById(id,state.components,state.scn !== undefined) : loadSampleById(id)).then((found) => {
