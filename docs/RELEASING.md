@@ -93,7 +93,6 @@ Web 版は Cloudflare Workers の静的ファイル配信で公開する。設�
   npx wrangler deploy --config wrangler.staging.jsonc
   ```
 
-- [ ] pull request の URL は、知っていれば誰でも開ける。repository が private の間は、Cloudflare Access で `mimop-staging` の閲覧者を制限してから有効にする。
 - [ ] Cloudflare の API token を 2 つ作る。
   - `staging`：`mimop-staging` だけに対する Editor。Worker 単位の token で preview の作成と削除ができることを、最初の pull request で確認する。
   - `production`：Worker `mimop` の作成と更新、zone `mimop.dev` の Workers Routes の Write。
@@ -102,6 +101,7 @@ Web 版は Cloudflare Workers の静的ファイル配信で公開する。設�
 - [ ] `PREVIEW_DEPLOY_ENABLED` を `true` にし、pull request で確認する。
 - [ ] 公開するときに `SITE_DEPLOY_ENABLED` を `true` にする。次に `main` の CI が成功すると deploy される。
 
+閲覧の制限はかけない。pull request の URL も、知っていれば誰でも開ける。
 fork からの pull request には secret が渡らないため、preview を作らない。
 preview をやめるときは、`PREVIEW_DEPLOY_ENABLED` を消したうえで、残った preview を Worker `mimop-staging` ごと Cloudflare で削除する。variable を消した後は、pull request を閉じても自動では削除されない。
 
