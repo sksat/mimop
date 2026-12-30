@@ -35,7 +35,7 @@ const FUNCTIONS: &[(&[u8; 2], &str, &[u16])] = &[
     (b"L3", "clz32", CLZ),
     (b"T3", "ctz32", CTZ),
     (b"IF", "connect_internal_flash", RETURN),
-    (b"EX", "flash_exit_xip", RETURN),
+    (b"EX", "flash_exit_xip", STOP),
     (b"CX", "flash_enter_cmd_xip", RETURN),
     (b"FC", "flash_flush_cache", RETURN),
     (b"RE", "flash_range_erase", STOP),
@@ -120,6 +120,11 @@ impl crate::system::Rp2040System {
             &mut self.core1.cpu
         };
         let name = trap(cpu.pc)?;
+        if name == "flash_exit_xip" {
+            cpu.pc += 2;
+            self.init_flash_spi();
+            return Some(Ok(()));
+        }
         if flash_call(&mut self.bus, &name, [cpu.r[0], cpu.r[1], cpu.r[2]]).is_some() {
             cpu.pc += 2;
             Some(Ok(()))
@@ -166,6 +171,15 @@ mod tests {
             ptr.into(),
             [table.into(), u16::from_le_bytes(*code).into(), 0],
         )
+    }
+    #[test]
+    fn exit_xip_selects_flash_for_boot2() {
+        let mut s = Rp2040System::new();
+        let exit = lookup(&mut s, 0x14, b"EX");
+        call(&mut s, exit, [0; 3]);
+        for (offset, value) in [(0x10, 1), (0x14, 6), (0, 7 << 16), (8, 1)] {
+            assert_eq!(s.periph.qspi.ssi.peek_reg(offset), value);
+        }
     }
     #[test]
     fn sdk_lookup_and_calls() {

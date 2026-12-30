@@ -3322,20 +3322,7 @@ impl Rp2040System {
             return Err("invalid boot2 CRC".into());
         }
         self.bus.sram_mut().load(0x2004_1f00, &block);
-        // program_flash_generic.c::flash_init_spi is the ROM's last SSI
-        // configuration before flash_read_data returns to _flash_boot.
-        for (offset, value) in [(0x08, 0), (0x14, 6), (0x00, 7 << 16), (0x10, 1), (0x08, 1)] {
-            let handled = sysctrl::write(
-                &mut self.periph,
-                &mut self.bus,
-                &mut self.effects,
-                0x1800_0000 + offset,
-                value,
-                WriteKind::Normal,
-                self.current_tick.0,
-            );
-            debug_assert!(handled);
-        }
+        self.init_flash_spi();
         self.core0.cpu = crate::cpu::state::CpuState::default();
         self.core0.cpu.pc = 0x2004_1f00;
         // B2 ROM's _stacktop is below the boot2 slot. SRAM_END would make
@@ -3348,6 +3335,23 @@ impl Rp2040System {
         self.core0.invalidate_decode_cache();
         self.bus.set_xip_gate(false);
         Ok(())
+    }
+
+    pub(crate) fn init_flash_spi(&mut self) {
+        // RP2040 bootrom program_flash_generic.c: flash_exit_xip leaves SER
+        // selected for boot2, including when called from RAM after an update.
+        for (offset, value) in [(0x08, 0), (0x14, 6), (0x00, 7 << 16), (0x10, 1), (0x08, 1)] {
+            let handled = sysctrl::write(
+                &mut self.periph,
+                &mut self.bus,
+                &mut self.effects,
+                0x1800_0000 + offset,
+                value,
+                WriteKind::Normal,
+                self.current_tick.0,
+            );
+            debug_assert!(handled);
+        }
     }
 
     /// Save boot parameters for debugger reset. Call this after setting up
