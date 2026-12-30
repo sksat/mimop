@@ -44,6 +44,7 @@ cli = [
     "dep:rustix",
     "dep:tokio",
     "dep:axum",
+    "dep:getrandom",
     "dep:toml",
 ]
 # Library consumers can use default-features = false to avoid the JS engine (oxc, QuickJS, and its C build).
@@ -95,6 +96,7 @@ mimop-atmega328p = { path = "../soc/atmega328p", version = "0.1.0" }
 mimop-components = { path = "../components", version = "0.1.0" }
 clap = { version = "4", features = ["derive"], optional = true }
 gdbstub = { version = "0.7.10", optional = true }
+getrandom = { version = "0.4.2", optional = true }
 object = { version = "0.38", default-features = false, features = ["read", "elf"] }
 serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0"

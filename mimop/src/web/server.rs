@@ -11,7 +11,6 @@ use axum::{
     routing::get,
 };
 use std::{
-    io::Read,
     net::SocketAddr,
     path::Path,
     sync::{
@@ -64,13 +63,11 @@ pub(super) fn start(
     }
     if !files.contains_key("index.html") {
         return Err(
-            "Missing web UI. Run (cd web && pnpm build) and pass --web-root web/dist".into(),
+            "this build of mimop has no web client. Build it (docs/browser.md, \"Build the client\") or pass --web-root".into(),
         );
     }
     let mut random = [0; 48];
-    std::fs::File::open("/dev/urandom")
-        .and_then(|mut f| f.read_exact(&mut random))
-        .map_err(|e| format!("web token: {e}"))?;
+    getrandom::fill(&mut random).map_err(|e| format!("web token: {e}"))?;
     let hex = |bytes: &[u8]| bytes.iter().map(|n| format!("{n:02x}")).collect::<String>();
     let secret = hex(&random[..32]);
     let listener = std::net::TcpListener::bind(addr).map_err(|e| format!("--web bind: {e}"))?;
@@ -151,6 +148,7 @@ async fn asset(State(s): State<Arc<Server>>, h: HeaderMap, u: Uri) -> Response {
         "ico" => "image/x-icon",
         "woff2" => "font/woff2",
         "ttf" => "font/ttf",
+        "txt" => "text/plain; charset=utf-8",
         _ => "application/octet-stream",
     };
     (
