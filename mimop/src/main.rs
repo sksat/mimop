@@ -1,3 +1,1 @@
-fn main() {
-    mimop::cli::Cli::new().run()
-}
+../../cli/src/main.rs

@@ -1,0 +1,146 @@
+[package]
+name = "mimop"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+readme.workspace = true
+documentation = "https://docs.rs/mimop"
+description = "Microcontroller emulator and command-line runner for testing firmware on virtual boards"
+keywords = ["emulator", "microcontroller", "rp2040", "rp2350", "avr"]
+categories = ["command-line-utilities", "emulators", "development-tools"]
+# Ship the library sources only. Tests, benches and fixtures stay in the
+# repository: they build firmware from sibling crates' directories and
+# contain third-party pico-sdk excerpts (see THIRD_PARTY_NOTICES.md).
+# `scripts/release.py check-package` enforces this allow-list in CI.
+include = ["/about.toml", "/build.rs", "/web-ui/**", "/src/**/*.rs", "/Cargo.toml", "/README.md", "/LICENSE"]
+
+[package.metadata.binstall]
+pkg-url = "{ repo }/releases/download/v{ version }/{ name }-v{ version }-{ target }{ archive-suffix }"
+bin-dir = "{ name }-v{ version }-{ target }/{ bin }{ binary-ext }"
+pkg-fmt = "tgz"
+disabled-strategies = ["quick-install"]
+
+[package.metadata.binstall.overrides.x86_64-pc-windows-msvc]
+pkg-fmt = "zip"
+
+[lib]
+name = "mimop"
+path = "src/lib.rs"
+
+[[bin]]
+name = "mimop"
+path = "src/main.rs"
+required-features = ["cli"]
+# The library and the binary share the name; document only the library
+# (avoids the rustdoc output collision).
+doc = false
+
+[features]
+# `profile` is opt-in: the hotpath counters cost ~4-5% of runtime and
+# distort perf profiles. Enable with `--features profile` when you need
+# the `--profile` flag to report real counts.
+default = ["cli", "scenario"]
+license-notice = ["cli", "dep:notalawyer", "dep:notalawyer-build", "dep:spdx"]
+cli = [
+    "dep:mimop-coverage",
+    "dep:mimop-gdb",
+    "dep:mimop-bmp",
+    "dep:gdbstub",
+    "dep:clap",
+    "dep:signal-hook",
+    "dep:rustix",
+    "dep:tokio",
+    "dep:axum",
+    "dep:getrandom",
+]
+# Library consumers can use default-features = false to avoid the JS engine (oxc, QuickJS, and its C build).
+scenario = ["dep:mimop-scenario-ts"]
+profile = [
+    "mimop-core/profile",
+    "mimop-pico/profile",
+    "mimop-xiao-rp2040/profile",
+    "mimop-pico2/profile",
+    "mimop-xiao-rp2350/profile",
+]
+
+[dependencies]
+mimop-scenario-ts = { path = "../scenario-ts", version = "0.1.0", optional = true }
+notalawyer = { version = "=0.3.0", optional = true }
+thiserror = "2.0.18"
+mimop-nrf52840 = { path = "../soc/nrf52840", version = "0.1.0" }
+mimop-ch32x035 = { path = "../soc/ch32x035", version = "0.1.0" }
+toml = "1.0.6"
+mimop-bmp = { path = "../debug/bmp", version = "0.1.0", optional = true }
+mimop-gdb = { path = "../debug/gdb", version = "0.1.0", optional = true }
+mimop-core = { path = "../core", version = "0.1.0" }
+mimop-record = { path = "../record", version = "0.1.0" }
+mimop-coverage = { path = "../coverage", version = "0.1.0", optional = true }
+mimop-scenario = { path = "../scenario", version = "0.1.0" }
+mimop-rp2040 = { path = "../soc/rp2040", version = "0.1.0" }
+mimop-rp2350 = { path = "../soc/rp2350", version = "0.1.0" }
+mimop-rp-common = { path = "../soc/rp-common", version = "0.1.0" }
+postcard.workspace = true
+mimop-pico = { path = "../board/pico", version = "0.1.0" }
+mimop-pico2 = { path = "../board/pico2", version = "0.1.0" }
+mimop-xiao-rp2040 = { path = "../board/xiao-rp2040", version = "0.1.0" }
+mimop-xiao-rp2350 = { path = "../board/xiao-rp2350", version = "0.1.0" }
+mimop-stm32h743 = { path = "../soc/stm32h743", version = "0.1.0" }
+mimop-stm32g071 = { path = "../soc/stm32g071", version = "0.1.0" }
+mimop-stm32l476 = { path = "../soc/stm32l476", version = "0.1.0" }
+mimop-nucleo-h743zi2 = { path = "../board/nucleo-h743zi2", version = "0.1.0" }
+mimop-nucleo-h753zi = { path = "../board/nucleo-h753zi", version = "0.1.0" }
+mimop-nucleo-g071rb = { path = "../board/nucleo-g071rb", version = "0.1.0" }
+mimop-nrf52840-dk = { path = "../board/nrf52840-dk", version = "0.1.0" }
+mimop-xiao-nrf52840 = { path = "../board/xiao-nrf52840", version = "0.1.0" }
+mimop-nucleo-l476rg = { path = "../board/nucleo-l476rg", version = "0.1.0" }
+mimop-stm32f4 = { path = "../soc/stm32f4", version = "0.1.0" }
+mimop-stm32f103 = { path = "../soc/stm32f103", version = "0.1.0" }
+mimop-nucleo-f411re = { path = "../board/nucleo-f411re", version = "0.1.0" }
+mimop-nucleo-f446re = { path = "../board/nucleo-f446re", version = "0.1.0" }
+mimop-xiao-ch32x035 = { path = "../board/xiao-ch32x035", version = "0.1.0" }
+mimop-blue-pill = { path = "../board/blue-pill", version = "0.1.0" }
+mimop-arduino-uno = { path = "../board/arduino-uno", version = "0.1.0" }
+mimop-atmega328p = { path = "../soc/atmega328p", version = "0.1.0" }
+mimop-components = { path = "../components", version = "0.1.0" }
+clap = { version = "4", features = ["derive"], optional = true }
+gdbstub = { version = "0.7.10", optional = true }
+getrandom = { version = "0.4.2", optional = true }
+object = { version = "0.38", default-features = false, features = ["read", "elf"] }
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+signal-hook = { version = "0.4.6", default-features = false, optional = true }
+axum = { version = "0.8.9", default-features = false, features = ["http1", "ws", "tokio"], optional = true }
+tokio = { version = "1.55.1", default-features = false, features = ["rt", "net", "sync", "time", "macros"], optional = true }
+
+[target.'cfg(unix)'.dependencies]
+rustix = { version = "1.1.7", features = ["event", "fs", "pty", "termios"], optional = true }
+
+[build-dependencies]
+spdx = { version = "0.13", features = ["text"], optional = true }
+notalawyer-build = { version = "0.3.0", optional = true, default-features = false }
+
+[dev-dependencies]
+crc32fast.workspace = true
+mimop-testkit = { path = "../testkit" }
+libtest-mimic = "0.8.2"
+tungstenite = "0.29"
+
+# One trial per (Zephyr case, board) from tests/zephyr/cases.toml.
+[[test]]
+name = "zephyr"
+harness = false
+
+[[test]]
+name = "tock"
+harness = false
+
+[[test]]
+name = "hubris"
+harness = false
+
+[[test]]
+name = "fprime"
+harness = false

@@ -1,0 +1,20 @@
+# cargo-about configuration: generates the third-party license notices that
+# ship with the prebuilt `mimop` binaries and the web version
+# (scripts/third_party_licenses.py). Keep `accepted` in sync with the
+# `[licenses] allow` list in deny.toml.
+accepted = [
+    "MIT",
+    "Apache-2.0",
+    "Apache-2.0 WITH LLVM-exception",
+    "BSD-2-Clause",
+    "BSD-3-Clause",
+    "0BSD",
+    "Zlib",
+    "Unicode-3.0",
+    "BSL-1.0",
+    "Unlicense",
+    "MPL-2.0",
+]
+# Dev-dependencies are not linked into shipped artifacts.
+ignore-dev-dependencies = true
+ignore-build-dependencies = true
