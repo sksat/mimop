@@ -1,4 +1,4 @@
-//! Version 3 Arduino UNO board state.
+//! Version 4 Arduino UNO board state.
 #[cfg(test)]
 use super::ArduinoUno;
 use super::{Board, Wiring};
@@ -9,7 +9,7 @@ use mimop::{
 };
 
 #[cfg(test)]
-const SCHEMA_VERSION: u32 = 3;
+const SCHEMA_VERSION: u32 = 4;
 
 #[derive(serde::Serialize, serde::Deserialize)]
 struct ArduinoUnoState {
@@ -101,7 +101,7 @@ mod format_tests {
 
     #[test]
     fn default_payload_hash() {
-        assert_eq!(SCHEMA_VERSION, 3);
+        assert_eq!(SCHEMA_VERSION, 4);
         let bytes = ArduinoUno::new().save_state().unwrap();
         let payload = state_payload_bytes(&bytes).unwrap();
         let hash = firmware_fingerprint(&payload)
@@ -109,7 +109,7 @@ mod format_tests {
             .map(|b| format!("{b:02x}"))
             .collect::<String>();
         assert_eq!(
-            hash, "8b97df591087b93873d93af0765c72ee8f87c3cfeb500a258c66da6bd0b1fed4",
+            hash, "90da2b5f3176a5848ddea55ffc9f587fb388055aa3e905cbdc095ced8be5a47b",
             "the saved-state payload changed. If the layout (fields, order, types) changed, bump SCHEMA_VERSION; then update this hash."
         );
     }

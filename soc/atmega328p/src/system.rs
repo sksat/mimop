@@ -188,6 +188,7 @@ pub struct Atmega328pSystem {
     pub current_tick: Tick,
     pub(crate) halted: bool,
     pub(crate) halt_reason: Option<String>,
+    pub(crate) power: Power,
     /// AVR spec: interrupts are not taken until after the instruction following
     /// SEI/RETI. This flag suppresses IRQ check for one step after I flag is set.
     pub(crate) irq_inhibit: bool,
@@ -278,6 +279,7 @@ impl Atmega328pSystem {
             current_tick: Tick(0),
             halted: false,
             halt_reason: None,
+            power: Power::default(),
             irq_inhibit: false,
             periph_lag: 0,
             window_insns: 0,
@@ -1381,7 +1383,9 @@ impl Atmega328pSystem {
                 self.adc.aden(),
                 self.adc.selected_channel_mv(),
             ),
-            0x55 => Some(self.flash_controller.mcucr(self.current_tick.0)),
+            0x53 => Some(self.power.smcr),
+            0x64 => Some(self.power.prr),
+            0x55 => Some(self.mcucr()),
             0x57 => Some(self.flash_controller.csr()),
             0x3f..=0x42 => self.eeprom.io_read_raw(addr),
             0x3b..=0x3d | 0x68..=0x69 | 0x6b..=0x6d => self.extint.io_read_raw(addr),
@@ -1393,6 +1397,8 @@ impl Atmega328pSystem {
 
     /// Snapshot live peripheral I/O before a slow instruction.
     fn sync_io_to_bus(&mut self) {
+        self.bus.io_write(0x53, self.power.smcr);
+        self.bus.io_write(0x64, self.power.prr);
         self.timer1_tcnt_h_snap = (self.timer1.tcnt >> 8) as u8;
         self.timer1_icr_h_snap = (self.timer1.icr >> 8) as u8;
         self.spi_spsr_snap = self.spi.observable_status();
@@ -1445,8 +1451,7 @@ impl Atmega328pSystem {
                 self.ac.io_read_raw(addr, acme, aden, channel_mv).unwrap(),
             );
         }
-        self.bus
-            .io_write(0x55, self.flash_controller.mcucr(self.current_tick.0));
+        self.bus.io_write(0x55, self.mcucr());
         self.bus.io_write(0x57, self.flash_controller.csr());
         mirror!(self.eeprom, io_read_raw, [0x3f, 0x40, 0x41, 0x42]);
         mirror!(
@@ -1617,6 +1622,15 @@ impl Atmega328pSystem {
             }
         }
 
+        if self.bus.is_io_dirty(0x53) {
+            self.power.smcr = io[0x33] & 15;
+        }
+        if self.bus.is_io_dirty(0x64) {
+            self.power.prr = io[0x44] & 0xef;
+        }
+        if self.bus.is_io_dirty(0x55) {
+            self.power.write_bod(io[0x35], self.current_tick.0);
+        }
         if self.bus.is_io_dirty(0x55)
             && self
                 .flash_controller
@@ -1847,6 +1861,7 @@ impl Atmega328pSystem {
             current_tick,
             halted,
             halt_reason,
+            power,
             irq_inhibit,
             periph_lag,
             window_insns: _,       // diagnostic counter
@@ -1891,6 +1906,7 @@ impl Atmega328pSystem {
             current_tick: *current_tick,
             halted: *halted,
             halt_reason: halt_reason.clone(),
+            power: *power,
             irq_inhibit: *irq_inhibit,
             timer1_tcnt_h_snap: *timer1_tcnt_h_snap,
             timer1_icr_h_snap: *timer1_icr_h_snap,
@@ -1933,6 +1949,7 @@ impl Atmega328pSystem {
             current_tick: _,
             halted: _,
             halt_reason: _,
+            power: _,
             irq_inhibit: _,
             timer1_tcnt_h_snap: _,
             timer1_icr_h_snap: _,
@@ -1971,6 +1988,7 @@ impl Atmega328pSystem {
         system.current_tick = state.current_tick;
         system.halted = state.halted;
         system.halt_reason = state.halt_reason;
+        system.power = state.power;
         system.irq_inhibit = state.irq_inhibit;
         system.timer1_tcnt_h_snap = state.timer1_tcnt_h_snap;
         system.timer1_icr_h_snap = state.timer1_icr_h_snap;
@@ -4464,3 +4482,7 @@ mod tests {
 
 #[cfg(test)]
 mod sleep_tests;
+
+mod sleep;
+pub(crate) use sleep::Power;
+pub use sleep::SleepMode;

@@ -115,11 +115,11 @@ impl AvrFlashController {
         self.mcucr | u8::from(now < self.iv_deadline)
     }
     pub fn write_mcucr(&mut self, value: u8, now: u64) -> bool {
-        self.mcucr = (self.mcucr & 2) | (value & 0x70);
+        self.mcucr = (self.mcucr & 2) | (value & 0x10);
         if value & 1 != 0 {
             self.iv_deadline = now.saturating_add(4);
         } else if self.iv_deadline != 0 && now <= self.iv_deadline {
-            self.mcucr = value & 0x72;
+            self.mcucr = value & 0x12;
             self.iv_deadline = 0;
             return true;
         }

@@ -3,7 +3,7 @@ use mimop_atmega328p::system::Atmega328pSystem;
 
 #[test]
 fn default_payload_hash() {
-    assert_eq!(mimop_atmega328p::state::ATMEGA328P_STATE_SCHEMA_VERSION, 3);
+    assert_eq!(mimop_atmega328p::state::ATMEGA328P_STATE_SCHEMA_VERSION, 4);
     let bytes = Atmega328pSystem::new().save_state().unwrap();
     let payload = state_payload_bytes(&bytes).unwrap();
     let hash = firmware_fingerprint(&payload)
@@ -11,14 +11,14 @@ fn default_payload_hash() {
         .map(|b| format!("{b:02x}"))
         .collect::<String>();
     assert_eq!(
-        hash, "6845c7d395ddfe32f414646de1783064981900325e8cf58fccc2c842c1bcd22f",
+        hash, "557be1db70473ccd6c13508ed97c0023eb91f157d7496033b241576b658766ec",
         "the saved-state payload changed. If the layout (fields, order, types) changed, bump ATMEGA328P_STATE_SCHEMA_VERSION / SCHEMA_VERSION; then update this hash."
     );
 }
 
 #[test]
 fn exercised_payload_hash() {
-    assert_eq!(mimop_atmega328p::state::ATMEGA328P_STATE_SCHEMA_VERSION, 3);
+    assert_eq!(mimop_atmega328p::state::ATMEGA328P_STATE_SCHEMA_VERSION, 4);
     let mut system = Atmega328pSystem::new();
     for (addr, word) in [(0, 0xef0f_u16), (2, 0xb904), (4, 0xcfff)] {
         system.load_flash(addr, &word.to_le_bytes());
@@ -30,7 +30,7 @@ fn exercised_payload_hash() {
         .map(|b| format!("{b:02x}"))
         .collect::<String>();
     assert_eq!(
-        hash, "f035597a90b5ba644cb9b57abfa983cdff776206ead2ecb0c007b804421fc357",
+        hash, "c5694ed260e3b6f7c2361d8d5f4a861700eeb02842080624ffbe33ea83ab85a5",
         "the saved-state payload changed. If the layout (fields, order, types) changed, bump ATMEGA328P_STATE_SCHEMA_VERSION / SCHEMA_VERSION; then update this hash."
     );
 }

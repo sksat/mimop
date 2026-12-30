@@ -57,6 +57,7 @@ impl Atmega328pSystem {
         self.spi_spsr_snap = self.spi.observable_status();
         self.halted = false;
         self.halt_reason = None;
+        self.power = Default::default();
         self.irq_inhibit = false;
     }
 }
