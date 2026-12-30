@@ -370,7 +370,7 @@ fn warnings_are_recorded_once_per_register_with_the_first_tick() {
 }
 
 #[test]
-fn dma_does_not_read_or_write_the_lenient_store() {
+fn dma_and_cpu_share_lenient_registers() {
     let mut sys = system(MmioPolicy::Lenient);
     write32(&mut sys, TBMAN, 0xdead_beef);
     sys.bus.sram_mut().load(PC, &0xe7fe_u16.to_le_bytes());
@@ -388,9 +388,12 @@ fn dma_does_not_read_or_write_the_lenient_store() {
     for _ in 0..3 {
         sys.step_one();
     }
-    assert_eq!(sys.bus.sram().read32(destination), Some(0));
+    assert_eq!(sys.bus.sram().read32(destination), Some(0xdead_beef));
     assert_eq!(sys.lenient_mmio_warnings().len(), 1);
 
+    sys.bus
+        .sram_mut()
+        .load(destination, &0x1234_5678u32.to_le_bytes());
     sys.dma.write_reg(0x00, destination, WriteKind::Normal);
     sys.dma.write_reg(0x04, TBMAN, WriteKind::Normal);
     sys.dma.write_reg(0x08, 1, WriteKind::Normal);
@@ -399,7 +402,7 @@ fn dma_does_not_read_or_write_the_lenient_store() {
     for _ in 0..3 {
         sys.step_one();
     }
-    assert_eq!(read32(&mut sys, TBMAN), 0xdead_beef);
+    assert_eq!(read32(&mut sys, TBMAN), 0x1234_5678);
     assert_eq!(sys.lenient_mmio_warnings().len(), 1);
 }
 
