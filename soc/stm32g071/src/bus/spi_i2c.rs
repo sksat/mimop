@@ -104,13 +104,21 @@ impl SerialBuses {
         if self.events.next().is_none_or(|t| t > now) {
             return;
         }
-        for (s, p) in self.spi.iter_mut().zip(&mut self.spi_ports) {
-            s.sync(now, p);
+        for i in 0..4 {
+            if self.events.at(i).is_none_or(|t| t > now) {
+                continue;
+            }
+            let next = if i < 2 {
+                self.spi[i].sync(now, &mut self.spi_ports[i]);
+                self.spi[i].next_event()
+            } else {
+                let j = i - 2;
+                self.i2c[j].sync(now, &mut self.i2c_ports[j]);
+                self.i2c[j].next_event()
+            };
+            self.events.update(i, next);
+            self.dirty |= 1 << i;
         }
-        for (s, p) in self.i2c.iter_mut().zip(&mut self.i2c_ports) {
-            s.sync(now, p);
-        }
-        self.refresh_deadline();
     }
     pub(super) fn clocks(&mut self, rcc: &Rcc, now: Tick) {
         let div = rcc.hclk_hz() / rcc.pclk_hz();
