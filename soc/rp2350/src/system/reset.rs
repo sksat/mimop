@@ -162,11 +162,9 @@ impl Rp2350System {
         }
         if peripherals & (1 << 18) != 0 {
             p.spi0 = Spi::new();
-            p.i2c_bus.set_spi_due(p.spi0.due().min(p.spi1.due()));
         }
         if peripherals & (1 << 19) != 0 {
             p.spi1 = Spi::new();
-            p.i2c_bus.set_spi_due(p.spi0.due().min(p.spi1.due()));
         }
         if peripherals & (1 << 20) != 0 {
             s.syscfg = Default::default();
@@ -209,6 +207,7 @@ impl Rp2350System {
                 now.0,
             );
         }
+        p.sync_spi(now.0);
         p.schedule_usb(now.0);
         if peripherals & (0b111 << 11) != 0 {
             p.refresh_pio_config();
@@ -332,13 +331,7 @@ impl Rp2350System {
         self.poll_ff_backoff = PollFfBackoff::default();
         self.poll_lap_cache = None;
         self.gpio_dirty = true;
-        resolve_gpio_with(
-            &self.periph,
-            &mut self.resolved_gpio,
-            &mut self.resolved_gpio_hi,
-            &mut self.profile,
-        );
-        self.gpio_dirty = false;
+        self.resolve_dirty_gpio();
     }
 }
 

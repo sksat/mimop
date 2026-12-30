@@ -246,6 +246,9 @@ impl Rp2040System {
         self.resolve_gpio();
         let pin_levels = self.gpio_pin_level();
         self.periph.sio.gpio.set_input(pin_levels);
+        self.periph
+            .spi_bus
+            .pads(&self.periph.io_bank0, pin_levels.into());
     }
 
     fn reset_stub(periph: &mut Peripherals, address: u32) {

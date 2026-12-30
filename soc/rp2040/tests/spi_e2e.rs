@@ -175,3 +175,36 @@ fn routed_spi_pads_and_saved_response() {
     assert_eq!(sys.periph.spi0.read_dr(), 0xab);
     assert_eq!(sys.resolved_gpio.out() & 0xe0000, 0x60000);
 }
+
+#[test]
+fn bare_rx_samples_the_pad_at_completion() {
+    use mimop_rp2040::bus::WriteKind;
+    let mut sys = Rp2040System::new();
+    sys.periph.clocks.write(0x48, 2048, WriteKind::Normal);
+    sys.periph.io_bank0.write(0x40014084, 1);
+    sys.periph.spi0.write(0, 7);
+    sys.periph.spi0.write(4, 2);
+    sys.periph.spi0.write(16, 2);
+    load(&mut sys, 0x20000000, &[0x60a2, 0xe7fe]);
+    sys.core0.cpu.r[4] = SPI0_BASE;
+    step_n(&mut sys, 16);
+    assert!(!sys.periph.spi0.rx_available());
+    sys.set_gpio_input(1 << 16);
+    sys.step_one();
+    assert_eq!(sys.periph.spi0.read_dr(), 0xff);
+}
+
+#[test]
+fn strict_rejects_unmodelled_spi_register_and_mode() {
+    for (instr, reason) in [(0x62a2, "register 0x28"), (0x60a2, "Microwire")] {
+        let mut sys = Rp2040System::new();
+        sys.periph.spi0.write(0, 0x27);
+        sys.periph.spi0.write(4, 2);
+        sys.periph.spi0.write(16, 2);
+        load(&mut sys, 0x20000000, &[instr, 0xe7fe]);
+        sys.core0.cpu.r[4] = SPI0_BASE;
+        sys.step_one();
+        assert!(sys.is_halted());
+        assert!(sys.halt_reason().unwrap().contains(reason));
+    }
+}

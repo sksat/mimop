@@ -99,7 +99,7 @@ impl Peripherals {
                 spi.write(offset, effective);
                 if !spi.shifting() {
                     self.sync_spi(tick.0);
-                    self.pwm_written = true;
+                    self.apb_pads_dirty = true;
                 }
                 true
             }
@@ -136,7 +136,7 @@ impl Peripherals {
             MmioRegion::Pwm { offset, write_kind } => {
                 self.pwm.sync_lazy(tick.0);
                 self.mark_apb_active();
-                self.pwm_written = true;
+                self.apb_pads_dirty = true;
                 let effective = if write_kind == WriteKind::Normal {
                     value
                 } else {
@@ -168,7 +168,7 @@ impl Peripherals {
                 self.spi_mut(index).write(SPI_DR_OFFSET, value);
                 if !self.spi_mut(index).shifting() {
                     self.sync_spi(tick.0);
-                    self.pwm_written = true;
+                    self.apb_pads_dirty = true;
                 }
                 true
             }

@@ -622,9 +622,7 @@ fn assemble_dreq_from(periph: &Peripherals) -> u64 {
             dreq |= 1 << (12 + sm);
         }
     }
-    // SPI DREQ lines are gated by SSPDMACR (TXDMAE/RXDMAE): PL022 only
-    // drives the DREQ when the corresponding DMA enable bit is set, even
-    // if the FIFO condition holds (RP2040 Datasheet §4.4.3.7).
+    // RP2040 §4.4.3.16: SSE and the corresponding DMA enable gate each request.
     // SPI0 TX (bit 16) — ready when FIFO has space and TXDMAE set
     if periph.spi0.tx_dreq() {
         dreq |= 1 << 16;
@@ -6027,6 +6025,9 @@ impl Rp2040System {
         self.resolved_gpio.set_input(merged);
         let pin_levels = self.gpio_pin_level();
         self.periph.sio.gpio.set_input(pin_levels);
+        self.periph
+            .spi_bus
+            .pads(&self.periph.io_bank0, pin_levels.into());
     }
 
     /// Queue a byte on UART `index`'s RX wire, paced at the firmware-
@@ -6474,6 +6475,7 @@ impl DebugTarget for Rp2040System {
         let image_loaded = self.image_loaded;
         // Preserve externally injected GPIO state — reset disconnects the
         // SoC, not the external wiring (board, circuit, test harness).
+        let spi_bus = std::mem::take(&mut self.periph.spi_bus);
         let usb = std::mem::take(&mut self.periph.usb);
         let ext_gpio = self.external_gpio_input;
         let board_gpio = self.board_gpio_input;
@@ -6489,6 +6491,7 @@ impl DebugTarget for Rp2040System {
 
         *self = Rp2040System::with_errata(errata.config(variant, ERRATA))
             .expect("preserved RP2040 variant");
+        self.periph.spi_bus = spi_bus;
         self.periph.usb = usb;
         self.periph.reset_usb(0);
         self.boot_mode = boot_mode;
@@ -6542,6 +6545,9 @@ impl DebugTarget for Rp2040System {
         self.resolve_gpio();
         let pin_levels = self.gpio_pin_level();
         self.periph.sio.gpio.set_input(pin_levels);
+        self.periph
+            .spi_bus
+            .pads(&self.periph.io_bank0, pin_levels.into());
     }
 
     fn is_halted(&self, core: CoreId) -> bool {

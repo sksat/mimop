@@ -1274,10 +1274,10 @@ pub struct Peripherals {
     // sampling every tick, otherwise sleep until a link event or forced IRQ.
     #[serde(skip)]
     irq_poll: u64,
-    /// A PWM register write changed pad levels since the last APB settle.
+    /// A PWM or SPI register write changed pad levels since the last APB settle.
     /// Kept here rather than in `DmaStepOutcome` so DMA memory transfers do
     /// not carry the hint (a third outcome flag cost ~4 insn per transfer).
-    pwm_written: bool,
+    pub(crate) apb_pads_dirty: bool,
     pub spi_bus: mimop_rp_common::spi::Wiring,
     pub sysctrl: SysCtrl,
     pub sio: Sio,
@@ -1331,7 +1331,7 @@ impl mimop_core::state::RestoreState for Peripherals {
         let Self {
             apb_active: _,
             irq_poll: _,
-            pwm_written: _,
+            apb_pads_dirty: _,
             pio_config: _,
             quiet_pwm: _,
             sysctrl,
@@ -1373,7 +1373,7 @@ impl mimop_core::state::RestoreState for Peripherals {
         let Self {
             apb_active: _,
             irq_poll: _,
-            pwm_written: _,
+            apb_pads_dirty: _,
             pio_config: _,
             quiet_pwm,
             sysctrl,
@@ -1492,7 +1492,7 @@ impl Peripherals {
     pub fn pwm_mut(&mut self) -> &mut Pwm {
         debug_assert!(!self.pwm.is_lazy());
         self.mark_apb_active();
-        self.pwm_written = true;
+        self.apb_pads_dirty = true;
         &mut self.pwm
     }
 
@@ -2769,6 +2769,7 @@ impl Rp2350System {
         self.resolved_gpio_hi
             .set_input((levels >> 32) as u32 & 0xffff);
         self.periph.sio.set_host_input(levels);
+        self.sync_spi_pads();
     }
     pub fn new() -> Self {
         Self::with_arch(ArchSel::default())
@@ -2817,7 +2818,7 @@ impl Rp2350System {
             periph: Peripherals {
                 apb_active: false,
                 irq_poll: u64::MAX,
-                pwm_written: false,
+                apb_pads_dirty: false,
                 sysctrl: periph_sysctrl,
                 qmi: Some(crate::qmi::Qmi::with_capacity(RP2350_MEMORY_MAP.xip_size)),
                 sio: Sio::with_e2(errata.has(crate::errata::RP2350_E2)),
@@ -3080,6 +3081,7 @@ impl Rp2350System {
         next.set_boot_mode(self.boot_mode().clone())?;
         next.set_fault_policy(self.fault_policy());
         next.set_mmio_policy(self.mmio_policy());
+        next.periph.spi_bus = std::mem::take(&mut self.periph.spi_bus);
         next.periph.sysctrl.usb.host = std::mem::take(&mut self.periph.sysctrl.usb.host);
         next.periph.sysctrl.usb.cable = self.periph.sysctrl.usb.cable;
         next.periph.schedule_usb(0);
@@ -3748,7 +3750,7 @@ impl Rp2350System {
     fn step_apb_blocks(&mut self) {
         // DMA ran earlier this tick; its PWM writes reach the pads in the
         // resolve that follows, as CPU writes do through `gpio_dirty`.
-        if std::mem::take(&mut self.periph.pwm_written) {
+        if std::mem::take(&mut self.periph.apb_pads_dirty) {
             self.gpio_dirty = true;
         }
         if let Some(due) = self.periph.adc.next_due()
@@ -3817,6 +3819,10 @@ impl Rp2350System {
             &mut self.resolved_gpio_hi,
             &mut self.profile,
         );
+        self.sync_spi_pads();
+        self.gpio_dirty = false;
+    }
+    fn sync_spi_pads(&mut self) {
         self.periph.spi_bus.pads(
             &self.periph.io_bank0,
             banks(
@@ -3824,7 +3830,6 @@ impl Rp2350System {
                 gpio_pin_level_lo_of(&self.resolved_gpio_hi),
             ),
         );
-        self.gpio_dirty = false;
     }
 
     /// A CPU or DMA pad write earlier in this tick must reach the PIO inputs now,
@@ -6273,9 +6278,12 @@ impl Rp2350System {
             .min(self.periph.sysctrl.usb.due)
             .min(self.periph.i2c_bus.due());
         if self.periph.apb_active {
-            // A host PWM write can leave the pads stale until the first full
+            // An APB write can leave the pads stale until the first full
             // settle. Lazy windows assume PIO can sample them before any edge.
-            if self.periph.pwm_written && self.periph.io_bank0.func_mask(FUNCSEL_PWM) != 0 {
+            if self.periph.apb_pads_dirty
+                && (self.periph.io_bank0.func_mask(FUNCSEL_PWM) | self.periph.io_bank0.func_mask(1))
+                    != 0
+            {
                 return None;
             }
             if self.periph.pwm.has_enabled_b_pin_divmode() || self.periph.apb_irq_asserted() {
@@ -15909,7 +15917,7 @@ impl Rp2350System {
             irq_poll: _,
             pio_config: _,
             apb_active,
-            pwm_written,
+            apb_pads_dirty,
             quiet_pwm,
             sysctrl,
             qmi,
@@ -15934,7 +15942,7 @@ impl Rp2350System {
         } = periph;
         let _ = (
             apb_active,
-            pwm_written,
+            apb_pads_dirty,
             quiet_pwm,
             sysctrl,
             qmi,

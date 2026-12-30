@@ -491,3 +491,21 @@ fn spi_rx_irq_routes_to_both_cores_and_drops_after_drain() {
         assert_eq!(sys.irq_lines[0] & (1u64 << irq), 0);
     }
 }
+
+#[test]
+fn spi_clock_change_and_reset_during_shift() {
+    let mut sys = parked_system();
+    let p = &mut sys.periph;
+    p.spi0.write(0, 0xc7);
+    p.spi0.write(4, 3);
+    p.spi0.write(8, 0x5a);
+    p.sync_spi(0);
+    assert_eq!(p.spi0.due(), 16);
+    p.sysctrl.clocks.write(0x4c, 2 << 16, WriteKind::Normal, 4);
+    p.sync_spi(4);
+    assert_eq!(p.spi0.due(), 28);
+    sys.apply_reset_domains(0, 1 << 18);
+    assert_eq!(sys.periph.i2c_bus.due(), u64::MAX);
+    sys.run_until(Tick(32));
+    assert!(!sys.periph.spi0.rx_available());
+}

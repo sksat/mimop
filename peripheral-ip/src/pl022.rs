@@ -418,7 +418,7 @@ impl Spi {
         };
         let cycles = self.frame_cycles().unwrap() + u32::from(extra) * self.bit_cycles().unwrap();
         self.shift = Some(Shift {
-            word: self.tx_fifo.pop_front().unwrap(),
+            word: self.tx_fifo.pop_front().unwrap() & self.frame_mask(),
             bits: self.frame_bits() as u8,
             loopback: self.is_loopback(),
             at: now,
@@ -473,11 +473,11 @@ impl InterruptSource for Spi {
 // RP2040 §4.4.3.16: disabling the SSP drops both requests without flushing either FIFO.
 impl DreqSource for Spi {
     fn tx_dreq(&self) -> bool {
-        self.is_enabled() && self.tx_dma_enabled() && self.tx_space_available()
+        self.tx_dma_enabled() && self.is_enabled() && self.tx_space_available()
     }
 
     fn rx_dreq(&self) -> bool {
-        self.is_enabled() && self.rx_dma_enabled() && self.rx_available()
+        self.rx_dma_enabled() && self.is_enabled() && self.rx_available()
     }
 }
 
