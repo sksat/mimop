@@ -223,8 +223,9 @@ pub fn default_pin_by_name(name: &str) -> Option<u8> {
     digits.parse().ok()
 }
 
-/// Sampled board signals; the GPIO drive is only the host stimulus layer.
 use crate::board::{GpioSnapshot, LedStates, UartRxAccept};
+
+/// Observable board signals, including the host drive applied to GPIO pins.
 pub trait BoardSignals {
     /// Drain UART TX buffer. `index` selects the port.
     /// RP2040: 0=UART0, 1=UART1. ATmega328P: 0=USART0.

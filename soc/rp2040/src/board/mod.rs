@@ -43,7 +43,6 @@ use mimop_components::gpio::runtime::{GpioComponents, RuntimeError};
 pub use mimop_core::board::{BoardMeta, PinFunction, PinMapping};
 use mimop_core::usb::UsbHost;
 
-
 /// Error from circuit-related operations on PicoSystem.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ComponentError {

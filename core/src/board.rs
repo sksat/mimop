@@ -1,6 +1,6 @@
 //! Board-level observation API for multi-architecture support.
 //!
-//! `BoardSystem` trait defines the common interface shared by CLI, WASM bridge,
+//! `Board` trait defines the common interface shared by CLI, WASM bridge,
 //! and test harnesses. SoC internals are not exposed — only observable state.
 //! See DESIGN.md §10.3.
 
@@ -11,10 +11,7 @@ pub use crate::op_limits::{OpLimitPolicy, OpLimitWarning};
 use crate::rtt_poller::RttCapability;
 use crate::time::Tick;
 
-/// Board-level system trait.
-///
-/// Implemented by board wrappers for RP2040, RP2350, and ATmega328P systems.
-/// SoC-specific internals (`soc()`, `soc_mut()`) are NOT part of this trait.
+/// Read registers, memory and execution counters without advancing time.
 pub trait BoardDebug {
     fn profile(&self) -> Profile<'_> {
         Profile::Empty
@@ -51,6 +48,7 @@ pub enum Profile<'a> {
 pub use crate::board_io::{BoardInput, BoardSignals};
 pub use Board as BoardSystem;
 
+/// Load and run firmware on a board with observable signals and debug access.
 pub trait Board: BoardSignals + BoardDebug {
     /// Load ELF firmware.
     ///
@@ -110,7 +108,7 @@ pub trait Board: BoardSignals + BoardDebug {
 
     /// Load firmware bytes, auto-detecting board-appropriate formats.
     ///
-    /// Default: ELF only (delegates to [`BoardSystem::load_elf`]). Boards
+    /// Default: ELF only (delegates to [`Board::load_elf`]). Boards
     /// with additional canonical formats override this — e.g. Arduino UNO
     /// accepts Intel HEX (`:` first byte). Host-specific formats that need
     /// extra parameters (raw binary + `--load-addr`, UF2) stay in the CLI.
@@ -240,7 +238,7 @@ pub enum FaultPolicy {
     HaltBeforeDelivery,
 }
 
-/// Structured lockup information (see [`BoardSystem::lockup_report`]).
+/// Structured lockup information (see [`Board::lockup_report`]).
 /// Architecture-neutral strings plus the Cortex-M fault status registers
 /// of the locked-up core.
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -357,7 +355,7 @@ pub struct LoadResult {
 ///
 /// Generic over the bitmask type `T`. SoCs with <=32 pins (RP2040, ATmega328P)
 /// use `GpioSnapshot<u32>` internally and convert to `GpioSnapshot<u64>` at the
-/// `BoardSystem` trait boundary. SoCs with >32 pins (RP2350: 48 GPIO) use
+/// `Board` trait boundary. SoCs with >32 pins (RP2350: 48 GPIO) use
 /// `GpioSnapshot<u64>` directly.
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct GpioSnapshot<T = u64> {
@@ -659,7 +657,7 @@ mod tests {
             }
         }
     }
-    impl BoardSystem for DummyBoard {
+    impl Board for DummyBoard {
         fn load_elf(&mut self, _data: &[u8]) -> Result<LoadResult, String> {
             Err("stub".into())
         }

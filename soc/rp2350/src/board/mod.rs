@@ -33,7 +33,6 @@ impl<W: Wiring> Board<W> {
 use crate::system::{ArchSel, Rp2350System};
 use mimop_core::board::{BoardSystem, GpioSnapshot, LedStates, LoadResult, UartRxAccept};
 
-
 const HOST_DRIVE_MASK: u64 = (1u64 << 30) - 1;
 
 /// Raspberry Pi Pico 2 board: a thin wrapper that delegates to
