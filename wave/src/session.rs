@@ -49,7 +49,6 @@ pub struct SessionReport {
 /// Drives a borrowed board while owning its input and waveform state.
 pub struct Session<'a> {
     pub(crate) timeline: Option<Timeline>,
-    deadline_atto: Option<u128>,
     timed_schedule: bool,
     pub(crate) ethernet: crate::ethernet::Ethernet<'a>,
     opts: SessionOptions,
@@ -75,7 +74,6 @@ impl<'a> Session<'a> {
             opts,
             interrupt: None,
             timeline: None,
-            deadline_atto: None,
             timed_schedule: false,
             ethernet: Default::default(),
             schedule: None,
@@ -103,18 +101,18 @@ impl<'a> Session<'a> {
     /// Cap subsequent runs relative to this boundary, in attoseconds.
     pub fn set_duration<B: BoardSystem + ?Sized>(&mut self, board: &B, duration: u128) {
         let end = self.track_time(board).saturating_add(duration);
-        self.deadline_atto = Some(self.deadline_atto.map_or(end, |old| old.min(end)));
+        self.timeline.as_mut().unwrap().cap_deadline(end);
     }
 
     pub fn has_duration(&self) -> bool {
-        self.deadline_atto.is_some()
+        self.timeline.as_ref().is_some_and(Timeline::has_deadline)
     }
 
     /// Provisional stop tick, valid until the next clock change.
     pub fn deadline(&self) -> u64 {
-        self.deadline_atto.map_or(u64::MAX, |end| {
-            self.timeline.as_ref().unwrap().due_tick(end)
-        })
+        self.timeline
+            .as_ref()
+            .map_or(u64::MAX, Timeline::deadline_tick)
     }
 
     pub fn set_interrupt(&mut self, flag: Arc<AtomicBool>) {

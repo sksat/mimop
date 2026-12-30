@@ -188,6 +188,12 @@ impl<'a, B: BoardSystem + BoardControl + BoardInput + BoardSignals + ?Sized> Run
     }
 }
 impl<'a> ScenarioRun<'a> {
+    /// Tick at which the run fails, valid until the next clock change.
+    fn limit(&self) -> u64 {
+        self.config
+            .limit_ticks
+            .unwrap_or_else(|| self.session.deadline())
+    }
     pub fn start<B, F, Fut, H>(
         board: &mut B,
         session: Session<'a>,
@@ -620,11 +626,7 @@ impl<'a> ScenarioRun<'a> {
                 ));
                 break;
             }
-            let limit = self
-                .config
-                .limit_ticks
-                .unwrap_or_else(|| self.session.deadline());
-            if board.current_tick().0 >= limit {
+            if board.current_tick().0 >= self.limit() {
                 self.shared.borrow_mut().engine.fail(Failure::new(
                     FailureKind::RunLimit,
                     board.current_tick().0,
@@ -663,7 +665,8 @@ impl<'a> ScenarioRun<'a> {
                 }
             }
             let tick = board.current_tick().0;
-            if tick > limit {
+            // The step may have changed the clock, and with it the tick of the deadline.
+            if tick > self.limit() {
                 self.shared.borrow_mut().engine.fail(Failure::new(
                     FailureKind::RunLimit,
                     tick,

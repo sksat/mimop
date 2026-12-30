@@ -8,6 +8,8 @@ pub struct Timeline {
     tick: u64,
     hz: u64,
     start: u128,
+    deadline: u128,
+    deadline_tick: u64,
 }
 impl Timeline {
     pub fn new(tick: u64, hz: u64) -> Self {
@@ -16,6 +18,8 @@ impl Timeline {
             tick,
             hz,
             start: (u128::from(tick) * ATTO).div_ceil(u128::from(hz)),
+            deadline: u128::MAX,
+            deadline_tick: u64::MAX,
         }
     }
     pub(crate) fn hz(&self) -> u64 {
@@ -30,7 +34,22 @@ impl Timeline {
             self.start += self.elapsed(tick).div_ceil(u128::from(self.hz));
             self.tick = tick;
             self.hz = hz;
+            self.deadline_tick = self.due_tick(self.deadline);
         }
+    }
+    /// Bring the deadline forward to `atto` if it is later.
+    pub(crate) fn cap_deadline(&mut self, atto: u128) {
+        self.deadline = self.deadline.min(atto);
+        self.deadline_tick = self.due_tick(self.deadline);
+    }
+    /// Whether a deadline was set, even one past the last representable tick.
+    pub(crate) fn has_deadline(&self) -> bool {
+        self.deadline != u128::MAX
+    }
+
+    /// The tick of the deadline at the current clock, or u64::MAX without one.
+    pub(crate) fn deadline_tick(&self) -> u64 {
+        self.deadline_tick
     }
     /// Absolute attoseconds for a tick in the current segment.
     pub fn time_at(&self, tick: u64) -> u128 {
@@ -112,6 +131,24 @@ pub fn tick_to_fs_ratio(tick: u64, hz: u64) -> Result<(u128, u64), String> {
 mod tests {
     use super::*;
     use proptest::prelude::*;
+    #[test]
+    fn deadline_follows_the_clock() {
+        let mut t = Timeline::new(0, 1000);
+        assert_eq!(t.deadline_tick(), u64::MAX);
+        t.cap_deadline(2 * ATTO);
+        t.cap_deadline(3 * ATTO);
+        assert_eq!(t.deadline_tick(), 2000);
+        t.note(1000, 4000);
+        assert_eq!(t.deadline_tick(), 5000);
+        t.note(3000, 100);
+        assert_eq!(t.deadline_tick(), 3050);
+
+        let mut t = Timeline::new(0, 1000);
+        assert!(!t.has_deadline());
+        t.cap_deadline(u128::from(u64::MAX) * ATTO);
+        assert_eq!(t.deadline_tick(), u64::MAX);
+        assert!(t.has_deadline());
+    }
     #[test]
     fn decimal_units_are_exact() {
         assert_eq!(parse_time_fs("1.5ms").unwrap(), 1_500_000_000_000);
