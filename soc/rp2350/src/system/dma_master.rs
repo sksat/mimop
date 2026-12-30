@@ -78,6 +78,7 @@ impl Rp2350System {
     }
     pub(super) fn step_dma(&mut self) -> DmaStepOutcome {
         use mimop_core::fault::DmaBusErrorKind;
+        self.dma.sample_timers(self.current_tick);
         let Some((ch, t)) = self
             .dma
             .peek_transfer_with(|n| dreq_asserted(&self.periph, n))
@@ -91,6 +92,7 @@ impl Rp2350System {
             .dma_access(t.read_addr, t.data_size, None)
             .map_err(|e| (DmaBusErrorKind::Read, e))
             .and_then(|v| {
+                let v = self.dma.process_data(ch, v);
                 self.dma_access(t.write_addr, t.data_size, Some(v))
                     .map_err(|e| (DmaBusErrorKind::Write, e))
             });
@@ -121,6 +123,36 @@ impl Rp2350System {
     }
 }
 #[cfg(test)]
+pub(super) struct Port<'a>(pub(super) &'a mut Rp2350System);
+#[cfg(test)]
+impl Rp2350System {
+    pub(super) fn make_dma_bus(&mut self) -> Port<'_> {
+        Port(self)
+    }
+}
+#[cfg(test)]
+impl Port<'_> {
+    pub(super) fn read8(&mut self, a: u32) -> Option<u8> {
+        self.0.dma_access(a, 1, None).ok().map(|v| v as u8)
+    }
+    pub(super) fn read16(&mut self, a: u32) -> Option<u16> {
+        self.0.dma_access(a, 2, None).ok().map(|v| v as u16)
+    }
+    pub(super) fn read32(&mut self, a: u32) -> Option<u32> {
+        self.0.dma_access(a, 4, None).ok()
+    }
+    pub(super) fn write32(&mut self, a: u32, v: u32) -> bool {
+        self.0.dma_access(a, 4, Some(v)).is_ok()
+    }
+    pub(super) fn write16(&mut self, a: u32, v: u16) -> bool {
+        self.0.dma_access(a, 2, Some(v.into())).is_ok()
+    }
+    pub(super) fn write8(&mut self, a: u32, v: u8) -> bool {
+        self.0.dma_access(a, 1, Some(v.into())).is_ok()
+    }
+}
+
+#[cfg(test)]
 mod tests {
     use super::*;
     type System = Rp2350System;
@@ -137,11 +169,61 @@ mod tests {
         sys.step_dma();
     }
     #[test]
+    fn dma_split_execution() {
+        use mimop_core::state::SaveState;
+        let mut reference = System::new();
+        reference.bus.sram_mut().load(0x20000000, &[0xfe, 0xe7]);
+        let CpuCore::Arm(cpu) = &mut reference.core0 else {
+            unreachable!()
+        };
+        cpu.reg.set_pc(0x20000000);
+        for (off, v) in [
+            (0x440, 0x20005),
+            (0x454, 1 | (15 << 5)),
+            (0, RAM),
+            (4, RAM + 0x40),
+            (8, 18),
+            (
+                12,
+                1 | 8 | 16 | (59 << 17) | (3 << (17 - 9)) | (6 << (17 + 6)),
+            ),
+            (64, RAM),
+            (68, RAM + 0x80),
+            (72, 10),
+            (76, 3 | 8 | (63 << 17) | (1 << (17 - 4))),
+        ] {
+            reference.dma.write_reg(off, v, WriteKind::Normal);
+        }
+        reference
+            .bus
+            .sram_mut()
+            .load(RAM, &[1, 2, 3, 4, 5, 6, 7, 8]);
+        let mut fast = System::new();
+        fast.restore_state(&reference.save_state().unwrap())
+            .unwrap();
+        for limit in [1, 7, 16, 31, 64] {
+            while reference.current_tick.0 < limit {
+                reference.step_one();
+                assert!(!reference.is_halted());
+            }
+            fast.run_until(Tick(limit));
+            assert_eq!(
+                fast.dma.read_reg(0x454 + 4),
+                reference.dma.read_reg(0x454 + 4)
+            );
+            assert!(
+                fast.save_state().unwrap() == reference.save_state().unwrap(),
+                "split {limit}"
+            );
+        }
+        assert_ne!(fast.dma.read_reg(0x454 + 4), 0);
+    }
+    #[test]
     fn last_write_retrigger() {
         let mut sys = System::new();
         sys.bus.write32(&(), RAM, 2).unwrap();
         beat(&mut sys, RAM, 0x5000_001c, 2);
-        assert_eq!(sys.dma.channel_snapshot(0).busy, false);
+        assert!(!sys.dma.channel_snapshot(0).busy);
         assert_eq!(sys.dma.read_reg(8), 0);
         assert_eq!(sys.dma.read_reg(0x804), 2);
     }
@@ -194,35 +276,5 @@ mod tests {
             .write(0x1c, 0xacce_00bf, WriteKind::Normal);
         beat(&mut sys, RAM, RAM + 4, 2);
         assert_ne!(sys.dma.read_reg(12) & (1 << 30), 0);
-    }
-}
-
-#[cfg(test)]
-pub(super) struct Port<'a>(pub(super) &'a mut Rp2350System);
-#[cfg(test)]
-impl Rp2350System {
-    pub(super) fn make_dma_bus(&mut self) -> Port<'_> {
-        Port(self)
-    }
-}
-#[cfg(test)]
-impl Port<'_> {
-    pub(super) fn read8(&mut self, a: u32) -> Option<u8> {
-        self.0.dma_access(a, 1, None).ok().map(|v| v as u8)
-    }
-    pub(super) fn read16(&mut self, a: u32) -> Option<u16> {
-        self.0.dma_access(a, 2, None).ok().map(|v| v as u16)
-    }
-    pub(super) fn read32(&mut self, a: u32) -> Option<u32> {
-        self.0.dma_access(a, 4, None).ok()
-    }
-    pub(super) fn write32(&mut self, a: u32, v: u32) -> bool {
-        self.0.dma_access(a, 4, Some(v)).is_ok()
-    }
-    pub(super) fn write16(&mut self, a: u32, v: u16) -> bool {
-        self.0.dma_access(a, 2, Some(v.into())).is_ok()
-    }
-    pub(super) fn write8(&mut self, a: u32, v: u8) -> bool {
-        self.0.dma_access(a, 1, Some(v.into())).is_ok()
     }
 }

@@ -1,19 +1,5 @@
-/// RP2040/RP2350 DMA controller (12/16 channels).
-///
-/// Base address: 0x50000000, 4KB block.
-/// Each channel has a 0x40 stride with 4 alias groups.
-/// DMA is both a peripheral (CPU accesses MMIO via SystemBus) and a bus master
-/// (reads/writes memory and other peripherals via DmaBus).
-///
-/// EN, DATA_SIZE, INCR_READ, INCR_WRITE, TREQ_SEL, IRQ_QUIET, BUSY,
-/// and sticky READ_ERROR/WRITE_ERROR are
-/// modelled. Trigger aliases, CHAIN_TO and CHAN_ABORT follow the documented
-/// controller behaviour. RING_SIZE, BSWAP and
-/// INCR_READ_REV/INCR_WRITE_REV read back but do not affect data movement yet;
-/// HIGH_PRIORITY, RING_SEL and SNIFF_EN are also unmodelled. RP2350
-/// TRANS_COUNT.MODE is readable but only its low 28 COUNT bits execute.
-///
-/// Reference: RP2040 Datasheet Table 125; RP2350 Datasheet Table 1259.
+//! RP2040 §2.5 and RP2350 §12.6 DMA register bank and functional transfer engine.
+mod effects;
 use crate::write_kind::WriteKind;
 use mimop_core::board_io::InputError;
 use mimop_core::fault::DmaBusErrorKind;
@@ -55,15 +41,7 @@ const INTS0: u32 = 0x40C;
 const INTE1: u32 = 0x414;
 const INTF1: u32 = 0x418;
 const INTS1: u32 = 0x41C;
-// IRQ 2 and IRQ 3 are RP2350-only. These offsets reflect the **RP2350**
-// global-register layout (INTE2..INTS3 at 0x424..0x43C). On RP2040 the
-// same byte offsets are TIMER1/2/3 + SNIFF_CTRL/DATA, which this
-// emulator does not implement — so the RP2040 build must NOT decode them
-// as IRQ2/3. The SoC-specific [`DmaRegMap`] (keyed by channel count `N`)
-// gates these registers via `has_irq23` and relocates N_CHANNELS, so the
-// shared `read_reg`/`write_reg` stay correct for both SoCs. On RP2350
-// these four registers gate IRQs to the upper four channels — wiring
-// them to the per-core NVIC is future-work.
+// RP2350 §12.6.9.2. RP2040 uses these offsets for timers and the sniffer.
 const INTE2: u32 = 0x424;
 const INTF2: u32 = 0x428;
 const INTS2: u32 = 0x42C;
@@ -81,7 +59,7 @@ const INTS3: u32 = 0x43C;
 /// field positions and TRANS_COUNT width differ between the two SoCs.
 ///
 /// - `has_irq23`: RP2350 adds DMA_IRQ_2/3 (INTE2..INTS3 @ 0x424..0x43C);
-///   RP2040 reuses those byte offsets for TIMER/SNIFF (unimplemented here).
+///   RP2040 reuses those byte offsets for TIMER/SNIFF.
 /// - `n_channels_offset`: RP2040 reports N_CHANNELS at 0x448, RP2350 at 0x468.
 /// - `abort_offset`: CHAN_ABORT is at 0x444 / 0x464 respectively.
 ///
@@ -204,6 +182,8 @@ pub struct DmaChannel {
     write_addr: u32,
     /// Reload value for transfer count.
     trans_count_reload: u32,
+    mode: u8,
+    credit: u8,
     /// Control register bits.
     ctrl: u32,
     /// Sticky bus error flags, cleared by writing one to their CTRL bits.
@@ -223,6 +203,8 @@ impl DmaChannel {
             read_addr: 0,
             write_addr: 0,
             trans_count_reload: 0,
+            mode: 0,
+            credit: 0,
             ctrl: 0,
             error_bits: 0,
             decoded: DecodedCtrl::default(),
@@ -273,6 +255,8 @@ impl DmaChannel {
     /// Returns `true` if COUNT is zero, including an RP2350 MODE-only write.
     fn trigger(&mut self, count_mask: u32) -> bool {
         let count = self.trans_count_reload & count_mask;
+        self.mode = ((self.trans_count_reload & !count_mask) >> 28) as u8;
+        self.credit = 0;
         self.remaining = count;
         self.busy = true;
         count == 0
@@ -311,7 +295,11 @@ impl DmaChannel {
 
     /// Keep RP2350 MODE readable and preserve the live COUNT after a bus-error halt.
     fn read_trans_count(&self, count_mask: u32) -> u32 {
-        (self.trans_count_reload & !count_mask) | self.remaining
+        (if self.busy {
+            u32::from(self.mode) << 28
+        } else {
+            self.trans_count_reload & !count_mask
+        }) | self.remaining
     }
 }
 
@@ -385,6 +373,7 @@ pub struct DmaControllerN<const N: usize> {
     // Cache: derived from interrupt enable and force registers.
     #[serde(skip)]
     irq_any_enabled: bool,
+    effects: effects::Effects,
 }
 
 /// Public type alias for the RP2040 DMA controller (12 channels). All
@@ -463,7 +452,8 @@ impl<const N: usize> DmaControllerN<N> {
             self.inte3,
             self.intf3,
         ];
-        bitmaps.iter().all(|bits| bits & !mask == 0)
+        self.valid_effects()
+            && bitmaps.iter().all(|bits| bits & !mask == 0)
             && self.last_writer.is_none_or(|index| usize::from(index) < N)
             && self.channels.iter().enumerate().all(|(index, channel)| {
                 channel.error_bits & !(CTRL_READ_ERROR | CTRL_WRITE_ERROR) == 0
@@ -477,6 +467,9 @@ impl<const N: usize> DmaControllerN<N> {
         let map = reg_map::<N>();
         for channel in &mut self.channels {
             channel.write_ctrl(channel.ctrl, map);
+        }
+        for i in 0..N {
+            self.classify(i);
         }
         self.settle_pending = self.zero_new | self.zero_ready | self.abort_new | self.abort_ready;
         self.refresh_irq_cache();
@@ -507,6 +500,7 @@ impl<const N: usize> DmaControllerN<N> {
             inte3: 0,
             intf3: 0,
             irq_any_enabled: false,
+            effects: Default::default(),
         }
     }
 
@@ -617,7 +611,9 @@ impl<const N: usize> DmaControllerN<N> {
         if ch.busy || self.abort_new & bit != 0 || self.abort_ready & bit != 0 {
             return;
         }
-        if ch.trigger(reg_map::<N>().count_mask) {
+        let zero = ch.trigger(reg_map::<N>().count_mask);
+        self.classify(ch_idx);
+        if zero {
             self.zero_new |= bit;
             self.settle_pending |= bit;
         } else {
@@ -637,8 +633,7 @@ impl<const N: usize> DmaControllerN<N> {
         let ch = &mut self.channels[ch_idx];
         ch.busy = false;
         self.busy_mask &= !bit;
-        let repeat =
-            N == 16 && ch.trans_count_reload >> 28 == 1 && ch.trans_count_reload & 0xfff_ffff != 0;
+        let repeat = ch.mode == 1 && ch.trans_count_reload & 0xfff_ffff != 0;
         if !ch.irq_quiet() {
             self.intr |= bit;
         }
@@ -750,30 +745,40 @@ impl<const N: usize> DmaControllerN<N> {
     /// The unpaced TREQ is ready without calling the predicate.
     pub fn peek_transfer_with(
         &self,
+        dreq_asserted: impl FnMut(u8) -> bool,
+    ) -> Option<(usize, DmaTransfer)> {
+        if !self.can_inline() {
+            return self.select(dreq_asserted);
+        }
+        self.peek_inline(dreq_asserted)
+    }
+    /// Caller has admitted a simple DMA window.
+    #[inline]
+    pub fn peek_inline(
+        &self,
         mut dreq_asserted: impl FnMut(u8) -> bool,
     ) -> Option<(usize, DmaTransfer)> {
-        let mut candidates = self.busy_mask;
-        while candidates != 0 {
-            let ch_idx = candidates.trailing_zeros() as usize;
-            candidates &= candidates - 1;
-            let ch = &self.channels[ch_idx];
-            if !ch.enabled() {
-                continue;
+        let mask = self.busy_mask;
+        if mask == 0 {
+            return None;
+        }
+        let i = mask.trailing_zeros() as usize;
+        if mask & (mask - 1) == 0 {
+            let ch = &self.channels[i];
+            return (ch.enabled()
+                && (ch.treq_sel() == TREQ_UNPACED || dreq_asserted(ch.treq_sel())))
+            .then(|| (i, ch.transfer()));
+        }
+        // All contenders admitted here have ordinary priority.
+        let start = self.last_writer.map_or(0, |i| u32::from(i) + 1);
+        let mut rotated = mask.rotate_right(start);
+        while rotated != 0 {
+            let i = ((rotated.trailing_zeros() + start) & 31) as usize;
+            let ch = &self.channels[i];
+            if ch.enabled() && (ch.treq_sel() == TREQ_UNPACED || dreq_asserted(ch.treq_sel())) {
+                return Some((i, ch.transfer()));
             }
-            let treq = ch.treq_sel();
-            if treq != TREQ_UNPACED && !dreq_asserted(treq) {
-                continue;
-            }
-            return Some((
-                ch_idx,
-                DmaTransfer {
-                    read_addr: ch.read_addr,
-                    write_addr: ch.write_addr,
-                    data_size: ch.data_size(),
-                    incr_read: ch.incr_read(),
-                    incr_write: ch.incr_write(),
-                },
-            ));
+            rotated &= rotated - 1;
         }
         None
     }
@@ -782,6 +787,15 @@ impl<const N: usize> DmaControllerN<N> {
     /// Increments addresses, decrements remaining, handles completion/IRQ.
     #[inline]
     pub fn commit_transfer(&mut self, ch_idx: usize) {
+        if self.can_inline() {
+            self.commit_inline(ch_idx)
+        } else {
+            self.extended_commit(ch_idx)
+        }
+    }
+    /// Commit one slot in an admitted simple DMA window.
+    #[inline]
+    pub fn commit_inline(&mut self, ch_idx: usize) {
         let ch = &mut self.channels[ch_idx];
         let size = ch.data_size();
         if ch.incr_read() {
@@ -815,7 +829,7 @@ impl<const N: usize> DmaControllerN<N> {
     }
 
     /// Execute one DMA step: transfer at most one unit from the highest-priority
-    /// ready channel (lowest channel number wins).
+    /// ready channel.
     ///
     /// `dreq_state`: bitmask where bit N indicates DREQ N is asserted.
     ///
@@ -937,6 +951,19 @@ impl<const N: usize> DmaControllerN<N> {
         if offset >= 0x800 && offset < 0x800 + N as u32 * CH_STRIDE && offset % CH_STRIDE == 4 {
             return self.channels[((offset - 0x800) / CH_STRIDE) as usize].trans_count_reload;
         }
+        if let Some(v) = self
+            .effects
+            .read(offset.wrapping_sub(map.abort_offset - 0x24))
+        {
+            return v;
+        }
+        if (0x800..0x800 + N as u32 * CH_STRIDE).contains(&offset)
+            && offset.is_multiple_of(CH_STRIDE)
+        {
+            return self.channels[((offset - 0x800) / CH_STRIDE) as usize]
+                .credit
+                .into();
+        }
         match offset {
             INTR => self.intr & 0xFFFF,
             INTE0 => self.inte0 & 0xFFFF,
@@ -945,8 +972,6 @@ impl<const N: usize> DmaControllerN<N> {
             INTE1 => self.inte1 & 0xFFFF,
             INTF1 => self.intf1 & 0xFFFF,
             INTS1 => self.ints1() & 0xFFFF,
-            // IRQ2/3 only exist on RP2350. On RP2040 these offsets are
-            // TIMER/SNIFF (unimplemented) and must read as 0.
             INTE2 if map.has_irq23 => self.inte2 & 0xFFFF,
             INTF2 if map.has_irq23 => self.intf2 & 0xFFFF,
             INTS2 if map.has_irq23 => self.ints2() & 0xFFFF,
@@ -970,15 +995,33 @@ impl<const N: usize> DmaControllerN<N> {
     /// Write a DMA register. `offset` is relative to DMA base.
     /// `write_kind` handles APB SET/CLR/XOR aliases.
     pub fn write_reg(&mut self, offset: u32, value: u32, write_kind: WriteKind) {
-        // Channel registers
+        self.write_reg_at(offset, value, write_kind, Tick(0))
+    }
+    /// Timestamp timer programming so inactive periods retain divider phase.
+    pub fn write_reg_at(&mut self, offset: u32, value: u32, write_kind: WriteKind, tick: Tick) {
         if offset < (N as u32) * CH_STRIDE {
             let ch_idx = (offset / CH_STRIDE) as usize;
             let ch_offset = offset % CH_STRIDE;
             self.write_ch_reg(ch_idx, ch_offset, value, write_kind);
+            self.classify(ch_idx);
             return;
         }
 
         let map = reg_map::<N>();
+        if self.effects.write(
+            offset.wrapping_sub(map.abort_offset - 0x24),
+            value,
+            write_kind,
+            tick,
+        ) {
+            return;
+        }
+        if (0x800..0x800 + N as u32 * CH_STRIDE).contains(&offset)
+            && offset.is_multiple_of(CH_STRIDE)
+        {
+            self.channels[((offset - 0x800) / CH_STRIDE) as usize].credit = 0;
+            return;
+        }
         if offset == map.abort_offset - 0x14 {
             for i in 0..N {
                 if value & (1 << i) != 0 {
@@ -1028,8 +1071,6 @@ impl<const N: usize> DmaControllerN<N> {
                 // W1C: writing clears corresponding bits in INTR.
                 self.intr &= !(value & 0xFFFF);
             }
-            // IRQ2/3 only exist on RP2350. On RP2040 these offsets are
-            // TIMER/SNIFF (unimplemented) and writes are ignored.
             INTE2 if map.has_irq23 => {
                 self.inte2 = apply_write(self.inte2, value, write_kind) & 0xFFFF;
                 self.refresh_irq_cache();
@@ -1204,7 +1245,7 @@ pub struct DmaTransfer {
 /// developer would see in a single peripheral inspector row.
 ///
 /// Compact-by-design: only fields that change during normal DMA operation
-/// are included. Chain target, ring, sniff and other Phase-C-out-of-scope
+/// are included. Chain target, ring, sniff and other configuration
 /// fields stay encoded in `ctrl` rather than exploded into structs.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, serde::Serialize, serde::Deserialize)]
 pub struct DmaChannelSnapshot {
@@ -1690,7 +1731,7 @@ mod tests {
         assert!(!transfer.incr_read);
         assert!(transfer.incr_write);
         dma.commit_transfer(0);
-        assert_eq!(dma.read_reg(CH_READ_ADDR), 0x2000_0000);
+        assert_eq!(dma.read_reg(CH_READ_ADDR), 0x2000_0008);
         assert_eq!(dma.read_reg(CH_WRITE_ADDR), 0x2000_1004);
         assert_ne!(dma.read_reg(CH_CTRL_TRIG) & (1 << 5), 0);
 
@@ -2324,16 +2365,13 @@ mod tests {
 
     // --- SoC-specific register map (#3) ---
 
-    /// RP2040 (N=12): the bytes 0x424/0x428/0x42C/0x434/0x438 are
-    /// TIMER/SNIFF (unimplemented), NOT DMA_IRQ_2/3. Writes must be
-    /// no-ops and reads must return 0; the IRQ2/3 backing fields stay 0
-    /// and never get into the irq-enabled cache.
+    /// RP2040 §2.5.6.2. Shared offsets must leave the IRQ cache alone.
     #[test]
     fn rp2040_irq23_offsets_not_absorbed() {
         let mut dma: DmaControllerN<12> = DmaControllerN::new();
         for off in [0x424u32, 0x428, 0x42C, 0x434, 0x438] {
             dma.write_reg(off, 0xFFFF, WriteKind::Normal);
-            assert_eq!(dma.read_reg(off), 0, "RP2040 {off:#06X} must read 0");
+            assert_eq!(dma.read_reg(off), if off == 0x434 { 0xfff } else { 0xffff });
         }
         assert_eq!(dma.inte2, 0, "INTE2 backing field untouched on RP2040");
         assert_eq!(dma.inte3, 0, "INTE3 backing field untouched on RP2040");
@@ -2346,7 +2384,7 @@ mod tests {
     }
 
     /// RP2350 (N=16): IRQ2/3 registers are live and round-trip, and
-    /// N_CHANNELS moves to 0x468. 0x448 is TIMER2 (unimplemented) → 0.
+    /// N_CHANNELS moves to 0x468. 0x448 is TIMER2 → 0.
     #[test]
     fn rp2350_irq23_active_and_n_channels_at_0x468() {
         let mut dma: DmaControllerN<16> = DmaControllerN::new();
@@ -2360,7 +2398,7 @@ mod tests {
         assert_eq!(
             dma.read_reg(0x448),
             0,
-            "0x448 is TIMER2 (unimplemented) on RP2350, not N_CHANNELS"
+            "0x448 is TIMER2 on RP2350, not N_CHANNELS"
         );
     }
 
@@ -2646,14 +2684,14 @@ mod tests {
             "ch0 still has 1 transfer, ch1 has 1"
         );
 
-        // Step: ch0 completes (2nd transfer done)
+        // Round robin serves ch1 before revisiting ch0.
         dma.step(0);
         assert!(
             dma.has_active_channels(),
-            "ch0 done but ch1 still has 1 transfer"
+            "ch1 done but ch0 still has 1 transfer"
         );
 
-        // Step: ch1 completes
+        // Step: ch0 completes
         dma.step(0);
         assert!(
             !dma.has_active_channels(),
@@ -2791,5 +2829,7 @@ mod tests {
     }
 }
 
+#[cfg(test)]
+mod effects_tests;
 #[cfg(test)]
 mod sequence_tests;

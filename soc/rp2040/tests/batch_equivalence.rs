@@ -245,6 +245,37 @@ fn parked_loop() -> Rp2040System {
 }
 
 #[test]
+fn dma_fabric_and_control_blocks_match_step_one() {
+    for dest in [
+        0x5000_0078,
+        0x5000_2040,
+        0x5020_2048,
+        0xd000_0000,
+        0xe000_e010,
+    ] {
+        let make = || {
+            let mut sys = parked_loop();
+            sys.bus
+                .sram_mut()
+                .load(0x2000_0100, &[1, 0, 0, 0, 0, 1, 0, 32]);
+            let ctrl = 9 | (63 << 15);
+            for (off, value) in [
+                (0x44, 0x2000_0200),
+                (0x50, ctrl | (1 << 11)),
+                (0, 0x2000_0100),
+                (4, dest),
+                (8, 2),
+                (12, ctrl | 16 | (1 << 5)),
+            ] {
+                sys.dma.write_reg(off, value, WriteKind::Normal);
+            }
+            sys
+        };
+        compare_every_tick(make, 8);
+    }
+}
+
+#[test]
 fn dma_chain_zero_and_abort_match_step_one() {
     for case in 0..3 {
         let make = || {

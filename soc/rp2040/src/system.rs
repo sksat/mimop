@@ -452,8 +452,7 @@ fn step_dma_with(
             ..DmaStepOutcome::default()
         };
     }
-    let Some((channel, transfer)) = dma.peek_transfer_with(|treq| dreq_asserted(periph, treq))
-    else {
+    let Some((channel, transfer)) = dma.peek_inline(|treq| dreq_asserted(periph, treq)) else {
         dma.settle();
         return DmaStepOutcome::default();
     };
@@ -491,7 +490,7 @@ fn step_dma_with(
     };
     assert!(written, "validated local DMA write");
 
-    dma.commit_transfer(channel);
+    dma.commit_inline(channel);
     dma.settle();
 
     DmaStepOutcome {
@@ -3944,7 +3943,7 @@ impl Rp2040System {
                     debug_assert!(
                         sys_bus
                             .dma
-                            .peek_transfer_with(|treq| dreq_asserted(sys_bus.periph, treq))
+                            .peek_inline(|treq| dreq_asserted(sys_bus.periph, treq))
                             .is_none()
                     );
                 }
@@ -4323,7 +4322,7 @@ impl Rp2040System {
                     debug_assert!(
                         sys_bus
                             .dma
-                            .peek_transfer_with(|treq| dreq_asserted(sys_bus.periph, treq))
+                            .peek_inline(|treq| dreq_asserted(sys_bus.periph, treq))
                             .is_none()
                     );
                 }
@@ -4529,6 +4528,9 @@ impl Rp2040System {
             self.periph.pio0.has_irq_enabled() || self.periph.pio1.has_irq_enabled();
         let pio_due = [self.periph.pio0.next_due(), self.periph.pio1.next_due()];
         let inline_dma = self.dma.has_active_channels();
+        if inline_dma && !self.dma.can_inline() {
+            return None;
+        }
         let inline_pio = inline_dma || (!pio_irq_routed && pio_due.iter().any(Option::is_some));
         // With PIO IRQ routing, retain both PIO deadlines as batch barriers.
         if pio_irq_routed {
@@ -7067,7 +7069,8 @@ impl<'a> SystemBus<'a> {
                 true
             }
             MmioRegion::Dma { offset, write_kind } => {
-                self.dma.write_reg(offset, value, write_kind);
+                self.dma
+                    .write_reg_at(offset, value, write_kind, self.current_tick);
                 true
             }
             MmioRegion::Timer { offset, write_kind } => {

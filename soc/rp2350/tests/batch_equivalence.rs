@@ -746,6 +746,37 @@ fn sdk_pwm_adc_examples_match_step_one() {
 }
 
 #[test]
+fn dma_fabric_and_control_blocks_match_step_one() {
+    for dest in [
+        0x5000_0078,
+        0x5000_2040,
+        0x5020_2048,
+        0xd000_0000,
+        0xe000_e010,
+    ] {
+        let make = || {
+            let mut sys = parked_loop();
+            sys.bus
+                .sram_mut()
+                .load(0x2000_0100, &[1, 0, 0, 0, 0, 1, 0, 32]);
+            let ctrl = 9 | (63 << 17);
+            for (off, value) in [
+                (0x44, 0x2000_0200),
+                (0x50, ctrl | (1 << 13)),
+                (0, 0x2000_0100),
+                (4, dest),
+                (8, 2),
+                (12, ctrl | 16 | (1 << 6)),
+            ] {
+                sys.dma.write_reg(off, value, WriteKind::Normal);
+            }
+            sys
+        };
+        compare_every_tick_n(make, 8);
+    }
+}
+
+#[test]
 fn dma_chain_zero_and_abort_match_step_one() {
     for off in [false, true] {
         for case in 0..3 {
@@ -1266,14 +1297,14 @@ fn dma_fifo_and_escape_equivalence() {
         (0x5020_0020, 0x2000_0200, 0, false), // RXF byte pop
         (0x5020_0020, 0x2000_0200, 1, false), // RXF halfword pop
         (0x5020_0020, 0x2000_0200, 2, false), // RXF word pop
-        (0x5020_0021, 0x2000_0200, 2, false), // misaligned RXF word read fails
-        (0x5020_0010, 0x2000_0200, 2, true),  // TXF read is invisible
-        (0x2000_0100, 0x5020_0020, 2, true),  // RXF write is dropped
+        (0x5020_0021, 0x2000_0200, 2, true),  // misaligned RXF uses the full route
+        (0x5020_0010, 0x2000_0200, 2, true),  // TXF read
+        (0x2000_0100, 0x5020_0020, 2, true),  // RXF write
         (0x2000_0100, 0x4007_0000, 2, true),  // UART0 DR
         (0x2000_0100, 0x4007_0000, 0, true),  // native byte UART0 DR
         (0x2000_0100, 0x5060_0004, 2, true),  // HSTX FIFO
-        (0x2000_0100, 0x5020_0000, 0, true),  // dropped PIO control
-        (0x5020_0004, 0x2000_0200, 0, true),  // dropped PIO status read
+        (0x2000_0100, 0x5020_0000, 0, true),  // PIO control
+        (0x5020_0004, 0x2000_0200, 0, true),  // PIO status read
     ] {
         let make = || {
             let mut sys = dma_case(source, dest, 4, size, 0x3f);

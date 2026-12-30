@@ -49,6 +49,7 @@ impl Rp2040System {
     }
     pub(super) fn step_dma(&mut self) -> DmaStepOutcome {
         use mimop_core::fault::DmaBusErrorKind;
+        self.dma.sample_timers(self.current_tick);
         let Some((ch, t)) = self
             .dma
             .peek_transfer_with(|n| dreq_asserted(&self.periph, n))
@@ -74,6 +75,7 @@ impl Rp2040System {
             .dma_access(t.read_addr, t.data_size, None)
             .map_err(|e| (DmaBusErrorKind::Read, e))
             .and_then(|v| {
+                let v = self.dma.process_data(ch, v);
                 if own {
                     self.dma.commit_transfer(ch);
                 }
@@ -105,6 +107,29 @@ impl Rp2040System {
     }
 }
 #[cfg(test)]
+pub(super) struct Port<'a>(&'a mut Rp2040System);
+#[cfg(test)]
+impl Rp2040System {
+    pub(super) fn make_dma_bus(&mut self) -> Port<'_> {
+        Port(self)
+    }
+}
+#[cfg(test)]
+impl Port<'_> {
+    pub(super) fn read32(&mut self, a: u32) -> Option<u32> {
+        self.0.dma_access(a, 4, None).ok()
+    }
+    pub(super) fn write32(&mut self, a: u32, v: u32) -> bool {
+        self.0.dma_access(a, 4, Some(v)).is_ok()
+    }
+    pub(super) fn write16(&mut self, a: u32, v: u16) -> bool {
+        self.0.dma_access(a, 2, Some(v.into())).is_ok()
+    }
+    pub(super) fn write8(&mut self, a: u32, v: u8) -> bool {
+        self.0.dma_access(a, 1, Some(v.into())).is_ok()
+    }
+}
+#[cfg(test)]
 mod tests {
     use super::*;
     type System = Rp2040System;
@@ -121,11 +146,58 @@ mod tests {
         sys.step_dma();
     }
     #[test]
+    fn dma_split_execution() {
+        use mimop_core::state::SaveState;
+        let mut reference = System::new();
+        reference.bus.sram_mut().load(0x20000000, &[0xfe, 0xe7]);
+        reference.core0.cpu.pc = 0x20000000;
+        for (off, v) in [
+            (0x420, 0x20005),
+            (0x434, 1 | (15 << 5)),
+            (0, RAM),
+            (4, RAM + 0x40),
+            (8, 18),
+            (
+                12,
+                1 | 8 | 16 | (59 << 15) | (3 << (15 - 9)) | (6 << (15 + 6)),
+            ),
+            (64, RAM),
+            (68, RAM + 0x80),
+            (72, 10),
+            (76, 3 | 8 | (63 << 15) | (1 << (15 - 4))),
+        ] {
+            reference.dma.write_reg(off, v, WriteKind::Normal);
+        }
+        reference
+            .bus
+            .sram_mut()
+            .load(RAM, &[1, 2, 3, 4, 5, 6, 7, 8]);
+        let mut fast = System::new();
+        fast.restore_state(&reference.save_state().unwrap())
+            .unwrap();
+        for limit in [1, 7, 16, 31, 64] {
+            while reference.current_tick.0 < limit {
+                reference.step_one();
+                assert!(!reference.is_halted());
+            }
+            fast.run_until(Tick(limit));
+            assert_eq!(
+                fast.dma.read_reg(0x434 + 4),
+                reference.dma.read_reg(0x434 + 4)
+            );
+            assert!(
+                fast.save_state().unwrap() == reference.save_state().unwrap(),
+                "split {limit}"
+            );
+        }
+        assert_ne!(fast.dma.read_reg(0x434 + 4), 0);
+    }
+    #[test]
     fn last_write_retrigger() {
         let mut sys = System::new();
         sys.bus.write32(&MasterId::Dma, RAM, 2).unwrap();
         beat(&mut sys, RAM, 0x5000_001c, 2);
-        assert_eq!(sys.dma.channel_snapshot(0).busy, true);
+        assert!(sys.dma.channel_snapshot(0).busy);
         assert_eq!(sys.dma.read_reg(8), 2);
         assert_eq!(sys.dma.read_reg(0x804), 2);
     }
@@ -166,29 +238,5 @@ mod tests {
         assert_eq!(sys.dma.read_reg(0x40), 0x403);
         beat(&mut sys, 0x5000_1040, RAM, 2);
         assert_eq!(sys.bus.read32(&MasterId::Dma, RAM).unwrap(), 0x403);
-    }
-}
-
-#[cfg(test)]
-pub(super) struct Port<'a>(&'a mut Rp2040System);
-#[cfg(test)]
-impl Rp2040System {
-    pub(super) fn make_dma_bus(&mut self) -> Port<'_> {
-        Port(self)
-    }
-}
-#[cfg(test)]
-impl Port<'_> {
-    pub(super) fn read32(&mut self, a: u32) -> Option<u32> {
-        self.0.dma_access(a, 4, None).ok()
-    }
-    pub(super) fn write32(&mut self, a: u32, v: u32) -> bool {
-        self.0.dma_access(a, 4, Some(v)).is_ok()
-    }
-    pub(super) fn write16(&mut self, a: u32, v: u16) -> bool {
-        self.0.dma_access(a, 2, Some(v.into())).is_ok()
-    }
-    pub(super) fn write8(&mut self, a: u32, v: u8) -> bool {
-        self.0.dma_access(a, 1, Some(v.into())).is_ok()
     }
 }

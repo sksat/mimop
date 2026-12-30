@@ -992,8 +992,7 @@ fn step_dma_with(
             ..DmaStepOutcome::default()
         };
     }
-    let Some((channel, transfer)) = dma.peek_transfer_with(|treq| dreq_asserted(periph, treq))
-    else {
+    let Some((channel, transfer)) = dma.peek_inline(|treq| dreq_asserted(periph, treq)) else {
         dma.settle();
         return DmaStepOutcome::default();
     };
@@ -1024,7 +1023,7 @@ fn step_dma_with(
     };
     assert!(written, "validated local DMA write");
 
-    dma.commit_transfer(channel);
+    dma.commit_inline(channel);
     dma.settle();
 
     DmaStepOutcome {
@@ -1076,7 +1075,7 @@ fn quiet_tick_tail<const INLINE_DMA: bool, const PWM: bool, L>(
             debug_assert!(
                 inner
                     .dma
-                    .peek_transfer_with(|treq| dreq_asserted(inner.periph, treq))
+                    .peek_inline(|treq| dreq_asserted(inner.periph, treq))
                     .is_none()
             );
         }
@@ -2130,9 +2129,12 @@ fn pio_next_due(periph: &Peripherals) -> u64 {
 #[inline(never)]
 fn dma_sram_burst<L>(inner: &mut SystemBus<'_, L>, slots: u64) -> u64 {
     debug_assert!(!inner.dma.has_pending_settle());
+    if !inner.dma.can_burst() {
+        return 0;
+    }
     let Some((channel, t)) = inner
         .dma
-        .peek_transfer_with(|treq| dreq_asserted(inner.periph, treq))
+        .peek_inline(|treq| dreq_asserted(inner.periph, treq))
     else {
         return 0;
     };
@@ -6198,6 +6200,9 @@ impl Rp2350System {
         }
         // Active DMA runs in the inline-PIO loops (see `quiet_tick_tail`).
         let inline_dma = self.dma.has_active_channels();
+        if inline_dma && !self.dma.can_inline() {
+            return None;
+        }
         if inline_dma && !self.periph.sysctrl.rom.accessctrl.dma_local_allowed() {
             return None;
         }
@@ -7234,7 +7239,7 @@ impl<'a, L> SystemBus<'a, L> {
                 ..
             } => false,
             MmioRegion::Dma { offset, write_kind } => {
-                self.dma.write_reg(offset, value, write_kind);
+                self.dma.write_reg_at(offset, value, write_kind, self.tick);
                 true
             }
             MmioRegion::Pio {
