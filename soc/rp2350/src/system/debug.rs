@@ -301,19 +301,23 @@ impl DapTarget for Target {
 impl Target {
     fn debug_addr(a: u32) -> bool {
         a.is_multiple_of(4)
-            && matches!(a,0x400d801c..=0x400d8028|0xd0000000|0xe0000000..=0xe00fffff)
+            && matches!(a, 0x400d_801c..=0x400d_8028 | 0x4010_002c | 0xd000_0000 | 0xe000_0000..=0xe00f_ffff)
     }
     fn word(&self, i: usize, a: u32) -> u32 {
         let c = &self.cores[i];
         match a {
             0xd0000000 => i as u32,
+            0x4010_002c => self.sys.periph.sysctrl.rom.powman.read(0x2c),
+            0xe000_efbc..=0xe000_efff => component(a & 4095, 0x2a04),
+            // DirectElf has no Non-secure SCS bank. Never alias its VTOR to Secure.
+            0xe000_ed08 if c.dscsr == 1 => 0,
             0x400d801c..=0x400d8028 => self
                 .sys
                 .periph
                 .sysctrl
                 .watchdog
                 .scratch(((a - 0x400d800c) / 4) as usize),
-            0xe000ed00 => 0x410fd213,
+            0xe000ed00 => 0x411f_d210,
             DHCSR_ADDR => c.regs.read_dhcsr(c.halted, self.sys.is_asleep(i)),
             DFSR_ADDR => c.dfsr,
             DEMCR_ADDR => c.regs.read_demcr(),
@@ -322,7 +326,7 @@ impl Target {
             FP_COMP_BASE..=0xe0002024 => c.comp[((a - FP_COMP_BASE) / 4) as usize],
             0xe000ee08 => c.dscsr | 1 << 16,
             0xe0001000 => 1 << 25,
-            0xe000e000..=0xe000efff => (if i == 0 {
+            0xe000e000..=0xe000efb8 => (if i == 0 {
                 &self.sys.scs0
             } else {
                 &self.sys.scs1
@@ -346,6 +350,12 @@ impl Target {
                 .sysctrl
                 .watchdog
                 .set_scratch(((a - 0x400d800c) / 4) as usize, v),
+            0x4010_002c => self.sys.periph.sysctrl.rom.powman.write(
+                0x2c,
+                v,
+                mimop_rp_common::write_kind::WriteKind::Normal,
+            ),
+            0xe000_ed08 if c.dscsr == 1 => {}
             0xe000ed0c if v & 0xffff0004 == 0x05fa0004 => self.restart(),
             DFSR_ADDR => c.dfsr &= !v,
             DEMCR_ADDR => c.regs.write_demcr(v),
@@ -414,6 +424,17 @@ mod tests {
             t.run_until_stop(Tick(8)),
             StopReason::Breakpoint(0x20000002)
         );
+    }
+    #[test]
+    fn private_banks() {
+        let mut t = Target::new(Rp2350System::new(), u64::MAX);
+        t.write_word(1, 0xe000ed08, 0x10000000);
+        t.write_word(1, 0xe000ee08, 1);
+        t.write_word(1, 0xe000ed08, 0x20000000);
+        assert_eq!(t.word(1, 0xe000ed08), 0);
+        t.write_word(1, 0xe000ee08, 3);
+        assert_eq!(t.word(1, 0xe000ed08), 0x10000000);
+        assert_eq!(t.word(0, 0xe000ed08), 0);
     }
     #[test]
     fn rescue() {

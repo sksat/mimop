@@ -192,7 +192,7 @@ fn exercise_rsp(mut conn: std::net::TcpStream, board: &str) {
     // and cpu/cortex-m/src/v6m/scs.rs (G071).
     let rp = matches!(board, "pico2" | "xiao-rp2350");
     let (xml, cpuid) = match board {
-        "pico2" | "xiao-rp2350" => (ArmV7EMFpu::xml(), 0x410fd213),
+        "pico2" | "xiao-rp2350" => (ArmV7EMFpu::xml(), 0x411f_d210),
         "nucleo-g071rb" => (ArmV6M::xml(), 0x410c_c601u32),
         "blue-pill" => (ArmV7M::xml(), 0x411f_c231),
         "nucleo-h743zi2" | "nucleo-h753zi" => (ArmV7EMFpu::xml(), 0x411f_c271),
