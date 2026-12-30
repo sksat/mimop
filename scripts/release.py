@@ -30,6 +30,7 @@ import sys
 import time
 import urllib.error
 import urllib.request
+from pathlib import Path
 
 # crates.io category slugs used (or reasonably usable) by this workspace.
 # The full list lives at https://crates.io/category_slugs; keep this a strict
@@ -167,6 +168,7 @@ def lint_metadata(package: dict) -> list[str]:
     return problems
 
 
+ROOT = Path(__file__).resolve().parents[1]
 WEB_UI_FILES = {"web-ui/index.html", "web-ui/THIRD-PARTY-LICENSES.txt"}
 
 
@@ -216,13 +218,22 @@ def changelog_section(text: str, version: str) -> str:
     raise ReleaseError(f"CHANGELOG has no section for {version}")
 
 
+def check_publishable_checkout(version: str, tags: set[str], web_ui: set[str]) -> None:
+    """crates.io versions cannot be replaced, so refuse a checkout that differs
+    from the released one."""
+    if f"v{version}" not in tags:
+        raise ReleaseError(f"HEAD is not tagged v{version}")
+    if web_ui != WEB_UI_FILES:
+        raise ReleaseError("mimop/web-ui has no browser client (see docs/RELEASING.md)")
+
+
 def publish_all(order, is_published, run, sleep, *, retries, retry_wait, delay):
     """Publish `order` one crate at a time.
 
     Crates whose version is already on the registry are skipped, so a release
     can be resumed by re-running. A failed `cargo publish` is retried up to
-    `retries` times, `retry_wait` seconds apart: crates.io rate-limits the
-    creation of new crate names, which can affect the first release.
+    `retries` times, `retry_wait` seconds apart: crates.io accepts 5 new crate
+    names at once and then one every 10 minutes.
     """
     for name in order:
         if is_published(name):
@@ -314,11 +325,24 @@ def cmd_changelog(args) -> int:
     return 0
 
 
+def tags_at_head() -> set[str]:
+    out = subprocess.run(
+        ["git", "tag", "--points-at", "HEAD"], check=True, capture_output=True, text=True
+    ).stdout
+    return set(out.split())
+
+
+def staged_web_ui() -> set[str]:
+    return {f for f in WEB_UI_FILES if (ROOT / "mimop" / f).is_file()}
+
+
 def cmd_publish(args) -> int:
     packages = cargo_metadata()
     version = workspace_version(packages)
     order = publish_order(packages)
     extra = ["--no-verify"] if args.no_verify else []
+    if args.execute:
+        check_publishable_checkout(version, tags_at_head(), staged_web_ui())
 
     def is_published(name: str) -> bool:
         return version in published_versions(name)
@@ -362,12 +386,12 @@ def main(argv: list[str]) -> int:
     p = sub.add_parser("publish")
     p.add_argument("--execute", action="store_true", help="actually run cargo publish")
     p.add_argument("--delay", type=float, default=5.0, help="seconds between publishes")
-    p.add_argument("--retries", type=int, default=0, help="retries per crate on failure")
-    p.add_argument("--retry-wait", type=float, default=660.0, help="seconds between retries")
+    p.add_argument("--retries", type=int, default=9, help="retries per crate on failure")
+    p.add_argument("--retry-wait", type=float, default=615.0, help="seconds between retries")
     p.add_argument(
         "--no-verify",
         action="store_true",
-        help="skip cargo's verify build (the release workflow verified every package already)",
+        help="skip cargo's verify build (the release workflow already ran it for the tag)",
     )
     p.set_defaults(func=cmd_publish)
     args = parser.parse_args(argv)

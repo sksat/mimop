@@ -243,6 +243,15 @@ class FakeRegistry:
         self.sleeps.append(seconds)
 
 
+class PublishableCheckoutTest(unittest.TestCase):
+    def test_accepts_only_the_tagged_commit_with_the_browser_client(self):
+        web = release.WEB_UI_FILES
+        release.check_publishable_checkout("0.2.0", {"v0.2.0", "other"}, web)
+        for tags, files in [(set(), web), ({"v0.1.0"}, web), ({"v0.2.0"}, set())]:
+            with self.assertRaises(release.ReleaseError):
+                release.check_publishable_checkout("0.2.0", tags, files)
+
+
 class PublishAllTest(unittest.TestCase):
     def publish(self, reg, order, **kw):
         kw.setdefault("retries", 0)
@@ -259,9 +268,9 @@ class PublishAllTest(unittest.TestCase):
         # crates.io rate-limits brand-new crate names; a rejected publish is
         # retried after `retry_wait` seconds.
         reg = FakeRegistry(failures={"b": 2})
-        self.publish(reg, ["a", "b", "c"], retries=3, retry_wait=660)
+        self.publish(reg, ["a", "b", "c"], retries=3, retry_wait=615)
         self.assertEqual(reg.attempts, ["a", "b", "b", "b", "c"])
-        self.assertEqual(reg.sleeps.count(660), 2)
+        self.assertEqual(reg.sleeps.count(615), 2)
 
     def test_a_failure_that_actually_published_is_not_retried(self):
         reg = FakeRegistry(failures={"a": 1})

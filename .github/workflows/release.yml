@@ -1,13 +1,12 @@
 name: Release
 
 # Runs when a version tag (v0.1.0, v0.2.0-rc.1, ...) is pushed. The full
-# checklist, including the one-time repository and crates.io setup this
-# workflow relies on, is docs/RELEASING.md.
+# checklist is docs/RELEASING.md. Packages are published to crates.io from a
+# maintainer's machine, never from here.
 #
 # A manual run (workflow_dispatch) is a rehearsal: it runs `verify` (minus
 # the tag checks) and `build` for every platform, uploads the archives as
-# workflow artifacts, and stops. Only a tag push creates a GitHub Release
-# or publishes to crates.io.
+# workflow artifacts, and stops. Only a tag push creates a GitHub Release.
 #
 # Safety rails:
 # - Only a tag push or a manual run triggers it: pull requests (including
@@ -15,8 +14,6 @@ name: Release
 #   by the `github.repository` guard on every job.
 # - `verify` refuses a tag that does not equal the workspace version or that
 #   points at a commit not on `main`.
-# - crates.io publishing runs in the `crates-io` environment, so required
-#   reviewers / tag rules configured on that environment gate it.
 #
 # Every `uses:` is pinned to a full version or SHA, never a major-only tag
 # (memory: feedback_github_actions_pinning). Runner images are pinned for the
@@ -249,60 +246,3 @@ jobs:
             --title "mimop ${GITHUB_REF_NAME}" \
             --notes-file "$RUNNER_TEMP/notes.md" \
             "${prerelease[@]}"
-
-  publish-crates:
-    name: Publish to crates.io
-    needs: github-release
-    if: github.repository == 'sksat/mimop' && github.ref_type == 'tag'
-    runs-on: ubuntu-24.04
-    timeout-minutes: 180
-    environment: crates-io
-    permissions:
-      contents: read
-      id-token: write # crates.io Trusted Publishing (OIDC)
-    steps:
-      - uses: actions/checkout@v6.0.2
-      - name: Read rust-toolchain.toml
-        id: rust-toolchain
-        run: |
-          channel=$(grep '^channel' rust-toolchain.toml | sed 's/.*= *"\(.*\)"/\1/')
-          echo "channel=$channel" >> "$GITHUB_OUTPUT"
-      - uses: dtolnay/rust-toolchain@efa25f7f19611383d5b0ccf2d1c8914531636bf9
-        with:
-          toolchain: ${{ steps.rust-toolchain.outputs.channel }}
-      - uses: actions/download-artifact@v8.0.1
-        with:
-          name: web-ui
-          path: mimop/web-ui
-      # Trusted Publishing needs each crate to exist on crates.io with this
-      # workflow registered as its trusted publisher. Unless the repository
-      # variable CRATES_IO_TRUSTED_PUBLISHING is "true", the job uses the
-      # CARGO_REGISTRY_TOKEN environment secret (docs/RELEASING.md).
-      - name: Authenticate to crates.io (Trusted Publishing)
-        id: crates-io-auth
-        if: vars.CRATES_IO_TRUSTED_PUBLISHING == 'true'
-        uses: rust-lang/crates-io-auth-action@v1.0.6
-      - name: Publish crates in dependency order
-        env:
-          CARGO_REGISTRY_TOKEN: ${{ steps.crates-io-auth.outputs.token || secrets.CARGO_REGISTRY_TOKEN }}
-          TRUSTED_PUBLISHING: ${{ vars.CRATES_IO_TRUSTED_PUBLISHING }}
-        run: |
-          if [[ -z "$CARGO_REGISTRY_TOKEN" ]]; then
-            echo "::error::no crates.io credentials: set CRATES_IO_TRUSTED_PUBLISHING=true or the CARGO_REGISTRY_TOKEN secret"
-            exit 1
-          fi
-          # --no-verify: `verify` already built every packaged crate from its
-          # tarball with `cargo publish --workspace --dry-run`.
-          #
-          # Retries: the long schedule (9 x 11 min) covers the crates.io rate
-          # limit on brand-new crate names, which only the first release hits,
-          # and that release uses the long-lived CARGO_REGISTRY_TOKEN. With
-          # Trusted Publishing every name already exists, and the OIDC token
-          # expires after about 30 minutes, so a short schedule keeps every
-          # attempt inside the token's lifetime.
-          if [[ "$TRUSTED_PUBLISHING" == "true" ]]; then
-            retry=(--retries 2 --retry-wait 60)
-          else
-            retry=(--retries 9 --retry-wait 660)
-          fi
-          python3 scripts/release.py publish --execute --no-verify "${retry[@]}"

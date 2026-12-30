@@ -4,13 +4,15 @@ mimop をリリースする手順と、リリースと Web 版の deploy で動�
 
 | 仕組み | 契機 | 実行内容 |
 |---|---|---|
-| `.github/workflows/release.yml` | `v*` tag の push | tag と version の検査、ブラウザクライアントと CLI バイナリ 4 種のビルド、GitHub Release の作成、crates.io への publish |
+| `.github/workflows/release.yml` | `v*` tag の push | tag と version の検査、ブラウザクライアントと CLI バイナリ 4 種のビルド、GitHub Release の作成 |
 | `.github/workflows/site.yml` | repository variable `SITE_DEPLOY_ENABLED=true` のときだけ、`main` への push で CI が成功した後 | CI がビルドした Web 版を <https://mimop.dev> へ deploy |
 | `ci.yml` の `preview` job | repository variable `PREVIEW_DEPLOY_ENABLED=true` のときだけ、同じ repository の branch からの pull request | 同じビルドを pull request ごとの URL へ deploy。閉じると `preview-cleanup.yml` が削除 |
 | `scripts/release.py` | 上記 workflow と手元 | publish 順序の計算、tag 検査、metadata lint、package 内容の検査、CHANGELOG 抽出、再開可能な publish |
 | `scripts/third_party_licenses.py` | 上記 workflow と CI | バイナリと Web 版に同梱する第三者 license 文書 `THIRD-PARTY-LICENSES.txt` の生成 (cargo-about) |
 
-`release.yml` は手動実行 (workflow_dispatch) もできる。手動実行はリハーサルで、検査と 4 platform のビルドだけを行い、GitHub Release の作成と crates.io への publish は行わない。
+`release.yml` は手動実行 (workflow_dispatch) もできる。手動実行はリハーサルで、検査と 4 platform のビルドだけを行い、GitHub Release は作らない。
+
+crates.io への publish は GitHub Actions では行わず、maintainer が手元で `scripts/release.py publish` を実行する。
 
 ## publish する crate と順序
 
@@ -57,9 +59,22 @@ fork からの pull request には secret が渡らないため、preview を作
 
 ## crates.io への publish
 
-`release.yml` の `publish-crates` job は、GitHub environment `crates-io` の承認を待ってから publish する。repository variable `CRATES_IO_TRUSTED_PUBLISHING` が `true` なら、crates.io の Trusted Publishing で短命の token を得る。そうでなければ、environment の secret `CARGO_REGISTRY_TOKEN` を使う。
+`python3 scripts/release.py publish` は、publish するコマンドを依存の順に表示する。`--execute` を付けると実際に publish する。
 
-Trusted Publishing は、crates.io に既にある crate にしか設定できない。crate を足したリリースでは、`publish-new` の権限を持つ token で publish し、その後で足した crate に Trusted Publishing を設定する。
+- crates.io に同じ version がある crate は飛ばす。途中で止めても、同じコマンドで続きから進む。
+- tag `vX.Y.Z` が付いた commit でなければ始めない。`mimop` に同梱するブラウザクライアントが `mimop/web-ui/` に無いときも始めない。
+- crates.io が拒否した crate は、約 10 分間隔で最大 9 回 retry する。
+
+crates.io は publish の回数を制限している。
+
+| | 続けて publish できる数 | その後 |
+|---|---|---|
+| 新しい名前の crate | 5 | 10 分に 1 個 |
+| 既にある crate の新しい version | 30 | 1 分に 1 個 |
+
+新しい crate を多く含むリリースは数時間かかる。`mimop` はほかの crate に依存するので最後になり、それまで `cargo install mimop` は新しい version にならない。
+
+token は `cargo login` で登録する。必要な scope は `publish-update` で、crate を足すリリースでは `publish-new` も要る。
 
 ## 各リリースの手順
 
@@ -107,15 +122,31 @@ Trusted Publishing は、crates.io に既にある crate にしか設定でき�
   1. `verify`: tag が workspace version と一致すること、tag の commit が `main` 上にあること、CHANGELOG の該当節に日付があること、metadata・package 内容・`cargo publish --workspace --dry-run` を検査する。
   2. `build`: Linux x86_64 / aarch64、macOS aarch64、Windows x86_64 の `mimop` を `--locked` でビルドし、`mimop --version` で smoke test してから archive にする。
   3. `github-release`: archive と `SHA256SUMS` を添付し、CHANGELOG の該当節を本文にして GitHub Release を作る。`-` を含む tag (`v0.2.0-rc.1` 等) は prerelease になる。
-  4. `publish-crates`: environment `crates-io` の承認を待ち、`scripts/release.py publish --execute --no-verify` で上の順に publish する。crates.io に既にある version は skip する。
 
-### 3. 失敗したとき
+### 3. crates.io への publish
+
+- [ ] tag の commit で、`Release` workflow がビルドしたブラウザクライアントを `mimop/web-ui/` に置く。GitHub Release のバイナリに入っているものと同じになる。
+
+  ```sh
+  git switch --detach vX.Y.Z
+  rm -rf mimop/web-ui
+  gh run download RUN_ID -n web-ui -D mimop/web-ui   # RUN_ID は tag の Release workflow
+  python3 scripts/release.py check-package --require-web-ui
+  ```
+
+- [ ] publish する。package のビルドは `verify` が確認済みなので省く。
+
+  ```sh
+  python3 scripts/release.py publish                         # 対象と順序の確認
+  python3 scripts/release.py publish --execute --no-verify
+  ```
+
+### 4. 失敗したとき
 
 - `verify` / `build` で失敗した場合: 何も公開されていない。原因を直して tag を付け直す (`git push --delete origin vX.Y.Z` してから打ち直す)。
-- `publish-crates` が途中で失敗した場合: crates.io の version は取り消せないので tag は付け直さない。原因を直してから job を Re-run する。publish 済みの crate は skip されるので続きから再開する。手元から `python3 scripts/release.py publish --execute` を実行しても同じく続きから publish する。
-- crates.io は新しい crate 名の作成を rate limit する。crate を足したリリースでは、途中で拒否されることがある。token で publish するとき、script は失敗した crate を 11 分間隔で最大 9 回 retry する (job の timeout は 180 分)。Trusted Publishing では全 crate 名が既に存在して rate limit に当たらず、OIDC の token が約 30 分で失効するので、retry は 60 秒間隔で 2 回だけにしている。token の失効で失敗したら job を Re-run すれば新しい token で続きから publish する。
+- publish が途中で失敗した場合: crates.io の version は取り消せないので tag は付け直さない。通信や回数制限が原因なら、同じコマンドで続きから publish する。code の修正が要るなら、次の version を出す。
 
-### 4. リリース後の確認
+### 5. リリース後の確認
 
 - [ ] crates.io ですべての crate が新しい version になっている (`python3 scripts/release.py publish` を `--execute` なしで実行すると、全 crate が `skip` と表示される)。
 - [ ] docs.rs で各 crate の document build が成功している (`https://docs.rs/crate/mimop-core/X.Y.Z/builds` など)。
