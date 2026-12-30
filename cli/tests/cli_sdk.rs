@@ -56,7 +56,7 @@ fn rp2350_boards_run_sdk_examples() {
             leniencies,
             [
                 "model leniency: Secure image runs without TrustZone: TT reports Non-secure, so ROM lookups use NONSEC flags and resolve Secure-only entries",
-                "model leniency: RESETS does not gate peripheral register access",
+                "model leniency: RESETS gating is incomplete",
                 "model leniency: PLL locks immediately after valid programming and power-up",
             ],
             "{board}: {stderr}"
