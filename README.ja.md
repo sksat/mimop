@@ -94,7 +94,7 @@ Hello from mimop!
 | Ethernet | · | · | · | · | · | · | · | ✅ | · | · |
 | Flash controller | ✅ | 🟡 | 🟡 | [🟡](docs/mcu.md#flash-on-the-stm32) | [🟡](docs/mcu.md#flash-on-the-stm32) | [🟡](docs/mcu.md#flash-on-the-stm32) | [🟡](docs/mcu.md#flash-on-the-stm32) | [🟡](docs/mcu.md#flash-on-the-stm32) | ❌ | ❌ |
 | Watchdog | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ❌ | ❌ |
-| Deep sleep | ❌ | 🟡 | 🟡 | ❌ | ❌ | ❌ | 🟡 | 🟡 | ❌ | ❌ |
+| Deep sleep | [🟡](docs/mcu.md#avr-sleep) | 🟡 | 🟡 | ❌ | ❌ | ❌ | 🟡 | 🟡 | ❌ | ❌ |
 | USB device | · | 🟡 | 🟡 | · | 🟡 | 🟡 | 🟡 | 🟡 | ❌ | ❌ |
 | USB host | · | ❌ | ❌ | · | · | ❌ | ❌ | ❌ | ❌ | · |
 | GDB | ❌ | ✅ | 🟡 | ✅ | ✅ | ✅ | ✅ | ✅ | ❌ | ❌ |

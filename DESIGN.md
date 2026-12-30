@@ -1024,6 +1024,20 @@ ARM Cortex-M0+ と AVR は根本的に異なる (命令フェッチ方式、例�
 - サイクルカウントは条件依存: 分岐成立/不成立、skip 命令の次命令サイズ (16-bit vs 32-bit)、メモリアクセスで異なる。
 - **Decoder reserved bit narrowing**: BLD/BST/SBRC/SBRS の `1111_1xxd_dddd_0bbb` における bit 3、および BSET/BCLR の `1001_0100_xsss_1000` における bit 8 はいずれも ISA reference が `0` を要求する reserved bit。decoder mask は ISA 準拠で narrow に書かれており、bit が 1 の encoding は Unknown 扱い (decoder permissive ではない)。matcher の `CoverageGapReason::DecoderPermissive { reserved_bit }` annotation はこの種の gap を documented にするために用意されている (現状の AVR では該当 spec なし、将来 issue が出た際の枠組みとして保持)。
 
+#### SLEEP と復帰
+
+`SLEEP` の 1 サイクルを周辺に反映してから、SMCR.SE が立っていれば SoC が休止する。予約値 4 と 5 は停止する。
+`run_until` はウィンドウの入口で休止を判定し、休止中は次のイベント、起動完了、実行期限のうち最も早い時刻まで進める。
+命令の完了は休止中に記録しない。保存形式 v4 はモード、PRR、BOD の保護期間、起動期限、復帰要因のベクタ番号を保持する。
+
+全モードで INT0/1 の Low レベル、PCINT、TWI のアドレス一致、WDT が復帰要因になる。エッジ検出は Idle に限る。
+Idle では全割り込みが有効で、ADC Noise Reduction では ADC と EEPROM/SPM 完了も使える。両モードとも有効な ADC が空いていれば変換を始める。
+Power-save と Extended Standby は同期 Timer2 も動かす。PRR で止めた周辺は通常時も休止中も進めない。ASSR と外付け水晶は未対応。
+
+UNO の下位ヒューズ 0xFF に合わせ、Power-down と Power-save は 16384、Standby と Extended Standby は 6 サイクルの起動時間を置く。
+この 4 モードでは MCUCR の BODSE 設定後 4 サイクル以内に BODS を確定し、続く 3 サイクル以内に休止すると 960 サイクルを加える。電圧変化は扱わない。
+全モードでさらに 4 サイクル待ち、SREG.I が立っていれば次命令の PC を積んで割り込みに入る。I が 0 なら次命令から再開する。
+
 #### ペリフェラル (段階的実装)
 
 | ペリフェラル | Phase | I/O アドレス |
@@ -1044,7 +1058,7 @@ GPIO、USART0 (TX/RX)、Timer0/1/2、割り込み、ADC、SPI、TWI は実装済
 
 TWI は PC4 (SDA) と PC5 (SCL) に共通の `I2cBus` と `I2cPort` を接続する。マスタの 1 周期は `16 + 2 × TWBR × 4^TWPS` CPU サイクル、ホスト側は `I2cTransfer.hz` から求め、端数を次の区間へ繰り越す。START、再 START、STOP を各 1 周期、アドレスとデータを ACK 込みで各 9 周期とする。TWINT が立つと次の区間の開始を保留する。残り時間を window の上限に使い、待機中はバスを参照しない。
 
-スレーブは TWAR、TWAMR、TWGCE と TWEA で応答を決め、受信・送信の状態と TWWC を管理する。違法な START/STOP と調停負けは Rust から `bus_error` と `arbitration_lost` で与える。複数マスタのビット単位の競合、ピン波形、SLEEP からの復帰は扱わない。GPIO のプルアップ設定は ACK に影響しない。ATmega328P と UNO の保存形式 v3 はレジスタ、転送の所有者、進行中または保留中のイベント、残り時間、端数、ホストの要求と結果、部品と配線を含む。従来の `set_twi_bus` で注入したモデルは保存対象外。
+スレーブは TWAR、TWAMR、TWGCE と TWEA で応答を決め、受信・送信の状態と TWWC を管理する。違法な START/STOP と調停負けは Rust から `bus_error` と `arbitration_lost` で与える。複数マスタのビット単位の競合、ピン波形は扱わない。GPIO のプルアップ設定は ACK に影響しない。ATmega328P と UNO の保存形式 v4 はレジスタ、転送の所有者、進行中または保留中のイベント、残り時間、端数、ホストの要求と結果、部品と配線を含む。従来の `set_twi_bus` で注入したモデルは保存対象外。
 
 `board/arduino-uno/tests/wire.rs` は Arduino AVR core の Wire の例を変更せずにビルドする。ホストから `slave_receiver` に書いて UART 出力を、`slave_sender` から読んで応答を確認する。`master_reader` はホストが設定したレジスタファイルを読み、`wire_sensor` は 24C02 を読む。
 

@@ -39,7 +39,7 @@ clocks or power depend on the MCU:
 | Other STM32 | Halts the emulator |
 | RP2040 | SLEEP with `SLEEP_EN` clock gates, and DORMANT. See [below](#deep-sleep-on-the-rp2040-and-rp2350) |
 | RP2350 | DORMANT on the Arm cores. No POWMAN power states |
-| ATmega328P | `SLEEP` does nothing |
+| ATmega328P | [Six sleep modes](#avr-sleep), with the synchronous clock of Timer2 only |
 
 ## RP2040 and RP2350
 
@@ -425,18 +425,47 @@ Arduino sketches built with PlatformIO run unmodified.
 | Timer0, Timer1, Timer2 | ✅ |
 | Timer2 from an external crystal (`ASSR`) | ❌ |
 | UART, SPI | ✅ |
-| TWI (I2C) 7-bit master and slave transmit and receive, general call writes, address masking, interrupts and clock stretching | ✅ |
-| Electrical bus arbitration, wake from sleep on an address match | ❌ |
+| TWI (I2C) 7-bit master and slave transmit and receive, general call writes, address masking, interrupts and clock stretching, wake on address match | ✅ |
+| Electrical bus arbitration | ❌ |
 | ADC: single conversions, free running mode | ✅ |
 | ADC: other automatic triggers | ❌ |
 | Analog comparator, external interrupts, watchdog | ✅ |
 | EEPROM | ✅ |
 | Flash writing with SPM, lock bits, boot fuses | ✅ |
 | Clock fuses | ❌ |
-| `SLEEP` | ❌ |
+| `SLEEP`, SMCR, BODS and PRR | 🟡 |
 
-`SLEEP` does nothing, and writing `ASSR` has no effect. An ADC trigger source other than
-free running never starts a conversion.
+### AVR sleep
+
+`SLEEP` takes one cycle. With SMCR.SE clear, execution continues immediately.
+With SE set, reserved mode codes 4 and 5 halt the emulator.
+
+| Mode | Enabled interrupts that wake the CPU | UNO start-up cycles |
+|---|---|---:|
+| Idle | All modeled sources, including INT0/INT1 edges, comparator, SPI, USART RX and all timers | 0 |
+| ADC Noise Reduction | Common sources below, ADC completion and EEPROM/SPM ready | 0 |
+| Power-down | Common sources | 16,384 |
+| Power-save | Common sources and synchronous Timer2 compare or overflow | 16,384 |
+| Standby | Common sources | 6 |
+| Extended Standby | Common sources and synchronous Timer2 compare or overflow | 6 |
+
+All modes accept pin changes (PCINT), **low levels** on INT0/INT1, TWI slave
+address matches and watchdog interrupts. On the ATmega328P, INT0/INT1 edge
+detection requires the I/O clock and wakes only Idle. External and watchdog
+resets restart at the reset vector. An external wait advances virtual time
+through the requested timeout and reports `DORMANT waiting for external input`.
+
+Idle and ADC Noise Reduction start an enabled, idle ADC. Other ADC trigger
+sources apart from free running remain unsupported. PRR freezes the selected
+peripheral clocks. Timer2 can run synchronously in both power-saving timer
+modes. Writes to ASSR have no effect, so an asynchronous Timer2 cannot wake
+ADC Noise Reduction.
+
+The table uses the UNO low fuse 0xFF. Add four halted cycles, then four for
+interrupt entry if SREG.I is set. The handler runs before the instruction
+following `SLEEP`. With I clear, execution resumes there without an ISR.
+A timed MCUCR.BODS/BODSE sequence adds about 60 µs in the four deepest modes.
+Supply voltage, alternate oscillator settings and reset delays are unmodeled.
 
 ### TWI
 
