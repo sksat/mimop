@@ -2,7 +2,7 @@
 # Run from the workspace root with the three Thumb targets installed.
 set -eu
 export CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-$PWD/target}"
-cargo build -j4 --locked --offline -p mimop-cli
+cargo build -j4 --locked -p mimop-cli
 for board in nucleo-g071rb nucleo-f411re nucleo-f446re blue-pill nucleo-l476rg; do
     case "$board" in
         nucleo-g071rb) target=thumbv6m-none-eabi ;;
@@ -13,7 +13,7 @@ for board in nucleo-g071rb nucleo-f411re nucleo-f446re blue-pill nucleo-l476rg; 
         cd "board/$board/tests/firmware-hal"
         # Keep the debug image below page 10, which the upstream example erases.
         if [ "$board" = nucleo-g071rb ]; then export CARGO_PROFILE_DEV_OPT_LEVEL=s; fi
-        cargo build -j4 --locked --offline --bin flash
+        cargo build -j4 --locked --bin flash
     )
     elf="$CARGO_TARGET_DIR/$target/debug/flash"
     if [ "$board" = nucleo-g071rb ]; then

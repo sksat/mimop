@@ -501,14 +501,7 @@ fn stm32_logger() -> (mimop_testkit::scratch::ScratchDir, PathBuf) {
     let status = Command::new(env!("CARGO"))
         .current_dir(dir.path())
         .env("CARGO_TARGET_DIR", dir.join("target"))
-        .args([
-            "build",
-            "-j4",
-            "--locked",
-            "--offline",
-            "--bin",
-            "defmt_hello",
-        ])
+        .args(["build", "-j4", "--locked", "--bin", "defmt_hello"])
         .status()
         .unwrap();
     assert!(status.success());

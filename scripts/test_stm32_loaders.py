@@ -12,7 +12,7 @@ import yaml
 def main():
     home = Path(os.environ.get("CARGO_HOME", Path.home() / ".cargo"))
     targets = next(home.glob("registry/src/*/probe-rs-0.31.0/targets"))
-    command = ["cargo", "test", "-j4", "--locked", "--offline"]
+    command = ["cargo", "test", "-j4", "--locked"]
     with tempfile.TemporaryDirectory() as directory:
         for part in ("F411RE", "F446RE", "F103C8", "G071RB", "L476RG"):
             path = targets / f"STM32{part[:2]}_Series.yaml"

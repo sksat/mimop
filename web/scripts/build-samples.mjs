@@ -304,7 +304,7 @@ function buildEmbassy({ id, dir, target, bin, rp235xa, profile = "release" }) {
   // Append to each fixture's linker scripts instead of overriding its rustflags.
   const flags = [...roots.map(prefix => `--remap-path-prefix=${prefix}=.`), "-C", "link-arg=--nmagic"];
   if (rp235xa) flags.push("-C", "link-arg=-Tlink.x");
-  run("cargo", ["build", "-j4", "--locked", ...(profile === "debug" ? ["--offline"] : ["--release"]), "--target-dir", sampleTarget,
+  run("cargo", ["build", "-j4", "--locked", ...(profile === "debug" ? [] : ["--release"]), "--target-dir", sampleTarget,
     ...(rp235xa ? ["--target", target, "--no-default-features", "--features", "rp235xa"] : []),
     ...(bin === "usb_serial" ? ["--config", 'profile.dev.opt-level="s"'] : []),
     "--bin", bin, "--config", `target.${target}.rustflags=${JSON.stringify(flags)}`],
@@ -458,7 +458,7 @@ try {
         await rm(published, { force: true });
         continue;
       }
-      run("cargo", ["build", "-j4", "--locked", "--offline", "--target", arch,
+      run("cargo", ["build", "-j4", "--locked", "--target", arch,
         "--target-dir", path.join(root, "target"), "--bin", "xiao"], { cwd: path.dirname(src[0]) });
       image = path.join(root, "target", arch, "debug", "xiao");
     } else if (recipe === "embassy" || recipe === "zephyr" || recipe === "gamepico") {

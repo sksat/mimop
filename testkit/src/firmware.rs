@@ -1829,7 +1829,6 @@ fn build_rp2350_embassy_bin(manifest_dir: &str, bin: &str) -> Option<Vec<u8>> {
         .args([
             "metadata",
             "--locked",
-            "--offline",
             "--format-version",
             "1",
             "--filter-platform",
@@ -1859,7 +1858,6 @@ fn build_rp2350_embassy_bin(manifest_dir: &str, bin: &str) -> Option<Vec<u8>> {
                 "build",
                 "--release",
                 "--locked",
-                "--offline",
                 "--bin",
                 bin,
                 "--target",
@@ -2831,15 +2829,7 @@ pub fn build_nrf(manifest_dir: &str, fixture: &str, bin: &str) -> Option<Vec<u8>
         .unwrap_or_else(|| dir.join("target"));
     run_step(
         Command::new("cargo")
-            .args([
-                "build",
-                "--locked",
-                "--offline",
-                "-j4",
-                "--bin",
-                bin,
-                "--target-dir",
-            ])
+            .args(["build", "--locked", "-j4", "--bin", bin, "--target-dir"])
             .arg(&target)
             .current_dir(&dir),
     );

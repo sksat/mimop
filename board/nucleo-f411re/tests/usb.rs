@@ -29,7 +29,6 @@ fn hal_echo() {
         .args([
             "build",
             "-j4",
-            "--offline",
             "--locked",
             "--target",
             triple,

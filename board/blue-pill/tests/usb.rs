@@ -14,7 +14,6 @@ fn hal_cdc() {
                 "build",
                 "-j4",
                 "--locked",
-                "--offline",
                 "--target",
                 triple,
                 "--target-dir"

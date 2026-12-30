@@ -147,8 +147,6 @@ jobs:
           packages: binutils-arm-none-eabi gcc-arm-none-eabi libstdc++-arm-none-eabi-newlib gdb-multiarch binutils-avr llvm clang lld lldb clang-20 lld-20
       - name: Install Cortex-M and RISC-V firmware targets
         run: rustup target add thumbv6m-none-eabi thumbv7m-none-eabi thumbv7em-none-eabihf riscv32imc-unknown-none-elf
-      - name: Cache dependencies for offline CH32 firmware tests
-        run: cargo fetch --locked --manifest-path soc/ch32x035/tests/firmware/Cargo.toml --target riscv32imc-unknown-none-elf
       - name: Install uv (for PlatformIO-driven Arduino firmware tests)
         uses: astral-sh/setup-uv@v8.2.0
         with:
