@@ -16,7 +16,7 @@ pub(super) struct Links {
     #[serde(skip)]
     deadline: Option<Tick>,
     #[serde(skip)]
-    events: mimop_stm32_common::boundary::Deadlines<10>,
+    pub(super) events: mimop_stm32_common::boundary::Deadlines<10>,
     #[serde(skip)]
     dirty: u16,
     #[serde(skip)]
@@ -89,7 +89,6 @@ impl Stm32h743Bus {
         self.links.rebuild_port_caches();
         self.refresh_links();
         self.rebuild_link_events();
-        self.links_dirty = true;
         self.deadline.set(None);
     }
     pub(crate) fn inherit_ports(&mut self, old: &mut Self) {

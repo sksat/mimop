@@ -121,6 +121,7 @@ impl Stm32h743Bus {
         while added != 0 {
             let i = added.trailing_zeros() as usize;
             self.timer_events.invalidate(1 << i);
+            self.timer_lines_dirty |= TimId::ALL[i].irq_mask();
             self.timer_requests.sync(i, &mut self.tim[i], through);
             added &= added - 1;
         }

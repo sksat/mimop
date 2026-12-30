@@ -66,6 +66,7 @@ impl Stm32h743Bus {
     }
     pub(super) fn schedule_usb(&mut self) {
         self.lines_dirty = true;
+        self.usb_lines_dirty = true;
         self.deadline.set(None);
         let clock = self.usb_clock();
         let supply = self.pwr.read(12).unwrap() & USB33RDY != 0;

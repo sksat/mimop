@@ -149,33 +149,27 @@ impl Stm32h743Bus {
             .min()
     }
     pub(super) fn sync_timers(&mut self, now: Tick) {
-        self.timer_events.invalidate_all();
-        if self.adc.watched == 0 {
-            for (i, t) in self.tim.iter_mut().enumerate() {
-                let changed = self.timer_requests.sync(i, t, now);
-                self.lines_dirty |= changed;
-                self.timer_lines_dirty |= changed
+        for (i, t) in self.tim.iter_mut().enumerate() {
+            let changed = if self.adc.watched & (1 << i) != 0 {
+                let (changed, edges) = self.timer_requests.sync_edges(i, t, now);
+                self.adc.model.timer_edges(i, edges, now);
+                changed
+            } else {
+                self.timer_requests.sync(i, t, now)
+            };
+            if changed {
+                self.lines_dirty = true;
+                self.timer_lines_dirty |= TimId::ALL[i].irq_mask();
             }
-        } else {
-            self.sync_watched_timers(now)
+            if changed || self.timer_events.at(i).is_some_and(|due| due <= now) {
+                self.timer_events.invalidate(1 << i);
+            }
+        }
+        if self.adc.watched != 0 {
+            self.adc_changed();
         }
         self.drive_timers();
         self.sample_ports();
-    }
-    fn sync_watched_timers(&mut self, now: Tick) {
-        for (i, t) in self.tim.iter_mut().enumerate() {
-            if self.adc.watched & (1 << i) != 0 {
-                let (changed, edges) = self.timer_requests.sync_edges(i, t, now);
-                self.lines_dirty |= changed;
-                self.timer_lines_dirty |= changed;
-                self.adc.model.timer_edges(i, edges, now);
-            } else {
-                let changed = self.timer_requests.sync(i, t, now);
-                self.lines_dirty |= changed;
-                self.timer_lines_dirty |= changed;
-            }
-        }
-        self.adc_changed();
     }
     pub(super) fn sample_ports(&mut self) {
         if self.dirty_ports != 0 {
@@ -190,6 +184,7 @@ impl Stm32h743Bus {
         }
         self.pwr.sample_wakeup(&self.gpio, false);
         self.lines_dirty = true;
+        self.exti_lines_dirty = true;
         while dirty != 0 {
             let port = dirty.trailing_zeros() as usize;
             dirty &= dirty - 1;
@@ -222,6 +217,8 @@ impl Stm32h743Bus {
                 if p != port {
                     continue;
                 }
+                self.timer_lines_dirty |= TimId::ALL[i].irq_mask();
+                self.timer_events.invalidate(1 << i);
                 let captured = self.timer_requests.capture(
                     i,
                     &mut self.tim[i],
@@ -230,8 +227,6 @@ impl Stm32h743Bus {
                     self.now,
                 );
                 if captured != 0 {
-                    self.timer_events.invalidate(1 << i);
-                    self.timer_lines_dirty = true;
                     if self.adc.watched & (1 << i) != 0 {
                         self.adc.model.timer_edges(
                             i,
@@ -265,7 +260,7 @@ impl Stm32h743Bus {
         self.lines_dirty = true;
         let i = id as usize;
         self.timer_events.invalidate(1 << i);
-        self.timer_lines_dirty = true;
+        self.timer_lines_dirty |= id.irq_mask();
         let before = (self.adc.watched & (1 << i) != 0).then(|| {
             let t = &mut self.tim[i];
             t.sync(self.now);

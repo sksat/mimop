@@ -40,6 +40,21 @@ impl TimId {
         Self::Tim16,
         Self::Tim17,
     ];
+    // Index into IRQS. TIM12..14 share the first three TIM8 vectors.
+    pub(crate) const fn irq_mask(self) -> u32 {
+        match self {
+            Self::Tim1 => 0xf,
+            Self::Tim8 => 0xf << 7,
+            Self::Tim2 | Self::Tim3 | Self::Tim4 => 1 << (4 + self as usize),
+            Self::Tim5 | Self::Tim6 | Self::Tim7 => 1 << (11 + self as usize - Self::Tim5 as usize),
+            Self::Tim12 | Self::Tim13 | Self::Tim14 => {
+                1 << (7 + self as usize - Self::Tim12 as usize)
+            }
+            Self::Tim15 | Self::Tim16 | Self::Tim17 => {
+                1 << (14 + self as usize - Self::Tim15 as usize)
+            }
+        }
+    }
     pub const fn apb2(self) -> bool {
         self as usize >= Self::Tim1 as usize
     }

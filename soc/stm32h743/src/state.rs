@@ -71,7 +71,6 @@ impl mimop::state::RestoreState for Stm32h743State {
         self.bus.restore_usb();
         self.bus.rebuild_links();
         self.bus.rebuild_routes_restored();
-        self.bus.lines_dirty = true;
         self.bus.eth_line_dirty = true;
         self.bus.invalidate_groups();
     }

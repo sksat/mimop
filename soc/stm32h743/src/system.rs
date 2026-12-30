@@ -742,8 +742,10 @@ impl Stm32h743System {
                 self.bus.flash_if.imprecise = false;
                 self.imprecise_fault(pc);
             }
-            self.scs.nvic.set_line(77, self.bus.usb_irq(0));
-            self.scs.nvic.set_line(101, self.bus.usb_irq(1));
+            if std::mem::take(&mut self.bus.usb_lines_dirty) {
+                self.scs.nvic.set_line(77, self.bus.usb_irq(0));
+                self.scs.nvic.set_line(101, self.bus.usb_irq(1));
+            }
             if self.bus.take_eth_line_change() {
                 self.scs.nvic.set_line(61, self.bus.eth_line());
             }
@@ -765,13 +767,16 @@ impl Stm32h743System {
                 );
             }
             self.sleep.event |= self.bus.take_exti_event();
-            for irq in crate::exti::IRQS {
-                self.scs.nvic.set_line(irq, self.bus.exti.irq(irq));
-            }
-            if std::mem::take(&mut self.bus.timer_lines_dirty) {
-                for irq in crate::tim::IRQS {
-                    self.scs.nvic.set_line(irq, self.bus.tim_irq(irq));
+            if std::mem::take(&mut self.bus.exti_lines_dirty) {
+                for irq in crate::exti::IRQS {
+                    self.scs.nvic.set_line(irq, self.bus.exti.irq(irq));
                 }
+            }
+            for i in mimop_stm32_common::boundary::indices(std::mem::take(
+                &mut self.bus.timer_lines_dirty,
+            )) {
+                let irq = crate::tim::IRQS[i];
+                self.scs.nvic.set_line(irq, self.bus.tim_irq(irq));
             }
         }
         // Host mutations force a boundary. Guest writes to SCS or FLASH and

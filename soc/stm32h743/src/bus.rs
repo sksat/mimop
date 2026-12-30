@@ -173,7 +173,11 @@ pub struct Stm32h743Bus {
     #[serde(skip)]
     pub(crate) bdma_lines_dirty: bool,
     #[serde(skip)]
-    pub(crate) timer_lines_dirty: bool,
+    pub(crate) timer_lines_dirty: u32,
+    #[serde(skip)]
+    pub(crate) exti_lines_dirty: bool,
+    #[serde(skip)]
+    pub(crate) usb_lines_dirty: bool,
     #[serde(skip)]
     pub(crate) eth_line_dirty: bool,
     #[serde(skip)]
@@ -315,7 +319,9 @@ impl Stm32h743Bus {
             usart_events: Default::default(),
             dma_lines_dirty: u16::MAX,
             bdma_lines_dirty: true,
-            timer_lines_dirty: true,
+            timer_lines_dirty: (1 << tim::IRQS.len()) - 1,
+            exti_lines_dirty: true,
+            usb_lines_dirty: true,
             eth_line_dirty: false,
             links_dirty: true,
             links: spi_i2c::Links::new(),
@@ -534,7 +540,7 @@ impl Stm32h743Bus {
         self.sync_timers(at);
         if serial {
             for (i, u) in self.usart.iter_mut().enumerate() {
-                if u.sync_with_events(at) {
+                if u.sync_with_events(at) || self.usart_events.at(i).is_some_and(|due| due <= at) {
                     self.usart_lines_dirty |= 1 << i;
                     self.usart_events.invalidate(1 << i);
                 }
@@ -787,7 +793,7 @@ impl Stm32h743Bus {
                 let (v, changed) = self.tim[id as usize].read_with_change(offset, self.now);
                 if changed {
                     self.timer_events.invalidate(1 << id as usize);
-                    self.timer_lines_dirty = true;
+                    self.timer_lines_dirty |= id.irq_mask();
                     self.deadline.set(None);
                     self.lines_dirty = true;
                 }
@@ -919,6 +925,7 @@ impl Stm32h743Bus {
             Target::Exti => {
                 self.sample_ports();
                 self.exti.write(offset, shifted, lanes);
+                self.exti_lines_dirty = true;
                 self.lines_dirty = true;
                 Ok(())
             }
@@ -1107,14 +1114,15 @@ impl Stm32h743Bus {
         self.usart_events.invalidate_all();
         self.dma_lines_dirty = u16::MAX;
         self.bdma_lines_dirty = true;
-        self.timer_lines_dirty = true;
+        self.timer_lines_dirty = (1 << tim::IRQS.len()) - 1;
+        self.exti_lines_dirty = true;
+        self.usb_lines_dirty = true;
         self.usart_lines_dirty = 0x1ff;
         self.lines_dirty = true;
         self.deadline.set(None);
     }
     fn refresh(&mut self) -> Result<(), &'static str> {
         self.invalidate_groups();
-        self.deadline.set(None);
         for i in 0..2 {
             if self.rcc.dma_reset(i) {
                 self.dma[i] = Dma::new();
@@ -1162,7 +1170,6 @@ impl Stm32h743Bus {
             }
             t.set_clock(enabled, self.rcc.timer_divider(id.apb2()), self.now);
         }
-        self.lines_dirty = true;
         self.refresh_eth();
         self.schedule_usb();
         self.refresh_security();
@@ -1176,7 +1183,6 @@ impl Stm32h743Bus {
             self.refresh_pads();
         }
         self.sample_ports();
-        self.usart_lines_dirty = 0x1ff;
         for (id, u) in UsartId::ALL.into_iter().zip(&mut self.usart) {
             if self.rcc.usart_reset(id) {
                 u.reset()
